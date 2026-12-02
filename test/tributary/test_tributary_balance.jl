@@ -56,6 +56,28 @@ _carried(t, xy) = Asap.profile_area(t, _len(xy, t.local_edge_idx))
             _pts(rect); axis = [1.0, 0.0], weights = [0.0, 0.0, 0.0, 0.0])
     end
 
+    @testset "one-way is reflection-covariant for a diagonal mirror" begin
+        # A skewed pentagon spanning along y = x, mirrored across y = 0. That
+        # mirror is diagonal to the span, so it is the case a world-anchored
+        # sweep sign gets wrong. The span reflects with the shape, (1, 1) ->
+        # (1, -1), and the reflection reverses the winding. The sweep sign is
+        # taken from the cell's centroid, so every edge must carry the same
+        # load on the shape and on its mirror.
+        cell = [(0.0, 0.0), (5.0, 0.0), (6.0, 2.0), (2.0, 5.0), (0.0, 3.0)]
+        mirror(p) = (p[1], -p[2])
+        reflected = mirror.(cell)
+        area_at(xy, axis) = Dict(
+            (xy[t.local_edge_idx], xy[mod1(t.local_edge_idx + 1, length(xy))]) => t.area
+            for t in get_tributary_polygons(_pts(xy); axis = axis))
+        a = area_at(cell, [1.0, 1.0])
+        b = area_at(reflected, [1.0, -1.0])
+        for ((p, q), area) in a
+            key = (mirror(p), mirror(q))
+            @test haskey(b, key)
+            @test b[key] ≈ area atol = 1e-9
+        end
+    end
+
     @testset "one-way onto skewed edges keeps the whole strip" begin
         par = [(0.0, 0.0), (5.0, 0.0), (6.5, 3.0), (1.5, 3.0)]
         tribs = get_tributary_polygons(_pts(par); axis = [1.0, 0.0])

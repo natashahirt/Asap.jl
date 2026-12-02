@@ -257,6 +257,10 @@ include("Model/release_copy.jl")
 export with_releases
 export RigidLink
 export RigidLinkFactorCache
+export RigidLinkCondensation
+export RigidLinkCondensationCache
+export build_condensation
+export solve_condensed
 export rigid_link_transformation
 export process!
 export update!

@@ -67,12 +67,12 @@ function _one_way_ccw(
     pts_orig, weights = _ccw_loop_weights(pts_orig, weights)
     hole_loops, hole_is_support = _supported_holes(holes, hole_supports)
     
-    # Normalize axis: u = load direction, n = perpendicular (sweep direction)
+    # Normalize axis: u = load direction, n = perpendicular (sweep direction).
     vx, vy = Float64(axis[1]), Float64(axis[2])
     vlen = hypot(vx, vy)
     vlen < 1e-12 && error("axis must be non-zero")
     u = (vx / vlen, vy / vlen)
-    n = (-u[2], u[1])
+    n = _sweep_normal(u, pts_orig)
     
     # Handle weights
     w = isnothing(weights) ? ones(m) : Float64.(weights)
@@ -486,6 +486,43 @@ _to_xy(s::Float64, t::Float64, u::NTuple{2,Float64}, n::NTuple{2,Float64}) =
 # =============================================================================
 # Weighted Split
 # =============================================================================
+
+"""
+    _sweep_normal(u, pts) -> n
+
+Sweep direction perpendicular to the load direction `u`, with its sign taken
+from the cell geometry rather than from the handed left normal `(-u₂, u₁)`.
+
+The strips are stacked along `n` and each stretch of floor is handed to the
+supports at its two ends, so the sign of `n` decides which support catches a
+stretch whose ends sit at different positions along `u`. The plain left normal
+is odd under reflection across an axis parallel to `u`: mirroring the plan
+swaps the two supports, but recomputing the left normal does not, so a diagonal
+support picks up the opposite wedge on a shape and on its mirror.
+
+The sign is chosen so `n` points toward the cell's centroid. The centroid
+reflects and rotates with the shape, so the choice is covariant under every
+isometry, not only axis-aligned mirrors. A cell whose centroid lies on the span
+axis (`|g|` below tolerance) has no geometric preference; there the sign falls
+back to a fixed world direction, increasing world x then increasing world y.
+That fallback is the only part that is not covariant for an arbitrary mirror,
+and it fires only for cells centered on their span axis, where the two sweep
+directions assign the same load. A support perpendicular to `u` is invariant
+under either sign, so orthogonal grids are unchanged.
+"""
+function _sweep_normal(u::NTuple{2,Float64}, pts::Vector{NTuple{2,Float64}})
+    left = (-u[2], u[1])
+    n = length(pts)
+    cx = sum(p[1] for p in pts) / n
+    cy = sum(p[2] for p in pts) / n
+    # Signed offset of the centroid from the span axis, measured along `left`.
+    g = cx * left[1] + cy * left[2]
+    abs(g) > 1e-9 && return g > 0 ? left : (-left[1], -left[2])
+    # Centered on the span axis: no geometric side, use a fixed world anchor.
+    left[1] < -1e-12 && return (-left[1], -left[2])
+    abs(left[1]) <= 1e-12 && left[2] < -1e-12 && return (-left[1], -left[2])
+    return left
+end
 
 """CCW loop, and edge weights reordered onto that loop's edges."""
 function _ccw_loop_weights(pts, weights)
