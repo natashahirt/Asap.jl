@@ -64,8 +64,8 @@ end
 end
 
 @testset "Springs on stored DOFs keep the symbolic factorization" begin
-    # A values-only update drops spring stiffness from S. Putting the springs
-    # back on the same DOFs must refactor in place, not from scratch.
+    # Swapping the spring set (empty!, values-only update, add_springs!) on
+    # the same DOFs must refactor in place, not from scratch.
     function cantilever(k; E = 100.0u"GPa")
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)

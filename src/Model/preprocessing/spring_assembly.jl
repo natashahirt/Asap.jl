@@ -14,7 +14,8 @@ end
 """
     make_ids!(springs::Vector{Spring})
 
-Assign element IDs to springs.
+Number `springs` 1, 2, … in order. Called on the whole of `model.springs`, so
+every stored spring has a unique `elementID`.
 """
 function make_ids!(springs::Vector{Spring})
     for (i, spring) in enumerate(springs)
@@ -30,8 +31,7 @@ sparsity pattern usually holds. The factor is then only marked stale and the
 next solve refactors it numerically, reusing the symbolic analysis. A spring
 that adds a stored entry changes the pattern, and the factor is dropped.
 """
-function _assemble_springs!(model::AbstractModel, springs::Vector{Spring})
-    make_ids!(springs)
+function _assemble_springs!(model::Union{FrameModel,Model}, springs::Vector{Spring})
     for spring in springs
         populate_globalID!(spring)
     end
@@ -48,6 +48,7 @@ end
 
 function _assemble_model_springs!(model::Union{FrameModel,Model})
     isempty(model.springs) && return model
+    make_ids!(model.springs)
     return _assemble_springs!(model, model.springs)
 end
 
@@ -70,8 +71,8 @@ update!(model; values_only = true)   # S without springs
 add_springs!(model, active)          # S with the new set
 ```
 
-A `ShellModel` or `TrussModel` stores no springs: each call adds the given
-springs to the processed `S`, and the next `process!` or `update!` drops them.
+Springs are supported on `FrameModel` and `Model` only; a `ShellModel` or
+`TrussModel` throws an `ArgumentError`.
 
 # Example
 ```julia
@@ -98,6 +99,7 @@ function add_springs!(
     end
     isempty(new) && return model
     append!(model.springs, new)
+    make_ids!(model.springs)
     model.processed || return model
     return _assemble_springs!(model, new)
 end
@@ -106,7 +108,9 @@ function add_springs!(
     model::Union{ShellModel,TrussModel},
     springs::Vector{Spring},
 )
-    return _assemble_springs!(model, springs)
+    throw(ArgumentError(
+        "add_springs!: grounded springs are supported on FrameModel and Model, " *
+        "not $(nameof(typeof(model)))."))
 end
 
 """

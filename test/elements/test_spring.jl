@@ -488,4 +488,57 @@ using LinearAlgebra
         end
     end
 
+    @testset "$(nameof(T)) stored springs have unique element IDs" for T in (FrameModel, Model)
+        ids(model) = [s.elementID for s in model.springs]
+        f = stored_spring_frame(T; with = (:mid,))
+        @test ids(f.model) == [1]
+        # A second call adds one new spring: it takes the next ID.
+        add_springs!(f.model, [f.springs.mid, f.springs.tip])
+        @test ids(f.model) == [1, 2]
+        extra = Spring(f.n2; kx = 1.0e6u"N/m")
+        add_springs!(f.model, extra)
+        @test ids(f.model) == [1, 2, 3]
+        update!(f.model; values_only = true)
+        @test ids(f.model) == [1, 2, 3]
+        # A new set after empty! is numbered from 1.
+        empty!(f.model.springs)
+        update!(f.model; values_only = true)
+        add_springs!(f.model, [extra, f.springs.tip])
+        @test ids(f.model) == [1, 2]
+        # Springs added before process! are numbered too.
+        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
+        n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)
+        section = Section(
+            1.0e-2u"m^2", 100.0u"GPa", 40.0u"GPa",
+            1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4",
+        )
+        model = T([n1, n2], [Element(n1, n2, section)],
+                  [NodeForce(n2, [0.0u"N", 0.0u"N", -1000.0u"N"])])
+        add_springs!(model, Spring(n2; kz = 1.0e6u"N/m"))
+        add_springs!(model, Spring(n2; ky = 1.0e6u"N/m"))
+        @test ids(model) == [1, 2]
+        process!(model)
+        @test ids(model) == [1, 2]
+    end
+
+    @testset "ShellModel and TrussModel refuse springs" begin
+        s1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
+        s2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)
+        s3 = Node([0.5u"m", 1.0u"m", 0.0u"m"], :free)
+        shell = Asap.ShellTri3((s1, s2, s3), 0.1u"m", 200e9u"Pa", 0.3)
+        shell_model = ShellModel([s1, s2, s3], [shell],
+                                 [NodeForce(s3, [0.0u"N", 0.0u"N", -1000.0u"N"])])
+        process!(shell_model)
+        S_shell = copy(shell_model.S)
+        @test_throws ArgumentError add_springs!(shell_model, Spring(s3; kz = 1.0e6u"N/m"))
+        @test_throws ArgumentError add_springs!(shell_model, [Spring(s3; kz = 1.0e6u"N/m")])
+        @test shell_model.S == S_shell
+
+        t1 = Asap.TrussNode([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
+        t2 = Asap.TrussNode([1.0u"m", 0.0u"m", 0.0u"m"], :free)
+        truss = Asap.TrussElement(t1, t2, Asap.TrussSection(0.001u"m^2", 200e9u"Pa", 7850u"kg/m^3"))
+        truss_model = TrussModel([t1, t2], [truss], Asap.NodeForce[])
+        @test_throws ArgumentError add_springs!(truss_model, Spring(s3; kz = 1.0e6u"N/m"))
+    end
+
 end
