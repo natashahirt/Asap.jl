@@ -1,0 +1,134 @@
+# Derivatives through Asap: findings and implicit-differentiation plan
+
+menegroth Phase 0, piece 0.2 (decides framework §8 at the analysis boundary).
+Evidence: `test/derivatives/test_forwarddiff.jl` (17 pass, 6 broken, at Asap 01299a5).
+
+## 1. Findings
+
+ForwardDiff duals do not propagate through Asap in any of the three tested paths.
+Inputs are accepted at the unit boundary (`Node.position::Vector{Length}` and the
+`Section` fields are `Quantity{T<:Real}`, so `Quantity{Dual}` is stored), and then
+stripped to `Float64` at the first numeric step.
+
+| Path | Input | First blocking location | Error |
+|---|---|---|---|
+| (a) frame, `solve!(::Model)` | node coordinate | `src/Units/units.jl:241` `to_meters(x::Length) = Float64(ustrip(u"m", x))`, via `local_x` (`src/Elements/utilities.jl:40`) in `lcs!` | `MethodError: no method matching Float64(::Dual)` |
+| (a) frame | `Section.E` | `src/Units/units.jl:259` `to_pascals(x::Pressure) = Float64(...)`, via `global_K!` (`src/Elements/K.jl:499`) | same |
+| (a) element kernel `k_fixedfixed` | E (plain number) | `src/Elements/K.jl:108` write into `DN::Matrix{Float64}` (`zeros` at K.jl:296-298) | same (via `convert`) |
+| (b) shell, `ShellTri3` + `ShellModel` | thickness, E | `src/Elements/shell/shell.jl:143` `new(...)` into `thickness::Float64`, `E::Float64` (fields shell.jl:104-118) | same |
+| (c) `condense_floor` | `factor` | `src/Elements/shell/floor_condensation.jl:464` `α = Float64(factor)` | same |
+| (c) `condense_floor` | t, node coordinate | `ShellTri3` constructor (shell.jl:143: `thickness`, `area::Float64`), before condensation runs | same |
+
+Behind the first blocker each path has more `Float64` commitments (not exhaustive):
+
+- Frame: `Element` fields `K, Q, R, LCS, forces::…Float64`, `Ψ::Float64`,
+  `eccentricity::NTuple{4,Float64}` (`src/Elements/elements.jl:71-78`); thread-local
+  `_KWorkspace` buffers (K.jl:36-48) and `Matrix{Float64}` kernel signatures (K.jl:78-223);
+  `lcs(xin::Vector{Float64}, Ψ::Float64)` (utilities.jl:102), `R(xvec::Vector{Float64}, …)`
+  (R.jl:93, 142), `_build_R12(::NTuple{9,Float64})` (R.jl:8).
+- Global: COO value buffers `Vector{Float64}` in every `create_S!`
+  (`src/Model/preprocessing/stiffness_assembly.jl:10, 50, 94, 135, 166`); model fields
+  `S::SparseMatrixCSC{Float64}`, `P, Pf, u, reactions::Vector{Float64}`
+  (`src/Model/model/{frame,shell,mixed,truss}_model.jl`, `model_common.jl:13`).
+- Shell: all `ShellTri3` numeric fields and the kernel helpers (`_compute_J!`,
+  `_compute_E_G!`, `_Bmmat!`, `_plane_stress_D(E::Float64, ν::Float64)` …, shell.jl:268-640).
+- Floor: `coords = Matrix{Float64}` (floor_condensation.jl:233), `_floor_plane(rel::Matrix{Float64}, …)`,
+  `_FloorElemWS`, `_floor_element_K!(…, A::Matrix{Float64}, α::Float64, …)`,
+  `_assemble_floor_membrane` `V::Vector{Float64}`, cache key `fsig = Float64[…]` (line 495).
+
+The sparse factorisation is a hard blocker independent of Asap's annotations:
+
+- `cholesky` / `ldlt` of a `SparseMatrixCSC{Dual}` throw `TypeError` (CHOLMOD supports
+  only Float32/Float64/ComplexF32/ComplexF64). Asap factors with CHOLMOD in
+  `_get_factorization` (`src/Model/analysis/factorization_cache.jl:87`) and
+  `condense_floor` (floor_condensation.jl:561).
+- `lu` of a non-symmetric `SparseMatrixCSC{Dual}` overflows the stack (UMFPACK path,
+  `float` conversion recursion, umfpack.jl:389).
+- Generic `\` on a *symmetric* `SparseMatrixCSC{Dual}` works, through the dense
+  `Hermitian` fallback: correct (rel. error vs FD 3.6e-8 at n = 2000) but 27 s against
+  0.4 ms for the Float64 solve at n = 2000 (one run, this machine). Not usable at model size.
+
+Conclusion: making Asap "generic in T end to end" would mean parametrising the element
+and model structs and replacing CHOLMOD with a generic sparse factorisation. That is
+the wrong trade. Keep the analysis in Float64 and supply derivatives by implicit
+differentiation, reusing the Float64 factorisation.
+
+No fix is small and obvious except the unit helpers (`to_meters`, `to_pascals`,
+`to_newtons`, … in units.jl that wrap `Float64(ustrip(...))`; dropping the `Float64`
+wrapper is a one-line change each). That alone moves the failure to the next
+`Float64` buffer; it does not make any path pass.
+
+## 2. Implicit differentiation at the analysis boundary
+
+Linear statics: K(p) u = F(p), K symmetric positive definite on the free DOFs.
+
+Differentiate: K du/dp = dF/dp − (dK/dp) u.
+
+**Tangent (forward) mode**, one solve per parameter, with the factor already held:
+
+    du/dp_j = K⁻¹ ( dF/dp_j − (dK/dp_j) u )
+
+**Adjoint (reverse) mode**, one solve per scalar output J(u, p):
+
+    K λ = ∂J/∂u                    (K symmetric: same factor)
+    dJ/dp_j = ∂J/∂p_j + λᵀ ( dF/dp_j − (dK/dp_j) u )
+
+Use tangent mode when parameters are few (a storey height, a bay spacing), adjoint
+when outputs are few and parameters many (section sizes for every member). Both cost
+back-substitutions only; no new factorisation.
+
+### 2.1 The element-level term
+
+(dK/dp) u = Σ_e L_eᵀ (dK_e/dp) u_e, so only element kernels need derivatives. For
+the adjoint, λᵀ (dK/dp) u = Σ_e ∂/∂p [ λ_eᵀ K_e(p) u_e ]: one dual evaluation of each
+element kernel touched by p, scalar output, no global dual matrix.
+
+This needs the element kernels (not the global assembly) to be generic in T:
+`local_stiffness_natural!` / `natural_stiffness_*!` / `R!` / `lcs` for frames; the
+`ShellTri3` kernel helpers and `_plane_stress_D` for shells; `_floor_element_K!` for
+floors. Concretely: kernels take `AbstractMatrix` arguments and allocate
+`zeros(T, …)` from the input type, with the thread-local Float64 workspace kept for the
+Float64 path. Element structs stay Float64; the derivative routine calls the kernel
+with dual inputs built from the element's Float64 data plus the seeded parameter.
+
+dF/dp: loads that depend on geometry (tributary areas, line loads on a moving member)
+need the same treatment in the load assembly; nodal loads with fixed values have
+dF/dp = 0.
+
+### 2.2 `condense_floor`
+
+S = K_bb − K_ibᵀ W, with W = K_ii⁻¹ K_ib already formed (floor_condensation.jl:567).
+With K_ii symmetric:
+
+    dS/dp = dK_bb − dK_ibᵀ W − Wᵀ dK_ib + Wᵀ dK_ii W
+
+Exact; reuses the cached CHOLMOD factor `F` and `W`; the dK blocks come from the
+dual-evaluated `_floor_element_K!`. For the uniform factor α the derivative is already
+exact and free: dS/dα = S(1) (S is homogeneous of degree one in α; tested in the
+derivative test file against FD).
+
+### 2.3 Exposing it to slot code (framework §8)
+
+Slots are written for generic T and are tested with duals. At the analysis boundary,
+an entry point that receives `Dual` inputs splits them into primal values and partials,
+runs the Float64 analysis, and returns `Dual` outputs whose partials come from the
+tangent solves above (a ForwardDiff `Dual` method at the boundary, or a ChainRules
+`frule`/`rrule` for reverse mode). Slot code is unchanged; the derivative does not
+pass through CHOLMOD. Provenance hashes stay Float64-only (§8): the condensation cache
+key `fsig` is built from primal values.
+
+Which wrapper (ForwardDiff `Dual` method vs ChainRules rules) is a design choice for the
+analysis package and should go through a proposal; it is not decided here.
+
+### 2.4 Pieces, in order (each with its test)
+
+1. Generic element kernels (frame, shell, floor membrane). Test: dual dK_e/dp equals
+   central FD of the Float64 kernel; Float64 path unchanged (existing suite) and not slower
+   (budget).
+2. Tangent solve `du/dp` for `Model` / `ShellModel` reusing `_get_factorization`. Test:
+   cases (a)(b) of `test_forwarddiff.jl` against FD; cantilever against the closed form
+   d(−PL³/3EI)/dL.
+3. Adjoint `dJ/dp` for a scalar output. Test: equals tangent result for every parameter.
+4. `condense_floor` derivative (2.2). Test: case (c) against FD for t and coordinates.
+5. Boundary wrapper (2.3) behind a proposal. Test: the `@test_broken` lines in
+   `test_forwarddiff.jl` become `@test` and pass; the file joins `runtests.jl`.
