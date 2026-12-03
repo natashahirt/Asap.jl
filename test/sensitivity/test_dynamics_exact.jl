@@ -182,13 +182,30 @@ _dx_omegas(model, type, nm) = modal_analysis(model; n_modes = nm, mass_type = ty
                     "  consistent ", round.(e_cons, sigdigits = 3))
             # MASS_LUMPED puts ρ·Ix·L/2 on θy for this plane: converges to ω_R.
             @test all(abs.(e_lumped) .< 2e-4)
-            # FINDING: local_mass_consistent! adds the rotary terms of the v/θz
-            # plane (DOFs 2,6,8,12) with I2 = Iy and of the w/θy plane (3,5,9,11)
-            # with I3 = Ix, the opposite of the stiffness (K.jl: I3 = Ix with v/θz).
-            # The consistent result converges to the Rayleigh formula with the
-            # other plane's I (errors of 0.9-7.6 % here). Flip to @test when fixed.
-            @test_broken all(abs.(e_cons) .< 1e-5)
+            # Regression: before the fix the consistent rotary terms used the other
+            # plane's I and converged to the wrong limit (errors of 0.9-7.6 % here).
+            @test all(abs.(e_cons) .< 1e-5)
         end
+    end
+
+    @testset "Consistent rotary inertia: each plane uses its own I (K.jl pairing)" begin
+        # K.jl pairs I3 = Ix with v/θz (DOFs 2,6,8,12) and I2 = Iy with w/θy
+        # (DOFs 3,5,9,11). The rotary part of the consistent mass is
+        # ρI/(30L)·[36 3L −36 3L; 3L 4L² −3L −L²; −36 −3L 36 −3L; 3L −L² −3L 4L²]
+        # in the v/θz plane (ρI·∫N'ᵢN'ⱼ dx over the cubic-Hermite slopes), with the
+        # coupling signs flipped in the w/θy plane. Fails on the swapped code.
+        L = 1.7; ρ = 7850.0; A = 0.01; I = 1.0e-4
+        Mrot(I2, I3) = Asap.local_mass_consistent!(zeros(12, 12), A, 0.0, I2, I3, ρ, L) .-
+                       Asap.local_mass_consistent!(zeros(12, 12), A, 0.0, 0.0, 0.0, ρ, L)
+        v = [2, 6, 8, 12]; w = [3, 5, 9, 11]
+        M3 = Mrot(0.0, I)    # I3 only
+        M2 = Mrot(I, 0.0)    # I2 only
+        @test all(M3[w, :] .== 0) && all(M3[:, w] .== 0)
+        @test all(M2[v, :] .== 0) && all(M2[:, v] .== 0)
+        Bv = ρ * I / (30L) .* [36 3L -36 3L; 3L 4L^2 -3L -L^2; -36 -3L 36 -3L; 3L -L^2 -3L 4L^2]
+        Bw = ρ * I / (30L) .* [36 -3L -36 -3L; -3L 4L^2 3L -L^2; -36 3L 36 3L; -3L -L^2 3L 4L^2]
+        @test isapprox(M3[v, v], Bv; rtol = 1e-13)
+        @test isapprox(M2[w, w], Bw; rtol = 1e-13)
     end
 
     @testset "Lumped mass (with rotary inertia): convergence to the Rayleigh SS beam" begin
