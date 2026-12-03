@@ -163,11 +163,16 @@ using Test
         @test isnothing(Asap._clip_to_boundary(sq_a, sq_far))
         @test Asap._meshes_area(nothing) == 0.0
 
-        # Meshes cannot intersect two non-convex polygons; that must not
-        # read as "no overlap".
+        # Two non-convex polygons are refused by Asap itself (Meshes < 0.60
+        # threw here, Meshes 0.60 clips them); that must not read as "no overlap".
         L1 = poly([(0.0, 0.0), (4.0, 0.0), (4.0, 1.0), (1.0, 1.0), (1.0, 4.0), (0.0, 4.0)])
         L2 = poly([(0.5, 0.5), (4.5, 0.5), (4.5, 1.5), (1.5, 1.5), (1.5, 4.5), (0.5, 4.5)])
         @test_throws ErrorException Asap._clip_to_boundary(L1, L2)
+        # Convex cell against a non-convex boundary is the supported case.
+        # [0.5,2]² ∩ L1 = [0.5,2]×[0.5,1] ∪ [0.5,1]×[0.5,2] = 0.75 + 0.75 − 0.25 = 1.25 m².
+        sq = poly([(0.5, 0.5), (2.0, 0.5), (2.0, 2.0), (0.5, 2.0)])
+        @test Asap._meshes_area(Asap._clip_to_boundary(sq, L1)) ≈ 1.25 rtol = 1e-12
+        @test Asap._meshes_area(Asap._clip_to_boundary(L1, sq)) ≈ 1.25 rtol = 1e-12
         @test_throws MethodError Asap._meshes_area(:not_a_geometry)
     end
 end

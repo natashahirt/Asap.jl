@@ -141,8 +141,20 @@ Clip polygon to boundary using Meshes.jl intersection.
 
 Returns `nothing` when the two do not overlap. A clipping error propagates,
 because returning `nothing` for it would drop that vertex's tributary load.
+
+At least one of the two polygons must be convex (a Voronoi cell always is).
+Asap checks this itself rather than relying on Meshes: Meshes < 0.60 throws
+for two non-convex polygons (Sutherland-Hodgman needs a convex clipper), while
+Meshes 0.60 clips them with Greiner-Hormann. The supported input set must not
+depend on the Meshes version.
 """
-_clip_to_boundary(poly::Meshes.Geometry, boundary::Meshes.Geometry) = poly ∩ boundary
+function _clip_to_boundary(poly::Meshes.Geometry, boundary::Meshes.Geometry)
+    if !Meshes.isconvex(poly) && !Meshes.isconvex(boundary)
+        error("_clip_to_boundary: both polygons are non-convex; at least one " *
+              "must be convex (Voronoi cells are convex)")
+    end
+    return poly ∩ boundary
+end
 
 """Extract vertices from Meshes geometry as tuples."""
 function _extract_polygon_vertices(geom)
