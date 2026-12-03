@@ -1,0 +1,258 @@
+# Asap: plan to finish Phase 0
+
+Status: draft, 3 Dec 2026. It covers the Asap work that blocks menegroth M1:
+- register items A-7 to A-14;
+- the current wave of branches;
+- cleanup, push and pin.
+
+**Where this sits in the frame.** This is Asap work under framework §16.2 (the analysis
+boundary). The core declares the L2/L3 services; MenegrothAnalysis implements them on
+Asap. No slot code is built here. The M2 and M3 "Asap gates" in menegroth's
+`engine/docs/implementation_plan.md` point to `docs/readiness.md`, which this plan
+ends by writing.
+
+**Rules for every piece.**
+- One branch per piece, off `integration/phase0`.
+- Its own tests, written to fail on the old code; the planted mutation is shown failing.
+- A critic pass before merge.
+- The full suite under Meshes 0.57 and 0.60, plus the CI's 0.56 leg.
+- The `benchmark/compare.jl` gate. A slowdown caused by our change blocks the merge.
+- The user's contingency defaults apply (menegroth memory `phase0-asap-status`).
+
+## 1. Merge the current wave
+
+| Branch | Head | Touches | State |
+|---|---|---|---|
+| `ci/tests-and-bench` | 228a852 | `.github/`, `benchmark/`, `test/typestability/` | done |
+| `feat/geodesic-voronoi` | 9f28e67 | `src/Tributary/voronoi.jl`, its test | critic approved; fixes in |
+| `test/dynamics-exact` | 27c9bed | `src/Dynamics/mass.jl`, `src/Nonlinear/*`, analysis dispatch, README, `Project.toml` (0.4.0) | critic approved with fixes; fixes in; re-check of 27c9bed pending |
+| `feat/a3-a4` | 1bd290d + speed fix | `src/Elements/{K,R,utilities}.jl`, shells, loads, `sensitivity.jl`, `docs/derivatives_plan.md` | blocked: `_check_stored_loads` is 2.4–3.6× too slow |
+
+The only file all four share is `test/runtests.jl` (include lines). Nothing else overlaps.
+
+**Merge order:** CI, then Voronoi, then dynamics, then A-3/A-4. A-3/A-4 goes last because it is the
+largest `src` change, and its merge must keep the version at 0.4.0.
+
+After each merge, run the full suite in both envs. After the last merge:
+- re-count the JET allow-list in `test/test_type_stability.jl`; A-4 removed several dispatch sites, so the counts go down;
+- re-baseline `benchmark/baseline.json` from the merged head, with the same machine and settings, and record the before and after numbers.
+
+## 2. A-7: plain-SI Float64 core
+
+**Goal.** Asap's structs and kernels hold concrete `Float64` values in SI units, with no
+`Quantity` fields and no `Unitful` in the hot paths. Results match the current code
+bitwise, or within 1e-12 relative with the reordered operation named. Nothing may be slower.
+
+### 2.1 What the inventory found (3 Dec 2026)
+
+**Inside Asap:**
+- 118 files in `src`, about 45 of which touch units. The heaviest are:
+  - `Units/units.jl` (105 hits)
+  - `Loads/loads.jl` (60)
+  - `Sections/section.jl` (55)
+  - `Elements/K.jl` (49)
+  - shell meshing (about 140 over 7 files)
+  - `Nodes/nodes.jl` (30)
+- **Fields that cause run-time dispatch** (JET, `ci/tests-and-bench`):
+  - `Section.A`, `E`, `G`, `Ix`, `Iy`, `J`, `ρ`, `Ay` and `Az` are the abstract `Quantity{T,D,U} where {T,U}`.
+  - `Node.position` is `Vector{Length}`, and `reaction` and `displacement` are `Vector{Quantity}`.
+  - `Element.length` is `Length`.
+  - These are where the 9–46 allocations per `global_K!` come from.
+
+**Asap as the home of the legacy unit vocabulary.** Asap defines and exports:
+- the units `kip`, `ksi`, `psf`, `ksf`, `pcf` and `kgCO2e` (its own dimension `𝐗`);
+- `GRAVITY`;
+- the dimension aliases `Length`, `Area`, `Pressure`, …;
+- the `*Quantity` aliases;
+- the `to_*` converters;
+- the `IN_TO_M`… constants;
+- `asfloat`.
+
+StructuralSizer re-exports them (`StructuralSizer.jl:27-38`), and legacy relies on them:
+
+| What | Legacy files |
+|---|---|
+| US units | 535 |
+| `kgCO2e` | 93 |
+| dimension aliases | 405 |
+| `to_*` | 76 |
+
+Legacy `src` also has about 6,500 `u"…"` literals, about 130 Asap constructor calls, and
+33 files that read `node.displacement` or `node.reaction`.
+
+**Meshes brings Unitful in anyway.** Meshes depends on Unitful (through CoordRefSystems), and Asap
+uses Meshes in 10 files: shell meshing adapters and `Tributary/`. While Asap depends on
+Meshes, Unitful stays in its dependency tree whatever A-7 does. Removing it fully also
+means removing Meshes from Asap's core (A-7b below).
+
+**Extensions can't carry exported names.** A Julia package extension can add methods
+to Asap's functions but cannot add exported names to `Asap`. So `Asap.kip` and the
+aliases cannot move into an extension; they have to move to a package.
+
+### 2.2 Decisions needed before the code starts
+
+These are the user's to make. My recommendations come first.
+
+- **D-A7a. Where the legacy unit vocabulary goes.**
+  - **Recommended:** move `Units/units.jl`, all exports included, into legacy as a `Units` module of
+    StructuralSizer, which already re-exports it. It is deleted along with legacy. The engine
+    (`MenegrothRoot`) never uses it.
+  - **Alternative:** a small separate package (`AsapUnits`). That is a new package to maintain,
+    for code with no future.
+- **D-A7b. How legacy keeps building models and reading results.**
+  - **Recommended:** an `AsapUnitfulExt` extension adds `Quantity`-accepting constructor methods
+    (`Node`, `Section`, loads, springs, shells). Each converts to SI `Float64` once, at the
+    boundary, so legacy model building keeps working unchanged.
+  - Results (`displacement`, `reaction`, element forces) become `Float64` SI. The 33 legacy
+    files that read them get units added at their call sites, in the same commit as the
+    field change, with the legacy tests run.
+  - **Alternative:** the extension adds `Quantity`-returning accessor methods. That keeps two
+    ways to read a result, against rule 1.
+- **D-A7c. Meshes in Asap's core.**
+  - **Recommended:** a separate step after A-7 (A-7b). It depends on the cleanup's
+    single-Meshes-version try, and it should not block A-8 onward.
+  - What it involves:
+    - the geodesic Voronoi already works on plain coordinates;
+    - the remaining uses are the mesh adapters (Meshes → Asap shells) and `Tributary/` helpers;
+    - the adapters could move to a weak-dependency extension.
+
+### 2.3 Steps
+
+Each step is one commit. The legacy tests run at each step that changes a field
+legacy can see.
+
+0. **Snapshot harness.**
+   - Extend A-4's bitwise snapshot (341 arrays) to every model type and analysis:
+     - static: frame, truss, shell, mixed, with springs;
+     - modal (all four mass types);
+     - buckling and P-Δ;
+     - the tangent and adjoint;
+     - floor condensation, Voronoi and the straight skeleton.
+   - Store it from the pre-A-7 head, plus a script that compares with `isequal` and reports any
+     difference with its size.
+   - Every later step must pass it.
+1. **Sections and materials:** concrete `Float64` fields, with the `Quantity` constructors moved to the extension.
+2. **Nodes:** `position` becomes `NTuple{3,Float64}` or `SVector`, if the snapshot passes; otherwise
+   `Vector{Float64}`. `displacement` and `reaction` become `Float64`. The legacy call sites are updated (D-A7b).
+3. **Elements, loads, springs and shells:**
+   - field types;
+   - `ParameterSeed` values become plain `Float64` (SI);
+   - the derivative tests' seeds are updated at the same time.
+4. **Shell meshing** (the largest unit user, about 140 hits) and `Tributary/` unit handling.
+5. **Remove the vocabulary** (D-A7a):
+   - move `units.jl` out;
+   - delete `Unitful.register` and the `__init__` basefactor snapshot;
+   - remove Unitful from `[deps]` and make it the extension's trigger.
+6. **Type stability and speed:**
+   - the JET allow-list should lose the `Section`, `Node` and `process!` dispatch findings, so tighten the counts;
+   - re-run the benchmark gate, where allocations should fall (for example `global_K!` FixedFixed from 9 to 0).
+
+**Pass condition.** All of these must hold:
+- the snapshot is identical or within 1e-12, with the reason named;
+- the suite passes in all envs;
+- the legacy test suites pass (StructuralSizer and StructuralSynthesizer, at least their Asap-touching tests);
+- JET counts go down;
+- benchmarks are no slower;
+- a critic has passed it.
+
+Version 0.5.0.
+
+## 3. A-8 multi-case solve and A-9 batchable solve
+
+**Design note first.** It goes in `docs/` and is written while A-7 runs.
+
+- **A-8.** Asap already has multi-case solves: `solve(model, cases)` in
+  `src/Model/analysis/load_case_solves.jl` reuses the factorisation. What is missing:
+  - one multi-right-hand-side back-substitution, instead of a loop of back-substitutions;
+  - force recovery as a linear map, so member end forces for any combination of cases is
+    a matrix product, not a re-solve.
+
+  The note says whether this extends the existing `solve(model, cases)` or adds anything new.
+- **A-9.** A solve that does not modify the model: it returns `u` and the forces without writing
+  `model.u` or the node fields, and it can take a batch of right-hand sides or stiffness
+  scalings. It needs:
+  - a pure function of (factorisation, loads);
+  - thread safety under concurrent calls;
+  - the same results as the mutating `solve!`.
+
+  The note must show it is an *instance* of existing mechanisms (factorisation cache plus
+  back-substitution). If it needs a new one, the note becomes a proposal headed
+  "New mechanism", the item pauses, and the user decides. A-10 onward continue.
+
+**Tests:**
+- multi-case results equal looped single-case results bitwise;
+- recovered forces equal post-processing;
+- the non-mutating solve equals `solve!` and leaves the model untouched (hash before and after);
+- concurrent calls are deterministic.
+
+## 4. A-10 to A-13: small items, one branch each
+
+| Item | Pass condition |
+|---|---|
+| A-10 mechanism detection | A singular or unstable model raises an error naming the unrestrained nodes and DOFs (from the factorisation pivot or a null-space check), never a bare `SingularException`/`PosDefException`. `condense_floor` already does this for floors; reuse its approach. Tests: a missing support, a pinned chain and a released beam each name the right DOFs. |
+| A-11 equilibrium check | `check_equilibrium(model)`: Σ reactions + Σ applied loads = 0 (forces and moments about the origin) to a stated tolerance. It is used in every test model through a test helper, and is available at run time. Tests: it fails on a planted load-assembly defect. |
+| A-12 thread determinism | S, u and the forces are bit-identical for `-t 1`, `-t 4` and `-t 8` (assembly and scatter are threaded: `threading.jl`, `stiffness_scatter.jl`, `element_processing.jl`, `scatter_map.jl`). There is a CI job that runs the suite at two thread counts and compares a snapshot. |
+| A-13 error convention | `ArgumentError` for bad input; a named exception type (for example `AsapAnalysisError` with a `kind`) for analysis failures (mechanism, non-convergence, unsupported derivative). This replaces bare `error(...)` (71 sites) and `@warn`-and-continue paths. Example: P-Δ divergence currently warns and breaks; it must throw. MenegrothAnalysis maps the kinds to `CoreError`. Tests: each kind is raised by a fixture. |
+
+## 5. A-14: derivatives for modes, P-Δ and buckling
+
+A short design paragraph, then the code. All three reuse `ParameterSeed` and the
+generic element kernels for dK/dp, plus a dM/dp kernel for mass.
+
+- **Modes.** dλ/dp = φᵀ(dK − λ·dM)φ for simple eigenvalues, with mass-normalised φ.
+  - Repeated or near-repeated eigenvalues (symmetric frames, which the dynamics tests
+    show are common) must throw an analysis error naming the mode pair, unless a
+    degenerate-subspace method is added. That would be a separate decision.
+  - Mode-shape derivatives only if a target needs them.
+- **Buckling.** For (K + λ·Kg)φ = 0: dλ/dp = −φᵀ(dK + λ·dKg)φ / (φᵀ·Kg·φ). dKg/dp
+  includes the dependence of the axial forces N on p (one tangent solve).
+- **P-Δ.** Differentiate the converged state: (K + Kg(N(u)))·du/dp = dF/dp − (dK + dKg)·u. This
+  includes ∂Kg/∂N · dN/du. Check it against central finite differences of the converged
+  `solve_pdelta!` at a tight tolerance.
+- **Tests:**
+  - finite-difference checks (BigFloat where feasible);
+  - closed forms: dω/dE = ω/(2E) and dP_cr/dI = P_cr/I.
+
+A-16 (mass ignores eccentricity) should be fixed or ruled out first if eccentric members
+are in scope, since the mass derivative inherits it.
+
+## 6. Then
+
+1. **Cleanup pass** (one agent, scope as approved):
+   - dead code and near-duplicates (for example the duplicated `M[11,11]` line in `mass.jl`);
+   - naming;
+   - stale docs and docstrings;
+   - test structure and line endings;
+   - the single newest Meshes version and a Julia 1.12 workspace;
+   - Asap `Project.toml`: `julia` compat set to the tested version, and the unused FinEtools extras dropped;
+   - in menegroth, the workflow and root-file deletions.
+2. **Write `docs/readiness.md`.** For each analysis it gives:
+   - what is verified, and against what;
+   - the required discretisation (for example the dynamics convergence tables: n ≥ 8 per
+     member for 1e-5 on buckling or modes);
+   - the known limits (geometry-dependent loads, repeated eigenvalues, A-15, A-16).
+3. **Push and pin** (pre-approved by the user, 3 Dec 2026). Only when:
+   - everything above is merged with critic approval;
+   - the suite passes in all envs;
+   - the legacy menegroth tests pass with the new pin, landed together with
+     `fix/springs-callers`.
+
+   Then confirm GitHub CI is green.
+4. **A-5 and A-6** (legacy coverage tests; the `vis_tributaries.jl:480` call).
+5. **Prune** worktrees and branches, then write the **Phase 0 report**.
+
+## 7. Order and parallelism
+
+- **A-7 runs alone.** It touches nearly every file.
+- **Alongside A-7:** the A-8/A-9 design note (writing only), and A-11's test helper, which is test-only.
+- **After A-7:** A-10, A-12 and A-13 can run in parallel; they touch separate areas
+  (factorisation errors, threading, exception types). A-13 merges last, because it
+  touches the others' error sites. Then A-8/A-9, then A-14.
+- **Budget.** This is several days of agent work. The monthly spend cap was hit twice on
+  3 Dec. Each piece stops at a clean, committed point (contingency 11).
+
+## 8. Open questions for the user
+
+1. D-A7a, D-A7b and D-A7c (§2.2).
+2. Whether near-repeated eigenvalues should throw (recommended) or get a
+   degenerate-subspace derivative (A-14).
