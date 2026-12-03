@@ -23,7 +23,7 @@ FD reference: BigFloat with 256-bit precision, central difference, relative step
 h = 1e-20·|p|. Truncation is ~h²·K'''/6 ≈ 1e-40 relative and round-off is ~2⁻²⁵⁶/1e-20
 ≈ 1e-57, so the reference is exact at Float64 resolution; it is rounded to Float64
 for the comparison. Tolerances (ENGINEERING JUDGMENT, not from a code):
-- dual vs FD, entrywise: |d − fd| ≤ 1e-6·|d| + 1e-8·max|d|.
+- dual vs FD, entrywise: |d − fd| ≤ 1e-10·|d| + 1e-8·max|d|.
 - generic vs production primal stiffness: ‖K_gen − K_prod‖ ≤ 1e-12·‖K_prod‖ (the two
   differ only in operation order: workspace `mul!` vs dense products, and the
   `0.5(K + Kᵀ)` symmetrisation of the release kernels).
@@ -35,7 +35,7 @@ using ForwardDiff
 using LinearAlgebra
 using Unitful
 
-const _EK_RTOL = 1e-6
+const _EK_RTOL = 1e-10
 const _EK_ATOL_REL = 1e-8
 const _EK_BIG_PREC = 256
 const _EK_BIG_STEP = "1e-20"
