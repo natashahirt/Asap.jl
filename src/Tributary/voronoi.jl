@@ -4,6 +4,7 @@
 # tributary is the set of floor points closer to it than to any other column,
 # i.e. its Voronoi cell intersected with the floor.
 
+import DelaunayTriangulation as DT
 import Meshes
 using Unitful: ustrip, @u_str
 
@@ -47,10 +48,13 @@ its area is still exact.
 # Arguments
 - `vertices`: Column positions (m) as a Vector of NTuple{2, Float64}
 - `floor_boundary`: Floor polygon vertices (Vector of tuples, or a Meshes
-  geometry), either orientation, convex or not.
+  geometry), either orientation, convex or not. If omitted, the floor is the
+  convex hull of the columns (so every column is on or inside it); this needs
+  at least 3 non-collinear columns.
 
 # Errors (`ArgumentError`, naming the entity)
-- a degenerate floor boundary (non-finite, < 3 distinct vertices, zero area);
+- a degenerate floor boundary (non-finite, < 3 distinct vertices, zero area),
+  or, without `floor_boundary`, fewer than 3 non-collinear columns;
 - a column outside the floor: no slab connects it to this floor, so giving it
   the floor points nearest to it would move load onto a column that cannot
   carry it. Columns on the boundary (within `1e-9 × coordinate extent`) are
@@ -67,19 +71,23 @@ function compute_voronoi_tributaries(
     isempty(vertices) && return VertexTributary[]
     n = length(vertices)
 
-    # Determine boundary
-    boundary_pts = if !isnothing(floor_boundary)
-        _extract_boundary_points(floor_boundary)
-    else
-        vertices  # Use vertices as boundary (convex hull)
-    end
-    _check_polygon(boundary_pts, "floor boundary")
-    floor = _ensure_ccw(boundary_pts)
-
-    tol = 1e-9 * _coordinate_extent(floor, vertices)
     for (i, p) in enumerate(vertices)
         all(isfinite, p) ||
             throw(ArgumentError("column $i has a non-finite coordinate: $p"))
+    end
+
+    if isnothing(floor_boundary)
+        hull = n >= 3 ? vertices[DT.get_vertices(DT.convex_hull(vertices))[1:end-1]] : vertices
+        _check_polygon(hull, "convex hull of the columns (no floor_boundary given)")
+        floor = _ensure_ccw(hull)
+    else
+        boundary_pts = _extract_boundary_points(floor_boundary)
+        _check_polygon(boundary_pts, "floor boundary")
+        floor = _ensure_ccw(boundary_pts)
+    end
+
+    tol = 1e-9 * _coordinate_extent(floor, vertices)
+    for (i, p) in enumerate(vertices)
         _on_polygon_boundary(p, floor, tol) || _point_in_polygon(p, floor) ||
             throw(ArgumentError("column $i at $p lies outside the floor boundary"))
     end

@@ -261,6 +261,22 @@ using Random
         @test occursin("column 2", msg(() -> compute_voronoi_tributaries(cols; floor_boundary = rect)))
     end
 
+    @testset "No floor_boundary: the floor is the columns' convex hull" begin
+        # Columns in non-hull input order with an interior column. The hull is
+        # the 10×8 rectangle (80 m²). Before: the boundary was the input order
+        # (0,0),(10,8),(10,0),(0,8),(5,4) — a self-crossing loop.
+        cols = [(0.0, 0.0), (10.0, 8.0), (10.0, 0.0), (0.0, 8.0), (5.0, 4.0)]
+        t = compute_voronoi_tributaries(cols)
+        @test sum(x.area for x in t) ≈ 80.0 rtol = 1e-12
+        @test [x.area for x in t] ≈
+              [x.area for x in compute_voronoi_tributaries(cols; floor_boundary = rect)] rtol = 1e-12
+        # Too few or collinear columns have no hull area: refused, not 0 m².
+        for cols in ([(5.0, 4.0)], [(0.0, 0.0), (10.0, 0.0)], [(0.0, 0.0), (5.0, 0.0), (10.0, 0.0)])
+            err = try compute_voronoi_tributaries(cols); nothing catch e; e end
+            @test err isa ArgumentError && occursin("convex hull of the columns", err.msg)
+        end
+    end
+
     @testset "Degenerate floor boundary raises instead of zeroing tributaries" begin
         # Before: a boundary that Meshes could not use became `nothing`, and every
         # column then got (boundary area)/n with a warning — 0 m² for these
