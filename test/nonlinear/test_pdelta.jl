@@ -145,8 +145,7 @@ using Unitful
         println("  Amplification: $(round(result.amplification, digits=3))")
     end
     
-    @testset "B2 Factor Convenience" begin
-        # Simple test that B2_factor function works
+    @testset "Amplification: lateral + gravity cantilever" begin
         L = 3.0u"m"
         section = Section(0.01u"m^2", 200e9u"Pa", 77e9u"Pa", 
                          1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4")
@@ -163,8 +162,8 @@ using Unitful
         
         model = Model(nodes, elements, loads)
         
-        B2 = B2_factor(model)
-        @test B2 > 1.0
-        @test B2 < 10.0  # Reasonable range
+        amp = solve_pdelta!(model).amplification
+        @test amp > 1.0
+        @test amp < 10.0  # Reasonable range
     end
 end

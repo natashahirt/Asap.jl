@@ -308,13 +308,12 @@ export assemble_mass_matrix
 export assemble_mass_matrix!
 export print_modal_summary
 
-# NONLINEAR ANALYSIS - P-delta, buckling, nonlinear statics
+# SECOND-ORDER ANALYSIS - P-delta, buckling
 # Primary API: solve!(model, :buckling), solve!(model, :pdelta), etc.
 include("Nonlinear/_nonlinear.jl")
 # Result types
 export BucklingResult
 export PDeltaResult
-export NonlinearResult
 # Geometric stiffness (advanced use)
 export local_geometric_stiffness
 export geometric_stiffness
@@ -322,18 +321,12 @@ export assemble_geometric_stiffness
 # Direct solver access (also available via solve!(model, :symbol))
 export solve_buckling!        # or solve!(model, :buckling)
 export solve_pdelta!          # or solve!(model, :pdelta)
-export solve_nonlinear!       # or solve!(model, :nonlinear)
 # Convenience functions
 export critical_load_factor
 export is_stable
-export amplification_factor
-export B2_factor
-export pushover!
-export capacity_curve
 # Summary printing
 export print_buckling_summary
 export print_pdelta_summary
-export print_nonlinear_summary
 
 # ANALYSIS - Internal forces and displacements
 include("Analysis/translations.jl")

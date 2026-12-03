@@ -101,7 +101,6 @@ Unitful.register(Asap)
     @testset "Nonlinear Analysis" begin
         include("nonlinear/test_buckling.jl")
         include("nonlinear/test_pdelta.jl")
-        include("nonlinear/test_nonlinear_statics.jl")
         include("nonlinear/test_shell_buckling.jl")
     end
     
@@ -110,5 +109,7 @@ Unitful.register(Asap)
     # =========================================================================
     @testset "Sensitivity" begin
         include("sensitivity/test_exact_properties.jl")
+        include("sensitivity/test_dynamics_exact.jl")
+        include("sensitivity/test_nonlinear_exact.jl")
     end
 end

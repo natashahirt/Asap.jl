@@ -14,7 +14,6 @@ Unified analysis entry point. Run a specific analysis type on the model.
 - `:modal` - Modal analysis (natural frequencies and mode shapes)
 - `:buckling` - Linear buckling (critical load factors)
 - `:pdelta` - P-delta iteration (second-order effects)
-- `:nonlinear` - Nonlinear static (Newton-Raphson)
 
 **Composite Analyses:**
 - `:stability` - Buckling + P-delta together
@@ -50,7 +49,6 @@ results = solve!(model, :all)
 - `:modal`: `n` (number of modes), `mass_type`
 - `:buckling`: `n` (number of modes)
 - `:pdelta`: `max_iter`, `tol`, `verbose`
-- `:nonlinear`: `n_steps`, `max_iter`, `tol`, `verbose`
 """
 function solve!(model::AbstractModel, analysis::Symbol; kwargs...)
     analysis ∈ ANALYSIS_TYPES || error("Unknown analysis type: $analysis. Valid types: $ANALYSIS_TYPES")
@@ -74,9 +72,6 @@ function solve!(model::AbstractModel, analysis::Symbol; kwargs...)
         
     elseif analysis == :pdelta
         return _solve_pdelta!(model; kwargs...)
-        
-    elseif analysis == :nonlinear
-        return _solve_nonlinear!(model; kwargs...)
         
     # Composite analyses
     elseif analysis == :stability
