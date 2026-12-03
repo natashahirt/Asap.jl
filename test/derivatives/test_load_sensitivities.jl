@@ -307,11 +307,43 @@ end
             e
         end
         @test err isa ArgumentError && occursin("SelfWeight", err.msg)
+        # A load-factored SelfWeight (pressure × factor, changed in place) is not ρ·t·g
+        # either: a thickness seed throws.
+        s2 = _ls_strip(_LS_SHELL_P0)
+        s2.model.loads[2].pressure = 1.2 * s2.model.loads[2].pressure
+        process!(s2.model); solve!(s2.model)
+        @test_throws ArgumentError displacement_tangent(s2.model,
+            [ParameterSeed(shells = [sh => (; thickness = 1.0u"m") for sh in s2.shells])])
         # Rebuilt with SelfWeight at the new thickness it is supported again.
         loads = s.model.loads
         loads[2] = SelfWeight(s.shells)
         process!(s.model); solve!(s.model)
         @test displacement_tangent(s.model, [ParameterSeed(shells = [sh => (; thickness = 1.0u"m") for sh in s.shells])]) isa Matrix{Float64}
+    end
+
+    @testset "budget: the stored-load check is allocation-free and O(loads)" begin
+        # Every sensitivity call runs `_check_stored_loads`. Budgets are ENGINEERING
+        # JUDGMENT: allocation ≤ 64 bytes (one cursor; measured 32 B), and time per load
+        # ≤ 250 ns (measured ≈ 25 ns on the development machine, so a 10× margin for
+        # slower CI). The earlier design re-assembled every load through `q(load)`. That
+        # allocated about 2 kB per load (16 MB for 7,489 loads) and fails the first budget.
+        nb = 300
+        nodes = [Node([4.0i, 0.0, 3.0]u"m", i == 0 ? :fixed : :free) for i in 0:nb]
+        sec = Section(0.012u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4", 7850.0u"kg/m^3")
+        els = [Element(nodes[i], nodes[i + 1], sec) for i in 1:nb]
+        loads = Asap.AbstractLoad[]
+        for e in els
+            push!(loads, LineLoad(e, [0.0, 0.0, -5e3]u"N/m"), GravityLoad(e, 9.81u"m/s^2"),
+                  PointLoad(e, 0.4, [0.0, 0.0, -1e4]u"N"),
+                  TributaryLoad(e, [0.0, 0.5, 1.0], [0.6, 1.4, 0.3]u"m", 2e3u"Pa"))
+        end
+        push!(loads, NodeForce(nodes[end], [1e3, 0.0, 0.0]u"N"))
+        m = Model(nodes, els, loads)
+        solve!(m)
+        Asap._check_stored_loads(m)
+        @test (@allocated Asap._check_stored_loads(m)) <= 64
+        t = minimum(@elapsed(Asap._check_stored_loads(m)) for _ in 1:20)
+        @test t / length(m.loads) <= 250e-9
     end
 
     @testset "errors: unsupported loads and seeds fail loudly, naming the load" begin

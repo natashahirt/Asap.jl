@@ -359,13 +359,13 @@ _dK_u_element(el::AbstractElement, ::_SeedIndex, ::AbstractVector{Float64}) = th
 Which loads each seed target moves, built once per call from `model.loads`:
 `by_node` (a load whose nodal forces depend on the node's position), `by_frame` (a
 `GravityLoad` on the element: w = ρ A g), `by_shell` (a `SelfWeight` load on the
-shell: p = ρ t g), and each load's positions. A load listed k times in `model.loads`
+shell: p = ρ t g), and each load's first position. A load listed k times in `model.loads`
 is assembled k times, so each listing is evaluated (a magnitude seed then counts it k
 times, as the assembly does).
 """
 struct _LoadIndex
     loads::Vector{AbstractLoad}
-    pos::IdDict{AbstractLoad, Vector{Int}}
+    pos::IdDict{AbstractLoad, Int}
     by_node::IdDict{Node, Vector{Int}}
     by_frame::IdDict{Element, Vector{Int}}
     by_shell::IdDict{ShellElement, Vector{Int}}
@@ -375,10 +375,10 @@ _push_dep!(d::IdDict, key, k::Int) = push!(get!(() -> Int[], d, key), k)
 
 function _LoadIndex(loads)
     ls = AbstractLoad[loads...]
-    idx = _LoadIndex(ls, IdDict{AbstractLoad, Vector{Int}}(), IdDict{Node, Vector{Int}}(),
+    idx = _LoadIndex(ls, IdDict{AbstractLoad, Int}(), IdDict{Node, Vector{Int}}(),
                      IdDict{Element, Vector{Int}}(), IdDict{ShellElement, Vector{Int}}())
     for (k, load) in enumerate(ls)
-        _push_dep!(idx.pos, load, k)
+        haskey(idx.pos, load) || (idx.pos[load] = k)  # first listing
         _index_load!(idx, load, k)
     end
     return idx
@@ -411,10 +411,12 @@ moves (sorted positions), each once."""
 function _touched_loads(lidx::_LoadIndex, s::ParameterSeed)
     ks = Int[]
     for (ld, _) in s.loads
-        k = get(lidx.pos, ld, Int[])
-        isempty(k) && throw(ArgumentError(
+        k0 = get(lidx.pos, ld, 0)
+        k0 == 0 && throw(ArgumentError(
             "ParameterSeed: a seeded $(nameof(typeof(ld))) is not a load of the model."))
-        append!(ks, k)
+        for k in k0:length(lidx.loads)               # every listing of it
+            lidx.loads[k] === ld && push!(ks, k)
+        end
     end
     for (n, dx) in s.nodes
         dx == _ZERO3 || append!(ks, get(lidx.by_node, n, Int[]))
@@ -605,7 +607,7 @@ _sens_elements(m::ShellModel) = AbstractElement[m.elements...]
 Calls `f(globalIDs, v)` for each element and load seed `s` touches; together the `v`
 are dF/dp − (dK/dp) u = Σ_loads dF_l/dp − Σ_e L_eᵀ (dK_e/dp) u_e.
 """
-function _foreach_rhs(f, ctx::_SensContext, lidx::_LoadIndex, s::ParameterSeed, u::Vector{Float64})
+function _foreach_rhs(f, ctx::_SensContext, lidx::Union{_LoadIndex, Nothing}, s::ParameterSeed, u::Vector{Float64})
     s.factor == 0 || throw(ArgumentError(
         "ParameterSeed: `factor` (the floor membrane factor α) applies to " *
         "condense_floor_tangent only; it is not a model parameter."))
@@ -615,6 +617,7 @@ function _foreach_rhs(f, ctx::_SensContext, lidx::_LoadIndex, s::ParameterSeed, 
         el = ctx.elems[k]
         f(el.globalID, .-_dK_u_element(el, idx, u))
     end
+    lidx === nothing && return nothing              # no seed can move a load (see `_sensitivity_state`)
     for k in _touched_loads(lidx, s)
         load = lidx.loads[k]
         _dF_load(f, load, idx, get(idx.loads, load, _ZERO_LOAD_SEED))
@@ -623,60 +626,40 @@ function _foreach_rhs(f, ctx::_SensContext, lidx::_LoadIndex, s::ParameterSeed, 
 end
 
 """
-Check that the stored load vectors are those of the model's loads at their current
-values. The loads are re-assembled into fresh vectors with the production routines,
-and the result must match `model.P` (and `model.Pf`) to `_SENS_PRIMAL_RTOL`.
-`solve!` reuses the stored vectors, so after a load is changed without
-re-populating, `model.u` belongs to the old loads. The derivative of that state would
-silently be the wrong one.
-Element loads are assembled from their element's stored rotation and length. The
-per-load dual checks (`_check_primal_load`) are what catch a node moved without
-re-processing.
+Check that every load is as it was when `model.P` / `model.Pf` were assembled. The
+check compares each load's fingerprint (`_load_fingerprint`, recorded by
+`populate_loads!`) with its current value, using scalar comparisons only. `solve!`
+reuses the stored vectors, so after a load is changed without re-populating,
+`model.u` belongs to the old loads, and its derivative would silently be the wrong
+one. Node positions are not in the fingerprint. The per-load dual checks
+(`_check_primal_load`) are what catch a node moved without re-processing.
 """
 function _check_stored_loads(model)
-    P = zeros(model.nDOFs)
-    Pf = hasproperty(model, :Pf) ? zeros(model.nDOFs) : nothing
-    for (k, load) in enumerate(model.loads)
-        _reassemble_load!(P, Pf, load, k)
-    end
-    _check_stored_vector(P, model.P, "P")
-    Pf === nothing || _check_stored_vector(Pf, model.Pf, "Pf")
+    fp = model._load_fingerprint
+    length(fp) == length(model.loads) || throw(ArgumentError(
+        "sensitivity: model.loads has $(length(model.loads)) loads but $(length(fp)) were " *
+        "assembled into model.P / model.Pf: re-process and re-solve the model."))
+    c = _fp_foreach!(_fp_check!, _FPCursor(fp, 0, 0), model.loads)
+    c.bad == 0 || _throw_stale_load(model.loads[c.bad], c.bad, fp[c.bad])
     return nothing
 end
 
-_reassemble_load!(P, Pf, load::NodeLoad, k) = populate_load!(P, load)
-function _reassemble_load!(P, Pf, load::ElementLoad, k)
-    Pf === nothing && throw(ArgumentError(
-        "sensitivity: load $k is a $(nameof(typeof(load))) in a model without fixed-end forces."))
-    populate_load!(Pf, load)
-end
-function _reassemble_load!(P, Pf, load::AreaLoad, k)
-    if load.distribute_to isa Symbol
-        d1, d2, d3 = load.direction
-        _accumulate_shell_pressure!(P, load.shells, Float64(to_pascals(load.pressure)), d1, d2, d3)
-    else
-        (load._tributary_loads === nothing || Pf === nothing) && throw(ArgumentError(
-            "sensitivity: the AreaLoad (id :$(load.id)) has no tributary split yet; solve! the model first."))
-        for tl in load._tributary_loads
-            populate_load!(Pf, tl)
-        end
-    end
-    return P
-end
-_reassemble_load!(P, Pf, load::AbstractLoad, k) = throw(ArgumentError(
-    "sensitivity: load $k is a $(nameof(typeof(load))), whose dF/dp is not implemented."))
-
-function _check_stored_vector(v, stored, name)
-    length(stored) == length(v) && norm(v .- stored) <= _SENS_PRIMAL_RTOL * norm(stored) && return nothing
-    k = length(stored) == length(v) ? argmax(abs.(v .- stored)) : 0
+@noinline _throw_stale_load(load, k, f) = isnan(f) ? throw(ArgumentError(
+    "sensitivity: load $k is a $(nameof(typeof(load))), whose dF/dp is not implemented.")) :
     throw(ArgumentError(
-        "sensitivity: model.$name does not match model.loads at their current values" *
-        (k == 0 ? "" : " (largest difference at DOF $k: stored $(stored[k]), current $(v[k]))") *
-        ". A load was changed after it was assembled: re-process and re-solve the model."))
-end
+    "sensitivity: load $k (a $(nameof(typeof(load))), id :$(load.id)) changed after " *
+    "model.P / model.Pf were assembled (its value, position, direction, or its " *
+    "element's or shells' length, area or density): re-process and re-solve the model."))
 
-"""The factorization held by a solved model, its solution `model.u`, and the contexts."""
-function _sensitivity_state(model)
+"""Whether a seed can move any load: a load magnitude, a node, a frame A (GravityLoad)
+or a shell thickness (SelfWeight). Seeds on stiffness properties alone cannot."""
+_may_touch_loads(s::ParameterSeed) =
+    !isempty(s.loads) || any(x -> x[2] != _ZERO3, s.nodes) ||
+    any(x -> x[2][3] != 0, s.frames) || any(x -> x[2][1] != 0, s.shells)
+
+"""The factorization held by a solved model, its solution `model.u`, and the contexts.
+The load index is built only when a seed can move a load (`_may_touch_loads`)."""
+function _sensitivity_state(model, seeds)
     _require_tangent_backend()
     model.processed || throw(ArgumentError("sensitivity: process! and solve! the model first."))
     fact = model._factorization
@@ -690,7 +673,8 @@ function _sensitivity_state(model)
     length(model.u) == model.nDOFs || throw(ArgumentError(
         "sensitivity: model.u has no solution for the current DOFs; call solve!(model) first."))
     _check_stored_loads(model)
-    return fact, model.u, _SensContext(model.nodes, _sens_elements(model)), _LoadIndex(model.loads)
+    lidx = any(_may_touch_loads, seeds) ? _LoadIndex(model.loads) : nothing
+    return fact, model.u, _SensContext(model.nodes, _sens_elements(model)), lidx
 end
 
 """
@@ -714,11 +698,11 @@ when the stored state does not match the current model:
 - a seeded element's stored stiffness differs from its current geometry and properties;
 - a moved load's nodal forces, recomputed at the current node positions, differ from
   those assembled from its element's stored geometry;
-- `model.P` or `model.Pf` differs from `model.loads` re-assembled at their current
-  values (`_check_stored_loads`, which runs on every call).
+- a load changed after `model.P` / `model.Pf` were assembled (`_check_stored_loads`, a
+  scalar fingerprint per load, on every call).
 """
 function displacement_tangent(model::Union{Model, ShellModel}, seeds::AbstractVector{ParameterSeed})
-    fact, u, ctx, lidx = _sensitivity_state(model)
+    fact, u, ctx, lidx = _sensitivity_state(model, seeds)
     rhs = zeros(model.nDOFs, length(seeds))
     for (j, s) in enumerate(seeds)
         _foreach_rhs(ctx, lidx, s, u) do gid, v
@@ -749,7 +733,7 @@ function displacement_adjoint(model::Union{Model, ShellModel}, dJdu::AbstractVec
                               seeds::AbstractVector{ParameterSeed})
     length(dJdu) == model.nDOFs || throw(DimensionMismatch(
         "displacement_adjoint: dJdu has length $(length(dJdu)); the model has $(model.nDOFs) DOFs."))
-    fact, u, ctx, lidx = _sensitivity_state(model)
+    fact, u, ctx, lidx = _sensitivity_state(model, seeds)
     free = model.freeDOFs
     λ = zeros(model.nDOFs)                            # zero on fixed DOFs
     λ[free] = fact \ Vector{Float64}(dJdu[free])

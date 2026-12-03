@@ -49,6 +49,7 @@ mutable struct Model <: AbstractModel
     _factor_key::UInt           # Sparsity-pattern key of `_factorization` (0 = not reusable)
     _parametric_source::Any      # Immutable source-topology references, realized before assembly
     springs::Vector{Spring}      # Model-owned grounded springs, reassembled after every process!
+    _load_fingerprint::Vector{Float64}  # One scalar per load at the last assembly (`_record_load_fingerprints!`)
     
     # Full constructor: frame + shell elements
     function Model(
@@ -91,7 +92,8 @@ mutable struct Model <: AbstractModel
             false,
             UInt(0),
             nothing,
-            Spring[]
+            Spring[],
+            Float64[]
         )
     end
 end

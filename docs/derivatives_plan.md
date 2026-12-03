@@ -112,11 +112,16 @@ listed k times in `model.loads` is assembled k times and counts k times.
 
 Staleness checks: the derivative is of the last-solved state, so changes made after
 `solve!` throw instead of returning a stale derivative. Two checks run:
-- On every call, `model.loads` are re-assembled at their current values with the
-  production routines. The result must match the stored `model.P` / `model.Pf`
-  (`_check_stored_loads`). This catches a load value changed after it was assembled.
-  Element loads are assembled from their element's stored rotation and length, so
-  this check cannot see a moved node.
+- On every call, each load is compared with a scalar fingerprint that
+  `populate_loads!` records at assembly (`_check_stored_loads`).
+  - The fingerprint is a fixed weighted sum of the load's assembly inputs other than
+    node positions: magnitude, position, widths, breakpoints, direction, and the
+    element's length (with A and ρ for GravityLoad); for AreaLoad, also its SelfWeight
+    g, its distribution and its shells' areas.
+  - It catches a load changed after it was assembled.
+  - The cost is one scalar comparison per load, with no allocation. That is about
+    0.2 ms for 7,489 loads, against 8 ms for `solve!`, and a budget test guards it.
+  - A moved node is not in it; the dual check below catches that.
 - Each dual load evaluation is at the current node positions. Its value must match
   the same load assembled from its element's stored geometry (`_check_primal_load`).
   This catches a node moved without re-processing. Only loads a seed touches are
@@ -133,7 +138,10 @@ Still throws `ArgumentError` naming the load (never a silent zero):
   dp/dt = ρ·g holds only while the stored pressure equals ρ·t·g of every one of its
   shells at their current t and ρ.
   - The stored pressure no longer equals that. For example, t was changed after the
-    load was built: a stale load.
+    load was built (a stale load), or the load was factored in place (pressure ×
+    factor). A load-factored SelfWeight cannot be differentiated with respect to t.
+    An `AreaLoad` rebuilt through the keyword constructor (as menegroth's load
+    patterns do) is a plain pressure: thickness seeds do not reach it.
   - The seed does not move ρ·t of every shell by the same amount (the load has one
     pressure).
   - The load was later set to distribute to beams (its tributary loads carry the
