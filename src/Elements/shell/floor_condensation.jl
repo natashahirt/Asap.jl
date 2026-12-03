@@ -100,6 +100,13 @@ Fields
 - `decoupled::Bool`: every element has laminate coupling B = 0 (always true for
   `ShellTri3`); required by [`scaled_floor_stiffness`](@ref).
 - `key::UInt`: content hash (see [`FloorCondensationCache`](@ref)).
+- `nodes::Vector{Node}`: every floor node, in local order (first appearance in element
+  order). Full-floor vectors (loads, recovered displacements) have length `2·length(nodes)`
+  with entries `2j-1` (e1) and `2j` (e2) for `nodes[j]`; see [`floor_node_dof`](@ref).
+- `bdofs`, `idofs`: retained and interior positions in a full-floor vector.
+- `F`, `K_ib`, `F_factor`: Cholesky factor of `K_ii` and the coupling block `K_ib`, both
+  assembled at stiffness factor `F_factor`, kept for [`recover_floor_displacements`](@ref)
+  and [`condense_floor_load`](@ref). `F === nothing` when every node is retained.
 
 Use [`floor_dof_index`](@ref) to find the row of a (node, axis) pair.
 """
@@ -113,6 +120,12 @@ struct FloorCondensation
     factor::Float64
     decoupled::Bool
     key::UInt
+    nodes::Vector{Node}
+    bdofs::Vector{Int}
+    idofs::Vector{Int}
+    F::Union{Nothing, Factorization{Float64}}
+    K_ib::SparseMatrixCSC{Float64, Int}
+    F_factor::Float64
 end
 
 """Cached content of one condensed floor. The signature vectors are compared in full
@@ -125,6 +138,10 @@ struct _FloorCacheEntry
     e2::NTuple{3, Float64}
     normal::NTuple{3, Float64}
     decoupled::Bool
+    bdofs::Vector{Int}
+    idofs::Vector{Int}
+    F::Union{Nothing, Factorization{Float64}}
+    K_ib::SparseMatrixCSC{Float64, Int}
 end
 
 """
@@ -484,7 +501,8 @@ function condense_floor(elements::AbstractVector, retained::AbstractVector{<:Nod
             for e in bucket
                 if isequal(e.fsig, fsig) && e.isig == isig
                     cache.hits += 1
-                    return _floor_result(e.S, retained, e.e1, e.e2, e.normal, α, e.decoupled, key)
+                    return _floor_result(e.S, retained, e.e1, e.e2, e.normal, α, e.decoupled, key,
+                                         nodes, e.bdofs, e.idofs, e.F, e.K_ib)
                 end
             end
         end
@@ -524,6 +542,8 @@ function condense_floor(elements::AbstractVector, retained::AbstractVector{<:Nod
     idofs = findall(!, isret)
 
     K_bb = Matrix(K[bdofs, bdofs])
+    F = nothing
+    K_ib = spzeros(length(idofs), length(bdofs))
     if isempty(idofs)
         S = K_bb
     else
@@ -545,18 +565,22 @@ function condense_floor(elements::AbstractVector, retained::AbstractVector{<:Nod
 
     if cache !== nothing
         push!(get!(() -> _FloorCacheEntry[], cache.entries, key),
-              _FloorCacheEntry(fsig, isig, S, e1, e2, normal, decoupled))
+              _FloorCacheEntry(fsig, isig, S, e1, e2, normal, decoupled, bdofs, idofs, F, K_ib))
     end
-    return _floor_result(S, retained, e1, e2, normal, α, decoupled, key)
+    return _floor_result(S, retained, e1, e2, normal, α, decoupled, key,
+                         nodes, bdofs, idofs, F, K_ib)
 end
 
-function _floor_result(S, retained, e1, e2, normal, α, decoupled, key)
+# The cached F and K_ib were assembled at the same factor α as S (α is in the key).
+function _floor_result(S, retained, e1, e2, normal, α, decoupled, key,
+                       nodes, bdofs, idofs, F, K_ib)
     nb = length(retained)
     dofs = Vector{Tuple{Int, Int}}(undef, 2nb)
     for k in 1:nb
         dofs[2k - 1] = (k, 1); dofs[2k] = (k, 2)
     end
-    return FloorCondensation(S, collect(Node, retained), dofs, e1, e2, normal, α, decoupled, key)
+    return FloorCondensation(S, collect(Node, retained), dofs, e1, e2, normal, α, decoupled, key,
+                             collect(Node, nodes), bdofs, idofs, F, K_ib, α)
 end
 
 """Reject a numerically singular K_ii: a Cholesky pivot dᵢ² below `pivot_rtol`·K_ii[p,p]
@@ -619,7 +643,107 @@ function scaled_floor_stiffness(elements::AbstractVector, retained::AbstractVect
     fc = condense_floor(elements, retained; factor = 1.0, kwargs...)
     S = scaled_floor_stiffness(fc, α)
     return FloorCondensation(S, fc.retained, fc.dofs, fc.e1, fc.e2, fc.normal,
-                             Float64(α), fc.decoupled, fc.key)
+                             Float64(α), fc.decoupled, fc.key,
+                             fc.nodes, fc.bdofs, fc.idofs, fc.F, fc.K_ib, fc.F_factor)
+end
+
+# -----------------------------------------------------------------------------
+# Interior loads and displacement recovery
+# -----------------------------------------------------------------------------
+#
+# With loads f_i on interior DOFs, the partitioned equations
+#     K_bb u_b + K_bi u_i = f_b,    K_ib u_b + K_ii u_i = f_i
+# give (same block elimination as the header; McGuire, Gallagher & Ziemian §7.4):
+#     S u_b = f_b − K_bi K_ii⁻¹ f_i                 (condensed load)
+#     u_i   = K_ii⁻¹ (f_i − K_ib u_b)               (recovery)
+# The stored blocks are at factor α_F (F_factor); the floor is at factor α. Every
+# block is linear in the membrane stiffness, so K(α) = (α/α_F)·K(α_F) and
+#     K_bi(α) K_ii(α)⁻¹ = K_bi(α_F) K_ii(α_F)⁻¹      (the ratio cancels)
+#     u_i = K_ii(α_F)⁻¹ ((α_F/α) f_i − K_ib(α_F) u_b).
+# α ≠ α_F only arises from `scaled_floor_stiffness`, which requires a decoupled floor.
+
+"""
+    floor_node_dof(fc::FloorCondensation, node::Node, axis::Integer) -> Int
+
+Position of the translation of floor `node` (any node, retained or interior) along
+in-plane axis `axis` (1 → `fc.e1`, 2 → `fc.e2`) in a full-floor vector of length
+`2·length(fc.nodes)`. Throws `ArgumentError` if `node` is not a floor node.
+"""
+function floor_node_dof(fc::FloorCondensation, node::Node, axis::Integer)
+    axis in (1, 2) || throw(ArgumentError("floor_node_dof: axis must be 1 or 2; got $axis."))
+    j = findfirst(n -> n === node, fc.nodes)
+    j === nothing && throw(ArgumentError("floor_node_dof: node is not a node of this floor."))
+    return 2j - 2 + axis
+end
+
+function _check_full_floor_vector(fc::FloorCondensation, f::AbstractVector, who::String)
+    n = 2 * length(fc.nodes)
+    length(f) == n || throw(ArgumentError(
+        "$who: the load vector has length $(length(f)); a full-floor vector has length " *
+        "2·(number of floor nodes) = $n (see `floor_node_dof`)."))
+    all(isfinite, f) || throw(ArgumentError("$who: the load vector has non-finite entries."))
+    return nothing
+end
+
+"""
+    condense_floor_load(fc::FloorCondensation, f::AbstractVector) -> Vector{Float64}
+
+Equivalent retained-node load for in-plane nodal loads `f` [N] on the whole floor
+(full-floor vector, see [`floor_node_dof`](@ref)):
+
+    f_b* = f_b − K_bi K_ii⁻¹ f_i
+
+so that `fc.S * u_b = f_b*` is exact when loads also act on interior nodes (e.g. a
+distributed diaphragm force lumped to the mesh). Rows follow `fc.dofs`.
+"""
+function condense_floor_load(fc::FloorCondensation, f::AbstractVector)
+    _check_full_floor_vector(fc, f, "condense_floor_load")
+    fb = Vector{Float64}(f[fc.bdofs])
+    if fc.F !== nothing
+        fi = Vector{Float64}(f[fc.idofs])
+        fb .-= transpose(fc.K_ib) * (fc.F \ fi)
+    end
+    return fb
+end
+
+"""
+    recover_floor_displacements(fc::FloorCondensation, u_b::AbstractVector;
+                                loads = nothing) -> Vector{Float64}
+
+In-plane displacements [m] of every floor node from the retained-node displacements
+`u_b` (rows as `fc.dofs`, e.g. from a lateral solve using `fc.S`):
+
+    u_i = K_ii⁻¹ (f_i − K_ib u_b)
+
+`loads`, if given, is the full-floor in-plane load vector [N] the retained solve used
+(through [`condense_floor_load`](@ref)); only its interior entries enter here.
+`fc` must be the condensation whose `S` the retained solve used: for the scaled
+shortcut, pass the `FloorCondensation` returned by the second form of
+[`scaled_floor_stiffness`](@ref), not the factor-1 one (the interior loads act on the
+stiffness at `fc.factor`). Returns
+a full-floor vector (see [`floor_node_dof`](@ref)) with `u_b` copied into the retained
+positions. Uses the factorization kept from condensation: one back-substitution, no
+re-assembly.
+"""
+function recover_floor_displacements(fc::FloorCondensation, u_b::AbstractVector;
+                                     loads::Union{Nothing, AbstractVector} = nothing)
+    nb2 = 2 * length(fc.retained)
+    length(u_b) == nb2 || throw(ArgumentError(
+        "recover_floor_displacements: u_b has length $(length(u_b)); expected " *
+        "2·(number of retained nodes) = $nb2 (rows as `fc.dofs`)."))
+    all(isfinite, u_b) || throw(ArgumentError(
+        "recover_floor_displacements: u_b has non-finite entries."))
+    loads === nothing || _check_full_floor_vector(fc, loads, "recover_floor_displacements")
+
+    u = zeros(2 * length(fc.nodes))
+    u[fc.bdofs] .= u_b
+    fc.F === nothing && return u
+    rhs = -(fc.K_ib * Vector{Float64}(u_b))
+    if loads !== nothing
+        rhs .+= (fc.F_factor / fc.factor) .* Vector{Float64}(loads[fc.idofs])
+    end
+    u[fc.idofs] .= fc.F \ rhs
+    return u
 end
 
 """

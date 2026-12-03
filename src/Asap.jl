@@ -153,6 +153,9 @@ export FloorCondensationCache
 export condense_floor
 export scaled_floor_stiffness
 export floor_dof_index
+export floor_node_dof
+export condense_floor_load
+export recover_floor_displacements
 export Spring
 export spring_stiffness
 export translational_stiffness

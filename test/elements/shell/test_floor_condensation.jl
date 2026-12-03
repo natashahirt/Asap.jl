@@ -143,6 +143,94 @@ const _FC_TOL = 1e-9
         @test_throws ArgumentError scaled_floor_stiffness(S1, NaN)
     end
 
+    @testset "Interior displacement recovery" begin
+        # Recovery u_i = K_ii⁻¹ (f_i − K_ib u_b) and the condensed load
+        # f_b* = f_b − K_bi K_ii⁻¹ f_i are exact, so every floor node (retained and
+        # interior) must match the full membrane solve to round-off, including when
+        # loads act on interior nodes (a distributed diaphragm force lumped to the mesh).
+        grid = _fc_grid_nodes(6, 4, 8.0, 6.0; jitter = (i, j) -> (0.07 * sin(i + 2j), 0.05 * cos(3i - j)))
+        retained = [grid[1, 1], grid[7, 1], grid[7, 5], grid[1, 5], grid[4, 1], grid[4, 5], grid[3, 3]]
+        fixed = [grid[1, 1], grid[1, 5]]
+        # Loads on retained AND interior nodes.
+        loads = Dict(grid[7, 1] => (2.0e5, 1.0e5), grid[3, 3] => (-5.0e4, 8.0e4),
+                     grid[5, 3] => (1.5e5, -6.0e4), grid[2, 4] => (3.0e4, 4.0e4),
+                     grid[6, 2] => (-2.0e4, 9.0e4))
+
+        """Condensed solve with interior loads, then recovery. Returns Dict node => (u1, u2)."""
+        function solve_and_recover(fc, S, fixed, loads)
+            f = zeros(2 * length(fc.nodes))
+            for (n, F) in loads
+                f[floor_node_dof(fc, n, 1)] = F[1]; f[floor_node_dof(fc, n, 2)] = F[2]
+            end
+            fb = condense_floor_load(fc, f)
+            nb = length(fc.retained)
+            free = [r for r in 1:2nb if !any(x -> x === fc.retained[fc.dofs[r][1]], fixed)]
+            ub = zeros(2nb)
+            ub[free] = cholesky(Symmetric(S[free, free])) \ fb[free]
+            u = recover_floor_displacements(fc, ub; loads = f)
+            @test u[fc.bdofs] == ub
+            return Dict(n => (u[2j - 1], u[2j]) for (j, n) in enumerate(fc.nodes))
+        end
+
+        fc = condense_floor(_fc_shells(grid), retained)
+        uf = _fc_full_solve(_fc_shells(grid; membrane_only = true), fixed, loads)
+        err = _fc_compare(solve_and_recover(fc, fc.S, fixed, loads), uf, fc.nodes)
+        @test err < _FC_TOL
+        @info "recovered (all nodes, interior loads) vs full membrane solve" err
+
+        # Without the interior-load terms the answer is wrong (guards against the
+        # recovery silently ignoring `loads`).
+        f = zeros(2 * length(fc.nodes))
+        for (n, F) in loads
+            f[floor_node_dof(fc, n, 1)] = F[1]; f[floor_node_dof(fc, n, 2)] = F[2]
+        end
+        @test norm(condense_floor_load(fc, f) - f[fc.bdofs]) > 1e-3 * norm(f)
+
+        # Scaled path (α·S(1), factor kept at 1) with interior loads matches a full
+        # solve at α·E: the recovery must apply the α_F/α load factor.
+        α = 0.35
+        # Recovery through a scaled FloorCondensation (second form). Recovery must use
+        # the FloorCondensation whose S was solved: a bare α·S(1) matrix recovered
+        # through the factor-1 `fc` would apply the interior loads at the wrong stiffness.
+        fcα = scaled_floor_stiffness(_fc_shells(grid), retained, α)
+        @test fcα.factor == α && fcα.F_factor == 1.0
+        uα2 = solve_and_recover(fcα, fcα.S, fixed, loads)
+        ufα = _fc_full_solve(_fc_shells(grid; E = α * _FC_E, membrane_only = true), fixed, loads)
+        @test _fc_compare(uα2, ufα, fc.nodes) < _FC_TOL
+
+        # A cache hit from a translated storey binds recovery to the caller's own nodes.
+        cache = FloorCondensationCache()
+        condense_floor(_fc_shells(grid), retained; cache)
+        grid2 = _fc_grid_nodes(6, 4, 8.0, 6.0; z = 3.5, jitter = (i, j) -> (0.07 * sin(i + 2j), 0.05 * cos(3i - j)))
+        ret2 = [grid2[1, 1], grid2[7, 1], grid2[7, 5], grid2[1, 5], grid2[4, 1], grid2[4, 5], grid2[3, 3]]
+        fc2 = condense_floor(_fc_shells(grid2), ret2; cache)
+        @test cache.hits == 1
+        @test all(n -> n.position[3] == 3.5u"m", fc2.nodes)
+        loads2 = Dict(grid2[i, j] => F for ((i, j), F) in
+                      zip([(7, 1), (3, 3), (5, 3), (2, 4), (6, 2)],
+                          [loads[grid[7, 1]], loads[grid[3, 3]], loads[grid[5, 3]], loads[grid[2, 4]], loads[grid[6, 2]]]))
+        u2 = solve_and_recover(fc2, fc2.S, [grid2[1, 1], grid2[1, 5]], loads2)
+        @test maximum(abs(u2[grid2[i, j]][a] - uf[grid[i, j]][a]) for i in 1:7, j in 1:5, a in 1:2) <=
+              _FC_TOL * maximum(abs(v[a]) for v in values(uf), a in 1:2)
+
+        # Every node retained: no interior block; recovery just returns u_b.
+        fcall = condense_floor(_fc_shells(grid), fc.nodes)
+        @test fcall.F === nothing && isempty(fcall.idofs)
+        ub = randn(2 * length(fc.nodes))
+        @test recover_floor_displacements(fcall, ub) == ub
+        @test condense_floor_load(fcall, ub) == ub
+
+        # Fail loud on wrong shapes, non-finite values and foreign nodes.
+        nb2 = 2 * length(retained); nf = 2 * length(fc.nodes)
+        @test_throws ArgumentError recover_floor_displacements(fc, zeros(nb2 + 1))
+        @test_throws ArgumentError recover_floor_displacements(fc, fill(NaN, nb2))
+        @test_throws ArgumentError recover_floor_displacements(fc, zeros(nb2); loads = zeros(nb2))
+        @test_throws ArgumentError condense_floor_load(fc, zeros(nb2))
+        @test_throws ArgumentError condense_floor_load(fc, fill(Inf, nf))
+        @test_throws ArgumentError floor_node_dof(fc, grid2[1, 1], 1)
+        @test_throws ArgumentError floor_node_dof(fc, grid[1, 1], 3)
+    end
+
     @testset "Composite laminates: coupling detection" begin
         # Unsymmetric [0/90] layup has B ≠ 0 → the α·S(1) shortcut must throw;
         # the per-factor path still condenses. A symmetric [0/90/90/0] stack and an
