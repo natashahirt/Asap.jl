@@ -2,7 +2,8 @@ name: Tests
 
 # Full test suite against the newest allowed Meshes, 0.57.x, and 0.56.x (the line
 # menegroth's manifests resolve). Manifest.toml is git-ignored, so every job resolves
-# fresh. Timing benchmarks are not run here (shared runners are too noisy):
+# fresh. The type-stability job runs test/test_type_stability.jl (JET), which is not
+# part of Pkg.test. Timing benchmarks are not run here (shared runners are too noisy):
 # run benchmark/compare.jl locally before merging (benchmark/README.md).
 
 on:
@@ -52,3 +53,20 @@ jobs:
         run: |
           using Pkg
           Pkg.test()
+
+  type-stability:
+    name: Type stability (JET)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.12'
+      - uses: julia-actions/cache@v2
+      - name: Resolve
+        shell: julia --color=yes --project=test/typestability {0}
+        run: |
+          using Pkg
+          Pkg.instantiate()
+      - name: JET and @inferred on the hot paths
+        run: julia --color=yes --project=test/typestability test/test_type_stability.jl
