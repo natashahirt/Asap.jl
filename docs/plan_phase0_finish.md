@@ -201,6 +201,49 @@ Version 0.5.0.
 - the non-mutating solve equals `solve!` and leaves the model untouched (hash before and after);
 - concurrent calls are deterministic.
 
+**The boundary request** (menegroth proposal 0010 §3, approved 3 Dec 2026) is the spec the
+note answers:
+- displacements as one `free DOF × basis` matrix `U` from one factorisation and one
+  multi-RHS solve;
+- recovery as a sparse map `R` (rows in the caller's order over requested points, columns
+  over DOFs), built once per model and reused while the mesh holds, so demands are `R × U`;
+- tangents in the same shape (`dU/dp` is `free DOF × basis`; dual demands `R × dU + dR × U`);
+- no hidden state (inputs → `U`, `R`), so samples and threads share a factorisation.
+
+Where the design differs, the difference goes back to menegroth before either lands.
+Symbolic reuse already exists: `factorization_cache.jl` refactors with
+`cholesky!(old, K; check = false)`, keeping the symbolic analysis. A-8 keeps it.
+
+### 3.1 A-17 per-cell unit loads, then A-18 the X1 harness
+
+Both are register items added by the user on 3 Dec 2026, needed before X1 (menegroth plan
+piece 1.0). They come after A-8, which they use.
+
+- **A-17 (per-cell unit loads for D27 influence patterns).** From a floor's cells, one unit
+  live load per cell (uniform pressure on the cell's shell elements), solved together through
+  A-8 (one factorisation, one column per cell). It is an instance of A-8 with a generated
+  basis, not a new mechanism. Summing the adverse cells is the core's job (0010 `:adverse`,
+  M2); in X1 it lives in the benchmark script.
+  - Tests: the sum of all cell columns equals the full-floor uniform-load solve (superposition,
+    to solver precision); one column equals a separate single-load solve; cells partition the
+    floor (each shell in exactly one cell, total area conserved).
+- **A-18 (the X1 benchmark harness).** The floor model on B0 and nova e6c6, built two ways:
+  - *plain*: one solve per load pattern, full recovery, refactor every round;
+  - *optimised*: symbolic reuse, A-8 multi-RHS, A-17 influence solves, recovery only at the
+    requested points through the A-8 map `R`, refactor skipped when no stiffness-relevant size
+    changed.
+
+  Each optimisation has an exactness test against the plain model (same displacements and
+  recovered demands to solver precision; a skipped refactor is checked against a refactor).
+  The harness reports measured time and the unit costs X1-t needs (numeric refactor,
+  back-substitution, recovery per point, patterns per round).
+  - Where it lives: the floor model and the B0/e6c6 inputs are menegroth's, so the harness
+    is a menegroth runner (`scripts/runners/`) over Asap's public API. Asap carries only the
+    pieces it calls (A-8, A-17) and their exactness tests, plus a small benchmark in
+    `benchmark/` (multi-RHS back-substitution and recovery at a fixed size) so Asap's own speed
+    gate covers them.
+  - Pass: X1-t in the menegroth register. A miss blocks M2's floor pieces, not M1.
+
 ## 4. A-10 to A-13: small items, one branch each
 
 | Item | Pass condition |
@@ -263,7 +306,10 @@ are in scope, since the mass derivative inherits it.
 - **Alongside A-7:** the A-8/A-9 design note (writing only), and A-11's test helper, which is test-only.
 - **After A-7:** A-10, A-12 and A-13 can run in parallel; they touch separate areas
   (factorisation errors, threading, exception types). A-13 merges last, because it
-  touches the others' error sites. Then A-8/A-9, then A-14.
+  touches the others' error sites. Then A-8/A-9, then A-17, then A-18 (menegroth runner;
+  it can run alongside A-14, which touches different code), then A-14.
+- **X1 needs A-8, A-17 and A-18.** If the budget runs short, these come before A-14: X1
+  gates M2, while the A-14 derivatives are needed only when a target asks for them.
 - **Budget.** This is several days of agent work. The monthly spend cap was hit twice on
   3 Dec. Each piece stops at a clean, committed point (contingency 11).
 
