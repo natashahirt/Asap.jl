@@ -130,6 +130,7 @@ include("Elements/K.jl")
 include("Elements/R.jl")
 include("Elements/shell/shell.jl")       # Full shell elements (membrane + bending)
 include("Elements/shell/composite.jl")   # Composite laminate shells
+include("Elements/shell/floor_condensation.jl")  # Floor in-plane superelement (static condensation)
 include("Elements/shell/meshing.jl")     # Shell meshing utilities
 include("Elements/spring.jl")            # Grounded spring elements
 include("Elements/utilities.jl")
@@ -146,6 +147,12 @@ export orient_up_eccentricity
 export ShellElement
 export ShellTri3
 export CompositeShellTri3
+# Floor diaphragm superelement (in-plane static condensation)
+export FloorCondensation
+export FloorCondensationCache
+export condense_floor
+export scaled_floor_stiffness
+export floor_dof_index
 export Spring
 export spring_stiffness
 export translational_stiffness
