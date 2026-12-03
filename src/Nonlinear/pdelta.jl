@@ -19,12 +19,11 @@ Physical Interpretation:
 - For stable structures: converges to amplified displacement
 - For unstable structures: diverges (buckling)
 
-Code Requirements:
-- AISC 360-16: Required when B₂ > 1.1 or second-order effects > 5%
-- ASCE 7 Seismic: Stability coefficient θ check
+Asap reports the analysis only. Code-level amplifiers and stability checks
+(e.g. storey B₂, stability coefficient θ) belong to the design-code layer, with
+their clause citations, not here.
 
 References:
-- AISC 360-16 Chapter C and Appendix 7
 - McGuire, Gallagher, Ziemian "Matrix Structural Analysis" Ch. 10
 =#
 
@@ -47,7 +46,8 @@ Perform P-delta analysis with iterative geometric stiffness update.
 - `verbose::Bool`: Print iteration info (default: false)
 
 # Returns
-- `PDeltaResult`: Contains convergence info, iterations, amplification factor
+- `PDeltaResult`: Contains convergence info, iterations, amplification
+  (largest lateral translation, second order / first order; see `PDeltaResult`)
 
 # Algorithm
 1. Linear static analysis: K·u₁ = F
@@ -72,7 +72,6 @@ end
 # Notes
 - Final displacements and reactions are stored in nodes after analysis
 - If diverging, check if structure is near buckling (solve_buckling!)
-- Amplification factor B₂ ≈ 1/(1 - P·Δ/(H·V)) where H=height, V=base shear
 """
 function solve_pdelta!(model::FrameModel; 
                        max_iter::Int = 10, 
@@ -143,10 +142,7 @@ function solve_pdelta!(model::FrameModel;
         u_prev = copy(model.u)
     end
     
-    # Calculate amplification factor
-    u_max_first = mapreduce(abs, max, u_first)
-    u_max_final = mapreduce(abs, max, model.u)
-    amplification = u_max_first > 1e-10 ? u_max_final / u_max_first : 1.0
+    amplification = _lateral_amplification(u_first, model.u, model.nNodes)
     
     # Calculate maximum drift ratio (simplified - assumes vertical columns)
     max_drift_ratio = compute_max_drift_ratio(model)
@@ -221,9 +217,7 @@ function solve_pdelta!(model::Model;
         u_prev = copy(model.u)
     end
     
-    u_max_first = mapreduce(abs, max, u_first)
-    u_max_final = mapreduce(abs, max, model.u)
-    amplification = u_max_first > 1e-10 ? u_max_final / u_max_first : 1.0
+    amplification = _lateral_amplification(u_first, model.u, model.nNodes)
     
     max_drift_ratio = compute_max_drift_ratio(model)
     
@@ -269,19 +263,29 @@ function compute_max_drift_ratio(model::AbstractModel)
 end
 
 """
-    amplification_factor(model) -> Float64
+    _lateral_amplification(u_first, u_final, n_nodes) -> Float64
 
-Convenience function to get just the P-delta amplification factor.
+Largest lateral (global X and Y) nodal translation of `u_final` over that of
+`u_first`. Axial shortening, vertical translation and rotations are excluded:
+they do not measure sway and need not amplify. Node DOFs are node-major, six
+per node (ux, uy, uz, θx, θy, θz).
+
+Returns 1.0 when the first-order run has no sway: its largest lateral
+translation is at most 1e-12 of its largest translation in any direction
+(round-off, e.g. a symmetric frame under gravity only), so no ratio is defined.
 """
-function amplification_factor(model::Union{FrameModel, Model})
-    result = solve_pdelta!(model)
-    return result.amplification
+function _lateral_amplification(u_first::AbstractVector, u_final::AbstractVector, n_nodes::Int)
+    length(u_first) == length(u_final) == 6n_nodes ||
+        throw(DimensionMismatch("expected 6 DOFs per node for $n_nodes nodes, got $(length(u_first)) and $(length(u_final))"))
+    lat_first = 0.0
+    lat_final = 0.0
+    all_first = 0.0
+    @inbounds for i in 1:n_nodes
+        b = 6(i - 1)
+        lat_first = max(lat_first, abs(u_first[b + 1]), abs(u_first[b + 2]))
+        lat_final = max(lat_final, abs(u_final[b + 1]), abs(u_final[b + 2]))
+        all_first = max(all_first, abs(u_first[b + 3]))
+    end
+    all_first = max(all_first, lat_first)
+    return lat_first > 1e-12 * all_first ? lat_final / lat_first : 1.0
 end
-
-"""
-    B2_factor(model) -> Float64
-
-Calculate the AISC B₂ amplification factor from P-delta analysis.
-Equivalent to amplification_factor but named for code familiarity.
-"""
-B2_factor(model) = amplification_factor(model)

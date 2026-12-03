@@ -101,7 +101,6 @@ Unitful.register(Asap)
     @testset "Nonlinear Analysis" begin
         include("nonlinear/test_buckling.jl")
         include("nonlinear/test_pdelta.jl")
-        include("nonlinear/test_nonlinear_statics.jl")
         include("nonlinear/test_shell_buckling.jl")
     end
     

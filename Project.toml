@@ -7,7 +7,6 @@ authors = ["Keith JL"]
 DelaunayTriangulation = "927a84f5-c5f4-47a5-9785-b46e178433df"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 Meshes = "eacbb407-ea5a-433e-ab97-5258b1ca43fa"
-Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 Unitful = "1986cc42-f94f-5a68-af5c-568840ba703d"
@@ -29,7 +28,8 @@ julia = "1"
 FinEtools = "91b48084-e73f-5aac-a89a-007e631e1619"
 FinEtoolsFlexStructures = "04cfd9f0-7cb3-4186-b64a-92978a10e4c5"
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
+Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["Test", "ForwardDiff"]
+test = ["Test", "ForwardDiff", "Printf"]

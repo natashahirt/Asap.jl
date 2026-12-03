@@ -5,8 +5,6 @@ Result Types for Nonlinear Analysis
 Container types for analysis results, following the pattern of ModalResult.
 =#
 
-using Printf
-
 """
     BucklingResult
 
@@ -43,8 +41,14 @@ Result container for P-delta analysis.
 # Fields
 - `converged::Bool`: Did the iteration converge?
 - `iterations::Int`: Number of iterations taken
-- `amplification::Float64`: Second-order amplification factor (δ_final / δ_first)
-- `max_drift_ratio::Float64`: Maximum story drift ratio
+- `amplification::Float64`: largest lateral (global X, Y) nodal translation of the
+  second-order solution over that of the first-order one. Vertical translation,
+  axial shortening and rotations are excluded. 1.0 when the first-order run has
+  no sway. This is a model-wide displacement ratio, not a code amplifier such as
+  a storey B₂.
+- `max_drift_ratio::Float64`: largest lateral nodal translation divided by the
+  node's height above z = 0 (nodes below z = 0.1 m skipped). This is a total
+  drift ratio, not an inter-storey drift.
 
 # Example
 ```julia
@@ -57,37 +61,8 @@ end
 struct PDeltaResult
     converged::Bool
     iterations::Int
-    amplification::Float64           # δ₂ / δ₁ overall amplification
-    max_drift_ratio::Float64         # Maximum Δ/h
-end
-
-"""
-    NonlinearResult
-
-Result container for nonlinear static analysis (Newton-Raphson).
-
-# Fields
-- `converged::Bool`: Did analysis converge at all load steps?
-- `load_factors::Vector{Float64}`: Load multipliers at each step
-- `displacements::Vector{Vector{Float64}}`: Displacement vectors at each step
-- `iterations_per_step::Vector{Int}`: Iterations needed at each step
-- `equilibrium_error::Vector{Float64}`: Final residual norm at each step
-
-# Example
-```julia
-result = solve_nonlinear!(model; n_steps=10)
-# Access final displacement
-u_final = result.displacements[end]
-# Plot load-displacement curve
-plot(result.displacements, result.load_factors)
-```
-"""
-struct NonlinearResult
-    converged::Bool
-    load_factors::Vector{Float64}           # λ at each step
-    displacements::Vector{Vector{Float64}}  # u at each step
-    iterations_per_step::Vector{Int}
-    equilibrium_error::Vector{Float64}      # ||R|| at convergence
+    amplification::Float64           # max lateral translation, 2nd / 1st order
+    max_drift_ratio::Float64         # max lateral translation / height above z = 0
 end
 
 # =============================================================================
@@ -124,31 +99,5 @@ function print_pdelta_summary(result::PDeltaResult)
     println("Iterations: $(result.iterations)")
     println("Amplification factor: $(round(result.amplification, digits=4))")
     println("Max drift ratio: $(round(result.max_drift_ratio * 100, digits=2))%")
-    println()
-    if result.amplification > 1.5
-        println("⚠️  WARNING: Significant P-delta effects (B₂ > 1.5)")
-    elseif result.amplification > 1.1
-        println("⚠️  P-delta effects are notable (B₂ > 1.1)")
-    else
-        println("✓  P-delta effects are minor.")
-    end
-end
-
-"""Print a formatted summary of nonlinear static analysis results."""
-function print_nonlinear_summary(result::NonlinearResult)
-    println("Nonlinear Static Analysis Summary")
-    println("=" ^ 50)
-    println("Converged: $(result.converged ? "Yes" : "No")")
-    println("Load steps: $(length(result.load_factors))")
-    println("Total iterations: $(sum(result.iterations_per_step))")
-    println()
-    println("Step | Load Factor | Iterations | Residual")
-    println("-" ^ 50)
-    for i in eachindex(result.load_factors)
-        λ = round(result.load_factors[i], digits=3)
-        iter = result.iterations_per_step[i]
-        res = @sprintf("%.2e", result.equilibrium_error[i])
-        println(" $(lpad(i, 3)) |    $(lpad(λ, 7))  |     $(lpad(iter, 3))    | $res")
-    end
 end
 

@@ -22,7 +22,7 @@ This is an extended fork of the [original Asap.jl](https://github.com/keithjlee/
 - **Composite shells** - Laminated composite materials with ply-level stress recovery
 - **Grounded springs** - Elastic foundation/support modeling
 - **Modal analysis** - Natural frequencies and mode shapes
-- **Nonlinear analysis** - P-delta, linear buckling (frames + shells), Newton-Raphson pushover
+- **Second-order analysis** - P-delta, linear buckling (frames + shells)
 - **Unified solve! API** - Single entry point with symbol dispatch: `solve!(model, :buckling)`
 - **Multi-case solve** - Solve multiple load cases with a single K factorization
 - **Mixed models** - Combined frame + shell structures in one model
@@ -1064,7 +1064,6 @@ solve!(model, :static)                 # Linear static
 solve!(model, :modal; n=6)             # Modal analysis  
 solve!(model, :buckling; n=4)          # Linear buckling
 solve!(model, :pdelta; max_iter=10)    # P-delta iteration
-solve!(model, :nonlinear; n_steps=10)  # Newton-Raphson pushover
 
 # Composite analyses (run multiple at once)
 solve!(model, :stability)              # Buckling + P-delta → NamedTuple
@@ -1074,7 +1073,7 @@ solve!(model, :all)                    # All valid for this model → NamedTuple
 **Model-aware dispatch:** `solve!(model, :all)` only runs analyses valid for the model type.
 
 ```julia
-available_analyses(frame_model)  # → (:static, :modal, :buckling, :pdelta, :nonlinear)
+available_analyses(frame_model)  # → (:static, :modal, :buckling, :pdelta)
 available_analyses(shell_model)  # → (:static, :modal, :buckling)
 available_analyses(truss_model)  # → (:static, :buckling)
 ```
@@ -1213,19 +1212,15 @@ result = solve!(model, :pdelta; max_iter=10, tol=1e-3)
 # Access results
 result.converged      # Did iteration converge?
 result.iterations     # Number of iterations
-result.amplification  # Second-order amplification factor (B₂)
-result.max_drift_ratio
+result.amplification  # max lateral (X, Y) translation, second order / first order
+result.max_drift_ratio  # max lateral translation / height above z = 0 (not inter-storey)
 
 print_pdelta_summary(result)
-
-# AISC B₂ factor directly
-B2 = B2_factor(model)
 ```
 
-**When to use P-delta:**
-- Tall buildings (>10 stories)
-- Slender frames
-- When B₂ > 1.1 per AISC 360
+`amplification` is a model-wide displacement ratio, not a code amplifier. Code
+quantities such as a storey B₂ belong to the design-code layer, with their clause
+citations.
 
 **Example: Frame stability check**
 
@@ -1237,42 +1232,6 @@ if result.amplification > 1.5
     println("WARNING: Significant P-delta effects")
     println("Amplification factor: $(round(result.amplification, digits=2))")
 end
-```
-
-## Nonlinear Static Analysis
-
-Full Newton-Raphson with incremental loading—for pushover analysis and capacity curves.
-
-```julia
-result = solve!(model, :nonlinear; n_steps=20, max_iter=20, tol=1e-4)
-
-# Access results
-result.converged           # Did all steps converge?
-result.load_factors        # λ at each step [0, 0.05, 0.10, ...]
-result.displacements       # u at each step
-result.iterations_per_step # Iterations needed
-result.equilibrium_error   # Final residual at each step
-
-print_nonlinear_summary(result)
-
-# Extract capacity curve for plotting
-curve = capacity_curve(result)
-# curve.displacement  # Max displacement at each step
-# curve.load_factor   # Load level at each step
-
-# Alias for seismic assessment
-result = pushover!(model; n_steps=20)
-```
-
-**Example: Pushover capacity curve**
-
-```julia
-# Apply lateral load pattern
-model = Model(nodes, elements, [lateral_load_at_roof])
-result = solve!(model, :nonlinear; n_steps=20)
-
-curve = capacity_curve(result)
-# Plot: curve.displacement vs curve.load_factor
 ```
 
 ## Stability Check (Composite)
@@ -1288,7 +1247,7 @@ results.pdelta.amplification      # P-delta amplification
 
 # Quick summary
 println("Buckling λ₁ = ", results.buckling.load_factors[1])
-println("P-delta B₂ = ", results.pdelta.amplification)
+println("P-delta amplification = ", results.pdelta.amplification)
 ```
 
 ---

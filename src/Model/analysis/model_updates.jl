@@ -96,11 +96,6 @@ function _solve_pdelta!(model; max_iter::Int=10, tol::Float64=1e-3, verbose::Boo
     return solve_pdelta!(model; max_iter=max_iter, tol=tol, verbose=verbose)
 end
 
-# Nonlinear - delegates to solve_nonlinear!
-function _solve_nonlinear!(model; n_steps::Int=10, max_iter::Int=20, tol::Float64=1e-4, verbose::Bool=false)
-    return solve_nonlinear!(model; n_steps=n_steps, max_iter=max_iter, tol=tol, verbose=verbose)
-end
-
 # =============================================================================
 # update!  —  public API for property/load changes (topology unchanged)
 # =============================================================================

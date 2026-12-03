@@ -241,32 +241,24 @@ end
     end
 
     @testset "reported amplification is the tip-drift ratio" begin
-        # FINDING: PDeltaResult.amplification = max|u_final| / max|u_first| over
-        # ALL DOFs (translations and rotations mixed). Here the axial shortening
-        # (3.1 mm) exceeds the tip drift (1.1 mm) and does not amplify, so the
-        # reported value is 1.0 while the drift is amplified 1.986×.
+        # Regression: amplification used max|u| over ALL DOFs. Here the axial
+        # shortening (3.1 mm) exceeds the tip drift (1.1 mm) and does not
+        # amplify, so it reported 1.0 while the drift is amplified 1.986×. It is
+        # now the largest lateral (X, Y) translation, second / first order. The
+        # cubic first-order tip drift is exact, and the n = 8 second-order error
+        # is 1.0e-6 (table above), so 1e-5 holds with margin.
         P = 0.5P_e
         δ, res, _ = _nx_pdelta_tip(8, L, P, H)
         @test abs(δ / δ0 - δ_exact(P) / δ0) < 1e-4
-        @test_broken abs(res.amplification - δ / δ0) < 1e-3
+        @test abs(res.amplification - δ / δ0) < 1e-5
+        @test abs(res.amplification / (δ_exact(P) / δ0) - 1) < 1e-5
     end
 
-    @testset "solve_nonlinear! amplifies like a second-order analysis" begin
-        # FINDING: solve_nonlinear! uses the residual R = F − K u (linear
-        # internal force) with tangent K + Kg. Its fixed point is the FIRST-order
-        # solution K u = F; Kg only changes the iteration. With iteration matrix
-        # I − (K + Kg)⁻¹K, whose spectral radius is r/(1 − r) for the sway mode,
-        # it converges to δ0 for r < 1/2 and fails to converge for r ≥ 1/2.
-        # A geometrically nonlinear analysis at δ/L ~ 5e-4 must match the
-        # linearised beam-column to well within 5 %.
-        for r in (0.2, 0.5)
-            P = r * P_e
-            model, tip = _nx_column(16, L, :free; P, H)
-            res = solve_nonlinear!(model; n_steps = 10, tol = 1e-10)
-            δ = res.displacements[end][tip.globalID[1]]
-            println("solve_nonlinear! r = $r: converged = $(res.converged), δ/δ0 = $(round(δ / δ0, sigdigits = 6)), exact δ/δ0 = $(round(δ_exact(P) / δ0, sigdigits = 6))")
-            @test_broken res.converged && abs(δ / δ_exact(P) - 1) < 0.05
-        end
+    @testset "amplification is 1 when the first-order run has no sway" begin
+        # Axial load only: no lateral translation at first order, so no ratio
+        # is defined and the result is 1.0, not round-off / round-off.
+        _, res, _ = _nx_pdelta_tip(8, L, 0.5P_e, 0.0)
+        @test res.amplification == 1.0
     end
 end
 
