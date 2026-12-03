@@ -37,23 +37,34 @@ methods). The formulas above are that result with dF/dp = 0.
 
 const _FRAME_SEED_KEYS = (:E, :G, :A, :Ix, :Iy, :J, :Ay, :Az)
 const _SHELL_SEED_KEYS = (:thickness, :E)
+# Unit of each seed key (its dimension is checked) and the existing SI converter.
+const _FRAME_SEED_UNITS = (u"Pa", u"Pa", u"m^2", u"m^4", u"m^4", u"m^4", u"m^2", u"m^2")
+const _FRAME_SEED_TO_SI = (to_pascals, to_pascals, to_meters_squared, to_meters_fourth,
+                           to_meters_fourth, to_meters_fourth, to_meters_squared, to_meters_squared)
+const _SHELL_SEED_UNITS = (u"m", u"Pa")
+const _SHELL_SEED_TO_SI = (to_meters, to_pascals)
 
 """
     ParameterSeed(; nodes = (), frames = (), shells = (), factor = 0.0)
 
 One design parameter p, given as the derivative of the model inputs with respect to
-p at the current design (a direction in input space). Plain SI numbers per unit of p:
+p at the current design (a direction in input space). Seeds are Unitful quantities:
+each is d(input)/dp in the input's own dimension, so p is treated as dimensionless and
+every returned derivative is per unit of p. (To differentiate with respect to E in Pa,
+seed `E = 1.0u"Pa"`: the result is per Pa.) They are converted to SI here, once; a
+plain number or a wrong dimension throws.
 
-- `nodes`: `node => (dx, dy, dz)`, d(position)/dp in metres. A node moved by several
+- `nodes`: `node => (dx, dy, dz)`, d(position)/dp, lengths. A node moved by several
   elements moves once: list it once.
 - `frames`: `element => (; E = …, A = …)`, d(section property)/dp for that `Element`,
-  keys from `(:E, :G, :A, :Ix, :Iy, :J, :Ay, :Az)` in Pa, m², m⁴. Seeded per element
-  (not per `Section`: `Section` is immutable, so equal sections are indistinguishable);
-  a section group is a list of its elements. `G` is a separate property: seeding `E`
-  does not move `G`.
-- `shells`: `shell => (; thickness = …, E = …)` for `ShellTri3` elements, in m and Pa.
-- `factor`: dα/dp for the floor membrane factor α; used by
-  [`condense_floor_tangent`](@ref) only.
+  keys from `(:E, :G, :A, :Ix, :Iy, :J, :Ay, :Az)`: pressures for E and G, areas for A,
+  Ay and Az, length⁴ for Ix, Iy and J. Seeded per element (not per `Section`: `Section`
+  is immutable, so equal sections are indistinguishable); a section group is a list of
+  its elements. `G` is a separate property: seeding `E` does not move `G`.
+- `shells`: `shell => (; thickness = …, E = …)` for `ShellTri3` elements: a length and
+  a pressure.
+- `factor`: dα/dp for the floor membrane factor α (dimensionless, a plain `Real`); used
+  by [`condense_floor_tangent`](@ref) only.
 
 Objects are matched by identity (`===`). Seeding an object that is not in the model or
 floor passed later is an error, never a silent zero.
@@ -65,21 +76,22 @@ struct ParameterSeed
     factor::Float64
 end
 
-function ParameterSeed(; nodes = (), frames = (), shells = (), factor::Real = 0.0)
+function ParameterSeed(; nodes = (), frames = (), shells = (), factor = 0.0)
     ns = Tuple{Node, NTuple{3, Float64}}[]
     for pr in nodes
         v = pr.second
         length(v) == 3 || throw(ArgumentError("ParameterSeed: a node seed needs 3 components (dx, dy, dz); got $(length(v))."))
-        push!(ns, (pr.first, (Float64(v[1]), Float64(v[2]), Float64(v[3]))))
+        push!(ns, (pr.first, ntuple(c -> _seed_si(v[c], u"m", to_meters, "node", (:dx, :dy, :dz)[c]), 3)))
     end
     fs = Tuple{Element, NTuple{8, Float64}}[]
     for pr in frames
-        push!(fs, (pr.first, _named_seed(pr.second, _FRAME_SEED_KEYS, "frame")))
+        push!(fs, (pr.first, _named_seed(pr.second, _FRAME_SEED_KEYS, _FRAME_SEED_UNITS, _FRAME_SEED_TO_SI, "frame")))
     end
     ss = Tuple{ShellTri3, NTuple{2, Float64}}[]
     for pr in shells
-        push!(ss, (pr.first, _named_seed(pr.second, _SHELL_SEED_KEYS, "shell")))
+        push!(ss, (pr.first, _named_seed(pr.second, _SHELL_SEED_KEYS, _SHELL_SEED_UNITS, _SHELL_SEED_TO_SI, "shell")))
     end
+    factor isa Real || throw(ArgumentError("ParameterSeed: `factor` (dα/dp) is dimensionless; give a plain number, got $factor."))
     allunique(objectid(first(x)) for x in ns) || throw(ArgumentError("ParameterSeed: a node is listed more than once."))
     allunique(objectid(first(x)) for x in fs) || throw(ArgumentError("ParameterSeed: a frame element is listed more than once."))
     allunique(objectid(first(x)) for x in ss) || throw(ArgumentError("ParameterSeed: a shell element is listed more than once."))
@@ -90,12 +102,23 @@ function ParameterSeed(; nodes = (), frames = (), shells = (), factor::Real = 0.
     return seed
 end
 
-function _named_seed(nt::NamedTuple, keys_ok::NTuple{N, Symbol}, what) where {N}
+"""One seed component in SI: `x` must be a Quantity with the dimension of `unit`."""
+function _seed_si(x, unit, to_si, what, key)
+    x isa Unitful.Quantity || throw(ArgumentError(
+        "ParameterSeed: the $what seed :$key must be a Unitful quantity with the dimension " *
+        "of $unit (e.g. 1.0$unit); got the plain number $x."))
+    dimension(x) == dimension(unit) || throw(ArgumentError(
+        "ParameterSeed: the $what seed :$key must have the dimension of $unit; got $x."))
+    return Float64(to_si(x))
+end
+
+function _named_seed(nt::NamedTuple, keys_ok::NTuple{N, Symbol}, units, to_si, what) where {N}
     for k in keys(nt)
         k in keys_ok || throw(ArgumentError(
             "ParameterSeed: unknown $what seed key :$k; allowed keys are $(keys_ok)."))
     end
-    return ntuple(i -> Float64(get(nt, keys_ok[i], 0.0)), N)
+    return ntuple(i -> haskey(nt, keys_ok[i]) ?
+        _seed_si(nt[keys_ok[i]], units[i], to_si[i], what, keys_ok[i]) : 0.0, N)
 end
 
 # -----------------------------------------------------------------------------
@@ -117,7 +140,7 @@ function _require_tangent_backend()
 end
 
 # -----------------------------------------------------------------------------
-# Seed lookup
+# Seed lookup and per-call context
 # -----------------------------------------------------------------------------
 
 struct _SeedIndex
@@ -133,31 +156,76 @@ _SeedIndex(s::ParameterSeed) = _SeedIndex(
 const _ZERO3 = (0.0, 0.0, 0.0)
 _seed_of(idx::_SeedIndex, n::Node) = get(idx.nodes, n, _ZERO3)
 
-"""Throw unless every object a seed names is among `nodes` / `frames` / `shells`."""
-function _check_seed_targets(s::ParameterSeed, nodes, frames, shells, where_)
-    nset = IdDict{Any, Nothing}(n => nothing for n in nodes)
-    fset = IdDict{Any, Nothing}(e => nothing for e in frames)
-    sset = IdDict{Any, Nothing}(e => nothing for e in shells)
+_elem_nodes(el::ShellElement) = el.nodes
+_elem_nodes(el::AbstractElement) = (el.nodeStart, el.nodeEnd)
+
+"""
+Built once per call: object → position maps (seed targets are validated against them)
+and node → element adjacency, so the work per seed is proportional to the elements it
+touches, not to the model.
+"""
+struct _SensContext
+    node_pos::IdDict{Node, Int}
+    elems::Vector{AbstractElement}
+    elem_pos::IdDict{AbstractElement, Int}
+    adj::Vector{Vector{Int}}            # node position → positions in `elems`
+end
+
+function _SensContext(nodes, elems::Vector{AbstractElement})
+    node_pos = IdDict{Node, Int}()
+    for (i, n) in enumerate(nodes)
+        node_pos[n] = i
+    end
+    elem_pos = IdDict{AbstractElement, Int}()
+    adj = [Int[] for _ in eachindex(nodes)]
+    for (k, el) in enumerate(elems)
+        elem_pos[el] = k
+        for n in _elem_nodes(el)
+            i = get(node_pos, n, 0)
+            i == 0 && throw(ArgumentError(
+                "sensitivity: element (id :$(el.id)) has a node that is not in the node list."))
+            push!(adj[i], k)
+        end
+    end
+    return _SensContext(node_pos, elems, elem_pos, adj)
+end
+
+"""Throw unless every object the seed names is in `ctx`, then return the elements it
+touches (adjacent to a moved node, or seeded directly), each once."""
+function _touched_elements(ctx::_SensContext, s::ParameterSeed, where_)
     for (n, _) in s.nodes
-        haskey(nset, n) || throw(ArgumentError(
+        haskey(ctx.node_pos, n) || throw(ArgumentError(
             "ParameterSeed: a seeded node at $(_fmt_xyz(n)) is not a node of the $where_."))
     end
     for (e, _) in s.frames
-        haskey(fset, e) || throw(ArgumentError(
+        haskey(ctx.elem_pos, e) || throw(ArgumentError(
             "ParameterSeed: a seeded frame element (id :$(e.id)) is not in the $where_."))
     end
     for (e, _) in s.shells
-        haskey(sset, e) || throw(ArgumentError(
+        haskey(ctx.elem_pos, e) || throw(ArgumentError(
             "ParameterSeed: a seeded shell element (id :$(e.id)) is not in the $where_."))
     end
-    return nothing
+    ks = Int[]
+    for (n, dx) in s.nodes
+        dx == _ZERO3 || append!(ks, ctx.adj[ctx.node_pos[n]])
+    end
+    for (e, _) in s.frames
+        push!(ks, ctx.elem_pos[e])
+    end
+    for (e, _) in s.shells
+        push!(ks, ctx.elem_pos[e])
+    end
+    return unique!(sort!(ks))
 end
 
 """Relative tolerance for the stored-vs-recomputed element stiffness check. ENGINEERING
 JUDGMENT: the generic kernel and the Float64 workspace path differ only by round-off
-(~1e-15 relative); a larger gap means the model changed after it was processed."""
+(~1e-15 relative); a larger gap means the element changed after it was processed."""
 const _SENS_PRIMAL_RTOL = 1e-10
 
+"""Check one seeded (touched) element: its stored stiffness must match a fresh
+evaluation from its current geometry and properties. Only elements a seed touches are
+checked; this is not a whole-model staleness check."""
 function _check_primal_K(Kd, Kstored, what)
     Kv = _tangent_value.(Kd)
     norm(Kv .- Kstored) <= _SENS_PRIMAL_RTOL * norm(Kstored) || throw(ArgumentError(
@@ -171,19 +239,23 @@ end
 # (dK_e/dp) u_e per element
 # -----------------------------------------------------------------------------
 
-"""(dK_e/dp)·u_e of a frame element (12-vector), or `nothing` when the seed does not
-touch it."""
+"""(dK_e/dp)·u_e of a frame element (12-vector) for a seed that touches it."""
 function _dK_u_element(el::Element, idx::_SeedIndex, u::AbstractVector{Float64})
     dxs = _seed_of(idx, el.nodeStart); dxe = _seed_of(idx, el.nodeEnd)
-    dpr = get(idx.frames, el, nothing)
-    (dxs == _ZERO3 && dxe == _ZERO3 && dpr === nothing) && return nothing
-    dpr === nothing && (dpr = ntuple(_ -> 0.0, 8))
+    dpr = get(idx.frames, el, ntuple(_ -> 0.0, 8))
     props = _frame_section_props(el)
     for k in 1:8
         (dpr[k] != 0 && !isfinite(props[k])) && throw(ArgumentError(
             "sensitivity: frame element (id :$(el.id)) seeds :$(_FRAME_SEED_KEYS[k]), " *
             "which is infinite (Bernoulli–Euler); it has no derivative."))
     end
+    # Shear deformation is used only when both Ay and Az are finite (`natural_stiffness!`):
+    # with either infinite the element is Bernoulli–Euler and K does not depend on Ay, Az.
+    ((dpr[7] != 0 || dpr[8] != 0) && !(isfinite(props[7]) && isfinite(props[8]))) &&
+        throw(ArgumentError(
+            "sensitivity: frame element (id :$(el.id)) seeds a shear area while Ay or Az is " *
+            "infinite, so the element is Bernoulli–Euler and ignores both shear areas; the " *
+            "derivative would be a silent zero."))
     xs = _node_position_m(el.nodeStart); xe = _node_position_m(el.nodeEnd)
     d = xe .- xs
     if _frame_Y_aligned(d ./ norm(d))
@@ -202,51 +274,39 @@ function _dK_u_element(el::Element, idx::_SeedIndex, u::AbstractVector{Float64})
     return _tangent_part.(Kd * u[el.globalID])
 end
 
-"""(dK_e/dp)·u_e of a ShellTri3 (18-vector), or `nothing` when the seed does not touch it."""
+"""(dK_e/dp)·u_e of a ShellTri3 (18-vector) for a seed that touches it."""
 function _dK_u_element(el::ShellTri3, idx::_SeedIndex, u::AbstractVector{Float64})
     dX = map(n -> _seed_of(idx, n), el.nodes)
     ds = get(idx.shells, el, (0.0, 0.0))
-    (all(==(_ZERO3), dX) && ds == (0.0, 0.0)) && return nothing
     X = [_tangent_number(to_meters(el.nodes[a].position[c]), dX[a][c]) for a in 1:3, c in 1:3]
     Kd = _shell_K_global(el, X, _tangent_number(el.thickness, ds[1]), _tangent_number(el.E, ds[2]))
     _check_primal_K(Kd, el.K, "shell element (id :$(el.id))")
     return _tangent_part.(Kd * u[el.globalID])
 end
 
-"""Element types without a generic kernel: an error if the seed touches them."""
-function _dK_u_element(el::AbstractElement, idx::_SeedIndex, u::AbstractVector{Float64})
-    touched = el isa ShellElement ? any(n -> _seed_of(idx, n) != _ZERO3, el.nodes) :
-              (_seed_of(idx, el.nodeStart) != _ZERO3 || _seed_of(idx, el.nodeEnd) != _ZERO3)
-    touched && throw(ArgumentError(
-        "sensitivity: the parameter moves a node of a $(typeof(el)) (id :$(el.id)); " *
-        "derivatives are implemented for Element and ShellTri3 only."))
-    return nothing
-end
+"""Element types without a generic kernel: touching one is an error."""
+_dK_u_element(el::AbstractElement, ::_SeedIndex, ::AbstractVector{Float64}) = throw(ArgumentError(
+    "sensitivity: the parameter moves a node of a $(typeof(el)) (id :$(el.id)); " *
+    "derivatives are implemented for Element and ShellTri3 only."))
 
-_sens_frames(m::Model) = m.frame_elements
-_sens_shells(m::Model) = m.shell_elements
-_sens_frames(::ShellModel) = Element[]
-_sens_shells(m::ShellModel) = m.elements
-_sens_free_load(m::Model) = m.P[m.freeDOFs] .- m.Pf[m.freeDOFs]
-_sens_free_load(m::ShellModel) = m.P[m.freeDOFs]
+_sens_elements(m::Model) = AbstractElement[m.frame_elements; m.shell_elements]
+_sens_elements(m::ShellModel) = AbstractElement[m.elements...]
 
-"""Σ_e L_eᵀ (dK_e/dp) u_e over the whole model (length nDOFs)."""
-function _dK_u(model, s::ParameterSeed, u::Vector{Float64})
+"""
+Calls `f(globalID, (dK_e/dp)·u_e)` for each element seed `s` touches; together these
+are Σ_e L_eᵀ (dK_e/dp) u_e.
+"""
+function _foreach_dK_u(f, ctx::_SensContext, s::ParameterSeed, u::Vector{Float64})
     s.factor == 0 || throw(ArgumentError(
         "ParameterSeed: `factor` (the floor membrane factor α) applies to " *
         "condense_floor_tangent only; it is not a model parameter."))
-    _check_seed_targets(s, model.nodes, _sens_frames(model), _sens_shells(model), "model")
+    ks = _touched_elements(ctx, s, "model")
     idx = _SeedIndex(s)
-    r = zeros(model.nDOFs)
-    for el in _sens_frames(model)
-        v = _dK_u_element(el, idx, u)
-        v === nothing || (r[el.globalID] .+= v)
+    for k in ks
+        el = ctx.elems[k]
+        f(el.globalID, _dK_u_element(el, idx, u))
     end
-    for el in _sens_shells(model)
-        v = _dK_u_element(el, idx, u)
-        v === nothing || (r[el.globalID] .+= v)
-    end
-    return r
+    return nothing
 end
 
 """Throw for any load whose dF/dp is not implemented (every load but fixed nodal ones)."""
@@ -261,7 +321,7 @@ function _check_sensitivity_loads(model)
     return nothing
 end
 
-"""The factorization of the free-DOF stiffness held by a solved model, and u."""
+"""The factorization held by a solved model, its solution `model.u`, and the context."""
 function _sensitivity_state(model)
     _require_tangent_backend()
     model.processed || throw(ArgumentError("sensitivity: process! and solve! the model first."))
@@ -273,10 +333,10 @@ function _sensitivity_state(model)
         "sensitivity: the held factorization is not of the free-DOF stiffness (size " *
         "$(size(fact, 1)) vs $(length(model.freeDOFs)) free DOFs), e.g. a rigid-link " *
         "reduced system; not supported."))
+    length(model.u) == model.nDOFs || throw(ArgumentError(
+        "sensitivity: model.u has no solution for the current DOFs; call solve!(model) first."))
     _check_sensitivity_loads(model)
-    u = zeros(model.nDOFs)
-    u[model.freeDOFs] = fact \ _sens_free_load(model)
-    return fact, u
+    return fact, model.u, _SensContext(model.nodes, _sens_elements(model))
 end
 
 """
@@ -287,21 +347,26 @@ du/dp_j over all `nDOFs` (zero on fixed DOFs), from
 
     K du/dp_j = dF/dp_j − (dK/dp_j) u,     dF/dp_j = 0 (fixed nodal loads).
 
-Reuses the factorization `solve!` left in the model (one multi-RHS back-substitution;
-no new factorisation); u is recomputed from that factor and the current loads.
-Requires `using ForwardDiff`. Throws for loads other than `NodeForce`/`NodeMoment`, for
-seeds that name objects not in the model, for seeds on unsupported elements, and if an
-element's stored stiffness no longer matches its geometry (model changed after solving).
+The result is the derivative of the last-solved state: u is `model.u` and K is the
+factorization `solve!` left in the model (one multi-RHS back-substitution; no new
+factorisation). Each element a seed touches is checked against its current geometry
+and properties; no other element is checked, so after any change to the model,
+re-process and re-solve before calling this. Requires `using ForwardDiff`. Throws for
+loads other than `NodeForce`/`NodeMoment`, for seeds that name objects not in the
+model, for seeds on unsupported elements, and if a seeded element's stored stiffness
+does not match its current geometry and properties.
 """
 function displacement_tangent(model::Union{Model, ShellModel}, seeds::AbstractVector{ParameterSeed})
-    fact, u = _sensitivity_state(model)
-    free = model.freeDOFs
-    rhs = zeros(length(free), length(seeds))
+    fact, u, ctx = _sensitivity_state(model)
+    rhs = zeros(model.nDOFs, length(seeds))
     for (j, s) in enumerate(seeds)
-        rhs[:, j] .= .-(_dK_u(model, s, u)[free])     # dF/dp − (dK/dp) u with dF/dp = 0
+        _foreach_dK_u(ctx, s, u) do gid, v
+            @views rhs[gid, j] .-= v                  # dF/dp − (dK/dp) u with dF/dp = 0
+        end
     end
+    free = model.freeDOFs
     du = zeros(model.nDOFs, length(seeds))
-    du[free, :] = fact \ rhs
+    du[free, :] = fact \ rhs[free, :]
     return du
 end
 
@@ -313,19 +378,29 @@ entry j is the part of dJ/dp_j that flows through u,
 
     K λ = ∂J/∂u,      dJ/dp_j = λᵀ (dF/dp_j − (dK/dp_j) u),     dF/dp_j = 0,
 
-with one back-substitution for λ on the model's factor (K is symmetric). `dJdu` is
-∂J/∂u over all `nDOFs`; its fixed-DOF entries do not matter (u is fixed there). An
-explicit dependence of J on p (∂J/∂p) is not included: add it. Same requirements and
-errors as [`displacement_tangent`](@ref).
+with one back-substitution for λ on the model's factor (K is symmetric), and
+λᵀ (dK/dp_j) u accumulated element by element, Σ_e λ_eᵀ (dK_e/dp_j) u_e, over the
+elements seed j touches. `dJdu` is ∂J/∂u over all `nDOFs`; its fixed-DOF entries do not
+matter (u is fixed there). An explicit dependence of J on p (∂J/∂p) is not included:
+add it. Same state, requirements and errors as [`displacement_tangent`](@ref).
 """
 function displacement_adjoint(model::Union{Model, ShellModel}, dJdu::AbstractVector{<:Real},
                               seeds::AbstractVector{ParameterSeed})
     length(dJdu) == model.nDOFs || throw(DimensionMismatch(
         "displacement_adjoint: dJdu has length $(length(dJdu)); the model has $(model.nDOFs) DOFs."))
-    fact, u = _sensitivity_state(model)
+    fact, u, ctx = _sensitivity_state(model)
     free = model.freeDOFs
-    λ = fact \ Vector{Float64}(dJdu[free])
-    return [-dot(λ, _dK_u(model, s, u)[free]) for s in seeds]
+    λ = zeros(model.nDOFs)                            # zero on fixed DOFs
+    λ[free] = fact \ Vector{Float64}(dJdu[free])
+    out = zeros(length(seeds))
+    for (j, s) in enumerate(seeds)
+        acc = Ref(0.0)
+        _foreach_dK_u(ctx, s, u) do gid, v
+            acc[] -= dot(view(λ, gid), v)
+        end
+        out[j] = acc[]
+    end
+    return out
 end
 
 # -----------------------------------------------------------------------------
@@ -336,17 +411,22 @@ end
     condense_floor_tangent(fc::FloorCondensation, elements, seeds::AbstractVector{ParameterSeed})
         -> Vector{Matrix{Float64}}
 
-dS/dp_j of a floor condensation `fc = condense_floor(elements, retained; factor = α)`.
-With W = K_ii⁻¹ K_ib and K_ii symmetric,
+dS/dp_j of a floor condensation `fc`, from `condense_floor(elements, retained; factor = α)`
+or `scaled_floor_stiffness(elements, retained, α)`. With W = K_ii⁻¹ K_ib and K_ii
+symmetric,
 
-    dS/dp = dK_bb − dK_ibᵀ W − Wᵀ dK_ib + Wᵀ dK_ii W
+    dS/dp = dK_bb − dK_ibᵀ W − Wᵀ dK_ib + Wᵀ dK_ii W  =  Zᵀ dK Z,    Z = [I; −W]
 
 (differentiate S = K_bb − K_ibᵀ K_ii⁻¹ K_ib, using d(K_ii⁻¹) = −K_ii⁻¹ dK_ii K_ii⁻¹).
 W comes from the factor `fc.F` held by `fc` (|b| back-substitutions, no new
 factorisation); dK is assembled from dual evaluations of `_floor_element_K!` over the
-elements each seed touches. Seeds: floor node coordinates (horizontal floors only, and
-in-plane: dz = 0), `ShellTri3` thickness and E, and `factor` (dα/dp). For α alone,
-dS/dα = S(α)/α = S(1), since S is homogeneous of degree one in α.
+elements each seed touches, and only the rows of Z at their DOFs enter the product.
+
+Seeds: floor node coordinates (horizontal floors only, and in-plane: dz = 0),
+`ShellTri3` thickness and E, and `factor` (dα/dp). K is linear in α, so S is
+homogeneous of degree one in α and dS/dα = S(1); a condensation held at factor α_F
+and scaled to α (`scaled_floor_stiffness`, decoupled floors only) has
+S = (α/α_F)·S(α_F), and its derivative is that ratio times the derivative at α_F.
 
 Requires `using ForwardDiff`. Throws if `fc` is not the condensation of `elements` at
 their current data (checked by recomputing S from `fc.F`), for frame seeds, for
@@ -359,30 +439,43 @@ function condense_floor_tangent(fc::FloorCondensation, elements::AbstractVector,
     nodes, _, conn, coords = _floor_topology(elements)
     (length(nodes) == length(fc.nodes) && all(a === b for (a, b) in zip(nodes, fc.nodes))) ||
         throw(ArgumentError("condense_floor_tangent: `elements` are not the floor `fc` was condensed from."))
-    rel = coords .- coords[:, 1]
-    α = fc.F_factor
+    rel = coords .- coords[:, 1]       # the floor kernel uses coordinate differences only
+    αF = fc.F_factor
+    r = fc.factor / αF                 # S(fc) = r·S(α_F); r ≠ 1 only from scaled_floor_stiffness
+    (r == 1 || fc.decoupled) || throw(ArgumentError(
+        "condense_floor_tangent: a scaled condensation of a coupled floor is not valid."))
     e1, e2 = fc.e1, fc.e2
     bd, id = fc.bdofs, fc.idofs
     nb = length(bd)
+    n = 2 * length(nodes)
 
-    # W = K_ii⁻¹ K_ib from the held factor, and a check that fc matches the elements now.
-    W = fc.F === nothing ? zeros(0, nb) : fc.F \ Matrix(fc.K_ib)
+    # Z = [I; −W] over all floor DOFs, W = K_ii⁻¹ K_ib from the held factor.
+    Z = zeros(n, nb)
+    for (p, g) in enumerate(bd)
+        Z[g, p] = 1.0
+    end
+    isempty(id) || (Z[id, :] .= .-(fc.F \ Matrix(fc.K_ib)))
+
+    # S at α_F from the elements now, checked against fc (whole floor, once per call).
     As = Matrix{Float64}[_floor_AB(el)[1] for el in elements]
-    K = _assemble_floor_membrane(rel, conn, As, α, e1, e2)
-    S_now = Matrix(K[bd, bd]) .- transpose(Matrix(K[id, bd])) * W
-    norm(S_now .- fc.S) <= _SENS_PRIMAL_RTOL * norm(fc.S) || throw(ArgumentError(
+    K = _assemble_floor_membrane(rel, conn, As, αF, e1, e2)
+    S_now = transpose(Z) * (K * Z)
+    S_now .= 0.5 .* (S_now .+ transpose(S_now))
+    norm(r .* S_now .- fc.S) <= _SENS_PRIMAL_RTOL * norm(fc.S) || throw(ArgumentError(
         "condense_floor_tangent: `fc` is not the condensation of `elements` at their current " *
         "coordinates, properties and factor (relative difference " *
-        "$(norm(S_now .- fc.S) / norm(fc.S))). Condense again."))
+        "$(norm(r .* S_now .- fc.S) / norm(fc.S))). Condense again."))
+    S1 = S_now ./ αF                   # dS/dα
 
+    ctx = _SensContext(nodes, AbstractElement[elements...])
     horizontal = fc.normal == (0.0, 0.0, 1.0)
     T = typeof(_tangent_number(0.0, 0.0))
     ws = _FloorElemWS(T)
-    n = 2 * length(nodes)
+    loc = zeros(Int, n)                # floor DOF → row in the touched block (0 = none)
     out = Vector{Matrix{Float64}}(undef, length(seeds))
     for (j, s) in enumerate(seeds)
         isempty(s.frames) || throw(ArgumentError("condense_floor_tangent: frame seeds do not apply to a floor."))
-        _check_seed_targets(s, nodes, (), elements, "floor")
+        ks = _touched_elements(ctx, s, "floor")
         idx = _SeedIndex(s)
         for (nd, dx) in s.nodes
             dx == _ZERO3 && continue
@@ -393,36 +486,40 @@ function condense_floor_tangent(fc::FloorCondensation, elements::AbstractVector,
                 "condense_floor_tangent: the seed moves the node at $(_fmt_xyz(nd)) out of " *
                 "the floor plane (dz ≠ 0); the condensation is defined for a planar floor only."))
         end
-        d1 = _seed_of(idx, nodes[1])                 # rel is measured from nodes[1]
-        I = Int[]; J = Int[]; V = Float64[]
-        for (k, tri) in enumerate(conn)
+        # Touched DOFs and the dense block of dK on them, at α_F (α held fixed here).
+        dofs = Int[]
+        for k in ks, a in conn[k], sa in 1:2
+            g = 2a - 2 + sa
+            loc[g] == 0 || continue
+            push!(dofs, g); loc[g] = length(dofs)
+        end
+        dKt = zeros(length(dofs), length(dofs))
+        for k in ks
             el = elements[k]
-            dX = ntuple(a -> _seed_of(idx, nodes[tri[a]]), 3)
-            dsh = el isa ShellTri3 ? get(idx.shells, el, (0.0, 0.0)) : (0.0, 0.0)
-            touched = s.factor != 0 || dsh != (0.0, 0.0) || any(!=(d1), dX)
-            touched || continue
             el isa ShellTri3 || throw(ArgumentError(
                 "condense_floor_tangent: element $k is a $(typeof(el)); derivatives are " *
                 "implemented for ShellTri3 floors only."))
-            rel_e = [_tangent_number(rel[c, tri[a]], dX[a][c] - d1[c]) for c in 1:3, a in 1:3]
+            tri = conn[k]
+            dX = ntuple(a -> _seed_of(idx, nodes[tri[a]]), 3)
+            dsh = get(idx.shells, el, (0.0, 0.0))
+            rel_e = [_tangent_number(rel[c, tri[a]], dX[a][c]) for c in 1:3, a in 1:3]
             A = _shell_membrane_A(_tangent_number(el.thickness, dsh[1]),
                                   _tangent_number(el.E, dsh[2]), el.ν)
-            Kf = _floor_element_K!(ws, rel_e, (1, 2, 3), A, _tangent_number(α, s.factor), e1, e2)
+            Kf = _floor_element_K!(ws, rel_e, (1, 2, 3), A, αF, e1, e2)
             @inbounds for b in 1:3, sb in 1:2, a in 1:3, sa in 1:2
-                push!(I, 2tri[a] - 2 + sa); push!(J, 2tri[b] - 2 + sb)
-                push!(V, _tangent_part(Kf[2a - 2 + sa, 2b - 2 + sb]))
+                dKt[loc[2tri[a] - 2 + sa], loc[2tri[b] - 2 + sb]] +=
+                    _tangent_part(Kf[2a - 2 + sa, 2b - 2 + sb])
             end
         end
-        dK = sparse(I, J, V, n, n)
-        dS = Matrix(dK[bd, bd])
-        if !isempty(id)
-            dK_ib = Matrix(dK[id, bd])
-            dS .+= .-(transpose(dK_ib) * W) .- transpose(W) * dK_ib .+ transpose(W) * (dK[id, id] * W)
-        end
-        @inbounds for c in axes(dS, 2), r in 1:(c - 1)       # symmetric analytically
-            v = 0.5 * (dS[r, c] + dS[c, r]); dS[r, c] = v; dS[c, r] = v
+        Zt = Z[dofs, :]
+        dS = transpose(Zt) * (dKt * Zt)
+        dS .*= r
+        s.factor == 0 || (dS .+= s.factor .* S1)
+        @inbounds for c in axes(dS, 2), q in 1:(c - 1)       # symmetric analytically
+            v = 0.5 * (dS[q, c] + dS[c, q]); dS[q, c] = v; dS[c, q] = v
         end
         out[j] = dS
+        loc[dofs] .= 0
     end
     return out
 end

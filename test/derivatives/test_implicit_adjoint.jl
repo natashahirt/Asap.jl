@@ -64,14 +64,14 @@ function _aj_model(p)
 end
 
 function _aj_seeds(h)
-    return [ParameterSeed(frames = [c => (; E = 1.0) for c in h.cols]),
-            ParameterSeed(frames = [h.beams[1] => (; Ix = 1.0)]),
-            ParameterSeed(shells = [s => (; thickness = 1.0) for s in h.shells]),
-            ParameterSeed(nodes = [h.top[2, 2] => (0.0, 0.0, 1.0)]),
-            ParameterSeed(nodes = [h.top[3, 1] => (0.0, 1.0, 0.0)]),
-            ParameterSeed(frames = [b => (; Ay = 1.0) for b in h.beams]),
-            ParameterSeed(frames = [c => (; G = 1.0) for c in h.cols]),
-            ParameterSeed(shells = [s => (; E = 1.0) for s in h.shells])]
+    return [ParameterSeed(frames = [c => (; E = 1.0u"Pa") for c in h.cols]),
+            ParameterSeed(frames = [h.beams[1] => (; Ix = 1.0u"m^4")]),
+            ParameterSeed(shells = [s => (; thickness = 1.0u"m") for s in h.shells]),
+            ParameterSeed(nodes = [h.top[2, 2] => (0.0, 0.0, 1.0) .* u"m"]),
+            ParameterSeed(nodes = [h.top[3, 1] => (0.0, 1.0, 0.0) .* u"m"]),
+            ParameterSeed(frames = [b => (; Ay = 1.0u"m^2") for b in h.beams]),
+            ParameterSeed(frames = [c => (; G = 1.0u"Pa") for c in h.cols]),
+            ParameterSeed(shells = [s => (; E = 1.0u"Pa") for s in h.shells])]
 end
 
 @testset "Adjoint sensitivities dJ/dp" begin
