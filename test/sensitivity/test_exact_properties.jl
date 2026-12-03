@@ -176,19 +176,9 @@ function _sx_ss_plate(n, a; t, E, ν)
     return _sx_unionjack(xs, xs; t, E, ν, dofs)
 end
 
-"""Navier double series for the centre deflection of a simply supported square
-plate under uniform load q: w = α q a⁴ / D with
-α = (16/π⁶) Σ_{m,n odd} sin(mπ/2) sin(nπ/2) / (m n (m² + n²)²)
-(Timoshenko & Woinowsky-Krieger, Theory of Plates and Shells, 2nd ed., §30,
-Navier solution of the simply supported rectangular plate, specialised to a = b
-and evaluated at the centre)."""
-function _sx_navier_alpha(; nmax = 401)
-    s = 0.0
-    for m in 1:2:nmax, n in 1:2:nmax
-        s += (-1)^((m - 1) ÷ 2 + (n - 1) ÷ 2) / (m * n * (m^2 + n^2)^2)
-    end
-    return 16 / π^6 * s
-end
+# Navier series (Kirchhoff and Mindlin): one shared definition with
+# test/elements/shell/test_plate_analytical.jl.
+@isdefined(navier_ss_udl_center) || include(joinpath(@__DIR__, "..", "navier_plate.jl"))
 
 # =============================================================================
 
@@ -390,7 +380,7 @@ end
         # JUDGMENT: the book page was not available to confirm 0.00406; the series
         # itself is the standard Navier solution and is what the FE result is
         # compared with.
-        α_ref = _sx_navier_alpha()
+        α_ref = navier_ss_udl_center(1.0, 1.0, 1.0, 1.0)   # Kirchhoff α = w D / (q a⁴)
         @test abs(α_ref - 0.00406) < 5e-6
         # Thin plate (t/a = 1/200) so the Mindlin-vs-Kirchhoff difference
         # (relative O((t/a)²) ≈ 1e-4 for hard simple support) is far below the 1 %

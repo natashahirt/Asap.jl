@@ -9,7 +9,24 @@ Analytical Solutions Implemented:
 1. Simply Supported Square Plate - Uniform Load (Navier/Felippa-Bergan)
 2. Simply Supported Square Plate - Concentrated Load (Felippa-Bergan)
 3. Clamped Circular Plate - Uniform Load
-4. Simply Supported Rectangular Plate - Uniform Load (Lévy solution)
+4. Simply Supported Rectangular Plate - Uniform Load (Navier series)
+
+Uniform-load references are the Navier series in test/navier_plate.jl, for the
+Reissner–Mindlin plate with κ = 5/6 (the theory ShellTri3 discretises: DSG shear,
+κ = 5/6 default). Several plates here are thick (t/L = 0.1, 0.2), where the
+Kirchhoff value is 5–21 % stiffer than the Mindlin one; comparing ShellTri3 with
+Kirchhoff there measures plate theory, not the element.
+
+Tolerances. e = w_FE / w_ref − 1. Windows were written down before the FE runs
+from this error model (ENGINEERING JUDGMENT on the constants):
+- bending discretisation e_bend = C (h/L)² with |C| ≤ 2. The union-jack thin
+  plate sweep in test/sensitivity/test_exact_properties.jl gives C ≈ 0.6; the
+  single-diagonal meshes here are allowed three times that.
+- Lyly–Stenberg–Vihinen stabilisation scales the element shear stiffness by
+  t²/(t² + α h²), α = 5/18, h² = 2A. That adds about
+  e_stab ≈ s/(1+s) · α (h/t)², s = (Mindlin − Kirchhoff)/Kirchhoff from the series,
+  and vanishes as h → 0 (O(h²), same rate as e_bend). For thin plates
+  s ∝ (t/L)², so e_stab ≈ 5.19 α (h/L)² independently of t (square plate).
 
 References:
 [1] Felippa & Bergan, "A Triangular Plate Bending Element Based on an 
@@ -212,15 +229,19 @@ end
 Analytical Solutions
 ==============================================================================#
 
-"""
-    analytical_ss_square_udl(p, L, E, ν, t)
+@isdefined(navier_ss_udl_center) || include(joinpath(@__DIR__, "..", "..", "navier_plate.jl"))
 
-Analytical center deflection for simply supported square plate under uniform load.
-From Felippa & Bergan 1986, Table 3.
 """
-function analytical_ss_square_udl(p::Float64, L::Float64, E::Float64, ν::Float64, t::Float64)
+    mindlin_ss_udl(p, a, b, E, ν, t; κ = 5/6)
+
+Centre deflection (negative = downward) of a hard simply supported a × b
+Reissner–Mindlin plate under uniform pressure p: Navier series of
+test/navier_plate.jl with G = E/(2(1+ν)).
+"""
+function mindlin_ss_udl(p::Float64, a::Float64, b::Float64, E::Float64, ν::Float64, t::Float64; κ::Float64 = 5/6)
     D = E * t^3 / (12 * (1 - ν^2))
-    return -4.06235e-3 * p * L^4 / D
+    G = E / (2 * (1 + ν))
+    return -navier_ss_udl_center(p, a, b, D; κGt = κ * G * t)
 end
 
 """
@@ -247,28 +268,6 @@ function analytical_clamped_circular_udl(q::Float64, a::Float64, E::Float64, ν:
     return -q * a^4 / (64 * D) * (1 + 16/5/(1 - ν) * t^2 / a^2)
 end
 
-"""
-    analytical_ss_rectangular_udl(p, a, b, E, ν, t)
-
-Analytical center deflection for simply supported rectangular plate under uniform load.
-Uses Navier double-series solution (truncated to n_terms).
-a = length in x, b = length in y (b ≥ a for aspect ratio ≥ 1)
-"""
-function analytical_ss_rectangular_udl(p::Float64, a::Float64, b::Float64, E::Float64, ν::Float64, t::Float64; n_terms::Int=20)
-    D = E * t^3 / (12 * (1 - ν^2))
-    
-    w = 0.0
-    for m in 1:2:n_terms  # Odd m only (symmetry)
-        for n in 1:2:n_terms  # Odd n only
-            coeff = 16 * p / (π^6 * D * m * n)
-            denom = (m^2 / a^2 + n^2 / b^2)^2
-            w += coeff / denom
-        end
-    end
-    
-    return -w  # Negative = downward
-end
-
 #=============================================================================
 Test Suites
 ==============================================================================#
@@ -286,8 +285,10 @@ Test Suites
         # Load scaled by thickness ratio (numerical stability)
         p = 1.0 * tL_ratio
         
-        # Analytical solution
-        w_analytical = analytical_ss_square_udl(p, L, E, ν, t)
+        # The Kirchhoff series reproduces the Felippa & Bergan coefficient 4.06235e-3.
+        @test isapprox(navier_ss_udl_center(1.0, 1.0, 1.0, 1.0), 4.06235e-3; atol = 1e-8)
+        # Thick plate (t/L = 0.1): Mindlin reference, 5.18 % above Kirchhoff.
+        w_analytical = mindlin_ss_udl(p, L, L, E, ν, t)
         
         @info "Simply Supported Square Plate - Uniform Load"
         @info "  L=$L, t=$t, E=$E, ν=$ν, p=$p"
@@ -310,12 +311,12 @@ Test Suites
             @info "  n=$n: w=$w_center, accuracy=$(round(accuracy, digits=2))%"
         end
         
-        # Convergence check: results should improve with mesh refinement
-        # and final result should be > 90% of analytical
-        @test results[end] > 90.0
-        @test results[end] < 115.0  # Not overshooting too much
+        # n = 16 (h = 0.625, h/t = 0.625): e_bend ≤ 2/16² = 0.78 %, e_stab ≈
+        # 0.0518/1.0518 · (5/18) · 0.625² = 0.53 %  →  |e| ≤ 2 %.
+        # (Was 90–115 % of the Kirchhoff value, i.e. 85.6–109.3 % of Mindlin.)
+        @test abs(results[end] - 100) <= 2.0
         
-        # Verify monotonic convergence (toward 100%)
+        # Error shrinks with refinement
         @test abs(results[end] - 100) < abs(results[1] - 100)
     end
     
@@ -364,10 +365,15 @@ Test Suites
             accuracy = w_center / w_analytical * 100
             @info "  n=$n: w=$w_center, accuracy=$(round(accuracy, digits=2))%"
             
-            # Concentrated loads require finer mesh; accept lower accuracy
-            if n >= 16
-                @test accuracy > 70.0
-                @test accuracy < 130.0
+            # Thin plate (t/L = 1e-4): the Mindlin shear term is ~1e-8 of the
+            # Kirchhoff value, so Kirchhoff is the reference. ENGINEERING JUDGMENT
+            # windows (the point-load error constant is not known a priori; the
+            # stabilisation alone adds ~1 % at n = 16): |e| ≤ 5 % at n = 16,
+            # ≤ 3 % at n = 32. (Was 70–130 % for both.)
+            if n == 16
+                @test abs(accuracy - 100) <= 5.0
+            elseif n == 32
+                @test abs(accuracy - 100) <= 3.0
             end
         end
     end
@@ -380,7 +386,8 @@ Test Suites
         t = 0.5   # Thickness
         p = 1.0   # Pressure
         
-        w_analytical = analytical_ss_rectangular_udl(p, a, b, E, ν, t)
+        # t/a = 0.1: Mindlin reference, 3.21 % above Kirchhoff (α_K = 0.010129 q a⁴/D).
+        w_analytical = mindlin_ss_udl(p, a, b, E, ν, t)
         
         @info "Simply Supported Rectangular Plate (2:1) - Uniform Load"
         @info "  a=$a, b=$b, t=$t, p=$p"
@@ -464,8 +471,11 @@ Test Suites
         
         @info "  FEM w_center = $w_center, accuracy = $(round(accuracy, digits=2))%"
         
-        @test accuracy > 85.0
-        @test accuracy < 115.0
+        # h = 0.625 = a/8, h/t = 1.25: e_bend ≤ 2/64 = 3.1 %, e_stab ≈
+        # 0.0321/1.0321 · (5/18) · 1.25² = 1.35 %  →  |e| ≤ 5 %.
+        # (Was 85–115 % of the sign-less series 0.011359 q a⁴/D, i.e.
+        # 91.5–123.8 % of the Mindlin value.)
+        @test abs(accuracy - 100) <= 5.0
     end
 
 end
@@ -479,7 +489,9 @@ end
     t = 1.0  # 10% thickness ratio
     p = 0.1
     
-    w_analytical = analytical_ss_square_udl(p, L, E, ν, t)
+    # t/L = 0.1: Mindlin reference (5.18 % above Kirchhoff). The old comment
+    # "converges to ~5 % offset from classical thin plate theory" was this gap.
+    w_analytical = mindlin_ss_udl(p, L, L, E, ν, t)
     
     @info "Mesh Convergence Study"
     @info "  Target: w_analytical = $w_analytical"
@@ -507,23 +519,19 @@ end
         # Error should decrease with mesh refinement
         @test errors[end] < errors[1]
         
-        # At n=8, error should be < 10%
+        # e_bend ≤ 2/n², e_stab ≈ 0.0492 · (5/18) · (10/n)²: n = 8: 3.1 + 2.1 %,
+        # n = 16: 0.78 + 0.53 %, n = 32: 0.20 + 0.13 %.
+        # (Was < 10, 5, 6 % against Kirchhoff.)
         idx_8 = findfirst(==(8), mesh_sizes)
-        @test errors[idx_8] < 10.0
-        
-        # At n=16, error should be < 5%
+        @test errors[idx_8] <= 5.0
         idx_16 = findfirst(==(16), mesh_sizes)
-        @test errors[idx_16] < 5.0
-        
-        # At n=32, error should be < 6% (element converges to ~5% offset from classical thin plate theory)
+        @test errors[idx_16] <= 1.5
         idx_32 = findfirst(==(32), mesh_sizes)
-        if !isnothing(idx_32)
-            @test errors[idx_32] < 6.0
-        end
+        @test errors[idx_32] <= 0.4
     end
     
     @info "\nRecommended mesh density:"
-    @info "  - Preliminary design: 4×4 per bay (error ~15%)"
+    @info "  - Preliminary design: 4×4 per bay (error ~10%)"
     @info "  - Standard analysis: 8×8 per bay (error <10%)"
     @info "  - Detailed analysis: 16×16 per bay (error <5%)"
 end
@@ -544,7 +552,7 @@ end
         t = L * ratio
         n = 16  # Fixed mesh
         
-        w_analytical = analytical_ss_square_udl(p, L, E, ν, t)
+        w_analytical = mindlin_ss_udl(p, L, L, E, ν, t)
         
         nodes, elements = create_square_mesh(L, n, E, ν, t)
         fixed_dofs = apply_simply_supported_bc(nodes, L, n; hard=true)
@@ -556,15 +564,12 @@ end
         
         @info "  t/L=$(ratio): accuracy=$(round(accuracy, digits=1))%"
         
-        # For very thin plates, may have some numerical issues
-        # Thick plates (t/L > 0.1) include shear effects not in classical theory
-        if ratio >= 0.01 && ratio <= 0.1
-            @test accuracy > 80.0
-            @test accuracy < 115.0
-        elseif ratio > 0.1
-            # Thick plates: allow more deviation (shear deformation effects)
-            @test accuracy > 80.0
-            @test accuracy < 130.0  # Shear adds flexibility
-        end
+        # Mindlin reference for every ratio (it tends to Kirchhoff as t/L → 0,
+        # and is 0.05 / 1.3 / 5.2 / 20.7 % above it at t/L = 0.01 / 0.05 / 0.1 / 0.2).
+        # n = 16, h/L = 1/16: e_bend ≤ 0.78 %, e_stab ≤ 5.19 · (5/18) / 256 = 0.56 %
+        # →  |e| ≤ 2 % at every ratio, t/L = 0.001 included (DSG + stabilisation
+        # is meant to be locking-free). (Was 80–115 % / 80–130 % of Kirchhoff,
+        # t/L = 0.001 unchecked.)
+        @test abs(accuracy - 100) <= 2.0
     end
 end
