@@ -261,6 +261,13 @@ end
         @test isnan(res.amplification)
     end
 
+    @testset "amplification is NaN for a model with no free DOFs" begin
+        a = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
+        b = Node([0.0u"m", 0.0u"m", 3.0u"m"], :fixed)
+        m = Model([a, b], [Element(a, b, _nx_section())], [NodeForce(b, [1.0e3, 0.0, -1.0e5] .* u"N")])
+        @test isnan(solve_pdelta!(m).amplification)
+    end
+
     @testset "no-sway guard holds on a tall symmetric frame (round-off sway)" begin
         # Regression (critic, 3 Dec 2026): a 30-storey 2×2-bay frame, columns in
         # 10 elements, A = 1 m², gravity only. Round-off sway reaches 1.4e-12 of

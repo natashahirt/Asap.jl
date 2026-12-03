@@ -88,7 +88,7 @@ function solve_pdelta!(model::FrameModel;
     n_free = length(idx)
     
     if n_free == 0
-        return PDeltaResult(true, 0, 1.0, 0.0)
+        return PDeltaResult(true, 0, NaN, 0.0)   # no free DOFs: no sway, ratio undefined
     end
     
     # Store first-order displacement for amplification calculation
@@ -173,7 +173,7 @@ function solve_pdelta!(model::Model;
     n_free = length(idx)
     
     if n_free == 0
-        return PDeltaResult(true, 0, 1.0, 0.0)
+        return PDeltaResult(true, 0, NaN, 0.0)   # no free DOFs: no sway, ratio undefined
     end
     
     u_first = copy(model.u)
