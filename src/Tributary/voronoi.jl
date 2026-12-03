@@ -18,7 +18,7 @@ Tributary area result for a single vertex (column location).
 - `polygon::Vector{NTuple{2, Float64}}`: Tributary polygon vertices (CCW, meters)
 - `area::Float64`: Tributary area in m²
 - `position::Symbol`: where the column sits on the floor, within the
-  on-boundary tolerance (`1e-9 ×` coordinate extent): `:corner` at a floor
+  on-boundary tolerance (`1e-9 ×` the floor's bounding-box size): `:corner` at a floor
   vertex where the boundary turns (convex or re-entrant; a vertex where the
   boundary runs straight on is not a corner), `:edge` elsewhere on the
   boundary, `:interior` strictly inside. A re-entrant corner is `:corner`;
@@ -63,8 +63,8 @@ its area is still exact.
   or, without `floor_boundary`, fewer than 3 non-collinear columns;
 - a column outside the floor: no slab connects it to this floor, so giving it
   the floor points nearest to it would move load onto a column that cannot
-  carry it. Columns on the boundary (within `1e-9 × coordinate extent`) are
-  edge or corner columns and get their correct cell;
+  carry it. Columns on the boundary (within `1e-9 ×` the floor's
+  bounding-box size) are edge or corner columns and get their correct cell;
 - two columns closer than that tolerance (their bisector is undefined).
 
 # Returns
@@ -82,31 +82,40 @@ function compute_voronoi_tributaries(
             throw(ArgumentError("column $i has a non-finite coordinate: $p"))
     end
 
-    if isnothing(floor_boundary)
-        hull = n >= 3 ? vertices[DT.get_vertices(DT.convex_hull(vertices))[1:end-1]] : vertices
-        floor = _ensure_ccw(_check_polygon(hull, "convex hull of the columns (no floor_boundary given)"))
+    # Work in a local frame with its origin at the floor's bounding-box
+    # minimum, so every tolerance and shoelace sum scales with the floor's own
+    # size, not with how far the floor sits from the global origin.
+    raw, what = if isnothing(floor_boundary)
+        (n >= 3 ? vertices[DT.get_vertices(DT.convex_hull(vertices))[1:end-1]] : vertices,
+         "convex hull of the columns (no floor_boundary given)")
     else
-        boundary_pts = _extract_boundary_points(floor_boundary)
-        floor = _ensure_ccw(_check_polygon(boundary_pts, "floor boundary"))
+        (_extract_boundary_points(floor_boundary), "floor boundary")
     end
+    all(v -> isfinite(v[1]) && isfinite(v[2]), raw) ||
+        throw(ArgumentError("$what has a non-finite vertex coordinate: $raw"))
+    o = (minimum(first, raw), minimum(last, raw))
+    shift(v) = (v[1] - o[1], v[2] - o[2])
+    unshift(v) = (v[1] + o[1], v[2] + o[2])
+    floor = _ensure_ccw(_check_polygon(map(shift, raw), what))
+    cols = map(shift, vertices)
 
-    tol = 1e-9 * _coordinate_extent(floor, vertices)
-    for (i, p) in enumerate(vertices)
+    tol = 1e-9 * _coordinate_extent(floor)
+    for (i, p) in enumerate(cols)
         _on_polygon_boundary(p, floor, tol) || _point_in_polygon(p, floor) ||
-            throw(ArgumentError("column $i at $p lies outside the floor boundary"))
+            throw(ArgumentError("column $i at $(vertices[i]) lies outside the floor boundary"))
     end
     for i in 1:n, j in (i + 1):n
-        hypot(vertices[j][1] - vertices[i][1], vertices[j][2] - vertices[i][2]) > tol ||
+        hypot(cols[j][1] - cols[i][1], cols[j][2] - cols[i][2]) > tol ||
             throw(ArgumentError("columns $i and $j coincide (at $(vertices[i]) and " *
                                 "$(vertices[j])); their tributaries are undefined"))
     end
 
     tributaries = Vector{VertexTributary}(undef, n)
     for i in 1:n
-        cell = _voronoi_cell_in_polygon(vertices, i, floor)
-        poly_verts = _drop_repeated_vertices(cell, tol)
+        cell = _voronoi_cell_in_polygon(cols, i, floor)
+        poly_verts = map(unshift, _drop_repeated_vertices(cell, tol))
         area = abs(_polygon_area(cell))
-        tributaries[i] = VertexTributary(i, poly_verts, area, _column_position(vertices[i], floor, tol))
+        tributaries[i] = VertexTributary(i, poly_verts, area, _column_position(cols[i], floor, tol))
     end
     return tributaries
 end
@@ -181,9 +190,13 @@ function _check_polygon(verts::Vector{NTuple{2, Float64}}, what::AbstractString)
     n_distinct = length(unique(verts))
     n_distinct >= 3 ||
         throw(ArgumentError("$what has $n_distinct distinct vertices; a polygon needs at least 3: $verts"))
-    # Shoelace round-off is ~ n·eps·extent² (≈ 1e-14·extent² for n ≤ 100);
-    # 1e-12·extent² is above that and far below any real slab or cell.
-    extent = maximum(v -> max(abs(v[1]), abs(v[2])), verts)
+    # `extent` is the bounding-box size. Shoelace round-off is
+    # ~ n·eps·X² with X the largest |coordinate|; the caller passes the loop in
+    # a local frame (origin at its bounding-box minimum) so X = extent, giving
+    # ≈ 1e-14·extent² for n ≤ 100. 1e-12·extent² is above that and far below
+    # any real slab or cell.
+    extent = max(maximum(first, verts) - minimum(first, verts),
+                 maximum(last, verts) - minimum(last, verts))
     abs(_polygon_area(verts)) > 1e-12 * extent^2 ||
         throw(ArgumentError("$what encloses zero area (collinear or self-cancelling vertices): $verts"))
     tol = 1e-9 * extent
@@ -208,7 +221,11 @@ function _check_polygon(verts::Vector{NTuple{2, Float64}}, what::AbstractString)
     return loop
 end
 
-"""Largest absolute coordinate over all given point sets (sets the round-off scale)."""
+"""
+Largest absolute coordinate over all given point sets. Applied to a floor in
+its local frame (origin at its bounding-box minimum) this is the floor's own
+bounding-box size, which sets the round-off scale.
+"""
 _coordinate_extent(sets...) =
     maximum(maximum(v -> max(abs(v[1]), abs(v[2])), pts) for pts in sets)
 

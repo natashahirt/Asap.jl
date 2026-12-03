@@ -313,6 +313,47 @@ using Random
         @test err isa ArgumentError && occursin("not supported", err.msg)
     end
 
+    @testset "Results do not depend on where the floor sits (offset 1e6 m)" begin
+        # Everything is computed in a local frame at the floor's bounding-box
+        # minimum with tolerances scaled by the floor's size. Shifting the
+        # inputs by 1e6 m rounds each coordinate by up to ulp(1e6) ≈ 1.2e-10 m,
+        # so areas agree to rtol 1e-8 (≈ perimeter·1.2e-10/area); labels,
+        # acceptance and errors must be identical.
+        off(v, d) = [(p[1] + d, p[2] + d) for p in v]
+        result(cols, floor) = try
+            t = compute_voronoi_tributaries(cols; floor_boundary = floor)
+            ([x.area for x in t], [x.position for x in t])
+        catch e
+            e isa ArgumentError || rethrow()
+            :refused
+        end
+        same(a, b) = a === :refused ? b === :refused :
+                     b !== :refused && a[2] == b[2] && isapprox(a[1], b[1]; rtol = 1e-8)
+        tiny = [(0.0, 0.0), (0.8, 0.0), (0.8, 0.8), (0.0, 0.8)]
+        # 1 mm slot cut into a 10×10 floor down to y = 1.
+        slot = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (5.0005, 10.0), (5.0005, 1.0),
+                (4.9995, 1.0), (4.9995, 10.0), (0.0, 10.0)]
+        cases = [[(floor, cols) for (_, floor, cols) in conservation_cases];
+                 [(rect, [(x, y) for y in (0.0, 4.0, 8.0) for x in (0.0, 5.0, 10.0)]),
+                  (Lfloor, [(4.0, 4.0), (2.0, 2.0), (4.0, 0.0), (0.0, 0.0)]),
+                  (tiny, [(0.2, 0.2), (0.6, 0.6)]),
+                  (slot, [(2.0, 5.0), (8.0, 5.0)]),
+                  (rect, [(2.0, 4.0), (10.0005, 4.0)])]]   # 0.5 mm outside
+        for (floor, cols) in cases
+            r0 = result(cols, floor)
+            r6 = result(off(cols, 1e6), off(floor, 1e6))
+            @test same(r0, r6)
+        end
+        # The three cases the old absolute-coordinate tolerances got wrong:
+        @test result(off([(0.2, 0.2), (0.6, 0.6)], 1e6), off(tiny, 1e6)) !== :refused
+        @test sum(result(off([(0.2, 0.2), (0.6, 0.6)], 1e6), off(tiny, 1e6))[1]) ≈ 0.64 rtol = 1e-8
+        @test result(off([(2.0, 5.0), (8.0, 5.0)], 1e6), off(slot, 1e6)) !== :refused
+        @test result(off([(2.0, 4.0), (10.0005, 4.0)], 1e6), off(rect, 1e6)) === :refused
+        # Polygons come back in the original coordinates.
+        t = compute_voronoi_tributaries(off([(2.5, 4.0), (7.5, 4.0)], 1e6); floor_boundary = off(rect, 1e6))
+        @test all(p -> 1e6 - 1e-6 <= p[1] <= 1e6 + 10 + 1e-6, t[1].polygon)
+    end
+
     @testset "Position labels come from the column's place on the floor" begin
         # 3×3 grid on the 10×8 rectangle: corners, edge midpoints, centre. The
         # old vertex-count rule called every cell here a rectangle → :corner.
