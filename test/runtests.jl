@@ -33,6 +33,10 @@ Unitful.register(Asap)
         include("elements/shell/test_scordelis_lo.jl")
         include("elements/shell/test_vault_shell.jl")
         include("elements/shell/test_meshing.jl")
+        include("elements/shell/test_graded_mesh.jl")
+        include("elements/shell/test_interior_nodes.jl")
+        include("elements/shell/test_shell_from_mesh.jl")
+        include("elements/shell/test_constrained_lines.jl")
         include("elements/shell/test_degenerate_shells.jl")
         include("elements/shell/test_interior_supports.jl")
         include("elements/shell/test_diaphragm.jl")
@@ -48,6 +52,8 @@ Unitful.register(Asap)
         include("loads/test_quadratic_fem.jl")
         include("loads/test_area_load.jl")
         include("loads/test_polygon_split.jl")
+        include("loads/test_axial_element_loads.jl")
+        include("loads/test_vertical_deflection.jl")
     end
     
     # =========================================================================
@@ -57,6 +63,7 @@ Unitful.register(Asap)
         include("tributary/test_spans.jl")
         include("tributary/test_voronoi_tributaries.jl")
         include("tributary/test_tributary_balance.jl")
+        include("tributary/test_ring_supports.jl")
         # Note: test_tributaries.jl and test_cell_depths.jl are debug/visualization scripts
         # that require GLMakie and should be run manually
     end
@@ -74,6 +81,7 @@ Unitful.register(Asap)
         include("integration_and_api/test_parametric_processing.jl")
         include("integration_and_api/test_factorization_cache.jl")
         include("integration_and_api/test_drift_participation.jl")
+        include("integration_and_api/test_shell_queries.jl")
     end
     
     # =========================================================================
@@ -83,5 +91,6 @@ Unitful.register(Asap)
         include("nonlinear/test_buckling.jl")
         include("nonlinear/test_pdelta.jl")
         include("nonlinear/test_nonlinear_statics.jl")
+        include("nonlinear/test_shell_buckling.jl")
     end
 end

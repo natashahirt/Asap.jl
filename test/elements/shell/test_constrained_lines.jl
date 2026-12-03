@@ -21,12 +21,6 @@ using Asap
 using Unitful
 using LinearAlgebra
 
-# Register Asap's custom units when run standalone (harmless if already registered)
-try
-    Unitful.register(Asap)
-catch
-end
-
 """Index of the shell-mesh node nearest `target=(x,y)`; nothing if none within tol."""
 function _node_at(shells, target::Tuple{Float64, Float64}; tol::Float64 = 1e-6)
     for s in shells

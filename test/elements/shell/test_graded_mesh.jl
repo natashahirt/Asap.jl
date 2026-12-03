@@ -1,51 +1,15 @@
 #=
-Graded/Structured Mesh Tests + Visual Inspection
-=================================================
+Graded/Structured Mesh Tests
+============================
 
-Tests for target_edge_length, refinement_edge_length, and auto-detected 
-refinement targets. Generates PNG plots for visual inspection.
+Tests for target_edge_length, refinement_edge_length, and auto-detected
+refinement targets.
 =#
 
 using Test
 using Asap
 using Unitful
-
-# ============================================================================
-# Helper: extract mesh wireframe for plotting
-# ============================================================================
-
-"""Extract (x, y) arrays for every triangle edge — ready for plotting."""
-function _extract_wireframe(shells)
-    xs = Float64[]
-    ys = Float64[]
-    for s in shells
-        nodes = s.nodes
-        for (a, b) in ((1,2), (2,3), (3,1))
-            push!(xs, ustrip(u"m", nodes[a].position[1]))
-            push!(xs, ustrip(u"m", nodes[b].position[1]))
-            push!(xs, NaN)
-            push!(ys, ustrip(u"m", nodes[a].position[2]))
-            push!(ys, ustrip(u"m", nodes[b].position[2]))
-            push!(ys, NaN)
-        end
-    end
-    return xs, ys
-end
-
-"""Extract unique node positions."""
-function _extract_node_positions(shells)
-    seen = Set{UInt64}()
-    xs = Float64[]
-    ys = Float64[]
-    for s in shells, nd in s.nodes
-        id = objectid(nd)
-        id in seen && continue
-        push!(seen, id)
-        push!(xs, ustrip(u"m", nd.position[1]))
-        push!(ys, ustrip(u"m", nd.position[2]))
-    end
-    return xs, ys
-end
+using Random
 
 # ============================================================================
 # Unit tests
@@ -267,267 +231,54 @@ end
     end
 end
 
-# ============================================================================
-# Visual Inspection Plots (saved as PNG)
-# ============================================================================
+@testset "Graded mesh: refinement and random polygons" begin
+    sec = ShellSection(0.15u"m", 30u"GPa", 0.2)
 
-# Try loading a Makie backend for plotting; skip if unavailable
-plot_ok = try
-    @eval using CairoMakie
-    true
-catch
-    try
-        @eval using GLMakie
-        true
-    catch
-        @warn "No Makie backend available — skipping visual mesh plots"
-        false
+    @testset "Refinement near a column adds elements" begin
+        corners() = (Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned),
+                     Node([6.0u"m", 0.0u"m", 0.0u"m"], :pinned),
+                     Node([6.0u"m", 6.0u"m", 0.0u"m"], :pinned),
+                     Node([0.0u"m", 6.0u"m", 0.0u"m"], :pinned))
+        col1 = Node([3.0u"m", 3.0u"m", 0.0u"m"], :pinned)
+        shells_no_ref = Shell(corners(), sec;
+            target_edge_length = 0.5u"m",
+            interior_nodes = [col1],
+            edge_support_type = :pinned)
+        col2 = Node([3.0u"m", 3.0u"m", 0.0u"m"], :pinned)
+        shells_ref = Shell(corners(), sec;
+            target_edge_length = 0.5u"m",
+            interior_nodes = [col2],
+            refinement_edge_length = 0.1u"m",
+            edge_support_type = :pinned)
+        @test length(shells_ref) > length(shells_no_ref)
     end
-end
 
-if plot_ok
-    @testset "Visual mesh inspection" begin
-        sec = ShellSection(0.15u"m", 30u"GPa", 0.2)
-        output_dir = joinpath(@__DIR__, "..", "..", "..", "test_outputs")
-        mkpath(output_dir)
-        
-        # ── 1. Uniform structured mesh ──
-        let
-            n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-            n2 = Node([6.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-            n3 = Node([6.0u"m", 4.0u"m", 0.0u"m"], :pinned)
-            n4 = Node([0.0u"m", 4.0u"m", 0.0u"m"], :pinned)
-            
-            shells = Shell((n1, n2, n3, n4), sec; target_edge_length=0.5u"m")
-            ex, ey = _extract_wireframe(shells)
-            nx, ny = _extract_node_positions(shells)
-            
-            fig = Figure(size=(800, 600))
-            ax = Axis(fig[1,1]; title="1) Uniform Structured (h=0.5m, 6×4)", 
-                       xlabel="x [m]", ylabel="y [m]", aspect=DataAspect())
-            lines!(ax, ex, ey; color=:steelblue, linewidth=0.5)
-            scatter!(ax, nx, ny; color=:black, markersize=3)
-            
-            save(joinpath(output_dir, "mesh_01_uniform_structured.png"), fig)
-            @test true
+    @testset "Random convex polygon with random interior columns (seed 42)" begin
+        rng = MersenneTwister(42)
+        n_corners = rand(rng, 5:8)
+        angles = sort!(rand(rng, n_corners) .* 2π)
+        scale = 5.0 + rand(rng) * 10.0  # 5–15 m
+        cx, cy = 7.0, 7.0
+        corner_xs = cx .+ scale .* cos.(angles)
+        corner_ys = cy .+ scale .* sin.(angles)
+        corners = tuple([Node([corner_xs[i]*u"m", corner_ys[i]*u"m", 0.0u"m"], :pinned)
+                         for i in 1:n_corners]...)
+        # Random convex combinations of the corners are interior points.
+        n_cols = rand(rng, 2:5)
+        col_nodes = Node[]
+        for _ in 1:n_cols
+            w = rand(rng, n_corners); w ./= sum(w)
+            push!(col_nodes, Node([sum(w .* corner_xs)*u"m", sum(w .* corner_ys)*u"m", 0.0u"m"], :pinned))
         end
-        
-        # ── 2. Graded structured mesh (1 interior column) ──
-        let
-            n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-            n2 = Node([6.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-            n3 = Node([6.0u"m", 6.0u"m", 0.0u"m"], :pinned)
-            n4 = Node([0.0u"m", 6.0u"m", 0.0u"m"], :pinned)
-            col = Node([3.0u"m", 3.0u"m", 0.0u"m"], :pinned)
-            
-            shells = Shell((n1, n2, n3, n4), sec;
-                target_edge_length = 1.0u"m",
-                interior_nodes = [col],
-                refinement_edge_length = 0.15u"m",
-                edge_support_type = :pinned
-            )
-            ex, ey = _extract_wireframe(shells)
-            nx, ny = _extract_node_positions(shells)
-            
-            fig = Figure(size=(800, 800))
-            ax = Axis(fig[1,1]; title="2) Delaunay + Rings — 1 column at (3,3), h_far=1.0, h_near=0.15",
-                       xlabel="x [m]", ylabel="y [m]", aspect=DataAspect())
-            lines!(ax, ex, ey; color=:steelblue, linewidth=0.5)
-            scatter!(ax, nx, ny; color=:black, markersize=2)
-            scatter!(ax, [3.0], [3.0]; color=:red, markersize=10, marker=:xcross)
-            
-            save(joinpath(output_dir, "mesh_02_graded_1col.png"), fig)
-            @test true
+        shells = Shell(corners, sec;
+            target_edge_length = 1.0u"m",
+            interior_nodes = col_nodes,
+            refinement_edge_length = 0.2u"m",
+            edge_support_type = :free)
+        @test length(shells) > 0
+        mesh_nodes = get_nodes(shells)
+        for c in col_nodes
+            @test c in mesh_nodes
         end
-        
-        # ── 3. Graded structured mesh (4 interior columns) ──
-        let
-            n1 = Node([0.0u"m",  0.0u"m",  0.0u"m"], :pinned)
-            n2 = Node([12.0u"m", 0.0u"m",  0.0u"m"], :pinned)
-            n3 = Node([12.0u"m", 12.0u"m", 0.0u"m"], :pinned)
-            n4 = Node([0.0u"m",  12.0u"m", 0.0u"m"], :pinned)
-            c1 = Node([4.0u"m",  4.0u"m",  0.0u"m"], :pinned)
-            c2 = Node([8.0u"m",  4.0u"m",  0.0u"m"], :pinned)
-            c3 = Node([8.0u"m",  8.0u"m",  0.0u"m"], :pinned)
-            c4 = Node([4.0u"m",  8.0u"m",  0.0u"m"], :pinned)
-            
-            shells = Shell((n1, n2, n3, n4), sec;
-                target_edge_length = 1.5u"m",
-                interior_nodes = [c1, c2, c3, c4],
-                refinement_edge_length = 0.2u"m",
-                edge_support_type = :pinned
-            )
-            ex, ey = _extract_wireframe(shells)
-            nx, ny = _extract_node_positions(shells)
-            
-            fig = Figure(size=(800, 800))
-            ax = Axis(fig[1,1]; title="3) Delaunay + Rings — 4 columns, h_far=1.5, h_near=0.2",
-                       xlabel="x [m]", ylabel="y [m]", aspect=DataAspect())
-            lines!(ax, ex, ey; color=:steelblue, linewidth=0.4)
-            scatter!(ax, nx, ny; color=:black, markersize=1.5)
-            scatter!(ax, [4, 8, 8, 4], [4, 4, 8, 8]; color=:red, markersize=10, marker=:xcross)
-            
-            save(joinpath(output_dir, "mesh_03_graded_4col.png"), fig)
-            @test true
-        end
-        
-        # ── 4. Delaunay with refinement rings (irregular polygon) ──
-        let
-            n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-            n2 = Node([8.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-            n3 = Node([6.0u"m", 6.0u"m", 0.0u"m"], :pinned)
-            n4 = Node([2.0u"m", 7.0u"m", 0.0u"m"], :pinned)
-            col = Node([4.0u"m", 3.0u"m", 0.0u"m"], :pinned)
-            
-            shells = Shell((n1, n2, n3, n4), sec;
-                target_edge_length = 1.0u"m",
-                interior_nodes = [col],
-                refinement_edge_length = 0.2u"m",
-                edge_support_type = :free
-            )
-            ex, ey = _extract_wireframe(shells)
-            nx, ny = _extract_node_positions(shells)
-            
-            fig = Figure(size=(800, 800))
-            ax = Axis(fig[1,1]; title="4) Delaunay + Refinement Rings — irregular polygon",
-                       xlabel="x [m]", ylabel="y [m]", aspect=DataAspect())
-            lines!(ax, ex, ey; color=:steelblue, linewidth=0.5)
-            scatter!(ax, nx, ny; color=:black, markersize=2)
-            scatter!(ax, [4.0], [3.0]; color=:red, markersize=10, marker=:xcross)
-            
-            save(joinpath(output_dir, "mesh_04_delaunay_refined.png"), fig)
-            @test true
-        end
-        
-        # ── 5. Legacy n-based mesh (backward compatibility) ──
-        let
-            n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-            n2 = Node([4.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-            n3 = Node([4.0u"m", 3.0u"m", 0.0u"m"], :pinned)
-            n4 = Node([0.0u"m", 3.0u"m", 0.0u"m"], :pinned)
-            
-            shells = Shell((n1, n2, n3, n4), 6, sec)
-            ex, ey = _extract_wireframe(shells)
-            nx, ny = _extract_node_positions(shells)
-            
-            fig = Figure(size=(800, 600))
-            ax = Axis(fig[1,1]; title="5) Legacy n=6 (Delaunay, backward compatible)",
-                       xlabel="x [m]", ylabel="y [m]", aspect=DataAspect())
-            lines!(ax, ex, ey; color=:steelblue, linewidth=0.5)
-            scatter!(ax, nx, ny; color=:black, markersize=3)
-            
-            save(joinpath(output_dir, "mesh_05_legacy_n6.png"), fig)
-            @test true
-        end
-        
-        # ── 6. Comparison: with vs without refinement ──
-        let
-            fig = Figure(size=(1400, 600))
-            
-            # Without refinement
-            n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-            n2 = Node([6.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-            n3 = Node([6.0u"m", 6.0u"m", 0.0u"m"], :pinned)
-            n4 = Node([0.0u"m", 6.0u"m", 0.0u"m"], :pinned)
-            col1 = Node([3.0u"m", 3.0u"m", 0.0u"m"], :pinned)
-            
-            shells_no_ref = Shell((n1, n2, n3, n4), sec;
-                target_edge_length = 0.5u"m",
-                interior_nodes = [col1],
-                edge_support_type = :pinned
-            )
-            
-            ax1 = Axis(fig[1,1]; title="Without refinement (h=0.5m uniform)",
-                        xlabel="x [m]", ylabel="y [m]", aspect=DataAspect())
-            ex, ey = _extract_wireframe(shells_no_ref)
-            lines!(ax1, ex, ey; color=:steelblue, linewidth=0.5)
-            scatter!(ax1, [3.0], [3.0]; color=:red, markersize=10, marker=:xcross)
-            
-            # With refinement
-            n1b = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-            n2b = Node([6.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-            n3b = Node([6.0u"m", 6.0u"m", 0.0u"m"], :pinned)
-            n4b = Node([0.0u"m", 6.0u"m", 0.0u"m"], :pinned)
-            col2 = Node([3.0u"m", 3.0u"m", 0.0u"m"], :pinned)
-            
-            shells_ref = Shell((n1b, n2b, n3b, n4b), sec;
-                target_edge_length = 0.5u"m",
-                interior_nodes = [col2],
-                refinement_edge_length = 0.1u"m",
-                edge_support_type = :pinned
-            )
-            
-            ax2 = Axis(fig[1,2]; title="With refinement — Delaunay (h_far=0.5, h_near=0.1)",
-                        xlabel="x [m]", ylabel="y [m]", aspect=DataAspect())
-            ex2, ey2 = _extract_wireframe(shells_ref)
-            lines!(ax2, ex2, ey2; color=:steelblue, linewidth=0.5)
-            scatter!(ax2, [3.0], [3.0]; color=:red, markersize=10, marker=:xcross)
-            
-            save(joinpath(output_dir, "mesh_06_comparison.png"), fig)
-            @test length(shells_ref) > length(shells_no_ref)
-        end
-        
-        # ── 7. Random polygon with random interior columns ──
-        let
-            using Random
-            rng = MersenneTwister(42)  # fixed seed for reproducibility
-            
-            # Generate a random convex polygon (sample angles, sort, then place on unit circle and scale)
-            n_corners = rand(rng, 5:8)
-            angles = sort!(rand(rng, n_corners) .* 2π)
-            scale = 5.0 + rand(rng) * 10.0  # 5–15 m
-            cx, cy = 7.0, 7.0  # center
-            corner_xs = cx .+ scale .* cos.(angles)
-            corner_ys = cy .+ scale .* sin.(angles)
-            
-            corners = tuple([Node([corner_xs[i]*u"m", corner_ys[i]*u"m", 0.0u"m"], :pinned) 
-                             for i in 1:n_corners]...)
-            
-            # Random interior columns (ensure they're inside the convex hull)
-            n_cols = rand(rng, 2:5)
-            col_nodes = Node[]
-            for _ in 1:n_cols
-                # Random convex combination of corners → guaranteed interior
-                weights = rand(rng, n_corners)
-                weights ./= sum(weights)
-                px = sum(weights .* corner_xs)
-                py = sum(weights .* corner_ys)
-                push!(col_nodes, Node([px*u"m", py*u"m", 0.0u"m"], :pinned))
-            end
-            
-            shells = Shell(corners, sec;
-                target_edge_length = 1.0u"m",
-                interior_nodes = col_nodes,
-                refinement_edge_length = 0.2u"m",
-                edge_support_type = :free
-            )
-            
-            ex, ey = _extract_wireframe(shells)
-            nx, ny = _extract_node_positions(shells)
-            col_x = [ustrip(u"m", c.position[1]) for c in col_nodes]
-            col_y = [ustrip(u"m", c.position[2]) for c in col_nodes]
-            
-            fig = Figure(size=(800, 800))
-            ax = Axis(fig[1,1]; 
-                title="7) Random $(n_corners)-gon, $(n_cols) random columns (seed=42)",
-                xlabel="x [m]", ylabel="y [m]", aspect=DataAspect())
-            lines!(ax, ex, ey; color=:steelblue, linewidth=0.5)
-            scatter!(ax, nx, ny; color=:black, markersize=2)
-            scatter!(ax, col_x, col_y; color=:red, markersize=10, marker=:xcross)
-            # Draw polygon outline
-            poly_x = [corner_xs; corner_xs[1]]
-            poly_y = [corner_ys; corner_ys[1]]
-            lines!(ax, poly_x, poly_y; color=:red, linewidth=1.5, linestyle=:dash)
-            
-            save(joinpath(output_dir, "mesh_07_random_polygon.png"), fig)
-            @test length(shells) > 0
-            # All column nodes should be in the mesh
-            mesh_nodes = get_nodes(shells)
-            for c in col_nodes
-                @test c in mesh_nodes
-            end
-        end
-        
-        @info "Mesh plots saved to: $output_dir"
     end
 end
