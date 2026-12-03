@@ -77,6 +77,13 @@ Unitful.register(Asap)
     end
     
     # =========================================================================
+    # Sensitivities (implicit differentiation; needs ForwardDiff)
+    # =========================================================================
+    @testset "Derivatives" begin
+        include("derivatives/test_implicit_tangent.jl")
+    end
+
+    # =========================================================================
     # Nonlinear Analysis
     # =========================================================================
     @testset "Nonlinear Analysis" begin

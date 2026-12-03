@@ -1,0 +1,143 @@
+#=
+Tangent-mode sensitivities du/dp (implicit differentiation, piece 2)
+===================================================================
+
+`displacement_tangent` solves K du/dp = −(dK/dp) u on the factor `solve!` left in the
+model (fixed nodal loads, dF/dp = 0). Checked against:
+- a closed form for the Euler–Bernoulli cantilever (case (a) of test_forwarddiff.jl),
+- central finite differences (FD) of the Float64 solve (cases (a) and (b)),
+- the error paths (unsupported load, unknown seed target, stale model, no factor).
+
+FD: central difference, relative step h = 1e-6·|p| (as in test_forwarddiff.jl).
+Tolerances (ENGINEERING JUDGMENT, not from a code):
+- tangent vs FD: rtol = 1e-6. FD truncation ~h²·u'''/6 ≈ 1e-12 relative and
+  round-off ~eps/1e-6 ≈ 2e-10 relative (times conditioning), both far inside 1e-6.
+  The FD reference itself is checked by step halving at rtol = 1e-6.
+- tangent vs closed form: rtol = 1e-9. The discrete Euler–Bernoulli cantilever is
+  exact (cubic shape functions; δ matches −PL³/(3EI) to 1e-12 in test_forwarddiff.jl)
+  and the tangent is the exact derivative of the discrete model, so only round-off
+  (eps·cond(K)) separates them.
+=#
+
+using Test
+using Asap
+using ForwardDiff
+using LinearAlgebra
+using Unitful
+
+const _TG_FD_RTOL = 1e-6
+const _TG_FD_STEP = 1e-6
+const _TG_CF_RTOL = 1e-9
+
+_tg_fd(f, p; rel = _TG_FD_STEP) = (h = rel * abs(p); (f(p + h) - f(p - h)) / (2h))
+
+# (a) Euler–Bernoulli cantilever along x, tip load P in −z (case (a) of test_forwarddiff.jl).
+const _TG_P = 1000.0     # N
+const _TG_IX = 1e-5      # m⁴, governs this bending plane (checked against the closed form)
+
+function _tg_cantilever(L, E)
+    n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
+    n2 = Node([L * u"m", 0.0u"m", 0.0u"m"], :free)
+    sec = Section(0.01u"m^2", E * u"Pa", 80e9u"Pa", _TG_IX * u"m^4", 2e-5u"m^4", 1e-5u"m^4")
+    el = Element(n1, n2, sec)
+    model = Model([n1, n2], [el], [NodeForce(n2, [0.0u"N", 0.0u"N", -_TG_P * u"N"])])
+    solve!(model)
+    return model, n2, el
+end
+_tg_tip_uz(L, E) = (m = _tg_cantilever(L, E); m[1].u[m[2].globalID[3]])
+
+# (b) 3×1 m ShellTri3 plate strip, x = 0 edge fixed, −z load on the free edge
+# (case (b) of test_forwarddiff.jl). `Lx` stretches the strip; `y2` moves one interior
+# node (an irregular geometry change).
+function _tg_strip(; t = 0.2, E = 30e9, Lx = 3.0, y2 = 1.0)
+    grid = [Node([x * Lx / 3 * u"m", (x == 1.0 && y == 1.0 ? y2 : y) * u"m", 0.0u"m"], x == 0 ? :fixed : :free)
+            for x in 0.0:1.0:3.0, y in 0.0:1.0:1.0]
+    shells = ShellTri3[]
+    for i in 1:3
+        a, b, c, d = grid[i, 1], grid[i + 1, 1], grid[i + 1, 2], grid[i, 2]
+        push!(shells, ShellTri3((a, b, c), t * u"m", E * u"Pa", 0.2))
+        push!(shells, ShellTri3((a, c, d), t * u"m", E * u"Pa", 0.2))
+    end
+    loads = Asap.AbstractLoad[NodeForce(grid[4, j], [0.0u"N", 0.0u"N", -500.0u"N"]) for j in 1:2]
+    model = ShellModel(vec(grid), shells, loads)
+    solve!(model)
+    return model, grid, shells
+end
+_tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
+
+@testset "Tangent sensitivities du/dp" begin
+    @testset "(a) cantilever: closed form and FD" begin
+        L0, E0 = 3.0, 200e9
+        model, tip, el = _tg_cantilever(L0, E0)
+        seeds = [ParameterSeed(nodes = [tip => (1.0, 0.0, 0.0)]),   # d/dL: the tip moves along x
+                 ParameterSeed(frames = [el => (; E = 1.0)])]       # d/dE
+        du = displacement_tangent(model, seeds)
+        dδdL, dδdE = du[tip.globalID[3], 1], du[tip.globalID[3], 2]
+
+        # Closed form. Euler–Bernoulli cantilever, end load P: δ(L, E) = −P L³ / (3 E I).
+        #   ∂δ/∂L = −3 P L² / (3 E I) = −P L² / (E I)
+        #   ∂δ/∂E = +P L³ / (3 E² I)            (d(1/E)/dE = −1/E²)
+        @test isapprox(dδdL, -_TG_P * L0^2 / (E0 * _TG_IX); rtol = _TG_CF_RTOL)
+        @test isapprox(dδdE, _TG_P * L0^3 / (3 * E0^2 * _TG_IX); rtol = _TG_CF_RTOL)
+
+        @test isapprox(dδdL, _tg_fd(L -> _tg_tip_uz(L, E0), L0); rtol = _TG_FD_RTOL)
+        @test isapprox(dδdE, _tg_fd(E -> _tg_tip_uz(L0, E), E0); rtol = _TG_FD_RTOL)
+        # The fixed DOFs do not move.
+        @test all(iszero, du[model.fixedDOFs, :])
+    end
+
+    @testset "(b) shell strip: FD" begin
+        model, grid, shells = _tg_strip()
+        w = grid[4, 1].globalID[3]
+        seeds = [ParameterSeed(shells = [s => (; thickness = 1.0) for s in shells]),
+                 ParameterSeed(shells = [s => (; E = 1.0) for s in shells]),
+                 ParameterSeed(nodes = [grid[i, j] => ((i - 1) / 3, 0.0, 0.0) for i in 2:4, j in 1:2]),
+                 ParameterSeed(nodes = [grid[2, 2] => (0.0, 1.0, 0.0)])]
+        du = displacement_tangent(model, seeds)
+        refs = ((p -> _tg_strip_w(t = p), 0.2), (p -> _tg_strip_w(E = p), 30e9),
+                (p -> _tg_strip_w(Lx = p), 3.0), (p -> _tg_strip_w(y2 = p), 1.0))
+        for (j, (f, p0)) in enumerate(refs)
+            fd = _tg_fd(f, p0)
+            @test isapprox(fd, _tg_fd(f, p0; rel = _TG_FD_STEP / 2); rtol = _TG_FD_RTOL)  # FD reference is converged
+            @test isapprox(du[w, j], fd; rtol = _TG_FD_RTOL)
+        end
+        # The whole displacement field, not just the tip (max-norm relative).
+        fdfield = (_tg_strip(t = 0.2 * (1 + 1e-6))[1].u .- _tg_strip(t = 0.2 * (1 - 1e-6))[1].u) ./ (2 * 0.2e-6)
+        @test isapprox(du[:, 1], fdfield; rtol = _TG_FD_RTOL, norm = x -> maximum(abs, x))
+    end
+
+    @testset "errors: unsupported or inconsistent input fails loudly" begin
+        model, tip, el = _tg_cantilever(3.0, 200e9)
+        s = [ParameterSeed(frames = [el => (; E = 1.0)])]
+        # A node that is not in the model.
+        stray = Node([9.0u"m", 0.0u"m", 0.0u"m"], :free)
+        @test_throws ArgumentError displacement_tangent(model, [ParameterSeed(nodes = [stray => (1.0, 0.0, 0.0)])])
+        # Unknown seed key; infinite property (Bernoulli Ay) seeded.
+        @test_throws ArgumentError ParameterSeed(frames = [el => (; Eb = 1.0)])
+        @test_throws ArgumentError displacement_tangent(model, [ParameterSeed(frames = [el => (; Ay = 1.0)])])
+        # Floor factor seed on a model.
+        @test_throws ArgumentError displacement_tangent(model, [ParameterSeed(factor = 1.0)])
+        # Geometry changed after solving: the stored element stiffness is stale.
+        tip.position[1] = 3.3u"m"
+        @test_throws ArgumentError displacement_tangent(model, s)
+        tip.position[1] = 3.0u"m"
+        @test displacement_tangent(model, s) isa Matrix{Float64}
+        # Unsolved model: no factor to reuse.
+        model2 = _tg_cantilever(3.0, 200e9)[1]
+        Asap.clear_factorization!(model2)
+        @test_throws ArgumentError displacement_tangent(model2, s)
+        # Element loads depend on geometry (dF/dp ≠ 0): not supported, must throw.
+        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed); n2 = Node([3.0u"m", 0.0u"m", 0.0u"m"], :free)
+        el3 = Element(n1, n2, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-5u"m^4", 2e-5u"m^4", 1e-5u"m^4"))
+        m3 = Model([n1, n2], [el3], Asap.AbstractLoad[LineLoad(el3, [0.0u"N/m", 0.0u"N/m", -1e3u"N/m"])])
+        solve!(m3)
+        @test_throws ArgumentError displacement_tangent(m3, [ParameterSeed(frames = [el3 => (; E = 1.0)])])
+        # A member along global Y moved transversely: its local axes have no derivative.
+        n4 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed); n5 = Node([0.0u"m", 3.0u"m", 0.0u"m"], :free)
+        el4 = Element(n4, n5, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-5u"m^4", 2e-5u"m^4", 1e-5u"m^4"))
+        m4 = Model([n4, n5], [el4], [NodeForce(n5, [0.0u"N", 0.0u"N", -1e3u"N"])])
+        solve!(m4)
+        @test_throws ArgumentError displacement_tangent(m4, [ParameterSeed(nodes = [n5 => (1.0, 0.0, 0.0)])])
+        @test displacement_tangent(m4, [ParameterSeed(nodes = [n5 => (0.0, 1.0, 0.0)])]) isa Matrix{Float64}
+    end
+end

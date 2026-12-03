@@ -12,8 +12,15 @@ Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 Unitful = "1986cc42-f94f-5a68-af5c-568840ba703d"
 
+[weakdeps]
+ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
+
+[extensions]
+AsapForwardDiffExt = "ForwardDiff"
+
 [compat]
 DelaunayTriangulation = "1"
+ForwardDiff = "1"
 Meshes = "0.50 - 0.60"
 Unitful = "1.27.0"
 julia = "1"
