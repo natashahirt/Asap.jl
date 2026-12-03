@@ -142,6 +142,38 @@ end
         p1 = 3.5 * (1 + _EK_PRIMAL_BUMP)
         @test isapprox(f(p1), _ek_frame_K_prod((0.0, 0.5, 0.0), (0.0, p1, 0.0), _EK_PROPS); rtol = _EK_PRIMAL_RTOL)
     end
+    @testset "frame, one reused buffer set equals a fresh kernel call (bitwise)" begin
+        # The sensitivities reuse one `_FrameKBuffers` for every element. Cycle elements whose
+        # kernels write different parts of the buffers (eccentric Te, released condensation,
+        # Y-aligned rotation, Timoshenko) and check that none leaves state behind.
+        BF = (_EK_PROPS[1:6]..., Inf, Inf)    # Bernoulli–Euler
+        cases = [
+            (xs, xe, _EK_PROPS, (; ecc = (0.05u"m", -0.03u"m", 0.2u"m", -0.1u"m"))),
+            (xs, xe, BF, (; release = :fixedfree)),
+            ((0.0, 0.5, 0.0), (0.0, 3.5, 0.0), _EK_PROPS, (;)),
+            (xs, xe, BF, (; release = :joist, Ψ = 0.4)),
+            (xs, xe, _EK_PROPS, (;)),
+            (xs, xe, BF, (; release = :freefree)),
+        ]
+        # Float64, and duals seeded on every input (`==` on duals compares values only, so
+        # the partials are compared separately).
+        lift = (identity, x -> Asap._tangent_number(Float64(x), 0.5 + 0.1x))
+        val = (identity, y -> Asap._tangent_value.(y))
+        part = (zero, y -> Asap._tangent_part.(y))
+        for (T, f) in ((Float64, 1), (typeof(Asap._tangent_number(0.0, 0.0)), 2))
+            buf = Asap._FrameKBuffers(T)
+            for (a, b, p, kw) in [cases; reverse(cases)]
+                el = _ek_frame_element(a, b, p; kw...)
+                X1 = lift[f].(_ek_vec(a)); X2 = lift[f].(_ek_vec(b))
+                # finite properties only carry a seed (Inf shear areas stay plain Inf)
+                P = map(x -> isfinite(x) ? lift[f](x) : T(x), p)
+                Kr = copy(Asap._frame_K_global!(buf, el, X1, X2, P...))
+                Kf = Asap._frame_K_global(el, X1, X2, P...)
+                @test val[f](Kr) == val[f](Kf)
+                @test part[f](Kr) == part[f](Kf)
+            end
+        end
+    end
 
     # -------------------------------------------------------------------------
     # Shell

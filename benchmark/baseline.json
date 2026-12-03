@@ -1,156 +1,156 @@
 {
   "benchmarks": {
     "derivatives/displacement_adjoint(1000)": {
-      "allocs": 115478,
-      "median_ns": 8.2086875e6,
-      "memory_bytes": 2.7176256e7,
-      "min_ns": 7.416208e6,
-      "run_spread_pct": 25.8
+      "allocs": 121299,
+      "median_ns": 7.4496875e6,
+      "memory_bytes": 9.82816e6,
+      "min_ns": 7.093583e6,
+      "run_spread_pct": 4.2
     },
     "derivatives/displacement_tangent(10)": {
-      "allocs": 397091,
-      "median_ns": 3.11590835e7,
-      "memory_bytes": 1.14587264e8,
-      "min_ns": 2.475025e7,
-      "run_spread_pct": 32.8
+      "allocs": 401955,
+      "median_ns": 2.313076025e7,
+      "memory_bytes": 3.5684736e7,
+      "min_ns": 2.25745e7,
+      "run_spread_pct": 1.2
     },
     "floor/condense_floor": {
-      "allocs": 71891,
-      "median_ns": 1.199817725e7,
-      "memory_bytes": 3.2416256e7,
-      "min_ns": 9.787042e6,
-      "run_spread_pct": 11.7
+      "allocs": 44243,
+      "median_ns": 1.08653545e7,
+      "memory_bytes": 3.1678976e7,
+      "min_ns": 9.098916e6,
+      "run_spread_pct": 4.3
     },
     "frame/backsub": {
       "allocs": 20,
-      "median_ns": 1.0700835e6,
+      "median_ns": 1.0048125e6,
       "memory_bytes": 268784.0,
-      "min_ns": 919292.0,
-      "run_spread_pct": 29.9
+      "min_ns": 925709.0,
+      "run_spread_pct": 9.3
     },
     "frame/factorize!": {
       "allocs": 57,
-      "median_ns": 3.572849975e7,
-      "memory_bytes": 4.8794992e7,
-      "min_ns": 3.3664458e7,
-      "run_spread_pct": 5.2
+      "median_ns": 3.530318725e7,
+      "memory_bytes": 4.9016176e7,
+      "min_ns": 3.298225e7,
+      "run_spread_pct": 2.1
     },
     "frame/process!": {
-      "allocs": 2656788,
-      "median_ns": 7.41745105e7,
-      "memory_bytes": 9.0708896e7,
-      "min_ns": 6.5921125e7,
-      "run_spread_pct": 6.2
+      "allocs": 2637549,
+      "median_ns": 7.905638575e7,
+      "memory_bytes": 9.040112e7,
+      "min_ns": 6.5636458e7,
+      "run_spread_pct": 11.3
     },
     "frame/solve!(reprocess)": {
-      "allocs": 2925974,
-      "median_ns": 1.180283855e8,
-      "memory_bytes": 1.5355564e8,
-      "min_ns": 1.06550208e8,
-      "run_spread_pct": 39.5
+      "allocs": 2906735,
+      "median_ns": 1.14703979e8,
+      "memory_bytes": 1.54034288e8,
+      "min_ns": 1.070225e8,
+      "run_spread_pct": 3.6
     },
     "kernels/R!(Element)": {
       "allocs": 2,
-      "median_ns": 38.89728096676737,
+      "median_ns": 36.94612286002014,
       "memory_bytes": 80.0,
-      "min_ns": 35.58207452165156,
-      "run_spread_pct": 2.4
+      "min_ns": 33.77844914400806,
+      "run_spread_pct": 1.3
     },
     "kernels/R!(ShellTri3)": {
       "allocs": 3,
-      "median_ns": 151.5427022417154,
+      "median_ns": 151.43063965782392,
       "memory_bytes": 176.0,
-      "min_ns": 121.73869900771776,
-      "run_spread_pct": 7.6
+      "min_ns": 121.12258796821793,
+      "run_spread_pct": 12.1
     },
     "kernels/global_K!(ShellTri3)": {
-      "allocs": 27,
-      "median_ns": 2935.166666666667,
-      "memory_bytes": 6640.0,
-      "min_ns": 2426.0,
-      "run_spread_pct": 1.3
+      "allocs": 21,
+      "median_ns": 2798.6111111111113,
+      "memory_bytes": 6480.0,
+      "min_ns": 2546.3333333333335,
+      "run_spread_pct": 2.0
     },
     "kernels/global_K!(fixedfixed)": {
       "allocs": 9,
-      "median_ns": 985.4608695652173,
+      "median_ns": 992.7727272727273,
       "memory_bytes": 144.0,
-      "min_ns": 779.9230769230769,
-      "run_spread_pct": 1.5
+      "min_ns": 914.7727272727273,
+      "run_spread_pct": 2.4
     },
     "kernels/global_K!(fixedfree)": {
-      "allocs": 43,
-      "median_ns": 2572.222222222222,
-      "memory_bytes": 11520.0,
-      "min_ns": 1929.1,
-      "run_spread_pct": 7.9
+      "allocs": 37,
+      "median_ns": 2245.85,
+      "memory_bytes": 7264.0,
+      "min_ns": 1829.2,
+      "run_spread_pct": 4.1
     },
     "kernels/global_K!(freefixed)": {
-      "allocs": 43,
-      "median_ns": 2559.722222222222,
-      "memory_bytes": 11520.0,
-      "min_ns": 1716.7,
-      "run_spread_pct": 6.5
+      "allocs": 37,
+      "median_ns": 2252.1,
+      "memory_bytes": 7264.0,
+      "min_ns": 1833.3,
+      "run_spread_pct": 3.5
     },
     "kernels/global_K!(freefree)": {
-      "allocs": 44,
-      "median_ns": 2824.0555555555557,
-      "memory_bytes": 10688.0,
-      "min_ns": 2064.777777777778,
-      "run_spread_pct": 5.7
+      "allocs": 38,
+      "median_ns": 2467.6111111111113,
+      "memory_bytes": 6432.0,
+      "min_ns": 1865.6666666666667,
+      "run_spread_pct": 6.2
     },
     "kernels/global_K!(joist)": {
-      "allocs": 46,
-      "median_ns": 2835.6111111111113,
-      "memory_bytes": 10720.0,
-      "min_ns": 2000.0,
-      "run_spread_pct": 7.3
+      "allocs": 38,
+      "median_ns": 2483.777777777778,
+      "memory_bytes": 6432.0,
+      "min_ns": 1935.111111111111,
+      "run_spread_pct": 2.2
     },
     "kernels/process!(ShellTri3)": {
-      "allocs": 62,
-      "median_ns": 3562.5,
-      "memory_bytes": 7888.0,
-      "min_ns": 3010.375,
-      "run_spread_pct": 2.5
+      "allocs": 58,
+      "median_ns": 3419.3125,
+      "memory_bytes": 7856.0,
+      "min_ns": 3005.125,
+      "run_spread_pct": 2.4
     },
     "modal/modal_analysis(10)": {
       "allocs": 392939,
-      "median_ns": 1.8598003125e8,
+      "median_ns": 1.83220146e8,
       "memory_bytes": 9.0641776e7,
-      "min_ns": 1.79198e8,
-      "run_spread_pct": 3.4
+      "min_ns": 1.79682417e8,
+      "run_spread_pct": 0.6
     },
     "nonlinear/solve_pdelta!": {
       "allocs": 307120,
-      "median_ns": 1.0188427e7,
+      "median_ns": 1.005186425e7,
       "memory_bytes": 1.7859904e7,
-      "min_ns": 8.499458e6,
-      "run_spread_pct": 11.2
+      "min_ns": 8.767375e6,
+      "run_spread_pct": 6.2
     },
     "shell/backsub": {
       "allocs": 20,
-      "median_ns": 1.95460425e6,
+      "median_ns": 1.84864575e6,
       "memory_bytes": 724976.0,
-      "min_ns": 1.737667e6,
-      "run_spread_pct": 43.3
+      "min_ns": 1.766833e6,
+      "run_spread_pct": 5.8
     },
     "shell/factorize!": {
       "allocs": 57,
-      "median_ns": 4.843977075e7,
+      "median_ns": 4.8082e7,
       "memory_bytes": 1.0712408e8,
-      "min_ns": 4.4480708e7,
-      "run_spread_pct": 4.9
+      "min_ns": 4.64105e7,
+      "run_spread_pct": 3.3
     },
     "shell/process!": {
-      "allocs": 483268,
-      "median_ns": 7.433100025e7,
-      "memory_bytes": 1.86993248e8,
-      "min_ns": 6.4937125e7,
-      "run_spread_pct": 27.5
+      "allocs": 454469,
+      "median_ns": 7.184490675e7,
+      "memory_bytes": 2.29443232e8,
+      "min_ns": 6.5405334e7,
+      "run_spread_pct": 3.3
     }
   },
   "machine": {
     "arch": "aarch64",
-    "asap": "0.3.0",
+    "asap": "0.4.0",
     "blas_threads": 1,
     "cpu": "Apple M5 Pro",
     "julia": "1.12.4",

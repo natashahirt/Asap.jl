@@ -438,9 +438,12 @@ local_K(element::Element{R}) where {R} =
 `_frame_local_K!` in a fresh workspace of the promoted input type (plain numbers,
 duals or BigFloat), returned as a new matrix.
 """
-function _frame_local_K(::Type{R}, L, props...) where {R}
-    T = float(promote_type(typeof(L), map(typeof, props)...))
-    return _frame_local_K!(_KWorkspace(T), R, L, props...)
+function _frame_local_K(::Type{R}, L, E, G, A, Ix, Iy, J, Ay, Az) where {R}
+    # The eight properties are named, not splatted: Julia does not specialise a
+    # pass-through `props...`, which made this a dynamic call (40 allocations).
+    T = float(promote_type(typeof(L), typeof(E), typeof(G), typeof(A), typeof(Ix),
+                           typeof(Iy), typeof(J), typeof(Ay), typeof(Az)))
+    return _frame_local_K!(_KWorkspace(T), R, L, E, G, A, Ix, Iy, J, Ay, Az)
 end
 
 """
@@ -451,15 +454,39 @@ Global 12×12 stiffness of `element` from its end-node positions `xs`, `xe` (met
 arguments give the derivative of the global stiffness. Only the roll `Ψ`, release
 type and eccentricity are taken from `element`. The steps are the production ones:
 `_frame_geometry` (what `lcs!`, `R!`, `length!` store), `_fill_R12!`,
-`_frame_local_K!`, `_frame_K_to_global!`.
+`_frame_local_K!`, `_frame_K_to_global!`. Allocates its buffers; a caller evaluating
+many elements in one number type passes one `_FrameKBuffers` to `_frame_K_global!`.
 """
-function _frame_K_global(element::Element{R}, xs::AbstractVector, xe::AbstractVector,
-                         props...) where {R}
+function _frame_K_global(element::Element, xs::AbstractVector, xe::AbstractVector,
+                         E, G, A, Ix, Iy, J, Ay, Az)
+    # Named, not splatted (see `_frame_local_K`).
+    T = float(promote_type(eltype(xs), eltype(xe), typeof(E), typeof(G), typeof(A),
+                           typeof(Ix), typeof(Iy), typeof(J), typeof(Ay), typeof(Az)))
+    return copy(_frame_K_global!(_FrameKBuffers(T), element, xs, xe, E, G, A, Ix, Iy, J, Ay, Az))
+end
+
+"""Reusable buffers of `_frame_K_global!` in number type `T`: the kernel workspace, the
+global stiffness and the 12×12 rotation (whose off-diagonal 3×3 blocks stay zero, as
+`_fill_R12!` writes only the diagonal blocks)."""
+struct _FrameKBuffers{T}
+    ws::_KWorkspace{T}
+    K::Matrix{T}
+    Rm::Matrix{T}
+end
+_FrameKBuffers(::Type{T}) where {T} = _FrameKBuffers{T}(_KWorkspace(T), zeros(T, 12, 12), zeros(T, 12, 12))
+
+"""
+    _frame_K_global!(buf::_FrameKBuffers, element, xs, xe, E, G, A, Ix, Iy, J, Ay, Az) -> buf.K
+
+`_frame_K_global` written into `buf.K`, which the next call overwrites. Every buffer is
+fully rewritten per call (the production assembly reuses its thread-local workspace the
+same way), so results do not depend on the previous element.
+"""
+function _frame_K_global!(buf::_FrameKBuffers, element::Element{R}, xs::AbstractVector,
+                          xe::AbstractVector, E, G, A, Ix, Iy, J, Ay, Az) where {R}
     L, _, Λ = _frame_geometry(xs, xe, element.Ψ)
-    T = float(promote_type(typeof(L), map(typeof, props)...))
-    ws = _KWorkspace(T)
-    _frame_local_K!(ws, R, L, props...)
-    return _frame_K_to_global!(zeros(T, 12, 12), ws, _fill_R12!(zeros(T, 12, 12), Λ), element)
+    _frame_local_K!(buf.ws, R, L, E, G, A, Ix, Iy, J, Ay, Az)
+    return _frame_K_to_global!(buf.K, buf.ws, _fill_R12!(buf.Rm, Λ), element)
 end
 
 # =============================================================================

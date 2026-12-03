@@ -308,7 +308,7 @@ function _frame_dual_ends(el::Element, idx::_SeedIndex)
 end
 
 """(dK_e/dp)·u_e of a frame element (12-vector) for a seed that touches it."""
-function _dK_u_element(el::Element, idx::_SeedIndex, u::AbstractVector{Float64})
+function _dK_u_element(el::Element, idx::_SeedIndex, u::AbstractVector{Float64}, buf::_FrameKBuffers)
     dpr = get(idx.frames, el, ntuple(_ -> 0.0, 8))
     props = _frame_section_props(el)
     for k in 1:8
@@ -325,13 +325,13 @@ function _dK_u_element(el::Element, idx::_SeedIndex, u::AbstractVector{Float64})
             "derivative would be a silent zero."))
     Xs, Xe = _frame_dual_ends(el, idx)
     P = ntuple(k -> _tangent_number(props[k], dpr[k]), 8)
-    Kd = _frame_K_global(el, Xs, Xe, P...)
+    Kd = _frame_K_global!(buf, el, Xs, Xe, P...)        # buf.K, overwritten by the next element
     _check_primal_K(Kd, el.K, "frame element (id :$(el.id))")
     return _tangent_part.(Kd * u[el.globalID])
 end
 
 """(dK_e/dp)·u_e of a ShellTri3 (18-vector) for a seed that touches it."""
-function _dK_u_element(el::ShellTri3, idx::_SeedIndex, u::AbstractVector{Float64})
+function _dK_u_element(el::ShellTri3, idx::_SeedIndex, u::AbstractVector{Float64}, ::_FrameKBuffers)
     ds = get(idx.shells, el, (0.0, 0.0))
     Kd = _shell_K_global(el, _shell_dual_coords(el, idx), _tangent_number(el.thickness, ds[1]),
                          _tangent_number(el.E, ds[2]))
@@ -346,7 +346,7 @@ _shell_dual_coords(el::ShellElement, idx::_SeedIndex) =
      for a in 1:3, c in 1:3]
 
 """Element types without a generic kernel: touching one is an error."""
-_dK_u_element(el::AbstractElement, ::_SeedIndex, ::AbstractVector{Float64}) = throw(ArgumentError(
+_dK_u_element(el::AbstractElement, ::_SeedIndex, ::AbstractVector{Float64}, ::_FrameKBuffers) = throw(ArgumentError(
     "sensitivity: the parameter moves a node of a $(typeof(el)) (id :$(el.id)); " *
     "derivatives are implemented for Element and ShellTri3 only."))
 
@@ -607,7 +607,8 @@ _sens_elements(m::ShellModel) = AbstractElement[m.elements...]
 Calls `f(globalIDs, v)` for each element and load seed `s` touches; together the `v`
 are dF/dp − (dK/dp) u = Σ_loads dF_l/dp − Σ_e L_eᵀ (dK_e/dp) u_e.
 """
-function _foreach_rhs(f, ctx::_SensContext, lidx::Union{_LoadIndex, Nothing}, s::ParameterSeed, u::Vector{Float64})
+function _foreach_rhs(f, ctx::_SensContext, lidx::Union{_LoadIndex, Nothing}, s::ParameterSeed,
+                      u::Vector{Float64}, buf::_FrameKBuffers)
     s.factor == 0 || throw(ArgumentError(
         "ParameterSeed: `factor` (the floor membrane factor α) applies to " *
         "condense_floor_tangent only; it is not a model parameter."))
@@ -615,7 +616,7 @@ function _foreach_rhs(f, ctx::_SensContext, lidx::Union{_LoadIndex, Nothing}, s:
     idx = _SeedIndex(s)
     for k in ks
         el = ctx.elems[k]
-        f(el.globalID, .-_dK_u_element(el, idx, u))
+        f(el.globalID, .-_dK_u_element(el, idx, u, buf))
     end
     lidx === nothing && return nothing              # no seed can move a load (see `_sensitivity_state`)
     for k in _touched_loads(lidx, s)
@@ -669,7 +670,8 @@ _may_touch_loads(s::ParameterSeed) =
     !isempty(s.loads) || any(x -> x[2] != _ZERO3, s.nodes) ||
     any(x -> x[2][3] != 0, s.frames) || any(x -> x[2][1] != 0, s.shells)
 
-"""The factorization held by a solved model, its solution `model.u`, and the contexts.
+"""The factorization held by a solved model, its solution `model.u`, the contexts, and one
+set of dual frame-kernel buffers (`_FrameKBuffers`) reused for every element.
 The load index is built only when a seed can move a load (`_may_touch_loads`)."""
 function _sensitivity_state(model, seeds)
     _require_tangent_backend()
@@ -686,7 +688,9 @@ function _sensitivity_state(model, seeds)
         "sensitivity: model.u has no solution for the current DOFs; call solve!(model) first."))
     _check_stored_loads(model)
     lidx = any(_may_touch_loads, seeds) ? _LoadIndex(model.loads) : nothing
-    return fact, model.u, _SensContext(model.nodes, _sens_elements(model)), lidx
+    # One dual frame-kernel buffer set per call, reused for every element (serial loop).
+    buf = _FrameKBuffers(typeof(_tangent_number(0.0, 0.0)))
+    return fact, model.u, _SensContext(model.nodes, _sens_elements(model)), lidx, buf
 end
 
 """
@@ -714,10 +718,10 @@ when the stored state does not match the current model:
   scalar fingerprint per load, on every call).
 """
 function displacement_tangent(model::Union{Model, ShellModel}, seeds::AbstractVector{ParameterSeed})
-    fact, u, ctx, lidx = _sensitivity_state(model, seeds)
+    fact, u, ctx, lidx, buf = _sensitivity_state(model, seeds)
     rhs = zeros(model.nDOFs, length(seeds))
     for (j, s) in enumerate(seeds)
-        _foreach_rhs(ctx, lidx, s, u) do gid, v
+        _foreach_rhs(ctx, lidx, s, u, buf) do gid, v
             @views rhs[gid, j] .+= v                  # dF/dp − (dK/dp) u
         end
     end
@@ -745,14 +749,14 @@ function displacement_adjoint(model::Union{Model, ShellModel}, dJdu::AbstractVec
                               seeds::AbstractVector{ParameterSeed})
     length(dJdu) == model.nDOFs || throw(DimensionMismatch(
         "displacement_adjoint: dJdu has length $(length(dJdu)); the model has $(model.nDOFs) DOFs."))
-    fact, u, ctx, lidx = _sensitivity_state(model, seeds)
+    fact, u, ctx, lidx, buf = _sensitivity_state(model, seeds)
     free = model.freeDOFs
     λ = zeros(model.nDOFs)                            # zero on fixed DOFs
     λ[free] = fact \ Vector{Float64}(dJdu[free])
     out = zeros(length(seeds))
     for (j, s) in enumerate(seeds)
         acc = Ref(0.0)
-        _foreach_rhs(ctx, lidx, s, u) do gid, v
+        _foreach_rhs(ctx, lidx, s, u, buf) do gid, v
             acc[] += dot(view(λ, gid), v)
         end
         out[j] = acc[]
