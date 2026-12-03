@@ -110,5 +110,7 @@ Unitful.register(Asap)
     # =========================================================================
     @testset "Sensitivity" begin
         include("sensitivity/test_exact_properties.jl")
+        include("sensitivity/test_dynamics_exact.jl")
+        include("sensitivity/test_nonlinear_exact.jl")
     end
 end
