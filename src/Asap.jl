@@ -292,6 +292,7 @@ export add_springs!
 # Sensitivities by implicit differentiation (need `using ForwardDiff`)
 export ParameterSeed
 export displacement_tangent
+export displacement_adjoint
 
 # DYNAMICS - Modal analysis (requires Model to be defined)
 # Primary API: solve!(model, :modal)

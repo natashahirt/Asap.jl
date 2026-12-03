@@ -304,3 +304,26 @@ function displacement_tangent(model::Union{Model, ShellModel}, seeds::AbstractVe
     du[free, :] = fact \ rhs
     return du
 end
+
+"""
+    displacement_adjoint(model, dJdu::AbstractVector, seeds::AbstractVector{ParameterSeed}) -> Vector{Float64}
+
+Adjoint-mode sensitivities of a scalar output J(u) of a solved `Model` or `ShellModel`:
+entry j is the part of dJ/dp_j that flows through u,
+
+    K λ = ∂J/∂u,      dJ/dp_j = λᵀ (dF/dp_j − (dK/dp_j) u),     dF/dp_j = 0,
+
+with one back-substitution for λ on the model's factor (K is symmetric). `dJdu` is
+∂J/∂u over all `nDOFs`; its fixed-DOF entries do not matter (u is fixed there). An
+explicit dependence of J on p (∂J/∂p) is not included: add it. Same requirements and
+errors as [`displacement_tangent`](@ref).
+"""
+function displacement_adjoint(model::Union{Model, ShellModel}, dJdu::AbstractVector{<:Real},
+                              seeds::AbstractVector{ParameterSeed})
+    length(dJdu) == model.nDOFs || throw(DimensionMismatch(
+        "displacement_adjoint: dJdu has length $(length(dJdu)); the model has $(model.nDOFs) DOFs."))
+    fact, u = _sensitivity_state(model)
+    free = model.freeDOFs
+    λ = fact \ Vector{Float64}(dJdu[free])
+    return [-dot(λ, _dK_u(model, s, u)[free]) for s in seeds]
+end

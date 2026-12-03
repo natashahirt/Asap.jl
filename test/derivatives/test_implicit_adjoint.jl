@@ -1,0 +1,99 @@
+#=
+Adjoint sensitivities dJ/dp (implicit differentiation, piece 3)
+===============================================================
+
+`displacement_adjoint` solves K λ = ∂J/∂u once on the model's factor and returns
+dJ/dp_j = −λᵀ (dK/dp_j) u for every parameter. It must equal the tangent result
+(∂J/∂u)ᵀ du/dp_j for every parameter. (The tangent itself is checked against a closed
+form and finite differences in test_implicit_tangent.jl.)
+
+Model: a mixed frame + shell `Model` (four columns, a perimeter beam ring with
+Timoshenko beams, a 2×2-quad ShellTri3 slab with a raised centre node) with eight
+parameters of different kinds: column E and G, one beam's Ix, the beams' Ay, slab
+thickness and E, the slab centre's height, and one corner's y (moves a column top,
+two beams and the slab).
+
+Tolerances (ENGINEERING JUDGMENT, not from a code):
+- adjoint vs tangent: rtol = 1e-8. Both are exact; they differ only in the order of
+  operations, cᵀ (K⁻¹ r) vs (K⁻¹ c)ᵀ r, i.e. by round-off of order eps·cond(K_ff).
+=#
+
+using Test
+using Asap
+using ForwardDiff
+using LinearAlgebra
+using Random
+using Unitful
+
+const _AJ_RTOL = 1e-8
+# (Ecol, Ix_beam1, t, z_centre, y_corner2, Ay_beams, Gcol, Eslab)
+const _AJ_P0 = (200e9, 8e-5, 0.15, 3.2, 0.5, 0.004, 80e9, 30e9)
+
+function _aj_model(p)
+    Ecol, Ixb1, t, zc, yc2, Ayb, Gcol, Es = p
+    xs = (0.0, 2.0, 4.0); ys = (0.5, 2.0, 3.5)
+    top = Matrix{Node}(undef, 3, 3)
+    for i in 1:3, j in 1:3
+        y = (i, j) == (3, 1) ? yc2 : ys[j]
+        z = (i, j) == (2, 2) ? zc : 3.0
+        top[i, j] = Node([xs[i] * u"m", y * u"m", z * u"m"], :free)
+    end
+    corners = [top[1, 1], top[3, 1], top[3, 3], top[1, 3]]
+    base = [Node([to_meters(c.position[1]) * u"m", ys[k in (1, 2) ? 1 : 3] * u"m", 0.0u"m"], :fixed)
+            for (k, c) in enumerate(corners)]
+    colsec = Section(0.02u"m^2", Ecol * u"Pa", Gcol * u"Pa", 1e-4u"m^4", 6e-5u"m^4", 2e-5u"m^4")
+    beamsec(Ix) = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", Ix * u"m^4", 3e-5u"m^4", 1e-5u"m^4";
+                          Ay = Ayb * u"m^2", Az = 0.003u"m^2")
+    cols = [Element(base[k], corners[k], colsec, :column) for k in 1:4]
+    ring = [top[1, 1], top[2, 1], top[3, 1], top[3, 2], top[3, 3], top[2, 3], top[1, 3], top[1, 2], top[1, 1]]
+    beams = [Element(ring[k], ring[k + 1], beamsec(k == 1 ? Ixb1 : 8e-5), :beam) for k in 1:8]
+    shells = ShellTri3[]
+    for i in 1:2, j in 1:2
+        a, b, c, d = top[i, j], top[i + 1, j], top[i + 1, j + 1], top[i, j + 1]
+        push!(shells, ShellTri3((a, b, c), t * u"m", Es * u"Pa", 0.2))
+        push!(shells, ShellTri3((a, c, d), t * u"m", Es * u"Pa", 0.2))
+    end
+    loads = Asap.AbstractLoad[
+        NodeForce(top[2, 2], [0.0u"N", 0.0u"N", -2e4u"N"]),
+        NodeForce(top[3, 3], [5e3u"N", 2e3u"N", 0.0u"N"]),
+        NodeMoment(top[1, 3], [0.0u"N*m", 1e3u"N*m", 0.0u"N*m"]),
+    ]
+    model = Model(vcat(vec(top), base), vcat(cols, beams), shells, loads)
+    solve!(model)
+    return (; model, top, cols, beams, shells)
+end
+
+function _aj_seeds(h)
+    return [ParameterSeed(frames = [c => (; E = 1.0) for c in h.cols]),
+            ParameterSeed(frames = [h.beams[1] => (; Ix = 1.0)]),
+            ParameterSeed(shells = [s => (; thickness = 1.0) for s in h.shells]),
+            ParameterSeed(nodes = [h.top[2, 2] => (0.0, 0.0, 1.0)]),
+            ParameterSeed(nodes = [h.top[3, 1] => (0.0, 1.0, 0.0)]),
+            ParameterSeed(frames = [b => (; Ay = 1.0) for b in h.beams]),
+            ParameterSeed(frames = [c => (; G = 1.0) for c in h.cols]),
+            ParameterSeed(shells = [s => (; E = 1.0) for s in h.shells])]
+end
+
+@testset "Adjoint sensitivities dJ/dp" begin
+    h = _aj_model(_AJ_P0)
+    m = h.model
+    seeds = _aj_seeds(h)
+    du = displacement_tangent(m, seeds)
+
+    # J1 = cᵀ u with a fixed random c (all DOFs; fixed-DOF entries must not matter).
+    c = randn(Xoshiro(20261203), m.nDOFs)
+    g1 = displacement_adjoint(m, c, seeds)
+    for j in eachindex(seeds)
+        @test isapprox(g1[j], dot(c, du[:, j]); rtol = _AJ_RTOL)
+    end
+
+    # J2 = u_k² for the slab-centre vertical DOF: ∂J/∂u = 2 u_k e_k.
+    k = h.top[2, 2].globalID[3]
+    e = zeros(m.nDOFs); e[k] = 2 * m.u[k]
+    g2 = displacement_adjoint(m, e, seeds)
+    for j in eachindex(seeds)
+        @test isapprox(g2[j], 2 * m.u[k] * du[k, j]; rtol = _AJ_RTOL)
+    end
+
+    @test_throws DimensionMismatch displacement_adjoint(m, c[1:end-1], seeds)
+end
