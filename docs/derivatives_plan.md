@@ -112,16 +112,24 @@ listed k times in `model.loads` is assembled k times and counts k times.
 
 Staleness checks: the derivative is of the last-solved state, so changes made after
 `solve!` throw instead of returning a stale derivative. Two checks run:
-- On every call, each load is compared with a scalar fingerprint that
-  `populate_loads!` records at assembly (`_check_stored_loads`).
-  - The fingerprint is a fixed weighted sum of the load's assembly inputs other than
-    node positions: magnitude, position, widths, breakpoints, direction, and the
-    element's length (with A and ρ for GravityLoad); for AreaLoad, also its SelfWeight
-    g, its distribution and its shells' areas.
-  - It catches a load changed after it was assembled.
-  - The cost is one scalar comparison per load, with no allocation. That is about
-    0.2 ms for 7,489 loads, against 8 ms for `solve!`, and a budget test guards it.
-  - A moved node is not in it; the dual check below catches that.
+- On every call, the current loads are compared with a record that
+  `populate_loads!` makes at assembly (`_check_stored_loads`).
+  - The record holds a type tag, the `objectid` of each object the load references
+    (node, element, each shell and beam), and the raw bits of every Float64 input:
+    magnitude, position, widths, breakpoints, direction, and the element's length
+    (with A and ρ for GravityLoad); for AreaLoad, also its SelfWeight g and each
+    shell's area.
+  - Entries are compared one by one, so no two different loads can collide.
+  - It catches a load changed after it was assembled, a load moved to another
+    element, and an AreaLoad's shells replaced.
+  - Recording also bumps a load generation. The linear `solve!` paths copy it when
+    they write `model.u`, so `u` from an earlier assembly throws: for example after
+    `update!(model; loads_only = true)` without `solve!`, or after a non-linear or
+    rigid-link solve.
+  - The cost is scalar comparisons only, with no allocation: about 0.27 ms for 7,489
+    loads, against 8 ms for `solve!`. A budget test guards it. Recording adds about
+    0.3 ms to a 17.7 ms `populate_loads!`.
+  - A moved node is not in the record; the dual check below catches that.
 - Each dual load evaluation is at the current node positions. Its value must match
   the same load assembled from its element's stored geometry (`_check_primal_load`).
   This catches a node moved without re-processing. Only loads a seed touches are

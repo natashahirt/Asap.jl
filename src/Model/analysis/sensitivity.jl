@@ -626,30 +626,42 @@ function _foreach_rhs(f, ctx::_SensContext, lidx::Union{_LoadIndex, Nothing}, s:
 end
 
 """
-Check that every load is as it was when `model.P` / `model.Pf` were assembled. The
-check compares each load's fingerprint (`_load_fingerprint`, recorded by
-`populate_loads!`) with its current value, using scalar comparisons only. `solve!`
-reuses the stored vectors, so after a load is changed without re-populating,
-`model.u` belongs to the old loads, and its derivative would silently be the wrong
-one. Node positions are not in the fingerprint. The per-load dual checks
-(`_check_primal_load`) are what catch a node moved without re-processing.
+Check that `model.u` was solved from the loads as they are now. Two checks:
+- The record `populate_loads!` made of every load's inputs is replayed against the
+  current loads, entry by entry. Any difference throws, naming the load. `solve!`
+  reuses the stored P/Pf, so a load changed without re-populating leaves `model.u`
+  belonging to the old loads.
+- `model.u` must have been written by a linear solve after the last load assembly
+  (the load generation). Otherwise, for example after `update!(model; loads_only =
+  true)` without `solve!`, `u` belongs to older loads.
+Both checks are scalar comparisons with no allocation. Node positions are not
+recorded; the per-load dual checks (`_check_primal_load`) catch a node moved without
+re-processing.
 """
 function _check_stored_loads(model)
-    fp = model._load_fingerprint
-    length(fp) == length(model.loads) || throw(ArgumentError(
-        "sensitivity: model.loads has $(length(model.loads)) loads but $(length(fp)) were " *
-        "assembled into model.P / model.Pf: re-process and re-solve the model."))
-    c = _fp_foreach!(_fp_check!, _FPCursor(fp, 0, 0), model.loads)
-    c.bad == 0 || _throw_stale_load(model.loads[c.bad], c.bad, fp[c.bad])
+    model._u_generation == model._load_generation || throw(ArgumentError(
+        "sensitivity: model.u was not solved from the current load assembly (the loads " *
+        "were re-populated, e.g. by update!(model; loads_only = true), or u came from " *
+        "a non-linear or rigid-link solve). Call solve!(model) first."))
+    c = _fp_foreach!(_FPCursor(model._load_record, 0, 0, 0, 0, false), model.loads)
+    c.unsupported == 0 || throw(ArgumentError(
+        "sensitivity: load $(c.unsupported) is a $(nameof(typeof(model.loads[c.unsupported]))), " *
+        "whose dF/dp is not implemented."))
+    c.bad == 0 && c.pos == length(model._load_record) || _throw_stale_load(model, c.bad)
     return nothing
 end
 
-@noinline _throw_stale_load(load, k, f) = isnan(f) ? throw(ArgumentError(
-    "sensitivity: load $k is a $(nameof(typeof(load))), whose dF/dp is not implemented.")) :
+@noinline function _throw_stale_load(model, k)
+    k == 0 && throw(ArgumentError(
+        "sensitivity: model.loads differs from the loads assembled into model.P / model.Pf " *
+        "(a load was added or removed): re-process and re-solve the model."))
+    load = model.loads[k]
     throw(ArgumentError(
-    "sensitivity: load $k (a $(nameof(typeof(load))), id :$(load.id)) changed after " *
-    "model.P / model.Pf were assembled (its value, position, direction, or its " *
-    "element's or shells' length, area or density): re-process and re-solve the model."))
+        "sensitivity: load $k (a $(nameof(typeof(load))), id :$(load.id)) changed after " *
+        "model.P / model.Pf were assembled (its value, position, direction or element, or " *
+        "its element's length, area or density, or its shells): re-process and re-solve " *
+        "the model."))
+end
 
 """Whether a seed can move any load: a load magnitude, a node, a frame A (GravityLoad)
 or a shell thickness (SelfWeight). Seeds on stiffness properties alone cannot."""

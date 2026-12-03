@@ -321,11 +321,81 @@ end
         @test displacement_tangent(s.model, [ParameterSeed(shells = [sh => (; thickness = 1.0u"m") for sh in s.shells])]) isa Matrix{Float64}
     end
 
+    @testset "stale models: exact load records and the solved generation" begin
+        thrown(f) = try f(); nothing catch e; e end
+        # Two columns of equal length under a beam; a LineLoad on column 1.
+        function cols()
+            b1 = Node([0.0, 0.0, 0.0]u"m", :fixed); b2 = Node([4.0, 0.0, 0.0]u"m", :fixed)
+            t1 = Node([0.0, 0.0, 3.0]u"m", :free); t2 = Node([4.0, 0.0, 3.0]u"m", :free)
+            sec = Section(0.012u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4", 7850.0u"kg/m^3")
+            c1 = Element(b1, t1, sec); c2 = Element(b2, t2, sec); bm = Element(t1, t2, sec)
+            ll = LineLoad(c1, [-5000.0, 0.0, 0.0]u"N/m")
+            m = Model([b1, b2, t1, t2], [c1, c2, bm], Asap.AbstractLoad[ll, NodeForce(t2, [0.0, 0.0, -1e3]u"N")])
+            solve!(m)
+            return (; m, c1, c2, bm, ll)
+        end
+        Eseed(h) = [ParameterSeed(frames = [h.bm => (; E = 1.0u"Pa")])]
+        # (1) A value change built to collide with the earlier weighted-sum fingerprint
+        # (weights 1, φ, e on x, y, z): (0, 0, −5000) → (1024e, 0, −6024) N/m.
+        h = cols()
+        h.ll.value = [0.0, 0.0, -5000.0]u"N/m"
+        process!(h.m); solve!(h.m)
+        h.ll.value = [2.718281828459045 * 1024.0, 0.0, -6024.0]u"N/m"
+        err = thrown(() -> displacement_tangent(h.m, Eseed(h)))
+        @test err isa ArgumentError && occursin("LineLoad", err.msg)
+        # (2) The load moved to another element of the same length.
+        h = cols()
+        @test h.c1.length == h.c2.length
+        h.ll.element = h.c2
+        err = thrown(() -> displacement_tangent(h.m, Eseed(h)))
+        @test err isa ArgumentError && occursin("LineLoad", err.msg)
+        # (3) AreaLoad shells replaced by shells of equal areas on other DOFs.
+        s = _ls_strip(_LS_SHELL_P0)
+        al = AreaLoad(s.shells[1:2], 1000.0u"Pa")
+        ms = ShellModel(s.model.nodes, s.shells, Asap.AbstractLoad[al])
+        solve!(ms)
+        @test [sh.area for sh in s.shells[3:4]] == [sh.area for sh in s.shells[1:2]]
+        al.shells = s.shells[3:4]
+        err = thrown(() -> displacement_tangent(ms, [ParameterSeed(shells = [s.shells[1] => (; E = 1.0u"Pa")])]))
+        @test err isa ArgumentError && occursin("AreaLoad", err.msg)
+        # (4) update!(loads_only = true) re-populates P but does not solve: u is from the
+        # old loads, so the derivative must throw until solve!.
+        h = cols()
+        h.ll.value = [-9000.0, 0.0, 0.0]u"N/m"
+        update!(h.m; loads_only = true)
+        err = thrown(() -> displacement_tangent(h.m, Eseed(h)))
+        @test err isa ArgumentError && occursin("model.u", err.msg)
+        @test_throws ArgumentError displacement_adjoint(h.m, ones(h.m.nDOFs), Eseed(h))
+        solve!(h.m)
+        @test displacement_tangent(h.m, Eseed(h)) isa Matrix{Float64}
+        # (5) Each linear path that writes u marks it current: solve!, solve! with
+        # reprocess, solve! with a new load set, and update! followed by solve!. Each
+        # derivative then matches a freshly built and solved model.
+        ref = cols()
+        ref.ll.value = [-9000.0, 0.0, 0.0]u"N/m"
+        process!(ref.m); solve!(ref.m)
+        dref = displacement_tangent(ref.m, Eseed(ref))
+        for path in (m -> solve!(m; reprocess = true),
+                     m -> (update!(m; loads_only = true); solve!(m)),
+                     m -> solve!(m, Asap.AbstractLoad[m.loads...]))
+            h = cols()
+            h.ll.value = [-9000.0, 0.0, 0.0]u"N/m"
+            path(h.m)
+            @test isapprox(displacement_tangent(h.m, Eseed(h)), dref; rtol = 1e-12)
+        end
+        s = _ls_strip(_LS_SHELL_P0)
+        s.area.pressure = 5200.0u"Pa"
+        update!(s.model; loads_only = true)
+        @test_throws ArgumentError displacement_tangent(s.model, [ParameterSeed(shells = [s.shells[1] => (; E = 1.0u"Pa")])])
+        solve!(s.model)
+        @test displacement_tangent(s.model, [ParameterSeed(shells = [s.shells[1] => (; E = 1.0u"Pa")])]) isa Matrix{Float64}
+    end
+
     @testset "budget: the stored-load check is allocation-free and O(loads)" begin
         # Every sensitivity call runs `_check_stored_loads`. Budgets are ENGINEERING
-        # JUDGMENT: allocation ≤ 64 bytes (one cursor; measured 32 B), and time per load
-        # ≤ 250 ns (measured ≈ 25 ns on the development machine, so a 10× margin for
-        # slower CI). The earlier design re-assembled every load through `q(load)`. That
+        # JUDGMENT: allocation ≤ 64 bytes (one cursor), and time per load ≤ 250 ns
+        # (measured ≈ 36 ns on the development machine, so about a 7× margin for slower
+        # CI). The earlier design re-assembled every load through `q(load)`. That
         # allocated about 2 kB per load (16 MB for 7,489 loads) and fails the first budget.
         nb = 300
         nodes = [Node([4.0i, 0.0, 3.0]u"m", i == 0 ? :fixed : :free) for i in 0:nb]

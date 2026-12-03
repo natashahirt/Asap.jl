@@ -30,7 +30,9 @@ mutable struct ShellModel{E<:ShellElement,L<:AbstractLoad} <: ElementModel
     _scatter::Union{Nothing, _ScatterMap}  # Cached nzval positions for in-place S updates
     _factorization_stale::Bool  # S values changed in place; refactor reusing the symbolic analysis
     _factor_key::UInt           # Sparsity-pattern key of `_factorization` (0 = not reusable)
-    _load_fingerprint::Vector{Float64}  # One scalar per load at the last assembly (`_record_load_fingerprints!`)
+    _load_record::Vector{UInt64}  # Every load's inputs at the last assembly (`_record_loads!`)
+    _load_generation::Int         # Bumped at each load assembly
+    _u_generation::Int            # The load generation `u` was solved with
 
     function ShellModel(nodes::Vector{Node}, elements::Vector{E}, loads::Vector{L}) where {E<:ShellElement, L<:AbstractLoad}
         nnodes = length(nodes)
@@ -57,7 +59,9 @@ mutable struct ShellModel{E<:ShellElement,L<:AbstractLoad} <: ElementModel
             nothing,
             false,
             UInt(0),
-            Float64[]
+            UInt64[],
+            0,
+            -1
         )
 
         return structure
