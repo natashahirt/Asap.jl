@@ -261,6 +261,26 @@ using Random
         @test occursin("column 2", msg(() -> compute_voronoi_tributaries(cols; floor_boundary = rect)))
     end
 
+    @testset "Position labels come from the column's place on the floor" begin
+        # 3×3 grid on the 10×8 rectangle: corners, edge midpoints, centre. The
+        # old vertex-count rule called every cell here a rectangle → :corner.
+        xs = (0.0, 5.0, 10.0); ys = (0.0, 4.0, 8.0)
+        cols = [(x, y) for y in ys for x in xs]
+        expected = [x in (0.0, 10.0) && y in (0.0, 8.0) ? :corner :
+                    x in (0.0, 10.0) || y in (0.0, 8.0) ? :edge : :interior for (x, y) in cols]
+        @test [t.position for t in compute_voronoi_tributaries(cols; floor_boundary = rect)] == expected
+        # L floor: (4,4) is the re-entrant corner → :corner by definition;
+        # (2,2) interior, (4,0) on the bottom edge, (0,0) a convex corner.
+        cols = [(4.0, 4.0), (2.0, 2.0), (4.0, 0.0), (0.0, 0.0)]
+        @test [t.position for t in compute_voronoi_tributaries(cols; floor_boundary = Lfloor)] ==
+              [:corner, :interior, :edge, :corner]
+        # A floor vertex where the boundary runs straight on is not a corner.
+        rect_mid = [(0.0, 0.0), (5.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)]
+        @test compute_voronoi_tributaries([(5.0, 0.0), (5.0, 6.0)]; floor_boundary = rect_mid)[1].position == :edge
+        # A single interior column (old rule: its 4-vertex cell → :corner).
+        @test compute_voronoi_tributaries([(5.0, 4.0)]; floor_boundary = rect)[1].position == :interior
+    end
+
     @testset "No floor_boundary: the floor is the columns' convex hull" begin
         # Columns in non-hull input order with an interior column. The hull is
         # the 10×8 rectangle (80 m²). Before: the boundary was the input order

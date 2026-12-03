@@ -17,7 +17,12 @@ Tributary area result for a single vertex (column location).
 - `vertex_idx::Int`: Index of the vertex in the source geometry
 - `polygon::Vector{NTuple{2, Float64}}`: Tributary polygon vertices (CCW, meters)
 - `area::Float64`: Tributary area in m²
-- `position::Symbol`: `:interior`, `:edge`, or `:corner`
+- `position::Symbol`: where the column sits on the floor, within the
+  on-boundary tolerance (`1e-9 ×` coordinate extent): `:corner` at a floor
+  vertex where the boundary turns (convex or re-entrant; a vertex where the
+  boundary runs straight on is not a corner), `:edge` elsewhere on the
+  boundary, `:interior` strictly inside. A re-entrant corner is `:corner`;
+  a reader that treats it differently must test the turn itself.
 """
 struct VertexTributary
     vertex_idx::Int
@@ -102,7 +107,7 @@ function compute_voronoi_tributaries(
         cell = _voronoi_cell_in_polygon(vertices, i, floor)
         poly_verts = _drop_repeated_vertices(cell, tol)
         area = abs(_polygon_area(cell))
-        tributaries[i] = VertexTributary(i, poly_verts, area, _classify_position(poly_verts))
+        tributaries[i] = VertexTributary(i, poly_verts, area, _column_position(vertices[i], floor, tol))
     end
     return tributaries
 end
@@ -182,17 +187,35 @@ end
 _coordinate_extent(sets...) =
     maximum(maximum(v -> max(abs(v[1]), abs(v[2])), pts) for pts in sets)
 
+"""Distance from `p` to the segment `a`–`b`."""
+function _point_segment_distance(p::NTuple{2,Float64}, a::NTuple{2,Float64}, b::NTuple{2,Float64})
+    ex, ey = b[1] - a[1], b[2] - a[2]
+    len2 = ex^2 + ey^2
+    t = len2 == 0 ? 0.0 : clamp(((p[1] - a[1]) * ex + (p[2] - a[2]) * ey) / len2, 0.0, 1.0)
+    return hypot(p[1] - (a[1] + t * ex), p[2] - (a[2] + t * ey))
+end
+
 """True when `p` is within `tol` of an edge of the closed loop `poly`."""
 function _on_polygon_boundary(p::NTuple{2,Float64}, poly::Vector{NTuple{2,Float64}}, tol::Float64)
     m = length(poly)
+    return any(k -> _point_segment_distance(p, poly[k], poly[mod1(k + 1, m)]) <= tol, 1:m)
+end
+
+"""
+`:corner`, `:edge` or `:interior` for a column at `p` on the floor loop
+`poly` (see `VertexTributary`). A vertex counts as a corner only where the
+boundary turns: its distance to the line through its neighbours exceeds `tol`.
+"""
+function _column_position(p::NTuple{2,Float64}, poly::Vector{NTuple{2,Float64}}, tol::Float64)
+    m = length(poly)
     for k in 1:m
-        a, b = poly[k], poly[mod1(k + 1, m)]
-        ex, ey = b[1] - a[1], b[2] - a[2]
-        len2 = ex^2 + ey^2
-        t = len2 == 0 ? 0.0 : clamp(((p[1] - a[1]) * ex + (p[2] - a[2]) * ey) / len2, 0.0, 1.0)
-        hypot(p[1] - (a[1] + t * ex), p[2] - (a[2] + t * ey)) <= tol && return true
+        u, v, w = poly[mod1(k - 1, m)], poly[k], poly[mod1(k + 1, m)]
+        hypot(p[1] - v[1], p[2] - v[2]) <= tol || continue
+        ex, ey = w[1] - u[1], w[2] - u[2]
+        turn = abs(ex * (v[2] - u[2]) - ey * (v[1] - u[1])) / hypot(ex, ey)
+        turn > tol && return :corner
     end
-    return false
+    return _on_polygon_boundary(p, poly, tol) ? :edge : :interior
 end
 
 """Drop consecutive vertices (cyclically) within `tol` of each other."""
@@ -206,18 +229,6 @@ function _drop_repeated_vertices(poly::Vector{NTuple{2,Float64}}, tol::Float64)
         pop!(out)
     end
     return out
-end
-
-"""Classify vertex position based on polygon geometry."""
-function _classify_position(poly_verts::Vector{NTuple{2, Float64}})
-    n_sides = length(poly_verts)
-    if n_sides <= 4
-        return :corner
-    elseif n_sides <= 5
-        return :edge
-    else
-        return :interior
-    end
 end
 
 """Extract boundary points as Vector of tuples."""
