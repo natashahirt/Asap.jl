@@ -1,6 +1,6 @@
 name = "Asap"
 uuid = "763a8c06-ba23-41fc-b385-b3b57b52403a"
-version = "0.2.2"
+version = "0.3.0"
 authors = ["Keith JL"]
 
 [deps]
@@ -12,8 +12,15 @@ Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 Unitful = "1986cc42-f94f-5a68-af5c-568840ba703d"
 
+[weakdeps]
+ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
+
+[extensions]
+AsapForwardDiffExt = "ForwardDiff"
+
 [compat]
 DelaunayTriangulation = "1"
+ForwardDiff = "1"
 Meshes = "0.50 - 0.60"
 Unitful = "1.27.0"
 julia = "1"
@@ -21,7 +28,8 @@ julia = "1"
 [extras]
 FinEtools = "91b48084-e73f-5aac-a89a-007e631e1619"
 FinEtoolsFlexStructures = "04cfd9f0-7cb3-4186-b64a-92978a10e4c5"
+ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["Test"]
+test = ["Test", "ForwardDiff"]

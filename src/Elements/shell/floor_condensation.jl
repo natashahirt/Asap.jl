@@ -195,9 +195,11 @@ _floor_type_code(::CompositeShellTri3) = 2
 """Membrane stiffness A (3×3, element-local axes, N/m) and coupling B (N) of one element,
 exactly as `local_K` uses them."""
 function _floor_AB(elem::ShellTri3)
-    A = elem.thickness .* _plane_stress_D(elem.E, elem.ν)
-    return A, zeros(3, 3), true
+    return _shell_membrane_A(elem.thickness, elem.E, elem.ν), zeros(3, 3), true
 end
+
+"""Membrane stiffness A = t·D_ps(E, ν) of an isotropic shell (N/m), generic in the number type."""
+_shell_membrane_A(t, E, ν) = t .* _plane_stress_D(E, ν)
 
 function _floor_AB(elem::CompositeShellTri3)
     A, B, D = laminate_stiffnesses(elem.laminate)
@@ -304,20 +306,22 @@ function _floor_plane(rel::Matrix{Float64}, conn, planar_rtol::Float64)
     return e1, e2, normal
 end
 
-"""Workspace for the per-element membrane stiffness."""
-struct _FloorElemWS
-    ecoords::Matrix{Float64}   # 3×3
-    J0::Matrix{Float64}        # 3×2
-    E_G::Matrix{Float64}       # 3×3
-    ecoords_e::Matrix{Float64} # 3×2
-    gradN::Matrix{Float64}     # 3×2
-    Bm::Matrix{Float64}        # 3×18
-    ABm::Matrix{Float64}       # 3×18
-    Kl::Matrix{Float64}        # 6×6 element-local (u,v)
-    Kf::Matrix{Float64}        # 6×6 floor (e1,e2)
+"""Workspace for the per-element membrane stiffness, in number type `T` (Float64 for
+assembly; a dual number type when the kernel is differentiated)."""
+struct _FloorElemWS{T}
+    ecoords::Matrix{T}   # 3×3
+    J0::Matrix{T}        # 3×2
+    E_G::Matrix{T}       # 3×3
+    ecoords_e::Matrix{T} # 3×2
+    gradN::Matrix{T}     # 3×2
+    Bm::Matrix{T}        # 3×18
+    ABm::Matrix{T}       # 3×18
+    Kl::Matrix{T}        # 6×6 element-local (u,v)
+    Kf::Matrix{T}        # 6×6 floor (e1,e2)
 end
-_FloorElemWS() = _FloorElemWS(zeros(3, 3), zeros(3, 2), zeros(3, 3), zeros(3, 2),
-                              zeros(3, 2), zeros(3, 18), zeros(3, 18), zeros(6, 6), zeros(6, 6))
+_FloorElemWS(::Type{T} = Float64) where {T} =
+    _FloorElemWS{T}(zeros(T, 3, 3), zeros(T, 3, 2), zeros(T, 3, 3), zeros(T, 3, 2),
+                    zeros(T, 3, 2), zeros(T, 3, 18), zeros(T, 3, 18), zeros(T, 6, 6), zeros(T, 6, 6))
 
 # Columns of the 18-DOF shell B_m holding the element-local u, v of each node.
 const _MEMBRANE_UV = (1, 2, 7, 8, 13, 14)
@@ -329,8 +333,8 @@ along e1/e2), scaled by `α`. Uses the same element frame and B_m as `local_K`
 `_Bmmat!`), so K_local = A_e·B_mᵀ (αA) B_m restricted to (u, v); then each 2×2 node
 block is rotated as Tᵀ K_ab T with T = [x̂·e1 x̂·e2; ŷ·e1 ŷ·e2].
 """
-function _floor_element_K!(ws::_FloorElemWS, rel::Matrix{Float64}, tri::NTuple{3, Int},
-                           A::Matrix{Float64}, α::Float64, e1, e2)
+function _floor_element_K!(ws::_FloorElemWS{T}, rel::AbstractMatrix, tri::NTuple{3, Int},
+                           A::AbstractMatrix, α::Real, e1, e2) where {T}
     @inbounds for a in 1:3, d in 1:3
         ws.ecoords[a, d] = rel[d, tri[a]]
     end
@@ -344,7 +348,7 @@ function _floor_element_K!(ws::_FloorElemWS, rel::Matrix{Float64}, tri::NTuple{3
     Kl = ws.Kl
     @inbounds for q in 1:6, p in 1:q
         cp = _MEMBRANE_UV[p]; cq = _MEMBRANE_UV[q]
-        s = 0.0
+        s = zero(T)
         for k in 1:3
             s += ws.Bm[k, cp] * ws.ABm[k, cq]
         end

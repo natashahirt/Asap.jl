@@ -265,7 +265,7 @@ function _compute_triangle_area(nodes::NTuple{3, Node})
 end
 
 """Compute Jacobian matrix J0 (3×2) from node coordinates."""
-function _compute_J!(J0::Matrix{Float64}, ecoords::Matrix{Float64})
+function _compute_J!(J0::AbstractMatrix, ecoords::AbstractMatrix)
     # J0[:,1] = edge 1→2
     # J0[:,2] = edge 1→3
     for j in 1:3
@@ -283,7 +283,7 @@ Columns are: [x̂_e, ŷ_e, ẑ_e] expressed in global coordinates.
 - ẑ_e: normal to element (J0[:,1] × J0[:,2], normalized)
 - ŷ_e: ẑ_e × x̂_e (completes right-handed system)
 """
-function _compute_E_G!(E_G::Matrix{Float64}, J0::Matrix{Float64})
+function _compute_E_G!(E_G::AbstractMatrix, J0::AbstractMatrix)
     # x̂ = J0[:,1] normalized
     for j in 1:3
         E_G[j, 1] = J0[j, 1]
@@ -311,10 +311,10 @@ function _compute_E_G!(E_G::Matrix{Float64}, J0::Matrix{Float64})
 end
 
 """Project global coords to element local 2D coords (3×2 matrix)."""
-function _compute_ecoords_e!(ecoords_e::Matrix{Float64}, J0::Matrix{Float64}, E_G::Matrix{Float64})
+function _compute_ecoords_e!(ecoords_e::AbstractMatrix, J0::AbstractMatrix, E_G::AbstractMatrix)
     # Node 1 is at origin
-    ecoords_e[1, 1] = 0.0
-    ecoords_e[1, 2] = 0.0
+    ecoords_e[1, 1] = zero(eltype(ecoords_e))
+    ecoords_e[1, 2] = zero(eltype(ecoords_e))
     # Node 2: project J0[:,1] onto x̂, ŷ
     ecoords_e[2, 1] = dot(view(J0, :, 1), view(E_G, :, 1))
     ecoords_e[2, 2] = dot(view(J0, :, 1), view(E_G, :, 2))
@@ -325,7 +325,7 @@ function _compute_ecoords_e!(ecoords_e::Matrix{Float64}, J0::Matrix{Float64}, E_
 end
 
 """Compute shape function gradients and element area."""
-function _compute_gradN_Ae!(gradN_e::Matrix{Float64}, ecoords_e::Matrix{Float64})
+function _compute_gradN_Ae!(gradN_e::AbstractMatrix, ecoords_e::AbstractMatrix)
     # Triangle with vertices at (x1,y1), (x2,y2), (x3,y3) in local coords
     # Using standard area coordinates
     a = ecoords_e[2, 1] - ecoords_e[1, 1]  # x2 - x1
@@ -356,8 +356,8 @@ Membrane strain-displacement matrix Bm (3×18).
 Maps nodal DOFs to in-plane strains [εxx, εyy, γxy].
 Uses constant strain triangle (CST) formulation.
 """
-function _Bmmat!(Bm::Matrix{Float64}, gradN::Matrix{Float64})
-    fill!(Bm, 0.0)
+function _Bmmat!(Bm::AbstractMatrix, gradN::AbstractMatrix)
+    fill!(Bm, zero(eltype(Bm)))
     for i in 1:3
         offset = (i - 1) * 6
         Bm[1, offset + 1] = gradN[i, 1]       # ∂u/∂x → εxx
@@ -374,8 +374,8 @@ Bending curvature-displacement matrix Bb (3×18).
 Maps nodal DOFs to curvatures [κxx, κyy, κxy].
 Uses DKT-style formulation.
 """
-function _Bbmat!(Bb::Matrix{Float64}, gradN::Matrix{Float64})
-    fill!(Bb, 0.0)
+function _Bbmat!(Bb::AbstractMatrix, gradN::AbstractMatrix)
+    fill!(Bb, zero(eltype(Bb)))
     for i in 1:3
         offset = (i - 1) * 6
         Bb[1, offset + 5] = gradN[i, 1]       # ∂θy/∂x → κxx
@@ -392,8 +392,8 @@ Transverse shear strain-displacement matrix Bs (2×18).
 Uses Discrete Shear Gap (DSG) formulation to avoid shear locking.
 Averages contributions from three node orderings.
 """
-function _Bsmat!(Bs::Matrix{Float64}, ecoords_e::Matrix{Float64}, Ae::Float64)
-    fill!(Bs, 0.0)
+function _Bsmat!(Bs::AbstractMatrix, ecoords_e::AbstractMatrix, Ae::Real)
+    fill!(Bs, zero(eltype(Bs)))
     
     # Average three orderings for isotropy
     for ordering in [(1, 2, 3), (2, 3, 1), (3, 1, 2)]
@@ -405,8 +405,8 @@ function _Bsmat!(Bs::Matrix{Float64}, ecoords_e::Matrix{Float64}, Ae::Float64)
 end
 
 """Add DSG shear contribution for one node ordering."""
-function _add_Bsmat_ordering!(Bs::Matrix{Float64}, ecoords_e::Matrix{Float64}, 
-                              Ae::Float64, ordering::NTuple{3, Int})
+function _add_Bsmat_ordering!(Bs::AbstractMatrix, ecoords_e::AbstractMatrix,
+                              Ae::Real, ordering::NTuple{3, Int})
     s, p, q = ordering
     
     a = ecoords_e[p, 1] - ecoords_e[s, 1]
@@ -453,11 +453,12 @@ Plane stress constitutive matrix Dps (3×3).
 
 For membrane and bending: σ = Dps · ε
 """
-function _plane_stress_D(E::Float64, ν::Float64)
+function _plane_stress_D(E::Real, ν::Real)
     c = E / (1.0 - ν^2)
-    return [c      c*ν    0.0;
-            c*ν    c      0.0;
-            0.0    0.0    c*(1.0-ν)/2.0]
+    z = zero(c)
+    return [c      c*ν    z;
+            c*ν    c      z;
+            z      z      c*(1.0-ν)/2.0]
 end
 
 """
@@ -465,10 +466,11 @@ Transverse shear constitutive matrix Dt (2×2).
 
 For transverse shear: τ = Dt · γ
 """
-function _transverse_shear_D(E::Float64, ν::Float64, κ::Float64)
+function _transverse_shear_D(E::Real, ν::Real, κ::Real)
     G = E / (2.0 * (1.0 + ν))
-    return [κ*G  0.0;
-            0.0  κ*G]
+    z = zero(κ*G)
+    return [κ*G  z;
+            z    κ*G]
 end
 
 # =============================================================================
@@ -476,8 +478,8 @@ end
 # =============================================================================
 
 """Add B'DB contribution to upper triangle of K, then complete lower triangle."""
-function _add_btdb!(K::Matrix{Float64}, B::Matrix{Float64}, 
-                    factor::Float64, D::Matrix{Float64}, DB::Matrix{Float64})
+function _add_btdb!(K::AbstractMatrix, B::AbstractMatrix,
+                    factor::Real, D::AbstractMatrix, DB::AbstractMatrix)
     # DB = D * B
     mul!(DB, D, B)
     
@@ -515,14 +517,14 @@ adds nothing.
 This is the penalty form of tying the drilling rotation to the continuum spin
 (Hughes & Brezzi, "On drilling degrees of freedom", CMAME 72 (1989) 105–121).
 """
-function _add_equilibrated_drilling!(K::Matrix{Float64}, gradN::Matrix{Float64}, scale::Real)
+function _add_equilibrated_drilling!(K::AbstractMatrix, gradN::AbstractMatrix, scale::Real)
     scale > 0.0 || return K
     kavg = _mean((K[4, 4], K[5, 5], K[10, 10], K[11, 11], K[16, 16], K[17, 17]))
     kpen = kavg * Float64(scale)
     kpen > 0.0 || return K
 
     # ω = Bω · d. Only the in-plane translations take part.
-    Bω = zeros(18)
+    Bω = zeros(eltype(K), 18)
     @inbounds for i in 1:3
         base = (i - 1) * 6
         Bω[base + 1] = -0.5 * gradN[i, 2]   # u
@@ -530,7 +532,7 @@ function _add_equilibrated_drilling!(K::Matrix{Float64}, gradN::Matrix{Float64},
     end
 
     # K += kpen · Σᵢ Gᵢᵀ Gᵢ with Gᵢ = e_{θzᵢ} − Bω, so Gᵢ · d = θzᵢ − ω.
-    G = zeros(18)
+    G = zeros(eltype(K), 18)
     @inbounds for i in 1:3
         for j in 1:18
             G[j] = -Bω[j]
@@ -538,7 +540,7 @@ function _add_equilibrated_drilling!(K::Matrix{Float64}, gradN::Matrix{Float64},
         G[(i - 1) * 6 + 6] += 1.0
         for a in 1:18
             ga = kpen * G[a]
-            ga == 0.0 && continue
+            iszero(ga) && continue
             for b in 1:18
                 K[a, b] += ga * G[b]
             end
@@ -548,7 +550,7 @@ function _add_equilibrated_drilling!(K::Matrix{Float64}, gradN::Matrix{Float64},
 end
 
 """Complete lower triangle from upper triangle (symmetric matrix)."""
-function _complete_lt!(K::Matrix{Float64})
+function _complete_lt!(K::AbstractMatrix)
     n = size(K, 1)
     for i in 2:n
         for j in 1:(i-1)
@@ -571,23 +573,30 @@ The stiffness combines:
 
 Uses element's configurable parameters: κ (shear correction), drilling_scale, shear_stab.
 """
-function local_K(elem::ShellTri3)
-    t = elem.thickness
-    E = elem.E
-    ν = elem.ν
-    κ = elem.κ
-    Ae = elem.area
-    ecoords_e = elem.ecoords_e
-    
+local_K(elem::ShellTri3) = _shell_local_K(elem.ecoords_e, elem.area, elem.thickness, elem.E,
+                                          elem.ν, elem.κ, elem.shear_stab, elem.drilling_scale,
+                                          elem.membrane_only)
+
+"""
+    _shell_local_K(ecoords_e, Ae, t, E, ν, κ, shear_stab, drilling_scale, membrane_only)
+
+The `ShellTri3` local stiffness kernel (see [`local_K`](@ref)) from the element-frame
+node coordinates `ecoords_e` (3×2), area `Ae`, thickness `t` and modulus `E`. Generic in
+the number type: buffers take the promoted type of `ecoords_e`, `Ae`, `t` and `E`, so
+dual-number inputs give the derivative of the local stiffness.
+"""
+function _shell_local_K(ecoords_e::AbstractMatrix, Ae, t, E, ν, κ, shear_stab,
+                        drilling_scale, membrane_only::Bool)
+    T = float(promote_type(eltype(ecoords_e), typeof(Ae), typeof(t), typeof(E)))
     # Preallocate
-    K = zeros(18, 18)
-    gradN_e = zeros(3, 2)
-    Bm = zeros(3, 18)
-    Bb = zeros(3, 18)
-    Bs = zeros(2, 18)
-    DBm = zeros(3, 18)
-    DBb = zeros(3, 18)
-    DBs = zeros(2, 18)
+    K = zeros(T, 18, 18)
+    gradN_e = zeros(T, 3, 2)
+    Bm = zeros(T, 3, 18)
+    Bb = zeros(T, 3, 18)
+    Bs = zeros(T, 2, 18)
+    DBm = zeros(T, 3, 18)
+    DBb = zeros(T, 3, 18)
+    DBs = zeros(T, 2, 18)
     
     # Compute gradients
     gradN_e, _ = _compute_gradN_Ae!(gradN_e, ecoords_e)
@@ -600,7 +609,7 @@ function local_K(elem::ShellTri3)
     _Bmmat!(Bm, gradN_e)
     _add_btdb!(K, Bm, t * Ae, Dps, DBm)
 
-    if elem.membrane_only
+    if membrane_only
         # In-plane element: w, θx, θy, and θz carry no stiffness from it.
         _complete_lt!(K)
         return K
@@ -612,7 +621,7 @@ function local_K(elem::ShellTri3)
     
     # Transverse shear stiffness with Lyly-Stenberg-Vihinen stabilization
     # Shear factor: t³/(t² + shear_stab·h²) where h² ≈ 2·Ae
-    shear_factor = (t^3 / (t^2 + elem.shear_stab * 2.0 * Ae)) * Ae
+    shear_factor = (t^3 / (t^2 + shear_stab * 2.0 * Ae)) * Ae
     
     _Bsmat!(Bs, ecoords_e, Ae)
     _add_btdb!(K, Bs, shear_factor, Dt, DBs)
@@ -622,9 +631,36 @@ function local_K(elem::ShellTri3)
     
     # Drilling penalty. Ties θz to the element's own in-plane rotation, so a
     # rigid rotation stores no energy and the element leaks no moment.
-    _add_equilibrated_drilling!(K, gradN_e, elem.drilling_scale)
+    _add_equilibrated_drilling!(K, gradN_e, drilling_scale)
     
     return K
+end
+
+"""
+    _shell_K_global(elem::ShellTri3, X, t, E) -> Matrix
+
+Global 18×18 stiffness of `elem` from node coordinates `X` (3×3, row = node, metres),
+thickness `t` and modulus `E`, generic in the number type. The other properties (ν, κ,
+shear_stab, drilling_scale, membrane_only) come from `elem`. Same steps as `lcs!` →
+`R!` → `global_K!`: `_compute_J!`, `_compute_E_G!`, `_compute_ecoords_e!`,
+`_compute_gradN_Ae!`, `_shell_local_K`, then `Rᵀ K_local R`. The Float64 assembly path
+keeps `global_K!`.
+"""
+function _shell_K_global(elem::ShellTri3, X::AbstractMatrix, t, E)
+    T = float(promote_type(eltype(X), typeof(t), typeof(E)))
+    J0 = zeros(T, 3, 2)
+    E_G = zeros(T, 3, 3)
+    ecoords_e = zeros(T, 3, 2)
+    gradN = zeros(T, 3, 2)
+    _compute_J!(J0, X)
+    _compute_E_G!(E_G, J0)
+    _compute_ecoords_e!(ecoords_e, J0, E_G)
+    _, Ae = _compute_gradN_Ae!(gradN, ecoords_e)
+    Kl = _shell_local_K(ecoords_e, Ae, t, E, elem.ν, elem.κ, elem.shear_stab,
+                        elem.drilling_scale, elem.membrane_only)
+    R = zeros(T, 18, 18)
+    _build_transformation!(R, E_G)
+    return transpose(R) * Kl * R
 end
 
 # =============================================================================
@@ -636,8 +672,8 @@ Build 18×18 transformation matrix from global to local coordinates.
 
 For each node, transforms [u,v,w,θx,θy,θz]_global → [u,v,w,θx,θy,θz]_local.
 """
-function _build_transformation!(R::Matrix{Float64}, E_G::Matrix{Float64})
-    fill!(R, 0.0)
+function _build_transformation!(R::AbstractMatrix, E_G::AbstractMatrix)
+    fill!(R, zero(eltype(R)))
     
     # E_G columns are local basis vectors in global coords
     # To transform from global to local: multiply by E_G'
