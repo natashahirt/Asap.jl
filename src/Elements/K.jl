@@ -461,12 +461,57 @@ _frame_section_props(element::Element) = (
 """
     local_K(element::Element)
 
-Return the element stiffness matrix in local coordinate system.
+Return the element stiffness matrix in local coordinate system. Each release type
+converts only the section properties its kernel reads and calls its kernel directly
+(the `Section` fields are abstract Unitful types, so each conversion is a dynamic
+call). `_local_K` maps release types to the same kernels for the generic
+(differentiable) path, `_frame_K_global`.
 """
-function local_K(element::Element{R}) where {R}
-    E, G, A, Ix, Iy, J, Ay, Az = _frame_section_props(element)
-    return _local_K(R, E, A, to_meters(element.length), G, Ix, Iy, J, Ay, Az)
-end
+local_K(element::Element{FixedFixed}) = k_fixedfixed(
+    to_pascals(element.section.E),
+    to_meters_squared(element.section.A),
+    to_meters(element.length),
+    to_pascals(element.section.G),
+    to_meters_fourth(element.section.Ix),
+    to_meters_fourth(element.section.Iy),
+    to_meters_fourth(element.section.J);
+    Ay = to_meters_squared(element.section.Ay),
+    Az = to_meters_squared(element.section.Az)
+)
+
+local_K(element::Element{FixedFree}) = k_fixedfree(
+    to_pascals(element.section.E),
+    to_meters_squared(element.section.A),
+    to_meters(element.length),
+    to_meters_fourth(element.section.Ix),
+    to_meters_fourth(element.section.Iy)
+)
+
+local_K(element::Element{FreeFixed}) = k_freefixed(
+    to_pascals(element.section.E),
+    to_meters_squared(element.section.A),
+    to_meters(element.length),
+    to_meters_fourth(element.section.Ix),
+    to_meters_fourth(element.section.Iy)
+)
+
+local_K(element::Element{FreeFree}) = k_freefree(
+    to_pascals(element.section.E),
+    to_meters_squared(element.section.A),
+    to_meters(element.length),
+    to_meters_fourth(element.section.Ix),
+    to_meters_fourth(element.section.Iy)
+)
+
+local_K(element::Element{Joist}) = k_joist(
+    to_pascals(element.section.E),
+    to_meters_squared(element.section.A),
+    to_meters(element.length),
+    to_pascals(element.section.G),
+    to_meters_fourth(element.section.J),
+    to_meters_fourth(element.section.Ix),
+    to_meters_fourth(element.section.Iy)
+)
 
 local_K(element::TrussElement) = to_pascals(element.section.E) * to_meters_squared(element.section.A) / to_meters(element.length) .* [1 -1; -1 1]
 
