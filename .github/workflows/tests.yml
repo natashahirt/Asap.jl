@@ -1,0 +1,54 @@
+name: Tests
+
+# Full test suite against the newest allowed Meshes, 0.57.x, and 0.56.x (the line
+# menegroth's manifests resolve). Manifest.toml is git-ignored, so every job resolves
+# fresh. Timing benchmarks are not run here (shared runners are too noisy):
+# run benchmark/compare.jl locally before merging (benchmark/README.md).
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  test:
+    name: Test (Meshes ${{ matrix.meshes }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        meshes: ['newest', '0.57', '0.56']
+    steps:
+      - uses: actions/checkout@v6
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.12'
+      - uses: julia-actions/cache@v2
+      - name: Restrict Meshes to ${{ matrix.meshes }}
+        if: matrix.meshes != 'newest'
+        shell: julia --color=yes --project=. {0}
+        run: |
+          using Pkg
+          Pkg.compat("Meshes", "${{ matrix.meshes }}")
+      - name: Resolve
+        shell: julia --color=yes --project=. {0}
+        run: |
+          using Pkg
+          Pkg.instantiate()
+          Pkg.status("Meshes")
+      - name: Test
+        shell: julia --color=yes --project=. {0}
+        run: |
+          using Pkg
+          Pkg.test()
