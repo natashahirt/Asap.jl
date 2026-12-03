@@ -50,8 +50,9 @@ homogeneous of degree one in α). `scaled_floor_stiffness` uses this. It is only
 offered when the floor is membrane–bending decoupled in every element
 (laminate coupling matrix B = 0; isotropic `ShellTri3` always is): for a coupled
 laminate the in-plane response is not the membrane stiffness alone, so the
-scaled shortcut refuses and the caller must condense once per factor with
-`condense_floor(...; factor = α)`.
+scaled shortcut refuses. The per-factor path `condense_floor(...; factor = α)` still
+runs for such a floor but also ignores B, so it is an approximation there; see the
+`condense_floor` docstring (Limitation).
 =#
 
 # -----------------------------------------------------------------------------
@@ -433,9 +434,17 @@ the floor. Only the two in-plane translations per node are included (see
 condensed. Elements need not be `process!`ed — geometry is read from node positions.
 
 `factor = α` scales every element's membrane stiffness A by α *before* condensation
-(the per-factor path); it is valid for any element, including coupled laminates.
-For a decoupled floor (`decoupled == true`), prefer one `factor = 1` condensation
-and [`scaled_floor_stiffness`](@ref).
+(the per-factor path). For a decoupled floor (`decoupled == true`), prefer one
+`factor = 1` condensation and [`scaled_floor_stiffness`](@ref).
+
+**Limitation — coupled (unsymmetric) laminates.** Only the membrane stiffness A enters;
+the membrane–bending coupling B of an unsymmetric `CompositeShellTri3` layup (e.g. a
+concrete topping on timber) is ignored on every path. Such a floor still condenses on
+the per-factor path, but the result is then an approximation (the true in-plane
+stiffness lies between that of `A − B D⁻¹ B` and `A`), and `decoupled == false` flags
+it. Callers must check `decoupled` and must not use the result as exact. Options to
+remove the limitation are recorded in menegroth `engine/docs/proposals/0002-floor-family.md`,
+open item Q-m.
 
 `cache`, a [`FloorCondensationCache`](@ref), reuses a previous condensation of a floor
 with identical content (see its docstring for what the key covers).
@@ -631,7 +640,8 @@ function scaled_floor_stiffness(fc::FloorCondensation, α::Real)
     fc.decoupled || throw(ArgumentError(
         "scaled_floor_stiffness: the floor has membrane–bending coupling (laminate " *
         "B ≠ 0, e.g. an unsymmetric or offset layup), so S(α) = α·S(1) is not a valid " *
-        "shortcut. Condense once per factor with condense_floor(...; factor = α)."))
+        "shortcut. condense_floor(...; factor = α) runs per factor but also ignores B, " *
+        "so it is only an approximation for this floor (see the condense_floor docstring)."))
     fc.factor == 1.0 || throw(ArgumentError(
         "scaled_floor_stiffness: expects a condensation at factor = 1; this one was " *
         "condensed at factor = $(fc.factor)."))
