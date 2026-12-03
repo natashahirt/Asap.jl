@@ -288,6 +288,31 @@ using Random
         end
     end
 
+    @testset "Meshes floor boundary: single ring accepted, holes refused" begin
+        M = Asap.Meshes
+        P = isdefined(M, :Pgon) ? M.Pgon : M.PolyArea
+        mpts(v) = [M.Point(p...) for p in v]
+        cols = [(1.0, 1.0), (9.0, 1.0), (9.0, 7.0), (1.0, 7.0), (5.0, 4.0)]
+        ref = [t.area for t in compute_voronoi_tributaries(cols; floor_boundary = rect)]
+        for g in (M.Ngon(mpts(rect)...), P(mpts(rect)), M.Ring(mpts(rect)))
+            t = compute_voronoi_tributaries(cols; floor_boundary = g)
+            @test [x.area for x in t] == ref
+        end
+        # 10×10 square with a 2×2 hole (true area 96). Before: the rings were
+        # merged into one loop and accepted with Σ = 72 or 90.
+        sq = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]
+        hole_cw = [(4.0, 4.0), (4.0, 6.0), (6.0, 6.0), (6.0, 4.0)]
+        for hole in (hole_cw, reverse(hole_cw), [(1.0, 1.0), (1.0, 3.0), (3.0, 3.0), (3.0, 1.0)])
+            err = try compute_voronoi_tributaries([(8.0, 2.0), (8.0, 8.0)];
+                                                  floor_boundary = P(mpts(sq), mpts(hole))); nothing
+                  catch e; e end
+            @test err isa ArgumentError && occursin("inner ring", err.msg)
+        end
+        err = try compute_voronoi_tributaries(cols; floor_boundary = M.Point(0.0, 0.0)); nothing
+              catch e; e end
+        @test err isa ArgumentError && occursin("not supported", err.msg)
+    end
+
     @testset "Position labels come from the column's place on the floor" begin
         # 3×3 grid on the 10×8 rectangle: corners, edge midpoints, centre. The
         # old vertex-count rule called every cell here a rectangle → :corner.

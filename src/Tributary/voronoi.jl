@@ -256,23 +256,33 @@ function _drop_repeated_vertices(poly::Vector{NTuple{2,Float64}}, tol::Float64)
     return out
 end
 
-"""Extract boundary points as Vector of tuples."""
+"""
+    _extract_boundary_points(boundary) -> Vector{NTuple{2,Float64}}
+
+The floor's single outer ring as (x, y) tuples in meters. Accepted: a vector
+of tuples, a `Meshes.Ring`, or a `Meshes.Polygon` with exactly one ring
+(`Ngon`, `PolyArea`/`Pgon` without holes; the same types in Meshes 0.57 and
+0.60). A polygon with holes is refused: its rings cannot be merged into one
+loop without changing the area, and the tributary clip handles one loop.
+Any other type is refused. Both errors are `ArgumentError`s naming the type.
+"""
 function _extract_boundary_points(boundary)
-    if boundary isa Vector{NTuple{2, Float64}}
-        return boundary
-    elseif boundary isa Vector{<:Tuple}
-        return [(Float64(p[1]), Float64(p[2])) for p in boundary]
+    boundary isa Vector{NTuple{2, Float64}} && return boundary
+    boundary isa Vector{<:Tuple} && return [(Float64(p[1]), Float64(p[2])) for p in boundary]
+    ring = if boundary isa Meshes.Ring
+        boundary
+    elseif boundary isa Meshes.Polygon
+        rs = Meshes.rings(boundary)
+        length(rs) == 1 ||
+            throw(ArgumentError("floor boundary $(nameof(typeof(boundary))) has $(length(rs) - 1) " *
+                                "inner ring(s) (holes); only a single-ring floor is supported"))
+        only(rs)
     else
-        # Assume Meshes.Geometry
-        pts = NTuple{2, Float64}[]
-        for v in Meshes.vertices(boundary)
-            c = Meshes.coords(v)
-            x = _to_float_meters(c.x)
-            y = _to_float_meters(c.y)
-            push!(pts, (x, y))
-        end
-        return pts
+        throw(ArgumentError("floor boundary of type $(typeof(boundary)) is not supported; pass a " *
+                            "vector of (x, y) tuples, a Meshes.Ring or a single-ring Meshes.Polygon"))
     end
+    return [(_to_float_meters(Meshes.coords(v).x), _to_float_meters(Meshes.coords(v).y))
+            for v in Meshes.vertices(ring)]
 end
 
 """Convert coordinate to Float64 meters."""
