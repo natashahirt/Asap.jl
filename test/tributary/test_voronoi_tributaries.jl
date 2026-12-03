@@ -172,6 +172,14 @@ using Random
     # from x of (geodesic distance to it + straight leg to x).
     # -------------------------------------------------------------------------
     conserve_rtol = 1e-12
+    perimeter_of(P) = sum(k -> hypot(P[mod1(k + 1, length(P))][1] - P[k][1],
+                                     P[mod1(k + 1, length(P))][2] - P[k][2]), eachindex(P))
+    # `polygon` vs `area` (VertexTributary): merging joins vertices closer
+    # than tol = 1e-9·extent, each moving at most tol, so the loop lies within
+    # tol of the pieces and its area differs from `area` by at most
+    # tol × perimeter (plus round-off).
+    polygon_matches_area(t, floor) =
+        abs(t.area - area_of(t.polygon)) <= 1e-9 * extent_of(floor) * perimeter_of(t.polygon) + 1e-12 * t.area
     area_of(poly) = abs(Asap._polygon_area(poly))
     extent_of(F) = max(maximum(first, F) - minimum(first, F), maximum(last, F) - minimum(last, F))
     function sight(p, q, F)
@@ -339,6 +347,8 @@ using Random
         ("notched floor, 5 columns (sub-tolerance zig-zag regression)", notch_floor, notch_cols),
         ("notched floor, 5 columns, one moved (sub-tolerance zig-zag regression)", notch_floor,
          [notch_cols[1], (4.455, 3.298), notch_cols[3:5]...]),
+        ("L floor, near-collinear row (genuine 3e-9 m edge at the re-entrant corner)", Lfloor,
+         [(1.0, 1.0), (3.0, 1.0 + 1e-9), (5.0, 1.0 - 1e-9), (7.0, 1.0)]),
     ]
     @testset "Conservation, membership, simple loops: $name" for (name, floor, cols) in conservation_cases
         tribs = compute_voronoi_tributaries(cols; floor_boundary = floor)
@@ -350,7 +360,7 @@ using Random
                 "vertices $(sum(t -> length(t.polygon), tribs))")
         @test length(tribs) == length(cols)
         @test abs(Σ - A) <= conserve_rtol * A
-        @test all(t -> isapprox(t.area, area_of(t.polygon); rtol = 1e-12), tribs)
+        @test all(t -> polygon_matches_area(t, floor), tribs)
         # one simple loop each, containing its column
         @test all(t -> (Asap._check_polygon(t.polygon, "tributary"); true), tribs)
         @test all(i -> Asap._point_in_polygon(cols[i], tribs[i].polygon) ||
@@ -649,6 +659,28 @@ using Random
         # Polygons come back in the original coordinates.
         t = compute_voronoi_tributaries(off([(2.5, 4.0), (7.5, 4.0)], 1e6); floor_boundary = off(rect, 1e6))
         @test all(p -> 1e6 - 1e-6 <= p[1] <= 1e6 + 10 + 1e-6, t[1].polygon)
+    end
+
+    @testset "Merged loops: sub-tolerance vertices joined, round-off collinear vertices dropped" begin
+        # Columns 2 and 3 sit 1e-9 m off the row, so column 2's bisector meets
+        # the floor edge y = 4 at x = 4.000000003, 3e-9 m (< tol = 8e-9 m)
+        # from the re-entrant corner (4,4). The merge joins the two, so the
+        # loop's area is off `area` by 3.75e-10 relative, inside the stated
+        # bound tol × perimeter; `area` itself stays the exact piece sum.
+        cols = [(1.0, 1.0), (3.0, 1.0 + 1e-9), (5.0, 1.0 - 1e-9), (7.0, 1.0)]
+        t = compute_voronoi_tributaries(cols; floor_boundary = Lfloor)
+        @test all(x -> polygon_matches_area(x, Lfloor), t)
+        @test abs(sum(x.area for x in t) - 48) <= conserve_rtol * 48
+        # Column 1's cell is a quadrilateral; the pieces' cut points on its
+        # straight bisector are round-off collinear and dropped.
+        @test length(t[1].polygon) == 4
+        # Forward collinear vertices go; an exact fold-back spike stays, so
+        # `_check_polygon` still refuses it.
+        @test Asap._drop_collinear_vertices([(0.0, 0.0), (2.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)], 1e-14) ==
+              [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)]
+        spike = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0), (0.0, 1.0), (0.0, 3.0)]
+        @test Asap._drop_collinear_vertices(spike, 1e-14) == spike
+        @test_throws ArgumentError Asap._check_polygon(Asap._drop_collinear_vertices(spike, 1e-14), "spike")
     end
 
     @testset "Refinement stays local: comb floor time and allocation budget" begin

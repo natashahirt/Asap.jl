@@ -16,7 +16,13 @@ Tributary area result for a single vertex (column location).
 # Fields
 - `vertex_idx::Int`: Index of the vertex in the source geometry
 - `polygon::Vector{NTuple{2, Float64}}`: Tributary polygon vertices (CCW, meters)
-- `area::Float64`: Tributary area in m²
+- `area::Float64`: Tributary area in m²: the sum of the tributary's pieces,
+  which tile the floor (areas conserve to round-off). Where pieces are merged
+  into `polygon`, vertices closer than the on-boundary tolerance
+  `tol = 1e-9 ×` the floor's bounding-box size are joined, each moving at
+  most `tol`, so
+  `polygon` lies within `tol` of the pieces' union and its enclosed area
+  differs from `area` by at most `tol ×` its perimeter.
 - `position::Symbol`: where the column sits on the floor, within the
   on-boundary tolerance (`1e-9 ×` the floor's bounding-box size): `:corner` at a floor
   vertex where the boundary turns (convex or re-entrant; a vertex where the
@@ -76,8 +82,9 @@ reflex vertices takes the plain path (one piece, no fan, no check), which is
 exactly the straight-line half-plane clipping of the plain Voronoi cell.
 
 `polygon` is the union of the column's pieces: one simple counter-clockwise
-loop containing the column (each is checked with `_check_polygon`). `area` is
-the sum of the piece areas.
+loop containing the column (each is checked with `_check_polygon`), within
+`tol` of the pieces (see `VertexTributary`). `area` is the sum of the piece
+areas.
 
 # Arguments
 - `vertices`: Column positions (m) as a Vector of NTuple{2, Float64}
@@ -916,17 +923,17 @@ end
     _merge_pieces(pieces, what, tol) -> Vector{_Pt}
 
 The union of a tributary's convex pieces as one counter-clockwise loop.
-Vertices within `tol` of each other are merged (the on-boundary tolerance,
-the same scale at which `_check_polygon` refuses a loop as touching itself:
-pieces cut separately place one point of a boundary differently by up to
-about `tol / sin` of the angle between the cuts meeting there, and a
-sub-tolerance step left between them would read as a self-intersection),
+Vertices within `tol` of each other are merged, each moving at most `tol`
+(the on-boundary tolerance, the same scale at which `_check_polygon` refuses
+a loop as touching itself: pieces cut separately place one point of a
+boundary differently by up to about `tol / sin` of the angle between the
+cuts meeting there, and a cut can leave a sub-tolerance edge inside one
+piece; either would read as a self-intersection). Then
 every edge is split at the vertices within `tol` of it, edges shared by two
 pieces (traversed both ways) cancel, and the remaining edges must chain into a
 single loop through vertices of out-degree one; otherwise `ArgumentError`
-naming `what`. Exactly collinear vertices are dropped
-(`simplify_collinear_polygon` with zero tolerance, which leaves the enclosed
-area unchanged).
+naming `what`. Round-off collinear vertices are dropped
+(`_drop_collinear_vertices`).
 """
 function _merge_pieces(pieces::Vector{Vector{_Pt}}, what::AbstractString, tol::Float64)
     snap = tol
@@ -936,20 +943,28 @@ function _merge_pieces(pieces::Vector{Vector{_Pt}}, what::AbstractString, tol::F
         append!(pts, P)
     end
     N = length(pts)
-    parent = collect(1:N)
+    ε = 64 * eps() * _coordinate_extent(pts)   # round-off, for `_drop_collinear_vertices`
+    parent = collect(1:N); members = [[k] for k in 1:N]
     function root(k)
         while parent[k] != k
             k = parent[k]
         end
         return k
     end
+    # Clusters merge only while every member stays within `snap` of the
+    # cluster's first point, which all members move to: no vertex moves
+    # more than `snap`.
+    near(r, q) = all(l -> _vlen(_vsub(pts[l], pts[r])) <= snap, members[q])
     order = sortperm(pts; by = first)
     for ii in 1:N
         i = order[ii]
         for jj in (ii + 1):N
             j = order[jj]
             pts[j][1] - pts[i][1] > snap && break
-            abs(pts[j][2] - pts[i][2]) <= snap && (parent[root(j)] = root(i))
+            abs(pts[j][2] - pts[i][2]) <= snap || continue
+            ri, rj = root(i), root(j)
+            (ri == rj || !near(ri, rj)) && continue
+            parent[rj] = ri; append!(members[ri], members[rj]); empty!(members[rj])
         end
     end
     comp = zeros(Int, N); id = zeros(Int, N); cpts = _Pt[]
@@ -1007,7 +1022,45 @@ function _merge_pieces(pieces::Vector{Vector{_Pt}}, what::AbstractString, tol::F
     length(loop) == length(keep) ||
         throw(ArgumentError("$what comes out as more than one loop ($(length(keep) - length(loop)) " *
                             "boundary edges are not on the loop)"))
-    return first(simplify_collinear_polygon(cpts[loop]; tol = 0.0))
+    return _drop_collinear_vertices(cpts[loop], ε)
+end
+
+"""
+    _drop_collinear_vertices(P, ε) -> Vector{_Pt}
+
+Drop the vertices of the loop `P` that are round-off copies of a straight
+run: a vertex goes when the loop continues forward through it (an exact
+fold-back is kept for `_check_polygon` to refuse) and it, with every vertex
+already dropped beside it, lies within `ε` of the chord between its kept
+neighbours. `ε` is round-off (`64 eps × extent`), so curved-boundary vertices
+(≥ about `δ` off their chord) and genuine sub-tolerance vertices stay, and
+the enclosed area changes only at round-off.
+
+Not `simplify_collinear_polygon`: that tests an absolute cross-product in one
+pass against each vertex's original neighbours (so a densely sampled curve
+can lose a whole arc), has no fold-back guard, and its caller (the isotropic
+slab input) must stay unchanged.
+"""
+function _drop_collinear_vertices(P::Vector{_Pt}, ε::Float64)
+    out = copy(P)
+    gap = [_Pt[] for _ in out]        # vertices dropped between out[k] and out[k + 1]
+    k = 1
+    while length(out) > 3 && k <= length(out)
+        m = length(out)
+        kp = mod1(k - 1, m); kn = mod1(k + 1, m)
+        a, v, b = out[kp], out[k], out[kn]
+        e1 = _vsub(v, a); e2 = _vsub(b, v)
+        if _vdot(e1, e2) > 0 && _point_segment_distance(v, a, b) <= ε &&
+           all(x -> _point_segment_distance(x, a, b) <= ε, gap[kp]) &&
+           all(x -> _point_segment_distance(x, a, b) <= ε, gap[k])
+            append!(gap[kp], [v; gap[k]])
+            deleteat!(out, k); deleteat!(gap, k)
+            k = max(k - 1, 1)
+        else
+            k += 1
+        end
+    end
+    return out
 end
 
 """
