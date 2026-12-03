@@ -93,4 +93,11 @@ Unitful.register(Asap)
         include("nonlinear/test_nonlinear_statics.jl")
         include("nonlinear/test_shell_buckling.jl")
     end
+    
+    # =========================================================================
+    # Exact properties and sensitivities
+    # =========================================================================
+    @testset "Sensitivity" begin
+        include("sensitivity/test_exact_properties.jl")
+    end
 end
