@@ -93,7 +93,8 @@ aliases cannot move into an extension; they have to move to a package.
 
 These are the user's to make. My recommendations come first.
 
-- **D-A7a. Where the legacy unit vocabulary goes.**
+- **D-A7a. Where the legacy unit vocabulary goes.** DECIDED (user, 3 Dec 2026): move
+  it into StructuralSizer.
   - **Recommended:** move `Units/units.jl`, all exports included, into legacy as a `Units` module of
     StructuralSizer, which already re-exports it. It is deleted along with legacy. The engine
     (`MenegrothRoot`) never uses it.
@@ -108,7 +109,20 @@ These are the user's to make. My recommendations come first.
     field change, with the legacy tests run.
   - **Alternative:** the extension adds `Quantity`-returning accessor methods. That keeps two
     ways to read a result, against rule 1.
-- **D-A7c. Meshes in Asap's core.**
+- **D-A7c. Meshes in Asap's core.** Inventory (3 Dec 2026): Asap uses Meshes only as
+  an *input format*:
+  - `Point`, `coords`, `Ring`, `Polygon`, `Ngon` and `SimpleMesh` (topology and indices) arrive
+    in the shell mesh adapters, `ShellPatch(::Ngon)`, beam-edge matching and the `Tributary/`
+    entry points;
+  - the one geometric call is `centroid(::Ngon)`, which is replaceable by the polygon centroid
+    Asap already has;
+  - no Meshes algorithm is used.
+
+  Way out: every core entry point takes plain coordinates (`NTuple{2/3,Float64}` vectors,
+  index triples), and an `AsapMeshesExt` extension adds methods that convert Meshes types
+  to plain coordinates. Extensions can add methods, so this works. Meshes and Unitful then
+  become weak dependencies, Asap's Meshes version-range problem disappears, and legacy (40
+  files use Meshes) keeps working whenever it loads Meshes.
   - **Recommended:** a separate step after A-7 (A-7b). It depends on the cleanup's
     single-Meshes-version try, and it should not block A-8 onward.
   - What it involves:
