@@ -219,7 +219,7 @@ are in scope, since the mass derivative inherits it.
 ## 6. Then
 
 1. **Cleanup pass** (one agent, scope as approved):
-   - dead code and near-duplicates (for example the duplicated `M[11,11]` line in `mass.jl`);
+   - dead code and near-duplicates;
    - naming;
    - stale docs and docstrings;
    - test structure and line endings;
