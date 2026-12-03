@@ -22,24 +22,27 @@ const SECTION_FIELDS = "Section fields are abstract (`A::Area`, `E::Pressure`, �
     "`Quantity{T,D,U} where {T,U}`, src/Sections/section.jl:38-46), so every " *
     "to_pascals/to_meters* call on them dispatches at run time and allocates"
 const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
-    "global_K!(Element{FixedFixed})" => (10, 0, SECTION_FIELDS * " (src/Elements/K.jl:532-540)."),
-    "global_K!(Element{FixedFree})"  => (9, 0, SECTION_FIELDS * " (local_K, src/Elements/K.jl:482); " *
-        "`local_K` is then of unknown type, so the mul!/copyto! at src/Elements/K.jl:566,577,580 dispatch too."),
-    "global_K!(Element{FreeFixed})"  => (9, 0, "As FixedFree (src/Elements/K.jl:490)."),
-    "global_K!(Element{FreeFree})"   => (9, 0, "As FixedFree (src/Elements/K.jl:498)."),
-    "global_K!(Element{Joist})"      => (11, 0, SECTION_FIELDS * " (src/Elements/K.jl:506)."),
+    # A-4 (one kernel for every release): each of the 9 section/length reads dispatches twice,
+    # the to_* converter on the abstract field and `_as_f64` on its untyped result
+    # (src/Elements/K.jl:386, 399, 410). Measured speed and allocations went down
+    # (critic, 3 Dec 2026). A-7 (plain SI fields) removes all 18.
+    "global_K!(Element{FixedFixed})" => (18, 0, SECTION_FIELDS * " (src/Elements/K.jl:386-410)."),
+    "global_K!(Element{FixedFree})"  => (18, 0, "As FixedFixed: the same kernel."),
+    "global_K!(Element{FreeFixed})"  => (18, 0, "As FixedFixed: the same kernel."),
+    "global_K!(Element{FreeFree})"   => (18, 0, "As FixedFixed: the same kernel."),
+    "global_K!(Element{Joist})"      => (18, 0, "As FixedFixed: the same kernel."),
     "R!(ShellTri3)"                  => (1, 1, "`hcat(elem.LCS...)` splats a Vector{Vector{Float64}} " *
         "(src/Elements/shell/shell.jl:741): inferred Union{Matrix, Vector{Any}} (an empty splat " *
         "gives Vector{Any}), so `_build_transformation!` dispatches and JET sees a no-method branch."),
     "process!(ShellTri3)"            => (1, 1, "Calls R!(ShellTri3); same cause."),
-    "process_elements!(Model)"       => (15, 0, "`Model.frame_elements::Vector{<:FrameElement}` " *
+    "process_elements!(Model)"       => (5, 0, "`Model.frame_elements::Vector{<:FrameElement}` " *
         "(src/Model/model/mixed_model.jl:27) is abstract, so the per-element calls at " *
         "src/Model/preprocessing/element_processing.jl:42-46 dispatch at run time (one dispatch per " *
         "element and call; mixed release types make some dispatch inherent, but it needs a function barrier)."),
     "_get_factorization(Model)"      => (1, 0, "`cholesky!(old, K; check=false)` on " *
         "`old` narrowed from `_factorization::Union{Nothing, Factorization}` " *
         "(src/Model/analysis/factorization_cache.jl:74); once per factorisation."),
-    "solve!(Model)"                  => (56, 1, "Abstract model fields reached from process!: load " *
+    "solve!(Model)"                  => (47, 1, "Abstract model fields reached from process!: load " *
         "vectors (src/Loads/loads.jl:24,49; src/Model/preprocessing/load_assembly.jl:219), " *
         "parametric topology (src/Model/parametricprocessing.jl:197-342), ids " *
         "(src/Model/model/mixed_model.jl:182-192), DOF indices " *
@@ -48,12 +51,13 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "(src/Model/postprocessing.jl:152-155) and `_factorization::Union{Nothing, Factorization}` " *
         "(src/Model/analysis/linear_static.jl:79-83). report_call: `Element` inner constructor " *
         "converts an `id` that may be `nothing` to Symbol (src/Elements/elements.jl:97)."),
-    "displacement_tangent"           => (18, 0, "Loads and elements gathered into abstract " *
+    "displacement_tangent"           => (25, 0, "A-3 load records: one dispatch per load in the " *
+        "staleness check (by design, per load not per DOF). Loads and elements gathered into abstract " *
         "vectors (src/Model/analysis/sensitivity.jl:292,314-316), `_elem_nodes` and " *
         "`_dK_u_element` on `AbstractElement` (sensitivity.jl:183,307), node positions " *
         "(`Node.position::Vector{Length}`, src/Elements/utilities.jl:168) and the abstract " *
         "factorisation (sensitivity.jl:332,369). Per touched element, not per DOF."),
-    "displacement_adjoint"           => (19, 0, "As displacement_tangent; the back-substitution " *
+    "displacement_adjoint"           => (26, 0, "As displacement_tangent; the back-substitution " *
         "at src/Model/analysis/sensitivity.jl:394."),
 )
 
@@ -148,7 +152,7 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
             @inferred Asap.global_K!(ELS[T])
         end
         @inferred Asap._frame_Λ([0.6, 0.8, 0.0], π / 2)
-        @inferred Asap._build_R12(ntuple(i -> Float64(i), 9))
+        @inferred Asap._fill_R12!(zeros(12, 12), ntuple(i -> Float64(i), 9))
         @inferred Asap.R!(ELS[FixedFixed])
         @inferred Asap._shell_K_global(S1, X1, 0.2, 3e10)
         @inferred Asap._plane_stress_D(3e10, 0.2)
