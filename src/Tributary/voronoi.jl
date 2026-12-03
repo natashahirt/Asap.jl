@@ -57,18 +57,23 @@ Sutherland–Hodgman clipping with `ψ_s(x) = d_s(x)² − |x|²`, which is line
 `x` for a column, so two columns are separated by their straight bisector as
 before. For a reflex source the norm `|x − v|` is replaced in each sector of a
 fan of rays from `v` by the polygonal gauge that is exact on the sector's two
-rays and linear between them (`≥ |x − v|`); the fan cuts the pieces further.
-Every piece is then partitioned exactly by linear inequalities, so the
-tributary areas sum to the floor area up to round-off.
+rays and linear between them (`≥ |x − v|`), one continuous function over the
+whole wedge. A piece is cut by a fan ray only where the cut matters: where
+sources of more than one column can still be nearest (pruned exactly, see
+`_candidates`) and the gauge of one of them is not yet linear. Every piece is
+then partitioned exactly by linear inequalities, so the tributary areas sum
+to the floor area up to round-off.
 
 Where a path bends, the boundary between two columns is a hyperbola branch.
 With the gauge its vertices on the fan rays are exact and it runs straight
-between them. The fan is refined (rays added where a boundary segment fails)
-until every boundary segment involving a reflex source lies within
-`δ = 1e-6 ×` the floor's bounding-box size of the exact curve,
-checked at five points per segment against `δ/2`. A floor without reflex
-vertices takes the same path with one piece and no fan, which is exactly the
-straight-line half-plane clipping of the plain Voronoi cell.
+between them. The fan is refined (rays added where a boundary segment fails
+its check) until every boundary segment involving a reflex source passes:
+at five points along the segment (both ends, quarters, middle) the exact
+curve crosses the segment's normal within `δ/2`, `δ = 1e-6 ×` the floor's
+bounding-box size. This is a sampled check, not a proven bound: between the
+sample points the deviation is not bounded by the method. A floor without
+reflex vertices takes the plain path (one piece, no fan, no check), which is
+exactly the straight-line half-plane clipping of the plain Voronoi cell.
 
 `polygon` is the union of the column's pieces: one simple counter-clockwise
 loop containing the column (each is checked with `_check_polygon`). `area` is
@@ -91,7 +96,8 @@ the sum of the piece areas.
   bounding-box size) are edge or corner columns and get their correct cell;
 - two columns closer than that tolerance (their bisector is undefined);
 - a tributary that does not come out as one simple loop around its column, or
-  a boundary that does not reach tolerance (internal failures, reported
+  a boundary that does not pass its check within `_GEO_MAX_PASSES` refinement
+  passes and `_GEO_MAX_RAYS` added fan rays (internal failures, reported
   loudly naming the column).
 
 # Returns
@@ -169,6 +175,8 @@ end
 const _GEO_REL_TOL = 1e-6
 """Refinement passes allowed before a boundary that misses `δ` is reported."""
 const _GEO_MAX_PASSES = 40
+"""Fan rays allowed in all, beyond the initial fans, before refinement is reported as failing."""
+const _GEO_MAX_RAYS = 20_000
 
 const _Pt = NTuple{2, Float64}
 
@@ -182,21 +190,24 @@ const _Pt = NTuple{2, Float64}
 
 Sources of the geodesic distance to the nearest column,
 `d(x) = min_s W[s] + |x − pos[s]|` over the sources visible from `x`:
-the columns `1:n` (`W = 0`, `owner = ` itself) followed by the reflex floor
+the columns `1:ncol` (`W = 0`, `owner = ` itself) followed by the reflex floor
 vertices that bend a shortest path, each with `W` its geodesic distance from
 its nearest column `owner`. A reflex source is used only in its shadow wedge:
 the directions `rotate(d, σφ)` for `φ ∈ [0, φmax]` (`d` the direction of the
 incoming path, `σ = ±1`, `φmax < π`).
 """
 struct _GeoSources
+    ncol::Int
     pos::Vector{_Pt}
     W::Vector{Float64}
     owner::Vector{Int}
-    reflex::Vector{Bool}
     d::Vector{_Pt}
     σ::Vector{Float64}
     φmax::Vector{Float64}
 end
+
+"""Whether source `s` is a reflex floor vertex (not a column)."""
+@inline _isreflex(S::_GeoSources, s::Int) = s > S.ncol
 
 """Unit direction of the ray at wedge angle `φ` of reflex source `s`."""
 function _ray_dir(S::_GeoSources, s::Int, φ::Float64)
@@ -226,67 +237,30 @@ function _reflex_vertex_indices(poly::Vector{_Pt}, tol::Float64)
 end
 
 """
-    _segment_in_polygon(p, q, poly, tol) -> Bool
-
-Whether the segment `p`–`q` lies in the closed polygon `poly` (the slab
-connects its ends in a straight line). False if it crosses an edge properly
-(both ends of each segment more than `tol` on opposite sides of the other).
-Otherwise it is cut at every floor vertex within `tol` of it; each sub-segment
-then crosses no edge and has no vertex inside, so it is wholly inside, wholly
-on the boundary or wholly outside, which its midpoint decides.
-"""
-function _segment_in_polygon(p::_Pt, q::_Pt, poly::Vector{_Pt}, tol::Float64)
-    pq = _vsub(q, p); len = _vlen(pq)
-    len <= tol && return true
-    m = length(poly)
-    ts = [0.0, 1.0]
-    for k in 1:m
-        a, b = poly[k], poly[mod1(k + 1, m)]
-        ab = _vsub(b, a); lab = _vlen(ab)
-        da = _vcross(pq, _vsub(a, p)) / len
-        db = _vcross(pq, _vsub(b, p)) / len
-        dp = _vcross(ab, _vsub(p, a)) / lab
-        dq = _vcross(ab, _vsub(q, a)) / lab
-        ((da > tol && db < -tol) || (da < -tol && db > tol)) &&
-            ((dp > tol && dq < -tol) || (dp < -tol && dq > tol)) && return false
-        if abs(da) <= tol
-            t = _vdot(_vsub(a, p), pq) / len^2
-            0 < t < 1 && push!(ts, t)
-        end
-    end
-    sort!(ts)
-    for k in 1:(length(ts) - 1)
-        (ts[k + 1] - ts[k]) * len <= tol && continue
-        tm = (ts[k] + ts[k + 1]) / 2
-        x = (p[1] + tm * pq[1], p[2] + tm * pq[2])
-        (_point_in_polygon(x, poly) || _on_polygon_boundary(x, poly, tol)) || return false
-    end
-    return true
-end
-
-"""
-    _ray_exit(v, u, poly, tol) -> Float64
+    _ray_exit(v, u, poly, tol, tmax = Inf) -> Float64
 
 Length of the part of the ray `v + t·u` (`u` unit, `v` on or in `poly`) that
-stays in the closed floor before first leaving it. A ray that grazes a vertex
-or runs along an edge stays in.
+stays in the closed floor before first leaving it, or a value `≥ tmax` once it
+has stayed in that far. The ray is cut where it crosses an edge
+(`ray_segment_intersection`) and at every floor vertex within `tol` of it; each
+piece between cuts then crosses no edge and has no vertex on it, so it is
+wholly inside, on the boundary or outside, which its midpoint decides. A ray
+that grazes a vertex or runs along an edge stays in.
 """
-function _ray_exit(v::_Pt, u::_Pt, poly::Vector{_Pt}, tol::Float64)
+function _ray_exit(v::_Pt, u::_Pt, poly::Vector{_Pt}, tol::Float64, tmax::Float64 = Inf)
     m = length(poly)
     ts = Float64[]
     for k in 1:m
         a, b = poly[k], poly[mod1(k + 1, m)]
-        da = _vcross(u, _vsub(a, v)); db = _vcross(u, _vsub(b, v))
-        ta = _vdot(_vsub(a, v), u); tb = _vdot(_vsub(b, v), u)
-        abs(da) <= tol && ta > tol && push!(ts, ta)
-        if (da > tol && db < -tol) || (da < -tol && db > tol)
-            t = ta + (tb - ta) * da / (da - db)
-            t > tol && push!(ts, t)
-        end
+        ta = _vdot(_vsub(a, v), u)
+        abs(_vcross(u, _vsub(a, v))) <= tol && ta > tol && push!(ts, ta)
+        t = ray_segment_intersection(v, u, a, b)
+        t === nothing || t <= tol || push!(ts, t)
     end
     sort!(ts)
     prev = 0.0
     for t in ts
+        prev >= tmax && break
         t - prev <= tol && continue
         tm = (prev + t) / 2
         x = (v[1] + tm * u[1], v[2] + tm * u[2])
@@ -294,6 +268,19 @@ function _ray_exit(v::_Pt, u::_Pt, poly::Vector{_Pt}, tol::Float64)
         prev = t
     end
     return prev
+end
+
+"""
+    _segment_in_polygon(p, q, poly, tol) -> Bool
+
+Whether the segment `p`–`q` (`p` on or in `poly`) lies in the closed polygon
+`poly` (the slab connects its ends in a straight line): the ray from `p`
+towards `q` stays in the floor to within `tol` of `q` (`_ray_exit`).
+"""
+function _segment_in_polygon(p::_Pt, q::_Pt, poly::Vector{_Pt}, tol::Float64)
+    pq = _vsub(q, p); len = _vlen(pq)
+    len <= tol && return true
+    return _ray_exit(p, (pq[1] / len, pq[2] / len), poly, tol, len) >= len - tol
 end
 
 """
@@ -377,7 +364,7 @@ function _geodesic_sources(cols::Vector{_Pt}, floor::Vector{_Pt}, R::Vector{Int}
             end
         end
     end
-    pos = copy(cols); Ws = zeros(n); owner = collect(1:n); refl = fill(false, n)
+    pos = copy(cols); Ws = zeros(n); owner = collect(1:n)
     ds = fill((0.0, 0.0), n); σs = zeros(n); φs = zeros(n)
     for r in 1:nr
         isfinite(W[r]) ||
@@ -385,10 +372,10 @@ function _geodesic_sources(cols::Vector{_Pt}, floor::Vector{_Pt}, R::Vector{Int}
         at[r] > 0 && continue
         ok, d, σ, φmax = _shadow_wedge(pred[r], R[r], floor, tol)
         ok || continue
-        push!(pos, floor[R[r]]); push!(Ws, W[r]); push!(owner, own[r]); push!(refl, true)
+        push!(pos, floor[R[r]]); push!(Ws, W[r]); push!(owner, own[r])
         push!(ds, d); push!(σs, σ); push!(φs, φmax)
     end
-    return _GeoSources(pos, Ws, owner, refl, ds, σs, φs)
+    return _GeoSources(n, pos, Ws, owner, ds, σs, φs)
 end
 
 """
@@ -419,8 +406,8 @@ _loop_between(P::Vector{_Pt}, i::Int, j::Int) = i <= j ? P[i:j] : [P[i:end]; P[1
 
 Convex counter-clockwise pieces tiling `poly`: repeatedly cut a polygon from
 a reflex vertex along its interior-angle bisector to the first boundary point
-the ray meets. The cut halves the reflex angle, so each cut removes one reflex
-vertex and adds none.
+the ray meets (`ray_segment_intersection`). The cut halves the reflex angle,
+so each cut removes one reflex vertex and adds none.
 """
 function _convex_decomposition(poly::Vector{_Pt}, tol::Float64)
     out = Vector{Vector{_Pt}}()
@@ -440,21 +427,18 @@ function _convex_decomposition(poly::Vector{_Pt}, tol::Float64)
         best = Inf; bj = 0
         for j in 1:m
             (j == k || mod1(j + 1, m) == k) && continue
-            a, b = P[j], P[mod1(j + 1, m)]
-            da = _vcross(u, _vsub(a, v)); db = _vcross(u, _vsub(b, v))
-            ((da > 0 && db > 0) || (da < 0 && db < 0)) && continue
-            ta = _vdot(_vsub(a, v), u); tb = _vdot(_vsub(b, v), u)
-            t = da == db ? min(ta, tb) : ta + (tb - ta) * da / (da - db)
-            if t > tol && t < best
+            t = ray_segment_intersection(v, u, P[j], P[mod1(j + 1, m)])
+            if t !== nothing && t > tol && t < best
                 best = t; bj = j
             end
         end
         bj == 0 && throw(ArgumentError("floor boundary: no chord from reflex vertex $v (local frame)"))
         H = (v[1] + best * u[1], v[2] + best * u[2])
         a, b = P[bj], P[mod1(bj + 1, m)]
-        h = if _vlen(_vsub(H, a)) <= tol
+        ab = _vsub(b, a); τ = _vdot(_vsub(H, a), ab) / _vdot(ab, ab)
+        h = if τ <= 0 || _vlen(_vsub(H, a)) <= tol
             bj
-        elseif _vlen(_vsub(H, b)) <= tol
+        elseif τ >= 1 || _vlen(_vsub(H, b)) <= tol
             mod1(bj + 1, m)
         else
             P = [P[1:bj]; [H]; P[(bj + 1):end]]
@@ -517,38 +501,33 @@ _dist_to_polygon(x::_Pt, P::Vector{_Pt}) = _point_in_polygon(x, P) ? 0.0 :
     minimum(k -> _point_segment_distance(x, P[k], P[mod1(k + 1, length(P))]), eachindex(P))
 
 """
-    _relevant_sources(K, src, floor, tol) -> Vector{Int}
+    _visible_sources(K, src, floor, tol) -> Vector{Int}
 
-Sources usable in the convex piece `K` (visible from it, and for a reflex
-source inside its shadow wedge; `K` lies on one side of every window and wedge
-edge, so its centroid decides), less those that cannot be nearest anywhere in
-`K`: `W + dist(source, K)` above the smallest `max over K of W + |x − source|`.
+Sources usable in the convex piece `K`: visible from it and, for a reflex
+source, inside its shadow wedge. `K` lies on one side of every window and
+wedge edge, so its centroid decides.
 """
-function _relevant_sources(K::Vector{_Pt}, src::_GeoSources, floor::Vector{_Pt}, tol::Float64)
+function _visible_sources(K::Vector{_Pt}, src::_GeoSources, floor::Vector{_Pt}, tol::Float64)
     c = _poly_centroid(K)
     act = Int[]
     for s in eachindex(src.pos)
-        if src.reflex[s]
+        if _isreflex(src, s)
             φ = _local_angle(src, s, c)
             0.0 <= φ <= src.φmax[s] || continue
         end
         _segment_in_polygon(src.pos[s], c, floor, tol) && push!(act, s)
     end
     isempty(act) && throw(ArgumentError("floor point $c (local frame) is reached by no column"))
-    F(s, x) = src.W[s] + _vlen(_vsub(x, src.pos[s]))
-    minU = minimum(s -> maximum(x -> F(s, x), K), act)
-    return filter(s -> src.W[s] + _dist_to_polygon(src.pos[s], K) <= minU, act)
+    return act
 end
 
 """
-    _base_pieces(src, floor, R, tol) -> (pieces, relevant sources of each)
+    _base_pieces(src, floor, R, tol) -> (pieces, visible sources of each)
 
-Convex pieces of `floor` in which the usable sources are fixed: without
-reflex vertices the floor itself with every column; otherwise the convex
-decomposition cut by every visibility window, each with `_relevant_sources`.
+Convex pieces of `floor` in which the usable sources are fixed: the convex
+decomposition cut by every visibility window, each with `_visible_sources`.
 """
 function _base_pieces(src::_GeoSources, floor::Vector{_Pt}, R::Vector{Int}, tol::Float64)
-    isempty(R) && return ([floor], [collect(eachindex(src.pos))])
     bases = _convex_decomposition(floor, tol)
     for (v, u, len) in _visibility_windows(src, floor, R, tol)
         nxt = Vector{Vector{_Pt}}()
@@ -562,7 +541,99 @@ function _base_pieces(src::_GeoSources, floor::Vector{_Pt}, R::Vector{Int}, tol:
         end
         bases = nxt
     end
-    return (bases, [_relevant_sources(K, src, floor, tol) for K in bases])
+    return (bases, [_visible_sources(K, src, floor, tol) for K in bases])
+end
+
+"""Index `k` of the fan sector `[fan[k], fan[k + 1]]` holding wedge angle `φ` (clamped to the fan)."""
+_fan_sector(fan::Vector{Float64}, φ::Float64) = clamp(searchsortedlast(fan, φ), 1, length(fan) - 1)
+
+"""
+Gauge of reflex source `s` in its fan sector `k`: the sector's unit
+mid-direction `m` and `1/cos(h)` (`2h` the sector angle), so that
+`ν(y) = (y·m)/cos(h)` equals `|y|` on the sector's two rays and exceeds it
+between them.
+"""
+function _sector_gauge(src::_GeoSources, fans::Vector{Vector{Float64}}, s::Int, k::Int)
+    fan = fans[s]
+    return (_ray_dir(src, s, (fan[k] + fan[k + 1]) / 2), 1 / cos((fan[k + 1] - fan[k]) / 2))
+end
+
+"""
+Gauge distance `g_s(x)` of source `s`: `|x − p|` for a column,
+`√(W² + 2W·ν(x − v) + |x − v|²)` for a reflex source (`ν` its fan gauge in the
+sector holding `x`; `g ≥ W + |x − v|`, with equality on the fan rays).
+"""
+function _gauge_dist(src::_GeoSources, fans::Vector{Vector{Float64}}, s::Int, x::_Pt)
+    y = _vsub(x, src.pos[s])
+    _isreflex(src, s) || return _vlen(y)
+    mv, ic = _sector_gauge(src, fans, s, _fan_sector(fans[s], _local_angle(src, s, x)))
+    Wd = src.W[s]
+    return sqrt(max(0.0, Wd^2 + 2Wd * ic * _vdot(y, mv) + _vdot(y, y)))
+end
+
+"""
+Linear form `(α, β)` of `ψ_s(x) = g_s(x)² − |x|² = α + β·x` of source `s` in
+the fan sector holding `x0` (exact on that sector; for a column everywhere):
+`|p|² − 2x·p` for a column, `W² + |v|² − 2x·v + 2W·ν(x − v)` for a reflex
+source, with `ν(y) = (y·m)/cos(h)` that sector's gauge. Over the whole wedge
+`ν` is the largest of its sector functions (each sector's chord bounds the
+convex fan polygon), so `ψ_s ≥ α + β·x` everywhere and `ψ_s` is convex.
+"""
+function _sector_linear(src::_GeoSources, fans::Vector{Vector{Float64}}, s::Int, x0::_Pt)
+    p = src.pos[s]
+    _isreflex(src, s) || return (_vdot(p, p), (-2p[1], -2p[2]))
+    mv, ic = _sector_gauge(src, fans, s, _fan_sector(fans[s], _local_angle(src, s, x0)))
+    Wd = src.W[s]
+    return (Wd^2 + _vdot(p, p) - 2Wd * ic * _vdot(p, mv), (2Wd * ic * mv[1] - 2p[1], 2Wd * ic * mv[2] - 2p[2]))
+end
+
+"""`ψ_s(x)`, in the fan sector holding `x` (`_sector_linear`)."""
+function _psi(src::_GeoSources, fans::Vector{Vector{Float64}}, s::Int, x::_Pt)
+    α, β = _sector_linear(src, fans, s, x)
+    return α + _vdot(β, x)
+end
+
+"""
+    _candidates(S, act, src, fans) -> (near, cand)
+
+The sources of `act` that can be nearest somewhere in the convex piece `S` by
+the gauge distances `g` that `_envelope!` compares (`cand`), the others
+dropped by two exact tests:
+1. `near`: `g_b ≥ W_b + dist(p_b, S)` on `S` and `g²` is convex (its largest
+   value over `S` is at a vertex), so a source whose `W + dist(p, S)` exceeds
+   the smallest such largest value is nowhere nearest. This bound does not
+   depend on the source's own fan, and refining a fan only lowers `g`, so a
+   source dropped here stays dropped.
+2. `cand`: with `a` the nearest source at the centroid, `b` is nowhere below
+   `a` when `ψ_a − λ_b < 0` at every vertex of `S` (`λ_b ≤ ψ_b` the linear form
+   of `b`'s sector at the centroid, `_sector_linear`; `ψ_a − λ_b` is convex).
+"""
+function _candidates(S::Vector{_Pt}, act::Vector{Int}, src::_GeoSources, fans::Vector{Vector{Float64}})
+    minU = minimum(s -> maximum(x -> _gauge_dist(src, fans, s, x), S), act)
+    near = filter(s -> src.W[s] + _dist_to_polygon(src.pos[s], S) <= minU, act)
+    length(near) == 1 && return (near, near)
+    c = _poly_centroid(S)
+    a = near[argmin([_gauge_dist(src, fans, s, c) for s in near])]
+    cand = filter(near) do b
+        b == a && return true
+        α, β = _sector_linear(src, fans, b, c)
+        return any(x -> _psi(src, fans, a, x) - (α + _vdot(β, x)) >= 0, S)
+    end
+    return (near, cand)
+end
+
+"""
+Smallest and largest wedge angle of `S`'s vertices seen from reflex source
+`s` (vertices within `tol` of the source skipped).
+"""
+function _angle_range(S::Vector{_Pt}, s::Int, src::_GeoSources, tol::Float64)
+    lo = Inf; hi = -Inf
+    for x in S
+        _vlen(_vsub(x, src.pos[s])) > tol || continue
+        φ = _local_angle(src, s, x)
+        lo = min(lo, φ); hi = max(hi, φ)
+    end
+    return (lo, hi)
 end
 
 """
@@ -578,40 +649,50 @@ function _geodesic_voronoi_pieces(cols::Vector{_Pt}, floor::Vector{_Pt}, tol::Fl
     δ = _GEO_REL_TOL * _coordinate_extent(floor)
     R = _reflex_vertex_indices(floor, tol)
     src = _geodesic_sources(cols, floor, R, tol)
-    bases, rel = _base_pieces(src, floor, R, tol)
+    pieces = [Vector{_Pt}[] for _ in 1:n]
+    if isempty(R)
+        cells = Tuple{Int, Vector{_Pt}}[]
+        _envelope!(cells, Tuple{Int, Float64}[], floor, collect(1:n), src, Vector{Float64}[], δ, tol)
+        for (o, P) in cells
+            push!(pieces[o], P)
+        end
+        return pieces
+    end
+    bases, vis = _base_pieces(src, floor, R, tol)
     # Fan of each reflex source: sorted wedge angles, both wedge edges included.
-    fans = [src.reflex[s] ?
+    fans = [_isreflex(src, s) ?
             collect(range(0.0, src.φmax[s]; length = max(2, ceil(Int, src.φmax[s] / (π / 16))) + 1)) :
             Float64[] for s in eachindex(src.pos)]
-    # Angular extent of each piece as seen from its relevant reflex sources.
-    rng = [Tuple{Int, Float64, Float64}[] for _ in bases]
-    for b in eachindex(bases), s in rel[b]
-        src.reflex[s] || continue
-        φs = [_local_angle(src, s, x) for x in bases[b] if _vlen(_vsub(x, src.pos[s])) > tol]
-        push!(rng[b], (s, minimum(φs), maximum(φs)))
-    end
+    nrays0 = sum(length, fans)
     results = [Tuple{Int, Vector{_Pt}}[] for _ in bases]
+    # (source, lo, hi): the wedge angles over which a base piece's cells use
+    # that reflex source's gauge.
+    deps = [Tuple{Int, Float64, Float64}[] for _ in bases]
     dirty = fill(true, length(bases))
     for pass in 1:_GEO_MAX_PASSES
         reqs = Tuple{Int, Float64}[]
         for b in eachindex(bases)
             dirty[b] || continue
-            empty!(results[b])
-            _piece_cells!(results[b], reqs, bases[b], rel[b], rng[b], src, fans, δ, tol)
+            empty!(results[b]); empty!(deps[b])
+            _piece_cells!(results[b], deps[b], reqs, bases[b], vis[b], src, fans, δ, tol)
             dirty[b] = false
         end
         isempty(reqs) && break
+        failing() = sort!(unique(src.owner[first.(reqs)]))
         pass == _GEO_MAX_PASSES &&
-            throw(ArgumentError("tributary boundaries of columns $(sort!(unique(src.owner[first.(reqs)]))) " *
-                                "did not reach the $(δ) m tolerance in $(_GEO_MAX_PASSES) refinements"))
-        # A piece is redone when a new ray splits a sector it overlaps: its gauge changes.
+            throw(ArgumentError("tributary boundaries of columns $(failing()) did not reach the " *
+                                "$(δ) m tolerance in $(_GEO_MAX_PASSES) refinements"))
+        # A piece is redone when a new ray splits a sector its cells use: the gauge changes.
         for (s, lo, hi) in _refine_fans!(fans, reqs, src, δ)
             for b in eachindex(bases)
-                any(t -> t[1] == s && t[2] < hi && t[3] > lo, rng[b]) && (dirty[b] = true)
+                dirty[b] && continue
+                any(t -> t[1] == s && t[2] < hi && t[3] > lo, deps[b]) && (dirty[b] = true)
             end
         end
+        sum(length, fans) - nrays0 > _GEO_MAX_RAYS &&
+            throw(ArgumentError("tributary boundaries of columns $(failing()) did not reach the " *
+                                "$(δ) m tolerance within $(_GEO_MAX_RAYS) refinement rays"))
     end
-    pieces = [Vector{_Pt}[] for _ in 1:n]
     for res in results, (o, P) in res
         push!(pieces[o], P)
     end
@@ -619,130 +700,139 @@ function _geodesic_voronoi_pieces(cols::Vector{_Pt}, floor::Vector{_Pt}, tol::Fl
 end
 
 """
-Cut the base piece `K` by the fan rays of its reflex sources that cross it,
-then push the cells of each sub-piece (`_envelope!`) onto `cells` as
-`(owner column, loop)` and any refinement requests onto `reqs`.
+Cells of the base piece `K` (visible sources `act`), pushed onto `cells` as
+`(owner column, loop)`, with refinement requests onto `reqs` and the wedge
+angles over which each reflex source's gauge decides the result onto `deps`.
+A sub-piece is cut only where the result needs it: its sources are first
+pruned (`_candidates`); if those left all belong to one column the sub-piece
+is that column's; otherwise it is halved by a fan ray of a candidate reflex
+source that crosses it, until every candidate's gauge is linear on it, and
+then partitioned by `_envelope!`. Each gauge is one continuous function of
+position, so the cells of neighbouring sub-pieces meet without gaps or
+overlaps however finely each side is cut.
 """
-function _piece_cells!(cells, reqs, K::Vector{_Pt}, rel::Vector{Int}, rng, src::_GeoSources,
+function _piece_cells!(cells, deps, reqs, K::Vector{_Pt}, act::Vector{Int}, src::_GeoSources,
                        fans::Vector{Vector{Float64}}, δ::Float64, tol::Float64)
-    subs = [K]
-    for (s, φlo, φhi) in rng
-        v = src.pos[s]
-        for φ in fans[s]
-            φlo < φ < φhi || continue
-            u = _ray_dir(src, s, φ)
-            nxt = Vector{Vector{_Pt}}()
-            for S in subs
-                sp = _split_by_line(S, v, u, tol)
-                sp === nothing ? push!(nxt, S) : push!(nxt, sp[1], sp[2])
-            end
-            subs = nxt
+    stack = [(K, act)]
+    while !isempty(stack)
+        S, a = pop!(stack)
+        near, cand = _candidates(S, a, src, fans)
+        o = src.owner[cand[1]]
+        single = all(s -> src.owner[s] == o, cand)
+        halves = single ? nothing : _fan_split(S, cand, src, fans, tol)
+        if halves !== nothing
+            push!(stack, (halves[1], near), (halves[2], near))
+            continue
         end
-    end
-    for S in subs
-        _envelope!(cells, reqs, S, rel, src, fans, δ, tol)
+        # Any source of `near` whose gauge is refined over S may change S's cells.
+        if !all(s -> src.owner[s] == o, near)
+            for s in near
+                _isreflex(src, s) || continue
+                lo, hi = _angle_range(S, s, src, tol)
+                k = findfirst(t -> t[1] == s, deps)
+                k === nothing ? push!(deps, (s, lo, hi)) :
+                                (deps[k] = (s, min(deps[k][2], lo), max(deps[k][3], hi)))
+            end
+        end
+        single ? push!(cells, (o, S)) : _envelope!(cells, reqs, S, cand, src, fans, δ, tol)
     end
     return nothing
 end
 
 """
-    _envelope!(cells, reqs, S, rel, src, fans, δ, tol)
-
-Cells of the lower envelope of the sources `rel` in the convex sub-piece `S`
-(inside one fan sector of every reflex source). Each source is compared by
-`ψ(x) = g(x)² − |x|²` with `g` its distance: for a column `|c|² − 2x·c`,
-for a reflex source `W² + |v|² − 2x·v + 2W·ν(x − v)` with `ν` the sector's
-gauge `(y·m)/cos(h)` (`m` the sector's mid-direction, `2h` its angle), which
-equals `|y|` on the sector's rays and exceeds it between them. All are linear
-on `S`, so each cell is `S` clipped by half-planes and the cells tile `S`.
-Two columns are cut by `_clip_halfplane_closer`, exactly as the plain
-Voronoi cell.
-
-Pruning, exact for these functions: only sources with
-`W + dist(source, S) ≤ min over sources of max over S of g` can be nearest
-anywhere in `S`; and source `b` cannot cut `a`'s current cell once
-`W_b + |p_b − p_a| ≥ U_a + R_a` (`U_a`, `R_a` the largest `g_a` and `|x − p_a|`
-over the cell, since `g_b(x) ≥ W_b + |p_b − p_a| − |x − p_a|`); keys grow, so
-the loop stops there. For two columns this is the old rule `|p_b − p_a| ≥ 2R`.
+Halves of `S` cut by the middle fan ray (of those crossing `S` by more than
+`tol` on both sides) of the first reflex source in `cand` that has one, or
+`nothing` when every candidate's gauge is linear on `S`.
 """
-function _envelope!(cells, reqs, S::Vector{_Pt}, rel::Vector{Int}, src::_GeoSources,
-                    fans::Vector{Vector{Float64}}, δ::Float64, tol::Float64)
-    m = length(rel)
-    anyreflex = any(s -> src.reflex[s], rel)
-    α = Vector{Float64}(undef, anyreflex ? m : 0); β = Vector{_Pt}(undef, anyreflex ? m : 0)
-    gm = fill((0.0, 0.0), anyreflex ? m : 0); gc = ones(anyreflex ? m : 0)
-    if anyreflex
-        c = _poly_centroid(S)
-        for (j, s) in enumerate(rel)
-            p = src.pos[s]
-            if src.reflex[s]
-                fan = fans[s]
-                k = clamp(searchsortedlast(fan, _local_angle(src, s, c)), 1, length(fan) - 1)
-                mv = _ray_dir(src, s, (fan[k] + fan[k + 1]) / 2)
-                ic = 1 / cos((fan[k + 1] - fan[k]) / 2)
-                Wd = src.W[s]
-                gm[j] = mv; gc[j] = ic
-                β[j] = (2Wd * ic * mv[1] - 2p[1], 2Wd * ic * mv[2] - 2p[2])
-                α[j] = Wd^2 + _vdot(p, p) - 2Wd * ic * _vdot(p, mv)
-            else
-                β[j] = (-2p[1], -2p[2]); α[j] = _vdot(p, p)
-            end
+function _fan_split(S::Vector{_Pt}, cand::Vector{Int}, src::_GeoSources,
+                    fans::Vector{Vector{Float64}}, tol::Float64)
+    for s in cand
+        _isreflex(src, s) || continue
+        lo, hi = _angle_range(S, s, src, tol)
+        fan = fans[s]
+        i = searchsortedlast(fan, lo) + 1; j = searchsortedfirst(fan, hi) - 1
+        i <= j || continue
+        mid = (i + j) ÷ 2
+        for k in Iterators.flatten((mid, i:j))
+            sp = _split_by_line(S, src.pos[s], _ray_dir(src, s, fan[k]), tol)
+            sp === nothing || return (sp[1], sp[2])
         end
     end
-    function g(j, x)
-        s = rel[j]; y = _vsub(x, src.pos[s])
-        src.reflex[s] || return _vlen(y)
-        Wd = src.W[s]
-        return sqrt(max(0.0, Wd^2 + 2Wd * gc[j] * _vdot(y, gm[j]) + _vdot(y, y)))
+    return nothing
+end
+
+"""
+    _envelope!(cells, reqs, S, cand, src, fans, δ, tol)
+
+Cells of the lower envelope of the sources `cand` in the convex sub-piece `S`
+(inside one fan sector of every reflex candidate). Each source is compared by
+`ψ(x) = g(x)² − |x|²` with `g` its gauge distance (`_gauge_dist`), linear on
+`S` (`_sector_linear`), so each cell is `S` clipped by half-planes
+(`_clip_halfplane`) and the cells tile `S`. Two columns are cut by their
+straight bisector, exactly as the plain Voronoi cell.
+
+Per-cell stop rule, exact for these functions: source `b` cannot cut `a`'s
+current cell once `W_b + |p_b − p_a| ≥ U_a + R_a` (`U_a`, `R_a` the largest
+`g_a` and `|x − p_a|` over the cell, since `g_b(x) ≥ W_b + |p_b − p_a| − |x − p_a|`);
+keys grow, so the loop stops there. For two columns this is the old rule
+`|p_b − p_a| ≥ 2R`.
+"""
+function _envelope!(cells, reqs, S::Vector{_Pt}, cand::Vector{Int}, src::_GeoSources,
+                    fans::Vector{Vector{Float64}}, δ::Float64, tol::Float64)
+    m = length(cand)
+    anyreflex = any(s -> _isreflex(src, s), cand)
+    α = Vector{Float64}(undef, anyreflex ? m : 0); β = Vector{_Pt}(undef, anyreflex ? m : 0)
+    if anyreflex
+        c = _poly_centroid(S)
+        for (j, s) in enumerate(cand)
+            α[j], β[j] = _sector_linear(src, fans, s, c)
+        end
     end
-    # Columns alone: `rel` is already pruned (or is every column of a convex
-    # floor, as in the plain Voronoi cell); the per-cell stop rule does the rest.
-    cand = if anyreflex
-        minU = minimum(j -> maximum(x -> g(j, x), S), 1:m)
-        [j for j in 1:m if src.W[rel[j]] + _dist_to_polygon(src.pos[rel[j]], S) <= minU]
-    else
-        collect(1:m)
-    end
-    for ja in cand
-        a = rel[ja]; pa = src.pos[a]
-        others = [jb for jb in cand if jb != ja]
-        dkey = [src.W[rel[jb]] + _vlen(_vsub(src.pos[rel[jb]], pa)) for jb in others]
+    for ja in 1:m
+        a = cand[ja]; pa = src.pos[a]
+        others = [jb for jb in 1:m if jb != ja]
+        dkey = [src.W[cand[jb]] + _vlen(_vsub(src.pos[cand[jb]], pa)) for jb in others]
         order = sortperm(dkey)        # stable: ties keep index order, as sort! did
         cell = S
         for o in order
             jb = others[o]
             isempty(cell) && break
             Ra = maximum(x -> _vlen(_vsub(x, pa)), cell)
-            Ua = src.reflex[a] ? maximum(x -> g(ja, x), cell) : Ra
+            Ua = _isreflex(src, a) ? maximum(x -> _gauge_dist(src, fans, a, x), cell) : Ra
             dkey[o] >= Ua + Ra && break
-            b = rel[jb]
-            cell = (src.reflex[a] || src.reflex[b]) ?
-                   _clip_linear(cell, α[ja] - α[jb], _vsub(β[ja], β[jb])) :
-                   _clip_halfplane_closer(cell, pa, src.pos[b])
+            b = cand[jb]
+            cell = if _isreflex(src, a) || _isreflex(src, b)
+                # ψ_a − ψ_b = c0 + g·x ≤ 0, through the point m = −c0·g/|g|² of its line
+                g = _vsub(β[ja], β[jb]); c0 = α[ja] - α[jb]; gg = _vdot(g, g)
+                gg > 0 ? _clip_halfplane(cell, (-c0 * g[1] / gg, -c0 * g[2] / gg), g) :
+                         (c0 <= 0 ? cell : _Pt[])
+            else
+                pb = src.pos[b]
+                _clip_halfplane(cell, ((pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2), _vsub(pb, pa))
+            end
         end
         abs(_polygon_area(cell)) > 0 || continue
         push!(cells, (src.owner[a], cell))
-        anyreflex && _check_boundaries!(reqs, cell, ja, cand, rel, α, β, src, δ, tol)
+        anyreflex && _check_boundaries!(reqs, cell, ja, cand, α, β, src, δ, tol)
     end
     return nothing
 end
 
 """
-Check every edge of `cell` (source `rel[ja]`) that lies on its bisector line
+Check every edge of `cell` (source `cand[ja]`) that lies on its bisector line
 with a source `b` of another column, one of the two reflex: at five points
 along the edge the exact bisector `W_a + |x − p_a| = W_b + |x − p_b|` must
 cross the edge's normal within `δ/2`. Failures push refinement requests.
 """
-function _check_boundaries!(reqs, cell::Vector{_Pt}, ja::Int, cand::Vector{Int}, rel::Vector{Int},
+function _check_boundaries!(reqs, cell::Vector{_Pt}, ja::Int, cand::Vector{Int},
                             α::Vector{Float64}, β::Vector{_Pt}, src::_GeoSources, δ::Float64, tol::Float64)
-    a = rel[ja]; m = length(cell)
+    a = cand[ja]; m = length(cell)
     ext = δ / _GEO_REL_TOL
     for k in 1:m
         p, q = cell[k], cell[mod1(k + 1, m)]
         _vlen(_vsub(q, p)) <= tol && continue
-        for jb in cand
-            b = rel[jb]
-            (jb == ja || src.owner[b] == src.owner[a] || !(src.reflex[a] || src.reflex[b])) && continue
+        for (jb, b) in enumerate(cand)
+            (jb == ja || src.owner[b] == src.owner[a] || !(_isreflex(src, a) || _isreflex(src, b))) && continue
             gv = _vsub(β[ja], β[jb]); gn = _vlen(gv)
             gn > 0 || continue
             c0 = α[ja] - α[jb]
@@ -779,10 +869,10 @@ point on the new ray, so both gauges are exact at that boundary vertex.
 """
 function _push_refinement!(reqs, x::_Pt, a::Int, b::Int, src::_GeoSources)
     for (r, o) in ((a, b), (b, a))
-        src.reflex[r] || continue
+        _isreflex(src, r) || continue
         φ = clamp(_local_angle(src, r, x), 0.0, src.φmax[r])
         push!(reqs, (r, φ))
-        src.reflex[o] || continue
+        _isreflex(src, o) || continue
         # W_r + t = W_o + |p_r + t·u − p_o|  ⇒  t = (|w|² − A²) / (2(A − w·u))
         u = _ray_dir(src, r, φ)
         w = _vsub(src.pos[r], src.pos[o]); A = src.W[r] - src.W[o]
@@ -810,7 +900,7 @@ function _refine_fans!(fans::Vector{Vector{Float64}}, reqs::Vector{Tuple{Int, Fl
     for (i, (s, φ)) in enumerate(reqs)
         i > 1 && reqs[i - 1][1] == s && φ - reqs[i - 1][2] < 1e-9 && continue
         fan = fans[s]
-        k = clamp(searchsortedlast(fan, φ), 1, length(fan) - 1)
+        k = _fan_sector(fan, φ)
         lo, hi = fan[k], fan[k + 1]; w = hi - lo
         w > 1e-9 || throw(ArgumentError("tributary boundary of column $(src.owner[s]) around the floor " *
                                         "vertex at $(src.pos[s]) (local frame) did not reach the " *
@@ -826,14 +916,20 @@ end
     _merge_pieces(pieces, what, tol) -> Vector{_Pt}
 
 The union of a tributary's convex pieces as one counter-clockwise loop.
-Vertices within `1e-3 tol` of each other (round-off copies of one point) are
-merged, every edge is split at the vertices lying on it, edges shared by two
+Vertices within `tol` of each other are merged (the on-boundary tolerance,
+the same scale at which `_check_polygon` refuses a loop as touching itself:
+pieces cut separately place one point of a boundary differently by up to
+about `tol / sin` of the angle between the cuts meeting there, and a
+sub-tolerance step left between them would read as a self-intersection),
+every edge is split at the vertices within `tol` of it, edges shared by two
 pieces (traversed both ways) cancel, and the remaining edges must chain into a
 single loop through vertices of out-degree one; otherwise `ArgumentError`
-naming `what`. Collinear vertices (`|sin| ≤ 1e-12`) are dropped.
+naming `what`. Exactly collinear vertices are dropped
+(`simplify_collinear_polygon` with zero tolerance, which leaves the enclosed
+area unchanged).
 """
 function _merge_pieces(pieces::Vector{Vector{_Pt}}, what::AbstractString, tol::Float64)
-    snap = 1e-3 * tol
+    snap = tol
     pts = _Pt[]; loops = Vector{Vector{Int}}()
     for P in pieces
         push!(loops, collect((length(pts) + 1):(length(pts) + length(P))))
@@ -911,63 +1007,25 @@ function _merge_pieces(pieces::Vector{Vector{_Pt}}, what::AbstractString, tol::F
     length(loop) == length(keep) ||
         throw(ArgumentError("$what comes out as more than one loop ($(length(keep) - length(loop)) " *
                             "boundary edges are not on the loop)"))
-    return _drop_collinear_vertices(cpts[loop])
-end
-
-"""Drop vertices where the loop runs straight on (`|sin(turn)| ≤ 1e-12`)."""
-function _drop_collinear_vertices(P::Vector{_Pt})
-    out = copy(P)
-    k = 1
-    while length(out) > 3 && k <= length(out)
-        m = length(out)
-        e1 = _vsub(out[k], out[mod1(k - 1, m)]); e2 = _vsub(out[mod1(k + 1, m)], out[k])
-        if abs(_vcross(e1, e2)) <= 1e-12 * _vlen(e1) * _vlen(e2) && _vdot(e1, e2) > 0
-            deleteat!(out, k)
-            k = max(k - 1, 1)
-        else
-            k += 1
-        end
-    end
-    return out
+    return first(simplify_collinear_polygon(cpts[loop]; tol = 0.0))
 end
 
 """
-    _clip_linear(poly, c0, g) -> Vector{NTuple{2,Float64}}
+    _clip_halfplane(poly, m, g) -> Vector{NTuple{2,Float64}}
 
-Sutherland-Hodgman clip of the closed loop `poly` to `c0 + g·x ≤ 0`.
+Sutherland-Hodgman clip of the closed loop `poly` to the half-plane
+`s(x) = (x − m)·g ≤ 0` (`m` a point of its boundary line, `g` its outward
+normal). For the points at least as close to `p` as to `q`, `m` is the
+midpoint and `g = q − p`. Valid for non-convex loops.
 """
-function _clip_linear(poly::Vector{_Pt}, c0::Float64, g::_Pt)
-    s(x) = c0 + g[1] * x[1] + g[2] * x[2]
-    out = _Pt[]
-    m = length(poly)
-    for k in 1:m
-        a, b = poly[k], poly[mod1(k + 1, m)]
-        sa, sb = s(a), s(b)
-        sa <= 0 && push!(out, a)
-        if (sa <= 0) != (sb <= 0)
-            t = sa / (sa - sb)
-            push!(out, (a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])))
-        end
-    end
-    return out
-end
-
-"""
-    _clip_halfplane_closer(poly, p, q) -> Vector{NTuple{2,Float64}}
-
-Sutherland-Hodgman clip of the closed loop `poly` to the half-plane of points
-at least as close to `p` as to `q`: `s(x) = (x - m)·(q - p) ≤ 0`, `m` the
-midpoint. Valid for non-convex loops (see `compute_voronoi_tributaries`).
-"""
-function _clip_halfplane_closer(poly::Vector{NTuple{2,Float64}},
-                                p::NTuple{2,Float64}, q::NTuple{2,Float64})
-    mx, my = (p[1] + q[1]) / 2, (p[2] + q[2]) / 2
-    dx, dy = q[1] - p[1], q[2] - p[2]
+function _clip_halfplane(poly::Vector{NTuple{2,Float64}}, m::NTuple{2,Float64}, g::NTuple{2,Float64})
+    mx, my = m
+    dx, dy = g
     s(x) = (x[1] - mx) * dx + (x[2] - my) * dy
     out = NTuple{2,Float64}[]
-    m = length(poly)
-    for k in 1:m
-        a, b = poly[k], poly[mod1(k + 1, m)]
+    n = length(poly)
+    for k in 1:n
+        a, b = poly[k], poly[mod1(k + 1, n)]
         sa, sb = s(a), s(b)
         sa <= 0 && push!(out, a)
         if (sa <= 0) != (sb <= 0)

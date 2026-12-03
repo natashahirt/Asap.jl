@@ -300,6 +300,15 @@ using Random
         ("random $(spiky ? "spiky" : "star-shaped") floor, $k vertices, $n random columns",
          F, random_columns(rng_star, F, n))
     end
+    # Notched floor where pieces cut separately placed one boundary point up
+    # to 4e-8 m apart (two near-parallel fan rays meeting on the boundary):
+    # the merged tributary of column 2 had a sub-tolerance zig-zag and was
+    # refused as self-intersecting. Columns from the critic's repro.
+    notch_floor = [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (8.0, 8.0), (8.0, 3.0), (6.0, 3.0), (6.0, 8.0),
+                   (2.0, 8.0), (2.0, 4.0), (0.0, 4.0)]
+    notch_cols = [(9.80303913464111, 4.920194901269252), (4.455259530364257, 3.298451058164595),
+                  (5.168257908690828, 7.3971654431286264), (9.441923848748807, 3.6761073309549577),
+                  (3.12351495899448, 7.219399801933395)]
     conservation_cases = [
         ("5 columns inside the hull of a 10×8 floor (the 48/80 m² bug)", rect,
          [(1.0, 1.0), (9.0, 1.0), (9.0, 7.0), (1.0, 7.0), (5.0, 4.0)]),
@@ -326,6 +335,10 @@ using Random
         ("L floor, 2 m grid of columns (square cells)", Lfloor,
          [(x, y) for y in 1.0:2.0:7.0 for x in 1.0:2.0:7.0 if x < 4 || y < 4]),
         star_cases...,
+        ("notched floor, 3 columns (sub-tolerance zig-zag regression)", notch_floor, notch_cols[[1, 2, 4]]),
+        ("notched floor, 5 columns (sub-tolerance zig-zag regression)", notch_floor, notch_cols),
+        ("notched floor, 5 columns, one moved (sub-tolerance zig-zag regression)", notch_floor,
+         [notch_cols[1], (4.455, 3.298), notch_cols[3:5]...]),
     ]
     @testset "Conservation, membership, simple loops: $name" for (name, floor, cols) in conservation_cases
         tribs = compute_voronoi_tributaries(cols; floor_boundary = floor)
@@ -348,7 +361,25 @@ using Random
     end
 
     # The pre-geodesic algorithm, verbatim: the floor clipped by the straight
-    # bisectors of every other column (nearest first, stopping at 2R).
+    # bisectors of every other column (nearest first, stopping at 2R), with the
+    # pre-geodesic half-plane clip `_clip_halfplane_closer` copied here.
+    function clip_closer(poly, p, q)
+        mx, my = (p[1] + q[1]) / 2, (p[2] + q[2]) / 2
+        dx, dy = q[1] - p[1], q[2] - p[2]
+        s(x) = (x[1] - mx) * dx + (x[2] - my) * dy
+        out = NTuple{2,Float64}[]
+        m = length(poly)
+        for k in 1:m
+            a, b = poly[k], poly[mod1(k + 1, m)]
+            sa, sb = s(a), s(b)
+            sa <= 0 && push!(out, a)
+            if (sa <= 0) != (sb <= 0)
+                t = sa / (sa - sb)
+                push!(out, (a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])))
+            end
+        end
+        return out
+    end
     function straight_reference(cols, floor)
         o = (minimum(first, floor), minimum(last, floor))
         F = Asap._ensure_ccw(Asap._check_polygon([(v[1] - o[1], v[2] - o[2]) for v in floor], "floor"))
@@ -362,7 +393,7 @@ using Random
             for j in others
                 isempty(cell) && break
                 dist(C[j]) >= 2 * maximum(dist, cell) && break
-                cell = Asap._clip_halfplane_closer(cell, pᵢ, C[j])
+                cell = clip_closer(cell, pᵢ, C[j])
             end
             ([(v[1] + o[1], v[2] + o[2]) for v in Asap._drop_repeated_vertices(cell, tol)],
              abs(Asap._polygon_area(cell)))
@@ -454,8 +485,11 @@ using Random
         # squaring twice (a quadratic in y), integrated below by Simpson's rule
         # (2^16 intervals, converged to 1e-13): A = 23.724697761720…, B = 91 − A.
         # The code's polyline has its vertices on the hyperbola and chords in
-        # between, inside B's (convex) side, so A comes out slightly larger, by
-        # at most δ × arc length (δ = 1e-6 × 10 m, arc < 4 m).
+        # between, inside B's (convex) side, so A comes out slightly larger.
+        # The refinement checks each chord against δ/2 at five sample points
+        # (δ = 1e-6 × 10 m; a sampled check, not a proven bound), so the
+        # expected excess is below about δ × arc length (arc < 4 m), which is
+        # the limit asserted here.
         t = compute_voronoi_tributaries([(4.0, 9.5), (5.0, 0.5)]; floor_boundary = Ufloor)
         Ac = (4.0, 9.5); Cc = (4.5, 1.0); s = sqrt(0.5)
         function y_h(x)
@@ -547,28 +581,47 @@ using Random
         # inputs by 1e6 m rounds each coordinate by up to ulp(1e6) ≈ 1.2e-10 m,
         # so straight-line areas agree to rtol 1e-8 (≈ perimeter·1.2e-10/area);
         # labels, acceptance and errors must be identical. Where a path bends
-        # (floors with a re-entrant corner) the boundary is a polyline within
-        # δ = 1e-6·extent of the exact curve, refined until a check passes;
-        # the 1.2e-10 m input change can tip one check and move a boundary
-        # segment by up to δ, so there each area may also differ by up to
-        # 2δ × its perimeter (both results within δ of the same curve).
+        # (a boundary reached around a re-entrant corner) the boundary is a
+        # polyline refined until its check passes (the exact curve within δ/2
+        # at five sample points per segment, δ = 1e-6·extent); the 1.2e-10 m
+        # input change can tip one check and move a curved segment by up to
+        # about δ, so each area may also differ by up to 2δ × the length of
+        # its curved boundary and of the edges meeting it (whose ends move with
+        # it). Straight boundaries are held to the 1e-8 rtol.
         off(v, d) = [(p[1] + d, p[2] + d) for p in v]
-        perimeter(P) = sum(k -> hypot(P[mod1(k + 1, length(P))][1] - P[k][1],
-                                      P[mod1(k + 1, length(P))][2] - P[k][2]), eachindex(P))
         result(cols, floor) = try
             t = compute_voronoi_tributaries(cols; floor_boundary = floor)
-            ([x.area for x in t], [x.position for x in t], [perimeter(x.polygon) for x in t])
+            ([x.area for x in t], [x.position for x in t], [x.polygon for x in t])
         catch e
             e isa ArgumentError || rethrow()
             :refused
         end
-        function same(a, b, floor)
+        # Per tributary: length of its edges off the floor boundary that are
+        # curved (the owner or the nearest other column does not see the
+        # edge's midpoint, so its path there bends), plus the edges sharing a
+        # vertex with one.
+        function bent_length(cols, floor, polys)
+            tab = geodesic_table(cols, floor); F = tab[1]; L = extent_of(F)
+            return map(eachindex(polys)) do i
+                P = polys[i]; m = length(P)
+                len(k) = hypot(P[mod1(k + 1, m)][1] - P[k][1], P[mod1(k + 1, m)][2] - P[k][2])
+                bent = map(1:m) do k
+                    x = ((P[k][1] + P[mod1(k + 1, m)][1]) / 2, (P[k][2] + P[mod1(k + 1, m)][2]) / 2)
+                    Asap._on_polygon_boundary(x, F, 1e-9 * L) && return false
+                    length(cols) == 1 && return !sight(cols[i], x, F)
+                    d = geodesic(tab, cols, x)
+                    j = argmin([j == i ? Inf : d[j] for j in eachindex(d)])
+                    return !(sight(cols[i], x, F) && sight(cols[j], x, F))
+                end
+                sum((len(k) for k in 1:m if bent[k] || bent[mod1(k - 1, m)] || bent[mod1(k + 1, m)]); init = 0.0)
+            end
+        end
+        function same(a, b, cols, floor)
             a === :refused && return b === :refused
             (b === :refused || a[2] != b[2]) && return false
-            bent = !isempty(Asap._reflex_vertex_indices(Asap._ensure_ccw(floor), 0.0))
             δ = 1e-6 * extent_of(floor)
-            return all(i -> abs(a[1][i] - b[1][i]) <= 1e-8 * a[1][i] + (bent ? 2δ * a[3][i] : 0.0),
-                       eachindex(a[1]))
+            bl = bent_length(cols, floor, a[3])
+            return all(i -> abs(a[1][i] - b[1][i]) <= 1e-8 * a[1][i] + 2δ * bl[i], eachindex(a[1]))
         end
         tiny = [(0.0, 0.0), (0.8, 0.0), (0.8, 0.8), (0.0, 0.8)]
         # 1 mm slot cut into a 10×10 floor down to y = 1.
@@ -583,7 +636,7 @@ using Random
         for (floor, cols) in cases
             r0 = result(cols, floor)
             r6 = result(off(cols, 1e6), off(floor, 1e6))
-            @test same(r0, r6, floor)
+            @test same(r0, r6, cols, floor)
             r0 === :refused || r6 === :refused || isapprox(r0[1], r6[1]; rtol = 1e-8) ||
                 println("offset 1e6 m | $(length(cols)) columns | within the bent-boundary allowance, " *
                         "largest relative area change $(maximum(abs.(r0[1] .- r6[1]) ./ r0[1]))")
@@ -596,6 +649,37 @@ using Random
         # Polygons come back in the original coordinates.
         t = compute_voronoi_tributaries(off([(2.5, 4.0), (7.5, 4.0)], 1e6); floor_boundary = off(rect, 1e6))
         @test all(p -> 1e6 - 1e-6 <= p[1] <= 1e6 + 10 + 1e-6, t[1].polygon)
+    end
+
+    @testset "Refinement stays local: comb floor time and allocation budget" begin
+        # Comb: base 0..11 × 0..2 with six 1 m teeth 8 m tall (10 reflex
+        # corners). Fan rays from a re-entrant corner once cut every piece in
+        # their angular range, so pieces multiplied across sources: these 10
+        # columns took 8.8–10 s and 11–14 GiB (190 966 pieces). Rays now cut
+        # only the sub-pieces where two columns still compete: 0.13 s and
+        # 0.08 GiB when this test was written. The budget (3 s, 1 GiB) is
+        # generous against machine load yet fails the old behaviour by an
+        # order of magnitude.
+        comb = [(0.0, 0.0), (11.0, 0.0)]
+        for i in 6:-1:1
+            x0 = 2.0 * (i - 1)
+            push!(comb, (x0 + 1, 10.0), (x0, 10.0))
+            i > 1 && push!(comb, (x0, 2.0), (x0 - 1, 2.0))
+        end
+        cols = [(10.538979963218887, 2.70533732919525), (6.576607553114606, 8.766095457195712),
+                (10.733984808730495, 5.669714841623376), (4.554581046796274, 5.412595293364402),
+                (6.364838193500564, 0.8123652431628048), (10.993586752904779, 1.284389627662157),
+                (3.400062579550791, 1.7784844440503078), (6.122679155714916, 7.2755858501427735),
+                (4.234146709151801, 9.629194669938347), (3.7663591400247745, 0.02006353651052395)]
+        compute_voronoi_tributaries(cols; floor_boundary = comb)      # compile
+        st = @timed compute_voronoi_tributaries(cols; floor_boundary = comb)
+        tribs = st.value
+        println("comb budget | $(round(st.time; digits = 3)) s | $(round(st.bytes / 2^30; digits = 3)) GiB | " *
+                "vertices $(sum(t -> length(t.polygon), tribs))")
+        @test st.time < 3.0
+        @test st.bytes < 2^30
+        @test abs(sum(t.area for t in tribs) - area_of(comb)) <= conserve_rtol * area_of(comb)
+        @test all(t -> (Asap._check_polygon(t.polygon, "tributary"); true), tribs)
     end
 
     @testset "Position labels come from the column's place on the floor" begin
