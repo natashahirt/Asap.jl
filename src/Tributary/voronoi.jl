@@ -58,7 +58,8 @@ its area is still exact.
   at least 3 non-collinear columns.
 
 # Errors (`ArgumentError`, naming the entity)
-- a degenerate floor boundary (non-finite, < 3 distinct vertices, zero area),
+- a degenerate floor boundary (non-finite, < 3 distinct vertices, zero area,
+  or self-intersecting: edges that cross, touch or overlap),
   or, without `floor_boundary`, fewer than 3 non-collinear columns;
 - a column outside the floor: no slab connects it to this floor, so giving it
   the floor points nearest to it would move load onto a column that cannot
@@ -83,12 +84,10 @@ function compute_voronoi_tributaries(
 
     if isnothing(floor_boundary)
         hull = n >= 3 ? vertices[DT.get_vertices(DT.convex_hull(vertices))[1:end-1]] : vertices
-        _check_polygon(hull, "convex hull of the columns (no floor_boundary given)")
-        floor = _ensure_ccw(hull)
+        floor = _ensure_ccw(_check_polygon(hull, "convex hull of the columns (no floor_boundary given)"))
     else
         boundary_pts = _extract_boundary_points(floor_boundary)
-        _check_polygon(boundary_pts, "floor boundary")
-        floor = _ensure_ccw(boundary_pts)
+        floor = _ensure_ccw(_check_polygon(boundary_pts, "floor boundary"))
     end
 
     tol = 1e-9 * _coordinate_extent(floor, vertices)
@@ -163,11 +162,18 @@ function _clip_halfplane_closer(poly::Vector{NTuple{2,Float64}},
 end
 
 """
-    _check_polygon(verts, what)
+    _check_polygon(verts, what) -> Vector{NTuple{2,Float64}}
 
 Refuse a polygon that would make every area derived from it meaningless:
 `ArgumentError` naming `what` for non-finite coordinates, fewer than 3
-distinct vertices, or zero enclosed area (collinear or self-cancelling).
+distinct vertices, zero enclosed area (collinear or self-cancelling), or a
+self-intersecting loop. Returns the loop with consecutive repeated vertices
+(e.g. a closing copy of the first vertex) removed.
+
+Self-intersection is an O(m²) test over edge pairs with tolerance
+`1e-9 × extent`: non-adjacent edges may not cross or touch; adjacent edges
+share their common endpoint and may not overlap (fold back on each other).
+A shoelace area of a self-crossing loop is a signed sum, not the floor area.
 """
 function _check_polygon(verts::Vector{NTuple{2, Float64}}, what::AbstractString)
     all(v -> isfinite(v[1]) && isfinite(v[2]), verts) ||
@@ -180,7 +186,26 @@ function _check_polygon(verts::Vector{NTuple{2, Float64}}, what::AbstractString)
     extent = maximum(v -> max(abs(v[1]), abs(v[2])), verts)
     abs(_polygon_area(verts)) > 1e-12 * extent^2 ||
         throw(ArgumentError("$what encloses zero area (collinear or self-cancelling vertices): $verts"))
-    return nothing
+    tol = 1e-9 * extent
+    loop = _drop_repeated_vertices(verts, tol)
+    m = length(loop)
+    edge(k) = (loop[k], loop[mod1(k + 1, m)])
+    orient(a, b, c) = (b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1])
+    for k in 1:m, l in (k + 1):m
+        (a, b), (c, d) = edge(k), edge(l)
+        bad = if l == k + 1              # share b == c
+            _point_segment_distance(a, c, d) <= tol || _point_segment_distance(d, a, b) <= tol
+        elseif k == 1 && l == m          # share a == d
+            _point_segment_distance(b, c, d) <= tol || _point_segment_distance(c, a, b) <= tol
+        else
+            (orient(a, b, c) * orient(a, b, d) < 0 && orient(c, d, a) * orient(c, d, b) < 0) ||
+            _point_segment_distance(a, c, d) <= tol || _point_segment_distance(b, c, d) <= tol ||
+            _point_segment_distance(c, a, b) <= tol || _point_segment_distance(d, a, b) <= tol
+        end
+        bad && throw(ArgumentError("$what is self-intersecting: edge $k ($a → $b) and " *
+                                   "edge $l ($c → $d) cross, touch or overlap"))
+    end
+    return loop
 end
 
 """Largest absolute coordinate over all given point sets (sets the round-off scale)."""

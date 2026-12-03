@@ -261,6 +261,33 @@ using Random
         @test occursin("column 2", msg(() -> compute_voronoi_tributaries(cols; floor_boundary = rect)))
     end
 
+    @testset "Self-intersecting floor boundary raises" begin
+        cols = [(2.0, 2.0), (3.0, 3.0)]
+        # Bow-tie quad: edges 1 and 3 cross; lopsided, so its signed shoelace
+        # sum is non-zero and the zero-area check alone would not catch it.
+        bowtie = [(0.0, 0.0), (10.0, 8.0), (10.0, 0.0), (0.0, 6.0)]
+        # Figure-8: two lobes traversed in opposite senses; the connecting
+        # edges 2 ((4,0)→(8,14)) and 5 ((14,8)→(0,4)) cross at (5.6,5.6); the
+        # lobes differ in size, so the signed shoelace sum is non-zero.
+        fig8 = [(0.0, 0.0), (4.0, 0.0), (8.0, 14.0), (14.0, 14.0), (14.0, 8.0), (0.0, 4.0)]
+        # Folded edge: (10,0) → (4,0) runs back over (0,0) → (10,0).
+        fold = [(0.0, 0.0), (10.0, 0.0), (4.0, 0.0), (4.0, 8.0)]
+        # Two squares touching at one vertex (4,4).
+        touch = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (8.0, 4.0), (8.0, 8.0),
+                 (4.0, 8.0), (4.0, 4.0), (0.0, 4.0)]
+        for (name, floor) in (("bow-tie", bowtie), ("figure-8", fig8), ("fold", fold), ("touch", touch))
+            @test abs(Asap._polygon_area(floor)) > 0   # passes the zero-area check
+            err = try compute_voronoi_tributaries(cols; floor_boundary = floor); nothing catch e; e end
+            @test err isa ArgumentError &&
+                  occursin("floor boundary is self-intersecting", err.msg)
+        end
+        # Valid non-convex floors, and a closed loop (first vertex repeated), pass.
+        for floor in (Lfloor, Ufloor, [rect; [rect[1]]])
+            @test sum(t.area for t in compute_voronoi_tributaries([(2.0, 2.0), (3.0, 3.0)];
+                       floor_boundary = floor)) ≈ abs(Asap._polygon_area(floor)) rtol = 1e-12
+        end
+    end
+
     @testset "Position labels come from the column's place on the floor" begin
         # 3×3 grid on the 10×8 rectangle: corners, edge midpoints, centre. The
         # old vertex-count rule called every cell here a rectangle → :corner.
