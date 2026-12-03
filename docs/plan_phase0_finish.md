@@ -103,7 +103,10 @@ These are the user's to make. My recommendations come first.
 - **D-A7b. How legacy keeps building models and reading results.** DECIDED (user, 3 Dec
   2026): the recommended option.
   - **Recommended:** an `AsapUnitfulExt` extension adds `Quantity`-accepting constructor methods
-    (`Node`, `Section`, loads, springs, shells). Each converts to SI `Float64` once, at the
+    (`Node`, `Section`, loads, springs, shells; and `ParameterSeed`, so seeds keep their units
+    at the boundary and the A-7 snapshot runs unchanged, decided 3 Dec 2026 under D-A7b).
+    The full list is the set of constructors `snapshot/snapshot.jl` calls with Quantities
+    (listed in `snapshot/README.md`). Each converts to SI `Float64` once, at the
     boundary, so legacy model building keeps working unchanged.
   - Results (`displacement`, `reaction`, element forces) become `Float64` SI. The 33 legacy
     files that read them get units added at their call sites, in the same commit as the
@@ -152,7 +155,7 @@ legacy can see.
    `Vector{Float64}`. `displacement` and `reaction` become `Float64`. The legacy call sites are updated (D-A7b).
 3. **Elements, loads, springs and shells:**
    - field types;
-   - `ParameterSeed` values become plain `Float64` (SI);
+   - `ParameterSeed` stores plain `Float64` (SI); its Quantity method moves to the extension;
    - the derivative tests' seeds are updated at the same time.
 4. **Shell meshing** (the largest unit user, about 140 hits) and `Tributary/` unit handling.
 5. **Remove the vocabulary** (D-A7a):
