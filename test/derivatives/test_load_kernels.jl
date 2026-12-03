@@ -134,6 +134,43 @@ end
         end
     end
 
+    @testset "closed forms, bending about local y (load along local z)" begin
+        # The dual and FD checks above share the kernels with production, so a defect in
+        # a kernel's primal formula passes them. Closed forms pin the formulas. Simply
+        # supported Euler–Bernoulli beam along X, two elements, load along global −Y.
+        # For a member along X (Ψ = 0) that is local −z, so it bends about local y
+        # (Iy = I2). Exact nodal values under consistent fixed-end forces:
+        # - UDL w: midspan u_y = −5wL⁴/(384 E Iy), support |θz| = wL³/(24 E Iy);
+        # - point load P at a from the left support (b = L − a): midspan
+        #   u_y = −P c (3L² − 4c²)/(48 E Iy) with c = min(a, b), left support
+        #   |θz| = P a b (L + b)/(6 L E Iy) (simply supported beam, concentrated load,
+        #   standard Euler–Bernoulli results). The load goes on each element in turn: the
+        #   end of the loaded element at a support sends its shear into a reaction, so
+        #   only the case with that end at midspan sees it.
+        L, E, Iy = 6.0, 200e9, 2e-4
+        function ss(load)
+            n1 = Node([0.0, 0.0, 0.0]u"m", [false, false, false, false, true, true])
+            n2 = Node([L / 2, 0.0, 0.0]u"m", :free)
+            n3 = Node([L, 0.0, 0.0]u"m", [true, false, false, true, true, true])
+            sec = Section(0.01u"m^2", E * u"Pa", 80e9u"Pa", 8e-5u"m^4", Iy * u"m^4", 1e-5u"m^4")
+            e1 = Element(n1, n2, sec); e2 = Element(n2, n3, sec)
+            m = Model([n1, n2, n3], [e1, e2], load(e1, e2))
+            solve!(m)
+            return m.u[n2.globalID[2]], abs(m.u[n1.globalID[6]])
+        end
+        w = 2000.0
+        uy, θ = ss((e1, e2) -> Asap.AbstractLoad[LineLoad(e1, [0.0, -w, 0.0]u"N/m"), LineLoad(e2, [0.0, -w, 0.0]u"N/m")])
+        @test isapprox(uy, -5 * w * L^4 / (384 * E * Iy); rtol = 1e-12)
+        @test isapprox(θ, w * L^3 / (24 * E * Iy); rtol = 1e-12)
+        P, ξ = 5000.0, 0.4
+        for (onfirst, a) in ((true, ξ * L / 2), (false, L / 2 + ξ * L / 2))
+            b = L - a; c = min(a, b)
+            uy, θ = ss((e1, e2) -> Asap.AbstractLoad[PointLoad(onfirst ? e1 : e2, ξ, [0.0, -P, 0.0]u"N")])
+            @test isapprox(uy, -P * c * (3L^2 - 4c^2) / (48 * E * Iy); rtol = 1e-12)
+            @test isapprox(θ, P * a * b * (L + b) / (6 * L * E * Iy); rtol = 1e-12)
+        end
+    end
+
     @testset "AreaLoad on a shell node" begin
         X0 = [0.1 0.2 0.3; 1.3 0.1 0.5; 0.4 1.2 0.9]          # tilted triangle, rows = nodes
         p0 = 5000.0
