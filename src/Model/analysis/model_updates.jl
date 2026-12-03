@@ -129,6 +129,12 @@ matrix after property or load changes.  Topology must be unchanged
   element geometry and K, scatters K into the existing sparsity pattern,
   and keeps the symbolic factorization. Requires a model that has already
   been processed.
+
+Every option except `loads_only` rebuilds `S` from the elements. For a
+`FrameModel` or `Model` it then adds the stored `model.springs` back, as
+`process!` does. To change which springs act, edit `model.springs` before the
+update (for example `empty!(model.springs)`, then `update!`, then
+[`add_springs!`](@ref) with the new set).
 """
 function update!(model::FrameModel; values_only::Bool = false, loads_only::Bool = false,
                  geometry::Bool = false)
@@ -144,6 +150,7 @@ function update!(model::FrameModel; values_only::Bool = false, loads_only::Bool 
         process_elements!(model)
         populate_loads!(model)
         _update_S_values!(model)
+        _assemble_model_springs!(model)
         _invalidate_factor_values!(model)
     elseif values_only
         # K-only pass: skip lcs!, R!, length! — geometry unchanged
@@ -152,12 +159,14 @@ function update!(model::FrameModel; values_only::Bool = false, loads_only::Bool 
         end
         populate_loads!(model)
         _update_S_values!(model)
+        _assemble_model_springs!(model)
         _invalidate_factor_values!(model)
     else
         # Full element reprocess + S rebuild
         process_elements!(model)
         populate_loads!(model)
         create_S!(model)
+        _assemble_model_springs!(model)
         model._factorization = nothing
     end
 
@@ -178,6 +187,7 @@ function update!(model::Model; values_only::Bool = false, loads_only::Bool = fal
         process_elements!(model)
         populate_loads!(model)
         _update_S_values!(model)
+        _assemble_model_springs!(model)
         _invalidate_factor_values!(model)
     elseif values_only
         # K-only pass: skip geometry — reuse existing LCS, R, length, area
@@ -188,12 +198,14 @@ function update!(model::Model; values_only::Bool = false, loads_only::Bool = fal
         _recompute_shell_K!(model.shell_elements)
         populate_loads!(model)
         _update_S_values!(model)
+        _assemble_model_springs!(model)
         _invalidate_factor_values!(model)
     else
         # Full element reprocess + S rebuild
         process_elements!(model)
         populate_loads!(model)
         create_S!(model)
+        _assemble_model_springs!(model)
         model._factorization = nothing
     end
 

@@ -364,4 +364,128 @@ using LinearAlgebra
         @test isapprox(θ_asap, θ_analytical, rtol=1e-6)
     end
     
+    # =====================================================================
+    # Stored springs: added once, kept through every S rebuild
+    # =====================================================================
+
+    # Two-element frame along x with springs at the middle and far nodes.
+    # Nodes and springs are new on each call, so two calls share nothing.
+    function stored_spring_frame(T; with = (:mid, :tip))
+        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
+        n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)
+        n3 = Node([4.0u"m", 0.0u"m", 0.0u"m"], :free)
+        section = Section(
+            1.0e-2u"m^2", 100.0u"GPa", 40.0u"GPa",
+            1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4",
+        )
+        e1 = Element(n1, n2, section)
+        e2 = Element(n2, n3, section)
+        load = NodeForce(n3, [0.0u"N", 0.0u"N", -1000.0u"N"])
+        model = T([n1, n2, n3], [e1, e2], [load])
+        process!(model)
+        springs = (
+            mid = Spring(n2; ky = 2.0e6u"N/m", kz = 1.0e6u"N/m"),
+            tip = Spring(n3; kz = 3.0e6u"N/m", krx = 5.0e5u"N*m/rad"),
+        )
+        add_springs!(model, Spring[springs[name] for name in with])
+        return (; model, n2, n3, e1, e2, springs)
+    end
+
+    with_E(s, E) = Section(s.A, E, s.G, s.Ix, s.Iy, s.J, s.ρ; Ay = s.Ay, Az = s.Az)
+
+    # S after a full process! of the model in its current state.
+    function processed_S(model)
+        process!(model)
+        return Matrix(model.S)
+    end
+
+    @testset "$(nameof(T)) stored springs" for T in (FrameModel, Model)
+        @testset "a repeat add_springs! leaves S unchanged" begin
+            f = stored_spring_frame(T)
+            S1 = copy(f.model.S)
+            add_springs!(f.model, f.springs.tip)
+            add_springs!(f.model, [f.springs.mid, f.springs.tip])
+            @test f.model.S == S1
+            @test length(f.model.springs) == 2
+        end
+
+        @testset "every S rebuild keeps the stored springs" begin
+            # values_only: new E on one element, same pattern.
+            f = stored_spring_frame(T)
+            solve!(f.model)
+            factor = f.model._factorization
+            f.e1.section = with_E(f.e1.section, 200.0u"GPa")
+            update!(f.model; values_only = true)
+            S_values = Matrix(f.model.S)
+            solve!(f.model)
+            @test f.model._factorization === factor
+            @test S_values ≈ processed_S(f.model) rtol = 1e-12
+
+            # geometry: the tip node moves, connectivity does not.
+            f = stored_spring_frame(T)
+            f.n3.position[1] = 4.5u"m"
+            f.n3.position[2] = 0.5u"m"
+            update!(f.model; geometry = true)
+            S_geometry = Matrix(f.model.S)
+            @test S_geometry ≈ processed_S(f.model) rtol = 1e-12
+
+            # Full update.
+            f = stored_spring_frame(T)
+            f.e2.section = with_E(f.e2.section, 50.0u"GPa")
+            update!(f.model)
+            S_full = Matrix(f.model.S)
+            @test S_full ≈ processed_S(f.model) rtol = 1e-12
+
+            # loads_only leaves S alone, springs included.
+            f = stored_spring_frame(T)
+            S_before = copy(f.model.S)
+            update!(f.model; loads_only = true)
+            @test f.model.S == S_before
+        end
+
+        @testset "a smaller active set drops the other springs" begin
+            f = stored_spring_frame(T)
+            empty!(f.model.springs)
+            update!(f.model; values_only = true)
+            add_springs!(f.model, f.springs.mid)
+            # A second rebuild must keep `mid` and leave `tip` out.
+            update!(f.model; values_only = true)
+            mid_only = stored_spring_frame(T; with = (:mid,))
+            @test Matrix(f.model.S) ≈ Matrix(mid_only.model.S) rtol = 1e-12
+            no_springs = stored_spring_frame(T; with = ())
+            tip_z = f.n3.globalID[3]
+            @test f.model.S[tip_z, tip_z] ≈ no_springs.model.S[tip_z, tip_z] rtol = 1e-12
+        end
+
+        @testset "tip spring after repeat calls and an update: hand value" begin
+            # Cantilever, L = 2 m along x, tip force Fz = -1000 N, grounded
+            # spring kz at the tip. Iy = Iz, so the tip's vertical stiffness
+            # with the tip rotation free is 3EI/L^3, in parallel with kz:
+            #   E = 100 GPa: 3 * 100e9 * 1e-4 / 2^3 = 3.75e6 N/m
+            #   E = 200 GPa: 7.5e6 N/m
+            #   w = F / (3EI/L^3 + kz)
+            n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
+            n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)
+            section = Section(
+                1.0e-2u"m^2", 100.0u"GPa", 40.0u"GPa",
+                1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4",
+            )
+            element = Element(n1, n2, section)
+            model = T([n1, n2], [element],
+                      [NodeForce(n2, [0.0u"N", 0.0u"N", -1000.0u"N"])])
+            process!(model)
+            spring = Spring(n2; kz = 1.0e6u"N/m")
+            add_springs!(model, spring)
+            add_springs!(model, spring)
+            solve!(model)
+            @test model.u[n2.globalID[3]] ≈ -1000.0 / (3.75e6 + 1.0e6) rtol = 1e-9
+
+            element.section = with_E(section, 200.0u"GPa")
+            update!(model; values_only = true)
+            add_springs!(model, spring)
+            solve!(model)
+            @test model.u[n2.globalID[3]] ≈ -1000.0 / (7.5e6 + 1.0e6) rtol = 1e-9
+        end
+    end
+
 end

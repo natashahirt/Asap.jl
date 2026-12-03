@@ -54,17 +54,30 @@ end
 """
     add_springs!(model::AbstractModel, springs::Vector{Spring})
 
-Add grounded springs to a model after processing.
+Add grounded springs to a model. Springs add diagonal stiffness terms at their
+attached nodes' DOFs.
 
-Call this after `process!(model)` but before `solve!(model)`.
-Springs add diagonal stiffness terms at their attached nodes' DOFs.
+A `FrameModel` or `Model` stores its springs in `model.springs`. `process!` and
+every `update!` that rebuilds `S` add the stored springs back, so a spring is
+added once and stays. Only springs not already stored (by `===`) are stored and
+added to `S`; adding a stored spring again does nothing. Before `process!` the
+springs are only stored. To remove springs or change the set, edit
+`model.springs` and call `update!` (or `process!`):
+
+```julia
+empty!(model.springs)
+update!(model; values_only = true)   # S without springs
+add_springs!(model, active)          # S with the new set
+```
+
+A `ShellModel` or `TrussModel` stores no springs: each call adds the given
+springs to the processed `S`, and the next `process!` or `update!` drops them.
 
 # Example
 ```julia
 model = Model(nodes, elements, loads)
 process!(model)
 
-# Add springs
 springs = [Spring(node1, 1000u"kN/m"), Spring(node2; kz=500u"kN/m")]
 add_springs!(model, springs)
 
@@ -75,18 +88,18 @@ function add_springs!(
     model::Union{FrameModel,Model},
     springs::Vector{Spring},
 )
-    # Remember each spring once. Stiffness is assembled on every call: a
-    # `values_only` update rebuilds `S` from elements and drops the spring
-    # diagonals, and the no-tension Winkler loop relies on this call to put
-    # the active subset back. Skipping assembly when the object is already
-    # stored leaves that solve with no soil stiffness.
+    # A stored spring is already in S: process! and update! put it back.
+    seen = Base.IdSet{Spring}(model.springs)
+    new = Spring[]
     for spring in springs
-        if !any(existing -> existing === spring, model.springs)
-            push!(model.springs, spring)
-        end
+        spring in seen && continue
+        push!(seen, spring)
+        push!(new, spring)
     end
+    isempty(new) && return model
+    append!(model.springs, new)
     model.processed || return model
-    return _assemble_springs!(model, springs)
+    return _assemble_springs!(model, new)
 end
 
 function add_springs!(
