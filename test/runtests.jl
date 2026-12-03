@@ -82,6 +82,7 @@ Unitful.register(Asap)
     @testset "Derivatives" begin
         include("derivatives/test_implicit_tangent.jl")
         include("derivatives/test_implicit_adjoint.jl")
+        include("derivatives/test_floor_tangent.jl")
     end
 
     # =========================================================================

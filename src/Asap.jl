@@ -293,6 +293,7 @@ export add_springs!
 export ParameterSeed
 export displacement_tangent
 export displacement_adjoint
+export condense_floor_tangent
 
 # DYNAMICS - Modal analysis (requires Model to be defined)
 # Primary API: solve!(model, :modal)
