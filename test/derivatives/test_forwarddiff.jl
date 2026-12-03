@@ -82,8 +82,8 @@ end
         # Closed form (Euler–Bernoulli cantilever, end load): δ = −P L³ / (3 E I).
         @test isapprox(_frame_tip_uz(L0, E0), -_FR_P * L0^3 / (3 * E0 * _FR_IX); rtol = 1e-12)
 
-        # The kernel is generic: dual E through `k_fixedfixed` vs a BigFloat central FD.
-        kE(E) = Asap.k_fixedfixed(E, 0.01, L0, 80e9, _FR_IX, 2e-5, 1e-5)
+        # The kernel is generic: dual E through `_frame_local_K` vs a BigFloat central FD.
+        kE(E) = Asap._frame_local_K(FixedFixed, L0, E, 80e9, 0.01, _FR_IX, 2e-5, 1e-5, Inf, Inf)
         d = ForwardDiff.derivative(kE, E0)
         fd = setprecision(BigFloat, 256) do
             Eb = BigFloat(E0); h = parse(BigFloat, "1e-20") * Eb

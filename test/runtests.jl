@@ -91,6 +91,8 @@ Unitful.register(Asap)
         include("derivatives/test_element_kernels.jl")
         include("derivatives/test_implicit_tangent.jl")
         include("derivatives/test_implicit_adjoint.jl")
+        include("derivatives/test_load_kernels.jl")
+        include("derivatives/test_load_sensitivities.jl")
         include("derivatives/test_floor_tangent.jl")
         include("derivatives/test_forwarddiff.jl")
     end

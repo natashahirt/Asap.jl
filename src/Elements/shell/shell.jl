@@ -241,7 +241,7 @@ end
 # =============================================================================
 
 """Extract node coordinates as 3×3 matrix (row = node, col = x,y,z)."""
-function _get_coords(elem::ShellTri3)
+function _get_coords(elem::ShellElement)
     ecoords = zeros(3, 3)
     for (i, node) in enumerate(elem.nodes)
         for j in 1:3
@@ -449,16 +449,13 @@ end
 # =============================================================================
 
 """
-Plane stress constitutive matrix Dps (3×3).
+Plane stress constitutive matrix Dps (3×3), generic in the number type.
 
 For membrane and bending: σ = Dps · ε
 """
 function _plane_stress_D(E::Real, ν::Real)
     c = E / (1.0 - ν^2)
-    z = zero(c)
-    return [c      c*ν    z;
-            c*ν    c      z;
-            z      z      c*(1.0-ν)/2.0]
+    return _plane_stress_D!(Matrix{typeof(c)}(undef, 3, 3), E, ν)
 end
 
 """
@@ -641,13 +638,31 @@ end
 
 Global 18×18 stiffness of `elem` from node coordinates `X` (3×3, row = node, metres),
 thickness `t` and modulus `E`, generic in the number type. The other properties (ν, κ,
-shear_stab, drilling_scale, membrane_only) come from `elem`. Same steps as `lcs!` →
-`R!` → `global_K!`: `_compute_J!`, `_compute_E_G!`, `_compute_ecoords_e!`,
-`_compute_gradN_Ae!`, `_shell_local_K`, then `Rᵀ K_local R`. The Float64 assembly path
-keeps `global_K!`.
+shear_stab, drilling_scale, membrane_only) come from `elem`. Same functions as `lcs!` →
+`R!` → `global_K!`: `_shell_frame`, `_build_transformation!`, `_shell_local_K`,
+`_shell_K_to_global!`.
 """
 function _shell_K_global(elem::ShellTri3, X::AbstractMatrix, t, E)
-    T = float(promote_type(eltype(X), typeof(t), typeof(E)))
+    E_G, ecoords_e, Ae = _shell_frame(X)
+    T = float(promote_type(eltype(E_G), typeof(t), typeof(E)))
+    Kl = _shell_local_K(ecoords_e, Ae, t, E, elem.ν, elem.κ, elem.shear_stab,
+                        elem.drilling_scale, elem.membrane_only)
+    R = zeros(T, 18, 18)
+    _build_transformation!(R, E_G)
+    return _shell_K_to_global!(zeros(T, 18, 18), Kl, R)
+end
+
+"""
+    _shell_frame(X) -> (E_G, ecoords_e, Ae)
+
+Element frame of a flat triangle from its node coordinates `X` (3×3, row = node,
+metres): local axes `E_G` (columns x̂, ŷ, ẑ in global coordinates), node coordinates in
+that frame `ecoords_e` (3×2) and area `Ae`. Generic in the number type; `lcs!` stores
+exactly these (`LCS`, `ecoords_e`, `area`), and the sensitivity path evaluates them
+with dual coordinates.
+"""
+function _shell_frame(X::AbstractMatrix)
+    T = float(eltype(X))
     J0 = zeros(T, 3, 2)
     E_G = zeros(T, 3, 3)
     ecoords_e = zeros(T, 3, 2)
@@ -656,11 +671,7 @@ function _shell_K_global(elem::ShellTri3, X::AbstractMatrix, t, E)
     _compute_E_G!(E_G, J0)
     _compute_ecoords_e!(ecoords_e, J0, E_G)
     _, Ae = _compute_gradN_Ae!(gradN, ecoords_e)
-    Kl = _shell_local_K(ecoords_e, Ae, t, E, elem.ν, elem.κ, elem.shear_stab,
-                        elem.drilling_scale, elem.membrane_only)
-    R = zeros(T, 18, 18)
-    _build_transformation!(R, E_G)
-    return transpose(R) * Kl * R
+    return E_G, ecoords_e, Ae
 end
 
 # =============================================================================
@@ -705,57 +716,43 @@ end
 # =============================================================================
 
 """
-    lcs!(elem::ShellTri3)
+    lcs!(elem::ShellElement)
 
-Compute local coordinate system and element geometry.
+Compute local coordinate system and element geometry (`ShellTri3` and
+`CompositeShellTri3`).
 """
-function lcs!(elem::ShellTri3)
-    ecoords = _get_coords(elem)
-    
-    J0 = zeros(3, 2)
-    E_G = zeros(3, 3)
-    
-    _compute_J!(J0, ecoords)
-    _compute_E_G!(E_G, J0)
-    _compute_ecoords_e!(elem.ecoords_e, J0, E_G)
+function lcs!(elem::ShellElement)
+    E_G, ecoords_e, elem.area = _shell_frame(_get_coords(elem))
+    copyto!(elem.ecoords_e, ecoords_e)
     
     # Store LCS axes
     elem.LCS[1] = E_G[:, 1]
     elem.LCS[2] = E_G[:, 2]
     elem.LCS[3] = E_G[:, 3]
     
-    # Compute area
-    gradN = zeros(3, 2)
-    _, elem.area = _compute_gradN_Ae!(gradN, elem.ecoords_e)
-    
     return elem
 end
 
 """
-    R!(elem::ShellTri3)
+    R!(elem::ShellElement)
 
 Compute and store transformation matrix.
 """
-function R!(elem::ShellTri3)
+function R!(elem::ShellElement)
     E_G = hcat(elem.LCS...)  # Reconstruct E_G from stored LCS
     _build_transformation!(elem.R, E_G)
     return elem
 end
 
 """
-    global_K!(elem::ShellTri3)
+    _shell_K_to_global!(K, Kl, R) -> K
 
-Compute and store global stiffness matrix `K = Rᵀ K_local R`.
-
-`R` is block-diagonal with the same 3×3 rotation `T = R[1:3, 1:3]` on all six
-DOF triples (see `_build_transformation!`), so each 3×3 block is transformed as
-`Tᵀ K_ab T`, written in place into `elem.K`.
+Global shell stiffness `K = Rᵀ Kl R` (18×18). `R` is block-diagonal with the same
+3×3 rotation `T = R[1:3, 1:3]` on all six DOF triples (see `_build_transformation!`),
+so each 3×3 block is transformed as `Tᵀ K_ab T`. Generic in the number type: the
+production path (`global_K!`) and the derivative path (`_shell_K_global`) both call it.
 """
-function global_K!(elem::ShellTri3)
-    Kl = local_K(elem)
-    R = elem.R
-    size(elem.K) == (18, 18) || (elem.K = zeros(18, 18))
-    K = elem.K
+function _shell_K_to_global!(K::AbstractMatrix, Kl::AbstractMatrix, R::AbstractMatrix)
     @inbounds for bj in 0:5, bi in 0:5
         oi = 3bi; oj = 3bj
         for j in 1:3
@@ -767,6 +764,17 @@ function global_K!(elem::ShellTri3)
             end
         end
     end
+    return K
+end
+
+"""
+    global_K!(elem::ShellTri3)
+
+Compute and store global stiffness matrix `K = Rᵀ K_local R` (`_shell_K_to_global!`).
+"""
+function global_K!(elem::ShellTri3)
+    size(elem.K) == (18, 18) || (elem.K = zeros(18, 18))
+    _shell_K_to_global!(elem.K, local_K(elem), elem.R)
     return elem
 end
 
@@ -905,12 +913,13 @@ end
 # Per-thread pool, filled in `Asap.__init__` (see threading.jl).
 const _MOMENT_WS = ShellMomentWorkspace[]
 
-"""Fill plane-stress D matrix in-place."""
-function _plane_stress_D!(D::Matrix{Float64}, E::Float64, ν::Float64)
+"""Fill the plane-stress D matrix (see `_plane_stress_D`) in place."""
+function _plane_stress_D!(D::AbstractMatrix, E::Real, ν::Real)
     c = E / (1.0 - ν^2)
-    D[1,1] = c;       D[1,2] = c*ν;     D[1,3] = 0.0
-    D[2,1] = c*ν;     D[2,2] = c;       D[2,3] = 0.0
-    D[3,1] = 0.0;     D[3,2] = 0.0;     D[3,3] = c*(1.0-ν)/2.0
+    z = zero(c)
+    D[1,1] = c;       D[1,2] = c*ν;     D[1,3] = z
+    D[2,1] = c*ν;     D[2,2] = c;       D[2,3] = z
+    D[3,1] = z;       D[3,2] = z;       D[3,3] = c*(1.0-ν)/2.0
     return D
 end
 

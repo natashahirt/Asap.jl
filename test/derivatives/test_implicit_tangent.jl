@@ -3,10 +3,12 @@ Tangent-mode sensitivities du/dp (implicit differentiation, piece 2)
 ===================================================================
 
 `displacement_tangent` solves K du/dp = −(dK/dp) u on the factor `solve!` left in the
-model (fixed nodal loads, dF/dp = 0). Checked against:
+model (here fixed nodal loads, dF/dp = 0; loads that depend on the parameters are in
+test_load_sensitivities.jl). Checked against:
 - a closed form for the Euler–Bernoulli cantilever (case (a) of test_forwarddiff.jl),
 - central finite differences (FD) of the Float64 solve (cases (a) and (b)),
-- the error paths (unsupported load, unknown seed target, stale model, no factor).
+- the error paths (unknown seed target, stale model, no factor), and a LineLoad model
+  under a stiffness-only seed.
 
 FD: central difference, relative step h = 1e-6·|p| (as in test_forwarddiff.jl).
 Tolerances (ENGINEERING JUDGMENT, not from a code):
@@ -126,12 +128,14 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         model2 = _tg_cantilever(3.0, 200e9)[1]
         Asap.clear_factorization!(model2)
         @test_throws ArgumentError displacement_tangent(model2, s)
-        # Element loads depend on geometry (dF/dp ≠ 0): not supported, must throw.
+        # A LineLoad does not depend on E, and with Bernoulli members under a load that
+        # only bends and stretches them, u ∝ 1/E: du/dE = −u/E.
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed); n2 = Node([3.0u"m", 0.0u"m", 0.0u"m"], :free)
         el3 = Element(n1, n2, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-5u"m^4", 2e-5u"m^4", 1e-5u"m^4"))
         m3 = Model([n1, n2], [el3], Asap.AbstractLoad[LineLoad(el3, [0.0u"N/m", 0.0u"N/m", -1e3u"N/m"])])
         solve!(m3)
-        @test_throws ArgumentError displacement_tangent(m3, [ParameterSeed(frames = [el3 => (; E = 1.0u"Pa")])])
+        @test isapprox(displacement_tangent(m3, [ParameterSeed(frames = [el3 => (; E = 1.0u"Pa")])])[:, 1],
+                       -m3.u ./ 200e9; rtol = 1e-10)
         # A member along global Y moved transversely: its local axes have no derivative.
         n4 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed); n5 = Node([0.0u"m", 3.0u"m", 0.0u"m"], :free)
         el4 = Element(n4, n5, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-5u"m^4", 2e-5u"m^4", 1e-5u"m^4"))

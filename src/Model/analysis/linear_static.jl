@@ -27,6 +27,7 @@ function solve!(model::FrameModel; reprocess = false, postprocess::Symbol = :all
     model.compliance = dot(U, F)
     if length(model.u) == model.nDOFs; fill!(model.u, 0.0) else model.u = zeros(model.nDOFs) end
     model.u[idx] = U
+    _mark_u_solved!(model)
 
     post_process!(model; targets=postprocess)
 end
@@ -52,6 +53,7 @@ function solve!(model::ShellModel; reprocess = false, postprocess::Symbol = :all
     model.compliance = dot(U, P_free)
     if length(model.u) == model.nDOFs; fill!(model.u, 0.0) else model.u = zeros(model.nDOFs) end
     model.u[idx] = U
+    _mark_u_solved!(model)
 
     post_process!(model; targets=postprocess)
 end
@@ -81,6 +83,7 @@ function solve!(model::Model; reprocess = false, postprocess::Symbol = :all)
     model.compliance = dot(U, F)
     if length(model.u) == model.nDOFs; fill!(model.u, 0.0) else model.u = zeros(model.nDOFs) end
     model.u[idx] = U
+    _mark_u_solved!(model)
 
     post_process!(model; targets=postprocess)
 end
@@ -105,6 +108,7 @@ function solve!(model::TrussModel; reprocess = false, postprocess::Symbol = :all
     model.compliance = dot(U, P_free)
     if length(model.u) == model.nDOFs; fill!(model.u, 0.0) else model.u = zeros(model.nDOFs) end
     model.u[idx] = U
+    _mark_u_solved!(model)
 
     post_process!(model; targets=postprocess)
 end

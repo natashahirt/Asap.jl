@@ -264,6 +264,11 @@ mutable struct AreaLoad <: AbstractLoad
     # Internal: cached tributary loads (computed lazily during process!)
     _tributary_loads::Union{Nothing, Vector{TributaryLoad}}
 
+    # Internal: the gravitational acceleration g (m/s²) of a load built by `SelfWeight`
+    # (pressure = ρ·t·g of its shells, so dp/dt = ρ·g for the sensitivities); NaN for
+    # any other area load.
+    _selfweight_g::Float64
+
     function AreaLoad(
         shells::Vector{S},
         pressure::Quantity;
@@ -289,7 +294,7 @@ mutable struct AreaLoad <: AbstractLoad
             (Float64(axis[1]), Float64(axis[2]))
         end
         
-        new(shells, pressure_si, dir_norm, distribute_to, interior_beams, axis_tuple, 0, id, nothing)
+        new(shells, pressure_si, dir_norm, distribute_to, interior_beams, axis_tuple, 0, id, nothing, NaN)
     end
 end
 
@@ -398,10 +403,7 @@ function nodal_forces(load::AreaLoad)
     results = Tuple{Node, Vector{Float64}}[]
     
     for shell in load.shells
-        area = shell.area
-        total_force = p * area
-        n_nodes = length(shell.nodes)
-        force_per_node = total_force / n_nodes
+        force_per_node = _shell_pressure_per_node(p, shell.area, length(shell.nodes))
         fvec = [force_per_node * d for d in load.direction]
         
         for node in shell.nodes
@@ -456,7 +458,9 @@ function SelfWeight(
     g_val = ustrip(u"m/s^2", g)
     pressure = ρ * t * g_val  # (kg/m³) * m * (m/s²) = kg/(m·s²) = Pa
     
-    AreaLoad(shells, pressure * u"Pa"; direction=(0.0, 0.0, -1.0), id=id)
+    load = AreaLoad(shells, pressure * u"Pa"; direction=(0.0, 0.0, -1.0), id=id)
+    load._selfweight_g = Float64(g_val)
+    return load
 end
 
 # Convenience: single shell

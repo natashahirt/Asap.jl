@@ -42,81 +42,58 @@ function local_x(element::T; unit = true) where {T<:AbstractElement}
 end
 
 """
-    lcs(element::AbstractElement, Ψ::Float64; tol = 1e-6)
+    _lcs_unit(x, Ψ) -> [x̂, ŷ, ẑ]
 
-Get the local coordinate system unit vectors of a given element and pitch angle Ψ: [local_x, local_y, local_z]
+Local coordinate system unit vectors of a frame member with unit local x vector `x`
+and roll angle `Ψ`. Generic in the number type. A member along global Y
+(`_frame_Y_aligned`) has its x snapped to ±Y and y, z set by sign(x_y) and Ψ; any
+other member has ẑ̄ = x × Y, ȳ = ẑ̄ × x rolled by Ψ.
 """
-function lcs(element::T, Ψ::Float64; tol = 1e-6) where {T<:AbstractElement}
-
-    # local x vector
-    xvec = local_x(element)
-    
-    if norm(cross(xvec, globalY)) < tol
+function _lcs_unit(xvec, Ψ)
+    if _frame_Y_aligned(xvec)
         CYx = xvec[2] #cosine to global Y axis
-        xvec = CYx * globalY
+        xv = CYx * globalY
         yvec = -CYx * globalX * cos(Ψ) + sin(Ψ) * globalZ
-        zvec = CYx * globalX * sin(Ψ) + cos(Ψ) * globalZ 
+        zvec = CYx * globalX * sin(Ψ) + cos(Ψ) * globalZ
     else
+        xv = xvec
         zbar = normalize(cross(xvec, [0, 1, 0]))
         ybar = normalize(cross(zbar, xvec))
 
         yvec = cos(Ψ) * ybar + sin(Ψ) * zbar
         zvec = -sin(Ψ) * ybar + cos(Ψ) * zbar
     end
-
-    return [xvec, yvec, zvec]
+    return [xv, yvec, zvec]
 end
 
 """
-    lcs(element::AbstractElement, Ψ::Float64; tol = 1e-6)
+    lcs!(element::AbstractElement, Ψ::Float64)
 
-Populate local coordinate system unit vectors of a given element and pitch angle Ψ: [local_x, local_y, local_z]
+Store the local coordinate system unit vectors [local_x, local_y, local_z] of an
+element at roll angle Ψ (`_lcs_unit` of its unit chord).
 """
-function lcs!(element::T, Ψ::Float64; tol = 1e-6) where {T<:AbstractElement}
-
-    # local x vector
-    xvec = local_x(element)
-    
-    if norm(cross(xvec, globalY)) < tol
-        CYx = xvec[2] #cosine to global Y axis
-        xvec = CYx * globalY
-        yvec = -CYx * globalX * cos(Ψ) + sin(Ψ) * globalZ
-        zvec = CYx * globalX * sin(Ψ) + cos(Ψ) * globalZ 
-    else
-        zbar = normalize(cross(xvec, [0, 1, 0]))
-        ybar = normalize(cross(zbar, xvec))
-
-        yvec = cos(Ψ) * ybar + sin(Ψ) * zbar
-        zvec = -sin(Ψ) * ybar + cos(Ψ) * zbar
-    end
-
-    element.LCS = [xvec, yvec, zvec]
-end
-
+lcs!(element::AbstractElement, Ψ::Float64) = (element.LCS = _lcs_unit(local_x(element), Ψ))
 
 """
-    lcs(xin::Vector{Float64}, Ψ::Float64; tol = 1e-4)
+    lcs(xin::AbstractVector, Ψ::Real)
 
-Get the local coordinate system unit vectors of a given local x axis and pitch angle Ψ: [local_x, local_y, local_z]
+Local coordinate system unit vectors [local_x, local_y, local_z] of a member with
+local x direction `xin` (any length) and roll angle Ψ.
 """
-function lcs(xin::Vector{Float64}, Ψ::Float64; tol = 1e-6)
+lcs(xin::AbstractVector, Ψ::Real) = _lcs_unit(normalize(xin), Ψ)
 
-    xvec = normalize(copy(xin))
-    # local x vector
-    if norm(cross(xvec, globalY)) < tol
-        CYx = xvec[2] #cosine to global Y axis
-        xvec = CYx * globalY
-        yvec = -CYx * globalX * cos(Ψ) + sin(Ψ) * globalZ
-        zvec = CYx * globalX * sin(Ψ) + cos(Ψ) * globalZ 
-    else
-        zbar = normalize(cross(xvec, [0, 1, 0]))
-        ybar = normalize(cross(zbar, xvec))
+"""
+    _frame_geometry(xs, xe, Ψ) -> (L, LCS, Λ)
 
-        yvec = cos(Ψ) * ybar + sin(Ψ) * zbar
-        zvec = -sin(Ψ) * ybar + cos(Ψ) * zbar
-    end
-
-    return [xvec, yvec, zvec]
+Length, local axes and direction cosines of a frame member from its end positions
+`xs`, `xe` (metres, 3-vectors), generic in the number type: the quantities
+`length!`, `lcs!` and `R!` store (`norm` of the chord, `_lcs_unit` of the unit chord,
+`_frame_Λ` of the stored local x).
+"""
+function _frame_geometry(xs::AbstractVector, xe::AbstractVector, Ψ)
+    d = xe .- xs
+    LCS = _lcs_unit(normalize(d), Ψ)
+    return norm(d), LCS, _frame_Λ(LCS[1], Ψ)
 end
 
 # A unit local y this close to horizontal has no up/down sense. A truly

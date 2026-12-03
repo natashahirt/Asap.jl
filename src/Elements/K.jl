@@ -33,22 +33,24 @@ using LinearAlgebra: mul!, Transpose, I
 # Thread-Local Workspace Buffers
 # =============================================================================
 
-struct _KWorkspace
-    aN::Matrix{Float64}       # 6×12
-    DN::Matrix{Float64}       # 6×6
-    K_local::Matrix{Float64}  # 12×12
-    temp6x12::Matrix{Float64} # 6×12  (for mul! in natural stiffness)
-    temp12x12::Matrix{Float64}# 12×12 (for mul! in global_K!)
-    Te::Matrix{Float64}       # 12×12 (for eccentricity transformation)
+struct _KWorkspace{T}
+    aN::Matrix{T}        # 6×12
+    DN::Matrix{T}        # 6×6
+    K_local::Matrix{T}   # 12×12
+    temp6x12::Matrix{T}  # 6×12  (for mul! in natural stiffness)
+    temp12x12::Matrix{T} # 12×12 (for mul! in the global transform)
+    Te::Matrix{T}        # 12×12 (eccentricity transformation)
 end
 
-_KWorkspace() = _KWorkspace(
-    zeros(6, 12), zeros(6, 6), zeros(12, 12),
-    zeros(6, 12), zeros(12, 12), zeros(12, 12)
+"""Frame stiffness workspace in number type `T`: Float64 for assembly (thread-local
+pool below), a dual number type when the kernel is differentiated."""
+_KWorkspace(::Type{T} = Float64) where {T} = _KWorkspace{T}(
+    zeros(T, 6, 12), zeros(T, 6, 6), zeros(T, 12, 12),
+    zeros(T, 6, 12), zeros(T, 12, 12), zeros(T, 12, 12)
 )
 
 # Per-thread pool, filled in `Asap.__init__` (see threading.jl).
-const _K_WS_POOL = _KWorkspace[]
+const _K_WS_POOL = _KWorkspace{Float64}[]
 
 @inline _get_k_ws() = _thread_buffer(_K_WS_POOL)
 
@@ -189,15 +191,6 @@ function local_stiffness_natural!(K::AbstractMatrix, E, G, A, I2, I3, J, Ay, Az,
     return K
 end
 
-# Overload without pre-allocated temp buffer (allocates temp6x12 internally)
-function local_stiffness_natural!(K::AbstractMatrix, E, G, A, I2, I3, J, Ay, Az, L,
-                                  aN::AbstractMatrix, DN::AbstractMatrix)
-    local_cartesian_to_natural!(aN, L)
-    natural_stiffness!(DN, E, G, A, I2, I3, J, Ay, Az, L)
-    K .= aN' * DN * aN
-    return K
-end
-
 # =============================================================================
 # Eccentricity Transformation
 # =============================================================================
@@ -220,9 +213,9 @@ transformed to account for the rigid link between the node and beam end.
 The transformation relates master (node) DOFs to slave (beam end) DOFs:
 U_slave = Te * U_master
 """
-function eccentricity_transformation!(Te::Matrix{Float64}, e_f1_1, e_f1_2, e_f2, e_f3)
-    Te .= 0.0
-    
+function eccentricity_transformation!(Te::AbstractMatrix, e_f1_1, e_f1_2, e_f2, e_f3)
+    fill!(Te, zero(eltype(Te)))
+
     # Identity blocks for direct DOF connections
     @inbounds begin
         Te[1,1] = 1.0; Te[2,2] = 1.0; Te[3,3] = 1.0
@@ -281,31 +274,9 @@ end
 # The four physical actions (axial, torsion, bending in the x-y plane, bending
 # in the x-z plane) are uncoupled in the local frame, so releasing a rotational
 # DOF only affects its own action. Per `natural_stiffness_bernoulli!` and
-# `global_K!(::Element{FixedFixed})` the plane assignment is I3 = Ix (bending
-# with transverse translation u_y / rotation theta_z) and I2 = Iy (bending with
-# transverse translation u_z / rotation theta_y).
-
-"""
-    _k_fixedfixed_full(E, A, L, G, Ix, Iy, J, Ay, Az)
-
-Assemble the full 12x12 fixed-fixed local stiffness matrix using the natural
-deformation formulation, matching the DOF ordering and I2=Iy / I3=Ix plane
-assignment used by `global_K!(::Element{FixedFixed})`.
-"""
-function _k_fixedfixed_full(E, A, L, G, Ix, Iy, J, Ay, Az)
-    # Buffers take the promoted input number type (Float64, or a dual number when
-    # the kernel is differentiated; see `Model/analysis/sensitivity.jl`).
-    T = float(promote_type(typeof(E), typeof(A), typeof(L), typeof(G), typeof(Ix),
-                           typeof(Iy), typeof(J), typeof(Ay), typeof(Az)))
-    K = zeros(T, 12, 12)
-    aN = zeros(T, 6, 12)
-    DN = zeros(T, 6, 6)
-    # I2 = Iy (weak), I3 = Ix (strong) — identical argument order to the
-    # optimized global_K!(::Element{FixedFixed}) path above.
-    local_stiffness_natural!(K, E, G, A, Iy, Ix, J, Ay, Az, L, aN, DN)
-    # Symmetrize to remove any round-off asymmetry from the triple product.
-    return 0.5 .* (K .+ transpose(K))
-end
+# `_frame_local_K!` the plane assignment is I3 = Ix (bending with transverse
+# translation u_y / rotation theta_z) and I2 = Iy (bending with transverse
+# translation u_z / rotation theta_y).
 
 """
     _condense_released_dofs(K, released)
@@ -340,295 +311,164 @@ function _condense_released_dofs(K::AbstractMatrix, released::Vector{Int})
     return out
 end
 
-"""
-    k_fixedfixed(E, A, L, G, Ix, Iy, J; Ay = Inf, Az = Inf)
-
-Full fixed-fixed 12x12 local stiffness matrix (no releases). Retains all six
-end actions at both nodes. `Ay`/`Az` default to `Inf`, selecting the
-Bernoulli-Euler formulation; finite values select Timoshenko shear flexibility.
-"""
-function k_fixedfixed(E, A, L, G, Ix, Iy, J; Ay = Inf, Az = Inf)
-    return _k_fixedfixed_full(E, A, L, G, Ix, Iy, J, Ay, Az)
-end
-
-"""
-    k_fixedfree(E, A, L, Ix, Iy)
-
-Local stiffness for a member fixed at the start node i and fully rotationally
-released at the end node j (release `:fixedfree`). Both bending planes become
-fixed-pinned ("propped cantilever") members; releasing torsion at end j removes
-torsional stiffness member-wide, so `G`/`J` are not required.
-
-Built by condensing the released bending rotations theta_y,j (DOF 11) and
-theta_z,j (DOF 12) from a fixed-fixed matrix assembled with G = J = 0 (torsion
-DOFs 4 and 10 therefore carry zero rows/columns, matching the released torsion).
-Kassimali "Structural Analysis" 5e, Table 8.2 (member with a hinge at one end):
-transverse stiffness 3EI/L^3 and rotational stiffness 3EI/L at the fixed end.
-"""
-function k_fixedfree(E, A, L, Ix, Iy)
-    Kff = _k_fixedfixed_full(E, A, L, 0.0, Ix, Iy, 0.0, Inf, Inf)
-    return _condense_released_dofs(Kff, [11, 12])
-end
-
-"""
-    k_freefixed(E, A, L, Ix, Iy)
-
-Local stiffness for a member fully rotationally released at the start node i and
-fixed at the end node j (release `:freefixed`) — the mirror image of
-`k_fixedfree`. Bending planes become pinned-fixed members; torsion released at
-start i removes torsional stiffness member-wide.
-
-Built by condensing the released bending rotations theta_y,i (DOF 5) and
-theta_z,i (DOF 6) from a fixed-fixed matrix assembled with G = J = 0.
-Kassimali "Structural Analysis" 5e, Table 8.2 (member with a hinge at one end).
-"""
-function k_freefixed(E, A, L, Ix, Iy)
-    Kff = _k_fixedfixed_full(E, A, L, 0.0, Ix, Iy, 0.0, Inf, Inf)
-    return _condense_released_dofs(Kff, [5, 6])
-end
-
-"""
-    k_freefree(E, A, L, Ix, Iy)
-
-Local stiffness for a member with all rotational DOFs (both bending planes and
-torsion) released at both ends (release `:freefree`). This is the classical
-two-force / truss member: only axial stiffness EA/L survives on the axial DOFs
-(1 and 7); every other row/column is zero.
-
-Built by condensing both bending rotations of both planes — theta_y,i (DOF 5),
-theta_z,i (DOF 6), theta_y,j (DOF 11), theta_z,j (DOF 12) — from a fixed-fixed
-matrix assembled with G = J = 0 (so torsion DOFs 4 and 10 already carry zero
-rows/columns, matching the released torsion at both ends). Condensing both
-bending rotations of a plane drives that plane's transverse stiffness to exactly
-zero (Kassimali "Structural Analysis" 5e — pin-pin member), leaving only the
-axial two-force member.
-"""
-function k_freefree(E, A, L, Ix, Iy)
-    Kff = _k_fixedfixed_full(E, A, L, 0.0, Ix, Iy, 0.0, Inf, Inf)
-    return _condense_released_dofs(Kff, [5, 6, 11, 12])
-end
-
-"""
-    k_joist(E, A, L, G, J, Ix, Iy)
-
-Local stiffness for a joist / open-web-steel-joist idealization (release
-`:joist`): bending is released at both ends in both planes, but axial (EA) and
-torsion (GJ) are retained. This is the open-web-steel-joist idealization used
-for OWSJ members.
-
-Built by condensing the four released bending rotations — theta_y,i (DOF 5),
-theta_z,i (DOF 6), theta_y,j (DOF 11), theta_z,j (DOF 12) — from a fixed-fixed
-matrix assembled with the real G and J (torsion DOFs 4 and 10 stay in the
-retained set). Static condensation drives both transverse (bending) planes to
-exactly zero stiffness (Kassimali "Structural Analysis" 5e — pin-pin member), so
-the result is the rank-2 matrix with axial EA/L on DOFs (1, 7) and St. Venant
-torsion GJ/L on DOFs (4, 10); every other row/column is zero.
-"""
-function k_joist(E, A, L, G, J, Ix, Iy)
-    Kff = _k_fixedfixed_full(E, A, L, G, Ix, Iy, J, Inf, Inf)
-    return _condense_released_dofs(Kff, [5, 6, 11, 12])
-end
+# Released DOFs condensed out of the fixed-fixed matrix, per release type.
+_released_dofs(::Type{FixedFree}) = [11, 12]       # theta_y,j  theta_z,j
+_released_dofs(::Type{FreeFixed}) = [5, 6]         # theta_y,i  theta_z,i
+_released_dofs(::Type{FreeFree})  = [5, 6, 11, 12]
+_released_dofs(::Type{Joist})     = [5, 6, 11, 12]
 
 # =============================================================================
-# Element Local Stiffness Functions
+# Frame element stiffness: the one kernel (Float64 assembly and derivatives)
 # =============================================================================
 
 """
-    _local_K(release, E, A, L, G, Ix, Iy, J, Ay, Az)
+    _frame_local_K!(ws, release, L, E, G, A, Ix, Iy, J, Ay, Az) -> ws.K_local
 
-Local 12×12 stiffness for a member with end-release type `release`, from plain SI
-numbers. Generic in the number type: the matrix takes the promoted input type, so
-the same kernel gives Float64 stiffness or, with dual inputs, its derivative.
+The local 12×12 stiffness of a frame member with end-release type `release`, written
+into `ws.K_local`, from its length `L` and section properties in SI (the order of
+[`_frame_section_props`](@ref)). Generic in the number type: `ws` is a
+`_KWorkspace{T}` (the thread-local Float64 one for assembly, a dual-number one for
+derivatives), so the production path and the derivative path run the same code.
+
+- `FixedFixed`: natural deformation formulation, `K = aNᵀ DN aN`, Bernoulli–Euler or
+  Timoshenko from `Ay`, `Az` (`natural_stiffness!`). I2 = Iy (weak), I3 = Ix (strong).
+- Released types: the fixed-fixed matrix (Bernoulli–Euler, `Ay = Az = Inf`),
+  symmetrised as `0.5(K + Kᵀ)`, with the released bending rotations condensed out
+  (`_condense_released_dofs`, McGuire–Gallagher–Ziemian §7.4; Kassimali 5e
+  Table 8.2). `:fixedfree` / `:freefixed`: one end's bending rotations released, a
+  propped cantilever in each plane (3EI/L³ transverse, 3EI/L at the fixed end);
+  torsion released at that end, so G = J = 0 member-wide. `:freefree`: both ends,
+  torsion released (G = J = 0): only the axial EA/L survives. `:joist`: both ends,
+  torsion retained (real G, J): axial EA/L and St. Venant GJ/L survive.
 """
-_local_K(::Type{FixedFixed}, E, A, L, G, Ix, Iy, J, Ay, Az) = k_fixedfixed(E, A, L, G, Ix, Iy, J; Ay = Ay, Az = Az)
-_local_K(::Type{FixedFree},  E, A, L, G, Ix, Iy, J, Ay, Az) = k_fixedfree(E, A, L, Ix, Iy)
-_local_K(::Type{FreeFixed},  E, A, L, G, Ix, Iy, J, Ay, Az) = k_freefixed(E, A, L, Ix, Iy)
-_local_K(::Type{FreeFree},   E, A, L, G, Ix, Iy, J, Ay, Az) = k_freefree(E, A, L, Ix, Iy)
-_local_K(::Type{Joist},      E, A, L, G, Ix, Iy, J, Ay, Az) = k_joist(E, A, L, G, J, Ix, Iy)
+function _frame_local_K!(ws::_KWorkspace, ::Type{FixedFixed}, L, E, G, A, Ix, Iy, J, Ay, Az)
+    return local_stiffness_natural!(ws.K_local, E, G, A, Iy, Ix, J, Ay, Az, L,
+                                    ws.aN, ws.DN, ws.temp6x12)
+end
 
-"""Section properties of a frame element in SI, in the order (E, G, A, Ix, Iy, J, Ay, Az)."""
-_frame_section_props(element::Element) = (
-    to_pascals(element.section.E),
-    to_pascals(element.section.G),
-    to_meters_squared(element.section.A),
-    to_meters_fourth(element.section.Ix),
-    to_meters_fourth(element.section.Iy),
-    to_meters_fourth(element.section.J),
-    to_meters_squared(element.section.Ay),
-    to_meters_squared(element.section.Az),
-)
-
-"""
-    local_K(element::Element)
-
-Return the element stiffness matrix in local coordinate system. Each release type
-converts only the section properties its kernel reads and calls its kernel directly
-(the `Section` fields are abstract Unitful types, so each conversion is a dynamic
-call). `_local_K` maps release types to the same kernels for the generic
-(differentiable) path, `_frame_K_global`.
-"""
-local_K(element::Element{FixedFixed}) = k_fixedfixed(
-    to_pascals(element.section.E),
-    to_meters_squared(element.section.A),
-    to_meters(element.length),
-    to_pascals(element.section.G),
-    to_meters_fourth(element.section.Ix),
-    to_meters_fourth(element.section.Iy),
-    to_meters_fourth(element.section.J);
-    Ay = to_meters_squared(element.section.Ay),
-    Az = to_meters_squared(element.section.Az)
-)
-
-local_K(element::Element{FixedFree}) = k_fixedfree(
-    to_pascals(element.section.E),
-    to_meters_squared(element.section.A),
-    to_meters(element.length),
-    to_meters_fourth(element.section.Ix),
-    to_meters_fourth(element.section.Iy)
-)
-
-local_K(element::Element{FreeFixed}) = k_freefixed(
-    to_pascals(element.section.E),
-    to_meters_squared(element.section.A),
-    to_meters(element.length),
-    to_meters_fourth(element.section.Ix),
-    to_meters_fourth(element.section.Iy)
-)
-
-local_K(element::Element{FreeFree}) = k_freefree(
-    to_pascals(element.section.E),
-    to_meters_squared(element.section.A),
-    to_meters(element.length),
-    to_meters_fourth(element.section.Ix),
-    to_meters_fourth(element.section.Iy)
-)
-
-local_K(element::Element{Joist}) = k_joist(
-    to_pascals(element.section.E),
-    to_meters_squared(element.section.A),
-    to_meters(element.length),
-    to_pascals(element.section.G),
-    to_meters_fourth(element.section.J),
-    to_meters_fourth(element.section.Ix),
-    to_meters_fourth(element.section.Iy)
-)
-
-local_K(element::TrussElement) = to_pascals(element.section.E) * to_meters_squared(element.section.A) / to_meters(element.length) .* [1 -1; -1 1]
-
-# =============================================================================
-# Global Stiffness Matrix Functions (with eccentricity support)
-# =============================================================================
-
-"""
-    global_K!(element::Element{FixedFixed})
-
-Fully allocation-free stiffness computation for the most common release type.
-Computes local K via natural deformation, applies eccentricity if needed,
-then transforms to global coordinates using mul! with thread-local workspace.
-"""
-function global_K!(element::Element{FixedFixed})
-    ws = _get_k_ws()
-    
-    E  = to_pascals(element.section.E)
-    A  = to_meters_squared(element.section.A)
-    L  = to_meters(element.length)
-    G  = to_pascals(element.section.G)
-    Ix = to_meters_fourth(element.section.Ix)
-    Iy = to_meters_fourth(element.section.Iy)
-    J  = to_meters_fourth(element.section.J)
-    
-    local_stiffness_natural!(ws.K_local, E, G, A, Iy, Ix, J,
-                             to_meters_squared(element.section.Ay), to_meters_squared(element.section.Az), L,
+function _frame_local_K!(ws::_KWorkspace, ::Type{R}, L, E, G, A, Ix, Iy, J, Ay, Az) where {R<:Release}
+    # Torsion is released member-wide except for the joist (see docstring).
+    Gr = R === Joist ? G : 0.0
+    Jr = R === Joist ? J : 0.0
+    local_stiffness_natural!(ws.K_local, E, Gr, A, Iy, Ix, Jr, Inf, Inf, L,
                              ws.aN, ws.DN, ws.temp6x12)
-    
+    Kff = 0.5 .* (ws.K_local .+ transpose(ws.K_local))
+    return copyto!(ws.K_local, _condense_released_dofs(Kff, _released_dofs(R)))
+end
+
+"""
+    _frame_K_to_global!(K, ws, Rm, element) -> K
+
+The global stiffness `K = Rmᵀ Teᵀ K_local Te Rm` of `element` from the local stiffness
+in `ws.K_local` (overwritten) and the 12×12 rotation `Rm`; the eccentricity transform
+`Te` (`eccentricity_transformation!`) applies only when the element is eccentric.
+Generic in the number type, like `_frame_local_K!`.
+"""
+function _frame_K_to_global!(K::AbstractMatrix, ws::_KWorkspace, Rm::AbstractMatrix, element::Element)
+    Kl = ws.K_local
     if has_eccentricity(element)
         eccentricity_transformation!(ws.Te, element.eccentricity...)
-        mul!(ws.temp12x12, ws.K_local, ws.Te)
-        mul!(ws.K_local, transpose(ws.Te), ws.temp12x12)
+        mul!(ws.temp12x12, Kl, ws.Te)
+        mul!(Kl, transpose(ws.Te), ws.temp12x12)
     end
-    
-    mul!(ws.temp12x12, ws.K_local, element.R)
-    mul!(element.K, transpose(element.R), ws.temp12x12)
+    mul!(ws.temp12x12, Kl, Rm)
+    return mul!(K, transpose(Rm), ws.temp12x12)
 end
+
+# `x` as a Float64, returning a Float64 argument itself (no new box when `x` comes from
+# a dynamic call, as the abstract `Section` and `length` fields force).
+_as_f64(x::Float64) = x
+_as_f64(x::Real) = Float64(x)
+
+"""Section properties of a frame element in SI, in the order (E, G, A, Ix, Iy, J, Ay, Az),
+as a concrete `NTuple{8, Float64}` (the `Section` fields are abstract Unitful types, so
+each conversion is a dynamic call; the tuple type is fixed for the kernel call)."""
+_frame_section_props(element::Element) = (
+    _as_f64(to_pascals(element.section.E))::Float64,
+    _as_f64(to_pascals(element.section.G))::Float64,
+    _as_f64(to_meters_squared(element.section.A))::Float64,
+    _as_f64(to_meters_fourth(element.section.Ix))::Float64,
+    _as_f64(to_meters_fourth(element.section.Iy))::Float64,
+    _as_f64(to_meters_fourth(element.section.J))::Float64,
+    _as_f64(to_meters_squared(element.section.Ay))::Float64,
+    _as_f64(to_meters_squared(element.section.Az))::Float64,
+)
+
+"""Processed length of a frame element in metres (`element.length` is an abstract
+Unitful field; the result type is fixed for the kernel call)."""
+_frame_length_m(element::Element) = _as_f64(to_meters(element.length))::Float64
 
 """
     global_K!(element::Element)
 
-Generic global stiffness for non-FixedFixed release types.
-Uses mul! for the R' * K_local * R transformation to reduce allocations.
+Compute and store the element's global stiffness from its processed geometry (`R`,
+`length`) and section, allocation-free for fixed-fixed members (thread-local
+workspace): `_frame_local_K!` then `_frame_K_to_global!`.
 """
-function global_K!(element::Element)
+function global_K!(element::Element{R}) where {R}
     ws = _get_k_ws()
-    K_local = local_K(element)
-    
-    if has_eccentricity(element)
-        eccentricity_transformation!(ws.Te, element.eccentricity...)
-        mul!(ws.temp12x12, K_local, ws.Te)
-        copyto!(ws.K_local, ws.temp12x12)
-        # K_local is now ws.temp12x12, but we need Te' * that
-        # Use K_local as scratch
-        mul!(ws.temp12x12, transpose(ws.Te), ws.K_local)
-        K_local = ws.temp12x12
-    end
-    
-    # Avoid using ws.temp12x12 if K_local IS ws.temp12x12
-    # Safe path: copy into ws.K_local first
-    if K_local === ws.temp12x12
-        copyto!(ws.K_local, K_local)
-        mul!(ws.temp12x12, ws.K_local, element.R)
-    else
-        mul!(ws.temp12x12, K_local, element.R)
-    end
-    mul!(element.K, transpose(element.R), ws.temp12x12)
-end
-
-function global_K!(element::TrussElement)
-    element.K = element.R' * local_K(element) * element.R
+    _frame_local_K!(ws, R, _frame_length_m(element), _frame_section_props(element)...)
+    return _frame_K_to_global!(element.K, ws, element.R, element)
 end
 
 """
-    global_K(element::Element)
+    global_K(element::Element) -> Matrix{Float64}
 
-Return the element stiffness matrix in global coordinate system.
+The global stiffness `global_K!` would store, returned in a new matrix without
+changing the element (same kernel, same processed `R` and `length`).
 """
-function global_K(element::Element)
-    K_local = local_K(element)
-    
-    if has_eccentricity(element)
-        Te = zeros(12, 12)
-        eccentricity_transformation!(Te, element.eccentricity...)
-        K_local = Te' * K_local * Te
-    end
-    
-    return element.R' * K_local * element.R
+function global_K(element::Element{R}) where {R}
+    ws = _get_k_ws()
+    _frame_local_K!(ws, R, _frame_length_m(element), _frame_section_props(element)...)
+    return _frame_K_to_global!(zeros(12, 12), ws, element.R, element)
 end
 
-function global_K(element::TrussElement)
-    return element.R' * local_K(element) * element.R
+"""
+    local_K(element::Element) -> Matrix{Float64}
+
+The element's local 12×12 stiffness (`_frame_local_K!` at its processed length and
+section), in a new matrix.
+"""
+local_K(element::Element{R}) where {R} =
+    _frame_local_K(R, _frame_length_m(element), _frame_section_props(element)...)
+
+"""
+    _frame_local_K(release, L, E, G, A, Ix, Iy, J, Ay, Az) -> Matrix
+
+`_frame_local_K!` in a fresh workspace of the promoted input type (plain numbers,
+duals or BigFloat), returned as a new matrix.
+"""
+function _frame_local_K(::Type{R}, L, props...) where {R}
+    T = float(promote_type(typeof(L), map(typeof, props)...))
+    return _frame_local_K!(_KWorkspace(T), R, L, props...)
 end
 
 """
     _frame_K_global(element::Element, xs, xe, E, G, A, Ix, Iy, J, Ay, Az) -> Matrix
 
 Global 12×12 stiffness of `element` from its end-node positions `xs`, `xe` (metres,
-3-vectors) and section properties (SI), generic in the number type. It takes only the
-element's roll `Ψ`, release type and eccentricity from `element`; geometry and section
-come from the arguments, so dual-number arguments give the derivative of the global
-stiffness. Same steps as `lcs!` → `R!` → `length!` → `global_K!`: chord, direction
-cosines (`_frame_Λ`), local stiffness (`_local_K`), eccentricity transform, then
-`Rᵀ K_local R`. The Float64 assembly path (`global_K!`) keeps its workspace version.
+3-vectors) and section properties (SI), generic in the number type: dual-number
+arguments give the derivative of the global stiffness. Only the roll `Ψ`, release
+type and eccentricity are taken from `element`. The steps are the production ones:
+`_frame_geometry` (what `lcs!`, `R!`, `length!` store), `_fill_R12!`,
+`_frame_local_K!`, `_frame_K_to_global!`.
 """
 function _frame_K_global(element::Element{R}, xs::AbstractVector, xe::AbstractVector,
-                         E, G, A, Ix, Iy, J, Ay, Az) where {R}
-    d = xe .- xs
-    L = sqrt(d[1]^2 + d[2]^2 + d[3]^2)
-    x = d ./ L
-    K_local = _local_K(R, E, A, L, G, Ix, Iy, J, Ay, Az)
-    if has_eccentricity(element)
-        Te = zeros(12, 12)
-        eccentricity_transformation!(Te, element.eccentricity...)
-        K_local = transpose(Te) * K_local * Te
-    end
-    R12 = _build_R12(_frame_Λ(x, element.Ψ))
-    return transpose(R12) * K_local * R12
+                         props...) where {R}
+    L, _, Λ = _frame_geometry(xs, xe, element.Ψ)
+    T = float(promote_type(typeof(L), map(typeof, props)...))
+    ws = _KWorkspace(T)
+    _frame_local_K!(ws, R, L, props...)
+    return _frame_K_to_global!(zeros(T, 12, 12), ws, _fill_R12!(zeros(T, 12, 12), Λ), element)
 end
+
+# =============================================================================
+# Truss
+# =============================================================================
+
+local_K(element::TrussElement) = to_pascals(element.section.E) * to_meters_squared(element.section.A) / to_meters(element.length) .* [1 -1; -1 1]
+
+"""Global stiffness of a truss element (2×6 `R`): `Rᵀ K_local R`."""
+global_K(element::TrussElement) = element.R' * local_K(element) * element.R
+
+global_K!(element::TrussElement) = (element.K = global_K(element))

@@ -139,6 +139,15 @@ function populate_load!(model::AbstractModel, load::AreaLoad)
 end
 
 """
+    _shell_pressure_per_node(p, area, nnodes)
+
+Force magnitude at each node of a shell of `area` under pressure `p` (the pressure
+resultant shared equally, `p·area/nnodes`). Generic in the number type: the load
+assembly and the sensitivity path call it.
+"""
+_shell_pressure_per_node(p, area, nnodes) = p * area / nnodes
+
+"""
 Add an area load's nodal forces. `shells` is stored as
 `Vector{<:ShellElement}`; the barrier makes `area` and `nodes` concrete.
 """
@@ -146,7 +155,7 @@ function _accumulate_shell_pressure!(
     P::Vector{Float64}, shells::Vector{S}, p::Float64, d1::Float64, d2::Float64, d3::Float64,
 ) where {S}
     @inbounds for shell in shells
-        fpn = p * shell.area / length(shell.nodes)
+        fpn = _shell_pressure_per_node(p, shell.area, length(shell.nodes))
         for node in shell.nodes
             gid = node.globalID
             P[gid[1]] += fpn * d1
@@ -204,6 +213,7 @@ function populate_loads!(model::ShellModel)
     for load in model.loads
         populate_load!(model, load)
     end
+    _record_loads!(model)
 end
 
 """
@@ -218,6 +228,163 @@ function populate_loads!(model::Model)
     for load in model.loads
         populate_load!(model, load)
     end
+    _record_loads!(model)
+end
+
+# =============================================================================
+# Load records (staleness check for the sensitivities)
+# =============================================================================
+
+#=
+`populate_loads!` records, per load and in load order, every input its assembled
+nodal forces depend on, apart from node positions:
+- a type tag;
+- the `objectid` of each object it references (node, element, each shell, each
+  beam);
+- the raw bits of each Float64 input, in SI: magnitude, position, widths, breakpoints,
+  direction, the element's length (with A and ρ for GravityLoad), and for AreaLoad
+  its SelfWeight g and each shell's area.
+The record is one flat `Vector{UInt64}`. The sensitivities replay the same emission
+in check mode and compare it entry by entry (`_check_stored_loads`). That comparison
+is exact: no hashing, no sums, and NaN and −0.0 compare as their bits. It needs one
+dynamic dispatch per load and allocates nothing.
+Recording also bumps `model._load_generation`, and the linear solves copy that to
+`model._u_generation` when they write `model.u`. A populate with no solve after it
+then shows up as `u` belonging to older loads.
+Node positions are not recorded. A node moved without re-processing is caught by the
+per-load dual check (`_check_primal_load`).
+=#
+
+# SI value of a quantity field as Float64, inline: a type test and a field read when it
+# already has the SI type Q (no dynamic call, no allocation), the converter otherwise.
+macro _fp_si(v, Q, conv)
+    return esc(:(let x = $v
+        x isa $Q ? Float64(x.val) : Float64($conv(x))::Float64
+    end))
+end
+const _FP_M = typeof(1.0u"m")
+const _FP_M2 = typeof(1.0u"m^2")
+const _FP_KGM3 = typeof(1.0u"kg/m^3")
+const _FP_MS2 = typeof(1.0u"m/s^2")
+
+# Record (`record = true`: append) or check (compare with `buf` from `pos` on) mode.
+mutable struct _FPCursor
+    buf::Vector{UInt64}
+    pos::Int
+    k::Int            # current load
+    bad::Int          # first load whose record differs (0 = none)
+    unsupported::Int  # first load of a type without a record (0 = none)
+    record::Bool
+end
+@inline function _fp!(c::_FPCursor, x::UInt64)
+    if c.record
+        push!(c.buf, x)
+    else
+        c.pos += 1
+        (c.bad == 0 && (c.pos > length(c.buf) || @inbounds(c.buf[c.pos]) != x)) && (c.bad = c.k)
+    end
+    return nothing
+end
+@inline _fp!(c::_FPCursor, x::Float64) = _fp!(c, reinterpret(UInt64, x))
+@inline _fp!(c::_FPCursor, x::Int) = _fp!(c, x % UInt64)
+@inline _fp_id!(c::_FPCursor, x) = _fp!(c, UInt64(objectid(x)))
+@inline _fp_dir!(c::_FPCursor, d::NTuple{3, Float64}) = (_fp!(c, d[1]); _fp!(c, d[2]); _fp!(c, d[3]))
+
+function _fp_load!(c::_FPCursor, l::Union{NodeForce, NodeMoment})
+    _fp!(c, l isa NodeForce ? 1 : 2); _fp_id!(c, l.node)
+    v = l.value
+    _fp!(c, length(v))
+    for x in v
+        _fp!(c, l isa NodeForce ? @_fp_si(x, ForceQuantity, to_newtons) : @_fp_si(x, MomentQuantity, to_newton_meters))
+    end
+end
+@inline _fp_elem!(c::_FPCursor, el) = (_fp_id!(c, el); _fp!(c, @_fp_si(el.length, _FP_M, to_meters)))
+function _fp_load!(c::_FPCursor, l::LineLoad)
+    _fp!(c, 3); _fp_elem!(c, l.element)
+    v = l.value
+    _fp!(c, length(v))
+    for x in v
+        _fp!(c, @_fp_si(x, ForcePerLength, to_newtons_per_meter))
+    end
+end
+function _fp_load!(c::_FPCursor, l::PointLoad)
+    _fp!(c, 4); _fp_elem!(c, l.element); _fp!(c, l.position)
+    v = l.value
+    _fp!(c, length(v))
+    for x in v
+        _fp!(c, @_fp_si(x, ForceQuantity, to_newtons))
+    end
+end
+function _fp_load!(c::_FPCursor, l::GravityLoad{R}) where {R}
+    _fp!(c, 5); _fp!(c, @_fp_si(l.factor, _FP_MS2, to_m_per_s2))
+    el = l.element
+    # Narrow to the concrete element type so reading its (inline) section does not box it.
+    el isa Element{R} ? _fp_gravity_el!(c, el) : _fp_gravity_other!(c, el)
+end
+@inline function _fp_gravity_el!(c::_FPCursor, el)
+    _fp_elem!(c, el)
+    _fp!(c, @_fp_si(el.section.A, _FP_M2, to_meters_squared))
+    _fp!(c, @_fp_si(el.section.ρ, _FP_KGM3, to_kg_per_m3))
+end
+@noinline _fp_gravity_other!(c::_FPCursor, el) = (_fp_gravity_el!(c, el); nothing)
+function _fp_load!(c::_FPCursor, l::TributaryLoad)
+    _fp!(c, 6); _fp_elem!(c, l.element); _fp!(c, l._pressure_Pa); _fp_dir!(c, l.direction)
+    w = l._widths_m; x = l.positions
+    _fp!(c, length(w)); _fp!(c, length(x))
+    for v in w; _fp!(c, v); end
+    for v in x; _fp!(c, v); end
+end
+function _fp_load!(c::_FPCursor, l::AreaLoad)
+    _fp!(c, 7); _fp!(c, @_fp_si(l.pressure, PressureQuantity, to_pascals)); _fp_dir!(c, l.direction)
+    _fp!(c, l._selfweight_g)
+    _fp_shells!(c, l.shells)
+    d = l.distribute_to
+    d isa Symbol ? _fp_id!(c, d) : _fp_ids!(c, d)
+    _fp_ids!(c, l.interior_beams)
+end
+function _fp_shells!(c::_FPCursor, shells::AbstractVector)
+    _fp!(c, length(shells))
+    for sh in shells
+        _fp_id!(c, sh); _fp!(c, sh.area::Float64)
+    end
+end
+function _fp_ids!(c::_FPCursor, xs::AbstractVector)
+    _fp!(c, length(xs))
+    for x in xs
+        _fp_id!(c, x)
+    end
+end
+function _fp_load!(c::_FPCursor, ::AbstractLoad)      # no record: the check refuses it
+    _fp!(c, 0)
+    c.unsupported == 0 && (c.unsupported = c.k)
+end
+function _fp_step!(c::_FPCursor, load)
+    c.k += 1
+    _fp_load!(c, load)
+    return nothing
+end
+
+"""Record every load's inputs (see "Load records" above) after the loads are assembled,
+and start a new load generation."""
+function _record_loads!(model)
+    buf = model._load_record
+    empty!(buf)
+    _fp_foreach!(_FPCursor(buf, 0, 0, 0, 0, true), model.loads)
+    model._load_generation += 1
+    return buf
+end
+
+"""The solution `model.u` now belongs to the loads of the current generation."""
+_mark_u_solved!(model::Union{Model, ShellModel}) = (model._u_generation = model._load_generation; nothing)
+_mark_u_solved!(::AbstractModel) = nothing      # models without sensitivities
+
+# Function barrier: `model.loads` has an abstract field type, so its iteration is made
+# concrete here.
+function _fp_foreach!(c::_FPCursor, loads::AbstractVector)
+    for load in loads
+        _fp_step!(c, load)
+    end
+    return c
 end
 
 """
