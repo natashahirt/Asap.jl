@@ -157,7 +157,7 @@ using Test
     end
 
     @testset "Clip and area: no overlap is zero, failures raise" begin
-        poly(pts) = Asap._create_meshes_polygon(pts)
+        poly(pts) = Asap._create_meshes_polygon(pts, "test polygon")
         sq_a = poly([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)])
         sq_far = poly([(5.0, 5.0), (6.0, 5.0), (6.0, 6.0), (5.0, 6.0)])
         @test isnothing(Asap._clip_to_boundary(sq_a, sq_far))
@@ -174,6 +174,33 @@ using Test
         @test Asap._meshes_area(Asap._clip_to_boundary(sq, L1)) ≈ 1.25 rtol = 1e-12
         @test Asap._meshes_area(Asap._clip_to_boundary(L1, sq)) ≈ 1.25 rtol = 1e-12
         @test_throws MethodError Asap._meshes_area(:not_a_geometry)
+    end
+
+    @testset "Degenerate floor boundary raises instead of zeroing tributaries" begin
+        # Before: a boundary that Meshes could not use became `nothing`, and every
+        # column then got (boundary area)/n with a warning — 0 m² for these
+        # inputs, i.e. the whole floor load silently dropped.
+        cols = [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0), (5.0, 4.0)]
+        bad = Dict(
+            "two vertices" => [(0.0, 0.0), (10.0, 0.0)],
+            "repeated vertex" => [(0.0, 0.0), (10.0, 0.0), (10.0, 0.0)],
+            "collinear" => [(0.0, 0.0), (5.0, 0.0), (10.0, 0.0)],
+            "NaN coordinate" => [(0.0, 0.0), (10.0, NaN), (10.0, 8.0), (0.0, 8.0)],
+        )
+        for (name, boundary) in bad
+            err = try
+                compute_voronoi_tributaries(cols; floor_boundary = boundary)
+                nothing
+            catch e
+                e
+            end
+            @test err isa ArgumentError
+            @test err isa ArgumentError && occursin("floor boundary", err.msg)
+        end
+        # A valid boundary with the same columns still partitions the whole area,
+        # up to the ε = 1e-4 m point perturbation: ≤ perimeter·ε = 36e-4 m².
+        ok = [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)]
+        @test sum(t.area for t in compute_voronoi_tributaries(cols; floor_boundary = ok)) ≈ 80.0 atol = 36e-4
     end
 end
 

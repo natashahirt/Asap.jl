@@ -63,7 +63,7 @@ function compute_voronoi_tributaries(
     end
     
     # Create boundary polygon for clipping
-    boundary_poly = _create_meshes_polygon(boundary_pts)
+    boundary_poly = _create_meshes_polygon(boundary_pts, "floor boundary")
     
     # Add tiny perturbation to avoid degenerate cases
     perturbed = _perturb_points(vertices)
@@ -78,7 +78,7 @@ function compute_voronoi_tributaries(
         # Get Voronoi cell polygon
         voronoi_poly = _get_voronoi_polygon(vorn, i)
         
-        if isnothing(voronoi_poly) || isnothing(boundary_poly)
+        if isnothing(voronoi_poly)
             @warn "Voronoi cell unavailable; vertex gets an equal share of the boundary area" vertex_idx=i n_vertices=n
             area = _voronoi_polygon_area(boundary_pts) / n
             push!(tributaries, VertexTributary(i, NTuple{2,Float64}[], area, :corner))
@@ -122,18 +122,34 @@ function _get_voronoi_polygon(vorn, vertex_idx::Int)
     end
     
     length(verts) < 3 && return nothing
-    return _create_meshes_polygon(verts)
+    return _create_meshes_polygon(verts, "Voronoi cell of vertex $vertex_idx")
 end
 
-"""Create Meshes.PolyArea from vertices."""
-function _create_meshes_polygon(verts::Vector{NTuple{2, Float64}})
-    length(verts) < 3 && return nothing
-    try
-        points = [Meshes.Point(v[1], v[2]) for v in verts]
-        return Meshes.PolyArea(points)
-    catch
-        return nothing
-    end
+"""
+    _create_meshes_polygon(verts, what) -> Meshes.Ngon
+
+Meshes polygon from vertices (m). `what` names the polygon in error messages.
+
+Meshes accepts degenerate input without complaint (two points, repeated or
+collinear points, NaN coordinates) and returns a polygon of zero or NaN area,
+which would silently zero the tributaries clipped against it. Such input is
+refused here instead: an `ArgumentError` naming `what` for non-finite
+coordinates, fewer than 3 distinct vertices, or zero enclosed area.
+`Meshes.Ngon` is used rather than `PolyArea` (deprecated in Meshes 0.60 in
+favour of `Pgon`, which Meshes 0.57 lacks); `Ngon` exists in both.
+"""
+function _create_meshes_polygon(verts::Vector{NTuple{2, Float64}}, what::AbstractString)
+    all(v -> isfinite(v[1]) && isfinite(v[2]), verts) ||
+        throw(ArgumentError("$what has a non-finite vertex coordinate: $verts"))
+    n_distinct = length(unique(verts))
+    n_distinct >= 3 ||
+        throw(ArgumentError("$what has $n_distinct distinct vertices; a polygon needs at least 3: $verts"))
+    # Shoelace round-off is ~ n·eps·extent² (≈ 1e-14·extent² for n ≤ 100);
+    # 1e-12·extent² is above that and far below any real slab or cell.
+    extent = maximum(v -> max(abs(v[1]), abs(v[2])), verts)
+    _voronoi_polygon_area(verts) > 1e-12 * extent^2 ||
+        throw(ArgumentError("$what encloses zero area (collinear or self-cancelling vertices): $verts"))
+    return Meshes.Ngon((Meshes.Point(v[1], v[2]) for v in verts)...)
 end
 
 """
