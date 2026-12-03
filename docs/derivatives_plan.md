@@ -107,9 +107,21 @@ at the load's DOFs (F = P − Pf, so an element load contributes −d(Rᵀq)/dp)
 
 Seeds: `ParameterSeed(loads = [load => value])`, where value is a Quantity 3-tuple for
 vector magnitudes and a scalar Quantity for g and pressures. Section A and t enter
-through the existing `frames` / `shells` seeds, and coordinates through `nodes`. Every
-evaluation checks its primal value against the stored production forces, so a model
-changed after `solve!` throws instead of returning a stale derivative.
+through the existing `frames` / `shells` seeds, and coordinates through `nodes`. A load
+listed k times in `model.loads` is assembled k times and counts k times.
+
+Staleness checks: the derivative is of the last-solved state, so changes made after
+`solve!` throw instead of returning a stale derivative. Two checks run:
+- On every call, `model.loads` are re-assembled at their current values with the
+  production routines. The result must match the stored `model.P` / `model.Pf`
+  (`_check_stored_loads`). This catches a load value changed after it was assembled.
+  Element loads are assembled from their element's stored rotation and length, so
+  this check cannot see a moved node.
+- Each dual load evaluation is at the current node positions. Its value must match
+  the same load assembled from its element's stored geometry (`_check_primal_load`).
+  This catches a node moved without re-processing. Only loads a seed touches are
+  checked this way.
+- A seeded element's stored stiffness is checked the same way (`_check_primal_K`).
 
 Still throws `ArgumentError` naming the load (never a silent zero):
 - AreaLoad with `distribute_to` (tributary split to beams) under any seed that moves a
@@ -117,8 +129,15 @@ Still throws `ArgumentError` naming the load (never a silent zero):
   `src/Tributary`, which is Float64-only. Supporting it needs a generic (or explicitly
   differentiated) skeleton there. Magnitude seeds on these loads are supported, since
   they are linear in the pressure.
-- SelfWeight under a thickness seed that is not uniform over the load's shells (or with
-  non-uniform t or ρ): the stored pressure is one number for the whole load.
+- SelfWeight under a thickness seed in three cases. `SelfWeight` stores g, and
+  dp/dt = ρ·g holds only while the stored pressure equals ρ·t·g of every one of its
+  shells at their current t and ρ.
+  - The stored pressure no longer equals that. For example, t was changed after the
+    load was built: a stale load.
+  - The seed does not move ρ·t of every shell by the same amount (the load has one
+    pressure).
+  - The load was later set to distribute to beams (its tributary loads carry the
+    pressure only).
 - A magnitude seed on a TributaryLoad with zero pressure (zero segments are skipped).
 - An element load on a non-`Element`, and load types without a kernel.
 - `condense_floor_tangent` with load seeds (it has no load vector).
@@ -168,3 +187,30 @@ analysis package and should go through a proposal; it is not decided here.
 4. `condense_floor` derivative (2.2). Test: case (c) against FD for t and coordinates.
 5. Boundary wrapper (2.3) behind a proposal. Test: the `@test_broken` lines in
    `test_forwarddiff.jl` become `@test` and pass; the file joins `runtests.jl`.
+
+## 3. A-4: one stiffness and rotation path (record of deletions)
+
+Frame stiffness and rotation have one kernel each: `_frame_local_K!` (all release
+types, generic in T through `_KWorkspace{T}`) with `_frame_K_to_global!`, and
+`_frame_Λ` with `_fill_R12!`. `global_K!`, `global_K`, `local_K`, `_frame_local_K` and
+the dual path `_frame_K_global` all call them. One Y-alignment tolerance,
+`FRAME_Y_ALIGNED_TOL = 1e-6`, is the production value since commit 26c8b58; the deleted
+`R(...)` methods used 1e-4 and had no callers.
+
+Deleted. None was exported, and none had callers in Asap or menegroth:
+- frame stiffness: `k_fixedfixed`, `k_fixedfree`, `k_freefixed`, `k_freefree`,
+  `k_joist`, `_k_fixedfixed_full`, `_local_K`, the five old `local_K(element)`
+  methods, the old `global_K` body, and the `local_stiffness_natural!` overload without
+  the temp buffer;
+- rotation: every non-mutating `R` method, which were `R(element::Element; tol = 1e-4)`,
+  `R(xvec::Vector{Float64}, Ψ; tol = 1e-4)`, `R(element::TrussElement)`,
+  `R(xvec::Vector{Float64})` (truss form) and `R(vec::SubArray)`, plus `_build_R12`.
+  The `tol` keyword of `R!(element)` and `_frame_Λ` was removed as well; both use
+  the constant;
+- local axes: `lcs(element, Ψ)`;
+- shells: the copies of `_get_coords`, `lcs!` and `R!` in composite.jl (one set now on
+  `ShellElement`).
+
+Kept with the same signature: `global_K(element)`. menegroth calls it in
+`drift_governor.jl` and `moment_influence_proving_slice.jl`. It now equals
+`global_K!` bit for bit.
