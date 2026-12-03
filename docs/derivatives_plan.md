@@ -91,9 +91,45 @@ floors. Concretely: kernels take `AbstractMatrix` arguments and allocate
 Float64 path. Element structs stay Float64; the derivative routine calls the kernel
 with dual inputs built from the element's Float64 data plus the seeded parameter.
 
-dF/dp: loads that depend on geometry (tributary areas, line loads on a moving member)
-need the same treatment in the load assembly; nodal loads with fixed values have
-dF/dp = 0.
+dF/dp (A-3, done): the load-to-nodal-force kernels are generic in T and the production
+assembly calls them, so dF_e/dp is one dual evaluation per touched load, added sparsely
+at the load's DOFs (F = P − Pf, so an element load contributes −d(Rᵀq)/dp).
+
+| Load | Parameters with dF/dp | Kernel |
+|---|---|---|
+| LineLoad | end coordinates; w (N/m, 3-vector) | `_q_local_udl` → `_q_release` → Rᵀ |
+| GravityLoad | end coordinates; section A; factor g (m/s²) | `_gravity_w`, `_q_local_udl` |
+| PointLoad | end coordinates; P (N, 3-vector) | `_q_local_point` |
+| TributaryLoad | end coordinates; pressure (Pa) | `_q_local_trib` |
+| AreaLoad on shell nodes | node coordinates; pressure (Pa) | `_shell_frame`, `_shell_pressure_per_node` |
+| SelfWeight | as AreaLoad, plus shell thickness t (p = ρ g t) | as AreaLoad |
+| NodeForce / NodeMoment | magnitude (N / N·m, 3-vector) | — |
+
+Seeds: `ParameterSeed(loads = [load => value])`, where value is a Quantity 3-tuple for
+vector magnitudes and a scalar Quantity for g and pressures. Section A and t enter
+through the existing `frames` / `shells` seeds, and coordinates through `nodes`. Every
+evaluation checks its primal value against the stored production forces, so a model
+changed after `solve!` throws instead of returning a stale derivative.
+
+Still throws `ArgumentError` naming the load (never a silent zero):
+- AreaLoad with `distribute_to` (tributary split to beams) under any seed that moves a
+  shell or beam node: the split comes from the straight skeleton / one-way partition in
+  `src/Tributary`, which is Float64-only. Supporting it needs a generic (or explicitly
+  differentiated) skeleton there. Magnitude seeds on these loads are supported, since
+  they are linear in the pressure.
+- SelfWeight under a thickness seed that is not uniform over the load's shells (or with
+  non-uniform t or ρ): the stored pressure is one number for the whole load.
+- A magnitude seed on a TributaryLoad with zero pressure (zero segments are skipped).
+- An element load on a non-`Element`, and load types without a kernel.
+- `condense_floor_tangent` with load seeds (it has no load vector).
+
+Note: Rᵀq of every element load is invariant to the roll angle Ψ (local y and z
+fixed-end formulas and releases have the same form), so Ψ has no load derivative.
+
+Tests: `test/derivatives/test_load_kernels.jl` (dual vs BigFloat FD of the kernel;
+kernel vs production assembly at p and p(1+1e-3)) and
+`test/derivatives/test_load_sensitivities.jl` (tangent vs Richardson FD of the full
+solve, closed forms for a simply supported beam, adjoint = tangent, error paths).
 
 ### 2.2 `condense_floor`
 
