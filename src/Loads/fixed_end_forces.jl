@@ -1,19 +1,31 @@
-"""
-    q_local(load::PointLoad)
+#=
+Fixed-end forces of element loads
+=================================
 
-Equivalent fixed end forces for a point load.
-"""
-function q_local(load::PointLoad)
-    #values
-    LCS = load.element.LCS
-    l = to_meters(load.element.length)
+Each load type has one kernel that maps plain SI inputs to the local fixed-end force
+vector [ax1, vy1, vz1, t1, my1, mz1, ax2, vy2, vz2, t2, my2, mz2]: `_q_local_point`,
+`_q_local_udl` (line and gravity loads), `_q_local_trib`. The release modification is
+`_q_release`. The kernels are generic in the number type: the production path
+(`q_local(load)`, `q(load)`) calls them with the element's processed Float64 geometry
+(`length`, `LCS`, `R`), the sensitivity path (`Model/analysis/sensitivity.jl`) with
+dual-number geometry, section and load magnitude, so dF/dp comes from the same code.
+=#
 
-    # load vector in LCS (strip units from load.value)
-    value_stripped = [to_newtons(v) for v in load.value]
-    plocal = load.element.R[1:3, 1:3] * value_stripped .* LCS
+"""
+    _q_local_point(L, LCS, R3, P, position)
+
+Local fixed-end forces of a point load `P` (global 3-vector, N) at `position × L` from
+the start of a member of length `L` with local axes `LCS` and direction-cosine block
+`R3` (3×3, the top-left block of the element rotation).
+"""
+function _q_local_point(L, LCS, R3, P, position)
+    l = L
+
+    # load vector in LCS
+    plocal = R3 * P .* LCS
 
     #position of load from start node
-    a = load.position * l
+    a = position * l
     b = l - a #remainder
 
     # axial end forces: a bar fixed axially at both ends with uniform EA
@@ -27,7 +39,6 @@ function q_local(load::PointLoad)
 
     # moments in local Z
     mz1 = py * b^2 * a / l^2 
-    # mz2 = -py * a^2 * b / l^2
     mz2 = -py * a^2 * b / l^2
 
     # shear in local Y
@@ -49,84 +60,83 @@ function q_local(load::PointLoad)
 end
 
 """
+    q_local(load::PointLoad)
+
+Equivalent fixed end forces for a point load.
+"""
+q_local(load::PointLoad) = _q_local_point(to_meters(load.element.length), load.element.LCS,
+                                          load.element.R[1:3, 1:3],
+                                          [to_newtons(v) for v in load.value], load.position)
+
+"""
+    _q_local_udl(L, LCS, R3, w)
+
+Local fixed-end forces of a uniform distributed load `w` (global 3-vector, N/m) over a
+member of length `L` (local axes `LCS`, direction cosines `R3`): wL/2 shears and axial
+forces, wL²/12 end moments.
+"""
+function _q_local_udl(L, LCS, R3, w)
+    l = L
+
+    # load vector in LCS
+    plocal = R3 * w .* LCS
+
+    #axial end forces
+    ax1 = ax2 = - dot(plocal[1], LCS[1]) * l / 2
+
+    #perpendicular load in local y
+    py = - dot(plocal[2], LCS[2])
+
+    vy1 = vy2 = py * l / 2 #shears in Y
+    mz1 = py * l^2 / 12 #moment 1 in Z
+    mz2 = -mz1 #moment 2 in Z
+
+    # perpendicular load in local z
+    pz = -dot(plocal[3], LCS[3])
+
+    vz1 = vz2 = pz * l / 2 #shears
+    my1 = -pz * l^2 / 12 #moment 1 in Y
+    my2 = -my1 #moment 2 in y
+
+    return [ax1, vy1, vz1, 0., my1, mz1, ax2, vy2, vz2, 0., my2, mz2]
+end
+
+"""
     q_local(load::LineLoad)
 
 Equivalent fixed end forces for a line load
 """
-function q_local(load::LineLoad)
-    LCS = load.element.LCS
-    l = to_meters(load.element.length)
+q_local(load::LineLoad) = _q_local_udl(to_meters(load.element.length), load.element.LCS,
+                                       load.element.R[1:3, 1:3],
+                                       [to_newtons_per_meter(v) for v in load.value])
 
-    # load vector in LCS (strip units from load.value - it's force/length N/m)
-    value_stripped = [to_newtons_per_meter(v) for v in load.value]
-    plocal = load.element.R[1:3, 1:3] * value_stripped .* LCS
-
-    #axial end forces
-    ax1 = ax2 = - dot(plocal[1], LCS[1]) * l / 2
-
-    #perpendicular load in local y
-    py = - dot(plocal[2], LCS[2])
-
-    vy1 = vy2 = py * l / 2 #shears in Y
-    mz1 = py * l^2 / 12 #moment 1 in Z
-    mz2 = -mz1 #moment 2 in Z
-
-
-    # perpendicular load in local z
-    pz = -dot(plocal[3], LCS[3])
-
-    vz1 = vz2 = pz * l / 2 #shears
-    my1 = -pz * l^2 / 12 #moment 1 in Y
-    my2 = -my1 #moment 2 in y
-
-    return [ax1, vy1, vz1, 0., my1, mz1, ax2, vy2, vz2, 0., my2, mz2]
-end
+"""Gravity line load (N/m, global −Z) of a member: w = ρ A g."""
+_gravity_w(ρ, A, g) = [0., 0., -1.] .* ρ .* A .* g
 
 """
-    q_local(load::LineLoad)
+    q_local(load::GravityLoad)
 
-Equivalent fixed end forces for a gravity (line) load
+Equivalent fixed end forces for a gravity (line) load, w = ρ A g along global −Z.
 """
-function q_local(load::GravityLoad)
+q_local(load::GravityLoad) = _q_local_udl(to_meters(load.element.length), load.element.LCS,
+                                          load.element.R[1:3, 1:3],
+                                          _gravity_w(to_kg_per_m3(load.element.section.ρ),
+                                                     to_meters_squared(load.element.section.A),
+                                                     to_m_per_s2(load.factor)))
 
-    LCS = load.element.LCS
-    l = to_meters(load.element.length)
-    value = [0., 0., -1.] .* to_kg_per_m3(load.element.section.ρ) .* to_meters_squared(load.element.section.A) .* to_m_per_s2(load.factor)
+"""
+    _q_release(release, q, L)
 
-    # load vector in LCS
-    plocal = load.element.R[1:3, 1:3] * value .* LCS
+Fixed-end forces `q` (fixed-fixed, local) of a member of length `L` modified for its
+end-release type: the released end moments are redistributed as end shears.
+"""
+_q_release(::Type{FixedFixed}, q, L) = q
 
-    #axial end forces
-    ax1 = ax2 = - dot(plocal[1], LCS[1]) * l / 2
-
-    #perpendicular load in local y
-    py = - dot(plocal[2], LCS[2])
-
-    vy1 = vy2 = py * l / 2 #shears in Y
-    mz1 = py * l^2 / 12 #moment 1 in Z
-    mz2 = -mz1 #moment 2 in Z
-
-    # perpendicular load in local z
-    pz = -dot(plocal[3], LCS[3])
-
-    vz1 = vz2 = pz * l / 2 #shears
-    my1 = -pz * l^2 / 12 #moment 1 in Y
-    my2 = -my1 #moment 2 in y
-
-    return [ax1, vy1, vz1, 0., my1, mz1, ax2, vy2, vz2, 0., my2, mz2]
-end
-
-function q(load::ElementLoad{FixedFixed})
-
-    return q_local(load)
-
-end
-
-function q(load::ElementLoad{FixedFree})
+function _q_release(::Type{FixedFree}, q, L)
     #length of element
-    factor = 3 / 2 / to_meters(load.element.length)
+    factor = 3 / 2 / L
     #fixed end components
-    FAb, FSby, FSbz, FTb, FMby, FMbz, FAe, FSey, FSez, FTe, FMey, FMez = q_local(load)
+    FAb, FSby, FSbz, FTb, FMby, FMbz, FAe, FSey, FSez, FTe, FMey, FMez = q
 
     #modified fixed end forces
     return [FAb, 
@@ -143,11 +153,11 @@ function q(load::ElementLoad{FixedFree})
         0]
 end
 
-function q(load::ElementLoad{FreeFixed})
+function _q_release(::Type{FreeFixed}, q, L)
     #length of element
-    factor = 3 / 2 / to_meters(load.element.length)
+    factor = 3 / 2 / L
     #fixed end components
-    FAb, FSby, FSbz, FTb, FMby, FMbz, FAe, FSey, FSez, FTe, FMey, FMez = q_local(load)
+    FAb, FSby, FSbz, FTb, FMby, FMbz, FAe, FSey, FSez, FTe, FMey, FMez = q
 
     #modified fixed end forces
     return [FAb, #axial beginning
@@ -164,11 +174,12 @@ function q(load::ElementLoad{FreeFixed})
         FMez - 1/2*FMbz] #moment local Z
 end
 
-function q(load::ElementLoad{FreeFree})
+# Both ends released (FreeFree and Joist): end moments become end shears.
+function _q_release(::Type{<:Union{FreeFree, Joist}}, q, L)
     #length of element
-    factor = 1 / to_meters(load.element.length)
+    factor = 1 / L
     #fixed end components
-    FAb, FSby, FSbz, FTb, FMby, FMbz, FAe, FSey, FSez, FTe, FMey, FMez = q_local(load)
+    FAb, FSby, FSbz, FTb, FMby, FMbz, FAe, FSey, FSez, FTe, FMey, FMez = q
 
     #modified fixed end forces
     return [FAb, 
@@ -185,60 +196,41 @@ function q(load::ElementLoad{FreeFree})
         0]
 end
 
-function q(load::ElementLoad{Joist})
-    #length of element
-    factor = 1 / to_meters(load.element.length)
-    #fixed end components
-    FAb, FSby, FSbz, FTb, FMby, FMbz, FAe, FSey, FSez, FTe, FMey, FMez = q_local(load)
+"""
+    q(load::ElementLoad)
 
-    #modified fixed end forces
-    return [FAb, 
-        FSby - factor*(FMbz + FMez),
-        FSbz + factor*(FMby + FMey),
-        FTb,
-        0,
-        0,
-        FAe,
-        FSey + factor*(FMbz + FMez),
-        FSez - factor*(FMby + FMey),
-        FTe,
-        0,
-        0]
-end
+Local fixed-end forces of an element load, modified for its element's end releases.
+"""
+q(load::ElementLoad{R}) where {R} = _q_release(R, q_local(load), to_meters(load.element.length))
 
 # =============================================================================
 # TributaryLoad - Piecewise Linear Distributed Load
 # =============================================================================
 
 """
-    q_local(load::TributaryLoad)
+    _q_local_trib(L, R3, positions, w, direction)
 
-Equivalent fixed end forces for a piecewise-linear tributary load.
-
-Uses exact analytical integration for each linear segment.
+Local fixed-end forces of a piecewise-linear load of intensity `w[i]` (N/m) at the
+normalized breakpoints `positions[i]` along a member of length `L`, acting along the
+unit global `direction` (`R3`: the element's 3×3 direction-cosine block). Exact
+analytical integration of each linear segment.
 """
-function q_local(load::TributaryLoad)
-    L = to_meters(load.element.length)
-    
-    # Get intensities (N/m) at each breakpoint
-    w_vals = intensities(load)
-    
+function _q_local_trib(L, R3, positions, w_vals, direction)
     # Inline rotation: global direction → negated local projections (zero alloc)
-    d1, d2, d3 = load.direction
-    R = @view load.element.R[1:3, 1:3]
+    d1, d2, d3 = direction
     @inbounds begin
-        px = -(R[1,1]*d1 + R[1,2]*d2 + R[1,3]*d3)
-        py = -(R[2,1]*d1 + R[2,2]*d2 + R[2,3]*d3)
-        pz = -(R[3,1]*d1 + R[3,2]*d2 + R[3,3]*d3)
+        px = -(R3[1,1]*d1 + R3[1,2]*d2 + R3[1,3]*d3)
+        py = -(R3[2,1]*d1 + R3[2,2]*d2 + R3[2,3]*d3)
+        pz = -(R3[3,1]*d1 + R3[3,2]*d2 + R3[3,3]*d3)
     end
     
     # Initialize FEM accumulator [ax1, vy1, vz1, 0, my1, mz1, ax2, vy2, vz2, 0, my2, mz2]
-    fem = zeros(12)
+    fem = zeros(promote_type(typeof(L), eltype(w_vals), typeof(px)), 12)
     
     # Sum contributions from each linear segment — in-place accumulation
-    for i in 1:(length(load.positions) - 1)
-        s_a = load.positions[i]
-        s_b = load.positions[i + 1]
+    for i in 1:(length(positions) - 1)
+        s_a = positions[i]
+        s_b = positions[i + 1]
         w_a = w_vals[i]
         w_b = w_vals[i + 1]
         
@@ -253,16 +245,23 @@ function q_local(load::TributaryLoad)
 end
 
 """
+    q_local(load::TributaryLoad)
+
+Equivalent fixed end forces for a piecewise-linear tributary load.
+"""
+q_local(load::TributaryLoad) = _q_local_trib(to_meters(load.element.length),
+                                             view(load.element.R, 1:3, 1:3),
+                                             load.positions, intensities(load), load.direction)
+
+"""
 Accumulate fixed-end forces for a linear load segment into `fem` (in-place).
 
 `px, py, pz` are the negated local-axis direction projections:
   px = -(R * d)[1],  py = -(R * d)[2],  pz = -(R * d)[3]
 (where d is the global load direction and R rotates to local).
 """
-function _fem_linear_segment!(fem::Vector{Float64},
-                              L::Float64, s_a::Float64, s_b::Float64,
-                              w_a::Float64, w_b::Float64,
-                              px::Float64, py::Float64, pz::Float64)
+function _fem_linear_segment!(fem::AbstractVector, L::Real, s_a::Real, s_b::Real,
+                              w_a::Real, w_b::Real, px::Real, py::Real, pz::Real)
     # Absolute positions
     a = s_a * L
     b = s_b * L
@@ -302,7 +301,7 @@ end
 Fixed-end forces for uniform load w over partial span [a, b] on beam of length L.
 Returns (R_A=..., R_B=..., M_A=..., M_B=...) where positive M is counterclockwise.
 """
-function _fem_uniform_partial(L::Float64, a::Float64, b::Float64, w::Float64)
+function _fem_uniform_partial(L::Real, a::Real, b::Real, w::Real)
     abs(w) < 1e-15 && return (R_A=0.0, R_B=0.0, M_A=0.0, M_B=0.0)
     
     # Integrals for fixed-fixed beam FEMs
@@ -348,7 +347,7 @@ end
 Fixed-end forces for triangular load (0 at a, w_peak at b) over [a, b] on beam of length L.
 Returns (R_A=..., R_B=..., M_A=..., M_B=...) where positive M is counterclockwise.
 """
-function _fem_triangular_partial(L::Float64, a::Float64, b::Float64, w_peak::Float64)
+function _fem_triangular_partial(L::Real, a::Real, b::Real, w_peak::Real)
     abs(w_peak) < 1e-15 && return (R_A=0.0, R_B=0.0, M_A=0.0, M_B=0.0)
     
     ℓ = b - a
@@ -406,14 +405,13 @@ on `[a, b]`: `N_A = ∫ w (L - x) / L dx` and `N_B = ∫ w x / L dx`. These are 
 simple-span reactions, not the bending end shears `R_A`, `R_B`. The integrand
 has degree at most 3, so three-point Gauss–Legendre is exact.
 """
-function _fem_axial_partial(L::Float64, a::Float64, b::Float64,
-                            w0::Float64, w1::Float64, w2::Float64)
+function _fem_axial_partial(L::Real, a::Real, b::Real, w0::Real, w1::Real, w2::Real)
     ℓ = b - a
     (ℓ < 1e-12 || L < 1e-12) && return (0.0, 0.0)
     half = 0.5 * ℓ
     mid = 0.5 * (a + b)
-    F = 0.0
-    Fx = 0.0
+    F = zero(promote_type(typeof(L), typeof(w0), typeof(w1), typeof(w2), Float64))
+    Fx = F
     @inbounds for k in 1:3
         x = mid + half * _GAUSS3_ξ[k]
         τ = (x - a) / ℓ

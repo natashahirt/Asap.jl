@@ -1,0 +1,276 @@
+#=
+Sensitivities with geometry-, section- and magnitude-dependent loads (dF/dp ≠ 0)
+================================================================================
+
+`displacement_tangent` / `displacement_adjoint` with every Asap load type, checked
+end to end against finite differences (FD) of the full production solve (the model
+rebuilt at the perturbed parameter and `solve!`d), against closed forms, and adjoint
+against tangent.
+
+Tolerances (ENGINEERING JUDGMENT, not from a code), stated before the runs:
+- tangent vs FD: rtol = 1e-6 (2-norm over the whole du column). Reference: central
+  differences D(h) at relative step h = 1e-3, Richardson-extrapolated,
+  R(h) = (4 D(h/2) − D(h)) / 3, truncation O(h⁴) ≈ 1e-12 relative and round-off
+  ≈ eps/h ≈ 1e-13 relative (times conditioning); accepted only if R(h) and R(h/2)
+  agree to rtol = 1e-7. (As test_implicit_adjoint.jl.)
+- adjoint vs tangent: rtol = 1e-8 (both exact; they differ by round-off of order
+  eps·cond(K_ff)).
+- tangent vs closed form: rtol = 1e-9. A simply supported Euler–Bernoulli beam of two
+  cubic elements under a uniform load with consistent (fixed-end) nodal forces has
+  exact nodal displacements, so only round-off separates the discrete model from
+  5wL⁴/(384EI), and the tangent is the exact derivative of the discrete model.
+=#
+
+using Test
+using Asap
+using ForwardDiff
+using LinearAlgebra
+using Random
+using Unitful
+
+const _LS_FD_RTOL = 1e-6
+const _LS_FD_CONV_RTOL = 1e-7
+const _LS_FD_STEP = 1e-3
+const _LS_AJ_RTOL = 1e-8
+const _LS_CF_RTOL = 1e-9
+
+"""Richardson-extrapolated central FD of `u_at(v)` at `v0`; also returns the convergence check."""
+function _ls_fd(u_at, v0)
+    D(h) = (u_at(v0 + h) .- u_at(v0 - h)) ./ (2h)
+    R(h) = (4 .* D(h / 2) .- D(h)) ./ 3
+    h = _LS_FD_STEP * abs(v0)
+    r1 = R(h); r2 = R(h / 2)
+    return r2, isapprox(r1, r2; rtol = _LS_FD_CONV_RTOL)
+end
+
+function _ls_check(model, seeds, u_at, p0)
+    du = displacement_tangent(model, seeds)
+    c = randn(Xoshiro(20261203), model.nDOFs)
+    g = displacement_adjoint(model, c, seeds)
+    for j in eachindex(seeds)
+        @test maximum(abs, du[:, j]) > 0
+        ref, converged = _ls_fd(v -> u_at(j, v), p0[j])
+        @test converged
+        @test isapprox(du[:, j], ref; rtol = _LS_FD_RTOL)
+        @test isapprox(g[j], dot(c, du[:, j]); rtol = _LS_AJ_RTOL)
+    end
+    return du
+end
+
+# -----------------------------------------------------------------------------
+# (a) Frame: every element load type, mixed releases
+# -----------------------------------------------------------------------------
+# p = (span S, beam-1 area A, storey height H, line load w_z, gravity factor g of
+#      beam 1, tributary pressure q, point load P_z, nodal force F_x)
+const _LS_FRAME_P0 = (4.0, 0.012, 3.2, -1500.0, 9.81, 2400.0, -3000.0, 800.0)
+
+function _ls_frame(p)
+    S, A1, H, wz, g1, q, Pz, Fx = p
+    N(x, y, z, f = :free) = Node([x * u"m", y * u"m", z * u"m"], f)
+    b1, b2, b3 = N(0.0, 0.0, 0.0, :fixed), N(S, 0.0, 0.0, :fixed), N(S, 2.5, 0.0, :fixed)
+    t1, t2, t3 = N(0.0, 0.0, H), N(S, 0.0, H), N(S, 2.5, H)
+    sec(A) = Section(A * u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4", 7850.0u"kg/m^3")
+    cols = [Element(b1, t1, sec(0.02), :col), Element(b2, t2, sec(0.02), :col), Element(b3, t3, sec(0.02), :col)]
+    cols[1].Ψ = 0.2
+    beam1 = Element(t1, t2, sec(A1), :beam); beam1.Ψ = 0.3
+    beam2 = Element(t2, t3, sec(0.01), :beam; release = :fixedfree)
+    loads = Asap.AbstractLoad[
+        LineLoad(beam1, [0.0, 200.0, wz]u"N/m"),
+        GravityLoad(beam1, g1 * u"m/s^2"),
+        PointLoad(beam1, 0.35, [0.0, 0.0, Pz]u"N"),
+        TributaryLoad(beam2, [0.0, 0.4, 1.0], [0.6, 1.4, 0.3]u"m", q * u"Pa"),
+        GravityLoad(beam2, 9.81u"m/s^2"),
+        GravityLoad(cols[2], 9.81u"m/s^2"),
+        NodeForce(t1, [Fx, 0.0, 0.0]u"N"),
+    ]
+    model = Model([b1, b2, b3, t1, t2, t3], [cols; beam1; beam2], loads)
+    solve!(model)
+    return (; model, base = (b1, b2, b3), top = (t1, t2, t3), beam1, beam2, cols, loads)
+end
+
+function _ls_frame_seeds(h)
+    b1, b2, b3 = h.base; t1, t2, t3 = h.top
+    return [ParameterSeed(nodes = [n => (1.0, 0.0, 0.0) .* u"m" for n in (b2, b3, t2, t3)]),   # span
+            ParameterSeed(frames = [h.beam1 => (; A = 1.0u"m^2")]),                            # A
+            ParameterSeed(nodes = [n => (0.0, 0.0, 1.0) .* u"m" for n in (t1, t2, t3)]),       # height
+            ParameterSeed(loads = [h.loads[1] => (0.0, 0.0, 1.0) .* u"N/m"]),
+            ParameterSeed(loads = [h.loads[2] => 1.0u"m/s^2"]),
+            ParameterSeed(loads = [h.loads[4] => 1.0u"Pa"]),
+            ParameterSeed(loads = [h.loads[3] => (0.0, 0.0, 1.0) .* u"N"]),
+            ParameterSeed(loads = [h.loads[7] => (1.0, 0.0, 0.0) .* u"N"])]
+end
+
+# -----------------------------------------------------------------------------
+# (b) Shell strip: AreaLoad on nodes + SelfWeight
+# -----------------------------------------------------------------------------
+# p = (thickness t, strip length Lx, interior node y, free-node height z, pressure)
+const _LS_SHELL_P0 = (0.2, 3.0, 1.0, 0.15, 5000.0)
+
+function _ls_strip(p)
+    t, Lx, y2, z4, pr = p
+    grid = [Node([x * Lx / 3 * u"m", (x == 1.0 && y == 1.0 ? y2 : y) * u"m",
+                  (x == 3.0 && y == 0.0 ? z4 : 0.0) * u"m"], x == 0 ? :fixed : :free)
+            for x in 0.0:1.0:3.0, y in 0.0:1.0:1.0]
+    shells = ShellTri3[]
+    for i in 1:3
+        a, b, c, d = grid[i, 1], grid[i + 1, 1], grid[i + 1, 2], grid[i, 2]
+        push!(shells, ShellTri3((a, b, c), t * u"m", 30e9u"Pa", 0.2; ρ = 2400.0))
+        push!(shells, ShellTri3((a, c, d), t * u"m", 30e9u"Pa", 0.2; ρ = 2400.0))
+    end
+    area = AreaLoad(shells, pr * u"Pa")
+    loads = Asap.AbstractLoad[area, SelfWeight(shells), NodeForce(grid[4, 2], [0.0, 0.0, -300.0]u"N")]
+    model = ShellModel(vec(grid), shells, loads)
+    solve!(model)
+    return (; model, grid, shells, area)
+end
+
+function _ls_strip_seeds(h)
+    g = h.grid
+    return [ParameterSeed(shells = [s => (; thickness = 1.0u"m") for s in h.shells]),
+            ParameterSeed(nodes = [g[i, j] => ((i - 1) / 3, 0.0, 0.0) .* u"m" for i in 2:4, j in 1:2]),
+            ParameterSeed(nodes = [g[2, 2] => (0.0, 1.0, 0.0) .* u"m"]),
+            ParameterSeed(nodes = [g[4, 1] => (0.0, 0.0, 1.0) .* u"m"]),
+            ParameterSeed(loads = [h.area => 1.0u"Pa"])]
+end
+
+# -----------------------------------------------------------------------------
+# (c) AreaLoad distributed to beams (tributary), magnitude seed
+# -----------------------------------------------------------------------------
+function _ls_trib(pr)
+    N(x, y, z, f = :free) = Node([x * u"m", y * u"m", z * u"m"], f)
+    c = [N(0.0, 0.0, 3.0), N(4.0, 0.0, 3.0), N(4.0, 3.0, 3.0), N(0.0, 3.0, 3.0)]
+    b = [N(x, y, 0.0, :fixed) for (x, y) in ((0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0))]
+    sec = Section(0.012u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4")
+    cols = [Element(b[i], c[i], sec) for i in 1:4]
+    beams = [Element(c[i], c[mod1(i + 1, 4)], sec) for i in 1:4]
+    mid = N(2.0, 1.5, 3.0)
+    shells = [ShellTri3((c[i], c[mod1(i + 1, 4)], mid), 0.2u"m", 30e9u"Pa", 0.2) for i in 1:4]
+    area = AreaLoad(shells, pr * u"Pa"; distribute_to = beams)
+    model = Model([c; b; mid], [cols; beams], shells, Asap.AbstractLoad[area])
+    solve!(model)
+    return (; model, area, corners = c, mid, beams)
+end
+
+# -----------------------------------------------------------------------------
+# Closed form: simply supported beam under a UDL, two elements
+# -----------------------------------------------------------------------------
+const _LS_E = 200e9
+const _LS_RHO = 7850.0
+const _LS_G = 9.81
+
+function _ls_ss_beam(L, A, Ix; w = nothing)
+    n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], [false, false, false, false, true, true])
+    n2 = Node([L / 2 * u"m", 0.0u"m", 0.0u"m"], :free)
+    n3 = Node([L * u"m", 0.0u"m", 0.0u"m"], [true, false, false, true, true, true])
+    sec = Section(A * u"m^2", _LS_E * u"Pa", 80e9u"Pa", Ix * u"m^4", 2e-4u"m^4", 1e-5u"m^4", _LS_RHO * u"kg/m^3")
+    e1 = Element(n1, n2, sec); e2 = Element(n2, n3, sec)
+    loads = w === nothing ? Asap.AbstractLoad[GravityLoad(e1, _LS_G * u"m/s^2"), GravityLoad(e2, _LS_G * u"m/s^2")] :
+                            Asap.AbstractLoad[LineLoad(e1, [0.0, 0.0, -w]u"N/m"), LineLoad(e2, [0.0, 0.0, -w]u"N/m")]
+    model = Model([n1, n2, n3], [e1, e2], loads)
+    solve!(model)
+    return (; model, n2, n3, e1, e2)
+end
+
+@testset "Load sensitivities (dF/dp ≠ 0)" begin
+    @testset "(a) frame: span, section area, height, every element load, magnitudes" begin
+        h = _ls_frame(_LS_FRAME_P0)
+        u_at(j, v) = _ls_frame(ntuple(i -> i == j ? v : _LS_FRAME_P0[i], 8)).model.u
+        _ls_check(h.model, _ls_frame_seeds(h), u_at, _LS_FRAME_P0)
+    end
+
+    @testset "(b) shell strip: thickness (with SelfWeight), coordinates, pressure" begin
+        h = _ls_strip(_LS_SHELL_P0)
+        u_at(j, v) = _ls_strip(ntuple(i -> i == j ? v : _LS_SHELL_P0[i], 5)).model.u
+        _ls_check(h.model, _ls_strip_seeds(h), u_at, _LS_SHELL_P0)
+    end
+
+    @testset "(c) AreaLoad to beams: pressure seed" begin
+        h = _ls_trib(4000.0)
+        _ls_check(h.model, [ParameterSeed(loads = [h.area => 1.0u"Pa"])],
+                  (j, v) -> _ls_trib(v).model.u, (4000.0,))
+        # The structure is linear in the pressure: du/dq = u/q.
+        du = displacement_tangent(h.model, [ParameterSeed(loads = [h.area => 1.0u"Pa"])])
+        @test isapprox(du[:, 1], h.model.u ./ 4000.0; rtol = 1e-12)
+    end
+
+    @testset "closed form: simply supported beam, 5wL⁴/(384EI)" begin
+        L0, A0, I0, w0 = 6.0, 0.01, 8e-5, 2000.0
+        # δ = 5 w L⁴ / (384 E I) downward (u_z = −δ), exact at the midspan node.
+        r = _ls_ss_beam(L0, A0, I0; w = w0)
+        @test isapprox(r.model.u[r.n2.globalID[3]], -5 * w0 * L0^4 / (384 * _LS_E * I0); rtol = _LS_CF_RTOL)
+        span = ParameterSeed(nodes = [r.n2 => (0.5, 0.0, 0.0) .* u"m", r.n3 => (1.0, 0.0, 0.0) .* u"m"])
+        # LineLoad (w per unit length, fixed): dδ/dL = 20 w L³ / (384 E I).
+        du = displacement_tangent(r.model, [span])
+        @test isapprox(du[r.n2.globalID[3], 1], -20 * w0 * L0^3 / (384 * _LS_E * I0); rtol = _LS_CF_RTOL)
+
+        # Self-weight, w = ρ g A.
+        r = _ls_ss_beam(L0, A0, I0)
+        wsw = _LS_RHO * _LS_G * A0
+        δ = 5 * wsw * L0^4 / (384 * _LS_E * I0)
+        @test isapprox(r.model.u[r.n2.globalID[3]], -δ; rtol = _LS_CF_RTOL)
+        span = ParameterSeed(nodes = [r.n2 => (0.5, 0.0, 0.0) .* u"m", r.n3 => (1.0, 0.0, 0.0) .* u"m"])
+        # A with I held fixed: δ is linear in w = ρ g A, so dδ/dA = 5 ρ g L⁴ / (384 E I) = δ/A.
+        Aonly = ParameterSeed(frames = [e => (; A = 1.0u"m^2") for e in (r.e1, r.e2)])
+        # A along a family of similar sections, I = c A² (c = I₀/A₀²), so dI/dA = 2I/A:
+        #   δ(A) = 5 ρ g A L⁴ / (384 E c A²) = 5 ρ g L⁴ / (384 E c A),
+        #   dδ/dA = ∂δ/∂w · ρ g + ∂δ/∂I · dI/dA = δ/A − (δ/I)(2I/A) = −δ/A.
+        # Seeded as dA/dp = 1 m², dI/dp = (2I/A)·1 m².
+        Afamily = ParameterSeed(frames = [e => (; A = 1.0u"m^2", Ix = (2 * I0 / A0) * u"m^4") for e in (r.e1, r.e2)])
+        du = displacement_tangent(r.model, [span, Aonly, Afamily])
+        k = r.n2.globalID[3]
+        @test isapprox(du[k, 1], -20 * wsw * L0^3 / (384 * _LS_E * I0); rtol = _LS_CF_RTOL)
+        @test isapprox(du[k, 2], -δ / A0; rtol = _LS_CF_RTOL)
+        @test isapprox(du[k, 3], δ / A0; rtol = _LS_CF_RTOL)
+        # Gravity factor: dδ/dg = δ/g.
+        dug = displacement_tangent(r.model, [ParameterSeed(loads = [ld => 1.0u"m/s^2" for ld in r.model.loads][1:1]),
+                                             ParameterSeed(loads = [ld => 1.0u"m/s^2" for ld in r.model.loads])])
+        @test isapprox(dug[k, 2], -δ / _LS_G; rtol = _LS_CF_RTOL)
+        @test isapprox(dug[k, 1], dug[k, 2] / 2; rtol = 1e-12)          # symmetric halves
+    end
+
+    @testset "errors: unsupported loads and seeds fail loudly, naming the load" begin
+        # AreaLoad distributed to beams under a coordinate seed (tributary split).
+        h = _ls_trib(4000.0)
+        err = try
+            displacement_tangent(h.model, [ParameterSeed(nodes = [h.mid => (0.1, 0.0, 0.0) .* u"m"])]); nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError && occursin("AreaLoad", err.msg)
+        @test_throws ArgumentError displacement_tangent(h.model,
+            [ParameterSeed(nodes = [h.corners[2] => (0.0, 0.0, 1.0) .* u"m"])])      # a beam end
+        # SelfWeight under a non-uniform thickness seed.
+        s = _ls_strip(_LS_SHELL_P0)
+        err = try
+            displacement_tangent(s.model, [ParameterSeed(shells = [s.shells[1] => (; thickness = 1.0u"m")])]); nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError && occursin("SelfWeight", err.msg)
+        # A thickness seed on a plain AreaLoad shell is fine (pressure is an input).
+        m2 = ShellModel(s.model.nodes, s.shells, Asap.AbstractLoad[s.area])
+        solve!(m2)
+        @test displacement_tangent(m2, [ParameterSeed(shells = [s.shells[1] => (; thickness = 1.0u"m")])]) isa Matrix{Float64}
+        # Magnitude seed on a zero-pressure tributary load.
+        h0 = _ls_frame(_LS_FRAME_P0)
+        h0.loads[4].pressure = 0.0u"Pa"
+        solve!(h0.model)
+        err = try
+            displacement_tangent(h0.model, [ParameterSeed(loads = [h0.loads[4] => 1.0u"Pa"])]); nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError && occursin("TributaryLoad", err.msg)
+        # A load that is not in the model; wrong dimension; wrong arity; plain number.
+        stray = LineLoad(h0.beam1, [0.0, 0.0, -1.0]u"N/m")
+        @test_throws ArgumentError displacement_tangent(h0.model, [ParameterSeed(loads = [stray => (0.0, 0.0, 1.0) .* u"N/m"])])
+        @test_throws ArgumentError ParameterSeed(loads = [h0.loads[1] => (0.0, 0.0, 1.0) .* u"N"])
+        @test_throws ArgumentError ParameterSeed(loads = [h0.loads[1] => 1.0u"N/m"])
+        @test_throws ArgumentError ParameterSeed(loads = [h0.loads[2] => 1.0])
+        @test_throws ArgumentError ParameterSeed(loads = [h0.loads[2] => (1.0, 0.0, 0.0) .* u"m/s^2"])
+        # Changing a section after solving: the stored stiffness is stale.
+        h1 = _ls_frame(_LS_FRAME_P0)
+        h1.beam1.section = Section(0.013u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4", 7850.0u"kg/m^3")
+        @test_throws ArgumentError displacement_tangent(h1.model, [ParameterSeed(frames = [h1.beam1 => (; A = 1.0u"m^2")])])
+    end
+end

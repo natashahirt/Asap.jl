@@ -139,6 +139,15 @@ function populate_load!(model::AbstractModel, load::AreaLoad)
 end
 
 """
+    _shell_pressure_per_node(p, area, nnodes)
+
+Force magnitude at each node of a shell of `area` under pressure `p` (the pressure
+resultant shared equally, `p·area/nnodes`). Generic in the number type: the load
+assembly and the sensitivity path call it.
+"""
+_shell_pressure_per_node(p, area, nnodes) = p * area / nnodes
+
+"""
 Add an area load's nodal forces. `shells` is stored as
 `Vector{<:ShellElement}`; the barrier makes `area` and `nodes` concrete.
 """
@@ -146,7 +155,7 @@ function _accumulate_shell_pressure!(
     P::Vector{Float64}, shells::Vector{S}, p::Float64, d1::Float64, d2::Float64, d3::Float64,
 ) where {S}
     @inbounds for shell in shells
-        fpn = p * shell.area / length(shell.nodes)
+        fpn = _shell_pressure_per_node(p, shell.area, length(shell.nodes))
         for node in shell.nodes
             gid = node.globalID
             P[gid[1]] += fpn * d1

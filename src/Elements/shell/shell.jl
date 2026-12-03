@@ -638,13 +638,31 @@ end
 
 Global 18×18 stiffness of `elem` from node coordinates `X` (3×3, row = node, metres),
 thickness `t` and modulus `E`, generic in the number type. The other properties (ν, κ,
-shear_stab, drilling_scale, membrane_only) come from `elem`. Same steps as `lcs!` →
-`R!` → `global_K!`: `_compute_J!`, `_compute_E_G!`, `_compute_ecoords_e!`,
-`_compute_gradN_Ae!`, `_shell_local_K`, then `Rᵀ K_local R`. The Float64 assembly path
-keeps `global_K!`.
+shear_stab, drilling_scale, membrane_only) come from `elem`. Same functions as `lcs!` →
+`R!` → `global_K!`: `_shell_frame`, `_build_transformation!`, `_shell_local_K`,
+`_shell_K_to_global!`.
 """
 function _shell_K_global(elem::ShellTri3, X::AbstractMatrix, t, E)
-    T = float(promote_type(eltype(X), typeof(t), typeof(E)))
+    E_G, ecoords_e, Ae = _shell_frame(X)
+    T = float(promote_type(eltype(E_G), typeof(t), typeof(E)))
+    Kl = _shell_local_K(ecoords_e, Ae, t, E, elem.ν, elem.κ, elem.shear_stab,
+                        elem.drilling_scale, elem.membrane_only)
+    R = zeros(T, 18, 18)
+    _build_transformation!(R, E_G)
+    return _shell_K_to_global!(zeros(T, 18, 18), Kl, R)
+end
+
+"""
+    _shell_frame(X) -> (E_G, ecoords_e, Ae)
+
+Element frame of a flat triangle from its node coordinates `X` (3×3, row = node,
+metres): local axes `E_G` (columns x̂, ŷ, ẑ in global coordinates), node coordinates in
+that frame `ecoords_e` (3×2) and area `Ae`. Generic in the number type; `lcs!` stores
+exactly these (`LCS`, `ecoords_e`, `area`), and the sensitivity path evaluates them
+with dual coordinates.
+"""
+function _shell_frame(X::AbstractMatrix)
+    T = float(eltype(X))
     J0 = zeros(T, 3, 2)
     E_G = zeros(T, 3, 3)
     ecoords_e = zeros(T, 3, 2)
@@ -653,11 +671,7 @@ function _shell_K_global(elem::ShellTri3, X::AbstractMatrix, t, E)
     _compute_E_G!(E_G, J0)
     _compute_ecoords_e!(ecoords_e, J0, E_G)
     _, Ae = _compute_gradN_Ae!(gradN, ecoords_e)
-    Kl = _shell_local_K(ecoords_e, Ae, t, E, elem.ν, elem.κ, elem.shear_stab,
-                        elem.drilling_scale, elem.membrane_only)
-    R = zeros(T, 18, 18)
-    _build_transformation!(R, E_G)
-    return _shell_K_to_global!(zeros(T, 18, 18), Kl, R)
+    return E_G, ecoords_e, Ae
 end
 
 # =============================================================================
@@ -708,23 +722,13 @@ Compute local coordinate system and element geometry (`ShellTri3` and
 `CompositeShellTri3`).
 """
 function lcs!(elem::ShellElement)
-    ecoords = _get_coords(elem)
-    
-    J0 = zeros(3, 2)
-    E_G = zeros(3, 3)
-    
-    _compute_J!(J0, ecoords)
-    _compute_E_G!(E_G, J0)
-    _compute_ecoords_e!(elem.ecoords_e, J0, E_G)
+    E_G, ecoords_e, elem.area = _shell_frame(_get_coords(elem))
+    copyto!(elem.ecoords_e, ecoords_e)
     
     # Store LCS axes
     elem.LCS[1] = E_G[:, 1]
     elem.LCS[2] = E_G[:, 2]
     elem.LCS[3] = E_G[:, 3]
-    
-    # Compute area
-    gradN = zeros(3, 2)
-    _, elem.area = _compute_gradN_Ae!(gradN, elem.ecoords_e)
     
     return elem
 end

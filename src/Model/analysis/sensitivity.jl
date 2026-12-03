@@ -19,20 +19,26 @@ Adjoint (reverse) mode, for a scalar output J(u) (K symmetric, same factor):
 No new factorisation and no global matrix of dual numbers: (dK/dp) u is assembled
 element by element, Σ_e L_eᵀ (dK_e/dp) u_e, and dK_e/dp is one evaluation of the
 element's generic stiffness kernel (`_frame_K_global`, `_shell_K_global`,
-`_floor_element_K!`) with dual-number inputs (value + derivative seed). The dual
-type comes from ForwardDiff through the package extension `AsapForwardDiffExt`;
-without `using ForwardDiff` these functions throw.
+`_floor_element_K!`) with dual-number inputs (value + derivative seed). dF/dp is
+assembled the same way, load by load, from the generic load kernels the production
+assembly calls (`_q_local_udl`, `_q_local_point`, `_q_local_trib`, `_q_release`,
+`_shell_frame` + `_shell_pressure_per_node`). The dual type comes from ForwardDiff
+through the package extension `AsapForwardDiffExt`; without `using ForwardDiff` these
+functions throw.
 
-Scope of this round (Asap/docs/derivatives_plan.md §2.4 pieces 2–4):
-- parameters that enter K: node coordinates, frame section properties
-  (E, G, A, Ix, Iy, J, Ay, Az) per element, ShellTri3 thickness and E per element,
-  and (for `condense_floor_tangent` only) the membrane stiffness factor α;
-- loads: fixed nodal loads only (`NodeForce`, `NodeMoment`), dF/dp = 0. Every other
-  load type (element loads, area loads) depends on geometry or section and throws.
+Scope (Asap/docs/derivatives_plan.md §2.4 pieces 2–4, and §3):
+- parameters: node coordinates, frame section properties (E, G, A, Ix, Iy, J, Ay, Az)
+  per element, ShellTri3 thickness and E per element, load magnitudes, and (for
+  `condense_floor_tangent` only) the membrane stiffness factor α;
+- loads: every Asap load type (see `_dF_load`), with the exceptions that throw an
+  `ArgumentError` naming the load: an `AreaLoad` distributed to beams under a seed that
+  moves one of its shell or beam nodes (its tributary split is not differentiable
+  here), a `SelfWeight` load under a thickness seed that is not uniform over its shells,
+  and a magnitude seed on a tributary load whose pressure is zero.
 
 Reference: the implicit-function derivative of a linear system (e.g. Haftka &
 Gürdal, "Elements of Structural Optimization", 3rd ed., §7.2, direct and adjoint
-methods). The formulas above are that result with dF/dp = 0.
+methods).
 =#
 
 const _FRAME_SEED_KEYS = (:E, :G, :A, :Ix, :Iy, :J, :Ay, :Az)
@@ -45,7 +51,7 @@ const _SHELL_SEED_UNITS = (u"m", u"Pa")
 const _SHELL_SEED_TO_SI = (to_meters, to_pascals)
 
 """
-    ParameterSeed(; nodes = (), frames = (), shells = (), factor = 0.0)
+    ParameterSeed(; nodes = (), frames = (), shells = (), loads = (), factor = 0.0)
 
 One design parameter p, given as the derivative of the model inputs with respect to
 p at the current design (a direction in input space). Seeds are Unitful quantities:
@@ -60,9 +66,16 @@ plain number or a wrong dimension throws.
   keys from `(:E, :G, :A, :Ix, :Iy, :J, :Ay, :Az)`: pressures for E and G, areas for A,
   Ay and Az, length⁴ for Ix, Iy and J. Seeded per element (not per `Section`: `Section`
   is immutable, so equal sections are indistinguishable); a section group is a list of
-  its elements. `G` is a separate property: seeding `E` does not move `G`.
+  its elements. `G` is a separate property: seeding `E` does not move `G`. `A` also
+  moves the element's `GravityLoad`s (w = ρ A g).
 - `shells`: `shell => (; thickness = …, E = …)` for `ShellTri3` elements: a length and
-  a pressure.
+  a pressure. A thickness seed also moves a `SelfWeight` load on the shell (uniform
+  thickness only, see `_dF_load`).
+- `loads`: `load => d(magnitude)/dp`, in the dimension of the load's magnitude:
+  `NodeForce`, `PointLoad`: a 3-vector of forces; `NodeMoment`: 3 moments; `LineLoad`:
+  3 forces per length; `GravityLoad`: an acceleration (its `factor`); `TributaryLoad`,
+  `AreaLoad`: a pressure. Geometry-dependent loads also move with `nodes`, `frames`
+  and `shells` seeds without being listed here.
 - `factor`: dα/dp for the floor membrane factor α (dimensionless, a plain `Real`); used
   by [`condense_floor_tangent`](@ref) only.
 
@@ -73,10 +86,11 @@ struct ParameterSeed
     nodes::Vector{Tuple{Node, NTuple{3, Float64}}}
     frames::Vector{Tuple{Element, NTuple{8, Float64}}}
     shells::Vector{Tuple{ShellTri3, NTuple{2, Float64}}}
+    loads::Vector{Tuple{AbstractLoad, NTuple{3, Float64}}}   # scalar magnitudes in slot 1
     factor::Float64
 end
 
-function ParameterSeed(; nodes = (), frames = (), shells = (), factor = 0.0)
+function ParameterSeed(; nodes = (), frames = (), shells = (), loads = (), factor = 0.0)
     ns = Tuple{Node, NTuple{3, Float64}}[]
     for pr in nodes
         v = pr.second
@@ -91,15 +105,46 @@ function ParameterSeed(; nodes = (), frames = (), shells = (), factor = 0.0)
     for pr in shells
         push!(ss, (pr.first, _named_seed(pr.second, _SHELL_SEED_KEYS, _SHELL_SEED_UNITS, _SHELL_SEED_TO_SI, "shell")))
     end
+    ls = Tuple{AbstractLoad, NTuple{3, Float64}}[]
+    for pr in loads
+        pr.first isa AbstractLoad || throw(ArgumentError(
+            "ParameterSeed: a `loads` seed must name a load; got $(typeof(pr.first))."))
+        push!(ls, (pr.first, _load_seed(pr.first, pr.second)))
+    end
     factor isa Real || throw(ArgumentError("ParameterSeed: `factor` (dα/dp) is dimensionless; give a plain number, got $factor."))
     allunique(objectid(first(x)) for x in ns) || throw(ArgumentError("ParameterSeed: a node is listed more than once."))
     allunique(objectid(first(x)) for x in fs) || throw(ArgumentError("ParameterSeed: a frame element is listed more than once."))
     allunique(objectid(first(x)) for x in ss) || throw(ArgumentError("ParameterSeed: a shell element is listed more than once."))
-    seed = ParameterSeed(ns, fs, ss, Float64(factor))
+    allunique(objectid(first(x)) for x in ls) || throw(ArgumentError("ParameterSeed: a load is listed more than once."))
+    seed = ParameterSeed(ns, fs, ss, ls, Float64(factor))
     all(isfinite, (seed.factor, (v for x in ns for v in x[2])..., (v for x in fs for v in x[2])...,
-                   (v for x in ss for v in x[2])...)) ||
+                   (v for x in ss for v in x[2])..., (v for x in ls for v in x[2])...)) ||
         throw(ArgumentError("ParameterSeed: seeds must be finite."))
     return seed
+end
+
+# Magnitude seed of each load type: (unit, SI converter, number of components).
+_load_seed_spec(::NodeForce) = (u"N", to_newtons, 3)
+_load_seed_spec(::NodeMoment) = (u"N*m", to_newton_meters, 3)
+_load_seed_spec(::PointLoad) = (u"N", to_newtons, 3)
+_load_seed_spec(::LineLoad) = (u"N/m", to_newtons_per_meter, 3)
+_load_seed_spec(::GravityLoad) = (u"m/s^2", to_m_per_s2, 1)
+_load_seed_spec(::TributaryLoad) = (u"Pa", to_pascals, 1)
+_load_seed_spec(::AreaLoad) = (u"Pa", to_pascals, 1)
+_load_seed_spec(load::AbstractLoad) = throw(ArgumentError(
+    "ParameterSeed: magnitude seeds are not implemented for a $(nameof(typeof(load)))."))
+
+function _load_seed(load::AbstractLoad, v)
+    unit, to_si, n = _load_seed_spec(load)
+    what = "$(nameof(typeof(load))) magnitude"
+    if n == 1
+        (v isa AbstractVector || v isa Tuple) && throw(ArgumentError(
+            "ParameterSeed: the $what seed is one quantity with the dimension of $unit; got $v."))
+        return (_seed_si(v, unit, to_si, what, :value), 0.0, 0.0)
+    end
+    (v isa Union{AbstractVector, Tuple} && length(v) == 3) || throw(ArgumentError(
+        "ParameterSeed: the $what seed needs 3 components with the dimension of $unit; got $v."))
+    return ntuple(c -> _seed_si(v[c], unit, to_si, what, (:x, :y, :z)[c]), 3)
 end
 
 """One seed component in SI: `x` must be a Quantity with the dimension of `unit`."""
@@ -147,11 +192,13 @@ struct _SeedIndex
     nodes::IdDict{Node, NTuple{3, Float64}}
     frames::IdDict{Element, NTuple{8, Float64}}
     shells::IdDict{ShellTri3, NTuple{2, Float64}}
+    loads::IdDict{AbstractLoad, NTuple{3, Float64}}
 end
 _SeedIndex(s::ParameterSeed) = _SeedIndex(
     IdDict{Node, NTuple{3, Float64}}(x[1] => x[2] for x in s.nodes),
     IdDict{Element, NTuple{8, Float64}}(x[1] => x[2] for x in s.frames),
-    IdDict{ShellTri3, NTuple{2, Float64}}(x[1] => x[2] for x in s.shells))
+    IdDict{ShellTri3, NTuple{2, Float64}}(x[1] => x[2] for x in s.shells),
+    IdDict{AbstractLoad, NTuple{3, Float64}}(x[1] => x[2] for x in s.loads))
 
 const _ZERO3 = (0.0, 0.0, 0.0)
 _seed_of(idx::_SeedIndex, n::Node) = get(idx.nodes, n, _ZERO3)
@@ -239,9 +286,27 @@ end
 # (dK_e/dp) u_e per element
 # -----------------------------------------------------------------------------
 
+"""End positions of a frame element (metres) as dual numbers carrying the node seeds.
+Throws for a transverse move of a member along global Y, whose local axes are not
+differentiable there."""
+function _frame_dual_ends(el::Element, idx::_SeedIndex)
+    dxs = _seed_of(idx, el.nodeStart); dxe = _seed_of(idx, el.nodeEnd)
+    xs = _node_position_m(el.nodeStart); xe = _node_position_m(el.nodeEnd)
+    d = xe .- xs
+    if _frame_Y_aligned(d ./ norm(d))
+        # Along global Y the local axes are set by sign(x_y) alone (see `_frame_Λ`), so a
+        # transverse move of one end rotates the member with no derivative of its axes.
+        dd = collect(dxe .- dxs)
+        norm(cross(dd, d)) <= 1e-12 * norm(dd) * norm(d) || throw(ArgumentError(
+            "sensitivity: frame element (id :$(el.id)) lies along global Y, where its " *
+            "local axes are not differentiable for a transverse move of its ends; only " *
+            "moves along the member are supported."))
+    end
+    return _tangent_number.(xs, collect(dxs)), _tangent_number.(xe, collect(dxe))
+end
+
 """(dK_e/dp)·u_e of a frame element (12-vector) for a seed that touches it."""
 function _dK_u_element(el::Element, idx::_SeedIndex, u::AbstractVector{Float64})
-    dxs = _seed_of(idx, el.nodeStart); dxe = _seed_of(idx, el.nodeEnd)
     dpr = get(idx.frames, el, ntuple(_ -> 0.0, 8))
     props = _frame_section_props(el)
     for k in 1:8
@@ -256,18 +321,7 @@ function _dK_u_element(el::Element, idx::_SeedIndex, u::AbstractVector{Float64})
             "sensitivity: frame element (id :$(el.id)) seeds a shear area while Ay or Az is " *
             "infinite, so the element is Bernoulli–Euler and ignores both shear areas; the " *
             "derivative would be a silent zero."))
-    xs = _node_position_m(el.nodeStart); xe = _node_position_m(el.nodeEnd)
-    d = xe .- xs
-    if _frame_Y_aligned(d ./ norm(d))
-        # Along global Y the local axes are set by sign(x_y) alone (see `_frame_Λ`), so a
-        # transverse move of one end rotates the member with no derivative of its axes.
-        dd = collect(dxe .- dxs)
-        norm(cross(dd, d)) <= 1e-12 * norm(dd) * norm(d) || throw(ArgumentError(
-            "sensitivity: frame element (id :$(el.id)) lies along global Y, where its " *
-            "local axes are not differentiable for a transverse move of its ends; only " *
-            "moves along the member are supported."))
-    end
-    Xs = _tangent_number.(xs, collect(dxs)); Xe = _tangent_number.(xe, collect(dxe))
+    Xs, Xe = _frame_dual_ends(el, idx)
     P = ntuple(k -> _tangent_number(props[k], dpr[k]), 8)
     Kd = _frame_K_global(el, Xs, Xe, P...)
     _check_primal_K(Kd, el.K, "frame element (id :$(el.id))")
@@ -276,27 +330,267 @@ end
 
 """(dK_e/dp)·u_e of a ShellTri3 (18-vector) for a seed that touches it."""
 function _dK_u_element(el::ShellTri3, idx::_SeedIndex, u::AbstractVector{Float64})
-    dX = map(n -> _seed_of(idx, n), el.nodes)
     ds = get(idx.shells, el, (0.0, 0.0))
-    X = [_tangent_number(to_meters(el.nodes[a].position[c]), dX[a][c]) for a in 1:3, c in 1:3]
-    Kd = _shell_K_global(el, X, _tangent_number(el.thickness, ds[1]), _tangent_number(el.E, ds[2]))
+    Kd = _shell_K_global(el, _shell_dual_coords(el, idx), _tangent_number(el.thickness, ds[1]),
+                         _tangent_number(el.E, ds[2]))
     _check_primal_K(Kd, el.K, "shell element (id :$(el.id))")
     return _tangent_part.(Kd * u[el.globalID])
 end
+
+"""Node coordinates of a shell (3×3, row = node, metres) as dual numbers carrying the
+node seeds."""
+_shell_dual_coords(el::ShellElement, idx::_SeedIndex) =
+    [_tangent_number(Float64(to_meters(el.nodes[a].position[c])), _seed_of(idx, el.nodes[a])[c])
+     for a in 1:3, c in 1:3]
 
 """Element types without a generic kernel: touching one is an error."""
 _dK_u_element(el::AbstractElement, ::_SeedIndex, ::AbstractVector{Float64}) = throw(ArgumentError(
     "sensitivity: the parameter moves a node of a $(typeof(el)) (id :$(el.id)); " *
     "derivatives are implemented for Element and ShellTri3 only."))
 
+
+# -----------------------------------------------------------------------------
+# dF/dp per load
+# -----------------------------------------------------------------------------
+
+"""
+Which loads each seed target moves, built once per call from `model.loads`:
+`by_node` (a load whose nodal forces depend on the node's position), `by_frame` (a
+`GravityLoad` on the element: w = ρ A g), `by_shell` (a `SelfWeight` load on the
+shell: p = ρ t g), and each load's position.
+"""
+struct _LoadIndex
+    loads::Vector{AbstractLoad}
+    pos::IdDict{AbstractLoad, Int}
+    by_node::IdDict{Node, Vector{Int}}
+    by_frame::IdDict{Element, Vector{Int}}
+    by_shell::IdDict{ShellElement, Vector{Int}}
+end
+
+_push_dep!(d::IdDict, key, k::Int) = push!(get!(() -> Int[], d, key), k)
+
+function _LoadIndex(loads)
+    ls = AbstractLoad[loads...]
+    idx = _LoadIndex(ls, IdDict{AbstractLoad, Int}(), IdDict{Node, Vector{Int}}(),
+                     IdDict{Element, Vector{Int}}(), IdDict{ShellElement, Vector{Int}}())
+    for (k, load) in enumerate(ls)
+        idx.pos[load] = k
+        _index_load!(idx, load, k)
+    end
+    return idx
+end
+
+_index_load!(::_LoadIndex, ::NodeLoad, ::Int) = nothing
+function _index_load!(idx::_LoadIndex, load::ElementLoad, k::Int)
+    el = load.element
+    _push_dep!(idx.by_node, el.nodeStart, k); _push_dep!(idx.by_node, el.nodeEnd, k)
+    (load isa GravityLoad && el isa Element) && _push_dep!(idx.by_frame, el, k)
+    return nothing
+end
+function _index_load!(idx::_LoadIndex, load::AreaLoad, k::Int)
+    for sh in load.shells, n in sh.nodes
+        _push_dep!(idx.by_node, n, k)
+    end
+    if load.distribute_to isa Symbol
+        load._selfweight && foreach(sh -> _push_dep!(idx.by_shell, sh, k), load.shells)
+    else
+        for el in [load.distribute_to; load.interior_beams]
+            _push_dep!(idx.by_node, el.nodeStart, k); _push_dep!(idx.by_node, el.nodeEnd, k)
+        end
+    end
+    return nothing
+end
+_index_load!(::_LoadIndex, load::AbstractLoad, k::Int) = throw(ArgumentError(
+    "sensitivity: load $k is a $(nameof(typeof(load))), whose dF/dp is not implemented."))
+
+"""Throw unless every load the seed names is in the model; return the loads the seed
+moves (sorted positions), each once."""
+function _touched_loads(lidx::_LoadIndex, s::ParameterSeed)
+    ks = Int[]
+    for (ld, _) in s.loads
+        k = get(lidx.pos, ld, 0)
+        k == 0 && throw(ArgumentError(
+            "ParameterSeed: a seeded $(nameof(typeof(ld))) is not a load of the model."))
+        push!(ks, k)
+    end
+    for (n, dx) in s.nodes
+        dx == _ZERO3 || append!(ks, get(lidx.by_node, n, Int[]))
+    end
+    for (e, dpr) in s.frames
+        dpr[3] == 0 || append!(ks, get(lidx.by_frame, e, Int[]))      # A → GravityLoad
+    end
+    for (e, ds) in s.shells
+        ds[1] == 0 || append!(ks, get(lidx.by_shell, e, Int[]))       # t → SelfWeight
+    end
+    return unique!(sort!(ks))
+end
+
+"""Relative tolerance of the stored-vs-recomputed load check (as `_SENS_PRIMAL_RTOL`)."""
+function _check_primal_load(gd, prod, what)
+    gv = _tangent_value.(gd)
+    norm(gv .- prod) <= _SENS_PRIMAL_RTOL * norm(prod) || throw(ArgumentError(
+        "sensitivity: the nodal forces of $what do not match its element's current " *
+        "geometry and section (relative difference $(norm(gv .- prod) / norm(prod))). " *
+        "Re-process and re-solve the model after changing it."))
+    return nothing
+end
+
+const _ZERO_LOAD_SEED = (0.0, 0.0, 0.0)
+
+"""
+    _element_load_global(load::ElementLoad, xs, xe, A, mag) -> 12-vector
+
+Global nodal-force vector Rᵀ q of an element load (what the assembly adds to `Pf`) from
+the end positions `xs`, `xe` of its element (metres), its section area `A` (used by
+`GravityLoad` only) and the load magnitude `mag`: the 3-vector `value` in SI for
+`LineLoad` and `PointLoad`, the acceleration `factor` for `GravityLoad`, the pressure
+for `TributaryLoad`. Roll, release, position, widths, breakpoints and direction come
+from the load and its element. Generic in the number type: the same kernels as
+`q(load)` (`_frame_geometry`, `_q_local_udl` / `_q_local_point` / `_q_local_trib`,
+`_q_release`, `_fill_R12!`).
+"""
+function _element_load_global(load::ElementLoad{R}, xs::AbstractVector, xe::AbstractVector,
+                              A, mag) where {R}
+    el = load.element
+    L, LCS, Λ = _frame_geometry(xs, xe, el.Ψ)
+    R3 = [Λ[1] Λ[2] Λ[3]; Λ[4] Λ[5] Λ[6]; Λ[7] Λ[8] Λ[9]]
+    q = _q_release(R, _q_local_of(load, L, LCS, R3, A, mag), L)
+    T = promote_type(typeof(L), eltype(q))
+    return transpose(_fill_R12!(zeros(T, 12, 12), Λ)) * q
+end
+
+_q_local_of(::LineLoad, L, LCS, R3, A, w) = _q_local_udl(L, LCS, R3, w)
+_q_local_of(load::GravityLoad, L, LCS, R3, A, g) =
+    _q_local_udl(L, LCS, R3, _gravity_w(Float64(to_kg_per_m3(load.element.section.ρ)), A, g))
+_q_local_of(load::PointLoad, L, LCS, R3, A, P) = _q_local_point(L, LCS, R3, P, load.position)
+_q_local_of(load::TributaryLoad, L, LCS, R3, A, p) =
+    _q_local_trib(L, R3, load.positions, load._widths_m .* p, load.direction)
+
+"""Load magnitude in SI, in the form `_element_load_global` takes."""
+_load_magnitude(load::LineLoad) = [Float64(to_newtons_per_meter(v)) for v in load.value]
+_load_magnitude(load::PointLoad) = [Float64(to_newtons(v)) for v in load.value]
+_load_magnitude(load::GravityLoad) = Float64(to_m_per_s2(load.factor))
+_load_magnitude(load::TributaryLoad) = load._pressure_Pa
+
+_dual_magnitude(m::AbstractVector, dm) = [_tangent_number(m[c], dm[c]) for c in 1:3]
+_dual_magnitude(m::Float64, dm) = _tangent_number(m, dm[1])
+
+"""
+Calls `f(globalID, dF_e/dp)` for an element load: dF = −d(Rᵀ q)/dp (F = P − Pf), from
+one dual evaluation of `_element_load_global` at the element's end positions, section
+area and the load's magnitude, each carrying its seed.
+"""
+function _dF_load(f, load::ElementLoad, idx::_SeedIndex, dm)
+    el = load.element
+    el isa Element || throw(ArgumentError(
+        "sensitivity: a $(nameof(typeof(load))) on a $(typeof(el)) (id :$(el.id)); " *
+        "load derivatives are implemented for loads on Element only."))
+    mag = _load_magnitude(load)
+    (load isa TributaryLoad && dm[1] != 0 && mag == 0) && throw(ArgumentError(
+        "sensitivity: a magnitude seed on a TributaryLoad (element id :$(el.id)) whose " *
+        "pressure is zero: its fixed-end forces skip zero-intensity segments, so the " *
+        "derivative is not available. Give the load a nonzero pressure."))
+    Xs, Xe = _frame_dual_ends(el, idx)
+    A = _tangent_number(_frame_section_props(el)[3], get(idx.frames, el, ntuple(_ -> 0.0, 8))[3])
+    gd = _element_load_global(load, Xs, Xe, A, _dual_magnitude(mag, dm))
+    _check_primal_load(gd, transpose(el.R) * q(load), "a $(nameof(typeof(load))) on element (id :$(el.id))")
+    f(el.globalID, .-_tangent_part.(gd))
+    return nothing
+end
+
+"""
+Calls `f(globalIDs, dF/dp)` for an `AreaLoad`.
+
+- Distributed to shell nodes (`:nodes`): each node of each shell gets
+  `p·area/nnodes` along the load direction (`_shell_pressure_per_node`, as the
+  assembly), with the area from `_shell_frame` at dual node coordinates and p carrying
+  the magnitude seed. A `SelfWeight` load has p = ρ t g of `shells[1]` (fixed at
+  construction); under a thickness seed dp = p·dt/t, which is the self-weight
+  derivative only when every shell of the load has the same t and ρ and the seed moves
+  every t by the same dt: anything else throws.
+- Distributed to beams: dF/dp from the magnitude seed through the cached tributary
+  loads (`_q_local_trib`). A seed that moves a node of its shells or beams throws: the
+  tributary widths come from the straight-skeleton / one-way partition
+  (`src/Tributary`), which is not differentiated here.
+"""
+function _dF_load(f, load::AreaLoad, idx::_SeedIndex, dm)
+    p0 = Float64(to_pascals(load.pressure))
+    if !(load.distribute_to isa Symbol)
+        moved = any(_seed_of(idx, n) != _ZERO3 for sh in load.shells for n in sh.nodes) ||
+                any(_seed_of(idx, n) != _ZERO3 for el in [load.distribute_to; load.interior_beams]
+                    for n in (el.nodeStart, el.nodeEnd))
+        moved && throw(ArgumentError(
+            "sensitivity: the parameter moves a node of an AreaLoad (id :$(load.id)) " *
+            "distributed to beams. Its tributary widths come from the straight-skeleton / " *
+            "one-way partition (src/Tributary), whose derivative is not implemented."))
+        load._tributary_loads === nothing && throw(ArgumentError(
+            "sensitivity: the AreaLoad (id :$(load.id)) has no tributary split yet; solve! the model first."))
+        for tl in load._tributary_loads
+            _dF_load(f, tl, idx, dm)
+        end
+        return nothing
+    end
+    dp = dm[1]
+    if load._selfweight
+        dts = [get(idx.shells, sh, (0.0, 0.0))[1] for sh in load.shells]
+        if any(!=(0), dts)
+            sh1 = load.shells[1]
+            uniform = all(sh -> sh.thickness == sh1.thickness && sh.ρ == sh1.ρ, load.shells) &&
+                      all(==(dts[1]), dts)
+            uniform || throw(ArgumentError(
+                "sensitivity: a thickness seed on a SelfWeight load (id :$(load.id)) whose " *
+                "shells do not all have the same thickness and density, or which does not " *
+                "move every thickness by the same amount. SelfWeight's pressure is ρ·t·g of " *
+                "its first shell, so its derivative is defined only for a uniform slab."))
+            dp += p0 * dts[1] / sh1.thickness       # p = (ρ g) t, linear in t
+        end
+    end
+    P = _tangent_number(p0, dp)
+    for sh in load.shells
+        (dp == 0 && all(n -> _seed_of(idx, n) == _ZERO3, sh.nodes)) && continue
+        fd = _shell_pressure_node_force(_shell_dual_coords(sh, idx), P, load.direction)
+        fp = _shell_pressure_per_node(p0, sh.area, length(sh.nodes)) .* collect(load.direction)
+        _check_primal_load(fd, fp, "an AreaLoad (id :$(load.id)) on shell element (id :$(sh.id))")
+        v = _tangent_part.(fd)
+        for n in sh.nodes
+            f(view(n.globalID, 1:3), v)
+        end
+    end
+    return nothing
+end
+
+"""
+    _shell_pressure_node_force(X, p, direction) -> 3-vector
+
+Force on each node of a flat triangle with node coordinates `X` (3×3, row = node,
+metres) under pressure `p` along `direction`: `_shell_pressure_per_node(p, area, 3)`
+with the area of `_shell_frame(X)`, the quantity the `AreaLoad` assembly adds at each
+shell node. Generic in the number type.
+"""
+function _shell_pressure_node_force(X::AbstractMatrix, p, direction)
+    _, _, Ae = _shell_frame(X)
+    fpn = _shell_pressure_per_node(p, Ae, 3)
+    return [fpn * d for d in direction]
+end
+
+"""Fixed nodal loads: only a magnitude seed moves them."""
+function _dF_load(f, load::NodeForce, idx::_SeedIndex, dm)
+    f(view(load.node.globalID, 1:3), collect(dm))
+    return nothing
+end
+function _dF_load(f, load::NodeMoment, idx::_SeedIndex, dm)
+    f(view(load.node.globalID, 4:6), collect(dm))
+    return nothing
+end
+
 _sens_elements(m::Model) = AbstractElement[m.frame_elements; m.shell_elements]
 _sens_elements(m::ShellModel) = AbstractElement[m.elements...]
 
 """
-Calls `f(globalID, (dK_e/dp)·u_e)` for each element seed `s` touches; together these
-are Σ_e L_eᵀ (dK_e/dp) u_e.
+Calls `f(globalIDs, v)` for each element and load seed `s` touches; together the `v`
+are dF/dp − (dK/dp) u = Σ_loads dF_l/dp − Σ_e L_eᵀ (dK_e/dp) u_e.
 """
-function _foreach_dK_u(f, ctx::_SensContext, s::ParameterSeed, u::Vector{Float64})
+function _foreach_rhs(f, ctx::_SensContext, lidx::_LoadIndex, s::ParameterSeed, u::Vector{Float64})
     s.factor == 0 || throw(ArgumentError(
         "ParameterSeed: `factor` (the floor membrane factor α) applies to " *
         "condense_floor_tangent only; it is not a model parameter."))
@@ -304,24 +598,16 @@ function _foreach_dK_u(f, ctx::_SensContext, s::ParameterSeed, u::Vector{Float64
     idx = _SeedIndex(s)
     for k in ks
         el = ctx.elems[k]
-        f(el.globalID, _dK_u_element(el, idx, u))
+        f(el.globalID, .-_dK_u_element(el, idx, u))
+    end
+    for k in _touched_loads(lidx, s)
+        load = lidx.loads[k]
+        _dF_load(f, load, idx, get(idx.loads, load, _ZERO_LOAD_SEED))
     end
     return nothing
 end
 
-"""Throw for any load whose dF/dp is not implemented (every load but fixed nodal ones)."""
-function _check_sensitivity_loads(model)
-    for (k, load) in enumerate(model.loads)
-        (load isa NodeForce || load isa NodeMoment) && continue
-        throw(ArgumentError(
-            "sensitivity: load $k is a $(nameof(typeof(load))). Its nodal forces depend on " *
-            "geometry or section (dF/dp ≠ 0), which is not implemented; only fixed nodal " *
-            "loads (NodeForce, NodeMoment) are supported."))
-    end
-    return nothing
-end
-
-"""The factorization held by a solved model, its solution `model.u`, and the context."""
+"""The factorization held by a solved model, its solution `model.u`, and the contexts."""
 function _sensitivity_state(model)
     _require_tangent_backend()
     model.processed || throw(ArgumentError("sensitivity: process! and solve! the model first."))
@@ -335,8 +621,7 @@ function _sensitivity_state(model)
         "reduced system; not supported."))
     length(model.u) == model.nDOFs || throw(ArgumentError(
         "sensitivity: model.u has no solution for the current DOFs; call solve!(model) first."))
-    _check_sensitivity_loads(model)
-    return fact, model.u, _SensContext(model.nodes, _sens_elements(model))
+    return fact, model.u, _SensContext(model.nodes, _sens_elements(model)), _LoadIndex(model.loads)
 end
 
 """
@@ -345,23 +630,27 @@ end
 Tangent-mode sensitivities du/dp of a solved `Model` or `ShellModel`: column j is
 du/dp_j over all `nDOFs` (zero on fixed DOFs), from
 
-    K du/dp_j = dF/dp_j − (dK/dp_j) u,     dF/dp_j = 0 (fixed nodal loads).
+    K du/dp_j = dF/dp_j − (dK/dp_j) u,
+
+with F = P − Pf over `model.loads` (nodal loads and the fixed-end forces of element
+loads).
 
 The result is the derivative of the last-solved state: u is `model.u` and K is the
 factorization `solve!` left in the model (one multi-RHS back-substitution; no new
 factorisation). Each element a seed touches is checked against its current geometry
 and properties; no other element is checked, so after any change to the model,
 re-process and re-solve before calling this. Requires `using ForwardDiff`. Throws for
-loads other than `NodeForce`/`NodeMoment`, for seeds that name objects not in the
-model, for seeds on unsupported elements, and if a seeded element's stored stiffness
-does not match its current geometry and properties.
+the unsupported load cases listed in `_dF_load` (each names the load), for seeds that
+name objects not in the model, for seeds on unsupported elements, and if a seeded
+element's stored stiffness or a moved load's nodal forces do not match the current
+geometry and properties.
 """
 function displacement_tangent(model::Union{Model, ShellModel}, seeds::AbstractVector{ParameterSeed})
-    fact, u, ctx = _sensitivity_state(model)
+    fact, u, ctx, lidx = _sensitivity_state(model)
     rhs = zeros(model.nDOFs, length(seeds))
     for (j, s) in enumerate(seeds)
-        _foreach_dK_u(ctx, s, u) do gid, v
-            @views rhs[gid, j] .-= v                  # dF/dp − (dK/dp) u with dF/dp = 0
+        _foreach_rhs(ctx, lidx, s, u) do gid, v
+            @views rhs[gid, j] .+= v                  # dF/dp − (dK/dp) u
         end
     end
     free = model.freeDOFs
@@ -376,11 +665,11 @@ end
 Adjoint-mode sensitivities of a scalar output J(u) of a solved `Model` or `ShellModel`:
 entry j is the part of dJ/dp_j that flows through u,
 
-    K λ = ∂J/∂u,      dJ/dp_j = λᵀ (dF/dp_j − (dK/dp_j) u),     dF/dp_j = 0,
+    K λ = ∂J/∂u,      dJ/dp_j = λᵀ (dF/dp_j − (dK/dp_j) u),
 
 with one back-substitution for λ on the model's factor (K is symmetric), and
-λᵀ (dK/dp_j) u accumulated element by element, Σ_e λ_eᵀ (dK_e/dp_j) u_e, over the
-elements seed j touches. `dJdu` is ∂J/∂u over all `nDOFs`; its fixed-DOF entries do not
+λᵀ (dF/dp_j − (dK/dp_j) u) accumulated element by element and load by load over the
+elements and loads seed j touches. `dJdu` is ∂J/∂u over all `nDOFs`; its fixed-DOF entries do not
 matter (u is fixed there). An explicit dependence of J on p (∂J/∂p) is not included:
 add it. Same state, requirements and errors as [`displacement_tangent`](@ref).
 """
@@ -388,15 +677,15 @@ function displacement_adjoint(model::Union{Model, ShellModel}, dJdu::AbstractVec
                               seeds::AbstractVector{ParameterSeed})
     length(dJdu) == model.nDOFs || throw(DimensionMismatch(
         "displacement_adjoint: dJdu has length $(length(dJdu)); the model has $(model.nDOFs) DOFs."))
-    fact, u, ctx = _sensitivity_state(model)
+    fact, u, ctx, lidx = _sensitivity_state(model)
     free = model.freeDOFs
     λ = zeros(model.nDOFs)                            # zero on fixed DOFs
     λ[free] = fact \ Vector{Float64}(dJdu[free])
     out = zeros(length(seeds))
     for (j, s) in enumerate(seeds)
         acc = Ref(0.0)
-        _foreach_dK_u(ctx, s, u) do gid, v
-            acc[] -= dot(view(λ, gid), v)
+        _foreach_rhs(ctx, lidx, s, u) do gid, v
+            acc[] += dot(view(λ, gid), v)
         end
         out[j] = acc[]
     end
@@ -475,6 +764,7 @@ function condense_floor_tangent(fc::FloorCondensation, elements::AbstractVector,
     out = Vector{Matrix{Float64}}(undef, length(seeds))
     for (j, s) in enumerate(seeds)
         isempty(s.frames) || throw(ArgumentError("condense_floor_tangent: frame seeds do not apply to a floor."))
+        isempty(s.loads) || throw(ArgumentError("condense_floor_tangent: load seeds do not apply to a floor stiffness."))
         ks = _touched_elements(ctx, s, "floor")
         idx = _SeedIndex(s)
         for (nd, dx) in s.nodes
