@@ -13,9 +13,17 @@ parameters of different kinds: column E and G, one beam's Ix, the beams' Ay, sla
 thickness and E, the slab centre's height, and one corner's y (moves a column top,
 two beams and the slab).
 
+The tangent on this model is also checked end to end against finite differences of
+the full Float64 solve (`_aj_model(p).model.u`) for all eight parameters.
+
 Tolerances (ENGINEERING JUDGMENT, not from a code):
 - adjoint vs tangent: rtol = 1e-8. Both are exact; they differ only in the order of
   operations, cᵀ (K⁻¹ r) vs (K⁻¹ c)ᵀ r, i.e. by round-off of order eps·cond(K_ff).
+- tangent vs FD: rtol = 1e-6 (2-norm over the whole du column). Reference: central
+  differences D(h) at relative step h = 1e-3, Richardson-extrapolated,
+  R(h) = (4 D(h/2) − D(h)) / 3, truncation O(h⁴) ≈ 1e-12 relative and round-off
+  ≈ eps/h ≈ 1e-13 relative (times conditioning). The reference is accepted only if
+  R(h) and R(h/2) agree to rtol = 1e-7.
 =#
 
 using Test
@@ -26,6 +34,9 @@ using Random
 using Unitful
 
 const _AJ_RTOL = 1e-8
+const _AJ_FD_RTOL = 1e-6
+const _AJ_FD_CONV_RTOL = 1e-7
+const _AJ_FD_STEP = 1e-3
 # (Ecol, Ix_beam1, t, z_centre, y_corner2, Ay_beams, Gcol, Eslab)
 const _AJ_P0 = (200e9, 8e-5, 0.15, 3.2, 0.5, 0.004, 80e9, 30e9)
 
@@ -96,4 +107,16 @@ end
     end
 
     @test_throws DimensionMismatch displacement_adjoint(m, c[1:end-1], seeds)
+
+    @testset "tangent vs Richardson FD, all eight parameters" begin
+        u_at(j, v) = _aj_model(ntuple(i -> i == j ? v : _AJ_P0[i], 8)).model.u
+        D(j, h) = (u_at(j, _AJ_P0[j] + h) .- u_at(j, _AJ_P0[j] - h)) ./ (2h)
+        R(j, h) = (4 .* D(j, h / 2) .- D(j, h)) ./ 3
+        for j in 1:8
+            h = _AJ_FD_STEP * abs(_AJ_P0[j])
+            r1 = R(j, h); r2 = R(j, h / 2)
+            @test isapprox(r1, r2; rtol = _AJ_FD_CONV_RTOL)          # converged reference
+            @test isapprox(du[:, j], r2; rtol = _AJ_FD_RTOL)
+        end
+    end
 end
