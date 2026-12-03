@@ -4,21 +4,26 @@ Generic element kernels (implicit differentiation, piece 1)
 
 The element stiffness kernels are generic in the number type, so a ForwardDiff dual
 input gives the exact derivative of the element stiffness. Each check compares
-dK_e/dp from one dual evaluation of the generic kernel with a central finite
-difference (FD) of the production Float64 path (`lcs!` → `R!` → `length!` →
-`global_K!` for frames, `process!` for shells, `_floor_element_K!` with a Float64
-workspace for the floor membrane). Using the production path as the FD reference also
-checks that the generic kernel computes the same stiffness as the assembly path; the
-primal values are compared directly too.
+dK_e/dp from one dual evaluation of the generic kernel (`_frame_K_global`,
+`_shell_K_global`, `_floor_element_K!`) with a central finite difference (FD) of the
+same generic kernel evaluated in BigFloat. Every FD check in this file (all frame
+properties and coordinates, all shell checks, the floor membrane kernel) uses that
+BigFloat reference.
 
-FD: central difference, relative step h = 1e-6·|p|. Tolerances (ENGINEERING
-JUDGMENT, not from a code):
-- dual vs FD, entrywise: |d − fd| ≤ 1e-6·|d| + 1e-8·max|d|. FD truncation is
-  ~h²·K'''/6 ≈ 1e-12 relative; FD round-off is ~eps·max|K|/h, i.e. ~1e-10 of the
-  largest derivative entry (K mixes large and small entries through the rotation, so
-  round-off in a small entry scales with the largest one). The absolute floor
-  1e-8·max|d| sits 100× above that round-off and 1e-6 relative sits far above the
-  truncation error.
+The generic kernels are checked against the production Float64 assembly path
+separately, on the primal stiffness: `lcs!` → `R!` → `length!` → `global_K!` for
+frames and `process!` for shells. The BigFloat reference runs the same generic kernel
+as the dual, so it cannot see a parameter the generic kernel drops or mishandles; the
+primal check is therefore made both at the design point and at every perturbed
+parameter value p·(1 + 1e-3), which ties the generic kernel's dependence on each
+parameter to the production path. (`_floor_element_K!` is itself the production floor
+kernel, called with a Float64 workspace by `_assemble_floor_membrane`.)
+
+FD reference: BigFloat with 256-bit precision, central difference, relative step
+h = 1e-20·|p|. Truncation is ~h²·K'''/6 ≈ 1e-40 relative and round-off is ~2⁻²⁵⁶/1e-20
+≈ 1e-57, so the reference is exact at Float64 resolution; it is rounded to Float64
+for the comparison. Tolerances (ENGINEERING JUDGMENT, not from a code):
+- dual vs FD, entrywise: |d − fd| ≤ 1e-6·|d| + 1e-8·max|d|.
 - generic vs production primal stiffness: ‖K_gen − K_prod‖ ≤ 1e-12·‖K_prod‖ (the two
   differ only in operation order: workspace `mul!` vs dense products, and the
   `0.5(K + Kᵀ)` symmetrisation of the release kernels).
@@ -32,11 +37,22 @@ using Unitful
 
 const _EK_RTOL = 1e-6
 const _EK_ATOL_REL = 1e-8
-const _EK_STEP = 1e-6
+const _EK_BIG_PREC = 256
+const _EK_BIG_STEP = "1e-20"
 const _EK_PRIMAL_RTOL = 1e-12
+const _EK_PRIMAL_BUMP = 1e-3   # relative parameter change for the perturbed primal check
 
-_ek_fd(f, p) = (h = _EK_STEP * abs(p); (f(p + h) .- f(p - h)) ./ (2h))
+"""Central FD of `f` at `p` in BigFloat (256 bits, relative step 1e-20), rounded to
+Float64. `f` must accept a BigFloat and stay in BigFloat."""
+function _ek_fd(f, p)
+    return setprecision(BigFloat, _EK_BIG_PREC) do
+        pb = BigFloat(p)
+        h = parse(BigFloat, _EK_BIG_STEP) * abs(pb)
+        Float64.((f(pb + h) .- f(pb - h)) ./ (2h))
+    end
+end
 _ek_close(d, fd) = all(abs.(d .- fd) .<= _EK_RTOL .* abs.(d) .+ _EK_ATOL_REL * maximum(abs, d))
+_ek_vec(t) = [t...]    # promoting vector (Float64 / Dual / BigFloat)
 
 # -----------------------------------------------------------------------------
 # Frame
@@ -63,17 +79,20 @@ function _ek_frame_K_prod(xs, xe, props; kw...)
 end
 
 """Check dK/dp of a frame element for every parameter: the 8 section properties and
-the 6 end-node coordinates."""
+the 6 end-node coordinates. Reference: the same generic kernel in BigFloat."""
 function _ek_check_frame(xs0, xe0, props0; kw...)
     el = _ek_frame_element(xs0, xe0, props0; kw...)
-    @test isapprox(Asap._frame_K_global(el, collect(xs0), collect(xe0), props0...),
-                   _ek_frame_K_prod(xs0, xe0, props0; kw...); rtol = _EK_PRIMAL_RTOL)
+    Kgen(xs, xe, props) = Asap._frame_K_global(el, _ek_vec(xs), _ek_vec(xe), props...)
+    @test isapprox(Kgen(xs0, xe0, props0), _ek_frame_K_prod(xs0, xe0, props0; kw...);
+                   rtol = _EK_PRIMAL_RTOL)
     for k in 1:8
         isfinite(props0[k]) || continue
         bump(p) = ntuple(i -> i == k ? p : props0[i], 8)
-        d = ForwardDiff.derivative(p -> Asap._frame_K_global(el, collect(xs0), collect(xe0), bump(p)...),
-                                   props0[k])
-        fd = _ek_fd(p -> _ek_frame_K_prod(xs0, xe0, bump(p); kw...), props0[k])
+        d = ForwardDiff.derivative(p -> Kgen(xs0, xe0, bump(p)), props0[k])
+        fd = _ek_fd(p -> Kgen(xs0, xe0, bump(p)), props0[k])
+        p1 = props0[k] * (1 + _EK_PRIMAL_BUMP)
+        @test isapprox(Kgen(xs0, xe0, bump(p1)), _ek_frame_K_prod(xs0, xe0, bump(p1); kw...);
+                       rtol = _EK_PRIMAL_RTOL)
         # Some releases ignore G, J, Ay, Az entirely: derivative and FD are both zero.
         if maximum(abs, fd) == 0
             @test maximum(abs, d) == 0
@@ -84,15 +103,18 @@ function _ek_check_frame(xs0, xe0, props0; kw...)
     for (which, x0) in ((:start, xs0), (:end, xe0)), c in 1:3
         x0[c] == 0 && continue   # relative step needs a nonzero coordinate
         bump(p) = ntuple(i -> i == c ? p : x0[i], 3)
-        xs(p) = which == :start ? collect(bump(p)) : collect(xs0)
-        xe(p) = which == :end ? collect(bump(p)) : collect(xe0)
-        d = ForwardDiff.derivative(p -> Asap._frame_K_global(el, xs(p), xe(p), props0...), x0[c])
-        fd = _ek_fd(p -> _ek_frame_K_prod(Tuple(xs(p)), Tuple(xe(p)), props0; kw...), x0[c])
+        xs(p) = which == :start ? bump(p) : xs0
+        xe(p) = which == :end ? bump(p) : xe0
+        d = ForwardDiff.derivative(p -> Kgen(xs(p), xe(p), props0), x0[c])
+        fd = _ek_fd(p -> Kgen(xs(p), xe(p), props0), x0[c])
+        p1 = x0[c] * (1 + _EK_PRIMAL_BUMP)
+        @test isapprox(Kgen(xs(p1), xe(p1), props0), _ek_frame_K_prod(xs(p1), xe(p1), props0; kw...);
+                       rtol = _EK_PRIMAL_RTOL)
         @test _ek_close(d, fd)
     end
 end
 
-@testset "Generic element kernels (dual dK_e/dp vs FD)" begin
+@testset "Generic element kernels (dual dK_e/dp vs BigFloat FD)" begin
     xs = (0.3, -0.2, 0.1); xe = (2.1, 1.4, 3.0)     # inclined: every direction cosine nonzero
 
     @testset "frame, fixed-fixed Timoshenko, inclined" begin
@@ -113,11 +135,12 @@ end
         # Along Y the local axes are fixed by sign(x_y) alone, so only a move along the
         # member is differentiable; the transverse case is rejected by the tangent driver.
         el = _ek_frame_element((0.0, 0.5, 0.0), (0.0, 3.5, 0.0), _EK_PROPS)
-        f(p) = Asap._frame_K_global(el, [0.0, 0.5, 0.0], [0.0, p, 0.0], _EK_PROPS...)
+        f(p) = Asap._frame_K_global(el, [0.0, 0.5, 0.0], _ek_vec((0.0, p, 0.0)), _EK_PROPS...)
         @test isapprox(f(3.5), _ek_frame_K_prod((0.0, 0.5, 0.0), (0.0, 3.5, 0.0), _EK_PROPS);
                        rtol = _EK_PRIMAL_RTOL)
-        @test _ek_close(ForwardDiff.derivative(f, 3.5),
-                        _ek_fd(p -> _ek_frame_K_prod((0.0, 0.5, 0.0), (0.0, p, 0.0), _EK_PROPS), 3.5))
+        @test _ek_close(ForwardDiff.derivative(f, 3.5), _ek_fd(f, 3.5))
+        p1 = 3.5 * (1 + _EK_PRIMAL_BUMP)
+        @test isapprox(f(p1), _ek_frame_K_prod((0.0, 0.5, 0.0), (0.0, p1, 0.0), _EK_PROPS); rtol = _EK_PRIMAL_RTOL)
     end
 
     # -------------------------------------------------------------------------
@@ -137,14 +160,19 @@ end
             el = ShellTri3(nodes, t0 * u"m", E0 * u"Pa", 0.2; membrane_only = mo)
             @test isapprox(Asap._shell_K_global(el, X0, t0, E0), shell_prod(X0, t0, E0; membrane_only = mo);
                            rtol = _EK_PRIMAL_RTOL)
-            @test _ek_close(ForwardDiff.derivative(t -> Asap._shell_K_global(el, X0, t, E0), t0),
-                            _ek_fd(t -> shell_prod(X0, t, E0; membrane_only = mo), t0))
-            @test _ek_close(ForwardDiff.derivative(E -> Asap._shell_K_global(el, X0, t0, E), E0),
-                            _ek_fd(E -> shell_prod(X0, t0, E; membrane_only = mo), E0))
+            ft(t) = Asap._shell_K_global(el, X0, t, E0)
+            fE(E) = Asap._shell_K_global(el, X0, t0, E)
+            @test _ek_close(ForwardDiff.derivative(ft, t0), _ek_fd(ft, t0))
+            @test _ek_close(ForwardDiff.derivative(fE, E0), _ek_fd(fE, E0))
+            b = 1 + _EK_PRIMAL_BUMP
+            @test isapprox(ft(t0 * b), shell_prod(X0, t0 * b, E0; membrane_only = mo); rtol = _EK_PRIMAL_RTOL)
+            @test isapprox(fE(E0 * b), shell_prod(X0, t0, E0 * b; membrane_only = mo); rtol = _EK_PRIMAL_RTOL)
             for i in 1:3, c in 1:3
                 Xp(p) = (X = Matrix{typeof(p)}(X0); X[i, c] = p; X)
-                @test _ek_close(ForwardDiff.derivative(p -> Asap._shell_K_global(el, Xp(p), t0, E0), X0[i, c]),
-                                _ek_fd(p -> shell_prod(Xp(p), t0, E0; membrane_only = mo), X0[i, c]))
+                fX(p) = Asap._shell_K_global(el, Xp(p), t0, E0)
+                @test _ek_close(ForwardDiff.derivative(fX, X0[i, c]), _ek_fd(fX, X0[i, c]))
+                p1 = X0[i, c] * (1 + _EK_PRIMAL_BUMP)
+                @test isapprox(fX(p1), shell_prod(Xp(p1), t0, E0; membrane_only = mo); rtol = _EK_PRIMAL_RTOL)
             end
         end
     end
@@ -155,9 +183,11 @@ end
         Xr = [0.0 0.0 0.0; 1.0 0.0 0.0; 1.0 1.0 0.0]
         nodes = Tuple(Node(collect(Xr[i, :]) .* u"m", :free) for i in 1:3)
         el = ShellTri3(nodes, t0 * u"m", E0 * u"Pa", 0.2)
+        @test isapprox(Asap._shell_K_global(el, Xr, t0, E0), shell_prod(Xr, t0, E0); rtol = _EK_PRIMAL_RTOL)
         Xp(p) = (X = Matrix{typeof(p)}(Xr); X[3, 1] = p; X)
-        @test _ek_close(ForwardDiff.derivative(p -> Asap._shell_K_global(el, Xp(p), t0, E0), 1.0),
-                        _ek_fd(p -> shell_prod(Xp(p), t0, E0), 1.0))
+        fX(p) = Asap._shell_K_global(el, Xp(p), t0, E0)
+        @test _ek_close(ForwardDiff.derivative(fX, 1.0), _ek_fd(fX, 1.0))
+        @test isapprox(fX(1.0 + _EK_PRIMAL_BUMP), shell_prod(Xp(1.0 + _EK_PRIMAL_BUMP), t0, E0); rtol = _EK_PRIMAL_RTOL)
     end
 
     # -------------------------------------------------------------------------
