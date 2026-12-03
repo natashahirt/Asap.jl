@@ -1,0 +1,174 @@
+# Asap speed benchmarks: the hot paths at representative sizes.
+#
+# Defines `SUITE::BenchmarkGroup` (the BenchmarkTools / PkgBenchmark convention) and
+# `run_suite()`, which tunes and runs it and returns one record per benchmark.
+# Everything is deterministic: the models are fixed grids and every random choice
+# uses `RNG_SEED`. Run through `compare.jl` (see README.md), never in GitHub CI.
+
+using Asap, BenchmarkTools, ForwardDiff, LinearAlgebra, Random, SparseArrays, Unitful
+
+const RNG_SEED = 20261203
+
+# One BLAS/CHOLMOD thread: multithreaded BLAS timings on a shared machine (and on
+# Apple's mixed performance/efficiency cores) vary far more than the 1-thread ones.
+BLAS.set_num_threads(1)
+
+# -----------------------------------------------------------------------------
+# Models
+# -----------------------------------------------------------------------------
+
+"""3D moment frame: (nx+1)(ny+1)(nz+1) nodes, base fixed; 4 m × 5 m bays, 3.5 m storeys.
+`frame_grid(12, 12, 8)` has 3848 elements and 8112 free DOFs."""
+function frame_grid(nx, ny, nz; ρ = 7850.0u"kg/m^3", lateral = 1e3u"N", gravity = -1e4u"N")
+    sec = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-4u"m^4", 5e-5u"m^4", 2e-5u"m^4", ρ)
+    nodes = Node[]
+    grid = Array{Node, 3}(undef, nx + 1, ny + 1, nz + 1)
+    for k in 0:nz, j in 0:ny, i in 0:nx
+        n = Node([4.0i * u"m", 5.0j * u"m", 3.5k * u"m"], k == 0 ? :fixed : :free)
+        push!(nodes, n); grid[i + 1, j + 1, k + 1] = n
+    end
+    els = Element[]
+    for k in 1:nz, j in 0:ny, i in 0:nx
+        push!(els, Element(grid[i + 1, j + 1, k], grid[i + 1, j + 1, k + 1], sec))
+        i < nx && push!(els, Element(grid[i + 1, j + 1, k + 1], grid[i + 2, j + 1, k + 1], sec))
+        j < ny && push!(els, Element(grid[i + 1, j + 1, k + 1], grid[i + 1, j + 2, k + 1], sec))
+    end
+    loads = Asap.AbstractLoad[NodeForce(grid[i, j, k], [lateral, 0.0u"N", gravity])
+                              for i in 1:(nx + 1), j in 1:(ny + 1), k in 2:(nz + 1)]
+    return Model(nodes, els, vec(loads))
+end
+
+"""Membrane-only floor plate, 0.25 m mesh, 2n² triangles; retained nodes on a 5 × 5 grid.
+`floor_mesh(48)` has 4608 triangles and 25 retained nodes."""
+function floor_mesh(n)
+    grid = [Node([(i - 1) * 0.25u"m", (j - 1) * 0.25u"m", 0.0u"m"], :free) for i in 1:(n + 1), j in 1:(n + 1)]
+    shells = ShellTri3[]
+    for i in 1:n, j in 1:n
+        a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
+        push!(shells, ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2; membrane_only = true))
+        push!(shells, ShellTri3((a, c, d), 0.2u"m", 30e9u"Pa", 0.2; membrane_only = true))
+    end
+    step = n ÷ 4
+    retained = [grid[i, j] for i in 1:step:(n + 1), j in 1:step:(n + 1)]
+    return shells, vec(retained)
+end
+
+"""Plate (membrane + bending), two opposite edges fixed, line load across the middle.
+`shell_plate(60)` has 7200 triangles."""
+function shell_plate(n)
+    grid = [Node([(i - 1) * 0.25u"m", (j - 1) * 0.25u"m", 0.0u"m"], (i == 1 || i == n + 1) ? :fixed : :free)
+            for i in 1:(n + 1), j in 1:(n + 1)]
+    shells = ShellTri3[]
+    for i in 1:n, j in 1:n
+        a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
+        push!(shells, ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2))
+        push!(shells, ShellTri3((a, c, d), 0.2u"m", 30e9u"Pa", 0.2))
+    end
+    loads = Asap.AbstractLoad[NodeForce(grid[n ÷ 2, j], [0.0u"N", 0.0u"N", -1e3u"N"]) for j in 1:(n + 1)]
+    return ShellModel(vec(grid), shells, loads)
+end
+
+"""One processed, inclined element per release type (inclined so `R` is a full rotation)."""
+function release_elements()
+    sec = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-4u"m^4", 5e-5u"m^4", 2e-5u"m^4")
+    out = Pair{Symbol, Element}[]
+    for rel in (:fixedfixed, :fixedfree, :freefixed, :freefree, :joist)
+        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
+        n2 = Node([3.0u"m", 4.0u"m", 2.0u"m"], :free)
+        el = Element(n1, n2, sec; release = rel)
+        m = Model([n1, n2], Element[el], Asap.AbstractLoad[NodeForce(n2, [1.0u"N", 0.0u"N", 0.0u"N"])])
+        process!(m)
+        push!(out, rel => el)
+    end
+    return out
+end
+
+# -----------------------------------------------------------------------------
+# Suite
+# -----------------------------------------------------------------------------
+
+const SUITE = BenchmarkGroup()
+
+let
+    # ---- frame (3848 elements) ------------------------------------------------
+    fm = frame_grid(12, 12, 8)
+    solve!(fm)
+    F = fm.P[fm.freeDOFs] - fm.Pf[fm.freeDOFs]
+    g = SUITE["frame"] = BenchmarkGroup()
+    g["process!"] = @benchmarkable process!($fm)
+    g["solve!(reprocess)"] = @benchmarkable solve!($fm; reprocess = true)
+    g["factorize!"] = @benchmarkable factorize!($fm)
+    g["backsub"] = @benchmarkable $(fm)._factorization \ $F setup = (factorize!($fm))
+
+    # ---- element kernels --------------------------------------------------------
+    k = SUITE["kernels"] = BenchmarkGroup()
+    for (rel, el) in release_elements()
+        k["global_K!($rel)"] = @benchmarkable Asap.global_K!($el)
+    end
+    k["R!(Element)"] = @benchmarkable Asap.R!($(last(first(release_elements()))))
+    sp_small = shell_plate(4); process!(sp_small)
+    k["R!(ShellTri3)"] = @benchmarkable Asap.R!($(sp_small.elements[1]))
+    k["global_K!(ShellTri3)"] = @benchmarkable Asap.global_K!($(sp_small.elements[1]))
+    k["process!(ShellTri3)"] = @benchmarkable process!($(sp_small.elements[1]))
+
+    # ---- shell (7200 triangles) -------------------------------------------------
+    sm = shell_plate(60)
+    solve!(sm)
+    Fs = sm.P[sm.freeDOFs]
+    s = SUITE["shell"] = BenchmarkGroup()
+    s["process!"] = @benchmarkable process!($sm)
+    s["factorize!"] = @benchmarkable factorize!($sm)
+    s["backsub"] = @benchmarkable $(sm)._factorization \ $Fs setup = (factorize!($sm))
+
+    # ---- floor condensation (4608 triangles, 25 retained nodes) -----------------
+    shells, retained = floor_mesh(48)
+    SUITE["floor"] = BenchmarkGroup()
+    SUITE["floor"]["condense_floor"] = @benchmarkable condense_floor($shells, $retained)
+
+    # ---- implicit derivatives on the solved frame --------------------------------
+    rng = Xoshiro(RNG_SEED)
+    els = fm.frame_elements
+    stories = [els[(j - 1) * 481 + 1:j * 481] for j in 1:8]          # 481 elements per storey
+    tseeds = ParameterSeed[ParameterSeed(frames = [e => (; E = 1.0u"Pa") for e in st]) for st in stories]
+    roof = [n for n in fm.nodes if ustrip(u"m", n.position[3]) ≈ 28.0]
+    push!(tseeds, ParameterSeed(nodes = [n => (1.0, 0.0, 0.0) .* u"m" for n in roof]))
+    push!(tseeds, ParameterSeed(frames = [e => (; Ix = 1.0u"m^4", Iy = 1.0u"m^4") for e in els[1:100]]))
+    @assert length(tseeds) == 10
+    pick = randperm(rng, length(els))[1:1000]
+    aseeds = ParameterSeed[ParameterSeed(frames = [els[i] => (; A = 1.0u"m^2")]) for i in pick]
+    dJdu = randn(rng, fm.nDOFs)
+    d = SUITE["derivatives"] = BenchmarkGroup()
+    d["displacement_tangent(10)"] =
+        @benchmarkable displacement_tangent($fm, $tseeds) setup = (solve!($fm; reprocess = true))
+    d["displacement_adjoint(1000)"] =
+        @benchmarkable displacement_adjoint($fm, $dJdu, $aseeds) setup = (solve!($fm; reprocess = true))
+
+    # ---- modal: first 10 modes of a 5×5×4 frame (864 free DOFs, dense eigen) ------
+    mm = frame_grid(5, 5, 4); process!(mm)
+    SUITE["modal"] = BenchmarkGroup()
+    SUITE["modal"]["modal_analysis(10)"] = @benchmarkable modal_analysis($mm; n_modes = 10)
+
+    # ---- P-Δ on a small frame (3×3×4, 64 elements per storey) ---------------------
+    SUITE["nonlinear"] = BenchmarkGroup()
+    SUITE["nonlinear"]["solve_pdelta!"] = @benchmarkable(solve_pdelta!(pm),
+        setup = (pm = frame_grid(3, 3, 4; lateral = 5e3u"N", gravity = -2e5u"N"); process!(pm)),
+        evals = 1)
+end
+
+"""Tune and run `SUITE`; return `name => (; median_ns, min_ns, allocs, memory_bytes, samples)`
+with `name` the path joined by `/`."""
+function run_suite(; seconds = 3.0, verbose = false)
+    out = Dict{String, NamedTuple}()
+    for (path, b) in BenchmarkTools.leaves(SUITE)
+        b.params.seconds = seconds
+        tune!(b)
+        t = run(b)
+        m = median(t)
+        name = join(path, "/")
+        out[name] = (; median_ns = time(m), min_ns = time(minimum(t)), allocs = allocs(m), memory_bytes = memory(m),
+                     samples = length(t.times))
+        verbose && println(rpad(name, 42), BenchmarkTools.prettytime(time(m)),
+                           "  allocs=", allocs(m), "  mem=", BenchmarkTools.prettymemory(memory(m)))
+    end
+    return out
+end
