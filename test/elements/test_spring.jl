@@ -488,4 +488,24 @@ using LinearAlgebra
         end
     end
 
+    @testset "ShellModel and TrussModel refuse springs" begin
+        s1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
+        s2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)
+        s3 = Node([0.5u"m", 1.0u"m", 0.0u"m"], :free)
+        shell = Asap.ShellTri3((s1, s2, s3), 0.1u"m", 200e9u"Pa", 0.3)
+        shell_model = ShellModel([s1, s2, s3], [shell],
+                                 [NodeForce(s3, [0.0u"N", 0.0u"N", -1000.0u"N"])])
+        process!(shell_model)
+        S_shell = copy(shell_model.S)
+        @test_throws ArgumentError add_springs!(shell_model, Spring(s3; kz = 1.0e6u"N/m"))
+        @test_throws ArgumentError add_springs!(shell_model, [Spring(s3; kz = 1.0e6u"N/m")])
+        @test shell_model.S == S_shell
+
+        t1 = Asap.TrussNode([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
+        t2 = Asap.TrussNode([1.0u"m", 0.0u"m", 0.0u"m"], :free)
+        truss = Asap.TrussElement(t1, t2, Asap.TrussSection(0.001u"m^2", 200e9u"Pa", 7850u"kg/m^3"))
+        truss_model = TrussModel([t1, t2], [truss], Asap.NodeForce[])
+        @test_throws ArgumentError add_springs!(truss_model, Spring(s3; kz = 1.0e6u"N/m"))
+    end
+
 end

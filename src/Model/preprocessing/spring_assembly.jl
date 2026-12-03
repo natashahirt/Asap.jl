@@ -30,7 +30,7 @@ sparsity pattern usually holds. The factor is then only marked stale and the
 next solve refactors it numerically, reusing the symbolic analysis. A spring
 that adds a stored entry changes the pattern, and the factor is dropped.
 """
-function _assemble_springs!(model::AbstractModel, springs::Vector{Spring})
+function _assemble_springs!(model::Union{FrameModel,Model}, springs::Vector{Spring})
     make_ids!(springs)
     for spring in springs
         populate_globalID!(spring)
@@ -70,8 +70,8 @@ update!(model; values_only = true)   # S without springs
 add_springs!(model, active)          # S with the new set
 ```
 
-A `ShellModel` or `TrussModel` stores no springs: each call adds the given
-springs to the processed `S`, and the next `process!` or `update!` drops them.
+Springs are supported on `FrameModel` and `Model` only; a `ShellModel` or
+`TrussModel` throws an `ArgumentError`.
 
 # Example
 ```julia
@@ -106,7 +106,9 @@ function add_springs!(
     model::Union{ShellModel,TrussModel},
     springs::Vector{Spring},
 )
-    return _assemble_springs!(model, springs)
+    throw(ArgumentError(
+        "add_springs!: grounded springs are supported on FrameModel and Model, " *
+        "not $(nameof(typeof(model)))."))
 end
 
 """
