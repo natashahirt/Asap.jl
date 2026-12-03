@@ -2,10 +2,8 @@
 Tests for Released-Element Local Stiffness Matrices
 ===================================================
 
-Validates the member end-release stiffness functions added to
-`src/Elements/K.jl`:
-
-    k_fixedfixed, k_fixedfree, k_freefixed, k_freefree, k_joist
+Validates the frame local stiffness kernel `_frame_local_K!` (`src/Elements/K.jl`)
+for every release type: FixedFixed, FixedFree, FreeFixed, FreeFree, Joist.
 
 These matrices are obtained by static condensation (member end-release
 modification) of the fully fixed-fixed 12x12 local stiffness matrix — a
@@ -50,7 +48,7 @@ using LinearAlgebra
         K = zeros(12, 12)
         aN = zeros(6, 12)
         DN = zeros(6, 6)
-        Asap.local_stiffness_natural!(K, E, G, A, Iy, Ix, J, Inf, Inf, L, aN, DN)
+        Asap.local_stiffness_natural!(K, E, G, A, Iy, Ix, J, Inf, Inf, L, aN, DN, zeros(6, 12))
         return 0.5 * (K + K')
     end
 
@@ -64,11 +62,13 @@ using LinearAlgebra
     ]
 
     for (name, E, A, L, G, Ix, Iy, J) in cases
+        # The kernel takes (L, E, G, A, Ix, Iy, J, Ay, Az); Bernoulli–Euler here.
+        kloc(R; G = G, J = J) = Asap._frame_local_K(R, L, E, G, A, Ix, Iy, J, Inf, Inf)
         EA = E * A / L
         GJ = G * J / L
 
-        @testset "k_fixedfixed [$name]" begin
-            K = Asap.k_fixedfixed(E, A, L, G, Ix, Iy, J)
+        @testset "fixed-fixed [$name]" begin
+            K = kloc(FixedFixed)
             @test size(K) == (12, 12)
             @test K ≈ K'                                   # symmetry
             # Textbook fixed-fixed coefficients (Kassimali 5e, Table 8.1).
@@ -92,8 +92,8 @@ using LinearAlgebra
             @test K ≈ full_ff(E, A, L, G, Ix, Iy, J)     # matches natural form
         end
 
-        @testset "k_joist [$name]" begin
-            K = Asap.k_joist(E, A, L, G, J, Ix, Iy)
+        @testset "joist [$name]" begin
+            K = kloc(Asap.Joist)
             @test size(K) == (12, 12)
             @test K ≈ K'
             # Retained: axial EA/L and torsion GJ/L only (rank 2).
@@ -111,8 +111,8 @@ using LinearAlgebra
             @test K ≈ Kc
         end
 
-        @testset "k_freefree [$name]" begin
-            K = Asap.k_freefree(E, A, L, Ix, Iy)
+        @testset "free-free [$name]" begin
+            K = kloc(FreeFree)
             @test size(K) == (12, 12)
             @test K ≈ K'
             # Two-force member: only axial EA/L survives (rank 1).
@@ -125,8 +125,8 @@ using LinearAlgebra
             @test [K[1,1] K[1,7]; K[7,1] K[7,7]] ≈ EA * [1.0 -1.0; -1.0 1.0]
         end
 
-        @testset "k_fixedfree [$name]" begin
-            K = Asap.k_fixedfree(E, A, L, Ix, Iy)
+        @testset "fixed-free [$name]" begin
+            K = kloc(FixedFree)
             @test size(K) == (12, 12)
             @test K ≈ K'
             @test K[1, 1] ≈ EA                             # axial retained
@@ -148,8 +148,8 @@ using LinearAlgebra
             @test K ≈ Kc
         end
 
-        @testset "k_freefixed [$name]" begin
-            K = Asap.k_freefixed(E, A, L, Ix, Iy)
+        @testset "free-fixed [$name]" begin
+            K = kloc(FreeFixed)
             @test size(K) == (12, 12)
             @test K ≈ K'
             @test K[1, 1] ≈ EA
@@ -165,6 +165,16 @@ using LinearAlgebra
             @test K[11, 11] ≈ 3 * E * Iy / L               # θy at fixed end j
             Kc = condense(full_ff(E, A, L, G, Ix, Iy, J), [4, 5, 6])
             @test K ≈ Kc
+        end
+
+        @testset "torsion released member-wide except for the joist [$name]" begin
+            # FixedFree, FreeFixed, FreeFree release torsion: G and J do not enter.
+            for R in (FixedFree, FreeFixed, FreeFree)
+                @test kloc(R) == kloc(R; G = 0.0, J = 0.0)
+            end
+            # The joist keeps GJ/L.
+            @test kloc(Asap.Joist)[4, 4] ≈ GJ
+            @test kloc(Asap.Joist; G = 0.0)[4, 4] == 0
         end
     end
 
@@ -196,5 +206,44 @@ using LinearAlgebra
         @test Kj[1, 1]  ≈ 200e9 * 0.01 / L
         @test Kj[4, 4]  ≈ 77e9 * 1e-5 / L
         @test all(iszero, Kj[[2, 3, 5, 6, 8, 9, 11, 12], :])
+    end
+
+    # =========================================================================
+    # One kernel for frame stiffness and rotation (Asap A-4)
+    # =========================================================================
+    @testset "one frame stiffness/rotation path" begin
+        sec = Section(0.012u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4";
+                      Ay = 0.006u"m^2", Az = 0.004u"m^2")
+        n1 = Node([0.3u"m", -0.2u"m", 0.1u"m"], :free)
+        n2 = Node([2.1u"m", 1.4u"m", 3.0u"m"], :free)
+        for rel in (:fixedfixed, :fixedfree, :freefixed, :freefree, :joist),
+            ecc in (nothing, (0.05u"m", -0.03u"m", 0.2u"m", -0.1u"m"))
+            el = Element(n1, n2, sec; release = rel, eccentricity = ecc)
+            el.Ψ = 0.4
+            Asap.lcs!(el, el.Ψ); Asap.R!(el); Asap.length!(el); Asap.global_K!(el)
+            # The non-mutating evaluation is the production kernel: identical bits.
+            @test Asap.global_K(el) == el.K
+            # The generic (derivative) kernel at Float64 input is the same code path.
+            xs = [0.3, -0.2, 0.1]; xe = [2.1, 1.4, 3.0]
+            @test Asap._frame_K_global(el, xs, xe, Asap._frame_section_props(el)...) ≈ el.K rtol = 1e-14
+        end
+
+        # One global-Y tolerance (FRAME_Y_ALIGNED_TOL = 1e-6) for the local axes (lcs!)
+        # and the rotation (R!): both take the same branch on either side of it, so the
+        # rows of R's 3×3 block are the stored local axes. Members tilted from Y by
+        # ‖x × Y‖ = 5e-7 (special branch) and 5e-6, 5e-5 (general branch; the removed
+        # R(element; tol = 1e-4) would have taken the special branch here).
+        @test Asap.FRAME_Y_ALIGNED_TOL == 1e-6
+        for (ε, special) in ((5e-7, true), (5e-6, false), (5e-5, false))
+            a = Node([1.0u"m", 0.0u"m", 2.0u"m"], :free)
+            b = Node([(1.0 + 3.0ε) * u"m", 3.0u"m", 2.0u"m"], :free)
+            el = Element(a, b, sec); el.Ψ = 0.3
+            Asap.lcs!(el, el.Ψ); Asap.R!(el)
+            x = Asap.local_x(el)
+            @test Asap._frame_Y_aligned(x) == special
+            for r in 1:3
+                @test isapprox(el.R[r, 1:3], el.LCS[r]; atol = 1e-12)
+            end
+        end
     end
 end

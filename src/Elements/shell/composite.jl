@@ -112,21 +112,6 @@ mutable struct CompositeShellTri3 <: ShellElement
 end
 
 # =============================================================================
-# Geometry Functions (shared with ShellTri3)
-# =============================================================================
-
-"""Extract node coordinates as 3×3 matrix."""
-function _get_coords(elem::CompositeShellTri3)
-    ecoords = zeros(3, 3)
-    for (i, node) in enumerate(elem.nodes)
-        for j in 1:3
-            ecoords[i, j] = ustrip(u"m", node.position[j])
-        end
-    end
-    return ecoords
-end
-
-# =============================================================================
 # Composite Stiffness Matrix Assembly
 # =============================================================================
 
@@ -228,42 +213,6 @@ end
 # =============================================================================
 # Element Processing
 # =============================================================================
-
-"""
-    lcs!(elem::CompositeShellTri3)
-
-Compute local coordinate system and element geometry.
-"""
-function lcs!(elem::CompositeShellTri3)
-    ecoords = _get_coords(elem)
-    
-    J0 = zeros(3, 2)
-    E_G = zeros(3, 3)
-    
-    _compute_J!(J0, ecoords)
-    _compute_E_G!(E_G, J0)
-    _compute_ecoords_e!(elem.ecoords_e, J0, E_G)
-    
-    elem.LCS[1] = E_G[:, 1]
-    elem.LCS[2] = E_G[:, 2]
-    elem.LCS[3] = E_G[:, 3]
-    
-    gradN = zeros(3, 2)
-    _, elem.area = _compute_gradN_Ae!(gradN, elem.ecoords_e)
-    
-    return elem
-end
-
-"""
-    R!(elem::CompositeShellTri3)
-
-Compute and store transformation matrix.
-"""
-function R!(elem::CompositeShellTri3)
-    E_G = hcat(elem.LCS...)
-    _build_transformation!(elem.R, E_G)
-    return elem
-end
 
 """
     global_K!(elem::CompositeShellTri3)

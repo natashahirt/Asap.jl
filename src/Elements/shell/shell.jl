@@ -241,7 +241,7 @@ end
 # =============================================================================
 
 """Extract node coordinates as 3×3 matrix (row = node, col = x,y,z)."""
-function _get_coords(elem::ShellTri3)
+function _get_coords(elem::ShellElement)
     ecoords = zeros(3, 3)
     for (i, node) in enumerate(elem.nodes)
         for j in 1:3
@@ -449,16 +449,13 @@ end
 # =============================================================================
 
 """
-Plane stress constitutive matrix Dps (3×3).
+Plane stress constitutive matrix Dps (3×3), generic in the number type.
 
 For membrane and bending: σ = Dps · ε
 """
 function _plane_stress_D(E::Real, ν::Real)
     c = E / (1.0 - ν^2)
-    z = zero(c)
-    return [c      c*ν    z;
-            c*ν    c      z;
-            z      z      c*(1.0-ν)/2.0]
+    return _plane_stress_D!(Matrix{typeof(c)}(undef, 3, 3), E, ν)
 end
 
 """
@@ -660,7 +657,7 @@ function _shell_K_global(elem::ShellTri3, X::AbstractMatrix, t, E)
                         elem.drilling_scale, elem.membrane_only)
     R = zeros(T, 18, 18)
     _build_transformation!(R, E_G)
-    return transpose(R) * Kl * R
+    return _shell_K_to_global!(zeros(T, 18, 18), Kl, R)
 end
 
 # =============================================================================
@@ -705,11 +702,12 @@ end
 # =============================================================================
 
 """
-    lcs!(elem::ShellTri3)
+    lcs!(elem::ShellElement)
 
-Compute local coordinate system and element geometry.
+Compute local coordinate system and element geometry (`ShellTri3` and
+`CompositeShellTri3`).
 """
-function lcs!(elem::ShellTri3)
+function lcs!(elem::ShellElement)
     ecoords = _get_coords(elem)
     
     J0 = zeros(3, 2)
@@ -732,30 +730,25 @@ function lcs!(elem::ShellTri3)
 end
 
 """
-    R!(elem::ShellTri3)
+    R!(elem::ShellElement)
 
 Compute and store transformation matrix.
 """
-function R!(elem::ShellTri3)
+function R!(elem::ShellElement)
     E_G = hcat(elem.LCS...)  # Reconstruct E_G from stored LCS
     _build_transformation!(elem.R, E_G)
     return elem
 end
 
 """
-    global_K!(elem::ShellTri3)
+    _shell_K_to_global!(K, Kl, R) -> K
 
-Compute and store global stiffness matrix `K = Rᵀ K_local R`.
-
-`R` is block-diagonal with the same 3×3 rotation `T = R[1:3, 1:3]` on all six
-DOF triples (see `_build_transformation!`), so each 3×3 block is transformed as
-`Tᵀ K_ab T`, written in place into `elem.K`.
+Global shell stiffness `K = Rᵀ Kl R` (18×18). `R` is block-diagonal with the same
+3×3 rotation `T = R[1:3, 1:3]` on all six DOF triples (see `_build_transformation!`),
+so each 3×3 block is transformed as `Tᵀ K_ab T`. Generic in the number type: the
+production path (`global_K!`) and the derivative path (`_shell_K_global`) both call it.
 """
-function global_K!(elem::ShellTri3)
-    Kl = local_K(elem)
-    R = elem.R
-    size(elem.K) == (18, 18) || (elem.K = zeros(18, 18))
-    K = elem.K
+function _shell_K_to_global!(K::AbstractMatrix, Kl::AbstractMatrix, R::AbstractMatrix)
     @inbounds for bj in 0:5, bi in 0:5
         oi = 3bi; oj = 3bj
         for j in 1:3
@@ -767,6 +760,17 @@ function global_K!(elem::ShellTri3)
             end
         end
     end
+    return K
+end
+
+"""
+    global_K!(elem::ShellTri3)
+
+Compute and store global stiffness matrix `K = Rᵀ K_local R` (`_shell_K_to_global!`).
+"""
+function global_K!(elem::ShellTri3)
+    size(elem.K) == (18, 18) || (elem.K = zeros(18, 18))
+    _shell_K_to_global!(elem.K, local_K(elem), elem.R)
     return elem
 end
 
@@ -905,12 +909,13 @@ end
 # Per-thread pool, filled in `Asap.__init__` (see threading.jl).
 const _MOMENT_WS = ShellMomentWorkspace[]
 
-"""Fill plane-stress D matrix in-place."""
-function _plane_stress_D!(D::Matrix{Float64}, E::Float64, ν::Float64)
+"""Fill the plane-stress D matrix (see `_plane_stress_D`) in place."""
+function _plane_stress_D!(D::AbstractMatrix, E::Real, ν::Real)
     c = E / (1.0 - ν^2)
-    D[1,1] = c;       D[1,2] = c*ν;     D[1,3] = 0.0
-    D[2,1] = c*ν;     D[2,2] = c;       D[2,3] = 0.0
-    D[3,1] = 0.0;     D[3,2] = 0.0;     D[3,3] = c*(1.0-ν)/2.0
+    z = zero(c)
+    D[1,1] = c;       D[1,2] = c*ν;     D[1,3] = z
+    D[2,1] = c*ν;     D[2,2] = c;       D[2,3] = z
+    D[3,1] = z;       D[3,2] = z;       D[3,3] = c*(1.0-ν)/2.0
     return D
 end
 
