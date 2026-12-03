@@ -3,6 +3,7 @@
 using Asap: compute_voronoi_tributaries, VertexTributary
 using Unitful
 using Test
+using Random
 
 @testset "Voronoi Vertex Tributaries" begin
     
@@ -156,24 +157,108 @@ using Test
         println("Outer corner areas: $outer_corner_areas")
     end
 
-    @testset "Clip and area: no overlap is zero, failures raise" begin
-        poly(pts) = Asap._create_meshes_polygon(pts, "test polygon")
-        sq_a = poly([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)])
-        sq_far = poly([(5.0, 5.0), (6.0, 5.0), (6.0, 6.0), (5.0, 6.0)])
-        @test isnothing(Asap._clip_to_boundary(sq_a, sq_far))
-        @test Asap._meshes_area(nothing) == 0.0
+    # -------------------------------------------------------------------------
+    # Conservation: Σ tributary areas = floor area for any floor and column set.
+    # Tolerance |Σ − A| ≤ 1e-12·A: each half-plane clip rounds an intersection
+    # point by ~eps·extent, so area round-off is ~(clips)·eps·A ≪ 1e-12·A here.
+    # The cell test samples floor points and checks that the polygon of the
+    # nearest column (and only that one) contains each point.
+    # -------------------------------------------------------------------------
+    conserve_rtol = 1e-12
+    area_of(poly) = abs(Asap._polygon_area(poly))
+    function nearest_cell_holds(cols, floor, tribs, rng; n = 400)
+        xs = first.(floor); ys = last.(floor)
+        ok = true; k = 0
+        while k < n
+            pt = (minimum(xs) + rand(rng) * (maximum(xs) - minimum(xs)),
+                  minimum(ys) + rand(rng) * (maximum(ys) - minimum(ys)))
+            Asap._point_in_polygon(pt, floor) || continue
+            k += 1
+            d = [hypot(pt[1] - c[1], pt[2] - c[2]) for c in cols]
+            owners = [i for i in eachindex(tribs) if Asap._point_in_polygon(pt, tribs[i].polygon)]
+            ok &= owners == [argmin(d)]
+        end
+        return ok
+    end
+    rect = [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)]
+    Lfloor = [(0.0, 0.0), (8.0, 0.0), (8.0, 4.0), (4.0, 4.0), (4.0, 8.0), (0.0, 8.0)]
+    # Narrow-notch U: 10×10 square minus the notch x∈[4.5,5.5], y∈[1,10].
+    Ufloor = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (5.5, 10.0), (5.5, 1.0),
+              (4.5, 1.0), (4.5, 10.0), (0.0, 10.0)]
+    rng_grid = Random.MersenneTwister(20261203)
+    grid_floor = [(0.0, 0.0), (30.0, 0.0), (30.0, 12.0), (18.0, 12.0), (18.0, 24.0), (0.0, 24.0)]
+    grid_cols = NTuple{2,Float64}[]
+    for x in 1.5:3.0:28.5, y in 1.5:3.0:22.5
+        p = (x + 2 * (rand(rng_grid) - 0.5), y + 2 * (rand(rng_grid) - 0.5))
+        (Asap._point_in_polygon(p, grid_floor) && rand(rng_grid) < 0.7) && push!(grid_cols, p)
+    end
+    conservation_cases = [
+        ("5 columns inside the hull of a 10×8 floor (the 48/80 m² bug)", rect,
+         [(1.0, 1.0), (9.0, 1.0), (9.0, 7.0), (1.0, 7.0), (5.0, 4.0)]),
+        ("L-shaped floor, interior columns", Lfloor,
+         [(2.0, 2.0), (6.0, 2.0), (2.0, 6.0), (3.5, 3.5)]),
+        ("all-interior columns, clockwise floor", reverse(rect),
+         [(2.0, 1.5), (7.0, 2.5), (8.5, 6.0), (3.0, 6.5), (5.0, 4.0)]),
+        ("columns on the boundary (corners, edge midpoints, re-entrant corner)", Lfloor,
+         [(0.0, 0.0), (4.0, 0.0), (8.0, 0.0), (8.0, 4.0), (4.0, 4.0), (4.0, 8.0),
+          (0.0, 8.0), (0.0, 4.0)]),
+        ("irregular L-shaped grid, seeded random subset ($(length(grid_cols)) columns)",
+         grid_floor, grid_cols),
+        ("U floor, cell split in two by the notch", Ufloor, [(4.0, 9.5), (5.0, 0.5)]),
+        ("collinear row of 3 columns", rect, [(2.0, 4.0), (5.0, 4.0), (8.0, 4.0)]),
+        ("single column (whole floor)", Lfloor, [(1.0, 1.0)]),
+    ]
+    @testset "Conservation: $name" for (name, floor, cols) in conservation_cases
+        tribs = compute_voronoi_tributaries(cols; floor_boundary = floor)
+        A = area_of(floor)
+        Σ = sum(t.area for t in tribs)
+        println("conservation | $name | Σ = $Σ | A = $A | Σ − A = $(Σ - A)")
+        @test length(tribs) == length(cols)
+        @test abs(Σ - A) <= conserve_rtol * A
+        @test all(t -> isapprox(t.area, area_of(t.polygon); rtol = 1e-12), filter(t -> t.area > 0, tribs))
+        @test nearest_cell_holds(cols, Asap._ensure_ccw(floor), tribs, Random.MersenneTwister(7))
+    end
 
-        # Two non-convex polygons are refused by Asap itself (Meshes < 0.60
-        # threw here, Meshes 0.60 clips them); that must not read as "no overlap".
-        L1 = poly([(0.0, 0.0), (4.0, 0.0), (4.0, 1.0), (1.0, 1.0), (1.0, 4.0), (0.0, 4.0)])
-        L2 = poly([(0.5, 0.5), (4.5, 0.5), (4.5, 1.5), (1.5, 1.5), (1.5, 4.5), (0.5, 4.5)])
-        @test_throws ErrorException Asap._clip_to_boundary(L1, L2)
-        # Convex cell against a non-convex boundary is the supported case.
-        # [0.5,2]² ∩ L1 = [0.5,2]×[0.5,1] ∪ [0.5,1]×[0.5,2] = 0.75 + 0.75 − 0.25 = 1.25 m².
-        sq = poly([(0.5, 0.5), (2.0, 0.5), (2.0, 2.0), (0.5, 2.0)])
-        @test Asap._meshes_area(Asap._clip_to_boundary(sq, L1)) ≈ 1.25 rtol = 1e-12
-        @test Asap._meshes_area(Asap._clip_to_boundary(L1, sq)) ≈ 1.25 rtol = 1e-12
-        @test_throws MethodError Asap._meshes_area(:not_a_geometry)
+    @testset "Hand-checked cell areas" begin
+        # Two columns at (2.5,4) and (7.5,4) on the 10×8 floor: the bisector is
+        # x = 5, so each column gets a 5 m × 8 m strip = 40 m².
+        t = compute_voronoi_tributaries([(2.5, 4.0), (7.5, 4.0)]; floor_boundary = rect)
+        @test [x.area for x in t] ≈ [40.0, 40.0] rtol = 1e-14
+
+        # Five columns (1,1),(9,1),(9,7),(1,7),(5,4) on the 10×8 floor. Bisector
+        # of (1,1)–(5,4): midpoint (3,2.5), normal (4,3): 4x + 3y = 19.5, which
+        # meets y = 0 at x = 4.875 and y = 4 at x = 1.875; the (1,1)–(9,1)
+        # bisector is x = 5 and the (1,1)–(1,7) bisector is y = 4. By symmetry
+        # the centre cell is the hexagon (4.875,0),(5.125,0),(8.125,4),
+        # (5.125,8),(4.875,8),(1.875,4): two trapezoids of height 4 with
+        # parallel sides 0.25 and 6.25 → 2·(0.25+6.25)/2·4 = 26 m². Each corner
+        # column gets (80 − 26)/4 = 13.5 m². (Before the fix: 24 and 6 m².)
+        t = compute_voronoi_tributaries([(1.0, 1.0), (9.0, 1.0), (9.0, 7.0), (1.0, 7.0), (5.0, 4.0)];
+                                        floor_boundary = rect)
+        @test [x.area for x in t] ≈ [13.5, 13.5, 13.5, 13.5, 26.0] rtol = 1e-14
+
+        # U floor (area 100 − 1·9 = 91 m²), columns (4,9.5) and (5,0.5).
+        # Bisector: midpoint (4.5,5), normal (1,−9): the (4,9.5) cell is
+        # y ≥ 5 + (x − 4.5)/9, which lies above the base (y ≤ 1) and crosses
+        # the notch, so it meets the floor in two pieces:
+        #   left arm  ∫₀^4.5 (5 − (x−4.5)/9) dx = 22.5 + 10.125/9 = 23.625
+        #   right arm ∫_5.5^10 (5 − (x−4.5)/9) dx = 22.5 − (15.125 − 0.5)/9 = 20.875
+        # → 44.5 m², and the (5,0.5) column gets 91 − 44.5 = 46.5 m².
+        t = compute_voronoi_tributaries([(4.0, 9.5), (5.0, 0.5)]; floor_boundary = Ufloor)
+        @test [x.area for x in t] ≈ [44.5, 46.5] rtol = 1e-13
+    end
+
+    @testset "Bad columns raise ArgumentError naming the column" begin
+        msg(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : "not an ArgumentError: $e" end
+        # (6,6) is in the L's missing quadrant: no slab reaches it.
+        cols = [(2.0, 2.0), (6.0, 2.0), (6.0, 6.0)]
+        @test occursin("column 3", msg(() -> compute_voronoi_tributaries(cols; floor_boundary = Lfloor)))
+        cols = [(2.0, 2.0), (12.0, 4.0)]
+        @test occursin("column 2", msg(() -> compute_voronoi_tributaries(cols; floor_boundary = rect)))
+        cols = [(2.0, 2.0), (5.0, 4.0), (8.0, 6.0), (5.0, 4.0)]
+        @test occursin("columns 2 and 4", msg(() -> compute_voronoi_tributaries(cols; floor_boundary = rect)))
+        cols = [(2.0, 2.0), (NaN, 4.0)]
+        @test occursin("column 2", msg(() -> compute_voronoi_tributaries(cols; floor_boundary = rect)))
     end
 
     @testset "Degenerate floor boundary raises instead of zeroing tributaries" begin
@@ -197,10 +282,9 @@ using Test
             @test err isa ArgumentError
             @test err isa ArgumentError && occursin("floor boundary", err.msg)
         end
-        # A valid boundary with the same columns still partitions the whole area,
-        # up to the ε = 1e-4 m point perturbation: ≤ perimeter·ε = 36e-4 m².
+        # A valid boundary with the same columns partitions the whole area.
         ok = [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)]
-        @test sum(t.area for t in compute_voronoi_tributaries(cols; floor_boundary = ok)) ≈ 80.0 atol = 36e-4
+        @test sum(t.area for t in compute_voronoi_tributaries(cols; floor_boundary = ok)) ≈ 80.0 rtol = 1e-12
     end
 end
 

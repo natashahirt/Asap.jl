@@ -1,10 +1,9 @@
 # Voronoi Vertex Tributary Computation
 #
-# Computes tributary areas for vertices (column locations) using Voronoi tessellation.
-# Uses DelaunayTriangulation.jl for Voronoi, Meshes.jl for boundary clipping.
-# Handles both convex and concave polygons correctly.
+# Computes tributary areas for vertices (column locations): each column's
+# tributary is the set of floor points closer to it than to any other column,
+# i.e. its Voronoi cell intersected with the floor.
 
-import DelaunayTriangulation as DT
 import Meshes
 using Unitful: ustrip, @u_str
 
@@ -29,16 +28,34 @@ end
 """
     compute_voronoi_tributaries(vertices; floor_boundary=nothing) -> Vector{VertexTributary}
 
-Compute Voronoi vertex tributary areas for a set of column positions.
+Voronoi tributary of each column: the floor points closer to that column than
+to any other column (the column's Voronoi cell ∩ floor).
 
-Uses DelaunayTriangulation.jl for Voronoi computation, then clips each cell
-to the actual floor boundary using Meshes.jl. Handles both convex and concave
-boundaries correctly.
+Each tributary is computed directly as the floor polygon clipped by the
+half-planes `{x : |x - pᵢ| ≤ |x - pⱼ|}` for every other column `j`. Clipping a
+polygon by a half-plane (Sutherland-Hodgman, one line) is exact for any simple
+polygon, convex or not: the output loop has the input's winding number inside
+the half-plane and zero outside, so its shoelace area is the area of the
+intersection. The cells of all columns tile the plane, so the tributary areas
+sum to the floor area up to round-off. No Delaunay triangulation is needed, so
+two columns or a collinear row of columns are handled like any other set.
+
+When a cell meets the floor in several pieces (a concave floor), `polygon` is
+one loop that joins the pieces by zero-width edges along the cell boundary;
+its area is still exact.
 
 # Arguments
-- `vertices`: Column positions as Vector of NTuple{2, Float64}
-- `floor_boundary`: Floor polygon vertices (Vector of tuples). Required for
-  proper clipping. If not provided, clips to convex hull only.
+- `vertices`: Column positions (m) as a Vector of NTuple{2, Float64}
+- `floor_boundary`: Floor polygon vertices (Vector of tuples, or a Meshes
+  geometry), either orientation, convex or not.
+
+# Errors (`ArgumentError`, naming the entity)
+- a degenerate floor boundary (non-finite, < 3 distinct vertices, zero area);
+- a column outside the floor: no slab connects it to this floor, so giving it
+  the floor points nearest to it would move load onto a column that cannot
+  carry it. Columns on the boundary (within `1e-9 × coordinate extent`) are
+  edge or corner columns and get their correct cell;
+- two columns closer than that tolerance (their bisector is undefined).
 
 # Returns
 Vector of `VertexTributary` in the same order as input vertices.
@@ -49,96 +66,97 @@ function compute_voronoi_tributaries(
 )
     isempty(vertices) && return VertexTributary[]
     n = length(vertices)
-    
-    # Single point case
-    if n == 1
-        return [_single_vertex_tributary(vertices[1], floor_boundary)]
-    end
-    
+
     # Determine boundary
     boundary_pts = if !isnothing(floor_boundary)
         _extract_boundary_points(floor_boundary)
     else
         vertices  # Use vertices as boundary (convex hull)
     end
-    
-    # Create boundary polygon for clipping
-    boundary_poly = _create_meshes_polygon(boundary_pts, "floor boundary")
-    
-    # Add tiny perturbation to avoid degenerate cases
-    perturbed = _perturb_points(vertices)
-    
-    # Compute Delaunay triangulation and Voronoi
-    tri = DT.triangulate(perturbed)
-    vorn = DT.voronoi(tri; clip=true)  # Clip to convex hull first
-    
-    # Process each Voronoi cell, clipping to actual boundary
-    tributaries = VertexTributary[]
-    for i in 1:n
-        # Get Voronoi cell polygon
-        voronoi_poly = _get_voronoi_polygon(vorn, i)
-        
-        if isnothing(voronoi_poly)
-            @warn "Voronoi cell unavailable; vertex gets an equal share of the boundary area" vertex_idx=i n_vertices=n
-            area = _voronoi_polygon_area(boundary_pts) / n
-            push!(tributaries, VertexTributary(i, NTuple{2,Float64}[], area, :corner))
-            continue
-        end
-        
-        # Clip Voronoi cell to actual boundary (handles concave!)
-        clipped = _clip_to_boundary(voronoi_poly, boundary_poly)
-        
-        if isnothing(clipped)
-            # The cell lies entirely outside the boundary.
-            push!(tributaries, VertexTributary(i, NTuple{2,Float64}[], 0.0, :corner))
-            continue
-        end
-        
-        # Extract clipped polygon vertices and area
-        poly_verts = _extract_polygon_vertices(clipped)
-        area = _meshes_area(clipped)
-        position = _classify_position(poly_verts)
-        
-        push!(tributaries, VertexTributary(i, poly_verts, area, position))
+    _check_polygon(boundary_pts, "floor boundary")
+    floor = _ensure_ccw(boundary_pts)
+
+    tol = 1e-9 * _coordinate_extent(floor, vertices)
+    for (i, p) in enumerate(vertices)
+        all(isfinite, p) ||
+            throw(ArgumentError("column $i has a non-finite coordinate: $p"))
+        _on_polygon_boundary(p, floor, tol) || _point_in_polygon(p, floor) ||
+            throw(ArgumentError("column $i at $p lies outside the floor boundary"))
     end
-    
+    for i in 1:n, j in (i + 1):n
+        hypot(vertices[j][1] - vertices[i][1], vertices[j][2] - vertices[i][2]) > tol ||
+            throw(ArgumentError("columns $i and $j coincide (at $(vertices[i]) and " *
+                                "$(vertices[j])); their tributaries are undefined"))
+    end
+
+    tributaries = Vector{VertexTributary}(undef, n)
+    for i in 1:n
+        cell = _voronoi_cell_in_polygon(vertices, i, floor)
+        poly_verts = _drop_repeated_vertices(cell, tol)
+        area = abs(_polygon_area(cell))
+        tributaries[i] = VertexTributary(i, poly_verts, area, _classify_position(poly_verts))
+    end
     return tributaries
 end
 
-"""Get Voronoi cell as Meshes polygon."""
-function _get_voronoi_polygon(vorn, vertex_idx::Int)
-    verts = NTuple{2, Float64}[]
-    
-    try
-        cell_indices = DT.get_polygon(vorn, vertex_idx)
-        for v_idx in cell_indices
-            if v_idx > 0
-                pt = DT.get_polygon_point(vorn, v_idx)
-                push!(verts, (Float64(pt[1]), Float64(pt[2])))
-            end
-        end
-    catch
-        return nothing
+"""
+    _voronoi_cell_in_polygon(sites, i, poly) -> Vector{NTuple{2,Float64}}
+
+`poly` clipped to the Voronoi cell of `sites[i]`: successive half-plane clips
+against every other site, nearest first. A site `j` with
+`|pⱼ - pᵢ| ≥ 2R`, where `R` is the largest distance from `pᵢ` to a vertex of
+the current loop, cannot cut it (every loop point is within `R` of `pᵢ`, and a
+point cut off by `j` would need `|pⱼ - pᵢ| < 2|x - pᵢ|`), nor can any farther
+site, so the loop stops there. This pruning is exact.
+"""
+function _voronoi_cell_in_polygon(sites::Vector{NTuple{2,Float64}}, i::Int,
+                                  poly::Vector{NTuple{2,Float64}})
+    pᵢ = sites[i]
+    dist(q) = hypot(q[1] - pᵢ[1], q[2] - pᵢ[2])
+    others = sort!([j for j in eachindex(sites) if j != i]; by = j -> dist(sites[j]))
+    cell = poly
+    for j in others
+        isempty(cell) && break
+        dist(sites[j]) >= 2 * maximum(dist, cell) && break
+        cell = _clip_halfplane_closer(cell, pᵢ, sites[j])
     end
-    
-    length(verts) < 3 && return nothing
-    return _create_meshes_polygon(verts, "Voronoi cell of vertex $vertex_idx")
+    return cell
 end
 
 """
-    _create_meshes_polygon(verts, what) -> Meshes.Ngon
+    _clip_halfplane_closer(poly, p, q) -> Vector{NTuple{2,Float64}}
 
-Meshes polygon from vertices (m). `what` names the polygon in error messages.
-
-Meshes accepts degenerate input without complaint (two points, repeated or
-collinear points, NaN coordinates) and returns a polygon of zero or NaN area,
-which would silently zero the tributaries clipped against it. Such input is
-refused here instead: an `ArgumentError` naming `what` for non-finite
-coordinates, fewer than 3 distinct vertices, or zero enclosed area.
-`Meshes.Ngon` is used rather than `PolyArea` (deprecated in Meshes 0.60 in
-favour of `Pgon`, which Meshes 0.57 lacks); `Ngon` exists in both.
+Sutherland-Hodgman clip of the closed loop `poly` to the half-plane of points
+at least as close to `p` as to `q`: `s(x) = (x - m)·(q - p) ≤ 0`, `m` the
+midpoint. Valid for non-convex loops (see `compute_voronoi_tributaries`).
 """
-function _create_meshes_polygon(verts::Vector{NTuple{2, Float64}}, what::AbstractString)
+function _clip_halfplane_closer(poly::Vector{NTuple{2,Float64}},
+                                p::NTuple{2,Float64}, q::NTuple{2,Float64})
+    mx, my = (p[1] + q[1]) / 2, (p[2] + q[2]) / 2
+    dx, dy = q[1] - p[1], q[2] - p[2]
+    s(x) = (x[1] - mx) * dx + (x[2] - my) * dy
+    out = NTuple{2,Float64}[]
+    m = length(poly)
+    for k in 1:m
+        a, b = poly[k], poly[mod1(k + 1, m)]
+        sa, sb = s(a), s(b)
+        sa <= 0 && push!(out, a)
+        if (sa <= 0) != (sb <= 0)
+            t = sa / (sa - sb)  # signs differ, so sa ≠ sb
+            push!(out, (a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])))
+        end
+    end
+    return out
+end
+
+"""
+    _check_polygon(verts, what)
+
+Refuse a polygon that would make every area derived from it meaningless:
+`ArgumentError` naming `what` for non-finite coordinates, fewer than 3
+distinct vertices, or zero enclosed area (collinear or self-cancelling).
+"""
+function _check_polygon(verts::Vector{NTuple{2, Float64}}, what::AbstractString)
     all(v -> isfinite(v[1]) && isfinite(v[2]), verts) ||
         throw(ArgumentError("$what has a non-finite vertex coordinate: $verts"))
     n_distinct = length(unique(verts))
@@ -147,72 +165,39 @@ function _create_meshes_polygon(verts::Vector{NTuple{2, Float64}}, what::Abstrac
     # Shoelace round-off is ~ n·eps·extent² (≈ 1e-14·extent² for n ≤ 100);
     # 1e-12·extent² is above that and far below any real slab or cell.
     extent = maximum(v -> max(abs(v[1]), abs(v[2])), verts)
-    _voronoi_polygon_area(verts) > 1e-12 * extent^2 ||
+    abs(_polygon_area(verts)) > 1e-12 * extent^2 ||
         throw(ArgumentError("$what encloses zero area (collinear or self-cancelling vertices): $verts"))
-    return Meshes.Ngon((Meshes.Point(v[1], v[2]) for v in verts)...)
+    return nothing
 end
 
-"""
-Clip polygon to boundary using Meshes.jl intersection.
+"""Largest absolute coordinate over all given point sets (sets the round-off scale)."""
+_coordinate_extent(sets...) =
+    maximum(maximum(v -> max(abs(v[1]), abs(v[2])), pts) for pts in sets)
 
-Returns `nothing` when the two do not overlap. A clipping error propagates,
-because returning `nothing` for it would drop that vertex's tributary load.
-
-At least one of the two polygons must be convex (a Voronoi cell always is).
-Asap checks this itself rather than relying on Meshes: Meshes < 0.60 throws
-for two non-convex polygons (Sutherland-Hodgman needs a convex clipper), while
-Meshes 0.60 clips them with Greiner-Hormann. The supported input set must not
-depend on the Meshes version.
-"""
-function _clip_to_boundary(poly::Meshes.Geometry, boundary::Meshes.Geometry)
-    if !Meshes.isconvex(poly) && !Meshes.isconvex(boundary)
-        error("_clip_to_boundary: both polygons are non-convex; at least one " *
-              "must be convex (Voronoi cells are convex)")
+"""True when `p` is within `tol` of an edge of the closed loop `poly`."""
+function _on_polygon_boundary(p::NTuple{2,Float64}, poly::Vector{NTuple{2,Float64}}, tol::Float64)
+    m = length(poly)
+    for k in 1:m
+        a, b = poly[k], poly[mod1(k + 1, m)]
+        ex, ey = b[1] - a[1], b[2] - a[2]
+        len2 = ex^2 + ey^2
+        t = len2 == 0 ? 0.0 : clamp(((p[1] - a[1]) * ex + (p[2] - a[2]) * ey) / len2, 0.0, 1.0)
+        hypot(p[1] - (a[1] + t * ex), p[2] - (a[2] + t * ey)) <= tol && return true
     end
-    return poly ∩ boundary
+    return false
 end
 
-"""Extract vertices from Meshes geometry as tuples."""
-function _extract_polygon_vertices(geom)
-    verts = NTuple{2, Float64}[]
-    isnothing(geom) && return verts
-    
-    # Handle different geometry types from intersection
-    if geom isa Meshes.Multi
-        # Multi-polygon: take the first/largest part
-        for part in geom
-            part_verts = _extract_polygon_vertices(part)
-            if length(part_verts) > length(verts)
-                verts = part_verts
-            end
-        end
-        return verts
+"""Drop consecutive vertices (cyclically) within `tol` of each other."""
+function _drop_repeated_vertices(poly::Vector{NTuple{2,Float64}}, tol::Float64)
+    near(a, b) = hypot(a[1] - b[1], a[2] - b[2]) <= tol
+    out = NTuple{2,Float64}[]
+    for v in poly
+        (isempty(out) || !near(out[end], v)) && push!(out, v)
     end
-    
-    # Extract vertices from single polygon
-    try
-        for v in Meshes.vertices(geom)
-            c = Meshes.coords(v)
-            # Handle both unitful and unitless coordinates
-            x = _to_float_meters(c.x)
-            y = _to_float_meters(c.y)
-            push!(verts, (x, y))
-        end
-    catch
-        # Empty on error
+    while length(out) > 1 && near(out[end], out[1])
+        pop!(out)
     end
-    return verts
-end
-
-"""
-Area of a Meshes geometry in m². `nothing` (no overlap) has zero area; a
-measure error propagates so a tributary is never silently zeroed.
-"""
-function _meshes_area(geom)
-    isnothing(geom) && return 0.0
-    geom isa Meshes.Multi && return sum(_meshes_area(part) for part in geom)
-    m = Meshes.measure(geom)
-    return m isa Unitful.Quantity ? Float64(ustrip(u"m^2", m)) : Float64(m)
+    return out
 end
 
 """Classify vertex position based on polygon geometry."""
@@ -224,26 +209,6 @@ function _classify_position(poly_verts::Vector{NTuple{2, Float64}})
         return :edge
     else
         return :interior
-    end
-end
-
-"""Add tiny deterministic perturbation to avoid Voronoi degeneracies."""
-function _perturb_points(vertices::Vector{NTuple{2, Float64}})
-    ε = 1e-4  # 0.1 mm in meters
-    return [(
-        v[1] + ε * sin(i * 1.1),
-        v[2] + ε * cos(i * 1.3)
-    ) for (i, v) in enumerate(vertices)]
-end
-
-"""Handle single vertex case."""
-function _single_vertex_tributary(vertex::NTuple{2, Float64}, floor_boundary)
-    if isnothing(floor_boundary)
-        return VertexTributary(1, [vertex], 0.0, :interior)
-    else
-        boundary_pts = _extract_boundary_points(floor_boundary)
-        area = _voronoi_polygon_area(boundary_pts)
-        return VertexTributary(1, boundary_pts, area, :interior)
     end
 end
 
@@ -264,20 +229,6 @@ function _extract_boundary_points(boundary)
         end
         return pts
     end
-end
-
-"""Compute polygon area using shoelace formula."""
-function _voronoi_polygon_area(verts::Vector{NTuple{2, Float64}})
-    n = length(verts)
-    n < 3 && return 0.0
-    
-    area = 0.0
-    for i in 1:n
-        j = mod1(i + 1, n)
-        area += verts[i][1] * verts[j][2]
-        area -= verts[j][1] * verts[i][2]
-    end
-    return abs(area) / 2.0
 end
 
 """Convert coordinate to Float64 meters."""
