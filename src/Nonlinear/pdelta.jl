@@ -270,9 +270,12 @@ Largest lateral (global X and Y) nodal translation of `u_final` over that of
 they do not measure sway and need not amplify. Node DOFs are node-major, six
 per node (ux, uy, uz, θx, θy, θz).
 
-Returns 1.0 when the first-order run has no sway: its largest lateral
-translation is at most 1e-12 of its largest translation in any direction
-(round-off, e.g. a symmetric frame under gravity only), so no ratio is defined.
+Returns `NaN` when the first-order run has no sway, so the ratio is undefined:
+its largest lateral translation is at most √eps (≈ 1.5e-8) of its largest
+translation in any direction. Round-off sway in a symmetric frame under gravity
+only grows with model size and conditioning (1.4e-12 of the vertical
+translation was measured on a 30-storey frame), so a tighter threshold returns
+noise. `NaN`, not 1.0, so "no sway" cannot be read as "no P-Δ effect".
 """
 function _lateral_amplification(u_first::AbstractVector, u_final::AbstractVector, n_nodes::Int)
     length(u_first) == length(u_final) == 6n_nodes ||
@@ -287,5 +290,5 @@ function _lateral_amplification(u_first::AbstractVector, u_final::AbstractVector
         all_first = max(all_first, abs(u_first[b + 3]))
     end
     all_first = max(all_first, lat_first)
-    return lat_first > 1e-12 * all_first ? lat_final / lat_first : 1.0
+    return lat_first > sqrt(eps(Float64)) * all_first ? lat_final / lat_first : NaN
 end

@@ -254,11 +254,55 @@ end
         @test abs(res.amplification / (δ_exact(P) / δ0) - 1) < 1e-5
     end
 
-    @testset "amplification is 1 when the first-order run has no sway" begin
-        # Axial load only: no lateral translation at first order, so no ratio
-        # is defined and the result is 1.0, not round-off / round-off.
+    @testset "amplification is NaN when the first-order run has no sway" begin
+        # Axial load only: no lateral translation at first order, so the ratio
+        # is undefined. NaN, not 1.0, so it cannot be read as "no P-Δ effect".
         _, res, _ = _nx_pdelta_tip(8, L, 0.5P_e, 0.0)
-        @test res.amplification == 1.0
+        @test isnan(res.amplification)
+    end
+
+    @testset "no-sway guard holds on a tall symmetric frame (round-off sway)" begin
+        # Regression (critic, 3 Dec 2026): a 30-storey 2×2-bay frame, columns in
+        # 10 elements, A = 1 m², gravity only. Round-off sway reaches 1.4e-12 of
+        # the vertical translation, which passed the old 1e-12 guard and gave
+        # amplification = 0.54 (noise over noise). Must be NaN.
+        E = 200e9u"Pa"; G = 77e9u"Pa"
+        col = Section(1.0u"m^2", E, G, 3e-4u"m^4", 1e-4u"m^4", 5e-6u"m^4")
+        bm = Section(0.02u"m^2", E, G, 5e-4u"m^4", 2e-4u"m^4", 8e-6u"m^4")
+        ns, nb, nsub, P = 30, 2, 10, 200e3
+        nodes = Node[]; els = Element[]; loads = NodeForce[]
+        top = Dict{NTuple{3, Int}, Node}()
+        for i in 0:nb, j in 0:nb
+            n = Node([6.0i * u"m", 6.0j * u"m", 0.0u"m"], :fixed)
+            push!(nodes, n); top[(i, j, 0)] = n
+        end
+        for s in 1:ns, i in 0:nb, j in 0:nb
+            prev = top[(i, j, s - 1)]
+            for k in 1:nsub
+                n = Node([6.0i * u"m", 6.0j * u"m", (3.5(s - 1) + 3.5k / nsub) * u"m"], :free)
+                push!(nodes, n); push!(els, Element(prev, n, col)); prev = n
+            end
+            top[(i, j, s)] = prev
+            push!(loads, NodeForce(prev, [0.0u"N", 0.0u"N", -P * u"N"]))
+        end
+        for s in 1:ns, i in 0:nb, j in 0:nb
+            i < nb && push!(els, Element(top[(i, j, s)], top[(i + 1, j, s)], bm))
+            j < nb && push!(els, Element(top[(i, j, s)], top[(i, j + 1, s)], bm))
+        end
+        res = solve_pdelta!(Model(nodes, els, loads); max_iter = 50, tol = 1e-10)
+        @test res.converged
+        @test isnan(res.amplification)
+    end
+
+    @testset "composites :stability and :all run P-Δ and buckling" begin
+        model, _ = _nx_column(8, L, :free; P = 0.5P_e, H)
+        st = solve!(model, :stability)
+        @test abs(st.pdelta.amplification / (δ_exact(0.5P_e) / δ0) - 1) < 1e-5
+        @test abs(st.buckling.load_factors[1] - 2.0) < 1e-4   # P = 0.5 P_e
+        model, _ = _nx_column(8, L, :free; P = 0.5P_e, H)
+        al = solve!(model, :all)
+        @test Set(keys(al)) == Set((:modal, :buckling, :pdelta))
+        @test abs(al.pdelta.amplification / (δ_exact(0.5P_e) / δ0) - 1) < 1e-5
     end
 end
 

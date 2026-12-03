@@ -43,9 +43,10 @@ Result container for P-delta analysis.
 - `iterations::Int`: Number of iterations taken
 - `amplification::Float64`: largest lateral (global X, Y) nodal translation of the
   second-order solution over that of the first-order one. Vertical translation,
-  axial shortening and rotations are excluded. 1.0 when the first-order run has
-  no sway. This is a model-wide displacement ratio, not a code amplifier such as
-  a storey B₂.
+  axial shortening and rotations are excluded. `NaN` when the first-order run
+  has no sway (lateral ≤ √eps of the largest translation), where the ratio is
+  undefined. This is a model-wide displacement ratio, not a code amplifier such
+  as a storey B₂.
 - `max_drift_ratio::Float64`: largest lateral nodal translation divided by the
   node's height above z = 0 (nodes below z = 0.1 m skipped). This is a total
   drift ratio, not an inter-storey drift.
