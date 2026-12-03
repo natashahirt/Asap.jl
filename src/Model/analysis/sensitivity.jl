@@ -33,8 +33,10 @@ Scope (Asap/docs/derivatives_plan.md §2.4 pieces 2–4, and §3):
 - loads: every Asap load type (see `_dF_load`), with the exceptions that throw an
   `ArgumentError` naming the load: an `AreaLoad` distributed to beams under a seed that
   moves one of its shell or beam nodes (its tributary split is not differentiable
-  here), a `SelfWeight` load under a thickness seed that is not uniform over its shells,
-  and a magnitude seed on a tributary load whose pressure is zero.
+  here), a `SelfWeight` load under a thickness seed when the load is distributed to
+  beams, is stale (pressure ≠ ρ·t·g of its shells now), or is seeded non-uniformly, and
+  a magnitude seed on a tributary load whose pressure is zero. A load listed more than
+  once in `model.loads` counts once per listing, as in the assembly.
 
 Reference: the implicit-function derivative of a linear system (e.g. Haftka &
 Gürdal, "Elements of Structural Optimization", 3rd ed., §7.2, direct and adjoint
@@ -357,11 +359,13 @@ _dK_u_element(el::AbstractElement, ::_SeedIndex, ::AbstractVector{Float64}) = th
 Which loads each seed target moves, built once per call from `model.loads`:
 `by_node` (a load whose nodal forces depend on the node's position), `by_frame` (a
 `GravityLoad` on the element: w = ρ A g), `by_shell` (a `SelfWeight` load on the
-shell: p = ρ t g), and each load's position.
+shell: p = ρ t g), and each load's positions. A load listed k times in `model.loads`
+is assembled k times, so each listing is evaluated (a magnitude seed then counts it k
+times, as the assembly does).
 """
 struct _LoadIndex
     loads::Vector{AbstractLoad}
-    pos::IdDict{AbstractLoad, Int}
+    pos::IdDict{AbstractLoad, Vector{Int}}
     by_node::IdDict{Node, Vector{Int}}
     by_frame::IdDict{Element, Vector{Int}}
     by_shell::IdDict{ShellElement, Vector{Int}}
@@ -371,10 +375,10 @@ _push_dep!(d::IdDict, key, k::Int) = push!(get!(() -> Int[], d, key), k)
 
 function _LoadIndex(loads)
     ls = AbstractLoad[loads...]
-    idx = _LoadIndex(ls, IdDict{AbstractLoad, Int}(), IdDict{Node, Vector{Int}}(),
+    idx = _LoadIndex(ls, IdDict{AbstractLoad, Vector{Int}}(), IdDict{Node, Vector{Int}}(),
                      IdDict{Element, Vector{Int}}(), IdDict{ShellElement, Vector{Int}}())
     for (k, load) in enumerate(ls)
-        idx.pos[load] = k
+        _push_dep!(idx.pos, load, k)
         _index_load!(idx, load, k)
     end
     return idx
@@ -391,9 +395,8 @@ function _index_load!(idx::_LoadIndex, load::AreaLoad, k::Int)
     for sh in load.shells, n in sh.nodes
         _push_dep!(idx.by_node, n, k)
     end
-    if load.distribute_to isa Symbol
-        load._selfweight && foreach(sh -> _push_dep!(idx.by_shell, sh, k), load.shells)
-    else
+    isnan(load._selfweight_g) || foreach(sh -> _push_dep!(idx.by_shell, sh, k), load.shells)
+    if !(load.distribute_to isa Symbol)
         for el in [load.distribute_to; load.interior_beams]
             _push_dep!(idx.by_node, el.nodeStart, k); _push_dep!(idx.by_node, el.nodeEnd, k)
         end
@@ -408,10 +411,10 @@ moves (sorted positions), each once."""
 function _touched_loads(lidx::_LoadIndex, s::ParameterSeed)
     ks = Int[]
     for (ld, _) in s.loads
-        k = get(lidx.pos, ld, 0)
-        k == 0 && throw(ArgumentError(
+        k = get(lidx.pos, ld, Int[])
+        isempty(k) && throw(ArgumentError(
             "ParameterSeed: a seeded $(nameof(typeof(ld))) is not a load of the model."))
-        push!(ks, k)
+        append!(ks, k)
     end
     for (n, dx) in s.nodes
         dx == _ZERO3 || append!(ks, get(lidx.by_node, n, Int[]))
@@ -504,17 +507,23 @@ Calls `f(globalIDs, dF/dp)` for an `AreaLoad`.
 - Distributed to shell nodes (`:nodes`): each node of each shell gets
   `p·area/nnodes` along the load direction (`_shell_pressure_per_node`, as the
   assembly), with the area from `_shell_frame` at dual node coordinates and p carrying
-  the magnitude seed. A `SelfWeight` load has p = ρ t g of `shells[1]` (fixed at
-  construction); under a thickness seed dp = p·dt/t, which is the self-weight
-  derivative only when every shell of the load has the same t and ρ and the seed moves
-  every t by the same dt: anything else throws.
+  the magnitude seed. A `SelfWeight` load stores g, and its one pressure is
+  p = ρ·t·g. Under a thickness seed, dp = ρ·g·dt. This is the self-weight derivative
+  only while the stored pressure equals ρ·t·g of every shell at its current t and ρ.
+  It also needs the seed to give every shell the same d(ρ t), because the load has one
+  pressure. Anything else throws, naming the load. A stale load, such as t changed
+  after `SelfWeight` was built, falls under this check.
 - Distributed to beams: dF/dp from the magnitude seed through the cached tributary
   loads (`_q_local_trib`). A seed that moves a node of its shells or beams throws: the
   tributary widths come from the straight-skeleton / one-way partition
-  (`src/Tributary`), which is not differentiated here.
+  (`src/Tributary`), which is not differentiated here. A thickness seed on a
+  `SelfWeight` distributed to beams throws as well: its tributary loads carry the
+  pressure only.
 """
 function _dF_load(f, load::AreaLoad, idx::_SeedIndex, dm)
     p0 = Float64(to_pascals(load.pressure))
+    selfweight = !isnan(load._selfweight_g)
+    dts = selfweight ? [get(idx.shells, sh, (0.0, 0.0))[1] for sh in load.shells] : Float64[]
     if !(load.distribute_to isa Symbol)
         moved = any(_seed_of(idx, n) != _ZERO3 for sh in load.shells for n in sh.nodes) ||
                 any(_seed_of(idx, n) != _ZERO3 for el in [load.distribute_to; load.interior_beams]
@@ -523,6 +532,10 @@ function _dF_load(f, load::AreaLoad, idx::_SeedIndex, dm)
             "sensitivity: the parameter moves a node of an AreaLoad (id :$(load.id)) " *
             "distributed to beams. Its tributary widths come from the straight-skeleton / " *
             "one-way partition (src/Tributary), whose derivative is not implemented."))
+        any(!=(0), dts) && throw(ArgumentError(
+            "sensitivity: a thickness seed on a SelfWeight load (id :$(load.id)) distributed " *
+            "to beams. Its tributary loads carry the pressure only, so the thickness " *
+            "dependence is not implemented; distribute it to :nodes."))
         load._tributary_loads === nothing && throw(ArgumentError(
             "sensitivity: the AreaLoad (id :$(load.id)) has no tributary split yet; solve! the model first."))
         for tl in load._tributary_loads
@@ -531,19 +544,21 @@ function _dF_load(f, load::AreaLoad, idx::_SeedIndex, dm)
         return nothing
     end
     dp = dm[1]
-    if load._selfweight
-        dts = [get(idx.shells, sh, (0.0, 0.0))[1] for sh in load.shells]
-        if any(!=(0), dts)
-            sh1 = load.shells[1]
-            uniform = all(sh -> sh.thickness == sh1.thickness && sh.ρ == sh1.ρ, load.shells) &&
-                      all(==(dts[1]), dts)
-            uniform || throw(ArgumentError(
-                "sensitivity: a thickness seed on a SelfWeight load (id :$(load.id)) whose " *
-                "shells do not all have the same thickness and density, or which does not " *
-                "move every thickness by the same amount. SelfWeight's pressure is ρ·t·g of " *
-                "its first shell, so its derivative is defined only for a uniform slab."))
-            dp += p0 * dts[1] / sh1.thickness       # p = (ρ g) t, linear in t
-        end
+    if any(!=(0), dts)
+        g = load._selfweight_g
+        ρt = [sh.ρ * sh.thickness for sh in load.shells]
+        all(x -> abs(p0 - x * g) <= _SENS_PRIMAL_RTOL * abs(p0), ρt) || throw(ArgumentError(
+            "sensitivity: a thickness seed on a SelfWeight load (id :$(load.id)) whose " *
+            "pressure $(p0) Pa is not ρ·t·g of every one of its shells at their current " *
+            "thickness and density (ρ·t·g ranges over $(extrema(ρt) .* g) Pa): the load is " *
+            "stale or its shells are not uniform. Rebuild it with SelfWeight after changing " *
+            "the shells."))
+        dρt = [sh.ρ * dt for (sh, dt) in zip(load.shells, dts)]
+        all(==(dρt[1]), dρt) || throw(ArgumentError(
+            "sensitivity: a thickness seed on a SelfWeight load (id :$(load.id)) that does " *
+            "not move ρ·t of every one of its shells by the same amount: the load has one " *
+            "pressure, so its derivative is defined only for a uniform change."))
+        dp += dρt[1] * g                            # p = ρ t g: dp = ρ g dt
     end
     P = _tangent_number(p0, dp)
     for sh in load.shells
@@ -607,6 +622,59 @@ function _foreach_rhs(f, ctx::_SensContext, lidx::_LoadIndex, s::ParameterSeed, 
     return nothing
 end
 
+"""
+Check that the stored load vectors are those of the model's loads at their current
+values. The loads are re-assembled into fresh vectors with the production routines,
+and the result must match `model.P` (and `model.Pf`) to `_SENS_PRIMAL_RTOL`.
+`solve!` reuses the stored vectors, so after a load is changed without
+re-populating, `model.u` belongs to the old loads. The derivative of that state would
+silently be the wrong one.
+Element loads are assembled from their element's stored rotation and length. The
+per-load dual checks (`_check_primal_load`) are what catch a node moved without
+re-processing.
+"""
+function _check_stored_loads(model)
+    P = zeros(model.nDOFs)
+    Pf = hasproperty(model, :Pf) ? zeros(model.nDOFs) : nothing
+    for (k, load) in enumerate(model.loads)
+        _reassemble_load!(P, Pf, load, k)
+    end
+    _check_stored_vector(P, model.P, "P")
+    Pf === nothing || _check_stored_vector(Pf, model.Pf, "Pf")
+    return nothing
+end
+
+_reassemble_load!(P, Pf, load::NodeLoad, k) = populate_load!(P, load)
+function _reassemble_load!(P, Pf, load::ElementLoad, k)
+    Pf === nothing && throw(ArgumentError(
+        "sensitivity: load $k is a $(nameof(typeof(load))) in a model without fixed-end forces."))
+    populate_load!(Pf, load)
+end
+function _reassemble_load!(P, Pf, load::AreaLoad, k)
+    if load.distribute_to isa Symbol
+        d1, d2, d3 = load.direction
+        _accumulate_shell_pressure!(P, load.shells, Float64(to_pascals(load.pressure)), d1, d2, d3)
+    else
+        (load._tributary_loads === nothing || Pf === nothing) && throw(ArgumentError(
+            "sensitivity: the AreaLoad (id :$(load.id)) has no tributary split yet; solve! the model first."))
+        for tl in load._tributary_loads
+            populate_load!(Pf, tl)
+        end
+    end
+    return P
+end
+_reassemble_load!(P, Pf, load::AbstractLoad, k) = throw(ArgumentError(
+    "sensitivity: load $k is a $(nameof(typeof(load))), whose dF/dp is not implemented."))
+
+function _check_stored_vector(v, stored, name)
+    length(stored) == length(v) && norm(v .- stored) <= _SENS_PRIMAL_RTOL * norm(stored) && return nothing
+    k = length(stored) == length(v) ? argmax(abs.(v .- stored)) : 0
+    throw(ArgumentError(
+        "sensitivity: model.$name does not match model.loads at their current values" *
+        (k == 0 ? "" : " (largest difference at DOF $k: stored $(stored[k]), current $(v[k]))") *
+        ". A load was changed after it was assembled: re-process and re-solve the model."))
+end
+
 """The factorization held by a solved model, its solution `model.u`, and the contexts."""
 function _sensitivity_state(model)
     _require_tangent_backend()
@@ -621,6 +689,7 @@ function _sensitivity_state(model)
         "reduced system; not supported."))
     length(model.u) == model.nDOFs || throw(ArgumentError(
         "sensitivity: model.u has no solution for the current DOFs; call solve!(model) first."))
+    _check_stored_loads(model)
     return fact, model.u, _SensContext(model.nodes, _sens_elements(model)), _LoadIndex(model.loads)
 end
 
@@ -637,13 +706,16 @@ loads).
 
 The result is the derivative of the last-solved state: u is `model.u` and K is the
 factorization `solve!` left in the model (one multi-RHS back-substitution; no new
-factorisation). Each element a seed touches is checked against its current geometry
-and properties; no other element is checked, so after any change to the model,
-re-process and re-solve before calling this. Requires `using ForwardDiff`. Throws for
+factorisation). Only the elements a seed touches are checked for stale stiffness, so
+after any change to the model, re-process and re-solve before calling this. Requires `using ForwardDiff`. Throws for
 the unsupported load cases listed in `_dF_load` (each names the load), for seeds that
-name objects not in the model, for seeds on unsupported elements, and if a seeded
-element's stored stiffness or a moved load's nodal forces do not match the current
-geometry and properties.
+name objects not in the model, and for seeds on unsupported elements. It also throws
+when the stored state does not match the current model:
+- a seeded element's stored stiffness differs from its current geometry and properties;
+- a moved load's nodal forces, recomputed at the current node positions, differ from
+  those assembled from its element's stored geometry;
+- `model.P` or `model.Pf` differs from `model.loads` re-assembled at their current
+  values (`_check_stored_loads`, which runs on every call).
 """
 function displacement_tangent(model::Union{Model, ShellModel}, seeds::AbstractVector{ParameterSeed})
     fact, u, ctx, lidx = _sensitivity_state(model)

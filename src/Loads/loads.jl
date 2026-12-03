@@ -264,9 +264,10 @@ mutable struct AreaLoad <: AbstractLoad
     # Internal: cached tributary loads (computed lazily during process!)
     _tributary_loads::Union{Nothing, Vector{TributaryLoad}}
 
-    # Internal: built by `SelfWeight`, so `pressure` = ρ·t·g of `shells[1]` at
-    # construction (the sensitivities differentiate it with respect to thickness).
-    _selfweight::Bool
+    # Internal: the gravitational acceleration g (m/s²) of a load built by `SelfWeight`
+    # (pressure = ρ·t·g of its shells, so dp/dt = ρ·g for the sensitivities); NaN for
+    # any other area load.
+    _selfweight_g::Float64
 
     function AreaLoad(
         shells::Vector{S},
@@ -293,7 +294,7 @@ mutable struct AreaLoad <: AbstractLoad
             (Float64(axis[1]), Float64(axis[2]))
         end
         
-        new(shells, pressure_si, dir_norm, distribute_to, interior_beams, axis_tuple, 0, id, nothing, false)
+        new(shells, pressure_si, dir_norm, distribute_to, interior_beams, axis_tuple, 0, id, nothing, NaN)
     end
 end
 
@@ -458,7 +459,7 @@ function SelfWeight(
     pressure = ρ * t * g_val  # (kg/m³) * m * (m/s²) = kg/(m·s²) = Pa
     
     load = AreaLoad(shells, pressure * u"Pa"; direction=(0.0, 0.0, -1.0), id=id)
-    load._selfweight = true
+    load._selfweight_g = Float64(g_val)
     return load
 end
 

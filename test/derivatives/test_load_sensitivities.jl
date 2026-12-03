@@ -228,7 +228,109 @@ end
         @test isapprox(dug[k, 1], dug[k, 2] / 2; rtol = 1e-12)          # symmetric halves
     end
 
+    @testset "SelfWeight: dF/dt closed form, uniform slab" begin
+        # p = ρ t g on every shell, shared equally by its 3 nodes along (0, 0, −1):
+        # d(F_node)/dt = −ρ g area/3 per shell at each of its nodes (flat strip, so the
+        # areas do not depend on t). Checked on dF/dp itself (`_dF_load`), rtol 1e-12.
+        h = _ls_strip(_LS_SHELL_P0)
+        sw = h.model.loads[2]
+        seed = ParameterSeed(shells = [s => (; thickness = 1.0u"m") for s in h.shells])
+        dF = zeros(h.model.nDOFs)
+        Asap._dF_load((gid, v) -> (dF[gid] .+= v), sw, Asap._SeedIndex(seed), (0.0, 0.0, 0.0))
+        ref = zeros(h.model.nDOFs)
+        for sh in h.shells, n in sh.nodes
+            ref[n.globalID[3]] -= 2400.0 * ustrip(u"m/s^2", Asap.GRAVITY) * sh.area / 3
+        end
+        @test maximum(abs, ref) > 0
+        @test isapprox(dF, ref; rtol = 1e-12)
+    end
+
+    @testset "a load listed twice counts twice" begin
+        # Linear in w with the load assembled twice: u = 2 w c, so du/dw = u/w.
+        n1 = Node([0.0, 0.0, 0.0]u"m", :fixed); n2 = Node([3.0, 0.0, 0.0]u"m", :free)
+        el = Element(n1, n2, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-5u"m^4", 2e-5u"m^4", 1e-5u"m^4"))
+        ll = LineLoad(el, [0.0, 0.0, -1e3]u"N/m"); nf = NodeForce(n2, [500.0, 0.0, 0.0]u"N")
+        m = Model([n1, n2], [el], Asap.AbstractLoad[ll, ll, nf, nf])
+        solve!(m)
+        m1 = Model([n1, n2], [el], Asap.AbstractLoad[nf, nf]); solve!(m1)    # NodeForce part alone
+        du = displacement_tangent(m, [ParameterSeed(loads = [ll => (0.0, 0.0, 1.0) .* u"N/m"]),
+                                      ParameterSeed(loads = [nf => (1.0, 0.0, 0.0) .* u"N"])])
+        solve!(m)
+        @test isapprox(du[:, 1], (m.u .- m1.u) ./ -1e3; rtol = 1e-12)
+        @test isapprox(du[:, 2], m1.u ./ 500.0; rtol = 1e-12)
+    end
+
+    @testset "stale models: loads changed after solve! throw" begin
+        # (1) A node moved without re-processing, under a load-magnitude seed only (no
+        # element is touched, so the stiffness check cannot fire): the load's nodal
+        # forces at the current node positions differ from those assembled.
+        h = _ls_frame(_LS_FRAME_P0)
+        t2 = h.top[2]
+        t2.position = t2.position .+ [0.0, 0.0, 0.05]u"m"
+        err = try
+            displacement_tangent(h.model, [ParameterSeed(loads = [h.loads[1] => (0.0, 0.0, 1.0) .* u"N/m"])]); nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError && occursin("LineLoad", err.msg) && occursin("current", err.msg)
+        # (2) A load value changed after solve!, under a stiffness-only seed.
+        h = _ls_frame(_LS_FRAME_P0)
+        h.loads[1].value = [0.0, 200.0, -1600.0]u"N/m"
+        err = try
+            displacement_tangent(h.model, [ParameterSeed(frames = [h.beam1 => (; E = 1.0u"Pa")])]); nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError && occursin("model.Pf", err.msg)
+        # (3) A nodal force and a shell pressure changed after solve!.
+        h = _ls_frame(_LS_FRAME_P0)
+        h.loads[7].value = [900.0, 0.0, 0.0]u"N"
+        @test_throws ArgumentError displacement_tangent(h.model, [ParameterSeed(frames = [h.beam1 => (; E = 1.0u"Pa")])])
+        s = _ls_strip(_LS_SHELL_P0)
+        s.area.pressure = 5100.0u"Pa"
+        err = try
+            displacement_adjoint(s.model, ones(s.model.nDOFs), [ParameterSeed(shells = [s.shells[1] => (; E = 1.0u"Pa")])]); nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError && occursin("model.P", err.msg)
+        # (4) Stale SelfWeight: built at t = 0.2, thickness changed to 0.25, re-processed
+        # and solved (production keeps the t = 0.2 pressure). A thickness seed must throw.
+        s = _ls_strip(_LS_SHELL_P0)
+        for sh in s.shells
+            sh.thickness = 0.25
+        end
+        process!(s.model); solve!(s.model)
+        err = try
+            displacement_tangent(s.model, [ParameterSeed(shells = [sh => (; thickness = 1.0u"m") for sh in s.shells])]); nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError && occursin("SelfWeight", err.msg)
+        # Rebuilt with SelfWeight at the new thickness it is supported again.
+        loads = s.model.loads
+        loads[2] = SelfWeight(s.shells)
+        process!(s.model); solve!(s.model)
+        @test displacement_tangent(s.model, [ParameterSeed(shells = [sh => (; thickness = 1.0u"m") for sh in s.shells])]) isa Matrix{Float64}
+    end
+
     @testset "errors: unsupported loads and seeds fail loudly, naming the load" begin
+        # SelfWeight whose distribution is changed to beams: its tributary loads carry
+        # the pressure only, so a thickness seed must throw.
+        hb = _ls_trib(4000.0)
+        for sh in hb.model.shell_elements
+            sh.ρ = 2400.0
+        end
+        swb = SelfWeight(hb.model.shell_elements)
+        swb.distribute_to = hb.beams
+        mb = Model(hb.model.nodes, hb.model.frame_elements, hb.model.shell_elements, Asap.AbstractLoad[swb])
+        solve!(mb)
+        err = try
+            displacement_tangent(mb, [ParameterSeed(shells = [sh => (; thickness = 1.0u"m") for sh in hb.model.shell_elements])]); nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError && occursin("SelfWeight", err.msg) && occursin("beams", err.msg)
         # AreaLoad distributed to beams under a coordinate seed (tributary split).
         h = _ls_trib(4000.0)
         err = try
@@ -254,7 +356,7 @@ end
         # Magnitude seed on a zero-pressure tributary load.
         h0 = _ls_frame(_LS_FRAME_P0)
         h0.loads[4].pressure = 0.0u"Pa"
-        solve!(h0.model)
+        process!(h0.model); solve!(h0.model)
         err = try
             displacement_tangent(h0.model, [ParameterSeed(loads = [h0.loads[4] => 1.0u"Pa"])]); nothing
         catch e
