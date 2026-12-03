@@ -100,7 +100,8 @@ These are the user's to make. My recommendations come first.
     (`MenegrothRoot`) never uses it.
   - **Alternative:** a small separate package (`AsapUnits`). That is a new package to maintain,
     for code with no future.
-- **D-A7b. How legacy keeps building models and reading results.**
+- **D-A7b. How legacy keeps building models and reading results.** DECIDED (user, 3 Dec
+  2026): the recommended option.
   - **Recommended:** an `AsapUnitfulExt` extension adds `Quantity`-accepting constructor methods
     (`Node`, `Section`, loads, springs, shells). Each converts to SI `Float64` once, at the
     boundary, so legacy model building keeps working unchanged.
@@ -109,7 +110,8 @@ These are the user's to make. My recommendations come first.
     field change, with the legacy tests run.
   - **Alternative:** the extension adds `Quantity`-returning accessor methods. That keeps two
     ways to read a result, against rule 1.
-- **D-A7c. Meshes in Asap's core.** Inventory (3 Dec 2026): Asap uses Meshes only as
+- **D-A7c. Meshes in Asap's core.** DECIDED (user, 3 Dec 2026): the way out below, as its
+  own step (A-7b) right after A-7. Inventory (3 Dec 2026): Asap uses Meshes only as
   an *input format*:
   - `Point`, `coords`, `Ring`, `Polygon`, `Ngon` and `SimpleMesh` (topology and indices) arrive
     in the shell mesh adapters, `ShellPatch(::Ngon)`, beam-edge matching and the `Tributary/`
@@ -267,6 +269,6 @@ are in scope, since the mass derivative inherits it.
 
 ## 8. Open questions for the user
 
-1. D-A7a, D-A7b and D-A7c (§2.2).
+1. ~~D-A7a, D-A7b and D-A7c (§2.2)~~: all decided 3 Dec 2026.
 2. Whether near-repeated eigenvalues should throw (recommended) or get a
    degenerate-subspace derivative (A-14).
