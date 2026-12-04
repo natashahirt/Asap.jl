@@ -23,10 +23,11 @@
 #              problem (recorded `spectrum`); ω, f, T and buckling factors through
 #              the first-order derivative of their map from s (see `eigval_measure`);
 #   subspace   modes grouped into clusters by relative eigenvalue gap; each lone mode
-#              and each cluster is judged by sin of the largest principal angle and by
-#              its normalisation against rtol·S/gap, gap the absolute distance (solver
-#              units) to the nearest other eigenvalue of the full spectrum outside it
-#              (see `subspace_measure`); and every new mode shape must satisfy its
+#              and each cluster is judged by sin of the largest principal angle against
+#              rtol·S/gap, gap the absolute distance (solver units) to the nearest other
+#              eigenvalue of the full spectrum outside it, and by its normalisation
+#              against rtol with no gap factor (mass: new-side max|YᵀMY − I|; max: the
+#              columns' max|φ|) (see `subspace_measure`); and every new mode shape must satisfy its
 #              own side's eigenproblem: r = ‖Kφ − λBφ‖₂ / (‖K‖₂‖φ‖₂) ≤ rtol
 #              (see `residuals`).
 #
@@ -130,20 +131,16 @@ function parse_tolerances(file)
             continue
         end
         if kind == :subspace
-            for k in ("eig", "as", "spectrum", "system", "gap", "norm")
+            for k in ("eig", "spectrum", "system", "gap", "norm")
                 haskey(opts, k) || push!(errs, "line $i: subspace needs $k=…")
             end
             get(opts, "norm", "mass") in ("mass", "max") || push!(errs, "line $i: norm must be mass or max")
-            haskey(TO_SOLVER, get(opts, "as", "omega")) || push!(errs, "line $i: subspace as= must be omega or loadfactor")
             haskey(opts, "gap") && tryparse(Float64, opts["gap"]) === nothing && push!(errs, "line $i: bad gap")
             haskey(opts, "gap") && (g = tryparse(Float64, opts["gap"]); g !== nothing && !(0 < g < 1)) &&
                 push!(errs, "line $i: gap must be in (0, 1)")
             setdiff(keys(opts), ("eig", "as", "spectrum", "system", "gap", "norm")) |> s -> isempty(s) || push!(errs, "line $i: unknown options $s")
         elseif kind == :eigval
-            for k in ("as", "spectrum")
-                haskey(opts, k) || push!(errs, "line $i: eigval needs $k=…")
-            end
-            haskey(EIG_AS, get(opts, "as", "lambda")) || push!(errs, "line $i: eigval as= must be one of $(join(sort!(collect(keys(EIG_AS))), ", "))")
+            haskey(opts, "spectrum") || push!(errs, "line $i: eigval needs spectrum=…")
             setdiff(keys(opts), ("as", "spectrum")) |> s -> isempty(s) || push!(errs, "line $i: unknown options $s")
         else
             isempty(opts) || push!(errs, "line $i: rule $r takes no options")
@@ -160,15 +157,16 @@ matches(r::Rule, segs) = length(segs) == length(r.pattern) &&
 
 """Resolve `spec` against the leaf at `segs`: `/a/b` from the root, else relative to the
 leaf's parent record (`..` goes up one)."""
-function resolve(root, segs, spec)
-    if startswith(spec, "/")
-        path = String.(split(spec[2:end], '/'))
-    else
-        path = copy(segs[1:end-1])
-        for s in split(spec, '/')
-            s == ".." ? pop!(path) : s == "." ? nothing : push!(path, String(s))
-        end
+function respath(segs, spec)
+    startswith(spec, "/") && return String.(split(spec[2:end], '/'))
+    path = copy(segs[1:end-1])
+    for s in split(spec, '/')
+        s == ".." ? (isempty(path) || pop!(path)) : s == "." ? nothing : push!(path, String(s))
     end
+    return path
+end
+resolve(root, segs, spec) = getpath(root, respath(segs, spec))
+function getpath(root, path)
     x = root
     for s in path
         (x isa AbstractDict && haskey(x, s)) || return nothing
@@ -178,6 +176,71 @@ function resolve(root, segs, spec)
 end
 
 parent_of(root, segs) = resolve(root, segs, ".")   # the leaf's parent record
+
+# The eigen options are checked against the snapshot, not trusted:
+# - `as` is derived from the leaf name (eigval) or the eig= leaf name (subspace); an
+#   explicit `as=` must agree. `spectrum` is lambda (modal) or mu (buckling), decided by
+#   whether its record holds omegas or load_factors.
+# - spectrum=, eig= and system= must land in a system record (one holding K_ff, B_ff and
+#   free_dofs, written by `_rec_system!`): spectrum= on its leaf `spectrum`, eig= on its
+#   `omegas` or `load_factors`, system= on the record itself. The record's kind (modal:
+#   omegas; buckling: load_factors) must match `as`.
+# - A leaf that itself lives in a system record must use that record (no redirect); for
+#   subspace, eig=, spectrum= and system= must all name one record, and norm= is mass for
+#   modal and max for buckling shapes.
+const SYSKEYS = ("K_ff", "B_ff", "free_dofs")
+const AS_OF_NAME = Dict("omegas" => "omega", "frequencies" => "freq", "frequencies_api" => "freq",
+                        "periods" => "period", "load_factors" => "loadfactor",
+                        "critical_load_factor" => "loadfactor")
+issystem(x) = x isa AbstractDict && all(k -> haskey(x, k), SYSKEYS)
+modal_as(as) = as in ("omega", "freq", "period", "lambda")
+_isvec(x) = x isa AbstractVector{<:Real}
+
+"""The `as` a leaf named `name` (parent record `par`) must use, or nothing."""
+function derive_as(name, par)
+    name == "spectrum" || return get(AS_OF_NAME, name, nothing)
+    return haskey(par, "omegas") ? "lambda" : haskey(par, "load_factors") ? "mu" : nothing
+end
+
+"""Check an eigval/subspace rule's options at the leaf `segs` of `root`. Returns the
+derived `as`, or nothing after pushing every reason to `errs`."""
+function eig_options(r, root, segs, errs)
+    L = "line $(r.line) at $(join(segs, "/"))"
+    par = parent_of(root, segs)
+    nerr = length(errs)
+    own = issystem(par) ? segs[1:end-1] : nothing          # the leaf's own system record
+    sp = respath(segs, r.opts["spectrum"])
+    (last(sp) == "spectrum" && issystem(getpath(root, sp[1:end-1])) && _isvec(getpath(root, sp))) ||
+        push!(errs, "$L: spectrum=$(r.opts["spectrum"]) is not the `spectrum` leaf of a record holding $(join(SYSKEYS, ", "))")
+    own !== nothing && sp[1:end-1] != own &&
+        push!(errs, "$L: spectrum=$(r.opts["spectrum"]) leaves the leaf's own record $(join(own, "/"))")
+    if r.kind == :eigval
+        as = derive_as(last(segs), par)
+    else
+        ep = respath(segs, r.opts["eig"]); yp = respath(segs, r.opts["system"])
+        (last(ep) in ("omegas", "load_factors") && issystem(getpath(root, ep[1:end-1])) && _isvec(getpath(root, ep))) ||
+            push!(errs, "$L: eig=$(r.opts["eig"]) is not the omegas or load_factors leaf of a record holding $(join(SYSKEYS, ", "))")
+        issystem(getpath(root, yp)) ||
+            push!(errs, "$L: system=$(r.opts["system"]) is not a record holding $(join(SYSKEYS, ", "))")
+        ep[1:end-1] == yp == sp[1:end-1] ||
+            push!(errs, "$L: eig=, spectrum= and system= must name one record (got $(join(ep[1:end-1], "/")), $(join(sp[1:end-1], "/")), $(join(yp, "/")))")
+        own !== nothing && yp != own &&
+            push!(errs, "$L: system=$(r.opts["system"]) leaves the leaf's own record $(join(own, "/"))")
+        as = last(ep) in ("omegas", "load_factors") ? AS_OF_NAME[last(ep)] : nothing
+        as !== nothing && r.opts["norm"] != (as == "omega" ? "mass" : "max") &&
+            push!(errs, "$L: norm=$(r.opts["norm"]), but $(as == "omega" ? "modal shapes are mass-normalised (norm=mass)" : "buckling shapes are unit-max (norm=max)")")
+    end
+    if as === nothing
+        push!(errs, "$L: cannot derive as= from the leaf name")
+    else
+        haskey(r.opts, "as") && r.opts["as"] != as &&
+            push!(errs, "$L: as=$(r.opts["as"]) disagrees with the leaf name (must be as=$as)")
+        rec = getpath(root, sp[1:end-1])
+        rec isa AbstractDict && !haskey(rec, modal_as(as) ? "omegas" : "load_factors") &&
+            push!(errs, "$L: spectrum=$(r.opts["spectrum"]) is not a $(modal_as(as) ? "modal" : "buckling") record, but as=$as")
+    end
+    return length(errs) == nerr ? as : nothing
+end
 
 # =============================================================================
 # Measures
@@ -289,14 +352,13 @@ units). For each lone mode or cluster J of the columns of x and y:
   angle is rtol·B (the eigenvector backward-error bound eps-scaled to rtol).
 - (a) sin of the largest principal angle between span(x_J) and span(y_J), Euclidean
   inner product (the span does not depend on it): ‖Qy − Qx Qxᵀ Qy‖₂ with Qx, Qy from QR.
-- (b) normalisation. `norm=mass` (φᵀMφ = 1): two M-orthonormal bases of one subspace
-  differ by an orthogonal matrix, so Q = x_J \\ y_J must be orthogonal, max|QᵀQ − I|
-  (a scalar Q² − 1 for a lone mode); a rotation by θ out of the span moves this by O(θ),
-  so it is held to the same rtol·B. `norm=max` (each column scaled to max|φ| = 1, an
-  exact invariant): each column's max|entry| must match to rtol, relative.
-The measure is max((a)/B, (b)/B) for mass and max((a)/B, (b)) for max; ≤ rtol passes.
-Returns (measure, description)."""
-function subspace_measure(x, y, λ, spec, as, gap, norm)
+- (b) normalisation, which does not depend on the gap and so gets no S/gap factor.
+  `norm=mass` (φᵀMφ = 1): the new shapes on the free DOFs, Y_f = y[free_dofs, J], must
+  be M-orthonormal in the new side's own mass matrix `B_ff` (`sys`, the recorded
+  system): max|Y_fᵀ B_ff Y_f − I| (|φᵀMφ − 1| for a lone mode). `norm=max` (each column
+  scaled to max|φ| = 1): each column's max|entry| must match the reference's, relative.
+The measure is max((a)/B, (b)); ≤ rtol passes. Returns (measure, description)."""
+function subspace_measure(x, y, λ, spec, as, gap, norm, sys)
     size(x) == size(y) || return Inf, "size $(size(x)) vs $(size(y))"
     k = size(x, 2)
     length(λ) >= k || error("subspace: $(length(λ)) eigenvalues for $k modes")
@@ -315,15 +377,14 @@ function subspace_measure(x, y, λ, spec, as, gap, norm)
             B = S / g
             sθ = sin_largest_angle(X, Y)
             if norm == "mass"
-                Q = X \ Y
-                nm = maximum(abs, Q' * Q - I)
-                m = isfinite(B) ? max(sθ, nm) / B : Inf
-                push!(parts, "$lbl: sinθ = $sθ, max|QᵀQ − I| = $nm, allowed rtol·S/gap with S/gap = $B")
+                Yf = Y[sys["free_dofs"], :]
+                nm = maximum(abs, Yf' * (sys["B_ff"] * Yf) - I)
+                push!(parts, "$lbl: sinθ = $sθ (S/gap = $B), max|YᵀMY − I| (new side) = $nm")
             else
                 nm = maximum(abs(_maxfin(view(Y, :, j)) - _maxfin(view(X, :, j))) / _maxfin(view(X, :, j)) for j in axes(X, 2))
-                m = isfinite(B) ? max(sθ / B, nm) : Inf
                 push!(parts, "$lbl: sinθ = $sθ (S/gap = $B), max rel Δ(max|φⱼ|) = $nm")
             end
+            m = isfinite(B) ? max(sθ / B, nm) : Inf
         end
         worst = max(worst, m)
     end
@@ -361,11 +422,11 @@ end
 rulename(r::Nothing) = "rel"
 rulename(r::Rule) = r.kind == :drift ? "scale=drift(δ,c)" : r.kind == :endforce ? "scale=maxabs(forces)" :
                     r.kind == :endterms ? "scale=terms(K,u_e,Q)" :
-                    r.kind == :normwise ? "normwise" : r.kind == :eigval ? "eigval(as=$(r.opts["as"]))" : "subspace"
+                    r.kind == :normwise ? "normwise" : r.kind == :eigval ? "eigval" : "subspace"
 
 """Find the rule for a leaf, checking every guard; errors go to `errs`."""
 function rule_for(rules, root, segs, errs)
-    hit = nothing
+    hit = nothing; as = nothing
     for r in rules
         matches(r, segs) || continue
         r.hits[] += 1
@@ -385,12 +446,17 @@ function rule_for(rules, root, segs, errs)
             push!(errs, "line $(r.line) matches $p, which is not a numeric $(r.kind == :subspace ? "matrix" : "array")")
             continue
         end
+        if r.kind in (:eigval, :subspace)
+            a = eig_options(r, root, segs, errs)
+            a === nothing && continue
+            as = a
+        end
         hit = r
     end
-    return hit
+    return hit, as
 end
 
-function judge(r, x, y, ref, new, segs, rtol)
+function judge(r, as, x, y, ref, new, segs, rtol)
     size(x) == size(y) || return Inf, "size $(size(x)) vs $(size(y))"
     if r === nothing
         ra, re, rf = rel_measure(x, y; rtol)
@@ -415,17 +481,17 @@ function judge(r, x, y, ref, new, segs, rtol)
         spec = resolve(ref, segs, r.opts["spectrum"])
         spec isa AbstractVector{<:Real} || error("line $(r.line): spectrum=$(r.opts["spectrum"]) is not a vector at $(join(segs, "/"))")
         S = maximum(abs, spec)
-        return eigval_measure(x, y, S, r.opts["as"]), "max|Δqᵢ|/(S·|dq/ds|ᵢ), S = max|spectrum| = $S"
+        return eigval_measure(x, y, S, as), "max|Δqᵢ|/(S·|dq/ds|ᵢ), S = max|spectrum| = $S"
     else
         λ = resolve(ref, segs, r.opts["eig"])
         λ isa AbstractVector{<:Real} || error("line $(r.line): eig=$(r.opts["eig"]) is not a vector at $(join(segs, "/"))")
         spec = resolve(ref, segs, r.opts["spectrum"])
         spec isa AbstractVector{<:Real} || error("line $(r.line): spectrum=$(r.opts["spectrum"]) is not a vector at $(join(segs, "/"))")
-        m, how = subspace_measure(x, y, λ, spec, r.opts["as"], parse(Float64, r.opts["gap"]), r.opts["norm"])
         λn = resolve(new, segs, r.opts["eig"]); sys = resolve(new, segs, r.opts["system"])
-        (sys isa AbstractDict && all(k -> haskey(sys, k), ("K_ff", "B_ff", "free_dofs")) && λn isa AbstractVector) ||
+        (issystem(sys) && _isvec(λn)) ||
             error("line $(r.line): system=$(r.opts["system"]) or eig= missing in the new snapshot at $(join(segs, "/"))")
-        res = residuals(y, λn, sys, r.opts["as"])
+        m, how = subspace_measure(x, y, λ, spec, as, parse(Float64, r.opts["gap"]), r.opts["norm"], sys)
+        res = residuals(y, λn, sys, as)
         rs = join((string(round(q; sigdigits = 2)) for q in res), " ")
         return max(m, maximum(res)), "$how; residual r (new side) = [$rs]"
     end
@@ -434,7 +500,7 @@ end
 function leaf!(t::Tally, segs, x, y, rtol, rules, ref, new, errs)
     t.checked += 1
     path = join(segs, "/")
-    r = rule_for(rules, ref, segs, errs)
+    r, as = rule_for(rules, ref, segs, errs)
     isequal(x, y) && return
     t.mismatched += 1
     if _num(x) && _num(y) && size(x) == size(y)
@@ -443,7 +509,7 @@ function leaf!(t::Tally, segs, x, y, rtol, rules, ref, new, errs)
         ra, re, _ = rel_measure(x, y, idx)
         tag = ""
         if rtol !== nothing
-            m, how = judge(r, x, y, ref, new, segs, rtol)
+            m, how = judge(r, as, x, y, ref, new, segs, rtol)
             ok = m <= rtol
             name = rulename(r)
             ok ? (t.within[name] = get(t.within, name, 0) + 1) : (t.beyond += 1)
