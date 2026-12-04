@@ -16,7 +16,7 @@
 #   rel        (default, every path no pattern matches) max|Δ|/max|x| ≤ rtol AND, for
 #              every entry, |Δᵢ| ≤ rtol·|xᵢ| or |Δᵢ| ≤ 16·eps·max|x| (the floor);
 #   scale=…    max_i |Δᵢ| / sᵢ ≤ rtol, sᵢ the size of the terms that cancel in entry i,
-#              taken from the reference snapshot;
+#              taken from the reference snapshot (end forces: also max|Δ|/max|x| ≤ rtol);
 #   normwise   max|Δ| / max|x| ≤ rtol (no per-entry measure);
 #   eigval     eigenvalues against the solver's backward error: |Δsᵢ| ≤ rtol·S, s the
 #              eigenvalue in the solver's own units, S = max|spectrum| of the full
@@ -26,7 +26,9 @@
 #              and each cluster is judged by sin of the largest principal angle and by
 #              its normalisation against rtol·S/gap, gap the absolute distance (solver
 #              units) to the nearest other eigenvalue of the full spectrum outside it
-#              (see `subspace_measure`).
+#              (see `subspace_measure`); and every new mode shape must satisfy its
+#              own side's eigenproblem: r = ‖Kφ − λBφ‖₂ / (‖K‖₂‖φ‖₂) ≤ rtol
+#              (see `residuals`).
 #
 # Exit status: 0 when identical, or (with --rtol) when every mismatch is within its
 # rule; 1 on a mismatch beyond its rule (or any mismatch without --rtol), a missing
@@ -71,6 +73,7 @@ end
 const GUARD = Dict(
     :drift    => (("nonframe",), ("δ", "c", "element_ids", "nonframe")),
     :endforce => (("axial_force",), ("forces", "axial_force", "K", "R", "LCS")),
+    :endterms => (("forces",), ("forces", "axial_force", "K", "R", "LCS", "u_e")),
     :normwise => (("P", "Vy", "Vz", "My", "Mz", "T"), ("x", "resolution")),
     :subspace => (("mode_shapes", "consistent"), ()),
     :eigval   => (("omegas", "frequencies", "periods", "frequencies_api", "load_factors",
@@ -112,11 +115,12 @@ function parse_tolerances(file)
         r = tok[2]
         kind = r == "scale=drift(δ,c)"        ? :drift :
                r == "scale=maxabs(forces)"    ? :endforce :
+               r == "scale=terms(K,u_e,Q)"    ? :endterms :
                r == "normwise"                ? :normwise :
                r == "eigval"                  ? :eigval :
                r == "subspace"                ? :subspace : nothing
         if kind === nothing
-            push!(errs, "line $i: unknown rule $r (scale=drift(δ,c), scale=maxabs(forces), normwise, eigval, subspace)")
+            push!(errs, "line $i: unknown rule $r (scale=drift(δ,c), scale=maxabs(forces), scale=terms(K,u_e,Q), normwise, eigval, subspace)")
             continue
         end
         names = String.(split(last(pat), '|'))
@@ -126,7 +130,7 @@ function parse_tolerances(file)
             continue
         end
         if kind == :subspace
-            for k in ("eig", "as", "spectrum", "gap", "norm")
+            for k in ("eig", "as", "spectrum", "system", "gap", "norm")
                 haskey(opts, k) || push!(errs, "line $i: subspace needs $k=…")
             end
             get(opts, "norm", "mass") in ("mass", "max") || push!(errs, "line $i: norm must be mass or max")
@@ -134,7 +138,7 @@ function parse_tolerances(file)
             haskey(opts, "gap") && tryparse(Float64, opts["gap"]) === nothing && push!(errs, "line $i: bad gap")
             haskey(opts, "gap") && (g = tryparse(Float64, opts["gap"]); g !== nothing && !(0 < g < 1)) &&
                 push!(errs, "line $i: gap must be in (0, 1)")
-            setdiff(keys(opts), ("eig", "as", "spectrum", "gap", "norm")) |> s -> isempty(s) || push!(errs, "line $i: unknown options $s")
+            setdiff(keys(opts), ("eig", "as", "spectrum", "system", "gap", "norm")) |> s -> isempty(s) || push!(errs, "line $i: unknown options $s")
         elseif kind == :eigval
             for k in ("as", "spectrum")
                 haskey(opts, k) || push!(errs, "line $i: eigval needs $k=…")
@@ -228,6 +232,17 @@ end
 the element's largest |end force| in the reference record."""
 endforce_scale(par) = fill(_maxfin(par["forces"]), 1)
 
+"""scale=terms(K,u_e,Q): forces = R·(K·u_e + Q) (`post_process_elements!`; a truss has
+no Q), so entry i is the sum of the terms R_ij·K_jk·u_k and R_ij·Q_j. It is measured
+against their size sᵢ = Σ_j |R_ij|·(Σ_k |K_jk|·|u_k| + |Q_j|), from the reference. K·u_e
+is itself a cancelling sum (end forces of an unloaded direction are ~0 while each
+K_jk·u_k is not), so its terms are counted one by one, not as |(K u_e)_j|."""
+function endterms_scale(par)
+    R = par["R"]; K = par["K"]; u = par["u_e"]
+    Q = haskey(par, "Q") ? par["Q"] : zeros(size(K, 1))
+    return abs.(R) * (abs.(K) * abs.(u) .+ abs.(Q))
+end
+
 function scale_measure(x, y, s)
     length(s) == length(x) || error("scale has $(length(s)) entries, leaf $(length(x))")
     m = 0.0
@@ -315,6 +330,22 @@ function subspace_measure(x, y, λ, spec, as, gap, norm)
     return worst, join(parts, "; ")
 end
 
+"""Residual of each column of the new mode shapes `y` in the new side's own problem
+(`system` = the record holding `K_ff`, `B_ff`, `free_dofs`, as solved): modal
+(`as=omega`, λ = ω²) Kφ = λMφ; buckling (`as=loadfactor`) (K + λ_b·Kg)φ = 0, i.e.
+B = −Kg in Kφ = λBφ. r = ‖Kφ − λBφ‖₂ / (‖K‖₂·‖φ‖₂) on the free DOFs, ‖K‖₂ exact
+(`opnorm`, a dense SVD of at most a few hundred rows)."""
+function residuals(y, λ, sys, as)
+    K = sys["K_ff"]; B = sys["B_ff"]; f = sys["free_dofs"]
+    nK = opnorm(K)
+    return map(axes(y, 2)) do j
+        φ = y[f, j]
+        Bφ = B * φ
+        res = as == "omega" ? K * φ - λ[j]^2 * Bφ : K * φ + λ[j] * Bφ
+        all(isfinite, φ) ? norm(res) / (nK * norm(φ)) : Inf
+    end
+end
+
 # =============================================================================
 # Walk
 # =============================================================================
@@ -329,6 +360,7 @@ end
 
 rulename(r::Nothing) = "rel"
 rulename(r::Rule) = r.kind == :drift ? "scale=drift(δ,c)" : r.kind == :endforce ? "scale=maxabs(forces)" :
+                    r.kind == :endterms ? "scale=terms(K,u_e,Q)" :
                     r.kind == :normwise ? "normwise" : r.kind == :eigval ? "eigval(as=$(r.opts["as"]))" : "subspace"
 
 """Find the rule for a leaf, checking every guard; errors go to `errs`."""
@@ -358,7 +390,7 @@ function rule_for(rules, root, segs, errs)
     return hit
 end
 
-function judge(r, x, y, ref, segs, rtol)
+function judge(r, x, y, ref, new, segs, rtol)
     size(x) == size(y) || return Inf, "size $(size(x)) vs $(size(y))"
     if r === nothing
         ra, re, rf = rel_measure(x, y; rtol)
@@ -371,6 +403,11 @@ function judge(r, x, y, ref, segs, rtol)
     elseif r.kind == :endforce
         s = endforce_scale(par)
         return scale_measure(x, y, s), "max|Δ|/max|forces| with scale $(s[1])"
+    elseif r.kind == :endterms
+        s = endterms_scale(par)
+        ma = _ratio(maximum(i -> _absdiff(Float64(x[i]), Float64(y[i])), eachindex(x)), _maxfin(x))
+        mt = scale_measure(x, y, s)
+        return max(ma, mt), "max|Δ|/max|x| = $ma, max|Δᵢ|/(|R|(|K||u_e| + |Q|))ᵢ = $mt"
     elseif r.kind == :normwise
         m = _ratio(maximum(i -> _absdiff(Float64(x[i]), Float64(y[i])), eachindex(x)), _maxfin(x))
         return m, "max|Δ|/max|x|"
@@ -384,11 +421,17 @@ function judge(r, x, y, ref, segs, rtol)
         λ isa AbstractVector{<:Real} || error("line $(r.line): eig=$(r.opts["eig"]) is not a vector at $(join(segs, "/"))")
         spec = resolve(ref, segs, r.opts["spectrum"])
         spec isa AbstractVector{<:Real} || error("line $(r.line): spectrum=$(r.opts["spectrum"]) is not a vector at $(join(segs, "/"))")
-        return subspace_measure(x, y, λ, spec, r.opts["as"], parse(Float64, r.opts["gap"]), r.opts["norm"])
+        m, how = subspace_measure(x, y, λ, spec, r.opts["as"], parse(Float64, r.opts["gap"]), r.opts["norm"])
+        λn = resolve(new, segs, r.opts["eig"]); sys = resolve(new, segs, r.opts["system"])
+        (sys isa AbstractDict && all(k -> haskey(sys, k), ("K_ff", "B_ff", "free_dofs")) && λn isa AbstractVector) ||
+            error("line $(r.line): system=$(r.opts["system"]) or eig= missing in the new snapshot at $(join(segs, "/"))")
+        res = residuals(y, λn, sys, r.opts["as"])
+        rs = join((string(round(q; sigdigits = 2)) for q in res), " ")
+        return max(m, maximum(res)), "$how; residual r (new side) = [$rs]"
     end
 end
 
-function leaf!(t::Tally, segs, x, y, rtol, rules, ref, errs)
+function leaf!(t::Tally, segs, x, y, rtol, rules, ref, new, errs)
     t.checked += 1
     path = join(segs, "/")
     r = rule_for(rules, ref, segs, errs)
@@ -400,7 +443,7 @@ function leaf!(t::Tally, segs, x, y, rtol, rules, ref, errs)
         ra, re, _ = rel_measure(x, y, idx)
         tag = ""
         if rtol !== nothing
-            m, how = judge(r, x, y, ref, segs, rtol)
+            m, how = judge(r, x, y, ref, new, segs, rtol)
             ok = m <= rtol
             name = rulename(r)
             ok ? (t.within[name] = get(t.within, name, 0) + 1) : (t.beyond += 1)
@@ -418,7 +461,7 @@ function leaf!(t::Tally, segs, x, y, rtol, rules, ref, errs)
     end
 end
 
-function walk!(t::Tally, segs, x, y, rtol, rules, ref, errs)
+function walk!(t::Tally, segs, x, y, rtol, rules, ref, new, errs)
     if x isa AbstractDict && y isa AbstractDict
         for k in sort!(collect(union(keys(x), keys(y))))
             s = [segs; string(k)]
@@ -427,14 +470,14 @@ function walk!(t::Tally, segs, x, y, rtol, rules, ref, errs)
             elseif !haskey(x, k)
                 t.missing += 1; println("MISSING in ref: $(join(s, "/"))")
             else
-                walk!(t, s, x[k], y[k], rtol, rules, ref, errs)
+                walk!(t, s, x[k], y[k], rtol, rules, ref, new, errs)
             end
         end
     elseif x isa AbstractDict || y isa AbstractDict
         t.checked += 1; t.mismatched += 1; t.beyond += 1
         println("MISMATCH $(join(segs, "/"))  structure: $(typeof(x)) vs $(typeof(y))")
     else
-        leaf!(t, segs, x, y, rtol, rules, ref, errs)
+        leaf!(t, segs, x, y, rtol, rules, ref, new, errs)
     end
 end
 
@@ -464,7 +507,7 @@ function main(args)
     end
     rules, errs = parse_tolerances(joinpath(@__DIR__, "TOLERANCES"))
     t = Tally(0, 0, 0, 0, Dict{String, Int}())
-    walk!(t, String[], a, b, rtol, rules, a, errs)
+    walk!(t, String[], a, b, rtol, rules, a, b, errs)
     for r in rules
         r.hits[] == 0 && push!(errs, "line $(r.line): pattern $(join(r.pattern, "/")) matches no leaf (stale rule)")
     end

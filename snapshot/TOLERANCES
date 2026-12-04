@@ -20,6 +20,12 @@ rigidlink/drift_links/nonframe                  scale=drift(δ,c)
 # forces[2]); near-balanced members cancel: |Δ| / max|forces of that element|.
 */*/frames/*/axial_force                        scale=maxabs(forces)
 
+# Element end forces (user, 3 Dec 2026): forces = R·(K·u_e + Q) (post_process_elements!;
+# trusses have no Q) cancel where K·u_e and Q balance, and K·u_e itself is a sum.
+# Entry i against the size of all its terms Σⱼ|Rᵢⱼ|·(Σₖ|Kⱼₖ||uₖ| + |Qⱼ|) (reference K, R,
+# Q and the recorded u_e), AND array-wide max|Δ|/max|forces| ≤ rtol.
+*/*/frames/*/forces                             scale=terms(K,u_e,Q)
+
 # Sampled internal forces (ElementInternalForces / InternalForces): each array against
 # that element's largest |sample| of the same quantity, normwise (no per-entry check).
 frame/element_results/*/internal/P|Vy|Vz|My|Mz              normwise
@@ -73,15 +79,18 @@ portal/critical_load_factor                         eigval as=loadfactor spectru
 # units) to the nearest other eigenvalue of the full spectrum outside it; normalisation
 # as below. Modal shapes are mass-normalised (norm=mass, checked against the same
 # bound: a rotation moves it by O(θ)), buckling shapes unit-max (norm=max, exact, rtol).
+# Residual (user, 3 Dec 2026): every new mode φ must also satisfy its own side's
+# problem, r = ‖Kφ − λBφ‖₂/(‖K‖₂‖φ‖₂) ≤ rtol, with that side's recorded K_ff, B_ff
+# (M, or −Kg for buckling) and free_dofs in `system=` (‖K‖₂ exact).
 # gap = 1e-3: a rounding-level change (δ ~ 1e-16..1e-15 relative) rotates two modes
 # with relative gap g by ~δ/g, so modes closer than 1e-3 cannot be told apart at 1e-12
 # (README, "Tolerance rules"). Closest distinct pair here: 6.7e-3.
-*/modal/*/result/mode_shapes                        subspace eig=omegas as=omega spectrum=spectrum gap=1e-3 norm=mass
-portal/norot/modal/*/result/mode_shapes             subspace eig=omegas as=omega spectrum=spectrum gap=1e-3 norm=mass
-portal/modal_bang/result/mode_shapes                subspace eig=omegas as=omega spectrum=spectrum gap=1e-3 norm=mass
-portal/modal_nonmut/result/mode_shapes              subspace eig=omegas as=omega spectrum=spectrum gap=1e-3 norm=mass
-*/modal/result/mode_shapes                          subspace eig=omegas as=omega spectrum=spectrum gap=1e-3 norm=mass
-portal/mode_shapes_api/consistent                   subspace eig=/portal/modal/consistent/result/omegas as=omega spectrum=/portal/modal/consistent/result/spectrum gap=1e-3 norm=mass
-*/buckling/result/mode_shapes                       subspace eig=load_factors as=loadfactor spectrum=spectrum gap=1e-3 norm=max
-portal/stability_buckling/result/mode_shapes        subspace eig=load_factors as=loadfactor spectrum=spectrum gap=1e-3 norm=max
-shell/*/result/mode_shapes                          subspace eig=load_factors as=loadfactor spectrum=spectrum gap=1e-3 norm=max
+*/modal/*/result/mode_shapes                        subspace eig=omegas as=omega spectrum=spectrum system=. gap=1e-3 norm=mass
+portal/norot/modal/*/result/mode_shapes             subspace eig=omegas as=omega spectrum=spectrum system=. gap=1e-3 norm=mass
+portal/modal_bang/result/mode_shapes                subspace eig=omegas as=omega spectrum=spectrum system=. gap=1e-3 norm=mass
+portal/modal_nonmut/result/mode_shapes              subspace eig=omegas as=omega spectrum=spectrum system=. gap=1e-3 norm=mass
+*/modal/result/mode_shapes                          subspace eig=omegas as=omega spectrum=spectrum system=. gap=1e-3 norm=mass
+portal/mode_shapes_api/consistent                   subspace eig=/portal/modal/consistent/result/omegas as=omega spectrum=/portal/modal/consistent/result/spectrum system=/portal/modal/consistent/result gap=1e-3 norm=mass
+*/buckling/result/mode_shapes                       subspace eig=load_factors as=loadfactor spectrum=spectrum system=. gap=1e-3 norm=max
+portal/stability_buckling/result/mode_shapes        subspace eig=load_factors as=loadfactor spectrum=spectrum system=. gap=1e-3 norm=max
+shell/*/result/mode_shapes                          subspace eig=load_factors as=loadfactor spectrum=spectrum system=. gap=1e-3 norm=max

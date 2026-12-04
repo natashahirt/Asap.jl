@@ -121,7 +121,11 @@ function rec_node!(d, n)
     return d
 end
 
-function rec_frame!(d, el)
+"""Frame element record. `u_e` = the model's u at the element's DOFs (`u[globalID]`), so
+the end-force rule in TOLERANCES can size the terms of forces = R·(K·u_e + Q)
+(`post_process_elements!`; trusses have no Q)."""
+function rec_frame!(d, el, u)
+    d["u_e"] = _f(u[el.globalID])
     d["length"] = _f(el.length)
     d["K"] = _f(el.K)
     d["R"] = _f(el.R)
@@ -163,7 +167,7 @@ function rec_model!(d, m; elements = true)
     if elements
         fd = sub!(d, "frames")
         for (i, el) in enumerate(_frames(m))
-            rec_frame!(sub!(fd, string(i)), el)
+            rec_frame!(sub!(fd, string(i)), el, m.u)
         end
         sd = sub!(d, "shells")
         for (i, el) in enumerate(_shells(m))
@@ -194,9 +198,11 @@ function rec_modal!(d, r, m)
     K = Matrix(m.S)[free, free]
     Mf = zeros(m.nDOFs, m.nDOFs); assemble_mass_matrix!(Mf, m; type = r.mass_type)
     M = Mf[free, free]
-    s = sort(eigvals(Symmetric(0.5 * (K + K')), Symmetric(0.5 * (M + M'))))
+    Ks = Symmetric(0.5 * (K + K')); Ms = Symmetric(0.5 * (M + M'))
+    s = sort(eigvals(Ks, Ms))
     _in_spectrum(s, r.omegas .^ 2, "modal")
     d["result"]["spectrum"] = s
+    _rec_system!(d["result"], Ks, Ms, free)
     return d
 end
 function rec_buckling!(d, r, m; σ = nothing)
@@ -204,10 +210,18 @@ function rec_buckling!(d, r, m; σ = nothing)
     free = m.freeDOFs
     K = Matrix(m.S[free, free])
     Kg = Matrix((σ === nothing ? assemble_geometric_stiffness(m) : assemble_geometric_stiffness(m, σ))[free, free])
-    μ = sort(real.(eigvals(Symmetric(0.5 * (K + K')) \ Matrix(-Symmetric(0.5 * (Kg + Kg'))))))
+    Ks = Symmetric(0.5 * (K + K')); Kgs = Symmetric(0.5 * (Kg + Kg'))
+    μ = sort(real.(eigvals(Ks \ Matrix(-Kgs))))
     _in_spectrum(μ, 1 ./ r.load_factors, "buckling")
     d["result"]["spectrum"] = μ
+    _rec_system!(d["result"], Ks, Kgs, free)
     return d
+end
+"""The symmetrised free-DOF matrices the solver uses (`K_ff`; `B_ff` = M_ff for modal,
+Kg_ff for buckling, unnegated) and `free_dofs`, dense, so compare.jl can check each
+side's mode shapes against that side's own problem (residual rule in TOLERANCES)."""
+function _rec_system!(d, K, B, free)
+    d["K_ff"] = Matrix{Float64}(K); d["B_ff"] = Matrix{Float64}(B); d["free_dofs"] = copy(free)
 end
 function _in_spectrum(s, v, what)
     for x in v
