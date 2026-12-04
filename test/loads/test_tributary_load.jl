@@ -2,8 +2,6 @@ using Asap
 using Test
 using Unitful
 
-# Units are registered in runtests.jl via Unitful.register(Asap)
-
 @testset "TributaryLoad" begin
     # Create a simple fixed-fixed beam (10m span)
     n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)

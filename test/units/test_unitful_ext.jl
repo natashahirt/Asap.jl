@@ -24,7 +24,7 @@
     rtol = 1e-14
 
     @testset "Section, US units" begin
-        s = Section(10.0u"inch^2", 29000.0u"ksi", 11200.0u"ksi", 100.0u"inch^4",
+        s = Section(10.0u"inch^2", 29000.0e3u"psi", 11200.0e3u"psi", 100.0u"inch^4",
                     50.0u"inch^4", 2.0u"inch^4", 490.0u"lb/ft^3";
                     Ay = 5.0u"inch^2", Az = 3.0u"inch^2")
         @test s.A ≈ 10 * inch^2 rtol = rtol
@@ -43,7 +43,7 @@
     end
 
     @testset "Material, Section(mat, …), TrussSection, ShellSection" begin
-        m = Asap.Material(29000.0u"ksi", 11200.0u"ksi", 490.0u"lb/ft^3", 0.3)
+        m = Asap.Material(29000.0e3u"psi", 11200.0e3u"psi", 490.0u"lb/ft^3", 0.3)
         @test m.E ≈ 29000 * ksi rtol = rtol
         @test m.G ≈ 11200 * ksi rtol = rtol
         @test m.ρ ≈ 490 * pcf rtol = rtol
@@ -56,7 +56,7 @@
         @test sm.Ay ≈ 5 * inch^2 rtol = rtol
         @test (sm.E, sm.G, sm.ρ) == (m.E, m.G, m.ρ)
 
-        t = TrussSection(2.0u"inch^2", 29000.0u"ksi", 490.0u"lb/ft^3")
+        t = TrussSection(2.0u"inch^2", 29000.0e3u"psi", 490.0u"lb/ft^3")
         @test t.A ≈ 2 * inch^2 rtol = rtol
         @test t.E ≈ 29000 * ksi rtol = rtol
         @test t.ρ ≈ 490 * pcf rtol = rtol
@@ -64,11 +64,11 @@
         @test tm.A ≈ 2 * inch^2 rtol = rtol
         @test (tm.E, tm.ρ) == (m.E, m.ρ)
 
-        sh = ShellSection(6.0u"inch", 4.0u"ksi", 0.2; ρ = 150.0u"lb/ft^3")
+        sh = ShellSection(6.0u"inch", 4.0e3u"psi", 0.2; ρ = 150.0u"lb/ft^3")
         @test sh.thickness ≈ 6 * inch rtol = rtol
         @test sh.E ≈ 4 * ksi rtol = rtol
         @test sh.ρ ≈ 150 * pcf rtol = rtol
-        shm = ShellSection(6.0u"inch", ShellMaterial(4.0u"ksi", 0.2))
+        shm = ShellSection(6.0u"inch", ShellMaterial(4.0e3u"psi", 0.2))
         @test shm.thickness ≈ 6 * inch rtol = rtol
     end
 
@@ -103,37 +103,37 @@
     shell = ShellTri3((n1, n2, n3), 0.2, 3e10, 0.2; ρ = 2400.0)
 
     @testset "Loads, US units" begin
-        f = NodeForce(n2, [2.0u"kip", -3.0u"kN", 500.0u"lbf"])
+        f = NodeForce(n2, [2.0e3u"lbf", -3.0u"kN", 500.0u"lbf"])
         @test f.value isa Vector{Float64}
         @test f.value[1] ≈ 2 * kip rtol = rtol
         @test f.value[2] == -3000.0
         @test f.value[3] ≈ 500 * lbf rtol = rtol
         @test NodeForce([n1, n2], 2, [1.0u"kN", 0.0u"N", 0.0u"N"]).value == [1000.0, 0.0, 0.0]
-        mo = NodeMoment(n2, [1.0u"kip*ft", 0.0u"N*m", -2.0u"kN*m"])
+        mo = NodeMoment(n2, [1.0e3u"lbf*ft", 0.0u"N*m", -2.0u"kN*m"])
         @test mo.value[1] ≈ kip * ft rtol = rtol
         @test mo.value[3] == -2000.0
-        ll = LineLoad(el, [0.0u"N/m", 1.0u"kip/ft", -2.0u"kN/m"])
+        ll = LineLoad(el, [0.0u"N/m", 1.0e3u"lbf/ft", -2.0u"kN/m"])
         @test ll.value isa Vector{Float64}
         @test ll.value[2] ≈ kip / ft rtol = rtol
         @test ll.value[3] == -2000.0
-        pl = PointLoad(el, 0.25, [0.0u"N", 0.0u"N", -5.0u"kip"])
+        pl = PointLoad(el, 0.25, [0.0u"N", 0.0u"N", -5.0e3u"lbf"])
         @test pl.value[3] ≈ -5 * kip rtol = rtol
         @test pl.position == 0.25
         g = GravityLoad(el, 32.174u"ft/s^2")
         @test g.factor isa Float64
         @test g.factor ≈ 32.174 * ft rtol = rtol
         @test GravityLoad(el, 9.80665u"m/s^2").factor == 9.80665
-        t = TributaryLoad(el, [0.0, 1.0], [3.0u"ft", 4.5u"ft"], 50.0u"psf")
+        t = TributaryLoad(el, [0.0, 1.0], [3.0u"ft", 4.5u"ft"], 50.0u"lbf/ft^2")
         @test t.widths isa Vector{Float64} && t.pressure isa Float64
         @test t.widths[1] ≈ 3 * ft rtol = rtol
         @test t.widths[2] ≈ 4.5 * ft rtol = rtol
         @test t.pressure ≈ 50 * psf rtol = rtol
         @test t.direction == (0.0, 0.0, -1.0)
-        a = AreaLoad([shell], 100.0u"psf")
+        a = AreaLoad([shell], 100.0u"lbf/ft^2")
         @test a.pressure isa Float64
         @test a.pressure ≈ 100 * psf rtol = rtol
         @test AreaLoad(shell, 2.5u"kPa").pressure == 2500.0
-        av = AreaLoad([shell], [0.0, 0.0, -100.0]u"psf")
+        av = AreaLoad([shell], [0.0, 0.0, -100.0]u"lbf/ft^2")
         @test av.pressure ≈ 100 * psf rtol = rtol
         @test av.direction == (0.0, 0.0, -1.0)
         sw = SelfWeight([shell]; g = ustrip(u"m/s^2", 32.174u"ft/s^2"))
@@ -151,17 +151,17 @@
         @test e.eccentricity[1] ≈ 2 * inch rtol = rtol
         @test e.eccentricity[3] ≈ ft rtol = rtol
         @test e.eccentricity[2] == 0.0 && e.eccentricity[4] == 0.05
-        s = Spring(n2, 100.0u"kip/ft")
+        s = Spring(n2, 100.0e3u"lbf/ft")
         @test s.stiffness[1:3] ≈ fill(100 * kip / ft, 3) rtol = rtol
         @test s.stiffness[4:6] == zeros(3)
-        s6 = Spring(n2, [1.0u"kN/m", 2.0u"kN/m", 3.0u"kN/m", 50.0u"kip*ft/rad", 0.0u"N*m/rad", 1.0u"kN*m/rad"])
+        s6 = Spring(n2, [1.0u"kN/m", 2.0u"kN/m", 3.0u"kN/m", 50.0e3u"lbf*ft/rad", 0.0u"N*m/rad", 1.0u"kN*m/rad"])
         @test s6.stiffness[1:3] == [1000.0, 2000.0, 3000.0]
         @test s6.stiffness[4] ≈ 50 * kip * ft rtol = rtol
         @test s6.stiffness[6] == 1000.0
-        sh = ShellTri3((n1, n2, n3), 6.0u"inch", 4.0u"ksi", 0.2; ρ = 2400.0)
+        sh = ShellTri3((n1, n2, n3), 6.0u"inch", 4.0e3u"psi", 0.2; ρ = 2400.0)
         @test sh.thickness ≈ 6 * inch rtol = rtol
         @test sh.E ≈ 4 * ksi rtol = rtol
-        m = ShellMaterial(4.0u"ksi", 0.2; ρ = 150.0u"lb/ft^3", name = :c)
+        m = ShellMaterial(4.0e3u"psi", 0.2; ρ = 150.0u"lb/ft^3", name = :c)
         @test m.E ≈ 4 * ksi rtol = rtol
         @test m.ρ ≈ 150 * pcf rtol = rtol
         @test m.ν == 0.2 && m.name == :c
@@ -170,7 +170,7 @@
         @test shm.thickness ≈ 6 * inch rtol = rtol
         @test shm.E == m.E
         @test ShellTri3((n1, n2, n3), 0.15u"m", Asap.Material(2e11, 8e10, 7850.0, 0.3)).thickness == 0.15
-        d = DiaphragmSection(0.5u"inch", 29000.0u"ksi")
+        d = DiaphragmSection(0.5u"inch", 29000.0e3u"psi")
         @test d.thickness ≈ 0.5 * inch rtol = rtol
         @test d.E ≈ 29000 * ksi rtol = rtol
         @test d.ν == 0.3 && d.name == :diaphragm
@@ -180,10 +180,10 @@
     @testset "ParameterSeed: SI numbers only; US values converted at the call site" begin
         lla = LineLoad(el, [0.0, 0.0, -1000.0])
         ps = ParameterSeed(nodes = [n2 => (ustrip(u"m", 1.0u"inch"), 0.0, ustrip(u"m", 2.0u"ft"))],
-                           frames = [el => (; E = ustrip(u"Pa", 1.0u"ksi"), Ix = ustrip(u"m^4", 1.0u"inch^4"),
+                           frames = [el => (; E = ustrip(u"Pa", 1.0e3u"psi"), Ix = ustrip(u"m^4", 1.0u"inch^4"),
                                               A = ustrip(u"m^2", 1.0u"inch^2"))],
                            shells = [shell => (; thickness = ustrip(u"m", 1.0u"mm"), E = ustrip(u"Pa", 1.0u"GPa"))],
-                           loads = [lla => (0.0, 0.0, ustrip(u"N/m", 1.0u"kip/ft"))])
+                           loads = [lla => (0.0, 0.0, ustrip(u"N/m", 1.0e3u"lbf/ft"))])
         @test ps.nodes[1][2][1] ≈ inch rtol = rtol
         @test ps.nodes[1][2][3] ≈ 2 * ft rtol = rtol
         @test ps.frames[1][2][1] ≈ ksi rtol = rtol
@@ -211,7 +211,7 @@
     end
 
     @testset "wrong dimension throws" begin
-        @test_throws Unitful.DimensionError Section(1u"m^2", 1u"kip", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4")
+        @test_throws Unitful.DimensionError Section(1u"m^2", 1e3u"lbf", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4")
         @test_throws Unitful.DimensionError Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4",
                                                     77u"kN/m^3")
         @test_throws Unitful.DimensionError Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4";

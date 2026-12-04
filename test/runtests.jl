@@ -1,18 +1,14 @@
 using Asap
 using Test
 using LinearAlgebra
-using Unitful
-
-# Register Asap's custom units (kip, ksi, psf, ksf, pcf)
-Unitful.register(Asap)
+using Unitful   # Quantity inputs: loads AsapUnitfulExt
 
 include("test_helpers.jl")
 
 @testset "Asap Tests" begin
     # =========================================================================
-    # Units (canonical source for the ecosystem)
+    # Units boundary: the Unitful extension and the bare-ustrip guard
     # =========================================================================
-    include("units/test_units.jl")
     include("units/test_unitful_ext.jl")
     include("test_no_bare_ustrip.jl")
     # Core functionality

@@ -1,68 +1,29 @@
 module Asap
 
 using LinearAlgebra, SparseArrays
-using Unitful
 
 # =============================================================================
-# UNITS (canonical source for the ecosystem)
+# SI NUMBERS
 # =============================================================================
-# All unit definitions, type aliases, and conversion helpers.
-# Other packages (StructuralSizer, StructuralSynthesizer) import from here.
-include("Units/units.jl")
-Unitful.register(Asap)
+# Every value in Asap is a plain Float64 in SI units (m, N, Pa, kg, s, rad). Unitful is
+# not a dependency of the core (until A-7b it is still loaded transitively through Meshes): Quantity inputs are converted once, at the boundary, by
+# the `AsapUnitfulExt` extension, which loads only when Unitful is loaded.
+
+"""Standard gravity in m/s² (SI), a plain `Float64`: the one value of g in Asap."""
+const _STANDARD_GRAVITY = 9.80665
+
+"""
+    _si_number(x, what, unit) -> Float64
+
+A keyword or seed value, which must be a plain number in SI (`unit` names it). Keywords
+and seeds take SI numbers only: a `Unitful` quantity is refused, never stripped here
+(convert it at the call site, naming the unit).
+"""
+_si_number(x::Real, what, unit) = Float64(x)
+_si_number(x, what, unit) = throw(ArgumentError(
+    "$what takes a plain number in $unit (SI); got $(repr(x)). Convert at the call site, naming the unit."))
+
 include("threading.jl")
-
-# Snapshot Unitful.basefactors after @unit / @refunit definitions so __init__
-# can restore them at runtime. Precompilation serialises the module but *not*
-# mutations to Unitful's internal dicts, so without this merge the conversion
-# factor lookup for custom units (kip, ksi, psf, kgCO₂e, …) raises KeyError.
-# See: https://painterqubits.github.io/Unitful.jl/stable/extending/
-const _localunits = copy(Unitful.basefactors)
-
-# Snapshot Unitful.promotion similarly. The `@dimension 𝐗` for kgCO₂e adds a
-# new entry to this dict, and without restoration the first promotion involving
-# the new dimension (e.g. constructing `Vector{<:CarbonMass}` from a literal
-# array of `1.0u"kgCO2e"`) raises a KeyError. `@unit` alone does not touch
-# `promotion`, which is why this snapshot is new alongside the basefactors one.
-const _localpromotion = copy(Unitful.promotion)
-
-# US Customary units
-export kip, ksi, psf, ksf, pcf
-
-# Embodied-carbon-equivalent unit (kgCO₂e). Distinct Unitful dimension `𝐗`
-# from structural mass so EC quantities cannot silently merge with mass.
-export kgCO2e, CarbonEquivalent
-
-# Physical constants
-export GRAVITY
-
-# Dimension-based type aliases (for function signatures)
-export Length, Area, Volume, SectionModulus
-export SecondMomentOfArea, TorsionalConstant, MomentOfInertia, WarpingConstant
-export Pressure, Force, Moment, Torque
-export LinearLoad, AreaLoadQuantity, Density, Acceleration
-export CarbonMass, CarbonPerMass, CarbonPerArea, CarbonPerVol
-
-# Concrete type aliases (for struct fields)
-export LengthQuantity, AreaQuantity, VolumeQuantity
-export PressureQuantity, ForceQuantity, MomentQuantity, ForcePerLength
-export CarbonMassQuantity, CarbonPerMassQuantity, CarbonPerAreaQuantity, CarbonPerVolQuantity
-
-
-# Unit conversion helpers - US Customary
-export to_inches, to_sqinches, to_ksi, to_kip, to_kipft
-
-# Unit conversion helpers - SI
-export to_meters, to_meters_squared, to_meters_fourth
-export to_pascals, to_newtons, to_newton_meters, to_newtons_per_meter
-export to_kg_per_m3, to_m_per_s2
-
-# Float64 conversion factors (for catalog parsing without Rational overflow)
-export IN_TO_M, IN2_TO_M2, IN3_TO_M3, IN4_TO_M4, IN6_TO_M6
-export FT_TO_M, LBF_TO_N, KIP_TO_N, PSI_TO_PA, KSI_TO_PA, PSF_TO_PA
-
-# Catalog parsing utilities
-export asfloat, maybe_asfloat
 
 # =============================================================================
 # GLOBAL AXES
@@ -369,17 +330,6 @@ export shell_tris_in_region
 function __init__()
     # Per-thread scratch is sized here, not at precompile. See threading.jl.
     _init_thread_pools!()
-    merge!(Unitful.basefactors, _localunits)
-    merge!(Unitful.promotion,   _localpromotion)
-    Unitful.register(Asap)
-    # Verify custom units (and the new kgCO₂e dimension) survived precompilation
-    # → runtime transition. If this fails, something is deeply wrong with Dict
-    # serialisation.
-    for sym in (:Kip, :KipPerSquareInch, :PoundPerSquareFoot, :KipPerSquareFoot,
-                :PoundPerCubicFoot, :KgCO2e)
-        haskey(Unitful.basefactors, sym) && continue
-        @error "Asap.__init__: Unitful.basefactors missing :$sym after merge! — unit conversions will fail"
-    end
 end
 
-end 
+end

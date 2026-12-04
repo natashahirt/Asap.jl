@@ -11,7 +11,9 @@ refuse a quantity; the `Section` shear areas `Ay`/`Az` are keywords of the `Quan
 A-7 (docs/plan_phase0_finish.md §2.3) moves the constructors here one step at a time:
 step 1, sections and materials; step 2, nodes; step 3, elements, loads, springs,
 shells and seeds; step 4, shell meshing (raw-point `Shell`, `ShellPatch`, the vault
-rise). Mesh-size keywords and sampling increments take plain SI numbers only.
+rise). Mesh-size keywords and sampling increments take plain SI numbers only. Step 5
+made Unitful a weak dependency of Asap: this extension loads only when Unitful is
+loaded, and Asap defines no units of its own.
 """
 module AsapUnitfulExt
 

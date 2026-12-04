@@ -57,7 +57,7 @@
     n3 = Node([30.0u"ft", 20.0u"ft", 0.0u"inch"], :fixed)
     nodes = [n1, n2, n3]
 
-    E = 29e3u"ksi"  # 29,000 ksi
+    E = 29e6u"psi"  # 29,000 ksi
     A = 11.8u"inch^2"
     I = 310.0u"inch^4"
 
@@ -70,9 +70,9 @@
 
     elements = [e1, e2]
 
-    l1 = PointLoad(e1, 0.5, [0.0u"kip", -90.0u"kip", 0.0u"kip"])
-    l2 = NodeMoment(n2, [0.0u"kip*inch", 0.0u"kip*inch", -125.0u"kip*ft"])
-    l3 = LineLoad(e2, [0.0u"kip/inch", -1.5u"kip/ft", 0.0u"kip/inch"])
+    l1 = PointLoad(e1, 0.5, [0.0u"lbf", -90.0e3u"lbf", 0.0u"lbf"])
+    l2 = NodeMoment(n2, [0.0u"lbf*inch", 0.0u"lbf*inch", -125.0e3u"lbf*ft"])
+    l3 = LineLoad(e2, [0.0u"lbf/inch", -1.5e3u"lbf/ft", 0.0u"lbf/inch"])
 
     loads = [l1, l2, l3]
 
@@ -91,15 +91,15 @@
         17.913,                     # kip
         -854.07]                    # kip*inch
     
-    # Convert Asap output from SI (N, N*m) back to input units (kip, kip*inch)
+    # Convert Asap output from SI (N, N*m) back to input units (kip = 1000 lbf, kip*inch)
     # DOF order: [Fx1, Fy1, Mz1, Fx3, Fy3, Mz3]
     reactions_converted = [
-        ustrip(u"kip", reactions_si[1] * u"N"),           # Fx1
-        ustrip(u"kip", reactions_si[2] * u"N"),           # Fy1
-        ustrip(u"kip*inch", reactions_si[3] * u"N*m"),    # Mz1
-        ustrip(u"kip", reactions_si[4] * u"N"),           # Fx3
-        ustrip(u"kip", reactions_si[5] * u"N"),           # Fy3
-        ustrip(u"kip*inch", reactions_si[6] * u"N*m"),    # Mz3
+        ustrip(u"lbf", reactions_si[1] * u"N") / 1000,           # Fx1
+        ustrip(u"lbf", reactions_si[2] * u"N") / 1000,           # Fy1
+        ustrip(u"lbf*inch", reactions_si[3] * u"N*m") / 1000,    # Mz1
+        ustrip(u"lbf", reactions_si[4] * u"N") / 1000,           # Fx3
+        ustrip(u"lbf", reactions_si[5] * u"N") / 1000,           # Fy3
+        ustrip(u"lbf*inch", reactions_si[6] * u"N*m") / 1000,    # Mz3
     ]
 
     err = norm(reactions_textbook .- reactions_converted)
@@ -109,7 +109,7 @@
     # 3D truss test: Example 8.1
     # in kips, in
 
-    E = 10e3u"ksi"
+    E = 10e6u"psi"
     A = 8.4u"inch^2"
     sec = TrussSection(A, E)
 
@@ -128,7 +128,7 @@
 
     elements = [e1, e2, e3, e4]
 
-    l1 = NodeForce(n5, [0.0u"kip", -100.0u"kip", -50.0u"kip"])
+    l1 = NodeForce(n5, [0.0u"lbf", -100.0e3u"lbf", -50.0e3u"lbf"])
     loads = [l1]
 
     model = TrussModel(nodes, elements, loads)
@@ -151,8 +151,8 @@
         15.744
         ]
     
-    # Convert Asap output from SI (N) back to input units (kip)
-    reactions_converted = [ustrip(u"kip", r * u"N") for r in reactions_si]
+    # Convert Asap output from SI (N) back to input units (kip = 1000 lbf)
+    reactions_converted = [ustrip(u"lbf", r * u"N") / 1000 for r in reactions_si]
 
     err = norm(reactions_textbook .- reactions_converted)
 
@@ -168,8 +168,8 @@
 
     nodes = [n1, n2, n3, n4]
 
-    E = 29e3u"ksi"
-    G = 11.5e3u"ksi"
+    E = 29e6u"psi"
+    G = 11.5e6u"psi"
     A = 32.9u"inch^2"
     Iz = 716.0u"inch^4"
     Iy = 236.0u"inch^4"
@@ -186,8 +186,8 @@
 
     elements = [e1, e2, e3]
 
-    l1 = LineLoad(e1, [0.0u"kip/inch", -3.0u"kip/ft", 0.0u"kip/inch"])
-    l2 = NodeMoment(n1, [-150.0u"kip*ft", 0.0u"kip*ft", 150.0u"kip*ft"])
+    l1 = LineLoad(e1, [0.0u"lbf/inch", -3.0e3u"lbf/ft", 0.0u"lbf/inch"])
+    l2 = NodeMoment(n1, [-150.0e3u"lbf*ft", 0.0u"lbf*ft", 150.0e3u"lbf*ft"])
 
     loads = [l1, l2]
 
@@ -223,15 +223,15 @@
         -60.166,
         -4.702]
     
-    # Convert Asap output from SI (N, N*m) back to input units (kip, kip*inch)
+    # Convert Asap output from SI (N, N*m) back to input units (kip = 1000 lbf, kip*inch)
     # For a 3D frame, DOF order is [Fx, Fy, Fz, Mx, My, Mz] per node
     reactions_converted = Vector{Float64}(undef, length(reactions_quantity))
     for i in 1:length(reactions_quantity)
         # DOFs 4, 5, 6 (mod 6) are moments (Mx, My, Mz), rest are forces
         if (i - 1) % 6 >= 3  # Indices 4, 5, 6 (0-indexed: 3, 4, 5) are moments
-            reactions_converted[i] = ustrip(u"kip*inch", reactions_quantity[i])
+            reactions_converted[i] = ustrip(u"lbf*inch", reactions_quantity[i]) / 1000
         else  # Forces (Fx, Fy, Fz)
-            reactions_converted[i] = ustrip(u"kip", reactions_quantity[i])
+            reactions_converted[i] = ustrip(u"lbf", reactions_quantity[i]) / 1000
         end
     end
 

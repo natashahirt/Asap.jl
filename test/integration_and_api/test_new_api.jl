@@ -28,8 +28,8 @@ using LinearAlgebra
             @test mat.name == :material
             
             # Unit conversion
-            mat_ksi = ShellMaterial(4000u"ksi", 0.2; ρ=150u"lb/ft^3")
-            @test mat_ksi.E ≈ ustrip(u"Pa", 4000u"ksi") rtol=1e-6
+            mat_ksi = ShellMaterial(4000e3u"psi", 0.2; ρ=150u"lb/ft^3")
+            @test mat_ksi.E ≈ ustrip(u"Pa", 4000e3u"psi") rtol=1e-6
         end
         
         @testset "Inline Material Creation" begin

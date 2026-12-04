@@ -317,7 +317,7 @@ using LinearAlgebra
         s2 = Spring(n, 1.0u"lbf/inch")
         @test isapprox(s2.stiffness[1], 175.12683, rtol=1e-4)  # 1 lbf/in ≈ 175.13 N/m
         
-        s3 = Spring(n, 1.0u"kip/ft")
+        s3 = Spring(n, 1.0e3u"lbf/ft")
         @test isapprox(s3.stiffness[1], 14593.9, rtol=1e-3)  # 1 kip/ft ≈ 14594 N/m
     end
     
