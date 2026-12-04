@@ -1,6 +1,6 @@
 # A-44: ShellTri3 and CompositeShellTri3 → MITC3+ (design note)
 
-Status: **revision 2, for the user's sign-off; no code until approved.** Register item
+Status: **revision 2, signed off by the user 4 Dec 2026 (Q1–Q17); code starts after A-7.** Register item
 A-44 (menegroth `engine/docs/open_items_register.md`), fixing the seventh zero-energy
 mode of A-41(c). Revision 2 answers the critic's review of revision 1 (e941638):
 findings B1, B2, S1–S5 and N1–N10 (where each is handled: §12). Written against Asap
@@ -17,7 +17,7 @@ merged there, so the lines will move; the piece that lands rebases them.
   moment-transfer regressions cannot pass with meaningless answers.
 - The shear-recovery defect is its own register item, **A-45**, fixed by piece 4.
 
-Q1–Q15 and the new Q17 carry the recommended answer, **awaiting the user's sign-off**
+Q1–Q15 and the new Q17 carry the recommended answer, **signed off by the user 4 Dec 2026**
 (§11). The user signs off the whole note.
 
 **Where this sits in the frame.** This is Asap finite-element work (build-practices:
@@ -405,7 +405,7 @@ The uncondensed weight locks as t → 0 (it carries the full κGt shear on the
 rotations), and it depends on the internal basis (paper and hierarchical bases differ
 by 3–7×). The condensed weight keeps today's t³ scaling and is basis-invariant.
 
-**Recommendation (awaiting sign-off): condensed.** Build K₂₀ (membrane, bending,
+**Decided (user sign-off, 4 Dec 2026): condensed.** Build K₂₀ (membrane, bending,
 shear), condense to K₁₈, take kpen = drilling_scale · mean of the six θx, θy diagonals
 of the condensed K₁₈, then add the penalty. Even so the drilling stiffness rises by
 **×2.1 to ×2.26** against today, so every result that runs through θz changes, and the
@@ -488,7 +488,7 @@ corner DOFs, b = −K_bb⁻¹K_bc·d₁₈ (no bubble load, §3.3).
   element's rotation at the centroid is θ₄ = θ̄ + b, not θ̄. θz is the drilling DOF,
   outside the papers; its corner mean is unchanged. A-8 routes `ShellDisplacements(model)`
   through its solved-model check (`solve_plan.md:249`); no legacy code calls it.
-  **Q17** (recommended, awaiting sign-off): keep the corner mean and document the
+  **Q17** (decided, user sign-off 4 Dec 2026): keep the corner mean and document the
   rotation fields as "mean of the corner rotations (not the MITC3+ centroid rotation
   θ₄)"; add no bubble rows. Alternative: report θ₄ through a 2×18 operator like S.
 - **A-8 piece 4 (shell R).** Rows stay linear in u_e with C = 0, 18 coefficients per
@@ -782,64 +782,64 @@ A-8 pieces 1–3. Each piece: own branch, critic, memory record before the commi
 ## 11. Questions
 
 Q16 is decided (above). For Q1–Q15 and Q17 the answer shown is the critic's
-recommendation as revised here, **recommended, awaiting user sign-off**.
+recommendation as revised here, **decided (user sign-off, 4 Dec 2026)**.
 
 1. **Flat facet vs nodal directors.** Accept the flat-facet specialisation (facet
    normal at every node, 6 DOF with drilling), which is exactly MITC3+ on flat plates
    and differs on curved and folded meshes? Or nodal directors, a much larger change?
-   *Recommended, awaiting user sign-off:* flat facet; the nodal-director change is
+   *Decided (user sign-off, 4 Dec 2026):* flat facet; the nodal-director change is
    large and the gain is curved-shell only (differences logged, §12 N7).
-2. **Name.** *Recommended, awaiting user sign-off:* "MITC3+ (flat-facet)" in
+2. **Name.** *Decided (user sign-off, 4 Dec 2026):* "MITC3+ (flat-facet)" in
    docstrings, citing [2014], stating that curved shells are faceted, that the element
    has 6 DOF per node with a drilling penalty, and that fold lines are facet-assembled.
-3. **LSV scaling.** *Recommended, awaiting user sign-off:* delete the
+3. **LSV scaling.** *Decided (user sign-off, 4 Dec 2026):* delete the
    t³/(t² + α·2A) factor and the `shear_stab` field and keyword from both elements (the
    paper has none; keeping it gives a hybrid that is neither element); edit
    `model_sync.jl:50` in the same piece.
-4. **Shear correction factor.** *Recommended, awaiting user sign-off:* keep `κ` as a
+4. **Shear correction factor.** *Decided (user sign-off, 4 Dec 2026):* keep `κ` as a
    material input, default 5/6 (Mindlin references, legacy); Table 3 test with κ = 1;
    k = 1 documented as an inference from reproduction, not a statement of either paper.
-5. **Drilling weight.** *Recommended, awaiting user sign-off:* from the **condensed**
+5. **Drilling weight.** *Decided (user sign-off, 4 Dec 2026):* from the **condensed**
    K₁₈, with the drilling term added after condensation (§4.2). The uncondensed weight
    locks (×6.9 to ×9,530 at t = 0.2 to 0.005 m) and is basis-dependent; the condensed
    one is ×2.1 to ×2.26 of today's. Results through θz change materially even so; the
    leaves expected to move and their windows are in §4.2, written before any run.
-6. **Integration.** *Recommended, awaiting user sign-off:* closed form via the
+6. **Integration.** *Decided (user sign-off, 4 Dec 2026):* closed form via the
    hierarchical basis (§3.5): corner bending = today's K_b, corner–bubble bending 0
    (F2), bubble–bubble ∫∇f₄∇f₄ᵀ = (81/20)·A·Σ∇λₐ∇λₐᵀ, shear closed form. No quadrature
    constants; exact; proven by tests in exact rational arithmetic.
-7. **Composite.** *Recommended, awaiting user sign-off:* yes, as ENGINEERING JUDGMENT
+7. **Composite.** *Decided (user sign-off, 4 Dec 2026):* yes, as ENGINEERING JUDGMENT
    (outside both papers), with unsymmetric-laminate patch, rank, isotropy and
    B-coupling tests. A-20 stays separate.
-8. **Mass.** *Recommended, awaiting user sign-off:* keep today's mass with a massless
+8. **Mass.** *Decided (user sign-off, 4 Dec 2026):* keep today's mass with a massless
    bubble; condensation is then exact for that model.
-9. **Shear recovery operator.** *Recommended, awaiting user sign-off:* recompute S at
+9. **Shear recovery operator.** *Decided (user sign-off, 4 Dec 2026):* recompute S at
    recovery (no new element state, simpler rebuild rule, A-8 builds rows once); store
    it only if a benchmark shows recovery is hot.
-10. **Speed budget.** *Recommended, awaiting user sign-off:* ≤ 1.5× on the element
+10. **Speed budget.** *Decided (user sign-off, 4 Dec 2026):* ≤ 1.5× on the element
     kernels and ≤ 1.2× on `shell/process!` (7200 triangles), measured.
 11. **Isotropy and patch procedures.** [2004] is now ingested (`lee-bathe-2004-mitc3`).
     It settles the isotropy procedure (§9.1, PDF pp. 11–12), the zero-energy-mode
     procedure and the membrane and bending patch tests (Fig. 11 mesh). It has no
-    shearing patch test. *Recommended, awaiting user sign-off:* adopt §9.1 as written,
+    shearing patch test. *Decided (user sign-off, 4 Dec 2026):* adopt §9.1 as written,
     with the derived constant-shear kernel check in place of a shearing patch test.
-12. **d in tests.** *Recommended, awaiting user sign-off:* d as a positional argument
+12. **d in tests.** *Decided (user sign-off, 4 Dec 2026):* d as a positional argument
     of the internal kernel, production passing the constant (not a public keyword); all
     four Table 3 columns tested, since d = 1/6 and 1/100 catch tying-point errors that
     d = 1/10,000 alone does not.
-13. **Paper benchmarks.** *Recommended, awaiting user sign-off:* yes; prefer
+13. **Paper benchmarks.** *Decided (user sign-off, 4 Dec 2026):* yes; prefer
     independent published series (clamped-plate and skew-plate references); an Asap
     fine mesh is a flagged fallback; windows written before the runs.
-14. **Scordelis–Lo.** *Recommended, awaiting user sign-off:* drop the FinEtools DSG3
+14. **Scordelis–Lo.** *Decided (user sign-off, 4 Dec 2026):* drop the FinEtools DSG3
     percentages as references; keep the analytical value, cited to a primary source
     (logged, §12 N6).
-15. **Recovery κ defect.** Registered as A-45 (user, 4 Dec 2026). *Recommended,
-    awaiting user sign-off:* its scope as in §6 (composite H omission and the legacy
+15. **Recovery κ defect.** Registered as A-45 (user, 4 Dec 2026). *Decided
+    (user sign-off, 4 Dec 2026):* its scope as in §6 (composite H omission and the legacy
     shear-design consumers included), fixed by piece 4 with the equilibrium test.
 16. **d and the twist near-mechanism.** **Decided (user, 4 Dec 2026): option (a)**
     (§1.1, §9.2).
-17. **`ShellDisplacements` rotations (new, S1).** *Recommended, awaiting user
-    sign-off:* keep the corner mean and document θx, θy as the mean of the corner
+17. **`ShellDisplacements` rotations (new, S1).** *Decided (user
+    sign-off, 4 Dec 2026):* keep the corner mean and document θx, θy as the mean of the corner
     rotations, not the MITC3+ centroid rotation θ₄; no bubble rows. Alternative: a 2×18
     operator that reports θ₄.
 
