@@ -199,6 +199,16 @@ thickness/E for `CompositeShellTri3`; `Spring.K/stiffness`; model
 `ShellSection.thickness/E/ν/ρ`; `ShellPatch.vertices/center`;
 `AreaLoad._tributary_loads`; `TributaryLoad.positions/widths/element`;
 `VertexTributary.vertex_idx/polygon/area/position`; `TributaryPolygon.local_edge_idx`.
+
+Internal functions the snapshot calls directly:
+`Asap._shell_to_tributary_loads_with_interior(boundary, beams, interior_beams,
+pressure; axis)` (the plain-rectangle interior-beam case, which reaches
+`_combine_tributary_depths`). Today `pressure` is a `Quantity`
+(`tributary_conversion.jl:96`). When A-7 makes it a plain SI `Float64` (steps 3/5),
+change the one call in `snapshot.jl` from `4e3u"Pa"` to `4e3` in that same commit.
+The value is identical, and the commit names the reason. There is no
+run-time choice between the two forms: a silent fallback would weaken the gate.
+
 Result structs (`ModalResult`, `BucklingResult`, `PDeltaResult`,
 `ElementInternalForces`, `ElementDisplacements`, `ShellInternalForces`,
 `ShellDisplacements`, `DriftParticipation`, `SpanInfo`, `TributaryPolygon`, …) are
