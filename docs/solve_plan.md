@@ -1,6 +1,6 @@
 # A-8 / A-9: one solve path, an explicit factor, and a recovery map
 
-Status: design note, revision 4, 4 Dec 2026 (critic rounds 1-3 and the user's
+Status: design note, revision 5, 4 Dec 2026 (critic rounds 1-4 and the user's
 answers folded in). Writing only; no `src/` change lands from it. Register items A-8
 (multi-case solve) and A-9 (non-mutating, batchable solve), with A-19 (broken
 `load_envelopes`) fixed and A-38 closed on the way. A-40 (reactions at a supported
@@ -199,26 +199,55 @@ quantities, out-of-range targets, `ξ` outside [0, 1] and unsupported element ty
   (`model_updates.jl:160-168`) and still bumps the generation, so a node move followed by
   `values_only` would get a fresh record over stale element geometry. `factor_stiffness`
   and `refactor!` therefore run `_check_geometry(model)` before recording positions: for
-  every frame element `length(el) == el.length` and the LCS test of
-  `_check_beams_processed` (`tributary_conversion.jl:214-228`, which today covers only an
-  AreaLoad's beams); for every shell, `_shell_frame(_get_coords(el))` against the stored
+  every frame element and every truss element (`TrussElement` is not a `FrameElement`,
+  `elements.jl:12, 125`, and `update!(::TrussModel; values_only)` also runs `global_K!`
+  over stale `length`/`R`, `model_updates.jl:257-262`), `length(el) == el.length` and the
+  full frame `_lcs_unit(local_x(el), el.Ψ) == el.LCS` (`utilities.jl:52, 75`; all three
+  axes, so an edited `Ψ` is caught, where `_check_beams_processed` compares only
+  `LCS[1]`, `tributary_conversion.jl:218`); no `iszero(el.length)` skip, so an element
+  never processed throws at factor time; for every shell, `_shell_frame(_get_coords(el))` against the stored
   `area`, `LCS` and `ecoords_e` (`shell.jl:724-730`). Any mismatch throws with the
-  element named; the factor is not built.
+  element named; the factor is not built. `_check_geometry` absorbs
+  `_check_beams_processed` (`tributary_conversion.jl:214-228`): one check, which the
+  split builder (3b) calls on its beams.
 - **Model-path readers: one checked entry point** (third review, S1, S3). After piece 2
   every model-path reader calls `_model_path_state(model)` once per public call (loops
   inside take the checked state, so the O(nNodes) check is not per element). It: (1) with
   a factor in the L-4 slot, runs that factor's use-time checks above against the model;
   (2) with the slot empty (legacy calls `get_elemental_loads` before any solve), runs
   `_check_geometry(model)`; (3) in both cases replays the load record with
-  `_check_stored_loads` (`sensitivity.jl:630-640`, against what `_record_loads!` wrote,
-  `load_assembly.jl:348`), so a load edited after assembly throws. Two extensions:
-  `_fp_load!(::AreaLoad)` (`load_assembly.jl:316-323`) records `axis` (missing today; the
-  split depends on it, `tributary_conversion.jl:10`), and the load record is added to
-  `FrameModel` and `TrussModel` (today only `Model` and `ShellModel` hold `_load_record`,
-  `mixed_model.jl:52`, `shell_model.jl:33`). Readers routed through it:
+  `_check_load_record(model)`, the replay half of `_check_stored_loads` split out
+  (`sensitivity.jl:635-639`, against what `_record_loads!` wrote, `load_assembly.jl:348`),
+  so a load edited after assembly throws; (4) only for readers of `u` or element forces,
+  checks `model._u_generation == model._load_generation` (the other half,
+  `sensitivity.jl:631-634`), so a `loads_only` update followed by a displacement read
+  throws, while load-only readers (`get_elemental_loads`, `frame_loads_by_element`) work
+  before any solve. `_check_stored_loads` stays the two halves together for the
+  sensitivities, which from 1c take the factor and also reject a factor with links or
+  `K_G` through it (`f.links`, `f.has_geometric`) rather than through the `u` stamp.
+  Extensions: `_fp_load!(::AreaLoad)` (`load_assembly.jl:316-323`) records `axis`
+  (missing today; the split depends on it, `tributary_conversion.jl:10`);
+  `_load_record`, `_load_generation` and `_u_generation` are added to `FrameModel` and
+  `TrussModel` (today only `Model` and `ShellModel` hold them, `mixed_model.jl:52-54`,
+  `shell_model.jl:33-35`), so `_mark_u_solved!` has one method; the writer stamps `u`
+  after every solve, linked included (today skipped with ties,
+  `load_assembly.jl:357-358`, which as is would make every read after a linked solve
+  throw). **Load geometry outside the model**: an `AreaLoad`'s shells on a `FrameModel`
+  are not model elements and their nodes need not be model nodes (the centre node in
+  `test_areaload_member_forces.jl:62-68`), so the position record cannot see them.
+  Chosen: `_fp_shells!` (`load_assembly.jl:324-329`, today id and `area` only) also
+  records each shell's node positions, so a moved load-geometry node fails the load
+  replay; and at assembly a `distribute_to` or `interior_beams` element that is not the
+  model's own (`model.elements[el.elementID] !== el`) throws. Why: throwing on foreign
+  shell nodes would reject supported fixtures, while a beam outside the model has no
+  place in its results (today only a range check, `elemental_load_index.jl:35-38`).
+  Readers routed through it:
   `get_elemental_loads(model)` (`elemental_load_index.jl:25-41`);
   `ElementDisplacements(el, model)` (`displacements.jl:315, 369`); `ulocal`
-  (`displacements.jl:253`); `ElementInternalForces(el, model)` and the grouped
+  (`displacements.jl:253`); `uglobal(element, model)` (`displacements.jl:275, 283`);
+  `displacements(model, increment)` (`displacements.jl:443, 458`, checked once, then the
+  per-element loop); `ShellDisplacements(model)` (`shell_forces/displacements.jl:24, 28`)
+  and the `Displacements(model)` dispatch (`shell_forces/result_dispatch.jl:89, 93`); `ElementInternalForces(el, model)` and the grouped
   `ElementInternalForces` (`grouped_results.jl:6`); the `InternalForces` dispatch
   (`result_dispatch.jl:22-48`); `frame_loads_by_element` (`displacements.jl:630`) and so
   `element_deflection_profiles`/`element_max_deflections`; `ShellInternalForces(model)`
@@ -286,7 +315,7 @@ Conventions follow the existing kernels; no sign is changed. Points that need st
   Rows give the forces at the member ends on the offset member line,
   `f_m = K_l·Te·R·u_e`, with `K_l` and `Te` recomputed by the existing `_frame_local_K!`
   (`K.jl:344, 349`) and `eccentricity_transformation!` (`K.jl:216`), no new formula
-  (equivalently `Te⁻ᵀ·R·element.K·u_e`; `Te` is a rigid-offset map, unit determinant);
+  (equivalently `Te⁻ᵀ·R·element.K·u_e`; `Te` is unit upper-triangular, identity plus the offset blocks above the diagonal, `K.jl:216-238`, so `Te⁻ᵀ` exists and is exact);
   the member-load terms `q` enter as for any member. `element.forces` stays nodal
   (geometric stiffness reads it). T2-ends asserts, on eccentric released fixtures and in
   element-local coordinates: `element.forces − R·Q = Teᵀ·(f_m − q)` to rounding; the
@@ -296,7 +325,9 @@ Conventions follow the existing kernels; no sign is changed. Points that need st
   stay nodal; a member-end row is compared with a reaction only after `Teᵀ`.
   Member loads enter F as `RᵀTeᵀq` (A-41(d), baseline like A-40; at 6247fbe `Rᵀq`,
   `load_assembly.jl:62, 78, 94`, which gives an offset cantilever a support torque of 0
-  instead of `w·L·e`), so the equilibrium oracles hold for eccentric members with
+  instead of `w·L·e`); A-41(d) must cover all three `ElementLoad` assembly paths,
+  `populate_load!(::FrameModel, …)` (`:58`), `(::Model, …)` (`:74`) and
+  `(Pf::Vector, …)` (`:90`, the path `create_F` and `load_matrix` use), so the equilibrium oracles hold for eccentric members with
   resultants on the offset member line. **Axial offsets** (`e_f1_1` or `e_f1_2 ≠ 0`,
   `K.jl:208-209`; user decision): force and deflection rows on such members throw,
   naming the element, until rigid end zones are defined.
@@ -445,7 +476,7 @@ multi-RHS back-substitution, as `load_case_solves.jl:63` already does).
 
 | Job | Before | While legacy lives | After L-3 |
 |---|---|---|---|
-| Factor holders | 3 | 1 (+ L-4 writer slot, §5.2) | 1 |
+| Factor holders | 3 | 1 (+ L-4 writer slot, §5.2) | 1 (L-4 retired with L-3) |
 | Cholesky/LDLᵀ/LU ladders | 7 | 1 | 1 |
 | Linear-static solve bodies | 9 | 2 (pure `solve`, writer `solve!`) | 1 |
 | Load-case solve entry points | 9 | 2 adapters (`solve!(model, L)`; `solve(model, L | cases[, links]; …)`) | 0 |
@@ -462,7 +493,9 @@ multi-RHS back-substitution, as `load_case_solves.jl:63` already does).
 | **Total** | **53** | **18 (+ L-4: 1 slot, 1 relabelled cache, 1 conditional cache)** | **13** |
 
 New jobs not counted (each is one function with no predecessor): `demands!`,
-`full_displacements`, the `:spring_force` row, `tributary_split`, `_writer_factor!`.
+`full_displacements`, the `:spring_force` row, `tributary_split`, `_writer_factor!`,
+`_model_path_state`, `_check_load_record` (split out of `_check_stored_loads`), and
+`_check_geometry` (replaces `_check_beams_processed`, net zero).
 Also excluded: `solve_condensed` and `RigidLinkCondensation.fact_II` (legacy
 lateral, L-7; `fact_II` becomes a `StiffnessFactor`), `condense_floor`'s factor and cache
 (a different operation with its own loud failure).
@@ -537,7 +570,15 @@ fixed by A-40), so results are bitwise those of the A-40- and A-41(d)-fixed head
 removed); and, only if 3b's speed measurement needs it, a split geometry cache keyed by
 the geometry record. Written only by the writer; read by the writer, the adapters and the
 model-path readers, every read through the checked entry point (§2.3: geometry and load
-records). Count: +1 slot, +1 relabelled cache, +1 conditional cache.
+records). Count: +1 slot, +1 relabelled cache, +1 conditional cache. Allowed
+invalidations (resets to `nothing`, not writes of content): the `process!`/`update!`
+resets (`processing_pipeline.jl:26, 71`; `model_updates.jl:178, 217`) and
+`_invalidate_parametric_caches!` (`parametricprocessing.jl:326`); the resets in
+`load_case_solves.jl:116, 129` go with that file (1b). The exported
+`clear_elemental_loads!` (`elemental_load_index.jl:109-110`) is deleted with its export
+(`Asap.jl:344`): no caller in Asap's tests or menegroth, and the checked entry point makes
+a manual invalidation unnecessary. Legacy writes of the state are in §5.3. L-4 retires
+with L-3: the writer state is deleted with `legacy_writer.jl`.
 
 **Allow-list** (CI grep like `test_no_bare_ustrip.jl`; may only shrink): calls to the
 writer from `src/` outside `legacy_writer.jl` are allowed only from
@@ -556,6 +597,7 @@ piece (entries by function, since line numbers move).
 | `Asap.solve(` (cases, links, and single-vector `solve(model, L)` in `composite/subdivision.jl`, `payloads.jl`, `test_composite_context.jl`) | 53 lines, 29 files (55 / 30 with the `ASAP.` alias) | adapter, unchanged | 1b |
 | `RigidLinkFactorCache`/`RigidLinkCondensationCache`: `story_pdelta.jl:296-356` and callers `ordinary_wall_stage.jl:1006-1024`, `interactive_checks.jl:469-485, 606-621`, `dual_frame_checks.jl:512-536`; runners `test_rigidlink_factor_cache_phase2b.jl` | about 6 files | hold `StiffnessFactor`s per variant, passed as `factor` to the adapter (S11: in 1b, where the adapter exists) | 1b |
 | `model._factorization` read/written: `core/snapshot.jl:186-195`, `story_shell_service.jl:683-690`, `efm/cache.jl:135`, `test_story_shell_beams.jl:188-195, 616-624`; runners `diag_not_spd.jl`, `check_asap_fast_update.jl`, `bench_asap_fea_slab.jl` | 4 library/test files + 3 runners | `model._factor` (L-4) | 1b |
+| `model._elemental_loads` written: `core/snapshot.jl:187-196` (saved, set to `nothing` around `deepcopy`, restored; same for `_factorization`), `story_shell_service.jl:684-691` (same pattern), `composite/subdivision.jl:169` and `test_wall_story_cuts.jl:201` (reset after editing `model.loads`) | 4 | snapshot and shell service: the same save/clear/restore of the L-4 state (`_factor`, `_elemental_loads`, split cache), an allow-listed legacy write; the test (`process!` follows at `:202`): reset dropped; subdivision: reset dropped and its callers checked in 1b for a re-assembly before any read (without one, the load-record replay throws, naming the load) | 1b |
 | `Asap._get_factorization`: `flat_plate/analysis/fea/load_cases.jl:362`; `bench_asap_fea_slab.jl:78`; `diag_not_spd.jl:186` (an `@eval` override) | 3 | `Asap._writer_factor!(model)` then `Asap.solve(f, x)`; the override runner is retired | 1b |
 | `_N_FACTORIZATIONS` | 27 lines, 12 runner files | `:factor` log events | 1c |
 | `drift_participation`/`linear_response` keyword forms: `drift_governor.jl:202, 242`, `selfweight_coupling.jl:263`, `size_struts.jl:328`; tests and 2 runners | 4 library files, 18 lines in all | adapters, unchanged | 1c |
@@ -640,6 +682,12 @@ Each must be able to fail; each piece shows its planted mutation failing.
   link's release changed, a link node moved, any node moved without `update!` (also
   through the writer and the model-path readers), a spring's stiffness edited in place, a node moved then `update!(; values_only)`
   (throws in `refactor!` and the writer through the geometry check; never refactored),
+  the same on a `TrussModel`, a frame element's `Ψ` edited without `process!`, a load
+  edited after assembly (load-record replay throws), `loads_only` then a displacement
+  read before solving (throws) and a `get_elemental_loads` read (works), a read before
+  any solve (load-only readers work, `u` readers throw), a read after a linked solve
+  (works), an `AreaLoad` shell node moved (throws), a `distribute_to` beam not in the
+  model (throws at assembly),
   a factor used with another model: each
   throws at `load_matrix`/`recovery_map`. `loads_only` does not. `refactor!` with an
   unchanged pattern logs `:refactor` and solves to a fresh factor's result; a new pattern
@@ -666,7 +714,7 @@ Each must be able to fail; each piece shows its planted mutation failing.
 | 1d | P-Δ on the factor; P-Δ reactions include `Kg·u` | T2 P-Δ fixture, T6 (P-Δ named), T8 |
 | 2 | Kernels: one sampled-force (with torsion), deflection, shell, reactions kernel each, merging every copy in §1 (`unodal` takes `u_e`); explicit scratch; end-force kernel kept internal | T2-ends, T6, T7 |
 | 3 | `RecoveryMap` for `:u`, `:reaction`, `:spring_force`, force and deflection rows; `create_F` and `load_envelopes` deleted (A-19); legacy `create_F` callers moved | T2, T3, T4, T7, T8 |
-| 3b | Tributary split object; beam-distributed AreaLoads in a basis; re-entrant corners as point force plus couple, A-41(e) (below) | below |
+| 3b | Tributary split object; beam-distributed AreaLoads in a basis; re-entrant corner fold unchanged (Q17) (below) | below |
 | 4 | ShellTri3 rows | T2 shells, T3 |
 | 5 | T4 in the A-12 CI job (with the BLAS leg); benchmark entries | T4, T8 |
 | 6 | `docs/plan_phase0_finish.md` §7 order updated (A-8/A-9 before A-10/A-13). Register: close A-8, A-9, A-19, A-38 (except direct field reads); L-3/L-7 updated (L-4 already states the approved scope); dR/dC tangent row; prescribed-displacement row (Q10); docstrings | critic |
@@ -675,7 +723,7 @@ Each must be able to fail; each piece shows its planted mutation failing.
 - *What.* `TributarySplit`: the `TributaryLoad`s of one `AreaLoad`, built by
   `tributary_split(load::AreaLoad, model) -> TributarySplit` from the current geometry
   through the existing `_shell_to_tributary_loads` (`tributary_conversion.jl:195`),
-  with `_check_beams_processed` carried over (`:214-228`). Immutable; never written onto
+  with `_check_geometry` on its beams (which absorbs `_check_beams_processed`, `:214-228`, §2.3). Immutable; never written onto
   the load or the model. It replaces the split cached on `AreaLoad` (`_tributary_loads`,
   `_split_pos`, `_split_shells`, `_split_frames`, `_split_nodes`, `_split_dir`,
   `_split_axis`, `_split_assembled`; `tributary_conversion.jl:174-208`).
@@ -716,13 +764,13 @@ Each must be able to fail; each piece shows its planted mutation failing.
   (as `populate_load!(::Vector, ::ElementLoad)` does), C its fixed-end and span terms
   through `accumulate_force!(::TributaryLoad)` (`load_contributions.jl:45`) and
   `accumulatedisp!(::TributaryLoad)` (`displacements.jl:158`, 3-point Gauss).
-- *Re-entrant corners* (A-41(e), user decision). Today the part of a tributary region
-  past its edge's end is mirrored back onto the edge about that end
-  (`_edge_slice_profile`, `src/Tributary/utils.jl:301-337`), which keeps the force but
-  not its moment. In 3b that part becomes a point force at the beam end plus the couple
-  that keeps the moment about the end exact; a named result change. Tests assert force
-  and moment equality with pressure × true area (and its first moment) for a convex and
-  an L-shaped bay.
+- *Re-entrant corners* (A-41(e), Q17 open). 3b keeps today's behaviour unchanged and
+  documents it on `TributarySplit`: the part of a tributary region past its edge's end is
+  mirrored back onto the edge about that end (`_edge_slice_profile`,
+  `src/Tributary/utils.jl:301-337`), which keeps the force but not its moment. 3b's tests
+  assert total force = pressure × true area for a convex and an L-shaped bay; a
+  first-moment assertion is made only along the edge (the edge-frame coordinate) and only
+  for convex bays, where nothing folds.
 - *Tests.* The A-36 behaviour carries over; its assertions on cache identity do not, and
   each is rewritten as a named change: `test_areaload_member_forces.jl:274, 279`
   (`al._tributary_loads === cached` after `loads_only`/`values_only` updates → the
@@ -786,6 +834,14 @@ A-17 (per-cell basis through `load_matrix`/`solve`) and A-18 follow.
   writer, optional split geometry cache keyed by the record}; written only by the writer,
   read by the writer, adapters and model-path readers through the checked entry point;
   counted +1 slot, +1 relabelled cache, +1 conditional cache (§5.2).
-- A-41(e): re-entrant corners as point force plus couple in 3b (named result change).
 
-**Open.** None from the third review.
+**Open.**
+- **Q17** Re-entrant corners (A-41(e); revisits the 4 Dec decision). The fourth review
+  shows the point force plus couple needs a concentrated-moment member load Asap lacks
+  (`NodeMoment` is wrong at a released end), with fixed-end, sampled-force and
+  deflection kernels for all five release types, a fingerprint and a cited source; and
+  it changes design reactions (a couple at the start of a pinned beam gives an end-shear
+  pair `F·d/L`), so it is engineering judgement, not an exact load path. Options:
+  (a) move A-41(e) out of A-8 into its own register item (coordinator's
+  recommendation); (b) keep it in 3b with the new load type under a "New mechanism"
+  proposal. Until decided, 3b keeps the fold unchanged (above).
