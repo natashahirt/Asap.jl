@@ -1,0 +1,105 @@
+# Tolerance rules for compare.jl --rtol (user, 3 Dec 2026; docs/plan_phase0_finish.md §2.3).
+#
+#   <pattern> <rule> [key=value …]
+#
+# Every path no pattern matches is a PRIMARY result and uses `rel`: max|Δ|/max|x| ≤ rtol
+# AND, per entry, |Δᵢ| ≤ rtol·|xᵢ| or |Δᵢ| ≤ 16·eps·max|x| (the array's own max, from the
+# reference) (K, P, Pf, Q, u, reactions, element end forces, M, Kg, S, …).
+# A pattern's segments are literal keys or `*` (one segment, any key); the last is a
+# literal leaf name (or names joined by `|`). compare.jl rejects a rule on a leaf name
+# it may not govern, a match whose parent record lacks the rule's sibling keys, a leaf
+# matched twice, and a pattern that matches nothing.
+#
+# Results that cancel: measured against the size of the cancelling terms (reference).
+
+# DriftParticipation.nonframe = δ − Σc: |Δⱼ| / max(|δⱼ|, Σᵢ|cᵢⱼ|), per virtual load j.
+frame/*/nonframe                                scale=drift(δ,c)
+rigidlink/drift_links/nonframe                  scale=drift(δ,c)
+
+# axial_force = one end force of the member (Element: forces[7]; TrussElement:
+# forces[2]); near-balanced members cancel: |Δ| / max|forces of that element|.
+*/*/frames/*/axial_force                        scale=maxabs(forces)
+
+# Element end forces (user, 3 Dec 2026): forces = R·(K·u_e + Q) (post_process_elements!;
+# trusses have no Q) cancel where K·u_e and Q balance, and K·u_e itself is a sum.
+# Entry i against the size of all its terms Σⱼ|Rᵢⱼ|·(Σₖ|Kⱼₖ||uₖ| + |Qⱼ|) (reference K, R,
+# Q and the recorded u_e), AND array-wide max|Δ|/max|forces| ≤ rtol.
+*/*/frames/*/forces                             scale=terms(K,u_e,Q)
+
+# Sampled internal forces (ElementInternalForces / InternalForces): each array against
+# that element's largest |sample| of the same quantity, normwise (no per-entry check).
+frame/element_results/*/internal/P|Vy|Vz|My|Mz              normwise
+frame/element_results/*/internal_api/P|Vy|Vz|My|Mz          normwise
+frame/element_results/*/force_disp/forces/P|Vy|Vz|My|Mz     normwise
+frame/internal_forces_model/*/P|Vy|Vz|My|Mz                 normwise
+frame/InternalForces_model/frames/*/P|Vy|Vz|My|Mz           normwise
+mixed/InternalForces/frames/*/P|Vy|Vz|My|Mz                 normwise
+mixed/frame_forces/*/P|Vy|Vz|My|Mz                          normwise
+trib/frame_forces/*/P|Vy|Vz|My|Mz                           normwise
+
+# Eigen results (user, 3 Dec 2026): measured against the solver's backward error.
+# `spectrum` (recorded by snapshot.jl) is every eigenvalue s of the full problem the
+# solver works on, in its own units: modal s = λ = ω² (K φ = λ M φ), buckling s = μ =
+# 1/λ_b (eigenvalues of K⁻¹(−Kg)). S = max|spectrum| (reference). Rule:
+# |Δsᵢ| ≤ rtol·S, carried to the recorded quantity to first order:
+#   ω = √λ: |Δω| ≤ rtol·S/(2ω);  f = ω/2π: |Δf| ≤ rtol·S/(8π²f);  T = 2π/ω: |ΔT| ≤ rtol·S·π/ω³;
+#   λ_b = 1/μ: |Δλ_b| ≤ rtol·S·λ_b².
+# Cap (user, 3 Dec 2026): the recorded results (omegas, frequencies, frequencies_api,
+# periods, load_factors, critical_load_factor) must ALSO satisfy |Δqᵢ|/|qᵢ| ≤ 1e-9 per
+# entry, in recorded units; both must hold. 1e-9 is ENGINEERING JUDGMENT: about 100×
+# the largest 1-ulp eigenvalue change measured (1.2e-11). A change above it, a mode
+# reordering included, must be investigated and named, never waved through.
+# `spectrum` is not capped (backward-error bound only): it is the solver's full problem,
+# recorded to set S; it includes buckling entries at round-off level near zero (as small
+# as 7.5e-19, moved 4× their size by a 1-ulp change); the modes used are capped through
+# their recorded results.
+*/modal/*/result/spectrum                           eigval as=lambda spectrum=spectrum
+*/modal/*/result/omegas                             eigval as=omega spectrum=spectrum
+*/modal/*/result/frequencies                        eigval as=freq spectrum=spectrum
+*/modal/*/result/periods                            eigval as=period spectrum=spectrum
+portal/norot/modal/*/result/spectrum                eigval as=lambda spectrum=spectrum
+portal/norot/modal/*/result/omegas                  eigval as=omega spectrum=spectrum
+portal/norot/modal/*/result/frequencies             eigval as=freq spectrum=spectrum
+portal/norot/modal/*/result/periods                 eigval as=period spectrum=spectrum
+portal/modal_bang/result/spectrum                   eigval as=lambda spectrum=spectrum
+portal/modal_bang/result/omegas                     eigval as=omega spectrum=spectrum
+portal/modal_bang/result/frequencies                eigval as=freq spectrum=spectrum
+portal/modal_bang/result/periods                    eigval as=period spectrum=spectrum
+portal/modal_nonmut/result/spectrum                 eigval as=lambda spectrum=spectrum
+portal/modal_nonmut/result/omegas                   eigval as=omega spectrum=spectrum
+portal/modal_nonmut/result/frequencies              eigval as=freq spectrum=spectrum
+portal/modal_nonmut/result/periods                  eigval as=period spectrum=spectrum
+*/modal/result/spectrum                             eigval as=lambda spectrum=spectrum
+*/modal/result/omegas                               eigval as=omega spectrum=spectrum
+*/modal/result/frequencies                          eigval as=freq spectrum=spectrum
+*/modal/result/periods                              eigval as=period spectrum=spectrum
+portal/modal/*/frequencies_api                      eigval as=freq spectrum=result/spectrum
+*/buckling/result/spectrum                          eigval as=mu spectrum=spectrum
+*/buckling/result/load_factors                      eigval as=loadfactor spectrum=spectrum
+portal/stability_buckling/result/spectrum           eigval as=mu spectrum=spectrum
+portal/stability_buckling/result/load_factors       eigval as=loadfactor spectrum=spectrum
+shell/*/result/spectrum                             eigval as=mu spectrum=spectrum
+shell/*/result/load_factors                         eigval as=loadfactor spectrum=spectrum
+portal/critical_load_factor                         eigval as=loadfactor spectrum=/portal/buckling/result/spectrum
+
+# Mode shapes: clusters of eigenvalues closer than `gap` (relative, recorded units) are
+# compared by the subspace they span, lone modes by their own direction. Each lone mode
+# or cluster: sin of the largest principal angle ≤ rtol·S/g, g = absolute gap (solver
+# units) to the nearest other eigenvalue of the full spectrum outside it; normalisation
+# as below. Modal shapes are mass-normalised (norm=mass, checked against the same
+# bound: a rotation moves it by O(θ)), buckling shapes unit-max (norm=max, exact, rtol).
+# Residual (user, 3 Dec 2026): every new mode φ must also satisfy its own side's
+# problem, r = ‖Kφ − λBφ‖₂/(‖K‖₂‖φ‖₂) ≤ rtol, with that side's recorded K_ff, B_ff
+# (M, or −Kg for buckling) and free_dofs in `system=` (‖K‖₂ exact).
+# gap = 1e-3: a rounding-level change (δ ~ 1e-16..1e-15 relative) rotates two modes
+# with relative gap g by ~δ/g, so modes closer than 1e-3 cannot be told apart at 1e-12
+# (README, "Tolerance rules"). Closest distinct pair here: 6.7e-3.
+*/modal/*/result/mode_shapes                        subspace eig=omegas as=omega spectrum=spectrum system=. gap=1e-3 norm=mass
+portal/norot/modal/*/result/mode_shapes             subspace eig=omegas as=omega spectrum=spectrum system=. gap=1e-3 norm=mass
+portal/modal_bang/result/mode_shapes                subspace eig=omegas as=omega spectrum=spectrum system=. gap=1e-3 norm=mass
+portal/modal_nonmut/result/mode_shapes              subspace eig=omegas as=omega spectrum=spectrum system=. gap=1e-3 norm=mass
+*/modal/result/mode_shapes                          subspace eig=omegas as=omega spectrum=spectrum system=. gap=1e-3 norm=mass
+portal/mode_shapes_api/consistent                   subspace eig=/portal/modal/consistent/result/omegas as=omega spectrum=/portal/modal/consistent/result/spectrum system=/portal/modal/consistent/result gap=1e-3 norm=mass
+*/buckling/result/mode_shapes                       subspace eig=load_factors as=loadfactor spectrum=spectrum system=. gap=1e-3 norm=max
+portal/stability_buckling/result/mode_shapes        subspace eig=load_factors as=loadfactor spectrum=spectrum system=. gap=1e-3 norm=max
+shell/*/result/mode_shapes                          subspace eig=load_factors as=loadfactor spectrum=spectrum system=. gap=1e-3 norm=max
