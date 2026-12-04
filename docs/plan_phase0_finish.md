@@ -283,8 +283,15 @@ generic element kernels for dK/dp, plus a dM/dp kernel for mass.
 
 - **Modes.** dλ/dp = φᵀ(dK − λ·dM)φ for simple eigenvalues, with mass-normalised φ.
   - Repeated or near-repeated eigenvalues (symmetric frames, which the dynamics tests
-    show are common) must throw an analysis error naming the mode pair, unless a
-    degenerate-subspace method is added. That would be a separate decision.
+    show are common): a single eigenvalue's derivative inside a cluster throws an
+    analysis error naming the modes; the gap threshold that defines a cluster is
+    ENGINEERING JUDGMENT, documented with its reason.
+  - **Cluster aggregate** (user, 3 Dec 2026): the derivative of the sum of a cluster's
+    eigenvalues, d(Σλ)/dp = trace(Φᵀ(dK − λ̄·dM)Φ) with Φ the M-normalised cluster
+    basis, which is well defined when the eigenvalues coincide. Tests: finite
+    differences on a symmetric frame with an exactly repeated pair, and agreement with
+    the sum of simple derivatives when the pair is split. A smooth aggregate of the
+    lowest modes (KS) needs a parameter choice and waits for a target that asks for it.
   - Mode-shape derivatives only if a target needs them.
 - **Buckling.** For (K + λ·Kg)φ = 0: dλ/dp = −φᵀ(dK + λ·dKg)φ / (φᵀ·Kg·φ). dKg/dp
   includes the dependence of the axial forces N on p (one tangent solve).
@@ -339,5 +346,5 @@ are in scope, since the mass derivative inherits it.
 ## 8. Open questions for the user
 
 1. ~~D-A7a, D-A7b and D-A7c (§2.2)~~: all decided 3 Dec 2026.
-2. Whether near-repeated eigenvalues should throw (recommended) or get a
-   degenerate-subspace derivative (A-14).
+2. ~~Near-repeated eigenvalues (A-14)~~: decided 3 Dec 2026: single eigenvalues in a
+   cluster throw; the cluster-sum derivative is built now (§5).
