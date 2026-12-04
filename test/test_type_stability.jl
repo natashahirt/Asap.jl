@@ -21,10 +21,8 @@ include("test_helpers.jl")   # assert_equilibrium (Register A-11)
 # -----------------------------------------------------------------------------
 const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
     # A-7 step 3 made `Element.length` Float64: the 2 findings per global_K!(Element) are gone.
-    "R!(ShellTri3)"                  => (1, 1, "`hcat(elem.LCS...)` splats a Vector{Vector{Float64}} " *
-        "(src/Elements/shell/shell.jl:741-742): inferred Union{Matrix, Vector{Any}} (an empty splat " *
-        "gives Vector{Any}), so `_build_transformation!` dispatches and JET sees a no-method branch."),
-    "process!(ShellTri3)"            => (1, 1, "Calls R!(ShellTri3); same cause."),
+    # A-7 step 6: `R!(ShellTri3)` rebuilds E_G with `reduce(hcat, elem.LCS)` (shell.jl:741), which
+    # infers; the splat findings of R!(ShellTri3) and process!(ShellTri3) are gone.
     "process_elements!(Model)"       => (5, 0, "`Model.frame_elements::Vector{<:FrameElement}` " *
         "(src/Model/model/mixed_model.jl:27) is abstract, so the per-element calls at " *
         "src/Model/preprocessing/element_processing.jl:42-46 dispatch at run time (one dispatch per " *
