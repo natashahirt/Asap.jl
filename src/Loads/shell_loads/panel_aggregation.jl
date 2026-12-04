@@ -21,15 +21,20 @@ function _shell_panels_to_tributary_loads(
     isempty(panels) && return TributaryLoad[]
     isempty(beams) && return TributaryLoad[]
     
+    # One plane for all panels: the panels must be coplanar.
+    all_shells = reduce(vcat, panels)
+    isempty(all_shells) && return TributaryLoad[]
+    plane = _slab_plane(all_shells, tol)
     boundaries = Vector{NTuple{2, Float64}}[]
     for panel_shells in panels
         isempty(panel_shells) && continue
-        boundary = _get_shell_panel_boundary(panel_shells)
+        boundary = _get_shell_panel_boundary(panel_shells; plane=plane)
         isempty(boundary) || push!(boundaries, boundary)
     end
     isempty(boundaries) && return TributaryLoad[]
     combined, touched = _pieces_to_tributary_loads(boundaries, beams, pressure;
-        axis=axis, direction=direction, ltol=_partition_length_tol(reduce(vcat, boundaries), tol))
+        axis=axis, direction=direction, ltol=_partition_length_tol(reduce(vcat, boundaries), tol),
+        plane=plane)
     
     # Check for unmatched beams
     if !all(touched)

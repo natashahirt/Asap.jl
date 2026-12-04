@@ -17,11 +17,21 @@ using Unitful: ustrip, @u_str, Quantity
 # Beams along panel edges (Internal)
 # =============================================================================
 
-"""Internal: plan coordinates (m) of a beam's start and end nodes."""
-function _beam_ends_xy(beam::FrameElement)
-    a = (beam.nodeStart.position[1], beam.nodeStart.position[2])
-    b = (beam.nodeEnd.position[1], beam.nodeEnd.position[2])
-    return a, b
+"""
+Internal: coordinates (m) of a beam's start and end nodes in the slab plane `pl`
+(plan coordinates for a level slab). On an inclined slab both ends must lie in its
+plane, within its tolerance; otherwise throws an `ArgumentError` naming the beam.
+"""
+function _beam_ends_xy(beam::FrameElement, pl::_SlabPlane = _PLAN)
+    if !pl.level
+        for p in (beam.nodeStart.position, beam.nodeEnd.position)
+            d = abs(_dot3(_sub3(p, pl.o), pl.n))
+            d <= pl.ltol || throw(ArgumentError(
+                "Beam $(beam.id) has an end $d m off the plane of the inclined slab it should " *
+                "carry: a beam taking load from an inclined slab must lie in its plane."))
+        end
+    end
+    return _plane_xy(pl, beam.nodeStart.position), _plane_xy(pl, beam.nodeEnd.position)
 end
 
 """

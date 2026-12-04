@@ -212,6 +212,13 @@ end
 
 A uniform pressure load over shell element surfaces.
 
+The pressure acts per true (sloped) area of the shells: the total load is
+`pressure × true area`, in `direction`. A code load given per horizontal projection
+(roof live or snow load, for example) must be converted to true area by the caller.
+With `distribute_to` frame elements the shells must be coplanar; an inclined slab
+is split into tributaries in its own plane and only two-way (`axis = nothing`)
+distribution is supported on it.
+
 Completes the load type progression: `PointLoad` → `LineLoad` → `AreaLoad`
 
 # Arguments

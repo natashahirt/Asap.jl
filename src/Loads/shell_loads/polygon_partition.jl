@@ -16,13 +16,14 @@ split, so that it would carry nothing.
 function _split_polygon_by_beams(
     polygon::Vector{NTuple{2, Float64}},
     beams::Vector{<:FrameElement};
-    tol::Float64 = 1e-6
+    tol::Float64 = 1e-6,
+    plane::_SlabPlane = _PLAN
 )::Vector{Vector{NTuple{2, Float64}}}
     isempty(beams) && return [polygon]
     # One length and one area tolerance, the outline's, for every piece.
     ltol = _partition_length_tol(polygon, tol)
     atol = 1e-6 * max(abs(_polygon_area(polygon)), 1.0)
-    lines = _joist_lines(beams, ltol)
+    lines = _joist_lines(beams, ltol, plane)
     m = length(polygon)
     near_outline(p) = any(k -> _point_segment_distance(p, polygon[k], polygon[mod1(k + 1, m)]) <= ltol, 1:m)
     for (li, (a, b, members)) in enumerate(lines), p in (a, b)
@@ -51,7 +52,7 @@ function _split_polygon_by_beams(
     end
 
     for beam in beams
-        A, B = _beam_ends_xy(beam)
+        A, B = _beam_ends_xy(beam, plane)
         any(sp -> any(i -> !isnothing(_edge_on_beam(sp[i], sp[mod1(i + 1, length(sp))], A, B, ltol)),
                       eachindex(sp)), pieces) && continue
         throw(ArgumentError("Interior beam $(beam.id) $A→$B lies along no edge of the split " *
@@ -66,8 +67,8 @@ Two beams join when each lies on the other's line and they share an end, both
 within `ltol`. Returns `(start, end, member indices)` per line, its ends the
 extreme member ends along it.
 """
-function _joist_lines(beams::Vector{<:FrameElement}, ltol::Float64)
-    ends = [_beam_ends_xy(b) for b in beams]
+function _joist_lines(beams::Vector{<:FrameElement}, ltol::Float64, plane::_SlabPlane = _PLAN)
+    ends = [_beam_ends_xy(b, plane) for b in beams]
     n = length(beams)
     root = collect(1:n)
     find(i) = (while root[i] != i; i = root[i]; end; i)
