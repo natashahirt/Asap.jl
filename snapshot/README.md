@@ -192,8 +192,12 @@ kind (modal for ω/f/T/λ, buckling for λ_b/μ); `eig=` to the `omegas` or `loa
 leaf of such a record and `system=` to such a record. For `subspace`, `eig=`,
 `spectrum=` and `system=` must name one record, and `norm=` must be mass for modal
 shapes and max for buckling shapes. A leaf that itself lives in a system record must use
-that record: only `frequencies_api`, `critical_load_factor` and
-`mode_shapes_api/consistent`, which sit outside one, point elsewhere.
+that record. Only three leaves sit outside one, and each is bound to the record that
+produced it: on the reference, `frequencies_api` must equal the leading entries of the
+named record's `frequencies`, `critical_load_factor` its `load_factors[1]`, and
+`mode_shapes_api/consistent` the leading columns of its `mode_shapes`, exactly
+(`isequal`). Any other leaf outside a system record is refused. So a rule can no
+longer measure an API result against another model's spectrum (a looser S).
 
 **Subspace.** Eigenvalues (from `eig=`, the reference result's `omegas` or
 `load_factors`) are split into clusters where the relative gap
@@ -293,6 +297,13 @@ matches, mismatched or not. Planted bad lines, each rejected (`TOLERANCES ERROR`
 | `*/modal/*/result/omegas eigval as=omega spectrum=/frame/modal/lumped/result/spectrum` (a valid modal spectrum, wrong record) | leaves the leaf's own record |
 | `portal/critical_load_factor eigval as=loadfactor spectrum=/portal/modal/consistent/result/spectrum` | not a buckling record, but as=loadfactor |
 | `*/buckling/result/mode_shapes subspace … norm=mass` | buckling shapes are unit-max (norm=max) |
+| `portal/critical_load_factor eigval spectrum=/shell/buckling_uniform/result/spectrum` (critic X_crit) | not the leading entry of that record's `load_factors`: not the record that produced it |
+| `portal/modal/*/frequencies_api eigval spectrum=/composite/modal/consistent/result/spectrum` (critic X_fapi) | not the leading entries of that record's `frequencies` (3 leaves) |
+| `portal/mode_shapes_api/consistent` with eig=, spectrum= and system= all redirected to `/portal/modal/lumped/result` | not the leading columns of that record's `mode_shapes` |
+
+Each of the last three was also run against the critic's planted snapshot for it
+(`X_crit`, `X_fapi`, `X_msapi`: the API leaf perturbed): the line is rejected and the
+verdict is FAIL. With the committed TOLERANCES those snapshots FAIL on their measure.
 
 Earlier planted lines (a rule on `K` or `u`, a pattern matching nothing, a leaf matched
 twice, an unknown option) were each rejected too.

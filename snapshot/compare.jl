@@ -194,6 +194,14 @@ const AS_OF_NAME = Dict("omegas" => "omega", "frequencies" => "freq", "frequenci
                         "periods" => "period", "load_factors" => "loadfactor",
                         "critical_load_factor" => "loadfactor")
 issystem(x) = x isa AbstractDict && all(k -> haskey(x, k), SYSKEYS)
+# The leaves that live outside a system record and so name one: each must equal, on the
+# reference, the leading entries (columns) of the named record's own result.
+const BOUND = Dict("frequencies_api" => "frequencies", "critical_load_factor" => "load_factors",
+                   "consistent" => "mode_shapes")
+bound_to(v::AbstractVector, w::AbstractVector) = length(v) <= length(w) && isequal(v, w[1:length(v)])
+bound_to(v::AbstractMatrix, w::AbstractMatrix) = size(v, 1) == size(w, 1) && size(v, 2) <= size(w, 2) &&
+                                                 isequal(v, w[:, 1:size(v, 2)])
+bound_to(v, w) = false
 modal_as(as) = as in ("omega", "freq", "period", "lambda")
 _isvec(x) = x isa AbstractVector{<:Real}
 
@@ -215,6 +223,14 @@ function eig_options(r, root, segs, errs)
         push!(errs, "$L: spectrum=$(r.opts["spectrum"]) is not the `spectrum` leaf of a record holding $(join(SYSKEYS, ", "))")
     own !== nothing && sp[1:end-1] != own &&
         push!(errs, "$L: spectrum=$(r.opts["spectrum"]) leaves the leaf's own record $(join(own, "/"))")
+    if own === nothing      # outside a system record: must be bound to the record it names
+        rec = getpath(root, sp[1:end-1]); name = last(segs); leaf = par isa AbstractDict ? get(par, name, nothing) : nothing
+        if !haskey(BOUND, name)
+            push!(errs, "$L: a $name leaf outside a system record may not point to another record (only $(join(sort!(collect(keys(BOUND))), ", ")))")
+        elseif !(rec isa AbstractDict && haskey(rec, BOUND[name]) && bound_to(leaf, rec[BOUND[name]]))
+            push!(errs, "$L: its values are not the leading entries of $(join(sp[1:end-1], "/"))/$(BOUND[name]) (reference): not the record that produced it")
+        end
+    end
     if r.kind == :eigval
         as = derive_as(last(segs), par)
     else
