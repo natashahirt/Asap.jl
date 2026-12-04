@@ -213,9 +213,9 @@ end
 Post process a model after solving for displacements using `solve!(model)`.
 
 # Target Symbols
-- `:all`      — reactions + node Unitful fields + element forces (default)
+- `:all`      — reactions + node result fields + element forces (default)
 - `:elements` — element forces only (fastest for internal analysis like EFM)
-- `:nodes`    — reactions + node Unitful fields only
+- `:nodes`    — reactions + node result fields only
 - `:none`     — skip all post-processing
 
 `G` (the rigid-link reduction) and `geometric_stiffness` (`K_G`) are the operators

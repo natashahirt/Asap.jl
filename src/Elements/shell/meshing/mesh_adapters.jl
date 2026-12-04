@@ -207,10 +207,10 @@ specifies which points form each triangle (1-based indices).
 
 # Arguments
 - `points`: Vertex coordinates in one of these formats:
-  - `Vector{NTuple{3,T}}` where T is Real or Quantity
+  - `Vector{NTuple{3,T}}` with `T <: Real`
   - `Vector{Vector{T}}` with 3-element inner vectors
   - `Matrix{T}` with size (n_points, 3)
-  - Coordinates are assumed in meters if unitless
+  - Coordinates are plain numbers in m (`Unitful` lengths dispatch to `AsapUnitfulExt`)
 - `triangles`: Triangle connectivity in one of these formats:
   - `Vector{NTuple{3,Int}}` - e.g., `[(1,2,3), (2,4,3)]`
   - `Vector{Vector{Int}}` with 3-element inner vectors
@@ -239,7 +239,7 @@ pts = [0.0 0.0 0.0; 1.0 0.0 0.0; 0.5 1.0 0.2; 1.5 1.0 0.2]  # 4×3
 tris = [(1, 2, 3), (2, 4, 3)]
 shells = Shell(pts, tris, section)  # auto-pin at z≈0
 
-# With unitful coordinates
+# With Unitful coordinates (Unitful loaded)
 points = [(0.0u"m", 0.0u"m", 0.0u"m"), (1.0u"m", 0.0u"m", 0.0u"m"), ...]
 shells = Shell(points, triangles, section, :none)
 
@@ -248,7 +248,7 @@ solve!(model)
 ```
 """
 function Shell(
-    points::Union{Vector{<:NTuple{3}}, Vector{<:AbstractVector}, AbstractMatrix},
+    points::Union{Vector{<:NTuple{3, Real}}, Vector{<:AbstractVector{<:Real}}, AbstractMatrix{<:Real}},
     triangles::Union{Vector{<:NTuple{3,Int}}, Vector{<:AbstractVector{Int}}},
     section::ShellSection,
     supports::Union{Symbol, Vector{Int}} = :xy_plane;
@@ -296,22 +296,18 @@ end
 # --- Point normalization helpers ---
 
 """Normalize various point formats to Vector{NTuple{3,Float64}} in meters."""
-function _normalize_points(pts::Vector{<:NTuple{3}})
-    return [(_to_meters(p[1]), _to_meters(p[2]), _to_meters(p[3])) for p in pts]
+function _normalize_points(pts::Vector{<:NTuple{3, Real}})
+    return [(Float64(p[1]), Float64(p[2]), Float64(p[3])) for p in pts]
 end
 
-function _normalize_points(pts::Vector{<:AbstractVector})
-    return [(_to_meters(p[1]), _to_meters(p[2]), _to_meters(p[3])) for p in pts]
+function _normalize_points(pts::Vector{<:AbstractVector{<:Real}})
+    return [(Float64(p[1]), Float64(p[2]), Float64(p[3])) for p in pts]
 end
 
-function _normalize_points(pts::AbstractMatrix)
+function _normalize_points(pts::AbstractMatrix{<:Real})
     size(pts, 2) == 3 || error("Point matrix must have 3 columns (x, y, z)")
-    return [(_to_meters(pts[i,1]), _to_meters(pts[i,2]), _to_meters(pts[i,3])) for i in 1:size(pts,1)]
+    return [(Float64(pts[i,1]), Float64(pts[i,2]), Float64(pts[i,3])) for i in 1:size(pts,1)]
 end
-
-"""Convert coordinate to Float64 meters."""
-_to_meters(x::Real) = Float64(x)
-_to_meters(x::Quantity) = Float64(ustrip(u"m", x))
 
 # --- Triangle normalization helpers ---
 
@@ -369,9 +365,8 @@ _get_x(v) = _coord_to_meters(coords(v).x)
 _get_y(v) = _coord_to_meters(coords(v).y)
 _get_z(v) = _get_z_coord(coords(v))
 
-"""Convert Meshes.jl coordinate (may be unitful) to Float64 meters."""
-_coord_to_meters(x::Real) = Float64(x)
-_coord_to_meters(x::Quantity) = Float64(ustrip(u"m", x))
+"""A Meshes.jl coordinate (always a `Unitful` length) as Float64 m; any other value throws."""
+_coord_to_meters(x) = Float64(ustrip(u"m", x))
 
 """Extract z coordinate, returning 0.0 for 2D coords."""
 function _get_z_coord(c)

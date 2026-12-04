@@ -438,10 +438,10 @@ Get the displacements of all elements in a model.
 
 # Arguments
 - `model` - Structural model (FrameModel or Model)
-- `increment` - Distance between sampling points (accepts Unitful length or Real in meters)
+- `increment` - Distance between sampling points, a plain number in m (SI; convert a `Unitful` length at the call site, naming the unit)
 """
-function displacements(model::FrameModel, increment)
-    inc_m = increment isa Unitful.Quantity ? ustrip(u"m", increment) : Float64(increment)
+function displacements(model::FrameModel, increment::Real)
+    inc_m = Float64(increment)
 
     results = Vector{ElementDisplacements}()
     sizehint!(results, length(model.elements))
@@ -455,8 +455,8 @@ function displacements(model::FrameModel, increment)
     return results
 end
 
-function displacements(model::Model, increment)
-    inc_m = increment isa Unitful.Quantity ? ustrip(u"m", increment) : Float64(increment)
+function displacements(model::Model, increment::Real)
+    inc_m = Float64(increment)
     
     if isempty(model.frame_elements)
         return ElementDisplacements[]

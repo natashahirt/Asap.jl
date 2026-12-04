@@ -6,7 +6,6 @@
 
 import DelaunayTriangulation as DT
 import Meshes
-using Unitful: ustrip, @u_str
 
 """
     VertexTributary
@@ -1200,11 +1199,14 @@ of tuples, a `Meshes.Ring`, or a `Meshes.Polygon` with exactly one ring
 (`Ngon`, `PolyArea`/`Pgon` without holes; the same types in Meshes 0.57 and
 0.60). A polygon with holes is refused: its rings cannot be merged into one
 loop without changing the area, and the tributary clip handles one loop.
-Any other type is refused. Both errors are `ArgumentError`s naming the type.
+Any other type is refused. Both errors are `ArgumentError`s naming the type. Tuple
+coordinates are plain numbers in m; a `Unitful` quantity is an `ArgumentError`.
 """
 function _extract_boundary_points(boundary)
     boundary isa Vector{NTuple{2, Float64}} && return boundary
-    boundary isa Vector{<:Tuple} && return [(Float64(p[1]), Float64(p[2])) for p in boundary]
+    boundary isa Vector{<:Tuple} &&
+        return [(_si_number(p[1], "floor boundary x", "m"), _si_number(p[2], "floor boundary y", "m"))
+                for p in boundary]
     ring = if boundary isa Meshes.Ring
         boundary
     elseif boundary isa Meshes.Polygon
@@ -1217,15 +1219,5 @@ function _extract_boundary_points(boundary)
         throw(ArgumentError("floor boundary of type $(typeof(boundary)) is not supported; pass a " *
                             "vector of (x, y) tuples, a Meshes.Ring or a single-ring Meshes.Polygon"))
     end
-    return [(_to_float_meters(Meshes.coords(v).x), _to_float_meters(Meshes.coords(v).y))
-            for v in Meshes.vertices(ring)]
-end
-
-"""Convert coordinate to Float64 meters."""
-function _to_float_meters(x)
-    if x isa Unitful.Quantity
-        return Float64(ustrip(u"m", x))
-    else
-        return Float64(x)
-    end
+    return [_to_2d(v) for v in Meshes.vertices(ring)]
 end

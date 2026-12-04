@@ -30,18 +30,20 @@ end
 """
     InternalForces(model; increment=0.1)
 
+`increment` is the sampling distance along frame elements, a plain number in m (SI).
+
 Get internal forces for all elements in a model.
 
 # Returns
 Named tuple: `(frames=Vector{ElementInternalForces}, shells=Vector{ShellInternalForces})`
 """
-function InternalForces(model::Model; increment=0.1)
+function InternalForces(model::Model; increment::Real = 0.1)
     frame_forces = ElementInternalForces(model, increment)
     shell_forces = ShellInternalForces(model)
     (frames=frame_forces, shells=shell_forces)
 end
 
-function InternalForces(model::FrameModel; increment=0.1)
+function InternalForces(model::FrameModel; increment::Real = 0.1)
     (frames=ElementInternalForces(model, increment), shells=ShellInternalForces[])
 end
 

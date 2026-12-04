@@ -19,16 +19,16 @@ near columns/supports.
 - `corners::NTuple{4, Node}`: Four corner nodes defining the rectangular plan (CCW order)
 - `section::ShellSection`: Shell thickness and material properties
 - `span_axis::Tuple{Float64, Float64}`: Unit vector along span direction (vault arches in this direction)
-- `rise::Real`: Rise at crown (in meters or Unitful Length)
+- `rise::Real`: Rise at crown, in m (a `Unitful` length dispatches to `AsapUnitfulExt`)
 
 # Keyword Arguments — mesh sizing
-- `target_edge_length`: Target element size (default: `0.25u"m"`). Overrides `n` when provided.
+- `target_edge_length`: Target element size in m (default: `0.25`). Overrides `n` when provided.
 - `n::Int=20`: Subdivision level (used when target_edge_length is nothing)
 
 # Keyword Arguments — refinement
 - `interior_nodes::Vector{Node}`: Nodes to embed in mesh (e.g., column tops for structural connectivity)
-- `refinement_edge_length`: Element size near refinement targets (e.g., `0.1u"m"`)
-- `refinement_radius`: Transition distance from fine to coarse (default: 5× refinement_edge_length)
+- `refinement_edge_length`: Element size near refinement targets, in m (e.g., `0.1`)
+- `refinement_radius`: Transition distance from fine to coarse, in m (default: 5× refinement_edge_length)
 - `refinement_targets`: `:auto` (from interior_nodes), `:none`, or `Vector{Node}`
 - `mesh_density_warn_shortest_side_m`: Optional meters; same as flat `Shell` — use for per-cell reference when the plan outline is much larger than a typical cell.
 
@@ -54,21 +54,21 @@ shells = VaultShell((n1, n2, n3, n4), section, (1.0, 0.0), 0.75u"m")
 # With refinement near column
 shells = VaultShell((n1, n2, n3, n4), section, (1.0, 0.0), 0.75u"m";
     interior_nodes = [col_top],
-    refinement_edge_length = 0.1u"m")
+    refinement_edge_length = 0.1)
 ```
 """
 function VaultShell(
     corner_input::Union{Tuple, AbstractVector},
     section::ShellSection,
     span_axis::Tuple{<:Real, <:Real},
-    rise::Union{Quantity, Real};
+    rise::Real;
     n::Int = 20,
     id::Symbol = :vault,
     interior_nodes::Vector{Node} = Node[],
     edge_support_type::Union{Symbol, Vector{Bool}} = :free,
-    target_edge_length::Union{Quantity, Real, Nothing} = 0.25u"m",
-    refinement_edge_length::Union{Quantity, Real, Nothing} = nothing,
-    refinement_radius::Union{Quantity, Real, Nothing} = nothing,
+    target_edge_length::Union{Real, Nothing} = 0.25,
+    refinement_edge_length::Union{Real, Nothing} = nothing,
+    refinement_radius::Union{Real, Nothing} = nothing,
     refinement_targets::Union{Symbol, Vector{Node}, Nothing} = :auto,
     mesh_density_warn_shortest_side_m::Union{Float64, Nothing} = nothing,
 )
@@ -79,8 +79,7 @@ function VaultShell(
     corners = Node[node for node in corner_input]
     nc = length(corners)
     
-    # Convert rise to meters
-    rise_m = rise isa Quantity ? Float64(ustrip(u"m", rise)) : Float64(rise)
+    rise_m = Float64(rise)
     rise_m > 0 || throw(DomainError(rise, "VaultShell rise must be positive."))
     
     # Normalize span axis
@@ -114,22 +113,22 @@ function VaultShell(
     end
     
     # ===========================================================================
-    # Convert parameters to meters (same as Shell)
+    # Mesh sizes (SI numbers, m; same as Shell)
     # ===========================================================================
     h_far = if target_edge_length !== nothing
-        target_edge_length isa Quantity ? Float64(ustrip(u"m", target_edge_length)) : Float64(target_edge_length)
+        Float64(target_edge_length)
     else
         nothing
     end
     
     h_near = if refinement_edge_length !== nothing
-        refinement_edge_length isa Quantity ? Float64(ustrip(u"m", refinement_edge_length)) : Float64(refinement_edge_length)
+        Float64(refinement_edge_length)
     else
         nothing
     end
     
     r_trans = if refinement_radius !== nothing
-        refinement_radius isa Quantity ? Float64(ustrip(u"m", refinement_radius)) : Float64(refinement_radius)
+        Float64(refinement_radius)
     elseif h_near !== nothing
         5.0 * h_near
     else
@@ -355,14 +354,14 @@ mesh_data = get_vault_mesh_data(corners, (1.0, 0.0), 0.75u"m"; target_edge_lengt
 function get_vault_mesh_data(
     corners::Union{NTuple{4, Node}, Vector{Node}},
     span_axis::Tuple{Float64, Float64},
-    rise::Union{Quantity, Real};
-    target_edge_length::Union{Quantity, Real, Nothing} = 0.25u"m",
+    rise::Real;
+    target_edge_length::Union{Real, Nothing} = 0.25,
     n::Int = 20
 )
     nc = length(corners)
     @assert nc == 4 "get_vault_mesh_data requires exactly 4 corner nodes"
     
-    rise_m = rise isa Quantity ? Float64(ustrip(u"m", rise)) : Float64(rise)
+    rise_m = Float64(rise)
     @assert rise_m > 0 "Rise must be positive"
     
     # Normalize span axis
@@ -399,7 +398,7 @@ function get_vault_mesh_data(
     
     # Effective n
     h_far = if target_edge_length !== nothing
-        target_edge_length isa Quantity ? Float64(ustrip(u"m", target_edge_length)) : Float64(target_edge_length)
+        Float64(target_edge_length)
     else
         nothing
     end

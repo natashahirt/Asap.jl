@@ -109,7 +109,7 @@ const _UP_ECCENTRICITY_HORIZONTAL_TOL = 1e-8
 
 Sign a physical upward offset for the eccentricity tuple [`Element`](@ref) stores.
 
-`ecc` is `(e_start_f1, e_end_f1, e_f2, e_f3)`, in metres (or `Unitful` lengths),
+`ecc` is `(e_start_f1, e_end_f1, e_f2, e_f3)`, plain numbers in m (SI; a `Unitful` length is refused),
 the argument order of [`eccentricity_transformation!`](@ref). That transform
 is the rigid link `u_slave = u_master + θ × e` with `e = (e_f1, e_f2, e_f3)`
 in the local frame, so slot 3 (`e_f2`) is the local-y offset and slot 4

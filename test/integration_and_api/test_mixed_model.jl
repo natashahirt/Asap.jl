@@ -663,7 +663,7 @@ end
         @test n2.displacement[3] ≈ u_n2_z rtol=1e-10
         
         # Get displacements along beam
-        disp_results = Asap.displacements(model, 0.5u"m")
+        disp_results = Asap.displacements(model, 0.5)
         
         @test length(disp_results) >= 1  # At least one element's worth
         
@@ -781,7 +781,7 @@ end
         δ_analytical = abs(w_val) * L^4 / (8 * E * I)
         
         # Get full displacement field
-        disp_result = Asap.displacements(model, 0.5u"m")
+        disp_result = Asap.displacements(model, 0.5)
         elem_disp = disp_result[1]
         
         # Full displacement vectors along beam length:

@@ -70,7 +70,7 @@ end
         line = [(1.0, 1.0), (3.0, 2.5), (5.0, 1.0)]  # NTuple{2,Float64} polyline
 
         shells = Shell((n1, n2, n3, n4), sec;
-            target_edge_length = 1.0u"m",
+            target_edge_length = 1.0,
             interior_constrained_lines = [line],
         )
 
@@ -101,7 +101,7 @@ end
         line_b = [(1.0, 4.0), (2.0, 4.5)]              # in the tall left leg
 
         shells = Shell(c, sec;
-            target_edge_length = 1.0u"m",
+            target_edge_length = 1.0,
             interior_constrained_lines = [line_a, line_b],
         )
 
@@ -133,7 +133,7 @@ end
         line = [(1.0, 2.0), (5.0, 2.0)]
 
         shells = Shell((n1, n2, n3, n4), sec;
-            target_edge_length = 1.0u"m",
+            target_edge_length = 1.0,
             interior_patches = [patch],
             interior_constrained_lines = [line],
         )
@@ -157,9 +157,9 @@ end
         n3 = Node([6.0u"m", 4.0u"m", 0.0u"m"], :pinned)
         n4 = Node([0.0u"m", 4.0u"m", 0.0u"m"], :pinned)
 
-        shells_default = Shell((n1, n2, n3, n4), sec; target_edge_length = 1.0u"m")
+        shells_default = Shell((n1, n2, n3, n4), sec; target_edge_length = 1.0)
         shells_empty = Shell((n1, n2, n3, n4), sec;
-            target_edge_length = 1.0u"m",
+            target_edge_length = 1.0,
             interior_constrained_lines = Vector{NTuple{2, Float64}}[],
         )
 

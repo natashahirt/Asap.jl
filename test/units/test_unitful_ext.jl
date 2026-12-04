@@ -1,6 +1,7 @@
 # =============================================================================
 # AsapUnitfulExt: the Quantity constructors of sections and materials (A-7 step 1),
-# nodes (A-7 step 2), and elements, loads, springs, shells and seeds (A-7 step 3)
+# nodes (A-7 step 2), elements, loads, springs, shells and seeds (A-7 step 3), and
+# shell meshing (A-7 step 4)
 # =============================================================================
 # Each Quantity method converts to SI Float64 once. US inputs are checked against
 # hand SI values from the exact definitions below; a wrong dimension and a mixed
@@ -258,5 +259,105 @@
         @test_throws MethodError ShellTri3((n1, n2, n3), 0.2u"m", 3e10, 0.2)
         @test_throws TypeError ShellMaterial(30e9, 0.2; ρ = 2400u"kg/m^3")   # keyword ρ::Real
         @test_throws MethodError DiaphragmSection(0.01u"m", 1e12)
+    end
+
+    @testset "shell meshing (A-7 step 4): positional lengths in m, keywords SI only" begin
+        sec = ShellSection(0.2, 3e10, 0.2)
+        # ShellPatch from center + dimensions
+        p = ShellPatch(10.0u"ft", 5.0u"ft", 18.0u"inch", 24.0u"inch", sec; id = :col)
+        q = ShellPatch(10 * ft, 5 * ft, 18 * inch, 24 * inch, sec; id = :col)
+        @test all(isapprox.(collect(Iterators.flatten(p.vertices)),
+                            collect(Iterators.flatten(q.vertices)); rtol = rtol))
+        @test p.center[1] ≈ 10 * ft rtol = rtol
+        @test p.center[2] ≈ 5 * ft rtol = rtol
+        @test p.vertices[3][1] - p.vertices[1][1] ≈ 18 * inch rtol = rtol
+        @test p.vertices[3][2] - p.vertices[1][2] ≈ 24 * inch rtol = rtol
+        @test p.id == :col
+        # Shell from raw points: Quantity coordinates are read in m
+        tris = [(1, 2, 3), (2, 4, 3)]
+        pts_m = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.5, 1.0, 0.2), (1.5, 1.0, 0.2)]
+        pts_mm = [(1000 * a * u"mm", 1000 * b * u"mm", 1000 * c * u"mm") for (a, b, c) in pts_m]
+        pts_ft = [[a / ft * u"ft", b / ft * u"ft", c / ft * u"ft"] for (a, b, c) in pts_m]
+        s_m = Shell(pts_m, tris, sec, [1, 2])
+        for s_q in (Shell(pts_mm, tris, sec, [1, 2]), Shell(pts_ft, tris, sec, [1, 2]),
+                    Shell(permutedims(reduce(hcat, pts_ft)), tris, sec, [1, 2]))
+            @test length(s_q) == 2
+            for (a, b) in zip(s_q, s_m), k in 1:3
+                @test collect(a.nodes[k].position) ≈ collect(b.nodes[k].position) rtol = rtol
+            end
+        end
+        @test Shell(pts_mm, tris, sec)[1].nodes[1].dof[1:3] == [false, false, false]   # z≈0 pinned
+        # Vault rise: a Unitful length is read in m
+        corners() = (Node([0.0, 0.0, 0.0], :pinned), Node([6.0, 0.0, 0.0], :pinned),
+                     Node([6.0, 4.0, 0.0], :pinned), Node([0.0, 4.0, 0.0], :pinned))
+        v_ft = VaultShell(corners(), sec, (1.0, 0.0), 2.5u"ft"; target_edge_length = 1.0)
+        v_m = VaultShell(corners(), sec, (1.0, 0.0), 2.5 * ft; target_edge_length = 1.0)
+        @test length(v_ft) == length(v_m)
+        @test maximum(n.position[3] for n in get_nodes(v_ft)) ≈
+              maximum(n.position[3] for n in get_nodes(v_m)) rtol = rtol
+        md_ft = get_vault_mesh_data(collect(corners()), (1.0, 0.0), 30.0u"inch"; target_edge_length = 1.0)
+        md_m = get_vault_mesh_data(collect(corners()), (1.0, 0.0), 30 * inch; target_edge_length = 1.0)
+        @test md_ft.faces == md_m.faces
+        @test all(isapprox(a[3], b[3]; rtol = rtol, atol = 1e-15) for (a, b) in zip(md_ft.vertices, md_m.vertices))
+
+        # wrong dimension throws
+        @test_throws Unitful.DimensionError ShellPatch(1u"m", 1u"m", 1u"m^2", 1u"m", sec)
+        @test_throws Unitful.DimensionError Shell([(0.0u"m", 0.0u"m", 0.0u"kg"), (1.0u"m", 0.0u"m", 0.0u"m"),
+                                                   (0.0u"m", 1.0u"m", 0.0u"m")], [(1, 2, 3)], sec)
+        @test_throws Unitful.DimensionError VaultShell(corners(), sec, (1.0, 0.0), 1.0u"s")
+        @test_throws Unitful.DimensionError get_vault_mesh_data(collect(corners()), (1.0, 0.0), 1.0u"m^2")
+        # mixed Quantity and plain arguments throw
+        @test_throws MethodError ShellPatch(1u"m", 1.0, 1u"m", 1u"m", sec)
+        @test_throws MethodError Shell([(0.0u"m", 0.0, 0.0), (1.0u"m", 0.0, 0.0), (0.0u"m", 1.0, 0.0)],
+                                       [(1, 2, 3)], sec)
+        @test_throws MethodError Shell([Any[0.0u"m", 0.0, 0.0], Any[1.0, 0.0, 0.0], Any[0.0, 1.0, 0.0]],
+                                       [(1, 2, 3)], sec)
+        # mesh-size keywords and sampling increments take SI numbers only: a Quantity is refused
+        @test_throws TypeError Shell(collect(corners()), sec; target_edge_length = 0.5u"m")
+        @test_throws TypeError Shell(collect(corners()), sec; target_edge_length = 0.5, refinement_edge_length = 0.1u"m")
+        @test_throws TypeError Shell(collect(corners()), 4, sec; refinement_radius = 1.0u"m")
+        @test_throws TypeError VaultShell(corners(), sec, (1.0, 0.0), 1.0; target_edge_length = 0.5u"m")
+        @test_throws TypeError VaultShell(corners(), sec, (1.0, 0.0), 1.0; refinement_edge_length = 0.1u"m")
+        @test_throws TypeError get_vault_mesh_data(collect(corners()), (1.0, 0.0), 1.0; target_edge_length = 0.5u"m")
+        @test_throws TypeError Shell(pts_m, tris, sec; tol = 1.0u"cm")
+        fm = FrameModel([n1, n2], [el], Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, -1.0])])
+        @test_throws MethodError Asap.displacements(fm, 0.5u"m")
+        @test_throws MethodError ElementInternalForces(fm, 0.5u"m")
+        @test_throws TypeError InternalForces(fm; increment = 0.5u"m")
+    end
+
+    @testset "is_convex_polygon is scale-free (A-23)" begin
+        L = [(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (1.0, 1.0), (1.0, 2.0), (0.0, 2.0)]   # concave
+        sq = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+        P = Asap.Meshes.Point
+        for s in (1e-6, 1e-3, 1.0, 1e3, 1e6)
+            @test !is_convex_polygon([(s * x, s * y) for (x, y) in L])
+            @test is_convex_polygon([(s * x, s * y) for (x, y) in sq])
+        end
+        # Meshes points in μm, mm and ft are read in m; the answer does not depend on the unit
+        for u in (u"μm", u"mm", u"ft")
+            @test !is_convex_polygon([P(x * u, y * u) for (x, y) in L])
+            @test is_convex_polygon([P(x * u, y * u) for (x, y) in sq])
+        end
+        # collinear midpoints and repeated vertices do not count as turns
+        @test is_convex_polygon([(0.0, 0.0), (0.5e-6, 0.0), (1e-6, 0.0), (1e-6, 1e-6), (1e-6, 1e-6), (0.0, 1e-6)])
+        # clockwise orientation gives the same answers
+        @test is_convex_polygon(reverse(sq))
+        @test !is_convex_polygon(reverse(L))
+        # threshold: a dent with |sin θ| = 4δ/(1 + 4δ²) at the bottom midpoint of a unit
+        # square; |sin θ| ≈ 1e-9 counts as a turn, ≈ 1e-11 does not (tolerance 1e-10), at any scale
+        dent(δ, s) = [(0.0, 0.0), (0.5s, δ * s), (s, 0.0), (s, s), (0.0, s)]
+        for s in (1e-3, 1.0, 1e3)
+            @test !is_convex_polygon(dent(0.25e-9, s))
+            @test is_convex_polygon(dent(0.25e-11, s))
+            @test !is_convex_polygon(reverse(dent(0.25e-9, s)))
+            @test is_convex_polygon(reverse(dent(0.25e-11, s)))
+        end
+        # plain coordinates are SI numbers: Quantity tuples and vectors are refused, not stripped
+        @test_throws ArgumentError is_convex_polygon([(x * u"ft", y * u"ft") for (x, y) in sq])
+        @test_throws ArgumentError is_convex_polygon([[x * u"m", y * u"m"] for (x, y) in sq])
+        @test_throws ArgumentError is_convex_polygon([(; x = x * u"m", y = y * u"m") for (x, y) in sq])
+        @test_throws ArgumentError Asap._extract_boundary_points([(x * u"m", y * u"m") for (x, y) in sq])
+        @test Asap._extract_boundary_points([(0, 0), (1, 0), (1, 1)]) == [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]
     end
 end

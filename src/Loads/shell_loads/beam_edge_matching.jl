@@ -11,7 +11,6 @@ Attribution: Part of the ASAP structural analysis framework.
 =#
 
 using Meshes: Point, coords
-using Unitful: ustrip, @u_str, Quantity
 
 # =============================================================================
 # Beams along panel edges (Internal)
