@@ -178,7 +178,10 @@ legacy can see.
   - near-repeated modes are compared by the subspace they span (principal angles), not
     vector by vector;
   - eigenvalues: |Δλ| ≤ 1e-12·λ_max (the solver's backward error); lone mode shapes:
-    sin θ ≤ 1e-12·λ_max/gap (user, 3 Dec 2026);
+    sin θ ≤ 1e-12·λ_max/gap, and every mode must also satisfy the residual
+    ‖Kφ − λMφ‖/(‖K‖‖φ‖) ≤ 1e-12 (user, 3 Dec 2026);
+  - element end forces (K_e·u_e − Q) are a cancelling result: measured per entry
+    against |K_e·u_e| + |Q|;
   - default arrays also pass an entry within 16·eps·max|x| of the array (entries that are
     zero up to round-off; user, 3 Dec 2026);
   - the rule for each result path is listed in `snapshot/TOLERANCES`, and every mismatch
