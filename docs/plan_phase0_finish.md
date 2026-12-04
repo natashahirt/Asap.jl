@@ -167,7 +167,18 @@ legacy can see.
    - re-run the benchmark gate, where allocations should fall (for example `global_K!` FixedFixed from 9 to 0).
 
 **Pass condition.** All of these must hold:
-- the snapshot is identical or within 1e-12, with the reason named;
+- the snapshot is identical, or within tolerance with the reordered operation named.
+  Tolerance (user, 3 Dec 2026):
+  - primary results (K, P, Pf, u, reactions, element end forces, M, Kg, S) use 1e-12
+    relative, both array-wide and per entry;
+  - results that cancel are measured against the size of the cancelling terms, not
+    against the result: the non-frame drift share against δ and Σ|c|, near-balanced axial
+    force against the end forces, sampled internal forces against the element's
+    largest sample;
+  - near-repeated modes are compared by the subspace they span (principal angles), not
+    vector by vector;
+  - the rule for each result path is listed in `snapshot/TOLERANCES`, and every mismatch
+    is still printed with its cause;
 - the suite passes in all envs;
 - the legacy test suites pass (StructuralSizer and StructuralSynthesizer, at least their Asap-touching tests);
 - JET counts go down;
