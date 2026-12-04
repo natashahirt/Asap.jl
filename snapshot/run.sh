@@ -35,6 +35,7 @@ if [ -z "${JULIA:-}" ]; then
 fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/asap-snapshot.XXXXXX")"
+TMP="$(printf '%s' "$TMP" | sed 's#//*#/#g')"   # a TMPDIR ending in / gives "//", which the log path check would miss
 cleanup() {
   git -C "$REPO" worktree remove --force "$TMP/base" >/dev/null 2>&1 || true
   if [ "${KEEP:-0}" = 1 ]; then echo "kept $TMP"; else rm -rf "$TMP"; fi
@@ -51,7 +52,7 @@ mkenv() {  # mkenv <dir> <asap tree>
   cp "$SNAP_ENV/Project.toml" "$1/"
   [ -f "$SNAP_ENV/Manifest.toml" ] && cp "$SNAP_ENV/Manifest.toml" "$1/"
   JULIA_PKG_OFFLINE=true "$JULIA" --project="$1" -e \
-    "using Pkg; Pkg.develop(Pkg.PackageSpec(path = \"$2\"); preserve = Pkg.PRESERVE_ALL, io = devnull)"
+    'using Pkg; Pkg.develop(Pkg.PackageSpec(path = ARGS[1]); preserve = Pkg.PRESERVE_ALL, io = devnull)' "$2"
 }
 mkenv "$TMP/env_base" "$TMP/base"
 mkenv "$TMP/env_head" "$REPO"
@@ -61,6 +62,11 @@ for side in base head; do
     > "$TMP/$side.log" 2>&1 || { echo "snapshot at $side FAILED:"; tail -40 "$TMP/$side.log"; exit 2; }
   echo "--- $side"; grep -E "^total|loaded Asap" "$TMP/$side.log" || true
 done
+# Each run must have loaded Asap from its own tree, or the comparison means nothing.
+grep -qxF "loaded Asap from $TMP/base" "$TMP/base.log" ||
+  { echo "FAILED: the base snapshot did not load Asap from $TMP/base"; exit 2; }
+grep -qxF "loaded Asap from $REPO" "$TMP/head.log" ||
+  { echo "FAILED: the head snapshot did not load Asap from $REPO"; exit 2; }
 
 set +e
 "$JULIA" "$HERE/compare.jl" "$TMP/base.jls" "$TMP/head.jls" "${RTOL[@]+"${RTOL[@]}"}"

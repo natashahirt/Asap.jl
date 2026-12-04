@@ -14,6 +14,7 @@
 # positive. Asap's own normalisation (mass or unit-max) is kept; only the sign is
 # fixed, which removes LAPACK's arbitrary sign without reordering anything.
 using Asap, Unitful, LinearAlgebra, SparseArrays, Serialization
+using Random: MersenneTwister
 using ForwardDiff          # loads AsapForwardDiffExt: displacement_tangent/_adjoint
 using Meshes: Meshes, Point
 
@@ -46,6 +47,11 @@ function _sp(A::SparseMatrixCSC)
     return Dict{String, Any}("colptr" => copy(A.colptr), "rowval" => copy(A.rowval),
                              "nzval" => Vector{Float64}(A.nzval), "size" => [size(A)...])
 end
+
+"""Record a matrix as it is returned: sparse → full structure (colptr/rowval/nzval,
+explicit zeros and their signs kept); dense → Matrix{Float64}. Never converts."""
+_mat(A::SparseMatrixCSC) = _sp(A)
+_mat(A::AbstractMatrix) = _f(A)
 
 """Sign-normalise eigenvector columns: largest-|.| entry (first index) made positive."""
 function _signfix(V::AbstractMatrix)
@@ -183,7 +189,7 @@ rec_buckling!(d, r) = (harvest!(d, "result", r); d["result"]["mode_shapes"] = _s
 const SEC = Section(0.012u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4", 7850.0u"kg/m^3")
 const SECT = Section(0.012u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4", 7850.0u"kg/m^3";
                      Ay = 0.006u"m^2", Az = 0.004u"m^2")
-const SECUS = Section(11.8u"inch^2", 29e3u"ksi", 11.2e3u"ksi", 310.0u"inch^4", 44.1u"inch^4", 1.2u"inch^4",
+const SECUS = Section(11.8u"inch^2", 29e6u"psi", 11.2e6u"psi", 310.0u"inch^4", 44.1u"inch^4", 1.2u"inch^4",
                       490.0u"lb/ft^3")
 const COLSEC = Section(0.02u"m^2", 210e9u"Pa", 81e9u"Pa", 2e-4u"m^4", 1.2e-4u"m^4", 5e-6u"m^4", 7850.0u"kg/m^3")
 
@@ -232,12 +238,12 @@ function frame_model()
         push!(loads, PointLoad(el, 0.3, [10.0, 20.0 * k, -500.0]u"N"))
         push!(loads, TributaryLoad(el, [0.0, 0.4, 1.0], [0.5, 1.5, 0.7]u"m", 2.4e3u"Pa", (0.1, 0.0, -1.0)))
     end
-    push!(loads, LineLoad(eF, [0.0, 0.1, -0.2]u"kip/ft"))
-    push!(loads, PointLoad(eF, 0.6, [1.0, 0.0, -2.0]u"kip"))
+    push!(loads, LineLoad(eF, [0.0, 100.0, -200.0]u"lbf/ft"))
+    push!(loads, PointLoad(eF, 0.6, [1000.0, 0.0, -2000.0]u"lbf"))
     push!(loads, NodeForce(nodes[3], [1.0, 2.0, 3.0]u"kN"))
     push!(loads, NodeMoment(nodes[4], [1.0, -2.0, 0.5]u"kN*m"))
-    push!(loads, NodeForce(nF2, [0.5, -0.2, 1.0]u"kip"))
-    push!(loads, NodeMoment(nF1, [0.0, 3.0, -1.0]u"kip*ft"))
+    push!(loads, NodeForce(nF2, [500.0, -200.0, 1000.0]u"lbf"))
+    push!(loads, NodeMoment(nF1, [0.0, 3000.0, -1000.0]u"lbf*ft"))
     return Model(nodes, els, loads)
 end
 
@@ -287,7 +293,7 @@ function springs_model()
           Spring(grid[2, 1], [4e7u"N/m", 6e7u"N/m", 8e7u"N/m"]),
           Spring(grid[3, 1]; kx = 3e7u"N/m", ky = 3.5e7u"N/m", kz = 9e7u"N/m", krz = 2e6u"N*m/rad"),
           Spring(grid[4, 1], [2e5u"kN/m", 2e5u"kN/m", 7e5u"kN/m", 1e3u"kN*m/rad", 2e3u"kN*m/rad", 3e3u"kN*m/rad"]),
-          Spring(grid[2, 3]; ky = 1.5e3u"kip/ft")]
+          Spring(grid[2, 3]; ky = 1.5e6u"lbf/ft")]
     # Pinned bases still allow rotation; release the translations held by springs 1 and 3.
     grid[1, 1].dof .= [true, true, true, true, true, true]
     grid[3, 1].dof .= [true, true, true, true, true, true]
@@ -302,13 +308,13 @@ function truss_model()
     fix = [:fixed, :fixed, :fixed, :fixed, :free, :free, :free]
     nodes = [TrussNode([p[1] * u"m", p[2] * u"m", p[3] * u"m"], f) for (p, f) in zip(pts, fix)]
     ts = TrussSection(0.003u"m^2", 200e9u"Pa", 7850.0u"kg/m^3")
-    ts2 = TrussSection(4.5u"inch^2", 29e3u"ksi")
+    ts2 = TrussSection(4.5u"inch^2", 29e6u"psi")
     pairs = [(1, 6), (2, 6), (4, 6), (6, 5), (2, 7), (3, 7), (4, 7), (7, 5), (6, 7), (1, 5), (3, 5), (2, 5)]
     els = TrussElement[]
     for (k, (a, b)) in enumerate(pairs)
         push!(els, TrussElement(nodes[a], nodes[b], k == 9 ? SEC : (isodd(k) ? ts : ts2)))
     end
-    loads = [NodeForce(nodes[5], [3.0, -2.0, -60.0]u"kN"), NodeForce(nodes[6], [1.0, 0.0, -5.0]u"kip"),
+    loads = [NodeForce(nodes[5], [3.0, -2.0, -60.0]u"kN"), NodeForce(nodes[6], [1000.0, 0.0, -5000.0]u"lbf"),
              NodeForce(nodes[7], [0.0, 4.0, -10.0]u"kN")]
     return TrussModel(nodes, els, loads)
 end
@@ -401,6 +407,18 @@ function composite_model()
     return ShellModel(vec(g), shells, loads), lam
 end
 
+"""Mesh record: node positions and fixities, element areas and thicknesses."""
+function rec_mesh!(d, k, shells)
+    s = sub!(d, k)
+    nodes = get_nodes(shells)
+    s["positions"] = _f([n.position for n in nodes])
+    s["dof"] = Bool[x for n in nodes for x in n.dof]
+    s["area"] = _f([e.area for e in shells])
+    s["thickness"] = _f([e.thickness for e in shells])
+    s["E"] = _f([e.E for e in shells])
+    return s
+end
+
 # =============================================================================
 # Analysis blocks
 # =============================================================================
@@ -415,7 +433,7 @@ in `skip` and recorded as the string "skipped: M singular" (see README)."""
 function rec_modal_types!(d, m, n; skip = ())
     for (name, t) in MASS_TYPES
         md = sub!(sub!(d, "modal"), name)
-        md["M"] = _sp(sparse(assemble_mass_matrix(m; type = t)))
+        md["M"] = _mat(assemble_mass_matrix(m; type = t))
         if name in skip
             md["result"] = "skipped: M singular"
         else
@@ -440,8 +458,8 @@ function snap_frame!(R)
         harvest!(e, "force_disp", ElementForceAndDisplacement(el, eloads[el.elementID]; resolution = 9))
         harvest!(e, "internal_api", InternalForces(el, m; resolution = 7))
     end
-    harvest!(d, "internal_forces_model", ElementInternalForces(m, 0.5u"m"))
-    harvest!(d, "displacements_model", displacements(m, 0.5u"m"))
+    harvest!(d, "internal_forces_model", ElementInternalForces(m, 0.5))
+    harvest!(d, "displacements_model", displacements(m, 0.5))
     harvest!(d, "InternalForces_model", InternalForces(m; increment = 0.4))
     md = element_max_deflections(m, m.u, m.loads; resolution = 15)
     ks = sort!(collect(keys(md)))
@@ -475,7 +493,7 @@ function snap_portal!(R)
     m, _ = portal_model()
     solve!(m)
     rec_model!(sub!(d, "static"), m)
-    d["Kg"] = _sp(sparse(assemble_geometric_stiffness(m)))
+    d["Kg"] = _mat(assemble_geometric_stiffness(m))
     el = m.frame_elements[1]
     d["geometric_stiffness_el"] = _f(geometric_stiffness(el))
     d["geometric_stiffness_el_P"] = _f(geometric_stiffness(el, -1.5e5))
@@ -543,7 +561,7 @@ function snap_truss!(R)
     m = truss_model()
     solve!(m)
     rec_model!(sub!(d, "static"), m)
-    d["Kg"] = _sp(sparse(assemble_geometric_stiffness(m)))
+    d["Kg"] = _mat(assemble_geometric_stiffness(m))
     for (name, t) in MASS_TYPES
         d["local_mass_$name"] = _f(local_mass(m.elements[1]; type = t))
         d["global_mass_$name"] = _f(global_mass(m.elements[1]; type = t))
@@ -593,9 +611,9 @@ function snap_shell!(R)
     mb = plate_buckling_model()
     rec_buckling!(sub!(d, "buckling_stress"), solve_buckling!(mb; n = 4))
     rec_model!(sub!(d, "buckling_static"), mb; elements = false)
-    d["Kg_stress"] = _sp(sparse(assemble_geometric_stiffness(mb)))
+    d["Kg_stress"] = _mat(assemble_geometric_stiffness(mb))
     rec_buckling!(sub!(d, "buckling_uniform"), solve_buckling!(mb, [-1.0e5, -2.0e4, 0.0]; n = 4))
-    d["Kg_uniform"] = _sp(sparse(assemble_geometric_stiffness(mb, [-1.0e5, -2.0e4, 0.0])))
+    d["Kg_uniform"] = _mat(assemble_geometric_stiffness(mb, [-1.0e5, -2.0e4, 0.0]))
     d["local_Kg_el1"] = _f(local_geometric_stiffness(mb.elements[1], [-1.0e5, -2.0e4, 3.0e3]))
     d["Kg_el1_model"] = _f(geometric_stiffness(mb.elements[1], mb))
     # membrane only
@@ -658,12 +676,12 @@ function snap_mixed!(R)
     solve!(m)
     rec_model!(sub!(d, "static"), m)
     harvest!(d, "shell_forces", ShellInternalForces(m))
-    harvest!(d, "frame_forces", ElementInternalForces(m, 0.25u"m"))
-    harvest!(d, "frame_disps", displacements(m, 0.25u"m"))
+    harvest!(d, "frame_forces", ElementInternalForces(m, 0.25))
+    harvest!(d, "frame_disps", displacements(m, 0.25))
     harvest!(d, "InternalForces", InternalForces(m; increment = 0.3))
     harvest!(d, "Displacements", Displacements(m))
     rec_modal_types!(d, m, 6; skip = ("consistent_no_rot", "lumped_no_rot"))
-    d["Kg"] = _sp(sparse(assemble_geometric_stiffness(m)))
+    d["Kg"] = _mat(assemble_geometric_stiffness(m))
     rec_buckling!(sub!(d, "buckling"), solve!(m, :buckling; n = 4))
     mp, _ = mixed_model()
     harvest!(d, "pdelta_result", solve_pdelta!(mp; max_iter = 15, tol = 1e-10))
@@ -676,7 +694,7 @@ function snap_trib!(R)
     m, al = trib_model()
     solve!(m)
     rec_model!(sub!(d, "static"), m)
-    harvest!(d, "frame_forces", ElementInternalForces(m, 0.25u"m"))
+    harvest!(d, "frame_forces", ElementInternalForces(m, 0.25))
     md = element_max_deflections(m, m.u, m.loads)
     ks = sort!(collect(keys(md)))
     d["max_deflections"] = Dict{String, Any}("ids" => ks, "vals" => Float64[md[k] for k in ks])
@@ -739,22 +757,14 @@ points/triangles, VaultShell, get_vault_mesh_data; then solve one meshed plate."
 function snap_meshing!(R)
     d = sub!(R, "meshing")
     sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 2400u"kg/m^3", name = :c150)
-    rec_mesh(k, shells) = begin
-        s = sub!(d, k)
-        nodes = get_nodes(shells)
-        s["positions"] = _f([n.position for n in nodes])
-        s["dof"] = Bool[x for n in nodes for x in n.dof]
-        s["area"] = Float64[e.area for e in shells]
-        s["thickness"] = Float64[e.thickness for e in shells]
-        s
-    end
+    rec_mesh(k, shells) = rec_mesh!(d, k, shells)
     corners() = (N(0.0, 0.0, 0.0, :fixed), N(6.0, 0.0, 0.0, :fixed), N(6.0, 4.0, 0.0, :fixed), N(0.0, 4.0, 0.0, :fixed))
     rec_mesh("corners_n4", Shell(corners(), 4, sec))
-    rec_mesh("graded", Shell(corners(), sec; target_edge_length = 1.0u"m"))
+    rec_mesh("graded", Shell(corners(), sec; target_edge_length = 1.0))
     inode = N(2.2, 1.7, 0.0, :pinned)
-    rec_mesh("interior_node", Shell(corners(), sec; target_edge_length = 1.2u"m", interior_nodes = [inode],
-                                    refinement_edge_length = 0.4u"m", refinement_radius = 1.0u"m"))
-    rec_mesh("hole", Shell(corners(), sec; target_edge_length = 1.0u"m",
+    rec_mesh("interior_node", Shell(corners(), sec; target_edge_length = 1.2, interior_nodes = [inode],
+                                    refinement_edge_length = 0.4, refinement_radius = 1.0))
+    rec_mesh("hole", Shell(corners(), sec; target_edge_length = 1.0,
                            holes = [[(2.0, 1.5), (3.5, 1.5), (3.5, 2.6), (2.0, 2.6)]]))
     tri = mesh(corners(), 5)
     d["mesh_points"] = _f([(p[1], p[2]) for p in Asap.DT.get_points(tri)])
@@ -762,11 +772,11 @@ function snap_meshing!(R)
     tris = [(1, 2, 5), (2, 3, 5), (3, 4, 5), (4, 1, 5)]
     rec_mesh("points_tris", Shell(pts, tris, sec, [1, 2]))
     vc() = (N(0.0, 0.0, 0.0, :pinned), N(5.0, 0.0, 0.0, :pinned), N(5.0, 3.0, 0.0, :pinned), N(0.0, 3.0, 0.0, :pinned))
-    vs = VaultShell(vc(), sec, (1.0, 0.0), 0.75u"m"; target_edge_length = 0.8u"m")
+    vs = VaultShell(vc(), sec, (1.0, 0.0), 0.75; target_edge_length = 0.8)
     rec_mesh("vault", vs)
-    harvest!(d, "vault_mesh_data", get_vault_mesh_data(vc(), (1.0, 0.0), 0.6u"m"; target_edge_length = 0.9u"m"))
+    harvest!(d, "vault_mesh_data", get_vault_mesh_data(vc(), (1.0, 0.0), 0.6; target_edge_length = 0.9))
     # solve a meshed plate
-    shells = Shell(corners(), sec; target_edge_length = 1.0u"m")
+    shells = Shell(corners(), sec; target_edge_length = 1.0)
     nodes = get_nodes(shells)
     m = ShellModel(nodes, shells, Asap.AbstractLoad[AreaLoad(shells, 3e3u"Pa"), SelfWeight(shells)])
     solve!(m)
@@ -849,6 +859,12 @@ function snap_sensitivity!(R)
         ParameterSeed(loads = [L[3] => [0.0, 0.0, 1.0]u"N", L[7] => [1.0, 0.0, 0.0]u"N"]),
         ParameterSeed(loads = [L[4] => 1.0u"Pa", L[8] => 2.0u"Pa"]),
         ParameterSeed(loads = [L[end - 3] => [1.0, 0.0, 0.0]u"N", L[end - 2] => [0.0, 1.0, 0.0]u"N*m"]),
+        # non-SI seeds: every frame key in US units, node moves in inches, US load magnitudes
+        ParameterSeed(frames = [els[1] => (; E = 1.0u"psi", G = 0.5u"psi", A = 1.0u"inch^2", Ix = 1.0u"inch^4",
+                                          Iy = 2.0u"inch^4", J = 0.5u"inch^4", Ay = 1.0u"inch^2", Az = 1.0u"ft^2")]),
+        ParameterSeed(nodes = [m.nodes[3] => (1.0u"inch", 0.0u"inch", 2.0u"inch"), m.nodes[11] => (0.0u"ft", 1.0u"ft", 0.0u"ft")]),
+        ParameterSeed(loads = [L[1] => [0.0, 1.0, 0.0]u"lbf/ft", L[2] => 1.0u"ft/s^2", L[3] => [1.0, 0.0, 0.0]u"lbf",
+                               L[4] => 1.0u"lbf/ft^2", L[end - 2] => [0.0, 0.0, 1.0]u"lbf*ft"]),
     ]
     d["frame_tangent"] = _f(displacement_tangent(m, seeds))
     dJ = [sin(0.37k) for k in 1:m.nDOFs]
@@ -878,6 +894,9 @@ function snap_sensitivity!(R)
         ParameterSeed(nodes = [sg[3, 2] => (0.1u"m", 0.2u"m", 1.0u"m")]),
         ParameterSeed(loads = [sm.loads[1] => 1.0u"Pa", sm.loads[3] => 2.0u"Pa",
                                sm.loads[4] => [0.0, 0.0, 1.0]u"N"]),
+        ParameterSeed(shells = [sm.elements[4] => (; thickness = 1.0u"inch", E = 1.0u"psi")],
+                      loads = [sm.loads[1] => 1.0u"lbf/ft^2", sm.loads[5] => [1.0, 0.0, 0.0]u"lbf*ft"]),
+        ParameterSeed(nodes = [sg[2, 3] => (1.0u"ft", 0.0u"ft", 1.0u"inch")]),
     ]
     d["shell_tangent"] = _f(displacement_tangent(sm, seeds3))
     d["shell_adjoint"] = _f(displacement_adjoint(sm, [1.0 / k for k in 1:sm.nDOFs], seeds3))
@@ -900,11 +919,13 @@ function snap_tributary!(R)
     )
     rec_tribs(k, xy, tribs) = begin
         s = sub!(d, k)
-        for t in tribs
-            e = sub!(s, string(t.local_edge_idx))
+        for (i, t) in enumerate(tribs)     # keyed by position: hole edges included
+            e = sub!(s, string(i))
             harvest!(e, "trib", t)
-            a = xy[t.local_edge_idx]; b = xy[mod1(t.local_edge_idx + 1, length(xy))]
-            e["abs_vertices"] = _f(Asap.vertices(t, a, b))
+            if t.local_edge_idx <= length(xy)  # absolute vertices for outer edges
+                a = xy[t.local_edge_idx]; b = xy[mod1(t.local_edge_idx + 1, length(xy))]
+                e["abs_vertices"] = _f(Asap.vertices(t, a, b))
+            end
         end
     end
     for name in sort!(collect(keys(polys)))
@@ -929,10 +950,10 @@ function snap_tributary!(R)
     outer = [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)]
     hole = [(4.0, 3.0), (6.0, 3.0), (6.0, 5.0), (4.0, 5.0)]
     for sup in (true, false)
-        rec_tribs("hole_iso_sup$(sup)", outer, filter(t -> t.local_edge_idx <= 4,
-                  get_tributary_polygons(pts(outer); holes = [pts(hole)], hole_supports = [sup])))
-        rec_tribs("hole_oneway_sup$(sup)", outer, filter(t -> t.local_edge_idx <= 4,
-                  get_tributary_polygons(pts(outer); axis = [1.0, 0.0], holes = [pts(hole)], hole_supports = [sup])))
+        rec_tribs("hole_iso_sup$(sup)", outer,
+                  get_tributary_polygons(pts(outer); holes = [pts(hole)], hole_supports = [sup]))
+        rec_tribs("hole_oneway_sup$(sup)", outer,
+                  get_tributary_polygons(pts(outer); axis = [1.0, 0.0], holes = [pts(hole)], hole_supports = [sup]))
     end
     d["span_hole"] = _f([get_polygon_span(pts(outer); holes = [hole]),
                          get_polygon_span(pts(outer); axis = [1.0, 0.0], holes = [pts(hole)])])
@@ -964,6 +985,151 @@ function snap_tributary!(R)
     return d
 end
 
+"""A-7 step-4 coverage: ShellPatch, mesh adapters (SimpleMesh, Triangulation),
+degenerate-shell collapse, parametric frame elements, AreaLoad polygon partition
+(interior beams, one-way axis, direction), non-SI shell and load inputs, and Meshes
+Points in feet through the Tributary entry points (recorded as the base computes them)."""
+function snap_step4!(R)
+    d = sub!(R, "step4")
+    sec = ShellSection(0.2u"m", 30u"GPa", 0.2; ρ = 2400u"kg/m^3")
+    stiff = ShellSection(0.4u"m", 30u"GPa", 0.2; ρ = 2400u"kg/m^3", name = :stiff)
+    corners() = (N(0.0, 0.0, 0.0, :fixed), N(6.0, 0.0, 0.0, :fixed), N(6.0, 4.0, 0.0, :fixed), N(0.0, 4.0, 0.0, :fixed))
+    # --- ShellPatch: Meshes.Ngon (m and ft) and Quantity methods
+    ngon = Meshes.Ngon(Point(1.0u"m", 1.0u"m"), Point(2.0u"m", 1.0u"m"), Point(2.2u"m", 1.8u"m"), Point(1.0u"m", 1.8u"m"))
+    ngon_ft = Meshes.Ngon(Point(13.0u"ft", 4.0u"ft"), Point(16.0u"ft", 4.0u"ft"), Point(16.0u"ft", 7.0u"ft"), Point(13.0u"ft", 7.0u"ft"))
+    patches = [ShellPatch(ngon, stiff; id = :ngon), ShellPatch(ngon_ft, stiff; id = :ngon_ft),
+               ShellPatch(4.6u"m", 2.9u"m", 0.6u"m", 0.5u"m", stiff; id = :q),
+               ShellPatch(3.0u"ft", 10.0u"ft", 2.0u"ft", 2.0u"ft", stiff; id = :q_ft)]
+    for (i, p) in enumerate(patches)
+        d["patch_$(i)_vertices"] = _f(p.vertices); d["patch_$(i)_center"] = _f(p.center)
+    end
+    ps = Shell(corners(), sec; target_edge_length = 0.8, interior_patches = patches[[1, 3]])
+    rec_mesh!(d, "patched_mesh", ps)
+    pm = ShellModel(get_nodes(ps), ps, Asap.AbstractLoad[AreaLoad(ps, 4e3u"Pa")])
+    solve!(pm)
+    rec_model!(sub!(d, "patched_static"), pm; elements = false)
+    # --- Shell(::SimpleMesh, …)
+    mp = [Meshes.Point(0.0, 0.0, 0.0), Meshes.Point(1.0, 0.0, 0.0), Meshes.Point(0.5, 1.0, 0.2),
+          Meshes.Point(1.5, 1.0, 0.1), Meshes.Point(2.0, 0.0, 0.0)]
+    conn = [Meshes.connect((1, 2, 3)), Meshes.connect((2, 4, 3)), Meshes.connect((2, 5, 4))]
+    sm = Meshes.SimpleMesh(mp, conn)
+    rec_mesh!(d, "simplemesh_xy", Shell(sm, sec))
+    rec_mesh!(d, "simplemesh_idx", Shell(sm, sec, [1, 5]; support_type = :fixed))
+    mpf = [Meshes.Point(0.0u"ft", 0.0u"ft", 0.0u"ft"), Meshes.Point(3.0u"ft", 0.0u"ft", 0.0u"ft"),
+           Meshes.Point(1.5u"ft", 3.0u"ft", 0.5u"ft")]
+    rec_mesh!(d, "simplemesh_ft", Shell(Meshes.SimpleMesh(mpf, [Meshes.connect((1, 2, 3))]), sec, :none))
+    # --- Shell(::DT.Triangulation, section[, supports])
+    # DT draws from an RNG; a seeded one makes the triangulation (an input here) fixed.
+    tri = Asap.DT.triangulate([(0.0, 0.0), (2.0, 0.0), (2.0, 1.5), (0.0, 1.5), (1.1, 0.7)];
+                              rng = MersenneTwister(0x41534150))
+    rec_mesh!(d, "tri_z3", Shell(tri, sec; z = 3.0))
+    rec_mesh!(d, "tri_supports", Shell(tri, sec, [1, 2]; z = 0.0, support_type = :fixed))
+    rec_mesh!(d, "tri_xy", Shell(tri, sec, :xy_plane))
+    # --- collapse_degenerate_shells!
+    p = N(0.0, 0.0, 0.0); q = N(1e-5, 0.0, 0.0); r = N(8.0, 0.0, 0.0); s_ = N(0.0, 2.0, 0.0); t = N(2.0, 2.0, 0.0)
+    far3 = N(24.0, 0.0, 0.0); up = N(0.0, 1.0, 0.0); over = N(1.0, 1.0, 0.0)
+    tri3(ns) = ShellTri3(ns, 0.2u"m", 30e9u"Pa", 0.2)
+    shs = ShellTri3[tri3((p, q, r)), tri3((q, s_, t)), tri3((p, r, far3)), tri3((p, up, over)), tri3((r, t, s_))]
+    along = collect(1:length(shs))
+    collapse_degenerate_shells!(shs; alongside = along)
+    d["collapse_kept"] = along
+    d["collapse_area"] = _f([e.area for e in shs])
+    d["collapse_nodes"] = _f([n.position for e in shs for n in e.nodes])
+    # --- ParametricFrameElement and its processing (FrameModel and Model)
+    for kind in ("FrameModel", "Model")
+        nodes = [N(0.0, 0.0, 0.0, :fixed), N(10.0, 0.0, 0.0), N(0.0, 4.0, 0.0, :fixed), N(10.0, 4.0, 0.0)]
+        nodes[2].dof .= [true, false, false, true, true, true]
+        nodes[4].dof .= [false, true, false, true, true, true]
+        ha = Element(nodes[1], nodes[2], SEC, :host_a; eccentricity = (0.1u"m", 0.2u"m", 0.03u"m", 0.04u"m"))
+        hb = Element(nodes[3], nodes[4], SECT, :host_b)
+        ha.Ψ = 0.17
+        br = ParametricFrameElement(ha, 0.25, hb, 0.75, SEC, :bridge; release = :fixedfree)
+        br.Ψ = 0.31
+        els = Asap.FrameElement[ha, hb, br]
+        loads = Asap.AbstractLoad[NodeForce(nodes[2], [1.0, 2.0, -3.0]u"kN"), LineLoad(ha, [0.0, -2.0, -1.0]u"kN/m"),
+                                  PointLoad(ha, 0.1, [0.0, -10.0, -5.0]u"kN"), PointLoad(ha, 0.25, [0.0, -20.0, 0.0]u"kN"),
+                                  NodeMoment(nodes[4], [0.0, 1.0, 0.0]u"kN*m"), LineLoad(br, [0.0, 0.0, -1.5]u"kN/m")]
+        # (GravityLoad is rejected by parametric processing at the base: ArgumentError.)
+        m = if kind == "FrameModel"
+            FrameModel(nodes, els, loads)
+        else
+            Model(nodes, els, ShellElement[ShellTri3((nodes[1], nodes[3], nodes[4]), 0.1u"m", 25.0u"GPa", 0.2)], loads)
+        end
+        solve!(m)
+        rec_model!(sub!(d, "parametric_$kind"), m)
+    end
+    # --- AreaLoad polygon partition: interior beams, one-way axis, direction
+    for (k, kw) in (("interior", :interior), ("oneway_x", :axis), ("direction", :direction))
+        c = [N(0.0, 0.0, 3.0), N(3.0, 0.0, 3.0), N(6.0, 0.0, 3.0), N(6.0, 4.0, 3.0), N(3.0, 4.0, 3.0), N(0.0, 4.0, 3.0)]
+        b = [N(x, y, 0.0, :fixed) for (x, y) in ((0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0))]
+        cols = [Element(b[1], c[1], SECT), Element(b[2], c[3], SECT), Element(b[3], c[4], SECT), Element(b[4], c[6], SECT)]
+        edges = [Element(c[i], c[mod1(i + 1, 6)], SEC) for i in 1:6]
+        mid = Element(c[2], c[5], SEC)
+        mids = [N(1.5, 2.0, 3.0), N(4.5, 2.0, 3.0)]
+        shells = ShellTri3[ShellTri3((c[1], c[2], mids[1]), 0.2u"m", 30e9u"Pa", 0.2), ShellTri3((c[2], c[5], mids[1]), 0.2u"m", 30e9u"Pa", 0.2),
+                           ShellTri3((c[5], c[6], mids[1]), 0.2u"m", 30e9u"Pa", 0.2), ShellTri3((c[6], c[1], mids[1]), 0.2u"m", 30e9u"Pa", 0.2),
+                           ShellTri3((c[2], c[3], mids[2]), 0.2u"m", 30e9u"Pa", 0.2), ShellTri3((c[3], c[4], mids[2]), 0.2u"m", 30e9u"Pa", 0.2),
+                           ShellTri3((c[4], c[5], mids[2]), 0.2u"m", 30e9u"Pa", 0.2), ShellTri3((c[5], c[2], mids[2]), 0.2u"m", 30e9u"Pa", 0.2)]
+        al = if kw === :interior
+            AreaLoad(shells, 4e3u"Pa"; distribute_to = [edges; mid], interior_beams = [mid])
+        elseif kw === :axis
+            AreaLoad(shells, 4e3u"Pa"; distribute_to = [edges; mid], interior_beams = [mid], axis = (1.0, 0.0))
+        else
+            AreaLoad(shells, 4e3u"Pa"; distribute_to = edges, direction = (0.1, 0.0, -1.0))
+        end
+        m = Model([c; b; mids], [cols; edges; mid], shells, Asap.AbstractLoad[al])
+        solve!(m)
+        rec_model!(sub!(d, "areaload_$k"), m; elements = false)
+        tl = al._tributary_loads
+        # The order of the generated tributary loads varies between processes at the
+        # base (built through an object-keyed Dict); record them sorted, not in order.
+        tl === nothing || for (i, x) in enumerate(sort(tl; by = x -> (x.element.elementID, x.positions, _f(x.widths))))
+            d["areaload_$(k)_trib_$i"] = Dict{String, Any}("positions" => _f(x.positions), "widths" => _f(x.widths),
+                                                            "elementID" => [x.element.elementID])
+        end
+    end
+    # --- non-SI shell inputs and US load magnitudes
+    g = [Nft(x, y, 0.0, x == 0.0 ? :fixed : :free) for x in 0.0:5.0:15.0, y in 0.0:5.0:10.0]
+    shells = ShellTri3[]
+    for i in 1:3, j in 1:2
+        a, b_, c_, e = g[i, j], g[i + 1, j], g[i + 1, j + 1], g[i, j + 1]
+        push!(shells, ShellTri3((a, b_, c_), 8.0u"inch", 4.0e6u"psi", 0.2; ρ = 2400.0))
+        push!(shells, ShellTri3((a, c_, e), 7.5u"inch", 3.6e6u"psi", 0.2; ρ = 2400.0))
+    end
+    usl = Asap.AbstractLoad[AreaLoad(shells, 100.0u"lbf/ft^2"), AreaLoad(shells[1:4], [0.0, 5.0, -50.0]u"lbf/ft^2"),
+                            SelfWeight(shells[1:2:end]; g = 32.174u"ft/s^2"), NodeForce(g[4, 3], [0.0, 0.0, -2000.0]u"lbf")]
+    um = ShellModel(vec(g), shells, usl)
+    solve!(um)
+    rec_model!(sub!(d, "us_shell_static"), um)
+    ussec = ShellSection(8.0u"inch", 4.0e6u"psi", 0.2; ρ = 150.0u"lb/ft^3")
+    usm = Shell((Nft(0.0, 0.0, 0.0, :fixed), Nft(20.0, 0.0, 0.0, :fixed), Nft(20.0, 12.0, 0.0, :fixed), Nft(0.0, 12.0, 0.0, :fixed)),
+                ussec; target_edge_length = 1.5)
+    rec_mesh!(d, "us_section_mesh", usm)
+    d["us_section"] = _f([ussec.thickness, ussec.E, ussec.ν, ussec.ρ])
+    # TributaryLoad widths in ft, pressure in lbf/ft²
+    n1 = Nft(0.0, 0.0, 0.0, :fixed); n2 = Nft(20.0, 0.0, 0.0, :pinned)
+    el = Element(n1, n2, SECUS)
+    tlu = TributaryLoad(el, [0.0, 0.3, 0.7, 1.0], [2.0, 6.0, 6.0, 2.0]u"ft", 80.0u"lbf/ft^2", (0.0, 0.0, -1.0))
+    tm = Model([n1, n2], [el], Asap.AbstractLoad[tlu])
+    solve!(tm)
+    rec_model!(sub!(d, "us_tributary_load"), tm)
+    d["us_tributary_intensities"] = _f(intensities(tlu))
+    # --- Meshes Points in feet through the Tributary entry points
+    xy = [(0.0, 0.0), (20.0, 0.0), (20.0, 12.0), (8.0, 12.0), (8.0, 20.0), (0.0, 20.0)]
+    pft = [Point(x * u"ft", y * u"ft") for (x, y) in xy]
+    ft = sub!(d, "ft_points")
+    harvest!(ft, "iso", get_tributary_polygons(pft))
+    harvest!(ft, "oneway", get_tributary_polygons(pft; axis = [1.0, 0.0]))
+    harvest!(ft, "spaninfo", SpanInfo(pft))
+    ft["span"] = _f([get_polygon_span(pft), get_polygon_span(pft; axis = [0.0, 1.0])])
+    ft["convex"] = is_convex_polygon(pft)
+    ft["convex_rect"] = is_convex_polygon(pft[[1, 2, 3, 6]])
+    vt = compute_voronoi_tributaries([(1.0, 1.0), (5.0, 2.0), (1.5, 5.0)]; floor_boundary = Meshes.Ring(pft...))
+    ft["voronoi_area"] = _f([v.area for v in vt])
+    ft["voronoi_polygons"] = Dict{String, Any}(string(i) => _f(v.polygon) for (i, v) in enumerate(vt))
+    return d
+end
+
 # =============================================================================
 # Driver
 # =============================================================================
@@ -981,7 +1147,7 @@ function snap()
     R = Dict{String, Any}()
     for f in (snap_frame!, snap_portal!, snap_springs!, snap_truss!, snap_shell!, snap_composite!,
               snap_mixed!, snap_trib!, snap_rigidlink!, snap_diaphragm!, snap_meshing!, snap_floor!,
-              snap_sensitivity!, snap_tributary!)
+              snap_sensitivity!, snap_tributary!, snap_step4!)
         f(R)
     end
     return R

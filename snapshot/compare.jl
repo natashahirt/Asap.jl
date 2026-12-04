@@ -3,10 +3,15 @@
 #   julia snapshot/compare.jl ref.jls new.jls [--rtol=1e-12]
 #
 # Leaves are compared with `isequal`, which distinguishes +0.0 from -0.0 and treats
-# NaN as equal to NaN. Every mismatch is printed with its path, size, max|Δ| and
-# max|Δ|/max|ref|; keys present on one side only are printed as MISSING. With
-# --rtol, each mismatch is also marked "within rtol" or "BEYOND rtol"; it is still a
-# mismatch. Exit status: 0 when identical, 1 on any mismatch or missing key.
+# NaN as equal to NaN. Every mismatch is printed with its path, size, the number of
+# differing entries, and over those entries only: max|Δ|, max|Δ|/max|ref| (relative
+# to the array's largest finite |entry|) and max_i |Δᵢ|/|refᵢ| (per entry; Inf where
+# refᵢ = 0 and Δᵢ ≠ 0, or where one side is NaN/Inf). Keys present on one side only
+# are printed as MISSING. With --rtol, a mismatch is tagged "within rtol" only when
+# BOTH relative measures are ≤ rtol, else "BEYOND rtol"; it is still a mismatch.
+# Both snapshots' leaf counts are printed and must reach the floor in MIN_LEAVES
+# (next to this script). Exit status: 0 when identical, 1 on any mismatch, missing
+# key or a leaf count below the floor.
 using Serialization, SparseArrays, LinearAlgebra
 
 function parse_args(args)
@@ -36,17 +41,25 @@ function leaf!(t::Tally, path, x, y, rtol)
     isequal(x, y) && return
     t.mismatched += 1
     if _num(x) && _num(y) && size(x) == size(y)
-        d = isempty(x) ? 0.0 : maximum(abs.(Float64.(x) .- Float64.(y)))
-        sx = isempty(x) ? 0.0 : maximum(abs, Float64.(x))
-        rel = sx > 0 ? d / sx : (d == 0 ? 0.0 : Inf)
-        nd = count(i -> !isequal(x[i], y[i]), eachindex(x, y))
+        idx = [i for i in eachindex(x, y) if !isequal(x[i], y[i])]   # differing entries only
+        d = 0.0; rent = 0.0
+        for i in idx
+            a = Float64(x[i]); b = Float64(y[i])
+            Δ = isfinite(a) && isfinite(b) ? abs(a - b) : Inf
+            d = max(d, Δ)
+            rent = max(rent, Δ == 0 ? 0.0 : (a == 0 ? Inf : Δ / abs(a)))
+        end
+        fin = [abs(Float64(v)) for v in x if isfinite(v)]
+        sx = isempty(fin) ? 0.0 : maximum(fin)
+        rarr = d == 0 ? 0.0 : (sx > 0 ? d / sx : Inf)
         tag = ""
         if rtol !== nothing
-            ok = rel <= rtol
+            ok = rarr <= rtol && rent <= rtol
             ok && (t.within += 1)
             tag = ok ? "  within rtol" : "  BEYOND rtol"
         end
-        println("MISMATCH $path  size $(size(x))  entries $nd  max|Δ| = $d  max|Δ|/max|x| = $rel$tag")
+        println("MISMATCH $path  size $(size(x))  entries $(length(idx))  max|Δ| = $d  " *
+                "max|Δ|/max|x| = $rarr  max|Δᵢ|/|xᵢ| = $rent$tag")
     elseif _num(x) && _num(y)
         println("MISMATCH $path  size $(size(x)) vs $(size(y))")
     else
@@ -74,15 +87,22 @@ function walk!(t::Tally, path, x, y, rtol)
     end
 end
 
+nleaves(x) = x isa AbstractDict ? sum(nleaves, values(x); init = 0) : 1
+
 function main(args)
     fa, fb, rtol = parse_args(args)
     a = deserialize(fa); b = deserialize(fb)
+    floor = parse(Int, strip(read(joinpath(@__DIR__, "MIN_LEAVES"), String)))
+    na, nb = nleaves(a), nleaves(b)
+    println("leaves: ref $na, new $nb (floor $floor from MIN_LEAVES)")
+    low = na < floor || nb < floor
+    low && println("TOO FEW LEAVES: a snapshot is below the floor in MIN_LEAVES")
     t = Tally(0, 0, 0, 0)
     walk!(t, "", a, b, rtol)
     msg = "checked $(t.checked) leaves: $(t.mismatched) mismatches, $(t.missing) missing keys"
     rtol === nothing || (msg *= "; $(t.within) of the mismatches within rtol = $rtol")
     println(msg)
-    return t.mismatched + t.missing == 0 ? 0 : 1
+    return t.mismatched + t.missing == 0 && !low ? 0 : 1
 end
 
 exit(main(ARGS))
