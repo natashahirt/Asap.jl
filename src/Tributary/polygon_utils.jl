@@ -7,7 +7,6 @@
 # =============================================================================
 
 import Meshes
-using Unitful: ustrip, @u_str
 
 """
     is_convex_polygon(vertices) -> Bool
@@ -15,7 +14,9 @@ using Unitful: ustrip, @u_str
 Check if a polygon (given as ordered vertices) is convex.
 
 Uses the cross-product test: all cross products of consecutive edge pairs
-must have the same sign for a convex polygon.
+must have the same sign for a convex polygon. A turn with |sin θ| ≤ 1e-10 is
+collinear; the test is relative, so it does not depend on the length unit.
+Coordinates are plain numbers (m) or `Meshes.Point`s, read in m.
 
 # Arguments
 - `vertices`: Vector of coordinates. Accepts multiple formats:
@@ -54,15 +55,17 @@ function is_convex_polygon(vertices::Vector)
         dx2 = _poly_get_x(p3) - _poly_get_x(p2)
         dy2 = _poly_get_y(p3) - _poly_get_y(p2)
         
-        # Cross product (z-component)
+        # Cross product (z-component), compared with the edge lengths so the test is
+        # scale-free: a turn counts when |sin θ| > 1e-10 (A-23).
         cross = dx1 * dy2 - dy1 * dx2
+        tol = 1e-10 * hypot(dx1, dy1) * hypot(dx2, dy2)
         
-        if cross > 1e-10
+        if cross > tol
             sign_pos += 1
-        elseif cross < -1e-10
+        elseif cross < -tol
             sign_neg += 1
         end
-        # Collinear points (cross ≈ 0) don't affect convexity
+        # Collinear points (|sin θ| ≤ 1e-10) and repeated vertices don't affect convexity
     end
     
     # Convex if all cross products have same sign (or are zero)
@@ -87,12 +90,5 @@ _poly_get_x(p) = Float64(p.x)
 _poly_get_y(p) = Float64(p.y)
 
 # Meshes.Point - extract via coords, in m
-function _poly_get_x(p::Meshes.Point)
-    c = Meshes.coords(p)
-    Float64(ustrip(u"m", c.x))
-end
-
-function _poly_get_y(p::Meshes.Point)
-    c = Meshes.coords(p)
-    Float64(ustrip(u"m", c.y))
-end
+_poly_get_x(p::Meshes.Point) = _coord_to_meters(Meshes.coords(p).x)
+_poly_get_y(p::Meshes.Point) = _coord_to_meters(Meshes.coords(p).y)

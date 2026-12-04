@@ -96,10 +96,10 @@ Get the internal forces of all frame elements in a FrameModel.
 
 # Arguments
 - `model` - FrameModel (frame elements only)
-- `increment` - Distance between sampling points (accepts Unitful length or Real in meters)
+- `increment` - Distance between sampling points, a plain number in m (SI; convert a `Unitful` length at the call site, naming the unit)
 """
-function ElementInternalForces(model::FrameModel, increment)
-    inc_m = increment isa Unitful.Quantity ? ustrip(u"m", increment) : Float64(increment)
+function ElementInternalForces(model::FrameModel, increment::Real)
+    inc_m = Float64(increment)
     
     element_loads = get_elemental_loads(model)
 
@@ -144,13 +144,13 @@ Get the internal forces of all frame elements in a Model.
 
 # Arguments
 - `model` - Model (may contain both frame and shell elements)
-- `increment` - Distance between sampling points (accepts Unitful length or Real in meters)
+- `increment` - Distance between sampling points, a plain number in m (SI; convert a `Unitful` length at the call site, naming the unit)
 
 # Returns
 Vector of `ElementInternalForces`, one per frame element.
 """
-function ElementInternalForces(model::Model, increment)
-    inc_m = increment isa Unitful.Quantity ? ustrip(u"m", increment) : Float64(increment)
+function ElementInternalForces(model::Model, increment::Real)
+    inc_m = Float64(increment)
 
     if isempty(model.frame_elements)
         return ElementInternalForces[]

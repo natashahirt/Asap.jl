@@ -58,7 +58,7 @@ Create triangular shell elements from any polygon with support conditions.
 - `n`: Subdivision level (default: 4). Higher = finer mesh. Ignored when `target_edge_length` is set.
 
 # Keyword Arguments — mesh sizing
-- `target_edge_length`: Target element size (default: `0.25u"m"`). Overrides `n` when provided.
+- `target_edge_length`: Target element size in m (default: `0.25`). Overrides `n` when provided.
   For rectangular panels **without refinement**, uses structured mesh; otherwise Delaunay.
   Set to `nothing` to fall back to legacy `n`-based meshing.
 - `mesh_density_warn_shortest_side_m`: Optional. When set (meters), mesh-density warnings use this as the
@@ -66,9 +66,12 @@ Create triangular shell elements from any polygon with support conditions.
   many structural cells so warnings reflect per-cell `n`, not divisions across the full outline.
 
 # Keyword Arguments — refinement
-- `refinement_edge_length`: Element size near refinement targets (e.g., `0.1u"m"`).
+- `refinement_edge_length`: Element size near refinement targets, in m (e.g., `0.1`).
   When set, mesh is graded: fine near targets, coarse elsewhere.
-- `refinement_radius`: Transition distance from fine to coarse (default: auto = 5× refinement_edge_length).
+- `refinement_radius`: Transition distance from fine to coarse, in m (default: auto = 5× refinement_edge_length).
+
+Mesh sizes are plain numbers in m (SI); a `Unitful` quantity is refused, so convert at
+the call site naming the unit (`ustrip(u"m", h)`).
 - `refinement_targets`: Controls where to refine. Default `:auto`.
   - `:auto` — auto-detect from `interior_nodes`, `interior_patches` centroids, and `interior_supports` endpoints.
     Boundary conditions (`edge_support_type`) are NOT considered — mesh refinement and DOF fixity are orthogonal.
@@ -104,13 +107,13 @@ Create triangular shell elements from any polygon with support conditions.
 section = ShellSection(0.15u"m", 30u"GPa", 0.2)
 
 # Target edge length (uniform mesh)
-shells = Shell((n1, n2, n3, n4), section; target_edge_length=0.5u"m")
+shells = Shell((n1, n2, n3, n4), section; target_edge_length=0.5)
 
 # With graded refinement near columns
 shells = Shell((n1, n2, n3, n4), section;
-    target_edge_length = 0.5u"m",
+    target_edge_length = 0.5,
     interior_nodes = [col_top],
-    refinement_edge_length = 0.1u"m"
+    refinement_edge_length = 0.1
 )
 
 # Legacy: subdivision level
@@ -129,9 +132,9 @@ function Shell(
     holes::Vector = [],
     edge_support_type::Union{Symbol, Vector{Bool}} = :pinned,
     interior_support_type::Union{Symbol, Vector{Bool}} = :pinned,
-    target_edge_length::Union{Quantity, Real, Nothing} = nothing,
-    refinement_edge_length::Union{Quantity, Real, Nothing} = nothing,
-    refinement_radius::Union{Quantity, Real, Nothing} = nothing,
+    target_edge_length::Union{Real, Nothing} = nothing,
+    refinement_edge_length::Union{Real, Nothing} = nothing,
+    refinement_radius::Union{Real, Nothing} = nothing,
     refinement_targets::Union{Symbol, Vector{Node}, Nothing} = :auto,
     mesh_density_warn_shortest_side_m::Union{Float64, Nothing} = nothing,
 ) where N
@@ -154,22 +157,22 @@ function Shell(
     @assert !_is_self_intersecting(boundary_pts) "Shell polygon is self-intersecting. Corners must form a simple polygon."
     
     # ===========================================================================
-    # Convert parameters to meters
+    # Mesh sizes (SI numbers, m)
     # ===========================================================================
     h_far = if target_edge_length !== nothing
-        target_edge_length isa Quantity ? Float64(ustrip(u"m", target_edge_length)) : Float64(target_edge_length)
+        Float64(target_edge_length)
     else
         nothing
     end
     
     h_near = if refinement_edge_length !== nothing
-        refinement_edge_length isa Quantity ? Float64(ustrip(u"m", refinement_edge_length)) : Float64(refinement_edge_length)
+        Float64(refinement_edge_length)
     else
         nothing
     end
     
     r_trans = if refinement_radius !== nothing
-        refinement_radius isa Quantity ? Float64(ustrip(u"m", refinement_radius)) : Float64(refinement_radius)
+        Float64(refinement_radius)
     elseif h_near !== nothing
         5.0 * h_near  # default: transition over 5× refinement size
     else
@@ -472,7 +475,7 @@ function Shell(
     end
 end
 
-# Keyword-n version (default target_edge_length=0.25m)
+# Keyword-n version (default target_edge_length = 0.25 m)
 function Shell(
     corners::Union{NTuple{N, Node}, Vector{Node}},
     section::ShellSection;
@@ -485,9 +488,9 @@ function Shell(
     holes::Vector = [],
     edge_support_type::Union{Symbol, Vector{Bool}} = :pinned,
     interior_support_type::Union{Symbol, Vector{Bool}} = :pinned,
-    target_edge_length::Union{Quantity, Real, Nothing} = 0.25u"m",
-    refinement_edge_length::Union{Quantity, Real, Nothing} = nothing,
-    refinement_radius::Union{Quantity, Real, Nothing} = nothing,
+    target_edge_length::Union{Real, Nothing} = 0.25,
+    refinement_edge_length::Union{Real, Nothing} = nothing,
+    refinement_radius::Union{Real, Nothing} = nothing,
     refinement_targets::Union{Symbol, Vector{Node}, Nothing} = :auto,
     mesh_density_warn_shortest_side_m::Union{Float64, Nothing} = nothing,
 ) where N

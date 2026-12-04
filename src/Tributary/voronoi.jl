@@ -6,7 +6,6 @@
 
 import DelaunayTriangulation as DT
 import Meshes
-using Unitful: ustrip, @u_str
 
 """
     VertexTributary
@@ -1217,15 +1216,5 @@ function _extract_boundary_points(boundary)
         throw(ArgumentError("floor boundary of type $(typeof(boundary)) is not supported; pass a " *
                             "vector of (x, y) tuples, a Meshes.Ring or a single-ring Meshes.Polygon"))
     end
-    return [(_to_float_meters(Meshes.coords(v).x), _to_float_meters(Meshes.coords(v).y))
-            for v in Meshes.vertices(ring)]
-end
-
-"""Convert coordinate to Float64 meters."""
-function _to_float_meters(x)
-    if x isa Unitful.Quantity
-        return Float64(ustrip(u"m", x))
-    else
-        return Float64(x)
-    end
+    return [_to_2d(v) for v in Meshes.vertices(ring)]
 end

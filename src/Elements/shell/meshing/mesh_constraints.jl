@@ -23,10 +23,10 @@ patch = ShellPatch(
     stiff)
 ```
 
-# From center + dimensions (rectangular shorthand, in meters or Unitful)
+# From center + dimensions (rectangular shorthand, in m; Unitful lengths via AsapUnitfulExt)
 ```julia
 patch = ShellPatch(3.0, 3.0, 0.5, 0.5, stiff)             # meters
-patch = ShellPatch(3.0u"m", 3.0u"m", 0.5u"m", 0.5u"m", stiff)  # Unitful
+patch = ShellPatch(3.0u"m", 3.0u"m", 0.5u"m", 0.5u"m", stiff)  # with Unitful loaded
 ```
 
 # Use with Shell()
@@ -77,18 +77,6 @@ function ShellPatch(
         (cx - c1/2, cy + c2/2),
     ]
     return ShellPatch(verts, (cx, cy), section, id)
-end
-
-# Unitful overload
-function ShellPatch(
-    cx::Quantity, cy::Quantity, c1::Quantity, c2::Quantity,
-    section::ShellSection;
-    id::Symbol = :patch
-)
-    return ShellPatch(
-        Float64(ustrip(u"m", cx)), Float64(ustrip(u"m", cy)),
-        Float64(ustrip(u"m", c1)), Float64(ustrip(u"m", c2)),
-        section; id=id)
 end
 
 """

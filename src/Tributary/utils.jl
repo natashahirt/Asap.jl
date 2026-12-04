@@ -1,7 +1,6 @@
 # Tributary Area Types and Utilities
 
 import Meshes: Point, coords
-using Unitful: ustrip, @u_str
 
 # =============================================================================
 # Reusable Buffer for Tributary Computation (reduces GC pressure)
@@ -410,7 +409,7 @@ end
 """Convert Meshes.Point to (x,y) tuple in meters."""
 function _to_2d(p::Point)
     c = coords(p)
-    (Float64(ustrip(u"m", c.x)), Float64(ustrip(u"m", c.y)))
+    (_coord_to_meters(c.x), _coord_to_meters(c.y))
 end
 
 """Convert absolute vertices to parametric (s,d) relative to beam."""

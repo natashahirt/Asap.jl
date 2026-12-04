@@ -28,7 +28,7 @@ using Unitful
         
         # Span along X-axis, rise = 0.75m (uses Delaunay mesh)
         shells = VaultShell((n1, n2, n3, n4), section, (1.0, 0.0), 0.75u"m";
-                            target_edge_length=0.5u"m")
+                            target_edge_length=0.5)
         
         @test length(shells) > 10  # Delaunay produces variable number of triangles
         @test all(s -> s isa Asap.ShellTri3, shells)
@@ -120,7 +120,7 @@ end
         
         # Create vault shells (Delaunay mesh projected to parabolic surface)
         shells = VaultShell((n1, n2, n3, n4), section, (1.0, 0.0), rise_m;
-                            target_edge_length=0.3u"m", edge_support_type=:pinned)
+                            target_edge_length=0.3, edge_support_type=:pinned)
         
         # Get all nodes
         all_nodes = get_nodes(shells)
@@ -171,7 +171,7 @@ end
             
             section = ShellSection(t_m*u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
             shells = VaultShell((n1, n2, n3, n4), section, (1.0, 0.0), rise_m;
-                                target_edge_length=h*u"m", edge_support_type=:pinned)
+                                target_edge_length=h, edge_support_type=:pinned)
             
             all_nodes = get_nodes(shells)
             load = AreaLoad(shells, pressure_Pa*u"Pa"; direction=(0.0, 0.0, -1.0))
@@ -218,7 +218,7 @@ end
         section = ShellSection(
             t_m*u"m", 30u"GPa", 0.2; ρ=0.0u"kg/m^3")  # No self-weight
         shells = VaultShell((n1, n2, n3, n4), section, (1.0, 0.0), rise_m;
-                            target_edge_length=0.3u"m", edge_support_type=:pinned)
+                            target_edge_length=0.3, edge_support_type=:pinned)
         
         all_nodes = get_nodes(shells)
         load = AreaLoad(shells, w_Pa*u"Pa"; direction=(0.0, 0.0, -1.0))
@@ -272,9 +272,9 @@ end
         section = ShellSection(0.10u"m", 30u"GPa", 0.2)
         
         # Rise as Unitful Length - all should produce similar number of elements
-        shells_m = VaultShell((n1, n2, n3, n4), section, (1.0, 0.0), 0.75u"m"; target_edge_length=0.5u"m")
-        shells_cm = VaultShell((n1, n2, n3, n4), section, (1.0, 0.0), 75u"cm"; target_edge_length=0.5u"m")
-        shells_ft = VaultShell((n1, n2, n3, n4), section, (1.0, 0.0), (0.75/0.3048)u"ft"; target_edge_length=0.5u"m")
+        shells_m = VaultShell((n1, n2, n3, n4), section, (1.0, 0.0), 0.75u"m"; target_edge_length=0.5)
+        shells_cm = VaultShell((n1, n2, n3, n4), section, (1.0, 0.0), 75u"cm"; target_edge_length=0.5)
+        shells_ft = VaultShell((n1, n2, n3, n4), section, (1.0, 0.0), (0.75/0.3048)u"ft"; target_edge_length=0.5)
         
         # Delaunay produces similar but not identical counts; check they're reasonable
         @test length(shells_m) > 10
@@ -295,13 +295,13 @@ end
         
         # Without refinement
         shells_coarse = VaultShell((n1, n2, n3, n4), section, (1.0, 0.0), 0.75u"m";
-                                   target_edge_length=0.5u"m")
+                                   target_edge_length=0.5)
         
         # With refinement near column
         shells_refined = VaultShell((n1, n2, n3, n4), section, (1.0, 0.0), 0.75u"m";
-                                    target_edge_length=0.5u"m",
+                                    target_edge_length=0.5,
                                     interior_nodes=[col_top],
-                                    refinement_edge_length=0.1u"m")
+                                    refinement_edge_length=0.1)
         
         # Refined mesh should have more elements
         @test length(shells_refined) > length(shells_coarse)

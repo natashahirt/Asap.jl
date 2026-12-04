@@ -86,7 +86,7 @@ end
         n3 = Node([6.0u"m", 4.0u"m", 0.0u"m"], :pinned)
         n4 = Node([0.0u"m", 4.0u"m", 0.0u"m"], :pinned)
         
-        shells = Shell((n1, n2, n3, n4), sec; target_edge_length=1.0u"m")
+        shells = Shell((n1, n2, n3, n4), sec; target_edge_length=1.0)
         @test length(shells) > 0
         
         # Structured mesh on 6×4 with h=1.0 → 6*4 cells * 2 tri = 48
@@ -104,14 +104,14 @@ end
         n3 = Node([4.0u"m", 4.0u"m", 0.0u"m"], :pinned)
         n4 = Node([0.0u"m", 4.0u"m", 0.0u"m"], :pinned)
         
-        shells_coarse = Shell((n1, n2, n3, n4), sec; target_edge_length=2.0u"m")
+        shells_coarse = Shell((n1, n2, n3, n4), sec; target_edge_length=2.0)
         
         n1b = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
         n2b = Node([4.0u"m", 0.0u"m", 0.0u"m"], :pinned)
         n3b = Node([4.0u"m", 4.0u"m", 0.0u"m"], :pinned)
         n4b = Node([0.0u"m", 4.0u"m", 0.0u"m"], :pinned)
         
-        shells_fine = Shell((n1b, n2b, n3b, n4b), sec; target_edge_length=0.5u"m")
+        shells_fine = Shell((n1b, n2b, n3b, n4b), sec; target_edge_length=0.5)
         
         @test length(shells_fine) > length(shells_coarse)
     end
@@ -122,7 +122,7 @@ end
         n3 = Node([3.0u"m", 3.0u"m", 0.0u"m"], :pinned)
         n4 = Node([1.0u"m", 4.0u"m", 0.0u"m"], :pinned)
         
-        shells = Shell((n1, n2, n3, n4), sec; target_edge_length=0.5u"m")
+        shells = Shell((n1, n2, n3, n4), sec; target_edge_length=0.5)
         @test length(shells) > 0
         
         nodes = get_nodes(shells)
@@ -141,9 +141,9 @@ end
         col = Node([3.0u"m", 3.0u"m", 0.0u"m"], :pinned)
         
         shells = Shell((n1, n2, n3, n4), sec;
-            target_edge_length = 1.0u"m",
+            target_edge_length = 1.0,
             interior_nodes = [col],
-            refinement_edge_length = 0.2u"m",
+            refinement_edge_length = 0.2,
             edge_support_type = :pinned
         )
         
@@ -161,8 +161,8 @@ end
         target_pt = Node([2.0u"m", 2.0u"m", 0.0u"m"], :free)
         
         shells = Shell((n1, n2, n3, n4), sec;
-            target_edge_length = 1.0u"m",
-            refinement_edge_length = 0.2u"m",
+            target_edge_length = 1.0,
+            refinement_edge_length = 0.2,
             refinement_targets = [target_pt]
         )
         @test length(shells) > 0
@@ -175,7 +175,7 @@ end
         n4 = Node([1.0u"m", 5.0u"m", 0.0u"m"], :pinned)
         col = Node([3.0u"m", 2.5u"m", 0.0u"m"], :pinned)
         
-        shells_base = Shell((n1, n2, n3, n4), sec; target_edge_length=1.0u"m",
+        shells_base = Shell((n1, n2, n3, n4), sec; target_edge_length=1.0,
             interior_nodes=[col], edge_support_type=:free)
         shells_refined = Shell(
             (Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned),
@@ -183,9 +183,9 @@ end
              Node([4.0u"m", 5.0u"m", 0.0u"m"], :pinned),
              Node([1.0u"m", 5.0u"m", 0.0u"m"], :pinned)),
             sec;
-            target_edge_length = 1.0u"m",
+            target_edge_length = 1.0,
             interior_nodes = [Node([3.0u"m", 2.5u"m", 0.0u"m"], :pinned)],
-            refinement_edge_length = 0.2u"m",
+            refinement_edge_length = 0.2,
             edge_support_type = :free
         )
         
@@ -204,8 +204,8 @@ end
         
         # With refinement but no explicit targets → auto-detect from pinned corners
         shells = Shell((n1, n2, n3, n4), sec;
-            target_edge_length = 1.0u"m",
-            refinement_edge_length = 0.2u"m",
+            target_edge_length = 1.0,
+            refinement_edge_length = 0.2,
             edge_support_type = :pinned  # corners are supported
         )
         
@@ -221,9 +221,9 @@ end
         
         # Free edges + interior column → only refine around column
         shells = Shell((n1, n2, n3, n4), sec;
-            target_edge_length = 1.0u"m",
+            target_edge_length = 1.0,
             interior_nodes = [col],
-            refinement_edge_length = 0.2u"m",
+            refinement_edge_length = 0.2,
             edge_support_type = :free
         )
         @test length(shells) > 0
@@ -241,14 +241,14 @@ end
                      Node([0.0u"m", 6.0u"m", 0.0u"m"], :pinned))
         col1 = Node([3.0u"m", 3.0u"m", 0.0u"m"], :pinned)
         shells_no_ref = Shell(corners(), sec;
-            target_edge_length = 0.5u"m",
+            target_edge_length = 0.5,
             interior_nodes = [col1],
             edge_support_type = :pinned)
         col2 = Node([3.0u"m", 3.0u"m", 0.0u"m"], :pinned)
         shells_ref = Shell(corners(), sec;
-            target_edge_length = 0.5u"m",
+            target_edge_length = 0.5,
             interior_nodes = [col2],
-            refinement_edge_length = 0.1u"m",
+            refinement_edge_length = 0.1,
             edge_support_type = :pinned)
         @test length(shells_ref) > length(shells_no_ref)
     end
@@ -271,9 +271,9 @@ end
             push!(col_nodes, Node([sum(w .* corner_xs)*u"m", sum(w .* corner_ys)*u"m", 0.0u"m"], :pinned))
         end
         shells = Shell(corners, sec;
-            target_edge_length = 1.0u"m",
+            target_edge_length = 1.0,
             interior_nodes = col_nodes,
-            refinement_edge_length = 0.2u"m",
+            refinement_edge_length = 0.2,
             edge_support_type = :free)
         @test length(shells) > 0
         mesh_nodes = get_nodes(shells)
