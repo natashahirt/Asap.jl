@@ -238,7 +238,7 @@ quantities, out-of-range targets, `ξ` outside [0, 1] and unsupported element ty
   Chosen: `_fp_shells!` (`load_assembly.jl:324-329`, today id and `area` only) also
   records each shell's node positions, so a moved load-geometry node fails the load
   replay; and at assembly a `distribute_to` or `interior_beams` element that is not the
-  model's own (`model.elements[el.elementID] !== el`) throws. Why: throwing on foreign
+  model's own (identity against the model's frame-element list: `model.elements` on a FrameModel, `model.frame_elements` on a mixed `Model`, `mixed_model.jl:27`) throws. Why: throwing on foreign
   shell nodes would reject supported fixtures, while a beam outside the model has no
   place in its results (today only a range check, `elemental_load_index.jl:35-38`).
   Readers routed through it:
