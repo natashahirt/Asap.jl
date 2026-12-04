@@ -16,6 +16,7 @@ ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 
 [extensions]
 AsapForwardDiffExt = "ForwardDiff"
+AsapUnitfulExt = "Unitful"
 
 [compat]
 DelaunayTriangulation = "1"

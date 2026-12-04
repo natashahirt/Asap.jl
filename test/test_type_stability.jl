@@ -18,19 +18,18 @@ using ForwardDiff   # loads AsapForwardDiffExt (displacement_tangent / _adjoint)
 # Allow-list of known problems: (report_opt count, report_call count, reason).
 # Reasons name the root cause and where it is; fix in src, then lower the count.
 # -----------------------------------------------------------------------------
-const SECTION_FIELDS = "Section fields are abstract (`A::Area`, `E::Pressure`, … = " *
-    "`Quantity{T,D,U} where {T,U}`, src/Sections/section.jl:38-46), so every " *
-    "to_pascals/to_meters* call on them dispatches at run time and allocates"
+const LENGTH_FIELD = "`Element.length::Length` is abstract (`Quantity{T,𝐋,U} where {T,U}`, " *
+    "src/Elements/elements.jl:70), so `to_meters` on it dispatches at run time, and `_as_f64` on " *
+    "its untyped result (src/Elements/K.jl `_frame_length_m`)"
 const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
-    # A-4 (one kernel for every release): each of the 9 section/length reads dispatches twice,
-    # the to_* converter on the abstract field and `_as_f64` on its untyped result
-    # (src/Elements/K.jl:386, 399, 410). Measured speed and allocations went down
-    # (critic, 3 Dec 2026). A-7 (plain SI fields) removes all 18.
-    "global_K!(Element{FixedFixed})" => (18, 0, SECTION_FIELDS * " (src/Elements/K.jl:386-410)."),
-    "global_K!(Element{FixedFree})"  => (18, 0, "As FixedFixed: the same kernel."),
-    "global_K!(Element{FreeFixed})"  => (18, 0, "As FixedFixed: the same kernel."),
-    "global_K!(Element{FreeFree})"   => (18, 0, "As FixedFixed: the same kernel."),
-    "global_K!(Element{Joist})"      => (18, 0, "As FixedFixed: the same kernel."),
+    # A-4 (one kernel for every release): the length read dispatches twice, the to_meters
+    # converter on the abstract field and `_as_f64` on its untyped result. A-7 step 1 made
+    # the Section fields Float64 (16 of the 18 findings gone); A-7 step 3 removes these 2.
+    "global_K!(Element{FixedFixed})" => (2, 0, LENGTH_FIELD * "."),
+    "global_K!(Element{FixedFree})"  => (2, 0, "As FixedFixed: the same kernel."),
+    "global_K!(Element{FreeFixed})"  => (2, 0, "As FixedFixed: the same kernel."),
+    "global_K!(Element{FreeFree})"   => (2, 0, "As FixedFixed: the same kernel."),
+    "global_K!(Element{Joist})"      => (2, 0, "As FixedFixed: the same kernel."),
     "R!(ShellTri3)"                  => (1, 1, "`hcat(elem.LCS...)` splats a Vector{Vector{Float64}} " *
         "(src/Elements/shell/shell.jl:741): inferred Union{Matrix, Vector{Any}} (an empty splat " *
         "gives Vector{Any}), so `_build_transformation!` dispatches and JET sees a no-method branch."),

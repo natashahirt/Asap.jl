@@ -60,14 +60,17 @@ end
 # ============================================================================
 
 """
-    ShellSection(thickness, E, ν; ρ=0.0u"kg/m^3", name=:section)
+    ShellSection(thickness, E, ν; ρ=0.0, name=:section)
     ShellSection(thickness, material::ShellMaterial)
 
-A shell section combining thickness with material properties.
+A shell section combining thickness with material properties. Every value is a
+plain number in SI units (m, Pa, kg/m³); the `Unitful` methods (`AsapUnitfulExt`)
+convert quantities to these once.
 
 # Examples
 ```julia
-section = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
+section = ShellSection(0.15, 30e9, 0.2; ρ=2400.0)
+section = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")   # with Unitful loaded
 section = ShellSection(0.15u"m", concrete_material)
 ```
 """
@@ -77,27 +80,14 @@ struct ShellSection
     ν::Float64
     ρ::Float64          # kg/m³
     name::Symbol
-    
-    function ShellSection(
-        thickness::Quantity,
-        E::Quantity,
-        ν::Real;
-        ρ::Quantity = 0.0u"kg/m^3",
-        name::Symbol = :section
-    )
+
+    function ShellSection(thickness::Real, E::Real, ν::Real; ρ::Real = 0.0, name::Symbol = :section)
         @assert 0.0 < ν < 0.5 "Poisson's ratio must be in (0, 0.5)"
-        t = ustrip(u"m", thickness)
-        E_val = ustrip(u"Pa", E)
-        ρ_val = ustrip(u"kg/m^3", ρ)
-        return new(t, E_val, Float64(ν), ρ_val, name)
+        return new(thickness, E, ν, ρ, name)
     end
-    
-    function ShellSection(thickness::Quantity, material::ShellMaterial)
-        t = ustrip(u"m", thickness)
-        E_val = ustrip(material.E)
-        ρ_val = ustrip(material.ρ)
-        return new(t, E_val, material.ν, ρ_val, material.name)
-    end
+
+    ShellSection(thickness::Real, material::ShellMaterial) =
+        new(thickness, material.E, material.ν, material.ρ, material.name)
 end
 
 # Note: ShellSection presets removed. Create sections inline:

@@ -209,8 +209,8 @@ mutable struct ShellTri3 <: ShellElement
         id::Symbol = :shell
     )
         t = ustrip(u"m", thickness)
-        E_val = ustrip(u"Pa", material.E)
-        ρ_val = ustrip(u"kg/m^3", material.ρ)
+        E_val = material.E
+        ρ_val = material.ρ
         area = _compute_triangle_area(nodes)
         
         new(
