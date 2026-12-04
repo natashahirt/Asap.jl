@@ -22,7 +22,9 @@ using Meshes: Meshes, Point
 # Normalisation
 # =============================================================================
 
-_si(x::Unitful.Quantity) = Float64(ustrip(upreferred(unit(x)), x))   # SI base units, named
+# `_si` relies on Unitful's default preferred units being SI; fail loudly if changed.
+@assert upreferred(u"ft") == u"m" && upreferred(u"kN") == u"kg*m/s^2" && upreferred(u"psi") == u"kg/(m*s^2)"
+_si(x::Unitful.Quantity) = Float64(ustrip(upreferred(unit(x)), x))   # SI base units (asserted above)
 _si(x::Real) = Float64(x)
 
 """Any numeric value or container → plain Float64 Array (SI)."""
