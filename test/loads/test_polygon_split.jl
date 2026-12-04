@@ -91,6 +91,9 @@ _tribs(poly, beams, interior; kw...) =
     Asap._shell_to_tributary_loads_with_interior(poly, beams, interior, 1.0u"Pa"; kw...)
 _of(tls, el) = only(filter(t -> t.element === el, tls))
 _total(tls) = sum(_load_area, tls; init = 0.0)
+"""Left and right width at `s` on `t`'s beam."""
+_w(t, s) = (Asap._profile_limit(t.positions, t._widths_m, s, true),
+            Asap._profile_limit(t.positions, t._widths_m, s, false))
 
 @testset "A-24: joist ends on outline vertices split the panel" begin
     _, edges, mid = _hex_frame()
@@ -186,9 +189,11 @@ end
     @test _pieces(_RECT, _B((0.0, 0.0), (6.0, 0.0))) == [_RECT]
     @test _pieces(_RECT, _B((6.0, 4.0), (6.0, 0.0))) == [_RECT]
 
-    # A chord outside a concave outline does not split it.
+    # A chord outside a concave outline does not split it; as an interior beam
+    # it would carry nothing, so the split refuses it (A-27).
     ell = NTuple{2, Float64}[(0.0, 0.0), (6.0, 0.0), (6.0, 2.0), (3.0, 2.0), (3.0, 4.0), (0.0, 4.0)]
-    @test _pieces(ell, _B((6.0, 2.0), (3.0, 4.0))) == [ell]
+    @test Asap._split_polygon_by_line(ell, (6.0, 2.0), (3.0, 4.0)) == [ell]
+    @test_throws ArgumentError _pieces(ell, _B((6.0, 2.0), (3.0, 4.0)))
     @test length(_pieces(ell, _B((3.0, 2.0), (3.0, 0.0)))) == 2
 
     # Two joists, vertex to vertex on a meshed outline (collinear vertices every 1 m).
@@ -217,22 +222,79 @@ end
     end
 end
 
-# Joists that stop inside the panel do not split it: two joist elements meeting at
-# an interior node, or a joist that ends short of the far edge. What such a joist
-# should carry is open (A-24 report); the whole load stays on the edge beams.
-@testset "A-24: joists ending inside the panel leave it whole" begin
-    n = [Asap.Node([x, y, 0.0]u"m", :free) for (x, y) in _RECT]
+# Register A-27: joists that end inside the panel. Collinear elements meeting
+# end to end form one joist line; a line ending on another interior beam (a
+# T-junction) cuts the piece that beam bounds; a free end throws.
+
+"""Rectangle 6 × 4 edge beams and interior beams from `(a, b, id)` sharing nodes by position."""
+function _rect_frame(segs)
+    pool = Dict{NTuple{2, Float64}, Asap.Node}()
+    node(p) = get!(() -> Asap.Node([p[1], p[2], 0.0]u"m", :free), pool, p)
     sec = Asap.Section(0.005u"m^2", 200e9u"Pa", 77e9u"Pa",
                        1e-4u"m^4", 5e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
-    edges = [Asap.Element(n[i], n[mod1(i + 1, 4)], sec, Symbol(:e, i)) for i in 1:4]
-    c = Asap.Node([3.0, 2.0, 0.0]u"m", :free)
-    b = Asap.Node([3.0, 0.0, 0.0]u"m", :free)
-    t = Asap.Node([3.0, 4.0, 0.0]u"m", :free)
-    lo, hi = Asap.Element(b, c, sec, :lo), Asap.Element(c, t, sec, :hi)
-    for joists in ([lo, hi], [lo])
-        @test _pieces(_RECT, joists...) == [_RECT]
-        @test _total(_tribs(_RECT, [edges; joists], joists)) ≈ 24.0 atol = 1e-9
+    edges = [Asap.Element(node(_RECT[i]), node(_RECT[mod1(i + 1, 4)]), sec, Symbol(:e, i)) for i in 1:4]
+    inner = [Asap.Element(node(a), node(b), sec, id) for (a, b, id) in segs]
+    return edges, inner
+end
+
+@testset "A-27: grillage of joists split at their crossing node" begin
+    # Each joist is two elements meeting at (3, 2). Four 3 × 2 bays; by the
+    # straight-skeleton rule a 2 m side takes a triangle of depth 1 (1 m²), a
+    # 3 m side a trapezoid of depth 1 with a 1 m ridge (2 m²). Each vertical
+    # element is a 2 m side of two bays: 2 m², width 0 → 2 m at its mid-length
+    # → 0. Each horizontal element is a 3 m side of two bays: 4 m², width 0 →
+    # 2 m over s ∈ [1/3, 2/3] → 0.
+    edges, inner = _rect_frame([((3.0, 0.0), (3.0, 2.0), :v1), ((3.0, 2.0), (3.0, 4.0), :v2),
+                                ((0.0, 2.0), (3.0, 2.0), :h1), ((3.0, 2.0), (6.0, 2.0), :h2)])
+    @test length(_pieces(_RECT, inner...)) == 4
+    tls = _tribs(_RECT, [edges; inner], inner)
+    @test [_load_area(_of(tls, b)) for b in inner] ≈ [2, 2, 4, 4] atol = 1e-12
+    @test [_load_area(_of(tls, e)) for e in edges] ≈ [4, 2, 4, 2] atol = 1e-12
+    @test all(isapprox.(_w(_of(tls, inner[1]), 0.5), 2.0; atol = 1e-12))
+    for s in (1 / 3, 0.5, 2 / 3)
+        @test all(isapprox.(_w(_of(tls, inner[3]), s), 2.0; atol = 1e-12))
     end
+    @test _total(tls) ≈ 24.0 atol = 1e-9
+    @test _total(_tribs(_RECT, [edges; inner], inner; axis = [1.0, 0.0])) ≈ 24.0 atol = 1e-9
+end
+
+@testset "A-27: a T-junction cuts up to the beam it ends on, in either order" begin
+    # Main joist x = 3 full depth; a joist from the left edge ends on it at (3, 2).
+    # The T joist is a 3 m side of two 3 × 2 bays: 2 + 2 = 4 m². The main joist
+    # takes the 4 m long side of the right 3 × 4 bay (3.75 m²) and the 2 m short
+    # sides of the two left bays (1 + 1).
+    edges, (jv, jt) = _rect_frame([((3.0, 0.0), (3.0, 4.0), :jv), ((0.0, 2.0), (3.0, 2.0), :jt)])
+    for kw in ((;), (; axis = [1.0, 0.0]))
+        a = _tribs(_RECT, [edges; jv; jt], [jv, jt]; kw...)
+        b = _tribs(_RECT, [edges; jv; jt], [jt, jv]; kw...)
+        @test length(_pieces(_RECT, jv, jt)) == 3 && length(_pieces(_RECT, jt, jv)) == 3
+        for el in [edges; jv; jt]
+            @test _load_area(_of(a, el)) ≈ _load_area(_of(b, el)) atol = 1e-12
+            for s in 0.0:0.125:1.0
+                @test all(isapprox.(_w(_of(a, el), s), _w(_of(b, el), s); atol = 1e-12))
+            end
+        end
+        @test _total(a) ≈ 24.0 atol = 1e-9
+    end
+    two = _tribs(_RECT, [edges; jv; jt], [jt, jv])
+    @test _load_area(_of(two, jt)) ≈ 4.0 atol = 1e-12
+    @test _load_area(_of(two, jv)) ≈ 5.75 atol = 1e-12
+end
+
+@testset "A-27: a joist with a free end throws" begin
+    # Ends at (2, 2), touching neither the outline nor another beam.
+    edges, (jf,) = _rect_frame([((0.0, 2.0), (2.0, 2.0), :free)])
+    @test_throws ArgumentError _tribs(_RECT, [edges; jf], [jf])
+    # One element of a joist alone: its end (3, 2) is free.
+    edges, (lo,) = _rect_frame([((3.0, 0.0), (3.0, 2.0), :lo)])
+    @test_throws ArgumentError _pieces(_RECT, lo)
+    # Both ends free.
+    edges, (mid,) = _rect_frame([((1.0, 1.0), (5.0, 1.0), :mid)])
+    @test_throws ArgumentError _pieces(_RECT, mid)
+    # Two joists meeting at a corner inside the panel (an L): neither end is free,
+    # but neither line cuts the panel, so the joists would carry nothing.
+    edges, inner = _rect_frame([((3.0, 0.0), (3.0, 2.0), :l1), ((3.0, 2.0), (6.0, 2.0), :l2)])
+    @test_throws ArgumentError _pieces(_RECT, inner...)
 end
 
 @testset "A-24: splits that work conserve the load" begin
@@ -292,8 +354,6 @@ function _centroid(t, f)
     end
     return num / den
 end
-_w(t, s) = (Asap._profile_limit(t.positions, t._widths_m, s, true),
-            Asap._profile_limit(t.positions, t._widths_m, s, false))
 
 @testset "A-25: cuts that end along a beam carry their load" begin
     _, edges, _ = _hex_frame()
