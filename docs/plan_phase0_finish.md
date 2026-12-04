@@ -177,6 +177,10 @@ legacy can see.
     largest sample;
   - near-repeated modes are compared by the subspace they span (principal angles), not
     vector by vector;
+  - eigenvalues: |Δλ| ≤ 1e-12·λ_max (the solver's backward error); lone mode shapes:
+    sin θ ≤ 1e-12·λ_max/gap (user, 3 Dec 2026);
+  - default arrays also pass an entry within 16·eps·max|x| of the array (entries that are
+    zero up to round-off; user, 3 Dec 2026);
   - the rule for each result path is listed in `snapshot/TOLERANCES`, and every mismatch
     is still printed with its cause;
 - the suite passes in all envs;
