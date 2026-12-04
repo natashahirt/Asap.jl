@@ -1,0 +1,47 @@
+# Tolerance rules for compare.jl --rtol (user, 3 Dec 2026; docs/plan_phase0_finish.md §2.3).
+#
+#   <pattern> <rule> [key=value …]
+#
+# Every path no pattern matches is a PRIMARY result and uses `rel`: max|Δ|/max|x| ≤ rtol
+# AND max|Δᵢ|/|xᵢ| ≤ rtol (K, P, Pf, u, reactions, element end forces, M, Kg, S, …).
+# A pattern's segments are literal keys or `*` (one segment, any key); the last is a
+# literal leaf name (or names joined by `|`). compare.jl rejects a rule on a leaf name
+# it may not govern, a match whose parent record lacks the rule's sibling keys, a leaf
+# matched twice, and a pattern that matches nothing.
+#
+# Results that cancel: measured against the size of the cancelling terms (reference).
+
+# DriftParticipation.nonframe = δ − Σc: |Δⱼ| / max(|δⱼ|, Σᵢ|cᵢⱼ|), per virtual load j.
+frame/*/nonframe                                scale=drift(δ,c)
+rigidlink/drift_links/nonframe                  scale=drift(δ,c)
+
+# axial_force = one end force of the member (Element: forces[7]; TrussElement:
+# forces[2]); near-balanced members cancel: |Δ| / max|forces of that element|.
+*/*/frames/*/axial_force                        scale=maxabs(forces)
+
+# Sampled internal forces (ElementInternalForces / InternalForces): each array against
+# that element's largest |sample| of the same quantity, normwise (no per-entry check).
+frame/element_results/*/internal/P|Vy|Vz|My|Mz              normwise
+frame/element_results/*/internal_api/P|Vy|Vz|My|Mz          normwise
+frame/element_results/*/force_disp/forces/P|Vy|Vz|My|Mz     normwise
+frame/internal_forces_model/*/P|Vy|Vz|My|Mz                 normwise
+frame/InternalForces_model/frames/*/P|Vy|Vz|My|Mz           normwise
+mixed/InternalForces/frames/*/P|Vy|Vz|My|Mz                 normwise
+mixed/frame_forces/*/P|Vy|Vz|My|Mz                          normwise
+trib/frame_forces/*/P|Vy|Vz|My|Mz                           normwise
+
+# Near-repeated modes: clusters of eigenvalues closer than `gap` (relative) are compared
+# by the subspace they span; a lone mode by `rel`. Eigenvalues stay `rel` (primary).
+# Modal shapes are mass-normalised (norm=mass), buckling shapes unit-max (norm=max).
+# gap = 1e-3: a rounding-level change (δ ~ 1e-16..1e-15 relative) rotates two modes
+# with relative gap g by ~δ/g, so modes closer than 1e-3 cannot be compared vector by
+# vector at 1e-12 (README, "Tolerance rules"). Closest distinct pair here: 6.7e-3.
+*/modal/*/result/mode_shapes                    subspace eig=omegas gap=1e-3 norm=mass
+portal/norot/modal/*/result/mode_shapes         subspace eig=omegas gap=1e-3 norm=mass
+portal/modal_bang/result/mode_shapes            subspace eig=omegas gap=1e-3 norm=mass
+portal/modal_nonmut/result/mode_shapes          subspace eig=omegas gap=1e-3 norm=mass
+*/modal/result/mode_shapes                      subspace eig=omegas gap=1e-3 norm=mass
+portal/mode_shapes_api/consistent               subspace eig=/portal/modal/consistent/result/omegas gap=1e-3 norm=mass
+*/buckling/result/mode_shapes                   subspace eig=load_factors gap=1e-3 norm=max
+portal/stability_buckling/result/mode_shapes    subspace eig=load_factors gap=1e-3 norm=max
+shell/*/result/mode_shapes                      subspace eig=load_factors gap=1e-3 norm=max

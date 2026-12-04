@@ -1149,6 +1149,22 @@ function snap_step4!(R)
     return d
 end
 
+"""Repeated eigenvalues (for the `subspace` rule in TOLERANCES): a vertical cantilever of
+square section (Iy = Iz) has its bending modes and buckling modes in exactly repeated
+pairs (sway in X and in Y), so any basis of each pair is valid and a rounding change may
+rotate it. Without this block no snapshot result has a cluster for the rule to act on."""
+function snap_degenerate!(R)
+    d = sub!(R, "degenerate")
+    sq = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1.2e-5u"m^4", 1.2e-5u"m^4", 2e-5u"m^4", 7850.0u"kg/m^3")
+    nodes = [N(0.0, 0.0, 0.0, :fixed); [N(0.0, 0.0, z) for z in (1.5, 3.0, 4.5)]]
+    els = [Element(nodes[i], nodes[i + 1], sq) for i in 1:3]
+    m = Model(nodes, els, Asap.AbstractLoad[NodeForce(nodes[4], [0.0, 0.0, -1.0e5]u"N")])
+    solve!(m)
+    rec_modal!(sub!(d, "modal"), solve!(m, :modal; n = 4, mass_type = MASS_CONSISTENT))
+    rec_buckling!(sub!(d, "buckling"), solve!(m, :buckling; n = 4))
+    return d
+end
+
 # =============================================================================
 # Driver
 # =============================================================================
@@ -1166,7 +1182,7 @@ function snap()
     R = Dict{String, Any}()
     for f in (snap_frame!, snap_portal!, snap_springs!, snap_truss!, snap_shell!, snap_composite!,
               snap_mixed!, snap_trib!, snap_rigidlink!, snap_diaphragm!, snap_meshing!, snap_floor!,
-              snap_sensitivity!, snap_tributary!, snap_step4!)
+              snap_sensitivity!, snap_tributary!, snap_step4!, snap_degenerate!)
         f(R)
     end
     return R
