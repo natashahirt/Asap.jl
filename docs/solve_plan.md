@@ -1,10 +1,12 @@
 # A-8 / A-9: one solve path, an explicit factor, and a recovery map
 
-Status: design note, draft 4 Dec 2026. Writing only; no `src/` change lands from it.
-Register items A-8 (multi-case solve) and A-9 (non-mutating, batchable solve), with
-A-19 (broken `load_envelopes`) absorbed. Spec: menegroth proposal 0010 §3; plan
-`docs/plan_phase0_finish.md` §3. Section 3 below lists where this design differs from
-0010 §3; those differences go back to menegroth before any piece lands.
+Status: design note, revision 2, 4 Dec 2026 (critic review of 5f0517a and the user's
+answers folded in). Writing only; no `src/` change lands from it. Register items A-8
+(multi-case solve) and A-9 (non-mutating, batchable solve), with A-19 (broken
+`load_envelopes`) fixed and A-38 closed on the way. A-40 (reactions at a supported
+rigid-link master) is being fixed ahead of A-8 on its own branch; this note treats the
+corrected formula as existing behaviour. Spec: menegroth proposal 0010 §3, amended by §3 below (user, 4 Dec 2026); plan
+`docs/plan_phase0_finish.md` §3.
 
 **Where this sits in the frame.** Asap routine under framework §16.2 (the analysis
 boundary). No slot code. MenegrothAnalysis calls it to build `DemandSet`s (0010 D77).
@@ -12,11 +14,12 @@ boundary). No slot code. MenegrothAnalysis calls it to build `DemandSet`s (0010 
 **User decisions this note follows (4 Dec 2026).**
 1. Replace and consolidate. The model's hidden factor cache becomes a factor object the
    caller holds (symbolic reuse kept through `cholesky!(old, K; check = false)`). The
-   `FrameModel`/`Model` multi-case solves and the rigid-link solve merge into one path.
-   R is built from the existing per-element recovery code and absorbs `load_envelopes`.
+   multi-case solves and the rigid-link solve merge into one path. R is built from the
+   existing per-element recovery code and absorbs `load_envelopes`.
 2. Option (a): the mutating `solve!` stays as a thin writer over the pure solve, for
-   legacy and the viewer, and is deleted with legacy (§5.2 gives the trigger).
+   legacy and the viewer, deleted under register row L-3 (§5.2).
 3. A section headed "New mechanism" (§4).
+4. The answers to the first revision's questions, recorded in §8.
 
 All numbers inside are plain `Float64` SI (m, N, Pa, rad, N·m), as A-7 left them.
 
@@ -26,529 +29,580 @@ All numbers inside are plain `Float64` SI (m, N, Pa, rad, N·m), as A-7 left the
 
 | Concern | Where | Notes |
 |---|---|---|
-| Hidden factor cache | `_factorization`, `_factorization_stale`, `_factor_key` on all four model types (`frame_model.jl:31-35`, `mixed_model.jl:45-49`, `shell_model.jl:29-32`, `truss_model.jl:27-30`) | The rigid-link solve stores a factor of a *different* matrix (`Krr`) in the same slot (`factorization_cache.jl:139-147`), so the sensitivities need a size check (`sensitivity.jl:671-674`). |
-| Caller-owned caches | `RigidLinkFactorCache` (`factorization_cache.jl:217`), `RigidLinkCondensationCache` (`:295`) | `Dict{UInt, CHOLMOD.Factor}` keyed by pattern + variant; SPD only. |
+| Hidden factor cache | `_factorization`, `_factorization_stale`, `_factor_key` on the four model types (`frame_model.jl:31-35`, `mixed_model.jl:45-49`, `shell_model.jl:29-32`, `truss_model.jl:27-30`) | The rigid-link solve stores a factor of a different matrix (`Krr`) in the same slot (`factorization_cache.jl:139-147`); the sensitivities need a size check (`sensitivity.jl:671-674`). |
+| Caller-owned caches | `RigidLinkFactorCache` (`factorization_cache.jl:217`), `RigidLinkCondensationCache` (`:295`) | `Dict{UInt, CHOLMOD.Factor}` keyed by a hash of pattern + variant; SPD only. |
 | Cholesky → LDLᵀ → LU ladder | 7 copies: `factorize!` (`factorization_cache.jl:14`), `_get_factorization` (`:64`), `_get_reduced_factorization!` (`:149`), `_cached_reduced_factor!` (`:238`), `_cached_internal_factor!` (`:320`), `_factor_internal_block` (`rigidlink.jl:476`), inline in `solve(model, cases, links)` (`rigidlink.jl:375-386`) | Plus generic `\` in P-Δ (`pdelta.jl:114, 193`) and floor condensation's own Cholesky-or-throw (`floor_condensation.jl:565`). |
-| Linear static solve bodies | 9: `solve!` × 4 (`linear_static.jl:11, 40, 67, 96`), `_solve_static!` × 4, near-identical copies (`model_updates.jl:2, 26, 45, 69`, reached from `dispatch.jl:64`), rigid-link `solve!` (`rigidlink.jl:186`) | |
-| Load-case solves | `solve(model, L)` × 3 (`load_case_solves.jl:11, 29, 141`), `solve(model, cases)` × 2 (`:48, :82`, identical bodies), `solve!(model, L)` × 3 (`:114, :127, :158`), `solve(model, cases, links; geometric_stiffness, exclude_shells, factor_cache)` (`rigidlink.jl:294`), `solve_condensed` (`rigidlink.jl:572`) | Return `Vector{Vector{Float64}}` of full-DOF vectors. `solve(model, cases)` already does one multi-RHS `fact \ F` (`load_case_solves.jl:63`). |
-| Right-hand side | `populate_loads!` into `model.P`/`model.Pf` (`load_assembly.jl:185, 199, 213`); `create_F` × 3 for external sets (`load_vector_creation.jl:10, 30, 50`) | `create_F` throws on a beam-distributed `AreaLoad` (`load_assembly.jl:163-181`), so today's multi-case solves refuse them (register A-36 note). |
-| Reactions | `reactions!` × 4 (`postprocessing.jl:20, 32, 43, 53`): `(S·u)[fixed] − P[fixed] (+ Pf[fixed])` | |
-| Frame end forces | `post_process_elements!` × 3 (`postprocessing.jl:108, 125, 140`): `forces = R·(K·u_e + Q)`; trusses have no `Q` | `Q` is the element's fixed-end force vector, accumulated at load assembly (`load_assembly.jl:58-82`). |
-| Sampled frame forces | `ElementInternalForces` × 2 near-identical kernels (`force_analysis/recovery.jl:40` reads `model.u`; `:89` reads `node.displacement`) | Start values from `R·K·u_e` masked by `etype2DOF` (`:50-62`), then the member-load field `accumulate_force!` (`load_contributions.jl:45, 111, 144, 179`). |
-| Shell resultants | 3 kernels for one formula: `ShellInternalForces(::ShellTri3, u, ws)` (`shell_forces/recovery.jl:67`), `bending_moments` (`shell.jl:859`), `bending_moments!` (`shell.jl:931`) | Centroid values, pure functions of `u` (no load term). `CompositeShellTri3` path broken (A-20). |
-| Envelopes | `load_envelopes` (`envelopes.jl:22-94`) | Calls `forces`, which Asap does not define (A-19). Mutates the model through `solve!` per load set. No callers in Asap or menegroth. |
+| Linear static solve bodies | 9: `solve!` × 4 (`linear_static.jl:11, 40, 67, 96`), `_solve_static!` × 4 near-copies (`model_updates.jl:2, 26, 45, 69`, reached from `dispatch.jl:64, 97`), rigid-link `solve!` (`rigidlink.jl:186`) | |
+| Load-case solves | `solve(model, L)` × 3 (`load_case_solves.jl:11, 29, 141`), `solve(model, cases)` × 2 (`:48, :82`), `solve!(model, L)` × 3 (`:114, :127, :158`), `solve(model, cases, links; geometric_stiffness, exclude_shells, factor_cache)` (`rigidlink.jl:294`), `solve_condensed` (`rigidlink.jl:572`) | Return full-DOF vectors. `solve(model, cases)` already does one multi-RHS `fact \ F` (`load_case_solves.jl:63`). |
+| Right-hand side | `populate_loads!` into `model.P`/`Pf` (`load_assembly.jl:185, 199, 213`); `create_F` × 3 (`load_vector_creation.jl:10, 30, 50`) | `create_F` throws on a beam-distributed `AreaLoad` (`load_assembly.jl:163-181`). |
+| Reactions | `reactions!` × 4 (`postprocessing.jl:20, 32, 43, 53`): `(S·u)[fixed] − P[fixed] (+ Pf[fixed])` | At 6247fbe wrong at a supported rigid-link master (A-40: the link's constraint force is left out); fixed to `Gᵀ(S·u − F)` on a separate branch before A-8 lands. |
+| Frame end forces | `post_process_elements!` × 3 (`postprocessing.jl:108, 125, 140`): `R·(K·u_e + Q)` | Read by geometric stiffness (`geometric_stiffness.jl:153, 515`). |
+| Sampled frame forces | `ElementInternalForces` × 2 near-copies (`force_analysis/recovery.jl:40`, `:89`) | No torsion. Field = `R·K·u_e` masked by `etype2DOF` + `accumulate_force!` per member load (`load_contributions.jl:45, 111, 144, 179`). |
+| Member deflections | `ElementDisplacements(element, loads)` (`displacements.jl:325`) and `ulocal` (`:253`), both `unodal` + `accumulatedisp!` (`:44, 101, 127, 158, 221`) | Linear in `u_e` (`release_end_rotations!` is linear, `translations.jl:26`) plus load sag that depends on E and I. |
+| Shell resultants | 3 kernels, one formula: `ShellInternalForces(::ShellTri3, u, ws)` (`shell_forces/recovery.jl:67`), `bending_moments` (`shell.jl:859`), `bending_moments!` (`shell.jl:931`) | Centroid values, linear in `u`, no load term. `CompositeShellTri3` path broken (A-20). |
+| Envelopes | `load_envelopes` (`envelopes.jl:22-94`) | Calls undefined `forces` (A-19); mutates via `solve!`. No callers. |
 
 ## 2. Design
 
 ### 2.1 Objects and signatures
 
-Two new types, one new file each. Everything else is existing code moved or merged.
-
-**`StiffnessFactor`** (`src/Model/analysis/linear_solve.jl`, which replaces
+**`StiffnessFactor`** (`src/Model/analysis/linear_solve.jl`, replacing
 `factorization_cache.jl`):
 
 ```julia
 mutable struct StiffnessFactor
     factor::Union{SparseArrays.CHOLMOD.Factor{Float64}, SparseArrays.UMFPACK.UmfpackLU{Float64, Int}}
     kind::Symbol                  # :cholesky, :ldlt or :lu: the ladder rung that succeeded
-    dofs::Vector{Int}             # solve DOFs = rows of U: free, minus tied slaves, minus held, ascending
-    links::Vector{RigidLink}      # as given; G is rebuilt from them at every refactor (G depends on positions)
-    G::Union{Nothing, SparseMatrixCSC{Float64, Int}}   # nDOFs × nDOFs master/slave map (rigidlink.jl:118); nothing when nothing is tied
-    hold::Vector{Int}             # caller-held DOFs (exclude_shells' shell-only DOFs, condensation masters)
-    exclude_shells::Bool
-    has_geometric::Bool           # factored S + K_G (K_G is the caller's, passed again at refactor)
-    nDOFs::Int
-    pattern_key::UInt             # as _reduced_factor_pattern_key (factorization_cache.jl:125); 0 = not reusable
+    model::AbstractModel          # the model it belongs to, compared with ===
     generation::Int               # model._stiffness_generation it was factored from
-    model_id::UInt                # objectid(model): refuses use with another model
+    free::Vector{Int}             # exact copy of model.freeDOFs at factoring
+    dofs::Vector{Int}             # solve DOFs = rows of U: free minus tied slaves minus held, ascending
+    links::Vector{RigidLink}      # the links, plus the snapshot below
+    link_state::Vector{Tuple{Node, Node, NTuple{6, Bool}, NTuple{3, Float64}, NTuple{3, Float64}}}  # master, slave, release, positions
+    G::Union{Nothing, SparseMatrixCSC{Float64, Int}}   # nDOFs × nDOFs master/slave map (rigidlink.jl:118); nothing when nothing is tied
+    hold::Vector{Int}             # internal: condensation masters only (S8); empty for every public factor
+    exclude_shells::Bool
+    has_geometric::Bool           # factored S + K_G; K_G is the caller's, passed again at every refactor
+    colptr::Vector{Int}           # exact copy of K's pattern (S13): symbolic reuse only when both match
+    rowval::Vector{Int}
 end
 
 factor_stiffness(model; links = RigidLink[], geometric_stiffness = nothing,
-                 exclude_shells = false, hold = Int[]) -> StiffnessFactor
+                 exclude_shells = false) -> StiffnessFactor
 refactor!(f::StiffnessFactor, model; geometric_stiffness = nothing) -> f
 ```
 
-`factor_stiffness` is today's rigid-link reduction generalised (`rigidlink.jl:316-350`,
-including its check that `K_G` has no terms on a tied slave, `:338-348`):
-`K = (Gᵀ (S [− S_shell] [+ K_G]) G)[dofs, dofs]`, with `G` the identity (and skipped)
-when no DOF is tied. `hold` is the existing `held` set (`rigidlink.jl:336`) made a
-keyword, so the condensation's internal block `K_II` is `factor_stiffness(model; links,
-exclude_shells, hold = masters)` exactly (same DOFs in the same order as
-`ipos`, `rigidlink.jl:530-531`). The name avoids `LinearAlgebra.factorize`, which Asap
-calls (`rigidlink.jl:590`).
+`factor_stiffness` throws `ArgumentError` on an unprocessed model (no silent
+`process!`; S6). It is today's rigid-link reduction generalised (`rigidlink.jl:316-350`,
+including the check that `K_G` has no terms on a tied slave, `:338-348`):
+`K = (Gᵀ (S [− S_shell] [+ K_G]) G)[dofs, dofs]`, with `G` skipped when nothing is tied.
+The internal `_factor_stiffness(…; hold)` gives the condensation's `K_II` (same DOFs and
+order as `ipos`, `rigidlink.jl:530-531`); only `build_condensation` calls it, and the
+demand path refuses a factor with a non-empty `hold` (S8). The name avoids
+`LinearAlgebra.factorize`, which Asap calls (`rigidlink.jl:590`).
 
 **Pure solve** (same file):
 
 ```julia
 load_matrix(model, f::StiffnessFactor, basis::AbstractVector{<:AbstractVector{<:AbstractLoad}}) -> Matrix{Float64}   # length(f.dofs) × nb
-solve(f::StiffnessFactor, F::AbstractMatrix{Float64}) -> Matrix{Float64}   # U = f.factor \ F, length(f.dofs) × nb
-full_displacements(f::StiffnessFactor, U::AbstractMatrix{Float64}) -> Matrix{Float64}   # nDOFs × nb: pad to nDOFs, then G·u (today's ops, rigidlink.jl:395-401)
+solve(f::StiffnessFactor, F::StridedVecOrMat{Float64}) -> Matrix or Vector   # f.factor \ F
+full_displacements(f::StiffnessFactor, U::StridedMatrix{Float64}) -> Matrix{Float64}   # nDOFs × nb; pad, then G·u (today's ops, rigidlink.jl:395-401)
 ```
 
 **`RecoveryMap`** (`src/Analysis/recovery_map.jl`):
 
 ```julia
 struct RecoveryRow
-    quantity::Symbol   # see §2.4
-    target::Int        # node index (:u, :reaction), frame element index, or shell element index
-    k::Int             # DOF 1–6 (:u, :reaction) or end-force entry 1–12 (:end_force); else 0
+    quantity::Symbol   # §2.4 table
+    target::Int        # node index, frame element index, shell element index or spring index
+    k::Int             # component, per quantity (§2.4); 0 where unused
     ξ::Float64         # station on a frame element as a fraction of its length (as PointLoad.position); else 0.0
 end
 
 struct RecoveryMap
-    rows::Vector{RecoveryRow}            # the caller's rows, in the caller's order
+    rows::Vector{RecoveryRow}            # caller's rows, caller's order
     R::SparseMatrixCSC{Float64, Int}     # nrows × length(f.dofs)
-    C::Matrix{Float64}                   # nrows × nb: load-dependent term (§2.4)
-    dofs::Vector{Int}                    # copy of f.dofs, checked at use
-    generation::Int                      # model._stiffness_generation at build
+    C::Matrix{Float64}                   # nrows × nb: the load-dependent term (§2.4)
+    dofs::Vector{Int}                    # copy of f.dofs
+    generation::Int                      # f.generation at build
 end
 
 recovery_map(model, f::StiffnessFactor, rows::AbstractVector{RecoveryRow}, basis) -> RecoveryMap
-demands!(D::AbstractMatrix{Float64}, m::RecoveryMap, f::StiffnessFactor, U::AbstractMatrix{Float64}) -> D   # D = R·U + C
+demands!(D::StridedMatrix{Float64}, m::RecoveryMap, f::StiffnessFactor, U::StridedMatrix{Float64}) -> D   # D = R·U + C
 ```
 
 Element indices are positions in `_frame_elements(model)` (`parametricprocessing.jl:28`)
-and `model.shell_elements`, the same ids `get_elemental_loads` uses. Unknown quantities,
-out-of-range targets, a `ξ` outside [0, 1] and unsupported element types throw
+and `model.shell_elements`; spring indices are positions in `model.springs`. Unknown
+quantities, out-of-range targets, `ξ` outside [0, 1] and unsupported element types throw
 `ArgumentError` naming the row.
 
 ### 2.2 The solve: right-hand side, supports, reactions
 
-- **F as a matrix.** For each basis column j, `load_matrix` assembles the full-length
-  vector `p_j − pf_j` with the existing vector kernels, in load order:
-  `populate_load!(::Vector, ::NodeForce | ::NodeMoment | ::ElementLoad | ::AreaLoad)`
-  (`load_assembly.jl:22, 46, 90, 163`), the kernels `create_F` uses. (For models without
-  `Pf` the column is `p_j`, with no subtraction, as `linear_static.jl:49` does.) It
-  then restricts: `F[:, j] = (Gᵀ (p_j − pf_j))[dofs]`, or `(p_j − pf_j)[dofs]` with no
-  ties (`rigidlink.jl:392-393`). Columns are independent, so they may be filled on
-  separate tasks, each writing only its own column.
-  `create_F` is deleted. A beam-distributed `AreaLoad` in a basis throws, as today
-  (open question 12).
-- **Supports** are the model's fixed DOFs (`model.DOFs`, `model.fixedDOFs`), with
-  zero displacement. They are not in `dofs`, so U has no rows for them.
-- **Prescribed displacements.** Asap has none: no code applies a non-zero support
-  displacement (grep for prescribed/settlement in `src/` finds only buckling
-  docstrings). A-8 adds none. Open question 10.
-- **Springs** are already in `S` (`_assemble_model_springs!`), so they are in `K`.
-- **Reactions** are rows of the recovery map (§2.4): for fixed DOF d,
-  `R[r, :] = (S·G)[d, dofs]` (or `S[d, dofs]` without ties) and
-  `C[r, j] = −(p_j − pf_j)[d]`. That is today's formula
-  `(S·u)[fixed] − P[fixed] + Pf[fixed]` (`postprocessing.jl:28-29`) on `u = G·U`.
+- **F as a matrix.** For basis column j, `load_matrix` assembles the full-length
+  `p_j − pf_j` (or `p_j` for models without `Pf`) with the existing vector kernels, in
+  load order (`load_assembly.jl:22, 46, 90, 163`), then restricts:
+  `F[:, j] = (Gᵀ (p_j − pf_j))[dofs]`, or `(p_j − pf_j)[dofs]` with no ties
+  (`rigidlink.jl:392-393`). Columns may be filled on separate tasks, each writing only its
+  own column; scratch is passed explicitly, not taken from the `threadid()` pool
+  `_POPULATE_LOAD_BUF` (`load_assembly.jl:93`; S3).
+- **Basis loads must belong to the model** (S4): every element load's element must be
+  `===` `_frame_elements(model)[eid]`, every node load's node `===`
+  `model.nodes[nodeID]`, every shell `===` its model entry; otherwise `ArgumentError`
+  naming the load. (Today `get_elemental_loads(loads, n)` drops an out-of-range id
+  silently, `elemental_load_index.jl:103`; the pure path checks before calling it.)
+- **Beam-distributed `AreaLoad`** in a basis: before piece 3b, `load_matrix` and
+  `recovery_map` both throw (S5). From piece 3b the caller passes the load's
+  `TributarySplit` (§7) and both accept it (Q12 decided).
+- **Supports** are the model's fixed DOFs, with zero displacement; not in `dofs`.
+- **Prescribed displacements**: none in Asap, none added (Q10 decided: register row only).
+- **Springs** are in `S`, so in K; their forces are rows (§2.4).
+- **Reactions** are rows (§2.4) on the reduced system: for fixed DOF d,
+  `R[r, :] = (Gᵀ S G)[d, dofs]` and `C[r, j] = −(Gᵀ (p_j − pf_j))[d]`, i.e.
+  `Gᵀ(S·u − F)` at d, the formula `reactions!` has after the A-40 fix (without ties it
+  is `(S·u − F)[d]`, `postprocessing.jl:28-29`). The critic's A-40 fixture (supported
+  master, rigid offset 0.5 m, 3 m column, load (1000, 0, −1000) N: reaction
+  `(−1000, 0, 1000, 0, −3500, 0)` N, N·m) stays in T2.
+  For a factor with `K_G`, reaction rows **include** the geometric-stiffness term:
+  `R[r, :] = (Gᵀ (S + K_G) G)[d, dofs]` (Q13 decided), since the solved state is in
+  equilibrium only with `S + K_G`.
 
 ### 2.3 The factor: validity, refactoring, ladder
 
-- **Validity.** A factor is valid for the model that made it while the model's
-  stiffness generation is unchanged. `model._stiffness_generation::Int` is new and is
-  bumped wherever the code now sets `_factorization = nothing` or marks it stale:
-  `process!` (`processing_pipeline.jl:25, 44, 70, 87`), every `update!` branch except
-  `loads_only` (`model_updates.jl:159-175, 196-214, 230-241, 256-268`),
-  `parametricprocessing.jl:322`, `clear_factorization!` callers (`spring_assembly.jl:44`).
-  This is the existing load-generation mechanism (`_load_generation`/`_u_generation`,
-  `load_assembly.jl:241`, `sensitivity.jl:631`) applied to S, not a new one.
-  `load_matrix` and `recovery_map` check `f.model_id == objectid(model)`,
-  `f.generation == model._stiffness_generation` and `length(model.freeDOFs)` and
-  throw an `ArgumentError` naming both generations on a mismatch. They never refactor
-  silently. `demands!` sees no model; it checks `m.generation == f.generation`,
-  `m.dofs == f.dofs` and the sizes of `U` and `D`, so a map and a solution from
-  different stiffness states cannot be combined. (`model_id` is best effort: an
-  `objectid` can be reused after the model is freed.)
-- **What invalidates.** Any write to S: section, material, thickness, release, spring,
-  geometry, topology. Loads do not (`update!(; loads_only = true)` leaves the generation).
-- **Refactor.** `refactor!(f, model)` rebuilds `G` from `f.links` and `K` as in
-  `factor_stiffness`; if `pattern_key` matches and `f.kind == :cholesky` it calls
-  `cholesky!(f.factor, K; check = false)` (symbolic reuse, `factorization_cache.jl:74`);
-  on success it updates `generation`. Otherwise it runs the ladder fresh. This is
-  `_get_reduced_factorization!` (`factorization_cache.jl:149-186`) with the cache slot
-  replaced by the caller's object.
-- **A-18 "refactor skipped when no stiffness-relevant size changed".** The caller skips
-  both `update!` and `refactor!`; the generation then still matches. If the caller does
-  update S, the generation check forces a refactor before any use. The exactness test
-  (skipped vs refactored, to solver precision) belongs to A-18.
-- **One ladder.** `_factor_ladder(K::Symmetric) -> (factor, kind)`: `cholesky(K;
-  check = false)`, then `ldlt`, then `lu(K.data)`, with today's warnings
-  (`factorization_cache.jl:87-107`, including the LU residual spot-check). A-8 does not
-  change the policy, so results stay identical; `kind` is recorded so tests and callers
-  can see which rung ran. **A-10 hook:** the ladder is the single place where a
-  non-SPD linear-static K is detected; A-10 adds its "name the unrestrained DOFs" check
-  there (using `f.dofs` to map pivots to nodes) without touching any caller. A-8 builds
-  none of A-10. Open question 11.
+- **Generation, bumped at the writers** (B3). `model._stiffness_generation::Int` is new
+  and is incremented unconditionally inside every function that writes `S` or the DOF
+  set, not at call sites: `create_S!` (`stiffness_assembly.jl:6, 33, 75, 131`),
+  `_assemble_S!` (`stiffness_scatter.jl:33, 46`, which `_update_S_values!` calls),
+  `_assemble_springs!` (`spring_assembly.jl:34`, both the same-pattern branch at `:41`
+  and the new-pattern branch), `_populate_DOFs_flat!` (`dof_indexing.jl:10`, reached by
+  `process!` and `update_DOF!`/`updateDOF!`, `utilities.jl:82-88`). It is the existing
+  load-generation mechanism (`_load_generation`, `load_assembly.jl:241`) applied to S.
+- **Use-time checks** in `load_matrix`, `recovery_map` and `refactor!`, each throwing
+  `ArgumentError` with the mismatch named: `f.model === model`;
+  `f.generation == model._stiffness_generation`; `f.free == model.freeDOFs` exactly (a
+  fixity swap keeps the length, so the length is not enough); every link's master and
+  slave are the same objects with the same release tuple and the same positions as in
+  `link_state` (`RigidLink` is mutable, `rigidlink.jl:65-71`; G depends on positions).
+  `demands!` sees no model; it checks `m.generation == f.generation`, `m.dofs == f.dofs`
+  and all sizes, so a map and a solution from different stiffness states cannot mix.
+  Nothing refactors silently.
+- **Refactor.** `refactor!(f, model; geometric_stiffness)` rebuilds G from the current
+  links and K as in `factor_stiffness`; if `colptr`/`rowval` equal the stored copies and
+  `f.kind == :cholesky`, it calls `cholesky!(f.factor, K; check = false)` (symbolic
+  reuse, `factorization_cache.jl:74`), else it runs the ladder fresh; then it refreshes
+  `generation`, `free`, `link_state` and the pattern. `refactor!` on a `has_geometric`
+  factor with `geometric_stiffness = nothing` (or the reverse) throws (S7).
+  **Demands from a `K_G` factor superpose only under that frozen `K_G`** (S7): they are
+  linear in the loads for a fixed `K_G`, not across a change of axial forces.
+- **A-18 "refactor skipped when no stiffness-relevant size changed."** The caller skips
+  both `update!` and `refactor!`; the generation then still matches. Any write to S forces
+  a refactor before use. The exactness test (skipped vs refactored) is A-18's.
+- **One ladder.** `_factor_ladder(K::Symmetric) -> (factor, kind)`: `cholesky(K; check =
+  false)`, then `ldlt`, then `lu(K.data)`, with today's warnings and LU residual
+  spot-check (`factorization_cache.jl:87-107`). Policy unchanged in A-8 (Q11 decided);
+  `kind` is recorded. **A-10 hook:** the ladder is the one place a non-SPD K is seen; A-10
+  (after A-8/A-9, Q14 decided) adds "name the unrestrained DOFs" there using `f.dofs`.
 - **Logging.** `factor_stiffness`/`refactor!` emit the existing `:factor`/`:refactor`
-  events (`analysis_log.jl:58`), which legacy profiling runners read. The non-atomic
-  global counter `_N_FACTORIZATIONS` (`factorization_cache.jl:62`, read only by
-  `test_drift_participation.jl:121-124`) is deleted; that test counts log events.
+  events (`analysis_log.jl:58`). The non-atomic global `_N_FACTORIZATIONS`
+  (`factorization_cache.jl:62`) is deleted; it is read by `test_drift_participation.jl:
+  121-124` in Asap and by 27 lines in 12 menegroth runner files (§5.3), which move to log
+  events.
 
 ### 2.4 The recovery map R and the load term C
 
-**Rows.** Quantities, in the conventions the existing kernels already use (no new sign
-convention is introduced):
+**Rows** (one force-row kind, Q5 decided):
 
-| `quantity` | Row means | Source kernel (one source of truth) |
-|---|---|---|
-| `:u` | displacement of node `target`, DOF `k` (m or rad) | `u = G·U` (`rigidlink.jl:395-401`) |
-| `:reaction` | reaction at a fixed DOF (N or N·m) | `reactions!` (`postprocessing.jl:28-29`) |
-| `:end_force` | entry `k` of the local end-force vector `R·(K·u_e + Q)` | `post_process_elements!` (`postprocessing.jl:111-117`) |
-| `:P, :Vy, :Vz, :My, :Mz` | sampled internal force at `x = ξ·L` | `ElementInternalForces` (`force_analysis/recovery.jl:50-80`) |
-| `:Nxx … :Qyz` | ShellTri3 centroid resultant (N/m, N·m/m) | `ShellInternalForces` (`shell_forces/recovery.jl:67-106`) |
+| `quantity` | `k` | Row means | Source kernel |
+|---|---|---|---|
+| `:u` | 1–6 (1–3 for `TrussModel`) | nodal displacement, m or rad | `u = G·U` (`rigidlink.jl:395-401`) |
+| `:reaction` | 1–6 (1–3 truss) | reaction at a fixed DOF, N or N·m, support on structure | `Gᵀ(S·u − F)` (§2.2) |
+| `:spring_force` | 1–6 | force spring `target` exerts on the structure, `−k_k·u_k`, same convention as `:reaction` | `Spring.K` (`spring.jl:55-60`) |
+| `:P, :Vy, :Vz, :T, :My, :Mz` | 0 | internal force at `x = ξ·L`; end forces are the rows at `ξ = 0` and `ξ = 1` | `ElementInternalForces` (`force_analysis/recovery.jl:50-80`) plus torsion |
+| `:deflection` | 1–3 global X, Y, Z; 4–6 local x, y, z | member displacement at `x = ξ·L` (m) | `ElementDisplacements` (`displacements.jl:325-345`) |
+| `:Nxx … :Qyz` | 0 | ShellTri3 centroid resultant, N/m or N·m/m | `ShellInternalForces` (`shell_forces/recovery.jl:67-106`) |
 
-**Every recovery in Asap is affine in (u, loads) and separable.** Each kernel is a
-linear function of the element displacements `u_e` plus a term that depends only on the
-element's member loads, never on both:
-- end forces: `R·K·u_e` plus `R·Q`, with `Q = Σ Rᵀ q(load)` over the element's loads;
-- sampled forces: the start-force field from `R·K·u_e` (`recovery.jl:50-72`) plus
-  `accumulate_force!` per member load (`:76-78`), which reads only the load and the
-  element's stored geometry and section (`load_contributions.jl`);
-- reactions: `S·u` plus `−(P − Pf)` at the fixed DOF;
-- shell resultants and displacements: linear in `u`, no load term.
+Conventions follow the existing kernels; no sign is changed. Points that need stating:
+- **Torsion is new**: `T(x) = −f̃₄` (the masked local `R·K·u_e` entry 4), constant along
+  the member, since Asap has no member torque loads (`LineLoad`/`PointLoad` carry forces
+  only). The sign (chosen by analogy with `P = −f̃₁`, `recovery.jl:58`) is Q15.
+- **End forces vs samples** (Q5): today's end forces `R·(K·u_e + Q)` (unmasked, with
+  `Q`) and the samples at `x = 0, L` (masked, with `accumulate_force!`, whose fixed-fixed
+  formulas include the end values, e.g. `MLine_fixedfixed(w, L, 0) = −wL²/12`,
+  `force_functions.jl:79-83`) are expected to agree up to the known sign map (start:
+  `P = −f₁, Vy = f₂, Vz = f₃, My = −f₆, Mz = f₅`, `recovery.jl:58-72`; at the far end
+  the node-force signs flip). Piece 2 proves this numerically for every release type and
+  every member-load type (test T2-ends). Any entry that does not agree is reported as a
+  **named result change** for the user before the merge; nothing is "fixed" silently.
+  `post_process_elements!` stays as the one internal end-force kernel because geometric
+  stiffness reads `element.forces[1]` (`geometric_stiffness.jl:153, 515`); it is not a
+  row kind.
+- **Shear at a point load** is the value just right of the load (`VPoint_*`, e.g.
+  `force_functions.jl:297`: `x < a ? … : …`). Rows at `ξ` equal to a point load's
+  position get that value; this is documented on `RecoveryRow`.
+- **Deflection** (Q5 decided, for accurate rendering): linear in `u_e` (`unodal` with
+  `release_end_rotations!`) plus in-span sag from member loads (`accumulatedisp!`), which
+  goes in C. Existing behaviour kept: the sag is transverse only (`Dy`, `Dz`); there is
+  no axial in-span term.
+- **Shells** (Q6 decided): centroid rows only; point values are caller-side weighted
+  sums of centroid rows. `CompositeShellTri3` rows throw until A-20.
+- **Modal use** of R: `R·Φ` is valid only when `f.dofs == model.freeDOFs` (no ties, no
+  hold), since mode shapes are over free DOFs; otherwise `ArgumentError`.
 
-So for basis column j, `demand = R·U[:, j] + C[:, j]`. **`R·U` alone misses the
-fixed-end and span-load terms of member loads**: midspan moment, shear and end forces
-of any loaded beam, and every reaction under loads applied at supports. C carries them.
-Leaving C out would make every member-loaded demand wrong; test T2's planted mutation
-(drop C) must fail.
+**Every recovery is affine in (u, loads) and separable**, so for basis column j,
+`demand = R·U[:, j] + C[:, j]`:
+- sampled forces: masked `R·K·u_e` field plus `accumulate_force!` per member load;
+- deflections: `unodal(u_e)` plus `accumulatedisp!` per member load;
+- reactions: `Gᵀ S G·U` plus `−Gᵀ(p − pf)` at the fixed DOF;
+- displacements, spring forces, shell resultants: linear, `C = 0`.
 
-**How R is built (no new formulas).** The kernels are refactored (piece 2) to take an
-element-DOF vector and a load list instead of reading `model.u` or `node.displacement`:
-`_end_forces!(out, el, u_e, Q_e)`, `_internal_forces!(out, el, u_e, loads, xs)`,
-`_shell_resultants!(out, el, u_e, ws)`. Then:
-- **R row block of element e** = the kernel applied to each unit vector `e_k` of the
-  element's DOFs (12 for frames, 6 for trusses, 18 for ShellTri3) **with no loads and
-  `Q_e = 0`**, giving coefficients `c_k`; the row is `Σ_k c_k · Gs[gid_k, :]`, where
-  `Gs = G[:, dofs]` (or the selection of `dofs` without ties). Because the kernel is
-  linear in `u_e` once the load term is removed, this is exact in exact arithmetic; in
-  floating point the products are summed in a different order, so `R·U` matches the
-  kernel to the snapshot tolerances, not bitwise (§6).
-- **C** = the kernel applied with `u_e = 0` and basis column j's loads on e (from
-  `get_elemental_loads(basis[j], n)`, `elemental_load_index.jl:94`) and, for end forces,
-  `Q_e^j = Σ Rᵀ q(load)` built as `populate_load!(::Vector, ::ElementLoad)` builds it
-  (`load_assembly.jl:90-98`).
-- Rows for one element share one probe pass (one kernel call per unit vector gives all
-  its stations). R is assembled from COO triplets filled in row order, so its layout is
-  deterministic.
+**`R·U` alone misses the member-load terms** (midspan moment, shear, end forces of every
+loaded beam, in-span sag, reactions under loads at supports). C carries them; T2's
+planted mutation (drop C) must fail.
 
-**When R and C must be rebuilt.** R holds `K_e`, `R_e`, `L`, `E`, `I`, `t`, `ν`; C
-holds `q(load)` (which uses A and ρ for `GravityLoad`, and geometry). So R and C depend
-on the **stiffness and geometry**, not only on the mesh: a size change changes their
-values; only the sparsity pattern is fixed per mesh. `recovery_map` records the
-stiffness generation and `demands!` users get the same staleness check as F. This differs
-from 0010 §3 ("built once per model and reused while the mesh holds"): §3 below.
-An in-place value refresh into the fixed pattern is not built now; A-18 measures the
-build cost and decides whether one is needed.
+**Construction (no new formulas).** Piece 2 refactors the kernels to take an
+element-DOF vector, a load list and explicit scratch (not the `threadid()` pools
+`_SHELL_FORCES_WS`, `shell_forces/recovery.jl:58`, `_MOMENT_WS`; S3):
+`_internal_forces!(out, el, u_e, loads, xs, ws)`, `_deflections!(out, el, u_e, loads,
+xs, ws)`, `_shell_resultants!(out, el, u_e, ws)`. Then:
+- **R block of element e** = the kernel on each unit vector `e_k` of the element's DOFs
+  (12 frame, 6 truss, 18 ShellTri3) **with no loads**, giving coefficients `c_k`; the row
+  is `Σ_k c_k · Gs[gid_k, :]` with `Gs = G[:, dofs]` (or the selection of `dofs`). Exact
+  in real arithmetic because the kernel is linear once the load term is removed; in
+  floating point the sums are reordered, so `R·U` matches the kernel to the snapshot
+  tolerances, not bitwise.
+- **C** = the kernel with `u_e = 0` and column j's loads on e.
+- R is assembled from COO triplets filled in row order: deterministic layout.
 
-**Scope.** Frames, trusses, nodes and reactions first (piece 3). ShellTri3 resultant
-rows next (piece 4): that path works today and A-17/X1 need it. `CompositeShellTri3`
-rows throw `ArgumentError` until A-20 is fixed (its `ShellInternalForces` reads fields
-`Laminate` lacks); `membrane_forces(::ShellTri3, u)` has no method, also A-20.
+**Rebuild rule.** R holds `K_e`, `R_e`, `L`, E, I, t, ν; C holds `q(load)` and the sag,
+so it depends on A and ρ for `GravityLoad` (read at assembly) and on E, I for
+deflections; `SelfWeight` froze `ρ·t·g` into a pressure when it was built
+(`loads.jl:424-429`), so its C does not follow a later thickness change unless the
+load is rebuilt. R and C must be rebuilt after any size or geometry change; only the
+pattern is fixed per mesh (0010 §3 amendment 2). A value-only refresh into the fixed
+pattern is not built; A-18 measures whether it is needed. If an element's stiffness is
+changed by `global_K!` without `update!`, S, the factor and R disagree; that is the
+existing `stale_frame_elements` hazard (`model_updates.jl:282`) and A-38's domain, not
+checked per element here.
 
-**`load_envelopes` (A-19).** Deleted with `ForceEnvelopes` (`envelopes.jl:1-94`, exports
-`Asap.jl:341, 343`). An envelope is the extrema over columns of `D·W` (0008 D68:
-envelopes are taken per check, by the core), so Asap needs no envelope function.
-`moments!`/`shears!` (`envelopes.jl:106-127`) stay where they are.
+**`load_envelopes` (A-19)**: deleted with `ForceEnvelopes` (`envelopes.jl:1-94`,
+exports `Asap.jl:341, 343`). Envelopes are extrema over columns of `D·W`, taken by the
+core per check (0008 D68). `moments!`/`shears!` (`envelopes.jl:106-127`) stay.
 
 ### 2.5 Rigid links in the one path
 
-Links enter only through `G` (`_build_rigidlink_reduction`, `rigidlink.jl:118`), held in
-the factor: K is `(Gᵀ S G)[dofs, dofs]`, F is `(Gᵀ f)[dofs]`, slave displacements are
-`G·u`, and R rows are composed with `G[:, dofs]`, so a slave's displacement or a member
-attached to a slave is an ordinary row. There is no separate rigid-link solve. The
-geometric-stiffness and frame-only (`exclude_shells`) variants are inputs to
-`factor_stiffness`, so `RigidLinkFactorCache` becomes "hold one `StiffnessFactor` per
-variant". The condensation (`build_condensation`/`solve_condensed`) keeps its Schur
-algorithm but takes its `K_II` factor from `factor_stiffness(…; hold = masters)`, so
-`RigidLinkCondensationCache` and `_factor_internal_block` go (open question 8).
+Links enter only through `G` held in the factor: K is `(Gᵀ S G)[dofs, dofs]`, F is
+`(Gᵀ f)[dofs]`, slave displacements are `G·u`, R rows are composed with `G[:, dofs]`,
+reactions use `Gᵀ` (as `reactions!` after A-40). No separate rigid-link solve. The `K_G` and frame-only
+variants are inputs to `factor_stiffness`, so `RigidLinkFactorCache` becomes "the caller
+holds one `StiffnessFactor` per variant". The condensation keeps its Schur algorithm and
+takes `K_II` from `_factor_stiffness(…; hold = masters)`; `RigidLinkCondensationCache`
+and `_factor_internal_block` go; `RigidLinkCondensation.fact_II` holds a
+`StiffnessFactor` (L-7). It is deleted with legacy only after a re-check at M3, since
+0008 D69 (per-region retained nodes) may need a condensation of this kind (Q8).
 
 ### 2.6 Tangents (fit only; nothing built here)
 
 0009 D72-D73 and `derivatives_plan.md` §2:
-- `dU/dp_j = f \ (dF_j − dK_j·U)`, column by column over the basis, so it is
-  `length(dofs) × nb` per partial, on the same factor. With links,
-  `dK_j` is replaced by `(Gᵀ dK_j G)[dofs, dofs]`; today the sensitivities refuse a
-  rigid-link factor (`sensitivity.jl:671-674`), and A-8 does not lift that.
-- `dD/dp_j = R·dU_j + dR_j·U + dC_j`. `dR_j` and `dC_j` come from dual evaluation of the
-  same probe construction, which needs the recovery kernels generic in `T`. They are
-  `Float64` today (`ElementProps`, `force_analysis/types.jl:33-39`;
-  `ShellForcesWorkspace`), so `dR`, `dC` are a later piece: a register row is added in
-  piece 6, scheduled with A-14 / the first L2 service.
-- Adjoint (D73): `λ = f \ (Rᵀ w)` reuses the factor (K symmetric).
-- Piece 1c changes `displacement_tangent`/`displacement_adjoint`
-  (`sensitivity.jl:708, 736`) to take the factor and `u` explicitly instead of reading
-  `model._factorization` and `model.u` (`:667-676`). Output shapes are unchanged; the
-  multi-column form lands with A-14. menegroth has no callers.
+- `dU/dp_j = f \ (dF_j − dK_j·U)`, `length(dofs) × nb` per partial, same factor. With
+  links, `dK_j → (Gᵀ dK_j G)[dofs, dofs]`; the sensitivities still refuse a tied factor
+  (A-8 does not lift that).
+- `dD/dp_j = R·dU_j + dR_j·U + dC_j`. `dR`, `dC` need the recovery kernels generic in `T`
+  (they are `Float64` today: `ElementProps`, `force_analysis/types.jl:33-39`), so they
+  are a later register row (piece 6), scheduled with A-14 / the first L2 service.
+- Adjoint (D73): `λ = f \ (Rᵀ w)` on the same factor (K symmetric).
+- Piece 1c: `displacement_tangent`/`displacement_adjoint` (`sensitivity.jl:708, 736`)
+  take the factor and `u` explicitly instead of reading `model._factorization` and
+  `model.u` (`:667-676`); no adapter (menegroth has no callers). They never read the
+  writer cache (S9).
 
 ### 2.7 A-9: no hidden state, threads, batching, determinism
 
-- **No writes.** `factor_stiffness`, `load_matrix`, `solve`, `full_displacements`,
-  `recovery_map`, `demands!` read the model and loads and write only their outputs (and
-  the scoped analysis log). Hidden writes on today's paths that the pure path avoids:
-  `get_elemental_loads(model)` caches into `model._elemental_loads`
-  (`elemental_load_index.jl:64, 81`) — the pure path uses the `(loads, n)` method;
-  `populate_load!(model, ::AreaLoad)` writes the parent pressure into the cached
-  tributary loads (`load_assembly.jl:117-120`) and `_tributary_split!` may rebuild a
-  split (`tributary_conversion.jl:174`) — both unreachable, since beam-distributed
-  AreaLoads throw in `load_matrix`; `stale_frame_elements` overwrites and restores
-  `el.K` (`model_updates.jl:282-292`) — not called by the pure path.
-- **Thread safety.** `solve(f, F)` only reads `f.factor`. In the Julia 1.12.4 stdlib,
-  the CHOLMOD `Common` is task-local (`SparseArrays/src/solvers/cholmod.jl:176-181`),
-  so concurrent solves on one CHOLMOD factor from separate tasks have separate
-  workspaces; UMFPACK `lu` factors carry a lock (`umfpack.jl:238, 586-615`), so
-  concurrent solves on an LU factor are serialised (correct, not parallel). This is
-  verified by test T4, not assumed. `refactor!` mutates `f`; the rule is that no task
-  solves on `f` while it is refactored (MenegrothAnalysis refactors between rounds, a
-  serial point). Kernel scratch inside `load_matrix`/`recovery_map` is allocated per
-  call, not taken from the `threadid()`-indexed pools (`threading.jl:30`).
-- **Batching.** Same K across batch entries: one factor; the batch is more columns of F
-  (0010 D78 keeps the batch in the weights, so within a round K does not vary across
-  samples). Different K: one `StiffnessFactor` per distinct K; factors are independent
-  objects and may be built on separate tasks. No stiffness-scaling API is added: a
-  uniform scale α of K gives `U/α`, which the caller can apply (exact in real
-  arithmetic; to rounding in floating point).
-- **Determinism (A-12).** F columns are filled independently; R is assembled from
-  triplets in row order; `R·U` is a sparse × dense product whose column j does not
-  depend on the other columns (T4 checks this bitwise, since 0010 D77 relies on it).
-  CHOLMOD's supernodal factor and solve call BLAS, so results across **BLAS** thread
-  counts are not guaranteed identical by the library: open question 9.
+- **No writes.** The pure functions read the model and loads and write only their
+  outputs (and the scoped analysis log). Hidden writes on today's paths that the pure path
+  avoids: the `model._elemental_loads` cache (`elemental_load_index.jl:64, 81`; the pure
+  path uses the `(loads, n)` method after the S4 checks); the tributary pressure write and
+  split rebuild (`load_assembly.jl:117-120`, `tributary_conversion.jl:174`; unreachable
+  before 3b because of S5, and removed by 3b); `stale_frame_elements` (`model_updates.jl:282-292`; not called); the
+  `threadid()` scratch pools (S3, explicit scratch instead).
+- **Thread safety.** `solve(f, F)` only reads `f.factor`. In the Julia 1.12.4 stdlib the
+  CHOLMOD `Common` is task-local (`SparseArrays/src/solvers/cholmod.jl:176-181`); the
+  UMFPACK solve runs under the factor's lock (`umfpack.jl:660`) and its workspace is
+  fetched under the same lock (`umfpack.jl:266-267`), so concurrent LU solves are
+  serialised. Verified by T4, not assumed. `refactor!` mutates `f`; no task may solve on
+  `f` while it is refactored (MenegrothAnalysis refactors between rounds).
+- **Batching.** Same K: one factor, the batch is more columns of F (0010 D78 keeps the
+  batch in the weights). Different K: one `StiffnessFactor` per K; independent objects,
+  may be built on separate tasks. No stiffness-scaling API.
+- **Determinism (A-12).** F columns are independent; R is assembled in row order; T1
+  records whether column j of `solve(f, F)` depends on `nb`, and T4 asserts column j of
+  `R·U` does not. BLAS is pinned to one thread in the engine and in CI (Q9 decided), and
+  A-12 adds one leg at another BLAS thread count to show the pin is what makes results
+  identical.
 
-## 3. Differences from 0010 §3 (to menegroth before any piece lands)
+## 3. Amendment to 0010 §3 (user, 4 Dec 2026)
 
-1. **Demands are affine: `D = R·U + C`.** 0010 says `R × U`. C (rows × basis) carries
-   member-load and support-load terms (§2.4); without it demands are wrong. How C maps
-   onto `DemandSet`'s `constant`/`linear`/`stiffness` split (D77) is the core's
-   decision; this note does not guess.
-2. **R depends on stiffness and geometry,** not only the mesh: rebuilt (values) after a
-   size change; the pattern is fixed per mesh. `dR/dp ≠ 0` for section parameters, as
-   0010 already allows ("plus `dR × U`").
-3. **U's rows are the solve DOFs** (free minus rigid-link slaves minus held DOFs), not
-   all free DOFs. Slave displacements are rows of R.
+1. **Demands are affine: `D = R·U + C`.** C stays inside Asap's `RecoveryMap`; the
+   core's `DemandSet` stores D.
+2. **R and C depend on stiffness and geometry,** not only the mesh: rebuilt after a size
+   change; the pattern is fixed per mesh.
+3. **U's rows are the solve DOFs** (free minus rigid-link slaves); slave displacements are
+   rows of R.
+
+The menegroth side records the amendment in 0010 (piece 0).
 
 ## 4. New mechanism
 
-Two new pieces: the factor object (`StiffnessFactor`) and the recovery map
-(`RecoveryMap`: R and C). The pure solve itself (`load_matrix`, `solve`) is an instance
-of existing mechanisms (the load kernels and one multi-RHS back-substitution, as
-`load_case_solves.jl:63` already does).
+Two new pieces: `StiffnessFactor` and `RecoveryMap` (R and C). The pure solve
+(`load_matrix`, `solve`) is an instance of existing mechanisms (load kernels and one
+multi-RHS back-substitution, as `load_case_solves.jl:63` already does).
 
 **Factor object: existing mechanisms tried.**
-- *The model's cache* (`_factorization` + `_stale` + `_key`): hidden state on the model.
-  Two batch entries or tasks with different K cannot each hold a factor of one model;
-  every solve may write the cache; the rigid-link path stores a factor of a different
-  matrix in the same slot. Fails 0010 §3.4 (no hidden state) and A-9.
-- *`RigidLinkFactorCache` / `RigidLinkCondensationCache`*: caller-owned already, the
-  closest precedent, but each is a `Dict` keyed by a hash of pattern and variant, SPD
-  only, and specific to one solve variant. The new object is these generalised with the
-  dictionary removed: the caller holds the objects directly.
-- Absorbs: the three holders above and the seven ladder copies.
+- *The model's cache*: hidden state on the model; two batch entries or tasks with
+  different K cannot each hold a factor of one model; the rigid-link path puts a factor of
+  another matrix in the same slot. Fails 0010 §3.4 and A-9.
+- *`RigidLinkFactorCache` / `RigidLinkCondensationCache`*: caller-owned (the precedent),
+  but a `Dict` keyed by a hash that includes `objectid`, SPD only, one variant each. The
+  new object is these generalised, the dictionary removed, the key replaced by exact
+  pattern copies (S13).
+- Absorbs: the three holders and the seven ladders.
 
 **Recovery map: existing mechanisms tried.**
 - *`post_process!` / `ElementInternalForces` per case*: reads `model.u` or
-  `node.displacement` and writes `element.forces` and node fields, so it is neither pure
-  nor at requested rows; combinations need a recovery per combination, not a matrix
-  product (0008 D68 requires the product).
-- *`load_envelopes`*: broken (A-19), re-solves per load set by mutating, and envelopes
-  are the core's per check (D68).
-- *`drift_participation`'s virtual fields* (`drift_participation.jl:111`): an adjoint
-  per output functional, one back-substitution per output; it computes participation,
-  not recovery at given rows.
-- Absorbs: `load_envelopes` + `ForceEnvelopes`; the per-case recovery loops legacy and
-  the core would otherwise write; and it forces the duplicated kernels down to one each
-  (R must be built from one kernel per quantity for "R·U equals post-processing" to mean
-  anything).
+  `node.displacement`, writes `element.forces` and node fields; not at requested rows;
+  combinations need a recovery per combination, not a product (0008 D68).
+- *`load_envelopes`*: broken, mutating, and envelopes are the core's (D68).
+- *`drift_participation`'s virtual fields* (`drift_participation.jl:111`): one
+  back-substitution per output functional; participation, not recovery.
+- Absorbs: `load_envelopes` + `ForceEnvelopes`, the per-case recovery loops, and forces
+  one kernel per quantity.
 
-**Before / after.** Count of functions or methods doing each job.
+**Before / after** (functions or methods doing each job):
 
-| Job | Before | After, while legacy lives | After legacy is deleted |
+| Job | Before | While legacy lives | After L-3 |
 |---|---|---|---|
-| Factor holders | 3 (model cache, 2 caller caches) | 1 `StiffnessFactor` (+ the writer's one-slot cache, §5.2) | 1 |
+| Factor holders | 3 | 1 (+ L-4 writer slot) | 1 |
 | Cholesky/LDLᵀ/LU ladders | 7 | 1 | 1 |
-| Linear-static solve bodies | 9 | 1 pure `solve` + 1 writer `solve!` | 1 |
-| Load-case solve entry points | 9 (`solve(model,L)` ×3, `solve(model,cases)` ×2, `solve!(model,L)` ×3, `solve(model,cases,links)`) | 2 legacy adapters: `solve!(model, L)`, `solve(model, cases[, links]; …)` (Q2) | 0 |
+| Linear-static solve bodies | 9 | 2 (pure `solve`, writer `solve!`) | 1 |
+| Load-case solve entry points | 9 | 2 adapters (`solve!(model, L)`; `solve(model, L | cases[, links]; …)`) | 0 |
+| Drift / linear-response entry points | 2 | 2 core (explicit factor) + 2 adapters | 2 |
 | RHS drivers for external load sets | 3 `create_F` | 1 `load_matrix` | 1 |
-| Reactions kernels | 4 | 1 | 1 |
-| Frame/truss end-force kernels | 3 | 1 | 1 |
-| Sampled-force kernels | 2 | 1 | 1 |
-| Shell resultant kernels | 3 | 1 | 1 |
+| Reaction kernels | 4 | 1 | 1 |
+| End-force kernels | 3 | 1 (internal; geometric stiffness, writer) | 1 |
+| Sampled-force kernels | 2 | 1 (with torsion) | 1 |
+| Member-deflection kernels | 2 (`ElementDisplacements`, `ulocal`) | 1 | 1 |
+| Tributary split holders | 1 (cache on `AreaLoad`, with `_split_assembled` logic) | 1 (`TributarySplit`, caller-held) | 1 |
+| Shell-resultant kernels | 3 | 1 | 1 |
 | Envelope functions | 1 (broken) | 0 | 0 |
-| Recovery map builder | 0 | 1 | 1 |
-| **Total** | **44** | **12 (+1 cache slot)** | **9** |
+| Recovery-map builder | 0 | 1 | 1 |
+| **Total** | **49** | **18 (+1 slot)** | **13** |
 
-`solve_condensed` (1) is outside the count; it stays as legacy-only (Q8).
+Excluded from the count: `solve_condensed` and `RigidLinkCondensation.fact_II` (legacy
+lateral, L-7; `fact_II` becomes a `StiffnessFactor`), `condense_floor`'s factor and cache
+(a different operation with its own loud failure).
+
+**Public API change.** Removed exports: `RigidLinkFactorCache`,
+`RigidLinkCondensationCache`, `factorize!`, `clear_factorization!`, `ForceEnvelopes`,
+`load_envelopes`, and (piece 3) `create_F` if exported. Added: `StiffnessFactor`,
+`factor_stiffness`, `refactor!`, `load_matrix`, `full_displacements`, `RecoveryRow`,
+`RecoveryMap`, `recovery_map`, `demands!`, `TributarySplit`, `tributary_split`, and
+`solve(::StiffnessFactor, …)`.
 
 **Cost.**
-- *Code.* Deleted whole: `factorization_cache.jl` (343 lines), `load_case_solves.jl`
-  (164), `linear_static.jl` (115), `_solve_static!` (`model_updates.jl:1-86`),
-  `load_envelopes` + `ForceEnvelopes` (`envelopes.jl:1-94`), `create_F`
-  (`load_vector_creation.jl`, 59). New: `linear_solve.jl`, `recovery_map.jl`,
-  `legacy_writer.jl`. Budget (a planning limit, checked at the lean pass): `src/` net
-  line count goes down.
-- *Speed.* Factor and back-substitution: the same CHOLMOD calls as today. Recovery:
-  building R costs one kernel call per element DOF (12, 6 or 18) per element touched by a
-  row; `demands!` costs `nnz(R)·nb` multiply-adds plus C. A-18 measures both. Asap's
-  `benchmark/` gate gets three entries (multi-RHS back-substitution, R build, `demands!`
-  per row) at a fixed size; nothing may get slower.
-- *Tests.* §6. The existing factor-cache, rigid-link and load-case tests are ported to
-  the new calls with their assertions unchanged.
+- *Code.* Deleted: `factorization_cache.jl` (343 lines), `load_case_solves.jl` (164),
+  `linear_static.jl` (115), `_solve_static!` (`model_updates.jl:1-86`),
+  `envelopes.jl:1-94`, `load_vector_creation.jl` (59). New: `linear_solve.jl`,
+  `recovery_map.jl`, `legacy_writer.jl`. Planning limit, checked at the lean pass: `src/`
+  net line count goes down.
+- *Speed.* Same CHOLMOD calls; P-Δ gains symbolic reuse across iterations. R build: one
+  kernel call per element DOF per touched element; `demands!`: `nnz(R)·nb` multiply-adds
+  plus C. A-18 measures; `benchmark/` gets multi-RHS back-substitution, R build and
+  `demands!` entries; nothing may get slower.
+- *Tests.* §6; existing factor-cache, rigid-link and load-case tests ported with their
+  assertions unchanged except the named result changes (P-Δ displacements and
+  reactions, any T2-ends finding).
 
 ## 5. Migration
 
 ### 5.1 Asap `src/` callers
 
-| Caller | Becomes |
-|---|---|
-| `solve!` ×4 (`linear_static.jl`), `_solve_static!` ×4 (`model_updates.jl`), `solve!(model, links)` (`rigidlink.jl:186`) | one writer `solve!(model[, links]; reprocess, postprocess)` in `legacy_writer.jl`; `dispatch.jl:64` calls it |
-| `solve(model, L)`, `solve(model, cases)`, `solve(model, cases, links; …)` | one legacy adapter over `factor_stiffness`/`load_matrix`/`solve`/`full_displacements`, returning today's `Vector{Vector{Float64}}`; `factor_cache` keyword replaced by `factor::Union{Nothing, StiffnessFactor}` |
-| `solve!(model, L)` ×3 | one writer method: `model.loads = L`, `process!`, `solve!` |
-| `factorize!`, `clear_factorization!` (exported, no menegroth callers) | deleted; `spring_assembly.jl:44` bumps the generation |
-| `_get_factorization`, `_get_reduced_factorization!` | deleted; their users take a `StiffnessFactor` |
-| `drift_participation.jl:111-136` `_virtual_fields` | takes the factor of the model's (reduced) system |
-| `sensitivity.jl:664-676` | takes the factor and `u` explicitly (§2.6) |
-| `build_condensation` (`rigidlink.jl:506`) | `K_II` from `factor_stiffness(…; hold = masters)` |
-| `post_process!` and kernels | unchanged API; bodies call the consolidated kernels |
-| `pdelta.jl:114, 193` generic `\` | `factor_stiffness(model; geometric_stiffness = Kg)` then `refactor!` per iteration, if approved (Q7) |
-| `floor_condensation.jl:565` | unchanged (a different operation with its own loud failure and cache) |
-| Exports (`Asap.jl:269-271, 279-280, 341, 343`) | remove `RigidLinkFactorCache`, `RigidLinkCondensationCache`, `factorize!`, `clear_factorization!`, `ForceEnvelopes`, `load_envelopes`; add `StiffnessFactor`, `factor_stiffness`, `refactor!`, `load_matrix`, `full_displacements`, `RecoveryRow`, `RecoveryMap`, `recovery_map`, `demands!` |
+| Caller | Becomes | Piece |
+|---|---|---|
+| `solve!` ×4, `_solve_static!` ×4, rigid-link `solve!` | one writer `solve!(model[, links]; reprocess, postprocess)` in `legacy_writer.jl` | 1b |
+| `solve(model, L)`, `solve(model, cases)`, `solve(model, cases, links; …)` | one adapter returning today's vectors; `factor_cache` → `factor::Union{Nothing, StiffnessFactor}`; with `geometric_stiffness` it refactors on every call, as today's cache does (`factorization_cache.jl:244-245`) | 1b |
+| `solve!(model, L)` ×3 | one writer method | 1b |
+| `factorize!`, `clear_factorization!`, `_get_factorization`, `_get_reduced_factorization!`, `_N_FACTORIZATIONS` | deleted | 1c |
+| `drift_participation`, `linear_response` (`drift_participation.jl`) | core methods take a `StiffnessFactor`; the keyword forms `(model, V; links)` become adapters in `legacy_writer.jl` using the writer slot (S9) | 1c |
+| sensitivities | explicit factor and `u` (§2.6) | 1c |
+| `build_condensation` | `K_II` from `_factor_stiffness(…; hold)` | 1c |
+| `solve_pdelta!` (`pdelta.jl:114, 193`) | `factor_stiffness(model; geometric_stiffness = Kg)` once, `refactor!` per iteration (Q7 decided); its writer reactions add `(Kg·u)[fixed]` (Q13 decided). Both named result changes | 1d |
+| `populate_load!(model, ::AreaLoad)` and the split cache (`tributary_conversion.jl:174-208`) | build a `TributarySplit` from current geometry at each assembly; cache fields deleted | 3b |
+| `create_F` | deleted after its legacy callers move (§5.3) | 3 |
+| `load_envelopes` | deleted | 3 |
+| `condense_floor` | unchanged | — |
 
-### 5.2 The thin writer and its deletion trigger
+### 5.2 The thin writer and its deletion (register L-3, L-4)
 
-`legacy_writer.jl` opens with this header, verbatim:
-
-> Legacy writer. Deleted in the same commit that deletes the last legacy package
-> (StructuralSizer / StructuralSynthesizer) from menegroth, or earlier if a grep of
-> menegroth finds no caller; Asap's own allow-listed callers (below) must be gone by
-> then. New code (engine, MenegrothAnalysis, Asap tests written after A-8) must not
-> call anything in this file. Register row A-8w tracks it.
+Asap is a submodule of menegroth (`external/Asap`), so the trigger is stated in the
+register, row **L-3**, with two conditions: (1) legacy is deleted from menegroth, and
+(2) no non-legacy caller is left in Asap. `legacy_writer.jl` opens with a header naming
+L-3 and saying new code (engine, MenegrothAnalysis, Asap tests written after A-8) must
+not call it. Legacy deletion therefore also waits on `solve_pdelta!` and
+`solve_buckling!` leaving the writer (with A-14).
 
 It holds: `solve!(model[, links]; reprocess, postprocess)`, `solve!(model, L)`, the
-`solve(model, cases[, links]; …)` adapter (if Q2 is approved), and the model field
-`_factor::Union{Nothing, StiffnessFactor}` that lets repeated `solve!` calls reuse the
-symbolic analysis as today (Q3). The writer: `process!` if asked (with today's `Q`
-reset, `linear_static.jl:13-17`; the defaults stay `reprocess = false` without links and
-`reprocess = true` with links, `rigidlink.jl:187`); take `model._factor`, `refactor!` it
-if its generation is stale (or `factor_stiffness` if absent or of other links); form F
-from the model's assembled `P`/`Pf` exactly as today (`P[idx] − Pf[idx]`, `P[idx]` for
-shell and truss models, `(Gᵀ (P .− Pf))[dofs]` with ties); `U = f.factor \ F` on a
-vector; write `model.u` (padded, `G·u` with ties), `compliance`; call `_mark_u_solved!`
-only without ties, as today (the sensitivities refuse a rigid-link `u`); `post_process!`.
-These are today's operations in today's order, so the writer's results are bitwise
-today's.
+`solve(model, L | cases[, links]; …)` adapter, the drift/linear-response adapters,
+`_writer_factor!(model, links)` and the slot `model._factor::Union{Nothing,
+StiffnessFactor}` (L-4; read and written only here, S9). The writer: `process!` if asked
+(today's `Q` reset, `linear_static.jl:13-17`; defaults `reprocess = false` without links,
+`true` with links, `rigidlink.jl:187`); `_writer_factor!` takes the slot and refactors it
+when any use-time check fails (or factors fresh for other links); F from the model's
+assembled `P`/`Pf` exactly as today (`P[idx] − Pf[idx]`, `P[idx]` for shell and truss,
+`(Gᵀ (P .− Pf))[dofs]` with ties); `U = f.factor \ F` on a vector; `model.u` (padded,
+`G·u` with ties), `compliance`; `_mark_u_solved!` only without ties, as today;
+`post_process!`. These are today's operations in today's order (with `reactions!` as
+fixed by A-40), so results are bitwise those of the A-40-fixed head.
 
-The non-linear drivers also call the writer: `solve_pdelta!` (`pdelta.jl:85, 170`) and
-`solve_buckling!` (`buckling.jl:150, 181, 208, 261`). They mutate the model themselves.
-The writer cannot be deleted until they move to the pure path (with A-14, which
-rewrites their derivatives), so the deletion trigger is: **legacy deleted, and no
-non-legacy caller left**. A CI grep (like `test_no_bare_ustrip.jl`) fails if any file
-under `src/` outside `legacy_writer.jl` calls the writer, except an allow-list holding
-exactly those six lines and `dispatch.jl:64`; the list may only shrink.
+**Allow-list** (CI grep like `test_no_bare_ustrip.jl`; may only shrink): calls to the
+writer from `src/` outside `legacy_writer.jl` are allowed only from
+`dispatch.jl` (`:static` at `:64` and `:all` at `:97`), `Base.copy(::TrussModel)`
+(`utilities.jl:162`), `load_envelopes` (`envelopes.jl:27`, until piece 3),
+`solve_pdelta!` (`pdelta.jl:85, 170`), `solve_buckling!` (`buckling.jl:150, 181, 208,
+261`) and the condensation (L-7). The rigid-link `solve!` fallbacks
+(`rigidlink.jl:193, 200`) disappear into the writer in 1b. The list is checked at every
+piece (entries by function, since line numbers move).
 
-### 5.3 Legacy surface (grep, 4 Dec 2026; StructuralSizer, StructuralSynthesizer, scripts)
+### 5.3 Legacy surface (grep, 4 Dec 2026; StructuralSizer, StructuralSynthesizer, StructuralStudies, scripts; comment lines excluded)
 
-- `solve!(`: 187 lines in 94 files (125 are `solve!(model)`, about 33
-  `solve!(model, links…)`, about 8 `solve!(model, loads)`; a few are other packages'
-  `solve!` methods). Served by the writer unchanged.
-- `Asap.solve(model, cases[, links]; …)`: 48 call lines in 27 files (19 library files).
-  Served by the adapter unchanged, except `factor_cache` (below).
-- `RigidLinkFactorCache` / `RigidLinkCondensationCache`: `story_pdelta.jl:296-356`, its
-  three callers (`ordinary_wall_stage.jl:1006-1024`, `interactive_checks.jl:469-485,
-  606-621`, `dual_frame_checks.jl:512-536`) and two runners. These hold
-  `StiffnessFactor`s per variant instead: about 6 legacy files change, in the same
-  piece as the Asap deletion, with the legacy tests run.
-- `build_condensation`/`solve_condensed`: 3 library files + 1 runner; unchanged API.
-- `post_process!` 7 lines / 6 files; `ElementInternalForces` 14 lines / 9 files;
-  `node.displacement` reads 45 lines: unchanged.
-- `factorize!`, `clear_factorization!`, `load_envelopes`, `displacement_tangent`,
-  `displacement_adjoint`: no callers.
+| Use | Count | Becomes | Piece |
+|---|---|---|---|
+| `solve!(` | 188 lines, 95 files (97 are `solve!(model)`; includes other packages' `solve!` methods and `pokertable/model.jl:228` `solve!(model, top.links; reprocess = true)`) | writer, unchanged | 1b |
+| `Asap.solve(` (cases, links, and single-vector `solve(model, L)` in `composite/subdivision.jl`, `payloads.jl`, `test_composite_context.jl`) | 53 lines, 29 files (55 / 30 with the `ASAP.` alias) | adapter, unchanged | 1b |
+| `RigidLinkFactorCache`/`RigidLinkCondensationCache`: `story_pdelta.jl:296-356` and callers `ordinary_wall_stage.jl:1006-1024`, `interactive_checks.jl:469-485, 606-621`, `dual_frame_checks.jl:512-536`; runners `test_rigidlink_factor_cache_phase2b.jl` | about 6 files | hold `StiffnessFactor`s per variant, passed as `factor` to the adapter (S11: in 1b, where the adapter exists) | 1b |
+| `model._factorization` read/written: `core/snapshot.jl:186-195`, `story_shell_service.jl:683-690`, `efm/cache.jl:135`, `test_story_shell_beams.jl:188-195, 616-624`; runners `diag_not_spd.jl`, `check_asap_fast_update.jl`, `bench_asap_fea_slab.jl` | 4 library/test files + 3 runners | `model._factor` (L-4) | 1b |
+| `Asap._get_factorization`: `flat_plate/analysis/fea/load_cases.jl:362`; `bench_asap_fea_slab.jl:78`; `diag_not_spd.jl:186` (an `@eval` override) | 3 | `Asap._writer_factor!(model)` then `Asap.solve(f, x)`; the override runner is retired | 1b |
+| `_N_FACTORIZATIONS` | 27 lines, 12 runner files | `:factor` log events | 1c |
+| `drift_participation`/`linear_response` keyword forms: `drift_governor.jl:202, 242`, `selfweight_coupling.jl:263`, `size_struts.jl:328`; tests and 2 runners | 4 library files, 18 lines in all | adapters, unchanged | 1c |
+| `Asap.create_F`: `foundations/demands.jl:80` (with `:81`, the A-40 formula), `test_foundation_service_reactions.jl:40`, `diag_beam_deflection.jl:150, 157` | 4 lines, 3 files | `_service_reactions` (already moved to the A-40 formula on the A-40 branch) computes reactions through `recovery_map` reaction rows on `Asap._writer_factor!(model, links)`; the runner uses `load_matrix` | 3 |
+| `build_condensation`/`solve_condensed` | 3 library files + 1 runner | unchanged API (L-7) | 1c |
+| `post_process!` 7 lines/6 files; `ElementInternalForces` 14/9; `node.displacement` 45 lines | | unchanged | — |
+| `factorize!`, `clear_factorization!`, `load_envelopes`, `displacement_tangent`/`adjoint` | 0 | — | — |
+
+Legacy files that change are edited in the same piece as the Asap change, with the legacy
+tests and the 94-file comparison run.
 
 ## 6. Tests
 
 Each must be able to fail; each piece shows its planted mutation failing.
 
-- **T1 multi-case vs looped single-case.** Column j of `solve(f, F)` against
-  `solve(f, F[:, j:j])` and against the writer's `model.u` for basis `[model.loads]`.
-  *Honest statement:* bitwise is not guaranteed. CHOLMOD's interface does not promise
-  that a multi-column solve sums in the same order as a one-column solve (multi-column
-  blocks may go through level-3 BLAS kernels). Piece 1b measures it on the CI machines
-  and records the result. The test asserts the snapshot's primary-result tolerance
-  (1e-12 relative, per entry and array-wide, `snapshot/TOLERANCES`) and, separately,
-  that the writer path is bitwise today's (same vector operations). If the measurement
-  shows columnwise bitwise equality, the test asserts bitwise too, with the measurement
-  cited. This replaces the plan's "bitwise" wording only with the user's approval (Q1).
-- **T2 R·U + C equals post-processing.** For every row kind: against
-  `ElementInternalForces` at the same stations, `element.forces` from `post_process!`,
-  `model.reactions`, node displacements and `ShellInternalForces`, on the same `u`.
-  Tolerances: end forces per entry against `Σ|R||K||u_e| + |Q|`, sampled forces against
-  the element's largest sample, as `snapshot/TOLERANCES` already defines. Fixtures: every
-  member load type (`LineLoad`, `PointLoad`, `GravityLoad`, `TributaryLoad`), every
-  release (`FixedFixed`, `FreeFixed`, `FixedFree`, `FreeFree`, `Joist`), trusses,
-  springs, a rigid-link slave carrying a member, supports with applied nodal loads,
-  ShellTri3. Planted mutations: drop C; drop the release mask.
-- **T3 superposition and combination (D68).** `demands(Σ_j w_j column_j)` equals the
-  recovery of one solve under the combined load set, to tolerance. This is also A-17's
-  test shape.
-- **T4 purity and concurrency.** A test-only digest (recursive walk over the model,
-  nodes, elements and loads, hashing `Float64` bits, integers and symbols) is equal
-  before and after `factor_stiffness`, `load_matrix`, `solve`, `recovery_map`,
-  `demands!`. The pure result equals the writer's result (U to T1's tolerance, bitwise if
-  T1's measurement shows it; D to T2's tolerance). Concurrency: 8 tasks solve different and identical F on one shared
-  factor (CHOLMOD and LU), results bitwise equal to the serial run; run under `-t 1` and
-  `-t 4` in the A-12 CI job. Column j of `R·U` bitwise independent of `nb`.
-- **T5 validity.** `load_matrix`/`recovery_map` throw after `update!(; values_only =
-  true)` without `refactor!`, and after `process!`; not after `loads_only`. `refactor!`
-  with an unchanged pattern logs `:refactor` and equals a fresh factor's solve; a changed
-  pattern logs `:factor`. A factor used with another model throws.
-- **T6 snapshot harness.** `snapshot/` compares identical (bitwise where the operations
-  are today's; otherwise inside `TOLERANCES` with the reordered operation named).
-  `snapshot.jl:520-521, 623, 771-785` are switched to the adapter or the new calls
-  without changing what is recorded.
-- **T7 legacy.** The A-7 legacy comparison (94 files) and the legacy Asap-touching test
-  suites are identical before and after each piece.
-- **T8 suite, JET, speed.** Full suite under Meshes 0.57 and 0.60 and the CI 0.56 leg;
-  JET counts do not rise (the pure path is type-stable: concrete fields, no `Any` in
-  `solve`/`demands!`); `benchmark/compare.jl` no slower.
+- **T1 multi-case vs looped single-case** (Q1 decided): column j of `solve(f, F)` against
+  `solve(f, F[:, j])` to the snapshot primary tolerance (1e-12 relative, per entry and
+  array-wide, `snapshot/TOLERANCES`). Piece 1b records the measured difference and
+  whether column j depends on `nb`. The writer path is asserted bitwise today's.
+- **T2 recovery, against independent oracles** (S1). Not only "R·U + C equals the kernel
+  it was built from":
+  - equilibrium residual on every fixture: Σ reactions + Σ spring forces + Σ applied
+    loads = 0, forces and moments about the origin (A-11's helper when it lands, a test
+    helper until then);
+  - closed forms (SI fixtures, hand values in the test with their source): fixed-fixed
+    beam under UDL, end moments `wL²/12` and midspan `wL²/24`; propped cantilever under
+    UDL, fixed-end moment `wL²/8` and reaction `5wL/8` at the fixed end; cantilever with an
+    end point load, root moment `PL` and tip deflection `PL³/(3EI)`;
+  - the A-40 fixture (supported rigid-link master) checked against equilibrium and the
+    hand value above, not only against `model.reactions`;
+  - a P-Δ fixture: reaction rows of a `K_G` factor satisfy equilibrium with `S + K_G`;
+  - consistency with today's kernels on the same `u` (`ElementInternalForces`,
+    `ElementDisplacements`, `ShellInternalForces`, node displacements, `model.reactions`),
+    tolerances from `snapshot/TOLERANCES`;
+  - **T2-ends**: samples at `ξ = 0, 1` against `element.forces` under the sign map, every
+    release type and member-load type, trusses;
+  - fixtures: `LineLoad`, `PointLoad`, `GravityLoad`, `TributaryLoad`; `FixedFixed`,
+    `FreeFixed`, `FixedFree`, `FreeFree`, `Joist`; springs; a slave carrying a member;
+    loads at supports; ShellTri3.
+  - Planted mutations: drop C (in `recovery_map`); drop the release mask in the
+    refactored `_internal_forces!` kernel, i.e. the probe path that builds R (the
+    closed-form propped cantilever and T2-ends must catch it).
+- **T3 superposition and combination (D68)**: `demands(Σ w_j col_j)` equals one solve
+  under the combined loads. Kept as a check; not counted as an oracle (both sides use the
+  same R).
+- **T4 purity and concurrency**: a test-only digest (recursive walk over model, nodes,
+  elements, loads, springs, links; `Float64` bits, integers, symbols) equal before and
+  after every pure call; pure U equals the writer's U to T1's tolerance; more tasks than
+  threads (e.g. 16 tasks at `-t 4`) solving different and identical F on one CHOLMOD and
+  one LU factor, bitwise equal to serial, under `-t 1` and `-t 4`; column j of `R·U`
+  bitwise independent of `nb`.
+- **T5 validity**, one fixture per path: `update!(; values_only)`, `update!(; geometry)`,
+  `process!`, a spring added with the same pattern (`spring_assembly.jl:41` branch) and
+  with a new pattern, a fixity swap followed by `update_DOF!` (same free-DOF count), a
+  link's release changed, a link node moved, a factor used with another model: each
+  throws at `load_matrix`/`recovery_map`. `loads_only` does not. `refactor!` with an
+  unchanged pattern logs `:refactor` and solves to a fresh factor's result; a new pattern
+  logs `:factor`; `K_G` on/off mismatch throws; a non-empty `hold` factor is refused by the
+  demand path; an unprocessed model is refused by `factor_stiffness`.
+- **T6 snapshot** (baseline: the A-40-fixed head): identical (bitwise where the
+  operations are today's) except the named result changes, each listed with its cause:
+  P-Δ displacements on the factor and P-Δ reactions now including `(Kg·u)[fixed]` (1d),
+  any T2-ends finding (2), AreaLoad splits built per assembly (3b, expected bitwise). `snapshot.jl:520-521, 623, 771-785` switch to the
+  adapter or new calls without changing what is recorded.
+- **T7 legacy**: the 94-file comparison and the Asap-touching legacy suites identical
+  (baseline: the A-40-fixed head), except legacy P-Δ results (1d, named).
+- **T8 suite, JET, speed**: Meshes 0.57/0.60 and CI 0.56 legs; JET counts not up; the
+  benchmark gate.
 
-## 7. Pieces (one branch and one commit series each, critic before merge)
+## 7. Pieces (one branch each, critic before merge)
 
 | Piece | Content | Pass |
 |---|---|---|
-| 0 | This note; user answers; menegroth amendment of 0010 §3 for §3 above | user approval |
-| 1a | `StiffnessFactor`, `factor_stiffness`, `refactor!`, `_factor_ladder`, `_stiffness_generation`; model cache fields replaced; the two caller caches deleted and the ~6 legacy files moved to held factors | T5, T6 bitwise, T7, T8 |
-| 1b | One solve path: `load_matrix`, `solve`, `full_displacements`; `legacy_writer.jl` (writer, adapters, header, CI grep); `linear_static.jl`, `_solve_static!`, `load_case_solves.jl`, `create_F` deleted; T1 measurement recorded | T1, T6 bitwise, T7, T8 |
-| 1c | `drift_participation`, sensitivities and condensation on the factor; `_N_FACTORIZATIONS`, `factorize!`, `clear_factorization!` deleted | T6, existing derivative and drift tests, T8 |
-| 1d | (if Q7) P-Δ on the factor | T6 within tolerance, reordered op named |
-| 2 | Kernel consolidation: one end-force, sampled-force, shell and reactions kernel each; `AreaLoad` vector path on `_accumulate_shell_pressure!` | T6 (bitwise, or named reordering within tolerance), T7 |
-| 3 | `RecoveryMap` for `:u`, `:reaction`, `:end_force`, sampled frame rows; `load_envelopes` deleted (closes A-19) | T2, T3, T4, T8 |
-| 4 | ShellTri3 rows | T2 shells, T3 with shells |
-| 5 | A-9 closure: T4 in the A-12 CI job; benchmark entries | T4, T8 |
-| 6 | Register: close A-8, A-9, A-19; add A-8w (writer deletion trigger) and the dR/dC tangent row; README/docstrings | critic |
+| 0 | This note; 0010 §3 amendment in menegroth | user approval (done 4 Dec 2026 except Q15) |
+| 1a | `StiffnessFactor`, `factor_stiffness`, `refactor!`, `_factor_ladder`, `_stiffness_generation` bumped in the S/DOF writers; model cache fields replaced; internal callers moved. Caller caches untouched. | T5, T6 bitwise, T7, T8 |
+| 1b | One solve path: `load_matrix`, `solve`, `full_displacements`, `legacy_writer.jl` (writer, adapters, slot, allow-list grep); `linear_static.jl`, `_solve_static!`, `load_case_solves.jl` deleted; caller caches deleted and legacy moved (S11); T1 measurement | T1, T5, T6, T7, T8 |
+| 1c | drift/linear-response, sensitivities, condensation on the factor; `_N_FACTORIZATIONS`, `factorize!`, `clear_factorization!` deleted | T6, derivative and drift tests, T8 |
+| 1d | P-Δ on the factor; P-Δ reactions include `Kg·u` | T2 P-Δ fixture, T6 (P-Δ named), T8 |
+| 2 | Kernels: one sampled-force (with torsion), deflection, shell, reactions kernel each, explicit scratch; end-force kernel kept internal | T2-ends, T6, T7 |
+| 3 | `RecoveryMap` for `:u`, `:reaction`, `:spring_force`, force and deflection rows; `create_F` and `load_envelopes` deleted (A-19); legacy `create_F` callers moved | T2, T3, T4, T7, T8 |
+| 3b | Tributary split object; beam-distributed AreaLoads in a basis (below) | below |
+| 4 | ShellTri3 rows | T2 shells, T3 |
+| 5 | T4 in the A-12 CI job (with the BLAS leg); benchmark entries | T4, T8 |
+| 6 | Register: close A-8, A-9, A-19, A-38; L-3/L-4/L-7 updated; dR/dC tangent row; prescribed-displacement row (Q10); docstrings | critic |
 
-A-17 (per-cell basis through `load_matrix`/`solve`) and A-18 follow, as planned.
+**3b: beam-distributed AreaLoads (Q12 decided), right after frame R.**
+- *What.* A `TributarySplit` object the caller holds and passes in: the
+  `TributaryLoad`s per unit pressure, built from current geometry by the existing
+  `_shell_to_tributary_loads` (`tributary_conversion.jl:195`), never written onto the
+  load. Built by `tributary_split(load::AreaLoad, model) -> TributarySplit`, which
+  records the geometry it came from (shell node positions, beam end positions, beam
+  identities, as the A-36 fingerprint does) and is checked against the model at use
+  (mismatch: `ArgumentError`, rebuild the split). It replaces the split cached on
+  `AreaLoad` (`_tributary_loads`, `_split_pos`, `_split_shells`, `_split_frames`,
+  `_split_nodes`, `_split_dir`, `_split_axis`, `_split_assembled`;
+  `tributary_conversion.jl:174-208`) and closes A-38 (user, 4 Dec 2026).
+- *Pieces.* 3b-1: the type and builder. 3b-2: model assembly (`populate_load!(model,
+  ::AreaLoad)`) uses it; the cache fields are deleted; the A-36 tests carry over.
+  3b-3: `load_matrix`/`recovery_map` accept the split in the basis in place of the
+  `AreaLoad` (the split carries the load's pressure and direction; nothing is written to
+  the load). F gets the fixed-end forces `Rᵀq` of each triangular/trapezoidal
+  `TributaryLoad` (as `populate_load!(::Vector, ::ElementLoad)` does today); C gets
+  their fixed-end and span terms through the existing
+  `accumulate_force!(::TributaryLoad)` (`load_contributions.jl:45`) and
+  `accumulatedisp!(::TributaryLoad)` (`displacements.jl:221`).
+- *Tests.* The A-36 tests carry over: a bay stretched 8 → 12 m gives the same
+  deflections and forces as a fresh build (A-36's stale case was 12.7 % low); a moved
+  parallelogram bay throws with the old split and is correct after rebuilding it.
+  T2 with a two-way slab on four beams against the equilibrium oracle and against the
+  model path's assembled `Pf`; superposition of per-pressure splits (T3).
+- *Mechanism count.* One cache on the load (with its `_split_assembled` logic) replaced
+  by one caller-held object: net 0 in the table, one hidden write removed.
+- S5's refusals apply only to pieces before 3b.
 
-## 8. Open questions for the user
+A-17 (per-cell basis through `load_matrix`/`solve`) and A-18 follow.
 
-1. **T1 bitwise.** Plan §3 asks multi-case = looped single-case bitwise. CHOLMOD does not
-   guarantee it. Accept "to the primary snapshot tolerance, bitwise if measured so" (my
-   recommendation), or require bitwise and pay for it by solving column by column?
-2. **Legacy non-mutating `solve(model, cases[, links]; …)`** (48 lines, 27 files). Keep as
-   a thin adapter in `legacy_writer.jl` with the same deletion trigger as `solve!`
-   (recommended), or migrate the call sites now?
-3. **Writer factor cache.** The writer keeps one `StiffnessFactor` in `model._factor` so
-   legacy keeps symbolic reuse and the speed gate holds. Hidden state, but only on the
-   writer path, deleted with it. Approve?
-4. **0010 §3 amendment** (§3 above): affine demands `R·U + C`; R rebuilt after size
-   changes; U over solve DOFs. And where C goes in `DemandSet` (core's call).
-5. **Rows for M1.** Both `:end_force` (local end-force convention, includes torsion) and
-   sampled rows (`ElementInternalForces` convention, no torsion)? Member deflection rows
-   (`accumulatedisp!`, `displacements.jl:101`) for serviceability now or later?
-6. **Shell rows.** Centroid resultants only (the existing kernel). Point queries that
-   average triangles (`shell_queries.jl:441`) are linear combinations of centroid rows;
-   does X1 need them as row kinds?
-7. **P-Δ and floor condensation.** Move P-Δ's generic `\` onto the factor (piece 1d;
-   results may change within tolerance), and leave floor condensation separate?
-   Recommended: yes and yes.
-8. **Condensation** (`build_condensation`/`solve_condensed`): legacy-only lateral path,
-   rebuilt on `factor_stiffness(…; hold)` and deleted with legacy; or does M3 need it?
-9. **BLAS threads and A-12.** CHOLMOD results across BLAS thread counts are not
-   guaranteed identical. Pin BLAS threads in the engine, or add BLAS thread counts to the
-   A-12 test matrix?
-10. **Prescribed support displacements** (settlement). Asap has none. Needed for M1? If so,
-    a separate proposal (`F_s −= K_sf·u_f`; reactions add `K_ff·u_f`).
-11. **Ladder policy.** Keep today's LDLᵀ/LU fallback with warnings unchanged in A-8 (so
-    the snapshot stays identical) and leave the fail-loudly change to A-10/A-13?
-12. **Beam-distributed `AreaLoad` in a basis.** Refused today by the multi-case solve;
-    keep refusing (throw) in `load_matrix` until a target needs it?
+## 8. Decisions and open questions
+
+**Decided (user, 4 Dec 2026).**
+- Q1: multi-case vs single-case to the snapshot tolerance, not bitwise; measure and
+  record, including whether column j depends on `nb`.
+- Q2: legacy `solve(model, L | cases[, links])` kept as a thin adapter (L-3).
+- Q3: writer slot `model._factor` approved, writer and adapters only (L-4).
+- Q4: amend 0010 §3 with §3's three points; C stays in Asap's recovery object; the core's
+  `DemandSet` stores `D = R·U + C`.
+- Q5: one force-row kind, sampled along members, with torsion; end forces are the samples
+  at `ξ = 0, 1`. Member deflection rows now (affine, sag in C).
+- Q6: ShellTri3 centroid rows only; point values are caller-side weighted sums.
+- Q7: P-Δ moves onto the factor (piece 1d, named result change); `condense_floor` stays
+  separate.
+- Q8: `build_condensation`/`solve_condensed` rebuilt on the factor; deleted with legacy
+  (L-7) only after a re-check at M3 (0008 D69, per-region retained nodes).
+- Q9: BLAS pinned to one thread in the engine and CI; A-12 adds one BLAS-thread leg.
+- Q10: no prescribed support displacements until much later; register row only.
+- Q11: ladder fallback unchanged in A-8; fail-loudly in A-10, which runs after A-8/A-9
+  and hooks the single ladder.
+- Q12: beam-distributed AreaLoads supported now through the caller-held
+  `TributarySplit`, piece 3b, right after frame R; closes A-38.
+- Q13: reaction rows of a `K_G` factor include `(Gᵀ K_G G)[d, dofs]`; the writer's
+  P-Δ reactions change accordingly (named in T6).
+- Q14: order A-8/A-9 before A-10/A-13; A-12 may run in parallel.
+- A-40: fixed ahead of A-8 on its own branch (Asap `reactions!` and the legacy footing
+  path); A-8's baseline is that head.
+
+**Open.**
+- **Q15** Torsion sign: `T = −f̃₄` (same pattern as `P = −f̃₁`), constant along the
+  member. Approve, or another convention? Likewise `:spring_force = −k·u` (support on
+  structure, as `:reaction`).
