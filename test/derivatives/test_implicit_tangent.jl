@@ -44,6 +44,7 @@ function _tg_cantilever(L, E)
     el = Element(n1, n2, sec)
     model = Model([n1, n2], [el], [NodeForce(n2, [0.0u"N", 0.0u"N", -_TG_P * u"N"])])
     solve!(model)
+    assert_equilibrium(model)
     return model, n2, el
 end
 _tg_tip_uz(L, E) = (m = _tg_cantilever(L, E); m[1].u[m[2].globalID[3]])
@@ -63,6 +64,7 @@ function _tg_strip(; t = 0.2, E = 30e9, Lx = 3.0, y2 = 1.0)
     loads = Asap.AbstractLoad[NodeForce(grid[4, j], [0.0u"N", 0.0u"N", -500.0u"N"]) for j in 1:2]
     model = ShellModel(vec(grid), shells, loads)
     solve!(model)
+    assert_equilibrium(model)
     return model, grid, shells
 end
 _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
@@ -134,6 +136,7 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         el3 = Element(n1, n2, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-5u"m^4", 2e-5u"m^4", 1e-5u"m^4"))
         m3 = Model([n1, n2], [el3], Asap.AbstractLoad[LineLoad(el3, [0.0u"N/m", 0.0u"N/m", -1e3u"N/m"])])
         solve!(m3)
+        assert_equilibrium(m3)
         @test isapprox(displacement_tangent(m3, [ParameterSeed(frames = [el3 => (; E = 1.0)])])[:, 1],
                        -m3.u ./ 200e9; rtol = 1e-10)
         # A member along global Y moved transversely: its local axes have no derivative.
@@ -141,6 +144,7 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         el4 = Element(n4, n5, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-5u"m^4", 2e-5u"m^4", 1e-5u"m^4"))
         m4 = Model([n4, n5], [el4], [NodeForce(n5, [0.0u"N", 0.0u"N", -1e3u"N"])])
         solve!(m4)
+        assert_equilibrium(m4)
         @test_throws ArgumentError displacement_tangent(m4, [ParameterSeed(nodes = [n5 => (1.0, 0.0, 0.0)])])
         @test displacement_tangent(m4, [ParameterSeed(nodes = [n5 => (0.0, 1.0, 0.0)])]) isa Matrix{Float64}
         # A shear area seeded while the other is infinite: the element is Bernoulli–Euler
@@ -150,6 +154,7 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
                                       Ay = 0.004u"m^2"))
         m5 = Model([n6, n7], [el5], [NodeForce(n7, [0.0u"N", 0.0u"N", -1e3u"N"])])
         solve!(m5)
+        assert_equilibrium(m5)
         @test_throws ArgumentError displacement_tangent(m5, [ParameterSeed(frames = [el5 => (; Ay = 1.0)])])
     end
 

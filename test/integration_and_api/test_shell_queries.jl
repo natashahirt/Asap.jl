@@ -37,6 +37,7 @@ using LinearAlgebra
         model = Asap.ShellModel(nodes, shells, [load])
         Asap.process!(model)
         Asap.solve!(model)
+        assert_equilibrium(model)
         
         return model, shells, nodes
     end

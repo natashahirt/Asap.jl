@@ -35,6 +35,7 @@ mutable struct FrameModel{E,L} <: ElementModel
     _factor_key::UInt           # Sparsity-pattern key of `_factorization` (0 = not reusable)
     _parametric_source::Any      # Immutable source-topology references, realized before assembly
     springs::Vector{Spring}      # Model-owned grounded springs, reassembled after every process!
+    _reactions_from::Symbol       # What wrote `reactions`: :linear, :pdelta or :none (`check_equilibrium`)
     
     function FrameModel(nodes::Vector{Node}, elements::Vector{E}, loads::Vector{L}) where {E<:FrameElement, L<:AbstractLoad}
         nnodes = length(nodes)
@@ -64,7 +65,8 @@ mutable struct FrameModel{E,L} <: ElementModel
             false,
             UInt(0),
             nothing,
-            Spring[]
+            Spring[],
+            :none
         )
 
         return structure

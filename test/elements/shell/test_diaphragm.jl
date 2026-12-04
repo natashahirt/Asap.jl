@@ -119,6 +119,7 @@ for floor diaphragm modeling in lateral analysis.
             
             model = ShellModel(all_nodes, diaphragms, loads)
             solve!(model)
+            assert_equilibrium(model)
             
             # Should deflect (out-of-plane is not rigid)
             max_defl = maximum(abs(n.displacement[3]) for n in all_nodes)

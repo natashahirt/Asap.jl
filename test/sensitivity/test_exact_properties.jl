@@ -55,6 +55,7 @@ function _sx_space_frame(load_sets; E = _SX_E, G = _SX_G)
     end
     model = FrameModel(nodes, els, loads)
     solve!(model)
+    assert_equilibrium(model)
     return copy(model.u)
 end
 
@@ -75,6 +76,7 @@ function _sx_cantilever(L, n, P; E = _SX_E, G = _SX_G)
     els = [Element(nodes[i], nodes[i + 1], sec) for i in 1:n]
     model = FrameModel(nodes, els, AbstractLoad[NodeForce(nodes[end], P .* u"N")])
     solve!(model)
+    assert_equilibrium(model)
     return copy(model.u), nodes[end].globalID
 end
 
@@ -96,6 +98,7 @@ function _sx_portal()
                          LineLoad(els[6], [0.0, 0.0, -5e3] .* u"N/m")]
     model = FrameModel(vcat(top, base), els, loads)
     solve!(model)
+    assert_equilibrium(model)
     return copy(model.u), top
 end
 
@@ -111,6 +114,7 @@ function _sx_propped(k; L = 6.0, n = 4, P = -50e3)
     model = FrameModel(nodes, els, AbstractLoad[NodeForce(nodes[n ÷ 2 + 1], [0.0, 0.0, P] .* u"N")])
     k === nothing || add_springs!(model, Spring(nodes[end], [0.0u"N/m", 0.0u"N/m", k * u"N/m"]))
     solve!(model)
+    assert_equilibrium(model)
     return copy(model.u)
 end
 
@@ -157,6 +161,7 @@ end
 function _sx_shell_solve(nodes, shells, loads)
     model = ShellModel(nodes, shells, loads)
     solve!(model)
+    assert_equilibrium(model)
     return model
 end
 

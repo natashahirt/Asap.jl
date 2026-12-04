@@ -100,6 +100,10 @@ function solve_pdelta!(model::FrameModel;
     
     converged = false
     iter = 0
+    # From here on the reactions are P-Δ ones, which `post_process!` writes from S alone,
+    # without K_G·u (Register A-41(f)); `check_equilibrium` refuses them, also when an
+    # iteration throws partway.
+    model._reactions_from = :pdelta
     
     for i in 1:max_iter
         iter = i
@@ -119,6 +123,7 @@ function solve_pdelta!(model::FrameModel;
         
         # Post-process to get new internal forces
         post_process!(model)
+        model._reactions_from = :pdelta
         
         # Check convergence
         du = model.u - u_prev
@@ -183,6 +188,10 @@ function solve_pdelta!(model::Model;
     
     converged = false
     iter = 0
+    # From here on the reactions are P-Δ ones, which `post_process!` writes from S alone,
+    # without K_G·u (Register A-41(f)); `check_equilibrium` refuses them, also when an
+    # iteration throws partway.
+    model._reactions_from = :pdelta
     
     for i in 1:max_iter
         iter = i
@@ -196,6 +205,7 @@ function solve_pdelta!(model::Model;
         model.u[idx] = U
         
         post_process!(model)
+        model._reactions_from = :pdelta
         
         du = model.u - u_prev
         rel_change = norm(du) / max(norm(model.u), 1e-10)

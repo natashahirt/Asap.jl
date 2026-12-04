@@ -131,6 +131,7 @@ end
         # Create and solve model
         model = ShellModel(all_nodes, shells, [load])
         solve!(model)
+        assert_equilibrium(model)
         
         @test model.processed
         @test !isempty(model.u)
@@ -178,6 +179,7 @@ end
             
             model = ShellModel(all_nodes, shells, [load])
             solve!(model)
+            assert_equilibrium(model)
             
             # Find max Z displacement (crown)
             max_w = 0.0
@@ -225,6 +227,7 @@ end
         
         model = ShellModel(all_nodes, shells, [load])
         solve!(model)
+        assert_equilibrium(model)
         
         # Analytical thrust: H = wL²/(8h) per unit depth
         w_line = w_Pa * depth_m  # N/m (line load)

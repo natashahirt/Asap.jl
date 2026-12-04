@@ -85,6 +85,7 @@ function _ls_frame(p)
     ]
     model = Model([b1, b2, b3, t1, t2, t3], [cols; beam1; beam2], loads)
     solve!(model)
+    assert_equilibrium(model)
     return (; model, base = (b1, b2, b3), top = (t1, t2, t3), beam1, beam2, cols, loads)
 end
 
@@ -121,6 +122,7 @@ function _ls_strip(p)
     loads = Asap.AbstractLoad[area, SelfWeight(shells), NodeForce(grid[4, 2], [0.0, 0.0, -300.0]u"N")]
     model = ShellModel(vec(grid), shells, loads)
     solve!(model)
+    assert_equilibrium(model)
     return (; model, grid, shells, area)
 end
 
@@ -148,6 +150,7 @@ function _ls_trib(pr)
     area = AreaLoad(shells, pr * u"Pa"; distribute_to = beams)
     model = Model([c; b; mid], [cols; beams], shells, Asap.AbstractLoad[area])
     solve!(model)
+    assert_equilibrium(model)
     return (; model, area, corners = c, mid, beams)
 end
 
@@ -168,6 +171,7 @@ function _ls_ss_beam(L, A, Ix; w = nothing)
                             Asap.AbstractLoad[LineLoad(e1, [0.0, 0.0, -w]u"N/m"), LineLoad(e2, [0.0, 0.0, -w]u"N/m")]
     model = Model([n1, n2, n3], [e1, e2], loads)
     solve!(model)
+    assert_equilibrium(model)
     return (; model, n2, n3, e1, e2)
 end
 
@@ -252,10 +256,12 @@ end
         ll = LineLoad(el, [0.0, 0.0, -1e3]u"N/m"); nf = NodeForce(n2, [500.0, 0.0, 0.0]u"N")
         m = Model([n1, n2], [el], Asap.AbstractLoad[ll, ll, nf, nf])
         solve!(m)
-        m1 = Model([n1, n2], [el], Asap.AbstractLoad[nf, nf]); solve!(m1)    # NodeForce part alone
+        assert_equilibrium(m)
+        m1 = Model([n1, n2], [el], Asap.AbstractLoad[nf, nf]); solve!(m1); assert_equilibrium(m1)    # NodeForce part alone
         du = displacement_tangent(m, [ParameterSeed(loads = [ll => (0.0, 0.0, 1.0)]),
                                       ParameterSeed(loads = [nf => (1.0, 0.0, 0.0)])])
         solve!(m)
+        assert_equilibrium(m)
         @test isapprox(du[:, 1], (m.u .- m1.u) ./ -1e3; rtol = 1e-12)
         @test isapprox(du[:, 2], m1.u ./ 500.0; rtol = 1e-12)
     end
@@ -300,7 +306,7 @@ end
         for sh in s.shells
             sh.thickness = 0.25
         end
-        process!(s.model); solve!(s.model)
+        process!(s.model); solve!(s.model); assert_equilibrium(s.model)
         err = try
             displacement_tangent(s.model, [ParameterSeed(shells = [sh => (; thickness = 1.0) for sh in s.shells])]); nothing
         catch e
@@ -311,13 +317,13 @@ end
         # either: a thickness seed throws.
         s2 = _ls_strip(_LS_SHELL_P0)
         s2.model.loads[2].pressure = 1.2 * s2.model.loads[2].pressure
-        process!(s2.model); solve!(s2.model)
+        process!(s2.model); solve!(s2.model); assert_equilibrium(s2.model)
         @test_throws ArgumentError displacement_tangent(s2.model,
             [ParameterSeed(shells = [sh => (; thickness = 1.0) for sh in s2.shells])])
         # Rebuilt with SelfWeight at the new thickness it is supported again.
         loads = s.model.loads
         loads[2] = SelfWeight(s.shells)
-        process!(s.model); solve!(s.model)
+        process!(s.model); solve!(s.model); assert_equilibrium(s.model)
         @test displacement_tangent(s.model, [ParameterSeed(shells = [sh => (; thickness = 1.0) for sh in s.shells])]) isa Matrix{Float64}
     end
 
@@ -332,6 +338,7 @@ end
             ll = LineLoad(c1, [-5000.0, 0.0, 0.0]u"N/m")
             m = Model([b1, b2, t1, t2], [c1, c2, bm], Asap.AbstractLoad[ll, NodeForce(t2, [0.0, 0.0, -1e3]u"N")])
             solve!(m)
+            assert_equilibrium(m)
             return (; m, c1, c2, bm, ll)
         end
         Eseed(h) = [ParameterSeed(frames = [h.bm => (; E = 1.0)])]
@@ -339,7 +346,7 @@ end
         # (weights 1, φ, e on x, y, z): (0, 0, −5000) → (1024e, 0, −6024) N/m.
         h = cols()
         h.ll.value = [0.0, 0.0, -5000.0]
-        process!(h.m); solve!(h.m)
+        process!(h.m); solve!(h.m); assert_equilibrium(h.m)
         h.ll.value = [2.718281828459045 * 1024.0, 0.0, -6024.0]
         err = thrown(() -> displacement_tangent(h.m, Eseed(h)))
         @test err isa ArgumentError && occursin("LineLoad", err.msg)
@@ -354,6 +361,7 @@ end
         al = AreaLoad(s.shells[1:2], 1000.0u"Pa")
         ms = ShellModel(s.model.nodes, s.shells, Asap.AbstractLoad[al])
         solve!(ms)
+        assert_equilibrium(ms)
         @test [sh.area for sh in s.shells[3:4]] == [sh.area for sh in s.shells[1:2]]
         al.shells = s.shells[3:4]
         err = thrown(() -> displacement_tangent(ms, [ParameterSeed(shells = [s.shells[1] => (; E = 1.0)])]))
@@ -367,13 +375,14 @@ end
         @test err isa ArgumentError && occursin("model.u", err.msg)
         @test_throws ArgumentError displacement_adjoint(h.m, ones(h.m.nDOFs), Eseed(h))
         solve!(h.m)
+        assert_equilibrium(h.m)
         @test displacement_tangent(h.m, Eseed(h)) isa Matrix{Float64}
         # (5) Each linear path that writes u marks it current: solve!, solve! with
         # reprocess, solve! with a new load set, and update! followed by solve!. Each
         # derivative then matches a freshly built and solved model.
         ref = cols()
         ref.ll.value = [-9000.0, 0.0, 0.0]
-        process!(ref.m); solve!(ref.m)
+        process!(ref.m); solve!(ref.m); assert_equilibrium(ref.m)
         dref = displacement_tangent(ref.m, Eseed(ref))
         for path in (m -> solve!(m; reprocess = true),
                      m -> (update!(m; loads_only = true); solve!(m)),
@@ -381,6 +390,7 @@ end
             h = cols()
             h.ll.value = [-9000.0, 0.0, 0.0]
             path(h.m)
+            assert_equilibrium(h.m)
             @test isapprox(displacement_tangent(h.m, Eseed(h)), dref; rtol = 1e-12)
         end
         s = _ls_strip(_LS_SHELL_P0)
@@ -388,6 +398,7 @@ end
         update!(s.model; loads_only = true)
         @test_throws ArgumentError displacement_tangent(s.model, [ParameterSeed(shells = [s.shells[1] => (; E = 1.0)])])
         solve!(s.model)
+        assert_equilibrium(s.model)
         @test displacement_tangent(s.model, [ParameterSeed(shells = [s.shells[1] => (; E = 1.0)])]) isa Matrix{Float64}
     end
 
@@ -410,6 +421,7 @@ end
         push!(loads, NodeForce(nodes[end], [1e3, 0.0, 0.0]u"N"))
         m = Model(nodes, els, loads)
         solve!(m)
+        assert_equilibrium(m)
         Asap._check_stored_loads(m)
         @test (@allocated Asap._check_stored_loads(m)) <= 64
         t = minimum(@elapsed(Asap._check_stored_loads(m)) for _ in 1:20)
@@ -427,6 +439,7 @@ end
         swb.distribute_to = hb.beams
         mb = Model(hb.model.nodes, hb.model.frame_elements, hb.model.shell_elements, Asap.AbstractLoad[swb])
         solve!(mb)
+        assert_equilibrium(mb)
         err = try
             displacement_tangent(mb, [ParameterSeed(shells = [sh => (; thickness = 1.0) for sh in hb.model.shell_elements])]); nothing
         catch e
@@ -454,11 +467,12 @@ end
         # A thickness seed on a plain AreaLoad shell is fine (pressure is an input).
         m2 = ShellModel(s.model.nodes, s.shells, Asap.AbstractLoad[s.area])
         solve!(m2)
+        assert_equilibrium(m2)
         @test displacement_tangent(m2, [ParameterSeed(shells = [s.shells[1] => (; thickness = 1.0)])]) isa Matrix{Float64}
         # Magnitude seed on a zero-pressure tributary load.
         h0 = _ls_frame(_LS_FRAME_P0)
         h0.loads[4].pressure = 0.0
-        process!(h0.model); solve!(h0.model)
+        process!(h0.model); solve!(h0.model); assert_equilibrium(h0.model)
         err = try
             displacement_tangent(h0.model, [ParameterSeed(loads = [h0.loads[4] => 1.0])]); nothing
         catch e

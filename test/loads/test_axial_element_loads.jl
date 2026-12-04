@@ -33,6 +33,7 @@ end
         ld = PointLoad(e1, 0.25, [P, 0.0, 0.0] .* u"N")
         model = Model([n1, n2, n3], [e1, e2], AbstractLoad[ld])
         solve!(model)
+        assert_equilibrium(model)
 
         @test _axial_at(e2, model, 0.0) ≈ -P / 8 rtol = 1e-9
         @test _axial_at(e2, model, L / 2) ≈ -P / 8 rtol = 1e-9
@@ -52,6 +53,7 @@ end
         e = Element(n1, n2, _AX_SEC)
         model = Model([n1, n2], [e], AbstractLoad[PointLoad(e, 0.25, [P, 0.0, 0.0] .* u"N")])
         solve!(model)
+        assert_equilibrium(model)
         @test _axial_at(e, model, 0.5) ≈ 0.75P rtol = 1e-9
         @test _axial_at(e, model, 3.0) ≈ -0.25P rtol = 1e-9
         @test n1.reaction[1] ≈ -0.75P rtol = 1e-9
@@ -68,6 +70,7 @@ end
         ld = TributaryLoad(e, [0.0, 1.0], [0.0u"m", 1.0u"m"], wmax * u"Pa", (1.0, 0.0, 0.0))
         model = Model([n1, n2], [e], AbstractLoad[ld])
         solve!(model)
+        assert_equilibrium(model)
         @test _axial_at(e, model, 0.0) ≈ 15e3 rtol = 1e-9
         @test _axial_at(e, model, L) ≈ -30e3 rtol = 1e-9
         @test n1.reaction[1] ≈ -15e3 rtol = 1e-9
@@ -83,6 +86,7 @@ end
         ld = TributaryLoad(e1, [0.0, 1.0], [0.0u"m", 1.0u"m"], wmax * u"Pa", (1.0, 0.0, 0.0))
         model = Model([n1, n2, n3], [e1, e2], AbstractLoad[ld])
         solve!(model)
+        assert_equilibrium(model)
         @test _axial_at(e2, model, 0.0) ≈ -15e3 rtol = 1e-9
         @test _axial_at(e1, model, 0.0) ≈ 30e3 rtol = 1e-9
         @test _axial_at(e1, model, L / 2) ≈ -15e3 rtol = 1e-9

@@ -78,10 +78,12 @@ using LinearAlgebra
         )
 
         solve!(model)
+        assert_equilibrium(model)
         @test model.u[n2.globalID[1]] ≈ 1.0e-6
 
         add_springs!(model, Spring(n2, [1.0e9u"N/m", 0.0u"N/m", 0.0u"N/m"]))
         solve!(model)
+        assert_equilibrium(model)
         @test model.u[n2.globalID[1]] ≈ 5.0e-7
     end
     
@@ -163,6 +165,7 @@ using LinearAlgebra
         add_springs!(model, spring)
         
         solve!(model)
+        assert_equilibrium(model)
         
         # Get vertical displacement (Y direction, DOF 2)
         δ_asap = abs(n2.displacement[2])
@@ -213,6 +216,7 @@ using LinearAlgebra
         model_no_spring = Model([n1, n2], [elem], [load])
         planarize!(model_no_spring)
         solve!(model_no_spring)
+        assert_equilibrium(model_no_spring)
         δ_no_spring = abs(n2.displacement[2])
         
         # With spring - reset displacements and create new model
@@ -229,6 +233,7 @@ using LinearAlgebra
         spring = Spring(n2_ws, [0.0u"N/m", k_spring, 0.0u"N/m"])
         add_springs!(model_with_spring, spring)
         solve!(model_with_spring)
+        assert_equilibrium(model_with_spring)
         
         δ_with_spring = abs(n2_ws.displacement[2])
         
@@ -295,6 +300,7 @@ using LinearAlgebra
         add_springs!(model, [spring1, spring2])
         
         solve!(model)
+        assert_equilibrium(model)
         
         δ_y = abs(n2.displacement[2])
         
@@ -364,6 +370,7 @@ using LinearAlgebra
         add_springs!(model, spring)
         
         solve!(model)
+        assert_equilibrium(model)
         
         # Get rotation about Z (DOF 6)
         θ_asap = abs(n2.displacement[6])  # radians
@@ -420,11 +427,13 @@ using LinearAlgebra
             # values_only: new E on one element, same pattern.
             f = stored_spring_frame(T)
             solve!(f.model)
+            assert_equilibrium(f.model)
             factor = f.model._factorization
             f.e1.section = with_E(f.e1.section, 200.0u"GPa")
             update!(f.model; values_only = true)
             S_values = Matrix(f.model.S)
             solve!(f.model)
+            assert_equilibrium(f.model)
             @test f.model._factorization === factor
             @test S_values ≈ processed_S(f.model) rtol = 1e-12
 
@@ -484,12 +493,14 @@ using LinearAlgebra
             add_springs!(model, spring)
             add_springs!(model, spring)
             solve!(model)
+            assert_equilibrium(model)
             @test model.u[n2.globalID[3]] ≈ -1000.0 / (3.75e6 + 1.0e6) rtol = 1e-9
 
             element.section = with_E(section, 200.0u"GPa")
             update!(model; values_only = true)
             add_springs!(model, spring)
             solve!(model)
+            assert_equilibrium(model)
             @test model.u[n2.globalID[3]] ≈ -1000.0 / (7.5e6 + 1.0e6) rtol = 1e-9
         end
     end

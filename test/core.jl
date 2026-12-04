@@ -33,6 +33,7 @@
     model = TrussModel(nodes, elements, loads)
     planarize!(model)
     solve!(model)
+    assert_equilibrium(model)
 
     reactions = model.reactions[model.fixedDOFs]
     reactions2d = reactions[reactions .!= 0]
@@ -78,6 +79,7 @@
     model = Model(nodes, elements, loads)
     planarize!(model)
     solve!(model)
+    assert_equilibrium(model)
 
     reactions_si = model.reactions[model.fixedDOFs]
     reactions_si = reactions_si[reactions_si .!= 0]
@@ -131,6 +133,7 @@
 
     model = TrussModel(nodes, elements, loads)
     solve!(model)
+    assert_equilibrium(model)
 
     reactions_si = model.reactions[model.fixedDOFs]
 
@@ -190,6 +193,7 @@
 
     model = Model(nodes, elements, loads)
     solve!(model)
+    assert_equilibrium(model)
 
     # Collect reactions from fixed nodes in order: n2, n3, n4
     # Each node has 6 DOFs: [Fx, Fy, Fz, Mx, My, Mz]
@@ -260,6 +264,7 @@
     model = Model(nodes, elements, loads)
     planarize!(model)
     solve!(model)
+    assert_equilibrium(model)
 
     d_textbook = [-.2324, -.0024]  # in inches and radians
     d_si = n2.displacement[[2,6]]  # displacement in SI (m, radians), Float64
@@ -280,6 +285,7 @@
     model = Model(nodes, elements, loads)
     planarize!(model)
     solve!(model; reprocess = true)
+    assert_equilibrium(model)
     
     d_textbook = [-0.072630472854641, -0.000605253940455]  # in inches and radians
     d_si = n2.displacement[[2,6]]  # displacement in SI (m, radians), Float64

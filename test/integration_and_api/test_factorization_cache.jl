@@ -19,6 +19,7 @@ using Unitful
     )
 
     solve!(model)
+    assert_equilibrium(model)
     initial_displacement = model.u[n2.globalID[1]]
     initial_factor = model._factorization
     initial_matrix = model.S
@@ -35,6 +36,7 @@ using Unitful
     @test model._factorization_stale
 
     solve!(model)
+    assert_equilibrium(model)
 
     @test !model._factorization_stale
     @test model._factorization === initial_factor
@@ -52,6 +54,7 @@ end
     model = FrameModel([n1, n2, n3], [e1, e2],
                        [NodeForce(n3, [0.0u"N", 0.0u"N", -1000.0u"N"])])
     solve!(model)
+    assert_equilibrium(model)
     @test isempty(stale_frame_elements(model))
 
     e2.section = Section(s.A, s.E, s.G, 30 * s.Ix, s.Iy, s.J)
@@ -83,6 +86,7 @@ end
 
     model, element, n2 = cantilever(1.0e6u"N/m")
     solve!(model)
+    assert_equilibrium(model)
     factor = model._factorization
     matrix = model.S
 
@@ -97,10 +101,12 @@ end
     @test model._factorization === factor
     @test model._factorization_stale
     solve!(model)
+    assert_equilibrium(model)
     @test model._factorization === factor
 
     fresh, _, _ = cantilever(3.0e6u"N/m"; E = 200.0u"GPa")
     solve!(fresh)
+    assert_equilibrium(fresh)
     @test model.u ≈ fresh.u rtol = 1e-10
 end
 
@@ -117,6 +123,7 @@ end
     model = FrameModel([n1, n2], [element],
                        [NodeForce(n2, [0.0u"N", 0.0u"N", -1000.0u"N"])])
     solve!(model)
+    assert_equilibrium(model)
     short = model.u[n2.globalID[3]]
     factor = model._factorization
     matrix = model.S
@@ -128,6 +135,7 @@ end
     @test model._factorization === factor
     @test model._factorization_stale
     solve!(model)
+    assert_equilibrium(model)
     @test model._factorization === factor
     @test abs(model.u[n2.globalID[3]]) > abs(short) * 2
 
@@ -136,5 +144,6 @@ end
     fresh = FrameModel([n1b, n2b], [Element(n1b, n2b, section)],
                        [NodeForce(n2b, [0.0u"N", 0.0u"N", -1000.0u"N"])])
     solve!(fresh)
+    assert_equilibrium(fresh)
     @test model.u ≈ fresh.u rtol = 1e-8
 end
