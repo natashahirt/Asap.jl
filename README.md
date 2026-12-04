@@ -236,7 +236,7 @@ println("Base reaction at corner: ", nodes[1].reaction)
 # Units
 
 Asap's structs and results hold plain `Float64` values in SI units (m, N, Pa, kg, s, rad).
-Unitful is not a dependency of the core. When Unitful is loaded, the `AsapUnitfulExt`
+Unitful is not a dependency of the core (until A-7b it is still loaded transitively through Meshes, so the extension is always active, and the Meshes coordinate adapter `_coord_to_meters` calls it through `Meshes.Unitful`). When Unitful is loaded, the `AsapUnitfulExt`
 extension adds positional constructor methods that take `Unitful` quantities and convert
 each one to SI once, at the boundary. Keyword arguments and seed values take plain SI
 numbers only. Asap defines no units of its own: US units such as `kip` and `ksi` are not

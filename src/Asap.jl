@@ -6,7 +6,7 @@ using LinearAlgebra, SparseArrays
 # SI NUMBERS
 # =============================================================================
 # Every value in Asap is a plain Float64 in SI units (m, N, Pa, kg, s, rad). Unitful is
-# not a dependency of the core: Quantity inputs are converted once, at the boundary, by
+# not a dependency of the core (until A-7b it is still loaded transitively through Meshes): Quantity inputs are converted once, at the boundary, by
 # the `AsapUnitfulExt` extension, which loads only when Unitful is loaded.
 
 """Standard gravity in m/s² (SI), a plain `Float64`: the one value of g in Asap."""
