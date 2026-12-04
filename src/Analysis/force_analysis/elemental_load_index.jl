@@ -15,9 +15,11 @@ shell nodes (`distribute_to = :nodes`) and nodal loads carry no member load.
 Throws when an `AreaLoad` is distributed to frame elements but its tributary loads
 have not been built: the map must hold the loads assembly applied, so recovery
 before `process!` (or of an `AreaLoad` no solve has assembled) is an error, not a
-member with its span load missing. A split built for a geometry that has since
-changed is rebuilt from the load's own shells and beams ([`_tributary_split!`](@ref),
-Register A-36), which throws when the beams moved without being reprocessed. Throws
+member with its span load missing. When the geometry has changed since the split was
+built ([`_tributary_split!`](@ref), Register A-36), a split that a load assembly used
+throws (re-assemble the model first: recovery never replaces the loads the solution
+was computed with); a split only recovery built (a load-case vector's load) is rebuilt
+from the load's own shells and beams. Throws
 also when a tributary load's element is outside `1:length(element_to_loads)`.
 """
 function _push_member_loads!(element_to_loads::Vector{Vector{AbstractLoad}}, load::AreaLoad)

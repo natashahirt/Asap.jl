@@ -600,16 +600,6 @@ function element_deflection_profile(element::AbstractElement,
 end
 
 """
-    _area_load_tributaries!(load::AreaLoad) -> Vector{TributaryLoad}
-
-Member loads an `AreaLoad` with `distribute_to` frame elements puts on those
-elements: the split load assembly uses ([`_tributary_split!`](@ref)), rebuilt when the
-geometry it was built from has changed (Register A-36). The cached loads follow
-`load.pressure` through `AreaLoad`'s `setproperty!`.
-"""
-_area_load_tributaries!(load::AreaLoad) = _tributary_split!(load)
-
-"""
     frame_loads_by_element(model, loads) -> Vector{Vector{AbstractLoad}}
 
 Member loads in `loads`, grouped by frame element in model order
@@ -637,7 +627,7 @@ function frame_loads_by_element(model::Union{FrameModel, Model},
     for load in loads
         if load isa AreaLoad
             load.distribute_to isa Symbol && continue
-            foreach(add!, _area_load_tributaries!(load))
+            foreach(add!, _tributary_split!(load))
         elseif hasproperty(load, :element) && load.element isa FrameElement
             add!(load)
         end

@@ -115,7 +115,7 @@ function populate_load!(model::AbstractModel, load::AreaLoad)
     else
         # Tributary approach: the split is cached with the geometry it was built from
         # and rebuilt whenever that geometry differs (`_tributary_split!`, A-36).
-        split = _tributary_split!(load)
+        split = _tributary_split!(load; assembly = true)
         for trib_load in split
             trib_load.pressure = load.pressure
         end

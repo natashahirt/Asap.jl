@@ -413,4 +413,36 @@ end
         update!(model)
         @test al._tributary_loads === cal
     end
+
+    # Critic of A-36: a length-preserving move. The 8 × 6 bay sheared to a
+    # parallelogram (c3, c4 swung through θ about c2, c1) keeps every beam length;
+    # without update! the assembly used the 8 × 6 split (48 kN) while recovery
+    # silently rebuilt a 44.2 kN one (beam-1 shear jump 13.8 kN against 15 kN
+    # assembled). A split an assembly used is never rebuilt by recovery, and a
+    # rebuild checks each processed beam's axis as well as its length.
+    @testset "sheared bay, lengths kept, no update!: throws (A-36)" begin
+        p, θ = 5000.0, 0.4
+        shear!(c, ctr) = (c[4].position = (6sin(θ), 6cos(θ), 3.0);
+                          c[3].position = (8 + 6sin(θ), 6cos(θ), 3.0);
+                          ctr.position = ((8 + 6sin(θ)) / 2, 3cos(θ), 3.0))
+        model, c, ctr, beams, al = stretch_bay(:frame, 8.0)
+        solve!(model)
+        live = Asap.AbstractLoad[live_on(al, 2000.0)]
+        maxdefl(model, live)
+        shear!(c, ctr)
+        @test length(beams[2]) == beams[2].length          # the length guard alone passes
+        @test_throws ArgumentError get_elemental_loads(model)
+        @test_throws ArgumentError ElementInternalForces(beams[1], model)
+        @test_throws ArgumentError get_elemental_loads(model.loads, 4)
+        @test_throws ArgumentError maxdefl(model, model.loads)
+        @test_throws ArgumentError maxdefl(model, live)       # beams 2, 4 turned
+        # Re-assembled, recovery and reactions agree on the sheared bay.
+        update!(model; geometry = true)
+        solve!(model)
+        emap = get_elemental_loads(model)
+        tot = sum(_a28_trib_resultant(el, emap[el.elementID]) for el in beams)
+        @test tot ≈ p * 48.0 * cos(θ) rtol = 1e-12
+        @test sum(model.reactions[3:6:end]) ≈ tot rtol = 1e-12
+        @test sum(beam_res(beams, live)) ≈ 2000.0 * 48.0 * cos(θ) rtol = 1e-12
+    end
 end
