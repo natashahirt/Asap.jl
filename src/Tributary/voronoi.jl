@@ -5,7 +5,6 @@
 # i.e. its Voronoi cell intersected with the floor.
 
 import DelaunayTriangulation as DT
-import Meshes
 
 """
     VertexTributary
@@ -87,8 +86,9 @@ areas.
 
 # Arguments
 - `vertices`: Column positions (m) as a Vector of NTuple{2, Float64}
-- `floor_boundary`: Floor polygon vertices (Vector of tuples, or a Meshes
-  geometry), either orientation, convex or not. If omitted, the floor is the
+- `floor_boundary`: Floor polygon vertices, a vector of `(x, y)` in m (read by
+  [`_plain_loop`](@ref); with Meshes loaded, also a `Meshes.Ring` or a single-ring
+  `Meshes.Polygon`, through `AsapMeshesExt`), either orientation, convex or not. If omitted, the floor is the
   convex hull of the columns (so every column is on or inside it); this needs
   at least 3 non-collinear columns.
 
@@ -128,7 +128,7 @@ function compute_voronoi_tributaries(
         (n >= 3 ? vertices[DT.get_vertices(DT.convex_hull(vertices))[1:end-1]] : vertices,
          "convex hull of the columns (no floor_boundary given)")
     else
-        (_extract_boundary_points(floor_boundary), "floor boundary")
+        (_plain_loop(floor_boundary, "floor boundary"), "floor boundary")
     end
     all(v -> isfinite(v[1]) && isfinite(v[2]), raw) ||
         throw(ArgumentError("$what has a non-finite vertex coordinate: $raw"))
@@ -491,7 +491,11 @@ function _split_by_line(P::Vector{_Pt}, v::_Pt, u::_Pt, tol::Float64)
     return (L, Rt, tlo, thi)
 end
 
-"""Area centroid of a convex loop (strictly inside it)."""
+"""
+Area centroid of a closed loop, either orientation. The signed fan from `P[1]` sums
+to the exact area and first moment of any simple polygon, convex or not; for a convex
+loop the centroid is strictly inside it. A zero-area loop gives non-finite values.
+"""
 function _poly_centroid(P::Vector{_Pt})
     o = P[1]; A = 0.0; cx = 0.0; cy = 0.0
     for k in 2:(length(P) - 1)
@@ -1189,35 +1193,4 @@ function _drop_repeated_vertices(poly::Vector{NTuple{2,Float64}}, tol::Float64)
         pop!(out)
     end
     return out
-end
-
-"""
-    _extract_boundary_points(boundary) -> Vector{NTuple{2,Float64}}
-
-The floor's single outer ring as (x, y) tuples in meters. Accepted: a vector
-of tuples, a `Meshes.Ring`, or a `Meshes.Polygon` with exactly one ring
-(`Ngon`, `PolyArea`/`Pgon` without holes; the same types in Meshes 0.57 and
-0.60). A polygon with holes is refused: its rings cannot be merged into one
-loop without changing the area, and the tributary clip handles one loop.
-Any other type is refused. Both errors are `ArgumentError`s naming the type. Tuple
-coordinates are plain numbers in m; a `Unitful` quantity is an `ArgumentError`.
-"""
-function _extract_boundary_points(boundary)
-    boundary isa Vector{NTuple{2, Float64}} && return boundary
-    boundary isa Vector{<:Tuple} &&
-        return [(_si_number(p[1], "floor boundary x", "m"), _si_number(p[2], "floor boundary y", "m"))
-                for p in boundary]
-    ring = if boundary isa Meshes.Ring
-        boundary
-    elseif boundary isa Meshes.Polygon
-        rs = Meshes.rings(boundary)
-        length(rs) == 1 ||
-            throw(ArgumentError("floor boundary $(nameof(typeof(boundary))) has $(length(rs) - 1) " *
-                                "inner ring(s) (holes); only a single-ring floor is supported"))
-        only(rs)
-    else
-        throw(ArgumentError("floor boundary of type $(typeof(boundary)) is not supported; pass a " *
-                            "vector of (x, y) tuples, a Meshes.Ring or a single-ring Meshes.Polygon"))
-    end
-    return [_to_2d(v) for v in Meshes.vertices(ring)]
 end

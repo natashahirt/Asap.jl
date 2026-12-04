@@ -3,7 +3,7 @@
 # ============================================================================
 
 """
-    ShellPatch(polygon, section; id=:patch)
+    ShellPatch(vertices, section; id=:patch)
     ShellPatch(cx, cy, c1, c2, section; id=:patch)
     ShellPatch(vertices, center, section, id)
 
@@ -13,14 +13,17 @@ The polygon perimeter becomes **constrained edges** in the Delaunay triangulatio
 ensuring element boundaries align with the patch boundary. Triangles whose centroids
 fall inside the polygon receive `section` instead of the main shell section.
 
-# From Meshes.Ngon (handles any polygon shape, including circular approximations)
+# From polygon vertices (any simple polygon, e.g. a circular approximation)
+`vertices` is a `Vector{NTuple{2,Float64}}` in m, either orientation; `center` is
+its area centroid. With Meshes loaded, `AsapMeshesExt` also accepts a `Meshes.Ngon`,
+converted to these vertices in m.
 ```julia
-using Meshes
-stiff = ShellSection(0.5u"m", 200e9u"Pa", 0.3)
-patch = ShellPatch(
-    Quadrangle(Point(2.75, 2.75), Point(3.25, 2.75),
-               Point(3.25, 3.25), Point(2.75, 3.25)),
-    stiff)
+stiff = ShellSection(0.5, 200e9, 0.3)
+patch = ShellPatch([(2.75, 2.75), (3.25, 2.75), (3.25, 3.25), (2.75, 3.25)], stiff)
+
+using Meshes   # loads AsapMeshesExt
+patch = ShellPatch(Quadrangle(Point(2.75, 2.75), Point(3.25, 2.75),
+                              Point(3.25, 3.25), Point(2.75, 3.25)), stiff)
 ```
 
 # From center + dimensions (rectangular shorthand, in m; Unitful lengths via AsapUnitfulExt)
@@ -51,17 +54,14 @@ struct ShellPatch
     end
 end
 
-# Constructor from Meshes.Ngon — auto-computes centroid via Meshes.centroid
-function ShellPatch(polygon::Meshes.Ngon, section::ShellSection; id::Symbol = :patch)
-    verts = Tuple{Float64, Float64}[]
-    for v in Meshes.vertices(polygon)
-        c = Meshes.coords(v)
-        push!(verts, (_coord_to_meters(c.x), _coord_to_meters(c.y)))
-    end
-    cen = Meshes.centroid(polygon)
-    cc = Meshes.coords(cen)
-    center = (_coord_to_meters(cc.x), _coord_to_meters(cc.y))
-    return ShellPatch(verts, center, section, id)
+# Constructor from polygon vertices (m); the center is the polygon's area centroid
+function ShellPatch(vertices::Vector{NTuple{2, Float64}}, section::ShellSection; id::Symbol = :patch)
+    length(vertices) >= 3 || throw(ArgumentError(
+        "ShellPatch $id needs at least 3 vertices; got $(length(vertices))"))
+    center = _poly_centroid(vertices)
+    all(isfinite, center) || throw(ArgumentError(
+        "ShellPatch $id: the polygon $vertices has zero area or a non-finite vertex, so it has no centroid"))
+    return ShellPatch(vertices, center, section, id)
 end
 
 # Constructor from center + dimensions (rectangular, Float64 in meters)

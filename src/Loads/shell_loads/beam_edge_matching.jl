@@ -10,8 +10,6 @@ Public API: Use `AreaLoad(shells, pressure; distribute_to=beams)` instead.
 Attribution: Part of the ASAP structural analysis framework.
 =#
 
-using Meshes: Point, coords
-
 # =============================================================================
 # Beams along panel edges (Internal)
 # =============================================================================

@@ -4,6 +4,7 @@ using Asap: compute_voronoi_tributaries, VertexTributary
 using Unitful
 using Test
 using Random
+import Meshes   # Meshes floor boundaries: loads AsapMeshesExt
 
 @testset "Voronoi Vertex Tributaries" begin
     
@@ -561,7 +562,7 @@ using Random
     end
 
     @testset "Meshes floor boundary: single ring accepted, holes refused" begin
-        M = Asap.Meshes
+        M = Meshes
         P = isdefined(M, :Pgon) ? M.Pgon : M.PolyArea
         mpts(v) = [M.Point(p...) for p in v]
         cols = [(1.0, 1.0), (9.0, 1.0), (9.0, 7.0), (1.0, 7.0), (5.0, 4.0)]

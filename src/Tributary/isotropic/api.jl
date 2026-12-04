@@ -9,11 +9,13 @@
 Compute tributary polygons using straight skeleton with DCEL data structure.
 
 ## Arguments
-- `vertices::Vector{<:Point}`: Polygon vertices as Meshes.Point objects (any Unitful length - 
-  automatically converted to meters internally)
+- `vertices::Vector{NTuple{2, Float64}}`: Polygon vertices as (x, y) in m. With Meshes
+  loaded, `AsapMeshesExt` also accepts a `Vector` of `Meshes.Point`s (any length unit),
+  converted to m.
 - `weights::Union{Nothing, AbstractVector{<:Real}}`: Optional edge weights (one per edge).
   Higher weight = faster shrink = smaller tributary area. Default `nothing` = all weights 1.0.
-- `holes`: Optional openings, each a vertex loop (`Point`s or `(x, y)` in meters).
+- `holes`: Optional openings, each a vertex loop of `(x, y)` in m (or `Meshes.Point`s, with
+  Meshes loaded).
   A free opening is not a support. The skeleton grows from the supported
   edges only, and each edge's region loses the part inside an opening.
 - `hole_supports`: One flag per hole. `true` is a beam ring: its edges are
@@ -36,7 +38,7 @@ Result `i` is the caller's edge `vertices[i] → vertices[i+1]`, in that
 direction, whichever way the loop winds.
 """
 function get_tributary_polygons_isotropic(
-    vertices::Vector{<:Point};
+    vertices::Vector{NTuple{2, Float64}};
     weights::Union{Nothing, AbstractVector{<:Real}} = nothing,
     holes = nothing,
     hole_supports::Union{Nothing, AbstractVector{Bool}} = nothing
@@ -48,7 +50,7 @@ end
 
 """[`get_tributary_polygons_isotropic`](@ref) on a counterclockwise loop."""
 function _isotropic_ccw(
-    vertices::Vector{<:Point};
+    vertices::Vector{NTuple{2, Float64}};
     weights::Union{Nothing, AbstractVector{<:Real}} = nothing,
     holes = nothing,
     hole_supports::Union{Nothing, AbstractVector{Bool}} = nothing
@@ -56,8 +58,7 @@ function _isotropic_ccw(
     m = length(vertices)  # Original vertex count
     m >= 3 || return TributaryPolygon[]
     
-    # Convert to simple 2D coords in METERS
-    pts_orig = [_to_2d(v) for v in vertices]
+    pts_orig = copy(vertices)
     
     # Ensure CCW orientation (algorithm assumes interior is on LEFT)
     pts_orig = _ensure_ccw(pts_orig)

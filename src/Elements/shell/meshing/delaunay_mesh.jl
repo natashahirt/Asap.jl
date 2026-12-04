@@ -8,8 +8,6 @@ Includes structured mesh generation (T3block) adapted from FinEtools.jl (Petr Kr
 =#
 
 import DelaunayTriangulation as DT
-import Meshes
-import Meshes: SimpleMesh, Point, coords
 import Random: MersenneTwister
 
 # DelaunayTriangulation draws from an RNG during constrained insertion and

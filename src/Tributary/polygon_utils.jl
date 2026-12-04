@@ -6,8 +6,6 @@
 #
 # =============================================================================
 
-import Meshes
-
 """
     is_convex_polygon(vertices) -> Bool
 
@@ -16,13 +14,13 @@ Check if a polygon (given as ordered vertices) is convex.
 Uses the cross-product test: all cross products of consecutive edge pairs
 must have the same sign for a convex polygon. A turn with |sin θ| ≤ 1e-10 is
 collinear; the test is relative, so it does not depend on the length unit.
-Coordinates are plain numbers (m) or `Meshes.Point`s, read in m.
+Coordinates are plain numbers in m. With Meshes loaded, `AsapMeshesExt` also accepts
+a `Vector` of `Meshes.Point`s, converted to m.
 
 # Arguments
 - `vertices`: Vector of coordinates. Accepts multiple formats:
   - Tuples: `[(0.0, 0.0), (1.0, 0.0), ...]`
   - Vectors: `[[0.0, 0.0], [1.0, 0.0], ...]`
-  - Meshes.Point: `[Point(0.0, 0.0), ...]`
   - Any type with `.x` and `.y` fields or `[1]`/`[2]` indexing
 
 # Returns
@@ -85,7 +83,3 @@ _poly_get_y(p::Union{Tuple, AbstractVector}) = _si_number(p[2], "is_convex_polyg
 # Named tuple or struct with .x, .y (fallback)
 _poly_get_x(p) = _si_number(p.x, "is_convex_polygon vertex x", "m")
 _poly_get_y(p) = _si_number(p.y, "is_convex_polygon vertex y", "m")
-
-# Meshes.Point - extract via coords, in m
-_poly_get_x(p::Meshes.Point) = _coord_to_meters(Meshes.coords(p).x)
-_poly_get_y(p::Meshes.Point) = _coord_to_meters(Meshes.coords(p).y)

@@ -12,14 +12,16 @@ inside a strip each stretch of floor runs between two boundary crossings and
 goes to the edges at its ends, split by `weights`.
 
 ## Arguments
-- `vertices::Vector{<:Point}`: Polygon vertices as Meshes.Point objects
+- `vertices::Vector{NTuple{2, Float64}}`: Polygon vertices as (x, y) in m. With Meshes
+  loaded, `AsapMeshesExt` also accepts a `Vector` of `Meshes.Point`s, converted to m.
 - `weights::Union{Nothing, AbstractVector{<:Real}}`: Optional edge weights (one per edge).
   A weight of 0 is an edge of the floor that is not a support: the stretch
   goes wholly to its other end. Both ends unsupported throws. Positive
   weights keep their meaning (a heavier edge takes a smaller share).
 - `axis::AbstractVector{<:Real}`: Direction vector [vx, vy] for load distribution
 - `buffers`: Accepted for compatibility and not used.
-- `holes`: Optional openings, each a vertex loop (`Point`s or `(x, y)` in meters).
+- `holes`: Optional openings, each a vertex loop of `(x, y)` in m (or `Meshes.Point`s, with
+  Meshes loaded).
   An opening edge is not a support: a stretch that ends on an opening goes
   wholly to the edge at its other end. A stretch with an opening at both ends
   has no support along `axis`, and this throws.
@@ -38,7 +40,7 @@ Result `i` is the caller's edge `vertices[i] → vertices[i+1]`, in that
 direction, whichever way the loop winds.
 """
 function get_tributary_polygons_one_way(
-    vertices::Vector{<:Point};
+    vertices::Vector{NTuple{2, Float64}};
     weights::Union{Nothing, AbstractVector{<:Real}} = nothing,
     axis::AbstractVector{<:Real},
     buffers::Union{Nothing, TributaryBuffers} = nothing,
@@ -52,7 +54,7 @@ end
 
 """[`get_tributary_polygons_one_way`](@ref) on a counterclockwise loop."""
 function _one_way_ccw(
-    vertices::Vector{<:Point};
+    vertices::Vector{NTuple{2, Float64}};
     weights::Union{Nothing, AbstractVector{<:Real}} = nothing,
     axis::AbstractVector{<:Real},
     holes = nothing,
@@ -61,9 +63,9 @@ function _one_way_ccw(
     m = length(vertices)
     m >= 3 || return TributaryPolygon[]
     
-    # Convert to 2D coords and ensure CCW. Weights follow the edges, so a
-    # reversal has to move each weight onto the edge it belongs to.
-    pts_orig = [_to_2d(v) for v in vertices]
+    # Ensure CCW. Weights follow the edges, so a reversal has to move each
+    # weight onto the edge it belongs to.
+    pts_orig = copy(vertices)
     pts_orig, weights = _ccw_loop_weights(pts_orig, weights)
     hole_loops, hole_is_support = _supported_holes(holes, hole_supports)
     
@@ -239,7 +241,7 @@ function _supported_holes(holes, hole_supports)
     given = hole_supports === nothing ? falses(n) : collect(Bool, hole_supports)
     length(given) == n || error("hole_supports must have one entry per hole (got $(length(given)) for $n)")
     for (h, flag) in zip(holes, given)
-        loop = _span_loop(h)
+        loop = _span_loop(h, "hole")
         length(loop) < 3 && continue
         push!(loops, loop)
         push!(flags, flag)

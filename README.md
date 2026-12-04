@@ -30,7 +30,7 @@ This is an extended fork of the [original Asap.jl](https://github.com/keithjlee/
 - **Tributary areas** - Straight skeleton and Voronoi algorithms for load distribution
 - **Area loads** - Unified surface pressure API for shells
 - **Shell queries** - Spatial queries and region integration for design strips
-- **Plain SI core** - Every value is a `Float64` in SI units; Unitful inputs convert once through an optional extension (see [Units](#units))
+- **Plain SI core** - Every value is a `Float64` in SI units and every geometric input is plain coordinates; Unitful and Meshes.jl inputs convert once through optional extensions (see [Units](#units))
 
 ### Installation
 
@@ -236,11 +236,20 @@ println("Base reaction at corner: ", nodes[1].reaction)
 # Units
 
 Asap's structs and results hold plain `Float64` values in SI units (m, N, Pa, kg, s, rad).
-Unitful is not a dependency of the core (until A-7b it is still loaded transitively through Meshes, so the extension is always active, and the Meshes coordinate adapter `_coord_to_meters` calls it through `Meshes.Unitful`). When Unitful is loaded, the `AsapUnitfulExt`
-extension adds positional constructor methods that take `Unitful` quantities and convert
-each one to SI once, at the boundary. Keyword arguments and seed values take plain SI
-numbers only. Asap defines no units of its own: US units such as `kip` and `ksi` are not
-part of Asap.
+Geometric inputs are plain coordinates: points as `NTuple{2,Float64}` or
+`NTuple{3,Float64}` in m, triangles as index triples. Neither Unitful nor Meshes.jl is a
+dependency of the core; both are weak dependencies, and `using Asap` alone loads neither.
+
+- When Unitful is loaded, the `AsapUnitfulExt` extension adds positional constructor
+  methods that take `Unitful` quantities and convert each one to SI once, at the boundary.
+- When Meshes is loaded (which loads Unitful too), the `AsapMeshesExt` extension adds
+  methods that take Meshes inputs (`Point`s, `Ring`, `Polygon`/`Ngon`, `SimpleMesh`),
+  read their coordinates in m (any length unit), and call the plain-coordinate method.
+  The results are those of the plain call. Tributary, span and convexity inputs are read
+  in plan (x, y; any z is dropped); a 2D `SimpleMesh` lies at z = 0.
+
+Keyword arguments and seed values take plain SI numbers only. Asap defines no units of
+its own: US units such as `kip` and `ksi` are not part of Asap.
 
 ```julia
 using Asap
@@ -532,7 +541,10 @@ drop_section = ShellSection(0.30u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
 # From center + dimensions (rectangular shorthand)
 patch = ShellPatch(3.0u"m", 3.0u"m", 1.0u"m", 1.0u"m", drop_section)
 
-# From a Meshes.jl polygon (any shape)
+# From polygon vertices in m (any simple polygon); the center is its area centroid
+patch = ShellPatch([(2.5, 2.5), (3.5, 2.5), (3.5, 3.5), (2.5, 3.5)], drop_section)
+
+# From a Meshes.jl polygon (loads AsapMeshesExt; read in m, then the method above)
 using Meshes
 patch = ShellPatch(
     Quadrangle(Point(2.5, 2.5), Point(3.5, 2.5),
@@ -574,7 +586,7 @@ For shells with custom geometry (vaults, domes, imported meshes), Asap provides 
 | Input Format | Function Signature |
 |--------------|-------------------|
 | Raw points + triangles | `Shell(points, triangles, section, supports)` |
-| Meshes.jl SimpleMesh | `Shell(mesh, section, supports)` |
+| Meshes.jl SimpleMesh (with Meshes loaded) | `Shell(mesh, section, supports)` |
 | DelaunayTriangulation | `Shell(tri, section, supports)` |
 
 All three share the same support options and produce the same shell elements.
@@ -615,10 +627,13 @@ shells = Shell(points, triangles, section, :none)    # all free
 
 ### 2. Meshes.jl SimpleMesh
 
-For integration with the Julia geometry ecosystem (GeoIO, MeshIO, etc.):
+For integration with the Julia geometry ecosystem (GeoIO, MeshIO, etc.). This method
+is in the `AsapMeshesExt` extension, which loads with Meshes: it reads the vertices in m
+(a 2D mesh lies at z = 0) and the triangles as index triples, then calls
+`Shell(points, triangles, section, supports)`. Every mesh element must be a triangle.
 
 ```julia
-using Meshes
+using Meshes   # loads AsapMeshesExt
 
 # Create mesh from points + connectivity
 pts = [Point(0.0, 0.0, 0.0), Point(1.0, 0.0, 0.0), ...]
@@ -1385,18 +1400,17 @@ Asap includes algorithms for computing tributary areas—essential for distribut
 
 ## Straight Skeleton (Isotropic)
 
-For two-way slab behavior:
+For two-way slab behavior. Polygons are `Vector{NTuple{2,Float64}}` in m (with Meshes
+loaded, a vector of `Meshes.Point`s is also accepted, through `AsapMeshesExt`):
 
 ```julia
-using Meshes
-
-vertices = [Point(0,0), Point(4,0), Point(4,3), Point(0,3)]
-tributaries = get_tributary_polygons(vertices)
+slab = [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)]
+tributaries = get_tributary_polygons(slab)
 
 # Each edge gets a TributaryPolygon with parametric coordinates
-for trib in tributaries
+for (i, trib) in enumerate(tributaries)
     area = trib.area
-    coords = vertices(trib)  # Absolute coordinates
+    pts = vertices(trib, slab[i], slab[mod1(i + 1, 4)])  # absolute coordinates (m)
 end
 ```
 
@@ -1405,7 +1419,7 @@ end
 For one-way slabs with specified span direction:
 
 ```julia
-tributaries = get_tributary_polygons(vertices; axis=[1.0, 0.0])  # Span in X
+tributaries = get_tributary_polygons(slab; axis=[1.0, 0.0])  # Span in X
 ```
 
 ## Voronoi Tributaries
@@ -1413,13 +1427,15 @@ tributaries = get_tributary_polygons(vertices; axis=[1.0, 0.0])  # Span in X
 For column tributary areas:
 
 ```julia
-column_tribs = compute_voronoi_tributaries(floor_polygon, column_points)
+columns = [(1.0, 1.0), (3.0, 1.0), (2.0, 2.5)]   # (x, y) in m
+column_tribs = compute_voronoi_tributaries(columns; floor_boundary = slab)
 ```
 
 ## Span Calculations
 
 ```julia
-span_info = get_polygon_span(vertices)
+span_x = get_polygon_span(slab; axis = [1.0, 0.0])   # longest segment along x (m)
+span_info = SpanInfo(slab)
 Ln = short_span(span_info)
 Ll = long_span(span_info)
 ```
@@ -1434,7 +1450,7 @@ Ll = long_span(span_info)
 
 **Shell Buckling**: The shell geometric stiffness implementation follows classical plate theory (Cook et al., Przemieniecki). The [FEniCSx-Shells](https://github.com/FEniCS-Shells/fenicsx-shells) nonlinear Naghdi demo was a helpful reference for understanding shell strain measures.
 
-**Dependencies**: This package builds on [Meshes.jl](https://github.com/JuliaGeometry/Meshes.jl) and [DelaunayTriangulation.jl](https://github.com/DanielVandH/DelaunayTriangulation.jl); [Unitful.jl](https://github.com/PainterQubits/Unitful.jl) is an optional (weak) dependency that activates the `AsapUnitfulExt` extension.
+**Dependencies**: This package builds on [DelaunayTriangulation.jl](https://github.com/DanielVandH/DelaunayTriangulation.jl). [Unitful.jl](https://github.com/PainterQubits/Unitful.jl) and [Meshes.jl](https://github.com/JuliaGeometry/Meshes.jl) are optional (weak) dependencies that activate the `AsapUnitfulExt` and `AsapMeshesExt` extensions; [ForwardDiff.jl](https://github.com/JuliaDiff/ForwardDiff.jl) activates `AsapForwardDiffExt`.
 
 ---
 

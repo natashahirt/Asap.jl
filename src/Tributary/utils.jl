@@ -1,6 +1,7 @@
 # Tributary Area Types and Utilities
-
-import Meshes: Point, coords
+#
+# Every entry point takes plain coordinates: a polygon is a `Vector{NTuple{2,Float64}}`
+# of (x, y) in m. Meshes inputs are converted to that form by `AsapMeshesExt`.
 
 # =============================================================================
 # Reusable Buffer for Tributary Computation (reduces GC pressure)
@@ -406,11 +407,28 @@ function vertices(trib::TributaryPolygon, beam_start::NTuple{2,Float64},
             for (s, d) in zip(trib.s, trib.d)]
 end
 
-"""Convert Meshes.Point to (x,y) tuple in meters."""
-function _to_2d(p::Point)
-    c = coords(p)
-    (_coord_to_meters(c.x), _coord_to_meters(c.y))
-end
+"""
+    _plain_loop(loop, what) -> Vector{NTuple{2,Float64}}
+
+A vertex loop read as a new vector of plain `(x, y)` tuples in m. This is the one
+reader of the loops that arrive through keywords (`holes`, `floor_boundary`); the
+Meshes entry methods in `AsapMeshesExt` use it too. Core methods take a vector of
+`(x, y)` tuples or vectors of plain numbers (SI; a `Unitful` quantity is refused).
+`AsapMeshesExt` adds `Meshes.Point` vertices, a `Meshes.Ring` and a single-ring
+`Meshes.Polygon`. Any other type is an `ArgumentError` naming `what`.
+"""
+_plain_loop(loop::AbstractVector, what) = NTuple{2, Float64}[_plain_xy(p, what) for p in loop]
+_plain_loop(loop, what) = throw(ArgumentError(
+    "$what of type $(typeof(loop)) is not supported; pass a vector of (x, y) tuples in m. " *
+    "Meshes points, a Meshes.Ring or a single-ring Meshes.Polygon are read by AsapMeshesExt, " *
+    "which loads with Meshes."))
+
+"""One vertex of a [`_plain_loop`](@ref) as `(x, y)` in m."""
+_plain_xy(p::Union{Tuple, AbstractVector}, what) =
+    (_si_number(p[1], "$what vertex x", "m"), _si_number(p[2], "$what vertex y", "m"))
+_plain_xy(p, what) = throw(ArgumentError(
+    "$what vertex of type $(typeof(p)) is not supported; pass (x, y) in m. A Meshes.Point is " *
+    "read by AsapMeshesExt, which loads with Meshes."))
 
 """Convert absolute vertices to parametric (s,d) relative to beam."""
 function _to_parametric(abs_verts::Vector{NTuple{2,Float64}}, beam_start::NTuple{2,Float64},
@@ -831,8 +849,7 @@ outline edges and keep their place.
 """
 function _in_caller_orientation(compute, vertices::AbstractVector, weights)
     m = length(vertices)
-    pts = [_to_2d(v) for v in vertices]
-    (m < 3 || _is_ccw(pts)) && return compute(vertices, weights)
+    (m < 3 || _is_ccw(vertices)) && return compute(vertices, weights)
     caller_edge(i) = i < m ? m - i : m
     rev_weights = weights === nothing ? nothing :
         [weights[caller_edge(i)] for i in 1:m]
