@@ -13,7 +13,7 @@ Interior beams that appear in multiple panels get combined load.
 function _shell_panels_to_tributary_loads(
     panels::Vector{Vector{S}},
     beams::Vector{<:FrameElement},
-    pressure::Quantity;
+    pressure::Real;
     axis::Union{Nothing, Vector{Float64}} = nothing,
     direction::NTuple{3, Float64} = (0.0, 0.0, -1.0),
     tol::Float64 = 1e-6
@@ -46,8 +46,8 @@ function _shell_panels_to_tributary_loads(
     # Zero-load beams get a flat zero profile
     loads = TributaryLoad[]
     for ld in combined
-        if maximum(ld._widths_m; init = 0.0) < 1e-9
-            push!(loads, TributaryLoad(ld.element, [0.0, 1.0], [0.0u"m", 0.0u"m"], pressure, direction))
+        if maximum(ld.widths; init = 0.0) < 1e-9
+            push!(loads, TributaryLoad(ld.element, [0.0, 1.0], [0.0, 0.0], pressure, direction))
         else
             push!(loads, ld)
         end

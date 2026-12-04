@@ -30,7 +30,7 @@ using Unitful
     trib_load = TributaryLoad(e, positions, widths, pressure, direction)
     
     @test trib_load.positions == [0.0, 1.0]
-    @test trib_load.widths == [1.0u"m", 1.0u"m"]
+    @test trib_load.widths == [1.0, 1.0]
     @test intensities(trib_load) ≈ [1000.0, 1000.0]
 
     # Solve with TributaryLoad

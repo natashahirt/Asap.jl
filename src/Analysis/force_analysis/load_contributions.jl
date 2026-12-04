@@ -119,9 +119,9 @@ function accumulate_force!(load::LineLoad,
 
     L = ep.L
 
-    v1 = ustrip(u"N/m", load.value[1])
-    v2 = ustrip(u"N/m", load.value[2])
-    v3 = ustrip(u"N/m", load.value[3])
+    v1 = load.value[1]
+    v2 = load.value[2]
+    v3 = load.value[3]
     wx, wy, wz = _rotate_to_local(ep.Rv, v1, v2, v3)
 
     @inbounds for (j, x) in enumerate(xvals)
@@ -153,9 +153,9 @@ function accumulate_force!(load::PointLoad,
     L = ep.L
     frac = load.position
 
-    v1 = ustrip(u"N", load.value[1])
-    v2 = ustrip(u"N", load.value[2])
-    v3 = ustrip(u"N", load.value[3])
+    v1 = load.value[1]
+    v2 = load.value[2]
+    v3 = load.value[3]
     px, py, pz = _rotate_to_local(ep.Rv, v1, v2, v3)
 
     @inbounds for (j, x) in enumerate(xvals)
@@ -190,7 +190,7 @@ function accumulate_force!(load::GravityLoad,
 
     ρ = element.section.ρ
     A = element.section.A
-    g = ustrip(u"m/s^2", load.factor)
+    g = load.factor
     w_mag = ρ * A * g
 
     wx, wy, wz = _rotate_to_local(ep.Rv, 0.0, 0.0, -w_mag)

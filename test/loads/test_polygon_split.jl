@@ -31,7 +31,7 @@ function _load_area(ld)
     L = hypot(p2[1] - p1[1], p2[2] - p1[2])
     integ = 0.0
     p = ld.positions
-    w = ld._widths_m
+    w = ld.widths
     for i in 1:(length(p) - 1)
         integ += 0.5 * (w[i] + w[i + 1]) * (p[i + 1] - p[i])
     end
@@ -45,7 +45,7 @@ function _joist_share(corners, joist_ends)
     n = length(corners)
     edges = [_split_beam(corners[i]..., corners[mod1(i + 1, n)]..., Symbol(:e, i)) for i in 1:n]
     tls = Asap._shell_to_tributary_loads_with_interior(
-        corners, [edges; joist], [joist], 1.0u"Pa";
+        corners, [edges; joist], [joist], 1.0;
         axis = [0.0, 1.0], direction = (0.0, 0.0, -1.0), tol = 1e-4)
     joist_area = sum(_load_area, filter(t -> t.element === joist, tls); init = 0.0)
     return (subs = subs, joist_area = joist_area, total = sum(_load_area, tls))
@@ -88,12 +88,12 @@ function _hex_frame()
 end
 
 _tribs(poly, beams, interior; kw...) =
-    Asap._shell_to_tributary_loads_with_interior(poly, beams, interior, 1.0u"Pa"; kw...)
+    Asap._shell_to_tributary_loads_with_interior(poly, beams, interior, 1.0; kw...)
 _of(tls, el) = only(filter(t -> t.element === el, tls))
 _total(tls) = sum(_load_area, tls; init = 0.0)
 """Left and right width at `s` on `t`'s beam."""
-_w(t, s) = (Asap._profile_limit(t.positions, t._widths_m, s, true),
-            Asap._profile_limit(t.positions, t._widths_m, s, false))
+_w(t, s) = (Asap._profile_limit(t.positions, t.widths, s, true),
+            Asap._profile_limit(t.positions, t.widths, s, false))
 
 @testset "A-24: joist ends on outline vertices split the panel" begin
     _, edges, mid = _hex_frame()
@@ -108,7 +108,7 @@ _w(t, s) = (Asap._profile_limit(t.positions, t._widths_m, s, true),
         for el in [edges; mid]
             h, r = _of(hex, el), _of(rect, el)
             @test h.positions ≈ r.positions atol = 1e-12
-            @test h._widths_m ≈ r._widths_m atol = 1e-12
+            @test h.widths ≈ r.widths atol = 1e-12
         end
         # Σ over beams of ∫ width ds = panel area (pressure 1 Pa).
         @test _total(hex) ≈ 24.0 atol = 1e-9
@@ -121,7 +121,7 @@ _w(t, s) = (Asap._profile_limit(t.positions, t._widths_m, s, true),
     tri(a, b, c) = Asap.ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2)
     shells = [tri(n[1], n[2], m[1]), tri(n[2], n[5], m[1]), tri(n[5], n[6], m[1]), tri(n[6], n[1], m[1]),
               tri(n[2], n[3], m[2]), tri(n[3], n[4], m[2]), tri(n[4], n[5], m[2]), tri(n[5], n[2], m[2])]
-    tls = Asap._shell_to_tributary_loads(shells, [edges; mid], 1.0u"Pa"; interior_beams = [mid])
+    tls = Asap._shell_to_tributary_loads(shells, [edges; mid], 1.0; interior_beams = [mid])
     @test _load_area(_of(tls, mid)) ≈ 7.5 atol = 1e-9
     @test _total(tls) ≈ 24.0 atol = 1e-9
 end
@@ -139,7 +139,7 @@ end
 #   1.5 m from each side, uniform 3 m; ∫ = 12 m².
 @testset "A-24: 6 × 4 m panel split by a mid joist, closed form" begin
     _, edges, mid = _hex_frame()
-    w(t, s) = Asap._interpolate_depth(s, t.positions, t._widths_m)
+    w(t, s) = Asap._interpolate_depth(s, t.positions, t.widths)
 
     two = _tribs(_HEX, [edges; mid], [mid])
     j = _of(two, mid)
@@ -158,10 +158,10 @@ end
     @test _total(two) ≈ 24.0 atol = 1e-12
 
     one = _tribs(_HEX, [edges; mid], [mid]; axis = [1.0, 0.0])
-    @test _of(one, mid)._widths_m ≈ [3.0, 3.0] atol = 1e-12
+    @test _of(one, mid).widths ≈ [3.0, 3.0] atol = 1e-12
     @test _load_area(_of(one, mid)) ≈ 12.0 atol = 1e-12
     for e in edges[[3, 6]]
-        @test _of(one, e)._widths_m ≈ [1.5, 1.5] atol = 1e-12
+        @test _of(one, e).widths ≈ [1.5, 1.5] atol = 1e-12
     end
     for e in edges[[1, 2, 4, 5]]
         @test _load_area(_of(one, e)) ≈ 0.0 atol = 1e-12
@@ -343,7 +343,7 @@ end
 
 """Load centroid along `t`'s beam, mapped by `f(s)` (exact for linear w and f)."""
 function _centroid(t, f)
-    s, w = t.positions, t._widths_m
+    s, w = t.positions, t.widths
     num, den = 0.0, 0.0
     for i in 1:(length(s) - 1)
         h = s[i + 1] - s[i]

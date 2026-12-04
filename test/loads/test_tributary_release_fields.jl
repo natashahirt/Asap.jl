@@ -53,7 +53,7 @@ _tr_rel_err(a, b) = maximum(abs.(a .- b)) / max(maximum(abs.(b)), 1e-9)
                 append!(nodes, [g1, g2])
                 append!(els, [Element(g1, n1, _TR_COL), Element(g2, n2, _TR_COL)])
             end
-            Lel = ustrip(u"m", el.length)
+            Lel = el.length
             # The same total load per unit element length in both models.
             ld = kind === :line ?
                 LineLoad(el, [0.0u"N/m", 0.0u"N/m", -_TR_W * u"N/m"]) :

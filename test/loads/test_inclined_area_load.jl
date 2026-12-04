@@ -41,7 +41,7 @@ function _a31_resultant(t)
 end
 
 """A beam's profile in local coordinates: (distance from its start node in m, depth in m)."""
-_a31_profile(t) = (t.positions .* _a31_length(t.element), copy(t._widths_m))
+_a31_profile(t) = (t.positions .* _a31_length(t.element), copy(t.widths))
 
 """
 Largest depth difference (m) of two piecewise-linear profiles over one beam. Both are
@@ -136,13 +136,13 @@ const _A31_ROOF = [(0.0, 0.0, 0.0), (8.0, 0.0, 4.0), (8.0, 6.0, 4.0), (0.0, 6.0,
         _, al3, _, _ = _a31_panel(lvl(3.0); pressure = p)
         t0, t3 = Asap._tributary_split!(al0), Asap._tributary_split!(al3)
         @test [t.positions for t in t0] == [t.positions for t in t3]
-        @test [t._widths_m for t in t0] == [t._widths_m for t in t3]
+        @test [t.widths for t in t0] == [t.widths for t in t3]
         _, _, _, shells3 = _a31_panel(lvl(3.0); pressure = p)
         cb = [_a31_node(q) for q in lvl(2.7)]
         beams_below = [Element(cb[i], cb[mod1(i + 1, 4)], _A31_SEC) for i in 1:4]
-        tb = Asap._shell_to_tributary_loads(shells3, beams_below, p * u"Pa")
+        tb = Asap._shell_to_tributary_loads(shells3, beams_below, p)
         @test [t.positions for t in tb] == [t.positions for t in t0]
-        @test [t._widths_m for t in tb] == [t._widths_m for t in t0]
+        @test [t.widths for t in tb] == [t.widths for t in t0]
         @test sum(_a31_resultant, t0) ≈ p * 48.0 rtol = 1e-12
     end
 
@@ -167,13 +167,13 @@ const _A31_ROOF = [(0.0, 0.0, 0.0), (8.0, 0.0, 4.0), (8.0, 6.0, 4.0), (0.0, 6.0,
         tri(x, y, z) = ShellTri3((x, y, z), 0.2u"m", 30e9u"Pa", 0.2)
         gable = [tri(a, b, dd), tri(a, dd, e), tri(b, cc, f), tri(b, f, dd)]
         edge = [Element(a, cc, _A31_SEC), Element(cc, f, _A31_SEC), Element(f, e, _A31_SEC), Element(e, a, _A31_SEC)]
-        @test_throws ArgumentError Asap._shell_to_tributary_loads(gable, edge, p * u"Pa")
+        @test_throws ArgumentError Asap._shell_to_tributary_loads(gable, edge, p)
         # A one-way plan axis has no defined direction in an inclined plane.
         @test_throws ArgumentError _a31_panel(_A31_ROOF; pressure = p, axis = (1.0, 0.0))[1] |> solve!
         # A beam off the inclined slab's plane.
         _, _, beams, shells = _a31_panel(_A31_ROOF; pressure = p)
         low = [_a31_node((q[1], q[2], q[3] - 0.3)) for q in _A31_ROOF]
         off = [Element(low[i], low[mod1(i + 1, 4)], _A31_SEC) for i in 1:4]
-        @test_throws ArgumentError Asap._shell_to_tributary_loads(shells, off, p * u"Pa")
+        @test_throws ArgumentError Asap._shell_to_tributary_loads(shells, off, p)
     end
 end

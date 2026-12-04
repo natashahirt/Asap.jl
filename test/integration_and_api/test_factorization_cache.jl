@@ -77,7 +77,7 @@ end
         model = FrameModel([n1, n2], [element],
                            [NodeForce(n2, [0.0u"N", 0.0u"N", -1000.0u"N"])])
         process!(model)
-        add_springs!(model, [Spring(n2; kz = k)])
+        add_springs!(model, [Spring(n2, [0.0u"N/m", 0.0u"N/m", k])])
         return model, element, n2
     end
 
@@ -88,7 +88,7 @@ end
 
     s = element.section
     element.section = Section(s.A, 2 * s.E, s.G, s.Ix, s.Iy, s.J, s.ρ; Ay = s.Ay, Az = s.Az)
-    stiffer = Spring(n2; kz = 3.0e6u"N/m")
+    stiffer = Spring(n2, [0.0u"N/m", 0.0u"N/m", 3.0e6u"N/m"])
     empty!(model.springs)
     update!(model; values_only = true)
     add_springs!(model, [stiffer])

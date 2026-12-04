@@ -54,11 +54,11 @@ _ft_fd(f, p; rel = _FT_FD_STEP) = (h = rel * abs(p); (f(p + h) .- f(p - h)) ./ (
 @testset "condense_floor derivative dS/dp" begin
     α0, t0 = 2.0, 0.2
     fc, shells, grid = _ft_floor(α = α0)
-    seeds = [ParameterSeed(shells = [s => (; thickness = 1.0u"m") for s in shells]),       # t
+    seeds = [ParameterSeed(shells = [s => (; thickness = 1.0) for s in shells]),       # t
              ParameterSeed(factor = 1.0),                                              # α
-             ParameterSeed(nodes = [grid[i, j] => ((i - 1) / 3, 0.0, 0.0) .* u"m"
+             ParameterSeed(nodes = [grid[i, j] => ((i - 1) / 3, 0.0, 0.0)
                                     for i in 1:4, j in 1:3]),                          # Lx
-             ParameterSeed(nodes = [grid[2, 2] => (0.0, 1.0, 0.0) .* u"m"])]                   # interior y
+             ParameterSeed(nodes = [grid[2, 2] => (0.0, 1.0, 0.0)])]                   # interior y
     dS = condense_floor_tangent(fc, shells, seeds)
 
     @testset "closed forms" begin
@@ -84,18 +84,18 @@ _ft_fd(f, p; rel = _FT_FD_STEP) = (h = rel * abs(p); (f(p + h) .- f(p - h)) ./ (
         αs = 0.35
         fcs, shs, gs = _ft_floor(α = αs, scaled = true)
         @test fcs.factor == αs && fcs.F_factor == 1.0                                  # really a scaled fc
-        sds = [ParameterSeed(shells = [s => (; thickness = 1.0u"m") for s in shs]),
+        sds = [ParameterSeed(shells = [s => (; thickness = 1.0) for s in shs]),
                ParameterSeed(factor = 1.0),
-               ParameterSeed(nodes = [gs[i, j] => ((i - 1) / 3, 0.0, 0.0) .* u"m" for i in 1:4, j in 1:3]),
-               ParameterSeed(nodes = [gs[2, 2] => (0.0, 1.0, 0.0) .* u"m"])]
+               ParameterSeed(nodes = [gs[i, j] => ((i - 1) / 3, 0.0, 0.0) for i in 1:4, j in 1:3]),
+               ParameterSeed(nodes = [gs[2, 2] => (0.0, 1.0, 0.0)])]
         dSs = condense_floor_tangent(fcs, shs, sds)
         @test isapprox(dSs[1], fcs.S ./ t0; rtol = _FT_CF_RTOL)
         @test isapprox(dSs[2], _ft_floor(α = 1.0)[1].S; rtol = _FT_CF_RTOL)
         fcd, shd, gd = _ft_floor(α = αs)                                               # direct condensation at α
-        sdd = [ParameterSeed(shells = [s => (; thickness = 1.0u"m") for s in shd]),
+        sdd = [ParameterSeed(shells = [s => (; thickness = 1.0) for s in shd]),
                ParameterSeed(factor = 1.0),
-               ParameterSeed(nodes = [gd[i, j] => ((i - 1) / 3, 0.0, 0.0) .* u"m" for i in 1:4, j in 1:3]),
-               ParameterSeed(nodes = [gd[2, 2] => (0.0, 1.0, 0.0) .* u"m"])]
+               ParameterSeed(nodes = [gd[i, j] => ((i - 1) / 3, 0.0, 0.0) for i in 1:4, j in 1:3]),
+               ParameterSeed(nodes = [gd[2, 2] => (0.0, 1.0, 0.0)])]
         dSd = condense_floor_tangent(fcd, shd, sdd)
         for j in 1:4
             @test isapprox(dSs[j], dSd[j]; rtol = _FT_CF_RTOL)
@@ -111,17 +111,17 @@ _ft_fd(f, p; rel = _FT_FD_STEP) = (h = rel * abs(p); (f(p + h) .- f(p - h)) ./ (
 
     @testset "errors" begin
         # Out-of-plane move of a horizontal floor.
-        @test_throws ArgumentError condense_floor_tangent(fc, shells, [ParameterSeed(nodes = [grid[2, 2] => (0.0, 0.0, 1.0) .* u"m"])])
+        @test_throws ArgumentError condense_floor_tangent(fc, shells, [ParameterSeed(nodes = [grid[2, 2] => (0.0, 0.0, 1.0)])])
         # Coordinate seed on a tilted floor (in-plane axes move with the nodes).
         fct, sht, gt = _ft_floor(z = 0.5)
-        @test_throws ArgumentError condense_floor_tangent(fct, sht, [ParameterSeed(nodes = [gt[2, 2] => (0.0, 1.0, 0.0) .* u"m"])])
+        @test_throws ArgumentError condense_floor_tangent(fct, sht, [ParameterSeed(nodes = [gt[2, 2] => (0.0, 1.0, 0.0)])])
         @test condense_floor_tangent(fct, sht, [ParameterSeed(factor = 1.0)])[1] isa Matrix{Float64}
         # A seed on an element outside the floor; a frame seed.
         other = _ft_floor()[2]
-        @test_throws ArgumentError condense_floor_tangent(fc, shells, [ParameterSeed(shells = [other[1] => (; E = 1.0u"Pa")])])
+        @test_throws ArgumentError condense_floor_tangent(fc, shells, [ParameterSeed(shells = [other[1] => (; E = 1.0)])])
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :free); n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
         el = Element(n1, n2, Section(0.01u"m^2", 2e11u"Pa", 8e10u"Pa", 1e-5u"m^4", 1e-5u"m^4", 1e-5u"m^4"))
-        @test_throws ArgumentError condense_floor_tangent(fc, shells, [ParameterSeed(frames = [el => (; E = 1.0u"Pa")])])
+        @test_throws ArgumentError condense_floor_tangent(fc, shells, [ParameterSeed(frames = [el => (; E = 1.0)])])
         # `fc` no longer matches the elements (geometry changed after condensing).
         grid[2, 2].position = (grid[2, 2].position[1], 1.1, grid[2, 2].position[3])  # m
         @test_throws ArgumentError condense_floor_tangent(fc, shells, seeds)

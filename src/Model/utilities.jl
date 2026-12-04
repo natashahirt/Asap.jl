@@ -93,7 +93,7 @@ updateDOF!(model::AbstractModel) = update_DOF!(model)
 Get the material volume of a structural model.
 """
 function volume(model::FrameModel)
-    lengths = [to_meters(el.length) for el in model.elements]
+    lengths = [el.length for el in model.elements]
     areas = [el.section.A for el in model.elements]
     dot(lengths, areas)
 end
@@ -103,7 +103,7 @@ function volume(model::Model)
     
     # Frame elements
     if !isempty(model.frame_elements)
-        lengths = [to_meters(el.length) for el in model.frame_elements]
+        lengths = [el.length for el in model.frame_elements]
         areas = [el.section.A for el in model.frame_elements]
         vol += dot(lengths, areas)
     end
@@ -125,7 +125,7 @@ function volume(model::ShellModel)
 end
 
 function volume(model::TrussModel)
-    lengths = [to_meters(el.length) for el in model.elements]
+    lengths = [el.length for el in model.elements]
     areas = [el.section.A for el in model.elements]
     dot(lengths, areas)
 end

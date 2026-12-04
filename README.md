@@ -122,7 +122,7 @@ steel_beam = Section(
 )
 
 # Shell material
-slab_material = ShellMaterial(E=30u"GPa", ν=0.2, ρ=2400u"kg/m^3", name=:concrete)
+slab_material = ShellMaterial(30u"GPa", 0.2; ρ=2400u"kg/m^3", name=:concrete)
 
 # =============================================================================
 # Geometry: 2×2 bays, 6m × 6m each, 2 stories @ 3.5m
@@ -227,8 +227,7 @@ k_horizontal = 10000u"kN/m"  # Horizontal soil spring
 for j in 0:ny-1
     for i in 0:nx-1
         base_node = nodes[node_idx(i, j, 0)]
-        push!(springs, Spring(base_node; 
-            kx=k_horizontal, ky=k_horizontal, kz=k_vertical))
+        push!(springs, Spring(base_node, [k_horizontal, k_horizontal, k_vertical]))
     end
 end
 
@@ -337,10 +336,10 @@ Grounded springs connect nodes to "ground" with elastic stiffness. Useful for fo
 spring = Spring(node, 1000u"kN/m")
 
 # Per-DOF specification
-spring = Spring(node; kx=100u"kN/m", ky=100u"kN/m", kz=500u"kN/m")
+spring = Spring(node, [100u"kN/m", 100u"kN/m", 500u"kN/m"])
 
 # With rotational stiffness
-spring = Spring(node; kz=500u"kN/m", krz=1000u"kN*m/rad")
+spring = Spring(node, [0.0u"N/m", 0.0u"N/m", 500u"kN/m", 0.0u"N*m/rad", 0.0u"N*m/rad", 1000u"kN*m/rad"])
 
 # Add springs after processing
 process!(model)
@@ -383,9 +382,9 @@ Material definition for shells. Iteration-friendly for parametric studies.
 
 ```julia
 # Create materials inline
-concrete = ShellMaterial(E=30u"GPa", ν=0.2, ρ=2400u"kg/m^3", name=:concrete)
-steel = ShellMaterial(E=200u"GPa", ν=0.3, ρ=7850u"kg/m^3", name=:steel)
-aluminum = ShellMaterial(E=70u"GPa", ν=0.33, ρ=2700u"kg/m^3", name=:aluminum)
+concrete = ShellMaterial(30u"GPa", 0.2; ρ=2400u"kg/m^3", name=:concrete)
+steel = ShellMaterial(200u"GPa", 0.3; ρ=7850u"kg/m^3", name=:steel)
+aluminum = ShellMaterial(70u"GPa", 0.33; ρ=2700u"kg/m^3", name=:aluminum)
 
 # Easy iteration
 for mat in [concrete, steel, aluminum]
@@ -471,7 +470,7 @@ Combines thickness with material properties. Use this instead of passing thickne
 section = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3", name=:concrete)
 
 # From ShellMaterial
-concrete = ShellMaterial(E=30u"GPa", ν=0.2, ρ=2400u"kg/m^3")
+concrete = ShellMaterial(30u"GPa", 0.2; ρ=2400u"kg/m^3")
 section = ShellSection(0.15u"m", concrete)
 
 # Or create sections directly
@@ -923,7 +922,7 @@ load = TributaryLoad(element, positions, widths, pressure, (0.0, 0.0, -1.0))
 The `pressure` field is **mutable** — update it and re-solve to change load magnitude without rebuilding tributary geometry:
 
 ```julia
-load.pressure = 7.5u"kPa"  # Update in-place
+load.pressure = 7500.0  # Pa (fields are plain SI); update in-place
 ```
 
 Line load intensity at each breakpoint is `width × pressure` (N/m).
@@ -940,7 +939,7 @@ shells = Shell(corners, section)
 sw = SelfWeight(shells)  # Computes: 2400 × 0.15 × 9.81 = 3531 Pa
 
 # Custom gravity
-sw = SelfWeight(shells; g=10u"m/s^2")
+sw = SelfWeight(shells; g=10.0)   # m/s²: keywords take SI numbers only
 ```
 
 ---
@@ -1015,7 +1014,7 @@ Create shell elements that are very stiff in-plane but contribute no mass:
 diaphragms = Diaphragm((col1_top, col2_top, col3_top, col4_top))
 
 # With custom stiffness
-soft_diaphragm = DiaphragmSection(E=200u"GPa")  # Steel-like
+soft_diaphragm = DiaphragmSection(0.01u"m", 200u"GPa")  # Steel-like (thickness, E)
 diaphragms = Diaphragm(corners, soft_diaphragm)
 ```
 

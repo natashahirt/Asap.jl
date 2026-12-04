@@ -54,9 +54,9 @@ ply_90 = Ply("T300", 181e9, 10.3e9, 7.17e9, 0.28, 0.125e-3, 90.0; ρ=1600.0)
 laminate = Laminate("CFRP_sym", [ply_0, ply_90, ply_90, ply_0])
 
 # Create nodes
-n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
-n3 = Node([0.5u"m", 1.0u"m", 0.0u"m"], :free)
+n1 = Node([0.0, 0.0, 0.0], :free)
+n2 = Node([1.0, 0.0, 0.0], :free)
+n3 = Node([0.5, 1.0, 0.0], :free)
 
 # Create composite shell element
 shell = CompositeShellTri3((n1, n2, n3), laminate)

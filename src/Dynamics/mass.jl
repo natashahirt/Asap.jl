@@ -267,7 +267,7 @@ function local_mass(element::Element; type::MassMatrixType = MASS_CONSISTENT)
     I2 = sec.Iy  # Weak axis
     I3 = sec.Ix  # Strong axis
     ρ = sec.ρ
-    L = to_meters(element.length)
+    L = element.length
     
     M = zeros(12, 12)
     
@@ -333,7 +333,7 @@ function local_mass(element::TrussElement; type::MassMatrixType = MASS_LUMPED)
     sec = element.section
     A = sec.A
     ρ = sec.ρ
-    L = to_meters(element.length)
+    L = element.length
     
     M = zeros(6, 6)
     HLM = A * ρ * L / 2.0

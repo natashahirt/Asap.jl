@@ -22,7 +22,9 @@ using Meshes: Meshes, Point
 # Normalisation
 # =============================================================================
 
-_si(x::Unitful.Quantity) = Float64(ustrip(upreferred(x)))
+# `_si` relies on Unitful's default preferred units being SI; fail loudly if changed.
+@assert upreferred(u"ft") == u"m" && upreferred(u"kN") == u"kg*m/s^2" && upreferred(u"psi") == u"kg/(m*s^2)"
+_si(x::Unitful.Quantity) = Float64(ustrip(upreferred(unit(x)), x))   # SI base units (asserted above)
 _si(x::Real) = Float64(x)
 
 """Any numeric value or container → plain Float64 Array (SI)."""
@@ -259,7 +261,7 @@ function frame_model()
     for (k, (e, r)) in enumerate(zip(ends, rels))
         n = N(e...); push!(nodes, n)
         el = Element(prev, n, isodd(k) ? SECT : SEC; release = r,
-                     eccentricity = iseven(k) ? (0.05u"m", -0.03u"m", 0.2u"m", -0.1u"m") : nothing)
+                     eccentricity = iseven(k) ? (0.05, -0.03, 0.2, -0.1) : nothing)   # m
         el.Ψ = 0.37 * k
         push!(els, el)
         prev = n
@@ -273,7 +275,7 @@ function frame_model()
     nF1 = Nft(10.0, 3.0, 2.0); nF2 = Nft(20.0, -4.0, 9.0)
     append!(nodes, [nY1, nY2, nNY, nV, nF1, nF2])
     eY = Element(nY1, nY2, SEC); eY.Ψ = 0.3
-    eNY = Element(nY2, nNY, SECT; eccentricity = (0.0u"m", 0.0u"m", 0.1u"m", 0.05u"m")); eNY.Ψ = 0.7
+    eNY = Element(nY2, nNY, SECT; eccentricity = (0.0, 0.0, 0.1, 0.05)); eNY.Ψ = 0.7   # m
     eV = Element(nY2, nV, SEC; release = :fixedfree); eV.Ψ = 0.0
     eF = Element(nF1, nF2, SECUS; release = :freefixed)
     append!(els, [eY, eNY, eV, eF])
@@ -339,9 +341,9 @@ function springs_model()
     m, grid = portal_model(base_fix = (:pinned, :pinned, :pinned, :pinned))
     sp = [Spring(grid[1, 1], 5e7u"N/m"),
           Spring(grid[2, 1], [4e7u"N/m", 6e7u"N/m", 8e7u"N/m"]),
-          Spring(grid[3, 1]; kx = 3e7u"N/m", ky = 3.5e7u"N/m", kz = 9e7u"N/m", krz = 2e6u"N*m/rad"),
+          Spring(grid[3, 1], [3e7u"N/m", 3.5e7u"N/m", 9e7u"N/m", 0.0u"N*m/rad", 0.0u"N*m/rad", 2e6u"N*m/rad"]),
           Spring(grid[4, 1], [2e5u"kN/m", 2e5u"kN/m", 7e5u"kN/m", 1e3u"kN*m/rad", 2e3u"kN*m/rad", 3e3u"kN*m/rad"]),
-          Spring(grid[2, 3]; ky = 1.5e6u"lbf/ft")]
+          Spring(grid[2, 3], [0.0u"N/m", 1.5e6u"lbf/ft", 0.0u"N/m"])]
     # Pinned bases still allow rotation; release the translations held by springs 1 and 3.
     grid[1, 1].dof .= [true, true, true, true, true, true]
     grid[3, 1].dof .= [true, true, true, true, true, true]
@@ -787,13 +789,41 @@ function snap_rigidlink!(R)
     return d
 end
 
+# DiaphragmSection(thickness, E, ν) in m and Pa: the positional form (A-7 step 3), or the
+# keyword form of a base ref from before it (same values: 0.02 m and 2e11 Pa are exact).
+_diaphragm_section(t, E, ν) = applicable(DiaphragmSection, t, E, ν) ? DiaphragmSection(t, E, ν) :
+    DiaphragmSection(; thickness = t * u"m", E = E * u"Pa", ν = ν)
+
+# SelfWeight `g`: a plain number in m/s² after A-7 step 3 (keywords take SI only), the
+# quantity itself on a base ref from before it (which strips it to m/s², the same number).
+_selfweight_g(g) = isdefined(Asap, :_si_number) ? ustrip(u"m/s^2", g) : g
+
+# ParameterSeed: plain SI numbers after A-7 step 3 (seeds take SI only); a base ref from
+# before it takes quantities, so there each plain SI number gets its SI unit attached
+# (exact: the base strips it back to the same number).
+const _SEED_FRAME_U = (E = u"Pa", G = u"Pa", A = u"m^2", Ix = u"m^4", Iy = u"m^4", J = u"m^4", Ay = u"m^2", Az = u"m^2")
+const _SEED_SHELL_U = (thickness = u"m", E = u"Pa")
+_seed_load_u(l) = l isa NodeForce || l isa PointLoad ? u"N" : l isa NodeMoment ? u"N*m" :
+    l isa LineLoad ? u"N/m" : l isa GravityLoad ? u"m/s^2" : u"Pa"
+_seed_q(v, U) = v isa Number ? v * U : map(x -> x * U, v)
+_seed_nt(nt, units) = NamedTuple{keys(nt)}(Tuple(nt[k] * units[k] for k in keys(nt)))
+function _seed(; nodes = (), frames = (), shells = (), loads = (), factor = 0.0)
+    isdefined(Asap, :_si_number) &&
+        return ParameterSeed(; nodes = nodes, frames = frames, shells = shells, loads = loads, factor = factor)
+    return ParameterSeed(; nodes = [p.first => _seed_q(p.second, u"m") for p in nodes],
+                         frames = [p.first => _seed_nt(p.second, _SEED_FRAME_U) for p in frames],
+                         shells = [p.first => _seed_nt(p.second, _SEED_SHELL_U) for p in shells],
+                         loads = [p.first => _seed_q(p.second, _seed_load_u(p.first)) for p in loads],
+                         factor = factor)
+end
+
 """Diaphragm elements (rigid in-plane, massless shells) on a column frame."""
 function snap_diaphragm!(R)
     d = sub!(R, "diaphragm")
     c = [N(0.0, 0.0, 3.0), N(5.0, 0.0, 3.0), N(5.0, 4.0, 3.0), N(0.0, 4.0, 3.0)]
     b = [N(p[1], p[2], 0.0, :fixed) for p in ((0.0, 0.0), (5.0, 0.0), (5.0, 4.0), (0.0, 4.0))]
     cols = [Element(b[i], c[i], COLSEC) for i in 1:4]
-    dia = Diaphragm((c[1], c[2], c[3], c[4]), DiaphragmSection(E = 200u"GPa", thickness = 0.02u"m", ν = 0.25); n = 2)
+    dia = Diaphragm((c[1], c[2], c[3], c[4]), _diaphragm_section(0.02, 2e11, 0.25); n = 2)
     loads = Asap.AbstractLoad[NodeForce(c[2], [10.0, 3.0, 0.0]u"kN"), NodeForce(c[3], [0.0, -4.0, -2.0]u"kN")]
     m = Model([c; b], cols, dia, loads)
     solve!(m)
@@ -875,10 +905,11 @@ function snap_floor!(R)
     ms = ShellTri3[ShellTri3(e.nodes, e.thickness * u"m", e.E * u"Pa", e.ν; membrane_only = true) for e in els]
     d["membrane_only_S"] = _f(condense_floor(ms, retained; factor = 0.8).S)
     # tangent: thickness, E, in-plane node moves, factor
-    s1 = ParameterSeed(shells = [els[3] => (; thickness = 1.0u"m"), els[8] => (; E = 1.0u"Pa")])
-    s2 = ParameterSeed(nodes = [g[3, 3] => (1.0u"m", 0.5u"m", 0.0u"m"), g[2, 2] => (0.0u"m", -1.0u"m", 0.0u"m")])
-    s3 = ParameterSeed(factor = 1.0)
-    s4 = ParameterSeed(shells = [e => (; thickness = 0.1u"m", E = 2.0u"Pa") for e in els], factor = 0.5)
+    # Seeds are plain SI numbers (m, m², m⁴, Pa, N, N·m, N/m, m/s²); US values name their unit.
+    s1 = _seed(shells = [els[3] => (; thickness = 1.0), els[8] => (; E = 1.0)])
+    s2 = _seed(nodes = [g[3, 3] => (1.0, 0.5, 0.0), g[2, 2] => (0.0, -1.0, 0.0)])
+    s3 = _seed(factor = 1.0)
+    s4 = _seed(shells = [e => (; thickness = 0.1, E = 2.0) for e in els], factor = 0.5)
     tg = condense_floor_tangent(fc2, els, [s1, s2, s3, s4])
     for (j, x) in enumerate(tg)
         d["tangent_$j"] = _f(x)
@@ -897,25 +928,25 @@ function snap_sensitivity!(R)
     solve!(m)
     els = m.frame_elements
     L = m.loads
-    seeds = ParameterSeed[
-        ParameterSeed(frames = [els[1] => (; E = 1.0u"Pa", G = 0.5u"Pa", A = 1.0u"m^2", Ix = 1.0u"m^4",
-                                          Iy = 0.3u"m^4", J = 2.0u"m^4", Ay = 0.1u"m^2", Az = 0.2u"m^2")]),
-        ParameterSeed(frames = [els[k] => (; A = 1.0u"m^2") for k in (2, 4, 7, 12, 14)]),
-        ParameterSeed(frames = [els[k] => (; Ix = 1.0u"m^4", Iy = 1.0u"m^4") for k in (3, 5, 16)]),
-        ParameterSeed(nodes = [m.nodes[3] => (1.0u"m", 0.0u"m", 0.0u"m"),
-                               m.nodes[9] => (0.0u"m", 0.2u"m", -0.4u"m")]),
-        ParameterSeed(nodes = [m.nodes[12] => (0.1u"m", 0.1u"m", 1.0u"m")]),
-        ParameterSeed(loads = [L[1] => [1.0, 0.0, 0.0]u"N/m", L[5] => [0.0, 1.0, 1.0]u"N/m"]),
-        ParameterSeed(loads = [L[2] => 1.0u"m/s^2", L[6] => 0.5u"m/s^2"]),
-        ParameterSeed(loads = [L[3] => [0.0, 0.0, 1.0]u"N", L[7] => [1.0, 0.0, 0.0]u"N"]),
-        ParameterSeed(loads = [L[4] => 1.0u"Pa", L[8] => 2.0u"Pa"]),
-        ParameterSeed(loads = [L[end - 3] => [1.0, 0.0, 0.0]u"N", L[end - 2] => [0.0, 1.0, 0.0]u"N*m"]),
+    seeds = ParameterSeed[   # plain SI numbers; US values name their unit
+        _seed(frames = [els[1] => (; E = 1.0, G = 0.5, A = 1.0, Ix = 1.0,
+                                          Iy = 0.3, J = 2.0, Ay = 0.1, Az = 0.2)]),
+        _seed(frames = [els[k] => (; A = 1.0) for k in (2, 4, 7, 12, 14)]),
+        _seed(frames = [els[k] => (; Ix = 1.0, Iy = 1.0) for k in (3, 5, 16)]),
+        _seed(nodes = [m.nodes[3] => (1.0, 0.0, 0.0),
+                               m.nodes[9] => (0.0, 0.2, -0.4)]),
+        _seed(nodes = [m.nodes[12] => (0.1, 0.1, 1.0)]),
+        _seed(loads = [L[1] => [1.0, 0.0, 0.0], L[5] => [0.0, 1.0, 1.0]]),
+        _seed(loads = [L[2] => 1.0, L[6] => 0.5]),
+        _seed(loads = [L[3] => [0.0, 0.0, 1.0], L[7] => [1.0, 0.0, 0.0]]),
+        _seed(loads = [L[4] => 1.0, L[8] => 2.0]),
+        _seed(loads = [L[end - 3] => [1.0, 0.0, 0.0], L[end - 2] => [0.0, 1.0, 0.0]]),
         # non-SI seeds: every frame key in US units, node moves in inches, US load magnitudes
-        ParameterSeed(frames = [els[1] => (; E = 1.0u"psi", G = 0.5u"psi", A = 1.0u"inch^2", Ix = 1.0u"inch^4",
-                                          Iy = 2.0u"inch^4", J = 0.5u"inch^4", Ay = 1.0u"inch^2", Az = 1.0u"ft^2")]),
-        ParameterSeed(nodes = [m.nodes[3] => (1.0u"inch", 0.0u"inch", 2.0u"inch"), m.nodes[11] => (0.0u"ft", 1.0u"ft", 0.0u"ft")]),
-        ParameterSeed(loads = [L[1] => [0.0, 1.0, 0.0]u"lbf/ft", L[2] => 1.0u"ft/s^2", L[3] => [1.0, 0.0, 0.0]u"lbf",
-                               L[4] => 1.0u"lbf/ft^2", L[end - 2] => [0.0, 0.0, 1.0]u"lbf*ft"]),
+        _seed(frames = [els[1] => (; E = ustrip(u"Pa", 1.0u"psi"), G = ustrip(u"Pa", 0.5u"psi"), A = ustrip(u"m^2", 1.0u"inch^2"), Ix = ustrip(u"m^4", 1.0u"inch^4"),
+                                          Iy = ustrip(u"m^4", 2.0u"inch^4"), J = ustrip(u"m^4", 0.5u"inch^4"), Ay = ustrip(u"m^2", 1.0u"inch^2"), Az = ustrip(u"m^2", 1.0u"ft^2"))]),
+        _seed(nodes = [m.nodes[3] => (ustrip(u"m", 1.0u"inch"), ustrip(u"m", 0.0u"inch"), ustrip(u"m", 2.0u"inch")), m.nodes[11] => (ustrip(u"m", 0.0u"ft"), ustrip(u"m", 1.0u"ft"), ustrip(u"m", 0.0u"ft"))]),
+        _seed(loads = [L[1] => ustrip.(u"N/m", [0.0, 1.0, 0.0]u"lbf/ft"), L[2] => ustrip(u"m/s^2", 1.0u"ft/s^2"), L[3] => ustrip.(u"N", [1.0, 0.0, 0.0]u"lbf"),
+                               L[4] => ustrip(u"Pa", 1.0u"lbf/ft^2"), L[end - 2] => ustrip.(u"N*m", [0.0, 0.0, 1.0]u"lbf*ft")]),
     ]
     d["frame_tangent"] = _f(displacement_tangent(m, seeds))
     dJ = [sin(0.37k) for k in 1:m.nDOFs]
@@ -923,15 +954,15 @@ function snap_sensitivity!(R)
     # (2) mixed model: shell thickness/E, frame, node, area-load and selfweight seeds
     mm, (g, bases, cols, bms, shells, loads) = mixed_model()
     solve!(mm)
-    seeds2 = ParameterSeed[
-        ParameterSeed(shells = [shells[4] => (; thickness = 1.0u"m"), shells[1] => (; E = 1.0u"Pa")]),
-        ParameterSeed(shells = [s => (; thickness = 1.0u"m") for s in shells[1:2:end]]),
-        ParameterSeed(shells = [shells[2] => (; thickness = 1.0u"m", E = 3.0u"Pa")]),
-        ParameterSeed(frames = [cols[2] => (; Iy = 1.0u"m^4", Az = 1.0u"m^2"), bms[1] => (; E = 1.0u"Pa")]),
-        ParameterSeed(nodes = [g[2, 2] => (0.0u"m", 0.0u"m", 1.0u"m"), g[3, 3] => (0.2u"m", 0.0u"m", 0.0u"m")]),
-        ParameterSeed(loads = [loads[1] => 1.0u"Pa", loads[3] => [0.0, 0.0, 1.0]u"N/m",
-                               loads[7] => [1.0, 1.0, 0.0]u"N", loads[8] => [0.0, 0.0, 1.0]u"N*m"]),
-        ParameterSeed(loads = [loads[4] => 1.0u"m/s^2", loads[5] => [0.0, 0.0, 1.0]u"N", loads[6] => 1.0u"Pa"]),
+    seeds2 = ParameterSeed[   # plain SI numbers
+        _seed(shells = [shells[4] => (; thickness = 1.0), shells[1] => (; E = 1.0)]),
+        _seed(shells = [s => (; thickness = 1.0) for s in shells[1:2:end]]),
+        _seed(shells = [shells[2] => (; thickness = 1.0, E = 3.0)]),
+        _seed(frames = [cols[2] => (; Iy = 1.0, Az = 1.0), bms[1] => (; E = 1.0)]),
+        _seed(nodes = [g[2, 2] => (0.0, 0.0, 1.0), g[3, 3] => (0.2, 0.0, 0.0)]),
+        _seed(loads = [loads[1] => 1.0, loads[3] => [0.0, 0.0, 1.0],
+                               loads[7] => [1.0, 1.0, 0.0], loads[8] => [0.0, 0.0, 1.0]]),
+        _seed(loads = [loads[4] => 1.0, loads[5] => [0.0, 0.0, 1.0], loads[6] => 1.0]),
     ]
     d["mixed_tangent"] = _f(displacement_tangent(mm, seeds2))
     dJ2 = [cos(0.21k) for k in 1:mm.nDOFs]
@@ -939,15 +970,15 @@ function snap_sensitivity!(R)
     # (3) shell model
     sm, sg = shell_model()
     solve!(sm)
-    seeds3 = ParameterSeed[
-        ParameterSeed(shells = [sm.elements[k] => (; thickness = 1.0u"m", E = 1.0u"Pa") for k in (2, 10, 18)]),
-        ParameterSeed(shells = [sm.elements[k] => (; thickness = 0.5u"m") for k in 1:2:length(sm.elements)]),
-        ParameterSeed(nodes = [sg[3, 2] => (0.1u"m", 0.2u"m", 1.0u"m")]),
-        ParameterSeed(loads = [sm.loads[1] => 1.0u"Pa", sm.loads[3] => 2.0u"Pa",
-                               sm.loads[4] => [0.0, 0.0, 1.0]u"N"]),
-        ParameterSeed(shells = [sm.elements[4] => (; thickness = 1.0u"inch", E = 1.0u"psi")],
-                      loads = [sm.loads[1] => 1.0u"lbf/ft^2", sm.loads[5] => [1.0, 0.0, 0.0]u"lbf*ft"]),
-        ParameterSeed(nodes = [sg[2, 3] => (1.0u"ft", 0.0u"ft", 1.0u"inch")]),
+    seeds3 = ParameterSeed[   # plain SI numbers; US values name their unit
+        _seed(shells = [sm.elements[k] => (; thickness = 1.0, E = 1.0) for k in (2, 10, 18)]),
+        _seed(shells = [sm.elements[k] => (; thickness = 0.5) for k in 1:2:length(sm.elements)]),
+        _seed(nodes = [sg[3, 2] => (0.1, 0.2, 1.0)]),
+        _seed(loads = [sm.loads[1] => 1.0, sm.loads[3] => 2.0,
+                               sm.loads[4] => [0.0, 0.0, 1.0]]),
+        _seed(shells = [sm.elements[4] => (; thickness = ustrip(u"m", 1.0u"inch"), E = ustrip(u"Pa", 1.0u"psi"))],
+                      loads = [sm.loads[1] => ustrip(u"Pa", 1.0u"lbf/ft^2"), sm.loads[5] => ustrip.(u"N*m", [1.0, 0.0, 0.0]u"lbf*ft")]),
+        _seed(nodes = [sg[2, 3] => (ustrip(u"m", 1.0u"ft"), ustrip(u"m", 0.0u"ft"), ustrip(u"m", 1.0u"inch"))]),
     ]
     d["shell_tangent"] = _f(displacement_tangent(sm, seeds3))
     d["shell_adjoint"] = _f(displacement_adjoint(sm, [1.0 / k for k in 1:sm.nDOFs], seeds3))
@@ -1091,7 +1122,7 @@ function snap_step4!(R)
         nodes = [N(0.0, 0.0, 0.0, :fixed), N(10.0, 0.0, 0.0), N(0.0, 4.0, 0.0, :fixed), N(10.0, 4.0, 0.0)]
         nodes[2].dof .= [true, false, false, true, true, true]
         nodes[4].dof .= [false, true, false, true, true, true]
-        ha = Element(nodes[1], nodes[2], SEC, :host_a; eccentricity = (0.1u"m", 0.2u"m", 0.03u"m", 0.04u"m"))
+        ha = Element(nodes[1], nodes[2], SEC, :host_a; eccentricity = (0.1, 0.2, 0.03, 0.04))   # m
         hb = Element(nodes[3], nodes[4], SECT, :host_b)
         ha.Ψ = 0.17
         br = ParametricFrameElement(ha, 0.25, hb, 0.75, SEC, :bridge; release = :fixedfree)
@@ -1151,8 +1182,11 @@ function snap_step4!(R)
         e.elementID = i                       # mid beam is element 7
     end
     rect = [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)]
+    # The internal helper takes the pressure in Pa as a plain number from A-7 step 3, as
+    # a Quantity before it (a base ref): 4e3 Pa either way.
+    p = applicable(Asap._shell_to_tributary_loads_with_interior, rect, [edges; mid], [mid], 4e3) ? 4e3 : 4e3u"Pa"
     for (k, kw) in (("twoway", (;)), ("oneway_x", (; axis = [1.0, 0.0])))
-        tl = Asap._shell_to_tributary_loads_with_interior(rect, [edges; mid], [mid], 4e3u"Pa"; kw...)
+        tl = Asap._shell_to_tributary_loads_with_interior(rect, [edges; mid], [mid], p; kw...)
         for (i, x) in enumerate(sort(tl; by = x -> (x.element.elementID, x.positions, _f(x.widths))))
             d["interior_split_$(k)_$i"] = Dict{String, Any}("positions" => _f(x.positions), "widths" => _f(x.widths),
                                                             "elementID" => [x.element.elementID])
@@ -1167,7 +1201,7 @@ function snap_step4!(R)
         push!(shells, ShellTri3((a, c_, e), 7.5u"inch", 3.6e6u"psi", 0.2; ρ = 2400.0))
     end
     usl = Asap.AbstractLoad[AreaLoad(shells, 100.0u"lbf/ft^2"), AreaLoad(shells[1:4], [0.0, 5.0, -50.0]u"lbf/ft^2"),
-                            SelfWeight(shells[1:2:end]; g = 32.174u"ft/s^2"), NodeForce(g[4, 3], [0.0, 0.0, -2000.0]u"lbf")]
+                            SelfWeight(shells[1:2:end]; g = _selfweight_g(32.174u"ft/s^2")), NodeForce(g[4, 3], [0.0, 0.0, -2000.0]u"lbf")]
     um = ShellModel(vec(g), shells, usl)
     solve!(um)
     rec_model!(sub!(d, "us_shell_static"), um)

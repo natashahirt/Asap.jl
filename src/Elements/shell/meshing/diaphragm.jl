@@ -3,9 +3,12 @@
 # ============================================================================
 
 """
-    DiaphragmSection(; thickness=0.01u"m", E=1e12u"Pa", ν=0.3, name=:diaphragm)
+    DiaphragmSection(thickness, E, ν=0.3; name=:diaphragm)
 
-A section for rigid diaphragm elements: very stiff in-plane, zero mass.
+A section for rigid diaphragm elements: very stiff in-plane, zero mass. Every value is a
+plain number in SI units (m, Pa); the `Unitful` method (`AsapUnitfulExt`) converts
+quantities to these once. [`RigidDiaphragm`](@ref) is the default section
+(`DiaphragmSection(0.01, 1e12)`: 10 mm, 1 TPa).
 
 Diaphragms constrain all connected nodes to move together in-plane (rigid body motion)
 while not contributing mass or significant out-of-plane stiffness.
@@ -17,12 +20,12 @@ while not contributing mass or significant out-of-plane stiffness.
 
 # Design Parameters
 
-**thickness** (default: 10mm = 0.01m): Controls out-of-plane stiffness.
+**thickness** (`RigidDiaphragm`: 10mm = 0.01m): Controls out-of-plane stiffness.
 - Smaller thickness → more flexible out-of-plane (desirable for pure in-plane constraint)
 - Typical range: 5-20mm
 - Note: Too thin can cause numerical issues; too thick adds unwanted bending stiffness
 
-**E** (default: 1 TPa = 1e12 Pa): Young's modulus for in-plane stiffness.
+**E** (`RigidDiaphragm`: 1 TPa = 1e12 Pa): Young's modulus for in-plane stiffness.
 - Higher E → more rigid in-plane behavior
 - 1 TPa is ~5× steel stiffness, sufficient for practical rigidity
 - Use 200 GPa for steel-like diaphragm, 30 GPa for concrete-like
@@ -34,10 +37,11 @@ while not contributing mass or significant out-of-plane stiffness.
 # Example
 ```julia
 # Default rigid diaphragm
-diaphragm_sec = DiaphragmSection()
+diaphragm_sec = RigidDiaphragm
 
 # Steel deck diaphragm (less rigid, for sensitivity studies)
-steel_diaphragm = DiaphragmSection(E=200u"GPa", thickness=0.003u"m")
+steel_diaphragm = DiaphragmSection(0.003, 200e9)
+steel_diaphragm = DiaphragmSection(3u"mm", 200u"GPa")   # with Unitful loaded
 
 # Create diaphragm elements
 diaphragms = Diaphragm((n1, n2, n3, n4), diaphragm_sec)
@@ -53,21 +57,14 @@ struct DiaphragmSection
     ν::Float64
     name::Symbol
     
-    function DiaphragmSection(;
-        thickness::Quantity = 0.01u"m",
-        E::Quantity = 1e12u"Pa",
-        ν::Real = 0.3,
-        name::Symbol = :diaphragm
-    )
+    function DiaphragmSection(thickness::Real, E::Real, ν::Real = 0.3; name::Symbol = :diaphragm)
         @assert 0.0 < ν < 0.5 "Poisson's ratio must be in (0, 0.5)"
-        t = ustrip(u"m", thickness)
-        E_val = ustrip(u"Pa", E)
-        return new(t, E_val, Float64(ν), name)
+        return new(thickness, E, ν, name)
     end
 end
 
-# Default diaphragm section (1 TPa, 10mm thick)
-const RigidDiaphragm = DiaphragmSection()
+"""Default diaphragm section: 10 mm thick, E = 1 TPa, ν = 0.3."""
+const RigidDiaphragm = DiaphragmSection(0.01, 1e12)
 
 # ============================================================================
 # Diaphragm() - Create rigid diaphragm elements
@@ -96,7 +93,7 @@ floor_corners = (col1_top, col2_top, col3_top, col4_top)
 diaphragms = Diaphragm(floor_corners)
 
 # With custom stiffness
-soft_diaphragm = DiaphragmSection(E=200u"GPa")  # Steel-like
+soft_diaphragm = DiaphragmSection(0.01, 200e9)  # Steel-like
 diaphragms = Diaphragm(corners, soft_diaphragm)
 ```
 
@@ -149,14 +146,12 @@ function Diaphragm(
     
     # Create diaphragm shell elements with zero density
     diaphragms = ShellTri3[]
-    thickness_q = section.thickness * u"m"
-    
     for triangle in DT.each_solid_triangle(tri)
         i, j, k = triangle
         push!(diaphragms, ShellTri3(
             (node_map[i], node_map[j], node_map[k]), 
-            thickness_q, 
-            section.E * u"Pa", 
+            section.thickness, 
+            section.E, 
             section.ν; 
             ρ = 0.0,  # Zero mass!
             id = id

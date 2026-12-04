@@ -170,7 +170,7 @@ using LinearAlgebra
         
         # With eccentricity
         elem2 = Element(n1, n2, section; 
-                       eccentricity = (0.0u"m", 0.0u"m", 0.5u"m", 0.2u"m"))
+                       eccentricity = (0.0, 0.0, 0.5, 0.2))   # m
         @test has_eccentricity(elem2)
         @test elem2.eccentricity[3] ≈ 0.5  # Exact conversion
         @test elem2.eccentricity[4] ≈ 0.2

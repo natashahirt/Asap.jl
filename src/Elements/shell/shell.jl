@@ -46,8 +46,11 @@ Suitable for flat or nearly-flat shell structures, plates, and slabs.
 
 # Arguments
 - `nodes::NTuple{3, Node}`: Three corner nodes (counter-clockwise order defines +Z normal)
-- `thickness::Quantity{Length}`: Shell thickness
-- `E::Quantity{Pressure}`: Young's modulus
+- `thickness::Real`: Shell thickness (m)
+- `E::Real`: Young's modulus (Pa)
+
+Every value is a plain number in SI; the `Unitful` methods (`AsapUnitfulExt`) accept a
+thickness and modulus as quantities and convert them once.
 - `ν::Real`: Poisson's ratio
 
 # Optional
@@ -79,15 +82,15 @@ Standard value 5/18 from [Lyly, Stenberg, Vihinen 1993].
 
 # Example
 ```julia
-n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
-n3 = Node([0.5u"m", 1.0u"m", 0.0u"m"], :free)
+n1 = Node([0.0, 0.0, 0.0], :free)
+n2 = Node([1.0, 0.0, 0.0], :free)
+n3 = Node([0.5, 1.0, 0.0], :free)
 
 # Default parameters
-shell = ShellTri3((n1, n2, n3), 0.2u"m", 30e9u"Pa", 0.2)
+shell = ShellTri3((n1, n2, n3), 0.2, 30e9, 0.2)
 
 # Custom parameters for thick shell
-shell = ShellTri3((n1, n2, n3), 0.5u"m", 30e9u"Pa", 0.2; κ=0.9, drilling_scale=0.5)
+shell = ShellTri3((n1, n2, n3), 0.5, 30e9, 0.2; κ=0.9, drilling_scale=0.5)
 ```
 
 # Mathematical Formulation
@@ -121,8 +124,8 @@ mutable struct ShellTri3 <: ShellElement
     
     function ShellTri3(
         nodes::NTuple{3, Node},
-        thickness::Quantity,
-        E::Quantity,
+        thickness::Real,
+        E::Real,
         ν::Real;
         id::Symbol = :shell,
         ρ::Real = 0.0,
@@ -136,14 +139,12 @@ mutable struct ShellTri3 <: ShellElement
         @assert drilling_scale >= 0.0 "Drilling scale must be non-negative"
         @assert shear_stab >= 0.0 "Shear stabilization must be non-negative"
         
-        t = ustrip(u"m", thickness)
-        E_val = ustrip(u"Pa", E)
         area = _compute_triangle_area(nodes)
         
         new(
             nodes,
-            t,
-            E_val,
+            thickness,
+            E,
             Float64(ν),
             Float64(ρ),
             Float64(κ),
@@ -165,7 +166,7 @@ mutable struct ShellTri3 <: ShellElement
     # Constructor with ShellMaterial
     function ShellTri3(
         nodes::NTuple{3, Node},
-        thickness::Quantity,
+        thickness::Real,
         material::ShellMaterial;
         id::Symbol = :shell,
         κ::Real = 5.0/6.0,
@@ -176,12 +177,11 @@ mutable struct ShellTri3 <: ShellElement
         @assert drilling_scale >= 0.0 "Drilling scale must be non-negative"
         @assert shear_stab >= 0.0 "Shear stabilization must be non-negative"
         
-        t = ustrip(u"m", thickness)
         area = _compute_triangle_area(nodes)
         
         new(
             nodes,
-            t,
+            thickness,
             material.E,
             material.ν,
             material.ρ,
@@ -204,18 +204,17 @@ mutable struct ShellTri3 <: ShellElement
     # Constructor with Material (Asap's frame material type)
     function ShellTri3(
         nodes::NTuple{3, Node},
-        thickness::Quantity,
+        thickness::Real,
         material::Material;
         id::Symbol = :shell
     )
-        t = ustrip(u"m", thickness)
         E_val = material.E
         ρ_val = material.ρ
         area = _compute_triangle_area(nodes)
         
         new(
             nodes,
-            t,
+            thickness,
             E_val,
             material.ν,
             ρ_val,

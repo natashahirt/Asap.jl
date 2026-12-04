@@ -45,24 +45,22 @@ methods).
 
 const _FRAME_SEED_KEYS = (:E, :G, :A, :Ix, :Iy, :J, :Ay, :Az)
 const _SHELL_SEED_KEYS = (:thickness, :E)
-# Unit of each seed key (its dimension is checked) and the existing SI converter.
-const _FRAME_SEED_UNITS = (u"Pa", u"Pa", u"m^2", u"m^4", u"m^4", u"m^4", u"m^2", u"m^2")
-const _FRAME_SEED_TO_SI = (to_pascals, to_pascals, to_meters_squared, to_meters_fourth,
-                           to_meters_fourth, to_meters_fourth, to_meters_squared, to_meters_squared)
-const _SHELL_SEED_UNITS = (u"m", u"Pa")
-const _SHELL_SEED_TO_SI = (to_meters, to_pascals)
+# SI unit of each seed key (seeds are plain numbers in these units).
+const _FRAME_SEED_UNITS = ("Pa", "Pa", "m^2", "m^4", "m^4", "m^4", "m^2", "m^2")
+const _SHELL_SEED_UNITS = ("m", "Pa")
 
 """
     ParameterSeed(; nodes = (), frames = (), shells = (), loads = (), factor = 0.0)
 
 One design parameter p, given as the derivative of the model inputs with respect to
-p at the current design (a direction in input space). Seeds are Unitful quantities:
-each is d(input)/dp in the input's own dimension, so p is treated as dimensionless and
-every returned derivative is per unit of p. (To differentiate with respect to E in Pa,
-seed `E = 1.0u"Pa"`: the result is per Pa.) They are converted to SI here, once; a
-plain number or a wrong dimension throws.
+p at the current design (a direction in input space). Each seed is d(input)/dp in the
+input's own SI unit (m, m², m⁴, Pa, N, N·m, N/m, m/s²), so p is treated as
+dimensionless and every returned derivative is per unit of p. (To differentiate with
+respect to E in Pa, seed `E = 1.0`: the result is per Pa.) Seed components are plain
+numbers in SI only: a `Unitful` quantity throws an `ArgumentError` (convert it at the
+call site, naming the unit, e.g. `ustrip(u"Pa", 1u"GPa")`).
 
-- `nodes`: `node => (dx, dy, dz)`, d(position)/dp, lengths. A node moved by several
+- `nodes`: `node => (dx, dy, dz)`, d(position)/dp, lengths (m). A node moved by several
   elements moves once: list it once.
 - `frames`: `element => (; E = …, A = …)`, d(section property)/dp for that `Element`,
   keys from `(:E, :G, :A, :Ix, :Iy, :J, :Ay, :Az)`: pressures for E and G, areas for A,
@@ -97,15 +95,15 @@ function ParameterSeed(; nodes = (), frames = (), shells = (), loads = (), facto
     for pr in nodes
         v = pr.second
         length(v) == 3 || throw(ArgumentError("ParameterSeed: a node seed needs 3 components (dx, dy, dz); got $(length(v))."))
-        push!(ns, (pr.first, ntuple(c -> _seed_si(v[c], u"m", to_meters, "node", (:dx, :dy, :dz)[c]), 3)))
+        push!(ns, (pr.first, ntuple(c -> _si_number(v[c], "ParameterSeed node seed", "m"), 3)))
     end
     fs = Tuple{Element, NTuple{8, Float64}}[]
     for pr in frames
-        push!(fs, (pr.first, _named_seed(pr.second, _FRAME_SEED_KEYS, _FRAME_SEED_UNITS, _FRAME_SEED_TO_SI, "frame")))
+        push!(fs, (pr.first, _named_seed(pr.second, _FRAME_SEED_KEYS, _FRAME_SEED_UNITS, "frame")))
     end
     ss = Tuple{ShellTri3, NTuple{2, Float64}}[]
     for pr in shells
-        push!(ss, (pr.first, _named_seed(pr.second, _SHELL_SEED_KEYS, _SHELL_SEED_UNITS, _SHELL_SEED_TO_SI, "shell")))
+        push!(ss, (pr.first, _named_seed(pr.second, _SHELL_SEED_KEYS, _SHELL_SEED_UNITS, "shell")))
     end
     ls = Tuple{AbstractLoad, NTuple{3, Float64}}[]
     for pr in loads
@@ -125,47 +123,36 @@ function ParameterSeed(; nodes = (), frames = (), shells = (), loads = (), facto
     return seed
 end
 
-# Magnitude seed of each load type: (unit, SI converter, number of components).
-_load_seed_spec(::NodeForce) = (u"N", to_newtons, 3)
-_load_seed_spec(::NodeMoment) = (u"N*m", to_newton_meters, 3)
-_load_seed_spec(::PointLoad) = (u"N", to_newtons, 3)
-_load_seed_spec(::LineLoad) = (u"N/m", to_newtons_per_meter, 3)
-_load_seed_spec(::GravityLoad) = (u"m/s^2", to_m_per_s2, 1)
-_load_seed_spec(::TributaryLoad) = (u"Pa", to_pascals, 1)
-_load_seed_spec(::AreaLoad) = (u"Pa", to_pascals, 1)
+# Magnitude seed of each load type: (SI unit, number of components).
+_load_seed_spec(::NodeForce) = ("N", 3)
+_load_seed_spec(::NodeMoment) = ("N*m", 3)
+_load_seed_spec(::PointLoad) = ("N", 3)
+_load_seed_spec(::LineLoad) = ("N/m", 3)
+_load_seed_spec(::GravityLoad) = ("m/s^2", 1)
+_load_seed_spec(::TributaryLoad) = ("Pa", 1)
+_load_seed_spec(::AreaLoad) = ("Pa", 1)
 _load_seed_spec(load::AbstractLoad) = throw(ArgumentError(
     "ParameterSeed: magnitude seeds are not implemented for a $(nameof(typeof(load)))."))
 
 function _load_seed(load::AbstractLoad, v)
-    unit, to_si, n = _load_seed_spec(load)
+    unit, n = _load_seed_spec(load)
     what = "$(nameof(typeof(load))) magnitude"
     if n == 1
         (v isa AbstractVector || v isa Tuple) && throw(ArgumentError(
-            "ParameterSeed: the $what seed is one quantity with the dimension of $unit; got $v."))
-        return (_seed_si(v, unit, to_si, what, :value), 0.0, 0.0)
+            "ParameterSeed: the $what seed is one value (in $unit); got $v."))
+        return (_si_number(v, "ParameterSeed $what seed", unit), 0.0, 0.0)
     end
     (v isa Union{AbstractVector, Tuple} && length(v) == 3) || throw(ArgumentError(
-        "ParameterSeed: the $what seed needs 3 components with the dimension of $unit; got $v."))
-    return ntuple(c -> _seed_si(v[c], unit, to_si, what, (:x, :y, :z)[c]), 3)
+        "ParameterSeed: the $what seed needs 3 components (in $unit); got $v."))
+    return ntuple(c -> _si_number(v[c], "ParameterSeed $what seed", unit), 3)
 end
 
-"""One seed component in SI: `x` must be a Quantity with the dimension of `unit`."""
-function _seed_si(x, unit, to_si, what, key)
-    x isa Unitful.Quantity || throw(ArgumentError(
-        "ParameterSeed: the $what seed :$key must be a Unitful quantity with the dimension " *
-        "of $unit (e.g. 1.0$unit); got the plain number $x."))
-    dimension(x) == dimension(unit) || throw(ArgumentError(
-        "ParameterSeed: the $what seed :$key must have the dimension of $unit; got $x."))
-    return Float64(to_si(x))
-end
-
-function _named_seed(nt::NamedTuple, keys_ok::NTuple{N, Symbol}, units, to_si, what) where {N}
+function _named_seed(nt::NamedTuple, keys_ok::NTuple{N, Symbol}, units, what) where {N}
     for k in keys(nt)
         k in keys_ok || throw(ArgumentError(
             "ParameterSeed: unknown $what seed key :$k; allowed keys are $(keys_ok)."))
     end
-    return ntuple(i -> haskey(nt, keys_ok[i]) ?
-        _seed_si(nt[keys_ok[i]], units[i], to_si[i], what, keys_ok[i]) : 0.0, N)
+    return ntuple(i -> haskey(nt, keys_ok[i]) ? _si_number(nt[keys_ok[i]], "ParameterSeed $what seed :$(keys_ok[i])", units[i]) : 0.0, N)
 end
 
 # -----------------------------------------------------------------------------
@@ -469,13 +456,13 @@ _q_local_of(load::GravityLoad, L, LCS, R3, A, g) =
     _q_local_udl(L, LCS, R3, _gravity_w(load.element.section.ρ, A, g))
 _q_local_of(load::PointLoad, L, LCS, R3, A, P) = _q_local_point(L, LCS, R3, P, load.position)
 _q_local_of(load::TributaryLoad, L, LCS, R3, A, p) =
-    _q_local_trib(L, R3, load.positions, load._widths_m .* p, load.direction)
+    _q_local_trib(L, R3, load.positions, load.widths .* p, load.direction)
 
 """Load magnitude in SI, in the form `_element_load_global` takes."""
-_load_magnitude(load::LineLoad) = [Float64(to_newtons_per_meter(v)) for v in load.value]
-_load_magnitude(load::PointLoad) = [Float64(to_newtons(v)) for v in load.value]
-_load_magnitude(load::GravityLoad) = Float64(to_m_per_s2(load.factor))
-_load_magnitude(load::TributaryLoad) = load._pressure_Pa
+_load_magnitude(load::LineLoad) = load.value
+_load_magnitude(load::PointLoad) = load.value
+_load_magnitude(load::GravityLoad) = load.factor
+_load_magnitude(load::TributaryLoad) = load.pressure
 
 _dual_magnitude(m::AbstractVector, dm) = [_tangent_number(m[c], dm[c]) for c in 1:3]
 _dual_magnitude(m::Float64, dm) = _tangent_number(m, dm[1])
@@ -523,7 +510,7 @@ Calls `f(globalIDs, dF/dp)` for an `AreaLoad`.
   pressure only.
 """
 function _dF_load(f, load::AreaLoad, idx::_SeedIndex, dm)
-    p0 = Float64(to_pascals(load.pressure))
+    p0 = load.pressure
     selfweight = !isnan(load._selfweight_g)
     dts = selfweight ? [get(idx.shells, sh, (0.0, 0.0))[1] for sh in load.shells] : Float64[]
     if !(load.distribute_to isa Symbol)

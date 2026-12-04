@@ -320,7 +320,6 @@ function _create_vault_shells_from_tri(
     end
     
     # Create shell elements
-    thickness_q = section.thickness * u"m"
     shells = ShellTri3[]
     
     for T in DT.each_solid_triangle(tri)
@@ -329,7 +328,7 @@ function _create_vault_shells_from_tri(
         
         push!(shells, ShellTri3(
             (node_map[i], node_map[j], node_map[k]),
-            thickness_q, section.E * u"Pa", section.ν;
+            section.thickness, section.E, section.ν;
             ρ=section.ρ, id=id))
     end
     

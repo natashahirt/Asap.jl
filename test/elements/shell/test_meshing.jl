@@ -24,7 +24,7 @@ using LinearAlgebra
         end
         
         @testset "From ShellMaterial" begin
-            mat = Asap.ShellMaterial(E=30u"GPa", ν=0.2, ρ=2400u"kg/m^3", name=:concrete)
+            mat = Asap.ShellMaterial(30u"GPa", 0.2; ρ=2400u"kg/m^3", name=:concrete)
             sec = ShellSection(0.2u"m", mat)
             @test sec.thickness ≈ 0.2
             @test sec.E ≈ 30e9

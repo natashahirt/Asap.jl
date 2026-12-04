@@ -174,7 +174,6 @@ function Shell(
     # Create shells from mesh triangles
     # Use topology() to get Connectivity objects which have indices()
     shells = ShellTri3[]
-    thickness_q = section.thickness * u"m"
     
     for conn in Meshes.topology(mesh)
         idx = Meshes.indices(conn)
@@ -182,8 +181,8 @@ function Shell(
         i, j, k = idx[1], idx[2], idx[3]
         push!(shells, ShellTri3(
             (nodes[i], nodes[j], nodes[k]),
-            thickness_q,
-            section.E * u"Pa",
+            section.thickness,
+            section.E,
             section.ν;
             ρ = section.ρ,
             id = id
@@ -277,15 +276,14 @@ function Shell(
     
     # Create shell elements
     shells = ShellTri3[]
-    thickness_q = section.thickness * u"m"
     
     for tri in tris
         i, j, k = tri
         @assert 1 <= i <= n_pts && 1 <= j <= n_pts && 1 <= k <= n_pts "Triangle index out of bounds"
         push!(shells, ShellTri3(
             (nodes[i], nodes[j], nodes[k]),
-            thickness_q,
-            section.E * u"Pa",
+            section.thickness,
+            section.E,
             section.ν;
             ρ = section.ρ,
             id = id

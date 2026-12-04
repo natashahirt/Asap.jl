@@ -40,7 +40,8 @@ Create a frame element with an optional `id` tag.
 
 # Keyword Arguments
 - `release::Symbol`: End release condition (default: `:fixedfixed`)
-- `eccentricity::Union{Nothing, NTuple{4, Quantity}}`: Optional eccentric connection offsets
+- `eccentricity::Union{Nothing, NTuple{4}}`: Optional eccentric connection offsets, in m
+  (`Unitful` lengths are converted once through `AsapUnitfulExt`)
   - `(e_start_axial, e_end_axial, e_transverse_y, e_transverse_z)`
   - When specified, the beam connects to nodes with these offsets from the node positions
   - Useful for modeling real connections where beam centroids don't align with nodes
@@ -58,7 +59,7 @@ Create a frame element with an optional `id` tag.
 Element(node1, node2, section)
 
 # Beam with eccentric connection (offset 0.5m in Y direction)
-Element(node1, node2, section; eccentricity=(0.0u"m", 0.0u"m", 0.5u"m", 0.0u"m"))
+Element(node1, node2, section; eccentricity=(0.0, 0.0, 0.5, 0.0))
 ```
 """
 mutable struct Element{R<:Release} <: FrameElement{R}
@@ -67,7 +68,7 @@ mutable struct Element{R<:Release} <: FrameElement{R}
     nodeEnd::Node                       # End node
     elementID::Int64                    # Element index
     globalID::Vector{Int64}             # Element global DOFs
-    length::Length            # Length of element
+    length::Float64                     # Length of element [m]
     K::Matrix{Float64}                  # Stiffness matrix in GCS
     Q::Vector{Float64}                  # Fixed end forces in GCS
     R::Matrix{Float64}                  # Transformation matrix
@@ -82,17 +83,8 @@ mutable struct Element{R<:Release} <: FrameElement{R}
 
         @assert in(release, keys(_ReleaseDict)) "Release not recognized; choose from: :fixedfixed, :freefixed, :fixedfree, :freefree, :joist"
 
-        # Process eccentricity - convert to meters or default to zeros
-        if eccentricity === nothing
-            ecc = (0.0, 0.0, 0.0, 0.0)
-        else
-            ecc = (
-                to_meters(eccentricity[1]),
-                to_meters(eccentricity[2]),
-                to_meters(eccentricity[3]),
-                to_meters(eccentricity[4])
-            )
-        end
+        # Eccentricity in m, or zeros
+        ecc = eccentricity === nothing ? (0.0, 0.0, 0.0, 0.0) : _eccentricity_m(eccentricity)
 
         element = new{_ReleaseDict[release]}(
             section,
@@ -100,7 +92,7 @@ mutable struct Element{R<:Release} <: FrameElement{R}
             nodeEnd,
             0,
             Vector{Int64}(undef, 12),
-            0.0u"m",  # Initialize length as Quantity
+            0.0,  # length, set by process!
             zeros(12, 12),
             zeros(12),
             zeros(12, 12),
@@ -127,7 +119,7 @@ Create a truss element (axial force only, no bending).
 
 # Example
 ```julia
-TrussElement(node1, node2, TrussSection(0.01u"m^2", 200u"GPa"))
+TrussElement(node1, node2, TrussSection(0.01, 200e9))
 ```
 """
 mutable struct TrussElement <: AbstractElement
@@ -136,7 +128,7 @@ mutable struct TrussElement <: AbstractElement
     nodeEnd::TrussNode                      # End node
     elementID::Int64                        # Element index
     globalID::Vector{Int64}                 # Element global DOFs
-    length::Length                # Length of element
+    length::Float64                         # Length of element [m]
     K::Matrix{Float64}                      # Stiffness matrix in GCS
     R::Matrix{Float64}                      # Transformation matrix
     forces::Vector{Float64}                 # Elemental forces in LCS
@@ -152,7 +144,7 @@ mutable struct TrussElement <: AbstractElement
             nodeEnd,
             0,
             Vector{Int64}(undef, 6),
-            0.0u"m",  # Initialize length as Quantity
+            0.0,  # length, set by process!
             zeros(2, 2),
             zeros(2, 6),
             zeros(2),  # local axial end forces; R maps 6 global DOFs to 2

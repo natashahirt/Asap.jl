@@ -92,12 +92,12 @@
     # Convert Asap output from SI (N, N*m) back to input units (kip, kip*inch)
     # DOF order: [Fx1, Fy1, Mz1, Fx3, Fy3, Mz3]
     reactions_converted = [
-        ustrip(uconvert(u"kip", reactions_si[1] * u"N")),           # Fx1
-        ustrip(uconvert(u"kip", reactions_si[2] * u"N")),           # Fy1
-        ustrip(uconvert(u"kip*inch", reactions_si[3] * u"N*m")),    # Mz1
-        ustrip(uconvert(u"kip", reactions_si[4] * u"N")),           # Fx3
-        ustrip(uconvert(u"kip", reactions_si[5] * u"N")),           # Fy3
-        ustrip(uconvert(u"kip*inch", reactions_si[6] * u"N*m")),    # Mz3
+        ustrip(u"kip", reactions_si[1] * u"N"),           # Fx1
+        ustrip(u"kip", reactions_si[2] * u"N"),           # Fy1
+        ustrip(u"kip*inch", reactions_si[3] * u"N*m"),    # Mz1
+        ustrip(u"kip", reactions_si[4] * u"N"),           # Fx3
+        ustrip(u"kip", reactions_si[5] * u"N"),           # Fy3
+        ustrip(u"kip*inch", reactions_si[6] * u"N*m"),    # Mz3
     ]
 
     err = norm(reactions_textbook .- reactions_converted)
@@ -149,7 +149,7 @@
         ]
     
     # Convert Asap output from SI (N) back to input units (kip)
-    reactions_converted = [ustrip(uconvert(u"kip", r * u"N")) for r in reactions_si]
+    reactions_converted = [ustrip(u"kip", r * u"N") for r in reactions_si]
 
     err = norm(reactions_textbook .- reactions_converted)
 
@@ -225,9 +225,9 @@
     for i in 1:length(reactions_quantity)
         # DOFs 4, 5, 6 (mod 6) are moments (Mx, My, Mz), rest are forces
         if (i - 1) % 6 >= 3  # Indices 4, 5, 6 (0-indexed: 3, 4, 5) are moments
-            reactions_converted[i] = ustrip(uconvert(u"kip*inch", reactions_quantity[i]))
+            reactions_converted[i] = ustrip(u"kip*inch", reactions_quantity[i])
         else  # Forces (Fx, Fy, Fz)
-            reactions_converted[i] = ustrip(uconvert(u"kip", reactions_quantity[i]))
+            reactions_converted[i] = ustrip(u"kip", reactions_quantity[i])
         end
     end
 

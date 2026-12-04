@@ -18,18 +18,8 @@ using ForwardDiff   # loads AsapForwardDiffExt (displacement_tangent / _adjoint)
 # Allow-list of known problems: (report_opt count, report_call count, reason).
 # Reasons name the root cause and where it is; fix in src, then lower the count.
 # -----------------------------------------------------------------------------
-const LENGTH_FIELD = "`Element.length::Length` is abstract (`Quantity{T,𝐋,U} where {T,U}`, " *
-    "src/Elements/elements.jl:70), so `to_meters` on it dispatches at run time, and `_as_f64` on " *
-    "its untyped result (src/Elements/K.jl `_frame_length_m`)"
 const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
-    # A-4 (one kernel for every release): the length read dispatches twice, the to_meters
-    # converter on the abstract field and `_as_f64` on its untyped result. A-7 step 1 made
-    # the Section fields Float64 (16 of the 18 findings gone); A-7 step 3 removes these 2.
-    "global_K!(Element{FixedFixed})" => (2, 0, LENGTH_FIELD * "."),
-    "global_K!(Element{FixedFree})"  => (2, 0, "As FixedFixed: the same kernel."),
-    "global_K!(Element{FreeFixed})"  => (2, 0, "As FixedFixed: the same kernel."),
-    "global_K!(Element{FreeFree})"   => (2, 0, "As FixedFixed: the same kernel."),
-    "global_K!(Element{Joist})"      => (2, 0, "As FixedFixed: the same kernel."),
+    # A-7 step 3 made `Element.length` Float64: the 2 findings per global_K!(Element) are gone.
     "R!(ShellTri3)"                  => (1, 1, "`hcat(elem.LCS...)` splats a Vector{Vector{Float64}} " *
         "(src/Elements/shell/shell.jl:741): inferred Union{Matrix, Vector{Any}} (an empty splat " *
         "gives Vector{Any}), so `_build_transformation!` dispatches and JET sees a no-method branch."),
@@ -41,8 +31,8 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
     "_get_factorization(Model)"      => (1, 0, "`cholesky!(old, K; check=false)` on " *
         "`old` narrowed from `_factorization::Union{Nothing, Factorization}` " *
         "(src/Model/analysis/factorization_cache.jl:74); once per factorisation."),
-    "solve!(Model)"                  => (47, 1, "Abstract model fields reached from process!: load " *
-        "vectors (src/Loads/loads.jl:24,49; src/Model/preprocessing/load_assembly.jl:219), " *
+    "solve!(Model)"                  => (45, 1, "Abstract model fields reached from process!: the " *
+        "abstract load vector (src/Model/preprocessing/load_assembly.jl; A-7 step 3 removed 2), " *
         "parametric topology (src/Model/parametricprocessing.jl:197-342), ids " *
         "(src/Model/model/mixed_model.jl:182-192), DOF indices " *
         "(src/Model/preprocessing/dof_indexing.jl:93), assembly over abstract element vectors " *
@@ -98,7 +88,7 @@ const RELEASES = (FixedFixed => :fixedfixed, FixedFree => :fixedfree, FreeFixed 
                   FreeFree => :freefree, Asap.Joist => :joist)
 const ELS = Dict(T => _one_element(r) for (T, r) in RELEASES)
 const FM = _portal()
-const SEEDS = [ParameterSeed(frames = [FM.frame_elements[1] => (; E = 1.0u"Pa")])]
+const SEEDS = [ParameterSeed(frames = [FM.frame_elements[1] => (; E = 1.0)])]
 const DJDU = ones(FM.nDOFs)
 const PGRID, PSHELLS = _plate(4)
 const SM = let m = Model(vec(PGRID), PSHELLS, Asap.AbstractLoad[NodeForce(PGRID[3, 3], [0.0u"N", 0.0u"N", -1e3u"N"])])

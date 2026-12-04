@@ -129,13 +129,13 @@ let
     rng = Xoshiro(RNG_SEED)
     els = fm.frame_elements
     stories = [els[(j - 1) * 481 + 1:j * 481] for j in 1:8]          # 481 elements per storey
-    tseeds = ParameterSeed[ParameterSeed(frames = [e => (; E = 1.0u"Pa") for e in st]) for st in stories]
+    tseeds = ParameterSeed[ParameterSeed(frames = [e => (; E = 1.0) for e in st]) for st in stories]
     roof = [n for n in fm.nodes if n.position[3] ≈ 28.0]
-    push!(tseeds, ParameterSeed(nodes = [n => (1.0, 0.0, 0.0) .* u"m" for n in roof]))
-    push!(tseeds, ParameterSeed(frames = [e => (; Ix = 1.0u"m^4", Iy = 1.0u"m^4") for e in els[1:100]]))
+    push!(tseeds, ParameterSeed(nodes = [n => (1.0, 0.0, 0.0) for n in roof]))   # m
+    push!(tseeds, ParameterSeed(frames = [e => (; Ix = 1.0, Iy = 1.0) for e in els[1:100]]))
     @assert length(tseeds) == 10
     pick = randperm(rng, length(els))[1:1000]
-    aseeds = ParameterSeed[ParameterSeed(frames = [els[i] => (; A = 1.0u"m^2")]) for i in pick]
+    aseeds = ParameterSeed[ParameterSeed(frames = [els[i] => (; A = 1.0)]) for i in pick]
     dJdu = randn(rng, fm.nDOFs)
     d = SUITE["derivatives"] = BenchmarkGroup()
     d["displacement_tangent(10)"] =

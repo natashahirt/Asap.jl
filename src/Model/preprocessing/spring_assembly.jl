@@ -79,7 +79,7 @@ Springs are supported on `FrameModel` and `Model` only; a `ShellModel` or
 model = Model(nodes, elements, loads)
 process!(model)
 
-springs = [Spring(node1, 1000u"kN/m"), Spring(node2; kz=500u"kN/m")]
+springs = [Spring(node1, 1000u"kN/m"), Spring(node2, [0.0u"N/m", 0.0u"N/m", 500u"kN/m"])]
 add_springs!(model, springs)
 
 solve!(model)

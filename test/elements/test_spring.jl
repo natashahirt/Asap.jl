@@ -28,8 +28,16 @@ using LinearAlgebra
         @test s2.stiffness[1:3] ≈ [100.0, 200.0, 300.0]
         @test s2.stiffness[4:6] ≈ [0.0, 0.0, 0.0]
         
-        # Keyword constructor
-        s3 = Spring(n; kx=500.0u"N/m", kz=1000.0u"N/m", krz=50.0u"N*m/rad")
+        # Plain SI vectors: a 3-vector is translational (N/m), padded with zero rotation
+        # (regression: a Vector{Float64} once reached the 6-only inner constructor).
+        sp3 = Spring(n, [100.0, 200.0, 300.0])
+        @test sp3.stiffness == [100.0, 200.0, 300.0, 0.0, 0.0, 0.0]
+        sp6 = Spring(n, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0], :six)
+        @test sp6.stiffness == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] && sp6.id === :six
+        @test_throws ErrorException Spring(n, [1.0, 2.0])
+
+        # Six components with rotation (formerly the keyword constructor)
+        s3 = Spring(n, [500.0u"N/m", 0.0u"N/m", 1000.0u"N/m", 0.0u"N*m/rad", 0.0u"N*m/rad", 50.0u"N*m/rad"])
         @test s3.stiffness[1] ≈ 500.0
         @test s3.stiffness[2] ≈ 0.0
         @test s3.stiffness[3] ≈ 1000.0
@@ -49,8 +57,7 @@ using LinearAlgebra
     
     @testset "Spring Accessors" begin
         n = Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        s = Spring(n; kx=100.0u"N/m", ky=200.0u"N/m", kz=300.0u"N/m", 
-                      krx=10.0u"N*m/rad", kry=20.0u"N*m/rad", krz=30.0u"N*m/rad")
+        s = Spring(n, [100.0u"N/m", 200.0u"N/m", 300.0u"N/m", 10.0u"N*m/rad", 20.0u"N*m/rad", 30.0u"N*m/rad"])
         
         @test spring_stiffness(s) ≈ [100.0, 200.0, 300.0, 10.0, 20.0, 30.0]
         @test translational_stiffness(s) ≈ [100.0, 200.0, 300.0]
@@ -73,7 +80,7 @@ using LinearAlgebra
         solve!(model)
         @test model.u[n2.globalID[1]] ≈ 1.0e-6
 
-        add_springs!(model, Spring(n2; kx=1.0e9u"N/m"))
+        add_springs!(model, Spring(n2, [1.0e9u"N/m", 0.0u"N/m", 0.0u"N/m"]))
         solve!(model)
         @test model.u[n2.globalID[1]] ≈ 5.0e-7
     end
@@ -152,7 +159,7 @@ using LinearAlgebra
         process!(model)
         
         # Add spring at tip (vertical direction only)
-        spring = Spring(n2; ky=k_spring)
+        spring = Spring(n2, [0.0u"N/m", k_spring, 0.0u"N/m"])
         add_springs!(model, spring)
         
         solve!(model)
@@ -219,7 +226,7 @@ using LinearAlgebra
         planarize!(model_with_spring)
         process!(model_with_spring)
         
-        spring = Spring(n2_ws; ky=k_spring)
+        spring = Spring(n2_ws, [0.0u"N/m", k_spring, 0.0u"N/m"])
         add_springs!(model_with_spring, spring)
         solve!(model_with_spring)
         
@@ -283,8 +290,8 @@ using LinearAlgebra
         process!(model)
         
         # Add two springs
-        spring1 = Spring(n2; ky=k1)
-        spring2 = Spring(n2; ky=k2)
+        spring1 = Spring(n2, [0.0u"N/m", k1, 0.0u"N/m"])
+        spring2 = Spring(n2, [0.0u"N/m", k2, 0.0u"N/m"])
         add_springs!(model, [spring1, spring2])
         
         solve!(model)
@@ -353,7 +360,7 @@ using LinearAlgebra
         process!(model)
         
         # Add rotational spring about Z
-        spring = Spring(n2; krz=k_rot)
+        spring = Spring(n2, [0.0u"N/m", 0.0u"N/m", 0.0u"N/m", 0.0u"N*m/rad", 0.0u"N*m/rad", k_rot])
         add_springs!(model, spring)
         
         solve!(model)
@@ -384,8 +391,8 @@ using LinearAlgebra
         model = T([n1, n2, n3], [e1, e2], [load])
         process!(model)
         springs = (
-            mid = Spring(n2; ky = 2.0e6u"N/m", kz = 1.0e6u"N/m"),
-            tip = Spring(n3; kz = 3.0e6u"N/m", krx = 5.0e5u"N*m/rad"),
+            mid = Spring(n2, [0.0u"N/m", 2.0e6u"N/m", 1.0e6u"N/m"]),
+            tip = Spring(n3, [0.0u"N/m", 0.0u"N/m", 3.0e6u"N/m", 5.0e5u"N*m/rad", 0.0u"N*m/rad", 0.0u"N*m/rad"]),
         )
         add_springs!(model, Spring[springs[name] for name in with])
         return (; model, n2, n3, e1, e2, springs)
@@ -473,7 +480,7 @@ using LinearAlgebra
             model = T([n1, n2], [element],
                       [NodeForce(n2, [0.0u"N", 0.0u"N", -1000.0u"N"])])
             process!(model)
-            spring = Spring(n2; kz = 1.0e6u"N/m")
+            spring = Spring(n2, [0.0u"N/m", 0.0u"N/m", 1.0e6u"N/m"])
             add_springs!(model, spring)
             add_springs!(model, spring)
             solve!(model)
@@ -494,7 +501,7 @@ using LinearAlgebra
         # A second call adds one new spring: it takes the next ID.
         add_springs!(f.model, [f.springs.mid, f.springs.tip])
         @test ids(f.model) == [1, 2]
-        extra = Spring(f.n2; kx = 1.0e6u"N/m")
+        extra = Spring(f.n2, [1.0e6u"N/m", 0.0u"N/m", 0.0u"N/m"])
         add_springs!(f.model, extra)
         @test ids(f.model) == [1, 2, 3]
         update!(f.model; values_only = true)
@@ -513,8 +520,8 @@ using LinearAlgebra
         )
         model = T([n1, n2], [Element(n1, n2, section)],
                   [NodeForce(n2, [0.0u"N", 0.0u"N", -1000.0u"N"])])
-        add_springs!(model, Spring(n2; kz = 1.0e6u"N/m"))
-        add_springs!(model, Spring(n2; ky = 1.0e6u"N/m"))
+        add_springs!(model, Spring(n2, [0.0u"N/m", 0.0u"N/m", 1.0e6u"N/m"]))
+        add_springs!(model, Spring(n2, [0.0u"N/m", 1.0e6u"N/m", 0.0u"N/m"]))
         @test ids(model) == [1, 2]
         process!(model)
         @test ids(model) == [1, 2]
@@ -529,15 +536,15 @@ using LinearAlgebra
                                  [NodeForce(s3, [0.0u"N", 0.0u"N", -1000.0u"N"])])
         process!(shell_model)
         S_shell = copy(shell_model.S)
-        @test_throws ArgumentError add_springs!(shell_model, Spring(s3; kz = 1.0e6u"N/m"))
-        @test_throws ArgumentError add_springs!(shell_model, [Spring(s3; kz = 1.0e6u"N/m")])
+        @test_throws ArgumentError add_springs!(shell_model, Spring(s3, [0.0u"N/m", 0.0u"N/m", 1.0e6u"N/m"]))
+        @test_throws ArgumentError add_springs!(shell_model, [Spring(s3, [0.0u"N/m", 0.0u"N/m", 1.0e6u"N/m"])])
         @test shell_model.S == S_shell
 
         t1 = Asap.TrussNode([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         t2 = Asap.TrussNode([1.0u"m", 0.0u"m", 0.0u"m"], :free)
         truss = Asap.TrussElement(t1, t2, Asap.TrussSection(0.001u"m^2", 200e9u"Pa", 7850u"kg/m^3"))
         truss_model = TrussModel([t1, t2], [truss], Asap.NodeForce[])
-        @test_throws ArgumentError add_springs!(truss_model, Spring(s3; kz = 1.0e6u"N/m"))
+        @test_throws ArgumentError add_springs!(truss_model, Spring(s3, [0.0u"N/m", 0.0u"N/m", 1.0e6u"N/m"]))
     end
 
 end

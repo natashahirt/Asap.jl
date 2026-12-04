@@ -69,14 +69,13 @@ function _create_shells_from_tri(
     id::Symbol
 )
     shells = ShellTri3[]
-    thickness_q = section.thickness * u"m"
     
     for triangle in DT.each_solid_triangle(tri)
         i, j, k = triangle
         push!(shells, ShellTri3(
             (node_map[i], node_map[j], node_map[k]), 
-            thickness_q, 
-            section.E * u"Pa", 
+            section.thickness, 
+            section.E, 
             section.ν; 
             ρ=section.ρ,
             id=id
@@ -447,13 +446,12 @@ function _create_shells_from_structured(
     end
     
     # Create shell elements
-    thickness_q = section.thickness * u"m"
     shells = ShellTri3[]
     for (i, j, k) in mesh_conn
         push!(shells, ShellTri3(
             (node_array[i], node_array[j], node_array[k]),
-            thickness_q,
-            section.E * u"Pa",
+            section.thickness,
+            section.E,
             section.ν;
             ρ=section.ρ,
             id=id
