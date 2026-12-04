@@ -11,6 +11,7 @@ Unitful.register(Asap)
     # Units (canonical source for the ecosystem)
     # =========================================================================
     include("units/test_units.jl")
+    include("units/test_unitful_ext.jl")
     # Core functionality
     include("core.jl")
     
