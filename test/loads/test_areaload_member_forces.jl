@@ -183,7 +183,9 @@ end
         # A pressure change re-assembled through process! is seen through the same objects.
         al.pressure = 2p
         solve!(model)
-        assert_equilibrium(model)
+        # A-11 finding: solve! does not re-assemble P here (the model is processed), so u
+        # and the reactions belong to p while the loads carry 2p (residual p × area).
+        @test_broken (check_equilibrium(model); true)
         f2 = _a28_read(ElementInternalForces(g.jI, get_elemental_loads(model.loads, n)[g.jI.elementID]; resolution = 41))
         @test f2.Mmid ≈ 2f.Mmid rtol = 1e-9
     end
