@@ -538,8 +538,9 @@ function _dF_load(f, load::AreaLoad, idx::_SeedIndex, dm)
             "sensitivity: a thickness seed on a SelfWeight load (id :$(load.id)) distributed " *
             "to beams. Its tributary loads carry the pressure only, so the thickness " *
             "dependence is not implemented; distribute it to :nodes."))
-        load._tributary_loads === nothing && throw(ArgumentError(
-            "sensitivity: the AreaLoad (id :$(load.id)) has no tributary split yet; solve! the model first."))
+        (load._tributary_loads === nothing || !_split_matches(load)) && throw(ArgumentError(
+            "sensitivity: the AreaLoad (id :$(load.id)) has no tributary split for the " *
+            "current geometry; update! (or process!) and solve! the model first."))
         for tl in load._tributary_loads
             _dF_load(f, tl, idx, dm)
         end

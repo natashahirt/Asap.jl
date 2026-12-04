@@ -141,3 +141,116 @@ function _pieces_to_tributary_loads(
         "Beam tributary loads sum to $total m² on a floor of $net_area m²."))
     return loads, touched
 end
+
+# =============================================================================
+# The cached split of an AreaLoad (Register A-36)
+# =============================================================================
+
+"""
+    _tributary_split!(load::AreaLoad) -> Vector{TributaryLoad}
+
+The tributary split of an `AreaLoad` distributed to frame elements, for the current
+geometry. The split is cached on the load with the geometry it was built from (the
+exact node positions of its shells, beams and interior beams, the identities of those
+elements and nodes, and the load's direction and axis); every use compares that record
+exactly against the current geometry and rebuilds the split on any difference, so a
+load held only in a load-case vector cannot keep the split of an old geometry
+(Register A-36; A-30 was the same defect for loads in `model.loads`).
+
+The split's member loads take their length from their frame elements, so a rebuild
+throws when a beam's nodes have moved since the element was processed: run
+`update!(model; geometry = true)` or `process!(model)` first.
+"""
+function _tributary_split!(load::AreaLoad)
+    split = load._tributary_loads
+    split !== nothing && _split_matches(load) && return split
+    return _build_split!(load)
+end
+
+function _build_split!(load::AreaLoad)
+    beams, interior = load.distribute_to, load.interior_beams
+    _check_beams_processed(load, beams)
+    _check_beams_processed(load, interior)
+    axis_vec = isnothing(load.axis) ? nothing : [load.axis[1], load.axis[2]]
+    split = _shell_to_tributary_loads(load.shells, beams, load.pressure;
+        axis = axis_vec, direction = load.direction, interior_beams = interior)
+    pos, refs = Float64[], Any[]
+    _record_split_geometry!(pos, refs, load.shells)
+    _record_split_geometry!(pos, refs, beams)
+    _record_split_geometry!(pos, refs, interior)
+    load._split_pos = pos
+    load._split_refs = refs
+    load._split_dir = load.direction
+    load._split_axis = load.axis
+    load._tributary_loads = split
+    return split
+end
+
+# The split itself depends on node positions only; its member loads are read against
+# the element's stored length. A beam that was processed (nonzero stored length) and
+# whose nodes have since moved is stale, so the split is refused rather than paired
+# with the old length. A never-processed beam (length 0) has no stored length to
+# disagree with; recovery on it is refused elsewhere (the model must be processed).
+function _check_beams_processed(load::AreaLoad, beams::AbstractVector{<:FrameElement})
+    for b in beams
+        iszero(b.length) && continue
+        length(b) == b.length || throw(ArgumentError(
+            "AreaLoad :$(load.id) (loadID $(load.loadID)): its frame element :$(b.id) " *
+            "(elementID $(b.elementID)) has length $(b.length) but its nodes are " *
+            "$(length(b)) apart. The nodes moved since the element was processed; run " *
+            "update!(model; geometry = true) or process!(model) before using the load."))
+    end
+end
+
+_split_nodes(sh::ShellElement) = sh.nodes
+_split_nodes(el::FrameElement) = (el.nodeStart, el.nodeEnd)
+
+function _record_split_geometry!(pos::Vector{Float64}, refs::Vector{Any}, elements)
+    for el in elements
+        push!(refs, el)
+        for n in _split_nodes(el)
+            push!(refs, n)
+            p = n.position
+            push!(pos, p[1], p[2], p[3])
+        end
+    end
+end
+
+# Exact comparison of the current geometry against the record (no hash; plain Float64
+# `==`). Returns false on the first difference.
+function _split_matches(load::AreaLoad)
+    load.direction == load._split_dir || return false
+    load.axis == load._split_axis || return false
+    return _match_split_geometry(load._split_pos, load._split_refs, load.shells,
+                                 load.distribute_to, load.interior_beams)
+end
+
+# Function barrier: the load's element vectors are abstractly typed fields, so one
+# dynamic call (returning a Bool) and concrete loops below.
+function _match_split_geometry(pos::Vector{Float64}, refs::Vector{Any}, shells, beams,
+                               interior)
+    i, k = _match_split_geometry(pos, refs, 0, 0, shells)
+    i < 0 && return false
+    i, k = _match_split_geometry(pos, refs, i, k, beams)
+    i < 0 && return false
+    i, k = _match_split_geometry(pos, refs, i, k, interior)
+    return i == length(refs) && k == length(pos)
+end
+
+# `i` counts the refs matched so far and `k` the positions. Returns (-1, -1) on the
+# first mismatch.
+function _match_split_geometry(pos::Vector{Float64}, refs::Vector{Any}, i::Int, k::Int,
+                               elements)
+    for el in elements
+        i += 1
+        (i <= length(refs) && refs[i] === el) || return (-1, -1)
+        for n in _split_nodes(el)
+            i += 1
+            (i <= length(refs) && refs[i] === n && k + 3 <= length(pos)) || return (-1, -1)
+            p = n.position
+            (pos[k + 1] == p[1] && pos[k + 2] == p[2] && pos[k + 3] == p[3]) || return (-1, -1)
+            k += 3
+        end
+    end
+    return (i, k)
+end

@@ -603,19 +603,11 @@ end
     _area_load_tributaries!(load::AreaLoad) -> Vector{TributaryLoad}
 
 Member loads an `AreaLoad` with `distribute_to` frame elements puts on those
-elements. Same conversion and cache as `populate_load!(model, ::AreaLoad)`; the
-cached loads follow `load.pressure` through `AreaLoad`'s `setproperty!`.
+elements: the split load assembly uses ([`_tributary_split!`](@ref)), rebuilt when the
+geometry it was built from has changed (Register A-36). The cached loads follow
+`load.pressure` through `AreaLoad`'s `setproperty!`.
 """
-function _area_load_tributaries!(load::AreaLoad)
-    if isnothing(load._tributary_loads)
-        axis_vec = isnothing(load.axis) ? nothing : [load.axis[1], load.axis[2]]
-        load._tributary_loads = _shell_to_tributary_loads(
-            load.shells, load.distribute_to, load.pressure;
-            axis = axis_vec, direction = load.direction,
-            interior_beams = load.interior_beams)
-    end
-    return load._tributary_loads
-end
+_area_load_tributaries!(load::AreaLoad) = _tributary_split!(load)
 
 """
     frame_loads_by_element(model, loads) -> Vector{Vector{AbstractLoad}}
