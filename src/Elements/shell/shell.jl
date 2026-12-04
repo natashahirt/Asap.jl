@@ -738,7 +738,7 @@ end
 Compute and store transformation matrix.
 """
 function R!(elem::ShellElement)
-    E_G = hcat(elem.LCS...)  # Reconstruct E_G from stored LCS
+    E_G = reduce(hcat, elem.LCS)  # Reconstruct E_G from stored LCS (infers Matrix{Float64}; a splat does not)
     _build_transformation!(elem.R, E_G)
     return elem
 end

@@ -58,34 +58,43 @@ less on a shared machine.
 
 ## Noise and the threshold
 
-Measured on the baseline machine (Apple M5 Pro, Julia 1.12.4, `-t 1`, one BLAS
-thread) over 8 runs of the whole suite, each in its own process, 2026-12-03. The
-machine was shared with other Julia jobs (load average 2-12), which is the normal
-state it is used in. `baseline.json` is the per-benchmark median of those 8 runs.
+Current baseline: recorded at A-7 step 6 (Asap 0.5.0, plain-SI core) on the
+baseline machine (Apple M5 Pro, Julia 1.12.4, `-t 1`, one BLAS thread) over 8 runs
+of the whole suite, each in its own process, 2026-12-04, with no other Julia
+process running (checked with `ps` before each run; load average 1.5-2.8).
+`baseline.json` is the per-benchmark median of those 8 runs (allocations: the
+smallest count).
 
 | benchmark | median | max deviation of a run from the 8-run median | allocations | bytes |
 |---|---|---|---|---|
-| frame/process! | 74.2 ms | 3.1 % | 2 656 788 | 86.5 MiB |
-| frame/solve!(reprocess) | 118.0 ms | 36.2 % (one run; others ≤ 5 %) | 2 925 974 | varies |
-| frame/factorize! | 35.7 ms | 3.1 % | 57 | varies |
-| frame/backsub | 1.07 ms | 18.0 % | 20 | 256 KiB |
-| shell/process! | 74.3 ms | 24.2 % (one run) | 483 268 | varies |
-| shell/factorize! | 48.4 ms | 3.1 % | 57 | varies |
-| shell/backsub | 1.96 ms | 35.5 % | 20 | 691 KiB |
-| floor/condense_floor | 12.0 ms | 6.3 % | 71 891 | 30.9 MiB |
-| derivatives/displacement_tangent(10) | 31.2 ms | 23.5 % | 397 091-397 097 | varies |
-| derivatives/displacement_adjoint(1000) | 8.21 ms | 17.4 % | 115 478 | 25.9 MiB |
-| modal/modal_analysis(10) | 186 ms | 2.2 % | 392 939 | 86.4 MiB |
-| nonlinear/solve_pdelta! | 10.2 ms | 6.7 % | 307 120 | 17.0 MiB |
-| kernels/global_K!(fixedfixed) | 986 ns | 1.1 % | 9 | 144 B |
-| kernels/global_K!(fixedfree) | 2.57 µs | 5.6 % | 43 | 11.3 KiB |
-| kernels/global_K!(freefixed) | 2.56 µs | 4.3 % | 43 | 11.3 KiB |
-| kernels/global_K!(freefree) | 2.82 µs | 4.3 % | 44 | 10.4 KiB |
-| kernels/global_K!(joist) | 2.84 µs | 5.5 % | 46 | 10.5 KiB |
-| kernels/R!(Element) | 38.9 ns | 1.4 % | 2 | 80 B |
-| kernels/R!(ShellTri3) | 152 ns | 5.0 % | 3 | 176 B |
-| kernels/global_K!(ShellTri3) | 2.94 µs | 0.8 % | 27 | 6.5 KiB |
-| kernels/process!(ShellTri3) | 3.56 µs | 1.5 % | 62 | 7.7 KiB |
+| frame/process! | 62.5 ms | 19.9 % (two runs 12.7 %, 19.9 %; others ≤ 2.2 %) | 2 471 461 | 81.9 MiB |
+| frame/solve!(reprocess) | 105.0 ms | 1.6 % | 2 722 383 | varies |
+| frame/factorize! | 34.7 ms | 0.4 % | 57 | varies |
+| frame/backsub | 962 µs | 2.2 % | 20 | 262 KiB |
+| shell/process! | 67.7 ms | 1.6 % | 317 120 | varies |
+| shell/factorize! | 47.3 ms | 0.4 % | 57 | 102 MiB |
+| shell/backsub | 1.80 ms | 1.4 % | 20 | 708 KiB |
+| floor/condense_floor | 10.4 ms | 0.5 % | 29 837 | 30.0 MiB |
+| derivatives/displacement_tangent(10) | 20.8 ms | 1.6 % | 339 949-339 951 | varies |
+| derivatives/displacement_adjoint(1000) | 6.62 ms | 1.4 % | 107 299 | 9.2 MiB |
+| modal/modal_analysis(10) | 182 ms | 0.2 % | 390 251 | 86.4 MiB |
+| nonlinear/solve_pdelta! | 9.65 ms | 4.3 % | 302 840 | 17.0 MiB |
+| kernels/global_K!(fixedfixed) | 830 ns | 2.0 % | 0 | 0 B |
+| kernels/global_K!(fixedfree) | 2.08 µs | 2.5 % | 28 | 7.0 KiB |
+| kernels/global_K!(freefixed) | 2.07 µs | 2.7 % | 28 | 7.0 KiB |
+| kernels/global_K!(freefree) | 2.33 µs | 2.0 % | 29 | 6.1 KiB |
+| kernels/global_K!(joist) | 2.33 µs | 1.3 % | 29 | 6.1 KiB |
+| kernels/R!(Element) | 36.5 ns | 66.2 % (one run; others ≤ 0.7 %) | 2 | 80 B |
+| kernels/R!(ShellTri3) | 82.2 ns | 1.1 % | 2 | 144 B |
+| kernels/global_K!(ShellTri3) | 2.78 µs | 1.3 % | 21 | 6.3 KiB |
+| kernels/process!(ShellTri3) | 3.08 µs | 0.6 % | 39 | 7.4 KiB |
+
+On this quiet machine 2 of the 168 run-benchmark pairs were more than 15 % above
+the median (one run each of `frame/process!` and `R!(Element)`).
+
+The tolerance and the re-run rule below were set from the first baseline (c914b3f,
+8 runs on 2026-12-03 with the machine shared with other Julia jobs, load average
+2-12), which was much noisier; they are kept.
 
 What this means for the gate:
 
@@ -101,7 +110,7 @@ What this means for the gate:
   inside the spike band of the noisy six and need many more re-runs; regressions
   below 15 % are caught only on a quiet machine, by reading the printed ratios.
 
-  Checked on three gate runs against this baseline (same code): in two of them
+  Checked on three gate runs against the first baseline (same code): in two of them
   several benchmarks came out 3.5-4.1× slower on their first run (most likely the
   process sharing or landing on efficiency cores) and all recovered on the first
   re-run, so both passed. With the baseline of `frame/process!` lowered by 30 % and
@@ -110,12 +119,14 @@ What this means for the gate:
   runs). If a failure looks like such a spike (≈4×, on unrelated benchmarks), run
   the gate again before investigating.
 - **Allocations.** The counts were identical in all 8 runs for 20 of 21
-  benchmarks, so any growth fails. `displacement_tangent(10)` varied by up to 6
-  (397 091-397 097; an object-identity-dependent hash table in the seed handling is
-  the likely cause), so it may grow by 6 before failing.
+  benchmarks, so any growth fails. `displacement_tangent(10)` varies between runs
+  (by up to 6 in the first baseline, 397 091-397 097; by 2 at A-7 step 6, 339 949-339 951;
+  an object-identity-dependent hash table in the seed handling is the likely cause),
+  so it may grow by 6 before failing.
 - **Bytes.** Allocated bytes varied between runs for 5 benchmarks with identical
-  allocation counts (both `factorize!`, frame `solve!`, shell `process!` and `displacement_tangent`), so they are not
-  gated; the ratio is printed.
+  allocation counts in the first baseline (both `factorize!`, frame `solve!`, shell `process!` and
+  `displacement_tangent`) and for 4 at A-7 step 6 (frame `factorize!`, frame `solve!`, shell
+  `process!` and `displacement_tangent`), so they are not gated; the ratio is printed.
 
 ## Why there is no gate in GitHub CI
 
