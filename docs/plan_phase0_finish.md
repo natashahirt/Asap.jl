@@ -177,7 +177,9 @@ legacy can see.
     largest sample;
   - near-repeated modes are compared by the subspace they span (principal angles), not
     vector by vector;
-  - eigenvalues: |Δλ| ≤ 1e-12·λ_max (the solver's backward error); lone mode shapes:
+  - eigenvalues: |Δλ| ≤ 1e-12·λ_max (the solver's backward error) and also ≤ 1e-9
+    relative (cap, ENGINEERING JUDGMENT: ~100× the measured 1-ulp noise; user, 3 Dec 2026);
+    lone mode shapes:
     sin θ ≤ 1e-12·λ_max/gap, and every mode must also satisfy the residual
     ‖Kφ − λMφ‖/(‖K‖‖φ‖) ≤ 1e-12 (user, 3 Dec 2026);
   - element end forces (K_e·u_e − Q) are a cancelling result: measured per entry
