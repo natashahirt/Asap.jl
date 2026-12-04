@@ -22,7 +22,7 @@ include("test_helpers.jl")   # assert_equilibrium (Register A-11)
 const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
     # A-7 step 3 made `Element.length` Float64: the 2 findings per global_K!(Element) are gone.
     "R!(ShellTri3)"                  => (1, 1, "`hcat(elem.LCS...)` splats a Vector{Vector{Float64}} " *
-        "(src/Elements/shell/shell.jl:741): inferred Union{Matrix, Vector{Any}} (an empty splat " *
+        "(src/Elements/shell/shell.jl:741-742): inferred Union{Matrix, Vector{Any}} (an empty splat " *
         "gives Vector{Any}), so `_build_transformation!` dispatches and JET sees a no-method branch."),
     "process!(ShellTri3)"            => (1, 1, "Calls R!(ShellTri3); same cause."),
     "process_elements!(Model)"       => (5, 0, "`Model.frame_elements::Vector{<:FrameElement}` " *
@@ -35,20 +35,20 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
     "solve!(Model)"                  => (45, 1, "Abstract model fields reached from process!: the " *
         "abstract load vector (src/Model/preprocessing/load_assembly.jl; A-7 step 3 removed 2), " *
         "parametric topology (src/Model/parametricprocessing.jl:197-342), ids " *
-        "(src/Model/model/mixed_model.jl:182-192), DOF indices " *
+        "(src/Model/model/mixed_model.jl:190-200), DOF indices " *
         "(src/Model/preprocessing/dof_indexing.jl:93), assembly over abstract element vectors " *
         "(src/Model/preprocessing/stiffness_assembly.jl:83-106), post-processing " *
-        "(src/Model/postprocessing.jl:152-155) and `_factorization::Union{Nothing, Factorization}` " *
-        "(src/Model/analysis/linear_static.jl:79-83). report_call: `Element` inner constructor " *
+        "(src/Model/postprocessing.jl:185-188) and `_factorization::Union{Nothing, Factorization}` " *
+        "(src/Model/analysis/linear_static.jl:81-85). report_call: `Element` inner constructor " *
         "converts an `id` that may be `nothing` to Symbol (src/Elements/elements.jl:97)."),
     "displacement_tangent"           => (21, 0, "A-3 load records: one dispatch per load in the " *
         "staleness check (by design, per load not per DOF). Loads and elements gathered into abstract " *
-        "vectors (src/Model/analysis/sensitivity.jl:292,314-316), `_elem_nodes` and " *
-        "`_dK_u_element` on `AbstractElement` (sensitivity.jl:183,307) and the abstract " *
-        "factorisation (sensitivity.jl:332,369). Per touched element, not per DOF. A-7 step 2 " *
+        "vectors (src/Model/analysis/sensitivity.jl:592,636-649), `_elem_nodes` and " *
+        "`_dK_u_element` on `AbstractElement` (sensitivity.jl:219-224,608,613) and the abstract " *
+        "factorisation (sensitivity.jl:672-679,719). Per touched element, not per DOF. A-7 step 2 " *
         "made `Node.position` an `NTuple{3,Float64}` (4 findings gone)."),
     "displacement_adjoint"           => (22, 0, "As displacement_tangent; the back-substitution " *
-        "at src/Model/analysis/sensitivity.jl:394."),
+        "at src/Model/analysis/sensitivity.jl:744."),
 )
 
 # -----------------------------------------------------------------------------
