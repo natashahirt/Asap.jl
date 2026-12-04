@@ -9,9 +9,10 @@
 # refᵢ = 0 and Δᵢ ≠ 0, or where one side is NaN/Inf). Keys present on one side only
 # are printed as MISSING. With --rtol, a mismatch is tagged "within rtol" only when
 # BOTH relative measures are ≤ rtol, else "BEYOND rtol"; it is still a mismatch.
-# Both snapshots' leaf counts are printed and must reach the floor in MIN_LEAVES
-# (next to this script). Exit status: 0 when identical, 1 on any mismatch, missing
-# key or a leaf count below the floor.
+# Both snapshots' leaf counts are printed and must reach the floor in MIN_LEAVES, and
+# each top-level block must have exactly the leaf count in LEAF_COUNTS (both files
+# next to this script), on both sides. Exit status: 0 when identical, 1 on any
+# mismatch, missing key, leaf count below the floor or block count that differs.
 using Serialization, SparseArrays, LinearAlgebra
 
 function parse_args(args)
@@ -97,6 +98,20 @@ function main(args)
     println("leaves: ref $na, new $nb (floor $floor from MIN_LEAVES)")
     low = na < floor || nb < floor
     low && println("TOO FEW LEAVES: a snapshot is below the floor in MIN_LEAVES")
+    # exact per-block counts
+    expected = Dict{String, Int}()
+    for ln in eachline(joinpath(@__DIR__, "LEAF_COUNTS"))
+        ln = strip(ln); (isempty(ln) || startswith(ln, "#")) && continue
+        k, v = split(ln); expected[k] = parse(Int, v)
+    end
+    for (side, snap) in (("ref", a), ("new", b)), k in sort!(collect(union(keys(expected), keys(snap))))
+        n = haskey(snap, k) ? nleaves(snap[k]) : 0
+        e = get(expected, k, 0)
+        if n != e
+            low = true
+            println("BLOCK COUNT $side/$k: $n leaves, LEAF_COUNTS expects $e")
+        end
+    end
     t = Tally(0, 0, 0, 0)
     walk!(t, "", a, b, rtol)
     msg = "checked $(t.checked) leaves: $(t.mismatched) mismatches, $(t.missing) missing keys"

@@ -16,10 +16,12 @@ Asap's results identical to the base: `isequal` on every array (so +0.0 ≠ -0.0
 - `run.sh` snapshots the base ref and the working tree with the same `snapshot.jl`
   and compares them.
 - `BASE_REF` is the reference commit (c914b3f, `integration/phase0` before A-7).
-- `MIN_LEAVES` is the floor on the number of leaves in each snapshot (10150).
-  At c914b3f a snapshot has 10182 leaves (10028 arrays, 154 flags); the margin of 32
-  is smaller than every block except `sensitivity` (6 large matrices), so a block or
-  a model silently dropping out on both sides still fails the comparison.
+- `LEAF_COUNTS` is the exact number of leaves expected in each top-level block;
+  `compare.jl` requires it on both sides and names the block that differs (a dropped
+  block, however small, fails). Regenerate it only when coverage changes on purpose.
+- `MIN_LEAVES` is the overall floor (10190). At c914b3f a snapshot has 10224 leaves
+  (10070 arrays, 154 flags); the margin of 34 is smaller than every block except
+  `sensitivity`, which `LEAF_COUNTS` covers.
 
 No snapshot file is committed: `Serialization` output is not stable across Julia
 versions, so the reference is regenerated from `BASE_REF` on every run.
@@ -164,8 +166,15 @@ making the largest-magnitude entry of each column (first such index) positive.
   `Shell(::SimpleMesh, …)` (default, index and `:none` supports, ft points);
   `Shell(::DT.Triangulation, section[, supports])`; `collapse_degenerate_shells!`;
   `ParametricFrameElement` processed in a `FrameModel` and a `Model`; `AreaLoad`
-  polygon partition (interior beam two-way and one-way, `direction`) with its
-  tributary loads; a ShellTri3 model in feet/inch/psi with lbf/ft² area loads and a
+  polygon partition (`interior_beams` two-way and one-way, `direction`) with its
+  tributary loads. The two `interior_beams` cases currently record the UNSPLIT
+  result: `_split_polygon_by_beams` returns the 6-vertex outline unsplit when the
+  beam ends sit on outline vertices, so the mid beam gets no load (register A-24).
+  They are kept so a fix to A-24 shows up. `interior_split_*` calls
+  `Asap._shell_to_tributary_loads_with_interior` on the plain rectangle, where the
+  split happens and the depths are combined: the mid beam (element 7) is present at
+  the base (two-way widths 0, 3, 3, 0 m at s = 0, 0.375, 0.625, 1; one-way 3 m
+  uniform); a ShellTri3 model in feet/inch/psi with lbf/ft² area loads and a
   ft/s² SelfWeight; a US `ShellSection` mesh; a `TributaryLoad` with ft widths and a
   lbf/ft² pressure; Meshes Points in feet through the Tributary entry points.
 
@@ -212,7 +221,7 @@ harvested field by field, so a renamed field shows as MISSING.
 
 ## Determinism (measured at c914b3f, Julia 1.12.4, Meshes 0.60)
 
-- Two separate processes at `-t 4`: identical (10182 leaves, 0 mismatches).
+- Two separate processes at `-t 4`: identical (10182 leaves at c5281aa, 0 mismatches).
 - `-t 1` against `-t 4`: identical. Asap's threaded loops (element processing and
   stiffness assembly) do not change bits here, so the thread count is not pinned;
   `run.sh` still uses the same count (`SNAP_THREADS`, default 4) on both sides.
@@ -242,16 +251,8 @@ past 1e-12 by either measure: `DriftParticipation.nonframe` (δ − Σc, cancell
 near-cancelling end forces, and internal-force samples near a zero crossing (per-entry
 ratio up to 4 from one ulp). A within-rtol argument does not apply to those arrays.
 
-## Array counts at c914b3f
+## Leaf counts at c914b3f
 
-| key | arrays | | key | arrays |
-|---|---|---|---|---|
-| frame | 1569 | | rigidlink | 246 |
-| portal | 742 | | diaphragm | 183 |
-| springs | 261 | | meshing | 182 |
-| truss | 137 | | floor | 61 |
-| shell | 1836 | | sensitivity | 6 (tangent/adjoint matrices) |
-| composite | 141 | | tributary | 2528 |
-| mixed | 730 | | trib | 224 |
-| step4 | 1182 | | | |
-| **total** | **10028** (plus 154 flag leaves) | | | |
+Per block in `LEAF_COUNTS`; 10224 leaves in all (10070 arrays plus 154 flag leaves).
+The mutation and determinism numbers above were measured at c5281aa (10182 leaves),
+before the `interior_split_*` records were added.

@@ -1088,6 +1088,25 @@ function snap_step4!(R)
                                                             "elementID" => [x.element.elementID])
         end
     end
+    # --- interior-beam split that does reach the combination of depths. Through AreaLoad
+    # above, the 6-vertex outline is returned unsplit (beam ends on outline vertices,
+    # register A-24), so the mid beam gets no load; this case calls the internal routine
+    # on the plain rectangle, where the split happens. When A-24 is fixed, the AreaLoad
+    # cases above change and the snapshot shows it.
+    c = [N(0.0, 0.0, 3.0), N(3.0, 0.0, 3.0), N(6.0, 0.0, 3.0), N(6.0, 4.0, 3.0), N(3.0, 4.0, 3.0), N(0.0, 4.0, 3.0)]
+    edges = [Element(c[i], c[mod1(i + 1, 6)], SEC) for i in 1:6]
+    mid = Element(c[2], c[5], SEC)
+    for (i, e) in enumerate([edges; mid])
+        e.elementID = i                       # mid beam is element 7
+    end
+    rect = [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)]
+    for (k, kw) in (("twoway", (;)), ("oneway_x", (; axis = [1.0, 0.0])))
+        tl = Asap._shell_to_tributary_loads_with_interior(rect, [edges; mid], [mid], 4e3u"Pa"; kw...)
+        for (i, x) in enumerate(sort(tl; by = x -> (x.element.elementID, x.positions, _f(x.widths))))
+            d["interior_split_$(k)_$i"] = Dict{String, Any}("positions" => _f(x.positions), "widths" => _f(x.widths),
+                                                            "elementID" => [x.element.elementID])
+        end
+    end
     # --- non-SI shell inputs and US load magnitudes
     g = [Nft(x, y, 0.0, x == 0.0 ? :fixed : :free) for x in 0.0:5.0:15.0, y in 0.0:5.0:10.0]
     shells = ShellTri3[]
