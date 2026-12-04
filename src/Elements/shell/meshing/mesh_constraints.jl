@@ -265,8 +265,8 @@ function _apply_patches!(shells::Vector{ShellTri3}, patches::Vector{ShellPatch})
     isempty(patches) && return shells
 
     for shell in shells
-        cx = sum(ustrip(u"m", n.position[1]) for n in shell.nodes) / 3.0
-        cy = sum(ustrip(u"m", n.position[2]) for n in shell.nodes) / 3.0
+        cx = sum(n.position[1] for n in shell.nodes) / 3.0
+        cy = sum(n.position[2] for n in shell.nodes) / 3.0
 
         for patch in patches
             if _point_inside_polygon((cx, cy), patch.vertices)

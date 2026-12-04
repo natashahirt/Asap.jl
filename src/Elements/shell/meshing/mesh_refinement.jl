@@ -402,7 +402,7 @@ function _create_shells_from_structured(
     
     # Average z from corners
     nc = length(corners)
-    z_val = sum(ustrip(u"m", node.position[3]) for node in corners) / nc
+    z_val = sum(node.position[3] for node in corners) / nc
     
     tol = 1e-6
     
@@ -410,16 +410,16 @@ function _create_shells_from_structured(
     interior_map = Dict{Tuple{Int64, Int64}, Node}()
     round_coord(x) = round(Int64, x / tol)
     for nd in interior_nodes
-        key = (round_coord(ustrip(u"m", nd.position[1])),
-               round_coord(ustrip(u"m", nd.position[2])))
+        key = (round_coord(nd.position[1]),
+               round_coord(nd.position[2]))
         interior_map[key] = nd
     end
     
     # Build map from corner positions to actual corner Node objects
     corner_map = Dict{Tuple{Int64, Int64}, Node}()
     for corner in corners
-        key = (round_coord(ustrip(u"m", corner.position[1])),
-               round_coord(ustrip(u"m", corner.position[2])))
+        key = (round_coord(corner.position[1]),
+               round_coord(corner.position[2]))
         corner_map[key] = corner
     end
     
@@ -436,7 +436,7 @@ function _create_shells_from_structured(
             # Use the actual interior node (structural connectivity)
             node_array[i] = interior_map[key]
         else
-            pos = [pt[1], pt[2], z_val] .* u"m"
+            pos = [pt[1], pt[2], z_val]  # m
             
             # Determine fixity
             is_edge = _is_on_boundary_edge(pt, boundary_pts, tol)

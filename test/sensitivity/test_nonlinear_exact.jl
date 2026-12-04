@@ -339,7 +339,7 @@ end
 """Mirror about x = W/2 on the full DOF vector (see test_dynamics_exact.jl)."""
 function _nx_mirror(model, nodes; W = 6.0)
     S = zeros(model.nDOFs, model.nDOFs)
-    pos(nd) = ustrip.(u"m", nd.position)
+    pos(nd) = collect(nd.position)  # m
     sgn = [-1.0, 1.0, 1.0, 1.0, -1.0, -1.0]
     for nd in nodes
         p = pos(nd)

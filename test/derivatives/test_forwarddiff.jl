@@ -43,7 +43,7 @@ function _frame_tip_uz(L, E)
     loads = [NodeForce(n2, [0.0u"N", 0.0u"N", -_FR_P * u"N"])]
     model = Model([n1, n2], [el], loads)
     solve!(model)
-    return ustrip(u"m", n2.displacement[3])
+    return n2.displacement[3]
 end
 
 function _shell_tip_w(t; E = 30e9)
@@ -58,7 +58,7 @@ function _shell_tip_w(t; E = 30e9)
     loads = Asap.AbstractLoad[NodeForce(grid[4, j], [0.0u"N", 0.0u"N", -500.0u"N"]) for j in 1:2]
     model = Asap.ShellModel(vec(grid), shells, loads)
     solve!(model)
-    return ustrip(u"m", grid[4, 1].displacement[3])
+    return grid[4, 1].displacement[3]
 end
 
 function _floor_S33(; Lx = 3.0, t = 0.2, α = 1.0)

@@ -117,8 +117,8 @@ _test_mean(x) = sum(x) / length(x)
         tol = L / n / 100
         
         for node in nodes
-            x = ustrip(u"m", node.position[1])
-            y = ustrip(u"m", node.position[2])
+            x = node.position[1]
+            y = node.position[2]
             on_x_edge = abs(abs(x) - L/2) < tol
             on_y_edge = abs(abs(y) - L/2) < tol
             
@@ -158,8 +158,8 @@ _test_mean(x) = sum(x) / length(x)
         
         # Find center node displacement
         center_idx = findfirst(n -> begin
-            x = ustrip(u"m", n.position[1])
-            y = ustrip(u"m", n.position[2])
+            x = n.position[1]
+            y = n.position[2]
             abs(x) < tol && abs(y) < tol
         end, nodes)
         
@@ -243,7 +243,7 @@ _test_mean(x) = sum(x) / length(x)
         fixed_dofs = Int[]
         tol = L / nx / 100
         for node in nodes
-            x = ustrip(u"m", node.position[1])
+            x = node.position[1]
             if abs(x) < tol
                 append!(fixed_dofs, node.globalID)
             end
@@ -252,7 +252,7 @@ _test_mean(x) = sum(x) / length(x)
         
         # Apply load at right edge (x=L)
         F = zeros(n_dof)
-        tip_nodes = filter(n -> abs(ustrip(u"m", n.position[1]) - L) < tol, nodes)
+        tip_nodes = filter(n -> abs(n.position[1] - L) < tol, nodes)
         load_per_node = P / length(tip_nodes)
         for node in tip_nodes
             F[node.globalID[3]] = -load_per_node  # Downward
@@ -455,7 +455,7 @@ _test_mean(x) = sum(x) / length(x)
         fixed_dofs = Int[]
         tol = width / n / 100
         for node in nodes
-            x = ustrip(u"m", node.position[1])
+            x = node.position[1]
             if abs(x) < tol
                 append!(fixed_dofs, node.globalID)  # All 6 DOFs
             end
@@ -467,25 +467,25 @@ _test_mean(x) = sum(x) / length(x)
         F = zeros(n_dof)
         
         # Get right edge nodes sorted by y-coordinate
-        right_edge_nodes = filter(nd -> abs(ustrip(u"m", nd.position[1]) - width) < tol, nodes)
-        sort!(right_edge_nodes, by = nd -> ustrip(u"m", nd.position[2]))
+        right_edge_nodes = filter(nd -> abs(nd.position[1] - width) < tol, nodes)
+        sort!(right_edge_nodes, by = nd -> nd.position[2])
         
         # Compute tributary length for each node (trapezoidal rule)
         for (i, node) in enumerate(right_edge_nodes)
             if i == 1
                 # Bottom node: half distance to next node
-                y_next = ustrip(u"m", right_edge_nodes[2].position[2])
-                y_curr = ustrip(u"m", node.position[2])
+                y_next = right_edge_nodes[2].position[2]
+                y_curr = node.position[2]
                 trib_length = (y_next - y_curr) / 2
             elseif i == length(right_edge_nodes)
                 # Top node: half distance from previous node
-                y_prev = ustrip(u"m", right_edge_nodes[end-1].position[2])
-                y_curr = ustrip(u"m", node.position[2])
+                y_prev = right_edge_nodes[end-1].position[2]
+                y_curr = node.position[2]
                 trib_length = (y_curr - y_prev) / 2
             else
                 # Interior node: half distance to neighbors
-                y_prev = ustrip(u"m", right_edge_nodes[i-1].position[2])
-                y_next = ustrip(u"m", right_edge_nodes[i+1].position[2])
+                y_prev = right_edge_nodes[i-1].position[2]
+                y_next = right_edge_nodes[i+1].position[2]
                 trib_length = (y_next - y_prev) / 2
             end
             F[node.globalID[2]] = magn * trib_length  # Y-direction shear
@@ -502,8 +502,8 @@ _test_mean(x) = sum(x) / length(x)
         tip_node = nothing
         min_dist = Inf
         for node in nodes
-            x = ustrip(u"m", node.position[1])
-            y = ustrip(u"m", node.position[2])
+            x = node.position[1]
+            y = node.position[2]
             if abs(x - width) < tol
                 dist = abs(y - mid_y)
                 if dist < min_dist
@@ -599,8 +599,8 @@ _test_mean(x) = sum(x) / length(x)
         fixed_dofs = Int[]
         tol = L / n / 100
         for node in nodes
-            x = ustrip(u"m", node.position[1])
-            y = ustrip(u"m", node.position[2])
+            x = node.position[1]
+            y = node.position[2]
             on_edge = abs(abs(x) - L/2) < tol || abs(abs(y) - L/2) < tol
             if on_edge
                 append!(fixed_dofs, node.globalID[[3, 6]])  # w, θz
@@ -628,8 +628,8 @@ _test_mean(x) = sum(x) / length(x)
         
         # Get center deflection
         center_idx = findfirst(nd -> begin
-            x = ustrip(u"m", nd.position[1])
-            y = ustrip(u"m", nd.position[2])
+            x = nd.position[1]
+            y = nd.position[2]
             abs(x) < tol && abs(y) < tol
         end, nodes)
         

@@ -518,7 +518,7 @@ function assemble_geometric_stiffness(model::TrussModel)
         # Direction cosines
         n1_pos = element.nodeStart.position
         n2_pos = element.nodeEnd.position
-        dx = [ustrip(u"m", n2_pos[i] - n1_pos[i]) for i in 1:3]
+        dx = [n2_pos[i] - n1_pos[i] for i in 1:3]
         
         c = P / L
         

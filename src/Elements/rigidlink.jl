@@ -92,9 +92,9 @@ with r_AB = (rx, ry, rz) = position_B − position_A. Expanding θ_A × r_AB:
     u_Bz = u_Az + θ_Ax·ry − θ_Ay·rx
 """
 function rigid_link_transformation(nodeA::Node, nodeB::Node)
-    rx = to_meters(nodeB.position[1]) - to_meters(nodeA.position[1])
-    ry = to_meters(nodeB.position[2]) - to_meters(nodeA.position[2])
-    rz = to_meters(nodeB.position[3]) - to_meters(nodeA.position[3])
+    rx = nodeB.position[1] - nodeA.position[1]
+    ry = nodeB.position[2] - nodeA.position[2]
+    rz = nodeB.position[3] - nodeA.position[3]
 
     T = Matrix{Float64}(I, 6, 6)
     # Translation ← master rotation coupling (θ_A × r_AB); rotation rows are identity.

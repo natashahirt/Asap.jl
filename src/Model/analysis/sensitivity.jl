@@ -342,7 +342,7 @@ end
 """Node coordinates of a shell (3×3, row = node, metres) as dual numbers carrying the
 node seeds."""
 _shell_dual_coords(el::ShellElement, idx::_SeedIndex) =
-    [_tangent_number(Float64(to_meters(el.nodes[a].position[c])), _seed_of(idx, el.nodes[a])[c])
+    [_tangent_number(Float64(el.nodes[a].position[c]), _seed_of(idx, el.nodes[a])[c])
      for a in 1:3, c in 1:3]
 
 """Element types without a generic kernel: touching one is an error."""

@@ -1,5 +1,6 @@
 # =============================================================================
 # AsapUnitfulExt: the Quantity constructors of sections and materials (A-7 step 1)
+# and nodes (A-7 step 2)
 # =============================================================================
 # Each Quantity method converts to SI Float64 once. US inputs are checked against
 # hand SI values from the exact definitions below; a wrong dimension and a mixed
@@ -67,6 +68,29 @@
         @test shm.thickness ≈ 6 * inch rtol = rtol
     end
 
+    @testset "Node, TrussNode: position in m" begin
+        n = Node([12.5u"ft", 30.0u"inch", 4.0u"m"], :zfixed, :a)
+        @test n.position isa NTuple{3, Float64}
+        @test n.position[1] ≈ 12.5 * ft rtol = rtol
+        @test n.position[2] ≈ 30 * inch rtol = rtol
+        @test n.position[3] == 4.0
+        @test n.dof == [true, true, false, true, true, true] && n.id == :a
+        # integer inputs convert as exact Rationals and round once: 10 ft = 3.048 m,
+        # 7 in = 0.1778 m exactly (the Float64 product 7 * 0.0254 is 1 ulp below)
+        nd = Node([10u"ft", 7u"inch", 250u"mm"], [false, false, false, true, true, true])
+        @test nd.position == (3.048, 0.1778, 0.25)
+        @test nd.dof == [false, false, false, true, true, true]
+        t = TrussNode([3.0u"ft", -2.0u"ft", 1.5u"inch"], :pinned)
+        @test t.position[1] ≈ 3 * ft rtol = rtol
+        @test t.position[2] ≈ -2 * ft rtol = rtol
+        @test t.position[3] ≈ 1.5 * inch rtol = rtol
+        @test t.dof == [false, false, false]
+        tb = TrussNode([1.0u"m", 2.0u"m", 3.0u"m"], [true, false, true], :t)
+        @test tb.position == (1.0, 2.0, 3.0) && tb.dof == [true, false, true] && tb.id == :t
+        # the plain-Real core constructor agrees with the SI Quantity one
+        @test Node([3.81, 0.762, 4.0], :zfixed).position == Node([3.81u"m", 0.762u"m", 4.0u"m"], :zfixed).position
+    end
+
     @testset "wrong dimension throws" begin
         @test_throws Unitful.DimensionError Section(1u"m^2", 1u"kip", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4")
         @test_throws Unitful.DimensionError Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4",
@@ -76,6 +100,10 @@
         @test_throws Unitful.DimensionError TrussSection(1u"m^2", 1u"Pa", 490u"lbf/ft^3")
         @test_throws Unitful.DimensionError Asap.Material(200u"GPa", 77u"GPa", 77u"kN/m^3", 0.3)
         @test_throws Unitful.DimensionError ShellSection(0.2u"m", 30u"GPa", 0.2; ρ = 24u"kN/m^3")
+        @test_throws Unitful.DimensionError Node([1.0u"m", 2.0u"s", 0.0u"m"], :free)
+        @test_throws Unitful.DimensionError TrussNode([1.0u"m^2", 2.0u"m", 0.0u"m"], :pinned)
+        # a plain number promoted into a Quantity vector is dimensionless, not a length
+        @test_throws Unitful.DimensionError Node([1.0u"ft", 2.0, 3.0], :free)
     end
 
     @testset "mixed Quantity and plain arguments throw" begin
@@ -85,5 +113,7 @@
         @test_throws MethodError TrussSection(1u"m^2", 2e11)
         @test_throws MethodError Asap.Material(200e9, 77u"GPa", 7850u"kg/m^3", 0.3)
         @test_throws MethodError ShellSection(0.15, 30u"GPa", 0.2)
+        @test_throws MethodError Node(Any[1.0u"m", 2.0, 3.0], :free)
+        @test_throws MethodError TrussNode(Any[1.0, 2.0u"m", 3.0], [true, true, false])
     end
 end

@@ -158,7 +158,7 @@ using LinearAlgebra
         solve!(model)
         
         # Get vertical displacement (Y direction, DOF 2)
-        δ_asap = abs(ustrip(u"m", n2.displacement[2]))
+        δ_asap = abs(n2.displacement[2])
         
         # Compare (tolerance for numerical differences)
         @test isapprox(δ_asap, δ_analytical, rtol=1e-6)
@@ -206,7 +206,7 @@ using LinearAlgebra
         model_no_spring = Model([n1, n2], [elem], [load])
         planarize!(model_no_spring)
         solve!(model_no_spring)
-        δ_no_spring = abs(ustrip(u"m", n2.displacement[2]))
+        δ_no_spring = abs(n2.displacement[2])
         
         # With spring - reset displacements and create new model
         n1_ws = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
@@ -223,7 +223,7 @@ using LinearAlgebra
         add_springs!(model_with_spring, spring)
         solve!(model_with_spring)
         
-        δ_with_spring = abs(ustrip(u"m", n2_ws.displacement[2]))
+        δ_with_spring = abs(n2_ws.displacement[2])
         
         # Expected with spring
         k_total = k_beam + k_spring_val
@@ -289,7 +289,7 @@ using LinearAlgebra
         
         solve!(model)
         
-        δ_y = abs(ustrip(u"m", n2.displacement[2]))
+        δ_y = abs(n2.displacement[2])
         
         @test isapprox(δ_y, δ_expected, rtol=1e-6)
     end
@@ -359,7 +359,7 @@ using LinearAlgebra
         solve!(model)
         
         # Get rotation about Z (DOF 6)
-        θ_asap = abs(ustrip(n2.displacement[6]))  # radians
+        θ_asap = abs(n2.displacement[6])  # radians
         
         @test isapprox(θ_asap, θ_analytical, rtol=1e-6)
     end
@@ -423,8 +423,7 @@ using LinearAlgebra
 
             # geometry: the tip node moves, connectivity does not.
             f = stored_spring_frame(T)
-            f.n3.position[1] = 4.5u"m"
-            f.n3.position[2] = 0.5u"m"
+            f.n3.position = (4.5, 0.5, f.n3.position[3])  # m
             update!(f.model; geometry = true)
             S_geometry = Matrix(f.model.S)
             @test S_geometry ≈ processed_S(f.model) rtol = 1e-12

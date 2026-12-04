@@ -335,7 +335,7 @@ using SparseArrays: spzeros
 
         # Slaves still follow the rigid floor in the second-order answer.
         for t in tops
-            ry = Asap.to_meters(t.position[2])
+            ry = t.position[2]
             @test isapprox(u2[2][t.globalID[1]], -ry * u2[2][gθ]; rtol = 1e-9)
         end
 

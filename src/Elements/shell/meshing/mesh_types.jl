@@ -36,8 +36,8 @@ function _collect_refinement_targets(
     
     # 1. Interior nodes (column connection points)
     for node in interior_nodes
-        push!(targets, (ustrip(u"m", node.position[1]), 
-                        ustrip(u"m", node.position[2])))
+        push!(targets, (node.position[1], 
+                        node.position[2]))
     end
     
     # 2. Support line endpoints (beam connections)

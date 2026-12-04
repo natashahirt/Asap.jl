@@ -108,8 +108,8 @@ for floor diaphragm modeling in lateral analysis.
         
         # Find interior node for loading
         interior_nodes = filter(n -> begin
-            x = ustrip(u"m", n.position[1])
-            y = ustrip(u"m", n.position[2])
+            x = n.position[1]
+            y = n.position[2]
             x > 0.5 && x < 5.5 && y > 0.5 && y < 5.5
         end, all_nodes)
         
@@ -121,7 +121,7 @@ for floor diaphragm modeling in lateral analysis.
             solve!(model)
             
             # Should deflect (out-of-plane is not rigid)
-            max_defl = maximum(abs(ustrip(u"m", n.displacement[3])) for n in all_nodes)
+            max_defl = maximum(abs(n.displacement[3]) for n in all_nodes)
             @test max_defl > 0
         end
     end

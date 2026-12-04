@@ -50,7 +50,7 @@ function _aj_model(p)
         top[i, j] = Node([xs[i] * u"m", y * u"m", z * u"m"], :free)
     end
     corners = [top[1, 1], top[3, 1], top[3, 3], top[1, 3]]
-    base = [Node([to_meters(c.position[1]) * u"m", ys[k in (1, 2) ? 1 : 3] * u"m", 0.0u"m"], :fixed)
+    base = [Node([c.position[1], ys[k in (1, 2) ? 1 : 3], 0.0], :fixed)
             for (k, c) in enumerate(corners)]
     colsec = Section(0.02u"m^2", Ecol * u"Pa", Gcol * u"Pa", 1e-4u"m^4", 6e-5u"m^4", 2e-5u"m^4")
     beamsec(Ix) = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", Ix * u"m^4", 3e-5u"m^4", 1e-5u"m^4";

@@ -4,9 +4,9 @@
 
 """Distance between two nodes, in metres."""
 function _node_separation(a::Node, b::Node)
-    dx = ustrip(u"m", a.position[1]) - ustrip(u"m", b.position[1])
-    dy = ustrip(u"m", a.position[2]) - ustrip(u"m", b.position[2])
-    dz = ustrip(u"m", a.position[3]) - ustrip(u"m", b.position[3])
+    dx = a.position[1] - b.position[1]
+    dy = a.position[2] - b.position[2]
+    dz = a.position[3] - b.position[3]
     return hypot(dx, dy, dz)
 end
 

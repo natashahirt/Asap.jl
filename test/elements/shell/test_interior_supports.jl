@@ -40,7 +40,7 @@ using LinearAlgebra
         # Check that interior support nodes exist
         all_nodes = get_nodes(shells)
         interior_support_nodes = filter(n -> begin
-            y = ustrip(u"m", n.position[2])
+            y = n.position[2]
             abs(y - 3.0) < 0.01
         end, all_nodes)
         
@@ -71,7 +71,7 @@ using LinearAlgebra
         
         # Check edge nodes (not corners) are :pinned
         edge_nodes = filter(n -> begin
-            x, y = ustrip(u"m", n.position[1]), ustrip(u"m", n.position[2])
+            x, y = n.position[1], n.position[2]
             on_edge = (abs(x) < 0.01 || abs(x - 4) < 0.01 || abs(y) < 0.01 || abs(y - 4) < 0.01)
             not_corner = !((abs(x) < 0.01 || abs(x - 4) < 0.01) && (abs(y) < 0.01 || abs(y - 4) < 0.01))
             not_interior_support = abs(y - 2.0) > 0.01
@@ -86,8 +86,8 @@ using LinearAlgebra
         
         # Check interior support nodes have :zfixed
         interior_support_nodes = filter(n -> begin
-            y = ustrip(u"m", n.position[2])
-            x = ustrip(u"m", n.position[1])
+            y = n.position[2]
+            x = n.position[1]
             abs(y - 2.0) < 0.01 && x > 0.01 && x < 3.99  # Interior support, not corners
         end, all_nodes)
         
@@ -117,7 +117,7 @@ using LinearAlgebra
         all_nodes = get_nodes(shells)
         
         # Should have nodes along y=2m
-        interior_nodes = filter(n -> abs(ustrip(u"m", n.position[2]) - 2.0) < 0.01, all_nodes)
+        interior_nodes = filter(n -> abs(n.position[2] - 2.0) < 0.01, all_nodes)
         @test length(interior_nodes) >= 3
     end
     
@@ -147,7 +147,7 @@ using LinearAlgebra
         
         # Find max deflection
         all_nodes_ss = get_nodes(shells_ss)
-        max_defl_ss = maximum(abs(ustrip(u"m", n.displacement[3])) for n in all_nodes_ss)
+        max_defl_ss = maximum(abs(n.displacement[3]) for n in all_nodes_ss)
         
         # --- Two-span slab (interior support at midspan) ---
         n1_ts = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
@@ -172,16 +172,16 @@ using LinearAlgebra
         solve!(model_ts)
         
         all_nodes_ts = get_nodes(shells_ts)
-        max_defl_ts = maximum(abs(ustrip(u"m", n.displacement[3])) for n in all_nodes_ts)
+        max_defl_ts = maximum(abs(n.displacement[3]) for n in all_nodes_ts)
         
         # Interior support nodes should have zero deflection
         interior_support_nodes = filter(n -> begin
-            x = ustrip(u"m", n.position[1])
+            x = n.position[1]
             abs(x - L/2) < 0.01
         end, all_nodes_ts)
         
         for node in interior_support_nodes
-            @test abs(ustrip(u"m", node.displacement[3])) < 1e-10
+            @test abs(node.displacement[3]) < 1e-10
         end
         
         # Two-span should have MUCH less max deflection than single span
@@ -209,7 +209,7 @@ using LinearAlgebra
         
         # Non-corner edge nodes should be free
         edge_nodes = filter(n -> begin
-            x, y = ustrip(u"m", n.position[1]), ustrip(u"m", n.position[2])
+            x, y = n.position[1], n.position[2]
             on_edge = (abs(x) < 0.01 || abs(x - 2) < 0.01 || abs(y) < 0.01 || abs(y - 2) < 0.01)
             not_corner = !((abs(x) < 0.01 || abs(x - 2) < 0.01) && (abs(y) < 0.01 || abs(y - 2) < 0.01))
             on_edge && not_corner
@@ -247,8 +247,8 @@ using LinearAlgebra
         all_nodes = get_nodes(shells)
         
         # Should have nodes along both support lines
-        support1_nodes = filter(n -> abs(ustrip(u"m", n.position[1]) - 3.0) < 0.01, all_nodes)
-        support2_nodes = filter(n -> abs(ustrip(u"m", n.position[1]) - 6.0) < 0.01, all_nodes)
+        support1_nodes = filter(n -> abs(n.position[1] - 3.0) < 0.01, all_nodes)
+        support2_nodes = filter(n -> abs(n.position[1] - 6.0) < 0.01, all_nodes)
         
         @test length(support1_nodes) >= 3
         @test length(support2_nodes) >= 3

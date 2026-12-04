@@ -245,12 +245,12 @@ function compute_max_drift_ratio(model::AbstractModel)
     
     # Get all node positions and displacements
     for node in model.nodes
-        # Lateral displacement (X and Y) - strip units
-        dx = abs(ustrip(node.displacement[1]))
-        dy = abs(ustrip(node.displacement[2]))
+        # Lateral displacement (X and Y), m
+        dx = abs(node.displacement[1])
+        dy = abs(node.displacement[2])
         
         # Height (Z coordinate)
-        z = ustrip(u"m", node.position[3])
+        z = node.position[3]
         
         if z > 0.1  # Avoid division by very small heights
             drift_x = dx / z

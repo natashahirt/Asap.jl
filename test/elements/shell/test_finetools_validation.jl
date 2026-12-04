@@ -208,8 +208,8 @@ function solve_ss_plate_udl(L, n, E, ν, t, p)
     fixed_dofs = Int[]
     tol = L / n / 100
     for node in nodes
-        x = ustrip(u"m", node.position[1])
-        y = ustrip(u"m", node.position[2])
+        x = node.position[1]
+        y = node.position[2]
         
         on_x_edge = abs(abs(x) - L/2) < tol
         on_y_edge = abs(abs(y) - L/2) < tol
@@ -243,8 +243,8 @@ function solve_ss_plate_udl(L, n, E, ν, t, p)
     
     # Get center deflection
     center_idx = findfirst(nd -> begin
-        x = ustrip(u"m", nd.position[1])
-        y = ustrip(u"m", nd.position[2])
+        x = nd.position[1]
+        y = nd.position[2]
         abs(x) < tol && abs(y) < tol
     end, nodes)
     

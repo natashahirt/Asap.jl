@@ -38,8 +38,8 @@ using Unitful
         
         # Verify node position is at (2, 2)
         interior_node_found = filter(n -> begin
-            x = ustrip(u"m", n.position[1])
-            y = ustrip(u"m", n.position[2])
+            x = n.position[1]
+            y = n.position[2]
             abs(x - 2.0) < 0.01 && abs(y - 2.0) < 0.01
         end, all_nodes)
         

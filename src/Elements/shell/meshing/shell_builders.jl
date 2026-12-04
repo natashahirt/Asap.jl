@@ -28,7 +28,7 @@ function mesh(
     @assert n >= 1 "Subdivision level must be at least 1"
     
     # Extract corner positions in meters (2D)
-    boundary_pts = [(ustrip(u"m", node.position[1]), ustrip(u"m", node.position[2])) 
+    boundary_pts = [(node.position[1], node.position[2]) 
                     for node in corners]
     
     # Convert interior supports to _SupportLine (explicit type avoids Vector{Any} when interior_supports is untyped)
@@ -143,7 +143,7 @@ function Shell(
     @assert nc >= 3 "Shell requires at least 3 corner nodes, got $nc"
     
     # Extract corner positions for validation
-    boundary_pts = [(ustrip(u"m", node.position[1]), ustrip(u"m", node.position[2])) 
+    boundary_pts = [(node.position[1], node.position[2]) 
                     for node in corners]
     
     hole_loops = [_as_hole_loop(h) for h in holes]
@@ -190,8 +190,8 @@ function Shell(
     refine_pts = if h_near !== nothing
         if refinement_targets isa Vector
             # Explicit targets (Vector{Node})
-            Tuple{Float64, Float64}[(ustrip(u"m", nd.position[1]), 
-                                     ustrip(u"m", nd.position[2])) for nd in refinement_targets]
+            Tuple{Float64, Float64}[(nd.position[1], 
+                                     nd.position[2]) for nd in refinement_targets]
         elseif refinement_targets === :none
             Tuple{Float64, Float64}[]
         else
@@ -268,7 +268,7 @@ function Shell(
         @assert effective_n >= 1 "Mesh refinement n must be at least 1"
         
         # Extract interior node positions
-        interior_node_pts = Tuple{Float64, Float64}[(ustrip(u"m", node.position[1]), ustrip(u"m", node.position[2])) 
+        interior_node_pts = Tuple{Float64, Float64}[(node.position[1], node.position[2]) 
                              for node in interior_nodes]
         
         want_refinement = h_near !== nothing && !isempty(refine_pts)
@@ -349,7 +349,7 @@ function Shell(
             
             if tri !== nothing
                 # Build node map from the refined triangulation
-                z_val = sum(ustrip(u"m", node.position[3]) for node in corners) / nc
+                z_val = sum(node.position[3] for node in corners) / nc
                 points = DT.get_points(tri)
                 node_map = Dict{Int, Node}()
                 edge_node_indices = Set{Int}()
@@ -372,7 +372,7 @@ function Shell(
                 for i in (nc+1):length(points)
                     haskey(node_map, i) && continue
                     pt = points[i]
-                    pos = [pt[1], pt[2], z_val] .* u"m"
+                    pos = [pt[1], pt[2], z_val]  # m
                     fixity = if _on_hole_edge(pt, hole_loops, tol)
                         :free
                     elseif i in edge_node_indices
@@ -423,7 +423,7 @@ function Shell(
             DT.triangulate(all_points; boundary_nodes=boundary_nodes, rng=_mesh_rng()) :
             DT.triangulate(all_points; boundary_nodes=boundary_nodes, segments=line_segments, rng=_mesh_rng())
         
-        z_val = sum(ustrip(u"m", node.position[3]) for node in corners) / nc
+        z_val = sum(node.position[3] for node in corners) / nc
         
         points = DT.get_points(tri)
         node_map = Dict{Int, Node}()
@@ -447,7 +447,7 @@ function Shell(
         for i in (nc+1):length(points)
             haskey(node_map, i) && continue
             pt = points[i]
-            pos = [pt[1], pt[2], z_val] .* u"m"
+            pos = [pt[1], pt[2], z_val]  # m
             
             if _on_hole_edge(pt, hole_loops, tol)
                 fixity = :free

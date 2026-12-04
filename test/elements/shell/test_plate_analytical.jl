@@ -120,8 +120,8 @@ function apply_simply_supported_bc(nodes::Vector{Asap.Node}, L::Float64, n::Int;
     tol = L / n / 100
     
     for node in nodes
-        x = ustrip(u"m", node.position[1])
-        y = ustrip(u"m", node.position[2])
+        x = node.position[1]
+        y = node.position[2]
         
         on_x_minus = abs(x + L/2) < tol  # Left edge
         on_x_plus = abs(x - L/2) < tol   # Right edge
@@ -149,8 +149,8 @@ function apply_simply_supported_bc(nodes::Vector{Asap.Node}, L::Float64, n::Int;
     
     # Fix one corner in-plane to remove rigid translations.
     corner_idx = findfirst(nd -> begin
-        x = ustrip(u"m", nd.position[1])
-        y = ustrip(u"m", nd.position[2])
+        x = nd.position[1]
+        y = nd.position[2]
         abs(x + L/2) < tol && abs(y + L/2) < tol
     end, nodes)
     append!(fixed_dofs, nodes[corner_idx].globalID[[1, 2]])  # u, v
@@ -158,8 +158,8 @@ function apply_simply_supported_bc(nodes::Vector{Asap.Node}, L::Float64, n::Int;
     # One additional tangential restraint removes rigid rotation about the
     # pinned corner without over-constraining in-plane plate deformation.
     x_edge_idx = findfirst(nd -> begin
-        x = ustrip(u"m", nd.position[1])
-        y = ustrip(u"m", nd.position[2])
+        x = nd.position[1]
+        y = nd.position[2]
         abs(x - L/2) < tol && abs(y + L/2) < tol
     end, nodes)
     push!(fixed_dofs, nodes[x_edge_idx].globalID[2])  # v
@@ -194,8 +194,8 @@ Extract vertical deflection at plate center (origin).
 function get_center_deflection(nodes::Vector{Asap.Node}, u::Vector{Float64}, L::Float64, n::Int)
     tol = L / n / 10
     center_idx = findfirst(nd -> begin
-        x = ustrip(u"m", nd.position[1])
-        y = ustrip(u"m", nd.position[2])
+        x = nd.position[1]
+        y = nd.position[2]
         abs(x) < tol && abs(y) < tol
     end, nodes)
     
@@ -352,8 +352,8 @@ Test Suites
             F = zeros(n_dof)
             tol = L / n / 10
             center_idx = findfirst(nd -> begin
-                x = ustrip(u"m", nd.position[1])
-                y = ustrip(u"m", nd.position[2])
+                x = nd.position[1]
+                y = nd.position[2]
                 abs(x) < tol && abs(y) < tol
             end, nodes)
             
@@ -436,8 +436,8 @@ Test Suites
         tol_y = b / ny / 100
         
         for node in nodes
-            x = ustrip(u"m", node.position[1])
-            y = ustrip(u"m", node.position[2])
+            x = node.position[1]
+            y = node.position[2]
             
             on_x_edge = abs(abs(x) - a/2) < tol_x
             on_y_edge = abs(abs(y) - b/2) < tol_y
@@ -461,8 +461,8 @@ Test Suites
         # Get center deflection
         tol = min(a/nx, b/ny) / 10
         center_idx = findfirst(nd -> begin
-            x = ustrip(u"m", nd.position[1])
-            y = ustrip(u"m", nd.position[2])
+            x = nd.position[1]
+            y = nd.position[2]
             abs(x) < tol && abs(y) < tol
         end, nodes)
         

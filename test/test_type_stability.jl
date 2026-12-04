@@ -50,13 +50,13 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "(src/Model/postprocessing.jl:152-155) and `_factorization::Union{Nothing, Factorization}` " *
         "(src/Model/analysis/linear_static.jl:79-83). report_call: `Element` inner constructor " *
         "converts an `id` that may be `nothing` to Symbol (src/Elements/elements.jl:97)."),
-    "displacement_tangent"           => (25, 0, "A-3 load records: one dispatch per load in the " *
+    "displacement_tangent"           => (21, 0, "A-3 load records: one dispatch per load in the " *
         "staleness check (by design, per load not per DOF). Loads and elements gathered into abstract " *
         "vectors (src/Model/analysis/sensitivity.jl:292,314-316), `_elem_nodes` and " *
-        "`_dK_u_element` on `AbstractElement` (sensitivity.jl:183,307), node positions " *
-        "(`Node.position::Vector{Length}`, src/Elements/utilities.jl:168) and the abstract " *
-        "factorisation (sensitivity.jl:332,369). Per touched element, not per DOF."),
-    "displacement_adjoint"           => (26, 0, "As displacement_tangent; the back-substitution " *
+        "`_dK_u_element` on `AbstractElement` (sensitivity.jl:183,307) and the abstract " *
+        "factorisation (sensitivity.jl:332,369). Per touched element, not per DOF. A-7 step 2 " *
+        "made `Node.position` an `NTuple{3,Float64}` (4 findings gone)."),
+    "displacement_adjoint"           => (22, 0, "As displacement_tangent; the back-substitution " *
         "at src/Model/analysis/sensitivity.jl:394."),
 )
 
@@ -107,7 +107,7 @@ end
 const FGRID, FSHELLS = _plate(4; membrane_only = true)
 const RETAINED = [FGRID[1, 1], FGRID[5, 1], FGRID[1, 5], FGRID[5, 5], FGRID[3, 3]]
 const S1 = PSHELLS[1]
-const X1 = [Asap.to_meters(S1.nodes[a].position[c]) for a in 1:3, c in 1:3]
+const X1 = [S1.nodes[a].position[c] for a in 1:3, c in 1:3]
 
 # name => (function, argument types)
 const TARGETS = Pair{String, Tuple{Any, Any}}[

@@ -123,7 +123,7 @@ Asap.post_process!(model_shell)
 Asap.reactions!(model_shell)
 
 # Extract results
-R_z_shell = sum(ustrip(u"N", n.reaction[3]) for n in [n1_base_s, n2_base_s, n3_base_s, n4_base_s])
+R_z_shell = sum(n.reaction[3] for n in [n1_base_s, n2_base_s, n3_base_s, n4_base_s])
 P_col_shell = -col1_s.forces[7]  # Axial force in column (negative = compression)
 Vy_beam1_shell = abs(beam1_s.forces[2])  # Shear in beam
 My_beam1_shell = abs(beam1_s.forces[6])  # Moment at beam end
@@ -191,7 +191,7 @@ Asap.solve!(model_trib)
 Asap.post_process!(model_trib)
 Asap.reactions!(model_trib)
 
-R_z_trib = sum(ustrip(u"N", n.reaction[3]) for n in [n1_base_t, n2_base_t, n3_base_t, n4_base_t])
+R_z_trib = sum(n.reaction[3] for n in [n1_base_t, n2_base_t, n3_base_t, n4_base_t])
 P_col_trib = -col1_t.forces[7]
 Vy_beam1_trib = abs(beam1_t.forces[2])
 My_beam1_trib = abs(beam1_t.forces[6])
@@ -253,7 +253,7 @@ Asap.solve!(model_hybrid)
 Asap.post_process!(model_hybrid)
 Asap.reactions!(model_hybrid)
 
-R_z_hybrid = sum(ustrip(u"N", n.reaction[3]) for n in [n1_base_h, n2_base_h, n3_base_h, n4_base_h])
+R_z_hybrid = sum(n.reaction[3] for n in [n1_base_h, n2_base_h, n3_base_h, n4_base_h])
 P_col_hybrid = -col1_h.forces[7]
 Vy_beam1_hybrid = abs(beam1_h.forces[2])
 My_beam1_hybrid = abs(beam1_h.forces[6])
@@ -313,7 +313,7 @@ Asap.solve!(model_oneway)
 Asap.post_process!(model_oneway)
 Asap.reactions!(model_oneway)
 
-R_z_oneway = sum(ustrip(u"N", n.reaction[3]) for n in [n1_base_ow, n2_base_ow, n3_base_ow, n4_base_ow])
+R_z_oneway = sum(n.reaction[3] for n in [n1_base_ow, n2_base_ow, n3_base_ow, n4_base_ow])
 P_col_oneway = -col1_ow.forces[7]
 Vy_beam1_oneway = abs(beam1_ow.forces[2])
 Vy_beam2_oneway = abs(beam2_ow.forces[2])  # Y-parallel beam (gets all load)

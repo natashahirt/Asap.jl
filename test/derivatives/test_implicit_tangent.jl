@@ -120,9 +120,9 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         # Floor factor seed on a model.
         @test_throws ArgumentError displacement_tangent(model, [ParameterSeed(factor = 1.0)])
         # Geometry changed after solving: the stored element stiffness is stale.
-        tip.position[1] = 3.3u"m"
+        tip.position = (3.3, tip.position[2], tip.position[3])  # m
         @test_throws ArgumentError displacement_tangent(model, s)
-        tip.position[1] = 3.0u"m"
+        tip.position = (3.0, tip.position[2], tip.position[3])
         @test displacement_tangent(model, s) isa Matrix{Float64}
         # Unsolved model: no factor to reuse.
         model2 = _tg_cantilever(3.0, 200e9)[1]

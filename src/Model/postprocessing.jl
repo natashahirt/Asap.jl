@@ -67,30 +67,17 @@ end
     _post_process_nodes_6dof!(model)
 
 Shared 6-DOF node post-processing (Frame, Shell, Model).
-Populate nodal reaction and displacement fields with Unitful quantities.
-Reactions are in SI base units: forces in N, moments in N*m.
-Displacements are in SI base units: translations in m, rotations in radians.
+Populate nodal reaction and displacement fields as `Float64` SI values:
+reactions in N (DOFs 1-3) and N·m (DOFs 4-6), displacements in m (DOFs 1-3) and
+rad (DOFs 4-6), the units of `model.reactions` and `model.u`.
 """
 function _post_process_nodes_6dof!(model)
     rxn = model.reactions
     u_vec = model.u
     for node in model.nodes
         gid = node.globalID
-        n = length(gid)
-        rq = Vector{Quantity}(undef, n)
-        dq = Vector{Quantity}(undef, n)
-        @inbounds for i in 1:n
-            g = gid[i]
-            if i <= 3
-                rq[i] = rxn[g] * u"N"
-                dq[i] = u_vec[g] * u"m"
-            else
-                rq[i] = rxn[g] * u"N*m"
-                dq[i] = u_vec[g] * u"rad"
-            end
-        end
-        node.reaction = rq
-        node.displacement = dq
+        node.reaction = rxn[gid]
+        node.displacement = u_vec[gid]
     end
 end
 
@@ -103,16 +90,8 @@ function post_process_nodes!(model::TrussModel)
     u_vec = model.u
     for node in model.nodes
         gid = node.globalID
-        n = length(gid)
-        rq = Vector{Quantity}(undef, n)
-        dq = Vector{Quantity}(undef, n)
-        @inbounds for i in 1:n
-            g = gid[i]
-            rq[i] = rxn[g] * u"N"
-            dq[i] = u_vec[g] * u"m"
-        end
-        node.reaction = rq
-        node.displacement = dq
+        node.reaction = rxn[gid]    # N
+        node.displacement = u_vec[gid]  # m
     end
 end
 

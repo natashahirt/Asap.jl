@@ -28,7 +28,7 @@ end
 function _load_area(ld)
     p1 = ld.element.nodeStart.position
     p2 = ld.element.nodeEnd.position
-    L = hypot(ustrip(u"m", p2[1] - p1[1]), ustrip(u"m", p2[2] - p1[2]))
+    L = hypot(p2[1] - p1[1], p2[2] - p1[2])
     integ = 0.0
     p = ld.positions
     w = ld._widths_m

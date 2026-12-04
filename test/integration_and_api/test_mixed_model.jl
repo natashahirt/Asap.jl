@@ -642,8 +642,8 @@ end
         @test abs(u_n2_z) > 1e-6  # Meaningful displacement
         
         # Check node displacement field was populated
-        @test n2.displacement[3] isa Unitful.Quantity
-        @test ustrip(u"m", n2.displacement[3]) ≈ u_n2_z rtol=1e-10
+        @test n2.displacement[3] isa Float64  # SI: m
+        @test n2.displacement[3] ≈ u_n2_z rtol=1e-10
         
         # Get displacements along beam
         disp_results = Asap.displacements(model, 0.5u"m")
@@ -665,8 +665,8 @@ end
         z_global = elem_disp.uglobal[3, :]  # Global vertical
         
         # Debug: trace through unodal calculation manually
-        ustart_vec = Asap.to_displacement_vec(n1.displacement)
-        uend_vec = Asap.to_displacement_vec(n2.displacement)
+        ustart_vec = n1.displacement  # SI: m, rad
+        uend_vec = n2.displacement
         full_u = [ustart_vec; uend_vec]
         R_transformed = beam.R * full_u
         ulocal_manual = R_transformed .* Asap.etype2DOF[typeof(beam)]
@@ -674,7 +674,7 @@ end
         # The issue: indices 3,5,9,11 for local Z + rotation
         uZ_manual = ulocal_manual[[3, 5, 9, 11]] .* [1, -1, 1, -1]
         
-        @info "Beam displacement debug (fixed)" u_n2_z node_disp=ustrip(u"m", n2.displacement[3]) y_local_tip=y_local[end] z_global_tip=z_global[end]
+        @info "Beam displacement debug (fixed)" u_n2_z node_disp=n2.displacement[3] y_local_tip=y_local[end] z_global_tip=z_global[end]
         
         # Global displacements should match nodal values at ends
         @test size(elem_disp.uglobal, 1) == 3
@@ -1009,11 +1009,11 @@ end
         total_load = pressure * Lx * Ly  # 5000 * 4 * 3 = 60000 N
         
         # Check shell model total reaction (strip units for comparison)
-        R_z_shell = sum(ustrip(u"N", n.reaction[3]) for n in [n1_base, n2_base, n3_base, n4_base])
+        R_z_shell = sum(n.reaction[3] for n in [n1_base, n2_base, n3_base, n4_base])
         @test isapprox(R_z_shell, total_load, rtol=0.01)
         
         # Check trib model total reaction (should be the same total)
-        R_z_trib = sum(ustrip(u"N", n.reaction[3]) for n in [n1_base_t, n2_base_t, n3_base_t, n4_base_t])
+        R_z_trib = sum(n.reaction[3] for n in [n1_base_t, n2_base_t, n3_base_t, n4_base_t])
         @test isapprox(R_z_trib, total_load, rtol=0.01)
         
         # Column axial forces should be similar (load distributed to 4 columns)

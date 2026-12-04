@@ -68,7 +68,7 @@ end
 Generate the [nₙ × 3] node position matrix
 """
 function node_positions(model::AbstractModel)
-    return vcat([[to_meters(p) for p in node.position]' for node in model.nodes]...)
+    return vcat([collect(node.position)' for node in model.nodes]...)
 end
 
 export nodePositions
@@ -139,7 +139,7 @@ function Base.copy(model::TrussModel)
 
     #new nodes
     for node in model.nodes
-        newnode = TrussNode(deepcopy(node.position), node.dof)
+        newnode = TrussNode(collect(node.position), node.dof)
         newnode.id = node.id
         push!(nodes, newnode)
     end

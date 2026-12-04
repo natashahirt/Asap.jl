@@ -19,8 +19,8 @@ using Unitful: ustrip, @u_str, Quantity
 
 """Internal: plan coordinates (m) of a beam's start and end nodes."""
 function _beam_ends_xy(beam::FrameElement)
-    a = (Float64(ustrip(u"m", beam.nodeStart.position[1])), Float64(ustrip(u"m", beam.nodeStart.position[2])))
-    b = (Float64(ustrip(u"m", beam.nodeEnd.position[1])), Float64(ustrip(u"m", beam.nodeEnd.position[2])))
+    a = (beam.nodeStart.position[1], beam.nodeStart.position[2])
+    b = (beam.nodeEnd.position[1], beam.nodeEnd.position[2])
     return a, b
 end
 

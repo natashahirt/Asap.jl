@@ -157,7 +157,7 @@ _tr_rel_err(a, b) = maximum(abs.(a .- b)) / max(maximum(abs.(b)), 1e-9)
             push!(My_ref, _tr_fields(r.m, r.els[k]; resolution = 2).My[j == 64 ? 2 : 1])
         end
         @test _tr_rel_err(ft.My, My_ref) < 2e-3
-        uz_ref = [ustrip(u"m", r.chain[j + 1].displacement[3]) for j in stations]
+        uz_ref = [r.chain[j + 1].displacement[3] for j in stations]
         @test _tr_rel_err(ft.D[3, :], uz_ref) < 2e-3
     end
 

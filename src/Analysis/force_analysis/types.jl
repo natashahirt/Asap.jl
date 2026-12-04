@@ -50,7 +50,7 @@ end
 end
 
 # =============================================================================
-# _fill_uglobal! — fill 12-vec with nodal displacements (avoids to_displacement_vec + concat)
+# _fill_uglobal! — fill 12-vec with nodal displacements (avoids [start; end] concat)
 # =============================================================================
 
 """
@@ -58,24 +58,14 @@ end
 
 Fill a 12-element buffer with nodal displacements directly from element node
 data.  DOFs 1-3 are translations (m), DOFs 4-6 are rotations (rad).
-Avoids two `to_displacement_vec` allocations + `[start; end]` concatenation.
+Avoids the `[start; end]` concatenation.
 """
 @inline function _fill_uglobal!(buf::Vector{Float64}, element::AbstractElement)
     ds = element.nodeStart.displacement
     de = element.nodeEnd.displacement
-    @inbounds begin
-        buf[1]  = ustrip(u"m", ds[1])
-        buf[2]  = ustrip(u"m", ds[2])
-        buf[3]  = ustrip(u"m", ds[3])
-        buf[4]  = ustrip(ds[4])
-        buf[5]  = ustrip(ds[5])
-        buf[6]  = ustrip(ds[6])
-        buf[7]  = ustrip(u"m", de[1])
-        buf[8]  = ustrip(u"m", de[2])
-        buf[9]  = ustrip(u"m", de[3])
-        buf[10] = ustrip(de[4])
-        buf[11] = ustrip(de[5])
-        buf[12] = ustrip(de[6])
+    for i in 1:6  # bounds-checked: an unanalysed node has empty displacement
+        buf[i]     = ds[i]
+        buf[i + 6] = de[i]
     end
     return buf
 end

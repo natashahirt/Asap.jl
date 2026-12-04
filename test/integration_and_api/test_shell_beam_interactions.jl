@@ -26,9 +26,9 @@ using LinearAlgebra
 
 """Compute beam length from node positions (for unprocessed elements)."""
 function beam_length_from_nodes(elem)
-    dx = ustrip(u"m", elem.nodeEnd.position[1] - elem.nodeStart.position[1])
-    dy = ustrip(u"m", elem.nodeEnd.position[2] - elem.nodeStart.position[2])
-    dz = ustrip(u"m", elem.nodeEnd.position[3] - elem.nodeStart.position[3])
+    dx = elem.nodeEnd.position[1] - elem.nodeStart.position[1]  # m
+    dy = elem.nodeEnd.position[2] - elem.nodeStart.position[2]
+    dz = elem.nodeEnd.position[3] - elem.nodeStart.position[3]
     return sqrt(dx^2 + dy^2 + dz^2)
 end
 
@@ -612,14 +612,14 @@ end
         
         # Check equilibrium
         total_load = pressure * Lx * Ly
-        R_z = sum(ustrip(u"N", n.reaction[3]) for n in [n1_base, n2_base, n3_base, n4_base])
+        R_z = sum(n.reaction[3] for n in [n1_base, n2_base, n3_base, n4_base])
         
         @test isapprox(R_z, total_load, rtol=0.01)
         @info "Equilibrium check: R_z = $R_z N, expected = $total_load N"
         
         # Horizontal reactions should be near zero (vertical load only)
-        R_x = sum(ustrip(u"N", n.reaction[1]) for n in [n1_base, n2_base, n3_base, n4_base])
-        R_y = sum(ustrip(u"N", n.reaction[2]) for n in [n1_base, n2_base, n3_base, n4_base])
+        R_x = sum(n.reaction[1] for n in [n1_base, n2_base, n3_base, n4_base])
+        R_y = sum(n.reaction[2] for n in [n1_base, n2_base, n3_base, n4_base])
         
         @test abs(R_x) < total_load * 0.001  # < 0.1% of vertical load
         @test abs(R_y) < total_load * 0.001

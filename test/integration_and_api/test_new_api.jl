@@ -127,7 +127,7 @@ using LinearAlgebra
                 solve!(model)
                 
                 # Store deflection
-                results[mat.name] = abs(ustrip(u"m", n3.displacement[3]))
+                results[mat.name] = abs(n3.displacement[3])
             end
             
             # Steel should deflect less (stiffer)

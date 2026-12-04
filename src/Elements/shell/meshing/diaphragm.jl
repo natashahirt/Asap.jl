@@ -120,7 +120,7 @@ function Diaphragm(
     
     # Use the Shell meshing infrastructure, but with diaphragm properties
     # Get triangulation
-    boundary_pts = [(ustrip(u"m", node.position[1]), ustrip(u"m", node.position[2])) 
+    boundary_pts = [(node.position[1], node.position[2]) 
                     for node in corners]
     
     all_points, _, _ = _generate_mesh_points_with_supports(boundary_pts, n, _SupportLine[])
@@ -129,7 +129,7 @@ function Diaphragm(
     tri = DT.triangulate(all_points; boundary_nodes=[boundary_loop], rng=_mesh_rng())
     
     # Compute average z
-    z_val = sum(ustrip(u"m", node.position[3]) for node in corners) / nc
+    z_val = sum(node.position[3] for node in corners) / nc
     
     # Create node map
     points = DT.get_points(tri)
@@ -143,7 +143,7 @@ function Diaphragm(
     # Create interior nodes (free, since diaphragm doesn't need edge supports)
     for i in (nc+1):length(points)
         pt = points[i]
-        pos = [pt[1], pt[2], z_val] .* u"m"
+        pos = [pt[1], pt[2], z_val]  # m
         node_map[i] = Node(pos, :free, id)
     end
     
@@ -186,8 +186,8 @@ Extract support line geometry from an Element.
 function _support_line_from_element(elem::Element)
     p1 = elem.nodeStart.position
     p2 = elem.nodeEnd.position
-    start_pt = (ustrip(u"m", p1[1]), ustrip(u"m", p1[2]))
-    end_pt = (ustrip(u"m", p2[1]), ustrip(u"m", p2[2]))
+    start_pt = (p1[1], p1[2])  # m
+    end_pt = (p2[1], p2[2])
     return _SupportLine(start_pt, end_pt)
 end
 
@@ -196,8 +196,8 @@ Extract support line geometry from a node pair.
 """
 function _support_line_from_nodes(n1::Node, n2::Node)
     p1, p2 = n1.position, n2.position
-    start_pt = (ustrip(u"m", p1[1]), ustrip(u"m", p1[2]))
-    end_pt = (ustrip(u"m", p2[1]), ustrip(u"m", p2[2]))
+    start_pt = (p1[1], p1[2])  # m
+    end_pt = (p2[1], p2[2])
     return _SupportLine(start_pt, end_pt)
 end
 

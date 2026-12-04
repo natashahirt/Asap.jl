@@ -26,8 +26,8 @@ function _get_shell_panel_boundary(
             n1, n2 = nodes[i], nodes[j]
             
             # Node stores position as a vector: position[1]=x, position[2]=y, position[3]=z
-            p1 = (Float64(ustrip(u"m", n1.position[1])), Float64(ustrip(u"m", n1.position[2])))
-            p2 = (Float64(ustrip(u"m", n2.position[1])), Float64(ustrip(u"m", n2.position[2])))
+            p1 = (n1.position[1], n1.position[2])
+            p2 = (n2.position[1], n2.position[2])
             
             # Create canonical edge key (sorted)
             key = p1 < p2 ? (p1, p2) : (p2, p1)

@@ -121,7 +121,7 @@ end
     factor = model._factorization
     matrix = model.S
 
-    n2.position[1] = 4.0u"m"
+    n2.position = (4.0, n2.position[2], n2.position[3])  # m
     update!(model; geometry = true)
 
     @test model.S === matrix

@@ -266,7 +266,7 @@ end
         # forces at the current node positions differ from those assembled.
         h = _ls_frame(_LS_FRAME_P0)
         t2 = h.top[2]
-        t2.position = t2.position .+ [0.0, 0.0, 0.05]u"m"
+        t2.position = t2.position .+ (0.0, 0.0, 0.05)  # m
         err = try
             displacement_tangent(h.model, [ParameterSeed(loads = [h.loads[1] => (0.0, 0.0, 1.0) .* u"N/m"])]); nothing
         catch e

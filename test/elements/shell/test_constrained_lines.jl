@@ -25,8 +25,8 @@ using LinearAlgebra
 function _node_at(shells, target::Tuple{Float64, Float64}; tol::Float64 = 1e-6)
     for s in shells
         for nd in s.nodes
-            x = ustrip(u"m", nd.position[1])
-            y = ustrip(u"m", nd.position[2])
+            x = nd.position[1]
+            y = nd.position[2]
             if hypot(x - target[1], y - target[2]) < tol
                 return nd
             end
@@ -45,8 +45,8 @@ function _mesh_edge_present(shells, a::Tuple{Float64, Float64}, b::Tuple{Float64
         found_a = false
         found_b = false
         for nd in s.nodes
-            x = ustrip(u"m", nd.position[1])
-            y = ustrip(u"m", nd.position[2])
+            x = nd.position[1]
+            y = nd.position[2]
             hypot(x - a[1], y - a[2]) < tol && (found_a = true)
             hypot(x - b[1], y - b[2]) < tol && (found_b = true)
         end
