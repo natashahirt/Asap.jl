@@ -19,13 +19,15 @@ the reordered operation named in the commit.
   and mode shapes; every other path is primary (see "Tolerance rules").
 - `run.sh` snapshots the base ref and the working tree with the same `snapshot.jl`
   and compares them.
-- `BASE_REF` is the reference commit (c914b3f, `integration/phase0` before A-7).
+- `BASE_REF` is the reference commit (9c63f2e, `integration/phase0` before A-7, after
+  the A-24..A-28 fixes, which changed `step4`/`trib` results on purpose; c914b3f before them).
 - `LEAF_COUNTS` is the exact number of leaves expected in each top-level block;
   `compare.jl` requires it on both sides and names the block that differs (a dropped
   block, however small, fails). Regenerate it only when coverage changes on purpose.
-- `MIN_LEAVES` is the overall floor (10466). With the `degenerate` block, the
+- `MIN_LEAVES` is the overall floor (10472). With the `degenerate` block, the
   `spectrum`/`K_ff`/`B_ff`/`free_dofs` leaves of each eigen result and each frame
-  element's `u_e`, a snapshot has 10500 leaves (10345 arrays, 155 flags); the margin
+  element's `u_e`, a snapshot has 10506 leaves at 9c63f2e (10500 at c914b3f; A-24..A-27
+  added 6 `step4` leaves); the margin
   of 34 is smaller than every block except `sensitivity` and `degenerate`, which
   `LEAF_COUNTS` covers.
 
@@ -547,7 +549,8 @@ None is above 1e-13.
 
 ## Leaf counts
 
-Per block in `LEAF_COUNTS`; 10500 leaves in all (10345 arrays plus 155 flag leaves):
+Per block in `LEAF_COUNTS`; 10506 leaves at 9c63f2e (`step4` 1237 → 1243 from the
+A-24..A-27 interior splits). At c914b3f: 10500 leaves in all (10345 arrays plus 155 flag leaves):
 10224 at c914b3f, plus the `degenerate` block (9), plus `spectrum`, `K_ff`, `B_ff` and
 `free_dofs` for each of the 28 eigen results (112), plus `u_e` for each of the 155
 frame element records. The first two determinism numbers in "Determinism" were measured
