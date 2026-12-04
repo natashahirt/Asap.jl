@@ -153,7 +153,14 @@ legacy can see.
 1. **Sections and materials:** concrete `Float64` fields, with the `Quantity` constructors moved to the extension.
 2. **Nodes:** `position` becomes `NTuple{3,Float64}` or `SVector`, if the snapshot passes; otherwise
    `Vector{Float64}`. `displacement` and `reaction` become `Float64`. The legacy call sites are updated (D-A7b).
+   - Done on `a7/step1-sections` (critic: approve with fixes, 4 Dec 2026). The
+     legacy runner env must load every file in the list (Meshes, JSON3, JuMP;
+     `crit_a7s1/legacy_crit.jl`); count-only "same before and after" is not evidence
+     for a file that never loaded.
 3. **Elements, loads, springs and shells:**
+   - `ShellMaterial` and `DiaphragmSection` get positional forms mirroring
+     `ShellSection` (core `Real`, extension `Quantity`), one dispatch mechanism; no
+     converter function (critic's recommendation, 4 Dec 2026; no legacy callers).
    - field types;
    - `ParameterSeed` stores plain `Float64` (SI); its Quantity method moves to the extension;
    - the derivative tests' seeds are updated at the same time.
@@ -320,7 +327,10 @@ are in scope, since the mass derivative inherits it.
    - the required discretisation (for example the dynamics convergence tables: n ≥ 8 per
      member for 1e-5 on buckling or modes);
    - the known limits (geometry-dependent loads, repeated eigenvalues, A-15, A-16).
-3. **Push and pin** (pre-approved by the user, 3 Dec 2026). Only when:
+3. **Push and pin** (pre-approved by the user, 3 Dec 2026). The pin-move commit must
+   `Pkg.resolve` every menegroth Manifest (root, StructuralSizer, StructuralSynthesizer,
+   StructuralStudies, MenegrothRoot, docs): without it `AsapUnitfulExt` does not load
+   and every Quantity constructor throws MethodError (A-7 step 1 critic, B2). Only when:
    - everything above is merged with critic approval;
    - the suite passes in all envs;
    - the legacy menegroth tests pass with the new pin, landed together with
