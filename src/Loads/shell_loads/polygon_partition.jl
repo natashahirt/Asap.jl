@@ -38,12 +38,16 @@ end
 Internal: Split a polygon by a line segment.
 
 The segment meets the boundary at points. A point at a vertex is met by both
-edges there; it counts once, as that vertex (an edge parameter within `tol` of
-an end is that end). With exactly two distinct points the chord between them
-cuts the polygon in two. The cut is kept only when both pieces have positive
-area on the polygon's side, above the area tolerance of
-`assert_tributary_balance`: a chord along the boundary (a zero-area piece) or
-outside the polygon does not split it. Otherwise returns `[polygon]`.
+edges there; it counts once, as that vertex. A point within
+[`_partition_length_tol`](@ref) of a vertex is that vertex, whichever edge
+found it. With exactly two distinct points the chord between them cuts the
+polygon in two. The cut is kept only when both pieces have positive area on
+the polygon's side, above the area tolerance of `assert_tributary_balance`:
+a chord along the boundary (a zero-area piece) or outside the polygon does not
+split it. A sliver below that tolerance rejects the whole split, not just the
+sliver. That is harmless only because such a joist lies on (within a few µm
+of) the edge beam, which then carries the sliver's load. Otherwise returns
+`[polygon]`.
 """
 function _split_polygon_by_line(
     polygon::Vector{NTuple{2, Float64}},
@@ -58,6 +62,7 @@ function _split_polygon_by_line(
     # Points where the segment meets the boundary: (edge_idx, s_along_edge, point).
     # s == 0 is the vertex polygon[edge_idx] itself.
     intersections = Tuple{Int, Float64, NTuple{2, Float64}}[]
+    ltol = _partition_length_tol(polygon, tol)
     
     for i in 1:n
         j = mod1(i + 1, n)
@@ -66,10 +71,10 @@ function _split_polygon_by_line(
         result = _line_segment_intersection(line_start, line_end, e1, e2; tol=tol)
         if !isnothing(result)
             s, pt = result
-            hit = if s <= tol
-                (i, 0.0, polygon[i])
-            elseif s >= 1 - tol
-                (j, 0.0, polygon[j])
+            di = hypot(pt[1] - e1[1], pt[2] - e1[2])
+            dj = hypot(pt[1] - e2[1], pt[2] - e2[2])
+            hit = if min(di, dj) <= ltol
+                di <= dj ? (i, 0.0, polygon[i]) : (j, 0.0, polygon[j])
             else
                 (i, s, pt)
             end
@@ -131,6 +136,18 @@ function _split_polygon_by_line(
     (sign(a) * _polygon_area(poly_a) > atol && -sign(a) * _polygon_area(poly_b) > atol) ||
         return [polygon]
     return [poly_a, poly_b]
+end
+
+"""
+Internal: length tolerance of the partition, `tol` times the outline's
+bounding-box diagonal (at least 1 m). The diagonal bounds every edge, so a hit
+that the parametric test in [`_line_segment_intersection`](@ref) admits past an
+edge's end lies within this distance of that end.
+"""
+function _partition_length_tol(polygon::Vector{NTuple{2, Float64}}, tol::Float64)
+    xs = (p[1] for p in polygon)
+    ys = (p[2] for p in polygon)
+    return tol * max(hypot(maximum(xs) - minimum(xs), maximum(ys) - minimum(ys)), 1.0)
 end
 
 """

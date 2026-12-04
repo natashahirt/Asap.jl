@@ -101,6 +101,7 @@ function _shell_to_tributary_loads_with_interior(
     
     # Split the boundary polygon along interior beam lines
     sub_polygons = _split_polygon_by_beams(boundary, interior_beams; tol=tol)
+    length(sub_polygons) > 1 && _check_split_carriers(boundary, sub_polygons, beams, interior_beams; tol=tol)
     
     # For each sub-polygon, compute tributary to edge and interior beams
     # Interior beams will accumulate load from adjacent sub-polygons
@@ -148,4 +149,48 @@ function _shell_to_tributary_loads_with_interior(
     end
     
     return loads
+end
+
+"""
+Internal: throw unless every piece edge that a beam carried before the split is
+still carried after it. A beam matches a piece edge only end to end, so the load
+of an edge with no matching beam would be lost:
+
+- a beam that matched an edge of the unsplit outline but matches no piece edge
+  (a cut ended mid-way along it), or
+- a cut edge (a piece edge off the outline) that no interior beam matches
+  (a joist that runs past the panel, or joists that cross between nodes).
+
+Register A-25 covers carrying such edges; until then these splits are refused.
+"""
+function _check_split_carriers(
+    boundary::Vector{NTuple{2, Float64}},
+    sub_polygons::Vector{Vector{NTuple{2, Float64}}},
+    beams::Vector{<:FrameElement},
+    interior_beams::Vector{<:FrameElement};
+    tol::Float64 = 1e-6
+)
+    ends(b) = ((Float64(ustrip(u"m", b.nodeStart.position[1])), Float64(ustrip(u"m", b.nodeStart.position[2]))),
+               (Float64(ustrip(u"m", b.nodeEnd.position[1])), Float64(ustrip(u"m", b.nodeEnd.position[2]))))
+    for beam in beams
+        a, b = ends(beam)
+        isnothing(_match_beam_to_polygon_edge(a, b, boundary; tol=tol)) && continue
+        any(sp -> !isnothing(_match_beam_to_polygon_edge(a, b, sp; tol=tol)), sub_polygons) ||
+            throw(ArgumentError("Interior beams cut the panel edge carried by beam $(beam.id) " *
+                "$a→$b part way along it, so no piece edge matches that beam and its load would " *
+                "be lost. Split the edge beam at the cut (register A-25)."))
+    end
+    ltol = _partition_length_tol(boundary, tol)
+    m = length(boundary)
+    for sp in sub_polygons, i in eachindex(sp)
+        p, q = sp[i], sp[mod1(i + 1, length(sp))]
+        mid = ((p[1] + q[1]) / 2, (p[2] + q[2]) / 2)
+        any(k -> _point_segment_distance(mid, boundary[k], boundary[mod1(k + 1, m)]) <= ltol, 1:m) && continue
+        any(bm -> !isnothing(_match_beam_to_polygon_edge(ends(bm)..., [p, q]; tol=tol)), interior_beams) ||
+            throw(ArgumentError("Cut edge $p→$q of the split panel matches no interior beam end to " *
+                "end, so its load would be lost. Each interior beam element must run between two " *
+                "points of the panel outline and meet other interior beams only at its ends " *
+                "(register A-25)."))
+    end
+    return nothing
 end

@@ -167,6 +167,11 @@ end
     p = _pieces(_HEX, _B((3.0, 0.0), (4.0, 4.0)))
     @test length(p) == 2
     @test sort(_shoelace.(p)) ≈ [10.0, 14.0] atol = 1e-12
+    # The cut ends mid-way along edge beam e4, which then matches no piece edge:
+    # its load would be lost, so the conversion refuses (A-25 open).
+    let (_, edges, _) = _hex_frame(), j = _B((3.0, 0.0), (4.0, 4.0), :vm)
+        @test_throws ArgumentError _tribs(_HEX, [edges; j], [j])
+    end
 
     # A beam along the boundary does not split: one edge, two collinear edges, a
     # whole rectangle side (that one used to come back as a zero-area sliver).
@@ -221,5 +226,70 @@ end
     for joists in ([lo, hi], [lo])
         @test _pieces(_RECT, joists...) == [_RECT]
         @test _total(_tribs(_RECT, [edges; joists], joists)) ≈ 24.0 atol = 1e-9
+    end
+end
+
+# Splits whose pieces have an edge no beam matches end to end would lose that
+# edge's load. Until register A-25 carries such edges, the conversion throws.
+@testset "A-24: splits that would lose load throw" begin
+    _, edges, _ = _hex_frame()
+    # A joist element longer than the panel: the cut (3,0)→(3,4) matches no beam.
+    long = _B((3.0, -2.0), (3.0, 6.0), :long)
+    @test length(_pieces(_HEX, long)) == 2
+    @test_throws ArgumentError _tribs(_HEX, [edges; long], [long])
+
+    # Two single-element joists crossing between nodes on an 8-vertex outline.
+    oct = NTuple{2, Float64}[(0.0, 0.0), (3.0, 0.0), (6.0, 0.0), (6.0, 2.0),
+                             (6.0, 4.0), (3.0, 4.0), (0.0, 4.0), (0.0, 2.0)]
+    n = [Asap.Node([x, y, 0.0]u"m", :free) for (x, y) in oct]
+    sec = Asap.Section(0.005u"m^2", 200e9u"Pa", 77e9u"Pa",
+                       1e-4u"m^4", 5e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
+    oedges = [Asap.Element(n[i], n[mod1(i + 1, 8)], sec, Symbol(:e, i)) for i in 1:8]
+    jv, jh = Asap.Element(n[2], n[6], sec, :jv), Asap.Element(n[8], n[4], sec, :jh)
+    @test length(_pieces(oct, jv, jh)) == 4
+    @test_throws ArgumentError _tribs(oct, [oedges; jv; jh], [jv, jh])
+    # Each joist alone splits cleanly and conserves the load.
+    for j in (jv, jh)
+        @test _total(_tribs(oct, [oedges; j], [j])) ≈ 24.0 atol = 1e-9
+    end
+end
+
+@testset "A-24: splits that work conserve the load" begin
+    # Mid-edge to mid-edge on the plain rectangle, vertex to vertex on the 6-vertex
+    # outline (the closed form above), two- and one-way.
+    _, edges, mid = _hex_frame()
+    for kw in ((;), (; axis = [1.0, 0.0]))
+        @test _total(_tribs(_RECT, [edges; mid], [mid]; kw...)) ≈ 24.0 atol = 1e-9
+        @test _total(_tribs(_HEX, [edges; mid], [mid]; kw...)) ≈ 24.0 atol = 1e-9
+    end
+    # Meshed outline, collinear vertices every 1 m, one edge beam per mesh edge,
+    # two joists from vertex to vertex.
+    meshed = NTuple{2, Float64}[[(x, 0.0) for x in 0.0:1.0:5.0]; [(6.0, y) for y in 0.0:1.0:3.0];
+                                [(x, 4.0) for x in 6.0:-1.0:1.0]; [(0.0, y) for y in 4.0:-1.0:1.0]]
+    n = [Asap.Node([x, y, 0.0]u"m", :free) for (x, y) in meshed]
+    sec = Asap.Section(0.005u"m^2", 200e9u"Pa", 77e9u"Pa",
+                       1e-4u"m^4", 5e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
+    m = length(meshed)
+    medges = [Asap.Element(n[i], n[mod1(i + 1, m)], sec, Symbol(:e, i)) for i in 1:m]
+    at(x, y) = n[findfirst(==((x, y)), meshed)]
+    j1 = Asap.Element(at(2.0, 0.0), at(2.0, 4.0), sec, :j1)
+    j2 = Asap.Element(at(4.0, 4.0), at(4.0, 0.0), sec, :j2)
+    for kw in ((;), (; axis = [1.0, 0.0]))
+        tls = _tribs(meshed, [medges; j1; j2], [j1, j2]; kw...)
+        @test _total(tls) ≈ 24.0 atol = 1e-9
+        @test _load_area(_of(tls, j1)) > 0 && _load_area(_of(tls, j2)) > 0
+    end
+end
+
+# A point near a vertex is that vertex whichever edge finds it. The tolerance used
+# to be a fraction of each edge's length, so the 5 m and 1 m edges at (5,0) snapped
+# at different distances and a joist 2–4 µm off the vertex met the boundary three
+# times and did not split the panel.
+@testset "A-24: near-vertex hits snap by distance" begin
+    poly = NTuple{2, Float64}[(0.0, 0.0), (5.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)]
+    for d in (0.0, 1e-7, 2e-6, 3e-6, 4e-6, 5e-6, 6e-6, 1e-5, 1e-3)
+        p = _pieces(poly, _B((5.0 + d, 0.0), (5.0 + d, 4.0)))
+        @test length(p) == 2
+        @test sum(_shoelace, p) ≈ 24.0 atol = 1e-9
     end
 end
