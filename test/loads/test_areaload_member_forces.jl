@@ -180,12 +180,16 @@ end
         end
         f = _a28_read(ElementInternalForces(g.jI, cmap[g.jI.elementID]; resolution = 41))
         @test f.Mmid ≈ p * g.Ly / 2 * g.Lx^2 / 8 rtol = 1e-9
-        # A pressure change re-assembled through process! is seen through the same objects.
+        # A pressure change is seen through the same objects. A plain solve! does not
+        # re-assemble a processed model, so u and the reactions still belong to p while the
+        # loads carry 2p: the equilibrium check fails, as it must (residual p × area).
         al.pressure = 2p
         solve!(model)
-        # A-11 finding: solve! does not re-assemble P here (the model is processed), so u
-        # and the reactions belong to p while the loads carry 2p (residual p × area).
-        @test_broken (check_equilibrium(model); true)
+        @test_throws EquilibriumError check_equilibrium(model)
+        # Re-assembled (update!), the solve matches the loads.
+        update!(model; loads_only = true)
+        solve!(model)
+        assert_equilibrium(model)
         f2 = _a28_read(ElementInternalForces(g.jI, get_elemental_loads(model.loads, n)[g.jI.elementID]; resolution = 41))
         @test f2.Mmid ≈ 2f.Mmid rtol = 1e-9
     end

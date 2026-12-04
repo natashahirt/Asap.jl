@@ -334,6 +334,14 @@ end
         model, _, _ = frame_model()
         solve_pdelta!(model)
         @test_throws ArgumentError check_equilibrium(model)
+        # A P-Δ run that throws partway (a non-finite load makes the first P-Δ factorization
+        # singular, after the linear solve succeeded) leaves the model refused.
+        n1 = Node([0.0, 0.0, 0.0], :fixed)
+        n2 = Node([0.0, 0.0, 4.0], :free)
+        pm = Model([n1, n2], Element[Element(n1, n2, sec)],
+                   Asap.AbstractLoad[NodeForce(n2, [1.0e3, 0.0, -1.0e4]), NodeForce(n2, [0.0, NaN, 0.0])])
+        @test_throws Exception solve_pdelta!(pm)
+        @test_throws ArgumentError check_equilibrium(pm)
         model, _, _ = frame_model()
         solve!(model; postprocess = :elements)
         @test_throws ArgumentError check_equilibrium(model)
