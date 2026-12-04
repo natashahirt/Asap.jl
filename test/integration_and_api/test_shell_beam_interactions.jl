@@ -76,110 +76,35 @@ end
 # =============================================================================
 
 @testset "Edge Matching" begin
-    
+    # Where a panel edge lies on a beam: (sP, sQ, lo, hi, Lb), the edge's ends as
+    # fractions of the beam from its start, and the part of the beam it covers.
+    on(P, Q, A, B; ltol = 1e-6) = Asap._edge_on_beam(P, Q, A, B, ltol)
+
     @testset "Exact match - same orientation" begin
-        # Polygon: square with vertices at (0,0), (4,0), (4,3), (0,3)
-        vertices = [Point(0.0u"m", 0.0u"m"), Point(4.0u"m", 0.0u"m"),
-                   Point(4.0u"m", 3.0u"m"), Point(0.0u"m", 3.0u"m")]
-        
-        # Beam from (0,0) to (4,0) should match edge 1
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n2 = Asap.Node([4.0u"m", 0.0u"m", 0.0u"m"], :free)
-        sec = Asap.Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 
-                          1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4", 7850u"kg/m^3")
-        beam = Asap.Element(n1, n2, sec, :test)
-        
-        edge_idx = Asap._match_beam_to_polygon_edge(beam, vertices)
-        @test edge_idx == 1
+        @test on((0.0, 0.0), (4.0, 0.0), (0.0, 0.0), (4.0, 0.0)) == (0.0, 1.0, 0.0, 1.0, 4.0)
     end
-    
+
     @testset "Exact match - reversed orientation" begin
-        vertices = [Point(0.0u"m", 0.0u"m"), Point(4.0u"m", 0.0u"m"),
-                   Point(4.0u"m", 3.0u"m"), Point(0.0u"m", 3.0u"m")]
-        
-        # Beam from (4,0) to (0,0) - reversed direction
-        n1 = Asap.Node([4.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n2 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        sec = Asap.Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa",
-                          1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4", 7850u"kg/m^3")
-        beam = Asap.Element(n1, n2, sec, :test)
-        
-        edge_idx = Asap._match_beam_to_polygon_edge(beam, vertices)
-        @test edge_idx == 1  # Should still match edge 1
+        @test on((0.0, 0.0), (4.0, 0.0), (4.0, 0.0), (0.0, 0.0)) == (1.0, 0.0, 0.0, 1.0, 4.0)
     end
-    
-    @testset "Match all four edges" begin
-        vertices = [Point(0.0u"m", 0.0u"m"), Point(4.0u"m", 0.0u"m"),
-                   Point(4.0u"m", 3.0u"m"), Point(0.0u"m", 3.0u"m")]
-        
-        sec = Asap.Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa",
-                          1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4", 7850u"kg/m^3")
-        
-        # Create beams for all 4 edges
-        beams_data = [
-            ((0.0, 0.0), (4.0, 0.0), 1),  # Bottom
-            ((4.0, 0.0), (4.0, 3.0), 2),  # Right
-            ((4.0, 3.0), (0.0, 3.0), 3),  # Top
-            ((0.0, 3.0), (0.0, 0.0), 4),  # Left
-        ]
-        
-        for (start, stop, expected_edge) in beams_data
-            n1 = Asap.Node([start[1]*u"m", start[2]*u"m", 0.0u"m"], :free)
-            n2 = Asap.Node([stop[1]*u"m", stop[2]*u"m", 0.0u"m"], :free)
-            beam = Asap.Element(n1, n2, sec, :test)
-            
-            edge_idx = Asap._match_beam_to_polygon_edge(beam, vertices)
-            @test edge_idx == expected_edge
-        end
+
+    @testset "Edge along part of a beam, beam along part of an edge" begin
+        @test on((1.0, 0.0), (2.0, 0.0), (0.0, 0.0), (4.0, 0.0)) == (0.25, 0.5, 0.25, 0.5, 4.0)
+        @test on((-2.0, 0.0), (6.0, 0.0), (0.0, 0.0), (4.0, 0.0)) == (-0.5, 1.5, 0.0, 1.0, 4.0)
     end
-    
-    @testset "No match - interior beam" begin
-        vertices = [Point(0.0u"m", 0.0u"m"), Point(4.0u"m", 0.0u"m"),
-                   Point(4.0u"m", 3.0u"m"), Point(0.0u"m", 3.0u"m")]
-        
-        # Beam in the interior (not on any edge)
-        n1 = Asap.Node([1.0u"m", 1.0u"m", 0.0u"m"], :free)
-        n2 = Asap.Node([3.0u"m", 2.0u"m", 0.0u"m"], :free)
-        sec = Asap.Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa",
-                          1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4", 7850u"kg/m^3")
-        beam = Asap.Element(n1, n2, sec, :interior)
-        
-        edge_idx = Asap._match_beam_to_polygon_edge(beam, vertices)
-        @test isnothing(edge_idx)
+
+    @testset "No match - interior, parallel off the line, or touching at an end" begin
+        @test isnothing(on((0.0, 0.0), (4.0, 0.0), (1.0, 1.0), (3.0, 2.0)))
+        @test isnothing(on((0.0, 0.0), (4.0, 0.0), (0.0, 0.1), (4.0, 0.1)))
+        @test isnothing(on((4.0, 0.0), (6.0, 0.0), (0.0, 0.0), (4.0, 0.0)))
     end
-    
+
     @testset "Tolerance handling" begin
-        vertices = [Point(0.0u"m", 0.0u"m"), Point(4.0u"m", 0.0u"m"),
-                   Point(4.0u"m", 3.0u"m"), Point(0.0u"m", 3.0u"m")]
-        
-        sec = Asap.Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa",
-                          1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4", 7850u"kg/m^3")
-        
-        # Beam endpoints slightly off (1e-9 m)
-        n1 = Asap.Node([1e-9*u"m", 1e-9*u"m", 0.0u"m"], :free)
-        n2 = Asap.Node([(4.0 - 1e-9)*u"m", 1e-9*u"m", 0.0u"m"], :free)
-        beam = Asap.Element(n1, n2, sec, :test)
-        
-        # Should match with default tolerance
-        edge_idx = Asap._match_beam_to_polygon_edge(beam, vertices)
-        @test edge_idx == 1
-        
-        # Should not match with very tight tolerance
-        edge_idx_strict = Asap._match_beam_to_polygon_edge(beam, vertices; tol=1e-12)
-        @test isnothing(edge_idx_strict)
+        # Beam ends 1e-9 m off: within a 1e-6 m tolerance, not within 1e-12 m.
+        A, B = (1e-9, 1e-9), (4.0 - 1e-9, 1e-9)
+        @test on((0.0, 0.0), (4.0, 0.0), A, B) == (0.0, 1.0, 0.0, 1.0, hypot(B[1] - A[1], B[2] - A[2]))
+        @test on((0.0, 0.0), (4.0, 0.0), A, B; ltol = 1e-12) === nothing
     end
-    
-    @testset "Tuple-based API" begin
-        vertices = [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)]
-        
-        # Test tuple-based edge matching
-        edge_idx = Asap._match_beam_to_polygon_edge((0.0, 0.0), (4.0, 0.0), vertices)
-        @test edge_idx == 1
-        
-        edge_idx = Asap._match_beam_to_polygon_edge((4.0, 0.0), (4.0, 3.0), vertices)
-        @test edge_idx == 2
-    end
-    
 end
 
 # =============================================================================

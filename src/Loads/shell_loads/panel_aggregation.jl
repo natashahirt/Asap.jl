@@ -21,107 +21,33 @@ function _shell_panels_to_tributary_loads(
     isempty(panels) && return TributaryLoad[]
     isempty(beams) && return TributaryLoad[]
     
-    # Track which beams are matched by at least one panel
-    beam_matched = Dict{FrameElement, Bool}(b => false for b in beams)
-    
-    # Accumulate tributary data per beam: beam → list of (positions, widths) tuples
-    beam_tributaries = Dict{FrameElement, Vector{Tuple{Vector{Float64}, Vector{Float64}}}}()
-    
+    boundaries = Vector{NTuple{2, Float64}}[]
     for panel_shells in panels
         isempty(panel_shells) && continue
-        
-        # Extract panel boundary
         boundary = _get_shell_panel_boundary(panel_shells)
-        isempty(boundary) && continue
-        
-        boundary_points = [Point(p[1]*u"m", p[2]*u"m") for p in boundary]
-        
-        # Compute tributary polygons for this panel
-        trib_polys = isnothing(axis) ? 
-            get_tributary_polygons(boundary_points) :
-            get_tributary_polygons(boundary_points; axis=axis)
-        
-        # Match beams to this panel's edges
-        for beam in beams
-            edge_idx = _match_beam_to_polygon_edge(beam, boundary_points; tol=tol)
-            if !isnothing(edge_idx)
-                beam_matched[beam] = true
-                tp = trib_polys[edge_idx]
-                
-                # Extract depth profile from polygon vertices
-                positions, depths = _extract_depth_profile(tp)
-                
-                if !haskey(beam_tributaries, beam)
-                    beam_tributaries[beam] = Tuple{Vector{Float64}, Vector{Float64}}[]
-                end
-                push!(beam_tributaries[beam], (positions, depths))
-            end
-        end
+        isempty(boundary) || push!(boundaries, boundary)
     end
+    isempty(boundaries) && return TributaryLoad[]
+    combined, touched = _pieces_to_tributary_loads(boundaries, beams, pressure;
+        axis=axis, direction=direction, ltol=_partition_length_tol(reduce(vcat, boundaries), tol))
     
     # Check for unmatched beams
-    unmatched = [b for (b, matched) in beam_matched if !matched]
-    if !isempty(unmatched)
-        beam_ids = [b.id for b in unmatched]
+    if !all(touched)
+        beam_ids = [b.id for (b, t) in zip(beams, touched) if !t]
         error("Beams do not match any panel edge: $beam_ids. " *
               "All beams must lie on at least one panel boundary.")
     end
     
-    # Create combined TributaryLoads
+    # Zero-load beams get a flat zero profile
     loads = TributaryLoad[]
-    
-    for beam in beams
-        tributaries = get(beam_tributaries, beam, Tuple{Vector{Float64}, Vector{Float64}}[])
-        
-        if isempty(tributaries)
-            continue
-        elseif length(tributaries) == 1
-            positions, depths = tributaries[1]
+    for ld in combined
+        if maximum(ld._widths_m; init = 0.0) < 1e-9
+            push!(loads, TributaryLoad(ld.element, [0.0, 1.0], [0.0u"m", 0.0u"m"], pressure, direction))
         else
-            # Multiple panels - combine by summing depths
-            combined = _combine_tributary_depths(tributaries)
-            positions, depths = combined
+            push!(loads, ld)
         end
-        
-        # Clamp negative depths to zero
-        depths = max.(depths, 0.0)
-        widths = [d * u"m" for d in depths]
-        
-        # Handle zero-load case
-        max_depth = isempty(depths) ? 0.0 : maximum(depths)
-        if max_depth < 1e-9
-            positions = [0.0, 1.0]
-            widths = [0.0u"m", 0.0u"m"]
-        end
-        
-        push!(loads, TributaryLoad(beam, positions, widths, pressure, direction))
     end
-    
     return loads
-end
-
-"""Internal: Combine multiple tributary depth profiles by summing depths at each position."""
-function _combine_tributary_depths(
-    tributaries::Vector{Tuple{Vector{Float64}, Vector{Float64}}}
-)::Tuple{Vector{Float64}, Vector{Float64}}
-    # Collect all unique positions
-    all_positions = Set{Float64}()
-    for (positions, _) in tributaries
-        union!(all_positions, positions)
-    end
-    
-    sorted_positions = sort(collect(all_positions))
-    
-    # Sum depths at each position (interpolate if needed)
-    combined_depths = zeros(length(sorted_positions))
-    
-    for (positions, depths) in tributaries
-        for (i, s) in enumerate(sorted_positions)
-            combined_depths[i] += _interpolate_depth(s, positions, depths)
-        end
-    end
-    
-    return (sorted_positions, combined_depths)
 end
 
 """
