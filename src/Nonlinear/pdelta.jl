@@ -118,7 +118,8 @@ function solve_pdelta!(model::FrameModel;
         model.u[idx] = U
         
         # Post-process to get new internal forces
-        post_process!(model)
+        # Reactions with the K_G of this solve: equilibrium in the deformed configuration.
+        post_process!(model; geometric_stiffness = Kg)
         
         # Check convergence
         du = model.u - u_prev
@@ -195,7 +196,8 @@ function solve_pdelta!(model::Model;
         model.u = zeros(model.nDOFs)
         model.u[idx] = U
         
-        post_process!(model)
+        # Reactions with the K_G of this solve: equilibrium in the deformed configuration.
+        post_process!(model; geometric_stiffness = Kg)
         
         du = model.u - u_prev
         rel_change = norm(du) / max(norm(model.u), 1e-10)
