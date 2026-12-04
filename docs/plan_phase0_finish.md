@@ -158,6 +158,11 @@ legacy can see.
      `crit_a7s1/legacy_crit.jl`); count-only "same before and after" is not evidence
      for a file that never loaded.
 3. **Elements, loads, springs and shells:**
+   - **Keywords and seed values are SI only** (user, 4 Dec 2026, option c of the
+     step 3 "New mechanism" question): no keyword conversion hook (`_kw_si` removed);
+     callers convert explicitly with a named unit; the Spring keyword constructor is
+     deleted (positional forms remain). CI fails on any one-argument `ustrip` in
+     Asap; legacy gets a count ratchet.
    - `ShellMaterial` and `DiaphragmSection` get positional forms mirroring
      `ShellSection` (core `Real`, extension `Quantity`), one dispatch mechanism; no
      converter function (critic's recommendation, 4 Dec 2026; no legacy callers).
