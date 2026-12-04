@@ -261,7 +261,8 @@ function frame_model()
     for (k, (e, r)) in enumerate(zip(ends, rels))
         n = N(e...); push!(nodes, n)
         el = Element(prev, n, isodd(k) ? SECT : SEC; release = r,
-                     eccentricity = iseven(k) ? (0.05, -0.03, 0.2, -0.1) : nothing)   # m
+                     eccentricity = iseven(k) ? (0.0, 0.0, 0.2, -0.1) : nothing)   # m; transverse only:
+                     # member loads on axial offsets throw (A-41(d)), every element here is loaded
         el.Ψ = 0.37 * k
         push!(els, el)
         prev = n
@@ -1122,7 +1123,7 @@ function snap_step4!(R)
         nodes = [N(0.0, 0.0, 0.0, :fixed), N(10.0, 0.0, 0.0), N(0.0, 4.0, 0.0, :fixed), N(10.0, 4.0, 0.0)]
         nodes[2].dof .= [true, false, false, true, true, true]
         nodes[4].dof .= [false, true, false, true, true, true]
-        ha = Element(nodes[1], nodes[2], SEC, :host_a; eccentricity = (0.1, 0.2, 0.03, 0.04))   # m
+        ha = Element(nodes[1], nodes[2], SEC, :host_a; eccentricity = (0.0, 0.0, 0.03, 0.04))   # m (loaded: no axial slots, A-41(d))
         hb = Element(nodes[3], nodes[4], SECT, :host_b)
         ha.Ψ = 0.17
         br = ParametricFrameElement(ha, 0.25, hb, 0.75, SEC, :bridge; release = :fixedfree)
