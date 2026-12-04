@@ -714,7 +714,7 @@ Each must be able to fail; each piece shows its planted mutation failing.
 | 1d | P-Δ on the factor; P-Δ reactions include `Kg·u` | T2 P-Δ fixture, T6 (P-Δ named), T8 |
 | 2 | Kernels: one sampled-force (with torsion), deflection, shell, reactions kernel each, merging every copy in §1 (`unodal` takes `u_e`); explicit scratch; end-force kernel kept internal | T2-ends, T6, T7 |
 | 3 | `RecoveryMap` for `:u`, `:reaction`, `:spring_force`, force and deflection rows; `create_F` and `load_envelopes` deleted (A-19); legacy `create_F` callers moved | T2, T3, T4, T7, T8 |
-| 3b | Tributary split object; beam-distributed AreaLoads in a basis; re-entrant corner fold unchanged (Q17) (below) | below |
+| 3b | Tributary split object; beam-distributed AreaLoads in a basis; re-entrant corner fold unchanged (A-42) (below) | below |
 | 4 | ShellTri3 rows | T2 shells, T3 |
 | 5 | T4 in the A-12 CI job (with the BLAS leg); benchmark entries | T4, T8 |
 | 6 | `docs/plan_phase0_finish.md` §7 order updated (A-8/A-9 before A-10/A-13). Register: close A-8, A-9, A-19, A-38 (except direct field reads); L-3/L-7 updated (L-4 already states the approved scope); dR/dC tangent row; prescribed-displacement row (Q10); docstrings | critic |
@@ -764,7 +764,7 @@ Each must be able to fail; each piece shows its planted mutation failing.
   (as `populate_load!(::Vector, ::ElementLoad)` does), C its fixed-end and span terms
   through `accumulate_force!(::TributaryLoad)` (`load_contributions.jl:45`) and
   `accumulatedisp!(::TributaryLoad)` (`displacements.jl:158`, 3-point Gauss).
-- *Re-entrant corners* (A-41(e), Q17 open). 3b keeps today's behaviour unchanged and
+- *Re-entrant corners* (A-42, Q17 decided). 3b keeps today's behaviour unchanged and
   documents it on `TributarySplit`: the part of a tributary region past its edge's end is
   mirrored back onto the edge about that end (`_edge_slice_profile`,
   `src/Tributary/utils.jl:301-337`), which keeps the force but not its moment. 3b's tests
@@ -834,14 +834,8 @@ A-17 (per-cell basis through `load_matrix`/`solve`) and A-18 follow.
   writer, optional split geometry cache keyed by the record}; written only by the writer,
   read by the writer, adapters and model-path readers through the checked entry point;
   counted +1 slot, +1 relabelled cache, +1 conditional cache (§5.2).
+- Q17 (user, 4 Dec 2026, option (a)): re-entrant corners (A-41(e)) move out of A-8 to
+  their own register item A-42 (options there: keep the fold, lump at the beam-end node,
+  or end force plus couple; settled against real L-shaped bays). 3b keeps today's fold.
 
-**Open.**
-- **Q17** Re-entrant corners (A-41(e); revisits the 4 Dec decision). The fourth review
-  shows the point force plus couple needs a concentrated-moment member load Asap lacks
-  (`NodeMoment` is wrong at a released end), with fixed-end, sampled-force and
-  deflection kernels for all five release types, a fingerprint and a cited source; and
-  it changes design reactions (a couple at the start of a pinned beam gives an end-shear
-  pair `F·d/L`), so it is engineering judgement, not an exact load path. Options:
-  (a) move A-41(e) out of A-8 into its own register item (coordinator's
-  recommendation); (b) keep it in 3b with the new load type under a "New mechanism"
-  proposal. Until decided, 3b keeps the fold unchanged (above).
+**Open.** None.
