@@ -226,7 +226,7 @@ _frames(model::Model) = model.frame_elements
         model = FrameModel(
             [n1, n2, n3, n4],
             Asap.FrameElement[a, b, p],
-            AbstractLoad[LineLoad(a, [0.0u"kip/ft", -1.0u"kip/ft", 0.0u"kip/ft"])],
+            AbstractLoad[LineLoad(a, [0.0u"lbf/ft", -1.0e3u"lbf/ft", 0.0u"lbf/ft"])],
         )
         process!(model)
         fracture = only([

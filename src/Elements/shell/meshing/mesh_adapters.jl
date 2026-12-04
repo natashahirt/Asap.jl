@@ -365,8 +365,15 @@ _get_x(v) = _coord_to_meters(coords(v).x)
 _get_y(v) = _coord_to_meters(coords(v).y)
 _get_z(v) = _get_z_coord(coords(v))
 
-"""A Meshes.jl coordinate (always a `Unitful` length) as Float64 m; any other value throws."""
-_coord_to_meters(x) = Float64(ustrip(u"m", x))
+"""
+A Meshes.jl coordinate (always a `Unitful` length) as Float64 m; any other value throws.
+
+Asap's core does not depend on Unitful (A-7 step 5). Meshes coordinates carry Unitful
+lengths, so the conversion uses the Unitful that Meshes itself depends on, by name
+(`Meshes.Unitful`), with the target unit named. This goes when the Meshes adapters leave
+the core (A-7b).
+"""
+_coord_to_meters(x) = Float64(Meshes.Unitful.ustrip(Meshes.Unitful.m, x))
 
 """Extract z coordinate, returning 0.0 for 2D coords."""
 function _get_z_coord(c)

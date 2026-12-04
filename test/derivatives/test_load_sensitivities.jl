@@ -243,7 +243,7 @@ end
         Asap._dF_load((gid, v) -> (dF[gid] .+= v), sw, Asap._SeedIndex(seed), (0.0, 0.0, 0.0))
         ref = zeros(h.model.nDOFs)
         for sh in h.shells, n in sh.nodes
-            ref[n.globalID[3]] -= 2400.0 * ustrip(u"m/s^2", Asap.GRAVITY) * sh.area / 3
+            ref[n.globalID[3]] -= 2400.0 * Asap._STANDARD_GRAVITY * sh.area / 3
         end
         @test maximum(abs, ref) > 0
         @test isapprox(dF, ref; rtol = 1e-12)

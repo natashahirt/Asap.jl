@@ -30,48 +30,7 @@ This is an extended fork of the [original Asap.jl](https://github.com/keithjlee/
 - **Tributary areas** - Straight skeleton and Voronoi algorithms for load distribution
 - **Area loads** - Unified surface pressure API for shells
 - **Shell queries** - Spatial queries and region integration for design strips
-- **Unit system** - Canonical source for structural engineering units (see below)
-
-### Unit System (Canonical Source)
-
-Asap is the **canonical source** for structural engineering units in the ecosystem. Other packages (`StructuralSizer`, `StructuralSynthesizer`) import and re-export units from here.
-
-**US Customary Units:**
-| Unit | Symbol | Definition |
-|------|--------|------------|
-| `kip` | kip | 1000 lbf (kilopound-force) |
-| `ksi` | ksi | 1000 psi (kips per square inch) |
-| `psf` | psf | lbf/ft² (pounds per square foot) |
-| `ksf` | ksf | 1000 psf (kips per square foot) |
-| `pcf` | pcf | lb/ft³ (pounds per cubic foot) |
-
-**Type Aliases (for function signatures):**
-- `Length`, `Area`, `Volume` - Geometric quantities
-- `Pressure`, `Force`, `Moment`, `Torque` - Mechanical quantities
-- `LinearLoad`, `Density`, `Acceleration` - Derived quantities
-- `SecondMomentOfArea`, `TorsionalConstant`, `WarpingConstant` - Section properties
-
-**Conversion Helpers:**
-```julia
-to_ksi(50u"MPa")      # → 7.252 (Float64 in ksi)
-to_inches(1u"m")      # → 39.37 (Float64 in inches)
-to_meters(12u"ft")    # → 3.658 (Float64 in meters)
-to_kip(100u"kN")      # → 22.48 (Float64 in kip)
-```
-
-**Usage:**
-```julia
-using Asap
-using Unitful
-
-# Register units for u"..." string macro
-Unitful.register(Asap)
-
-# Now you can use:
-load = 100u"psf"
-stress = 50u"ksi"
-length = 30u"ft"
-```
+- **Plain SI core** - Every value is a `Float64` in SI units; Unitful inputs convert once through an optional extension (see [Units](#units))
 
 ### Installation
 
@@ -276,18 +235,24 @@ println("Base reaction at corner: ", nodes[1].reaction)
 
 # Units
 
-Asap uses [Unitful.jl](https://github.com/PainterQubits/Unitful.jl) for type-safe unit handling. All quantities convert to SI internally (meters, Newtons, Pascals).
+Asap's structs and results hold plain `Float64` values in SI units (m, N, Pa, kg, s, rad).
+Unitful is not a dependency of the core. When Unitful is loaded, the `AsapUnitfulExt`
+extension adds positional constructor methods that take `Unitful` quantities and convert
+each one to SI once, at the boundary. Keyword arguments and seed values take plain SI
+numbers only. Asap defines no units of its own: US units such as `kip` and `ksi` are not
+part of Asap.
 
 ```julia
-using Unitful
+using Asap
+using Unitful   # loads AsapUnitfulExt
 
-# Any compatible units work
+# Any Unitful length, force, ... converts to SI once
 node = Node([10.0u"ft", 20.0u"ft", 0.0u"inch"], :fixed)
-load = NodeForce(node, [0.0u"kip", -50.0u"kip", 0.0u"kip"])
+load = NodeForce(node, [0.0u"lbf", -50.0e3u"lbf", 0.0u"lbf"])
 
-# Results are Float64 SI (m, rad; N, N·m); attach the unit to convert
+# Results are Float64 SI (m, rad; N, N·m); attach the SI unit, then convert
 d_mm = uconvert(u"mm", node.displacement[2] * u"m")
-R_kip = uconvert(u"kip", node.reaction[2] * u"N")
+R_lbf = uconvert(u"lbf", node.reaction[2] * u"N")
 ```
 
 ---
@@ -805,7 +770,7 @@ solve!(model)
 
 # Loads
 
-All load values require Unitful units.
+Load values are plain numbers in SI (N, N·m, N/m, Pa, m/s²); with Unitful loaded, the positional forms also take quantities, converted once.
 
 ## `NodeForce`
 
@@ -1469,7 +1434,7 @@ Ll = long_span(span_info)
 
 **Shell Buckling**: The shell geometric stiffness implementation follows classical plate theory (Cook et al., Przemieniecki). The [FEniCSx-Shells](https://github.com/FEniCS-Shells/fenicsx-shells) nonlinear Naghdi demo was a helpful reference for understanding shell strain measures.
 
-**Dependencies**: This package builds on [Unitful.jl](https://github.com/PainterQubits/Unitful.jl), [Meshes.jl](https://github.com/JuliaGeometry/Meshes.jl), and [DelaunayTriangulation.jl](https://github.com/DanielVandH/DelaunayTriangulation.jl).
+**Dependencies**: This package builds on [Meshes.jl](https://github.com/JuliaGeometry/Meshes.jl) and [DelaunayTriangulation.jl](https://github.com/DanielVandH/DelaunayTriangulation.jl); [Unitful.jl](https://github.com/PainterQubits/Unitful.jl) is an optional (weak) dependency that activates the `AsapUnitfulExt` extension.
 
 ---
 

@@ -98,7 +98,7 @@ function _pieces_to_tributary_loads(
     contributions = [Tuple{Vector{Float64}, Vector{Float64}}[] for _ in beams]
     net_area = 0.0
     for piece in pieces
-        pts = [Point(p[1]*u"m", p[2]*u"m") for p in piece]
+        pts = [Point(p[1], p[2]) for p in piece]   # plain numbers: Meshes takes them as m
         tribs = isnothing(axis) ? get_tributary_polygons(pts) : get_tributary_polygons(pts; axis=axis)
         piece_area = abs(_polygon_area(piece))
         net_area += piece_area
