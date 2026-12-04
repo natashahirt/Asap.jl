@@ -36,8 +36,14 @@ end
 
 """
 Internal: Split a polygon by a line segment.
-If the line doesn't intersect the polygon interior, returns [polygon].
-If it does, returns the two resulting sub-polygons.
+
+The segment meets the boundary at points. A point at a vertex is met by both
+edges there; it counts once, as that vertex (an edge parameter within `tol` of
+an end is that end). With exactly two distinct points the chord between them
+cuts the polygon in two. The cut is kept only when both pieces have positive
+area on the polygon's side, above the area tolerance of
+`assert_tributary_balance`: a chord along the boundary (a zero-area piece) or
+outside the polygon does not split it. Otherwise returns `[polygon]`.
 """
 function _split_polygon_by_line(
     polygon::Vector{NTuple{2, Float64}},
@@ -49,8 +55,9 @@ function _split_polygon_by_line(
     n = length(polygon)
     n < 3 && return [polygon]
     
-    # Find intersections of the line with polygon edges
-    intersections = Tuple{Int, Float64, NTuple{2, Float64}}[]  # (edge_idx, t_along_edge, point)
+    # Points where the segment meets the boundary: (edge_idx, s_along_edge, point).
+    # s == 0 is the vertex polygon[edge_idx] itself.
+    intersections = Tuple{Int, Float64, NTuple{2, Float64}}[]
     
     for i in 1:n
         j = mod1(i + 1, n)
@@ -58,16 +65,23 @@ function _split_polygon_by_line(
         
         result = _line_segment_intersection(line_start, line_end, e1, e2; tol=tol)
         if !isnothing(result)
-            t, pt = result
-            push!(intersections, (i, t, pt))
+            s, pt = result
+            hit = if s <= tol
+                (i, 0.0, polygon[i])
+            elseif s >= 1 - tol
+                (j, 0.0, polygon[j])
+            else
+                (i, s, pt)
+            end
+            any(h -> h[1] == hit[1] && h[2] == hit[2], intersections) || push!(intersections, hit)
         end
     end
     
-    # Need exactly 2 intersections to split
+    # Need exactly 2 distinct points to split
     length(intersections) != 2 && return [polygon]
     
-    # Sort by edge index
-    sort!(intersections, by=x->x[1])
+    # Sort along the boundary
+    sort!(intersections, by=x->(x[1], x[2]))
     
     idx1, t1, pt1 = intersections[1]
     idx2, t2, pt2 = intersections[2]
@@ -75,6 +89,7 @@ function _split_polygon_by_line(
     # Build two sub-polygons
     # Polygon A: from pt1 along edges to pt2, then back via the split line
     # Polygon B: from pt2 along edges to pt1, then back via the split line
+    # A point at a vertex (s == 0) is that vertex, so the walks leave it out.
     
     poly_a = NTuple{2, Float64}[]
     poly_b = NTuple{2, Float64}[]
@@ -83,9 +98,10 @@ function _split_polygon_by_line(
     push!(poly_a, pt1)
     push!(poly_b, pt1)
     
-    # Walk from edge idx1+1 to idx2
+    # Walk from vertex idx1+1 to vertex idx2 (vertex idx2 only if pt2 is not it)
+    last_a = t2 == 0.0 ? idx2 : mod1(idx2 + 1, n)
     i = mod1(idx1 + 1, n)
-    while i != mod1(idx2 + 1, n)
+    while i != last_a
         push!(poly_a, polygon[i])
         i = mod1(i + 1, n)
     end
@@ -98,21 +114,23 @@ function _split_polygon_by_line(
     # (a trapezoid cut by a joist came back as a bowtie and the one-way
     # partition then counted its area twice).
     mid = NTuple{2, Float64}[]
+    last_b = t1 == 0.0 ? idx1 : mod1(idx1 + 1, n)
     i = mod1(idx2 + 1, n)
-    while i != mod1(idx1 + 1, n)
+    while i != last_b
         push!(mid, polygon[i])
         i = mod1(i + 1, n)
     end
     append!(poly_b, reverse(mid))
     push!(poly_b, pt2)
     
-    # Return both if they have enough vertices
-    result = Vector{NTuple{2, Float64}}[]
-    length(poly_a) >= 3 && push!(result, poly_a)
-    length(poly_b) >= 3 && push!(result, poly_b)
-    
-    isempty(result) && return [polygon]
-    return result
+    # poly_b runs against the polygon's winding. Keep the cut only when both
+    # pieces lie on the polygon's side with positive area.
+    length(poly_a) >= 3 && length(poly_b) >= 3 || return [polygon]
+    a = _polygon_area(polygon)
+    atol = 1e-6 * max(abs(a), 1.0)
+    (sign(a) * _polygon_area(poly_a) > atol && -sign(a) * _polygon_area(poly_b) > atol) ||
+        return [polygon]
+    return [poly_a, poly_b]
 end
 
 """
