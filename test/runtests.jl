@@ -54,6 +54,7 @@ Unitful.register(Asap)
         include("loads/test_area_load.jl")
         include("loads/test_areaload_member_forces.jl")
         include("loads/test_polygon_split.jl")
+        include("loads/test_inclined_area_load.jl")
         include("loads/test_axial_element_loads.jl")
         include("loads/test_vertical_deflection.jl")
     end

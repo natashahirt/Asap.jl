@@ -16,20 +16,23 @@ function _shell_to_tributary_loads(
     isempty(shells) && return TributaryLoad[]
     isempty(beams) && return TributaryLoad[]
     
-    # Extract panel boundary
-    boundary = _get_shell_panel_boundary(shells; panel_id=panel_id)
+    # Extract the panel boundary in the slab's own plane (pressure acts per true area)
+    filtered = isnothing(panel_id) ? shells : filter(s -> s.id == panel_id, shells)
+    isempty(filtered) && error("Could not extract panel boundary from shells")
+    plane = _slab_plane(filtered, tol)
+    boundary = _get_shell_panel_boundary(filtered; plane=plane)
     isempty(boundary) && error("Could not extract panel boundary from shells")
     
     # If interior beams specified, split polygon and compute sub-panel tributaries
     if !isempty(interior_beams)
         return _shell_to_tributary_loads_with_interior(
             boundary, beams, interior_beams, pressure;
-            axis=axis, direction=direction, tol=tol
+            axis=axis, direction=direction, tol=tol, plane=plane
         )
     end
     
     loads, touched = _pieces_to_tributary_loads([boundary], beams, pressure;
-        axis=axis, direction=direction, ltol=_partition_length_tol(boundary, tol))
+        axis=axis, direction=direction, ltol=_partition_length_tol(boundary, tol), plane=plane)
     if !all(touched)
         beam_ids = [b.id for (b, t) in zip(beams, touched) if !t]
         error("Beams do not match any panel edge: $beam_ids. " *
@@ -51,16 +54,22 @@ function _shell_to_tributary_loads_with_interior(
     pressure::Quantity;
     axis::Union{Nothing, Vector{Float64}} = nothing,
     direction::NTuple{3, Float64} = (0.0, 0.0, -1.0),
-    tol::Float64 = 1e-6
+    tol::Float64 = 1e-6,
+    plane::_SlabPlane = _PLAN
 )::Vector{TributaryLoad}
-    sub_polygons = _split_polygon_by_beams(boundary, interior_beams; tol=tol)
+    sub_polygons = _split_polygon_by_beams(boundary, interior_beams; tol=tol, plane=plane)
     loads, _ = _pieces_to_tributary_loads(sub_polygons, beams, pressure;
-        axis=axis, direction=direction, ltol=_partition_length_tol(boundary, tol))
+        axis=axis, direction=direction, ltol=_partition_length_tol(boundary, tol), plane=plane)
     return loads
 end
 
 """
 Internal: the tributary loads of floor pieces on the beams along their edges.
+
+`pieces` are polygons in the coordinates of the slab plane `plane` (plan
+coordinates for a level slab), where the beams are mapped too
+([`_beam_ends_xy`](@ref)), so depths and the conserved area are true ones. A
+one-way `axis` is given in plan and is refused on an inclined slab.
 
 Each piece edge's load profile (from `get_tributary_polygons`) goes to the beams
 that lie along it ([`_edge_on_beam`](@ref), within `ltol`): a beam may cover
@@ -78,9 +87,14 @@ function _pieces_to_tributary_loads(
     pressure::Quantity;
     axis::Union{Nothing, Vector{Float64}} = nothing,
     direction::NTuple{3, Float64} = (0.0, 0.0, -1.0),
-    ltol::Float64
+    ltol::Float64,
+    plane::_SlabPlane = _PLAN
 )
-    ends = [_beam_ends_xy(b) for b in beams]
+    plane.level || isnothing(axis) || throw(ArgumentError(
+        "A one-way axis $(Tuple(axis)) is given in plan, and its direction in an inclined " *
+        "slab's plane is not defined. Only two-way distribution (axis = nothing) is " *
+        "supported on an inclined slab."))
+    ends = [_beam_ends_xy(b, plane) for b in beams]
     contributions = [Tuple{Vector{Float64}, Vector{Float64}}[] for _ in beams]
     net_area = 0.0
     for piece in pieces
