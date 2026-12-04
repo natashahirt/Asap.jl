@@ -223,4 +223,60 @@ end
         # An AreaLoad on the shell nodes has no member loads and is skipped.
         @test all(isempty, get_elemental_loads(Asap.AbstractLoad[AreaLoad(shells, 1e3u"Pa")], 4))
     end
+
+    # Register A-30: the tributary split is cached on the AreaLoad. Moving nodes and
+    # calling update! (geometry=true or the default) or process! kept the old split:
+    # an 8 × 6 bay stretched to 12 × 6 carried 315 kN of the 360 kN, so 12.5% of the
+    # load was lost. Hand values on the 12 × 6 bay (two-way, p = 5 kPa): long edges a
+    # trapezoid of depth a = 3 m, M(L/2) = w0 (3L² - 4a²)/24 with w0 = p a.
+    function stretch_bay(kind, Lx)
+        c = [_a28_node(0.0, 0.0, :fixed), _a28_node(Lx, 0.0, :fixed),
+             _a28_node(Lx, 6.0, :fixed), _a28_node(0.0, 6.0, :fixed)]
+        ctr = _a28_node(Lx / 2, 3.0)
+        beams = [Element(c[i], c[mod1(i + 1, 4)], _A28_SEC; release = :freefree) for i in 1:4]
+        shells = [_a28_shell(c[i], c[mod1(i + 1, 4)], ctr) for i in 1:4]
+        al = AreaLoad(shells, 5000.0u"Pa"; distribute_to = beams)
+        model = kind === :frame ? FrameModel(c, beams, Asap.AbstractLoad[al]) :
+                                  Model(c, beams, shells, Asap.AbstractLoad[al])
+        return model, c, ctr, beams, al
+    end
+    mmid(el, model) = _a28_read(ElementInternalForces(el, model; resolution = 41)).Mmid
+
+    @testset "geometry change recomputes the split ($kind, $mode)" for kind in (:frame, :model),
+            mode in (:geometry, :default, :process)
+        p, w0, L, a = 5000.0, 5000.0 * 3.0, 12.0, 3.0
+        model, c, ctr, beams, al = stretch_bay(kind, 8.0)
+        solve!(model)
+        @test sum(model.reactions[3:6:end]) ≈ p * 48.0 rtol = 1e-12
+        c[2].position = (12.0, 0.0, 3.0)
+        c[3].position = (12.0, 6.0, 3.0)
+        ctr.position = (6.0, 3.0, 3.0)
+        mode === :geometry ? update!(model; geometry = true) :
+            mode === :default ? update!(model) : process!(model)
+        solve!(model)
+        fresh, _, _, fbeams, _ = stretch_bay(kind, 12.0)
+        solve!(fresh)
+        @test sum(model.reactions[3:6:end]) ≈ p * 72.0 rtol = 1e-12
+        emap = get_elemental_loads(model)
+        @test sum(_a28_trib_resultant(el, emap[el.elementID]) for el in beams) ≈ p * 72.0 rtol = 1e-12
+        for i in 1:4
+            @test mmid(beams[i], model) ≈ mmid(fbeams[i], fresh) rtol = 1e-12
+        end
+        @test mmid(beams[1], model) ≈ w0 * (3L^2 - 4a^2) / 24 rtol = 1e-9
+    end
+
+    @testset "load-only and values-only updates keep the split" begin
+        model, c, ctr, beams, al = stretch_bay(:frame, 8.0)
+        solve!(model)
+        cached = al._tributary_loads
+        al.pressure = 8000.0u"Pa"
+        update!(model; loads_only = true)
+        solve!(model)
+        @test al._tributary_loads === cached
+        @test sum(model.reactions[3:6:end]) ≈ 8000.0 * 48.0 rtol = 1e-12
+        w0, L, a = 8000.0 * 3.0, 8.0, 3.0
+        @test mmid(beams[1], model) ≈ w0 * (3L^2 - 4a^2) / 24 rtol = 1e-9
+        update!(model; values_only = true)
+        @test al._tributary_loads === cached
+    end
 end

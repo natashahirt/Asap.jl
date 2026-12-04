@@ -125,7 +125,8 @@ function populate_load!(model::AbstractModel, load::AreaLoad)
                 interior_beams=load.interior_beams
             )
         else
-            # Geometry unchanged — just update pressure on cached loads
+            # Split cached since the last geometry change (`process!` and the
+            # geometry-changing `update!` modes drop it): only the pressure can differ.
             for trib_load in load._tributary_loads
                 trib_load.pressure = load.pressure
             end
@@ -136,6 +137,25 @@ function populate_load!(model::AbstractModel, load::AreaLoad)
             populate_load!(model, trib_load)
         end
     end
+end
+
+"""
+    _drop_tributary_splits!(model)
+
+Forget the cached tributary split of every `AreaLoad` in `model.loads`, so the next
+load assembly or member-load recovery recomputes it from the current node positions.
+Every path that may move nodes or change topology calls it before assembling loads:
+`process!` and `update!` except its `loads_only` and `values_only` modes, which
+declare the geometry unchanged (Register A-30: a stretched bay kept its old split).
+"""
+_drop_tributary_splits!(model::AbstractModel) = (_drop_tributary_splits!(model.loads); model)
+
+# Function barrier: `model.loads` is not concretely typed, so the loop runs here.
+function _drop_tributary_splits!(loads::AbstractVector{<:AbstractLoad})
+    for load in loads
+        load isa AreaLoad && (load._tributary_loads = nothing)
+    end
+    return loads
 end
 
 """
