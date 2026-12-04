@@ -124,7 +124,7 @@ using LinearAlgebra
         # Check z-coordinate of nodes
         nodes = get_nodes(shells)
         for node in nodes
-            @test ustrip(u"m", node.position[3]) ≈ 3.0
+            @test node.position[3] ≈ 3.0
         end
     end
     
@@ -168,7 +168,7 @@ using LinearAlgebra
         solve!(model)
         
         # The free corner should deflect
-        @test abs(ustrip(u"m", n4.displacement[3])) > 0
+        @test abs(n4.displacement[3]) > 0
     end
     
     @testset "Two-step workflow: mesh then Shell" begin
@@ -198,8 +198,8 @@ using LinearAlgebra
                        holes = [hole], edge_support_type = :free)
         @test sum(s.area for s in shells) ≈ 10 * 6 - 4 atol = 0.5
         for s in shells
-            xs = [ustrip(u"m", n.position[1]) for n in s.nodes]
-            ys = [ustrip(u"m", n.position[2]) for n in s.nodes]
+            xs = [n.position[1] for n in s.nodes]
+            ys = [n.position[2] for n in s.nodes]
             cx, cy = sum(xs) / 3, sum(ys) / 3
             @test !(4.0 < cx < 6.0 && 2.0 < cy < 4.0)
         end

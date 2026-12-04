@@ -136,9 +136,9 @@ function solve_scordelis_lo(n::Int)
     for j in 0:n
         for i in 0:n
             node = node_grid[i+1, j+1]
-            x = ustrip(u"m", node.position[1])
-            y = ustrip(u"m", node.position[2])
-            z = ustrip(u"m", node.position[3])
+            x = node.position[1]
+            y = node.position[2]
+            z = node.position[3]
             
             # Rigid diaphragm at y=0: constrain u_x, u_z, θ_y (DOFs 1, 3, 5)
             if abs(y) < tol

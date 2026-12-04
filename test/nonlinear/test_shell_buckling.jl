@@ -81,8 +81,8 @@ function create_plate_mesh(a::Float64, b::Float64, nx::Int, ny::Int,
     )
     
     for (idx, node) in enumerate(nodes)
-        x = ustrip(u"m", node.position[1])
-        y = ustrip(u"m", node.position[2])
+        x = node.position[1]
+        y = node.position[2]
         
         abs(x) < tol && push!(edge_nodes[:left], idx)
         abs(x - a) < tol && push!(edge_nodes[:right], idx)
@@ -457,8 +457,8 @@ end
         # Find center region
         center_tol = a / 4
         center_nodes = findall(node -> begin
-            x = ustrip(u"m", node.position[1])
-            y = ustrip(u"m", node.position[2])
+            x = node.position[1]
+            y = node.position[2]
             abs(x - a/2) < center_tol && abs(y - a/2) < center_tol
         end, nodes)
         

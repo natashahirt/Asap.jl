@@ -233,7 +233,7 @@ function _floor_topology(elements::AbstractVector)
     end
     coords = Matrix{Float64}(undef, 3, length(nodes))
     for (j, nd) in enumerate(nodes), d in 1:3
-        coords[d, j] = ustrip(u"m", nd.position[d])
+        coords[d, j] = nd.position[d]
     end
     return nodes, index, conn, coords
 end
@@ -415,7 +415,7 @@ function _floor_components(nnodes::Int, conn)
     return [find(j) for j in 1:nnodes]
 end
 
-_fmt_xyz(nd::Node) = "(" * join((string(round(ustrip(u"m", p); sigdigits = 6)) for p in nd.position), ", ") * ") m"
+_fmt_xyz(nd::Node) = "(" * join((string(round(p; sigdigits = 6)) for p in nd.position), ", ") * ") m"
 
 # -----------------------------------------------------------------------------
 # Public API

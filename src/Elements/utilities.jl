@@ -19,7 +19,7 @@ function Base.findall(elements::Vector{TrussElement}, i::Symbol)
     return findall([element.id == i for element in elements])
 end
 
-Base.length(element::T) where {T<:AbstractElement} = norm([to_meters(p) for p in (element.nodeEnd.position .- element.nodeStart.position)]) * u"m"
+Base.length(element::T) where {T<:AbstractElement} = norm(collect(element.nodeEnd.position .- element.nodeStart.position)) * u"m"
 
 function length!(element::T) where {T<:AbstractElement}
     L = length(element)
@@ -36,8 +36,7 @@ Get the local x vector of an element: element.nodeEnd.position - element.nodeSta
 `unit = true` gives the normalized vector.
 """
 function local_x(element::T; unit = true) where {T<:AbstractElement}
-    x_quantities = element.nodeEnd.position .- element.nodeStart.position
-    x = [to_meters(p) for p in x_quantities]
+    x = collect(element.nodeEnd.position .- element.nodeStart.position)  # m
     unit ? normalize(x) : x
 end
 
@@ -141,8 +140,7 @@ end
 
 """Node position as metres, the units [`lcs`](@ref) consumes."""
 function _node_position_m(node)
-    pos = node.position
-    return Float64[to_meters(pos[1]), to_meters(pos[2]), to_meters(pos[3])]
+    return collect(node.position)
 end
 
 """
@@ -151,7 +149,7 @@ end
 Extract the start and end points as two vectors.
 """
 function endpoints(element::T) where {T<:AbstractElement}
-    return [[to_meters(p) for p in element.nodeStart.position], [to_meters(p) for p in element.nodeEnd.position]]
+    return [collect(element.nodeStart.position), collect(element.nodeEnd.position)]
 end
 
 """
@@ -160,8 +158,7 @@ end
 Extract the centerpoint of an element as a vector.
 """
 function midpoint(element::T) where {T<:AbstractElement}
-    mid_quantities = (element.nodeStart.position .+ element.nodeEnd.position) ./ 2
-    return [to_meters(p) for p in mid_quantities]
+    return collect((element.nodeStart.position .+ element.nodeEnd.position) ./ 2)
 end
 
 """

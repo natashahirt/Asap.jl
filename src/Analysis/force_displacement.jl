@@ -122,9 +122,9 @@ function ElementForceAndDisplacement(element::AbstractElement, loads::AbstractVe
         Dglobal[3,j] = dx*lx[3] + dy*ly[3] + dz*lz[3]
     end
 
-    px = ustrip(u"m", element.nodeStart.position[1])
-    py = ustrip(u"m", element.nodeStart.position[2])
-    pz = ustrip(u"m", element.nodeStart.position[3])
+    px = element.nodeStart.position[1]
+    py = element.nodeStart.position[2]
+    pz = element.nodeStart.position[3]
     ax_x, ax_y, ax_z = lx[1], lx[2], lx[3]
     basepoints = Matrix{Float64}(undef, 3, resolution)
     @inbounds for j in 1:resolution

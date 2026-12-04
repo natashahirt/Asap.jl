@@ -123,9 +123,9 @@ _ft_fd(f, p; rel = _FT_FD_STEP) = (h = rel * abs(p); (f(p + h) .- f(p - h)) ./ (
         el = Element(n1, n2, Section(0.01u"m^2", 2e11u"Pa", 8e10u"Pa", 1e-5u"m^4", 1e-5u"m^4", 1e-5u"m^4"))
         @test_throws ArgumentError condense_floor_tangent(fc, shells, [ParameterSeed(frames = [el => (; E = 1.0u"Pa")])])
         # `fc` no longer matches the elements (geometry changed after condensing).
-        grid[2, 2].position[2] = 1.1u"m"
+        grid[2, 2].position = (grid[2, 2].position[1], 1.1, grid[2, 2].position[3])  # m
         @test_throws ArgumentError condense_floor_tangent(fc, shells, seeds)
-        grid[2, 2].position[2] = 1.0u"m"
+        grid[2, 2].position = (grid[2, 2].position[1], 1.0, grid[2, 2].position[3])
         # Elements of another floor.
         @test_throws ArgumentError condense_floor_tangent(fc, other, seeds[1:1])
     end

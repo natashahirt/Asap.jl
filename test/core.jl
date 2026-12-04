@@ -196,7 +196,8 @@
     # n1 is free, so skip it
     reactions_quantity = Quantity[]
     for node in [model.nodes[2], model.nodes[3], model.nodes[4]]  # n2, n3, n4 (fixed nodes)
-        append!(reactions_quantity, node.reaction)
+        # node.reaction is SI: N for DOFs 1-3, N·m for DOFs 4-6
+        append!(reactions_quantity, [i <= 3 ? r * u"N" : r * u"N*m" for (i, r) in enumerate(node.reaction)])
     end
 
     reactions_textbook = [5.3757,
@@ -261,13 +262,13 @@
     solve!(model)
 
     d_textbook = [-.2324, -.0024]  # in inches and radians
-    d_si = n2.displacement[[2,6]]  # displacement in SI (m, radians) - now Unitful!
+    d_si = n2.displacement[[2,6]]  # displacement in SI (m, radians), Float64
     
     # Convert Asap output from SI (m) back to input units (inch) for translation
     # Rotation is already dimensionless (radians) in both
     d_converted = [
-        ustrip(uconvert(u"inch", d_si[1])),  # Translation: m -> inch (d_si[1] is already Quantity)
-        ustrip(d_si[2])  # Rotation: already in radians (dimensionless)
+        ustrip(u"inch", d_si[1] * u"m"),  # Translation: m -> inch
+        d_si[2]  # Rotation: radians
     ]
 
     @test norm(d_textbook .- d_converted) <= tol
@@ -281,13 +282,13 @@
     solve!(model; reprocess = true)
     
     d_textbook = [-0.072630472854641, -0.000605253940455]  # in inches and radians
-    d_si = n2.displacement[[2,6]]  # displacement in SI (m, radians) - now Unitful!
+    d_si = n2.displacement[[2,6]]  # displacement in SI (m, radians), Float64
     
     # Convert Asap output from SI (m) back to input units (inch) for translation
     # Rotation is already dimensionless (radians) in both
     d_converted = [
-        ustrip(uconvert(u"inch", d_si[1])),  # Translation: m -> inch (d_si[1] is already Quantity)
-        ustrip(d_si[2])  # Rotation: already in radians (dimensionless)
+        ustrip(u"inch", d_si[1] * u"m"),  # Translation: m -> inch
+        d_si[2]  # Rotation: radians
     ]
     
     @test norm(d_textbook .- d_converted) <= tol

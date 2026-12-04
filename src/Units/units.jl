@@ -298,34 +298,6 @@ to_m_per_s2(x::Quantity) = ustrip(u"m/s^2", x)
 to_m_per_s2(x::Real) = Float64(x)
 
 # =============================================================================
-# Displacement/Reaction Vector Converters
-# =============================================================================
-
-"""
-Convert a displacement vector to Float64.
-DOFs 1-3 are translations (m), DOFs 4-6 are rotations (rad).
-"""
-function to_displacement_vec(v::Vector{Quantity})
-    result = Vector{Float64}(undef, length(v))
-    for (i, d) in enumerate(v)
-        result[i] = i <= 3 ? ustrip(u"m", d) : ustrip(d)
-    end
-    return result
-end
-
-"""
-Convert a reaction vector to Float64.
-DOFs 1-3 are forces (N), DOFs 4-6 are moments (N*m).
-"""
-function to_reaction_vec(v::Vector{Quantity})
-    result = Vector{Float64}(undef, length(v))
-    for (i, r) in enumerate(v)
-        result[i] = i <= 3 ? ustrip(u"N", r) : ustrip(u"N*m", r)
-    end
-    return result
-end
-
-# =============================================================================
 # Float64 Conversion Factors (for catalog parsing)
 # =============================================================================
 # Use these when building Unitful quantities from raw CSV data.

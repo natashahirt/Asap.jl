@@ -62,7 +62,7 @@ function _fc_full_solve(mem_shells, fixed, loads)
     ld = Asap.AbstractLoad[Asap.NodeForce(n, [f[1] * u"N", f[2] * u"N", 0.0u"N"]) for (n, f) in loads]
     model = Asap.ShellModel(nodes, mem_shells, ld)
     Asap.solve!(model)
-    return Dict(n => (ustrip(u"m", n.displacement[1]), ustrip(u"m", n.displacement[2])) for n in nodes)
+    return Dict(n => (n.displacement[1], n.displacement[2]) for n in nodes)
 end
 
 """Condensed solve: S restricted to the free retained DOFs. Horizontal floors have
@@ -205,7 +205,7 @@ const _FC_TOL = 1e-9
         ret2 = [grid2[1, 1], grid2[7, 1], grid2[7, 5], grid2[1, 5], grid2[4, 1], grid2[4, 5], grid2[3, 3]]
         fc2 = condense_floor(_fc_shells(grid2), ret2; cache)
         @test cache.hits == 1
-        @test all(n -> n.position[3] == 3.5u"m", fc2.nodes)
+        @test all(n -> n.position[3] == 3.5, fc2.nodes)  # m
         loads2 = Dict(grid2[i, j] => F for ((i, j), F) in
                       zip([(7, 1), (3, 3), (5, 3), (2, 4), (6, 2)],
                           [loads[grid[7, 1]], loads[grid[3, 3]], loads[grid[5, 3]], loads[grid[2, 4]], loads[grid[6, 2]]]))
@@ -310,7 +310,7 @@ const _FC_TOL = 1e-9
 
         # Mutate an interior node of floor 1 after caching: the key is recomputed
         # from current content, so this misses and gives a different S.
-        g1[3, 2].position = [g1[3, 2].position[1] + 0.1u"m", g1[3, 2].position[2], g1[3, 2].position[3]]
+        g1[3, 2].position = (g1[3, 2].position[1] + 0.1, g1[3, 2].position[2], g1[3, 2].position[3])  # m
         fcm = condense_floor(s1, ret(g1); cache)
         @test cache.misses == 6 && fcm.S != fc1.S
         @test fcm.S ≈ condense_floor(s1, ret(g1)).S rtol = 0   # same as uncached
@@ -348,7 +348,7 @@ const _FC_TOL = 1e-9
 
         # Singular interior: a disconnected island with no retained node.
         island = _fc_grid_nodes(1, 1, 1.0, 1.0; z = 0.0)
-        for n in island; n.position = [n.position[1] + 20.0u"m", n.position[2], n.position[3]]; end
+        for n in island; n.position = (n.position[1] + 20.0, n.position[2], n.position[3]); end  # m
         err = try condense_floor(vcat(shells, _fc_shells(island)), ret); nothing catch e; e end
         @test err isa ArgumentError && occursin("singular", err.msg) && occursin("no retained node", err.msg)
 
@@ -397,13 +397,13 @@ const _FC_TOL = 1e-9
 
         # Non-planar floor: one interior node lifted 1 cm (limit 1e-6·diag ≈ 4 µm).
         gnp = _fc_grid_nodes(3, 2, 3.0, 2.0)
-        gnp[2, 2].position = [gnp[2, 2].position[1], gnp[2, 2].position[2], 0.01u"m"]
+        gnp[2, 2].position = (gnp[2, 2].position[1], gnp[2, 2].position[2], 0.01)  # m
         err = try condense_floor(_fc_shells(gnp), [gnp[1, 1], gnp[4, 1], gnp[4, 3]]); nothing catch e; e end
         @test err isa ArgumentError && occursin("not planar", err.msg)
 
         # Within tolerance is accepted (1 nm lift).
         gok = _fc_grid_nodes(3, 2, 3.0, 2.0)
-        gok[2, 2].position = [gok[2, 2].position[1], gok[2, 2].position[2], 1e-9u"m"]
+        gok[2, 2].position = (gok[2, 2].position[1], gok[2, 2].position[2], 1e-9)  # m
         @test condense_floor(_fc_shells(gok), [gok[1, 1], gok[4, 1], gok[4, 3]]) isa FloorCondensation
 
         # Degenerate (zero-area) element.
@@ -502,7 +502,7 @@ const _FC_TOL = 1e-9
             θ = π / 6
             for n in gt
                 y = n.position[2]; z = n.position[3]
-                n.position = [n.position[1], cos(θ) * y - sin(θ) * z, sin(θ) * y + cos(θ) * z]
+                n.position = (n.position[1], cos(θ) * y - sin(θ) * z, sin(θ) * y + cos(θ) * z)
             end
             rh = [gh[1, 1], gh[5, 1], gh[5, 4], gh[1, 4]]
             rt = [gt[1, 1], gt[5, 1], gt[5, 4], gt[1, 4]]

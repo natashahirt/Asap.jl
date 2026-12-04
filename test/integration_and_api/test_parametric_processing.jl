@@ -94,7 +94,7 @@ _frames(model::Model) = model.frame_elements
             @test fixture.host_a.nodeEnd === fixture.nodes[2]
             @test fixture.host_a.elementID == 0
 
-            ordered_a = sort(host_a_fragments; by=e -> to_meters(e.nodeStart.position[1]))
+            ordered_a = sort(host_a_fragments; by=e -> e.nodeStart.position[1])
             @test all(element -> element.section === _PP_SECTION, ordered_a)
             @test all(element -> element.Ψ == 0.17, ordered_a)
             @test ordered_a[1].eccentricity == (0.1, 0.0, 0.03, 0.04)
@@ -166,7 +166,7 @@ _frames(model::Model) = model.frame_elements
         process!(fixture.model)
         generated = only([
             node for node in fixture.model.nodes
-            if node.id === :parametric && isapprox(to_meters(node.position[2]), 0.0)
+            if node.id === :parametric && isapprox(node.position[2], 0.0)
         ])
         add_springs!(fixture.model, Spring(generated; kz=1.0e6u"N/m"))
         nodes_before = copy(fixture.model.nodes)
@@ -189,7 +189,7 @@ _frames(model::Model) = model.frame_elements
             process!(fixture.model)
             fragments = sort(
                 [element for element in fixture.model.elements if element.id === :host_a];
-                by=e -> to_meters(e.nodeStart.position[1]),
+                by=e -> e.nodeStart.position[1],
             )
             @test fragments[1] isa Element{types[1]}
             @test fragments[2] isa Element{types[2]}
@@ -231,9 +231,9 @@ _frames(model::Model) = model.frame_elements
         process!(model)
         fracture = only([
             node for node in model.nodes
-            if node.id === :parametric && isapprox(to_meters(node.position[2]), 0.0)
+            if node.id === :parametric && isapprox(node.position[2], 0.0)
         ])
-        @test to_meters(fracture.position[1]) ≈ 0.762
+        @test fracture.position[1] ≈ 0.762
     end
 end
 

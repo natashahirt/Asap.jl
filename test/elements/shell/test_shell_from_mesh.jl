@@ -183,8 +183,8 @@ end
         
         # Verify coordinates were converted correctly
         nodes = get_nodes(shells)
-        @test ustrip(u"m", nodes[1].position[1]) ≈ 0.0
-        @test ustrip(u"m", nodes[2].position[1]) ≈ 1.0
+        @test nodes[1].position[1] ≈ 0.0
+        @test nodes[2].position[1] ≈ 1.0
     end
     
     @testset "Plane support types" begin
@@ -391,8 +391,8 @@ end
     # Use y-position to identify symmetry nodes
     tol = data.R / data.n / 100
     for node in nodes
-        y = ustrip(u"m", node.position[2])
-        x = ustrip(u"m", node.position[1])
+        y = node.position[2]
+        x = node.position[1]
         
         # Symmetry at y=L/2: fix y, θx, θz
         if abs(y - data.L/2) < tol
@@ -421,8 +421,8 @@ end
     x_max = data.R * sin(data.θ_max)
     free_edge_node = nothing
     for node in nodes
-        x = ustrip(u"m", node.position[1])
-        y = ustrip(u"m", node.position[2])
+        x = node.position[1]
+        y = node.position[2]
         if abs(x - x_max) < tol && abs(y - data.L/2) < tol
             free_edge_node = node
             break
@@ -430,7 +430,7 @@ end
     end
     
     @test free_edge_node !== nothing
-    w_z = ustrip(u"m", free_edge_node.displacement[3])
+    w_z = free_edge_node.displacement[3]
     
     @info "Barrel vault (Meshes.jl): w_z = $w_z m at free edge"
     
@@ -498,8 +498,8 @@ end
     x_max = data.R * sin(data.θ_max)
     free_edge_node = nothing
     for node in nodes
-        x = ustrip(u"m", node.position[1])
-        y = ustrip(u"m", node.position[2])
+        x = node.position[1]
+        y = node.position[2]
         if abs(x - x_max) < tol && abs(y - data.L/2) < tol
             free_edge_node = node
             break
@@ -507,7 +507,7 @@ end
     end
     @test free_edge_node !== nothing
     
-    w_z_manual = ustrip(u"m", free_edge_node.displacement[3])
+    w_z_manual = free_edge_node.displacement[3]
     
     @info "Barrel vault (manual): w_z = $w_z_manual m at free edge"
     
@@ -538,8 +538,8 @@ end
     # Apply full Scordelis-Lo BCs
     tol = data.R / data.n / 100
     for node in nodes
-        x = ustrip(u"m", node.position[1])
-        y = ustrip(u"m", node.position[2])
+        x = node.position[1]
+        y = node.position[2]
         
         # Rigid diaphragm at y=0
         if abs(y) < tol
@@ -567,8 +567,8 @@ end
     x_max = data.R * sin(data.θ_max)
     free_edge_node = nothing
     for node in nodes
-        x = ustrip(u"m", node.position[1])
-        y = ustrip(u"m", node.position[2])
+        x = node.position[1]
+        y = node.position[2]
         if abs(x - x_max) < tol && abs(y - data.L/2) < tol
             free_edge_node = node
             break
@@ -576,7 +576,7 @@ end
     end
     
     @test free_edge_node !== nothing
-    w_z = ustrip(u"m", free_edge_node.displacement[3])
+    w_z = free_edge_node.displacement[3]
     @info "Barrel vault (raw points): w_z = $w_z m at free edge"
     
     @test w_z < 0  # Should deflect downward
@@ -602,8 +602,8 @@ end
     
     # Apply IDENTICAL BCs as manual approach
     for node in nodes_mesh
-        x = ustrip(u"m", node.position[1])
-        y = ustrip(u"m", node.position[2])
+        x = node.position[1]
+        y = node.position[2]
         
         # Rigid diaphragm at y=0
         if abs(y) < tol
@@ -661,8 +661,8 @@ end
     
     free_edge_mesh = nothing
     for node in nodes_mesh
-        x = ustrip(u"m", node.position[1])
-        y = ustrip(u"m", node.position[2])
+        x = node.position[1]
+        y = node.position[2]
         if abs(x - x_max) < tol && abs(y - data.L/2) < tol
             free_edge_mesh = node
             break
@@ -671,8 +671,8 @@ end
     
     free_edge_manual = nothing
     for node in nodes_manual
-        x = ustrip(u"m", node.position[1])
-        y = ustrip(u"m", node.position[2])
+        x = node.position[1]
+        y = node.position[2]
         if abs(x - x_max) < tol && abs(y - data.L/2) < tol
             free_edge_manual = node
             break
@@ -682,8 +682,8 @@ end
     @test free_edge_mesh !== nothing
     @test free_edge_manual !== nothing
     
-    w_mesh = ustrip(u"m", free_edge_mesh.displacement[3])
-    w_manual = ustrip(u"m", free_edge_manual.displacement[3])
+    w_mesh = free_edge_mesh.displacement[3]
+    w_manual = free_edge_manual.displacement[3]
     
     @info "Comparison: Meshes.jl=$w_mesh, Manual=$w_manual"
     

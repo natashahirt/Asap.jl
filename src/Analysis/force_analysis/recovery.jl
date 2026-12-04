@@ -94,7 +94,7 @@ function ElementInternalForces(element::AbstractElement, loads::AbstractVector{<
 
     rng = range(0, L, resolution)
 
-    # Fill uglobal directly (avoids 2 to_displacement_vec allocs + concat)
+    # Fill uglobal directly (avoids the [start; end] concat alloc)
     _ug = Vector{Float64}(undef, 12)
     _fill_uglobal!(_ug, element)
 

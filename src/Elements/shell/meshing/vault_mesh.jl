@@ -90,9 +90,9 @@ function VaultShell(
     perp_dir = (-ax_dir[2], ax_dir[1])
     
     # Extract corner positions (2D for triangulation)
-    boundary_pts = [(ustrip(u"m", node.position[1]), ustrip(u"m", node.position[2])) 
+    boundary_pts = [(node.position[1], node.position[2]) 
                     for node in corners]
-    z0 = sum(ustrip(u"m", node.position[3]) for node in corners) / nc
+    z0 = sum(node.position[3] for node in corners) / nc
     
     # Centroid
     cx = sum(p[1] for p in boundary_pts) / nc
@@ -151,14 +151,14 @@ function VaultShell(
     # ===========================================================================
     # Resolve refinement targets
     # ===========================================================================
-    interior_node_pts = Tuple{Float64, Float64}[(ustrip(u"m", node.position[1]), 
-                                                  ustrip(u"m", node.position[2])) 
+    interior_node_pts = Tuple{Float64, Float64}[(node.position[1], 
+                                                  node.position[2]) 
                                                  for node in interior_nodes]
     
     refine_pts = if h_near !== nothing
         if refinement_targets isa Vector
-            Tuple{Float64, Float64}[(ustrip(u"m", nd.position[1]), 
-                                     ustrip(u"m", nd.position[2])) for nd in refinement_targets]
+            Tuple{Float64, Float64}[(nd.position[1], 
+                                     nd.position[2]) for nd in refinement_targets]
         elseif refinement_targets === :none
             Tuple{Float64, Float64}[]
         else
@@ -187,8 +187,8 @@ function VaultShell(
     # Build node map to track corner and interior nodes
     corner_map = Dict{Tuple{Int64, Int64}, Node}()
     for corner in corners
-        key = (round_coord(ustrip(u"m", corner.position[1])),
-               round_coord(ustrip(u"m", corner.position[2])))
+        key = (round_coord(corner.position[1]),
+               round_coord(corner.position[2]))
         corner_map[key] = corner
     end
     
@@ -313,7 +313,7 @@ function _create_vault_shells_from_tri(
         
         # Project to vault surface
         x, y, z = project_fn(pt[1], pt[2])
-        pos = [x, y, z] .* u"m"
+        pos = [x, y, z]  # m
         
         fixity = i in edge_node_indices ? edge_support_type : :free
         node_map[i] = _create_node_with_fixity(pos, fixity, id)
@@ -371,9 +371,9 @@ function get_vault_mesh_data(
     ax_dir = (span_axis[1] / ax_len, span_axis[2] / ax_len)
     
     # Extract corner positions (2D for triangulation)
-    boundary_pts = [(ustrip(u"m", node.position[1]), ustrip(u"m", node.position[2])) 
+    boundary_pts = [(node.position[1], node.position[2]) 
                     for node in corners]
-    z0 = sum(ustrip(u"m", node.position[3]) for node in corners) / nc
+    z0 = sum(node.position[3] for node in corners) / nc
     
     cx = sum(p[1] for p in boundary_pts) / nc
     cy = sum(p[2] for p in boundary_pts) / nc

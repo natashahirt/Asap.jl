@@ -137,13 +137,13 @@ end
         
         # Find crown node (midspan, mid-depth)
         crown_nodes = [n for n in all_nodes 
-                       if abs(ustrip(u"m", n.position[1]) - span_m/2) < 0.2 &&
-                          abs(ustrip(u"m", n.position[2]) - depth_m/2) < 0.5]
+                       if abs(n.position[1] - span_m/2) < 0.2 &&
+                          abs(n.position[2] - depth_m/2) < 0.5]
         
         if !isempty(crown_nodes)
             crown = first(crown_nodes)
             # Extract Z displacement from solved displacement vector
-            crown_disp = Asap.to_displacement_vec(crown.displacement)
+            crown_disp = crown.displacement  # SI: m, rad
             w_crown = crown_disp[3]  # Z displacement
             
             # Crown should deflect downward (negative Z)
@@ -182,7 +182,7 @@ end
             # Find max Z displacement (crown)
             max_w = 0.0
             for node in all_nodes
-                disp = Asap.to_displacement_vec(node.displacement)
+                disp = node.displacement  # SI: m, rad
                 max_w = min(max_w, disp[3])  # Most negative = largest downward
             end
             push!(deflections, abs(max_w))

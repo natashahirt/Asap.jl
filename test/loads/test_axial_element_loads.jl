@@ -41,8 +41,8 @@ end
         @test _axial_at(e1, model, 2.0) ≈ -P / 8 rtol = 1e-9     # x > a
         @test _axial_at(e1, model, L / 2) ≈ -P / 8 rtol = 1e-9
         # Support reactions balance the load with the same split.
-        @test ustrip(u"N", n1.reaction[1]) ≈ -7P / 8 rtol = 1e-9
-        @test ustrip(u"N", n3.reaction[1]) ≈ -P / 8 rtol = 1e-9
+        @test n1.reaction[1] ≈ -7P / 8 rtol = 1e-9
+        @test n3.reaction[1] ≈ -P / 8 rtol = 1e-9
     end
 
     @testset "PointLoad axial on a single fixed-fixed element" begin
@@ -54,8 +54,8 @@ end
         solve!(model)
         @test _axial_at(e, model, 0.5) ≈ 0.75P rtol = 1e-9
         @test _axial_at(e, model, 3.0) ≈ -0.25P rtol = 1e-9
-        @test ustrip(u"N", n1.reaction[1]) ≈ -0.75P rtol = 1e-9
-        @test ustrip(u"N", n2.reaction[1]) ≈ -0.25P rtol = 1e-9
+        @test n1.reaction[1] ≈ -0.75P rtol = 1e-9
+        @test n2.reaction[1] ≈ -0.25P rtol = 1e-9
     end
 
     @testset "Triangular axial TributaryLoad" begin
@@ -70,8 +70,8 @@ end
         solve!(model)
         @test _axial_at(e, model, 0.0) ≈ 15e3 rtol = 1e-9
         @test _axial_at(e, model, L) ≈ -30e3 rtol = 1e-9
-        @test ustrip(u"N", n1.reaction[1]) ≈ -15e3 rtol = 1e-9
-        @test ustrip(u"N", n2.reaction[1]) ≈ -30e3 rtol = 1e-9
+        @test n1.reaction[1] ≈ -15e3 rtol = 1e-9
+        @test n2.reaction[1] ≈ -30e3 rtol = 1e-9
 
         # Same load on element 1 of two collinear elements (fixed ends, free
         # middle): the fixed-end forces now drive the solution. Global L = 9,

@@ -350,7 +350,7 @@ using Random
             end
             model = Asap.ShellModel(vec(grid), shells, loads)
             Asap.solve!(model)
-            return -sum(ustrip(u"m", grid[end, j].displacement[2]) for j in 1:(ny + 1)) / (ny + 1)
+            return -sum(grid[end, j].displacement[2] for j in 1:(ny + 1)) / (ny + 1)
         end
         coarse = tip(4, 2)
         fine = tip(32, 16)

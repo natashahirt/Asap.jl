@@ -5,7 +5,7 @@ convert each one to SI once, with `ustrip(u"…", x)` of the dimension the field
 expects; a quantity of another dimension throws a `DimensionError`.
 
 A-7 (docs/plan_phase0_finish.md §2.3) moves the constructors here one step at a time:
-step 1, sections and materials.
+step 1, sections and materials; step 2, nodes.
 """
 module AsapUnitfulExt
 
@@ -52,5 +52,23 @@ Asap.ShellSection(thickness::Quantity, E::Quantity, ν::Real;
 
 Asap.ShellSection(thickness::Quantity, material::Asap.ShellMaterial) =
     Asap.ShellSection(ustrip(u"m", thickness), material)
+
+# -----------------------------------------------------------------------------
+# Nodes (A-7 step 2): position in m
+# -----------------------------------------------------------------------------
+
+_position_m(position::AbstractVector{<:Quantity}) = [ustrip(u"m", p) for p in position]
+
+Asap.Node(position::AbstractVector{<:Quantity}, dofs::Vector{Bool}, id = :node) =
+    Asap.Node(_position_m(position), dofs, id)
+
+Asap.Node(position::AbstractVector{<:Quantity}, fixity::Symbol, id = :node) =
+    Asap.Node(_position_m(position), fixity, id)
+
+Asap.TrussNode(position::AbstractVector{<:Quantity}, dofs::Vector{Bool}, id = :node) =
+    Asap.TrussNode(_position_m(position), dofs, id)
+
+Asap.TrussNode(position::AbstractVector{<:Quantity}, fixity::Symbol, id = :node) =
+    Asap.TrussNode(_position_m(position), fixity, id)
 
 end

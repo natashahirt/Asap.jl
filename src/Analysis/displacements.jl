@@ -43,7 +43,7 @@ Optimized to avoid broadcast+vcat allocation pattern.
 """
 function unodal(element::Element; n::Integer = 20)
 
-    # Fill uglobal directly (avoids 2 to_displacement_vec + concat allocs)
+    # Fill uglobal directly (avoids the [start; end] concat alloc)
     _ug = Vector{Float64}(undef, 12)
     _fill_uglobal!(_ug, element)
 
@@ -351,9 +351,9 @@ function ElementDisplacements(element::AbstractElement, loads_for_elem::Abstract
     end
 
     # Base positions along element axis
-    px = ustrip(u"m", element.nodeStart.position[1])
-    py = ustrip(u"m", element.nodeStart.position[2])
-    pz = ustrip(u"m", element.nodeStart.position[3])
+    px = element.nodeStart.position[1]
+    py = element.nodeStart.position[2]
+    pz = element.nodeStart.position[3]
     ax_x, ax_y, ax_z = element.LCS[1][1], element.LCS[1][2], element.LCS[1][3]
     xvec = collect(rng)
     basepoints = Matrix{Float64}(undef, 3, resolution)
@@ -396,9 +396,9 @@ function ElementDisplacements(elements::AbstractVector{<:AbstractElement}, model
         lx, ly, lz = element.LCS[1], element.LCS[2], element.LCS[3]
         
         # Base position for this element
-        px = ustrip(u"m", element.nodeStart.position[1])
-        py = ustrip(u"m", element.nodeStart.position[2])
-        pz = ustrip(u"m", element.nodeStart.position[3])
+        px = element.nodeStart.position[1]
+        py = element.nodeStart.position[2]
+        pz = element.nodeStart.position[3]
         ax_x, ax_y, ax_z = lx[1], lx[2], lx[3]  # local X axis = element axis
 
         x_offset = k > 0 ? xstore[k] : 0.0

@@ -140,7 +140,7 @@ function _sx_unionjack(xs, ys; t, E, ν, zf = (x, y) -> 0.0, dofs = (x, y) -> fi
     return vcat(vec(grid), vec(cen)), shells, grid, cen
 end
 
-_sx_xy(n) = (ustrip(u"m", n.position[1]), ustrip(u"m", n.position[2]))
+_sx_xy(n) = (n.position[1], n.position[2])
 """Rounded coordinate key; `+ 0.0` maps -0.0 to 0.0."""
 _sx_key(x, y) = (round(x; digits = 9) + 0.0, round(y; digits = 9) + 0.0)
 
@@ -299,7 +299,7 @@ end
     @testset "Symmetry" begin
         @testset "Frame portal (mirror x → -x)" begin
             u, top = _sx_portal()
-            xs = [ustrip(u"m", n.position[1]) for n in top]
+            xs = [n.position[1] for n in top]
             tscale = maximum(abs, u[n.globalID[k]] for n in top for k in (1, 3))
             rscale = maximum(abs, u[n.globalID[5]] for n in top)
             @test tscale > 0 && rscale > 0

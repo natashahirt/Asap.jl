@@ -283,8 +283,6 @@ export linear_response
 export ANALYSIS_TYPES
 export available_analyses
 export supports_analysis
-export to_displacement_vec
-export to_reaction_vec
 export assemble_stiffness
 export assemble_stiffness!
 export populate_globalID!

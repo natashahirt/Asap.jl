@@ -245,7 +245,7 @@ function _get_coords(elem::ShellElement)
     ecoords = zeros(3, 3)
     for (i, node) in enumerate(elem.nodes)
         for j in 1:3
-            ecoords[i, j] = ustrip(u"m", node.position[j])
+            ecoords[i, j] = node.position[j]
         end
     end
     return ecoords
@@ -253,9 +253,9 @@ end
 
 """Compute triangle area from three nodes: Area = 0.5 * ||(p2-p1) × (p3-p1)||"""
 function _compute_triangle_area(nodes::NTuple{3, Node})
-    p1 = [ustrip(u"m", nodes[1].position[j]) for j in 1:3]
-    p2 = [ustrip(u"m", nodes[2].position[j]) for j in 1:3]
-    p3 = [ustrip(u"m", nodes[3].position[j]) for j in 1:3]
+    p1 = [nodes[1].position[j] for j in 1:3]
+    p2 = [nodes[2].position[j] for j in 1:3]
+    p3 = [nodes[3].position[j] for j in 1:3]
     v1 = p2 - p1
     v2 = p3 - p1
     cross_prod = [v1[2]*v2[3] - v1[3]*v2[2],

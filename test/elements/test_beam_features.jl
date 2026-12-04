@@ -422,7 +422,7 @@ end
         # Apply BC: fix w at edges
         edge_nodes = Int[]
         for (idx, node) in enumerate(nodes)
-            pos = ustrip.(u"m", node.position)
+            pos = node.position  # m
             if pos[1] ≈ 0.0 || pos[1] ≈ L || pos[2] ≈ 0.0 || pos[2] ≈ L
                 push!(edge_nodes, idx)
             end

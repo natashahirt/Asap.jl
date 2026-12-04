@@ -17,7 +17,7 @@ function Shell(
     if isnothing(node_map)
         node_map = Dict{Int, Node}()
         for (i, pt) in enumerate(points)
-            pos = [pt[1], pt[2], z] .* u"m"
+            pos = [pt[1], pt[2], z]  # m
             node_map[i] = Node(pos, :free, id)
         end
     end
@@ -76,7 +76,7 @@ function Shell(
     # Create nodes with appropriate fixity
     node_map = Dict{Int, Node}()
     for (i, pt) in enumerate(points)
-        pos = [pt[1], pt[2], z] .* u"m"
+        pos = [pt[1], pt[2], z]  # m
         fixity = i ∈ support_set ? support_type : :free
         node_map[i] = Node(pos, fixity, id)
     end
@@ -166,7 +166,7 @@ function Shell(
         x = _coord_to_meters(c.x)
         y = _coord_to_meters(c.y)
         z = _get_z_coord(c)
-        pos = [x, y, z] .* u"m"
+        pos = [x, y, z]  # m
         fixity = i ∈ support_set ? support_type : :free
         push!(nodes, Node(pos, fixity, id))
     end
@@ -270,7 +270,7 @@ function Shell(
     # Create nodes
     nodes = Node[]
     for (i, pt) in enumerate(pts)
-        pos = [pt[1], pt[2], pt[3]] .* u"m"
+        pos = [pt[1], pt[2], pt[3]]  # m
         fixity = i ∈ support_set ? support_type : :free
         push!(nodes, Node(pos, fixity, id))
     end

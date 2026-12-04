@@ -16,7 +16,7 @@ function Base.findall(nodes::Vector{TrussNode}, i::Symbol)
 end
 
 import Base: -
--(node1::AbstractNode, node2::AbstractNode) = node1.position - node2.position
+-(node1::AbstractNode, node2::AbstractNode) = collect(node1.position .- node2.position)  # m
 
 """
     planarize!(nodes, plane = :XY)

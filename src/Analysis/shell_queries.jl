@@ -22,8 +22,8 @@ Key functions:
 Return (x=..., y=...) centroid of a shell element in global coordinates (meters).
 """
 function shell_centroid(elem::ShellElement)
-    x = sum(ustrip(u"m", n.position[1]) for n in elem.nodes) / length(elem.nodes)
-    y = sum(ustrip(u"m", n.position[2]) for n in elem.nodes) / length(elem.nodes)
+    x = sum(n.position[1] for n in elem.nodes) / length(elem.nodes)
+    y = sum(n.position[2] for n in elem.nodes) / length(elem.nodes)
     return (x=x, y=y)
 end
 
@@ -34,9 +34,9 @@ Return (x=..., y=..., z=...) centroid of a shell element in global coordinates (
 """
 function shell_centroid_3d(elem::ShellElement)
     n = length(elem.nodes)
-    x = sum(ustrip(u"m", node.position[1]) for node in elem.nodes) / n
-    y = sum(ustrip(u"m", node.position[2]) for node in elem.nodes) / n
-    z = sum(ustrip(u"m", node.position[3]) for node in elem.nodes) / n
+    x = sum(node.position[1] for node in elem.nodes) / n
+    y = sum(node.position[2] for node in elem.nodes) / n
+    z = sum(node.position[3] for node in elem.nodes) / n
     return (x=x, y=y, z=z)
 end
 
@@ -53,9 +53,9 @@ Uses barycentric coordinates with a tolerance band for edge cases.
 """
 function point_in_triangle_with_tol(pt::Tuple{T,T}, elem::ShellTri3, tol::Float64) where T<:Real
     # Get triangle vertices (2D projection)
-    v1 = (ustrip(u"m", elem.nodes[1].position[1]), ustrip(u"m", elem.nodes[1].position[2]))
-    v2 = (ustrip(u"m", elem.nodes[2].position[1]), ustrip(u"m", elem.nodes[2].position[2]))
-    v3 = (ustrip(u"m", elem.nodes[3].position[1]), ustrip(u"m", elem.nodes[3].position[2]))
+    v1 = (elem.nodes[1].position[1], elem.nodes[1].position[2])
+    v2 = (elem.nodes[2].position[1], elem.nodes[2].position[2])
+    v3 = (elem.nodes[3].position[1], elem.nodes[3].position[2])
     
     # Compute barycentric coordinates
     denom = (v2[2] - v3[2]) * (v1[1] - v3[1]) + (v3[1] - v2[1]) * (v1[2] - v3[2])

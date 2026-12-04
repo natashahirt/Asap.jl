@@ -286,9 +286,9 @@ using Unitful
 node = Node([10.0u"ft", 20.0u"ft", 0.0u"inch"], :fixed)
 load = NodeForce(node, [0.0u"kip", -50.0u"kip", 0.0u"kip"])
 
-# Results return in SI; convert as needed
-d_mm = uconvert(u"mm", node.displacement[2])
-R_kip = uconvert(u"kip", node.reaction[2])
+# Results are Float64 SI (m, rad; N, N·m); attach the unit to convert
+d_mm = uconvert(u"mm", node.displacement[2] * u"m")
+R_kip = uconvert(u"kip", node.reaction[2] * u"N")
 ```
 
 ---
@@ -711,9 +711,7 @@ nodes = get_nodes(shells)
 
 # Apply BCs based on geometry
 for node in nodes
-    x = ustrip(u"m", node.position[1])
-    y = ustrip(u"m", node.position[2])
-    z = ustrip(u"m", node.position[3])
+    x, y, z = node.position  # m
     
     # Rigid diaphragm at y=0: fix x, z, θy (DOFs 1, 3, 5)
     if abs(y) < tol
@@ -1084,8 +1082,8 @@ available_analyses(truss_model)  # → (:static, :buckling)
 solve!(model)  # or solve!(model, :static)
 
 # Access results
-node.displacement  # [Tx, Ty, Tz, Rx, Ry, Rz] with units
-node.reaction      # [Fx, Fy, Fz, Mx, My, Mz] with units
+node.displacement  # [Tx, Ty, Tz, Rx, Ry, Rz], Float64 in m and rad
+node.reaction      # [Fx, Fy, Fz, Mx, My, Mz], Float64 in N and N·m
 element.forces     # Local end forces
 
 # Re-solve with new loads (mutating — replaces model loads)

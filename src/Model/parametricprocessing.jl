@@ -87,9 +87,9 @@ function _clone_element(
 end
 
 function _parametric_position(host::Element, fraction::Float64)
-    start = Float64[to_meters(value) for value in host.nodeStart.position]
-    finish = Float64[to_meters(value) for value in host.nodeEnd.position]
-    return (start .+ fraction .* (finish .- start)) .* u"m"
+    start = collect(host.nodeStart.position)
+    finish = collect(host.nodeEnd.position)
+    return start .+ fraction .* (finish .- start)  # m
 end
 
 function _coalesced_fractions(values::Vector{Float64}, tol::Float64)

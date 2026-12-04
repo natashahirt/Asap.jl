@@ -283,7 +283,7 @@ end
 (ux, uy, uz, θx, θy, θz) → (−ux, uy, uz, θx, −θy, −θz) (rotations are axial vectors)."""
 function _dx_mirror(model, nodes; W = 6.0)
     S = zeros(model.nDOFs, model.nDOFs)
-    pos(nd) = ustrip.(u"m", nd.position)
+    pos(nd) = collect(nd.position)  # m
     sgn = [-1.0, 1.0, 1.0, 1.0, -1.0, -1.0]
     for nd in nodes
         p = pos(nd)
