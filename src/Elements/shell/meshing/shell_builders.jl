@@ -69,14 +69,14 @@ Create triangular shell elements from any polygon with support conditions.
 - `refinement_edge_length`: Element size near refinement targets, in m (e.g., `0.1`).
   When set, mesh is graded: fine near targets, coarse elsewhere.
 - `refinement_radius`: Transition distance from fine to coarse, in m (default: auto = 5× refinement_edge_length).
-
-Mesh sizes are plain numbers in m (SI); a `Unitful` quantity is refused, so convert at
-the call site naming the unit (`ustrip(u"m", h)`).
 - `refinement_targets`: Controls where to refine. Default `:auto`.
   - `:auto` — auto-detect from `interior_nodes`, `interior_patches` centroids, and `interior_supports` endpoints.
     Boundary conditions (`edge_support_type`) are NOT considered — mesh refinement and DOF fixity are orthogonal.
   - `:none` — no refinement targets, even if `refinement_edge_length` is set (uniform mesh).
   - `Vector{Node}` — explicit list of points to refine around.
+
+Mesh sizes are plain numbers in m (SI); a `Unitful` quantity is refused, so convert at
+the call site naming the unit (`ustrip(u"m", h)`).
 
 # Keyword Arguments — supports
 - `id::Symbol`: Element identifier (default: `:shell`)

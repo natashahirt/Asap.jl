@@ -159,9 +159,9 @@ end
 Post process a model after solving for displacements using `solve!(model)`.
 
 # Target Symbols
-- `:all`      — reactions + node Unitful fields + element forces (default)
+- `:all`      — reactions + node result fields + element forces (default)
 - `:elements` — element forces only (fastest for internal analysis like EFM)
-- `:nodes`    — reactions + node Unitful fields only
+- `:nodes`    — reactions + node result fields only
 - `:none`     — skip all post-processing
 """
 function post_process!(model::AbstractModel; targets::Symbol = :all)

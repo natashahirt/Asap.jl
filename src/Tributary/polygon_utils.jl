@@ -77,17 +77,14 @@ end
 # Prefixed with _poly_ to avoid name collisions with other Asap modules
 # =============================================================================
 
-# Tuples
-_poly_get_x(p::Tuple) = Float64(p[1])
-_poly_get_y(p::Tuple) = Float64(p[2])
-
-# AbstractVector (includes StaticArrays.SVector)
-_poly_get_x(p::AbstractVector) = Float64(p[1])
-_poly_get_y(p::AbstractVector) = Float64(p[2])
+# Plain coordinates are SI numbers (m); a `Unitful` quantity is refused (ArgumentError).
+# Tuples and AbstractVectors (includes StaticArrays.SVector)
+_poly_get_x(p::Union{Tuple, AbstractVector}) = _si_number(p[1], "is_convex_polygon vertex x", "m")
+_poly_get_y(p::Union{Tuple, AbstractVector}) = _si_number(p[2], "is_convex_polygon vertex y", "m")
 
 # Named tuple or struct with .x, .y (fallback)
-_poly_get_x(p) = Float64(p.x)
-_poly_get_y(p) = Float64(p.y)
+_poly_get_x(p) = _si_number(p.x, "is_convex_polygon vertex x", "m")
+_poly_get_y(p) = _si_number(p.y, "is_convex_polygon vertex y", "m")
 
 # Meshes.Point - extract via coords, in m
 _poly_get_x(p::Meshes.Point) = _coord_to_meters(Meshes.coords(p).x)

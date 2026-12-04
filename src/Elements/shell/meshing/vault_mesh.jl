@@ -28,7 +28,7 @@ near columns/supports.
 # Keyword Arguments — refinement
 - `interior_nodes::Vector{Node}`: Nodes to embed in mesh (e.g., column tops for structural connectivity)
 - `refinement_edge_length`: Element size near refinement targets, in m (e.g., `0.1`)
-- `refinement_radius`: Transition distance from fine to coarse (default: 5× refinement_edge_length)
+- `refinement_radius`: Transition distance from fine to coarse, in m (default: 5× refinement_edge_length)
 - `refinement_targets`: `:auto` (from interior_nodes), `:none`, or `Vector{Node}`
 - `mesh_density_warn_shortest_side_m`: Optional meters; same as flat `Shell` — use for per-cell reference when the plan outline is much larger than a typical cell.
 

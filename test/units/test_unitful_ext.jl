@@ -341,5 +341,23 @@
         end
         # collinear midpoints and repeated vertices do not count as turns
         @test is_convex_polygon([(0.0, 0.0), (0.5e-6, 0.0), (1e-6, 0.0), (1e-6, 1e-6), (1e-6, 1e-6), (0.0, 1e-6)])
+        # clockwise orientation gives the same answers
+        @test is_convex_polygon(reverse(sq))
+        @test !is_convex_polygon(reverse(L))
+        # threshold: a dent with |sin θ| = 4δ/(1 + 4δ²) at the bottom midpoint of a unit
+        # square; |sin θ| ≈ 1e-9 counts as a turn, ≈ 1e-11 does not (tolerance 1e-10), at any scale
+        dent(δ, s) = [(0.0, 0.0), (0.5s, δ * s), (s, 0.0), (s, s), (0.0, s)]
+        for s in (1e-3, 1.0, 1e3)
+            @test !is_convex_polygon(dent(0.25e-9, s))
+            @test is_convex_polygon(dent(0.25e-11, s))
+            @test !is_convex_polygon(reverse(dent(0.25e-9, s)))
+            @test is_convex_polygon(reverse(dent(0.25e-11, s)))
+        end
+        # plain coordinates are SI numbers: Quantity tuples and vectors are refused, not stripped
+        @test_throws ArgumentError is_convex_polygon([(x * u"ft", y * u"ft") for (x, y) in sq])
+        @test_throws ArgumentError is_convex_polygon([[x * u"m", y * u"m"] for (x, y) in sq])
+        @test_throws ArgumentError is_convex_polygon([(; x = x * u"m", y = y * u"m") for (x, y) in sq])
+        @test_throws ArgumentError Asap._extract_boundary_points([(x * u"m", y * u"m") for (x, y) in sq])
+        @test Asap._extract_boundary_points([(0, 0), (1, 0), (1, 1)]) == [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]
     end
 end
