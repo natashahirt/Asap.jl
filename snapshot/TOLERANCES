@@ -44,6 +44,15 @@ trib/frame_forces/*/P|Vy|Vz|My|Mz                           normwise
 # |Δsᵢ| ≤ rtol·S, carried to the recorded quantity to first order:
 #   ω = √λ: |Δω| ≤ rtol·S/(2ω);  f = ω/2π: |Δf| ≤ rtol·S/(8π²f);  T = 2π/ω: |ΔT| ≤ rtol·S·π/ω³;
 #   λ_b = 1/μ: |Δλ_b| ≤ rtol·S·λ_b².
+# Cap (user, 3 Dec 2026): the recorded results (omegas, frequencies, frequencies_api,
+# periods, load_factors, critical_load_factor) must ALSO satisfy |Δqᵢ|/|qᵢ| ≤ 1e-9 per
+# entry, in recorded units; both must hold. 1e-9 is ENGINEERING JUDGMENT: about 100×
+# the largest 1-ulp eigenvalue change measured (1.2e-11). A change above it, a mode
+# reordering included, must be investigated and named, never waved through.
+# `spectrum` is not capped (backward-error bound only): it is the solver's full problem,
+# recorded to set S; it includes buckling entries at round-off level near zero (as small
+# as 7.5e-19, moved 4× their size by a 1-ulp change); the modes used are capped through
+# their recorded results.
 */modal/*/result/spectrum                           eigval as=lambda spectrum=spectrum
 */modal/*/result/omegas                             eigval as=omega spectrum=spectrum
 */modal/*/result/frequencies                        eigval as=freq spectrum=spectrum

@@ -22,6 +22,7 @@
 #              eigenvalue in the solver's own units, S = max|spectrum| of the full
 #              problem (recorded `spectrum`); ω, f, T and buckling factors through
 #              the first-order derivative of their map from s (see `eigval_measure`);
+#              and, except `spectrum`, |Δqᵢ|/|qᵢ| ≤ 1e-9 per entry (`EIG_CAP`);
 #   subspace   modes grouped into clusters by relative eigenvalue gap; each lone mode
 #              and each cluster is judged by sin of the largest principal angle against
 #              rtol·S/gap, gap the absolute distance (solver units) to the nearest other
@@ -281,6 +282,25 @@ function eigval_measure(x, y, S, as)
     return m
 end
 
+"""eigval cap (user rule): every entry of a recorded eigen result (omegas, frequencies,
+frequencies_api, periods, load_factors, critical_load_factor) must also satisfy
+|Δqᵢ|/|qᵢ| ≤ EIG_CAP in its recorded units. EIG_CAP = 1e-9 is ENGINEERING JUDGMENT:
+about 100× the largest 1-ulp eigenvalue change measured (1.2e-11). A change above it, a
+reordering included, must be investigated and named, never waved through. `spectrum`
+is not capped: it is the solver's full problem, recorded to set S, and includes
+buckling entries at round-off level near zero (as small as 7.5e-19) that a 1-ulp change
+moves by several times their size; the modes used are capped through their recorded
+results. Returns max|Δqᵢ|/|qᵢ| (Inf where qᵢ = 0 and Δqᵢ ≠ 0)."""
+const EIG_CAP = 1e-9
+function eigval_cap(x, y)
+    m = 0.0
+    for i in eachindex(x)
+        Δ = _absdiff(Float64(x[i]), Float64(y[i]))
+        m = max(m, Δ == 0 ? 0.0 : (x[i] == 0 ? Inf : Δ / abs(Float64(x[i]))))
+    end
+    return m
+end
+
 """scale=drift(δ,c): nonframe = δ − Σc, so entry j is measured against
 max(|δⱼ|, Σᵢ |cᵢⱼ|) from the reference record (c is a vector, or a matrix with one
 column per virtual load)."""
@@ -481,7 +501,15 @@ function judge(r, as, x, y, ref, new, segs, rtol)
         spec = resolve(ref, segs, r.opts["spectrum"])
         spec isa AbstractVector{<:Real} || error("line $(r.line): spectrum=$(r.opts["spectrum"]) is not a vector at $(join(segs, "/"))")
         S = maximum(abs, spec)
-        return eigval_measure(x, y, S, as), "max|Δqᵢ|/(S·|dq/ds|ᵢ), S = max|spectrum| = $S"
+        bw = eigval_measure(x, y, S, as)
+        if last(segs) == "spectrum"     # no cap: see EIG_CAP
+            return bw, "backward error max|Δsᵢ|/S = $bw (S = max|spectrum| = $S, ≤ rtol); no cap on spectrum"
+        end
+        rc = eigval_cap(x, y)
+        m = max(bw, rc * rtol / EIG_CAP)       # ≤ rtol iff bw ≤ rtol and rc ≤ EIG_CAP
+        gov = bw >= rc * rtol / EIG_CAP ? "backward error" : "cap"
+        return m, "backward error max|Δqᵢ|/(S·|dq/ds|ᵢ) = $bw (S = max|spectrum| = $S, ≤ rtol); " *
+                  "cap max|Δqᵢ|/|qᵢ| = $rc (≤ $EIG_CAP); governed by $gov"
     else
         λ = resolve(ref, segs, r.opts["eig"])
         λ isa AbstractVector{<:Real} || error("line $(r.line): eig=$(r.opts["eig"]) is not a vector at $(join(segs, "/"))")

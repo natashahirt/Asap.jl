@@ -89,7 +89,7 @@ value. Scales are always read from the reference snapshot.
 | `scale=maxabs(forces)` | `axial_force` (Element `forces[7]`, TrussElement `forces[2]`) | \|Δ\| / max\|forces\| of that element |
 | `scale=terms(K,u_e,Q)` | element end forces `forces` = R·(K·u_e + Q) (`post_process_elements!`; a truss has no Q) | \|Δᵢ\| / Σⱼ\|Rᵢⱼ\|(Σₖ\|Kⱼₖ\|\|uₖ\| + \|Qⱼ\|) AND max\|Δ\|/max\|forces\|; K, R, Q from the reference, u_e = u[globalID] recorded per element |
 | `normwise` | sampled internal forces P, Vy, Vz, My, Mz (T where a result has it) | max\|Δ\| / max\|x\| over that element's array (no per-entry measure) |
-| `eigval spectrum=…` (`as=` derived) | ω, f, T, buckling factors, `frequencies_api`, `critical_load_factor`, the recorded `spectrum` | \|Δsᵢ\| ≤ rtol·S in the solver's units, carried to the recorded quantity (below) |
+| `eigval spectrum=…` (`as=` derived) | ω, f, T, buckling factors, `frequencies_api`, `critical_load_factor`, the recorded `spectrum` | \|Δsᵢ\| ≤ rtol·S in the solver's units, carried to the recorded quantity (below), AND, except `spectrum`, \|Δqᵢ\|/\|qᵢ\| ≤ 1e-9 (cap) |
 | `subspace eig=… spectrum=… system=… gap=… norm=…` | mode shapes (modal, buckling) | see below |
 
 **End forces.** forces = R·(K·u_e + Q): entry i is the sum of the terms R_ij·K_jk·u_k
@@ -142,26 +142,45 @@ to O(rtol²)):
 | `periods` | T = 2π / √λ | \|ΔT\| ≤ rtol·S·π / ω³, ω = 2π/T |
 | `load_factors`, `critical_load_factor` | λ_b = 1/μ | \|Δλ_b\| ≤ rtol·S·λ_b² |
 
+**Cap (user rule; 1e-9 is ENGINEERING JUDGMENT).** The recorded results (`omegas`,
+`frequencies`, `frequencies_api`, `periods`, `load_factors`, `critical_load_factor`)
+must also satisfy \|Δqᵢ\|/\|qᵢ\| ≤ 1e-9 per entry, in their recorded units; a mismatch
+passes only if both the backward-error bound and the cap hold. 1e-9 is about 100× the
+largest 1-ulp eigenvalue change measured (1.19e-11, frame lumped modal ω/f/T under the
+GJ/L 1-ulp mutation). It is not derived from the solver: it bounds what the gate will
+accept without a person looking. A change above it, a mode reordering included, must be
+investigated and named, never waved through. Each eigen mismatch line prints both
+measures and which one governed.
+
+`spectrum` is not capped (backward-error bound only). It is the solver's full problem,
+recorded to set S, and it includes buckling entries at round-off level near zero: as
+small as 7.5e-19 (|μ|/S = 2.4e-18) in springs buckling, where the GJ/L 1-ulp change
+moved it by 4.1× its size, and 2.6e-12 in portal buckling (moved 1.1e-8 relative).
+Over entries with |μ|/S > 1e-3 the same change is ≤ 1.3e-14 relative. The modes used
+are capped through their recorded results.
+
 **What this allows in practice** (rtol = 1e-12, clean snapshot). For the first mode the
-allowed relative change is ½·rtol·S/λ₁ in ω and rtol·S·λ_b1 in λ_b1. The modal allowance
-is far above rtol wherever S/λ₁ is large, and that is the solver's real accuracy, not
-slack added here:
+backward-error bound allows a relative change of ½·rtol·S/λ₁ in ω (and f, T) and
+rtol·S·λ_b1 in λ_b1; the effective allowance is min(1e-9, that bound). The bound alone
+is far above rtol wherever S/λ₁ is large (the solver's real accuracy); the cap limits it:
 
-| result | S/λ₁ | allowed relative Δω₁ (Δλ_b1 for buckling) |
-|---|---|---|
-| composite consistent modal | 3.4e7 | 1.7e-5 |
-| composite lumped modal | 1.3e7 | 6.5e-6 |
-| frame lumped modal | 4.4e5 | 2.2e-7 |
-| frame consistent modal | 5.0e4 | 2.5e-8 |
-| degenerate, mixed, springs modal | 0.5e5 to 1.2e5 | 2.5e-8 to 6.1e-8 |
-| portal, shell modal | 4.6e3 to 3.1e4 | 2.3e-9 to 1.6e-8 |
-| portal/norot lumped modal | 920 | 4.6e-10 |
-| buckling (all but springs) | (S = μ₁ = 1/λ_b1) | 1.0e-12 |
-| springs buckling | | 6.1e-12 |
+| result | S/λ₁ | backward-error bound on Δω₁/ω₁ (Δλ_b1/λ_b1) | effective allowance | governed by |
+|---|---|---|---|---|
+| composite consistent modal | 3.4e7 | 1.7e-5 | 1e-9 | cap |
+| composite lumped modal | 1.3e7 | 6.5e-6 | 1e-9 | cap |
+| frame lumped modal | 4.4e5 | 2.2e-7 | 1e-9 | cap |
+| frame consistent (and no_rot) modal | 5.0e4 | 2.5e-8 | 1e-9 | cap |
+| degenerate, mixed, springs modal | 0.5e5 to 1.2e5 | 2.5e-8 to 6.1e-8 | 1e-9 | cap |
+| portal consistent, modal_bang, shell consistent | ≈1e4 | 4.9e-9 to 5.1e-9 | 1e-9 | cap |
+| portal lumped, modal_nonmut, shell lumped | 4.6e3 to 3.1e4 | 2.3e-9 to 1.6e-8 | 1e-9 | cap |
+| portal/norot consistent (and no_rot) | 1.8e3 | 8.9e-10 | 8.9e-10 | backward error |
+| portal/norot lumped (and no_rot) | 920 | 4.6e-10 | 4.6e-10 | backward error |
+| buckling (all but springs) | (S = μ₁ = 1/λ_b1) | 1.0e-12 | 1.0e-12 | backward error |
+| springs buckling | | 6.1e-12 | 6.1e-12 | backward error |
 
-So a 1e-8 relative change in frame consistent ω₁ passes (it is below 2.5e-8), and a
-1e-5 change in composite consistent ω₁ would pass. Buckling factors are held to rtol
-because the critical mode carries the largest μ.
+Higher modes sit closer to S, so their backward-error bound is tighter and the cap
+governs less often. A 1e-8 relative change in frame consistent ω₁ (critic P1) is within
+its backward-error bound (measure 4.0e-13) but FAILs the cap (1.0e-8).
 
 **Options are derived and checked, not trusted.** `as` follows from the leaf name
 (`omegas` → omega; `frequencies`, `frequencies_api` → freq; `periods` → period;
@@ -489,11 +508,12 @@ in a copy of the clean snapshot (reference untouched). All rules above, 10500 le
 
 | mutation | mismatched leaves | BEYOND its rule | verdict |
 |---|---|---|---|
-| `G J / L × (1 + eps())` (Bernoulli torsion) | 438 | 0 | PASS |
-| UDL fixed-end shear `vz × (1 + eps())` | 495 | 0 | PASS |
+| `G J / L × (1 + eps())` (Bernoulli torsion) | 438 | 0 | PASS (42 eigen leaves; largest cap measure 1.19e-11, 84× below 1e-9; largest spectrum backward error 1.0e-15) |
+| UDL fixed-end shear `vz × (1 + eps())` | 495 | 0 | PASS (no eigen leaf changes) |
 | `G J / L × (1 + 1e-8)` | 1771 | 1451 (122 of 136 `forces` leaves, e.g. 6.1e-9 against their terms; element K floored per entry 1.9e-10) | FAIL |
 | UDL fixed-end shear `vz × (1 + 1e-10)` | 938 | 830 (50 of 56 `forces` leaves, e.g. array-wide 3.6e-11) | FAIL |
 | `MLine_fixedfixed` sign flipped (sampled moment) | 144 | 142 (all normwise My/Mz; the 2 within change only by round-off) | FAIL |
+| frame consistent ω₁ × (1 + 1e-8) (critic P1) | 1 | 1 | FAIL by the cap (1.0e-8 > 1e-9; backward error 4.0e-13 is within) |
 | degenerate modal pair rotated by 30° | 1 | 0 | PASS (sin θ 2.7e-16; r ≤ 4.7e-16) |
 | degenerate buckling pair rotated by 36°, rescaled to unit max | 1 | 0 | PASS (sin θ 4.1e-16; r ≤ 7.6e-18) |
 | degenerate modal mode 1 + 1e-8 · mode 3 (out of span) | 1 | 1 | FAIL (sin θ 1.0e-8 > 3.2e-9; r = 4.4e-12) |
