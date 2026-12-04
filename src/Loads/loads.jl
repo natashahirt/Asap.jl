@@ -271,6 +271,20 @@ mutable struct AreaLoad <: AbstractLoad
     # Internal: cached tributary loads (computed lazily during process!)
     _tributary_loads::Union{Nothing, Vector{TributaryLoad}}
 
+    # Internal: the geometry the cached split was built from (Register A-36), checked
+    # exactly at every use by `_tributary_split!`: the node positions of the shells,
+    # beams and interior beams (m, in walk order), the identities of those shells,
+    # frame elements and nodes (compared with ===), and the direction and axis.
+    _split_pos::Vector{Float64}
+    _split_shells::Vector{ShellElement}
+    _split_frames::Vector{FrameElement}
+    _split_nodes::Vector{Node}
+    _split_dir::NTuple{3, Float64}
+    _split_axis::Union{Nothing, NTuple{2, Float64}}
+    # Internal: true once a load assembly used the cached split; recovery then refuses
+    # to rebuild it after a geometry change (the model must be re-assembled).
+    _split_assembled::Bool
+
     # Internal: the gravitational acceleration g (m/s²) of a load built by `SelfWeight`
     # (pressure = ρ·t·g of its shells, so dp/dt = ρ·g for the sensitivities); NaN for
     # any other area load.
@@ -301,7 +315,9 @@ mutable struct AreaLoad <: AbstractLoad
             (Float64(axis[1]), Float64(axis[2]))
         end
         
-        new(shells, pressure_si, dir_norm, distribute_to, interior_beams, axis_tuple, 0, id, nothing, NaN)
+        new(shells, pressure_si, dir_norm, distribute_to, interior_beams, axis_tuple, 0, id,
+            nothing, Float64[], ShellElement[], FrameElement[], Node[], dir_norm,
+            axis_tuple, false, NaN)
     end
 end
 

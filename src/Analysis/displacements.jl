@@ -600,24 +600,6 @@ function element_deflection_profile(element::AbstractElement,
 end
 
 """
-    _area_load_tributaries!(load::AreaLoad) -> Vector{TributaryLoad}
-
-Member loads an `AreaLoad` with `distribute_to` frame elements puts on those
-elements. Same conversion and cache as `populate_load!(model, ::AreaLoad)`; the
-cached loads follow `load.pressure` through `AreaLoad`'s `setproperty!`.
-"""
-function _area_load_tributaries!(load::AreaLoad)
-    if isnothing(load._tributary_loads)
-        axis_vec = isnothing(load.axis) ? nothing : [load.axis[1], load.axis[2]]
-        load._tributary_loads = _shell_to_tributary_loads(
-            load.shells, load.distribute_to, load.pressure;
-            axis = axis_vec, direction = load.direction,
-            interior_beams = load.interior_beams)
-    end
-    return load._tributary_loads
-end
-
-"""
     frame_loads_by_element(model, loads) -> Vector{Vector{AbstractLoad}}
 
 Member loads in `loads`, grouped by frame element in model order
@@ -645,7 +627,7 @@ function frame_loads_by_element(model::Union{FrameModel, Model},
     for load in loads
         if load isa AreaLoad
             load.distribute_to isa Symbol && continue
-            foreach(add!, _area_load_tributaries!(load))
+            foreach(add!, _tributary_split!(load))
         elseif hasproperty(load, :element) && load.element isa FrameElement
             add!(load)
         end

@@ -68,12 +68,12 @@ function with_releases(model::Union{FrameModel, Model},
     swap(e) = get(swapped, e, e)
     function rebind(ld)
         if ld isa AreaLoad
-            # The copy is private, so its beam lists are replaced in place. The
-            # tributary split is recomputed from geometry on the next process.
+            # The copy is private, so its beam lists are replaced in place. A swapped
+            # beam differs from the one the cached split was built on, so the split is
+            # rebuilt on its next use (`_tributary_split!`).
             ld.distribute_to isa Symbol ||
                 (ld.distribute_to = FrameElement[swap(e) for e in ld.distribute_to])
             ld.interior_beams = FrameElement[swap(e) for e in ld.interior_beams]
-            ld._tributary_loads = nothing
             return ld
         end
         ld isa ElementLoad && haskey(swapped, ld.element) || return ld

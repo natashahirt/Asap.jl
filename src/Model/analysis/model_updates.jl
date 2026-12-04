@@ -129,9 +129,11 @@ matrix after property or load changes.  Topology must be unchanged
   and keeps the symbolic factorization. Requires a model that has already
   been processed.
 
-The default and `geometry=true` recompute the tributary split of every `AreaLoad`
-distributed to frame elements from the current node positions; `loads_only` and
-`values_only` keep the cached split (pressure changes still reach it).
+The tributary split of an `AreaLoad` distributed to frame elements is cached with the
+geometry it was built from and rebuilt in every mode whenever that geometry differs
+(Register A-30, A-36); with the geometry unchanged the cached split is kept and pressure
+changes reach it. `loads_only` and `values_only` do not reprocess the elements, so a
+rebuild there finds the beams' lengths stale and throws.
 
 Every option except `loads_only` rebuilds `S` from the elements. For a
 `FrameModel` or `Model` it then adds the stored `model.springs` back, as
@@ -151,7 +153,6 @@ function update!(model::FrameModel; values_only::Bool = false, loads_only::Bool 
     elseif geometry
         # Node positions moved. Same elements and DOFs, so the pattern stands.
         process_elements!(model)
-        _drop_tributary_splits!(model)
         populate_loads!(model)
         _update_S_values!(model)
         _assemble_model_springs!(model)
@@ -168,7 +169,6 @@ function update!(model::FrameModel; values_only::Bool = false, loads_only::Bool 
     else
         # Full element reprocess + S rebuild
         process_elements!(model)
-        _drop_tributary_splits!(model)
         populate_loads!(model)
         create_S!(model)
         _assemble_model_springs!(model)
@@ -190,7 +190,6 @@ function update!(model::Model; values_only::Bool = false, loads_only::Bool = fal
         populate_loads!(model)
     elseif geometry
         process_elements!(model)
-        _drop_tributary_splits!(model)
         populate_loads!(model)
         _update_S_values!(model)
         _assemble_model_springs!(model)
@@ -209,7 +208,6 @@ function update!(model::Model; values_only::Bool = false, loads_only::Bool = fal
     else
         # Full element reprocess + S rebuild
         process_elements!(model)
-        _drop_tributary_splits!(model)
         populate_loads!(model)
         create_S!(model)
         _assemble_model_springs!(model)

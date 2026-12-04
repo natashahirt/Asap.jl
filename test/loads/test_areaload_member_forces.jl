@@ -279,4 +279,170 @@ end
         update!(model; values_only = true)
         @test al._tributary_loads === cached
     end
+
+    # Register A-36: an AreaLoad held only in a load-case vector (not in model.loads)
+    # kept its split after the geometry changed, since only model.loads splits were
+    # dropped: the stretched bay's beam-1 live deflection read 0.07948 m from the
+    # 8 m split against 0.09107 m (12.7% unconservative). The split now carries the
+    # geometry it was built from and is rebuilt on any difference.
+    # Hand values, simply supported span L, symmetric trapezoid of peak w0 with
+    # ramps a: resultant w0 (L - a); midspan deflection
+    #   δ = w0 (25 L⁴ - 40 a² L² + 16 a⁴) / (1920 E I)
+    # (a = 0: 5 w L⁴/384; a = L/2: w0 L⁴/120). Load in -z on a beam along x bends
+    # about the section's 8e-5 m⁴ axis; E = 200 GPa.
+    trap_defl(w0, L, a) = w0 * (25L^4 - 40a^2 * L^2 + 16a^4) / (1920 * 200e9 * 8e-5)
+    live_on(al, p) = AreaLoad(al.shells, p * u"Pa"; distribute_to = al.distribute_to)
+    beam_res(beams, loads) = (emap = get_elemental_loads(loads, 4);
+                              [_a28_trib_resultant(b, emap[b.elementID]) for b in beams])
+    maxdefl(model, loads) = Asap.element_max_deflections(model, zeros(model.nDOFs), loads;
+                                                         resolution = 21)
+
+    @testset "case-held AreaLoad follows a stretched bay (A-36)" begin
+        p, a = 2000.0, 3.0
+        model, c, ctr, beams, al = stretch_bay(:frame, 8.0)
+        solve!(model)
+        live = Asap.AbstractLoad[live_on(al, p)]
+        @test maxdefl(model, live)[1] ≈ trap_defl(p * a, 8.0, a) rtol = 1e-9
+        @test beam_res(beams, live)[1] ≈ p * a * 5.0 rtol = 1e-12
+        c[2].position = (12.0, 0.0, 3.0)
+        c[3].position = (12.0, 6.0, 3.0)
+        ctr.position = (6.0, 3.0, 3.0)
+        update!(model; geometry = true)
+        solve!(model)
+        fresh, _, _, fbeams, fal = stretch_bay(:frame, 12.0)
+        solve!(fresh)
+        flive = Asap.AbstractLoad[live_on(fal, p)]
+        d, fd = maxdefl(model, live), maxdefl(fresh, flive)
+        for i in 1:4
+            @test d[i] ≈ fd[i] rtol = 1e-12
+        end
+        @test d[1] ≈ trap_defl(p * a, 12.0, a) rtol = 1e-9
+        r, fr = beam_res(beams, live), beam_res(fbeams, flive)
+        @test r ≈ fr rtol = 1e-12
+        @test r[1] ≈ p * a * 9.0 rtol = 1e-12     # long edge: w0 (L - a)
+        @test r[2] ≈ p * a * 3.0 rtol = 1e-12     # short edge: w0 Ly / 2
+        @test sum(r) ≈ p * 72.0 rtol = 1e-12
+    end
+
+    @testset "case-held AreaLoad on an inclined bay follows a stretch (A-36)" begin
+        # Plane z = 3 + x/2: the split is per true area, A = Lx · 6 · √(1 + 1/4).
+        p = 2000.0
+        function tilted(Lx)
+            local c, ctr, beams, shells, model   # not the testset's variables
+            z(x) = 3.0 + x / 2
+            c = [Node([x * u"m", y * u"m", z(x) * u"m"], :fixed)
+                 for (x, y) in ((0.0, 0.0), (Lx, 0.0), (Lx, 6.0), (0.0, 6.0))]
+            ctr = Node([Lx / 2 * u"m", 3.0u"m", z(Lx / 2) * u"m"], :free)
+            beams = [Element(c[i], c[mod1(i + 1, 4)], _A28_SEC; release = :freefree) for i in 1:4]
+            shells = [_a28_shell(c[i], c[mod1(i + 1, 4)], ctr) for i in 1:4]
+            model = FrameModel(c, beams, Asap.AbstractLoad[])
+            process!(model)
+            return model, c, ctr, beams, AreaLoad(shells, p * u"Pa"; distribute_to = beams)
+        end
+        model, c, ctr, beams, live = tilted(8.0)
+        loads = Asap.AbstractLoad[live]
+        @test sum(beam_res(beams, (maxdefl(model, loads); loads))) ≈ p * 48.0 * sqrt(1.25) rtol = 1e-12
+        c[2].position = (12.0, 0.0, 9.0)
+        c[3].position = (12.0, 6.0, 9.0)
+        ctr.position = (6.0, 3.0, 6.0)
+        update!(model; geometry = true)
+        fresh, _, _, fbeams, flive = tilted(12.0)
+        floads = Asap.AbstractLoad[flive]
+        d, fd = maxdefl(model, loads), maxdefl(fresh, floads)
+        @test maximum(abs(d[i] - fd[i]) / fd[i] for i in 1:4) <= 1e-12
+        r = beam_res(beams, loads)
+        @test r ≈ beam_res(fbeams, floads) rtol = 1e-12
+        @test sum(r) ≈ p * 72.0 * sqrt(1.25) rtol = 1e-12
+    end
+
+    @testset "nodes moved without update!: no stale split (A-36)" begin
+        model, c, ctr, beams, al = stretch_bay(:frame, 8.0)
+        solve!(model)
+        live = Asap.AbstractLoad[live_on(al, 2000.0)]
+        maxdefl(model, live)
+        c[2].position = (12.0, 0.0, 3.0)
+        c[3].position = (12.0, 6.0, 3.0)
+        ctr.position = (6.0, 3.0, 3.0)
+        # The beams' lengths are those of the 8 m bay: every reader refuses.
+        @test_throws ArgumentError maxdefl(model, live)
+        @test_throws ArgumentError get_elemental_loads(live, 4)
+        @test_throws ArgumentError update!(model; loads_only = true)
+        @test_throws ArgumentError update!(model; values_only = true)
+        update!(model; geometry = true)
+        fresh, _, _, fbeams, fal = stretch_bay(:frame, 12.0)
+        process!(fresh)
+        flive = Asap.AbstractLoad[live_on(fal, 2000.0)]
+        @test beam_res(beams, live) ≈ beam_res(fbeams, (maxdefl(fresh, flive); flive)) rtol = 1e-12
+    end
+
+    @testset "axis or direction change rebuilds the split (A-36)" begin
+        model, c, ctr, beams, al = stretch_bay(:frame, 8.0)
+        solve!(model)
+        live = live_on(al, 2000.0)
+        loads = Asap.AbstractLoad[live]
+        @test beam_res(beams, (maxdefl(model, loads); loads))[2] ≈ 2000.0 * 3.0 * 3.0 rtol = 1e-12
+        # One-way along y: the x-direction edges (beams 1, 3) take 3 m strips, the
+        # y-direction edges nothing.
+        live.axis = (0.0, 1.0)
+        r = beam_res(beams, loads)
+        oneway = Asap.AbstractLoad[AreaLoad(al.shells, 2000.0u"Pa"; distribute_to = beams,
+                                            axis = (0.0, 1.0))]
+        @test r ≈ beam_res(beams, (maxdefl(model, oneway); oneway)) rtol = 1e-12
+        @test r[1] ≈ 2000.0 * 3.0 * 8.0 rtol = 1e-12
+        @test r[2] == 0.0
+        live.direction = (0.0, 0.0, 1.0)
+        @test all(t -> t.direction == (0.0, 0.0, 1.0), get_elemental_loads(loads, 4)[1])
+    end
+
+    @testset "pressure-only change keeps the split, results scale (A-36)" begin
+        model, c, ctr, beams, al = stretch_bay(:frame, 8.0)
+        solve!(model)
+        live = live_on(al, 2000.0)
+        loads = Asap.AbstractLoad[live]
+        d1 = maxdefl(model, loads)
+        cached = live._tributary_loads
+        live.pressure = 5000.0u"Pa"
+        d2 = maxdefl(model, loads)
+        @test live._tributary_loads === cached
+        @test all(d2[i] ≈ 2.5 * d1[i] for i in 1:4)
+        @test beam_res(beams, loads)[1] ≈ 5000.0 * 3.0 * 5.0 rtol = 1e-12
+        @test live._tributary_loads === cached
+        update!(model; geometry = true)       # same positions: split kept
+        @test al._tributary_loads !== nothing
+        cal = al._tributary_loads
+        update!(model)
+        @test al._tributary_loads === cal
+    end
+
+    # Critic of A-36: a length-preserving move. The 8 × 6 bay sheared to a
+    # parallelogram (c3, c4 swung through θ about c2, c1) keeps every beam length;
+    # without update! the assembly used the 8 × 6 split (48 kN) while recovery
+    # silently rebuilt a 44.2 kN one (beam-1 shear jump 13.8 kN against 15 kN
+    # assembled). A split an assembly used is never rebuilt by recovery, and a
+    # rebuild checks each processed beam's axis as well as its length.
+    @testset "sheared bay, lengths kept, no update!: throws (A-36)" begin
+        p, θ = 5000.0, 0.4
+        shear!(c, ctr) = (c[4].position = (6sin(θ), 6cos(θ), 3.0);
+                          c[3].position = (8 + 6sin(θ), 6cos(θ), 3.0);
+                          ctr.position = ((8 + 6sin(θ)) / 2, 3cos(θ), 3.0))
+        model, c, ctr, beams, al = stretch_bay(:frame, 8.0)
+        solve!(model)
+        live = Asap.AbstractLoad[live_on(al, 2000.0)]
+        maxdefl(model, live)
+        shear!(c, ctr)
+        @test length(beams[2]) == beams[2].length          # the length guard alone passes
+        @test_throws ArgumentError get_elemental_loads(model)
+        @test_throws ArgumentError ElementInternalForces(beams[1], model)
+        @test_throws ArgumentError get_elemental_loads(model.loads, 4)
+        @test_throws ArgumentError maxdefl(model, model.loads)
+        @test_throws ArgumentError maxdefl(model, live)       # beams 2, 4 turned
+        # Re-assembled, recovery and reactions agree on the sheared bay.
+        update!(model; geometry = true)
+        solve!(model)
+        emap = get_elemental_loads(model)
+        tot = sum(_a28_trib_resultant(el, emap[el.elementID]) for el in beams)
+        @test tot ≈ p * 48.0 * cos(θ) rtol = 1e-12
+        @test sum(model.reactions[3:6:end]) ≈ tot rtol = 1e-12
+        @test sum(beam_res(beams, live)) ≈ 2000.0 * 48.0 * cos(θ) rtol = 1e-12
+    end
 end

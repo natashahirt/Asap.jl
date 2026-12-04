@@ -86,10 +86,10 @@ const _A31_ROOF = [(0.0, 0.0, 0.0), (8.0, 0.0, 4.0), (8.0, 6.0, 4.0), (0.0, 6.0,
         rot(q) = (cos(θ) * q[1] - sin(θ) * q[2], sin(θ) * q[1] + cos(θ) * q[2], q[3])
         flat = [(0.0, 0.0, 0.0), (Ls, 0.0, 0.0), (Ls, 6.0, 0.0), (0.0, 6.0, 0.0)]
         _, alf, beamsf, _ = _a31_panel(flat; pressure = p)
-        reff = Asap._area_load_tributaries!(alf)
+        reff = Asap._tributary_split!(alf)
         for P in (_A31_ROOF, rot.(_A31_ROOF))
             _, al, beams, _ = _a31_panel(P; pressure = p)
-            tribs = Asap._area_load_tributaries!(al)
+            tribs = Asap._tributary_split!(al)
             @test length(tribs) == length(reff) == 4
             for (t, tf) in zip(tribs, reff)
                 @test findfirst(x -> x === t.element, beams) == findfirst(x -> x === tf.element, beamsf)
@@ -118,7 +118,7 @@ const _A31_ROOF = [(0.0, 0.0, 0.0), (8.0, 0.0, 4.0), (8.0, 6.0, 4.0), (0.0, 6.0,
         shells = [tri(c[1], m1, cs), tri(m1, m2, cs), tri(m2, c[4], cs), tri(c[4], c[1], cs),
                   tri(m1, c[2], cn), tri(c[2], c[3], cn), tri(c[3], m2, cn), tri(m2, m1, cn)]
         al = AreaLoad(shells, p * u"Pa"; distribute_to = [beams; joist], interior_beams = [joist])
-        tribs = Asap._area_load_tributaries!(al)
+        tribs = Asap._tributary_split!(al)
         @test sum(_a31_resultant, tribs) ≈ p * A_true rtol = 1e-12
         # Each half panel is a = Ls/2 = √20 (along the slope) by 6 m; a < 6, so its
         # 6 m edges (the joist among them) take a trapezoid of depth h = a/2 = √5 with
@@ -134,7 +134,7 @@ const _A31_ROOF = [(0.0, 0.0, 0.0), (8.0, 0.0, 4.0), (8.0, 6.0, 4.0), (0.0, 6.0,
         lvl(z) = [(0.0, 0.0, z), (8.0, 0.0, z), (8.0, 6.0, z), (0.0, 6.0, z)]
         _, al0, _, _ = _a31_panel(lvl(0.0); pressure = p)
         _, al3, _, _ = _a31_panel(lvl(3.0); pressure = p)
-        t0, t3 = Asap._area_load_tributaries!(al0), Asap._area_load_tributaries!(al3)
+        t0, t3 = Asap._tributary_split!(al0), Asap._tributary_split!(al3)
         @test [t.positions for t in t0] == [t.positions for t in t3]
         @test [t._widths_m for t in t0] == [t._widths_m for t in t3]
         _, _, _, shells3 = _a31_panel(lvl(3.0); pressure = p)

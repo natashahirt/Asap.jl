@@ -113,49 +113,18 @@ function populate_load!(model::AbstractModel, load::AreaLoad)
         d1, d2, d3 = load.direction
         _accumulate_shell_pressure!(model.P, load.shells, p, d1, d2, d3)
     else
-        # Tributary approach: geometry cached, only pressure updated
-        if isnothing(load._tributary_loads)
-            axis_vec = isnothing(load.axis) ? nothing : [load.axis[1], load.axis[2]]
-            load._tributary_loads = _shell_to_tributary_loads(
-                load.shells, 
-                load.distribute_to, 
-                load.pressure;
-                axis=axis_vec,
-                direction=load.direction,
-                interior_beams=load.interior_beams
-            )
-        else
-            # Split cached since the last geometry change (`process!` and the
-            # geometry-changing `update!` modes drop it): only the pressure can differ.
-            for trib_load in load._tributary_loads
-                trib_load.pressure = load.pressure
-            end
+        # Tributary approach: the split is cached with the geometry it was built from
+        # and rebuilt whenever that geometry differs (`_tributary_split!`, A-36).
+        split = _tributary_split!(load; assembly = true)
+        for trib_load in split
+            trib_load.pressure = load.pressure
         end
         
         # Apply each tributary load
-        for trib_load in load._tributary_loads
+        for trib_load in split
             populate_load!(model, trib_load)
         end
     end
-end
-
-"""
-    _drop_tributary_splits!(model)
-
-Forget the cached tributary split of every `AreaLoad` in `model.loads`, so the next
-load assembly or member-load recovery recomputes it from the current node positions.
-Every path that may move nodes or change topology calls it before assembling loads:
-`process!` and `update!` except its `loads_only` and `values_only` modes, which
-declare the geometry unchanged (Register A-30: a stretched bay kept its old split).
-"""
-_drop_tributary_splits!(model::AbstractModel) = (_drop_tributary_splits!(model.loads); model)
-
-# Function barrier: `model.loads` is not concretely typed, so the loop runs here.
-function _drop_tributary_splits!(loads::AbstractVector{<:AbstractLoad})
-    for load in loads
-        load isa AreaLoad && (load._tributary_loads = nothing)
-    end
-    return loads
 end
 
 """
