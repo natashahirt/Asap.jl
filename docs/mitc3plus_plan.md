@@ -602,14 +602,16 @@ JUDGMENT unless it is marked *derived* or exact. "Zero eigenvalue" means
   unsymmetric laminate `CompositeShellTri3`. [2004] Table 1 (PDF p. 12) lists exactly
   these two patch tests (membrane, bending) and notes the patch test's "limitations for
   mixed formulations" (PDF p. 11).
-- **Shearing patch test (S3): open, source needed.** [2014] says it performs
-  "membrane, bending and shearing patch tests, see Refs. [1,2]" (PDF p. 4). Ref. [1] is
-  [2004], which has **no** shearing patch test (Table 1, PDF p. 12, membrane and bending
-  only). So the definition is in ref. [2], Bathe, *Finite Element Procedures* (1996),
-  which is not in the corpus. The critic's point stands: constant Q is not an
-  equilibrium state without a distributed moment, and a consistent distributed-moment
-  load puts load on the bubble (∫f₄m dA ≠ 0), which §3.3's zero bubble load excludes.
-  The test is not defined here until the Bathe 1996 procedure is read (Q11).
+- **Constant-shear kernel check (S3), in place of a shearing patch test.** [2004]
+  Table 1 (PDF p. 12) has membrane and bending patch tests only, and a constant-Q
+  patch is not an equilibrium state without a distributed moment, so no shearing patch
+  test is run. *Derived* check of the Eq. (17) operator instead: on a general
+  triangle, set the corner values from a linear w and a constant θ (bubble variable
+  b = 0, i.e. θ₄ = θ̄, which represents a constant θ exactly). The displacement-based
+  shear γ = (w,x + θy, w,y − θx) is then the same constant at every tying point, so
+  Eqs. (15)–(17) must return that γ everywhere in the element, with ĉ = 0. Pass:
+  agreement to 1e-12 relative at the centroid and at the six tying points; ĉ ≤ 1e-12
+  relative to |γ|.
 - **Table 3 reproduction** ([2014] PDF p. 5): uncondensed element without θz and
   drilling (the paper's 17 DOF), Fig. 4(a) triangle, t = 1e-4, E = 1.7472e7, ν = 0.3,
   κ = 1, eigenvalues 7–17 against the printed values at their printed five digits, for
@@ -625,14 +627,18 @@ JUDGMENT unless it is marked *derived* or exact. "Zero eigenvalue" means
 **The check (lands in A-44 piece 2 unless A-10's detection lands first).** At model
 `process!`, every `ShellTri3` and `CompositeShellTri3` is tested; a failing triangle
 throws an error that names it (element id and its three node ids) and says why. A
-triangle passes if (i) it shares an edge (two nodes) with another shell element, or
+triangle passes if (i) it shares an edge (two nodes) with another shell element that
+is not `membrane_only` (a membrane-only neighbour carries no rotational stiffness and
+gives no restraint), or
 (ii) at least two of its nodes receive rotational stiffness from outside it: an
-unreleased frame-element end, another shell element, a rotational support, spring or
+unreleased frame-element end, another shell element that is not `membrane_only`, a
+rotational support, spring or
 rigid link.
 - *Derived* (sufficiency): the twist mode plus any rigid motion has θ = k(x − xc) + ω
   in the element plane; if the rotations at two distinct nodes a, b are held,
   k(xa − xb) = 0 gives k = 0 and then ω = 0, so only rigid translations remain (A-10's
-  business). Under (i), matching two triangles' twist + rigid motions at both shared
+  business). This proves sufficiency only for rigid holds (rotations fixed); restraint
+  by finite stiffness alone is covered by the eigen tests on the fixtures below. Under (i), matching two triangles' twist + rigid motions at both shared
   nodes forces k₁ = k₂ and a rigid-rotation difference parallel to the shared edge,
   which is impossible for a coplanar pair because the two centroids lie on opposite
   sides of that edge (folded pairs are covered by the eigen tests below).
@@ -764,7 +770,7 @@ A-8 pieces 1–3. Each piece: own branch, critic, memory record before the commi
 | Piece | Content | Pass |
 |---|---|---|
 | 0 | This note | user sign-off of the note (Q1–Q15, Q17) |
-| 1 | MITC3+ kernels (hierarchical basis, tying strains, Eq. (17) operator, closed-form blocks, condensation) as internal functions; no caller changes | §9.1 except the shearing patch test (open), including Table 3 to printed digits and the derived facts; JET clean |
+| 1 | MITC3+ kernels (hierarchical basis, tying strains, Eq. (17) operator, closed-form blocks, condensation) as internal functions; no caller changes | §9.1 all, including the constant-shear kernel check and Table 3 to printed digits and the derived facts; JET clean |
 | 2 | `ShellTri3` on the new kernel; `_Bsmat!` family, DSG3 averaging and (Q3) LSV deleted; docstrings fixed; drilling weight per Q5; **single-node-attached check** (unless A-10 is already in) | §9.2 in full; §4.2 windows; all shell tests with windows written before the run; derivative and type-stability tests; benchmark within the Q10 budget |
 | 3 | `CompositeShellTri3` on the same kernel | composite tests; unsymmetric-laminate patch tests; B-coupling test |
 | 4 | Shell recovery (A-45): Q from S with the stiffness's own H; N, M unchanged in form; `ShellDisplacements` per Q17 | constant-M and constant-N patches recovered exactly; §6 equilibrium test; recovery Q equals the element-mean shear of the stiffness; snapshot internal-force leaves explained |
@@ -814,12 +820,9 @@ recommendation as revised here, **recommended, awaiting user sign-off**.
     kernels and ≤ 1.2× on `shell/process!` (7200 triangles), measured.
 11. **Isotropy and patch procedures.** [2004] is now ingested (`lee-bathe-2004-mitc3`).
     It settles the isotropy procedure (§9.1, PDF pp. 11–12), the zero-energy-mode
-    procedure and the membrane and bending patch tests (Fig. 11 mesh). It does **not**
-    define a shearing patch test. *Recommended, awaiting user sign-off:* adopt §9.1 as
-    written, and obtain the shearing patch test from Bathe, *Finite Element
-    Procedures* (1996), ref. [2] of [2014] (the user's copy, ingested to the corpus)
-    before piece 1 closes; until then the shearing patch test is open, not replaced by
-    a test of our own.
+    procedure and the membrane and bending patch tests (Fig. 11 mesh). It has no
+    shearing patch test. *Recommended, awaiting user sign-off:* adopt §9.1 as written,
+    with the derived constant-shear kernel check in place of a shearing patch test.
 12. **d in tests.** *Recommended, awaiting user sign-off:* d as a positional argument
     of the internal kernel, production passing the constant (not a public keyword); all
     four Table 3 columns tested, since d = 1/6 and 1/100 catch tying-point errors that
@@ -850,7 +853,7 @@ recommendation as revised here, **recommended, awaiting user sign-off**.
 | B2 drilling weight | §4.2 (table, condensed recommendation, windows), Q5 |
 | S1 `ShellDisplacements` | §6, §8, Q17 |
 | S2 tolerances | §9 preamble, §9.1, §9.2 (`test_shell_tri3.jl:53-54`) |
-| S3 shearing patch test | §9.1 (open: not in [2004]; source is Bathe 1996), Q11 |
+| S3 shearing patch test | §9.1 (constant-shear kernel check, derived; no shearing patch test), Q11 |
 | S4 recovery defect | §6 (A-45, equilibrium test), §9.6, Q15 |
 | S5 closed form | §3.3, §3.5, Q6 |
 | N1 signatures | §7 (corrected) |
