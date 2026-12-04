@@ -10,7 +10,7 @@ Populate the global load vector `model.P` with a nodal force.
 function populate_load!(model::AbstractModel, load::NodeForce)
     gid = load.node.globalID
     @inbounds for i in 1:3
-        model.P[gid[i]] += to_newtons(load.value[i])
+        model.P[gid[i]] += load.value[i]
     end
 end
 
@@ -22,7 +22,7 @@ Populate the global load vector P with a nodal force.
 function populate_load!(P::Vector{Float64}, load::NodeForce)
     gid = load.node.globalID
     @inbounds for i in 1:3
-        P[gid[i]] += to_newtons(load.value[i])
+        P[gid[i]] += load.value[i]
     end
 end
 
@@ -34,7 +34,7 @@ Populate the global load vector `model.P` with a nodal moment.
 function populate_load!(model::AbstractModel, load::NodeMoment)
     gid = load.node.globalID
     @inbounds for i in 1:3
-        model.P[gid[i+3]] += to_newton_meters(load.value[i])
+        model.P[gid[i+3]] += load.value[i]
     end
 end
 
@@ -46,7 +46,7 @@ Populate the global load vector P with a nodal moment.
 function populate_load!(P::Vector{Float64}, load::NodeMoment)
     gid = load.node.globalID
     @inbounds for i in 1:3
-        P[gid[i+3]] += to_newton_meters(load.value[i])
+        P[gid[i+3]] += load.value[i]
     end
 end
 
@@ -109,7 +109,7 @@ Behavior depends on `load.distribute_to`:
 function populate_load!(model::AbstractModel, load::AreaLoad)
     if load.distribute_to == :nodes
         # FEM approach: inline nodal forces — zero allocations
-        p = ustrip(u"Pa", load.pressure)
+        p = load.pressure
         d1, d2, d3 = load.direction
         _accumulate_shell_pressure!(model.P, load.shells, p, d1, d2, d3)
     else
@@ -244,16 +244,6 @@ Node positions are not recorded. A node moved without re-processing is caught by
 per-load dual check (`_check_primal_load`).
 =#
 
-# SI value of a quantity field as Float64, inline: a type test and a field read when it
-# already has the SI type Q (no dynamic call, no allocation), the converter otherwise.
-macro _fp_si(v, Q, conv)
-    return esc(:(let x = $v
-        x isa $Q ? Float64(x.val) : Float64($conv(x))::Float64
-    end))
-end
-const _FP_M = typeof(1.0u"m")
-const _FP_MS2 = typeof(1.0u"m/s^2")
-
 # Record (`record = true`: append) or check (compare with `buf` from `pos` on) mode.
 mutable struct _FPCursor
     buf::Vector{UInt64}
@@ -282,16 +272,18 @@ function _fp_load!(c::_FPCursor, l::Union{NodeForce, NodeMoment})
     v = l.value
     _fp!(c, length(v))
     for x in v
-        _fp!(c, l isa NodeForce ? @_fp_si(x, ForceQuantity, to_newtons) : @_fp_si(x, MomentQuantity, to_newton_meters))
+        _fp!(c, x)
     end
 end
-@inline _fp_elem!(c::_FPCursor, el) = (_fp_id!(c, el); _fp!(c, @_fp_si(el.length, _FP_M, to_meters)))
+# Function barrier: a load's `element` field is abstract, so the inline Float64 `length`
+# is read here, after dispatch on the concrete element type, and is not boxed.
+@noinline _fp_elem!(c::_FPCursor, el) = (_fp_id!(c, el); _fp!(c, el.length::Float64); nothing)
 function _fp_load!(c::_FPCursor, l::LineLoad)
     _fp!(c, 3); _fp_elem!(c, l.element)
     v = l.value
     _fp!(c, length(v))
     for x in v
-        _fp!(c, @_fp_si(x, ForcePerLength, to_newtons_per_meter))
+        _fp!(c, x)
     end
 end
 function _fp_load!(c::_FPCursor, l::PointLoad)
@@ -299,11 +291,11 @@ function _fp_load!(c::_FPCursor, l::PointLoad)
     v = l.value
     _fp!(c, length(v))
     for x in v
-        _fp!(c, @_fp_si(x, ForceQuantity, to_newtons))
+        _fp!(c, x)
     end
 end
 function _fp_load!(c::_FPCursor, l::GravityLoad{R}) where {R}
-    _fp!(c, 5); _fp!(c, @_fp_si(l.factor, _FP_MS2, to_m_per_s2))
+    _fp!(c, 5); _fp!(c, l.factor)
     el = l.element
     # Narrow to the concrete element type so reading its (inline) section does not box it.
     el isa Element{R} ? _fp_gravity_el!(c, el) : _fp_gravity_other!(c, el)
@@ -315,14 +307,14 @@ end
 end
 @noinline _fp_gravity_other!(c::_FPCursor, el) = (_fp_gravity_el!(c, el); nothing)
 function _fp_load!(c::_FPCursor, l::TributaryLoad)
-    _fp!(c, 6); _fp_elem!(c, l.element); _fp!(c, l._pressure_Pa); _fp_dir!(c, l.direction)
-    w = l._widths_m; x = l.positions
+    _fp!(c, 6); _fp_elem!(c, l.element); _fp!(c, l.pressure); _fp_dir!(c, l.direction)
+    w = l.widths; x = l.positions
     _fp!(c, length(w)); _fp!(c, length(x))
     for v in w; _fp!(c, v); end
     for v in x; _fp!(c, v); end
 end
 function _fp_load!(c::_FPCursor, l::AreaLoad)
-    _fp!(c, 7); _fp!(c, @_fp_si(l.pressure, PressureQuantity, to_pascals)); _fp_dir!(c, l.direction)
+    _fp!(c, 7); _fp!(c, l.pressure); _fp_dir!(c, l.direction)
     _fp!(c, l._selfweight_g)
     _fp_shells!(c, l.shells)
     d = l.distribute_to

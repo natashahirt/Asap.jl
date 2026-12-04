@@ -122,7 +122,7 @@ steel_beam = Section(
 )
 
 # Shell material
-slab_material = ShellMaterial(E=30u"GPa", ν=0.2, ρ=2400u"kg/m^3", name=:concrete)
+slab_material = ShellMaterial(30u"GPa", 0.2; ρ=2400u"kg/m^3", name=:concrete)
 
 # =============================================================================
 # Geometry: 2×2 bays, 6m × 6m each, 2 stories @ 3.5m
@@ -383,9 +383,9 @@ Material definition for shells. Iteration-friendly for parametric studies.
 
 ```julia
 # Create materials inline
-concrete = ShellMaterial(E=30u"GPa", ν=0.2, ρ=2400u"kg/m^3", name=:concrete)
-steel = ShellMaterial(E=200u"GPa", ν=0.3, ρ=7850u"kg/m^3", name=:steel)
-aluminum = ShellMaterial(E=70u"GPa", ν=0.33, ρ=2700u"kg/m^3", name=:aluminum)
+concrete = ShellMaterial(30u"GPa", 0.2; ρ=2400u"kg/m^3", name=:concrete)
+steel = ShellMaterial(200u"GPa", 0.3; ρ=7850u"kg/m^3", name=:steel)
+aluminum = ShellMaterial(70u"GPa", 0.33; ρ=2700u"kg/m^3", name=:aluminum)
 
 # Easy iteration
 for mat in [concrete, steel, aluminum]
@@ -471,7 +471,7 @@ Combines thickness with material properties. Use this instead of passing thickne
 section = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3", name=:concrete)
 
 # From ShellMaterial
-concrete = ShellMaterial(E=30u"GPa", ν=0.2, ρ=2400u"kg/m^3")
+concrete = ShellMaterial(30u"GPa", 0.2; ρ=2400u"kg/m^3")
 section = ShellSection(0.15u"m", concrete)
 
 # Or create sections directly
@@ -923,7 +923,7 @@ load = TributaryLoad(element, positions, widths, pressure, (0.0, 0.0, -1.0))
 The `pressure` field is **mutable** — update it and re-solve to change load magnitude without rebuilding tributary geometry:
 
 ```julia
-load.pressure = 7.5u"kPa"  # Update in-place
+load.pressure = 7500.0  # Pa (fields are plain SI); update in-place
 ```
 
 Line load intensity at each breakpoint is `width × pressure` (N/m).
@@ -1015,7 +1015,7 @@ Create shell elements that are very stiff in-plane but contribute no mass:
 diaphragms = Diaphragm((col1_top, col2_top, col3_top, col4_top))
 
 # With custom stiffness
-soft_diaphragm = DiaphragmSection(E=200u"GPa")  # Steel-like
+soft_diaphragm = DiaphragmSection(0.01u"m", 200u"GPa")  # Steel-like (thickness, E)
 diaphragms = Diaphragm(corners, soft_diaphragm)
 ```
 

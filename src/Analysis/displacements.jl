@@ -57,7 +57,7 @@ function unodal(element::Element; n::Integer = 20)
         _ul[i] *= dofs[i]
     end
 
-    L = ustrip(u"m", element.length)
+    L = element.length
     release_end_rotations!(_ul, element, L)
 
     uX1 = _ul[1];  uX2 = _ul[7]
@@ -105,9 +105,9 @@ function accumulatedisp!(
     Dz::Vector{Float64},
     ep::ElementProps)
 
-    v1 = ustrip(u"N/m", load.value[1])
-    v2 = ustrip(u"N/m", load.value[2])
-    v3 = ustrip(u"N/m", load.value[3])
+    v1 = load.value[1]
+    v2 = load.value[2]
+    v3 = load.value[3]
     _, wy, wz = _rotate_to_local(ep.Rv, v1, v2, v3)
 
     @inbounds for i in eachindex(xvals)
@@ -133,9 +133,9 @@ function accumulatedisp!(
 
     frac = load.position
 
-    v1 = ustrip(u"N", load.value[1])
-    v2 = ustrip(u"N", load.value[2])
-    v3 = ustrip(u"N", load.value[3])
+    v1 = load.value[1]
+    v2 = load.value[2]
+    v3 = load.value[3]
     _, py, pz = _rotate_to_local(ep.Rv, v1, v2, v3)
 
     @inbounds for i in eachindex(xvals)
@@ -229,7 +229,7 @@ function accumulatedisp!(
 
     ρ = element.section.ρ
     A = element.section.A
-    g = ustrip(u"m/s^2", load.factor)
+    g = load.factor
     w_mag = ρ * A * g
 
     _, wy, wz = _rotate_to_local(ep.Rv, 0.0, 0.0, -w_mag)
@@ -446,7 +446,7 @@ function displacements(model::FrameModel, increment)
     results = Vector{ElementDisplacements}()
     sizehint!(results, length(model.elements))
     for element in model.elements
-        L = ustrip(u"m", element.length)
+        L = element.length
         n = max(Int(round(L / inc_m)), 2)
 
         push!(results, ElementDisplacements(element, model; resolution = n))
@@ -468,7 +468,7 @@ function displacements(model::Model, increment)
 
     for id in ids
         elements = model.frame_elements[id]
-        L = sum(ustrip(u"m", el.length) for el in elements)
+        L = sum(el.length for el in elements)
         n = max(Int(round(L / inc_m)), 2)
 
         push!(results, ElementDisplacements(elements, model; resolution = n))

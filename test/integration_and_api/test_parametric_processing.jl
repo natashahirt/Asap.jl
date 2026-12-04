@@ -85,8 +85,8 @@ _frames(model::Model) = model.frame_elements
             host_a_fragments = [element for element in frames if element.id === :host_a]
             host_b_fragments = [element for element in frames if element.id === :host_b]
             resolved_bridge = only([element for element in frames if element.id === :bridge])
-            @test sort(ustrip.(u"m", getproperty.(host_a_fragments, :length))) ≈ [2.5, 7.5]
-            @test sort(ustrip.(u"m", getproperty.(host_b_fragments, :length))) ≈ [2.5, 7.5]
+            @test sort(getproperty.(host_a_fragments, :length)) ≈ [2.5, 7.5]
+            @test sort(getproperty.(host_b_fragments, :length)) ≈ [2.5, 7.5]
             @test resolved_bridge isa Element{FixedFree}
             @test resolved_bridge.section === _PP_SECTION
             @test resolved_bridge.Ψ == 0.31
@@ -102,7 +102,7 @@ _frames(model::Model) = model.frame_elements
 
             line_parts = [load for load in fixture.model.loads if load.id === :line]
             @test length(line_parts) == 2
-            @test sum(to_meters(load.element.length) * ustrip(u"N/m", load.value[2])
+            @test sum(load.element.length * load.value[2]
                       for load in line_parts) ≈ -20.0
             @test only([load for load in fixture.model.loads if load.id === :at]) isa NodeForce
             @test only([load for load in fixture.model.loads if load.id === :before]).position ≈ 0.4
@@ -113,9 +113,9 @@ _frames(model::Model) = model.frame_elements
                   resolved_bridge
             @test count(load -> load.id === :node, fixture.model.loads) == 1
             @test only([load for load in fixture.model.loads if load.id === :moment]) isa NodeMoment
-            @test ustrip.(u"N", only([
+            @test only([
                 load for load in fixture.model.loads if load.id === :at
-            ]).value) == [0.0, -20.0, 0.0]
+            ]).value == [0.0, -20.0, 0.0]
         end
 
         @testset "$(nameof(model_type)) repeat processing and springs" begin

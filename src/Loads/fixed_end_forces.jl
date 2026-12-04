@@ -64,9 +64,9 @@ end
 
 Equivalent fixed end forces for a point load.
 """
-q_local(load::PointLoad) = _q_local_point(to_meters(load.element.length), load.element.LCS,
+q_local(load::PointLoad) = _q_local_point(load.element.length, load.element.LCS,
                                           load.element.R[1:3, 1:3],
-                                          [to_newtons(v) for v in load.value], load.position)
+                                          load.value, load.position)
 
 """
     _q_local_udl(L, LCS, R3, w)
@@ -106,9 +106,9 @@ end
 
 Equivalent fixed end forces for a line load
 """
-q_local(load::LineLoad) = _q_local_udl(to_meters(load.element.length), load.element.LCS,
+q_local(load::LineLoad) = _q_local_udl(load.element.length, load.element.LCS,
                                        load.element.R[1:3, 1:3],
-                                       [to_newtons_per_meter(v) for v in load.value])
+                                       load.value)
 
 """Gravity line load (N/m, global −Z) of a member: w = ρ A g."""
 _gravity_w(ρ, A, g) = [0., 0., -1.] .* ρ .* A .* g
@@ -118,11 +118,11 @@ _gravity_w(ρ, A, g) = [0., 0., -1.] .* ρ .* A .* g
 
 Equivalent fixed end forces for a gravity (line) load, w = ρ A g along global −Z.
 """
-q_local(load::GravityLoad) = _q_local_udl(to_meters(load.element.length), load.element.LCS,
+q_local(load::GravityLoad) = _q_local_udl(load.element.length, load.element.LCS,
                                           load.element.R[1:3, 1:3],
                                           _gravity_w(load.element.section.ρ,
                                                      load.element.section.A,
-                                                     to_m_per_s2(load.factor)))
+                                                     load.factor))
 
 """
     _q_release(release, q, L)
@@ -201,7 +201,7 @@ end
 
 Local fixed-end forces of an element load, modified for its element's end releases.
 """
-q(load::ElementLoad{R}) where {R} = _q_release(R, q_local(load), to_meters(load.element.length))
+q(load::ElementLoad{R}) where {R} = _q_release(R, q_local(load), load.element.length)
 
 # =============================================================================
 # TributaryLoad - Piecewise Linear Distributed Load
@@ -249,7 +249,7 @@ end
 
 Equivalent fixed end forces for a piecewise-linear tributary load.
 """
-q_local(load::TributaryLoad) = _q_local_trib(to_meters(load.element.length),
+q_local(load::TributaryLoad) = _q_local_trib(load.element.length,
                                              view(load.element.R, 1:3, 1:3),
                                              load.positions, intensities(load), load.direction)
 

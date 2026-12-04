@@ -787,13 +787,18 @@ function snap_rigidlink!(R)
     return d
 end
 
+# DiaphragmSection(thickness, E, ν) in m and Pa: the positional form (A-7 step 3), or the
+# keyword form of a base ref from before it (same values: 0.02 m and 2e11 Pa are exact).
+_diaphragm_section(t, E, ν) = applicable(DiaphragmSection, t, E, ν) ? DiaphragmSection(t, E, ν) :
+    DiaphragmSection(; thickness = t * u"m", E = E * u"Pa", ν = ν)
+
 """Diaphragm elements (rigid in-plane, massless shells) on a column frame."""
 function snap_diaphragm!(R)
     d = sub!(R, "diaphragm")
     c = [N(0.0, 0.0, 3.0), N(5.0, 0.0, 3.0), N(5.0, 4.0, 3.0), N(0.0, 4.0, 3.0)]
     b = [N(p[1], p[2], 0.0, :fixed) for p in ((0.0, 0.0), (5.0, 0.0), (5.0, 4.0), (0.0, 4.0))]
     cols = [Element(b[i], c[i], COLSEC) for i in 1:4]
-    dia = Diaphragm((c[1], c[2], c[3], c[4]), DiaphragmSection(E = 200u"GPa", thickness = 0.02u"m", ν = 0.25); n = 2)
+    dia = Diaphragm((c[1], c[2], c[3], c[4]), _diaphragm_section(0.02, 2e11, 0.25); n = 2)
     loads = Asap.AbstractLoad[NodeForce(c[2], [10.0, 3.0, 0.0]u"kN"), NodeForce(c[3], [0.0, -4.0, -2.0]u"kN")]
     m = Model([c; b], cols, dia, loads)
     solve!(m)
@@ -1151,8 +1156,11 @@ function snap_step4!(R)
         e.elementID = i                       # mid beam is element 7
     end
     rect = [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)]
+    # The internal helper takes the pressure in Pa as a plain number from A-7 step 3, as
+    # a Quantity before it (a base ref): 4e3 Pa either way.
+    p = applicable(Asap._shell_to_tributary_loads_with_interior, rect, [edges; mid], [mid], 4e3) ? 4e3 : 4e3u"Pa"
     for (k, kw) in (("twoway", (;)), ("oneway_x", (; axis = [1.0, 0.0])))
-        tl = Asap._shell_to_tributary_loads_with_interior(rect, [edges; mid], [mid], 4e3u"Pa"; kw...)
+        tl = Asap._shell_to_tributary_loads_with_interior(rect, [edges; mid], [mid], p; kw...)
         for (i, x) in enumerate(sort(tl; by = x -> (x.element.elementID, x.positions, _f(x.widths))))
             d["interior_split_$(k)_$i"] = Dict{String, Any}("positions" => _f(x.positions), "widths" => _f(x.widths),
                                                             "elementID" => [x.element.elementID])

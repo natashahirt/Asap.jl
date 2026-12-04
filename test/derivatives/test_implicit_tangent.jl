@@ -71,8 +71,8 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
     @testset "(a) cantilever: closed form and FD" begin
         L0, E0 = 3.0, 200e9
         model, tip, el = _tg_cantilever(L0, E0)
-        seeds = [ParameterSeed(nodes = [tip => (1.0, 0.0, 0.0) .* u"m"]),   # d/dL: the tip moves along x
-                 ParameterSeed(frames = [el => (; E = 1.0u"Pa")])]       # d/dE
+        seeds = [ParameterSeed(nodes = [tip => (1.0, 0.0, 0.0)]),   # d/dL: the tip moves along x
+                 ParameterSeed(frames = [el => (; E = 1.0)])]       # d/dE
         du = displacement_tangent(model, seeds)
         dδdL, dδdE = du[tip.globalID[3], 1], du[tip.globalID[3], 2]
 
@@ -91,10 +91,10 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
     @testset "(b) shell strip: FD" begin
         model, grid, shells = _tg_strip()
         w = grid[4, 1].globalID[3]
-        seeds = [ParameterSeed(shells = [s => (; thickness = 1.0u"m") for s in shells]),
-                 ParameterSeed(shells = [s => (; E = 1.0u"Pa") for s in shells]),
-                 ParameterSeed(nodes = [grid[i, j] => ((i - 1) / 3, 0.0, 0.0) .* u"m" for i in 2:4, j in 1:2]),
-                 ParameterSeed(nodes = [grid[2, 2] => (0.0, 1.0, 0.0) .* u"m"])]
+        seeds = [ParameterSeed(shells = [s => (; thickness = 1.0) for s in shells]),
+                 ParameterSeed(shells = [s => (; E = 1.0) for s in shells]),
+                 ParameterSeed(nodes = [grid[i, j] => ((i - 1) / 3, 0.0, 0.0) for i in 2:4, j in 1:2]),
+                 ParameterSeed(nodes = [grid[2, 2] => (0.0, 1.0, 0.0)])]
         du = displacement_tangent(model, seeds)
         refs = ((p -> _tg_strip_w(t = p), 0.2), (p -> _tg_strip_w(E = p), 30e9),
                 (p -> _tg_strip_w(Lx = p), 3.0), (p -> _tg_strip_w(y2 = p), 1.0))
@@ -110,13 +110,13 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
 
     @testset "errors: unsupported or inconsistent input fails loudly" begin
         model, tip, el = _tg_cantilever(3.0, 200e9)
-        s = [ParameterSeed(frames = [el => (; E = 1.0u"Pa")])]
+        s = [ParameterSeed(frames = [el => (; E = 1.0)])]
         # A node that is not in the model.
         stray = Node([9.0u"m", 0.0u"m", 0.0u"m"], :free)
-        @test_throws ArgumentError displacement_tangent(model, [ParameterSeed(nodes = [stray => (1.0, 0.0, 0.0) .* u"m"])])
+        @test_throws ArgumentError displacement_tangent(model, [ParameterSeed(nodes = [stray => (1.0, 0.0, 0.0)])])
         # Unknown seed key; infinite property (Bernoulli Ay) seeded.
         @test_throws ArgumentError ParameterSeed(frames = [el => (; Eb = 1.0)])
-        @test_throws ArgumentError displacement_tangent(model, [ParameterSeed(frames = [el => (; Ay = 1.0u"m^2")])])
+        @test_throws ArgumentError displacement_tangent(model, [ParameterSeed(frames = [el => (; Ay = 1.0)])])
         # Floor factor seed on a model.
         @test_throws ArgumentError displacement_tangent(model, [ParameterSeed(factor = 1.0)])
         # Geometry changed after solving: the stored element stiffness is stale.
@@ -134,15 +134,15 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         el3 = Element(n1, n2, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-5u"m^4", 2e-5u"m^4", 1e-5u"m^4"))
         m3 = Model([n1, n2], [el3], Asap.AbstractLoad[LineLoad(el3, [0.0u"N/m", 0.0u"N/m", -1e3u"N/m"])])
         solve!(m3)
-        @test isapprox(displacement_tangent(m3, [ParameterSeed(frames = [el3 => (; E = 1.0u"Pa")])])[:, 1],
+        @test isapprox(displacement_tangent(m3, [ParameterSeed(frames = [el3 => (; E = 1.0)])])[:, 1],
                        -m3.u ./ 200e9; rtol = 1e-10)
         # A member along global Y moved transversely: its local axes have no derivative.
         n4 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed); n5 = Node([0.0u"m", 3.0u"m", 0.0u"m"], :free)
         el4 = Element(n4, n5, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-5u"m^4", 2e-5u"m^4", 1e-5u"m^4"))
         m4 = Model([n4, n5], [el4], [NodeForce(n5, [0.0u"N", 0.0u"N", -1e3u"N"])])
         solve!(m4)
-        @test_throws ArgumentError displacement_tangent(m4, [ParameterSeed(nodes = [n5 => (1.0, 0.0, 0.0) .* u"m"])])
-        @test displacement_tangent(m4, [ParameterSeed(nodes = [n5 => (0.0, 1.0, 0.0) .* u"m"])]) isa Matrix{Float64}
+        @test_throws ArgumentError displacement_tangent(m4, [ParameterSeed(nodes = [n5 => (1.0, 0.0, 0.0)])])
+        @test displacement_tangent(m4, [ParameterSeed(nodes = [n5 => (0.0, 1.0, 0.0)])]) isa Matrix{Float64}
         # A shear area seeded while the other is infinite: the element is Bernoulli–Euler
         # and ignores both, so the derivative would be a silent zero.
         n6 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed); n7 = Node([3.0u"m", 0.0u"m", 0.0u"m"], :free)
@@ -150,17 +150,19 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
                                       Ay = 0.004u"m^2"))
         m5 = Model([n6, n7], [el5], [NodeForce(n7, [0.0u"N", 0.0u"N", -1e3u"N"])])
         solve!(m5)
-        @test_throws ArgumentError displacement_tangent(m5, [ParameterSeed(frames = [el5 => (; Ay = 1.0u"m^2")])])
+        @test_throws ArgumentError displacement_tangent(m5, [ParameterSeed(frames = [el5 => (; Ay = 1.0)])])
     end
 
-    @testset "seed units: Quantities required, converted once" begin
+    @testset "seed units: plain SI, or Quantities converted once (AsapUnitfulExt)" begin
         model, tip, el = _tg_cantilever(3.0, 200e9)
-        # Plain numbers and wrong dimensions throw.
-        @test_throws ArgumentError ParameterSeed(frames = [el => (; E = 1.0)])
-        @test_throws ArgumentError ParameterSeed(frames = [el => (; E = 1.0u"m")])
-        @test_throws ArgumentError ParameterSeed(frames = [el => (; Ix = 1.0u"m^2")])
-        @test_throws ArgumentError ParameterSeed(nodes = [tip => (1.0, 0.0, 0.0)])
-        @test_throws ArgumentError ParameterSeed(nodes = [tip => (1.0, 0.0, 0.0) .* u"Pa"])
+        # A plain number is SI (A-7 step 3); a Quantity of the SI unit gives the same seed.
+        @test ParameterSeed(frames = [el => (; E = 1.0)]).frames == ParameterSeed(frames = [el => (; E = 1.0u"Pa")]).frames
+        @test ParameterSeed(nodes = [tip => (1.0, 0.0, 0.0)]).nodes == ParameterSeed(nodes = [tip => (1.0, 0.0, 0.0) .* u"m"]).nodes
+        # Wrong dimensions throw (DimensionError from the extension's ustrip; ArgumentError
+        # before A-7 step 3); a dimensional factor (dα/dp is dimensionless) throws.
+        @test_throws Unitful.DimensionError ParameterSeed(frames = [el => (; E = 1.0u"m")])
+        @test_throws Unitful.DimensionError ParameterSeed(frames = [el => (; Ix = 1.0u"m^2")])
+        @test_throws Unitful.DimensionError ParameterSeed(nodes = [tip => (1.0, 0.0, 0.0) .* u"Pa"])
         @test_throws ArgumentError ParameterSeed(factor = 1.0u"m")
         # Other units convert to SI: 1 MPa = 1e6 Pa, 1 mm = 1e-3 m (the result is linear in the seed).
         du = displacement_tangent(model, [ParameterSeed(frames = [el => (; E = 1.0u"Pa")]),

@@ -161,7 +161,7 @@ function ElementInternalForces(model::Model, increment)
     element_loads_map = get_elemental_loads(model)
 
     for element in model.frame_elements
-        L = ustrip(u"m", element.length)
+        L = element.length
         n = max(Int(round(L / inc_m)), 2)
 
         push!(results, ElementInternalForces(element, element_loads_map[element.elementID]; resolution = n))

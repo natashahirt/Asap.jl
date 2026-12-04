@@ -33,28 +33,27 @@ end
 # =============================================================================
 
 """
-    ShellMaterial(; E, ν, ρ=0.0, name=:material)
+    ShellMaterial(E, ν; ρ=0.0, name=:material)
 
 Define a material for shell elements. Simpler than `Material` since shells
-derive shear modulus from E and ν.
+derive shear modulus from E and ν. Every value is a plain number in SI units;
+the `Unitful` method (`AsapUnitfulExt`) converts quantities to these once.
 
-# Arguments (keyword)
-- `E`: Young's modulus (e.g., `30u"GPa"`, `4000u"ksi"`)
+# Arguments
+- `E`: Young's modulus [Pa]
 - `ν`: Poisson's ratio (0 < ν < 0.5)
-- `ρ`: Mass density (default: `0.0u"kg/m^3"`)
-- `name`: Optional identifier symbol (default: `:material`)
+- `ρ`: Mass density [kg/m³] (keyword, default `0.0`)
+- `name`: Optional identifier symbol (keyword, default `:material`)
 
 # Examples
 ```julia
 # Concrete
-concrete = ShellMaterial(E=30u"GPa", ν=0.2, ρ=2400u"kg/m^3", name=:concrete)
-
-# Steel deck
-steel = ShellMaterial(E=200u"GPa", ν=0.3, ρ=7850u"kg/m^3", name=:steel)
+concrete = ShellMaterial(30e9, 0.2; ρ=2400.0, name=:concrete)
+concrete = ShellMaterial(30u"GPa", 0.2; ρ=2400u"kg/m^3", name=:concrete)   # with Unitful loaded
 
 # Iteration-friendly usage
 for mat in [concrete, steel]
-    shells = [ShellTri3(nodes, 0.2u"m", mat) for nodes in mesh]
+    shells = [ShellTri3(nodes, 0.2, mat) for nodes in mesh]
     # ...
 end
 ```
@@ -65,20 +64,11 @@ struct ShellMaterial
     ρ::Float64      # Density [kg/m³]
     name::Symbol    # Identifier
 
-    function ShellMaterial(; 
-        E::Quantity, 
-        ν::Real, 
-        ρ::Quantity = 0.0u"kg/m^3",
-        name::Symbol = :material
-    )
+    function ShellMaterial(E::Real, ν::Real; ρ::Real = 0.0, name::Symbol = :material)
         @assert 0.0 < ν < 0.5 "Poisson's ratio must be in (0, 0.5)"
-        
-        E_si = ustrip(u"Pa", E)
-        ρ_si = ustrip(u"kg/m^3", ρ)
-        
-        new(E_si, Float64(ν), ρ_si, name)
+        return new(E, ν, ρ, name)
     end
 end
 
 # Note: ShellMaterial presets removed. Create materials inline or use StructuralSizer materials.
-# Example: ShellMaterial(E=30u"GPa", ν=0.2, ρ=2400u"kg/m^3", name=:concrete)
+# Example: ShellMaterial(30e9, 0.2; ρ=2400.0, name=:concrete)

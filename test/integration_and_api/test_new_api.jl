@@ -16,31 +16,31 @@ using LinearAlgebra
     @testset "ShellMaterial" begin
         @testset "Construction" begin
             # Basic construction
-            concrete = ShellMaterial(E=30u"GPa", ν=0.2, ρ=2400u"kg/m^3", name=:concrete)
+            concrete = ShellMaterial(30u"GPa", 0.2; ρ=2400u"kg/m^3", name=:concrete)
             @test concrete.E ≈ 30e9
             @test concrete.ν ≈ 0.2
             @test concrete.ρ ≈ 2400.0
             @test concrete.name == :concrete
             
             # Default density
-            mat = ShellMaterial(E=200u"GPa", ν=0.3)
+            mat = ShellMaterial(200u"GPa", 0.3)
             @test mat.ρ ≈ 0.0
             @test mat.name == :material
             
             # Unit conversion
-            mat_ksi = ShellMaterial(E=4000u"ksi", ν=0.2, ρ=150u"lb/ft^3")
+            mat_ksi = ShellMaterial(4000u"ksi", 0.2; ρ=150u"lb/ft^3")
             @test mat_ksi.E ≈ ustrip(u"Pa", 4000u"ksi") rtol=1e-6
         end
         
         @testset "Inline Material Creation" begin
             # Presets removed - materials created inline
-            concrete = ShellMaterial(E=30u"GPa", ν=0.2, ρ=2400u"kg/m^3", name=:concrete)
+            concrete = ShellMaterial(30u"GPa", 0.2; ρ=2400u"kg/m^3", name=:concrete)
             @test concrete.name == :concrete
             @test concrete.E ≈ 30e9
             @test concrete.ν ≈ 0.2
             @test concrete.ρ ≈ 2400.0
             
-            steel = ShellMaterial(E=200u"GPa", ν=0.3, ρ=7850u"kg/m^3", name=:steel)
+            steel = ShellMaterial(200u"GPa", 0.3; ρ=7850u"kg/m^3", name=:steel)
             @test steel.name == :steel
             @test steel.E ≈ 200e9
             @test steel.ν ≈ 0.3
@@ -48,9 +48,9 @@ using LinearAlgebra
         end
         
         @testset "Invalid Poisson Ratio" begin
-            @test_throws AssertionError ShellMaterial(E=30u"GPa", ν=0.5)
-            @test_throws AssertionError ShellMaterial(E=30u"GPa", ν=0.0)
-            @test_throws AssertionError ShellMaterial(E=30u"GPa", ν=-0.1)
+            @test_throws AssertionError ShellMaterial(30u"GPa", 0.5)
+            @test_throws AssertionError ShellMaterial(30u"GPa", 0.0)
+            @test_throws AssertionError ShellMaterial(30u"GPa", -0.1)
         end
     end
     
@@ -70,7 +70,7 @@ using LinearAlgebra
         end
         
         @testset "New API with ShellMaterial" begin
-            concrete = ShellMaterial(E=30u"GPa", ν=0.2, ρ=2400u"kg/m^3", name=:concrete)
+            concrete = ShellMaterial(30u"GPa", 0.2; ρ=2400u"kg/m^3", name=:concrete)
             shell_new = ShellTri3((n1, n2, n3), 0.2u"m", concrete)
             
             @test shell_new.thickness ≈ 0.2
@@ -80,7 +80,7 @@ using LinearAlgebra
         end
         
         @testset "Both approaches give same stiffness" begin
-            concrete = ShellMaterial(E=30u"GPa", ν=0.2, ρ=2400u"kg/m^3")
+            concrete = ShellMaterial(30u"GPa", 0.2; ρ=2400u"kg/m^3")
             
             # Reset nodes for fresh shells
             n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
@@ -109,8 +109,8 @@ using LinearAlgebra
         @testset "Iteration with ShellMaterial" begin
             # This tests the main use case: iterating over materials
             materials = [
-                ShellMaterial(E=30u"GPa", ν=0.2, name=:concrete),
-                ShellMaterial(E=200u"GPa", ν=0.3, name=:steel),
+                ShellMaterial(30u"GPa", 0.2; name=:concrete),
+                ShellMaterial(200u"GPa", 0.3; name=:steel),
             ]
             
             results = Dict{Symbol, Float64}()
@@ -245,7 +245,7 @@ using LinearAlgebra
             n4 = Node([0.0u"m", 1.0u"m", 0.0u"m"], :fixed)
             n5 = Node([0.5u"m", 0.5u"m", 0.0u"m"], :free)  # Interior node
             
-            mat = ShellMaterial(E=30u"GPa", ν=0.2, ρ=2400u"kg/m^3")
+            mat = ShellMaterial(30u"GPa", 0.2; ρ=2400u"kg/m^3")
             
             shells = [
                 ShellTri3((n1, n2, n5), 0.15u"m", mat),
@@ -275,7 +275,7 @@ using LinearAlgebra
             col2 = Element(n2, n3, sec)
             
             # Shell floor
-            mat = ShellMaterial(E=30u"GPa", ν=0.2, ρ=2400u"kg/m^3")
+            mat = ShellMaterial(30u"GPa", 0.2; ρ=2400u"kg/m^3")
             shell1 = ShellTri3((n1, n2, n3), 0.15u"m", mat)
             shell2 = ShellTri3((n1, n3, n4), 0.15u"m", mat)
             

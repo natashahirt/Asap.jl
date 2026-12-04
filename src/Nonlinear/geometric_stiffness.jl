@@ -153,7 +153,7 @@ function geometric_stiffness(element::FrameElement)
     P = -element.forces[1]  # Use average, negative because internal compression
     
     # Get length
-    L = ustrip(u"m", element.length)
+    L = element.length
     
     # Compute local geometric stiffness
     Kg_local = local_geometric_stiffness(L, P)
@@ -176,7 +176,7 @@ using a specified axial force.
 - `P::Float64`: Axial force in Newtons (positive = tension)
 """
 function geometric_stiffness(element::FrameElement, P::Float64)
-    L = ustrip(u"m", element.length)
+    L = element.length
     Kg_local = local_geometric_stiffness(L, P)
     R = element.R
     return R' * Kg_local * R
@@ -513,7 +513,7 @@ function assemble_geometric_stiffness(model::TrussModel)
         # For truss elements, geometric stiffness is simpler
         # Kg = (P/L) * [c² cs; cs s²] where c,s are direction cosines
         P = -element.forces[1]  # Axial force (compression negative)
-        L = ustrip(u"m", element.length)
+        L = element.length
         
         # Direction cosines
         n1_pos = element.nodeStart.position

@@ -9,15 +9,15 @@ for floor diaphragm modeling in lateral analysis.
 @testset "Diaphragm Elements" begin
     
     @testset "DiaphragmSection construction" begin
-        # Default section
-        sec = DiaphragmSection()
+        # Default section (RigidDiaphragm = DiaphragmSection(0.01, 1e12))
+        sec = RigidDiaphragm
         @test sec.E == 1e12  # 1 TPa
         @test sec.thickness == 0.01  # 10mm
         @test sec.ν == 0.3
         @test sec.name == :diaphragm
         
         # Custom section
-        sec2 = DiaphragmSection(E=200u"GPa", thickness=0.02u"m", ν=0.25, name=:steel_diaphragm)
+        sec2 = DiaphragmSection(0.02, 200e9, 0.25; name=:steel_diaphragm)
         @test sec2.E == 200e9
         @test sec2.thickness == 0.02
         @test sec2.ν == 0.25
@@ -53,7 +53,7 @@ for floor diaphragm modeling in lateral analysis.
         n3 = Node([4.0u"m", 4.0u"m", 0.0u"m"], :free)
         n4 = Node([0.0u"m", 4.0u"m", 0.0u"m"], :free)
         
-        steel_sec = DiaphragmSection(E=200u"GPa", thickness=0.005u"m")
+        steel_sec = DiaphragmSection(0.005, 200e9)
         diaphragms = Diaphragm((n1, n2, n3, n4), steel_sec; n=3)
         
         @test all(d -> d.E == 200e9, diaphragms)

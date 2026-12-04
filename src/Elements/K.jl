@@ -375,21 +375,12 @@ function _frame_K_to_global!(K::AbstractMatrix, ws::_KWorkspace, Rm::AbstractMat
     return mul!(K, transpose(Rm), ws.temp12x12)
 end
 
-# `x` as a Float64, returning a Float64 argument itself (no new box when `x` comes from
-# a dynamic call, as the abstract `length` field forces).
-_as_f64(x::Float64) = x
-_as_f64(x::Real) = Float64(x)
-
 """Section properties of a frame element in SI, in the order (E, G, A, Ix, Iy, J, Ay, Az),
 as a concrete `NTuple{8, Float64}` (the `Section` fields are `Float64` in SI)."""
 function _frame_section_props(element::Element)
     s = element.section
     return (s.E, s.G, s.A, s.Ix, s.Iy, s.J, s.Ay, s.Az)
 end
-
-"""Processed length of a frame element in metres (`element.length` is an abstract
-Unitful field; the result type is fixed for the kernel call)."""
-_frame_length_m(element::Element) = _as_f64(to_meters(element.length))::Float64
 
 """
     global_K!(element::Element)
@@ -400,7 +391,7 @@ workspace): `_frame_local_K!` then `_frame_K_to_global!`.
 """
 function global_K!(element::Element{R}) where {R}
     ws = _get_k_ws()
-    _frame_local_K!(ws, R, _frame_length_m(element), _frame_section_props(element)...)
+    _frame_local_K!(ws, R, element.length, _frame_section_props(element)...)
     return _frame_K_to_global!(element.K, ws, element.R, element)
 end
 
@@ -412,7 +403,7 @@ changing the element (same kernel, same processed `R` and `length`).
 """
 function global_K(element::Element{R}) where {R}
     ws = _get_k_ws()
-    _frame_local_K!(ws, R, _frame_length_m(element), _frame_section_props(element)...)
+    _frame_local_K!(ws, R, element.length, _frame_section_props(element)...)
     return _frame_K_to_global!(zeros(12, 12), ws, element.R, element)
 end
 
@@ -423,7 +414,7 @@ The element's local 12×12 stiffness (`_frame_local_K!` at its processed length 
 section), in a new matrix.
 """
 local_K(element::Element{R}) where {R} =
-    _frame_local_K(R, _frame_length_m(element), _frame_section_props(element)...)
+    _frame_local_K(R, element.length, _frame_section_props(element)...)
 
 """
     _frame_local_K(release, L, E, G, A, Ix, Iy, J, Ay, Az) -> Matrix
@@ -486,7 +477,7 @@ end
 # Truss
 # =============================================================================
 
-local_K(element::TrussElement) = element.section.E * element.section.A / to_meters(element.length) .* [1 -1; -1 1]
+local_K(element::TrussElement) = element.section.E * element.section.A / element.length .* [1 -1; -1 1]
 
 """Global stiffness of a truss element (2×6 `R`): `Rᵀ K_local R`."""
 global_K(element::TrussElement) = element.R' * local_K(element) * element.R

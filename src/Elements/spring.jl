@@ -29,27 +29,28 @@ adding diagonal terms to the global stiffness matrix at that node's DOFs.
 - `id::Symbol`: Optional identifier (default: `:spring`)
 
 # Keyword Constructor
-- `kx, ky, kz`: Translational stiffnesses (force/length units, e.g., N/m or kip/ft)
-- `krx, kry, krz`: Rotational stiffnesses (moment/angle units, e.g., N*m/rad or kip*ft/rad)
+- `kx, ky, kz`: Translational stiffnesses (N/m)
+- `krx, kry, krz`: Rotational stiffnesses (N*m/rad)
 
 # Examples
 ```julia
 # Uniform translational spring (pinned on elastic support)
-spring = Spring(node, 1000u"kN/m")
+spring = Spring(node, 1e6)
 
 # Different stiffness per translational DOF
-spring = Spring(node, [100u"kN/m", 100u"kN/m", 500u"kN/m"])
+spring = Spring(node, [1e5, 1e5, 5e5])
 
 # Full 6-DOF spring with rotational stiffness
-spring = Spring(node; kx=100u"kN/m", ky=100u"kN/m", kz=500u"kN/m", 
-                      krz=1000u"kN*m/rad")
+spring = Spring(node; kx=1e5, ky=1e5, kz=5e5, krz=1e6)
 
-# Keyword form (most explicit)
-spring = Spring(node; kx=100u"kN/m", ky=100u"kN/m", kz=500u"kN/m")
+# With Unitful loaded
+spring = Spring(node, [100u"kN/m", 100u"kN/m", 500u"kN/m"])
+spring = Spring(node; kz=500u"kN/m", krz=1000u"kN*m/rad")
 ```
 
 # Notes
-- Stiffness values are converted to SI (N/m for translation, N*m/rad for rotation)
+- Stiffness values are plain numbers in SI (N/m for translation, N*m/rad for rotation);
+  `Unitful` quantities are converted to these once (`AsapUnitfulExt`)
 - Zero stiffness means that DOF is free (no spring contribution)
 - Combine with node fixity: a fixed DOF with a spring is still fixed
 - Springs add to the stiffness matrix; they don't replace boundary conditions
@@ -71,49 +72,18 @@ mutable struct Spring <: AbstractElement
 end
 
 # =============================================================================
-# Constructors with Unitful quantities
+# Keyword constructor: each value in SI, or a `Unitful` quantity (`_kw_si`)
 # =============================================================================
 
-# Single scalar: apply to all translational DOFs
-function Spring(node::Node, k::Unitful.Quantity{<:Real}, id::Symbol=:spring)
-    # Handle both force/length (N/m) and force/length dimension
-    k_si = ustrip(Float64, u"N/m", k)
-    stiff = [k_si, k_si, k_si, 0.0, 0.0, 0.0]
-    Spring(node, stiff, id)
-end
-
-# 3-element vector: translational stiffnesses only
-function Spring(node::Node, k::AbstractVector{<:Unitful.Quantity}, id::Symbol=:spring)
-    if length(k) == 3
-        k_si = [ustrip(Float64, u"N/m", ki) for ki in k]
-        stiff = [k_si..., 0.0, 0.0, 0.0]
-    elseif length(k) == 6
-        # First 3 are translational (N/m), last 3 are rotational (N*m/rad)
-        k_trans = [ustrip(Float64, u"N/m", k[i]) for i in 1:3]
-        k_rot = [ustrip(Float64, u"N*m/rad", k[i]) for i in 4:6]
-        stiff = [k_trans..., k_rot...]
-    else
-        error("Stiffness vector must be length 3 or 6, got $(length(k))")
-    end
-    Spring(node, stiff, id)
-end
-
-# Keyword constructor for explicit per-DOF specification
-function Spring(node::Node;
-                kx::Unitful.Quantity=0.0u"N/m",
-                ky::Unitful.Quantity=0.0u"N/m",
-                kz::Unitful.Quantity=0.0u"N/m",
-                krx::Unitful.Quantity=0.0u"N*m/rad",
-                kry::Unitful.Quantity=0.0u"N*m/rad",
-                krz::Unitful.Quantity=0.0u"N*m/rad",
-                id::Symbol=:spring)
+function Spring(node::Node; kx = 0.0, ky = 0.0, kz = 0.0, krx = 0.0, kry = 0.0, krz = 0.0,
+                id::Symbol = :spring)
     stiff = [
-        ustrip(Float64, u"N/m", kx),
-        ustrip(Float64, u"N/m", ky),
-        ustrip(Float64, u"N/m", kz),
-        ustrip(Float64, u"N*m/rad", krx),
-        ustrip(Float64, u"N*m/rad", kry),
-        ustrip(Float64, u"N*m/rad", krz)
+        _kw_si(kx, Val(:N_per_m)),
+        _kw_si(ky, Val(:N_per_m)),
+        _kw_si(kz, Val(:N_per_m)),
+        _kw_si(krx, Val(:Nm_per_rad)),
+        _kw_si(kry, Val(:Nm_per_rad)),
+        _kw_si(krz, Val(:Nm_per_rad))
     ]
     Spring(node, stiff, id)
 end

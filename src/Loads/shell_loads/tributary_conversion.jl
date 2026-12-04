@@ -6,7 +6,7 @@
 function _shell_to_tributary_loads(
     shells::Vector{<:ShellElement},
     beams::Vector{<:FrameElement},
-    pressure::Quantity;
+    pressure::Real;
     axis::Union{Nothing, Vector{Float64}} = nothing,
     direction::NTuple{3, Float64} = (0.0, 0.0, -1.0),
     tol::Float64 = 1e-6,
@@ -51,7 +51,7 @@ function _shell_to_tributary_loads_with_interior(
     boundary::Vector{NTuple{2, Float64}},
     beams::Vector{<:FrameElement},
     interior_beams::Vector{<:FrameElement},
-    pressure::Quantity;
+    pressure::Real;
     axis::Union{Nothing, Vector{Float64}} = nothing,
     direction::NTuple{3, Float64} = (0.0, 0.0, -1.0),
     tol::Float64 = 1e-6,
@@ -84,7 +84,7 @@ Returns the loads, in `beams` order, and which beams carry a piece edge.
 function _pieces_to_tributary_loads(
     pieces::Vector{Vector{NTuple{2, Float64}}},
     beams::Vector{<:FrameElement},
-    pressure::Quantity;
+    pressure::Real;
     axis::Union{Nothing, Vector{Float64}} = nothing,
     direction::NTuple{3, Float64} = (0.0, 0.0, -1.0),
     ltol::Float64,
@@ -135,7 +135,7 @@ function _pieces_to_tributary_loads(
         positions, depths = _sum_profiles(contributions[k])
         A, B = ends[k]
         total += hypot(B[1] - A[1], B[2] - A[2]) * _trapezoid(positions, depths)
-        push!(loads, TributaryLoad(beam, positions, [d * u"m" for d in depths], pressure, direction))
+        push!(loads, TributaryLoad(beam, positions, depths, pressure, direction))
     end
     abs(total - net_area) <= 1e-6 * max(net_area, 1.0) || throw(ArgumentError(
         "Beam tributary loads sum to $total m² on a floor of $net_area m²."))

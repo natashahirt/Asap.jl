@@ -42,7 +42,7 @@ end
 @inline function ElementProps(element::AbstractElement)
     ElementProps(
         (@view element.R[1:3, 1:3]),
-        ustrip(u"m", element.length),
+        element.length,
         element.section.E,
         element.section.Ix,
         element.section.Iy,

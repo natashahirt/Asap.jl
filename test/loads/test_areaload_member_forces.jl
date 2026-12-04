@@ -32,7 +32,7 @@ _a28_shell(a, b, c) = ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2)
 
 """Integrated tributary load (N) of every TributaryLoad on `el` in `loads`."""
 function _a28_trib_resultant(el, loads)
-    L = ustrip(u"m", el.length)
+    L = el.length
     tot = 0.0
     for t in loads
         t isa TributaryLoad || continue
@@ -178,7 +178,7 @@ end
         f = _a28_read(ElementInternalForces(g.jI, cmap[g.jI.elementID]; resolution = 41))
         @test f.Mmid ≈ p * g.Ly / 2 * g.Lx^2 / 8 rtol = 1e-9
         # A pressure change re-assembled through process! is seen through the same objects.
-        al.pressure = 2p * u"Pa"
+        al.pressure = 2p
         solve!(model)
         f2 = _a28_read(ElementInternalForces(g.jI, get_elemental_loads(model.loads, n)[g.jI.elementID]; resolution = 41))
         @test f2.Mmid ≈ 2f.Mmid rtol = 1e-9
@@ -269,7 +269,7 @@ end
         model, c, ctr, beams, al = stretch_bay(:frame, 8.0)
         solve!(model)
         cached = al._tributary_loads
-        al.pressure = 8000.0u"Pa"
+        al.pressure = 8000.0
         update!(model; loads_only = true)
         solve!(model)
         @test al._tributary_loads === cached
@@ -401,7 +401,7 @@ end
         loads = Asap.AbstractLoad[live]
         d1 = maxdefl(model, loads)
         cached = live._tributary_loads
-        live.pressure = 5000.0u"Pa"
+        live.pressure = 5000.0
         d2 = maxdefl(model, loads)
         @test live._tributary_loads === cached
         @test all(d2[i] ≈ 2.5 * d1[i] for i in 1:4)

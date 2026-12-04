@@ -19,11 +19,12 @@ function Base.findall(elements::Vector{TrussElement}, i::Symbol)
     return findall([element.id == i for element in elements])
 end
 
-Base.length(element::T) where {T<:AbstractElement} = norm(collect(element.nodeEnd.position .- element.nodeStart.position)) * u"m"
+"""Length of an element in m: the distance between its end nodes."""
+Base.length(element::T) where {T<:AbstractElement} = norm(collect(element.nodeEnd.position .- element.nodeStart.position))
 
 function length!(element::T) where {T<:AbstractElement}
     L = length(element)
-    to_meters(L) > 0 || error("Zero-length element detected between nodes at " *
+    L > 0 || error("Zero-length element detected between nodes at " *
         "$(element.nodeStart.position) — check for coincident nodes (id=:$(element.id))")
     element.length = L
 end
@@ -95,6 +96,10 @@ function _frame_geometry(xs::AbstractVector, xe::AbstractVector, Ψ)
     return norm(d), LCS, _frame_Λ(LCS[1], Ψ)
 end
 
+"""Eccentricity tuple `(e_start_f1, e_end_f1, e_f2, e_f3)` in m: plain numbers are m,
+`Unitful` lengths are converted once (`_kw_si`, `AsapUnitfulExt`)."""
+_eccentricity_m(ecc) = ntuple(i -> _kw_si(ecc[i], Val(:m)), 4)
+
 # A unit local y this close to horizontal has no up/down sense. A truly
 # vertical member lands here; a member with a real tilt does not.
 const _UP_ECCENTRICITY_HORIZONTAL_TOL = 1e-8
@@ -104,7 +109,7 @@ const _UP_ECCENTRICITY_HORIZONTAL_TOL = 1e-8
 
 Sign a physical upward offset for the eccentricity tuple [`Element`](@ref) stores.
 
-`ecc` is `(e_start_f1, e_end_f1, e_f2, e_f3)`, in metres or length quantities,
+`ecc` is `(e_start_f1, e_end_f1, e_f2, e_f3)`, in metres (or `Unitful` lengths),
 the argument order of [`eccentricity_transformation!`](@ref). That transform
 is the rigid link `u_slave = u_master + θ × e` with `e = (e_f1, e_f2, e_f3)`
 in the local frame, so slot 3 (`e_f2`) is the local-y offset and slot 4
@@ -123,12 +128,7 @@ left unchanged and the function does not throw. A zero-length chord has no
 local y either, and is likewise returned unchanged.
 """
 function orient_up_eccentricity(ecc::NTuple{4}, nodeStart, nodeEnd; roll::Real = pi / 2)
-    stored = (
-        to_meters(ecc[1]),
-        to_meters(ecc[2]),
-        to_meters(ecc[3]),
-        to_meters(ecc[4]),
-    )
+    stored = _eccentricity_m(ecc)
     chord = _node_position_m(nodeEnd) .- _node_position_m(nodeStart)
     norm(chord) > 1e-12 || return stored
     local_y = lcs(chord, Float64(roll))[2]
