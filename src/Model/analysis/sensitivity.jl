@@ -432,21 +432,22 @@ const _ZERO_LOAD_SEED = (0.0, 0.0, 0.0)
 """
     _element_load_global(load::ElementLoad, xs, xe, A, mag) -> 12-vector
 
-Global nodal-force vector Rᵀ q of an element load (what the assembly adds to `Pf`) from
+Global nodal-force vector Rᵀ Teᵀ q of an element load (what the assembly adds to `Pf`,
+`_element_load_nodal!`; Teᵀ only on an eccentric element, `_offset_q`) from
 the end positions `xs`, `xe` of its element (metres), its section area `A` (used by
 `GravityLoad` only) and the load magnitude `mag`: the 3-vector `value` in SI for
 `LineLoad` and `PointLoad`, the acceleration `factor` for `GravityLoad`, the pressure
 for `TributaryLoad`. Roll, release, position, widths, breakpoints and direction come
 from the load and its element. Generic in the number type: the same kernels as
 `q(load)` (`_frame_geometry`, `_q_local_udl` / `_q_local_point` / `_q_local_trib`,
-`_q_release`, `_fill_R12!`).
+`_q_release`, `_offset_q`, `_fill_R12!`). The offsets are not parameters: Te is constant.
 """
 function _element_load_global(load::ElementLoad{R}, xs::AbstractVector, xe::AbstractVector,
                               A, mag) where {R}
     el = load.element
     L, LCS, Λ = _frame_geometry(xs, xe, el.Ψ)
     R3 = [Λ[1] Λ[2] Λ[3]; Λ[4] Λ[5] Λ[6]; Λ[7] Λ[8] Λ[9]]
-    q = _q_release(R, _q_local_of(load, L, LCS, R3, A, mag), L)
+    q = _offset_q(el, _q_release(R, _q_local_of(load, L, LCS, R3, A, mag), L))
     T = promote_type(typeof(L), eltype(q))
     return transpose(_fill_R12!(zeros(T, 12, 12), Λ)) * q
 end
@@ -468,7 +469,7 @@ _dual_magnitude(m::AbstractVector, dm) = [_tangent_number(m[c], dm[c]) for c in 
 _dual_magnitude(m::Float64, dm) = _tangent_number(m, dm[1])
 
 """
-Calls `f(globalID, dF_e/dp)` for an element load: dF = −d(Rᵀ q)/dp (F = P − Pf), from
+Calls `f(globalID, dF_e/dp)` for an element load: dF = −d(Rᵀ Teᵀ q)/dp (F = P − Pf), from
 one dual evaluation of `_element_load_global` at the element's end positions, section
 area and the load's magnitude, each carrying its seed.
 """
@@ -485,7 +486,7 @@ function _dF_load(f, load::ElementLoad, idx::_SeedIndex, dm)
     Xs, Xe = _frame_dual_ends(el, idx)
     A = _tangent_number(_frame_section_props(el)[3], get(idx.frames, el, ntuple(_ -> 0.0, 8))[3])
     gd = _element_load_global(load, Xs, Xe, A, _dual_magnitude(mag, dm))
-    _check_primal_load(gd, transpose(el.R) * q(load), "a $(nameof(typeof(load))) on element (id :$(el.id))")
+    _check_primal_load(gd, _element_load_nodal!(zeros(12), load), "a $(nameof(typeof(load))) on element (id :$(el.id))")
     f(el.globalID, .-_tangent_part.(gd))
     return nothing
 end

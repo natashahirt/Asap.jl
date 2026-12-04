@@ -11,6 +11,7 @@ const _PP_SECTION = Section(
 function _parametric_fixture(
     model_type;
     host_release::Symbol=:fixedfixed,
+    host_ecc=(0.1, 0.2, 0.03, 0.04),   # m
     loads_builder=(_host_a, _bridge, _nodes) -> AbstractLoad[],
 )
     nodes = [
@@ -22,7 +23,7 @@ function _parametric_fixture(
     host_a = Element(
         nodes[1], nodes[2], _PP_SECTION, :host_a;
         release=host_release,
-        eccentricity=(0.1, 0.2, 0.03, 0.04),   # m
+        eccentricity=host_ecc,
     )
     host_b = Element(nodes[3], nodes[4], _PP_SECTION, :host_b)
     host_a.Ψ = 0.17
@@ -51,8 +52,12 @@ _frames(model::Model) = model.frame_elements
 @testset "Parametric frame processing" begin
     for model_type in (FrameModel, Model)
         @testset "$(nameof(model_type)) topology and load remapping" begin
+            # Member loads on axially offset elements throw (register A-41(d)), so the
+            # host here has transverse offsets only; the axial slots' propagation is
+            # checked in "repeat processing and springs" (no member loads).
             fixture = _parametric_fixture(
                 model_type;
+                host_ecc=(0.0, 0.0, 0.03, 0.04),   # m
                 loads_builder=(host, bridge, nodes) -> AbstractLoad[
                     NodeForce(nodes[1], [1.0u"N", 2.0u"N", 3.0u"N"], :node),
                     LineLoad(host, [0.0u"N/m", -2.0u"N/m", 0.0u"N/m"], :line),
@@ -97,8 +102,8 @@ _frames(model::Model) = model.frame_elements
             ordered_a = sort(host_a_fragments; by=e -> e.nodeStart.position[1])
             @test all(element -> element.section === _PP_SECTION, ordered_a)
             @test all(element -> element.Ψ == 0.17, ordered_a)
-            @test ordered_a[1].eccentricity == (0.1, 0.0, 0.03, 0.04)
-            @test ordered_a[2].eccentricity == (0.0, 0.2, 0.03, 0.04)
+            @test ordered_a[1].eccentricity == (0.0, 0.0, 0.03, 0.04)
+            @test ordered_a[2].eccentricity == (0.0, 0.0, 0.03, 0.04)
 
             line_parts = [load for load in fixture.model.loads if load.id === :line]
             @test length(line_parts) == 2
@@ -121,6 +126,18 @@ _frames(model::Model) = model.frame_elements
         @testset "$(nameof(model_type)) repeat processing and springs" begin
             fixture = _parametric_fixture(model_type)
             process!(fixture.model)
+            # Axial offsets go to the outer end of the first and last fragments only.
+            ordered_a = sort([e for e in _frames(fixture.model) if e.id === :host_a];
+                             by=e -> e.nodeStart.position[1])
+            @test ordered_a[1].eccentricity == (0.1, 0.0, 0.03, 0.04)
+            @test ordered_a[2].eccentricity == (0.0, 0.2, 0.03, 0.04)
+            # A member load on an axially offset fragment throws, naming it.
+            loaded = _parametric_fixture(model_type;
+                loads_builder=(host, bridge, nodes) -> AbstractLoad[
+                    LineLoad(host, [0.0u"N/m", -2.0u"N/m", 0.0u"N/m"], :line)])
+            err = try process!(loaded.model); nothing catch ex; ex end
+            @test err isa ArgumentError
+            @test occursin("host_a", sprint(showerror, err))
             spring = Spring(fixture.nodes[2], [1.0e6u"N/m", 0.0u"N/m", 0.0u"N/m"], :endpoint_spring)
             add_springs!(fixture.model, spring)
             stiffness_with_spring = copy(fixture.model.S)

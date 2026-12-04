@@ -359,7 +359,9 @@ with Unitful quantities, i.e. the methods `AsapUnitfulExt` must provide:
 `SelfWeight(shells)` without `g` uses Asap's `GRAVITY`, which A-7 step 5 moves out of
 Asap: the default must stay 9.80665 m/s² exactly or the snapshot shows it.
 
-- `frame`: the A-4 frame (all five release types, eccentric, rolled Ψ, Timoshenko,
+- `frame`: the A-4 frame (all five release types, eccentric with transverse offsets
+  and member loads (no axial offsets: a member load on one throws, A-41(d); the
+  `parametric_*` host likewise), rolled Ψ, Timoshenko,
   members along and near global Y, near-vertical, feet and US-unit inputs; LineLoad,
   GravityLoad, PointLoad, TributaryLoad, NodeForce, NodeMoment). Model state (S, P,
   Pf, u, reactions, nodes, element K/Q/R/LCS/forces/length, `global_K`,

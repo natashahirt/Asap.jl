@@ -51,15 +51,54 @@ function populate_load!(P::Vector{Float64}, load::NodeMoment)
 end
 
 """
+    _offset_q(element, q) -> q or Teᵀ q
+
+Local fixed-end forces `q` of a member load moved from the beam ends to the element's
+nodes. An eccentric element is a beam on the offset line tied to its nodes by rigid arms,
+`u_beam = Te u_node` (`eccentricity_transformation!`), and its stiffness is
+`Teᵀ K_l Te` (`_frame_K_to_global!`); the member load acts on that beam, so its nodal
+forces are `Teᵀ q` (the moment of each beam-end force about its node added). The
+released ends of `q` (`_q_release`) are beam ends, as in `K_l`. Without eccentricity `q`
+is returned unchanged (the same object). Generic in the number type: the assembly and the
+sensitivity path (`_element_load_global`) both call it.
+
+Axial offsets (slots 1-2) throw an `ArgumentError` naming the element: the element keeps
+its node-to-node length in `K_l` and in `q`, so a member load on it has no defined line
+(register A-41(d); rigid end zones are not defined yet).
+"""
+_offset_q(::FrameElement, q::AbstractVector) = q
+function _offset_q(element::Element, q::AbstractVector)
+    has_eccentricity(element) || return q
+    e = element.eccentricity
+    (e[1] == 0 && e[2] == 0) || throw(ArgumentError(
+        "member load on element (id :$(element.id), elementID $(element.elementID)) with " *
+        "axial offsets (e_start_f1, e_end_f1) = ($(e[1]), $(e[2])) m: member loads on " *
+        "axially offset elements are not defined (register A-41(d)). Use transverse " *
+        "offsets only, or apply the load as nodal forces."))
+    Te = eccentricity_transformation!(_get_k_ws().Te, e...)
+    return transpose(Te) * q
+end
+
+"""
+    _element_load_nodal!(buf, load::ElementLoad) -> buf
+
+Global nodal forces of a member load, `F = Rᵀ Teᵀ q` (`q(load)`, `_offset_q`), written
+into `buf`. The one kernel of every `populate_load!` method for element loads.
+"""
+function _element_load_nodal!(buf::Vector{Float64}, load::ElementLoad)
+    el = load.element
+    return mul!(buf, transpose(el.R), _offset_q(el, q(load)))
+end
+
+"""
     populate_load!(model::FrameModel, load::ElementLoad)
 
-Generate the fixed-end force vector `Q` for a given load, and populate the global fixed-end force vector `Pf`.
+Generate the nodal forces of a member load (`_element_load_nodal!`) and add them to the
+element's `Q` and the global fixed-end force vector `Pf`.
 """
 function populate_load!(model::FrameModel, load::ElementLoad)
     idx = load.element.globalID
-    q_local = q(load)
-    buf = _thread_buffer(_POPULATE_LOAD_BUF)
-    mul!(buf, transpose(load.element.R), q_local)
+    buf = _element_load_nodal!(_thread_buffer(_POPULATE_LOAD_BUF), load)
     @inbounds for i in eachindex(idx)
         load.element.Q[i] += buf[i]
         model.Pf[idx[i]] += buf[i]
@@ -69,13 +108,11 @@ end
 """
     populate_load!(model::Model, load::ElementLoad)
 
-Generate the fixed-end force vector for a given load in a unified model.
+Generate the nodal forces of a member load in a unified model (`_element_load_nodal!`).
 """
 function populate_load!(model::Model, load::ElementLoad)
     idx = load.element.globalID
-    q_local = q(load)
-    buf = _thread_buffer(_POPULATE_LOAD_BUF)
-    mul!(buf, transpose(load.element.R), q_local)
+    buf = _element_load_nodal!(_thread_buffer(_POPULATE_LOAD_BUF), load)
     @inbounds for i in eachindex(idx)
         load.element.Q[i] += buf[i]
         model.Pf[idx[i]] += buf[i]
@@ -89,9 +126,7 @@ Populate an external fixed-end force vector Pf with respect to an elemental load
 """
 function populate_load!(Pf::Vector{Float64}, load::ElementLoad)
     idx = load.element.globalID
-    q_local = q(load)
-    buf = _thread_buffer(_POPULATE_LOAD_BUF)
-    mul!(buf, transpose(load.element.R), q_local)
+    buf = _element_load_nodal!(_thread_buffer(_POPULATE_LOAD_BUF), load)
     @inbounds for i in eachindex(idx)
         Pf[idx[i]] += buf[i]
     end
@@ -231,7 +266,7 @@ nodal forces depend on, apart from node positions:
 - the `objectid` of each object it references (node, element, each shell, each
   beam);
 - the raw bits of each Float64 input, in SI: magnitude, position, widths, breakpoints,
-  direction, the element's length (with A and ρ for GravityLoad), and for AreaLoad
+  direction, the element's length and eccentricity (with A and ρ for GravityLoad), and for AreaLoad
   its SelfWeight g and each shell's area.
 The record is one flat `Vector{UInt64}`. The sensitivities replay the same emission
 in check mode and compare it entry by entry (`_check_stored_loads`). That comparison
@@ -277,7 +312,11 @@ function _fp_load!(c::_FPCursor, l::Union{NodeForce, NodeMoment})
 end
 # Function barrier: a load's `element` field is abstract, so the inline Float64 `length`
 # is read here, after dispatch on the concrete element type, and is not boxed.
-@noinline _fp_elem!(c::_FPCursor, el) = (_fp_id!(c, el); _fp!(c, el.length::Float64); nothing)
+@noinline function _fp_elem!(c::_FPCursor, el)
+    _fp_id!(c, el); _fp!(c, el.length::Float64)
+    el isa Element && foreach(x -> _fp!(c, x), el.eccentricity)   # Teᵀ q (`_offset_q`)
+    return nothing
+end
 function _fp_load!(c::_FPCursor, l::LineLoad)
     _fp!(c, 3); _fp_elem!(c, l.element)
     v = l.value
