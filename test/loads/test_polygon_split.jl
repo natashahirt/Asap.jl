@@ -41,11 +41,14 @@ end
 function _joist_share(corners, joist_ends)
     joist = _split_beam(joist_ends... , :joist)
     subs = Asap._split_polygon_by_beams(corners, [joist]; tol = 1e-6)
+    # Every piece edge needs a beam under it, or its load would be lost (A-25).
+    n = length(corners)
+    edges = [_split_beam(corners[i]..., corners[mod1(i + 1, n)]..., Symbol(:e, i)) for i in 1:n]
     tls = Asap._shell_to_tributary_loads_with_interior(
-        corners, [joist], [joist], 1.0u"Pa";
+        corners, [edges; joist], [joist], 1.0u"Pa";
         axis = [0.0, 1.0], direction = (0.0, 0.0, -1.0), tol = 1e-4)
-    joist_area = sum(_load_area, tls; init = 0.0)
-    return (subs = subs, joist_area = joist_area)
+    joist_area = sum(_load_area, filter(t -> t.element === joist, tls); init = 0.0)
+    return (subs = subs, joist_area = joist_area, total = sum(_load_area, tls))
 end
 
 @testset "a joist cuts a trapezoid into two simple pieces" begin
@@ -56,6 +59,7 @@ end
     @test sum(_shoelace, cut.subs) ≈ _shoelace(narrow) atol = 1e-6
     @test all(s -> _shoelace(s) > 1.0, cut.subs)
     @test cut.joist_area > 0.2 * _shoelace(narrow)
+    @test cut.total ≈ _shoelace(narrow) atol = 1e-9
 
     grown = _joist_share(wide, (1.0, 2.0, 9.0, 2.0))
     @test grown.joist_area > cut.joist_area
@@ -167,10 +171,12 @@ end
     p = _pieces(_HEX, _B((3.0, 0.0), (4.0, 4.0)))
     @test length(p) == 2
     @test sort(_shoelace.(p)) ≈ [10.0, 14.0] atol = 1e-12
-    # The cut ends mid-way along edge beam e4, which then matches no piece edge:
-    # its load would be lost, so the conversion refuses (A-25 open).
+    # The cut ends mid-way along edge beam e4; e4 carries both piece edges along
+    # it (A-25).
     let (_, edges, _) = _hex_frame(), j = _B((3.0, 0.0), (4.0, 4.0), :vm)
-        @test_throws ArgumentError _tribs(_HEX, [edges; j], [j])
+        tls = _tribs(_HEX, [edges; j], [j])
+        @test _total(tls) ≈ 24.0 atol = 1e-9
+        @test _load_area(_of(tls, edges[4])) > 0
     end
 
     # A beam along the boundary does not split: one edge, two collinear edges, a
@@ -229,31 +235,6 @@ end
     end
 end
 
-# Splits whose pieces have an edge no beam matches end to end would lose that
-# edge's load. Until register A-25 carries such edges, the conversion throws.
-@testset "A-24: splits that would lose load throw" begin
-    _, edges, _ = _hex_frame()
-    # A joist element longer than the panel: the cut (3,0)→(3,4) matches no beam.
-    long = _B((3.0, -2.0), (3.0, 6.0), :long)
-    @test length(_pieces(_HEX, long)) == 2
-    @test_throws ArgumentError _tribs(_HEX, [edges; long], [long])
-
-    # Two single-element joists crossing between nodes on an 8-vertex outline.
-    oct = NTuple{2, Float64}[(0.0, 0.0), (3.0, 0.0), (6.0, 0.0), (6.0, 2.0),
-                             (6.0, 4.0), (3.0, 4.0), (0.0, 4.0), (0.0, 2.0)]
-    n = [Asap.Node([x, y, 0.0]u"m", :free) for (x, y) in oct]
-    sec = Asap.Section(0.005u"m^2", 200e9u"Pa", 77e9u"Pa",
-                       1e-4u"m^4", 5e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
-    oedges = [Asap.Element(n[i], n[mod1(i + 1, 8)], sec, Symbol(:e, i)) for i in 1:8]
-    jv, jh = Asap.Element(n[2], n[6], sec, :jv), Asap.Element(n[8], n[4], sec, :jh)
-    @test length(_pieces(oct, jv, jh)) == 4
-    @test_throws ArgumentError _tribs(oct, [oedges; jv; jh], [jv, jh])
-    # Each joist alone splits cleanly and conserves the load.
-    for j in (jv, jh)
-        @test _total(_tribs(oct, [oedges; j], [j])) ≈ 24.0 atol = 1e-9
-    end
-end
-
 @testset "A-24: splits that work conserve the load" begin
     # Mid-edge to mid-edge on the plain rectangle, vertex to vertex on the 6-vertex
     # outline (the closed form above), two- and one-way.
@@ -292,4 +273,169 @@ end
         @test length(p) == 2
         @test sum(_shoelace, p) ≈ 24.0 atol = 1e-9
     end
+end
+
+# Register A-25: each piece edge's load goes to the beams that lie along it, a
+# beam may cover several collinear piece edges, and an edge may be shared by
+# several beams end to end. A-26: each beam takes its part in its own direction.
+
+"""Load centroid along `t`'s beam, mapped by `f(s)` (exact for linear w and f)."""
+function _centroid(t, f)
+    s, w = t.positions, t._widths_m
+    num, den = 0.0, 0.0
+    for i in 1:(length(s) - 1)
+        h = s[i + 1] - s[i]
+        h == 0 && continue
+        x1, x2 = f(s[i]), f(s[i + 1])
+        den += h * (w[i] + w[i + 1]) / 2
+        num += h * (w[i] * (2x1 + x2) + w[i + 1] * (x1 + 2x2)) / 6
+    end
+    return num / den
+end
+_w(t, s) = (Asap._profile_limit(t.positions, t._widths_m, s, true),
+            Asap._profile_limit(t.positions, t._widths_m, s, false))
+
+@testset "A-25: cuts that end along a beam carry their load" begin
+    _, edges, _ = _hex_frame()
+    # A joist element longer than the panel, (3,-2)→(3,6), 8 m. The cut is
+    # (3,0)→(3,4), y = 8s - 2. Each 3 × 4 bay gives it the straight-skeleton
+    # trapezoid of depth 1.5 m (get_tributary_polygons_isotropic): width 0 at
+    # y = 0, 3 m from y = 1.5 to 2.5, 0 at y = 4; nothing past the panel.
+    long = _B((3.0, -2.0), (3.0, 6.0), :long)
+    tls = _tribs(_HEX, [edges; long], [long])
+    j = _of(tls, long)
+    for (s, ws) in ((0.0, 0.0), (0.125, 0.0), (0.25, 0.0), (0.4375, 3.0), (0.5, 3.0),
+                    (0.5625, 3.0), (0.75, 0.0), (0.9, 0.0), (1.0, 0.0))
+        @test all(isapprox.(_w(j, s), ws; atol = 1e-12))
+    end
+    @test _load_area(j) ≈ 7.5 atol = 1e-12
+    @test _total(tls) ≈ 24.0 atol = 1e-9
+
+    # Two single-element joists crossing between nodes: four 3 × 2 bays. In a
+    # 3 × 2 bay a 2 m side takes a triangle of depth 1 (1 m²) and a 3 m side a
+    # trapezoid of depth 1 with a 1 m ridge (2 m²). The 4 m joist is two 2 m
+    # sides from each side: 4 × 1 = 4 m², peaks of 2 m at y = 1 and 3. The 6 m
+    # joist is two 3 m sides from each side: 4 × 2 = 8 m².
+    oct = NTuple{2, Float64}[(0.0, 0.0), (3.0, 0.0), (6.0, 0.0), (6.0, 2.0),
+                             (6.0, 4.0), (3.0, 4.0), (0.0, 4.0), (0.0, 2.0)]
+    n = [Asap.Node([x, y, 0.0]u"m", :free) for (x, y) in oct]
+    sec = Asap.Section(0.005u"m^2", 200e9u"Pa", 77e9u"Pa",
+                       1e-4u"m^4", 5e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
+    oedges = [Asap.Element(n[i], n[mod1(i + 1, 8)], sec, Symbol(:e, i)) for i in 1:8]
+    jv, jh = Asap.Element(n[2], n[6], sec, :jv), Asap.Element(n[8], n[4], sec, :jh)
+    tls = _tribs(oct, [oedges; jv; jh], [jv, jh])
+    @test _load_area(_of(tls, jv)) ≈ 4.0 atol = 1e-12
+    @test _load_area(_of(tls, jh)) ≈ 8.0 atol = 1e-12
+    for (s, ws) in ((0.0, 0.0), (0.25, 2.0), (0.75, 2.0), (1.0, 0.0))
+        @test all(isapprox.(_w(_of(tls, jv), s), ws; atol = 1e-12))
+    end
+    @test all(isapprox.(_w(_of(tls, jv), 0.5), 0.0; atol = 1e-12))
+    @test [_load_area(_of(tls, e)) for e in oedges] ≈ [2, 2, 1, 1, 2, 2, 1, 1] atol = 1e-12
+    @test _total(tls) ≈ 24.0 atol = 1e-9
+
+    # Vertex to mid-edge: edge beam e4 (6,4)→(3,4) is cut at (4,4) and carries both parts.
+    vm = _B((3.0, 0.0), (4.0, 4.0), :vm)
+    tls = _tribs(_HEX, [edges; vm], [vm])
+    @test _total(tls) ≈ 24.0 atol = 1e-9
+end
+
+@testset "A-25: edge beams in several elements share the edge" begin
+    # Rectangle 6 × 4, bottom side in two elements split at x = 3, no joist. The
+    # bottom trapezoid (depth 2, ridge 2: 8 m²) is width 0 at x = 0, 2 m from
+    # x = 2 to 4, 0 at x = 6; each element takes half, 4 m².
+    n = [Asap.Node([x, y, 0.0]u"m", :free) for (x, y) in _RECT]
+    m3 = Asap.Node([3.0, 0.0, 0.0]u"m", :free)
+    sec = Asap.Section(0.005u"m^2", 200e9u"Pa", 77e9u"Pa",
+                       1e-4u"m^4", 5e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
+    b1, b2 = Asap.Element(n[1], m3, sec, :b1), Asap.Element(m3, n[2], sec, :b2)
+    rest = [Asap.Element(n[i], n[mod1(i + 1, 4)], sec, Symbol(:e, i)) for i in 2:4]
+    tls = _tribs(_RECT, [b1; b2; rest], Asap.FrameElement[])
+    @test _load_area(_of(tls, b1)) ≈ 4.0 atol = 1e-12
+    @test _load_area(_of(tls, b2)) ≈ 4.0 atol = 1e-12
+    @test all(isapprox.(_w(_of(tls, b1), 2 / 3), 2.0; atol = 1e-12))
+    @test _total(tls) ≈ 24.0 atol = 1e-9
+
+    # Meshed outline (collinear vertices every 1 m), each side one element, two
+    # joists from vertex to vertex.
+    meshed = NTuple{2, Float64}[[(x, 0.0) for x in 0.0:1.0:5.0]; [(6.0, y) for y in 0.0:1.0:3.0];
+                                [(x, 4.0) for x in 6.0:-1.0:1.0]; [(0.0, y) for y in 4.0:-1.0:1.0]]
+    j1, j2 = _B((2.0, 0.0), (2.0, 4.0), :j1), _B((4.0, 4.0), (4.0, 0.0), :j2)
+    sides = [_B((0.0, 0.0), (6.0, 0.0), :s1), _B((6.0, 0.0), (6.0, 4.0), :s2),
+             _B((6.0, 4.0), (0.0, 4.0), :s3), _B((0.0, 4.0), (0.0, 0.0), :s4)]
+    for kw in ((;), (; axis = [1.0, 0.0]))
+        tls = _tribs(meshed, [sides; j1; j2], [j1, j2]; kw...)
+        @test _total(tls) ≈ 24.0 atol = 1e-9
+    end
+    # One-way along x: three 2 m strips, each half to its ends: 4 m² per side
+    # strip edge, 8 m² per joist.
+    tls = _tribs(meshed, [sides; j1; j2], [j1, j2]; axis = [1.0, 0.0])
+    @test [_load_area(_of(tls, b)) for b in [sides; j1; j2]] ≈ [0, 4, 0, 4, 8, 8] atol = 1e-9
+end
+
+@testset "A-25: legacy-shaped 8 × 6 bay with a subdivided outline" begin
+    # As the synthesizer builds it: the diaphragm mesh puts vertices every 1 m on
+    # the outline; girders are 2 m elements between joist landings on the long
+    # sides and one element on each short side; joists at x = 2, 4, 6.
+    outline = NTuple{2, Float64}[[(x, 0.0) for x in 0.0:1.0:7.0]; [(8.0, y) for y in 0.0:1.0:5.0];
+                                 [(x, 6.0) for x in 8.0:-1.0:1.0]; [(0.0, y) for y in 6.0:-1.0:1.0]]
+    girders = [[_B((x, 0.0), (x + 2, 0.0), Symbol(:gb, x)) for x in 0.0:2.0:6.0];
+               [_B((x + 2, 6.0), (x, 6.0), Symbol(:gt, x)) for x in 0.0:2.0:6.0];
+               _B((8.0, 0.0), (8.0, 6.0), :gr); _B((0.0, 6.0), (0.0, 0.0), :gl)]
+    joists = [_B((x, 0.0), (x, 6.0), Symbol(:j, x)) for x in (6.0, 4.0, 2.0)]
+    # One-way along x: 2 m strips, half to each end: 6 m² on each short girder,
+    # 12 m² on each joist, nothing on the girders along x.
+    tls = _tribs(outline, [girders; joists], joists; axis = [1.0, 0.0])
+    @test _load_area(_of(tls, girders[end - 1])) ≈ 6.0 atol = 1e-9
+    @test _load_area(_of(tls, girders[end])) ≈ 6.0 atol = 1e-9
+    @test all(j -> isapprox(_load_area(_of(tls, j)), 12.0; atol = 1e-9), joists)
+    @test all(g -> isapprox(_load_area(_of(tls, g)), 0.0; atol = 1e-9), girders[1:8])
+    @test _total(tls) ≈ 48.0 atol = 1e-9
+    @test _total(_tribs(outline, [girders; joists], joists)) ≈ 48.0 atol = 1e-9
+end
+
+@testset "A-26: a reversed beam takes its profile in its own direction" begin
+    # Trapezoid: the bottom profile is not symmetric. Forward and reversed beams
+    # put the load centroid at the same place.
+    trap = NTuple{2, Float64}[(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 6.0)]
+    others = [_B(trap[i], trap[mod1(i + 1, 4)], Symbol(:e, i)) for i in 2:4]
+    fwd, rev = _B((0.0, 0.0), (6.0, 0.0), :f), _B((6.0, 0.0), (0.0, 0.0), :r)
+    cf = _centroid(_of(_tribs(trap, [fwd; others], Asap.FrameElement[]), fwd), s -> 6s)
+    cr = _centroid(_of(_tribs(trap, [rev; others], Asap.FrameElement[]), rev), s -> 6 - 6s)
+    @test cf ≈ cr atol = 1e-12
+    @test !isapprox(cf, 3.0; atol = 1e-3)              # the profile is asymmetric
+
+    # Joist panel: the joist's load centroid in y, forward and reversed, against
+    # the two pieces' own tributaries taken in each piece edge's direction.
+    pan = NTuple{2, Float64}[(0.0, 0.0), (3.0, 0.0), (6.0, 0.0), (6.0, 3.0), (3.0, 4.5), (0.0, 6.0)]
+    num, den = 0.0, 0.0
+    for piece in (pan[[1, 2, 5, 6]], pan[[2, 3, 4, 5]])
+        for t in Asap.get_tributary_polygons([Asap.Point(p[1] * u"m", p[2] * u"m") for p in piece])
+            P, Q = piece[t.local_edge_idx], piece[mod1(t.local_edge_idx + 1, 4)]
+            (P[1] == 3.0 && Q[1] == 3.0) || continue
+            s, w = t.profile_s, t.profile_w
+            for k in 1:(length(s) - 1)
+                h = s[k + 1] - s[k]
+                y1, y2 = P[2] + s[k] * (Q[2] - P[2]), P[2] + s[k + 1] * (Q[2] - P[2])
+                den += h * (w[k] + w[k + 1]) / 2
+                num += h * (w[k] * (2y1 + y2) + w[k + 1] * (y1 + 2y2)) / 6
+            end
+        end
+    end
+    ref = num / den
+    es = [_B(pan[i], pan[mod1(i + 1, 6)], Symbol(:e, i)) for i in 1:6]
+    for (j, f) in ((_B((3.0, 0.0), (3.0, 4.5), :jf), s -> 4.5s), (_B((3.0, 4.5), (3.0, 0.0), :jr), s -> 4.5 - 4.5s))
+        tls = _tribs(pan, [es; j], [j])
+        @test _centroid(_of(tls, j), f) ≈ ref atol = 1e-12
+        @test _total(tls) ≈ 27.0 atol = 1e-9
+    end
+    @test ref ≈ 2.2460 atol = 1e-4
+end
+
+@testset "A-25: an edge with no beam under part of it throws" begin
+    # Bottom side covered only from x = 0 to 3.
+    part = [_B((0.0, 0.0), (3.0, 0.0), :half); [_B(_RECT[i], _RECT[mod1(i + 1, 4)], Symbol(:e, i)) for i in 2:4]]
+    @test_throws ArgumentError _tribs(_RECT, part, Asap.FrameElement[])
+    # Two beams over the same edge would count its load twice.
+    both = [_B(_RECT[i], _RECT[mod1(i + 1, 4)], Symbol(:e, i)) for i in 1:4]
+    @test_throws ArgumentError _tribs(_RECT, [both; _B((6.0, 0.0), (0.0, 0.0), :dup)], Asap.FrameElement[])
 end
