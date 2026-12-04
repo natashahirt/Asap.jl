@@ -100,9 +100,10 @@ function solve_pdelta!(model::FrameModel;
     
     converged = false
     iter = 0
-    # From here on the reactions are P-Δ ones, which `post_process!` writes from S alone,
-    # without K_G·u (Register A-41(f)); `check_equilibrium` refuses them, also when an
-    # iteration throws partway.
+    # From here on the reactions are P-Δ ones: `post_process!` writes them with the K_G
+    # of each solve (A-40, Register A-41(f)), so they balance the loads in the deformed
+    # configuration. `check_equilibrium` takes moments about undeformed positions and
+    # refuses them, also when an iteration throws partway.
     model._reactions_from = :pdelta
     
     for i in 1:max_iter
@@ -122,7 +123,8 @@ function solve_pdelta!(model::FrameModel;
         model.u[idx] = U
         
         # Post-process to get new internal forces
-        post_process!(model)
+        # Reactions with the K_G of this solve: equilibrium in the deformed configuration.
+        post_process!(model; geometric_stiffness = Kg)
         model._reactions_from = :pdelta
         
         # Check convergence
@@ -188,9 +190,10 @@ function solve_pdelta!(model::Model;
     
     converged = false
     iter = 0
-    # From here on the reactions are P-Δ ones, which `post_process!` writes from S alone,
-    # without K_G·u (Register A-41(f)); `check_equilibrium` refuses them, also when an
-    # iteration throws partway.
+    # From here on the reactions are P-Δ ones: `post_process!` writes them with the K_G
+    # of each solve (A-40, Register A-41(f)), so they balance the loads in the deformed
+    # configuration. `check_equilibrium` takes moments about undeformed positions and
+    # refuses them, also when an iteration throws partway.
     model._reactions_from = :pdelta
     
     for i in 1:max_iter
@@ -204,7 +207,8 @@ function solve_pdelta!(model::Model;
         model.u = zeros(model.nDOFs)
         model.u[idx] = U
         
-        post_process!(model)
+        # Reactions with the K_G of this solve: equilibrium in the deformed configuration.
+        post_process!(model; geometric_stiffness = Kg)
         model._reactions_from = :pdelta
         
         du = model.u - u_prev

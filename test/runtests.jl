@@ -27,6 +27,7 @@ include("test_helpers.jl")
         include("elements/test_with_releases.jl")
         include("element_stiffness/test_released_stiffness.jl")
         include("rigidlink/test_rigidlink.jl")
+        include("rigidlink/test_rigidlink_reactions.jl")
         
         # Shell elements
         include("elements/shell/test_shell_tri3.jl")

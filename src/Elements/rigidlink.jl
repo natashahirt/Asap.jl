@@ -178,7 +178,9 @@ Steps:
    on the retained free DOFs (all free DOFs minus the tied slave DOFs).
 4. Back-substitute the slave displacements via `u = G · u_retained`.
 5. Post-process using the *full* `S` and the recovered *full* `u`, so element
-   forces and reactions reflect the true physical (constrained) state.
+   forces reflect the true physical (constrained) state. Reactions are
+   `(Gᵀ (S u − F))` at the restrained DOFs, which includes the force a tied
+   slave carries back to a supported master (see `reactions!`).
 
 Only free slave DOFs are tied; released DOFs (`release[i] == true`) remain as
 ordinary free DOFs in the reduced system.
@@ -235,7 +237,8 @@ function solve!(model::AbstractModel, links::AbstractVector{RigidLink};
     # next value-only re-solve; the lifecycle (`update!`/`process!`) invalidates
     # it when `S` changes.
 
-    post_process!(model; targets = postprocess)
+    # Reactions take the link force through Gᵀ (register A-40; see `_restrained_rows!`).
+    post_process!(model; targets = postprocess, G = G)
     return model
 end
 

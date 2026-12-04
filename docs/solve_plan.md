@@ -534,7 +534,7 @@ lateral, L-7; `fact_II` becomes a `StiffnessFactor`), `condense_floor`'s factor 
 | `drift_participation`, `linear_response` (`drift_participation.jl`) | core methods take a `StiffnessFactor`; the keyword forms `(model, V; links)` become adapters in `legacy_writer.jl` using the writer slot (S9) | 1c |
 | sensitivities | explicit factor and `u` (§2.6) | 1c |
 | `build_condensation` | `K_II` from `_factor_stiffness(…; hold)` | 1c |
-| `solve_pdelta!` (`pdelta.jl:114, 193`) | `factor_stiffness(model; geometric_stiffness = Kg)` once, `refactor!` per iteration (Q7 decided); its writer reactions add `(Kg·u)[fixed]` (Q13 decided). Both named result changes | 1d |
+| `solve_pdelta!` (`pdelta.jl:114, 193`) | `factor_stiffness(model; geometric_stiffness = Kg)` once, `refactor!` per iteration (Q7 decided); its writer reactions already add `(Kg·u)[fixed]`: done by A-40 (Register A-41(f); Q13), so 1d moves only the solve onto the factor; the named result change is the P-Δ displacements | 1d |
 | `populate_load!(model, ::AreaLoad)`, the split cache (`tributary_conversion.jl:174-208`), `_push_member_loads!`/`get_elemental_loads` (`elemental_load_index.jl:25-41`), `frame_loads_by_element` (`displacements.jl:630`), `sensitivity.jl:528-531`, `setproperty!(::AreaLoad)` (`loads.jl:287-294`), `release_copy.jl:73` | per 3b (§7): splits built under the geometry record; cache fields and pressure sync deleted | 3b |
 | `create_F` | deleted after its legacy callers move (§5.3) | 3 |
 | `load_envelopes` | deleted | 3 |
@@ -601,7 +601,7 @@ piece (entries by function, since line numbers move).
 | `Asap._get_factorization`: `flat_plate/analysis/fea/load_cases.jl:362`; `bench_asap_fea_slab.jl:78`; `diag_not_spd.jl:186` (an `@eval` override) | 3 | `Asap._writer_factor!(model)` then `Asap.solve(f, x)`; the override runner is retired | 1b |
 | `_N_FACTORIZATIONS` | 27 lines, 12 runner files | `:factor` log events | 1c |
 | `drift_participation`/`linear_response` keyword forms: `drift_governor.jl:202, 242`, `selfweight_coupling.jl:263`, `size_struts.jl:328`; tests and 2 runners | 4 library files, 18 lines in all | adapters, unchanged | 1c |
-| `Asap.create_F`: `foundations/demands.jl:80` (with `:81`, the A-40 formula), `test_foundation_service_reactions.jl:40`, `diag_beam_deflection.jl:150, 157` | 4 lines, 3 files | `_service_reactions` (already moved to the A-40 formula on the A-40 branch) computes reactions through `recovery_map` reaction rows on `Asap._writer_factor!(model, links)`; the runner uses `load_matrix` | 3 |
+| `Asap.create_F`: `foundations/demands.jl:80` (with `:81`, the A-40 formula), `test_foundation_service_reactions.jl:40`, `diag_beam_deflection.jl:150, 157` | 4 lines, 3 files | `_service_reactions` (already moved to the A-40 formula on the A-40 branch) computes reactions through `recovery_map` reaction rows on `Asap._writer_factor!(model, links)`; `Asap.reactions` (added by A-40 for this one caller) is then deleted; the runner uses `load_matrix` | 3 |
 | `build_condensation`/`solve_condensed` | 3 library files + 1 runner | unchanged API (L-7) | 1c |
 | `post_process!` 7 lines/6 files; `ElementInternalForces` 14/9; `node.displacement` 45 lines | | unchanged | — |
 | Beam-distributed AreaLoads built by legacy (`load_routing.jl:660`) | constructor unchanged | unchanged | 3b |
@@ -693,9 +693,10 @@ Each must be able to fail; each piece shows its planted mutation failing.
   unchanged pattern logs `:refactor` and solves to a fresh factor's result; a new pattern
   logs `:factor`; `K_G` on/off mismatch throws; a non-empty `hold` factor is refused by the
   demand path; an unprocessed model is refused by `factor_stiffness`.
-- **T6 snapshot** (baseline: the A-40- and A-41(d)-fixed head): identical (bitwise where the
+- **T6 snapshot** (baseline: the A-40- and A-41(d)-fixed head, whose P-Δ reactions include `(Kg·u)[fixed]`): identical (bitwise where the
   operations are today's) except the named result changes, each listed with its cause:
-  P-Δ displacements on the factor and P-Δ reactions now including `(Kg·u)[fixed]` (1d),
+  P-Δ displacements on the factor (1d; P-Δ reactions already include `(Kg·u)[fixed]` in
+  the baseline, done by A-40, Register A-41(f), so they change only through the displacements),
   any T2-ends finding (2), AreaLoad splits built per assembly (3b, expected bitwise). `snapshot.jl:520-521, 623, 771-785` switch to the
   adapter or new calls without changing what is recorded.
 - **T7 legacy**: the 94-file comparison and the Asap-touching legacy suites identical
@@ -711,7 +712,7 @@ Each must be able to fail; each piece shows its planted mutation failing.
 | 1a | `StiffnessFactor`, `factor_stiffness`, `refactor!`, `_factor_ladder`, `_stiffness_generation` bumped in the S/DOF writers; model cache fields replaced; internal callers moved. Caller caches untouched. | T5, T6 bitwise, T7, T8 |
 | 1b | One solve path: `load_matrix`, `solve`, `full_displacements`, `legacy_writer.jl` (writer, adapters, slot, allow-list grep); `linear_static.jl`, `_solve_static!`, `load_case_solves.jl` deleted; caller caches deleted and legacy moved (S11); T1 measurement | T1, T5, T6, T7, T8 |
 | 1c | drift/linear-response, sensitivities, condensation on the factor; `_N_FACTORIZATIONS`, `factorize!`, `clear_factorization!` deleted | T6, derivative and drift tests, T8 |
-| 1d | P-Δ on the factor; P-Δ reactions include `Kg·u` | T2 P-Δ fixture, T6 (P-Δ named), T8 |
+| 1d | P-Δ on the factor (P-Δ reactions including `Kg·u`: done by A-40, Register A-41(f)) | T2 P-Δ fixture, T6 (P-Δ named), T8 |
 | 2 | Kernels: one sampled-force (with torsion), deflection, shell, reactions kernel each, merging every copy in §1 (`unodal` takes `u_e`); explicit scratch; end-force kernel kept internal | T2-ends, T6, T7 |
 | 3 | `RecoveryMap` for `:u`, `:reaction`, `:spring_force`, force and deflection rows; `create_F` and `load_envelopes` deleted (A-19); legacy `create_F` callers moved | T2, T3, T4, T7, T8 |
 | 3b | Tributary split object; beam-distributed AreaLoads in a basis; re-entrant corner fold unchanged (A-42) (below) | below |
@@ -814,7 +815,7 @@ A-17 (per-cell basis through `load_matrix`/`solve`) and A-18 follow.
   `TributarySplit`, piece 3b, right after frame R; closes A-38 except direct reads of
   result fields after a move (§2.3).
 - Q13: reaction rows of a `K_G` factor include `(Gᵀ K_G G)[d, dofs]`; the writer's
-  P-Δ reactions change accordingly (named in T6).
+  P-Δ reactions already do (done by A-40, Register A-41(f); in the T6 baseline).
 - Q14: order A-8/A-9 before A-10/A-13; A-12 may run in parallel.
 - Q15: torsion row `T = −f̃₄` (zero by construction for `FixedFree`, `FreeFixed`,
   `FreeFree`; closed-form tip-torque fixture in T2) and `:spring_force = −k·u` (force

@@ -371,9 +371,9 @@ end
         solve!(model, [RigidLink(a, b)])
         @test (check_equilibrium(model); true)
 
-        # Master a support: the reactions written by `solve!(model, links)` miss the force
-        # the link carries into the supported master (`reactions!` reads the unreduced S
-        # at the fixed DOFs). Found by this check; a defect, recorded in Register A-11.
+        # Master a support: the reactions written by `solve!(model, links)` include the force
+        # the link carries into the supported master, (Gᵀ(S·u − F)) at the fixed DOFs.
+        # Found by this check (Register A-11, broken until then); fixed by A-40.
         a = Node([0.0, 0.0, 0.0], :fixed)
         b = Node([0.0, 0.0, 0.5], :free)
         c = Node([4.0, 0.0, 0.5], :fixed)
@@ -381,7 +381,7 @@ end
         model = Model([a, b, c], els,
             Asap.AbstractLoad[NodeForce(b, [1.0e3, 2.0e3, -5.0e3]), LineLoad(els[1], [0.0, 0.0, -1.0e3])])
         solve!(model, [RigidLink(a, b)])
-        @test_broken (check_equilibrium(model); true)
+        @test (check_equilibrium(model); true)
     end
 
     @testset "EquilibriumError message names the residuals" begin

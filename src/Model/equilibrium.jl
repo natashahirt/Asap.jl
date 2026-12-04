@@ -318,10 +318,16 @@ force_scale, moment_scale, rtol)` (m, N, N·m) when it holds; throws
 
 Refused with an `ArgumentError` (never skipped): an unprocessed model; reactions not
 written by a linear solve (`model._reactions_from`, set by `post_process!` and by the
-P-Δ solve: after a P-Δ solve, whose reactions omit K_G·u (Register A-41(f)), or a solve
-with `postprocess` other than `:all` or `:nodes`); any load type not listed above; a
+P-Δ solve: after a P-Δ solve, or a solve with `postprocess` other than `:all` or
+`:nodes`); any load type not listed above; a
 beam-distributed `AreaLoad` without a current assembled split; an element load on an
 eccentric element (Register A-41(d)) or on anything but an `Element`.
+
+A P-Δ solve's reactions include the geometric-stiffness term K_G·u (Register A-41(f),
+fixed by A-40): they balance the loads in the deformed configuration, up to the
+linearisation of K_G (on the snapshot portal frame ΣF ≈ 1e-10 N and the moment residual
+about the deformed positions ≈ 141 N·m, from 2533 N·m before A-40). This check sums
+moments about the undeformed positions, which leaves out P·Δ, so it refuses them.
 
 # What it cannot see
 The check is necessary, not sufficient. A defect that is itself self-equilibrated is
@@ -346,9 +352,10 @@ function check_equilibrium(model::AbstractModel; rtol::Float64 = 1e-8)
         "check_equilibrium: the $(nameof(typeof(model))) is not processed or solved."))
     kind = model._reactions_from
     kind === :pdelta && throw(ArgumentError(
-        "check_equilibrium: the $(nameof(typeof(model)))'s reactions come from a P-Δ solve, " *
-        "which writes them from S·u without K_G·u (Register A-41(f)); the check applies to " *
-        "a linear static solve."))
+        "check_equilibrium: the $(nameof(typeof(model)))'s reactions come from a P-Δ solve. " *
+        "They include K_G·u (Register A-41(f), A-40) and balance the loads in the deformed " *
+        "configuration, to the linearisation of K_G; this check takes moments about the " *
+        "undeformed positions, so it applies to a linear static solve only."))
     kind === :linear || throw(ArgumentError(
         "check_equilibrium: the $(nameof(typeof(model)))'s reactions were not written by " *
         "its last solve (post-processing other than :all or :nodes, or not solved)."))

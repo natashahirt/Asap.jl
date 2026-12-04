@@ -167,4 +167,29 @@ using Unitful
         @test amp > 1.0
         @test amp < 10.0  # Reasonable range
     end
+
+    # Reactions after P-Δ include the geometric-stiffness term K_G[d,:]·u (user,
+    # 4 Dec 2026): the reactions balance the loads in the deformed configuration.
+    # Cantilever, height L, top load (V, 0, −P). Moments about the base with the top
+    # moved by Δx: M_y = V·L + P·Δx, so the base reaction is −(V·L + P·Δx). The
+    # first-order reaction −V·L leaves out P·Δx (~6 % here).
+    @testset "Reactions include K_G (frame and unified model)" begin
+        sec = Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1e-5)
+        L = 4.0; P = 200e3; V = 5e3
+        for M in (FrameModel, Model)
+            n = [Node([0.0, 0.0, 0.0], :fixed), Node([0.0, 0.0, L / 2], :free),
+                 Node([0.0, 0.0, L], :free)]
+            m = M(n, [Element(n[1], n[2], sec), Element(n[2], n[3], sec)],
+                  [NodeForce(n[3], [V, 0.0, -P])])
+            res = solve_pdelta!(m; max_iter = 50, tol = 1e-12)
+            @test res.converged
+            dx = m.u[n[3].globalID[1]]
+            @test dx > 0
+            r = m.reactions[n[1].globalID]
+            @test isapprox(r[5], -(V * L + P * dx); rtol = 1e-10)
+            @test !isapprox(r[5], -V * L; rtol = 1e-3)
+            @test isapprox(r[1], -V; rtol = 1e-10)
+            @test isapprox(r[3], P; rtol = 1e-10)
+        end
+    end
 end
