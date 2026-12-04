@@ -61,8 +61,23 @@ Unitful.@refunit kgCO2e "kgCO₂e" KgCO2e 𝐗 false
 # Physical Constants
 # =============================================================================
 
-"""Standard gravity acceleration."""
-const GRAVITY = 9.80665u"m/s^2"
+"""Standard gravity, m/s², as a plain number: the one value of g in Asap."""
+const _STANDARD_GRAVITY = 9.80665
+
+"""Standard gravity as a `Unitful` quantity (legacy vocabulary; it leaves the core with the
+units vocabulary in A-7 step 5)."""
+const GRAVITY = _STANDARD_GRAVITY * u"m/s^2"
+
+"""
+    _si_number(x, what, unit) -> Float64
+
+A keyword or seed value, which must be a plain number in SI (`unit` names it). Keywords
+and seeds take SI numbers only: a `Unitful` quantity is refused, never stripped here
+(convert it at the call site, naming the unit).
+"""
+_si_number(x::Real, what, unit) = Float64(x)
+_si_number(x, what, unit) = throw(ArgumentError(
+    "$what takes a plain number in $unit (SI); got $(repr(x)). Convert at the call site, naming the unit."))
 
 
 # =============================================================================

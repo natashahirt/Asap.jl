@@ -422,7 +422,7 @@ function SelfWeight(
     ρ = first_shell.ρ          # kg/m³ (Float64)
     
     # Compute self-weight pressure: p = ρ * t * g
-    g_val = _kw_si(g, Val(:m_per_s2))
+    g_val = _si_number(g, "SelfWeight `g`", "m/s^2")
     pressure = ρ * t * g_val  # (kg/m³) * m * (m/s²) = kg/(m·s²) = Pa
     
     load = AreaLoad(shells, pressure; direction=(0.0, 0.0, -1.0), id=id)

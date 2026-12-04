@@ -153,22 +153,20 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         @test_throws ArgumentError displacement_tangent(m5, [ParameterSeed(frames = [el5 => (; Ay = 1.0)])])
     end
 
-    @testset "seed units: plain SI, or Quantities converted once (AsapUnitfulExt)" begin
+    @testset "seed units: plain SI numbers only; a Quantity is refused (A-7 step 3)" begin
         model, tip, el = _tg_cantilever(3.0, 200e9)
-        # A plain number is SI (A-7 step 3); a Quantity of the SI unit gives the same seed.
-        @test ParameterSeed(frames = [el => (; E = 1.0)]).frames == ParameterSeed(frames = [el => (; E = 1.0u"Pa")]).frames
-        @test ParameterSeed(nodes = [tip => (1.0, 0.0, 0.0)]).nodes == ParameterSeed(nodes = [tip => (1.0, 0.0, 0.0) .* u"m"]).nodes
-        # Wrong dimensions throw (DimensionError from the extension's ustrip; ArgumentError
-        # before A-7 step 3); a dimensional factor (dα/dp is dimensionless) throws.
-        @test_throws Unitful.DimensionError ParameterSeed(frames = [el => (; E = 1.0u"m")])
-        @test_throws Unitful.DimensionError ParameterSeed(frames = [el => (; Ix = 1.0u"m^2")])
-        @test_throws Unitful.DimensionError ParameterSeed(nodes = [tip => (1.0, 0.0, 0.0) .* u"Pa"])
+        # Seeds take plain numbers in SI. A Quantity is refused, never stripped, whatever
+        # its dimension; a dimensional factor (dα/dp is dimensionless) throws too.
+        @test_throws ArgumentError ParameterSeed(frames = [el => (; E = 1.0u"Pa")])
+        @test_throws ArgumentError ParameterSeed(frames = [el => (; Ix = 1.0u"m^2")])
+        @test_throws ArgumentError ParameterSeed(nodes = [tip => (1.0, 0.0, 0.0) .* u"m"])
         @test_throws ArgumentError ParameterSeed(factor = 1.0u"m")
-        # Other units convert to SI: 1 MPa = 1e6 Pa, 1 mm = 1e-3 m (the result is linear in the seed).
-        du = displacement_tangent(model, [ParameterSeed(frames = [el => (; E = 1.0u"Pa")]),
-                                          ParameterSeed(frames = [el => (; E = 1.0u"MPa")]),
-                                          ParameterSeed(nodes = [tip => (1.0, 0.0, 0.0) .* u"m"]),
-                                          ParameterSeed(nodes = [tip => (1.0, 0.0, 0.0) .* u"mm"])])
+        # Other units convert at the call site, naming the SI unit: 1 MPa = 1e6 Pa,
+        # 1 mm = 1e-3 m (the result is linear in the seed).
+        du = displacement_tangent(model, [ParameterSeed(frames = [el => (; E = 1.0)]),   # Pa
+                                          ParameterSeed(frames = [el => (; E = ustrip(u"Pa", 1.0u"MPa"))]),
+                                          ParameterSeed(nodes = [tip => (1.0, 0.0, 0.0)]),   # m
+                                          ParameterSeed(nodes = [tip => ustrip.(u"m", (1.0, 0.0, 0.0) .* u"mm")])])
         @test isapprox(du[:, 2], 1e6 .* du[:, 1]; rtol = 1e-12)
         @test isapprox(du[:, 4], 1e-3 .* du[:, 3]; rtol = 1e-12)
     end

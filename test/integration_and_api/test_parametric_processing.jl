@@ -22,7 +22,7 @@ function _parametric_fixture(
     host_a = Element(
         nodes[1], nodes[2], _PP_SECTION, :host_a;
         release=host_release,
-        eccentricity=(0.1u"m", 0.2u"m", 0.03u"m", 0.04u"m"),
+        eccentricity=(0.1, 0.2, 0.03, 0.04),   # m
     )
     host_b = Element(nodes[3], nodes[4], _PP_SECTION, :host_b)
     host_a.Ψ = 0.17
@@ -121,7 +121,7 @@ _frames(model::Model) = model.frame_elements
         @testset "$(nameof(model_type)) repeat processing and springs" begin
             fixture = _parametric_fixture(model_type)
             process!(fixture.model)
-            spring = Spring(fixture.nodes[2]; kx=1.0e6u"N/m", id=:endpoint_spring)
+            spring = Spring(fixture.nodes[2], [1.0e6u"N/m", 0.0u"N/m", 0.0u"N/m"], :endpoint_spring)
             add_springs!(fixture.model, spring)
             stiffness_with_spring = copy(fixture.model.S)
             add_springs!(fixture.model, spring)
@@ -168,7 +168,7 @@ _frames(model::Model) = model.frame_elements
             node for node in fixture.model.nodes
             if node.id === :parametric && isapprox(node.position[2], 0.0)
         ])
-        add_springs!(fixture.model, Spring(generated; kz=1.0e6u"N/m"))
+        add_springs!(fixture.model, Spring(generated, [0.0u"N/m", 0.0u"N/m", 1.0e6u"N/m"]))
         nodes_before = copy(fixture.model.nodes)
         elements_before = copy(fixture.model.elements)
         @test_throws ArgumentError process!(fixture.model)

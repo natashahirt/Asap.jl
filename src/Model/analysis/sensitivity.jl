@@ -45,9 +45,9 @@ methods).
 
 const _FRAME_SEED_KEYS = (:E, :G, :A, :Ix, :Iy, :J, :Ay, :Az)
 const _SHELL_SEED_KEYS = (:thickness, :E)
-# SI unit of each seed key (`_kw_si`).
-const _FRAME_SEED_UNITS = (Val(:Pa), Val(:Pa), Val(:m2), Val(:m4), Val(:m4), Val(:m4), Val(:m2), Val(:m2))
-const _SHELL_SEED_UNITS = (Val(:m), Val(:Pa))
+# SI unit of each seed key (seeds are plain numbers in these units).
+const _FRAME_SEED_UNITS = ("Pa", "Pa", "m^2", "m^4", "m^4", "m^4", "m^2", "m^2")
+const _SHELL_SEED_UNITS = ("m", "Pa")
 
 """
     ParameterSeed(; nodes = (), frames = (), shells = (), loads = (), factor = 0.0)
@@ -56,9 +56,9 @@ One design parameter p, given as the derivative of the model inputs with respect
 p at the current design (a direction in input space). Each seed is d(input)/dp in the
 input's own SI unit (m, m², m⁴, Pa, N, N·m, N/m, m/s²), so p is treated as
 dimensionless and every returned derivative is per unit of p. (To differentiate with
-respect to E in Pa, seed `E = 1.0`: the result is per Pa.) With `Unitful` loaded, a
-seed component may be a quantity instead; `AsapUnitfulExt` converts it to SI once
-(`_kw_si`), and a quantity of the wrong dimension throws a `DimensionError`.
+respect to E in Pa, seed `E = 1.0`: the result is per Pa.) Seed components are plain
+numbers in SI only: a `Unitful` quantity throws an `ArgumentError` (convert it at the
+call site, naming the unit, e.g. `ustrip(u"Pa", 1u"GPa")`).
 
 - `nodes`: `node => (dx, dy, dz)`, d(position)/dp, lengths (m). A node moved by several
   elements moves once: list it once.
@@ -95,7 +95,7 @@ function ParameterSeed(; nodes = (), frames = (), shells = (), loads = (), facto
     for pr in nodes
         v = pr.second
         length(v) == 3 || throw(ArgumentError("ParameterSeed: a node seed needs 3 components (dx, dy, dz); got $(length(v))."))
-        push!(ns, (pr.first, ntuple(c -> _kw_si(v[c], Val(:m)), 3)))
+        push!(ns, (pr.first, ntuple(c -> _si_number(v[c], "ParameterSeed node seed", "m"), 3)))
     end
     fs = Tuple{Element, NTuple{8, Float64}}[]
     for pr in frames
@@ -124,28 +124,27 @@ function ParameterSeed(; nodes = (), frames = (), shells = (), loads = (), facto
 end
 
 # Magnitude seed of each load type: (SI unit, number of components).
-_load_seed_spec(::NodeForce) = (Val(:N), 3)
-_load_seed_spec(::NodeMoment) = (Val(:Nm), 3)
-_load_seed_spec(::PointLoad) = (Val(:N), 3)
-_load_seed_spec(::LineLoad) = (Val(:N_per_m), 3)
-_load_seed_spec(::GravityLoad) = (Val(:m_per_s2), 1)
-_load_seed_spec(::TributaryLoad) = (Val(:Pa), 1)
-_load_seed_spec(::AreaLoad) = (Val(:Pa), 1)
+_load_seed_spec(::NodeForce) = ("N", 3)
+_load_seed_spec(::NodeMoment) = ("N*m", 3)
+_load_seed_spec(::PointLoad) = ("N", 3)
+_load_seed_spec(::LineLoad) = ("N/m", 3)
+_load_seed_spec(::GravityLoad) = ("m/s^2", 1)
+_load_seed_spec(::TributaryLoad) = ("Pa", 1)
+_load_seed_spec(::AreaLoad) = ("Pa", 1)
 _load_seed_spec(load::AbstractLoad) = throw(ArgumentError(
     "ParameterSeed: magnitude seeds are not implemented for a $(nameof(typeof(load)))."))
 
 function _load_seed(load::AbstractLoad, v)
     unit, n = _load_seed_spec(load)
-    U = typeof(unit).parameters[1]   # the unit's name, for the messages
     what = "$(nameof(typeof(load))) magnitude"
     if n == 1
         (v isa AbstractVector || v isa Tuple) && throw(ArgumentError(
-            "ParameterSeed: the $what seed is one value (in $U); got $v."))
-        return (_kw_si(v, unit), 0.0, 0.0)
+            "ParameterSeed: the $what seed is one value (in $unit); got $v."))
+        return (_si_number(v, "ParameterSeed $what seed", unit), 0.0, 0.0)
     end
     (v isa Union{AbstractVector, Tuple} && length(v) == 3) || throw(ArgumentError(
-        "ParameterSeed: the $what seed needs 3 components (in $U); got $v."))
-    return ntuple(c -> _kw_si(v[c], unit), 3)
+        "ParameterSeed: the $what seed needs 3 components (in $unit); got $v."))
+    return ntuple(c -> _si_number(v[c], "ParameterSeed $what seed", unit), 3)
 end
 
 function _named_seed(nt::NamedTuple, keys_ok::NTuple{N, Symbol}, units, what) where {N}
@@ -153,7 +152,7 @@ function _named_seed(nt::NamedTuple, keys_ok::NTuple{N, Symbol}, units, what) wh
         k in keys_ok || throw(ArgumentError(
             "ParameterSeed: unknown $what seed key :$k; allowed keys are $(keys_ok)."))
     end
-    return ntuple(i -> haskey(nt, keys_ok[i]) ? _kw_si(nt[keys_ok[i]], units[i]) : 0.0, N)
+    return ntuple(i -> haskey(nt, keys_ok[i]) ? _si_number(nt[keys_ok[i]], "ParameterSeed $what seed :$(keys_ok[i])", units[i]) : 0.0, N)
 end
 
 # -----------------------------------------------------------------------------

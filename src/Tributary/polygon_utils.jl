@@ -7,7 +7,7 @@
 # =============================================================================
 
 import Meshes
-using Unitful: ustrip
+using Unitful: ustrip, @u_str
 
 """
     is_convex_polygon(vertices) -> Bool
@@ -86,13 +86,13 @@ _poly_get_y(p::AbstractVector) = Float64(p[2])
 _poly_get_x(p) = Float64(p.x)
 _poly_get_y(p) = Float64(p.y)
 
-# Meshes.Point - extract via coords
+# Meshes.Point - extract via coords, in m
 function _poly_get_x(p::Meshes.Point)
     c = Meshes.coords(p)
-    Float64(ustrip(c.x))
+    Float64(ustrip(u"m", c.x))
 end
 
 function _poly_get_y(p::Meshes.Point)
     c = Meshes.coords(p)
-    Float64(ustrip(c.y))
+    Float64(ustrip(u"m", c.y))
 end

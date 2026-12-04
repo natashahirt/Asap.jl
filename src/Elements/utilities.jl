@@ -96,9 +96,9 @@ function _frame_geometry(xs::AbstractVector, xe::AbstractVector, Ψ)
     return norm(d), LCS, _frame_Λ(LCS[1], Ψ)
 end
 
-"""Eccentricity tuple `(e_start_f1, e_end_f1, e_f2, e_f3)` in m: plain numbers are m,
-`Unitful` lengths are converted once (`_kw_si`, `AsapUnitfulExt`)."""
-_eccentricity_m(ecc) = ntuple(i -> _kw_si(ecc[i], Val(:m)), 4)
+"""Eccentricity tuple `(e_start_f1, e_end_f1, e_f2, e_f3)`: plain numbers in m only; a
+`Unitful` length throws an `ArgumentError` (convert at the call site)."""
+_eccentricity_m(ecc) = ntuple(i -> _si_number(ecc[i], "Element `eccentricity`", "m"), 4)
 
 # A unit local y this close to horizontal has no up/down sense. A truly
 # vertical member lands here; a member with a real tilt does not.

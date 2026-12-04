@@ -12,6 +12,7 @@ Unitful.register(Asap)
     # =========================================================================
     include("units/test_units.jl")
     include("units/test_unitful_ext.jl")
+    include("test_no_bare_ustrip.jl")
     # Core functionality
     include("core.jl")
     

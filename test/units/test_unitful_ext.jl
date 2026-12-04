@@ -35,9 +35,10 @@
         @test s.ρ ≈ 490 * pcf rtol = rtol
         @test s.Ay ≈ 5 * inch^2 rtol = rtol
         @test s.Az ≈ 3 * inch^2 rtol = rtol
-        # A plain shear area is in m² (pre-A-7 behaviour); the defaults are Inf and 1 kg/m³.
-        q = Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4"; Ay = 0.003)
-        @test q.Ay == 0.003 && q.Az == Inf && q.ρ == 1.0
+        # The defaults are Inf (shear-rigid) and 1 kg/m³.
+        q = Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4"; Ay = 3000.0u"mm^2")
+        @test q.Ay ≈ 0.003 rtol = rtol
+        @test q.Az == Inf && q.ρ == 1.0
     end
 
     @testset "Material, Section(mat, …), TrussSection, ShellSection" begin
@@ -134,23 +135,21 @@
         av = AreaLoad([shell], [0.0, 0.0, -100.0]u"psf")
         @test av.pressure ≈ 100 * psf rtol = rtol
         @test av.direction == (0.0, 0.0, -1.0)
-        sw = SelfWeight([shell]; g = 32.174u"ft/s^2")
+        sw = SelfWeight([shell]; g = ustrip(u"m/s^2", 32.174u"ft/s^2"))
         @test sw._selfweight_g ≈ 32.174 * ft rtol = rtol
         @test sw.pressure ≈ 2400.0 * 0.2 * 32.174 * ft rtol = rtol
-        @test SelfWeight([shell]).pressure == SelfWeight([shell]; g = 9.80665u"m/s^2").pressure
+        @test SelfWeight([shell]).pressure == SelfWeight([shell]; g = 9.80665).pressure   # m/s²
         # the plain-Real core constructors agree with the SI Quantity ones
         @test LineLoad(el, [0.0, 0.0, -2000.0]).value == LineLoad(el, [0.0, 0.0, -2.0]u"kN/m").value
         @test TributaryLoad(el, [0.0, 1.0], [1.5, 2.0], 5000.0).widths ==
               TributaryLoad(el, [0.0, 1.0], [1.5u"m", 2.0u"m"], 5.0u"kPa").widths
     end
 
-    @testset "Element eccentricity, Spring, ShellTri3, ShellMaterial, DiaphragmSection" begin
-        e = Element(n1, n2, el.section; eccentricity = (2.0u"inch", 0.0u"m", 1.0u"ft", 0.05))
+    @testset "Element eccentricity (SI), Spring, ShellTri3, ShellMaterial, DiaphragmSection" begin
+        e = Element(n1, n2, el.section; eccentricity = (ustrip(u"m", 2.0u"inch"), 0.0, ustrip(u"m", 1.0u"ft"), 0.05))
         @test e.eccentricity[1] ≈ 2 * inch rtol = rtol
         @test e.eccentricity[3] ≈ ft rtol = rtol
         @test e.eccentricity[2] == 0.0 && e.eccentricity[4] == 0.05
-        @test Asap.orient_up_eccentricity((0.0u"inch", 0.0u"inch", 6.0u"inch", 0.0u"inch"), n1, n2)[3] ≈
-              Asap.orient_up_eccentricity((0.0, 0.0, 6 * inch, 0.0), n1, n2)[3] rtol = rtol
         s = Spring(n2, 100.0u"kip/ft")
         @test s.stiffness[1:3] ≈ fill(100 * kip / ft, 3) rtol = rtol
         @test s.stiffness[4:6] == zeros(3)
@@ -158,9 +157,6 @@
         @test s6.stiffness[1:3] == [1000.0, 2000.0, 3000.0]
         @test s6.stiffness[4] ≈ 50 * kip * ft rtol = rtol
         @test s6.stiffness[6] == 1000.0
-        sk = Spring(n2; kz = 100.0u"kip/ft", krx = 1.0u"kN*m/rad", ky = 7.0)
-        @test sk.stiffness[3] ≈ 100 * kip / ft rtol = rtol
-        @test sk.stiffness[4] == 1000.0 && sk.stiffness[2] == 7.0 && sk.stiffness[1] == 0.0
         sh = ShellTri3((n1, n2, n3), 6.0u"inch", 4.0u"ksi", 0.2; ρ = 2400.0)
         @test sh.thickness ≈ 6 * inch rtol = rtol
         @test sh.E ≈ 4 * ksi rtol = rtol
@@ -180,12 +176,13 @@
         @test DiaphragmSection(20u"mm", 200u"GPa", 0.25; name = :s) == DiaphragmSection(0.02, 2e11, 0.25; name = :s)
     end
 
-    @testset "ParameterSeed: Quantity seeds in SI" begin
+    @testset "ParameterSeed: SI numbers only; US values converted at the call site" begin
         lla = LineLoad(el, [0.0, 0.0, -1000.0])
-        ps = ParameterSeed(nodes = [n2 => (1.0u"inch", 0.0u"m", 2.0u"ft")],
-                           frames = [el => (; E = 1.0u"ksi", Ix = 1.0u"inch^4", A = 1.0u"inch^2")],
-                           shells = [shell => (; thickness = 1.0u"mm", E = 1.0u"GPa")],
-                           loads = [lla => (0.0u"N/m", 0.0u"N/m", 1.0u"kip/ft")])
+        ps = ParameterSeed(nodes = [n2 => (ustrip(u"m", 1.0u"inch"), 0.0, ustrip(u"m", 2.0u"ft"))],
+                           frames = [el => (; E = ustrip(u"Pa", 1.0u"ksi"), Ix = ustrip(u"m^4", 1.0u"inch^4"),
+                                              A = ustrip(u"m^2", 1.0u"inch^2"))],
+                           shells = [shell => (; thickness = ustrip(u"m", 1.0u"mm"), E = ustrip(u"Pa", 1.0u"GPa"))],
+                           loads = [lla => (0.0, 0.0, ustrip(u"N/m", 1.0u"kip/ft"))])
         @test ps.nodes[1][2][1] ≈ inch rtol = rtol
         @test ps.nodes[1][2][3] ≈ 2 * ft rtol = rtol
         @test ps.frames[1][2][1] ≈ ksi rtol = rtol
@@ -193,8 +190,23 @@
         @test ps.frames[1][2][4] ≈ inch^4 rtol = rtol
         @test ps.shells[1][2] == (0.001, 1e9)
         @test ps.loads[1][2][3] ≈ kip / ft rtol = rtol
-        # plain numbers are SI
-        @test ParameterSeed(frames = [el => (; E = 1.0)]).frames == ParameterSeed(frames = [el => (; E = 1.0u"Pa")]).frames
+    end
+
+    @testset "keywords and seeds take SI numbers only: a Quantity is refused" begin
+        @test_throws ArgumentError SelfWeight([shell]; g = 9.80665u"m/s^2")
+        @test_throws ArgumentError SelfWeight([shell]; g = 9.81u"m")
+        @test_throws ArgumentError Element(n1, n2, el.section; eccentricity = (0.0, 0.0, 1.0u"m", 0.0))
+        @test_throws ArgumentError Element(n1, n2, el.section; eccentricity = (0.0, 0.0, 1.0u"s", 0.0))
+        @test_throws ArgumentError Asap.orient_up_eccentricity((0.0u"m", 0.0u"m", 0.1u"m", 0.0u"m"), n1, n2)
+        @test_throws MethodError Spring(n2; kz = 1.0e6u"N/m")   # no keyword constructor
+        @test_throws MethodError Spring(n2; kz = 1.0e6)
+        @test_throws ArgumentError ParameterSeed(frames = [el => (; E = 1.0u"Pa")])
+        @test_throws ArgumentError ParameterSeed(frames = [el => (; E = 1.0u"m")])
+        @test_throws ArgumentError ParameterSeed(nodes = [n2 => (1.0u"m", 0.0u"m", 0.0u"m")])
+        @test_throws ArgumentError ParameterSeed(shells = [shell => (; thickness = 1.0u"mm")])
+        @test_throws ArgumentError ParameterSeed(loads = [GravityLoad(el, 9.81) => 1.0u"m/s^2"])
+        # Section shear areas are keywords of the Quantity method, Quantities there only.
+        @test_throws TypeError Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4"; Ay = 0.003)
     end
 
     @testset "wrong dimension throws" begin
@@ -220,14 +232,10 @@
         @test_throws Unitful.DimensionError TributaryLoad(el, [0.0, 1.0], [1.0u"m^2", 1.0u"m^2"], 5.0u"kPa")
         @test_throws Unitful.DimensionError AreaLoad([shell], 5.0u"kN/m")
         @test_throws Unitful.DimensionError AreaLoad([shell], [0.0, 0.0, -5.0]u"kN")
-        @test_throws Unitful.DimensionError SelfWeight([shell]; g = 9.81u"m")
         @test_throws Unitful.DimensionError Spring(n2, 1.0u"kN")
-        @test_throws Unitful.DimensionError Spring(n2; kz = 1.0u"kN")
-        @test_throws Unitful.DimensionError Element(n1, n2, el.section; eccentricity = (0.0, 0.0, 1.0u"s", 0.0))
         @test_throws Unitful.DimensionError ShellTri3((n1, n2, n3), 0.2u"m^2", 30u"GPa", 0.2)
         @test_throws Unitful.DimensionError ShellMaterial(30u"GPa", 0.2; ρ = 24u"kN/m^3")
         @test_throws Unitful.DimensionError DiaphragmSection(0.01u"m", 1e12u"N")
-        @test_throws Unitful.DimensionError ParameterSeed(frames = [el => (; E = 1.0u"m")])
     end
 
     @testset "mixed Quantity and plain arguments throw" begin

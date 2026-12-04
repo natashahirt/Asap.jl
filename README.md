@@ -227,8 +227,7 @@ k_horizontal = 10000u"kN/m"  # Horizontal soil spring
 for j in 0:ny-1
     for i in 0:nx-1
         base_node = nodes[node_idx(i, j, 0)]
-        push!(springs, Spring(base_node; 
-            kx=k_horizontal, ky=k_horizontal, kz=k_vertical))
+        push!(springs, Spring(base_node, [k_horizontal, k_horizontal, k_vertical]))
     end
 end
 
@@ -337,10 +336,10 @@ Grounded springs connect nodes to "ground" with elastic stiffness. Useful for fo
 spring = Spring(node, 1000u"kN/m")
 
 # Per-DOF specification
-spring = Spring(node; kx=100u"kN/m", ky=100u"kN/m", kz=500u"kN/m")
+spring = Spring(node, [100u"kN/m", 100u"kN/m", 500u"kN/m"])
 
 # With rotational stiffness
-spring = Spring(node; kz=500u"kN/m", krz=1000u"kN*m/rad")
+spring = Spring(node, [0.0u"N/m", 0.0u"N/m", 500u"kN/m", 0.0u"N*m/rad", 0.0u"N*m/rad", 1000u"kN*m/rad"])
 
 # Add springs after processing
 process!(model)
@@ -940,7 +939,7 @@ shells = Shell(corners, section)
 sw = SelfWeight(shells)  # Computes: 2400 × 0.15 × 9.81 = 3531 Pa
 
 # Custom gravity
-sw = SelfWeight(shells; g=10u"m/s^2")
+sw = SelfWeight(shells; g=10.0)   # m/s²: keywords take SI numbers only
 ```
 
 ---

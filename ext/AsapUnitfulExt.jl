@@ -2,9 +2,11 @@
 Unitful boundary for Asap's constructors. Asap's structs hold plain `Float64` values
 in SI units (m, m², m⁴, Pa, kg/m³, N, N·m, N/m, m/s²). These methods accept `Unitful`
 quantities and convert each one to SI once, with `ustrip(u"…", x)` of the dimension the
-field expects; a quantity of another dimension throws a `DimensionError`. Keyword
-values (and `ParameterSeed` components), which dispatch cannot route here, go through
-`Asap._kw_si`, whose `Quantity` methods are below.
+field expects; a quantity of another dimension throws a `DimensionError`. Only
+positional arguments dispatch here. Core keywords (`Spring` has none; `SelfWeight` `g`,
+`Element` `eccentricity`) and `ParameterSeed` components take plain SI numbers only and
+refuse a quantity; the `Section` shear areas `Ay`/`Az` are keywords of the `Quantity`
+`Section` methods below and are converted inside them.
 
 A-7 (docs/plan_phase0_finish.md §2.3) moves the constructors here one step at a time:
 step 1, sections and materials; step 2, nodes; step 3, elements, loads, springs,
@@ -15,10 +17,6 @@ module AsapUnitfulExt
 using Asap
 using Unitful: Quantity, @u_str, ustrip
 
-# A shear area given as a plain number is in m² (the pre-A-7 behaviour: `Ay * u"m^2"`).
-_shear_area_m2(x::Quantity) = ustrip(u"m^2", x)
-_shear_area_m2(x::Real) = x
-
 # -----------------------------------------------------------------------------
 # Sections and materials (A-7 step 1)
 # -----------------------------------------------------------------------------
@@ -28,19 +26,17 @@ Asap.Material(E::Quantity, G::Quantity, ρ::Quantity, ν::Real) =
 
 function Asap.Section(A::Quantity, E::Quantity, G::Quantity, Ix::Quantity, Iy::Quantity,
                       J::Quantity, ρ::Quantity = 1.0u"kg/m^3";
-                      Ay::Union{Quantity, Real} = Inf * u"m^2",
-                      Az::Union{Quantity, Real} = Inf * u"m^2")
+                      Ay::Quantity = Inf * u"m^2", Az::Quantity = Inf * u"m^2")
     return Asap.Section(ustrip(u"m^2", A), ustrip(u"Pa", E), ustrip(u"Pa", G),
                         ustrip(u"m^4", Ix), ustrip(u"m^4", Iy), ustrip(u"m^4", J),
                         ustrip(u"kg/m^3", ρ);
-                        Ay = _shear_area_m2(Ay), Az = _shear_area_m2(Az))
+                        Ay = ustrip(u"m^2", Ay), Az = ustrip(u"m^2", Az))
 end
 
 function Asap.Section(mat::Asap.Material, A::Quantity, Ix::Quantity, Iy::Quantity, J::Quantity;
-                      Ay::Union{Quantity, Real} = Inf * u"m^2",
-                      Az::Union{Quantity, Real} = Inf * u"m^2")
+                      Ay::Quantity = Inf * u"m^2", Az::Quantity = Inf * u"m^2")
     return Asap.Section(mat, ustrip(u"m^2", A), ustrip(u"m^4", Ix), ustrip(u"m^4", Iy),
-                        ustrip(u"m^4", J); Ay = _shear_area_m2(Ay), Az = _shear_area_m2(Az))
+                        ustrip(u"m^4", J); Ay = ustrip(u"m^2", Ay), Az = ustrip(u"m^2", Az))
 end
 
 Asap.TrussSection(A::Quantity, E::Quantity, ρ::Quantity = 1.0u"kg/m^3") =
@@ -73,20 +69,6 @@ Asap.TrussNode(position::AbstractVector{<:Quantity}, dofs::Vector{Bool}, id = :n
 
 Asap.TrussNode(position::AbstractVector{<:Quantity}, fixity::Symbol, id = :node) =
     Asap.TrussNode(_position_m(position), fixity, id)
-
-# -----------------------------------------------------------------------------
-# Keyword values and seed components (A-7 step 3): `Asap._kw_si(x, Val(unit))`
-# -----------------------------------------------------------------------------
-
-Asap._kw_si(x::Quantity, ::Val{:m}) = Float64(ustrip(u"m", x))
-Asap._kw_si(x::Quantity, ::Val{:m2}) = Float64(ustrip(u"m^2", x))
-Asap._kw_si(x::Quantity, ::Val{:m4}) = Float64(ustrip(u"m^4", x))
-Asap._kw_si(x::Quantity, ::Val{:Pa}) = Float64(ustrip(u"Pa", x))
-Asap._kw_si(x::Quantity, ::Val{:N}) = Float64(ustrip(u"N", x))
-Asap._kw_si(x::Quantity, ::Val{:Nm}) = Float64(ustrip(u"N*m", x))
-Asap._kw_si(x::Quantity, ::Val{:N_per_m}) = Float64(ustrip(u"N/m", x))
-Asap._kw_si(x::Quantity, ::Val{:Nm_per_rad}) = Float64(ustrip(u"N*m/rad", x))
-Asap._kw_si(x::Quantity, ::Val{:m_per_s2}) = Float64(ustrip(u"m/s^2", x))
 
 # -----------------------------------------------------------------------------
 # Loads (A-7 step 3): N, N·m, N/m, m/s², m, Pa

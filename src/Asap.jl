@@ -11,7 +11,6 @@ using Unitful
 include("Units/units.jl")
 Unitful.register(Asap)
 include("threading.jl")
-include("keyword_si.jl")
 
 # Snapshot Unitful.basefactors after @unit / @refunit definitions so __init__
 # can restore them at runtime. Precompilation serialises the module but *not*

@@ -129,7 +129,7 @@ end
         end
     end
     @testset "frame, eccentric" begin
-        _ek_check_frame(xs, xe, _EK_PROPS; ecc = (0.05u"m", -0.03u"m", 0.2u"m", -0.1u"m"))
+        _ek_check_frame(xs, xe, _EK_PROPS; ecc = (0.05, -0.03, 0.2, -0.1)) # m
     end
     @testset "frame, member along global Y (special branch), axial move" begin
         # Along Y the local axes are fixed by sign(x_y) alone, so only a move along the
@@ -148,7 +148,7 @@ end
         # Y-aligned rotation, Timoshenko) and check that none leaves state behind.
         BF = (_EK_PROPS[1:6]..., Inf, Inf)    # Bernoulli–Euler
         cases = [
-            (xs, xe, _EK_PROPS, (; ecc = (0.05u"m", -0.03u"m", 0.2u"m", -0.1u"m"))),
+            (xs, xe, _EK_PROPS, (; ecc = (0.05, -0.03, 0.2, -0.1))), # m
             (xs, xe, BF, (; release = :fixedfree)),
             ((0.0, 0.5, 0.0), (0.0, 3.5, 0.0), _EK_PROPS, (;)),
             (xs, xe, BF, (; release = :joist, Ψ = 0.4)),

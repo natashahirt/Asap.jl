@@ -15,7 +15,6 @@ using LinearAlgebra: diagm
 
 """
     Spring(node, k, id=:spring)
-    Spring(node; kx=0, ky=0, kz=0, krx=0, kry=0, krz=0, id=:spring)
 
 Create a grounded spring element attached to a node.
 
@@ -28,9 +27,8 @@ adding diagonal terms to the global stiffness matrix at that node's DOFs.
        a 3-element vector [kx, ky, kz], or a 6-element vector [kx, ky, kz, krx, kry, krz]
 - `id::Symbol`: Optional identifier (default: `:spring`)
 
-# Keyword Constructor
-- `kx, ky, kz`: Translational stiffnesses (N/m)
-- `krx, kry, krz`: Rotational stiffnesses (N*m/rad)
+# Order of `k`
+`[kx, ky, kz]` in N/m, then `[krx, kry, krz]` in N·m/rad.
 
 # Examples
 ```julia
@@ -41,11 +39,10 @@ spring = Spring(node, 1e6)
 spring = Spring(node, [1e5, 1e5, 5e5])
 
 # Full 6-DOF spring with rotational stiffness
-spring = Spring(node; kx=1e5, ky=1e5, kz=5e5, krz=1e6)
+spring = Spring(node, [1e5, 1e5, 5e5, 0.0, 0.0, 1e6])
 
-# With Unitful loaded
+# With Unitful loaded (Quantities only in the positional forms)
 spring = Spring(node, [100u"kN/m", 100u"kN/m", 500u"kN/m"])
-spring = Spring(node; kz=500u"kN/m", krz=1000u"kN*m/rad")
 ```
 
 # Notes
@@ -63,29 +60,19 @@ mutable struct Spring <: AbstractElement
     K::Matrix{Float64}                  # 6×6 diagonal stiffness matrix
     id::Symbol                          # Identifier
 
-    # Internal constructor
-    function Spring(node::Node, stiff::Vector{Float64}, id::Symbol)
-        @assert length(stiff) == 6 "Stiffness vector must have 6 elements"
-        K = diagm(stiff)
-        new(node, stiff, 0, Vector{Int64}(undef, 6), K, id)
+    # The one constructor for a stiffness vector: 3 (translational) or 6 values in SI.
+    # (A separate `Vector{Float64}` inner method would be more specific than this one and
+    # catch a plain 3-vector before it is padded.)
+    function Spring(node::Node, k::AbstractVector{<:Real}, id::Symbol = :spring)
+        if length(k) == 3
+            stiff = Float64[k[1], k[2], k[3], 0.0, 0.0, 0.0]
+        elseif length(k) == 6
+            stiff = Vector{Float64}(k)
+        else
+            error("Stiffness vector must be length 3 or 6, got $(length(k))")
+        end
+        new(node, stiff, 0, Vector{Int64}(undef, 6), diagm(stiff), id)
     end
-end
-
-# =============================================================================
-# Keyword constructor: each value in SI, or a `Unitful` quantity (`_kw_si`)
-# =============================================================================
-
-function Spring(node::Node; kx = 0.0, ky = 0.0, kz = 0.0, krx = 0.0, kry = 0.0, krz = 0.0,
-                id::Symbol = :spring)
-    stiff = [
-        _kw_si(kx, Val(:N_per_m)),
-        _kw_si(ky, Val(:N_per_m)),
-        _kw_si(kz, Val(:N_per_m)),
-        _kw_si(krx, Val(:Nm_per_rad)),
-        _kw_si(kry, Val(:Nm_per_rad)),
-        _kw_si(krz, Val(:Nm_per_rad))
-    ]
-    Spring(node, stiff, id)
 end
 
 # =============================================================================
@@ -98,16 +85,6 @@ function Spring(node::Node, k::Real, id::Symbol=:spring)
     Spring(node, stiff, id)
 end
 
-function Spring(node::Node, k::AbstractVector{<:Real}, id::Symbol=:spring)
-    if length(k) == 3
-        stiff = Float64[k..., 0.0, 0.0, 0.0]
-    elseif length(k) == 6
-        stiff = Float64.(k)
-    else
-        error("Stiffness vector must be length 3 or 6, got $(length(k))")
-    end
-    Spring(node, stiff, id)
-end
 
 # =============================================================================
 # Accessors

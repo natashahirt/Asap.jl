@@ -465,13 +465,13 @@ end
             e
         end
         @test err isa ArgumentError && occursin("TributaryLoad", err.msg)
-        # A load that is not in the model; wrong dimension (DimensionError, A-7 step 3);
-        # wrong arity; a plain number is SI and equals the Quantity seed.
+        # A load that is not in the model; a Quantity seed (refused: seeds are plain SI,
+        # A-7 step 3); wrong arity.
         stray = LineLoad(h0.beam1, [0.0, 0.0, -1.0]u"N/m")
         @test_throws ArgumentError displacement_tangent(h0.model, [ParameterSeed(loads = [stray => (0.0, 0.0, 1.0)])])
-        @test_throws Unitful.DimensionError ParameterSeed(loads = [h0.loads[1] => (0.0, 0.0, 1.0) .* u"N"])
+        @test_throws ArgumentError ParameterSeed(loads = [h0.loads[1] => (0.0, 0.0, 1.0) .* u"N"])   # a Quantity is refused
         @test_throws ArgumentError ParameterSeed(loads = [h0.loads[1] => 1.0u"N/m"])
-        @test ParameterSeed(loads = [h0.loads[2] => 1.0]).loads == ParameterSeed(loads = [h0.loads[2] => 1.0u"m/s^2"]).loads
+        @test_throws ArgumentError ParameterSeed(loads = [h0.loads[2] => 1.0u"m/s^2"])   # SI numbers only
         @test_throws ArgumentError ParameterSeed(loads = [h0.loads[2] => (1.0, 0.0, 0.0) .* u"m/s^2"])
         # Changing a section after solving: the stored stiffness is stale.
         h1 = _ls_frame(_LS_FRAME_P0)
