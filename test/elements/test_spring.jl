@@ -391,7 +391,7 @@ using LinearAlgebra
         return (; model, n2, n3, e1, e2, springs)
     end
 
-    with_E(s, E) = Section(s.A, E, s.G, s.Ix, s.Iy, s.J, s.ρ; Ay = s.Ay, Az = s.Az)
+    with_E(s, E) = Section(s.A, ustrip(u"Pa", E), s.G, s.Ix, s.Iy, s.J, s.ρ; Ay = s.Ay, Az = s.Az)
 
     # S after a full process! of the model in its current state.
     function processed_S(model)

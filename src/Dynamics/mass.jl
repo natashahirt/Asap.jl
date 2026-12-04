@@ -262,11 +262,11 @@ M_local = local_mass(beam; type=MASS_LUMPED)
 function local_mass(element::Element; type::MassMatrixType = MASS_CONSISTENT)
     # Extract section properties
     sec = element.section
-    A = to_meters_squared(sec.A)
-    I1 = to_meters_fourth(sec.J)   # Polar/torsional
-    I2 = to_meters_fourth(sec.Iy)  # Weak axis
-    I3 = to_meters_fourth(sec.Ix)  # Strong axis
-    ρ = ustrip(u"kg/m^3", sec.ρ)
+    A = sec.A
+    I1 = sec.J   # Polar/torsional
+    I2 = sec.Iy  # Weak axis
+    I3 = sec.Ix  # Strong axis
+    ρ = sec.ρ
     L = to_meters(element.length)
     
     M = zeros(12, 12)
@@ -331,8 +331,8 @@ For truss elements, only consistent and lumped formulations are available
 """
 function local_mass(element::TrussElement; type::MassMatrixType = MASS_LUMPED)
     sec = element.section
-    A = to_meters_squared(sec.A)
-    ρ = ustrip(u"kg/m^3", sec.ρ)
+    A = sec.A
+    ρ = sec.ρ
     L = to_meters(element.length)
     
     M = zeros(6, 6)

@@ -376,23 +376,16 @@ function _frame_K_to_global!(K::AbstractMatrix, ws::_KWorkspace, Rm::AbstractMat
 end
 
 # `x` as a Float64, returning a Float64 argument itself (no new box when `x` comes from
-# a dynamic call, as the abstract `Section` and `length` fields force).
+# a dynamic call, as the abstract `length` field forces).
 _as_f64(x::Float64) = x
 _as_f64(x::Real) = Float64(x)
 
 """Section properties of a frame element in SI, in the order (E, G, A, Ix, Iy, J, Ay, Az),
-as a concrete `NTuple{8, Float64}` (the `Section` fields are abstract Unitful types, so
-each conversion is a dynamic call; the tuple type is fixed for the kernel call)."""
-_frame_section_props(element::Element) = (
-    _as_f64(to_pascals(element.section.E))::Float64,
-    _as_f64(to_pascals(element.section.G))::Float64,
-    _as_f64(to_meters_squared(element.section.A))::Float64,
-    _as_f64(to_meters_fourth(element.section.Ix))::Float64,
-    _as_f64(to_meters_fourth(element.section.Iy))::Float64,
-    _as_f64(to_meters_fourth(element.section.J))::Float64,
-    _as_f64(to_meters_squared(element.section.Ay))::Float64,
-    _as_f64(to_meters_squared(element.section.Az))::Float64,
-)
+as a concrete `NTuple{8, Float64}` (the `Section` fields are `Float64` in SI)."""
+function _frame_section_props(element::Element)
+    s = element.section
+    return (s.E, s.G, s.A, s.Ix, s.Iy, s.J, s.Ay, s.Az)
+end
 
 """Processed length of a frame element in metres (`element.length` is an abstract
 Unitful field; the result type is fixed for the kernel call)."""
@@ -493,7 +486,7 @@ end
 # Truss
 # =============================================================================
 
-local_K(element::TrussElement) = to_pascals(element.section.E) * to_meters_squared(element.section.A) / to_meters(element.length) .* [1 -1; -1 1]
+local_K(element::TrussElement) = element.section.E * element.section.A / to_meters(element.length) .* [1 -1; -1 1]
 
 """Global stiffness of a truss element (2×6 `R`): `Rᵀ K_local R`."""
 global_K(element::TrussElement) = element.R' * local_K(element) * element.R

@@ -120,8 +120,8 @@ Equivalent fixed end forces for a gravity (line) load, w = ρ A g along global �
 """
 q_local(load::GravityLoad) = _q_local_udl(to_meters(load.element.length), load.element.LCS,
                                           load.element.R[1:3, 1:3],
-                                          _gravity_w(to_kg_per_m3(load.element.section.ρ),
-                                                     to_meters_squared(load.element.section.A),
+                                          _gravity_w(load.element.section.ρ,
+                                                     load.element.section.A,
                                                      to_m_per_s2(load.factor)))
 
 """

@@ -43,9 +43,9 @@ end
     ElementProps(
         (@view element.R[1:3, 1:3]),
         ustrip(u"m", element.length),
-        ustrip(u"Pa", element.section.E),
-        ustrip(u"m^4", element.section.Ix),
-        ustrip(u"m^4", element.section.Iy),
+        element.section.E,
+        element.section.Ix,
+        element.section.Iy,
     )
 end
 

@@ -466,7 +466,7 @@ end
 
 _q_local_of(::LineLoad, L, LCS, R3, A, w) = _q_local_udl(L, LCS, R3, w)
 _q_local_of(load::GravityLoad, L, LCS, R3, A, g) =
-    _q_local_udl(L, LCS, R3, _gravity_w(Float64(to_kg_per_m3(load.element.section.ρ)), A, g))
+    _q_local_udl(L, LCS, R3, _gravity_w(load.element.section.ρ, A, g))
 _q_local_of(load::PointLoad, L, LCS, R3, A, P) = _q_local_point(L, LCS, R3, P, load.position)
 _q_local_of(load::TributaryLoad, L, LCS, R3, A, p) =
     _q_local_trib(L, R3, load.positions, load._widths_m .* p, load.direction)

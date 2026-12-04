@@ -188,8 +188,8 @@ function accumulate_force!(load::GravityLoad,
     element = load.element
     L = ep.L
 
-    ρ = ustrip(u"kg/m^3", element.section.ρ)
-    A = ustrip(u"m^2", element.section.A)
+    ρ = element.section.ρ
+    A = element.section.A
     g = ustrip(u"m/s^2", load.factor)
     w_mag = ρ * A * g
 

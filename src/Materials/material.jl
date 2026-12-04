@@ -1,32 +1,28 @@
 """
     Material(E, G, ρ, ν)
 
-Define a structural material.
+Define a structural material. Every value is a plain number in SI units; the
+`Unitful` method (`AsapUnitfulExt`) converts quantities to these once.
 
-# Fields
-- `E` Modulus of Elasticity [Force/distance²] - Quantity{Pressure}
-- `G` Shear Modulus [Force/distance²] - Quantity{Pressure}
-- `ρ` Density [Mass/distance³] - Quantity{Density}
-- `ν` Poisson's Ratio [unitless] - Float64
+# Fields (`Float64`, SI)
+- `E` Modulus of Elasticity [Pa]
+- `G` Shear Modulus [Pa]
+- `ρ` Density [kg/m³]
+- `ν` Poisson's Ratio [-]
 
 # Examples
 ```julia
-Material(200u"GPa", 77u"GPa", 7850u"kg/m^3", 0.3)
+Material(200e9, 77e9, 7850.0, 0.3)
+Material(200u"GPa", 77u"GPa", 7850u"kg/m^3", 0.3)   # with Unitful loaded
 ```
 """
 struct Material
-    E::Pressure   # Young's modulus
-    G::Pressure   # Shear modulus
-    ρ::Density    # Density
-    ν::Float64 #poisson's ratio
+    E::Float64    # Young's modulus [Pa]
+    G::Float64    # Shear modulus [Pa]
+    ρ::Float64    # Density [kg/m³]
+    ν::Float64    # Poisson's ratio [-]
 
-    function Material(E::Quantity, G::Quantity, ρ::Quantity, ν::Real)
-        # Convert all to base SI units
-        E_si = uconvert(u"Pa", E)
-        G_si = uconvert(u"Pa", G)
-        ρ_si = uconvert(u"kg/m^3", ρ)
-        return new(E_si, G_si, ρ_si, Float64(ν))
-    end
+    Material(E::Real, G::Real, ρ::Real, ν::Real) = new(E, G, ρ, ν)
 end
 
 # Note: Material presets removed. Use StructuralSizer materials with to_asap_section().

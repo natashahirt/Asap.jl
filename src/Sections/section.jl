@@ -1,21 +1,22 @@
 abstract type AbstractCrossSection end
 
 """
-    Section(A, E, G, Ix, Iy, J, ρ=1.0u"kg/m^3"; Ay=Inf*u"m^2", Az=Inf*u"m^2")
-    Section(mat::Material, A, Ix, Iy, J; Ay=Inf*u"m^2", Az=Inf*u"m^2")
+    Section(A, E, G, Ix, Iy, J, ρ=1.0; Ay=Inf, Az=Inf)
+    Section(mat::Material, A, Ix, Iy, J; Ay=Inf, Az=Inf)
 
-A cross section assigned to an element.
+A cross section assigned to an element. Every value is a plain number in SI units;
+the `Unitful` methods (`AsapUnitfulExt`) convert quantities to these once.
 
-# Fields
-- `A` Area [L²]
-- `E` Modulus of Elasticity [Pressure]
-- `G` Shear Modulus [Pressure]  
-- `Ix` Strong axis moment of inertia [L⁴]
-- `Iy` Weak axis moment of inertia [L⁴]
-- `J` Torsional constant [L⁴]
-- `ρ` Density [M/L³]
-- `Ay` Effective shear area in Y direction [L²] (default: Inf for Bernoulli-Euler)
-- `Az` Effective shear area in Z direction [L²] (default: Inf for Bernoulli-Euler)
+# Fields (`Float64`, SI)
+- `A` Area [m²]
+- `E` Modulus of Elasticity [Pa]
+- `G` Shear Modulus [Pa]
+- `Ix` Strong axis moment of inertia [m⁴]
+- `Iy` Weak axis moment of inertia [m⁴]
+- `J` Torsional constant [m⁴]
+- `ρ` Density [kg/m³]
+- `Ay` Effective shear area in Y direction [m²] (default: Inf for Bernoulli-Euler)
+- `Az` Effective shear area in Z direction [m²] (default: Inf for Bernoulli-Euler)
 
 # Beam Formulation
 - **Bernoulli-Euler** (default): Set `Ay=Inf, Az=Inf` - shear-rigid, good for slender beams
@@ -26,60 +27,33 @@ For I-sections: `Ay ≈ web_area`, `Az ≈ 5/6 * flange_area`
 
 # Examples
 ```julia
-# Bernoulli-Euler beam (default, shear-rigid)
-Section(0.01u"m^2", 200u"GPa", 77u"GPa", 1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4")
+# Bernoulli-Euler beam (default, shear-rigid), SI numbers
+Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1e-4)
 
-# Timoshenko beam (shear-flexible)
-Section(0.01u"m^2", 200u"GPa", 77u"GPa", 1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4"; 
+# Timoshenko beam (shear-flexible), with Unitful loaded
+Section(0.01u"m^2", 200u"GPa", 77u"GPa", 1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4";
         Ay=0.0083u"m^2", Az=0.0083u"m^2")
 ```
 """
 struct Section <: AbstractCrossSection
-    A::Area                 # Area
-    E::Pressure             # Young's modulus
-    G::Pressure             # Shear modulus
-    Ix::MomentOfInertia     # Strong axis I
-    Iy::MomentOfInertia     # Weak axis I
-    J::MomentOfInertia      # Torsional constant
-    ρ::Density              # Density
-    Ay::Area                # Effective shear area Y (Inf m² for Bernoulli-Euler)
-    Az::Area                # Effective shear area Z (Inf m² for Bernoulli-Euler)
+    A::Float64              # Area [m²]
+    E::Float64              # Young's modulus [Pa]
+    G::Float64              # Shear modulus [Pa]
+    Ix::Float64             # Strong axis I [m⁴]
+    Iy::Float64             # Weak axis I [m⁴]
+    J::Float64              # Torsional constant [m⁴]
+    ρ::Float64              # Density [kg/m³]
+    Ay::Float64             # Effective shear area Y [m²] (Inf for Bernoulli-Euler)
+    Az::Float64             # Effective shear area Z [m²] (Inf for Bernoulli-Euler)
 
-    function Section(
-        A::Quantity,
-        E::Quantity,
-        G::Quantity,
-        Ix::Quantity,
-        Iy::Quantity,
-        J::Quantity,
-        ρ::Quantity = 1.0u"kg/m^3";
-        Ay::Union{Quantity, Real} = Inf * u"m^2",
-        Az::Union{Quantity, Real} = Inf * u"m^2"
-    )
-        A_si  = uconvert(u"m^2", A)
-        E_si  = uconvert(u"Pa", E)
-        G_si  = uconvert(u"Pa", G)
-        Ix_si = uconvert(u"m^4", Ix)
-        Iy_si = uconvert(u"m^4", Iy)
-        J_si  = uconvert(u"m^4", J)
-        ρ_si  = uconvert(u"kg/m^3", ρ)
-        Ay_si = Ay isa Quantity ? uconvert(u"m^2", Ay) : Ay * u"m^2"
-        Az_si = Az isa Quantity ? uconvert(u"m^2", Az) : Az * u"m^2"
-        return new(A_si, E_si, G_si, Ix_si, Iy_si, J_si, ρ_si, Ay_si, Az_si)
-    end
-
-    function Section(mat::Material, A::Quantity, Ix::Quantity, Iy::Quantity, J::Quantity;
-                     Ay::Union{Quantity, Real} = Inf * u"m^2",
-                     Az::Union{Quantity, Real} = Inf * u"m^2")
-        A_si  = uconvert(u"m^2", A)
-        Ix_si = uconvert(u"m^4", Ix)
-        Iy_si = uconvert(u"m^4", Iy)
-        J_si  = uconvert(u"m^4", J)
-        Ay_si = Ay isa Quantity ? uconvert(u"m^2", Ay) : Ay * u"m^2"
-        Az_si = Az isa Quantity ? uconvert(u"m^2", Az) : Az * u"m^2"
-        return new(A_si, mat.E, mat.G, Ix_si, Iy_si, J_si, mat.ρ, Ay_si, Az_si)
+    function Section(A::Real, E::Real, G::Real, Ix::Real, Iy::Real, J::Real, ρ::Real = 1.0;
+                     Ay::Real = Inf, Az::Real = Inf)
+        return new(A, E, G, Ix, Iy, J, ρ, Ay, Az)
     end
 end
+
+Section(mat::Material, A::Real, Ix::Real, Iy::Real, J::Real; Ay::Real = Inf, Az::Real = Inf) =
+    Section(A, mat.E, mat.G, Ix, Iy, J, mat.ρ; Ay = Ay, Az = Az)
 
 """
 Check if section uses Timoshenko (shear-flexible) formulation.
@@ -92,41 +66,29 @@ Check if section uses Bernoulli-Euler (shear-rigid) formulation.
 is_bernoulli_euler(sec::Section) = !is_timoshenko(sec)
 
 """
-    TrussSection(A, E, ρ=1.0u"kg/m^3")
+    TrussSection(A, E, ρ=1.0)
     TrussSection(mat::Material, A)
 
-A cross section assigned to a truss element.
+A cross section assigned to a truss element. Every value is a plain number in SI
+units; the `Unitful` methods (`AsapUnitfulExt`) convert quantities to these once.
 
-# Fields
-- `A` Area [L²]
-- `E` Modulus of Elasticity [Pressure]
-- `ρ` Density [M/L³]
+# Fields (`Float64`, SI)
+- `A` Area [m²]
+- `E` Modulus of Elasticity [Pa]
+- `ρ` Density [kg/m³]
 
 # Examples
 ```julia
-TrussSection(0.01u"m^2", 200u"GPa", 7850u"kg/m^3")
-TrussSection(mat, 0.01u"m^2")
+TrussSection(0.01, 200e9, 7850.0)
+TrussSection(0.01u"m^2", 200u"GPa", 7850u"kg/m^3")   # with Unitful loaded
 ```
 """
 struct TrussSection <: AbstractCrossSection
-    A::Area                 # Area
-    E::Pressure             # Young's modulus
-    ρ::Density              # Density
+    A::Float64              # Area [m²]
+    E::Float64              # Young's modulus [Pa]
+    ρ::Float64              # Density [kg/m³]
 
-    function TrussSection(
-        A::Quantity,
-        E::Quantity,
-        ρ::Quantity = 1.0u"kg/m^3"
-    )
-        # Convert all to base SI units
-        A_si = uconvert(u"m^2", A)
-        E_si = uconvert(u"Pa", E)
-        ρ_si = uconvert(u"kg/m^3", ρ)
-        return new(A_si, E_si, ρ_si)
-    end
-
-    function TrussSection(mat::Material, A::Quantity)
-        A_si = uconvert(u"m^2", A)
-        return new(A_si, mat.E, mat.ρ)
-    end
+    TrussSection(A::Real, E::Real, ρ::Real = 1.0) = new(A, E, ρ)
 end
+
+TrussSection(mat::Material, A::Real) = TrussSection(A, mat.E, mat.ρ)

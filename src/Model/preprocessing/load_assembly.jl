@@ -263,8 +263,6 @@ macro _fp_si(v, Q, conv)
     end))
 end
 const _FP_M = typeof(1.0u"m")
-const _FP_M2 = typeof(1.0u"m^2")
-const _FP_KGM3 = typeof(1.0u"kg/m^3")
 const _FP_MS2 = typeof(1.0u"m/s^2")
 
 # Record (`record = true`: append) or check (compare with `buf` from `pos` on) mode.
@@ -323,8 +321,8 @@ function _fp_load!(c::_FPCursor, l::GravityLoad{R}) where {R}
 end
 @inline function _fp_gravity_el!(c::_FPCursor, el)
     _fp_elem!(c, el)
-    _fp!(c, @_fp_si(el.section.A, _FP_M2, to_meters_squared))
-    _fp!(c, @_fp_si(el.section.ρ, _FP_KGM3, to_kg_per_m3))
+    _fp!(c, el.section.A)
+    _fp!(c, el.section.ρ)
 end
 @noinline _fp_gravity_other!(c::_FPCursor, el) = (_fp_gravity_el!(c, el); nothing)
 function _fp_load!(c::_FPCursor, l::TributaryLoad)
