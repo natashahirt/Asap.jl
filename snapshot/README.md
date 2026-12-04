@@ -15,17 +15,18 @@ the reordered operation named in the commit.
   never depends on a field's type and runs unchanged before and after A-7.
 - `compare.jl` compares two snapshots leaf by leaf and, with `--rtol`, judges each
   mismatch by its rule.
-- `TOLERANCES` maps result paths to the rules for results that cancel and for
-  near-repeated modes; every other path is primary (see "Tolerance rules").
+- `TOLERANCES` maps result paths to the rules for results that cancel, eigen results
+  and mode shapes; every other path is primary (see "Tolerance rules").
 - `run.sh` snapshots the base ref and the working tree with the same `snapshot.jl`
   and compares them.
 - `BASE_REF` is the reference commit (c914b3f, `integration/phase0` before A-7).
 - `LEAF_COUNTS` is the exact number of leaves expected in each top-level block;
   `compare.jl` requires it on both sides and names the block that differs (a dropped
   block, however small, fails). Regenerate it only when coverage changes on purpose.
-- `MIN_LEAVES` is the overall floor (10199). With the `degenerate` block a snapshot has
-  10233 leaves (10078 arrays, 155 flags); the margin of 34 is smaller than every block
-  except `sensitivity` and `degenerate`, which `LEAF_COUNTS` covers.
+- `MIN_LEAVES` is the overall floor (10227). With the `degenerate` block and the
+  `spectrum` leaves a snapshot has 10261 leaves (10106 arrays, 155 flags); the margin
+  of 34 is smaller than every block except `sensitivity` and `degenerate`, which
+  `LEAF_COUNTS` covers.
 
 No snapshot file is committed: `Serialization` output is not stable across Julia
 versions, so the reference is regenerated from `BASE_REF` on every run.
@@ -75,31 +76,83 @@ still be explained in the step's commit (which operation was reordered). Always 
 
 ## Tolerance rules (`TOLERANCES`, user rule of 3 Dec 2026)
 
-`docs/plan_phase0_finish.md` §2.3, pass condition. The rtol is the one given with
+`docs/plan_phase0_finish.md` §2.3, pass condition; the per-entry floor and the eigen
+backward-error rules were approved later the same day. The rtol is the one given with
 `--rtol` (1e-12 for A-7); the rules change what it is measured against, never its
 value. Scales are always read from the reference snapshot.
 
 | rule | applies to | measure ≤ rtol |
 |---|---|---|
-| `rel` (default) | every path no pattern matches: K, P, Pf, Q, u, reactions, element end forces `forces`, M, Kg, S, eigenvalues, displacement samples, … | max\|Δ\|/max\|x\| AND max\|Δᵢ\|/\|xᵢ\| |
+| `rel` (default) | every path no pattern matches: K, P, Pf, Q, u, reactions, element end forces `forces`, M, Kg, S, drift contributions c, displacement samples, tangents, … | max\|Δ\|/max\|x\| ≤ rtol AND, per entry, \|Δᵢ\| ≤ rtol·\|xᵢ\| or \|Δᵢ\| ≤ 16·eps·max\|x\| (the floor; max\|x\| of the reference array) |
 | `scale=drift(δ,c)` | `DriftParticipation.nonframe` (= δ − Σc) | \|Δⱼ\| / max(\|δⱼ\|, Σᵢ\|cᵢⱼ\|), per virtual load j (batched: column j of c) |
 | `scale=maxabs(forces)` | `axial_force` (Element `forces[7]`, TrussElement `forces[2]`) | \|Δ\| / max\|forces\| of that element |
 | `normwise` | sampled internal forces P, Vy, Vz, My, Mz (T where a result has it) | max\|Δ\| / max\|x\| over that element's array (no per-entry measure) |
-| `subspace eig=… gap=… norm=…` | mode shapes (modal, buckling) | see below |
+| `eigval as=… spectrum=…` | ω, f, T, buckling factors, `frequencies_api`, `critical_load_factor`, the recorded `spectrum` | \|Δsᵢ\| ≤ rtol·S in the solver's units, carried to the recorded quantity (below) |
+| `subspace eig=… as=… spectrum=… gap=… norm=…` | mode shapes (modal, buckling) | see below |
+
+**Per-entry floor.** The measure printed is max_i \|Δᵢ\| / max(\|xᵢ\|, 16·eps·max\|x\|/rtol),
+which is ≤ rtol exactly when every entry passes one of the two tests. An entry at
+round-off level of its array (\|xᵢ\| below 16·eps/rtol ≈ 3.6e-3 of max\|x\| at rtol 1e-12)
+is held to 16 ulps of the array's largest entry instead of to itself. The array-wide
+test is unchanged. A real change survives: GJ/L × (1 + 1e-8) changes element K entries
+of size 7e-5·max\|K\| by 1e-8 relative, so the floored measure is 1.9e-10 (array-wide
+6.7e-13 would pass): BEYOND.
+
+**Eigen results: the solver's backward error.** A dense symmetric eigensolve is
+backward stable: each computed eigenvalue s is exact for a matrix perturbed by about
+eps·S, S = max\|s\| over the whole spectrum of the problem it solves, so an eigenvalue
+moves by up to ~eps·S however small it is, and an eigenvector by ~eps·S/gap. The low
+modes sit far below S (light rotational DOFs make λ_max large), so a one-ulp change in
+K moves them by eps·S/λᵢ relative, up to 1e-11 here. `snapshot.jl` records, next to each
+eigen result, `spectrum`: every eigenvalue of the full problem the solver works on,
+sorted, in the solver's own units, computed by a dense solve on the same matrices the
+solver builds:
+- modal: s = λ = ω² of K_ff φ = λ M_ff φ (rad²/s²), with model.S and
+  `assemble_mass_matrix!` (the result's mass type) on the free DOFs, symmetrised, dense
+  `eigvals(Symmetric(K), Symmetric(M))`, as `_modal_analysis_impl` does;
+- buckling: s = μ = 1/λ_b, the eigenvalues of K_ff⁻¹(−Kg_ff) (real parts), with model.S
+  and `assemble_geometric_stiffness(m[, σ])`, as `_solve_buckling_eigen` does (it
+  inverts μ to report λ_b). For `:stability` the matrices come from a fresh solved
+  copy of the portal, since its P-Δ step mutates the model after the buckling solve.
+The snapshot stops if a recorded eigenvalue is not in its spectrum (1e-6 relative):
+the spectrum must be the solver's own problem. With S = max\|spectrum\| (reference),
+the rule is \|Δsᵢ\| ≤ rtol·S, carried to the recorded quantity to first order (exact
+to O(rtol²)):
+
+| recorded | from s | bound |
+|---|---|---|
+| `spectrum` (modal λ / buckling μ) | s | \|Δs\| ≤ rtol·S |
+| `omegas` | ω = √λ | \|Δω\| ≤ rtol·S / (2ω) |
+| `frequencies`, `frequencies_api` | f = √λ / 2π | \|Δf\| ≤ rtol·S / (8π² f) |
+| `periods` | T = 2π / √λ | \|ΔT\| ≤ rtol·S·π / ω³, ω = 2π/T |
+| `load_factors`, `critical_load_factor` | λ_b = 1/μ | \|Δλ_b\| ≤ rtol·S·λ_b² |
 
 **Subspace.** Eigenvalues (from `eig=`, the reference result's `omegas` or
 `load_factors`) are split into clusters where the relative gap
-\|λᵢ₊₁ − λᵢ\| / max(\|λᵢ\|, \|λᵢ₊₁\|) < `gap`. A lone mode is judged by `rel` over its
-column (array-wide measure against the whole matrix). A cluster is judged by
-(a) sin of the largest principal angle between the reference and new spans,
+\|λᵢ₊₁ − λᵢ\| / max(\|λᵢ\|, \|λᵢ₊₁\|) < `gap`. Each lone mode and each cluster J gets the
+eigenvector backward-error bound rtol·S/g, where g is the absolute gap, in solver units,
+from its eigenvalues to the nearest other eigenvalue of the full `spectrum` (the
+spectrum entries nearest J's own eigenvalues are matched to J and left out; `as=`
+converts the recorded ω or λ_b to s). It is judged by
+(a) sin of the largest principal angle between the reference and new spans (a single
+column for a lone mode),
 ‖Q_new − Q_ref Q_refᵀ Q_new‖₂ with orthonormal Q from QR (accurate for small angles,
 unlike √(1 − σ_min²)), in the Euclidean inner product: the span does not depend on
-the inner product, so no M is needed for this part; and (b) its normalisation:
-`norm=mass` (modal, φᵀMφ = 1): two M-orthonormal bases of one subspace differ by an
-orthogonal matrix, so Q = X \ Y must have max\|QᵀQ − I\| ≤ rtol (equivalent to Y
-being M-orthonormal when X is, without needing M); `norm=max` (buckling, unit max):
-any basis of the eigenspace is valid, so each column's max\|entry\| must agree. The
-cluster's measure is the larger of (a) and (b). Eigenvalues themselves stay `rel`.
+the inner product, so no M is needed for this part), against rtol·S/g; and (b) its
+normalisation: `norm=mass` (modal, φᵀMφ = 1): two M-orthonormal bases of one subspace
+differ by an orthogonal matrix, so Q = X \ Y must have max\|QᵀQ − I\| small
+(equivalent to Y being M-orthonormal when X is, without needing M; Q² − 1 for a lone
+mode). A rotation by θ out of the span moves this by O(θ), so it is held to the same
+rtol·S/g. `norm=max` (buckling, unit max): any basis of the eigenspace is valid and
+each column's max\|entry\| is exactly 1 after normalisation, so it must agree to rtol.
+The printed measure is max((a), (b))·g/S for mass and max((a)·g/S, (b)) for max. If
+g = 0 (a lone mode with an unrecorded repeated partner) the measure is Inf.
+
+The bound is the solver's: S/g is 1.5e5 for frame consistent mode 1 (allowed sin θ
+1.5e-7) and up to 4e6 for frame lumped modes, but about 1 to 100 for the buckling
+problems and 3.2e3 for the `degenerate` modal pair. A lone modal mode is therefore only
+checked to its backward-error accuracy: a planted 1e-8 rotation of frame consistent
+mode 1 passes, a 1e-6 one fails (see "Can it fail?").
 
 **Cluster threshold: `gap = 1e-3`.** A rounding-level change (relative size δ ~ 1e-16
 to 1e-15 of the eigenvalue) rotates two modes with relative gap g into each other by
@@ -109,11 +162,15 @@ its span. At 1e-3 a genuinely distinct pair stays vector-by-vector. In this snap
 the closest distinct pair is 6.7e-3 (frame consistent modes 4/5), so only the
 `degenerate` block's exactly repeated pairs (relative gap ~1e-11 modal, ~1e-15
 buckling) form clusters. The gap is tested on the eigenvalue recorded (ω for modal,
-λ for buckling; ω's relative gap is half of ω²'s).
+λ_b for buckling; ω's relative gap is half of ω²'s). With the backward-error bound the
+threshold only decides whether a pair is compared by span or by direction: a
+near-repeated pair left as two lone modes gets a tiny g and so a loose angle bound,
+not a false alarm.
 
 **Guards.** A pattern's segments are literal keys or `*` (one segment); the last is a
 literal leaf name or names joined by `|` (one rule per name). Each rule governs only
 its own leaf names (`nonframe`; `axial_force`; `P|Vy|Vz|My|Mz|T`;
+`omegas|frequencies|periods|frequencies_api|load_factors|critical_load_factor|spectrum`;
 `mode_shapes|consistent`) and only where the parent record has the rule's sibling
 keys (drift: δ, c, element_ids; axial_force: forces, K, R, LCS; internal forces: x,
 resolution), so a pattern cannot reach K, u, reactions, end forces or the model's P.
@@ -130,11 +187,10 @@ by planting such lines: each was rejected).
   rounding change can rotate the basis of the eigenspace. The `subspace` rule
   handles clusters (relative gap < 1e-3); two modes swapping order across the gap
   are not handled and show as a mismatch.
-- Primary results with noise-level entries still fail one-ulp changes per entry
-  (see "Can it fail?"): end forces, Q and Pf entries that are zero up to round-off,
-  and eigen results of the dense generalized eigensolve, whose accuracy is set by
-  the largest eigenvalue of the whole problem, not by the mode's own. These are
-  primary under the user's rule and are not loosened; each needs its explanation.
+- End forces of elements whose forces come through the solve can move by more than
+  16 ulps of their array on a one-ulp load change (the solve amplifies by the
+  conditioning of K): 3 leaves under the 1-ulp UDL mutation, per entry up to 5.9e-12
+  floored, array-wide ≤ 1.2e-13 (see "Can it fail?").
 
 ## Coverage
 
@@ -277,6 +333,12 @@ change the one call in `snapshot.jl` from `4e3u"Pa"` to `4e3` in that same commi
 The value is identical, and the commit names the reason. There is no
 run-time choice between the two forms: a silent fallback would weaken the gate.
 
+The `spectrum` leaves rebuild each eigen problem from exported pieces (`m.S`,
+`m.freeDOFs`, `assemble_mass_matrix!`, `assemble_geometric_stiffness(m[, σ])`) the way
+`_modal_analysis_impl` and `_solve_buckling_eigen` build it. If A-7 changes how those
+solvers form their matrices, change `rec_modal!`/`rec_buckling!` in the same commit;
+the in-spectrum check stops the snapshot when the two drift apart.
+
 Result structs (`ModalResult`, `BucklingResult`, `PDeltaResult`,
 `ElementInternalForces`, `ElementDisplacements`, `ShellInternalForces`,
 `ShellDisplacements`, `DriftParticipation`, `SpanInfo`, `TributaryPolygon`, …) are
@@ -300,8 +362,9 @@ harvested field by field, so a renamed field shows as MISSING.
 ## Determinism (measured at c914b3f, Julia 1.12.4, Meshes 0.60)
 
 - Two separate processes at `-t 4`: identical (10182 leaves at c5281aa, 0 mismatches).
-- `run.sh --rtol=1e-12` with this harness (10233 leaves, `degenerate` included), base
-  c914b3f against 6b93a37: 0 mismatches, `VERDICT PASS (identical)`.
+- `run.sh --rtol=1e-12` with this harness (10261 leaves, `degenerate` and `spectrum`
+  included), base c914b3f against the working tree: 0 mismatches,
+  `VERDICT PASS (identical)`.
 - `-t 1` against `-t 4`: identical. Asap's threaded loops (element processing and
   stiffness assembly) do not change bits here, so the thread count is not pinned;
   `run.sh` still uses the same count (`SNAP_THREADS`, default 4) on both sides.
@@ -316,57 +379,44 @@ harvested field by field, so a renamed field shows as MISSING.
 
 Planted source mutations (each snapshotted, compared with `--rtol=1e-12` against the
 clean snapshot of the same tree, then reverted), and eigenvector mutations planted
-in a copy of the clean snapshot (reference untouched). Measured at 6b93a37 + this
-harness (10233 leaves).
+in a copy of the clean snapshot (reference untouched). Measured with all rules above
+(per-entry floor, eigen backward error), 10261 leaves.
 
 | mutation | mismatched leaves | BEYOND its rule | verdict |
 |---|---|---|---|
-| `G J / L × (1 + eps())` (Bernoulli torsion) | 378 | 44 | FAIL (false alarms, below) |
-| UDL fixed-end shear `vz × (1 + eps())` | 467 | 62 | FAIL (false alarms, below) |
-| `G J / L × (1 + 1e-8)` | 1598 | 1363 | FAIL |
-| UDL fixed-end shear `vz × (1 + 1e-10)` | 888 | 829 | FAIL |
+| `G J / L × (1 + eps())` (Bernoulli torsion) | 389 | 0 | PASS |
+| UDL fixed-end shear `vz × (1 + eps())` | 467 | 3 | FAIL (below) |
+| `G J / L × (1 + 1e-8)` | 1614 | 1300 (801 under `rel`, e.g. element K: floored per entry 1.9e-10, array-wide 6.7e-13) | FAIL |
+| UDL fixed-end shear `vz × (1 + 1e-10)` | 888 | 780 | FAIL |
 | `MLine_fixedfixed` sign flipped (sampled moment) | 144 | 142 (all normwise My/Mz samples; the 2 within are arrays the flip changes only by round-off) | FAIL |
-| degenerate modal pair rotated by 30° | 1 | 0 | PASS (subspace: sin θ = 2.7e-16, max\|QᵀQ − I\| = 4.4e-16) |
+| degenerate modal pair rotated by 30° | 1 | 0 | PASS (sin θ = 2.7e-16, S/g = 3.2e3) |
 | degenerate buckling pair rotated by 36°, columns rescaled to unit max | 1 | 0 | PASS (sin θ = 4.1e-16) |
-| degenerate modal mode 1 + 1e-8 · mode 3 (out of the pair's span) | 1 | 1 | FAIL (sin θ = 1.0e-8) |
-| degenerate buckling mode 2 + 1e-8 · mode 3 | 1 | 1 | FAIL (sin θ = 9.7e-9) |
-| degenerate modal pair × (1 + 1e-8) (same span, normalisation broken) | 1 | 1 | FAIL (max\|QᵀQ − I\| = 2e-8) |
-| degenerate modal pair × [1 1e-8; 0 1] (same span, not M-orthonormal) | 1 | 1 | FAIL (max\|QᵀQ − I\| = 1e-8) |
-| lone mode (frame consistent mode 1) + 1e-8 · mode 2 | 1 | 1 | FAIL (rel) |
+| degenerate modal mode 1 + 1e-8 · mode 3 (out of the pair's span) | 1 | 1 | FAIL (sin θ = 1.0e-8 > 3.2e-9 allowed) |
+| degenerate buckling mode 2 + 1e-8 · mode 3 | 1 | 1 | FAIL (sin θ = 9.7e-9 > 1.1e-12 allowed) |
+| degenerate modal pair × (1 + 1e-8) (same span, normalisation broken) | 1 | 1 | FAIL (max\|QᵀQ − I\| = 2e-8 > 3.2e-9) |
+| degenerate modal pair × [1 1e-8; 0 1] (same span, not M-orthonormal) | 1 | 1 | FAIL (1e-8 > 3.2e-9) |
+| lone mode (frame consistent mode 1) + 1e-8 · mode 2 | 1 | 0 | PASS: sin θ = 1.2e-8 is inside its backward-error bound 1.5e-7 (S/g = 1.5e5) |
+| the same lone mode + 1e-6 · mode 2 | 1 | 1 | FAIL (sin θ = 1.2e-6) |
 
-The 1-ulp mutations still FAIL. What remains BEYOND is primary, and the rules do not
-loosen primary results; none is a real change:
+Under the 1-ulp GJ/L mutation every leaf is within its rule; the largest eigen
+measures are 1.0e-15 (eigval) and 5.2e-16 (subspace) against rtol 1e-12, and the
+largest floored per-entry measure is 5.1e-13. Under the 1-ulp UDL mutation three
+element end-force leaves remain, all primary (`rel`), array-wide ≤ 1.2e-13:
 
-- `G J / L × (1 + eps())`, 44 leaves:
-  - 21 eigenvalue leaves (`frequencies`, `omegas`, `periods`, `frequencies_api`) of
-    frame lumped, portal lumped/`modal_nonmut`, springs and `degenerate` modal:
-    1.1e-12 to 1.2e-11 relative. The dense generalized eigensolve is accurate to
-    about eps·λ_max in absolute terms, and λ_max (light rotational DOFs) is far above
-    the low modes, so a one-ulp change in K moves them by eps·λ_max/λᵢ.
-  - 11 mode-shape leaves, every mode a lone mode (relative gaps ≥ 2.3e-2): array-wide
-    up to 1.5e-10 (frame lumped), per entry up to 2e-9. Same cause (eps·λ_max/gap); the
-    cluster rule does not apply, and no gap threshold would group these modes.
-  - 16 element end-force leaves `forces`: max|Δ|/max|x| ≤ 8.2e-16, per entry up to 51,
-    on entries that are zero up to round-off.
-  - `rigidlink/drift_links/c`: one contribution of 6e-26 (array-wide 1.4e-22, per entry
-    1e-3).
-- UDL `vz × (1 + eps())`, 62 leaves:
-  - 36 `Q` and 11 `Pf` leaves: fixed-end forces whose zero-by-geometry entries hold
-    round-off (~1e-28 against loads of 1e4): array-wide ≤ 1.5e-16, per entry up to Inf
-    (reference entry exactly 0).
-  - 11 `forces` leaves: array-wide ≤ 1.2e-13, per entry up to 85 (noise-level entries).
-  - 3 `ulocal` displacement-sample leaves (element 17): array-wide 9e-17, per entry
-    1.9e-12.
-  - `sensitivity/frame_tangent`: array-wide 4.1e-15, per entry 1.8e-12.
+- `frame/static/frames/17/forces`: floored per entry 2.2e-12 (max\|Δ\| = 1.6e-9 against
+  max\|x\| = 1.35e5, about 50 ulps of the array's max);
+- `frame/with_releases/frames/2/forces`: 5.9e-12 (max\|Δ\| = 2.3e-9, about 500 ulps);
+- `frame/with_releases/frames/4/forces`: 1.1e-12 (max\|Δ\| = 1.4e-10).
 
-The rules for cancelling results do absorb what they target: under the 1-ulp
-mutations `nonframe`, `axial_force`, the sampled internal forces and the rotated
-`degenerate` modal pair are all within their rules (the table's within counts:
-GJ/L 20 normwise, 1 drift, 6 axial, 1 subspace; UDL 210 normwise, 3 drift, 23 axial).
+Their entries are not at round-off level of the array, but the one-ulp load change
+reaches them through the solve (u = K⁻¹P, then forces = K u − Q), which amplifies it
+by the conditioning of K beyond 16 ulps of the array. These are not real changes; no
+rule covers them yet.
 
 ## Leaf counts
 
-Per block in `LEAF_COUNTS`; 10233 leaves in all (10078 arrays plus 155 flag leaves):
-10224 at c914b3f plus the `degenerate` block (9). The determinism numbers in
-"Determinism" were measured at c5281aa (10182 leaves), before the `interior_split_*`
-records were added; the mutation table above at 10233.
+Per block in `LEAF_COUNTS`; 10261 leaves in all (10106 arrays plus 155 flag leaves):
+10224 at c914b3f, plus the `degenerate` block (9), plus one `spectrum` leaf for each of
+the 28 eigen results. The first two determinism numbers in "Determinism" were measured
+at c5281aa (10182 leaves), before the `interior_split_*` records were added; the
+mutation table above at 10261.

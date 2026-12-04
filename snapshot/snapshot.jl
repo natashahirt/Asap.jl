@@ -179,8 +179,42 @@ function rec_model!(d, m; elements = true)
     return d
 end
 
-rec_modal!(d, r) = (harvest!(d, "result", r); d["result"]["mode_shapes"] = _signfix(r.mode_shapes); d)
-rec_buckling!(d, r) = (harvest!(d, "result", r); d["result"]["mode_shapes"] = _signfix(r.mode_shapes); d)
+"""Record an eigen result plus `spectrum`: every eigenvalue of the full problem the solver
+works on, sorted, for the backward-error rules in TOLERANCES (scale max|spectrum|, gaps
+to every other eigenvalue). Modal: λ = ω² of K_ff φ = λ M_ff φ, built and solved as
+`_modal_analysis_impl` does (model.S and `assemble_mass_matrix!` on the free DOFs,
+symmetrised, dense `eigvals`). Buckling: μ = 1/λ_buckling, the eigenvalues of
+A = K_ff \\ (−Kg_ff) that `_solve_buckling_eigen` takes (model.S and
+`assemble_geometric_stiffness(m[, σ])`), real parts. Each recorded eigenvalue must appear
+in the spectrum (1e-6 relative), else the snapshot stops: the spectrum must be the
+solver's problem, not a neighbour of it."""
+function rec_modal!(d, r, m)
+    harvest!(d, "result", r); d["result"]["mode_shapes"] = _signfix(r.mode_shapes)
+    free = m.freeDOFs
+    K = Matrix(m.S)[free, free]
+    Mf = zeros(m.nDOFs, m.nDOFs); assemble_mass_matrix!(Mf, m; type = r.mass_type)
+    M = Mf[free, free]
+    s = sort(eigvals(Symmetric(0.5 * (K + K')), Symmetric(0.5 * (M + M'))))
+    _in_spectrum(s, r.omegas .^ 2, "modal")
+    d["result"]["spectrum"] = s
+    return d
+end
+function rec_buckling!(d, r, m; σ = nothing)
+    harvest!(d, "result", r); d["result"]["mode_shapes"] = _signfix(r.mode_shapes)
+    free = m.freeDOFs
+    K = Matrix(m.S[free, free])
+    Kg = Matrix((σ === nothing ? assemble_geometric_stiffness(m) : assemble_geometric_stiffness(m, σ))[free, free])
+    μ = sort(real.(eigvals(Symmetric(0.5 * (K + K')) \ Matrix(-Symmetric(0.5 * (Kg + Kg'))))))
+    _in_spectrum(μ, 1 ./ r.load_factors, "buckling")
+    d["result"]["spectrum"] = μ
+    return d
+end
+function _in_spectrum(s, v, what)
+    for x in v
+        minimum(abs.(s .- x)) <= 1e-6 * abs(x) ||
+            error("$what spectrum: recorded eigenvalue $x not in the recomputed spectrum")
+    end
+end
 
 # =============================================================================
 # Sections and helpers
@@ -437,7 +471,7 @@ function rec_modal_types!(d, m, n; skip = ())
         if name in skip
             md["result"] = "skipped: M singular"
         else
-            rec_modal!(md, solve!(m, :modal; n = n, mass_type = t))
+            rec_modal!(md, solve!(m, :modal; n = n, mass_type = t), m)
         end
     end
     return d
@@ -515,10 +549,10 @@ function snap_portal!(R)
     solve!(mr)
     rec_model!(sub!(sub!(d, "norot"), "static"), mr; elements = false)
     rec_modal_types!(sub!(d, "norot"), mr, 6)
-    rec_modal!(sub!(d, "modal_bang"), modal!(m; n = 5))
-    rec_modal!(sub!(d, "modal_nonmut"), modal(m; n = 5, mass_type = MASS_LUMPED))
+    rec_modal!(sub!(d, "modal_bang"), modal!(m; n = 5), m)
+    rec_modal!(sub!(d, "modal_nonmut"), modal(m; n = 5, mass_type = MASS_LUMPED), m)
     b = solve!(m, :buckling; n = 6)
-    rec_buckling!(sub!(d, "buckling"), b)
+    rec_buckling!(sub!(d, "buckling"), b, m)
     d["critical_load_factor"] = _f(critical_load_factor(m))
     d["is_stable"] = is_stable(m)
     rec_model!(sub!(d, "after_buckling"), m; elements = false)
@@ -533,7 +567,10 @@ function snap_portal!(R)
     mp3, _ = portal_model()
     st = solve!(mp3, :stability)
     harvest!(d, "stability_pdelta", st.pdelta)
-    rec_buckling!(sub!(d, "stability_buckling"), st.buckling)
+    # :stability runs buckling on the model before its P-Δ step mutates it, so its
+    # spectrum is taken from a fresh, solved copy (the state that buckling saw).
+    ms, _ = portal_model(); solve!(ms)
+    rec_buckling!(sub!(d, "stability_buckling"), st.buckling, ms)
     return d
 end
 
@@ -551,8 +588,8 @@ function snap_springs!(R)
         d["translational_$i"] = _f(translational_stiffness(s))
         d["rotational_$i"] = _f(rotational_stiffness(s))
     end
-    rec_modal!(sub!(d, "modal"), solve!(m, :modal; n = 6, mass_type = MASS_LUMPED))
-    rec_buckling!(sub!(d, "buckling"), solve!(m, :buckling; n = 4))
+    rec_modal!(sub!(d, "modal"), solve!(m, :modal; n = 6, mass_type = MASS_LUMPED), m)
+    rec_buckling!(sub!(d, "buckling"), solve!(m, :buckling; n = 4), m)
     return d
 end
 
@@ -566,7 +603,7 @@ function snap_truss!(R)
         d["local_mass_$name"] = _f(local_mass(m.elements[1]; type = t))
         d["global_mass_$name"] = _f(global_mass(m.elements[1]; type = t))
     end
-    rec_buckling!(sub!(d, "buckling"), solve!(m, :buckling; n = 4))
+    rec_buckling!(sub!(d, "buckling"), solve!(m, :buckling; n = 4), m)
     d["solve_case"] = _f(solve(m, [NodeForce(m.nodes[5], [0.0, 0.0, -1.0]u"kN")]))
     return d
 end
@@ -609,10 +646,10 @@ function snap_shell!(R)
     end
     # shell buckling: in-plane compressed plate, stress-based and prescribed-membrane
     mb = plate_buckling_model()
-    rec_buckling!(sub!(d, "buckling_stress"), solve_buckling!(mb; n = 4))
+    rec_buckling!(sub!(d, "buckling_stress"), solve_buckling!(mb; n = 4), mb)
     rec_model!(sub!(d, "buckling_static"), mb; elements = false)
     d["Kg_stress"] = _mat(assemble_geometric_stiffness(mb))
-    rec_buckling!(sub!(d, "buckling_uniform"), solve_buckling!(mb, [-1.0e5, -2.0e4, 0.0]; n = 4))
+    rec_buckling!(sub!(d, "buckling_uniform"), solve_buckling!(mb, [-1.0e5, -2.0e4, 0.0]; n = 4), mb; σ = [-1.0e5, -2.0e4, 0.0])
     d["Kg_uniform"] = _mat(assemble_geometric_stiffness(mb, [-1.0e5, -2.0e4, 0.0]))
     d["local_Kg_el1"] = _f(local_geometric_stiffness(mb.elements[1], [-1.0e5, -2.0e4, 3.0e3]))
     d["Kg_el1_model"] = _f(geometric_stiffness(mb.elements[1], mb))
@@ -682,7 +719,7 @@ function snap_mixed!(R)
     harvest!(d, "Displacements", Displacements(m))
     rec_modal_types!(d, m, 6; skip = ("consistent_no_rot", "lumped_no_rot"))
     d["Kg"] = _mat(assemble_geometric_stiffness(m))
-    rec_buckling!(sub!(d, "buckling"), solve!(m, :buckling; n = 4))
+    rec_buckling!(sub!(d, "buckling"), solve!(m, :buckling; n = 4), m)
     mp, _ = mixed_model()
     harvest!(d, "pdelta_result", solve_pdelta!(mp; max_iter = 15, tol = 1e-10))
     rec_model!(sub!(d, "pdelta"), mp)
@@ -1160,8 +1197,8 @@ function snap_degenerate!(R)
     els = [Element(nodes[i], nodes[i + 1], sq) for i in 1:3]
     m = Model(nodes, els, Asap.AbstractLoad[NodeForce(nodes[4], [0.0, 0.0, -1.0e5]u"N")])
     solve!(m)
-    rec_modal!(sub!(d, "modal"), solve!(m, :modal; n = 4, mass_type = MASS_CONSISTENT))
-    rec_buckling!(sub!(d, "buckling"), solve!(m, :buckling; n = 4))
+    rec_modal!(sub!(d, "modal"), solve!(m, :modal; n = 4, mass_type = MASS_CONSISTENT), m)
+    rec_buckling!(sub!(d, "buckling"), solve!(m, :buckling; n = 4), m)
     return d
 end
 

@@ -13,14 +13,20 @@
 # is judged by the rule `TOLERANCES` (next to this script) assigns to its path and is
 # printed with that rule, its measure and "within" or "BEYOND":
 #
-#   rel        (default, every path no pattern matches) max|Δ|/max|x| ≤ rtol AND
-#              max|Δᵢ|/|xᵢ| ≤ rtol;
+#   rel        (default, every path no pattern matches) max|Δ|/max|x| ≤ rtol AND, for
+#              every entry, |Δᵢ| ≤ rtol·|xᵢ| or |Δᵢ| ≤ 16·eps·max|x| (the floor);
 #   scale=…    max_i |Δᵢ| / sᵢ ≤ rtol, sᵢ the size of the terms that cancel in entry i,
 #              taken from the reference snapshot;
 #   normwise   max|Δ| / max|x| ≤ rtol (no per-entry measure);
-#   subspace   modes grouped into clusters by eigenvalue gap; a lone mode is judged by
-#              `rel`, a cluster by the largest principal angle between the two spans
-#              (sin θ ≤ rtol) and by its normalisation (see `subspace_measure`).
+#   eigval     eigenvalues against the solver's backward error: |Δsᵢ| ≤ rtol·S, s the
+#              eigenvalue in the solver's own units, S = max|spectrum| of the full
+#              problem (recorded `spectrum`); ω, f, T and buckling factors through
+#              the first-order derivative of their map from s (see `eigval_measure`);
+#   subspace   modes grouped into clusters by relative eigenvalue gap; each lone mode
+#              and each cluster is judged by sin of the largest principal angle and by
+#              its normalisation against rtol·S/gap, gap the absolute distance (solver
+#              units) to the nearest other eigenvalue of the full spectrum outside it
+#              (see `subspace_measure`).
 #
 # Exit status: 0 when identical, or (with --rtol) when every mismatch is within its
 # rule; 1 on a mismatch beyond its rule (or any mismatch without --rtol), a missing
@@ -67,7 +73,22 @@ const GUARD = Dict(
     :endforce => (("axial_force",), ("forces", "axial_force", "K", "R", "LCS")),
     :normwise => (("P", "Vy", "Vz", "My", "Mz", "T"), ("x", "resolution")),
     :subspace => (("mode_shapes", "consistent"), ()),
+    :eigval   => (("omegas", "frequencies", "periods", "frequencies_api", "load_factors",
+                   "critical_load_factor", "spectrum"), ()),
 )
+
+# eigval `as=`: the recorded quantity q as a function of the solver eigenvalue s, and
+# |dq/ds| at the reference value q (modal s = λ = ω², buckling s = μ = 1/λ_buckling).
+const EIG_AS = Dict(
+    "lambda"     => q -> 1.0,                         # s itself (modal spectrum)
+    "mu"         => q -> 1.0,                         # s itself (buckling spectrum)
+    "omega"      => q -> 1 / (2q),                    # ω = √λ
+    "freq"       => q -> 1 / (8π^2 * q),              # f = √λ / 2π
+    "period"     => q -> π / (2π / q)^3,              # T = 2π/√λ: |dT/dλ| = π/ω³
+    "loadfactor" => q -> q^2,                         # λ_b = 1/μ: |dλ_b/dμ| = λ_b²
+)
+# subspace `as=`: recorded eigenvalue → solver units
+const TO_SOLVER = Dict("omega" => q -> q^2, "loadfactor" => q -> 1 / q)
 
 function parse_tolerances(file)
     rules = Rule[]; errs = String[]
@@ -92,9 +113,10 @@ function parse_tolerances(file)
         kind = r == "scale=drift(δ,c)"        ? :drift :
                r == "scale=maxabs(forces)"    ? :endforce :
                r == "normwise"                ? :normwise :
+               r == "eigval"                  ? :eigval :
                r == "subspace"                ? :subspace : nothing
         if kind === nothing
-            push!(errs, "line $i: unknown rule $r (scale=drift(δ,c), scale=maxabs(forces), normwise, subspace)")
+            push!(errs, "line $i: unknown rule $r (scale=drift(δ,c), scale=maxabs(forces), normwise, eigval, subspace)")
             continue
         end
         names = String.(split(last(pat), '|'))
@@ -104,14 +126,21 @@ function parse_tolerances(file)
             continue
         end
         if kind == :subspace
-            for k in ("eig", "gap", "norm")
+            for k in ("eig", "as", "spectrum", "gap", "norm")
                 haskey(opts, k) || push!(errs, "line $i: subspace needs $k=…")
             end
             get(opts, "norm", "mass") in ("mass", "max") || push!(errs, "line $i: norm must be mass or max")
+            haskey(TO_SOLVER, get(opts, "as", "omega")) || push!(errs, "line $i: subspace as= must be omega or loadfactor")
             haskey(opts, "gap") && tryparse(Float64, opts["gap"]) === nothing && push!(errs, "line $i: bad gap")
             haskey(opts, "gap") && (g = tryparse(Float64, opts["gap"]); g !== nothing && !(0 < g < 1)) &&
                 push!(errs, "line $i: gap must be in (0, 1)")
-            setdiff(keys(opts), ("eig", "gap", "norm")) |> s -> isempty(s) || push!(errs, "line $i: unknown options $s")
+            setdiff(keys(opts), ("eig", "as", "spectrum", "gap", "norm")) |> s -> isempty(s) || push!(errs, "line $i: unknown options $s")
+        elseif kind == :eigval
+            for k in ("as", "spectrum")
+                haskey(opts, k) || push!(errs, "line $i: eigval needs $k=…")
+            end
+            haskey(EIG_AS, get(opts, "as", "lambda")) || push!(errs, "line $i: eigval as= must be one of $(join(sort!(collect(keys(EIG_AS))), ", "))")
+            setdiff(keys(opts), ("as", "spectrum")) |> s -> isempty(s) || push!(errs, "line $i: unknown options $s")
         else
             isempty(opts) || push!(errs, "line $i: rule $r takes no options")
         end
@@ -155,16 +184,34 @@ _absdiff(a, b) = isfinite(a) && isfinite(b) ? abs(a - b) : (isequal(a, b) ? 0.0 
 _maxfin(x) = (f = [abs(Float64(v)) for v in x if isfinite(v)]; isempty(f) ? 0.0 : maximum(f))
 _ratio(d, s) = d == 0 ? 0.0 : (s > 0 ? d / s : Inf)
 
-"""`rel` over the entries `idx` of x and y: (max|Δ|/max|x| over all of x, max|Δᵢ|/|xᵢ|)."""
-function rel_measure(x, y, idx = eachindex(x))
-    d = 0.0; rent = 0.0
+"""`rel` over the entries `idx` of x and y: (max|Δ|/max|x| over all of x, max|Δᵢ|/|xᵢ|,
+floored per-entry measure). The floored measure is max_i |Δᵢ| / max(|xᵢ|, 16·eps·max|x|/rtol):
+≤ rtol exactly when |Δᵢ| ≤ rtol·|xᵢ| or |Δᵢ| ≤ 16·eps·max|x| (max|x| of the reference
+array), i.e. an entry at round-off level of its array is held to 16 ulps of the array."""
+function rel_measure(x, y, idx = eachindex(x); rtol = 1e-12)
+    d = 0.0; rent = 0.0; rfl = 0.0
+    sx = _maxfin(x)
+    fl = 16 * eps(Float64) * sx / rtol
     for i in idx
         a = Float64(x[i]); b = Float64(y[i])
         Δ = _absdiff(a, b)
         d = max(d, Δ)
         rent = max(rent, Δ == 0 ? 0.0 : (a == 0 ? Inf : Δ / abs(a)))
+        rfl = max(rfl, _ratio(Δ, max(abs(a), fl)))
     end
-    return _ratio(d, _maxfin(x)), rent
+    return _ratio(d, sx), rent, rfl
+end
+
+"""eigval: entry i of the recorded quantity q against rtol·S·|dq/ds|ᵢ, S = max|spectrum|
+of the reference (the solver's λ_max), |dq/ds| at the reference qᵢ (`EIG_AS`). First
+order in Δs, which at rtol·S is exact to O(rtol²)."""
+function eigval_measure(x, y, S, as)
+    dq = EIG_AS[as]
+    m = 0.0
+    for i in eachindex(x)
+        m = max(m, _ratio(_absdiff(Float64(x[i]), Float64(y[i])), S * dq(Float64(x[i]))))
+    end
+    return m
 end
 
 """scale=drift(δ,c): nonframe = δ − Σc, so entry j is measured against
@@ -209,45 +256,58 @@ function sin_largest_angle(X, Y)
     return opnorm(Qy - Qx * (Qx' * Qy))
 end
 
-"""subspace: for each eigenvalue cluster (from the reference eigenvalues `λ`) of the
-columns of x and y:
-- a single mode: `rel` (both measures) over its column, against max|x| of the whole array;
-- a cluster: (a) sin of the largest principal angle between the two spans, Euclidean
-  inner product (the span does not depend on the inner product; sin θ = 0 iff the
-  spans agree); (b) normalisation. `norm=mass` (φᵀMφ = 1): two M-orthonormal bases of
-  one subspace differ by an orthogonal k×k matrix, so Q = x_J \\ y_J must be orthogonal,
-  max|QᵀQ − I| ≤ rtol. This needs no M and is equivalent to y_J being M-orthonormal
-  given x_J is. `norm=max` (each column scaled to max|φ| = 1): any basis of the
-  eigenspace is valid, so each column's max|entry| must match, relative.
+"""Match each solver-unit eigenvalue in `v` to the nearest unused entry of `spec`;
+return the matched indices."""
+function match_spectrum(v, spec)
+    used = Int[]
+    for x in v
+        k = argmin([j in used ? Inf : abs(spec[j] - x) for j in eachindex(spec)])
+        push!(used, k)
+    end
+    return used
+end
+
+"""subspace: clusters by relative gap `gap` of the reference eigenvalues `λ` (recorded
+units). For each lone mode or cluster J of the columns of x and y:
+- B = S / g: S = max|spectrum| (reference, solver units), g = min |sᵢ − sⱼ| over i ∈ J and
+  every spectrum entry j not matched to J (absolute gap, solver units). The allowed
+  angle is rtol·B (the eigenvector backward-error bound eps-scaled to rtol).
+- (a) sin of the largest principal angle between span(x_J) and span(y_J), Euclidean
+  inner product (the span does not depend on it): ‖Qy − Qx Qxᵀ Qy‖₂ with Qx, Qy from QR.
+- (b) normalisation. `norm=mass` (φᵀMφ = 1): two M-orthonormal bases of one subspace
+  differ by an orthogonal matrix, so Q = x_J \\ y_J must be orthogonal, max|QᵀQ − I|
+  (a scalar Q² − 1 for a lone mode); a rotation by θ out of the span moves this by O(θ),
+  so it is held to the same rtol·B. `norm=max` (each column scaled to max|φ| = 1, an
+  exact invariant): each column's max|entry| must match to rtol, relative.
+The measure is max((a)/B, (b)/B) for mass and max((a)/B, (b)) for max; ≤ rtol passes.
 Returns (measure, description)."""
-function subspace_measure(x, y, λ, gap, norm)
+function subspace_measure(x, y, λ, spec, as, gap, norm)
     size(x) == size(y) || return Inf, "size $(size(x)) vs $(size(y))"
     k = size(x, 2)
     length(λ) >= k || error("subspace: $(length(λ)) eigenvalues for $k modes")
+    S = maximum(abs, spec)
+    sv = TO_SOLVER[as].(Float64.(λ[1:k]))
     worst = 0.0; parts = String[]
-    sx = _maxfin(x)
     for J in clusters(view(λ, 1:k), gap)
         isequal(x[:, J], y[:, J]) && continue
-        if length(J) == 1
-            idx = [CartesianIndex(i, J[1]) for i in axes(x, 1) if !isequal(x[i, J[1]], y[i, J[1]])]
-            ra, re = rel_measure(x, y, idx)
-            m = max(ra, re)
-            push!(parts, "mode $(J[1]) rel: max|Δ|/max|x| = $ra, max|Δᵢ|/|xᵢ| = $re")
+        X = x[:, J]; Y = y[:, J]
+        lbl = length(J) == 1 ? "mode $(J[1])" : "modes $(first(J))-$(last(J)) cluster"
+        if !(all(isfinite, X) && all(isfinite, Y))
+            m = Inf; push!(parts, "$lbl non-finite")
         else
-            X = x[:, J]; Y = y[:, J]
-            if !(all(isfinite, X) && all(isfinite, Y))
-                m = Inf; push!(parts, "modes $J non-finite")
+            mine = match_spectrum(sv[J], spec)
+            g = minimum(abs(sv[i] - spec[j]) for i in J, j in eachindex(spec) if j ∉ mine)
+            B = S / g
+            sθ = sin_largest_angle(X, Y)
+            if norm == "mass"
+                Q = X \ Y
+                nm = maximum(abs, Q' * Q - I)
+                m = isfinite(B) ? max(sθ, nm) / B : Inf
+                push!(parts, "$lbl: sinθ = $sθ, max|QᵀQ − I| = $nm, allowed rtol·S/gap with S/gap = $B")
             else
-                s = sin_largest_angle(X, Y)
-                if norm == "mass"
-                    Q = X \ Y
-                    nm = maximum(abs, Q' * Q - I)
-                    push!(parts, "modes $(first(J))-$(last(J)) cluster: sinθ = $s, max|QᵀQ − I| = $nm")
-                else
-                    nm = maximum(abs(_maxfin(view(Y, :, j)) - _maxfin(view(X, :, j))) / _maxfin(view(X, :, j)) for j in axes(X, 2))
-                    push!(parts, "modes $(first(J))-$(last(J)) cluster: sinθ = $s, max rel Δ(max|φⱼ|) = $nm")
-                end
-                m = max(s, nm)
+                nm = maximum(abs(_maxfin(view(Y, :, j)) - _maxfin(view(X, :, j))) / _maxfin(view(X, :, j)) for j in axes(X, 2))
+                m = isfinite(B) ? max(sθ / B, nm) : Inf
+                push!(parts, "$lbl: sinθ = $sθ (S/gap = $B), max rel Δ(max|φⱼ|) = $nm")
             end
         end
         worst = max(worst, m)
@@ -269,7 +329,7 @@ end
 
 rulename(r::Nothing) = "rel"
 rulename(r::Rule) = r.kind == :drift ? "scale=drift(δ,c)" : r.kind == :endforce ? "scale=maxabs(forces)" :
-                    r.kind == :normwise ? "normwise" : "subspace"
+                    r.kind == :normwise ? "normwise" : r.kind == :eigval ? "eigval(as=$(r.opts["as"]))" : "subspace"
 
 """Find the rule for a leaf, checking every guard; errors go to `errs`."""
 function rule_for(rules, root, segs, errs)
@@ -301,8 +361,8 @@ end
 function judge(r, x, y, ref, segs, rtol)
     size(x) == size(y) || return Inf, "size $(size(x)) vs $(size(y))"
     if r === nothing
-        ra, re = rel_measure(x, y)
-        return max(ra, re), ""
+        ra, re, rf = rel_measure(x, y; rtol)
+        return max(ra, rf), "max|Δ|/max|x| = $ra, floored per entry = $rf"
     end
     par = parent_of(ref, segs)
     if r.kind == :drift
@@ -314,10 +374,17 @@ function judge(r, x, y, ref, segs, rtol)
     elseif r.kind == :normwise
         m = _ratio(maximum(i -> _absdiff(Float64(x[i]), Float64(y[i])), eachindex(x)), _maxfin(x))
         return m, "max|Δ|/max|x|"
+    elseif r.kind == :eigval
+        spec = resolve(ref, segs, r.opts["spectrum"])
+        spec isa AbstractVector{<:Real} || error("line $(r.line): spectrum=$(r.opts["spectrum"]) is not a vector at $(join(segs, "/"))")
+        S = maximum(abs, spec)
+        return eigval_measure(x, y, S, r.opts["as"]), "max|Δqᵢ|/(S·|dq/ds|ᵢ), S = max|spectrum| = $S"
     else
         λ = resolve(ref, segs, r.opts["eig"])
         λ isa AbstractVector{<:Real} || error("line $(r.line): eig=$(r.opts["eig"]) is not a vector at $(join(segs, "/"))")
-        return subspace_measure(x, y, λ, parse(Float64, r.opts["gap"]), r.opts["norm"])
+        spec = resolve(ref, segs, r.opts["spectrum"])
+        spec isa AbstractVector{<:Real} || error("line $(r.line): spectrum=$(r.opts["spectrum"]) is not a vector at $(join(segs, "/"))")
+        return subspace_measure(x, y, λ, spec, r.opts["as"], parse(Float64, r.opts["gap"]), r.opts["norm"])
     end
 end
 
@@ -330,7 +397,7 @@ function leaf!(t::Tally, segs, x, y, rtol, rules, ref, errs)
     if _num(x) && _num(y) && size(x) == size(y)
         idx = [i for i in eachindex(x, y) if !isequal(x[i], y[i])]   # differing entries only
         d = maximum(i -> _absdiff(Float64(x[i]), Float64(y[i])), idx)
-        ra, re = rel_measure(x, y, idx)
+        ra, re, _ = rel_measure(x, y, idx)
         tag = ""
         if rtol !== nothing
             m, how = judge(r, x, y, ref, segs, rtol)
