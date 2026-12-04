@@ -81,6 +81,7 @@ using LinearAlgebra
         
         Asap.process!(model)
         Asap.solve!(model)
+        assert_equilibrium(model)
         
         # Check total reaction at column bases equals total load
         R_z = sum(model.reactions[n.globalID[3]] for n in [nb1, nb2, nb3, nb4, nbc])
@@ -287,6 +288,7 @@ using LinearAlgebra
         
         Asap.process!(model)
         Asap.solve!(model)
+        assert_equilibrium(model)
         
         # Check equilibrium
         R_z = sum(model.reactions[n.globalID[3]] for n in [n1_base, n2_base, n3_base, n4_base])

@@ -55,6 +55,7 @@ function _vd_beam(L, w; dir = (1.0, 0.0, 0.0), release = :freefree, supports = :
     loads = Asap.AbstractLoad[ld]
     model = Model([n1, n2], Asap.FrameElement[el], loads)
     solve!(model)
+    assert_equilibrium(model)
     return model, el, loads
 end
 

@@ -66,6 +66,7 @@ end
         @test model.processed == true
         
         solve!(model)
+        assert_equilibrium(model)
         @test model.u[n2.globalID[3]] < 0  # Negative z displacement (downward)
     end
     
@@ -93,6 +94,7 @@ end
         @test model.processed == true
         
         solve!(model)
+        assert_equilibrium(model)
         @test model.u[n3.globalID[3]] < 0  # Negative z displacement
     end
     
@@ -143,6 +145,7 @@ end
         @test model.processed == true
         
         solve!(model)
+        assert_equilibrium(model)
         
         # n3 should deflect down (negative z) due to load
         @test model.u[n3.globalID[3]] < 0
@@ -177,6 +180,7 @@ end
         
         process!(model)
         solve!(model)
+        assert_equilibrium(model)
         @test model.u[n2.globalID[3]] < 0
     end
     
@@ -200,6 +204,7 @@ end
         
         process!(model)
         solve!(model)
+        assert_equilibrium(model)
         @test model.u[n3.globalID[3]] < 0
     end
     
@@ -364,6 +369,7 @@ end
         
         # Solve should work
         solve!(model)
+        assert_equilibrium(model)
         
         # Free node should deflect down
         @test model.u[n3.globalID[3]] < 0
@@ -409,6 +415,7 @@ end
         @test model.P[n4.globalID[3]] ≈ -5000.0 rtol=1e-10
         
         solve!(model)
+        assert_equilibrium(model)
         
         # Free nodes should deflect down
         @test model.u[n3.globalID[3]] < 0  # Shell tip
@@ -452,6 +459,7 @@ end
         @test model.P[n4.globalID[3]] ≈ expected_n4 rtol=1e-10
         
         solve!(model)
+        assert_equilibrium(model)
         @test model.u[n4.globalID[3]] < 0  # Free corner deflects down
     end
     
@@ -494,6 +502,7 @@ end
         model = Model([n1, n2, n3, n4], [beam], [shell], [load])
         process!(model)
         solve!(model)
+        assert_equilibrium(model)
         Asap.post_process!(model)
         
         beam_forces = beam.forces
@@ -543,6 +552,7 @@ end
         model = Model([n1, n2, n3, n4], [beam], [shell], [load])
         process!(model)
         solve!(model)
+        assert_equilibrium(model)
         Asap.post_process!(model)
         
         beam_forces = beam.forces
@@ -581,6 +591,7 @@ end
         model_thin = Model([n1, n2, n3], [beam], [shell_thin], [load])
         process!(model_thin)
         solve!(model_thin)
+        assert_equilibrium(model_thin)
         Asap.post_process!(model_thin)
         u_thin = model_thin.u[n3.globalID[3]]
         forces_thin = copy(beam.forces)
@@ -597,6 +608,7 @@ end
         model_thick = Model([n1b, n2b, n3b], [beam_thick], [shell_thick], [load_thick])
         process!(model_thick)
         solve!(model_thick)
+        assert_equilibrium(model_thick)
         Asap.post_process!(model_thick)
         u_thick = model_thick.u[n3b.globalID[3]]
         forces_thick = beam_thick.forces
@@ -634,6 +646,10 @@ end
         model = Model([n1, n2, n3, n4], [beam], [shell], [load])
         process!(model)
         solve!(model)
+        # A-11 finding: this model is a mechanism (S_ff has λ_min/λ_max ≈ 7e-18; the
+        # one-triangle shell hung from one node has a zero-energy bending mode), so the
+        # solve does not satisfy equilibrium. Left broken until A-10 refuses such models.
+        @test_broken (check_equilibrium(model); true)
         Asap.post_process!(model)
         
         # First verify nodal displacements are non-zero
@@ -723,6 +739,7 @@ end
         model = Asap.FrameModel([n1, n2], [beam], [line_load])
         process!(model)
         solve!(model)
+        assert_equilibrium(model)
         Asap.post_process!(model)
         
         # Get ElementInternalForces
@@ -893,6 +910,7 @@ end
         model_shell = Model(nodes_shell, frame_elements, shell_elements, loads_shell)
         process!(model_shell)
         solve!(model_shell)
+        assert_equilibrium(model_shell)
         Asap.post_process!(model_shell)
         Asap.reactions!(model_shell)
         
@@ -998,6 +1016,7 @@ end
         model_trib = Asap.FrameModel(nodes_trib, frame_elements_t, loads_trib)
         process!(model_trib)
         solve!(model_trib)
+        assert_equilibrium(model_trib)
         Asap.post_process!(model_trib)
         Asap.reactions!(model_trib)
         
@@ -1139,6 +1158,7 @@ end
         model = Model([n1, n2, n3], [beam], [shell], [load])
         process!(model)
         solve!(model)
+        assert_equilibrium(model)
         Asap.post_process!(model)
         
         # Total applied load (negative Z)
@@ -1182,6 +1202,7 @@ end
         
         process!(model)
         solve!(model)
+        assert_equilibrium(model)
         
         # Modal analysis should still work
         result = modal_analysis(model; n_modes=3)
@@ -1209,6 +1230,7 @@ end
         
         process!(model)
         solve!(model)
+        assert_equilibrium(model)
         
         # Modal analysis should still work
         result = modal_analysis(model; n_modes=3)

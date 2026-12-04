@@ -71,6 +71,7 @@ function _aj_model(p)
     ]
     model = Model(vcat(vec(top), base), vcat(cols, beams), shells, loads)
     solve!(model)
+    assert_equilibrium(model)
     return (; model, top, cols, beams, shells)
 end
 

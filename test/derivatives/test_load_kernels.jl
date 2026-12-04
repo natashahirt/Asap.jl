@@ -156,6 +156,7 @@ end
             e1 = Element(n1, n2, sec); e2 = Element(n2, n3, sec)
             m = Model([n1, n2, n3], [e1, e2], load(e1, e2))
             solve!(m)
+            assert_equilibrium(m)
             return m.u[n2.globalID[2]], abs(m.u[n1.globalID[6]])
         end
         w = 2000.0

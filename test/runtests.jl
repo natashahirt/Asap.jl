@@ -6,6 +6,8 @@ using Unitful
 # Register Asap's custom units (kip, ksi, psf, ksf, pcf)
 Unitful.register(Asap)
 
+include("test_helpers.jl")
+
 @testset "Asap Tests" begin
     # =========================================================================
     # Units (canonical source for the ecosystem)
@@ -82,6 +84,7 @@ Unitful.register(Asap)
         include("integration_and_api/test_new_api.jl")
         include("integration_and_api/test_load_approaches.jl")
         include("integration_and_api/test_reaction_contract.jl")
+        include("integration_and_api/test_equilibrium.jl")
         include("integration_and_api/test_parametric_processing.jl")
         include("integration_and_api/test_factorization_cache.jl")
         include("integration_and_api/test_drift_participation.jl")

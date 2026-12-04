@@ -119,6 +119,7 @@ model_shell = Asap.Model(
 )
 Asap.process!(model_shell)
 Asap.solve!(model_shell)
+assert_equilibrium(model_shell)
 Asap.post_process!(model_shell)
 Asap.reactions!(model_shell)
 
@@ -188,6 +189,7 @@ model_trib = Asap.FrameModel(
 )
 Asap.process!(model_trib)
 Asap.solve!(model_trib)
+assert_equilibrium(model_trib)
 Asap.post_process!(model_trib)
 Asap.reactions!(model_trib)
 
@@ -250,6 +252,7 @@ model_hybrid = Asap.FrameModel(
 )
 Asap.process!(model_hybrid)
 Asap.solve!(model_hybrid)
+assert_equilibrium(model_hybrid)
 Asap.post_process!(model_hybrid)
 Asap.reactions!(model_hybrid)
 
@@ -310,6 +313,7 @@ model_oneway = Asap.FrameModel(
 )
 Asap.process!(model_oneway)
 Asap.solve!(model_oneway)
+assert_equilibrium(model_oneway)
 Asap.post_process!(model_oneway)
 Asap.reactions!(model_oneway)
 

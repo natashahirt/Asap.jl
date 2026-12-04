@@ -25,6 +25,7 @@ using LinearAlgebra: dot, norm
         model = FrameModel([n1, n2], [el],
                            [NodeForce(n2, [P * 1.0u"N", 0.0u"N", 0.0u"N"])])
         solve!(model)
+        assert_equilibrium(model)
 
         dof = n2.globalID[1]
         dp = drift_participation(model, dof)
@@ -58,6 +59,7 @@ using LinearAlgebra: dot, norm
         model = FrameModel(nodes, els,
                            [NodeForce(tip, [0.0u"N", 0.0u"N", -P * 1.0u"N"])])
         solve!(model)
+        assert_equilibrium(model)
 
         dof = tip.globalID[3]                      # local Z translation at the tip
         dp = drift_participation(model, dof)
@@ -94,6 +96,7 @@ using LinearAlgebra: dot, norm
         model = FrameModel([n1, n2, n3, n4], [c1, c2, gb],
                            [NodeForce(n2, [P * 1.0u"N", 0.0u"N", 0.0u"N"])])
         solve!(model)
+        assert_equilibrium(model)
 
         dof = n2.globalID[1]                                # X sway at the loaded top
         dp = drift_participation(model, dof)
@@ -117,6 +120,7 @@ using LinearAlgebra: dot, norm
         model = FrameModel([n1, n2], [el],
                            [NodeForce(n2, [0.0u"N", 0.0u"N", -1000.0u"N"])])
         solve!(model)
+        assert_equilibrium(model)
 
         before = Asap._N_FACTORIZATIONS[]
         dp = drift_participation(model, n2.globalID[3])
@@ -144,6 +148,7 @@ using LinearAlgebra: dot, norm
             [NodeForce(mid, [5.0e3u"N", 0.0u"N", 0.0u"N"]),
              NodeForce(top, [5.0e3u"N", 0.0u"N", 0.0u"N"])])
         solve!(model)
+        assert_equilibrium(model)
         return model, mid, top
     end
 
@@ -194,6 +199,7 @@ using LinearAlgebra: dot, norm
             [NodeForce(master, [1.0e4u"N", 0.0u"N", 0.0u"N"])])
         links = [RigidLink(master, top1), RigidLink(master, top2)]
         solve!(model, links)
+        assert_equilibrium(model)
 
         md = master.globalID[1]
         dp = drift_participation(model, md; links = links)
