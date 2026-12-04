@@ -136,6 +136,7 @@ using LinearAlgebra
         
         Asap.process!(model)
         Asap.solve!(model)
+        assert_equilibrium(model)
         Asap.post_process!(model)
         
         # Check total reaction
@@ -190,6 +191,7 @@ using LinearAlgebra
         
         Asap.process!(model)
         Asap.solve!(model)
+        assert_equilibrium(model)
         Asap.post_process!(model)
         
         # Total reaction should still equal total load

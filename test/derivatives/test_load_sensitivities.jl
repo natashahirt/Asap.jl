@@ -150,6 +150,7 @@ function _ls_trib(pr)
     area = AreaLoad(shells, pr * u"Pa"; distribute_to = beams)
     model = Model([c; b; mid], [cols; beams], shells, Asap.AbstractLoad[area])
     solve!(model)
+    assert_equilibrium(model)
     return (; model, area, corners = c, mid, beams)
 end
 
@@ -256,7 +257,7 @@ end
         m = Model([n1, n2], [el], Asap.AbstractLoad[ll, ll, nf, nf])
         solve!(m)
         assert_equilibrium(m)
-        m1 = Model([n1, n2], [el], Asap.AbstractLoad[nf, nf]); solve!(m1)    # NodeForce part alone
+        m1 = Model([n1, n2], [el], Asap.AbstractLoad[nf, nf]); solve!(m1); assert_equilibrium(m1)    # NodeForce part alone
         du = displacement_tangent(m, [ParameterSeed(loads = [ll => (0.0, 0.0, 1.0)]),
                                       ParameterSeed(loads = [nf => (1.0, 0.0, 0.0)])])
         solve!(m)
@@ -389,6 +390,7 @@ end
             h = cols()
             h.ll.value = [-9000.0, 0.0, 0.0]
             path(h.m)
+            assert_equilibrium(h.m)
             @test isapprox(displacement_tangent(h.m, Eseed(h)), dref; rtol = 1e-12)
         end
         s = _ls_strip(_LS_SHELL_P0)
@@ -437,6 +439,7 @@ end
         swb.distribute_to = hb.beams
         mb = Model(hb.model.nodes, hb.model.frame_elements, hb.model.shell_elements, Asap.AbstractLoad[swb])
         solve!(mb)
+        assert_equilibrium(mb)
         err = try
             displacement_tangent(mb, [ParameterSeed(shells = [sh => (; thickness = 1.0) for sh in hb.model.shell_elements])]); nothing
         catch e

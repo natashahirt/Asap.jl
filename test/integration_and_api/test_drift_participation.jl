@@ -234,7 +234,7 @@ using LinearAlgebra: dot, norm
             m = FrameModel([base, mid, top], [e1, e2],
                 [NodeForce(mid, [5.0e3u"N", 0.0u"N", 0.0u"N"]),
                  NodeForce(top, [5.0e3u"N", 0.0u"N", 0.0u"N"])])
-            solve!(m); m
+            solve!(m); assert_equilibrium(m); m
         end
         I0 = 8.0e-5; ε = 1.0e-3
         m0 = mk(I0); m1 = mk(I0 * (1 + ε))                  # exact perturbed solve

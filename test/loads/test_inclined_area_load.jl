@@ -74,6 +74,7 @@ const _A31_ROOF = [(0.0, 0.0, 0.0), (8.0, 0.0, 4.0), (8.0, 6.0, 4.0), (0.0, 6.0,
     @testset "inclined roof: the beams take p·A_true" begin
         model, al, beams, _ = _a31_panel(_A31_ROOF; pressure = p)
         solve!(model)
+        assert_equilibrium(model)
         @test sum(_a31_resultant, al._tributary_loads) ≈ p * A_true rtol = 1e-12
         @test sum(model.reactions[3:6:end]) ≈ p * A_true rtol = 1e-12
     end
@@ -150,6 +151,7 @@ const _A31_ROOF = [(0.0, 0.0, 0.0), (8.0, 0.0, 4.0), (8.0, 6.0, 4.0), (0.0, 6.0,
         d = (1.0, 0.0, -1.0) ./ sqrt(2.0)
         model, al, _, _ = _a31_panel(_A31_ROOF; pressure = p, direction = (1.0, 0.0, -1.0))
         solve!(model)
+        assert_equilibrium(model)
         F = sum(_a31_resultant, al._tributary_loads)
         @test F ≈ p * A_true rtol = 1e-12
         @test all(t -> all(t.direction .≈ d), al._tributary_loads)

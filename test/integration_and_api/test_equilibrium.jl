@@ -13,6 +13,8 @@ using Test
 using Asap
 using LinearAlgebra
 
+_norm(t) = norm(collect(t))
+
 # A load type with no resultant definition (the check must refuse it).
 struct _NoResultantLoad <: Asap.AbstractLoad
     id::Symbol
@@ -22,10 +24,9 @@ end
     # Section in SI: A, E, G, Ix, Iy, J, ρ.
     sec = Section(1.0e-2, 200e9, 80e9, 1.0e-4, 2.0e-4, 1.0e-5, 7850.0)
 
-    # An inclined, three-dimensional frame away from the origin, so that moments about the
-    # origin carry real lever arms. Every element load type, and every release type.
-    function frame_model(; loads_of = default_loads)
-        o = (12.0, -7.0, 3.0)
+    # An inclined, three-dimensional frame placed at `o`. Every element load type, and
+    # every release type.
+    function frame_model(; loads_of = default_loads, o = (12.0, -7.0, 3.0))
         p(x, y, z) = [o[1] + x, o[2] + y, o[3] + z]
         n1 = Node(p(0.0, 0.0, 0.0), :fixed)
         n2 = Node(p(0.0, 0.0, 4.0), :free)
@@ -49,6 +50,17 @@ end
         GravityLoad(e[6], 9.81),
         TributaryLoad(e[5], [0.0, 0.25, 0.7, 1.0], [0.0, 1.2, 0.8, 0.3], 2.0e3, (1.0, 0.5, -0.2)),
     ]
+
+    # A slab of triangles fanned from its first corner (plan polygon `pts`, at z = 0),
+    # distributed to pinned edge beams.
+    function trib_model(pts; axis = nothing)
+        c = [Node([p[1], p[2], 0.0], :pinned) for p in pts]
+        n = length(c)
+        beams = Element[Element(c[i], c[mod1(i + 1, n)], sec) for i in 1:n]
+        slab = [ShellTri3((c[1], c[i], c[i + 1]), 0.2, 30e9, 0.2) for i in 2:(n - 1)]
+        load = AreaLoad(slab, 5.0e3; distribute_to = beams, axis = axis)
+        return Model(c, beams, Asap.AbstractLoad[load]), load
+    end
 
     @testset "Correct models pass" begin
         model, _, _ = frame_model()
@@ -94,6 +106,79 @@ end
                               NodeForce(grid[3, 2], [0.0, 0.0, -1.0e4])])
         solve!(sm)
         @test (check_equilibrium(sm); true)
+    end
+
+    @testset "Moments about the model, not the global origin" begin
+        # Survey coordinates: the same frame 1e6 m from the origin. It passes when correct,
+        # and a dropped 1 kN·m NodeMoment still fails (about the origin it would be lost in
+        # a moment scale of ~1e6 m × the loads).
+        far = (1.0e6, 1.0e6, 0.0)
+        model, _, _ = frame_model(o = far)
+        solve!(model)
+        r = check_equilibrium(model)
+        @test all(abs.(r.about .- (far[1] + 2.5, far[2] + 3.0, 2.25)) .< 1e-6)
+        drop = n -> Asap.AbstractLoad[NodeForce(n[2], [3.0e3, -1.0e3, -2.0e3]),
+                                      NodeMoment(n[3], [0.0, 1.0e3, 0.0])]
+        model, nodes, _ = frame_model(o = far, loads_of = (n, e) -> drop(n))
+        solve!(model)
+        @test (check_equilibrium(model); true)
+        model, nodes, _ = frame_model(o = far, loads_of = (n, e) -> drop(n))
+        process!(model)
+        model.P[nodes[3].globalID[5]] = 0.0
+        solve!(model)
+        @test_throws EquilibriumError check_equilibrium(model)
+    end
+
+    @testset "Beam-distributed AreaLoads: the assembled split" begin
+        # Convex panels, two-way and one-way: global balance, and the split matches
+        # pressure × true area in force and moment.
+        for (pts, axis) in (([(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)], nothing),
+                            ([(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)], (1.0, 0.0)),
+                            ([(0.0, 0.0), (6.0, 0.0), (5.0, 3.0), (1.0, 4.0)], nothing))
+            m, _ = trib_model(pts; axis = axis)
+            solve!(m)
+            @test (check_equilibrium(m); true)
+        end
+        # A non-convex (L-shaped) panel: the re-entrant corner fold moves the moment by
+        # about 1 % (Register A-41(e)); the force is still compared and the model passes.
+        L = [(0.0, 0.0), (6.0, 0.0), (6.0, 2.0), (2.0, 2.0), (2.0, 5.0), (0.0, 5.0)]
+        m, _ = trib_model(L)
+        solve!(m)
+        @test (check_equilibrium(m); true)
+
+        # Planted split defect, lost area: one member load at half width, assembled.
+        # The model balances what it was loaded with; the split check catches it.
+        quad = [(0.0, 0.0), (6.0, 0.0), (5.0, 3.0), (1.0, 4.0)]
+        m, load = trib_model(quad)
+        process!(m)
+        load._tributary_loads[1].widths .*= 0.5
+        update!(m; loads_only = true)
+        solve!(m)
+        err = try
+            check_equilibrium(m); nothing
+        catch e
+            e
+        end
+        @test err isa EquilibriumError && err.balance === :tributary_split
+
+        # Planted split defect with the same force and a different moment: one member
+        # load's (asymmetric) profile mirrored end for end on a convex panel.
+        m, load = trib_model(quad)
+        process!(m)
+        t = load._tributary_loads[1]
+        @test t.widths != reverse(t.widths)                 # the mirror changes the moment
+        t.positions .= 1.0 .- reverse(t.positions)
+        reverse!(t.widths)
+        update!(m; loads_only = true)
+        solve!(m)
+        err = try
+            check_equilibrium(m); nothing
+        catch e
+            e
+        end
+        @test err isa EquilibriumError && err.balance === :tributary_split
+        @test _norm(err.force_residual) <= 1e-8 * err.force_scale
+        @test _norm(err.moment_residual) > 1e-6 * err.moment_scale
     end
 
     @testset "Grounded springs are support reactions" begin
@@ -145,6 +230,37 @@ end
         # The same models pass when no defect is planted
         model, _, _ = frame_model()
         @test (check_equilibrium(solve_with_defect!(model, m -> nothing)); true)
+    end
+
+    @testset "Planted defects: ShellModel and TrussModel" begin
+        # ShellModel (no Pf): one node's lump of an AreaLoad halved.
+        grid = [Node([i, j, 0.0], (i == 0 || i == 3) ? :fixed : :free) for i in 0.0:1.0:3.0, j in 0.0:1.0:2.0]
+        shells = ShellTri3[]
+        for i in 1:3, j in 1:2
+            a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
+            push!(shells, ShellTri3((a, b, c), 0.2, 30e9, 0.2), ShellTri3((a, c, d), 0.2, 30e9, 0.2))
+        end
+        mk() = ShellModel(vec(grid), shells, Asap.AbstractLoad[AreaLoad(shells, 4.0e3)])
+        sm = mk()
+        solve!(sm)
+        @test (check_equilibrium(sm); true)
+        sm = mk()
+        solve_with_defect!(sm, m -> (m.P[grid[2, 2].globalID[3]] *= 0.5))
+        @test_throws EquilibriumError check_equilibrium(sm)
+
+        # TrussModel: one nodal force component assembled at the wrong DOF.
+        t1 = TrussNode([0.0, 0.0, 0.0], :pinned)
+        t2 = TrussNode([4.0, 0.0, 0.0], :pinned)
+        t3 = TrussNode([2.0, 3.0, 1.0], :pinned)
+        t4 = TrussNode([2.0, 1.0, 4.0], :free)
+        ts = TrussSection(1.0e-3, 200e9)
+        tmk() = TrussModel([t1, t2, t3, t4],
+            [TrussElement(t1, t4, ts), TrussElement(t2, t4, ts), TrussElement(t3, t4, ts)],
+            [NodeForce(t4, [1.0e3, 2.0e3, -5.0e3])])
+        tm = tmk()
+        solve_with_defect!(tm, m -> (m.P[t4.globalID[1]], m.P[t4.globalID[2]]) =
+                                    (m.P[t4.globalID[2]], m.P[t4.globalID[1]]))
+        @test_throws EquilibriumError check_equilibrium(tm)
     end
 
     @testset "Moments are checked: zero net force, nonzero net moment" begin
@@ -208,15 +324,21 @@ end
         solve!(model)
         @test_throws ArgumentError check_equilibrium(model)
 
-        # An AreaLoad distributed to frame elements (tributary split): open question
-        c = [Node([0.0, 0.0, 0.0], :pinned), Node([4.0, 0.0, 0.0], :pinned),
-             Node([4.0, 3.0, 0.0], :pinned), Node([0.0, 3.0, 0.0], :pinned)]
-        beams = Element[Element(c[i], c[mod1(i + 1, 4)], sec) for i in 1:4]
-        slab = [ShellTri3((c[1], c[2], c[3]), 0.2, 30e9, 0.2),
-                ShellTri3((c[1], c[3], c[4]), 0.2, 30e9, 0.2)]
-        model = Model(c, beams, Asap.AbstractLoad[AreaLoad(slab, 5.0e3; distribute_to = beams)])
-        solve!(model)
+        # A beam-distributed AreaLoad whose geometry moved after its split was assembled
+        tm, _ = trib_model([(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)])
+        solve!(tm)
+        tm.nodes[3].position = (4.0, 3.5, 0.0)
+        @test_throws ArgumentError check_equilibrium(tm)
+
+        # Reactions not written by a linear solve: P-Δ, and partial post-processing
+        model, _, _ = frame_model()
+        solve_pdelta!(model)
         @test_throws ArgumentError check_equilibrium(model)
+        model, _, _ = frame_model()
+        solve!(model; postprocess = :elements)
+        @test_throws ArgumentError check_equilibrium(model)
+        solve!(model)                                   # a full solve makes it checkable
+        @test (check_equilibrium(model); true)
     end
 
     @testset "Stale reactions fail loudly" begin

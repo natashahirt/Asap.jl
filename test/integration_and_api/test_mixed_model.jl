@@ -646,9 +646,10 @@ end
         model = Model([n1, n2, n3, n4], [beam], [shell], [load])
         process!(model)
         solve!(model)
-        # A-11 finding: this model is a mechanism (S_ff has λ_min/λ_max ≈ 7e-18; the
-        # one-triangle shell hung from one node has a zero-energy bending mode), so the
-        # solve does not satisfy equilibrium. Left broken until A-10 refuses such models.
+        # A-11 finding: S_ff is singular here (λ_min/λ_max ≈ 7e-18) and the solve does not
+        # satisfy equilibrium. Not a fixture mechanism: ShellTri3 alone has 7 zero
+        # eigenvalues (one spurious zero-energy mode beyond the 6 rigid-body modes), which
+        # this one-triangle shell exposes. To investigate: Register A-41(c).
         @test_broken (check_equilibrium(model); true)
         Asap.post_process!(model)
         

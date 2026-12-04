@@ -142,6 +142,8 @@ function solve_pdelta!(model::FrameModel;
         u_prev = copy(model.u)
     end
     
+    # `post_process!` wrote reactions from S alone, without K_G·u (Register A-41(f)).
+    model._reactions_from = :pdelta
     amplification = _lateral_amplification(u_first, model.u, model.nNodes)
     
     # Calculate maximum drift ratio (simplified - assumes vertical columns)
@@ -217,6 +219,8 @@ function solve_pdelta!(model::Model;
         u_prev = copy(model.u)
     end
     
+    # `post_process!` wrote reactions from S alone, without K_G·u (Register A-41(f)).
+    model._reactions_from = :pdelta
     amplification = _lateral_amplification(u_first, model.u, model.nNodes)
     
     max_drift_ratio = compute_max_drift_ratio(model)

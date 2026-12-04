@@ -28,6 +28,7 @@ mutable struct TrussModel <: ElementModel
     _scatter::Union{Nothing, _ScatterMap}  # Cached nzval positions for in-place S updates
     _factorization_stale::Bool  # S values changed in place; refactor reusing the symbolic analysis
     _factor_key::UInt           # Sparsity-pattern key of `_factorization` (0 = not reusable)
+    _reactions_from::Symbol       # What wrote `reactions`: :linear, :pdelta or :none (`check_equilibrium`)
     
     function TrussModel(nodes::Vector{TrussNode}, elements::Vector{TrussElement}, loads::Vector{NodeForce})
         nnodes = length(nodes)
@@ -53,7 +54,8 @@ mutable struct TrussModel <: ElementModel
             nothing,
             nothing,
             false,
-            UInt(0)
+            UInt(0),
+            :none
         )
 
         return structure
