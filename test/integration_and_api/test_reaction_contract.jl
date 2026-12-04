@@ -18,6 +18,7 @@ end
     @testset "FrameModel" begin
         model, loaded_support = _restrained_frame_model(FrameModel)
         solve!(model)
+        assert_equilibrium(model)
         dofs = loaded_support.globalID[1:3]
         @test model.reactions[dofs] ≈ [-10.0, 20.0, -30.0]
     end
@@ -25,6 +26,7 @@ end
     @testset "mixed Model" begin
         model, loaded_support = _restrained_frame_model(Model)
         solve!(model)
+        assert_equilibrium(model)
         dofs = loaded_support.globalID[1:3]
         @test model.reactions[dofs] ≈ [-10.0, 20.0, -30.0]
     end
@@ -37,6 +39,7 @@ end
         model = TrussModel([n1, n2], [element], [load])
 
         solve!(model)
+        assert_equilibrium(model)
 
         @test model.reactions[n1.globalID] ≈ [-10.0, 20.0, -30.0]
     end

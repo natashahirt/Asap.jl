@@ -68,6 +68,7 @@ end
         al = AreaLoad(shells, p * u"Pa"; distribute_to = beams)
         model = FrameModel(c, beams, Asap.AbstractLoad[al])
         solve!(model)
+        assert_equilibrium(model)
 
         a = Ly / 2
         w0 = p * a
@@ -121,6 +122,7 @@ end
         p = 7200.0
         model, al, g = oneway_bay(p)
         solve!(model)
+        assert_equilibrium(model)
         wI, wE = p * g.Ly / 2, p * g.Ly / 4      # interior 3 m strip, edge 1.5 m strips
         for (el, w) in ((g.jI, wI), (g.jS, wE), (g.jN, wE))
             f = _a28_read(ElementInternalForces(el, model; resolution = 41))
@@ -166,6 +168,7 @@ end
         p = 7200.0
         model, al, g = oneway_bay(p)
         solve!(model)
+        assert_equilibrium(model)
         n = length(model.elements)
         cmap = get_elemental_loads(model.loads, n)
         mmap = get_elemental_loads(model)
@@ -177,9 +180,16 @@ end
         end
         f = _a28_read(ElementInternalForces(g.jI, cmap[g.jI.elementID]; resolution = 41))
         @test f.Mmid ≈ p * g.Ly / 2 * g.Lx^2 / 8 rtol = 1e-9
-        # A pressure change re-assembled through process! is seen through the same objects.
+        # A pressure change is seen through the same objects. A plain solve! does not
+        # re-assemble a processed model, so u and the reactions still belong to p while the
+        # loads carry 2p: the equilibrium check fails, as it must (residual p × area).
         al.pressure = 2p
         solve!(model)
+        @test_throws EquilibriumError check_equilibrium(model)
+        # Re-assembled (update!), the solve matches the loads.
+        update!(model; loads_only = true)
+        solve!(model)
+        assert_equilibrium(model)
         f2 = _a28_read(ElementInternalForces(g.jI, get_elemental_loads(model.loads, n)[g.jI.elementID]; resolution = 41))
         @test f2.Mmid ≈ 2f.Mmid rtol = 1e-9
     end
@@ -197,6 +207,7 @@ end
         al = AreaLoad(shells, p * u"Pa"; distribute_to = beams)
         model = Model([c; b; mid], [cols; beams], shells, Asap.AbstractLoad[al])
         solve!(model)
+        assert_equilibrium(model)
         emap = get_elemental_loads(model)
         tot = 0.0
         for el in beams
@@ -247,6 +258,7 @@ end
         p, w0, L, a = 5000.0, 5000.0 * 3.0, 12.0, 3.0
         model, c, ctr, beams, al = stretch_bay(kind, 8.0)
         solve!(model)
+        assert_equilibrium(model)
         @test sum(model.reactions[3:6:end]) ≈ p * 48.0 rtol = 1e-12
         c[2].position = (12.0, 0.0, 3.0)
         c[3].position = (12.0, 6.0, 3.0)
@@ -254,8 +266,10 @@ end
         mode === :geometry ? update!(model; geometry = true) :
             mode === :default ? update!(model) : process!(model)
         solve!(model)
+        assert_equilibrium(model)
         fresh, _, _, fbeams, _ = stretch_bay(kind, 12.0)
         solve!(fresh)
+        assert_equilibrium(fresh)
         @test sum(model.reactions[3:6:end]) ≈ p * 72.0 rtol = 1e-12
         emap = get_elemental_loads(model)
         @test sum(_a28_trib_resultant(el, emap[el.elementID]) for el in beams) ≈ p * 72.0 rtol = 1e-12
@@ -268,10 +282,12 @@ end
     @testset "load-only and values-only updates keep the split" begin
         model, c, ctr, beams, al = stretch_bay(:frame, 8.0)
         solve!(model)
+        assert_equilibrium(model)
         cached = al._tributary_loads
         al.pressure = 8000.0
         update!(model; loads_only = true)
         solve!(model)
+        assert_equilibrium(model)
         @test al._tributary_loads === cached
         @test sum(model.reactions[3:6:end]) ≈ 8000.0 * 48.0 rtol = 1e-12
         w0, L, a = 8000.0 * 3.0, 8.0, 3.0
@@ -301,6 +317,7 @@ end
         p, a = 2000.0, 3.0
         model, c, ctr, beams, al = stretch_bay(:frame, 8.0)
         solve!(model)
+        assert_equilibrium(model)
         live = Asap.AbstractLoad[live_on(al, p)]
         @test maxdefl(model, live)[1] ≈ trap_defl(p * a, 8.0, a) rtol = 1e-9
         @test beam_res(beams, live)[1] ≈ p * a * 5.0 rtol = 1e-12
@@ -309,8 +326,10 @@ end
         ctr.position = (6.0, 3.0, 3.0)
         update!(model; geometry = true)
         solve!(model)
+        assert_equilibrium(model)
         fresh, _, _, fbeams, fal = stretch_bay(:frame, 12.0)
         solve!(fresh)
+        assert_equilibrium(fresh)
         flive = Asap.AbstractLoad[live_on(fal, p)]
         d, fd = maxdefl(model, live), maxdefl(fresh, flive)
         for i in 1:4
@@ -358,6 +377,7 @@ end
     @testset "nodes moved without update!: no stale split (A-36)" begin
         model, c, ctr, beams, al = stretch_bay(:frame, 8.0)
         solve!(model)
+        assert_equilibrium(model)
         live = Asap.AbstractLoad[live_on(al, 2000.0)]
         maxdefl(model, live)
         c[2].position = (12.0, 0.0, 3.0)
@@ -378,6 +398,7 @@ end
     @testset "axis or direction change rebuilds the split (A-36)" begin
         model, c, ctr, beams, al = stretch_bay(:frame, 8.0)
         solve!(model)
+        assert_equilibrium(model)
         live = live_on(al, 2000.0)
         loads = Asap.AbstractLoad[live]
         @test beam_res(beams, (maxdefl(model, loads); loads))[2] ≈ 2000.0 * 3.0 * 3.0 rtol = 1e-12
@@ -397,6 +418,7 @@ end
     @testset "pressure-only change keeps the split, results scale (A-36)" begin
         model, c, ctr, beams, al = stretch_bay(:frame, 8.0)
         solve!(model)
+        assert_equilibrium(model)
         live = live_on(al, 2000.0)
         loads = Asap.AbstractLoad[live]
         d1 = maxdefl(model, loads)
@@ -427,6 +449,7 @@ end
                           ctr.position = ((8 + 6sin(θ)) / 2, 3cos(θ), 3.0))
         model, c, ctr, beams, al = stretch_bay(:frame, 8.0)
         solve!(model)
+        assert_equilibrium(model)
         live = Asap.AbstractLoad[live_on(al, 2000.0)]
         maxdefl(model, live)
         shear!(c, ctr)
@@ -439,6 +462,7 @@ end
         # Re-assembled, recovery and reactions agree on the sheared bay.
         update!(model; geometry = true)
         solve!(model)
+        assert_equilibrium(model)
         emap = get_elemental_loads(model)
         tot = sum(_a28_trib_resultant(el, emap[el.elementID]) for el in beams)
         @test tot ≈ p * 48.0 * cos(θ) rtol = 1e-12

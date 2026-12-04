@@ -125,6 +125,7 @@ using LinearAlgebra
                 
                 model = ShellModel([n1, n2, n3], [shell], [load])
                 solve!(model)
+                assert_equilibrium(model)
                 
                 # Store deflection
                 results[mat.name] = abs(n3.displacement[3])

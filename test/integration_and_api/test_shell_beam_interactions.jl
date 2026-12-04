@@ -607,6 +607,7 @@ end
         model = Asap.FrameModel(nodes, elements, trib_loads)
         Asap.process!(model)
         Asap.solve!(model)
+        assert_equilibrium(model)
         Asap.post_process!(model)
         Asap.reactions!(model)
         

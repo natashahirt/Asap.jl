@@ -34,7 +34,9 @@ using Unitful
     @test copied.loads[1] === out.load_cases[1][1]
 
     solve!(model)
+    assert_equilibrium(model)
     solve!(copied)
+    assert_equilibrium(copied)
     end_moment(e) = maximum(abs, e.forces[[4, 5, 6, 10, 11, 12]])
     end_shear(e) = maximum(abs, e.forces[[2, 3]])
     @test end_moment(beam) ≈ w * L^2 / 12 rtol = 1e-9

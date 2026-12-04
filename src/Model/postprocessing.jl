@@ -232,6 +232,9 @@ function post_process!(model::AbstractModel; targets::Symbol = :all,
             reactions!(model; G = G, geometric_stiffness = geometric_stiffness)
         end
         post_process_nodes!(model)
+        model._reactions_from = :linear
+    else
+        model._reactions_from = :none     # `reactions` were not written for this `u`
     end
     if targets ∈ (:all, :elements)
         post_process_elements!(model)

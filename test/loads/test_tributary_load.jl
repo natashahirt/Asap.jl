@@ -37,6 +37,7 @@ using Unitful
     model = Model(nodes, elements, [trib_load])
     planarize!(model)
     solve!(model)
+    assert_equilibrium(model)
     
     # For uniform load w=1000 N/m on L=10m fixed-fixed beam:
     # Each vertical reaction = wL/2 = 5000 N
@@ -101,6 +102,7 @@ using Unitful
     model_trap = Model([n1_trap, n2_trap], [e_trap], [trib_trap])
     planarize!(model_trap)
     solve!(model_trap)
+    assert_equilibrium(model_trap)
     
     # Extract reactions (planarized 2D: Fy, Mz at each node)
     # In Asap's convention for planarized model with load in -Z → -Y:

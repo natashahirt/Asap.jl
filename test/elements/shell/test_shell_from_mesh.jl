@@ -411,6 +411,7 @@ end
     # Build and solve model
     model = ShellModel(nodes, shells, loads)
     solve!(model)
+    assert_equilibrium(model)
     
     # Check that we got a solution
     @test model.u !== nothing
@@ -493,6 +494,7 @@ end
     loads = [AreaLoad(shells, 90.0u"Pa"; direction=(0.0, 0.0, -1.0))]
     model = ShellModel(nodes, shells, loads)
     solve!(model)
+    assert_equilibrium(model)
     
     # Get result - find free edge node by position
     x_max = data.R * sin(data.θ_max)
@@ -559,6 +561,7 @@ end
     loads = [AreaLoad(shells, 90.0u"Pa"; direction=(0.0, 0.0, -1.0))]
     model = ShellModel(nodes, shells, loads)
     solve!(model)
+    assert_equilibrium(model)
     
     @test model.u !== nothing
     @test !all(iszero, model.u)
@@ -622,6 +625,7 @@ end
     loads_mesh = [AreaLoad(shells_mesh, 90.0u"Pa"; direction=(0.0, 0.0, -1.0))]
     model_mesh = ShellModel(nodes_mesh, shells_mesh, loads_mesh)
     solve!(model_mesh)
+    assert_equilibrium(model_mesh)
     
     # --- Manual approach ---
     nodes_manual = Node[]
@@ -654,6 +658,7 @@ end
     loads_manual = [AreaLoad(shells_manual, 90.0u"Pa"; direction=(0.0, 0.0, -1.0))]
     model_manual = ShellModel(nodes_manual, shells_manual, loads_manual)
     solve!(model_manual)
+    assert_equilibrium(model_manual)
     
     # --- Compare results ---
     # Find free edge nodes by position

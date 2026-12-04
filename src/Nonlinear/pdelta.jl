@@ -100,6 +100,11 @@ function solve_pdelta!(model::FrameModel;
     
     converged = false
     iter = 0
+    # From here on the reactions are P-Δ ones: `post_process!` writes them with the K_G
+    # of each solve (A-40, Register A-41(f)), so they balance the loads in the deformed
+    # configuration. `check_equilibrium` takes moments about undeformed positions and
+    # refuses them, also when an iteration throws partway.
+    model._reactions_from = :pdelta
     
     for i in 1:max_iter
         iter = i
@@ -120,6 +125,7 @@ function solve_pdelta!(model::FrameModel;
         # Post-process to get new internal forces
         # Reactions with the K_G of this solve: equilibrium in the deformed configuration.
         post_process!(model; geometric_stiffness = Kg)
+        model._reactions_from = :pdelta
         
         # Check convergence
         du = model.u - u_prev
@@ -184,6 +190,11 @@ function solve_pdelta!(model::Model;
     
     converged = false
     iter = 0
+    # From here on the reactions are P-Δ ones: `post_process!` writes them with the K_G
+    # of each solve (A-40, Register A-41(f)), so they balance the loads in the deformed
+    # configuration. `check_equilibrium` takes moments about undeformed positions and
+    # refuses them, also when an iteration throws partway.
+    model._reactions_from = :pdelta
     
     for i in 1:max_iter
         iter = i
@@ -198,6 +209,7 @@ function solve_pdelta!(model::Model;
         
         # Reactions with the K_G of this solve: equilibrium in the deformed configuration.
         post_process!(model; geometric_stiffness = Kg)
+        model._reactions_from = :pdelta
         
         du = model.u - u_prev
         rel_change = norm(du) / max(norm(model.u), 1e-10)

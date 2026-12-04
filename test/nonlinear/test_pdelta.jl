@@ -79,6 +79,7 @@ using Unitful
         
         # First-order analysis
         solve!(model)
+        assert_equilibrium(model)
         u_first_order = maximum(abs.(model.u))
         
         # P-delta analysis

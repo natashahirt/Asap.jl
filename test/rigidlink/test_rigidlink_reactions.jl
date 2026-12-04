@@ -13,7 +13,8 @@ removes the constraint force and the support reaction is
 (Bathe, "Finite Element Procedures" §4.4). Without links `G = I`.
 
 Every expected value here comes from hand statics or from the load
-definitions, never from `S` or `F`.
+definitions, never from `S` or `F`. Global equilibrium is A-11's `assert_equilibrium`
+(test_helpers.jl), which sums the loads from their definitions.
 =#
 
 using Test
@@ -22,22 +23,6 @@ using LinearAlgebra
 
 # Moment about `o` of a force `f` acting at `p`.
 _mom(p, f, o) = cross(collect(p .- o), collect(f))
-
-# Σ reactions + Σ loads, forces and moments about the origin. `loads` is a list of
-# (point, force, moment) triples written from the load definitions.
-function _global_residual(model, loads)
-    F = zeros(3); M = zeros(3)
-    for n in model.nodes
-        r = model.reactions[n.globalID]
-        F .+= r[1:3]
-        M .+= _mom(n.position, r[1:3], zeros(3)) .+ r[4:6]
-    end
-    for (p, f, m) in loads
-        F .+= f
-        M .+= _mom(p, f, zeros(3)) .+ m
-    end
-    return F, M
-end
 
 @testset "RigidLink support reactions (A-40)" begin
     A = 0.01; E = 200e9; Gm = 77e9; Iv = 1e-5; J = 2e-5
@@ -63,9 +48,7 @@ end
         @test isapprox(model.reactions[base.globalID], expected; rtol = 1e-10, atol = 1e-8)
         @test isapprox(base.reaction, expected; rtol = 1e-10, atol = 1e-8)
 
-        Fr, Mr = _global_residual(model, [(T.position, f, zeros(3))])
-        @test norm(Fr) < 1e-8 * P
-        @test norm(Mr) < 1e-8 * P * L
+        assert_equilibrium(model)   # Σ reactions + Σ loads = 0 from the load definitions (A-11)
 
         # The non-mutating form gives the same rows for an outside displacement.
         R = Asap.reactions(model, model.u, Asap.create_F(model, model.loads); links = links)
@@ -103,17 +86,13 @@ end
         expected = [0.0, -Q, P / 2, 0.0, -e * P / 2, -(e + a) * Q]
         @test isapprox(model.reactions[Anode.globalID], expected; rtol = 1e-9, atol = 1e-6)
         @test isapprox(model.reactions[T.globalID[3]], P / 2; rtol = 1e-9)
-        Fr, Mr = _global_residual(model, [(Mn.position, [0.0, Q, -P], zeros(3))])
-        @test norm(Fr) < 1e-8 * P
-        @test norm(Mr) < 1e-8 * P * (e + 2a)
+        assert_equilibrium(model)
 
         # Tied θy: W clamped, so the beam is a propped cantilever in x–z and the
         # A moment about y changes; equilibrium still holds.
-        m_r, A_r, Mn_r, _ = build((false, false, false, false, false, false))
+        m_r, A_r, _, _ = build((false, false, false, false, false, false))
         @test !isapprox(m_r.reactions[A_r.globalID[5]], expected[5]; rtol = 1e-3)
-        Fr, Mr = _global_residual(m_r, [(Mn_r.position, [0.0, Q, -P], zeros(3))])
-        @test norm(Fr) < 1e-8 * P
-        @test norm(Mr) < 1e-8 * P * (e + 2a)
+        assert_equilibrium(m_r)
     end
 
     # -------------------------------------------------------------------------
@@ -129,6 +108,7 @@ end
         model = FrameModel([base, C, W], [Element(base, C, sec)], [NodeForce(W, [0.0, 0.0, -P])])
         links = [RigidLink(C, W)]
         solve!(model, links)
+        assert_equilibrium(model)
         @test isapprox(model.reactions[base.globalID], [0.0, 0.0, P, 0.0, -e * P, 0.0];
                        rtol = 1e-9, atol = 1e-6)
         # Bit-identical to the unreduced formula on a support row G does not touch.
@@ -161,15 +141,7 @@ end
         links = [RigidLink(A1, W1), RigidLink(A2, W2)]
         solve!(model, links)
 
-        Lb = norm(T2.position .- T1.position)
-        mid = collect((T1.position .+ T2.position) ./ 2)
-        defs = [(T1.position, fT1, zeros(3)), (T2.position, zeros(3), mT2),
-                (W1.position, fW1, zeros(3)), (A2.position, fA2, zeros(3)),
-                (mid, [0.0, 0.0, -w * Lb], zeros(3))]
-        Fr, Mr = _global_residual(model, defs)
-        scale = norm(fT1) + w * Lb
-        @test norm(Fr) < 1e-9 * scale
-        @test norm(Mr) < 1e-9 * scale * span
+        assert_equilibrium(model)   # line load summed from its definition, not from Pf
 
         # Free body of each rigid body. The column end force on the slave is
         # −(Kₑ uₑ)[1:6] in global axes (the start node of each column is the slave).

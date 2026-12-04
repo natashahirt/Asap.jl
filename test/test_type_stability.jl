@@ -13,6 +13,7 @@
 
 using Asap, JET, Test, Unitful, LinearAlgebra, SparseArrays
 using ForwardDiff   # loads AsapForwardDiffExt (displacement_tangent / _adjoint)
+include("test_helpers.jl")   # assert_equilibrium (Register A-11)
 
 # -----------------------------------------------------------------------------
 # Allow-list of known problems: (report_opt count, report_call count, reason).
@@ -69,6 +70,7 @@ function _portal()
     els = Element[Element(ns[1], ns[2], SEC), Element(ns[2], ns[3], SEC), Element(ns[3], ns[4], SEC)]
     m = Model(ns, els, Asap.AbstractLoad[NodeForce(ns[2], [1e3u"N", 0.0u"N", -1e3u"N"])])
     solve!(m)
+    assert_equilibrium(m)
     return m
 end
 
@@ -92,7 +94,7 @@ const SEEDS = [ParameterSeed(frames = [FM.frame_elements[1] => (; E = 1.0)])]
 const DJDU = ones(FM.nDOFs)
 const PGRID, PSHELLS = _plate(4)
 const SM = let m = Model(vec(PGRID), PSHELLS, Asap.AbstractLoad[NodeForce(PGRID[3, 3], [0.0u"N", 0.0u"N", -1e3u"N"])])
-    solve!(m); m
+    solve!(m); assert_equilibrium(m); m
 end
 const FGRID, FSHELLS = _plate(4; membrane_only = true)
 const RETAINED = [FGRID[1, 1], FGRID[5, 1], FGRID[1, 5], FGRID[5, 5], FGRID[3, 3]]

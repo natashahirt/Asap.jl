@@ -264,6 +264,9 @@ include("Model/analysis.jl")
 # so it must be included after the Model + analysis includes above.
 include("Elements/rigidlink.jl")         # Rigid kinematic-offset links (master/slave reduction)
 include("Model/release_copy.jl")
+include("Model/equilibrium.jl")      # Global equilibrium check (Register A-11)
+export check_equilibrium
+export EquilibriumError
 export with_releases
 export RigidLink
 export RigidLinkFactorCache

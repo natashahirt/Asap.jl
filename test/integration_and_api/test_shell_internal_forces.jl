@@ -51,6 +51,7 @@ using LinearAlgebra
         model = Asap.ShellModel([n1, n2, n3, n4, nc], shells, [load])
         Asap.process!(model)
         Asap.solve!(model)
+        assert_equilibrium(model)
         
         # Get internal forces for one shell
         sif = Asap.ShellInternalForces(shell1, model.u)
@@ -89,6 +90,7 @@ using LinearAlgebra
         model = Asap.ShellModel([n1, n2, n3, n4, nc], shells, [load])
         Asap.process!(model)
         Asap.solve!(model)
+        assert_equilibrium(model)
         
         # Get displacement for one shell
         sd = Asap.ShellDisplacements(shell1, model.u)
@@ -128,6 +130,7 @@ using LinearAlgebra
         model = Asap.ShellModel([n1, n2, n3, n4, nc], shells, [load])
         Asap.process!(model)
         Asap.solve!(model)
+        assert_equilibrium(model)
         
         sif = Asap.ShellInternalForces(shell1, model.u)
         
@@ -175,6 +178,7 @@ using LinearAlgebra
         
         Asap.process!(model)
         Asap.solve!(model)
+        assert_equilibrium(model)
         
         # Test unified InternalForces on individual elements
         col_forces = Asap.InternalForces(col1, model)
@@ -216,6 +220,7 @@ using LinearAlgebra
         model = Asap.ShellModel([n1, n2, n3, n4, nc], shells, [load])
         Asap.process!(model)
         Asap.solve!(model)
+        assert_equilibrium(model)
         
         sif = Asap.ShellInternalForces(shell1, model.u)
         

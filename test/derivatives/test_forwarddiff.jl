@@ -43,6 +43,7 @@ function _frame_tip_uz(L, E)
     loads = [NodeForce(n2, [0.0u"N", 0.0u"N", -_FR_P * u"N"])]
     model = Model([n1, n2], [el], loads)
     solve!(model)
+    assert_equilibrium(model)
     return n2.displacement[3]
 end
 
@@ -58,6 +59,7 @@ function _shell_tip_w(t; E = 30e9)
     loads = Asap.AbstractLoad[NodeForce(grid[4, j], [0.0u"N", 0.0u"N", -500.0u"N"]) for j in 1:2]
     model = Asap.ShellModel(vec(grid), shells, loads)
     solve!(model)
+    assert_equilibrium(model)
     return grid[4, 1].displacement[3]
 end
 

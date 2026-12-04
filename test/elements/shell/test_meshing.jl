@@ -166,6 +166,7 @@ using LinearAlgebra
         
         model = ShellModel(all_nodes, shells, loads)
         solve!(model)
+        assert_equilibrium(model)
         
         # The free corner should deflect
         @test abs(n4.displacement[3]) > 0

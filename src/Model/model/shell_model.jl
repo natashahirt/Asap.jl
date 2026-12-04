@@ -33,6 +33,7 @@ mutable struct ShellModel{E<:ShellElement,L<:AbstractLoad} <: ElementModel
     _load_record::Vector{UInt64}  # Every load's inputs at the last assembly (`_record_loads!`)
     _load_generation::Int         # Bumped at each load assembly
     _u_generation::Int            # The load generation `u` was solved with
+    _reactions_from::Symbol       # What wrote `reactions`: :linear, :pdelta or :none (`check_equilibrium`)
 
     function ShellModel(nodes::Vector{Node}, elements::Vector{E}, loads::Vector{L}) where {E<:ShellElement, L<:AbstractLoad}
         nnodes = length(nodes)
@@ -61,7 +62,8 @@ mutable struct ShellModel{E<:ShellElement,L<:AbstractLoad} <: ElementModel
             UInt(0),
             UInt64[],
             0,
-            -1
+            -1,
+            :none
         )
 
         return structure

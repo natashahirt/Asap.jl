@@ -144,6 +144,7 @@ using LinearAlgebra
         loads_ss = [AreaLoad(shells_ss, pressure)]
         model_ss = ShellModel(get_nodes(shells_ss), shells_ss, loads_ss)
         solve!(model_ss)
+        assert_equilibrium(model_ss)
         
         # Find max deflection
         all_nodes_ss = get_nodes(shells_ss)
@@ -170,6 +171,7 @@ using LinearAlgebra
         loads_ts = [AreaLoad(shells_ts, pressure)]
         model_ts = ShellModel(get_nodes(shells_ts), shells_ts, loads_ts)
         solve!(model_ts)
+        assert_equilibrium(model_ts)
         
         all_nodes_ts = get_nodes(shells_ts)
         max_defl_ts = maximum(abs(n.displacement[3]) for n in all_nodes_ts)

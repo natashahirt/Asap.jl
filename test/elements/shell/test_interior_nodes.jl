@@ -114,6 +114,7 @@ using Unitful
         # Process and solve
         Asap.process!(model)
         Asap.solve!(model)
+        assert_equilibrium(model)
         
         # Key test: verify col_top deflects (connected to shell via shared node)
         z_idx = col_top.globalID[3]

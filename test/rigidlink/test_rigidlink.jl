@@ -104,6 +104,7 @@ using SparseArrays: spzeros
         model = FrameModel(nodes, elements, loads)
         links = [RigidLink(master, top1), RigidLink(master, top2)]
         solve!(model, links)
+        assert_equilibrium(model)
 
         v_expected = H * h^3 / (3 * N * EI)      # = 10000*64/(3*2*2e7) = 5.3333e-3 m
         φ_expected = 1.5 * v_expected / h
@@ -149,6 +150,7 @@ using SparseArrays: spzeros
         model = FrameModel(nodes, elements, loads)
         links = [RigidLink(C, W)]
         solve!(model, links)
+        assert_equilibrium(model)
 
         M_base_expected = e * P                    # = 10 000 N·m
 
@@ -189,6 +191,7 @@ using SparseArrays: spzeros
         model = FrameModel(nodes, elements, loads)
         links = [RigidLink(C, S)]
         solve!(model, links)
+        assert_equilibrium(model)
 
         θ_expected  = M * h / EI                   # 0.003 rad
         ux_expected = M * h^2 / (2 * EI)           # 0.006 m
@@ -246,6 +249,7 @@ using SparseArrays: spzeros
         # --- fully rigid ---
         m_r, l_r, baseA_r, C_r, S_r = two_column_model((false, false, false, false, false, false))
         solve!(m_r, l_r)
+        assert_equilibrium(m_r)
         θC_rigid = m_r.u[C_r.globalID[5]]
         θS_rigid = m_r.u[S_r.globalID[5]]
         My_base_rigid = m_r.reactions[baseA_r.globalID[5]]
@@ -257,6 +261,7 @@ using SparseArrays: spzeros
         # --- θ_y released ---
         m_x, l_x, baseA_x, C_x, S_x = two_column_model((false, false, false, false, true, false))
         solve!(m_x, l_x)
+        assert_equilibrium(m_x)
         θC_rel = m_x.u[C_x.globalID[5]]
         θS_rel = m_x.u[S_x.globalID[5]]
         My_base_rel = m_x.reactions[baseA_x.globalID[5]]
