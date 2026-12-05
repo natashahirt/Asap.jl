@@ -11,7 +11,7 @@ function _solve_static!(model::FrameModel; reprocess=false, postprocess::Symbol=
     end
 
     idx = model.freeDOFs
-    F = model.P[idx] - model.Pf[idx]
+    F = _free_load(model, idx)
     fact = _get_factorization(model)
     U = fact \ F
 
@@ -54,7 +54,7 @@ function _solve_static!(model::Model; reprocess=false, postprocess::Symbol=:all)
     end
 
     idx = model.freeDOFs
-    F = model.P[idx] - model.Pf[idx]
+    F = _free_load(model, idx)
     fact = _get_factorization(model)
     U = fact \ F
 
@@ -156,7 +156,6 @@ function update!(model::FrameModel; values_only::Bool = false, loads_only::Bool 
         populate_loads!(model)
         _update_S_values!(model)
         _assemble_model_springs!(model)
-        _invalidate_factor_values!(model)
     elseif values_only
         # K-only pass: skip lcs!, R!, length! — geometry unchanged
         for element in model.elements
@@ -165,7 +164,6 @@ function update!(model::FrameModel; values_only::Bool = false, loads_only::Bool 
         populate_loads!(model)
         _update_S_values!(model)
         _assemble_model_springs!(model)
-        _invalidate_factor_values!(model)
     else
         # Full element reprocess + S rebuild
         process_elements!(model)
@@ -193,7 +191,6 @@ function update!(model::Model; values_only::Bool = false, loads_only::Bool = fal
         populate_loads!(model)
         _update_S_values!(model)
         _assemble_model_springs!(model)
-        _invalidate_factor_values!(model)
     elseif values_only
         # K-only pass: skip geometry — reuse existing LCS, R, length, area
         for element in model.frame_elements
@@ -204,7 +201,6 @@ function update!(model::Model; values_only::Bool = false, loads_only::Bool = fal
         populate_loads!(model)
         _update_S_values!(model)
         _assemble_model_springs!(model)
-        _invalidate_factor_values!(model)
     else
         # Full element reprocess + S rebuild
         process_elements!(model)
@@ -227,13 +223,11 @@ function update!(model::ShellModel; values_only::Bool = false, loads_only::Bool 
         process_elements!(model)
         populate_loads!(model)
         _update_S_values!(model)
-        _invalidate_factor_values!(model)
     elseif values_only
         # Shell global_K! is thread-safe (writes only to per-element fields)
         _recompute_shell_K!(model.elements)
         populate_loads!(model)
         _update_S_values!(model)
-        _invalidate_factor_values!(model)
     else
         process_elements!(model)
         populate_loads!(model)
@@ -253,14 +247,12 @@ function update!(model::TrussModel; values_only::Bool = false, loads_only::Bool 
         process_elements!(model)
         populate_loads!(model)
         _update_S_values!(model)
-        _invalidate_factor_values!(model)
     elseif values_only
         for element in model.elements
             global_K!(element)
         end
         populate_loads!(model)
         _update_S_values!(model)
-        _invalidate_factor_values!(model)
     else
         process_elements!(model)
         populate_loads!(model)

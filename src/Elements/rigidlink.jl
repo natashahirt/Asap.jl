@@ -33,50 +33,6 @@ using LinearAlgebra: I, dot, Symmetric, cholesky, ldlt, lu, issuccess
 using SparseArrays: sparse, SparseMatrixCSC, rowvals, nonzeros
 
 """
-    RigidLink(nodeA, nodeB; release=(false,false,false,false,false,false), id=:rigidlink)
-
-Create a rigid kinematic link tying slave `nodeB` to master `nodeA`.
-
-# Arguments
-- `nodeA::Node`: master node — the retained node that drives the motion.
-- `nodeB::Node`: slave node — its DOFs are constrained to follow `nodeA`.
-
-# Keyword Arguments
-- `release::NTuple{6, Bool}`: per-DOF relaxation of the constraint, ordered
-  `(u_x, u_y, u_z, θ_x, θ_y, θ_z)` in the global coordinate system.
-  `false` = rigid (tied to master), `true` = released (that slave DOF stays a
-  free, independent DOF).
-- `id::Symbol`: optional identifier (default `:rigidlink`).
-
-# Release examples
-- `(false, false, false, false, false, false)` — fully rigid link.
-- `(false, false, false, false, true, true)` — pin-and-collar: rigid in
-  translation, free to rotate about the global y and z axes.
-- `(false, false, false, true, false, false)` — torsion release: rigid
-  translation and y/z rotation, free about the global x axis.
-
-# Notes
-- The slave node must be a regular `Node` present in the model's node list; its
-  fixities are ignored on any tied DOF (the tie governs), and a warning is
-  emitted if a tied slave DOF is also a support.
-- Chained links (a master node that is itself another link's slave) are not
-  supported and raise an error.
-"""
-mutable struct RigidLink <: AbstractElement
-    nodeA::Node                     # master
-    nodeB::Node                     # slave
-    release::NTuple{6, Bool}        # per-DOF: true = released (free), false = rigid
-    elementID::Int64
-    id::Symbol
-end
-
-function RigidLink(nodeA::Node, nodeB::Node;
-                   release::NTuple{6, Bool} = (false, false, false, false, false, false),
-                   id::Symbol = :rigidlink)
-    return RigidLink(nodeA, nodeB, release, 0, id)
-end
-
-"""
     rigid_link_transformation(nodeA, nodeB) -> Matrix{Float64}
 
 Return the 6×6 rigid-body transformation `T` mapping the master node's DOFs to
@@ -105,6 +61,30 @@ function rigid_link_transformation(nodeA::Node, nodeB::Node)
 end
 
 """
+    _check_link_nodes(model, links)
+
+Every link's master and slave are nodes of `model` (the same objects): a link reads its
+nodes' `globalID`, which only `process!` of the model holding the node sets, so a node of
+another model, or one never processed, would tie arbitrary DOFs. `process!` numbers the
+nodes (`make_ids!`: `model.nodes[i].nodeID = i`), so membership is
+`model.nodes[node.nodeID] === node`: O(1), allocation-free. Throws `ArgumentError`
+naming the link.
+"""
+function _check_link_nodes(model::AbstractModel, links::AbstractVector{RigidLink})
+    nodes = model.nodes
+    for (k, l) in enumerate(links)
+        for (node, role) in ((l.nodeA, "master (nodeA)"), (l.nodeB, "slave (nodeB)"))
+            i = node.nodeID
+            (1 <= i <= length(nodes) && nodes[i] === node) || throw(ArgumentError(
+                "RigidLink $k (id :$(l.id)): its $role is not a node of this model " *
+                "(a node of another model, or one never processed). Link nodes must be " *
+                "in model.nodes; process!(model) after adding them."))
+        end
+    end
+    return nothing
+end
+
+"""
     _build_rigidlink_reduction(model, links) -> (G, dependent)
 
 Build the master/slave reduction transformation `G` (nDOFs × nDOFs) and the list
@@ -116,6 +96,7 @@ of `dependent` (slave-constrained) global DOF indices.
 `rigid_link_transformation`, so `u_slave = T · u_master` is enforced exactly.
 """
 function _build_rigidlink_reduction(model::AbstractModel, links::AbstractVector{RigidLink})
+    _check_link_nodes(model, links)
     n = model.nDOFs
 
     # combos[d] = list of (master_dof, coefficient) for each dependent (tied) slave DOF d
@@ -203,28 +184,22 @@ function solve!(model::AbstractModel, links::AbstractVector{RigidLink};
         return model
     end
 
-    # Full physical system (kept intact for post-processing).
-    S = model.S
     F = model.P .- model.Pf
 
     # Master/slave reduction via kinematic transformation (Bathe §4.4, Cook §6.3):
-    # substitute slave DOFs out of the global system before the solve.
+    # substitute slave DOFs out of the global system before the solve. The factor
+    # below is of the reduced stiffness `Gᵀ S G` on the retained free DOFs.
     Gt = transpose(G)
-    Sc = Gt * S * G
     Fc = Gt * F
 
     retained_free = setdiff(model.freeDOFs, dependent)
 
-    Krr = Symmetric(Sc[retained_free, retained_free])
-    # #7: factor the reduced system through the model's factor cache. On a
-    # value-only re-solve (same mesh/links/geometry; only section stiffness
-    # changed) `Krr`'s sparsity pattern is unchanged, so `cholesky!` reuses the
-    # symbolic analysis instead of a fresh factorization. The cache is exact
-    # (pattern-keyed, SPD-guarded) and falls back to a fresh factorization
-    # otherwise — see `_get_reduced_factorization!`.
-    fact = _get_reduced_factorization!(model, Krr, retained_free)
+    # The factor of `(Gᵀ S G)[retained_free, retained_free]` from the model's slot
+    # (`_writer_factor!`): reused at an unchanged stiffness generation, refactored
+    # after one (symbolic reuse when the pattern holds), else factored afresh.
+    f = _writer_factor!(model, links)
 
-    Ur = fact \ Fc[retained_free]
+    Ur = f.factor \ Fc[retained_free]
 
     u = zeros(model.nDOFs)
     u[retained_free] = Ur
@@ -233,9 +208,6 @@ function solve!(model::AbstractModel, links::AbstractVector{RigidLink};
     model.u = G * u
 
     model.compliance = dot(Ur, Fc[retained_free])
-    # Keep the reduced factor cached in `model._factorization` for reuse by the
-    # next value-only re-solve; the lifecycle (`update!`/`process!`) invalidates
-    # it when `S` changes.
 
     # Reactions take the link force through Gᵀ (register A-40; see `_restrained_rows!`).
     post_process!(model; targets = postprocess, G = G)
@@ -243,14 +215,16 @@ function solve!(model::AbstractModel, links::AbstractVector{RigidLink};
 end
 
 """Degrees of freedom that belong to a shell node and to no frame element."""
-function _shell_only_dofs(model::Model)
+_shell_only_dofs(model::Model) = _shell_only_dofs(model.frame_elements, model.shell_elements)
+
+function _shell_only_dofs(frames::Vector{F}, shells::Vector{Sh}) where {F, Sh}
     frame_ids = Set{UInt}()
-    for el in model.frame_elements
+    for el in frames
         push!(frame_ids, objectid(el.nodeStart), objectid(el.nodeEnd))
     end
     dofs = Int[]
     seen = Set{UInt}()
-    for el in model.shell_elements
+    for el in shells
         for nd in el.nodes
             id = objectid(nd)
             (id in frame_ids || id in seen) && continue
@@ -351,7 +325,8 @@ function solve(model::Model,
     # `solve!(model, links)` built (e.g. `_solve_with_patterns!` does a mutating
     # full-load solve, then this multi-case solve). Reuse it read-only — this
     # call must not write model state, and a CHOLMOD `\` does not mutate the
-    # factor — when the reduced pattern key matches and it is not stale; the
+    # factor — when it is a Cholesky factor of these links at the current
+    # stiffness generation and its record matches (`_current_slot_cholesky`); the
     # building model is solved sequentially, so there is no aliasing. Otherwise
     # factor fresh, exactly as before. Any geometric_stiffness/exclude_shells
     # variant builds a different matrix; it cannot reuse `model._factorization`,
@@ -359,12 +334,7 @@ function solve(model::Model,
     # analysis across the lateral sweep — see `RigidLinkFactorCache`.
     fact = nothing
     if geometric_stiffness === nothing && !exclude_shells
-        cached = model._factorization
-        if cached isa SparseArrays.CHOLMOD.Factor && !model._factorization_stale &&
-           model._factor_key != 0 &&
-           model._factor_key == _reduced_factor_pattern_key(model, Krr, retained_free)
-            fact = cached
-        end
+        fact = _current_slot_cholesky(model, links)
     end
     if fact === nothing && factor_cache isa RigidLinkFactorCache
         # The variant discriminator keeps `S`, `S + K_G`, and `S` with shells

@@ -2,9 +2,11 @@ using Asap
 using Test
 using Unitful
 
+# The `_factorization_stale` flag became the stiffness generation in A-8 piece 1a
+# (docs/solve_plan.md §2.3): "stale" is now a factor generation behind the model's.
 @testset "Factorization cache invalidation" begin
-    # A values-only stiffness mutation must mark the cached factor stale and
-    # refactor it before the next solve, without rebuilding the sparsity pattern.
+    # A values-only stiffness mutation must leave the factor stale and refactor it
+    # before the next solve, without rebuilding the sparsity pattern.
     n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
     n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :xfree)
     section = Section(
@@ -33,12 +35,14 @@ using Unitful
 
     @test model.S === initial_matrix
     @test model._factorization === initial_factor
-    @test model._factorization_stale
+    @test model._factorization.generation != model._stiffness_generation  # stale: S written since
 
-    solve!(model)
+    log = Asap.AnalysisLog()
+    Asap.with_analysis_log(() -> solve!(model), log)
+    @test [e.kind for e in log.events] == [:refactor]   # numeric refactor, symbolic analysis reused
     assert_equilibrium(model)
 
-    @test !model._factorization_stale
+    @test model._factorization.generation == model._stiffness_generation
     @test model._factorization === initial_factor
     @test model.u[n2.globalID[1]] ≈ initial_displacement / 2
 end
@@ -99,8 +103,10 @@ end
 
     @test model.S === matrix
     @test model._factorization === factor
-    @test model._factorization_stale
-    solve!(model)
+    @test model._factorization.generation != model._stiffness_generation  # stale: S written since
+    log = Asap.AnalysisLog()
+    Asap.with_analysis_log(() -> solve!(model), log)
+    @test [e.kind for e in log.events] == [:refactor]   # numeric refactor, symbolic analysis reused
     assert_equilibrium(model)
     @test model._factorization === factor
 
@@ -133,8 +139,10 @@ end
 
     @test model.S === matrix
     @test model._factorization === factor
-    @test model._factorization_stale
-    solve!(model)
+    @test model._factorization.generation != model._stiffness_generation  # stale: S written since
+    log = Asap.AnalysisLog()
+    Asap.with_analysis_log(() -> solve!(model), log)
+    @test [e.kind for e in log.events] == [:refactor]   # numeric refactor, symbolic analysis reused
     assert_equilibrium(model)
     @test model._factorization === factor
     @test abs(model.u[n2.globalID[3]]) > abs(short) * 2

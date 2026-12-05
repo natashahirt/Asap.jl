@@ -30,15 +30,6 @@ _si_number(x, what, unit) = throw(ArgumentError(
 
 include("threading.jl")
 
-# =============================================================================
-# GLOBAL AXES
-# =============================================================================
-
-# global axes
-const globalX::Vector{Float64} = [1., 0., 0.]
-const globalY::Vector{Float64} = [0., 1., 0.]
-const globalZ::Vector{Float64} = [0., 0., 1.]
-
 include("Materials/material.jl")
 include("Sections/section.jl")
 include("Materials/layup.jl")
@@ -247,6 +238,7 @@ export stale_frame_elements
 export solve!
 export solve
 export factorize!, clear_factorization!
+export StiffnessFactor, factor_stiffness, refactor!
 export drift_participation, DriftParticipation, BatchedDriftParticipation
 export linear_response
 export ANALYSIS_TYPES

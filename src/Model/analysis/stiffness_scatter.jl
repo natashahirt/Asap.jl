@@ -40,6 +40,7 @@ function _assemble_S!(model::AbstractModel, elements::Vector{E}) where {E}
     else
         _scatter_values_indexed!(S, elements)
     end
+    model._stiffness_generation += 1
     return S
 end
 
@@ -59,6 +60,7 @@ function _assemble_S!(
         _scatter_values_indexed!(S, frames)
         _scatter_values_indexed!(S, shells)
     end
+    model._stiffness_generation += 1
     return S
 end
 

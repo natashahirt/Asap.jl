@@ -320,8 +320,6 @@ end
 
 function _invalidate_parametric_caches!(model::Union{FrameModel,Model})
     model._factorization = nothing
-    model._factorization_stale = false
-    model._factor_key = UInt(0)
     model._scatter = nothing
     model._elemental_loads = nothing
 end

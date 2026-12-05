@@ -15,6 +15,55 @@ struct _ScatterMap
     idx::Vector{Int}
 end
 
+# A rigid link's record in a `StiffnessFactor`: (master, slave, release). Link nodes are
+# model nodes (`_check_link_nodes`), so their positions are in the factor's `positions`.
+const _LinkState = Tuple{Node, Node, NTuple{6, Bool}}
+
+"""
+    StiffnessFactor
+
+A factor of a model's stiffness on its solve DOFs, with an exact record of the state it
+was factored from (docs/solve_plan.md §2.1, §2.3). Built by [`factor_stiffness`](@ref)
+and refreshed by [`refactor!`](@ref) (src/Model/analysis/linear_solve.jl); defined here,
+before the model types, because the models' `_factorization` slot holds one.
+
+The factored matrix is `K = (Gᵀ (S [− S_shell] [+ K_G]) G)[dofs, dofs]`, with `G` the
+rigid-link master/slave map, or `S[dofs, dofs]` when nothing is tied. Fields:
+
+- `factor`, `kind`: the factor and the ladder rung that produced it (`:cholesky`,
+  `:ldlt` or `:lu`).
+- `model`: the model it was factored from (compared with `===`; a strong reference).
+- `positions`: every node position at factoring, an exact copy.
+- `spring_k`: `diag(spring.K)` of every spring of the model, concatenated (`FrameModel`,
+  `Model`; empty otherwise).
+- `generation`: the model's `_stiffness_generation` at factoring.
+- `free`: `model.freeDOFs` at factoring; `dofs`: the solve DOFs (free minus tied
+  slaves minus held shell-only DOFs), ascending.
+- `links`, `link_state`: the rigid links and, per link, (master, slave, release) at
+  factoring; `G` the master/slave map, `nothing` when
+  nothing is tied.
+- `exclude_shells`, `has_geometric`: the variant factored (shell stiffness removed;
+  a caller's geometric stiffness added).
+- `colptr`, `rowval`: the sparsity pattern of `K` (symbolic reuse only when it matches).
+"""
+mutable struct StiffnessFactor
+    factor::Union{SparseArrays.CHOLMOD.Factor{Float64, Int}, SparseArrays.UMFPACK.UmfpackLU{Float64, Int}}
+    kind::Symbol
+    model::AbstractModel
+    positions::Vector{NTuple{3, Float64}}
+    spring_k::Vector{Float64}
+    generation::Int
+    free::Vector{Int}
+    dofs::Vector{Int}
+    links::Vector{RigidLink}
+    link_state::Vector{_LinkState}
+    G::Union{Nothing, SparseMatrixCSC{Float64, Int}}
+    exclude_shells::Bool
+    has_geometric::Bool
+    colptr::Vector{Int}
+    rowval::Vector{Int}
+end
+
 # =============================================================================
 # Shared Model Initialization
 # =============================================================================

@@ -10,8 +10,9 @@ that kept 1e-4 had no callers and were removed (Asap A-4).
 const FRAME_Y_ALIGNED_TOL = 1e-6
 
 """`true` when the unit vector `x` is within `FRAME_Y_ALIGNED_TOL` of the global Y axis
-(‖x × Y‖ < tol): the special branch of `_lcs_unit` and `_frame_Λ`."""
-_frame_Y_aligned(x) = norm(cross(x, globalY)) < FRAME_Y_ALIGNED_TOL
+(‖x × Y‖ < tol): the special branch of `_lcs_unit` and `_frame_Λ`. Allocation-free; the
+same products as `cross(x, [0.0, 1.0, 0.0])`."""
+_frame_Y_aligned(x) = norm(_cross3(x, (0.0, 1.0, 0.0))) < FRAME_Y_ALIGNED_TOL
 
 """
     _frame_Λ(x, Ψ) -> NTuple{9}

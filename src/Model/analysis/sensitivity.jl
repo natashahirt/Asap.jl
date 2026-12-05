@@ -665,14 +665,15 @@ The load index is built only when a seed can move a load (`_may_touch_loads`).""
 function _sensitivity_state(model, seeds)
     _require_tangent_backend()
     model.processed || throw(ArgumentError("sensitivity: process! and solve! the model first."))
-    fact = model._factorization
-    (fact === nothing || model._factorization_stale) && throw(ArgumentError(
+    f = model._factorization
+    (f === nothing || f.generation != model._stiffness_generation) && throw(ArgumentError(
         "sensitivity: the model holds no current factorization; call solve!(model) first " *
         "(the sensitivities reuse its factor and never factor themselves)."))
-    size(fact, 1) == length(model.freeDOFs) || throw(ArgumentError(
+    length(f.dofs) == length(model.freeDOFs) || throw(ArgumentError(
         "sensitivity: the held factorization is not of the free-DOF stiffness (size " *
-        "$(size(fact, 1)) vs $(length(model.freeDOFs)) free DOFs), e.g. a rigid-link " *
+        "$(length(f.dofs)) vs $(length(model.freeDOFs)) free DOFs), e.g. a rigid-link " *
         "reduced system; not supported."))
+    fact = f.factor
     length(model.u) == model.nDOFs || throw(ArgumentError(
         "sensitivity: model.u has no solution for the current DOFs; call solve!(model) first."))
     _check_stored_loads(model)

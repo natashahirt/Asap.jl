@@ -239,17 +239,6 @@ end
 # Core Geometry Functions
 # =============================================================================
 
-"""Extract node coordinates as 3×3 matrix (row = node, col = x,y,z)."""
-function _get_coords(elem::ShellElement)
-    ecoords = zeros(3, 3)
-    for (i, node) in enumerate(elem.nodes)
-        for j in 1:3
-            ecoords[i, j] = node.position[j]
-        end
-    end
-    return ecoords
-end
-
 """Compute triangle area from three nodes: Area = 0.5 * ||(p2-p1) × (p3-p1)||"""
 function _compute_triangle_area(nodes::NTuple{3, Node})
     p1 = [nodes[1].position[j] for j in 1:3]
@@ -263,76 +252,84 @@ function _compute_triangle_area(nodes::NTuple{3, Node})
     return 0.5 * sqrt(sum(c^2 for c in cross_prod))
 end
 
-"""Compute Jacobian matrix J0 (3×2) from node coordinates."""
-function _compute_J!(J0::AbstractMatrix, ecoords::AbstractMatrix)
-    # J0[:,1] = edge 1→2
-    # J0[:,2] = edge 1→3
-    for j in 1:3
-        J0[j, 1] = ecoords[2, j] - ecoords[1, j]
-        J0[j, 2] = ecoords[3, j] - ecoords[1, j]
-    end
-    return J0
+"""
+    _ddot3(a, b)
+
+The dot product of two 3-vectors as `dot(view, view)` computed it in the element frame
+before it was written on tuples: for `Float64` that call went to BLAS `ddot`, whose
+n = 3 result is the fma chain below (OpenBLAS, verified bitwise on arm64); any other
+number type (dual numbers) took LinearAlgebra's generic `dot(::AbstractArray,
+::AbstractArray)`, a sum started from zero.
+"""
+@inline _ddot3(a::NTuple{3, Float64}, b::NTuple{3, Float64}) =
+    fma(a[3], b[3], fma(a[2], b[2], a[1] * b[1]))
+@inline function _ddot3(a, b)
+    s = zero(a[1] * b[1])
+    return ((s + a[1] * b[1]) + a[2] * b[2]) + a[3] * b[3]
 end
 
 """
-Compute element local coordinate system E_G (3×3).
+    _shell_axes(p1, p2, p3) -> (E_G, ecoords_e, Ae)
 
-Columns are: [x̂_e, ŷ_e, ẑ_e] expressed in global coordinates.
-- x̂_e: along edge 1→2 (normalized)
-- ẑ_e: normal to element (J0[:,1] × J0[:,2], normalized)
-- ŷ_e: ẑ_e × x̂_e (completes right-handed system)
+The element frame of a flat triangle from its node positions `p1`, `p2`, `p3` (3-tuples,
+metres), allocation-free and generic in the number type; the one implementation behind
+`lcs!`, `_shell_frame`, the geometry check of a stiffness factor and the floor
+condensation kernel.
+
+- `E_G = (x̂, ŷ, ẑ)`, each a 3-tuple in global coordinates: x̂ along edge 1→2, ẑ the
+  normal (x̂ × edge 1→3, normalised), ŷ = ẑ × x̂.
+- `ecoords_e = ((0, 0), (x₂, y₂), (x₃, y₃))`: the nodes in the element frame.
+- `Ae`: the area, (x₂ y₃ − y₂ x₃)/2 (`_tri_jacobian`).
 """
-function _compute_E_G!(E_G::AbstractMatrix, J0::AbstractMatrix)
-    # x̂ = J0[:,1] normalized
-    for j in 1:3
-        E_G[j, 1] = J0[j, 1]
-    end
-    n = sqrt(E_G[1,1]^2 + E_G[2,1]^2 + E_G[3,1]^2)
-    for j in 1:3
-        E_G[j, 1] /= n
-    end
-    
-    # ẑ = x̂ × J0[:,2] normalized (using J0[:,1] not normalized x̂)
-    E_G[1, 3] = -E_G[3, 1] * J0[2, 2] + E_G[2, 1] * J0[3, 2]
-    E_G[2, 3] =  E_G[3, 1] * J0[1, 2] - E_G[1, 1] * J0[3, 2]
-    E_G[3, 3] = -E_G[2, 1] * J0[1, 2] + E_G[1, 1] * J0[2, 2]
-    n = sqrt(E_G[1,3]^2 + E_G[2,3]^2 + E_G[3,3]^2)
-    for j in 1:3
-        E_G[j, 3] /= n
-    end
-    
-    # ŷ = ẑ × x̂
-    E_G[1, 2] = -E_G[3, 3] * E_G[2, 1] + E_G[2, 3] * E_G[3, 1]
-    E_G[2, 2] =  E_G[3, 3] * E_G[1, 1] - E_G[1, 3] * E_G[3, 1]
-    E_G[3, 2] = -E_G[2, 3] * E_G[1, 1] + E_G[1, 3] * E_G[2, 1]
-    
-    return E_G
+@inline function _shell_axes(p1, p2, p3)
+    # Edges 1→2 and 1→3 (the Jacobian columns).
+    j1 = (p2[1] - p1[1], p2[2] - p1[2], p2[3] - p1[3])
+    j2 = (p3[1] - p1[1], p3[2] - p1[2], p3[3] - p1[3])
+    # x̂ = edge 1→2 normalised.
+    n = sqrt(j1[1]^2 + j1[2]^2 + j1[3]^2)
+    x = (j1[1] / n, j1[2] / n, j1[3] / n)
+    # ẑ = x̂ × edge 1→3, normalised.
+    z1 = -x[3] * j2[2] + x[2] * j2[3]
+    z2 =  x[3] * j2[1] - x[1] * j2[3]
+    z3 = -x[2] * j2[1] + x[1] * j2[2]
+    n = sqrt(z1^2 + z2^2 + z3^2)
+    z = (z1 / n, z2 / n, z3 / n)
+    # ŷ = ẑ × x̂.
+    y = (-z[3] * x[2] + z[2] * x[3],
+          z[3] * x[1] - z[1] * x[3],
+         -z[2] * x[1] + z[1] * x[2])
+    o = zero(x[1])
+    ec = ((o, o), (_ddot3(j1, x), _ddot3(j1, y)), (_ddot3(j2, x), _ddot3(j2, y)))
+    _, _, _, _, J = _tri_jacobian(ec)
+    return (x, y, z), ec, J / 2.0
 end
 
-"""Project global coords to element local 2D coords (3×2 matrix)."""
-function _compute_ecoords_e!(ecoords_e::AbstractMatrix, J0::AbstractMatrix, E_G::AbstractMatrix)
-    # Node 1 is at origin
-    ecoords_e[1, 1] = zero(eltype(ecoords_e))
-    ecoords_e[1, 2] = zero(eltype(ecoords_e))
-    # Node 2: project J0[:,1] onto x̂, ŷ
-    ecoords_e[2, 1] = dot(view(J0, :, 1), view(E_G, :, 1))
-    ecoords_e[2, 2] = dot(view(J0, :, 1), view(E_G, :, 2))
-    # Node 3: project J0[:,2] onto x̂, ŷ  
-    ecoords_e[3, 1] = dot(view(J0, :, 2), view(E_G, :, 1))
-    ecoords_e[3, 2] = dot(view(J0, :, 2), view(E_G, :, 2))
-    return ecoords_e
+"""Node positions of a shell element, three 3-tuples (m)."""
+@inline _shell_positions(elem::ShellElement) =
+    (elem.nodes[1].position, elem.nodes[2].position, elem.nodes[3].position)
+
+"""
+    _tri_jacobian(ec) -> (a, b, c, d, J)
+
+Edge components and twice the area of a triangle with element-frame node coordinates
+`ec` (3×2 matrix, or three 2-tuples): a = x2 − x1, b = y2 − y1, c = x3 − x1,
+d = y3 − y1, J = a d − b c.
+"""
+@inline function _tri_jacobian(ec)
+    # Triangle with vertices at (x1,y1), (x2,y2), (x3,y3) in local coords
+    a = _ec(ec, 2, 1) - _ec(ec, 1, 1)  # x2 - x1
+    b = _ec(ec, 2, 2) - _ec(ec, 1, 2)  # y2 - y1
+    c = _ec(ec, 3, 1) - _ec(ec, 1, 1)  # x3 - x1
+    d = _ec(ec, 3, 2) - _ec(ec, 1, 2)  # y3 - y1
+    return a, b, c, d, a * d - b * c  # J = 2 × Area
 end
+@inline _ec(ec::AbstractMatrix, i, j) = ec[i, j]
+@inline _ec(ec::Tuple, i, j) = ec[i][j]
 
 """Compute shape function gradients and element area."""
 function _compute_gradN_Ae!(gradN_e::AbstractMatrix, ecoords_e::AbstractMatrix)
-    # Triangle with vertices at (x1,y1), (x2,y2), (x3,y3) in local coords
     # Using standard area coordinates
-    a = ecoords_e[2, 1] - ecoords_e[1, 1]  # x2 - x1
-    b = ecoords_e[2, 2] - ecoords_e[1, 2]  # y2 - y1
-    c = ecoords_e[3, 1] - ecoords_e[1, 1]  # x3 - x1
-    d = ecoords_e[3, 2] - ecoords_e[1, 2]  # y3 - y1
-    
-    J = a * d - b * c  # 2 × Area
+    a, b, c, d, J = _tri_jacobian(ecoords_e)
     
     # ∂N/∂x, ∂N/∂y for each node
     gradN_e[1, 1] = (b - d) / J
@@ -662,14 +659,10 @@ with dual coordinates.
 """
 function _shell_frame(X::AbstractMatrix)
     T = float(eltype(X))
-    J0 = zeros(T, 3, 2)
-    E_G = zeros(T, 3, 3)
-    ecoords_e = zeros(T, 3, 2)
-    gradN = zeros(T, 3, 2)
-    _compute_J!(J0, X)
-    _compute_E_G!(E_G, J0)
-    _compute_ecoords_e!(ecoords_e, J0, E_G)
-    _, Ae = _compute_gradN_Ae!(gradN, ecoords_e)
+    row(i) = (T(X[i, 1]), T(X[i, 2]), T(X[i, 3]))
+    (x, y, z), ec, Ae = _shell_axes(row(1), row(2), row(3))
+    E_G = T[x[1] y[1] z[1]; x[2] y[2] z[2]; x[3] y[3] z[3]]
+    ecoords_e = T[ec[1][1] ec[1][2]; ec[2][1] ec[2][2]; ec[3][1] ec[3][2]]
     return E_G, ecoords_e, Ae
 end
 
@@ -721,13 +714,15 @@ Compute local coordinate system and element geometry (`ShellTri3` and
 `CompositeShellTri3`).
 """
 function lcs!(elem::ShellElement)
-    E_G, ecoords_e, elem.area = _shell_frame(_get_coords(elem))
-    copyto!(elem.ecoords_e, ecoords_e)
+    (x, y, z), ec, elem.area = _shell_axes(_shell_positions(elem)...)
+    for i in 1:3, j in 1:2
+        elem.ecoords_e[i, j] = ec[i][j]
+    end
     
     # Store LCS axes
-    elem.LCS[1] = E_G[:, 1]
-    elem.LCS[2] = E_G[:, 2]
-    elem.LCS[3] = E_G[:, 3]
+    elem.LCS[1] = collect(x)
+    elem.LCS[2] = collect(y)
+    elem.LCS[3] = collect(z)
     
     return elem
 end

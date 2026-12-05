@@ -22,6 +22,7 @@ function _populate_DOFs_flat!(model, n_nodes::Int, n_dof_per_node::Int)
     model.nNodes = n_nodes
     model.freeDOFs = findall(DOFs)
     model.fixedDOFs = findall(.!DOFs)
+    model._stiffness_generation += 1   # the DOF set is part of what a StiffnessFactor factored
 
     # `process!` is also the topology-change boundary. Keep all nodal state
     # vectors synchronized when normalization adds or removes nodes.

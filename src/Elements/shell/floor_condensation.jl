@@ -309,8 +309,6 @@ end
 """Workspace for the per-element membrane stiffness, in number type `T` (Float64 for
 assembly; a dual number type when the kernel is differentiated)."""
 struct _FloorElemWS{T}
-    ecoords::Matrix{T}   # 3×3
-    J0::Matrix{T}        # 3×2
     E_G::Matrix{T}       # 3×3
     ecoords_e::Matrix{T} # 3×2
     gradN::Matrix{T}     # 3×2
@@ -320,7 +318,7 @@ struct _FloorElemWS{T}
     Kf::Matrix{T}        # 6×6 floor (e1,e2)
 end
 _FloorElemWS(::Type{T} = Float64) where {T} =
-    _FloorElemWS{T}(zeros(T, 3, 3), zeros(T, 3, 2), zeros(T, 3, 3), zeros(T, 3, 2),
+    _FloorElemWS{T}(zeros(T, 3, 3), zeros(T, 3, 2),
                     zeros(T, 3, 2), zeros(T, 3, 18), zeros(T, 3, 18), zeros(T, 6, 6), zeros(T, 6, 6))
 
 # Columns of the 18-DOF shell B_m holding the element-local u, v of each node.
@@ -329,18 +327,20 @@ const _MEMBRANE_UV = (1, 2, 7, 8, 13, 14)
 """
 Membrane stiffness of one triangle in floor axes (6×6, DOF order u₁ v₁ u₂ v₂ u₃ v₃
 along e1/e2), scaled by `α`. Uses the same element frame and B_m as `local_K`
-(`_compute_J!`, `_compute_E_G!`, `_compute_ecoords_e!`, `_compute_gradN_Ae!`,
+(`_shell_axes`, `_compute_gradN_Ae!`,
 `_Bmmat!`), so K_local = A_e·B_mᵀ (αA) B_m restricted to (u, v); then each 2×2 node
 block is rotated as Tᵀ K_ab T with T = [x̂·e1 x̂·e2; ŷ·e1 ŷ·e2].
 """
 function _floor_element_K!(ws::_FloorElemWS{T}, rel::AbstractMatrix, tri::NTuple{3, Int},
                            A::AbstractMatrix, α::Real, e1, e2) where {T}
-    @inbounds for a in 1:3, d in 1:3
-        ws.ecoords[a, d] = rel[d, tri[a]]
+    pos(a) = (T(rel[1, tri[a]]), T(rel[2, tri[a]]), T(rel[3, tri[a]]))
+    E, ec, _ = _shell_axes(pos(1), pos(2), pos(3))
+    @inbounds for j in 1:3, i in 1:3
+        ws.E_G[i, j] = E[j][i]
     end
-    _compute_J!(ws.J0, ws.ecoords)
-    _compute_E_G!(ws.E_G, ws.J0)
-    _compute_ecoords_e!(ws.ecoords_e, ws.J0, ws.E_G)
+    @inbounds for i in 1:3, j in 1:2
+        ws.ecoords_e[i, j] = ec[i][j]
+    end
     _, Ae = _compute_gradN_Ae!(ws.gradN, ws.ecoords_e)
     _Bmmat!(ws.Bm, ws.gradN)
     mul!(ws.ABm, A, ws.Bm)

@@ -1,0 +1,402 @@
+using Asap
+using Test
+using LinearAlgebra
+using SparseArrays
+
+# A-8 piece 1a: StiffnessFactor, factor_stiffness, refactor! and the stiffness
+# generation (docs/solve_plan.md §2.1, §2.3; test T5 for the paths piece 1a has: the
+# factor's own checks, refactor! and the model-path writer `solve!`). Plain SI
+# throughout: m, N, Pa.
+
+const _SF_SEC = Section(1.0e-2, 200e9, 77e9, 1.0e-4, 5.0e-5, 2.0e-5)
+
+"""Two-element cantilever along x, tip load −1 kN in z; processed."""
+function _sf_cantilever()
+    n1 = Node([0.0, 0.0, 0.0], :fixed)
+    n2 = Node([3.0, 0.0, 0.0], :free)
+    n3 = Node([6.0, 0.0, 0.0], :free)
+    m = FrameModel([n1, n2, n3], [Element(n1, n2, _SF_SEC), Element(n2, n3, _SF_SEC)],
+                   AbstractLoad[NodeForce(n3, [0.0, 0.0, -1000.0])])
+    process!(m)
+    return m
+end
+
+"""Column with a rigid link from its top (master) to an offset slave carrying the load
+(the A-40 fixture: offset 0.5 m, 3 m column)."""
+function _sf_linked()
+    n1 = Node([0.0, 0.0, 0.0], :fixed)
+    n2 = Node([0.0, 0.0, 3.0], :free)
+    n3 = Node([0.5, 0.0, 3.0], :free)
+    m = FrameModel([n1, n2, n3], [Element(n1, n2, _SF_SEC)],
+                   AbstractLoad[NodeForce(n3, [1000.0, 0.0, -1000.0])])
+    links = [RigidLink(n2, n3)]
+    process!(m)
+    return m, links
+end
+
+"""Two-bar truss to a loaded apex; processed."""
+function _sf_truss()
+    a = TrussNode([0.0, 0.0, 0.0], :fixed)
+    b = TrussNode([4.0, 0.0, 0.0], :fixed)
+    c = TrussNode([2.0, 0.0, 1.5], :free)
+    fixnode!(c, :free)
+    c.dof[2] = false   # in-plane
+    sec = TrussSection(1.0e-3, 200e9)
+    m = TrussModel([a, b, c], [TrussElement(a, c, sec), TrussElement(b, c, sec)],
+                   [NodeForce(c, [0.0, 0.0, -1000.0])])
+    process!(m)
+    return m
+end
+
+"""A 2 × 2-bay plate clamped on one edge, point load at the far corner; processed."""
+function _sf_plate()
+    grid = [Node([(i - 1) * 0.5, (j - 1) * 0.5, 0.0], i == 1 ? :fixed : :free)
+            for i in 1:3, j in 1:3]
+    sh = ShellTri3[]
+    for i in 1:2, j in 1:2
+        a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
+        push!(sh, ShellTri3((a, b, c), 0.2, 30e9, 0.2))
+        push!(sh, ShellTri3((a, c, d), 0.2, 30e9, 0.2))
+    end
+    m = ShellModel(vec(grid), sh, AbstractLoad[NodeForce(grid[3, 3], [0.0, 0.0, -1000.0])])
+    process!(m)
+    return m, grid
+end
+
+_sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
+
+"""Kinds of the analysis events `f()` emits."""
+function _sf_events(f)
+    log = Asap.AnalysisLog()
+    Asap.with_analysis_log(f, log)
+    return [e.kind for e in log.events]
+end
+
+@testset "StiffnessFactor (A-8 piece 1a)" begin
+    @testset "the plain factor is the free-DOF stiffness solve!(model) uses" begin
+        m = _sf_cantilever()
+        f = factor_stiffness(m)
+        @test f.kind === :cholesky
+        @test f.model === m
+        @test f.G === nothing
+        @test f.dofs == m.freeDOFs == f.free
+        @test f.generation == m._stiffness_generation
+        @test f.positions == [n.position for n in m.nodes]
+        U = f.factor \ _sf_rhs(m)
+        solve!(m)
+        assert_equilibrium(m)
+        @test m.u[m.freeDOFs] == U                     # same matrix, same ladder: bitwise
+        @test m._factorization isa StiffnessFactor     # the writer slot
+    end
+
+    @testset "an unprocessed model is refused" begin
+        n1 = Node([0.0, 0.0, 0.0], :fixed)
+        n2 = Node([3.0, 0.0, 0.0], :free)
+        m = FrameModel([n1, n2], [Element(n1, n2, _SF_SEC)],
+                       AbstractLoad[NodeForce(n2, [0.0, 0.0, -1.0])])
+        @test_throws ArgumentError factor_stiffness(m)
+    end
+
+    @testset "every write of S or of the DOF set bumps the generation" begin
+        m = _sf_cantilever()
+        n2, n3 = m.nodes[2], m.nodes[3]
+        g = m._stiffness_generation
+        bumped!() = (h = m._stiffness_generation; r = h > g; g = h; r)
+        process!(m);                                 @test bumped!()
+        update!(m; values_only = true);              @test bumped!()   # _assemble_S!
+        n3.position = (6.5, 0.0, 0.0)
+        update!(m; geometry = true);                 @test bumped!()   # _assemble_S!
+        update!(m);                                  @test bumped!()   # create_S!
+        add_springs!(m, Spring(n3, [0.0, 0.0, 1.0e5]))                # stored DOFs: same pattern
+        @test bumped!()
+        update!(m; loads_only = true);               @test !bumped!()  # S untouched
+        n2.dof = Bool[false, true, true, true, true, true]
+        n3.dof = Bool[true, true, true, true, true, true]
+        update_DOF!(m);                              @test bumped!()   # _populate_DOFs_flat!
+        # a spring on a node no element touches adds stored entries: new pattern
+        lone = Node([9.0, 0.0, 0.0], :fixed)
+        push!(m.nodes, lone)
+        process!(m);                                 @test bumped!()
+        lone.dof = Bool[false, false, true, false, false, false]
+        update_DOF!(m);                              @test bumped!()
+        nnz0 = nnz(m.S)
+        add_springs!(m, Spring(lone, [0.0, 0.0, 1.0e5]))
+        @test nnz(m.S) > nnz0
+        @test bumped!()
+    end
+
+    @testset "refactor!: same pattern reuses the symbolic analysis, a new one factors afresh" begin
+        m = _sf_cantilever()
+        f = factor_stiffness(m)
+        el = m.elements[2]
+        s = el.section
+        el.section = Section(s.A, 2 * s.E, s.G, s.Ix, s.Iy, s.J)
+        update!(m; values_only = true)
+        @test f.generation != m._stiffness_generation
+        @test _sf_events(() -> refactor!(f, m)) == [:refactor]
+        @test f.generation == m._stiffness_generation
+        @test f.factor \ _sf_rhs(m) == factor_stiffness(m).factor \ _sf_rhs(m)   # bitwise
+
+        # a fixity change: a new pattern, factored afresh
+        n2, n3 = m.nodes[2], m.nodes[3]
+        n2.dof = Bool[false, true, true, true, true, true]
+        n3.dof = Bool[false, true, true, true, true, true]
+        free0 = copy(m.freeDOFs)
+        update_DOF!(m)
+        @test length(m.freeDOFs) == length(free0) - 2
+        @test _sf_events(() -> refactor!(f, m)) == [:factor]
+        @test f.free == f.dofs == m.freeDOFs
+        @test f.factor \ _sf_rhs(m) == factor_stiffness(m).factor \ _sf_rhs(m)
+    end
+
+    @testset "the model path refactors only after a generation change" begin
+        m = _sf_cantilever()
+        @test _sf_events(() -> solve!(m)) == [:factor]
+        f = m._factorization
+        @test isempty(_sf_events(() -> solve!(m)))     # reused, no refactor
+        update!(m; loads_only = true)
+        @test isempty(_sf_events(() -> solve!(m)))
+        update!(m; values_only = true)
+        @test _sf_events(() -> solve!(m)) == [:refactor]
+        @test m._factorization === f
+        solve!(m; reprocess = true)                      # process! resets the slot
+        @test m._factorization !== f
+    end
+
+    @testset "a record mismatch at an unchanged generation throws" begin
+        # a factor used with another model
+        m, other = _sf_cantilever(), _sf_cantilever()
+        f = factor_stiffness(m)
+        @test_throws ArgumentError refactor!(f, other)
+
+        # a node moved without update!: refactor! and the writer throw; nothing refactors
+        solve!(m)
+        f = m._factorization
+        n3 = m.nodes[3]
+        p = n3.position
+        n3.position = (6.0, 0.0, 0.1)
+        @test_throws ArgumentError refactor!(f, m)
+        @test_throws ArgumentError solve!(m)
+        n3.position = p
+        solve!(m)
+        assert_equilibrium(m)
+
+        # free DOFs written without update_DOF! (no generation bump)
+        free = m.freeDOFs
+        m.freeDOFs = free[2:end]
+        @test_throws ArgumentError refactor!(f, m)
+        @test_throws ArgumentError solve!(m)
+        m.freeDOFs = free
+
+        # a spring's stiffness edited in place (S assembles spring.K; Register A-41(g))
+        sp = Spring(n3, [0.0, 0.0, 1.0e5])
+        add_springs!(m, sp)
+        solve!(m)
+        sp.stiffness[3] = 2.0e5
+        @test_throws ArgumentError solve!(m)
+        @test_throws ArgumentError refactor!(m._factorization, m)
+        update!(m)                                       # S still from spring.K: still refused
+        @test_throws ArgumentError factor_stiffness(m)
+        sp.stiffness[3] = 1.0e5
+        @test factor_stiffness(m) isa StiffnessFactor
+    end
+
+    @testset "rigid links: changed release, swapped or moved link node throws" begin
+        m, links = _sf_linked()
+        solve!(m, links; reprocess = false)
+        f = m._factorization
+        @test f.links == links && f.G !== nothing
+        @test isempty(_sf_events(() -> solve!(m, links; reprocess = false)))   # reused
+        link = links[1]
+        link.release = (false, false, false, false, false, true)
+        @test_throws ArgumentError solve!(m, links; reprocess = false)
+        @test_throws ArgumentError refactor!(f, m)
+        link.release = (false, false, false, false, false, false)
+        master = link.nodeA
+        link.nodeA = m.nodes[1]                          # another model node as master
+        @test_throws ArgumentError solve!(m, links; reprocess = false)
+        @test_throws ArgumentError refactor!(f, m)
+        link.nodeA = master
+        slave = link.nodeB
+        slave.position = (0.6, 0.0, 3.0)
+        @test_throws ArgumentError solve!(m, links; reprocess = false)
+        slave.position = (0.5, 0.0, 3.0)
+        solve!(m, links; reprocess = false)
+        # A-40 hand value: base reaction (−1000, 0, 1000, 0, −3500, 0) N, N·m
+        @test m.nodes[1].reaction ≈ [-1000.0, 0.0, 1000.0, 0.0, -3500.0, 0.0] atol = 1e-6
+    end
+
+    @testset "the linked factor is the reduction solve!(model, links) uses" begin
+        m, links = _sf_linked()
+        f = factor_stiffness(m; links = links)
+        G = f.G
+        slave = links[1].nodeB.globalID
+        @test isempty(intersect(f.dofs, slave))
+        @test f.dofs == setdiff(m.freeDOFs, slave)
+        Ur = f.factor \ (transpose(G) * (m.P .- m.Pf))[f.dofs]
+        u = zeros(m.nDOFs)
+        u[f.dofs] = Ur
+        solve!(m, links; reprocess = false)
+        @test m.u == G * u                             # bitwise: the same operations
+    end
+
+    @testset "a move followed by update!(; values_only) is caught, never refactored" begin
+        # frame
+        m = _sf_cantilever()
+        solve!(m)
+        f = m._factorization
+        g = f.generation
+        m.nodes[3].position = (7.0, 0.0, 0.0)
+        update!(m; values_only = true)                   # recomputes K, not length/LCS
+        @test_throws ArgumentError refactor!(f, m)
+        @test_throws ArgumentError solve!(m)
+        @test f.generation == g                          # not refactored
+        update!(m)                                       # full update: geometry recomputed
+        solve!(m)
+        assert_equilibrium(m)
+
+        # truss
+        t = _sf_truss()
+        solve!(t)
+        ft = t._factorization
+        t.nodes[3].position = (2.0, 0.0, 2.0)
+        update!(t; values_only = true)
+        @test_throws ArgumentError refactor!(ft, t)
+        @test_throws ArgumentError solve!(t)
+        update!(t)
+        solve!(t)
+        assert_equilibrium(t)
+
+        # shells
+        s, grid = _sf_plate()
+        solve!(s)
+        fs = s._factorization
+        grid[2, 2].position = (0.5, 0.5, 0.05)
+        update!(s; values_only = true)
+        @test_throws ArgumentError refactor!(fs, s)
+        @test_throws ArgumentError solve!(s)
+        update!(s; geometry = true)
+        solve!(s)
+        assert_equilibrium(s)
+    end
+
+    @testset "Ψ edited without process! throws" begin
+        m = _sf_cantilever()
+        m.elements[1].Ψ = 0.3
+        @test_throws ArgumentError factor_stiffness(m)
+        process!(m)
+        @test factor_stiffness(m) isa StiffnessFactor
+    end
+
+    @testset "geometric stiffness: on/off mismatch and tied slaves throw" begin
+        m = _sf_cantilever()
+        n = m.nDOFs
+        Kg = spzeros(n, n)
+        d = m.nodes[3].globalID[1]
+        Kg[d, d] = -1.0e3                                # a small compressive term
+        f = factor_stiffness(m)
+        @test_throws ArgumentError refactor!(f, m; geometric_stiffness = Kg)
+        fg = factor_stiffness(m; geometric_stiffness = Kg)
+        @test fg.has_geometric
+        @test_throws ArgumentError refactor!(fg, m)
+        @test refactor!(fg, m; geometric_stiffness = Kg) === fg
+        K = Symmetric((m.S + Kg)[m.freeDOFs, m.freeDOFs])
+        @test fg.factor \ _sf_rhs(m) ≈ K \ _sf_rhs(m) rtol = 1e-12
+
+        ml, links = _sf_linked()
+        Kgl = spzeros(ml.nDOFs, ml.nDOFs)
+        s = links[1].nodeB.globalID[1]
+        Kgl[s, s] = -1.0
+        @test_throws ArgumentError factor_stiffness(ml; links = links, geometric_stiffness = Kgl)
+    end
+
+    @testset "exclude_shells needs a Model" begin
+        @test_throws ArgumentError factor_stiffness(_sf_cantilever(); exclude_shells = true)
+    end
+
+    @testset "other links tying as many DOFs factor afresh" begin
+        # Two columns; the loaded slave n3 is tied to the left top (links A) or to the
+        # right top (links B): 6 tied DOFs either way, different responses.
+        function two_columns()
+            n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([0.0, 0.0, 3.0], :free)
+            n3 = Node([0.5, 0.0, 3.0], :free)
+            n4 = Node([1.0, 0.0, 0.0], :fixed); n5 = Node([1.0, 0.0, 3.0], :free)
+            m = FrameModel([n1, n2, n3, n4, n5],
+                           [Element(n1, n2, _SF_SEC), Element(n4, n5, _SF_SEC)],
+                           AbstractLoad[NodeForce(n3, [1000.0, 0.0, -1000.0])])
+            process!(m)
+            return m
+        end
+        m = two_columns()
+        linksA = [RigidLink(m.nodes[2], m.nodes[3])]
+        linksB = [RigidLink(m.nodes[5], m.nodes[3])]
+        solve!(m, linksA; reprocess = false)
+        uA = copy(m.u)
+        @test _sf_events(() -> solve!(m, linksB; reprocess = false)) == [:factor]
+        @test m._factorization.links == linksB
+        fresh = two_columns()
+        solve!(fresh, [RigidLink(fresh.nodes[5], fresh.nodes[3])]; reprocess = false)
+        @test m.u == fresh.u                               # bitwise: the same operations
+        @test m.u != uA
+    end
+
+    @testset "a refactor after a move records the new positions" begin
+        m = _sf_cantilever()
+        solve!(m)
+        f = m._factorization
+        n3 = m.nodes[3]
+        n3.position = (6.0, 0.0, 0.5)
+        update!(m; geometry = true)
+        @test _sf_events(() -> solve!(m)) == [:refactor]
+        @test isempty(_sf_events(() -> solve!(m)))       # record matches: reused, no throw
+        @test m._factorization === f
+        @test f.positions == [n.position for n in m.nodes]
+    end
+
+    @testset "link nodes outside the model are refused" begin
+        # A node of another processed model (whose DOF numbers fall on this model's) and
+        # a node never processed: both would tie arbitrary DOFs; both throw at factor time.
+        m, _ = _sf_linked()
+        o1 = Node([5.0, 0.0, 0.0], :fixed)
+        o2 = Node([5.0, 0.0, 3.0], :free)
+        o3 = Node([5.0, 0.0, 6.0], :free)
+        other = FrameModel([o1, o2, o3], [Element(o1, o2, _SF_SEC), Element(o2, o3, _SF_SEC)],
+                           AbstractLoad[NodeForce(o3, [1.0, 0.0, 0.0])])
+        process!(other)
+        @test !any(n -> n === o2, m.nodes) && o2.globalID == m.nodes[2].globalID
+        @test_throws ArgumentError factor_stiffness(m; links = [RigidLink(o2, m.nodes[3])])
+        @test_throws ArgumentError solve!(m, [RigidLink(o2, m.nodes[3])]; reprocess = false)
+        loose = Node([0.5, 0.0, 3.0], :free)
+        @test_throws ArgumentError factor_stiffness(m; links = [RigidLink(m.nodes[2], loose)])
+        @test_throws ArgumentError factor_stiffness(m; links = [RigidLink(loose, m.nodes[3])])
+    end
+
+    @testset "geometry checks and record writers do not allocate" begin
+        allocs(g, args...) = (g(args...); @allocated g(args...))
+        mf = _sf_cantilever()
+        add_springs!(mf, Spring(mf.nodes[3], [0.0, 0.0, 1.0e5]))
+        process!(mf)
+        ff = factor_stiffness(mf)
+        @test allocs(Asap._check_geometry, mf) == 0
+        @test allocs(Asap._check_factor_state, ff, mf) == 0
+        @test allocs(Asap._node_positions!, ff.positions, mf) == 0
+        @test allocs(Asap._spring_record!, ff.spring_k, mf) == 0
+        ms, grid = _sf_plate()
+        @test allocs(Asap._check_geometry, ms) == 0
+        @test allocs(Asap._check_factor_state, factor_stiffness(ms), ms) == 0
+        mm = Model(vec(grid), Element[Element(grid[1, 1], grid[3, 3], _SF_SEC)],
+                   ms.elements, AbstractLoad[NodeForce(grid[3, 3], [0.0, 0.0, -1000.0])])
+        process!(mm)
+        @test allocs(Asap._check_geometry, mm) == 0
+        ml, links = _sf_linked()
+        fl = factor_stiffness(ml; links = links)
+        @test allocs(Asap._link_state!, fl.link_state, fl.links) == 0
+        @test allocs(Asap._check_factor_state, fl, ml) == 0
+        @test allocs(Asap._check_link_nodes, ml, links) == 0
+    end
+
+    @testset "lcs takes a 3-vector only" begin
+        @test_throws ArgumentError Asap.lcs([1.0, 0.0, 0.0, 0.0], 0.0)
+        @test_throws ArgumentError Asap.lcs([1.0, 0.0], 0.0)
+    end
+end
