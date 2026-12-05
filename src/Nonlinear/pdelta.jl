@@ -96,7 +96,7 @@ function solve_pdelta!(model::FrameModel;
     u_prev = copy(model.u)
     
     # Get load vector (constant through iterations)
-    F = model.P[idx] - model.Pf[idx]
+    F = _free_load(model, idx)
     
     converged = false
     iter = 0
@@ -186,7 +186,7 @@ function solve_pdelta!(model::Model;
     u_first = copy(model.u)
     u_prev = copy(model.u)
     
-    F = model.P[idx] - model.Pf[idx]
+    F = _free_load(model, idx)
     
     converged = false
     iter = 0

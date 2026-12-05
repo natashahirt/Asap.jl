@@ -205,7 +205,7 @@ quantities, out-of-range targets, `ξ` outside [0, 1] and unsupported element ty
   full frame `_lcs_unit(local_x(el), el.Ψ) == el.LCS` (`utilities.jl:52, 75`; all three
   axes, so an edited `Ψ` is caught, where `_check_beams_processed` compares only
   `LCS[1]`, `tributary_conversion.jl:218`); no `iszero(el.length)` skip, so an element
-  never processed throws at factor time; for every shell, `_shell_frame(_get_coords(el))` against the stored
+  never processed throws at factor time; for every shell, `_shell_axes(_shell_positions(el)...)` against the stored
   `area`, `LCS` and `ecoords_e` (`shell.jl:724-730`). Any mismatch throws with the
   element named; the factor is not built. `_check_geometry` absorbs
   `_check_beams_processed` (`tributary_conversion.jl:214-228`): one check, which the

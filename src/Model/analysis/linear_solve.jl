@@ -36,19 +36,21 @@ node moved without `update!`/`process!`, or `update!(; values_only = true)` afte
 move, or an edited `Ψ`). Emits the `:factor` analysis event.
 """
 function factor_stiffness(model::AbstractModel;
-                          links::AbstractVector = RigidLink[],
+                          links::AbstractVector = _NO_LINKS,
                           geometric_stiffness::Union{Nothing, AbstractMatrix} = nothing,
                           exclude_shells::Bool = false)
     model.processed || throw(ArgumentError(
         "factor_stiffness: the model is not processed; call process!(model) first."))
-    ls = RigidLink[l for l in links]
+    ls = isempty(links) ? _NO_LINKS : RigidLink[l for l in links]
     _check_geometry(model)
     K, G, dofs = _solve_stiffness(model, ls, geometric_stiffness, exclude_shells)
     log_analysis!(model, :factor; n_free = length(dofs))
     fact, kind = _factor_ladder(K)
-    return StiffnessFactor(fact, kind, model, _node_positions(model), _spring_record(model),
-                           model._stiffness_generation, copy(model.freeDOFs), dofs,
-                           ls, _link_state(ls), G, exclude_shells,
+    free = copy(model.freeDOFs)
+    return StiffnessFactor(fact, kind, model, _node_positions!(_NO_POSITIONS, model),
+                           _spring_record!(_NO_SPRING_K, model), model._stiffness_generation,
+                           free, dofs === model.freeDOFs ? free : dofs,
+                           ls, _link_state!(_NO_LINK_STATE, ls), G, exclude_shells,
                            geometric_stiffness !== nothing, K.data.colptr, K.data.rowval)
 end
 
@@ -67,8 +69,20 @@ is given for a factor built without one or missing for a factor built with one, 
 the generation is unchanged but the record differs (nothing refactors on a record
 mismatch), and on stale element geometry (`_check_geometry`).
 """
-function refactor!(f::StiffnessFactor, model::AbstractModel;
-                   geometric_stiffness::Union{Nothing, AbstractMatrix} = nothing)
+refactor!(f::StiffnessFactor, model::AbstractModel;
+          geometric_stiffness::Union{Nothing, AbstractMatrix} = nothing) =
+    _refactor!(f, model, geometric_stiffness, true)
+
+"""
+    _refactor!(f, model, geometric_stiffness, reuse::Bool) -> f
+
+[`refactor!`](@ref) (`reuse = true`). With `reuse = false` the ladder runs afresh (no
+symbolic reuse, `:factor` event) and the record is not checked first, as a fresh
+[`factor_stiffness`](@ref) would do; the record arrays of `f` are refilled in place.
+This is what `factorize!` does with the model's own slot.
+"""
+function _refactor!(f::StiffnessFactor, model::AbstractModel,
+                    geometric_stiffness::Union{Nothing, AbstractMatrix}, reuse::Bool)
     f.model === model || throw(ArgumentError(
         "refactor!: the StiffnessFactor was factored from another model."))
     if f.has_geometric && geometric_stiffness === nothing
@@ -80,11 +94,11 @@ function refactor!(f::StiffnessFactor, model::AbstractModel;
     end
     model.processed || throw(ArgumentError(
         "refactor!: the model is not processed; call process!(model) first."))
-    f.generation == model._stiffness_generation && _check_factor_state(f, model)
+    reuse && f.generation == model._stiffness_generation && _check_factor_state(f, model)
     _check_geometry(model)
     K, G, dofs = _solve_stiffness(model, f.links, geometric_stiffness, f.exclude_shells)
     old = f.factor
-    if f.kind === :cholesky && old isa SparseArrays.CHOLMOD.Factor{Float64, Int} &&
+    if reuse && f.kind === :cholesky && old isa SparseArrays.CHOLMOD.Factor{Float64, Int} &&
        K.data.colptr == f.colptr && K.data.rowval == f.rowval
         # Same pattern: numeric refactor on the stored symbolic analysis.
         cholesky!(old, K; check = false)
@@ -109,7 +123,7 @@ with a residual spot-check. `check = false` avoids exception overhead. Policy an
 warnings are today's (docs/solve_plan.md §2.3, Q11); the A-10 hook (naming the
 unrestrained DOFs) belongs here.
 """
-function _factor_ladder(K::Symmetric{Float64, SparseMatrixCSC{Float64, Int}})
+@inline function _factor_ladder(K::Symmetric{Float64, SparseMatrixCSC{Float64, Int}})
     fact = cholesky(K; check = false)
     issuccess(fact) && return fact, :cholesky
     @warn "Stiffness matrix not SPD — trying LDLᵀ"
@@ -140,17 +154,17 @@ it serves: `Symmetric(S[free, free])` with nothing tied (`_get_factorization` be
 A-8), `Symmetric((Gᵀ S G)[dofs, dofs])` with ties (`solve!(model, links)`), the
 shell subtraction and `K_G` as in `solve(model, cases, links; …)`.
 """
-function _solve_stiffness(model::AbstractModel, links::Vector{RigidLink},
+@inline function _solve_stiffness(model::AbstractModel, links::Vector{RigidLink},
                           geometric_stiffness::Union{Nothing, AbstractMatrix},
                           exclude_shells::Bool)
     G = nothing
-    dependent = Int[]
+    dependent = _NO_DOFS
     if !isempty(links)
         G0, dependent = _build_rigidlink_reduction(model, links)
         isempty(dependent) || (G = G0)
     end
     S = model.S
-    held = Int[]
+    held = _NO_DOFS
     if exclude_shells
         model isa Model || throw(ArgumentError(
             "factor_stiffness: exclude_shells applies to a Model with shells, not a " *
@@ -172,7 +186,8 @@ function _solve_stiffness(model::AbstractModel, links::Vector{RigidLink},
         S = S + Kg
     end
     if G === nothing
-        dofs = isempty(held) ? copy(model.freeDOFs) : setdiff(model.freeDOFs, held)
+        # Nothing tied or held: `model.freeDOFs` itself (the record copies it).
+        dofs = isempty(held) ? model.freeDOFs : setdiff(model.freeDOFs, held)
         return Symmetric(S[dofs, dofs]), G, dofs
     end
     Sc = transpose(G) * S * G
@@ -180,6 +195,16 @@ function _solve_stiffness(model::AbstractModel, links::Vector{RigidLink},
                            setdiff(model.freeDOFs, dependent, held)
     return Symmetric(Sc[dofs, dofs]), G, dofs
 end
+
+# Shared empty records, read only: `_solve_stiffness` starts from `_NO_DOFS`; a factor
+# with no links holds `_NO_LINKS` and `_NO_LINK_STATE`, and with no springs
+# `_NO_SPRING_K`; the record writers fill a buffer in place only when it already has the
+# needed (non-zero) length, and allocate otherwise, so these are never written.
+const _NO_DOFS = Int[]
+const _NO_LINKS = RigidLink[]
+const _NO_LINK_STATE = _LinkState[]
+const _NO_SPRING_K = Float64[]
+const _NO_POSITIONS = NTuple{3, Float64}[]
 
 """`S` without the shell stiffness, and the DOFs only a shell touches that are not tied
 slaves (held), as `solve(model, cases, links; exclude_shells = true)` builds them; one
@@ -190,38 +215,67 @@ function _exclude_shells(S::SparseMatrixCSC{Float64, Int}, frames::Vector{F},
     return S, setdiff(_shell_only_dofs(frames, shells), dependent)
 end
 
-"""Refresh `f`'s record after a refactor (the pattern is set by the caller)."""
+"""Refresh `f`'s record after a refactor (the pattern is set by the caller), refilling
+its arrays in place when their sizes still fit. `dofs === model.freeDOFs` (nothing tied
+or held) stores the copied free DOFs as the solve DOFs."""
 function _record!(f::StiffnessFactor, model::AbstractModel,
                   G::Union{Nothing, SparseMatrixCSC{Float64, Int}}, dofs::Vector{Int})
-    f.positions = _node_positions(model)
-    f.spring_k = _spring_record(model)
+    f.positions = _node_positions!(f.positions, model)
+    f.spring_k = _spring_record!(f.spring_k, model)
     f.generation = model._stiffness_generation
-    f.free = copy(model.freeDOFs)
-    f.dofs = dofs
-    f.link_state = _link_state(f.links)
+    free = model.freeDOFs
+    if length(f.free) == length(free)
+        copyto!(f.free, free)
+    else
+        f.free = copy(free)
+    end
+    f.dofs = dofs === free ? f.free : dofs
+    f.link_state = _link_state!(f.link_state, f.links)
     f.G = G
     return f
 end
 
-_node_positions(model::AbstractModel) = NTuple{3, Float64}[node.position for node in model.nodes]
+"""Every node position of the model, written into `buf` when it has the node count
+(a fresh vector otherwise)."""
+function _node_positions!(buf::Vector{NTuple{3, Float64}}, model::AbstractModel)
+    nodes = model.nodes
+    length(buf) == length(nodes) || (buf = Vector{NTuple{3, Float64}}(undef, length(nodes)))
+    for i in eachindex(nodes)
+        buf[i] = nodes[i].position
+    end
+    return buf
+end
 
-_link_state(links::Vector{RigidLink}) =
-    Tuple{Node, Node, NTuple{6, Bool}, NTuple{3, Float64}, NTuple{3, Float64}}[
-        (l.nodeA, l.nodeB, l.release, l.nodeA.position, l.nodeB.position) for l in links]
+"""Per link (master, slave, release, master position, slave position), written into
+`buf` when it has the link count (a fresh vector otherwise)."""
+function _link_state!(buf::Vector{_LinkState}, links::Vector{RigidLink})
+    length(buf) == length(links) || (buf = Vector{_LinkState}(undef, length(links)))
+    for (k, l) in enumerate(links)
+        buf[k] = (l.nodeA, l.nodeB, l.release, l.nodeA.position, l.nodeB.position)
+    end
+    return buf
+end
 
-"""`diag(spring.K)` of every spring of the model. `S` assembles `spring.K`, not
+"""`diag(spring.K)` of every spring of the model, concatenated, written into `buf` when it
+has that length (a fresh vector otherwise). `S` assembles `spring.K`, not
 `spring.stiffness` (Register A-41(g)), so a spring whose `stiffness` no longer equals
 `diag(spring.K)` (edited in place) throws, naming it."""
-function _spring_record(model::Union{FrameModel, Model})
-    rec = Vector{Vector{Float64}}(undef, length(model.springs))
-    for (i, s) in enumerate(model.springs)
+function _spring_record!(buf::Vector{Float64}, model::Union{FrameModel, Model})
+    springs = model.springs
+    n = 0
+    for (i, s) in enumerate(springs)
         msg = _spring_stiffness_mismatch(s, i)
         msg === nothing || throw(ArgumentError(msg))
-        rec[i] = diag(s.K)
+        n += size(s.K, 1)
     end
-    return rec
+    length(buf) == n || (buf = Vector{Float64}(undef, n))
+    k = 0
+    for s in springs, j in 1:size(s.K, 1)
+        buf[k += 1] = s.K[j, j]
+    end
+    return buf
 end
-_spring_record(::Union{ShellModel, TrussModel}) = Vector{Float64}[]
+_spring_record!(::Vector{Float64}, ::Union{ShellModel, TrussModel}) = _NO_SPRING_K
 
 function _spring_stiffness_mismatch(s::Spring, i::Int)
     for j in eachindex(s.stiffness)
@@ -274,20 +328,22 @@ function _factor_state_mismatch(f::StiffnessFactor, model::AbstractModel)
 end
 
 function _spring_record_mismatch(f::StiffnessFactor, model::Union{FrameModel, Model})
-    springs = model.springs
-    length(springs) == length(f.spring_k) || return "StiffnessFactor: the model has " *
-        "$(length(springs)) springs, the factor recorded $(length(f.spring_k)): " *
-        "update!(model) after changing springs."
-    for (i, s) in enumerate(springs)
-        k = f.spring_k[i]
-        for j in eachindex(k)
-            s.K[j, j] == k[j] || return "StiffnessFactor: spring $i (id :$(s.id)) " *
+    rec = f.spring_k
+    changed = "StiffnessFactor: the model's springs (their number or sizes) differ from " *
+              "those factored: update!(model) after changing springs."
+    k = 0
+    for (i, s) in enumerate(model.springs)
+        n = size(s.K, 1)
+        k + n <= length(rec) || return changed
+        for j in 1:n
+            s.K[j, j] == rec[k + j] || return "StiffnessFactor: spring $i (id :$(s.id)) " *
                 "K[$j, $j] changed since factoring."
         end
+        k += n
         msg = _spring_stiffness_mismatch(s, i)
         msg === nothing || return msg
     end
-    return nothing
+    return k == length(rec) ? nothing : changed
 end
 _spring_record_mismatch(::StiffnessFactor, ::Union{ShellModel, TrussModel}) = nothing
 
@@ -296,10 +352,10 @@ _spring_record_mismatch(::StiffnessFactor, ::Union{ShellModel, TrussModel}) = no
 
 Every element's stored geometry equals what its nodes give now, exactly
 (docs/solve_plan.md §2.3): for frame and truss elements `length(el) == el.length` and
-`_lcs_unit(local_x(el), el.Ψ) == el.LCS` (all three axes, so an edited `Ψ` is
-caught); for shells `_shell_frame(_get_coords(el))` against the stored `area`,
+`_lcs_unit` of the unit chord against `el.LCS` (all three axes, so an edited `Ψ` is
+caught); for shells `_shell_axes` of the node positions against the stored `area`,
 `ecoords_e` and `LCS`. These are the functions `length!`, `lcs!` store, so a processed,
-unmoved element matches bitwise. Throws `ArgumentError` naming the element: a node
+unmoved element matches bitwise; all of them are allocation-free. Throws `ArgumentError` naming the element: a node
 moved without `update!`/`process!`, `update!(; values_only = true)` after a move
 (which skips `lcs!`/`length!`), an edited `Ψ`, or an element never processed.
 """
@@ -324,12 +380,16 @@ function _check_element_geometry(elements::Vector{E}, what::String) where {E}
     return nothing
 end
 
-_geometry_matches(el::Union{Element, TrussElement}) =
-    length(el) == el.length && _lcs_unit(local_x(el), el.Ψ) == el.LCS
+function _geometry_matches(el::Union{Element, TrussElement})
+    x = _chord(el)
+    return norm(x) == el.length && _lcs_equal(_lcs_unit(_normalize3(x), el.Ψ), el.LCS)
+end
 
 function _geometry_matches(el::ShellElement)
-    E_G, ecoords_e, area = _shell_frame(_get_coords(el))
-    return area == el.area && ecoords_e == el.ecoords_e &&
-           view(E_G, :, 1) == el.LCS[1] && view(E_G, :, 2) == el.LCS[2] &&
-           view(E_G, :, 3) == el.LCS[3]
+    axes, ec, area = _shell_axes(_shell_positions(el)...)
+    E = el.ecoords_e
+    return area == el.area && size(E) == (3, 2) &&
+           ec[1][1] == E[1, 1] && ec[1][2] == E[1, 2] && ec[2][1] == E[2, 1] &&
+           ec[2][2] == E[2, 2] && ec[3][1] == E[3, 1] && ec[3][2] == E[3, 2] &&
+           _lcs_equal(axes, el.LCS)
 end

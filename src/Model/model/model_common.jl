@@ -15,6 +15,10 @@ struct _ScatterMap
     idx::Vector{Int}
 end
 
+# A rigid link's record in a `StiffnessFactor`: (master, slave, release, master position,
+# slave position).
+const _LinkState = Tuple{Node, Node, NTuple{6, Bool}, NTuple{3, Float64}, NTuple{3, Float64}}
+
 """
     StiffnessFactor
 
@@ -30,7 +34,8 @@ rigid-link master/slave map, or `S[dofs, dofs]` when nothing is tied. Fields:
   `:ldlt` or `:lu`).
 - `model`: the model it was factored from (compared with `===`; a strong reference).
 - `positions`: every node position at factoring, an exact copy.
-- `spring_k`: `diag(spring.K)` of every spring of the model (`FrameModel`, `Model`).
+- `spring_k`: `diag(spring.K)` of every spring of the model, concatenated (`FrameModel`,
+  `Model`; empty otherwise).
 - `generation`: the model's `_stiffness_generation` at factoring.
 - `free`: `model.freeDOFs` at factoring; `dofs`: the solve DOFs (free minus tied
   slaves minus held shell-only DOFs), ascending.
@@ -46,12 +51,12 @@ mutable struct StiffnessFactor
     kind::Symbol
     model::AbstractModel
     positions::Vector{NTuple{3, Float64}}
-    spring_k::Vector{Vector{Float64}}
+    spring_k::Vector{Float64}
     generation::Int
     free::Vector{Int}
     dofs::Vector{Int}
     links::Vector{RigidLink}
-    link_state::Vector{Tuple{Node, Node, NTuple{6, Bool}, NTuple{3, Float64}, NTuple{3, Float64}}}
+    link_state::Vector{_LinkState}
     G::Union{Nothing, SparseMatrixCSC{Float64, Int}}
     exclude_shells::Bool
     has_geometric::Bool

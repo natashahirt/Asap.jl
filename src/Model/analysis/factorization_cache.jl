@@ -11,12 +11,20 @@
 """
     factorize!(model::AbstractModel)
 
-Factor the model's free-DOF stiffness afresh ([`factor_stiffness`](@ref)), store the
-[`StiffnessFactor`](@ref) in the model's slot and return its factor.
+Factor the model's free-DOF stiffness afresh (the full ladder, `:factor` event), store the
+[`StiffnessFactor`](@ref) in the model's slot and return its factor. A slot already
+holding this model's plain factor is refilled in place (`_refactor!` with no symbolic
+reuse); otherwise a new [`factor_stiffness`](@ref) fills it.
 """
 function factorize!(model::AbstractModel)
-    f = factor_stiffness(model)
-    model._factorization = f
+    f = model._factorization
+    if f !== nothing && f.model === model && !f.has_geometric && !f.exclude_shells &&
+       isempty(f.links)
+        _refactor!(f, model, nothing, false)
+    else
+        f = factor_stiffness(model)
+        model._factorization = f
+    end
     return f.factor
 end
 
@@ -90,9 +98,9 @@ end
     _get_factorization(model) -> factor
 
 The factor of the free-DOF stiffness (no links) from the model's slot,
-[`_writer_factor!`](@ref)`(model, RigidLink[])`.
+[`_writer_factor!`](@ref)`(model, _NO_LINKS)`.
 """
-_get_factorization(model::AbstractModel) = _writer_factor!(model, RigidLink[]).factor
+_get_factorization(model::AbstractModel) = _writer_factor!(model, _NO_LINKS).factor
 
 """Key identifying the master/slave *reduced* sparsity pattern (`Krr`): the source
 `S` object and nnz, the retained-free DOF set, and `Krr`'s own column/row structure.

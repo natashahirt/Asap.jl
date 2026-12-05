@@ -19,8 +19,11 @@ function Base.findall(elements::Vector{TrussElement}, i::Symbol)
     return findall([element.id == i for element in elements])
 end
 
-"""Length of an element in m: the distance between its end nodes."""
-Base.length(element::T) where {T<:AbstractElement} = norm(collect(element.nodeEnd.position .- element.nodeStart.position))
+"""Chord `nodeEnd.position − nodeStart.position` of an element (m), a 3-tuple."""
+@inline _chord(element::AbstractElement) = element.nodeEnd.position .- element.nodeStart.position
+
+"""Length of an element in m: the distance between its end nodes (allocation-free)."""
+Base.length(element::T) where {T<:AbstractElement} = norm(_chord(element))
 
 function length!(element::T) where {T<:AbstractElement}
     L = length(element)
@@ -37,34 +40,65 @@ Get the local x vector of an element: element.nodeEnd.position - element.nodeSta
 `unit = true` gives the normalized vector.
 """
 function local_x(element::T; unit = true) where {T<:AbstractElement}
-    x = collect(element.nodeEnd.position .- element.nodeStart.position)  # m
-    unit ? normalize(x) : x
+    x = _chord(element)  # m
+    collect(unit ? _normalize3(x) : x)
 end
 
 """
-    _lcs_unit(x, Ψ) -> [x̂, ŷ, ẑ]
+    _normalize3(x) -> NTuple{3}
+
+`LinearAlgebra.normalize` of a 3-vector, on a tuple and allocation-free: the same
+operations (`norm`, then a multiply by `inv(norm)`, or the scaled branch for a tiny
+norm; `LinearAlgebra.__normalize!`), so the result is bitwise `Tuple(normalize(x))`.
+Generic in the number type.
+"""
+@inline function _normalize3(x)
+    nrm = norm((x[1], x[2], x[3]))
+    δ = inv(prevfloat(typemax(nrm)))
+    if nrm ≥ δ
+        s = inv(nrm)
+        return (x[1] * s, x[2] * s, x[3] * s)
+    end
+    εδ = eps(one(nrm)) / δ
+    s = inv(nrm * εδ)
+    return ((x[1] * εδ) * s, (x[2] * εδ) * s, (x[3] * εδ) * s)
+end
+
+"""
+    _lcs_unit(x, Ψ) -> (x̂, ŷ, ẑ)
 
 Local coordinate system unit vectors of a frame member with unit local x vector `x`
-and roll angle `Ψ`. Generic in the number type. A member along global Y
-(`_frame_Y_aligned`) has its x snapped to ±Y and y, z set by sign(x_y) and Ψ; any
-other member has ẑ̄ = x × Y, ȳ = ẑ̄ × x rolled by Ψ.
+and roll angle `Ψ`, as three 3-tuples (allocation-free). Generic in the number type.
+A member along global Y (`_frame_Y_aligned`) has its x snapped to ±Y and y, z set by
+sign(x_y) and Ψ; any other member has ẑ̄ = x × Y, ȳ = ẑ̄ × x rolled by Ψ. The
+operations are the element-wise ones of the vector form it replaced (bitwise).
 """
 function _lcs_unit(xvec, Ψ)
+    c = cos(Ψ); s = sin(Ψ)
     if _frame_Y_aligned(xvec)
-        CYx = xvec[2] #cosine to global Y axis
-        xv = CYx * globalY
-        yvec = -CYx * globalX * cos(Ψ) + sin(Ψ) * globalZ
-        zvec = CYx * globalX * sin(Ψ) + cos(Ψ) * globalZ
-    else
-        xv = xvec
-        zbar = normalize(cross(xvec, [0, 1, 0]))
-        ybar = normalize(cross(zbar, xvec))
-
-        yvec = cos(Ψ) * ybar + sin(Ψ) * zbar
-        zvec = -sin(Ψ) * ybar + cos(Ψ) * zbar
+        # x̂ = CYx·Y, ŷ = −CYx·X·cos Ψ + sin Ψ·Z, ẑ = CYx·X·sin Ψ + cos Ψ·Z (component-wise)
+        C = xvec[2] #cosine to global Y axis
+        xv = (C * 0.0, C * 1.0, C * 0.0)
+        yvec = ((-C * 1.0) * c + s * 0.0, (-C * 0.0) * c + s * 0.0, (-C * 0.0) * c + s * 1.0)
+        zvec = ((C * 1.0) * s + c * 0.0, (C * 0.0) * s + c * 0.0, (C * 0.0) * s + c * 1.0)
+        return (xv, yvec, zvec)
     end
-    return [xv, yvec, zvec]
+    xv = (xvec[1], xvec[2], xvec[3])
+    zb = _normalize3(_cross3(xv, (0, 1, 0)))
+    yb = _normalize3(_cross3(zb, xv))
+    yvec = (c * yb[1] + s * zb[1], c * yb[2] + s * zb[2], c * yb[3] + s * zb[3])
+    zvec = (-s * yb[1] + c * zb[1], -s * yb[2] + c * zb[2], -s * yb[3] + c * zb[3])
+    return (xv, yvec, zvec)
 end
+
+"""The stored form of local axes, `[x̂, ŷ, ẑ]` as vectors (`element.LCS`)."""
+_lcs_vectors(axes) = [collect(axes[1]), collect(axes[2]), collect(axes[3])]
+
+"""`true` when the local axes `axes` (three 3-tuples) equal the stored `LCS` exactly."""
+_lcs_equal(axes, LCS::Vector{Vector{Float64}}) =
+    length(LCS) == 3 && _axis_equal(axes[1], LCS[1]) && _axis_equal(axes[2], LCS[2]) &&
+    _axis_equal(axes[3], LCS[3])
+_axis_equal(a, v::AbstractVector) = length(v) == 3 && a[1] == v[1] && a[2] == v[2] && a[3] == v[3]
 
 """
     lcs!(element::AbstractElement, Ψ::Float64)
@@ -72,7 +106,8 @@ end
 Store the local coordinate system unit vectors [local_x, local_y, local_z] of an
 element at roll angle Ψ (`_lcs_unit` of its unit chord).
 """
-lcs!(element::AbstractElement, Ψ::Float64) = (element.LCS = _lcs_unit(local_x(element), Ψ))
+lcs!(element::AbstractElement, Ψ::Float64) =
+    (element.LCS = _lcs_vectors(_lcs_unit(_normalize3(_chord(element)), Ψ)))
 
 """
     lcs(xin::AbstractVector, Ψ::Real)
@@ -80,7 +115,7 @@ lcs!(element::AbstractElement, Ψ::Float64) = (element.LCS = _lcs_unit(local_x(e
 Local coordinate system unit vectors [local_x, local_y, local_z] of a member with
 local x direction `xin` (any length) and roll angle Ψ.
 """
-lcs(xin::AbstractVector, Ψ::Real) = _lcs_unit(normalize(xin), Ψ)
+lcs(xin::AbstractVector, Ψ::Real) = _lcs_vectors(_lcs_unit(_normalize3(xin), Ψ))
 
 """
     _frame_geometry(xs, xe, Ψ) -> (L, LCS, Λ)
@@ -92,8 +127,8 @@ Length, local axes and direction cosines of a frame member from its end position
 """
 function _frame_geometry(xs::AbstractVector, xe::AbstractVector, Ψ)
     d = xe .- xs
-    LCS = _lcs_unit(normalize(d), Ψ)
-    return norm(d), LCS, _frame_Λ(LCS[1], Ψ)
+    axes = _lcs_unit(_normalize3(d), Ψ)
+    return norm(d), _lcs_vectors(axes), _frame_Λ(axes[1], Ψ)
 end
 
 """Eccentricity tuple `(e_start_f1, e_end_f1, e_f2, e_f3)`: plain numbers in m only; a

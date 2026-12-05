@@ -11,7 +11,7 @@ function _solve_static!(model::FrameModel; reprocess=false, postprocess::Symbol=
     end
 
     idx = model.freeDOFs
-    F = model.P[idx] - model.Pf[idx]
+    F = _free_load(model, idx)
     fact = _get_factorization(model)
     U = fact \ F
 
@@ -54,7 +54,7 @@ function _solve_static!(model::Model; reprocess=false, postprocess::Symbol=:all)
     end
 
     idx = model.freeDOFs
-    F = model.P[idx] - model.Pf[idx]
+    F = _free_load(model, idx)
     fact = _get_factorization(model)
     U = fact \ F
 

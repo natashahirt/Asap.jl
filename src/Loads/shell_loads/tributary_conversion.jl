@@ -214,7 +214,8 @@ end
 function _check_beams_processed(load::AreaLoad, beams::AbstractVector{<:FrameElement})
     for b in beams
         iszero(b.length) && continue
-        (length(b) == b.length && _lcs_unit(local_x(b), b.Ψ)[1] == b.LCS[1]) ||
+        (length(b) == b.length &&
+         _axis_equal(_lcs_unit(_normalize3(_chord(b)), b.Ψ)[1], b.LCS[1])) ||
             throw(ArgumentError(
             "AreaLoad :$(load.id) (loadID $(load.loadID)): its frame element :$(b.id) " *
             "(elementID $(b.elementID)) no longer has the length or axis it was processed " *

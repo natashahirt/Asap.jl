@@ -3,6 +3,21 @@
 # =============================================================================
 
 """
+    _free_load(model, idx) -> Vector{Float64}
+
+The load on the DOFs `idx`, `model.P[idx] - model.Pf[idx]` (N, N·m), in one allocation
+(the same subtraction, element by element).
+"""
+function _free_load(model::AbstractModel, idx::AbstractVector{Int})
+    P = model.P; Pf = model.Pf
+    F = Vector{Float64}(undef, length(idx))
+    @inbounds for (k, i) in enumerate(idx)
+        F[k] = P[i] - Pf[i]
+    end
+    return F
+end
+
+"""
     solve!(model::FrameModel; reprocess = false)
 
 Solve for the nodal displacements of a structural model. 
@@ -20,7 +35,7 @@ function solve!(model::FrameModel; reprocess = false, postprocess::Symbol = :all
     end
 
     idx = model.freeDOFs
-    F = model.P[idx] - model.Pf[idx]
+    F = _free_load(model, idx)
     fact = _get_factorization(model)
     U = fact \ F
 
@@ -76,7 +91,7 @@ function solve!(model::Model; reprocess = false, postprocess::Symbol = :all)
     end
 
     idx = model.freeDOFs
-    F = model.P[idx] - model.Pf[idx]
+    F = _free_load(model, idx)
     fact = _get_factorization(model)
     U = fact \ F
 

@@ -30,15 +30,6 @@ _si_number(x, what, unit) = throw(ArgumentError(
 
 include("threading.jl")
 
-# =============================================================================
-# GLOBAL AXES
-# =============================================================================
-
-# global axes
-const globalX::Vector{Float64} = [1., 0., 0.]
-const globalY::Vector{Float64} = [0., 1., 0.]
-const globalZ::Vector{Float64} = [0., 0., 1.]
-
 include("Materials/material.jl")
 include("Sections/section.jl")
 include("Materials/layup.jl")
