@@ -151,6 +151,52 @@ end
         @test ml.u == vec(full_displacements(fl, solve(fl, load_matrix(ml, fl, [ml.loads]))))
     end
 
+    @testset "a deepcopied factor shares no C memory and is never used numerically" begin
+        # `deepcopy` of a CHOLMOD Factor copies its raw pointer with no finalizer; the
+        # copy of a StiffnessFactor must neither solve with it nor refactor it in place.
+        fresh_u(edit!) = (r = _sp_frame(2, 2, 2); r.loads = _sp_basis(r, 1)[1];
+                          edit!(r); process!(r); solve!(r); copy(r.u))
+        stiffer!(r) = (r.elements[1].section = Section(2.0e-2, 200e9, 77e9, 3.0e-4,
+                                                       1.5e-4, 6.0e-5); nothing)
+        m = _sp_frame(2, 2, 2)
+        m.loads = _sp_basis(m, 1)[1]
+        process!(m)
+        solve!(m)
+        f0 = m._factor
+        fact0 = f0.factor
+        F0 = load_matrix(m, f0, [m.loads])
+        U0 = solve(f0, F0)
+        u0 = copy(m.u)
+
+        c = deepcopy(m)
+        fc = c._factor
+        @test fc.model === c && fc.generation == -1 && fc.factor === fact0
+        @test_throws ArgumentError solve(fc, F0)
+        @test_throws ArgumentError load_matrix(c, fc, [c.loads])
+        @test_throws ArgumentError full_displacements(fc, U0)
+
+        # interleaved: the copy (stiffer, with its own factor) and the original
+        stiffer!(c)
+        update!(c; values_only = true)
+        solve!(c)
+        @test c._factor === fc && fc.factor !== fact0 && fc.generation >= 0
+        solve!(m)
+        @test m.u == u0 == fresh_u(r -> nothing)
+        solve!(c)
+        @test c.u == fresh_u(stiffer!)
+        @test c.u != u0
+        solve!(m)
+        @test m.u == u0
+        @test m._factor === f0 && f0.factor === fact0 && solve(f0, F0) == U0
+
+        # refactor! of a copy at an unchanged stiffness runs the ladder afresh
+        c2 = deepcopy(m)
+        @test _sp_events(() -> refactor!(c2._factor, c2)) == [:factor]
+        @test c2._factor.factor !== fact0
+        @test solve(c2._factor, load_matrix(c2, c2._factor, [c2.loads])) == U0
+        @test solve(f0, F0) == U0
+    end
+
     @testset "adapters reproduce the pre-1b operations bitwise" begin
         # solve(model, L) and solve(model, cases): `fact \ create_F(...)[free]`
         m = _sp_frame(2, 2, 2; M = Model)
@@ -315,6 +361,48 @@ end
         links[1].nodeA = master
         ml.nodes[3].position = (0.6, 0.0, 3.0)           # a link node moved
         @test_throws ArgumentError load_matrix(ml, fl, lb)
+    end
+
+    @testset "a section or eccentricity assigned without update! throws (user decision 5 Dec 2026)" begin
+        sec2 = Section(2.0e-2, 200e9, 77e9, 3.0e-4, 1.5e-4, 6.0e-5)
+        edits = (("section", el -> (el.section = sec2)),
+                 ("eccentricity", el -> (el.eccentricity = (0.0, 0.0, 0.15, -0.05))))
+        for (what, edit!) in edits, refresh! in (m -> update!(m), m -> process!(m))
+            m = _sp_cantilever()
+            m.loads = _sp_basis(m, 1)[1]
+            process!(m)
+            solve!(m)                                   # the writer's slot factor
+            f = factor_stiffness(m)                     # a held factor
+            edit!(m.frame_elements[2])
+            @test_throws ArgumentError load_matrix(m, f, [m.loads])
+            @test_throws ArgumentError solve!(m)
+            @test_throws ArgumentError refactor!(f, m)
+            # the message names the element and the field
+            msg = try load_matrix(m, f, [m.loads]); "" catch e; e.msg end
+            @test occursin("frame element 2", msg) && occursin(what, msg)
+            # after update!/process! the results are bitwise a fresh model's
+            r = _sp_cantilever()
+            edit!(r.frame_elements[2])
+            r.loads = _sp_basis(r, 1)[1]
+            process!(r)
+            solve!(r)
+            fr = factor_stiffness(r)
+            refresh!(m)
+            solve!(m)
+            @test m.u == r.u
+            refactor!(f, m)
+            @test solve(f, load_matrix(m, f, [m.loads])) == solve(fr, load_matrix(r, fr, [r.loads]))
+            @test f.sections[2] === m.frame_elements[2].section &&
+                  f.eccentricities[2] === m.frame_elements[2].eccentricity
+        end
+        # Unchanged assignments (same bits) are not a change.
+        m = _sp_cantilever()
+        f = factor_stiffness(m)
+        el = m.frame_elements[1]
+        el.section = Section(el.section.A, el.section.E, el.section.G, el.section.Ix,
+                             el.section.Iy, el.section.J, el.section.ρ)
+        el.eccentricity = (0.0, 0.0, 0.0, 0.0)
+        @test load_matrix(m, f, [m.loads]) isa Matrix{Float64}
     end
 
     @testset "full_displacements and solve check their inputs" begin

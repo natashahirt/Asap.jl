@@ -381,6 +381,18 @@ end
         @test allocs(Asap._check_factor_state, ff, mf) == 0
         @test allocs(Asap._node_positions!, ff.positions, mf) == 0
         @test allocs(Asap._spring_record!, ff.spring_k, mf) == 0
+        @test allocs(Asap._frame_record!, ff.sections, ff.eccentricities, mf) == 0
+        # mixed releases: an abstractly typed element vector (Vector{Element})
+        a = Node([0.0, 0.0, 0.0], :fixed); b = Node([3.0, 0.0, 0.0], :free)
+        c = Node([6.0, 0.0, 0.0], :fixed)
+        mr = FrameModel([a, b, c], Element[Element(a, b, _SF_SEC; release = :freefixed),
+                                            Element(b, c, _SF_SEC)],
+                        AbstractLoad[NodeForce(b, [0.0, 0.0, -1000.0])])
+        process!(mr)
+        @test !isconcretetype(eltype(mr.elements))
+        fr = factor_stiffness(mr)
+        @test allocs(Asap._check_factor_state, fr, mr) == 0
+        @test allocs(Asap._frame_record!, fr.sections, fr.eccentricities, mr) == 0
         ms, grid = _sf_plate()
         @test allocs(Asap._check_geometry, ms) == 0
         @test allocs(Asap._check_factor_state, factor_stiffness(ms), ms) == 0
@@ -388,6 +400,9 @@ end
                    ms.elements, AbstractLoad[NodeForce(grid[3, 3], [0.0, 0.0, -1000.0])])
         process!(mm)
         @test allocs(Asap._check_geometry, mm) == 0
+        fm = factor_stiffness(mm)
+        @test allocs(Asap._check_factor_state, fm, mm) == 0
+        @test allocs(Asap._frame_record!, fm.sections, fm.eccentricities, mm) == 0
         ml, links = _sf_linked()
         fl = factor_stiffness(ml; links = links)
         @test allocs(Asap._link_state!, fl.link_state, fl.links) == 0

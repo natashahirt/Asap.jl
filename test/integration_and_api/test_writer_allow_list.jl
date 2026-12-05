@@ -6,9 +6,15 @@
 # (file, enclosing function), each:
 # - call to `solve!` other than the analysis dispatch form `solve!(model, :symbol; …)`
 #   (the writer's methods are all `solve!`);
-# - call to `_writer_factor!` or `_get_factorization` (the writer's factor);
+# - call to `_writer_factor!`, `_writer_solve!`, `_adapter_solve`, `_adapter_factor!` or
+#   `_get_factorization` (the writer's internals);
 # - read or write of the writer state `._factor` and `._elemental_loads` (L-4).
 # A hit outside the list fails; a list entry with no hit fails too (remove it).
+#
+# Not covered: the `solve(model, …)` adapters are methods of `solve`, which the pure path's
+# `solve(f, F)` also is; a call cannot be told apart from `solve(f, F)` by the AST alone
+# (it depends on the argument types), so calls of `solve` are not recorded. Their
+# internals `_adapter_solve` and `_adapter_factor!` are.
 
 using Test
 
@@ -38,7 +44,8 @@ const _WRITER_ALLOW = Dict{Tuple{String, String}, String}(
     ("Model/analysis/sensitivity.jl", "_sensitivity_state") => "takes the factor explicitly in 1c",
 )
 
-const _WRITER_CALLS = (:_writer_factor!, :_get_factorization)
+const _WRITER_CALLS = (:_writer_factor!, :_writer_solve!, :_adapter_solve, :_adapter_factor!,
+                       :_get_factorization)
 const _WRITER_FIELDS = (:_factor, :_elemental_loads)
 
 _callee(f) = f isa Symbol ? f :

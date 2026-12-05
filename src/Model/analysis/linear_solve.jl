@@ -47,8 +47,10 @@ function factor_stiffness(model::AbstractModel;
     log_analysis!(model, :factor; n_free = length(dofs))
     fact, kind = _factor_ladder(K)
     free = copy(model.freeDOFs)
+    secs, eccs = _frame_record!(_NO_SECTIONS, _NO_ECCENTRICITIES, model)
     return StiffnessFactor(fact, kind, model, _node_positions!(_NO_POSITIONS, model),
-                           _spring_record!(_NO_SPRING_K, model), model._stiffness_generation,
+                           _spring_record!(_NO_SPRING_K, model), secs, eccs,
+                           model._stiffness_generation,
                            free, dofs === model.freeDOFs ? free : dofs,
                            ls, _link_state!(_NO_LINK_STATE, ls), G, exclude_shells,
                            geometric_stiffness !== nothing, K.data.colptr, K.data.rowval)
@@ -98,7 +100,10 @@ function _refactor!(f::StiffnessFactor, model::AbstractModel,
     _check_geometry(model)
     K, G, dofs = _solve_stiffness(model, f.links, geometric_stiffness, f.exclude_shells)
     old = f.factor
-    if reuse && f.kind === :cholesky && old isa SparseArrays.CHOLMOD.Factor{Float64, Int} &&
+    # A deepcopy (generation -1) shares its factor object with the original: never
+    # refactor that in place.
+    if reuse && f.generation >= 0 && f.kind === :cholesky &&
+       old isa SparseArrays.CHOLMOD.Factor{Float64, Int} &&
        K.data.colptr == f.colptr && K.data.rowval == f.rowval
         # Same pattern: numeric refactor on the stored symbolic analysis.
         cholesky!(old, K; check = false)
@@ -232,9 +237,12 @@ _is_listed(v::AbstractVector, x, i::Int) = 1 <= i <= length(v) && v[i] === x
 
 `f.factor \\ F`: the displacements on the solve DOFs `f.dofs` (m, rad), one column per
 column of `F` (from [`load_matrix`](@ref)), by one multi-right-hand-side
-back-substitution. Reads only `f.factor`.
+back-substitution. Reads only `f.factor`; refuses a deepcopied factor (generation -1).
 """
 function solve(f::StiffnessFactor, F::StridedVecOrMat{Float64})
+    f.generation >= 0 || throw(ArgumentError(
+        "solve: the StiffnessFactor is a deepcopy and holds no factor of its own; " *
+        "refactor!(f, model) first."))
     size(F, 1) == length(f.dofs) || throw(DimensionMismatch(
         "solve: F has $(size(F, 1)) rows; the factor has $(length(f.dofs)) solve DOFs."))
     return f.factor \ F
@@ -370,6 +378,8 @@ const _NO_LINKS = RigidLink[]
 const _NO_LINK_STATE = _LinkState[]
 const _NO_SPRING_K = Float64[]
 const _NO_POSITIONS = NTuple{3, Float64}[]
+const _NO_SECTIONS = Section[]
+const _NO_ECCENTRICITIES = NTuple{4, Float64}[]
 
 """`S` without the shell stiffness, and the DOFs only a shell touches that are not tied
 slaves (held), as `solve(model, cases, links; exclude_shells = true)` builds them; one
@@ -387,6 +397,7 @@ function _record!(f::StiffnessFactor, model::AbstractModel,
                   G::Union{Nothing, SparseMatrixCSC{Float64, Int}}, dofs::Vector{Int})
     f.positions = _node_positions!(f.positions, model)
     f.spring_k = _spring_record!(f.spring_k, model)
+    f.sections, f.eccentricities = _frame_record!(f.sections, f.eccentricities, model)
     f.generation = model._stiffness_generation
     free = model.freeDOFs
     if length(f.free) == length(free)
@@ -410,6 +421,41 @@ function _node_positions!(buf::Vector{NTuple{3, Float64}}, model::AbstractModel)
     end
     return buf
 end
+
+"""Every frame element's `section` and `eccentricity` (user decision, 5 Dec 2026: a
+section or eccentricity assigned without `update!` must throw), written into `secs` and
+`eccs` when they have the frame-element count (fresh vectors otherwise). One function
+barrier over the model's frame-element vector."""
+function _frame_record!(secs::Vector{Section}, eccs::Vector{NTuple{4, Float64}},
+                        model::Union{FrameModel, Model})
+    elements = _frame_elements(model)
+    n = length(elements)
+    length(secs) == n || (secs = Vector{Section}(undef, n))
+    length(eccs) == n || (eccs = Vector{NTuple{4, Float64}}(undef, n))
+    _fill_frame_record!(secs, eccs, elements)
+    return secs, eccs
+end
+_frame_record!(::Vector{Section}, ::Vector{NTuple{4, Float64}}, ::Union{ShellModel, TrussModel}) =
+    (_NO_SECTIONS, _NO_ECCENTRICITIES)
+
+# Function barrier over the abstractly typed frame-element field: one dynamic call per
+# record, then a concrete loop (indexing `Vector{<:FrameElement}` inline dispatches per
+# element). Returns `nothing`, so nothing is boxed across the call.
+function _fill_frame_record!(secs::Vector{Section}, eccs::Vector{NTuple{4, Float64}},
+                             elements::Vector{E}) where {E}
+    for i in eachindex(elements, secs, eccs)
+        el = elements[i]
+        el isa Element || _not_an_element(i)
+        secs[i] = el.section
+        eccs[i] = el.eccentricity
+    end
+    return nothing
+end
+
+"""A processed model's frame elements are `Element`s (`process!` realizes parametric
+ones); anything else throws, naming the position."""
+@noinline _not_an_element(i::Int) = throw(ArgumentError(
+    "StiffnessFactor: frame element $i is not an Element; process! the model first."))
 
 """Per link (master, slave, release), written into
 `buf` when it has the link count (a fresh vector otherwise)."""
@@ -457,6 +503,7 @@ end
 
 The use-time record check at an unchanged generation (docs/solve_plan.md §2.3): the
 free DOFs, every node position, every spring's `diag(K)` (and `stiffness == diag(K)`),
+every frame element's `section` and `eccentricity` (`===`; user decision 5 Dec 2026),
 and every link's master, slave and release equal the record exactly (link nodes are
 model nodes, `_check_link_nodes`, so their positions are among the node positions).
 Throws `ArgumentError` naming the first mismatch (`_factor_state_mismatch`).
@@ -481,6 +528,8 @@ function _factor_state_mismatch(f::StiffnessFactor, model::AbstractModel)
     end
     msg = _spring_record_mismatch(f, model)
     msg === nothing || return msg
+    msg = _frame_record_mismatch(f, model)
+    msg === nothing || return msg
     for (k, l) in enumerate(f.links)
         st = f.link_state[k]
         (l.nodeA === st[1] && l.nodeB === st[2]) || return "StiffnessFactor: rigid link " *
@@ -490,6 +539,29 @@ function _factor_state_mismatch(f::StiffnessFactor, model::AbstractModel)
     end
     return nothing
 end
+
+_frame_record_mismatch(f::StiffnessFactor, model::Union{FrameModel, Model}) =
+    _frame_record_mismatch(f.sections, f.eccentricities, _frame_elements(model))
+# Function barrier over the frame-element field, as `_fill_frame_record!`.
+function _frame_record_mismatch(secs::Vector{Section}, eccs::Vector{NTuple{4, Float64}},
+                                elements::Vector{E}) where {E}
+    length(elements) == length(secs) || return "StiffnessFactor: the model has " *
+        "$(length(elements)) frame elements, the factor recorded $(length(secs)): " *
+        "re-process the model."
+    for i in eachindex(elements, secs, eccs)
+        el = elements[i]
+        el isa Element || _not_an_element(i)
+        el.section === secs[i] || return "StiffnessFactor: frame element $i (id :$(el.id)) " *
+            "was given another section since factoring without update!(model) or " *
+            "process!(model), so S does not hold it."
+        el.eccentricity === eccs[i] || return "StiffnessFactor: frame element $i " *
+            "(id :$(el.id)) was given another eccentricity since factoring " *
+            "($(eccs[i]) → $(el.eccentricity)) without update!(model) or process!(model), " *
+            "so S does not hold it."
+    end
+    return nothing
+end
+_frame_record_mismatch(::StiffnessFactor, ::Union{ShellModel, TrussModel}) = nothing
 
 const _SPRINGS_CHANGED = "StiffnessFactor: the model's springs (their number or sizes) " *
     "differ from those factored: update!(model) after changing springs."

@@ -64,14 +64,13 @@ end
 Solve a `FrameModel`, `Model`, `ShellModel` or `TrussModel` under its assembled loads and
 write the result: `model.u` (m, rad), `model.compliance`, then [`post_process!`](@ref)
 (`postprocess`: `:all`, `:elements`, `:nodes` or `:none`). `reprocess = true` (or an
-unprocessed model) zeroes the member fixed-end forces `Q` and runs `process!` first.
+unprocessed model) runs `process!` first (which zeroes the member fixed-end forces `Q`).
 
 Legacy writer (register L-3): new code uses [`factor_stiffness`](@ref),
 [`load_matrix`](@ref), `solve(f, F)` and [`full_displacements`](@ref).
 """
 function solve!(model::AbstractModel; reprocess = false, postprocess::Symbol = :all)
     if !model.processed || reprocess
-        _reset_member_Q!(model)
         process!(model)
     end
     return _writer_solve!(model, _writer_factor!(model, _NO_LINKS), postprocess)
@@ -153,18 +152,6 @@ function _free_load(model::Union{FrameModel, Model}, idx::AbstractVector{Int})
     return F
 end
 _free_load(model::Union{ShellModel, TrussModel}, idx::AbstractVector{Int}) = model.P[idx]
-
-"""Zero the fixed-end forces `Q` of every `Element` before a reprocess (they are
-re-accumulated by the load assembly)."""
-function _reset_member_Q!(model::Union{FrameModel, Model})
-    for element in _frame_elements(model)
-        if element isa Element
-            element.Q = zero(element.Q)
-        end
-    end
-    return nothing
-end
-_reset_member_Q!(::Union{ShellModel, TrussModel}) = nothing
 
 # =============================================================================
 # The adapters: solve(model, L | cases[, links]; …) -> full displacement vectors

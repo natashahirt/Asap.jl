@@ -57,6 +57,8 @@ mutable struct StiffnessFactor
     model::AbstractModel          # compared with ===; a strong reference on purpose (the factor keeps its model alive); not on a hot path, so the abstract type costs nothing
     positions::Vector{NTuple{3, Float64}}   # exact copy of every node position (the geometry record, §2.3)
     spring_k::Vector{Vector{Float64}}       # exact copy of diag(spring.K) per spring: S and :spring_force read spring.K, not spring.stiffness (§2.3)
+    sections::Vector{Section}               # every frame element's section at factoring, compared with === (§2.3; user decision 5 Dec 2026)
+    eccentricities::Vector{NTuple{4, Float64}}  # every frame element's eccentricity at factoring, compared with === (same)
     generation::Int               # model._stiffness_generation it was factored from
     free::Vector{Int}             # exact copy of model.freeDOFs at factoring
     dofs::Vector{Int}             # solve DOFs = rows of U: free minus tied slaves minus held, ascending
@@ -167,7 +169,17 @@ quantities, out-of-range targets, `ξ` outside [0, 1] and unsupported element ty
   is mutable, `rigidlink.jl:65-71`); link nodes must be model nodes
   (`_check_link_nodes`, A-8 1a), so the node-position check covers G's positions;
   every node position equals `f.positions` exactly and every spring's `diag(spring.K)` equals
-  `f.spring_k` and `spring.stiffness == diag(spring.K)` (O(nNodes + nSprings)).
+  `f.spring_k` and `spring.stiffness == diag(spring.K)`, and every frame element's
+  `section` and `eccentricity` is `===` the one recorded in `f.sections` and
+  `f.eccentricities` (both isbits, so `===` compares the values bit for bit)
+  (O(nNodes + nSprings + nFrameElements), allocation-free). The section and
+  eccentricity record is a user decision (5 Dec 2026, from the 1b critic review):
+  assigning `element.section` or `element.eccentricity` changes the stiffness without
+  writing S, so without `update!`/`process!` the factor and every result were silently
+  of the old section; now `load_matrix`, the writer `solve!` and `refactor!` throw,
+  naming the element. `update!`/`process!` reassemble S and bump the generation, and
+  the next refactor refreshes the record. A fresh `factor_stiffness` has no record to
+  compare with: it factors S as assembled.
   `Spring.K` is `diagm(stiff)`, built once in the constructor (`spring.jl:73`); S
   assembles it (`stiffness_assembly.jl:187-195`) and `:spring_force` reads it, so
   editing `spring.stiffness` in place is a silent no-op today (registered by the critic,
