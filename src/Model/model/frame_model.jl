@@ -28,8 +28,8 @@ mutable struct FrameModel{E,L} <: ElementModel
     compliance::Float64
     tol::Float64
     processed::Bool
-    _factorization::Union{Nothing, StiffnessFactor}  # Writer slot: the factor the model-path solves use
-    _elemental_loads::Union{Nothing, Vector{Vector{AbstractLoad}}}  # Lazy cache
+    _factor::Union{Nothing, StiffnessFactor}  # L-4 writer slot (legacy_writer.jl): the factor the model-path solves use
+    _elemental_loads::Union{Nothing, Vector{Vector{AbstractLoad}}}  # L-4 writer state: lazy per-element load index
     _scatter::Union{Nothing, _ScatterMap}  # Cached nzval positions for in-place S updates
     _stiffness_generation::Int  # Bumped by every write of S or of the DOF set (StiffnessFactor validity)
     _parametric_source::Any      # Immutable source-topology references, realized before assembly

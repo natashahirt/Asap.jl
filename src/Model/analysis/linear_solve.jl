@@ -3,7 +3,7 @@
 # =============================================================================
 #
 # `StiffnessFactor` (the type is in src/Model/model/model_common.jl, before the model
-# types, whose `_factorization` slot holds one) is a factor of
+# types, whose `_factor` slot holds one) is a factor of
 #
 #     K = (Gᵀ (S [− S_shell] [+ K_G]) G)[dofs, dofs]
 #
@@ -112,6 +112,171 @@ function _refactor!(f::StiffnessFactor, model::AbstractModel,
     f.colptr = K.data.colptr
     f.rowval = K.data.rowval
     return _record!(f, model, G, dofs)
+end
+
+# =============================================================================
+# The pure solve (docs/solve_plan.md §2.1, §2.2, §2.7): load_matrix, solve, full_displacements
+# =============================================================================
+
+"""
+    load_matrix(model, f::StiffnessFactor, basis) -> Matrix{Float64}
+
+The right-hand sides on the solve DOFs, `length(f.dofs) × length(basis)` (N, N·m): for
+each basis column `j` (a vector of loads of `model`), the full-length `p_j − pf_j` is
+assembled with the load kernels in load order (node loads into `p`, member loads'
+`Rᵀ Teᵀ q` into `pf`) and restricted, `F[:, j] = (p_j − pf_j)[f.dofs]`, or
+`(Gᵀ (p_j − pf_j))[f.dofs]` when the factor ties slaves (`G = f.G`).
+
+Writes nothing but its output (no model field, no load cache, no thread-pool scratch).
+Throws `ArgumentError` when `f` is not usable with `model` (another model, a stiffness or
+DOF-set change since factoring, or a record mismatch: a moved node, an edited spring, a
+changed link; see `_check_factor_use`), and when a basis load is not of `model` (its
+node, element or shells are not the model's own) or is an `AreaLoad` distributed to
+beams (not supported before A-8 piece 3b).
+"""
+function load_matrix(model::AbstractModel, f::StiffnessFactor,
+                     basis::AbstractVector{<:AbstractVector{<:AbstractLoad}})
+    _check_factor_use(f, model, "load_matrix")
+    for (j, loads) in enumerate(basis), load in loads
+        _check_basis_load(model, load, j)
+    end
+    dofs = f.dofs
+    G = f.G
+    F = Matrix{Float64}(undef, length(dofs), length(basis))
+    p = Vector{Float64}(undef, model.nDOFs)
+    pf = Vector{Float64}(undef, model.nDOFs)
+    buf = Vector{Float64}(undef, 12)            # member-load scratch, this call's own
+    for (j, loads) in enumerate(basis)
+        fill!(p, 0.0)
+        fill!(pf, 0.0)
+        _assemble_basis_column!(p, pf, loads, buf)
+        if G === nothing
+            @inbounds for (k, d) in enumerate(dofs)
+                F[k, j] = p[d] - pf[d]
+            end
+        else
+            c = transpose(G) * (p .- pf)
+            @inbounds for (k, d) in enumerate(dofs)
+                F[k, j] = c[d]
+            end
+        end
+    end
+    return F
+end
+
+# Function barrier: a basis column's element type is abstract.
+function _assemble_basis_column!(p::Vector{Float64}, pf::Vector{Float64},
+                                 loads::AbstractVector, buf::Vector{Float64})
+    for load in loads
+        if load isa ElementLoad
+            populate_load!(pf, load, buf)
+        else
+            populate_load!(p, load)
+        end
+    end
+    return nothing
+end
+
+"""
+    _check_basis_load(model, load, j)
+
+A basis load must be of `model` (docs/solve_plan.md §2.2, S4): a node load's node is
+`model.nodes[nodeID]`, a member load's element is the model's frame element at its
+`elementID`, an `AreaLoad`'s shells are the model's shell elements; and an `AreaLoad` is
+distributed to nodes (S5: beam-distributed area loads need A-8 piece 3b). Throws
+`ArgumentError` naming the load and the basis column.
+"""
+function _check_basis_load(model::AbstractModel, load::NodeLoad, j::Int)
+    _is_model_node(model, load.node) || throw(ArgumentError(
+        "load_matrix: basis column $j, $(nameof(typeof(load))) :$(load.id): its node is " *
+        "not a node of this model."))
+    return nothing
+end
+function _check_basis_load(model::AbstractModel, load::ElementLoad, j::Int)
+    el = load.element
+    _is_model_frame_element(model, el) || throw(ArgumentError(
+        "load_matrix: basis column $j, $(nameof(typeof(load))) :$(load.id): its element " *
+        "(id :$(el.id)) is not a frame element of this model."))
+    return nothing
+end
+function _check_basis_load(model::AbstractModel, load::AreaLoad, j::Int)
+    load.distribute_to === :nodes || throw(ArgumentError(
+        "load_matrix: basis column $j, AreaLoad :$(load.id) is distributed to beams; " *
+        "beam-distributed area loads in a load basis are not supported yet (A-8 piece 3b)."))
+    for sh in load.shells
+        _is_model_shell(model, sh) || throw(ArgumentError(
+            "load_matrix: basis column $j, AreaLoad :$(load.id): shell (id :$(sh.id)) is " *
+            "not a shell element of this model."))
+    end
+    return nothing
+end
+_check_basis_load(::AbstractModel, load::AbstractLoad, j::Int) = throw(ArgumentError(
+    "load_matrix: basis column $j: a $(nameof(typeof(load))) is not a supported load."))
+
+function _is_model_node(model::AbstractModel, node)
+    i = node.nodeID
+    nodes = model.nodes
+    return 1 <= i <= length(nodes) && nodes[i] === node
+end
+_is_model_frame_element(model::Union{FrameModel, Model}, el) =
+    _is_listed(_frame_elements(model), el, el.elementID)
+_is_model_frame_element(::Union{ShellModel, TrussModel}, el) = false
+_is_model_shell(model::ShellModel, sh) = _is_listed(model.elements, sh, sh.elementID)
+_is_model_shell(model::Model, sh) =
+    _is_listed(model.shell_elements, sh, sh.elementID - model.nFrameElements)
+_is_model_shell(::Union{FrameModel, TrussModel}, sh) = false
+_is_listed(v::AbstractVector, x, i::Int) = 1 <= i <= length(v) && v[i] === x
+
+"""
+    solve(f::StiffnessFactor, F::StridedVecOrMat{Float64}) -> Vector or Matrix
+
+`f.factor \\ F`: the displacements on the solve DOFs `f.dofs` (m, rad), one column per
+column of `F` (from [`load_matrix`](@ref)), by one multi-right-hand-side
+back-substitution. Reads only `f.factor`.
+"""
+function solve(f::StiffnessFactor, F::StridedVecOrMat{Float64})
+    size(F, 1) == length(f.dofs) || throw(DimensionMismatch(
+        "solve: F has $(size(F, 1)) rows; the factor has $(length(f.dofs)) solve DOFs."))
+    return f.factor \ F
+end
+
+"""
+    full_displacements(f::StiffnessFactor, U::StridedMatrix{Float64}) -> Matrix{Float64}
+
+The displacements on every DOF, `nDOFs × size(U, 2)` (m, rad): `U` (rows `f.dofs`) padded
+with zeros on the fixed (and held) DOFs, then mapped through the rigid-link map,
+`G · u`, when the factor ties slaves. Throws `ArgumentError` when the factor's model
+changed its stiffness or DOF set since factoring.
+"""
+function full_displacements(f::StiffnessFactor, U::StridedMatrix{Float64})
+    model = f.model                             # abstractly typed field: assert the reads
+    f.generation == (model._stiffness_generation::Int) || throw(ArgumentError(
+        "full_displacements: the factor's model changed its stiffness or DOF set since " *
+        "factoring; refactor!(f, model) and solve again."))
+    size(U, 1) == length(f.dofs) || throw(DimensionMismatch(
+        "full_displacements: U has $(size(U, 1)) rows; the factor has " *
+        "$(length(f.dofs)) solve DOFs."))
+    X = zeros(model.nDOFs::Int, size(U, 2))
+    X[f.dofs, :] = U
+    G = f.G
+    return G === nothing ? X : G * X
+end
+
+"""
+    _check_factor_use(f, model, who)
+
+The use-time checks of the pure path (docs/solve_plan.md §2.3): `f` is of `model`, at the
+model's stiffness generation, and its record matches the model (`_check_factor_state`).
+Throws `ArgumentError` naming the mismatch; nothing refactors here.
+"""
+function _check_factor_use(f::StiffnessFactor, model::AbstractModel, who::String)
+    f.model === model || throw(ArgumentError(
+        "$who: the StiffnessFactor was factored from another model."))
+    f.generation == model._stiffness_generation || throw(ArgumentError(
+        "$who: the model's stiffness or DOF set changed since factoring (generation " *
+        "$(f.generation) → $(model._stiffness_generation)); refactor!(f, model) first."))
+    _check_factor_state(f, model)
+    return nothing
 end
 
 """

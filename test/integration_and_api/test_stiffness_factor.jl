@@ -86,7 +86,7 @@ end
         solve!(m)
         assert_equilibrium(m)
         @test m.u[m.freeDOFs] == U                     # same matrix, same ladder: bitwise
-        @test m._factorization isa StiffnessFactor     # the writer slot
+        @test m._factor isa StiffnessFactor     # the writer slot
     end
 
     @testset "an unprocessed model is refused" begin
@@ -152,15 +152,15 @@ end
     @testset "the model path refactors only after a generation change" begin
         m = _sf_cantilever()
         @test _sf_events(() -> solve!(m)) == [:factor]
-        f = m._factorization
+        f = m._factor
         @test isempty(_sf_events(() -> solve!(m)))     # reused, no refactor
         update!(m; loads_only = true)
         @test isempty(_sf_events(() -> solve!(m)))
         update!(m; values_only = true)
         @test _sf_events(() -> solve!(m)) == [:refactor]
-        @test m._factorization === f
+        @test m._factor === f
         solve!(m; reprocess = true)                      # process! resets the slot
-        @test m._factorization !== f
+        @test m._factor !== f
     end
 
     @testset "a record mismatch at an unchanged generation throws" begin
@@ -171,7 +171,7 @@ end
 
         # a node moved without update!: refactor! and the writer throw; nothing refactors
         solve!(m)
-        f = m._factorization
+        f = m._factor
         n3 = m.nodes[3]
         p = n3.position
         n3.position = (6.0, 0.0, 0.1)
@@ -194,7 +194,7 @@ end
         solve!(m)
         sp.stiffness[3] = 2.0e5
         @test_throws ArgumentError solve!(m)
-        @test_throws ArgumentError refactor!(m._factorization, m)
+        @test_throws ArgumentError refactor!(m._factor, m)
         update!(m)                                       # S still from spring.K: still refused
         @test_throws ArgumentError factor_stiffness(m)
         sp.stiffness[3] = 1.0e5
@@ -204,7 +204,7 @@ end
     @testset "rigid links: changed release, swapped or moved link node throws" begin
         m, links = _sf_linked()
         solve!(m, links; reprocess = false)
-        f = m._factorization
+        f = m._factor
         @test f.links == links && f.G !== nothing
         @test isempty(_sf_events(() -> solve!(m, links; reprocess = false)))   # reused
         link = links[1]
@@ -244,7 +244,7 @@ end
         # frame
         m = _sf_cantilever()
         solve!(m)
-        f = m._factorization
+        f = m._factor
         g = f.generation
         m.nodes[3].position = (7.0, 0.0, 0.0)
         update!(m; values_only = true)                   # recomputes K, not length/LCS
@@ -258,7 +258,7 @@ end
         # truss
         t = _sf_truss()
         solve!(t)
-        ft = t._factorization
+        ft = t._factor
         t.nodes[3].position = (2.0, 0.0, 2.0)
         update!(t; values_only = true)
         @test_throws ArgumentError refactor!(ft, t)
@@ -270,7 +270,7 @@ end
         # shells
         s, grid = _sf_plate()
         solve!(s)
-        fs = s._factorization
+        fs = s._factor
         grid[2, 2].position = (0.5, 0.5, 0.05)
         update!(s; values_only = true)
         @test_throws ArgumentError refactor!(fs, s)
@@ -333,7 +333,7 @@ end
         solve!(m, linksA; reprocess = false)
         uA = copy(m.u)
         @test _sf_events(() -> solve!(m, linksB; reprocess = false)) == [:factor]
-        @test m._factorization.links == linksB
+        @test m._factor.links == linksB
         fresh = two_columns()
         solve!(fresh, [RigidLink(fresh.nodes[5], fresh.nodes[3])]; reprocess = false)
         @test m.u == fresh.u                               # bitwise: the same operations
@@ -343,13 +343,13 @@ end
     @testset "a refactor after a move records the new positions" begin
         m = _sf_cantilever()
         solve!(m)
-        f = m._factorization
+        f = m._factor
         n3 = m.nodes[3]
         n3.position = (6.0, 0.0, 0.5)
         update!(m; geometry = true)
         @test _sf_events(() -> solve!(m)) == [:refactor]
         @test isempty(_sf_events(() -> solve!(m)))       # record matches: reused, no throw
-        @test m._factorization === f
+        @test m._factor === f
         @test f.positions == [n.position for n in m.nodes]
     end
 

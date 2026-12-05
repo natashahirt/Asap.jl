@@ -428,13 +428,13 @@ using LinearAlgebra
             f = stored_spring_frame(T)
             solve!(f.model)
             assert_equilibrium(f.model)
-            factor = f.model._factorization
+            factor = f.model._factor
             f.e1.section = with_E(f.e1.section, 200.0u"GPa")
             update!(f.model; values_only = true)
             S_values = Matrix(f.model.S)
             solve!(f.model)
             assert_equilibrium(f.model)
-            @test f.model._factorization === factor
+            @test f.model._factor === factor
             @test S_values ≈ processed_S(f.model) rtol = 1e-12
 
             # geometry: the tip node moves, connectivity does not.

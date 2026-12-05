@@ -104,8 +104,3 @@ function get_elemental_loads(loads::Vector{<:AbstractLoad}, n_elements::Int)
     end
     return element_to_loads
 end
-
-"""Invalidate the cached elemental loads map (call when loads or elements change)."""
-function clear_elemental_loads!(model::AbstractModel)
-    hasproperty(model, :_elemental_loads) && (model._elemental_loads = nothing)
-end

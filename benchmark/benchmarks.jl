@@ -98,7 +98,7 @@ let
     g["process!"] = @benchmarkable process!($fm)
     g["solve!(reprocess)"] = @benchmarkable solve!($fm; reprocess = true)
     g["factorize!"] = @benchmarkable factorize!($fm)
-    g["backsub"] = @benchmarkable $(fm)._factorization.factor \ $F setup = (factorize!($fm))
+    g["backsub"] = @benchmarkable $(fm)._factor.factor \ $F setup = (factorize!($fm))
 
     # ---- element kernels --------------------------------------------------------
     k = SUITE["kernels"] = BenchmarkGroup()
@@ -118,7 +118,7 @@ let
     s = SUITE["shell"] = BenchmarkGroup()
     s["process!"] = @benchmarkable process!($sm)
     s["factorize!"] = @benchmarkable factorize!($sm)
-    s["backsub"] = @benchmarkable $(sm)._factorization.factor \ $Fs setup = (factorize!($sm))
+    s["backsub"] = @benchmarkable $(sm)._factor.factor \ $Fs setup = (factorize!($sm))
 
     # ---- floor condensation (4608 triangles, 25 retained nodes) -----------------
     shells, retained = floor_mesh(48)

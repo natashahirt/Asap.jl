@@ -25,7 +25,7 @@ const _LinkState = Tuple{Node, Node, NTuple{6, Bool}}
 A factor of a model's stiffness on its solve DOFs, with an exact record of the state it
 was factored from (docs/solve_plan.md §2.1, §2.3). Built by [`factor_stiffness`](@ref)
 and refreshed by [`refactor!`](@ref) (src/Model/analysis/linear_solve.jl); defined here,
-before the model types, because the models' `_factorization` slot holds one.
+before the model types, because the models' `_factor` slot holds one.
 
 The factored matrix is `K = (Gᵀ (S [− S_shell] [+ K_G]) G)[dofs, dofs]`, with `G` the
 rigid-link master/slave map, or `S[dofs, dofs]` when nothing is tied. Fields:

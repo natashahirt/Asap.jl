@@ -23,7 +23,7 @@ using Unitful
     solve!(model)
     assert_equilibrium(model)
     initial_displacement = model.u[n2.globalID[1]]
-    initial_factor = model._factorization
+    initial_factor = model._factor
     initial_matrix = model.S
 
     element.section = Section(
@@ -34,16 +34,16 @@ using Unitful
     update!(model; values_only=true)
 
     @test model.S === initial_matrix
-    @test model._factorization === initial_factor
-    @test model._factorization.generation != model._stiffness_generation  # stale: S written since
+    @test model._factor === initial_factor
+    @test model._factor.generation != model._stiffness_generation  # stale: S written since
 
     log = Asap.AnalysisLog()
     Asap.with_analysis_log(() -> solve!(model), log)
     @test [e.kind for e in log.events] == [:refactor]   # numeric refactor, symbolic analysis reused
     assert_equilibrium(model)
 
-    @test model._factorization.generation == model._stiffness_generation
-    @test model._factorization === initial_factor
+    @test model._factor.generation == model._stiffness_generation
+    @test model._factor === initial_factor
     @test model.u[n2.globalID[1]] ≈ initial_displacement / 2
 end
 
@@ -91,7 +91,7 @@ end
     model, element, n2 = cantilever(1.0e6u"N/m")
     solve!(model)
     assert_equilibrium(model)
-    factor = model._factorization
+    factor = model._factor
     matrix = model.S
 
     s = element.section
@@ -102,13 +102,13 @@ end
     add_springs!(model, [stiffer])
 
     @test model.S === matrix
-    @test model._factorization === factor
-    @test model._factorization.generation != model._stiffness_generation  # stale: S written since
+    @test model._factor === factor
+    @test model._factor.generation != model._stiffness_generation  # stale: S written since
     log = Asap.AnalysisLog()
     Asap.with_analysis_log(() -> solve!(model), log)
     @test [e.kind for e in log.events] == [:refactor]   # numeric refactor, symbolic analysis reused
     assert_equilibrium(model)
-    @test model._factorization === factor
+    @test model._factor === factor
 
     fresh, _, _ = cantilever(3.0e6u"N/m"; E = 200.0u"GPa")
     solve!(fresh)
@@ -131,20 +131,20 @@ end
     solve!(model)
     assert_equilibrium(model)
     short = model.u[n2.globalID[3]]
-    factor = model._factorization
+    factor = model._factor
     matrix = model.S
 
     n2.position = (4.0, n2.position[2], n2.position[3])  # m
     update!(model; geometry = true)
 
     @test model.S === matrix
-    @test model._factorization === factor
-    @test model._factorization.generation != model._stiffness_generation  # stale: S written since
+    @test model._factor === factor
+    @test model._factor.generation != model._stiffness_generation  # stale: S written since
     log = Asap.AnalysisLog()
     Asap.with_analysis_log(() -> solve!(model), log)
     @test [e.kind for e in log.events] == [:refactor]   # numeric refactor, symbolic analysis reused
     assert_equilibrium(model)
-    @test model._factorization === factor
+    @test model._factor === factor
     @test abs(model.u[n2.globalID[3]]) > abs(short) * 2
 
     n1b = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)

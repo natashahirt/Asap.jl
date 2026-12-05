@@ -1,90 +1,3 @@
-# Static - wrapper for existing solve!
-function _solve_static!(model::FrameModel; reprocess=false, postprocess::Symbol=:all)
-    if !model.processed || reprocess
-        for element in model.elements
-            if element isa Element
-                element.Q = zero(element.Q)
-            end
-        end
-        process!(model)
-        model._factorization = nothing
-    end
-
-    idx = model.freeDOFs
-    F = _free_load(model, idx)
-    fact = _get_factorization(model)
-    U = fact \ F
-
-    model.compliance = dot(U, F)
-    if length(model.u) == model.nDOFs; fill!(model.u, 0.0) else model.u = zeros(model.nDOFs) end
-    model.u[idx] = U
-    _mark_u_solved!(model)
-
-    post_process!(model; targets=postprocess)
-end
-
-function _solve_static!(model::ShellModel; reprocess=false, postprocess::Symbol=:all)
-    if !model.processed || reprocess
-        process!(model)
-        model._factorization = nothing
-    end
-
-    idx = model.freeDOFs
-    P_free = @view model.P[idx]
-    fact = _get_factorization(model)
-    U = fact \ P_free
-
-    model.compliance = dot(U, P_free)
-    if length(model.u) == model.nDOFs; fill!(model.u, 0.0) else model.u = zeros(model.nDOFs) end
-    model.u[idx] = U
-    _mark_u_solved!(model)
-
-    post_process!(model; targets=postprocess)
-end
-
-function _solve_static!(model::Model; reprocess=false, postprocess::Symbol=:all)
-    if !model.processed || reprocess
-        for element in model.frame_elements
-            if element isa Element
-                element.Q = zero(element.Q)
-            end
-        end
-        process!(model)
-        model._factorization = nothing
-    end
-
-    idx = model.freeDOFs
-    F = _free_load(model, idx)
-    fact = _get_factorization(model)
-    U = fact \ F
-
-    model.compliance = dot(U, F)
-    if length(model.u) == model.nDOFs; fill!(model.u, 0.0) else model.u = zeros(model.nDOFs) end
-    model.u[idx] = U
-    _mark_u_solved!(model)
-
-    post_process!(model; targets=postprocess)
-end
-
-function _solve_static!(model::TrussModel; reprocess=false, postprocess::Symbol=:all)
-    if !model.processed || reprocess
-        process!(model)
-        model._factorization = nothing
-    end
-
-    idx = model.freeDOFs
-    P_free = @view model.P[idx]
-    fact = _get_factorization(model)
-    U = fact \ P_free
-
-    model.compliance = dot(U, P_free)
-    if length(model.u) == model.nDOFs; fill!(model.u, 0.0) else model.u = zeros(model.nDOFs) end
-    model.u[idx] = U
-    _mark_u_solved!(model)
-
-    post_process!(model; targets=postprocess)
-end
-
 # Modal - delegates to modal!
 function _solve_modal!(model; n::Int=6, mass_type::MassMatrixType=MASS_CONSISTENT)
     return modal!(model; n=n, mass_type=mass_type)
@@ -170,7 +83,7 @@ function update!(model::FrameModel; values_only::Bool = false, loads_only::Bool 
         populate_loads!(model)
         create_S!(model)
         _assemble_model_springs!(model)
-        model._factorization = nothing
+        model._factor = nothing
     end
 
     model._elemental_loads = nothing
@@ -207,7 +120,7 @@ function update!(model::Model; values_only::Bool = false, loads_only::Bool = fal
         populate_loads!(model)
         create_S!(model)
         _assemble_model_springs!(model)
-        model._factorization = nothing
+        model._factor = nothing
     end
 
     model._elemental_loads = nothing
@@ -232,7 +145,7 @@ function update!(model::ShellModel; values_only::Bool = false, loads_only::Bool 
         process_elements!(model)
         populate_loads!(model)
         create_S!(model)
-        model._factorization = nothing
+        model._factor = nothing
     end
 
     model.processed = true
@@ -257,7 +170,7 @@ function update!(model::TrussModel; values_only::Bool = false, loads_only::Bool 
         process_elements!(model)
         populate_loads!(model)
         create_S!(model)
-        model._factorization = nothing
+        model._factor = nothing
     end
 
     model.processed = true

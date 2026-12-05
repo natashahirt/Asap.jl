@@ -319,7 +319,7 @@ function _commit_parametric_topology!(
 end
 
 function _invalidate_parametric_caches!(model::Union{FrameModel,Model})
-    model._factorization = nothing
+    model._factor = nothing
     model._scatter = nothing
     model._elemental_loads = nothing
 end

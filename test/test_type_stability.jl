@@ -55,6 +55,12 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "piece 1a typed the held factor (`StiffnessFactor.factor`, 5 findings gone)."),
     "displacement_adjoint"           => (16, 0, "As displacement_tangent (A-8 piece 1a: 6 " *
         "abstract-factorisation findings gone, the back-substitution included)."),
+    # A-8 piece 1b: the pure path. A basis column is a vector of abstract loads, so the
+    # basis check and the load kernel are dispatched once per load (by design, as in
+    # `populate_loads!`; src/Model/analysis/linear_solve.jl, `load_matrix`).
+    "load_matrix(Model)"             => (3, 0, "One dispatch per basis load: " *
+        "`_check_basis_load` and `populate_load!` for node loads and for member loads " *
+        "(src/Model/analysis/linear_solve.jl, `load_matrix`/`_assemble_basis_column!`)."),
 )
 
 # -----------------------------------------------------------------------------
@@ -118,6 +124,9 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
     "factorize!(Model)"           => (factorize!, (Model,)),
     "_get_factorization(Model)"   => (Asap._get_factorization, (Model,)),
     "solve!(Model)"               => (solve!, (Model,)),
+    "load_matrix(Model)"          => (load_matrix, (Model, StiffnessFactor, Vector{Vector{Asap.AbstractLoad}})),
+    "solve(StiffnessFactor)"      => (solve, (StiffnessFactor, Matrix{Float64})),
+    "full_displacements"          => (full_displacements, (StiffnessFactor, Matrix{Float64})),
     "condense_floor"              => (condense_floor, (Vector{ShellTri3}, Vector{Node})),
     "displacement_tangent"        => (displacement_tangent, (Model, Vector{ParameterSeed})),
     "displacement_adjoint"        => (displacement_adjoint, (Model, Vector{Float64}, Vector{ParameterSeed})),
