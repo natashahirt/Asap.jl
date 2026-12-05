@@ -32,6 +32,8 @@ Behind the first blocker each path has more `Float64` commitments (not exhaustiv
   (`src/Model/model/{frame,shell,mixed,truss}_model.jl`, `model_common.jl:13`).
 - Shell: all `ShellTri3` numeric fields and the kernel helpers (`_compute_J!`,
   `_compute_E_G!`, `_Bmmat!`, `_plane_stress_D(E::Float64, ν::Float64)` …, shell.jl:268-640).
+  (A-8 1a deleted `_compute_J!`, `_compute_E_G!`, `_compute_ecoords_e!` and `_get_coords`;
+  `_shell_axes` and `_tri_jacobian` replace them.)
 - Floor: `coords = Matrix{Float64}` (floor_condensation.jl:233), `_floor_plane(rel::Matrix{Float64}, …)`,
   `_FloorElemWS`, `_floor_element_K!(…, A::Matrix{Float64}, α::Float64, …)`,
   `_assemble_floor_membrane` `V::Vector{Float64}`, cache key `fsig = Float64[…]` (line 495).
@@ -226,6 +228,7 @@ Deleted. None was exported, and none had callers in Asap or menegroth:
 - local axes: `lcs(element, Ψ)`;
 - shells: the copies of `_get_coords`, `lcs!` and `R!` in composite.jl (one set now on
   `ShellElement`).
+  (A-8 1a deleted `_get_coords`; `_shell_positions` replaces it.)
 
 Kept with the same signature: `global_K(element)`. menegroth calls it in
 `drift_governor.jl` and `moment_influence_proving_slice.jl`. It now equals

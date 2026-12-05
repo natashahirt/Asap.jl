@@ -11,7 +11,7 @@ The load on the DOFs `idx`, `model.P[idx] - model.Pf[idx]` (N, N·m), in one all
 function _free_load(model::AbstractModel, idx::AbstractVector{Int})
     P = model.P; Pf = model.Pf
     F = Vector{Float64}(undef, length(idx))
-    @inbounds for (k, i) in enumerate(idx)
+    for (k, i) in enumerate(idx)
         F[k] = P[i] - Pf[i]
     end
     return F

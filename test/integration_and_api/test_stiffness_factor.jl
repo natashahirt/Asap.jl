@@ -308,4 +308,90 @@ end
     @testset "exclude_shells needs a Model" begin
         @test_throws ArgumentError factor_stiffness(_sf_cantilever(); exclude_shells = true)
     end
+
+    @testset "other links tying as many DOFs factor afresh" begin
+        # Two columns; the loaded slave n3 is tied to the left top (links A) or to the
+        # right top (links B): 6 tied DOFs either way, different responses.
+        function two_columns()
+            n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([0.0, 0.0, 3.0], :free)
+            n3 = Node([0.5, 0.0, 3.0], :free)
+            n4 = Node([1.0, 0.0, 0.0], :fixed); n5 = Node([1.0, 0.0, 3.0], :free)
+            m = FrameModel([n1, n2, n3, n4, n5],
+                           [Element(n1, n2, _SF_SEC), Element(n4, n5, _SF_SEC)],
+                           AbstractLoad[NodeForce(n3, [1000.0, 0.0, -1000.0])])
+            process!(m)
+            return m
+        end
+        m = two_columns()
+        linksA = [RigidLink(m.nodes[2], m.nodes[3])]
+        linksB = [RigidLink(m.nodes[5], m.nodes[3])]
+        solve!(m, linksA; reprocess = false)
+        uA = copy(m.u)
+        @test _sf_events(() -> solve!(m, linksB; reprocess = false)) == [:factor]
+        @test m._factorization.links == linksB
+        fresh = two_columns()
+        solve!(fresh, [RigidLink(fresh.nodes[5], fresh.nodes[3])]; reprocess = false)
+        @test m.u == fresh.u                               # bitwise: the same operations
+        @test m.u != uA
+    end
+
+    @testset "a refactor after a move records the new positions" begin
+        m = _sf_cantilever()
+        solve!(m)
+        f = m._factorization
+        n3 = m.nodes[3]
+        n3.position = (6.0, 0.0, 0.5)
+        update!(m; geometry = true)
+        @test _sf_events(() -> solve!(m)) == [:refactor]
+        @test isempty(_sf_events(() -> solve!(m)))       # record matches: reused, no throw
+        @test m._factorization === f
+        @test f.positions == [n.position for n in m.nodes]
+    end
+
+    @testset "a moved link node outside the model is caught" begin
+        # Links are not checked for membership of `model.nodes`: a master from another
+        # processed model whose DOF numbers fall on this model's DOFs is accepted. The
+        # link-position record is then the only guard against that node moving.
+        m, _ = _sf_linked()
+        o1 = Node([5.0, 0.0, 0.0], :fixed)
+        o2 = Node([5.0, 0.0, 3.0], :free)
+        o3 = Node([5.0, 0.0, 6.0], :free)
+        other = FrameModel([o1, o2, o3], [Element(o1, o2, _SF_SEC), Element(o2, o3, _SF_SEC)],
+                           AbstractLoad[NodeForce(o3, [1.0, 0.0, 0.0])])
+        process!(other)
+        @test !any(n -> n === o2, m.nodes) && o2.globalID == m.nodes[2].globalID
+        links = [RigidLink(o2, m.nodes[3])]
+        solve!(m, links; reprocess = false)
+        o2.position = (5.0, 0.0, 3.1)
+        @test_throws ArgumentError solve!(m, links; reprocess = false)
+        @test_throws ArgumentError refactor!(m._factorization, m)
+    end
+
+    @testset "geometry checks and record writers do not allocate" begin
+        allocs(g, args...) = (g(args...); @allocated g(args...))
+        mf = _sf_cantilever()
+        add_springs!(mf, Spring(mf.nodes[3], [0.0, 0.0, 1.0e5]))
+        process!(mf)
+        ff = factor_stiffness(mf)
+        @test allocs(Asap._check_geometry, mf) == 0
+        @test allocs(Asap._check_factor_state, ff, mf) == 0
+        @test allocs(Asap._node_positions!, ff.positions, mf) == 0
+        @test allocs(Asap._spring_record!, ff.spring_k, mf) == 0
+        ms, grid = _sf_plate()
+        @test allocs(Asap._check_geometry, ms) == 0
+        @test allocs(Asap._check_factor_state, factor_stiffness(ms), ms) == 0
+        mm = Model(vec(grid), Element[Element(grid[1, 1], grid[3, 3], _SF_SEC)],
+                   ms.elements, AbstractLoad[NodeForce(grid[3, 3], [0.0, 0.0, -1000.0])])
+        process!(mm)
+        @test allocs(Asap._check_geometry, mm) == 0
+        ml, links = _sf_linked()
+        fl = factor_stiffness(ml; links = links)
+        @test allocs(Asap._link_state!, fl.link_state, fl.links) == 0
+        @test allocs(Asap._check_factor_state, fl, ml) == 0
+    end
+
+    @testset "lcs takes a 3-vector only" begin
+        @test_throws ArgumentError Asap.lcs([1.0, 0.0, 0.0, 0.0], 0.0)
+        @test_throws ArgumentError Asap.lcs([1.0, 0.0], 0.0)
+    end
 end

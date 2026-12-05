@@ -113,9 +113,14 @@ lcs!(element::AbstractElement, Ψ::Float64) =
     lcs(xin::AbstractVector, Ψ::Real)
 
 Local coordinate system unit vectors [local_x, local_y, local_z] of a member with
-local x direction `xin` (any length) and roll angle Ψ.
+local x direction `xin` (a 3-vector of any length scale) and roll angle Ψ. Throws
+`ArgumentError` unless `xin` has exactly 3 entries.
 """
-lcs(xin::AbstractVector, Ψ::Real) = _lcs_vectors(_lcs_unit(_normalize3(xin), Ψ))
+function lcs(xin::AbstractVector, Ψ::Real)
+    length(xin) == 3 || throw(ArgumentError(
+        "lcs: the local x direction must have 3 entries; got $(length(xin))."))
+    return _lcs_vectors(_lcs_unit(_normalize3(xin), Ψ))
+end
 
 """
     _frame_geometry(xs, xe, Ψ) -> (L, LCS, Λ)

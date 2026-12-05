@@ -327,10 +327,12 @@ function _factor_state_mismatch(f::StiffnessFactor, model::AbstractModel)
     return nothing
 end
 
+const _SPRINGS_CHANGED = "StiffnessFactor: the model's springs (their number or sizes) " *
+    "differ from those factored: update!(model) after changing springs."
+
 function _spring_record_mismatch(f::StiffnessFactor, model::Union{FrameModel, Model})
     rec = f.spring_k
-    changed = "StiffnessFactor: the model's springs (their number or sizes) differ from " *
-              "those factored: update!(model) after changing springs."
+    changed = _SPRINGS_CHANGED
     k = 0
     for (i, s) in enumerate(model.springs)
         n = size(s.K, 1)
