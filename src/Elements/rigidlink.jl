@@ -61,6 +61,30 @@ function rigid_link_transformation(nodeA::Node, nodeB::Node)
 end
 
 """
+    _check_link_nodes(model, links)
+
+Every link's master and slave are nodes of `model` (the same objects): a link reads its
+nodes' `globalID`, which only `process!` of the model holding the node sets, so a node of
+another model, or one never processed, would tie arbitrary DOFs. `process!` numbers the
+nodes (`make_ids!`: `model.nodes[i].nodeID = i`), so membership is
+`model.nodes[node.nodeID] === node`: O(1), allocation-free. Throws `ArgumentError`
+naming the link.
+"""
+function _check_link_nodes(model::AbstractModel, links::AbstractVector{RigidLink})
+    nodes = model.nodes
+    for (k, l) in enumerate(links)
+        for (node, role) in ((l.nodeA, "master (nodeA)"), (l.nodeB, "slave (nodeB)"))
+            i = node.nodeID
+            (1 <= i <= length(nodes) && nodes[i] === node) || throw(ArgumentError(
+                "RigidLink $k (id :$(l.id)): its $role is not a node of this model " *
+                "(a node of another model, or one never processed). Link nodes must be " *
+                "in model.nodes; process!(model) after adding them."))
+        end
+    end
+    return nothing
+end
+
+"""
     _build_rigidlink_reduction(model, links) -> (G, dependent)
 
 Build the master/slave reduction transformation `G` (nDOFs × nDOFs) and the list
@@ -72,6 +96,7 @@ of `dependent` (slave-constrained) global DOF indices.
 `rigid_link_transformation`, so `u_slave = T · u_master` is enforced exactly.
 """
 function _build_rigidlink_reduction(model::AbstractModel, links::AbstractVector{RigidLink})
+    _check_link_nodes(model, links)
     n = model.nDOFs
 
     # combos[d] = list of (master_dof, coefficient) for each dependent (tied) slave DOF d

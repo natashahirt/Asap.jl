@@ -348,10 +348,9 @@ end
         @test f.positions == [n.position for n in m.nodes]
     end
 
-    @testset "a moved link node outside the model is caught" begin
-        # Links are not checked for membership of `model.nodes`: a master from another
-        # processed model whose DOF numbers fall on this model's DOFs is accepted. The
-        # link-position record is then the only guard against that node moving.
+    @testset "link nodes outside the model are refused" begin
+        # A node of another processed model (whose DOF numbers fall on this model's) and
+        # a node never processed: both would tie arbitrary DOFs; both throw at factor time.
         m, _ = _sf_linked()
         o1 = Node([5.0, 0.0, 0.0], :fixed)
         o2 = Node([5.0, 0.0, 3.0], :free)
@@ -360,11 +359,24 @@ end
                            AbstractLoad[NodeForce(o3, [1.0, 0.0, 0.0])])
         process!(other)
         @test !any(n -> n === o2, m.nodes) && o2.globalID == m.nodes[2].globalID
-        links = [RigidLink(o2, m.nodes[3])]
+        @test_throws ArgumentError factor_stiffness(m; links = [RigidLink(o2, m.nodes[3])])
+        @test_throws ArgumentError solve!(m, [RigidLink(o2, m.nodes[3])]; reprocess = false)
+        loose = Node([0.5, 0.0, 3.0], :free)
+        @test_throws ArgumentError factor_stiffness(m; links = [RigidLink(m.nodes[2], loose)])
+        @test_throws ArgumentError factor_stiffness(m; links = [RigidLink(loose, m.nodes[3])])
+    end
+
+    @testset "a moved link node is caught by the link record" begin
+        m, links = _sf_linked()
         solve!(m, links; reprocess = false)
-        o2.position = (5.0, 0.0, 3.1)
+        f = m._factorization
+        # Move the master and replace the record of node positions with the moved one,
+        # so only the link-position record differs from the model.
+        n2 = links[1].nodeA
+        n2.position = (0.0, 0.0, 3.1)
+        f.positions = Asap._node_positions!(copy(f.positions), m)
         @test_throws ArgumentError solve!(m, links; reprocess = false)
-        @test_throws ArgumentError refactor!(m._factorization, m)
+        @test_throws ArgumentError refactor!(f, m)
     end
 
     @testset "geometry checks and record writers do not allocate" begin
@@ -388,6 +400,7 @@ end
         fl = factor_stiffness(ml; links = links)
         @test allocs(Asap._link_state!, fl.link_state, fl.links) == 0
         @test allocs(Asap._check_factor_state, fl, ml) == 0
+        @test allocs(Asap._check_link_nodes, ml, links) == 0
     end
 
     @testset "lcs takes a 3-vector only" begin
