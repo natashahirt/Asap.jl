@@ -21,6 +21,20 @@ _same(a, b) = typeof(a) == typeof(b) &&
 
 @testset "AsapMeshesExt" begin
     @test Base.get_extension(Asap, :AsapMeshesExt) !== nothing
+
+    @testset "import Meshes alone activates the extension (fresh process)" begin
+        # Here Unitful was loaded first. In a fresh process, `import Meshes` with no
+        # Unitful loaded beforehand must also activate AsapMeshesExt (Meshes loads
+        # Unitful, the extension's second trigger).
+        code = """
+            using Asap
+            u0 = any(k -> k.name == "Unitful", keys(Base.loaded_modules))
+            import Meshes
+            print(u0, " ", Base.get_extension(Asap, :AsapMeshesExt) !== nothing)
+            """
+        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(Base.active_project()) -e $code`
+        @test readchomp(cmd) == "false true"
+    end
     P = Meshes.Point
     Pgon = isdefined(Meshes, :Pgon) ? Meshes.Pgon : Meshes.PolyArea   # renamed in Meshes 0.60
     ft = 0.3048   # exact (NIST SP 811 App. B)

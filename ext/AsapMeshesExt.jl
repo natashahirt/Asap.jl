@@ -42,7 +42,7 @@ end
 
 # -----------------------------------------------------------------------------
 # Loops: the Meshes methods of the core loop reader (keywords `holes`,
-# `floor_boundary`, and every 2D entry point below)
+# `floor_boundary`, `is_convex_polygon`, and every 2D entry point below)
 # -----------------------------------------------------------------------------
 
 Asap._plain_xy(p::Meshes.Point, what) = _xy(p)
@@ -100,14 +100,6 @@ Asap.SpanInfo(verts::_Points; kwargs...) =
 """
 Asap.get_polygon_span(vertices::_Points; kwargs...) =
     Asap.get_polygon_span(Asap._plain_loop(vertices, "polygon"); kwargs...)
-
-"""
-    is_convex_polygon(vertices::Vector{<:Meshes.Point})
-
-`AsapMeshesExt`: the vertices read in plan as `(x, y)` in m, then the core method.
-"""
-Asap.is_convex_polygon(vertices::_Points) =
-    Asap.is_convex_polygon(Asap._plain_loop(vertices, "polygon"))
 
 # -----------------------------------------------------------------------------
 # Shell meshing
