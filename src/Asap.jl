@@ -5,9 +5,14 @@ using LinearAlgebra, SparseArrays
 # =============================================================================
 # SI NUMBERS
 # =============================================================================
-# Every value in Asap is a plain Float64 in SI units (m, N, Pa, kg, s, rad). Unitful is
-# not a dependency of the core (until A-7b it is still loaded transitively through Meshes): Quantity inputs are converted once, at the boundary, by
-# the `AsapUnitfulExt` extension, which loads only when Unitful is loaded.
+# Every value in Asap is a plain Float64 in SI units (m, N, Pa, kg, s, rad), and every
+# geometric input is plain coordinates: points as `NTuple{2,Float64}`/`NTuple{3,Float64}`
+# in m, triangles as index triples. Neither Unitful nor Meshes is a dependency of the
+# core; both are weak dependencies, used only at the input boundary:
+# - `AsapUnitfulExt` (loads with Unitful) converts Quantity inputs to SI once;
+# - `AsapMeshesExt` (loads with Meshes, which brings Unitful) converts Meshes inputs
+#   (`Point`, `Ring`, `Polygon`/`Ngon`, `SimpleMesh`) to plain coordinates in m and
+#   calls the plain-coordinate core methods.
 
 """Standard gravity in m/s² (SI), a plain `Float64`: the one value of g in Asap."""
 const _STANDARD_GRAVITY = 9.80665

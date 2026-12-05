@@ -329,7 +329,7 @@
     @testset "is_convex_polygon is scale-free (A-23)" begin
         L = [(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (1.0, 1.0), (1.0, 2.0), (0.0, 2.0)]   # concave
         sq = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
-        P = Asap.Meshes.Point
+        P = Meshes.Point   # AsapMeshesExt
         for s in (1e-6, 1e-3, 1.0, 1e3, 1e6)
             @test !is_convex_polygon([(s * x, s * y) for (x, y) in L])
             @test is_convex_polygon([(s * x, s * y) for (x, y) in sq])
@@ -357,7 +357,7 @@
         @test_throws ArgumentError is_convex_polygon([(x * u"ft", y * u"ft") for (x, y) in sq])
         @test_throws ArgumentError is_convex_polygon([[x * u"m", y * u"m"] for (x, y) in sq])
         @test_throws ArgumentError is_convex_polygon([(; x = x * u"m", y = y * u"m") for (x, y) in sq])
-        @test_throws ArgumentError Asap._extract_boundary_points([(x * u"m", y * u"m") for (x, y) in sq])
-        @test Asap._extract_boundary_points([(0, 0), (1, 0), (1, 1)]) == [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]
+        @test_throws ArgumentError Asap._plain_loop([(x * u"m", y * u"m") for (x, y) in sq], "floor boundary")
+        @test Asap._plain_loop([(0, 0), (1, 0), (1, 1)], "floor boundary") == [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]
     end
 end

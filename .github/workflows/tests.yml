@@ -1,8 +1,11 @@
 name: Tests
 
 # Full test suite against the newest allowed Meshes, 0.57.x, and 0.56.x (the line
-# menegroth's manifests resolve). Manifest.toml is git-ignored, so every job resolves
-# fresh. The type-stability job runs test/test_type_stability.jl (JET), which is not
+# menegroth's manifests resolve). Meshes is a weak dependency (AsapMeshesExt) and a test
+# dependency, so the Meshes version is chosen in the test environment Pkg.test builds and
+# is printed there. The core-only job runs test/core_only, an environment with only Asap,
+# where neither Meshes nor Unitful can load. Manifest.toml is git-ignored, so every job
+# resolves fresh. The type-stability job runs test/test_type_stability.jl (JET), which is not
 # part of Pkg.test. Timing benchmarks are not run here (shared runners are too noisy):
 # run benchmark/compare.jl locally before merging (benchmark/README.md).
 
@@ -47,12 +50,28 @@ jobs:
         run: |
           using Pkg
           Pkg.instantiate()
-          Pkg.status("Meshes")
       - name: Test
         shell: julia --color=yes --project=. {0}
         run: |
           using Pkg
           Pkg.test()
+
+  core-only:
+    name: Core without Meshes or Unitful
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.12'
+      - uses: julia-actions/cache@v2
+      - name: Resolve
+        shell: julia --color=yes --project=test/core_only {0}
+        run: |
+          using Pkg
+          Pkg.instantiate()
+      - name: Plain-coordinate core
+        run: julia --color=yes --project=test/core_only test/core_only/runtests.jl
 
   type-stability:
     name: Type stability (JET)

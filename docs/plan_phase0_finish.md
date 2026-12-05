@@ -84,6 +84,7 @@ Legacy `src` also has about 6,500 `u"…"` literals, about 130 Asap constructor 
 uses Meshes in 10 files: shell meshing adapters and `Tributary/`. While Asap depends on
 Meshes, Unitful stays in its dependency tree whatever A-7 does. Removing it fully also
 means removing Meshes from Asap's core (A-7b below).
+(Done in A-7b, 4 Dec 2026: Meshes left the core; Meshes and Unitful are weak dependencies and Meshes inputs go through `AsapMeshesExt`.)
 
 **Extensions can't carry exported names.** A Julia package extension can add methods
 to Asap's functions but cannot add exported names to `Asap`. So `Asap.kip` and the

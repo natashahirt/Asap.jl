@@ -16,3 +16,4 @@ figures/undisplaced2.png
 scratch.jl*.stackdump
 /benchmark/Manifest.toml
 /test/typestability/Manifest.toml
+/test/core_only/Manifest.toml

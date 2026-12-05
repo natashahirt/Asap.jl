@@ -2,6 +2,7 @@ using Asap
 using Test
 using LinearAlgebra
 using Unitful   # Quantity inputs: loads AsapUnitfulExt
+import Meshes   # Meshes inputs: loads AsapMeshesExt (the core is tested without it in test/core_only)
 
 include("test_helpers.jl")
 
@@ -10,6 +11,7 @@ include("test_helpers.jl")
     # Units boundary: the Unitful extension and the bare-ustrip guard
     # =========================================================================
     include("units/test_unitful_ext.jl")
+    include("meshes/test_meshes_ext.jl")
     include("test_no_bare_ustrip.jl")
     # Core functionality
     include("core.jl")

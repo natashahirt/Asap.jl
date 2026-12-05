@@ -1,0 +1,9 @@
+[deps]
+Asap = "763a8c06-ba23-41fc-b385-b3b57b52403a"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[sources]
+Asap = {path = "../.."}
+
+[compat]
+julia = "1.12"

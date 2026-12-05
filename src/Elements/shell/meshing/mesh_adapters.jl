@@ -101,98 +101,6 @@ function _resolve_supports_2d(supports::Symbol, n_pts::Int, z::Real, tol::Real)
 end
 
 # ============================================================================
-# Shell from Meshes.jl SimpleMesh
-# ============================================================================
-
-"""
-    Shell(mesh, section, supports=:xy_plane; tol=0.01, support_type=:pinned, id=:shell)
-
-Create shell elements from a Meshes.jl SimpleMesh.
-
-# Arguments
-- `mesh::SimpleMesh`: Triangle mesh from Meshes.jl
-- `section::ShellSection`: Thickness and material properties
-- `supports`: Which vertices to fix (default: `:xy_plane`):
-  - `Vector{Int}`: Specific vertex indices (1-based)
-  - `:xy_plane`: Vertices where z ≈ 0
-  - `:xz_plane`: Vertices where y ≈ 0
-  - `:yz_plane`: Vertices where x ≈ 0
-  - `:none`: All nodes free
-
-# Keywords
-- `tol::Real=0.01`: Tolerance for plane detection (in mesh coordinate units)
-- `support_type::Symbol=:pinned`: Fixity type for supported nodes
-- `id::Symbol=:shell`: Element identifier
-
-# Example
-```julia
-using Meshes
-
-# Create or load a mesh
-mesh = SimpleMesh(points, connectivity)
-
-# Auto-pin nodes at z≈0 (common for shells sitting on XY plane)
-shells = Shell(mesh, section)
-
-# Or specify explicit support indices
-shells = Shell(mesh, section, boundary_indices)
-
-# Or use another plane
-shells = Shell(mesh, section, :xz_plane)  # y≈0
-
-model = ShellModel(get_nodes(shells), shells, loads)
-solve!(model)
-```
-"""
-function Shell(
-    mesh::SimpleMesh,
-    section::ShellSection,
-    supports::Union{Symbol, Vector{Int}} = :xy_plane;
-    tol::Real = 0.01,
-    support_type::Symbol = :pinned,
-    id::Symbol = :shell
-)
-    verts = Meshes.vertices(mesh)
-    n_verts = length(verts)
-    
-    # Resolve support indices
-    support_set = _resolve_supports_3d(supports, verts, tol)
-    
-    # Create nodes from mesh vertices
-    nodes = Node[]
-    for (i, v) in enumerate(verts)
-        c = coords(v)
-        # Meshes.jl coords - extract x, y and handle 2D vs 3D for z
-        x = _coord_to_meters(c.x)
-        y = _coord_to_meters(c.y)
-        z = _get_z_coord(c)
-        pos = [x, y, z]  # m
-        fixity = i ∈ support_set ? support_type : :free
-        push!(nodes, Node(pos, fixity, id))
-    end
-    
-    # Create shells from mesh triangles
-    # Use topology() to get Connectivity objects which have indices()
-    shells = ShellTri3[]
-    
-    for conn in Meshes.topology(mesh)
-        idx = Meshes.indices(conn)
-        # Handle different index tuple formats
-        i, j, k = idx[1], idx[2], idx[3]
-        push!(shells, ShellTri3(
-            (nodes[i], nodes[j], nodes[k]),
-            section.thickness,
-            section.E,
-            section.ν;
-            ρ = section.ρ,
-            id = id
-        ))
-    end
-    
-    return shells
-end
-
-# ============================================================================
 # Shell from raw points + triangles (most flexible interface)
 # ============================================================================
 
@@ -203,7 +111,10 @@ Create shell elements from raw point coordinates and triangle connectivity.
 
 This is the most flexible interface - no mesh library required. Points can be any
 collection of 3D coordinates (tuples, vectors, or matrix rows). Triangle connectivity
-specifies which points form each triangle (1-based indices).
+specifies which points form each triangle (1-based indices). A Meshes.jl `SimpleMesh`
+is accepted by `Shell(mesh, section, supports)` from the `AsapMeshesExt` extension
+(loaded with Meshes), which converts it to these points (m) and triangles and calls
+this method.
 
 # Arguments
 - `points`: Vertex coordinates in one of these formats:
@@ -339,55 +250,6 @@ function _resolve_supports_raw(supports::Symbol, pts::Vector{NTuple{3,Float64}},
     else
         error("Unknown support type: $supports. Use :xy_plane, :xz_plane, :yz_plane, :none, or Vector{Int}")
     end
-end
-
-"""Resolve support specification to a Set of indices for 3D meshes."""
-function _resolve_supports_3d(supports::Vector{Int}, verts, tol::Real)
-    return Set(supports)
-end
-
-function _resolve_supports_3d(supports::Symbol, verts, tol::Real)
-    if supports == :xy_plane
-        Set(i for (i, v) in enumerate(verts) if abs(_get_z(v)) < tol)
-    elseif supports == :xz_plane
-        Set(i for (i, v) in enumerate(verts) if abs(_get_y(v)) < tol)
-    elseif supports == :yz_plane
-        Set(i for (i, v) in enumerate(verts) if abs(_get_x(v)) < tol)
-    elseif supports == :none
-        Set{Int}()
-    else
-        error("Unknown support type: $supports. Use :xy_plane, :xz_plane, :yz_plane, :none, or Vector{Int}")
-    end
-end
-
-# Coordinate extractors for Meshes.jl Points
-_get_x(v) = _coord_to_meters(coords(v).x)
-_get_y(v) = _coord_to_meters(coords(v).y)
-_get_z(v) = _get_z_coord(coords(v))
-
-"""
-A Meshes.jl coordinate (always a `Unitful` length) as Float64 m; any other value throws.
-
-Asap's core does not depend on Unitful (A-7 step 5). Meshes coordinates carry Unitful
-lengths, so the conversion uses the Unitful that Meshes itself depends on, by name
-(`Meshes.Unitful`), with the target unit named. This goes when the Meshes adapters leave
-the core (A-7b).
-"""
-_coord_to_meters(x) = Float64(Meshes.Unitful.ustrip(Meshes.Unitful.m, x))
-
-"""Extract z coordinate, returning 0.0 for 2D coords."""
-function _get_z_coord(c)
-    # Check if this is a 3D coordinate system by trying to access z
-    # Meshes.jl Cartesian2D throws BoundsError on .z access
-    if hasproperty(c, :z)
-        try
-            return _coord_to_meters(c.z)
-        catch e
-            e isa BoundsError && return 0.0
-            rethrow(e)
-        end
-    end
-    return 0.0
 end
 
 # ============================================================================

@@ -23,7 +23,8 @@ include("spans.jl")
 Compute tributary polygons for each edge of the polygon.
 
 ## Arguments
-- `vertices::Vector{<:Point}`: Polygon vertices as Meshes.Point objects
+- `vertices::Vector{NTuple{2, Float64}}`: Polygon vertices as (x, y) in m. With Meshes
+  loaded, `AsapMeshesExt` also accepts a `Vector` of `Meshes.Point`s, converted to m.
 - `weights::Union{Nothing, AbstractVector{<:Real}}`: Optional edge weights (one per edge)
 - `axis::Union{Nothing, AbstractVector{<:Real}}`: Optional direction vector [vx, vy].
   If `nothing`, uses isotropic straight skeleton. If provided, partitions along that direction.
@@ -52,7 +53,7 @@ end
 ```
 """
 function get_tributary_polygons(
-    vertices::Vector{<:Point};
+    vertices::Vector{NTuple{2, Float64}};
     weights::Union{Nothing, AbstractVector{<:Real}} = nothing,
     axis::Union{Nothing, AbstractVector{<:Real}} = nothing,
     buffers::Union{Nothing, TributaryBuffers} = nothing,

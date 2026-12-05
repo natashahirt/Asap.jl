@@ -48,16 +48,18 @@ end
 Compute SpanInfo from polygon vertices.
 
 ## Arguments
-- `verts::Vector{<:Point}`: Polygon vertices as Meshes.Point objects
+- `verts::Vector{NTuple{2, Float64}}`: Polygon vertices as (x, y) in m. With Meshes
+  loaded, `AsapMeshesExt` also accepts a `Vector` of `Meshes.Point`s, converted to m.
 - `axis::Union{Nothing, NTuple{2,Float64}}`: Optional primary span direction.
   If `nothing`, the short axis of the slab's orthogonal edge frame. A bay
   whose edges do not share one frame (a skewed parallelogram) keeps global x.
-- `holes`: Optional voids, each a vertex loop (`Point`s or `(x, y)` in meters).
+- `holes`: Optional voids, each a vertex loop of `(x, y)` in m (or `Meshes.Point`s, with
+  Meshes loaded).
 
 ## Returns
 - `SpanInfo{Float64}`: Span info with values in meters (unitless Float64)
 """
-function SpanInfo(verts::Vector{<:Point};
+function SpanInfo(verts::Vector{NTuple{2, Float64}};
                   axis::Union{Nothing, NTuple{2,Float64}}=nothing,
                   holes=nothing)
     outer, hs = _span_region(verts, holes)
@@ -189,11 +191,13 @@ end
 Longest straight segment inside the polygon, not crossing any void.
 
 ## Arguments
-- `vertices::Vector{<:Point}`: Outer boundary as Meshes.Point objects
+- `vertices::Vector{NTuple{2, Float64}}`: Outer boundary as (x, y) in m. With Meshes
+  loaded, `AsapMeshesExt` also accepts a `Vector` of `Meshes.Point`s, converted to m.
 - `axis::Union{Nothing, AbstractVector{<:Real}}`: Direction vector [vx, vy].
   - If `nothing` (or zero), returns the **isotropic span**: longest segment in any direction
   - If provided, returns the **directional span**: longest segment parallel to `axis`
-- `holes`: Optional voids, each a vertex loop (`Point`s or `(x, y)` in meters).
+- `holes`: Optional voids, each a vertex loop of `(x, y)` in m (or `Meshes.Point`s, with
+  Meshes loaded).
   Voids may overlap the outer boundary.
 
 ## Returns
@@ -214,7 +218,7 @@ span_y = get_polygon_span(vertices; axis=[0.0, 1.0], holes=[opening])
 ```
 """
 function get_polygon_span(
-    vertices::Vector{<:Point};
+    vertices::Vector{NTuple{2, Float64}};
     axis::Union{Nothing, AbstractVector{<:Real}} = nothing,
     holes = nothing,
 )
@@ -230,23 +234,20 @@ end
 # Region Setup
 # =============================================================================
 
-_span_pt(p::Point) = _to_2d(p)
-_span_pt(p) = (Float64(p[1]), Float64(p[2]))
-
-"""Vertex loop in meters, without a repeated closing vertex."""
-function _span_loop(vertices)
-    loop = NTuple{2, Float64}[_span_pt(v) for v in vertices]
+"""Vertex loop in meters, without a repeated closing vertex (see [`_plain_loop`](@ref))."""
+function _span_loop(vertices, what)
+    loop = _plain_loop(vertices, what)
     length(loop) > 1 && loop[end] == loop[1] && pop!(loop)
     return loop
 end
 
 """Outer loop and void loops (voids with fewer than 3 vertices are dropped)."""
 function _span_region(vertices, holes)
-    outer = _span_loop(vertices)
+    outer = _span_loop(vertices, "outer boundary")
     hs = Vector{NTuple{2, Float64}}[]
     if holes !== nothing
         for h in holes
-            loop = _span_loop(h)
+            loop = _span_loop(h, "hole")
             length(loop) >= 3 && push!(hs, loop)
         end
     end
