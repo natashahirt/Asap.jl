@@ -246,12 +246,12 @@ function _node_positions!(buf::Vector{NTuple{3, Float64}}, model::AbstractModel)
     return buf
 end
 
-"""Per link (master, slave, release, master position, slave position), written into
+"""Per link (master, slave, release), written into
 `buf` when it has the link count (a fresh vector otherwise)."""
 function _link_state!(buf::Vector{_LinkState}, links::Vector{RigidLink})
     length(buf) == length(links) || (buf = Vector{_LinkState}(undef, length(links)))
     for (k, l) in enumerate(links)
-        buf[k] = (l.nodeA, l.nodeB, l.release, l.nodeA.position, l.nodeB.position)
+        buf[k] = (l.nodeA, l.nodeB, l.release)
     end
     return buf
 end
@@ -292,7 +292,8 @@ end
 
 The use-time record check at an unchanged generation (docs/solve_plan.md §2.3): the
 free DOFs, every node position, every spring's `diag(K)` (and `stiffness == diag(K)`),
-and every link's master, slave, release and positions equal the record exactly.
+and every link's master, slave and release equal the record exactly (link nodes are
+model nodes, `_check_link_nodes`, so their positions are among the node positions).
 Throws `ArgumentError` naming the first mismatch (`_factor_state_mismatch`).
 """
 function _check_factor_state(f::StiffnessFactor, model::AbstractModel)
@@ -321,8 +322,6 @@ function _factor_state_mismatch(f::StiffnessFactor, model::AbstractModel)
             "$k (id :$(l.id)) has a different master or slave node than when factored."
         l.release == st[3] || return "StiffnessFactor: rigid link $k (id :$(l.id)) " *
             "release changed since factoring ($(st[3]) → $(l.release))."
-        (l.nodeA.position == st[4] && l.nodeB.position == st[5]) || return "StiffnessFactor: " *
-            "a node of rigid link $k (id :$(l.id)) moved since factoring."
     end
     return nothing
 end

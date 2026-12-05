@@ -15,9 +15,9 @@ struct _ScatterMap
     idx::Vector{Int}
 end
 
-# A rigid link's record in a `StiffnessFactor`: (master, slave, release, master position,
-# slave position).
-const _LinkState = Tuple{Node, Node, NTuple{6, Bool}, NTuple{3, Float64}, NTuple{3, Float64}}
+# A rigid link's record in a `StiffnessFactor`: (master, slave, release). Link nodes are
+# model nodes (`_check_link_nodes`), so their positions are in the factor's `positions`.
+const _LinkState = Tuple{Node, Node, NTuple{6, Bool}}
 
 """
     StiffnessFactor
@@ -39,8 +39,8 @@ rigid-link master/slave map, or `S[dofs, dofs]` when nothing is tied. Fields:
 - `generation`: the model's `_stiffness_generation` at factoring.
 - `free`: `model.freeDOFs` at factoring; `dofs`: the solve DOFs (free minus tied
   slaves minus held shell-only DOFs), ascending.
-- `links`, `link_state`: the rigid links and, per link, (master, slave, release, master
-  position, slave position) at factoring; `G` the master/slave map, `nothing` when
+- `links`, `link_state`: the rigid links and, per link, (master, slave, release) at
+  factoring; `G` the master/slave map, `nothing` when
   nothing is tied.
 - `exclude_shells`, `has_geometric`: the variant factored (shell stiffness removed;
   a caller's geometric stiffness added).

@@ -61,7 +61,7 @@ mutable struct StiffnessFactor
     free::Vector{Int}             # exact copy of model.freeDOFs at factoring
     dofs::Vector{Int}             # solve DOFs = rows of U: free minus tied slaves minus held, ascending
     links::Vector{RigidLink}      # the links, plus the snapshot below
-    link_state::Vector{Tuple{Node, Node, NTuple{6, Bool}, NTuple{3, Float64}, NTuple{3, Float64}}}  # master, slave, release, positions
+    link_state::Vector{Tuple{Node, Node, NTuple{6, Bool}}}  # master, slave, release
     G::Union{Nothing, SparseMatrixCSC{Float64, Int}}   # nDOFs × nDOFs master/slave map (rigidlink.jl:118); nothing when nothing is tied
     hold::Vector{Int}             # internal: condensation masters only (S8); empty for every public factor
     exclude_shells::Bool
@@ -163,8 +163,9 @@ quantities, out-of-range targets, `ξ` outside [0, 1] and unsupported element ty
   `ArgumentError` with the mismatch named: `f.model === model`;
   `f.generation == model._stiffness_generation`; `f.free == model.freeDOFs` exactly (a
   fixity swap keeps the length, so the length is not enough); every link's master and
-  slave are the same objects with the same release tuple and the same positions as in
-  `link_state` (`RigidLink` is mutable, `rigidlink.jl:65-71`; G depends on positions);
+  slave are the same objects with the same release tuple as in `link_state` (`RigidLink`
+  is mutable, `rigidlink.jl:65-71`); link nodes must be model nodes
+  (`_check_link_nodes`, A-8 1a), so the node-position check covers G's positions;
   every node position equals `f.positions` exactly and every spring's `diag(spring.K)` equals
   `f.spring_k` and `spring.stiffness == diag(spring.K)` (O(nNodes + nSprings)).
   `Spring.K` is `diagm(stiff)`, built once in the constructor (`spring.jl:73`); S

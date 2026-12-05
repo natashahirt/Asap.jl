@@ -201,7 +201,7 @@ end
         @test factor_stiffness(m) isa StiffnessFactor
     end
 
-    @testset "rigid links: changed release or moved link node throws" begin
+    @testset "rigid links: changed release, swapped or moved link node throws" begin
         m, links = _sf_linked()
         solve!(m, links; reprocess = false)
         f = m._factorization
@@ -212,6 +212,11 @@ end
         @test_throws ArgumentError solve!(m, links; reprocess = false)
         @test_throws ArgumentError refactor!(f, m)
         link.release = (false, false, false, false, false, false)
+        master = link.nodeA
+        link.nodeA = m.nodes[1]                          # another model node as master
+        @test_throws ArgumentError solve!(m, links; reprocess = false)
+        @test_throws ArgumentError refactor!(f, m)
+        link.nodeA = master
         slave = link.nodeB
         slave.position = (0.6, 0.0, 3.0)
         @test_throws ArgumentError solve!(m, links; reprocess = false)
@@ -364,19 +369,6 @@ end
         loose = Node([0.5, 0.0, 3.0], :free)
         @test_throws ArgumentError factor_stiffness(m; links = [RigidLink(m.nodes[2], loose)])
         @test_throws ArgumentError factor_stiffness(m; links = [RigidLink(loose, m.nodes[3])])
-    end
-
-    @testset "a moved link node is caught by the link record" begin
-        m, links = _sf_linked()
-        solve!(m, links; reprocess = false)
-        f = m._factorization
-        # Move the master and replace the record of node positions with the moved one,
-        # so only the link-position record differs from the model.
-        n2 = links[1].nodeA
-        n2.position = (0.0, 0.0, 3.1)
-        f.positions = Asap._node_positions!(copy(f.positions), m)
-        @test_throws ArgumentError solve!(m, links; reprocess = false)
-        @test_throws ArgumentError refactor!(f, m)
     end
 
     @testset "geometry checks and record writers do not allocate" begin
