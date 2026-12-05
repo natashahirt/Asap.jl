@@ -24,12 +24,13 @@ function make_ids!(springs::Vector{Spring})
 end
 
 """
-Add `springs` into `model.S` and invalidate the cached factorization.
+Add `springs` into `model.S` and bump the stiffness generation.
 
 A spring sits on its node's own DOFs, which elements already store, so the
-sparsity pattern usually holds. The factor is then only marked stale and the
-next solve refactors it numerically, reusing the symbolic analysis. A spring
-that adds a stored entry changes the pattern, and the factor is dropped.
+sparsity pattern usually holds, and the next solve refactors numerically, reusing
+the symbolic analysis (`refactor!` compares the pattern). A spring that adds a
+stored entry changes the pattern: the scatter map is dropped and the next solve
+factors afresh.
 """
 function _assemble_springs!(model::Union{FrameModel,Model}, springs::Vector{Spring})
     for spring in springs
@@ -37,12 +38,8 @@ function _assemble_springs!(model::Union{FrameModel,Model}, springs::Vector{Spri
     end
     n_before = nnz(model.S)
     assemble_stiffness!(model.S, springs)
-    if nnz(model.S) == n_before
-        _invalidate_factor_values!(model)
-    else
-        model._scatter = nothing
-        clear_factorization!(model)
-    end
+    nnz(model.S) == n_before || (model._scatter = nothing)
+    model._stiffness_generation += 1
     return model
 end
 

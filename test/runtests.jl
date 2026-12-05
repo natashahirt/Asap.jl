@@ -87,6 +87,7 @@ include("test_helpers.jl")
         include("integration_and_api/test_equilibrium.jl")
         include("integration_and_api/test_parametric_processing.jl")
         include("integration_and_api/test_factorization_cache.jl")
+        include("integration_and_api/test_stiffness_factor.jl")
         include("integration_and_api/test_drift_participation.jl")
         include("integration_and_api/test_shell_queries.jl")
     end

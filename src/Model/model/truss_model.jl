@@ -24,10 +24,9 @@ mutable struct TrussModel <: ElementModel
     compliance::Float64
     tol::Float64
     processed::Bool
-    _factorization::Union{Nothing, Factorization}  # Cached stiffness factorization
+    _factorization::Union{Nothing, StiffnessFactor}  # Writer slot: the factor the model-path solves use
     _scatter::Union{Nothing, _ScatterMap}  # Cached nzval positions for in-place S updates
-    _factorization_stale::Bool  # S values changed in place; refactor reusing the symbolic analysis
-    _factor_key::UInt           # Sparsity-pattern key of `_factorization` (0 = not reusable)
+    _stiffness_generation::Int  # Bumped by every write of S or of the DOF set (StiffnessFactor validity)
     _reactions_from::Symbol       # What wrote `reactions`: :linear, :pdelta or :none (`check_equilibrium`)
     
     function TrussModel(nodes::Vector{TrussNode}, elements::Vector{TrussElement}, loads::Vector{NodeForce})
@@ -53,8 +52,7 @@ mutable struct TrussModel <: ElementModel
             false,
             nothing,
             nothing,
-            false,
-            UInt(0),
+            0,
             :none
         )
 

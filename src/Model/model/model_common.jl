@@ -15,6 +15,50 @@ struct _ScatterMap
     idx::Vector{Int}
 end
 
+"""
+    StiffnessFactor
+
+A factor of a model's stiffness on its solve DOFs, with an exact record of the state it
+was factored from (docs/solve_plan.md §2.1, §2.3). Built by [`factor_stiffness`](@ref)
+and refreshed by [`refactor!`](@ref) (src/Model/analysis/linear_solve.jl); defined here,
+before the model types, because the models' `_factorization` slot holds one.
+
+The factored matrix is `K = (Gᵀ (S [− S_shell] [+ K_G]) G)[dofs, dofs]`, with `G` the
+rigid-link master/slave map, or `S[dofs, dofs]` when nothing is tied. Fields:
+
+- `factor`, `kind`: the factor and the ladder rung that produced it (`:cholesky`,
+  `:ldlt` or `:lu`).
+- `model`: the model it was factored from (compared with `===`; a strong reference).
+- `positions`: every node position at factoring, an exact copy.
+- `spring_k`: `diag(spring.K)` of every spring of the model (`FrameModel`, `Model`).
+- `generation`: the model's `_stiffness_generation` at factoring.
+- `free`: `model.freeDOFs` at factoring; `dofs`: the solve DOFs (free minus tied
+  slaves minus held shell-only DOFs), ascending.
+- `links`, `link_state`: the rigid links and, per link, (master, slave, release, master
+  position, slave position) at factoring; `G` the master/slave map, `nothing` when
+  nothing is tied.
+- `exclude_shells`, `has_geometric`: the variant factored (shell stiffness removed;
+  a caller's geometric stiffness added).
+- `colptr`, `rowval`: the sparsity pattern of `K` (symbolic reuse only when it matches).
+"""
+mutable struct StiffnessFactor
+    factor::Union{SparseArrays.CHOLMOD.Factor{Float64, Int}, SparseArrays.UMFPACK.UmfpackLU{Float64, Int}}
+    kind::Symbol
+    model::AbstractModel
+    positions::Vector{NTuple{3, Float64}}
+    spring_k::Vector{Vector{Float64}}
+    generation::Int
+    free::Vector{Int}
+    dofs::Vector{Int}
+    links::Vector{RigidLink}
+    link_state::Vector{Tuple{Node, Node, NTuple{6, Bool}, NTuple{3, Float64}, NTuple{3, Float64}}}
+    G::Union{Nothing, SparseMatrixCSC{Float64, Int}}
+    exclude_shells::Bool
+    has_geometric::Bool
+    colptr::Vector{Int}
+    rowval::Vector{Int}
+end
+
 # =============================================================================
 # Shared Model Initialization
 # =============================================================================

@@ -26,10 +26,9 @@ mutable struct ShellModel{E<:ShellElement,L<:AbstractLoad} <: ElementModel
     compliance::Float64
     tol::Float64
     processed::Bool
-    _factorization::Union{Nothing, Factorization}  # Cached stiffness factorization
+    _factorization::Union{Nothing, StiffnessFactor}  # Writer slot: the factor the model-path solves use
     _scatter::Union{Nothing, _ScatterMap}  # Cached nzval positions for in-place S updates
-    _factorization_stale::Bool  # S values changed in place; refactor reusing the symbolic analysis
-    _factor_key::UInt           # Sparsity-pattern key of `_factorization` (0 = not reusable)
+    _stiffness_generation::Int  # Bumped by every write of S or of the DOF set (StiffnessFactor validity)
     _load_record::Vector{UInt64}  # Every load's inputs at the last assembly (`_record_loads!`)
     _load_generation::Int         # Bumped at each load assembly
     _u_generation::Int            # The load generation `u` was solved with
@@ -58,8 +57,7 @@ mutable struct ShellModel{E<:ShellElement,L<:AbstractLoad} <: ElementModel
             false,
             nothing,
             nothing,
-            false,
-            UInt(0),
+            0,
             UInt64[],
             0,
             -1,

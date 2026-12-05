@@ -89,23 +89,23 @@ _participation_elements(model::FrameModel) = model.elements
 _participation_elements(model::TrussModel) = model.elements
 _participation_elements(model::Model)      = model.frame_elements
 
-"""Rigid-link reduction `(G, retained_free)` for `links`, or `nothing` when the
-links tie no DOFs (the unreduced factor is then the right one)."""
+"""Rigid-link reduction `(G, retained_free, links)` for `links`, or `nothing` when
+the links tie no DOFs (the unreduced factor is then the right one)."""
 function _participation_reduction(model::AbstractModel,
                                   links::Union{Nothing, AbstractVector})
     (links === nothing || isempty(links)) && return nothing
     G, dependent = _build_rigidlink_reduction(model, links)
     isempty(dependent) && return nothing
     retained_free = setdiff(model.freeDOFs, dependent)
-    return (G = G, retained_free = retained_free)
+    return (G = G, retained_free = retained_free, links = links)
 end
 
 """
     _virtual_fields(model, V, reduction) -> Matrix
 
 Virtual displacement fields (full `nDOFs × k`) for the virtual-load columns of
-`V` (full `nDOFs × k`), solved on the cached factorization. `reduction` is the
-rigid-link `(G, retained_free)` or `nothing` for the unreduced system. One
+`V` (full `nDOFs × k`), solved on the model's factor (`_writer_factor!`). `reduction`
+is the rigid-link `(G, retained_free, links)` or `nothing` for the unreduced system. One
 multi-RHS back-substitution covers every column.
 """
 function _virtual_fields(model::AbstractModel, V::AbstractMatrix,
@@ -121,10 +121,8 @@ function _virtual_fields(model::AbstractModel, V::AbstractMatrix,
         rf = reduction.retained_free
         # Reduce the virtual load (Gᵀ v), solve on the retained free DOFs, and
         # recover the full virtual field u_v = G u_retained — the condensation
-        # `solve!(model, links)` uses (Bathe §4.4).
-        S = model.S
-        Krr = Symmetric((transpose(G) * S * G)[rf, rf])
-        fact = _get_reduced_factorization!(model, Krr, rf)
+        # `solve!(model, links)` uses (Bathe §4.4), on its factor of `Gᵀ S G`.
+        fact = _writer_factor!(model, reduction.links).factor
         Fc = transpose(G) * V
         Ur = fact \ Matrix(Fc[rf, :])
         full = zeros(model.nDOFs, size(V, 2))

@@ -157,3 +157,48 @@ mutable struct TrussElement <: AbstractElement
     end
 end
 
+# The kinematics, the reduction and the solve are in rigidlink.jl. The type is defined
+# here, before the model types, because a `StiffnessFactor` (model_common.jl) records links.
+"""
+    RigidLink(nodeA, nodeB; release=(false,false,false,false,false,false), id=:rigidlink)
+
+Create a rigid kinematic link tying slave `nodeB` to master `nodeA`.
+
+# Arguments
+- `nodeA::Node`: master node — the retained node that drives the motion.
+- `nodeB::Node`: slave node — its DOFs are constrained to follow `nodeA`.
+
+# Keyword Arguments
+- `release::NTuple{6, Bool}`: per-DOF relaxation of the constraint, ordered
+  `(u_x, u_y, u_z, θ_x, θ_y, θ_z)` in the global coordinate system.
+  `false` = rigid (tied to master), `true` = released (that slave DOF stays a
+  free, independent DOF).
+- `id::Symbol`: optional identifier (default `:rigidlink`).
+
+# Release examples
+- `(false, false, false, false, false, false)` — fully rigid link.
+- `(false, false, false, false, true, true)` — pin-and-collar: rigid in
+  translation, free to rotate about the global y and z axes.
+- `(false, false, false, true, false, false)` — torsion release: rigid
+  translation and y/z rotation, free about the global x axis.
+
+# Notes
+- The slave node must be a regular `Node` present in the model's node list; its
+  fixities are ignored on any tied DOF (the tie governs), and a warning is
+  emitted if a tied slave DOF is also a support.
+- Chained links (a master node that is itself another link's slave) are not
+  supported and raise an error.
+"""
+mutable struct RigidLink <: AbstractElement
+    nodeA::Node                     # master
+    nodeB::Node                     # slave
+    release::NTuple{6, Bool}        # per-DOF: true = released (free), false = rigid
+    elementID::Int64
+    id::Symbol
+end
+
+function RigidLink(nodeA::Node, nodeB::Node;
+                   release::NTuple{6, Bool} = (false, false, false, false, false, false),
+                   id::Symbol = :rigidlink)
+    return RigidLink(nodeA, nodeB, release, 0, id)
+end

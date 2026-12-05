@@ -247,6 +247,7 @@ export stale_frame_elements
 export solve!
 export solve
 export factorize!, clear_factorization!
+export StiffnessFactor, factor_stiffness, refactor!
 export drift_participation, DriftParticipation, BatchedDriftParticipation
 export linear_response
 export ANALYSIS_TYPES
