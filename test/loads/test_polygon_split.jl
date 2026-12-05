@@ -469,7 +469,7 @@ end
     pan = NTuple{2, Float64}[(0.0, 0.0), (3.0, 0.0), (6.0, 0.0), (6.0, 3.0), (3.0, 4.5), (0.0, 6.0)]
     num, den = 0.0, 0.0
     for piece in (pan[[1, 2, 5, 6]], pan[[2, 3, 4, 5]])
-        for t in Asap.get_tributary_polygons([Asap.Point(p[1] * u"m", p[2] * u"m") for p in piece])
+        for t in Asap.get_tributary_polygons(piece)   # plain (x, y) in m
             P, Q = piece[t.local_edge_idx], piece[mod1(t.local_edge_idx + 1, 4)]
             (P[1] == 3.0 && Q[1] == 3.0) || continue
             s, w = t.profile_s, t.profile_w
