@@ -88,11 +88,8 @@ function solve_pdelta!(model::Union{FrameModel, Model};
                        tol::Float64 = 1e-3,
                        verbose::Bool = false)
     
-    # Initial linear solve
-    if !model.processed
-        process!(model)
-    end
-    solve!(model)
+    # Initial linear solve (pure path; processes the model if needed)
+    _first_order_state!(model)
     
     idx = model.freeDOFs
     n_free = length(idx)

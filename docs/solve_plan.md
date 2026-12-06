@@ -559,8 +559,7 @@ Asap is a submodule of menegroth (`external/Asap`), so the trigger is stated in 
 register, row **L-3**, with two conditions: (1) legacy is deleted from menegroth, and
 (2) no non-legacy caller is left in Asap. `legacy_writer.jl` opens with a header naming
 L-3 and saying new code (engine, MenegrothAnalysis, Asap tests written after A-8) must
-not call it. Legacy deletion therefore also waits on `solve_pdelta!` and
-`solve_buckling!` leaving the writer (with A-14).
+not call it. (`solve_pdelta!` and `solve_buckling!` left the writer with A-14.)
 
 It holds: `solve!(model[, links]; reprocess, postprocess)`, `solve!(model, L)`, the
 `solve(model, L | cases[, links]; …)` adapter, the drift/linear-response adapters,
@@ -596,9 +595,10 @@ with L-3: the writer state is deleted with `legacy_writer.jl`.
 **Allow-list** (CI grep like `test_no_bare_ustrip.jl`; may only shrink): calls to the
 writer from `src/` outside `legacy_writer.jl` are allowed only from
 `dispatch.jl` (`:static` at `:64` and `:all` at `:97`), `Base.copy(::TrussModel)`
-(`utilities.jl:162`), `load_envelopes` (`envelopes.jl:27`, until piece 3),
-`solve_pdelta!` (`pdelta.jl:85, 170`), `solve_buckling!` (`buckling.jl:150, 181, 208,
-261`) and the condensation (L-7). The rigid-link `solve!` fallbacks
+(`utilities.jl:162`), `load_envelopes` (`envelopes.jl:27`, until piece 3) and the
+condensation (L-7). `solve_pdelta!` and `solve_buckling!` left the list with A-14: their
+first-order solve is `_first_order_state!` (`buckling.jl`) on `factor_stiffness` /
+`solve(f, F)`. The rigid-link `solve!` fallbacks
 (`rigidlink.jl:193, 200`) disappear into the writer in 1b. The list is checked at every
 piece (entries by function, since line numbers move).
 
