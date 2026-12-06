@@ -27,7 +27,7 @@ const _WRITER_ALLOW = Dict{Tuple{String, String}, String}(
     ("Model/analysis/dispatch.jl", "solve!") => "`:static` and `:all` arms of solve!(model, ::Symbol)",
     ("Model/utilities.jl", "copy") => "Base.copy(::TrussModel) solves the copy",
     ("Analysis/force_analysis/envelopes.jl", "load_envelopes") => "until A-8 piece 3 deletes it",
-    ("Nonlinear/pdelta.jl", "solve_pdelta!") => "first-order solve; P-Δ moves onto the factor in 1d",
+    ("Nonlinear/pdelta.jl", "solve_pdelta!") => "first-order solve (the iterations run on their own factor since A-8 1d); until A-14",
     ("Nonlinear/buckling.jl", "solve_buckling!") => "reference axial forces; until A-14",
     # Resets of the L-4 state to `nothing` (invalidations, not writes of content).
     ("Model/analysis/processing_pipeline.jl", "process!") => "resets the slot and the load index",

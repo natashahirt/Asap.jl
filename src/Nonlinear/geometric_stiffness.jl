@@ -145,12 +145,14 @@ using its current internal axial force.
 # Notes
 - Uses the axial force from the most recent solve
 - Call `solve!(model)` first to get the internal forces
-- The element's transformation matrix R is used for coordinate transformation
+- The element's transformation matrix R is used for coordinate transformation; on an
+  eccentric element also its eccentricity transform Te, `Rᵀ Teᵀ Kg_local Te R`
+  (`_member_line_Kg`, Register A-46)
 """
 function geometric_stiffness(element::FrameElement)
     # Get axial force from element (in local coordinates)
-    # element.forces[1] is axial force at node 1 (tension positive)
-    P = -element.forces[1]  # Use average, negative because internal compression
+    # element.forces[1] is the local-x force at node 1, −N for an axial force N
+    P = -element.forces[1]  # axial force, tension positive
     
     # Get length
     L = element.length
@@ -158,11 +160,8 @@ function geometric_stiffness(element::FrameElement)
     # Compute local geometric stiffness
     Kg_local = local_geometric_stiffness(L, P)
     
-    # Transform to global coordinates: Kg_global = R' * Kg_local * R
-    R = element.R
-    Kg_global = R' * Kg_local * R
-    
-    return Kg_global
+    # Transform to global coordinates: Kg_global = R' * Kg_local * R (Te first if eccentric)
+    return _member_line_Kg(element, Kg_local)
 end
 
 """
@@ -174,10 +173,45 @@ using a specified axial force.
 # Arguments
 - `element::Element`: The frame element
 - `P::Float64`: Axial force in Newtons (positive = tension)
+
+On an eccentric element the transform is `Rᵀ Teᵀ Kg_local Te R` (`_member_line_Kg`).
 """
 function geometric_stiffness(element::FrameElement, P::Float64)
     L = element.length
     Kg_local = local_geometric_stiffness(L, P)
+    return _member_line_Kg(element, Kg_local)
+end
+
+"""
+    _member_line_Kg(element, Kg_local) -> Matrix{Float64}
+
+The global geometric stiffness of a frame element from its local `Kg_local`: `Rᵀ Kg_local R`,
+and on an eccentric `Element` `Rᵀ Teᵀ Kg_local Te R` (Register A-46). An eccentric element
+is a member on the offset line tied to its nodes by rigid arms, `u_member = Te u_node`
+(`eccentricity_transformation!`), and its elastic stiffness is `Rᵀ Teᵀ K_l Te R`
+(`_frame_K_to_global!`); the geometric stiffness is of the same member, so it takes the
+same transform. Without eccentricity the operations are exactly `R' * Kg_local * R`.
+
+The axial force is read from `element.forces[1]` unchanged: `Teᵀ` leaves the axial
+component of the member-end force as it is (row 1 of `Te` is the unit row).
+
+Axial offsets (slots 1-2, `e_start_f1`, `e_end_f1`) throw an `ArgumentError` naming the
+element, as member loads on them do (Register A-41(d)): the element keeps its
+node-to-node length in `K_l`, so the length and the end positions of the member that
+`Kg_local` (P/L, L/10, L²) describes are not defined until rigid end zones are.
+"""
+function _member_line_Kg(element::FrameElement, Kg_local::Matrix{Float64})
+    if element isa Element && has_eccentricity(element)
+        e = element.eccentricity
+        (e[1] == 0 && e[2] == 0) || throw(ArgumentError(
+            "geometric stiffness of element (id :$(element.id), elementID " *
+            "$(element.elementID)) with axial offsets (e_start_f1, e_end_f1) = " *
+            "($(e[1]), $(e[2])) m: the member's length and end positions are not defined " *
+            "for axial offsets (register A-46, A-41(d); rigid end zones are not defined). " *
+            "Use transverse offsets only."))
+        Te = eccentricity_transformation!(Matrix{Float64}(undef, 12, 12), e...)
+        Kg_local = transpose(Te) * Kg_local * Te
+    end
     R = element.R
     return R' * Kg_local * R
 end
@@ -496,12 +530,44 @@ function assemble_geometric_stiffness(model::ShellModel, σ_uniform::Vector{Floa
 end
 
 """
+    geometric_stiffness(element::TrussElement) -> Matrix{Float64}
+
+The 6×6 global geometric stiffness of a truss bar (DOFs: the three translations of
+the start node, then of the end node) from its current axial force
+`N = -element.forces[1]` (N, tension positive), length `L` (m) and unit axis `n`:
+
+    K_G = (N / L) · [ A  -A ; -A  A ],    A = I₃ - n nᵀ
+
+The bar's transverse displacement is linear (two-node bar), so the axial force's work
+through the rotation of the chord, (N/2)∫(v')² dx with v' = (v₂ - v₁)/L in each of
+the two transverse directions, gives (N/L)[1 -1; -1 1] per direction; `A` projects
+onto the plane normal to the bar. No axial term, as in the frame element's
+`local_geometric_stiffness`. References: McGuire, Gallagher, Ziemian "Matrix
+Structural Analysis" Ch. 9; Cook et al. "Concepts and Applications of FEA" Ch. 14.
+"""
+function geometric_stiffness(element::TrussElement)
+    N = -element.forces[1]
+    L = element.length
+    a = element.nodeStart.position
+    b = element.nodeEnd.position
+    n = ((b[1] - a[1]) / L, (b[2] - a[2]) / L, (b[3] - a[3]) / L)
+    c = N / L
+    Kg = zeros(6, 6)
+    for i in 1:3, j in 1:3
+        v = c * ((i == j ? 1.0 : 0.0) - n[i] * n[j])
+        Kg[i, j] = v
+        Kg[i + 3, j + 3] = v
+        Kg[i, j + 3] = -v
+        Kg[i + 3, j] = -v
+    end
+    return Kg
+end
+
+"""
     assemble_geometric_stiffness(model::TrussModel) -> SparseMatrixCSC
 
-Assemble global geometric stiffness matrix for truss models.
-
-Uses simplified axial-only formulation where geometric stiffness
-affects transverse stability relative to each element's axis.
+Assemble the global geometric stiffness of a truss model from each bar's
+[`geometric_stiffness`](@ref) (transverse to the bar, `(N/L)[A -A; -A A]`).
 """
 function assemble_geometric_stiffness(model::TrussModel)
     !model.processed && error("Model must be processed. Call process!(model) first.")
@@ -510,43 +576,7 @@ function assemble_geometric_stiffness(model::TrussModel)
     Kg = spzeros(Float64, n_dof, n_dof)
     
     for element in model.elements
-        # For truss elements, geometric stiffness is simpler
-        # Kg = (P/L) * [c² cs; cs s²] where c,s are direction cosines
-        P = -element.forces[1]  # Axial force (compression negative)
-        L = element.length
-        
-        # Direction cosines
-        n1_pos = element.nodeStart.position
-        n2_pos = element.nodeEnd.position
-        dx = [n2_pos[i] - n1_pos[i] for i in 1:3]
-        
-        c = P / L
-        
-        # Build 6×6 geometric stiffness for 3D truss
-        # Affects transverse DOFs relative to element axis
-        Kg_elem = zeros(6, 6)
-        
-        # For truss, geometric stiffness in each perpendicular direction
-        for i in 1:3
-            for j in 1:3
-                if i == j
-                    # Diagonal: (1 - n_i²) where n is unit vector along element
-                    ni = dx[i] / L
-                    val = c * (1 - ni^2)
-                else
-                    # Off-diagonal: -n_i * n_j
-                    ni = dx[i] / L
-                    nj = dx[j] / L
-                    val = -c * ni * nj
-                end
-                Kg_elem[i, i] += val / 2  # Factor of 2 for assembly
-                Kg_elem[i+3, i+3] += val / 2
-                Kg_elem[i, i+3] -= val / 2
-                Kg_elem[i+3, i] -= val / 2
-            end
-        end
-        
-        # Assemble
+        Kg_elem = geometric_stiffness(element)
         gid = element.globalID
         for i in 1:6
             for j in 1:6

@@ -47,9 +47,9 @@ Result container for P-delta analysis.
   has no sway (lateral ≤ √eps of the largest translation), where the ratio is
   undefined. This is a model-wide displacement ratio, not a code amplifier such
   as a storey B₂.
-- `max_drift_ratio::Float64`: largest lateral nodal translation divided by the
-  node's height above z = 0 (nodes below z = 0.1 m skipped). This is a total
-  drift ratio, not an inter-storey drift.
+
+Storey drift is not reported here: it belongs to the engine's lateral pieces, per
+storey and with its code clause (Register A-15).
 
 # Example
 ```julia
@@ -63,7 +63,6 @@ struct PDeltaResult
     converged::Bool
     iterations::Int
     amplification::Float64           # max lateral translation, 2nd / 1st order
-    max_drift_ratio::Float64         # max lateral translation / height above z = 0
 end
 
 # =============================================================================
@@ -99,6 +98,5 @@ function print_pdelta_summary(result::PDeltaResult)
     println("Converged: $(result.converged ? "Yes" : "No")")
     println("Iterations: $(result.iterations)")
     println("Amplification factor: $(round(result.amplification, digits=4))")
-    println("Max drift ratio: $(round(result.max_drift_ratio * 100, digits=2))%")
 end
 

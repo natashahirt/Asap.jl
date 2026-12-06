@@ -114,6 +114,7 @@ include("test_helpers.jl")
     @testset "Nonlinear Analysis" begin
         include("nonlinear/test_buckling.jl")
         include("nonlinear/test_pdelta.jl")
+        include("nonlinear/test_eccentric_geometric_stiffness.jl")
         include("nonlinear/test_shell_buckling.jl")
     end
     

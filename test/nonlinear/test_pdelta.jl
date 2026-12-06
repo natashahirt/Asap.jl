@@ -8,6 +8,7 @@ Validation cases for P-delta iteration.
 using Test
 using Asap
 using Unitful
+using LinearAlgebra: norm
 
 @testset "P-Delta Analysis" begin
     
@@ -191,5 +192,114 @@ using Unitful
             @test isapprox(r[1], -V; rtol = 1e-10)
             @test isapprox(r[3], P; rtol = 1e-10)
         end
+    end
+    # A-8 piece 1d (docs/solve_plan.md §5.1, §6 T2 P-Δ, Q7): the iterations run on one
+    # StiffnessFactor of S + K_G, factored once and refactored with each new K_G.
+    # Independent statics, not "equilibrium with S + K_G" alone:
+    # (a) Σ horizontal reactions = −Σ applied horizontal loads, exact to rounding: the
+    #     element K_G annihilates rigid translations, and the reactions include K_G·u;
+    # (b) cantilever, tip H and axial compression P, several elements (P constant in
+    #     each): base moment = H·L + P·Δ_top with the solved Δ_top (for a rigid rotation
+    #     r, uᵀ K_G r = P·(v_end − v_start), which telescopes to P·Δ_top);
+    # (c) the converged state is an equilibrium of S + K_G(u) with K_G from its own
+    #     axial forces; a factor not refactored after the first iteration misses this
+    #     by ~1e-6 on the portal below (measured), the tolerance is 1e-12;
+    # (d) events: the writer's first-order factor, then one P-Δ factor and one
+    #     numeric refactor per further iteration (symbolic reuse).
+    @testset "T2 P-Δ on the factor (A-8 1d)" begin
+        sec = Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1e-5)      # SI: m², Pa, Pa, m⁴, m⁴, m⁴
+        n = [Node([0.0, 0.0, 0.0], :fixed), Node([6.0, 0.0, 0.0], :fixed),
+             Node([0.0, 0.0, 3.5], :free), Node([6.0, 0.0, 3.5], :free),
+             Node([0.0, 0.0, 7.0], :free), Node([6.0, 0.0, 7.0], :free)]   # m
+        els = Element[Element(n[1], n[3], sec), Element(n[2], n[4], sec), Element(n[3], n[4], sec),
+                      Element(n[3], n[5], sec), Element(n[4], n[6], sec), Element(n[5], n[6], sec)]
+        loads = Asap.AbstractLoad[NodeForce(n[3], [10e3, 1e3, -300e3]), NodeForce(n[4], [0.0, 2e3, -300e3]),
+                                  NodeForce(n[5], [5e3, 0.0, -200e3]), NodeForce(n[6], [5e3, 0.0, -200e3]),
+                                  LineLoad(els[3], [0.0, 0.0, -10e3])]                       # N, N/m
+        m = Model(n, els, loads)
+        log = Asap.AnalysisLog()
+        res = Asap.with_analysis_log(() -> solve_pdelta!(m; max_iter = 50, tol = 1e-13), log)
+        @test res.converged
+        @test res.iterations >= 3                        # K_G changes between iterations
+        @test [e.kind for e in log.events] ==
+              vcat([:factor, :factor], fill(:refactor, res.iterations - 1))     # (d)
+        free = m.freeDOFs
+        fixed = setdiff(1:m.nDOFs, free)
+        # (a) horizontal force balance, X and Y
+        for c in (1, 2)
+            Rsum = sum(m.reactions[d] for d in fixed if mod1(d, 6) == c)
+            Fsum = sum(m.P[d] for d in 1:m.nDOFs if mod1(d, 6) == c)
+            @test abs(Rsum + Fsum) <= 1e-12 * 20e3
+        end
+        # (c) equilibrium of S + K_G(u) on the free DOFs
+        F = m.P[free] - m.Pf[free]
+        Kg = assemble_geometric_stiffness(m)
+        @test norm(((m.S + Kg) * m.u)[free] - F) <= 1e-12 * norm(F)
+        # (b) base moment of a four-element cantilever
+        H = 5e3; P = 200e3; L = 4.0                       # N, N, m
+        nc = [Node([0.0, 0.0, L * i / 4], i == 0 ? :fixed : :free) for i in 0:4]
+        mc = Model(nc, Element[Element(nc[i], nc[i + 1], sec) for i in 1:4],
+                   Asap.AbstractLoad[NodeForce(nc[5], [H, 0.0, -P])])
+        @test solve_pdelta!(mc; max_iter = 50, tol = 1e-13).converged
+        Δtop = mc.u[nc[5].globalID[1]]
+        @test Δtop > 0
+        @test isapprox(-mc.reactions[nc[1].globalID[5]], H * L + P * Δtop; rtol = 1e-12)
+        @test P * Δtop > 1e-2 * H * L                     # the P-Δ term is not negligible
+    end
+
+    @testset "non-finite state throws (A-8 1d)" begin
+        # The ladder accepts a Cholesky with NaN pivots, so solve_pdelta! checks the
+        # displacements of every iteration before writing them.
+        sec = Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1e-5)
+        n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([0.0, 0.0, 4.0], :free)
+        pm = Model([n1, n2], Element[Element(n1, n2, sec)],
+                   Asap.AbstractLoad[NodeForce(n2, [1.0e3, 0.0, -1.0e4]), NodeForce(n2, [0.0, NaN, 0.0])])
+        @test_throws ArgumentError solve_pdelta!(pm)
+    end
+    # Critic B1 (A-8 1d): at or above the elastic critical load S + K_G is indefinite;
+    # the ladder factors it by LDLᵀ and the iteration used to "converge" (amplification
+    # 1.95, 0.47, 0.22 at P/Pcr = 1.5, 3, 5). Now it throws, naming the iteration.
+    @testset "S + K_G not positive definite throws (critic B1)" begin
+        sec = Section(0.01, 200e9, 77e9, 1e-5, 1e-5, 1e-6)        # SI
+        E = 200e9; I = 1e-5; L = 4.0                               # Pa, m⁴, m
+        Pcr = π^2 * E * I / (4 * L^2)                              # fixed-free Euler load, N
+        function cantilever(P; ne = 4)
+            n = [Node([0.0, 0.0, L * i / ne], i == 0 ? :fixed : :free) for i in 0:ne]
+            Model(n, Element[Element(n[i], n[i + 1], sec) for i in 1:ne],
+                  Asap.AbstractLoad[NodeForce(n[end], [1e2, 0.0, -P])])
+        end
+        errmsg(f) = try; f(); ""; catch e; e isa ArgumentError ? sprint(showerror, e) : "not an ArgumentError"; end
+        for k in (1.5, 3.0, 5.0)
+            msg = errmsg(() -> solve_pdelta!(cantilever(k * Pcr); max_iter = 30, tol = 1e-8))
+            @test occursin("iteration 1: S + K_G is not positive definite", msg)
+        end
+        # Below Pcr: tip amplification of the beam-column, 3(tan u − u)/u³ with
+        # u = (π/2)√α (see sensitivity/test_nonlinear_exact.jl), 19.7267 at α = 0.95;
+        # 4 elements give it to 6e-4 (measured). 1/(1 − α) = 20 is the approximate
+        # amplifier: the exact value is 1.4 % below it.
+        α = 0.95
+        r = solve_pdelta!(cantilever(α * Pcr); max_iter = 30, tol = 1e-12)
+        @test r.converged
+        u = (π / 2) * sqrt(α)
+        @test isapprox(r.amplification, 3 * (tan(u) - u) / u^3; rtol = 1e-3)
+        @test isapprox(r.amplification, 1 / (1 - α); rtol = 2e-2)
+        # A portal whose first-order state is below its critical load but whose
+        # second-order axial forces (overturning adds compression to the leeward column)
+        # are not: S + K_G is positive definite at iteration 1, indefinite at 2.
+        bsec = Section(0.02, 200e9, 77e9, 1e-3, 1e-3, 1e-5)
+        function portal(P, H; ne = 4)
+            nodes = Node[]; els = Element[]; tops = Node[]
+            for x in (0.0, 1.0)
+                c = [Node([x, 0.0, L * i / ne], i == 0 ? :fixed : :free) for i in 0:ne]
+                append!(nodes, c); push!(tops, c[end])
+                for i in 1:ne; push!(els, Element(c[i], c[i + 1], sec)); end
+            end
+            push!(els, Element(tops[1], tops[2], bsec))
+            Model(nodes, els, Asap.AbstractLoad[NodeForce(tops[1], [H, 0.0, -P]), NodeForce(tops[2], [0.0, 0.0, -P])])
+        end
+        λ = solve_buckling!(portal(1e3, 0.0); n = 1).load_factors[1] * 1e3   # critical P per column, N
+        @test occursin("iteration 2: S + K_G is not positive definite",
+                       errmsg(() -> solve_pdelta!(portal(0.98λ, 0.098λ); max_iter = 50, tol = 1e-10)))
+        @test solve_pdelta!(portal(0.98λ, 0.0098λ); max_iter = 50, tol = 1e-10).converged
     end
 end

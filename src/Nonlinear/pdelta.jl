@@ -8,7 +8,7 @@ acting through lateral displacements.
 Algorithm:
 1. Solve linear elastic: K·u₁ = F
 2. Compute geometric stiffness Kg from internal forces
-3. Solve: (K + Kg)·u₂ = F  
+3. Solve: (K + Kg)·u₂ = F, on one StiffnessFactor of K + Kg (refactored per iteration)
 4. Update Kg from new forces
 5. Repeat until convergence: ||u_{n+1} - u_n|| / ||u_n|| < tolerance
 
@@ -56,6 +56,12 @@ Perform P-delta analysis with iterative geometric stiffness update.
 4. Update internal forces and Kg
 5. Repeat until ||Δu||/||u|| < tol
 
+Step 3 runs on one [`StiffnessFactor`](@ref) of `S + K_G` on the free DOFs, held by this
+call (not the model's writer slot): `factor_stiffness(model; geometric_stiffness = Kg)`
+at the first iteration, then `refactor!(f, model; geometric_stiffness = Kg)` with each
+new `Kg` (symbolic reuse while the sparsity pattern holds; docs/solve_plan.md §5.1, Q7).
+The load is the assembled `P − Pf` on the free DOFs, constant through the iterations.
+
 # Example
 ```julia
 model = Model(nodes, columns ∪ beams, gravity_loads ∪ lateral_loads)
@@ -70,10 +76,14 @@ end
 ```
 
 # Notes
-- Final displacements and reactions are stored in nodes after analysis
+- Final displacements and reactions are stored in nodes after analysis; the reactions
+  include `K_G·u` at the supports (A-40, Register A-41(f))
 - If diverging, check if structure is near buckling (solve_buckling!)
+- Throws `ArgumentError` when `S + K_G` is not positive definite at any iteration (loads
+  at or above the elastic critical load, or S not positive definite): no result is
+  returned
 """
-function solve_pdelta!(model::FrameModel; 
+function solve_pdelta!(model::Union{FrameModel, Model}; 
                        max_iter::Int = 10, 
                        tol::Float64 = 1e-3,
                        verbose::Bool = false)
@@ -88,7 +98,7 @@ function solve_pdelta!(model::FrameModel;
     n_free = length(idx)
     
     if n_free == 0
-        return PDeltaResult(true, 0, NaN, 0.0)   # no free DOFs: no sway, ratio undefined
+        return PDeltaResult(true, 0, NaN)   # no free DOFs: no sway, ratio undefined
     end
     
     # Store first-order displacement for amplification calculation
@@ -105,18 +115,31 @@ function solve_pdelta!(model::FrameModel;
     # configuration. `check_equilibrium` takes moments about undeformed positions and
     # refuses them, also when an iteration throws partway.
     model._reactions_from = :pdelta
+
+    # Geometric stiffness from the first-order internal forces, and the one factor of
+    # S + K_G on the free DOFs (no links, shells kept: `f.dofs == model.freeDOFs`).
+    Kg = assemble_geometric_stiffness(model)
+    f = factor_stiffness(model; geometric_stiffness = Kg)
+    _check_pdelta_spd(f, 1)
     
     for i in 1:max_iter
         iter = i
         
-        # Assemble geometric stiffness from current internal forces
-        Kg = assemble_geometric_stiffness(model)
+        # From the second iteration: K_G from the current internal forces, refactored
+        if i > 1
+            Kg = assemble_geometric_stiffness(model)
+            refactor!(f, model; geometric_stiffness = Kg)
+            _check_pdelta_spd(f, i)
+        end
         
-        # Total tangent stiffness
-        K_total = model.S + Kg
-        
-        # Solve with updated stiffness
-        U = K_total[idx, idx] \ F
+        # Solve (S + K_G) u = F on the factor
+        U = solve(f, F)
+        # The factorisation ladder does not refuse a non-finite matrix (a Cholesky with NaN
+        # pivots reports success), so a non-finite state (e.g. a NaN load, through the
+        # first-order axial forces into K_G) is refused here, before it is written.
+        all(isfinite, U) || throw(ArgumentError(
+            "solve_pdelta!: iteration $i gave non-finite displacements; the loads or the " *
+            "stiffness S + K_G are not finite."))
         
         # Update model displacement vector
         model.u = zeros(model.nDOFs)
@@ -151,9 +174,6 @@ function solve_pdelta!(model::FrameModel;
     
     amplification = _lateral_amplification(u_first, model.u, model.nNodes)
     
-    # Calculate maximum drift ratio (simplified - assumes vertical columns)
-    max_drift_ratio = compute_max_drift_ratio(model)
-    
     if verbose
         if converged
             println("Converged in $iter iterations")
@@ -163,88 +183,7 @@ function solve_pdelta!(model::FrameModel;
         println("Amplification factor: $(round(amplification, digits=4))")
     end
     
-    return PDeltaResult(converged, iter, amplification, max_drift_ratio)
-end
-
-function solve_pdelta!(model::Model; 
-                       max_iter::Int = 10, 
-                       tol::Float64 = 1e-3,
-                       verbose::Bool = false)
-    
-    if !model.processed
-        process!(model)
-    end
-    solve!(model)
-    
-    idx = model.freeDOFs
-    n_free = length(idx)
-    
-    if n_free == 0
-        return PDeltaResult(true, 0, NaN, 0.0)   # no free DOFs: no sway, ratio undefined
-    end
-    
-    u_first = copy(model.u)
-    u_prev = copy(model.u)
-    
-    F = _free_load(model, idx)
-    
-    converged = false
-    iter = 0
-    # From here on the reactions are P-Δ ones: `post_process!` writes them with the K_G
-    # of each solve (A-40, Register A-41(f)), so they balance the loads in the deformed
-    # configuration. `check_equilibrium` takes moments about undeformed positions and
-    # refuses them, also when an iteration throws partway.
-    model._reactions_from = :pdelta
-    
-    for i in 1:max_iter
-        iter = i
-        
-        Kg = assemble_geometric_stiffness(model)
-        K_total = model.S + Kg
-        
-        U = K_total[idx, idx] \ F
-        
-        model.u = zeros(model.nDOFs)
-        model.u[idx] = U
-        
-        # Reactions with the K_G of this solve: equilibrium in the deformed configuration.
-        post_process!(model; geometric_stiffness = Kg)
-        model._reactions_from = :pdelta
-        
-        du = model.u - u_prev
-        rel_change = norm(du) / max(norm(model.u), 1e-10)
-        
-        if verbose
-            println("Iteration $i: rel_change = $(round(rel_change, sigdigits=4))")
-        end
-        
-        if rel_change < tol
-            converged = true
-            break
-        end
-        
-        if norm(model.u) > 100 * norm(u_first) && norm(u_first) > 1e-10
-            @warn "P-delta iteration diverging - structure may be unstable"
-            break
-        end
-        
-        u_prev = copy(model.u)
-    end
-    
-    amplification = _lateral_amplification(u_first, model.u, model.nNodes)
-    
-    max_drift_ratio = compute_max_drift_ratio(model)
-    
-    if verbose
-        if converged
-            println("Converged in $iter iterations")
-        else
-            println("Did not converge after $max_iter iterations")
-        end
-        println("Amplification factor: $(round(amplification, digits=4))")
-    end
-    
-    return PDeltaResult(converged, iter, amplification, max_drift_ratio)
+    return PDeltaResult(converged, iter, amplification)
 end
 
 # =============================================================================
@@ -252,28 +191,20 @@ end
 # =============================================================================
 
 """
-Compute maximum inter-story drift ratio (Δ/h) - simplified estimate.
+    _check_pdelta_spd(f, i)
+
+A P-Δ iteration is meaningful only while `S + K_G` is positive definite. Above the
+elastic critical load the factorisation ladder falls back to LDLᵀ or LU (`f.kind` not
+`:cholesky`) and the iteration can "converge" to a state with no physical meaning, so
+this throws an `ArgumentError` naming iteration `i` instead of returning a result.
 """
-function compute_max_drift_ratio(model::AbstractModel)
-    max_drift = 0.0
-    
-    # Get all node positions and displacements
-    for node in model.nodes
-        # Lateral displacement (X and Y), m
-        dx = abs(node.displacement[1])
-        dy = abs(node.displacement[2])
-        
-        # Height (Z coordinate)
-        z = node.position[3]
-        
-        if z > 0.1  # Avoid division by very small heights
-            drift_x = dx / z
-            drift_y = dy / z
-            max_drift = max(max_drift, drift_x, drift_y)
-        end
-    end
-    
-    return max_drift
+function _check_pdelta_spd(f::StiffnessFactor, i::Int)
+    f.kind === :cholesky || throw(ArgumentError(
+        "solve_pdelta!: iteration $i: S + K_G is not positive definite (factored by " *
+        "$(f.kind), not Cholesky): the applied loads are at or above the elastic critical " *
+        "load (buckling load factor λ₁ ≤ 1), or S itself is not positive definite. No " *
+        "P-Δ result is returned."))
+    return nothing
 end
 
 """

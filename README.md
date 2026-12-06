@@ -1190,7 +1190,6 @@ result = solve!(model, :pdelta; max_iter=10, tol=1e-3)
 result.converged      # Did iteration converge?
 result.iterations     # Number of iterations
 result.amplification  # max lateral (X, Y) translation, second order / first order (NaN if no sway)
-result.max_drift_ratio  # max lateral translation / height above z = 0 (not inter-storey)
 
 print_pdelta_summary(result)
 ```
