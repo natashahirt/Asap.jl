@@ -13,6 +13,7 @@ Reference values verified against:
 using Test
 using Asap
 using Unitful
+using LinearAlgebra: norm
 
 @testset "Buckling Analysis" begin
     
@@ -172,5 +173,66 @@ using Unitful
         # Should not throw
         print_buckling_summary(result)
         @test true
+    end
+    # Truss geometric stiffness (A-8 1d, defect fix): per bar (N/L)[A -A; -A A] with
+    # A = I - n nᵀ (transverse to the bar), N tension positive. Before the fix every
+    # (i, j) term was added to (i, i), halved: wrong for inclined bars and half the
+    # value for axis-aligned ones (buckling loads twice too high).
+    @testset "Truss geometric stiffness (A-8 1d)" begin
+        # Hand-built element K_G of one bar, N and n given.
+        hand(N, L, n) = (A = [(i == j ? 1.0 : 0.0) - n[i] * n[j] for i in 1:3, j in 1:3];
+                         (N / L) .* [A -A; -A A])
+
+        @testset "braced bar: λ_cr = k L / P (rigid-bar–spring, derived here)" begin
+            # Vertical bar, pinned base, top braced in X by a horizontal bar (spring
+            # k = E A_h / L_h), held in Y. Under top load P the brace carries no force
+            # and the bar −P. Moments about the base of the displaced bar (top moved Δ
+            # in X): λP·Δ = k·Δ·L, so λ_cr = k L / P. Axial and lateral DOFs decouple
+            # at first order; K_G has no axial term, so the vertical DOF gives no mode.
+            E = 200e9; Av = 0.01; Ah = 2.0e-4; L = 3.0; Lh = 2.0; P = 1.0e5   # Pa, m², m², m, m, N
+            base = TrussNode([0.0, 0.0, 0.0], :fixed)
+            top = TrussNode([0.0, 0.0, L], [true, false, true])
+            anchor = TrussNode([Lh, 0.0, L], :fixed)
+            m = TrussModel([base, top, anchor],
+                           [TrussElement(base, top, TrussSection(Av, E)),
+                            TrussElement(top, anchor, TrussSection(Ah, E))],
+                           [NodeForce(top, [0.0, 0.0, -P])])
+            b = solve_buckling!(m; n = 2)
+            @test b.n_modes >= 1
+            @test isapprox(b.load_factors[1], (E * Ah / Lh) * L / P; rtol = 1e-10)
+        end
+
+        @testset "single inclined bar against the hand-built matrix" begin
+            a = TrussNode([0.0, 0.0, 0.0], :fixed)
+            c = TrussNode([1.0, 2.0, 2.0], :free)                 # m; L = 3, n = (1, 2, 2)/3
+            d = TrussNode([3.0, 0.0, 0.0], :fixed); e = TrussNode([0.0, 3.0, 0.0], :fixed)
+            els = [TrussElement(a, c, TrussSection(0.01, 200e9)), TrussElement(d, c, TrussSection(0.01, 200e9)),
+                   TrussElement(e, c, TrussSection(0.01, 200e9))]
+            m = TrussModel([a, c, d, e], els, [NodeForce(c, [1.0e3, -2.0e3, -3.0e4])])
+            solve!(m)
+            el = els[1]
+            N = -el.forces[1]
+            @test abs(N) > 1.0e2
+            Kg = geometric_stiffness(el)
+            @test Kg ≈ hand(N, 3.0, (1 / 3, 2 / 3, 2 / 3)) rtol = 1e-14
+            # Independent properties: rigid translations and the bar's own stretch do
+            # no work; a relative transverse displacement t ⊥ n gives (N/L) t.
+            n = [1, 2, 2] ./ 3; t = [2, -2, 1] ./ 3
+            @test norm(Kg * [1.0, -2.0, 0.5, 1.0, -2.0, 0.5]) <= 1e-12 * abs(N)
+            @test norm(Kg * vcat(zeros(3), n)) <= 1e-12 * abs(N)
+            @test Kg * vcat(zeros(3), t) ≈ (N / 3.0) .* vcat(-t, t) rtol = 1e-13
+
+            # Assembly (three bars into one free node): symmetric, and the scatter of the
+            # hand-built element matrices.
+            K = Matrix(assemble_geometric_stiffness(m))
+            @test K == transpose(K)
+            Kh = zeros(m.nDOFs, m.nDOFs)
+            for x in els
+                p0 = x.nodeStart.position; p1 = x.nodeEnd.position
+                Lx = norm(collect(p1) .- collect(p0))
+                Kh[x.globalID, x.globalID] .+= hand(-x.forces[1], Lx, (collect(p1) .- collect(p0)) ./ Lx)
+            end
+            @test K ≈ Kh rtol = 1e-13
+        end
     end
 end

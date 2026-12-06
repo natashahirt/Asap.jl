@@ -151,8 +151,8 @@ using its current internal axial force.
 """
 function geometric_stiffness(element::FrameElement)
     # Get axial force from element (in local coordinates)
-    # element.forces[1] is axial force at node 1 (tension positive)
-    P = -element.forces[1]  # Use average, negative because internal compression
+    # element.forces[1] is the local-x force at node 1, −N for an axial force N
+    P = -element.forces[1]  # axial force, tension positive
     
     # Get length
     L = element.length
@@ -530,12 +530,44 @@ function assemble_geometric_stiffness(model::ShellModel, σ_uniform::Vector{Floa
 end
 
 """
+    geometric_stiffness(element::TrussElement) -> Matrix{Float64}
+
+The 6×6 global geometric stiffness of a truss bar (DOFs: the three translations of
+the start node, then of the end node) from its current axial force
+`N = -element.forces[1]` (N, tension positive), length `L` (m) and unit axis `n`:
+
+    K_G = (N / L) · [ A  -A ; -A  A ],    A = I₃ - n nᵀ
+
+The bar's transverse displacement is linear (two-node bar), so the axial force's work
+through the rotation of the chord, (N/2)∫(v')² dx with v' = (v₂ - v₁)/L in each of
+the two transverse directions, gives (N/L)[1 -1; -1 1] per direction; `A` projects
+onto the plane normal to the bar. No axial term, as in the frame element's
+`local_geometric_stiffness`. References: McGuire, Gallagher, Ziemian "Matrix
+Structural Analysis" Ch. 9; Cook et al. "Concepts and Applications of FEA" Ch. 14.
+"""
+function geometric_stiffness(element::TrussElement)
+    N = -element.forces[1]
+    L = element.length
+    a = element.nodeStart.position
+    b = element.nodeEnd.position
+    n = ((b[1] - a[1]) / L, (b[2] - a[2]) / L, (b[3] - a[3]) / L)
+    c = N / L
+    Kg = zeros(6, 6)
+    for i in 1:3, j in 1:3
+        v = c * ((i == j ? 1.0 : 0.0) - n[i] * n[j])
+        Kg[i, j] = v
+        Kg[i + 3, j + 3] = v
+        Kg[i, j + 3] = -v
+        Kg[i + 3, j] = -v
+    end
+    return Kg
+end
+
+"""
     assemble_geometric_stiffness(model::TrussModel) -> SparseMatrixCSC
 
-Assemble global geometric stiffness matrix for truss models.
-
-Uses simplified axial-only formulation where geometric stiffness
-affects transverse stability relative to each element's axis.
+Assemble the global geometric stiffness of a truss model from each bar's
+[`geometric_stiffness`](@ref) (transverse to the bar, `(N/L)[A -A; -A A]`).
 """
 function assemble_geometric_stiffness(model::TrussModel)
     !model.processed && error("Model must be processed. Call process!(model) first.")
@@ -544,43 +576,7 @@ function assemble_geometric_stiffness(model::TrussModel)
     Kg = spzeros(Float64, n_dof, n_dof)
     
     for element in model.elements
-        # For truss elements, geometric stiffness is simpler
-        # Kg = (P/L) * [c² cs; cs s²] where c,s are direction cosines
-        P = -element.forces[1]  # Axial force (compression negative)
-        L = element.length
-        
-        # Direction cosines
-        n1_pos = element.nodeStart.position
-        n2_pos = element.nodeEnd.position
-        dx = [n2_pos[i] - n1_pos[i] for i in 1:3]
-        
-        c = P / L
-        
-        # Build 6×6 geometric stiffness for 3D truss
-        # Affects transverse DOFs relative to element axis
-        Kg_elem = zeros(6, 6)
-        
-        # For truss, geometric stiffness in each perpendicular direction
-        for i in 1:3
-            for j in 1:3
-                if i == j
-                    # Diagonal: (1 - n_i²) where n is unit vector along element
-                    ni = dx[i] / L
-                    val = c * (1 - ni^2)
-                else
-                    # Off-diagonal: -n_i * n_j
-                    ni = dx[i] / L
-                    nj = dx[j] / L
-                    val = -c * ni * nj
-                end
-                Kg_elem[i, i] += val / 2  # Factor of 2 for assembly
-                Kg_elem[i+3, i+3] += val / 2
-                Kg_elem[i, i+3] -= val / 2
-                Kg_elem[i+3, i] -= val / 2
-            end
-        end
-        
-        # Assemble
+        Kg_elem = geometric_stiffness(element)
         gid = element.globalID
         for i in 1:6
             for j in 1:6
