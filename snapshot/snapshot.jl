@@ -475,21 +475,16 @@ end
 # =============================================================================
 
 const MASS_TYPES = (("consistent", MASS_CONSISTENT), ("consistent_no_rot", MASS_CONSISTENT_NO_ROTATION),
-                    ("lumped", MASS_LUMPED), ("lumped_no_rot", MASS_LUMPED_NO_ROTATION))
+                    ("lumped", MASS_LUMPED))
+# MASS_CONSISTENT_NO_ROTATION (Euler–Bernoulli) is for frames and trusses; shells throw (A-21).
+const SHELL_MASS_TYPES = (("consistent", MASS_CONSISTENT), ("lumped", MASS_LUMPED))
 
-"""Mass matrix for every type; modal for each type whose M is positive definite on the
-free DOFs. Asap's dense generalized eigensolve (Cholesky of M) throws PosDefException for
-a no-rotation mass on a model with free rotational DOFs, so those combinations are listed
-in `skip` and recorded as the string "skipped: M singular" (see README)."""
-function rec_modal_types!(d, m, n; skip = ())
-    for (name, t) in MASS_TYPES
+"""Mass matrix and modal result for every mass type in `types`."""
+function rec_modal_types!(d, m, n; types = MASS_TYPES)
+    for (name, t) in types
         md = sub!(sub!(d, "modal"), name)
         md["M"] = _mat(assemble_mass_matrix(m; type = t))
-        if name in skip
-            md["result"] = "skipped: M singular"
-        else
-            rec_modal!(md, solve!(m, :modal; n = n, mass_type = t), m)
-        end
+        rec_modal!(md, solve!(m, :modal; n = n, mass_type = t), m)
     end
     return d
 end
@@ -535,7 +530,7 @@ function snap_frame!(R)
     m2 = with_releases(m, Dict(6 => :freefixed, 16 => :fixedfree, 2 => :fixedfixed)).model
     solve!(m2)
     rec_model!(sub!(d, "with_releases"), m2)
-    rec_modal_types!(d, m, 6; skip = ("lumped_no_rot",))
+    rec_modal_types!(d, m, 6)
     return d
 end
 
@@ -549,16 +544,16 @@ function snap_portal!(R)
     d["geometric_stiffness_el"] = _f(geometric_stiffness(el))
     d["geometric_stiffness_el_P"] = _f(geometric_stiffness(el, -1.5e5))
     d["local_geometric_stiffness"] = _f(local_geometric_stiffness(3.5, -2.0e5))
-    rec_modal_types!(d, m, 8; skip = ("lumped_no_rot",))
+    rec_modal_types!(d, m, 8)
     for (name, t) in MASS_TYPES
         md = sub!(sub!(d, "modal"), name)
         md["local_mass_el1"] = _f(local_mass(el; type = t))
         md["global_mass_el1"] = _f(global_mass(el; type = t))
-        name == "lumped_no_rot" || (md["frequencies_api"] = _f(natural_frequencies(m; n_modes = 4, mass_type = t)))
+        md["frequencies_api"] = _f(natural_frequencies(m; n_modes = 4, mass_type = t))
     end
     md = sub!(d, "mode_shapes_api")
     md["consistent"] = _signfix(mode_shapes(m; n_modes = 3))
-    # every node's rotations restrained: all four mass types are positive definite
+    # every node's rotations restrained
     mr, gr = portal_model()
     for n in mr.nodes
         n.dof[4:6] .= false
@@ -655,8 +650,8 @@ function snap_shell!(R)
     harvest!(d, "bending_moments_pts", bending_moments(m; pts = [(1.3, 1.7), (3.2, 0.4)]))
     d["tris_at_point"] = collect(Int, map(e -> e.elementID, shell_tris_at_point(m, (1.3, 1.7))))
     d["tris_in_region"] = collect(Int, map(e -> e.elementID, shell_tris_in_region(m, [(0.5, 0.5), (2.5, 0.5), (2.5, 2.0), (0.5, 2.0)])))
-    rec_modal_types!(d, m, 6; skip = ("consistent_no_rot", "lumped_no_rot"))
-    for (name, t) in MASS_TYPES
+    rec_modal_types!(d, m, 6; types = SHELL_MASS_TYPES)
+    for (name, t) in SHELL_MASS_TYPES
         md = sub!(sub!(d, "modal"), name)
         md["local_mass_el1"] = _f(local_mass(m.elements[1]; type = t))
         md["global_mass_el1"] = _f(global_mass(m.elements[1]; type = t))
@@ -714,8 +709,8 @@ function snap_composite!(R)
     for p in 1:3, z in (:top, :middle, :bottom)
         harvest!(d, "ply_stresses_$(p)_$z", ply_stresses(el, m.u, p; z_position = z))
     end
-    rec_modal_types!(d, m, 4; skip = ("consistent_no_rot", "lumped_no_rot"))
-    for (name, t) in MASS_TYPES
+    rec_modal_types!(d, m, 4; types = SHELL_MASS_TYPES)
+    for (name, t) in SHELL_MASS_TYPES
         d["local_mass_el1_$name"] = _f(local_mass(m.elements[1]; type = t))
     end
     # geometric_stiffness(::CompositeShellTri3, model) goes through the same broken
@@ -734,7 +729,7 @@ function snap_mixed!(R)
     harvest!(d, "frame_disps", displacements(m, 0.25))
     harvest!(d, "InternalForces", InternalForces(m; increment = 0.3))
     harvest!(d, "Displacements", Displacements(m))
-    rec_modal_types!(d, m, 6; skip = ("consistent_no_rot", "lumped_no_rot"))
+    rec_modal_types!(d, m, 6; types = SHELL_MASS_TYPES)
     d["Kg"] = _mat(assemble_geometric_stiffness(m))
     rec_buckling!(sub!(d, "buckling"), solve!(m, :buckling; n = 4), m)
     mp, _ = mixed_model()

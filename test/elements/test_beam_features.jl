@@ -315,9 +315,10 @@ end
         @test size(M_consistent) == (18, 18)
         @test issymmetric(M_consistent)
         
-        # Lumped should be diagonal (except rotational)
-        M_lumped_no_rot = Asap.local_mass(shell; type=Asap.MASS_LUMPED_NO_ROTATION)
-        @test issymmetric(M_lumped_no_rot)
+        # MASS_CONSISTENT_NO_ROTATION (Euler–Bernoulli consistent mass) is for frames and
+        # trusses only: on a shell it would be zero on every rotation (A-21).
+        @test_throws ArgumentError Asap.local_mass(shell; type=Asap.MASS_CONSISTENT_NO_ROTATION)
+        @test_throws ArgumentError Asap.global_mass(shell; type=Asap.MASS_CONSISTENT_NO_ROTATION)
     end
     
     @testset "Shell Modal Analysis - Simply Supported Plate" begin

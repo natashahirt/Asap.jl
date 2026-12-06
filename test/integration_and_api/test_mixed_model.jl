@@ -278,6 +278,11 @@ end
         @test all(result.frequencies .> 0)
         
         @info "Mixed model modal" f1=result.frequencies[1]
+        
+        # MASS_CONSISTENT_NO_ROTATION is for frames and trusses only: the shell throws
+        # at mass assembly, before any eigensolve (A-21).
+        @test_throws ArgumentError assemble_mass_matrix(model; type=Asap.MASS_CONSISTENT_NO_ROTATION)
+        @test_throws ArgumentError modal_analysis(model; n_modes=4, mass_type=Asap.MASS_CONSISTENT_NO_ROTATION)
     end
     
 end
@@ -1208,6 +1213,7 @@ end
         # Modal analysis should still work
         result = modal_analysis(model; n_modes=3)
         @test result.n_modes >= 1
+        @test_throws ArgumentError modal_analysis(model; n_modes=3, mass_type=Asap.MASS_CONSISTENT_NO_ROTATION)
     end
     
     @testset "Empty shell elements in Model" begin

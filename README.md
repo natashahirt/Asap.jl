@@ -1132,7 +1132,7 @@ result = solve!(model, :modal; n=6, mass_type=MASS_LUMPED)
 result = modal!(model; n=10)
 ```
 
-Mass types: `MASS_CONSISTENT` (default), `MASS_LUMPED`, `MASS_CONSISTENT_NO_ROTATION`, `MASS_LUMPED_NO_ROTATION`
+Mass types: `MASS_CONSISTENT` (default), `MASS_LUMPED`, `MASS_CONSISTENT_NO_ROTATION` (Euler–Bernoulli consistent mass; frames and trusses only)
 
 ## Buckling Analysis
 
