@@ -102,7 +102,7 @@ end
     end
 
     @testset "sparse factorisation with dual entries (Julia stdlib, not Asap)" begin
-        # CHOLMOD (used by Asap `_get_factorization` and `condense_floor`) is
+        # CHOLMOD (used by Asap `factor_stiffness` and `condense_floor`) is
         # Float64/ComplexF64 only, so a dual stiffness cannot be factored; the supported
         # route reuses the Float64 factor (displacement_tangent/_adjoint).
         lap(n, p) = spdiagm(-1 => fill(-1.0, n - 1), 0 => fill(2.0, n), 1 => fill(-1.0, n - 1)) +

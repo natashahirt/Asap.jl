@@ -29,19 +29,23 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "element and call; mixed release types make some dispatch inherent, but it needs a function barrier)."),
     # A-8 piece 1a: the factor is a `StiffnessFactor` whose `factor` field is a concrete
     # two-member Union, so the abstract-factorisation findings are gone (solve!, tangent,
-    # adjoint, and `_get_factorization`'s `cholesky!` narrowing). `factor_stiffness` adds two
+    # adjoint, and the slot refactor's `cholesky!` narrowing). `factor_stiffness` adds two
     # function barriers over `Model`'s abstract element vectors, once per factorisation.
-    "factorize!(Model)"              => (4, 0, "`Model.frame_elements::Vector{<:FrameElement}` " *
+    # A-8 piece 1c: the old factorisation-cache targets were deleted with their functions;
+    # they are `factor_stiffness(Model)` (a fresh factor) and `_writer_factor!(Model)` (the
+    # slot).
+    "factor_stiffness(Model)"        => (3, 0, "`Model.frame_elements::Vector{<:FrameElement}` " *
         "and `Model.shell_elements::Vector{<:ShellElement}` (src/Model/model/mixed_model.jl:27-28) " *
-        "are abstract, so factor_stiffness reaches them through two function barriers, one call " *
-        "each per factorisation: the geometry check `_check_geometry(frames, shells)` " *
-        "(src/Model/analysis/linear_solve.jl) and `_exclude_shells` (the exclude_shells variant)." *
-        " A-8 piece 1b fix 5 (user decision 5 Dec 2026: the factor records every frame " *
-        "element's section and eccentricity) adds two more barriers over " *
-        "`frame_elements`, one dynamic call each: `_fill_frame_record!` (record) and " *
-        "`_frame_record_mismatch` (check), src/Model/analysis/linear_solve.jl."),
-    "_get_factorization(Model)"      => (4, 0, "As factorize!(Model): the four function barriers " *
-        "over Model's abstract element vectors, once per factorisation or check."),
+        "are abstract, so factor_stiffness reaches them through function barriers, one call " *
+        "each per factorisation: the geometry check `_check_geometry(frames, shells)`, " *
+        "`_exclude_shells` (the exclude_shells variant) and the frame record " *
+        "`_fill_frame_record!` (A-8 piece 1b fix 5, user decision 5 Dec 2026), all in " *
+        "src/Model/analysis/linear_solve.jl. A-8 piece 1c: 3, not the 4 of the deleted " *
+        "slot-filling target, whose refill also reached the record check " *
+        "`_frame_record_mismatch`; a fresh factor records and never compares."),
+    "_writer_factor!(Model)"         => (4, 0, "The three barriers of factor_stiffness(Model) and " *
+        "the record-check barrier `_frame_record_mismatch` (src/Model/analysis/linear_solve.jl) " *
+        "when the slot's factor is reused, once per call."),
     "solve!(Model)"                  => (44, 1, "Abstract model fields reached from process!: the " *
         "abstract load vector (src/Model/preprocessing/load_assembly.jl; A-7 step 3 removed 2), " *
         "parametric topology (src/Model/parametricprocessing.jl:197-342), ids " *
@@ -49,17 +53,35 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "(src/Model/preprocessing/dof_indexing.jl:93), assembly over abstract element vectors " *
         "(src/Model/preprocessing/stiffness_assembly.jl:83-106), post-processing " *
         "(src/Model/postprocessing.jl:185-188) and the two function barriers of factor_stiffness " *
-        "(see factorize!(Model)), and the two frame-record barriers of A-8 piece 1b fix 5 " *
-        "(see factorize!(Model)). report_call: `Element` inner constructor " *
+        "(see factor_stiffness(Model)), and the two frame-record barriers of A-8 piece 1b fix 5 " *
+        "(see factor_stiffness(Model) and _writer_factor!(Model)). report_call: `Element` inner constructor " *
         "converts an `id` that may be `nothing` to Symbol (src/Elements/elements.jl:97)."),
-    "displacement_tangent"           => (16, 0, "A-3 load records: one dispatch per load in the " *
+    "displacement_tangent"           => (17, 0, "A-3 load records: one dispatch per load in the " *
         "staleness check (by design, per load not per DOF). Loads and elements gathered into abstract " *
         "vectors (src/Model/analysis/sensitivity.jl:592,636-649), `_elem_nodes` and " *
         "`_dK_u_element` on `AbstractElement` (sensitivity.jl:219-224,608,613). Per touched element, " *
         "not per DOF. A-7 step 2 made `Node.position` an `NTuple{3,Float64}` (4 findings gone); A-8 " *
-        "piece 1a typed the held factor (`StiffnessFactor.factor`, 5 findings gone)."),
-    "displacement_adjoint"           => (16, 0, "As displacement_tangent (A-8 piece 1a: 6 " *
-        "abstract-factorisation findings gone, the back-substitution included)."),
+        "piece 1a typed the held factor (`StiffnessFactor.factor`, 5 findings gone). A-8 piece " *
+        "1c (+1, 16 to 17): the caller's factor is checked at use (`_check_consumer_factor`), " *
+        "whose frame-record check reaches `Model.frame_elements` through the barrier " *
+        "`_frame_record_mismatch` (src/Model/analysis/linear_solve.jl), once per call; the " *
+        "record check at every point of use is the user decision of 5 Dec 2026."),
+    "displacement_adjoint"           => (17, 0, "As displacement_tangent (A-8 piece 1a: 6 " *
+        "abstract-factorisation findings gone, the back-substitution included; A-8 piece 1c: " *
+        "+1, the record-check barrier `_frame_record_mismatch`, once per call)."),
+    # A-8 piece 1c: the factor's consumers on an explicit factor (new targets).
+    "drift_participation(f, v)"      => (2, 0, "Two function barriers over " *
+        "`Model.frame_elements::Vector{<:FrameElement}`, once per call: the record check " *
+        "`_frame_record_mismatch` (src/Model/analysis/linear_solve.jl) and the participation " *
+        "loop `_participation!` (src/Model/analysis/drift_participation.jl)."),
+    "drift_participation(f, V)"      => (2, 0, "As drift_participation(f, v)."),
+    "linear_response(f)"             => (1, 0, "The record-check barrier `_frame_record_mismatch`, " *
+        "once per call (src/Model/analysis/linear_solve.jl)."),
+    "solve_condensed"                => (3, 0, "The record-check barrier `_frame_record_mismatch` " *
+        "on the internal factor, once per call; and `create_F` " *
+        "(src/Model/preprocessing/load_vector_creation.jl), one `populate_load!` dispatch per " *
+        "load over the abstract load vector (by design, as `populate_loads!`; `create_F` is " *
+        "deleted in A-8 piece 3)."),
     # A-8 piece 1b: the pure path. A basis column is a vector of abstract loads, so the
     # basis check and the load kernel are dispatched once per load (by design, as in
     # `populate_loads!`; src/Model/analysis/linear_solve.jl, `load_matrix`).
@@ -109,6 +131,7 @@ const RELEASES = (FixedFixed => :fixedfixed, FixedFree => :fixedfree, FreeFixed 
                   FreeFree => :freefree, Asap.Joist => :joist)
 const ELS = Dict(T => _one_element(r) for (T, r) in RELEASES)
 const FM = _portal()
+const FMF = factor_stiffness(FM)
 const SEEDS = [ParameterSeed(frames = [FM.frame_elements[1] => (; E = 1.0)])]
 const DJDU = ones(FM.nDOFs)
 const PGRID, PSHELLS = _plate(4)
@@ -128,15 +151,19 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
     "R!(ShellTri3)"               => (Asap.R!, (ShellTri3,)),
     "process!(ShellTri3)"         => (process!, (ShellTri3,)),
     "process_elements!(Model)"    => (Asap.process_elements!, (Model,)),
-    "factorize!(Model)"           => (factorize!, (Model,)),
-    "_get_factorization(Model)"   => (Asap._get_factorization, (Model,)),
+    "factor_stiffness(Model)"     => (factor_stiffness, (Model,)),
+    "_writer_factor!(Model)"      => (Asap._writer_factor!, (Model,)),
     "solve!(Model)"               => (solve!, (Model,)),
     "load_matrix(Model)"          => (load_matrix, (Model, StiffnessFactor, Vector{Vector{Asap.AbstractLoad}})),
     "solve(StiffnessFactor)"      => (solve, (StiffnessFactor, Matrix{Float64})),
     "full_displacements"          => (full_displacements, (StiffnessFactor, Matrix{Float64})),
     "condense_floor"              => (condense_floor, (Vector{ShellTri3}, Vector{Node})),
-    "displacement_tangent"        => (displacement_tangent, (Model, Vector{ParameterSeed})),
-    "displacement_adjoint"        => (displacement_adjoint, (Model, Vector{Float64}, Vector{ParameterSeed})),
+    "displacement_tangent"        => (displacement_tangent, (Model, StiffnessFactor, Vector{Float64}, Vector{ParameterSeed})),
+    "displacement_adjoint"        => (displacement_adjoint, (Model, StiffnessFactor, Vector{Float64}, Vector{Float64}, Vector{ParameterSeed})),
+    "drift_participation(f, v)"   => (drift_participation, (Model, StiffnessFactor, Vector{Float64}, Vector{Float64})),
+    "drift_participation(f, V)"   => (drift_participation, (Model, StiffnessFactor, Vector{Float64}, Matrix{Float64})),
+    "linear_response(f)"          => (linear_response, (Model, StiffnessFactor, Vector{Float64})),
+    "solve_condensed"             => (solve_condensed, (RigidLinkCondensation, Model, Vector{Vector{Asap.AbstractLoad}})),
     # generic (number-type) kernels at Float64
     ["_frame_K_global($(nameof(T)))" => (Asap._frame_K_global,
         (typeof(ELS[T]), Vector{Float64}, Vector{Float64}, ntuple(_ -> Float64, 8)...)) for (T, _) in RELEASES]...,
@@ -172,7 +199,9 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
         @inferred Asap._shell_membrane_A(0.2, 3e10, 0.2)
         @inferred Asap.global_K!(S1)
         @inferred condense_floor(FSHELLS, RETAINED)
-        @inferred displacement_tangent(FM, SEEDS)
-        @inferred displacement_adjoint(FM, DJDU, SEEDS)
+        @inferred displacement_tangent(FM, FMF, FM.u, SEEDS)
+        @inferred displacement_adjoint(FM, FMF, FM.u, DJDU, SEEDS)
+        @inferred drift_participation(FM, FMF, FM.u, DJDU)
+        @inferred linear_response(FM, FMF, DJDU)
     end
 end

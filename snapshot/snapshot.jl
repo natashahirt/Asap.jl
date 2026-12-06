@@ -808,6 +808,16 @@ _seed_load_u(l) = l isa NodeForce || l isa PointLoad ? u"N" : l isa NodeMoment ?
     l isa LineLoad ? u"N/m" : l isa GravityLoad ? u"m/s^2" : u"Pa"
 _seed_q(v, U) = v isa Number ? v * U : map(x -> x * U, v)
 _seed_nt(nt, units) = NamedTuple{keys(nt)}(Tuple(nt[k] * units[k] for k in keys(nt)))
+# Sensitivities of a solved model: from A-8 piece 1c they take the factor and `u`
+# explicitly (a fresh `factor_stiffness`, which factors the same matrix as the one
+# `solve!` left in the model); before, they read the model's own.
+_tangent(m, seeds) = isdefined(Asap, :factor_stiffness) &&
+    hasmethod(displacement_tangent, Tuple{typeof(m), Asap.StiffnessFactor, Vector{Float64}, typeof(seeds)}) ?
+    displacement_tangent(m, factor_stiffness(m), m.u, seeds) : displacement_tangent(m, seeds)
+_adjoint(m, dJ, seeds) = isdefined(Asap, :factor_stiffness) &&
+    hasmethod(displacement_adjoint, Tuple{typeof(m), Asap.StiffnessFactor, Vector{Float64}, typeof(dJ), typeof(seeds)}) ?
+    displacement_adjoint(m, factor_stiffness(m), m.u, dJ, seeds) : displacement_adjoint(m, dJ, seeds)
+
 function _seed(; nodes = (), frames = (), shells = (), loads = (), factor = 0.0)
     isdefined(Asap, :_si_number) &&
         return ParameterSeed(; nodes = nodes, frames = frames, shells = shells, loads = loads, factor = factor)
@@ -949,9 +959,9 @@ function snap_sensitivity!(R)
         _seed(loads = [L[1] => ustrip.(u"N/m", [0.0, 1.0, 0.0]u"lbf/ft"), L[2] => ustrip(u"m/s^2", 1.0u"ft/s^2"), L[3] => ustrip.(u"N", [1.0, 0.0, 0.0]u"lbf"),
                                L[4] => ustrip(u"Pa", 1.0u"lbf/ft^2"), L[end - 2] => ustrip.(u"N*m", [0.0, 0.0, 1.0]u"lbf*ft")]),
     ]
-    d["frame_tangent"] = _f(displacement_tangent(m, seeds))
+    d["frame_tangent"] = _f(_tangent(m, seeds))
     dJ = [sin(0.37k) for k in 1:m.nDOFs]
-    d["frame_adjoint"] = _f(displacement_adjoint(m, dJ, seeds))
+    d["frame_adjoint"] = _f(_adjoint(m, dJ, seeds))
     # (2) mixed model: shell thickness/E, frame, node, area-load and selfweight seeds
     mm, (g, bases, cols, bms, shells, loads) = mixed_model()
     solve!(mm)
@@ -965,9 +975,9 @@ function snap_sensitivity!(R)
                                loads[7] => [1.0, 1.0, 0.0], loads[8] => [0.0, 0.0, 1.0]]),
         _seed(loads = [loads[4] => 1.0, loads[5] => [0.0, 0.0, 1.0], loads[6] => 1.0]),
     ]
-    d["mixed_tangent"] = _f(displacement_tangent(mm, seeds2))
+    d["mixed_tangent"] = _f(_tangent(mm, seeds2))
     dJ2 = [cos(0.21k) for k in 1:mm.nDOFs]
-    d["mixed_adjoint"] = _f(displacement_adjoint(mm, dJ2, seeds2))
+    d["mixed_adjoint"] = _f(_adjoint(mm, dJ2, seeds2))
     # (3) shell model
     sm, sg = shell_model()
     solve!(sm)
@@ -981,8 +991,8 @@ function snap_sensitivity!(R)
                       loads = [sm.loads[1] => ustrip(u"Pa", 1.0u"lbf/ft^2"), sm.loads[5] => ustrip.(u"N*m", [1.0, 0.0, 0.0]u"lbf*ft")]),
         _seed(nodes = [sg[2, 3] => (ustrip(u"m", 1.0u"ft"), ustrip(u"m", 0.0u"ft"), ustrip(u"m", 1.0u"inch"))]),
     ]
-    d["shell_tangent"] = _f(displacement_tangent(sm, seeds3))
-    d["shell_adjoint"] = _f(displacement_adjoint(sm, [1.0 / k for k in 1:sm.nDOFs], seeds3))
+    d["shell_tangent"] = _f(_tangent(sm, seeds3))
+    d["shell_adjoint"] = _f(_adjoint(sm, [1.0 / k for k in 1:sm.nDOFs], seeds3))
     return d
 end
 

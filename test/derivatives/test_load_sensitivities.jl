@@ -44,9 +44,9 @@ function _ls_fd(u_at, v0)
 end
 
 function _ls_check(model, seeds, u_at, p0)
-    du = displacement_tangent(model, seeds)
+    du = displacement_tangent(model, factor_stiffness(model), model.u, seeds)
     c = randn(Xoshiro(20261203), model.nDOFs)
-    g = displacement_adjoint(model, c, seeds)
+    g = displacement_adjoint(model, factor_stiffness(model), model.u, c, seeds)
     for j in eachindex(seeds)
         @test maximum(abs, du[:, j]) > 0
         ref, converged = _ls_fd(v -> u_at(j, v), p0[j])
@@ -193,7 +193,7 @@ end
         _ls_check(h.model, [ParameterSeed(loads = [h.area => 1.0])],
                   (j, v) -> _ls_trib(v).model.u, (4000.0,))
         # The structure is linear in the pressure: du/dq = u/q.
-        du = displacement_tangent(h.model, [ParameterSeed(loads = [h.area => 1.0])])
+        du = displacement_tangent(h.model, factor_stiffness(h.model), h.model.u, [ParameterSeed(loads = [h.area => 1.0])])
         @test isapprox(du[:, 1], h.model.u ./ 4000.0; rtol = 1e-12)
     end
 
@@ -204,7 +204,7 @@ end
         @test isapprox(r.model.u[r.n2.globalID[3]], -5 * w0 * L0^4 / (384 * _LS_E * I0); rtol = _LS_CF_RTOL)
         span = ParameterSeed(nodes = [r.n2 => (0.5, 0.0, 0.0), r.n3 => (1.0, 0.0, 0.0)])
         # LineLoad (w per unit length, fixed): dδ/dL = 20 w L³ / (384 E I).
-        du = displacement_tangent(r.model, [span])
+        du = displacement_tangent(r.model, factor_stiffness(r.model), r.model.u, [span])
         @test isapprox(du[r.n2.globalID[3], 1], -20 * w0 * L0^3 / (384 * _LS_E * I0); rtol = _LS_CF_RTOL)
 
         # Self-weight, w = ρ g A.
@@ -220,13 +220,13 @@ end
         #   dδ/dA = ∂δ/∂w · ρ g + ∂δ/∂I · dI/dA = δ/A − (δ/I)(2I/A) = −δ/A.
         # Seeded as dA/dp = 1 m², dI/dp = (2I/A)·1 m².
         Afamily = ParameterSeed(frames = [e => (; A = 1.0, Ix = (2 * I0 / A0)) for e in (r.e1, r.e2)])
-        du = displacement_tangent(r.model, [span, Aonly, Afamily])
+        du = displacement_tangent(r.model, factor_stiffness(r.model), r.model.u, [span, Aonly, Afamily])
         k = r.n2.globalID[3]
         @test isapprox(du[k, 1], -20 * wsw * L0^3 / (384 * _LS_E * I0); rtol = _LS_CF_RTOL)
         @test isapprox(du[k, 2], -δ / A0; rtol = _LS_CF_RTOL)
         @test isapprox(du[k, 3], δ / A0; rtol = _LS_CF_RTOL)
         # Gravity factor: dδ/dg = δ/g.
-        dug = displacement_tangent(r.model, [ParameterSeed(loads = [ld => 1.0 for ld in r.model.loads][1:1]),
+        dug = displacement_tangent(r.model, factor_stiffness(r.model), r.model.u, [ParameterSeed(loads = [ld => 1.0 for ld in r.model.loads][1:1]),
                                              ParameterSeed(loads = [ld => 1.0 for ld in r.model.loads])])
         @test isapprox(dug[k, 2], -δ / _LS_G; rtol = _LS_CF_RTOL)
         @test isapprox(dug[k, 1], dug[k, 2] / 2; rtol = 1e-12)          # symmetric halves
@@ -258,7 +258,7 @@ end
         solve!(m)
         assert_equilibrium(m)
         m1 = Model([n1, n2], [el], Asap.AbstractLoad[nf, nf]); solve!(m1); assert_equilibrium(m1)    # NodeForce part alone
-        du = displacement_tangent(m, [ParameterSeed(loads = [ll => (0.0, 0.0, 1.0)]),
+        du = displacement_tangent(m, factor_stiffness(m), m.u, [ParameterSeed(loads = [ll => (0.0, 0.0, 1.0)]),
                                       ParameterSeed(loads = [nf => (1.0, 0.0, 0.0)])])
         solve!(m)
         assert_equilibrium(m)
@@ -271,10 +271,11 @@ end
         # element is touched, so the stiffness check cannot fire): the load's nodal
         # forces at the current node positions differ from those assembled.
         h = _ls_frame(_LS_FRAME_P0)
+        f = factor_stiffness(h.model)                  # the factor of the solved state
         t2 = h.top[2]
         t2.position = t2.position .+ (0.0, 0.0, 0.05)  # m
         err = try
-            displacement_tangent(h.model, [ParameterSeed(loads = [h.loads[1] => (0.0, 0.0, 1.0)])]); nothing
+            displacement_tangent(h.model, f, h.model.u, [ParameterSeed(loads = [h.loads[1] => (0.0, 0.0, 1.0)])]); nothing
         catch e
             e
         end
@@ -283,7 +284,7 @@ end
         h = _ls_frame(_LS_FRAME_P0)
         h.loads[1].value = [0.0, 200.0, -1600.0]
         err = try
-            displacement_tangent(h.model, [ParameterSeed(frames = [h.beam1 => (; E = 1.0)])]); nothing
+            displacement_tangent(h.model, factor_stiffness(h.model), h.model.u, [ParameterSeed(frames = [h.beam1 => (; E = 1.0)])]); nothing
         catch e
             e
         end
@@ -291,11 +292,11 @@ end
         # (3) A nodal force and a shell pressure changed after solve!.
         h = _ls_frame(_LS_FRAME_P0)
         h.loads[7].value = [900.0, 0.0, 0.0]
-        @test_throws ArgumentError displacement_tangent(h.model, [ParameterSeed(frames = [h.beam1 => (; E = 1.0)])])
+        @test_throws ArgumentError displacement_tangent(h.model, factor_stiffness(h.model), h.model.u, [ParameterSeed(frames = [h.beam1 => (; E = 1.0)])])
         s = _ls_strip(_LS_SHELL_P0)
         s.area.pressure = 5100.0
         err = try
-            displacement_adjoint(s.model, ones(s.model.nDOFs), [ParameterSeed(shells = [s.shells[1] => (; E = 1.0)])]); nothing
+            displacement_adjoint(s.model, factor_stiffness(s.model), s.model.u, ones(s.model.nDOFs), [ParameterSeed(shells = [s.shells[1] => (; E = 1.0)])]); nothing
         catch e
             e
         end
@@ -308,7 +309,7 @@ end
         end
         process!(s.model); solve!(s.model); assert_equilibrium(s.model)
         err = try
-            displacement_tangent(s.model, [ParameterSeed(shells = [sh => (; thickness = 1.0) for sh in s.shells])]); nothing
+            displacement_tangent(s.model, factor_stiffness(s.model), s.model.u, [ParameterSeed(shells = [sh => (; thickness = 1.0) for sh in s.shells])]); nothing
         catch e
             e
         end
@@ -318,13 +319,13 @@ end
         s2 = _ls_strip(_LS_SHELL_P0)
         s2.model.loads[2].pressure = 1.2 * s2.model.loads[2].pressure
         process!(s2.model); solve!(s2.model); assert_equilibrium(s2.model)
-        @test_throws ArgumentError displacement_tangent(s2.model,
+        @test_throws ArgumentError displacement_tangent(s2.model, factor_stiffness(s2.model), s2.model.u,
             [ParameterSeed(shells = [sh => (; thickness = 1.0) for sh in s2.shells])])
         # Rebuilt with SelfWeight at the new thickness it is supported again.
         loads = s.model.loads
         loads[2] = SelfWeight(s.shells)
         process!(s.model); solve!(s.model); assert_equilibrium(s.model)
-        @test displacement_tangent(s.model, [ParameterSeed(shells = [sh => (; thickness = 1.0) for sh in s.shells])]) isa Matrix{Float64}
+        @test displacement_tangent(s.model, factor_stiffness(s.model), s.model.u, [ParameterSeed(shells = [sh => (; thickness = 1.0) for sh in s.shells])]) isa Matrix{Float64}
     end
 
     @testset "stale models: exact load records and the solved generation" begin
@@ -348,13 +349,13 @@ end
         h.ll.value = [0.0, 0.0, -5000.0]
         process!(h.m); solve!(h.m); assert_equilibrium(h.m)
         h.ll.value = [2.718281828459045 * 1024.0, 0.0, -6024.0]
-        err = thrown(() -> displacement_tangent(h.m, Eseed(h)))
+        err = thrown(() -> displacement_tangent(h.m, factor_stiffness(h.m), h.m.u, Eseed(h)))
         @test err isa ArgumentError && occursin("LineLoad", err.msg)
         # (2) The load moved to another element of the same length.
         h = cols()
         @test h.c1.length == h.c2.length
         h.ll.element = h.c2
-        err = thrown(() -> displacement_tangent(h.m, Eseed(h)))
+        err = thrown(() -> displacement_tangent(h.m, factor_stiffness(h.m), h.m.u, Eseed(h)))
         @test err isa ArgumentError && occursin("LineLoad", err.msg)
         # (3) AreaLoad shells replaced by shells of equal areas on other DOFs.
         s = _ls_strip(_LS_SHELL_P0)
@@ -364,26 +365,26 @@ end
         assert_equilibrium(ms)
         @test [sh.area for sh in s.shells[3:4]] == [sh.area for sh in s.shells[1:2]]
         al.shells = s.shells[3:4]
-        err = thrown(() -> displacement_tangent(ms, [ParameterSeed(shells = [s.shells[1] => (; E = 1.0)])]))
+        err = thrown(() -> displacement_tangent(ms, factor_stiffness(ms), ms.u, [ParameterSeed(shells = [s.shells[1] => (; E = 1.0)])]))
         @test err isa ArgumentError && occursin("AreaLoad", err.msg)
         # (4) update!(loads_only = true) re-populates P but does not solve: u is from the
         # old loads, so the derivative must throw until solve!.
         h = cols()
         h.ll.value = [-9000.0, 0.0, 0.0]
         update!(h.m; loads_only = true)
-        err = thrown(() -> displacement_tangent(h.m, Eseed(h)))
+        err = thrown(() -> displacement_tangent(h.m, factor_stiffness(h.m), h.m.u, Eseed(h)))
         @test err isa ArgumentError && occursin("model.u", err.msg)
-        @test_throws ArgumentError displacement_adjoint(h.m, ones(h.m.nDOFs), Eseed(h))
+        @test_throws ArgumentError displacement_adjoint(h.m, factor_stiffness(h.m), h.m.u, ones(h.m.nDOFs), Eseed(h))
         solve!(h.m)
         assert_equilibrium(h.m)
-        @test displacement_tangent(h.m, Eseed(h)) isa Matrix{Float64}
+        @test displacement_tangent(h.m, factor_stiffness(h.m), h.m.u, Eseed(h)) isa Matrix{Float64}
         # (5) Each linear path that writes u marks it current: solve!, solve! with
         # reprocess, solve! with a new load set, and update! followed by solve!. Each
         # derivative then matches a freshly built and solved model.
         ref = cols()
         ref.ll.value = [-9000.0, 0.0, 0.0]
         process!(ref.m); solve!(ref.m); assert_equilibrium(ref.m)
-        dref = displacement_tangent(ref.m, Eseed(ref))
+        dref = displacement_tangent(ref.m, factor_stiffness(ref.m), ref.m.u, Eseed(ref))
         for path in (m -> solve!(m; reprocess = true),
                      m -> (update!(m; loads_only = true); solve!(m)),
                      m -> solve!(m, Asap.AbstractLoad[m.loads...]))
@@ -391,15 +392,15 @@ end
             h.ll.value = [-9000.0, 0.0, 0.0]
             path(h.m)
             assert_equilibrium(h.m)
-            @test isapprox(displacement_tangent(h.m, Eseed(h)), dref; rtol = 1e-12)
+            @test isapprox(displacement_tangent(h.m, factor_stiffness(h.m), h.m.u, Eseed(h)), dref; rtol = 1e-12)
         end
         s = _ls_strip(_LS_SHELL_P0)
         s.area.pressure = 5200.0
         update!(s.model; loads_only = true)
-        @test_throws ArgumentError displacement_tangent(s.model, [ParameterSeed(shells = [s.shells[1] => (; E = 1.0)])])
+        @test_throws ArgumentError displacement_tangent(s.model, factor_stiffness(s.model), s.model.u, [ParameterSeed(shells = [s.shells[1] => (; E = 1.0)])])
         solve!(s.model)
         assert_equilibrium(s.model)
-        @test displacement_tangent(s.model, [ParameterSeed(shells = [s.shells[1] => (; E = 1.0)])]) isa Matrix{Float64}
+        @test displacement_tangent(s.model, factor_stiffness(s.model), s.model.u, [ParameterSeed(shells = [s.shells[1] => (; E = 1.0)])]) isa Matrix{Float64}
     end
 
     @testset "budget: the stored-load check is allocation-free and O(loads)" begin
@@ -441,7 +442,7 @@ end
         solve!(mb)
         assert_equilibrium(mb)
         err = try
-            displacement_tangent(mb, [ParameterSeed(shells = [sh => (; thickness = 1.0) for sh in hb.model.shell_elements])]); nothing
+            displacement_tangent(mb, factor_stiffness(mb), mb.u, [ParameterSeed(shells = [sh => (; thickness = 1.0) for sh in hb.model.shell_elements])]); nothing
         catch e
             e
         end
@@ -449,17 +450,17 @@ end
         # AreaLoad distributed to beams under a coordinate seed (tributary split).
         h = _ls_trib(4000.0)
         err = try
-            displacement_tangent(h.model, [ParameterSeed(nodes = [h.mid => (0.1, 0.0, 0.0)])]); nothing
+            displacement_tangent(h.model, factor_stiffness(h.model), h.model.u, [ParameterSeed(nodes = [h.mid => (0.1, 0.0, 0.0)])]); nothing
         catch e
             e
         end
         @test err isa ArgumentError && occursin("AreaLoad", err.msg)
-        @test_throws ArgumentError displacement_tangent(h.model,
+        @test_throws ArgumentError displacement_tangent(h.model, factor_stiffness(h.model), h.model.u,
             [ParameterSeed(nodes = [h.corners[2] => (0.0, 0.0, 1.0)])])      # a beam end
         # SelfWeight under a non-uniform thickness seed.
         s = _ls_strip(_LS_SHELL_P0)
         err = try
-            displacement_tangent(s.model, [ParameterSeed(shells = [s.shells[1] => (; thickness = 1.0)])]); nothing
+            displacement_tangent(s.model, factor_stiffness(s.model), s.model.u, [ParameterSeed(shells = [s.shells[1] => (; thickness = 1.0)])]); nothing
         catch e
             e
         end
@@ -468,13 +469,13 @@ end
         m2 = ShellModel(s.model.nodes, s.shells, Asap.AbstractLoad[s.area])
         solve!(m2)
         assert_equilibrium(m2)
-        @test displacement_tangent(m2, [ParameterSeed(shells = [s.shells[1] => (; thickness = 1.0)])]) isa Matrix{Float64}
+        @test displacement_tangent(m2, factor_stiffness(m2), m2.u, [ParameterSeed(shells = [s.shells[1] => (; thickness = 1.0)])]) isa Matrix{Float64}
         # Magnitude seed on a zero-pressure tributary load.
         h0 = _ls_frame(_LS_FRAME_P0)
         h0.loads[4].pressure = 0.0
         process!(h0.model); solve!(h0.model); assert_equilibrium(h0.model)
         err = try
-            displacement_tangent(h0.model, [ParameterSeed(loads = [h0.loads[4] => 1.0])]); nothing
+            displacement_tangent(h0.model, factor_stiffness(h0.model), h0.model.u, [ParameterSeed(loads = [h0.loads[4] => 1.0])]); nothing
         catch e
             e
         end
@@ -482,7 +483,7 @@ end
         # A load that is not in the model; a Quantity seed (refused: seeds are plain SI,
         # A-7 step 3); wrong arity.
         stray = LineLoad(h0.beam1, [0.0, 0.0, -1.0]u"N/m")
-        @test_throws ArgumentError displacement_tangent(h0.model, [ParameterSeed(loads = [stray => (0.0, 0.0, 1.0)])])
+        @test_throws ArgumentError displacement_tangent(h0.model, factor_stiffness(h0.model), h0.model.u, [ParameterSeed(loads = [stray => (0.0, 0.0, 1.0)])])
         @test_throws ArgumentError ParameterSeed(loads = [h0.loads[1] => (0.0, 0.0, 1.0) .* u"N"])   # a Quantity is refused
         @test_throws ArgumentError ParameterSeed(loads = [h0.loads[1] => 1.0u"N/m"])
         @test_throws ArgumentError ParameterSeed(loads = [h0.loads[2] => 1.0u"m/s^2"])   # SI numbers only
@@ -490,6 +491,6 @@ end
         # Changing a section after solving: the stored stiffness is stale.
         h1 = _ls_frame(_LS_FRAME_P0)
         h1.beam1.section = Section(0.013u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4", 7850.0u"kg/m^3")
-        @test_throws ArgumentError displacement_tangent(h1.model, [ParameterSeed(frames = [h1.beam1 => (; A = 1.0)])])
+        @test_throws ArgumentError displacement_tangent(h1.model, factor_stiffness(h1.model), h1.model.u, [ParameterSeed(frames = [h1.beam1 => (; A = 1.0)])])
     end
 end

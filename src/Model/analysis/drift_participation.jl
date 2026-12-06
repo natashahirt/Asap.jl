@@ -5,8 +5,8 @@
 # For a solved model, a lateral displacement functional δ = vᵀu_r (the drift at
 # a DOF, an inter-story drift, or any linear combination of DOFs selected by the
 # virtual-load vector `v`) decomposes into per-element contributions by the
-# unit-load theorem. Apply the virtual load `v`; reusing the cached stiffness
-# factorization (`v` is just one more right-hand side — no refactorization), the
+# unit-load theorem. Apply the virtual load `v`; on the stiffness factor the caller
+# holds (`v` is just one more right-hand side — no refactorization), the
 # virtual displacement field u_v gives each frame element's participation
 #
 #     c_e = u_{v,e}ᵀ K_e u_{r,e}           (K_e the element's GCS stiffness)
@@ -37,10 +37,15 @@
 #                                    back-substitution (per-story multi-λ sizing).
 #
 # Rigid-link (rigid-diaphragm) models are solved in the reduced master/slave
-# space: the virtual load is mapped through Gᵀ, solved on the cached *reduced*
-# factor, and the virtual field recovered through G — the same condensation
-# `solve!(model, links)` uses — so the diaphragm-master story DOFs participate
-# correctly. Pass the model's `links` for this path.
+# space: on a factor that ties slaves (`factor_stiffness(model; links)`), the virtual
+# load is mapped through Gᵀ, solved on the reduced factor, and the virtual field
+# recovered through G — the same condensation `solve!(model, links)` uses — so the
+# diaphragm-master story DOFs participate correctly.
+#
+# The core methods here take the factor (and the real displacement `u`) explicitly
+# (docs/solve_plan.md §5.1, A-8 piece 1c). The keyword forms `(model, …; links)`, which
+# use the writer's factor slot and `model.u`, are legacy adapters in legacy_writer.jl
+# (register L-3).
 #
 # References: Maxwell–Mohr unit-load theorem; Baker (1990), energy-based design
 # of lateral systems; Chan, Grierson & Sherbourne (1995), optimality criteria
@@ -89,224 +94,142 @@ _participation_elements(model::FrameModel) = model.elements
 _participation_elements(model::TrussModel) = model.elements
 _participation_elements(model::Model)      = model.frame_elements
 
-"""Rigid-link reduction `(G, retained_free, links)` for `links`, or `nothing` when
-the links tie no DOFs (the unreduced factor is then the right one)."""
-function _participation_reduction(model::AbstractModel,
-                                  links::Union{Nothing, AbstractVector})
-    (links === nothing || isempty(links)) && return nothing
-    G, dependent = _build_rigidlink_reduction(model, links)
-    isempty(dependent) && return nothing
-    retained_free = setdiff(model.freeDOFs, dependent)
-    return (G = G, retained_free = retained_free, links = links)
+"""
+    _virtual_fields(f, V) -> Matrix
+
+Displacement fields (full `nDOFs × k`, m or rad per unit load) for the load columns of
+`V` (full `nDOFs × k`) on the factor `f`, by one multi-RHS back-substitution: the columns
+restricted to the solve DOFs, `V[f.dofs, :]`, or reduced through the rigid-link map,
+`(Gᵀ V)[f.dofs, :]`, when `f` ties slaves; then padded and mapped back through `G`
+([`full_displacements`](@ref); Bathe §4.4).
+"""
+function _virtual_fields(f::StiffnessFactor, V::Matrix{Float64})
+    G = f.G
+    F = G === nothing ? V[f.dofs, :] : Matrix((transpose(G) * V)[f.dofs, :])
+    return full_displacements(f, solve(f, F))
 end
 
 """
-    _virtual_fields(model, V, reduction) -> Matrix
+    _participation(model, f, u, V, δ) -> (ids, c, nonframe)
 
-Virtual displacement fields (full `nDOFs × k`) for the virtual-load columns of
-`V` (full `nDOFs × k`), solved on the model's factor (`_writer_factor!`). `reduction`
-is the rigid-link `(G, retained_free, links)` or `nothing` for the unreduced system. One
-multi-RHS back-substitution covers every column.
+Per-element participation `c[e, k] = u_{v,e}(k)ᵀ K_e u_{e}` for every virtual field
+(column `k`, solved on `f`) and the non-frame remainder `δ[k] − Σ_e c[e, k]`.
 """
-function _virtual_fields(model::AbstractModel, V::AbstractMatrix,
-                         reduction::Union{Nothing, NamedTuple})
-    uv = zeros(model.nDOFs, size(V, 2))
-    if reduction === nothing
-        idx = model.freeDOFs
-        fact = _get_factorization(model)
-        Uv = fact \ Matrix(V[idx, :])
-        uv[idx, :] = Uv
-    else
-        G = reduction.G
-        rf = reduction.retained_free
-        # Reduce the virtual load (Gᵀ v), solve on the retained free DOFs, and
-        # recover the full virtual field u_v = G u_retained — the condensation
-        # `solve!(model, links)` uses (Bathe §4.4), on its factor of `Gᵀ S G`.
-        fact = _writer_factor!(model, reduction.links).factor
-        Fc = transpose(G) * V
-        Ur = fact \ Matrix(Fc[rf, :])
-        full = zeros(model.nDOFs, size(V, 2))
-        full[rf, :] = Ur
-        uv = G * full
-    end
-    return uv
-end
-
-"""
-    _participation(model, V, δ, reduction) -> (ids, c, nonframe)
-
-Per-element participation `c[e, k] = u_{v,e}(k)ᵀ K_e u_{r,e}` for every virtual
-field (column `k`) and the non-frame remainder `δ[k] − Σ_e c[e, k]`.
-"""
-function _participation(model::AbstractModel, V::AbstractMatrix,
-                        δ::AbstractVector, reduction::Union{Nothing, NamedTuple})
-    uv = _virtual_fields(model, V, reduction)
-    ur = model.u
+function _participation(model::AbstractModel, f::StiffnessFactor, u::AbstractVector,
+                        V::Matrix{Float64}, δ::AbstractVector)
+    uv = _virtual_fields(f, V)
     els = _participation_elements(model)
     nk = size(V, 2)
     ids = Vector{Int64}(undef, length(els))
     c = Matrix{Float64}(undef, length(els), nk)
+    _participation!(c, ids, els, u, uv)
+    nonframe = [δ[k] - sum(view(c, :, k)) for k in 1:nk]
+    return ids, c, nonframe
+end
+
+# Function barrier over the model's abstractly typed frame-element vector (one dynamic
+# call per participation, not one per element).
+function _participation!(c::Matrix{Float64}, ids::Vector{Int64}, els::Vector{E},
+                         u::AbstractVector, uv::Matrix{Float64}) where {E}
+    nk = size(c, 2)
     @inbounds for (i, el) in enumerate(els)
         g = el.globalID
-        Kur = el.K * view(ur, g)              # real element end forces, once
+        Kur = el.K * view(u, g)               # real element end forces, once
         for k in 1:nk
             c[i, k] = dot(view(uv, g, k), Kur)
         end
         ids[i] = el.elementID
     end
-    nonframe = [δ[k] - sum(view(c, :, k)) for k in 1:nk]
-    return ids, c, nonframe
+    return nothing
 end
 
-"""Column `e_dof` (unit load at one DOF) as a sparse `nDOFs`-vector."""
-function _unit_load(model::AbstractModel, dof::Integer)
-    v = zeros(model.nDOFs)
-    v[dof] = 1.0
-    return v
-end
-
-"""
-    _require_free(model, dof)
-
-Throw when `dof` is not a free DOF (restrained or out of range), so a virtual
-load is applied only where the structure can displace.
-"""
-function _require_free(model::AbstractModel, dof::Integer)
-    (1 <= dof <= model.nDOFs && dof in model.freeDOFs) || error(
-        "drift_participation: DOF $dof is not a free DOF (it may be restrained " *
-        "or out of range). Query a free lateral DOF.")
+function _check_participation_sizes(model::AbstractModel, u::AbstractVector, n::Int,
+                                    who::String)
+    n == model.nDOFs || throw(DimensionMismatch(
+        "$who: the virtual load has $n rows; the model has nDOFs = $(model.nDOFs)."))
+    length(u) == model.nDOFs || throw(DimensionMismatch(
+        "$who: u has length $(length(u)); the model has nDOFs = $(model.nDOFs)."))
     return nothing
 end
 
 """
-    drift_participation(model, v::AbstractVector; links=nothing) -> DriftParticipation
+    drift_participation(model, f::StiffnessFactor, u::AbstractVector, v::AbstractVector)
+        -> DriftParticipation
 
-Decompose the displacement functional `δ = vᵀ u_r` into per-element
-participation `c_e = u_vᵀ K_e u_r` by the unit-load theorem, reusing the model's
-cached factorization (the virtual load `v`, an `nDOFs`-vector, is one extra
-right-hand side — no refactorization). `model` must already be solved.
+Decompose the displacement functional `δ = vᵀ u` into per-element participation
+`c_e = u_vᵀ K_e u_e` by the unit-load theorem: the virtual load `v` (an `nDOFs`-vector)
+is one back-substitution on the caller's factor `f` (no refactorization), and `u` (m,
+rad; all `nDOFs`) is the real displacement the caller solved on `f`
+(`full_displacements(f, solve(f, F))`). With a factor that ties slaves
+(`factor_stiffness(model; links)`) the virtual load is solved on the reduced system, as
+the real one was. `Σ c_e == δ` for a frame-only model; the shortfall is `nonframe` (the
+core/shell, spring or geometric-stiffness share).
 
-Pass `links` (the model's rigid links) for a rigid-diaphragm model: the virtual
-load is then solved on the reduced master/slave system, matching how the model
-was solved. `Σ c_e == δ` for a frame-only model; the shortfall is `nonframe`
-(the core/shell share for a dual system).
+Throws `ArgumentError` when `f` is not usable with `model` (another model, a stiffness or
+DOF-set change since factoring, a deepcopy, a record mismatch such as a moved node or a
+section assigned without `update!`, or a condensation's internal factor), and
+`DimensionMismatch` on sizes. `u` is not checked against `f`: it must be the solution on
+`f`, or the decomposition is of another state.
 """
-function drift_participation(model::AbstractModel, v::AbstractVector{<:Real};
-                             links::Union{Nothing, AbstractVector} = nothing)
-    length(v) == model.nDOFs || error(
-        "drift_participation: virtual load has length $(length(v)); expected " *
-        "nDOFs = $(model.nDOFs).")
-    length(model.u) == model.nDOFs || error(
-        "drift_participation: model is not solved; call solve!(model) first.")
-    reduction = _participation_reduction(model, links)
+function drift_participation(model::AbstractModel, f::StiffnessFactor,
+                             u::AbstractVector{<:Real}, v::AbstractVector{<:Real})
+    _check_participation_sizes(model, u, length(v), "drift_participation")
+    _check_consumer_factor(f, model, "drift_participation")
     V = reshape(collect(Float64, v), model.nDOFs, 1)
-    δ = [dot(v, model.u)]
-    ids, c, nonframe = _participation(model, V, δ, reduction)
+    δ = [dot(v, u)]
+    ids, c, nonframe = _participation(model, f, u, V, δ)
     return DriftParticipation(δ[1], ids, vec(c), nonframe[1])
 end
 
 """
-    drift_participation(model, dof::Integer; links=nothing) -> DriftParticipation
-
-Participation of the absolute displacement at free DOF `dof` (virtual load = a
-unit load at `dof`).
-"""
-function drift_participation(model::AbstractModel, dof::Integer;
-                             links::Union{Nothing, AbstractVector} = nothing)
-    _require_free(model, Int(dof))
-    return drift_participation(model, _unit_load(model, Int(dof)); links = links)
-end
-
-"""
-    drift_participation(model, dof_top, dof_bottom; links=nothing) -> DriftParticipation
-
-Participation of the **inter-story drift** `u[dof_top] − u[dof_bottom]` (virtual
-load = +1 at `dof_top`, −1 at `dof_bottom`), the governing ASCE 7-22 §12.8.6
-quantity. `dof_bottom` may be a restrained base DOF (its virtual term then does
-no work); `dof_top` must be free.
-"""
-function drift_participation(model::AbstractModel, dof_top::Integer, dof_bottom::Integer;
-                             links::Union{Nothing, AbstractVector} = nothing)
-    _require_free(model, Int(dof_top))
-    v = _unit_load(model, Int(dof_top))
-    1 <= Int(dof_bottom) <= model.nDOFs || error(
-        "drift_participation: dof_bottom $(dof_bottom) is out of range.")
-    v[Int(dof_bottom)] -= 1.0
-    return drift_participation(model, v; links = links)
-end
-
-"""
-    drift_participation(model, node::Node, direction::Integer; links=nothing)
-
-Convenience overload: `direction` is the node's local DOF (1–3 translations,
-4–6 rotations), e.g. `1` for global-X story drift at a diaphragm master.
-"""
-function drift_participation(model::AbstractModel, node::Node, direction::Integer;
-                             links::Union{Nothing, AbstractVector} = nothing)
-    1 <= direction <= 6 || error(
-        "drift_participation: direction must be 1–6 (1–3 translation, 4–6 " *
-        "rotation); got $direction.")
-    return drift_participation(model, node.globalID[direction]; links = links)
-end
-
-"""
-    drift_participation(model, V::AbstractMatrix; links=nothing) -> BatchedDriftParticipation
+    drift_participation(model, f::StiffnessFactor, u::AbstractVector, V::AbstractMatrix)
+        -> BatchedDriftParticipation
 
 Participation for several virtual loads at once: the columns of `V` (each an
-`nDOFs`-vector) are solved in ONE multi-RHS back-substitution, returning
-`c[e, k]` for element `e` and functional `k`. This is the per-story multi-λ
-sizing path — 40–80 story/direction drift constraints at the cost of one solve
-rather than one per constraint.
+`nDOFs`-vector) are solved on `f` in ONE multi-RHS back-substitution, returning
+`c[e, k]` for element `e` and functional `k`. This is the per-story multi-λ sizing path
+— 40–80 story/direction drift constraints at the cost of one solve rather than one per
+constraint. Same requirements and errors as the vector method.
 """
-function drift_participation(model::AbstractModel, V::AbstractMatrix{<:Real};
-                             links::Union{Nothing, AbstractVector} = nothing)
-    size(V, 1) == model.nDOFs || error(
-        "drift_participation: virtual-load matrix has $(size(V, 1)) rows; " *
-        "expected nDOFs = $(model.nDOFs).")
-    length(model.u) == model.nDOFs || error(
-        "drift_participation: model is not solved; call solve!(model) first.")
-    reduction = _participation_reduction(model, links)
+function drift_participation(model::AbstractModel, f::StiffnessFactor,
+                             u::AbstractVector{<:Real}, V::AbstractMatrix{<:Real})
+    _check_participation_sizes(model, u, size(V, 1), "drift_participation")
+    _check_consumer_factor(f, model, "drift_participation")
     Vf = Matrix{Float64}(V)
-    δ = [dot(view(Vf, :, k), model.u) for k in 1:size(Vf, 2)]
-    ids, c, nonframe = _participation(model, Vf, δ, reduction)
+    δ = [dot(view(Vf, :, k), u) for k in 1:size(Vf, 2)]
+    ids, c, nonframe = _participation(model, f, u, Vf, δ)
     return BatchedDriftParticipation(δ, ids, c, nonframe)
 end
 
 # =============================================================================
-# Linear response — reuse the cached factor for an arbitrary load (first-order
+# Linear response — reuse the caller's factor for an arbitrary load (first-order
 # sizing sensitivity)
 # =============================================================================
 
 """
-    linear_response(model, f::AbstractVector; links=nothing) -> Vector
+    linear_response(model, f::StiffnessFactor, p::AbstractVector) -> Vector
 
-Full displacement response `u = K⁻¹ f` to a nodal load vector `f` (length
-`nDOFs`), reusing the model's cached stiffness factorization — one
-back-substitution, no refactorization. For a rigid-diaphragm model pass `links`;
-`f` is then reduced through `Gᵀ`, solved on the cached reduced factor, and the
-response recovered through `G` (`u = G u_retained`). `model` must already be
-solved/factored.
+Full displacement response `u = K⁻¹ p` (m, rad; all `nDOFs`) to a nodal load vector `p`
+(N, N·m; length `nDOFs`) on the caller's factor `f`: one back-substitution, no
+refactorization. With a factor that ties slaves, `p` is reduced through `Gᵀ`, solved on
+the reduced factor, and the response recovered through `G` (`u = G u_retained`).
 
 This is the primitive behind first-order drift-sizing sensitivity: under a fixed
 external load, perturbing the element stiffnesses by `ΔK` shifts the
 displacement by
 
-    Δu ≈ −K⁻¹ (ΔK · u) = linear_response(model, −ΔK*u; links),
+    Δu ≈ −K⁻¹ (ΔK · u) = linear_response(model, f, −ΔK*u),
 
 so a resize step's redistributed displacements (and hence member demands) can be
 predicted from the *current* factor without a fresh solve — one extra RHS, like
-the virtual-load solve in [`drift_participation`](@ref). Sanity check: feeding
-the real applied load reproduces the real displacement,
-`linear_response(model, model.P .- model.Pf) ≈ model.u`.
+the virtual-load solve in [`drift_participation`](@ref). Same factor checks and errors
+as `drift_participation(model, f, u, v)`.
 """
-function linear_response(model::AbstractModel, f::AbstractVector{<:Real};
-                         links::Union{Nothing, AbstractVector} = nothing)
-    length(f) == model.nDOFs || error(
-        "linear_response: load vector has length $(length(f)); expected " *
-        "nDOFs = $(model.nDOFs).")
-    length(model.u) == model.nDOFs || error(
-        "linear_response: model is not solved; call solve!(model) first.")
-    reduction = _participation_reduction(model, links)
-    F = reshape(collect(Float64, f), model.nDOFs, 1)
-    return vec(_virtual_fields(model, F, reduction))
+function linear_response(model::AbstractModel, f::StiffnessFactor, p::AbstractVector{<:Real})
+    length(p) == model.nDOFs || throw(DimensionMismatch(
+        "linear_response: the load vector has length $(length(p)); the model has " *
+        "nDOFs = $(model.nDOFs)."))
+    _check_consumer_factor(f, model, "linear_response")
+    F = reshape(collect(Float64, p), model.nDOFs, 1)
+    return vec(_virtual_fields(f, F))
 end

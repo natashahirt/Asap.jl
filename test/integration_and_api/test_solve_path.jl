@@ -174,6 +174,11 @@ end
         @test_throws ArgumentError solve(fc, F0)
         @test_throws ArgumentError load_matrix(c, fc, [c.loads])
         @test_throws ArgumentError full_displacements(fc, U0)
+        # A-8 piece 1c: the factor's consumers refuse the copy too.
+        v = zeros(c.nDOFs); v[c.freeDOFs[1]] = 1.0
+        @test_throws ArgumentError drift_participation(c, fc, c.u, v)
+        @test_throws ArgumentError drift_participation(c, fc, c.u, reshape(v, :, 1))
+        @test_throws ArgumentError linear_response(c, fc, v)
 
         # interleaved: the copy (stiffer, with its own factor) and the original
         stiffer!(c)

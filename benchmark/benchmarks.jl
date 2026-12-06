@@ -97,8 +97,13 @@ let
     g = SUITE["frame"] = BenchmarkGroup()
     g["process!"] = @benchmarkable process!($fm)
     g["solve!(reprocess)"] = @benchmarkable solve!($fm; reprocess = true)
-    g["factorize!"] = @benchmarkable factorize!($fm)
-    g["backsub"] = @benchmarkable $(fm)._factor.factor \ $F setup = (factorize!($fm))
+    # The operation the deleted `factorize!` timed (A-8 piece 1c): refill an existing
+    # factor of the free-DOF stiffness afresh, the full ladder with no symbolic reuse
+    # (`_refactor!(f, model, nothing, false)`, as `factorize!` did on its slot). The key
+    # keeps its name for the baseline.
+    ff = factor_stiffness(fm)
+    g["factorize!"] = @benchmarkable Asap._refactor!($ff, $fm, nothing, false)
+    g["backsub"] = @benchmarkable f.factor \ $F setup = (f = factor_stiffness($fm))
 
     # ---- element kernels --------------------------------------------------------
     k = SUITE["kernels"] = BenchmarkGroup()
@@ -117,8 +122,9 @@ let
     Fs = sm.P[sm.freeDOFs]
     s = SUITE["shell"] = BenchmarkGroup()
     s["process!"] = @benchmarkable process!($sm)
-    s["factorize!"] = @benchmarkable factorize!($sm)
-    s["backsub"] = @benchmarkable $(sm)._factor.factor \ $Fs setup = (factorize!($sm))
+    sf = factor_stiffness(sm)
+    s["factorize!"] = @benchmarkable Asap._refactor!($sf, $sm, nothing, false)   # as frame
+    s["backsub"] = @benchmarkable f.factor \ $Fs setup = (f = factor_stiffness($sm))
 
     # ---- floor condensation (4608 triangles, 25 retained nodes) -----------------
     shells, retained = floor_mesh(48)
@@ -139,9 +145,11 @@ let
     dJdu = randn(rng, fm.nDOFs)
     d = SUITE["derivatives"] = BenchmarkGroup()
     d["displacement_tangent(10)"] =
-        @benchmarkable displacement_tangent($fm, $tseeds) setup = (solve!($fm; reprocess = true))
+        @benchmarkable displacement_tangent($fm, f, u, $tseeds) setup = (solve!($fm; reprocess = true);
+                                                                     f = factor_stiffness($fm); u = $fm.u)
     d["displacement_adjoint(1000)"] =
-        @benchmarkable displacement_adjoint($fm, $dJdu, $aseeds) setup = (solve!($fm; reprocess = true))
+        @benchmarkable displacement_adjoint($fm, f, u, $dJdu, $aseeds) setup = (solve!($fm; reprocess = true);
+                                                                            f = factor_stiffness($fm); u = $fm.u)
 
     # ---- modal: first 10 modes of a 5×5×4 frame (864 free DOFs, dense eigen) ------
     mm = frame_grid(5, 5, 4); process!(mm)

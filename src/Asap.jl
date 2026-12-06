@@ -227,7 +227,6 @@ export EquilibriumError
 export with_releases
 export RigidLink
 export RigidLinkCondensation
-export RigidLinkCondensationCache
 export build_condensation
 export solve_condensed
 export rigid_link_transformation
@@ -236,7 +235,6 @@ export update!
 export stale_frame_elements
 export solve!
 export solve
-export factorize!, clear_factorization!
 export StiffnessFactor, factor_stiffness, refactor!
 export load_matrix, full_displacements
 export drift_participation, DriftParticipation, BatchedDriftParticipation
