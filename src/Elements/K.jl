@@ -237,6 +237,38 @@ function eccentricity_transformation!(Te::AbstractMatrix, e_f1_1, e_f1_2, e_f2, 
     return Te
 end
 
+"""
+    _member_line_global(element, X_local, quantity::String) -> Matrix{Float64}
+
+The global 12×12 form `Rᵀ X_local R` of a member matrix `X_local` (local geometric
+stiffness, local mass) of a frame element, and on an eccentric `Element`
+`Rᵀ Teᵀ X_local Te R`. An eccentric element is a member on the offset line tied to its
+nodes by rigid arms, `u_member = Te u_node` (`eccentricity_transformation!`), and its
+elastic stiffness is `Rᵀ Teᵀ K_l Te R` (`_frame_K_to_global!`); every other matrix of the
+same member takes the same congruence (geometric stiffness: Register A-46; mass: A-16).
+Without eccentricity the operations are exactly `R' * X_local * R`.
+
+Axial offsets (slots 1-2, `e_start_f1`, `e_end_f1`) throw an `ArgumentError` naming
+`quantity` and the element, as member loads on them do (Register A-41(d)): the element
+keeps its node-to-node length in `X_local`, so the length and end positions of the member
+it describes are not defined until rigid end zones are. (`K_l` itself still takes them.)
+"""
+function _member_line_global(element::FrameElement, X_local::Matrix{Float64}, quantity::String)
+    if element isa Element && has_eccentricity(element)
+        e = element.eccentricity
+        (e[1] == 0 && e[2] == 0) || throw(ArgumentError(
+            "$quantity of element (id :$(element.id), elementID " *
+            "$(element.elementID)) with axial offsets (e_start_f1, e_end_f1) = " *
+            "($(e[1]), $(e[2])) m: the member's length and end positions are not defined " *
+            "for axial offsets (register A-16, A-46, A-41(d); rigid end zones are not " *
+            "defined). Use transverse offsets only."))
+        Te = eccentricity_transformation!(Matrix{Float64}(undef, 12, 12), e...)
+        X_local = transpose(Te) * X_local * Te
+    end
+    R = element.R
+    return R' * X_local * R
+end
+
 
 # =============================================================================
 # Released-Element Local Stiffness (member end releases)

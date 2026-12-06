@@ -252,7 +252,8 @@ Compute the local mass matrix for a frame element.
 - `type::MassMatrixType`: Mass matrix formulation (default: `MASS_CONSISTENT`)
 
 # Returns
-- `Matrix{Float64}`: 12×12 mass matrix in element local coordinates
+- `Matrix{Float64}`: 12×12 mass matrix of the member in element local coordinates, on
+  the member line (on an eccentric element, the offset line; `global_mass` applies `Te`)
 
 # Example
 ```julia
@@ -287,7 +288,12 @@ end
 """
     global_mass(element::Element; type=MASS_CONSISTENT)
 
-Compute the mass matrix in global coordinates.
+Compute the mass matrix in global coordinates: `Rᵀ M_local R`, and on an eccentric
+element `Rᵀ Teᵀ M_local Te R` (`_member_line_global`, Register A-16). The member's mass
+sits on the offset line, where its stiffness `Rᵀ Teᵀ K_l Te R` puts the member; a mass
+offset by `e` from its node adds the parallel-axis inertia `m(|e|²I − e eᵀ)` and the
+coupling `±m[e]×` at that node. Axial offsets (`e_start_f1`, `e_end_f1` ≠ 0) throw an
+`ArgumentError`, as geometric stiffness and member loads do (A-46, A-41(d)).
 
 # Arguments
 - `element::Element`: Frame element (must have transformation matrix `R` computed)
@@ -298,13 +304,13 @@ Compute the mass matrix in global coordinates.
 """
 function global_mass(element::Element; type::MassMatrixType = MASS_CONSISTENT)
     M_local = local_mass(element; type=type)
-    return element.R' * M_local * element.R
+    return _member_line_global(element, M_local, "mass")
 end
 
 """
     global_mass!(element::Element, M::Matrix{Float64}; type=MASS_CONSISTENT)
 
-Compute global mass matrix in-place.
+Compute the global mass matrix of [`global_mass`](@ref) into `M`.
 
 # Arguments
 - `element::Element`: Frame element
@@ -312,9 +318,7 @@ Compute global mass matrix in-place.
 - `type::MassMatrixType`: Mass matrix formulation
 """
 function global_mass!(element::Element, M::Matrix{Float64}; type::MassMatrixType = MASS_CONSISTENT)
-    M_local = local_mass(element; type=type)
-    mul!(M, element.R', M_local * element.R)
-    return M
+    return copyto!(M, global_mass(element; type=type))
 end
 
 # =============================================================================

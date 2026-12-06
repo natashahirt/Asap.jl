@@ -147,7 +147,7 @@ using its current internal axial force.
 - Call `solve!(model)` first to get the internal forces
 - The element's transformation matrix R is used for coordinate transformation; on an
   eccentric element also its eccentricity transform Te, `Rᵀ Teᵀ Kg_local Te R`
-  (`_member_line_Kg`, Register A-46)
+  (`_member_line_global`, Register A-46)
 """
 function geometric_stiffness(element::FrameElement)
     # Get axial force from element (in local coordinates)
@@ -161,7 +161,7 @@ function geometric_stiffness(element::FrameElement)
     Kg_local = local_geometric_stiffness(L, P)
     
     # Transform to global coordinates: Kg_global = R' * Kg_local * R (Te first if eccentric)
-    return _member_line_Kg(element, Kg_local)
+    return _member_line_global(element, Kg_local, "geometric stiffness")
 end
 
 """
@@ -174,46 +174,12 @@ using a specified axial force.
 - `element::Element`: The frame element
 - `P::Float64`: Axial force in Newtons (positive = tension)
 
-On an eccentric element the transform is `Rᵀ Teᵀ Kg_local Te R` (`_member_line_Kg`).
+On an eccentric element the transform is `Rᵀ Teᵀ Kg_local Te R` (`_member_line_global`).
 """
 function geometric_stiffness(element::FrameElement, P::Float64)
     L = element.length
     Kg_local = local_geometric_stiffness(L, P)
-    return _member_line_Kg(element, Kg_local)
-end
-
-"""
-    _member_line_Kg(element, Kg_local) -> Matrix{Float64}
-
-The global geometric stiffness of a frame element from its local `Kg_local`: `Rᵀ Kg_local R`,
-and on an eccentric `Element` `Rᵀ Teᵀ Kg_local Te R` (Register A-46). An eccentric element
-is a member on the offset line tied to its nodes by rigid arms, `u_member = Te u_node`
-(`eccentricity_transformation!`), and its elastic stiffness is `Rᵀ Teᵀ K_l Te R`
-(`_frame_K_to_global!`); the geometric stiffness is of the same member, so it takes the
-same transform. Without eccentricity the operations are exactly `R' * Kg_local * R`.
-
-The axial force is read from `element.forces[1]` unchanged: `Teᵀ` leaves the axial
-component of the member-end force as it is (row 1 of `Te` is the unit row).
-
-Axial offsets (slots 1-2, `e_start_f1`, `e_end_f1`) throw an `ArgumentError` naming the
-element, as member loads on them do (Register A-41(d)): the element keeps its
-node-to-node length in `K_l`, so the length and the end positions of the member that
-`Kg_local` (P/L, L/10, L²) describes are not defined until rigid end zones are.
-"""
-function _member_line_Kg(element::FrameElement, Kg_local::Matrix{Float64})
-    if element isa Element && has_eccentricity(element)
-        e = element.eccentricity
-        (e[1] == 0 && e[2] == 0) || throw(ArgumentError(
-            "geometric stiffness of element (id :$(element.id), elementID " *
-            "$(element.elementID)) with axial offsets (e_start_f1, e_end_f1) = " *
-            "($(e[1]), $(e[2])) m: the member's length and end positions are not defined " *
-            "for axial offsets (register A-46, A-41(d); rigid end zones are not defined). " *
-            "Use transverse offsets only."))
-        Te = eccentricity_transformation!(Matrix{Float64}(undef, 12, 12), e...)
-        Kg_local = transpose(Te) * Kg_local * Te
-    end
-    R = element.R
-    return R' * Kg_local * R
+    return _member_line_global(element, Kg_local, "geometric stiffness")
 end
 
 # =============================================================================
