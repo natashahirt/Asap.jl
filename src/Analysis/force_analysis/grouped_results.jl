@@ -45,23 +45,7 @@ Get the internal forces of all frame elements in a Model.
 Vector of `ElementInternalForces`, one per frame element.
 """
 function ElementInternalForces(model::Model, increment::Real)
-    inc_m = Float64(increment)
-
-    if isempty(model.frame_elements)
-        return ElementInternalForces[]
-    end
-
-    results = Vector{ElementInternalForces}()
-    sizehint!(results, length(model.frame_elements))
-    element_loads_map = get_elemental_loads(model)
-
-    for element in model.frame_elements
-        L = element.length
-        n = max(Int(round(L / inc_m)), 2)
-
-        push!(results, ElementInternalForces(element, element_loads_map[element.elementID]; resolution = n))
-    end
-
-    return results
+    return [ElementInternalForces(element, model; resolution = max(Int(round(element.length / increment)), 2))
+            for element in model.frame_elements]
 end
 
