@@ -189,4 +189,40 @@ _rk_rel(a, b) = maximum(abs.(a .- b)) / maximum(abs.(b))
             @test r ≈ 2 .* [s.Nxx, s.Nyy, s.Nxy, s.Mxx, s.Myy, s.Mxy, s.Qxz, s.Qyz] rtol = 1e-12
         end
     end
+
+    @testset "Shells: pure bending of a cantilever strip, |Mxx| = M₀/b" begin
+        # Statics: a strip of width b clamped at x = 0 with a total end moment M₀ about
+        # global y at x = L carries the bending moment M₀/b per unit width everywhere
+        # (free long edges, so Myy = 0). The support restrains ux, uz and θy along x = 0
+        # (and every DOF at one corner), so the anticlastic curvature is free and the
+        # state is uniform. Each triangle reports moments in its own local axes, so the
+        # check is on the principal moments: magnitudes M₀/b and 0 (the sign follows the
+        # local axes). The end moment is lumped to the tip nodes by tributary width.
+        L, b, nx, ny, M0 = 2.0, 0.5, 8, 2, 300.0
+        edge = [false, true, false, true, false, true]   # ux, uz, θy held
+        grid = [Node([i * L / nx, j * b / ny, 0.0],
+                     i > 0 ? fill(true, 6) : (j == 0 ? fill(false, 6) : copy(edge))) for i in 0:nx, j in 0:ny]
+        shells = ShellTri3[]
+        for i in 1:nx, j in 1:ny
+            a, bb, c, d = grid[i, j], grid[i+1, j], grid[i+1, j+1], grid[i, j+1]
+            push!(shells, ShellTri3((a, bb, c), 0.1, 30e9, 0.2))
+            push!(shells, ShellTri3((a, c, d), 0.1, 30e9, 0.2))
+        end
+        loads = [NodeMoment(grid[nx+1, j+1], [0.0, M0 / b * (b / ny) * ((j == 0 || j == ny) ? 0.5 : 1.0), 0.0])
+                 for j in 0:ny]
+        m = ShellModel(vec(grid), shells, loads)
+        solve!(m)
+        # The ShellTri3 centroid values scatter a few per cent about the uniform state
+        # (measured: 0.5-4 %), so the check is on the area-weighted mean of the larger
+        # principal magnitude, to 1 % (ENGINEERING JUDGMENT: discretisation, not rounding).
+        # A wrong thickness power in the kernel moves it by 1/t = 10×.
+        num = 0.0; den = 0.0
+        for el in shells
+            Mxx, Myy, Mxy = bending_moments(el, m.u)
+            R = sqrt(((Mxx - Myy) / 2)^2 + Mxy^2)
+            num += el.area * max(abs((Mxx + Myy) / 2 + R), abs((Mxx + Myy) / 2 - R))
+            den += el.area
+        end
+        @test num / den ≈ M0 / b rtol = 0.01
+    end
 end
