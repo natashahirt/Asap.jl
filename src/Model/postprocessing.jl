@@ -5,14 +5,6 @@ using LinearAlgebra: mul!
 # =============================================================================
 
 """
-    _fixed_Ku(model) -> Vector{Float64}
-
-`(S * u)[fixedDOFs]`. A full sparse mat-vec accumulates each row in the same column
-order as `S[fixedDOFs, :] * u` but avoids extracting the row submatrix on every solve.
-"""
-_fixed_Ku(model::AbstractModel) = (model.S * model.u)[model.fixedDOFs]
-
-"""
     _restrained_rows!(out, model, r, G)
 
 Write the support reactions into `out`: `(Gᵀ r)[d]` at every restrained DOF `d`, the
@@ -93,24 +85,22 @@ function reactions(model::Union{FrameModel, Model}, u::AbstractVector{<:Real},
     return _restrained_rows!(zeros(n), model, r, G)
 end
 
-function reactions!(model::ShellModel)
-    if length(model.reactions) == model.nDOFs
-        fill!(model.reactions, 0.0)
-    else
-        model.reactions = zeros(model.nDOFs)
-    end
-    # Subtract applied forces at supports: true reaction = K·u − P at fixed DOFs
-    # (AreaLoad distributes pressure to ALL nodes, including supports)
-    model.reactions[model.fixedDOFs] = _fixed_Ku(model) - model.P[model.fixedDOFs]
-end
+"""
+    reactions!(model::Union{ShellModel, TrussModel})
 
-function reactions!(model::TrussModel)
+Support reactions `(S u − P)[d]` at every restrained DOF `d` (`_restrained_rows!` with
+no links), zero elsewhere. The applied forces at supports are subtracted: an `AreaLoad`
+distributes pressure to every node, supports included.
+"""
+function reactions!(model::Union{ShellModel, TrussModel})
     if length(model.reactions) == model.nDOFs
         fill!(model.reactions, 0.0)
     else
         model.reactions = zeros(model.nDOFs)
     end
-    model.reactions[model.fixedDOFs] = _fixed_Ku(model) - model.P[model.fixedDOFs]
+    r = model.S * model.u
+    r .-= model.P
+    return _restrained_rows!(model.reactions, model, r, nothing)
 end
 
 # =============================================================================
@@ -154,15 +144,16 @@ end
 # =============================================================================
 
 """
-    post_process_elements!(model::AbstractModel)
+    post_process_elements!(model)
 
-Populate elemental LCS force vectors in `element.forces`.
-Uses preallocated buffers to avoid per-element allocations.
+The end-force kernel: `element.forces = R·(K·u_e + Q)` (local, at the nodes) for every
+frame element, `u_e` the element's entries of `model.u`. Geometric stiffness reads
+`element.forces[1]`. A truss element has no `Q`; shells have no `forces`.
 """
-function post_process_elements!(model::FrameModel)
+function post_process_elements!(model::Union{FrameModel, Model})
     u_e  = Vector{Float64}(undef, 12)  # Element displacement buffer
     Ku_e = Vector{Float64}(undef, 12)  # K * u buffer
-    @inbounds for element in model.elements
+    @inbounds for element in _frame_elements(model)
         idx = element.globalID
         for i in 1:12; u_e[i] = model.u[idx[i]]; end
         mul!(Ku_e, element.K, u_e)
@@ -171,25 +162,7 @@ function post_process_elements!(model::FrameModel)
     end
 end
 
-function post_process_elements!(model::ShellModel)
-    # Shell elements don't have .forces field in same way
-    # Stresses are computed via stress() function instead
-end
-
-function post_process_elements!(model::Model)
-    # Frame elements
-    u_e  = Vector{Float64}(undef, 12)
-    Ku_e = Vector{Float64}(undef, 12)
-    @inbounds for element in model.frame_elements
-        idx = element.globalID
-        for i in 1:12; u_e[i] = model.u[idx[i]]; end
-        mul!(Ku_e, element.K, u_e)
-        for i in 1:12; Ku_e[i] += element.Q[i]; end
-        mul!(element.forces, element.R, Ku_e)
-    end
-    
-    # Shell elements - stresses computed via stress() function
-end
+post_process_elements!(model::ShellModel) = nothing
 
 function post_process_elements!(model::TrussModel)
     n_dof = 6  # 3 DOFs per node × 2 nodes for truss

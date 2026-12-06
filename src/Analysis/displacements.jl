@@ -1,95 +1,58 @@
 """
-displacement function for the transverse translation and in-plane rotation for a GIVEN PLANE IN THE LCS OF AN ELEMENT:
+    _deflections!(out, element, u_e, loads, xs, ws) -> out
 
-u_xy= [ v₁
-        θ₁
-        v₂
-        θ₂ ]
+The one member-deflection kernel. Writes the local displacements of `element` at the
+stations `xs` (m from the start node) into `out = (Dx, Dy, Dz)` (m), for the global
+element displacement vector `u_e` (the 12 entries of `u` at `element.globalID`; m, rad)
+and the member loads `loads` on the element. Reads no node or model field; `ws` is the
+caller's [`_frame_scratch`](@ref).
 
-IE for the local XY plane:
-
-v₁, v₂ are the start and end displacements in the local Y direction
-θ₁, θ₂ are the start and end rotations in the **local Z** direction (ie rotation in plane of local XY)
-
-Gives:
-
-v_y(x) = N × u_xy (translational displacement in local Y at point x)
-
+1. End motion: `ũ = Te·R·u_e` (`Te` only on an eccentric element, so `ũ` is the motion
+   of the member ends on the offset line; axial offsets throw, `_member_Te!`), masked
+   by `etype2DOF`, with the released ends' slopes from [`release_end_rotations!`](@ref).
+   Axial: linear between `ũ₁` and `ũ₇`. Transverse: the Hermite cubic through
+   `(v₁, θ₁, v₂, θ₂)`, in the local xy plane `(ũ₂, ũ₆, ũ₈, ũ₁₂)` and in the local xz
+   plane `(ũ₃, −ũ₅, ũ₉, −ũ₁₁)`.
+2. Span sag: each load's particular solution (`accumulatedisp!`), zero at both ends,
+   transverse only.
 """
-function N(x::Float64, L::Float64)
-    n1 = 1 - 3(x/L)^2 + 2(x/L)^3
-    n2 = x * (1 - x/L)^2
-    n3 = 3(x/L)^2 - 2(x/L)^3
-    n4 = x^2/L * (-1 + x/L)
-
-    return [n1 n2 n3 n4]
-end
-
-"""
-Axial displacement function: linear interpolation between start and end displacements
-"""
-function Naxial(x::Float64, L::Float64)
-    n1 = 1 - x/L
-    n2 = x / L
-
-    return [n1 n2]
-end
-
-"""
-    displacements(element::Element; n::Integer = 20)
-
-Get the [3 × n] matrix where each column represents the local [x,y,z] displacement of the element from end forces.
-Optimized to avoid broadcast+vcat allocation pattern.
-"""
-function unodal(element::Element; n::Integer = 20)
-
-    # Fill uglobal directly (avoids the [start; end] concat alloc)
-    _ug = Vector{Float64}(undef, 12)
-    _fill_uglobal!(_ug, element)
-
-    # In-place R * uglobal (avoids matvec alloc)
-    _ul = Vector{Float64}(undef, 12)
-    mul!(_ul, element.R, _ug)
-
-    # Apply DOF mask in-place (avoids .* broadcast alloc)
-    dofs = etype2DOF[typeof(element)]
+function _deflections!(out, element::Element, u_e::AbstractVector{Float64},
+                       loads, xs::AbstractVector{Float64}, ws)
+    ul = mul!(ws.a, element.R, u_e)
+    Te = _member_Te!(ws, element, "deflections")
+    Te === nothing || lmul!(UnitUpperTriangular(Te), ul)
+    mask = etype2DOF[typeof(element)]
     @inbounds for i in 1:12
-        _ul[i] *= dofs[i]
+        ul[i] *= mask[i]
     end
-
     L = element.length
-    release_end_rotations!(_ul, element, L)
+    release_end_rotations!(ul, element, L)
 
-    uX1 = _ul[1];  uX2 = _ul[7]
-    uY1 = _ul[2];  uY2 = _ul[6];  uY3 = _ul[8];  uY4 = _ul[12]
-    uZ1 = _ul[3];  uZ2 = -_ul[5]; uZ3 = _ul[9];  uZ4 = -_ul[11]
+    uX1 = ul[1];  uX2 = ul[7]
+    uY1 = ul[2];  uY2 = ul[6];  uY3 = ul[8];  uY4 = ul[12]
+    uZ1 = ul[3];  uZ2 = -ul[5]; uZ3 = ul[9];  uZ4 = -ul[11]
 
-    xrange = range(0, L, n)
-
-    # Build displacement vectors directly (avoids n+1 small matrix allocations)
-    dx = Vector{Float64}(undef, n)
-    dy = Vector{Float64}(undef, n)
-    dz = Vector{Float64}(undef, n)
-
-    @inbounds for i in 1:n
-        x = xrange[i]
+    @inbounds for (i, x) in enumerate(xs)
         xL = x / L
-
-        # Axial: linear interpolation
-        dx[i] = (1 - xL) * uX1 + xL * uX2
-
-        # Transverse (Hermite): N(x,L) * u
+        out.Dx[i] = (1 - xL) * uX1 + xL * uX2
         n1 = 1 - 3xL^2 + 2xL^3
         n2 = x * (1 - xL)^2
         n3 = 3xL^2 - 2xL^3
         n4 = x^2/L * (-1 + xL)
-
-        dy[i] = n1*uY1 + n2*uY2 + n3*uY3 + n4*uY4
-        dz[i] = n1*uZ1 + n2*uZ2 + n3*uZ3 + n4*uZ4
+        out.Dy[i] = n1*uY1 + n2*uY2 + n3*uY3 + n4*uY4
+        out.Dz[i] = n1*uZ1 + n2*uZ2 + n3*uZ3 + n4*uZ4
     end
 
-    dx, dy, dz
+    ep = ElementProps(element)
+    for load in loads
+        accumulatedisp!(load, xs, out.Dy, out.Dz, ep)
+    end
+    return out
 end
+
+"""`_deflections!` output vectors `(Dx, Dy, Dz)` of length `n`."""
+_deflections_out(n::Integer) = (Dx = Vector{Float64}(undef, n), Dy = Vector{Float64}(undef, n),
+                                Dz = Vector{Float64}(undef, n))
 
 # =============================================================================
 # accumulatedisp!  —  LineLoad
@@ -245,59 +208,6 @@ end
 # ElementDisplacements
 # =============================================================================
 
-"""
-    ulocal(element::Element, model; resolution = 20)
-
-Get the [3 × resolution] matrix of xyz displacements in LCS
-"""
-function ulocal(element::Element, model::Union{FrameModel, Model}; resolution = 20)
-    ep = ElementProps(element)
-    L = ep.L
-
-    rng = range(0, L, resolution)
-
-    Dx, Dy, Dz = unodal(element; n = resolution)
-
-    element_loads = get_elemental_loads(model)
-
-    for load in element_loads[element.elementID]
-        accumulatedisp!(load, rng, Dy, Dz, ep)
-    end
-
-    return [Dx'; Dy'; Dz']
-end
-
-"""
-    uglobal(element::Element, model; resolution = 20)
-
-Get the [3 × resolution] matrix of xyz displacements in GCS
-"""
-function uglobal(element::Element, model::Union{FrameModel, Model}; resolution = 20)
-    ep = ElementProps(element)
-    L = ep.L
-
-    rng = range(0, L, resolution)
-
-    Dx, Dy, Dz = unodal(element; n = resolution)
-
-    element_loads = get_elemental_loads(model)
-
-    for load in element_loads[element.elementID]
-        accumulatedisp!(load, rng, Dy, Dz, ep)
-    end
-
-    # Rotate local displacements to global using LCS vectors (avoids hcat + comprehension)
-    lx, ly, lz = element.LCS[1], element.LCS[2], element.LCS[3]
-    Dglobal = Matrix{Float64}(undef, 3, resolution)
-    @inbounds for j in 1:resolution
-        dx, dy, dz = Dx[j], Dy[j], Dz[j]
-        Dglobal[1,j] = dx*lx[1] + dy*ly[1] + dz*lz[1]
-        Dglobal[2,j] = dx*lx[2] + dy*ly[2] + dz*lz[2]
-        Dglobal[3,j] = dx*lx[3] + dy*ly[3] + dz*lz[3]
-    end
-    return Dglobal
-end
-
 struct ElementDisplacements
     element::Element
     resolution::Integer
@@ -320,115 +230,64 @@ end
 """
     ElementDisplacements(element, loads; resolution=20)
 
-Get displacements from pre-computed element loads (avoids rebuilding the loads map).
+Local and global displacements of `element` from its nodes' `displacement` fields and
+the member loads `loads` ([`_deflections!`](@ref)).
 """
 function ElementDisplacements(element::AbstractElement, loads_for_elem::AbstractVector{<:AbstractLoad}; resolution = 20)
-    ep = ElementProps(element)
-    L = ep.L
-
-    rng = range(0, L, resolution)
-
-    Dx, Dy, Dz = unodal(element; n = resolution)
-
-    for load in loads_for_elem
-        accumulatedisp!(load, rng, Dy, Dz, ep)
-    end
-
-    # Build local displacement matrix directly from vectors (avoids [Dx'; Dy'; Dz'] allocation)
-    D = Matrix{Float64}(undef, 3, resolution)
-    @inbounds for j in 1:resolution
-        D[1,j] = Dx[j]; D[2,j] = Dy[j]; D[3,j] = Dz[j]
-    end
-
-    # Rotate local displacements to global using LCS vectors
-    lx, ly, lz = element.LCS[1], element.LCS[2], element.LCS[3]
-    Dglobal = Matrix{Float64}(undef, 3, resolution)
-    @inbounds for j in 1:resolution
-        dx, dy, dz = Dx[j], Dy[j], Dz[j]
-        Dglobal[1,j] = dx*lx[1] + dy*ly[1] + dz*lz[1]
-        Dglobal[2,j] = dx*lx[2] + dy*ly[2] + dz*lz[2]
-        Dglobal[3,j] = dx*lx[3] + dy*ly[3] + dz*lz[3]
-    end
-
-    # Base positions along element axis
-    px = element.nodeStart.position[1]
-    py = element.nodeStart.position[2]
-    pz = element.nodeStart.position[3]
-    ax_x, ax_y, ax_z = element.LCS[1][1], element.LCS[1][2], element.LCS[1][3]
-    xvec = collect(rng)
-    basepoints = Matrix{Float64}(undef, 3, resolution)
-    @inbounds for j in 1:resolution
-        basepoints[1,j] = px + ax_x * rng[j]
-        basepoints[2,j] = py + ax_y * rng[j]
-        basepoints[3,j] = pz + ax_z * rng[j]
-    end
-
-    return ElementDisplacements(element, resolution, xvec, D, Dglobal, basepoints)
+    return _element_displacements((element,), (loads_for_elem,), resolution, resolution)
 end
 
 function ElementDisplacements(elements::AbstractVector{<:AbstractElement}, model::Union{FrameModel, Model}; resolution = 20)
+    per_elem_res = max(Int(round(resolution / length(elements))), 2)
+    by_id = get_elemental_loads(model)
+    return _element_displacements(elements, [by_id[el.elementID] for el in elements],
+                                  resolution, per_elem_res)
+end
 
-    n_elem = length(elements)
-    per_elem_res = max(Int(round(resolution / n_elem)), 2)
-    total_pts = per_elem_res * n_elem
+"""
+    _element_displacements(elements, el_loads, resolution, per_elem_res)
 
-    xstore     = Vector{Float64}(undef, total_pts)
-    ulocal_all = Matrix{Float64}(undef, 3, total_pts)
-    uglobal_all = Matrix{Float64}(undef, 3, total_pts)
+The displacements of the ordered `elements` of one physical member, `per_elem_res`
+stations each, from their nodes' `displacement` fields and the member loads
+`el_loads[i]` of `elements[i]` ([`_deflections!`](@ref)).
+"""
+function _element_displacements(elements, el_loads, resolution::Integer, per_elem_res::Integer)
+    total_pts = per_elem_res * length(elements)
+    xstore        = Vector{Float64}(undef, total_pts)
+    ulocal_all    = Matrix{Float64}(undef, 3, total_pts)
+    uglobal_all   = Matrix{Float64}(undef, 3, total_pts)
     basepoint_all = Matrix{Float64}(undef, 3, total_pts)
-
-    element_loads = get_elemental_loads(model)
+    D = _deflections_out(per_elem_res)
+    ws = _frame_scratch()
+    u_e = Vector{Float64}(undef, 12)
     k = 0
 
-    for element in elements
-        ep = ElementProps(element)
-        L = ep.L
+    for (i, element) in enumerate(elements)
+        rng = range(0, element.length, per_elem_res)
+        _deflections!(D, element, _fill_uglobal!(u_e, element), el_loads[i], rng, ws)
 
-        rng = range(0, L, per_elem_res)
-
-        Dx, Dy, Dz = unodal(element; n = per_elem_res)
-
-        for load in element_loads[element.elementID]
-            accumulatedisp!(load, rng, Dy, Dz, ep)
-        end
-
-        # Rotate local → global using LCS vectors
         lx, ly, lz = element.LCS[1], element.LCS[2], element.LCS[3]
-        
-        # Base position for this element
-        px = element.nodeStart.position[1]
-        py = element.nodeStart.position[2]
-        pz = element.nodeStart.position[3]
-        ax_x, ax_y, ax_z = lx[1], lx[2], lx[3]  # local X axis = element axis
-
+        px, py, pz = element.nodeStart.position
         x_offset = k > 0 ? xstore[k] : 0.0
         @inbounds for j in 1:per_elem_res
             k += 1
             xstore[k] = x_offset + rng[j]
-            
-            # Local displacements
-            dx, dy, dz = Dx[j], Dy[j], Dz[j]
+            dx, dy, dz = D.Dx[j], D.Dy[j], D.Dz[j]
             ulocal_all[1,k] = dx
             ulocal_all[2,k] = dy
             ulocal_all[3,k] = dz
-            
-            # Global displacements (rotate LCS → GCS)
+            # Rotate local → global using the LCS vectors
             uglobal_all[1,k] = dx*lx[1] + dy*ly[1] + dz*lz[1]
             uglobal_all[2,k] = dx*lx[2] + dy*ly[2] + dz*lz[2]
             uglobal_all[3,k] = dx*lx[3] + dy*ly[3] + dz*lz[3]
-            
-            # Base positions along element axis
-            basepoint_all[1,k] = px + ax_x * rng[j]
-            basepoint_all[2,k] = py + ax_y * rng[j]
-            basepoint_all[3,k] = pz + ax_z * rng[j]
+            # Base positions along the element axis
+            basepoint_all[1,k] = px + lx[1] * rng[j]
+            basepoint_all[2,k] = py + lx[2] * rng[j]
+            basepoint_all[3,k] = pz + lx[3] * rng[j]
         end
     end
 
-    resize!(xstore, k)
-    ulocal_out = ulocal_all[:, 1:k]
-    uglobal_out = uglobal_all[:, 1:k]
-    basepoint_out = basepoint_all[:, 1:k]
-    return ElementDisplacements(elements[1], resolution, xstore, ulocal_out, uglobal_out, basepoint_out)
+    return ElementDisplacements(elements[1], resolution, xstore, ulocal_all, uglobal_all, basepoint_all)
 end
 
 """
@@ -520,9 +379,12 @@ the member loads `loads` that produced it.
 
 Each station is the sum of
 1. the Hermite cubic through the element's end translations and slopes, read
-   from `u` after the `etype2DOF` mask and [`release_end_rotations!`](@ref), and
+   from `u` after the `etype2DOF` mask and [`release_end_rotations!`](@ref) (on an
+   eccentric element, of the member ends on the offset line), and
 2. the member-load particular solution of every load in `loads`
-   ([`accumulatedisp!`](@ref)), which is zero at both ends.
+   ([`accumulatedisp!`](@ref)), which is zero at both ends;
+
+both from the one kernel [`_deflections!`](@ref).
 
 Without part 2 a span modelled as one element reports no deflection from its own
 load. `loads` must be the element loads of the same case as `u`, all on
@@ -541,48 +403,21 @@ function element_deflection_profile(element::AbstractElement,
                                     resolution::Int = 20)
     resolution >= 2 || throw(ArgumentError(
         "element_deflection_profile: resolution must be at least 2 (got $resolution)"))
-    ep = ElementProps(element)
-    L = ep.L
-    L > 0 || throw(ArgumentError(
+    element.length > 0 || throw(ArgumentError(
         "element_deflection_profile: element $(element.elementID) has zero length"))
-
-    gid = element.globalID
-    ug = Vector{Float64}(undef, 12)
-    @inbounds for i in 1:12
-        ug[i] = u[gid[i]]
-    end
-    ul = Vector{Float64}(undef, 12)
-    mul!(ul, element.R, ug)
-    dofs = etype2DOF[typeof(element)]
-    @inbounds for i in 1:12
-        ul[i] *= dofs[i]
-    end
-    release_end_rotations!(ul, element, L)
-
-    # Local xy plane: (v, θz); local xz plane: (w, −θy). See `unodal`.
-    uY1 = ul[2]; uY2 = ul[6];  uY3 = ul[8]; uY4 = ul[12]
-    uZ1 = ul[3]; uZ2 = -ul[5]; uZ3 = ul[9]; uZ4 = -ul[11]
-
-    xs = range(0.0, L, resolution)
-    Dy = Vector{Float64}(undef, resolution)
-    Dz = Vector{Float64}(undef, resolution)
-    @inbounds for i in 1:resolution
-        x = xs[i]
-        xL = x / L
-        n1 = 1 - 3xL^2 + 2xL^3
-        n2 = x * (1 - xL)^2
-        n3 = 3xL^2 - 2xL^3
-        n4 = x^2 / L * (-1 + xL)
-        Dy[i] = n1 * uY1 + n2 * uY2 + n3 * uY3 + n4 * uY4
-        Dz[i] = n1 * uZ1 + n2 * uZ2 + n3 * uZ3 + n4 * uZ4
-    end
-
     for load in loads
         load.element === element || throw(ArgumentError(
             "element_deflection_profile: a load on element $(load.element.elementID) " *
             "was passed for element $(element.elementID)"))
-        accumulatedisp!(load, xs, Dy, Dz, ep)
     end
+    u_e = Vector{Float64}(undef, 12)
+    gid = element.globalID
+    @inbounds for i in 1:12
+        u_e[i] = u[gid[i]]
+    end
+    D = _deflections!(_deflections_out(resolution), element, u_e, loads,
+                      range(0.0, element.length, resolution), _frame_scratch())
+    Dy, Dz = D.Dy, D.Dz
 
     axis = deflection_axis_local(element)
     out = Vector{Float64}(undef, resolution)

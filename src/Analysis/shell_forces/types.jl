@@ -24,8 +24,9 @@ _fmt(x::Float64, decimals::Int=2) = string(round(x, digits=decimals))
 """
     ShellForcesWorkspace
 
-Pre-allocated buffers for computing `ShellInternalForces` without heap allocations.
-Create one per thread and pass to `ShellInternalForces(elem, u, ws)`.
+Scratch for the shell-resultant kernel [`_shell_resultants!`](@ref), through
+`ShellInternalForces(elem, u, ws)` and `bending_moments!(M, elem, u, ws)`, so repeated
+calls do not allocate. One per task; never shared between tasks running at once.
 """
 struct ShellForcesWorkspace
     u_elem::Vector{Float64}   # 18
@@ -39,7 +40,7 @@ struct ShellForcesWorkspace
     γ::Vector{Float64}        # 2
     Dps::Matrix{Float64}      # 3×3
     σ::Vector{Float64}        # 3
-    M::Vector{Float64}        # 3
+    r::Vector{Float64}        # 8: Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz
 end
 
 function ShellForcesWorkspace()
@@ -47,12 +48,9 @@ function ShellForcesWorkspace()
         zeros(18), zeros(18),
         zeros(3, 2), zeros(3, 18), zeros(3, 18), zeros(2, 18),
         zeros(3), zeros(3), zeros(2),
-        zeros(3, 3), zeros(3), zeros(3),
+        zeros(3, 3), zeros(3), zeros(8),
     )
 end
-
-# Per-thread pool, filled in `Asap.__init__` (see threading.jl).
-const _SHELL_FORCES_WS = ShellForcesWorkspace[]
 
 # ============================================================================
 # ShellInternalForces

@@ -37,8 +37,6 @@ be added here or it stays empty and the first `_thread_buffer` call throws.
 """
 function _init_thread_pools!()
     _fill_thread_pool!(_K_WS_POOL, _KWorkspace)
-    _fill_thread_pool!(_MOMENT_WS, ShellMomentWorkspace)
-    _fill_thread_pool!(_SHELL_FORCES_WS, ShellForcesWorkspace)
     _fill_thread_pool!(_POPULATE_LOAD_BUF, () -> zeros(12))
     return nothing
 end

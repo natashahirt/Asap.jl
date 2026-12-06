@@ -16,6 +16,7 @@ Internal force results for a frame element (beam/column).
 - `Vy::Vector{Float64}` - Shear force in local Y [N]
 - `Mz::Vector{Float64}` - Bending moment about local Z [N·m]
 - `Vz::Vector{Float64}` - Shear force in local Z [N]
+- `T::Vector{Float64}` - Torsion about the local x axis [N·m] (see [`_internal_forces!`](@ref))
 """
 struct ElementInternalForces
     element::Element
@@ -26,107 +27,136 @@ struct ElementInternalForces
     Vy::Vector{Float64}
     Mz::Vector{Float64}
     Vz::Vector{Float64}
+    T::Vector{Float64}
+end
+
+# =============================================================================
+# The sampled-force kernel
+# =============================================================================
+
+"""
+    _frame_scratch() -> NamedTuple
+
+Scratch for the frame recovery kernels ([`_internal_forces!`](@ref),
+[`_deflections!`](@ref)): two 12-vectors and a 12×12 matrix for `Te`. One per task;
+the kernels share nothing else.
+"""
+_frame_scratch() = (a = zeros(12), b = zeros(12), Te = zeros(12, 12))
+
+"""
+    _forces_out(n) -> NamedTuple
+
+Output vectors `(P, Vy, Vz, T, My, Mz)` of length `n` for [`_internal_forces!`](@ref).
+"""
+_forces_out(n::Integer) = (P = Vector{Float64}(undef, n), Vy = Vector{Float64}(undef, n),
+                           Vz = Vector{Float64}(undef, n), T = Vector{Float64}(undef, n),
+                           My = Vector{Float64}(undef, n), Mz = Vector{Float64}(undef, n))
+
+"""
+    _member_Te!(ws, element, quantity) -> Union{Nothing, Matrix{Float64}}
+
+The eccentricity transform `Te` of `element` (`eccentricity_transformation!`, written into
+`ws.Te`), or `nothing` when the element has no offset. An eccentric element is a member
+on the offset line tied to its nodes by rigid arms, `u_member = Te·u_node` in local
+coordinates (`_frame_K_to_global!`). Axial offsets (`e_start_f1`, `e_end_f1`) throw an
+`ArgumentError` naming `quantity` and the element: the member's length and end positions
+are not defined until rigid end zones are (solve_plan §2.4, Q16).
+"""
+function _member_Te!(ws, element::Element, quantity::String)
+    has_eccentricity(element) || return nothing
+    e = element.eccentricity
+    (e[1] == 0 && e[2] == 0) || throw(ArgumentError(
+        "$quantity of element (id :$(element.id), elementID $(element.elementID)) with " *
+        "axial offsets (e_start_f1, e_end_f1) = ($(e[1]), $(e[2])) m: the member's length " *
+        "and end positions are not defined for axial offsets (rigid end zones are not " *
+        "defined). Use transverse offsets only."))
+    return eccentricity_transformation!(ws.Te, e...)
+end
+
+"""
+    _internal_forces!(out, element, u_e, loads, xs, ws) -> out
+
+The one sampled-force kernel. Writes the internal forces of `element` at the stations
+`xs` (m from the start node) into `out = (P, Vy, Vz, T, My, Mz)` (N, N·m), for the
+global element displacement vector `u_e` (the 12 entries of `u` at `element.globalID`;
+m, rad) and the member loads `loads` on the element. Reads no node or model field;
+`ws` is the caller's [`_frame_scratch`](@ref).
+
+The end-force part is `f̃ = Te⁻ᵀ·R·K·u_e` masked by `etype2DOF` (`Te⁻ᵀ` only on an
+eccentric element: `R·K·u_e = Teᵀ·K_l·Te·R·u_e` is the force at the nodes, so
+`f̃ = K_l·Te·R·u_e` is the force at the member ends on the offset line; `Te` is unit
+upper triangular, so the solve is exact). With the start-end sign map
+
+    P = −f̃₁,  Vy = f̃₂,  Vz = f̃₃,  T = −f̃₄,  My = Vy·x − f̃₆,  Mz = Vz·x + f̃₅,
+
+then each load's field from `accumulate_force!`. Torsion is constant along the member,
+since no member load carries a torque, and zero by construction for `FixedFree`,
+`FreeFixed` and `FreeFree`, whose local K has `G = J = 0` (`_frame_local_K!`).
+"""
+function _internal_forces!(out, element::Element, u_e::AbstractVector{Float64},
+                           loads, xs::AbstractVector{Float64}, ws)
+    f = ws.b
+    mul!(ws.a, element.K, u_e)
+    mul!(f, element.R, ws.a)
+    Te = _member_Te!(ws, element, "internal forces")
+    Te === nothing || ldiv!(transpose(UnitUpperTriangular(Te)), f)
+    mask = etype2DOF[typeof(element)]
+    @inbounds for i in 1:12
+        f[i] *= mask[i]
+    end
+
+    Pstart  = -f[1]
+    Vystart =  f[2]
+    Vzstart =  f[3]
+    Tstart  = -f[4]
+    Mystart =  f[6]
+    Mzstart = -f[5]
+    @inbounds for (j, x) in enumerate(xs)
+        out.P[j]  = Pstart
+        out.Vy[j] = Vystart
+        out.Vz[j] = Vzstart
+        out.T[j]  = Tstart
+        out.My[j] = Vystart * x - Mystart
+        out.Mz[j] = Vzstart * x - Mzstart
+    end
+
+    ep = ElementProps(element)
+    for load in loads
+        accumulate_force!(load, xs, out.P, out.My, out.Vy, out.Mz, out.Vz, ep)
+    end
+    return out
 end
 
 # =============================================================================
 # ElementInternalForces  —  constructors
 # =============================================================================
 
+"""Sample `element` at `resolution` evenly spaced stations ([`_internal_forces!`](@ref))."""
+function _element_internal_forces(element::Element, u_e::AbstractVector{Float64},
+                                  loads, resolution::Integer)
+    xs = range(0, element.length, resolution)
+    o = _internal_forces!(_forces_out(resolution), element, u_e, loads, xs, _frame_scratch())
+    return ElementInternalForces(element, resolution, collect(xs), o.P, o.My, o.Vy, o.Mz, o.Vz, o.T)
+end
+
 """
     ElementInternalForces(element, model; resolution=20)
 
-Internal force sampling for a frame element from a solved model.
+Internal force sampling for a frame element from a solved model (`model.u` and the
+model's member loads on the element).
 """
 function ElementInternalForces(element::AbstractElement, model::Union{FrameModel, Model}; resolution = 20)
-    
-    dofs = etype2DOF[typeof(element)]
-    ep = ElementProps(element)
-    L = ep.L
-
-    rng = range(0, L, resolution)
-
-    # Use model.u directly (already Float64) + mul! to avoid intermediates
-    u_e = model.u[element.globalID]
-    Ku = Vector{Float64}(undef, 12)
-    mul!(Ku, element.K, u_e)
-    Flocal = Vector{Float64}(undef, 12)
-    mul!(Flocal, element.R, Ku)
-    @inbounds for i in 1:12
-        Flocal[i] *= dofs[i]
-    end
-
-    Pstart  = -Flocal[1]
-    Vystart =  Flocal[2]
-    Mystart =  Flocal[6]
-    Vzstart =  Flocal[3]
-    Mzstart = -Flocal[5]
-
-    P  = fill(Pstart, resolution)
-    My = Vector{Float64}(undef, resolution)
-    Vy = fill(Vystart, resolution)
-    Mz = Vector{Float64}(undef, resolution)
-    Vz = fill(Vzstart, resolution)
-    @inbounds for i in 1:resolution
-        My[i] = Vystart * rng[i] - Mystart
-        Mz[i] = Vzstart * rng[i] - Mzstart
-    end
-
-    element_loads = get_elemental_loads(model)
-
-    for load in element_loads[element.elementID]
-        accumulate_force!(load, rng, P, My, Vy, Mz, Vz, ep)
-    end
-
-    return ElementInternalForces(element, resolution, collect(rng), P, My, Vy, Mz, Vz)
+    loads = get_elemental_loads(model)[element.elementID]
+    return _element_internal_forces(element, model.u[element.globalID], loads, resolution)
 end
 
 """
-    ElementInternalForces(element::Element, loads::Vector{<:ElementLoad}; resolution = 20)
+    ElementInternalForces(element::Element, loads; resolution = 20)
 
-Get internal force results for a given element from a set of loads.
-Uses `mul!` with preallocated buffers to avoid R*K*u allocations.
+Internal force sampling for a frame element from its nodes' `displacement` fields and
+the member loads `loads`.
 """
 function ElementInternalForces(element::AbstractElement, loads::AbstractVector{<:AbstractLoad}; resolution = 20)
-    
-    dofs = etype2DOF[typeof(element)]
-    ep = ElementProps(element)
-    L = ep.L
-
-    rng = range(0, L, resolution)
-
-    # Fill uglobal directly (avoids the [start; end] concat alloc)
-    _ug = Vector{Float64}(undef, 12)
-    _fill_uglobal!(_ug, element)
-
-    # Use mul! to avoid intermediate allocations for R * K * u
-    Ku = Vector{Float64}(undef, 12)
-    mul!(Ku, element.K, _ug)
-    Flocal = Vector{Float64}(undef, 12)
-    mul!(Flocal, element.R, Ku)
-    @inbounds for i in 1:12
-        Flocal[i] *= dofs[i]
-    end
-
-    Pstart  = -Flocal[1]
-    Vystart =  Flocal[2]
-    Mystart =  Flocal[6]
-    Vzstart =  Flocal[3]
-    Mzstart = -Flocal[5]
-
-    P  = fill(Pstart, resolution)
-    My = Vector{Float64}(undef, resolution)
-    Vy = fill(Vystart, resolution)
-    Mz = Vector{Float64}(undef, resolution)
-    Vz = fill(Vzstart, resolution)
-    @inbounds for i in 1:resolution
-        My[i] = Vystart * rng[i] - Mystart
-        Mz[i] = Vzstart * rng[i] - Mzstart
-    end
-
-    for load in loads
-        accumulate_force!(load, rng, P, My, Vy, Mz, Vz, ep)
-    end
-
-    return ElementInternalForces(element, resolution, collect(rng), P, My, Vy, Mz, Vz)
+    u_e = _fill_uglobal!(Vector{Float64}(undef, 12), element)
+    return _element_internal_forces(element, u_e, loads, resolution)
 end
-
