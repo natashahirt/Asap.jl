@@ -256,4 +256,50 @@ using LinearAlgebra: norm
                    Asap.AbstractLoad[NodeForce(n2, [1.0e3, 0.0, -1.0e4]), NodeForce(n2, [0.0, NaN, 0.0])])
         @test_throws ArgumentError solve_pdelta!(pm)
     end
+    # Critic B1 (A-8 1d): at or above the elastic critical load S + K_G is indefinite;
+    # the ladder factors it by LDLᵀ and the iteration used to "converge" (amplification
+    # 1.95, 0.47, 0.22 at P/Pcr = 1.5, 3, 5). Now it throws, naming the iteration.
+    @testset "S + K_G not positive definite throws (critic B1)" begin
+        sec = Section(0.01, 200e9, 77e9, 1e-5, 1e-5, 1e-6)        # SI
+        E = 200e9; I = 1e-5; L = 4.0                               # Pa, m⁴, m
+        Pcr = π^2 * E * I / (4 * L^2)                              # fixed-free Euler load, N
+        function cantilever(P; ne = 4)
+            n = [Node([0.0, 0.0, L * i / ne], i == 0 ? :fixed : :free) for i in 0:ne]
+            Model(n, Element[Element(n[i], n[i + 1], sec) for i in 1:ne],
+                  Asap.AbstractLoad[NodeForce(n[end], [1e2, 0.0, -P])])
+        end
+        errmsg(f) = try; f(); ""; catch e; e isa ArgumentError ? sprint(showerror, e) : "not an ArgumentError"; end
+        for k in (1.5, 3.0, 5.0)
+            msg = errmsg(() -> solve_pdelta!(cantilever(k * Pcr); max_iter = 30, tol = 1e-8))
+            @test occursin("iteration 1: S + K_G is not positive definite", msg)
+        end
+        # Below Pcr: tip amplification of the beam-column, 3(tan u − u)/u³ with
+        # u = (π/2)√α (see sensitivity/test_nonlinear_exact.jl), 19.7267 at α = 0.95;
+        # 4 elements give it to 6e-4 (measured). 1/(1 − α) = 20 is the approximate
+        # amplifier: the exact value is 1.4 % below it.
+        α = 0.95
+        r = solve_pdelta!(cantilever(α * Pcr); max_iter = 30, tol = 1e-12)
+        @test r.converged
+        u = (π / 2) * sqrt(α)
+        @test isapprox(r.amplification, 3 * (tan(u) - u) / u^3; rtol = 1e-3)
+        @test isapprox(r.amplification, 1 / (1 - α); rtol = 2e-2)
+        # A portal whose first-order state is below its critical load but whose
+        # second-order axial forces (overturning adds compression to the leeward column)
+        # are not: S + K_G is positive definite at iteration 1, indefinite at 2.
+        bsec = Section(0.02, 200e9, 77e9, 1e-3, 1e-3, 1e-5)
+        function portal(P, H; ne = 4)
+            nodes = Node[]; els = Element[]; tops = Node[]
+            for x in (0.0, 1.0)
+                c = [Node([x, 0.0, L * i / ne], i == 0 ? :fixed : :free) for i in 0:ne]
+                append!(nodes, c); push!(tops, c[end])
+                for i in 1:ne; push!(els, Element(c[i], c[i + 1], sec)); end
+            end
+            push!(els, Element(tops[1], tops[2], bsec))
+            Model(nodes, els, Asap.AbstractLoad[NodeForce(tops[1], [H, 0.0, -P]), NodeForce(tops[2], [0.0, 0.0, -P])])
+        end
+        λ = solve_buckling!(portal(1e3, 0.0); n = 1).load_factors[1] * 1e3   # critical P per column, N
+        @test occursin("iteration 2: S + K_G is not positive definite",
+                       errmsg(() -> solve_pdelta!(portal(0.98λ, 0.098λ); max_iter = 50, tol = 1e-10)))
+        @test solve_pdelta!(portal(0.98λ, 0.0098λ); max_iter = 50, tol = 1e-10).converged
+    end
 end

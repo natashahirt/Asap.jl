@@ -79,6 +79,9 @@ end
 - Final displacements and reactions are stored in nodes after analysis; the reactions
   include `K_G·u` at the supports (A-40, Register A-41(f))
 - If diverging, check if structure is near buckling (solve_buckling!)
+- Throws `ArgumentError` when `S + K_G` is not positive definite at any iteration (loads
+  at or above the elastic critical load, or S not positive definite): no result is
+  returned
 """
 function solve_pdelta!(model::Union{FrameModel, Model}; 
                        max_iter::Int = 10, 
@@ -117,6 +120,7 @@ function solve_pdelta!(model::Union{FrameModel, Model};
     # S + K_G on the free DOFs (no links, shells kept: `f.dofs == model.freeDOFs`).
     Kg = assemble_geometric_stiffness(model)
     f = factor_stiffness(model; geometric_stiffness = Kg)
+    _check_pdelta_spd(f, 1)
     
     for i in 1:max_iter
         iter = i
@@ -125,6 +129,7 @@ function solve_pdelta!(model::Union{FrameModel, Model};
         if i > 1
             Kg = assemble_geometric_stiffness(model)
             refactor!(f, model; geometric_stiffness = Kg)
+            _check_pdelta_spd(f, i)
         end
         
         # Solve (S + K_G) u = F on the factor
@@ -184,6 +189,23 @@ end
 # =============================================================================
 # Utility Functions
 # =============================================================================
+
+"""
+    _check_pdelta_spd(f, i)
+
+A P-Δ iteration is meaningful only while `S + K_G` is positive definite. Above the
+elastic critical load the factorisation ladder falls back to LDLᵀ or LU (`f.kind` not
+`:cholesky`) and the iteration can "converge" to a state with no physical meaning, so
+this throws an `ArgumentError` naming iteration `i` instead of returning a result.
+"""
+function _check_pdelta_spd(f::StiffnessFactor, i::Int)
+    f.kind === :cholesky || throw(ArgumentError(
+        "solve_pdelta!: iteration $i: S + K_G is not positive definite (factored by " *
+        "$(f.kind), not Cholesky): the applied loads are at or above the elastic critical " *
+        "load (buckling load factor λ₁ ≤ 1), or S itself is not positive definite. No " *
+        "P-Δ result is returned."))
+    return nothing
+end
 
 """
     _lateral_amplification(u_first, u_final, n_nodes) -> Float64
