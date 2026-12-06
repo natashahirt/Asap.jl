@@ -45,7 +45,7 @@ end
 # Portal frame in the xz plane (as test_eigen_sensitivities.jl): columns and beam of two
 # elements each, gravity point loads P on the knees, lateral load Hx, beam LineLoad w.
 function _ps_portal(; Ic = 8e-5, Ib = 2e-4, Ac = 0.01, H = 4.0, W = 6.0, P = 8e5, Hx = 2e4,
-                    w = -1e4, tol = _PS_TOL, solve = true)
+                    w = -1e4, wc = nothing, tol = _PS_TOL, solve = true)
     n = [Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed), Node([0.0u"m", 0.0u"m", (H / 2)u"m"], :free),
          Node([0.0u"m", 0.0u"m", H * u"m"], :free), Node([(W / 2)u"m", 0.0u"m", H * u"m"], :free),
          Node([W * u"m", 0.0u"m", H * u"m"], :free), Node([W * u"m", 0.0u"m", (H / 2)u"m"], :free),
@@ -58,6 +58,9 @@ function _ps_portal(; Ic = 8e-5, Ib = 2e-4, Ac = 0.01, H = 4.0, W = 6.0, P = 8e5
                               NodeForce(n[5], [0.0u"N", 0.0u"N", -P * u"N"]),
                               LineLoad(els[3], [0.0u"N/m", 0.0u"N/m", w * u"N/m"]),
                               LineLoad(els[4], [0.0u"N/m", 0.0u"N/m", w * u"N/m"])]
+    # Optional column LineLoad along the member axis (global z): its fixed-end forces
+    # carry an axial part, so the seed reaches N through Q, not only through u.
+    wc === nothing || append!(loads, [LineLoad(els[k], [0.0u"N/m", 0.0u"N/m", wc * u"N/m"]) for k in (1, 2, 5, 6)])
     model = Model(n, els, loads)
     process!(model)
     solve && solve_pdelta!(model; tol = tol, max_iter = 100)
@@ -110,6 +113,13 @@ _ps_u(; kw...) = (m = _ps_portal(; kw...)[1]; m.u[m.freeDOFs])
             @test conv
             @test _ps_maxrel(du[fr, j], ref) <= _PS_FD_RTOL
         end
+        # A column LineLoad along the member axis: the seed moves N through the fixed-end
+        # forces Q as well as through u (the vertical beam load w has no axial Q).
+        mc, _, _, lc = _ps_portal(wc = -5e4)
+        duc = pdelta_tangent(mc, mc.u, [ParameterSeed(loads = [lc[k] => (0.0, 0.0, 1.0) for k in 5:8])])
+        ref, conv = _ps_fd(p -> _ps_u(wc = p), -5e4)
+        @test conv
+        @test _ps_maxrel(duc[mc.freeDOFs, 1], ref) <= _PS_FD_RTOL
     end
 
     @testset "converged state required; linear tangents refuse the P-Δ u" begin

@@ -66,7 +66,7 @@ end
 # LineLoad, gravity point loads and a lateral load (an indeterminate frame whose axial
 # forces depend on the stiffnesses).
 function _es_portal(; Ic = 8e-5, Ab = 0.012, Ib = 2e-4, Jc = 1e-5, H = 4.0, W = 6.0, P = 8e5,
-                    Hx = 2e4, w = -1e4)
+                    Hx = 2e4, w = -1e4, wc = nothing)
     n = [Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed), Node([0.0u"m", 0.0u"m", (H / 2)u"m"], :free),
          Node([0.0u"m", 0.0u"m", H * u"m"], :free), Node([(W / 2)u"m", 0.0u"m", H * u"m"], :free),
          Node([W * u"m", 0.0u"m", H * u"m"], :free), Node([W * u"m", 0.0u"m", (H / 2)u"m"], :free),
@@ -79,6 +79,9 @@ function _es_portal(; Ic = 8e-5, Ab = 0.012, Ib = 2e-4, Jc = 1e-5, H = 4.0, W = 
                               NodeForce(n[5], [0.0u"N", 0.0u"N", -P * u"N"]),
                               LineLoad(els[3], [0.0u"N/m", 0.0u"N/m", w * u"N/m"]),
                               LineLoad(els[4], [0.0u"N/m", 0.0u"N/m", w * u"N/m"])]
+    # Optional column LineLoad along the member axis (global z): its fixed-end forces
+    # carry an axial part, so the seed reaches N through Q, not only through u.
+    wc === nothing || append!(loads, [LineLoad(els[k], [0.0u"N/m", 0.0u"N/m", wc * u"N/m"]) for k in (1, 2, 5, 6)])
     model = Model(n, els, loads)
     process!(model)
     return model, els, n, loads
@@ -328,6 +331,15 @@ _es_λ(model, nm, type) = modal_analysis(model; n_modes = nm, mass_type = type).
         # Independent of the normalisation of φ.
         r2 = BucklingResult(r.load_factors, -3.0 .* r.mode_shapes, r.n_modes)
         @test isapprox(buckling_tangent(model, f, model.u, r2, modes, seeds), d; rtol = 1e-12)
+        # A column LineLoad along the member axis: the seed moves N through the fixed-end
+        # forces Q as well as through u (the vertical beam load w has no axial Q).
+        mc, _, _, lc = _es_portal(wc = -5e4)
+        rc = solve_buckling!(mc; n = 4)
+        dc = buckling_tangent(mc, factor_stiffness(mc), mc.u, rc, modes,
+                              [ParameterSeed(loads = [lc[k] => (0.0, 0.0, 1.0) for k in 5:8])])
+        ref, conv = _es_fd(p -> solve_buckling!(_es_portal(wc = p)[1]; n = 4).load_factors[modes], -5e4)
+        @test conv
+        @test isapprox(dc[:, 1], ref; rtol = _ES_FD_RTOL)
     end
 
     @testset "buckling: errors" begin

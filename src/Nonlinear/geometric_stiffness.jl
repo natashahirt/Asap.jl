@@ -250,6 +250,20 @@ function assemble_geometric_stiffness(model::FrameModel)
     return Kg
 end
 
+"""Add an element's global geometric stiffness `Kg_elem` into `Kg` at its global DOFs,
+entry by entry in the order the assembly always used (a function barrier over the
+abstract element vectors of `Model`)."""
+function _add_element_Kg!(Kg::SparseMatrixCSC{Float64}, element, Kg_elem::Matrix{Float64})
+    gid = element.globalID
+    n = length(gid)
+    for i in 1:n
+        for j in 1:n
+            Kg[gid[i], gid[j]] += Kg_elem[i, j]
+        end
+    end
+    return Kg
+end
+
 """
     assemble_geometric_stiffness(model::Model) -> SparseMatrixCSC
 
@@ -265,30 +279,17 @@ function assemble_geometric_stiffness(model::Model)
     n_dof = model.nDOFs
     Kg = spzeros(Float64, n_dof, n_dof)
     
-    # Frame elements
+    # Frame elements (function barriers over the abstract element vectors)
     for element in model.frame_elements
         if !(element isa FrameElement)
             continue
         end
-        
-        Kg_elem = geometric_stiffness(element)
-        gid = element.globalID
-        for i in 1:12
-            for j in 1:12
-                Kg[gid[i], gid[j]] += Kg_elem[i, j]
-            end
-        end
+        _add_element_Kg!(Kg, element, geometric_stiffness(element))
     end
     
     # Shell elements
     for elem in model.shell_elements
-        Kg_elem = geometric_stiffness(elem, model)
-        gid = elem.globalID
-        for i in 1:18
-            for j in 1:18
-                Kg[gid[i], gid[j]] += Kg_elem[i, j]
-            end
-        end
+        _add_element_Kg!(Kg, elem, geometric_stiffness(elem, model))
     end
     
     return Kg

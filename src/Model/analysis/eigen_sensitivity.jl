@@ -227,17 +227,25 @@ function _modal_terms(model, r::ModalResult, λ::Vector{Float64}, modes, seeds, 
         _check_modal_seed(s, who)
         idx = _SeedIndex(s)
         for k in _touched_elements(ctx, s, "model")
-            el = ctx.elems[k]
-            gid = el.globalID
-            dK = _tangent_part.(_dK_element(el, idx, buf))
-            dM = _dM_element(el, idx, r.mass_type)
-            for (a, i) in enumerate(modes)
-                φe = view(Φ, gid, i)
-                out[a, j] += dot(φe, dK, φe) - λ[i] * dot(φe, dM, φe)
-            end
+            _modal_element_terms!(out, j, ctx.elems[k], idx, buf, r.mass_type, Φ, λ, modes)
         end
     end
     return out
+end
+
+"""One element's φᵢᵀ(dK_e − λᵢ dM_e)φᵢ added to column `j` of `out` (a function barrier:
+the element type is resolved once per element)."""
+function _modal_element_terms!(out::Matrix{Float64}, j::Int, el::AbstractElement, idx::_SeedIndex,
+                               buf::_FrameKBuffers, type::MassMatrixType, Φ::Matrix{Float64},
+                               λ::Vector{Float64}, modes)
+    gid = el.globalID
+    dK = Matrix{Float64}(_tangent_part.(_dK_element(el, idx, buf)))
+    dM = _dM_element(el, idx, type)::Matrix{Float64}
+    for (a, i) in enumerate(modes)
+        φe = view(Φ, gid, i)
+        out[a, j] += dot(φe, dK, φe) - λ[i] * dot(φe, dM, φe)
+    end
+    return nothing
 end
 
 """
@@ -277,6 +285,35 @@ end
 # -----------------------------------------------------------------------------
 # Buckling
 # -----------------------------------------------------------------------------
+
+"""φᵢᵀ dK_e φᵢ of one element added to `num` (function barrier)."""
+function _buckling_dK_terms!(num::Vector{Float64}, el::AbstractElement, idx::_SeedIndex,
+                             buf::_FrameKBuffers, Φ::Matrix{Float64}, modes)
+    dK = Matrix{Float64}(_tangent_part.(_dK_element(el, idx, buf)))
+    for (a, i) in enumerate(modes)
+        φe = view(Φ, el.globalID, i)
+        num[a] += dot(φe, dK, φe)
+    end
+    return nothing
+end
+
+"""λᵢ φᵢᵀ dKg_e φᵢ of one frame element added to `num`, with N dual through R, K_e, Q_e
+(`dQe`) and u_e + du_e·ε (function barrier)."""
+function _buckling_dKg_terms!(num::Vector{Float64}, el::Element, idx::_SeedIndex,
+                              buf::_FrameKBuffers, u::Vector{Float64}, du::AbstractVector{Float64},
+                              dQe::Union{Nothing, Vector{Float64}}, Φ::Matrix{Float64},
+                              λ::Vector{Float64}, modes)
+    gid = el.globalID
+    ue = [_tangent_number(u[g], du[g]) for g in gid]
+    N = _dual_axial_force(el, idx, ue, dQe, buf)
+    Xs, Xe = _frame_dual_ends(el, idx)
+    dKg = Matrix{Float64}(_tangent_part.(_frame_Kg_global(el, Xs, Xe, N)))
+    for (a, i) in enumerate(modes)
+        φe = view(Φ, gid, i)
+        num[a] += λ[i] * dot(φe, dKg, φe)
+    end
+    return nothing
+end
 
 """Buckling and P-Δ derivatives: frame `Element`s only (the shell geometric stiffness has
 no generic kernel)."""
@@ -398,24 +435,11 @@ function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, 
         fill!(num, 0.0)
         idx = _SeedIndex(s)
         for k in _touched_elements(ctx, s, "model")          # φᵀ dK φ
-            el = ctx.elems[k]
-            dK = _tangent_part.(_dK_element(el, idx, buf))
-            for (a, i) in enumerate(modes)
-                φe = view(Φ, el.globalID, i)
-                num[a] += dot(φe, dK, φe)
-            end
+            _buckling_dK_terms!(num, ctx.elems[k], idx, buf, Φ, modes)
         end
         dQ = _dQ_by_element(lidx, s, idx)
         for el in model.frame_elements                       # λ φᵀ dKg φ, every element (N moves with u)
-            gid = el.globalID
-            ue = _tangent_number.(u[gid], du[gid, j])
-            N = _dual_axial_force(el, idx, ue, get(dQ, el, nothing), buf)
-            Xs, Xe = _frame_dual_ends(el, idx)
-            dKg = _tangent_part.(_frame_Kg_global(el, Xs, Xe, N))
-            for (a, i) in enumerate(modes)
-                φe = view(Φ, gid, i)
-                num[a] += λ[i] * dot(φe, dKg, φe)
-            end
+            _buckling_dKg_terms!(num, el, idx, buf, u, view(du, :, j), get(dQ, el, nothing), Φ, λ, modes)
         end
         for a in eachindex(modes)
             out[a, j] = -num[a] / den[a]

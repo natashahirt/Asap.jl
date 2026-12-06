@@ -48,22 +48,42 @@ function _pdelta_jacobian(model::Model, u::Vector{Float64})
     rows = Int[]; cols = Int[]; vals = Float64[]
     res = model.S * u
     for el in model.frame_elements
-        gid = el.globalID
-        ue = u[gid]
-        RK1 = vec(el.R[1:1, :] * el.K)               # (R K)[1, :]
-        N = -(dot(RK1, ue) + dot(view(el.R, 1, :), el.Q))
-        Kg = geometric_stiffness(el, N)
-        g = geometric_stiffness(el, 1.0) * ue        # K̂g u_e: Kg per unit N times u_e
-        B = Kg .- g * transpose(RK1)                 # Kg_e + (K̂g u_e)(∂N/∂u_e)ᵀ
-        res[gid] .+= Kg * ue
-        for b in 1:12, a in 1:12
-            push!(rows, gid[a]); push!(cols, gid[b]); push!(vals, B[a, b])
-        end
+        _pdelta_element!(rows, cols, vals, res, el, u)
     end
     fr = model.freeDOFs
     J = (model.S + sparse(rows, cols, vals, n, n))[fr, fr]
     F = model.P[fr] .- model.Pf[fr]
     return J, res[fr] .- F, F
+end
+
+"""One frame element's part of `_pdelta_jacobian` (function barrier): its block
+Kg_e + (K̂g_e u_e)(∂N_e/∂u_e)ᵀ appended to the triplets, Kg_e u_e added to `res`."""
+function _pdelta_element!(rows::Vector{Int}, cols::Vector{Int}, vals::Vector{Float64},
+                          res::Vector{Float64}, el::Element, u::Vector{Float64})
+    gid = el.globalID
+    ue = u[gid]
+    RK1 = vec(el.R[1:1, :] * el.K)                   # (R K)[1, :]
+    N = -(dot(RK1, ue) + dot(view(el.R, 1, :), el.Q))
+    Kg = geometric_stiffness(el, N)
+    g = geometric_stiffness(el, 1.0) * ue            # K̂g u_e: Kg per unit N times u_e
+    B = Kg .- g * transpose(RK1)                     # Kg_e + (K̂g u_e)(∂N/∂u_e)ᵀ
+    res[gid] .+= Kg * ue
+    for b in 1:12, a in 1:12
+        push!(rows, gid[a]); push!(cols, gid[b]); push!(vals, B[a, b])
+    end
+    return nothing
+end
+
+"""−∂_p(Kg_e) u_e of one frame element at fixed u, subtracted into column `j` of `rhs`
+(function barrier)."""
+function _pdelta_dKg_rhs!(rhs::Matrix{Float64}, j::Int, el::Element, idx::_SeedIndex,
+                          u::Vector{Float64}, dQe::Union{Nothing, Vector{Float64}}, buf::_FrameKBuffers)
+    gid = el.globalID
+    ue = u[gid]
+    N = _dual_axial_force(el, idx, ue, dQe, buf)
+    Xs, Xe = _frame_dual_ends(el, idx)
+    @views rhs[gid, j] .-= _tangent_part.(_frame_Kg_global(el, Xs, Xe, N) * ue)
+    return nothing
 end
 
 """
@@ -118,11 +138,7 @@ function pdelta_tangent(model::Model, u::Vector{Float64}, seeds::AbstractVector{
         end
         for k in unique!(sort!(ks))                   # − ∂_p(Kg_e) u_e at fixed u
             el = ctx.elems[k]::Element
-            gid = el.globalID
-            ue = u[gid]
-            N = _dual_axial_force(el, idx, ue, get(dQ, el, nothing), buf)
-            Xs, Xe = _frame_dual_ends(el, idx)
-            @views rhs[gid, j] .-= _tangent_part.(_frame_Kg_global(el, Xs, Xe, N) * ue)
+            _pdelta_dKg_rhs!(rhs, j, el, idx, u, get(dQ, el, nothing), buf)
         end
     end
     fr = model.freeDOFs

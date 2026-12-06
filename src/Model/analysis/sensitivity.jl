@@ -617,7 +617,7 @@ function _foreach_rhs(f, ctx::_SensContext, lidx::Union{_LoadIndex, Nothing}, s:
     idx = _SeedIndex(s)
     for k in ks
         el = ctx.elems[k]
-        f(el.globalID, .-_dK_u_element(el, idx, u, buf), nothing)
+        f(el.globalID, .-(_dK_u_element(el, idx, u, buf)::Vector{Float64}), nothing)
     end
     lidx === nothing && return nothing              # no seed can move a load (see `_sensitivity_state`)
     for k in _touched_loads(lidx, s)
