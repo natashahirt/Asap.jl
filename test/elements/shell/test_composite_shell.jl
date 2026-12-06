@@ -112,6 +112,10 @@ using Unitful
         # Equilateral triangle with side 1: A = √3/4
         @test elem.area ≈ sqrt(3)/4 rtol=0.01
         
+        # No Euler–Bernoulli (no-rotation) mass on shells (A-21)
+        @test_throws ArgumentError Asap.local_mass(elem; type=Asap.MASS_CONSISTENT_NO_ROTATION)
+        @test_throws ArgumentError Asap.global_mass(elem; type=Asap.MASS_CONSISTENT_NO_ROTATION)
+        
         @info "CompositeShellTri3 tests passed" area=elem.area rbm_count=rbm_count
     end
     

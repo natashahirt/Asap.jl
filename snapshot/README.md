@@ -380,7 +380,7 @@ Asap: the default must stay 9.80665 m/s² exactly or the snapshot shows it.
   plus `local_mass`/`global_mass`/`natural_frequencies`/`mode_shapes`/`modal!`/`modal`,
   buckling (`solve!(m, :buckling)`, `critical_load_factor`, `is_stable`), P-Δ
   (`solve_pdelta!` result fields and final state, `solve!(m, :pdelta)`, `:stability`).
-  `norot`: the same frame with every rotation restrained, where all four mass types run.
+  `norot`: the same frame with every rotation restrained.
 - `springs`: the portal on grounded springs (every `Spring` constructor, `add_springs!`):
   static, modal, buckling.
 - `truss`: 3D `TrussModel` (TrussSection, US units, a `Section` member): static,
@@ -491,10 +491,9 @@ harvested field by field, so a renamed field shows as MISSING.
 
 ### Not covered, and why
 
-- Modal with `MASS_CONSISTENT_NO_ROTATION` / `MASS_LUMPED_NO_ROTATION` on a model with
-  free rotational DOFs: Asap's dense generalized eigensolve needs M positive definite
-  and throws `PosDefException`. These entries hold the string `"skipped: M singular"`;
-  their mass matrices are still recorded, and `portal/norot` runs all four types.
+- `MASS_CONSISTENT_NO_ROTATION` on shell, composite and mixed models: it is the
+  Euler–Bernoulli consistent mass for frames and trusses, and shells throw an
+  `ArgumentError` (A-21). `MASS_LUMPED_NO_ROTATION` was deleted (A-21).
 - `load_envelopes`: calls `forces`, which Asap does not define (UndefVarError).
 - `ShellInternalForces` for `CompositeShellTri3` (and so `geometric_stiffness(::CompositeShellTri3, model)`):
   reads `laminate.A`, `.B`, `.D`, `.h`, `.E_eq`, `.ν_eq`, which `Laminate` does not have.

@@ -41,7 +41,7 @@ Oracles (none restates Rᵀ Teᵀ M_l Te R):
     polar inertia of the section). ENGINEERING JUDGMENT: derived here from the kinetic
     energy of a rigid body; no published page.
 
-(c) Zero eccentricity: bitwise the node-line form R' * M_l * R for all four mass types.
+(c) Zero eccentricity: bitwise the node-line form R' * M_l * R for all three mass types.
 
 Axial offsets (e_start_f1, e_end_f1 ≠ 0) throw, as geometric stiffness and member loads
 do (A-46, A-41(d)); the stiffness still accepts them.
@@ -133,7 +133,7 @@ end
     end
 
     @testset "(a) assembled mass is the congruence of the explicit model's (Tᵀ M_B T)" begin
-        for type in (MASS_CONSISTENT, MASS_CONSISTENT_NO_ROTATION, MASS_LUMPED, MASS_LUMPED_NO_ROTATION)
+        for type in (MASS_CONSISTENT, MASS_CONSISTENT_NO_ROTATION, MASS_LUMPED)
             mA, nA = _em_eccentric()
             mB, nB = _em_explicit(eg)
             MA = Matrix(assemble_mass_matrix(mA; type = type))
@@ -170,8 +170,6 @@ end
             @test dot(a, Mg[4:6, 4:6] * a) - dot(a, Jrot * a) ≈ mh * dot(e, e) rtol = 1e-12
         end
         @test dot(normalize(e), (Mg[4:6, 4:6] - Jrot) * normalize(e)) ≈ 0 atol = 1e-12 * mh * dot(e, e)
-        Mnl = global_mass(el; type = MASS_LUMPED_NO_ROTATION)
-        @test norm(Mnl[1:6, 1:6] - (Mnode - [zeros(3, 6); zeros(3, 3) Jrot])) <= 1e-13 * norm(Mnode)
     end
 
     @testset "(b) rigid-body kinetic energy of the offset bar ($type)" for
@@ -210,7 +208,7 @@ end
             m = Model([n1, n2], Element[el], Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, -1.0])])
             process!(m)
             @test !has_eccentricity(el)
-            for type in (MASS_CONSISTENT, MASS_CONSISTENT_NO_ROTATION, MASS_LUMPED, MASS_LUMPED_NO_ROTATION)
+            for type in (MASS_CONSISTENT, MASS_CONSISTENT_NO_ROTATION, MASS_LUMPED)
                 Ml = local_mass(el; type = type)
                 @test global_mass(el; type = type) == el.R' * Ml * el.R
                 @test global_mass!(el, zeros(12, 12); type = type) == global_mass(el; type = type)

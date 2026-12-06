@@ -145,7 +145,6 @@ export MassMatrixType
 export MASS_CONSISTENT
 export MASS_CONSISTENT_NO_ROTATION
 export MASS_LUMPED
-export MASS_LUMPED_NO_ROTATION
 export local_mass
 export global_mass
 export global_mass!

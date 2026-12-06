@@ -4,11 +4,13 @@ Mass Matrix Module for Asap.jl
 
 Provides consistent and lumped mass matrix formulations for dynamic analysis.
 
-Four formulation types are supported:
+Three formulation types are supported:
 1. Consistent with rotational inertia (most accurate)
-2. Consistent without rotational inertia
+2. Consistent without rotational inertia: the Euler–Bernoulli consistent mass, for
+   frames and trusses only (shells throw)
 3. Lumped diagonal with rotational inertia
-4. Lumped diagonal without rotational inertia (simplest, fastest)
+(`MASS_LUMPED_NO_ROTATION` was deleted, register A-21: its M is zero on every rotation,
+so modal analysis of any model with a free rotation failed.)
 
 Mathematical formulations based on:
 - Dykstra's thesis (consistent mass matrices)
@@ -23,7 +25,7 @@ References:
 using LinearAlgebra: mul!, Symmetric
 
 export MassMatrixType
-export MASS_CONSISTENT, MASS_CONSISTENT_NO_ROTATION, MASS_LUMPED, MASS_LUMPED_NO_ROTATION
+export MASS_CONSISTENT, MASS_CONSISTENT_NO_ROTATION, MASS_LUMPED
 export local_mass, global_mass, global_mass!
 
 # =============================================================================
@@ -36,15 +38,19 @@ export local_mass, global_mass, global_mass!
 Enumeration of available mass matrix formulations.
 
 - `MASS_CONSISTENT`: Consistent mass with rotational inertia (most accurate)
-- `MASS_CONSISTENT_NO_ROTATION`: Consistent mass without rotational inertia  
+- `MASS_CONSISTENT_NO_ROTATION`: the Euler–Bernoulli consistent mass (cubic-Hermite
+  translational mass, no rotary inertia), for frames and trusses only. Shell elements
+  throw an `ArgumentError`: their consistent mass without the rotational terms is zero on
+  every rotation, so M is singular and modal analysis cannot run (register A-21).
 - `MASS_LUMPED`: Lumped diagonal mass with rotational inertia
-- `MASS_LUMPED_NO_ROTATION`: Lumped diagonal mass without rotational inertia (fastest)
+
+(Value 4, `MASS_LUMPED_NO_ROTATION`, was deleted, register A-21; the other values are
+unchanged.)
 """
 @enum MassMatrixType begin
     MASS_CONSISTENT = 1
     MASS_CONSISTENT_NO_ROTATION = 2
     MASS_LUMPED = 3
-    MASS_LUMPED_NO_ROTATION = 4
 end
 
 # =============================================================================
@@ -133,7 +139,8 @@ end
 """
     local_mass_consistent_no_rotation!(M, A, I1, I2, I3, ρ, L)
 
-Consistent mass matrix without rotational inertia terms.
+Consistent mass matrix without rotary inertia terms: the Euler–Bernoulli consistent mass
+(cubic-Hermite translational mass; torsion keeps ρ·J·L/3, ρ·J·L/6).
 """
 function local_mass_consistent_no_rotation!(M::Matrix{Float64}, A, I1, I2, I3, ρ, L)
     fill!(M, 0.0)
@@ -204,28 +211,6 @@ function local_mass_lumped!(M::Matrix{Float64}, A, I1, I2, I3, ρ, L)
 end
 
 """
-    local_mass_lumped_no_rotation!(M, A, I1, I2, I3, ρ, L)
-
-Lumped diagonal mass matrix without rotational inertia.
-Simplest and fastest formulation.
-"""
-function local_mass_lumped_no_rotation!(M::Matrix{Float64}, A, I1, I2, I3, ρ, L)
-    fill!(M, 0.0)
-    
-    HLM = A * ρ * L / 2.0  # Half-length mass
-    
-    # Only translational DOFs
-    M[1, 1] = HLM
-    M[2, 2] = HLM
-    M[3, 3] = HLM
-    M[7, 7] = HLM
-    M[8, 8] = HLM
-    M[9, 9] = HLM
-    
-    return M
-end
-
-"""
 Complete lower triangle of symmetric matrix (in-place).
 """
 function _complete_symmetric!(M::Matrix{Float64})
@@ -276,10 +261,8 @@ function local_mass(element::Element; type::MassMatrixType = MASS_CONSISTENT)
         local_mass_consistent!(M, A, I1, I2, I3, ρ, L)
     elseif type == MASS_CONSISTENT_NO_ROTATION
         local_mass_consistent_no_rotation!(M, A, I1, I2, I3, ρ, L)
-    elseif type == MASS_LUMPED
+    else
         local_mass_lumped!(M, A, I1, I2, I3, ρ, L)
-    elseif type == MASS_LUMPED_NO_ROTATION
-        local_mass_lumped_no_rotation!(M, A, I1, I2, I3, ρ, L)
     end
     
     return M
@@ -342,7 +325,7 @@ function local_mass(element::TrussElement; type::MassMatrixType = MASS_LUMPED)
     M = zeros(6, 6)
     HLM = A * ρ * L / 2.0
     
-    if type == MASS_LUMPED || type == MASS_LUMPED_NO_ROTATION
+    if type == MASS_LUMPED
         # Lumped mass (diagonal)
         M[1, 1] = HLM
         M[2, 2] = HLM
@@ -368,7 +351,7 @@ function global_mass(element::TrussElement; type::MassMatrixType = MASS_LUMPED)
     M_local = local_mass(element; type=type)
     # Truss R is 2×6, need to expand for mass transformation
     # For diagonal lumped mass, transformation is trivial
-    if type == MASS_LUMPED || type == MASS_LUMPED_NO_ROTATION
+    if type == MASS_LUMPED
         return M_local  # Already in global coords for diagonal
     else
         # Build full 6×6 transformation from element R
@@ -393,6 +376,16 @@ end
 # Reference: Cook et al., "Concepts and Applications of FEA"
 # =============================================================================
 
+"""Shell elements have no Euler–Bernoulli (no-rotation) consistent mass: without the
+rotational terms M is zero on every rotation and singular (register A-21)."""
+function _shell_no_rotation_error(element)
+    throw(ArgumentError(
+        "MASS_CONSISTENT_NO_ROTATION is not defined for $(nameof(typeof(element))) " *
+        "elements (elementID $(element.elementID)): it is the Euler–Bernoulli consistent " *
+        "mass for frames and trusses; a shell's mass without rotational terms is singular " *
+        "on its rotations (register A-21). Use MASS_CONSISTENT or MASS_LUMPED."))
+end
+
 """
     local_mass(element::ShellTri3; type=MASS_LUMPED)
 
@@ -404,9 +397,11 @@ based on the element area and material density.
 # Mass formulations
 - `MASS_LUMPED`: 1/3 of element mass at each node (diagonal matrix)
 - `MASS_CONSISTENT`: Shape function weighted distribution (full matrix)
-- Rotational inertia variants add rotational DOF mass terms
+- Both add rotational DOF mass terms (∝ t²/12)
+- `MASS_CONSISTENT_NO_ROTATION` throws an `ArgumentError` (no rotational mass: M singular)
 """
 function local_mass(element::ShellTri3; type::MassMatrixType = MASS_LUMPED)
+    type == MASS_CONSISTENT_NO_ROTATION && _shell_no_rotation_error(element)
     # Get element properties
     t = element.thickness  # Already in m (Float64)
     A = element.area       # Already in m² (Float64)
@@ -417,11 +412,11 @@ function local_mass(element::ShellTri3; type::MassMatrixType = MASS_LUMPED)
     
     M = zeros(18, 18)
     
-    if type == MASS_LUMPED || type == MASS_LUMPED_NO_ROTATION
+    if type == MASS_LUMPED
         # Lumped mass: 1/3 of total mass at each node
         m_node = m_total / 3.0
         
-        # Translational DOFs only (indices 1,2,3 for node 1, 7,8,9 for node 2, etc.)
+        # Translational DOFs (indices 1,2,3 for node 1, 7,8,9 for node 2, etc.)
         for node_idx in 0:2
             base = node_idx * 6
             M[base + 1, base + 1] = m_node  # u
@@ -429,16 +424,14 @@ function local_mass(element::ShellTri3; type::MassMatrixType = MASS_LUMPED)
             M[base + 3, base + 3] = m_node  # w
         end
         
-        if type == MASS_LUMPED
-            # Add rotational inertia (approximate)
-            # I ≈ m * t² / 12 for a plate
-            I_node = m_node * t^2 / 12.0
-            for node_idx in 0:2
-                base = node_idx * 6
-                M[base + 4, base + 4] = I_node  # θx
-                M[base + 5, base + 5] = I_node  # θy
-                M[base + 6, base + 6] = I_node  # θz (drilling)
-            end
+        # Rotational inertia (approximate)
+        # I ≈ m * t² / 12 for a plate
+        I_node = m_node * t^2 / 12.0
+        for node_idx in 0:2
+            base = node_idx * 6
+            M[base + 4, base + 4] = I_node  # θx
+            M[base + 5, base + 5] = I_node  # θy
+            M[base + 6, base + 6] = I_node  # θz (drilling)
         end
         
     else
@@ -467,19 +460,17 @@ function local_mass(element::ShellTri3; type::MassMatrixType = MASS_LUMPED)
             end
         end
         
-        if type == MASS_CONSISTENT
-            # Add rotational inertia terms
-            I_factor = c * t^2 / 12.0
-            for dof in 4:6  # For each rotational DOF (θx, θy, θz)
-                for i in 0:2
-                    for j in 0:2
-                        row = i * 6 + dof
-                        col = j * 6 + dof
-                        if i == j
-                            M[row, col] = 2 * I_factor
-                        else
-                            M[row, col] = 1 * I_factor
-                        end
+        # Rotational inertia terms
+        I_factor = c * t^2 / 12.0
+        for dof in 4:6  # For each rotational DOF (θx, θy, θz)
+            for i in 0:2
+                for j in 0:2
+                    row = i * 6 + dof
+                    col = j * 6 + dof
+                    if i == j
+                        M[row, col] = 2 * I_factor
+                    else
+                        M[row, col] = 1 * I_factor
                     end
                 end
             end
@@ -500,7 +491,7 @@ For shell elements, the lumped mass is already in global coordinates
 function global_mass(element::ShellTri3; type::MassMatrixType = MASS_LUMPED)
     M_local = local_mass(element; type=type)
     
-    if type == MASS_LUMPED || type == MASS_LUMPED_NO_ROTATION
+    if type == MASS_LUMPED
         # Lumped mass is diagonal - already in global coords
         return M_local
     else
@@ -516,8 +507,10 @@ end
 Compute the mass matrix for a composite shell element.
 
 Uses the laminate's total areal density (sum of ply densities × thicknesses).
+`MASS_CONSISTENT_NO_ROTATION` throws an `ArgumentError`, as for `ShellTri3`.
 """
 function local_mass(element::CompositeShellTri3; type::MassMatrixType = MASS_LUMPED)
+    type == MASS_CONSISTENT_NO_ROTATION && _shell_no_rotation_error(element)
     A = element.area  # m²
     
     # Get total thickness and areal mass from laminate
@@ -538,7 +531,7 @@ function local_mass(element::CompositeShellTri3; type::MassMatrixType = MASS_LUM
     
     M = zeros(18, 18)
     
-    if type == MASS_LUMPED || type == MASS_LUMPED_NO_ROTATION
+    if type == MASS_LUMPED
         m_node = m_total / 3.0
         
         for node_idx in 0:2
@@ -548,14 +541,12 @@ function local_mass(element::CompositeShellTri3; type::MassMatrixType = MASS_LUM
             M[base + 3, base + 3] = m_node
         end
         
-        if type == MASS_LUMPED
-            I_node = m_node * total_thickness^2 / 12.0
-            for node_idx in 0:2
-                base = node_idx * 6
-                M[base + 4, base + 4] = I_node
-                M[base + 5, base + 5] = I_node
-                M[base + 6, base + 6] = I_node
-            end
+        I_node = m_node * total_thickness^2 / 12.0
+        for node_idx in 0:2
+            base = node_idx * 6
+            M[base + 4, base + 4] = I_node
+            M[base + 5, base + 5] = I_node
+            M[base + 6, base + 6] = I_node
         end
         
     else
@@ -572,15 +563,13 @@ function local_mass(element::CompositeShellTri3; type::MassMatrixType = MASS_LUM
             end
         end
         
-        if type == MASS_CONSISTENT
-            I_factor = c * total_thickness^2 / 12.0
-            for dof in 4:6
-                for i in 0:2
-                    for j in 0:2
-                        row = i * 6 + dof
-                        col = j * 6 + dof
-                        M[row, col] = (i == j) ? 2*I_factor : I_factor
-                    end
+        I_factor = c * total_thickness^2 / 12.0
+        for dof in 4:6
+            for i in 0:2
+                for j in 0:2
+                    row = i * 6 + dof
+                    col = j * 6 + dof
+                    M[row, col] = (i == j) ? 2*I_factor : I_factor
                 end
             end
         end
@@ -592,7 +581,7 @@ end
 function global_mass(element::CompositeShellTri3; type::MassMatrixType = MASS_LUMPED)
     M_local = local_mass(element; type=type)
     
-    if type == MASS_LUMPED || type == MASS_LUMPED_NO_ROTATION
+    if type == MASS_LUMPED
         return M_local
     else
         return element.R' * M_local * element.R
