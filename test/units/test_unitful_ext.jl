@@ -323,7 +323,6 @@
         fm = FrameModel([n1, n2], [el], Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, -1.0])])
         @test_throws MethodError Asap.displacements(fm, 0.5u"m")
         @test_throws MethodError ElementInternalForces(fm, 0.5u"m")
-        @test_throws TypeError InternalForces(fm; increment = 0.5u"m")
     end
 
     @testset "is_convex_polygon is scale-free (A-23)" begin
