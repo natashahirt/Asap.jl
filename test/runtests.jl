@@ -91,6 +91,7 @@ include("test_helpers.jl")
         include("integration_and_api/test_solve_path.jl")
         include("integration_and_api/test_writer_allow_list.jl")
         include("integration_and_api/test_drift_participation.jl")
+        include("integration_and_api/test_factor_consumers.jl")
         include("integration_and_api/test_shell_queries.jl")
     end
     

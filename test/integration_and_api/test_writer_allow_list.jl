@@ -7,7 +7,7 @@
 # - call to `solve!` other than the analysis dispatch form `solve!(model, :symbol; …)`
 #   (the writer's methods are all `solve!`);
 # - call to `_writer_factor!`, `_writer_solve!`, `_adapter_solve`, `_adapter_factor!` or
-#   `_get_factorization` (the writer's internals);
+#   `_drift_factor!` (the writer's internals);
 # - read or write of the writer state `._factor` and `._elemental_loads` (L-4).
 # A hit outside the list fails; a list entry with no hit fails too (remove it).
 #
@@ -36,16 +36,10 @@ const _WRITER_ALLOW = Dict{Tuple{String, String}, String}(
     # The relabelled L-4 load index, filled lazily by its reader (moves behind the
     # checked entry point `_model_path_state` in piece 2).
     ("Analysis/force_analysis/elemental_load_index.jl", "get_elemental_loads") => "lazy L-4 load index",
-    # Deleted or moved onto an explicit factor in A-8 piece 1c.
-    ("Model/analysis/factorization_cache.jl", "factorize!") => "deleted in 1c",
-    ("Model/analysis/factorization_cache.jl", "clear_factorization!") => "deleted in 1c",
-    ("Model/analysis/factorization_cache.jl", "_get_factorization") => "deleted in 1c",
-    ("Model/analysis/drift_participation.jl", "_virtual_fields") => "drift adapters move into the writer in 1c",
-    ("Model/analysis/sensitivity.jl", "_sensitivity_state") => "takes the factor explicitly in 1c",
 )
 
 const _WRITER_CALLS = (:_writer_factor!, :_writer_solve!, :_adapter_solve, :_adapter_factor!,
-                       :_get_factorization)
+                       :_drift_factor!)
 const _WRITER_FIELDS = (:_factor, :_elemental_loads)
 
 _callee(f) = f isa Symbol ? f :

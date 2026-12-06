@@ -97,8 +97,10 @@ let
     g = SUITE["frame"] = BenchmarkGroup()
     g["process!"] = @benchmarkable process!($fm)
     g["solve!(reprocess)"] = @benchmarkable solve!($fm; reprocess = true)
-    g["factorize!"] = @benchmarkable factorize!($fm)
-    g["backsub"] = @benchmarkable $(fm)._factor.factor \ $F setup = (factorize!($fm))
+    # A fresh factor of the free-DOF stiffness (A-8 piece 1c: `factor_stiffness`; the key
+    # keeps the name of the deleted slot function it replaces, for the baseline).
+    g["factorize!"] = @benchmarkable factor_stiffness($fm)
+    g["backsub"] = @benchmarkable f.factor \ $F setup = (f = factor_stiffness($fm))
 
     # ---- element kernels --------------------------------------------------------
     k = SUITE["kernels"] = BenchmarkGroup()
@@ -117,8 +119,8 @@ let
     Fs = sm.P[sm.freeDOFs]
     s = SUITE["shell"] = BenchmarkGroup()
     s["process!"] = @benchmarkable process!($sm)
-    s["factorize!"] = @benchmarkable factorize!($sm)
-    s["backsub"] = @benchmarkable $(sm)._factor.factor \ $Fs setup = (factorize!($sm))
+    s["factorize!"] = @benchmarkable factor_stiffness($sm)
+    s["backsub"] = @benchmarkable f.factor \ $Fs setup = (f = factor_stiffness($sm))
 
     # ---- floor condensation (4608 triangles, 25 retained nodes) -----------------
     shells, retained = floor_mesh(48)
@@ -139,9 +141,11 @@ let
     dJdu = randn(rng, fm.nDOFs)
     d = SUITE["derivatives"] = BenchmarkGroup()
     d["displacement_tangent(10)"] =
-        @benchmarkable displacement_tangent($fm, $tseeds) setup = (solve!($fm; reprocess = true))
+        @benchmarkable displacement_tangent($fm, f, u, $tseeds) setup = (solve!($fm; reprocess = true);
+                                                                     f = factor_stiffness($fm); u = $fm.u)
     d["displacement_adjoint(1000)"] =
-        @benchmarkable displacement_adjoint($fm, $dJdu, $aseeds) setup = (solve!($fm; reprocess = true))
+        @benchmarkable displacement_adjoint($fm, f, u, $dJdu, $aseeds) setup = (solve!($fm; reprocess = true);
+                                                                            f = factor_stiffness($fm); u = $fm.u)
 
     # ---- modal: first 10 modes of a 5×5×4 frame (864 free DOFs, dense eigen) ------
     mm = frame_grid(5, 5, 4); process!(mm)

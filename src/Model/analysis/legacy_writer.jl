@@ -3,7 +3,8 @@
 # =============================================================================
 #
 # docs/solve_plan.md §5.2. This file is the mutating `solve!`, the `solve(model, …)`
-# adapters returning full displacement vectors, `_writer_factor!` and the model's factor
+# adapters returning full displacement vectors, the drift-participation and
+# linear-response adapters `(model, …; links)`, `_writer_factor!` and the model's factor
 # slot `model._factor`. It exists for legacy menegroth code and the viewer only, and is
 # deleted under register row L-3 when (1) legacy is deleted from menegroth and (2) no
 # non-legacy caller is left in Asap. New code (the engine, MenegrothAnalysis, and Asap
@@ -36,23 +37,13 @@ function _writer_factor!(model::AbstractModel, links::AbstractVector)
             _check_factor_state(f, model)
             return f
         end
-        _N_FACTORIZATIONS[] += 1
         return refactor!(f, model)
     end
-    _N_FACTORIZATIONS[] += 1
     f = factor_stiffness(model; links = links)
     model._factor = f
     return f
 end
 _writer_factor!(model::AbstractModel) = _writer_factor!(model, _NO_LINKS)
-
-function _same_links(a::Vector{RigidLink}, b::AbstractVector)
-    length(a) == length(b) || return false
-    for i in eachindex(a, b)
-        a[i] === b[i] || return false
-    end
-    return true
-end
 
 # =============================================================================
 # The writer: solve!(model[, links]), solve!(model, L)
@@ -234,6 +225,7 @@ function _adapter_factor!(model::AbstractModel, links::AbstractVector,
         return factor_stiffness(model; links = links, geometric_stiffness = Kg,
                                 exclude_shells = exclude_shells)
     end
+    _check_no_hold(factor, "solve")
     factor.model === model || throw(ArgumentError(
         "solve: the StiffnessFactor passed as `factor` was factored from another model."))
     _same_links(factor.links, links) || throw(ArgumentError(
@@ -252,4 +244,129 @@ function _adapter_factor!(model::AbstractModel, links::AbstractVector,
         refactor!(factor, model; geometric_stiffness = Kg)
     end
     return factor
+end
+
+# =============================================================================
+# The drift-participation and linear-response adapters: (model, …; links) on the slot
+# =============================================================================
+#
+# The core methods take the factor (and, for drift participation, the displacement)
+# explicitly (drift_participation.jl). These keyword forms solve on the writer's slot
+# (`_writer_factor!`, the factor `solve!` left) and read the written `model.u`.
+
+"""The slot's factor for a drift or linear-response adapter: of `links` (`nothing` or
+empty: no links), as the `solve!` that wrote `model.u` used."""
+_drift_factor!(model::AbstractModel, links::Union{Nothing, AbstractVector}) =
+    _writer_factor!(model, (links === nothing || isempty(links)) ? _NO_LINKS : links)
+
+"""
+    drift_participation(model, v::AbstractVector; links = nothing) -> DriftParticipation
+
+[`drift_participation`](@ref)`(model, f, model.u, v)` on the model's factor (the one
+`solve!(model[, links])` left; no refactorization at an unchanged stiffness). `model` must
+already be solved; pass the `links` it was solved with. Legacy adapter (register L-3).
+"""
+function drift_participation(model::AbstractModel, v::AbstractVector{<:Real};
+                             links::Union{Nothing, AbstractVector} = nothing)
+    length(v) == model.nDOFs || error(
+        "drift_participation: virtual load has length $(length(v)); expected " *
+        "nDOFs = $(model.nDOFs).")
+    length(model.u) == model.nDOFs || error(
+        "drift_participation: model is not solved; call solve!(model) first.")
+    return drift_participation(model, _drift_factor!(model, links), model.u, v)
+end
+
+"""
+    drift_participation(model, dof::Integer; links = nothing) -> DriftParticipation
+
+Participation of the absolute displacement at free DOF `dof` (virtual load = a unit
+load at `dof`). Legacy adapter (register L-3).
+"""
+function drift_participation(model::AbstractModel, dof::Integer;
+                             links::Union{Nothing, AbstractVector} = nothing)
+    _require_free(model, Int(dof))
+    return drift_participation(model, _unit_load(model, Int(dof)); links = links)
+end
+
+"""
+    drift_participation(model, dof_top, dof_bottom; links = nothing) -> DriftParticipation
+
+Participation of the **inter-story drift** `u[dof_top] − u[dof_bottom]` (virtual load =
++1 at `dof_top`, −1 at `dof_bottom`), the governing ASCE 7-22 §12.8.6 quantity.
+`dof_bottom` may be a restrained base DOF (its virtual term then does no work);
+`dof_top` must be free. Legacy adapter (register L-3).
+"""
+function drift_participation(model::AbstractModel, dof_top::Integer, dof_bottom::Integer;
+                             links::Union{Nothing, AbstractVector} = nothing)
+    _require_free(model, Int(dof_top))
+    v = _unit_load(model, Int(dof_top))
+    1 <= Int(dof_bottom) <= model.nDOFs || error(
+        "drift_participation: dof_bottom $(dof_bottom) is out of range.")
+    v[Int(dof_bottom)] -= 1.0
+    return drift_participation(model, v; links = links)
+end
+
+"""
+    drift_participation(model, node::Node, direction::Integer; links = nothing)
+
+`direction` is the node's local DOF (1–3 translations, 4–6 rotations), e.g. `1` for
+global-X story drift at a diaphragm master. Legacy adapter (register L-3).
+"""
+function drift_participation(model::AbstractModel, node::Node, direction::Integer;
+                             links::Union{Nothing, AbstractVector} = nothing)
+    1 <= direction <= 6 || error(
+        "drift_participation: direction must be 1–6 (1–3 translation, 4–6 " *
+        "rotation); got $direction.")
+    return drift_participation(model, node.globalID[direction]; links = links)
+end
+
+"""
+    drift_participation(model, V::AbstractMatrix; links = nothing) -> BatchedDriftParticipation
+
+[`drift_participation`](@ref)`(model, f, model.u, V)` on the model's factor: the columns
+of `V` in one multi-RHS back-substitution (the per-story multi-λ sizing path). Legacy
+adapter (register L-3).
+"""
+function drift_participation(model::AbstractModel, V::AbstractMatrix{<:Real};
+                             links::Union{Nothing, AbstractVector} = nothing)
+    size(V, 1) == model.nDOFs || error(
+        "drift_participation: virtual-load matrix has $(size(V, 1)) rows; " *
+        "expected nDOFs = $(model.nDOFs).")
+    length(model.u) == model.nDOFs || error(
+        "drift_participation: model is not solved; call solve!(model) first.")
+    return drift_participation(model, _drift_factor!(model, links), model.u, V)
+end
+
+"""
+    linear_response(model, p::AbstractVector; links = nothing) -> Vector
+
+[`linear_response`](@ref)`(model, f, p)` on the model's factor (the one `solve!(model[,
+links])` left; one back-substitution, no refactorization at an unchanged stiffness).
+`model` must already be solved. Sanity check: `linear_response(model, model.P .-
+model.Pf) ≈ model.u`. Legacy adapter (register L-3).
+"""
+function linear_response(model::AbstractModel, p::AbstractVector{<:Real};
+                         links::Union{Nothing, AbstractVector} = nothing)
+    length(p) == model.nDOFs || error(
+        "linear_response: load vector has length $(length(p)); expected " *
+        "nDOFs = $(model.nDOFs).")
+    length(model.u) == model.nDOFs || error(
+        "linear_response: model is not solved; call solve!(model) first.")
+    return linear_response(model, _drift_factor!(model, links), p)
+end
+
+"""A unit load at one DOF, as an `nDOFs`-vector."""
+function _unit_load(model::AbstractModel, dof::Integer)
+    v = zeros(model.nDOFs)
+    v[dof] = 1.0
+    return v
+end
+
+"""Throw when `dof` is not a free DOF (restrained or out of range), so a virtual load is
+applied only where the structure can displace."""
+function _require_free(model::AbstractModel, dof::Integer)
+    (1 <= dof <= model.nDOFs && dof in model.freeDOFs) || error(
+        "drift_participation: DOF $dof is not a free DOF (it may be restrained " *
+        "or out of range). Query a free lateral DOF.")
+    return nothing
 end

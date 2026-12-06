@@ -197,7 +197,9 @@ end
 #     u_I  = K_II⁻¹ f_I − K_II⁻¹ K_IM u_M            (internal recovery)
 #
 # `K_II` (the large block) is factored ONCE per section state and reused across
-# every gravity key and load case; `S_MM` and the per-case `K_II⁻¹ f_I` are also
+# every gravity key and load case, as a `StiffnessFactor` from
+# `_factor_stiffness(model; links, exclude_shells, hold = masters)` (docs/solve_plan.md
+# §2.5; Q8; register L-7); `S_MM` and the per-case `K_II⁻¹ f_I` are also
 # computed once. The per-key work is then a dense `|M|×|M|` solve plus one
 # back-substitution for recovery — independent of the full system size. The
 # recovered `u = G·[u_M; u_I]` equals the uncondensed `solve` result to rounding,
@@ -212,13 +214,17 @@ once for a fixed stiffness `S`, link set, and `exclude_shells` choice by
 [`build_condensation`](@ref); reused across a gravity-key / load-case sweep by
 [`solve_condensed`](@ref).
 
-Holds the factored internal block `K_II`, the Schur complement `S_MM`, the
-master–internal coupling `K_MI`, and the index bookkeeping that maps the master
-and internal partitions back into `retained_free` and the full DOF space.
+Holds the factored internal block `K_II` (a [`StiffnessFactor`](@ref) whose `hold` is
+the masters, so its solve DOFs are the internal DOFs in `ipos` order), the Schur
+complement `S_MM`, the master–internal coupling `K_MI`, and the index bookkeeping that
+maps the master and internal partitions back into `retained_free` and the full DOF
+space. [`solve_condensed`](@ref) checks `fact_II` against the model (`_check_factor_use`),
+so a condensation is used only at the stiffness state it was built from.
 
-See the module-level derivation above (Bathe §4.4; Guyan 1965).
+Legacy lateral path (register L-7; deleted with legacy only after the re-check at M3,
+docs/solve_plan.md Q8). See the module-level derivation above (Bathe §4.4; Guyan 1965).
 """
-struct RigidLinkCondensation{FII}
+struct RigidLinkCondensation
     G::SparseMatrixCSC{Float64, Int}
     retained_free::Vector{Int}
     "Full-space DOF indices of the condensation masters, in `retained_free` order."
@@ -227,8 +233,8 @@ struct RigidLinkCondensation{FII}
     mpos::Vector{Int}
     "Positions of the internal DOFs within `retained_free`."
     ipos::Vector{Int}
-    "Factorization of the internal block `K_II` (reused across keys and cases)."
-    fact_II::FII
+    "Factor of the internal block `K_II` (reused across keys and cases); `hold` = the masters."
+    fact_II::StiffnessFactor
     "Schur complement `S_MM = K_MM − K_MI K_II⁻¹ K_IM` (dense, |M|×|M|)."
     S_MM::Matrix{Float64}
     "Master–internal coupling block `K_MI` (|M|×|I|)."
@@ -236,19 +242,8 @@ struct RigidLinkCondensation{FII}
     nDOFs::Int
 end
 
-"""Factor the internal block with the same SPD → LDLᵀ → LU ladder as the solve path."""
-function _factor_internal_block(K_II::Symmetric)
-    fact = cholesky(K_II; check = false)
-    issuccess(fact) && return fact
-    @warn "RigidLinkCondensation: internal block not SPD — trying LDLᵀ"
-    fact = ldlt(K_II; check = false)
-    issuccess(fact) && return fact
-    @warn "LDLᵀ failed — falling back to LU"
-    return lu(sparse(K_II))
-end
-
 """
-    build_condensation(model, links, master_dofs; exclude_shells=false)
+    build_condensation(model, links, master_dofs; exclude_shells = false, factor = nothing)
         -> RigidLinkCondensation
 
 Condense the rigid-link reduced elastic stiffness onto `master_dofs` (full-space
@@ -262,15 +257,21 @@ stiffness is dropped and shell-only DOFs are held, so the frame-only reduced
 system is condensed instead. The resulting object is passed to
 [`solve_condensed`](@ref) with each gravity key's `K_G` and load cases.
 
-`cache`, a [`RigidLinkCondensationCache`](@ref), reuses the internal block's
-CHOLMOD symbolic factorization across wall-stage passes (same mesh, changed
-section values): the `K_II` factor is `cholesky!`-refactored in place instead of
-re-analysed. Omit it (or pass `nothing`) for a fresh symbolic analysis each call.
+`K_II` is factored by `_factor_stiffness(model; links, exclude_shells, hold = masters)`
+(the one factor ladder; `:factor` event). `factor`, the `fact_II` of an earlier
+condensation of this model, these links (the same objects, in order), this
+`exclude_shells` and these masters, is reused instead: as is at an unchanged stiffness
+generation (its record checked), else refactored in place with
+[`refactor!`](@ref) (`cholesky!` on the stored symbolic analysis while the pattern holds;
+`:refactor` event). The caller holds it across wall-stage passes (same mesh, changed
+section values); a `factor` of anything else throws `ArgumentError`.
+
+Legacy lateral path (register L-7).
 """
 function build_condensation(model::Model, links::AbstractVector{RigidLink},
                             master_dofs::AbstractVector{<:Integer};
                             exclude_shells::Bool = false,
-                            cache = nothing)
+                            factor::Union{Nothing, StiffnessFactor} = nothing)
     model.processed || process!(model)
 
     G, dependent = _build_rigidlink_reduction(model, links)
@@ -305,18 +306,41 @@ function build_condensation(model::Model, links::AbstractVector{RigidLink},
     K_MM = Matrix(KrrS[mpos, mpos])
     K_MI = KrrS[mpos, ipos]
     K_IM = KrrS[ipos, mpos]
-    K_II = Symmetric(KrrS[ipos, ipos])
 
-    fact_II = cache isa RigidLinkCondensationCache ?
-        _cached_internal_factor!(cache, model, K_II, retained_free[ipos]) :
-        _factor_internal_block(K_II)
+    fact_II = _condensation_factor!(model, links, exclude_shells, masters_full, factor)
     # W = K_II⁻¹ K_IM, an (|I|×|M|) dense matrix: |M| back-substitutions against
     # the internal factor (|M| is small — 3 DOFs per floor).
-    W = fact_II \ Matrix(K_IM)
+    W = solve(fact_II, Matrix(K_IM))
     S_MM = K_MM - Matrix(K_MI) * W
 
     return RigidLinkCondensation(G, retained_free, masters_full, mpos, ipos,
                                  fact_II, S_MM, K_MI, model.nDOFs)
+end
+
+"""The internal-block factor of `build_condensation`: `factor` reused (checked, and
+refactored after a stiffness change) or a fresh `_factor_stiffness(…; hold = masters)`."""
+function _condensation_factor!(model::Model, links::AbstractVector{RigidLink},
+                               exclude_shells::Bool, masters::Vector{Int},
+                               factor::Union{Nothing, StiffnessFactor})
+    factor === nothing && return _factor_stiffness(model; links = links,
+                                                   exclude_shells = exclude_shells,
+                                                   hold = masters)
+    factor.model === model || throw(ArgumentError(
+        "build_condensation: the StiffnessFactor passed as `factor` was factored from " *
+        "another model."))
+    _same_links(factor.links, links) || throw(ArgumentError(
+        "build_condensation: the StiffnessFactor passed as `factor` was factored with " *
+        "other rigid links (the same link objects, in order, are required)."))
+    (factor.exclude_shells == exclude_shells && !factor.has_geometric &&
+     factor.hold == masters) || throw(ArgumentError(
+        "build_condensation: the StiffnessFactor passed as `factor` is not the internal " *
+        "factor of this condensation (another exclude_shells, a geometric stiffness, or " *
+        "other masters)."))
+    if factor.generation == model._stiffness_generation
+        _check_factor_state(factor, model)
+        return factor
+    end
+    return refactor!(factor, model)
 end
 
 """
@@ -332,10 +356,16 @@ used (it must touch no non-master DOF). Each result is a full displacement vecto
 `solve(model, cases, links; geometric_stiffness=K_G, exclude_shells=...)` up to
 rounding. The internal factor and condensed loads are reused, so the only
 per-key cost is the dense `|M|×|M|` master solve plus internal recovery.
+
+Throws `ArgumentError` when `cond` is not of `model` at its current stiffness state
+(`_check_factor_use` on `cond.fact_II`: another model, a stiffness or DOF-set change
+since `build_condensation`, a deepcopy, or a record mismatch such as a moved node or a
+section assigned without `update!`). Legacy lateral path (register L-7); API unchanged.
 """
 function solve_condensed(cond::RigidLinkCondensation, model::Model,
                          cases::Vector{<:Vector{<:AbstractLoad}};
                          geometric_stiffness::Union{Nothing, AbstractMatrix} = nothing)
+    _check_factor_use(cond.fact_II, model, "solve_condensed")
     ncases = length(cases)
     nm = length(cond.mpos)
 
@@ -352,6 +382,7 @@ function solve_condensed(cond::RigidLinkCondensation, model::Model,
     # Tiny dense master system; factored once, reused across cases. A symmetric
     # factorization handles both the SPD elastic case and an indefinite P-Δ block.
     factA = factorize(Symmetric(cond.S_MM + KgMM))
+    fII = cond.fact_II
 
     Gt = transpose(cond.G)
     K_IM = transpose(cond.K_MI)
@@ -362,10 +393,10 @@ function solve_condensed(cond::RigidLinkCondensation, model::Model,
         f_M = Fr[cond.mpos]
         f_I = Fr[cond.ipos]
 
-        y   = cond.fact_II \ f_I                 # K_II⁻¹ f_I
+        y   = solve(fII, f_I)                    # K_II⁻¹ f_I
         g_M = f_M - cond.K_MI * y                # condensed load
         u_M = factA \ g_M                        # master displacements
-        u_I = y - (cond.fact_II \ (K_IM * u_M))  # internal recovery
+        u_I = y - solve(fII, K_IM * u_M)         # internal recovery
 
         u_ret = zeros(length(cond.retained_free))
         u_ret[cond.mpos] = u_M

@@ -122,11 +122,14 @@ using LinearAlgebra: dot, norm
         solve!(model)
         assert_equilibrium(model)
 
-        before = Asap._N_FACTORIZATIONS[]
-        dp = drift_participation(model, n2.globalID[3])
-        dp2 = drift_participation(model, n2.globalID[1])   # a second virtual solve
-        after = Asap._N_FACTORIZATIONS[]
-        @test after == before                              # no refactorization
+        # No factorization or refactorization (`:factor`/`:refactor` analysis events,
+        # which replace the deleted global factorization counter, A-8 piece 1c).
+        log = Asap.AnalysisLog()
+        dp, dp2 = Asap.with_analysis_log(log) do
+            (drift_participation(model, n2.globalID[3]),
+             drift_participation(model, n2.globalID[1]))   # a second virtual solve
+        end
+        @test !any(e -> e.kind in (:factor, :refactor), log.events)   # no refactorization
         @test sum(dp.c) ≈ dp.δ rtol = 1e-9
         @test sum(dp2.c) ≈ dp2.δ rtol = 1e-9
 

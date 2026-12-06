@@ -47,6 +47,11 @@ rigid-link master/slave map, or `S[dofs, dofs]` when nothing is tied. Fields:
 - `links`, `link_state`: the rigid links and, per link, (master, slave, release) at
   factoring; `G` the master/slave map, `nothing` when
   nothing is tied.
+- `hold`: DOFs held out of the solve DOFs besides the tied slaves and the held shell-only
+  DOFs: the condensation masters of a [`build_condensation`](@ref) internal factor
+  (`_factor_stiffness(…; hold)`, docs/solve_plan.md §2.1, S8); empty for every factor
+  `factor_stiffness` builds. The demand path (`load_matrix`, `full_displacements`) and the
+  factor's other consumers refuse a factor with a non-empty `hold`.
 - `exclude_shells`, `has_geometric`: the variant factored (shell stiffness removed;
   a caller's geometric stiffness added).
 - `colptr`, `rowval`: the sparsity pattern of `K` (symbolic reuse only when it matches).
@@ -65,6 +70,7 @@ mutable struct StiffnessFactor
     links::Vector{RigidLink}
     link_state::Vector{_LinkState}
     G::Union{Nothing, SparseMatrixCSC{Float64, Int}}
+    hold::Vector{Int}
     exclude_shells::Bool
     has_geometric::Bool
     colptr::Vector{Int}
@@ -75,18 +81,19 @@ end
 # `Factor` copies its raw pointer and registers no finalizer on the copy. The copy keeps
 # a reference to the original's factor object (never deep-copied, never used) and has
 # generation -1, so it can never be used numerically: `solve(f, F)`, `load_matrix`,
-# `full_displacements` and the sensitivities refuse it, and `refactor!` (or the writer,
+# `full_displacements`, the drift-participation and linear-response core methods, the
+# sensitivities and `solve_condensed` refuse it, and `refactor!` (or the writer,
 # which refactors on a generation change) runs the factor ladder afresh instead of
 # refactoring the shared factor in place. The record is deep-copied with the model.
 function Base.deepcopy_internal(f::StiffnessFactor, d::IdDict)
     haskey(d, f) && return d[f]::StiffnessFactor
     c = StiffnessFactor(f.factor, f.kind, f.model, f.positions, f.spring_k, f.sections,
                         f.eccentricities, -1, f.free,
-                        f.dofs, f.links, f.link_state, f.G, f.exclude_shells,
+                        f.dofs, f.links, f.link_state, f.G, f.hold, f.exclude_shells,
                         f.has_geometric, f.colptr, f.rowval)
     d[f] = c
     for name in (:model, :positions, :spring_k, :sections, :eccentricities, :free, :dofs, :links, :link_state, :G,
-                 :colptr, :rowval)
+                 :hold, :colptr, :rowval)
         setfield!(c, name, Base.deepcopy_internal(getfield(f, name), d))
     end
     return c

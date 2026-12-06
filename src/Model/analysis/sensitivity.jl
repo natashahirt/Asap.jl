@@ -8,7 +8,8 @@ Differentiating with respect to a parameter p:
     K du/dp = dF/dp − (dK/dp) u
 
 Tangent (forward) mode: one back-substitution per parameter with the factor the
-analysis already holds,
+caller holds (a `StiffnessFactor` from `factor_stiffness`, passed with the solution `u`;
+A-8 piece 1c, docs/solve_plan.md §2.6),
 
     du/dp = K⁻¹ ( dF/dp − (dK/dp) u ).
 
@@ -659,32 +660,39 @@ _may_touch_loads(s::ParameterSeed) =
     !isempty(s.loads) || any(x -> x[2] != _ZERO3, s.nodes) ||
     any(x -> x[2][3] != 0, s.frames) || any(x -> x[2][1] != 0, s.shells)
 
-"""The factorization held by a solved model, its solution `model.u`, the contexts, and one
-set of dual frame-kernel buffers (`_FrameKBuffers`) reused for every element.
-The load index is built only when a seed can move a load (`_may_touch_loads`)."""
-function _sensitivity_state(model, seeds)
+"""
+    _sensitivity_state(model, f, u, seeds) -> (ctx, lidx, buf)
+
+The checks and contexts of a sensitivity call on the caller's factor `f` and solution
+`u` (docs/solve_plan.md §2.3, §2.6): the model is processed; `f` is a factor of the
+whole free-DOF stiffness (no rigid links, no geometric stiffness, shells kept, no
+`hold`; A-8 does not lift that); `u` has every DOF; the loads are those assembled and
+`model.u` was solved from them (`_check_stored_loads`). `f` itself (model, generation,
+record) is checked by `_check_consumer_factor` just before its first back-substitution, after
+the per-element and per-load checks, so those name a stale element or load first. Returns
+the contexts and one set of dual frame-kernel buffers (`_FrameKBuffers`) reused for every
+element. The load index is built only when a seed can move a load (`_may_touch_loads`).
+"""
+function _sensitivity_state(model, f::StiffnessFactor, u::Vector{Float64}, seeds)
     _require_tangent_backend()
     model.processed || throw(ArgumentError("sensitivity: process! and solve! the model first."))
-    f = model._factor
-    (f === nothing || f.generation != model._stiffness_generation) && throw(ArgumentError(
-        "sensitivity: the model holds no current factorization; call solve!(model) first " *
-        "(the sensitivities reuse its factor and never factor themselves)."))
-    length(f.dofs) == length(model.freeDOFs) || throw(ArgumentError(
-        "sensitivity: the held factorization is not of the free-DOF stiffness (size " *
-        "$(length(f.dofs)) vs $(length(model.freeDOFs)) free DOFs), e.g. a rigid-link " *
-        "reduced system; not supported."))
-    fact = f.factor
-    length(model.u) == model.nDOFs || throw(ArgumentError(
-        "sensitivity: model.u has no solution for the current DOFs; call solve!(model) first."))
+    (isempty(f.links) && !f.has_geometric && !f.exclude_shells && isempty(f.hold)) ||
+        throw(ArgumentError(
+            "sensitivity: the StiffnessFactor is not of the free-DOF stiffness alone (it " *
+            "has rigid links, a geometric stiffness, the shells excluded, or held DOFs); " *
+            "the sensitivities support factor_stiffness(model) only."))
+    length(u) == model.nDOFs || throw(DimensionMismatch(
+        "sensitivity: u has length $(length(u)); the model has $(model.nDOFs) DOFs."))
     _check_stored_loads(model)
     lidx = any(_may_touch_loads, seeds) ? _LoadIndex(model.loads) : nothing
     # One dual frame-kernel buffer set per call, reused for every element (serial loop).
     buf = _FrameKBuffers(typeof(_tangent_number(0.0, 0.0)))
-    return fact, model.u, _SensContext(model.nodes, _sens_elements(model)), lidx, buf
+    return _SensContext(model.nodes, _sens_elements(model)), lidx, buf
 end
 
 """
-    displacement_tangent(model, seeds::AbstractVector{ParameterSeed}) -> Matrix{Float64}
+    displacement_tangent(model, f::StiffnessFactor, u::Vector{Float64},
+                         seeds::AbstractVector{ParameterSeed}) -> Matrix{Float64}
 
 Tangent-mode sensitivities du/dp of a solved `Model` or `ShellModel`: column j is
 du/dp_j over all `nDOFs` (zero on fixed DOFs), from
@@ -694,55 +702,65 @@ du/dp_j over all `nDOFs` (zero on fixed DOFs), from
 with F = P − Pf over `model.loads` (nodal loads and the fixed-end forces of element
 loads).
 
-The result is the derivative of the last-solved state: u is `model.u` and K is the
-factorization `solve!` left in the model (one multi-RHS back-substitution; no new
-factorisation). Only the elements a seed touches are checked for stale stiffness, so
-after any change to the model, re-process and re-solve before calling this. Requires `using ForwardDiff`. Throws for
-the unsupported load cases listed in `_dF_load` (each names the load), for seeds that
-name objects not in the model, and for seeds on unsupported elements. It also throws
-when the stored state does not match the current model:
+The result is the derivative at the solved state the caller passes: `f` a factor of the
+free-DOF stiffness (`factor_stiffness(model)`, no links, no `K_G`, shells kept) and `u`
+(m, rad; all `nDOFs`) the solution on it of the assembled loads, `model.u` after
+`solve!(model)` (one multi-RHS back-substitution on `f`; no new factorisation). Only the
+elements a seed touches are checked for stale stiffness, so after any change to the
+model, re-process, re-solve and refactor before calling this. Requires `using
+ForwardDiff`. Throws for the unsupported load cases listed in `_dF_load` (each names the
+load), for seeds that name objects not in the model, and for seeds on unsupported
+elements. It also throws when the stored state does not match the current model:
 - a seeded element's stored stiffness differs from its current geometry and properties;
 - a moved load's nodal forces, recomputed at the current node positions, differ from
   those assembled from its element's stored geometry;
-- a load changed after `model.P` / `model.Pf` were assembled (`_check_stored_loads`, a
-  scalar fingerprint per load, on every call).
+- a load changed after `model.P` / `model.Pf` were assembled, or `model.u` was not solved
+  from the current load assembly (`_check_stored_loads`, on every call);
+- `f` is not usable with `model` (`_check_consumer_factor`: another model, a stiffness or
+  DOF-set change since factoring, a deepcopy, or a record mismatch such as a moved node
+  or a section assigned without `update!`), or is not of the free-DOF stiffness alone.
 """
-function displacement_tangent(model::Union{Model, ShellModel}, seeds::AbstractVector{ParameterSeed})
-    fact, u, ctx, lidx, buf = _sensitivity_state(model, seeds)
+function displacement_tangent(model::Union{Model, ShellModel}, f::StiffnessFactor,
+                              u::Vector{Float64}, seeds::AbstractVector{ParameterSeed})
+    ctx, lidx, buf = _sensitivity_state(model, f, u, seeds)
     rhs = zeros(model.nDOFs, length(seeds))
     for (j, s) in enumerate(seeds)
         _foreach_rhs(ctx, lidx, s, u, buf) do gid, v
             @views rhs[gid, j] .+= v                  # dF/dp − (dK/dp) u
         end
     end
-    free = model.freeDOFs
+    _check_consumer_factor(f, model, "displacement_tangent")
+    dofs = f.dofs
     du = zeros(model.nDOFs, length(seeds))
-    du[free, :] = fact \ rhs[free, :]
+    du[dofs, :] = solve(f, rhs[dofs, :])
     return du
 end
 
 """
-    displacement_adjoint(model, dJdu::AbstractVector, seeds::AbstractVector{ParameterSeed}) -> Vector{Float64}
+    displacement_adjoint(model, f::StiffnessFactor, u::Vector{Float64}, dJdu::AbstractVector,
+                         seeds::AbstractVector{ParameterSeed}) -> Vector{Float64}
 
 Adjoint-mode sensitivities of a scalar output J(u) of a solved `Model` or `ShellModel`:
 entry j is the part of dJ/dp_j that flows through u,
 
     K λ = ∂J/∂u,      dJ/dp_j = λᵀ (dF/dp_j − (dK/dp_j) u),
 
-with one back-substitution for λ on the model's factor (K is symmetric), and
+with one back-substitution for λ on the caller's factor `f` (K is symmetric), and
 λᵀ (dF/dp_j − (dK/dp_j) u) accumulated element by element and load by load over the
 elements and loads seed j touches. `dJdu` is ∂J/∂u over all `nDOFs`; its fixed-DOF entries do not
 matter (u is fixed there). An explicit dependence of J on p (∂J/∂p) is not included:
-add it. Same state, requirements and errors as [`displacement_tangent`](@ref).
+add it. Same `f`, `u`, requirements and errors as [`displacement_tangent`](@ref).
 """
-function displacement_adjoint(model::Union{Model, ShellModel}, dJdu::AbstractVector{<:Real},
+function displacement_adjoint(model::Union{Model, ShellModel}, f::StiffnessFactor,
+                              u::Vector{Float64}, dJdu::AbstractVector{<:Real},
                               seeds::AbstractVector{ParameterSeed})
     length(dJdu) == model.nDOFs || throw(DimensionMismatch(
         "displacement_adjoint: dJdu has length $(length(dJdu)); the model has $(model.nDOFs) DOFs."))
-    fact, u, ctx, lidx, buf = _sensitivity_state(model, seeds)
-    free = model.freeDOFs
+    ctx, lidx, buf = _sensitivity_state(model, f, u, seeds)
+    _check_consumer_factor(f, model, "displacement_adjoint")
+    dofs = f.dofs
     λ = zeros(model.nDOFs)                            # zero on fixed DOFs
-    λ[free] = fact \ Vector{Float64}(dJdu[free])
+    λ[dofs] = solve(f, Vector{Float64}(dJdu[dofs]))
     out = zeros(length(seeds))
     for (j, s) in enumerate(seeds)
         acc = Ref(0.0)

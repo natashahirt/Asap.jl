@@ -75,7 +75,7 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         model, tip, el = _tg_cantilever(L0, E0)
         seeds = [ParameterSeed(nodes = [tip => (1.0, 0.0, 0.0)]),   # d/dL: the tip moves along x
                  ParameterSeed(frames = [el => (; E = 1.0)])]       # d/dE
-        du = displacement_tangent(model, seeds)
+        du = displacement_tangent(model, factor_stiffness(model), model.u, seeds)
         dδdL, dδdE = du[tip.globalID[3], 1], du[tip.globalID[3], 2]
 
         # Closed form. Euler–Bernoulli cantilever, end load P: δ(L, E) = −P L³ / (3 E I).
@@ -97,7 +97,7 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
                  ParameterSeed(shells = [s => (; E = 1.0) for s in shells]),
                  ParameterSeed(nodes = [grid[i, j] => ((i - 1) / 3, 0.0, 0.0) for i in 2:4, j in 1:2]),
                  ParameterSeed(nodes = [grid[2, 2] => (0.0, 1.0, 0.0)])]
-        du = displacement_tangent(model, seeds)
+        du = displacement_tangent(model, factor_stiffness(model), model.u, seeds)
         refs = ((p -> _tg_strip_w(t = p), 0.2), (p -> _tg_strip_w(E = p), 30e9),
                 (p -> _tg_strip_w(Lx = p), 3.0), (p -> _tg_strip_w(y2 = p), 1.0))
         for (j, (f, p0)) in enumerate(refs)
@@ -112,24 +112,32 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
 
     @testset "errors: unsupported or inconsistent input fails loudly" begin
         model, tip, el = _tg_cantilever(3.0, 200e9)
+        f = factor_stiffness(model)                    # the factor of the solved state
         s = [ParameterSeed(frames = [el => (; E = 1.0)])]
         # A node that is not in the model.
         stray = Node([9.0u"m", 0.0u"m", 0.0u"m"], :free)
-        @test_throws ArgumentError displacement_tangent(model, [ParameterSeed(nodes = [stray => (1.0, 0.0, 0.0)])])
+        @test_throws ArgumentError displacement_tangent(model, factor_stiffness(model), model.u, [ParameterSeed(nodes = [stray => (1.0, 0.0, 0.0)])])
         # Unknown seed key; infinite property (Bernoulli Ay) seeded.
         @test_throws ArgumentError ParameterSeed(frames = [el => (; Eb = 1.0)])
-        @test_throws ArgumentError displacement_tangent(model, [ParameterSeed(frames = [el => (; Ay = 1.0)])])
+        @test_throws ArgumentError displacement_tangent(model, factor_stiffness(model), model.u, [ParameterSeed(frames = [el => (; Ay = 1.0)])])
         # Floor factor seed on a model.
-        @test_throws ArgumentError displacement_tangent(model, [ParameterSeed(factor = 1.0)])
+        @test_throws ArgumentError displacement_tangent(model, factor_stiffness(model), model.u, [ParameterSeed(factor = 1.0)])
         # Geometry changed after solving: the stored element stiffness is stale.
         tip.position = (3.3, tip.position[2], tip.position[3])  # m
-        @test_throws ArgumentError displacement_tangent(model, s)
+        @test_throws ArgumentError displacement_tangent(model, f, model.u, s)
         tip.position = (3.0, tip.position[2], tip.position[3])
-        @test displacement_tangent(model, s) isa Matrix{Float64}
-        # Unsolved model: no factor to reuse.
-        model2 = _tg_cantilever(3.0, 200e9)[1]
-        Asap.clear_factorization!(model2)
-        @test_throws ArgumentError displacement_tangent(model2, s)
+        @test displacement_tangent(model, f, model.u, s) isa Matrix{Float64}
+        # A factor from before a stiffness change (re-processed and re-solved since): the
+        # sensitivities never factor, and refuse a stale factor. (Before A-8 piece 1c this
+        # case dropped the factor the model held; the sensitivities take the factor
+        # explicitly now, docs/solve_plan.md §2.6.)
+        # (The seed names model2's own element, so only the factor can fail.)
+        model2, _, el2 = _tg_cantilever(3.0, 200e9)
+        s2 = [ParameterSeed(frames = [el2 => (; E = 1.0)])]
+        f2 = factor_stiffness(model2)
+        solve!(model2; reprocess = true)
+        @test_throws ArgumentError displacement_tangent(model2, f2, model2.u, s2)
+        @test displacement_tangent(model2, factor_stiffness(model2), model2.u, s2) isa Matrix{Float64}
         # A LineLoad does not depend on E, and with Bernoulli members under a load that
         # only bends and stretches them, u ∝ 1/E: du/dE = −u/E.
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed); n2 = Node([3.0u"m", 0.0u"m", 0.0u"m"], :free)
@@ -137,7 +145,7 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         m3 = Model([n1, n2], [el3], Asap.AbstractLoad[LineLoad(el3, [0.0u"N/m", 0.0u"N/m", -1e3u"N/m"])])
         solve!(m3)
         assert_equilibrium(m3)
-        @test isapprox(displacement_tangent(m3, [ParameterSeed(frames = [el3 => (; E = 1.0)])])[:, 1],
+        @test isapprox(displacement_tangent(m3, factor_stiffness(m3), m3.u, [ParameterSeed(frames = [el3 => (; E = 1.0)])])[:, 1],
                        -m3.u ./ 200e9; rtol = 1e-10)
         # A member along global Y moved transversely: its local axes have no derivative.
         n4 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed); n5 = Node([0.0u"m", 3.0u"m", 0.0u"m"], :free)
@@ -145,8 +153,8 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         m4 = Model([n4, n5], [el4], [NodeForce(n5, [0.0u"N", 0.0u"N", -1e3u"N"])])
         solve!(m4)
         assert_equilibrium(m4)
-        @test_throws ArgumentError displacement_tangent(m4, [ParameterSeed(nodes = [n5 => (1.0, 0.0, 0.0)])])
-        @test displacement_tangent(m4, [ParameterSeed(nodes = [n5 => (0.0, 1.0, 0.0)])]) isa Matrix{Float64}
+        @test_throws ArgumentError displacement_tangent(m4, factor_stiffness(m4), m4.u, [ParameterSeed(nodes = [n5 => (1.0, 0.0, 0.0)])])
+        @test displacement_tangent(m4, factor_stiffness(m4), m4.u, [ParameterSeed(nodes = [n5 => (0.0, 1.0, 0.0)])]) isa Matrix{Float64}
         # A shear area seeded while the other is infinite: the element is Bernoulli–Euler
         # and ignores both, so the derivative would be a silent zero.
         n6 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed); n7 = Node([3.0u"m", 0.0u"m", 0.0u"m"], :free)
@@ -155,7 +163,7 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         m5 = Model([n6, n7], [el5], [NodeForce(n7, [0.0u"N", 0.0u"N", -1e3u"N"])])
         solve!(m5)
         assert_equilibrium(m5)
-        @test_throws ArgumentError displacement_tangent(m5, [ParameterSeed(frames = [el5 => (; Ay = 1.0)])])
+        @test_throws ArgumentError displacement_tangent(m5, factor_stiffness(m5), m5.u, [ParameterSeed(frames = [el5 => (; Ay = 1.0)])])
     end
 
     @testset "seed units: plain SI numbers only; a Quantity is refused (A-7 step 3)" begin
@@ -168,7 +176,7 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         @test_throws ArgumentError ParameterSeed(factor = 1.0u"m")
         # Other units convert at the call site, naming the SI unit: 1 MPa = 1e6 Pa,
         # 1 mm = 1e-3 m (the result is linear in the seed).
-        du = displacement_tangent(model, [ParameterSeed(frames = [el => (; E = 1.0)]),   # Pa
+        du = displacement_tangent(model, factor_stiffness(model), model.u, [ParameterSeed(frames = [el => (; E = 1.0)]),   # Pa
                                           ParameterSeed(frames = [el => (; E = ustrip(u"Pa", 1.0u"MPa"))]),
                                           ParameterSeed(nodes = [tip => (1.0, 0.0, 0.0)]),   # m
                                           ParameterSeed(nodes = [tip => ustrip.(u"m", (1.0, 0.0, 0.0) .* u"mm")])])

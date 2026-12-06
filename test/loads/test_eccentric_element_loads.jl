@@ -323,7 +323,7 @@ end
         m, ld, b2, t2 = build(2.0e3, 6.0)
         seeds = [ParameterSeed(loads = [ld => [0.0, 1.0, 0.0]]),
                  ParameterSeed(nodes = [b2 => (1.0, 0.0, 0.0), t2 => (1.0, 0.0, 0.0)])]
-        du = displacement_tangent(m, seeds)
+        du = displacement_tangent(m, factor_stiffness(m), m.u, seeds)
         h = 1e-4
         fd(f) = (f(h) .- f(-h)) ./ (2h)
         ref1 = fd(d -> build(2.0e3 + d * 2.0e3, 6.0)[1].u) ./ 2.0e3

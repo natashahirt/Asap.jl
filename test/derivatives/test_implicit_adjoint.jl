@@ -90,11 +90,11 @@ end
     h = _aj_model(_AJ_P0)
     m = h.model
     seeds = _aj_seeds(h)
-    du = displacement_tangent(m, seeds)
+    du = displacement_tangent(m, factor_stiffness(m), m.u, seeds)
 
     # J1 = cᵀ u with a fixed random c (all DOFs; fixed-DOF entries must not matter).
     c = randn(Xoshiro(20261203), m.nDOFs)
-    g1 = displacement_adjoint(m, c, seeds)
+    g1 = displacement_adjoint(m, factor_stiffness(m), m.u, c, seeds)
     for j in eachindex(seeds)
         @test isapprox(g1[j], dot(c, du[:, j]); rtol = _AJ_RTOL)
     end
@@ -102,12 +102,12 @@ end
     # J2 = u_k² for the slab-centre vertical DOF: ∂J/∂u = 2 u_k e_k.
     k = h.top[2, 2].globalID[3]
     e = zeros(m.nDOFs); e[k] = 2 * m.u[k]
-    g2 = displacement_adjoint(m, e, seeds)
+    g2 = displacement_adjoint(m, factor_stiffness(m), m.u, e, seeds)
     for j in eachindex(seeds)
         @test isapprox(g2[j], 2 * m.u[k] * du[k, j]; rtol = _AJ_RTOL)
     end
 
-    @test_throws DimensionMismatch displacement_adjoint(m, c[1:end-1], seeds)
+    @test_throws DimensionMismatch displacement_adjoint(m, factor_stiffness(m), m.u, c[1:end-1], seeds)
 
     @testset "tangent vs Richardson FD, all eight parameters" begin
         u_at(j, v) = _aj_model(ntuple(i -> i == j ? v : _AJ_P0[i], 8)).model.u
