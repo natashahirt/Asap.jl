@@ -22,7 +22,7 @@ function process!(model::FrameModel)
     create_S!(model)
     _assemble_model_springs!(model)
 
-    model._factorization = nothing
+    model._factor = nothing
     model._elemental_loads = nothing
     model.processed = true
 end
@@ -41,7 +41,7 @@ function process!(model::ShellModel)
     populate_loads!(model)
     create_S!(model)
 
-    model._factorization = nothing
+    model._factor = nothing
     model.processed = true
 end
 
@@ -67,7 +67,7 @@ function process!(model::Model)
     create_S!(model)
     _assemble_model_springs!(model)
 
-    model._factorization = nothing
+    model._factor = nothing
     model._elemental_loads = nothing
     model.processed = true
 end
@@ -84,7 +84,7 @@ function process!(model::TrussModel)
     populate_loads!(model)
     create_S!(model)
 
-    model._factorization = nothing
+    model._factor = nothing
     model.processed = true
 end
 

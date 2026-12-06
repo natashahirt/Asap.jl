@@ -25,7 +25,7 @@ const _LinkState = Tuple{Node, Node, NTuple{6, Bool}}
 A factor of a model's stiffness on its solve DOFs, with an exact record of the state it
 was factored from (docs/solve_plan.md §2.1, §2.3). Built by [`factor_stiffness`](@ref)
 and refreshed by [`refactor!`](@ref) (src/Model/analysis/linear_solve.jl); defined here,
-before the model types, because the models' `_factorization` slot holds one.
+before the model types, because the models' `_factor` slot holds one.
 
 The factored matrix is `K = (Gᵀ (S [− S_shell] [+ K_G]) G)[dofs, dofs]`, with `G` the
 rigid-link master/slave map, or `S[dofs, dofs]` when nothing is tied. Fields:
@@ -36,7 +36,12 @@ rigid-link master/slave map, or `S[dofs, dofs]` when nothing is tied. Fields:
 - `positions`: every node position at factoring, an exact copy.
 - `spring_k`: `diag(spring.K)` of every spring of the model, concatenated (`FrameModel`,
   `Model`; empty otherwise).
-- `generation`: the model's `_stiffness_generation` at factoring.
+- `sections`, `eccentricities`: every frame element's `section` and `eccentricity` at
+  factoring, in `_frame_elements(model)` order (`FrameModel`, `Model`; empty otherwise),
+  compared with `===` (both are isbits). Assigning either field changes the stiffness
+  without touching S; `update!` or `process!` reassembles and bumps the generation.
+- `generation`: the model's `_stiffness_generation` at factoring; `-1` on a `deepcopy`
+  (below), which no model generation ever equals.
 - `free`: `model.freeDOFs` at factoring; `dofs`: the solve DOFs (free minus tied
   slaves minus held shell-only DOFs), ascending.
 - `links`, `link_state`: the rigid links and, per link, (master, slave, release) at
@@ -52,6 +57,8 @@ mutable struct StiffnessFactor
     model::AbstractModel
     positions::Vector{NTuple{3, Float64}}
     spring_k::Vector{Float64}
+    sections::Vector{Section}
+    eccentricities::Vector{NTuple{4, Float64}}
     generation::Int
     free::Vector{Int}
     dofs::Vector{Int}
@@ -62,6 +69,27 @@ mutable struct StiffnessFactor
     has_geometric::Bool
     colptr::Vector{Int}
     rowval::Vector{Int}
+end
+
+# A deepcopy must not share the CHOLMOD/UMFPACK C memory: `deepcopy` of a CHOLMOD
+# `Factor` copies its raw pointer and registers no finalizer on the copy. The copy keeps
+# a reference to the original's factor object (never deep-copied, never used) and has
+# generation -1, so it can never be used numerically: `solve(f, F)`, `load_matrix`,
+# `full_displacements` and the sensitivities refuse it, and `refactor!` (or the writer,
+# which refactors on a generation change) runs the factor ladder afresh instead of
+# refactoring the shared factor in place. The record is deep-copied with the model.
+function Base.deepcopy_internal(f::StiffnessFactor, d::IdDict)
+    haskey(d, f) && return d[f]::StiffnessFactor
+    c = StiffnessFactor(f.factor, f.kind, f.model, f.positions, f.spring_k, f.sections,
+                        f.eccentricities, -1, f.free,
+                        f.dofs, f.links, f.link_state, f.G, f.exclude_shells,
+                        f.has_geometric, f.colptr, f.rowval)
+    d[f] = c
+    for name in (:model, :positions, :spring_k, :sections, :eccentricities, :free, :dofs, :links, :link_state, :G,
+                 :colptr, :rowval)
+        setfield!(c, name, Base.deepcopy_internal(getfield(f, name), d))
+    end
+    return c
 end
 
 # =============================================================================

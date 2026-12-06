@@ -61,7 +61,7 @@ function solve!(model::AbstractModel, analysis::Symbol; kwargs...)
     
     # Single analyses
     if analysis == :static
-        _solve_static!(model; kwargs...)
+        solve!(model; kwargs...)
         return nothing
         
     elseif analysis == :modal
@@ -94,7 +94,7 @@ function solve!(model::AbstractModel, analysis::Symbol; kwargs...)
         n_buck = get(kwargs, :n_buckling, 4)
         
         # Always run static first
-        _solve_static!(model)
+        solve!(model)
         
         # Build results based on what's available
         results = Dict{Symbol, Any}()

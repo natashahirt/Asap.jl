@@ -26,7 +26,7 @@ mutable struct ShellModel{E<:ShellElement,L<:AbstractLoad} <: ElementModel
     compliance::Float64
     tol::Float64
     processed::Bool
-    _factorization::Union{Nothing, StiffnessFactor}  # Writer slot: the factor the model-path solves use
+    _factor::Union{Nothing, StiffnessFactor}  # L-4 writer slot (legacy_writer.jl): the factor the model-path solves use
     _scatter::Union{Nothing, _ScatterMap}  # Cached nzval positions for in-place S updates
     _stiffness_generation::Int  # Bumped by every write of S or of the DOF set (StiffnessFactor validity)
     _load_record::Vector{UInt64}  # Every load's inputs at the last assembly (`_record_loads!`)

@@ -665,7 +665,7 @@ The load index is built only when a seed can move a load (`_may_touch_loads`).""
 function _sensitivity_state(model, seeds)
     _require_tangent_backend()
     model.processed || throw(ArgumentError("sensitivity: process! and solve! the model first."))
-    f = model._factorization
+    f = model._factor
     (f === nothing || f.generation != model._stiffness_generation) && throw(ArgumentError(
         "sensitivity: the model holds no current factorization; call solve!(model) first " *
         "(the sensitivities reuse its factor and never factor themselves)."))

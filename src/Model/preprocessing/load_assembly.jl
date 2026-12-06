@@ -120,13 +120,16 @@ function populate_load!(model::Model, load::ElementLoad)
 end
 
 """
-    populate_load!(Pf::Vector{Float64}, load::ElementLoad)
+    populate_load!(Pf::Vector{Float64}, load::ElementLoad[, buf])
 
-Populate an external fixed-end force vector Pf with respect to an elemental load.
+Populate an external fixed-end force vector Pf with respect to an elemental load. `buf`
+(length 12) is the scratch for its nodal forces; without it the thread pool's is used.
 """
-function populate_load!(Pf::Vector{Float64}, load::ElementLoad)
+populate_load!(Pf::Vector{Float64}, load::ElementLoad) =
+    populate_load!(Pf, load, _thread_buffer(_POPULATE_LOAD_BUF))
+function populate_load!(Pf::Vector{Float64}, load::ElementLoad, buf::Vector{Float64})
     idx = load.element.globalID
-    buf = _element_load_nodal!(_thread_buffer(_POPULATE_LOAD_BUF), load)
+    _element_load_nodal!(buf, load)
     @inbounds for i in eachindex(idx)
         Pf[idx[i]] += buf[i]
     end

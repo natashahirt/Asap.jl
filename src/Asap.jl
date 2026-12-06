@@ -226,7 +226,6 @@ export check_equilibrium
 export EquilibriumError
 export with_releases
 export RigidLink
-export RigidLinkFactorCache
 export RigidLinkCondensation
 export RigidLinkCondensationCache
 export build_condensation
@@ -239,6 +238,7 @@ export solve!
 export solve
 export factorize!, clear_factorization!
 export StiffnessFactor, factor_stiffness, refactor!
+export load_matrix, full_displacements
 export drift_participation, DriftParticipation, BatchedDriftParticipation
 export linear_response
 export ANALYSIS_TYPES
@@ -302,7 +302,7 @@ export ElementInternalForces, ElementForceAndDisplacement, ElementProps
 export ForceEnvelopes
 export moments!, shears!
 export load_envelopes
-export get_elemental_loads, clear_elemental_loads!
+export get_elemental_loads
 export ElementDisplacements
 export displacements
 export element_max_deflections

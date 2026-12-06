@@ -31,20 +31,25 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
     # two-member Union, so the abstract-factorisation findings are gone (solve!, tangent,
     # adjoint, and `_get_factorization`'s `cholesky!` narrowing). `factor_stiffness` adds two
     # function barriers over `Model`'s abstract element vectors, once per factorisation.
-    "factorize!(Model)"              => (2, 0, "`Model.frame_elements::Vector{<:FrameElement}` " *
+    "factorize!(Model)"              => (4, 0, "`Model.frame_elements::Vector{<:FrameElement}` " *
         "and `Model.shell_elements::Vector{<:ShellElement}` (src/Model/model/mixed_model.jl:27-28) " *
         "are abstract, so factor_stiffness reaches them through two function barriers, one call " *
         "each per factorisation: the geometry check `_check_geometry(frames, shells)` " *
-        "(src/Model/analysis/linear_solve.jl) and `_exclude_shells` (the exclude_shells variant)."),
-    "_get_factorization(Model)"      => (2, 0, "As factorize!(Model): the two function barriers " *
-        "of factor_stiffness over Model's abstract element vectors, once per factorisation."),
-    "solve!(Model)"                  => (42, 1, "Abstract model fields reached from process!: the " *
+        "(src/Model/analysis/linear_solve.jl) and `_exclude_shells` (the exclude_shells variant)." *
+        " A-8 piece 1b fix 5 (user decision 5 Dec 2026: the factor records every frame " *
+        "element's section and eccentricity) adds two more barriers over " *
+        "`frame_elements`, one dynamic call each: `_fill_frame_record!` (record) and " *
+        "`_frame_record_mismatch` (check), src/Model/analysis/linear_solve.jl."),
+    "_get_factorization(Model)"      => (4, 0, "As factorize!(Model): the four function barriers " *
+        "over Model's abstract element vectors, once per factorisation or check."),
+    "solve!(Model)"                  => (44, 1, "Abstract model fields reached from process!: the " *
         "abstract load vector (src/Model/preprocessing/load_assembly.jl; A-7 step 3 removed 2), " *
         "parametric topology (src/Model/parametricprocessing.jl:197-342), ids " *
         "(src/Model/model/mixed_model.jl:190-200), DOF indices " *
         "(src/Model/preprocessing/dof_indexing.jl:93), assembly over abstract element vectors " *
         "(src/Model/preprocessing/stiffness_assembly.jl:83-106), post-processing " *
         "(src/Model/postprocessing.jl:185-188) and the two function barriers of factor_stiffness " *
+        "(see factorize!(Model)), and the two frame-record barriers of A-8 piece 1b fix 5 " *
         "(see factorize!(Model)). report_call: `Element` inner constructor " *
         "converts an `id` that may be `nothing` to Symbol (src/Elements/elements.jl:97)."),
     "displacement_tangent"           => (16, 0, "A-3 load records: one dispatch per load in the " *
@@ -55,6 +60,14 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "piece 1a typed the held factor (`StiffnessFactor.factor`, 5 findings gone)."),
     "displacement_adjoint"           => (16, 0, "As displacement_tangent (A-8 piece 1a: 6 " *
         "abstract-factorisation findings gone, the back-substitution included)."),
+    # A-8 piece 1b: the pure path. A basis column is a vector of abstract loads, so the
+    # basis check and the load kernel are dispatched once per load (by design, as in
+    # `populate_loads!`; src/Model/analysis/linear_solve.jl, `load_matrix`).
+    "load_matrix(Model)"             => (4, 0, "One dispatch per basis load: " *
+        "`_check_basis_load` and `populate_load!` for node loads and for member loads " *
+        "(src/Model/analysis/linear_solve.jl, `load_matrix`/`_assemble_basis_column!`); and " *
+        "the frame-record check barrier `_frame_record_mismatch` of the use-time check " *
+        "(A-8 piece 1b fix 5, user decision 5 Dec 2026), once per call."),
 )
 
 # -----------------------------------------------------------------------------
@@ -118,6 +131,9 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
     "factorize!(Model)"           => (factorize!, (Model,)),
     "_get_factorization(Model)"   => (Asap._get_factorization, (Model,)),
     "solve!(Model)"               => (solve!, (Model,)),
+    "load_matrix(Model)"          => (load_matrix, (Model, StiffnessFactor, Vector{Vector{Asap.AbstractLoad}})),
+    "solve(StiffnessFactor)"      => (solve, (StiffnessFactor, Matrix{Float64})),
+    "full_displacements"          => (full_displacements, (StiffnessFactor, Matrix{Float64})),
     "condense_floor"              => (condense_floor, (Vector{ShellTri3}, Vector{Node})),
     "displacement_tangent"        => (displacement_tangent, (Model, Vector{ParameterSeed})),
     "displacement_adjoint"        => (displacement_adjoint, (Model, Vector{Float64}, Vector{ParameterSeed})),
