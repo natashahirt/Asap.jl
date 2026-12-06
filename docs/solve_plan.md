@@ -266,7 +266,7 @@ quantities, out-of-range targets, `ξ` outside [0, 1] and unsupported element ty
   `element_deflection_profiles`/`element_max_deflections`; `ShellInternalForces(model)`
   (`shell_forces/recovery.jl:175, 179`); `bending_moments(model, …)`
   (`shell_queries.jl:222-350`); `post_process!` (`postprocessing.jl:167`); the drift
-  adapters; `compute_max_drift_ratio` (`pdelta.jl:243`, reads `node.displacement`).
+  adapters.
 - **Refactor.** `refactor!(f, model; geometric_stiffness)` rebuilds G from the current
   links and K as in `factor_stiffness`; if `colptr`/`rowval` equal the stored copies and
   `f.kind == :cholesky`, it calls `cholesky!(f.factor, K; check = false)` (symbolic

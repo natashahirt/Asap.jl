@@ -95,7 +95,7 @@ function solve_pdelta!(model::Union{FrameModel, Model};
     n_free = length(idx)
     
     if n_free == 0
-        return PDeltaResult(true, 0, NaN, 0.0)   # no free DOFs: no sway, ratio undefined
+        return PDeltaResult(true, 0, NaN)   # no free DOFs: no sway, ratio undefined
     end
     
     # Store first-order displacement for amplification calculation
@@ -169,9 +169,6 @@ function solve_pdelta!(model::Union{FrameModel, Model};
     
     amplification = _lateral_amplification(u_first, model.u, model.nNodes)
     
-    # Calculate maximum drift ratio (simplified - assumes vertical columns)
-    max_drift_ratio = compute_max_drift_ratio(model)
-    
     if verbose
         if converged
             println("Converged in $iter iterations")
@@ -181,37 +178,12 @@ function solve_pdelta!(model::Union{FrameModel, Model};
         println("Amplification factor: $(round(amplification, digits=4))")
     end
     
-    return PDeltaResult(converged, iter, amplification, max_drift_ratio)
+    return PDeltaResult(converged, iter, amplification)
 end
 
 # =============================================================================
 # Utility Functions
 # =============================================================================
-
-"""
-Compute maximum inter-story drift ratio (Δ/h) - simplified estimate.
-"""
-function compute_max_drift_ratio(model::AbstractModel)
-    max_drift = 0.0
-    
-    # Get all node positions and displacements
-    for node in model.nodes
-        # Lateral displacement (X and Y), m
-        dx = abs(node.displacement[1])
-        dy = abs(node.displacement[2])
-        
-        # Height (Z coordinate)
-        z = node.position[3]
-        
-        if z > 0.1  # Avoid division by very small heights
-            drift_x = dx / z
-            drift_y = dy / z
-            max_drift = max(max_drift, drift_x, drift_y)
-        end
-    end
-    
-    return max_drift
-end
 
 """
     _lateral_amplification(u_first, u_final, n_nodes) -> Float64
