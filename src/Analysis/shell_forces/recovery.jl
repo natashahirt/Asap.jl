@@ -35,54 +35,72 @@ The 18 global DOFs of `elem` (its nodes' `globalID`, node by node) gathered from
 end
 
 """
-    _shell_resultants!(out, elem::ShellTri3, u_e, ws) -> out
+    _shell_local!(ws, elem::ShellTri3, u_e) -> Ae
 
-The one shell-resultant kernel. Writes the centroid resultants of `elem`,
-`out = [Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz]` (N/m, N·m/m, N/m, local axes), for the
-18-vector `u_e` of the element's global DOFs (m, rad; [`_shell_dofs!`](@ref)). Linear in
-`u_e`, no load term. `ws` is the caller's [`ShellForcesWorkspace`](@ref).
-
-With `ũ = R·u_e`, `D` the plane-stress matrix and `t` the thickness:
-`N = t·D·Bm·ũ`, `M = (t³/12)·D·Bb·ũ`, `Q = κ G t Bs·ũ` with `κ = 5/6`, `G = E/(2(1+ν))`.
+The state every shell resultant shares, written into `ws`: `ws.u_local = R·u_e`, the
+shape-function gradients `ws.gradN_e` and the plane-stress matrix `ws.Dps`. Returns the
+element area `Ae` (m²).
 """
-function _shell_resultants!(out::AbstractVector{Float64}, elem::ShellTri3,
-                            u_e::AbstractVector{Float64}, ws::ShellForcesWorkspace)
+@inline function _shell_local!(ws::ShellForcesWorkspace, elem::ShellTri3, u_e::AbstractVector{Float64})
     mul!(ws.u_local, elem.R, u_e)
-
-    # Compute gradient matrix and area
     _, Ae = _compute_gradN_Ae!(ws.gradN_e, elem.ecoords_e)
+    _plane_stress_D!(ws.Dps, elem.E, elem.ν)
+    return Ae
+end
 
-    # --- Membrane forces ---
+"""Membrane forces `out[1:3] = t·D·Bm·ũ` (N/m), after [`_shell_local!`](@ref)."""
+@inline function _shell_membrane!(out::AbstractVector{Float64}, elem::ShellTri3, ws::ShellForcesWorkspace)
     _Bmmat!(ws.Bm, ws.gradN_e)        # _Bmmat! calls fill! internally
     mul!(ws.ε, ws.Bm, ws.u_local)
-
-    _plane_stress_D!(ws.Dps, elem.E, elem.ν)
     mul!(ws.σ, ws.Dps, ws.ε)
-
     t = elem.thickness
     out[1] = ws.σ[1] * t
     out[2] = ws.σ[2] * t
     out[3] = ws.σ[3] * t
+    return out
+end
 
-    # --- Bending moments ---
+"""Bending moments `out[4:6] = (t³/12)·D·Bb·ũ` (N·m/m), after [`_shell_local!`](@ref)."""
+@inline function _shell_bending!(out::AbstractVector{Float64}, elem::ShellTri3, ws::ShellForcesWorkspace)
     _Bbmat!(ws.Bb, ws.gradN_e)         # _Bbmat! calls fill! internally
     mul!(ws.κ, ws.Bb, ws.u_local)
-
-    fac = t^3 / 12.0
+    fac = elem.thickness^3 / 12.0
     @inbounds for i in 4:6; out[i] = 0.0; end
     @inbounds for j in 1:3, i in 1:3
         out[3 + i] += fac * ws.Dps[i, j] * ws.κ[j]
     end
+    return out
+end
 
-    # --- Transverse shear ---
+"""Transverse shear `out[7:8] = κ G t Bs·ũ` (N/m), `κ = 5/6`, `G = E/(2(1+ν))`, after
+[`_shell_local!`](@ref) (which returns `Ae`)."""
+@inline function _shell_shear!(out::AbstractVector{Float64}, elem::ShellTri3, Ae::Float64, ws::ShellForcesWorkspace)
     _Bsmat!(ws.Bs, elem.ecoords_e, Ae) # _Bsmat! fills internally
     mul!(ws.γ, ws.Bs, ws.u_local)
-
     G = elem.E / (2 * (1 + elem.ν))
     κ_shear = 5.0 / 6.0
-
+    t = elem.thickness
     out[7] = κ_shear * G * t * ws.γ[1]
     out[8] = κ_shear * G * t * ws.γ[2]
+    return out
+end
+
+"""
+    _shell_resultants!(out, elem::ShellTri3, u_e, ws) -> out
+
+The shell-resultant kernel. Writes the centroid resultants of `elem`,
+`out = [Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz]` (N/m, N·m/m, N/m, local axes), for the
+18-vector `u_e` of the element's global DOFs (m, rad; [`_shell_dofs!`](@ref)). Linear in
+`u_e`, no load term. `ws` is the caller's [`ShellForcesWorkspace`](@ref). One formula per
+quantity: [`_shell_membrane!`](@ref), [`_shell_bending!`](@ref), [`_shell_shear!`](@ref),
+on the state from [`_shell_local!`](@ref).
+"""
+function _shell_resultants!(out::AbstractVector{Float64}, elem::ShellTri3,
+                            u_e::AbstractVector{Float64}, ws::ShellForcesWorkspace)
+    Ae = _shell_local!(ws, elem, u_e)
+    _shell_membrane!(out, elem, ws)
+    _shell_bending!(out, elem, ws)
+    _shell_shear!(out, elem, Ae, ws)
     return out
 end
 
@@ -113,12 +131,13 @@ end
     bending_moments!(M, elem::ShellTri3, u_global[, ws::ShellForcesWorkspace]) -> M
 
 Bending moments `[Mxx, Myy, Mxy]` (N·m/m, local axes) at the centroid of `elem`,
-written into the 3-vector `M`: entries 4-6 of the shell-resultant kernel
-[`_shell_resultants!`](@ref). Pass a workspace to avoid allocating one per call.
+written into the 3-vector `M`: the bending part [`_shell_bending!`](@ref) of the
+shell-resultant kernel [`_shell_resultants!`](@ref). Pass a workspace to avoid allocating one per call.
 """
 function bending_moments!(M::AbstractVector{Float64}, elem::ShellTri3,
                           u_global::Vector{Float64}, ws::ShellForcesWorkspace = ShellForcesWorkspace())
-    r = _shell_resultants!(ws.r, elem, _shell_dofs!(ws.u_elem, elem, u_global), ws)
+    _shell_local!(ws, elem, _shell_dofs!(ws.u_elem, elem, u_global))
+    r = _shell_bending!(ws.r, elem, ws)
     M[1] = r[4]; M[2] = r[5]; M[3] = r[6]
     return M
 end
