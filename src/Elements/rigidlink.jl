@@ -240,6 +240,8 @@ struct RigidLinkCondensation
     "Master–internal coupling block `K_MI` (|M|×|I|)."
     K_MI::SparseMatrixCSC{Float64, Int}
     nDOFs::Int
+    "The model's stiffness generation at build: `S_MM` and `K_MI` are of that stiffness."
+    generation::Int
 end
 
 """
@@ -314,7 +316,8 @@ function build_condensation(model::Model, links::AbstractVector{RigidLink},
     S_MM = K_MM - Matrix(K_MI) * W
 
     return RigidLinkCondensation(G, retained_free, masters_full, mpos, ipos,
-                                 fact_II, S_MM, K_MI, model.nDOFs)
+                                 fact_II, S_MM, K_MI, model.nDOFs,
+                                 model._stiffness_generation::Int)
 end
 
 """The internal-block factor of `build_condensation`: `factor` reused (checked, and
@@ -357,14 +360,20 @@ used (it must touch no non-master DOF). Each result is a full displacement vecto
 rounding. The internal factor and condensed loads are reused, so the only
 per-key cost is the dense `|M|×|M|` master solve plus internal recovery.
 
-Throws `ArgumentError` when `cond` is not of `model` at its current stiffness state
-(`_check_factor_use` on `cond.fact_II`: another model, a stiffness or DOF-set change
-since `build_condensation`, a deepcopy, or a record mismatch such as a moved node or a
-section assigned without `update!`). Legacy lateral path (register L-7); API unchanged.
+Throws `ArgumentError` when `cond` is stale: the model's stiffness or DOF set changed
+since `build_condensation` (`cond.generation`; `S_MM` and `K_MI` are of the old stiffness
+even when `cond.fact_II` has since been refactored in place by a later
+`build_condensation(…; factor = cond.fact_II)`), and when `cond.fact_II` is not usable
+with `model` (`_check_factor_use`: another model, a deepcopy, or a record mismatch such
+as a moved node or a section assigned without `update!`). Legacy lateral path (register L-7); API unchanged.
 """
 function solve_condensed(cond::RigidLinkCondensation, model::Model,
                          cases::Vector{<:Vector{<:AbstractLoad}};
                          geometric_stiffness::Union{Nothing, AbstractMatrix} = nothing)
+    cond.generation == model._stiffness_generation || throw(ArgumentError(
+        "solve_condensed: the condensation is stale: the model's stiffness or DOF set " *
+        "changed since build_condensation (generation $(cond.generation) → " *
+        "$(model._stiffness_generation)); rebuild it with build_condensation."))
     _check_factor_use(cond.fact_II, model, "solve_condensed")
     ncases = length(cases)
     nm = length(cond.mpos)

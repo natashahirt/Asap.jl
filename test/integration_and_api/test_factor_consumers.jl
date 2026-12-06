@@ -214,7 +214,9 @@ _fc_stiffer() = Section(2.0e-2, 200e9, 77e9, 3.0e-4, 1.5e-4, 6.0e-5)
         end
         @test_throws ArgumentError load_matrix(mb, fII, [mb.loads])
         @test_throws ArgumentError full_displacements(fII, zeros(length(fII.dofs), 1))
-        @test_throws ArgumentError solve(mb, [mb.loads], links; factor = fII)
+        err = try solve(mb, [mb.loads], links; factor = fII); nothing catch e; e end
+        @test err isa ArgumentError && startswith(err.msg, "solve:") &&
+              occursin("internal factor", err.msg)    # the adapter's own refusal
     end
 
     @testset "sensitivities: only a factor of the free-DOF stiffness alone" begin
@@ -302,5 +304,22 @@ _fc_stiffer() = Section(2.0e-2, 200e9, 77e9, 3.0e-4, 1.5e-4, 6.0e-5)
 
         # A deepcopied condensation is refused by solve_condensed.
         @test_throws ArgumentError solve_condensed(deepcopy(cond3), mb, cases)
+
+        # A stale condensation (critic B1): `cond` was built before the section change;
+        # its fact_II (shared with cond3) has since been refactored in place, so it passes
+        # the factor checks, but cond.S_MM and cond.K_MI are of the old stiffness.
+        @test fII.generation == mb._stiffness_generation && cond.fact_II === fII
+        err = try solve_condensed(cond, mb, cases); nothing catch e; e end
+        @test err isa ArgumentError && occursin("stale", err.msg)
+
+        # Another Model over the same node and element objects (so the links' nodes are
+        # its nodes, `_same_links` holds and the DOF numbering matches): only the model
+        # check (`factor.model === model`) can refuse fII (critic mutant D05). Last in the
+        # testset: process! of the second model renumbers the shared nodes.
+        mo2 = Model(mb.nodes, Element[mb.frame_elements...], mb.loads)
+        process!(mo2)
+        err = try build_condensation(mo2, links, mdofs; factor = fII); nothing catch e; e end
+        @test err isa ArgumentError && startswith(err.msg, "build_condensation:") &&
+              occursin("another model", err.msg)
     end
 end
