@@ -43,10 +43,6 @@ function InternalForces(model::Model; increment::Real = 0.1)
     (frames=frame_forces, shells=shell_forces)
 end
 
-function InternalForces(model::FrameModel; increment::Real = 0.1)
-    (frames=ElementInternalForces(model, increment), shells=ShellInternalForces[])
-end
-
 function InternalForces(model::ShellModel)
     (frames=ElementInternalForces[], shells=ShellInternalForces(model))
 end

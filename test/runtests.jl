@@ -93,6 +93,7 @@ include("test_helpers.jl")
         include("integration_and_api/test_drift_participation.jl")
         include("integration_and_api/test_factor_consumers.jl")
         include("integration_and_api/test_shell_queries.jl")
+        include("integration_and_api/test_recovery_kernels.jl")
     end
     
     # =========================================================================

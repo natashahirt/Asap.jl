@@ -18,31 +18,80 @@ function _extract_local_dofs(elem::ShellElement, u_global::Vector{Float64})
     return elem.R * u_elem
 end
 
-"""In-place variant: fills `u_elem` and `u_local` from workspace."""
-@inline function _extract_local_dofs!(u_elem::Vector{Float64}, u_local::Vector{Float64},
-                                       elem::ShellElement, u_global::Vector{Float64})
-    fill!(u_elem, 0.0)
+"""
+    _shell_dofs!(u_e, elem, u_global) -> u_e
+
+The 18 global DOFs of `elem` (its nodes' `globalID`, node by node) gathered from
+`u_global` into `u_e`.
+"""
+@inline function _shell_dofs!(u_e::Vector{Float64}, elem::ShellElement, u_global::AbstractVector{Float64})
     @inbounds for (i, node) in enumerate(elem.nodes)
         off = (i - 1) * 6
         for j in 1:6
-            u_elem[off + j] = u_global[node.globalID[j]]
+            u_e[off + j] = u_global[node.globalID[j]]
         end
     end
-    mul!(u_local, elem.R, u_elem)
-    return u_local
+    return u_e
 end
 
 """
-    ShellInternalForces(elem::ShellTri3, u_global::Vector{Float64})
+    _shell_resultants!(out, elem::ShellTri3, u_e, ws) -> out
 
-Compute all shell internal force resultants for a ShellTri3 element.
+The one shell-resultant kernel. Writes the centroid resultants of `elem`,
+`out = [Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz]` (N/m, N·m/m, N/m, local axes), for the
+18-vector `u_e` of the element's global DOFs (m, rad; [`_shell_dofs!`](@ref)). Linear in
+`u_e`, no load term. `ws` is the caller's [`ShellForcesWorkspace`](@ref).
 
-# Arguments
-- `elem::ShellTri3` - Processed shell element (must have R, globalID populated)
-- `u_global::Vector{Float64}` - Global displacement vector from solved model
+With `ũ = R·u_e`, `D` the plane-stress matrix and `t` the thickness:
+`N = t·D·Bm·ũ`, `M = (t³/12)·D·Bb·ũ`, `Q = κ G t Bs·ũ` with `κ = 5/6`, `G = E/(2(1+ν))`.
+"""
+function _shell_resultants!(out::AbstractVector{Float64}, elem::ShellTri3,
+                            u_e::AbstractVector{Float64}, ws::ShellForcesWorkspace)
+    mul!(ws.u_local, elem.R, u_e)
 
-# Returns
-- `ShellInternalForces` - Internal force resultants at element centroid
+    # Compute gradient matrix and area
+    _, Ae = _compute_gradN_Ae!(ws.gradN_e, elem.ecoords_e)
+
+    # --- Membrane forces ---
+    _Bmmat!(ws.Bm, ws.gradN_e)        # _Bmmat! calls fill! internally
+    mul!(ws.ε, ws.Bm, ws.u_local)
+
+    _plane_stress_D!(ws.Dps, elem.E, elem.ν)
+    mul!(ws.σ, ws.Dps, ws.ε)
+
+    t = elem.thickness
+    out[1] = ws.σ[1] * t
+    out[2] = ws.σ[2] * t
+    out[3] = ws.σ[3] * t
+
+    # --- Bending moments ---
+    _Bbmat!(ws.Bb, ws.gradN_e)         # _Bbmat! calls fill! internally
+    mul!(ws.κ, ws.Bb, ws.u_local)
+
+    fac = t^3 / 12.0
+    @inbounds for i in 4:6; out[i] = 0.0; end
+    @inbounds for j in 1:3, i in 1:3
+        out[3 + i] += fac * ws.Dps[i, j] * ws.κ[j]
+    end
+
+    # --- Transverse shear ---
+    _Bsmat!(ws.Bs, elem.ecoords_e, Ae) # _Bsmat! fills internally
+    mul!(ws.γ, ws.Bs, ws.u_local)
+
+    G = elem.E / (2 * (1 + elem.ν))
+    κ_shear = 5.0 / 6.0
+
+    out[7] = κ_shear * G * t * ws.γ[1]
+    out[8] = κ_shear * G * t * ws.γ[2]
+    return out
+end
+
+"""
+    ShellInternalForces(elem::ShellTri3, u_global[, ws::ShellForcesWorkspace])
+
+Shell internal force resultants of a ShellTri3 element at its centroid
+([`_shell_resultants!`](@ref)) from the global displacement vector `u_global` of a
+solved model. Pass a workspace to avoid allocating one per call.
 
 # Example
 ```julia
@@ -54,57 +103,32 @@ sif = ShellInternalForces(shells[1], model.u)
 println("Mx = \$(sif.Mxx) N·m/m")
 ```
 """
-function ShellInternalForces(elem::ShellTri3, u_global::Vector{Float64})
-    ws = _thread_buffer(_SHELL_FORCES_WS)
-    return ShellInternalForces(elem, u_global, ws)
+function ShellInternalForces(elem::ShellTri3, u_global::Vector{Float64},
+                             ws::ShellForcesWorkspace = ShellForcesWorkspace())
+    r = _shell_resultants!(ws.r, elem, _shell_dofs!(ws.u_elem, elem, u_global), ws)
+    return ShellInternalForces(elem, r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], nothing)
 end
 
 """
-    ShellInternalForces(elem::ShellTri3, u_global, ws::ShellForcesWorkspace)
+    bending_moments!(M, elem::ShellTri3, u_global[, ws::ShellForcesWorkspace]) -> M
 
-Zero-allocation constructor using pre-allocated workspace buffers.
+Bending moments `[Mxx, Myy, Mxy]` (N·m/m, local axes) at the centroid of `elem`,
+written into the 3-vector `M`: entries 4-6 of the shell-resultant kernel
+[`_shell_resultants!`](@ref). Pass a workspace to avoid allocating one per call.
 """
-function ShellInternalForces(elem::ShellTri3, u_global::Vector{Float64}, ws::ShellForcesWorkspace)
-    _extract_local_dofs!(ws.u_elem, ws.u_local, elem, u_global)
-    
-    # Compute gradient matrix and area
-    _, Ae = _compute_gradN_Ae!(ws.gradN_e, elem.ecoords_e)
-    
-    # --- Membrane forces ---
-    _Bmmat!(ws.Bm, ws.gradN_e)        # _Bmmat! calls fill! internally
-    mul!(ws.ε, ws.Bm, ws.u_local)
-    
-    _plane_stress_D!(ws.Dps, elem.E, elem.ν)
-    mul!(ws.σ, ws.Dps, ws.ε)
-    
-    t = elem.thickness
-    Nxx = ws.σ[1] * t
-    Nyy = ws.σ[2] * t
-    Nxy = ws.σ[3] * t
-    
-    # --- Bending moments ---
-    _Bbmat!(ws.Bb, ws.gradN_e)         # _Bbmat! calls fill! internally
-    mul!(ws.κ, ws.Bb, ws.u_local)
-    
-    fac = t^3 / 12.0
-    @inbounds for j in 1:3; ws.M[j] = 0.0; end
-    @inbounds for j in 1:3, i in 1:3
-        ws.M[i] += fac * ws.Dps[i, j] * ws.κ[j]
-    end
-    Mxx, Myy, Mxy = ws.M[1], ws.M[2], ws.M[3]
-    
-    # --- Transverse shear ---
-    _Bsmat!(ws.Bs, elem.ecoords_e, Ae) # _Bsmat! fills internally
-    mul!(ws.γ, ws.Bs, ws.u_local)
-    
-    G = elem.E / (2 * (1 + elem.ν))
-    κ_shear = 5.0 / 6.0
-    
-    Qxz = κ_shear * G * t * ws.γ[1]
-    Qyz = κ_shear * G * t * ws.γ[2]
-    
-    return ShellInternalForces(elem, Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz, nothing)
+function bending_moments!(M::AbstractVector{Float64}, elem::ShellTri3,
+                          u_global::Vector{Float64}, ws::ShellForcesWorkspace = ShellForcesWorkspace())
+    r = _shell_resultants!(ws.r, elem, _shell_dofs!(ws.u_elem, elem, u_global), ws)
+    M[1] = r[4]; M[2] = r[5]; M[3] = r[6]
+    return M
 end
+
+"""
+    bending_moments(elem::ShellTri3, u_global::Vector{Float64}) -> Vector{Float64}
+
+Bending moments `[Mxx, Myy, Mxy]` in local coordinates ([`bending_moments!`](@ref)).
+"""
+bending_moments(elem::ShellTri3, u_global::Vector{Float64}) = bending_moments!(zeros(3), elem, u_global)
 
 """
     ShellInternalForces(elem::CompositeShellTri3, u_global::Vector{Float64})

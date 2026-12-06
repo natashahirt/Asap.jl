@@ -227,10 +227,10 @@ end
 """
     bending_moments!(M, elem, model [, ws])
 
-Zero-allocation convenience: compute bending moments into pre-allocated `M`.
+Bending moments into the pre-allocated `M` from `model.u`; with `ws` given, no allocation.
 """
 function bending_moments!(M::AbstractVector{Float64}, elem::ShellTri3, model::AbstractModel,
-                          ws::ShellMomentWorkspace = _thread_buffer(_MOMENT_WS))
+                          ws::ShellForcesWorkspace = ShellForcesWorkspace())
     @assert model.processed "Model must be solved first (call solve!)"
     return bending_moments!(M, elem, model.u, ws)
 end
@@ -258,7 +258,7 @@ function bending_moments(model::AbstractModel, pt::Tuple{T,T}; tol::Float64=1e-6
         return nothing
     end
 
-    ws = ShellMomentWorkspace()
+    ws = ShellForcesWorkspace()
     M = Vector{Float64}(undef, 3)
     if length(tris) == 1
         bending_moments!(M, tris[1], model.u, ws)
@@ -355,7 +355,7 @@ function bending_moments(elems::Vector{<:ShellElement}, model::AbstractModel;
     
     # If neither polygon nor pts is specified, return moments for all elements
     if isnothing(polygon) && isnothing(pts)
-        ws = ShellMomentWorkspace()
+        ws = ShellForcesWorkspace()
         M_buf = Vector{Float64}(undef, 3)
         result = Vector{Vector{Float64}}()
         sizehint!(result, length(elems))
@@ -398,7 +398,7 @@ function _integrate_bending_moments(shells::Vector{<:ShellElement},
         )
     end
     
-    ws = ShellMomentWorkspace()
+    ws = ShellForcesWorkspace()
     M = Vector{Float64}(undef, 3)
     Mxx_total, Myy_total, Mxy_total = 0.0, 0.0, 0.0
     Mxx_max, Myy_max, Mxy_max = -Inf, -Inf, -Inf
@@ -446,7 +446,7 @@ function _query_moments_at_point(shells::Vector{<:ShellElement}, u::Vector{Float
         return nothing
     end
 
-    ws = ShellMomentWorkspace()
+    ws = ShellForcesWorkspace()
     M = Vector{Float64}(undef, 3)
     if length(tris) == 1
         bending_moments!(M, tris[1], u, ws)

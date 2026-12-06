@@ -131,7 +131,7 @@ export DiaphragmSection
 export RigidDiaphragm
 export Diaphragm
 export stress
-export bending_moments, bending_moments!, ShellMomentWorkspace
+export bending_moments, bending_moments!
 export membrane_forces
 export ply_stresses
 export release!
