@@ -197,10 +197,13 @@ Compute internal forces for all shell elements in a model.
 Vector of `ShellInternalForces`, one per shell element.
 """
 function ShellInternalForces(model::ShellModel)
-    [ShellInternalForces(elem, model.u) for elem in model.elements]
+    ws = ShellForcesWorkspace()
+    [ShellInternalForces(elem, model.u, ws) for elem in model.elements]
 end
 
 function ShellInternalForces(model::Model)
-    [ShellInternalForces(elem, model.u) for elem in model.shell_elements]
+    ws = ShellForcesWorkspace()
+    [elem isa ShellTri3 ? ShellInternalForces(elem, model.u, ws) : ShellInternalForces(elem, model.u)
+     for elem in model.shell_elements]
 end
 
