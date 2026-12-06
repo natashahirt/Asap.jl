@@ -240,7 +240,7 @@ end
         sw = h.model.loads[2]
         seed = ParameterSeed(shells = [s => (; thickness = 1.0) for s in h.shells])
         dF = zeros(h.model.nDOFs)
-        Asap._dF_load((gid, v) -> (dF[gid] .+= v), sw, Asap._SeedIndex(seed), (0.0, 0.0, 0.0))
+        Asap._dF_load((gid, v, _) -> (dF[gid] .+= v), sw, Asap._SeedIndex(seed), (0.0, 0.0, 0.0))
         ref = zeros(h.model.nDOFs)
         for sh in h.shells, n in sh.nodes
             ref[n.globalID[3]] -= 2400.0 * Asap._STANDARD_GRAVITY * sh.area / 3

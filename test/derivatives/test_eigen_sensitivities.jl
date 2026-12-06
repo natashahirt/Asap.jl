@@ -1,0 +1,360 @@
+#=
+Eigenvalue sensitivities: modes and linear buckling (register A-14)
+====================================================================
+
+`modal_tangent`, `modal_cluster_tangent` and `buckling_tangent` (src/Model/analysis/
+eigen_sensitivity.jl) and the generic mass and geometric-stiffness kernels under them.
+Checked against:
+- the production kernels, bit for bit at Float64 (`global_mass`, `geometric_stiffness`);
+- BigFloat central differences of the generic kernels (dual partial vs FD);
+- closed forms: dω/dE = ω/(2E) for bending modes, dP_cr/dI = P_cr/I for an Euler column,
+  dλ/ds = −λ for a load scale s (λ ∝ 1/load);
+- Richardson-extrapolated central differences of the full analyses (frames, shells,
+  each mass type), the cluster sum λ₁ + λ₂ at an exactly repeated pair and at a split one;
+- the error paths (clusters, last mode, stale results, unsupported models and seeds).
+
+Tolerances (ENGINEERING JUDGMENT, not from a code):
+- kernels, generic vs production at Float64: exact (`==`), the same operations in the
+  same order.
+- kernels, dual partial vs BigFloat FD (step 1e-30 relative, 256-bit): truncation ~1e-60
+  and round-off ~1e-47 relative, so the reference is exact to Float64; rtol = 1e-12 (max
+  norm over the matrix, relative to its largest entry) bounds Float64 round-off of the
+  dual evaluation.
+- closed forms: rtol = 1e-9. The discrete models scale exactly (bending stiffness ∝ E·I,
+  N independent of I on a determinate column, λ ∝ 1/load), so only round-off
+  (eps·cond) separates them (measured ≤ 4e-12).
+- full analyses vs FD: Richardson R(h) = (4D(h/2) − D(h))/3 of central differences D at
+  relative step h = 1e-3: truncation O(h⁴) ≈ 1e-12, round-off of the eigenvalues
+  ≈ eps·κ/h with κ = λ_max/λ (≤ 1e7 here) ≈ 1e-6 at worst; accepted only if R(h) and
+  R(h/2) agree to 1e-6 (`_ES_FD_CONV_RTOL`), then tangent vs R(h/2) at rtol = 1e-5.
+=#
+
+using Test
+using Asap
+using ForwardDiff
+using LinearAlgebra
+using Unitful
+
+const _ES_CF_RTOL = 1e-9
+const _ES_FD_RTOL = 1e-5
+const _ES_FD_CONV_RTOL = 1e-6
+const _ES_FD_STEP = 1e-3
+const _ES_KERNEL_RTOL = 1e-12
+
+"""Richardson-extrapolated central FD of `f` at `p0` (relative step `_ES_FD_STEP`), and
+whether it converged (R(h) ≈ R(h/2))."""
+function _es_fd(f, p0)
+    D(h) = (f(p0 + h) .- f(p0 - h)) ./ (2h)
+    R(h) = (4 .* D(h / 2) .- D(h)) ./ 3
+    h = _ES_FD_STEP * abs(p0)
+    r1 = R(h); r2 = R(h / 2)
+    return r2, isapprox(r1, r2; rtol = _ES_FD_CONV_RTOL)
+end
+
+# Cantilever column along z, `n` elements, tip load −P z. Ix ≠ Iy separates the bending
+# pairs; Ix = Iy repeats them exactly.
+function _es_column(; Ix = 2e-5, Iy = 1e-5, n = 4, H = 4.0, P = 1e5, E = 200e9, A = 0.01)
+    nodes = [Node([0.0u"m", 0.0u"m", (H * i / n) * u"m"], i == 0 ? :fixed : :free) for i in 0:n]
+    sec = Section(A * u"m^2", E * u"Pa", 80e9u"Pa", Ix * u"m^4", Iy * u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
+    els = [Element(nodes[i], nodes[i + 1], sec) for i in 1:n]
+    model = Model(nodes, els, Asap.AbstractLoad[NodeForce(nodes[end], [0.0u"N", 0.0u"N", -P * u"N"])])
+    process!(model)
+    return model, els, nodes
+end
+
+# Portal frame in the xz plane: columns of two elements, a beam of two elements under a
+# LineLoad, gravity point loads and a lateral load (an indeterminate frame whose axial
+# forces depend on the stiffnesses).
+function _es_portal(; Ic = 8e-5, Ab = 0.012, Ib = 2e-4, Jc = 1e-5, H = 4.0, W = 6.0, P = 8e5,
+                    Hx = 2e4, w = -1e4)
+    n = [Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed), Node([0.0u"m", 0.0u"m", (H / 2)u"m"], :free),
+         Node([0.0u"m", 0.0u"m", H * u"m"], :free), Node([(W / 2)u"m", 0.0u"m", H * u"m"], :free),
+         Node([W * u"m", 0.0u"m", H * u"m"], :free), Node([W * u"m", 0.0u"m", (H / 2)u"m"], :free),
+         Node([W * u"m", 0.0u"m", 0.0u"m"], :fixed)]
+    secc = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 3e-5u"m^4", Ic * u"m^4", Jc * u"m^4", 7850.0u"kg/m^3")
+    secb = Section(Ab * u"m^2", 200e9u"Pa", 80e9u"Pa", 3e-5u"m^4", Ib * u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
+    els = [Element(n[1], n[2], secc), Element(n[2], n[3], secc), Element(n[3], n[4], secb),
+           Element(n[4], n[5], secb), Element(n[6], n[5], secc), Element(n[7], n[6], secc)]
+    loads = Asap.AbstractLoad[NodeForce(n[3], [Hx * u"N", 0.0u"N", -P * u"N"]),
+                              NodeForce(n[5], [0.0u"N", 0.0u"N", -P * u"N"]),
+                              LineLoad(els[3], [0.0u"N/m", 0.0u"N/m", w * u"N/m"]),
+                              LineLoad(els[4], [0.0u"N/m", 0.0u"N/m", w * u"N/m"])]
+    model = Model(n, els, loads)
+    process!(model)
+    return model, els, n, loads
+end
+const _ES_COLS = [1, 2, 5, 6]
+const _ES_BEAMS = [3, 4]
+
+# Clamped 3×1 m ShellTri3 strip (as test_implicit_tangent.jl), no loads.
+function _es_strip(; t = 0.2, Lx = 3.0, y2 = 1.0)
+    grid = [Node([x * Lx / 3 * u"m", (x == 1.0 && y == 1.0 ? y2 : y) * u"m", 0.0u"m"], x == 0 ? :fixed : :free)
+            for x in 0.0:1.0:3.0, y in 0.0:1.0:1.0]
+    shells = ShellTri3[]
+    for i in 1:3
+        a, b, c, d = grid[i, 1], grid[i + 1, 1], grid[i + 1, 2], grid[i, 2]
+        push!(shells, ShellTri3((a, b, c), t * u"m", 30e9u"Pa", 0.2; ρ = 2400.0))
+        push!(shells, ShellTri3((a, c, d), t * u"m", 30e9u"Pa", 0.2; ρ = 2400.0))
+    end
+    model = ShellModel(vec(grid), shells, Asap.AbstractLoad[])
+    process!(model)
+    return model, grid, shells
+end
+
+_es_λ(model, nm, type) = modal_analysis(model; n_modes = nm, mass_type = type).omegas .^ 2
+
+@testset "Eigenvalue sensitivities (A-14)" begin
+    @testset "kernels: generic = production at Float64; dual = BigFloat FD" begin
+        model, els, n, _ = _es_portal()
+        # One inclined member with a transverse offset (eccentric congruence path).
+        a = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed); b = Node([3.0u"m", 1.0u"m", 2.0u"m"], :free)
+        ecc = Element(a, b, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 3e-5u"m^4", 8e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3");
+                      eccentricity = (0.0, 0.0, 0.05, -0.03))
+        Model([a, b], [ecc], [NodeForce(b, [0.0u"N", 0.0u"N", -1.0u"N"])]) |> process!
+        for el in (els[1], els[3], ecc)
+            xs = Asap._node_position_m(el.nodeStart); xe = Asap._node_position_m(el.nodeEnd)
+            pr = Asap._frame_section_props(el)
+            for type in (MASS_CONSISTENT, MASS_CONSISTENT_NO_ROTATION, MASS_LUMPED)
+                @test Asap._frame_M_global(el, xs, xe, pr[3], pr[4], pr[5], pr[6], type) == global_mass(el; type = type)
+            end
+            @test Asap._frame_Kg_global(el, xs, xe, -1234.5) == geometric_stiffness(el, -1234.5)
+            # Dual partial vs BigFloat FD, for a direction moving the end and every input.
+            dx = (0.3, -0.2, 0.5); dA = 1e-3; dI = 2e-6; dN = 10.0
+            setprecision(BigFloat, 256) do
+                hb = big"1e-30"
+                big3(v) = BigFloat.(collect(v))
+                FM(s) = Asap._frame_M_global(el, big3(xs), big3(xe) .+ s .* big3(dx), big(pr[3]) + s * dA,
+                                             big(pr[4]) + s * dI, big(pr[5]) + s * dI, big(pr[6]) + s * dI, MASS_CONSISTENT)
+                FK(s) = Asap._frame_Kg_global(el, big3(xs), big3(xe) .+ s .* big3(dx), big(-1234.5) + s * dN)
+                for (Fb, Fd) in ((FM, () -> Asap._frame_M_global(el, Asap._tangent_number.(collect(xs), 0.0),
+                                        Asap._tangent_number.(collect(xe), collect(dx)), Asap._tangent_number(pr[3], dA),
+                                        Asap._tangent_number(pr[4], dI), Asap._tangent_number(pr[5], dI),
+                                        Asap._tangent_number(pr[6], dI), MASS_CONSISTENT)),
+                                 (FK, () -> Asap._frame_Kg_global(el, Asap._tangent_number.(collect(xs), 0.0),
+                                        Asap._tangent_number.(collect(xe), collect(dx)), Asap._tangent_number(-1234.5, dN))))
+                    ref = Float64.((Fb(hb) .- Fb(-hb)) ./ (2hb))
+                    d = Asap._tangent_part.(Fd())
+                    @test maximum(abs, d .- ref) <= _ES_KERNEL_RTOL * maximum(abs, ref)
+                end
+            end
+        end
+        smodel, grid, shells = _es_strip()
+        for sh in shells[1:2], type in (MASS_CONSISTENT, MASS_LUMPED)
+            X = [Float64(sh.nodes[a].position[c]) for a in 1:3, c in 1:3]
+            @test Asap._shell_M_global(sh, X, sh.thickness, type) == global_mass(sh; type = type)
+            dX = [0.1 -0.2 0.05; 0.0 0.3 -0.1; 0.2 0.1 0.0]
+            setprecision(BigFloat, 256) do
+                hb = big"1e-30"
+                Fb(s) = Asap._shell_M_global(sh, BigFloat.(X) .+ s .* dX, big(sh.thickness) + s * 0.01, type)
+                ref = Float64.((Fb(hb) .- Fb(-hb)) ./ (2hb))
+                d = Asap._tangent_part.(Asap._shell_M_global(sh, Asap._tangent_number.(X, dX),
+                                                              Asap._tangent_number(sh.thickness, 0.01), type))
+                @test maximum(abs, d .- ref) <= _ES_KERNEL_RTOL * maximum(abs, ref)
+            end
+        end
+    end
+
+    @testset "modes: closed form dω/dE = ω/(2E)" begin
+        model, els, _ = _es_column()
+        r = modal_analysis(model; n_modes = 7)
+        # Bending modes 1-6 (three bending pairs, Ix ≠ Iy); stiffness of a bending mode ∝ E
+        # (no torsion, G not seeded), so dλ/dE = λ/E, i.e. dω/dE = ω/(2E).
+        d = modal_tangent(model, r, 1:4, [ParameterSeed(frames = [e => (; E = 1.0) for e in els])])
+        ω = r.omegas[1:4]
+        @test isapprox(d[:, 1] ./ (2 .* ω), ω ./ (2 * 200e9); rtol = _ES_CF_RTOL)
+    end
+
+    @testset "modes: FD of the full analysis, frames, each mass type" begin
+        model, els, n, _ = _es_portal()
+        H = 4.0
+        seeds = [ParameterSeed(frames = [els[k] => (; Iy = 1.0) for k in _ES_COLS]),
+                 ParameterSeed(frames = [els[k] => (; A = 1.0) for k in _ES_BEAMS]),
+                 ParameterSeed(frames = [els[k] => (; J = 1.0) for k in _ES_COLS]),
+                 ParameterSeed(nodes = [n[2] => (0.0, 0.0, 0.5), n[3] => (0.0, 0.0, 1.0), n[4] => (0.0, 0.0, 1.0),
+                                        n[5] => (0.0, 0.0, 1.0), n[6] => (0.0, 0.0, 0.5)])]
+        refs = (p -> _es_portal(Ic = p)[1], 8e-5), (p -> _es_portal(Ab = p)[1], 0.012),
+               (p -> _es_portal(Jc = p)[1], 1e-5), (p -> _es_portal(H = p)[1], H)
+        modes = 1:4
+        for type in (MASS_CONSISTENT, MASS_CONSISTENT_NO_ROTATION, MASS_LUMPED)
+            r = modal_analysis(model; n_modes = 6, mass_type = type)
+            d = modal_tangent(model, r, modes, seeds)
+            for (j, (mk, p0)) in enumerate(refs)
+                ref, conv = _es_fd(p -> _es_λ(mk(p), 6, type)[modes], p0)
+                @test conv
+                @test isapprox(d[:, j], ref; rtol = _ES_FD_RTOL)
+            end
+        end
+    end
+
+    @testset "modes: FD of the full analysis, shells, each mass type" begin
+        model, grid, shells = _es_strip()
+        seeds = [ParameterSeed(shells = [s => (; thickness = 1.0) for s in shells]),
+                 ParameterSeed(shells = [s => (; E = 1.0) for s in shells]),
+                 ParameterSeed(nodes = [grid[i, j] => ((i - 1) / 3, 0.0, 0.0) for i in 2:4, j in 1:2]),
+                 ParameterSeed(nodes = [grid[2, 2] => (0.0, 1.0, 0.0)])]
+        refs = Dict(1 => (p -> _es_strip(t = p)[1], 0.2), 3 => (p -> _es_strip(Lx = p)[1], 3.0),
+                    4 => (p -> _es_strip(y2 = p)[1], 1.0))
+        for type in (MASS_CONSISTENT, MASS_LUMPED)
+            r = modal_analysis(model; n_modes = 5, mass_type = type)
+            d = modal_tangent(model, r, 1:4, seeds)
+            for j in (1, 3, 4)
+                mk, p0 = refs[j]
+                ref, conv = _es_fd(p -> _es_λ(mk(p), 5, type)[1:4], p0)
+                @test conv
+                @test isapprox(d[:, j], ref; rtol = _ES_FD_RTOL)
+            end
+            # E: K ∝ E and M independent of E, so dλ/dE = λ/E.
+            @test isapprox(d[:, 2], (r.omegas[1:4] .^ 2) ./ 30e9; rtol = _ES_CF_RTOL)
+        end
+    end
+
+    @testset "modes: clusters (user decision 6 Dec 2026: each mode's own λᵢ)" begin
+        # Exactly repeated pair: square section, Ix = Iy. Seed Ix on every element: it splits
+        # the pair (one branch moves, the other does not), so λ₁ and λ₂ are not
+        # differentiable, but λ₁ + λ₂ is.
+        I0 = 2e-5
+        model, els, _ = _es_column(Ix = I0, Iy = I0)
+        r = modal_analysis(model; n_modes = 6)
+        λ = r.omegas .^ 2
+        @test abs(λ[2] - λ[1]) <= 1e-9 * λ[2]                      # the pair is repeated
+        sIx = [ParameterSeed(frames = [e => (; Ix = 1.0) for e in els]),
+               ParameterSeed(frames = [e => (; A = 1.0) for e in els])]
+        @test_throws ArgumentError modal_tangent(model, r, [1], sIx)   # a mode in a cluster
+        @test_throws ArgumentError modal_tangent(model, r, [2], sIx)
+        @test_throws ArgumentError modal_cluster_tangent(model, r, 1:1, sIx)   # splits the cluster
+        @test_throws ArgumentError modal_cluster_tangent(model, r, 2:3, sIx)
+        @test_throws ArgumentError modal_cluster_tangent(model, r, 5:6, sIx)   # ends on the last mode
+        dsum = modal_cluster_tangent(model, r, 1:2, sIx)
+        ref, conv = _es_fd(p -> sum(_es_λ(_es_column(Ix = p, Iy = I0)[1], 6, MASS_CONSISTENT)[1:2]), I0)
+        @test conv
+        @test isapprox(dsum[1], ref; rtol = _ES_FD_RTOL)
+        ref, conv = _es_fd(p -> sum(_es_λ(_es_column(Ix = I0, Iy = I0, A = p)[1], 6, MASS_CONSISTENT)[1:2]), 0.01)
+        @test conv
+        @test isapprox(dsum[2], ref; rtol = _ES_FD_RTOL)
+        # The sum over a repeated pair splits as: dλ_moving = dsum, dλ_fixed = 0 for Ix
+        # (Ix is the bending inertia of one of the two planes only).
+        # Split pair (Ix = 1.05 Iy): the modes are simple; the cluster sum over 1:2 is the
+        # derivative of λ₁ + λ₂ again.
+        model, els, _ = _es_column(Ix = 1.05I0, Iy = I0)
+        r = modal_analysis(model; n_modes = 6)
+        sIx = [ParameterSeed(frames = [e => (; Ix = 1.0) for e in els]),
+               ParameterSeed(frames = [e => (; A = 1.0) for e in els])]
+        dsum = modal_cluster_tangent(model, r, 1:2, sIx)
+        ref, conv = _es_fd(p -> sum(_es_λ(_es_column(Ix = p, Iy = I0)[1], 6, MASS_CONSISTENT)[1:2]), 1.05I0)
+        @test conv
+        @test isapprox(dsum[1], ref; rtol = _ES_FD_RTOL)
+        ref, conv = _es_fd(p -> sum(_es_λ(_es_column(Ix = 1.05I0, Iy = I0, A = p)[1], 6, MASS_CONSISTENT)[1:2]), 0.01)
+        @test conv
+        @test isapprox(dsum[2], ref; rtol = _ES_FD_RTOL)
+        # Sanity check, an identity of the implementation (each mode with its own λᵢ): the
+        # cluster sum equals the sum of the simple derivatives.
+        @test isapprox(dsum, vec(sum(modal_tangent(model, r, 1:2, sIx); dims = 1)); rtol = 1e-12)
+        # A range of distinct modes with different mass distributions (portal frame, modes
+        # 1-3, seed A of the beams): each λᵢ matters (a λ̄ form is off by
+        # Σ(λᵢ − λ̄)φᵢᵀdMφᵢ here).
+        pm, pels, _, _ = _es_portal()
+        pr = modal_analysis(pm; n_modes = 6)
+        sA = [ParameterSeed(frames = [pels[k] => (; A = 1.0) for k in _ES_BEAMS])]
+        ref, conv = _es_fd(p -> sum(_es_λ(_es_portal(Ab = p)[1], 6, MASS_CONSISTENT)[1:3]), 0.012)
+        @test conv
+        @test isapprox(modal_cluster_tangent(pm, pr, 1:3, sA)[1], ref; rtol = _ES_FD_RTOL)
+    end
+
+    @testset "modes: errors" begin
+        model, els, nodes = _es_column()
+        r = modal_analysis(model; n_modes = 6)
+        s = [ParameterSeed(frames = [els[1] => (; E = 1.0)])]
+        @test modal_tangent(model, r, [1, 2, 5], s) isa Matrix{Float64}
+        @test_throws ArgumentError modal_tangent(model, r, [6], s)          # last mode: neighbour unknown
+        @test_throws ArgumentError modal_tangent(model, r, [7], s)          # not in the result
+        @test_throws ArgumentError modal_tangent(model, r, [1, 1], s)
+        @test_throws ArgumentError modal_tangent(model, r, [1],             # load seeds
+                                                  [ParameterSeed(loads = [model.loads[1] => (0.0, 0.0, 1.0)])])
+        @test_throws ArgumentError modal_tangent(model, r, [1], [ParameterSeed(factor = 1.0)])
+        # Normalisation: the formula needs φᵀMφ = 1; a rescaled result is refused.
+        r2 = ModalResult(r.frequencies, r.omegas, r.periods, 2 .* r.mode_shapes, r.n_modes, r.mass_type)
+        @test_throws ArgumentError modal_tangent(model, r2, [1], s)
+        # Stale result: the model changed after the analysis (a different section, re-processed).
+        sec2 = Section(0.01u"m^2", 210e9u"Pa", 80e9u"Pa", 2e-5u"m^4", 1e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
+        els[2].section = sec2
+        process!(model)
+        @test_throws ArgumentError modal_tangent(model, r, [1], s)
+        # A result of another mass type than the one it is checked with (r2: lumped
+        # shapes relabelled consistent) is not an eigenpair.
+        model, els, _ = _es_column()
+        rl = modal_analysis(model; n_modes = 6, mass_type = MASS_LUMPED)
+        r3 = ModalResult(rl.frequencies, rl.omegas, rl.periods, rl.mode_shapes, rl.n_modes, MASS_CONSISTENT)
+        @test_throws ArgumentError modal_tangent(model, r3, [1], s)
+    end
+
+    @testset "buckling: closed forms dP_cr/dI = P_cr/I and dλ/ds = −λ" begin
+        Iy = 1e-5
+        model, els, nodes = _es_column(Iy = Iy)
+        r = solve_buckling!(model; n = 3)
+        f = factor_stiffness(model)
+        # Weak axis (Iy) governs mode 1. N = −P in every element whatever I (determinate),
+        # and the mode is pure bending, so λ ∝ Iy: dλ/dIy = λ/Iy, i.e. dP_cr/dI = P_cr/I.
+        d = buckling_tangent(model, f, model.u, r, [1], [ParameterSeed(frames = [e => (; Iy = 1.0) for e in els])])
+        @test isapprox(d[1, 1], r.load_factors[1] / Iy; rtol = _ES_CF_RTOL)
+        # Load scale s (the tip load P → s·P, seed dP/ds = P): λ ∝ 1/s, dλ/ds = −λ at s = 1.
+        # This term reaches λ only through dKg (N through du/dp).
+        d = buckling_tangent(model, f, model.u, r, [1, 2],
+                             [ParameterSeed(loads = [model.loads[1] => (0.0, 0.0, -1e5)])])
+        @test isapprox(d[:, 1], -r.load_factors[1:2]; rtol = _ES_CF_RTOL)
+    end
+
+    @testset "buckling: FD of the full analysis (indeterminate frame)" begin
+        model, els, n, loads = _es_portal()
+        r = solve_buckling!(model; n = 4)
+        f = factor_stiffness(model)
+        # (The beam's A barely moves λ here, |dλ/dA·A/λ| ≈ 2e-7, below FD resolution; the
+        # beam's in-plane I is used instead.)
+        seeds = [ParameterSeed(frames = [els[k] => (; Iy = 1.0) for k in _ES_COLS]),
+                 ParameterSeed(frames = [els[k] => (; Iy = 1.0) for k in _ES_BEAMS]),
+                 ParameterSeed(nodes = [n[2] => (0.0, 0.0, 0.5), n[3] => (0.0, 0.0, 1.0), n[4] => (0.0, 0.0, 1.0),
+                                        n[5] => (0.0, 0.0, 1.0), n[6] => (0.0, 0.0, 0.5)]),
+                 ParameterSeed(loads = [loads[3] => (0.0, 0.0, 1.0), loads[4] => (0.0, 0.0, 1.0)]),
+                 ParameterSeed(loads = [loads[1] => (1.0, 0.0, 0.0)])]
+        refs = ((p -> _es_portal(Ic = p)[1], 8e-5), (p -> _es_portal(Ib = p)[1], 2e-4),
+                (p -> _es_portal(H = p)[1], 4.0), (p -> _es_portal(w = p)[1], -1e4),
+                (p -> _es_portal(Hx = p)[1], 2e4))
+        modes = 1:3
+        d = buckling_tangent(model, f, model.u, r, modes, seeds)
+        for (j, (mk, p0)) in enumerate(refs)
+            ref, conv = _es_fd(p -> solve_buckling!(mk(p); n = 4).load_factors[modes], p0)
+            @test conv
+            @test isapprox(d[:, j], ref; rtol = _ES_FD_RTOL)
+        end
+        # Independent of the normalisation of φ.
+        r2 = BucklingResult(r.load_factors, -3.0 .* r.mode_shapes, r.n_modes)
+        @test isapprox(buckling_tangent(model, f, model.u, r2, modes, seeds), d; rtol = 1e-12)
+    end
+
+    @testset "buckling: errors" begin
+        model, els, nodes = _es_column(Ix = 2e-5, Iy = 2e-5)       # repeated pairs
+        r = solve_buckling!(model; n = 4)
+        f = factor_stiffness(model)
+        s = [ParameterSeed(frames = [els[1] => (; Iy = 1.0)])]
+        @test_throws ArgumentError buckling_tangent(model, f, model.u, r, [1], s)
+        model, els, nodes = _es_column()
+        r = solve_buckling!(model; n = 3)
+        f = factor_stiffness(model)
+        s = [ParameterSeed(frames = [els[1] => (; Iy = 1.0)])]
+        @test buckling_tangent(model, f, model.u, r, [1, 2], s) isa Matrix{Float64}
+        @test_throws ArgumentError buckling_tangent(model, f, model.u, r, [3], s)   # last mode
+        # u not the one the element forces come from.
+        @test_throws ArgumentError buckling_tangent(model, f, 1.01 .* model.u, r, [1], s)
+        # Stale result: a section changed and the model re-processed and re-solved.
+        els[2].section = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 2e-5u"m^4", 1.2e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
+        solve!(model; reprocess = true)
+        @test_throws ArgumentError buckling_tangent(model, factor_stiffness(model), model.u, r, [1], s)
+        # Shell elements: the shell geometric stiffness has no generic kernel.
+        sm, grid, shells = _es_strip()
+        a = grid[1, 1]; b = grid[4, 1]
+        beam = Element(a, b, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 3e-5u"m^4", 8e-5u"m^4", 1e-5u"m^4"))
+        mixed = Model(collect(vec(grid)), [beam], shells, Asap.AbstractLoad[NodeForce(b, [-1e3u"N", 0.0u"N", 0.0u"N"])])
+        rb = solve_buckling!(mixed; n = 3)
+        @test_throws ArgumentError buckling_tangent(mixed, factor_stiffness(mixed), mixed.u, rb, [1],
+                                                    [ParameterSeed(frames = [beam => (; Iy = 1.0)])])
+    end
+end

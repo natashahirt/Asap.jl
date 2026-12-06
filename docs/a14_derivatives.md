@@ -23,8 +23,11 @@ pdelta_tangent(model, u::Vector{Float64}, seeds) -> Matrix{Float64}      # nDOFs
 
 - **Modes** (`Model`, `ShellModel`; `r = modal_analysis(model; mass_type)`, the mass
   type read from `r`). λᵢ = ωᵢ² (rad²/s²). Simple: dλᵢ/dp = φᵢᵀ(dK − λᵢ dM)φᵢ.
-  Cluster: d(Σᵢ λᵢ)/dp = Σᵢ φᵢᵀ(dK − λᵢ dM)φᵢ = tr(ΦᵀdKΦ − Λ ΦᵀdMΦ) over the range
-  (see question Q1). φᵀ dK φ is Σₑ φₑᵀ(dKₑ φₑ) from the existing `_dK_u_element`;
+  Cluster: d(Σᵢ λᵢ)/dp = Σᵢ φᵢᵀ(dK − λᵢ dM)φᵢ = tr(ΦᵀdKΦ − Λ ΦᵀdMΦ) over the range,
+  each mode with its own λᵢ (**user decision, 6 Dec 2026**, replacing the λ̄ form of plan
+  §5, trace(Φᵀ(dK − λ̄·dM)Φ); the two agree for an exact repeat, and the λᵢ form is exact
+  for a near-repeated cluster, where λ̄ is off by Σ(λᵢ − λ̄)φᵢᵀdMφᵢ). The range must be a
+  union of whole clusters; inside it the modes may be repeated or distinct. φᵀ dK φ is Σₑ φₑᵀ(dKₑ φₑ) from the existing `_dK_u_element`;
   φᵀ dM φ from a new `_dM_u_element`.
 - **Buckling** (`Model` with frame `Element`s only; `r = solve_buckling!(model)`, then
   `f = factor_stiffness(model)`, `u = model.u`). dλ/dp = −φᵀ(dK + λ dKg)φ / (φᵀKgφ).
@@ -98,18 +101,18 @@ silently differentiates the linear system at the second-order u. Fix: `solve_pde
 sets `_u_generation = -1` when it writes `u` (regression test). `pdelta_tangent` checks
 the load record and the residual instead.
 
-## Questions
+## Decisions (6 Dec 2026)
 
-- **Q1 (formula):** the plan writes the cluster aggregate with λ̄. I propose per-mode λᵢ:
-  identical for an exact repeat, exact for a near-repeated cluster (λ̄ is off by
-  Σ(λᵢ − λ̄)φᵢᵀdMφᵢ). Then "cluster sum = sum of simple derivatives on a split pair" is an
-  identity; the real tests are FD of λ₁ + λ₂ at the exact repeat and at the split.
-  Or keep λ̄ verbatim?
-- **Q2 (P-Δ solve):** LU of J (recommended: exact, one factorisation, same pattern as S)
-  vs Woodbury on a Cholesky of S + Kg (exact, but one back-substitution per frame element)
-  vs fixed-point iteration on S + Kg (not exact in finitely many steps).
-- **Q3 (P-Δ state):** throw when the residual exceeds 1e-8 (caller must run
-  `solve_pdelta!` with a tight `tol`), or accept any state?
-- **Q4 (scope):** tangent only for P-Δ and buckling (no adjoints); no truss mass
-  derivative; shells out of buckling/P-Δ. `solve_pdelta!`/`solve_buckling!` stay on the
-  writer (solve_plan §5.2 ties their move to A-14; I leave it unless asked).
+- Q1 (user): cluster aggregate with each mode's own λᵢ (above). Tests: FD of λ₁ + λ₂ at
+  an exactly repeated pair and at a split one; "cluster sum = sum of simple derivatives"
+  is kept only as a sanity check, labelled as an identity of the implementation.
+- Q2: LU of the exact non-symmetric J, assembled on the free DOFs, factored once, one
+  multi-RHS solve; J is tested against an FD Jacobian of the P-Δ residual.
+- Q3: `pdelta_tangent` throws above the residual threshold (1e-8, ENGINEERING JUDGMENT,
+  measured: `solve_pdelta!` tol 1e-3 → 1.5e-7, 1e-5 → 2.3e-10, 1e-7 → 5.0e-13 on the
+  test portal frame) and tells the caller to rerun with a smaller tol.
+- Q4: tangents only for P-Δ and buckling; no truss dM; shells out of buckling and P-Δ
+  (each throws, naming the reason). `solve_pdelta!` and `solve_buckling!` move off the
+  writer in this branch (solve_plan §5.2), in their own commit.
+- Measured stale-input tolerances: modal backward error ≤ 2.2e-16, buckling ≤ 1.3e-17,
+  M-orthonormality ≈ 1e-15 on fresh results; 1e-8 kept.

@@ -144,6 +144,9 @@ function solve_pdelta!(model::Union{FrameModel, Model};
         # Update model displacement vector
         model.u = zeros(model.nDOFs)
         model.u[idx] = U
+        # u is now the second-order solution: the linear sensitivities (displacement_tangent
+        # and those built on it) must refuse it (register A-14).
+        _mark_u_unsolved!(model)
         
         # Post-process to get new internal forces
         # Reactions with the K_G of this solve: equilibrium in the deformed configuration.

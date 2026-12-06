@@ -284,6 +284,16 @@ export is_stable
 export print_buckling_summary
 export print_pdelta_summary
 
+# Sensitivities of modes, buckling and P-Δ (register A-14; need `using ForwardDiff`).
+# After Dynamics and Nonlinear: they take ModalResult / BucklingResult and the mass and
+# geometric stiffness kernels.
+include("Model/analysis/eigen_sensitivity.jl")
+include("Model/analysis/pdelta_sensitivity.jl")
+export modal_tangent
+export modal_cluster_tangent
+export buckling_tangent
+export pdelta_tangent
+
 # ANALYSIS - Internal forces and displacements
 include("Analysis/translations.jl")
 include("Analysis/force_functions.jl")

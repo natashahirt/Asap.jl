@@ -295,8 +295,18 @@ function _frame_dual_ends(el::Element, idx::_SeedIndex)
     return _tangent_number.(xs, collect(dxs)), _tangent_number.(xe, collect(dxe))
 end
 
-"""(dK_e/dp)·u_e of a frame element (12-vector) for a seed that touches it."""
-function _dK_u_element(el::Element, idx::_SeedIndex, u::AbstractVector{Float64}, buf::_FrameKBuffers)
+"""(dK_e/dp)·u_e of an element (12- or 18-vector) for a seed that touches it."""
+_dK_u_element(el::AbstractElement, idx::_SeedIndex, u::AbstractVector{Float64}, buf::_FrameKBuffers) =
+    _tangent_part.(_dK_element(el, idx, buf) * u[el.globalID])
+
+"""
+    _dK_element(el, idx, buf) -> dual K_e
+
+The element's global stiffness as dual numbers carrying seed `idx` (value: K_e, partial:
+dK_e/dp), after the stored-vs-recomputed check. For a frame element it is `buf.K`, which
+the next call overwrites (the rotation of this evaluation is left in `buf.Rm`).
+"""
+function _dK_element(el::Element, idx::_SeedIndex, buf::_FrameKBuffers)
     dpr = get(idx.frames, el, ntuple(_ -> 0.0, 8))
     props = _frame_section_props(el)
     for k in 1:8
@@ -315,16 +325,15 @@ function _dK_u_element(el::Element, idx::_SeedIndex, u::AbstractVector{Float64},
     P = ntuple(k -> _tangent_number(props[k], dpr[k]), 8)
     Kd = _frame_K_global!(buf, el, Xs, Xe, P...)        # buf.K, overwritten by the next element
     _check_primal_K(Kd, el.K, "frame element (id :$(el.id))")
-    return _tangent_part.(Kd * u[el.globalID])
+    return Kd
 end
 
-"""(dK_e/dp)·u_e of a ShellTri3 (18-vector) for a seed that touches it."""
-function _dK_u_element(el::ShellTri3, idx::_SeedIndex, u::AbstractVector{Float64}, ::_FrameKBuffers)
+function _dK_element(el::ShellTri3, idx::_SeedIndex, ::_FrameKBuffers)
     ds = get(idx.shells, el, (0.0, 0.0))
     Kd = _shell_K_global(el, _shell_dual_coords(el, idx), _tangent_number(el.thickness, ds[1]),
                          _tangent_number(el.E, ds[2]))
     _check_primal_K(Kd, el.K, "shell element (id :$(el.id))")
-    return _tangent_part.(Kd * u[el.globalID])
+    return Kd
 end
 
 """Node coordinates of a shell (3×3, row = node, metres) as dual numbers carrying the
@@ -334,7 +343,7 @@ _shell_dual_coords(el::ShellElement, idx::_SeedIndex) =
      for a in 1:3, c in 1:3]
 
 """Element types without a generic kernel: touching one is an error."""
-_dK_u_element(el::AbstractElement, ::_SeedIndex, ::AbstractVector{Float64}, ::_FrameKBuffers) = throw(ArgumentError(
+_dK_element(el::AbstractElement, ::_SeedIndex, ::_FrameKBuffers) = throw(ArgumentError(
     "sensitivity: the parameter moves a node of a $(typeof(el)) (id :$(el.id)); " *
     "derivatives are implemented for Element and ShellTri3 only."))
 
@@ -470,7 +479,7 @@ _dual_magnitude(m::AbstractVector, dm) = [_tangent_number(m[c], dm[c]) for c in 
 _dual_magnitude(m::Float64, dm) = _tangent_number(m, dm[1])
 
 """
-Calls `f(globalID, dF_e/dp)` for an element load: dF = −d(Rᵀ Teᵀ q)/dp (F = P − Pf), from
+Calls `f(globalID, dF_e/dp, element)` for an element load: dF = −d(Rᵀ Teᵀ q)/dp (F = P − Pf), from
 one dual evaluation of `_element_load_global` at the element's end positions, section
 area and the load's magnitude, each carrying its seed.
 """
@@ -488,12 +497,12 @@ function _dF_load(f, load::ElementLoad, idx::_SeedIndex, dm)
     A = _tangent_number(_frame_section_props(el)[3], get(idx.frames, el, ntuple(_ -> 0.0, 8))[3])
     gd = _element_load_global(load, Xs, Xe, A, _dual_magnitude(mag, dm))
     _check_primal_load(gd, _element_load_nodal!(zeros(12), load), "a $(nameof(typeof(load))) on element (id :$(el.id))")
-    f(el.globalID, .-_tangent_part.(gd))
+    f(el.globalID, .-_tangent_part.(gd), el)       # el: whose Q the load adds to
     return nothing
 end
 
 """
-Calls `f(globalIDs, dF/dp)` for an `AreaLoad`.
+Calls `f(globalIDs, dF/dp, el)` for an `AreaLoad` (`el` as for `_foreach_rhs`).
 
 - Distributed to shell nodes (`:nodes`): each node of each shell gets
   `p·area/nnodes` along the load direction (`_shell_pressure_per_node`, as the
@@ -560,7 +569,7 @@ function _dF_load(f, load::AreaLoad, idx::_SeedIndex, dm)
         _check_primal_load(fd, fp, "an AreaLoad (id :$(load.id)) on shell element (id :$(sh.id))")
         v = _tangent_part.(fd)
         for n in sh.nodes
-            f(view(n.globalID, 1:3), v)
+            f(view(n.globalID, 1:3), v, nothing)
         end
     end
     return nothing
@@ -582,11 +591,11 @@ end
 
 """Fixed nodal loads: only a magnitude seed moves them."""
 function _dF_load(f, load::NodeForce, idx::_SeedIndex, dm)
-    f(view(load.node.globalID, 1:3), collect(dm))
+    f(view(load.node.globalID, 1:3), collect(dm), nothing)
     return nothing
 end
 function _dF_load(f, load::NodeMoment, idx::_SeedIndex, dm)
-    f(view(load.node.globalID, 4:6), collect(dm))
+    f(view(load.node.globalID, 4:6), collect(dm), nothing)
     return nothing
 end
 
@@ -594,8 +603,10 @@ _sens_elements(m::Model) = AbstractElement[m.frame_elements; m.shell_elements]
 _sens_elements(m::ShellModel) = AbstractElement[m.elements...]
 
 """
-Calls `f(globalIDs, v)` for each element and load seed `s` touches; together the `v`
-are dF/dp − (dK/dp) u = Σ_loads dF_l/dp − Σ_e L_eᵀ (dK_e/dp) u_e.
+Calls `f(globalIDs, v, el)` for each element and load seed `s` touches; together the `v`
+are dF/dp − (dK/dp) u = Σ_loads dF_l/dp − Σ_e L_eᵀ (dK_e/dp) u_e. `el` is the frame
+`Element` whose fixed-end vector `Q` an element load's `v` comes from (dQ_e = −v), and
+`nothing` for every other contribution (stiffness terms, nodal and shell-node loads).
 """
 function _foreach_rhs(f, ctx::_SensContext, lidx::Union{_LoadIndex, Nothing}, s::ParameterSeed,
                       u::Vector{Float64}, buf::_FrameKBuffers)
@@ -606,7 +617,7 @@ function _foreach_rhs(f, ctx::_SensContext, lidx::Union{_LoadIndex, Nothing}, s:
     idx = _SeedIndex(s)
     for k in ks
         el = ctx.elems[k]
-        f(el.globalID, .-_dK_u_element(el, idx, u, buf))
+        f(el.globalID, .-_dK_u_element(el, idx, u, buf), nothing)
     end
     lidx === nothing && return nothing              # no seed can move a load (see `_sensitivity_state`)
     for k in _touched_loads(lidx, s)
@@ -634,6 +645,13 @@ function _check_stored_loads(model)
         "sensitivity: model.u was not solved from the current load assembly (the loads " *
         "were re-populated, e.g. by update!(model; loads_only = true), or u came from " *
         "a non-linear or rigid-link solve). Call solve!(model) first."))
+    return _check_load_record(model)
+end
+
+"""The record half of `_check_stored_loads`: the loads now are the loads assembled into
+`model.P` / `model.Pf` (no generation check; `pdelta_tangent` checks its own state by the
+residual of the P-Δ equation)."""
+function _check_load_record(model)
     c = _fp_foreach!(_FPCursor(model._load_record, 0, 0, 0, 0, false), model.loads)
     c.unsupported == 0 || throw(ArgumentError(
         "sensitivity: load $(c.unsupported) is a $(nameof(typeof(model.loads[c.unsupported]))), " *
@@ -725,7 +743,7 @@ function displacement_tangent(model::Union{Model, ShellModel}, f::StiffnessFacto
     ctx, lidx, buf = _sensitivity_state(model, f, u, seeds)
     rhs = zeros(model.nDOFs, length(seeds))
     for (j, s) in enumerate(seeds)
-        _foreach_rhs(ctx, lidx, s, u, buf) do gid, v
+        _foreach_rhs(ctx, lidx, s, u, buf) do gid, v, _
             @views rhs[gid, j] .+= v                  # dF/dp − (dK/dp) u
         end
     end
@@ -764,7 +782,7 @@ function displacement_adjoint(model::Union{Model, ShellModel}, f::StiffnessFacto
     out = zeros(length(seeds))
     for (j, s) in enumerate(seeds)
         acc = Ref(0.0)
-        _foreach_rhs(ctx, lidx, s, u, buf) do gid, v
+        _foreach_rhs(ctx, lidx, s, u, buf) do gid, v, _
             acc[] += dot(view(λ, gid), v)
         end
         out[j] = acc[]

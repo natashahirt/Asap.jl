@@ -399,6 +399,11 @@ end
 _mark_u_solved!(model::Union{Model, ShellModel}) = (model._u_generation = model._load_generation; nothing)
 _mark_u_solved!(::AbstractModel) = nothing      # models without sensitivities
 
+"""`model.u` was written by a solve that is not the linear one of the current loads (P-Δ):
+the linear sensitivities must refuse it (register A-14)."""
+_mark_u_unsolved!(model::Union{Model, ShellModel}) = (model._u_generation = -1; nothing)
+_mark_u_unsolved!(::AbstractModel) = nothing
+
 # Function barrier: `model.loads` has an abstract field type, so its iteration is made
 # concrete here.
 function _fp_foreach!(c::_FPCursor, loads::AbstractVector)

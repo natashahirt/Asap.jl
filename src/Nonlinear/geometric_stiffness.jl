@@ -30,16 +30,18 @@ using SparseArrays: spzeros, SparseMatrixCSC
 # =============================================================================
 
 """
-    local_geometric_stiffness(L::Float64, P::Float64) -> Matrix{Float64}
+    local_geometric_stiffness(L, P) -> Matrix
 
 Compute the 12×12 local geometric stiffness matrix for a frame element.
 
 # Arguments
-- `L::Float64`: Element length [m]
-- `P::Float64`: Axial force [N] (positive = tension, negative = compression)
+- `L`: Element length [m]
+- `P`: Axial force [N] (positive = tension, negative = compression)
 
 # Returns
-- `Kg_local::Matrix{Float64}`: 12×12 geometric stiffness in local coordinates
+- `Kg_local::Matrix`: 12×12 geometric stiffness in local coordinates, in the promoted
+  float type of `L` and `P` (`Float64` for plain inputs; generic so the sensitivities can
+  evaluate it with dual numbers, register A-14)
 
 # Local DOF Order
 `[u₁, v₁, w₁, θx₁, θy₁, θz₁, u₂, v₂, w₂, θx₂, θy₂, θz₂]`
@@ -51,11 +53,11 @@ transverse DOFs (not axial or torsional).
 Based on the consistent geometric stiffness formulation from
 Przemieniecki (1968) and Cook et al.
 """
-function local_geometric_stiffness(L::Float64, P::Float64)
+function local_geometric_stiffness(L::Real, P::Real)
     # Geometric stiffness only affects transverse behavior
     # Standard formulation from Przemieniecki / Cook et al.
     
-    Kg = zeros(12, 12)
+    Kg = zeros(float(promote_type(typeof(L), typeof(P))), 12, 12)
     
     # Factor
     c = P / L
@@ -180,6 +182,22 @@ function geometric_stiffness(element::FrameElement, P::Float64)
     L = element.length
     Kg_local = local_geometric_stiffness(L, P)
     return _member_line_global(element, Kg_local, "geometric stiffness")
+end
+
+"""
+    _frame_Kg_global(element::Element, xs, xe, N) -> Matrix
+
+Global 12×12 geometric stiffness of `element` from its end positions `xs`, `xe` (m) and
+axial force `N` (N, tension positive), generic in the number type: the steps of
+`geometric_stiffness(element, N)` (`_frame_geometry` for L and R, as `lcs!`/`R!`/`length!`
+store them, then `local_geometric_stiffness` and `_member_line_congruence`). Dual inputs
+give dKg/dp (register A-14).
+"""
+function _frame_Kg_global(element::Element, xs::AbstractVector, xe::AbstractVector, N)
+    L, _, Λ = _frame_geometry(xs, xe, element.Ψ)
+    Kl = local_geometric_stiffness(L, N)
+    T = promote_type(eltype(Kl), eltype(Λ))
+    return _member_line_congruence(element, Kl, _fill_R12!(zeros(T, 12, 12), Λ), "geometric stiffness")
 end
 
 # =============================================================================

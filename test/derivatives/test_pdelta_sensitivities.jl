@@ -1,0 +1,152 @@
+#=
+P-Δ sensitivities: the derivative of the converged second-order state (register A-14)
+====================================================================================
+
+`pdelta_tangent` (src/Model/analysis/pdelta_sensitivity.jl). Checked against:
+- the exact Jacobian J of the P-Δ residual vs a central-difference Jacobian of that
+  residual (so the rank-one ∂Kg/∂N·∂N/∂u term is checked directly), and J ≠ S + Kg;
+- Richardson-extrapolated central differences of `solve_pdelta!` converged to
+  tol = 1e-12, for section, geometry and load seeds on an indeterminate portal frame;
+- the converged-state threshold, the regression for the linear sensitivities after a
+  P-Δ run, and the unsupported models.
+
+Tolerances (ENGINEERING JUDGMENT, not from a code):
+- J vs FD Jacobian: rtol = 1e-6 (Frobenius). The residual is quadratic in u (Kg linear in
+  N, N linear in u), so central differences have no truncation error beyond round-off,
+  ≈ eps·‖S‖‖u‖/h relative ≈ 1e-10 at the steps used (measured 5e-11).
+- du/dp vs FD: Richardson R(h) = (4D(h/2) − D(h))/3 at relative step h = 1e-3 of
+  states converged to a relative residual ≤ 1e-15: truncation O(h⁴) ≈ 1e-12, state error
+  / h ≈ 1e-12; accepted only if R(h) and R(h/2) agree to 1e-7, then tangent vs R(h/2) at
+  rtol = 1e-6 (max norm over the free DOFs, relative to the largest entry).
+=#
+
+using Test
+using Asap
+using ForwardDiff
+using LinearAlgebra
+using Unitful
+
+const _PS_FD_RTOL = 1e-6
+const _PS_FD_CONV_RTOL = 1e-7
+const _PS_FD_STEP = 1e-3
+const _PS_J_RTOL = 1e-6
+const _PS_TOL = 1e-12            # solve_pdelta! tolerance for every state used here
+
+_ps_maxrel(a, b) = maximum(abs, a .- b) / maximum(abs, b)
+
+function _ps_fd(f, p0)
+    D(h) = (f(p0 + h) .- f(p0 - h)) ./ (2h)
+    R(h) = (4 .* D(h / 2) .- D(h)) ./ 3
+    h = _PS_FD_STEP * abs(p0)
+    r1 = R(h); r2 = R(h / 2)
+    return r2, _ps_maxrel(r1, r2) <= _PS_FD_CONV_RTOL
+end
+
+# Portal frame in the xz plane (as test_eigen_sensitivities.jl): columns and beam of two
+# elements each, gravity point loads P on the knees, lateral load Hx, beam LineLoad w.
+function _ps_portal(; Ic = 8e-5, Ib = 2e-4, Ac = 0.01, H = 4.0, W = 6.0, P = 8e5, Hx = 2e4,
+                    w = -1e4, tol = _PS_TOL, solve = true)
+    n = [Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed), Node([0.0u"m", 0.0u"m", (H / 2)u"m"], :free),
+         Node([0.0u"m", 0.0u"m", H * u"m"], :free), Node([(W / 2)u"m", 0.0u"m", H * u"m"], :free),
+         Node([W * u"m", 0.0u"m", H * u"m"], :free), Node([W * u"m", 0.0u"m", (H / 2)u"m"], :free),
+         Node([W * u"m", 0.0u"m", 0.0u"m"], :fixed)]
+    secc = Section(Ac * u"m^2", 200e9u"Pa", 80e9u"Pa", 3e-5u"m^4", Ic * u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
+    secb = Section(0.012u"m^2", 200e9u"Pa", 80e9u"Pa", 3e-5u"m^4", Ib * u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
+    els = [Element(n[1], n[2], secc), Element(n[2], n[3], secc), Element(n[3], n[4], secb),
+           Element(n[4], n[5], secb), Element(n[6], n[5], secc), Element(n[7], n[6], secc)]
+    loads = Asap.AbstractLoad[NodeForce(n[3], [Hx * u"N", 0.0u"N", -P * u"N"]),
+                              NodeForce(n[5], [0.0u"N", 0.0u"N", -P * u"N"]),
+                              LineLoad(els[3], [0.0u"N/m", 0.0u"N/m", w * u"N/m"]),
+                              LineLoad(els[4], [0.0u"N/m", 0.0u"N/m", w * u"N/m"])]
+    model = Model(n, els, loads)
+    process!(model)
+    solve && solve_pdelta!(model; tol = tol, max_iter = 100)
+    return model, els, n, loads
+end
+const _PS_COLS = [1, 2, 5, 6]
+
+_ps_u(; kw...) = (m = _ps_portal(; kw...)[1]; m.u[m.freeDOFs])
+
+@testset "P-Δ sensitivities (A-14)" begin
+    @testset "Jacobian: exact J vs FD of the residual" begin
+        model, _, _, _ = _ps_portal()
+        J, res, F = Asap._pdelta_jacobian(model, model.u)
+        @test norm(res) / norm(F) <= 1e-14                      # the state is converged
+        fr = model.freeDOFs
+        Jfd = zeros(length(fr), length(fr))
+        for (c, i) in enumerate(fr)
+            h = 1e-6 * max(abs(model.u[i]), 1e-6)
+            up = copy(model.u); up[i] += h
+            um = copy(model.u); um[i] -= h
+            Jfd[:, c] = (Asap._pdelta_jacobian(model, up)[2] .- Asap._pdelta_jacobian(model, um)[2]) ./ (2h)
+        end
+        @test norm(Matrix(J) .- Jfd) <= _PS_J_RTOL * norm(Jfd)
+        # The ∂Kg/∂N·∂N/∂u term matters here: S + Kg alone is off by more than 1e-3.
+        SK = Matrix((model.S + assemble_geometric_stiffness(model))[fr, fr])
+        @test norm(SK .- Jfd) > 1e-3 * norm(Jfd)
+        @test !issymmetric(Matrix(J))
+    end
+
+    @testset "du/dp vs FD of the converged solve_pdelta!" begin
+        model, els, n, loads = _ps_portal()
+        seeds = [ParameterSeed(frames = [els[k] => (; Iy = 1.0) for k in _PS_COLS]),
+                 ParameterSeed(frames = [els[k] => (; Iy = 1.0) for k in (3, 4)]),
+                 ParameterSeed(frames = [els[k] => (; A = 1.0) for k in _PS_COLS]),
+                 ParameterSeed(nodes = [n[2] => (0.0, 0.0, 0.5), n[3] => (0.0, 0.0, 1.0), n[4] => (0.0, 0.0, 1.0),
+                                        n[5] => (0.0, 0.0, 1.0), n[6] => (0.0, 0.0, 0.5)]),
+                 ParameterSeed(nodes = [n[4] => (0.5, 0.0, 0.0), n[5] => (1.0, 0.0, 0.0), n[6] => (1.0, 0.0, 0.0),
+                                        n[7] => (1.0, 0.0, 0.0)]),
+                 ParameterSeed(loads = [loads[3] => (0.0, 0.0, 1.0), loads[4] => (0.0, 0.0, 1.0)]),
+                 ParameterSeed(loads = [loads[1] => (0.0, 0.0, -1.0), loads[2] => (0.0, 0.0, -1.0)]),
+                 ParameterSeed(loads = [loads[1] => (1.0, 0.0, 0.0)])]
+        refs = ((p -> _ps_u(Ic = p), 8e-5), (p -> _ps_u(Ib = p), 2e-4), (p -> _ps_u(Ac = p), 0.01),
+                (p -> _ps_u(H = p), 4.0), (p -> _ps_u(W = p), 6.0), (p -> _ps_u(w = p), -1e4),
+                (p -> _ps_u(P = p), 8e5), (p -> _ps_u(Hx = p), 2e4))
+        du = pdelta_tangent(model, model.u, seeds)
+        fr = model.freeDOFs
+        @test all(iszero, du[model.fixedDOFs, :])
+        for (j, (f, p0)) in enumerate(refs)
+            ref, conv = _ps_fd(f, p0)
+            @test conv
+            @test _ps_maxrel(du[fr, j], ref) <= _PS_FD_RTOL
+        end
+    end
+
+    @testset "converged state required; linear tangents refuse the P-Δ u" begin
+        # The default tol = 1e-3 leaves a relative residual of 1.5e-7 on this frame (2
+        # iterations): refused, with a message to rerun with a smaller tol.
+        model, els, _, _ = _ps_portal(tol = 1e-3)
+        s = [ParameterSeed(frames = [els[1] => (; Iy = 1.0)])]
+        err = try pdelta_tangent(model, model.u, s); nothing catch e; e end
+        @test err isa ArgumentError && occursin("smaller tol", err.msg)
+        model, els, _, _ = _ps_portal(tol = 1e-7)
+        s = [ParameterSeed(frames = [els[1] => (; Iy = 1.0)])]
+        @test pdelta_tangent(model, model.u, s) isa Matrix{Float64}
+        # Regression (A-14): solve_pdelta! wrote model.u without invalidating it for the
+        # linear sensitivities, which then differentiated the linear system at the
+        # second-order u.
+        @test_throws ArgumentError displacement_tangent(model, factor_stiffness(model), model.u, s)
+        # A u that is not the converged state (the element forces do not match it).
+        @test_throws ArgumentError pdelta_tangent(model, 1.001 .* model.u, s)
+        # A load changed after the assembly.
+        model.loads[1].value = model.loads[1].value .* 1.01
+        @test_throws ArgumentError pdelta_tangent(model, model.u, s)
+        @test_throws DimensionMismatch pdelta_tangent(model, model.u[1:end-1], s)
+    end
+
+    @testset "unsupported models" begin
+        # Shell elements: no generic shell geometric stiffness.
+        grid = [Node([x * u"m", y * u"m", 0.0u"m"], x == 0 ? :fixed : :free) for x in 0.0:1.0:2.0, y in 0.0:1.0:1.0]
+        shells = ShellTri3[]
+        for i in 1:2
+            a, b, c, d = grid[i, 1], grid[i + 1, 1], grid[i + 1, 2], grid[i, 2]
+            push!(shells, ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2))
+            push!(shells, ShellTri3((a, c, d), 0.2u"m", 30e9u"Pa", 0.2))
+        end
+        beam = Element(grid[1, 1], grid[3, 1], Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 3e-5u"m^4", 8e-5u"m^4", 1e-5u"m^4"))
+        mixed = Model(collect(vec(grid)), [beam], shells,
+                      Asap.AbstractLoad[NodeForce(grid[3, 2], [-1e3u"N", 0.0u"N", -1e3u"N"])])
+        solve_pdelta!(mixed; tol = 1e-12)
+        @test_throws ArgumentError pdelta_tangent(mixed, mixed.u, [ParameterSeed(frames = [beam => (; Iy = 1.0)])])
+    end
+end
