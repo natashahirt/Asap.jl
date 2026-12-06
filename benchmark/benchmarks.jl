@@ -97,9 +97,12 @@ let
     g = SUITE["frame"] = BenchmarkGroup()
     g["process!"] = @benchmarkable process!($fm)
     g["solve!(reprocess)"] = @benchmarkable solve!($fm; reprocess = true)
-    # A fresh factor of the free-DOF stiffness (A-8 piece 1c: `factor_stiffness`; the key
-    # keeps the name of the deleted slot function it replaces, for the baseline).
-    g["factorize!"] = @benchmarkable factor_stiffness($fm)
+    # The operation the deleted `factorize!` timed (A-8 piece 1c): refill an existing
+    # factor of the free-DOF stiffness afresh, the full ladder with no symbolic reuse
+    # (`_refactor!(f, model, nothing, false)`, as `factorize!` did on its slot). The key
+    # keeps its name for the baseline.
+    ff = factor_stiffness(fm)
+    g["factorize!"] = @benchmarkable Asap._refactor!($ff, $fm, nothing, false)
     g["backsub"] = @benchmarkable f.factor \ $F setup = (f = factor_stiffness($fm))
 
     # ---- element kernels --------------------------------------------------------
@@ -119,7 +122,8 @@ let
     Fs = sm.P[sm.freeDOFs]
     s = SUITE["shell"] = BenchmarkGroup()
     s["process!"] = @benchmarkable process!($sm)
-    s["factorize!"] = @benchmarkable factor_stiffness($sm)
+    sf = factor_stiffness(sm)
+    s["factorize!"] = @benchmarkable Asap._refactor!($sf, $sm, nothing, false)   # as frame
     s["backsub"] = @benchmarkable f.factor \ $Fs setup = (f = factor_stiffness($sm))
 
     # ---- floor condensation (4608 triangles, 25 retained nodes) -----------------
