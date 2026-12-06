@@ -17,7 +17,31 @@ References:
 - AISC 360-16 Appendix 7 (Direct Analysis Method)
 =#
 
-using LinearAlgebra: eigen, Symmetric
+using LinearAlgebra: eigen, Symmetric, dot
+
+"""
+    _first_order_state!(model)
+
+The first-order (linear) state that `solve_buckling!` and `solve_pdelta!` start from, on
+the pure path (docs/solve_plan.md §5.2; register A-14): factor S on the free DOFs
+(`factor_stiffness`, no links, shells kept), solve U = S⁻¹(P − Pf) by `solve(f, F)`, and
+write `model.u` (m, rad), `model.compliance` and the post-processed element forces and
+reactions, the operations of the writer's `solve!` in its order without the writer's
+factor slot (`model._factor` is not filled). Processes the model first if needed.
+"""
+function _first_order_state!(model::AbstractModel)
+    model.processed || process!(model)
+    f = factor_stiffness(model)
+    idx = model.freeDOFs
+    F = _free_load(model, idx)
+    U = solve(f, F)
+    model.compliance = dot(U, F)
+    if length(model.u) == model.nDOFs; fill!(model.u, 0.0) else model.u = zeros(model.nDOFs) end
+    model.u[idx] = U
+    _mark_u_solved!(model)
+    post_process!(model)
+    return nothing
+end
 
 # =============================================================================
 # Core Eigenvalue Solve
@@ -146,8 +170,8 @@ function solve_buckling!(model::FrameModel; n::Int = 6)
         process!(model)
     end
     
-    # Run linear static analysis first to get internal forces
-    solve!(model)
+    # Linear static analysis first, for the internal forces (pure path)
+    _first_order_state!(model)
     
     # Get stiffness matrices
     K = model.S
@@ -178,7 +202,7 @@ function solve_buckling!(model::Model; n::Int = 6)
         process!(model)
     end
     
-    solve!(model)
+    _first_order_state!(model)
     
     K = model.S
     Kg = assemble_geometric_stiffness(model)
@@ -205,7 +229,7 @@ function solve_buckling!(model::TrussModel; n::Int = 6)
         process!(model)
     end
     
-    solve!(model)
+    _first_order_state!(model)
     
     K = model.S
     Kg = assemble_geometric_stiffness(model)
@@ -258,7 +282,7 @@ function solve_buckling!(model::ShellModel; n::Int = 6)
         process!(model)
     end
     
-    solve!(model)
+    _first_order_state!(model)
     
     K = model.S
     Kg = assemble_geometric_stiffness(model)

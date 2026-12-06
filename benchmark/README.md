@@ -49,8 +49,8 @@ Commit a new `baseline.json` only with a change that is meant to move the number
 | shell | `process!`, `factorize!`, back-substitution | 60×60 plate, 7200 ShellTri3 |
 | floor | `condense_floor` | 4608 membrane triangles, 25 retained nodes |
 | derivatives | `displacement_tangent` (10 seeds), `displacement_adjoint` (1000 seeds) | the solved frame |
-| modal | `modal_analysis(; n_modes = 10)` | 5×5×4 frame, 864 free DOFs (dense eigensolve) |
-| nonlinear | `solve_pdelta!` | 3×3×4 frame, fresh model per sample |
+| modal | `modal_analysis(; n_modes = 10)`; `modal_tangent` (modes 1-3, 5 seeds) | 5×5×4 frame, 864 free DOFs (dense eigensolve) |
+| nonlinear | `solve_pdelta!`; `buckling_tangent` (mode 1, 5 seeds), `pdelta_tangent` (5 seeds, state at tol = 1e-10) | 3×3×4 frame, fresh model per sample (`solve_pdelta!`) |
 
 Runs use one Julia thread and one BLAS thread (`-t 1`, `BLAS.set_num_threads(1)`):
 allocation counts depend on the thread count, and single-threaded times vary much

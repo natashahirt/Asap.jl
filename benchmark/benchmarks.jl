@@ -161,6 +161,27 @@ let
     SUITE["nonlinear"]["solve_pdelta!"] = @benchmarkable(solve_pdelta!(pm),
         setup = (pm = frame_grid(3, 3, 4; lateral = 5e3u"N", gravity = -2e5u"N"); process!(pm)),
         evals = 1)
+
+    # ---- A-14: eigenvalue and P-Δ derivatives (5 seeds: column-and-beam Iy per storey,
+    # and the roof nodes in x) ----------------------------------------------------------
+    function storey_seeds(m, nz)
+        els = m.frame_elements; per = length(els) ÷ nz
+        s = ParameterSeed[ParameterSeed(frames = [e => (; Iy = 1.0) for e in els[(k - 1) * per + 1:k * per]])
+                          for k in 1:nz]
+        H = maximum(n.position[3] for n in m.nodes)
+        push!(s, ParameterSeed(nodes = [n => (1.0, 0.0, 0.0) for n in m.nodes if n.position[3] ≈ H]))
+        return s
+    end
+    mr = modal_analysis(mm; n_modes = 10)                 # modes 1-3 simple (gaps ≥ 9 %)
+    SUITE["modal"]["modal_tangent(1:3, 5)"] = @benchmarkable modal_tangent($mm, $mr, 1:3, $(storey_seeds(mm, 4)))
+    bm = frame_grid(3, 3, 4; lateral = 5e3u"N", gravity = -2e5u"N"); process!(bm)
+    br = solve_buckling!(bm; n = 6)                       # λ₁ = 7.86, λ₂ = 10.43
+    bf = factor_stiffness(bm)
+    SUITE["nonlinear"]["buckling_tangent(1, 5)"] = @benchmarkable buckling_tangent($bm, $bf, $(bm.u), $br, [1],
+                                                                                 $(storey_seeds(bm, 4)))
+    qm = frame_grid(3, 3, 4; lateral = 5e3u"N", gravity = -2e5u"N"); process!(qm)
+    solve_pdelta!(qm; tol = 1e-10, max_iter = 100)
+    SUITE["nonlinear"]["pdelta_tangent(5)"] = @benchmarkable pdelta_tangent($qm, $(qm.u), $(storey_seeds(qm, 4)))
 end
 
 """Tune and run `SUITE`; return `name => (; median_ns, min_ns, allocs, memory_bytes, samples)`

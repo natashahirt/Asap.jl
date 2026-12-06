@@ -21,6 +21,25 @@ using SparseArrays: sparse, SparseMatrixCSC
 export modal_analysis, natural_frequencies, mode_shapes
 export assemble_mass_matrix, assemble_mass_matrix!
 
+"""
+    _add_element_mass!(M, element, type)
+
+Add the element's global mass (`global_mass`, formulation `type`) into `M` at its global
+DOFs, entry by entry in the order the assembly always used. A function barrier: the
+model's element vectors are abstract, so the element type is resolved once per element
+here and the loop inside is concrete.
+"""
+function _add_element_mass!(M::AbstractMatrix{Float64}, element, type::MassMatrixType)
+    M_global = global_mass(element; type=type)
+    gid = element.globalID
+    for (i, gi) in enumerate(gid)
+        for (j, gj) in enumerate(gid)
+            M[gi, gj] += M_global[i, j]
+        end
+    end
+    return M
+end
+
 # =============================================================================
 # Mass Matrix Assembly - FrameModel
 # =============================================================================
@@ -47,14 +66,7 @@ end
 function assemble_mass_matrix!(M::SparseMatrixCSC{Float64}, model::FrameModel; 
                                type::MassMatrixType = MASS_CONSISTENT)
     for element in model.elements
-        M_global = global_mass(element; type=type)
-        gid = element.globalID
-        
-        for (i, gi) in enumerate(gid)
-            for (j, gj) in enumerate(gid)
-                M[gi, gj] += M_global[i, j]
-            end
-        end
+        _add_element_mass!(M, element, type)
     end
     return M
 end
@@ -62,14 +74,7 @@ end
 function assemble_mass_matrix!(M::Matrix{Float64}, model::FrameModel; 
                                type::MassMatrixType = MASS_CONSISTENT)
     for element in model.elements
-        M_global = global_mass(element; type=type)
-        gid = element.globalID
-        
-        for (i, gi) in enumerate(gid)
-            for (j, gj) in enumerate(gid)
-                M[gi, gj] += M_global[i, j]
-            end
-        end
+        _add_element_mass!(M, element, type)
     end
     return M
 end
@@ -88,14 +93,7 @@ end
 function assemble_mass_matrix!(M::SparseMatrixCSC{Float64}, model::ShellModel; 
                                type::MassMatrixType = MASS_CONSISTENT)
     for element in model.elements
-        M_global = global_mass(element; type=type)
-        gid = element.globalID
-        
-        for (i, gi) in enumerate(gid)
-            for (j, gj) in enumerate(gid)
-                M[gi, gj] += M_global[i, j]
-            end
-        end
+        _add_element_mass!(M, element, type)
     end
     return M
 end
@@ -103,14 +101,7 @@ end
 function assemble_mass_matrix!(M::Matrix{Float64}, model::ShellModel; 
                                type::MassMatrixType = MASS_CONSISTENT)
     for element in model.elements
-        M_global = global_mass(element; type=type)
-        gid = element.globalID
-        
-        for (i, gi) in enumerate(gid)
-            for (j, gj) in enumerate(gid)
-                M[gi, gj] += M_global[i, j]
-            end
-        end
+        _add_element_mass!(M, element, type)
     end
     return M
 end
@@ -130,26 +121,12 @@ function assemble_mass_matrix!(M::SparseMatrixCSC{Float64}, model::Model;
                                type::MassMatrixType = MASS_CONSISTENT)
     # Frame elements
     for element in model.frame_elements
-        M_global = global_mass(element; type=type)
-        gid = element.globalID
-        
-        for (i, gi) in enumerate(gid)
-            for (j, gj) in enumerate(gid)
-                M[gi, gj] += M_global[i, j]
-            end
-        end
+        _add_element_mass!(M, element, type)
     end
     
     # Shell elements
     for element in model.shell_elements
-        M_global = global_mass(element; type=type)
-        gid = element.globalID
-        
-        for (i, gi) in enumerate(gid)
-            for (j, gj) in enumerate(gid)
-                M[gi, gj] += M_global[i, j]
-            end
-        end
+        _add_element_mass!(M, element, type)
     end
     
     return M
@@ -159,26 +136,12 @@ function assemble_mass_matrix!(M::Matrix{Float64}, model::Model;
                                type::MassMatrixType = MASS_CONSISTENT)
     # Frame elements
     for element in model.frame_elements
-        M_global = global_mass(element; type=type)
-        gid = element.globalID
-        
-        for (i, gi) in enumerate(gid)
-            for (j, gj) in enumerate(gid)
-                M[gi, gj] += M_global[i, j]
-            end
-        end
+        _add_element_mass!(M, element, type)
     end
     
     # Shell elements
     for element in model.shell_elements
-        M_global = global_mass(element; type=type)
-        gid = element.globalID
-        
-        for (i, gi) in enumerate(gid)
-            for (j, gj) in enumerate(gid)
-                M[gi, gj] += M_global[i, j]
-            end
-        end
+        _add_element_mass!(M, element, type)
     end
     
     return M

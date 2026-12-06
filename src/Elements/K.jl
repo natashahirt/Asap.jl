@@ -253,7 +253,19 @@ Axial offsets (slots 1-2, `e_start_f1`, `e_end_f1`) throw an `ArgumentError` nam
 keeps its node-to-node length in `X_local`, so the length and end positions of the member
 it describes are not defined until rigid end zones are. (`K_l` itself still takes them.)
 """
-function _member_line_global(element::FrameElement, X_local::Matrix{Float64}, quantity::String)
+_member_line_global(element::FrameElement, X_local::Matrix{Float64}, quantity::String) =
+    _member_line_congruence(element, X_local, element.R, quantity)
+
+"""
+    _member_line_congruence(element, X_local, R, quantity) -> Matrix
+
+`_member_line_global` with the 12×12 rotation `R` given, generic in the number type:
+`Rᵀ X_local R`, and `Rᵀ Teᵀ X_local Te R` on an eccentric `Element` (`Te` is constant:
+the offsets are not parameters). The sensitivities pass a dual `R` built from dual end
+positions (`_frame_geometry`, `_fill_R12!`); `_member_line_global` passes `element.R`.
+"""
+function _member_line_congruence(element::FrameElement, X_local::AbstractMatrix,
+                                 R::AbstractMatrix, quantity::String)
     if element isa Element && has_eccentricity(element)
         e = element.eccentricity
         (e[1] == 0 && e[2] == 0) || throw(ArgumentError(
@@ -265,7 +277,6 @@ function _member_line_global(element::FrameElement, X_local::Matrix{Float64}, qu
         Te = eccentricity_transformation!(Matrix{Float64}(undef, 12, 12), e...)
         X_local = transpose(Te) * X_local * Te
     end
-    R = element.R
     return R' * X_local * R
 end
 

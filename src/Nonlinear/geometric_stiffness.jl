@@ -30,16 +30,18 @@ using SparseArrays: spzeros, SparseMatrixCSC
 # =============================================================================
 
 """
-    local_geometric_stiffness(L::Float64, P::Float64) -> Matrix{Float64}
+    local_geometric_stiffness(L, P) -> Matrix
 
 Compute the 12×12 local geometric stiffness matrix for a frame element.
 
 # Arguments
-- `L::Float64`: Element length [m]
-- `P::Float64`: Axial force [N] (positive = tension, negative = compression)
+- `L`: Element length [m]
+- `P`: Axial force [N] (positive = tension, negative = compression)
 
 # Returns
-- `Kg_local::Matrix{Float64}`: 12×12 geometric stiffness in local coordinates
+- `Kg_local::Matrix`: 12×12 geometric stiffness in local coordinates, in the promoted
+  float type of `L` and `P` (`Float64` for plain inputs; generic so the sensitivities can
+  evaluate it with dual numbers, register A-14)
 
 # Local DOF Order
 `[u₁, v₁, w₁, θx₁, θy₁, θz₁, u₂, v₂, w₂, θx₂, θy₂, θz₂]`
@@ -51,11 +53,11 @@ transverse DOFs (not axial or torsional).
 Based on the consistent geometric stiffness formulation from
 Przemieniecki (1968) and Cook et al.
 """
-function local_geometric_stiffness(L::Float64, P::Float64)
+function local_geometric_stiffness(L::Real, P::Real)
     # Geometric stiffness only affects transverse behavior
     # Standard formulation from Przemieniecki / Cook et al.
     
-    Kg = zeros(12, 12)
+    Kg = zeros(float(promote_type(typeof(L), typeof(P))), 12, 12)
     
     # Factor
     c = P / L
@@ -182,6 +184,22 @@ function geometric_stiffness(element::FrameElement, P::Float64)
     return _member_line_global(element, Kg_local, "geometric stiffness")
 end
 
+"""
+    _frame_Kg_global(element::Element, xs, xe, N) -> Matrix
+
+Global 12×12 geometric stiffness of `element` from its end positions `xs`, `xe` (m) and
+axial force `N` (N, tension positive), generic in the number type: the steps of
+`geometric_stiffness(element, N)` (`_frame_geometry` for L and R, as `lcs!`/`R!`/`length!`
+store them, then `local_geometric_stiffness` and `_member_line_congruence`). Dual inputs
+give dKg/dp (register A-14).
+"""
+function _frame_Kg_global(element::Element, xs::AbstractVector, xe::AbstractVector, N)
+    L, _, Λ = _frame_geometry(xs, xe, element.Ψ)
+    Kl = local_geometric_stiffness(L, N)
+    T = promote_type(eltype(Kl), eltype(Λ))
+    return _member_line_congruence(element, Kl, _fill_R12!(zeros(T, 12, 12), Λ), "geometric stiffness")
+end
+
 # =============================================================================
 # Global Assembly
 # =============================================================================
@@ -232,6 +250,20 @@ function assemble_geometric_stiffness(model::FrameModel)
     return Kg
 end
 
+"""Add an element's global geometric stiffness `Kg_elem` into `Kg` at its global DOFs,
+entry by entry in the order the assembly always used (a function barrier over the
+abstract element vectors of `Model`)."""
+function _add_element_Kg!(Kg::SparseMatrixCSC{Float64}, element, Kg_elem::Matrix{Float64})
+    gid = element.globalID
+    n = length(gid)
+    for i in 1:n
+        for j in 1:n
+            Kg[gid[i], gid[j]] += Kg_elem[i, j]
+        end
+    end
+    return Kg
+end
+
 """
     assemble_geometric_stiffness(model::Model) -> SparseMatrixCSC
 
@@ -247,30 +279,17 @@ function assemble_geometric_stiffness(model::Model)
     n_dof = model.nDOFs
     Kg = spzeros(Float64, n_dof, n_dof)
     
-    # Frame elements
+    # Frame elements (function barriers over the abstract element vectors)
     for element in model.frame_elements
         if !(element isa FrameElement)
             continue
         end
-        
-        Kg_elem = geometric_stiffness(element)
-        gid = element.globalID
-        for i in 1:12
-            for j in 1:12
-                Kg[gid[i], gid[j]] += Kg_elem[i, j]
-            end
-        end
+        _add_element_Kg!(Kg, element, geometric_stiffness(element))
     end
     
     # Shell elements
     for elem in model.shell_elements
-        Kg_elem = geometric_stiffness(elem, model)
-        gid = elem.globalID
-        for i in 1:18
-            for j in 1:18
-                Kg[gid[i], gid[j]] += Kg_elem[i, j]
-            end
-        end
+        _add_element_Kg!(Kg, elem, geometric_stiffness(elem, model))
     end
     
     return Kg

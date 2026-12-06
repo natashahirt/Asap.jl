@@ -90,6 +90,29 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "(src/Model/analysis/linear_solve.jl, `load_matrix`/`_assemble_basis_column!`); and " *
         "the frame-record check barrier `_frame_record_mismatch` of the use-time check " *
         "(A-8 piece 1b fix 5, user decision 5 Dec 2026), once per call."),
+    # A-14: eigenvalue and P-Δ sensitivities. Shared with displacement_tangent: the seed
+    # context over the abstract element vector (`_sens_elements`, `_SensContext`,
+    # src/Model/analysis/sensitivity.jl:220-225,602; 5 findings), once per call. Every other
+    # finding is a function barrier or check dispatched once per element, load or call.
+    "modal_tangent"                  => (8, 0, "The 5 shared seed-context findings; the mass " *
+        "assembly barrier `_add_element_mass!` over `frame_elements` and `shell_elements` " *
+        "(src/Dynamics/modal.jl, 2, once per element); the per-element barrier " *
+        "`_modal_element_terms!` over `ctx.elems::Vector{AbstractElement}` " *
+        "(src/Model/analysis/eigen_sensitivity.jl, `_modal_terms`), once per touched element."),
+    "modal_cluster_tangent"          => (8, 0, "As modal_tangent (same `_modal_terms`)."),
+    "buckling_tangent"               => (25, 0, "The 17 of displacement_tangent (it calls it " *
+        "for du: load-record check, seed context, `_foreach_rhs` dispatch, `_touched_loads` " *
+        "messages, `_frame_record_mismatch`); `_check_frames_only` error message (1); the Kg " *
+        "assembly barriers `geometric_stiffness`/`_add_element_Kg!` over the abstract element " *
+        "vectors (src/Nonlinear/geometric_stiffness.jl, 3, once per element); `_dQ_by_element` " *
+        "(`_dF_load` per touched load, 1) and `_LoadIndex` (1); the per-element barriers " *
+        "`_buckling_dK_terms!` and `_buckling_dKg_terms!` (src/Model/analysis/eigen_sensitivity.jl, " *
+        "2, once per element)."),
+    "pdelta_tangent"                 => (20, 0, "The load-record check (4), the seed context (5), " *
+        "`_foreach_rhs` dispatch (3) and `_touched_loads` messages (2), as displacement_tangent; " *
+        "`_check_frames_only` error message (1); `_dQ_by_element` (1) and `_LoadIndex` (1); the " *
+        "per-element barriers `_pdelta_element!` (Jacobian assembly) and `_pdelta_dKg_rhs!` " *
+        "(src/Model/analysis/pdelta_sensitivity.jl, 2, once per element)."),
 )
 
 # -----------------------------------------------------------------------------
@@ -105,11 +128,12 @@ function _one_element(rel)
     return el
 end
 
-function _portal()
+function _portal(; P = 1e3, solve = true)
     ns = [Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed), Node([0.0u"m", 0.0u"m", 3.0u"m"], :free),
           Node([4.0u"m", 0.0u"m", 3.0u"m"], :free), Node([4.0u"m", 0.0u"m", 0.0u"m"], :fixed)]
     els = Element[Element(ns[1], ns[2], SEC), Element(ns[2], ns[3], SEC), Element(ns[3], ns[4], SEC)]
-    m = Model(ns, els, Asap.AbstractLoad[NodeForce(ns[2], [1e3u"N", 0.0u"N", -1e3u"N"])])
+    m = Model(ns, els, Asap.AbstractLoad[NodeForce(ns[2], [1e3u"N", 0.0u"N", -P * u"N"])])
+    solve || (process!(m); return m)
     solve!(m)
     assert_equilibrium(m)
     return m
@@ -134,6 +158,13 @@ const FM = _portal()
 const FMF = factor_stiffness(FM)
 const SEEDS = [ParameterSeed(frames = [FM.frame_elements[1] => (; E = 1.0)])]
 const DJDU = ones(FM.nDOFs)
+const FMR = modal_analysis(FM; n_modes = 3)
+# A-14 fixtures: the portal under gravity (a converged P-Δ state; a buckling result).
+const PDM = let m = _portal(P = 1e5, solve = false); solve_pdelta!(m; tol = 1e-12, max_iter = 100); m end
+const PDSEEDS = [ParameterSeed(frames = [PDM.frame_elements[1] => (; Iy = 1.0)])]
+const BKM = _portal(P = 1e5, solve = false)
+const BKSEEDS = [ParameterSeed(frames = [BKM.frame_elements[1] => (; Iy = 1.0)])]
+const BKR = solve_buckling!(BKM; n = 3)
 const PGRID, PSHELLS = _plate(4)
 const SM = let m = Model(vec(PGRID), PSHELLS, Asap.AbstractLoad[NodeForce(PGRID[3, 3], [0.0u"N", 0.0u"N", -1e3u"N"])])
     solve!(m); assert_equilibrium(m); m
@@ -164,10 +195,19 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
     "drift_participation(f, V)"   => (drift_participation, (Model, StiffnessFactor, Vector{Float64}, Matrix{Float64})),
     "linear_response(f)"          => (linear_response, (Model, StiffnessFactor, Vector{Float64})),
     "solve_condensed"             => (solve_condensed, (RigidLinkCondensation, Model, Vector{Vector{Asap.AbstractLoad}})),
+    # A-14: eigenvalue and P-Δ sensitivities
+    "modal_tangent"               => (modal_tangent, (Model, ModalResult, Vector{Int}, Vector{ParameterSeed})),
+    "modal_cluster_tangent"       => (modal_cluster_tangent, (Model, ModalResult, UnitRange{Int}, Vector{ParameterSeed})),
+    "buckling_tangent"            => (buckling_tangent, (Model, StiffnessFactor, Vector{Float64}, BucklingResult, Vector{Int}, Vector{ParameterSeed})),
+    "pdelta_tangent"              => (pdelta_tangent, (Model, Vector{Float64}, Vector{ParameterSeed})),
     # generic (number-type) kernels at Float64
     ["_frame_K_global($(nameof(T)))" => (Asap._frame_K_global,
         (typeof(ELS[T]), Vector{Float64}, Vector{Float64}, ntuple(_ -> Float64, 8)...)) for (T, _) in RELEASES]...,
     "_shell_K_global"             => (Asap._shell_K_global, (ShellTri3, Matrix{Float64}, Float64, Float64)),
+    "_frame_M_global"             => (Asap._frame_M_global, (Element{FixedFixed}, Vector{Float64}, Vector{Float64},
+                                      Float64, Float64, Float64, Float64, MassMatrixType)),
+    "_frame_Kg_global"            => (Asap._frame_Kg_global, (Element{FixedFixed}, Vector{Float64}, Vector{Float64}, Float64)),
+    "_shell_M_global"             => (Asap._shell_M_global, (ShellTri3, Matrix{Float64}, Float64, MassMatrixType)),
     "_floor_element_K!"           => (Asap._floor_element_K!, (Asap._FloorElemWS{Float64}, Matrix{Float64},
                                       NTuple{3, Int}, Matrix{Float64}, Float64, Vector{Float64}, Vector{Float64})),
 ]
@@ -203,5 +243,12 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
         @inferred displacement_adjoint(FM, FMF, FM.u, DJDU, SEEDS)
         @inferred drift_participation(FM, FMF, FM.u, DJDU)
         @inferred linear_response(FM, FMF, DJDU)
+        @inferred Asap._frame_M_global(ELS[FixedFixed], [0.0, 0, 0], [3.0, 4, 2], 0.01, 1e-4, 5e-5, 2e-5, MASS_CONSISTENT)
+        @inferred Asap._frame_Kg_global(ELS[FixedFixed], [0.0, 0, 0], [3.0, 4, 2], -1e3)
+        @inferred Asap._shell_M_global(S1, X1, 0.2, MASS_LUMPED)
+        @inferred modal_tangent(FM, FMR, [1], SEEDS)
+        @inferred modal_cluster_tangent(FM, FMR, 1:1, SEEDS)
+        @inferred pdelta_tangent(PDM, PDM.u, PDSEEDS)
+        @inferred buckling_tangent(BKM, factor_stiffness(BKM), BKM.u, BKR, [1], BKSEEDS)
     end
 end

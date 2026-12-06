@@ -73,7 +73,7 @@ Formulation from Dykstra's thesis, Eq. (3.38), (3.39).
 - `ρ`: Mass density [kg/m³]
 - `L`: Element length [m]
 """
-function local_mass_consistent!(M::Matrix{Float64}, A, I1, I2, I3, ρ, L)
+function local_mass_consistent!(M::AbstractMatrix, A, I1, I2, I3, ρ, L)
     fill!(M, 0.0)
     
     # Translational and coupled terms
@@ -142,7 +142,7 @@ end
 Consistent mass matrix without rotary inertia terms: the Euler–Bernoulli consistent mass
 (cubic-Hermite translational mass; torsion keeps ρ·J·L/3, ρ·J·L/6).
 """
-function local_mass_consistent_no_rotation!(M::Matrix{Float64}, A, I1, I2, I3, ρ, L)
+function local_mass_consistent_no_rotation!(M::AbstractMatrix, A, I1, I2, I3, ρ, L)
     fill!(M, 0.0)
     
     c1 = ρ * A * L
@@ -183,7 +183,7 @@ end
 
 Lumped diagonal mass matrix with rotational inertia.
 """
-function local_mass_lumped!(M::Matrix{Float64}, A, I1, I2, I3, ρ, L)
+function local_mass_lumped!(M::AbstractMatrix, A, I1, I2, I3, ρ, L)
     fill!(M, 0.0)
     
     HLM = A * ρ * L / 2.0  # Half-length mass
@@ -213,7 +213,7 @@ end
 """
 Complete lower triangle of symmetric matrix (in-place).
 """
-function _complete_symmetric!(M::Matrix{Float64})
+function _complete_symmetric!(M::AbstractMatrix)
     n = size(M, 1)
     for i in 2:n
         for j in 1:i-1
@@ -255,8 +255,17 @@ function local_mass(element::Element; type::MassMatrixType = MASS_CONSISTENT)
     ρ = sec.ρ
     L = element.length
     
-    M = zeros(12, 12)
-    
+    return _frame_local_mass!(zeros(12, 12), type, A, I1, I2, I3, ρ, L)
+end
+
+"""
+    _frame_local_mass!(M, type, A, I1, I2, I3, ρ, L) -> M
+
+The local 12×12 frame mass of formulation `type` written into `M` (any number type):
+the one dispatch over `MassMatrixType` for frames, used by `local_mass` and by the mass
+derivative (register A-14). I1 = J, I2 = Iy, I3 = Ix.
+"""
+function _frame_local_mass!(M::AbstractMatrix, type::MassMatrixType, A, I1, I2, I3, ρ, L)
     if type == MASS_CONSISTENT
         local_mass_consistent!(M, A, I1, I2, I3, ρ, L)
     elseif type == MASS_CONSISTENT_NO_ROTATION
@@ -264,8 +273,23 @@ function local_mass(element::Element; type::MassMatrixType = MASS_CONSISTENT)
     else
         local_mass_lumped!(M, A, I1, I2, I3, ρ, L)
     end
-    
     return M
+end
+
+"""
+    _frame_M_global(element::Element, xs, xe, A, Ix, Iy, J, type) -> Matrix
+
+Global 12×12 mass of `element` from its end positions `xs`, `xe` (m) and section
+properties (SI), generic in the number type: the steps of `global_mass` (`_frame_geometry`
+for L and R, as `lcs!`/`R!`/`length!` store them, `_frame_local_mass!`,
+`_member_line_congruence`). ρ and Ψ come from the element. Dual inputs give dM/dp.
+"""
+function _frame_M_global(element::Element, xs::AbstractVector, xe::AbstractVector,
+                         A, Ix, Iy, J, type::MassMatrixType)
+    L, _, Λ = _frame_geometry(xs, xe, element.Ψ)
+    T = float(promote_type(typeof(L), eltype(Λ), typeof(A), typeof(Ix), typeof(Iy), typeof(J)))
+    M = _frame_local_mass!(zeros(T, 12, 12), type, A, J, Iy, Ix, element.section.ρ, L)
+    return _member_line_congruence(element, M, _fill_R12!(zeros(T, 12, 12), Λ), "mass")
 end
 
 """
@@ -402,15 +426,23 @@ based on the element area and material density.
 """
 function local_mass(element::ShellTri3; type::MassMatrixType = MASS_LUMPED)
     type == MASS_CONSISTENT_NO_ROTATION && _shell_no_rotation_error(element)
-    # Get element properties
-    t = element.thickness  # Already in m (Float64)
-    A = element.area       # Already in m² (Float64)
-    ρ = element.ρ          # Already in kg/m³ (Float64)
-    
+    # thickness (m), area (m²), density (kg/m³): Float64 SI fields
+    return _shell_local_mass(element.thickness, element.area, element.ρ, type)
+end
+
+"""
+    _shell_local_mass(t, A, ρ, type) -> Matrix
+
+The 18×18 mass of a flat triangle of thickness `t` (m), area `A` (m²) and density `ρ`
+(kg/m³), formulation `type` (`MASS_LUMPED` or `MASS_CONSISTENT`; the caller refuses
+`MASS_CONSISTENT_NO_ROTATION`), generic in the number type: `local_mass(::ShellTri3)`
+calls it with the element's fields, the mass derivative (register A-14) with duals.
+"""
+function _shell_local_mass(t, A, ρ, type::MassMatrixType)
     # Total element mass
     m_total = ρ * t * A
     
-    M = zeros(18, 18)
+    M = zeros(float(promote_type(typeof(t), typeof(A), typeof(ρ))), 18, 18)
     
     if type == MASS_LUMPED
         # Lumped mass: 1/3 of total mass at each node
@@ -499,6 +531,25 @@ function global_mass(element::ShellTri3; type::MassMatrixType = MASS_LUMPED)
         # M_global = R' * M_local * R
         return element.R' * M_local * element.R
     end
+end
+
+"""
+    _shell_M_global(elem::ShellTri3, X, t, type) -> Matrix
+
+Global 18×18 mass of `elem` from its node coordinates `X` (3×3, row = node, m) and
+thickness `t` (m), generic in the number type: the steps of `global_mass` (`_shell_frame`
+for the axes and area, as `lcs!` stores them, `_shell_local_mass`, and for the consistent
+mass `Rᵀ M R` with `_build_transformation!`). ρ comes from the element. Dual inputs give
+dM/dp (register A-14).
+"""
+function _shell_M_global(elem::ShellTri3, X::AbstractMatrix, t, type::MassMatrixType)
+    type == MASS_CONSISTENT_NO_ROTATION && _shell_no_rotation_error(elem)
+    E_G, _, Ae = _shell_frame(X)
+    M = _shell_local_mass(t, Ae, elem.ρ, type)
+    type == MASS_LUMPED && return M
+    R = zeros(promote_type(eltype(E_G), eltype(M)), 18, 18)
+    _build_transformation!(R, E_G)
+    return R' * M * R
 end
 
 """
