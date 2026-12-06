@@ -66,9 +66,9 @@ end
 # LineLoad, gravity point loads and a lateral load (an indeterminate frame whose axial
 # forces depend on the stiffnesses).
 function _es_portal(; Ic = 8e-5, Ab = 0.012, Ib = 2e-4, Jc = 1e-5, H = 4.0, W = 6.0, P = 8e5,
-                    Hx = 2e4, w = -1e4, wc = nothing)
+                    Hx = 2e4, w = -1e4, wc = nothing, rise = 0.0)
     n = [Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed), Node([0.0u"m", 0.0u"m", (H / 2)u"m"], :free),
-         Node([0.0u"m", 0.0u"m", H * u"m"], :free), Node([(W / 2)u"m", 0.0u"m", H * u"m"], :free),
+         Node([0.0u"m", 0.0u"m", H * u"m"], :free), Node([(W / 2)u"m", 0.0u"m", (H + rise) * u"m"], :free),
          Node([W * u"m", 0.0u"m", H * u"m"], :free), Node([W * u"m", 0.0u"m", (H / 2)u"m"], :free),
          Node([W * u"m", 0.0u"m", 0.0u"m"], :fixed)]
     secc = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 3e-5u"m^4", Ic * u"m^4", Jc * u"m^4", 7850.0u"kg/m^3")
@@ -105,6 +105,18 @@ function _es_strip(; t = 0.2, Lx = 3.0, y2 = 1.0)
 end
 
 _es_λ(model, nm, type) = modal_analysis(model; n_modes = nm, mass_type = type).omegas .^ 2
+
+# The first two (bending) modes of `_es_column`, as (λ of the x-sway mode, λ of the y-sway
+# mode), and their positions among modes 1:2 in that order. The sway direction is the
+# larger of the summed |u_x| and |u_y| over the nodes.
+function _es_xy_pair(model)
+    r = modal_analysis(model; n_modes = 6, mass_type = MASS_CONSISTENT)
+    λ = r.omegas .^ 2; φ = r.mode_shapes
+    isx = [sum(abs, φ[1:6:end, i]) > sum(abs, φ[2:6:end, i]) for i in 1:2]
+    isx[1] != isx[2] || error("_es_xy_pair: modes 1 and 2 sway in the same direction")
+    order = isx[1] ? [1, 2] : [2, 1]
+    return λ[order], order
+end
 
 @testset "Eigenvalue sensitivities (A-14)" begin
     @testset "kernels: generic = production at Float64; dual = BigFloat FD" begin
@@ -252,6 +264,24 @@ _es_λ(model, nm, type) = modal_analysis(model; n_modes = nm, mass_type = type).
         # Sanity check, an identity of the implementation (each mode with its own λᵢ): the
         # cluster sum equals the sum of the simple derivatives.
         @test isapprox(dsum, vec(sum(modal_tangent(model, r, 1:2, sIx); dims = 1)); rtol = 1e-12)
+        # Close but distinct (Ix = (1 + 1e-4) Iy): a relative gap between the cluster
+        # threshold (1e-6) and 1e-3, so each mode is simple and its own derivative is
+        # returned. The two bending planes of this column are exactly decoupled, so each
+        # mode is followed by its sway direction (`_es_xy_pair`) through the FD steps, where
+        # the two may swap order; same Richardson reference and tolerances as above.
+        model, els, _ = _es_column(Ix = (1 + 1e-4) * I0, Iy = I0)
+        r = modal_analysis(model; n_modes = 6)
+        λc, xc = _es_xy_pair(model)
+        @test 1e-6 < abs(λc[2] - λc[1]) / maximum(λc) < 1e-3
+        sc = [ParameterSeed(frames = [e => (; Ix = 1.0) for e in els]),
+              ParameterSeed(frames = [e => (; A = 1.0) for e in els])]
+        dc = modal_tangent(model, r, [1, 2], sc)[xc, :]       # rows in (x-sway, y-sway) order
+        for (j, mk, p0) in ((1, p -> _es_column(Ix = p, Iy = I0)[1], (1 + 1e-4) * I0),
+                            (2, p -> _es_column(Ix = (1 + 1e-4) * I0, Iy = I0, A = p)[1], 0.01))
+            ref, conv = _es_fd(p -> _es_xy_pair(mk(p))[1], p0)
+            @test conv
+            @test isapprox(dc[:, j], ref; rtol = _ES_FD_RTOL)
+        end
         # A range of distinct modes with different mass distributions (portal frame, modes
         # 1-3, seed A of the beams): each λᵢ matters (a λ̄ form is off by
         # Σ(λᵢ − λ̄)φᵢᵀdMφᵢ here).
@@ -340,6 +370,16 @@ _es_λ(model, nm, type) = modal_analysis(model; n_modes = nm, mass_type = type).
         ref, conv = _es_fd(p -> solve_buckling!(_es_portal(wc = p)[1]; n = 4).load_factors[modes], -5e4)
         @test conv
         @test isapprox(dc[:, 1], ref; rtol = _ES_FD_RTOL)
+        # Gable rise (node 4 up): tilts both beam elements, which carry shear and moment, so
+        # the seed moves N through dR·(K u + Q) as well as through K and u (the H and W
+        # seeds move nodes along the members' axes only).
+        mg, _, ng, _ = _es_portal(rise = 0.3)
+        rg = solve_buckling!(mg; n = 4)
+        dg = buckling_tangent(mg, factor_stiffness(mg), mg.u, rg, modes,
+                              [ParameterSeed(nodes = [ng[4] => (0.0, 0.0, 1.0)])])
+        ref, conv = _es_fd(p -> solve_buckling!(_es_portal(rise = p)[1]; n = 4).load_factors[modes], 0.3)
+        @test conv
+        @test isapprox(dg[:, 1], ref; rtol = _ES_FD_RTOL)
     end
 
     @testset "buckling: errors" begin

@@ -45,9 +45,9 @@ end
 # Portal frame in the xz plane (as test_eigen_sensitivities.jl): columns and beam of two
 # elements each, gravity point loads P on the knees, lateral load Hx, beam LineLoad w.
 function _ps_portal(; Ic = 8e-5, Ib = 2e-4, Ac = 0.01, H = 4.0, W = 6.0, P = 8e5, Hx = 2e4,
-                    w = -1e4, wc = nothing, tol = _PS_TOL, solve = true)
+                    w = -1e4, wc = nothing, rise = 0.0, tol = _PS_TOL, solve = true)
     n = [Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed), Node([0.0u"m", 0.0u"m", (H / 2)u"m"], :free),
-         Node([0.0u"m", 0.0u"m", H * u"m"], :free), Node([(W / 2)u"m", 0.0u"m", H * u"m"], :free),
+         Node([0.0u"m", 0.0u"m", H * u"m"], :free), Node([(W / 2)u"m", 0.0u"m", (H + rise) * u"m"], :free),
          Node([W * u"m", 0.0u"m", H * u"m"], :free), Node([W * u"m", 0.0u"m", (H / 2)u"m"], :free),
          Node([W * u"m", 0.0u"m", 0.0u"m"], :fixed)]
     secc = Section(Ac * u"m^2", 200e9u"Pa", 80e9u"Pa", 3e-5u"m^4", Ic * u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
@@ -120,6 +120,14 @@ _ps_u(; kw...) = (m = _ps_portal(; kw...)[1]; m.u[m.freeDOFs])
         ref, conv = _ps_fd(p -> _ps_u(wc = p), -5e4)
         @test conv
         @test _ps_maxrel(duc[mc.freeDOFs, 1], ref) <= _PS_FD_RTOL
+        # Gable rise (node 4 up): tilts both beam elements, which carry shear and moment, so
+        # the seed moves N through dR·(K u + Q) as well as through K and u (the H and W
+        # seeds move nodes along the members' axes only).
+        mg, _, ng, _ = _ps_portal(rise = 0.3)
+        dug = pdelta_tangent(mg, mg.u, [ParameterSeed(nodes = [ng[4] => (0.0, 0.0, 1.0)])])
+        ref, conv = _ps_fd(p -> _ps_u(rise = p), 0.3)
+        @test conv
+        @test _ps_maxrel(dug[mg.freeDOFs, 1], ref) <= _PS_FD_RTOL
     end
 
     @testset "converged state required; linear tangents refuse the P-Δ u" begin
