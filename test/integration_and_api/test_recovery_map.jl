@@ -432,7 +432,7 @@ end
             bases = [Node([x, y, 0.0], :fixed) for (x, y) in xy]
             beams = [Element(tops[i], tops[mod1(i + 1, 4)], _RM_SEC; release = :joist) for i in 1:4]
             els = Asap.FrameElement[beams; [Element(bases[i], tops[i], _RM_SEC) for i in 1:4]]
-            splits = [strip_split(xy, beams, axes[k], fill(:discontinuous, 4), ps[k]) for k in 1:2]
+            splits = [strip_split(xy, beams, [axes[k]], fill(:discontinuous, 4), ps[k]) for k in 1:2]
             m = Model([tops; bases], els, AbstractLoad[splits[j].loads...])
             solve!(m)
             return m, [s.loads for s in splits]
@@ -479,6 +479,60 @@ end
             m.u = X[:, j]
             @test (check_equilibrium(m); true)
         end
+    end
+
+    @testset "T2 slab on four beams, two axes: Grashof split in the basis (A-47 3b-3)" begin
+        # The 3b-2 slab (6 × 8 m, :joist edge beams 1–4 on y = 0, x = 6, y = 8, x = 0, fixed-base
+        # corner columns 5–8), one column: p = 5 kPa split along x and y, all edges
+        # :discontinuous. Hand values: every x-strip is 6 m and every y-strip 8 m, both
+        # pinned–pinned, so the x share is 8⁴/(6⁴ + 8⁴) = 4096/5392 = 256/337 and the y share
+        # 81/337 everywhere; each receiving beam carries w = share·p·(half the strip) uniform.
+        # Beams 2, 4 (L = 8 m): w = 3p·256/337, V = wL/2 = 12p·256/337, M = wL²/8 = 24p·256/337.
+        # Beams 1, 3 (L = 6 m): w = 4p·81/337, V = 12p·81/337, M = 18p·81/337 (simply
+        # supported, AISC Table 3-23 case 1). Each corner takes one end of each, so
+        # Fz = 12p·(256 + 81)/337 = 12p at every base and Σ Fz = p·48 m².
+        xy = [(0.0, 0.0), (6.0, 0.0), (6.0, 8.0), (0.0, 8.0)]
+        p = 5.0e3
+        tops = [Node([x, y, 3.0], :free) for (x, y) in xy]
+        bases = [Node([x, y, 0.0], :fixed) for (x, y) in xy]
+        beams = [Element(tops[i], tops[mod1(i + 1, 4)], _RM_SEC; release = :joist) for i in 1:4]
+        els = Asap.FrameElement[beams; [Element(bases[i], tops[i], _RM_SEC) for i in 1:4]]
+        split = strip_split(xy, beams, [(1.0, 0.0), (0.0, 1.0)], fill(:discontinuous, 4), p)
+        m = Model([tops; bases], els, AbstractLoad[split.loads...])
+        solve!(m)
+        rows = _rm_rows(m)
+        f, rm, U, D, X = _rm_demands(m, rows; basis = [split.loads])
+        row(q, t, k, ξ) = D[findfirst(r -> r.quantity === q && r.target == t && r.k == k &&
+                                            r.ξ == ξ, rows), 1]
+        sc = 12.0 * p
+        sx, sy = 256 / 337, 81 / 337
+        for (b, L, w) in ((1, 6.0, 4p * sy), (2, 8.0, 3p * sx), (3, 6.0, 4p * sy), (4, 8.0, 3p * sx))
+            @test isapprox(abs(row(:Vy, b, 0, 0.0)), w * L / 2; rtol = 1e-12, atol = 1e-12sc)
+            @test isapprox(abs(row(:Vy, b, 0, 1.0)), w * L / 2; rtol = 1e-12, atol = 1e-12sc)
+            @test isapprox(abs(row(:My, b, 0, 0.5)), w * L^2 / 8; rtol = 1e-12, atol = 1e-12sc)
+            for ξ in (0.0, 1.0)
+                @test abs(row(:My, b, 0, ξ)) <= 1e-12 * sc
+            end
+            for q in (:Vz, :Mz, :T), ξ in (0.0, 0.5, 1.0)
+                @test abs(row(q, b, 0, ξ)) <= 1e-12 * sc
+            end
+        end
+        Fz = [row(:reaction, 4 + i, 3, 0.0) for i in 1:4]
+        @test all(isapprox.(Fz, sc; rtol = 1e-12))
+        @test isapprox(sum(Fz), p * 48.0; rtol = 1e-12)
+        for i in 1:4, k in (1, 2, 4, 5, 6)
+            @test abs(row(:reaction, 4 + i, k, 0.0)) <= 1e-12 * sc
+        end
+        # The model path, to the snapshot primary rule, and equilibrium (A-11).
+        @test X[:, 1] ≈ m.u rtol = 1e-12
+        ri = findall(r -> r.quantity === :reaction, rows)
+        fixed = [m.nodes[r.target].globalID[r.k] for r in rows[ri]]
+        @test maximum(abs.(D[ri, 1] .- m.reactions[fixed])) <= 1e-12 * maximum(abs, m.reactions)
+        err, _ = _rm_err(rows, D[:, 1], _rm_reference(m, rows, m.u, m.loads, nothing))
+        @test err <= 1.0
+        m.reactions[fixed] = D[ri, 1]
+        m.u = X[:, 1]
+        @test (check_equilibrium(m); true)
     end
 
     @testset "T3 superposition and combination" begin
