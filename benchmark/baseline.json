@@ -195,6 +195,18 @@
       "memory_bytes": 20288.0,
       "min_ns": 10625.0,
       "run_spread_pct": 1.8
+    },
+    "tributary/strip_split(6x8, two axes)": {
+      "allocs": 626,
+      "median_ns": 13042.0,
+      "memory_bytes": 31760.0,
+      "recorded_from": "one quiet compare.jl run (A-47 3b-3, 7 Dec 2026); machine load ~7 during a 5-process merge gave ~2.5x inflated medians; re-record on a quiet machine"
+    },
+    "tributary/strip_split(L, two axes)": {
+      "allocs": 10534,
+      "median_ns": 1.305e6,
+      "memory_bytes": 530320.0,
+      "recorded_from": "one quiet compare.jl run (A-47 3b-3, 7 Dec 2026); machine load ~7 during a 5-process merge gave ~2.5x inflated medians; re-record on a quiet machine"
     }
   },
   "machine": {
