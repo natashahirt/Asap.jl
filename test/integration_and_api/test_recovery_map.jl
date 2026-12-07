@@ -437,18 +437,18 @@ end
             solve!(m)
             return m, [s.loads for s in splits]
         end
-        hand = ((L = (6.0, 8.0, 6.0, 8.0), w = (0.0, 3ps[1], 0.0, 3ps[1])),
-                (L = (6.0, 8.0, 6.0, 8.0), w = (4ps[2], 0.0, 4ps[2], 0.0)))
+        Ls = (6.0, 8.0, 6.0, 8.0)                               # beam lengths
+        ws = ((0.0, 3ps[1], 0.0, 3ps[1]), (4ps[2], 0.0, 4ps[2], 0.0))  # hand w per column
         for j in 1:2
             m, basis = slab(j)
             rows = _rm_rows(m)
             f, rm, U, D, X = _rm_demands(m, rows; basis = basis)
             row(q, t, k, ξ) = D[findfirst(r -> r.quantity === q && r.target == t && r.k == k &&
                                                 r.ξ == ξ, rows), j]
+            sc = 12.0 * ps[j]                                   # the receiving beams' end shear
             # (c) hand values on the four beams.
             for b in 1:4
-                L, w = hand[j].L[b], hand[j].w[b]
-                sc = 12.0 * ps[j]                               # the receiving beams' end shear
+                L, w = Ls[b], ws[j][b]
                 @test isapprox(abs(row(:Vy, b, 0, 0.0)), w * L / 2; rtol = 1e-12, atol = 1e-12sc)
                 @test isapprox(abs(row(:Vy, b, 0, 1.0)), w * L / 2; rtol = 1e-12, atol = 1e-12sc)
                 @test isapprox(abs(row(:My, b, 0, 0.5)), w * L^2 / 8; rtol = 1e-12, atol = 1e-12sc)
@@ -461,10 +461,10 @@ end
             end
             # (c) base reactions: Fz = 12p at each corner, nothing else; (b) Σ Fz = p·48 m².
             Fz = [row(:reaction, 4 + i, 3, 0.0) for i in 1:4]
-            @test all(isapprox.(Fz, 12.0 * ps[j]; rtol = 1e-12))
+            @test all(isapprox.(Fz, sc; rtol = 1e-12))
             @test isapprox(sum(Fz), ps[j] * 48.0; rtol = 1e-12)
             for i in 1:4, k in (1, 2, 4, 5, 6)
-                @test abs(row(:reaction, 4 + i, k, 0.0)) <= 1e-12 * 12.0 * ps[j]
+                @test abs(row(:reaction, 4 + i, k, 0.0)) <= 1e-12 * sc
             end
             # (d) the model path (TributaryLoads as model loads, solve!): displacements,
             # reactions and every row from the kernels on its u, to the snapshot primary rule.
