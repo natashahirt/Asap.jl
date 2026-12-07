@@ -1,0 +1,202 @@
+# Register A-9 G2 (0010 §3.3): the basis-shaped displacement tangent and the demand
+# tangent dD = R·dU + dR·U + dC on the pure path.
+#
+# Oracles: (1) central finite differences of U and D, each model rebuilt at p ± h (no
+# shared state with the tangent); (2) closed forms: two crossed simply supported beams
+# (stiffness shares, the ToyGrillage oracle of menegroth 0029 D193) and a propped
+# cantilever under UDL; (3) the single-case `displacement_tangent` on a one-column basis.
+
+using Test, Asap, LinearAlgebra, ForwardDiff
+
+# ---------------------------------------------------------------------------------------
+# A 3-D portal with every member load type, a load on a support and a spring. Parameters
+# by name, so a finite difference rebuilds the model at p ± h.
+# ---------------------------------------------------------------------------------------
+const _BT_P0 = (A_beam = 0.01, E_beam = 200e9, Ix_col = 1e-4, Iy_col = 2e-4,
+                w_z = -2.0e3, p_trib = 2.0e3, g = 9.81, F_x = 3.0e3, P_y = 1.5e3)
+
+function _bt_portal(p = _BT_P0)
+    col = Section(0.01, 200e9, 77e9, p.Ix_col, p.Iy_col, 1.5e-4, 7850.0)
+    bm = Section(p.A_beam, p.E_beam, 77e9, 1e-4, 2e-4, 1.5e-4, 7850.0)
+    n1 = Node([0.0, 0.0, 0.0], :fixed)
+    n2 = Node([0.0, 0.0, 3.0], :free)
+    n3 = Node([4.0, 1.0, 3.5], :free)
+    n4 = Node([4.0, 1.0, 0.0], :fixed)
+    c1 = Element(n1, n2, col)
+    beam = Element(n2, n3, bm)
+    c2 = Element(n4, n3, col; release = :fixedfree)
+    loads = Asap.AbstractLoad[
+        NodeForce(n2, [p.F_x, -1.0e3, -2.0e3]),
+        NodeForce(n1, [7.0e2, 0.0, -9.0e2]),                      # on a support
+        LineLoad(beam, [0.0, 4.0e2, p.w_z]),
+        GravityLoad(beam, p.g),
+        TributaryLoad(beam, [0.0, 0.4, 1.0], [0.5, 1.2, 0.3], p.p_trib, (0.2, 0.3, -1.0)),
+        PointLoad(c2, 0.3, [1.0e3, p.P_y, -4.0e3])]
+    m = Model([n1, n2, n3, n4], Asap.FrameElement[c1, beam, c2], loads)
+    add_springs!(m, [Spring(n3, [4e6, 3e6, 5e6, 1e5, 2e5, 3e5])])
+    process!(m)
+    basis = [loads, loads[1:2], loads[3:end]]
+    rows = RecoveryRow[]
+    for t in 1:3, ξ in (0.0, 0.3, 0.5, 1.0), q in (:P, :Vy, :Vz, :T, :My, :Mz)
+        push!(rows, RecoveryRow(q, t, 0, ξ))
+    end
+    append!(rows, [RecoveryRow(:u, 2, k, 0.0) for k in 1:6])
+    append!(rows, [RecoveryRow(:reaction, 1, k, 0.0) for k in 1:6])
+    append!(rows, [RecoveryRow(:spring_force, 1, k, 0.0) for k in 1:6])
+    return m, basis, rows
+end
+
+"""U and D of the portal at parameters `p`, from scratch."""
+function _bt_UD(p)
+    m, basis, rows = _bt_portal(p)
+    f = factor_stiffness(m)
+    U = solve(f, load_matrix(m, f, basis))
+    rm = recovery_map(m, f, rows, basis)
+    return U, demands!(zeros(length(rows), length(basis)), rm, f, U)
+end
+
+"""The seed of parameter `name` on the portal `m` (its objects, in `_bt_portal`'s order)."""
+function _bt_seed(m, name)
+    c1, beam, c2 = m.frame_elements
+    L = m.loads
+    name === :A_beam && return ParameterSeed(frames = [beam => (; A = 1.0)])
+    name === :E_beam && return ParameterSeed(frames = [beam => (; E = 1.0)])
+    name === :Ix_col && return ParameterSeed(frames = [c1 => (; Ix = 1.0), c2 => (; Ix = 1.0)])
+    name === :Iy_col && return ParameterSeed(frames = [c1 => (; Iy = 1.0), c2 => (; Iy = 1.0)])
+    name === :w_z && return ParameterSeed(loads = [L[3] => [0.0, 0.0, 1.0]])
+    name === :g && return ParameterSeed(loads = [L[4] => 1.0])
+    name === :p_trib && return ParameterSeed(loads = [L[5] => 1.0])
+    name === :F_x && return ParameterSeed(loads = [L[1] => [1.0, 0.0, 0.0]])
+    name === :P_y && return ParameterSeed(loads = [L[6] => [0.0, 1.0, 0.0]])
+    error("unknown parameter $name")
+end
+
+const _BT_NAMES = (:A_beam, :E_beam, :Ix_col, :Iy_col, :w_z, :g, :p_trib, :F_x, :P_y)
+
+@testset "A-9 G2: basis displacement and demand tangents" begin
+    m, basis, rows = _bt_portal()
+    f = factor_stiffness(m)
+    U = solve(f, load_matrix(m, f, basis))
+    rm = recovery_map(m, f, rows, basis)
+    D0 = demands!(zeros(length(rows), 3), rm, f, U)
+    seeds = [_bt_seed(m, n) for n in _BT_NAMES]
+    dU = displacement_tangent(m, f, U, basis, seeds)
+    dD = demand_tangent(m, f, rm, U, dU, basis, seeds)
+    @test size(dU) == (length(f.dofs), 3, length(seeds))
+    @test size(dD) == (length(rows), 3, length(seeds))
+
+    @testset "finite differences: $(name)" for (j, name) in enumerate(_BT_NAMES)
+        p0 = getfield(_BT_P0, name)
+        h = 1e-6 * abs(p0)
+        Up, Dp = _bt_UD(merge(_BT_P0, NamedTuple{(name,)}((p0 + h,))))
+        Um, Dm = _bt_UD(merge(_BT_P0, NamedTuple{(name,)}((p0 - h,))))
+        dU_fd = (Up .- Um) ./ 2h
+        dD_fd = (Dp .- Dm) ./ 2h
+        # Central differences: truncation O(h²) and rounding ~1e-16·|D|/h, both far
+        # under 1e-6 of the derivative's scale (the floor covers rows that are ~0).
+        @test isapprox(dU[:, :, j], dU_fd; rtol = 1e-6,
+                       atol = 1e-6 * maximum(abs, dU_fd) + 1e-9 * maximum(abs, U) / abs(p0))
+        @test isapprox(dD[:, :, j], dD_fd; rtol = 1e-6,
+                       atol = 1e-6 * maximum(abs, dD_fd) + 1e-9 * maximum(abs, D0) / abs(p0))
+        @test maximum(abs, dD_fd) > 0                  # every seed moves some demand
+    end
+
+    @testset "agrees with the single-case method on a one-column basis" begin
+        ms, _, _ = _bt_portal()
+        solve!(ms)
+        fs = factor_stiffness(ms)
+        ss = [_bt_seed(ms, n) for n in _BT_NAMES]
+        du1 = displacement_tangent(ms, fs, ms.u, ss)
+        Us = solve(fs, load_matrix(ms, fs, [ms.loads]))
+        dUs = displacement_tangent(ms, fs, Us, [ms.loads], ss)
+        for j in eachindex(ss)
+            @test isapprox(dUs[:, 1, j], du1[fs.dofs, j]; rtol = 1e-12,
+                           atol = 1e-12 * maximum(abs, du1[:, j]))
+        end
+    end
+
+    @testset "closed form: two crossed simply supported beams" begin
+        # Beam 1 along x (span L1), beam 2 along y (span L2), joined at the centre c,
+        # pinned at the four ends; P down at c. By symmetry c does not rotate, so each
+        # beam is a simply supported beam with a midspan point load, stiffness
+        # k = 48EI/L³ (hand derivation: by symmetry each half is a cantilever of length
+        # L/2 under P/2, tip deflection (P/2)(L/2)³/(3EI) = PL³/(48EI)). The share
+        # of beam 1 is P₁ = P·k₁/(k₁+k₂); each of its supports carries P₁/2, and
+        # dP₁/dI₁ = P·(48E/L₁³)·k₂/(k₁+k₂)².
+        E, L1, L2, I1, I2, P = 200e9, 6.0, 4.0, 3e-5, 1e-5, 1.0e4
+        s1 = Section(0.01, E, 77e9, I1, I1, 2e-5)
+        s2 = Section(0.01, E, 77e9, I2, I2, 2e-5)
+        c = Node([0.0, 0.0, 0.0], :free)
+        e1 = Node([-L1 / 2, 0.0, 0.0], :pinned); e2 = Node([L1 / 2, 0.0, 0.0], :pinned)
+        e3 = Node([0.0, -L2 / 2, 0.0], :pinned); e4 = Node([0.0, L2 / 2, 0.0], :pinned)
+        b1a, b1b = Element(e1, c, s1), Element(c, e2, s1)
+        b2a, b2b = Element(e3, c, s2), Element(c, e4, s2)
+        xm = Model([c, e1, e2, e3, e4], Asap.FrameElement[b1a, b1b, b2a, b2b],
+                   Asap.AbstractLoad[NodeForce(c, [0.0, 0.0, -P])])
+        process!(xm)
+        xb = [xm.loads]
+        xf = factor_stiffness(xm)
+        xU = solve(xf, load_matrix(xm, xf, xb))
+        xrows = [RecoveryRow(:reaction, 2, 3, 0.0), RecoveryRow(:u, 1, 3, 0.0)]
+        xrm = recovery_map(xm, xf, xrows, xb)
+        xD = demands!(zeros(2, 1), xrm, xf, xU)
+        k1, k2 = 48E * I1 / L1^3, 48E * I2 / L2^3
+        @test xD[1, 1] ≈ P * k1 / (k1 + k2) / 2 rtol = 1e-10      # hand value
+        @test xD[2, 1] ≈ -P / (k1 + k2) rtol = 1e-10
+        xs = [ParameterSeed(frames = [b1a => (; Ix = 1.0, Iy = 1.0), b1b => (; Ix = 1.0, Iy = 1.0)])]
+        xdU = displacement_tangent(xm, xf, xU, xb, xs)
+        xdD = demand_tangent(xm, xf, xrm, xU, xdU, xb, xs)
+        dk1 = 48E / L1^3
+        @test xdD[1, 1, 1] ≈ P * dk1 * k2 / (k1 + k2)^2 / 2 rtol = 1e-9
+        @test xdD[2, 1, 1] ≈ P * dk1 / (k1 + k2)^2 rtol = 1e-9
+    end
+
+    @testset "closed form: propped cantilever under UDL" begin
+        # Fixed at x = 0, pinned at x = L, uniform w: fixed-end moment wL²/8, independent
+        # of EI (hand derivation: the cantilever tip deflection wL⁴/(8EI) is cancelled by
+        # the prop R·L³/(3EI), so R = 3wL/8 and M(0) = wL²/2 − R·L = wL²/8; EI cancels).
+        # So dM/dI = 0 and dM/dw = L²/8 (magnitudes).
+        L, w = 5.0, 3.0e3
+        a = Node([0.0, 0.0, 0.0], :fixed); b = Node([L, 0.0, 0.0], :pinned)
+        el = Element(a, b, Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 2e-4))
+        ll = LineLoad(el, [0.0, 0.0, -w])
+        pm = Model([a, b], Asap.FrameElement[el], Asap.AbstractLoad[ll])
+        process!(pm)
+        pb = [pm.loads]
+        pf = factor_stiffness(pm)
+        pU = solve(pf, load_matrix(pm, pf, pb))
+        prows = [RecoveryRow(:My, 1, 0, 0.0), RecoveryRow(:Mz, 1, 0, 0.0)]
+        prm = recovery_map(pm, pf, prows, pb)
+        pD = demands!(zeros(2, 1), prm, pf, pU)
+        r = argmax(abs.(pD[:, 1]))
+        @test abs(pD[r, 1]) ≈ w * L^2 / 8 rtol = 1e-10
+        ps = [ParameterSeed(frames = [el => (; Ix = 1.0, Iy = 1.0)]),
+              ParameterSeed(loads = [ll => [0.0, 0.0, -1.0]])]             # d/dw
+        pdU = displacement_tangent(pm, pf, pU, pb, ps)
+        pdD = demand_tangent(pm, pf, prm, pU, pdU, pb, ps)
+        @test abs(pdD[r, 1, 1]) <= 1e-8 * abs(pD[r, 1]) / 1e-4   # per unit I, scale M/I
+        @test pdD[r, 1, 2] ≈ sign(pD[r, 1]) * L^2 / 8 rtol = 1e-10
+    end
+
+    @testset "refusals" begin
+        drow = recovery_map(m, f, [RecoveryRow(:deflection, 2, 3, 0.5)], basis)
+        @test_throws ArgumentError demand_tangent(m, f, drow, U, dU, basis, seeds)
+        ns = [ParameterSeed(nodes = [m.nodes[2] => (0.0, 0.0, 1.0)])]
+        @test_throws ArgumentError demand_tangent(m, f, rm, U, zeros(size(U)..., 1), basis, ns)
+        @test_throws DimensionMismatch demand_tangent(m, f, rm, U, dU[:, :, 1:2], basis, seeds)
+        @test_throws DimensionMismatch displacement_tangent(m, f, U[:, 1:2], basis, seeds)
+        stray = NodeForce(m.nodes[3], [1.0, 0.0, 0.0])
+        @test_throws ArgumentError displacement_tangent(m, f, U, basis,
+                                                        [ParameterSeed(loads = [stray => [1.0, 0, 0]])])
+        # A map from another stiffness state.
+        m2, b2, r2 = _bt_portal()
+        f2 = factor_stiffness(m2)
+        rm2 = recovery_map(m2, f2, r2, b2)
+        m2.frame_elements[2].section = Section(0.02, 200e9, 77e9, 1e-4, 2e-4, 1.5e-4, 7850.0)
+        update!(m2)
+        refactor!(f2, m2)
+        U2 = solve(f2, load_matrix(m2, f2, b2))
+        @test_throws ArgumentError demand_tangent(m2, f2, rm2, U2, zeros(size(U2)..., 0), b2,
+                                                  ParameterSeed[])
+    end
+end

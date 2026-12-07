@@ -266,7 +266,11 @@ function _member_row(row::RecoveryRow, el::Element, u_e::AbstractVector{Float64}
         lx, ly, lz = el.LCS[1], el.LCS[2], el.LCS[3]
         return dx*lx[k] + dy*ly[k] + dz*lz[k]
     end
-    F = _internal_forces!(sc.fo, el, u_e, loads, sc.xs, sc.ws)
+    return _force_entry(_internal_forces!(sc.fo, el, u_e, loads, sc.xs, sc.ws), q)
+end
+
+"""The `q` entry (`:P`, `:Vy`, `:Vz`, `:T`, `:My`, `:Mz`) of a one-station force output."""
+function _force_entry(F, q::Symbol)
     q === :P && return F.P[1]
     q === :Vy && return F.Vy[1]
     q === :Vz && return F.Vz[1]
@@ -314,4 +318,143 @@ function _load_terms!(C::Matrix{Float64}, model::AbstractModel, f::StiffnessFact
         end
     end
     return C
+end
+
+# =============================================================================
+# The demand tangent dD = R·dU + dR·U + dC (0010 §3.3; Register A-9 G2)
+# =============================================================================
+
+"""
+    demand_tangent(model, f::StiffnessFactor, rm::RecoveryMap, U, dU, basis,
+                   seeds::AbstractVector{ParameterSeed}) -> Array{Float64, 3}
+
+Tangent of the demands `D = rm.R·U + rm.C` ([`demands!`](@ref)) for the load basis
+`basis` the map was built with: `dD[:, b, j] = R·dU[:, b, j] + (dR/dp_j)·U[:, b] +
+dC[:, b]/dp_j`, `length(rm.rows) × nb × ns` (0010 §3.3), with `dU` from the basis method
+of [`displacement_tangent`](@ref). The partial `(dR·U + dC)` (each row at fixed element
+displacements) is:
+
+- `:u`, `:spring_force`: 0 (a spring's stiffness is not a parameter);
+- `:reaction`: `((dK/dp)·u_b − dF_b/dp)[d]`, the negated restrained rows of the
+  tangent right-hand side (`_basis_tangent_rhs`);
+- member force rows on element `e`: the force kernel on `(dK_e/dp)·u_e`
+  ([`_internal_forces_Ku!`](@ref); `dK_e` from the same dual evaluation as the
+  displacement tangent, nonzero when the seed names `e`), plus the in-span fields of the
+  column's member loads on `e`, each linear in its magnitude: a `GravityLoad` scaled by
+  `dA/A + dg/g`, a `TributaryLoad` by `dp/p`, a `LineLoad` or `PointLoad` evaluated at
+  its magnitude seed. These fields read the loads and the element's geometry only (not
+  E or I), so this is exact for section and load-magnitude seeds.
+
+Throws `ArgumentError` for: a seed that moves a node (the member axes and lengths move;
+not implemented), `:deflection` rows (the in-span sag depends on EI; not implemented), a
+magnitude seed on a zero-pressure `TributaryLoad` or zero-factor `GravityLoad`, a map
+not built at `f`'s stiffness state, and what the basis method of `displacement_tangent`
+refuses; `DimensionMismatch` on sizes. Requires `using ForwardDiff`.
+"""
+function demand_tangent(model::Union{Model, ShellModel}, f::StiffnessFactor, rm::RecoveryMap,
+                        U::StridedMatrix{Float64}, dU::AbstractArray{Float64, 3},
+                        basis::AbstractVector{<:AbstractVector{<:AbstractLoad}},
+                        seeds::AbstractVector{ParameterSeed})
+    who = "demand_tangent"
+    nb, ns, nr = length(basis), length(seeds), length(rm.rows)
+    (rm.generation == f.generation && rm.dofs == f.dofs) || throw(ArgumentError(
+        "$who: the recovery map was built at another stiffness state or on other solve " *
+        "DOFs than the factor; rebuild it with recovery_map."))
+    size(rm.C, 2) == nb || throw(DimensionMismatch(
+        "$who: the map's basis has $(size(rm.C, 2)) columns; basis has $nb."))
+    size(dU) == (length(f.dofs), nb, ns) || throw(DimensionMismatch(
+        "$who: dU is $(size(dU)); expected $((length(f.dofs), nb, ns))."))
+    for row in rm.rows
+        row.quantity === :deflection && throw(ArgumentError(
+            "$who: :deflection rows are not differentiated (the in-span sag depends on EI)."))
+    end
+    for s in seeds, (n, dx) in s.nodes
+        dx == _ZERO3 || throw(ArgumentError(
+            "$who: a seed moves the node at $(_fmt_xyz(n)); geometry seeds move the member " *
+            "axes and lengths, which the demand tangent does not differentiate."))
+    end
+    # Checks of U, the factor, the basis and the seeds; the reaction partials.
+    rhs = _basis_tangent_rhs(model, f, U, basis, seeds, who)
+    X = full_displacements(f, U)
+    dD = Array{Float64}(undef, nr, nb, ns)
+    for j in 1:ns
+        mul!(view(dD, :, :, j), rm.R, view(dU, :, :, j))
+    end
+    model isa Model || return _add_reaction_partials!(dD, model, rm, rhs)
+    els = model.frame_elements
+    by_el = [[AbstractLoad[] for _ in eachindex(els)] for _ in 1:nb]
+    for (b, loads) in enumerate(basis), load in loads
+        load isa ElementLoad && push!(by_el[b][load.element.elementID::Int], load)
+    end
+    sc = _row_scratch()
+    buf = _FrameKBuffers(typeof(_tangent_number(0.0, 0.0)))
+    w = zeros(12)
+    for (j, s) in enumerate(seeds)
+        idx = _SeedIndex(s)
+        dK = IdDict{Element, Matrix{Float64}}(el => _tangent_part.(_dK_element(el, idx, buf))
+                                              for (el, _) in s.frames)
+        for (r, row) in enumerate(rm.rows)
+            row.quantity in _FORCE_ROWS || continue
+            el = els[row.target]::Element
+            sc.xs[1] = row.ξ * el.length
+            dKe = get(dK, el, nothing)
+            for b in 1:nb
+                acc = 0.0
+                if dKe !== nothing
+                    mul!(w, dKe, view(X, el.globalID, b))
+                    acc += _force_entry(_internal_forces_Ku!(sc.fo, el, w, (), sc.xs, sc.ws),
+                                        row.quantity)
+                end
+                for load in by_el[b][row.target]
+                    acc += _load_field_partial(row, el, load, idx, sc)
+                end
+                dD[r, b, j] += acc
+            end
+        end
+    end
+    return _add_reaction_partials!(dD, model, rm, rhs)
+end
+
+"""The reaction-row partials `−rhs[d, b, j]` added into `dD`."""
+function _add_reaction_partials!(dD, model, rm::RecoveryMap, rhs::Array{Float64, 3})
+    for (r, row) in enumerate(rm.rows)
+        row.quantity === :reaction || continue
+        d = model.nodes[row.target].globalID[row.k]
+        @views dD[r, :, :] .-= rhs[d, :, :]
+    end
+    return dD
+end
+
+"""
+d/dp of member load `load`'s in-span field in row `row` at fixed displacements, by
+linearity in its magnitude: the field of `load` itself scaled, or of the same load at
+its magnitude seed. 0 when the seed does not move the load.
+"""
+function _load_field_partial(row::RecoveryRow, el::Element, load::ElementLoad,
+                             idx::_SeedIndex, sc)
+    dm = get(idx.loads, load, _ZERO_LOAD_SEED)
+    field(l) = _force_entry(_internal_forces!(sc.fo, el, sc.zero_u, (l,), sc.xs, sc.ws),
+                            row.quantity)
+    if load isa GravityLoad                          # w = ρ A g
+        dA = get(idx.frames, el, ntuple(_ -> 0.0, 8))[3]
+        (dA == 0 && dm[1] == 0) && return 0.0
+        (dm[1] != 0 && load.factor == 0) && throw(ArgumentError(
+            "demand_tangent: a factor seed on a GravityLoad (element id :$(el.id)) whose " *
+            "factor is zero; its field is not linear in a zero factor. Give it a nonzero factor."))
+        return field(load) * (dA / el.section.A + (dm[1] == 0 ? 0.0 : dm[1] / load.factor))
+    elseif load isa TributaryLoad
+        dm[1] == 0 && return 0.0
+        load.pressure == 0 && throw(ArgumentError(
+            "demand_tangent: a magnitude seed on a TributaryLoad (element id :$(el.id)) " *
+            "whose pressure is zero. Give the load a nonzero pressure."))
+        return field(load) * (dm[1] / load.pressure)
+    elseif load isa LineLoad
+        dm == _ZERO_LOAD_SEED && return 0.0
+        return field(LineLoad(el, collect(dm)))
+    elseif load isa PointLoad
+        dm == _ZERO_LOAD_SEED && return 0.0
+        return field(PointLoad(el, load.position, collect(dm)))
+    end
+    throw(ArgumentError("demand_tangent: a $(nameof(typeof(load))) member load has no " *
+                        "magnitude derivative here."))
 end
