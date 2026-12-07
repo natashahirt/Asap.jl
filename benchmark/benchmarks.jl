@@ -158,7 +158,7 @@ let
     for (key, xy) in ("strip_split(6x8)" => [(0.0, 0.0), (6.0, 0.0), (6.0, 8.0), (0.0, 8.0)],
                       "strip_split(10-gon)" => [(0.0, 0.0), (6.0, 0.0), (6.0, 2.0), (4.0, 2.5), (6.5, 5.0),
                                                 (3.0, 7.0), (2.5, 4.0), (1.0, 6.0), (-1.0, 3.0), (1.5, 2.0)])
-        SUITE["tributary"][key] = @benchmarkable strip_split($xy, $(cell(xy)), [(1.0, 0.0)],
+        SUITE["tributary"][key] = @benchmarkable strip_split($xy, $(cell(xy)), $([(1.0, 0.0)]),
                                                              $(fill(:continuous, length(xy))), 4.0e3)
     end
     # ---- strip_split, two axes (A-47 3b-3): the 6 × 8 m bay (constant shares) and an L
