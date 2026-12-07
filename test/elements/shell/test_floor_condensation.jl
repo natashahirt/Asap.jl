@@ -386,9 +386,9 @@ const _FC_TOL = 1e-9
         Kn = sparse([1.0 1.0; 1.0 1.0 + 1e-14])
         Fn = cholesky(Symmetric(Kn); check = false)
         @test issuccess(Fn)
-        @test_throws ArgumentError Asap._check_floor_pivots(Fn, Kn, [1, 2], [sq[1, 1]], Asap.FLOOR_PIVOT_RTOL)
+        @test_throws ArgumentError Asap._check_floor_pivots(Fn, Kn, [1, 2], [sq[1, 1]], Asap.PIVOT_RTOL)
         Kw = sparse([2.0 1.0; 1.0 2.0])
-        @test Asap._check_floor_pivots(cholesky(Symmetric(Kw)), Kw, [1, 2], [sq[1, 1]], Asap.FLOOR_PIVOT_RTOL) === nothing
+        @test Asap._check_floor_pivots(cholesky(Symmetric(Kw)), Kw, [1, 2], [sq[1, 1]], Asap.PIVOT_RTOL) === nothing
 
         # Unsupported element type mixed into the floor.
         sec = Section(1.0e-2u"m^2", 200.0u"GPa", 80.0u"GPa", 1e-4u"m^4", 1e-4u"m^4", 1e-5u"m^4")

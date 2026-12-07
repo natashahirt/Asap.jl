@@ -95,9 +95,21 @@ since no member load carries a torque, and zero by construction for `FixedFree`,
 """
 function _internal_forces!(out, element::Element, u_e::AbstractVector{Float64},
                            loads, xs::AbstractVector{Float64}, ws)
-    f = ws.b
     mul!(ws.a, element.K, u_e)
-    mul!(f, element.R, ws.a)
+    return _internal_forces_Ku!(out, element, ws.a, loads, xs, ws)
+end
+
+"""
+    _internal_forces_Ku!(out, element, Ku, loads, xs, ws) -> out
+
+[`_internal_forces!`](@ref) from `Ku = K·u_e` (N, N·m; the element's global end forces)
+in place of `u_e`. The demand tangent ([`demand_tangent`](@ref)) passes `(dK/dp)·u_e`.
+`Ku` may be `ws.a`.
+"""
+function _internal_forces_Ku!(out, element::Element, Ku::AbstractVector{Float64},
+                              loads, xs::AbstractVector{Float64}, ws)
+    f = ws.b
+    mul!(f, element.R, Ku)
     Te = _member_Te!(ws, element, "internal forces")
     Te === nothing || ldiv!(transpose(UnitUpperTriangular(Te)), f)
     mask = etype2DOF[typeof(element)]

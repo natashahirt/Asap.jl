@@ -185,7 +185,7 @@ end
         # loads carry 2p: the equilibrium check fails, as it must (residual p × area).
         al.pressure = 2p
         solve!(model)
-        @test_throws EquilibriumError check_equilibrium(model)
+        @test_throws r"^AsapAnalysisError \(:equilibrium\)" check_equilibrium(model)
         # Re-assembled (update!), the solve matches the loads.
         update!(model; loads_only = true)
         solve!(model)

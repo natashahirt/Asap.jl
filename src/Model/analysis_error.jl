@@ -1,0 +1,41 @@
+# =============================================================================
+# The one analysis-failure exception (Register A-13)
+# =============================================================================
+#
+# Bad input throws `ArgumentError` (or `DimensionMismatch` on sizes). An analysis that
+# cannot produce a valid result throws `AsapAnalysisError` with a `kind`, which
+# MenegrothAnalysis maps to a `CoreError` kind.
+
+"""The kinds of [`AsapAnalysisError`](@ref)."""
+const ANALYSIS_ERROR_KINDS = (:mechanism, :indefinite, :equilibrium)
+
+"""
+    AsapAnalysisError(kind, message, data)
+
+An analysis failure (Register A-13). `kind` is one of [`ANALYSIS_ERROR_KINDS`](@ref):
+
+- `:mechanism`: the stiffness of a factor without a geometric stiffness is singular to
+  the pivot tolerance [`PIVOT_RTOL`](@ref) (`factor_stiffness`, `refactor!`). `data` is
+  `(dofs, nodes, local_dofs)`: the global DOFs whose pivots fail, the node index in
+  `model.nodes` of each and its DOF there (1–6: ux, uy, uz, rx, ry, rz).
+- `:indefinite`: that stiffness is not positive semidefinite (a negative stiffness, so
+  not a mechanism). `data` is `(;)`.
+- `:equilibrium`: [`check_equilibrium`](@ref) found reactions and loads out of balance.
+  `data` is `(balance, model_type, about, force_residual, moment_residual, force_scale,
+  moment_scale, rtol)` (`balance` `:global` or `:tributary_split`; m, N, N·m).
+
+`message` is the full explanation shown by `showerror`.
+"""
+struct AsapAnalysisError <: Exception
+    kind::Symbol
+    message::String
+    data::NamedTuple
+    function AsapAnalysisError(kind::Symbol, message::String, data::NamedTuple)
+        kind in ANALYSIS_ERROR_KINDS || throw(ArgumentError(
+            "AsapAnalysisError: unknown kind :$kind; the kinds are $(ANALYSIS_ERROR_KINDS)."))
+        return new(kind, message, data)
+    end
+end
+
+Base.showerror(io::IO, e::AsapAnalysisError) =
+    print(io, "AsapAnalysisError (:", e.kind, "): ", e.message)

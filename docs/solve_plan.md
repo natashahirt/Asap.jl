@@ -439,7 +439,10 @@ and `_factor_internal_block` go; `RigidLinkCondensation.fact_II` holds a
   `f` while it is refactored (MenegrothAnalysis refactors between rounds).
 - **Batching.** Same K: one factor, the batch is more columns of F (0010 D78 keeps the
   batch in the weights). Different K: one `StiffnessFactor` per K; independent objects,
-  may be built on separate tasks. No stiffness-scaling API.
+  may be built on separate tasks. No stiffness-scaling API. **One model per concurrent
+  stiffness state** (user, 7 Dec 2026, A-9 note G3): a factor reads its model's `S` and a
+  size change writes the model (`update!`), so two stiffness states in use at once need
+  two models; on one model, `update!` → `refactor!` → solve run in sequence.
 - **Determinism (A-12).** F columns are independent; R is assembled in row order; T1
   records whether column j of `solve(f, F)` depends on `nb`, and T4 asserts column j of
   `R·U` does not. BLAS is pinned to one thread in the engine and in CI (Q9 decided), and

@@ -56,6 +56,29 @@ jobs:
           using Pkg
           Pkg.test()
 
+  threads:
+    # Register A-12: the whole suite at four Julia threads (assembly, element processing and
+    # the scatter map are threaded). test_thread_determinism.jl also compares -t 1 and -t 4
+    # bitwise in subprocesses on every leg.
+    name: Test (4 threads)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.12'
+      - uses: julia-actions/cache@v2
+      - name: Resolve
+        shell: julia --color=yes --project=. {0}
+        run: |
+          using Pkg
+          Pkg.instantiate()
+      - name: Test at -t 4
+        shell: julia --color=yes --project=. {0}
+        run: |
+          using Pkg
+          Pkg.test(; julia_args = `--threads=4`)
+
   core-only:
     name: Core without Meshes or Unitful
     runs-on: ubuntu-latest

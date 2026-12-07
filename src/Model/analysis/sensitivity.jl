@@ -295,9 +295,12 @@ function _frame_dual_ends(el::Element, idx::_SeedIndex)
     return _tangent_number.(xs, collect(dxs)), _tangent_number.(xe, collect(dxe))
 end
 
-"""(dK_e/dp)·u_e of an element (12- or 18-vector) for a seed that touches it."""
+"""(dK_e/dp)·u_e of an element (12- or 18-vector; a matrix, one column per column of
+`u`, when `u` is a matrix) for a seed that touches it."""
 _dK_u_element(el::AbstractElement, idx::_SeedIndex, u::AbstractVector{Float64}, buf::_FrameKBuffers) =
     _tangent_part.(_dK_element(el, idx, buf) * u[el.globalID])
+_dK_u_element(el::AbstractElement, idx::_SeedIndex, u::AbstractMatrix{Float64}, buf::_FrameKBuffers) =
+    _tangent_part.(_dK_element(el, idx, buf)) * u[el.globalID, :]
 
 """
     _dK_element(el, idx, buf) -> dual K_e
@@ -403,14 +406,18 @@ end
 _index_load!(::_LoadIndex, load::AbstractLoad, k::Int) = throw(ArgumentError(
     "sensitivity: load $k is a $(nameof(typeof(load))), whose dF/dp is not implemented."))
 
-"""Throw unless every load the seed names is in the model; return the loads the seed
-moves (sorted positions), each once."""
-function _touched_loads(lidx::_LoadIndex, s::ParameterSeed)
+"""Throw unless every load the seed names is in the model (with `strict = false`, skip a
+seeded load that is not in `lidx`: one basis column of several); return the loads the
+seed moves (sorted positions), each once."""
+function _touched_loads(lidx::_LoadIndex, s::ParameterSeed; strict::Bool = true)
     ks = Int[]
     for (ld, _) in s.loads
         k0 = get(lidx.pos, ld, 0)
-        k0 == 0 && throw(ArgumentError(
-            "ParameterSeed: a seeded $(nameof(typeof(ld))) is not a load of the model."))
+        if k0 == 0
+            strict && throw(ArgumentError(
+                "ParameterSeed: a seeded $(nameof(typeof(ld))) is not a load of the model."))
+            continue
+        end
         for k in k0:length(lidx.loads)               # every listing of it
             lidx.loads[k] === ld && push!(ks, k)
         end
@@ -609,7 +616,7 @@ are dF/dp − (dK/dp) u = Σ_loads dF_l/dp − Σ_e L_eᵀ (dK_e/dp) u_e. `el` i
 `nothing` for every other contribution (stiffness terms, nodal and shell-node loads).
 """
 function _foreach_rhs(f, ctx::_SensContext, lidx::Union{_LoadIndex, Nothing}, s::ParameterSeed,
-                      u::Vector{Float64}, buf::_FrameKBuffers)
+                      u::VecOrMat{Float64}, buf::_FrameKBuffers)
     s.factor == 0 || throw(ArgumentError(
         "ParameterSeed: `factor` (the floor membrane factor α) applies to " *
         "condense_floor_tangent only; it is not a model parameter."))
@@ -617,7 +624,7 @@ function _foreach_rhs(f, ctx::_SensContext, lidx::Union{_LoadIndex, Nothing}, s:
     idx = _SeedIndex(s)
     for k in ks
         el = ctx.elems[k]
-        f(el.globalID, .-(_dK_u_element(el, idx, u, buf)::Vector{Float64}), nothing)
+        f(el.globalID, .-(_dK_u_element(el, idx, u, buf)::Array{Float64}), nothing)
     end
     lidx === nothing && return nothing              # no seed can move a load (see `_sensitivity_state`)
     for k in _touched_loads(lidx, s)
@@ -752,6 +759,90 @@ function displacement_tangent(model::Union{Model, ShellModel}, f::StiffnessFacto
     du = zeros(model.nDOFs, length(seeds))
     du[dofs, :] = solve(f, rhs[dofs, :])
     return du
+end
+
+"""
+    displacement_tangent(model, f::StiffnessFactor, U::StridedMatrix{Float64}, basis,
+                         seeds::AbstractVector{ParameterSeed}) -> Array{Float64, 3}
+
+Tangent-mode sensitivities of the pure-path displacements (0010 §3.3, Register A-9 G2):
+`dU[:, b, j]` is dU[:, b]/dp_j on the solve DOFs `f.dofs`, `length(f.dofs) × nb × ns`,
+for `U = solve(f, load_matrix(model, f, basis))`, from
+
+    K dU[:, b]/dp_j = (dF_b/dp_j − (dK/dp_j) u_b)[dofs],
+
+with `u_b = full_displacements(f, U)[:, b]` and F_b = P − Pf over basis column `b`'s
+loads (not `model.loads`: nothing is read from `model.u` or the load assembly). One dual
+evaluation of `dK_e` per touched element and seed serves every column; one multi-RHS
+back-substitution on `f` per seed. Same seeds, factor requirements (the free-DOF
+stiffness alone) and per-element and per-load checks as the single-case method; a seeded
+load must be in some basis column. Throws `DimensionMismatch` on the size of `U`, and
+`ArgumentError` for what `load_matrix` refuses.
+"""
+function displacement_tangent(model::Union{Model, ShellModel}, f::StiffnessFactor,
+                              U::StridedMatrix{Float64},
+                              basis::AbstractVector{<:AbstractVector{<:AbstractLoad}},
+                              seeds::AbstractVector{ParameterSeed})
+    rhs = _basis_tangent_rhs(model, f, U, basis, seeds, "displacement_tangent")
+    dofs = f.dofs
+    dU = Array{Float64}(undef, length(dofs), length(basis), length(seeds))
+    for j in eachindex(seeds)
+        dU[:, :, j] = solve(f, rhs[dofs, :, j])
+    end
+    return dU
+end
+
+"""
+    _basis_tangent_rhs(model, f, U, basis, seeds, who) -> Array{Float64, 3}
+
+`rhs[:, b, j] = dF_b/dp_j − (dK/dp_j) u_b` over all `nDOFs` (the right-hand sides of
+[`displacement_tangent`](@ref)'s basis method; [`demand_tangent`](@ref) reads its
+restrained rows for the reaction partials), after the checks named there.
+"""
+function _basis_tangent_rhs(model::Union{Model, ShellModel}, f::StiffnessFactor,
+                            U::StridedMatrix{Float64},
+                            basis::AbstractVector{<:AbstractVector{<:AbstractLoad}},
+                            seeds::AbstractVector{ParameterSeed}, who::String)
+    _require_tangent_backend()
+    model.processed || throw(ArgumentError("$who: process! the model first."))
+    (isempty(f.links) && !f.has_geometric && !f.exclude_shells && isempty(f.hold)) ||
+        throw(ArgumentError(
+            "$who: the StiffnessFactor is not of the free-DOF stiffness alone (it has " *
+            "rigid links, a geometric stiffness, the shells excluded, or held DOFs); the " *
+            "sensitivities support factor_stiffness(model) only."))
+    _check_consumer_factor(f, model, who)
+    nb = length(basis)
+    size(U) == (length(f.dofs), nb) || throw(DimensionMismatch(
+        "$who: U is $(size(U)); expected $((length(f.dofs), nb)) (solve DOFs × basis columns)."))
+    for (b, loads) in enumerate(basis), load in loads
+        _check_basis_load(model, load, b, who)
+    end
+    for s in seeds, (ld, _) in s.loads
+        any(loads -> any(l -> l === ld, loads), basis) || throw(ArgumentError(
+            "ParameterSeed: a seeded $(nameof(typeof(ld))) is not a load of any basis column."))
+    end
+    X = full_displacements(f, U)
+    ctx = _SensContext(model.nodes, _sens_elements(model))
+    buf = _FrameKBuffers(typeof(_tangent_number(0.0, 0.0)))
+    lidxs = any(_may_touch_loads, seeds) ? [_LoadIndex(loads) for loads in basis] : nothing
+    rhs = zeros(model.nDOFs, nb, length(seeds))
+    for (j, s) in enumerate(seeds)
+        _foreach_rhs(ctx, nothing, s, X, buf) do gid, v, _
+            @views rhs[gid, :, j] .+= v               # −(dK/dp) u, every column at once
+        end
+        lidxs === nothing && continue
+        idx = _SeedIndex(s)
+        for b in 1:nb
+            lidx = lidxs[b]
+            for k in _touched_loads(lidx, s; strict = false)
+                load = lidx.loads[k]
+                _dF_load(load, idx, get(idx.loads, load, _ZERO_LOAD_SEED)) do gid, v, _
+                    @views rhs[gid, b, j] .+= v       # dF_b/dp
+                end
+            end
+        end
+    end
+    return rhs
 end
 
 """

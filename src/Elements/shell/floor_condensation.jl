@@ -65,11 +65,12 @@ box diagonal), and |sin(angle)| between each element normal and the floor normal
 a 1 m floor, tight enough that the in-plane projection error is negligible."""
 const FLOOR_PLANAR_RTOL = 1e-6
 
-"""Default singularity tolerance on Cholesky pivots of `K_ii`: a pivot below
-`pivot_rtol`·(its diagonal entry) is treated as a mechanism. Engineering judgment:
-a true mechanism leaves a pivot at round-off level (~1e-13 or smaller); well-shaped
-meshes give ratios of order 1e-3–1."""
-const FLOOR_PIVOT_RTOL = 1e-10
+"""Singularity tolerance on Cholesky pivots: a squared pivot below `PIVOT_RTOL`·(its
+diagonal entry) is treated as a mechanism. The one limit for `condense_floor`'s `K_ii` and
+for a factor without a geometric stiffness (`factor_stiffness`, `refactor!`; Register
+A-10). Engineering judgment: a true mechanism leaves a pivot at round-off level (~1e-13
+or smaller); well-shaped meshes give ratios of order 1e-3–1."""
+const PIVOT_RTOL = 1e-10
 
 """Laminate coupling B is treated as zero when ‖B‖ ≤ `FLOOR_COUPLING_RTOL`·√(‖A‖‖D‖).
 Engineering judgment: a symmetric stack leaves B at round-off (~1e-16 relative)."""
@@ -423,7 +424,7 @@ _fmt_xyz(nd::Node) = "(" * join((string(round(p; sigdigits = 6)) for p in nd.pos
 
 """
     condense_floor(elements, retained; factor = 1.0, cache = nothing,
-                   planar_rtol = FLOOR_PLANAR_RTOL, pivot_rtol = FLOOR_PIVOT_RTOL)
+                   planar_rtol = FLOOR_PLANAR_RTOL, pivot_rtol = PIVOT_RTOL)
         -> FloorCondensation
 
 Condense the in-plane (membrane) stiffness of one planar floor onto its `retained`
@@ -464,7 +465,7 @@ function condense_floor(elements::AbstractVector, retained::AbstractVector{<:Nod
                         factor::Real = 1.0,
                         cache::Union{Nothing, FloorCondensationCache} = nothing,
                         planar_rtol::Real = FLOOR_PLANAR_RTOL,
-                        pivot_rtol::Real = FLOOR_PIVOT_RTOL)
+                        pivot_rtol::Real = PIVOT_RTOL)
     α = Float64(factor)
     (isfinite(α) && α > 0) || throw(ArgumentError(
         "condense_floor: factor must be finite and positive; got $factor."))

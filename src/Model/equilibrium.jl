@@ -3,38 +3,37 @@
 # =============================================================================
 
 """
-    EquilibriumError(balance, model_type, about, force_residual, moment_residual,
-                     force_scale, moment_scale, rtol)
+    _equilibrium_error(balance, model_type, about, force_residual, moment_residual,
+                       force_scale, moment_scale, rtol) -> AsapAnalysisError
 
-Thrown by [`check_equilibrium`](@ref) when a balance does not hold to the stated
-tolerance. `balance` is `:global` (support and spring reactions against the applied
-loads) or `:tributary_split` (the member loads of a beam-distributed `AreaLoad` against
-its pressure × true area). Moments are about the point `about` (m), the centre of the
-bounding box of the model's nodes. Residuals are in N and N·m; `force_scale` (N) and
-`moment_scale` (N·m) are the measures the relative tolerance `rtol` multiplies.
+The `:equilibrium` [`AsapAnalysisError`](@ref) of [`check_equilibrium`](@ref), when a
+balance does not hold to the stated tolerance. `balance` is `:global` (support and spring
+reactions against the applied loads) or `:tributary_split` (the member loads of a
+beam-distributed `AreaLoad` against its pressure × true area). Moments are about the
+point `about` (m), the centre of the bounding box of the model's nodes. Residuals are in N
+and N·m; `force_scale` (N) and `moment_scale` (N·m) are the measures the relative
+tolerance `rtol` multiplies. They are all in the error's `data`, with `column`, the basis
+column of the pure-path check (0 on the model path).
 """
-struct EquilibriumError <: Exception
-    balance::Symbol
-    model_type::Symbol
-    about::NTuple{3, Float64}
-    force_residual::NTuple{3, Float64}
-    moment_residual::NTuple{3, Float64}
-    force_scale::Float64
-    moment_scale::Float64
-    rtol::Float64
-end
-
-function Base.showerror(io::IO, e::EquilibriumError)
-    what = e.balance === :global ?
-        "the reactions and applied loads of the solved $(e.model_type) do not balance" :
-        "in the solved $(e.model_type), the member loads of a beam-distributed AreaLoad's " *
+function _equilibrium_error(balance::Symbol, model_type::Symbol, about::NTuple{3, Float64},
+                            force_residual::NTuple{3, Float64},
+                            moment_residual::NTuple{3, Float64}, force_scale::Float64,
+                            moment_scale::Float64, rtol::Float64; column::Int = 0)
+    what = balance === :global ?
+        "the reactions and applied loads of the solved $(model_type) do not balance" :
+        "in the solved $(model_type), the member loads of a beam-distributed AreaLoad's " *
         "tributary split do not match its pressure × true area"
-    print(io, "EquilibriumError: ", what, ". ",
-          "Force residual ", e.force_residual, " N (|R| = ", _norm3(e.force_residual),
-          " N, limit ", e.rtol * e.force_scale, " N = ", e.rtol, " × force scale ",
-          e.force_scale, " N); moment residual about ", e.about, " m ", e.moment_residual,
-          " N·m (|R| = ", _norm3(e.moment_residual), " N·m, limit ", e.rtol * e.moment_scale,
-          " N·m = ", e.rtol, " × moment scale ", e.moment_scale, " N·m).")
+    msg = string(column > 0 ? "basis column $column: " : "", what, ". ",
+          "Force residual ", force_residual, " N (|R| = ", _norm3(force_residual),
+          " N, limit ", rtol * force_scale, " N = ", rtol, " × force scale ",
+          force_scale, " N); moment residual about ", about, " m ", moment_residual,
+          " N·m (|R| = ", _norm3(moment_residual), " N·m, limit ", rtol * moment_scale,
+          " N·m = ", rtol, " × moment scale ", moment_scale, " N·m).")
+    return AsapAnalysisError(:equilibrium, msg,
+        (balance = balance, model_type = model_type, about = about,
+         force_residual = force_residual, moment_residual = moment_residual,
+         force_scale = force_scale, moment_scale = moment_scale, rtol = rtol,
+         column = column))
 end
 
 # Accumulator: net force, net moment about the reference point `o`, and the gross sums of
@@ -199,7 +198,7 @@ function _eq_load!(acc::_EqSum, load::AreaLoad)
     dF = _sub3(members.F, pressure.F)
     dM = convex ? _sub3(members.M, pressure.M) : (0.0, 0.0, 0.0)
     (_norm3(dF) <= acc.rtol * pressure.Fg && _norm3(dM) <= acc.rtol * pressure.Rg) ||
-        throw(EquilibriumError(:tributary_split, :AreaLoad, acc.o, dF, dM, pressure.Fg,
+        throw(_equilibrium_error(:tributary_split, :AreaLoad, acc.o, dF, dM, pressure.Fg,
                                pressure.Rg, acc.rtol))
     return _eq_merge!(acc, members)
 end
@@ -232,8 +231,8 @@ end
 # Reactions: supports (model.reactions) and grounded springs (−k u)
 # -----------------------------------------------------------------------------
 
-function _eq_reactions!(acc::_EqSum, model::Union{FrameModel, ShellModel, Model})
-    r = model.reactions
+function _eq_reactions!(acc::_EqSum, model::Union{FrameModel, ShellModel, Model},
+                        r::AbstractVector{Float64})
     for node in model.nodes
         g = node.globalID
         _eq_point!(acc, node.position, (r[g[1]], r[g[2]], r[g[3]]),
@@ -242,8 +241,7 @@ function _eq_reactions!(acc::_EqSum, model::Union{FrameModel, ShellModel, Model}
     return acc
 end
 
-function _eq_reactions!(acc::_EqSum, model::TrussModel)
-    r = model.reactions
+function _eq_reactions!(acc::_EqSum, model::TrussModel, r::AbstractVector{Float64})
     for node in model.nodes
         g = node.globalID
         _eq_point!(acc, node.position, (r[g[1]], r[g[2]], r[g[3]]))
@@ -251,9 +249,8 @@ function _eq_reactions!(acc::_EqSum, model::TrussModel)
     return acc
 end
 
-_eq_springs!(acc::_EqSum, ::Union{ShellModel, TrussModel}) = acc
-function _eq_springs!(acc::_EqSum, model::Union{FrameModel, Model})
-    u = model.u
+_eq_springs!(acc::_EqSum, ::Union{ShellModel, TrussModel}, ::AbstractVector{Float64}) = acc
+function _eq_springs!(acc::_EqSum, model::Union{FrameModel, Model}, u::AbstractVector{Float64})
     for sp in model.springs
         g = sp.node.globalID
         k = sp.stiffness
@@ -284,8 +281,8 @@ end
 Check global static equilibrium of a model after a linear static solve: Σ reactions +
 Σ applied loads = 0, as three forces and three moments about `about`, the centre of the
 bounding box of the model's nodes. Returns `(about, force_residual, moment_residual,
-force_scale, moment_scale, rtol)` (m, N, N·m) when it holds; throws
-[`EquilibriumError`](@ref) when it does not. It is not called by `solve!`.
+force_scale, moment_scale, rtol)` (m, N, N·m) when it holds; throws an
+`:equilibrium` [`AsapAnalysisError`](@ref) when it does not. It is not called by `solve!`.
 
 # What is summed
 - **Applied loads**, each from its own definition and the current node positions, never
@@ -299,7 +296,7 @@ force_scale, moment_scale, rtol)` (m, N, N·m) when it holds; throws
   geometry is the node-to-node line.
 - **`AreaLoad` distributed to frame elements**: the member loads of the tributary split
   the model was assembled with, summed as `TributaryLoad`s. Separately, the split must
-  match pressure × true area (`EquilibriumError` with `balance = :tributary_split`): in
+  match pressure × true area (the error's `data.balance` is `:tributary_split`): in
   total force always, and in moment when the panel boundary is convex. On a non-convex
   panel the split folds regions that run past an edge end back onto the edge at
   re-entrant corners, which moves the moment (Register A-41(e)), so only the force is
@@ -366,13 +363,96 @@ function check_equilibrium(model::AbstractModel; rtol::Float64 = 1e-8)
     for load in model.loads
         _eq_load!(acc, load)
     end
-    _eq_reactions!(acc, model)
-    _eq_springs!(acc, model)
+    _eq_reactions!(acc, model, model.reactions)
+    _eq_springs!(acc, model, model.u)
+    return _eq_verdict(acc, ℓ, model, 0)
+end
+
+"""
+The verdict of a filled global sum `acc` (the tolerance rule of
+[`check_equilibrium`](@ref)): the result NamedTuple, or the `:equilibrium`
+[`AsapAnalysisError`](@ref) (`column` > 0 names a basis column).
+"""
+function _eq_verdict(acc::_EqSum, ℓ::Float64, model::AbstractModel, column::Int)
+    rtol = acc.rtol
     fscale = acc.Fg + acc.Cg / ℓ
     mscale = acc.Rg + acc.Cg
     ok = _norm3(acc.F) <= rtol * fscale && _norm3(acc.M) <= rtol * mscale
-    ok || throw(EquilibriumError(:global, nameof(typeof(model)), o, acc.F, acc.M,
-                                 fscale, mscale, rtol))
-    return (about = o, force_residual = acc.F, moment_residual = acc.M,
+    ok || throw(_equilibrium_error(:global, nameof(typeof(model)), acc.o, acc.F, acc.M,
+                                   fscale, mscale, rtol; column = column))
+    return (about = acc.o, force_residual = acc.F, moment_residual = acc.M,
             force_scale = fscale, moment_scale = mscale, rtol = rtol)
+end
+
+"""
+    check_equilibrium(model, f::StiffnessFactor, U, basis; rtol = 1e-8) -> Vector{NamedTuple}
+
+[`check_equilibrium`](@ref) on the pure path (docs/solve_plan.md §2.2, Register A-11):
+one balance per column `j` of the load basis `basis` and its displacements `U` on the
+solve DOFs (`solve(f, load_matrix(model, f, basis))`), with the same sums, tolerance and
+error (the error's `data.column` is `j`). Nothing is read from `model.reactions`,
+`model.u` or `model.loads`:
+
+- applied loads: column `j`'s loads, each from its own definition (as the model path);
+- support reactions: `(Gᵀ (S·x − F_j))[d]` at every restrained DOF `d`, with
+  `x = full_displacements(f, U[:, j])` and `F_j = p_j − pf_j` from the load kernels,
+  the formula of `reactions!` and of the `:reaction` rows of [`recovery_map`](@ref);
+- grounded springs: −k ⊙ x at their nodes.
+
+Refused with an `ArgumentError`: what `load_matrix` refuses (another model, a stale
+factor, a condensation's internal factor, a basis load not of `model`), a factor with
+`exclude_shells` (its held shell-only DOFs would act as unlisted supports), a factor with a
+geometric stiffness (moments are taken about the undeformed positions, as the model path
+refuses a P-Δ solve), and the load types the model path refuses. `DimensionMismatch` on
+the size of `U`.
+"""
+function check_equilibrium(model::AbstractModel, f::StiffnessFactor,
+                           U::StridedMatrix{Float64},
+                           basis::AbstractVector{<:AbstractVector{<:AbstractLoad}};
+                           rtol::Float64 = 1e-8)
+    who = "check_equilibrium"
+    _check_no_hold(f, who)
+    _check_factor_use(f, model, who)
+    f.exclude_shells && throw(ArgumentError(
+        "check_equilibrium: the factor excludes the shells; the DOFs only a shell touches are " *
+        "held out of the solve, so they act as supports this check does not list."))
+    f.has_geometric && throw(ArgumentError(
+        "check_equilibrium: the factor includes a geometric stiffness K_G; its solution " *
+        "balances the loads in the deformed configuration, and this check takes moments " *
+        "about the undeformed positions."))
+    size(U) == (length(f.dofs), length(basis)) || throw(DimensionMismatch(
+        "check_equilibrium: U is $(size(U)); expected $((length(f.dofs), length(basis))) " *
+        "(solve DOFs × basis columns)."))
+    for (j, loads) in enumerate(basis), load in loads
+        _check_basis_load(model, load, j, who)
+    end
+    o, ℓ = _eq_model_box(model)
+    ℓ > 0 || throw(ArgumentError(
+        "check_equilibrium: the $(nameof(typeof(model)))'s nodes all coincide; no length scale."))
+    X = full_displacements(f, U)
+    St = _reaction_rows(model, f)               # Gᵀ S
+    G = f.G
+    n = model.nDOFs
+    p = Vector{Float64}(undef, n)
+    pf = Vector{Float64}(undef, n)
+    buf = Vector{Float64}(undef, 12)
+    r = Vector{Float64}(undef, n)
+    out = Vector{NamedTuple}(undef, length(basis))
+    for (j, loads) in enumerate(basis)
+        x = view(X, :, j)
+        Fj = _basis_rhs!(p, pf, loads, buf, G)  # Gᵀ (p_j − pf_j)
+        mul!(r, St, x)
+        r .-= Fj
+        for d in f.free                         # reactions only at restrained DOFs
+            r[d] = 0.0
+        end
+        acc = _EqSum(o, rtol)
+        for load in loads
+            _eq_load!(acc, load)
+        end
+        _eq_reactions!(acc, model, r)
+        _eq_springs!(acc, model, x)
+        out[j] = _eq_verdict(acc, ℓ, model, j)
+    end
+    return out
 end

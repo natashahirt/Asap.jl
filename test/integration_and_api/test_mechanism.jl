@@ -1,0 +1,177 @@
+# Register A-10 (mechanism detection) and A-13 (AsapAnalysisError), for the factor the
+# engine calls: `factor_stiffness`, `refactor!`.
+#
+# Oracle for "names the right DOFs", independent of the factor: the null space of the
+# dense free-DOF stiffness. (1) The number of named DOFs equals its dimension (one per
+# independent mechanism). (2) Restraining exactly the named DOFs leaves a positive
+# definite K (every mechanism is held by one of them).
+
+using LinearAlgebra, SparseArrays
+
+const _MECH_SEC = Section(0.01, 200e9, 77e9, 1e-4, 2e-4, 1.5e-4)   # m², Pa, Pa, m⁴, m⁴, m⁴
+
+"""Three nodes on the x axis, two members: `:nosupport` (no support at all),
+`:pinchain` (pinned ends, members released at both ends), `:onepin` (one pinned
+support, fixed-fixed members: three rigid rotations about the pin), `:ok` (one end
+fixed: a stable cantilever)."""
+function _mech_model(case::Symbol)
+    fa = case === :nosupport ? :free : case === :ok ? :fixed : :pinned
+    a = Node([0.0, 0.0, 0.0], fa)
+    b = Node([4.0, 0.0, 0.0], :free)
+    c = Node([8.0, 0.0, 0.0], case === :pinchain ? :pinned : :free)
+    rel = case === :pinchain ? :freefree : :fixedfixed
+    els = Asap.FrameElement[Element(a, b, _MECH_SEC; release = rel),
+                            Element(b, c, _MECH_SEC; release = rel)]
+    m = Model([a, b, c], els, AbstractLoad[NodeForce(b, [0.0, 0.0, -1e3])])
+    process!(m)
+    return m
+end
+
+"""The error `f()` throws (or `nothing`)."""
+_mech_err(f) = try f(); nothing catch e; e end
+
+"""Null-space dimension of the dense free-DOF stiffness, by its eigenvalues (relative
+1e-10 of the largest, the PIVOT_RTOL scale)."""
+function _nullity(m)
+    K = Symmetric(Matrix(m.S[m.freeDOFs, m.freeDOFs]))
+    λ = eigvals(K)
+    return count(<(1e-10 * maximum(λ)), λ)
+end
+
+"""K restricted to the free DOFs minus `named` is positive definite."""
+function _held_by(m, named)
+    keep = setdiff(m.freeDOFs, named)
+    return isposdef(Symmetric(Matrix(m.S[keep, keep])))
+end
+
+@testset "A-10 mechanism detection, A-13 AsapAnalysisError" begin
+    @testset "a stable model factors by Cholesky" begin
+        m = _mech_model(:ok)
+        f = factor_stiffness(m)
+        @test f.kind === :cholesky
+    end
+
+    @testset "$case names one DOF per mechanism, and they hold every one" for case in
+            (:nosupport, :pinchain, :onepin)
+        m = _mech_model(case)
+        e = _mech_err(() -> factor_stiffness(m))
+        @test e isa AsapAnalysisError && e.kind === :mechanism
+        named = e.data.dofs
+        @test length(named) == _nullity(m)          # oracle (1)
+        @test _nullity(m) > 0
+        @test _held_by(m, named)                    # oracle (2)
+        # Restraining all but one named DOF still leaves a mechanism.
+        @test !_held_by(m, named[2:end])
+        # Each named DOF is reported with its node and direction.
+        for (g, i, k) in zip(named, e.data.nodes, e.data.local_dofs)
+            @test m.nodes[i].globalID[k] == g
+        end
+        msg = sprint(showerror, e)
+        @test occursin("AsapAnalysisError (:mechanism)", msg)
+        @test occursin("unrestrained DOF", msg)
+    end
+    # Hand count for :onepin: the pin holds translations only, so the two fixed-fixed
+    # members turn rigidly about it: three rotations, nothing else.
+    @test _mech_err(() -> factor_stiffness(_mech_model(:onepin))).data.dofs |> length == 3
+
+    """Node c (translations x, y free) held by two released bars to fixed nodes along
+    directions θ apart: K_c = k(n nᵀ + m mᵀ), whose second pivot is ~k θ². At θ = 1e-7
+    that is ≈ 1e-14 k, far below PIVOT_RTOL of its diagonal, yet Cholesky succeeds."""
+    function _vee(θ)
+        c = Node([0.0, 0.0, 0.0], [true, true, false, false, false, false])
+        a1 = Node([1.0, 1.0, 0.0], :fixed)
+        a2 = Node([2cos(π / 4 + θ), 2sin(π / 4 + θ), 0.0], :fixed)
+        els = Asap.FrameElement[Element(c, a1, _MECH_SEC; release = :freefree),
+                                Element(c, a2, _MECH_SEC; release = :freefree)]
+        m = Model([c, a1, a2], els, AbstractLoad[NodeForce(c, [1e3, 0.0, 0.0])])
+        process!(m)
+        return m
+    end
+
+    @testset "a near-singular K that Cholesky accepts is still a mechanism" begin
+        m = _vee(1e-7)
+        K = Symmetric(m.S[m.freeDOFs, m.freeDOFs])
+        F = cholesky(K; check = false)
+        @test issuccess(F)                          # the fixture reaches the pivot test
+        @test !isempty(Asap._small_pivots(F, K))
+        e = _mech_err(() -> factor_stiffness(m))
+        @test e isa AsapAnalysisError && e.kind === :mechanism
+        @test length(e.data.dofs) == 1 && e.data.nodes == [1]
+    end
+
+    @testset "refactor! of a model that became a mechanism throws" begin
+        m = _mech_model(:ok)
+        f = factor_stiffness(m)
+        m.nodes[1].dof = [true, true, true, true, true, true]   # the support removed
+        process!(m)
+        e = _mech_err(() -> refactor!(f, m))
+        @test e isa AsapAnalysisError && e.kind === :mechanism
+        @test length(e.data.dofs) == 6
+
+        # Same sparsity pattern (the in-place numeric refactor): a node moved until the
+        # two bars are within 1e-7 rad. Cholesky! succeeds; the pivot test must throw.
+        m = _vee(0.5)
+        f = factor_stiffness(m)
+        θ = 1e-7
+        m.nodes[3].position = (2cos(π / 4 + θ), 2sin(π / 4 + θ), 0.0)
+        update!(m)
+        e = _mech_err(() -> refactor!(f, m))
+        @test e isa AsapAnalysisError && e.kind === :mechanism
+        @test e.data.nodes == [1]
+        # The in-place refactor overwrote the factor with the mechanism's numbers: a
+        # caller that catches the throw must not solve on it (critic, 7 Dec 2026).
+        @test_throws ArgumentError solve(f, ones(length(f.dofs), 1))
+        # Moved back, the next refactor! starts afresh and solves the stable model.
+        m.nodes[3].position = (2cos(π / 4 + 0.5), 2sin(π / 4 + 0.5), 0.0)
+        update!(m)
+        refactor!(f, m)
+        g = factor_stiffness(m)
+        F = load_matrix(m, f, [m.loads])
+        @test solve(f, F) ≈ solve(g, F) rtol = 1e-12
+    end
+
+    @testset "a negative stiffness is :indefinite, not a mechanism" begin
+        m = _mech_model(:ok)
+        add_springs!(m, [Spring(m.nodes[3], [-1e12, 0.0, 0.0, 0.0, 0.0, 0.0])])
+        e = _mech_err(() -> factor_stiffness(m))
+        @test e isa AsapAnalysisError && e.kind === :indefinite
+    end
+
+    @testset "with a geometric stiffness the ladder is unchanged" begin
+        m = _mech_model(:ok)
+        f = factor_stiffness(m; geometric_stiffness = spzeros(m.nDOFs, m.nDOFs))
+        @test f.kind === :cholesky
+    end
+
+    # Two element and mesher defects the strict test catches. Before A-10 each solved by
+    # the LU fallback to a result that broke equilibrium. When a defect is fixed, its
+    # testset fails here and moves to a passing fixture.
+    @testset "a lone ShellTri3 has a spurious zero-energy mode (Register A-41(c))" begin
+        n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([4.0, 0.0, 0.0], :free)
+        n3 = Node([4.0, 2.0, 0.0], :free);  n4 = Node([6.0, 1.0, 0.0], :free)
+        beam = Element(n1, n2, Section(0.02, 200e9, 80e9, 5e-4, 5e-4, 1e-3, 7850.0))
+        m = Model([n1, n2, n3, n4], [beam], [ShellTri3((n2, n3, n4), 0.1, 30e9, 0.2)],
+                  AbstractLoad[NodeForce(n4, [0.0, 0.0, -1e4])])
+        process!(m)
+        @test _nullity(m) == 1                      # beam holds n2, nothing should be free
+        e = _mech_err(() -> factor_stiffness(m))
+        @test e isa AsapAnalysisError && e.kind === :mechanism
+        @test _held_by(m, e.data.dofs)
+    end
+
+    @testset "VaultShell at 0.3 m leaves a zero-area triangle (Register A-43(a); VaultShell is deleted with legacy)" begin
+        c = [Node([x, y, 0.0], :pinned) for (x, y) in ((0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0))]
+        shells = VaultShell(Tuple(c), ShellSection(0.1, 30e9, 0.2; ρ = 2400.0), (1.0, 0.0), 0.75;
+                            target_edge_length = 0.3, edge_support_type = :pinned)
+        @test minimum(s.area for s in shells) < 1e-12   # the sliver (≈ 2e-16 m²)
+        m = ShellModel(get_nodes(shells), shells, [AreaLoad(shells, 5000.0; direction = (0.0, 0.0, -1.0))])
+        e = _mech_err(() -> solve!(m))
+        @test e isa AsapAnalysisError && e.kind === :mechanism
+        sliver = only(filter(s -> s.area < 1e-12, shells))
+        @test all(i -> any(n -> n === m.nodes[i], sliver.nodes), e.data.nodes)
+    end
+
+    @testset "AsapAnalysisError refuses an unknown kind" begin
+        @test_throws ArgumentError AsapAnalysisError(:oops, "x", (;))
+    end
+end

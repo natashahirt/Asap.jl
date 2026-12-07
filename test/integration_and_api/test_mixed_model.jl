@@ -488,6 +488,7 @@ end
         n2 = Asap.Node([3.0u"m", 0.0u"m", 0.0u"m"], :free)   # Beam tip / shell corner
         n3 = Asap.Node([3.0u"m", 0.0u"m", 1.0u"m"], :free)   # Shell tip (above)
         n4 = Asap.Node([3.0u"m", 1.0u"m", 0.0u"m"], :free)   # Shell corner
+        n5 = Asap.Node([3.0u"m", 0.5u"m", 0.5u"m"], :free)   # midpoint of n4–n3
         
         # Cantilever beam
         beam_sec = Asap.Section(
@@ -498,13 +499,16 @@ end
         
         # Shell attached to beam end (shares n2)
         # Shell in YZ plane at x=3
-        shell = Asap.ShellTri3((n2, n4, n3), 0.05u"m", 200e9u"Pa", 0.3; id=:shell, ρ=7850.0)
+        # Two triangles (split at n5): a lone ShellTri3 has a spurious zero-energy mode
+        # (Register A-41(c)) that strict mechanism detection refuses (A-10).
+        shells = [Asap.ShellTri3((n2, n4, n5), 0.05u"m", 200e9u"Pa", 0.3; id=:shell, ρ=7850.0),
+                  Asap.ShellTri3((n2, n5, n3), 0.05u"m", 200e9u"Pa", 0.3; id=:shell, ρ=7850.0)]
         
         # Apply load at shell tip (n3) - should transfer through n2 to beam
         P_applied = 10000.0  # N
         load = Asap.NodeForce(n3, [0.0u"N", 0.0u"N", -P_applied*u"N"])
         
-        model = Model([n1, n2, n3, n4], [beam], [shell], [load])
+        model = Model([n1, n2, n3, n4, n5], [beam], shells, [load])
         process!(model)
         solve!(model)
         assert_equilibrium(model)
@@ -539,6 +543,7 @@ end
         n2 = Asap.Node([4.0u"m", 0.0u"m", 0.0u"m"], :free)   # Beam tip / shell edge
         n3 = Asap.Node([4.0u"m", 2.0u"m", 0.0u"m"], :free)   # Shell edge
         n4 = Asap.Node([6.0u"m", 1.0u"m", 0.0u"m"], :free)   # Shell tip (loaded)
+        n5 = Asap.Node([5.0u"m", 1.5u"m", 0.0u"m"], :free)   # midpoint of n3–n4
         
         # Strong beam
         beam_sec = Asap.Section(
@@ -548,20 +553,23 @@ end
         beam = Asap.Element(n1, n2, beam_sec)
         
         # Shell slab (triangular, shares n2 with beam)
-        shell = Asap.ShellTri3((n2, n3, n4), 0.1u"m", 30e9u"Pa", 0.2; id=:slab, ρ=2400.0)
+        # Two triangles (split at n5): a lone ShellTri3 has a spurious zero-energy mode
+        # (Register A-41(c)) that strict mechanism detection refuses (A-10).
+        shells = [Asap.ShellTri3((n2, n3, n5), 0.1u"m", 30e9u"Pa", 0.2; id=:slab, ρ=2400.0),
+                  Asap.ShellTri3((n2, n5, n4), 0.1u"m", 30e9u"Pa", 0.2; id=:slab, ρ=2400.0)]
         
         # Surface load on shell
         pressure = 5000.0  # Pa
-        load = Asap.AreaLoad(shell, pressure*u"Pa"; direction=(0.0, 0.0, -1.0))
+        load = Asap.AreaLoad(shells, pressure*u"Pa"; direction=(0.0, 0.0, -1.0))
         
-        model = Model([n1, n2, n3, n4], [beam], [shell], [load])
+        model = Model([n1, n2, n3, n4, n5], [beam], shells, [load])
         process!(model)
         solve!(model)
         assert_equilibrium(model)
         Asap.post_process!(model)
         
         beam_forces = beam.forces
-        total_load = pressure * shell.area
+        total_load = pressure * sum(s.area for s in shells)
         
         # Beam tip (n2) should deflect down from shell load
         @test model.u[n2.globalID[3]] < 0  # Negative Z (downward)
@@ -636,6 +644,7 @@ end
         n2 = Asap.Node([4.0u"m", 0.0u"m", 0.0u"m"], :free)   # Beam tip / shell corner
         n3 = Asap.Node([4.0u"m", 2.0u"m", 0.0u"m"], :free)   # Shell corner
         n4 = Asap.Node([6.0u"m", 1.0u"m", 0.0u"m"], :free)   # Shell tip
+        n5 = Asap.Node([5.0u"m", 1.5u"m", 0.0u"m"], :free)   # midpoint of n3–n4
         
         beam_sec = Asap.Section(
             0.02u"m^2", 200e9u"Pa", 80e9u"Pa",
@@ -643,19 +652,19 @@ end
         )
         beam = Asap.Element(n1, n2, beam_sec)
         
-        shell = Asap.ShellTri3((n2, n3, n4), 0.1u"m", 30e9u"Pa", 0.2; id=:slab, ρ=2400.0)
+        # Two triangles (split at n5): a lone ShellTri3 has a spurious zero-energy mode
+        # (Register A-41(c)); with one triangle S_ff was singular and the solve broke
+        # equilibrium. Strict mechanism detection (A-10) now refuses that model.
+        shells = [Asap.ShellTri3((n2, n3, n5), 0.1u"m", 30e9u"Pa", 0.2; id=:slab, ρ=2400.0),
+                  Asap.ShellTri3((n2, n5, n4), 0.1u"m", 30e9u"Pa", 0.2; id=:slab, ρ=2400.0)]
         
         # Point load at shell tip
         load = Asap.NodeForce(n4, [0.0u"N", 0.0u"N", -10000.0u"N"])
         
-        model = Model([n1, n2, n3, n4], [beam], [shell], [load])
+        model = Model([n1, n2, n3, n4, n5], [beam], shells, [load])
         process!(model)
         solve!(model)
-        # A-11 finding: S_ff is singular here (λ_min/λ_max ≈ 7e-18) and the solve does not
-        # satisfy equilibrium. Not a fixture mechanism: ShellTri3 alone has 7 zero
-        # eigenvalues (one spurious zero-energy mode beyond the 6 rigid-body modes), which
-        # this one-triangle shell exposes. To investigate: Register A-41(c).
-        @test_broken (check_equilibrium(model); true)
+        check_equilibrium(model)
         Asap.post_process!(model)
         
         # First verify nodal displacements are non-zero
