@@ -236,7 +236,9 @@ function _grashof_profile(loop::Vector{NTuple{2, Float64}}, types::Vector{Symbol
     st1 = [(p[1] * u[1] + p[2] * u[2], p[1] * v[1] + p[2] * v[2]) for p in loop]
     sts = (st1, [(q[2], q[1]) for q in st1])
     segs = ntuple(k -> [(sts[k][i], sts[k][mod1(i + 1, m)], i) for i in 1:m], 2)
-    bands = ntuple(k -> sort!(unique!([q[2] for q in sts[k]])), 2)
+    # Band lines closer than 1e-9 m are one line: rounding can put two vertex lines of an
+    # axis-aligned edge ~1e-16 apart, and the sliver between them has no strip in it.
+    bands = ntuple(k -> (b = sort!(unique!([q[2] for q in sts[k]])); b[[true; diff(b) .> 1e-9]]), 2)
     s_at(k, i, t) = _seg_s_at_t(segs[k][i], t)
     function ends(k, P::_GrashofPiece, t)
         sL, sR = s_at(k, P.iL, t), s_at(k, P.iR, t)
@@ -273,10 +275,10 @@ function _grashof_profile(loop::Vector{NTuple{2, Float64}}, types::Vector{Symbol
         for b in 1:(length(tb) - 1)
             t0, t1 = tb[b], tb[b + 1]
             tm = (t0 + t1) / 2
-            st = findfirst(((iL, iR),) -> segs[k][iL][3] == e || segs[k][iR][3] == e,
-                           _strip_stretches(segs[k], tm))
+            stretches = _strip_stretches(segs[k], tm)
+            st = findfirst(((iL, iR),) -> segs[k][iL][3] == e || segs[k][iR][3] == e, stretches)
             st === nothing && found(e)
-            iL, iR = _strip_stretches(segs[k], tm)[st]
+            iL, iR = stretches[st]
             left = segs[k][iL][3] == e
             ck = _grashof_c(types[segs[k][iL][3]], types[segs[k][iR][3]])
             proto = _GrashofPiece((iL, iR, left, ck, Float64[], Int[], Int[], Float64[]))
@@ -301,10 +303,10 @@ function _grashof_profile(loop::Vector{NTuple{2, Float64}}, types::Vector{Symbol
                 jL, jR, co = Int[], Int[], Float64[]
                 for r in 1:(length(as) - 1)
                     am = (as[r] + as[r + 1]) / 2
-                    x = findfirst(((a, b),) -> s_at(o, a, am) <= tq <= s_at(o, b, am),
-                                  _strip_stretches(segs[o], am))
+                    crossing = _strip_stretches(segs[o], am)
+                    x = findfirst(((a, b),) -> s_at(o, a, am) <= tq <= s_at(o, b, am), crossing)
                     x === nothing && found(e)
-                    a, b = _strip_stretches(segs[o], am)[x]
+                    a, b = crossing[x]
                     push!(jL, a); push!(jR, b)
                     push!(co, _grashof_c(types[segs[o][a][3]], types[segs[o][b][3]]))
                 end

@@ -358,10 +358,15 @@ const _SS_X, _SS_Y = [(1.0, 0.0), (0.0, 1.0)], [(0.0, 1.0), (1.0, 0.0)]
         end
     end
 
-    @testset "convergence against the pointwise reference: $name" for (name, xy, θ) in (
-            ("skewed quadrilateral", [(0.0, 0.0), (9.0, 0.5), (7.5, 5.0), (2.0, 6.0)], 20.0),
-            ("L-shape", [(0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (4.0, 4.0), (4.0, 10.0), (0.0, 10.0)], 0.0),
-            ("L-shape, axes at 25°", [(0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (4.0, 4.0), (4.0, 10.0), (0.0, 10.0)], 25.0))
+    _ss_ax(θ) = [(cosd(θ), sind(θ)), (-sind(θ), cosd(θ))]
+    _ss_L = [(0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (4.0, 4.0), (4.0, 10.0), (0.0, 10.0)]
+    @testset "convergence against the pointwise reference: $name" for (name, xy, ax) in (
+            ("skewed quadrilateral", [(0.0, 0.0), (9.0, 0.5), (7.5, 5.0), (2.0, 6.0)], _ss_ax(20.0)),
+            ("L-shape", _ss_L, _ss_ax(0.0)),
+            ("L-shape, axes at 25°", _ss_L, _ss_ax(25.0)),
+            # cos(π/2) = 6.1e-17: two vertex band lines ~1e-16 apart (critic, 3b-3; it threw
+            # "no strip reaches edge 1" before band lines within 1e-9 m were merged).
+            ("L-shape, axes from cos(π/2)", _ss_L, [(cos(π / 2), sin(π / 2)), (-sin(π / 2), cos(π / 2))]))
         # (With axes along the L's edges the shares are constant on every piece, so its
         # profiles are piecewise constant with jumps at the reentrant corner's lines; at 25°
         # they are curved.)
@@ -371,7 +376,6 @@ const _SS_X, _SS_Y = [(1.0, 0.0), (0.0, 1.0)], [(0.0, 1.0), (1.0, 0.0)]
         # The reference's quadrature error (local tolerance 1e-13 × strip length inner,
         # 1e-11 × peak outer, both summed over the accepted intervals) is many orders below 1e-4.
         m = length(xy)
-        ax = [(cosd(θ), sind(θ)), (-sind(θ), cosd(θ))]
         types = [isodd(i) ? :continuous : :discontinuous for i in 1:m]
         _, beams = _ss_cell(xy; flip = [i for i in 1:m if iseven(i)])
         loads = strip_split(xy, beams, ax, types, p).loads
