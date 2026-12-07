@@ -29,11 +29,15 @@ was factored from (docs/solve_plan.md §2.1, §2.3).
 - `exclude_shells` (`Model` only): the shell stiffness is removed and the DOFs that
   only a shell touches are held (not solve DOFs).
 
-The ladder is Cholesky, then LDLᵀ, then LU (`_factor_ladder`); `kind` records the
-rung. Throws `ArgumentError` on an unprocessed model and, before anything is
-factored, on element geometry that differs from the nodes (`_check_geometry`: a
-node moved without `update!`/`process!`, or `update!(; values_only = true)` after a
-move, or an edited `Ψ`). Emits the `:factor` analysis event.
+Without `geometric_stiffness`, K is factored by Cholesky only: a K that is singular to
+[`PIVOT_RTOL`](@ref) throws an [`AsapAnalysisError`](@ref) of kind `:mechanism` naming
+the DOFs whose pivots fail, and one that is not positive semidefinite throws kind
+`:indefinite` (Register A-10). With it, the ladder is Cholesky, then LDLᵀ, then LU
+(`_factor_ladder`). `kind` records the rung. Throws `ArgumentError` on an unprocessed
+model and, before anything is factored, on element geometry that differs from the nodes
+(`_check_geometry`: a node moved without `update!`/`process!`, or
+`update!(; values_only = true)` after a move, or an edited `Ψ`). Emits the `:factor`
+analysis event.
 """
 factor_stiffness(model::AbstractModel; links::AbstractVector = _NO_LINKS,
                  geometric_stiffness::Union{Nothing, AbstractMatrix} = nothing,
@@ -61,7 +65,7 @@ function _factor_stiffness(model::AbstractModel; links::AbstractVector = _NO_LIN
     _check_geometry(model)
     K, G, dofs = _solve_stiffness(model, ls, geometric_stiffness, exclude_shells, hd)
     log_analysis!(model, :factor; n_free = length(dofs))
-    fact, kind = _factor_ladder(K)
+    fact, kind = _factor_ladder(K, model, dofs, geometric_stiffness !== nothing)
     free = copy(model.freeDOFs)
     secs, eccs = _frame_record!(_NO_SECTIONS, _NO_ECCENTRICITIES, model)
     return StiffnessFactor(fact, kind, model, _node_positions!(_NO_POSITIONS, model),
@@ -79,7 +83,9 @@ Refactor `f` from the model's current stiffness: `G` is rebuilt from `f.links` a
 in [`factor_stiffness`](@ref). When K's sparsity pattern equals the stored one and the
 factor is a Cholesky factor, it is refactored in place with `cholesky!(f.factor, K;
 check = false)`, reusing the symbolic analysis (`:refactor` event); otherwise, or if
-that refactor is not positive definite, the ladder runs afresh (`:factor` event). The
+that refactor is not positive definite (or, without a geometric stiffness, has a pivot
+below [`PIVOT_RTOL`](@ref)), the ladder runs afresh (`:factor` event), so a mechanism
+throws as in [`factor_stiffness`](@ref). The
 record (generation, free DOFs, positions, springs, links, pattern) is then refreshed.
 
 Throws `ArgumentError` when `f` belongs to another model, when `geometric_stiffness`
@@ -122,15 +128,19 @@ function _refactor!(f::StiffnessFactor, model::AbstractModel,
     if reuse && f.generation >= 0 && f.kind === :cholesky &&
        old isa SparseArrays.CHOLMOD.Factor{Float64, Int} &&
        K.data.colptr == f.colptr && K.data.rowval == f.rowval
-        # Same pattern: numeric refactor on the stored symbolic analysis.
+        # Same pattern: numeric refactor on the stored symbolic analysis. It overwrites
+        # the factor, so until `_record!` the factor is refused by every use (a throw
+        # below leaves it so; the next refactor! starts afresh).
+        f.generation = -1
         cholesky!(old, K; check = false)
+        f.has_geometric || _check_spd(old, K, model, dofs)
         if issuccess(old)
             log_analysis!(model, :refactor; n_free = length(dofs))
             return _record!(f, model, G, dofs)
         end
     end
     log_analysis!(model, :factor; n_free = length(dofs))
-    f.factor, f.kind = _factor_ladder(K)
+    f.factor, f.kind = _factor_ladder(K, model, dofs, f.has_geometric)
     f.colptr = K.data.colptr
     f.rowval = K.data.rowval
     return _record!(f, model, G, dofs)
@@ -267,8 +277,8 @@ back-substitution. Reads only `f.factor`; refuses a deepcopied factor (generatio
 """
 function solve(f::StiffnessFactor, F::StridedVecOrMat{Float64})
     f.generation >= 0 || throw(ArgumentError(
-        "solve: the StiffnessFactor is a deepcopy and holds no factor of its own; " *
-        "refactor!(f, model) first."))
+        "solve: the StiffnessFactor holds no valid factor (a deepcopy, or a refactor! " *
+        "that threw); refactor!(f, model) first."))
     size(F, 1) == length(f.dofs) || throw(DimensionMismatch(
         "solve: F has $(size(F, 1)) rows; the factor has $(length(f.dofs)) solve DOFs."))
     return f.factor \ F
@@ -355,16 +365,22 @@ function _check_consumer_factor(f::StiffnessFactor, model::AbstractModel, who::S
 end
 
 """
-    _factor_ladder(K::Symmetric) -> (factor, kind)
+    _factor_ladder(K::Symmetric, model, dofs, has_geometric) -> (factor, kind)
 
-The one factorisation ladder: Cholesky (CHOLMOD) for the symmetric positive-definite
-case, then LDLᵀ (CHOLMOD) for symmetric indefinite, then LU (UMFPACK) on `K.data`
-with a residual spot-check. `check = false` avoids exception overhead. Policy and
-warnings are today's (docs/solve_plan.md §2.3, Q11); the A-10 hook (naming the
-unrestrained DOFs) belongs here.
+The one factorisation of a [`StiffnessFactor`](@ref); `dofs` are the global DOFs of K's
+rows.
+
+- Without a geometric stiffness (Register A-10, Q11): Cholesky (CHOLMOD) only. A linear
+  elastic K is symmetric positive semidefinite, and definite exactly when nothing is a
+  mechanism, so a failed Cholesky or a pivot below [`PIVOT_RTOL`](@ref) throws
+  (`_throw_singular`), never falls back.
+- With one (`K + K_G` may be indefinite past a buckling load): Cholesky, then LDLᵀ, then
+  LU (UMFPACK) on `K.data` with a residual spot-check, with today's warnings.
 """
-@inline function _factor_ladder(K::Symmetric{Float64, SparseMatrixCSC{Float64, Int}})
+function _factor_ladder(K::Symmetric{Float64, SparseMatrixCSC{Float64, Int}},
+                        model::AbstractModel, dofs::Vector{Int}, has_geometric::Bool)
     fact = cholesky(K; check = false)
+    has_geometric || (_check_spd(fact, K, model, dofs); return fact, :cholesky)
     issuccess(fact) && return fact, :cholesky
     @warn "Stiffness matrix not SPD — trying LDLᵀ"
     fact = ldlt(K; check = false)
@@ -384,6 +400,108 @@ unrestrained DOFs) belongs here.
         end
     end
     return lfact, :lu
+end
+
+"""Throw unless the Cholesky factor `F` of K (no geometric stiffness) succeeded with
+every pivot above [`PIVOT_RTOL`](@ref) (Register A-10)."""
+function _check_spd(F, K, model::AbstractModel, dofs::Vector{Int})
+    issuccess(F) || _throw_singular(K, model, dofs)
+    bad = _small_pivots(F, K)
+    isempty(bad) || _throw_mechanism(model, dofs, bad)
+    return nothing
+end
+
+"""
+    _small_pivots(F, K) -> Vector{Int}
+
+The rows of K (ascending) whose Cholesky pivot `d` in the successful factor `F` has
+`d² < PIVOT_RTOL · K[p, p]` (`d² = 0` counted when `K[p, p] ≤ 0`), the floor
+condensation's test (`_check_floor_pivots`).
+"""
+function _small_pivots(F::SparseArrays.CHOLMOD.Factor{Float64, Int},
+                       K::Symmetric{Float64, SparseMatrixCSC{Float64, Int}})
+    d = diag(F)                          # diagonal of L, in elimination order
+    p = F.p
+    A = K.data
+    bad = Int[]
+    @inbounds for j in eachindex(d)
+        kd = A[p[j], p[j]]
+        (kd > 0 ? d[j]^2 / kd : 0.0) < PIVOT_RTOL && push!(bad, p[j])
+    end
+    return sort!(bad)
+end
+
+"""
+    _throw_singular(K, model, dofs)
+
+Cholesky of K failed: find the rows of the mechanisms and throw. K is factored twice
+with a diagonal shift, `δ·s` then `10δ·s` (`δ = 1e-12`, `s` the diagonal of K, or its
+largest entry where an entry is zero), on one symbolic analysis, so the elimination order
+is the same. A pivot of a mechanism mode is linear in the shift (d² ∝ δ), and a stable
+pivot is not (d² = its unshifted value + O(δ)), so the rows whose d² grows by more than
+3× are the mechanism rows: one per independent mechanism, whatever the size of the
+mode. If a shifted K is still not positive definite, K is indefinite (a negative
+stiffness), kind `:indefinite`.
+"""
+@noinline function _throw_singular(K::Symmetric{Float64, SparseMatrixCSC{Float64, Int}},
+                                   model::AbstractModel, dofs::Vector{Int})
+    A = K.data
+    dg = diag(A)
+    top = maximum(dg; init = 0.0)
+    s = top > 0 ? [x > 0 ? x : top for x in dg] : ones(length(dg))
+    δ = 1e-12
+    F = cholesky(Symmetric(A + spdiagm(δ .* s)); check = false)
+    issuccess(F) || _throw_indefinite(model)
+    d1 = diag(F)
+    cholesky!(F, Symmetric(A + spdiagm(10δ .* s)); check = false)
+    issuccess(F) || _throw_indefinite(model)
+    d2 = diag(F)
+    p = F.p
+    bad = sort!([p[j] for j in eachindex(d1) if d2[j]^2 > 3 * d1[j]^2])
+    _throw_mechanism(model, dofs, bad)
+end
+
+@noinline _throw_indefinite(model::AbstractModel) = throw(AsapAnalysisError(:indefinite,
+    "the stiffness of the $(nameof(typeof(model))) (without a geometric stiffness) is not " *
+    "positive semidefinite: some element or spring has a negative stiffness. Check the " *
+    "section and material values.", (;)))
+
+const _DOF_NAMES = ("ux", "uy", "uz", "rx", "ry", "rz")
+
+"""
+    _throw_mechanism(model, dofs, rows)
+
+Throw the `:mechanism` [`AsapAnalysisError`](@ref) for K's rows `rows` (global DOFs
+`dofs[rows]`), naming each DOF's node (index in `model.nodes`, id, position) and
+direction. With no row localised, the message says so.
+"""
+@noinline function _throw_mechanism(model::AbstractModel, dofs::Vector{Int}, rows::Vector{Int})
+    gs = dofs[rows]
+    owner = Dict{Int, Tuple{Int, Int}}()         # error path only: global DOF => (node, k)
+    for (i, nd) in enumerate(model.nodes), (k, g) in enumerate(nd.globalID)
+        owner[g] = (i, k)
+    end
+    nodes = [owner[g][1] for g in gs]
+    ks = [owner[g][2] for g in gs]
+    io = IOBuffer()
+    print(io, "the stiffness of the $(nameof(typeof(model))) is singular: it has a mechanism ",
+          "(a pivot below PIVOT_RTOL = $(PIVOT_RTOL) of its diagonal). ")
+    if isempty(gs)
+        print(io, "No single DOF could be localised; check supports, releases and ",
+              "disconnected parts.")
+    else
+        print(io, length(gs), " unrestrained DOF", length(gs) == 1 ? "" : "s",
+              " (one per independent mechanism): ")
+        for (m, g) in enumerate(gs)
+            m > 20 && (print(io, "… and $(length(gs) - 20) more"); break)
+            nd = model.nodes[nodes[m]]
+            print(io, m > 1 ? "; " : "", _DOF_NAMES[ks[m]], " of node ", nodes[m], " (id :",
+                  nd.id, ", at ", nd.position, " m; global DOF ", g, ")")
+        end
+        print(io, ". Add a support or a restraint, or remove a release, there.")
+    end
+    throw(AsapAnalysisError(:mechanism, String(take!(io)),
+                            (dofs = gs, nodes = nodes, local_dofs = ks)))
 end
 
 """

@@ -119,8 +119,10 @@ end
         section = ShellSection(t_m*u"m", E_Pa*u"Pa", ν; ρ=2400u"kg/m^3")
         
         # Create vault shells (Delaunay mesh projected to parabolic surface)
+        # 0.32 m: at 0.3 m the mesher leaves a zero-area triangle on the x = span support
+        # edge (Register A-43(a)), which strict mechanism detection refuses (A-10).
         shells = VaultShell((n1, n2, n3, n4), section, (1.0, 0.0), rise_m;
-                            target_edge_length=0.3, edge_support_type=:pinned)
+                            target_edge_length=0.32, edge_support_type=:pinned)
         
         # Get all nodes
         all_nodes = get_nodes(shells)

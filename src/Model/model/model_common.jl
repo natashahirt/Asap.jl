@@ -28,10 +28,18 @@ and refreshed by [`refactor!`](@ref) (src/Model/analysis/linear_solve.jl); defin
 before the model types, because the models' `_factor` slot holds one.
 
 The factored matrix is `K = (Gᵀ (S [− S_shell] [+ K_G]) G)[dofs, dofs]`, with `G` the
-rigid-link master/slave map, or `S[dofs, dofs]` when nothing is tied. Fields:
+rigid-link master/slave map, or `S[dofs, dofs]` when nothing is tied.
+
+**Batch rule (A-9).** One model and one factor per stiffness state in use at the same
+time. A factor reads its model's `S`, and a size change writes the model (`update!`), so
+on one model `update!` → `refactor!` → solve run in sequence; load cases at the same
+stiffness are more columns of one solve. Solves on one factor may run on many tasks
+(they only read `factor`); `refactor!` may not run while any task solves on `f`.
+
+Fields:
 
 - `factor`, `kind`: the factor and the ladder rung that produced it (`:cholesky`,
-  `:ldlt` or `:lu`).
+  `:ldlt` or `:lu`; only `:cholesky` without a geometric stiffness, A-10).
 - `model`: the model it was factored from (compared with `===`; a strong reference).
 - `positions`: every node position at factoring, an exact copy.
 - `spring_k`: `diag(spring.K)` of every spring of the model, concatenated (`FrameModel`,
