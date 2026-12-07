@@ -990,7 +990,6 @@ function snap_tributary!(R)
         rec_tribs("iso_$name", xy, get_tributary_polygons(P))
         rec_tribs("iso_direct_$name", xy, get_tributary_polygons_isotropic(P))
         w = [1.0 + 0.5 * isodd(i) for i in 1:length(xy)]
-        rec_tribs("iso_weighted_$name", xy, get_tributary_polygons(P; weights = w))
         rec_tribs("oneway_x_$name", xy, get_tributary_polygons(P; axis = [1.0, 0.0]))
         rec_tribs("oneway_skew_$name", xy, get_tributary_polygons_one_way(P; axis = [1.0, 0.6], weights = w))
         si = SpanInfo(P)

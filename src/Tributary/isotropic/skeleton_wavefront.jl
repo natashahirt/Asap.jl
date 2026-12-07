@@ -1,3 +1,8 @@
+"""Cross product helper: cross of (b-a) x (c-b)."""
+function _cross(a, b, c)
+    return (b[1]-a[1])*(c[2]-b[2]) - (b[2]-a[2])*(c[1]-b[1])
+end
+
 """Compute bisectors and speeds for active vertices (isotropic, all weights = 1)."""
 function _compute_bisectors(pts::Vector{NTuple{2,Float64}}, n::Int)
     bisectors = Vector{NTuple{2,Float64}}(undef, n)

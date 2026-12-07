@@ -70,3 +70,26 @@ function is_convex_polygon(vertices::Vector)
     # Convex if all cross products have same sign (or are zero)
     return sign_pos == 0 || sign_neg == 0
 end
+
+"""
+Area centroid of a closed loop, either orientation. The signed fan from `P[1]` sums
+to the exact area and first moment of any simple polygon, convex or not; for a convex
+loop the centroid is strictly inside it. A zero-area loop gives non-finite values.
+"""
+function _poly_centroid(P::Vector{NTuple{2,Float64}})
+    o = P[1]; A = 0.0; cx = 0.0; cy = 0.0
+    for k in 2:(length(P) - 1)
+        a = (P[k][1] - o[1], P[k][2] - o[2]); b = (P[k + 1][1] - o[1], P[k + 1][2] - o[2])
+        w = a[1] * b[2] - a[2] * b[1]
+        A += w; cx += w * (a[1] + b[1]); cy += w * (a[2] + b[2])
+    end
+    return (o[1] + cx / (3A), o[2] + cy / (3A))
+end
+
+"""Distance from `p` to the segment `a`–`b`."""
+function _point_segment_distance(p::NTuple{2,Float64}, a::NTuple{2,Float64}, b::NTuple{2,Float64})
+    ex, ey = b[1] - a[1], b[2] - a[2]
+    len2 = ex^2 + ey^2
+    t = len2 == 0 ? 0.0 : clamp(((p[1] - a[1]) * ex + (p[2] - a[2]) * ey) / len2, 0.0, 1.0)
+    return hypot(p[1] - (a[1] + t * ex), p[2] - (a[2] + t * ey))
+end

@@ -128,7 +128,7 @@ Lines: total / non-blank non-comment / code only.
 
 | Group | Files | Lines | Class | Why |
 |---|---|---|---|---|
-| Edge tributaries (straight skeleton incl. holes and weights, one-way, DCEL, polygon utils) | `_tributary.jl`, `utils.jl`, `polygon_utils.jl`, `dcel.jl`, `isotropic.jl`, `isotropic/*` (8), `one_way.jl` | 3912 / 3119 / 2527 | A? | N21 (0001 §3 strip method). B today: `StructuralSizer/src/slabs/utils/strips.jl`, `flat_plate/analysis/fea/strips.jl`, `members/codes/aci/beams/t_flexure.jl` (66 hits, 25 files) |
+| Edge tributaries (straight skeleton incl. holes, equal weights only since A-47; one-way, DCEL, polygon utils) | `_tributary.jl`, `utils.jl`, `polygon_utils.jl`, `dcel.jl`, `isotropic.jl`, `isotropic/*` (6), `one_way.jl` | 3912 / 3119 / 2527 | A? | N21 (0001 §3 strip method). B today: `StructuralSizer/src/slabs/utils/strips.jl`, `flat_plate/analysis/fea/strips.jl`, `members/codes/aci/beams/t_flexure.jl` (66 hits, 25 files) |
 | Span classification (`SpanInfo`, `governing_spans`, …) | `spans.jl` | 430 / 366 / 246 | B | `StructuralSizer.jl:741` (`using Asap: … SpanInfo`), `analyze/slabs/slabs/initialize.jl`, `building_types/cells.jl` (109 hits, 60 files). The engine computes spans from its own geometry (0017 `cell_span`) |
 | Geodesic Voronoi vertex tributaries | `voronoi.jl` | 1196 / 1113 / 743 | B (effectively C) | only a re-export (`StructuralSizer.jl:743, 750`) and one viewer call that fails (`vis_tributaries.jl:480`, register A-6, closed "not pursued"). No engine document names Voronoi |
 

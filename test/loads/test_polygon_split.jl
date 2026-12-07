@@ -139,20 +139,19 @@ end
 #   1.5 m from each side, uniform 3 m; ∫ = 12 m².
 @testset "A-24: 6 × 4 m panel split by a mid joist, closed form" begin
     _, edges, mid = _hex_frame()
-    w(t, s) = Asap._interpolate_depth(s, t.positions, t.widths)
 
     two = _tribs(_HEX, [edges; mid], [mid])
     j = _of(two, mid)
     for (s, ws) in ((0.0, 0.0), (0.1875, 1.5), (0.375, 3.0), (0.5, 3.0), (0.625, 3.0), (0.8125, 1.5), (1.0, 0.0))
-        @test w(j, s) ≈ ws atol = 1e-12
+        @test first(_w(j, s)) ≈ ws atol = 1e-12
     end
     @test _load_area(j) ≈ 7.5 atol = 1e-12
     for e in edges[[1, 2, 4, 5]]          # 3 m edges: triangle, peak 1.5 m at mid-length
-        @test w(_of(two, e), 0.5) ≈ 1.5 atol = 1e-12
+        @test first(_w(_of(two, e), 0.5)) ≈ 1.5 atol = 1e-12
         @test _load_area(_of(two, e)) ≈ 2.25 atol = 1e-12
     end
     for e in edges[[3, 6]]                 # 4 m edges: trapezoid
-        @test w(_of(two, e), 0.5) ≈ 1.5 atol = 1e-12
+        @test first(_w(_of(two, e), 0.5)) ≈ 1.5 atol = 1e-12
         @test _load_area(_of(two, e)) ≈ 3.75 atol = 1e-12
     end
     @test _total(two) ≈ 24.0 atol = 1e-12

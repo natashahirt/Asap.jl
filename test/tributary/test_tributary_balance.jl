@@ -56,6 +56,22 @@ _carried(t, xy) = Asap.profile_area(t, _len(xy, t.local_edge_idx))
             _pts(rect); axis = [1.0, 0.0], weights = [0.0, 0.0, 0.0, 0.0])
     end
 
+    @testset "edge weights without an axis are refused" begin
+        # The two-way straight skeleton has equal weights only (A-47).
+        @test_throws ArgumentError get_tributary_polygons(_pts(rect); weights = [1.0, 2.0, 1.0, 2.0])
+    end
+
+    @testset "a face that does not close into a polygon throws" begin
+        # A thin quad with a 0.011 m first edge (A-47). The face of edge 2 (1.93 m)
+        # chains to 2 vertices. The old zero-area fallback gave edge 2 no load and
+        # edge 1 0.156 m², and the area balance still passed.
+        thin = [(-0.6516477930899325, 0.6560340671906053), (-0.6594278546249968, 0.6638664961773008),
+                (0.5980231518920369, -0.7984111488128951), (0.8380619698501168, -0.5355412901358583)]
+        err = try get_tributary_polygons_isotropic(_pts(thin)); nothing catch e; e end
+        @test err isa ErrorException && occursin("4-vertex panel", err.msg) &&
+              occursin("face 2 of 4", err.msg)
+    end
+
     @testset "one-way is reflection-covariant for a diagonal mirror" begin
         # A skewed pentagon spanning along y = x, mirrored across y = 0. That
         # mirror is diagonal to the span, so it is the case a world-anchored
@@ -235,8 +251,8 @@ _carried(t, xy) = Asap.profile_area(t, _len(xy, t.local_edge_idx))
                 @test _carried(a, cw) ≈ a.area atol = 1e-9
                 # The same width at the same point of the edge.
                 for x in (0.1, 0.5, 0.9)
-                    wa = Asap._interpolate_depth(x, a.profile_s, a.profile_w)
-                    wb = Asap._interpolate_depth(1 - x, b.profile_s, b.profile_w)
+                    wa = Asap._profile_limit(a.profile_s, a.profile_w, x, true)
+                    wb = Asap._profile_limit(b.profile_s, b.profile_w, 1 - x, true)
                     @test wa ≈ wb atol = 1e-9
                 end
             end

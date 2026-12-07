@@ -25,7 +25,9 @@ Compute tributary polygons for each edge of the polygon.
 ## Arguments
 - `vertices::Vector{NTuple{2, Float64}}`: Polygon vertices as (x, y) in m. With Meshes
   loaded, `AsapMeshesExt` also accepts a `Vector` of `Meshes.Point`s, converted to m.
-- `weights::Union{Nothing, AbstractVector{<:Real}}`: Optional edge weights (one per edge)
+- `weights::Union{Nothing, AbstractVector{<:Real}}`: Optional edge weights (one per edge),
+  for the one-way partition only. Without `axis` the straight skeleton has equal weights,
+  and passing `weights` throws an `ArgumentError`.
 - `axis::Union{Nothing, AbstractVector{<:Real}}`: Optional direction vector [vx, vy].
   If `nothing`, uses isotropic straight skeleton. If provided, partitions along that direction.
 - `buffers::Union{Nothing, TributaryBuffers}`: Optional pre-allocated buffers to reduce GC.
@@ -35,9 +37,6 @@ Compute tributary polygons for each edge of the polygon.
 ```julia
 # Isotropic (default)
 results = get_tributary_polygons(vertices)
-
-# Isotropic with weights
-results = get_tributary_polygons(vertices; weights=[1.0, 2.0, 1.0, 2.0])
 
 # Partition along x-axis
 results = get_tributary_polygons(vertices; axis=[1.0, 0.0])
@@ -61,7 +60,10 @@ function get_tributary_polygons(
     hole_supports::Union{Nothing, AbstractVector{Bool}} = nothing
 )
     if isnothing(axis) || hypot(axis[1], axis[2]) < 1e-12
-        return get_tributary_polygons_isotropic(vertices; weights=weights, holes=holes,
+        isnothing(weights) || throw(ArgumentError(
+            "edge weights apply only to the one-way partition (give `axis`); the two-way " *
+            "straight skeleton has equal weights"))
+        return get_tributary_polygons_isotropic(vertices; holes=holes,
                                                 hole_supports=hole_supports)
     else
         return get_tributary_polygons_one_way(vertices; weights=weights, axis=axis,

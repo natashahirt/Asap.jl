@@ -480,8 +480,7 @@ function _ring_tributaries(dcel::DCEL, pts_orig, faces::Vector{Int},
     out = TributaryPolygon[]
     m = length(pts_orig)
     for k in eachindex(faces)
-        poly = extract_face_polygon(dcel, faces[k])
-        length(poly) < 3 && (poly = extract_face_polygon_by_edges(dcel, faces[k]))
+        poly = extract_face_polygon_by_edges(dcel, faces[k])
         area = length(poly) < 3 ? 0.0 : abs(_polygon_area(poly))
         push!(out, _make_tributary_with_depths(m + k, poly, pts_orig, area, 0.0; ends = ends[k]))
     end
