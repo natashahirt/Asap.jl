@@ -51,6 +51,7 @@ include("test_helpers.jl")
     @testset "Loads" begin
         include("loads/test_tributary_load.jl")
         include("loads/test_tributary_release_fields.jl")
+        include("loads/test_tributary_moment.jl")
         include("loads/test_quadratic_fem.jl")
         include("loads/test_area_load.jl")
         include("loads/test_areaload_member_forces.jl")

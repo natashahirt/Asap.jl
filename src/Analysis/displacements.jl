@@ -153,6 +153,41 @@ function accumulatedisp!(
             Dz[j] -= uz * Iz
         end
     end
+    isempty(load.moment_positions) || _accumulatedisp_couple!(load, xvals, Dy, Dz, ep)
+    return nothing
+end
+
+"""
+    _accumulatedisp_couple!(load::TributaryLoad, xvals, Dy, Dz, ep)
+
+Add the span sag of the load's distributed moment: that of its equivalent transverse
+loads (`_couple_piece`; exact, derivation at `_fem_couple!`), `Δ` along local +y (+z)
+spread over each piece, against the release-specific point-load deflection `DPoint`
+(Maxwell reciprocity). `DPoint` vanishes for a load at either end, so the jumps at the
+member ends add nothing; a piece is split at `x`, where `DPoint` has a kink.
+"""
+function _accumulatedisp_couple!(load::TributaryLoad, xvals, Dy, Dz, ep::ElementProps)
+    el, L, R3 = load.element, ep.L, ep.Rv
+    mpos, ms, p = load.moment_positions, load.moments, load.pressure
+    @inbounds for k in 0:length(mpos)
+        a, b, Δy, Δz, _, _ = _couple_piece(R3, mpos, ms, p, L, k)
+        for j in eachindex(xvals)
+            x = xvals[j]
+            if b > a
+                m = clamp(x, a, b)
+                Iy = (_gauss3_integral(ξ -> DPoint(el, 1.0, L, x, ξ / L, ep.E, ep.Ix), a, m) +
+                      _gauss3_integral(ξ -> DPoint(el, 1.0, L, x, ξ / L, ep.E, ep.Ix), m, b)) / (b - a)
+                Iz = (_gauss3_integral(ξ -> DPoint(el, 1.0, L, x, ξ / L, ep.E, ep.Iy), a, m) +
+                      _gauss3_integral(ξ -> DPoint(el, 1.0, L, x, ξ / L, ep.E, ep.Iy), m, b)) / (b - a)
+            else
+                Iy = DPoint(el, 1.0, L, x, a / L, ep.E, ep.Ix)
+                Iz = DPoint(el, 1.0, L, x, a / L, ep.E, ep.Iy)
+            end
+            Dy[j] += Δy * Iy                  # a load along +y: `Dy -= uy·I`, uy = −1
+            Dz[j] += Δz * Iz
+        end
+    end
+    return nothing
 end
 
 """

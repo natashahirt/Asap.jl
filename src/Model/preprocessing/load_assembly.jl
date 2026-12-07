@@ -354,6 +354,9 @@ function _fp_load!(c::_FPCursor, l::TributaryLoad)
     _fp!(c, length(w)); _fp!(c, length(x))
     for v in w; _fp!(c, v); end
     for v in x; _fp!(c, v); end
+    _fp!(c, length(l.moment_positions))
+    for v in l.moment_positions; _fp!(c, v); end
+    for m in l.moments; _fp_dir!(c, m); end
 end
 function _fp_load!(c::_FPCursor, l::AreaLoad)
     _fp!(c, 7); _fp!(c, l.pressure); _fp_dir!(c, l.direction)

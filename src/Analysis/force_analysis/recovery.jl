@@ -89,9 +89,10 @@ upper triangular, so the solve is exact). With the start-end sign map
 
     P = −f̃₁,  Vy = f̃₂,  Vz = f̃₃,  T = −f̃₄,  My = Vy·x − f̃₆,  Mz = Vz·x + f̃₅,
 
-then each load's field from `accumulate_force!`. Torsion is constant along the member,
-since no member load carries a torque, and zero by construction for `FixedFree`,
-`FreeFixed` and `FreeFree`, whose local K has `G = J = 0` (`_frame_local_K!`).
+then each load's field from `accumulate_force!`. The end-force part of the torsion is
+zero by construction for `FixedFree`, `FreeFixed` and `FreeFree`, whose local K has
+`G = J = 0` (`_frame_local_K!`); a `TributaryLoad` with a distributed torque adds its
+own field (its start share after the release, less the torque applied up to `x`).
 """
 function _internal_forces!(out, element::Element, u_e::AbstractVector{Float64},
                            loads, xs::AbstractVector{Float64}, ws)
@@ -134,7 +135,7 @@ function _internal_forces_Ku!(out, element::Element, Ku::AbstractVector{Float64}
 
     ep = ElementProps(element)
     for load in loads
-        accumulate_force!(load, xs, out.P, out.My, out.Vy, out.Mz, out.Vz, ep)
+        accumulate_force!(load, xs, out.P, out.My, out.Vy, out.Mz, out.Vz, out.T, ep)
     end
     return out
 end

@@ -155,6 +155,33 @@ function _ls_trib(pr)
 end
 
 # -----------------------------------------------------------------------------
+# (d) TributaryLoads with a distributed moment (A-47 3b-5)
+# -----------------------------------------------------------------------------
+# p = (span S, storey height H, pressure q)
+const _LS_MOM_P0 = (4.0, 3.2, 2400.0)
+
+function _ls_moment(p)
+    S, H, q = p
+    b1, b2, b3 = Node([0.0, 0.0, 0.0], :fixed), Node([S, 0.5, 0.0], :fixed), Node([S, 3.0, 0.0], :fixed)
+    t1, t2, t3 = Node([0.0, 0.0, H], :free), Node([S, 0.5, H + 0.3], :free), Node([S, 3.0, H], :free)
+    sec = Section(0.012, 200e9, 80e9, 8e-5, 3e-5, 2e-6)
+    cols = [Element(b1, t1, sec), Element(b2, t2, sec), Element(b3, t3, sec)]
+    beam1 = Element(t1, t2, sec); beam1.Ψ = 0.3
+    beam2 = Element(t2, t3, sec; release = :fixedfree)
+    ms = [(0.3, -0.2, 0.1), (0.1, 0.4, -0.2), (-0.2, 0.1, 0.3), (0.05, 0.2, 0.1)]
+    loads = Asap.AbstractLoad[
+        TributaryLoad(beam1, [0.0, 0.4, 1.0], [0.6, 1.4, 0.3], q;
+                      moment_positions = [0.0, 0.3, 0.3, 1.0], moments = ms),
+        TributaryLoad(beam2, [0.0, 1.0], [0.5, 0.5], q;
+                      moment_positions = [0.2, 0.6, 0.9, 1.0], moments = reverse(ms)),
+    ]
+    model = Model([b1, b2, b3, t1, t2, t3], [cols; beam1; beam2], loads)
+    solve!(model)
+    assert_equilibrium(model)
+    return (; model, base = (b1, b2, b3), top = (t1, t2, t3), loads)
+end
+
+# -----------------------------------------------------------------------------
 # Closed form: simply supported beam under a UDL, two elements
 # -----------------------------------------------------------------------------
 const _LS_E = 200e9
@@ -195,6 +222,24 @@ end
         # The structure is linear in the pressure: du/dq = u/q.
         du = displacement_tangent(h.model, factor_stiffness(h.model), h.model.u, [ParameterSeed(loads = [h.area => 1.0])])
         @test isapprox(du[:, 1], h.model.u ./ 4000.0; rtol = 1e-12)
+    end
+
+    @testset "(d) TributaryLoads with a distributed moment: span, height, pressure" begin
+        h = _ls_moment(_LS_MOM_P0)
+        b1, b2, b3 = h.base; t1, t2, t3 = h.top
+        seeds = [ParameterSeed(nodes = [n => (1.0, 0.0, 0.0) for n in (b2, b3, t2, t3)]),
+                 ParameterSeed(nodes = [n => (0.0, 0.0, 1.0) for n in (t1, t2, t3)]),
+                 ParameterSeed(loads = [l => 1.0 for l in h.loads])]
+        _ls_check(h.model, seeds, (j, v) -> _ls_moment(ntuple(i -> i == j ? v : _LS_MOM_P0[i], 3)).model.u,
+                  _LS_MOM_P0)
+        # A moment changed after solving is a stale load (its fingerprint).
+        h.loads[1].moments[2] = (0.1, 0.4, -0.25)
+        err = try
+            displacement_tangent(h.model, factor_stiffness(h.model), h.model.u, seeds[1:1]); nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError && occursin("TributaryLoad", err.msg)
     end
 
     @testset "closed form: simply supported beam, 5wL⁴/(384EI)" begin

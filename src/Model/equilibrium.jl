@@ -169,6 +169,17 @@ function _eq_load!(acc::_EqSum, load::TributaryLoad)
     end
     d = load.direction
     _eq_member!(acc, x0, x1, _scale3(L * I0, d), _scale3(L * I1, d))
+    # The distributed moment, a couple: ∫ m dx, exact for piecewise linear (trapezoids);
+    # its gross scale Σ ∫ ‖m‖ is bounded by the trapezoids of ‖m‖.
+    ms, sm = load.moments, load.moment_positions
+    C = (0.0, 0.0, 0.0)
+    Cg = 0.0
+    @inbounds for i in 1:(length(sm) - 1)
+        h = L * (sm[i + 1] - sm[i]) * p / 2
+        C = _add3(C, _scale3(h, _add3(ms[i], ms[i + 1])))
+        Cg += abs(h) * (_norm3(ms[i]) + _norm3(ms[i + 1]))
+    end
+    _eq_add!(acc, (0.0, 0.0, 0.0), C, 0.0, Cg)
 end
 
 function _eq_load!(acc::_EqSum, load::AreaLoad)
@@ -291,7 +302,7 @@ force_scale, moment_scale, rtol)` (m, N, N·m) when it holds; throws an
   `position × (x_end − x_start)` from the start node; `LineLoad` (w·L at the member
   midpoint); `GravityLoad` (ρ·A·g·L along −Z at the midpoint); `TributaryLoad` (the
   exact integrals ∫q ds and ∫s q ds of its piecewise-linear intensity widths × pressure,
-  along `direction`); `AreaLoad` with `distribute_to = :nodes` (pressure × true triangle
+  along `direction`, and its distributed moment ∫ moments × pressure as a couple); `AreaLoad` with `distribute_to = :nodes` (pressure × true triangle
   area from the node positions, along `direction`, at each triangle's centroid). Member
   geometry is the node-to-node line.
 - **`AreaLoad` distributed to frame elements**: the member loads of the tributary split
