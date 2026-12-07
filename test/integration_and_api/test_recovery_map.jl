@@ -572,7 +572,15 @@ end
         f, rm, U, D, X = _rm_demands(m, rows; basis = [split.loads])
         row(q, t, k, ξ) = D[findfirst(r -> r.quantity === q && r.target == t && r.k == k &&
                                             r.ξ == ξ, rows), 1]
+        # Root moment (A-47 3b-5): beam 2 is :discontinuous, so it also takes the x-strips'
+        # root moment. Per metre of beam, ∫₀⁶ (80/323)·p·ξ dξ = 1440p/323 about −y (the slab
+        # lies on the beam's −x side and hangs down), i.e. about the beam's −x local axis
+        # (it runs +y). Torsion held at both joist ends (GJ, symmetric): end torques
+        # tL/2 = 5760p/323, T(L/2) = 0. The x = 6 columns take them in bending; by global
+        # statics about the y axis through (0, 0, 0): Σ My_base = Σ x·Fz − p·∫x dA
+        # = 6·2·4836p/323 − 144p = 11520p/323 (before 3b-5 this was out of balance).
         sc = 4836p / 323
+        Te = 5760p / 323
         for (b, L, w) in ((1, 6.0, 972p / 323), (2, 8.0, 480p / 323), (3, 6.0, 972p / 323))
             @test isapprox(abs(row(:Vy, b, 0, 0.0)), w * L / 2; rtol = 1e-12, atol = 1e-12sc)
             @test isapprox(abs(row(:Vy, b, 0, 1.0)), w * L / 2; rtol = 1e-12, atol = 1e-12sc)
@@ -580,16 +588,27 @@ end
             for ξ in (0.0, 1.0)
                 @test abs(row(:My, b, 0, ξ)) <= 1e-12 * sc
             end
-            for q in (:Vz, :Mz, :T), ξ in (0.0, 0.5, 1.0)
+            for q in (:Vz, :Mz), ξ in (0.0, 0.5, 1.0)
                 @test abs(row(q, b, 0, ξ)) <= 1e-12 * sc
+            end
+            if b == 2
+                @test isapprox(row(:T, b, 0, 0.0), -Te; rtol = 1e-12)
+                @test isapprox(row(:T, b, 0, 1.0), Te; rtol = 1e-12)
+                @test abs(row(:T, b, 0, 0.5)) <= 1e-12 * sc
+            else
+                for ξ in (0.0, 0.5, 1.0)
+                    @test abs(row(:T, b, 0, ξ)) <= 1e-12 * sc
+                end
             end
         end
         Fz = [row(:reaction, 4 + i, 3, 0.0) for i in 1:4]      # the bases are nodes 5–8
         @test all(isapprox.(Fz, [2916, 4836, 4836, 2916] .* (p / 323); rtol = 1e-12))
         @test isapprox(sum(Fz), p * 48.0; rtol = 1e-12)
-        for i in 1:4, k in (1, 2, 4, 5, 6)
+        for i in 1:4, k in (2, 4, 6)
             @test abs(row(:reaction, 4 + i, k, 0.0)) <= 1e-12 * sc
         end
+        @test abs(sum(row(:reaction, 4 + i, 1, 0.0) for i in 1:4)) <= 1e-12 * sc
+        @test isapprox(sum(row(:reaction, 4 + i, 5, 0.0) for i in 1:4), 11520p / 323; rtol = 1e-10)
         # The model path, to the snapshot primary rule, and equilibrium (A-11).
         @test X[:, 1] ≈ m.u rtol = 1e-12
         ri = findall(r -> r.quantity === :reaction, rows)
