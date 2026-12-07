@@ -42,7 +42,6 @@ include("test_helpers.jl")
         include("elements/shell/test_constrained_lines.jl")
         include("elements/shell/test_degenerate_shells.jl")
         include("elements/shell/test_interior_supports.jl")
-        include("elements/shell/test_diaphragm.jl")
         include("elements/shell/test_floor_condensation.jl")
     end
     

@@ -342,7 +342,7 @@ with Unitful quantities, i.e. the methods `AsapUnitfulExt` must provide:
   psi, lb/ft³), `TrussSection` (with and without ρ; SI and inch², psi);
 - `Element` keyword `eccentricity` (a 4-tuple of lengths);
 - `ShellTri3` (thickness, E; m/Pa and inch/psi), `ShellSection` (thickness, E,
-  keyword ρ; SI and inch/psi/lb/ft³), `DiaphragmSection` (keywords E, thickness),
+  keyword ρ; SI and inch/psi/lb/ft³),
   `ShellPatch(cx, cy, c1, c2, section)` (m and ft);
 - `Spring` (scalar, 3-vector, 6-vector with N·m/rad, keywords kx…krz; SI and lbf/ft);
 - loads: `NodeForce` (N, kN, lbf), `NodeMoment` (N·m, kN·m, lbf·ft), `LineLoad` (N/m,
@@ -396,7 +396,6 @@ Asap: the default must stay 9.80665 m/s² exactly or the snapshot shows it.
   `solve!(m, links)`, `solve(m, cases, links)` with and without a master
   geometric stiffness, `build_condensation` + `solve_condensed`,
   `rigid_link_transformation`, drift participation and linear response with links.
-- `diaphragm`: `Diaphragm` elements on a column frame.
 - `meshing`: `Shell` from corners (n, graded, interior node with refinement, hole),
   `mesh`, `Shell` from points/triangles, `VaultShell`, `get_vault_mesh_data`, a solved
   meshed plate.

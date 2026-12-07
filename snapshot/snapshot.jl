@@ -774,11 +774,6 @@ function snap_rigidlink!(R)
     return d
 end
 
-# DiaphragmSection(thickness, E, ν) in m and Pa: the positional form (A-7 step 3), or the
-# keyword form of a base ref from before it (same values: 0.02 m and 2e11 Pa are exact).
-_diaphragm_section(t, E, ν) = applicable(DiaphragmSection, t, E, ν) ? DiaphragmSection(t, E, ν) :
-    DiaphragmSection(; thickness = t * u"m", E = E * u"Pa", ν = ν)
-
 # SelfWeight `g`: a plain number in m/s² after A-7 step 3 (keywords take SI only), the
 # quantity itself on a base ref from before it (which strips it to m/s², the same number).
 _selfweight_g(g) = isdefined(Asap, :_si_number) ? ustrip(u"m/s^2", g) : g
@@ -810,22 +805,6 @@ function _seed(; nodes = (), frames = (), shells = (), loads = (), factor = 0.0)
                          shells = [p.first => _seed_nt(p.second, _SEED_SHELL_U) for p in shells],
                          loads = [p.first => _seed_q(p.second, _seed_load_u(p.first)) for p in loads],
                          factor = factor)
-end
-
-"""Diaphragm elements (rigid in-plane, massless shells) on a column frame."""
-function snap_diaphragm!(R)
-    d = sub!(R, "diaphragm")
-    c = [N(0.0, 0.0, 3.0), N(5.0, 0.0, 3.0), N(5.0, 4.0, 3.0), N(0.0, 4.0, 3.0)]
-    b = [N(p[1], p[2], 0.0, :fixed) for p in ((0.0, 0.0), (5.0, 0.0), (5.0, 4.0), (0.0, 4.0))]
-    cols = [Element(b[i], c[i], COLSEC) for i in 1:4]
-    dia = Diaphragm((c[1], c[2], c[3], c[4]), _diaphragm_section(0.02, 2e11, 0.25); n = 2)
-    loads = Asap.AbstractLoad[NodeForce(c[2], [10.0, 3.0, 0.0]u"kN"), NodeForce(c[3], [0.0, -4.0, -2.0]u"kN")]
-    m = Model([c; b], cols, dia, loads)
-    solve!(m)
-    rec_model!(sub!(d, "static"), m)
-    dia2 = Diaphragm((c[1], c[2], c[3], c[4]))
-    d["rigid_K_el1"] = _f(dia2[1].K)
-    return d
 end
 
 """Shell meshing: Shell from corners (graded, interior node, hole), mesh(), Shell from
@@ -1261,7 +1240,7 @@ end
 function snap()
     R = Dict{String, Any}()
     for f in (snap_frame!, snap_portal!, snap_springs!, snap_truss!, snap_shell!, snap_composite!,
-              snap_mixed!, snap_trib!, snap_rigidlink!, snap_diaphragm!, snap_meshing!, snap_floor!,
+              snap_mixed!, snap_trib!, snap_rigidlink!, snap_meshing!, snap_floor!,
               snap_sensitivity!, snap_tributary!, snap_step4!, snap_degenerate!)
         f(R)
     end

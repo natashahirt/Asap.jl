@@ -126,10 +126,6 @@ export VaultShell
 export get_vault_mesh_data
 export mesh
 export get_nodes
-# Diaphragm (rigid in-plane, massless)
-export DiaphragmSection
-export RigidDiaphragm
-export Diaphragm
 export stress
 export bending_moments, bending_moments!
 export membrane_forces

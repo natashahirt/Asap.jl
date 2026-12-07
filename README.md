@@ -977,47 +977,6 @@ floor_shells = Shell((col1, col2, col3, col4), section)
 model = Model(all_nodes, columns, floor_shells, lateral_loads)
 ```
 
-For **rigid diaphragm** assumptions (infinite in-plane stiffness), the shell stiffness is typically sufficient for concrete floors. For explicit rigid diaphragms without mass, use the `Diaphragm` type:
-
-### `Diaphragm()` - Massless Rigid Diaphragm
-
-Create shell elements that are very stiff in-plane but contribute no mass:
-
-```julia
-# Basic usage - connects frame nodes at floor level
-diaphragms = Diaphragm((col1_top, col2_top, col3_top, col4_top))
-
-# With custom stiffness
-soft_diaphragm = DiaphragmSection(0.01u"m", 200u"GPa")  # Steel-like (thickness, E)
-diaphragms = Diaphragm(corners, soft_diaphragm)
-```
-
-**Properties:**
-| Property | Default | Purpose |
-|----------|---------|---------|
-| `E` | 1 TPa | Very high → rigid in-plane |
-| `ρ` | 0 | No mass → doesn't affect dynamics |
-| `thickness` | 10mm | Small → minimal out-of-plane stiffness |
-
-**Use `Diaphragm` when:**
-- Lateral analysis of frame buildings
-- You need rigid in-plane behavior but don't care about slab moments
-- Mass should come only from frame elements (explicit mass modeling)
-
-**Use `Shell` when:**
-- You need slab bending moments for design
-- Mass distribution matters (seismic/modal analysis)
-- Accurate slab deflections needed
-
-```julia
-# Diaphragm for lateral load distribution
-n1, n2, n3, n4 = [col.top_node for col in floor_columns]
-diaphragms = Diaphragm((n1, n2, n3, n4))
-
-model = Model(all_nodes, columns, diaphragms, lateral_loads)
-solve!(model)  # Lateral loads distributed via rigid diaphragm
-```
-
 ---
 
 # Analysis

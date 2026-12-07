@@ -133,9 +133,6 @@ end
 Asap.ShellMaterial(E::Quantity, ν::Real; ρ::Quantity = 0.0u"kg/m^3", name::Symbol = :material) =
     Asap.ShellMaterial(ustrip(u"Pa", E), ν; ρ = ustrip(u"kg/m^3", ρ), name = name)
 
-Asap.DiaphragmSection(thickness::Quantity, E::Quantity, ν::Real = 0.3; name::Symbol = :diaphragm) =
-    Asap.DiaphragmSection(ustrip(u"m", thickness), ustrip(u"Pa", E), ν; name = name)
-
 Asap.ShellTri3(nodes::NTuple{3, Asap.Node}, thickness::Quantity, E::Quantity, ν::Real; kwargs...) =
     Asap.ShellTri3(nodes, ustrip(u"m", thickness), ustrip(u"Pa", E), ν; kwargs...)
 
