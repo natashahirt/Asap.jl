@@ -19,7 +19,8 @@ It fails, naming each benchmark, when
 - the **median** time is more than **15 %** above the baseline, and stays above it
   on two immediate re-runs of that benchmark, or
 - the **allocation count** grew beyond the benchmark's measured run-to-run jitter
-  (0 for every benchmark except `displacement_tangent(10)`, see `ALLOC_JITTER`).
+  (0 for every benchmark except `displacement_tangent(10)` and `modal_tangent(1:3, 5)`,
+  see `ALLOC_JITTER`; modal_tangent: 44 898-44 906 over five runs on two commits, 7 Dec 2026).
 
 Allocated bytes are printed (as a ratio) but not gated; see below.
 
@@ -69,10 +70,10 @@ smallest count).
 |---|---|---|---|---|
 | frame/process! | 62.5 ms | 19.9 % (two runs 12.7 %, 19.9 %; others ≤ 2.2 %) | 2 471 461 | 81.9 MiB |
 | frame/solve!(reprocess) | 105.0 ms | 1.6 % | 2 722 383 | varies |
-| frame/factorize! | 34.7 ms | 0.4 % | 57 | varies |
+| frame/factorize! | 34.7 ms | 0.4 % | 57; 67 since 7 Dec 2026 (the A-10 pivot test: `diag(F)`, `F.p`, the result, per factorization) | varies |
 | frame/backsub | 962 µs | 2.2 % | 20 | 262 KiB |
 | shell/process! | 67.7 ms | 1.6 % | 317 120 | varies |
-| shell/factorize! | 47.3 ms | 0.4 % | 57 | 102 MiB |
+| shell/factorize! | 47.3 ms | 0.4 % | 57; 67 since 7 Dec 2026 (as frame) | 102 MiB |
 | shell/backsub | 1.80 ms | 1.4 % | 20 | 708 KiB |
 | floor/condense_floor | 10.4 ms | 0.5 % | 29 837 | 30.0 MiB |
 | derivatives/displacement_tangent(10) | 20.8 ms | 1.6 % | 339 949-339 951 | varies |

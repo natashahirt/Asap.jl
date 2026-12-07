@@ -36,7 +36,7 @@
       "run_spread_pct": 0.4
     },
     "frame/factorize!": {
-      "allocs": 57,
+      "allocs": 67,
       "median_ns": 3.4743667e7,
       "memory_bytes": 4.8794992e7,
       "min_ns": 3.4088542e7,
@@ -169,7 +169,7 @@
       "run_spread_pct": 2.2
     },
     "shell/factorize!": {
-      "allocs": 57,
+      "allocs": 67,
       "median_ns": 4.7292646e7,
       "memory_bytes": 1.0712408e8,
       "min_ns": 4.6378667e7,
