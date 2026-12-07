@@ -170,6 +170,16 @@ let
             $([(cosd(θ), sind(θ)), (-sind(θ), cosd(θ))]),
             $([isodd(i) ? :continuous : :discontinuous for i in eachindex(xy)]), 4.0e3)
     end
+    # ---- strip_split with free edges (A-47 3b-4): the L at 25° with its arm's top free
+    # and two unbeamed holes (cantilevers, a strip with no support taking nothing) --------
+    let xy = [(0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (4.0, 4.0), (4.0, 10.0), (0.0, 10.0)],
+        types = [:discontinuous, :continuous, :discontinuous, :continuous, :free, :continuous],
+        beams = Union{Nothing, Asap.FrameElement}[t === :free ? nothing : b for (b, t) in zip(cell(xy), types)],
+        holes = [[(1.0, 1.0), (2.5, 1.0), (2.5, 2.0), (1.0, 2.0)], [(1.0, 6.0), (3.0, 5.5), (2.0, 8.0)]],
+        ax = [(cosd(25.0), sind(25.0)), (-sind(25.0), cosd(25.0))]
+        SUITE["tributary"]["strip_split(L, free edge, two holes, two axes)"] =
+            @benchmarkable strip_split($xy, $beams, $ax, $types, 4.0e3; holes = $holes)
+    end
 
     # ---- implicit derivatives on the solved frame --------------------------------
     rng = Xoshiro(RNG_SEED)

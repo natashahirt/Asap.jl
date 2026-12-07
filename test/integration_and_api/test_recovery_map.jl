@@ -535,6 +535,64 @@ end
         @test (check_equilibrium(m); true)
     end
 
+    @testset "T2 slab with a free edge, two axes: three beams carry it (A-47 3b-4)" begin
+        # The 3b-3 slab (6 × 8 m, :joist beams, fixed-base corner columns 5–8) with edge 4
+        # (x = 0) free: no beam there, so three beams carry it. p = 5 kPa along x and y,
+        # edges 1–3 :discontinuous. Hand values: every x-strip is a 6 m cantilever from
+        # beam 2, c = 1/8; every y-strip 8 m pinned–pinned, c = 5/384. In units of 1/384,
+        # c_x·L_x⁴ = 48·1296 = 62208 and c_y·L_y⁴ = 5·4096 = 20480, so share_x = 80/323 and
+        # share_y = 243/323. Beam 2 takes the whole x-strip: w = 6p·80/323 = 480p/323
+        # (L = 8 m): V = wL/2 = 1920p/323, M = wL²/8 = 3840p/323. Beams 1, 3 take half the
+        # y-strip: w = 4p·243/323 = 972p/323 (L = 6 m): V = 2916p/323, M = 4374p/323
+        # (simply supported, AISC Table 3-23 case 1). Base reactions: at (0, 0) and (0, 8)
+        # one end of beam 1 or 3, Fz = 2916p/323; at (6, 0) and (6, 8) one end of beam 1
+        # or 3 and one of beam 2, Fz = (2916 + 1920)p/323 = 4836p/323; Σ Fz = 15504p/323
+        # = p·48 m².
+        xy = [(0.0, 0.0), (6.0, 0.0), (6.0, 8.0), (0.0, 8.0)]
+        p = 5.0e3
+        tops = [Node([x, y, 3.0], :free) for (x, y) in xy]
+        bases = [Node([x, y, 0.0], :fixed) for (x, y) in xy]
+        beams = [Element(tops[i], tops[i + 1], _RM_SEC; release = :joist) for i in 1:3]
+        els = Asap.FrameElement[beams; [Element(bases[i], tops[i], _RM_SEC) for i in 1:4]]
+        types = [:discontinuous, :discontinuous, :discontinuous, :free]
+        split = strip_split(xy, [beams; nothing], [(1.0, 0.0), (0.0, 1.0)], types, p)
+        @test length(split.loads) == 3
+        m = Model([tops; bases], els, AbstractLoad[split.loads...])
+        solve!(m)
+        rows = _rm_rows(m)
+        f, rm, U, D, X = _rm_demands(m, rows; basis = [split.loads])
+        row(q, t, k, ξ) = D[findfirst(r -> r.quantity === q && r.target == t && r.k == k &&
+                                            r.ξ == ξ, rows), 1]
+        sc = 4836p / 323
+        for (b, L, w) in ((1, 6.0, 972p / 323), (2, 8.0, 480p / 323), (3, 6.0, 972p / 323))
+            @test isapprox(abs(row(:Vy, b, 0, 0.0)), w * L / 2; rtol = 1e-12, atol = 1e-12sc)
+            @test isapprox(abs(row(:Vy, b, 0, 1.0)), w * L / 2; rtol = 1e-12, atol = 1e-12sc)
+            @test isapprox(abs(row(:My, b, 0, 0.5)), w * L^2 / 8; rtol = 1e-12, atol = 1e-12sc)
+            for ξ in (0.0, 1.0)
+                @test abs(row(:My, b, 0, ξ)) <= 1e-12 * sc
+            end
+            for q in (:Vz, :Mz, :T), ξ in (0.0, 0.5, 1.0)
+                @test abs(row(q, b, 0, ξ)) <= 1e-12 * sc
+            end
+        end
+        Fz = [row(:reaction, 4 + i, 3, 0.0) for i in 1:4]      # the bases are nodes 5–8
+        @test all(isapprox.(Fz, [2916, 4836, 4836, 2916] .* (p / 323); rtol = 1e-12))
+        @test isapprox(sum(Fz), p * 48.0; rtol = 1e-12)
+        for i in 1:4, k in (1, 2, 4, 5, 6)
+            @test abs(row(:reaction, 4 + i, k, 0.0)) <= 1e-12 * sc
+        end
+        # The model path, to the snapshot primary rule, and equilibrium (A-11).
+        @test X[:, 1] ≈ m.u rtol = 1e-12
+        ri = findall(r -> r.quantity === :reaction, rows)
+        fixed = [m.nodes[r.target].globalID[r.k] for r in rows[ri]]
+        @test maximum(abs.(D[ri, 1] .- m.reactions[fixed])) <= 1e-12 * maximum(abs, m.reactions)
+        err, _ = _rm_err(rows, D[:, 1], _rm_reference(m, rows, m.u, m.loads, nothing))
+        @test err <= 1.0
+        m.reactions[fixed] = D[ri, 1]
+        m.u = X[:, 1]
+        @test (check_equilibrium(m); true)
+    end
+
     @testset "T3 superposition and combination" begin
         m = _rm_frame(:freefixed, :line)
         beam = m.frame_elements[3]; b, c = beam.nodeStart, beam.nodeEnd
