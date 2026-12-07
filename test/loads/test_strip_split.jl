@@ -107,29 +107,27 @@ const _SS_AXES = [(1.0, 0.0), (0.0, 1.0), (1.0, 0.6), (-0.3, 1.0)]
         @test all(loads[i].element === beams[i] for i in 1:m)
         @test all(l -> l.pressure === p && l.direction === (0.0, 0.0, -1.0), loads)
 
-        # Bitwise the one-way partition's profiles, in each beam's own direction (A-26).
-        tribs = get_tributary_polygons_one_way(xy; axis = [ax[1], ax[2]])
+        # Bitwise the one-way partition's profiles on the counterclockwise loop (whose
+        # edge k is the caller's edge `ccw_edge(k)`), in each beam's own direction (A-26).
+        ccw_edge(k) = cw ? (k < m ? m - k : m) : k
+        tribs = get_tributary_polygons_one_way(cw ? xy0 : xy; axis = [ax[1], ax[2]])
         for t in tribs
-            i = t.local_edge_idx
+            i = ccw_edge(t.local_edge_idx)
             s, w = t.profile_s, max.(t.profile_w, 0.0)
-            if i in flip
+            if (i in flip) != cw
                 s, w = reverse([1.0 - σ for σ in s]), reverse(w)
             end
             @test isequal(loads[i].positions, s)
             @test isequal(loads[i].widths, w)
         end
 
-        # The AreaLoad conversion of the same bay (shells on the outline, no interior
-        # beams), whatever vertex its boundary walk starts from: bitwise for a
-        # counterclockwise outline. The AreaLoad boundary is always counterclockwise, so
-        # for a clockwise outline the one-way core's reversal (s → 1 - s,
-        # `_reverse_edge`) leaves positions a few ulps apart; widths stay bitwise.
+        # Bitwise the AreaLoad conversion of the same bay (shells on the outline, no
+        # interior beams), whatever vertex its boundary walk starts from.
         ref = Asap._shell_to_tributary_loads(_ss_shells(ns), beams, p; axis = [ax[1], ax[2]])
         @test length(ref) == m
         for r in ref
             l = loads[findfirst(b -> b === r.element, beams)]
-            @test cw ? isapprox(l.positions, r.positions; rtol = 0, atol = 4eps()) :
-                       isequal(l.positions, r.positions)
+            @test isequal(l.positions, r.positions)
             @test isequal(l.widths, r.widths)
             @test l.pressure === r.pressure
         end

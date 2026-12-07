@@ -33,8 +33,9 @@ parallel to `axis`.
 
 Each strip runs between two edges and goes half to each (its nearer end): the
 one-way partition [`get_tributary_polygons_one_way`](@ref) with equal weights, turned
-into loads by the AreaLoad conversion `_pieces_to_tributary_loads`, so the result is
-bitwise that of an `AreaLoad` with the same `axis` and no interior beams. A beam laid
+into loads by the AreaLoad conversion `_pieces_to_tributary_loads`, on the outline
+turned counterclockwise (as the AreaLoad boundary is), so the result is bitwise that
+of an `AreaLoad` with the same `axis` and no interior beams. A beam laid
 from the edge's end to its start gets the profile in its own direction (A-26).
 Interior beams are not taken: the caller splits cells at beams.
 
@@ -80,7 +81,11 @@ function strip_split(outline::Vector{NTuple{2, Float64}}, beams::Vector{<:FrameE
             "strip_split: beam :$(b.id) (elementID $(b.elementID)) runs $A → $B, which is " *
             "not edge $i ($P → $Q) within $ltol m."))
     end
-    loads, _ = _pieces_to_tributary_loads([outline], beams, pressure;
+    # One orientation inside: a clockwise outline is reversed, its edge k being the
+    # caller's edge `order[k]`, so the core sees the loop the AreaLoad boundary gives.
+    ccw = _polygon_area(outline) > 0
+    order = ccw ? collect(1:m) : [k < m ? m - k : m for k in 1:m]
+    loads, _ = _pieces_to_tributary_loads([ccw ? outline : reverse(outline)], beams[order], pressure;
                                           axis = [axis[1], axis[2]], ltol = ltol)
-    return TributarySplit(loads)
+    return TributarySplit(loads[invperm(order)])
 end
