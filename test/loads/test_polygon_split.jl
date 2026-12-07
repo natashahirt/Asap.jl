@@ -147,11 +147,11 @@ end
     end
     @test _load_area(j) ≈ 7.5 atol = 1e-12
     for e in edges[[1, 2, 4, 5]]          # 3 m edges: triangle, peak 1.5 m at mid-length
-        @test w(_of(two, e), 0.5) ≈ 1.5 atol = 1e-12
+        @test first(_w(_of(two, e), 0.5)) ≈ 1.5 atol = 1e-12
         @test _load_area(_of(two, e)) ≈ 2.25 atol = 1e-12
     end
     for e in edges[[3, 6]]                 # 4 m edges: trapezoid
-        @test w(_of(two, e), 0.5) ≈ 1.5 atol = 1e-12
+        @test first(_w(_of(two, e), 0.5)) ≈ 1.5 atol = 1e-12
         @test _load_area(_of(two, e)) ≈ 3.75 atol = 1e-12
     end
     @test _total(two) ≈ 24.0 atol = 1e-12
