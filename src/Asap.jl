@@ -306,9 +306,6 @@ export etype2DOF
 export planarDOFs
 export groupbyid
 export ElementInternalForces, ElementForceAndDisplacement, ElementProps
-export ForceEnvelopes
-export moments!, shears!
-export load_envelopes
 export get_elemental_loads
 export ElementDisplacements
 export displacements

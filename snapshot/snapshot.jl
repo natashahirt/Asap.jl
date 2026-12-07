@@ -510,13 +510,12 @@ function snap_frame!(R)
     md = element_max_deflections(m, m.u, m.loads; resolution = 15)
     ks = sort!(collect(keys(md)))
     d["max_deflections"] = Dict{String, Any}("ids" => ks, "vals" => Float64[md[k] for k in ks])
-    # multi-case solves and envelopes
+    # multi-case solves
     L = m.loads
     cases = [L[1:4:end], L[2:4:end], L[3:4:end], L[4:4:end], L[end-5:end]]
     d["solve_one_case"] = _f(solve(m, cases[1]))
     U = solve(m, cases)
     d["solve_cases"] = _f(U isa AbstractMatrix ? U : reduce(hcat, U))
-    # load_envelopes is not snapshotted: it calls `forces`, which Asap does not define.
     # cached-factor responses
     f = zeros(m.nDOFs); f[m.freeDOFs[1:3:end]] .= 1.0e3
     d["linear_response"] = _f(linear_response(m, f))

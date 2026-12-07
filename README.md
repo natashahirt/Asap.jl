@@ -1272,20 +1272,6 @@ fd.forces       # ElementInternalForces
 fd.displacements  # ElementDisplacements
 ```
 
-### Force Envelopes
-
-Compute high/low envelopes across multiple load cases:
-
-```julia
-envelopes = load_envelopes(model, [loads_case1, loads_case2, loads_case3], 0.1)
-
-for env in envelopes
-    env.Myhigh  # Maximum moment along element
-    env.Mylow   # Minimum moment along element
-    env.Vyhigh  # Maximum shear
-end
-```
-
 ## Shell Internal Forces
 
 Stress resultants in shell elements.

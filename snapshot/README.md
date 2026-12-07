@@ -494,7 +494,6 @@ harvested field by field, so a renamed field shows as MISSING.
 - `MASS_CONSISTENT_NO_ROTATION` on shell, composite and mixed models: it is the
   Euler–Bernoulli consistent mass for frames and trusses, and shells throw an
   `ArgumentError` (A-21). `MASS_LUMPED_NO_ROTATION` was deleted (A-21).
-- `load_envelopes`: calls `forces`, which Asap does not define (UndefVarError).
 - `ShellInternalForces` for `CompositeShellTri3` (and so `geometric_stiffness(::CompositeShellTri3, model)`):
   reads `laminate.A`, `.B`, `.D`, `.h`, `.E_eq`, `.ν_eq`, which `Laminate` does not have.
 - `membrane_forces(::ShellTri3, u)`: no such method (only for CompositeShellTri3).
