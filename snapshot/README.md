@@ -134,8 +134,7 @@ solver builds:
   `eigvals(Symmetric(K), Symmetric(M))`, as `_modal_analysis_impl` does;
 - buckling: s = μ = 1/λ_b, the eigenvalues of K_ff⁻¹(−Kg_ff) (real parts), with model.S
   and `assemble_geometric_stiffness(m[, σ])`, as `_solve_buckling_eigen` does (it
-  inverts μ to report λ_b). For `:stability` the matrices come from a fresh solved
-  copy of the portal, since its P-Δ step mutates the model after the buckling solve.
+  inverts μ to report λ_b).
 The snapshot stops if a recorded eigenvalue is not in its spectrum (1e-6 relative):
 the spectrum must be the solver's own problem. With S = max\|spectrum\| (reference),
 the rule is \|Δsᵢ\| ≤ rtol·S, carried to the recorded quantity to first order (exact
@@ -275,12 +274,7 @@ not a false alarm.
 **Assumptions the eigen records rest on.** `rec_modal!` and `rec_buckling!` rebuild the
 solver's matrices by calling `assemble_mass_matrix!` and
 `assemble_geometric_stiffness` themselves, so they depend on those signatures (a
-change there stops the snapshot with an error; it does not pass silently). The
-`portal/stability_buckling` spectrum and system come from a stand-in: a fresh, solved
-`portal_model()`, assumed to be the state `:stability` runs its buckling solve on
-(before its P-Δ step mutates the model). The 1e-6 spectrum check verifies the
-stand-in's eigenvalues match the recorded load factors, not that the matrices are
-the same ones.
+change there stops the snapshot with an error; it does not pass silently).
 
 **Guards.** A pattern's segments are literal keys or `*` (one segment); the last is a
 literal leaf name or names joined by `|` (one rule per name). Each rule governs only
@@ -348,7 +342,7 @@ with Unitful quantities, i.e. the methods `AsapUnitfulExt` must provide:
   psi, lb/ft³), `TrussSection` (with and without ρ; SI and inch², psi);
 - `Element` keyword `eccentricity` (a 4-tuple of lengths);
 - `ShellTri3` (thickness, E; m/Pa and inch/psi), `ShellSection` (thickness, E,
-  keyword ρ; SI and inch/psi/lb/ft³), `DiaphragmSection` (keywords E, thickness),
+  keyword ρ; SI and inch/psi/lb/ft³),
   `ShellPatch(cx, cy, c1, c2, section)` (m and ft);
 - `Spring` (scalar, 3-vector, 6-vector with N·m/rad, keywords kx…krz; SI and lbf/ft);
 - loads: `NodeForce` (N, kN, lbf), `NodeMoment` (N·m, kN·m, lbf·ft), `LineLoad` (N/m,
@@ -365,8 +359,8 @@ with Unitful quantities, i.e. the methods `AsapUnitfulExt` must provide:
 Asap: the default must stay 9.80665 m/s² exactly or the snapshot shows it.
 
 - `frame`: the A-4 frame (all five release types, eccentric with transverse offsets
-  and member loads (no axial offsets: a member load on one throws, A-41(d); the
-  `parametric_*` host likewise), rolled Ψ, Timoshenko,
+  and member loads (no axial offsets: a member load on one throws, A-41(d)), rolled Ψ,
+  Timoshenko,
   members along and near global Y, near-vertical, feet and US-unit inputs; LineLoad,
   GravityLoad, PointLoad, TributaryLoad, NodeForce, NodeMoment). Model state (S, P,
   Pf, u, reactions, nodes, element K/Q/R/LCS/forces/length, `global_K`,
@@ -378,8 +372,8 @@ Asap: the default must stay 9.80665 m/s² exactly or the snapshot shows it.
 - `portal`: two-storey 3D frame (fixed and pinned bases, a brace, a released beam).
   Static, geometric stiffness (assembled, element, local), modal for every mass type
   plus `local_mass`/`global_mass`/`natural_frequencies`/`mode_shapes`/`modal!`/`modal`,
-  buckling (`solve!(m, :buckling)`, `critical_load_factor`, `is_stable`), P-Δ
-  (`solve_pdelta!` result fields and final state, `solve!(m, :pdelta)`, `:stability`).
+  buckling (`solve_buckling!`, `critical_load_factor`, `is_stable`), P-Δ
+  (`solve_pdelta!` result fields and final state).
   `norot`: the same frame with every rotation restrained.
 - `springs`: the portal on grounded springs (every `Spring` constructor, `add_springs!`):
   static, modal, buckling.
@@ -402,7 +396,6 @@ Asap: the default must stay 9.80665 m/s² exactly or the snapshot shows it.
   `solve!(m, links)`, `solve(m, cases, links)` with and without a master
   geometric stiffness, `build_condensation` + `solve_condensed`,
   `rigid_link_transformation`, drift participation and linear response with links.
-- `diaphragm`: `Diaphragm` elements on a column frame.
 - `meshing`: `Shell` from corners (n, graded, interior node with refinement, hole),
   `mesh`, `Shell` from points/triangles, `VaultShell`, `get_vault_mesh_data`, a solved
   meshed plate.
@@ -432,8 +425,7 @@ making the largest-magnitude entry of each column (first such index) positive.
 - `step4` (for A-7 step 4, shell meshing and `Tributary/` units): `ShellPatch` (Ngon
   in m and ft, Quantity method in m and ft) and a patched, solved mesh;
   `Shell(::SimpleMesh, …)` (default, index and `:none` supports, ft points);
-  `Shell(::DT.Triangulation, section[, supports])`; `collapse_degenerate_shells!`;
-  `ParametricFrameElement` processed in a `FrameModel` and a `Model`; `AreaLoad`
+  `Shell(::DT.Triangulation, section[, supports])`; `collapse_degenerate_shells!`; `AreaLoad`
   polygon partition (`interior_beams` two-way and one-way, `direction`) with its
   tributary loads. The two `interior_beams` cases currently record the UNSPLIT
   result: `_split_polygon_by_beams` returns the 6-vertex outline unsplit when the
@@ -494,12 +486,9 @@ harvested field by field, so a renamed field shows as MISSING.
 - `MASS_CONSISTENT_NO_ROTATION` on shell, composite and mixed models: it is the
   Euler–Bernoulli consistent mass for frames and trusses, and shells throw an
   `ArgumentError` (A-21). `MASS_LUMPED_NO_ROTATION` was deleted (A-21).
-- `load_envelopes`: calls `forces`, which Asap does not define (UndefVarError).
 - `ShellInternalForces` for `CompositeShellTri3` (and so `geometric_stiffness(::CompositeShellTri3, model)`):
   reads `laminate.A`, `.B`, `.D`, `.h`, `.E_eq`, `.ν_eq`, which `Laminate` does not have.
 - `membrane_forces(::ShellTri3, u)`: no such method (only for CompositeShellTri3).
-- `GravityLoad` on a model with `ParametricFrameElement`s: parametric processing
-  rejects it (ArgumentError; only NodeForce, NodeMoment, LineLoad, PointLoad).
 - The unit vocabulary (`Units/units.jl`): A-7 moves it out of Asap; not an analysis.
   The snapshot uses only Unitful's own units (no `kip`, `ksi`, `psf`, …).
 

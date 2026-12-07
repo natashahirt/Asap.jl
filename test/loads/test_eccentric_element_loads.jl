@@ -57,6 +57,11 @@ The explicit counterpart: each eccentric element becomes a beam between offset n
 nodes, and its member loads move onto the beam. `beams[i]` is the counterpart of
 `elements[i]`.
 """
+# Release type -> the `release` keyword that builds it.
+_el_release(::Element{R}) where {R} =
+    Dict(FixedFixed => :fixedfixed, FixedFree => :fixedfree, FreeFixed => :freefixed,
+         FreeFree => :freefree, Asap.Joist => :joist)[R]
+
 function _el_explicit(nodes, elements, loads)
     xnodes = copy(nodes); beams = Element[]; links = RigidLink[]
     for el in elements
@@ -67,9 +72,9 @@ function _el_explicit(nodes, elements, loads)
             pe = _el_node(collect(el.nodeEnd.position) .+ r)
             push!(xnodes, ps, pe)
             push!(links, RigidLink(el.nodeStart, ps), RigidLink(el.nodeEnd, pe))
-            b = Element(ps, pe, el.section; release = Asap._release_symbol(el))
+            b = Element(ps, pe, el.section; release = _el_release(el))
         else
-            b = Element(el.nodeStart, el.nodeEnd, el.section; release = Asap._release_symbol(el))
+            b = Element(el.nodeStart, el.nodeEnd, el.section; release = _el_release(el))
         end
         b.Ψ = el.Ψ
         push!(beams, b)

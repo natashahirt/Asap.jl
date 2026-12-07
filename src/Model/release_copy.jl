@@ -38,14 +38,11 @@ The same original load object maps to the same copied object everywhere.
 An `AreaLoad` keeps its shells and pressure, distributes to the rebuilt
 elements, and recomputes its tributary split when the copy is processed.
 
-The copy is unprocessed. A model built from parametric frame elements is not
-supported.
+The copy is unprocessed.
 """
 function with_releases(model::Union{FrameModel, Model},
                        releases::AbstractDict{<:Integer, Symbol};
                        links = nothing, load_cases = nothing)
-    model._parametric_source === nothing || throw(ArgumentError(
-        "with_releases does not support a model with parametric frame elements"))
     copied, copied_links, copied_cases = deepcopy((model, links, load_cases))
     frames = FrameElement[e for e in _frame_elements(copied)]
     swapped = IdDict{FrameElement, FrameElement}()
@@ -83,7 +80,9 @@ function with_releases(model::Union{FrameModel, Model},
     if copied_cases !== nothing
         copied_cases = [AbstractLoad[rebind(ld) for ld in case] for case in copied_cases]
     end
-    _invalidate_parametric_caches!(copied)
+    copied._factor = nothing
+    copied._scatter = nothing
+    copied._elemental_loads = nothing
     copied.processed = false
     return (; model = copied, links = copied_links, load_cases = copied_cases)
 end

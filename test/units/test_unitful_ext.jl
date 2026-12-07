@@ -146,7 +146,7 @@
               TributaryLoad(el, [0.0, 1.0], [1.5u"m", 2.0u"m"], 5.0u"kPa").widths
     end
 
-    @testset "Element eccentricity (SI), Spring, ShellTri3, ShellMaterial, DiaphragmSection" begin
+    @testset "Element eccentricity (SI), Spring, ShellTri3, ShellMaterial" begin
         e = Element(n1, n2, el.section; eccentricity = (ustrip(u"m", 2.0u"inch"), 0.0, ustrip(u"m", 1.0u"ft"), 0.05))
         @test e.eccentricity[1] ≈ 2 * inch rtol = rtol
         @test e.eccentricity[3] ≈ ft rtol = rtol
@@ -170,11 +170,6 @@
         @test shm.thickness ≈ 6 * inch rtol = rtol
         @test shm.E == m.E
         @test ShellTri3((n1, n2, n3), 0.15u"m", Asap.Material(2e11, 8e10, 7850.0, 0.3)).thickness == 0.15
-        d = DiaphragmSection(0.5u"inch", 29000.0e3u"psi")
-        @test d.thickness ≈ 0.5 * inch rtol = rtol
-        @test d.E ≈ 29000 * ksi rtol = rtol
-        @test d.ν == 0.3 && d.name == :diaphragm
-        @test DiaphragmSection(20u"mm", 200u"GPa", 0.25; name = :s) == DiaphragmSection(0.02, 2e11, 0.25; name = :s)
     end
 
     @testset "ParameterSeed: SI numbers only; US values converted at the call site" begin
@@ -236,7 +231,6 @@
         @test_throws Unitful.DimensionError Spring(n2, 1.0u"kN")
         @test_throws Unitful.DimensionError ShellTri3((n1, n2, n3), 0.2u"m^2", 30u"GPa", 0.2)
         @test_throws Unitful.DimensionError ShellMaterial(30u"GPa", 0.2; ρ = 24u"kN/m^3")
-        @test_throws Unitful.DimensionError DiaphragmSection(0.01u"m", 1e12u"N")
     end
 
     @testset "mixed Quantity and plain arguments throw" begin
@@ -258,7 +252,6 @@
         @test_throws MethodError ShellTri3((n1, n2, n3), 0.2, 30u"GPa", 0.2)
         @test_throws MethodError ShellTri3((n1, n2, n3), 0.2u"m", 3e10, 0.2)
         @test_throws TypeError ShellMaterial(30e9, 0.2; ρ = 2400u"kg/m^3")   # keyword ρ::Real
-        @test_throws MethodError DiaphragmSection(0.01u"m", 1e12)
     end
 
     @testset "shell meshing (A-7 step 4): positional lengths in m, keywords SI only" begin

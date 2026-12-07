@@ -24,13 +24,11 @@ const _WRITER_FILE = joinpath("src", "Model", "analysis", "legacy_writer.jl")
 # at the definition (`Base.copy` → "copy").
 const _WRITER_ALLOW = Dict{Tuple{String, String}, String}(
     # Calls of the writer (§5.2 allow-list).
-    ("Model/analysis/dispatch.jl", "solve!") => "`:static` and `:all` arms of solve!(model, ::Symbol)",
     ("Model/utilities.jl", "copy") => "Base.copy(::TrussModel) solves the copy",
-    ("Analysis/force_analysis/envelopes.jl", "load_envelopes") => "until A-8 piece 3 deletes it",
     # Resets of the L-4 state to `nothing` (invalidations, not writes of content).
     ("Model/analysis/processing_pipeline.jl", "process!") => "resets the slot and the load index",
     ("Model/analysis/model_updates.jl", "update!") => "resets the slot and the load index",
-    ("Model/parametricprocessing.jl", "_invalidate_parametric_caches!") => "topology commit reset",
+    ("Model/release_copy.jl", "with_releases") => "reset of the copy",
     # The relabelled L-4 load index, filled lazily by its reader (moves behind the
     # checked entry point `_model_path_state` in piece 2).
     ("Analysis/force_analysis/elemental_load_index.jl", "get_elemental_loads") => "lazy L-4 load index",

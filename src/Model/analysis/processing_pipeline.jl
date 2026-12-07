@@ -11,7 +11,6 @@ the global stiffness matrix, S.
 """
 function process!(model::FrameModel)
     model.processed = false
-    normalize_parametric_topology!(model)
     model.nNodes = length(model.nodes)
     model.nElements = length(model.elements)
     make_ids!(model)
@@ -56,7 +55,6 @@ Works with mixed frame+shell models or single-type models.
 """
 function process!(model::Model)
     model.processed = false
-    normalize_parametric_topology!(model)
     model.nNodes = length(model.nodes)
     model.nFrameElements = length(model.frame_elements)
     model.nShellElements = length(model.shell_elements)

@@ -23,7 +23,6 @@ This is an extended fork of the [original Asap.jl](https://github.com/keithjlee/
 - **Grounded springs** - Elastic foundation/support modeling
 - **Modal analysis** - Natural frequencies and mode shapes
 - **Second-order analysis** - P-delta, linear buckling (frames + shells)
-- **Unified solve! API** - Single entry point with symbol dispatch: `solve!(model, :buckling)`
 - **Multi-case solve** - Solve multiple load cases with a single K factorization
 - **Mixed models** - Combined frame + shell structures in one model
 - **Tributary loads** - Piecewise-linear tributary distribution for frame elements
@@ -217,14 +216,9 @@ process!(model)
 add_springs!(model, springs)
 solve!(model)
 
-# Modal analysis (unified API)
-modal_result = solve!(model, :modal; n=10)
+# Modal analysis
+modal_result = modal!(model; n=10)
 print_modal_summary(modal_result)
-
-# Stability check (buckling + P-delta)
-stab = solve!(model, :stability)
-println("\\nBuckling load factor: ", round(stab.buckling.load_factors[1], digits=2))
-println("P-delta amplification: ", round(stab.pdelta.amplification, digits=3))
 
 # Access results
 println("\\nFirst 3 natural frequencies: ", round.(modal_result.frequencies[1:3], digits=2), " Hz")
@@ -983,82 +977,14 @@ floor_shells = Shell((col1, col2, col3, col4), section)
 model = Model(all_nodes, columns, floor_shells, lateral_loads)
 ```
 
-For **rigid diaphragm** assumptions (infinite in-plane stiffness), the shell stiffness is typically sufficient for concrete floors. For explicit rigid diaphragms without mass, use the `Diaphragm` type:
-
-### `Diaphragm()` - Massless Rigid Diaphragm
-
-Create shell elements that are very stiff in-plane but contribute no mass:
-
-```julia
-# Basic usage - connects frame nodes at floor level
-diaphragms = Diaphragm((col1_top, col2_top, col3_top, col4_top))
-
-# With custom stiffness
-soft_diaphragm = DiaphragmSection(0.01u"m", 200u"GPa")  # Steel-like (thickness, E)
-diaphragms = Diaphragm(corners, soft_diaphragm)
-```
-
-**Properties:**
-| Property | Default | Purpose |
-|----------|---------|---------|
-| `E` | 1 TPa | Very high → rigid in-plane |
-| `ρ` | 0 | No mass → doesn't affect dynamics |
-| `thickness` | 10mm | Small → minimal out-of-plane stiffness |
-
-**Use `Diaphragm` when:**
-- Lateral analysis of frame buildings
-- You need rigid in-plane behavior but don't care about slab moments
-- Mass should come only from frame elements (explicit mass modeling)
-
-**Use `Shell` when:**
-- You need slab bending moments for design
-- Mass distribution matters (seismic/modal analysis)
-- Accurate slab deflections needed
-
-```julia
-# Diaphragm for lateral load distribution
-n1, n2, n3, n4 = [col.top_node for col in floor_columns]
-diaphragms = Diaphragm((n1, n2, n3, n4))
-
-model = Model(all_nodes, columns, diaphragms, lateral_loads)
-solve!(model)  # Lateral loads distributed via rigid diaphragm
-```
-
 ---
 
 # Analysis
 
-Asap provides a **unified `solve!` API** with symbol dispatch for all analysis types.
-
-## Unified API
-
-```julia
-# Default: linear static
-solve!(model)                          # K·u = F
-
-# Explicit analysis types
-solve!(model, :static)                 # Linear static
-solve!(model, :modal; n=6)             # Modal analysis  
-solve!(model, :buckling; n=4)          # Linear buckling
-solve!(model, :pdelta; max_iter=10)    # P-delta iteration
-
-# Composite analyses (run multiple at once)
-solve!(model, :stability)              # Buckling + P-delta → NamedTuple
-solve!(model, :all)                    # All valid for this model → NamedTuple
-```
-
-**Model-aware dispatch:** `solve!(model, :all)` only runs analyses valid for the model type.
-
-```julia
-available_analyses(frame_model)  # → (:static, :modal, :buckling, :pdelta)
-available_analyses(shell_model)  # → (:static, :modal, :buckling)
-available_analyses(truss_model)  # → (:static, :buckling)
-```
-
 ## Static Analysis
 
 ```julia
-solve!(model)  # or solve!(model, :static)
+solve!(model)
 
 # Access results
 node.displacement  # [Tx, Ty, Tz, Rx, Ry, Rz], Float64 in m and rad
@@ -1113,8 +1039,8 @@ or a `Vector{<:Vector{<:AbstractLoad}}` for multiple cases.
 Compute natural frequencies and mode shapes.
 
 ```julia
-result = solve!(model, :modal)       # 6 modes (default)
-result = solve!(model, :modal; n=10) # 10 modes
+result = modal!(model)       # 6 modes (default)
+result = modal!(model; n=10) # 10 modes
 
 # Access results
 result.frequencies   # Natural frequencies [Hz]
@@ -1126,10 +1052,7 @@ result.omegas        # Angular frequencies [rad/s]
 print_modal_summary(result)
 
 # Mass matrix options
-result = solve!(model, :modal; n=6, mass_type=MASS_LUMPED)
-
-# Legacy API still works
-result = modal!(model; n=10)
+result = modal!(model; n=6, mass_type=MASS_LUMPED)
 ```
 
 Mass types: `MASS_CONSISTENT` (default), `MASS_LUMPED`, `MASS_CONSISTENT_NO_ROTATION` (Euler–Bernoulli consistent mass; frames and trusses only)
@@ -1139,7 +1062,7 @@ Mass types: `MASS_CONSISTENT` (default), `MASS_LUMPED`, `MASS_CONSISTENT_NO_ROTA
 Linear buckling eigenvalue problem: (K + λ·Kg)φ = 0
 
 ```julia
-result = solve!(model, :buckling; n=4)
+result = solve_buckling!(model; n=4)
 
 # Access results
 result.load_factors  # Critical load multipliers [λ₁, λ₂, ...]
@@ -1170,7 +1093,7 @@ column = Element(nodes[1], nodes[2], section)
 load = NodeForce(nodes[2], [0u"N", 0u"N", -500u"kN"])
 
 model = Model(nodes, [column], [load])
-result = solve!(model, :buckling)
+result = solve_buckling!(model)
 
 if result.load_factors[1] > 1.5
     println("Column OK with safety factor $(result.load_factors[1])")
@@ -1184,7 +1107,7 @@ end
 Second-order effects from gravity loads acting through lateral displacements.
 
 ```julia
-result = solve!(model, :pdelta; max_iter=10, tol=1e-3)
+result = solve_pdelta!(model; max_iter=10, tol=1e-3)
 
 # Access results
 result.converged      # Did iteration converge?
@@ -1202,28 +1125,12 @@ citations.
 
 ```julia
 model = Model(nodes, columns ∪ beams, gravity_loads ∪ lateral_loads)
-result = solve!(model, :pdelta)
+result = solve_pdelta!(model)
 
 if result.amplification > 1.5
     println("WARNING: Significant P-delta effects")
     println("Amplification factor: $(round(result.amplification, digits=2))")
 end
-```
-
-## Stability Check (Composite)
-
-Run buckling + P-delta together for comprehensive stability assessment.
-
-```julia
-results = solve!(model, :stability)
-
-# Access both results
-results.buckling.load_factors[1]  # Critical buckling λ
-results.pdelta.amplification      # P-delta amplification
-
-# Quick summary
-println("Buckling λ₁ = ", results.buckling.load_factors[1])
-println("P-delta amplification = ", results.pdelta.amplification)
 ```
 
 ---
@@ -1270,20 +1177,6 @@ iteration loop to avoid duplicate work:
 fd = ElementForceAndDisplacement(element, loads; resolution=20)
 fd.forces       # ElementInternalForces
 fd.displacements  # ElementDisplacements
-```
-
-### Force Envelopes
-
-Compute high/low envelopes across multiple load cases:
-
-```julia
-envelopes = load_envelopes(model, [loads_case1, loads_case2, loads_case3], 0.1)
-
-for env in envelopes
-    env.Myhigh  # Maximum moment along element
-    env.Mylow   # Minimum moment along element
-    env.Vyhigh  # Maximum shear
-end
 ```
 
 ## Shell Internal Forces

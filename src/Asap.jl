@@ -82,7 +82,6 @@ export planarize!
 export fixnode!
 
 include("Elements/elements.jl")
-include("Elements/parametricelements.jl")
 include("Elements/K.jl")
 include("Elements/R.jl")
 include("Elements/shell/shell.jl")       # Full shell elements (membrane + bending)
@@ -92,7 +91,6 @@ include("Elements/shell/meshing.jl")     # Shell meshing utilities
 include("Elements/spring.jl")            # Grounded spring elements
 include("Elements/utilities.jl")
 export Element
-export ParametricFrameElement
 export TrussElement
 export Release
 export FixedFixed
@@ -126,10 +124,6 @@ export VaultShell
 export get_vault_mesh_data
 export mesh
 export get_nodes
-# Diaphragm (rigid in-plane, massless)
-export DiaphragmSection
-export RigidDiaphragm
-export Diaphragm
 export stress
 export bending_moments, bending_moments!
 export membrane_forces
@@ -213,7 +207,6 @@ export volume
 
 
 include("Model/preprocessing.jl")
-include("Model/parametricprocessing.jl")
 include("Model/postprocessing.jl")
 include("Model/analysis.jl")
 # RigidLink defines methods on AbstractModel and calls process!/post_process!,
@@ -238,9 +231,6 @@ export StiffnessFactor, factor_stiffness, refactor!
 export load_matrix, full_displacements
 export drift_participation, DriftParticipation, BatchedDriftParticipation
 export linear_response
-export ANALYSIS_TYPES
-export available_analyses
-export supports_analysis
 export assemble_stiffness
 export assemble_stiffness!
 export populate_globalID!
@@ -252,11 +242,10 @@ export displacement_adjoint
 export condense_floor_tangent
 
 # DYNAMICS - Modal analysis (requires Model to be defined)
-# Primary API: solve!(model, :modal)
 include("Dynamics/modal.jl")
 export ModalResult
 export modal_analysis
-export modal!                 # or solve!(model, :modal)
+export modal!
 export modal
 export natural_frequencies
 export mode_shapes
@@ -265,7 +254,6 @@ export assemble_mass_matrix!
 export print_modal_summary
 
 # SECOND-ORDER ANALYSIS - P-delta, buckling
-# Primary API: solve!(model, :buckling), solve!(model, :pdelta), etc.
 include("Nonlinear/_nonlinear.jl")
 # Result types
 export BucklingResult
@@ -274,9 +262,8 @@ export PDeltaResult
 export local_geometric_stiffness
 export geometric_stiffness
 export assemble_geometric_stiffness
-# Direct solver access (also available via solve!(model, :symbol))
-export solve_buckling!        # or solve!(model, :buckling)
-export solve_pdelta!          # or solve!(model, :pdelta)
+export solve_buckling!
+export solve_pdelta!
 # Convenience functions
 export critical_load_factor
 export is_stable
@@ -306,9 +293,6 @@ export etype2DOF
 export planarDOFs
 export groupbyid
 export ElementInternalForces, ElementForceAndDisplacement, ElementProps
-export ForceEnvelopes
-export moments!, shears!
-export load_envelopes
 export get_elemental_loads
 export ElementDisplacements
 export displacements

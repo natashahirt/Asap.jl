@@ -76,8 +76,6 @@ portal/modal_nonmut/result/periods                  eigval as=period spectrum=sp
 portal/modal/*/frequencies_api                      eigval as=freq spectrum=result/spectrum
 */buckling/result/spectrum                          eigval as=mu spectrum=spectrum
 */buckling/result/load_factors                      eigval as=loadfactor spectrum=spectrum
-portal/stability_buckling/result/spectrum           eigval as=mu spectrum=spectrum
-portal/stability_buckling/result/load_factors       eigval as=loadfactor spectrum=spectrum
 shell/*/result/spectrum                             eigval as=mu spectrum=spectrum
 shell/*/result/load_factors                         eigval as=loadfactor spectrum=spectrum
 portal/critical_load_factor                         eigval as=loadfactor spectrum=/portal/buckling/result/spectrum
@@ -101,5 +99,4 @@ portal/modal_nonmut/result/mode_shapes              subspace eig=omegas as=omega
 */modal/result/mode_shapes                          subspace eig=omegas as=omega spectrum=spectrum system=. gap=1e-3 norm=mass
 portal/mode_shapes_api/consistent                   subspace eig=/portal/modal/consistent/result/omegas as=omega spectrum=/portal/modal/consistent/result/spectrum system=/portal/modal/consistent/result gap=1e-3 norm=mass
 */buckling/result/mode_shapes                       subspace eig=load_factors as=loadfactor spectrum=spectrum system=. gap=1e-3 norm=max
-portal/stability_buckling/result/mode_shapes        subspace eig=load_factors as=loadfactor spectrum=spectrum system=. gap=1e-3 norm=max
 shell/*/result/mode_shapes                          subspace eig=load_factors as=loadfactor spectrum=spectrum system=. gap=1e-3 norm=max

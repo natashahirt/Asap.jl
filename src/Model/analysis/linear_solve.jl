@@ -514,8 +514,8 @@ function _fill_frame_record!(secs::Vector{Section}, eccs::Vector{NTuple{4, Float
     return nothing
 end
 
-"""A processed model's frame elements are `Element`s (`process!` realizes parametric
-ones); anything else throws, naming the position."""
+"""A processed model's frame elements are `Element`s; anything else throws, naming the
+position."""
 @noinline _not_an_element(i::Int) = throw(ArgumentError(
     "StiffnessFactor: frame element $i is not an Element; process! the model first."))
 

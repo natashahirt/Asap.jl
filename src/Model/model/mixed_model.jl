@@ -46,7 +46,6 @@ mutable struct Model <: AbstractModel
     _elemental_loads::Union{Nothing, Vector{Vector{AbstractLoad}}}  # L-4 writer state: lazy per-element load index
     _scatter::Union{Nothing, _ScatterMap}  # Cached nzval positions for in-place S updates
     _stiffness_generation::Int  # Bumped by every write of S or of the DOF set (StiffnessFactor validity)
-    _parametric_source::Any      # Immutable source-topology references, realized before assembly
     springs::Vector{Spring}      # Model-owned grounded springs, reassembled after every process!
     _load_record::Vector{UInt64}  # Every load's inputs at the last assembly (`_record_loads!`)
     _load_generation::Int         # Bumped at each load assembly
@@ -92,7 +91,6 @@ mutable struct Model <: AbstractModel
             nothing,
             nothing,
             0,
-            nothing,
             Spring[],
             UInt64[],
             0,
@@ -176,6 +174,9 @@ has_frame_elements(model::FrameModel) = true
 has_shell_elements(model::FrameModel) = false
 has_frame_elements(model::ShellModel) = false
 has_shell_elements(model::ShellModel) = true
+
+_frame_elements(model::FrameModel) = model.elements
+_frame_elements(model::Model) = model.frame_elements
 
 # =============================================================================
 # make_ids! for unified Model

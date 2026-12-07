@@ -46,16 +46,17 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
     "_writer_factor!(Model)"         => (4, 0, "The three barriers of factor_stiffness(Model) and " *
         "the record-check barrier `_frame_record_mismatch` (src/Model/analysis/linear_solve.jl) " *
         "when the slot's factor is reused, once per call."),
-    "solve!(Model)"                  => (44, 1, "Abstract model fields reached from process!: the " *
+    "solve!(Model)"                  => (38, 0, "Abstract model fields reached from process!: the " *
         "abstract load vector (src/Model/preprocessing/load_assembly.jl; A-7 step 3 removed 2), " *
-        "parametric topology (src/Model/parametricprocessing.jl:197-342), ids " *
+        "ids " *
         "(src/Model/model/mixed_model.jl:190-200), DOF indices " *
         "(src/Model/preprocessing/dof_indexing.jl:93), assembly over abstract element vectors " *
         "(src/Model/preprocessing/stiffness_assembly.jl:83-106), post-processing " *
         "(src/Model/postprocessing.jl:185-188) and the two function barriers of factor_stiffness " *
         "(see factor_stiffness(Model)), and the two frame-record barriers of A-8 piece 1b fix 5 " *
-        "(see factor_stiffness(Model) and _writer_factor!(Model)). report_call: `Element` inner constructor " *
-        "converts an `id` that may be `nothing` to Symbol (src/Elements/elements.jl:97)."),
+        "(see factor_stiffness(Model) and _writer_factor!(Model)). Deleting the parametric frame " *
+        "landing removed 6 report_opt findings (its topology code) and the one report_call finding " *
+        "(the `Element` inner constructor reached with an `id` that may be `nothing`, from its clones)."),
     "displacement_tangent"           => (17, 0, "A-3 load records: one dispatch per load in the " *
         "staleness check (by design, per load not per DOF). Loads and elements gathered into abstract " *
         "vectors (src/Model/analysis/sensitivity.jl:592,636-649), `_elem_nodes` and " *

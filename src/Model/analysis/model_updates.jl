@@ -1,18 +1,3 @@
-# Modal - delegates to modal!
-function _solve_modal!(model; n::Int=6, mass_type::MassMatrixType=MASS_CONSISTENT)
-    return modal!(model; n=n, mass_type=mass_type)
-end
-
-# Buckling - delegates to solve_buckling!
-function _solve_buckling!(model; n::Int=6)
-    return solve_buckling!(model; n=n)
-end
-
-# P-delta - delegates to solve_pdelta!
-function _solve_pdelta!(model; max_iter::Int=10, tol::Float64=1e-3, verbose::Bool=false)
-    return solve_pdelta!(model; max_iter=max_iter, tol=tol, verbose=verbose)
-end
-
 # =============================================================================
 # update!  —  public API for property/load changes (topology unchanged)
 # =============================================================================

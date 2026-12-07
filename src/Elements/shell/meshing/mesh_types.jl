@@ -93,3 +93,43 @@ end
 # Note: ShellSection presets removed. Create sections inline:
 # ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3", name=:concrete)
 
+# ============================================================================
+# SupportLine - helper constructors and converters
+# ============================================================================
+# The struct itself is forward-declared above _collect_refinement_targets.
+
+"""
+Extract support line geometry from an Element.
+"""
+function _support_line_from_element(elem::Element)
+    p1 = elem.nodeStart.position
+    p2 = elem.nodeEnd.position
+    start_pt = (p1[1], p1[2])  # m
+    end_pt = (p2[1], p2[2])
+    return _SupportLine(start_pt, end_pt)
+end
+
+"""
+Extract support line geometry from a node pair.
+"""
+function _support_line_from_nodes(n1::Node, n2::Node)
+    p1, p2 = n1.position, n2.position
+    start_pt = (p1[1], p1[2])  # m
+    end_pt = (p2[1], p2[2])
+    return _SupportLine(start_pt, end_pt)
+end
+
+"""
+Convert various input types to _SupportLine.
+"""
+function _to_support_line(input)
+    if input isa Element
+        return _support_line_from_element(input)
+    elseif input isa Tuple{Node, Node}
+        return _support_line_from_nodes(input[1], input[2])
+    elseif input isa _SupportLine
+        return input
+    else
+        error("interior_supports must contain Elements or (Node, Node) tuples")
+    end
+end

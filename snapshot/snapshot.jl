@@ -484,7 +484,7 @@ function rec_modal_types!(d, m, n; types = MASS_TYPES)
     for (name, t) in types
         md = sub!(sub!(d, "modal"), name)
         md["M"] = _mat(assemble_mass_matrix(m; type = t))
-        rec_modal!(md, solve!(m, :modal; n = n, mass_type = t), m)
+        rec_modal!(md, modal!(m; n = n, mass_type = t), m)
     end
     return d
 end
@@ -510,13 +510,12 @@ function snap_frame!(R)
     md = element_max_deflections(m, m.u, m.loads; resolution = 15)
     ks = sort!(collect(keys(md)))
     d["max_deflections"] = Dict{String, Any}("ids" => ks, "vals" => Float64[md[k] for k in ks])
-    # multi-case solves and envelopes
+    # multi-case solves
     L = m.loads
     cases = [L[1:4:end], L[2:4:end], L[3:4:end], L[4:4:end], L[end-5:end]]
     d["solve_one_case"] = _f(solve(m, cases[1]))
     U = solve(m, cases)
     d["solve_cases"] = _f(U isa AbstractMatrix ? U : reduce(hcat, U))
-    # load_envelopes is not snapshotted: it calls `forces`, which Asap does not define.
     # cached-factor responses
     f = zeros(m.nDOFs); f[m.freeDOFs[1:3:end]] .= 1.0e3
     d["linear_response"] = _f(linear_response(m, f))
@@ -563,7 +562,7 @@ function snap_portal!(R)
     rec_modal_types!(sub!(d, "norot"), mr, 6)
     rec_modal!(sub!(d, "modal_bang"), modal!(m; n = 5), m)
     rec_modal!(sub!(d, "modal_nonmut"), modal(m; n = 5, mass_type = MASS_LUMPED), m)
-    b = solve!(m, :buckling; n = 6)
+    b = solve_buckling!(m; n = 6)
     rec_buckling!(sub!(d, "buckling"), b, m)
     d["critical_load_factor"] = _f(critical_load_factor(m))
     d["is_stable"] = is_stable(m)
@@ -573,16 +572,6 @@ function snap_portal!(R)
     r = solve_pdelta!(mp; max_iter = 20, tol = 1e-10)
     harvest!(d, "pdelta_result", r)
     rec_model!(sub!(d, "pdelta"), mp)
-    mp2, _ = portal_model()
-    harvest!(d, "pdelta_dispatch_result", solve!(mp2, :pdelta; max_iter = 3, tol = 1e-3))
-    rec_model!(sub!(d, "pdelta_dispatch"), mp2; elements = false)
-    mp3, _ = portal_model()
-    st = solve!(mp3, :stability)
-    harvest!(d, "stability_pdelta", st.pdelta)
-    # :stability runs buckling on the model before its P-Δ step mutates it, so its
-    # spectrum is taken from a fresh, solved copy (the state that buckling saw).
-    ms, _ = portal_model(); solve!(ms)
-    rec_buckling!(sub!(d, "stability_buckling"), st.buckling, ms)
     return d
 end
 
@@ -600,8 +589,8 @@ function snap_springs!(R)
         d["translational_$i"] = _f(translational_stiffness(s))
         d["rotational_$i"] = _f(rotational_stiffness(s))
     end
-    rec_modal!(sub!(d, "modal"), solve!(m, :modal; n = 6, mass_type = MASS_LUMPED), m)
-    rec_buckling!(sub!(d, "buckling"), solve!(m, :buckling; n = 4), m)
+    rec_modal!(sub!(d, "modal"), modal!(m; n = 6, mass_type = MASS_LUMPED), m)
+    rec_buckling!(sub!(d, "buckling"), solve_buckling!(m; n = 4), m)
     return d
 end
 
@@ -615,7 +604,7 @@ function snap_truss!(R)
         d["local_mass_$name"] = _f(local_mass(m.elements[1]; type = t))
         d["global_mass_$name"] = _f(global_mass(m.elements[1]; type = t))
     end
-    rec_buckling!(sub!(d, "buckling"), solve!(m, :buckling; n = 4), m)
+    rec_buckling!(sub!(d, "buckling"), solve_buckling!(m; n = 4), m)
     d["solve_case"] = _f(solve(m, [NodeForce(m.nodes[5], [0.0, 0.0, -1.0]u"kN")]))
     return d
 end
@@ -731,7 +720,7 @@ function snap_mixed!(R)
     harvest!(d, "Displacements", Displacements(m))
     rec_modal_types!(d, m, 6; types = SHELL_MASS_TYPES)
     d["Kg"] = _mat(assemble_geometric_stiffness(m))
-    rec_buckling!(sub!(d, "buckling"), solve!(m, :buckling; n = 4), m)
+    rec_buckling!(sub!(d, "buckling"), solve_buckling!(m; n = 4), m)
     mp, _ = mixed_model()
     harvest!(d, "pdelta_result", solve_pdelta!(mp; max_iter = 15, tol = 1e-10))
     rec_model!(sub!(d, "pdelta"), mp)
@@ -785,11 +774,6 @@ function snap_rigidlink!(R)
     return d
 end
 
-# DiaphragmSection(thickness, E, ν) in m and Pa: the positional form (A-7 step 3), or the
-# keyword form of a base ref from before it (same values: 0.02 m and 2e11 Pa are exact).
-_diaphragm_section(t, E, ν) = applicable(DiaphragmSection, t, E, ν) ? DiaphragmSection(t, E, ν) :
-    DiaphragmSection(; thickness = t * u"m", E = E * u"Pa", ν = ν)
-
 # SelfWeight `g`: a plain number in m/s² after A-7 step 3 (keywords take SI only), the
 # quantity itself on a base ref from before it (which strips it to m/s², the same number).
 _selfweight_g(g) = isdefined(Asap, :_si_number) ? ustrip(u"m/s^2", g) : g
@@ -821,22 +805,6 @@ function _seed(; nodes = (), frames = (), shells = (), loads = (), factor = 0.0)
                          shells = [p.first => _seed_nt(p.second, _SEED_SHELL_U) for p in shells],
                          loads = [p.first => _seed_q(p.second, _seed_load_u(p.first)) for p in loads],
                          factor = factor)
-end
-
-"""Diaphragm elements (rigid in-plane, massless shells) on a column frame."""
-function snap_diaphragm!(R)
-    d = sub!(R, "diaphragm")
-    c = [N(0.0, 0.0, 3.0), N(5.0, 0.0, 3.0), N(5.0, 4.0, 3.0), N(0.0, 4.0, 3.0)]
-    b = [N(p[1], p[2], 0.0, :fixed) for p in ((0.0, 0.0), (5.0, 0.0), (5.0, 4.0), (0.0, 4.0))]
-    cols = [Element(b[i], c[i], COLSEC) for i in 1:4]
-    dia = Diaphragm((c[1], c[2], c[3], c[4]), _diaphragm_section(0.02, 2e11, 0.25); n = 2)
-    loads = Asap.AbstractLoad[NodeForce(c[2], [10.0, 3.0, 0.0]u"kN"), NodeForce(c[3], [0.0, -4.0, -2.0]u"kN")]
-    m = Model([c; b], cols, dia, loads)
-    solve!(m)
-    rec_model!(sub!(d, "static"), m)
-    dia2 = Diaphragm((c[1], c[2], c[3], c[4]))
-    d["rigid_K_el1"] = _f(dia2[1].K)
-    return d
 end
 
 """Shell meshing: Shell from corners (graded, interior node, hole), mesh(), Shell from
@@ -1074,7 +1042,7 @@ function snap_tributary!(R)
 end
 
 """A-7 step-4 coverage: ShellPatch, mesh adapters (SimpleMesh, Triangulation),
-degenerate-shell collapse, parametric frame elements, AreaLoad polygon partition
+degenerate-shell collapse, AreaLoad polygon partition
 (interior beams, one-way axis, direction), non-SI shell and load inputs, and Meshes
 Points in feet through the Tributary entry points (recorded as the base computes them)."""
 function snap_step4!(R)
@@ -1123,29 +1091,6 @@ function snap_step4!(R)
     d["collapse_kept"] = along
     d["collapse_area"] = _f([e.area for e in shs])
     d["collapse_nodes"] = _f([n.position for e in shs for n in e.nodes])
-    # --- ParametricFrameElement and its processing (FrameModel and Model)
-    for kind in ("FrameModel", "Model")
-        nodes = [N(0.0, 0.0, 0.0, :fixed), N(10.0, 0.0, 0.0), N(0.0, 4.0, 0.0, :fixed), N(10.0, 4.0, 0.0)]
-        nodes[2].dof .= [true, false, false, true, true, true]
-        nodes[4].dof .= [false, true, false, true, true, true]
-        ha = Element(nodes[1], nodes[2], SEC, :host_a; eccentricity = (0.0, 0.0, 0.03, 0.04))   # m (loaded: no axial slots, A-41(d))
-        hb = Element(nodes[3], nodes[4], SECT, :host_b)
-        ha.Ψ = 0.17
-        br = ParametricFrameElement(ha, 0.25, hb, 0.75, SEC, :bridge; release = :fixedfree)
-        br.Ψ = 0.31
-        els = Asap.FrameElement[ha, hb, br]
-        loads = Asap.AbstractLoad[NodeForce(nodes[2], [1.0, 2.0, -3.0]u"kN"), LineLoad(ha, [0.0, -2.0, -1.0]u"kN/m"),
-                                  PointLoad(ha, 0.1, [0.0, -10.0, -5.0]u"kN"), PointLoad(ha, 0.25, [0.0, -20.0, 0.0]u"kN"),
-                                  NodeMoment(nodes[4], [0.0, 1.0, 0.0]u"kN*m"), LineLoad(br, [0.0, 0.0, -1.5]u"kN/m")]
-        # (GravityLoad is rejected by parametric processing at the base: ArgumentError.)
-        m = if kind == "FrameModel"
-            FrameModel(nodes, els, loads)
-        else
-            Model(nodes, els, ShellElement[ShellTri3((nodes[1], nodes[3], nodes[4]), 0.1u"m", 25.0u"GPa", 0.2)], loads)
-        end
-        solve!(m)
-        rec_model!(sub!(d, "parametric_$kind"), m)
-    end
     # --- AreaLoad polygon partition: interior beams, one-way axis, direction
     for (k, kw) in (("interior", :interior), ("oneway_x", :axis), ("direction", :direction))
         c = [N(0.0, 0.0, 3.0), N(3.0, 0.0, 3.0), N(6.0, 0.0, 3.0), N(6.0, 4.0, 3.0), N(3.0, 4.0, 3.0), N(0.0, 4.0, 3.0)]
@@ -1251,8 +1196,8 @@ function snap_degenerate!(R)
     els = [Element(nodes[i], nodes[i + 1], sq) for i in 1:3]
     m = Model(nodes, els, Asap.AbstractLoad[NodeForce(nodes[4], [0.0, 0.0, -1.0e5]u"N")])
     solve!(m)
-    rec_modal!(sub!(d, "modal"), solve!(m, :modal; n = 4, mass_type = MASS_CONSISTENT), m)
-    rec_buckling!(sub!(d, "buckling"), solve!(m, :buckling; n = 4), m)
+    rec_modal!(sub!(d, "modal"), modal!(m; n = 4, mass_type = MASS_CONSISTENT), m)
+    rec_buckling!(sub!(d, "buckling"), solve_buckling!(m; n = 4), m)
     return d
 end
 
@@ -1272,7 +1217,7 @@ end
 function snap()
     R = Dict{String, Any}()
     for f in (snap_frame!, snap_portal!, snap_springs!, snap_truss!, snap_shell!, snap_composite!,
-              snap_mixed!, snap_trib!, snap_rigidlink!, snap_diaphragm!, snap_meshing!, snap_floor!,
+              snap_mixed!, snap_trib!, snap_rigidlink!, snap_meshing!, snap_floor!,
               snap_sensitivity!, snap_tributary!, snap_step4!, snap_degenerate!)
         f(R)
     end
