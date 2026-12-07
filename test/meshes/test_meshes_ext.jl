@@ -63,7 +63,7 @@ _same(a, b) = typeof(a) == typeof(b) &&
     end
 
     @testset "tributary entry points: Meshes call = plain call" begin
-        for kw in ((;), (; axis = [1.0, 0.0]))
+        for kw in ((;), (; axis = [1.0, 0.0]), (; axis = [1.0, 0.0], weights = [1.0, 2.0, 1.0, 1.5, 1.0, 1.0]))
             @test _same(get_tributary_polygons(Lpt; kw...), get_tributary_polygons(Lxy; kw...))
         end
         @test _same(get_tributary_polygons_isotropic(Lpt), get_tributary_polygons_isotropic(Lxy))
