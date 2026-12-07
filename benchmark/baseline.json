@@ -181,6 +181,20 @@
       "memory_bytes": 1.84450128e8,
       "min_ns": 6.235425e7,
       "run_spread_pct": 2.9
+    },
+    "tributary/strip_split(10-gon)": {
+      "allocs": 1438,
+      "median_ns": 37500.0,
+      "memory_bytes": 73552.0,
+      "min_ns": 34833.0,
+      "run_spread_pct": 2.9
+    },
+    "tributary/strip_split(6x8)": {
+      "allocs": 453,
+      "median_ns": 11354.0,
+      "memory_bytes": 20288.0,
+      "min_ns": 10625.0,
+      "run_spread_pct": 1.8
     }
   },
   "machine": {
