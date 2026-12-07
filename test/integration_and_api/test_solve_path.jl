@@ -31,6 +31,17 @@ function _sp_frame(nx, ny, nz; M = FrameModel)
     return m
 end
 
+"""`P − Pf` of `loads` (N, N·m) from the load kernels, as the deleted `create_F` built it:
+the pre-1b reference right-hand side, independent of `load_matrix`."""
+function _sp_F(m, loads)
+    P = zeros(m.nDOFs)
+    Pf = zeros(m.nDOFs)
+    for l in loads
+        l isa Asap.ElementLoad ? Asap.populate_load!(Pf, l) : Asap.populate_load!(P, l)
+    end
+    return P - Pf
+end
+
 """A processed `n × n` ShellTri3 plate, clamped on two opposite edges."""
 function _sp_plate(n)
     grid = [Node([(i - 1) * 0.25, (j - 1) * 0.25, 0.0], i in (1, n + 1) ? :fixed : :free)
@@ -203,15 +214,15 @@ end
     end
 
     @testset "adapters reproduce the pre-1b operations bitwise" begin
-        # solve(model, L) and solve(model, cases): `fact \ create_F(...)[free]`
+        # solve(model, L) and solve(model, cases): `fact \ (P − Pf)[free]` (`_sp_F`)
         m = _sp_frame(2, 2, 2; M = Model)
         cases = _sp_basis(m, 4)
         fresh = factor_stiffness(m).factor
         free = m.freeDOFs
         u_old = zeros(m.nDOFs)
-        u_old[free] = fresh \ Asap.create_F(m, cases[1])[free]
+        u_old[free] = fresh \ _sp_F(m, cases[1])[free]
         @test solve(m, cases[1]) == u_old
-        Fo = reduce(hcat, [Asap.create_F(m, c)[free] for c in cases])
+        Fo = reduce(hcat, [_sp_F(m, c)[free] for c in cases])
         Uo = fresh \ Fo
         us = solve(m, cases)
         @test length(us) == 4
@@ -232,7 +243,7 @@ end
         ret = setdiff(ml.freeDOFs, dep)
         Krr = Symmetric((transpose(G) * (ml.S + Kg) * G)[ret, ret])
         fo = cholesky(Krr)
-        Fr = reduce(hcat, [(transpose(G) * Asap.create_F(ml, c))[ret] for c in cl])
+        Fr = reduce(hcat, [(transpose(G) * _sp_F(ml, c))[ret] for c in cl])
         Ur = fo \ Fr
         ug = solve(ml, cl, links; geometric_stiffness = Kg)
         for j in 1:2
@@ -261,7 +272,7 @@ end
         Kn = Symmetric((m.S + sparse(Kg))[free, free])
         @test Kn.data.nzval == Ko.data.nzval
         cases = _sp_basis(m, 3)
-        Fo = reduce(hcat, [Asap.create_F(m, c)[free] for c in cases])
+        Fo = reduce(hcat, [_sp_F(m, c)[free] for c in cases])
         Uo = cholesky(Ko) \ Fo
         un = solve(m, cases, RigidLink[]; geometric_stiffness = Kg)
         for j in 1:3

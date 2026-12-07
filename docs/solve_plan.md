@@ -565,8 +565,7 @@ It holds: `solve!(model[, links]; reprocess, postprocess)`, `solve!(model, L)`, 
 `solve(model, L | cases[, links]; …)` adapter, the drift/linear-response adapters,
 `_writer_factor!(model, links)` and the slot `model._factor::Union{Nothing,
 StiffnessFactor}` (L-4, below). L-4 allows writer
-functions to return the factor to their caller: legacy `_service_reactions` takes
-`Asap._writer_factor!(model, links)` and passes it to `recovery_map`. The writer: `process!` if asked
+functions to return the factor to their caller. The writer: `process!` if asked
 (today's `Q` reset, `linear_static.jl:13-17`; defaults `reprocess = false` without links,
 `true` with links, `rigidlink.jl:187`); `_writer_factor!` takes the slot and refactors it
 after a generation change (or factors fresh for other links); any other use-time mismatch
@@ -614,7 +613,7 @@ piece (entries by function, since line numbers move).
 | `Asap._get_factorization`: `flat_plate/analysis/fea/load_cases.jl:362`; `bench_asap_fea_slab.jl:78`; `diag_not_spd.jl:186` (an `@eval` override) | 3 | `Asap._writer_factor!(model)` then `Asap.solve(f, x)`; the override runner is retired | 1b |
 | `_N_FACTORIZATIONS` | 27 lines, 12 runner files | `:factor` log events | 1c |
 | `drift_participation`/`linear_response` keyword forms: `drift_governor.jl:202, 242`, `selfweight_coupling.jl:263`, `size_struts.jl:328`; tests and 2 runners | 4 library files, 18 lines in all | adapters, unchanged | 1c |
-| `Asap.create_F`: `foundations/demands.jl:80` (with `:81`, the A-40 formula), `test_foundation_service_reactions.jl:40`, `diag_beam_deflection.jl:150, 157` | 4 lines, 3 files | `_service_reactions` (already moved to the A-40 formula on the A-40 branch) computes reactions through `recovery_map` reaction rows on `Asap._writer_factor!(model, links)`; `Asap.reactions` (added by A-40 for this one caller) is then deleted; the runner uses `load_matrix` | 3 |
+| Load-set reactions: `_service_reactions` (`foundations/demands.jl`), `_case_reaction_vector` (`lateral/foundation_reactions.jl`, also called by the wall cuts in `wall_cuts.jl` with `links = nothing`), their tests; the `diag_beam_deflection.jl` runner | 2 library files, 2 tests, 1 runner | `_case_reaction_vector` computes `(Gᵀ (S u − (P − Pf)))[d]` at the fixed DOFs with `Asap._basis_rhs!` (`P − Pf`), `Asap._build_rigidlink_reduction` (`G`) and `Asap._restrained_rows!`, and `_service_reactions` calls it; no factor is built, because the wall cuts pass no links for a `u` solved with links, and a factor of the unlinked model is singular (a story master tied only by links is an unconnected free node; `test_story_pdelta.jl`). `Asap.reactions` (added by A-40 for this one caller) is deleted; the runner uses `load_matrix` | 3 |
 | `build_condensation`/`solve_condensed` | 3 library files + 1 runner | unchanged API (L-7) | 1c |
 | `post_process!` 7 lines/6 files; `ElementInternalForces` 14/9; `node.displacement` 45 lines | | unchanged | — |
 | Beam-distributed AreaLoads built by legacy (`load_routing.jl:660`) | constructor unchanged | unchanged | 3b |

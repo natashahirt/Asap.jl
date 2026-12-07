@@ -289,6 +289,8 @@ include("Analysis/displacements.jl")
 include("Analysis/force_displacement.jl")
 include("Analysis/shell_forces.jl")
 include("Analysis/shell_queries.jl")
+include("Analysis/recovery_map.jl")      # D = R·U + C (A-8 piece 3)
+export RecoveryRow, RecoveryMap, recovery_map, demands!
 export etype2DOF
 export planarDOFs
 export groupbyid
