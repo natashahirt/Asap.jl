@@ -138,6 +138,12 @@ moment's norm) on a `:freefree` element, whose torsion is released at both ends.
 The `pressure` field is mutable - update it and re-solve to change load magnitude
 while keeping the same tributary geometry (it scales the moments too).
 """
+# The "no moment" profile, shared by every load without one so that it costs no
+# allocation. Never mutated in place (no code `push!`es into a load's vectors; the
+# positions and widths a caller passes are stored uncopied on the same rule).
+const _NO_MOMENT_POSITIONS = Float64[]
+const _NO_MOMENTS = NTuple{3, Float64}[]
+
 mutable struct TributaryLoad{R<:Release} <: ElementLoad{R}
     element::FrameElement
     positions::Vector{Float64}       # Breakpoints [0, s1, s2, ..., 1], normalized
@@ -156,8 +162,8 @@ mutable struct TributaryLoad{R<:Release} <: ElementLoad{R}
         pressure::Real,
         direction::NTuple{3, Float64} = (0.0, 0.0, -1.0),
         id::Symbol = :tributaryload;
-        moment_positions::Vector{Float64} = Float64[],
-        moments::Vector{NTuple{3, Float64}} = NTuple{3, Float64}[]
+        moment_positions::Vector{Float64} = _NO_MOMENT_POSITIONS,
+        moments::Vector{NTuple{3, Float64}} = _NO_MOMENTS
     ) where R
         n = length(positions)
         @assert n >= 2 "positions must have at least 2 elements"
@@ -181,19 +187,19 @@ end
 function _check_moment_profile(element::FrameElement{R}, mpos::Vector{Float64},
                                moments::Vector{NTuple{3, Float64}}) where {R}
     n = length(mpos)
-    what = "TributaryLoad on element :$(element.id) (elementID $(element.elementID))"
+    what() = "TributaryLoad on element :$(element.id) (elementID $(element.elementID))"     # only on a throw
     length(moments) == n || throw(ArgumentError(
-        "$what: $n moment positions but $(length(moments)) moments; give one per position."))
+        "$(what()): $n moment positions but $(length(moments)) moments; give one per position."))
     n == 0 && return nothing
     (n >= 2 && issorted(mpos) && all(s -> 0.0 <= s <= 1.0, mpos)) || throw(ArgumentError(
-        "$what: the moment positions $mpos are not at least 2 sorted values in [0, 1]."))
-    all(m -> all(isfinite, m), moments) || throw(ArgumentError("$what: a moment is not finite."))
+        "$(what()): the moment positions $mpos are not at least 2 sorted values in [0, 1]."))
+    all(m -> all(isfinite, m), moments) || throw(ArgumentError("$(what()): a moment is not finite."))
     if R === FreeFree
         X = element.nodeEnd.position .- element.nodeStart.position
         x = X ./ sqrt(sum(abs2, X))
         for m in moments
             abs(m[1] * x[1] + m[2] * x[2] + m[3] * x[3]) <= 1e-12 * sqrt(sum(abs2, m)) || throw(ArgumentError(
-                "$what: the element is :freefree (torsion released at both ends) but the " *
+                "$(what()): the element is :freefree (torsion released at both ends) but the " *
                 "moment $m has a torque about its axis; nothing would hold it."))
         end
     end

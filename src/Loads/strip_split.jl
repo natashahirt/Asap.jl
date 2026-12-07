@@ -203,16 +203,18 @@ function strip_split(outline::Vector{NTuple{2, Float64}},
         if na == 1
             α, w = tribs[j].profile_s, max.(tribs[j].profile_w, 0.0)
         else
-            α, w, tol = _grashof_profile(segs, bands, types, j)
+            ivs, sinθ = _grashof_pieces(segs, bands, types, j, 2)
+            α, w, tol = _grashof_profile(segs, ivs, sinθ, j)
             any(>(0.0), w) || throw(ArgumentError("strip_split: beam :$(b.id) (elementID " *
                                                   "$(b.elementID)) on edge $i got no load from the split."))
             Lb = hypot(loop[mod1(j + 1, m)][1] - loop[j][1], loop[mod1(j + 1, m)][2] - loop[j][2])
             total += Lb * _trapezoid(α, w)
             bound += Lb * tol
         end
-        μ, M = Float64[], NTuple{3, Float64}[]
+        μ, M = _NO_MOMENT_POSITIONS, _NO_MOMENTS
         if rooted && types[j] === :discontinuous
-            μ, M = _cantilever_moment_profile(segs, bands, types, j, na, dirs)
+            na == 1 && ((ivs, sinθ) = _grashof_pieces(segs, bands, types, j, 1))
+            μ, M = _cantilever_moment_profile(segs, ivs, sinθ, j, dirs)
             P, Q = loop[j], loop[mod1(j + 1, m)]
             x = (Q[1] - P[1], Q[2] - P[2]) ./ hypot(Q[1] - P[1], Q[2] - P[2])
             (b isa FrameElement{FreeFree} && any(c -> abs(c[1] * x[1] + c[2] * x[2]) > 1e-12 * _pnorm(c), M)) &&
@@ -221,7 +223,10 @@ function strip_split(outline::Vector{NTuple{2, Float64}},
                     "roots a cantilever strip, whose root moment twists it; nothing would hold it."))
         end
         A, _ = _beam_ends_xy(b)
-        near(A, loop[j]) || ((α, w, μ, M) = (reverse!(1.0 .- α), reverse(w), reverse!(1.0 .- μ), reverse(M)))
+        if !near(A, loop[j])
+            α, w = reverse!(1.0 .- α), reverse(w)
+            isempty(μ) || ((μ, M) = (reverse!(1.0 .- μ), reverse(M)))
+        end
         push!(loads, TributaryLoad(b, α, w, pressure; moment_positions = μ, moments = M))
     end
     if na == 2
@@ -434,11 +439,12 @@ function _grashof_supported(segs, bands, types::Vector{Symbol}, outline, u::NTup
 end
 
 """
-    _grashof_profile(segs, bands, types, e) -> (α, w, tol)
+    _grashof_profile(segs, ivs, sinθ, e) -> (α, w, tol)
 
 The two-axis width profile (m) on the beamed edge `e` of the counterclockwise loop of
 [`_grashof_frames`](@ref), at positions `α` along the edge (0 at its start), and its
-interpolation tolerance `tol` (m).
+interpolation tolerance `tol` (m); `ivs, sinθ` are the edge's two-axis pieces
+(`_grashof_pieces(segs, bands, types, e, 2)`).
 
 On edge `e`, axis k's profile breaks at its own band lines and where the edge end or the
 far end of the part of the stretch it receives (the midline, or the free end of a
@@ -457,23 +463,23 @@ left up to 1.08 × tol between the checked points on random cells, accepting at 
 at most 0.54 × tol (374 random concave and convex cells, dense comparison with the
 independent reference of the tests).
 """
-function _grashof_profile(segs, bands, types::Vector{Symbol}, e::Int)
-    ivs, sinθ = _grashof_pieces(segs, bands, types, e, 2)
+function _grashof_profile(segs, ivs, sinθ, e::Int)
     f(Ps, α) = sum(sinθ[k] * _piece_width(segs, k, Ps[k], _edge_t(segs, k, e, α)) for k in 1:2
                    if Ps[k] !== nothing; init = 0.0)
     peak = maximum(f(Ps, a + r * (b - a)) for (a, b, Ps) in ivs for r in (0.0, 0.25, 0.5, 0.75, 1.0))
     tol = 1e-4 * peak
-    α, w = _refine_profile(f, ivs, tol, e)
+    α, w = @inline _refine_profile(f, Float64, ivs, tol, e)    # inlined: no boxed return
     return α, w, tol
 end
 
 """
-    _cantilever_moment_profile(segs, bands, types, e, na, dirs) -> (α, M)
+    _cantilever_moment_profile(segs, ivs, sinθ, e, dirs) -> (α, M)
 
 The root moment (per unit length per unit pressure, a global vector, m²) of the
 cantilever strips rooted on the beamed edge `e` of the counterclockwise loop of
 [`_grashof_frames`](@ref), at positions `α` along the edge; empty when no cantilever is
-rooted there. `na` axes; `dirs[k] = n_k × (0, 0, −1)` for the unit plan direction `n_k`
+rooted there. `ivs, sinθ` are the edge's pieces (`_grashof_pieces`, the same ones as the
+width with two axes); `dirs[k] = n_k × (0, 0, −1)` for the unit plan direction `n_k`
 of axis k's `+s`.
 
 A cantilever strip along axis k with its root on `e` carries `p·s_k(ξ)` at the distance
@@ -489,9 +495,9 @@ segment, `tol = 1e-4 ×` the largest norm seen before refining. A sampled check,
 width; where the profile is linear (a constant cantilever length, one axis) no node is
 added.
 """
-function _cantilever_moment_profile(segs, bands, types::Vector{Symbol}, e::Int, na::Int,
-                                    dirs::NTuple{2, NTuple{3, Float64}})
-    ivs, sinθ = _grashof_pieces(segs, bands, types, e, na)
+function _cantilever_moment_profile(segs, ivs, sinθ, e::Int, dirs::NTuple{2, NTuple{3, Float64}})
+    any(((_, _, Ps),) -> any(P -> P !== nothing && P.whole, Ps), ivs) ||
+        return _NO_MOMENT_POSITIONS, _NO_MOMENTS
     function f(Ps, α)
         M = (0.0, 0.0, 0.0)
         for k in 1:2
@@ -503,8 +509,8 @@ function _cantilever_moment_profile(segs, bands, types::Vector{Symbol}, e::Int, 
         return M
     end
     peak = maximum(_pnorm(f(Ps, a + r * (b - a))) for (a, b, Ps) in ivs for r in (0.0, 0.25, 0.5, 0.75, 1.0))
-    peak == 0 && return Float64[], NTuple{3, Float64}[]
-    return _refine_profile(f, ivs, 1e-4 * peak, e)
+    peak == 0 && return _NO_MOMENT_POSITIONS, _NO_MOMENTS
+    return _refine_profile(f, NTuple{3, Float64}, ivs, 1e-4 * peak, e)
 end
 
 """`t` (frame k) of the point at `α` along segment `e`."""
@@ -515,17 +521,17 @@ _pnorm(x::Real) = abs(x)
 _pnorm(x::Tuple) = sqrt(sum(abs2, x))
 
 """
-    _refine_profile(f, ivs, tol, e) -> (α, v)
+    _refine_profile(f, V, ivs, tol, e) -> (α, v)
 
-Nodes of the piecewise-linear profile of `f(Ps, α)` (a width or a moment vector) on the
-elementary intervals `ivs` of `_grashof_pieces`: both ends of every interval (one node
-where the one-sided values agree), then bisection until the profile is within `tol/2`
-(in norm) of `f` at the quarter, mid and three-quarter points of every segment.
+Nodes of the piecewise-linear profile of `f(Ps, α)` (a width or a moment vector, of type
+`V`) on the elementary intervals `ivs` of `_grashof_pieces`: both ends of every interval
+(one node where the one-sided values agree), then bisection until the profile is within
+`tol/2` (in norm) of `f` at the quarter, mid and three-quarter points of every segment.
 """
-function _refine_profile(f, ivs, tol, e::Int)
-    α = Float64[]
-    v = typeof(f(ivs[1][3], ivs[1][1]))[]
-    function refine!(Ps, a, fa, b, fb, depth)
+function _refine_profile(f, ::Type{V}, ivs, tol, e::Int) where {V}
+    α, v = Float64[], V[]
+    # Recursion through the argument `r`: a closure that names itself is boxed.
+    function refine!(r, Ps, a, fa, b, fb, depth)
         q1, q2, q3 = f(Ps, a + (b - a) / 4), f(Ps, (a + b) / 2), f(Ps, a + 3(b - a) / 4)
         err = max(_pnorm(q1 .- (3 .* fa .+ fb) ./ 4), _pnorm(q2 .- (fa .+ fb) ./ 2),
                   _pnorm(q3 .- (fa .+ 3 .* fb) ./ 4))
@@ -533,16 +539,17 @@ function _refine_profile(f, ivs, tol, e::Int)
             depth < 40 || throw(ArgumentError(
                 "strip_split: the profile on edge $e did not reach 1e-4 of its peak in 40 bisections."))
             mid = (a + b) / 2
-            refine!(Ps, a, fa, mid, q2, depth + 1)
-            refine!(Ps, mid, q2, b, fb, depth + 1)
+            r(r, Ps, a, fa, mid, q2, depth + 1)
+            r(r, Ps, mid, q2, b, fb, depth + 1)
         else
             push!(α, b); push!(v, fb)
         end
+        return nothing
     end
     for (a, b, Ps) in ivs
         fa = f(Ps, a)
         (isempty(α) || α[end] != a || v[end] != fa) && (push!(α, a); push!(v, fa))
-        refine!(Ps, a, fa, b, f(Ps, b), 0)
+        refine!(refine!, Ps, a, fa, b, f(Ps, b), 0)
     end
     return α, v
 end
@@ -628,9 +635,8 @@ function _grashof_pieces(segs, bands, types::Vector{Symbol}, e::Int, na::Int)
             left = segs[k][iL][3] == e
             whole = ty(k, left ? iR : iL) === :free
             ck = _grashof_c(ty(k, iL), ty(k, iR))
-            α(ta, tz) = minmax((ta - tP) / (tQ - tP), (tz - tP) / (tQ - tP))
             if na == 1
-                α0, α1 = α(t0, t1)
+                α0, α1 = minmax((t0 - tP) / (tQ - tP), (t1 - tP) / (tQ - tP))
                 push!(pieces[k], (clamp(α0, 0.0, 1.0), clamp(α1, 0.0, 1.0),
                                   _GrashofPiece((iL, iR, left, whole, ck, Float64[], [0], [0], [Inf]))))
                 continue
@@ -664,7 +670,7 @@ function _grashof_pieces(segs, bands, types::Vector{Symbol}, e::Int, na::Int)
                     push!(jL, a); push!(jR, b)
                     push!(co, _grashof_c(ty(o, a), ty(o, b)))
                 end
-                α0, α1 = α(ta, tz)
+                α0, α1 = minmax((ta - tP) / (tQ - tP), (tz - tP) / (tQ - tP))
                 push!(pieces[k], (clamp(α0, 0.0, 1.0), clamp(α1, 0.0, 1.0),
                                   _GrashofPiece((iL, iR, left, whole, ck, cuts, jL, jR, co))))
             end
