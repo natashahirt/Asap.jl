@@ -149,7 +149,7 @@ const _SS_AXES = [(1.0, 0.0), (0.0, 1.0), (1.0, 0.6), (-0.3, 1.0)]
         cont = fill(:continuous, 4)
         ss(xy, bs, ax, ty, pr) = () -> strip_split(xy, bs, ax, ty, pr)
         @test _ss_throws(ss(rect, beams, [(1.0, 0.0)], [:continuous, :free, :continuous, :continuous], p),
-                         "edge 2 is :free; free edges: piece 3b-4")
+                         "edge 2 is :free but has beam :e2")
         @test _ss_throws(ss(rect, beams, [(1.0, 0.0)], [:continuous, :fixed, :continuous, :continuous], p),
                          "edge 2 has edge type :fixed")
         @test _ss_throws(ss(rect, beams[1:3], [(1.0, 0.0)], cont, p), "4 edges but 3 beams")
@@ -186,31 +186,44 @@ end
 # ---- Two axes (A-47 3b-3) ------------------------------------------------------------
 # An independent pointwise reference: ray casts along both axes at each point (strip
 # length, end edges and types, landing edge), integrated by its own adaptive Simpson
-# rule. It shares no code with `strip_split`.
+# rule. It shares no code with `strip_split`. Holes (3b-4) are more loops of the same
+# ray cast: their edges are numbered after the outline's, and are free.
 
-"""Crossings `(λ, edge)` of the line `X + λd` with the outline, sorted by λ."""
-function _ss_crossings(xy, X, d)
-    m = length(xy)
+"""Crossings `(λ, edge)` of the line `X + λd` with the outline and the holes, sorted by
+λ; outline edges are 1:m, hole edges follow in order. Consecutive pairs bound the
+stretches inside the floor (the holes lie inside the outline). An edge counts when its
+ends lie on opposite sides of the line (one strictly left, the other not), so a line
+through a vertex counts it once where the boundary crosses and 0 or 2 times at an apex."""
+function _ss_crossings(xy, X, d; holes = Vector{NTuple{2, Float64}}[])
     out = Tuple{Float64, Int}[]
-    for i in 1:m
-        P, Q = xy[i], xy[mod1(i + 1, m)]
+    side(R) = d[1] * (R[2] - X[2]) - d[2] * (R[1] - X[1]) > 0
+    i = 0
+    for loop in [[xy]; holes], j in eachindex(loop)
+        i += 1
+        P, Q = loop[j], loop[mod1(j + 1, length(loop))]
+        side(P) == side(Q) && continue
         e = (Q[1] - P[1], Q[2] - P[2])
         den = d[1] * e[2] - d[2] * e[1]
-        abs(den) < 1e-14 && continue
         w = (P[1] - X[1], P[2] - X[2])
-        μ = (w[1] * d[2] - w[2] * d[1]) / den
-        0 <= μ < 1 && push!(out, ((w[1] * e[2] - w[2] * e[1]) / den, i))
+        push!(out, ((w[1] * e[2] - w[2] * e[1]) / den, i))
     end
     return sort!(out)
 end
 
-"""Mid-span deflection coefficient of a strip by its end types (fixed = :continuous)."""
-_ss_c(a, b) = a === :discontinuous && b === :discontinuous ? 5 / 384 :
+"""Edge types of the outline then the holes (every hole edge :free)."""
+_ss_types(types, holes) = [types; fill(:free, sum(length, holes; init = 0))]
+
+"""Deflection coefficient of a strip by its end types (fixed = :continuous): mid-span
+for two supported ends, the cantilever tip 1/8 for one free end, and no support (∞) for
+two free ends."""
+_ss_c(a, b) = a === :free && b === :free ? Inf : a === :free || b === :free ? 1 / 8 :
+              a === :discontinuous && b === :discontinuous ? 5 / 384 :
               a === :continuous && b === :continuous ? 1 / 384 : 1 / 192
 
-"""Length and coefficient of the strip along `d` through the interior point `X`."""
-function _ss_strip(xy, types, X, d)
-    c = _ss_crossings(xy, X, d)
+"""Length and coefficient of the strip along `d` through the interior point `X`
+(`types` from `_ss_types`)."""
+function _ss_strip(xy, types, X, d; holes = Vector{NTuple{2, Float64}}[])
+    c = _ss_crossings(xy, X, d; holes = holes)
     for a in 1:2:(length(c) - 1)
         (λa, ea), (λb, eb) = c[a], c[a + 1]
         λa <= 0 <= λb && return λb - λa, _ss_c(types[ea], types[eb])
@@ -232,32 +245,61 @@ function _ss_simpson(f, a, b, fa, fm, fb, S, tol, depth)
            _ss_simpson(f, m, b, fm, fr, fb, Sr, tol, depth + 1)
 end
 
+"""`∫ f` from `a` to `b` (either order) along the line `X + λd`, by `_ss_simpson` between
+the λ where the line crosses a line along one of the directions `os` through a vertex of
+the outline or a hole: there the integrand can jump, and a Simpson node on a jump, or
+nodes that step over a short piece, would miss it. Each piece is taken from 1e-9 inside
+its ends."""
+function _ss_pieces(f, a, b, X, d, os, xy, holes, tol)
+    lo, hi = minmax(a, b)
+    br = [lo; hi]
+    for o in os, V in [xy; reduce(vcat, holes; init = NTuple{2, Float64}[])]
+        den = d[1] * o[2] - d[2] * o[1]
+        abs(den) < 1e-14 && continue
+        λ = ((V[1] - X[1]) * o[2] - (V[2] - X[2]) * o[1]) / den
+        lo < λ < hi && push!(br, λ)
+    end
+    sort!(unique!(br))
+    S = sum((_ss_simpson(f, br[i] + 1e-9, br[i + 1] - 1e-9, tol) for i in 1:(length(br) - 1)
+             if br[i + 1] - br[i] > 4e-9); init = 0.0)
+    return b >= a ? S : -S
+end
+
 """Reference width (m) at the point `α` of the caller's edge `e`: for each axis, the
-axis share integrated from the edge to the middle of the strip ending there, × |sin θ|.
-The integral starts 1e-9 m off the edge, where the crossing strip is defined (share ≤ 1,
-so this omits at most 1e-9 m of width)."""
-function _ss_ref_width(xy, types, axes, e, α; tol = 1e-13)
+axis share integrated from the edge to the middle of the strip ending there (to its far
+end if that end is free: a cantilever), × |sin θ|. With one axis the share is 1 and the
+width is exact. With two, the integral is taken by `_ss_pieces` between the jumps of the
+crossing strip, 1e-9 m inside each piece's ends (share ≤ 1, so this omits 2e-9 m of
+width per piece)."""
+function _ss_ref_width(xy, types, axes, e, α; tol = 1e-13, holes = Vector{NTuple{2, Float64}}[])
     m = length(xy)
+    ty = _ss_types(types, holes)
     P, Q = xy[e], xy[mod1(e + 1, m)]
     X = (P[1] + α * (Q[1] - P[1]), P[2] + α * (Q[2] - P[2]))
     le = hypot(Q[1] - P[1], Q[2] - P[2])
     W = 0.0
-    for k in 1:2
-        d, o = axes[k], axes[3 - k]
+    for k in eachindex(axes)
+        d = axes[k]
         sinθ = abs(d[1] * (Q[2] - P[2]) - d[2] * (Q[1] - P[1])) / le
         sinθ < 1e-12 && continue
-        c = _ss_crossings(xy, X, d)
+        c = _ss_crossings(xy, X, d; holes = holes)
         on_e = findall(x -> x[2] == e, c)
         q = on_e[argmin([abs(c[j][1]) for j in on_e])]
-        λend = c[isodd(q) ? q + 1 : q - 1][1]                   # the strip's other end
+        λend, eend = c[isodd(q) ? q + 1 : q - 1]                 # the strip's other end
         abs(λend) < 1e-6 && continue      # a chord at a vertex: < 1e-6 m of width, ignored
+        free = ty[eend] === :free                                # a cantilever: all of it
+        if length(axes) == 1
+            W += sinθ * abs(free ? λend : λend / 2)
+            continue
+        end
+        o = axes[3 - k]
         function share(λ)
             Y = (X[1] + λ * d[1], X[2] + λ * d[2])
-            Lk, ck = _ss_strip(xy, types, Y, d)
-            Lo, co = _ss_strip(xy, types, Y, o)
-            return co * Lo^4 / (ck * Lk^4 + co * Lo^4)
+            Lk, ck = _ss_strip(xy, ty, Y, d; holes = holes)
+            Lo, co = _ss_strip(xy, ty, Y, o; holes = holes)
+            return isinf(co) ? 1.0 : co * Lo^4 / (ck * Lk^4 + co * Lo^4)
         end
-        W += sinθ * abs(_ss_simpson(share, copysign(1e-9, λend), λend / 2, tol * abs(λend)))   # off the boundary
+        W += sinθ * abs(_ss_pieces(share, 0.0, free ? λend : λend / 2, X, d, [o], xy, holes, tol * abs(λend)))
     end
     return W
 end
@@ -432,6 +474,320 @@ const _SS_X, _SS_Y = [(1.0, 0.0), (0.0, 1.0)], [(0.0, 1.0), (1.0, 0.0)]
         @test _ss_throws(ss([(1.0, 0.0), (0.0, 1.0), (1.0, 1.0)], cont), "3 axes given")
         @test _ss_throws(ss([(1.0, 0.0), (0.0, NaN)], cont), "not a finite nonzero direction")
         @test _ss_throws(ss([(1.0, 0.0), (0.0, 1.0)], [:continuous, :free, :continuous, :continuous]),
-                         "edge 2 is :free; free edges: piece 3b-4")
+                         "edge 2 is :free but has beam :e2")
     end
 end
+
+# ---- Free edges and holes (A-47 3b-4) ------------------------------------------------
+
+"""Beams on the outline's edges (`flip` as `_ss_cell`), `nothing` on the `:free` ones."""
+function _ss_free_cell(xy, types; flip = Int[])
+    _, beams = _ss_cell(xy; flip = flip)
+    return Union{Nothing, Asap.FrameElement}[t === :free ? nothing : b for (b, t) in zip(beams, types)]
+end
+
+"""Area and first moments of the outline minus the holes."""
+function _ss_net_moments(xy, holes)
+    A, Sx, Sy = _ss_area_moments(xy)
+    for h in holes
+        a, sx, sy = _ss_area_moments(h)
+        A, Sx, Sy = A - a, Sx - sx, Sy - sy
+    end
+    return A, Sx, Sy
+end
+
+"""`∫ f dα` over [0, 1] of edge `e` by `_ss_pieces`, split where the edge crosses a
+vertex line of an axis (where the reference width jumps)."""
+function _ss_ref_integral(f, xy, holes, axes, e, tol)
+    P, Q = xy[e], xy[mod1(e + 1, length(xy))]
+    return _ss_pieces(f, 0.0, 1.0, P, (Q[1] - P[1], Q[2] - P[2]), axes, xy, holes, tol)
+end
+
+@testset "strip_split, free edges and holes (A-47 3b-4)" begin
+    p = 4.0e3
+    rect = [(0.0, 0.0), (6.0, 0.0), (6.0, 8.0), (0.0, 8.0)]
+    # Width of a load at the plan point (x, y) on its beam.
+    at(l, x, y) = _ss_profile_at(l, (x, y))
+
+    @testset "hand: one axis, one free edge" begin
+        # 6 × 8 m, edge 4 (x = 0) free, strips along x: every strip is a cantilever from
+        # beam 2 (x = 6), which takes it all: w = p·6 uniform, F = p·6·8 = p·48. Beams 1, 3
+        # lie along the strips and take nothing. Strips along y run between beams 1 and 3,
+        # half each: w = p·4. Root type does not matter with one axis.
+        types = [:discontinuous, :continuous, :discontinuous, :free]
+        beams = _ss_free_cell(rect, types; flip = [3])
+        loads = strip_split(rect, beams, [(1.0, 0.0)], types, p).loads
+        @test length(loads) == 3 && all(loads[i].element === beams[i] for i in 1:3)
+        @test loads[2].positions == [0.0, 1.0] && loads[2].widths == [6.0, 6.0]
+        @test all(iszero, loads[1].widths) && all(iszero, loads[3].widths)
+        F, Mx, My = _ss_moments(loads)
+        @test isapprox(F, p * 48; rtol = 1e-14)
+        @test isapprox(Mx, p * 48 * 6; rtol = 1e-14)      # all of it at x = 6
+        @test isapprox(My, p * 48 * 4; rtol = 1e-14)      # y unchanged: mid-height
+        loads = strip_split(rect, beams, [(0.0, 1.0)], types, p).loads
+        @test loads[1].widths == [4.0, 4.0] && loads[3].widths == [4.0, 4.0] && all(iszero, loads[2].widths)
+    end
+
+    @testset "hand: two axes, one free edge (cantilever c = 1/8), root $root" for root in (:discontinuous, :continuous)
+        # 6 × 8 m, edge 4 (x = 0) free. x-strips: cantilevers of L = 6 m from edge 2, c = 1/8
+        # (whatever edge 2's type); y-strips: 8 m between the pinned edges 1 and 3, c = 5/384.
+        # In units of 1/384: c_x·L_x⁴ = 48·1296 = 62208, c_y·L_y⁴ = 5·4096 = 20480, so
+        # share_x = 20480/82688 = 80/323 and share_y = 62208/82688 = 243/323, constant.
+        # Beam 2 takes the whole x-strip: w = 6·80/323 = 480/323 (× p); beams 1, 3 take
+        # half the y-strip: w = 4·243/323 = 972/323. Σ = 8·480/323 + 2·6·972/323 = 48.
+        types = [:discontinuous, root, :discontinuous, :free]
+        beams = _ss_free_cell(rect, types)
+        for ax in (_SS_X, _SS_Y)
+            loads = strip_split(rect, beams, ax, types, p).loads
+            @test length(loads) == 3
+            for (i, w) in ((1, 972 / 323), (2, 480 / 323), (3, 972 / 323))
+                @test loads[i].positions == [0.0, 1.0]
+                @test all(isapprox.(loads[i].widths, w; rtol = 4eps()))
+            end
+            F, Mx, My = _ss_moments(loads)
+            @test isapprox(F, p * 48; rtol = 1e-14)
+            # x: beams 1, 3 at mid-length x = 3, beam 2 at x = 6; y: by symmetry 4.
+            @test isapprox(Mx, p * (2 * 6 * 972 / 323 * 3 + 8 * 480 / 323 * 6); rtol = 1e-14)
+            @test isapprox(My, p * 48 * 4; rtol = 1e-14)
+        end
+    end
+
+    @testset "hand: two axes, strips free at both ends take nothing" begin
+        # Edges 2 and 4 free: every x-strip has no support (c = ∞, share 0), the y-strips
+        # take all: beams 1, 3 get w = 4 (half of 8 m). One axis along x throws, naming
+        # the strip and the cell; along y it is the same w = 4.
+        types = [:continuous, :free, :discontinuous, :free]
+        beams = _ss_free_cell(rect, types)
+        for ax in (_SS_X, _SS_Y, [(0.0, 1.0)])
+            loads = strip_split(rect, beams, ax, types, p).loads
+            @test length(loads) == 2
+            @test all(l -> l.positions == [0.0, 1.0] && l.widths == [4.0, 4.0], loads)
+        end
+        @test _ss_throws(() -> strip_split(rect, beams, [(1.0, 0.0)], types, p),
+                         "(its middle line from (0.0, 4.0) to (6.0, 4.0) m) runs between two edges that are not supports")
+        @test _ss_throws(() -> strip_split(rect, beams, [(1.0, 0.0)], types, p),
+                         "cell outline (counterclockwise): [(0.0, 0.0), (6.0, 0.0), (6.0, 8.0), (0.0, 8.0)]")
+    end
+
+    @testset "hand: a hole, one axis and two axes" begin
+        # 6 × 8 m, all edges pinned (:discontinuous), hole x ∈ [2, 4], y ∈ [3, 5].
+        # One axis (x): for y ∈ (3, 5) the strip is two cantilevers, [0, 2] wholly to beam 4
+        # and [4, 6] wholly to beam 2 (w = 2); elsewhere half of 6 m each (w = 3). Each of
+        # beams 2, 4: 6·3 + 2·2 = 22; Σ = 44 = 48 − 4.
+        # Two axes: the shares are constant on three kinds of region (units of 1/384):
+        #  A: x ∉ (2, 4), y ∉ (3, 5): x 5·6⁴ = 6480, y 5·8⁴ = 20480, share_x = 256/337;
+        #  B: x ∈ (2, 4), y ∉ (3, 5): y is a cantilever of 3 m from beam 1 or 3, 48·3⁴ =
+        #     3888, share_x = 3888/10368 = 3/8, share_y = 5/8;
+        #  C: x ∉ (2, 4), y ∈ (3, 5): x is a cantilever of 2 m, 48·2⁴ = 768, share_x =
+        #     20480/21248 = 80/83, share_y = 3/83.
+        # Beam 4 (x = 0) for y ∉ (3, 5): half of the x-strip, x ∈ [0, 3]: 2·256/337 + 1·3/8;
+        # for y ∈ (3, 5): the whole cantilever [0, 2]: 2·80/83. Beam 1 (y = 0) for x ∉ (2, 4):
+        # half of the y-strip, y ∈ [0, 4]: 3·81/337 + 1·3/83; for x ∈ (2, 4): the whole
+        # cantilever [0, 3]: 3·5/8. Beams 2, 3 mirror 4, 1.
+        hole = [(2.0, 3.0), (4.0, 3.0), (4.0, 5.0), (2.0, 5.0)]
+        types = fill(:discontinuous, 4)
+        beams = _ss_free_cell(rect, types; flip = [2])
+        one = strip_split(rect, beams, [(1.0, 0.0)], types, p; holes = [hole]).loads
+        for (i, x) in ((2, 6.0), (4, 0.0)), (y, w) in ((1.0, 3.0), (2.9, 3.0), (3.1, 2.0), (4.9, 2.0), (6.0, 3.0))
+            @test at(one[i], x, y) == w
+        end
+        @test all(iszero, one[1].widths) && all(iszero, one[3].widths)
+        F, Mx, My = _ss_moments(one)
+        @test isapprox(F, p * 44; rtol = 1e-14)
+        @test isapprox(My, p * 44 * 4; rtol = 1e-14)      # y unchanged, symmetric about 4
+        w4 = (2 * 256 / 337 + 3 / 8, 2 * 80 / 83)
+        w1 = (3 * 81 / 337 + 3 / 83, 3 * 5 / 8)
+        for ax in (_SS_X, _SS_Y), rev in (false, true)
+            two = strip_split(rect, beams, ax, types, p; holes = [rev ? reverse(hole) : hole]).loads
+            for (i, x) in ((2, 6.0), (4, 0.0)), (y, w) in ((1.0, w4[1]), (2.9, w4[1]), (3.1, w4[2]),
+                                                          (4.9, w4[2]), (6.0, w4[1]))
+                @test isapprox(at(two[i], x, y), w; rtol = 1e-14)
+            end
+            for (i, y) in ((1, 0.0), (3, 8.0)), (x, w) in ((1.0, w1[1]), (1.9, w1[1]), (2.1, w1[2]),
+                                                          (3.9, w1[2]), (5.0, w1[1]))
+                @test isapprox(at(two[i], x, y), w; rtol = 1e-14)
+            end
+            F, Mx, My = _ss_moments(two)
+            @test isapprox(F, p * 44; rtol = 1e-13)       # 2·(6·w4₁ + 2·w4₂ + 4·w1₁ + 2·w1₂) = 44
+            @test isapprox(Mx, p * 44 * 3; rtol = 1e-13)   # symmetric about x = 3, y = 4
+            @test isapprox(My, p * 44 * 4; rtol = 1e-13)
+        end
+        @test isapprox(2 * (6 * w4[1] + 2 * w4[2] + 4 * w1[1] + 2 * w1[2]), 44; rtol = 1e-14)   # the hand sum
+    end
+
+    @testset "no support along either axis throws, naming the cell and a point" begin
+        # Edges 1 (y = 0) and 2 (x = 6) free and an L-shaped hole around the corner region
+        # x ∈ (5, 6), y ∈ (0.5, 1): there the x-strip runs from the hole to edge 2 and the
+        # y-strip from edge 1 to the hole, both free at both ends.
+        types = [:free, :free, :continuous, :discontinuous]
+        beams = _ss_free_cell(rect, types)
+        hole = [(4.0, 0.5), (5.0, 0.5), (5.0, 1.0), (5.5, 1.0), (5.5, 2.0), (4.0, 2.0)]
+        for ax in (_SS_X, _SS_Y)
+            @test _ss_throws(() -> strip_split(rect, beams, ax, types, p; holes = [hole]),
+                             "of the cell [(0.0, 0.0), (6.0, 0.0), (6.0, 8.0), (0.0, 8.0)] has no support along either axis")
+        end
+        # Without the hole every point has a cantilever along one axis or the other.
+        @test length(strip_split(rect, beams, _SS_X, types, p).loads) == 2
+    end
+
+    @testset "refusals" begin
+        types = [:discontinuous, :continuous, :discontinuous, :free]
+        beams = _ss_free_cell(rect, types)
+        _, full = _ss_cell(rect)
+        ss(bs, ty; holes = Vector{NTuple{2, Float64}}[]) = () -> strip_split(rect, bs, _SS_X, ty, p; holes = holes)
+        @test _ss_throws(ss(full, types), "edge 4 is :free but has beam :e4 (elementID 0)")
+        @test _ss_throws(ss(beams, fill(:continuous, 4)), "edge 4 is :continuous but has no beam (nothing)")
+        @test _ss_throws(ss(fill(nothing, 4), fill(:free, 4)), "every edge is :free; the cell has no beam")
+        sq(x0, y0, a) = [(x0, y0), (x0 + a, y0), (x0 + a, y0 + a), (x0, y0 + a)]
+        @test _ss_throws(ss(beams, types; holes = [sq(7.0, 1.0, 1.0)]), "hole 1 is not inside the cell outline")
+        @test _ss_throws(ss(beams, types; holes = [sq(5.5, 1.0, 1.0)]), "hole 1 crosses or comes within")
+        @test _ss_throws(ss(beams, types; holes = [sq(6.0, 1.0, 1.0)]), "hole 1 crosses or comes within")   # touches
+        @test _ss_throws(ss(beams, types; holes = [sq(5.0, 1.0, 1.0 - 1e-7)]), "hole 1 crosses or comes within")
+        @test _ss_throws(ss(beams, types; holes = [sq(1.0, 1.0, 1.0), sq(1.5, 1.5, 1.0)]),
+                         "holes 1 and 2 cross or come within")
+        @test _ss_throws(ss(beams, types; holes = [sq(1.0, 1.0, 3.0), sq(2.0, 2.0, 1.0)]),
+                         "holes 1 and 2 overlap (one lies inside the other)")
+        @test _ss_throws(ss(beams, types; holes = [sq(2.0, 2.0, 1.0), sq(1.0, 1.0, 3.0)]),
+                         "holes 1 and 2 overlap (one lies inside the other)")
+        @test _ss_throws(ss(beams, types; holes = [[(1.0, 1.0), (2.0, 2.0), (2.0, 1.0), (1.0, 1.5)]]),
+                         "strip_split: hole 1 is self-intersecting")
+        @test _ss_throws(ss(beams, types; holes = [[(1.0, 1.0), (2.0, 1.0), (2.0, 1.0), (1.0, 2.0)]]),
+                         "edge 2 of hole 1 is no longer than the tolerance")
+        # A hole 1e-5 m from the outline is more than the tolerance (1e-5 m) away: taken.
+        @test length(strip_split(rect, beams, _SS_X, types, p; holes = [sq(5.0, 1.0, 1.0 - 2e-5)]).loads) == 3
+    end
+end
+
+# The wild-geometry set: (name, outline (ccw), holes, edge types, axis sets). Free edges and
+# holes are placed so that no one-axis strip is free at both ends and no point lacks
+# support along both axes.
+_ss_ax2(θ) = [(cosd(θ), sind(θ)), (-sind(θ), cosd(θ))]
+const _SS_NOHOLE = Vector{NTuple{2, Float64}}[]
+const _SS_WILD = [
+    # a chevron with its right end free (a slanted free edge for axes off its direction)
+    ("chevron", [(0.0, 0.0), (2.0, 2.0), (4.0, 0.0), (4.0, 1.0), (2.0, 3.0), (0.0, 1.0)], _SS_NOHOLE,
+     [:continuous, :discontinuous, :free, :continuous, :discontinuous, :continuous],
+     [[(1.0, 0.0)], [(cosd(15), sind(15))], _ss_ax2(0.0), _ss_ax2(15.0)]),
+    # a comb with three teeth, their tips free (cantilevers along y)
+    ("comb", [(0.0, 0.0), (9.0, 0.0), (9.0, 4.0), (8.0, 4.0), (8.0, 1.5), (5.0, 1.5), (5.0, 4.0),
+              (4.0, 4.0), (4.0, 1.5), (1.0, 1.5), (1.0, 4.0), (0.0, 4.0)], _SS_NOHOLE,
+     [:discontinuous, :continuous, :free, :discontinuous, :continuous, :discontinuous, :free,
+      :continuous, :discontinuous, :continuous, :free, :discontinuous],
+     [[(0.0, 1.0)], [(1.0, 0.0)], [(cosd(80), sind(80))], _ss_ax2(0.0), _ss_ax2(10.0)]),
+    # a dumbbell, the bar's lower edge free
+    ("dumbbell", [(0.0, 0.0), (3.0, 0.0), (3.0, 1.0), (5.0, 1.0), (5.0, 0.0), (8.0, 0.0), (8.0, 3.0),
+                  (5.0, 3.0), (5.0, 2.0), (3.0, 2.0), (3.0, 3.0), (0.0, 3.0)], _SS_NOHOLE,
+     [:discontinuous, :continuous, :free, :continuous, :discontinuous, :discontinuous, :continuous,
+      :discontinuous, :continuous, :discontinuous, :continuous, :discontinuous],
+     [[(1.0, 0.0)], [(0.0, 1.0)], _ss_ax2(0.0), _ss_ax2(30.0)]),
+    # a square spiral corridor, its entrance free
+    ("spiral", [(0.0, 0.0), (5.0, 0.0), (5.0, 5.0), (1.0, 5.0), (1.0, 2.0), (3.0, 2.0), (3.0, 3.0),
+                (2.0, 3.0), (2.0, 4.0), (4.0, 4.0), (4.0, 1.0), (0.0, 1.0)], _SS_NOHOLE,
+     [:continuous, :discontinuous, :continuous, :discontinuous, :continuous, :discontinuous,
+      :continuous, :discontinuous, :continuous, :discontinuous, :continuous, :free],
+     [[(1.0, 0.0)], [(0.0, 1.0)], _ss_ax2(0.0), _ss_ax2(20.0)]),
+    # a sliver (10 m by 5–30 cm), its short end free
+    ("sliver", [(0.0, 0.0), (10.0, 0.0), (10.0, 0.3), (0.0, 0.05)], _SS_NOHOLE,
+     [:discontinuous, :continuous, :discontinuous, :free],
+     [[(1.0, 0.0)], [(0.0, 1.0)], _ss_ax2(0.0), _ss_ax2(5.0)]),
+    # one hole in a 10 × 8 m bay
+    ("one hole", [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)], [[(3.0, 3.0), (6.0, 3.0), (6.0, 5.0), (3.0, 5.0)]],
+     [:continuous, :discontinuous, :continuous, :discontinuous],
+     [[(1.0, 0.0)], [(cosd(20), sind(20))], _ss_ax2(0.0), _ss_ax2(20.0)]),
+    # two holes (a square and a triangle) in an L, its arm's top free
+    ("two holes", [(0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (4.0, 4.0), (4.0, 10.0), (0.0, 10.0)],
+     [[(1.0, 1.0), (2.5, 1.0), (2.5, 2.0), (1.0, 2.0)], [(1.0, 6.0), (3.0, 5.5), (2.0, 8.0)]],
+     [:discontinuous, :continuous, :discontinuous, :continuous, :free, :continuous],
+     [[(1.0, 0.0)], [(cosd(25), sind(25))], _ss_ax2(0.0), _ss_ax2(25.0)]),
+    # a hole 0.3 m from a free edge: the x-strips between them are free at both ends and
+    # take nothing (with the axes turned, the sliver between them has no support along
+    # either axis and throws, and one tilted axis has strips from the free edge to the
+    # hole, which throw: the hand fixtures above cover both)
+    ("hole near a free edge", [(0.0, 0.0), (6.0, 0.0), (6.0, 8.0), (0.0, 8.0)], [[(0.3, 3.0), (1.5, 3.0), (1.5, 4.5), (0.3, 4.0)]],
+     [:discontinuous, :continuous, :discontinuous, :free],
+     [[(0.0, 1.0)], _ss_ax2(0.0)]),
+    # a hexagonal hole in a skewed quadrilateral, with a free edge
+    ("skew with hole", [(0.0, 0.0), (9.0, 0.5), (7.5, 5.0), (2.0, 6.0)],
+     [[(3.0, 2.0), (4.5, 1.8), (5.5, 2.8), (5.0, 4.0), (3.5, 4.2), (2.6, 3.1)]],
+     [:continuous, :free, :discontinuous, :continuous],
+     [[(0.0, 1.0)], _ss_ax2(0.0), _ss_ax2(40.0)]),
+]
+const _SS_WILD_ERR = Tuple{String, Int, Float64}[]     # (case, axes, worst error / peak)
+
+@testset "strip_split wild geometry (A-47 3b-4): $name, axes $ax" for (name, xy, holes, types, axsets) in _SS_WILD,
+                                                                        ax in axsets
+    p = 4.0e3
+    m = length(xy)
+    flip = [i for i in 1:m if iseven(i)]
+    beams = _ss_free_cell(xy, types; flip = flip)
+    loads = strip_split(xy, beams, ax, types, p; holes = holes).loads
+    on = findall(t -> t !== :free, types)
+    @test length(loads) == length(on) && all(loads[k].element === beams[on[k]] for k in eachindex(on))
+    # A-42 guard: every profile lies on its beam, [0, 1], with no load past an end and
+    # nothing folded back (a fold would add load beside a beam end and break the moment
+    # and reference checks below).
+    @test all(l -> l.positions[1] == 0.0 && l.positions[end] == 1.0 && issorted(l.positions) &&
+                   all(w -> isfinite(w) && w >= 0.0, l.widths), loads)
+    A, Sx, Sy = _ss_net_moments(xy, holes)
+    F, Mx, My = _ss_moments(loads)
+    D = maximum(hypot(q[1], q[2]) for q in xy)
+    Lb = [hypot(xy[mod1(i + 1, m)][1] - xy[i][1], xy[mod1(i + 1, m)][2] - xy[i][2]) for i in on]
+    if length(ax) == 1
+        # Σ = p·net area to rounding. Moment balance across the axis: every strip's load
+        # moves only along the axis (to its nearer end, or wholly to its root), so the first
+        # moment about the axis direction, Σ F·(X·n) with n ⟂ axis, equals p·∫(X·n) dA over
+        # the net floor exactly. This is not implied by Σ F: load landing at the wrong place
+        # along an edge (a fold past a beam end, a cantilever sent to the wrong side's
+        # beam, a hole edge carrying load) changes it.
+        @test isapprox(F, p * A; rtol = 1e-12)
+        d = ax[1] ./ hypot(ax[1]...)
+        n = (-d[2], d[1])
+        @test isapprox(Mx * n[1] + My * n[2], p * (Sx * n[1] + Sy * n[2]); atol = 1e-12 * p * A * D)
+    else
+        # Σ = p·net area to the profile tolerance (each point's two shares sum to 1).
+        @test abs(F - p * A) <= p * sum(1e-4 * maximum(loads[k].widths) * Lb[k] for k in eachindex(on))
+    end
+    # The independent pointwise reference: profile at 200 points per beam (offset so none
+    # falls on a break) within 1e-4 × peak (one axis: exact, within 1e-9 × peak); per-beam
+    # force and first moments against the reference integrated over the beam (between its
+    # jumps, `_ss_ref_integral`), to the same tolerance × length (× extent for the
+    # moments); one axis: within 1e-8 (the pieces skip 2e-9 of the edge at each jump).
+    tolr = length(ax) == 1 ? 1e-9 : 1e-4
+    worst = 0.0
+    for (k, e) in enumerate(on)
+        P, Q = xy[e], xy[mod1(e + 1, m)]
+        le = Lb[k]
+        pt(α) = (P[1] + α * (Q[1] - P[1]), P[2] + α * (Q[2] - P[2]))
+        ref(α) = _ss_ref_width(xy, types, ax, e, α; holes = holes)
+        peak = maximum(loads[k].widths)
+        peak == 0 && (@test all(α -> ref(α) <= 1e-12, ((j + 0.3819660112501051) / 50 for j in 0:49)); continue)
+        err = maximum(abs(_ss_profile_at(loads[k], pt(α)) - ref(α)) for α in ((j + 0.3819660112501051) / 200 for j in 0:199))
+        worst = max(worst, err / peak)
+        @test err <= tolr * peak
+        Fk, Mxk, Myk = _ss_moments([loads[k]]) ./ p
+        Fr = _ss_ref_integral(α -> le * ref(α), xy, holes, ax, e, 1e-10 * peak)
+        Mxr = _ss_ref_integral(α -> le * pt(α)[1] * ref(α), xy, holes, ax, e, 1e-10 * peak)
+        Myr = _ss_ref_integral(α -> le * pt(α)[2] * ref(α), xy, holes, ax, e, 1e-10 * peak)
+        @test abs(Fk - Fr) <= max(tolr, 1e-8) * peak * le
+        @test abs(Mxk - Mxr) <= max(tolr, 1e-8) * peak * le * D
+        @test abs(Myk - Myr) <= max(tolr, 1e-8) * peak * le * D
+    end
+    push!(_SS_WILD_ERR, (name, length(ax), worst))
+    # Both windings: the same cell walked clockwise (outline and holes), same beams and
+    # types per physical edge, gives the same loads (to rounding: reversed holes enter
+    # the band lines in another order).
+    phys(i) = i < m ? m - i : m
+    cw = strip_split(reverse(xy), beams[phys.(1:m)], ax, types[phys.(1:m)], p; holes = reverse.(holes)).loads
+    oncw = findall(t -> t !== :free, types[phys.(1:m)])
+    for (k, i) in enumerate(oncw)
+        l = loads[findfirst(==(phys(i)), on)]
+        @test cw[k].element === l.element
+        P, Q = xy[phys(i)], xy[mod1(phys(i) + 1, m)]
+        @test maximum(abs(_ss_profile_at(cw[k], X) - _ss_profile_at(l, X))
+                      for X in ((P[1] + α * (Q[1] - P[1]), P[2] + α * (Q[2] - P[2]))
+                                for α in ((j + 0.3819660112501051) / 100 for j in 0:99))) <=
+              1e-12 * max(maximum(l.widths), 1.0)
+    end
+end
+println("strip_split wild set, worst profile error / peak (case, axes, error):")
+foreach(r -> println("  ", r), _SS_WILD_ERR)
