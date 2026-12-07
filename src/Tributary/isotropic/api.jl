@@ -1,19 +1,17 @@
 # =============================================================================
-# Straight Skeleton using DCEL (Weighted Tributary Areas)
+# Straight Skeleton using DCEL (Equal-Weight Tributary Areas)
 # =============================================================================
 
 """
-    get_tributary_polygons_isotropic(vertices; weights=nothing, holes=nothing,
-                                    hole_supports=nothing)
+    get_tributary_polygons_isotropic(vertices; holes=nothing, hole_supports=nothing)
 
-Compute tributary polygons using straight skeleton with DCEL data structure.
+Compute tributary polygons using the equal-weight straight skeleton with DCEL data
+structure. Every edge's wavefront moves at the same speed; there are no edge weights.
 
 ## Arguments
 - `vertices::Vector{NTuple{2, Float64}}`: Polygon vertices as (x, y) in m. With Meshes
   loaded, `AsapMeshesExt` also accepts a `Vector` of `Meshes.Point`s (any length unit),
   converted to m.
-- `weights::Union{Nothing, AbstractVector{<:Real}}`: Optional edge weights (one per edge).
-  Higher weight = faster shrink = smaller tributary area. Default `nothing` = all weights 1.0.
 - `holes`: Optional openings, each a vertex loop of `(x, y)` in m (or `Meshes.Point`s, with
   Meshes loaded).
   A free opening is not a support. The skeleton grows from the supported
@@ -29,29 +27,25 @@ Areas are net of openings and sum to the net floor area; this throws otherwise.
 
 At a re-entrant corner an edge's region runs past the edge's end. That part
 is folded back onto the edge about the end ([`_edge_slice_profile`](@ref)).
-With equal weights the wavefront has edge and split events
-([`_propagate_isotropic!`](@ref)), so a concave face gets its true straight
-skeleton. Unequal weights use edge events only, so a weighted concave face
-can differ from the weighted skeleton.
+The wavefront has edge and split events ([`_propagate_isotropic!`](@ref)),
+so a concave face gets its true straight skeleton.
 
 Result `i` is the caller's edge `vertices[i] → vertices[i+1]`, in that
 direction, whichever way the loop winds.
 """
 function get_tributary_polygons_isotropic(
     vertices::Vector{NTuple{2, Float64}};
-    weights::Union{Nothing, AbstractVector{<:Real}} = nothing,
     holes = nothing,
     hole_supports::Union{Nothing, AbstractVector{Bool}} = nothing
 )
-    return _in_caller_orientation(vertices, weights) do v, w
-        _isotropic_ccw(v; weights = w, holes = holes, hole_supports = hole_supports)
+    return _in_caller_orientation(vertices, nothing) do v, _
+        _isotropic_ccw(v; holes = holes, hole_supports = hole_supports)
     end
 end
 
 """[`get_tributary_polygons_isotropic`](@ref) on a counterclockwise loop."""
 function _isotropic_ccw(
     vertices::Vector{NTuple{2, Float64}};
-    weights::Union{Nothing, AbstractVector{<:Real}} = nothing,
     holes = nothing,
     hole_supports::Union{Nothing, AbstractVector{Bool}} = nothing
 )
@@ -66,26 +60,14 @@ function _isotropic_ccw(
     _, hole_loops = _span_region(pts_orig, holes)
     net_area = _net_area(original_pts, hole_loops)
     
-    # Handle weights
-    if isnothing(weights)
-        weights_orig = ones(m)
-    else
-        length(weights) == m || error("weights must have same length as vertices ($m)")
-        weights_orig = Float64.(weights)
-        all(w -> w > 0, weights_orig) || error("all weights must be positive")
-    end
-    
     # Simplify collinear vertices (removes 180° degeneracies)
     pts, keep_idx = simplify_collinear_polygon(pts_orig; tol=1e-12)
     n = length(pts)
     n >= 3 || return TributaryPolygon[]  # Degenerate after simplification
     
     # Build mapping: orig_to_simp[i] = simplified edge that contains original edge i
-    # Also compute simplified weights (average weight of merged edges)
     orig_to_simp = fill(0, m)
     n_s = length(keep_idx)
-    simp_weights = zeros(n_s)
-    simp_edge_counts = zeros(Int, n_s)
     
     for k in 1:n_s
         a = keep_idx[k]
@@ -93,18 +75,7 @@ function _isotropic_ccw(
         i = a
         while i != b
             orig_to_simp[i] = k
-            simp_weights[k] += weights_orig[i]
-            simp_edge_counts[k] += 1
             i = mod1(i + 1, m)
-        end
-    end
-    
-    # Average the weights for merged edges
-    for k in 1:n_s
-        if simp_edge_counts[k] > 0
-            simp_weights[k] /= simp_edge_counts[k]
-        else
-            simp_weights[k] = 1.0
         end
     end
     
@@ -142,20 +113,9 @@ function _isotropic_ccw(
     
     # Current wavefront state
     current_pts = copy(pts)
-    n_active = n
     
     # edge_map[i] = which original edge the current wavefront edge i represents
     edge_map = collect(1:n)
-    
-    # weight_map[i] = weight of current wavefront edge i
-    weight_map = copy(simp_weights)
-    
-    # Check if isotropic (all weights equal to each other)
-    # For isotropic case, all weights should be 1.0, but we check if they're all equal
-    is_isotropic = length(weight_map) < 2 || all(w -> abs(w - weight_map[1]) < 1e-10, weight_map)
-    
-    # Track which original edges are still active
-    edge_active = trues(n)
 
     ring_face = Int[]
     ring_ends = NTuple{2, NTuple{2,Float64}}[]
@@ -163,8 +123,6 @@ function _isotropic_ccw(
     supported = [loop for (loop, flag) in zip(hole_loops_s, hole_flags) if flag]
 
     if !isempty(supported)
-        is_isotropic || error(
-            "a two-way beam ring needs equal edge weights. Unequal weights have no ring skeleton.")
         id0 = n
         hole_fronts = Tuple{Vector{NTuple{2,Float64}}, Vector{Int}}[]
         for loop in supported
@@ -176,223 +134,17 @@ function _isotropic_ccw(
             id0 += length(loop)
         end
         _propagate_with_holes!(dcel, registry, current_pts, edge_map, hole_fronts)
-        n_active = 0
-    elseif is_isotropic
+    else
         _propagate_isotropic!(dcel, registry, current_pts, edge_map)
-        n_active = 0
-    end
-    
-    while n_active > 2
-        if is_isotropic
-            # Isotropic case: use angle bisector approach
-            bisectors, speeds = _compute_bisectors(current_pts, n_active)
-            
-            # Find all edges collapsing at the next event time
-            t_min, collapses = _find_all_collapses(current_pts, n_active, bisectors, speeds)
-            
-            if t_min == Inf || t_min <= 1e-10 || isempty(collapses)
-                break
-            end
-            
-            # Advance all vertices to time t_min using bisector approach
-            new_pts = Vector{NTuple{2,Float64}}(undef, n_active)
-            for i in 1:n_active
-                bx, by = bisectors[i]
-                s = speeds[i]
-                px, py = current_pts[i]
-                new_pts[i] = (px + bx * s * t_min, py + by * s * t_min)
-            end
-        else
-            # Weighted case: use affine motion model
-            # x0 is current_pts (t=0 state), we only compute velocities v
-            normals, _ = _edge_lines_ccw(current_pts, weight_map)
-            v = _vertex_affine_velocity(normals, weight_map)
-            
-            # Filter out degenerate vertices (NaN velocities)
-            valid = [i for i in 1:n_active if isfinite(v[i][1]) && isfinite(v[i][2])]
-            if length(valid) < 3
-                break  # Too few valid vertices
-            end
-            
-            # Find all edges collapsing at the next event time
-            x0 = current_pts  # Use current positions as t=0 state
-            t_min, collapses = _find_all_collapses_affine(x0, v, n_active)
-            
-            if t_min == Inf || t_min <= 1e-10 || isempty(collapses)
-                break
-            end
-            
-            # Advance all vertices to time t_min using affine motion: x(t) = x0 + v*t
-            new_pts = Vector{NTuple{2,Float64}}(undef, n_active)
-            for i in 1:n_active
-                if isfinite(v[i][1]) && isfinite(v[i][2])
-                    new_pts[i] = (x0[i][1] + v[i][1]*t_min, x0[i][2] + v[i][2]*t_min)
-                else
-                    # Degenerate vertex - keep current position
-                    new_pts[i] = current_pts[i]
-                end
-            end
-        end
-        
-        # Record skeleton arcs for each active vertex trajectory
-        # Each vertex i sits between wavefront edges (i-1) and i
-        # So its trajectory separates faces edge_map[mod1(i-1, n_active)] and edge_map[i]
-        for i in 1:n_active
-            p_old = current_pts[i]
-            p_new = new_pts[i]
-            
-            # Skip degenerate arcs
-            if _dist(p_old, p_new) < 1e-10
-                continue
-            end
-            
-            # Adjacent faces (original edge IDs)
-            face_left = edge_map[mod1(i - 1, n_active)]
-            face_right = edge_map[i]
-            
-            # Record the skeleton arc
-            _record_skeleton_arc!(dcel, registry, p_old, p_new, face_left, face_right)
-        end
-        
-        # Build lookup structures for batch processing
-        collapse_set = Set(c[1] for c in collapses)
-        collapse_pt_for = Dict(c[1] => c[2] for c in collapses)
-        
-        # Mark collapsing edges
-        for (idx, _) in collapses
-            edge_active[edge_map[idx]] = false
-        end
-        
-        # Handle case where ALL edges collapse (final convergence)
-        if length(collapse_set) == n_active
-            # All edges collapse simultaneously
-            cps = [pt for (_, pt) in collapses]
-            
-            # Check if all collapse points are coincident (within tolerance)
-            # For isotropic symmetric cases they coincide; with weights they may form a segment
-            tol_meet = 1e-8
-            all_coincident = true
-            for i in 2:length(cps)
-                if _dist(cps[1], cps[i]) > tol_meet
-                    all_coincident = false
-                    break
-                end
-            end
-            
-            if all_coincident
-                # All points coincide — use average (or just first point)
-                meet = (sum(p[1] for p in cps) / length(cps), 
-                        sum(p[2] for p in cps) / length(cps))
-                
-                # Record arcs from each vertex to meeting point
-                for i in 1:n_active
-                    p_old = current_pts[i]
-                    if _dist(p_old, meet) > 1e-10
-                        face_left = edge_map[mod1(i - 1, n_active)]
-                        face_right = edge_map[i]
-                        _record_skeleton_arc!(dcel, registry, p_old, meet, face_left, face_right)
-                    end
-                end
-            else
-                # Collapse points form a segment (roof ridge) — record to segment endpoints
-                # Find bounding box of collapse points
-                xs = [p[1] for p in cps]
-                ys = [p[2] for p in cps]
-                x_min, x_max = extrema(xs)
-                y_min, y_max = extrema(ys)
-                
-                # Use endpoints of the bounding box (or cluster and use cluster centers)
-                # For now, use min/max points as segment endpoints
-                meet1 = (x_min, y_min)
-                meet2 = (x_max, y_max)
-                
-                # Record arcs to both endpoints (or to nearest endpoint)
-                for i in 1:n_active
-                    p_old = current_pts[i]
-                    face_left = edge_map[mod1(i - 1, n_active)]
-                    face_right = edge_map[i]
-                    
-                    # Choose closer endpoint
-                    d1 = _dist(p_old, meet1)
-                    d2 = _dist(p_old, meet2)
-                    meet = d1 < d2 ? meet1 : meet2
-                    
-                    if _dist(p_old, meet) > 1e-10
-                        _record_skeleton_arc!(dcel, registry, p_old, meet, face_left, face_right)
-                    end
-                end
-            end
-            break
-        end
-        
-        # Build new polygon handling batch collapses (also updates weights)
-        new_current_pts, new_edge_map, new_weight_map = _build_collapsed_polygon_weighted(
-            new_pts, edge_map, weight_map, n_active, collapse_set, collapse_pt_for
-        )
-        
-        # Clean up degenerate edges/vertices introduced by collapse rebuild
-        current_pts, edge_map, weight_map = cleanup_wavefront(
-            new_current_pts, new_edge_map, new_weight_map;
-            eps_len=1e-9, eps_col=1e-12
-        )
-        n_active = length(current_pts)
-        
-        # Recheck if still isotropic (after collapses, weights might have changed)
-        is_isotropic = length(weight_map) < 2 || all(w -> abs(w - weight_map[1]) < 1e-10, weight_map)
     end
     
     # =========================================================================
-    # Step 3: Final convergence - remaining vertices meet at center
-    # =========================================================================
-    if n_active >= 2
-        # Check if still isotropic (all weights equal)
-        is_iso_final = length(weight_map) < 2 || all(w -> abs(w - weight_map[1]) < 1e-10, weight_map)
-        
-        if is_iso_final
-            # Isotropic case
-            bisectors, speeds = _compute_bisectors(current_pts, n_active)
-            t_min, _, final_pt = _find_next_collapse_single(current_pts, n_active, bisectors, speeds)
-        else
-            # Weighted case: use affine motion
-            normals, _ = _edge_lines_ccw(current_pts, weight_map)
-            v = _vertex_affine_velocity(normals, weight_map)
-            x0 = current_pts  # Use current positions as t=0 state
-            
-            # Find next collapse
-            t_min = Inf
-            final_pt = (0.0, 0.0)
-            for i in 1:n_active
-                next_i = mod1(i + 1, n_active)
-                if isfinite(v[i][1]) && isfinite(v[i][2]) && isfinite(v[next_i][1]) && isfinite(v[next_i][2])
-                    t = _meet_time_affine(x0[i], v[i], x0[next_i], v[next_i])
-                    if isfinite(t) && t > 1e-10 && t < t_min
-                        t_min = t
-                        final_pt = (x0[i][1] + v[i][1]*t, x0[i][2] + v[i][2]*t)
-                    end
-                end
-            end
-        end
-        
-        if t_min < Inf && t_min > 1e-10
-            # Record final skeleton arcs to the center point
-            for i in 1:n_active
-                p_old = current_pts[i]
-                if _dist(p_old, final_pt) > 1e-10
-                    face_left = edge_map[mod1(i - 1, n_active)]
-                    face_right = edge_map[i]
-                    _record_skeleton_arc!(dcel, registry, p_old, final_pt, face_left, face_right)
-                end
-            end
-        end
-    end
-    
-    # =========================================================================
-    # Step 4: Compute next/prev pointers using DCEL rotation system
+    # Step 3: Compute next/prev pointers using DCEL rotation system
     # =========================================================================
     compute_next_prev!(dcel)
     
     # =========================================================================
-    # Step 4b: Insert artificial bisectors (micro-spokes, not self-loops)
+    # Step 3b: Insert artificial bisectors (micro-spokes, not self-loops)
     # =========================================================================
     n_bisectors = insert_artificial_bisectors!(dcel, registry)
     if n_bisectors > 0
@@ -401,13 +153,13 @@ function _isotropic_ccw(
     end
     
     # =========================================================================
-    # Step 4c: Validate DCEL
+    # Step 3c: Validate DCEL
     # =========================================================================
     valid, errs = validate_dcel(dcel)
     valid || @warn(join(errs, "\n"))
     
     # =========================================================================
-    # Step 5: Extract tributary polygons for simplified faces
+    # Step 4: Extract tributary polygons for simplified faces
     # =========================================================================
     simp_results = Vector{Tuple{Vector{NTuple{2,Float64}}, Float64}}(undef, n)
     
@@ -429,7 +181,7 @@ function _isotropic_ccw(
     end
     
     # =========================================================================
-    # Step 6: Map simplified results back to original edges
+    # Step 5: Map simplified results back to original edges
     # =========================================================================
     
     # Original edges of each simplified edge k, in chain order. A chain that

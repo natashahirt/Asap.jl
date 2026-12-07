@@ -59,7 +59,7 @@ function _a31_profile_gap(prof, ref)
     gap = 0.0
     for i in 1:length(knots) - 1, f in (1 / 3, 2 / 3)
         x = knots[i] + f * (knots[i + 1] - knots[i])
-        gap = max(gap, abs(Asap._interpolate_depth(x, s, w) - Asap._interpolate_depth(x, r, v)))
+        gap = max(gap, abs(Asap._profile_limit(s, w, x, true) - Asap._profile_limit(r, v, x, true)))
     end
     return gap
 end

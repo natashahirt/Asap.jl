@@ -139,7 +139,7 @@ end
 #   1.5 m from each side, uniform 3 m; ∫ = 12 m².
 @testset "A-24: 6 × 4 m panel split by a mid joist, closed form" begin
     _, edges, mid = _hex_frame()
-    w(t, s) = Asap._interpolate_depth(s, t.positions, t.widths)
+    w(t, s) = Asap._profile_limit(t.positions, t.widths, s, true)
 
     two = _tribs(_HEX, [edges; mid], [mid])
     j = _of(two, mid)

@@ -54,26 +54,3 @@ function _shell_panels_to_tributary_loads(
     end
     return loads
 end
-
-"""
-Linear interpolation of depth at position s.
-"""
-function _interpolate_depth(s::Float64, positions::Vector{Float64}, depths::Vector{Float64})::Float64
-    n = length(positions)
-    n == 0 && return 0.0
-    n == 1 && return depths[1]
-    
-    # Clamp to range
-    s <= positions[1] && return depths[1]
-    s >= positions[end] && return depths[end]
-    
-    # Find bracketing interval
-    for i in 1:(n-1)
-        if positions[i] <= s <= positions[i+1]
-            t = (s - positions[i]) / (positions[i+1] - positions[i])
-            return depths[i] + t * (depths[i+1] - depths[i])
-        end
-    end
-    
-    return 0.0
-end
