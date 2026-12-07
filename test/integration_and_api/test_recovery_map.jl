@@ -334,6 +334,41 @@ end
         @test (check_equilibrium(m); true)
     end
 
+    @testset "rigid links: a free master, slaves carrying loaded members" begin
+        # A storey: three fixed-base columns; the tops of two are slaves of a free master
+        # at the third (a rigid diaphragm, θz and in-plane translations tied); a beam
+        # between the two slaves carries a line load and a point load; lateral load and
+        # torque at the master. Rows through G[:, dofs] against the kernels on G·U.
+        b1 = Node([0.0, 0.0, 0.0], :fixed); b2 = Node([5.0, 0.0, 0.0], :fixed)
+        b3 = Node([2.0, 4.0, 0.0], :fixed)
+        s1 = Node([0.0, 0.0, 3.0], :free); s2 = Node([5.0, 0.0, 3.0], :free)
+        mt = Node([2.0, 4.0, 3.0], :free)
+        beam = Element(s1, s2, _RM_SEC; release = :freefixed)
+        els = Asap.FrameElement[Element(b1, s1, _RM_SEC), Element(b2, s2, _RM_SEC),
+                                Element(b3, mt, _RM_SEC), beam]
+        loads = AbstractLoad[NodeForce(mt, [3e3, -2e3, 0.0]), NodeMoment(mt, [0.0, 0.0, 1.5e3]),
+                             LineLoad(beam, [0.0, 0.0, -4e3]), PointLoad(beam, 0.37, [500.0, 0.0, -2e3]),
+                             NodeForce(s2, [0.0, 1e3, -1e3])]
+        m = Model([b1, b2, b3, s1, s2, mt], els, loads)
+        rel = (false, false, true, true, true, false)       # tie x, y, θz only
+        links = [RigidLink(mt, s1; release = rel), RigidLink(mt, s2; release = rel)]
+        solve!(m, links)
+        rows = _rm_rows(m)
+        f, rm, U, D, X = _rm_demands(m, rows; links = links)
+        @test f.G !== nothing
+        ref = _rm_reference(m, rows, X[:, 1], m.loads, f.G)
+        err, _ = _rm_err(rows, D[:, 1], ref)
+        @test err <= 1.0
+        @test X[:, 1] ≈ m.u rtol = 1e-12
+        su = findall(r -> r.quantity === :u && r.target in (4, 5) && r.k in (1, 2), rows)
+        @test maximum(abs, D[su, 1]) > 1e-6                       # the slaves move
+        ri = findall(r -> r.quantity === :reaction, rows)
+        fixed = [m.nodes[r.target].globalID[r.k] for r in rows[ri]]
+        @test maximum(abs.(D[ri, 1] .- m.reactions[fixed])) <= 1e-12 * maximum(abs, m.reactions)
+        m.reactions[fixed] = D[ri, 1]
+        @test (check_equilibrium(m); true)
+    end
+
     @testset "truss: :u and :reaction rows; member rows throw" begin
         n1 = TrussNode([0.0, 0.0, 0.0], :pinned); n2 = TrussNode([4.0, 0.0, 0.0], :pinned)
         n3 = TrussNode([2.0, 0.0, 3.0], :free); n3.dof[2] = false
