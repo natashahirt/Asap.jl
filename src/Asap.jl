@@ -210,6 +210,7 @@ export volume
 
 include("Model/preprocessing.jl")
 include("Model/postprocessing.jl")
+include("Model/analysis_error.jl")  # AsapAnalysisError (Register A-13)
 include("Model/analysis.jl")
 # RigidLink defines methods on AbstractModel and calls process!/post_process!,
 # so it must be included after the Model + analysis includes above.
@@ -217,7 +218,7 @@ include("Elements/rigidlink.jl")         # Rigid kinematic-offset links (master/
 include("Model/release_copy.jl")
 include("Model/equilibrium.jl")      # Global equilibrium check (Register A-11)
 export check_equilibrium
-export EquilibriumError
+export AsapAnalysisError
 export with_releases
 export RigidLink
 export RigidLinkCondensation
@@ -292,7 +293,7 @@ include("Analysis/force_displacement.jl")
 include("Analysis/shell_forces.jl")
 include("Analysis/shell_queries.jl")
 include("Analysis/recovery_map.jl")      # D = R·U + C (A-8 piece 3)
-export RecoveryRow, RecoveryMap, recovery_map, demands!
+export RecoveryRow, RecoveryMap, recovery_map, demands!, demand_tangent
 export etype2DOF
 export planarDOFs
 export groupbyid
