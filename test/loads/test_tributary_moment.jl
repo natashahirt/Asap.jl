@@ -1,6 +1,7 @@
 using Asap
 using Test
 using LinearAlgebra
+using Unitful
 
 # The distributed moment of a TributaryLoad (A-47 3b-5): torque and bending couples.
 #
@@ -212,4 +213,15 @@ end
         @test D1 ≈ D2 rtol = 5e-4
         @test maximum(abs, D1) > 0
     end
+end
+
+@testset "Unitful TributaryLoad forwards the moment profile (A-47 3b-5)" begin
+    n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([_TM_L, 0.0, 0.0], :fixed)
+    el = Element(n1, n2, _TM_SEC)
+    mpos, ms = [0.2, 0.9], [(1.5, -0.5, 0.25), (0.5, 2.0, -1.0)]
+    si = TributaryLoad(el, [0.0, 1.0], [1.0, 2.0], 3000.0; moment_positions = mpos, moments = ms)
+    uq = TributaryLoad(el, [0.0, 1.0], [1.0u"m", 2.0u"m"], 3000.0u"Pa"; moment_positions = mpos, moments = ms)
+    @test uq.moments == ms && uq.moment_positions == mpos
+    m = Model([n1, n2], [el], AbstractLoad[si]); solve!(m)    # processes the element
+    @test all(isfinite, Asap.q(si)) && Asap.q(uq) == Asap.q(si)
 end

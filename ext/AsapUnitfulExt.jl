@@ -95,9 +95,10 @@ Asap.GravityLoad(element::Asap.FrameElement, factor::Quantity, id::Symbol = :gra
 
 Asap.TributaryLoad(element::Asap.FrameElement, positions::Vector{Float64},
                    widths::AbstractVector{<:Quantity}, pressure::Quantity,
-                   direction::NTuple{3, Float64} = (0.0, 0.0, -1.0), id::Symbol = :tributaryload) =
+                   direction::NTuple{3, Float64} = (0.0, 0.0, -1.0), id::Symbol = :tributaryload;
+                   kwargs...) =   # moment_positions, moments: SI numbers (keywords take SI only)
     Asap.TributaryLoad(element, positions, [ustrip(u"m", w) for w in widths],
-                       ustrip(u"Pa", pressure), direction, id)
+                       ustrip(u"Pa", pressure), direction, id; kwargs...)
 
 Asap.AreaLoad(shells::Vector{<:Asap.ShellElement}, pressure::Quantity; kwargs...) =
     Asap.AreaLoad(shells, ustrip(u"Pa", pressure); kwargs...)

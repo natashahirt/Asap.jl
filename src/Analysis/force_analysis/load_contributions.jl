@@ -105,12 +105,6 @@ function accumulate_force!(load::TributaryLoad,
     return nothing
 end
 
-"""Start share `T_A′` of a member's fixed-end torques `T_A`, `T_B` after its release
-(as [`_q_release`](@ref) moves them)."""
-_torque_start_share(::Element{FixedFree}, TA, TB) = TA + TB
-_torque_start_share(::Element{FreeFixed}, TA, TB) = 0.0
-_torque_start_share(::Element, TA, TB) = TA
-
 """
     _accumulate_couple!(load::TributaryLoad, xvals, My, Vy, Mz, Vz, T, ep)
 
@@ -127,7 +121,7 @@ derivation this follows) at the stations `xvals`.
 Signs as the force part: the code's `Vy`, `My` (`Vz`, `Mz`) are −1 × the field of a
 unit load along local +y (+z), so a load `Δ` along +y adds `−Δ ×` its field.
 """
-function _accumulate_couple!(load::TributaryLoad, xvals, My, Vy, Mz, Vz, T, ep::ElementProps)
+function _accumulate_couple!(load::TributaryLoad{R}, xvals, My, Vy, Mz, Vz, T, ep::ElementProps) where {R}
     L, R3 = ep.L, ep.Rv
     mpos, ms, p = load.moment_positions, load.moments, load.pressure
     n = length(mpos)
@@ -147,7 +141,9 @@ function _accumulate_couple!(load::TributaryLoad, xvals, My, Vy, Mz, Vz, T, ep::
     end
     eAy, eBy = _tributary_end_moments(load.element, mAy, mBy)
     eAz, eBz = _tributary_end_moments(load.element, mAz, mBz)
-    TA′ = _torque_start_share(load.element, TA, TB)
+    # The start torque after the release, read from the rule assembly applies (`_q_release`).
+    tq = zeros(12); tq[4] = -TA; tq[10] = -TB
+    TA′ = -_q_release(R, tq, L)[4]
     Vy0 = Ray + (eAy - eBy) / L
     Vz0 = Raz + (eAz - eBz) / L
     @inbounds for (j, x) in enumerate(xvals)
