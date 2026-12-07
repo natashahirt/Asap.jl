@@ -104,6 +104,23 @@ end
         @test isempty(TributaryLoad(el, [0.0, 1.0], [1.0, 1.0], p).moments)
     end
 
+    @testset "with_releases keeps the moment" begin
+        ms = [(1.0, 2.0, -1.0), (0.5, -1.0, 2.0)]
+        function build(rel)
+            n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([6.0, 2.0, 1.0], :fixed)
+            el = Element(n1, n2, _TM_SEC; release = rel)
+            m = Model([n1, n2], [el], [_tm_load(el, [0.2, 0.9], ms)])
+            solve!(m)
+            return m
+        end
+        out = with_releases(build(:fixedfixed), Dict(1 => :joist))
+        solve!(out.model)
+        @test only(out.model.loads).moments == ms
+        @test out.model.reactions ≈ build(:joist).reactions rtol = 1e-12
+        # Re-released to :freefree, its torque has no support: refused.
+        @test_throws ArgumentError with_releases(build(:fixedfixed), Dict(1 => :freefree))
+    end
+
     # Beam along global X: local y = global Z, local z = global −Y.
     @testset "uniform couple, fixed-fixed: end shears ±m0, no bending" begin
         n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([L, 0.0, 0.0], :fixed)
