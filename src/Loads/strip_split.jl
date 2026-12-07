@@ -61,9 +61,20 @@ is piecewise linear with a node at every kink of the exact profile, within `1e-4
 peak (see `_grashof_profile`); for a rectangle aligned with the axes the shares are
 constant and the profile is exact.
 
-A beam laid from the edge's end to its start gets the profile in its own direction
-(A-26). Interior beams are not taken: the caller splits cells at beams. The beam gets
-the force only.
+Root moments: a cantilever strip (one end on a free edge or a hole) rooted on a
+`:discontinuous` beam also gives that beam its root moment, the moment of the strip's
+load about its root: per unit beam length `|sin θ_k| · p ∫₀^a ξ s_k(ξ) dξ` along
+`n_k × (0, 0, −1)` (`a` the strip's length, `ξ` the distance from the root along it,
+`s_k` the axis share, 1 with one axis, `n_k` the strip's plan direction from the root),
+a global vector: a torque about the beam (∝ sin²θ) and, with skew, a couple about the
+beam's horizontal normal (∝ sin θ cos θ). It is the load's `moments` profile (per unit
+pressure, its own breakpoints: piecewise linear within `1e-4` × its peak norm, sampled
+as the width, `_cantilever_moment_profile`). On a `:continuous` root the next panel
+holds the moment and the beam gets none; a strip supported at both ends gives none.
+The force profile is the same with or without moments.
+
+A beam laid from the edge's end to its start gets the profiles in its own direction
+(A-26). Interior beams are not taken: the caller splits cells at beams.
 
 Throws an `ArgumentError` naming the edge, beam, hole, strip or point for: lengths that
 do not match, an unknown edge type, a beam on a free edge or none on another edge,
@@ -72,7 +83,8 @@ that are not perpendicular, a pressure that is not finite, an outline or hole th
 not a simple polygon of nonzero area, an edge shorter than the tolerance, a beam off
 its edge, beam ends at different elevations, a hole that is not inside the outline or
 comes within the tolerance of it or of another hole, a one-axis strip free at both ends,
-or (two axes) a point whose strips are free at both ends along both axes. The length
+(two axes) a point whose strips are free at both ends along both axes, or a `:freefree`
+beam (torsion released at both ends) that roots a cantilever. The length
 tolerance is `1e-6` × the outline's bounding-box diagonal (at least 1 m), as for
 `AreaLoad`.
 """
@@ -168,14 +180,21 @@ function strip_split(outline::Vector{NTuple{2, Float64}},
     loop = cw ? reverse(outline) : outline
     caller(j) = cw ? (j < m ? m - j : m) : j
     types = [edge_types[caller(j)] for j in 1:m]
+    # Cantilever strips (a free edge or a hole) rooted on a :discontinuous edge give that
+    # beam their root moment; the band overlay finds them for one axis too.
+    rooted = (!isempty(holes) || :free in types) && :discontinuous in types
     if na == 1
         tribs = get_tributary_polygons_one_way(loop; axis = [axes[1][1], axes[1][2]], holes = holes,
                                                weights = [t === :free ? 0.0 : 1.0 for t in types])
+        rooted && ((segs, bands) = _grashof_frames(loop, holes, u))
     else
         segs, bands = _grashof_frames(loop, holes, u)
         _grashof_supported(segs, bands, types, outline, u)
         total = bound = 0.0
     end
+    # n × (0, 0, −1) for the plan directions of the frames' +s (axis 1 along u, axis 2
+    # along v = (−u₂, u₁), as `_grashof_frames`).
+    dirs = ((-u[2], u[1], 0.0), (-u[1], -u[2], 0.0))
     loads = TributaryLoad[]
     for i in 1:m
         b = beams[i]
@@ -191,9 +210,19 @@ function strip_split(outline::Vector{NTuple{2, Float64}},
             total += Lb * _trapezoid(α, w)
             bound += Lb * tol
         end
+        μ, M = Float64[], NTuple{3, Float64}[]
+        if rooted && types[j] === :discontinuous
+            μ, M = _cantilever_moment_profile(segs, bands, types, j, na, dirs)
+            P, Q = loop[j], loop[mod1(j + 1, m)]
+            x = (Q[1] - P[1], Q[2] - P[2]) ./ hypot(Q[1] - P[1], Q[2] - P[2])
+            (b isa FrameElement{FreeFree} && any(c -> abs(c[1] * x[1] + c[2] * x[2]) > 1e-12 * _pnorm(c), M)) &&
+                throw(ArgumentError("strip_split: beam :$(b.id) (elementID $(b.elementID)) on " *
+                    "edge $i of the cell $outline is :freefree (torsion released at both ends) but " *
+                    "roots a cantilever strip, whose root moment twists it; nothing would hold it."))
+        end
         A, _ = _beam_ends_xy(b)
-        near(A, loop[j]) || ((α, w) = (reverse!(1.0 .- α), reverse(w)))
-        push!(loads, TributaryLoad(b, α, w, pressure))
+        near(A, loop[j]) || ((α, w, μ, M) = (reverse!(1.0 .- α), reverse(w), reverse!(1.0 .- μ), reverse(M)))
+        push!(loads, TributaryLoad(b, α, w, pressure; moment_positions = μ, moments = M))
     end
     if na == 2
         # The profiles carry the cell's net area to within their interpolation tolerance.
@@ -237,6 +266,17 @@ end
 # A strip end is fixed where the slab is continuous over that beam into the next panel
 # (`:continuous`) and pinned at a discontinuous edge (beam torsional stiffness ignored).
 # A cantilever's root type does not change c.
+#
+# Root moments (A-47 3b-5). A cantilever strip's root carries the moment of the strip's
+# load about the root, ∫ ξ·(load) dξ: statics, given the strip's load. Which load the
+# strip carries (the share s_k above, and the strip directions) is the same ENGINEERING
+# JUDGMENT as the split. Where it goes: on a `:discontinuous` root the beam takes it (as
+# torsion and, with skew, bending about its horizontal normal); on a `:continuous` root
+# the slab continues into the next panel, which takes it, and the beam gets none (the
+# user's design, 7 Dec 2026). A strip supported at both ends gives its ends no moment:
+# the nearer-end split keeps the load's moment only where the share is constant along
+# the strip (always with one axis), so with two axes the beam loads of a cell need not
+# reproduce the slab load's moment (judgment, as before).
 function _grashof_c(a::Symbol, b::Symbol)
     a === :free && b === :free && return Inf
     (a === :free || b === :free) && return 1 / 8
@@ -270,6 +310,48 @@ function _grashof_width(Δa, Lk, ck, Lo0, Lo1, co)
     x0 == x1 && return Δa * (co * Lo0^4 / (ck * Lk^4 + co * Lo0^4))
     return Δa - Δa / (x1 - x0) * _quartic_integral(x0, x1)
 end
+
+"""
+    _grashof_first_moment(Δa, ξ0, ξ1, Lk, ck, Lo0, Lo1, co)
+
+`∫ ξ · c_o·L_o⁴ / (c_k·L_k⁴ + c_o·L_o⁴) da` over a stretch of length `Δa` along axis k,
+where `ξ` (the distance from a cantilever's root) runs linearly from `ξ0` to `ξ1` and the
+crossing strips' `L_o` from `Lo0` to `Lo1` (`c_o` finite). With `x = L_o/κ` as in
+[`_grashof_width`](@ref) and `τ ∈ [0, 1]` along the stretch, the integrand is
+`ξ (1 − 1/(1 + x⁴))`, so the integral is `Δa ((ξ0 + ξ1)/2 − ξ0·I₀ − (ξ1 − ξ0)·I₁)`,
+`I₀ = ∫ dτ/(1 + x⁴) = Q₀/d` and `I₁ = ∫ τ dτ/(1 + x⁴) = (Q₁ − x0·Q₀)/d²` (`d = x1 − x0`,
+`Q₀ = ∫ dx/(1 + x⁴)` by [`_quartic_integral`](@ref), `Q₁ = ∫ x dx/(1 + x⁴) =
+atan(x1²) − atan(x0²)` halved, written as one `atan` of the difference). `Q₁ − x0·Q₀`
+cancels as `d → 0` (relative error ≈ eps·x0/|d|), so for `|d| ≤ 1e-3·max(x0, x1)` (and
+`d = 0`) `I₀`, `I₁` are taken by five-point Gauss–Legendre in `τ`: the integrand is then
+smooth on a short range of `x`, and the rule is exact to degree 9.
+"""
+function _grashof_first_moment(Δa, ξ0, ξ1, Lk, ck, Lo0, Lo1, co)
+    iszero(Δa) && return 0.0
+    κ = Lk * (ck / co)^0.25
+    x0, x1 = Lo0 / κ, Lo1 / κ
+    d = x1 - x0
+    if abs(d) <= 1e-3 * max(abs(x0), abs(x1))     # also d = 0 (at a vertex L_k can round below 0)
+        I0 = I1 = 0.0
+        for (τ, w) in zip(_GAUSS5_τ, _GAUSS5_W)
+            g = w / (1 + (x0 + d * τ)^4)
+            I0 += g
+            I1 += τ * g
+        end
+    else
+        Q0 = _quartic_integral(x0, x1)
+        Q1 = atan(d * (x0 + x1), 1 + x0^2 * x1^2) / 2
+        I0 = Q0 / d
+        I1 = (Q1 - x0 * Q0) / d^2
+    end
+    return Δa * ((ξ0 + ξ1) / 2 - ξ0 * I0 - (ξ1 - ξ0) * I1)
+end
+
+# Five-point Gauss–Legendre on [0, 1]: nodes τ and weights (summing to 1).
+const _GAUSS5_τ = ((1 - sqrt(5 + 2sqrt(10 / 7)) / 3) / 2, (1 - sqrt(5 - 2sqrt(10 / 7)) / 3) / 2, 0.5,
+                   (1 + sqrt(5 - 2sqrt(10 / 7)) / 3) / 2, (1 + sqrt(5 + 2sqrt(10 / 7)) / 3) / 2)
+const _GAUSS5_W = ((322 - 13sqrt(70)) / 1800, (322 + 13sqrt(70)) / 1800, 128 / 450,
+                   (322 + 13sqrt(70)) / 1800, (322 - 13sqrt(70)) / 1800)
 
 # A piece of one axis on an edge (`_grashof_profile`): its stretch (iL, iR), whether the
 # edge is its left end, whether it receives the whole stretch (the other end is free) or
@@ -363,45 +445,171 @@ far end of the part of the stretch it receives (the midline, or the free end of 
 cantilever) crosses a band line of the other axis. Between breaks the stretch, its
 receiving end, `L_k` (affine in `t`) and, on each part of the received stretch between
 the other axis's band lines, the crossing stretch and its `L_o` (affine in `a`) are
-fixed, so the width is the closed form `_grashof_width`, smooth.
+fixed, so the width is the closed form `_grashof_width`, smooth ([`_grashof_pieces`](@ref)).
 
 Nodes: every break of both axes (both one-sided values where they differ), then
 bisection until the profile is within `tol/2` of the closed form at the quarter, mid and
 three-quarter points of every segment, `tol = 1e-4 × peak`, the peak being the largest
-value seen before refining (at most the true peak). This is a sampled check against the
-closed form, not a proven bound between the checked points. The half margin covers
-the variation of w″ along a segment: accepting at `tol` itself left up to 1.08 × tol
-between the checked points on random cells, accepting at `tol/2` at most 0.54 × tol
-(374 random concave and convex cells, dense comparison with the independent reference
-of the tests).
+value seen before refining (at most the true peak) ([`_refine_profile`](@ref)). This is
+a sampled check against the closed form, not a proven bound between the checked points.
+The half margin covers the variation of w″ along a segment: accepting at `tol` itself
+left up to 1.08 × tol between the checked points on random cells, accepting at `tol/2`
+at most 0.54 × tol (374 random concave and convex cells, dense comparison with the
+independent reference of the tests).
 """
 function _grashof_profile(segs, bands, types::Vector{Symbol}, e::Int)
+    ivs, sinθ = _grashof_pieces(segs, bands, types, e, 2)
+    f(Ps, α) = sum(sinθ[k] * _piece_width(segs, k, Ps[k], _edge_t(segs, k, e, α)) for k in 1:2
+                   if Ps[k] !== nothing; init = 0.0)
+    peak = maximum(f(Ps, a + r * (b - a)) for (a, b, Ps) in ivs for r in (0.0, 0.25, 0.5, 0.75, 1.0))
+    tol = 1e-4 * peak
+    α, w = _refine_profile(f, ivs, tol, e)
+    return α, w, tol
+end
+
+"""
+    _cantilever_moment_profile(segs, bands, types, e, na, dirs) -> (α, M)
+
+The root moment (per unit length per unit pressure, a global vector, m²) of the
+cantilever strips rooted on the beamed edge `e` of the counterclockwise loop of
+[`_grashof_frames`](@ref), at positions `α` along the edge; empty when no cantilever is
+rooted there. `na` axes; `dirs[k] = n_k × (0, 0, −1)` for the unit plan direction `n_k`
+of axis k's `+s`.
+
+A cantilever strip along axis k with its root on `e` carries `p·s_k(ξ)` at the distance
+`ξ` from the root along it (`s_k` the axis-k share, 1 with one axis), so its root
+moment per unit strip width is `p ∫₀^a ξ s_k dξ` (`a` its length) about the root, along
+`±n_k × d` (`+` when the strip runs in `+s` from its root); per unit edge length × |sin θ_k|,
+as the width. Each axis's `∫ ξ s_k dξ` is the closed form `_grashof_first_moment` on the
+pieces of `_grashof_pieces`, between the same breaks as the width.
+
+Nodes as for the width ([`_refine_profile`](@ref)): every break, then bisection until the
+profile is within `tol/2` of the closed form (in norm) at the quarter points of every
+segment, `tol = 1e-4 ×` the largest norm seen before refining. A sampled check, as for the
+width; where the profile is linear (a constant cantilever length, one axis) no node is
+added.
+"""
+function _cantilever_moment_profile(segs, bands, types::Vector{Symbol}, e::Int, na::Int,
+                                    dirs::NTuple{2, NTuple{3, Float64}})
+    ivs, sinθ = _grashof_pieces(segs, bands, types, e, na)
+    function f(Ps, α)
+        M = (0.0, 0.0, 0.0)
+        for k in 1:2
+            P = Ps[k]
+            (P === nothing || !P.whole) && continue
+            c = sinθ[k] * _piece_first_moment(segs, k, P, _edge_t(segs, k, e, α))
+            M = M .+ (P.left ? c : -c) .* dirs[k]
+        end
+        return M
+    end
+    peak = maximum(_pnorm(f(Ps, a + r * (b - a))) for (a, b, Ps) in ivs for r in (0.0, 0.25, 0.5, 0.75, 1.0))
+    peak == 0 && return Float64[], NTuple{3, Float64}[]
+    return _refine_profile(f, ivs, 1e-4 * peak, e)
+end
+
+"""`t` (frame k) of the point at `α` along segment `e`."""
+_edge_t(segs, k, e, α) = ((P, Q, _) = segs[k][e]; P[2] + α * (Q[2] - P[2]))
+
+"""Norm of a profile value (a width or a moment vector)."""
+_pnorm(x::Real) = abs(x)
+_pnorm(x::Tuple) = sqrt(sum(abs2, x))
+
+"""
+    _refine_profile(f, ivs, tol, e) -> (α, v)
+
+Nodes of the piecewise-linear profile of `f(Ps, α)` (a width or a moment vector) on the
+elementary intervals `ivs` of `_grashof_pieces`: both ends of every interval (one node
+where the one-sided values agree), then bisection until the profile is within `tol/2`
+(in norm) of `f` at the quarter, mid and three-quarter points of every segment.
+"""
+function _refine_profile(f, ivs, tol, e::Int)
+    α = Float64[]
+    v = typeof(f(ivs[1][3], ivs[1][1]))[]
+    function refine!(Ps, a, fa, b, fb, depth)
+        q1, q2, q3 = f(Ps, a + (b - a) / 4), f(Ps, (a + b) / 2), f(Ps, a + 3(b - a) / 4)
+        err = max(_pnorm(q1 .- (3 .* fa .+ fb) ./ 4), _pnorm(q2 .- (fa .+ fb) ./ 2),
+                  _pnorm(q3 .- (fa .+ 3 .* fb) ./ 4))
+        if err > tol / 2
+            depth < 40 || throw(ArgumentError(
+                "strip_split: the profile on edge $e did not reach 1e-4 of its peak in 40 bisections."))
+            mid = (a + b) / 2
+            refine!(Ps, a, fa, mid, q2, depth + 1)
+            refine!(Ps, mid, q2, b, fb, depth + 1)
+        else
+            push!(α, b); push!(v, fb)
+        end
+    end
+    for (a, b, Ps) in ivs
+        fa = f(Ps, a)
+        (isempty(α) || α[end] != a || v[end] != fa) && (push!(α, a); push!(v, fa))
+        refine!(Ps, a, fa, b, f(Ps, b), 0)
+    end
+    return α, v
+end
+
+"""`(sL, sR, (lo, hi))`: piece `P`'s stretch at `t` and the part of it the edge receives."""
+function _piece_ends(segs, k, P::_GrashofPiece, t)
+    sL, sR = _seg_s_at_t(segs[k][P.iL], t), _seg_s_at_t(segs[k][P.iR], t)
+    mid = (sL + sR) / 2
+    return sL, sR, P.whole ? (sL, sR) : P.left ? (sL, mid) : (mid, sR)
+end
+
+"""The axis-k width (m) the edge receives from piece `P` at `t`: the share integrated
+over the received part (`_grashof_width`, per part between the other axis's band lines)."""
+function _piece_width(segs, k, P::_GrashofPiece, t)
+    o = 3 - k
+    sL, sR, (a0, hi) = _piece_ends(segs, k, P, t)
+    W = 0.0
+    for j in eachindex(P.co)
+        a1 = j < length(P.co) ? clamp(P.cuts[j], a0, hi) : hi
+        Lo(a) = _seg_s_at_t(segs[o][P.jR[j]], a) - _seg_s_at_t(segs[o][P.jL[j]], a)
+        # ≥ 0 exactly; at a vertex, where the stretch shrinks to nothing, rounding can
+        # give −1 ulp (as in one-way, `max.(ws, 0.0)`).
+        W += max(0.0, _grashof_width(a1 - a0, sR - sL, P.ck, Lo(a0), Lo(a1), P.co[j]))
+        a0 = a1
+    end
+    return W
+end
+
+"""`∫ ξ s_k ds` (m²) over the cantilever piece `P` (whole) at `t`, `ξ` the distance from its
+root (`_grashof_first_moment` per part; share 1 where the crossing strip has no support,
+`c_o = ∞`, which is every part with one axis)."""
+function _piece_first_moment(segs, k, P::_GrashofPiece, t)
+    o = 3 - k
+    sL, sR, (a0, hi) = _piece_ends(segs, k, P, t)
+    root = P.left ? sL : sR
+    W = 0.0
+    for j in eachindex(P.co)
+        a1 = j < length(P.co) ? clamp(P.cuts[j], a0, hi) : hi
+        ξ0, ξ1 = abs(a0 - root), abs(a1 - root)
+        if isinf(P.co[j])
+            W += (a1 - a0) * (ξ0 + ξ1) / 2
+        else
+            Lo(a) = _seg_s_at_t(segs[o][P.jR[j]], a) - _seg_s_at_t(segs[o][P.jL[j]], a)
+            W += max(0.0, _grashof_first_moment(a1 - a0, ξ0, ξ1, sR - sL, P.ck, Lo(a0), Lo(a1), P.co[j]))
+        end
+        a0 = a1
+    end
+    return W
+end
+
+"""
+    _grashof_pieces(segs, bands, types, e, na) -> (ivs, sinθ)
+
+The pieces of the `na` axes on the beamed edge `e` (see `_grashof_profile`), cut into
+elementary intervals `ivs = [(α0, α1, (piece of axis 1, piece of axis 2))]` along the
+edge (`nothing` for an axis that runs along the edge or is not used), and `|sin θ|` of
+the edge to each axis. With one axis the crossing strips are not looked up: each piece
+has one part with `c_o = ∞` (share 1).
+"""
+function _grashof_pieces(segs, bands, types::Vector{Symbol}, e::Int, na::Int)
     s_at(k, i, t) = _seg_s_at_t(segs[k][i], t)
     ty(k, i) = _grashof_type(types, segs[k][i][3])
-    function ends(k, P::_GrashofPiece, t)
-        sL, sR = s_at(k, P.iL, t), s_at(k, P.iR, t)
-        mid = (sL + sR) / 2
-        return sL, sR, P.whole ? (sL, sR) : P.left ? (sL, mid) : (mid, sR)
-    end
-    function width(k, P::_GrashofPiece, t)
-        o = 3 - k
-        sL, sR, (a0, hi) = ends(k, P, t)
-        W = 0.0
-        for j in eachindex(P.co)
-            a1 = j < length(P.co) ? clamp(P.cuts[j], a0, hi) : hi
-            Lo(a) = s_at(o, P.jR[j], a) - s_at(o, P.jL[j], a)
-            # ≥ 0 exactly; at a vertex, where the stretch shrinks to nothing, rounding can
-            # give −1 ulp (as in one-way, `max.(ws, 0.0)`).
-            W += max(0.0, _grashof_width(a1 - a0, sR - sL, P.ck, Lo(a0), Lo(a1), P.co[j]))
-            a0 = a1
-        end
-        return W
-    end
     found(e) = throw(ArgumentError("strip_split: no strip reaches edge $e of the cell; this is a defect."))
     # Pieces per axis on the edge: (α0, α1, piece), and |sin θ| of the edge to the axis.
     pieces = ntuple(_ -> Tuple{Float64, Float64, _GrashofPiece}[], 2)
     sinθ = zeros(2)
-    for k in 1:2
+    for k in 1:na
         o = 3 - k
         (sP, tP), (sQ, tQ), _ = segs[k][e]
         abs(tQ - tP) < 1e-12 && continue                     # the edge runs along axis k
@@ -420,11 +628,18 @@ function _grashof_profile(segs, bands, types::Vector{Symbol}, e::Int)
             left = segs[k][iL][3] == e
             whole = ty(k, left ? iR : iL) === :free
             ck = _grashof_c(ty(k, iL), ty(k, iR))
+            α(ta, tz) = minmax((ta - tP) / (tQ - tP), (tz - tP) / (tQ - tP))
+            if na == 1
+                α0, α1 = α(t0, t1)
+                push!(pieces[k], (clamp(α0, 0.0, 1.0), clamp(α1, 0.0, 1.0),
+                                  _GrashofPiece((iL, iR, left, whole, ck, Float64[], [0], [0], [Inf]))))
+                continue
+            end
             proto = _GrashofPiece((iL, iR, left, whole, ck, Float64[], Int[], Int[], Float64[]))
             # Where the ends of the received part cross the other axis's band lines.
             tc = [t0, t1]
             for f in 1:2
-                f0, f1 = ends(k, proto, t0)[3][f], ends(k, proto, t1)[3][f]
+                f0, f1 = _piece_ends(segs, k, proto, t0)[3][f], _piece_ends(segs, k, proto, t1)[3][f]
                 for c in bands[o]
                     min(f0, f1) < c < max(f0, f1) || continue
                     t = t0 + (c - f0) / (f1 - f0) * (t1 - t0)
@@ -436,7 +651,7 @@ function _grashof_profile(segs, bands, types::Vector{Symbol}, e::Int)
                 ta, tz = tc[q], tc[q + 1]
                 tz > ta || continue
                 tq = (ta + tz) / 2
-                _, _, (lo, hi) = ends(k, proto, tq)
+                _, _, (lo, hi) = _piece_ends(segs, k, proto, tq)
                 cuts = filter(c -> lo + 1e-9 < c < hi - 1e-9, bands[o])
                 as = [lo; cuts; hi]
                 jL, jR, co = Int[], Int[], Float64[]
@@ -449,7 +664,7 @@ function _grashof_profile(segs, bands, types::Vector{Symbol}, e::Int)
                     push!(jL, a); push!(jR, b)
                     push!(co, _grashof_c(ty(o, a), ty(o, b)))
                 end
-                α0, α1 = minmax((ta - tP) / (tQ - tP), (tz - tP) / (tQ - tP))
+                α0, α1 = α(ta, tz)
                 push!(pieces[k], (clamp(α0, 0.0, 1.0), clamp(α1, 0.0, 1.0),
                                   _GrashofPiece((iL, iR, left, whole, ck, cuts, jL, jR, co))))
             end
@@ -457,7 +672,6 @@ function _grashof_profile(segs, bands, types::Vector{Symbol}, e::Int)
     end
     # Elementary intervals: between consecutive breaks of both axes.
     br = sort!(unique!([0.0; 1.0; [x for k in 1:2 for (a, b, _) in pieces[k] for x in (a, b)]]))
-    tk(k, α) = ((P, Q, _) = segs[k][e]; P[2] + α * (Q[2] - P[2]))
     function on(k, αm)
         x = findfirst(((a, b, _),) -> a <= αm <= b, pieces[k])
         x === nothing && found(e)
@@ -470,27 +684,5 @@ function _grashof_profile(segs, bands, types::Vector{Symbol}, e::Int)
         αm = (a + b) / 2
         push!(ivs, (a, b, (sinθ[1] > 0 ? on(1, αm) : nothing, sinθ[2] > 0 ? on(2, αm) : nothing)))
     end
-    f(Ps, α) = sum(sinθ[k] * width(k, Ps[k], tk(k, α)) for k in 1:2 if Ps[k] !== nothing; init = 0.0)
-    peak = maximum(f(Ps, a + r * (b - a)) for (a, b, Ps) in ivs for r in (0.0, 0.25, 0.5, 0.75, 1.0))
-    tol = 1e-4 * peak
-    α, w = Float64[], Float64[]
-    function refine!(Ps, a, fa, b, fb, depth)
-        q1, q2, q3 = f(Ps, a + (b - a) / 4), f(Ps, (a + b) / 2), f(Ps, a + 3(b - a) / 4)
-        err = max(abs(q1 - (3fa + fb) / 4), abs(q2 - (fa + fb) / 2), abs(q3 - (fa + 3fb) / 4))
-        if err > tol / 2
-            depth < 40 || throw(ArgumentError(
-                "strip_split: the profile on edge $e did not reach 1e-4 of its peak in 40 bisections."))
-            mid = (a + b) / 2
-            refine!(Ps, a, fa, mid, q2, depth + 1)
-            refine!(Ps, mid, q2, b, fb, depth + 1)
-        else
-            push!(α, b); push!(w, fb)
-        end
-    end
-    for (a, b, Ps) in ivs
-        fa = f(Ps, a)
-        (isempty(α) || α[end] != a || w[end] != fa) && (push!(α, a); push!(w, fa))
-        refine!(Ps, a, fa, b, f(Ps, b), 0)
-    end
-    return α, w, tol
+    return ivs, sinθ
 end

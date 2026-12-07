@@ -791,3 +791,293 @@ const _SS_WILD_ERR = Tuple{String, Int, Float64}[]     # (case, axes, worst erro
 end
 println("strip_split wild set, worst profile error / peak (case, axes, error):")
 foreach(r -> println("  ", r), _SS_WILD_ERR)
+
+# ---- Root moments of cantilever strips (A-47 3b-5) -----------------------------------
+# A cantilever strip (one end free) rooted on a :discontinuous beam gives the beam its
+# root moment, p·|sin θ|·∫₀^a ξ s(ξ) dξ along n × (0, 0, −1) per unit beam length (n the
+# strip's direction from its root, s the axis share); on a :continuous root the next
+# panel holds it and the beam gets none.
+
+"""Moment profile (global vector per unit pressure, m²) of a load at the plan point `X`
+on its beam; zero where it has none."""
+function _ss_moment_at(l, X)
+    isempty(l.moment_positions) && return (0.0, 0.0, 0.0)
+    A, B = l.element.nodeStart.position, l.element.nodeEnd.position
+    σ = ((X[1] - A[1]) * (B[1] - A[1]) + (X[2] - A[2]) * (B[2] - A[2])) / ((B[1] - A[1])^2 + (B[2] - A[2])^2)
+    p, M = l.moment_positions, l.moments
+    (σ < p[1] || σ > p[end]) && return (0.0, 0.0, 0.0)
+    k = clamp(searchsortedlast(p, σ), 1, length(p) - 1)
+    return M[k] .+ (σ - p[k]) / (p[k + 1] - p[k]) .* (M[k + 1] .- M[k])
+end
+
+"""∫ moments × pressure over the beams (N·m), exact for piecewise linear."""
+function _ss_moment_total(loads)
+    C = (0.0, 0.0, 0.0)
+    for l in loads, k in 1:(length(l.moment_positions) - 1)
+        A, B = l.element.nodeStart.position, l.element.nodeEnd.position
+        L = hypot(B[1] - A[1], B[2] - A[2])
+        C = C .+ (l.moment_positions[k + 1] - l.moment_positions[k]) * L * l.pressure / 2 .*
+                 (l.moments[k] .+ l.moments[k + 1])
+    end
+    return C
+end
+
+"""Reference root moment (per unit pressure) at `α` along the caller's edge `e`, from the
+ray casts of `_ss_ref_width`: for each axis whose strip through the point ends free (a
+cantilever rooted on `e`, a :discontinuous edge), |sin θ| ∫ ξ s dξ along n × (0, 0, −1)."""
+function _ss_ref_moment(xy, types, axes, e, α; tol = 1e-13, holes = Vector{NTuple{2, Float64}}[])
+    types[e] === :discontinuous || return (0.0, 0.0, 0.0)
+    m = length(xy)
+    ty = _ss_types(types, holes)
+    P, Q = xy[e], xy[mod1(e + 1, m)]
+    X = (P[1] + α * (Q[1] - P[1]), P[2] + α * (Q[2] - P[2]))
+    le = hypot(Q[1] - P[1], Q[2] - P[2])
+    M = (0.0, 0.0, 0.0)
+    for k in eachindex(axes)
+        d = axes[k]
+        sinθ = abs(d[1] * (Q[2] - P[2]) - d[2] * (Q[1] - P[1])) / le
+        sinθ < 1e-12 && continue
+        c = _ss_crossings(xy, X, d; holes = holes)
+        on_e = findall(x -> x[2] == e, c)
+        q = on_e[argmin([abs(c[j][1]) for j in on_e])]
+        λend, eend = c[isodd(q) ? q + 1 : q - 1]
+        (abs(λend) < 1e-6 || ty[eend] !== :free) && continue
+        o = length(axes) == 2 ? axes[3 - k] : nothing
+        function f(λ)
+            o === nothing && return abs(λ)
+            Y = (X[1] + λ * d[1], X[2] + λ * d[2])
+            Lk, ck = _ss_strip(xy, ty, Y, d; holes = holes)
+            Lo, co = _ss_strip(xy, ty, Y, o; holes = holes)
+            return abs(λ) * (isinf(co) ? 1.0 : co * Lo^4 / (ck * Lk^4 + co * Lo^4))
+        end
+        I = o === nothing ? λend^2 / 2 :
+            abs(_ss_pieces(f, 0.0, λend, X, d, [o], xy, holes, tol * λend^2))
+        n = sign(λend) .* d
+        M = M .+ (sinθ * I) .* (-n[2], n[1], 0.0)
+    end
+    return M
+end
+
+_ss_norm(v) = sqrt(sum(abs2, v))
+
+# Overhangs past the beam line (the slab's only support a :discontinuous beam on edge 1,
+# every other edge free): a curved (13-edge) free edge, a sawtooth one between a pinned
+# and a continuous side beam.
+const _SS_ARC = [(4.0 + 4.0 * cospi(j / 12), 2.5 * sinpi(j / 12)) for j in 0:12]
+const _SS_OVERHANG = [
+    ("curved overhang", [(0.0, 0.0); _SS_ARC[1:12]], _SS_NOHOLE, [:discontinuous; fill(:free, 12)],
+     [[(0.0, 1.0)], _ss_ax2(0.0)]),
+    ("sawtooth overhang", [(0.0, 0.0), (9.0, 0.0), (9.0, 2.0), (7.5, 3.0), (6.0, 2.0), (4.5, 3.0), (3.0, 2.0),
+                           (1.5, 3.0), (0.0, 2.0)], _SS_NOHOLE,
+     [:discontinuous, :discontinuous, :free, :free, :free, :free, :free, :free, :continuous],
+     [[(0.0, 1.0)], [(cosd(80), sind(80))], _ss_ax2(0.0), _ss_ax2(10.0)]),
+]
+
+@testset "strip_split root moments (A-47 3b-5)" begin
+    p = 4.0e3
+    rect = [(0.0, 0.0), (6.0, 0.0), (6.0, 8.0), (0.0, 8.0)]
+
+    @testset "hand: one axis, a free edge opposite the root (beam laid $(flip ? "backward" : "forward"))" for flip in (false, true)
+        # 6 × 8 m, edge 4 (x = 0) free, strips along x: cantilevers of a = 6 m from beam 2
+        # (x = 6) toward −x. Root moment n × d with n = −x̂, d = −ẑ: −ŷ, a²/2 = 18 per unit
+        # pressure. Beam 2 runs along +y (or −y if laid backward): torque t = −p a²/2 about
+        # +y. Beams 1, 3 lie along the strips (sin θ = 0): no moment.
+        types = [:discontinuous, :discontinuous, :discontinuous, :free]
+        beams = _ss_free_cell(rect, types; flip = flip ? [2] : Int[])
+        loads = strip_split(rect, beams, [(1.0, 0.0)], types, p).loads
+        @test loads[2].moment_positions == [0.0, 1.0] && loads[2].moments == [(0.0, -18.0, 0.0), (0.0, -18.0, 0.0)]
+        @test isempty(loads[1].moments) && isempty(loads[3].moments)
+        A, B = beams[2].nodeStart.position, beams[2].nodeEnd.position
+        x = (B .- A) ./ 8.0                                   # the beam's own axis
+        @test p * sum(loads[2].moments[1] .* x) == (flip ? 18.0 * p : -18.0 * p)
+        # The same cell with root :continuous: no moment, the same force bitwise.
+        types_c = [:discontinuous, :continuous, :discontinuous, :free]
+        loads_c = strip_split(rect, beams, [(1.0, 0.0)], types_c, p).loads
+        @test all(isempty(l.moments) && isempty(l.moment_positions) for l in loads_c)
+        @test all(loads_c[i].positions == loads[i].positions && loads_c[i].widths == loads[i].widths for i in 1:3)
+    end
+
+    @testset "hand: two axes, constant share s₁ = 80/323, root $root" for root in (:discontinuous, :continuous)
+        # As the 3b-4 hand case: x-strips are cantilevers (6 m) from beam 2 with share
+        # 80/323, constant: root moment s₁·a²/2 = 80/323·18 along −ŷ. Cell balance is
+        # exact here (constant shares): Σ beam force moments + ∫ moments = the load's.
+        types = [:discontinuous, root, :discontinuous, :free]
+        beams = _ss_free_cell(rect, types)
+        for ax in (_SS_X, _SS_Y)
+            loads = strip_split(rect, beams, ax, types, p).loads
+            if root === :continuous
+                @test all(l -> isempty(l.moments), loads)
+                continue
+            end
+            @test loads[2].moment_positions == [0.0, 1.0]
+            @test all(isapprox.(getindex.(loads[2].moments, 2), -80 / 323 * 18; rtol = 4eps()))
+            @test all(m -> m[1] == 0.0 && m[3] == 0.0, loads[2].moments)
+            @test isempty(loads[1].moments) && isempty(loads[3].moments)
+            F, Mx, My = _ss_moments(loads)
+            C = _ss_moment_total(loads)
+            # About the origin: a downward force f at (x, y) has moment (−y f, x f, 0).
+            @test isapprox(-My + C[1], -p * 48 * 4; rtol = 1e-13)
+            @test isapprox(Mx + C[2], p * 48 * 3; rtol = 1e-13)
+        end
+    end
+
+    @testset "hand: parallelogram cantilever on a pinned beam, statics" begin
+        # Beam 1 along x, L = 5; the slab a parallelogram over it, sides along (c, h) =
+        # (1.5, 2), its top and sides free; strips along the sides. sin θ = h/a, the force
+        # width h, the root moment per unit length (h/a)·(a²/2)·(−h, c, 0)/a = (−h²/2, hc/2, 0)
+        # per unit pressure: a torque −h²/2 about the beam and a couple hc/2 about y.
+        L, c, h = 5.0, 1.5, 2.0
+        xy = [(0.0, 0.0), (L, 0.0), (L + c, h), (c, h)]
+        types = [:discontinuous, :free, :free, :free]
+        ns = [Node([0.0, 0.0, 0.0], [false, false, false, false, true, true]),
+              Node([L, 0.0, 0.0], [false, false, false, false, true, true])]
+        beam = Element(ns[1], ns[2], _SS_SEC, :pinned)
+        ax = [(c, h) ./ hypot(c, h)]
+        loads = strip_split(xy, Union{Nothing, Asap.FrameElement}[beam, nothing, nothing, nothing], ax, types, p).loads
+        @test length(loads) == 1
+        @test all(isapprox.(loads[1].widths, h; rtol = 1e-14))
+        @test all(m -> isapprox(collect(m), [-h^2 / 2, h * c / 2, 0.0]; rtol = 1e-14), loads[1].moments)
+        model = Model(ns, [beam], loads); solve!(model)
+        assert_equilibrium(model)
+        # Statics (hand): ΣFz: R1 + R2 = pLh. ΣM_y about node 1: the load's moment
+        # pLh(L + c)/2 (centroid x = (L + c)/2) − L·R2 = 0. ΣM_x: −pLh²/2 + T1 + T2 = 0, the
+        # torsion split equally (uniform torque, both ends held).
+        R = model.reactions
+        @test R[ns[2].globalID[3]] ≈ p * h * (L + c) / 2 rtol = 1e-12
+        @test R[ns[1].globalID[3]] ≈ p * h * (L - c) / 2 rtol = 1e-12
+        @test R[ns[1].globalID[4]] ≈ p * L * h^2 / 4 rtol = 1e-12
+        @test R[ns[2].globalID[4]] ≈ p * L * h^2 / 4 rtol = 1e-12
+        @test abs(R[ns[1].globalID[1]]) + abs(R[ns[1].globalID[2]]) + abs(R[ns[2].globalID[2]]) <= 1e-9 * p * L * h
+    end
+
+    @testset "a :freefree beam rooting a cantilever throws, naming it" begin
+        types = [:discontinuous, :discontinuous, :discontinuous, :free]
+        ns, full = _ss_cell(rect)
+        beams = Union{Nothing, Asap.FrameElement}[full[1], Element(ns[2], ns[3], _SS_SEC, :ff; release = :freefree), full[3], nothing]
+        @test _ss_throws(() -> strip_split(rect, beams, [(1.0, 0.0)], types, p),
+                         "beam :ff (elementID 0) on edge 2 of the cell")
+        @test _ss_throws(() -> strip_split(rect, beams, [(1.0, 0.0)], types, p), "is :freefree")
+        # On a :continuous root it gets no moment: allowed.
+        @test length(strip_split(rect, beams, [(1.0, 0.0)], [:discontinuous, :continuous, :discontinuous, :free], p).loads) == 3
+    end
+
+    @testset "overhangs that cannot be carried throw, naming the strip or point" begin
+        # Past both ends of the only beam: beyond them the strips along either axis end on
+        # free edges at both ends; nothing supports that slab in the strip method.
+        xy = [(-1.5, 0.0), (0.0, 0.0), (6.0, 0.0), (7.5, 0.0), (7.5, 2.0), (-1.5, 2.0)]
+        types = [:free, :discontinuous, :free, :free, :free, :free]
+        beams = _ss_free_cell(xy, types)
+        @test _ss_throws(() -> strip_split(xy, beams, [(0.0, 1.0)], types, p), "runs between two edges that are not supports")
+        for ax in (_SS_X, _ss_ax2(20.0))
+            @test _ss_throws(() -> strip_split(xy, beams, ax, types, p), "has no support along either axis")
+        end
+        # The curved overhang along a tilted axis: strips near the beam's left end run
+        # from the arc back to the arc.
+        arc = [(0.0, 0.0); _SS_ARC[1:12]]
+        arc_types = [:discontinuous; fill(:free, 12)]
+        @test _ss_throws(() -> strip_split(arc, _ss_free_cell(arc, arc_types), [(cosd(20), sind(20))], arc_types, p),
+                         "runs between two edges that are not supports")
+        # A hole in an overhang: the slab between the hole and the free edge has no support.
+        sk = [(0.0, 0.0), (8.0, 0.0), (9.5, 3.0), (1.5, 3.0)]
+        sk_types = [:discontinuous, :free, :free, :free]
+        hole = [(3.0, 0.4), (4.5, 0.4), (4.5, 1.2), (3.0, 1.2)]
+        @test _ss_throws(() -> strip_split(sk, _ss_free_cell(sk, sk_types), [(0.0, 1.0)], sk_types, p; holes = [hole]),
+                         "runs between two edges that are not supports")
+        @test _ss_throws(() -> strip_split(sk, _ss_free_cell(sk, sk_types), _SS_X, sk_types, p; holes = [hole]),
+                         "has no support along either axis")
+    end
+
+    @testset "_grashof_first_moment against adaptive quadrature" begin
+        # ∫ ξ·share over a stretch, share = co·Lo⁴/(ck·Lk⁴ + co·Lo⁴), Lo and ξ linear.
+        for (Δa, ξ0, ξ1, Lk, ck, Lo0, Lo1, co) in (
+                (2.0, 0.0, 2.0, 6.0, 1 / 8, 3.0, 5.0, 5 / 384), (1.5, 4.0, 2.5, 4.0, 1 / 8, 8.0, 0.5, 1 / 384),
+                (3.0, 1.0, 4.0, 5.0, 1 / 8, 2.0, 2.0 + 1e-6, 1 / 192), (0.7, 0.2, 0.9, 1.0, 1 / 8, 0.0, 3.0, 5 / 384),
+                (2.0, 0.0, 2.0, 2.0, 1 / 8, 4.0, 4.0, 5 / 384), (1e-3, 3.0, 3.001, 3.0, 1 / 8, 1e-4, 2e-4, 1 / 384),
+                (2.0, 2.0, 0.0, 30.0, 1 / 8, 0.5, 40.0, 1 / 384))
+            share(τ) = (Lo = Lo0 + τ * (Lo1 - Lo0); co * Lo^4 / (ck * Lk^4 + co * Lo^4))
+            ref = Δa * _ss_simpson(τ -> (ξ0 + τ * (ξ1 - ξ0)) * share(τ), 0.0, 1.0, 1e-17)
+            @test isapprox(Asap._grashof_first_moment(Δa, ξ0, ξ1, Lk, ck, Lo0, Lo1, co), ref; rtol = 1e-12, atol = 1e-15 * Δa * max(ξ0, ξ1))
+        end
+    end
+end
+
+const _SS_MOM_ERR = Tuple{String, Int, Float64}[]     # (case, axes, worst moment error / peak)
+
+@testset "strip_split root moments, wild geometry (A-47 3b-5): $name, axes $ax" for (name, xy, holes, types, axsets) in [_SS_WILD; _SS_OVERHANG],
+                                                                                    ax in axsets
+    p = 4.0e3
+    m = length(xy)
+    flip = [i for i in 1:m if iseven(i)]
+    beams = _ss_free_cell(xy, types; flip = flip)
+    loads = strip_split(xy, beams, ax, types, p; holes = holes).loads
+    on = findall(t -> t !== :free, types)
+    # Moments only on :discontinuous beams; profiles sorted in [0, 1], finite.
+    for (k, e) in enumerate(on)
+        l = loads[k]
+        types[e] === :discontinuous || @test isempty(l.moments)
+        isempty(l.moments) && continue
+        @test issorted(l.moment_positions) && 0.0 <= l.moment_positions[1] && l.moment_positions[end] <= 1.0
+        @test all(v -> all(isfinite, v) && v[3] == 0.0, l.moments)
+    end
+    # One axis: the root type does not change the force (bitwise), only the moment.
+    if length(ax) == 1
+        types_c = [t === :discontinuous ? :continuous : t for t in types]
+        loads_c = strip_split(xy, beams, ax, types_c, p; holes = holes).loads
+        @test all(loads_c[k].positions == loads[k].positions && loads_c[k].widths == loads[k].widths &&
+                  isempty(loads_c[k].moments) for k in eachindex(on))
+    end
+    # Profile against the independent reference at 200 points per beam (offset off the
+    # breaks), within 1e-4 × the beam's peak |moment|.
+    D = maximum(hypot(q[1], q[2]) for q in xy)
+    worst = 0.0
+    for (k, e) in enumerate(on)
+        P, Q = xy[e], xy[mod1(e + 1, m)]
+        pt(α) = (P[1] + α * (Q[1] - P[1]), P[2] + α * (Q[2] - P[2]))
+        ref(α) = _ss_ref_moment(xy, types, ax, e, α; holes = holes)
+        l = loads[k]
+        if isempty(l.moments)
+            @test all(α -> _ss_norm(ref(α)) <= 1e-12, ((j + 0.3819660112501051) / 50 for j in 0:49))
+            continue
+        end
+        peak = maximum(_ss_norm, l.moments)
+        err = maximum(_ss_norm(_ss_moment_at(l, pt(α)) .- ref(α)) for α in ((j + 0.3819660112501051) / 200 for j in 0:199))
+        worst = max(worst, err / peak)
+        @test err <= 1e-4 * peak
+    end
+    push!(_SS_MOM_ERR, (name, length(ax), worst))
+    # One axis: the cell's load moment about any point is the beams' force moments plus
+    # the root moments (each strip's load moves along its axis to its ends: half to each
+    # of two supports, which keeps its moment, or all to a root, whose moment the root
+    # moment restores), to the root-moment profiles' tolerance. Every beam is made
+    # :discontinuous for this (one axis: the force does not change), so that every root
+    # carries its moment; on a :continuous root the next panel holds it. Two axes: the
+    # half split of a supported strip with a varying share moves the moment (3b-3
+    # judgment), so only the hand cases with constant shares above close.
+    if length(ax) == 1
+        types_d = [t === :continuous ? :discontinuous : t for t in types]
+        loads_d = strip_split(xy, beams, ax, types_d, p; holes = holes).loads
+        blen(l) = _ss_norm(l.element.nodeEnd.position .- l.element.nodeStart.position)
+        bound_d = sum(1e-4 * maximum(_ss_norm, l.moments; init = 0.0) * blen(l) for l in loads_d)
+        A, Sx, Sy = _ss_net_moments(xy, holes)
+        F, Mx, My = _ss_moments(loads_d)
+        @test isapprox(F, p * A; rtol = 1e-12)
+        C = _ss_moment_total(loads_d)
+        o = (1.7, -2.3)
+        res = (-(My - o[2] * F) + C[1] + p * (Sy - o[2] * A), (Mx - o[1] * F) + C[2] - p * (Sx - o[1] * A), C[3])
+        @test _ss_norm(res) <= p * bound_d + 1e-12 * p * A * D
+    end
+    # Both windings give the same moments.
+    phys(i) = i < m ? m - i : m
+    cw = strip_split(reverse(xy), beams[phys.(1:m)], ax, types[phys.(1:m)], p; holes = reverse.(holes)).loads
+    oncw = findall(t -> t !== :free, types[phys.(1:m)])
+    for (k, i) in enumerate(oncw)
+        l = loads[findfirst(==(phys(i)), on)]
+        P, Q = xy[phys(i)], xy[mod1(phys(i) + 1, m)]
+        sc = max(maximum(_ss_norm, l.moments; init = 0.0), 1.0)
+        @test maximum(_ss_norm(_ss_moment_at(cw[k], X) .- _ss_moment_at(l, X))
+                      for X in ((P[1] + α * (Q[1] - P[1]), P[2] + α * (Q[2] - P[2]))
+                                for α in ((j + 0.3819660112501051) / 100 for j in 0:99))) <= 1e-12 * sc
+    end
+end
+println("strip_split root moments, wild set, worst profile error / peak (case, axes, error):")
+foreach(r -> println("  ", r), _SS_MOM_ERR)
