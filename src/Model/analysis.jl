@@ -1,7 +1,5 @@
 include("analysis/analysis_log.jl")
-include("analysis/capabilities.jl")
 include("analysis/processing_pipeline.jl")
-include("analysis/dispatch.jl")
 include("analysis/linear_solve.jl")
 include("analysis/legacy_writer.jl")
 include("analysis/drift_participation.jl")

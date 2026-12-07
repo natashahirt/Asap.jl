@@ -134,8 +134,7 @@ solver builds:
   `eigvals(Symmetric(K), Symmetric(M))`, as `_modal_analysis_impl` does;
 - buckling: s = μ = 1/λ_b, the eigenvalues of K_ff⁻¹(−Kg_ff) (real parts), with model.S
   and `assemble_geometric_stiffness(m[, σ])`, as `_solve_buckling_eigen` does (it
-  inverts μ to report λ_b). For `:stability` the matrices come from a fresh solved
-  copy of the portal, since its P-Δ step mutates the model after the buckling solve.
+  inverts μ to report λ_b).
 The snapshot stops if a recorded eigenvalue is not in its spectrum (1e-6 relative):
 the spectrum must be the solver's own problem. With S = max\|spectrum\| (reference),
 the rule is \|Δsᵢ\| ≤ rtol·S, carried to the recorded quantity to first order (exact
@@ -275,12 +274,7 @@ not a false alarm.
 **Assumptions the eigen records rest on.** `rec_modal!` and `rec_buckling!` rebuild the
 solver's matrices by calling `assemble_mass_matrix!` and
 `assemble_geometric_stiffness` themselves, so they depend on those signatures (a
-change there stops the snapshot with an error; it does not pass silently). The
-`portal/stability_buckling` spectrum and system come from a stand-in: a fresh, solved
-`portal_model()`, assumed to be the state `:stability` runs its buckling solve on
-(before its P-Δ step mutates the model). The 1e-6 spectrum check verifies the
-stand-in's eigenvalues match the recorded load factors, not that the matrices are
-the same ones.
+change there stops the snapshot with an error; it does not pass silently).
 
 **Guards.** A pattern's segments are literal keys or `*` (one segment); the last is a
 literal leaf name or names joined by `|` (one rule per name). Each rule governs only
@@ -378,8 +372,8 @@ Asap: the default must stay 9.80665 m/s² exactly or the snapshot shows it.
 - `portal`: two-storey 3D frame (fixed and pinned bases, a brace, a released beam).
   Static, geometric stiffness (assembled, element, local), modal for every mass type
   plus `local_mass`/`global_mass`/`natural_frequencies`/`mode_shapes`/`modal!`/`modal`,
-  buckling (`solve!(m, :buckling)`, `critical_load_factor`, `is_stable`), P-Δ
-  (`solve_pdelta!` result fields and final state, `solve!(m, :pdelta)`, `:stability`).
+  buckling (`solve_buckling!`, `critical_load_factor`, `is_stable`), P-Δ
+  (`solve_pdelta!` result fields and final state).
   `norot`: the same frame with every rotation restrained.
 - `springs`: the portal on grounded springs (every `Spring` constructor, `add_springs!`):
   static, modal, buckling.

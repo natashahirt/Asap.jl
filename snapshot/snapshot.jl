@@ -484,7 +484,7 @@ function rec_modal_types!(d, m, n; types = MASS_TYPES)
     for (name, t) in types
         md = sub!(sub!(d, "modal"), name)
         md["M"] = _mat(assemble_mass_matrix(m; type = t))
-        rec_modal!(md, solve!(m, :modal; n = n, mass_type = t), m)
+        rec_modal!(md, modal!(m; n = n, mass_type = t), m)
     end
     return d
 end
@@ -562,7 +562,7 @@ function snap_portal!(R)
     rec_modal_types!(sub!(d, "norot"), mr, 6)
     rec_modal!(sub!(d, "modal_bang"), modal!(m; n = 5), m)
     rec_modal!(sub!(d, "modal_nonmut"), modal(m; n = 5, mass_type = MASS_LUMPED), m)
-    b = solve!(m, :buckling; n = 6)
+    b = solve_buckling!(m; n = 6)
     rec_buckling!(sub!(d, "buckling"), b, m)
     d["critical_load_factor"] = _f(critical_load_factor(m))
     d["is_stable"] = is_stable(m)
@@ -572,16 +572,6 @@ function snap_portal!(R)
     r = solve_pdelta!(mp; max_iter = 20, tol = 1e-10)
     harvest!(d, "pdelta_result", r)
     rec_model!(sub!(d, "pdelta"), mp)
-    mp2, _ = portal_model()
-    harvest!(d, "pdelta_dispatch_result", solve!(mp2, :pdelta; max_iter = 3, tol = 1e-3))
-    rec_model!(sub!(d, "pdelta_dispatch"), mp2; elements = false)
-    mp3, _ = portal_model()
-    st = solve!(mp3, :stability)
-    harvest!(d, "stability_pdelta", st.pdelta)
-    # :stability runs buckling on the model before its P-Δ step mutates it, so its
-    # spectrum is taken from a fresh, solved copy (the state that buckling saw).
-    ms, _ = portal_model(); solve!(ms)
-    rec_buckling!(sub!(d, "stability_buckling"), st.buckling, ms)
     return d
 end
 
@@ -599,8 +589,8 @@ function snap_springs!(R)
         d["translational_$i"] = _f(translational_stiffness(s))
         d["rotational_$i"] = _f(rotational_stiffness(s))
     end
-    rec_modal!(sub!(d, "modal"), solve!(m, :modal; n = 6, mass_type = MASS_LUMPED), m)
-    rec_buckling!(sub!(d, "buckling"), solve!(m, :buckling; n = 4), m)
+    rec_modal!(sub!(d, "modal"), modal!(m; n = 6, mass_type = MASS_LUMPED), m)
+    rec_buckling!(sub!(d, "buckling"), solve_buckling!(m; n = 4), m)
     return d
 end
 
@@ -614,7 +604,7 @@ function snap_truss!(R)
         d["local_mass_$name"] = _f(local_mass(m.elements[1]; type = t))
         d["global_mass_$name"] = _f(global_mass(m.elements[1]; type = t))
     end
-    rec_buckling!(sub!(d, "buckling"), solve!(m, :buckling; n = 4), m)
+    rec_buckling!(sub!(d, "buckling"), solve_buckling!(m; n = 4), m)
     d["solve_case"] = _f(solve(m, [NodeForce(m.nodes[5], [0.0, 0.0, -1.0]u"kN")]))
     return d
 end
@@ -730,7 +720,7 @@ function snap_mixed!(R)
     harvest!(d, "Displacements", Displacements(m))
     rec_modal_types!(d, m, 6; types = SHELL_MASS_TYPES)
     d["Kg"] = _mat(assemble_geometric_stiffness(m))
-    rec_buckling!(sub!(d, "buckling"), solve!(m, :buckling; n = 4), m)
+    rec_buckling!(sub!(d, "buckling"), solve_buckling!(m; n = 4), m)
     mp, _ = mixed_model()
     harvest!(d, "pdelta_result", solve_pdelta!(mp; max_iter = 15, tol = 1e-10))
     rec_model!(sub!(d, "pdelta"), mp)
@@ -1250,8 +1240,8 @@ function snap_degenerate!(R)
     els = [Element(nodes[i], nodes[i + 1], sq) for i in 1:3]
     m = Model(nodes, els, Asap.AbstractLoad[NodeForce(nodes[4], [0.0, 0.0, -1.0e5]u"N")])
     solve!(m)
-    rec_modal!(sub!(d, "modal"), solve!(m, :modal; n = 4, mass_type = MASS_CONSISTENT), m)
-    rec_buckling!(sub!(d, "buckling"), solve!(m, :buckling; n = 4), m)
+    rec_modal!(sub!(d, "modal"), modal!(m; n = 4, mass_type = MASS_CONSISTENT), m)
+    rec_buckling!(sub!(d, "buckling"), solve_buckling!(m; n = 4), m)
     return d
 end
 

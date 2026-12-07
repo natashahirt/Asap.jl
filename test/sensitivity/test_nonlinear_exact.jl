@@ -300,17 +300,6 @@ end
         @test res.converged
         @test isnan(res.amplification)
     end
-
-    @testset "composites :stability and :all run P-Δ and buckling" begin
-        model, _ = _nx_column(8, L, :free; P = 0.5P_e, H)
-        st = solve!(model, :stability)
-        @test abs(st.pdelta.amplification / (δ_exact(0.5P_e) / δ0) - 1) < 1e-5
-        @test abs(st.buckling.load_factors[1] - 2.0) < 1e-4   # P = 0.5 P_e
-        model, _ = _nx_column(8, L, :free; P = 0.5P_e, H)
-        al = solve!(model, :all)
-        @test Set(keys(al)) == Set((:modal, :buckling, :pdelta))
-        @test abs(al.pdelta.amplification / (δ_exact(0.5P_e) / δ0) - 1) < 1e-5
-    end
 end
 
 # -----------------------------------------------------------------------------

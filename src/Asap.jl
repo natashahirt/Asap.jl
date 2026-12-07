@@ -238,9 +238,6 @@ export StiffnessFactor, factor_stiffness, refactor!
 export load_matrix, full_displacements
 export drift_participation, DriftParticipation, BatchedDriftParticipation
 export linear_response
-export ANALYSIS_TYPES
-export available_analyses
-export supports_analysis
 export assemble_stiffness
 export assemble_stiffness!
 export populate_globalID!
@@ -252,11 +249,10 @@ export displacement_adjoint
 export condense_floor_tangent
 
 # DYNAMICS - Modal analysis (requires Model to be defined)
-# Primary API: solve!(model, :modal)
 include("Dynamics/modal.jl")
 export ModalResult
 export modal_analysis
-export modal!                 # or solve!(model, :modal)
+export modal!
 export modal
 export natural_frequencies
 export mode_shapes
@@ -265,7 +261,6 @@ export assemble_mass_matrix!
 export print_modal_summary
 
 # SECOND-ORDER ANALYSIS - P-delta, buckling
-# Primary API: solve!(model, :buckling), solve!(model, :pdelta), etc.
 include("Nonlinear/_nonlinear.jl")
 # Result types
 export BucklingResult
@@ -274,9 +269,8 @@ export PDeltaResult
 export local_geometric_stiffness
 export geometric_stiffness
 export assemble_geometric_stiffness
-# Direct solver access (also available via solve!(model, :symbol))
-export solve_buckling!        # or solve!(model, :buckling)
-export solve_pdelta!          # or solve!(model, :pdelta)
+export solve_buckling!
+export solve_pdelta!
 # Convenience functions
 export critical_load_factor
 export is_stable
