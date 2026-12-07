@@ -148,6 +148,20 @@ let
     SUITE["floor"] = BenchmarkGroup()
     SUITE["floor"]["condense_floor"] = @benchmarkable condense_floor($shells, $retained)
 
+    # ---- strip_split, one axis (A-47 3b-1): a 6 × 8 m bay and a concave 10-gon ------
+    bsec = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-4u"m^4", 5e-5u"m^4", 2e-5u"m^4")
+    function cell(xy)
+        ns = [Node([x * u"m", y * u"m", 3.0u"m"], :free) for (x, y) in xy]
+        return [Element(ns[i], ns[mod1(i + 1, length(ns))], bsec) for i in eachindex(ns)]
+    end
+    SUITE["tributary"] = BenchmarkGroup()
+    for (key, xy) in ("strip_split(6x8)" => [(0.0, 0.0), (6.0, 0.0), (6.0, 8.0), (0.0, 8.0)],
+                      "strip_split(10-gon)" => [(0.0, 0.0), (6.0, 0.0), (6.0, 2.0), (4.0, 2.5), (6.5, 5.0),
+                                                (3.0, 7.0), (2.5, 4.0), (1.0, 6.0), (-1.0, 3.0), (1.5, 2.0)])
+        SUITE["tributary"][key] = @benchmarkable strip_split($xy, $(cell(xy)), (1.0, 0.0),
+                                                             $(fill(:continuous, length(xy))), 4.0e3)
+    end
+
     # ---- implicit derivatives on the solved frame --------------------------------
     rng = Xoshiro(RNG_SEED)
     els = fm.frame_elements
