@@ -393,12 +393,13 @@ function solve_condensed(cond::RigidLinkCondensation, model::Model,
     factA = factorize(Symmetric(cond.S_MM + KgMM))
     fII = cond.fact_II
 
-    Gt = transpose(cond.G)
     K_IM = transpose(cond.K_MI)
     results = Vector{Vector{Float64}}(undef, ncases)
+    p = Vector{Float64}(undef, cond.nDOFs)
+    pf = Vector{Float64}(undef, cond.nDOFs)
+    buf = Vector{Float64}(undef, 12)
     for j in 1:ncases
-        Fj = create_F(model, cases[j])
-        Fr = (Gt * Fj)[cond.retained_free]
+        Fr = _basis_rhs!(p, pf, cases[j], buf, cond.G)[cond.retained_free]   # Gᵀ(P − Pf) of case j
         f_M = Fr[cond.mpos]
         f_I = Fr[cond.ipos]
 

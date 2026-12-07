@@ -59,33 +59,6 @@ function reactions!(model::Union{FrameModel, Model}; G = nothing, geometric_stif
 end
 
 """
-    reactions(model, u, F; links = nothing, geometric_stiffness = nothing) -> Vector{Float64}
-
-Support reactions (N, N·m) for a displacement `u` and load vector `F = P − Pf`
-(`create_F`) that are not the model's own, e.g. one column of the multi-case
-`solve(model, cases, links)`: `(Gᵀ ((S + K_G) u − F))[d]` at every restrained DOF,
-zero elsewhere. `links` are the rigid links `u` was solved with; `geometric_stiffness`
-the `K_G` it was solved with. Writes nothing on the model. Same rows as
-[`reactions!`](@ref).
-"""
-function reactions(model::Union{FrameModel, Model}, u::AbstractVector{<:Real},
-                   F::AbstractVector{<:Real};
-                   links::Union{Nothing, AbstractVector} = nothing,
-                   geometric_stiffness = nothing)
-    model.processed || throw(ArgumentError(
-        "reactions: the model is not processed; its stiffness S is not assembled."))
-    n = model.nDOFs
-    (length(u) == n && length(F) == n) || throw(DimensionMismatch(
-        "reactions: u has $(length(u)) and F has $(length(F)) entries; the model has $n DOFs."))
-    r = model.S * u
-    geometric_stiffness === nothing || mul!(r, geometric_stiffness, u, 1.0, 1.0)
-    r .-= F
-    G = (links === nothing || isempty(links)) ? nothing :
-        first(_build_rigidlink_reduction(model, links))
-    return _restrained_rows!(zeros(n), model, r, G)
-end
-
-"""
     reactions!(model::Union{ShellModel, TrussModel})
 
 Support reactions `(S u − P)[d]` at every restrained DOF `d` (`_restrained_rows!` with

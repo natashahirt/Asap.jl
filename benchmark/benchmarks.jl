@@ -104,6 +104,23 @@ let
     ff = factor_stiffness(fm)
     g["factorize!"] = @benchmarkable Asap._refactor!($ff, $fm, nothing, false)
     g["backsub"] = @benchmarkable f.factor \ $F setup = (f = factor_stiffness($fm))
+    # A-8 piece 3: the recovery map on the model's loads, the start forces of every element
+    # and every reaction (24102 rows): build R and C, then D = R·U + C. The factor is
+    # built in `setup`, since other entries re-process `fm`.
+    rows = RecoveryRow[]
+    for t in eachindex(fm.frame_elements), q in (:P, :Vy, :Vz, :T, :My, :Mz)
+        push!(rows, RecoveryRow(q, t, 0, 0.0))
+    end
+    for (i, n) in enumerate(fm.nodes), d in 1:6
+        n.dof[d] || push!(rows, RecoveryRow(:reaction, i, d, 0.0))
+    end
+    rmD = zeros(length(rows), 1)
+    g["recovery_map"] = @benchmarkable(recovery_map($fm, f, $rows, [$fm.loads]),
+                                       setup = (f = factor_stiffness($fm)))
+    g["demands!"] = @benchmarkable(demands!($rmD, m, f, U),
+                                   setup = (f = factor_stiffness($fm);
+                                            m = recovery_map($fm, f, $rows, [$fm.loads]);
+                                            U = solve(f, load_matrix($fm, f, [$fm.loads]))))
 
     # ---- element kernels --------------------------------------------------------
     k = SUITE["kernels"] = BenchmarkGroup()

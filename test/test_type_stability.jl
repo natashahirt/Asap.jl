@@ -79,10 +79,10 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
     "linear_response(f)"             => (1, 0, "The record-check barrier `_frame_record_mismatch`, " *
         "once per call (src/Model/analysis/linear_solve.jl)."),
     "solve_condensed"                => (3, 0, "The record-check barrier `_frame_record_mismatch` " *
-        "on the internal factor, once per call; and `create_F` " *
-        "(src/Model/preprocessing/load_vector_creation.jl), one `populate_load!` dispatch per " *
-        "load over the abstract load vector (by design, as `populate_loads!`; `create_F` is " *
-        "deleted in A-8 piece 3)."),
+        "on the internal factor, once per call; and the case right-hand side `_basis_rhs!` " *
+        "(src/Model/analysis/linear_solve.jl), one " *
+        "`populate_load!` dispatch per load over the abstract load vector (by design, as " *
+        "`populate_loads!`)."),
     # A-8 piece 1b: the pure path. A basis column is a vector of abstract loads, so the
     # basis check and the load kernel are dispatched once per load (by design, as in
     # `populate_loads!`; src/Model/analysis/linear_solve.jl, `load_matrix`).
@@ -91,6 +91,17 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "(src/Model/analysis/linear_solve.jl, `load_matrix`/`_assemble_basis_column!`); and " *
         "the frame-record check barrier `_frame_record_mismatch` of the use-time check " *
         "(A-8 piece 1b fix 5, user decision 5 Dec 2026), once per call."),
+    # A-8 piece 3: the recovery map. Rows reach the frame elements of a `Model` through
+    # its abstract element vector, and basis columns are vectors of abstract loads.
+    "recovery_map(Model)"            => (12, 0, "Once per call: the record-check barrier " *
+        "`_frame_record_mismatch` (src/Model/analysis/linear_solve.jl) and the `_exclude_shells` " *
+        "barrier (`_factored_S`, reaction rows). Once per basis load, as load_matrix: " *
+        "`_check_basis_load`, the two `populate_load!` dispatches of `_basis_rhs!` (reaction " *
+        "rows) and the two `load.element.elementID` reads that group member loads by element " *
+        "(`_load_terms!`). Once per member row: indexing `Model.frame_elements::" *
+        "Vector{<:FrameElement}` (src/Model/model/mixed_model.jl:27) in `_check_row`, before " *
+        "`_member_coefficients!` and before `_member_row` in `_load_terms!` (3), and those two " *
+        "function barriers (2); all in src/Analysis/recovery_map.jl."),
     # A-14: eigenvalue and P-Δ sensitivities. Shared with displacement_tangent: the seed
     # context over the abstract element vector (`_sens_elements`, `_SensContext`,
     # src/Model/analysis/sensitivity.jl:220-225,602; 5 findings), once per call. Every other
@@ -189,6 +200,8 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
     "load_matrix(Model)"          => (load_matrix, (Model, StiffnessFactor, Vector{Vector{Asap.AbstractLoad}})),
     "solve(StiffnessFactor)"      => (solve, (StiffnessFactor, Matrix{Float64})),
     "full_displacements"          => (full_displacements, (StiffnessFactor, Matrix{Float64})),
+    "recovery_map(Model)"         => (recovery_map, (Model, StiffnessFactor, Vector{RecoveryRow}, Vector{Vector{Asap.AbstractLoad}})),
+    "demands!"                    => (demands!, (Matrix{Float64}, RecoveryMap, StiffnessFactor, Matrix{Float64})),
     "condense_floor"              => (condense_floor, (Vector{ShellTri3}, Vector{Node})),
     "displacement_tangent"        => (displacement_tangent, (Model, StiffnessFactor, Vector{Float64}, Vector{ParameterSeed})),
     "displacement_adjoint"        => (displacement_adjoint, (Model, StiffnessFactor, Vector{Float64}, Vector{Float64}, Vector{ParameterSeed})),

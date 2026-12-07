@@ -50,11 +50,13 @@ _mom(p, f, o) = cross(collect(p .- o), collect(f))
 
         assert_equilibrium(model)   # Σ reactions + Σ loads = 0 from the load definitions (A-11)
 
-        # The non-mutating form gives the same rows for an outside displacement.
-        R = Asap.reactions(model, model.u, Asap.create_F(model, model.loads); links = links)
-        @test isapprox(R, model.reactions; rtol = 1e-12, atol = 1e-9)
-        @test_throws DimensionMismatch Asap.reactions(model, model.u[1:end-1],
-                                                      Asap.create_F(model, model.loads); links = links)
+        # The reaction rows of the recovery map (A-8 piece 3) give the same rows.
+        f = factor_stiffness(model; links = links)
+        rm = recovery_map(model, f, [RecoveryRow(:reaction, base.nodeID, k, 0.0) for k in 1:6],
+                          [model.loads])
+        D = demands!(zeros(6, 1), rm, f, solve(f, load_matrix(model, f, [model.loads])))
+        @test isapprox(D[:, 1], model.reactions[base.globalID]; rtol = 1e-12, atol = 1e-9)
+        @test_throws DimensionMismatch demands!(zeros(6, 1), rm, f, zeros(length(f.dofs) - 1, 1))
     end
 
     # -------------------------------------------------------------------------

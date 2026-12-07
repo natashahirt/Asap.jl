@@ -161,30 +161,37 @@ function load_matrix(model::AbstractModel, f::StiffnessFactor,
     _check_no_hold(f, "load_matrix")
     _check_factor_use(f, model, "load_matrix")
     for (j, loads) in enumerate(basis), load in loads
-        _check_basis_load(model, load, j)
+        _check_basis_load(model, load, j, "load_matrix")
     end
     dofs = f.dofs
-    G = f.G
     F = Matrix{Float64}(undef, length(dofs), length(basis))
     p = Vector{Float64}(undef, model.nDOFs)
     pf = Vector{Float64}(undef, model.nDOFs)
     buf = Vector{Float64}(undef, 12)            # member-load scratch, this call's own
     for (j, loads) in enumerate(basis)
-        fill!(p, 0.0)
-        fill!(pf, 0.0)
-        _assemble_basis_column!(p, pf, loads, buf)
-        if G === nothing
-            @inbounds for (k, d) in enumerate(dofs)
-                F[k, j] = p[d] - pf[d]
-            end
-        else
-            c = transpose(G) * (p .- pf)
-            @inbounds for (k, d) in enumerate(dofs)
-                F[k, j] = c[d]
-            end
+        c = _basis_rhs!(p, pf, loads, buf, f.G)
+        @inbounds for (k, d) in enumerate(dofs)
+            F[k, j] = c[d]
         end
     end
     return F
+end
+
+"""
+    _basis_rhs!(p, pf, loads, buf, G) -> Vector{Float64}
+
+The full-length right-hand side of one basis column: `p − pf` (written into `p`) from
+the load kernels in load order, or `Gᵀ (p − pf)` (a new vector) when `G` ties slaves.
+`load_matrix` restricts it to the solve DOFs; the reaction rows of `recovery_map` read
+it at the restrained DOFs; `solve_condensed` takes it with `G = nothing`.
+"""
+function _basis_rhs!(p::Vector{Float64}, pf::Vector{Float64}, loads::AbstractVector,
+                     buf::Vector{Float64}, G::Union{Nothing, SparseMatrixCSC{Float64, Int}})
+    fill!(p, 0.0)
+    fill!(pf, 0.0)
+    _assemble_basis_column!(p, pf, loads, buf)
+    p .-= pf
+    return G === nothing ? p : transpose(G) * p
 end
 
 # Function barrier: a basis column's element type is abstract.
@@ -201,40 +208,40 @@ function _assemble_basis_column!(p::Vector{Float64}, pf::Vector{Float64},
 end
 
 """
-    _check_basis_load(model, load, j)
+    _check_basis_load(model, load, j, who)
 
 A basis load must be of `model` (docs/solve_plan.md §2.2, S4): a node load's node is
 `model.nodes[nodeID]`, a member load's element is the model's frame element at its
 `elementID`, an `AreaLoad`'s shells are the model's shell elements; and an `AreaLoad` is
 distributed to nodes (S5: beam-distributed area loads need A-8 piece 3b). Throws
-`ArgumentError` naming the load and the basis column.
+`ArgumentError` naming the caller `who`, the load and the basis column.
 """
-function _check_basis_load(model::AbstractModel, load::NodeLoad, j::Int)
+function _check_basis_load(model::AbstractModel, load::NodeLoad, j::Int, who::String)
     _is_model_node(model, load.node) || throw(ArgumentError(
-        "load_matrix: basis column $j, $(nameof(typeof(load))) :$(load.id): its node is " *
+        "$who: basis column $j, $(nameof(typeof(load))) :$(load.id): its node is " *
         "not a node of this model."))
     return nothing
 end
-function _check_basis_load(model::AbstractModel, load::ElementLoad, j::Int)
+function _check_basis_load(model::AbstractModel, load::ElementLoad, j::Int, who::String)
     el = load.element
     _is_model_frame_element(model, el) || throw(ArgumentError(
-        "load_matrix: basis column $j, $(nameof(typeof(load))) :$(load.id): its element " *
+        "$who: basis column $j, $(nameof(typeof(load))) :$(load.id): its element " *
         "(id :$(el.id)) is not a frame element of this model."))
     return nothing
 end
-function _check_basis_load(model::AbstractModel, load::AreaLoad, j::Int)
+function _check_basis_load(model::AbstractModel, load::AreaLoad, j::Int, who::String)
     load.distribute_to === :nodes || throw(ArgumentError(
-        "load_matrix: basis column $j, AreaLoad :$(load.id) is distributed to beams; " *
+        "$who: basis column $j, AreaLoad :$(load.id) is distributed to beams; " *
         "beam-distributed area loads in a load basis are not supported yet (A-8 piece 3b)."))
     for sh in load.shells
         _is_model_shell(model, sh) || throw(ArgumentError(
-            "load_matrix: basis column $j, AreaLoad :$(load.id): shell (id :$(sh.id)) is " *
+            "$who: basis column $j, AreaLoad :$(load.id): shell (id :$(sh.id)) is " *
             "not a shell element of this model."))
     end
     return nothing
 end
-_check_basis_load(::AbstractModel, load::AbstractLoad, j::Int) = throw(ArgumentError(
-    "load_matrix: basis column $j: a $(nameof(typeof(load))) is not a supported load."))
+_check_basis_load(::AbstractModel, load::AbstractLoad, j::Int, who::String) = throw(ArgumentError(
+    "$who: basis column $j: a $(nameof(typeof(load))) is not a supported load."))
 
 function _is_model_node(model::AbstractModel, node)
     i = node.nodeID
