@@ -207,6 +207,12 @@
       "median_ns": 1.305e6,
       "memory_bytes": 530320.0,
       "recorded_from": "one quiet compare.jl run (A-47 3b-3, 7 Dec 2026); machine load ~7 during a 5-process merge gave ~2.5x inflated medians; re-record on a quiet machine"
+     },
+    "tributary/strip_split(L, free edge, two holes, two axes)": {
+      "allocs": 15292,
+      "median_ns": 2.44e6,
+      "memory_bytes": 826176.0,
+      "recorded_from": "median of three compare.jl runs at load 2-4 (A-47 3b-4, 7 Dec 2026; 2.440, 2.445, 2.421 ms); not a quiet machine, re-record on one"
     }
   },
   "machine": {
