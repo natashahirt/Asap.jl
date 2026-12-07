@@ -412,6 +412,75 @@ end
         @test D[7:12] ≈ (Sf * u .- p)[n1.globalID] rtol = 1e-12
     end
 
+    @testset "T2 slab on four beams: strip_split columns in the basis (A-47 3b-2)" begin
+        # A 6 × 8 m bay at z = 3 m: edge beams 1–4 on the outline's edges 1–4 (y = 0, x = 6,
+        # y = 8, x = 0), released in bending at both ends (:joist), on fixed-base columns
+        # 5–8 at the corners. Column 1: p₁ = 5 kPa, strips along x; column 2: p₂ = 3 kPa,
+        # strips along y; all edges :discontinuous. Model j holds column j as its loads.
+        # Hand values (one-way strips, each half to each end; simply supported beams,
+        # AISC Table 3-23 case 1): the beams along the strips get nothing; each receiving
+        # beam carries w = p·s/2 uniform (s the span between the two receiving beams), end
+        # shears wL/2, mid-span moment wL²/8, zero end moments. Column 1: beams 2, 4
+        # (L = 8 m, s = 6 m), w = 3p₁, V = 12p₁, M = 24p₁. Column 2: beams 1, 3 (L = 6 m,
+        # s = 8 m), w = 4p₂, V = 12p₂, M = 18p₂. Each corner takes one receiving beam end, so
+        # each base reaction is Fz = 12p = p·48/4 with no other component (the columns carry
+        # axial force only); Σ Fz = p·48 m².
+        xy = [(0.0, 0.0), (6.0, 0.0), (6.0, 8.0), (0.0, 8.0)]
+        ps = (5.0e3, 3.0e3); axes = ((1.0, 0.0), (0.0, 1.0))
+        function slab(j)
+            tops = [Node([x, y, 3.0], :free) for (x, y) in xy]
+            bases = [Node([x, y, 0.0], :fixed) for (x, y) in xy]
+            beams = [Element(tops[i], tops[mod1(i + 1, 4)], _RM_SEC; release = :joist) for i in 1:4]
+            els = Asap.FrameElement[beams; [Element(bases[i], tops[i], _RM_SEC) for i in 1:4]]
+            splits = [strip_split(xy, beams, axes[k], fill(:discontinuous, 4), ps[k]) for k in 1:2]
+            m = Model([tops; bases], els, AbstractLoad[splits[j].loads...])
+            solve!(m)
+            return m, [s.loads for s in splits]
+        end
+        Ls = (6.0, 8.0, 6.0, 8.0)                               # beam lengths
+        ws = ((0.0, 3ps[1], 0.0, 3ps[1]), (4ps[2], 0.0, 4ps[2], 0.0))  # hand w per column
+        for j in 1:2
+            m, basis = slab(j)
+            rows = _rm_rows(m)
+            f, rm, U, D, X = _rm_demands(m, rows; basis = basis)
+            row(q, t, k, ξ) = D[findfirst(r -> r.quantity === q && r.target == t && r.k == k &&
+                                                r.ξ == ξ, rows), j]
+            sc = 12.0 * ps[j]                                   # the receiving beams' end shear
+            # (c) hand values on the four beams.
+            for b in 1:4
+                L, w = Ls[b], ws[j][b]
+                @test isapprox(abs(row(:Vy, b, 0, 0.0)), w * L / 2; rtol = 1e-12, atol = 1e-12sc)
+                @test isapprox(abs(row(:Vy, b, 0, 1.0)), w * L / 2; rtol = 1e-12, atol = 1e-12sc)
+                @test isapprox(abs(row(:My, b, 0, 0.5)), w * L^2 / 8; rtol = 1e-12, atol = 1e-12sc)
+                for ξ in (0.0, 1.0)
+                    @test abs(row(:My, b, 0, ξ)) <= 1e-12 * sc
+                end
+                for q in (:Vz, :Mz, :T), ξ in (0.0, 0.5, 1.0)
+                    @test abs(row(q, b, 0, ξ)) <= 1e-12 * sc
+                end
+            end
+            # (c) base reactions: Fz = 12p at each corner, nothing else; (b) Σ Fz = p·48 m².
+            Fz = [row(:reaction, 4 + i, 3, 0.0) for i in 1:4]
+            @test all(isapprox.(Fz, sc; rtol = 1e-12))
+            @test isapprox(sum(Fz), ps[j] * 48.0; rtol = 1e-12)
+            for i in 1:4, k in (1, 2, 4, 5, 6)
+                @test abs(row(:reaction, 4 + i, k, 0.0)) <= 1e-12 * sc
+            end
+            # (d) the model path (TributaryLoads as model loads, solve!): displacements,
+            # reactions and every row from the kernels on its u, to the snapshot primary rule.
+            @test X[:, j] ≈ m.u rtol = 1e-12
+            ri = findall(r -> r.quantity === :reaction, rows)
+            fixed = [m.nodes[r.target].globalID[r.k] for r in rows[ri]]
+            @test maximum(abs.(D[ri, j] .- m.reactions[fixed])) <= 1e-12 * maximum(abs, m.reactions)
+            err, _ = _rm_err(rows, D[:, j], _rm_reference(m, rows, m.u, m.loads, nothing))
+            @test err <= 1.0
+            # (a) equilibrium (A-11) with the reactions and displacements from column j.
+            m.reactions[fixed] = D[ri, j]
+            m.u = X[:, j]
+            @test (check_equilibrium(m); true)
+        end
+    end
+
     @testset "T3 superposition and combination" begin
         m = _rm_frame(:freefixed, :line)
         beam = m.frame_elements[3]; b, c = beam.nodeStart, beam.nodeEnd

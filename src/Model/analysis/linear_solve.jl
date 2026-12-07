@@ -154,7 +154,7 @@ Throws `ArgumentError` when `f` is not usable with `model` (another model, a sti
 DOF-set change since factoring, or a record mismatch: a moved node, an edited spring, a
 changed link; see `_check_factor_use`), and when a basis load is not of `model` (its
 node, element or shells are not the model's own) or is an `AreaLoad` distributed to
-beams (not supported before A-8 piece 3b).
+beams (S5: pass the beam loads of [`strip_split`](@ref), `split.loads`, instead).
 """
 function load_matrix(model::AbstractModel, f::StiffnessFactor,
                      basis::AbstractVector{<:AbstractVector{<:AbstractLoad}})
@@ -213,7 +213,7 @@ end
 A basis load must be of `model` (docs/solve_plan.md §2.2, S4): a node load's node is
 `model.nodes[nodeID]`, a member load's element is the model's frame element at its
 `elementID`, an `AreaLoad`'s shells are the model's shell elements; and an `AreaLoad` is
-distributed to nodes (S5: beam-distributed area loads need A-8 piece 3b). Throws
+distributed to nodes (S5: a basis takes beam loads as `strip_split`'s `split.loads`). Throws
 `ArgumentError` naming the caller `who`, the load and the basis column.
 """
 function _check_basis_load(model::AbstractModel, load::NodeLoad, j::Int, who::String)
@@ -232,7 +232,8 @@ end
 function _check_basis_load(model::AbstractModel, load::AreaLoad, j::Int, who::String)
     load.distribute_to === :nodes || throw(ArgumentError(
         "$who: basis column $j, AreaLoad :$(load.id) is distributed to beams; " *
-        "beam-distributed area loads in a load basis are not supported yet (A-8 piece 3b)."))
+        "a load basis does not take beam-distributed AreaLoads; pass the beam loads of " *
+        "strip_split (split.loads) instead."))
     for sh in load.shells
         _is_model_shell(model, sh) || throw(ArgumentError(
             "$who: basis column $j, AreaLoad :$(load.id): shell (id :$(sh.id)) is " *
