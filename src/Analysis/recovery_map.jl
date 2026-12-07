@@ -85,7 +85,7 @@ the factor solved. Writes nothing but its output.
 
 Throws `ArgumentError`, naming the row or load: `f` not usable with `model` (as
 `load_matrix`), a condensation's internal factor, a basis load not of `model` or an
-`AreaLoad` distributed to beams (A-8 piece 3b), an unknown quantity, a target, `k` or
+`AreaLoad` distributed to beams (pass `strip_split`'s `split.loads`), an unknown quantity, a target, `k` or
 `ξ` out of range, a reaction row on an unrestrained DOF, a member row on an element that
 is not an `Element` or has axial offsets, shell rows (A-8 piece 4), and reaction rows
 on a factor with a geometric stiffness (the factor does not hold `K_G`).
