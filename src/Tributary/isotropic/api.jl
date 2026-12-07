@@ -156,7 +156,8 @@ function _isotropic_ccw(
     # Step 3c: Validate DCEL
     # =========================================================================
     valid, errs = validate_dcel(dcel)
-    valid || @warn(join(errs, "\n"))
+    valid || error("two-way straight skeleton of a $m-vertex panel: the DCEL failed " *
+                   "validation ($(length(errs)) errors): " * join(errs, "; "))
     
     # =========================================================================
     # Step 4: Extract tributary polygons for simplified faces
