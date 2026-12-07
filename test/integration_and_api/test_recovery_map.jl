@@ -1,0 +1,453 @@
+using Asap, Test, LinearAlgebra, SparseArrays
+
+# A-8 piece 3: the recovery map D = R·U + C (docs/solve_plan.md §2.4; tests T2, T3, T4).
+# Plain SI throughout: m, N, Pa, N·m. Oracles:
+#   - T2 demand oracle: every row of R·U + C against the kernels themselves on the solved
+#     displacement (`_internal_forces!`, `_deflections!` rotated by the element axes, u,
+#     `(S·u − F)[d]`, `−k·u`), for every release type and every member-load type, with
+#     springs, a load at a support, an eccentric released member and a truss; tolerance
+#     the snapshot primary rule (snapshot/TOLERANCES): max|Δ| ≤ 1e-12·max|x| per quantity,
+#     or ≤ 16·eps·max over the element's forces (quantities that are zero to rounding);
+#   - equilibrium (A-11 `check_equilibrium`) with the reactions taken from the rows;
+#   - closed forms (AISC Steel Construction Manual, 15th ed., Table 3-23): fixed-fixed beam
+#     under UDL (case 15), propped cantilever under UDL (case 12), cantilever with an end
+#     point load (case 22), and the torsion cantilever (T = +M₀, Q15);
+#   - the A-40 fixture (supported rigid-link master), from hand statics;
+#   - T3 superposition: D of a weighted basis equals one solve under the combined loads;
+#   - T4 purity and concurrency: a digest of the model is unchanged by recovery_map and
+#     demands!; tasks give bitwise the serial result; column j of R·U + C does not depend
+#     on the number of basis columns.
+
+const _RM_SEC = Section(0.01, 200e9, 77e9, 1e-4, 2e-4, 1.5e-4, 7850.0)   # m², Pa, Pa, m⁴, m⁴, m⁴, kg/m³
+const _RM_EQ = Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1.5e-4)           # Ix = Iy: closed forms
+const _RM_RELEASES = (:fixedfixed, :freefixed, :fixedfree, :freefree, :joist)
+const _RM_LOADS = (:none, :line, :point, :gravity, :tributary)
+const _RM_XI = (0.0, 0.37, 0.5, 1.0)        # 0.37: the point load's position
+const _RM_MEASURED = Tuple{Symbol, Symbol, Float64, Float64}[]   # printed after the T2 sets
+
+"""Two fixed-base columns and an inclined, rolled beam (release `rel`, eccentricity
+`ecc`) between their tops; node forces and moments at both tops, a force on support `a`
+and a spring at `c`; one member load of kind `kind` on the beam."""
+function _rm_frame(rel, kind; ecc = nothing)
+    a = Node([0.0, 0.0, 0.0], :fixed)
+    b = Node([0.0, 0.0, 3.0], :free)
+    c = Node([4.0, 1.0, 3.5], :free)
+    d = Node([4.0, 1.0, 0.0], :fixed)
+    beam = Element(b, c, _RM_SEC; release = rel, eccentricity = ecc)
+    beam.Ψ = 0.4
+    els = Asap.FrameElement[Element(a, b, _RM_SEC), Element(d, c, _RM_SEC), beam]
+    loads = AbstractLoad[NodeForce(b, [2e3, -1e3, -3e3]), NodeForce(c, [-1e3, 2.5e3, 1e3]),
+                         NodeMoment(b, [800.0, -500.0, 300.0]), NodeMoment(c, [-400.0, 600.0, 200.0]),
+                         NodeForce(a, [150.0, -80.0, -900.0])]
+    kind === :line && push!(loads, LineLoad(beam, [300.0, -1200.0, -2000.0]))
+    kind === :point && push!(loads, PointLoad(beam, 0.37, [500.0, 1500.0, -2500.0]))
+    kind === :gravity && push!(loads, GravityLoad(beam, 9.81))
+    kind === :tributary && push!(loads, TributaryLoad(beam, [0.0, 0.3, 1.0], [0.5, 1.2, 0.8],
+                                                      2000.0, (0.2, 0.3, -1.0)))
+    m = Model([a, b, c, d], els, loads)
+    add_springs!(m, [Spring(c, [4e6, 3e6, 5e6, 1e5, 2e5, 3e5])])
+    solve!(m)
+    return m
+end
+
+"""Every row kind on a frame model: force and deflection rows on every frame element at
+`_RM_XI`, `:u` on every node, `:reaction` on every restrained DOF, `:spring_force` on every
+spring."""
+function _rm_rows(m)
+    rows = RecoveryRow[]
+    for t in eachindex(m isa TrussModel ? [] : Asap._frame_elements(m)), ξ in _RM_XI
+        for q in (:P, :Vy, :Vz, :T, :My, :Mz)
+            push!(rows, RecoveryRow(q, t, 0, ξ))
+        end
+        for k in 1:6
+            push!(rows, RecoveryRow(:deflection, t, k, ξ))
+        end
+    end
+    for (i, n) in enumerate(m.nodes), k in 1:length(n.globalID)
+        push!(rows, RecoveryRow(:u, i, k, 0.0))
+        n.dof[k] || push!(rows, RecoveryRow(:reaction, i, k, 0.0))
+    end
+    if m isa Union{FrameModel, Model}
+        for s in eachindex(m.springs), k in 1:6
+            push!(rows, RecoveryRow(:spring_force, s, k, 0.0))
+        end
+    end
+    return rows
+end
+
+"""The pure path on the model's own loads: factor, map, U, D and the full displacement."""
+function _rm_demands(m, rows; links = RigidLink[], basis = [m.loads])
+    f = factor_stiffness(m; links = links)
+    rm = recovery_map(m, f, rows, basis)
+    U = solve(f, load_matrix(m, f, basis))
+    D = demands!(zeros(length(rows), length(basis)), rm, f, U)
+    return f, rm, U, D, full_displacements(f, U)
+end
+
+"""Each row from the kernels themselves on the full displacement `u` and the loads
+`loads`, with `G` the factor's link map (`nothing` without ties)."""
+function _rm_reference(m, rows, u, loads, G)
+    els = m isa TrussModel ? [] : Asap._frame_elements(m)
+    by_el = isempty(els) ? [] : get_elemental_loads(loads, length(els))
+    p = zeros(m.nDOFs); pf = zeros(m.nDOFs)
+    for l in loads
+        l isa Asap.ElementLoad ? Asap.populate_load!(pf, l) : Asap.populate_load!(p, l)
+    end
+    r = m.S * u .- (p .- pf)
+    G === nothing || (r = transpose(G) * r)
+    ws = Asap._frame_scratch()
+    return map(rows) do row
+        q = row.quantity
+        q === :u && return u[m.nodes[row.target].globalID[row.k]]
+        q === :reaction && return r[m.nodes[row.target].globalID[row.k]]
+        if q === :spring_force
+            s = m.springs[row.target]
+            return -s.K[row.k, row.k] * u[s.globalID[row.k]]
+        end
+        el = els[row.target]
+        xs = [row.ξ * el.length]
+        u_e = u[el.globalID]
+        if q === :deflection
+            o = Asap._deflections!(Asap._deflections_out(1), el, u_e, by_el[row.target], xs, ws)
+            dx, dy, dz = o.Dx[1], o.Dy[1], o.Dz[1]
+            row.k > 3 && return (dx, dy, dz)[row.k - 3]
+            lx, ly, lz = el.LCS
+            return dx * lx[row.k] + dy * ly[row.k] + dz * lz[row.k]
+        end
+        o = Asap._internal_forces!(Asap._forces_out(1), el, u_e, by_el[row.target], xs, ws)
+        return getfield(o, q)[1]
+    end
+end
+
+"""Largest error of `D` against `ref` relative to the snapshot primary rule, grouped by
+(quantity, target, deflection k): max|Δ| / max(1e-12·max|ref| of the group, 16·eps·max|ref|
+over the target's force rows). Pass: ≤ 1. Also returns the largest max|Δ|/max|ref| over
+the groups that are not zero to rounding (above that floor), for the record."""
+function _rm_err(rows, D, ref)
+    groups = Dict{Tuple{Symbol, Int, Int}, Vector{Int}}()
+    for (i, r) in enumerate(rows)
+        push!(get!(groups, (r.quantity, r.target, r.quantity === :deflection ? 0 : r.k), Int[]), i)
+    end
+    forcescale = Dict{Int, Float64}()
+    for (i, r) in enumerate(rows)
+        r.quantity in (:P, :Vy, :Vz, :T, :My, :Mz) || continue
+        forcescale[r.target] = max(get(forcescale, r.target, 0.0), abs(ref[i]))
+    end
+    worst = 0.0; worst_rel = 0.0
+    for ((q, t, _), idx) in groups
+        Δ = maximum(abs.(D[idx] .- ref[idx]))
+        s = maximum(abs.(ref[idx]))
+        floor = q in (:P, :Vy, :Vz, :T, :My, :Mz) ? 16eps() * forcescale[t] : 16eps() * s
+        worst = max(worst, Δ / max(1e-12 * s, floor, floatmin()))
+        s > floor && (worst_rel = max(worst_rel, Δ / s))
+    end
+    return worst, worst_rel
+end
+
+"""A test-only digest of everything reachable from `x` (Float64 bits, integers, symbols,
+booleans), skipping the writer's factor slot (a CHOLMOD handle, not model data)."""
+function _rm_digest(x, h::UInt = UInt(0), seen = IdDict{Any, Nothing}())
+    x isa Float64 && return hash(reinterpret(UInt64, x), h)
+    (x isa Union{Integer, Symbol, Bool, Nothing, AbstractString}) && return hash(x, h)
+    (x isa Union{Ptr, Function, Module, Type, StiffnessFactor}) && return h
+    if !isimmutable(x)
+        haskey(seen, x) && return hash(objectid(x), h)
+        seen[x] = nothing
+    end
+    if x isa SparseMatrixCSC
+        return _rm_digest((x.m, x.n, x.colptr, x.rowval, x.nzval), h, seen)
+    elseif x isa Array
+        for i in eachindex(x)
+            h = isassigned(x, i) ? _rm_digest(x[i], h, seen) : hash(:undef, h)
+        end
+        return h
+    elseif x isa AbstractDict
+        for (k, v) in x
+            h = _rm_digest(v, _rm_digest(k, h, seen), seen)
+        end
+        return h
+    end
+    for i in 1:nfields(x)
+        h = isdefined(x, i) ? _rm_digest(getfield(x, i), h, seen) : hash(:undef, h)
+    end
+    return h
+end
+
+@testset "Recovery map (A-8 piece 3)" begin
+
+    @testset "T2 demand oracle: R·U + C equals the kernels ($rel, $kind)" for rel in _RM_RELEASES,
+            kind in _RM_LOADS
+        m = _rm_frame(rel, kind)
+        rows = _rm_rows(m)
+        f, rm, U, D, X = _rm_demands(m, rows)
+        ref = _rm_reference(m, rows, X[:, 1], m.loads, nothing)
+        err, rel_err = _rm_err(rows, D[:, 1], ref)
+        @test err <= 1.0
+        push!(_RM_MEASURED, (rel, kind, err, rel_err))
+        # Against the writer's state (its own solve, to T1's tolerance).
+        ri = findall(r -> r.quantity === :reaction, rows)
+        fixed = [m.nodes[r.target].globalID[r.k] for r in rows[ri]]
+        @test maximum(abs.(D[ri, 1] .- m.reactions[fixed])) <= 1e-12 * maximum(abs, m.reactions)
+        @test X[:, 1] ≈ m.u rtol = 1e-12
+        # C carries the member-load terms and the load at support a.
+        @test maximum(abs.(D .- rm.R * U)) > 1.0
+        # Equilibrium (A-11) with the reactions taken from the rows.
+        m.reactions[fixed] = D[ri, 1]
+        m.u = X[:, 1]
+        @test (check_equilibrium(m); true)
+    end
+
+    let w = argmax(x -> x[3], _RM_MEASURED), v = argmax(x -> x[4], _RM_MEASURED)
+        println("T2 demand oracle: worst error / tolerance $(w[3]) ($(w[1]), $(w[2])); worst " *
+                "max|Δ|/max|x| above the rounding floor $(v[4]) ($(v[1]), $(v[2]))")
+    end
+
+    @testset "eccentric released member: rows are member-end forces ($rel)" for rel in (:freefixed, :fixedfree)
+        m = _rm_frame(rel, :line; ecc = (0.0, 0.0, 0.2, -0.1))
+        rows = _rm_rows(m)
+        f, rm, U, D, X = _rm_demands(m, rows)
+        ref = _rm_reference(m, rows, X[:, 1], m.loads, nothing)
+        err, _ = _rm_err(rows, D[:, 1], ref)
+        @test err <= 1.0
+        # Member-end forces: forces − R·Q = Teᵀ·(f_m − q) is checked in piece 2; here the
+        # released member-end moments of the rows are zero.
+        beam = m.frame_elements[3]
+        Mrow(q, ξ) = D[findfirst(r -> r.quantity === q && r.target == 3 && r.ξ == ξ, rows), 1]
+        ξr = rel === :freefixed ? 0.0 : 1.0
+        sc = maximum(abs, beam.forces)
+        @test abs(Mrow(:My, ξr)) <= 1e-12 * sc
+        @test abs(Mrow(:Mz, ξr)) <= 1e-12 * sc
+    end
+
+    @testset "axial offsets throw, naming the element" begin
+        a = Node([0.0, 0.0, 0.0], :fixed); b = Node([3.0, 0.0, 0.0], :free)
+        el = Element(a, b, _RM_SEC; eccentricity = (0.1, 0.0, 0.0, 0.0))
+        m = Model([a, b], Asap.FrameElement[el], AbstractLoad[NodeForce(b, [0.0, 0.0, -1e3])])
+        process!(m)
+        f = factor_stiffness(m)
+        for q in (:My, :deflection)
+            err = try
+                recovery_map(m, f, [RecoveryRow(q, 1, q === :deflection ? 3 : 0, 0.5)], [m.loads]); nothing
+            catch e
+                e
+            end
+            @test err isa ArgumentError && occursin("axial offsets", err.msg)
+        end
+        @test recovery_map(m, f, [RecoveryRow(:u, 2, 3, 0.0)], [m.loads]) isa RecoveryMap
+    end
+
+    @testset "closed form: fixed-fixed beam under UDL (AISC Table 3-23, case 15)" begin
+        L = 6.0; w = 1.0e4                       # m, N/m downward
+        a = Node([0.0, 0.0, 0.0], :fixed); b = Node([L, 0.0, 0.0], :fixed)
+        el = Element(a, b, _RM_EQ)
+        m = Model([a, b], Asap.FrameElement[el], AbstractLoad[LineLoad(el, [0.0, 0.0, -w])])
+        process!(m)
+        rows = [RecoveryRow(:My, 1, 0, 0.0), RecoveryRow(:My, 1, 0, 0.5), RecoveryRow(:My, 1, 0, 1.0),
+                RecoveryRow(:Mz, 1, 0, 0.5), RecoveryRow(:reaction, 1, 3, 0.0), RecoveryRow(:reaction, 2, 3, 0.0)]
+        _, rm, U, DD, _ = _rm_demands(m, rows)
+        D = DD[:, 1]
+        @test abs(D[1]) ≈ w * L^2 / 12 rtol = 1e-12
+        @test abs(D[2]) ≈ w * L^2 / 24 rtol = 1e-12
+        @test abs(D[3]) ≈ w * L^2 / 12 rtol = 1e-12
+        @test sign(D[1]) == sign(D[3]) == -sign(D[2])
+        @test abs(D[4]) <= 1e-12 * w * L^2
+        @test D[5] ≈ w * L / 2 rtol = 1e-12
+        @test D[6] ≈ w * L / 2 rtol = 1e-12
+        @test maximum(abs.(D .- (rm.R * U)[:, 1])) > 1e3        # C: the fixed-end and span terms
+    end
+
+    @testset "closed form: propped cantilever under UDL (AISC Table 3-23, case 12)" begin
+        L = 5.0; w = 8.0e3
+        a = Node([0.0, 0.0, 0.0], :fixed)
+        b = Node([L, 0.0, 0.0], [false, false, false, false, true, true])   # pin: θy, θz free
+        el = Element(a, b, _RM_EQ)
+        m = Model([a, b], Asap.FrameElement[el], AbstractLoad[LineLoad(el, [0.0, 0.0, -w])])
+        process!(m)
+        rows = [RecoveryRow(:My, 1, 0, 0.0), RecoveryRow(:My, 1, 0, 1.0), RecoveryRow(:reaction, 1, 3, 0.0),
+                RecoveryRow(:reaction, 2, 3, 0.0), RecoveryRow(:Vy, 1, 0, 0.0)]
+        D = _rm_demands(m, rows)[4][:, 1]
+        @test abs(D[1]) ≈ w * L^2 / 8 rtol = 1e-12
+        @test abs(D[2]) <= 1e-12 * w * L^2
+        @test D[3] ≈ 5w * L / 8 rtol = 1e-12
+        @test D[4] ≈ 3w * L / 8 rtol = 1e-12
+        @test abs(D[5]) ≈ 5w * L / 8 rtol = 1e-12
+    end
+
+    @testset "closed form: cantilever with an end point load (AISC Table 3-23, case 22)" begin
+        L = 3.0; P = 5.0e3; E = _RM_EQ.E; I = _RM_EQ.Ix
+        a = Node([0.0, 0.0, 0.0], :fixed); b = Node([L, 0.0, 0.0], :free)
+        el = Element(a, b, _RM_EQ)
+        m = Model([a, b], Asap.FrameElement[el], AbstractLoad[NodeForce(b, [0.0, 0.0, -P])])
+        process!(m)
+        rows = [RecoveryRow(:My, 1, 0, 0.0), RecoveryRow(:deflection, 1, 3, 1.0),
+                RecoveryRow(:deflection, 1, 3, 0.5), RecoveryRow(:u, 2, 3, 0.0), RecoveryRow(:reaction, 1, 5, 0.0)]
+        D = _rm_demands(m, rows)[4][:, 1]
+        @test abs(D[1]) ≈ P * L rtol = 1e-12
+        @test D[2] ≈ -P * L^3 / (3E * I) rtol = 1e-12
+        @test D[3] ≈ -5P * L^3 / (48E * I) rtol = 1e-12       # P x²(3L − x)/(6EI) at x = L/2
+        @test D[4] ≈ D[2] rtol = 1e-14
+        @test abs(D[5]) ≈ P * L rtol = 1e-12
+    end
+
+    @testset "torsion: cantilever with a tip torque (Q15)" begin
+        M0 = 1234.5
+        a = Node([0.0, 0.0, 0.0], :fixed); b = Node([2.5, 0.0, 0.0], :free)
+        el = Element(a, b, _RM_SEC)
+        m = Model([a, b], Asap.FrameElement[el], AbstractLoad[NodeMoment(b, [M0, 0.0, 0.0])])
+        process!(m)
+        rows = [RecoveryRow(:T, 1, 0, ξ) for ξ in (0.0, 0.5, 1.0)]
+        push!(rows, RecoveryRow(:reaction, 1, 4, 0.0))
+        D = _rm_demands(m, rows)[4][:, 1]
+        @test D[1:3] ≈ fill(M0, 3) rtol = 1e-12
+        @test D[4] ≈ -M0 rtol = 1e-12
+    end
+
+    @testset "A-40: supported rigid-link master, slave carrying a member" begin
+        # Base (fixed) is the master of a link to W 0.5 m away; column W→T 3 m. Loads
+        # (1000, 0, −1000) N at T and (0, 0, −2000) N at the slave W. Hand statics about the
+        # base: R = (−1000, 0, 3000); M = −Σ r×F, r_T = (0.5, 0, 3): r×F = (0, 3500, 0);
+        # r_W = (0.5, 0, 0): r×F = (0, 1000, 0); M = (0, −4500, 0).
+        sec = Section(0.01, 200e9, 77e9, 1e-5, 1e-5, 2e-5)
+        base = Node([0.0, 0.0, 0.0], :fixed); W = Node([0.5, 0.0, 0.0], :free)
+        T = Node([0.5, 0.0, 3.0], :free)
+        col = Element(W, T, sec)
+        loads = AbstractLoad[NodeForce(T, [1000.0, 0.0, -1000.0]), NodeForce(W, [0.0, 0.0, -2000.0])]
+        m = FrameModel([base, W, T], [col], loads)
+        links = [RigidLink(base, W)]
+        solve!(m, links)
+        rows = _rm_rows(m)
+        f, rm, U, D, X = _rm_demands(m, rows; links = links)
+        @test f.G !== nothing
+        rD(i, k) = D[findfirst(r -> r.quantity === :reaction && r.target == i && r.k == k, rows), 1]
+        @test isapprox([rD(1, k) for k in 1:6], [-1000.0, 0.0, 3000.0, 0.0, -4500.0, 0.0];
+                       rtol = 1e-12, atol = 1e-9)
+        ref = _rm_reference(m, rows, X[:, 1], m.loads, f.G)
+        err, _ = _rm_err(rows, D[:, 1], ref)
+        @test err <= 1.0
+        @test X[:, 1] ≈ m.u rtol = 1e-12
+        # The column's base moment from statics: 1000 N over 3 m.
+        Mb = [D[findfirst(r -> r.quantity === q && r.ξ == 0.0, rows), 1] for q in (:My, :Mz)]
+        @test maximum(abs, Mb) ≈ 3000.0 rtol = 1e-12
+        @test minimum(abs, Mb) <= 1e-9
+        fixed = [base.globalID[k] for k in 1:6]
+        m.reactions[fixed] = [rD(1, k) for k in 1:6]
+        @test (check_equilibrium(m); true)
+    end
+
+    @testset "truss: :u and :reaction rows; member rows throw" begin
+        n1 = TrussNode([0.0, 0.0, 0.0], :pinned); n2 = TrussNode([4.0, 0.0, 0.0], :pinned)
+        n3 = TrussNode([2.0, 0.0, 3.0], :free); n3.dof[2] = false
+        sec = TrussSection(0.01, 200e9)
+        els = [TrussElement(n1, n3, sec), TrussElement(n2, n3, sec), TrussElement(n1, n2, sec)]
+        m = TrussModel([n1, n2, n3], els, [NodeForce(n3, [1e3, 0.0, -5e3])])
+        solve!(m)
+        rows = _rm_rows(m)
+        f, rm, U, D, X = _rm_demands(m, rows)
+        ref = _rm_reference(m, rows, X[:, 1], m.loads, nothing)
+        @test maximum(abs.(D[:, 1] .- ref)) <= 1e-12 * maximum(abs, ref)
+        ri = findall(r -> r.quantity === :reaction, rows)
+        @test D[ri, 1] ≈ m.reactions[[m.nodes[r.target].globalID[r.k] for r in rows[ri]]] rtol = 1e-12
+        @test_throws ArgumentError recovery_map(m, f, [RecoveryRow(:P, 1, 0, 0.0)], [m.loads])
+        @test_throws ArgumentError recovery_map(m, f, [RecoveryRow(:u, 3, 4, 0.0)], [m.loads])
+    end
+
+    @testset "exclude_shells: reaction rows on S without the shells" begin
+        # Three fixed-base columns meet at `top`; a shell joins `top` to two fixed nodes n4,
+        # n5 that no frame touches. Without the shells, n4's reaction is only the load on it.
+        n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([2.0, 0.0, 0.0], :fixed)
+        n3 = Node([0.0, 2.0, 0.0], :fixed); top = Node([0.0, 0.0, 3.0], :free)
+        n4 = Node([2.0, 0.0, 3.0], :fixed); n5 = Node([0.0, 2.0, 3.0], :fixed)
+        sh = ShellTri3((top, n4, n5), 0.2, 30e9, 0.2)
+        frames = Asap.FrameElement[Element(n1, top, _RM_SEC), Element(n2, top, _RM_SEC),
+                                   Element(n3, top, _RM_SEC)]
+        m = Model([n1, n2, n3, top, n4, n5], frames, [sh],
+                  AbstractLoad[NodeForce(top, [1e3, 2e3, -3e3]), NodeForce(n4, [0.0, 0.0, -50.0])])
+        process!(m)
+        f = factor_stiffness(m; exclude_shells = true)
+        rows = [[RecoveryRow(:reaction, 5, k, 0.0) for k in 1:6]; [RecoveryRow(:reaction, 1, k, 0.0) for k in 1:6]]
+        rm = recovery_map(m, f, rows, [m.loads])
+        U = solve(f, load_matrix(m, f, [m.loads]))
+        D = demands!(zeros(12, 1), rm, f, U)[:, 1]
+        u = full_displacements(f, U)[:, 1]
+        @test D[1:6] == [0.0, 0.0, 50.0, 0.0, 0.0, 0.0]
+        p = zeros(m.nDOFs)
+        foreach(l -> Asap.populate_load!(p, l), m.loads)
+        @test maximum(abs.((m.S * u .- p)[n4.globalID] .- D[1:6])) > 1.0   # the full S differs
+        Sf = m.S - Asap.assemble_stiffness(m.shell_elements, m.nDOFs)
+        @test D[7:12] ≈ (Sf * u .- p)[n1.globalID] rtol = 1e-12
+    end
+
+    @testset "T3 superposition and combination" begin
+        m = _rm_frame(:freefixed, :line)
+        beam = m.frame_elements[3]; b, c = beam.nodeStart, beam.nodeEnd
+        basis = [AbstractLoad[NodeForce(b, [2e3, -1e3, -3e3]), NodeForce(m.nodes[1], [0.0, 0.0, -500.0])],
+                 AbstractLoad[LineLoad(beam, [300.0, -1200.0, -2000.0]), PointLoad(beam, 0.37, [500.0, 1500.0, -2500.0])],
+                 AbstractLoad[GravityLoad(beam, 9.81), TributaryLoad(beam, [0.0, 0.3, 1.0], [0.5, 1.2, 0.8], 2000.0, (0.2, 0.3, -1.0))]]
+        wts = [1.2, 1.6, 0.9]
+        rows = _rm_rows(m)
+        D3 = _rm_demands(m, rows; basis = basis)[4]
+        scaled(l, s) = l isa NodeForce ? NodeForce(l.node, s .* l.value) :
+                       l isa LineLoad ? LineLoad(l.element, s .* l.value) :
+                       l isa PointLoad ? PointLoad(l.element, l.position, s .* l.value) :
+                       l isa GravityLoad ? GravityLoad(l.element, s * l.factor) :
+                       TributaryLoad(l.element, l.positions, l.widths, s * l.pressure, l.direction)
+        combined = AbstractLoad[scaled(l, wts[j]) for j in 1:3 for l in basis[j]]
+        D1 = _rm_demands(m, rows; basis = [combined])[4]
+        @test maximum(abs.(D3 * wts .- D1[:, 1])) <= 1e-12 * maximum(abs, D1)
+    end
+
+    @testset "T4 purity, concurrency and column independence" begin
+        m = _rm_frame(:joist, :point)
+        rows = _rm_rows(m)
+        basis = [m.loads, m.loads[1:2], m.loads[3:end]]
+        f = factor_stiffness(m)
+        U = solve(f, load_matrix(m, f, basis))
+        h0 = _rm_digest(m)
+        rm = recovery_map(m, f, rows, basis)
+        D = demands!(zeros(length(rows), 3), rm, f, U)
+        @test _rm_digest(m) == h0                       # nothing on the model written
+        # Tasks (more than threads): bitwise the serial results.
+        Us = [U .* (1 + 0.1k) for k in 0:15]
+        serial = [demands!(zeros(length(rows), 3), rm, f, Us[k]) for k in 1:16]
+        par = fetch.([Threads.@spawn demands!(zeros(length(rows), 3), rm, f, Us[k]) for k in 1:16])
+        @test all(par[k] == serial[k] for k in 1:16)
+        maps = fetch.([Threads.@spawn recovery_map(m, f, rows, basis) for _ in 1:8])
+        @test all(x.R == rm.R && x.C == rm.C for x in maps)
+        @test _rm_digest(m) == h0
+        # Column j does not depend on the number of basis columns.
+        rm1 = recovery_map(m, f, rows, basis[2:2])
+        D1 = demands!(zeros(length(rows), 1), rm1, f, U[:, 2:2])
+        @test D1[:, 1] == D[:, 2]
+    end
+
+    @testset "row and use checks" begin
+        m = _rm_frame(:fixedfixed, :line)
+        f = factor_stiffness(m)
+        bad = [RecoveryRow(:Q, 1, 0, 0.0), RecoveryRow(:u, 99, 1, 0.0), RecoveryRow(:u, 2, 7, 0.0),
+               RecoveryRow(:u, 2, 1, 0.5), RecoveryRow(:reaction, 2, 1, 0.0),
+               RecoveryRow(:spring_force, 2, 1, 0.0), RecoveryRow(:My, 4, 0, 0.5),
+               RecoveryRow(:My, 3, 1, 0.5), RecoveryRow(:My, 3, 0, 1.5), RecoveryRow(:deflection, 3, 0, 0.5),
+               RecoveryRow(:Mxx, 1, 0, 0.0)]
+        for row in bad
+            @test_throws ArgumentError recovery_map(m, f, [row], [m.loads])
+        end
+        # A basis load of another model (S4), named by recovery_map.
+        other = _rm_frame(:fixedfixed, :none)
+        err = try recovery_map(m, f, [RecoveryRow(:u, 2, 1, 0.0)], [other.loads]); nothing catch e; e end
+        @test err isa ArgumentError && startswith(err.msg, "recovery_map: basis column 1")
+        # A K_G factor: reaction rows refused (the factor does not hold K_G); others built.
+        fg = factor_stiffness(m; geometric_stiffness = spzeros(m.nDOFs, m.nDOFs))
+        @test_throws ArgumentError recovery_map(m, fg, [RecoveryRow(:reaction, 1, 3, 0.0)], [m.loads])
+        @test recovery_map(m, fg, [RecoveryRow(:Vy, 3, 0, 0.5)], [m.loads]) isa RecoveryMap
+        # Stale map or factor, sizes.
+        rm = recovery_map(m, f, [RecoveryRow(:u, 2, 1, 0.0)], [m.loads])
+        U = solve(f, load_matrix(m, f, [m.loads]))
+        @test_throws DimensionMismatch demands!(zeros(1, 2), rm, f, hcat(U, U))
+        @test_throws DimensionMismatch demands!(zeros(2, 1), rm, f, U)
+        update!(m)
+        @test_throws ArgumentError demands!(zeros(1, 1), rm, f, U)
+        @test_throws ArgumentError recovery_map(m, f, [RecoveryRow(:u, 2, 1, 0.0)], [m.loads])
+        refactor!(f, m)
+        @test_throws ArgumentError demands!(zeros(1, 1), rm, f, U)
+    end
+end

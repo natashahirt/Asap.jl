@@ -1,7 +1,6 @@
 include("preprocessing/dof_indexing.jl")
 include("preprocessing/element_processing.jl")
 include("preprocessing/load_assembly.jl")
-include("preprocessing/load_vector_creation.jl")
 include("preprocessing/scatter_map.jl")
 include("preprocessing/stiffness_assembly.jl")
 include("preprocessing/spring_assembly.jl")
