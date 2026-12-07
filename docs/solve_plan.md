@@ -727,79 +727,39 @@ Each must be able to fail; each piece shows its planted mutation failing.
 | 1d | P-Δ on the factor (P-Δ reactions including `Kg·u`: done by A-40, Register A-41(f)) | T2 P-Δ fixture, T6 (P-Δ named), T8 |
 | 2 | Kernels: one sampled-force (with torsion), deflection, shell, reactions kernel each, merging every copy in §1 (`unodal` takes `u_e`); explicit scratch; end-force kernel kept internal | T2-ends, T6, T7 |
 | 3 | `RecoveryMap` for `:u`, `:reaction`, `:spring_force`, force and deflection rows; `create_F` and `load_envelopes` deleted (A-19); legacy `create_F` callers moved | T2, T3, T4, T7, T8 |
-| 3b | Tributary split object; beam-distributed AreaLoads in a basis; re-entrant corner fold unchanged (A-42) (below) | below |
+| 3b | `strip_split` → `TributarySplit` from polygons (one axis, Grashof, openings, torsion); splits in the basis; AreaLoad cache and skeleton go with legacy (L-10, L-11) (below) | below |
 | 4 | ShellTri3 rows | T2 shells, T3 |
 | 5 | T4 in the A-12 CI job (with the BLAS leg); benchmark entries | T4, T8 |
 | 6 | `docs/plan_phase0_finish.md` §7 order updated (A-8/A-9 before A-10/A-13). Register: close A-8, A-9, A-19, A-38 (except direct field reads); L-3/L-7 updated (L-4 already states the approved scope); dR/dC tangent row; prescribed-displacement row (Q10); docstrings | critic |
 
-**3b: beam-distributed AreaLoads (Q12 decided), right after frame R.**
-- *What.* `TributarySplit`: the `TributaryLoad`s of one `AreaLoad`, built by
-  `tributary_split(load::AreaLoad, model) -> TributarySplit` from the current geometry
-  through the existing `_shell_to_tributary_loads` (`tributary_conversion.jl:195`),
-  with `_check_geometry` on its beams (which absorbs `_check_beams_processed`, `:214-228`, §2.3). Immutable; never written onto
-  the load or the model. It replaces the split cached on `AreaLoad` (`_tributary_loads`,
-  `_split_pos`, `_split_shells`, `_split_frames`, `_split_nodes`, `_split_dir`,
-  `_split_axis`, `_split_assembled`; `tributary_conversion.jl:174-208`).
-- *Pressure is fixed at build time* (second review, S4). Intensities are `widths .* pressure`
-  (`loads.jl:158-160`) and segments are skipped by an absolute `|w_a| + |w_b| < 1e-12`
-  test (`fixed_end_forces.jl:236`, `displacements.jl:176`), so building at unit pressure
-  and scaling is neither bitwise nor the same skip test. Building with the load's
-  pressure keeps today's arithmetic exactly, keeps the object immutable (no shared write,
-  so no race under A-17), and needs no kernel signature change. A pressure change means
-  a new split; `tributary_split(load, model; reuse = s)` reuses the geometric part
-  (positions, widths) of `s` when the geometry record matches, so only `widths .* p` is
-  recomputed. For A-17 bases built at unit pressure the skip test applies at that
-  pressure; this is stated in the A-17 tests.
-- *Where the model path gets its split.* Not by silently rebuilding from current
-  geometry after a move: that is the A-36 sheared-bay defect (assembled 48 kN vs rebuilt
-  44.2 kN). A split is a pure function of the load and the node positions, and every
-  model-path reader goes through the checked entry point (§2.3); with the record matching, a rebuild equals the assembled split (test: bitwise).
-  With it not matching, the reader throws, as `get_elemental_loads(model)` and
-  `ElementInternalForces` do today (`test_areaload_member_forces.jl:423-458`). The
-  geometric parts kept for speed (if 3b's speed measurement needs them) are held only in
-  the writer's state (L-4), next to the factor, keyed by its record (L-4's conditional cache); the existing
-  `model._elemental_loads` lazy cache moves under the writer (relabelled, §5.2).
-- *Readers of the deleted cache* (each moves in 3b): `_push_member_loads!` /
-  `get_elemental_loads` (`elemental_load_index.jl:25-41`; backs
-  `ElementInternalForces(el, model)`); `frame_loads_by_element` (`displacements.jl:630`;
-  backs `element_deflection_profiles`, `element_max_deflections`);
-  `sensitivity.jl:528-531` (rebuilds under the factor's record, which the sensitivities
-  now hold); the pressure-sync `setproperty!` (`loads.jl:287-294`, deleted: no cached
-  children); `release_copy.jl:73` (comment and rebind only; nothing to invalidate);
-  `populate_load!(model, ::AreaLoad)` (`load_assembly.jl:115-120`, builds a split at
-  assembly instead of writing child pressures).
-- *Speed.* `populate_loads!` runs on every `update!`, including `loads_only` in legacy
-  loops; rebuilding every split there is measured against the benchmark gate in 3b. If it
-  fails, the `reuse` path (geometric part from the writer state) is used; nothing else.
-- *Pieces.* 3b-1 type, builder and record check; 3b-2 model path and the readers above,
-  cache fields deleted; 3b-3 `load_matrix`/`recovery_map` accept a split in the basis in
-  place of the `AreaLoad`: F gets each triangular/trapezoidal `TributaryLoad`'s `Rᵀq`
-  (as `populate_load!(::Vector, ::ElementLoad)` does), C its fixed-end and span terms
-  through `accumulate_force!(::TributaryLoad)` (`load_contributions.jl:45`) and
-  `accumulatedisp!(::TributaryLoad)` (`displacements.jl:158`, 3-point Gauss).
-- *Re-entrant corners* (A-42, Q17 decided). 3b keeps today's behaviour unchanged and
-  documents it on `TributarySplit`: the part of a tributary region past its edge's end is
-  mirrored back onto the edge about that end (`_edge_slice_profile`,
-  `src/Tributary/utils.jl:301-337`), which keeps the force but not its moment. 3b's tests
-  assert total force = pressure × true area for a convex and an L-shaped bay; a
-  first-moment assertion is made only along the edge (the edge-frame coordinate) and only
-  for convex bays, where nothing folds.
-- *Tests.* The A-36 behaviour carries over; its assertions on cache identity do not, and
-  each is rewritten as a named change: `test_areaload_member_forces.jl:274, 279`
-  (`al._tributary_loads === cached` after `loads_only`/`values_only` updates → the
-  results are unchanged and the rebuilt split is bitwise equal to the assembled one),
-  `:272` (relies on pressure sync → pressure set, then `update!(; loads_only)`, reads the
-  new pressure at assembly; the equilibrium and midspan assertions `:275-277` stay),
-  `:407, 412-419` (identity after `geometry = true` with unchanged positions and after
-  full `update!` → bitwise equality of rebuilt splits). Kept as is: the stretched bay
-  8 → 12 m against a fresh build; the sheared parallelogram (`:423-458`) throws without
-  `update!` and is correct after it. New: T2 with a two-way slab on four beams against the
-  equilibrium oracle and against the model path's `Pf`; a split from another model or
-  with moved nodes throws.
-- *Mechanism count.* The cache on the load (with `_split_assembled` and the pressure
-  sync) is replaced by one immutable caller-held object; the split-holder row stays 1;
-  one hidden write and one `setproperty!` override removed.
-- S5's refusals apply only to pieces before 3b.
+**3b: tributary splits from polygons (replanned, user 7 Dec 2026; menegroth register A-47, L-11).**
+- *What.* One splitter, `strip_split(cell, edges, axes, edge_types)`, for every split the
+  engine uses: strips along the given axes, each strip's share weighted by 1/(c·L⁴) with L
+  its full beam-to-beam length and c from its end types (mid-span coefficients, classical
+  Grashof: 5/384 pinned–pinned, 1/185 fixed–pinned, 1/384 fixed–fixed, 1/8 cantilever),
+  each share going to the strip's nearer end. One axis is today's one-way midpoint split
+  (share 1); two axes is fixity-weighted Rankine–Grashof. Edge types: `:continuous`
+  (fixed), `:discontinuous` (pinned), `:free` (opening, no beam). A cantilever root is
+  fixed: on a discontinuous edge the beam receives the torque t = p·a²/2 (3b-5); on a
+  continuous edge the next panel holds it and the beam gets none. Output: an immutable
+  `TributarySplit` of `TributaryLoad`s built at the given pressure (keeps today's arithmetic
+  bitwise). Non-rectangular two-axis cells: closed-form strip loads on the band overlay of
+  both axes, fitted by a piecewise-linear profile to 1e-4 of the peak w; straight segments
+  only.
+- *Not the engine path (L-11).* The split cache on `AreaLoad` (`_tributary_loads`,
+  `_split_*`, `_split_assembled`), the pressure sync and the model-path readers stay as they
+  are for legacy and go with it; Q12's AreaLoad part is superseded. The straight skeleton,
+  DCEL and wavefronts go with legacy too (L-10).
+- *Pieces.* 3b-1 one-axis `strip_split` from polygon + edge beams + edge types (bitwise
+  against the one-way split; whether the A-42 fold is reachable on this path); 3b-2
+  `load_matrix`/`recovery_map` accept a `TributarySplit` in the basis (T2: slab on four
+  beams against the equilibrium oracle); 3b-3 two axes (coefficients cited from the corpus
+  first; rectangle equal to constant Grashof shares; 6×8 m all-pinned 76/24 by hand; Σ =
+  p·area; moment balance; convergence on skewed and L-shaped cells; mutation of the share);
+  3b-4 free edges, the wild-geometry set and an SVG runner; 3b-5 torsion (short proposal
+  first: a torque profile on `TributaryLoad`, end torques, internal torque, recovery C);
+  3b-6 report (12b), lean pass, register.
+- S5's refusals apply until 3b-2.
 
 A-17 (per-cell basis through `load_matrix`/`solve`) and A-18 follow.
 
