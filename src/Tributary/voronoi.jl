@@ -491,21 +491,6 @@ function _split_by_line(P::Vector{_Pt}, v::_Pt, u::_Pt, tol::Float64)
     return (L, Rt, tlo, thi)
 end
 
-"""
-Area centroid of a closed loop, either orientation. The signed fan from `P[1]` sums
-to the exact area and first moment of any simple polygon, convex or not; for a convex
-loop the centroid is strictly inside it. A zero-area loop gives non-finite values.
-"""
-function _poly_centroid(P::Vector{_Pt})
-    o = P[1]; A = 0.0; cx = 0.0; cy = 0.0
-    for k in 2:(length(P) - 1)
-        a = _vsub(P[k], o); b = _vsub(P[k + 1], o)
-        w = _vcross(a, b)
-        A += w; cx += w * (a[1] + b[1]); cy += w * (a[2] + b[2])
-    end
-    return (o[1] + cx / (3A), o[2] + cy / (3A))
-end
-
 """Distance from `x` to the closed convex loop `P` (0 inside)."""
 _dist_to_polygon(x::_Pt, P::Vector{_Pt}) = _point_in_polygon(x, P) ? 0.0 :
     minimum(k -> _point_segment_distance(x, P[k], P[mod1(k + 1, length(P))]), eachindex(P))
@@ -1150,14 +1135,6 @@ bounding-box size, which sets the round-off scale.
 """
 _coordinate_extent(sets...) =
     maximum(maximum(v -> max(abs(v[1]), abs(v[2])), pts) for pts in sets)
-
-"""Distance from `p` to the segment `a`–`b`."""
-function _point_segment_distance(p::NTuple{2,Float64}, a::NTuple{2,Float64}, b::NTuple{2,Float64})
-    ex, ey = b[1] - a[1], b[2] - a[2]
-    len2 = ex^2 + ey^2
-    t = len2 == 0 ? 0.0 : clamp(((p[1] - a[1]) * ex + (p[2] - a[2]) * ey) / len2, 0.0, 1.0)
-    return hypot(p[1] - (a[1] + t * ex), p[2] - (a[2] + t * ey))
-end
 
 """True when `p` is within `tol` of an edge of the closed loop `poly`."""
 function _on_polygon_boundary(p::NTuple{2,Float64}, poly::Vector{NTuple{2,Float64}}, tol::Float64)
