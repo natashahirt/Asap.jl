@@ -32,7 +32,6 @@ mutable struct FrameModel{E,L} <: ElementModel
     _elemental_loads::Union{Nothing, Vector{Vector{AbstractLoad}}}  # L-4 writer state: lazy per-element load index
     _scatter::Union{Nothing, _ScatterMap}  # Cached nzval positions for in-place S updates
     _stiffness_generation::Int  # Bumped by every write of S or of the DOF set (StiffnessFactor validity)
-    _parametric_source::Any      # Immutable source-topology references, realized before assembly
     springs::Vector{Spring}      # Model-owned grounded springs, reassembled after every process!
     _reactions_from::Symbol       # What wrote `reactions`: :linear, :pdelta or :none (`check_equilibrium`)
     
@@ -62,7 +61,6 @@ mutable struct FrameModel{E,L} <: ElementModel
             nothing,
             nothing,
             0,
-            nothing,
             Spring[],
             :none
         )

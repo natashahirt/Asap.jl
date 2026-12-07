@@ -112,6 +112,12 @@ Check if element has eccentric connections.
 """
 has_eccentricity(elem::Element) = any(e != 0.0 for e in elem.eccentricity)
 
+_release_symbol(::Element{FixedFixed}) = :fixedfixed
+_release_symbol(::Element{FixedFree}) = :fixedfree
+_release_symbol(::Element{FreeFixed}) = :freefixed
+_release_symbol(::Element{FreeFree}) = :freefree
+_release_symbol(::Element{Joist}) = :joist
+
 """
     TrussElement(nodeStart, nodeEnd, section, id=:element)
 

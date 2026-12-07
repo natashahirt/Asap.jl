@@ -1042,7 +1042,7 @@ function snap_tributary!(R)
 end
 
 """A-7 step-4 coverage: ShellPatch, mesh adapters (SimpleMesh, Triangulation),
-degenerate-shell collapse, parametric frame elements, AreaLoad polygon partition
+degenerate-shell collapse, AreaLoad polygon partition
 (interior beams, one-way axis, direction), non-SI shell and load inputs, and Meshes
 Points in feet through the Tributary entry points (recorded as the base computes them)."""
 function snap_step4!(R)
@@ -1091,29 +1091,6 @@ function snap_step4!(R)
     d["collapse_kept"] = along
     d["collapse_area"] = _f([e.area for e in shs])
     d["collapse_nodes"] = _f([n.position for e in shs for n in e.nodes])
-    # --- ParametricFrameElement and its processing (FrameModel and Model)
-    for kind in ("FrameModel", "Model")
-        nodes = [N(0.0, 0.0, 0.0, :fixed), N(10.0, 0.0, 0.0), N(0.0, 4.0, 0.0, :fixed), N(10.0, 4.0, 0.0)]
-        nodes[2].dof .= [true, false, false, true, true, true]
-        nodes[4].dof .= [false, true, false, true, true, true]
-        ha = Element(nodes[1], nodes[2], SEC, :host_a; eccentricity = (0.0, 0.0, 0.03, 0.04))   # m (loaded: no axial slots, A-41(d))
-        hb = Element(nodes[3], nodes[4], SECT, :host_b)
-        ha.Ψ = 0.17
-        br = ParametricFrameElement(ha, 0.25, hb, 0.75, SEC, :bridge; release = :fixedfree)
-        br.Ψ = 0.31
-        els = Asap.FrameElement[ha, hb, br]
-        loads = Asap.AbstractLoad[NodeForce(nodes[2], [1.0, 2.0, -3.0]u"kN"), LineLoad(ha, [0.0, -2.0, -1.0]u"kN/m"),
-                                  PointLoad(ha, 0.1, [0.0, -10.0, -5.0]u"kN"), PointLoad(ha, 0.25, [0.0, -20.0, 0.0]u"kN"),
-                                  NodeMoment(nodes[4], [0.0, 1.0, 0.0]u"kN*m"), LineLoad(br, [0.0, 0.0, -1.5]u"kN/m")]
-        # (GravityLoad is rejected by parametric processing at the base: ArgumentError.)
-        m = if kind == "FrameModel"
-            FrameModel(nodes, els, loads)
-        else
-            Model(nodes, els, ShellElement[ShellTri3((nodes[1], nodes[3], nodes[4]), 0.1u"m", 25.0u"GPa", 0.2)], loads)
-        end
-        solve!(m)
-        rec_model!(sub!(d, "parametric_$kind"), m)
-    end
     # --- AreaLoad polygon partition: interior beams, one-way axis, direction
     for (k, kw) in (("interior", :interior), ("oneway_x", :axis), ("direction", :direction))
         c = [N(0.0, 0.0, 3.0), N(3.0, 0.0, 3.0), N(6.0, 0.0, 3.0), N(6.0, 4.0, 3.0), N(3.0, 4.0, 3.0), N(0.0, 4.0, 3.0)]

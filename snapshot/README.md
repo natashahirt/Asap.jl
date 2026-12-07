@@ -359,8 +359,8 @@ with Unitful quantities, i.e. the methods `AsapUnitfulExt` must provide:
 Asap: the default must stay 9.80665 m/s² exactly or the snapshot shows it.
 
 - `frame`: the A-4 frame (all five release types, eccentric with transverse offsets
-  and member loads (no axial offsets: a member load on one throws, A-41(d); the
-  `parametric_*` host likewise), rolled Ψ, Timoshenko,
+  and member loads (no axial offsets: a member load on one throws, A-41(d)), rolled Ψ,
+  Timoshenko,
   members along and near global Y, near-vertical, feet and US-unit inputs; LineLoad,
   GravityLoad, PointLoad, TributaryLoad, NodeForce, NodeMoment). Model state (S, P,
   Pf, u, reactions, nodes, element K/Q/R/LCS/forces/length, `global_K`,
@@ -425,8 +425,7 @@ making the largest-magnitude entry of each column (first such index) positive.
 - `step4` (for A-7 step 4, shell meshing and `Tributary/` units): `ShellPatch` (Ngon
   in m and ft, Quantity method in m and ft) and a patched, solved mesh;
   `Shell(::SimpleMesh, …)` (default, index and `:none` supports, ft points);
-  `Shell(::DT.Triangulation, section[, supports])`; `collapse_degenerate_shells!`;
-  `ParametricFrameElement` processed in a `FrameModel` and a `Model`; `AreaLoad`
+  `Shell(::DT.Triangulation, section[, supports])`; `collapse_degenerate_shells!`; `AreaLoad`
   polygon partition (`interior_beams` two-way and one-way, `direction`) with its
   tributary loads. The two `interior_beams` cases currently record the UNSPLIT
   result: `_split_polygon_by_beams` returns the 6-vertex outline unsplit when the
@@ -490,8 +489,6 @@ harvested field by field, so a renamed field shows as MISSING.
 - `ShellInternalForces` for `CompositeShellTri3` (and so `geometric_stiffness(::CompositeShellTri3, model)`):
   reads `laminate.A`, `.B`, `.D`, `.h`, `.E_eq`, `.ν_eq`, which `Laminate` does not have.
 - `membrane_forces(::ShellTri3, u)`: no such method (only for CompositeShellTri3).
-- `GravityLoad` on a model with `ParametricFrameElement`s: parametric processing
-  rejects it (ArgumentError; only NodeForce, NodeMoment, LineLoad, PointLoad).
 - The unit vocabulary (`Units/units.jl`): A-7 moves it out of Asap; not an analysis.
   The snapshot uses only Unitful's own units (no `kip`, `ksi`, `psf`, …).
 

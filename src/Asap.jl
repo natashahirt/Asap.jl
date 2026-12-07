@@ -82,7 +82,6 @@ export planarize!
 export fixnode!
 
 include("Elements/elements.jl")
-include("Elements/parametricelements.jl")
 include("Elements/K.jl")
 include("Elements/R.jl")
 include("Elements/shell/shell.jl")       # Full shell elements (membrane + bending)
@@ -92,7 +91,6 @@ include("Elements/shell/meshing.jl")     # Shell meshing utilities
 include("Elements/spring.jl")            # Grounded spring elements
 include("Elements/utilities.jl")
 export Element
-export ParametricFrameElement
 export TrussElement
 export Release
 export FixedFixed
@@ -209,7 +207,6 @@ export volume
 
 
 include("Model/preprocessing.jl")
-include("Model/parametricprocessing.jl")
 include("Model/postprocessing.jl")
 include("Model/analysis.jl")
 # RigidLink defines methods on AbstractModel and calls process!/post_process!,
