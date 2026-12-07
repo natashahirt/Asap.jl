@@ -167,7 +167,7 @@ Extract polygon for face by collecting all halfedges with that face ID
 and connecting them geometrically (each halfedge to one that starts where
 it ends).
 
-Handles disconnected chains by finding all vertices touched by face edges.
+If the edges form more than one chain, the longest chain is kept.
 """
 function extract_face_polygon_by_edges(dcel::DCEL, face_id::Int)
     # Collect all halfedges belonging to this face (excluding zero-length self-loops)
@@ -184,13 +184,6 @@ function extract_face_polygon_by_edges(dcel::DCEL, face_id::Int)
     end
     
     isempty(face_edges) && return NTuple{2,Float64}[]
-    
-    # Collect all unique vertices touched by this face's edges
-    all_vertices = Set{Int}()
-    for h in face_edges
-        push!(all_vertices, dcel.E[h].origin)
-        push!(all_vertices, dest(dcel, h))
-    end
     
     # Build adjacency: for each vertex, which edges start/end there?
     vertex_out = Dict{Int, Vector{Int}}()
