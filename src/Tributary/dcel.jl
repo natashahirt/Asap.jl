@@ -3,31 +3,19 @@
 # =============================================================================
 
 """
-DCEL vertex with position and one outgoing halfedge reference.
+DCEL vertex with its position.
 """
 mutable struct DCELVertex
     p::NTuple{2,Float64}
-    out::Int  # Index of one outgoing halfedge (0 if isolated)
 end
 
 """
-DCEL halfedge with twin, next, prev pointers and face label.
+DCEL halfedge with its twin and face label.
 """
 mutable struct HalfEdge
     origin::Int       # Vertex index
     twin::Int         # Halfedge index of twin
-    next::Int         # Halfedge index of next in face cycle
-    prev::Int         # Halfedge index of prev in face cycle
     face::Int         # Face ID (0 = outside, 1..n = tributary faces)
-    is_skeleton::Bool # True if this is a skeleton edge (separates faces)
-end
-
-"""
-DCEL face with ID and one boundary halfedge reference.
-"""
-mutable struct DCELFace
-    id::Int
-    edge::Int  # Index of one halfedge on boundary (0 if empty)
 end
 
 """
@@ -36,10 +24,9 @@ Complete DCEL structure for straight skeleton.
 mutable struct DCEL
     V::Vector{DCELVertex}
     E::Vector{HalfEdge}
-    F::Vector{DCELFace}
 end
 
-DCEL() = DCEL(DCELVertex[], HalfEdge[], DCELFace[])
+DCEL() = DCEL(DCELVertex[], HalfEdge[])
 
 # =============================================================================
 # Vertex Registry (position-based deduplication)
@@ -68,7 +55,7 @@ function get_or_create_vertex!(reg::VertexRegistry, p::NTuple{2,Float64})
     idx = get(reg.map, key, 0)
     if idx == 0
         # Create new vertex
-        push!(reg.dcel.V, DCELVertex(p, 0))
+        push!(reg.dcel.V, DCELVertex(p))
         idx = length(reg.dcel.V)
         reg.map[key] = idx
     end
@@ -84,12 +71,11 @@ end
 Create a pair of twin halfedges between vertices v1 and v2.
 h1: v1 → v2 with face = face1
 h2: v2 → v1 with face = face2
-If is_skeleton=true, marks these as skeleton edges (face separators).
 Returns (h1_idx, h2_idx).
 """
-function create_halfedge_pair!(dcel::DCEL, v1::Int, v2::Int, face1::Int, face2::Int; is_skeleton::Bool=false)
-    h1 = HalfEdge(v1, 0, 0, 0, face1, is_skeleton)
-    h2 = HalfEdge(v2, 0, 0, 0, face2, is_skeleton)
+function create_halfedge_pair!(dcel::DCEL, v1::Int, v2::Int, face1::Int, face2::Int)
+    h1 = HalfEdge(v1, 0, face1)
+    h2 = HalfEdge(v2, 0, face2)
     
     push!(dcel.E, h1)
     h1_idx = length(dcel.E)
@@ -99,14 +85,6 @@ function create_halfedge_pair!(dcel::DCEL, v1::Int, v2::Int, face1::Int, face2::
     # Set twin pointers
     dcel.E[h1_idx].twin = h2_idx
     dcel.E[h2_idx].twin = h1_idx
-    
-    # Update vertex out pointers (if not set)
-    if dcel.V[v1].out == 0
-        dcel.V[v1].out = h1_idx
-    end
-    if dcel.V[v2].out == 0
-        dcel.V[v2].out = h2_idx
-    end
     
     return h1_idx, h2_idx
 end
@@ -118,7 +96,7 @@ dest(dcel::DCEL, h::Int) = dcel.E[dcel.E[h].twin].origin
 pos(dcel::DCEL, v::Int) = dcel.V[v].p
 
 # =============================================================================
-# Angular Ordering for next/prev
+# Angular Ordering
 # =============================================================================
 
 """Compute angle of direction from origin to dest (in radians, [-π, π])."""
@@ -158,115 +136,9 @@ function incoming_halfedges(dcel::DCEL, v::Int)
     return inc
 end
 
-"""
-Set next/prev pointers using standard DCEL rotation system.
-This is the correct way to handle high-degree skeleton vertices.
-
-Rule: next(h) = rotation_successor(twin(h))
-Where rotation_successor gives the next outgoing edge CCW around a vertex.
-"""
-function compute_next_prev!(dcel::DCEL)
-    # Clear next/prev
-    for he in dcel.E
-        he.next = 0
-        he.prev = 0
-    end
-    
-    # Outgoing halfedges per vertex
-    outlists = [Int[] for _ in 1:length(dcel.V)]
-    for h in 1:length(dcel.E)
-        push!(outlists[dcel.E[h].origin], h)
-    end
-    
-    # Rotation successor (CCW) around each vertex
-    rot_next = fill(0, length(dcel.E))
-    for v in 1:length(outlists)
-        out = outlists[v]
-        isempty(out) && continue
-        
-        # Sort CCW by geometric angle
-        sort!(out, by = h -> _edge_angle(dcel, h))
-        
-        m = length(out)
-        for i in 1:m
-            rot_next[out[i]] = out[mod1(i+1, m)]
-        end
-    end
-    
-    # Standard DCEL rule: next(h) = rot_next(twin(h))
-    for h in 1:length(dcel.E)
-        t = dcel.E[h].twin
-        t == 0 && continue
-        dcel.E[h].next = rot_next[t]
-    end
-    
-    # Fill prev pointers consistently
-    for h in 1:length(dcel.E)
-        nh = dcel.E[h].next
-        nh != 0 && (dcel.E[nh].prev = h)
-    end
-end
-
 # =============================================================================
 # Face Construction and Extraction
 # =============================================================================
-
-"""
-Walk a face cycle starting from halfedge h, respecting face boundaries.
-Only follows edges that belong to the same face.
-Returns vector of vertex positions forming the polygon boundary.
-"""
-function walk_face_cycle(dcel::DCEL, start_h::Int; max_steps::Int=10000)
-    vertices = NTuple{2,Float64}[]
-    target_face = dcel.E[start_h].face
-    h = start_h
-    steps = 0
-    
-    while true
-        push!(vertices, pos(dcel, dcel.E[h].origin))
-        
-        # Get next halfedge
-        h_next = dcel.E[h].next
-        steps += 1
-        
-        # Stop conditions:
-        # 1. Returned to start
-        # 2. No next edge
-        # 3. Too many steps (safety)
-        # 4. Next edge belongs to different face (crossed a boundary!)
-        if h_next == start_h || h_next == 0 || steps > max_steps
-            break
-        end
-        
-        # Check if we're about to cross into a different face
-        if dcel.E[h_next].face != target_face
-            # We've hit a face boundary - stop here
-            # This shouldn't happen if next pointers are set correctly,
-            # but it's a safety check
-            # @warn "Face walk crossed boundary: face $target_face → face $(dcel.E[h_next].face) at step $steps"
-            break
-        end
-        
-        h = h_next
-    end
-    
-    # Remove consecutive duplicates (from micro-spokes)
-    return _dedup_consecutive(vertices)
-end
-
-"""
-Find one halfedge for each face ID by scanning all halfedges.
-Returns Dict{face_id => halfedge_index}.
-"""
-function find_face_halfedges(dcel::DCEL)
-    face_edges = Dict{Int, Int}()
-    for (i, he) in enumerate(dcel.E)
-        if !haskey(face_edges, he.face)
-            face_edges[he.face] = i
-        end
-    end
-    return face_edges
-end
 
 """
 Remove consecutive duplicate vertices (from micro-spokes or multiple halfedges
@@ -291,23 +163,9 @@ function _dedup_consecutive(verts::Vector{NTuple{2,Float64}}; atol=1e-6)
 end
 
 """
-Extract polygon for face with given ID using DCEL cycle walk.
-Returns vector of (x, y) tuples, or empty if face not found.
-"""
-function extract_face_polygon(dcel::DCEL, face_id::Int)
-    # Find a halfedge on this face
-    for (i, he) in enumerate(dcel.E)
-        if he.face == face_id
-            return walk_face_cycle(dcel, i)
-        end
-    end
-    return NTuple{2,Float64}[]
-end
-
-"""
 Extract polygon for face by collecting all halfedges with that face ID
-and connecting them geometrically. This is a fallback method that doesn't
-rely on next pointers being correct.
+and connecting them geometrically (each halfedge to one that starts where
+it ends).
 
 Handles disconnected chains by finding all vertices touched by face edges.
 """
@@ -416,8 +274,8 @@ end
 Insert artificial bisectors as MICRO-SPOKES (not self-loops!) at vertices 
 where faces have incoming but no outgoing edges.
 
-Self-loops (v→v) have undefined angles and break the rotation system.
-Instead, we create tiny spokes v→v_aux where v_aux is at micro-offset.
+Each spoke v→v_aux (v_aux at a micro-offset) gives that face an outgoing
+edge at v, so [`extract_face_polygon_by_edges`](@ref) can chain past v.
 """
 function insert_artificial_bisectors!(dcel::DCEL, reg::VertexRegistry; eps_scale=1e-8)
     diag = _bbox_diag(dcel)
@@ -473,60 +331,10 @@ function insert_artificial_bisectors!(dcel::DCEL, reg::VertexRegistry; eps_scale
             v_aux = create_aux_vertex!(reg, p, dir, eps)
             
             # Skeleton separator between faces f and f_out
-            create_halfedge_pair!(dcel, v, v_aux, f, f_out; is_skeleton=true)
+            create_halfedge_pair!(dcel, v, v_aux, f, f_out)
             inserted += 1
         end
     end
     
     return inserted
-end
-
-# =============================================================================
-# Validation
-# =============================================================================
-
-"""
-Validate DCEL consistency. Returns (is_valid, error_messages).
-"""
-function validate_dcel(dcel::DCEL)
-    errors = String[]
-    
-    # Check twin consistency
-    for (i, he) in enumerate(dcel.E)
-        if he.twin != 0
-            if dcel.E[he.twin].twin != i
-                push!(errors, "Halfedge $i: twin.twin != self")
-            end
-        end
-    end
-    
-    # Check next/prev consistency
-    for (i, he) in enumerate(dcel.E)
-        if he.next != 0 && dcel.E[he.next].prev != i
-            push!(errors, "Halfedge $i: next.prev != self")
-        end
-        if he.prev != 0 && dcel.E[he.prev].next != i
-            push!(errors, "Halfedge $i: prev.next != self")
-        end
-    end
-    
-    # Check face cycles close
-    face_edges = find_face_halfedges(dcel)
-    for (fid, start_h) in face_edges
-        h = start_h
-        steps = 0
-        while true
-            h = dcel.E[h].next
-            steps += 1
-            if h == start_h
-                break
-            end
-            if h == 0 || steps > length(dcel.E)
-                push!(errors, "Face $fid: cycle does not close")
-                break
-            end
-        end
-    end
-    
-    return isempty(errors), errors
 end

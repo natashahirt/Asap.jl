@@ -139,25 +139,10 @@ function _isotropic_ccw(
     end
     
     # =========================================================================
-    # Step 3: Compute next/prev pointers using DCEL rotation system
+    # Step 3: Insert artificial bisectors (micro-spokes) where a face has incoming
+    # but no outgoing edges, so its edges join into one chain
     # =========================================================================
-    compute_next_prev!(dcel)
-    
-    # =========================================================================
-    # Step 3b: Insert artificial bisectors (micro-spokes, not self-loops)
-    # =========================================================================
-    n_bisectors = insert_artificial_bisectors!(dcel, registry)
-    if n_bisectors > 0
-        # Recompute next/prev after inserting bisectors
-        compute_next_prev!(dcel)
-    end
-    
-    # =========================================================================
-    # Step 3c: Validate DCEL
-    # =========================================================================
-    valid, errs = validate_dcel(dcel)
-    valid || error("two-way straight skeleton of a $m-vertex panel: the DCEL failed " *
-                   "validation ($(length(errs)) errors): " * join(errs, "; "))
+    insert_artificial_bisectors!(dcel, registry)
     
     # =========================================================================
     # Step 4: Extract tributary polygons for simplified faces
@@ -165,20 +150,11 @@ function _isotropic_ccw(
     simp_results = Vector{Tuple{Vector{NTuple{2,Float64}}, Float64}}(undef, n)
     
     for i in 1:n
-        # Use cycle walking as primary (rotation system ensures correctness)
-        poly_verts = extract_face_polygon(dcel, i)
-        
-        if isempty(poly_verts) || length(poly_verts) < 3
-            # Fallback: try edge-based extraction for debugging
-            poly_verts = extract_face_polygon_by_edges(dcel, i)
-        end
-        
-        if isempty(poly_verts) || length(poly_verts) < 3
-            simp_results[i] = (NTuple{2,Float64}[], 0.0)
-        else
-            area = abs(_polygon_area(poly_verts))
-            simp_results[i] = (poly_verts, area)
-        end
+        poly_verts = extract_face_polygon_by_edges(dcel, i)
+        length(poly_verts) >= 3 || error(
+            "two-way straight skeleton of a $m-vertex panel: face $i of $n (simplified " *
+            "edge $i) has $(length(poly_verts)) vertices, not a polygon")
+        simp_results[i] = (poly_verts, abs(_polygon_area(poly_verts)))
     end
     
     # =========================================================================
