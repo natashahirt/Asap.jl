@@ -754,7 +754,7 @@ Each must be able to fail; each piece shows its planted mutation failing.
   against the one-way split; whether the A-42 fold is reachable on this path); 3b-2
   `load_matrix`/`recovery_map` accept a split's loads in the basis (done: no new method,
   a column is `split.loads`; T2 slab on four beams in `test_recovery_map.jl` against
-  equilibrium, Σ = p·area, simply supported hand values and the model path); 3b-3 two axes (coefficients cited from the corpus
+  equilibrium, Σ = p·area, simply supported hand values and the model path); 3b-3 two axes (done: `axes` a vector of one or two; coefficients cited from the corpus
   first; rectangle equal to constant Grashof shares; 6×8 m all-pinned 76/24 by hand; Σ =
   p·area; moment balance; convergence on skewed and L-shaped cells; mutation of the share);
   3b-4 free edges, the wild-geometry set and an SVG runner; 3b-5 torsion (short proposal
