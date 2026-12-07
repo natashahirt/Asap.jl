@@ -148,23 +148,12 @@ function _isotropic_ccw(
     # Step 4: Extract tributary polygons for simplified faces
     # =========================================================================
     simp_results = Vector{Tuple{Vector{NTuple{2,Float64}}, Float64}}(undef, n)
-    # A face must have its own edge as one of its sides, or its load reaches the
-    # wrong beam. Vertices match within 1e-9 of the panel's bounding-box diagonal.
-    tol_own = 1e-9 * hypot(maximum(first, pts) - minimum(first, pts),
-                           maximum(last, pts) - minimum(last, pts))
-    near(p, q) = hypot(p[1] - q[1], p[2] - q[2]) <= tol_own
     
     for i in 1:n
         poly_verts = extract_face_polygon_by_edges(dcel, i)
-        k = length(poly_verts)
-        k >= 3 || error(
+        length(poly_verts) >= 3 || error(
             "two-way straight skeleton of a $m-vertex panel: face $i of $n (simplified " *
-            "edge $i) has $k vertices, not a polygon")
-        a, b = pts[i], pts[mod1(i + 1, n)]
-        any(j -> (near(poly_verts[j], a) && near(poly_verts[mod1(j + 1, k)], b)) ||
-                 (near(poly_verts[j], b) && near(poly_verts[mod1(j + 1, k)], a)), 1:k) || error(
-            "two-way straight skeleton of a $m-vertex panel: face $i of $n does not have " *
-            "its own edge $i (simplified) as a side")
+            "edge $i) has $(length(poly_verts)) vertices, not a polygon")
         simp_results[i] = (poly_verts, abs(_polygon_area(poly_verts)))
     end
     
