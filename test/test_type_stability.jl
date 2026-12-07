@@ -80,7 +80,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "once per call (src/Model/analysis/linear_solve.jl)."),
     "solve_condensed"                => (3, 0, "The record-check barrier `_frame_record_mismatch` " *
         "on the internal factor, once per call; and the case right-hand side `_basis_rhs!` " *
-        "(src/Model/analysis/linear_solve.jl; `create_F` until A-8 piece 3), one " *
+        "(src/Model/analysis/linear_solve.jl), one " *
         "`populate_load!` dispatch per load over the abstract load vector (by design, as " *
         "`populate_loads!`)."),
     # A-8 piece 1b: the pure path. A basis column is a vector of abstract loads, so the
@@ -100,8 +100,8 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "rows) and the two `load.element.elementID` reads that group member loads by element " *
         "(`_load_terms!`). Once per member row: indexing `Model.frame_elements::" *
         "Vector{<:FrameElement}` (src/Model/model/mixed_model.jl:27) in `_check_row`, before " *
-        "`_member_coefficients!` and before `_member_load_term` (3), and those two function " *
-        "barriers (2); all in src/Analysis/recovery_map.jl."),
+        "`_member_coefficients!` and before `_member_row` in `_load_terms!` (3), and those two " *
+        "function barriers (2); all in src/Analysis/recovery_map.jl."),
     # A-14: eigenvalue and P-Δ sensitivities. Shared with displacement_tangent: the seed
     # context over the abstract element vector (`_sens_elements`, `_SensContext`,
     # src/Model/analysis/sensitivity.jl:220-225,602; 5 findings), once per call. Every other

@@ -51,7 +51,7 @@ The affine demand map of [`recovery_map`](@ref): for basis column `j`,
 - `generation`: the factor's stiffness generation at build.
 
 R and C hold stiffness, geometry and load values: rebuild after any size or geometry
-change (docs/solve_plan.md §2.4, rebuild rule).
+change, or any change to a basis load's value (docs/solve_plan.md §2.4, rebuild rule).
 """
 struct RecoveryMap
     rows::Vector{RecoveryRow}
@@ -63,7 +63,6 @@ end
 
 const _FORCE_ROWS = (:P, :Vy, :Vz, :T, :My, :Mz)
 const _SHELL_ROWS = (:Nxx, :Nyy, :Nxy, :Mxx, :Myy, :Mxy, :Qxz, :Qyz)
-const _NO_MEMBER_LOADS = AbstractLoad[]
 
 """
     recovery_map(model, f::StiffnessFactor, rows, basis) -> RecoveryMap
@@ -234,13 +233,12 @@ DOFs with no loads, pushed at `el.globalID[k]` (exact zeros are not stored).
 """
 function _member_coefficients!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64}, r::Int,
                                row::RecoveryRow, el::Element, sc)
-    sc.xs[1] = row.ξ * el.length
     gid = el.globalID
     e = sc.e
     for k in 1:12
         fill!(e, 0.0)
         e[k] = 1.0
-        c = _member_row(row, el, e, _NO_MEMBER_LOADS, sc)
+        c = _member_row(row, el, e, (), sc)
         c == 0.0 || (push!(I, r); push!(J, gid[k]); push!(V, c))
     end
     return nothing
@@ -249,12 +247,14 @@ end
 """
     _member_row(row, el, u_e, loads, sc) -> Float64
 
-The value of member row `row` at the one station `sc.xs[1]`: the `row.quantity` entry of
-[`_internal_forces!`](@ref), or for `:deflection` the `_deflections!` entry, local
+The value of member row `row` at `x = row.ξ · L` (written to `sc.xs[1]`): the
+`row.quantity` entry of [`_internal_forces!`](@ref), or for `:deflection` the
+`_deflections!` entry, local
 (`k` 4–6) or rotated to global by the element's local axes (`k` 1–3), as
 `ElementDisplacements` does.
 """
 function _member_row(row::RecoveryRow, el::Element, u_e::AbstractVector{Float64}, loads, sc)
+    sc.xs[1] = row.ξ * el.length
     q = row.quantity
     if q === :deflection
         D = _deflections!(sc.dout, el, u_e, loads, sc.xs, sc.ws)
@@ -287,43 +287,30 @@ no `AreaLoad` is distributed to beams).
 function _load_terms!(C::Matrix{Float64}, model::AbstractModel, f::StiffnessFactor,
                       rows::AbstractVector{RecoveryRow},
                       basis::AbstractVector{<:AbstractVector{<:AbstractLoad}}, sc)
-    any(row -> row.quantity === :reaction, rows) && _reaction_load_terms!(C, model, f, rows, basis)
-    any(row -> row.quantity in _FORCE_ROWS || row.quantity === :deflection, rows) || return C
-    els = _frame_elements(model)
-    by_el = [AbstractLoad[] for _ in eachindex(els)]
+    nel = model isa Union{FrameModel, Model} ? length(_frame_elements(model)) : 0
+    by_el = [AbstractLoad[] for _ in 1:nel]
+    p = Vector{Float64}(undef, model.nDOFs)
+    pf = Vector{Float64}(undef, model.nDOFs)
+    buf = Vector{Float64}(undef, 12)
+    G = f.G
     for (j, loads) in enumerate(basis)
+        c = _basis_rhs!(p, pf, loads, buf, G)
         for load in loads
             load isa ElementLoad && push!(by_el[load.element.elementID::Int], load)
         end
         for (r, row) in enumerate(rows)
-            (row.quantity in _FORCE_ROWS || row.quantity === :deflection) || continue
-            el_loads = by_el[row.target]
-            isempty(el_loads) || (C[r, j] = _member_load_term(row, els[row.target], el_loads, sc))
+            q = row.quantity
+            if q === :reaction
+                C[r, j] = -c[model.nodes[row.target].globalID[row.k]]
+            elseif q in _FORCE_ROWS || q === :deflection
+                el_loads = by_el[row.target]
+                isempty(el_loads) && continue
+                el = _frame_elements(model)[row.target]       # function barrier: _member_row
+                C[r, j] = _member_row(row, el, sc.zero_u, el_loads, sc)
+            end
         end
         for load in loads
             load isa ElementLoad && empty!(by_el[load.element.elementID::Int])
-        end
-    end
-    return C
-end
-
-# Function barrier over the abstractly typed frame-element vector.
-function _member_load_term(row::RecoveryRow, el::Element, loads, sc)
-    sc.xs[1] = row.ξ * el.length
-    return _member_row(row, el, sc.zero_u, loads, sc)
-end
-
-function _reaction_load_terms!(C::Matrix{Float64}, model::AbstractModel, f::StiffnessFactor,
-                               rows::AbstractVector{RecoveryRow},
-                               basis::AbstractVector{<:AbstractVector{<:AbstractLoad}})
-    p = Vector{Float64}(undef, model.nDOFs)
-    pf = Vector{Float64}(undef, model.nDOFs)
-    buf = Vector{Float64}(undef, 12)
-    for (j, loads) in enumerate(basis)
-        c = _basis_rhs!(p, pf, loads, buf, f.G)
-        for (r, row) in enumerate(rows)
-            row.quantity === :reaction || continue
-            C[r, j] = -c[model.nodes[row.target].globalID[row.k]]
         end
     end
     return C
