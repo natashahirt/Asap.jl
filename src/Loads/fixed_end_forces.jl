@@ -208,14 +208,16 @@ q(load::ElementLoad{R}) where {R} = _q_release(R, q_local(load), load.element.le
 # =============================================================================
 
 """
-    _q_local_trib(L, R3, positions, w, direction)
+    _q_local_trib(L, R3, positions, w, direction, mpos, moments, p)
 
 Local fixed-end forces of a piecewise-linear load of intensity `w[i]` (N/m) at the
 normalized breakpoints `positions[i]` along a member of length `L`, acting along the
 unit global `direction` (`R3`: the element's 3×3 direction-cosine block). Exact
-analytical integration of each linear segment.
+analytical integration of each linear segment. Plus the distributed moment
+`moments[i] .* p` (global, N·m/m) at the breakpoints `mpos` ([`_fem_couple!`](@ref)),
+if any.
 """
-function _q_local_trib(L, R3, positions, w_vals, direction)
+function _q_local_trib(L, R3, positions, w_vals, direction, mpos, moments, p)
     # Inline rotation: global direction → negated local projections (zero alloc)
     d1, d2, d3 = direction
     @inbounds begin
@@ -240,7 +242,7 @@ function _q_local_trib(L, R3, positions, w_vals, direction)
         
         _fem_linear_segment!(fem, L, s_a, s_b, w_a, w_b, px, py, pz)
     end
-    
+    isempty(mpos) || _fem_couple!(fem, L, R3, mpos, moments, p)
     return fem
 end
 
@@ -251,7 +253,130 @@ Equivalent fixed end forces for a piecewise-linear tributary load.
 """
 q_local(load::TributaryLoad) = _q_local_trib(load.element.length,
                                              view(load.element.R, 1:3, 1:3),
-                                             load.positions, intensities(load), load.direction)
+                                             load.positions, intensities(load), load.direction,
+                                             load.moment_positions, load.moments, load.pressure)
+
+# -----------------------------------------------------------------------------
+# Distributed moment of a TributaryLoad (A-47 3b-5)
+# -----------------------------------------------------------------------------
+#
+# The moment per length m (global, N·m/m) is piecewise linear between its breakpoints
+# and zero outside them. In local axes (m_loc = R3·m) its x component t is a torque, its
+# y and z components m_y, m_z bending couples. Euler–Bernoulli throughout, as the other
+# tributary kernels (`DPoint`, the release carry-over).
+#
+# Torque t(x): a bar of uniform GJ fixed at both ends, the same integrals as the axial
+# end forces: T_A = ∫ t (L − x)/L dx, T_B = ∫ t x/L dx (`_fem_axial_partial`). `fem` holds
+# the end forces ON the member (fixed-end reactions), as for axial: a load along +x
+# gives fem[1] = −N_A, so a torque along +x gives fem[4] = −T_A, fem[10] = −T_B.
+#
+# Bending couples, by exact equivalence. Plane x–y: transverse displacement v (local y),
+# rotation θ_z = v′, couple m_z about local z. Plane x–z: displacement w (local z),
+# rotation θ_y = −w′, couple m_y about local y. Virtual work of the couples, integrated
+# by parts (m′ in the sense of distributions: a jump [m] at x_j is a delta of weight
+# [m]; m is 0 outside its breakpoints, so the ends of the profile are jumps too):
+#     ∫ m_z v′ dx = −∫ m_z′ v dx,      ∫ m_y (−w′) dx = +∫ m_y′ w dx.
+# So the couples do the same work on every displacement field as the transverse loads
+#     g_y = −m_z′ along +y,            g_z = +m_y′ along +z,
+# i.e. on each segment [a, b] a uniform load ∓Δm/(b − a), and at every jump (including
+# the profile's ends) a point force ∓[m]; a point force on a member end goes straight
+# into that end's shear. Equal work on every field gives the same Euler–Bernoulli
+# solution (same differential equation EI·v⁗ = g_y, same nodal loads), hence the same
+# end forces, end moments, deflection and bending moment. Only the shear differs: with
+# V_y, M_z the force and moment on the +x face of the part [0, x] (exerted by the part
+# beyond x), slice equilibrium gives M_z′ = −V_y − m_z (in x–z, M_y′ = V_z − m_y), so
+#     V_y = V_y,eq − m_z(x),           V_z = V_z,eq + m_y(x).
+# Hand check (uniform m_z = m0 on a fixed-fixed beam): g_y = 0 inside, −m0 at x = 0 and
+# +m0 at x = L, so the end shears are fem[2] = +m0, fem[8] = −m0, the end moments 0;
+# inside V_y,eq = 0, so V_y = −m0 and M_z = 0: the beam is not bent. Statics: the
+# applied couple m0·L ẑ is balanced by the end force at L, (L x̂) × (−m0 ŷ) = −m0·L ẑ.
+#
+# Each piece of the equivalent load is a total Δ spread uniformly over [a, b] (a = b for
+# a jump). Its fixed-end forces are Δ times the mean of the unit point-force kernels
+# (`_unit_point_fem`) over [a, b], by three-point Gauss–Legendre (exact: the kernels are
+# cubic in the load position). Written as Δ × mean rather than intensity × integral, it
+# has no cancellation on a short segment and is the point-force value at a = b.
+
+"""The fixed-fixed end forces `(R_A, R_B, M_A, M_B)` of a unit transverse force at `x`
+on a member of length `L`, in the convention of [`_fem_uniform_partial`](@ref)."""
+@inline function _unit_point_fem(L, x)
+    L3 = L^3
+    return ((L3 - 3L * x^2 + 2x^3) / L3, (3L * x^2 - 2x^3) / L3,
+            -x * (L - x)^2 / L^2, x^2 * (L - x) / L^2)
+end
+
+"""Fixed-end forces `(R_A, R_B, M_A, M_B)` of a total transverse force `Δ` spread
+uniformly over `[a, b]` (`a == b`: a point force)."""
+@inline function _spread_fem(L, a, b, Δ)
+    RA = RB = MA = MB = zero(promote_type(typeof(L), typeof(Δ)))
+    half, mid = (b - a) / 2, (a + b) / 2
+    @inbounds for k in 1:3
+        ra, rb, ma, mb = _unit_point_fem(L, mid + half * _GAUSS3_ξ[k])
+        c = Δ * _GAUSS3_W[k] / 2
+        RA += c * ra; RB += c * rb; MA += c * ma; MB += c * mb
+    end
+    return RA, RB, MA, MB
+end
+
+"""Add to `fem` the fixed-end forces of equivalent transverse loads, `Δy` along local +y
+and `Δz` along +z, spread over `[a, b]` (the sign rules of `_fem_linear_segment!` with
+`py = pz = −1`)."""
+@inline function _fem_spread!(fem, L, a, b, Δy, Δz)
+    RA, RB, MA, MB = _spread_fem(L, a, b, Δy)
+    fem[2] -= RA; fem[8] -= RB; fem[6] += MA; fem[12] += MB
+    RA, RB, MA, MB = _spread_fem(L, a, b, Δz)
+    fem[3] -= RA; fem[9] -= RB; fem[5] -= MA; fem[11] -= MB
+    return fem
+end
+
+"""Breakpoint `i` of a moment profile, `moments[i] .* p` (global), in local axes:
+`(t, m_y, m_z)`."""
+@inline function _local_moment(R3, moments, i, p)
+    m1, m2, m3 = moments[i]
+    @inbounds return (p * (R3[1, 1] * m1 + R3[1, 2] * m2 + R3[1, 3] * m3),
+                      p * (R3[2, 1] * m1 + R3[2, 2] * m2 + R3[2, 3] * m3),
+                      p * (R3[3, 1] * m1 + R3[3, 2] * m2 + R3[3, 3] * m3))
+end
+
+"""
+    _couple_piece(R3, mpos, moments, p, L, k) -> (a, b, Δy, Δz, ta, tb)
+
+Piece `k ∈ 0:n` of the equivalent load of a moment profile with `n` breakpoints
+(derivation above): `k = 0` the jump onto the profile at its first breakpoint, `k = n`
+the jump off it at its last (`a == b`, no torque), else segment `k`: `[a, b]` (m),
+the totals `Δy = −Δm_z` along local +y and `Δz = +Δm_y` along +z spread over it, and
+the torque `ta`, `tb` (N·m/m) at its ends.
+"""
+@inline function _couple_piece(R3, mpos, moments, p, L, k)
+    n = length(mpos)
+    if k == 0 || k == n
+        t, y, z = _local_moment(R3, moments, k == 0 ? 1 : n, p)
+        a = mpos[k == 0 ? 1 : n] * L
+        sgn = k == 0 ? 1 : -1                                 # the jump is ±m
+        return a, a, -sgn * z, sgn * y, zero(t), zero(t)
+    end
+    t0, y0, z0 = _local_moment(R3, moments, k, p)
+    t1, y1, z1 = _local_moment(R3, moments, k + 1, p)
+    return mpos[k] * L, mpos[k + 1] * L, -(z1 - z0), y1 - y0, t0, t1
+end
+
+"""
+    _fem_couple!(fem, L, R3, mpos, moments, p) -> fem
+
+Add to the local fixed-end forces `fem` those of the distributed moment `moments[i] .* p`
+(global, N·m/m) at the normalized breakpoints `mpos` of a member of length `L`: the
+torque by the axial integrals, the bending couples by their equivalent transverse loads
+(derivation above). Fixed-fixed; the release is applied after, by `_q_release`.
+"""
+function _fem_couple!(fem, L, R3, mpos, moments, p)
+    for k in 0:length(mpos)
+        a, b, Δy, Δz, ta, tb = _couple_piece(R3, mpos, moments, p, L, k)
+        _fem_spread!(fem, L, a, b, Δy, Δz)
+        TA, TB = _fem_axial_partial(L, a, b, ta, tb - ta, 0.0)
+        fem[4] -= TA; fem[10] -= TB
+    end
+    return fem
+end
 
 """
 Accumulate fixed-end forces for a linear load segment into `fem` (in-place).

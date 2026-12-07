@@ -104,7 +104,8 @@ mutable struct PointLoad{R<:Release} <: ElementLoad{R}
 end
 
 """
-    TributaryLoad(element, positions, widths, pressure, direction)
+    TributaryLoad(element, positions, widths, pressure, direction = (0, 0, -1), id = :tributaryload;
+                  moment_positions = Float64[], moments = NTuple{3,Float64}[])
 
 A piecewise-linear distributed load from a tributary polygon.
 
@@ -118,9 +119,24 @@ breakpoints. This enables exact fixed-end force computation without discretizati
 - `pressure::Real`: Load intensity (Pa)
 - `direction::NTuple{3, Float64}`: Unit load direction vector (default gravity: (0,0,-1))
 
+## Distributed moment (keywords, SI)
+- `moment_positions::Vector{Float64}`: breakpoints of the moment profile, normalized,
+  sorted, in [0, 1]: at least 2, or empty (no moment, the default).
+- `moments::Vector{NTuple{3,Float64}}`: at each breakpoint, the moment per unit length
+  per unit pressure as a global vector (m²). The moment per length is
+  `moments[i] .* pressure` (N·m/m), linear between breakpoints and zero outside
+  `[moment_positions[1], moment_positions[end]]`; a repeated breakpoint is a jump. Its
+  own breakpoints, so the force profile is untouched. In the element's local axes the
+  x component is a distributed torque and the y and z components are distributed
+  bending couples (`_fem_couple!`, Euler–Bernoulli).
+
+Throws an `ArgumentError` for a moment profile that breaks the rules above, a
+non-finite moment, or a torque (component along the member, above `1e-12` × the
+moment's norm) on a `:freefree` element, whose torsion is released at both ends.
+
 ## Updating
 The `pressure` field is mutable - update it and re-solve to change load magnitude
-while keeping the same tributary geometry.
+while keeping the same tributary geometry (it scales the moments too).
 """
 mutable struct TributaryLoad{R<:Release} <: ElementLoad{R}
     element::FrameElement
@@ -128,6 +144,8 @@ mutable struct TributaryLoad{R<:Release} <: ElementLoad{R}
     widths::Vector{Float64}          # Tributary widths at each position [m]
     pressure::Float64                # Load intensity [Pa]
     direction::NTuple{3, Float64}    # Unit load direction
+    moment_positions::Vector{Float64}          # Moment breakpoints, normalized (or empty)
+    moments::Vector{NTuple{3, Float64}}        # Global moment per length per Pa [m²]
     loadID::Int64
     id::Symbol
 
@@ -137,7 +155,9 @@ mutable struct TributaryLoad{R<:Release} <: ElementLoad{R}
         widths::AbstractVector{<:Real},
         pressure::Real,
         direction::NTuple{3, Float64} = (0.0, 0.0, -1.0),
-        id::Symbol = :tributaryload
+        id::Symbol = :tributaryload;
+        moment_positions::Vector{Float64} = Float64[],
+        moments::Vector{NTuple{3, Float64}} = NTuple{3, Float64}[]
     ) where R
         n = length(positions)
         @assert n >= 2 "positions must have at least 2 elements"
@@ -150,8 +170,34 @@ mutable struct TributaryLoad{R<:Release} <: ElementLoad{R}
         dir_len = sqrt(sum(direction .^ 2))
         dir_norm = dir_len > 1e-12 ? direction ./ dir_len : (0.0, 0.0, -1.0)
         
-        return new{R}(element, positions, Float64.(widths), pressure, dir_norm, 0, id)
+        _check_moment_profile(element, moment_positions, moments)
+        return new{R}(element, positions, Float64.(widths), pressure, dir_norm,
+                      moment_positions, moments, 0, id)
     end
+end
+
+"""Throw unless `moments` at `moment_positions` is a valid moment profile on `element`
+(see [`TributaryLoad`](@ref))."""
+function _check_moment_profile(element::FrameElement{R}, mpos::Vector{Float64},
+                               moments::Vector{NTuple{3, Float64}}) where {R}
+    n = length(mpos)
+    what = "TributaryLoad on element :$(element.id) (elementID $(element.elementID))"
+    length(moments) == n || throw(ArgumentError(
+        "$what: $n moment positions but $(length(moments)) moments; give one per position."))
+    n == 0 && return nothing
+    (n >= 2 && issorted(mpos) && all(s -> 0.0 <= s <= 1.0, mpos)) || throw(ArgumentError(
+        "$what: the moment positions $mpos are not at least 2 sorted values in [0, 1]."))
+    all(m -> all(isfinite, m), moments) || throw(ArgumentError("$what: a moment is not finite."))
+    if R === FreeFree
+        X = element.nodeEnd.position .- element.nodeStart.position
+        x = X ./ sqrt(sum(abs2, X))
+        for m in moments
+            abs(m[1] * x[1] + m[2] * x[2] + m[3] * x[3]) <= 1e-12 * sqrt(sum(abs2, m)) || throw(ArgumentError(
+                "$what: the element is :freefree (torsion released at both ends) but the " *
+                "moment $m has a torque about its axis; nothing would hold it."))
+        end
+    end
+    return nothing
 end
 
 """Compute line load intensities (N/m) at each breakpoint."""

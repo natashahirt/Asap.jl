@@ -467,7 +467,8 @@ _q_local_of(load::GravityLoad, L, LCS, R3, A, g) =
     _q_local_udl(L, LCS, R3, _gravity_w(load.element.section.ρ, A, g))
 _q_local_of(load::PointLoad, L, LCS, R3, A, P) = _q_local_point(L, LCS, R3, P, load.position)
 _q_local_of(load::TributaryLoad, L, LCS, R3, A, p) =
-    _q_local_trib(L, R3, load.positions, load.widths .* p, load.direction)
+    _q_local_trib(L, R3, load.positions, load.widths .* p, load.direction,
+                  load.moment_positions, load.moments, p)
 
 """Load magnitude in SI, in the form `_element_load_global` takes."""
 _load_magnitude(load::LineLoad) = load.value

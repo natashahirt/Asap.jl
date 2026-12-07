@@ -21,7 +21,7 @@ using Asap, Test, LinearAlgebra, SparseArrays
 const _RM_SEC = Section(0.01, 200e9, 77e9, 1e-4, 2e-4, 1.5e-4, 7850.0)   # m², Pa, Pa, m⁴, m⁴, m⁴, kg/m³
 const _RM_EQ = Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1.5e-4)           # Ix = Iy: closed forms
 const _RM_RELEASES = (:fixedfixed, :freefixed, :fixedfree, :freefree, :joist)
-const _RM_LOADS = (:none, :line, :point, :gravity, :tributary)
+const _RM_LOADS = (:none, :line, :point, :gravity, :tributary, :tributary_moment)
 const _RM_XI = (0.0, 0.37, 0.5, 1.0)        # 0.37: the point load's position
 const _RM_MEASURED = Tuple{Symbol, Symbol, Float64, Float64}[]   # printed after the T2 sets
 
@@ -44,6 +44,15 @@ function _rm_frame(rel, kind; ecc = nothing)
     kind === :gravity && push!(loads, GravityLoad(beam, 9.81))
     kind === :tributary && push!(loads, TributaryLoad(beam, [0.0, 0.3, 1.0], [0.5, 1.2, 0.8],
                                                       2000.0, (0.2, 0.3, -1.0)))
+    if kind === :tributary_moment       # A-47 3b-5: torque and couples, with a jump
+        ms = [(0.3, -0.2, 0.15), (-0.1, 0.25, 0.4), (0.2, 0.05, -0.3), (0.0, 0.1, 0.12)]
+        if rel === :freefree            # no torque on a free-free member: drop its axial part
+            x = collect(c.position .- b.position) ./ norm(c.position .- b.position)
+            ms = [Tuple(collect(m) .- dot(collect(m), x) .* x) for m in ms]
+        end
+        push!(loads, TributaryLoad(beam, [0.0, 0.3, 1.0], [0.5, 1.2, 0.8], 2000.0, (0.2, 0.3, -1.0);
+                                   moment_positions = [0.1, 0.4, 0.4, 0.9], moments = ms))
+    end
     m = Model([a, b, c, d], els, loads)
     add_springs!(m, [Spring(c, [4e6, 3e6, 5e6, 1e5, 2e5, 3e5])])
     solve!(m)

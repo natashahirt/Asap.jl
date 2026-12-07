@@ -8,7 +8,8 @@ _rebind_load(ld::GravityLoad, element::FrameElement) = GravityLoad(element, ld.f
 _rebind_load(ld::PointLoad, element::FrameElement) =
     PointLoad(element, ld.position, ld.value, ld.id)
 _rebind_load(ld::TributaryLoad, element::FrameElement) =
-    TributaryLoad(element, ld.positions, ld.widths, ld.pressure, ld.direction, ld.id)
+    TributaryLoad(element, ld.positions, ld.widths, ld.pressure, ld.direction, ld.id;
+                  moment_positions = ld.moment_positions, moments = ld.moments)
 _rebind_load(ld::ElementLoad, ::FrameElement) = throw(ArgumentError(
     "with_releases cannot move a $(typeof(ld)) onto a re-released element"))
 
