@@ -6,8 +6,8 @@
     TributarySplit
 
 The [`TributaryLoad`](@ref)s of one cell, one per edge beam in the order the beams
-were given, built by [`strip_split`](@ref) at its pressure. Immutable: a new
-pressure or new geometry is a new split.
+were given, built by [`strip_split`](@ref) at its pressure. A new pressure or new
+geometry is a new split; do not mutate its loads (`TributaryLoad` is mutable).
 """
 struct TributarySplit
     loads::Vector{TributaryLoad}
@@ -63,6 +63,8 @@ function strip_split(outline::Vector{NTuple{2, Float64}}, beams::Vector{<:FrameE
         "strip_split: the axis $axis is not a finite nonzero direction."))
     isfinite(pressure) || throw(ArgumentError("strip_split: the pressure $pressure Pa is not finite."))
     lo = (minimum(first, outline), minimum(last, outline))
+    # Validation only: the loop `_check_polygon` returns is discarded on purpose; repeated
+    # vertices are refused below by the edge-length check.
     _check_polygon([(p[1] - lo[1], p[2] - lo[2]) for p in outline], "strip_split: the cell outline")
     ltol = _partition_length_tol(outline, 1e-6)
     z0 = beams[1].nodeStart.position[3]
@@ -81,11 +83,15 @@ function strip_split(outline::Vector{NTuple{2, Float64}}, beams::Vector{<:FrameE
             "strip_split: beam :$(b.id) (elementID $(b.elementID)) runs $A → $B, which is " *
             "not edge $i ($P → $Q) within $ltol m."))
     end
-    # One orientation inside: a clockwise outline is reversed, its edge k being the
-    # caller's edge `order[k]`, so the core sees the loop the AreaLoad boundary gives.
-    ccw = _polygon_area(outline) > 0
-    order = ccw ? collect(1:m) : [k < m ? m - k : m for k in 1:m]
-    loads, _ = _pieces_to_tributary_loads([ccw ? outline : reverse(outline)], beams[order], pressure;
-                                          axis = [axis[1], axis[2]], ltol = ltol)
-    return TributarySplit(loads[invperm(order)])
+    # The loop is turned counterclockwise, as the AreaLoad boundary is, so the result is
+    # bitwise the AreaLoad result. The core matches edges to beams by geometry and returns
+    # the loads in `beams` order.
+    loop = _polygon_area(outline) > 0 ? outline : reverse(outline)
+    loads, touched = _pieces_to_tributary_loads([loop], beams, pressure;
+                                                axis = [axis[1], axis[2]], ltol = ltol)
+    for (i, t) in enumerate(touched)
+        t || throw(ArgumentError("strip_split: beam :$(beams[i].id) (elementID " *
+                                 "$(beams[i].elementID)) on edge $i got no load from the split."))
+    end
+    return TributarySplit(loads)
 end

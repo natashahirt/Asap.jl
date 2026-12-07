@@ -143,8 +143,6 @@ const _SS_AXES = [(1.0, 0.0), (0.0, 1.0), (1.0, 0.6), (-0.3, 1.0)]
         @test isapprox(My, p * Sy; atol = 1e-13 * p * A * D)
     end
 
-    @test !ismutabletype(TributarySplit)
-
     @testset "refusals" begin
         rect = [(0.0, 0.0), (6.0, 0.0), (6.0, 8.0), (0.0, 8.0)]
         _, beams = _ss_cell(rect)
