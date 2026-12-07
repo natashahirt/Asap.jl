@@ -178,10 +178,13 @@ function _one_way_ccw(
             elseif holdR
                 split0, split1 = sL0, sL1
             else
+                tm = (t0 + t1) / 2
+                ends = [round.(_to_xy(_seg_s_at_t(segs[i], tm), tm, u, n), digits=4) for i in (iL, iR)]
                 throw(ArgumentError(
                     "One-way strip between t = $(round(t0, digits=4)) and $(round(t1, digits=4)) m " *
-                    "runs between two edges that are not supports (an opening, or an edge " *
-                    "with no beam or wall), so nothing carries it."))
+                    "(its middle line from $(ends[1]) to $(ends[2]) m) runs between two edges " *
+                    "that are not supports (an opening, or an edge with no beam or wall), so " *
+                    "nothing carries it; cell outline (counterclockwise): $vertices."))
             end
             holdL && credit!(eL, max(0.0, split0 - sL0), max(0.0, split1 - sL1), t0, t1,
                              (split0, t0), (split1, t1), true)
