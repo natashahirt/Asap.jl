@@ -133,8 +133,13 @@ least two nodes that receive rotational stiffness from outside it:
   of `:freefixed`; `:freefree` and `:joist` ends do not count) whose frame leads
   somewhere: walking the frame graph from the node, first along a frame with an
   unreleased end there and then along any frame, reaches another node with a fixed DOF,
-  a spring, or a bending shell element other than the one checked. A dangling stub gives
-  no stiffness. The walk runs only for triangles that rule (i) and the supports do not
+  a restraint that holds the path (below), or a bending shell element other than the one
+  checked. A dangling stub gives no stiffness. A node anchors the walk if it has a fixed
+  rotation DOF or a rotational spring component with k > 0, or translational restraint
+  (fixed translation DOFs and translational spring components with k > 0) on at least
+  two distinct global axes: two distinct axes cannot both lie along the last frame, so
+  one restrains it transversely. One translational axis does not count (a spring along
+  a stub holds nothing). The walk runs only for triangles that rule (i) and the supports do not
   already hold, so the common path is one pass.
 
 Translational attachments (pins, truss ends) do not count at the triangle's own nodes:
@@ -142,8 +147,9 @@ the twist mode has no translation. Rigid links are not part of the model at `pro
 (they are given to `solve!`), so they are not counted.
 
 What the rule cannot see (left to A-10's pivot test or to the user): whether a frame path
-that does reach an anchor restrains every rotation axis (a beam to a pin holds no
-torsion about its own axis), and mechanisms of the frame graph itself.
+that does reach an anchor restrains every rotation axis (torsion about a path's own axis:
+a beam collinear with the triangle's edge ending at a pin holds no torsion about that
+edge), and mechanisms of the frame graph itself.
 
 Topological (plus that axis test), ENGINEERING JUDGMENT (§9.2). Throws an `ArgumentError`
 naming the first failing element (index, id, its three node indices and ids).
@@ -228,8 +234,9 @@ end
 
 """Frame graph of a model in compressed adjacency form, for the walk of
 `_check_shell_attachment`: neighbours of node i are `nbr[ptr[i]:ptr[i+1]-1]`, with
-`rot[k]` whether the frame end at node i is unreleased. `anchor[i]`: node i has a fixed
-DOF or a spring."""
+`rot[k]` whether the frame end at node i is unreleased. `anchor[i]`: node i is restrained
+in rotation (fixed DOF or spring component, k > 0) or in translation on at least two
+distinct global axes (see `_check_shell_attachment`)."""
 struct _FrameWalk
     ptr::Vector{Int}
     nbr::Vector{Int}
@@ -257,17 +264,24 @@ function _FrameWalk(nodes::Vector{Node}, frames::AbstractVector{<:FrameElement},
         nbr[fill[a]] = b; rot[fill[a]] = rs; fill[a] += 1
         nbr[fill[b]] = a; rot[fill[b]] = re; fill[b] += 1
     end
-    anchor = BitVector(!all(nd.dof) for nd in nodes)
+    mask = zeros(UInt8, n)           # restrained global DOFs: bits 1–3 translations, 4–6 rotations
+    for (i, nd) in enumerate(nodes), k in 1:6
+        nd.dof[k] || (mask[i] |= UInt8(1) << (k - 1))
+    end
     for s in springs
         i = _model_index(nodes, s.node)
-        i > 0 && any(>(0), s.stiffness) && (anchor[i] = true)
+        i == 0 && continue
+        for k in 1:6
+            s.stiffness[k] > 0 && (mask[i] |= UInt8(1) << (k - 1))
+        end
     end
+    anchor = BitVector(m & 0x38 != 0x00 || count_ones(m & 0x07) >= 2 for m in mask)
     return _FrameWalk(ptr, nbr, rot, anchor, falses(n), Int[])
 end
 
 """Whether a walk from node `s` (leaving along an unreleased end at `s`, then along any
-frame) reaches a node other than `s` with a fixed DOF, a spring, or a bending shell
-element other than the triangle with node indices `tri`."""
+frame) reaches a node other than `s` that is an anchor (`_FrameWalk`) or carries a bending
+shell element other than the triangle with node indices `tri`."""
 function _frame_reaches_anchor(w::_FrameWalk, s::Int, tri::NTuple{3, Int}, nshell::Vector{Int})
     fill!(w.seen, false); empty!(w.stack)
     w.seen[s] = true

@@ -282,6 +282,17 @@ end
             @test _p2_lambda_ratio(_p2_assemble_unchecked!(stub(1))) < 1e-7
             @test _p2_process_error(stub(1)) isa ArgumentError
             @test _p2_process_error(stub(2)) isa ArgumentError
+            # Critic E1c: the stub's far end held only by a spring along the stub (one
+            # translational axis) holds nothing (accepted before: θx₂ = 156 rad); a far end
+            # restrained on two translational axes holds the stub transversely.
+            function sprung(k)
+                m = stub(1)
+                push!(m.springs, Asap.Spring(m.nodes[4], k))
+                return m
+            end
+            @test _p2_process_error(sprung([0.0, 1e6, 0.0])) isa ArgumentError
+            @test _p2_lambda_ratio(_p2_assemble_unchecked!(sprung([0.0, 1e6, 1e6]))) > 1e-6
+            @test _p2_process_error(sprung([0.0, 1e6, 1e6])) === nothing
             # Critic E2b: a column from n2 down to a pinned base holds n2 (ratio ~1e-4).
             function column()
                 n = nodes3((:fixed, :free, :free))
