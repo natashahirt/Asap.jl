@@ -453,7 +453,6 @@ function _unsupported_zones(segs, bands, types::Vector{Symbol})
         for (iL, iR) in _strip_stretches(segs[1], (t0 + t1) / 2)
             (free(1, iL) && free(1, iR)) || continue
             L0, L1, R0, R1 = s_at(1, iL, t0), s_at(1, iL, t1), s_at(1, iR, t0), s_at(1, iR, t1)
-            quad = [(L0, t0), (R0, t0), (R1, t1), (L1, t1)]
             lo, hi = min(L0, L1), max(R0, R1)
             cs = [lo; filter(c -> lo + 1e-9 < c < hi - 1e-9, bands[2]); hi]
             for r in 1:(length(cs) - 1)
@@ -472,12 +471,14 @@ function _unsupported_zones(segs, bands, types::Vector{Symbol})
                     "strip_split: no crossing strip found at ($a, $t) in the axis frame; this is a defect."))
                 c, d = crossing[x]
                 (free(2, c) && free(2, d)) || continue
+                quad = [(L0, t0), (R0, t0), (R1, t1), (L1, t1)]
                 push!(pieces, _clip_halfplane(_clip_halfplane(quad, (cs[r], 0.0), (-1.0, 0.0)),
                                               (cs[r + 1], 0.0), (1.0, 0.0)))
             end
         end
     end
-    filter!(P -> length(P) >= 3 && _polygon_area(P) > 0, pieces)
+    filter!(P -> _polygon_area(P) > 0, pieces)
+    isempty(pieces) && return zones
     # Connected zones: merge the labels of every two pieces that share an edge.
     label = collect(eachindex(pieces))
     for i in eachindex(pieces), j in (i + 1):length(pieces)
