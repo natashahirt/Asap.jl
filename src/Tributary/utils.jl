@@ -57,32 +57,6 @@ function TributaryBuffers(; max_vertices::Int=32)
     )
 end
 
-"""Ensure buffers can handle `n` vertices, growing if needed."""
-function ensure_capacity!(buf::TributaryBuffers, n::Int)
-    if length(buf.pts_2d) < n
-        resize!(buf.pts_2d, n)
-        resize!(buf.pts_st, n)
-        resize!(buf.weights, n)
-        resize!(buf.edge_areas, n)
-        while length(buf.edge_interior_pts) < n
-            push!(buf.edge_interior_pts, NTuple{2,Float64}[])
-        end
-        resize!(buf.edge_t_range, n)
-        resize!(buf.edge_is_left, n)
-    end
-    # Reset accumulators
-    fill!(buf.edge_areas, 0.0)
-    for v in buf.edge_interior_pts
-        empty!(v)
-    end
-    fill!(buf.edge_t_range, (Inf, -Inf))
-    fill!(buf.edge_is_left, true)
-    empty!(buf.crosses)
-    empty!(buf.intervals)
-    empty!(buf.poly_st)
-    empty!(buf.poly_xy)
-end
-
 """
 Parametric tributary polygon relative to a beam edge.
 

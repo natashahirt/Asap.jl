@@ -229,14 +229,6 @@ _load_magnitude(load::TributaryLoad) = (pressure = load.pressure, positions = lo
                                         moment_positions = load.moment_positions,
                                         moments = load.moments)
 
-"""In-place version: write intensities into pre-allocated `out`."""
-function intensities!(out::Vector{Float64}, load::TributaryLoad)
-    @inbounds for i in eachindex(out, load.widths)
-        out[i] = load.widths[i] * load.pressure
-    end
-    return out
-end
-
 # =============================================================================
 # Area Loads (Pressure on Shell Elements)
 # =============================================================================

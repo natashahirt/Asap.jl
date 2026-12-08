@@ -2,14 +2,6 @@
 # Polygon Validation Helpers
 # ============================================================================
 
-"""Shoelace formula for signed polygon area (positive if CCW)."""
-function _shoelace_area(pts::Vector{<:Tuple{<:Real, <:Real}})
-    n = length(pts)
-    n < 3 && return 0.0
-    area = sum(pts[i][1] * pts[mod1(i+1,n)][2] - pts[mod1(i+1,n)][1] * pts[i][2] for i in 1:n) / 2
-    return area
-end
-
 """Check if two line segments intersect (not at endpoints)."""
 function _segments_intersect(
     p1::Tuple{<:Real, <:Real}, p2::Tuple{<:Real, <:Real},

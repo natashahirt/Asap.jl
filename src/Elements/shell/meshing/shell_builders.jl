@@ -152,7 +152,7 @@ function Shell(
     hole_loops = [_as_hole_loop(h) for h in holes]
     filter!(h -> !isempty(h), hole_loops)
 
-    area = _shoelace_area(boundary_pts)
+    area = _polygon_area(boundary_pts)
     @assert abs(area) > 1e-12 "Shell polygon is degenerate (zero area). Check corner positions."
     @assert !_is_self_intersecting(boundary_pts) "Shell polygon is self-intersecting. Corners must form a simple polygon."
     
