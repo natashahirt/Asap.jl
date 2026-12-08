@@ -121,6 +121,10 @@ end
         el = _p2_tri(X, (1, 2, 3))
         K = Asap.local_K(el)
         @test norm(_p2_local_K_d(el, Asap.MITC3PLUS_D) - K) <= 1e-14 * norm(K)
+        # Q5 (note §9.1): θz stiffness comes only from the penalty, added after the bubble
+        # is condensed and weighted from the condensed θx/θy diagonals, which it leaves alone.
+        dg = (4, 5, 10, 11, 16, 17)
+        @test isapprox(K[6, 6], el.drilling_scale * sum(K[i, i] for i in dg) / 6; rtol = 1e-13)
         λ = eigvals(Symmetric(K))
         @test count(x -> abs(x) <= 1e-12 * λ[end], λ) == 6
         Rb = _p2_rigid_basis(el.ecoords_e)
