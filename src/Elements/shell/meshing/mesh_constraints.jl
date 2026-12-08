@@ -109,7 +109,7 @@ function _add_patch_geometry!(
             if haskey(existing, key)
                 push!(vertex_indices, existing[key])
             else
-                if _point_inside_polygon(v, boundary_pts) ||
+                if _point_in_polygon(v, boundary_pts) ||
                    _is_on_boundary_edge(v, boundary_pts, tol)
                     push!(all_points, v)
                     idx = length(all_points)
@@ -171,7 +171,7 @@ function _add_constrained_line_geometry!(
             key = (round_coord(v[1]), round_coord(v[2]))
             if haskey(existing, key)
                 push!(vertex_indices, existing[key])
-            elseif _point_inside_polygon(v, boundary_pts) ||
+            elseif _point_in_polygon(v, boundary_pts) ||
                    _is_on_boundary_edge(v, boundary_pts, tol)
                 push!(all_points, v)
                 idx = length(all_points)
@@ -257,7 +257,7 @@ function _apply_patches!(shells::Vector{ShellTri3}, patches::Vector{ShellPatch})
         cy = sum(n.position[2] for n in shell.nodes) / 3.0
 
         for patch in patches
-            if _point_inside_polygon((cx, cy), patch.vertices)
+            if _point_in_polygon((cx, cy), patch.vertices)
                 shell.thickness = patch.section.thickness
                 shell.E = patch.section.E
                 shell.ν = patch.section.ν

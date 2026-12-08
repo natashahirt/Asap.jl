@@ -116,7 +116,11 @@ end
 Accumulate the displacement caused by a TributaryLoad to an element.
 TributaryLoad represents a piecewise linear distributed load based on tributary widths.
 The release-specific point-load deflection [`DPoint`](@ref) is integrated
-against the load intensity, so the result is exact for every segment.
+against the load intensity, so the result is exact for every segment. A distributed
+moment adds the sag of its equivalent transverse loads (`_couple_piece`; exact,
+derivation at `_fem_couple!`), spread over each piece or, for the jumps at the profile's
+ends, at a point (Maxwell reciprocity); `DPoint` vanishes for a load at either member
+end, so a jump there adds nothing.
 """
 function accumulatedisp!(
     load::TributaryLoad, 
@@ -133,58 +137,40 @@ function accumulatedisp!(
     w = intensities(load)
     positions = load.positions
 
+    # The sag of a load linear on [a, b] from (ya, za) to (yb, zb): N/m times the load
+    # direction's local y, z components (`uy·w`). DPoint is a polynomial in the load
+    # position on each side of x: split there.
+    function sag!(a, b, ya, yb, za, zb)
+        @inbounds for j in eachindex(xvals)
+            x = xvals[j]
+            fy(ξ) = (ya + (yb - ya) * (ξ - a) / (b - a)) * DPoint(element, 1.0, L, x, ξ / L, ep.E, ep.Ix)
+            fz(ξ) = (za + (zb - za) * (ξ - a) / (b - a)) * DPoint(element, 1.0, L, x, ξ / L, ep.E, ep.Iy)
+            mid = clamp(x, a, b)
+            Dy[j] -= _gauss3_integral(fy, a, mid) + _gauss3_integral(fy, mid, b)
+            Dz[j] -= _gauss3_integral(fz, a, mid) + _gauss3_integral(fz, mid, b)
+        end
+    end
     for i in 1:(length(positions) - 1)
         a = positions[i] * L
         b = positions[i + 1] * L
         (b - a) < 1e-12 && continue
         wa, wb = w[i], w[i + 1]
         (abs(wa) + abs(wb)) < 1e-12 && continue
-        wf(ξ) = wa + (wb - wa) * (ξ - a) / (b - a)
-        @inbounds for j in eachindex(xvals)
-            x = xvals[j]
-            # DPoint is a polynomial in the load position on each side of x.
-            fy(ξ) = wf(ξ) * DPoint(element, 1.0, L, x, ξ / L, ep.E, ep.Ix)
-            fz(ξ) = wf(ξ) * DPoint(element, 1.0, L, x, ξ / L, ep.E, ep.Iy)
-            lo, hi = a, b
-            mid = clamp(x, lo, hi)
-            Iy = _gauss3_integral(fy, lo, mid) + _gauss3_integral(fy, mid, hi)
-            Iz = _gauss3_integral(fz, lo, mid) + _gauss3_integral(fz, mid, hi)
-            Dy[j] -= uy * Iy
-            Dz[j] -= uz * Iz
-        end
+        sag!(a, b, uy * wa, uy * wb, uz * wa, uz * wb)
     end
-    isempty(load.moment_positions) || _accumulatedisp_couple!(load, xvals, Dy, Dz, ep)
-    return nothing
-end
-
-"""
-    _accumulatedisp_couple!(load::TributaryLoad, xvals, Dy, Dz, ep)
-
-Add the span sag of the load's distributed moment: that of its equivalent transverse
-loads (`_couple_piece`; exact, derivation at `_fem_couple!`), `Δ` along local +y (+z)
-spread over each piece, against the release-specific point-load deflection `DPoint`
-(Maxwell reciprocity). `DPoint` vanishes for a load at either end, so the jumps at the
-member ends add nothing; a piece is split at `x`, where `DPoint` has a kink.
-"""
-function _accumulatedisp_couple!(load::TributaryLoad, xvals, Dy, Dz, ep::ElementProps)
-    el, L, R3 = load.element, ep.L, ep.Rv
-    mpos, ms, p = load.moment_positions, load.moments, load.pressure
-    @inbounds for k in 0:length(mpos)
-        a, b, Δy, Δz, _, _ = _couple_piece(R3, mpos, ms, p, L, k)
-        for j in eachindex(xvals)
-            x = xvals[j]
-            if b > a
-                m = clamp(x, a, b)
-                Iy = (_gauss3_integral(ξ -> DPoint(el, 1.0, L, x, ξ / L, ep.E, ep.Ix), a, m) +
-                      _gauss3_integral(ξ -> DPoint(el, 1.0, L, x, ξ / L, ep.E, ep.Ix), m, b)) / (b - a)
-                Iz = (_gauss3_integral(ξ -> DPoint(el, 1.0, L, x, ξ / L, ep.E, ep.Iy), a, m) +
-                      _gauss3_integral(ξ -> DPoint(el, 1.0, L, x, ξ / L, ep.E, ep.Iy), m, b)) / (b - a)
-            else
-                Iy = DPoint(el, 1.0, L, x, a / L, ep.E, ep.Ix)
-                Iz = DPoint(el, 1.0, L, x, a / L, ep.E, ep.Iy)
+    mpos = load.moment_positions
+    isempty(mpos) && return nothing
+    for k in 0:length(mpos)
+        # `Δy` (`Δz`) adds `+Δ·DPoint` (the sign rules of `_fem_spread!`): direction −1.
+        a, b, Δy, Δz, _, _ = _couple_piece(ep.Rv, mpos, load.moments, load.pressure, L, k)
+        if b > a
+            q = 1 / (b - a)
+            sag!(a, b, -Δy * q, -Δy * q, -Δz * q, -Δz * q)
+        else
+            @inbounds for j in eachindex(xvals)
+                Dy[j] += Δy * DPoint(element, 1.0, L, xvals[j], a / L, ep.E, ep.Ix)
+                Dz[j] += Δz * DPoint(element, 1.0, L, xvals[j], a / L, ep.E, ep.Iy)
             end
-            Dy[j] += Δy * Iy                  # a load along +y: `Dy -= uy·I`, uy = −1
-            Dz[j] += Δz * Iz
         end
     end
     return nothing

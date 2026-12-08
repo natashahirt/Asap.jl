@@ -76,39 +76,6 @@ function point_in_triangle_with_tol(pt::Tuple{T,T}, elem::ShellTri3, tol::Float6
     return (λ1 >= -λ_tol) && (λ2 >= -λ_tol) && (λ3 >= -λ_tol)
 end
 
-"""
-    _point_in_polygon(pt, polygon) -> Bool
-
-Check if a 2D point is inside a polygon using ray casting algorithm.
-
-# Arguments
-- `pt`: Query point as `(x, y)` tuple or NamedTuple with x, y fields
-- `polygon`: Vector of `(x, y)` tuples defining polygon vertices (closed loop)
-"""
-function _point_in_polygon(pt::Tuple{T,T}, polygon::Vector{Tuple{S,S}}) where {T<:Real, S<:Real}
-    x, y = pt
-    n = length(polygon)
-    inside = false
-    
-    j = n
-    for i in 1:n
-        xi, yi = polygon[i]
-        xj, yj = polygon[j]
-        
-        if ((yi > y) != (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)
-            inside = !inside
-        end
-        j = i
-    end
-    
-    return inside
-end
-
-# NamedTuple overload for shell_centroid compatibility
-function _point_in_polygon(pt::NamedTuple{(:x, :y)}, polygon::Vector{Tuple{S,S}}) where S<:Real
-    return _point_in_polygon((pt.x, pt.y), polygon)
-end
-
 # ============================================================================
 # Spatial Query Functions
 # ============================================================================
@@ -163,7 +130,9 @@ _get_shell_elements(model::ElementModel) = model.elements  # ShellModel, etc.
     shell_tris_in_region(shells, polygon) -> Vector{ShellTri3}
     shell_tris_in_region(model, polygon) -> Vector{ShellTri3}
 
-Find all shell triangles whose centroids fall within a polygon boundary.
+Find all shell triangles whose centroids fall within a polygon boundary. Throws an
+`ArgumentError` when the polygon is not a simple polygon of nonzero area (fewer than 3
+distinct vertices, collinear, self-crossing or non-finite).
 
 # Arguments
 - `shells`: Vector of shell elements to search
@@ -182,12 +151,17 @@ tris = shell_tris_in_region(model, strip_boundary)
 """
 function shell_tris_in_region(shells::Vector{<:ShellElement}, 
                                polygon::Vector{Tuple{T,T}}) where T<:Real
+    # Refuse a region that is not a simple polygon of nonzero area (`_check_polygon`, in
+    # a local frame with its origin at the bounding-box minimum, as it asks).
+    v = NTuple{2, Float64}[(Float64(p[1]), Float64(p[2])) for p in polygon]
+    lo = (minimum(first, v), minimum(last, v))
+    _check_polygon([(p[1] - lo[1], p[2] - lo[2]) for p in v], "shell_tris_in_region: the region polygon")
     result = ShellTri3[]
     
     for shell in shells
         if shell isa ShellTri3
             centroid = shell_centroid(shell)
-            if _point_in_polygon(centroid, polygon)
+            if _point_in_polygon((centroid.x, centroid.y), polygon)
                 push!(result, shell)
             end
         end

@@ -1239,6 +1239,46 @@ foreach(r -> println("  ", r), sort(_SS_CLOSE_ERR; by = r -> -r[3])[1:10])
     end
 end
 
+@testset "strip_split, profile segments no longer than ltol are accepted: thin cells after a motion (A-47 3b-6)" begin
+    # 20 × 0.1 and 20 × 0.05 m, all edges pinned, both axes turned β from the edges, moved
+    # (37° and a translation), L·β from 1 to 10 × ltol. Above ltol the band lines no longer
+    # merge, the corner sliver's spike is a staircase in t, and refining threw after 40
+    # bisections (fd7a091). A segment no longer than ltol along its beam is now accepted: a
+    # width w ≥ 0 and its interpolant between the exact end values both lie in [0, W] (W the
+    # largest width on the segment), so the segment misplaces at most W·ℓ of load (ℓ ≤ ltol
+    # its length) and W·ℓ·r of moment about o (r the farthest beam end from o).
+    # W, by hand: a width is Σₖ |sin θₖ|·Dₖ ≤ D₁ + D₂, Dₖ the lever-rule reaction of the
+    # axis-k strip (length ℓₖ), ≤ ∫ sₖ dξ. Every strip is pinned at both ends (one c), so
+    # sₖ = Lₒ⁴/(ℓₖ⁴ + Lₒ⁴) ≤ aₒ⁴/(ℓₖ⁴ + aₒ⁴), aₒ the longest axis-o strip, and
+    # Dₖ ≤ ℓₖ·aₒ⁴/(ℓₖ⁴ + aₒ⁴) ≤ min(aₖ, (3^¾/4)·aₒ) (the maximum over ℓ is at ℓ = aₒ/3^¼).
+    # A strip turned β from the Lx edge is a chord no longer than Lx/cos β (Ly/cos β across).
+    p = 4.0e3
+    rot(q) = (cosd(37.0) * q[1] - sind(37.0) * q[2], sind(37.0) * q[1] + cosd(37.0) * q[2])
+    blen(l) = hypot(l.element.nodeEnd.position[1] - l.element.nodeStart.position[1],
+                    l.element.nodeEnd.position[2] - l.element.nodeStart.position[2])
+    tolF(l) = p * 1e-4 * maximum(l.widths) * blen(l)
+    # Total length (m) of the segments no longer than ltol: the ones the rule can accept.
+    short(l, ltol) = sum(k -> (d = (l.positions[k + 1] - l.positions[k]) * blen(l); d <= ltol * (1 + 1e-9) ? d : 0.0),
+                         1:(length(l.positions) - 1))
+    @testset "$Lx × $Ly, L·β = $k ltol" for (Lx, Ly) in ((20.0, 0.1), (20.0, 0.05)), k in (1.1, 2.0, 5.0)
+        xy = [rot(q) .+ (5.3, -2.1) for q in [(0.0, 0.0), (Lx, 0.0), (Lx, Ly), (0.0, Ly)]]
+        ltol = Asap._partition_length_tol(xy, 1e-6)
+        β = k * ltol / Lx
+        _, beams = _ss_cell(xy)
+        sp = strip_split(xy, beams, rot.([(cos(β), sin(β)), (-sin(β), cos(β))]), fill(:discontinuous, 4), p)
+        ax, ay, c = Lx / cos(β), Ly / cos(β), 3^0.75 / 4
+        W = min(ax, c * ay) + min(ay, c * ax)
+        @test any(l -> short(l, ltol) > 0, sp.loads)
+        @test abs(_ss_moments(sp.loads)[1] - p * Lx * Ly) <=
+              sum(l -> tolF(l) + p * W * short(l, ltol), sp.loads) + 1e-12 * p * Lx * Ly
+        for o in ((1.7, -2.3), (-11.0, 5.0))
+            res, bound = _ss_closure(sp, xy, _SS_NOHOLE, p, 2; o = o)
+            far(l) = maximum(X -> hypot(X[1] - o[1], X[2] - o[2]), (l.element.nodeStart.position, l.element.nodeEnd.position))
+            @test res <= bound + sum(l -> p * W * short(l, ltol) * far(l), sp.loads)
+        end
+    end
+end
+
 # ---- Unsupported zones (A-47 3b-7) -----------------------------------------------------
 # Two axes: a connected zone where both strips through every point are free at both ends
 # goes whole to the beam-end node nearest its centroid, as a force p·A·(−ẑ) and a moment
