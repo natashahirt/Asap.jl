@@ -292,6 +292,23 @@ end
             @test all(isfinite, m.u)
         end
 
+        @testset "update! after a support change re-runs the check" begin
+            # Critic E5: the spring is the only holder of n3; removing it and calling
+            # update! gave θx₂ = 13.59 rad (2.0e-5 rad with the spring) without a word.
+            n = nodes3((:fixed, :free, :free))
+            m = Model(n, Asap.Element[], [tri(n)], [NodeMoment(n[2], [100.0, 0.0, 0.0])])
+            push!(m.springs, Asap.Spring(n[3], [0.0, 0.0, 0.0, 1e9, 1e9, 1e9]))
+            process!(m)
+            empty!(m.springs)
+            @test_throws ArgumentError update!(m)
+            # ShellModel: freeing the second fixed node, then update!.
+            n = nodes3((:fixed, :fixed, :free))
+            m = ShellModel(n, [tri(n)], [NodeMoment(n[3], [100.0, 0.0, 0.0])])
+            process!(m)
+            fixnode!(n[2], :free)
+            @test_throws ArgumentError update!(m)
+        end
+
         @testset "edge shared with another triangle: no near-null mode, passes" begin
             function build()
                 n = nodes3((:fixed, :free, :free))
