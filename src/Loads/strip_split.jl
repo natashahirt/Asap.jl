@@ -6,12 +6,15 @@
     TributarySplit
 
 The [`TributaryLoad`](@ref)s of one cell, one per edge beam in edge order (a `:free`
-edge has no beam and no load), built by [`strip_split`](@ref) at its pressure. A new
-pressure or new geometry is a new split; do not mutate its loads (`TributaryLoad` is
-mutable).
+edge has no beam and no load), and the `node_loads` of its unsupported zones (a
+[`NodeForce`](@ref) and a [`NodeMoment`](@ref) per zone, at its beam-end node; empty for
+most cells), built by [`strip_split`](@ref) at its pressure. The cell's load is both:
+model loads and basis column `AbstractLoad[split.loads; split.node_loads]`. A new
+pressure or new geometry is a new split; do not mutate its loads (they are mutable).
 """
 struct TributarySplit
     loads::Vector{TributaryLoad}
+    node_loads::Vector{NodeLoad}
 end
 
 """
@@ -40,7 +43,8 @@ Rankine–Grashof).
   inside the outline, more than the tolerance from it and from each other, and do not
   nest. A beamed opening is not a hole: the caller splits cells at beams.
 
-Returns one load per beam, in edge order, free edges skipped.
+Returns one load per beam, in edge order, free edges skipped, and the node loads of the
+unsupported zones (below).
 
 One axis: each strip runs between two edges and goes half to each (its nearer end);
 a strip that ends on a free edge or a hole is a cantilever and goes wholly to its other
@@ -73,6 +77,16 @@ as the width, `_cantilever_moment_profile`). On a `:continuous` root the next pa
 holds the moment and the beam gets none; a strip supported at both ends gives none.
 The force profile is the same with or without moments.
 
+Unsupported zones (two axes, A-47 3b-7): where both strips through a point are free at
+both ends, no beam takes its load. Each connected such zone (the band overlay's pieces,
+connected where they share an edge longer than 1e-9 m) goes whole to the beam-end node
+nearest its centroid in plan (over the end nodes of the cell's beams), rigidly: a
+`NodeForce` `p·A·(0, 0, −1)` and a `NodeMoment` `p·A·(c − x_node) × (0, 0, −1)`, `A` and
+`c` the zone's area and centroid (exact polygon integrals). Typically the slab corner past
+both beam ends at a building corner, taken by the corner column node. The node loads hold
+N and N·m at `pressure` (a node load has no pressure field): a new pressure is a new
+split, and a pressure seed on the cell's loads must seed them too (value / pressure).
+
 A beam laid from the edge's end to its start gets the profiles in its own direction
 (A-26). Interior beams are not taken: the caller splits cells at beams.
 
@@ -82,9 +96,10 @@ other than one or two axes, an axis that is not a finite nonzero direction, two 
 that are not perpendicular, a pressure that is not finite, an outline or hole that is
 not a simple polygon of nonzero area, an edge shorter than the tolerance, a beam off
 its edge, beam ends at different elevations, a hole that is not inside the outline or
-comes within the tolerance of it or of another hole, a one-axis strip free at both ends,
-(two axes) a point whose strips are free at both ends along both axes, or a `:freefree`
-beam (torsion released at both ends) that roots a cantilever. The length
+comes within the tolerance of it or of another hole, a one-axis strip free at both ends
+(one axis: an unsupported strip, not taken to a node), an unsupported zone whose centroid is
+equally near (within 1e-9 relative) two beam-end nodes, or a `:freefree` beam (torsion
+released at both ends) that roots a cantilever. The length
 tolerance is `1e-6` × the outline's bounding-box diagonal (at least 1 m), as for
 `AreaLoad`.
 """
@@ -183,13 +198,26 @@ function strip_split(outline::Vector{NTuple{2, Float64}},
     # Cantilever strips (a free edge or a hole) rooted on a :discontinuous edge give that
     # beam their root moment; the band overlay finds them for one axis too.
     rooted = (!isempty(holes) || :free in types) && :discontinuous in types
+    node_loads = NodeLoad[]
     if na == 1
         tribs = get_tributary_polygons_one_way(loop; axis = [axes[1][1], axes[1][2]], holes = holes,
                                                weights = [t === :free ? 0.0 : 1.0 for t in types])
         rooted && ((segs, bands) = _grashof_frames(loop, holes, u))
     else
         segs, bands = _grashof_frames(loop, holes, u)
-        _grashof_supported(segs, bands, types, outline, u)
+        # Unsupported zones, each whole to its nearest beam-end node (the note at
+        # `_unsupported_zones`). Per unit pressure the force is A·(0, 0, −1) and the moment
+        # A·(r × (0, 0, −1)) = A·(−r₂, r₁, 0), r = c − x_node in plan; times `pressure`
+        # as a TributaryLoad's widths are (`intensities`), here once at construction.
+        zone_area = 0.0
+        for (A, (s, t)) in _unsupported_zones(segs, bands, types)
+            c = (s * u[1] - t * u[2], s * u[2] + t * u[1])
+            n = _zone_node(beams, A, c, outline)
+            r = (c[1] - n.position[1], c[2] - n.position[2])
+            push!(node_loads, NodeForce(n, [0.0, 0.0, -A] .* pressure),
+                  NodeMoment(n, [-A * r[2], A * r[1], 0.0] .* pressure))
+            zone_area += A
+        end
         total = bound = 0.0
     end
     # n × (0, 0, −1) for the plan directions of the frames' +s (axis 1 along u, axis 2
@@ -230,12 +258,13 @@ function strip_split(outline::Vector{NTuple{2, Float64}},
         push!(loads, TributaryLoad(b, α, w, pressure; moment_positions = μ, moments = M))
     end
     if na == 2
-        # The profiles carry the cell's net area to within their interpolation tolerance.
-        area = abs(_polygon_area(outline)) - sum(h -> abs(_polygon_area(h)), holes; init = 0.0)
+        # The profiles carry the cell's net area less its unsupported zones to within
+        # their interpolation tolerance.
+        area = abs(_polygon_area(outline)) - sum(h -> abs(_polygon_area(h)), holes; init = 0.0) - zone_area
         abs(total - area) <= bound + 1e-12 * area || throw(ArgumentError(
             "strip_split: the beam loads sum to $total m² of floor on a cell of $area m²."))
     end
-    return TributarySplit(loads)
+    return TributarySplit(loads, node_loads)
 end
 
 # =============================================================================
@@ -395,22 +424,36 @@ function _grashof_frames(loop::Vector{NTuple{2, Float64}}, holes::Vector{Vector{
 end
 
 """
-    _grashof_supported(segs, bands, types, outline, u)
+    _unsupported_zones(segs, bands, types) -> [(A, (s, t))]
 
-Throw, naming the cell `outline` and a point, if some point's strips are free at both
-ends along both axes (no support). For each axis-1 stretch free at both ends (a slab
-between band lines), cut at frame 2's band lines, where the crossing stretch can
-change: on each part take a point inside the stretch and check its crossing stretch.
+Area (m²) and centroid (frame 1 of [`_grashof_frames`](@ref)) of each connected zone with
+no support along either axis (two axes). Pieces of the band overlay: each axis-1 stretch
+free at both ends between two band lines (a quadrilateral), cut at frame 2's band lines,
+where the crossing stretch can change; a part is unsupported when its crossing stretch
+(checked at a point inside it) is free at both ends too. Areas and centroids are
+exact polygon integrals of the pieces (`_polygon_area`, `_poly_centroid`); pieces sharing
+an edge longer than 1e-9 m (the band-line tolerance) are one zone.
+
+ENGINEERING JUDGMENT (A-47 3b-7, user, 7 Dec 2026, "New mechanism, option A"): the strip
+method gives such a zone no support (no strip through it reaches a beam), as the slab
+corner past both beam ends at a building corner. The slab, a two-way plate, carries it to
+the corner it hangs from; the model takes it whole to the beam-end node nearest its
+centroid (normally the corner column node). The transfer is statics: a rigid zone's load
+p·A at its centroid c is a force p·A and a moment p·A·(c − x_node) × (0, 0, −1) at the node,
+so the node loads reproduce the zone load's total and its moment about any point exactly.
 """
-function _grashof_supported(segs, bands, types::Vector{Symbol}, outline, u::NTuple{2, Float64})
+function _unsupported_zones(segs, bands, types::Vector{Symbol})
     free(k, i) = _grashof_type(types, segs[k][i][3]) === :free
-    any(i -> free(1, i), eachindex(segs[1])) || return nothing
+    zones = Tuple{Float64, NTuple{2, Float64}}[]
+    any(i -> free(1, i), eachindex(segs[1])) || return zones
     s_at(k, i, t) = _seg_s_at_t(segs[k][i], t)
+    pieces = Vector{NTuple{2, Float64}}[]
     for b in 1:(length(bands[1]) - 1)
         t0, t1 = bands[1][b], bands[1][b + 1]
         for (iL, iR) in _strip_stretches(segs[1], (t0 + t1) / 2)
             (free(1, iL) && free(1, iR)) || continue
             L0, L1, R0, R1 = s_at(1, iL, t0), s_at(1, iL, t1), s_at(1, iR, t0), s_at(1, iR, t1)
+            quad = [(L0, t0), (R0, t0), (R1, t1), (L1, t1)]
             lo, hi = min(L0, L1), max(R0, R1)
             cs = [lo; filter(c -> lo + 1e-9 < c < hi - 1e-9, bands[2]); hi]
             for r in 1:(length(cs) - 1)
@@ -428,14 +471,59 @@ function _grashof_supported(segs, bands, types::Vector{Symbol}, outline, u::NTup
                 x === nothing && throw(ArgumentError(
                     "strip_split: no crossing strip found at ($a, $t) in the axis frame; this is a defect."))
                 c, d = crossing[x]
-                (free(2, c) && free(2, d)) && throw(ArgumentError(
-                    "strip_split: the point $((a * u[1] - t * u[2], a * u[2] + t * u[1])) m of the " *
-                    "cell $outline has no support along either axis: both strips through it end " *
-                    "on free edges or holes at both ends."))
+                (free(2, c) && free(2, d)) || continue
+                push!(pieces, _clip_halfplane(_clip_halfplane(quad, (cs[r], 0.0), (-1.0, 0.0)),
+                                              (cs[r + 1], 0.0), (1.0, 0.0)))
             end
         end
     end
-    return nothing
+    filter!(P -> length(P) >= 3 && _polygon_area(P) > 0, pieces)
+    # Connected zones: merge the labels of every two pieces that share an edge.
+    label = collect(eachindex(pieces))
+    for i in eachindex(pieces), j in (i + 1):length(pieces)
+        label[i] != label[j] && _pieces_touch(pieces[i], pieces[j], 1e-9) &&
+            replace!(label, label[j] => label[i])
+    end
+    for l in unique(label)
+        A, S = 0.0, (0.0, 0.0)
+        for i in findall(==(l), label)
+            a = _polygon_area(pieces[i])
+            A += a
+            S = S .+ a .* _poly_centroid(pieces[i])
+        end
+        push!(zones, (A, S ./ A))
+    end
+    return zones
+end
+
+"""True when the loops `P` and `Q` (frame 1) share a stretch longer than `tol` of a
+horizontal or vertical edge (band and cut lines are the only edges pieces share)."""
+function _pieces_touch(P, Q, tol::Float64)
+    for i in eachindex(P), j in eachindex(Q), k in 1:2
+        a, b, c, d = P[i], P[mod1(i + 1, length(P))], Q[j], Q[mod1(j + 1, length(Q))]
+        all(z -> abs(z[k] - a[k]) <= tol, (b, c, d)) || continue      # one line x_k = const
+        o = 3 - k
+        min(max(a[o], b[o]), max(c[o], d[o])) - max(min(a[o], b[o]), min(c[o], d[o])) > tol && return true
+    end
+    return false
+end
+
+"""The beam-end node of `beams` nearest the plan point `c` (an unsupported zone's centroid,
+area `A`); throws, naming the cell and both nodes, when two are equally near (within 1e-9
+relative)."""
+function _zone_node(beams, A::Float64, c::NTuple{2, Float64}, outline)
+    nodes = Node[]
+    for b in beams, n in (b === nothing ? () : (b.nodeStart, b.nodeEnd))
+        any(m -> m === n, nodes) || push!(nodes, n)
+    end
+    d = [hypot(n.position[1] - c[1], n.position[2] - c[2]) for n in nodes]
+    i, j = partialsortperm(d, 1:2)
+    xy(n) = (n.position[1], n.position[2])
+    d[j] - d[i] <= 1e-9 * d[j] && throw(ArgumentError(
+        "strip_split: the unsupported zone of the cell $outline ($A m², centroid $c m) is " *
+        "equally near the beam-end nodes at $(xy(nodes[i])) and $(xy(nodes[j])) m; which " *
+        "corner carries it is ambiguous."))
+    return nodes[i]
 end
 
 """
