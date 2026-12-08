@@ -374,7 +374,7 @@ function _grashof_width(Δa, Lk, ck, Lo0, Lo1, co, q = (ck / co)^0.25)
     isinf(co) && return Δa
     κ = Lk * q
     x0, x1 = Lo0 / κ, Lo1 / κ
-    x0 == x1 && return Δa * (co * Lo0^4 / (ck * Lk^4 + co * Lo0^4))
+    x0 == x1 && return Δa * (co * (Lo0^2)^2 / (ck * (Lk^2)^2 + co * (Lo0^2)^2))
     return Δa - Δa / (x1 - x0) * _quartic_integral(x0, x1)
 end
 
@@ -402,11 +402,11 @@ function _grashof_first_moment(Δa, ξ0, ξ1, Lk, ck, Lo0, Lo1, co, q = (ck / co
     d = x1 - x0
     # A constant share (as `_grashof_width`): the τ integrals below take it as 1 − 1/(1 + x⁴),
     # which loses ~eps/share relative where the share is small.
-    x0 == x1 && return Δa * (ξ0 + ξ1) / 2 * (co * Lo0^4 / (ck * Lk^4 + co * Lo0^4))
+    x0 == x1 && return Δa * (ξ0 + ξ1) / 2 * (co * (Lo0^2)^2 / (ck * (Lk^2)^2 + co * (Lo0^2)^2))
     if abs(d) <= 1e-3 * max(abs(x0), abs(x1))     # also at a vertex (L_k can round below 0)
         I0 = I1 = 0.0
         for (τ, w) in zip(_GAUSS5_τ, _GAUSS5_W)
-            g = w / (1 + (x0 + d * τ)^4)
+            g = w / (1 + ((x0 + d * τ)^2)^2)
             I0 += g
             I1 += τ * g
         end
