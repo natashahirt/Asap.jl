@@ -151,6 +151,17 @@ using LinearAlgebra
         @test solve_buckling!(m; n = 3).load_factors == solve_buckling!(ref; n = 3).load_factors
     end
 
+    @testset "$(nameof(T)): a spring stored twice is refused, never assembled twice" for T in (FrameModel, Model)
+        m, sp, x = a41g_bar(T, 1.0e9)
+        push!(m.springs, sp)                              # bypasses add_springs!'s check
+        @test_throws ArgumentError update!(m)
+        @test_throws ArgumentError process!(m)
+        pop!(m.springs)
+        update!(m)
+        solve!(m)
+        @test m.u[x] ≈ 1000.0 / 2.0e9 rtol = 1e-12
+    end
+
     @testset "$(nameof(T)): add_springs! rebuilds every stored spring (A-41(g) path 2)" for T in (FrameModel, Model)
         m, sp, x = a41g_bar(T, 1.0e9)
         sp.stiffness[1] = 3.0e9                           # edited, then a new spring added
