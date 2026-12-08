@@ -154,6 +154,23 @@ using LinearAlgebra: norm
         @test critical_load_factor(model) > 1.0
     end
     
+    @testset "failures propagate; the mode cutoff is relative (audit analysis S-3)" begin
+        # Cantilever column, I = 1e-2 m⁴: P_cr ≈ 5.5e8 N. Before: a −0.01 N reference load
+        # gave μ = 1/λ ≈ 2e-11 < 1e-10 (absolute cutoff), no mode, λ = Inf, "stable";
+        # a NaN load was caught, warned, and also read as λ = Inf, stable.
+        function col(P)
+            n1 = Node([0.0, 0, 0], :fixed); n2 = Node([0.0, 0, 3.0], :free)
+            sec = Section(0.1, 200e9, 77e9, 1e-2, 1e-2, 1e-2, 7850.0)
+            return Model([n1, n2], Asap.FrameElement[Element(n1, n2, sec)],
+                         Asap.AbstractLoad[NodeForce(n2, [0.0, 0, P])])
+        end
+        Pcr = critical_load_factor(col(-1e3)) * 1e3
+        @test isfinite(Pcr)
+        @test critical_load_factor(col(-1e-2)) * 1e-2 ≈ Pcr rtol = 1e-8
+        @test_throws ArgumentError critical_load_factor(col(NaN))
+        @test_throws ArgumentError is_stable(col(NaN))
+    end
+
     @testset "Result Summary" begin
         # Just test that summary functions work without error
         L = 3.0u"m"
