@@ -316,41 +316,34 @@ start, `M_B` clockwise at the end."""
             -x * (L - x)^2 / L^2, x^2 * (L - x) / L^2)
 end
 
-"""Fixed-end forces `(R_A, R_B, M_A, M_B)` of a total transverse force `Δ` spread
-uniformly over `[a, b]` (`a == b`: a point force)."""
-@inline function _spread_fem(L, a, b, Δ)
-    RA = RB = MA = MB = zero(promote_type(typeof(L), typeof(Δ)))
-    half, mid = (b - a) / 2, (a + b) / 2
-    @inbounds for k in 1:3
-        ra, rb, ma, mb = _unit_point_fem(L, mid + half * _GAUSS3_ξ[k])
-        c = Δ * _GAUSS3_W[k] / 2
-        RA += c * ra; RB += c * rb; MA += c * ma; MB += c * mb
-    end
-    return RA, RB, MA, MB
-end
-
 """
-    _fem_linear_partial(L, a, b, w_a, w_b) -> (R_A, R_B, M_A, M_B)
+    _fem_linear_partial(L, a, b, w_a, w_b, h = (b - a) / 2) -> (R_A, R_B, M_A, M_B)
 
 Fixed-fixed end forces of a transverse load varying linearly from `w_a` at `a` to `w_b`
 at `b` (N/m; `0 ≤ a ≤ b ≤ L`, m), in the convention of [`_unit_point_fem`](@ref): the
-integral over `[a, b]` of `w(x)` times the unit point-force kernels. The kernels are cubic
-in `x` and `w` is linear, so the integrand has degree 4 and three-point Gauss–Legendre
-(exact to degree 5) gives the integral exactly. Each term is a weight times the load at
-a point, so there is no cancellation on a short segment (a closed form `I(b) − I(a)`
-cancels terms of size L⁴…L⁵).
+integral over `[a, b]` of `w(x)` times the unit point-force kernels, `h` the Jacobian of
+the map from `[-1, 1]`. The kernels are cubic in `x` and `w` is linear, so the integrand
+has degree 4 and three-point Gauss–Legendre (exact to degree 5) gives the integral
+exactly. Each term is a weight times the load at a point, so there is no cancellation on
+a short segment (a closed form `I(b) − I(a)` cancels terms of size L⁴…L⁵).
 """
-@inline function _fem_linear_partial(L, a, b, w_a, w_b)
-    RA = RB = MA = MB = zero(promote_type(typeof(L), typeof(a), typeof(w_a), typeof(w_b)))
+@inline function _fem_linear_partial(L, a, b, w_a, w_b, h = (b - a) / 2)
+    RA = RB = MA = MB = zero(promote_type(typeof(L), typeof(a), typeof(b), typeof(w_a),
+                                          typeof(w_b), typeof(h)))
     half, mid = (b - a) / 2, (a + b) / 2
     @inbounds for k in 1:3
         ξ = _GAUSS3_ξ[k]
         ra, rb, ma, mb = _unit_point_fem(L, mid + half * ξ)
-        c = _GAUSS3_W[k] * half * (w_a + (w_b - w_a) * (1 + ξ) / 2)
+        c = _GAUSS3_W[k] * h * (w_a + (w_b - w_a) * (1 + ξ) / 2)
         RA += c * ra; RB += c * rb; MA += c * ma; MB += c * mb
     end
     return RA, RB, MA, MB
 end
+
+"""Fixed-end forces `(R_A, R_B, M_A, M_B)` of a total transverse force `Δ` spread
+uniformly over `[a, b]` (`a == b`: a point force): the intensity `Δ/(b − a)` times the
+Jacobian `(b − a)/2`, written as `Δ` times `h = 1/2` so that `a == b` is defined."""
+@inline _spread_fem(L, a, b, Δ) = _fem_linear_partial(L, a, b, Δ, Δ, 0.5)
 
 """Add to `fem` the fixed-end forces of equivalent transverse loads, `Δy` along local +y
 and `Δz` along +z, spread over `[a, b]` (the sign rules of `_fem_linear_segment!` with
