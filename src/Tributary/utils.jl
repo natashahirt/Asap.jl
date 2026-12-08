@@ -210,8 +210,14 @@ function _slice_length(poly, holes, x0::Float64)
     return max(total, 0.0)
 end
 
-"""x of every proper crossing between an edge of `p` and an edge of `q`."""
-function _crossing_xs(p::Vector{NTuple{2,T}}, q::Vector{NTuple{2,T}}) where {T <: Real}
+"""x of every proper crossing between an edge of `p` and an edge of `q`.
+
+Two edges are parallel, with no crossing, when each one's extent across the other's
+direction is at most `ltol` (m): `|r × s| ≤ ltol·min(|r|, |s|)`. `strip_split` passes its
+length tolerance; there a crossing this skips puts the end of one edge nearest it within
+`ltol` of the other edge, which its gap test refuses. Collinear edges after a rotation
+have `r × s` of rounding size, and `t`, `u` would be quotients of rounding residues."""
+function _crossing_xs(p::Vector{NTuple{2,T}}, q::Vector{NTuple{2,T}}, ltol::Real) where {T <: Real}
     xs = T[]
     np, nq = length(p), length(q)
     for i in 1:np
@@ -223,7 +229,7 @@ function _crossing_xs(p::Vector{NTuple{2,T}}, q::Vector{NTuple{2,T}}) where {T <
             d = q[mod1(j + 1, nq)]
             s = (d[1] - c[1], d[2] - c[2])
             den = r[1] * s[2] - r[2] * s[1]
-            abs(den) < 1e-15 && continue
+            abs(den) <= ltol * min(hypot(r[1], r[2]), hypot(s[1], s[2])) && continue
             w = (c[1] - a[1], c[2] - a[2])
             t = (w[1] * s[2] - w[2] * s[1]) / den
             u = (w[1] * r[2] - w[2] * r[1]) / den
@@ -256,7 +262,7 @@ function _slice_profile(poly::Vector{NTuple{2,Float64}},
         for p in h
             push!(xs, p[1])
         end
-        append!(xs, _crossing_xs(poly, h))
+        append!(xs, _crossing_xs(poly, h, 0.0))     # no length rule here: only exact parallels
     end
     sort!(xs)
     pos = Float64[]

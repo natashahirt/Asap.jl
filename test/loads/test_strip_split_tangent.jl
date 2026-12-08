@@ -323,6 +323,12 @@ end
         nsl, bl, sl = _sst_split(xl, tl, X)
         ml = msg(() -> _sst_tangent(nsl, bl, sl, xl, dl, tl, X))
         @test occursin("topology changes", ml) && occursin("vertex 4 of the outline and vertex 7", ml) && !occursin("runs along", ml)
+        # The same with the arm tops 1e-7 m apart: within the split's length tolerance the
+        # split merges their band lines (A-47 3b-6), so they are tied and the seed is refused.
+        xm = [(x, y == 10.0 && x >= 6.0 ? 10.0 + 1e-7 : y) for (x, y) in xl]
+        nsm, bm, sm = _sst_split(xm, tl, X)
+        mm = msg(() -> _sst_tangent(nsm, bm, sm, xm, dl, tl, X))
+        @test occursin("topology changes", mm) && occursin("vertex 8 of the outline and vertex 3", mm)
         @test occursin("dholes", msg(() -> strip_split_tangent(split, xy, d, beams, XY, types; nodes = good,
                                                                holes = [[(2.0, 1.0), (3.0, 1.0), (3.0, 2.0)]])))
     end

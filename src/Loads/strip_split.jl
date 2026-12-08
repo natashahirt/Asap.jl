@@ -78,8 +78,8 @@ own tolerance, [`strip_split`](@ref)); the derivative of that interpolation erro
 bounded by the same number, though in the tests it stays at that order. The edge types
 and the split's topology (which edges each strip reaches, the band lines, which zone node
 is nearest) are held. A seed that separates two vertices lying on one strip line across an
-axis (within 1e-9 m), such as one that turns an edge along an axis or moves one grid node of
-an orthogonal grid, changes that topology: the derivative is one-sided there, and this
+axis (within the split's length tolerance, its band-line merge, [`strip_split`](@ref)),
+such as one that turns an edge along an axis or moves one grid node of an orthogonal grid, changes that topology: the derivative is one-sided there, and this
 throws an `ArgumentError` naming the vertices (and the edge).
 
 Needs ForwardDiff loaded (the dual numbers of `AsapForwardDiffExt`).
@@ -135,7 +135,7 @@ function strip_split_tangent(split::TributarySplit, outline::Vector{NTuple{2, Fl
     # Topology held: every value tie that sets the split's topology is a tie of two vertex
     # coordinates across a strip axis (a band line, a one-way strip boundary, an edge
     # along the axis, a stretch shrinking to nothing at a vertex). Ties are taken within
-    # 1e-9 m, the widest merge the split makes (band lines); a seed that separates tied
+    # `ltol`, the widest merge the split makes (band lines, A-47 3b-6); a seed that separates tied
     # vertices (turns an edge off the axis, splits a band line) changes the topology, and
     # the split's derivative is one-sided there.
     # Vertices as (loop, index): loop 0 the outline, k ≥ 1 hole k.
@@ -151,7 +151,7 @@ function strip_split_tangent(split::TributarySplit, outline::Vector{NTuple{2, Fl
                    by = first)
         for p in eachindex(ts)
             q = p + 1
-            q <= length(ts) && ts[q][1] - ts[p][1] <= 1e-9 || continue     # sorted: neighbours suffice
+            q <= length(ts) && ts[q][1] - ts[p][1] <= ltol || continue     # sorted: neighbours suffice
             (_, dt1, k1, j1), (_, dt2, k2, j2) = ts[p], ts[q]
             abs(dt2 - dt1) <= 1e-12 * scale && continue
             n = k1 == 0 ? m : length(holes[k1])
@@ -259,7 +259,7 @@ The force profile is the same with or without moments.
 
 Unsupported zones (two axes, A-47 3b-7): where both strips through a point are free at
 both ends, no beam takes its load. Each connected such zone (the band overlay's pieces,
-connected where they share an edge longer than 1e-9 m) goes whole to the beam-end node
+connected where they share an edge longer than the tolerance) goes whole to the beam-end node
 nearest its centroid in plan (over the end nodes of the cell's beams), rigidly: a
 `NodeForce` `p·A·(0, 0, −1)` and a `NodeMoment` `p·A·(c − x_node) × (0, 0, −1)`, `A` and
 `c` the zone's area and centroid (exact polygon integrals). Typically the slab corner past
@@ -281,7 +281,12 @@ comes within the tolerance of it or of another hole, a one-axis strip free at bo
 equally near (within 1e-9 relative) two beam-end nodes, or a `:freefree` beam (torsion
 released at both ends) that roots a cantilever. The length
 tolerance is `1e-6` × the outline's bounding-box diagonal (at least 1 m), as for
-`AreaLoad`.
+`AreaLoad`. It is the one length rule of the split: points, band lines and crossings
+within it are one; two edges are parallel when each one's extent across the other is within
+it. An edge runs along an axis only to rounding (`|Δt| < 1e-12` m): taking it within the
+tolerance would drop a thin cell's short-edge load and tighten its profile tolerance (3b-6
+report). With two axes turned β from the edges of an Lx × Ly rectangle, each beam's total
+moves from β = 0 by at most p·(Lx² + Ly²)·tan β (A-47 3b-6, relation H6).
 """
 function strip_split(outline::Vector{NTuple{2, Float64}},
                      beams::AbstractVector{<:Union{Nothing, FrameElement}},
@@ -359,7 +364,7 @@ function _strip_split(outline::Vector{NTuple{2, T}},
     # touching (`_crossing_xs`), no vertex within `ltol` of the other loop's edges, one
     # vertex inside the outline, and no hole inside another.
     gap(A, B) = minimum(_point_segment_distance(p, B[j], B[mod1(j + 1, length(B))]) for p in A, j in eachindex(B))
-    apart(A, B) = isempty(_crossing_xs(A, B)) && gap(A, B) > ltol && gap(B, A) > ltol
+    apart(A, B) = isempty(_crossing_xs(A, B, ltol)) && gap(A, B) > ltol && gap(B, A) > ltol
     for (k, h) in enumerate(vholes)
         apart(voutline, h) || throw(ArgumentError(
             "strip_split: hole $k crosses or comes within $ltol m of the cell outline."))
@@ -409,15 +414,15 @@ function _strip_split(outline::Vector{NTuple{2, T}},
     if na == 1
         profs = _one_way_profiles(loop, holes, [axes[1][1], axes[1][2]],
                                   [t === :free ? 0.0 : 1.0 for t in types])
-        rooted && ((segs, bands) = _grashof_frames(loop, holes, u))
+        rooted && ((segs, bands) = _grashof_frames(loop, holes, u, ltol))
     else
-        segs, bands = _grashof_frames(loop, holes, u)
+        segs, bands = _grashof_frames(loop, holes, u, ltol)
         # Unsupported zones, each whole to its nearest beam-end node (the note at
         # `_unsupported_zones`). Per unit pressure the force is A·(0, 0, −1) and the moment
         # A·(r × (0, 0, −1)) = A·(−r₂, r₁, 0), r = c − x_node in plan; times `pressure`
         # as a TributaryLoad's widths are (`intensities`), here once at construction.
         zone_area = zero(T)
-        for (A, (s, t)) in _unsupported_zones(segs, bands, types)
+        for (A, (s, t)) in _unsupported_zones(segs, bands, types, ltol)
             c = (s * u[1] - t * u[2], s * u[2] + t * u[1])
             n = _zone_node(beams, A, c, voutline)
             xn = node_xy(n)
@@ -437,7 +442,7 @@ function _strip_split(outline::Vector{NTuple{2, T}},
         if na == 1
             α, w = profs[j][1], max.(profs[j][2], 0.0)
         else
-            ivs, sinθ = _grashof_pieces(segs, bands, types, j, 2)
+            ivs, sinθ = _grashof_pieces(segs, bands, types, j, 2, ltol)
             α, w, tol = _grashof_profile(segs, ivs, sinθ, j)
             any(>(0.0), w) || throw(ArgumentError("strip_split: beam :$(b.id) (elementID " *
                                                   "$(b.elementID)) on edge $i got no load from the split."))
@@ -446,7 +451,7 @@ function _strip_split(outline::Vector{NTuple{2, T}},
         total += Lb * _trapezoid(α, w)
         μ, M = _NO_MOMENT_POSITIONS, _NO_MOMENTS
         if rooted && types[j] === :discontinuous
-            na == 1 && ((ivs, sinθ) = _grashof_pieces(segs, bands, types, j, 1))
+            na == 1 && ((ivs, sinθ) = _grashof_pieces(segs, bands, types, j, 1, ltol))
             μ, M = _cantilever_moment_profile(segs, ivs, sinθ, j, dirs)
             P, Q = loop[j], loop[mod1(j + 1, m)]
             x = (Q[1] - P[1], Q[2] - P[2]) ./ hypot(Q[1] - P[1], Q[2] - P[2])
@@ -638,18 +643,17 @@ const _GrashofPiece{T} = @NamedTuple{iL::Int, iR::Int, left::Bool, whole::Bool, 
                                      co::Vector{NTuple{2, Float64}}}
 
 """
-    _grashof_frames(loop, holes, u) -> (segs, bands)
+    _grashof_frames(loop, holes, u, ltol) -> (segs, bands)
 
 The boundary segments `(P, Q, id)` of the counterclockwise `loop` and the `holes` in
 frame 1, `(s, t) = (X·u, X·v)` with `v = (-u₂, u₁)`, and frame 2, its swap; loop edge
 `i` is segment `i` with id `i`, hole edges follow with id 0. `bands[k]` are frame k's
 band lines, the `t` values of all vertices, so frame 2's band lines are frame 1's vertex
-`s` values and the reverse. Band lines closer than 1e-9 m are one line: rounding can
-put two vertex lines of an axis-aligned edge ~1e-16 apart, and the sliver between them
-has no strip in it.
+`s` values and the reverse. Band lines within `ltol` (m, the cell's length tolerance) of
+the one before are one line.
 """
 function _grashof_frames(loop::Vector{NTuple{2, T}}, holes::Vector{Vector{NTuple{2, T}}},
-                         u::NTuple{2, Float64}) where {T <: Real}
+                         u::NTuple{2, Float64}, ltol::Float64) where {T <: Real}
     v = (-u[2], u[1])
     segs = ntuple(_ -> Tuple{NTuple{2, T}, NTuple{2, T}, Int}[], 2)
     for (h, l) in enumerate(Iterators.flatten(((loop,), holes)))
@@ -661,12 +665,12 @@ function _grashof_frames(loop::Vector{NTuple{2, T}}, holes::Vector{Vector{NTuple
             push!(segs[2], ((P[2], P[1]), (Q[2], Q[1]), id))
         end
     end
-    bands = ntuple(k -> (b = sort!(unique!([q[1][2] for q in segs[k]])); b[[true; diff(b) .> 1e-9]]), 2)
+    bands = ntuple(k -> (b = sort!(unique!([q[1][2] for q in segs[k]])); b[[true; diff(b) .> ltol]]), 2)
     return segs, bands
 end
 
 """
-    _unsupported_zones(segs, bands, types) -> [(A, (s, t))]
+    _unsupported_zones(segs, bands, types, ltol) -> [(A, (s, t))]
 
 Area (m²) and centroid (frame 1 of [`_grashof_frames`](@ref)) of each connected zone with
 no support along either axis (two axes). Pieces of the band overlay: each axis-1 stretch
@@ -674,7 +678,7 @@ free at both ends between two band lines (a quadrilateral), cut at frame 2's ban
 where the crossing stretch can change; a part is unsupported when its crossing stretch
 (checked at a point inside it) is free at both ends too. Areas and centroids are
 exact polygon integrals of the pieces (`_polygon_area`, `_poly_centroid`); pieces sharing
-an edge longer than 1e-9 m (the band-line tolerance) are one zone.
+an edge longer than `ltol` (the band-line tolerance) are one zone.
 
 ENGINEERING JUDGMENT (A-47 3b-7, user, 7 Dec 2026, "New mechanism, option A"): the strip
 method gives such a zone no support (no strip through it reaches a beam), as the slab
@@ -684,7 +688,7 @@ centroid (normally the corner column node). The transfer is statics: a rigid zon
 p·A at its centroid c is a force p·A and a moment p·A·(c − x_node) × (0, 0, −1) at the node,
 so the node loads reproduce the zone load's total and its moment about any point exactly.
 """
-function _unsupported_zones(segs, bands, types::Vector{Symbol})
+function _unsupported_zones(segs, bands, types::Vector{Symbol}, ltol::Float64)
     free(k, i) = _grashof_type(types, segs[k][i][3]) === :free
     T = _seg_type(segs[1])
     zones = Tuple{T, NTuple{2, T}}[]
@@ -697,7 +701,7 @@ function _unsupported_zones(segs, bands, types::Vector{Symbol})
             (free(1, iL) && free(1, iR)) || continue
             L0, L1, R0, R1 = s_at(1, iL, t0), s_at(1, iL, t1), s_at(1, iR, t0), s_at(1, iR, t1)
             lo, hi = min(L0, L1), max(R0, R1)
-            cs = [lo; filter(c -> lo + 1e-9 < c < hi - 1e-9, bands[2]); hi]
+            cs = [lo; filter(c -> lo + ltol < c < hi - ltol, bands[2]); hi]
             for r in 1:(length(cs) - 1)
                 a = (cs[r] + cs[r + 1]) / 2
                 # The stretch on the line s = a: sL(t) ≤ a ≤ sR(t), t in [t0, t1].
@@ -725,7 +729,7 @@ function _unsupported_zones(segs, bands, types::Vector{Symbol})
     # Connected zones: merge the labels of every two pieces that share an edge.
     label = collect(eachindex(pieces))
     for i in eachindex(pieces), j in (i + 1):length(pieces)
-        label[i] != label[j] && _pieces_touch(pieces[i], pieces[j], 1e-9) &&
+        label[i] != label[j] && _pieces_touch(pieces[i], pieces[j], ltol) &&
             replace!(label, label[j] => label[i])
     end
     for l in unique(label)
@@ -776,7 +780,7 @@ end
 The two-axis width profile (m) on the beamed edge `e` of the counterclockwise loop of
 [`_grashof_frames`](@ref), at positions `α` along the edge (0 at its start), and its
 interpolation tolerance `tol` (m); `ivs, sinθ` are the edge's two-axis pieces
-(`_grashof_pieces(segs, bands, types, e, 2)`).
+(`_grashof_pieces(segs, bands, types, e, 2, ltol)`).
 
 On edge `e`, axis k's profile breaks at its own band lines and where either end of the
 stretch crosses a band line of the other axis. Between breaks the stretch, its receiving
@@ -944,15 +948,16 @@ function _piece_first_moment(segs, k, P::_GrashofPiece, sL, sR, near::Bool)
 end
 
 """
-    _grashof_pieces(segs, bands, types, e, na) -> (ivs, sinθ)
+    _grashof_pieces(segs, bands, types, e, na, ltol) -> (ivs, sinθ)
 
 The pieces of the `na` axes on the beamed edge `e` (see `_grashof_profile`), cut into
 elementary intervals `ivs = [(α0, α1, (piece of axis 1, piece of axis 2))]` along the
 edge (`nothing` for an axis that runs along the edge or is not used), and `|sin θ|` of
-the edge to each axis. With one axis the crossing strips are not looked up: each piece
+the edge to each axis. An edge runs along an axis only to rounding (`1e-12` m across it;
+not `ltol`, see `strip_split`). With one axis the crossing strips are not looked up: each piece
 has one part with `c_o = ∞` (share 1).
 """
-function _grashof_pieces(segs, bands, types::Vector{Symbol}, e::Int, na::Int)
+function _grashof_pieces(segs, bands, types::Vector{Symbol}, e::Int, na::Int, ltol::Float64)
     s_at(k, i, t) = _seg_s_at_t(segs[k][i], t)
     ty(k, i) = _grashof_type(types, segs[k][i][3])
     found(e) = throw(ArgumentError("strip_split: no strip reaches edge $e of the cell; this is a defect."))
@@ -970,9 +975,9 @@ function _grashof_pieces(segs, bands, types::Vector{Symbol}, e::Int, na::Int)
         abs(tQ - tP) < 1e-12 && continue                     # the edge runs along axis k
         sinθ[k] = abs(tQ - tP) / hypot(sQ - sP, tQ - tP)
         tlo, thi = minmax(tP, tQ)
-        # Band lines and crossings within 1e-9 m of a band end or a stretch end are
-        # not breaks (as in one-way): rounding would make slivers with no strip in them.
-        tb = [tlo; filter(t -> tlo + 1e-9 < t < thi - 1e-9, bands[k]); thi]
+        # Band lines and crossings within `ltol` of a band end or a stretch end are
+        # not breaks: the sliver between them has no strips of its own.
+        tb = [tlo; filter(t -> tlo + ltol < t < thi - ltol, bands[k]); thi]
         for b in 1:(length(tb) - 1)
             t0, t1 = tb[b], tb[b + 1]
             tm = (t0 + t1) / 2
@@ -997,7 +1002,7 @@ function _grashof_pieces(segs, bands, types::Vector{Symbol}, e::Int, na::Int)
                 for c in bands[o]
                     min(f0, f1) < c < max(f0, f1) || continue
                     t = t0 + (c - f0) / (f1 - f0) * (t1 - t0)
-                    t0 + 1e-9 < t < t1 - 1e-9 && push!(tc, t)
+                    t0 + ltol < t < t1 - ltol && push!(tc, t)
                 end
             end
             sort!(unique!(tc))
@@ -1006,7 +1011,7 @@ function _grashof_pieces(segs, bands, types::Vector{Symbol}, e::Int, na::Int)
                 tz > ta || continue
                 tq = (ta + tz) / 2
                 lo, hi = _piece_ends(segs, k, proto, tq)
-                cuts = filter(c -> lo + 1e-9 < c < hi - 1e-9, bands[o])
+                cuts = filter(c -> lo + ltol < c < hi - ltol, bands[o])
                 as = [lo; cuts; hi]
                 jL, jR, co = Int[], Int[], NTuple{2, Float64}[]
                 for r in 1:(length(as) - 1)

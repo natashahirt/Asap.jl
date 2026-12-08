@@ -4,6 +4,7 @@
 using Test
 using Asap
 using ForwardDiff
+using Random
 using Unitful
 
 const _SS_SEC = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-4u"m^4", 5e-5u"m^4", 2e-5u"m^4")
@@ -666,6 +667,28 @@ end
         # A hole 1e-5 m from the outline is more than the tolerance (1e-5 m) away: taken.
         @test length(strip_split(rect, beams, _SS_X, types, p; holes = [sq(5.0, 1.0, 1.0 - 2e-5)]).loads) == 3
     end
+    @testset "two aligned holes after a rigid motion: taken, no false crossing (A-47 3b-6)" begin
+        # Side by side, gap d: the top edges are collinear and disjoint, as are the bottom
+        # ones. A rotation leaves rounding in r × s; read against an absolute 1e-15 they
+        # crossed, and the cell was refused, in 30–60 of 1000 motions. Parallel is now a
+        # length: each edge's extent across the other within the cell's tolerance.
+        sq(x0, y0, a) = [(x0, y0), (x0 + a, y0), (x0 + a, y0 + a), (x0, y0 + a)]
+        bay = [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)]
+        rng = Xoshiro(20261208)
+        @testset "gap $d m" for d in (0.1, 0.01, 1e-4)
+            refused = 0
+            for _ in 1:1000
+                θ, tx, ty = 360 * rand(rng), 20 * rand(rng) - 10, 20 * rand(rng) - 10
+                g(q) = (cosd(θ) * q[1] - sind(θ) * q[2] + tx, sind(θ) * q[1] + cosd(θ) * q[2] + ty)
+                holes = [g.(sq(3.0, 3.0, 2.0)), g.(sq(5.0 + d, 3.0, 2.0))]
+                xy = g.(bay)
+                refused += _ss_throws(() -> strip_split(xy, _ss_cell(xy)[2], [g((1.0, 0.0)) .- (tx, ty)],
+                                                        fill(:discontinuous, 4), p; holes = holes),
+                                      "holes 1 and 2 cross")
+            end
+            @test refused == 0
+        end
+    end
 end
 
 # The wild-geometry set: (name, outline (ccw), holes, edge types, axis sets). Free edges and
@@ -1186,6 +1209,35 @@ end
 end
 println("strip_split moment balance, worst residual / bound per case (case, axes, ratio):")
 foreach(r -> println("  ", r), sort(_SS_CLOSE_ERR; by = r -> -r[3])[1:10])
+
+@testset "strip_split, two axes β off the edges of a long thin cell (A-47 3b-6)" begin
+    # 20 × 0.5 m, all edges pinned, both axes turned β from the edges, in place and after a
+    # rigid motion. Each corner has a sliver L·β wide; there one ulp of t moved a strip's far
+    # end by ulp/sin β, the profile was a staircase, and refining threw after 40 bisections
+    # for β from 1e-10 to 1e-8. Band lines within the length tolerance are now one line. H6 (by hand, the 3b-6 report §2):
+    # each beam's total moves from β = 0 by at most p·(Lx² + Ly²)·tan β plus both profiles'
+    # tolerances.
+    p = 4.0e3
+    Lx, Ly = 20.0, 0.5
+    bay = [(0.0, 0.0), (Lx, 0.0), (Lx, Ly), (0.0, Ly)]
+    rot(q) = (cosd(37.0) * q[1] - sind(37.0) * q[2], sind(37.0) * q[1] + cosd(37.0) * q[2])
+    tolF(l) = p * 1e-4 * maximum(l.widths) * hypot(l.element.nodeEnd.position[1] - l.element.nodeStart.position[1],
+                                                   l.element.nodeEnd.position[2] - l.element.nodeStart.position[2])
+    @testset "β = $β, $(moved ? "moved" : "in place")" for β in (1e-10, 3e-10, 1e-9, 3e-9, 1e-8), moved in (false, true)
+        g(q) = moved ? rot(q) .+ (5.3, -2.1) : q
+        dirs(b) = (moved ? rot : identity).([(cos(b), sin(b)), (-sin(b), cos(b))])
+        xy = g.(bay)
+        _, beams = _ss_cell(xy)
+        sp = strip_split(xy, beams, dirs(β), fill(:discontinuous, 4), p)
+        sp0 = strip_split(xy, beams, dirs(0.0), fill(:discontinuous, 4), p)
+        @test abs(_ss_moments(sp.loads)[1] - p * Lx * Ly) <= sum(tolF, sp.loads) + 1e-12 * p * Lx * Ly
+        res, bound = _ss_closure(sp, xy, _SS_NOHOLE, p, 2)
+        @test res <= bound
+        for (l, l0) in zip(sp.loads, sp0.loads)
+            @test abs(_ss_moments([l])[1] - _ss_moments([l0])[1]) <= p * (Lx^2 + Ly^2) * tan(β) + tolF(l) + tolF(l0)
+        end
+    end
+end
 
 # ---- Unsupported zones (A-47 3b-7) -----------------------------------------------------
 # Two axes: a connected zone where both strips through every point are free at both ends
