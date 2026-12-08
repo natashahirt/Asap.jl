@@ -24,25 +24,29 @@ end
 # =============================================================================
 
 """
-    ElementProps
+    ElementProps{T, M}
 
-Pre-stripped (unitless Float64) element properties, computed once per element
-and passed into `accumulate_force!` / `accumulatedisp!` to avoid repeated
-`ustrip` calls inside inner loops.
+Element properties read by `accumulate_force!` / `accumulatedisp!`, computed once per
+element: the 3×3 direction-cosine block `Rv`, the length `L` (m) and area `A` (m²) in
+number type `T` (`Float64` on the production path; dual numbers when the demand tangent
+evaluates a member row at dual geometry, `demand_tangent`), and `E` (Pa), `Ix`, `Iy` (m⁴),
+which only the deflection kernels read.
 """
-struct ElementProps
-    Rv::SubArray{Float64, 2, Matrix{Float64}, Tuple{UnitRange{Int64}, UnitRange{Int64}}, false}
-    L::Float64
+struct ElementProps{T <: Real, M <: AbstractMatrix{T}}
+    Rv::M
+    L::T
+    A::T
     E::Float64
     Ix::Float64   # strong-axis I (I₂ / Iy in Asap convention)
     Iy::Float64   # weak-axis I  (I₃ / Iz in Asap convention)
 end
 
-"""Pre-strip element properties once for hot-path force/displacement loops."""
+"""Element properties of `element` from its processed geometry and section."""
 @inline function ElementProps(element::AbstractElement)
     ElementProps(
         (@view element.R[1:3, 1:3]),
         element.length,
+        element.section.A,
         element.section.E,
         element.section.Ix,
         element.section.Iy,

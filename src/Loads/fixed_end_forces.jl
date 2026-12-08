@@ -12,6 +12,16 @@ dual-number geometry, section and load magnitude, so dF/dp comes from the same c
 =#
 
 """
+    _nonzero_part(x) -> Bool
+
+Whether `x` carries a nonzero derivative: `false` for a plain number; the sensitivity
+dual number (`AsapForwardDiffExt`) answers for its partial. The kernels below skip a
+segment whose load is below a round-off threshold; a segment whose load is ~0 but whose
+derivative is not must not be skipped, or its derivative is lost.
+"""
+_nonzero_part(::Real) = false
+
+"""
     _q_local_point(L, LCS, R3, P, position)
 
 Local fixed-end forces of a point load `P` (global 3-vector, N) at `position × L` from
@@ -227,7 +237,7 @@ function _q_local_trib(L, R3, positions, w_vals, direction, mpos, moments, p)
     end
     
     # Initialize FEM accumulator [ax1, vy1, vz1, 0, my1, mz1, ax2, vy2, vz2, 0, my2, mz2]
-    fem = zeros(promote_type(typeof(L), eltype(w_vals), typeof(px)), 12)
+    fem = zeros(promote_type(typeof(L), eltype(positions), eltype(w_vals), typeof(px)), 12)
     
     # Sum contributions from each linear segment — in-place accumulation
     for i in 1:(length(positions) - 1)
@@ -238,7 +248,7 @@ function _q_local_trib(L, R3, positions, w_vals, direction, mpos, moments, p)
         
         # Skip zero-length or zero-load segments
         (s_b - s_a) < 1e-12 && continue
-        (abs(w_a) + abs(w_b)) < 1e-12 && continue
+        ((abs(w_a) + abs(w_b)) < 1e-12 && !_nonzero_part(w_a) && !_nonzero_part(w_b)) && continue
         
         _fem_linear_segment!(fem, L, s_a, s_b, w_a, w_b, px, py, pz)
     end
@@ -427,7 +437,7 @@ Fixed-end forces for uniform load w over partial span [a, b] on beam of length L
 Returns (R_A=..., R_B=..., M_A=..., M_B=...) where positive M is counterclockwise.
 """
 function _fem_uniform_partial(L::Real, a::Real, b::Real, w::Real)
-    abs(w) < 1e-15 && return (R_A=0.0, R_B=0.0, M_A=0.0, M_B=0.0)
+    (abs(w) < 1e-15 && !_nonzero_part(w)) && return (R_A=0.0, R_B=0.0, M_A=0.0, M_B=0.0)
     
     # Integrals for fixed-fixed beam FEMs
     # R_A = ∫[a,b] w*(L-x)²*(L+2x)/L³ dx
@@ -473,7 +483,7 @@ Fixed-end forces for triangular load (0 at a, w_peak at b) over [a, b] on beam o
 Returns (R_A=..., R_B=..., M_A=..., M_B=...) where positive M is counterclockwise.
 """
 function _fem_triangular_partial(L::Real, a::Real, b::Real, w_peak::Real)
-    abs(w_peak) < 1e-15 && return (R_A=0.0, R_B=0.0, M_A=0.0, M_B=0.0)
+    (abs(w_peak) < 1e-15 && !_nonzero_part(w_peak)) && return (R_A=0.0, R_B=0.0, M_A=0.0, M_B=0.0)
     
     ℓ = b - a
     ℓ < 1e-12 && return (R_A=0.0, R_B=0.0, M_A=0.0, M_B=0.0)

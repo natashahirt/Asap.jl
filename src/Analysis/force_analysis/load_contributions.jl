@@ -34,6 +34,8 @@ end
 
 """
 Accumulate the internal forces caused by a TributaryLoad to the current element.
+`mag` is the load's profile and pressure in the form of [`_load_magnitude`](@ref) (the
+load's own by default; the demand tangent passes it in dual numbers).
 
 The load is piecewise linear in intensity. Each segment is integrated exactly:
 the simple-span field `Ra x - ∫ w (x - ξ) dξ`, minus the end moments of the
@@ -45,26 +47,28 @@ load's distributed moment, if any, adds its field ([`_accumulate_couple!`](@ref)
 including the torque `T`.
 """
 function accumulate_force!(load::TributaryLoad,
-    xvals::AbstractVector{Float64},
-    P::Vector{Float64},
-    My::Vector{Float64},
-    Vy::Vector{Float64},
-    Mz::Vector{Float64},
-    Vz::Vector{Float64},
-    T::Vector{Float64},
-    ep::ElementProps)
+    xvals::AbstractVector,
+    P::AbstractVector,
+    My::AbstractVector,
+    Vy::AbstractVector,
+    Mz::AbstractVector,
+    Vz::AbstractVector,
+    T::AbstractVector,
+    ep::ElementProps,
+    mag = _load_magnitude(load))
 
     L = ep.L
     d1, d2, d3 = load.direction
     ux, uy, uz = _rotate_to_local(ep.Rv, d1, d2, d3)
-    w = intensities(load)
-    positions = load.positions
+    w = mag.widths .* mag.pressure
+    positions = mag.positions
+    z = zero(promote_type(typeof(L), eltype(w), eltype(positions)))
 
     # Start reaction of the simple span and fixed-fixed end moment magnitudes,
     # per unit load direction.
-    Ra = 0.0
-    mA = 0.0
-    mB = 0.0
+    Ra = z
+    mA = z
+    mB = z
     for i in 1:(length(positions) - 1)
         a = positions[i] * L
         b = positions[i + 1] * L
@@ -83,8 +87,8 @@ function accumulate_force!(load::TributaryLoad,
     Vend = (eA - eB) / L
 
     @inbounds for (j, x) in enumerate(xvals)
-        F = 0.0
-        Fm = 0.0
+        F = z
+        Fm = z
         for i in 1:(length(positions) - 1)
             a = positions[i] * L
             b = positions[i + 1] * L
@@ -101,14 +105,15 @@ function accumulate_force!(load::TributaryLoad,
         Mz[j] += uz * M
         Vz[j] += uz * V
     end
-    isempty(load.moment_positions) || _accumulate_couple!(load, xvals, My, Vy, Mz, Vz, T, ep)
+    isempty(mag.moment_positions) || _accumulate_couple!(load, xvals, My, Vy, Mz, Vz, T, ep, mag)
     return nothing
 end
 
 """
-    _accumulate_couple!(load::TributaryLoad, xvals, My, Vy, Mz, Vz, T, ep)
+    _accumulate_couple!(load::TributaryLoad, xvals, My, Vy, Mz, Vz, T, ep, mag)
 
-Add the internal forces of the load's distributed moment (`_fem_couple!`, whose
+Add the internal forces of the load's distributed moment (`mag.moments .* mag.pressure`
+at `mag.moment_positions`, [`_load_magnitude`](@ref)) (`_fem_couple!`, whose
 derivation this follows) at the stations `xvals`.
 
 - Torque: `T(x) = T_A′ − ∫₀ˣ t`, `T_A′` the start share after the release.
@@ -121,12 +126,14 @@ derivation this follows) at the stations `xvals`.
 Signs as the force part: the code's `Vy`, `My` (`Vz`, `Mz`) are −1 × the field of a
 unit load along local +y (+z), so a load `Δ` along +y adds `−Δ ×` its field.
 """
-function _accumulate_couple!(load::TributaryLoad{R}, xvals, My, Vy, Mz, Vz, T, ep::ElementProps) where {R}
+function _accumulate_couple!(load::TributaryLoad{R}, xvals, My, Vy, Mz, Vz, T, ep::ElementProps,
+                             mag) where {R}
     L, R3 = ep.L, ep.Rv
-    mpos, ms, p = load.moment_positions, load.moments, load.pressure
+    mpos, ms, p = mag.moment_positions, mag.moments, mag.pressure
     n = length(mpos)
+    z = zero(promote_type(typeof(L), eltype(R3), eltype(mpos), eltype(eltype(ms)), typeof(p)))
     # Simple-span start reactions, fixed-fixed end moment magnitudes, end torques.
-    Ray = Raz = mAy = mBy = mAz = mBz = TA = TB = 0.0
+    Ray = Raz = mAy = mBy = mAz = mBz = TA = TB = z
     for k in 0:n
         a, b, Δy, Δz, ta, tb = _couple_piece(R3, mpos, ms, p, L, k)
         c = (a + b) / 2
@@ -142,13 +149,13 @@ function _accumulate_couple!(load::TributaryLoad{R}, xvals, My, Vy, Mz, Vz, T, e
     eAy, eBy = _tributary_end_moments(load.element, mAy, mBy)
     eAz, eBz = _tributary_end_moments(load.element, mAz, mBz)
     # The start torque after the release, read from the rule assembly applies (`_q_release`).
-    tq = zeros(12); tq[4] = -TA; tq[10] = -TB
+    tq = zeros(typeof(z), 12); tq[4] = -TA; tq[10] = -TB
     TA′ = -_q_release(R, tq, L)[4]
     Vy0 = Ray + (eAy - eBy) / L
     Vz0 = Raz + (eAz - eBz) / L
     @inbounds for (j, x) in enumerate(xvals)
         # ∫₀ˣ g (x − ξ) dξ of each equivalent load (a piece at a counts for x > a), ∫₀ˣ t.
-        Fmy = Fmz = Tx = 0.0
+        Fmy = Fmz = Tx = z
         for k in 0:n
             a, b, Δy, Δz, ta, tb = _couple_piece(R3, mpos, ms, p, L, k)
             x > a || continue
@@ -173,23 +180,25 @@ end
 # =============================================================================
 
 """
-Accumlate the internal forces cause by a given load to the current element
+Accumulate the internal forces caused by a LineLoad of global intensity `mag` (N/m; the
+load's `value` by default) to the current element.
 """
-function accumulate_force!(load::LineLoad, 
-    xvals::AbstractVector{Float64}, 
-    P::Vector{Float64},
-    My::Vector{Float64}, 
-    Vy::Vector{Float64}, 
-    Mz::Vector{Float64}, 
-    Vz::Vector{Float64},
-    T::Vector{Float64},
-    ep::ElementProps)
+function accumulate_force!(load::LineLoad,
+    xvals::AbstractVector,
+    P::AbstractVector,
+    My::AbstractVector,
+    Vy::AbstractVector,
+    Mz::AbstractVector,
+    Vz::AbstractVector,
+    T::AbstractVector,
+    ep::ElementProps,
+    mag = _load_magnitude(load))
 
     L = ep.L
 
-    v1 = load.value[1]
-    v2 = load.value[2]
-    v3 = load.value[3]
+    v1 = mag[1]
+    v2 = mag[2]
+    v3 = mag[3]
     wx, wy, wz = _rotate_to_local(ep.Rv, v1, v2, v3)
 
     @inbounds for (j, x) in enumerate(xvals)
@@ -207,24 +216,26 @@ end
 # =============================================================================
 
 """
-Accumlate the internal forces cause by a given load to the current element
+Accumulate the internal forces caused by a PointLoad of global force `mag` (N; the load's
+`value` by default) at its `position` to the current element.
 """
-function accumulate_force!(load::PointLoad, 
-    xvals::AbstractVector{Float64}, 
-    P::Vector{Float64},
-    My::Vector{Float64}, 
-    Vy::Vector{Float64}, 
-    Mz::Vector{Float64}, 
-    Vz::Vector{Float64},
-    T::Vector{Float64},
-    ep::ElementProps)
+function accumulate_force!(load::PointLoad,
+    xvals::AbstractVector,
+    P::AbstractVector,
+    My::AbstractVector,
+    Vy::AbstractVector,
+    Mz::AbstractVector,
+    Vz::AbstractVector,
+    T::AbstractVector,
+    ep::ElementProps,
+    mag = _load_magnitude(load))
 
     L = ep.L
     frac = load.position
 
-    v1 = load.value[1]
-    v2 = load.value[2]
-    v3 = load.value[3]
+    v1 = mag[1]
+    v2 = mag[2]
+    v3 = mag[3]
     px, py, pz = _rotate_to_local(ep.Rv, v1, v2, v3)
 
     @inbounds for (j, x) in enumerate(xvals)
@@ -243,24 +254,26 @@ end
 
 """
 Accumulate the internal forces caused by a GravityLoad (self-weight) to the current element.
-GravityLoad applies a distributed load equal to ρ * A * g in the global -Z direction.
+GravityLoad applies a distributed load equal to ρ * A * g in the global -Z direction, with
+A = `ep.A` and g = `mag` (the load's `factor` by default).
 """
-function accumulate_force!(load::GravityLoad, 
-    xvals::AbstractVector{Float64}, 
-    P::Vector{Float64},
-    My::Vector{Float64}, 
-    Vy::Vector{Float64}, 
-    Mz::Vector{Float64}, 
-    Vz::Vector{Float64},
-    T::Vector{Float64},
-    ep::ElementProps)
+function accumulate_force!(load::GravityLoad,
+    xvals::AbstractVector,
+    P::AbstractVector,
+    My::AbstractVector,
+    Vy::AbstractVector,
+    Mz::AbstractVector,
+    Vz::AbstractVector,
+    T::AbstractVector,
+    ep::ElementProps,
+    mag = _load_magnitude(load))
 
     element = load.element
     L = ep.L
 
     ρ = element.section.ρ
-    A = element.section.A
-    g = load.factor
+    A = ep.A
+    g = mag
     w_mag = ρ * A * g
 
     wx, wy, wz = _rotate_to_local(ep.Rv, 0.0, 0.0, -w_mag)

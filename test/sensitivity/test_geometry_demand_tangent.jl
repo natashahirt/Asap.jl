@@ -1,0 +1,389 @@
+# Register A-9 G5a + G5b (docs/a9_g5_geometry.md, tests 1, 2 and 4): the demand tangent
+# under node seeds (member rows evaluated in dual numbers at dual geometry) and the
+# TributaryLoad profile seeds.
+#
+# Oracles: (1) central finite differences of U and D from models rebuilt and re-processed
+# at p ± h (no shared state with the tangent); (2) closed forms on a simple span;
+# (3) with no node seed, the dK·u + load-field split this replaced, re-implemented here
+# from its deleted source (Asap a010695, recovery_map.jl `_load_field_partial`).
+#
+# Finite-difference step and tolerance. Node seeds: h = 1e-6 m on members 4-10 m long
+# (relative 1e-7 to 2.5e-7). Truncation of the central difference is O(h²·D‴) ~
+# 1e-12·|D|/m³·m³, far below the tolerance; rounding is ~eps·|D|/h ≈ 2e-10·|D| per m.
+# So: rtol 1e-6 and atol 1e-6·max|fd| + 1e-8·max|D| per unit of the seed (50× the rounding
+# estimate). Profile seeds: the same, with h = 1e-6 in the seed's own unit (normalised
+# positions, m widths, m² moments, Pa pressure scaled by 1e3).
+
+using Test, Asap, LinearAlgebra, ForwardDiff
+
+const _GM_H = 1e-6
+
+_gm_close(d, fd, D0, scale = 1.0) =
+    isapprox(d, fd; rtol = 1e-6, atol = 1e-6 * maximum(abs, fd) + 1e-8 * maximum(abs, D0) / scale)
+
+"""Every member load type on `el`, the tributary load with a moment profile."""
+function _gm_member_loads(el; k = 1.0)
+    return Asap.AbstractLoad[
+        LineLoad(el, [0.3e3, -0.2e3, -2.0e3] .* k),
+        PointLoad(el, 0.35, [0.5e3, 0.8e3, -3.0e3] .* k),
+        GravityLoad(el, 9.81),
+        TributaryLoad(el, [0.0, 0.25, 0.7, 1.0], [0.4, 1.1, 0.9, 0.2], 3.0e3 * k, (0.1, -0.2, -1.0);
+                      moment_positions = [0.1, 0.5, 0.9],
+                      moments = [(0.2, 0.1, 0.05), (-0.1, 0.3, 0.2), (0.15, -0.2, 0.1)])]
+end
+
+"""Force rows of every element at stations off every load breakpoint, a support's
+reactions and a free node's displacements."""
+function _gm_rows(m, support, free)
+    rows = RecoveryRow[]
+    for t in eachindex(m.frame_elements), ξ in (0.0, 0.37, 0.55, 0.81, 1.0), q in (:P, :Vy, :Vz, :T, :My, :Mz)
+        push!(rows, RecoveryRow(q, t, 0, ξ))
+    end
+    append!(rows, [RecoveryRow(:reaction, support, k, 0.0) for k in 1:6])
+    append!(rows, [RecoveryRow(:u, free, k, 0.0) for k in 1:6])
+    return rows
+end
+
+# ---------------------------------------------------------------------------------------
+# Model 1: a plan frame at z = 3 on columns, with members along +X, −X, +Y, −Y and a
+# skewed member, releases on three of them. Node k moves by t·moves[k].
+#   nA(0,0)—e1(+X)—nB(4,0)—e2(−X, from nC)—nC(9,0)
+#   nB—e3(+Y)—nD(4,5)—e4(−Y, from nE)—nE(4,11);  nD—e5(skew)—nF(9,8,3.5)
+# ---------------------------------------------------------------------------------------
+const _GM_SEC = Section(0.012, 200e9, 77e9, 1.1e-4, 2.3e-4, 1.6e-4, 7850.0)
+const _GM_COL = Section(0.02, 200e9, 77e9, 3e-4, 3e-4, 2e-4, 7850.0)
+
+function _gm_plan(t = 0.0, moves = Dict{Int, NTuple{3, Float64}}())
+    xyz = [(0.0, 0.0, 3.0), (4.0, 0.0, 3.0), (9.0, 0.0, 3.0), (4.0, 5.0, 3.0), (4.0, 11.0, 3.0),
+           (9.0, 8.0, 3.5)]
+    at(k) = collect(xyz[k] .+ t .* get(moves, k, (0.0, 0.0, 0.0)))
+    nA, nB, nC, nD, nE, nF = [Node(at(k), :free) for k in 1:6]
+    bases = [Node([x, y, 0.0], :fixed) for (x, y, _) in xyz[[1, 3, 5, 6]]]
+    e1 = Element(nA, nB, _GM_SEC)
+    e2 = Element(nC, nB, _GM_SEC; release = :freefixed)
+    e3 = Element(nB, nD, _GM_SEC; release = :fixedfree)
+    e4 = Element(nE, nD, _GM_SEC)
+    e5 = Element(nD, nF, _GM_SEC; release = :freefixed)
+    cols = [Element(b, n, _GM_COL) for (b, n) in zip(bases, (nA, nC, nE, nF))]
+    loads = Asap.AbstractLoad[NodeForce(nB, [2.0e3, -1.0e3, -4.0e3])]
+    for (k, e) in enumerate((e1, e2, e3, e4, e5))
+        append!(loads, _gm_member_loads(e; k = 1.0 + 0.1k))
+    end
+    m = Model([nA, nB, nC, nD, nE, nF, bases...], Asap.FrameElement[e1, e2, e3, e4, e5, cols...], loads)
+    process!(m)
+    point = filter(l -> l isa PointLoad || l isa NodeForce, loads)
+    basis = [loads, point, filter(l -> !(l isa PointLoad || l isa NodeForce), loads)]
+    return m, basis, _gm_rows(m, 7, 2)
+end
+
+# ---------------------------------------------------------------------------------------
+# Model 2: a 3×3-node grillage at z = 0, rotated 30° in plan (no member along Y), fixed
+# perimeter, all member load types on four members; the centre node moves.
+# ---------------------------------------------------------------------------------------
+function _gm_grid(t = 0.0, moves = Dict{Int, NTuple{3, Float64}}())
+    c, s = cosd(30), sind(30)
+    nodes = Node[]
+    for j in 0:2, i in 0:2
+        k = 3j + i + 1
+        x, y = 4.0i, 4.0j
+        p = (c * x - s * y, s * x + c * y, 0.0) .+ t .* get(moves, k, (0.0, 0.0, 0.0))
+        push!(nodes, Node(collect(p), k == 5 ? :free : :fixed))
+    end
+    els = Element[]
+    for j in 0:2, i in 0:1
+        push!(els, Element(nodes[3j + i + 1], nodes[3j + i + 2], _GM_SEC))
+    end
+    for j in 0:1, i in 0:2
+        push!(els, Element(nodes[3j + i + 1], nodes[3j + i + 4], _GM_SEC))
+    end
+    loads = Asap.AbstractLoad[]
+    for e in els
+        any(n -> n === nodes[5], (e.nodeStart, e.nodeEnd)) && append!(loads, _gm_member_loads(e))
+    end
+    m = Model(nodes, Asap.FrameElement[els...], loads)
+    process!(m)
+    return m, [loads, loads[1:4]], _gm_rows(m, 1, 5)
+end
+
+"""U and D of `build(t, moves)` (fresh model)."""
+function _gm_UD(build, t, moves)
+    m, basis, rows = build(t, moves)
+    f = factor_stiffness(m)
+    U = solve(f, load_matrix(m, f, basis))
+    rm = recovery_map(m, f, rows, basis)
+    return U, demands!(zeros(length(rows), length(basis)), rm, f, U)
+end
+
+"""The tangents at t = 0 for `seed(m)`, and the central differences of U and D along `moves`."""
+function _gm_check(build, moves, seed)
+    m, basis, rows = build()
+    f = factor_stiffness(m)
+    U = solve(f, load_matrix(m, f, basis))
+    rm = recovery_map(m, f, rows, basis)
+    D0 = demands!(zeros(length(rows), length(basis)), rm, f, U)
+    seeds = [seed(m)]
+    dU = displacement_tangent(m, f, U, basis, seeds)
+    dD = demand_tangent(m, f, rm, U, dU, basis, seeds)
+    Up, Dp = _gm_UD(build, _GM_H, moves)
+    Um, Dm = _gm_UD(build, -_GM_H, moves)
+    return dU[:, :, 1], (Up .- Um) ./ 2_GM_H, dD[:, :, 1], (Dp .- Dm) ./ 2_GM_H, U, D0
+end
+
+@testset "A-9 G5a: demand tangent under node seeds" begin
+    @testset "finite differences: $name" for (name, build, moves, extra) in (
+            ("span of a −X member", _gm_plan, Dict(3 => (1.0, 0.0, 0.0)), nothing),
+            ("transverse move of a −X member's end", _gm_plan, Dict(3 => (0.0, 0.6, -0.8)), nothing),
+            ("along two Y members (+Y and −Y) and a skew one", _gm_plan, Dict(4 => (0.0, 1.0, 0.0)), nothing),
+            ("span of a −Y member", _gm_plan, Dict(5 => (0.0, -1.0, 0.0)), nothing),
+            ("skewed member end, all three directions", _gm_plan, Dict(6 => (0.3, -0.5, 0.7)), nothing),
+            ("two nodes at once", _gm_plan, Dict(3 => (0.4, 0.2, 0.1), 6 => (-0.2, 0.3, 0.5)), nothing),
+            ("grid: transverse shift in plan", _gm_grid, Dict(5 => (cosd(120), sind(120), 0.0)), nothing),
+            ("grid: vertical shift", _gm_grid, Dict(5 => (0.0, 0.0, 1.0)), nothing),
+            ("grid: oblique shift", _gm_grid, Dict(5 => (0.6, -0.3, 0.4)), nothing))
+        seed(m) = ParameterSeed(nodes = [m.nodes[k] => v for (k, v) in moves])
+        dU, dU_fd, dD, dD_fd, U, D0 = _gm_check(build, moves, seed)
+        @test _gm_close(dU, dU_fd, U)
+        @test _gm_close(dD, dD_fd, D0)
+        # The member rows carry most of the change (the test can fail on them alone).
+        nf = count(r -> r.quantity in Asap._FORCE_ROWS, build()[3])
+        @test maximum(abs, dD_fd[1:nf, :]) > 1e-3 * maximum(abs, D0)
+    end
+
+    @testset "node, section and load seeds in one direction" begin
+        # Linear in the seed: the combined tangent is the sum of the parts.
+        m, basis, rows = _gm_plan()
+        f = factor_stiffness(m)
+        U = solve(f, load_matrix(m, f, basis))
+        rm = recovery_map(m, f, rows, basis)
+        e1, trib = m.frame_elements[1], m.loads[5]
+        parts = [ParameterSeed(nodes = [m.nodes[3] => (1.0, 0.0, 0.0)]),
+                 ParameterSeed(frames = [e1 => (; A = 1e-3, Ix = 1e-5)]),
+                 ParameterSeed(loads = [trib => 100.0])]
+        both = [ParameterSeed(nodes = [m.nodes[3] => (1.0, 0.0, 0.0)], frames = [e1 => (; A = 1e-3, Ix = 1e-5)],
+                              loads = [trib => 100.0])]
+        dD = demand_tangent(m, f, rm, U, displacement_tangent(m, f, U, basis, parts), basis, parts)
+        dB = demand_tangent(m, f, rm, U, displacement_tangent(m, f, U, basis, both), basis, both)
+        @test isapprox(dB[:, :, 1], dropdims(sum(dD; dims = 3); dims = 3); rtol = 1e-12,
+                       atol = 1e-12 * maximum(abs, dD))
+    end
+
+    @testset "closed forms on a simple span" begin
+        # A simply supported member along X (translations held at both ends, torsion and
+        # axial at the start), length L, load along −Z. Statically determinate, so the
+        # midspan moment is EI-free and the whole of dM/dL is geometry:
+        # - UDL w: M(L/2) = (wL/2)(L/2) − w(L/2)²/2 = wL²/8, so dM/dL = wL/4;
+        # - point load P at L/2: each support carries P/2, M(L/2) = (P/2)(L/2) = PL/4,
+        #   so dM/dL = P/4.
+        # The seed moves the end node along the member (dL = 1 per unit p); the station
+        # ξ = 1/2 moves with it.
+        L, w, P = 6.0, 2.5e3, 4.0e3
+        for (load, M, dM) in ((el -> LineLoad(el, [0.0, 0.0, -w]), w * L^2 / 8, w * L / 4),
+                              (el -> PointLoad(el, 0.5, [0.0, 0.0, -P]), P * L / 4, P / 4))
+            a = Node([0.0, 0.0, 0.0], [false, false, false, false, true, true])    # true: free DOF
+            b = Node([L, 0.0, 0.0], [true, false, false, true, true, true])
+            el = Element(a, b, _GM_SEC)
+            ld = load(el)
+            sm = Model([a, b], Asap.FrameElement[el], Asap.AbstractLoad[ld])
+            process!(sm)
+            sb = [sm.loads]
+            sf = factor_stiffness(sm)
+            sU = solve(sf, load_matrix(sm, sf, sb))
+            srows = [RecoveryRow(:My, 1, 0, 0.5), RecoveryRow(:Mz, 1, 0, 0.5)]
+            srm = recovery_map(sm, sf, srows, sb)
+            sD = demands!(zeros(2, 1), srm, sf, sU)
+            r = argmax(abs.(sD[:, 1]))
+            @test abs(sD[r, 1]) ≈ M rtol = 1e-12                       # hand value
+            ss = [ParameterSeed(nodes = [b => (1.0, 0.0, 0.0)])]
+            sdD = demand_tangent(sm, sf, srm, sU, displacement_tangent(sm, sf, sU, sb, ss), sb, ss)
+            @test sdD[r, 1, 1] ≈ sign(sD[r, 1]) * dM rtol = 1e-10
+            @test abs(sdD[3 - r, 1, 1]) <= 1e-10 * dM                # the other plane stays unloaded
+        end
+    end
+
+    @testset "equals the dK·u + load-field split with no node seed" begin
+        # The split this replaced (deleted from recovery_map.jl, a010695), re-implemented
+        # as a reference: the force kernel on (dK_e/dp)·u_e at the stored rotation, plus
+        # each member load's field scaled by linearity in its magnitude.
+        function split_partial(m, rm, X, basis, s)
+            idx = Asap._SeedIndex(s)
+            sc = Asap._row_scratch()
+            buf = Asap._FrameKBuffers(typeof(Asap._tangent_number(0.0, 0.0)))
+            out = zeros(length(rm.rows), length(basis))
+            for (r, row) in enumerate(rm.rows), (b, loads) in enumerate(basis)
+                row.quantity in Asap._FORCE_ROWS || continue
+                el = m.frame_elements[row.target]
+                sc.xs[1] = row.ξ * el.length
+                field(l) = Asap._force_entry(Asap._internal_forces!(sc.fo, el, sc.zero_u, (l,), sc.xs, sc.ws),
+                                             row.quantity)
+                if haskey(idx.frames, el)
+                    dK = Asap._tangent_part.(Asap._dK_element(el, idx, buf))
+                    out[r, b] += Asap._force_entry(Asap._internal_forces_Ku!(sc.fo, el, dK * X[el.globalID, b],
+                                                                            (), sc.xs, sc.ws), row.quantity)
+                end
+                for l in loads
+                    (l isa Asap.ElementLoad && l.element === el) || continue
+                    dm = get(idx.loads, l, Asap._ZERO_LOAD_SEED)
+                    if l isa GravityLoad
+                        dA = get(idx.frames, el, ntuple(_ -> 0.0, 8))[3]
+                        out[r, b] += field(l) * (dA / el.section.A + dm[1] / l.factor)
+                    elseif l isa TributaryLoad
+                        out[r, b] += field(l) * (dm[1] / l.pressure)
+                    elseif l isa LineLoad
+                        dm == Asap._ZERO_LOAD_SEED || (out[r, b] += field(LineLoad(el, collect(dm))))
+                    elseif l isa PointLoad
+                        dm == Asap._ZERO_LOAD_SEED || (out[r, b] += field(PointLoad(el, l.position, collect(dm))))
+                    end
+                end
+            end
+            return out
+        end
+        m, basis, rows = _gm_plan()
+        f = factor_stiffness(m)
+        U = solve(f, load_matrix(m, f, basis))
+        rm = recovery_map(m, f, rows, basis)
+        X = full_displacements(f, U)
+        e1, e2, e5 = m.frame_elements[[1, 2, 5]]
+        L = m.loads
+        seeds = [ParameterSeed(frames = [e1 => (; A = 1.0), e5 => (; E = 1e9, Iy = 1e-5)]),
+                 ParameterSeed(frames = [e2 => (; Ix = 1e-5, J = 1e-5, A = 1e-3)]),
+                 ParameterSeed(loads = [L[2] => [10.0, -5.0, 20.0], L[3] => [3.0, 1.0, -2.0],
+                                        L[4] => 0.5, L[5] => 50.0, L[9] => 30.0])]
+        dU = zeros(length(f.dofs), length(basis), length(seeds))        # isolate the partial
+        dD = demand_tangent(m, f, rm, U, dU, basis, seeds)
+        for (j, s) in enumerate(seeds)
+            ref = split_partial(m, rm, X, basis, s)
+            nf = count(r -> r.quantity in Asap._FORCE_ROWS, rows)
+            @test maximum(abs, ref[1:nf, :]) > 0
+            @test isapprox(dD[1:nf, :, j], ref[1:nf, :]; rtol = 1e-12, atol = 1e-12 * maximum(abs, ref))
+        end
+    end
+
+    @testset "refusals" begin
+        m, basis, rows = _gm_plan()
+        f = factor_stiffness(m)
+        U = solve(f, load_matrix(m, f, basis))
+        rm = recovery_map(m, f, rows, basis)
+        dU0 = zeros(length(f.dofs), length(basis), 1)
+        # A transverse move of one end of a member along global Y (e4 at nE).
+        @test_throws ArgumentError demand_tangent(m, f, rm, U, dU0, basis,
+                                                  [ParameterSeed(nodes = [m.nodes[5] => (1.0, 0.0, 0.0)])])
+        drow = recovery_map(m, f, [RecoveryRow(:deflection, 1, 3, 0.5)], basis)
+        @test_throws ArgumentError demand_tangent(m, f, drow, U, dU0, basis,
+                                                  [ParameterSeed(nodes = [m.nodes[3] => (1.0, 0.0, 0.0)])])
+    end
+end
+
+# ---------------------------------------------------------------------------------------
+# G5b: TributaryLoad profile seeds. A portal beam under a hand-made tributary load with a
+# moment profile; the profile moves by t·(dpos, dw, dmpos, dm) and the pressure by t·dp.
+# ---------------------------------------------------------------------------------------
+const _GT_POS = [0.0, 0.2, 0.55, 0.8, 1.0]
+const _GT_W = [0.3, 1.2, 1.0, 0.6, 0.1]
+const _GT_MPOS = [0.15, 0.4, 0.85]
+const _GT_M = [(0.2, -0.1, 0.05), (-0.3, 0.25, 0.1), (0.1, 0.2, -0.15)]
+const _GT_DIR = (0.1, 0.15, -1.0)
+const _GT_D = (pressure = 400.0, positions = [0.0, 0.03, -0.05, 0.02, 0.0], widths = [0.1, -0.2, 0.3, 0.05, 0.4],
+               moment_positions = [0.02, -0.04, 0.03], moments = [(0.1, 0.05, -0.2), (0.0, -0.1, 0.3), (0.2, 0.1, 0.0)])
+
+function _gt_model(t = 0.0, d = _GT_D; dn3 = (0.0, 0.0, 0.0), load = nothing, w0 = _GT_W)
+    n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([0.0, 0.0, 3.0], :free)
+    n3 = Node(collect((5.0, 1.5, 3.2) .+ t .* dn3), :free);  n4 = Node([5.0, 1.5, 0.0], :fixed)
+    c1, beam, c2 = Element(n1, n2, _GM_COL), Element(n2, n3, _GM_SEC), Element(n4, n3, _GM_COL)
+    trib = TributaryLoad(beam, _GT_POS .+ t .* d.positions, w0 .+ t .* d.widths, 2.5e3 + t * d.pressure,
+                         _GT_DIR; moment_positions = _GT_MPOS .+ t .* d.moment_positions,
+                         moments = [m .+ t .* dm for (m, dm) in zip(_GT_M, d.moments)])
+    load === nothing || (trib = load(beam))
+    loads = Asap.AbstractLoad[trib, LineLoad(beam, [0.0, 0.0, -1.0e3]), NodeForce(n3, [1.0e3, 0.0, 0.0])]
+    m = Model([n1, n2, n3, n4], Asap.FrameElement[c1, beam, c2], loads)
+    process!(m)
+    return m, [loads, loads[1:1]], _gm_rows(m, 1, 3)
+end
+
+@testset "A-9 G5b: TributaryLoad profile seeds" begin
+    @testset "finite differences: $(keys(d))" for d in (
+            _GT_D,
+            (; positions = _GT_D.positions), (; widths = _GT_D.widths),
+            (; moment_positions = _GT_D.moment_positions), (; moments = _GT_D.moments))
+        full = merge((pressure = 0.0, positions = zeros(5), widths = zeros(5), moment_positions = zeros(3),
+                      moments = fill((0.0, 0.0, 0.0), 3)), d)
+        build(t = 0.0, _ = nothing) = _gt_model(t, full)
+        dU, dU_fd, dD, dD_fd, U, D0 = _gm_check(build, nothing, m -> ParameterSeed(loads = [m.loads[1] => d]))
+        @test maximum(abs, dD_fd) > 1e-3 * maximum(abs, D0)
+        @test _gm_close(dU, dU_fd, U)
+        @test _gm_close(dD, dD_fd, D0)
+    end
+
+    @testset "segments of zero or uniform intensity keep their derivative" begin
+        # Widths 0 at both ends of the last segment and equal on the first two: the
+        # kernels skip a segment of ~zero load and a triangular part of ~zero rise, which
+        # must not drop a nonzero derivative (`_nonzero_part`).
+        w0 = [0.8, 0.8, 0.8, 0.0, 0.0]
+        d = (; widths = [0.2, -0.1, 0.3, 0.4, 0.25])
+        full = merge((pressure = 0.0, positions = zeros(5), moment_positions = zeros(3),
+                      moments = fill((0.0, 0.0, 0.0), 3)), d)
+        # Widths cannot go below 0, so this is a forward difference: U and D are affine in
+        # the widths (the geometry is fixed), so it has no truncation error at any step.
+        m, basis, rows = _gt_model(0.0, full; w0)
+        f = factor_stiffness(m)
+        U = solve(f, load_matrix(m, f, basis))
+        rm = recovery_map(m, f, rows, basis)
+        D0 = demands!(zeros(length(rows), length(basis)), rm, f, U)
+        seeds = [ParameterSeed(loads = [m.loads[1] => d])]
+        dU = displacement_tangent(m, f, U, basis, seeds)
+        dD = demand_tangent(m, f, rm, U, dU, basis, seeds)
+        h = 1e-3
+        Up, Dp = _gm_UD((t, _) -> _gt_model(t, full; w0), h, nothing)
+        @test _gm_close(dU[:, :, 1], (Up .- U) ./ h, U)
+        @test _gm_close(dD[:, :, 1], (Dp .- D0) ./ h, D0)
+    end
+
+    @testset "with a node seed" begin
+        # The profile seed and a move of the beam's end together (the strip_split use).
+        dn3 = (0.5, -0.3, 0.2)
+        buildn(t = 0.0, _ = nothing) = _gt_model(t, _GT_D; dn3)
+        seed(m) = ParameterSeed(nodes = [m.nodes[3] => dn3], loads = [m.loads[1] => _GT_D])
+        dU, dU_fd, dD, dD_fd, U, D0 = _gm_check(buildn, nothing, seed)
+        @test _gm_close(dU, dU_fd, U)
+        @test _gm_close(dD, dD_fd, D0)
+    end
+
+    @testset "a scalar seed is the pressure-only seed" begin
+        m, basis, rows = _gt_model()
+        f = factor_stiffness(m)
+        U = solve(f, load_matrix(m, f, basis))
+        rm = recovery_map(m, f, rows, basis)
+        s1 = [ParameterSeed(loads = [m.loads[1] => 7.0])]
+        s2 = [ParameterSeed(loads = [m.loads[1] => (; pressure = 7.0)])]
+        dU1 = displacement_tangent(m, f, U, basis, s1); dU2 = displacement_tangent(m, f, U, basis, s2)
+        @test dU1 == dU2
+        @test demand_tangent(m, f, rm, U, dU1, basis, s1) == demand_tangent(m, f, rm, U, dU2, basis, s2)
+        @test isempty(s2[1].profiles)
+        # And the scalar seed is the pressure derivative (central difference in p).
+        dD = demand_tangent(m, f, rm, U, dU1, basis, s1)
+        dp = (pressure = 7.0, positions = zeros(5), widths = zeros(5), moment_positions = zeros(3),
+              moments = fill((0.0, 0.0, 0.0), 3))
+        Up, Dp = _gm_UD((t, _) -> _gt_model(t, dp), _GM_H, nothing)
+        Um, Dm = _gm_UD((t, _) -> _gt_model(t, dp), -_GM_H, nothing)
+        @test _gm_close(dD[:, :, 1], (Dp .- Dm) ./ 2_GM_H, Dp)
+    end
+
+    @testset "seed checks" begin
+        m, basis, rows = _gt_model()
+        trib, line = m.loads[1], m.loads[2]
+        @test_throws ArgumentError ParameterSeed(loads = [trib => (; widths = [1.0, 2.0])])        # length
+        @test_throws ArgumentError ParameterSeed(loads = [trib => (; moments = [(1.0, 0.0), (0.0, 0.0), (0.0, 0.0)])])
+        @test_throws ArgumentError ParameterSeed(loads = [trib => (; spans = zeros(5))])            # unknown key
+        @test_throws ArgumentError ParameterSeed(loads = [trib => (; widths = fill(NaN, 5))])       # finite
+        @test_throws ArgumentError ParameterSeed(loads = [line => (; pressure = 1.0)])              # not a TributaryLoad
+        # Coincident breakpoints seeded apart open a zero-length segment: refused.
+        jm, _, _ = _gt_model(; load = beam -> TributaryLoad(beam, [0.0, 0.5, 0.5, 1.0], [1.0, 1.0, 0.5, 0.5], 2.0e3))
+        jl = jm.loads[1]
+        jf = factor_stiffness(jm)
+        jU = solve(jf, load_matrix(jm, jf, [jm.loads]))
+        @test_throws ArgumentError displacement_tangent(jm, jf, jU, [jm.loads],
+                                                        [ParameterSeed(loads = [jl => (; positions = [0.0, 0.0, 0.1, 0.0])])])
+        # Seeded together, the jump moves: accepted.
+        @test displacement_tangent(jm, jf, jU, [jm.loads],
+                                   [ParameterSeed(loads = [jl => (; positions = [0.0, 0.1, 0.1, 0.0])])]) isa Array
+    end
+end

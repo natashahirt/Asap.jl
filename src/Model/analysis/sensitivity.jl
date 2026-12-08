@@ -29,8 +29,13 @@ functions throw.
 
 Scope (Asap/docs/derivatives_plan.md §2.4 pieces 2–4, and §3):
 - parameters: node coordinates, frame section properties (E, G, A, Ix, Iy, J, Ay, Az)
-  per element, ShellTri3 thickness and E per element, load magnitudes, and (for
+  per element, ShellTri3 thickness and E per element, load magnitudes, the profile of a
+  `TributaryLoad` (its breakpoints, widths and moment profile; A-9 G5b), and (for
   `condense_floor_tangent` only) the membrane stiffness factor α;
+- outputs: displacements (`displacement_tangent`, `displacement_adjoint`) and, for the
+  basis path, demands (`demand_tangent` in `Analysis/recovery_map.jl`: member-force rows
+  under every seed above, node moves included, A-9 G5a; reaction rows; not
+  `:deflection` rows);
 - loads: every Asap load type (see `_dF_load`), with the exceptions that throw an
   `ArgumentError` naming the load: an `AreaLoad` distributed to beams under a seed that
   moves one of its shell or beam nodes (its tributary split is not differentiable
@@ -49,6 +54,17 @@ const _SHELL_SEED_KEYS = (:thickness, :E)
 # SI unit of each seed key (seeds are plain numbers in these units).
 const _FRAME_SEED_UNITS = ("Pa", "Pa", "m^2", "m^4", "m^4", "m^4", "m^2", "m^2")
 const _SHELL_SEED_UNITS = ("m", "Pa")
+
+"""The profile part of a `TributaryLoad` seed (see [`ParameterSeed`](@ref)): d/dp of its
+breakpoints (normalised), widths (m), moment breakpoints (normalised) and moments (m²),
+each of the load's own length (zeros where the seed gives none). Its pressure seed is
+the load's `loads` entry."""
+struct _TribProfileSeed
+    positions::Vector{Float64}
+    widths::Vector{Float64}
+    moment_positions::Vector{Float64}
+    moments::Vector{NTuple{3, Float64}}
+end
 
 """
     ParameterSeed(; nodes = (), frames = (), shells = (), loads = (), factor = 0.0)
@@ -76,7 +92,16 @@ call site, naming the unit, e.g. `ustrip(u"Pa", 1u"GPa")`).
   `NodeForce`, `PointLoad`: a 3-vector of forces; `NodeMoment`: 3 moments; `LineLoad`:
   3 forces per length; `GravityLoad`: an acceleration (its `factor`); `TributaryLoad`,
   `AreaLoad`: a pressure. Geometry-dependent loads also move with `nodes`, `frames`
-  and `shells` seeds without being listed here.
+  and `shells` seeds without being listed here. A `TributaryLoad` seed may instead be a
+  NamedTuple with any of the keys `pressure` (Pa), `positions` (normalised), `widths`
+  (m), `moment_positions` (normalised) and `moments` (m², one 3-vector per breakpoint):
+  d/dp of its pressure and of its profile, each vector of the load's own length; a
+  missing key is zero, and a scalar seed `dp` means `(; pressure = dp)`. Under a node
+  seed the profile is otherwise held as given (normalised breakpoints, widths in m)
+  while the member moves; a profile seed is how a split that moves with the geometry
+  (`strip_split`) enters. A seed that opens or closes a segment of zero length (two
+  breakpoints within 1e-12 of each other, normalised or in m, seeded apart) changes the
+  profile's topology and throws.
 - `factor`: dα/dp for the floor membrane factor α (dimensionless, a plain `Real`); used
   by [`condense_floor_tangent`](@ref) only.
 
@@ -88,6 +113,7 @@ struct ParameterSeed
     frames::Vector{Tuple{Element, NTuple{8, Float64}}}
     shells::Vector{Tuple{ShellTri3, NTuple{2, Float64}}}
     loads::Vector{Tuple{AbstractLoad, NTuple{3, Float64}}}   # scalar magnitudes in slot 1
+    profiles::Vector{Tuple{TributaryLoad, _TribProfileSeed}} # profile part of a TributaryLoad seed
     factor::Float64
 end
 
@@ -107,21 +133,70 @@ function ParameterSeed(; nodes = (), frames = (), shells = (), loads = (), facto
         push!(ss, (pr.first, _named_seed(pr.second, _SHELL_SEED_KEYS, _SHELL_SEED_UNITS, "shell")))
     end
     ls = Tuple{AbstractLoad, NTuple{3, Float64}}[]
+    ps = Tuple{TributaryLoad, _TribProfileSeed}[]
     for pr in loads
         pr.first isa AbstractLoad || throw(ArgumentError(
             "ParameterSeed: a `loads` seed must name a load; got $(typeof(pr.first))."))
-        push!(ls, (pr.first, _load_seed(pr.first, pr.second)))
+        if pr.second isa NamedTuple
+            pr.first isa TributaryLoad || throw(ArgumentError(
+                "ParameterSeed: a NamedTuple (profile) seed applies to a TributaryLoad only; " *
+                "got one for a $(nameof(typeof(pr.first)))."))
+            dp, prof = _trib_seed(pr.first, pr.second)
+            push!(ls, (pr.first, (dp, 0.0, 0.0)))
+            prof === nothing || push!(ps, (pr.first, prof))
+        else
+            push!(ls, (pr.first, _load_seed(pr.first, pr.second)))
+        end
     end
     factor isa Real || throw(ArgumentError("ParameterSeed: `factor` (dα/dp) is dimensionless; give a plain number, got $factor."))
     allunique(objectid(first(x)) for x in ns) || throw(ArgumentError("ParameterSeed: a node is listed more than once."))
     allunique(objectid(first(x)) for x in fs) || throw(ArgumentError("ParameterSeed: a frame element is listed more than once."))
     allunique(objectid(first(x)) for x in ss) || throw(ArgumentError("ParameterSeed: a shell element is listed more than once."))
     allunique(objectid(first(x)) for x in ls) || throw(ArgumentError("ParameterSeed: a load is listed more than once."))
-    seed = ParameterSeed(ns, fs, ss, ls, Float64(factor))
+    seed = ParameterSeed(ns, fs, ss, ls, ps, Float64(factor))
     all(isfinite, (seed.factor, (v for x in ns for v in x[2])..., (v for x in fs for v in x[2])...,
-                   (v for x in ss for v in x[2])..., (v for x in ls for v in x[2])...)) ||
+                   (v for x in ss for v in x[2])..., (v for x in ls for v in x[2])...)) &&
+        all(x -> all(isfinite, x[2].positions) && all(isfinite, x[2].widths) &&
+                 all(isfinite, x[2].moment_positions) && all(m -> all(isfinite, m), x[2].moments), ps) ||
         throw(ArgumentError("ParameterSeed: seeds must be finite."))
     return seed
+end
+
+const _TRIB_SEED_KEYS = (:pressure, :positions, :widths, :moment_positions, :moments)
+
+"""`(dp, profile)` of a NamedTuple `TributaryLoad` seed `nt` (keys `_TRIB_SEED_KEYS`):
+the pressure seed (Pa) and a `_TribProfileSeed`, or `nothing` when `nt` has no profile
+key. Each vector must have the load's own length."""
+function _trib_seed(load::TributaryLoad, nt::NamedTuple)
+    for k in keys(nt)
+        k in _TRIB_SEED_KEYS || throw(ArgumentError(
+            "ParameterSeed: unknown TributaryLoad seed key :$k; allowed keys are $(_TRIB_SEED_KEYS)."))
+    end
+    dp = haskey(nt, :pressure) ? _load_seed(load, nt.pressure)[1] : 0.0
+    any(k -> k !== :pressure, keys(nt)) || return dp, nothing
+    seedvec(key, ref, unit) = begin
+        haskey(nt, key) || return zeros(length(ref))
+        v = nt[key]
+        (v isa Union{AbstractVector, Tuple} && length(v) == length(ref)) || throw(ArgumentError(
+            "ParameterSeed: the TributaryLoad seed :$key needs $(length(ref)) values (in $unit), " *
+            "one per entry of the load's $key; got $(repr(v))."))
+        [_si_number(x, "ParameterSeed TributaryLoad seed :$key", unit) for x in v]
+    end
+    mom = if haskey(nt, :moments)
+        v = nt.moments
+        (v isa Union{AbstractVector, Tuple} && length(v) == length(load.moments) &&
+         all(m -> m isa Union{AbstractVector, Tuple} && length(m) == 3, v)) || throw(ArgumentError(
+            "ParameterSeed: the TributaryLoad seed :moments needs $(length(load.moments)) " *
+            "3-vectors (in m²), one per moment breakpoint; got $(repr(v))."))
+        NTuple{3, Float64}[ntuple(c -> _si_number(m[c], "ParameterSeed TributaryLoad seed :moments", "m^2"), 3)
+                           for m in v]
+    else
+        fill((0.0, 0.0, 0.0), length(load.moments))
+    end
+    return dp, _TribProfileSeed(seedvec(:positions, load.positions, "normalised units"),
+                                seedvec(:widths, load.widths, "m"),
+                                seedvec(:moment_positions, load.moment_positions, "normalised units"),
+                                mom)
 end
 
 # Magnitude seed of each load type: (SI unit, number of components).
@@ -183,12 +258,14 @@ struct _SeedIndex
     frames::IdDict{Element, NTuple{8, Float64}}
     shells::IdDict{ShellTri3, NTuple{2, Float64}}
     loads::IdDict{AbstractLoad, NTuple{3, Float64}}
+    profiles::Union{Nothing, IdDict{TributaryLoad, _TribProfileSeed}}   # nothing: no profile seed
 end
 _SeedIndex(s::ParameterSeed) = _SeedIndex(
     IdDict{Node, NTuple{3, Float64}}(x[1] => x[2] for x in s.nodes),
     IdDict{Element, NTuple{8, Float64}}(x[1] => x[2] for x in s.frames),
     IdDict{ShellTri3, NTuple{2, Float64}}(x[1] => x[2] for x in s.shells),
-    IdDict{AbstractLoad, NTuple{3, Float64}}(x[1] => x[2] for x in s.loads))
+    IdDict{AbstractLoad, NTuple{3, Float64}}(x[1] => x[2] for x in s.loads),
+    isempty(s.profiles) ? nothing : IdDict{TributaryLoad, _TribProfileSeed}(x[1] => x[2] for x in s.profiles))
 
 const _ZERO3 = (0.0, 0.0, 0.0)
 _seed_of(idx::_SeedIndex, n::Node) = get(idx.nodes, n, _ZERO3)
@@ -452,10 +529,9 @@ const _ZERO_LOAD_SEED = (0.0, 0.0, 0.0)
 Global nodal-force vector Rᵀ Teᵀ q of an element load (what the assembly adds to `Pf`,
 `_element_load_nodal!`; Teᵀ only on an eccentric element, `_offset_q`) from
 the end positions `xs`, `xe` of its element (metres), its section area `A` (used by
-`GravityLoad` only) and the load magnitude `mag`: the 3-vector `value` in SI for
-`LineLoad` and `PointLoad`, the acceleration `factor` for `GravityLoad`, the pressure
-for `TributaryLoad`. Roll, release, position, widths, breakpoints and direction come
-from the load and its element. Generic in the number type: the same kernels as
+`GravityLoad` only) and the load's data `mag` in the form of [`_load_magnitude`](@ref)
+(for a `TributaryLoad` its pressure and profile). Roll, release, point-load position
+and direction come from the load and its element. Generic in the number type: the same kernels as
 `q(load)` (`_frame_geometry`, `_q_local_udl` / `_q_local_point` / `_q_local_trib`,
 `_q_release`, `_offset_q`, `_fill_R12!`). The offsets are not parameters: Te is constant.
 """
@@ -473,18 +549,51 @@ _q_local_of(::LineLoad, L, LCS, R3, A, w) = _q_local_udl(L, LCS, R3, w)
 _q_local_of(load::GravityLoad, L, LCS, R3, A, g) =
     _q_local_udl(L, LCS, R3, _gravity_w(load.element.section.ρ, A, g))
 _q_local_of(load::PointLoad, L, LCS, R3, A, P) = _q_local_point(L, LCS, R3, P, load.position)
-_q_local_of(load::TributaryLoad, L, LCS, R3, A, p) =
-    _q_local_trib(L, R3, load.positions, load.widths .* p, load.direction,
-                  load.moment_positions, load.moments, p)
+_q_local_of(load::TributaryLoad, L, LCS, R3, A, m) =
+    _q_local_trib(L, R3, m.positions, m.widths .* m.pressure, load.direction,
+                  m.moment_positions, m.moments, m.pressure)
 
-"""Load magnitude in SI, in the form `_element_load_global` takes."""
-_load_magnitude(load::LineLoad) = load.value
-_load_magnitude(load::PointLoad) = load.value
-_load_magnitude(load::GravityLoad) = load.factor
-_load_magnitude(load::TributaryLoad) = load.pressure
+"""
+    _dual_magnitude(load::ElementLoad, dm, idx) -> the load's data in dual numbers
 
-_dual_magnitude(m::AbstractVector, dm) = [_tangent_number(m[c], dm[c]) for c in 1:3]
-_dual_magnitude(m::Float64, dm) = _tangent_number(m, dm[1])
+[`_load_magnitude`](@ref) of `load` as dual numbers carrying its magnitude seed `dm` and,
+for a `TributaryLoad`, its profile seed in `idx` (G5b; zero when absent). Throws when a
+profile seed opens or closes a segment of (near) zero length: the kernels skip such a
+segment (below 1e-12, normalised or in m), so its derivative would be lost.
+"""
+_dual_magnitude(load::Union{LineLoad, PointLoad}, dm, ::_SeedIndex) =
+    [_tangent_number(load.value[c], dm[c]) for c in 1:3]
+_dual_magnitude(load::GravityLoad, dm, ::_SeedIndex) = _tangent_number(load.factor, dm[1])
+function _dual_magnitude(load::TributaryLoad, dm, idx::_SeedIndex)
+    pr = idx.profiles === nothing ? nothing : get(idx.profiles, load, nothing)
+    p = _tangent_number(load.pressure, dm[1])
+    if pr === nothing
+        z(v) = _tangent_number.(v, 0.0)
+        return (pressure = p, positions = z(load.positions), widths = z(load.widths),
+                moment_positions = z(load.moment_positions),
+                moments = [ntuple(c -> _tangent_number(m[c], 0.0), 3) for m in load.moments])
+    end
+    _check_segments_kept(load, load.positions, pr.positions, "positions")
+    _check_segments_kept(load, load.moment_positions, pr.moment_positions, "moment_positions")
+    return (pressure = p, positions = _tangent_number.(load.positions, pr.positions),
+            widths = _tangent_number.(load.widths, pr.widths),
+            moment_positions = _tangent_number.(load.moment_positions, pr.moment_positions),
+            moments = [ntuple(c -> _tangent_number(load.moments[i][c], pr.moments[i][c]), 3)
+                       for i in eachindex(load.moments)])
+end
+
+function _check_segments_kept(load::TributaryLoad, s, ds, key)
+    L = load.element.length
+    for i in 1:(length(s) - 1)
+        ℓ = s[i + 1] - s[i]
+        (ℓ < 1e-12 || ℓ * L < 1e-12) && ds[i + 1] != ds[i] && throw(ArgumentError(
+            "sensitivity: the profile seed of a TributaryLoad (element id :$(load.element.id)) " *
+            "moves apart its $key $i and $(i + 1), which coincide ($(s[i]), $(s[i + 1])): it " *
+            "opens a segment of zero length, which changes the profile's topology. Seed " *
+            "coincident breakpoints equally."))
+    end
+    return nothing
+end
 
 """
 Calls `f(globalID, dF_e/dp, element)` for an element load: dF = −d(Rᵀ Teᵀ q)/dp (F = P − Pf), from
@@ -496,14 +605,13 @@ function _dF_load(f, load::ElementLoad, idx::_SeedIndex, dm)
     el isa Element || throw(ArgumentError(
         "sensitivity: a $(nameof(typeof(load))) on a $(typeof(el)) (id :$(el.id)); " *
         "load derivatives are implemented for loads on Element only."))
-    mag = _load_magnitude(load)
-    (load isa TributaryLoad && dm[1] != 0 && mag == 0) && throw(ArgumentError(
+    (load isa TributaryLoad && dm[1] != 0 && load.pressure == 0) && throw(ArgumentError(
         "sensitivity: a magnitude seed on a TributaryLoad (element id :$(el.id)) whose " *
         "pressure is zero: its fixed-end forces skip zero-intensity segments, so the " *
         "derivative is not available. Give the load a nonzero pressure."))
     Xs, Xe = _frame_dual_ends(el, idx)
     A = _tangent_number(_frame_section_props(el)[3], get(idx.frames, el, ntuple(_ -> 0.0, 8))[3])
-    gd = _element_load_global(load, Xs, Xe, A, _dual_magnitude(mag, dm))
+    gd = _element_load_global(load, Xs, Xe, A, _dual_magnitude(load, dm, idx))
     _check_primal_load(gd, _element_load_nodal!(zeros(12), load), "a $(nameof(typeof(load))) on element (id :$(el.id))")
     f(el.globalID, .-_tangent_part.(gd), el)       # el: whose Q the load adds to
     return nothing

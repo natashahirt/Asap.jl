@@ -101,16 +101,23 @@ function _internal_forces!(out, element::Element, u_e::AbstractVector{Float64},
 end
 
 """
-    _internal_forces_Ku!(out, element, Ku, loads, xs, ws) -> out
+    _internal_forces_Ku!(out, element, Ku, loads, xs, ws, Rm = element.R,
+                         ep = ElementProps(element), mags = nothing) -> out
 
 [`_internal_forces!`](@ref) from `Ku = K·u_e` (N, N·m; the element's global end forces)
-in place of `u_e`. The demand tangent ([`demand_tangent`](@ref)) passes `(dK/dp)·u_e`.
-`Ku` may be `ws.a`.
+in place of `u_e`. `Ku` may be `ws.a`. Generic in the number type: the demand tangent
+([`demand_tangent`](@ref)) evaluates a member row with dual `Ku`, stations `xs`,
+rotation `Rm` and properties `ep` (the element's geometry and section at dual end
+positions) and the loads' data `mags` (one per load, in the form of
+[`_load_magnitude`](@ref), in dual numbers); `mags = nothing` reads each load's own.
+`out` and `ws.a`, `ws.b` are then dual vectors; `ws.Te` stays `Float64` (the offsets are
+not parameters).
 """
-function _internal_forces_Ku!(out, element::Element, Ku::AbstractVector{Float64},
-                              loads, xs::AbstractVector{Float64}, ws)
+function _internal_forces_Ku!(out, element::Element, Ku::AbstractVector,
+                              loads, xs::AbstractVector, ws, Rm::AbstractMatrix = element.R,
+                              ep::ElementProps = ElementProps(element), mags = nothing)
     f = ws.b
-    mul!(f, element.R, Ku)
+    mul!(f, Rm, Ku)
     Te = _member_Te!(ws, element, "internal forces")
     Te === nothing || ldiv!(transpose(UnitUpperTriangular(Te)), f)
     mask = etype2DOF[typeof(element)]
@@ -133,9 +140,14 @@ function _internal_forces_Ku!(out, element::Element, Ku::AbstractVector{Float64}
         out.Mz[j] = Vzstart * x - Mzstart
     end
 
-    ep = ElementProps(element)
-    for load in loads
-        accumulate_force!(load, xs, out.P, out.My, out.Vy, out.Mz, out.Vz, out.T, ep)
+    if mags === nothing
+        for load in loads
+            accumulate_force!(load, xs, out.P, out.My, out.Vy, out.Mz, out.Vz, out.T, ep)
+        end
+    else
+        for (load, mag) in zip(loads, mags)
+            accumulate_force!(load, xs, out.P, out.My, out.Vy, out.Mz, out.Vz, out.T, ep, mag)
+        end
     end
     return out
 end

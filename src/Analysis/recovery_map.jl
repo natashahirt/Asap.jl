@@ -337,18 +337,21 @@ displacements) is:
 - `:u`, `:spring_force`: 0 (a spring's stiffness is not a parameter);
 - `:reaction`: `((dK/dp)·u_b − dF_b/dp)[d]`, the negated restrained rows of the
   tangent right-hand side (`_basis_tangent_rhs`);
-- member force rows on element `e`: the force kernel on `(dK_e/dp)·u_e`
-  ([`_internal_forces_Ku!`](@ref); `dK_e` from the same dual evaluation as the
-  displacement tangent, nonzero when the seed names `e`), plus the in-span fields of the
-  column's member loads on `e`, each linear in its magnitude: a `GravityLoad` scaled by
-  `dA/A + dg/g`, a `TributaryLoad` by `dp/p`, a `LineLoad` or `PointLoad` evaluated at
-  its magnitude seed. These fields read the loads and the element's geometry only (not
-  E or I), so this is exact for section and load-magnitude seeds.
+- member force rows on element `e` (A-9 G5a): when the seed moves a node of `e`, seeds
+  its section, or seeds one of column `b`'s loads on `e`, the row is evaluated once in
+  dual numbers carrying the seed, at `u_e` fixed: `K_e`, the rotation `Λ_e` and the
+  length `L_e` from dual end positions and section (`_dK_element`, `_frame_geometry`);
+  the loads at that geometry with their dual magnitudes and profiles
+  (`_dual_magnitude`, G5b); the station `x = ξ·L_e`; through the production kernels
+  (`_internal_forces_Ku!`, `accumulate_force!`). Its partial is the row's. A point
+  load stays at its fraction of the member and a tributary profile at its normalised
+  breakpoints and widths unless the seed moves them.
 
-Throws `ArgumentError` for: a seed that moves a node (the member axes and lengths move;
-not implemented), `:deflection` rows (the in-span sag depends on EI; not implemented), a
-magnitude seed on a zero-pressure `TributaryLoad` or zero-factor `GravityLoad`, a map
-not built at `f`'s stiffness state, and what the basis method of `displacement_tangent`
+Throws `ArgumentError` for: `:deflection` rows (the in-span sag depends on EI; not
+implemented), a transverse move of one end of a member along global Y (its local axes
+are not differentiable there, `_frame_dual_ends`), a profile seed that opens a
+zero-length segment, a magnitude seed on a zero-pressure `TributaryLoad`, a map not
+built at `f`'s stiffness state, and what the basis method of `displacement_tangent`
 refuses; `DimensionMismatch` on sizes. Requires `using ForwardDiff`.
 """
 function demand_tangent(model::Union{Model, ShellModel}, f::StiffnessFactor, rm::RecoveryMap,
@@ -368,11 +371,6 @@ function demand_tangent(model::Union{Model, ShellModel}, f::StiffnessFactor, rm:
         row.quantity === :deflection && throw(ArgumentError(
             "$who: :deflection rows are not differentiated (the in-span sag depends on EI)."))
     end
-    for s in seeds, (n, dx) in s.nodes
-        dx == _ZERO3 || throw(ArgumentError(
-            "$who: a seed moves the node at $(_fmt_xyz(n)); geometry seeds move the member " *
-            "axes and lengths, which the demand tangent does not differentiate."))
-    end
     # Checks of U, the factor, the basis and the seeds; the reaction partials.
     rhs = _basis_tangent_rhs(model, f, U, basis, seeds, who)
     X = full_displacements(f, U)
@@ -386,29 +384,25 @@ function demand_tangent(model::Union{Model, ShellModel}, f::StiffnessFactor, rm:
     for (b, loads) in enumerate(basis), load in loads
         load isa ElementLoad && push!(by_el[b][load.element.elementID::Int], load)
     end
-    sc = _row_scratch()
-    buf = _FrameKBuffers(typeof(_tangent_number(0.0, 0.0)))
-    w = zeros(12)
+    Td = typeof(_tangent_number(0.0, 0.0))
+    buf = _FrameKBuffers(Td)
+    sc = (ws = (a = zeros(Td, 12), b = zeros(Td, 12), Te = zeros(12, 12)), Ku = zeros(Td, 12),
+          xs = zeros(Td, 1), fo = (P = zeros(Td, 1), Vy = zeros(Td, 1), Vz = zeros(Td, 1),
+                                   T = zeros(Td, 1), My = zeros(Td, 1), Mz = zeros(Td, 1)))
     for (j, s) in enumerate(seeds)
         idx = _SeedIndex(s)
-        dK = IdDict{Element, Matrix{Float64}}(el => _tangent_part.(_dK_element(el, idx, buf))
-                                              for (el, _) in s.frames)
+        members = IdDict{Element, Any}()           # dual K, rotation and properties, per element
         for (r, row) in enumerate(rm.rows)
             row.quantity in _FORCE_ROWS || continue
             el = els[row.target]::Element
-            sc.xs[1] = row.ξ * el.length
-            dKe = get(dK, el, nothing)
+            moved = haskey(idx.frames, el) || _seed_of(idx, el.nodeStart) != _ZERO3 ||
+                    _seed_of(idx, el.nodeEnd) != _ZERO3
             for b in 1:nb
-                acc = 0.0
-                if dKe !== nothing
-                    mul!(w, dKe, view(X, el.globalID, b))
-                    acc += _force_entry(_internal_forces_Ku!(sc.fo, el, w, (), sc.xs, sc.ws),
-                                        row.quantity)
-                end
-                for load in by_el[b][row.target]
-                    acc += _load_field_partial(row, el, load, idx, sc)
-                end
-                dD[r, b, j] += acc
+                loads = by_el[b][row.target]
+                (moved || any(l -> haskey(idx.loads, l), loads)) || continue
+                g = get!(() -> _dual_member(el, idx, buf), members, el)
+                dD[r, b, j] += _tangent_part(_dual_member_row(row, el, g, view(X, el.globalID, b),
+                                                              loads, idx, sc))
             end
         end
     end
@@ -426,35 +420,30 @@ function _add_reaction_partials!(dD, model, rm::RecoveryMap, rhs::Array{Float64,
 end
 
 """
-d/dp of member load `load`'s in-span field in row `row` at fixed displacements, by
-linearity in its magnitude: the field of `load` itself scaled, or of the same load at
-its magnitude seed. 0 when the seed does not move the load.
+    _dual_member(el, idx, buf) -> (K, Rm, ep)
+
+Frame element `el` at the dual end positions and section of seed `idx`: its global
+stiffness `K` (`_dK_element`, after the stored-vs-recomputed check), its 12×12 rotation
+`Rm` and its [`ElementProps`](@ref) `ep` (dual `L`, `A` and direction cosines), from the
+same `_frame_geometry` that `_dK_element` and the load kernels use.
 """
-function _load_field_partial(row::RecoveryRow, el::Element, load::ElementLoad,
-                             idx::_SeedIndex, sc)
-    dm = get(idx.loads, load, _ZERO_LOAD_SEED)
-    field(l) = _force_entry(_internal_forces!(sc.fo, el, sc.zero_u, (l,), sc.xs, sc.ws),
-                            row.quantity)
-    if load isa GravityLoad                          # w = ρ A g
-        dA = get(idx.frames, el, ntuple(_ -> 0.0, 8))[3]
-        (dA == 0 && dm[1] == 0) && return 0.0
-        (dm[1] != 0 && load.factor == 0) && throw(ArgumentError(
-            "demand_tangent: a factor seed on a GravityLoad (element id :$(el.id)) whose " *
-            "factor is zero; its field is not linear in a zero factor. Give it a nonzero factor."))
-        return field(load) * (dA / el.section.A + (dm[1] == 0 ? 0.0 : dm[1] / load.factor))
-    elseif load isa TributaryLoad
-        dm[1] == 0 && return 0.0
-        load.pressure == 0 && throw(ArgumentError(
-            "demand_tangent: a magnitude seed on a TributaryLoad (element id :$(el.id)) " *
-            "whose pressure is zero. Give the load a nonzero pressure."))
-        return field(load) * (dm[1] / load.pressure)
-    elseif load isa LineLoad
-        dm == _ZERO_LOAD_SEED && return 0.0
-        return field(LineLoad(el, collect(dm)))
-    elseif load isa PointLoad
-        dm == _ZERO_LOAD_SEED && return 0.0
-        return field(PointLoad(el, load.position, collect(dm)))
-    end
-    throw(ArgumentError("demand_tangent: a $(nameof(typeof(load))) member load has no " *
-                        "magnitude derivative here."))
+function _dual_member(el::Element, idx::_SeedIndex, buf::_FrameKBuffers{Td}) where {Td}
+    K = copy(_dK_element(el, idx, buf))
+    Xs, Xe = _frame_dual_ends(el, idx)
+    L, _, Λ = _frame_geometry(Xs, Xe, el.Ψ)
+    Rm = _fill_R12!(zeros(Td, 12, 12), Λ)
+    A = _tangent_number(el.section.A, get(idx.frames, el, ntuple(_ -> 0.0, 8))[3])
+    ep = ElementProps(view(Rm, 1:3, 1:3), L, A, el.section.E, el.section.Ix, el.section.Iy)
+    return (K = K, Rm = Rm, ep = ep)
+end
+
+"""Member force row `row` of `el` in dual numbers: the force kernel on `K·u_e` at the
+station `ξ·L`, with the loads `loads` at their dual data (`_dual_magnitude`)."""
+function _dual_member_row(row::RecoveryRow, el::Element, g, u_e::AbstractVector{Float64},
+                          loads, idx::_SeedIndex, sc)
+    mul!(sc.Ku, g.K, u_e)
+    sc.xs[1] = row.ξ * g.ep.L
+    mags = [_dual_magnitude(l, get(idx.loads, l, _ZERO_LOAD_SEED), idx) for l in loads]
+    F = _internal_forces_Ku!(sc.fo, el, sc.Ku, loads, sc.xs, sc.ws, g.Rm, g.ep, mags)
+    return _force_entry(F, row.quantity)
 end

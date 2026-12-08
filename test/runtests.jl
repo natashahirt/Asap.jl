@@ -133,5 +133,6 @@ include("test_helpers.jl")
         include("sensitivity/test_eccentric_mass.jl")
         include("sensitivity/test_nonlinear_exact.jl")
         include("sensitivity/test_basis_tangent.jl")
+        include("sensitivity/test_geometry_demand_tangent.jl")   # A-9 G5a, G5b
     end
 end

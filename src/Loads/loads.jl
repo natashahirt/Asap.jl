@@ -211,6 +211,24 @@ function intensities(load::TributaryLoad)::Vector{Float64}
     return load.widths .* load.pressure
 end
 
+"""
+    _load_magnitude(load::ElementLoad)
+
+The data of a member load that its fixed-end forces and its in-span field are linear in
+or move with, in SI, in the form `accumulate_force!` and the sensitivity kernels
+(`_element_load_global`) take: the global 3-vector `value` of a `LineLoad` (N/m) or
+`PointLoad` (N), the `factor` of a `GravityLoad` (m/s²), and for a `TributaryLoad` the
+NamedTuple `(; pressure, positions, widths, moment_positions, moments)` (Pa, normalised,
+m, normalised, m²). The sensitivities pass the same forms in dual numbers.
+"""
+_load_magnitude(load::LineLoad) = load.value
+_load_magnitude(load::PointLoad) = load.value
+_load_magnitude(load::GravityLoad) = load.factor
+_load_magnitude(load::TributaryLoad) = (pressure = load.pressure, positions = load.positions,
+                                        widths = load.widths,
+                                        moment_positions = load.moment_positions,
+                                        moments = load.moments)
+
 """In-place version: write intensities into pre-allocated `out`."""
 function intensities!(out::Vector{Float64}, load::TributaryLoad)
     @inbounds for i in eachindex(out, load.widths)

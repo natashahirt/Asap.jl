@@ -16,5 +16,6 @@ const _TangentDual = ForwardDiff.Dual{AsapTangentTag, Float64, 1}
 Asap._tangent_number(x::Float64, dx::Float64) = _TangentDual(x, ForwardDiff.Partials((dx,)))
 Asap._tangent_value(y::_TangentDual) = ForwardDiff.value(y)
 Asap._tangent_part(y::_TangentDual) = ForwardDiff.partials(y, 1)
+Asap._nonzero_part(y::_TangentDual) = ForwardDiff.partials(y, 1) != 0
 
 end

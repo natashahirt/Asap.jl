@@ -77,8 +77,10 @@ _lk_prod(xs, xe, A, mag; kw...) = (r = _lk_model(xs, xe, A, mag; kw...); r[1].Pf
 function _lk_check_element_load(mag0; kind, kw...)
     m, el, load = _lk_model(_LK_XS, _LK_XE, _LK_A, mag0; kind, kw...)
     # Kernel as a function of (xs, xe, A, magnitude), with the load's own data.
+    # A tributary load's data is its profile and pressure (`_load_magnitude`); `mag` is the pressure.
     F(xs, xe, A, mag) = Asap._element_load_global(load, _lk_vec(xs), _lk_vec(xe), A,
-                                                  mag isa Tuple ? _lk_vec(mag) : mag)
+                                                  mag isa Tuple ? _lk_vec(mag) :
+                                                  kind === :tributary ? merge(Asap._load_magnitude(load), (; pressure = mag)) : mag)
     @test isapprox(F(_LK_XS, _LK_XE, _LK_A, mag0), _lk_prod(_LK_XS, _LK_XE, _LK_A, mag0; kind, kw...);
                    rtol = _LK_PRIMAL_RTOL)
     # Parameters: 6 end coordinates, A (gravity only), magnitude components.

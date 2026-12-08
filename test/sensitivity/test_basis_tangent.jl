@@ -181,8 +181,6 @@ const _BT_NAMES = (:A_beam, :E_beam, :Ix_col, :Iy_col, :w_z, :g, :p_trib, :F_x, 
     @testset "refusals" begin
         drow = recovery_map(m, f, [RecoveryRow(:deflection, 2, 3, 0.5)], basis)
         @test_throws ArgumentError demand_tangent(m, f, drow, U, dU, basis, seeds)
-        ns = [ParameterSeed(nodes = [m.nodes[2] => (0.0, 0.0, 1.0)])]
-        @test_throws ArgumentError demand_tangent(m, f, rm, U, zeros(size(U)..., 1), basis, ns)
         @test_throws DimensionMismatch demand_tangent(m, f, rm, U, dU[:, :, 1:2], basis, seeds)
         @test_throws DimensionMismatch displacement_tangent(m, f, U[:, 1:2], basis, seeds)
         stray = NodeForce(m.nodes[3], [1.0, 0.0, 0.0])
