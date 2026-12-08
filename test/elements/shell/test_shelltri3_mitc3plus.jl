@@ -84,10 +84,13 @@ function _p2_assemble_unchecked!(model)
     return model
 end
 
-"""λmin/λmax of the free-DOF stiffness."""
+"""λmin of the free-DOF stiffness over λmax of the whole assembled stiffness `model.S`
+(all DOFs, supports not applied), the same matrix for every fixture. (First written with
+the free-DOF λmax, which on the three-pin fixture, rotations only, is a much smaller
+scale.)"""
 function _p2_lambda_ratio(model)
     λ = eigvals(Symmetric(Matrix(model.S[model.freeDOFs, model.freeDOFs])))
-    return λ[1] / λ[end]
+    return λ[1] / eigmax(Symmetric(Matrix(model.S)))
 end
 
 """The ArgumentError `process!` throws, or `nothing`."""
