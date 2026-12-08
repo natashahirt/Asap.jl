@@ -199,27 +199,27 @@
       "run_spread_pct": 0.6
     },
     "tributary/strip_split(6x8, two axes)": {
-      "allocs": 553,
+      "allocs": 557,
       "median_ns": 11041.0,
       "memory_bytes": 28208.0,
       "min_ns": 10042.0,
-      "recorded_from": "median of three compare.jl runs on a47/3b6-lean 73c6a2b (Asap bdbae28 + the 3b-6 lean pass), 8 Dec 2026, 1-minute load 2.46, 2.04, 2.17 at the starts (A-47 3b-6 re-record on a quieter machine)",
+      "recorded_from": "median of three compare.jl runs on a47/3b6-lean 73c6a2b (Asap bdbae28 + the 3b-6 lean pass), 8 Dec 2026, 1-minute load 2.46, 2.04, 2.17 at the starts (A-47 3b-6 re-record on a quieter machine). A-47 3b-6 follow-up 1 (61d965a): +1 allocation per profile call from the sub-ltol length condition in refine!; user approved, 8 Dec 2026",
       "run_spread_pct": 2.6
     },
     "tributary/strip_split(L, two axes)": {
-      "allocs": 2253,
+      "allocs": 2259,
       "median_ns": 1219625.0,
       "memory_bytes": 179280.0,
       "min_ns": 1206750.0,
-      "recorded_from": "median of three compare.jl runs on a47/3b6-lean 73c6a2b (Asap bdbae28 + the 3b-6 lean pass), 8 Dec 2026, 1-minute load 2.46, 2.04, 2.17 at the starts (A-47 3b-6 re-record on a quieter machine)",
+      "recorded_from": "median of three compare.jl runs on a47/3b6-lean 73c6a2b (Asap bdbae28 + the 3b-6 lean pass), 8 Dec 2026, 1-minute load 2.46, 2.04, 2.17 at the starts (A-47 3b-6 re-record on a quieter machine). A-47 3b-6 follow-up 1 (61d965a): +1 allocation per profile call from the sub-ltol length condition in refine!; user approved, 8 Dec 2026",
       "run_spread_pct": 0.3
     },
     "tributary/strip_split(L, free edge, two holes, two axes)": {
-      "allocs": 5694,
+      "allocs": 5703,
       "median_ns": 2215937.0,
       "memory_bytes": 465280.0,
       "min_ns": 2187250.0,
-      "recorded_from": "median of three compare.jl runs on a47/3b6-lean 73c6a2b (Asap bdbae28 + the 3b-6 lean pass), 8 Dec 2026, 1-minute load 2.46, 2.04, 2.17 at the starts (A-47 3b-6 re-record on a quieter machine). Before: median of three compare.jl runs at load 3.0-4.6 (A-47 3b-5, 7 Dec 2026; 3.200, 3.151, 3.158 ms); adds the cantilever root-moment profiles on two :discontinuous edges (user approved the new baseline). A-47 3b-7: +3 allocations (the zone and node-load vectors), time unchanged (3.13 ms at load 1.8; user approved, 7 Dec 2026)",
+      "recorded_from": "median of three compare.jl runs on a47/3b6-lean 73c6a2b (Asap bdbae28 + the 3b-6 lean pass), 8 Dec 2026, 1-minute load 2.46, 2.04, 2.17 at the starts (A-47 3b-6 re-record on a quieter machine). Before: median of three compare.jl runs at load 3.0-4.6 (A-47 3b-5, 7 Dec 2026; 3.200, 3.151, 3.158 ms); adds the cantilever root-moment profiles on two :discontinuous edges (user approved the new baseline). A-47 3b-7: +3 allocations (the zone and node-load vectors), time unchanged (3.13 ms at load 1.8; user approved, 7 Dec 2026). A-47 3b-6 follow-up 1 (61d965a): +1 allocation per profile call from the sub-ltol length condition in refine!; user approved, 8 Dec 2026",
       "run_spread_pct": 0.3
     }
   },
