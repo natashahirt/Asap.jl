@@ -283,9 +283,10 @@ released at both ends) that roots a cantilever. The length
 tolerance is `1e-6` × the outline's bounding-box diagonal (at least 1 m), as for
 `AreaLoad`. It is the one length rule of the split: points, band lines and crossings
 within it are one; two edges are parallel when each one's extent across the other is within
-it. An edge runs along an axis only to rounding (`|Δt| < 1e-12` m): taking it within the
-tolerance would drop a thin cell's short-edge load and tighten its profile tolerance (3b-6
-report). With two axes turned β from the edges of an Lx × Ly rectangle, each beam's total
+it; a profile segment no longer than it along its beam is not refined (it misplaces at most
+its largest width × the tolerance of load, `_refine_profile`). An edge runs along an axis
+only to rounding (`|Δt| < 1e-12` m): taking it within the tolerance would drop a thin
+cell's short-edge load and tighten its profile tolerance (3b-6 report). With two axes turned β from the edges of an Lx × Ly rectangle, each beam's total
 moves from β = 0 by at most p·(Lx² + Ly²)·tan β (A-47 3b-6, relation H6).
 """
 function strip_split(outline::Vector{NTuple{2, Float64}},
@@ -443,7 +444,7 @@ function _strip_split(outline::Vector{NTuple{2, T}},
             α, w = profs[j][1], max.(profs[j][2], 0.0)
         else
             ivs, sinθ = _grashof_pieces(segs, bands, types, j, 2, ltol)
-            α, w, tol = _grashof_profile(segs, ivs, sinθ, j)
+            α, w, tol = _grashof_profile(segs, ivs, sinθ, j, ltol)
             any(>(0.0), w) || throw(ArgumentError("strip_split: beam :$(b.id) (elementID " *
                                                   "$(b.elementID)) on edge $i got no load from the split."))
             bound += Lb * tol
@@ -452,7 +453,7 @@ function _strip_split(outline::Vector{NTuple{2, T}},
         μ, M = _NO_MOMENT_POSITIONS, _NO_MOMENTS
         if rooted && types[j] === :discontinuous
             na == 1 && ((ivs, sinθ) = _grashof_pieces(segs, bands, types, j, 1, ltol))
-            μ, M = _cantilever_moment_profile(segs, ivs, sinθ, j, dirs)
+            μ, M = _cantilever_moment_profile(segs, ivs, sinθ, j, dirs, ltol)
             P, Q = loop[j], loop[mod1(j + 1, m)]
             x = (Q[1] - P[1], Q[2] - P[2]) ./ hypot(Q[1] - P[1], Q[2] - P[2])
             (b isa FrameElement{FreeFree} && any(c -> abs(c[1] * x[1] + c[2] * x[2]) > 1e-12 * _pnorm(c), M)) &&
@@ -775,7 +776,7 @@ function _zone_node(beams, A::Real, c::NTuple{2, Real}, outline)
 end
 
 """
-    _grashof_profile(segs, ivs, sinθ, e) -> (α, w, tol)
+    _grashof_profile(segs, ivs, sinθ, e, ltol) -> (α, w, tol)
 
 The two-axis width profile (m) on the beamed edge `e` of the counterclockwise loop of
 [`_grashof_frames`](@ref), at positions `α` along the edge (0 at its start), and its
@@ -792,25 +793,27 @@ closed form, smooth: `_grashof_width` for a cantilever, the lever-rule reaction
 
 Nodes: every break of both axes (both one-sided values where they differ), then
 bisection until the profile is within `tol/2` of the closed form at the quarter, mid and
-three-quarter points of every segment, `tol = 1e-4 × peak`, the peak being the largest
-value seen before refining (at most the true peak) ([`_refine_profile`](@ref)). This is
-a sampled check against the closed form, not a proven bound between the checked points.
+three-quarter points of every segment longer than `ltol` along the edge, `tol = 1e-4 ×
+peak`, the peak being the largest value seen before refining (at most the true peak); a
+segment no longer than `ltol` is accepted as is and misplaces at most (its largest width) ×
+`ltol` of load ([`_refine_profile`](@ref)). This is a sampled check against the closed
+form, not a proven bound between the checked points.
 The half margin covers the variation of w″ along a segment: accepting at `tol` itself
 left up to 1.08 × tol between the checked points on random cells, accepting at `tol/2`
 at most 0.54 × tol (374 random concave and convex cells, dense comparison with the
 independent reference of the tests).
 """
-function _grashof_profile(segs, ivs, sinθ, e::Int)
+function _grashof_profile(segs, ivs, sinθ, e::Int, ltol::Float64)
     f(Ps, α) = sum(sinθ[k] * _piece_width(segs, k, Ps[k], _edge_t(segs, k, e, α)) for k in 1:2
                    if Ps[k] !== nothing; init = zero(eltype(sinθ)))
     peak = maximum(f(Ps, a + r * (b - a)) for (a, b, Ps) in ivs for r in (0.0, 0.25, 0.5, 0.75, 1.0))
     tol = 1e-4 * peak
-    α, w = @inline _refine_profile(f, eltype(sinθ), ivs, tol, e)    # inlined: no boxed return
+    α, w = @inline _refine_profile(f, eltype(sinθ), segs, ivs, tol, e, ltol)    # inlined: no boxed return
     return α, w, tol
 end
 
 """
-    _cantilever_moment_profile(segs, ivs, sinθ, e, dirs) -> (α, M)
+    _cantilever_moment_profile(segs, ivs, sinθ, e, dirs, ltol) -> (α, M)
 
 The root moment (per unit length per unit pressure, a global vector, m²) of the
 cantilever strips rooted on the beamed edge `e` of the counterclockwise loop of
@@ -828,11 +831,12 @@ pieces of `_grashof_pieces`, between the same breaks as the width.
 
 Nodes as for the width ([`_refine_profile`](@ref)): every break, then bisection until the
 profile is within `tol/2` of the closed form (in norm) at the quarter points of every
-segment, `tol = 1e-4 ×` the largest norm seen before refining. A sampled check, as for the
-width; where the profile is linear (a constant cantilever length, one axis) no node is
-added.
+segment longer than `ltol`, `tol = 1e-4 ×` the largest norm seen before refining; a
+shorter segment is accepted as is (at most 2 × its largest norm × `ltol` misplaced). A
+sampled check, as for the width; where the profile is linear (a constant cantilever
+length, one axis) no node is added.
 """
-function _cantilever_moment_profile(segs, ivs, sinθ, e::Int, dirs::NTuple{2, NTuple{3, Float64}})
+function _cantilever_moment_profile(segs, ivs, sinθ, e::Int, dirs::NTuple{2, NTuple{3, Float64}}, ltol::Float64)
     any(((_, _, Ps),) -> any(P -> P !== nothing && P.whole, Ps), ivs) ||
         return _NO_MOMENT_POSITIONS, _NO_MOMENTS
     T = eltype(sinθ)
@@ -849,7 +853,7 @@ function _cantilever_moment_profile(segs, ivs, sinθ, e::Int, dirs::NTuple{2, NT
     end
     peak = maximum(_pnorm(f(Ps, a + r * (b - a))) for (a, b, Ps) in ivs for r in (0.0, 0.25, 0.5, 0.75, 1.0))
     peak == 0 && return _NO_MOMENT_POSITIONS, _NO_MOMENTS
-    return _refine_profile(f, NTuple{3, T}, ivs, 1e-4 * peak, e)
+    return _refine_profile(f, NTuple{3, T}, segs, ivs, 1e-4 * peak, e, ltol)
 end
 
 """`t` (frame k) of the point at `α` along segment `e`."""
@@ -860,23 +864,39 @@ _pnorm(x::Real) = abs(x)
 _pnorm(x::Tuple) = sqrt(sum(abs2, x))
 
 """
-    _refine_profile(f, V, ivs, tol, e) -> (α, v)
+    _refine_profile(f, V, segs, ivs, tol, e, ltol) -> (α, v)
 
 Nodes of the piecewise-linear profile of `f(Ps, α)` (a width or a moment vector, of type
 `V`) on the elementary intervals `ivs` of `_grashof_pieces`: both ends of every interval
 (one node where the one-sided values agree), then bisection until the profile is within
-`tol/2` (in norm) of `f` at the quarter, mid and three-quarter points of every segment.
-The quarter points are the halves' midpoints, so a bisected segment passes its values on.
+`tol/2` (in norm) of `f` at the quarter, mid and three-quarter points of every segment
+longer than `ltol` (m, the cell's length tolerance) along the edge. The quarter points are
+the halves' midpoints, so a bisected segment passes its values on.
+
+A segment no longer than `ltol` is accepted as is, within `tol/2` or not: the split resolves
+nothing below `ltol` (A-47 3b-6). What that costs: the segment's end values are `f`'s, so its
+linear interpolant is a convex combination of them and its norm is at most `W`, the largest
+norm of `f` on the segment. A width is ≥ 0, so `f` and the interpolant both lie in `[0, W]`:
+they differ by at most `W` at every point, and the load the segment misplaces is at most
+`W·ℓ ≤ W·ltol` (`ℓ` its length), its moment about a point `o` at most `W·ltol·r` (`r` the
+largest distance from `o` to the segment). A moment vector can change sign: at most
+`2W·ltol`. `W` is the true largest value, which the samples can miss (the sampled peak is
+not a bound). Every other segment holds `tol/2` at its check points (a sampled check, not a
+proven bound between them). The 40-bisection throw is a backstop only: a segment of an
+edge of length `L` is bisected at depth 40 only if `L > 2⁴⁰·ltol`, and no edge is longer
+than the outline's bounding-box diagonal, `≤ 10⁶·ltol`.
 """
-function _refine_profile(f, ::Type{V}, ivs, tol, e::Int) where {V}
+function _refine_profile(f, ::Type{V}, segs, ivs, tol, e::Int, ltol::Float64) where {V}
     α, v = eltype(V)[], V[]          # eltype: the number type of a width or a moment vector
+    P, Q, _ = segs[1][e]
+    lα = ltol / hypot(Q[1] - P[1], Q[2] - P[2])     # ltol as a fraction of the edge
     # Recursion through the argument `r`: a closure that names itself is boxed.
     function refine!(r, Ps, a, fa, m, fm, b, fb, depth)        # m = (a + b) / 2, fm = f(Ps, m)
         l, h = (a + m) / 2, (m + b) / 2
         fl, fh = f(Ps, l), f(Ps, h)
         err = max(_pnorm(fl .- (3 .* fa .+ fb) ./ 4), _pnorm(fm .- (fa .+ fb) ./ 2),
                   _pnorm(fh .- (fa .+ 3 .* fb) ./ 4))
-        if err > tol / 2
+        if err > tol / 2 && b - a > lα
             depth < 40 || throw(ArgumentError(
                 "strip_split: the profile on edge $e did not reach 1e-4 of its peak in 40 bisections."))
             r(r, Ps, a, fa, l, fl, m, fm, depth + 1)
