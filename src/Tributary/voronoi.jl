@@ -1059,11 +1059,11 @@ Sutherland-Hodgman clip of the closed loop `poly` to the half-plane
 normal). For the points at least as close to `p` as to `q`, `m` is the
 midpoint and `g = q − p`. Valid for non-convex loops.
 """
-function _clip_halfplane(poly::Vector{NTuple{2,Float64}}, m::NTuple{2,Float64}, g::NTuple{2,Float64})
+function _clip_halfplane(poly::Vector{NTuple{2,T}}, m::NTuple{2,Real}, g::NTuple{2,Float64}) where {T <: Real}
     mx, my = m
     dx, dy = g
     s(x) = (x[1] - mx) * dx + (x[2] - my) * dy
-    out = NTuple{2,Float64}[]
+    out = NTuple{2,T}[]
     n = length(poly)
     for k in 1:n
         a, b = poly[k], poly[mod1(k + 1, n)]

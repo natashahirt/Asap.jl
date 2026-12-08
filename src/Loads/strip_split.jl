@@ -41,6 +41,128 @@ function pressure_seed(split::TributarySplit, dp::Real)
 end
 
 """
+    strip_split_tangent(split, outline, doutline, beams, axes, edge_types;
+                        holes = [], dholes = [], nodes = ()) -> Vector{Pair{AbstractLoad, Any}}
+
+The `loads` entries of a [`ParameterSeed`](@ref) for one direction of the cell's geometry
+(A-9 G5c): the derivative of `split`, built by `strip_split(outline, beams, axes,
+edge_types, p; holes)`, when the outline's vertices move by `doutline` (d(vertex)/dp, m
+per unit of the parameter, one `(dx, dy)` per vertex) and the holes' by `dholes` (one
+loop per hole, likewise).
+
+- each beam load `l => (; positions, widths, moment_positions, moments)`: the derivative
+  of its profile (`positions` normalised, `widths` m, `moment_positions` normalised,
+  `moments` m² per Pa, each of the load's own length; no pressure key: the pressure is
+  held);
+- each unsupported-zone node load `l => dvalue` (N or N·m, a 3-vector).
+
+The beams are not moved here: the caller seeds their nodes in the same `ParameterSeed`
+(`nodes`), and passes those node seeds here too (`node => (dx, dy, dz)`, a node not listed
+is held). A beam-end node sits on an outline vertex, so its plan seed must be that
+vertex's `doutline`; otherwise the seed would move the vertex off its beam's end. This is
+checked for both ends of every beam, componentwise to `1e-12 ×` the largest seed
+component, and an `ArgumentError` names the edge, the beam and the vertex. The node
+seeds also move the zone loads' moment arms (`c − x_node`). `dz` is not used (the cell is
+horizontal; the split is in plan).
+
+How: the split's own computation ([`_strip_split`](@ref)) runs once in dual numbers
+carrying `doutline`, with every comparison and every accept/refine decision of the
+profile bisection taken on the values. Its nodes are therefore the same nodes as
+`split`'s, their positions and values moving with the geometry, and its values equal
+`split`'s bit for bit; this is checked, and a split not built from these arguments throws.
+
+Exactness. For a rectangle along the axes (one or two axes) the profile is exact, so this
+is the exact derivative of the true load. Elsewhere it is the exact derivative of the
+profile Asap applies, which is within `1e-4` of its peak of the true load (the profile's
+own tolerance, [`strip_split`](@ref)); the derivative of that interpolation error is not
+bounded by the same number, though in the tests it stays at that order. The edge types
+and the split's topology (which edges each strip reaches, the band lines, which zone node
+is nearest) are held: a seed that changes them, as at a degenerate cell, is outside the
+derivative.
+
+Needs ForwardDiff loaded (the dual numbers of `AsapForwardDiffExt`).
+"""
+function strip_split_tangent(split::TributarySplit, outline::Vector{NTuple{2, Float64}},
+                             doutline::Vector{NTuple{2, Float64}},
+                             beams::AbstractVector{<:Union{Nothing, FrameElement}},
+                             axes::Vector{NTuple{2, Float64}}, edge_types::AbstractVector{Symbol};
+                             holes::Vector{Vector{NTuple{2, Float64}}} = Vector{NTuple{2, Float64}}[],
+                             dholes::Vector{Vector{NTuple{2, Float64}}} = Vector{NTuple{2, Float64}}[],
+                             nodes = ())
+    _require_tangent_backend()
+    m = length(outline)
+    length(doutline) == m || throw(ArgumentError(
+        "strip_split_tangent: the outline has $m vertices but doutline has $(length(doutline))."))
+    (length(dholes) == length(holes) && all(k -> length(dholes[k]) == length(holes[k]), eachindex(holes))) ||
+        throw(ArgumentError("strip_split_tangent: dholes must have one (dx, dy) per hole vertex, " *
+                            "hole by hole, as holes."))
+    all(d -> all(isfinite, d), Iterators.flatten((doutline, Iterators.flatten(dholes)))) ||
+        throw(ArgumentError("strip_split_tangent: doutline and dholes must be finite."))
+    length(beams) == m || throw(ArgumentError(
+        "strip_split_tangent: the cell has $m edges but $(length(beams)) beams."))
+    # Plan seed of each beam-end node (zero when not listed), checked against its vertex.
+    seeded = collect(nodes)
+    function dnode(n)
+        k = findfirst(pr -> pr.first === n, seeded)
+        k === nothing && return (0.0, 0.0)
+        v = seeded[k].second
+        length(v) == 3 || throw(ArgumentError(
+            "strip_split_tangent: a node seed needs 3 components (dx, dy, dz); got $(length(v))."))
+        return (Float64(v[1]), Float64(v[2]))
+    end
+    scale = maximum(abs, Iterators.flatten(doutline); init = 0.0)
+    for b in beams, n in (b === nothing ? () : (b.nodeStart, b.nodeEnd))
+        scale = max(scale, maximum(abs, dnode(n)))
+    end
+    ltol = _partition_length_tol(outline, 1e-6)
+    for i in 1:m
+        b = beams[i]
+        b === nothing && continue
+        A, _ = _beam_ends_xy(b)
+        P = outline[i]
+        forward = hypot(A[1] - P[1], A[2] - P[2]) <= ltol
+        for (n, v) in ((b.nodeStart, forward ? i : mod1(i + 1, m)), (b.nodeEnd, forward ? mod1(i + 1, m) : i))
+            dn, dv = dnode(n), doutline[v]
+            (abs(dn[1] - dv[1]) <= 1e-12 * scale && abs(dn[2] - dv[2]) <= 1e-12 * scale) ||
+                throw(ArgumentError("strip_split_tangent: edge $i: beam :$(b.id) (elementID " *
+                    "$(b.elementID)) has its end node at vertex $v seeded by $dn in plan, but " *
+                    "doutline moves that vertex by $dv; the seed would move the vertex off its " *
+                    "beam's end. Seed the beam's nodes and the outline together."))
+        end
+    end
+    D = typeof(_split_number(0.0, 0.0))
+    dual(p, d) = (_split_number(p[1], d[1]), _split_number(p[2], d[2]))
+    profiles = Tuple{FrameElement, Vector{D}, Vector{D}, Vector{D}, Vector{NTuple{3, D}}}[]
+    zones = Tuple{Node, Vector{D}, Vector{D}}[]
+    _strip_split(dual.(outline, doutline), beams, axes, edge_types, split.loads[1].pressure,
+                 Vector{NTuple{2, D}}[dual.(h, dh) for (h, dh) in zip(holes, dholes)],
+                 n -> dual((n.position[1], n.position[2]), dnode(n)),
+                 (i, α, w, μ, M) -> push!(profiles, (beams[i], α, w, μ, M)), (n, F, C) -> push!(zones, (n, F, C)))
+    # The dual run's values are `split`'s, bit for bit.
+    val(x::AbstractVector) = Float64[_tangent_value(y) for y in x]
+    val(x::Tuple) = map(_tangent_value, x)
+    part(x::AbstractVector) = Float64[_tangent_part(y) for y in x]
+    part(x::Tuple) = map(_tangent_part, x)
+    mismatch() = throw(ArgumentError("strip_split_tangent: the split was not built by " *
+        "strip_split from this outline, these beams, axes, edge types and holes (its loads " *
+        "differ from the dual run's values)."))
+    (length(profiles) == length(split.loads) && 2 * length(zones) == length(split.node_loads)) || mismatch()
+    seeds = Pair{AbstractLoad, Any}[]
+    for (l, (b, α, w, μ, M)) in zip(split.loads, profiles)
+        (l.element === b && isequal(l.positions, val(α)) && isequal(l.widths, val(w)) &&
+         isequal(l.moment_positions, val(μ)) && isequal(l.moments, map(val, M))) || mismatch()
+        push!(seeds, l => (; positions = part(α), widths = part(w), moment_positions = part(μ),
+                           moments = NTuple{3, Float64}[part(c) for c in M]))
+    end
+    for (k, (n, F, C)) in enumerate(zones)
+        lF, lC = split.node_loads[2k - 1], split.node_loads[2k]
+        (lF.node === n && lC.node === n && isequal(lF.value, val(F)) && isequal(lC.value, val(C))) || mismatch()
+        push!(seeds, lF => part(F), lC => part(C))
+    end
+    return seeds
+end
+
+"""
     strip_split(outline, beams, axes, edge_types, pressure; holes = []) -> TributarySplit
 
 The slab pressure on one cell, split onto the beams along its edges by strips parallel
@@ -134,6 +256,29 @@ function strip_split(outline::Vector{NTuple{2, Float64}},
                      axes::Vector{NTuple{2, Float64}}, edge_types::AbstractVector{Symbol},
                      pressure::Float64;
                      holes::Vector{Vector{NTuple{2, Float64}}} = Vector{NTuple{2, Float64}}[])
+    loads, node_loads = TributaryLoad[], NodeLoad[]
+    _strip_split(outline, beams, axes, edge_types, pressure, holes, n -> (n.position[1], n.position[2]),
+                 (i, α, w, μ, M) -> push!(loads, TributaryLoad(beams[i], α, w, pressure; moment_positions = μ, moments = M)),
+                 (n, F, C) -> push!(node_loads, NodeForce(n, F, :tributary_zone), NodeMoment(n, C, :tributary_zone)))
+    return TributarySplit(loads, node_loads)
+end
+
+"""
+    _strip_split(outline, beams, axes, edge_types, pressure, holes, node_xy, beam_load!, zone_load!)
+
+The body of [`strip_split`](@ref), generic in the coordinate type `T` of `outline` and
+`holes` (Float64, or the dual numbers of [`strip_split_tangent`](@ref)). It calls
+`zone_load!(node, force, moment)` per unsupported zone (N and N·m at `pressure`), then
+`beam_load!(edge, positions, widths, moment_positions, moments)` per beam in edge order.
+`node_xy(n)` is a beam-end node's plan position as a `T` pair (its moment arm).
+Validation runs on the values; every comparison and every accept/refine decision is on
+values, so a dual run makes the same nodes as the Float64 run, with the same values.
+"""
+function _strip_split(outline::Vector{NTuple{2, T}},
+                      beams::AbstractVector{<:Union{Nothing, FrameElement}},
+                      axes::Vector{NTuple{2, Float64}}, edge_types::AbstractVector{Symbol},
+                      pressure::Float64, holes::Vector{Vector{NTuple{2, T}}}, node_xy,
+                      beam_load!, zone_load!) where {T <: Real}
     m = length(outline)
     m >= 3 || throw(ArgumentError("strip_split: the cell outline has $m vertices; a cell needs at least 3."))
     (length(beams) == m && length(edge_types) == m) || throw(ArgumentError(
@@ -161,14 +306,17 @@ function strip_split(outline::Vector{NTuple{2, Float64}},
             "strip_split: the axes $(axes[1]) and $(axes[2]) are not perpendicular."))
     end
     isfinite(pressure) || throw(ArgumentError("strip_split: the pressure $pressure Pa is not finite."))
-    lo = (minimum(first, outline), minimum(last, outline))
+    # Validation on the values (the outline itself when T is Float64).
+    plain(loop) = T === Float64 ? loop : [(_plain_value(p[1]), _plain_value(p[2])) for p in loop]
+    voutline, vholes = plain(outline), T === Float64 ? holes : map(plain, holes)
+    lo = (minimum(first, voutline), minimum(last, voutline))
     # Validation only: the loops `_check_polygon` returns are discarded on purpose; repeated
     # vertices are refused below by the edge-length check.
     shifted(loop) = [(p[1] - lo[1], p[2] - lo[2]) for p in loop]
-    _check_polygon(shifted(outline), "strip_split: the cell outline")
-    ltol = _partition_length_tol(outline, 1e-6)
+    _check_polygon(shifted(voutline), "strip_split: the cell outline")
+    ltol = _partition_length_tol(voutline, 1e-6)
     near(X, Y) = hypot(X[1] - Y[1], X[2] - Y[2]) <= ltol
-    for (k, h) in enumerate(holes)
+    for (k, h) in enumerate(vholes)
         _check_polygon(shifted(h), "strip_split: hole $k")
         for j in eachindex(h)
             near(h[j], h[mod1(j + 1, length(h))]) && throw(ArgumentError(
@@ -180,13 +328,13 @@ function strip_split(outline::Vector{NTuple{2, Float64}},
     # vertex inside the outline, and no hole inside another.
     gap(A, B) = minimum(_point_segment_distance(p, B[j], B[mod1(j + 1, length(B))]) for p in A, j in eachindex(B))
     apart(A, B) = isempty(_crossing_xs(A, B)) && gap(A, B) > ltol && gap(B, A) > ltol
-    for (k, h) in enumerate(holes)
-        apart(outline, h) || throw(ArgumentError(
+    for (k, h) in enumerate(vholes)
+        apart(voutline, h) || throw(ArgumentError(
             "strip_split: hole $k crosses or comes within $ltol m of the cell outline."))
-        _point_in_polygon(h[1], outline) || throw(ArgumentError(
+        _point_in_polygon(h[1], voutline) || throw(ArgumentError(
             "strip_split: hole $k is not inside the cell outline."))
-        for l in (k + 1):length(holes)
-            h2 = holes[l]
+        for l in (k + 1):length(vholes)
+            h2 = vholes[l]
             apart(h, h2) || throw(ArgumentError(
                 "strip_split: holes $k and $l cross or come within $ltol m of each other."))
             (_point_in_polygon(h[1], h2) || _point_in_polygon(h2[1], h)) && throw(ArgumentError(
@@ -197,7 +345,7 @@ function strip_split(outline::Vector{NTuple{2, Float64}},
     first_beam === nothing && throw(ArgumentError("strip_split: every edge is :free; the cell has no beam."))
     z0 = beams[first_beam].nodeStart.position[3]
     for i in 1:m
-        P, Q = outline[i], outline[mod1(i + 1, m)]
+        P, Q = voutline[i], voutline[mod1(i + 1, m)]
         near(P, Q) && throw(ArgumentError(
             "strip_split: edge $i ($P → $Q) is no longer than the tolerance $ltol m."))
         b = beams[i]
@@ -217,17 +365,18 @@ function strip_split(outline::Vector{NTuple{2, Float64}},
     # result is bitwise the AreaLoad result. Loop edge j is the caller's edge `caller(j)`
     # run backward when the outline is clockwise (and the reverse: `caller` is its own
     # inverse); edge types follow their edges.
-    cw = _polygon_area(outline) < 0
+    cw = _polygon_area(voutline) < 0
     loop = cw ? reverse(outline) : outline
+    vloop = cw ? reverse(voutline) : voutline
     caller(j) = cw ? (j < m ? m - j : m) : j
     types = [edge_types[caller(j)] for j in 1:m]
     # Cantilever strips (a free edge or a hole) rooted on a :discontinuous edge give that
     # beam their root moment; the band overlay finds them for one axis too.
     rooted = (!isempty(holes) || :free in types) && :discontinuous in types
-    node_loads = NodeLoad[]
+    total = bound = zero(T)
     if na == 1
-        tribs = get_tributary_polygons_one_way(loop; axis = [axes[1][1], axes[1][2]], holes = holes,
-                                               weights = [t === :free ? 0.0 : 1.0 for t in types])
+        profs = _one_way_profiles(loop, holes, [axes[1][1], axes[1][2]],
+                                  [t === :free ? 0.0 : 1.0 for t in types])
         rooted && ((segs, bands) = _grashof_frames(loop, holes, u))
     else
         segs, bands = _grashof_frames(loop, holes, u)
@@ -235,36 +384,34 @@ function strip_split(outline::Vector{NTuple{2, Float64}},
         # `_unsupported_zones`). Per unit pressure the force is A·(0, 0, −1) and the moment
         # A·(r × (0, 0, −1)) = A·(−r₂, r₁, 0), r = c − x_node in plan; times `pressure`
         # as a TributaryLoad's widths are (`intensities`), here once at construction.
-        zone_area = 0.0
+        zone_area = zero(T)
         for (A, (s, t)) in _unsupported_zones(segs, bands, types)
             c = (s * u[1] - t * u[2], s * u[2] + t * u[1])
-            n = _zone_node(beams, A, c, outline)
-            r = (c[1] - n.position[1], c[2] - n.position[2])
-            push!(node_loads, NodeForce(n, [0.0, 0.0, -A] .* pressure, :tributary_zone),
-                  NodeMoment(n, [-A * r[2], A * r[1], 0.0] .* pressure, :tributary_zone))
+            n = _zone_node(beams, A, c, voutline)
+            xn = node_xy(n)
+            r = (c[1] - xn[1], c[2] - xn[2])
+            zone_load!(n, [0.0, 0.0, -A] .* pressure, [-A * r[2], A * r[1], 0.0] .* pressure)
             zone_area += A
         end
-        total = bound = 0.0
     end
     # n × (0, 0, −1) for the plan directions of the frames' +s (axis 1 along u, axis 2
     # along v = (−u₂, u₁), as `_grashof_frames`).
     dirs = ((-u[2], u[1], 0.0), (-u[1], -u[2], 0.0))
-    loads = TributaryLoad[]
     for i in 1:m
         b = beams[i]
         b === nothing && continue
         j = caller(i)
+        Lb = hypot(loop[mod1(j + 1, m)][1] - loop[j][1], loop[mod1(j + 1, m)][2] - loop[j][2])
         if na == 1
-            α, w = tribs[j].profile_s, max.(tribs[j].profile_w, 0.0)
+            α, w = profs[j][1], max.(profs[j][2], 0.0)
         else
             ivs, sinθ = _grashof_pieces(segs, bands, types, j, 2)
             α, w, tol = _grashof_profile(segs, ivs, sinθ, j)
             any(>(0.0), w) || throw(ArgumentError("strip_split: beam :$(b.id) (elementID " *
                                                   "$(b.elementID)) on edge $i got no load from the split."))
-            Lb = hypot(loop[mod1(j + 1, m)][1] - loop[j][1], loop[mod1(j + 1, m)][2] - loop[j][2])
-            total += Lb * _trapezoid(α, w)
             bound += Lb * tol
         end
+        total += Lb * _trapezoid(α, w)
         μ, M = _NO_MOMENT_POSITIONS, _NO_MOMENTS
         if rooted && types[j] === :discontinuous
             na == 1 && ((ivs, sinθ) = _grashof_pieces(segs, bands, types, j, 1))
@@ -273,24 +420,25 @@ function strip_split(outline::Vector{NTuple{2, Float64}},
             x = (Q[1] - P[1], Q[2] - P[2]) ./ hypot(Q[1] - P[1], Q[2] - P[2])
             (b isa FrameElement{FreeFree} && any(c -> abs(c[1] * x[1] + c[2] * x[2]) > 1e-12 * _pnorm(c), M)) &&
                 throw(ArgumentError("strip_split: beam :$(b.id) (elementID $(b.elementID)) on " *
-                    "edge $i of the cell $outline is :freefree (torsion released at both ends) but " *
+                    "edge $i of the cell $voutline is :freefree (torsion released at both ends) but " *
                     "roots a cantilever strip, whose root moment twists it; nothing would hold it."))
         end
         A, _ = _beam_ends_xy(b)
-        if !near(A, loop[j])
+        if !near(A, vloop[j])
             α, w = reverse!(1.0 .- α), reverse(w)
             isempty(μ) || ((μ, M) = (reverse!(1.0 .- μ), reverse(M)))
         end
-        push!(loads, TributaryLoad(b, α, w, pressure; moment_positions = μ, moments = M))
+        beam_load!(i, α, w, μ, M)
     end
-    if na == 2
-        # The profiles carry the cell's net area less its unsupported zones to within
-        # their interpolation tolerance.
-        area = abs(_polygon_area(outline)) - sum(h -> abs(_polygon_area(h)), holes; init = 0.0) - zone_area
-        abs(total - area) <= bound + 1e-12 * area || throw(ArgumentError(
-            "strip_split: the beam loads sum to $total m² of floor on a cell of $area m²."))
-    end
-    return TributarySplit(loads, node_loads)
+    # The profiles carry the cell's net area (less its unsupported zones) to within their
+    # interpolation tolerance (two axes) or exactly up to rounding (one axis: the one-way
+    # partition's balance tolerance).
+    area = abs(_polygon_area(voutline)) - sum(h -> abs(_polygon_area(h)), vholes; init = 0.0) -
+           (na == 2 ? _plain_value(zone_area) : 0.0)
+    na == 1 && (bound = 1e-6 * max(area, 1.0))
+    abs(total - area) <= bound + 1e-12 * area || throw(ArgumentError(
+        "strip_split: the beam loads sum to $total m² of floor on a cell of $area m²."))
+    return nothing
 end
 
 # =============================================================================
@@ -356,7 +504,7 @@ _grashof_type(types::Vector{Symbol}, i::Int) = i == 0 ? :free : types[i]
 `ln((x² + √2x + 1)/(x² − √2x + 1))/(4√2) + (atan(√2x + 1) + atan(√2x − 1))/(2√2)`, written
 as differences (`log1p`, two-argument `atan`) so it keeps its relative accuracy as
 `x1 → x0`."""
-function _quartic_integral(x0::Float64, x1::Float64)
+function _quartic_integral(x0::Real, x1::Real)
     r = sqrt(2.0)
     d = x1 - x0
     lg = log1p(d * (x1 + x0 + r) / (x0 * (x0 + r) + 1)) - log1p(d * (x1 + x0 - r) / (x0 * (x0 - r) + 1))
@@ -374,8 +522,34 @@ function _grashof_width(Δa, Lk, ck, Lo0, Lo1, co, q = (ck / co)^0.25)
     isinf(co) && return Δa
     κ = Lk * q
     x0, x1 = Lo0 / κ, Lo1 / κ
-    x0 == x1 && return Δa * (co * (Lo0^2)^2 / (ck * (Lk^2)^2 + co * (Lo0^2)^2))
+    x0 == x1 && return _constant_share(Δa * (co * (Lo0^2)^2 / (ck * (Lk^2)^2 + co * (Lo0^2)^2)),
+                                       () -> Δa * (1 - _gauss_quartic(x0, x1 - x0)[1]))
     return Δa - Δa / (x1 - x0) * _quartic_integral(x0, x1)
+end
+
+"""
+    _constant_share(v, smooth) -> v, or its derivative from `smooth()`
+
+A constant-share branch (`x0 == x1`, the crossing strips all of one length): `v` itself
+in Float64. In dual numbers its value is `v`'s, bit for bit, and its derivative is
+`smooth()`'s, the same integral by the five-point rule, which follows the crossing
+length's derivative at both ends: `v` uses `L_o` at one end only, so a seed that makes
+the crossing length start to vary along the stretch (a parallelogram's side turned)
+would lose `(dL_o1 − dL_o0)`'s part.
+"""
+_constant_share(v::Float64, smooth) = v
+_constant_share(v, smooth) = _split_number(_tangent_value(v), _tangent_part(smooth()))
+
+"""`(I₀, I₁) = (∫₀¹ dτ/(1 + x⁴), ∫₀¹ τ dτ/(1 + x⁴))`, `x = x0 + d·τ`, by five-point
+Gauss–Legendre (exact to degree 9 in τ)."""
+function _gauss_quartic(x0, d)
+    I0 = I1 = 0.0
+    for (τ, w) in zip(_GAUSS5_τ, _GAUSS5_W)
+        g = w / (1 + ((x0 + d * τ)^2)^2)
+        I0 += g
+        I1 += τ * g
+    end
+    return I0, I1
 end
 
 """
@@ -402,21 +576,18 @@ function _grashof_first_moment(Δa, ξ0, ξ1, Lk, ck, Lo0, Lo1, co, q = (ck / co
     d = x1 - x0
     # A constant share (as `_grashof_width`): the τ integrals below take it as 1 − 1/(1 + x⁴),
     # which loses ~eps/share relative where the share is small.
-    x0 == x1 && return Δa * (ξ0 + ξ1) / 2 * (co * (Lo0^2)^2 / (ck * (Lk^2)^2 + co * (Lo0^2)^2))
+    gauss(I0, I1) = Δa * ((ξ0 + ξ1) / 2 - ξ0 * I0 - (ξ1 - ξ0) * I1)
+    x0 == x1 && return _constant_share(Δa * (ξ0 + ξ1) / 2 * (co * (Lo0^2)^2 / (ck * (Lk^2)^2 + co * (Lo0^2)^2)),
+                                       () -> gauss(_gauss_quartic(x0, d)...))
     if abs(d) <= 1e-3 * max(abs(x0), abs(x1))     # also at a vertex (L_k can round below 0)
-        I0 = I1 = 0.0
-        for (τ, w) in zip(_GAUSS5_τ, _GAUSS5_W)
-            g = w / (1 + ((x0 + d * τ)^2)^2)
-            I0 += g
-            I1 += τ * g
-        end
+        I0, I1 = _gauss_quartic(x0, d)
     else
         Q0 = _quartic_integral(x0, x1)
         Q1 = atan(d * (x0 + x1), 1 + x0^2 * x1^2) / 2
         I0 = Q0 / d
         I1 = (Q1 - x0 * Q0) / d^2
     end
-    return Δa * ((ξ0 + ξ1) / 2 - ξ0 * I0 - (ξ1 - ξ0) * I1)
+    return gauss(I0, I1)
 end
 
 # Five-point Gauss–Legendre on [0, 1]: nodes τ and weights (summing to 1).
@@ -430,9 +601,9 @@ const _GAUSS5_W = ((322 - 13sqrt(70)) / 1800, (322 + 13sqrt(70)) / 1800, 128 / 4
 # cantilever) or its lever-rule reaction, c_k, the other axis's band lines inside the
 # stretch, and per part of it the crossing stretch (jL, jR) and (c_o, (c_k/c_o)^¼): the
 # root is taken once per part here, not at every profile evaluation.
-const _GrashofPiece = @NamedTuple{iL::Int, iR::Int, left::Bool, whole::Bool, ck::Float64,
-                                  cuts::Vector{Float64}, jL::Vector{Int}, jR::Vector{Int},
-                                  co::Vector{NTuple{2, Float64}}}
+const _GrashofPiece{T} = @NamedTuple{iL::Int, iR::Int, left::Bool, whole::Bool, ck::Float64,
+                                     cuts::Vector{T}, jL::Vector{Int}, jR::Vector{Int},
+                                     co::Vector{NTuple{2, Float64}}}
 
 """
     _grashof_frames(loop, holes, u) -> (segs, bands)
@@ -445,10 +616,10 @@ band lines, the `t` values of all vertices, so frame 2's band lines are frame 1'
 put two vertex lines of an axis-aligned edge ~1e-16 apart, and the sliver between them
 has no strip in it.
 """
-function _grashof_frames(loop::Vector{NTuple{2, Float64}}, holes::Vector{Vector{NTuple{2, Float64}}},
-                         u::NTuple{2, Float64})
+function _grashof_frames(loop::Vector{NTuple{2, T}}, holes::Vector{Vector{NTuple{2, T}}},
+                         u::NTuple{2, Float64}) where {T <: Real}
     v = (-u[2], u[1])
-    segs = ntuple(_ -> Tuple{NTuple{2, Float64}, NTuple{2, Float64}, Int}[], 2)
+    segs = ntuple(_ -> Tuple{NTuple{2, T}, NTuple{2, T}, Int}[], 2)
     for (h, l) in enumerate(Iterators.flatten(((loop,), holes)))
         st1 = [(p[1] * u[1] + p[2] * u[2], p[1] * v[1] + p[2] * v[2]) for p in l]
         n = length(l)
@@ -483,10 +654,11 @@ so the node loads reproduce the zone load's total and its moment about any point
 """
 function _unsupported_zones(segs, bands, types::Vector{Symbol})
     free(k, i) = _grashof_type(types, segs[k][i][3]) === :free
-    zones = Tuple{Float64, NTuple{2, Float64}}[]
+    T = _seg_type(segs[1])
+    zones = Tuple{T, NTuple{2, T}}[]
     any(i -> free(1, i), eachindex(segs[1])) || return zones
     s_at(k, i, t) = _seg_s_at_t(segs[k][i], t)
-    pieces = Vector{NTuple{2, Float64}}[]
+    pieces = Vector{NTuple{2, T}}[]
     for b in 1:(length(bands[1]) - 1)
         t0, t1 = bands[1][b], bands[1][b + 1]
         for (iL, iR) in _strip_stretches(segs[1], (t0 + t1) / 2)
@@ -525,7 +697,7 @@ function _unsupported_zones(segs, bands, types::Vector{Symbol})
             replace!(label, label[j] => label[i])
     end
     for l in unique(label)
-        A, S = 0.0, (0.0, 0.0)
+        A, S = zero(T), (zero(T), zero(T))
         for i in findall(==(l), label)
             a = _polygon_area(pieces[i])
             A += a
@@ -551,7 +723,7 @@ end
 """The beam-end node of `beams` nearest the plan point `c` (an unsupported zone's centroid,
 area `A`); throws, naming the cell and both nodes, when two are equally near (within 1e-9
 relative)."""
-function _zone_node(beams, A::Float64, c::NTuple{2, Float64}, outline)
+function _zone_node(beams, A::Real, c::NTuple{2, Real}, outline)
     nodes = Node[]
     for b in beams, n in (b === nothing ? () : (b.nodeStart, b.nodeEnd))
         any(m -> m === n, nodes) || push!(nodes, n)
@@ -594,10 +766,10 @@ independent reference of the tests).
 """
 function _grashof_profile(segs, ivs, sinθ, e::Int)
     f(Ps, α) = sum(sinθ[k] * _piece_width(segs, k, Ps[k], _edge_t(segs, k, e, α)) for k in 1:2
-                   if Ps[k] !== nothing; init = 0.0)
+                   if Ps[k] !== nothing; init = zero(eltype(sinθ)))
     peak = maximum(f(Ps, a + r * (b - a)) for (a, b, Ps) in ivs for r in (0.0, 0.25, 0.5, 0.75, 1.0))
     tol = 1e-4 * peak
-    α, w = @inline _refine_profile(f, Float64, ivs, tol, e)    # inlined: no boxed return
+    α, w = @inline _refine_profile(f, eltype(sinθ), ivs, tol, e)    # inlined: no boxed return
     return α, w, tol
 end
 
@@ -627,8 +799,9 @@ added.
 function _cantilever_moment_profile(segs, ivs, sinθ, e::Int, dirs::NTuple{2, NTuple{3, Float64}})
     any(((_, _, Ps),) -> any(P -> P !== nothing && P.whole, Ps), ivs) ||
         return _NO_MOMENT_POSITIONS, _NO_MOMENTS
+    T = eltype(sinθ)
     function f(Ps, α)
-        M = (0.0, 0.0, 0.0)
+        M = (zero(T), zero(T), zero(T))
         for k in 1:2
             P = Ps[k]
             (P === nothing || !P.whole) && continue
@@ -640,7 +813,7 @@ function _cantilever_moment_profile(segs, ivs, sinθ, e::Int, dirs::NTuple{2, NT
     end
     peak = maximum(_pnorm(f(Ps, a + r * (b - a))) for (a, b, Ps) in ivs for r in (0.0, 0.25, 0.5, 0.75, 1.0))
     peak == 0 && return _NO_MOMENT_POSITIONS, _NO_MOMENTS
-    return _refine_profile(f, NTuple{3, Float64}, ivs, 1e-4 * peak, e)
+    return _refine_profile(f, NTuple{3, T}, ivs, 1e-4 * peak, e)
 end
 
 """`t` (frame k) of the point at `α` along segment `e`."""
@@ -660,7 +833,7 @@ Nodes of the piecewise-linear profile of `f(Ps, α)` (a width or a moment vector
 The quarter points are the halves' midpoints, so a bisected segment passes its values on.
 """
 function _refine_profile(f, ::Type{V}, ivs, tol, e::Int) where {V}
-    α, v = Float64[], V[]
+    α, v = eltype(V)[], V[]          # eltype: the number type of a width or a moment vector
     # Recursion through the argument `r`: a closure that names itself is boxed.
     function refine!(r, Ps, a, fa, m, fm, b, fb, depth)        # m = (a + b) / 2, fm = f(Ps, m)
         l, h = (a + m) / 2, (m + b) / 2
@@ -752,8 +925,9 @@ function _grashof_pieces(segs, bands, types::Vector{Symbol}, e::Int, na::Int)
     ty(k, i) = _grashof_type(types, segs[k][i][3])
     found(e) = throw(ArgumentError("strip_split: no strip reaches edge $e of the cell; this is a defect."))
     # Pieces per axis on the edge: (α0, α1, piece), and |sin θ| of the edge to the axis.
-    pieces = ntuple(_ -> Tuple{Float64, Float64, _GrashofPiece}[], 2)
-    sinθ = zeros(2)
+    T = _seg_type(segs[1])
+    pieces = ntuple(_ -> Tuple{T, T, _GrashofPiece{T}}[], 2)
+    sinθ = zeros(T, 2)
     # Each axis's stretches between two of its band lines (one list per band), looked up
     # per part below rather than rebuilt.
     bandstretches = ntuple(o -> [_strip_stretches(segs[o], (bands[o][i] + bands[o][i + 1]) / 2)
@@ -780,10 +954,10 @@ function _grashof_pieces(segs, bands, types::Vector{Symbol}, e::Int, na::Int)
             if na == 1
                 α0, α1 = minmax((t0 - tP) / (tQ - tP), (t1 - tP) / (tQ - tP))
                 push!(pieces[k], (clamp(α0, 0.0, 1.0), clamp(α1, 0.0, 1.0),
-                                  _GrashofPiece((iL, iR, left, whole, ck, Float64[], [0], [0], [(Inf, 0.0)]))))
+                                  _GrashofPiece{T}((iL, iR, left, whole, ck, T[], [0], [0], [(Inf, 0.0)]))))
                 continue
             end
-            proto = _GrashofPiece((iL, iR, left, whole, ck, Float64[], Int[], Int[], NTuple{2, Float64}[]))
+            proto = _GrashofPiece{T}((iL, iR, left, whole, ck, T[], Int[], Int[], NTuple{2, Float64}[]))
             # Where the stretch's ends cross the other axis's band lines.
             tc = [t0, t1]
             for f in 1:2
@@ -815,7 +989,7 @@ function _grashof_pieces(segs, bands, types::Vector{Symbol}, e::Int, na::Int)
                 end
                 α0, α1 = minmax((ta - tP) / (tQ - tP), (tz - tP) / (tQ - tP))
                 push!(pieces[k], (clamp(α0, 0.0, 1.0), clamp(α1, 0.0, 1.0),
-                                  _GrashofPiece((iL, iR, left, whole, ck, cuts, jL, jR, co))))
+                                  _GrashofPiece{T}((iL, iR, left, whole, ck, cuts, jL, jR, co))))
             end
         end
     end
@@ -826,7 +1000,7 @@ function _grashof_pieces(segs, bands, types::Vector{Symbol}, e::Int, na::Int)
         x === nothing && found(e)
         return pieces[k][x][3]
     end
-    ivs = Tuple{Float64, Float64, NTuple{2, Union{Nothing, _GrashofPiece}}}[]
+    ivs = Tuple{T, T, NTuple{2, Union{Nothing, _GrashofPiece{T}}}}[]
     for q in 1:(length(br) - 1)
         a, b = br[q], br[q + 1]
         b > a || continue
