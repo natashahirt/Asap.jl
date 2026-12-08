@@ -63,47 +63,42 @@ function _solve_buckling_eigen(K_ff::Matrix{Float64}, Kg_ff::Matrix{Float64},
     # Reformulate as standard eigenvalue problem: K⁻¹·(-Kg)·φ = (1/λ)·φ
     # Then λ = 1/eigenvalue
     
-    eigvals = Float64[]
-    eigvecs = Matrix{Float64}(undef, n_free, 0)
-    n = 0
+    # Form K^-1 * (-Kg); a singular K or a non-finite matrix throws (fail loudly).
+    A = K_sym \ Matrix(-Kg_sym)
     
-    try
-        # Form K^-1 * (-Kg)
-        A = K_sym \ Matrix(-Kg_sym)
-        
-        # Solve standard eigenvalue problem
-        eigresult = eigen(A)
-        eigvals_raw = eigresult.values
-        eigvecs_raw = eigresult.vectors
-        
-        # Convert: λ_buckling = 1/eigenvalue (for positive eigenvalues)
-        valid_eigvals = Float64[]
-        valid_vecs = Vector{Float64}[]
-        for i in eachindex(eigvals_raw)
-            μ = real(eigvals_raw[i])
-            if μ > 1e-10  # Positive eigenvalue → positive buckling factor
-                push!(valid_eigvals, 1.0 / μ)
-                push!(valid_vecs, real.(eigvecs_raw[:, i]))
-            end
+    # Solve standard eigenvalue problem
+    eigresult = eigen(A)
+    eigvals_raw = eigresult.values
+    eigvecs_raw = eigresult.vectors
+    
+    # Convert: λ_buckling = 1/eigenvalue (for positive eigenvalues). The cutoff is
+    # relative to the largest positive μ, so it does not depend on the size of the
+    # reference load (an absolute cutoff dropped every mode of a small reference load),
+    # and a large negative μ (a slender member in tension) cannot hide a compression mode.
+    μ_cut = 1e-10 * maximum(real, eigvals_raw; init = 0.0)
+    valid_eigvals = Float64[]
+    valid_vecs = Vector{Float64}[]
+    for i in eachindex(eigvals_raw)
+        μ = real(eigvals_raw[i])
+        if μ > μ_cut  # Positive eigenvalue → positive buckling factor
+            push!(valid_eigvals, 1.0 / μ)
+            push!(valid_vecs, real.(eigvecs_raw[:, i]))
         end
-        
-        if isempty(valid_eigvals)
-            @warn "No valid buckling modes found"
-            return (Float64[], zeros(n_dofs, 0), 0)
-        end
-        
-        # Sort by buckling factor (lowest first = most critical)
-        perm = sortperm(valid_eigvals)
-        eigvals = valid_eigvals[perm]
-        eigvecs_sorted = hcat(valid_vecs[perm]...)
-        
-        n = min(n_requested, length(eigvals))
-        eigvals = eigvals[1:n]
-        eigvecs = eigvecs_sorted[:, 1:n]
-    catch e
-        @warn "Buckling eigenvalue solve failed: $e"
+    end
+    
+    if isempty(valid_eigvals)
+        @warn "No valid buckling modes found"
         return (Float64[], zeros(n_dofs, 0), 0)
     end
+    
+    # Sort by buckling factor (lowest first = most critical)
+    perm = sortperm(valid_eigvals)
+    eigvals = valid_eigvals[perm]
+    eigvecs_sorted = hcat(valid_vecs[perm]...)
+    
+    n = min(n_requested, length(eigvals))
+    eigvals = eigvals[1:n]
+    eigvecs = eigvecs_sorted[:, 1:n]
     
     # Expand mode shapes to full DOF vector
     mode_shapes_full = zeros(n_dofs, n)

@@ -78,7 +78,7 @@ end
         # A small frame (the T4 fixture shape): 16 different right-hand sides.
         a = Node([0.0, 0.0, 0.0], :fixed); b = Node([0.0, 0.0, 3.0], :free)
         c = Node([4.0, 1.0, 3.5], :free);  d = Node([4.0, 1.0, 0.0], :fixed)
-        s = Section(0.01, 200e9, 77e9, 1e-4, 2e-4, 1.5e-4)
+        s = Section(0.01, 200e9, 77e9, 1e-4, 2e-4, 1.5e-4, 7850.0)
         m = Model([a, b, c, d], Asap.FrameElement[Element(a, b, s), Element(d, c, s), Element(b, c, s)],
                   Asap.AbstractLoad[NodeForce(b, [1e3, 0.0, 0.0])])
         process!(m)

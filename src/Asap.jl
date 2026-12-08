@@ -158,7 +158,6 @@ export AreaLoad
 export SelfWeight
 export intensities
 export nodal_forces
-export fem_quadratic_segment
 
 # TRIBUTARY AREA COMPUTATION
 # Must be included before shell_loads.jl (which uses get_tributary_polygons)

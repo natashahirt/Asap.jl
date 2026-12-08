@@ -119,7 +119,7 @@ Create a truss element (axial force only, no bending).
 
 # Example
 ```julia
-TrussElement(node1, node2, TrussSection(0.01, 200e9))
+TrussElement(node1, node2, TrussSection(0.01, 200e9, 7850.0))
 ```
 """
 mutable struct TrussElement <: AbstractElement

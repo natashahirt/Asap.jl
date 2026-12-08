@@ -411,8 +411,7 @@ Asap: the default must stay 9.80665 m/s² exactly or the snapshot shows it.
   holes with and without ring supports) on seven polygons incl. reflex ones,
   `vertices`, `SpanInfo`, `get_polygon_span`, `governing_spans`, span accessors,
   `is_convex_polygon`; geodesic Voronoi (grid, irregular, L- and U-shaped floors with
-  reflex corners, convex hull, Meshes ring boundary); `fem_quadratic_segment`,
-  `intensities`.
+  reflex corners, convex hull, Meshes ring boundary); `intensities`.
 
 Eigenvectors (modal and buckling) keep Asap's normalisation; their sign is fixed by
 making the largest-magnitude entry of each column (first such index) positive.

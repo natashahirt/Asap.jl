@@ -34,6 +34,22 @@ function _populate_DOFs_flat!(model, n_nodes::Int, n_dof_per_node::Int)
 end
 
 """
+    _check_element_nodes(model, element, nodes)
+
+Throw unless every node in `nodes` (those of `element`) is a node of `model`: a node
+missing from `model.nodes` keeps a stale (or uninitialised) `globalID`, and assembly
+would attach the element to whatever DOFs that names, silently.
+"""
+function _check_element_nodes(model, element, nodes)
+    for node in nodes
+        _is_model_node(model, node) || throw(ArgumentError(
+            "process!: $(nameof(typeof(element))) :$(element.id) (elementID $(element.elementID)) " *
+            "has node :$(node.id) at $(node.position), which is not in model.nodes."))
+    end
+    return nothing
+end
+
+"""
     populate_DOF_indices!(model::FrameModel)
 
 Populate all indices, references, and other information in a frame model.
@@ -50,6 +66,7 @@ function populate_DOF_indices!(model::FrameModel)
     end
 
     for element in model.elements
+        _check_element_nodes(model, element, (element.nodeStart, element.nodeEnd))
         element.globalID = [element.nodeStart.globalID; element.nodeEnd.globalID]
     end
 end
@@ -71,6 +88,7 @@ function populate_DOF_indices!(model::ShellModel)
     end
 
     for element in model.elements
+        _check_element_nodes(model, element, element.nodes)
         populate_globalID!(element)
     end
 end
@@ -91,10 +109,12 @@ function populate_DOF_indices!(model::Model)
     end
 
     for element in model.frame_elements
+        _check_element_nodes(model, element, (element.nodeStart, element.nodeEnd))
         element.globalID = [element.nodeStart.globalID; element.nodeEnd.globalID]
     end
 
     for element in model.shell_elements
+        _check_element_nodes(model, element, element.nodes)
         populate_globalID!(element)
     end
 end
@@ -116,6 +136,7 @@ function populate_DOF_indices!(model::TrussModel)
     end
 
     for element in model.elements
+        _check_element_nodes(model, element, (element.nodeStart, element.nodeEnd))
         element.globalID = [element.nodeStart.globalID; element.nodeEnd.globalID]
     end
 end

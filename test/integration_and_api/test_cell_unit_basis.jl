@@ -37,7 +37,7 @@ function _cb_plate(; beams::Bool = false)
     end
     nodes = vec(grid)
     if beams
-        sec = Section(1.0e-2, 200e9, 77e9, 1.0e-4, 5.0e-5, 2.0e-5)   # m², Pa, Pa, m⁴, m⁴, m⁴
+        sec = Section(1.0e-2, 200e9, 77e9, 1.0e-4, 5.0e-5, 2.0e-5, 7850.0)   # m², Pa, Pa, m⁴, m⁴, m⁴
         fr = Element[Element(grid[end, j], grid[end, j + 1], sec) for j in 1:length(ys) - 1]
         m = Model(nodes, fr, sh, AbstractLoad[])
     else

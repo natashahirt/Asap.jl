@@ -7,7 +7,7 @@ function _restrained_frame_model(model_type)
     n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
     section = Section(
         0.01u"m^2", 200.0u"GPa", 80.0u"GPa",
-        1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4",
+        1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4", 7850.0u"kg/m^3",
     )
     element = Element(n1, n2, section)
     load = NodeForce(n1, [10.0u"N", -20.0u"N", 30.0u"N"])
@@ -34,7 +34,7 @@ end
     @testset "TrussModel" begin
         n1 = TrussNode([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         n2 = TrussNode([1.0u"m", 0.0u"m", 0.0u"m"], :xfree)
-        element = TrussElement(n1, n2, TrussSection(0.01u"m^2", 200.0u"GPa"))
+        element = TrussElement(n1, n2, TrussSection(0.01u"m^2", 200.0u"GPa", 7850.0u"kg/m^3"))
         load = NodeForce(n1, [10.0u"N", -20.0u"N", 30.0u"N"])
         model = TrussModel([n1, n2], [element], [load])
 

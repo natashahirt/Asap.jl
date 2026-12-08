@@ -15,7 +15,7 @@
     E = 70.0u"kN/m^2"  # 70 kN/m² = 70 kPa
     A = 4e3 / 1e6 * u"m^2"  # 0.004 m²
 
-    sec = TrussSection(A, E)
+    sec = TrussSection(A, E, 7850.0u"kg/m^3")
 
     e1 = TrussElement(nodes[[1,3]]..., sec)
     e2 = TrussElement(nodes[[3,4]]..., sec)
@@ -61,7 +61,7 @@
     A = 11.8u"inch^2"
     I = 310.0u"inch^4"
 
-    sec = Section(A, E, 1.0u"Pa", I, I, 1.0u"inch^4")  # G is dummy, J is dummy
+    sec = Section(A, E, 1.0u"Pa", I, I, 1.0u"inch^4", 7850.0u"kg/m^3")  # G is dummy, J is dummy
 
     e1 = Element(nodes[[1,2]]..., sec)
     e1.Ψ = 0.
@@ -111,7 +111,7 @@
 
     E = 10e6u"psi"
     A = 8.4u"inch^2"
-    sec = TrussSection(A, E)
+    sec = TrussSection(A, E, 7850.0u"kg/m^3")
 
     n1 = TrussNode([-6.0u"ft", 0.0u"inch", 8.0u"ft"], :fixed)
     n2 = TrussNode([12.0u"ft", 0.0u"inch", 8.0u"ft"], :fixed)
@@ -175,7 +175,7 @@
     Iy = 236.0u"inch^4"
     J = 15.1u"inch^4"
 
-    sec = Section(A, E, G, Iz, Iy, J)
+    sec = Section(A, E, G, Iz, Iy, J, 7850.0u"kg/m^3")
 
     e1 = Element(nodes[[2,1]]..., sec)
     e1.Ψ = 0.
@@ -253,7 +253,7 @@
 
     nodes = [n1, n2]
 
-    sec = Section(1.0u"inch^2", E, 1.0u"psi", Is, Is, 1.0u"inch^4")
+    sec = Section(1.0u"inch^2", E, 1.0u"psi", Is, Is, 1.0u"inch^4", 7850.0u"kg/m^3")
 
     e = Element(nodes[[1,2]]..., sec)
     elements = [e]

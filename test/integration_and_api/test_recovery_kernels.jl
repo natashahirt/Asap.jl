@@ -225,4 +225,20 @@ _rk_rel(a, b) = maximum(abs.(a .- b)) / maximum(abs.(b))
         end
         @test num / den ≈ M0 / b rtol = 0.01
     end
+
+    # Audit analysis P-2: the line, point and gravity accumulators read the release kernels
+    # through `load.element` (an abstract field); bound to its concrete type they do not
+    # allocate. Before: 5–9 kB per call at 21 stations.
+    @testset "Member-load accumulators do not allocate ($rel, $kind)" for rel in _RK_RELEASES,
+                                                                         kind in (:line, :point, :gravity)
+        m, beam = _rk_frame(rel, kind)
+        ld = m.loads[end]
+        ep = Asap.ElementProps(beam); xs = collect(range(0, beam.length, 21))
+        o = Asap._forces_out(21); d = Asap._deflections_out(21)
+        fa(ld, xs, o, ep) = Asap.accumulate_force!(ld, xs, o.P, o.My, o.Vy, o.Mz, o.Vz, o.T, ep)
+        da(ld, xs, d, ep) = Asap.accumulatedisp!(ld, xs, d.Dy, d.Dz, ep)
+        allocs(g, args...) = (g(args...); @allocated g(args...))
+        @test allocs(fa, ld, xs, o, ep) == 0
+        @test allocs(da, ld, xs, d, ep) == 0
+    end
 end

@@ -22,7 +22,7 @@ const _VD_E = 200e9
 const _VD_IX = 8.0e-5
 const _VD_IY = 2.0e-5
 const _VD_SEC = Section(0.01u"m^2", _VD_E * u"Pa", 77e9u"Pa",
-                        _VD_IX * u"m^4", _VD_IY * u"m^4", 1e-5u"m^4")
+                        _VD_IX * u"m^4", _VD_IY * u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
 
 """Fixity that pins translations and the torsion rotation, freeing bending."""
 function _vd_pin(axis)

@@ -185,7 +185,7 @@ using LinearAlgebra
     @testset "local_K dispatch for all release types" begin
         E = 200e9u"Pa"; G = 77e9u"Pa"
         A = 0.01u"m^2"; Ix = 1e-4u"m^4"; Iy = 5e-5u"m^4"; J = 1e-5u"m^4"
-        section = Section(A, E, G, Ix, Iy, J)
+        section = Section(A, E, G, Ix, Iy, J, 7850.0u"kg/m^3")
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         n2 = Node([3.5u"m", 0.0u"m", 0.0u"m"], :free)
 
@@ -212,7 +212,7 @@ using LinearAlgebra
     # One kernel for frame stiffness and rotation (Asap A-4)
     # =========================================================================
     @testset "one frame stiffness/rotation path" begin
-        sec = Section(0.012u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4";
+        sec = Section(0.012u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4", 7850.0u"kg/m^3";
                       Ay = 0.006u"m^2", Az = 0.004u"m^2")
         n1 = Node([0.3u"m", -0.2u"m", 0.1u"m"], :free)
         n2 = Node([2.1u"m", 1.4u"m", 3.0u"m"], :free)
@@ -223,6 +223,9 @@ using LinearAlgebra
             Asap.lcs!(el, el.Ψ); Asap.R!(el); Asap.length!(el); Asap.global_K!(el)
             # The non-mutating evaluation is the production kernel: identical bits.
             @test Asap.global_K(el) == el.K
+            # Released members condense in the workspace (audit analysis P-1): no
+            # allocation per call after warm-up (before: 6-7 kB per released member).
+            @test (@allocated Asap.global_K!(el)) == 0
             # The generic (derivative) kernel at Float64 input is the same code path.
             xs = [0.3, -0.2, 0.1]; xe = [2.1, 1.4, 3.0]
             @test Asap._frame_K_global(el, xs, xe, Asap._frame_section_props(el)...) ≈ el.K rtol = 1e-14

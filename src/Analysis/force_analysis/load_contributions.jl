@@ -26,8 +26,7 @@ Accumulate the internal forces caused by a TributaryLoad to the current element.
 The load is piecewise linear in intensity. Each segment is integrated exactly:
 the simple-span field `Ra x - ∫ w (x - ξ) dξ`, minus the end moments of the
 element's release, interpolated linearly. The fixed-fixed end moments are the
-same integrals as the fixed-end forces ([`_fem_uniform_partial`](@ref),
-[`_fem_triangular_partial`](@ref)). Sign conventions match the `LineLoad`
+same integrals as the fixed-end forces ([`_fem_linear_partial`](@ref)). Sign conventions match the `LineLoad`
 method: a uniform tributary load gives the same field as the equal `LineLoad`. The
 load's distributed moment, if any, adds its field ([`_accumulate_couple!`](@ref)),
 including the torque `T`.
@@ -65,10 +64,9 @@ function accumulate_force!(load::TributaryLoad{R},
         k = (wb - wa) / ℓ
         Ra += (wa * ℓ + k * ℓ^2 / 2) -
               (wa * (a * ℓ + ℓ^2 / 2) + k * (a * ℓ^2 / 2 + ℓ^3 / 3)) / L
-        u = _fem_uniform_partial(L, a, b, wa)
-        t = _fem_triangular_partial(L, a, b, wb - wa)
-        mA -= u.M_A + t.M_A
-        mB += u.M_B + t.M_B
+        _, _, MA, MB = _fem_linear_partial(L, a, b, wa, wb)
+        mA -= MA
+        mB += MB
     end
     # End moments after the element's release: the carry-over `q` applies to the
     # fixed-end forces (`_q_release`, the local z slots: start −mA, end mB), so the
@@ -173,7 +171,7 @@ end
 Accumulate the internal forces caused by a LineLoad of global intensity `magof(load)` (N/m;
 the load's `value` by default) to the current element.
 """
-function accumulate_force!(load::LineLoad,
+function accumulate_force!(load::LineLoad{R},
     xvals::AbstractVector,
     P::AbstractVector,
     My::AbstractVector,
@@ -182,10 +180,11 @@ function accumulate_force!(load::LineLoad,
     Vz::AbstractVector,
     T::AbstractVector,
     ep::ElementProps,
-    magof = _load_magnitude)
+    magof = _load_magnitude) where {R}
 
     mag = magof(load)
     L = ep.L
+    el = load.element::Element{R}   # concrete: the release kernels dispatch statically
 
     v1 = mag[1]
     v2 = mag[2]
@@ -194,10 +193,10 @@ function accumulate_force!(load::LineLoad,
 
     @inbounds for (j, x) in enumerate(xvals)
         P[j]  += PLine(wx, L, x)
-        My[j] += MLine(load.element, wy, L, x)
-        Vy[j] += VLine(load.element, wy, L, x)
-        Mz[j] += MLine(load.element, wz, L, x)
-        Vz[j] += VLine(load.element, wz, L, x)
+        My[j] += MLine(el, wy, L, x)
+        Vy[j] += VLine(el, wy, L, x)
+        Mz[j] += MLine(el, wz, L, x)
+        Vz[j] += VLine(el, wz, L, x)
     end
 end
 
@@ -210,7 +209,7 @@ end
 Accumulate the internal forces caused by a PointLoad of global force `magof(load)` (N; the
 load's `value` by default) at its `position` to the current element.
 """
-function accumulate_force!(load::PointLoad,
+function accumulate_force!(load::PointLoad{R},
     xvals::AbstractVector,
     P::AbstractVector,
     My::AbstractVector,
@@ -219,11 +218,12 @@ function accumulate_force!(load::PointLoad,
     Vz::AbstractVector,
     T::AbstractVector,
     ep::ElementProps,
-    magof = _load_magnitude)
+    magof = _load_magnitude) where {R}
 
     mag = magof(load)
     L = ep.L
     frac = load.position
+    el = load.element::Element{R}   # concrete: the release kernels dispatch statically
 
     v1 = mag[1]
     v2 = mag[2]
@@ -232,10 +232,10 @@ function accumulate_force!(load::PointLoad,
 
     @inbounds for (j, x) in enumerate(xvals)
         P[j]  += PPoint(px, L, x, frac)
-        My[j] += MPoint(load.element, py, L, x, frac)
-        Vy[j] += VPoint(load.element, py, L, x, frac)
-        Mz[j] += MPoint(load.element, pz, L, x, frac)
-        Vz[j] += VPoint(load.element, pz, L, x, frac)
+        My[j] += MPoint(el, py, L, x, frac)
+        Vy[j] += VPoint(el, py, L, x, frac)
+        Mz[j] += MPoint(el, pz, L, x, frac)
+        Vz[j] += VPoint(el, pz, L, x, frac)
     end
 end
 
@@ -249,7 +249,7 @@ Accumulate the internal forces caused by a GravityLoad (self-weight) to the curr
 GravityLoad applies a distributed load equal to ρ * A * g in the global -Z direction, with
 A = `ep.A` and g = `magof(load)` (the load's `factor` by default).
 """
-function accumulate_force!(load::GravityLoad,
+function accumulate_force!(load::GravityLoad{R},
     xvals::AbstractVector,
     P::AbstractVector,
     My::AbstractVector,
@@ -258,9 +258,9 @@ function accumulate_force!(load::GravityLoad,
     Vz::AbstractVector,
     T::AbstractVector,
     ep::ElementProps,
-    magof = _load_magnitude)
+    magof = _load_magnitude) where {R}
 
-    element = load.element
+    element = load.element::Element{R}
     L = ep.L
 
     ρ = element.section.ρ

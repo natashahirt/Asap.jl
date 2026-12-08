@@ -161,7 +161,7 @@ using LinearAlgebra
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         n2 = Node([5.0u"m", 0.0u"m", 0.0u"m"], :free)
         E = 200e9u"Pa"; G = E / 2.6
-        section = Section(0.01u"m^2", E, G, 1e-4u"m^4", 5e-5u"m^4", 1e-5u"m^4")
+        section = Section(0.01u"m^2", E, G, 1e-4u"m^4", 5e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
         
         # Default: no eccentricity
         elem1 = Element(n1, n2, section)

@@ -23,7 +23,7 @@ using LinearAlgebra
         # Interior beam from (0,3) to (10,3)
         beam_n1 = Node([0.0u"m", 3.0u"m", 0.0u"m"], :pinned)
         beam_n2 = Node([10.0u"m", 3.0u"m", 0.0u"m"], :pinned)
-        beam_sec = Section(0.01u"m^2", 200u"GPa", 77u"GPa", 1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4")
+        beam_sec = Section(0.01u"m^2", 200u"GPa", 77u"GPa", 1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4", 7850.0u"kg/m^3")
         interior_beam = Element(beam_n1, beam_n2, beam_sec)
         
         sec = ShellSection(0.15u"m", 30u"GPa", 0.2)
@@ -56,7 +56,7 @@ using LinearAlgebra
         # Interior beam at y=2m
         beam_n1 = Node([0.0u"m", 2.0u"m", 0.0u"m"], :pinned)
         beam_n2 = Node([4.0u"m", 2.0u"m", 0.0u"m"], :pinned)
-        beam_sec = Section(0.01u"m^2", 200u"GPa", 77u"GPa", 1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4")
+        beam_sec = Section(0.01u"m^2", 200u"GPa", 77u"GPa", 1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4", 7850.0u"kg/m^3")
         interior_beam = Element(beam_n1, beam_n2, beam_sec)
         
         sec = ShellSection(0.15u"m", 30u"GPa", 0.2)
@@ -159,7 +159,7 @@ using LinearAlgebra
         # Interior support at x = L/2
         support_n1 = Node([(L/2)*u"m", 0.0u"m", 0.0u"m"], :pinned)
         support_n2 = Node([(L/2)*u"m", w*u"m", 0.0u"m"], :pinned)
-        support_sec = Section(0.01u"m^2", 200u"GPa", 77u"GPa", 1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4")
+        support_sec = Section(0.01u"m^2", 200u"GPa", 77u"GPa", 1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4", 7850.0u"kg/m^3")
         interior_beam = Element(support_n1, support_n2, support_sec)
         
         shells_ts = Shell((n1_ts, n2_ts, n3_ts, n4_ts), 6, sec;
@@ -230,7 +230,7 @@ using LinearAlgebra
         n4 = Node([0.0u"m", 4.0u"m", 0.0u"m"], :pinned)
         
         # Two interior beams at x=3m and x=6m
-        beam_sec = Section(0.01u"m^2", 200u"GPa", 77u"GPa", 1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4")
+        beam_sec = Section(0.01u"m^2", 200u"GPa", 77u"GPa", 1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4", 7850.0u"kg/m^3")
         
         beam1_n1 = Node([3.0u"m", 0.0u"m", 0.0u"m"], :pinned)
         beam1_n2 = Node([3.0u"m", 4.0u"m", 0.0u"m"], :pinned)

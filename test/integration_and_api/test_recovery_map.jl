@@ -19,7 +19,7 @@ using Asap, Test, LinearAlgebra, SparseArrays
 #     on the number of basis columns.
 
 const _RM_SEC = Section(0.01, 200e9, 77e9, 1e-4, 2e-4, 1.5e-4, 7850.0)   # m², Pa, Pa, m⁴, m⁴, m⁴, kg/m³
-const _RM_EQ = Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1.5e-4)           # Ix = Iy: closed forms
+const _RM_EQ = Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1.5e-4, 7850.0)           # Ix = Iy: closed forms
 const _RM_RELEASES = (:fixedfixed, :freefixed, :fixedfree, :freefree, :joist)
 const _RM_LOADS = (:none, :line, :point, :gravity, :tributary, :tributary_moment)
 const _RM_XI = (0.0, 0.37, 0.5, 1.0)        # 0.37: the point load's position
@@ -329,7 +329,7 @@ end
         # (1000, 0, −1000) N at T and (0, 0, −2000) N at the slave W. Hand statics about the
         # base: R = (−1000, 0, 3000); M = −Σ r×F, r_T = (0.5, 0, 3): r×F = (0, 3500, 0);
         # r_W = (0.5, 0, 0): r×F = (0, 1000, 0); M = (0, −4500, 0).
-        sec = Section(0.01, 200e9, 77e9, 1e-5, 1e-5, 2e-5)
+        sec = Section(0.01, 200e9, 77e9, 1e-5, 1e-5, 2e-5, 7850.0)
         base = Node([0.0, 0.0, 0.0], :fixed); W = Node([0.5, 0.0, 0.0], :free)
         T = Node([0.5, 0.0, 3.0], :free)
         col = Element(W, T, sec)
@@ -394,7 +394,7 @@ end
     @testset "truss: :u and :reaction rows; member rows throw" begin
         n1 = TrussNode([0.0, 0.0, 0.0], :pinned); n2 = TrussNode([4.0, 0.0, 0.0], :pinned)
         n3 = TrussNode([2.0, 0.0, 3.0], :free); n3.dof[2] = false
-        sec = TrussSection(0.01, 200e9)
+        sec = TrussSection(0.01, 200e9, 7850.0)
         els = [TrussElement(n1, n3, sec), TrussElement(n2, n3, sec), TrussElement(n1, n2, sec)]
         m = TrussModel([n1, n2, n3], els, [NodeForce(n3, [1e3, 0.0, -5e3])])
         solve!(m)

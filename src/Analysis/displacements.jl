@@ -62,20 +62,21 @@ _deflections_out(n::Integer) = (Dx = Vector{Float64}(undef, n), Dy = Vector{Floa
 Accumlate the internal forces cause by a line load to an element
 """
 function accumulatedisp!(
-    load::LineLoad, 
+    load::LineLoad{R}, 
     xvals::AbstractVector{Float64}, 
     Dy::Vector{Float64},
     Dz::Vector{Float64},
-    ep::ElementProps)
+    ep::ElementProps) where {R}
 
     v1 = load.value[1]
     v2 = load.value[2]
     v3 = load.value[3]
     _, wy, wz = _rotate_to_local(ep.Rv, v1, v2, v3)
+    el = load.element::Element{R}   # concrete: the release kernels dispatch statically
 
     @inbounds for i in eachindex(xvals)
-        Dy[i] -= DLine(load.element, wy, ep.L, xvals[i], ep.E, ep.Ix)
-        Dz[i] -= DLine(load.element, wz, ep.L, xvals[i], ep.E, ep.Iy)
+        Dy[i] -= DLine(el, wy, ep.L, xvals[i], ep.E, ep.Ix)
+        Dz[i] -= DLine(el, wz, ep.L, xvals[i], ep.E, ep.Iy)
     end
 end
 
@@ -88,11 +89,11 @@ end
 Accumlate the internal forces cause by a point load to an element
 """
 function accumulatedisp!(
-    load::PointLoad, 
+    load::PointLoad{R}, 
     xvals::AbstractVector{Float64}, 
     Dy::Vector{Float64},
     Dz::Vector{Float64},
-    ep::ElementProps)
+    ep::ElementProps) where {R}
 
     frac = load.position
 
@@ -100,10 +101,11 @@ function accumulatedisp!(
     v2 = load.value[2]
     v3 = load.value[3]
     _, py, pz = _rotate_to_local(ep.Rv, v1, v2, v3)
+    el = load.element::Element{R}   # concrete: the release kernels dispatch statically
 
     @inbounds for i in eachindex(xvals)
-        Dy[i] -= DPoint(load.element, py, ep.L, xvals[i], frac, ep.E, ep.Ix)
-        Dz[i] -= DPoint(load.element, pz, ep.L, xvals[i], frac, ep.E, ep.Iy)
+        Dy[i] -= DPoint(el, py, ep.L, xvals[i], frac, ep.E, ep.Ix)
+        Dz[i] -= DPoint(el, pz, ep.L, xvals[i], frac, ep.E, ep.Iy)
     end
 end
 
@@ -123,13 +125,13 @@ ends, at a point (Maxwell reciprocity); `DPoint` vanishes for a load at either m
 end, so a jump there adds nothing.
 """
 function accumulatedisp!(
-    load::TributaryLoad, 
+    load::TributaryLoad{R}, 
     xvals::AbstractVector{Float64}, 
     Dy::Vector{Float64},
     Dz::Vector{Float64},
-    ep::ElementProps)
+    ep::ElementProps) where {R}
 
-    element = load.element
+    element = load.element::Element{R}
     L = ep.L
 
     d1, d2, d3 = load.direction
@@ -203,13 +205,13 @@ Accumulate the displacement cause by a GravityLoad (self-weight) to an element.
 GravityLoad applies a distributed load equal to ρ * A * g in the global -Z direction.
 """
 function accumulatedisp!(
-    load::GravityLoad, 
+    load::GravityLoad{R}, 
     xvals::AbstractVector{Float64}, 
     Dy::Vector{Float64},
     Dz::Vector{Float64},
-    ep::ElementProps)
+    ep::ElementProps) where {R}
 
-    element = load.element
+    element = load.element::Element{R}
 
     ρ = element.section.ρ
     A = element.section.A
