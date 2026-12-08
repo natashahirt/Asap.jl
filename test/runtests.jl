@@ -98,6 +98,7 @@ include("test_helpers.jl")
         include("integration_and_api/test_shell_queries.jl")
         include("integration_and_api/test_recovery_kernels.jl")
         include("integration_and_api/test_recovery_map.jl")
+        include("integration_and_api/test_cell_unit_basis.jl")        # A-17
     end
     
     # =========================================================================

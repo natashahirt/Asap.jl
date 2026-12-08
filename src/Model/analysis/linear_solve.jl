@@ -190,6 +190,46 @@ function load_matrix(model::AbstractModel, f::StiffnessFactor,
 end
 
 """
+    cell_unit_basis(model, cells) -> Vector{Vector{AreaLoad}}
+
+The per-cell unit live-load basis (Register A-17): column `c` is
+`[AreaLoad(cells[c], 1.0)]`, a uniform pressure of 1 Pa (unit intensity) on the shells of
+cell `c`, acting in −z (gravity) per true shell area and distributed to the shell nodes.
+Columns are in the order of `cells`; pass the result to [`load_matrix`](@ref) and
+[`solve`](@ref) for one factorization and one column per cell.
+
+Which shells form a cell is the caller's (the mesher's) decision: `cells[c]` is the
+vector of shell elements of cell `c`. Asap does no geometry here, so a cell's shells
+should not straddle cell edges (a mesh conforming to the cells); this is not checked.
+
+Throws `ArgumentError` naming the cell for an empty cell, a shell that is not a shell
+element of `model` (as `load_matrix`), and a shell listed twice, in one cell or in two
+(a shared shell would count its live load twice).
+"""
+function cell_unit_basis(model::AbstractModel,
+                         cells::AbstractVector{<:AbstractVector{<:ShellElement}})
+    nel = model isa Model ? model.nFrameElements + length(model.shell_elements) :
+          length(model.elements)                # other models: _check_basis_load throws first
+    owner = zeros(Int, nel)                     # by elementID: the cell holding the shell
+    basis = Vector{Vector{AreaLoad}}(undef, length(cells))
+    for (c, cell) in enumerate(cells)
+        isempty(cell) && throw(ArgumentError("cell_unit_basis: cell $c has no shells."))
+        load = AreaLoad(collect(cell), 1.0)
+        _check_basis_load(model, load, c, "cell_unit_basis")
+        for sh in cell
+            i = sh.elementID
+            owner[i] == 0 || throw(ArgumentError(
+                "cell_unit_basis: shell (id :$(sh.id), elementID $i) of cell $c is " *
+                (owner[i] == c ? "listed twice in cell $c." : "also in cell $(owner[i]).") *
+                " A shell belongs to one cell."))
+            owner[i] = c
+        end
+        basis[c] = [load]
+    end
+    return basis
+end
+
+"""
     _basis_rhs!(p, pf, loads, buf, G) -> Vector{Float64}
 
 The full-length right-hand side of one basis column: `p − pf` (written into `p`) from
