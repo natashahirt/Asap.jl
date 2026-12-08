@@ -519,15 +519,23 @@ end
         # Error should decrease with mesh refinement
         @test errors[end] < errors[1]
         
-        # e ≤ 2/n²: n = 8: 3.1 %, n = 16: 0.78 %, n = 32: 0.20 %  →  windows
-        # 3.5, 1.0, 0.25 %. (Was 5.0, 1.5, 0.4 % with the LSV term; before that
-        # < 10, 5, 6 % against Kirchhoff.)
+        # Windows re-based on the convergence rate (user, 8 Dec 2026, A-44 piece 2),
+        # SET AFTER SEEING THE MITC3+ RESULTS. The windows written before the run
+        # (e ≤ 2/n²: 3.5, 1.0, 0.25 % at n = 8, 16, 32) assumed the pre-A-44 constant;
+        # MITC3+ measured 3.91, 0.98, 0.25 % (C ≈ 2.5 on this single-diagonal mesh,
+        # stiffer than DSG3 + LSV, which the LSV factor softened). The independent check
+        # is the order: [2014] Eq. (21) (PDF p. 7) gives E_h ≈ C·h^k with k = 2 for a
+        # uniformly optimal 3-node element (s-norm); taking the same order for the centre
+        # deflection (our inference), successive halvings of h divide e by about 4.
+        # Windows: ratio in [3.5, 4.5] for n = 8 → 16 and 16 → 32, e(32) ≤ 0.3 %.
+        # (Was 5.0, 1.5, 0.4 % with the LSV term; before that < 10, 5, 6 % against
+        # Kirchhoff.)
         idx_8 = findfirst(==(8), mesh_sizes)
-        @test errors[idx_8] <= 3.5
         idx_16 = findfirst(==(16), mesh_sizes)
-        @test errors[idx_16] <= 1.0
         idx_32 = findfirst(==(32), mesh_sizes)
-        @test errors[idx_32] <= 0.25
+        @test 3.5 <= errors[idx_8] / errors[idx_16] <= 4.5
+        @test 3.5 <= errors[idx_16] / errors[idx_32] <= 4.5
+        @test errors[idx_32] <= 0.3
     end
     
     @info "\nRecommended mesh density:"
@@ -566,10 +574,13 @@ end
         
         # Mindlin reference for every ratio (it tends to Kirchhoff as t/L → 0,
         # and is 0.05 / 1.3 / 5.2 / 20.7 % above it at t/L = 0.01 / 0.05 / 0.1 / 0.2).
-        # n = 16, h/L = 1/16: e ≤ 0.78 %  →  |e| ≤ 1 % at every ratio, t/L = 0.001
-        # included (MITC3+ is meant to be locking-free, [2014]). (Was |e| ≤ 2 % with
-        # the LSV term e_stab ≤ 0.56 %; before that 80–115 % / 80–130 % of
-        # Kirchhoff, t/L = 0.001 unchecked.)
-        @test abs(accuracy - 100) <= 1.0
+        # n = 16: |e| ≤ 1.2 % at every ratio, t/L = 0.001 included (MITC3+ is meant to
+        # be locking-free, C independent of t, [2014] Eq. (21), PDF p. 7). Re-based
+        # with the convergence study above (user, 8 Dec 2026), SET AFTER SEEING THE
+        # RESULTS: 1.2 % = 4 × its e(32) window of 0.3 %. The window written before the
+        # run was 1.0 % (from C ≤ 2); MITC3+ measured 1.01–1.06 % at three ratios.
+        # (Was |e| ≤ 2 % with the LSV term e_stab ≤ 0.56 %; before that 80–115 % /
+        # 80–130 % of Kirchhoff, t/L = 0.001 unchecked.)
+        @test abs(accuracy - 100) <= 1.2
     end
 end
