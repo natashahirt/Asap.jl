@@ -231,7 +231,7 @@ export stale_frame_elements
 export solve!
 export solve
 export StiffnessFactor, factor_stiffness, refactor!
-export load_matrix, full_displacements
+export load_matrix, cell_unit_basis, full_displacements
 export drift_participation, DriftParticipation, BatchedDriftParticipation
 export linear_response
 export assemble_stiffness
