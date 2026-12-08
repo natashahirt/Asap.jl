@@ -138,6 +138,22 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         solve!(model2; reprocess = true)
         @test_throws ArgumentError displacement_tangent(model2, f2, model2.u, s2)
         @test displacement_tangent(model2, factor_stiffness(model2), model2.u, s2) isa Matrix{Float64}
+        # u from a rigid-link solve (audit model S2, register A-41(b)): `solve!(m, links)`
+        # overwrites m.u with the linked solution, which the linear tangent must refuse.
+        # Before, it was accepted and differed from the correct tangent by ~20%.
+        nl = [Node([0.0, 0.0, 0.0], :fixed), Node([0.0, 0.0, 3.0], :free),
+              Node([4.0, 0.0, 3.0], :free), Node([4.0, 0.0, 0.0], :fixed)]
+        secl = Section(1.0e-2, 200e9, 77e9, 1.0e-4, 5.0e-5, 2.0e-5, 7850.0)
+        ell = Element[Element(nl[1], nl[2], secl), Element(nl[2], nl[3], secl), Element(nl[3], nl[4], secl)]
+        ml = Model(nl, ell, Asap.AbstractLoad[NodeForce(nl[2], [1.0e4, 0.0, 0.0]),
+                                              LineLoad(ell[2], [0.0, 0.0, -2.0e3])])
+        solve!(ml)
+        sl = [ParameterSeed(frames = [ell[1] => (; E = 1.0)])]
+        @test displacement_tangent(ml, factor_stiffness(ml), ml.u, sl) isa Matrix{Float64}
+        solve!(ml, [RigidLink(nl[2], nl[3])]; reprocess = false)
+        @test_throws r"model.u was not solved from the current load assembly" displacement_tangent(ml, factor_stiffness(ml), ml.u, sl)
+        solve!(ml)                                     # a linear solve is accepted again
+        @test displacement_tangent(ml, factor_stiffness(ml), ml.u, sl) isa Matrix{Float64}
         # A LineLoad does not depend on E, and with Bernoulli members under a load that
         # only bends and stretches them, u ∝ 1/E: du/dE = −u/E.
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed); n2 = Node([3.0u"m", 0.0u"m", 0.0u"m"], :free)

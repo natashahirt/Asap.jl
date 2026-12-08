@@ -97,6 +97,7 @@ function solve!(model::AbstractModel, links::AbstractVector{RigidLink};
     u = zeros(model.nDOFs)
     u[dofs] = Ur
     model.u = G * u                 # u_slave = T · u_master
+    _mark_u_unsolved!(model)        # not the linear solve of model.P: sensitivities refuse it (A-41(b))
     model.compliance = dot(Ur, Fr)
     post_process!(model; targets = postprocess, G = G)
     return model
