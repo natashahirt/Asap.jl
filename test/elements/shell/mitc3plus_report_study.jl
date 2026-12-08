@@ -181,7 +181,7 @@ function cook(scale; n = 16)
         hi = a == length(right) ? X[k, 2] : (X[right[a + 1], 2] + X[k, 2]) / 2
         F[6(k - 1) + 2] = (hi - lo) / Hf
     end
-    u, _, _ = p5_solve(m, 1.0; bc = (x, y, z) -> x < 1e-9 ? collect(1:6) : Int[], q = 0.0,
+    u, _ = p5_solve(m, 1.0; bc = (x, y, z) -> x < 1e-9 ? collect(1:6) : Int[], q = 0.0,
                        F_extra = F, fix_inplane = false, E = 1.0, ν = 1 / 3, drilling_scale = scale)
     return u[6(p5_node(m, W, 52.0) - 1) + 2]
 end
@@ -217,7 +217,7 @@ function sliver_run(ε; N = 16, t = 1e-2)
     # midpoint + ε·(h/√2)·n, n the unit normal towards the old node.
     mid = [7.5h, 8.5h]; nrm = [1.0, -1.0] / sqrt(2)
     m.X[k, 1:2] .= mid .+ ε * (h / sqrt(2)) .* nrm
-    u, F, _ = p5_solve(m, t; bc = clamped_bc)
+    u, F = p5_solve(m, t; bc = clamped_bc)
     return u[6(p5_node(m, P5_L, P5_L) - 1) + 3] * p5_D(t)
 end
 row("ε", "w·D/(qL⁴)", "w/w(ε=0.1) − 1")
@@ -291,7 +291,7 @@ function folded(φ, ns; load)
             (abs(y - b) < 1e-12 && abs(z) < 1e-12) && push!(f, 3)            # leg-1 edge root: u_z = 0
             return f
         end
-        u, _, _ = p5_solve(m, t; bc, q = 0.0, F_extra = F, fix_inplane = false, E, ν)
+        u, _ = p5_solve(m, t; bc, q = 0.0, F_extra = F, fix_inplane = false, E, ν)
         tip = [u[6(nid(k, nx, s) - 1) + 1] for k in 1:2 for s in 0:ns]
         exact = Pax * ℓ / (E * 2b * t)
         return maximum(abs.(tip ./ exact .- 1))
@@ -302,7 +302,7 @@ function folded(φ, ns; load)
         for a in 1:3
             F[6(tipn - 1) + a] = Pb * dir[a]
         end
-        u, _, _ = p5_solve(m, t; bc = (x, y, z) -> x < 1e-9 ? collect(1:6) : Int[], q = 0.0,
+        u, _ = p5_solve(m, t; bc = (x, y, z) -> x < 1e-9 ? collect(1:6) : Int[], q = 0.0,
                            F_extra = F, fix_inplane = false, E, ν)
         δ = sum(u[6(tipn - 1) + a] * dir[a] for a in 1:3)
         I = 2 * t * b^3 * cosd(φ / 2)^2 / 12
@@ -327,7 +327,7 @@ function warped_run(δ; N = 16, t = 1e-2)
         (x < 1e-9 || y < 1e-9 || abs(x - P5_L) < 1e-9 || abs(y - P5_L) < 1e-9) && continue
         m.X[k, 3] = δ * h * hashu(k)
     end
-    u, _, _ = p5_solve(m, t; bc = clamped_bc, fix_inplane = false)
+    u, _ = p5_solve(m, t; bc = clamped_bc, fix_inplane = false)
     return u[6(p5_node(m, P5_L, P5_L) - 1) + 3] * p5_D(t)
 end
 w0 = warped_run(0.0)
@@ -350,7 +350,7 @@ flip = Laminate("-30/45/0", [ply(0.02, -30.0), ply(0.05, 45.0), ply(0.03, 0.0)])
 sym = Laminate("0/90/90/0", [ply(0.025, 0.0), ply(0.025, 90.0), ply(0.025, 90.0), ply(0.025, 0.0)])
 function lam_run(lam, N)
     m = clamped_mesh(N)
-    u, _, _ = p5_solve(m, 0.1; bc = clamped_bc, fix_inplane = false, laminate = lam, q = 1e3)
+    u, _ = p5_solve(m, 0.1; bc = clamped_bc, fix_inplane = false, laminate = lam, q = 1e3)
     return u, m
 end
 let
@@ -384,11 +384,16 @@ let
         a, b, c = skew[(t, 64)].w, skew[(t, 128)].w, sref[t].w
         println("D2 ", tl(t), ": p = log2((w64 − w128)/(w128 − w256)) = ", f3(log2((a - b) / (b - c))))
     end
-    # D3: the ĉ term's share in thin plates, d²·(h/t)²: w(d)/w(1e-6) − 1 and the κ effect.
-    for t in (1e-2, 1e-3, 1e-4), d in (1e-2, 1e-4)
-        w = clamped_run(16, t; d = d).w; w6 = clamped_run(16, t; d = 1e-6).w
-        println("D3 ", tl(t), ", d = ", f3(d), ": w(d)/w(1e-6) − 1 = ", f3(w / w6 - 1),
-                "; d²(h/t)² = ", f3(d^2 * (1 / 16 / t)^2))
+    # D3: the ĉ term's residue r = w(d)/w(10⁻⁶) − 1 against t, d and h = L/N (L = 1, the
+    # half-span of the clamped plate). First run varied t and d at N = 16 only; the
+    # critic's probe varied N (h) too, so N = 8…64 is swept here. Fitted law:
+    # r ≈ −k·d²(h/t)²(h/L)²; k printed per run.
+    for t in (1e-3, 1e-4), d in (1e-2, 1e-3, 1e-4), N in (8, 16, 32, 64)
+        w = clamped_run(N, t; d = d).w; w6 = clamped_run(N, t; d = 1e-6).w
+        r = w / w6 - 1; h = P5_L / N
+        println("D3 ", tl(t), ", d = ", f3(d), ", N = ", N, ": r = ", f3(r),
+                "; d²(h/t)²(h/L)² = ", f3(d^2 * (h / t)^2 * (h / P5_L)^2),
+                "; k = −r/(d²(h/t)²(h/L)²) = ", f3(-r / (d^2 * (h / t)^2 * (h / P5_L)^2)))
     end
     for t in (1e-3, 1e-4)
         a = clamped_run(16, t; κ = 5 / 6, d = 1e-6).c; b = clamped_run(16, t; κ = 1.0, d = 1e-6).c

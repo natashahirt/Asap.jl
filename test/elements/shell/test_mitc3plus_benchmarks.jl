@@ -10,8 +10,8 @@
 # or skew-plate value is in the corpus, so every reference below is an **Asap fine-mesh
 # fallback (N = 256), not an independent reference** (Q13).
 #
-# Runtime ~30 s. The judgment sweeps (t/L, distortion, κ, needles, slivers, folded-plate
-# bending) run in mitc3plus_report_study.jl, whose output is the report's §2.
+# Runtime ~25 s. The judgment sweeps (t/L, distortion, κ, needles, slivers, folded plate,
+# twist ∝ d²) run in mitc3plus_report_study.jl, whose output is the report's §2.
 
 using Test
 using Asap
@@ -94,24 +94,9 @@ include("mitc3plus_problems.jl")
         end
     end
 
-    @testset "d (test-only kernel)" begin
-        # Twist eigenvalue ∝ d² ([2014] Fig. 4(a) triangle, Table 3 setting, PDF p. 5).
-        nodes = (Asap.Node([0.0, 0.0, 0.0], :free), Asap.Node([1.0, 0.0, 0.0], :free),
-                 Asap.Node([0.0, 1.0, 0.0], :free))
-        el = ShellTri3(nodes, 1e-4, P5_E, P5_ν; κ = 1.0, drilling_scale = 0.0); Asap.process!(el)
-        keep = [1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17]
-        v = zeros(18)
-        for (i, (x, y)) in enumerate(((0.0, 0.0), (1.0, 0.0), (0.0, 1.0)))
-            v[6(i - 1) + 4] = x - 1 / 3; v[6(i - 1) + 5] = y - 1 / 3   # (θx, θy) = k(x − xc, y − yc)
-        end
-        v = v[keep] / norm(v[keep])
-        function λtwist(d)
-            F = eigen(Symmetric(p5_local_K_d(el, d)[keep, keep]))
-            return F.values[argmax(abs.(F.vectors' * v))]
-        end
-        λ0 = λtwist(1e-4)
-        @test abs(λtwist(1e-2) / λ0 / 1e4 - 1) <= 0.05
-        # Plate: the window assumed the ĉ term is O(d²) alone; it is O(d²(h/t)²).
+    @testset "d (test-only kernel): plate" begin
+        # The window assumed the ĉ term is O(d²) alone; measured (report §3, M3):
+        # w(d)/w(0) − 1 ≈ −1.8·d²(h/t)²(h/L)², here d = 1e-2, h/t = 62.5, h/L = 1/16.
         w(d) = clamped_run(16, 1e-3; d = d).w
         @test_broken abs(w(1e-2) / w(1e-4) - 1) <= 1e-3   # measured 2.73e-3 (report §3, M3)
     end
@@ -132,7 +117,7 @@ include("mitc3plus_problems.jl")
                 (x < 1e-9 || y < 1e-9 || abs(x - 1) < 1e-9 || abs(y - 1) < 1e-9) && continue
                 m.X[k, 3] = δ / 16 * hashu(k)
             end
-            u, _, _ = p5_solve(m, 1e-2; bc = clamped_bc, fix_inplane = false)
+            u, _ = p5_solve(m, 1e-2; bc = clamped_bc, fix_inplane = false)
             return u[6(p5_node(m, 1.0, 1.0) - 1) + 3]
         end
         w0 = warped(0.0)

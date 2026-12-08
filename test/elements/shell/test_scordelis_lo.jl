@@ -9,8 +9,9 @@ area of self-weight, rigid diaphragm at the end, vertical deflection at the midp
 the free edge.
 
 Reference (A-44 piece 5, design note docs/mitc3plus_plan.md Q14, §12 N6): −0.3024, the
-value as used in FinEtools; the primary source (MacNeal & Harder 1985) is not in the
-corpus. A 0.3024 / 0.3086 spread is reported in the literature but is not verified here.
+value as used in FinEtools, commonly attributed to MacNeal & Harder (1985); not in the
+corpus, not verified here. A 0.3024 / 0.3086 spread is reported in the literature, also
+not verified here.
 The FinEtools DSG3 percentages this test used to compare against are dropped: they are
 another element's results, not references.
 
@@ -106,7 +107,7 @@ function create_scordelis_lo_mesh(n::Int)
 end
 
 """
-Solve Scordelis-Lo benchmark and return % of analytical solution.
+Solve Scordelis-Lo benchmark and return % of the reference value.
 """
 function solve_scordelis_lo(n::Int)
     nodes, elements, node_grid, params = create_scordelis_lo_mesh(n)
@@ -174,11 +175,12 @@ function solve_scordelis_lo(n::Int)
     free_edge_node = node_grid[n+1, n+1]
     w_z = u[free_edge_node.globalID[3]]
     
-    # Analytical solution
-    analyt_sol = -0.3024  # ft; as used in FinEtools, primary source (MacNeal & Harder 1985) not in the corpus
+    # Reference value: −0.3024 ft as used in FinEtools, commonly attributed to MacNeal &
+    # Harder (1985); not in the corpus, not verified here.
+    w_ref = -0.3024
     
-    # Return percentage of analytical
-    return w_z / analyt_sol * 100, w_z, analyt_sol
+    # Return percentage of the reference
+    return w_z / w_ref * 100, w_z, w_ref
 end
 
 @testset "Scordelis-Lo Barrel Vault" begin

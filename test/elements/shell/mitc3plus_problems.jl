@@ -124,7 +124,7 @@ end
 
 """
     p5_solve(mesh, t; bc, q = 1.0, F_extra = nothing, κ = 5/6, drilling_scale = 1.0,
-             d = nothing, fix_inplane = true, laminate = nothing) -> (u, F, elements)
+             d = nothing, fix_inplane = true, laminate = nothing) -> (u, F)
 
 Assemble and solve the plate under the uniform pressure `q` in global −z, lumped as
 q·A_xy/3 per node (A_xy the area projected on the xy plane; pA/3 is the consistent
@@ -141,7 +141,6 @@ function p5_solve(mesh::P5Mesh, t; bc, q = 1.0, F_extra = nothing, κ = 5 / 6, d
     ne = length(mesh.tris)
     I = Vector{Int}(undef, 324ne); J = similar(I); V = Vector{Float64}(undef, 324ne)
     F = F_extra === nothing ? zeros(6nn) : copy(F_extra)
-    elements = Vector{Any}(undef, ne)
     p = 0
     for (e, tri) in enumerate(mesh.tris)
         el = laminate === nothing ?
@@ -150,7 +149,6 @@ function p5_solve(mesh::P5Mesh, t; bc, q = 1.0, F_extra = nothing, κ = 5 / 6, d
             CompositeShellTri3((nodes[tri[1]], nodes[tri[2]], nodes[tri[3]]), laminate)
         Asap.process!(el)
         Ke = d === nothing ? el.K : Asap._shell_K_to_global!(zeros(18, 18), p5_local_K_d(el, d), el.R)
-        elements[e] = el
         g = [6(tri[a] - 1) + k for a in 1:3 for k in 1:6]
         for c in 1:18, r in 1:18
             p += 1; I[p] = g[r]; J[p] = g[c]; V[p] = Ke[r, c]
@@ -177,7 +175,7 @@ function p5_solve(mesh::P5Mesh, t; bc, q = 1.0, F_extra = nothing, κ = 5 / 6, d
     u = zeros(6nn)
     Kff = K[free, free]
     u[free] = cholesky(Symmetric((Kff + Kff') / 2)) \ F[free]
-    return u, F, elements
+    return u, F
 end
 
 """Index of the node at `(x, y)` (to 1e-9)."""
@@ -194,7 +192,7 @@ p5_D(t; E = P5_E, ν = P5_ν) = E * t^3 / (12 * (1 - ν^2))
 and D/(q²L⁶) (q = 1, L = 1)."""
 function clamped_run(N, t; pattern = :a, graded = false, kw...)
     m = clamped_mesh(N; pattern, graded)
-    u, F, _ = p5_solve(m, t; bc = clamped_bc, kw...)
+    u, F = p5_solve(m, t; bc = clamped_bc, kw...)
     D = p5_D(t)
     return (w = u[6(p5_node(m, P5_L, P5_L) - 1) + 3] * D, c = dot(F, u) * D)
 end
@@ -203,7 +201,7 @@ end
 function skew_run(N, t; kw...)
     iseven(N) || throw(ArgumentError("skew N must be even (centre node)"))
     m = skew_mesh(N)
-    u, F, _ = p5_solve(m, t; bc = skew_bc, kw...)
+    u, F = p5_solve(m, t; bc = skew_bc, kw...)
     D = p5_D(t)
     return (w = u[6(p5_node(m, 1.5P5_L, sind(60) * P5_L) - 1) + 3] * D, c = dot(F, u) * D)
 end

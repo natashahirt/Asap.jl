@@ -14,15 +14,16 @@ the corpus (only citations of Timoshenko & Woinowsky-Krieger by title, in ACI 33
 and Bowles, with no plate coefficients). [2014] prints no numbers for its benchmarks
 (plots only, MITC9 references not given). So every plate reference below is an
 **Asap fine-mesh fallback, not an independent reference** (Q13), and Scordelis–Lo keeps
-−0.3024 "as used in FinEtools; primary source (MacNeal & Harder 1985) not in the
-corpus".
+−0.3024 as used in FinEtools, commonly attributed to MacNeal & Harder (1985); not in
+the corpus, not verified here.
 
 ---
 
 ## 1. Relations written before the runs (2026-12-08 18:20 EST; committed before any run)
 
 Notation: e(N) = |w_N − w_ref| / |w_ref| (centre deflection), ρ(N) = e(N)/e(2N),
-h = element size, C₂ = e(N)/(h/L)², C₁ = e(N)/(h/L). Every window is ENGINEERING
+h = element size, C₂ = e(N)/(h/L)² = e·N² (clamped, h = L/N), C₁ = e·N (skew, h = 2L/N,
+so C₁ = 2·e/(h/L)). Every window is ENGINEERING
 JUDGMENT unless marked *derived*. A miss is reported as a finding; no window is edited
 after a run.
 
@@ -109,7 +110,7 @@ same for e_c.
 | sliver in a plate | clamped (a), N = 16, t/L = 1/100; node (i, j) = (8, 8) moved to the point at relative height ε above the diagonal of cell (7, 8) (ε = 1e-1 … 1e-4), making a near-collinear triangle | model solves without throwing; w converges as ε → 0: |w(1e-4) − w(1e-3)| ≤ |w(1e-3) − w(1e-2)|; all within 2 % of w(ε = 1e-1) |
 | **single-node-attached** | 4 × 4 plate, one extra triangle hanging from the corner node only, a moment at its free node | `process!` throws an ArgumentError naming the triangle (piece 2 check; already tested on the critic fixtures in `test_shelltri3_mitc3plus.jl:231`) |
 | **folded plate** (fold angle φ between the legs = 30°, 90°) | cantilever of length ℓ = 20b, two legs of width b, thin (t = b/50), clamped root; mesh 4 and 8 elements across each leg | (i) *derived*, exact: axial tip load with a sliding root (u_axial = 0 only, minimal restraints) gives the uniform stress state, so u_tip = Pℓ/(EA) to 1e-10 relative; (ii) symmetric bending load at the fold-line tip node along the bisector (the shear centre, symmetric section, no twist), against Euler–Bernoulli δ = Pℓ³/(3EI), I = 2tb³cos²(φ/2)/12: δ_FE/δ_beam ∈ [0.75, 1.02], and δ(8 across) ≥ δ(4 across) (conforming CST in-plane bending converges from the stiff side) |
-| **warped mesh** | clamped (a), N = 16, t/L = 1/100; interior nodes moved in z by δ·h·U(−1, 1), seeded (seed 44), δ = 1e-3, 1e-2, 1e-1; load in global −z on the projected area | *derived*: the first-order change of w vanishes (the warp couples membrane and bending only off-diagonally at first order, and the membrane is unloaded), so |Δw(1e-3)| / |Δw(1e-2)| ≤ 0.02 (quadratic gives 0.01); for δh/t ≤ 0.1, |Δw|/w ≤ 2 %; δ = 1e-1 (δh/t ≈ 0.6) reported: shallow-shell stiffening is physics, not error |
+| **warped mesh** | clamped (a), N = 16, t/L = 1/100; interior nodes moved in z by δ·h·U(−1, 1) from a deterministic sin-hash of the node index, δ = 1e-3, 1e-2, 1e-1; load in global −z on the projected area | *derived*: the first-order change of w vanishes (the warp couples membrane and bending only off-diagonally at first order, and the membrane is unloaded), so |Δw(1e-3)| / |Δw(1e-2)| ≤ 0.02 (quadratic gives 0.01); for δh/t ≤ 0.1, |Δw|/w ≤ 2 %; δ = 1e-1 (δh/t ≈ 0.6) reported: shallow-shell stiffening is physics, not error |
 | **unsymmetric laminate** | clamped (a), N = 16, `CompositeShellTri3`, [0/45/−30] (as `test_composite_mitc3plus.jl`), u, v, θz free inside | (i) *derived*, exact: reversing the ply order (z → −z) flips B, so w is unchanged and u, v change sign (1e-10 relative); (ii) the in-plane displacement is non-zero (B coupling acts); the symmetric [0/90/90/0] gives max|u, v| ≤ 1e-10·max|w| (*derived*); (iii) ρ(8) of w ∈ [3.0, 5.0] against an N = 64 laminate reference (judgment) |
 
 ### 1.6 Scordelis–Lo (Q14, N6, N7)
@@ -159,8 +160,10 @@ Compliance error e_c: ρ_c(8…32) = 4.28–4.87 (a), 4.02–4.11 (b) ✓.
 | W5 c ordered in t, every N, both patterns (*derived*) | holds | ✓ |
 | W6 (a) vs (b) reference | ≤ 6.7e-5 | ✓ |
 
-[2014]'s near-uniformity claim (Eq. (21), PDF p. 7) is borne out in deflection: order 2,
-and C within 1.22× across a 100× thickness range. Pattern (b) has a 4–5× larger
+[2014]'s Eq. (21) (PDF p. 7) is a statement about E_h, the squared s-norm, which is not
+computed here. Centre deflection is the closer of our two proxies: it converges at order
+2 with C within 1.22× across a 100× thickness range, consistent with the claim but not a
+test of it. Pattern (b) has a 4–5× larger
 constant than (a) (the paper's Fig. 8 also distinguishes the two patterns; no number is
 read from it).
 
@@ -239,12 +242,30 @@ them; they change no window.
   t/L = 1/100 the soft-support boundary layer (width ~t = 0.01, h = 0.016 at N = 128)
   is still being resolved.
 - **M3** d sweep: the plate moves 2.7e-3 between d = 1/100 and 1/10,000, against my
-  ≤ 1e-3. My argument counted only d²; the ĉ shear energy relative to bending scales
-  as d²(h/t)². D3 measures w(d)/w(10⁻⁶) − 1 ≈ −0.007·d²(h/t)² (−2.73e-5, −2.73e-3,
-  −0.208 at d²(h/t)² = 3.9e-3, 0.39, 39). **Finding:** at production d = 1/10,000 the
-  ĉ term adds a stiffening of about 0.007·(h/(10⁴t))²: 2.7e-5 at h/t = 625 (N = 16,
-  t/L = 1/10,000), below 1e-6 for h/t < 120, i.e. negligible for slabs and walls
-  (h/t ≲ 50), reaching 1 % only near h/t ≈ 12,000. This is why [2014] takes d small.
+  ≤ 1e-3. My argument counted only d². D3 (extended after the critic's probe, which
+  varied N; the first D3 varied only t and d at N = 16 and fitted a wrong law) measures
+  the residue r = w(d)/w(10⁻⁶) − 1 over t/L = 1/1000, 1/10,000, d = 10⁻², 10⁻³, 10⁻⁴,
+  N = 8, 16, 32, 64 (clamped (a)):
+
+      r ≈ −k·d²·(h/t)²·(h/L)²,  k = 1.71–1.81,  L = 1 the half-span (quarter side),
+
+  for every run with |r| ≤ 5e-2 (d²(h/t)²(h/L)² from 9.5e-9 to 2.4e-2; one run at
+  r = −1.2e-9 gives k = 1.93, round-off). It saturates when |r| ≳ 0.2 (k = 1.36 at
+  r = −0.21, 0.33 at r = −0.79). r falls 16× per halving of h at fixed t and d. The law
+  was measured on this one problem (clamped square plate, uniform load) only.
+  **Finding, at production d = 1/10,000:** |r| ≈ 1.8e-8·(h/t)²(h/L)². So |r| ≤ 1e-6
+  needs (h/t)(h/L) ≤ 7.5, and |r| ≤ 1 % needs (h/t)(h/L) ≤ 750:
+
+  | h/L | h/t for |r| ≤ 1e-6 | h/t for |r| ≤ 1 % | |r| at h/t = 50 |
+  |---|---|---|---|
+  | 1/4 | ≤ 30 | ≤ 3,000 | 2.8e-6 |
+  | 1/8 | ≤ 60 | ≤ 6,000 | 7.0e-7 |
+  | 1/16 | ≤ 120 | ≤ 12,000 | 1.8e-7 |
+
+  Slabs and walls (h/t ≲ 50, h/L ≤ 1/4) carry ≤ 3e-6: negligible. [2014]'s stated
+  reason for its d is different: with d = 1/10,000 the twisting eigenvalue stays
+  "larger than the smallest eigenvalue of a bending mode" ([2014] PDF p. 5, shown
+  there at t/L = 1/10,000); the residue above is a separate, measured consequence of d.
 - **M4** distortion e_graded/e_uniform = 5.01 at N = 64, t/L = 1/10,000 (window 5): the
   denominator is the M1 series, which converges unusually fast there. Marginal.
 - **M5** κ effect at thin plates: 1.63e-6 (1/1000) and 5.88e-6 (1/10,000) > 1e-6. The
@@ -252,8 +273,8 @@ them; they change no window.
   1.43 (t/L)² at 1/100: my absolute 1e-6 was simply too tight; the relative bound
   5(t/L)² used for the thicker plates would hold). The 1/10,000 value does not fall
   like (t/L)²: it is the M3 ĉ residue (at d = 10⁻⁶ it drops to −1.1e-7, round-off
-  level; D3), so a 5.9e-6 κ sensitivity at h/t = 625 is spurious shear energy, same
-  size as M3.
+  level; D3), so a 5.9e-6 κ sensitivity at h/t = 625, h/L = 1/16 is spurious shear
+  energy, the same size as the M3 residue there (2.7e-5 in w).
 - **M6** needle and near-collinear triangles: a 7th eigenvalue under 1e-12·λmax already
   at aspect 1:100 (λ₇/λmax = 2.4e-14, 5.7e-14), 8 and 11 at 1:1000, 1:10,000. The 7th
   is the O(d²) twist sinking under the fixed threshold as λmax grows ∝ 1/a (A-43(a)
@@ -278,7 +299,8 @@ No run crashed. The full study ran twice (second run added D1–D3); tables iden
 - **Post-hoc windows.** None edited; misses are `@test_broken` in the test with the
   measured value. D1–D3 were added after the misses and are labelled as diagnostics.
 - **Errors in my own windows (stated, not hidden).** M2 (reference error at order 1
-  ignored), M3 (the (h/t)² factor missed), M5 (absolute bound for thin plates). These
+  ignored), M3 (the (h/t)²(h/L)² factor missed; and my first D3 fitted d²(h/t)²
+  from runs at one N, corrected after the critic varied N), M5 (absolute bound for thin plates). These
   are window mistakes; M1, M4, M7 are pre-asymptotic behaviour; M6 is a real limit of
   the single-element zero-mode test.
 - **Self-referencing.** Every plate reference is an Asap fine mesh (no independent
@@ -291,6 +313,9 @@ No run crashed. The full study ran twice (second run added D1–D3); tables iden
   shares all its edges, so it would pass that check).
 - **Proxy measures.** The compliance error e_c is not [2014]'s s-norm (§1.2); deflection
   and compliance both agree with order 2 (clamped), order ~1 (skew).
+- **Scordelis–Lo windows were not set blind.** The earlier test printed the Asap
+  percentages (72.76 … 97.62 %) with the same element, so the §1.6 windows were
+  written with those values visible in the old test's output, not before any Asap run.
 - **Faceting (N7).** Scordelis–Lo passes its convergence windows, but the converged
   value of the faceted element against the curved shell solution is not separated
   from the 0.3024 / 0.3086 reference spread.
@@ -299,16 +324,37 @@ No run crashed. The full study ran twice (second run added D1–D3); tables iden
 
 | claim | status |
 |---|---|
-| Normalised compliance non-increasing as t (and as κ) decreases, any fixed mesh | **proven** (minimum-energy argument, §1.2 W5) and tested |
+| Normalised compliance non-increasing as t (and as κ) decreases, any fixed mesh | **proven** (minimum-energy argument, §1.2 W5); t ordering tested in the test, κ ordering in the study script |
 | Flat isotropic plate: bending independent of drilling scale and of in-plane restraint | **proven** (decoupling) and tested to 6e-12 |
-| Uniform axial stress across a fold is reproduced exactly | **proven** (CST constant-strain state, consistent loads) and tested to 4e-11 |
+| Uniform axial stress across a fold is reproduced exactly | **proven** (CST constant-strain state, consistent loads) and tested in the study script to 4e-11 (not in runtests) |
 | Warped mesh: first-order change of w vanishes | **proven** (off-diagonal coupling, unloaded membrane) and tested (ratio 0.0101) |
 | Laminate z → −z: w unchanged, u, v reversed; symmetric laminate uncoupled | **proven** (B → −B; B = 0) and tested to 1e-13 |
 | Test-only d kernel equals production at d = MITC3PLUS_D | tested (bitwise, two triangles) |
 | Order 2, thickness-uniform deflection convergence on the clamped plate | **only tested** (t/L ≥ 1/10,000, N ≤ 64, Asap reference) |
 | Order ≈ 1 on the skew plate (corner singularity) | exponent derived (Kirchhoff limit); rate **only tested** |
-| No shear locking down to t/L = 1/10,000 | **only tested**; with the d²(h/t)² residue of M3 measured (2.7e-5 at h/t = 625) |
-| Twist eigenvalue ∝ d² | **only tested** (−0.40 % from d² at all d) |
+| No shear locking down to t/L = 1/10,000 | **only tested**; the M3 residue −1.8e-8·(h/t)²(h/L)² at production d is measured (k = 1.71–1.81, clamped plate, N = 8…64), not derived |
+| Twist eigenvalue ∝ d² | **only tested** in the study script (−0.40 % from d² at all d); [2014] Table 3 itself is pinned in `test_mitc3plus_kernels.jl` |
 | Robustness to [2014] Fig. 14 grading | **only tested** (constant ≤ 5× uniform) |
 | Folded-plate bending, laminate convergence, Scordelis–Lo | **only tested**, against beam theory / Asap / a reference without a primary source |
 | Converged values equal the true plate solutions | **neither**: no independent reference in the corpus |
+
+## 6. Status of the §9.4 benchmark rows after piece 5
+
+What each existing benchmark now checks (no new tests here). "Gap" rows are proposed
+register lines for the coordinator (Asap shared docs are not edited by this piece).
+
+| test | what it checks now | gap |
+|---|---|---|
+| `test_plate_analytical.jl` (Navier SS square UDL, point load, 2:1, convergence, thickness) | Mindlin Navier series references; convergence ratio [3.5, 4.5] and e(32) ≤ 0.3 %, windows re-based after the MITC3+ run (user, 8 Dec) | windows set after the run (stated in the file) |
+| `test_benchmarks.jl` Navier (`:30`) | w/w_Kirchhoff ∈ [101, 112] % from a written error model | — |
+| `test_benchmarks.jl` cantilever plate (`:186`) | |w|/w_beam ∈ [0.80, 1.125] from a written error model | — |
+| `test_benchmarks.jl` membrane patch (`:291`) | σ agreement between two elements at rtol 0.1, τxy ≈ 0 at atol 1e6 Pa | **gap:** loose; not the [2004] Fig. 11 patch (that one is in the kernel tests) |
+| `test_benchmarks.jl` pure bending (`:349`) | M to 1e-12 (exact) | — |
+| `test_benchmarks.jl` Cook's membrane (`:398`) | 80–110 % of 23.97, ≤ 15 % change from pre-A-44 | — |
+| `test_benchmarks.jl` composite [0/90/90/0] (`:573`, asserts at `:686–687`) | B ≈ 0, then **sign only** (w < 0, w ≠ 0) | **gap:** no reference or convergence window for the composite plate |
+| `test_finetools_validation.jl` "FinEtools Comparison – Qualitative" (`:295`) | prints FinEtools DSG3 Scordelis–Lo percentages, `@test true` | **gap:** asserts nothing; still carries the DSG3 values dropped from `test_scordelis_lo.jl` |
+| `test_finetools_validation.jl` twisted beam (`:319`) | monotonicity of FinEtools' own constants, no Asap run | **gap:** no Asap twisted-beam run |
+| `test_scordelis_lo.jl` | convergence windows towards −0.3024 (§1.6, §2.5) | primary source not in the corpus |
+| `test/sensitivity/test_exact_properties.jl` pure bending 1/t³ (`:269`) | exact 1/t³ scaling, with a derivation that the MITC3+ shear of the quadratic-w field is zero | — |
+| `test/sensitivity/test_exact_properties.jl` Navier convergence (`:389`) | monotone, ratio > 3, e(32) < 1 % against the series | reference coefficient check "ENGINEERING JUDGMENT" (book page not confirmed) |
+| `test_mitc3plus_benchmarks.jl` (new) | [2014] clamped and skew plates against Asap N = 256; derived relations | Asap fine-mesh fallback references (no independent value in the corpus) |
