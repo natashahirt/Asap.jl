@@ -605,12 +605,12 @@ leaves such a load at one of its beam's end nodes unlisted ([`pressure_seed`](@r
 both; list it with a zero seed to hold it fixed).
 """
 function _check_zone_seeds(lidx::_LoadIndex, s::ParameterSeed)
+    any(((l, v),) -> l isa TributaryLoad && v[1] != 0, s.loads) || return nothing
     ends = IdDict{Node, Nothing}()
     for (l, v) in s.loads
         (l isa TributaryLoad && v[1] != 0) || continue
         ends[l.element.nodeStart] = nothing; ends[l.element.nodeEnd] = nothing
     end
-    isempty(ends) && return nothing
     listed = IdDict{AbstractLoad, Nothing}(l => nothing for (l, _) in s.loads)
     for l in lidx.loads
         (l isa NodeLoad && l.id === :tributary_zone && haskey(ends, l.node) && !haskey(listed, l)) &&
