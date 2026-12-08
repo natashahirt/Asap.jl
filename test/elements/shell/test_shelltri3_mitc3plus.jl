@@ -244,7 +244,7 @@ end
         # ~1e-9·λmax, and the bending modes, ≥ 2e-5·λmax at these sizes, note §1.1).
         X = [0.0 0.0 0.0; 0.5 0.0 0.0; 0.2 0.45 0.0]
         t, E, ν = 0.2, 3e10, 0.2
-        sec = Asap.Section(0.01, 2e11, 8e10, 1e-5, 1e-5, 2e-5)
+        sec = Asap.Section(0.01, 2e11, 8e10, 1e-5, 1e-5, 2e-5, 7850.0)
         tri(n) = Asap.ShellTri3((n[1], n[2], n[3]), t, E, ν)
         nodes3(fix) = [Asap.Node(X[i, :], fix[i]) for i in 1:3]
 

@@ -169,8 +169,8 @@ function _check_shell_attachment(nodes::Vector{Node}, shells::AbstractVector{<:S
         for nd in el.nodes
             i = _model_index(nodes, nd)
             i == 0 && throw(ArgumentError(
-                "shell element $(el.elementID) (id :$(el.id)): its node at $(nd.position) m " *
-                "is not in the model's node list."))
+                "process!: shell element :$(el.id) (elementID $(el.elementID)) has node at " *
+                "$(nd.position) m, which is not in model.nodes."))
             nshell[i] += 1
         end
     end
