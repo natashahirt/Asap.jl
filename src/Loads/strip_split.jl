@@ -179,7 +179,7 @@ function strip_split(outline::Vector{NTuple{2, Float64}},
     # touching (`_crossing_xs`), no vertex within `ltol` of the other loop's edges, one
     # vertex inside the outline, and no hole inside another.
     gap(A, B) = minimum(_point_segment_distance(p, B[j], B[mod1(j + 1, length(B))]) for p in A, j in eachindex(B))
-    apart(A, B) = isempty(_crossing_xs(A, B)) && gap(A, B) > ltol && gap(B, A) > ltol
+    apart(A, B) = isempty(_crossing_xs(A, B, ltol)) && gap(A, B) > ltol && gap(B, A) > ltol
     for (k, h) in enumerate(holes)
         apart(outline, h) || throw(ArgumentError(
             "strip_split: hole $k crosses or comes within $ltol m of the cell outline."))

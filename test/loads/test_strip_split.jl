@@ -4,6 +4,7 @@
 using Test
 using Asap
 using ForwardDiff
+using Random
 using Unitful
 
 const _SS_SEC = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-4u"m^4", 5e-5u"m^4", 2e-5u"m^4")
@@ -665,6 +666,30 @@ end
                          "edge 2 of hole 1 is no longer than the tolerance")
         # A hole 1e-5 m from the outline is more than the tolerance (1e-5 m) away: taken.
         @test length(strip_split(rect, beams, _SS_X, types, p; holes = [sq(5.0, 1.0, 1.0 - 2e-5)]).loads) == 3
+    end
+    @testset "two aligned holes after a rigid motion: taken, no false crossing (A-47 3b-6)" begin
+        # Side by side, gap d: the top edges are collinear and disjoint, as are the bottom
+        # ones. A rotation leaves rounding in r × s; read against an absolute 1e-15 they
+        # crossed, and the cell was refused, in 30–60 of 1000 motions. Parallel is now a
+        # length: each edge's extent across the other within the cell's tolerance.
+        sq(x0, y0, a) = [(x0, y0), (x0 + a, y0), (x0 + a, y0 + a), (x0, y0 + a)]
+        bay = [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)]
+        rng = Xoshiro(20261208)
+        @testset "gap $d m" for d in (0.1, 0.01, 1e-4)
+            crossed = refused = 0
+            for _ in 1:1000
+                θ, tx, ty = 360 * rand(rng), 20 * rand(rng) - 10, 20 * rand(rng) - 10
+                g(q) = (cosd(θ) * q[1] - sind(θ) * q[2] + tx, sind(θ) * q[1] + cosd(θ) * q[2] + ty)
+                holes = [g.(sq(3.0, 3.0, 2.0)), g.(sq(5.0 + d, 3.0, 2.0))]
+                xy = g.(bay)
+                crossed += !isempty(Asap._crossing_xs(holes[1], holes[2], Asap._partition_length_tol(xy, 1e-6)))
+                refused += _ss_throws(() -> strip_split(xy, _ss_cell(xy)[2], [g((1.0, 0.0)) .- (tx, ty)],
+                                                        fill(:discontinuous, 4), p; holes = holes),
+                                      "holes 1 and 2 cross")
+            end
+            @test crossed == 0
+            @test refused == 0
+        end
     end
 end
 

@@ -119,11 +119,12 @@ function _one_way_ccw(
     t_lo = minimum(p[2] for p in pts_st)
     t_hi = maximum(p[2] for p in pts_st)
     t_all = Float64[p[2] for p in pts_st]
+    ltol = _partition_length_tol(pts_orig, 1e-6)   # strip_split's length tolerance
     for (k, h) in enumerate(holes_st)
         append!(t_all, (p[2] for p in h))
-        append!(t_all, _crossing_xs(swap(pts_st), swap(h)))
+        append!(t_all, _crossing_xs(swap(pts_st), swap(h), ltol))
         for h2 in holes_st[k+1:end]
-            append!(t_all, _crossing_xs(swap(h), swap(h2)))
+            append!(t_all, _crossing_xs(swap(h), swap(h2), ltol))
         end
     end
     t_vals = sort!(unique!(clamp.(t_all, t_lo, t_hi)))
