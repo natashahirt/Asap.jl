@@ -243,8 +243,8 @@ end
             err = _p2_process_error(ShellModel(n, [tri(n)], [NodeMoment(n[2], [100.0, 0.0, 0.0])]))
             @test err isa ArgumentError
             @test occursin("shell element 1 (id :shell", err.msg)
-            @test occursin("nodes 1 (id :node), 2 (id :node), 3 (id :node)", err.msg)
-            @test occursin("hangs from a single node", err.msg)
+            @test occursin("nodes 1 (:node), 2 (:node), 3 (:node)", err.msg)
+            @test occursin("hangs from node 1 only", err.msg)
         end
 
         @testset "two nodes held by frame ends: no near-null mode, passes" begin
@@ -263,6 +263,33 @@ end
             @test all(isfinite, m.u)
             # A column released at the shell end gives no rotational stiffness there.
             @test _p2_process_error(build(:fixedfree)) isa ArgumentError
+        end
+
+        @testset "a frame end counts only if its frame leads to an anchor" begin
+            # Critic E1: n1 fixed, an unreleased stub from n2 to a free node, 1 kN at its tip.
+            # Accepted before the walk; the solve gave θx₂ = 156 rad, w₂ = −23 m.
+            function stub(chain::Int)
+                n = nodes3((:fixed, :free, :free))
+                xs = [Asap.Node([0.5, -1.0 * k, 0.0], :free) for k in 1:chain]
+                ends = [n[2]; xs]
+                fr = [Asap.Element(ends[k], ends[k + 1], sec) for k in 1:chain]
+                return Model([n; xs], fr, [tri(n)], [NodeForce(xs[end], [0.0, 0.0, -1e3])])
+            end
+            @test _p2_lambda_ratio(_p2_assemble_unchecked!(stub(1))) < 1e-7
+            @test _p2_process_error(stub(1)) isa ArgumentError
+            @test _p2_process_error(stub(2)) isa ArgumentError
+            # Critic E2b: a column from n2 down to a pinned base holds n2 (ratio ~1e-4).
+            function column()
+                n = nodes3((:fixed, :free, :free))
+                b = Asap.Node([0.5, 0.0, -3.0], :pinned)
+                return Model([n; b], [Asap.Element(b, n[2], sec)], [tri(n)],
+                             [NodeMoment(n[2], [100.0, 0.0, 0.0])])
+            end
+            @test _p2_lambda_ratio(_p2_assemble_unchecked!(column())) > 1e-6
+            m = column()
+            @test _p2_process_error(m) === nothing
+            solve!(m)
+            @test all(isfinite, m.u)
         end
 
         @testset "edge shared with another triangle: no near-null mode, passes" begin

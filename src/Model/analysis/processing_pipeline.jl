@@ -96,19 +96,16 @@ end
 _bends(el::ShellTri3) = !el.membrane_only
 _bends(::CompositeShellTri3) = true
 
-"""Mark node `nd` in `held` if it is in `nodes` (a node outside the model holds nothing)."""
-@inline function _mark_held!(held::BitVector, nodes::Vector{Node}, nd::Node)
-    i = nd.nodeID
-    (1 <= i <= length(nodes) && nodes[i] === nd) && (held[i] = true)
-    return held
-end
+"""Whether each end of a frame element passes rotational stiffness to its node (an
+unreleased end): `(start, end)`."""
+_rotation_ends(::Element{FixedFixed}) = (true, true)
+_rotation_ends(::Element{FixedFree}) = (true, false)
+_rotation_ends(::Element{FreeFixed}) = (false, true)
+_rotation_ends(::Element{<:Union{FreeFree, Joist}}) = (false, false)
 
-"""Mark the ends of `el` that pass rotational stiffness to their node (unreleased ends)."""
-_mark_rotation_ends!(held, nodes, el::Element{FixedFixed}) =
-    (_mark_held!(held, nodes, el.nodeStart); _mark_held!(held, nodes, el.nodeEnd))
-_mark_rotation_ends!(held, nodes, el::Element{FixedFree}) = _mark_held!(held, nodes, el.nodeStart)
-_mark_rotation_ends!(held, nodes, el::Element{FreeFixed}) = _mark_held!(held, nodes, el.nodeEnd)
-_mark_rotation_ends!(held, nodes, ::Element{<:Union{FreeFree, Joist}}) = held
+"""Index of `nd` in `nodes`, or 0 if it is not in the model."""
+@inline _model_index(nodes::Vector{Node}, nd::Node) =
+    (i = nd.nodeID; (1 <= i <= length(nodes) && nodes[i] === nd) ? i : 0)
 
 """
     _check_shell_attachment(nodes, shells, frames, springs)
@@ -121,27 +118,35 @@ triangle whose twist no neighbour restrains gives meaningless rotations at a
 non-singular K (A-10's pivot test does not see it).
 
 Every `ShellTri3` that is not `membrane_only` and every `CompositeShellTri3` must have at
-least two nodes that receive rotational stiffness from outside it: another shell element
-that is not `membrane_only`, an unreleased frame-element end (`:fixedfixed` ends, the
-start of `:fixedfree`, the end of `:freefixed`; `:freefree` and `:joist` ends do not
-count), or a support or grounded spring that restrains both of the element's in-plane
-rotation directions (below). Translational attachments (pins, truss ends) do not count:
-the twist mode has no translation. Sharing an edge with another such shell (§9.2 rule
-(i)) puts that shell at two of the triangle's nodes, so rule (i) is a case of this rule.
-Rigid links are not part of the model at `process!` (they are given to `solve!`), so
-they are not counted.
+least two nodes that receive rotational stiffness from outside it:
 
-Supports and springs act on global rotation axes. The twist plus a rigid motion is a
-field of in-plane rotations θ = k(x − x_c) + ω (local θx, θy, §9.2), so a node's
-fixed rotation DOFs and its springs' rotational components with k > 0 (the restrained
-axis set S) hold it only if the element's in-plane unit vectors x̂, ŷ both lie in
-span(S): each has |component on the unrestrained axes| ≤ `_SPAN_TOL` (rz alone on a
-horizontal slab does not count; rx + ry does). Unreleased frame ends and bending-shell
-neighbours couple all three rotations.
+- (i) another shell element that is not `membrane_only` (sharing an edge with one, §9.2
+  rule (i), puts it at two of the triangle's nodes);
+- a support or grounded spring that restrains both of the element's in-plane rotation
+  directions. Supports and springs act on global rotation axes; the twist plus a rigid
+  motion is a field of in-plane rotations θ = k(x − x_c) + ω (local θx, θy, §9.2), so a
+  node's fixed rotation DOFs and its springs' rotational components with k > 0 (the axis
+  set S) hold it only if the element's in-plane unit vectors x̂, ŷ both lie in span(S):
+  each has |component on the unrestrained axes| ≤ `_SPAN_TOL` (rz alone on a horizontal
+  slab does not count; rx + ry does);
+- an unreleased frame-element end (`:fixedfixed` ends, the start of `:fixedfree`, the end
+  of `:freefixed`; `:freefree` and `:joist` ends do not count) whose frame leads
+  somewhere: walking the frame graph from the node, first along a frame with an
+  unreleased end there and then along any frame, reaches another node with a fixed DOF,
+  a spring, or a bending shell element other than the one checked. A dangling stub gives
+  no stiffness. The walk runs only for triangles that rule (i) and the supports do not
+  already hold, so the common path is one pass.
 
-Topological (plus that axis test), ENGINEERING JUDGMENT (§9.2); one pass over the
-elements. Throws an `ArgumentError` naming the first failing element (index, id, its
-three node indices and ids) and the nodes that hold it.
+Translational attachments (pins, truss ends) do not count at the triangle's own nodes:
+the twist mode has no translation. Rigid links are not part of the model at `process!`
+(they are given to `solve!`), so they are not counted.
+
+What the rule cannot see (left to A-10's pivot test or to the user): whether a frame path
+that does reach an anchor restrains every rotation axis (a beam to a pin holds no
+torsion about its own axis), and mechanisms of the frame graph itself.
+
+Topological (plus that axis test), ENGINEERING JUDGMENT (§9.2). Throws an `ArgumentError`
+naming the first failing element (index, id, its three node indices and ids).
 """
 function _check_shell_attachment(nodes::Vector{Node}, shells::AbstractVector{<:ShellElement},
                                  frames::AbstractVector{<:FrameElement},
@@ -149,13 +154,13 @@ function _check_shell_attachment(nodes::Vector{Node}, shells::AbstractVector{<:S
     any(_bends, shells) || return nothing
     n = length(nodes)
     nshell = zeros(Int, n)           # shell elements with bending stiffness at each node
-    held = falses(n)                 # all rotations coupled: a frame end
+    fend = falses(n)                 # an unreleased frame end (walked before it counts)
     raxes = zeros(UInt8, n)          # restrained global rotation axes (bits 1, 2, 4 = rx, ry, rz)
     for el in shells
         _bends(el) || continue
         for nd in el.nodes
-            i = nd.nodeID
-            (1 <= i <= n && nodes[i] === nd) || throw(ArgumentError(
+            i = _model_index(nodes, nd)
+            i == 0 && throw(ArgumentError(
                 "shell element $(el.elementID) (id :$(el.id)): its node at $(nd.position) m " *
                 "is not in the model's node list."))
             nshell[i] += 1
@@ -167,18 +172,27 @@ function _check_shell_attachment(nodes::Vector{Node}, shells::AbstractVector{<:S
         end
     end
     for el in frames
-        _mark_rotation_ends!(held, nodes, el)
+        rs, re = _rotation_ends(el)
+        rs && (i = _model_index(nodes, el.nodeStart); i > 0 && (fend[i] = true))
+        re && (i = _model_index(nodes, el.nodeEnd); i > 0 && (fend[i] = true))
     end
     for s in springs
-        i = s.node.nodeID
-        (1 <= i <= n && nodes[i] === s.node) || continue
+        i = _model_index(nodes, s.node)
+        i == 0 && continue
         for k in 1:3
             s.stiffness[3 + k] > 0 && (raxes[i] |= UInt8(1) << (k - 1))
         end
     end
+    held = nshell .>= 2
+    walk = nothing                   # frame graph, built on the first triangle that needs it
     for (e, el) in enumerate(shells)
         _bends(el) || continue
-        h = _holds_twist(el, held, nshell, raxes)
+        h = _holds_twist(el, held, raxes)
+        h[1] + h[2] + h[3] >= 2 && continue
+        ids = map(nd -> nd.nodeID, el.nodes)
+        any(k -> !h[k] && fend[ids[k]], 1:3) || _throw_single_node(el, e, nodes, h)
+        walk === nothing && (walk = _FrameWalk(nodes, frames, springs))
+        h = ntuple(k -> h[k] || (fend[ids[k]] && _frame_reaches_anchor(walk, ids[k], ids, nshell)), 3)
         h[1] + h[2] + h[3] >= 2 || _throw_single_node(el, e, nodes, h)
     end
     return nothing
@@ -198,30 +212,85 @@ const _SPAN_TOL = 1e-9
     return r <= _SPAN_TOL^2
 end
 
-"""Per node of `el`: whether it holds the element's twist (see `_check_shell_attachment`)."""
-function _holds_twist(el::ShellElement, held::BitVector, nshell::Vector{Int}, raxes::Vector{UInt8})
+"""Per node of `el`: whether a bending-shell neighbour or its supports and springs hold
+the element's twist (see `_check_shell_attachment`); frame ends are walked separately."""
+function _holds_twist(el::ShellElement, held::BitVector, raxes::Vector{UInt8})
     ids = (el.nodes[1].nodeID, el.nodes[2].nodeID, el.nodes[3].nodeID)
-    if any(i -> !(held[i] || nshell[i] >= 2) && raxes[i] != 0x00, ids)
+    if any(i -> !held[i] && raxes[i] != 0x00, ids)
         (x, y, _), _, _ = _shell_axes(_shell_positions(el)...)
-        return map(i -> held[i] || nshell[i] >= 2 || (_in_span(x, raxes[i]) && _in_span(y, raxes[i])), ids)
+        return map(i -> held[i] || (_in_span(x, raxes[i]) && _in_span(y, raxes[i])), ids)
     end
-    return map(i -> held[i] || nshell[i] >= 2, ids)
+    return map(i -> held[i], ids)
+end
+
+"""Frame graph of a model in compressed adjacency form, for the walk of
+`_check_shell_attachment`: neighbours of node i are `nbr[ptr[i]:ptr[i+1]-1]`, with
+`rot[k]` whether the frame end at node i is unreleased. `anchor[i]`: node i has a fixed
+DOF or a spring."""
+struct _FrameWalk
+    ptr::Vector{Int}
+    nbr::Vector{Int}
+    rot::BitVector
+    anchor::BitVector
+    seen::BitVector
+    stack::Vector{Int}
+end
+
+function _FrameWalk(nodes::Vector{Node}, frames::AbstractVector{<:FrameElement},
+                    springs::Vector{Spring})
+    n = length(nodes)
+    deg = zeros(Int, n + 1)
+    for el in frames
+        a, b = _model_index(nodes, el.nodeStart), _model_index(nodes, el.nodeEnd)
+        (a > 0 && b > 0) || continue
+        deg[a + 1] += 1; deg[b + 1] += 1
+    end
+    ptr = cumsum(deg) .+ 1
+    nbr = zeros(Int, ptr[end] - 1); rot = falses(ptr[end] - 1); fill = copy(ptr)
+    for el in frames
+        a, b = _model_index(nodes, el.nodeStart), _model_index(nodes, el.nodeEnd)
+        (a > 0 && b > 0) || continue
+        rs, re = _rotation_ends(el)
+        nbr[fill[a]] = b; rot[fill[a]] = rs; fill[a] += 1
+        nbr[fill[b]] = a; rot[fill[b]] = re; fill[b] += 1
+    end
+    anchor = BitVector(!all(nd.dof) for nd in nodes)
+    for s in springs
+        i = _model_index(nodes, s.node)
+        i > 0 && any(>(0), s.stiffness) && (anchor[i] = true)
+    end
+    return _FrameWalk(ptr, nbr, rot, anchor, falses(n), Int[])
+end
+
+"""Whether a walk from node `s` (leaving along an unreleased end at `s`, then along any
+frame) reaches a node other than `s` with a fixed DOF, a spring, or a bending shell
+element other than the triangle with node indices `tri`."""
+function _frame_reaches_anchor(w::_FrameWalk, s::Int, tri::NTuple{3, Int}, nshell::Vector{Int})
+    fill!(w.seen, false); empty!(w.stack)
+    w.seen[s] = true
+    for k in w.ptr[s]:(w.ptr[s + 1] - 1)
+        w.rot[k] && !w.seen[w.nbr[k]] && (w.seen[w.nbr[k]] = true; push!(w.stack, w.nbr[k]))
+    end
+    while !isempty(w.stack)
+        j = pop!(w.stack)
+        (w.anchor[j] || nshell[j] - (j in tri) >= 1) && return true
+        for k in w.ptr[j]:(w.ptr[j + 1] - 1)
+            w.seen[w.nbr[k]] || (w.seen[w.nbr[k]] = true; push!(w.stack, w.nbr[k]))
+        end
+    end
+    return false
 end
 
 @noinline function _throw_single_node(el::ShellElement, e::Int, nodes::Vector{Node},
                                       h::NTuple{3, Bool})
     ids = map(nd -> nd.nodeID, el.nodes)
     holding = [ids[k] for k in 1:3 if h[k]]
-    why = isempty(holding) ? "none of its nodes receives rotational stiffness from outside it" :
-          "only node $(holding[1]) (id :$(nodes[holding[1]].id)) receives rotational stiffness " *
-          "from outside it"
     throw(ArgumentError(
-        "shell element $e (id :$(el.id), elementID $(el.elementID); nodes " *
-        join(("$i (id :$(nodes[i].id))" for i in ids), ", ") * ") hangs from a single " *
-        "node: $why. Its in-plane twisting mode is then held only by the O(d²) MITC3+ " *
-        "stiffness and its rotations are meaningless (register A-44; design note " *
-        "docs/mitc3plus_plan.md §9.2). Attach it along an edge to another shell element " *
-        "with bending stiffness, or give two of its nodes rotational stiffness (an " *
-        "unreleased frame end, or supports or rotational springs on both in-plane rotation " *
-        "directions)."))
+        "shell element $e (id :$(el.id); nodes " *
+        join(("$i (:$(nodes[i].id))" for i in ids), ", ") * ") hangs from " *
+        (isempty(holding) ? "no node" : "node $(holding[1]) only") *
+        ": its in-plane twist is held only by the O(d²) MITC3+ stiffness (A-44, " *
+        "docs/mitc3plus_plan.md §9.2). Attach it along an edge to a bending shell, or give " *
+        "two of its nodes rotational stiffness (a frame end that leads to a support, or " *
+        "supports/rotational springs on both in-plane rotations)."))
 end
