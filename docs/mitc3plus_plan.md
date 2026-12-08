@@ -587,7 +587,11 @@ JUDGMENT unless it is marked *derived* or exact. "Zero eigenvalue" means
   geometries be taken"; [2014] PDF pp. 4–5). Test: exactly 6 zero eigenvalues
   (threshold above) for the condensed 18×18 (with drilling) and the uncondensed 20×20,
   on a general triangle, the Fig. 4(a) triangle and an obtuse triangle; their
-  eigenvectors span the six rigid modes (projection residual ≤ 1e-10). With d = 0 in a
+  eigenvectors span the six rigid modes (projection residual ≤ 1e-10; **amended at
+  build, piece 1:** at d = 1/10,000 the twist eigenvalue is ~1e-9·λmax, so the null-space
+  eigenvectors are too ill-conditioned for a 1e-10 projection. The projection is tested
+  at d = 1/6, and at production d the test asserts ‖K·R‖ for the six rigid modes R and
+  the eigenvalue count; critic agreed). With d = 0 in a
   test-only call, 7 (so the test can fail). A needle triangle is run as well and its
   λ7/λmax is reported; if it falls within 10³ of the threshold the needle case is a
   finding (A-43(a) territory), not a pass.
@@ -737,6 +741,10 @@ change (critic N4 folded in):
 - Expected unchanged: `floor` (membrane only via `_floor_element_K!`, no drilling),
   `frame`, `portal`, `springs`, `truss`, `rigidlink`, `tributary`, `degenerate`, and
   geometry leaves of every shell (area, LCS, R, ecoords_e, centroid).
+- **Amended at build, piece 6:** the snapshot has no `diaphragm` block (rigid
+  diaphragms are in `rigidlink`, frame-only, unchanged) and no step4 `parametric_*`
+  leaves; both names above are stale. The run is listed in
+  `snapshot/named_changes_75cfbee_to_a44.txt`.
 - `LEAF_COUNTS` does not change. The merge commit lists every changed leaf path and
   every expected-unchanged leaf that changed (each of the latter is a finding).
 
