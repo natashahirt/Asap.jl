@@ -209,10 +209,10 @@
       "recorded_from": "one quiet compare.jl run (A-47 3b-3, 7 Dec 2026); machine load ~7 during a 5-process merge gave ~2.5x inflated medians; re-record on a quiet machine"
      },
     "tributary/strip_split(L, free edge, two holes, two axes)": {
-      "allocs": 8527,
+      "allocs": 8530,
       "median_ns": 3.158e6,
-      "memory_bytes": 584096.0,
-      "recorded_from": "median of three compare.jl runs at load 3.0-4.6 (A-47 3b-5, 7 Dec 2026; 3.200, 3.151, 3.158 ms); adds the cantilever root-moment profiles on two :discontinuous edges (user approved the new baseline)"
+      "memory_bytes": 584192.0,
+      "recorded_from": "median of three compare.jl runs at load 3.0-4.6 (A-47 3b-5, 7 Dec 2026; 3.200, 3.151, 3.158 ms); adds the cantilever root-moment profiles on two :discontinuous edges (user approved the new baseline). A-47 3b-7: +3 allocations (the zone and node-load vectors), time unchanged (3.13 ms at load 1.8; user approved, 7 Dec 2026)"
     }
   },
   "machine": {

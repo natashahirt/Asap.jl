@@ -185,7 +185,7 @@ export is_convex_polygon
 # Shell-to-beam load distribution (requires Tributary)
 include("Loads/shell_loads.jl")
 include("Loads/strip_split.jl")          # A-47 3b: cell pressure onto edge beams
-export TributarySplit, strip_split
+export TributarySplit, strip_split, pressure_seed
 
 include("Model/model.jl")
 include("Model/utilities.jl")
