@@ -485,15 +485,29 @@ end
 """
 Edge-attached shell on a cantilever (register A-44, note §9.2 item 2): beam n1 (root,
 fixed) → nA (x = Lf) → nB (x = Lf + a), triangle (nA, nB, nC) on the beam's last
-segment, nC = (Lf + a/2, c, 0); `kind` :point (10 kN down at nC) or :area (the same
-total as a pressure on the triangle, pA/3 per node). Returns the model, nodes and the
-closed-form tip values.
+segment, nC = (Lf + a/2, c, 0); `kind` :point (10 kN down at nC), :area (the same
+total as a pressure on the triangle, pA/3 per node) or :panel (the point load on a
+two-triangle panel nA, nB, nD, nC with nD = (Lf + a, c, 0)). Returns the model, nodes
+and the closed-form values.
 
 Closed form (Euler–Bernoulli, exact for the frame element): the shell is stiff, so it
 and the segment nA–nB move as one rigid body; the flexible cantilever 0–Lf carries the
 resultant P at (xR, yR): end shear P, end moment M = P (xR − Lf) about y, torque
 T = P yR about x. w_A = P Lf³/(3EI) + M Lf²/(2EI), θ_A = P Lf²/(2EI) + M Lf/(EI),
-φ_A = T Lf/(GJ); at the tip nB: w_B = w_A + θ_A a, θy_B = θ_A, θx_B = −φ_A.
+φ_A = T Lf/(GJ); at the tip nB: w_B = w_A + θ_A a, θy_B = θ_A.
+
+Torsion. The whole torque T reaches the root through segment 0–A whatever path it takes
+from the load to the beam (statics: segment A–B ends free at nB), so θx_A = −φ_A exactly
+for the Euler–Bernoulli frame element. Not so at nB: θx_B = θx_A − T_B a/(GJ), where
+T_B is the part of T that the shell passes into the beam at nB rather than at nA. That
+split is set by how stiffly the shell ties θx at nA to θx at nB. One MITC3+ triangle
+ties them only through its in-plane twisting mode, whose stiffness is O(d²) in the
+tying distance d = `MITC3PLUS_D` ([2014] Fig. 4, note §1.1; λ₇/λmax = 3.8e-9 here), so
+T_B has no hand closed form: measured θx_B = −1.953e-3 against θx_A = −1.875e-3 for the
+point load, i.e. T_B = GJ·Δθ/a ≈ 1.25e3 N·m ≈ 12.5 % of T (8 Dec 2026). For one
+triangle only θx_A is asserted. A two-triangle panel holds the twist (each triangle
+shares an edge with the other), the panel rotates rigidly and θx_B = θx_A = −φ_A: that
+is the :panel fixture, window 1 % (written before the run).
 Shell stiffness (estimate, ENGINEERING JUDGMENT): a plate strip cantilevered from
 nA–nB to nC, length c = 1 m, mean width a/2 = 0.5 m, t = 0.5 m, E = 2e13 Pa, ν = 0.3:
 D = E t³/(12(1−ν²)) = 2.3e11 N·m, compliance c³/(3 D a/2) + c/(κ G t a/2) ≈ 3.5e-12 m/N,
@@ -511,18 +525,26 @@ function _edge_attached_cantilever(kind::Symbol)
     sec = Asap.Section(0.01, E, G, I, I, J, 7850.0)
     beams = [Asap.Element(n1, nA, sec), Asap.Element(nA, nB, sec)]
     shell = Asap.ShellTri3((nA, nB, nC), 0.5, 2e13, 0.3; id = :slab)
-    if kind === :point
+    nodes, shells = [n1, nA, nB, nC], [shell]
+    if kind === :panel
+        nD = Asap.Node([Lf + a, c, 0.0], :free)
+        push!(nodes, nD)
+        push!(shells, Asap.ShellTri3((nB, nD, nC), 0.5, 2e13, 0.3; id = :slab))
+    end
+    if kind === :point || kind === :panel
         loads = AbstractLoad[Asap.NodeForce(nC, [0.0, 0.0, -P])]
         forces = [(nC, [0.0, 0.0, -P])]
         xR, yR = Lf + a / 2, c
-    else
+    elseif kind === :area
         A = a * c / 2
         p = P / A
         loads = AbstractLoad[Asap.AreaLoad([shell], p; direction = (0.0, 0.0, -1.0))]
         forces = [(nd, [0.0, 0.0, -p * A / 3]) for nd in (nA, nB, nC)]
         xR, yR = (Lf + Lf + a + Lf + a / 2) / 3, c / 3
+    else
+        throw(ArgumentError("kind must be :point, :area or :panel, got :$kind"))
     end
-    model = Model([n1, nA, nB, nC], beams, [shell], loads)
+    model = Model(nodes, beams, shells, loads)
     solve!(model)
     M = P * (xR - Lf)
     wA = P * Lf^3 / (3E * I) + M * Lf^2 / (2E * I)
@@ -832,16 +854,19 @@ end
         end
     end
 
-    @testset "Edge-attached shell on a cantilever: $kind load (A-44 §9.2 item 2)" for kind in (:point, :area)
+    @testset "Edge-attached shell on a cantilever: $kind (A-44 §9.2 item 2)" for kind in (:point, :area, :panel)
         r = _edge_attached_cantilever(kind)
         _root_statics(r.n1, r.forces)
         uB = r.nB.displacement
         @test uB[3] ≈ -r.wB rtol = 0.01
         @test uB[5] ≈ r.θA rtol = 0.01
-        @test uB[4] ≈ -r.φA rtol = 0.01
+        # Statically determinate: all of the torque passes segment 0–A (see the helper).
+        @test r.nA.displacement[4] ≈ -r.φA rtol = 1e-9
+        # θx_B only where the shell holds its twist (two triangles; see the helper).
+        kind === :panel && @test uB[4] ≈ -r.φA rtol = 0.01
         # Every shell-node rotation within 1.1× the beam-tip rotation (a near-mechanism
         # gives rotations orders of magnitude larger).
-        for nd in (r.nA, r.nB, r.nC)
+        for nd in r.model.nodes[2:end]
             @test norm(nd.displacement[4:6]) <= 1.1 * norm(uB[4:6])
         end
         @info "Edge-attached cantilever ($kind)" uz_B = uB[3] wB = r.wB θy_B = uB[5] θA = r.θA θx_B = uB[4] φA = r.φA
