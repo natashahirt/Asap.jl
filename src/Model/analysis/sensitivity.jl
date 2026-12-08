@@ -256,19 +256,24 @@ end
 # Seed lookup and per-call context
 # -----------------------------------------------------------------------------
 
+# Shared by every seed without a profile seed, so a seed index costs no extra allocation
+# (the sensitivity benchmarks gate allocation counts). Read only: never mutated.
+const _NO_PROFILE_SEEDS = IdDict{TributaryLoad, _TribProfileSeed}()
+
 struct _SeedIndex
     nodes::IdDict{Node, NTuple{3, Float64}}
     frames::IdDict{Element, NTuple{8, Float64}}
     shells::IdDict{ShellTri3, NTuple{2, Float64}}
     loads::IdDict{AbstractLoad, NTuple{3, Float64}}
-    profiles::Union{Nothing, IdDict{TributaryLoad, _TribProfileSeed}}   # nothing: no profile seed
+    profiles::IdDict{TributaryLoad, _TribProfileSeed}
 end
 _SeedIndex(s::ParameterSeed) = _SeedIndex(
     IdDict{Node, NTuple{3, Float64}}(x[1] => x[2] for x in s.nodes),
     IdDict{Element, NTuple{8, Float64}}(x[1] => x[2] for x in s.frames),
     IdDict{ShellTri3, NTuple{2, Float64}}(x[1] => x[2] for x in s.shells),
     IdDict{AbstractLoad, NTuple{3, Float64}}(x[1] => x[2] for x in s.loads),
-    isempty(s.profiles) ? nothing : IdDict{TributaryLoad, _TribProfileSeed}(x[1] => x[2] for x in s.profiles))
+    isempty(s.profiles) ? _NO_PROFILE_SEEDS :
+        IdDict{TributaryLoad, _TribProfileSeed}(x[1] => x[2] for x in s.profiles))
 
 const _ZERO3 = (0.0, 0.0, 0.0)
 _seed_of(idx::_SeedIndex, n::Node) = get(idx.nodes, n, _ZERO3)
@@ -568,7 +573,7 @@ _dual_magnitude(load::Union{LineLoad, PointLoad}, dm, ::_SeedIndex) =
     [_tangent_number(load.value[c], dm[c]) for c in 1:3]
 _dual_magnitude(load::GravityLoad, dm, ::_SeedIndex) = _tangent_number(load.factor, dm[1])
 function _dual_magnitude(load::TributaryLoad, dm, idx::_SeedIndex)
-    pr = idx.profiles === nothing ? nothing : get(idx.profiles, load, nothing)
+    pr = get(idx.profiles, load, nothing)
     p = _tangent_number(load.pressure, dm[1])
     if pr === nothing
         z(v) = _tangent_number.(v, 0.0)
