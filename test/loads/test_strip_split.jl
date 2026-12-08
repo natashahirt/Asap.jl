@@ -267,10 +267,12 @@ function _ss_pieces(f, a, b, X, d, os, xy, holes, tol)
 end
 
 """Reference width (m) at the point `α` of the caller's edge `e`: for each axis, the
-axis share integrated from the edge to the middle of the strip ending there (to its far
-end if that end is free: a cantilever), × |sin θ|. With one axis the share is 1 and the
-width is exact. With two, the integral is taken by `_ss_pieces` between the jumps of the
-crossing strip, 1e-9 m inside each piece's ends (share ≤ 1, so this omits 2e-9 m of
+reaction at the edge of the strip ending there, × |sin θ|: the axis share s(λ) along the
+strip (λ from the edge, its other end at λ_end) times the lever arm (λ_end − λ)/λ_end
+(simple span), or times 1 if the other end is free (a cantilever: all of it), integrated
+over the strip. With one axis the share is 1 and the width is exact (half the strip, or
+all of it). With two, the integral is taken by `_ss_pieces` between the jumps of the
+crossing strip, 1e-9 m inside each piece's ends (integrand ≤ 1, so this omits 2e-9 m of
 width per piece)."""
 function _ss_ref_width(xy, types, axes, e, α; tol = 1e-13, holes = Vector{NTuple{2, Float64}}[])
     m = length(xy)
@@ -294,13 +296,13 @@ function _ss_ref_width(xy, types, axes, e, α; tol = 1e-13, holes = Vector{NTupl
             continue
         end
         o = axes[3 - k]
-        function share(λ)
+        function reaction(λ)
             Y = (X[1] + λ * d[1], X[2] + λ * d[2])
             Lk, ck = _ss_strip(xy, ty, Y, d; holes = holes)
             Lo, co = _ss_strip(xy, ty, Y, o; holes = holes)
-            return isinf(co) ? 1.0 : co * Lo^4 / (ck * Lk^4 + co * Lo^4)
+            return (isinf(co) ? 1.0 : co * Lo^4 / (ck * Lk^4 + co * Lo^4)) * (free ? 1.0 : (λend - λ) / λend)
         end
-        W += sinθ * abs(_ss_pieces(share, 0.0, free ? λend : λend / 2, X, d, [o], xy, holes, tol * abs(λend)))
+        W += sinθ * abs(_ss_pieces(reaction, 0.0, λend, X, d, [o], xy, holes, tol * abs(λend)))
     end
     return W
 end
