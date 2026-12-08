@@ -1,0 +1,444 @@
+# `strip_split` system report (rule 12b; register A-47 3b-6)
+
+Status: **results filled** from the full run on Asap **ddd7064** (8 Dec 2026). The
+relations (§2) were written and committed before any run (f358ddf); the one correction
+since then (I2's condition) is marked in §2 with its reason. Shape: framework §11.2
+(menegroth `engine/docs/framework.md`).
+
+Marking used throughout:
+- **[hand]**: proven by a hand derivation written out here.
+- **[construction]**: follows from how the split is built (argument given); the run only
+  measures rounding and the profile tolerance.
+- **[tested]**: only tested. It is checked numerically on the cases listed, and no
+  derivation covers it.
+
+## 1. Setup and conditions
+
+- **Code.** Asap `src/Loads/strip_split.jl` at **ddd7064** (integration/phase0 with
+  3b-1 to 3b-8 merged, plus 3b-8b fix 1: fourth powers as squared squares, results
+  changed at rounding only). The report branch is `a47/3b6-report`. If `strip_split.jl`
+  changes, this report is stale until it is re-run.
+- **Runner.** menegroth `scripts/runners/strip_split_report.jl`, run with an env that
+  `Pkg.develop`s this Asap checkout. It takes the case sets and the reference helpers
+  from `test/loads/test_strip_split.jl` and evaluates only that file's top-level
+  definitions, so no testset runs. Single thread, `P = 5e3` Pa, beams at z = 3 m, every
+  even edge's beam laid backward (A-26). Seeded randomness only
+  (`MersenneTwister(0x3b6)`, Julia 1.12.4).
+- **Time cap.** Each case is capped by the process cap of the driver loop in the runner
+  header (600 s). Every row is written as soon as its case finishes. If the cap fires,
+  `--resume` writes the running case as `timeout` and continues after it.
+- **Data**: see §6.0 for the path and the sha256 of each file.
+  - `cases.csv`: one row per case, throws and timeouts included.
+  - `beams.csv`: one row per beam of every case that ran.
+  - `relations.csv`: one row per relation check.
+  - `relations_declared.csv`: the table of §2, as the runner holds it.
+
+**Outputs** (all SI, at `P`):
+
+| column | meaning |
+|---|---|
+| `F_N` (beams.csv) | beam total, ∫ w·p along the beam (N), exact for the piecewise-linear profile |
+| `peak_width_m` | peak of the width profile w (m = load per length / p) |
+| `nodes`, `moment_nodes` | breakpoints of the width and root-moment profiles |
+| `Cx_Nm, Cy_Nm, Cz_Nm` | ∫ root-moment profile × p along the beam: the global moment vector (N·m) |
+| `tolF_N`, `tolC_Nm` | the bounds the profiles carry: 1e-4 × peak × length × p (widths: two axes only), + 1e-12·p·A (rounding) |
+| `F_beams_N`, `F_zones_N`, `n_zones` | Σ beam totals; Σ zone `NodeForce` (positive down); number of zones |
+| `total_err_N`, `total_bound_N` | F_beams + F_zones − p·A_net, and Σ tolF |
+| `mom_res1/2`, `mom_bound1/2` | moment-balance residual and bound about o1 = (1.7, −2.3) and o2 = (−11, 5): `_ss_closure` of the test file with the withheld root moments added (I2, §2) |
+| `withheld_Nm`, `withheld_edges` | ‖root moment withheld on `:continuous` roots‖ (N·m) and the number of `:continuous` edges rooting a cantilever (I2) |
+| `rootM_norm_Nm` | ‖Σ beam root moments‖ |
+| `runtime_s` | one `strip_split` call, after a warm-up. The first case on a new code path can include compilation (holes, zones), so read medians per family. |
+| `I*`, `H1_hand_err` | invariant and hand checks (§2), per case |
+| `status`, `message`, `expect`, `outcome_ok` | ran / threw / timeout; the message; the outcome expected by design (§2 I10) |
+
+## 2. Expected relations (written before any run)
+
+A violation is a finding to explain (§7), not an automatic failure.
+
+### Invariants: every case, within the stated bound
+
+| id | parameter | output | relation | conditions | basis |
+|---|---|---|---|---|---|
+| I1 | any | Σ beam force + Σ zone force | = p·A_net | bound Σ tolF | [construction]: each point's load is shared s_k + s_o = 1. A supported strip's lever reactions sum to its load. A cantilever gives all of it to its root. A zone goes whole to a node. With one axis, and on rectangles, the profiles are exact, so the bound is rounding only. |
+| I2 | any | moment about o1, o2, with the withheld root moments W added back | residual ≤ `_ss_closure` bound + W's profile tolerance | profile tolerances | [construction] (statics of the lever rule, the cantilever root moment and the rigid zone). Two points, so force and moment balance both hold. **Corrected after the first run** (below). |
+| I3 | p → 3p | profiles per unit p; zone node loads | profiles bitwise; node loads × 3 (rtol 1e-14) | all | [construction]: widths are per unit pressure; zone loads are p·A. |
+| I4 | rotate 37° about the origin, translate (5.3, −2.1), axes rotated | per-beam totals; ‖root moment‖; zone force | unchanged | within both splits' bounds | [construction]: the split uses only relative geometry. Rounding can push near-degenerate cells across the absolute thresholds (band lines merged within 1e-9 m, \|cos\| ≤ 1e-12), so a violation there is expected at the §5 breakpoints. |
+| I5 | vertex order reversed, same beam objects | per-beam loads | unchanged; bitwise recorded | within bounds | [construction]: the split runs on the CCW loop. |
+| I6 | mirror x → −x, axes mirrored | per-beam totals; ‖root moment‖ | unchanged | within bounds | [construction] |
+| I7 | axis order swapped | per-beam totals; ‖root moment‖ | unchanged | two axes | [construction]: the share is symmetric in k, o. The second axis enters as the exact perpendicular of the first, so a swap also flips one axis's sign. |
+| I8 | plan × 2 | totals; ‖root moment‖ | × 4, × 8; bitwise recorded | bounding diagonal ≥ 1 m | [hand]: shares depend on L⁴ ratios (scale-free); width ∝ length; root moment per length ∝ length². The length tolerance has a 1 m floor (1e-6 × max(diag, 1 m)), so exact scaling holds only above it. The 1e-9 m band merge is absolute, so near-coincident band lines can break bitwise equality. |
+| I9 | one axis | profiles | bitwise the `AreaLoad` split | one axis, no free edge, no hole | [tested] (3b-1 contract) |
+| I10 | any | outcome | ran, or threw by design with the named message | `expect` column | the design's refusals (§5) |
+
+**Correction to I2 (8 Dec 2026, after the first full run).** As written, I2 asked the
+beam forces, the beams' root moments and the zone loads to reproduce the slab load's
+moment in every cell. That condition was wrong. Under the 3b-5 design (user, 7 Dec 2026) a
+cantilever strip rooted on a `:continuous` edge gives its root moment to the next panel
+(the slab continues over the beam), and that beam gets none. In such a cell the loads
+`strip_split` returns are not meant to balance the slab load's moment; they fall short by
+exactly the withheld root moment W. The first run (data `data_ddd7064`) showed 106 of 860
+cells violating I2 as written, every one of them with a cantilever on a `:continuous` root,
+and none without.
+
+I2 is restated exactly rather than restricted: W is added back as the beams' own root
+moments are. W is the integral over each `:continuous` edge of the root-moment profile
+that `strip_split` builds for a `:discontinuous` root (`_cantilever_moment_profile`, the
+same loop, frames, pieces and edge types, so the shares are the cell's own); its bound is
+1e-4 × that profile's peak × the edge length × p, as for the delivered profiles. The
+runner's `withheld` does this. Two checks keep the correction honest:
+- **[hand] on rectangles.** On the 224 fixity cells that run (6 × 8 m, all 81 edge
+  strings, axes xy, x, y), W equals the hand moment of `rect_hand` (s·L²/2·W per
+  `:continuous` root, at the cell's own share) to 1.8e-17 × p·A·D (probe
+  `p3b6/probe/withheld_hand.jl`).
+- **Nothing hides behind it.** The direction and the bound of I2 are unchanged; W is
+  zero in every cell with no cantilever rooted on a `:continuous` edge, so there I2 is
+  the original check. Counts are in §6.
+
+W comes from the code under test, so I2 checks the statics of the reactions (forces, lever
+rule, delivered and withheld root moments, zones) given the root-moment closed form. The
+closed form itself is checked against the independent ray-cast reference
+(`_ss_ref_moment`) in `test/loads/test_strip_split.jl`, not here.
+
+### Hand relations: aligned rectangles and the series built on them
+
+Notation: rectangle [0, Lx] × [0, Ly]; edge 1 bottom, 2 right, 3 top, 4 left. Axes
+along x and y. c(a, b) for strip end types a, b: 5/384 both pinned, 1/192 mixed, 1/384
+both fixed, 1/8 with one end free, ∞ with both free (McCormac 9e Fig. 6.2, as cited in
+`strip_split.jl`). c_x = c(t4, t2), c_y = c(t1, t3).
+
+**H1 [hand]: per-beam totals and root moments of an aligned rectangle (`rect_hand`).**
+Every x-strip has length Lx and the same end types, and likewise every y-strip, so the
+shares are constant:
+s_x = c_y Ly⁴ / (c_x Lx⁴ + c_y Ly⁴), and s_y = 1 − s_x (s_x = 1 if c_y = ∞, 0 if
+c_x = ∞; one axis: s = 1 along it).
+- Axis k strips supported at both ends: the lever rule with constant share puts half on
+  each end, so beam totals are p·s_k·L_k·W/2 at each end (W the width across, A = L_k W).
+- One end free: the root takes p·s_k·L_k·W. On a `:discontinuous` root it also takes
+  the moment p·s_k·L_k²/2·W along n × (0, 0, −1), with n the strip direction from the root:
+  edge 4 (0, 1, 0), edge 2 (0, −1, 0), edge 1 (−1, 0, 0), edge 3 (1, 0, 0). A
+  `:continuous` root takes no moment.
+- Holds for any edge types, one or two axes. Compared to 1e-12 relative to p·A (and
+  p·A·D for moments). Used by: the aspect, fixity and overhang families; skew at ψ = 90°;
+  parallel at β = 0; the weird high-aspect rectangles. Also checked: the 3b-8 hand L
+  (shares 1/2, 1/82, 81/82; lever reactions 209/246, 49/246; per-edge totals
+  p·(2a + 4c, 2b, 4c, 4c, 2b, 4c + 2a), where a, b, c = 209/246, 49/246, 81/82, from the
+  test file).
+
+**H2 [hand]: aspect.** Two axes, edge types fixed, r = Ly/Lx ≥ 1 increasing. The long
+beams (edges 2, 4) carry the x-strips (the short span). Their fraction of p·A is
+s_x = c_y r⁴ / (c_x + c_y r⁴), which strictly increases in r. Relation: the fraction is
+not ↓ along r ∈ {1, 1.25, 1.5, 2, 3, 5, 10, 20, 50}. (The short beams' total
+p·Lx·Ly·s_y/2 ∝ Ly/(c_y Ly⁴ + c_x Lx⁴) falls for Ly > (c_x/(3c_y))^¼·Lx, so for r ≥ 1
+with equal c it falls too. This is not checked separately because H1 pins the values.)
+
+**H3 [hand]: fixity.** Two axes, aligned rectangle. Edge e changes from `:discontinuous`
+to `:continuous` while the opposite end stays supported. c of e's axis falls (5/384 → 1/192
+or 1/192 → 1/384), so s_e's axis rises at every point. Relation: the beams on e and its
+opposite edge (they receive e's axis) are not ↓; the two other beams are not ↑. This is
+clean only where each beam receives one axis (rectilinear cells, axes along the edges). On
+a slanted beam that receives both axes the direction of its total is ambiguous; there
+it is to be observed, and it is not checked.
+
+**H4 [hand]: cantilever root type.** Same rectangle, but e's opposite edge is free.
+c = 1/8 whatever the root's type, so the forces are bitwise unchanged. The root moment
+on e goes from p·s·L²/2·W to 0.
+
+**H5 [hand]: overhang a ↑ (b = 6 m along x, a along y, edge 1 the root).**
+- `ddfd`, two axes: the x-strips span 6 m pinned-pinned (c = 5/384); the y-strips are
+  cantilevers (c = 1/8). s_y = K/(a⁴/8 + K) with K = (5/384)·b⁴ = 16.875 m⁴. Root moment
+  M(a) = p·b·a²·s_y/2 ∝ a²/(a⁴/8 + K), and dM/da = 0 at a⁴ = 8K, so
+  **a\* = (8·5/384)^¼·b = 3.409 m**. M rises to a\* and then falls; M → 0 as a → ∞,
+  because the side beams take the slab. On the grid {…, 3, 3.4, 4, …}, by hand:
+  M ∝ 0.333, 0.344, 0.327, so the argmax is 3.4.
+- `dfff`, two axes (x-strips free at both ends, s_y = 1), and `ddfd` with one axis y:
+  M = p·b·a²/2, monotone ↑; the beam total is p·a·b.
+- So **"overhang ↑ ⇒ root moment not ↓" holds only without supported side edges.**
+
+**H6 [hand]: near-alignment bound.** Rectangle, no free edge. Both axes are turned by β
+from the edges. A point's x-strip still runs edge 4 → edge 2 unless the point lies in one
+of the two corner triangles of area Lx² tan β / 2 swept by the tilted strips. Likewise
+for y, with Ly² tan β / 2. Outside the triangles, both strips through a point have
+lengths L/cos β with the same end types, so its share is unchanged (L⁴ ratio). Its lever
+fraction is unchanged too, because the fraction along a line between two parallel edges is
+x/Lx. A changed point moves at most its own load p per unit area off any one beam. So
+**|F_e(β) − F_e(0)| ≤ p·(Lx² + Ly²)·tan β + tolF_e(β) + tolF_e(0)**. Grid
+β ∈ {1e-12, …, 1e-4} rad on 20 × 0.5 and 6 × 8; one and two axes (one axis: the x
+triangles only, so it is looser).
+
+### To observe (no direction claimed)
+
+| id | parameter | output | what is checked |
+|---|---|---|---|
+| O1 | skew ψ ∈ {90, 75, 60, 45, 30, 20, 15, 10, 5}° of a 6 × 4 parallelogram (base along x); axes x, y and axes along the slanted side; `dddd`, `cdcd` | per-beam totals | no jump between grid neighbours; ψ = 90° equals H1. With x, y axes, every x-strip has length 6 while the y-strips shorten into the end triangles, so the share to the slanted beams varies along them. The direction with ψ is not derived. |
+| O2 | axis angle β (two axes 0:2.5:90°, one axis 0:5:180°) on rect 6 × 8, `lshape_big`, `trapezoid_skew`, `concave_10gon` | per-beam totals | Continuity: the totals are area integrals of shares whose jump lines move continuously with β, so no jumps are expected except at named breakpoints (§5). Screening rule: a step > 10 × both neighbouring steps and > 1e-6·p·A is flagged and inspected by hand. The rule's thresholds are a screen, not a criterion. |
+| O3 | hole side h ∈ {0.5, …, 7} m, centred in a 10 × 8 bay, `cdcd`; axis x, axes x-y and 20° | per-beam totals | Recorded. The sum is I1: d(total)/dA_hole = −p exactly. |
+| O4 | all | `nodes`, `moment_nodes`, `runtime_s` | Node count and time against geometry (slivers, misalignment, many vertices). |
+
+Relations in the brief that were dropped or changed:
+- "overhang ↑ ⇒ root moment not ↓" holds only without supported side edges (H5).
+- "continuous ⇒ that axis's share not ↓" holds per point for strips supported at both
+  ends. For cantilever strips there is no change (H4). For beam totals it holds only on
+  rectilinear cells (H3).
+- "hole size ↑ ⇒ total ↓ by p·ΔA" is I1.
+
+## 3. Sweeps
+
+All on `P = 5e3` Pa, beams on every non-free edge, even edges laid backward.
+
+| family | grid | fixed | cases |
+|---|---|---|---|
+| aspect | Ly/Lx ∈ {1, 1.25, 1.5, 2, 3, 5, 10, 20, 50}, Lx = 6 m | two axes x, y; `dddd`, `cccc`, `cdcd`, `dcdc` | 36 |
+| fixity | all 3⁴ edge-type strings over {c, d, f} | 6 × 8 m; axes x-y, x, y | 243 |
+| overhang | a ∈ {0.5, 1, 2, 3, 3.4, 4, 5, 6, 8, 12, 20} m | b = 6; `ddfd` x-y, `dfff` x-y, `ddfd` y | 33 |
+| skew | ψ ∈ {90, 75, 60, 45, 30, 20, 15, 10, 5}° | 6 × 4 parallelogram; `dddd`, `cdcd`; axes x-y or along the side | 36 |
+| angle | β two axes 0:2.5:90° (4 cells); one axis 0:5:180° (rect, L) | cell types fixed (rect `dddd`, others alternating c/d) | 222 |
+| parallel | β ∈ {0, 1e-12, 1e-11, 1e-10, 3e-10, 1e-9, 3e-9, 1e-8, 1e-6, 1e-4} rad | 20 × 0.5 and 6 × 8 `dddd`; one and two axes | 40 |
+| holes | side h (8 values × 3 axis sets); gap to edge 4 and between two holes d ∈ {1, 0.1, 1e-2, 1e-3, 1e-4, 3e-5, 2e-5, 1e-5, 5e-6} m | 10 × 8 `cdcd`, x-y axes for the gaps | 42 |
+
+Recorded per case: the columns of §1 (per-beam total, peak width, node counts,
+moment-balance error, zone loads, root moments, throw and message, runtime). Every
+case also runs the invariants I3–I9, which means up to 7 `strip_split` calls per case.
+
+## 4. Weird shapes (seeded, reproducible)
+
+Built from the test file's own generators where they exist.
+
+| set | source | cases |
+|---|---|---|
+| `_SS_CASES` × `_SS_AXES`, one axis and the perpendicular pair, alternating c/d | test file | 112 |
+| `_SS_WILD` + `_SS_OVERHANG` with their axis sets (chevron, comb, dumbbell, spiral, sliver, holes, curved and sawtooth overhangs) | test file | 40 |
+| `_SS_ZONES` (corner L, L ring, U ring, past both ends, hole in an overhang, hole notch) | test file | 11 |
+| hand L (3b-8) | test file values | 1 |
+| slivers: triangle with apex α ∈ {10, 1, 0.1, 0.01, 0.001}°, x-y and x | new | 10 |
+| near-collinear vertex ε ∈ {1e-2, …, 1e-10, 0} m off an edge | new | 6 |
+| short edge δ ∈ {1e-3, 1e-5, 1e-6} m (tolerance 7.2e-6 m) | new | 3 |
+| high aspect 100 × 1, 1000 × 1, 0.05 × 50 (H1 applies) | new | 6 |
+| deep L (10 m arms) and U (6 × 10 m), thickness t ∈ {2, 0.5, 0.1} m, x-y and 30°; U at t = 0.5 with free tips | new | 14 |
+| many vertices: regular 8, 32, 128-gons; stars of 5, 12, 40 points; axes 0°, 17° | new | 12 |
+| random star-shaped cells, 5–24 vertices, 15% free edges, random axis angle (seed 0x3b6) | new | 20 |
+
+Total: **235 weird + 652 sweep = 887 cases** (`_SS_ZONES` holds 11 axis sets, not 10;
+the skeleton's count was off by one).
+
+## 5. Breakpoints and known limits (from register A-47)
+
+Expected throws by design (the runner's `expect` column):
+- **One axis, a strip free at both ends throws** (`one_way.jl`: "…runs between two edges
+  that are not supports…"). A zone there would silently accept a wrong choice of axis, so
+  this stays loud (3b-7). Fixity family: one axis x with edges 2 and 4 free, or y with
+  edges 1 and 3 free.
+- All edges free: "every edge is :free".
+- A hole within the length tolerance (1e-6 × diagonal, ≥ 1 m floor) of the outline or of
+  another hole: "comes within" / "come within". An edge no longer than the tolerance:
+  "no longer than the tolerance".
+- A zone centroid equally near (1e-9 relative) two beam-end nodes: "equally near" (ties).
+  The random set lists it as a known limit.
+
+Known limits, logged and not fixed:
+- **Near-parallel axis:** a 20 × 0.5 m strip with the axis 1e-10 to 1e-9 rad off throws
+  "did not reach 1e-4 of its peak in 40 bisections" (the register's statement before this
+  report). The parallel family marks β > 0 as `limit:40 bisections`. The run measured the
+  range and found the cause; the register's explanation (a cross extent under the 1e-9 m
+  filter) was not it. See §7, finding 1.
+- **`pressure_seed` reads p from the split** (`split.loads[1].pressure`; `TributaryLoad`
+  is mutable). It is wrong only if the documented do-not-mutate rule is broken. Not
+  exercised here.
+- **A neighbour's zone gives a false positive:** seeding one cell's pressure throws when a
+  neighbour's zone load sits on a shared node. This is loud; the workaround is to list it
+  with a zero seed. Not exercised here.
+- **Straight segments only** (user, 7 Dec 2026). w is arctan/log, so the profiles are
+  piecewise linear within a *sampled* 1e-4 × peak (¼, ½, ¾ of each segment at tol/2).
+  That is not a proven bound. The worst measured before this report was 0.54 × tol.
+- **ENGINEERING JUDGMENT versus statics:** which load a strip carries (the
+  fixity-weighted Grashof share, equal mid-span deflection of crossing strips, equal EI
+  both ways) is ENGINEERING JUDGMENT; no textbook or code states the split. Its reactions
+  are statics: the lever rule, the cantilever root moment, and the rigid zone to the
+  nearest node. Fixity enters only through c and does not weight the reactions. The
+  nearest-node choice for a zone is also ENGINEERING JUDGMENT. This report tests the
+  split's consistency and its statics; it cannot validate the judgement.
+- Also logged: the cantilever moment profile refines over supported pieces' breaks
+  (extra nodes); eccentric beams take the root moment about the slab edge line;
+  `scripts/runners/strip_split_svg.jl` does not draw zones.
+
+
+## 6. Results
+
+### 6.0 Run and data
+
+- **Code:** Asap **ddd7064** (integration/phase0), developed from
+  `/private/tmp/claude-501/s/795240129687/scratchpad/asap-int`. Julia 1.12.4, `-t 1`,
+  `P = 5e3` Pa, 8 Dec 2026.
+- **Runner:** menegroth `scripts/runners/strip_split_report.jl` as committed with this
+  report (the I2 correction of §2). Driver: the loop in the runner header, 600 s cap per
+  process, `--resume`. The run finished in one process with no timeout.
+- **Data:** `/private/tmp/claude-501/s/795240129687/scratchpad/p3b6/data_ddd7064b/`
+  (scratch: copy it before the scratchpad is cleared). The first run, with I2 as first
+  written, is in `…/p3b6/data_ddd7064/`. Apart from the I2 columns and the runtimes, the
+  two runs' `cases.csv` agree cell for cell, and their `beams.csv` files are identical.
+
+| file | sha256 |
+|---|---|
+| `cases.csv` | `244e7abde16ffaca8c7ae82890f68af908f721b8f7ed41e25fa5807087b1a803` |
+| `beams.csv` | `121ea1eca206dedf7e826d048db933b683c6d43489b2dc9126accb479e544401` |
+| `relations.csv` | `64f97469846f09cde1ba7e3257500ae3c51098503daebb4a3d4f133cf308cb62` |
+| `relations_declared.csv` | `d740657c4946a93289ff59b6464a7c222b8843301f6a5987370c1472df8380e1` |
+
+The probes cited below are in `/private/tmp/claude-501/s/795240129687/scratchpad/p3b6/probe/`
+(Asap ddd7064, same env).
+
+### 6.1 Relations
+
+887 cases: 860 ran, 27 threw, 0 timed out. "× bound" is the measure divided by the
+relation's own bound (§2), so ≤ 1 holds.
+
+| relation | checked | violated | worst (case) | note | basis |
+|---|---|---|---|---|---|
+| I1 force total | 860 | 0 | 0.168 × bound (857: regular 8-gon, axes 17°, `cdcd…`; −6.79 N against 40.4 N on p·A = 3.54e5 N) | with one axis, and on rectangles, every error is rounding | [construction]; the two-axis bound is the sampled profile tolerance, [tested] |
+| I2 moment balance (corrected) | 860 | 0 | 0.186 × bound (799: curved overhang, one axis y) | 139 cells root a cantilever on a `:continuous` edge (W added back; worst 0.163 × bound, 802); 475 cells have a `:continuous` edge and no cantilever rooted on it (checked as first written; worst 0.181 × bound; 98 of them with a free edge or a hole, worst 0.181); 721 cells with W = 0 have the first run's residual unchanged to the last digit | [construction]; W on rectangles [hand] (§2) |
+| I2 as first written | 860 | 106 | 3.6e11 × bound (201: fixity `fccc`, one axis y) | all 106 root a cantilever on a `:continuous` edge; 0 violations in the other 721 cells. The other 33 cells that root one balance by symmetry (centred holes: W ≤ 4.4e-11 N·m, 8 cells W = 0 exactly) | the condition was wrong (§2) |
+| I3 p × 3 | 860 | 0 | 0 (profiles bitwise, node loads × 3 to rtol 1e-14 in all) | | [construction] |
+| I4 rigid motion | 860 | **4** | 577, 578: throw after the motion; 644: throw after the motion; 826: 1.32 × bound | §7 findings 1, 2, 4. Next worst: the one-axis slivers, 0.33 × bound (824, apex 0.01°) and 0.018 (822, 0.1°), then 0.016 (839, 1000 × 1), the same needle rounding as finding 4 | [construction] |
+| I5 vertex order | 860 | 0 | 1.3e-12 × bound (634) | bitwise in 846; the 14 others are the 20° holes sweep (8) and `_SS_WILD` cells (6) | [construction] |
+| I6 mirror | 860 | 0 | 1.5e-4 × bound (737: `bay_offset`, one axis 31°) | the one-axis bound is rounding only (1e-12·p·A per split), so this is ~3e-16·p·A | [construction] |
+| I7 axis swap | 519 | 0 | 3.2e-5 × bound (807: corner L zone, 20°) | two axes only | [construction] |
+| I8 plan × 2 | 860 | 0 | 1.5e-4 × bound (572: 20 × 0.5, β = 1e-12, two axes) | bitwise in 856; the 4 others (572, 577, 594, 595) are near-parallel cells, where the absolute 1e-9 m band merge breaks bitwise scaling, as §2 expected | [hand] |
+| I9 one axis = AreaLoad | 190 | 0 | bitwise in all 190 | | [tested] (3b-1 contract) |
+| I10 outcome | 887 | 0 | | 27 throws, each by design (§6.3) | design |
+| H1 hand rectangle | 308 | 0 | 1.6e-16 relative (287: overhang `ddfd`, 6 × 6, two axes) | aspect 36, fixity 224, overhang 33, skew ψ = 90° 4, parallel β = 0 4, weird 7 (high aspect 6, hand L 1) | [hand] |
+| H2 aspect | 32 steps | 0 | fraction on the long beams rises at every step; smallest rise 1.2e-6 of p·A (36: `dcdc`, r 20 → 50) | | [hand] |
+| H3 fixity d → c | 72 pairs | 0 | no wrong-way change (worst 0) | | [hand] |
+| H4 cantilever root d → c | 104 pairs | 0 | forces bitwise equal, root moment on e exactly 0, in all | | [hand] |
+| H5 overhang | 3 series | 0 | argmax a = 3.4 (`ddfd` xy), 20 (`dfff` xy), 20 (`ddfd` y) | as derived: a* = 3.409 m | [hand] |
+| H6 near alignment | 33 | 0 | 0.25 × bound (590: 20 × 0.5, β = 1e-4, one axis) | 3 throws (574–576) are not counted: no F(β) | [hand] |
+| O1 skew | 128 steps | 0 flags | | §6.2 | observed |
+| O2 axis angle | 1224 steps | 0 flags | | §6.2 | observed |
+| O3 hole size | 3 series | | | §6.2 | observed; the sum is I1 |
+
+**Proven by hand vs only tested.** H1 to H6 and I8 rest on derivations in §2, and the run
+measures rounding against them (H1 to 1.6e-16). I2's added term W is [hand] on
+rectangles only. I1 to I7 are [construction] arguments; on two-axis cells their bounds
+are the sampled profile tolerance (1e-4 × peak, a sampled check, not a proven bound, §5),
+so a pass there is [tested]. I9 is [tested]. The O relations claim no direction.
+
+### 6.2 What was observed (O1 to O4)
+
+- **O1, skew (6 × 4 parallelogram).** No step was flagged. With axes x, y the slanted
+  beams' (edges 2, 4) share of p·A rises steadily as ψ falls: `dddd` 0.165 → 0.332,
+  `cdcd` 0.038 → 0.332 (ψ 90° → 5°). With the axes along the slanted side the share rises
+  to a maximum near ψ = 30° (`dddd` 0.372, `cdcd` 0.360) and then falls to 0.335 at 5°.
+  Both axis choices tend to the same ~1/3 as the cell flattens. [tested]
+- **O2, axis angle.** No step was flagged. The largest step between grid neighbours is
+  0.043 p·A with one axis on the 5° grid (rect 6 × 8 at β = 55°, L at 120°), and at most
+  0.014 p·A with two axes on the 2.5° grid (trapezoid at 70°). [tested]
+- **O3, hole size (10 × 8 `cdcd`, centred hole).** The sum is p·A_net exactly (I1). One
+  beam's total is not monotone in h: with x-y axes the 8 m beams (edges 2, 4) rise from
+  3.34 to 10.41 m²·p (h 0.5 → 6 m) and fall to 10.03 at h = 7; with 20° axes they peak at
+  h = 5 (13.77). As the hole grows, the x-strips beside it shorten into cantilevers, which
+  take a larger share. [tested]
+- **O4, nodes and time** (one `strip_split` call; first case of a code path includes
+  compilation, so read medians):
+
+| family | median | max (case) | max width nodes | max moment nodes |
+|---|---|---|---|---|
+| aspect | 0.016 ms | 0.10 ms | 2 | 0 |
+| fixity | 0.016 ms | 0.10 ms | 2 | 2 |
+| overhang | 0.016 ms | 0.03 ms | 2 | 2 |
+| skew | 0.065 ms | 90 ms (ψ = 75°, first two-axis skewed case: compilation) | 155 | 0 |
+| angle | 0.71 ms | 2.6 ms (concave 10-gon) | 260 | 0 |
+| parallel | 0.025 ms | 9.2 ms (20 × 0.5, β = 1e-4) | **5,650** (20 × 0.5, β = 3e-9, two axes) | 0 |
+| holes | 0.044 ms | 80 ms (first hole case: compilation) | 304 | 158 |
+| weird | 0.085 ms | 65 ms (star 40) | **19,478** (triangle apex 0.01°, two axes) | 1,357 |
+
+  The node outliers are near-parallel geometry: the 20 × 0.5 cell carries ~5,600 nodes
+  at every β from 3e-9 to 1e-6 (2 at β = 0), the 6 × 8 cell 136 (2 at β = 0), and the
+  sliver triangles with two axes 308, 1,937, 6,138, 19,478 nodes at apex 10°, 1°, 0.1°,
+  0.01° (3 at 0.001°, where the band lines merge). Same mechanism as §7 finding 1.
+
+### 6.3 Throws
+
+27 of 887, every one by design (I10), and all fail loudly with the named message:
+
+| count | cases | message | rule |
+|---|---|---|---|
+| 16 | fixity, one axis, both ends of the axis free | "…runs between two edges that are not supports…" | 3b-7 |
+| 3 | fixity `ffff` (xy, x, y) | "every edge is :free" | |
+| 4 | holes 1e-5 and 5e-6 m from edge 4 / apart | "…within 1.2806e-5 m…" | ltol = 1e-6 × 12.806 m; 2e-5 and up ran |
+| 1 | short edge 1e-6 m | "no longer than the tolerance 7.2111e-6 m" | 1e-5 and 1e-3 ran |
+| 3 | parallel 20 × 0.5, two axes, β = 1e-10, 3e-10, 1e-9 | "did not reach 1e-4 of its peak in 40 bisections" | known limit, §7 finding 1 |
+
+The 20 random stars were marked as a known limit ("equally near"); all 20 ran.
+
+## 7. Findings
+
+Triage (rule 15b): can it silently change an engineering result? None of the findings
+below can: each either throws or is a bound in the runner. Each is tagged.
+
+| # | case | relation | observation | explanation | disposition |
+|---|---|---|---|---|---|
+| 1 | parallel 574–576; I4 of 577, 578; probes `sweep.jl`, `beyond.jl`, `noise.jl`, `jump.jl`, `stoprule.jl` | I10 (limit), I4 | Two axes, a long thin cell, an axis β off an edge: throw "did not reach 1e-4 of its peak in 40 bisections". | Below. | **register line** (loud). A regression test belongs with the fix. |
+| 2 | holes 644 (1e-4 apart), I4 | I4 | In place the holes pass; after the 37° rotation and translation the split throws "holes 1 and 2 cross or come within 1.78e-5 m". The gap is 1e-4 m, 5.6 × that tolerance. | Below: a defect in `_crossing_xs`, not the tolerance. | **register line** (loud: refuses valid input). A regression test belongs with the fix. |
+| 3 | — | I4 | The length tolerance ltol = 1e-6 × max(axis-aligned bounding-box diagonal, 1 m) is taken in the input frame, so it changes under rotation: 1.2806e-5 m for the 10 × 8 bay in place, 1.7827e-5 m after the 37° turn. A gap in (1.28e-5, 1.78e-5] passes in place and throws once turned. | By design (the rule as documented); it is a limit on I4's exactness near the tolerance, of at most √2. No grid point of this run fell in that window. | **register line** |
+| 4 | weird 826 (triangle apex 0.001°, one axis x) | I4 | Beam totals change by 1.1e-11 N under the rigid motion: 1.32 × the bound 2 × 1e-12·p·A. | The runner's rounding term scales with the area, but the rounding of a needle scales with its coordinates: the motion changes the shoelace area by 1.0e-15 m² (1.2e-12 of A = 8.7e-4 m²; probe `needle.jl`). The code is not at fault; the bound is too tight for needles. | **register line** (runner bound) |
+| 5 | first run, 106 cells | I2 | I2 as first written fails in every cell with a cantilever on a `:continuous` root. | The relation's condition was wrong (3b-5 design); corrected in §2. | runner corrected; no code change |
+| 6 | parallel, slivers | O4 | ~5,600 nodes on the 20 × 0.5 cell at every β from 3e-9 to 1e-6, 19,478 on the 0.01° sliver triangle. | Finding 1's sampled peak: the tolerance is set 570× below the spike it misses. | **register line** (size and speed) |
+
+**Finding 1: near-parallel axis (root cause).** Turn the axes of a long thin rectangle
+by a small β. In each corner a sliver of width L·sin β appears in which the strips of the
+near-x axis run from the short edge to the long edge, with lengths from 0 to L. On the
+short edge's profile those strips form a spike, and the profile's far end is found on
+the long edge, which runs at angle β to the strips. That location is ill-conditioned: one
+ulp of the strip coordinate t moves the strip's far end along the long edge by
+ulp(t)/sin β. Measured on 20 × 0.5, β = 1e-10, edge 4 (`jump.jl`): f(α) is a staircase,
+constant over runs of α, with jumps of 2.8e-7 m at one-ulp steps of t (5.6e-17 m) because
+the strip length jumps 5.6e-7 m there. The bisection asks for tol/2 = 1.25e-8 m, where
+tol = 1e-4 × the peak *sampled* at five points per interval (2.5e-4 m). The true peak in
+the sliver is at least 0.1425 m, 570 × the sampled one (`noise.jl`). Bisection cannot
+shrink a step, so it reaches depth 40 and throws. The step grows with the coordinates
+(ulp(t)), which is why β = 3e-9 and 1e-8 run in place and throw after I4's motion moves
+the cell to |t| ≈ 8–15.
+
+Where it throws (two axes; one axis never throws, `sweep.jl`, `beyond.jl`):
+
+| cell | in place | after the I4 motion | runs, nodes |
+|---|---|---|---|
+| 20 × 0.5 | β 1e-10 – 1e-9 | 1e-10 – 1e-8 | β ≤ 5e-11 (L·β ≤ 1e-9 m: band lines merged), 2 nodes; β ≥ 3e-8, ~5,600 nodes |
+| 6 × 8 | never | never | 136 nodes from β = 3e-10 |
+| 100 × 1 | 3e-11 – 1e-8 | 1e-11 – 1e-7 | ~22,000 nodes above |
+| 20 × 0.1 | 1e-10 – 1e-7 | 1e-10 – 5e-6 (L·β ≤ 5·ltol) | 40,000–65,000 nodes above |
+| 20 × 0.05 | at L·β = 0.5·ltol (smaller β not run) | to β = 1e-5 (L·β ≤ 10·ltol) | up to 138,000 nodes |
+| 100 × 0.3 | at L·β = 0.5·ltol (smaller β not run) | to L·β = 2·ltol | up to 119,000 nodes |
+
+What would remove it (not edited; the decision goes to the user):
+- **(a) Treat a near-parallel edge as parallel, at the length tolerance.** In
+  `_grashof_pieces`, an edge whose extent across axis k is ≤ ltol runs along axis k
+  (today `abs(tQ - tP) < 1e-12`, absolute), and band lines and crossings closer than ltol
+  merge (today 1e-9 m, absolute). This is one length rule, consistent with the existing
+  1e-6 × diagonal rules. It covers every throw of the report's parallel family (all have
+  L·β ≤ 2e-5 m ≤ ltol) and of 100 × 1; every case of these two cells with L·β from 0.5 to
+  10,000 × ltol already runs (`beyond.jl`). It does **not** cover thin long cells: after
+  the motion, 20 × 0.1 still throws up to L·β = 5·ltol, 20 × 0.05 up to 10·ltol, 100 × 0.3
+  up to 2·ltol. The coverage is inferred from runs at L·β above ltol, not tested with the
+  change. The load moved by the snap is bounded by H6: per beam ≤ p·(Lx² + Ly²)·tan β with
+  Lx·tan β ≤ ltol, e.g. 2 N of 5e4 N on 20 × 0.5.
+- **(b) The cause in full** is the tolerance basis: no profile tolerance below the
+  ulp(t)/sin β step can be met, and the sampled peak sets it far below that step. A
+  bisection that stops at the resolution of t converges, but with 1e5 to 2.7e7 nodes per
+  beam (`stoprule.jl`): rejected. A peak search that sees the sliver would raise the
+  tolerance with the spike (570× here) but loosen it on the rest of the beam, which §5
+  already notes. Either is a design choice.
+
+**Finding 2: holes 1e-4 m apart throw after a rigid motion.** The message names ltol, but
+ltol is not the cause: after the motion the gap is still 1.0e-4 m and ltol is 1.78e-5 m.
+`apart` also requires `_crossing_xs(A, B)` to be empty, and `_crossing_xs`
+(`src/Tributary/utils.jl`) skips a parallel pair only when |r × s| < 1e-15, an absolute
+threshold not scaled by |r|·|s|. The two holes' top edges are collinear and disjoint, and
+so are their bottom edges. After the rotation, rounding leaves r × s = −2.2e-15 and
+1.8e-15 (|r||s| = 4). The quotients t, u are then ratios of rounding residues and can land
+in [0, 1]: here t = 0.90, u = −0.0 and t = 0.0, u = 1.0, so two crossings are reported
+(`holes2.jl`). Over 1,000 random rigid motions this happens for 30, 54 and 60 of them at
+gaps of 0.1, 0.01 and 1e-4 m, and for none at 1 m or when the edges are parallel but not
+collinear. It is a defect, not the tolerance rule, and it fails loudly (a valid cell is
+refused). Minimal fix: test parallelism relative to the lengths (|r × s| ≤ ε·|r|·|s|),
+and treat collinear overlap by the existing `gap` test. `_crossing_xs` also feeds
+`one_way.jl` and `_slice_profile`, where a false crossing adds one extra break; no result
+change is expected there, but that is not tested.
