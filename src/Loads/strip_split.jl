@@ -754,6 +754,10 @@ function _grashof_pieces(segs, bands, types::Vector{Symbol}, e::Int, na::Int)
     # Pieces per axis on the edge: (α0, α1, piece), and |sin θ| of the edge to the axis.
     pieces = ntuple(_ -> Tuple{Float64, Float64, _GrashofPiece}[], 2)
     sinθ = zeros(2)
+    # Each axis's stretches between two of its band lines (one list per band), looked up
+    # per part below rather than rebuilt.
+    bandstretches = ntuple(o -> [_strip_stretches(segs[o], (bands[o][i] + bands[o][i + 1]) / 2)
+                                 for i in 1:(na == 2 ? length(bands[o]) - 1 : 0)], 2)
     for k in 1:na
         o = 3 - k
         (sP, tP), (sQ, tQ), _ = segs[k][e]
@@ -801,7 +805,7 @@ function _grashof_pieces(segs, bands, types::Vector{Symbol}, e::Int, na::Int)
                 jL, jR, co = Int[], Int[], NTuple{2, Float64}[]
                 for r in 1:(length(as) - 1)
                     am = (as[r] + as[r + 1]) / 2
-                    crossing = _strip_stretches(segs[o], am)
+                    crossing = bandstretches[o][searchsortedlast(bands[o], am)]
                     x = findfirst(((a, b),) -> s_at(o, a, am) <= tq <= s_at(o, b, am), crossing)
                     x === nothing && found(e)
                     a, b = crossing[x]
