@@ -304,6 +304,25 @@ end
         @test msg(() -> strip_split_tangent(strip_split(xy, beams, XY, types, 1.0), xy, d, beams, XY, types; nodes = good)) == ""
         @test occursin("doutline has 3", msg(() -> strip_split_tangent(split, xy, d[1:3], beams, XY, types; nodes = good)))
         @test occursin("finite", msg(() -> strip_split_tangent(split, xy, [(NaN, 0.0); d[2:4]], beams, XY, types; nodes = good)))
+        # A seed that changes the split's topology (critic probe, G5c F1): one corner of the
+        # rectangle moved, turning an edge off an axis. The derivative is one-sided (one axis,
+        # corner up: edge 2's total 1.5 forward, 3.0 backward), so it throws, naming the edge.
+        for (ax, dc, edge) in ((X, (0.0, 1.0), "edge 3"), (Y, (1.0, 0.0), "edge 2"), (XY, (0.0, 1.0), "edge 3"),
+                               (XY, (1.0, 0.0), "edge 2"))
+            dd = [(0.0, 0.0), (0.0, 0.0), dc, (0.0, 0.0)]
+            tt = fill(:continuous, 4)
+            nsx, bx, sx = _sst_split(xy, tt, ax)
+            mt = msg(() -> _sst_tangent(nsx, bx, sx, xy, dd, tt, ax))
+            @test occursin(edge, mt) && occursin("topology changes", mt) && occursin("vertex 3 of the outline", mt)
+        end
+        # Two vertices on one strip line that are not an edge: a U whose two arm tops share
+        # y = 10; raising one arm (its top edge rigidly) splits that band line.
+        xl = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (6.0, 10.0), (6.0, 4.0), (4.0, 4.0), (4.0, 10.0), (0.0, 10.0)]
+        tl = fill(:discontinuous, 8)
+        dl = [i in (3, 4) ? (0.0, 1.0) : (0.0, 0.0) for i in 1:8]
+        nsl, bl, sl = _sst_split(xl, tl, X)
+        ml = msg(() -> _sst_tangent(nsl, bl, sl, xl, dl, tl, X))
+        @test occursin("topology changes", ml) && occursin("vertex 4 of the outline and vertex 7", ml) && !occursin("runs along", ml)
         @test occursin("dholes", msg(() -> strip_split_tangent(split, xy, d, beams, XY, types; nodes = good,
                                                                holes = [[(2.0, 1.0), (3.0, 1.0), (3.0, 2.0)]])))
     end
