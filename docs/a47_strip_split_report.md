@@ -103,6 +103,15 @@ rule, delivered and withheld root moments, zones) given the root-moment closed f
 closed form itself is checked against the independent ray-cast reference
 (`_ss_ref_moment`) in `test/loads/test_strip_split.jl`, not here.
 
+**Correction to the rounding term (8 Dec 2026, after the bdbae28 run; I1, I4 to I8).**
+Each per-beam bound carried a rounding term 1e-12·p·A (× D for a root moment). Rounding
+does not scale with the area: a beam's total is built from coordinate differences whose
+error is ~eps·D, D the farthest vertex from the origin, so it scales with D². On a needle
+(case 826, triangle apex 0.001°, A = 8.7e-4 m², legs ~10 m) the area term is 1e5 × too
+small, and I4 failed at 1.32 × the bound with the code not at fault (§7 finding 4). The
+term is now 1e-12·p·max(A, D²) (× D for moments), in the runner's `summary`; bounds only
+loosen (by the factor D²/A where D² > A). The relation and its direction are unchanged.
+
 ### Hand relations: aligned rectangles and the series built on them
 
 Notation: rectangle [0, Lx] × [0, Ly]; edge 1 bottom, 2 right, 3 top, 4 left. Axes
@@ -241,8 +250,8 @@ Expected throws by design (the runner's `expect` column):
 Known limits, logged and not fixed:
 - **Near-parallel axis:** a 20 × 0.5 m strip with the axis 1e-10 to 1e-9 rad off throws
   "did not reach 1e-4 of its peak in 40 bisections" (the register's statement before this
-  report; on ddd7064. Fixed in bdbae28 for L·β ≤ ltol; thin long cells after a motion
-  just above ltol still throw, §7 finding 1). The parallel family marks β > 0 as
+  report; on ddd7064. Fixed in bdbae28 for L·β ≤ ltol; the thin long cells after a motion
+  just above ltol that still threw run since the follow-ups, §6.4 and §7 finding 1). The parallel family marks β > 0 as
   `limit:40 bisections`. The run measured the
   range and found the cause; the register's explanation (a cross extent under the 1e-9 m
   filter) was not it. See §7, finding 1.
@@ -255,6 +264,15 @@ Known limits, logged and not fixed:
 - **Straight segments only** (user, 7 Dec 2026). w is arctan/log, so the profiles are
   piecewise linear within a *sampled* 1e-4 × peak (¼, ½, ¾ of each segment at tol/2).
   That is not a proven bound. The worst measured before this report was 0.54 × tol.
+- **Nothing is resolved below ltol** (user, 8 Dec 2026, follow-up 1). A profile segment
+  no longer than ltol along its beam is accepted unrefined. Its end values are exact, so
+  its interpolant lies between them; a width is ≥ 0, so the true width and the
+  interpolant both lie in [0, W] (W the largest true width on the segment) and the load
+  it misplaces is at most W·ltol, its moment about o at most W·ltol·r (r the farthest
+  point of the segment from o); 2W·ltol for a root-moment vector [hand]. W is the true
+  largest value, which the samples can miss; strip_split's own total check
+  (Σ Lb·tol + 1e-12·A) does not include this term, so a cell where it mattered would
+  throw, not pass silently.
 - **ENGINEERING JUDGMENT versus statics:** which load a strip carries (the
   fixity-weighted Grashof share, equal mid-span deflection of crossing strips, equal EI
   both ways) is ENGINEERING JUDGMENT; no textbook or code states the split. Its reactions
@@ -408,6 +426,73 @@ loudly with the named message:
 
 The 20 random stars were marked as a known limit ("equally near"); all 20 ran in both.
 
+### 6.4 Follow-ups (8 Dec 2026, branch `a47/3b6-followups`)
+
+Asap 61d965a (profile segments ≤ ltol accepted, follow-up 1) and 0b3df3c (the couple
+deflection merged into the `TributaryLoad` loop, follow-up 2; no `strip_split` change);
+runner menegroth 698dc9a2 (352160db plus the rounding correction of §2). Same 887 cases,
+`-t 1`, 600 s cap, `--resume`; finished in one process. Data:
+`/private/tmp/claude-501/s/795240129687/scratchpad/p3b6/data_followups/` (sha256:
+`cases.csv` `ac67398f…`, `beams.csv` `c96b720d…`, `relations.csv` `17c2acbf…`,
+`relations_declared.csv` `2649e714…`: the I1 and I4 conditions text records the
+correction).
+
+**863 ran, 24 threw (each by design, §6.3 unchanged), every relation holds:**
+
+| relation | checked | violated | worst (case) |
+|---|---|---|---|
+| I1 | 863 | 0 | 0.168 × bound (857) |
+| I2 | 863 | 0 | 0.186 × bound (799) |
+| I3 | 863 | 0 | bitwise in all |
+| I4 | 863 | **0** (was 1) | 1.25e-4 × bound (809); 826 (needle) 1.32 → 7.9e-6 × bound |
+| I5 | 863 | 0 | 1.3e-12 × bound (634), bitwise in 849 |
+| I6 | 863 | 0 | 2.9e-5 × bound (391) |
+| I7 | 522 | 0 | 3.2e-5 × bound (807) |
+| I8 | 863 | 0 | 5.3e-5 × bound (572), bitwise in 862 |
+| I9 | 190 | 0 | bitwise in all |
+| I10 | 887 | 0 | 24 throws, all by design |
+| H1 | 308 | 0 | 1.6e-16 relative (287) |
+| H2 | 32 | 0 | smallest rise 1.2e-6 p·A (36) |
+| H3, H4 | 72, 104 | 0 | 0 |
+| H5 | 3 series | 0 | argmax 3.4, 20, 20 as derived |
+| H6 | 36 | 0 | 0.25 × bound (590), unchanged |
+
+I4 to I8 moved because their bounds loosened (§2 correction); I1's worst is the same
+case at the same ratio.
+
+**What follow-up 1 changed** (every non-bound `cases.csv` column and every `beams.csv`
+row against `data_bdbae28`): 7 cases, all near-parallel or sliver cells; the other 856
+that ran are identical. Beam totals move by at most 2.4e-8 p·A (823), node counts fall:
+580 (20 × 0.5, β = 1e-4) 5,458 → 103; 600 (6 × 8, β = 1e-4) 137 → 101; 784 (sliver)
+3,642 → 3,044; 819, 821, 823 (triangles apex 1°, 0.1°, 0.01°, two axes) 1,937 → 1,595,
+6,138 → 135, 19,478 → 18; 828 (vertex 1e-4 off an edge) 75 → 18. Their I1 and I2 ratios
+stay ≤ 0.14 × bound (600, unchanged). Of the 825 cases the test file dumps, 822 are
+bitwise unchanged; the 3 that change are the two-axis sliver (max profile difference
+6.3e-7 × peak).
+
+**Thin-cell sweep after follow-up 1** (`pfu/thin.jl`, log `pfu/thin_r1.log`; base
+fd7a091 in `pfu/thin_base.log`; two axes, all edges pinned, p = 4 kPa, L·β from 1e-6 to
+100 × ltol and the fixed β grid, in place and after the I4 motion). Bounds: "old" is the
+profile tolerance Σ 1e-4·peak·len·p + 1e-12·p·A (and `_ss_closure`'s for the moment);
+"new" adds p·W·Σ(segments ≤ ltol) (× the farthest beam end for the moment), W = √2·d
+(every strip is a chord ≤ the diagonal d, |sin θ₁| + |sin θ₂| ≤ √2):
+
+| cell | runs (fd7a091 → now) | max nodes per beam (fd7a091 → now) | total / old bound | moment / old bound |
+|---|---|---|---|---|
+| 20 × 0.5 in place, moved | 23, 23 → 23, 23 | 5,619, 5,620 → 103, 103 | 0.215, 0.220 | 0.148, 0.164 |
+| 20 × 0.1 in place, moved | 23, **19** → 23, 23 | 62,778, 42,131 → 69, 69 | 0.222, 0.223 | 0.152, 0.166 |
+| 20 × 0.05 in place, moved | 23, **16** → 23, 23 | 133,203, 37,891 → 49, 49 | 0.222, 0.222 | 0.153, 0.166 |
+| 100 × 1 in place, moved | 23, 23 → 23, 23 | 21,948, 21,994 → 90, 90 | 0.221, 0.223 | 0.122, 0.123 |
+| 100 × 0.3 in place, moved | 23, **19** → 23, 23 | 107,693, 81,666 → 53, 53 | 0.222, 0.222 | 0.122, 0.123 |
+| 6 × 8 in place, moved | 23, 23 → 23, 23 | 137, 138 → 137, 138 | 0.230, 0.199 | 0.204, 0.169 |
+
+Every case that threw on fd7a091 (15: 20 × 0.1 moved at 1.1 to 5·ltol, 20 × 0.05 moved at
+1 to 10·ltol, 100 × 0.3 moved at 1 to 3·ltol) runs. Every case is within even the old
+bound (worst 0.23); against the new bound the worst is 0.053 (total) and 0.045 (moment).
+The total errors are the same as on fd7a091 where both ran (the largest ratios, 0.22, are
+the same cases on both). H6 is unchanged (`pfu/sweep_rule1.log`: worst 0.098 × bound on
+6 × 8 moved, 0.012 on 20 × 0.5), and the 20 × 0.5 parallel family runs in all 36 cases.
+
 ## 7. Findings
 
 Triage (rule 15b): can it silently change an engineering result? None of the findings
@@ -415,12 +500,12 @@ below can: each either throws or is a bound in the runner. Each is tagged.
 
 | # | case | relation | observation | explanation | disposition |
 |---|---|---|---|---|---|
-| 1 | parallel 574–576; I4 of 577, 578; probes `sweep.jl`, `beyond.jl`, `noise.jl`, `jump.jl`, `stoprule.jl` | I10 (limit), I4 | Two axes, a long thin cell, an axis β off an edge: throw "did not reach 1e-4 of its peak in 40 bisections". | Below. | **FIXED in bdbae28** for L·β ≤ ltol (fix (a)); thin long cells after a motion above ltol still throw (below). Regression test: `test/loads/test_strip_split.jl`, "strip_split, two axes β off the edges of a long thin cell (A-47 3b-6)" (20 × 0.5, β 1e-10 to 1e-8, in place and moved). |
+| 1 | parallel 574–576; I4 of 577, 578; probes `sweep.jl`, `beyond.jl`, `noise.jl`, `jump.jl`, `stoprule.jl` | I10 (limit), I4 | Two axes, a long thin cell, an axis β off an edge: throw "did not reach 1e-4 of its peak in 40 bisections". | Below. | **FIXED in bdbae28** for L·β ≤ ltol (fix (a)); the thin long cells after a motion above ltol that still threw run since follow-up 1 (61d965a, §6.4). Regression tests: `test/loads/test_strip_split.jl`, "strip_split, two axes β off the edges of a long thin cell (A-47 3b-6)" (20 × 0.5, β 1e-10 to 1e-8, in place and moved); "profile segments no longer than ltol are accepted: thin cells after a motion" (20 × 0.1 and 20 × 0.05 moved, L·β = 1.1, 2, 5 ltol; errors on fd7a091 and with the rule removed). |
 | 2 | holes 644 (1e-4 apart), I4 | I4 | In place the holes pass; after the 37° rotation and translation the split throws "holes 1 and 2 cross or come within 1.78e-5 m". The gap is 1e-4 m, 5.6 × that tolerance. | Below: a defect in `_crossing_xs`, not the tolerance. | **FIXED in bdbae28** (2d3953a). Regression test: `test/loads/test_strip_split.jl`, "two aligned holes after a rigid motion: taken, no false crossing (A-47 3b-6)" (gaps 0.1, 0.01, 1e-4 m, 1,000 seeded motions each, none refused). |
 | 3 | — | I4 | The length tolerance ltol = 1e-6 × max(axis-aligned bounding-box diagonal, 1 m) is taken in the input frame, so it changes under rotation: 1.2806e-5 m for the 10 × 8 bay in place, 1.7827e-5 m after the 37° turn. A gap in (1.28e-5, 1.78e-5] passes in place and throws once turned. | By design (the rule as documented); it is a limit on I4's exactness near the tolerance, of at most √2. No grid point of either run fell in that window. Since bdbae28 the same ltol also sets parallel edges, band-line merges, crossings, cuts and zone touch, so the same √2 frame dependence applies to those. | **register line** |
-| 4 | weird 826 (triangle apex 0.001°, one axis x) | I4 | Beam totals change by 1.1e-11 N under the rigid motion: 1.32 × the bound 2 × 1e-12·p·A. Unchanged on bdbae28. | The runner's rounding term scales with the area, but the rounding of a needle scales with its coordinates: the motion changes the shoelace area by 1.0e-15 m² (1.2e-12 of A = 8.7e-4 m²; probe `needle.jl`). The code is not at fault; the bound is too tight for needles. | **register line** (runner bound) |
+| 4 | weird 826 (triangle apex 0.001°, one axis x) | I4 | Beam totals change by 1.1e-11 N under the rigid motion: 1.32 × the bound 2 × 1e-12·p·A. Unchanged on bdbae28. | The runner's rounding term scales with the area, but the rounding of a needle scales with its coordinates: the motion changes the shoelace area by 1.0e-15 m² (1.2e-12 of A = 8.7e-4 m²; probe `needle.jl`). The code is not at fault; the bound is too tight for needles. | **RESOLVED** (runner correction, §2; 698dc9a2): 826 at 7.9e-6 × bound. |
 | 5 | first run, 106 cells | I2 | I2 as first written fails in every cell with a cantilever on a `:continuous` root. | The relation's condition was wrong (3b-5 design); corrected in §2. | runner corrected; no code change |
-| 6 | parallel, slivers | O4 | ddd7064: ~5,600 nodes on the 20 × 0.5 cell at every β from 3e-9 to 1e-6, 19,478 on the 0.01° sliver triangle. bdbae28: 2 nodes on 20 × 0.5 up to β = 1e-6; 5,458 at β = 1e-4 and the slivers unchanged; thin cells just above ltol carry up to 133,203 (`sweep_c2.log`). | Finding 1's sampled peak: the tolerance is set 570× below the spike it misses. The length rule removes it only where L·β ≤ ltol. | **register line** (size and speed) |
+| 6 | parallel, slivers | O4 | ddd7064: ~5,600 nodes on the 20 × 0.5 cell at every β from 3e-9 to 1e-6, 19,478 on the 0.01° sliver triangle. bdbae28: 2 nodes on 20 × 0.5 up to β = 1e-6; 5,458 at β = 1e-4 and the slivers unchanged; thin cells just above ltol carry up to 133,203 (`sweep_c2.log`). | Finding 1's sampled peak: the tolerance is set 570× below the spike it misses. The length rule removes it only where L·β ≤ ltol. | **RESOLVED** by follow-up 1: nothing is refined below ltol; at most 103 nodes in the sweep, 18 on the 0.01° triangle (§6.4). The sampled peak is still not a bound (§5). |
 
 **Finding 1: near-parallel axis (root cause, as found on ddd7064).** Turn the axes of a
 long thin rectangle by a small β. In each corner a sliver of width L·sin β appears in
@@ -477,11 +562,11 @@ in place and after the I4 motion; H6 held in every run case, worst 0.098 × its 
   L·β = ltol the band lines merge and each beam carries 2 nodes. Just above ltol the node
   counts of ddd7064 remain (in place): 5,619 on 20 × 0.5, 62,778 on 20 × 0.1 and 133,203
   on 20 × 0.05 at 1.1·ltol, falling to 5,458, 17,501 and 17,916 at 100·ltol (finding 6).
-- **Still throws (40 bisections), as on ddd7064:** thin long cells after the motion, just
-  above ltol. 20 × 0.1 at L·β = 1.1 to 5·ltol; 20 × 0.05 at 1 to 10·ltol; 100 × 0.3 at 1
+- **Threw (40 bisections) on bdbae28, as on ddd7064; run since follow-up 1 (§6.4):** thin
+  long cells after the motion, just above ltol. 20 × 0.1 at L·β = 1.1 to 5·ltol; 20 × 0.05 at 1 to 10·ltol; 100 × 0.3 at 1
   to 3·ltol (L·β at ltol to rounding: the sweep's second "1·ltol" point is just above it).
-  Below ltol and above these ranges they run. Each fails loudly; it is
-  the cause in (b), which the length rule does not reach. **register line** (loud).
+  Below ltol and above these ranges they ran. The cause is (b): the staircase is below
+  ltol, and the profile no longer refines there (user, 8 Dec 2026).
 - What the snap moves is bounded by H6 [hand] on aligned rectangles: per beam ≤
   p·(Lx² + Ly²)·tan β with Lx·tan β ≤ ltol, e.g. 2 N of 5e4 N on 20 × 0.5. In this run the
   largest change was 5.6e-7 p·A (case 579, β = 1e-6, L·β = ltol).
