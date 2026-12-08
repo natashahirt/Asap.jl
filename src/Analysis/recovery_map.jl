@@ -443,7 +443,7 @@ function _dual_member_row(row::RecoveryRow, el::Element, g, u_e::AbstractVector{
                           loads, idx::_SeedIndex, sc)
     mul!(sc.Ku, g.K, u_e)
     sc.xs[1] = row.ξ * g.ep.L
-    mags = [_dual_magnitude(l, get(idx.loads, l, _ZERO_LOAD_SEED), idx) for l in loads]
-    F = _internal_forces_Ku!(sc.fo, el, sc.Ku, loads, sc.xs, sc.ws, g.Rm, g.ep, mags)
+    magof(l) = _dual_magnitude(l, get(idx.loads, l, _ZERO_LOAD_SEED), idx)
+    F = _internal_forces_Ku!(sc.fo, el, sc.Ku, loads, sc.xs, sc.ws, g.Rm, g.ep, magof)
     return _force_entry(F, row.quantity)
 end

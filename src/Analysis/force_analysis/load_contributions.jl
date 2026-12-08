@@ -34,8 +34,8 @@ end
 
 """
 Accumulate the internal forces caused by a TributaryLoad to the current element.
-`mag` is the load's profile and pressure in the form of [`_load_magnitude`](@ref) (the
-load's own by default; the demand tangent passes it in dual numbers).
+`magof(load)` is the load's profile and pressure in the form of [`_load_magnitude`](@ref)
+(the load's own by default; the demand tangent passes a function giving it in dual numbers).
 
 The load is piecewise linear in intensity. Each segment is integrated exactly:
 the simple-span field `Ra x - ∫ w (x - ξ) dξ`, minus the end moments of the
@@ -55,8 +55,9 @@ function accumulate_force!(load::TributaryLoad,
     Vz::AbstractVector,
     T::AbstractVector,
     ep::ElementProps,
-    mag = _load_magnitude(load))
+    magof = _load_magnitude)
 
+    mag = magof(load)
     L = ep.L
     d1, d2, d3 = load.direction
     ux, uy, uz = _rotate_to_local(ep.Rv, d1, d2, d3)
@@ -180,8 +181,8 @@ end
 # =============================================================================
 
 """
-Accumulate the internal forces caused by a LineLoad of global intensity `mag` (N/m; the
-load's `value` by default) to the current element.
+Accumulate the internal forces caused by a LineLoad of global intensity `magof(load)` (N/m;
+the load's `value` by default) to the current element.
 """
 function accumulate_force!(load::LineLoad,
     xvals::AbstractVector,
@@ -192,8 +193,9 @@ function accumulate_force!(load::LineLoad,
     Vz::AbstractVector,
     T::AbstractVector,
     ep::ElementProps,
-    mag = _load_magnitude(load))
+    magof = _load_magnitude)
 
+    mag = magof(load)
     L = ep.L
 
     v1 = mag[1]
@@ -216,8 +218,8 @@ end
 # =============================================================================
 
 """
-Accumulate the internal forces caused by a PointLoad of global force `mag` (N; the load's
-`value` by default) at its `position` to the current element.
+Accumulate the internal forces caused by a PointLoad of global force `magof(load)` (N; the
+load's `value` by default) at its `position` to the current element.
 """
 function accumulate_force!(load::PointLoad,
     xvals::AbstractVector,
@@ -228,8 +230,9 @@ function accumulate_force!(load::PointLoad,
     Vz::AbstractVector,
     T::AbstractVector,
     ep::ElementProps,
-    mag = _load_magnitude(load))
+    magof = _load_magnitude)
 
+    mag = magof(load)
     L = ep.L
     frac = load.position
 
@@ -255,7 +258,7 @@ end
 """
 Accumulate the internal forces caused by a GravityLoad (self-weight) to the current element.
 GravityLoad applies a distributed load equal to ρ * A * g in the global -Z direction, with
-A = `ep.A` and g = `mag` (the load's `factor` by default).
+A = `ep.A` and g = `magof(load)` (the load's `factor` by default).
 """
 function accumulate_force!(load::GravityLoad,
     xvals::AbstractVector,
@@ -266,14 +269,14 @@ function accumulate_force!(load::GravityLoad,
     Vz::AbstractVector,
     T::AbstractVector,
     ep::ElementProps,
-    mag = _load_magnitude(load))
+    magof = _load_magnitude)
 
     element = load.element
     L = ep.L
 
     ρ = element.section.ρ
     A = ep.A
-    g = mag
+    g = magof(load)
     w_mag = ρ * A * g
 
     wx, wy, wz = _rotate_to_local(ep.Rv, 0.0, 0.0, -w_mag)
