@@ -124,12 +124,191 @@ n; e(24) ≤ 5 %; |w(24) − w(16)| ≤ |w(16) − w(8)| (contraction); the kept
 
 ---
 
-## 2. Results
+## 2. Results (run 2026-12-08, after §1 was committed in 7477fb4)
 
-(filled after the runs)
+Reproduction: `test/elements/shell/mitc3plus_report_study.jl` (full grids, ~1 min,
+deterministic: two runs gave identical tables); `test_mitc3plus_benchmarks.jl` (in
+`runtests.jl`, ~25 s) asserts the convergence windows and the derived relations, with
+every miss kept as `@test_broken`. Builders: `mitc3plus_problems.jl`. Plates are
+assembled directly (sparse, each element's 18×18 global K), so d can be varied in a
+test-only kernel; that kernel equals production `local_K` to 0 (bitwise) at
+d = `MITC3PLUS_D`.
 
-## 3. Failed runs and misses (kept)
+### 2.1 Clamped plate (reference: Asap pattern (a), N = 256; w·D/(qL⁴))
+
+| t/L | pattern | e(4) | e(8) | e(16) | e(32) | e(64) | ρ(4) | ρ(8) | ρ(16) | ρ(32) | C₂ at 8…64 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1/100 | a | 3.76e-2 | 7.52e-3 | 1.59e-3 | 3.57e-4 | 8.32e-5 | 5.00 | 4.74 | 4.44 | 4.29 | 0.48–0.34 |
+| 1/1000 | a | 3.81e-2 | 7.74e-3 | 1.68e-3 | 3.83e-4 | 8.68e-5 | 4.92 | 4.61 | 4.39 | 4.41 | 0.50–0.36 |
+| 1/10,000 | a | 4.46e-2 | 8.16e-3 | 1.69e-3 | 3.71e-4 | 7.10e-5 | 5.46 | 4.82 | 4.56 | **5.23** | 0.52–0.29 |
+| 1/100 | b | 1.12e-1 | 2.79e-2 | 6.84e-3 | 1.69e-3 | 4.18e-4 | 4.01 | 4.08 | 4.05 | 4.04 | 1.78–1.71 |
+| 1/1000 | b | 1.12e-1 | 2.81e-2 | 6.91e-3 | 1.71e-3 | 4.20e-4 | 3.99 | 4.06 | 4.05 | 4.07 | 1.80–1.72 |
+| 1/10,000 | b | 1.19e-1 | 2.86e-2 | 6.93e-3 | 1.70e-3 | 4.08e-4 | 4.17 | 4.12 | 4.09 | 4.16 | 1.83–1.67 |
+
+References: w_ref = −0.0202552, −0.0202451, −0.0202447 (t/L = 1/100, 1/1000,
+1/10,000); pattern (b) at N = 256 differs by 2.1e-5, 2.2e-5, 6.7e-5 (W6 ≤ 1e-3 ✓).
+Compliance error e_c: ρ_c(8…32) = 4.28–4.87 (a), 4.02–4.11 (b) ✓.
+
+| window | measured | |
+|---|---|---|
+| W1 ρ(8), ρ(16), ρ(32) ∈ [3, 5] | 4.04–4.82, except (a) 1/10,000 ρ(32) = 5.23 | **miss M1** |
+| W1 ρ(4) ∈ [2, 6] | 3.99–5.46 | ✓ |
+| W2 max/min C₂ ≤ 2.0 (N = 16, 32, 64) | (a) 1.07, 1.07, 1.22; (b) 1.01, 1.01, 1.03 | ✓ |
+| W3 C₂ ≤ 2 (N ≥ 8) | max 1.83 (b, N = 8) | ✓ |
+| W4 thin references agree to 1e-3 | 1.8e-5 | ✓ |
+| W5 c ordered in t, every N, both patterns (*derived*) | holds | ✓ |
+| W6 (a) vs (b) reference | ≤ 6.7e-5 | ✓ |
+
+[2014]'s near-uniformity claim (Eq. (21), PDF p. 7) is borne out in deflection: order 2,
+and C within 1.22× across a 100× thickness range. Pattern (b) has a 4–5× larger
+constant than (a) (the paper's Fig. 8 also distinguishes the two patterns; no number is
+read from it).
+
+### 2.2 Skew plate (reference: Asap N = 256)
+
+| t/L | e(8) | e(16) | e(32) | e(64) | e(128) | ρ(16) | ρ(32) | ρ(64) | C₁ (32, 64, 128) |
+|---|---|---|---|---|---|---|---|---|---|
+| 1/100 | 1.07e-1 | 4.07e-2 | 1.78e-2 | 8.32e-3 | 3.40e-3 | 2.28 | 2.14 | 2.45 | 0.57, 0.53, 0.44 |
+| 1/1000 | 1.02e-1 | 3.62e-2 | 1.39e-2 | 5.38e-3 | 1.72e-3 | 2.61 | 2.58 | **3.12** | 0.44, 0.34, 0.22 |
+| 1/10,000 | 1.16e-1 | 3.74e-2 | 1.38e-2 | 5.21e-3 | 1.62e-3 | 2.71 | 2.65 | **3.23** | 0.44, 0.33, 0.21 |
+
+w_ref·D/(qL⁴) = −0.0411675, −0.0409089, −0.0408995. S1: 7 of 9 ratios in [1.6, 3.0];
+the two at N = 64 miss (**M2**). S2 max/min C₁: 1.29, 1.60 ✓, **2.11** at N = 128 (M2).
+S3 (*derived*) ✓. The order is about 1, as expected before the run, not 2 (§3, M2).
+
+### 2.3 Sweeps
+
+| sweep | measured | window |
+|---|---|---|
+| d: twist eigenvalue λ(d)/λ(10⁻⁴) | 2.767e6, 9.960e5, 9.960e3 vs (10⁴d)² = 2.778e6, 1e6, 1e4: −0.40 % at every d (twist/λmax: 1.24e-2, 4.48e-3, 4.48e-5, 4.5e-9) | ✓ (≤ 5 %) |
+| d: plate (a), N = 16, t/L = 1/1000, w(d)/w(10⁻⁴) − 1 | d = 1/6: −0.416; 1/10: −0.208; 1/100: **−2.73e-3** | **miss M3** (≤ 1e-3) |
+| t/L 1/10 … 1/10,000, e(16) | 1.20e-3, 1.59e-3, 1.68e-3, 1.69e-3; c ordered | ✓ (no locking) |
+| distortion (Fig. 14 grading), ρ(16), ρ(32) | 4.07–4.74 | ✓ |
+| distortion, e_graded/e_uniform (N ≥ 16) | 3.90–4.56, and **5.01** at N = 64, 1/10,000 | **miss M4** (≤ 5) |
+| distortion, max/min C₂ (N = 32, 64) | 1.17, 1.07 | ✓ (≤ 3) |
+| κ: c(5/6) ≥ c(1) (*derived*) | holds at all four t | ✓ |
+| κ: (c(5/6) − c(1))/c(1) | 1.14e-2 (1/10), 1.43e-4 (1/100) ≤ 5(t/L)²; **1.63e-6** (1/1000), **5.88e-6** (1/10,000) > 1e-6 | ✓ / **miss M5** |
+| drilling: Cook u_tip at 0.1, 1, 10 | 21.561, 21.294, 19.188 (non-increasing *derived* ✓); spread 11.1 % | ✓ (≤ 20 %) |
+| drilling: plate w with u, v, θz free / fixed − 1 | 5.9e-12 at all three scales | ✓ (*derived*, ≤ 1e-9) |
+
+### 2.4 Weird configurations
+
+| case | measured | window |
+|---|---|---|
+| needle (0,0), (1,0), (1,a): # |λ| ≤ 1e-12λmax; λ₇/λmax | a = 1: 6, 3.3e-9; 0.1: 6, 5.0e-11; 0.01: **7**, 2.4e-14; 1e-3: 8; 1e-4: 11 | **miss M6** at a = 0.01 |
+| near-collinear (0,0), (1,0), (0.5,a) | a = 1: 6, 4.6e-9; 0.1: 6, 6.7e-11; 0.01: **7**, 5.7e-14; 1e-3: 8; 1e-4: 11 | **miss M6** |
+| sliver in a plate, w/w(ε = 0.1) − 1 | ε = 1e-2: −2.18e-5; 1e-3: −2.69e-5; 1e-4: −2.75e-5 (contracting; Cholesky succeeds) | ✓ |
+| single-node-attached triangle (model) | `process!` throws: "shell element 33 (id :shell; nodes 25, 26, 27) hangs from node 25 only …" | ✓ |
+| folded plate, axial, sliding root | max |u/(Pℓ/EA) − 1| = 5.4e-12, 4.2e-11 (30°); 9.8e-12, 1.2e-11 (90°) | ✓ (*derived*, ≤ 1e-10) |
+| folded plate, bending δ/δ_beam | 30°: 0.822 (4 across), 0.948 (8); 90°: 0.821, 0.948 | ✓ ([0.75, 1.02], refines upward) |
+| warped mesh Δw/w | δ = 1e-3: −4.4e-5; 1e-2: −4.3e-3; 1e-1 (δh/t = 0.6): −0.258 (shallow-shell stiffening) | ✓ |
+| warped, |Δw(1e-3)|/|Δw(1e-2)| | 0.0101 (quadratic) | ✓ (*derived*, ≤ 0.02) |
+| laminate [0/45/−30] vs reversed | w equal to 5.2e-14, u, v opposite to 6.9e-14 | ✓ (*derived*) |
+| laminate in-plane / w | unsymmetric 7.6e-3; symmetric [0/90/90/0] 1.7e-19 | ✓ |
+| laminate ρ(8), ρ(16) vs N = 64 | **2.18**, 2.85 | **miss M7** ([3, 5]) |
+
+### 2.5 Scordelis–Lo (reference −0.3024, see §1.6)
+
+| n | 4 | 8 | 12 | 16 | 24 |
+|---|---|---|---|---|---|
+| w | −0.22003 | −0.26331 | −0.28134 | −0.28905 | −0.29520 |
+| % of −0.3024 | 72.76 | 87.07 | 93.03 | 95.58 | 97.62 |
+
+Before (HEAD of `a44/mitc3plus`): the same Asap values, checked against the FinEtools DSG3
+percentages 66.55, 85.55, 92.51, 95.40, 97.65 ("within 20 points"). After: those are
+dropped; windows of §1.6 all pass (e(24) = 2.38 % ≤ 5 %; |w24 − w16| = 6.2e-3 ≤
+|w16 − w8| = 2.57e-2; e monotone; percent increasing).
+
+## 3. Failed runs and misses (kept; no window edited)
+
+Diagnostics D1–D3 (end of the study script) were added **after** the misses, to explain
+them; they change no window.
+
+- **M1** clamped (a), t/L = 1/10,000, ρ(32) = 5.23 > 5. First suspicion, reference
+  error, is ruled out: a Richardson value from N = 128, 256 gives ρ(32) = 5.40 (D1).
+  C₂ falls from 0.43 (N = 16) to 0.29 (N = 64) at 1/10,000 but only to 0.34–0.36 at
+  the thicker plates: the thinnest series converges slightly faster than h² in this
+  range, i.e. it is not yet asymptotic (h/t = 156 at N = 64). Not a defect; the window
+  was tighter than the pre-asymptotic behaviour.
+- **M2** skew plate: ρ(64) = 3.12, 3.23 > 3.0 and C₁ spread 2.11 at N = 128. **My
+  window ignored the reference's own error**: at order 1 the N = 256 reference carries
+  e ≈ e(128)/2, and e_meas(N) = C(1/N − 1/256) gives ρ(16, 32, 64) = 2.14, 2.33, 3.00
+  even for an exact order-1 sequence. A self-review fallacy (§4), not an element
+  finding. The observed order from N = 64, 128, 256 is p = 1.08 (1/1000), 1.15
+  (1/10,000) and 0.53 (1/100) (D2): the thin plates show the expected order 1; at
+  t/L = 1/100 the soft-support boundary layer (width ~t = 0.01, h = 0.016 at N = 128)
+  is still being resolved.
+- **M3** d sweep: the plate moves 2.7e-3 between d = 1/100 and 1/10,000, against my
+  ≤ 1e-3. My argument counted only d²; the ĉ shear energy relative to bending scales
+  as d²(h/t)². D3 measures w(d)/w(10⁻⁶) − 1 ≈ −0.007·d²(h/t)² (−2.73e-5, −2.73e-3,
+  −0.208 at d²(h/t)² = 3.9e-3, 0.39, 39). **Finding:** at production d = 1/10,000 the
+  ĉ term adds a stiffening of about 0.007·(h/(10⁴t))²: 2.7e-5 at h/t = 625 (N = 16,
+  t/L = 1/10,000), below 1e-6 for h/t < 120, i.e. negligible for slabs and walls
+  (h/t ≲ 50), reaching 1 % only near h/t ≈ 12,000. This is why [2014] takes d small.
+- **M4** distortion e_graded/e_uniform = 5.01 at N = 64, t/L = 1/10,000 (window 5): the
+  denominator is the M1 series, which converges unusually fast there. Marginal.
+- **M5** κ effect at thin plates: 1.63e-6 (1/1000) and 5.88e-6 (1/10,000) > 1e-6. The
+  1/1000 value is ordinary Mindlin shear compliance (≈ 1.6 (t/L)², consistent with
+  1.43 (t/L)² at 1/100: my absolute 1e-6 was simply too tight; the relative bound
+  5(t/L)² used for the thicker plates would hold). The 1/10,000 value does not fall
+  like (t/L)²: it is the M3 ĉ residue (at d = 10⁻⁶ it drops to −1.1e-7, round-off
+  level; D3), so a 5.9e-6 κ sensitivity at h/t = 625 is spurious shear energy, same
+  size as M3.
+- **M6** needle and near-collinear triangles: a 7th eigenvalue under 1e-12·λmax already
+  at aspect 1:100 (λ₇/λmax = 2.4e-14, 5.7e-14), 8 and 11 at 1:1000, 1:10,000. The 7th
+  is the O(d²) twist sinking under the fixed threshold as λmax grows ∝ 1/a (A-43(a)
+  territory); beyond 1:1000 more modes drop below 1e-12·λmax (conditioning, not
+  mechanisms: in a mesh the sliver case solves and converges, §2.4). **Finding:** the
+  note's "exactly 6 zero eigenvalues" test (§9.1) holds only for triangles of aspect
+  better than about 1:10; a single-element zero-mode count is not a usable check on
+  needles.
+- **M7** laminate ρ(8) = 2.18 < 3 (ρ(16) = 2.85). Thick (t/L = 0.1), strongly
+  orthotropic (E1/G23 = 60) clamped plate: shear deformation and boundary layers at the
+  clamped edges; reference error would push ρ up, not down, so this is genuine
+  pre-asymptotic convergence on a mesh with only 16 cells per quarter side. The
+  composite element is ENGINEERING JUDGMENT (Q7) and has no paper benchmark.
+
+No run crashed. The full study ran twice (second run added D1–D3); tables identical.
 
 ## 4. Self-review
 
+- **Selection of good cases.** All configurations planned in §1 were run and are
+  reported, including the seven misses; none was dropped or re-run with other
+  parameters. Pattern (b), the worse mesh, is reported beside (a).
+- **Post-hoc windows.** None edited; misses are `@test_broken` in the test with the
+  measured value. D1–D3 were added after the misses and are labelled as diagnostics.
+- **Errors in my own windows (stated, not hidden).** M2 (reference error at order 1
+  ignored), M3 (the (h/t)² factor missed), M5 (absolute bound for thin plates). These
+  are window mistakes; M1, M4, M7 are pre-asymptotic behaviour; M6 is a real limit of
+  the single-element zero-mode test.
+- **Self-referencing.** Every plate reference is an Asap fine mesh (no independent
+  value in the corpus): the studies show convergence and its rate, **not** that the
+  limit is the right plate solution. The thin clamped limit −0.02024·qL⁴/D and the
+  skew limit −0.04090·qL⁴/D are not checked against any published value here.
+- **Deviation from §1.5.** The sliver case was solved with the direct assembler, not
+  through `Model`, so "solves without throwing" means the Cholesky factorisation
+  succeeded; the model-level attachment check was not exercised on it (the sliver
+  shares all its edges, so it would pass that check).
+- **Proxy measures.** The compliance error e_c is not [2014]'s s-norm (§1.2); deflection
+  and compliance both agree with order 2 (clamped), order ~1 (skew).
+- **Faceting (N7).** Scordelis–Lo passes its convergence windows, but the converged
+  value of the faceted element against the curved shell solution is not separated
+  from the 0.3024 / 0.3086 reference spread.
+
 ## 5. Proven vs only tested
+
+| claim | status |
+|---|---|
+| Normalised compliance non-increasing as t (and as κ) decreases, any fixed mesh | **proven** (minimum-energy argument, §1.2 W5) and tested |
+| Flat isotropic plate: bending independent of drilling scale and of in-plane restraint | **proven** (decoupling) and tested to 6e-12 |
+| Uniform axial stress across a fold is reproduced exactly | **proven** (CST constant-strain state, consistent loads) and tested to 4e-11 |
+| Warped mesh: first-order change of w vanishes | **proven** (off-diagonal coupling, unloaded membrane) and tested (ratio 0.0101) |
+| Laminate z → −z: w unchanged, u, v reversed; symmetric laminate uncoupled | **proven** (B → −B; B = 0) and tested to 1e-13 |
+| Test-only d kernel equals production at d = MITC3PLUS_D | tested (bitwise, two triangles) |
+| Order 2, thickness-uniform deflection convergence on the clamped plate | **only tested** (t/L ≥ 1/10,000, N ≤ 64, Asap reference) |
+| Order ≈ 1 on the skew plate (corner singularity) | exponent derived (Kirchhoff limit); rate **only tested** |
+| No shear locking down to t/L = 1/10,000 | **only tested**; with the d²(h/t)² residue of M3 measured (2.7e-5 at h/t = 625) |
+| Twist eigenvalue ∝ d² | **only tested** (−0.40 % from d² at all d) |
+| Robustness to [2014] Fig. 14 grading | **only tested** (constant ≤ 5× uniform) |
+| Folded-plate bending, laminate convergence, Scordelis–Lo | **only tested**, against beam theory / Asap / a reference without a primary source |
+| Converged values equal the true plate solutions | **neither**: no independent reference in the corpus |
