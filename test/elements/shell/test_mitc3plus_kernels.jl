@@ -100,7 +100,16 @@ const _SLAB = (t = 0.1, E = 3e10, ν = 0.2, κ = 5 / 6)
             @test all(iszero, K[k, :])
             @test all(iszero, K[:, k])
         end
-        @test K == K'
+    end
+
+    # Critic F1 (piece 1): the kernels fill the upper triangle only, so the condensation
+    # must read only the upper triangle; reading the lower one skipped it silently.
+    @testset "condensation reads the upper triangle only" begin
+        K = _mitc3p_K20_iso(_EC_GENERAL, _SLAB.t, _SLAB.E, _SLAB.ν, _SLAB.κ, Asap.MITC3PLUS_D)
+        Kc_full = Asap._condense_bubble!(zeros(18, 18), K)
+        Kc_upper = Asap._condense_bubble!(zeros(18, 18), triu(K))
+        @test Kc_upper == Kc_full
+        @test Kc_full != K[1:18, 1:18]   # the condensation does something
     end
 
     # -------------------------------------------------------------------------
@@ -125,7 +134,10 @@ const _SLAB = (t = 0.1, E = 3e10, ν = 0.2, κ = 5 / 6)
             Kp = Tp' * _mitc3p_K20_iso(_EC_FIG4A, 1e-4, 1.7472e7, 0.3, 1.0, d) * Tp
             λ = eigvals(Symmetric(Kp[_NOZ17, _NOZ17]))
             @test maximum(abs, λ[1:6]) <= 1e-12 * λ[end]
-            @test round.(λ[7:17]; sigdigits = 5) == printed
+            # Within half a unit of the printed fifth digit (+0.1 % for Float64 eigenvalue
+            # error near a rounding boundary, critic of piece 1).
+            unit = exp10.(floor.(log10.(printed)) .- 4)
+            @test all(abs.(λ[7:17] .- printed) .<= 0.5 .* unit .* (1 + 1e-3))
         end
         # The paper's d is the production constant.
         @test Asap.MITC3PLUS_D == 1 / 10_000

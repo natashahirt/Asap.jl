@@ -714,15 +714,16 @@ Static condensation of the bubble DOFs 19:20 of the symmetric 20×20 `K` into th
 `Kc = K_cc − K_cb K_bb⁻¹ K_bc` ([2014] PDF p. 2: "static condensation can be carried
 out on the element level for the rotations α₄ and β₄"; note §3.3). The bubble carries
 no load (note §3.3), so the condensed load term is zero. K_bb⁻¹ is the explicit 2×2
-inverse, so any number type passes.
+inverse, so any number type passes. Reads only the upper triangle of `K`, as the kernels
+fill it.
 """
 function _condense_bubble!(Kc::AbstractMatrix, K::AbstractMatrix)
     p, q, r = K[19, 19], K[19, 20], K[20, 20]
     Δ = p * r - q * q
     @inbounds for j in 1:18
         # (K_bb⁻¹ K_bc)[:, j]
-        w1 = (r * K[19, j] - q * K[20, j]) / Δ
-        w2 = (p * K[20, j] - q * K[19, j]) / Δ
+        w1 = (r * K[j, 19] - q * K[j, 20]) / Δ
+        w2 = (p * K[j, 20] - q * K[j, 19]) / Δ
         for i in 1:j
             Kc[i, j] = K[i, j] - K[i, 19] * w1 - K[i, 20] * w2
         end
