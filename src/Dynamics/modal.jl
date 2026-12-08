@@ -275,6 +275,7 @@ function modal_analysis(model::FrameModel; n_modes::Int = 6,
     if !model.processed
         error("Model must be processed before modal analysis. Call process!(model) first.")
     end
+    _check_springs_assembled(model)
     return _modal_analysis_impl(model.S, model.nDOFs, model.freeDOFs, model, n_modes, mass_type)
 end
 
@@ -291,6 +292,7 @@ function modal_analysis(model::Model; n_modes::Int = 6,
     if !model.processed
         error("Model must be processed before modal analysis. Call process!(model) first.")
     end
+    _check_springs_assembled(model)
     return _modal_analysis_impl(model.S, model.nDOFs, model.freeDOFs, model, n_modes, mass_type)
 end
 

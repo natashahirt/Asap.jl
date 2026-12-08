@@ -11,8 +11,6 @@ Useful for modeling:
 Based on FinEtools grounded spring formulations.
 =#
 
-using LinearAlgebra: diagm
-
 """
     Spring(node, k, id=:spring)
 
@@ -20,6 +18,9 @@ Create a grounded spring element attached to a node.
 
 Grounded springs connect a node to "ground" with specified stiffness values,
 adding diagonal terms to the global stiffness matrix at that node's DOFs.
+`stiffness` is the one record of the spring's stiffness: `S`, the recovery map and the
+equilibrium check all read it, so an edit takes effect at the next `update!` or
+`process!` (a `StiffnessFactor` built before the edit refuses to solve until then).
 
 # Arguments
 - `node::Node`: Node to attach spring to
@@ -57,7 +58,6 @@ mutable struct Spring <: AbstractElement
     stiffness::Vector{Float64}          # [kx, ky, kz, krx, kry, krz] in SI units
     elementID::Int64                    # Element index
     globalID::Vector{Int64}             # Element global DOFs (6 for frame node)
-    K::Matrix{Float64}                  # 6×6 diagonal stiffness matrix
     id::Symbol                          # Identifier
 
     # The one constructor for a stiffness vector: 3 (translational) or 6 values in SI.
@@ -71,7 +71,7 @@ mutable struct Spring <: AbstractElement
         else
             error("Stiffness vector must be length 3 or 6, got $(length(k))")
         end
-        new(node, stiff, 0, Vector{Int64}(undef, 6), diagm(stiff), id)
+        new(node, stiff, 0, Vector{Int64}(undef, 6), id)
     end
 end
 

@@ -9,7 +9,7 @@
 #
 # with an exact record of the state it was factored from. A write of S or of the DOF
 # set bumps `model._stiffness_generation` (`_set_S!`, `_assemble_S!`,
-# `_assemble_springs!`, `_populate_DOFs_flat!`); a factor is used only at the
+# `_assemble_model_springs!`, `_populate_DOFs_flat!`); a factor is used only at the
 # generation it was factored at, after the record matches, and is refactored only
 # after a generation change. Nothing refactors on a record mismatch: that throws.
 
@@ -63,6 +63,7 @@ function _factor_stiffness(model::AbstractModel; links::AbstractVector = _NO_LIN
     ls = isempty(links) ? _NO_LINKS : RigidLink[l for l in links]
     hd = isempty(hold) ? _NO_DOFS : copy(hold)
     _check_geometry(model)
+    _check_springs_assembled(model)
     K, G, dofs = _solve_stiffness(model, ls, geometric_stiffness, exclude_shells, hd)
     log_analysis!(model, :factor; n_free = length(dofs))
     fact, kind = _factor_ladder(K, model, dofs, geometric_stiffness !== nothing)
@@ -121,6 +122,7 @@ function _refactor!(f::StiffnessFactor, model::AbstractModel,
         "refactor!: the model is not processed; call process!(model) first."))
     reuse && f.generation == model._stiffness_generation && _check_factor_state(f, model)
     _check_geometry(model)
+    _check_springs_assembled(model)
     K, G, dofs = _solve_stiffness(model, f.links, geometric_stiffness, f.exclude_shells, f.hold)
     old = f.factor
     # A deepcopy (generation -1) shares its factor object with the original: never
@@ -655,42 +657,28 @@ function _link_state!(buf::Vector{_LinkState}, links::Vector{RigidLink})
     return buf
 end
 
-"""`diag(spring.K)` of every spring of the model, concatenated, written into `buf` when it
-has that length (a fresh vector otherwise). `S` assembles `spring.K`, not
-`spring.stiffness` (Register A-41(g)), so a spring whose `stiffness` no longer equals
-`diag(spring.K)` (edited in place) throws, naming it."""
+"""`spring.stiffness` of every spring of the model, concatenated, written into `buf` when
+it has that length (a fresh vector otherwise)."""
 function _spring_record!(buf::Vector{Float64}, model::Union{FrameModel, Model})
     springs = model.springs
     n = 0
-    for (i, s) in enumerate(springs)
-        msg = _spring_stiffness_mismatch(s, i)
-        msg === nothing || throw(ArgumentError(msg))
-        n += size(s.K, 1)
+    for s in springs
+        n += length(s.stiffness)
     end
     length(buf) == n || (buf = Vector{Float64}(undef, n))
     k = 0
-    for s in springs, j in 1:size(s.K, 1)
-        buf[k += 1] = s.K[j, j]
+    for s in springs, x in s.stiffness
+        buf[k += 1] = x
     end
     return buf
 end
 _spring_record!(::Vector{Float64}, ::Union{ShellModel, TrussModel}) = _NO_SPRING_K
 
-function _spring_stiffness_mismatch(s::Spring, i::Int)
-    for j in eachindex(s.stiffness)
-        s.stiffness[j] == s.K[j, j] || return "StiffnessFactor: spring $i (id :$(s.id)) " *
-            "has stiffness[$j] = $(s.stiffness[j]) but its assembled K[$j, $j] = " *
-            "$(s.K[j, j]): `stiffness` was edited in place, which S does not see. Build a " *
-            "new Spring and update!(model) instead."
-    end
-    return nothing
-end
-
 """
     _check_factor_state(f, model)
 
 The use-time record check at an unchanged generation (docs/solve_plan.md §2.3): the
-free DOFs, every node position, every spring's `diag(K)` (and `stiffness == diag(K)`),
+free DOFs, every node position, every spring's `stiffness`,
 every frame element's `section` and `eccentricity` (`===`; user decision 5 Dec 2026),
 and every link's master, slave and release equal the record exactly (link nodes are
 model nodes, `_check_link_nodes`, so their positions are among the node positions).
@@ -751,27 +739,41 @@ function _frame_record_mismatch(secs::Vector{Section}, eccs::Vector{NTuple{4, Fl
 end
 _frame_record_mismatch(::StiffnessFactor, ::Union{ShellModel, TrussModel}) = nothing
 
-const _SPRINGS_CHANGED = "StiffnessFactor: the model's springs (their number or sizes) " *
-    "differ from those factored: update!(model) after changing springs."
+_spring_record_mismatch(f::StiffnessFactor, model::Union{FrameModel, Model}) =
+    _spring_record_mismatch(f.spring_k, model, "factoring")
+_spring_record_mismatch(::StiffnessFactor, ::Union{ShellModel, TrussModel}) = nothing
 
-function _spring_record_mismatch(f::StiffnessFactor, model::Union{FrameModel, Model})
-    rec = f.spring_k
-    changed = _SPRINGS_CHANGED
+"""The first spring whose `stiffness` differs from the record `rec` (a `_spring_record!`
+vector, written at `since`), as a message naming the spring and the DOF, or `nothing`.
+Allocates only the message."""
+function _spring_record_mismatch(rec::Vector{Float64}, model::Union{FrameModel, Model},
+                                 since::String)
     k = 0
     for (i, s) in enumerate(model.springs)
-        n = size(s.K, 1)
-        k + n <= length(rec) || return changed
+        n = length(s.stiffness)
+        k + n <= length(rec) || return _springs_changed(since)
         for j in 1:n
-            s.K[j, j] == rec[k + j] || return "StiffnessFactor: spring $i (id :$(s.id)) " *
-                "K[$j, $j] changed since factoring."
+            s.stiffness[j] == rec[k + j] || return "StiffnessFactor: spring $i (id :$(s.id)) " *
+                "stiffness[$j] (DOF $j of its node) changed since $since without " *
+                "update!(model) or process!(model), so S does not hold it."
         end
         k += n
-        msg = _spring_stiffness_mismatch(s, i)
-        msg === nothing || return msg
     end
-    return k == length(rec) ? nothing : changed
+    return k == length(rec) ? nothing : _springs_changed(since)
 end
-_spring_record_mismatch(::StiffnessFactor, ::Union{ShellModel, TrussModel}) = nothing
+
+_springs_changed(since::String) = "StiffnessFactor: the model's springs (their number " *
+    "or sizes) differ from those at $since: update!(model) after changing springs."
+
+"""Every stored spring's `stiffness` equals what S was last assembled with
+(`model._spring_k`); throws `ArgumentError` naming the spring and the DOF otherwise.
+Run before anything is factored from S (Register A-41(g))."""
+function _check_springs_assembled(model::Union{FrameModel, Model})
+    msg = _spring_record_mismatch(model._spring_k, model, "S was assembled")
+    msg === nothing || throw(ArgumentError(msg))
+    return nothing
+end
+_check_springs_assembled(::Union{ShellModel, TrussModel}) = nothing
 
 """
     _check_geometry(model)

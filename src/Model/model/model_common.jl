@@ -42,7 +42,7 @@ Fields:
   `:ldlt` or `:lu`; only `:cholesky` without a geometric stiffness, A-10).
 - `model`: the model it was factored from (compared with `===`; a strong reference).
 - `positions`: every node position at factoring, an exact copy.
-- `spring_k`: `diag(spring.K)` of every spring of the model, concatenated (`FrameModel`,
+- `spring_k`: `spring.stiffness` of every spring of the model, concatenated (`FrameModel`,
   `Model`; empty otherwise).
 - `sections`, `eccentricities`: every frame element's `section` and `eccentricity` at
   factoring, in `_frame_elements(model)` order (`FrameModel`, `Model`; empty otherwise),

@@ -56,7 +56,7 @@ mutable struct StiffnessFactor
     kind::Symbol                  # :cholesky, :ldlt or :lu: the ladder rung that succeeded
     model::AbstractModel          # compared with ===; a strong reference on purpose (the factor keeps its model alive); not on a hot path, so the abstract type costs nothing
     positions::Vector{NTuple{3, Float64}}   # exact copy of every node position (the geometry record, §2.3)
-    spring_k::Vector{Vector{Float64}}       # exact copy of diag(spring.K) per spring: S and :spring_force read spring.K, not spring.stiffness (§2.3)
+    spring_k::Vector{Vector{Float64}}       # exact copy of spring.stiffness per spring, the one record S, :spring_force and equilibrium read (§2.3)
     sections::Vector{Section}               # every frame element's section at factoring, compared with === (§2.3; user decision 5 Dec 2026)
     eccentricities::Vector{NTuple{4, Float64}}  # every frame element's eccentricity at factoring, compared with === (same)
     generation::Int               # model._stiffness_generation it was factored from
@@ -168,8 +168,8 @@ quantities, out-of-range targets, `ξ` outside [0, 1] and unsupported element ty
   slave are the same objects with the same release tuple as in `link_state` (`RigidLink`
   is mutable, `rigidlink.jl:65-71`); link nodes must be model nodes
   (`_check_link_nodes`, A-8 1a), so the node-position check covers G's positions;
-  every node position equals `f.positions` exactly and every spring's `diag(spring.K)` equals
-  `f.spring_k` and `spring.stiffness == diag(spring.K)`, and every frame element's
+  every node position equals `f.positions` exactly and every spring's `stiffness` equals
+  `f.spring_k`, and every frame element's
   `section` and `eccentricity` is `===` the one recorded in `f.sections` and
   `f.eccentricities` (both isbits, so `===` compares the values bit for bit)
   (O(nNodes + nSprings + nFrameElements), allocation-free). The section and
@@ -180,10 +180,10 @@ quantities, out-of-range targets, `ξ` outside [0, 1] and unsupported element ty
   naming the element. `update!`/`process!` reassemble S and bump the generation, and
   the next refactor refreshes the record. A fresh `factor_stiffness` has no record to
   compare with: it factors S as assembled.
-  `Spring.K` is `diagm(stiff)`, built once in the constructor (`spring.jl:73`); S
-  assembles it (`stiffness_assembly.jl:187-195`) and `:spring_force` reads it, so
-  editing `spring.stiffness` in place is a silent no-op today (registered by the critic,
-  A-41(g)); the second check turns it into an error. The writer runs the same checks. A
+  `spring.stiffness` is the spring's one stiffness record (A-41(g): the cached
+  `Spring.K` is deleted); S, `:spring_force` and the equilibrium check read it, so an
+  in-place edit is assembled by the next `update!`/`process!` and, like a section,
+  refused by a factor recorded before it. The writer runs the same checks. A
   mismatch at an unchanged generation throws everywhere, the writer included: nothing
   refactors on a record mismatch, only after a generation change (below).
   `demands!` sees no model; it checks `m.generation == f.generation`, `m.dofs == f.dofs`

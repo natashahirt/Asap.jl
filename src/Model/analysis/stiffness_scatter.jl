@@ -19,16 +19,26 @@ values back into it.  Reuses the CSC sparsity pattern from the initial
 
 Uses the cached [`_ScatterMap`](@ref) from `create_S!` when it still matches
 `model.S`; otherwise falls back to indexed `S[i, j] +=` writes. Both paths add
-the element contributions in the same order.
+the element contributions in the same order. A `FrameModel` or `Model` then adds its
+stored springs (`_assemble_model_springs!`), as `create_S!` does.
 """
 # The element vectors are stored in abstractly typed fields
 # (`Vector{<:FrameElement}`, `Vector{<:ShellElement}`). A barrier on the
 # runtime vector type lets the scatter loop see a concrete `K`.
-_update_S_values!(model::Union{FrameModel, ShellModel, TrussModel}) =
+_update_S_values!(model::Union{ShellModel, TrussModel}) =
     _assemble_S!(model, model.elements)
 
-_update_S_values!(model::Model) =
+function _update_S_values!(model::FrameModel)
+    _assemble_S!(model, model.elements)
+    _assemble_model_springs!(model)
+    return model.S
+end
+
+function _update_S_values!(model::Model)
     _assemble_S!(model, model.frame_elements, model.shell_elements)
+    _assemble_model_springs!(model)
+    return model.S
+end
 
 function _assemble_S!(model::AbstractModel, elements::Vector{E}) where {E}
     S = model.S

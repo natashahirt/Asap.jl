@@ -235,7 +235,6 @@ export load_matrix, full_displacements
 export drift_participation, DriftParticipation, BatchedDriftParticipation
 export linear_response
 export assemble_stiffness
-export assemble_stiffness!
 export populate_globalID!
 export add_springs!
 # Sensitivities by implicit differentiation (need `using ForwardDiff`)

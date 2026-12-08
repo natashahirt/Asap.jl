@@ -151,6 +151,7 @@ _dM_element(el::AbstractElement, ::_SeedIndex, ::MassMatrixType) = throw(Argumen
 function _modal_state(model, r::ModalResult, modes, who::String)
     _require_tangent_backend()
     model.processed || throw(ArgumentError("$who: process! the model and run modal_analysis first."))
+    _check_springs_assembled(model)                   # Kf below is read from S
     size(r.mode_shapes) == (model.nDOFs, r.n_modes) || throw(DimensionMismatch(
         "$who: the result's mode shapes are $(size(r.mode_shapes)); the model has " *
         "$(model.nDOFs) DOFs and the result $(r.n_modes) modes."))

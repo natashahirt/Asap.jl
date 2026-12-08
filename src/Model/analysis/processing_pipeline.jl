@@ -19,7 +19,6 @@ function process!(model::FrameModel)
     populate_DOF_indices!(model)
     populate_loads!(model)
     create_S!(model)
-    _assemble_model_springs!(model)
 
     model._factor = nothing
     model._elemental_loads = nothing
@@ -63,7 +62,6 @@ function process!(model::Model)
     populate_DOF_indices!(model)
     populate_loads!(model)
     create_S!(model)
-    _assemble_model_springs!(model)
 
     model._factor = nothing
     model._elemental_loads = nothing

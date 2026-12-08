@@ -47,6 +47,7 @@ mutable struct Model <: AbstractModel
     _scatter::Union{Nothing, _ScatterMap}  # Cached nzval positions for in-place S updates
     _stiffness_generation::Int  # Bumped by every write of S or of the DOF set (StiffnessFactor validity)
     springs::Vector{Spring}      # Model-owned grounded springs, reassembled after every process!
+    _spring_k::Vector{Float64}    # Every spring's `stiffness` when S was last assembled (`_spring_record!`); a check only, assembly reads `stiffness`
     _load_record::Vector{UInt64}  # Every load's inputs at the last assembly (`_record_loads!`)
     _load_generation::Int         # Bumped at each load assembly
     _u_generation::Int            # The load generation `u` was solved with
@@ -92,6 +93,7 @@ mutable struct Model <: AbstractModel
             nothing,
             0,
             Spring[],
+            Float64[],
             UInt64[],
             0,
             -1,

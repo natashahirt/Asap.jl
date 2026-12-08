@@ -50,9 +50,6 @@ using LinearAlgebra
         # Dimensionless (assumes SI)
         s5 = Spring(n, 1e6)
         @test s5.stiffness[1:3] ≈ [1e6, 1e6, 1e6]
-        
-        # Stiffness matrix is diagonal
-        @test s1.K ≈ diagm(s1.stiffness)
     end
     
     @testset "Spring Accessors" begin
@@ -86,7 +83,95 @@ using LinearAlgebra
         assert_equilibrium(model)
         @test model.u[n2.globalID[1]] ≈ 5.0e-7
     end
-    
+
+    # Bar along x, n2 free in x only, spring kx at n2, F = 1000 N at n2:
+    # EA/L = 1e-2 m² · 100e9 Pa / 1 m = 1e9 N/m in parallel with kx, u = F / (1e9 + kx).
+    # Processed with the spring added; solved when `solved`.
+    function a41g_bar(T, kx; solved = true)
+        n1 = Node([0.0, 0.0, 0.0], :fixed)
+        n2 = Node([1.0, 0.0, 0.0], :xfree)
+        sec = Section(1.0e-2, 100e9, 40e9, 1.0e-4, 1.0e-4, 1.0e-5)
+        m = T([n1, n2], [Element(n1, n2, sec)], [NodeForce(n2, [1000.0, 0.0, 0.0])])
+        process!(m)
+        sp = Spring(n2, [kx, 0.0, 0.0])
+        add_springs!(m, sp)
+        solved && solve!(m)
+        return m, sp, n2.globalID[1]
+    end
+
+    @testset "$(nameof(T)): a stiffness edited in place reaches S on every rebuild (A-41(g))" for T in (FrameModel, Model)
+        bar(kx) = a41g_bar(T, kx)
+        for rebuild in (m -> update!(m), m -> update!(m; values_only = true),
+                        m -> update!(m; geometry = true), m -> process!(m))
+            m, sp, x = bar(1.0e9)
+            @test m.u[x] ≈ 1000.0 / 2.0e9 rtol = 1e-12
+            sp.stiffness[1] = 3.0e9
+            rebuild(m)
+            solve!(m)
+            assert_equilibrium(m)
+            @test m.u[x] ≈ 1000.0 / 4.0e9 rtol = 1e-12
+            @test m.u == bar(3.0e9)[1].u
+        end
+    end
+
+    @testset "$(nameof(T)): an edit S does not hold is refused, before any factor (A-41(g) path 1)" for T in (FrameModel, Model)
+        m, sp, x = a41g_bar(T, 1.0e9; solved = false)
+        sp.stiffness[1] = 3.0e9                           # S still holds 1e9
+        @test_throws ArgumentError solve!(m)
+        @test_throws ArgumentError factor_stiffness(m)
+        sp.stiffness[1] = 1.0e9                           # back to what S holds: accepted
+        solve!(m)
+        @test m.u[x] ≈ 1000.0 / 2.0e9 rtol = 1e-12
+        sp.stiffness[1] = 3.0e9
+        update!(m)
+        solve!(m)
+        assert_equilibrium(m)
+        @test m.u[x] ≈ 1000.0 / 4.0e9 rtol = 1e-12
+    end
+
+    @testset "$(nameof(T)): modal_analysis and solve_buckling! refuse an edit S does not hold (A-41(g))" for T in (FrameModel, Model)
+        # Cantilever column, 3 m, axial load -1e5 N, spring kx at the top.
+        function column(kx)
+            n1 = Node([0.0, 0.0, 0.0], :fixed)
+            n2 = Node([0.0, 0.0, 3.0], :free)
+            sec = Section(1.0e-2, 200e9, 77e9, 1.0e-4, 5.0e-5, 2.0e-5, 7850.0)
+            m = T([n1, n2], [Element(n1, n2, sec)], [NodeForce(n2, [0.0, 0.0, -1.0e5])])
+            process!(m)
+            sp = Spring(n2, [kx, 0.0, 0.0])
+            add_springs!(m, sp)
+            return m, sp
+        end
+        m, sp = column(1.0e6)
+        sp.stiffness[1] = 5.0e6                           # S still holds 1e6
+        @test_throws ArgumentError modal_analysis(m; n_modes = 3)
+        @test_throws ArgumentError solve_buckling!(m; n = 3)
+        update!(m)
+        ref, _ = column(5.0e6)
+        @test modal_analysis(m; n_modes = 3).frequencies == modal_analysis(ref; n_modes = 3).frequencies
+        @test solve_buckling!(m; n = 3).load_factors == solve_buckling!(ref; n = 3).load_factors
+    end
+
+    @testset "$(nameof(T)): a spring stored twice is refused, never assembled twice" for T in (FrameModel, Model)
+        m, sp, x = a41g_bar(T, 1.0e9)
+        push!(m.springs, sp)                              # bypasses add_springs!'s check
+        @test_throws ArgumentError update!(m)
+        @test_throws ArgumentError process!(m)
+        pop!(m.springs)
+        update!(m)
+        solve!(m)
+        @test m.u[x] ≈ 1000.0 / 2.0e9 rtol = 1e-12
+    end
+
+    @testset "$(nameof(T)): add_springs! rebuilds every stored spring (A-41(g) path 2)" for T in (FrameModel, Model)
+        m, sp, x = a41g_bar(T, 1.0e9)
+        sp.stiffness[1] = 3.0e9                           # edited, then a new spring added
+        add_springs!(m, Spring(m.nodes[2], [0.0, 5.0e8, 0.0]))   # y is restrained: no effect on u
+        solve!(m)
+        assert_equilibrium(m)
+        @test m.u[x] ≈ 1000.0 / 4.0e9 rtol = 1e-12
+        @test m.u == a41g_bar(T, 3.0e9)[1].u
+    end
+
     @testset "Cantilever on Spring Support - Analytical" begin
         #=
         Test case: Cantilever beam with far end on a spring support.

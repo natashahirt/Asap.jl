@@ -116,6 +116,7 @@ function pdelta_tangent(model::Model, u::Vector{Float64}, seeds::AbstractVector{
     length(u) == model.nDOFs || throw(DimensionMismatch(
         "$who: u has length $(length(u)); the model has $(model.nDOFs) DOFs."))
     _check_load_record(model)
+    _check_springs_assembled(model)                   # the Jacobian reads S
     J, res, F = _pdelta_jacobian(model, u)
     ρ = norm(res) / norm(F)
     ρ <= _PDELTA_RESIDUAL_RTOL || throw(ArgumentError(

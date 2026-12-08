@@ -179,7 +179,7 @@ function rec_model!(d, m; elements = true)
     if hasproperty(m, :springs) && !isempty(m.springs)
         spd = sub!(d, "springs")
         for (i, s) in enumerate(m.springs)
-            spd[string(i)] = Dict{String, Any}("K" => _f(s.K), "stiffness" => _f(s.stiffness))
+            spd[string(i)] = Dict{String, Any}("stiffness" => _f(s.stiffness))
         end
     end
     return d

@@ -53,7 +53,6 @@ function update!(model::FrameModel; values_only::Bool = false, loads_only::Bool 
         process_elements!(model)
         populate_loads!(model)
         _update_S_values!(model)
-        _assemble_model_springs!(model)
     elseif values_only
         # K-only pass: skip lcs!, R!, length! — geometry unchanged
         for element in model.elements
@@ -61,13 +60,11 @@ function update!(model::FrameModel; values_only::Bool = false, loads_only::Bool 
         end
         populate_loads!(model)
         _update_S_values!(model)
-        _assemble_model_springs!(model)
     else
         # Full element reprocess + S rebuild
         process_elements!(model)
         populate_loads!(model)
         create_S!(model)
-        _assemble_model_springs!(model)
         model._factor = nothing
     end
 
@@ -88,7 +85,6 @@ function update!(model::Model; values_only::Bool = false, loads_only::Bool = fal
         process_elements!(model)
         populate_loads!(model)
         _update_S_values!(model)
-        _assemble_model_springs!(model)
     elseif values_only
         # K-only pass: skip geometry — reuse existing LCS, R, length, area
         for element in model.frame_elements
@@ -98,13 +94,11 @@ function update!(model::Model; values_only::Bool = false, loads_only::Bool = fal
         _recompute_shell_K!(model.shell_elements)
         populate_loads!(model)
         _update_S_values!(model)
-        _assemble_model_springs!(model)
     else
         # Full element reprocess + S rebuild
         process_elements!(model)
         populate_loads!(model)
         create_S!(model)
-        _assemble_model_springs!(model)
         model._factor = nothing
     end
 

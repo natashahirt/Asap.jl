@@ -1,7 +1,8 @@
 """
     create_S!(model::FrameModel)
 
-Assemble the global stiffness matrix S for a frame model.
+Assemble the global stiffness matrix S for a frame model: the elements, then the
+stored springs (`_assemble_model_springs!`).
 """
 function create_S!(model::FrameModel)
     nnz_tot = 144 * length(model.elements)  # 12×12 per frame element (exact)
@@ -22,6 +23,8 @@ function create_S!(model::FrameModel)
     end
 
     _set_S!(model, I, J, V)
+    _assemble_model_springs!(model)   # S is never written without its springs
+    return model.S
 end
 
 """
@@ -121,6 +124,8 @@ function create_S!(model::Model)
     end
 
     _set_S!(model, I, J, V)
+    _assemble_model_springs!(model)   # S is never written without its springs
+    return model.S
 end
 
 """
@@ -177,23 +182,5 @@ function assemble_stiffness(elements::Vector, n_dof::Int)
     end
     
     return sparse(I, J, V, n_dof, n_dof)
-end
-
-"""
-    assemble_stiffness!(S, elements)
-
-Add element stiffness contributions to existing sparse matrix S.
-"""
-function assemble_stiffness!(S::SparseMatrixCSC, elements::Vector)
-    for elem in elements
-        idx = elem.globalID
-        n = length(idx)
-        
-        for i = 1:n, j = 1:n
-            S[idx[i], idx[j]] += elem.K[i, j]
-        end
-    end
-    
-    return S
 end
 
