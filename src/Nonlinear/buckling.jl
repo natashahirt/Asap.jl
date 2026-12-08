@@ -72,9 +72,10 @@ function _solve_buckling_eigen(K_ff::Matrix{Float64}, Kg_ff::Matrix{Float64},
     eigvecs_raw = eigresult.vectors
     
     # Convert: λ_buckling = 1/eigenvalue (for positive eigenvalues). The cutoff is
-    # relative to the largest |μ|, so it does not depend on the size of the reference
-    # load (an absolute cutoff dropped every mode of a small reference load).
-    μ_cut = 1e-10 * maximum(x -> abs(real(x)), eigvals_raw; init = 0.0)
+    # relative to the largest positive μ, so it does not depend on the size of the
+    # reference load (an absolute cutoff dropped every mode of a small reference load),
+    # and a large negative μ (a slender member in tension) cannot hide a compression mode.
+    μ_cut = 1e-10 * maximum(real, eigvals_raw; init = 0.0)
     valid_eigvals = Float64[]
     valid_vecs = Vector{Float64}[]
     for i in eachindex(eigvals_raw)

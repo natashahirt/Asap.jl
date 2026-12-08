@@ -169,6 +169,24 @@ using LinearAlgebra: norm
         @test critical_load_factor(col(-1e-2)) * 1e-2 ≈ Pcr rtol = 1e-8
         @test_throws ArgumentError critical_load_factor(col(NaN))
         @test_throws ArgumentError is_stable(col(NaN))
+        # The cutoff scales with the largest POSITIVE μ (critic F1): a tension tie with a
+        # tiny I gives a huge negative μ, which must not hide the column's mode.
+        # Column alone at P = 1.2e9 N: λ ≈ 0.46 (unstable); adding a separate hanging tie
+        # (I = 1e-14 m⁴, in tension under the same load) must not change that.
+        function col_tie(P)
+            n1 = Node([0.0, 0, 0], :fixed); n2 = Node([0.0, 0, 3.0], :free)
+            n3 = Node([5.0, 0, 3.0], :fixed); n4 = Node([5.0, 0, 0.0], :free)
+            colsec = Section(0.1, 200e9, 77e9, 1e-2, 1e-2, 1e-2, 7850.0)
+            tie = Section(1e-4, 200e9, 77e9, 1e-14, 1e-14, 2e-14, 7850.0)
+            return Model([n1, n2, n3, n4], Asap.FrameElement[Element(n1, n2, colsec), Element(n3, n4, tie)],
+                         Asap.AbstractLoad[NodeForce(n2, [0.0, 0, -P]), NodeForce(n4, [0.0, 0, -P])])
+        end
+        λcol = critical_load_factor(col(-1.2e9))
+        @test λcol < 1
+        @test critical_load_factor(col_tie(1.2e9)) ≈ λcol rtol = 1e-8
+        @test !is_stable(col_tie(1.2e9))
+        # Tension only: no compressive mode, λ = Inf.
+        @test (@test_logs (:warn, r"No valid buckling modes") critical_load_factor(col(1e3))) == Inf
     end
 
     @testset "Result Summary" begin
