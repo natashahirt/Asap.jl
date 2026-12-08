@@ -29,7 +29,7 @@ using Test
 using Asap
 using LinearAlgebra
 
-const _EK_SEC = Section(0.01, 200e9, 77e9, 1e-4, 6e-5, 1e-5)   # SI: m², Pa, Pa, m⁴, m⁴, m⁴
+const _EK_SEC = Section(0.01, 200e9, 77e9, 1e-4, 6e-5, 1e-5, 7850.0)   # SI: m², Pa, Pa, m⁴, m⁴, m⁴
 const _EK_L = 4.0            # m, column height
 const _EK_NE = 3             # elements along the column
 const _EK_ECC = (0.0, 0.0, 0.3, -0.2)   # m: transverse offsets (local y, local z)

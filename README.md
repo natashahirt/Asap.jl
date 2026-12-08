@@ -67,7 +67,8 @@ concrete_col = Section(
     12.5u"GPa",      # G
     6.75e-4u"m^4",   # Ix
     6.75e-4u"m^4",   # Iy
-    1.0e-3u"m^4"     # J
+    1.0e-3u"m^4",    # J
+    2400u"kg/m^3"    # ρ (required)
 )
 
 steel_beam = Section(
@@ -76,7 +77,8 @@ steel_beam = Section(
     77u"GPa",        # G
     6.5e-5u"m^4",    # Ix
     1.4e-5u"m^4",    # Iy
-    2.0e-7u"m^4"     # J
+    2.0e-7u"m^4",    # J
+    7850u"kg/m^3"    # ρ (required)
 )
 
 # Shell material
@@ -322,7 +324,7 @@ solve!(model)
 Defines cross-section properties for beams and columns.
 
 ```julia
-section = Section(A, E, G, Ix, Iy, J)
+section = Section(A, E, G, Ix, Iy, J, ρ)   # ρ (density) is required
 
 # Example: W310×33 steel beam
 w310 = Section(
@@ -331,7 +333,8 @@ w310 = Section(
     77u"GPa",        # G: Shear modulus
     6.5e-5u"m^4",    # Ix: Strong axis moment of inertia
     1.4e-5u"m^4",    # Iy: Weak axis moment of inertia
-    2.0e-7u"m^4"     # J: Torsional constant
+    2.0e-7u"m^4",    # J: Torsional constant
+    7850u"kg/m^3"    # ρ: Density (required)
 )
 ```
 
@@ -340,8 +343,8 @@ w310 = Section(
 Simplified section for axial-only members.
 
 ```julia
-section = TrussSection(A, E)
-section = TrussSection(0.01u"m^2", 200u"GPa")
+section = TrussSection(A, E, ρ)
+section = TrussSection(0.01u"m^2", 200u"GPa", 7850u"kg/m^3")
 ```
 
 ### `ShellMaterial` (Shell Elements)

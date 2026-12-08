@@ -17,8 +17,8 @@ using Unitful
 #   - a varying TributaryLoad on flexible columns against the same beam cut
 #     into 64 elements, each with a uniform LineLoad at the local mean.
 
-const _TR_SEC = Section(0.01u"m^2", 200e9u"Pa", 77e9u"Pa", 1e-4u"m^4", 2e-4u"m^4", 1e-4u"m^4")
-const _TR_COL = Section(0.02u"m^2", 200e9u"Pa", 77e9u"Pa", 5e-5u"m^4", 5e-5u"m^4", 5e-5u"m^4")
+const _TR_SEC = Section(0.01u"m^2", 200e9u"Pa", 77e9u"Pa", 1e-4u"m^4", 2e-4u"m^4", 1e-4u"m^4", 7850.0u"kg/m^3")
+const _TR_COL = Section(0.02u"m^2", 200e9u"Pa", 77e9u"Pa", 5e-5u"m^4", 5e-5u"m^4", 5e-5u"m^4", 7850.0u"kg/m^3")
 const _TR_W = 1000.0
 const _TR_L = 10.0
 const _TR_RELEASES = (:fixedfixed, :freefixed, :fixedfree, :freefree, :joist)

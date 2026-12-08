@@ -38,7 +38,7 @@ const _FR_IX = 1e-5      # m⁴ (governs z-bending, see closed-form check below)
 function _frame_tip_uz(L, E)
     n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
     n2 = Node([L * u"m", 0.0u"m", 0.0u"m"], :free)
-    sec = Section(0.01u"m^2", E * u"Pa", 80e9u"Pa", _FR_IX * u"m^4", 2e-5u"m^4", 1e-5u"m^4")
+    sec = Section(0.01u"m^2", E * u"Pa", 80e9u"Pa", _FR_IX * u"m^4", 2e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
     el = Element(n1, n2, sec)
     loads = [NodeForce(n2, [0.0u"N", 0.0u"N", -_FR_P * u"N"])]
     model = Model([n1, n2], [el], loads)

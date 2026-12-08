@@ -154,7 +154,7 @@ end
             n1 = Node([0.0, 0.0, 0.0]u"m", [false, false, false, false, true, true])
             n2 = Node([L / 2, 0.0, 0.0]u"m", :free)
             n3 = Node([L, 0.0, 0.0]u"m", [true, false, false, true, true, true])
-            sec = Section(0.01u"m^2", E * u"Pa", 80e9u"Pa", 8e-5u"m^4", Iy * u"m^4", 1e-5u"m^4")
+            sec = Section(0.01u"m^2", E * u"Pa", 80e9u"Pa", 8e-5u"m^4", Iy * u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
             e1 = Element(n1, n2, sec); e2 = Element(n2, n3, sec)
             m = Model([n1, n2, n3], [e1, e2], load(e1, e2))
             solve!(m)

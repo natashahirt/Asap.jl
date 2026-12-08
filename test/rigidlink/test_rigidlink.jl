@@ -33,7 +33,7 @@ using SparseArrays: spzeros
     A   = 0.01u"m^2"
     Iv  = 1e-4u"m^4"          # Ix = Iy = I  → same EI about either bending axis
     J   = 1e-5u"m^4"
-    sec = Section(A, E, Gm, Iv, Iv, J)
+    sec = Section(A, E, Gm, Iv, Iv, J, 7850.0u"kg/m^3")
 
     E_val  = 200e9            # Pa
     I_val  = 1e-4             # m^4

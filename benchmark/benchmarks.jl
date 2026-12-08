@@ -70,7 +70,7 @@ end
 
 """One processed, inclined element per release type (inclined so `R` is a full rotation)."""
 function release_elements()
-    sec = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-4u"m^4", 5e-5u"m^4", 2e-5u"m^4")
+    sec = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-4u"m^4", 5e-5u"m^4", 2e-5u"m^4", 7850.0u"kg/m^3")
     out = Pair{Symbol, Element}[]
     for rel in (:fixedfixed, :fixedfree, :freefixed, :freefree, :joist)
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
@@ -149,7 +149,7 @@ let
     SUITE["floor"]["condense_floor"] = @benchmarkable condense_floor($shells, $retained)
 
     # ---- strip_split, one axis (A-47 3b-1): a 6 × 8 m bay and a concave 10-gon ------
-    bsec = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-4u"m^4", 5e-5u"m^4", 2e-5u"m^4")
+    bsec = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-4u"m^4", 5e-5u"m^4", 2e-5u"m^4", 7850.0u"kg/m^3")
     function cell(xy)
         ns = [Node([x * u"m", y * u"m", 3.0u"m"], :free) for (x, y) in xy]
         return [Element(ns[i], ns[mod1(i + 1, length(ns))], bsec) for i in eachindex(ns)]

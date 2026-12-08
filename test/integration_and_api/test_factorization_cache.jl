@@ -11,7 +11,7 @@ using Unitful
     n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :xfree)
     section = Section(
         1.0e-2u"m^2", 100.0u"GPa", 40.0u"GPa",
-        1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4",
+        1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4", 7850.0u"kg/m^3",
     )
     element = Element(n1, n2, section)
     model = FrameModel(
@@ -52,7 +52,7 @@ end
     n2 = Node([3.0u"m", 0.0u"m", 0.0u"m"], :free)
     n3 = Node([6.0u"m", 0.0u"m", 0.0u"m"], :free)
     s = Section(1.0e-2u"m^2", 200.0u"GPa", 77.0u"GPa",
-                1.0e-4u"m^4", 1.0e-5u"m^4", 1.0e-6u"m^4")
+                1.0e-4u"m^4", 1.0e-5u"m^4", 1.0e-6u"m^4", 7850.0u"kg/m^3")
     e1 = Element(n1, n2, s)
     e2 = Element(n2, n3, s)
     model = FrameModel([n1, n2, n3], [e1, e2],
@@ -61,7 +61,7 @@ end
     assert_equilibrium(model)
     @test isempty(stale_frame_elements(model))
 
-    e2.section = Section(s.A, s.E, s.G, 30 * s.Ix, s.Iy, s.J)
+    e2.section = Section(s.A, s.E, s.G, 30 * s.Ix, s.Iy, s.J, s.ρ)
     K_before = copy(e2.K)
     @test stale_frame_elements(model) == [2]
     @test e2.K == K_before
@@ -78,7 +78,7 @@ end
         n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)
         section = Section(
             1.0e-2u"m^2", E, 40.0u"GPa",
-            1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4",
+            1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4", 7850.0u"kg/m^3",
         )
         element = Element(n1, n2, section)
         model = FrameModel([n1, n2], [element],
@@ -123,7 +123,7 @@ end
     n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)
     section = Section(
         1.0e-2u"m^2", 100.0u"GPa", 40.0u"GPa",
-        1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4",
+        1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4", 7850.0u"kg/m^3",
     )
     element = Element(n1, n2, section)
     model = FrameModel([n1, n2], [element],

@@ -62,7 +62,7 @@ const _EK_PROPS = (200e9, 80e9, 0.012, 8e-5, 3e-5, 2e-6, 0.006, 0.004)
 
 function _ek_frame_element(xs, xe, props; release = :fixedfixed, ecc = nothing, Ψ = pi / 2)
     E, G, A, Ix, Iy, J, Ay, Az = props
-    sec = Section(A * u"m^2", E * u"Pa", G * u"Pa", Ix * u"m^4", Iy * u"m^4", J * u"m^4";
+    sec = Section(A * u"m^2", E * u"Pa", G * u"Pa", Ix * u"m^4", Iy * u"m^4", J * u"m^4", 7850.0u"kg/m^3";
                   Ay = Ay * u"m^2", Az = Az * u"m^2")
     n1 = Node(collect(xs) .* u"m", :free)
     n2 = Node(collect(xe) .* u"m", :free)

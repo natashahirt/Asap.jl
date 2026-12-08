@@ -142,7 +142,7 @@ function _ls_trib(pr)
     N(x, y, z, f = :free) = Node([x * u"m", y * u"m", z * u"m"], f)
     c = [N(0.0, 0.0, 3.0), N(4.0, 0.0, 3.0), N(4.0, 3.0, 3.0), N(0.0, 3.0, 3.0)]
     b = [N(x, y, 0.0, :fixed) for (x, y) in ((0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0))]
-    sec = Section(0.012u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4")
+    sec = Section(0.012u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4", 7850.0u"kg/m^3")
     cols = [Element(b[i], c[i], sec) for i in 1:4]
     beams = [Element(c[i], c[mod1(i + 1, 4)], sec) for i in 1:4]
     mid = N(2.0, 1.5, 3.0)
@@ -164,7 +164,7 @@ function _ls_moment(p)
     S, H, q = p
     b1, b2, b3 = Node([0.0, 0.0, 0.0], :fixed), Node([S, 0.5, 0.0], :fixed), Node([S, 3.0, 0.0], :fixed)
     t1, t2, t3 = Node([0.0, 0.0, H], :free), Node([S, 0.5, H + 0.3], :free), Node([S, 3.0, H], :free)
-    sec = Section(0.012, 200e9, 80e9, 8e-5, 3e-5, 2e-6)
+    sec = Section(0.012, 200e9, 80e9, 8e-5, 3e-5, 2e-6, 7850.0)
     cols = [Element(b1, t1, sec), Element(b2, t2, sec), Element(b3, t3, sec)]
     beam1 = Element(t1, t2, sec); beam1.Ψ = 0.3
     beam2 = Element(t2, t3, sec; release = :fixedfree)
@@ -297,7 +297,7 @@ end
     @testset "a load listed twice counts twice" begin
         # Linear in w with the load assembled twice: u = 2 w c, so du/dw = u/w.
         n1 = Node([0.0, 0.0, 0.0]u"m", :fixed); n2 = Node([3.0, 0.0, 0.0]u"m", :free)
-        el = Element(n1, n2, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-5u"m^4", 2e-5u"m^4", 1e-5u"m^4"))
+        el = Element(n1, n2, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-5u"m^4", 2e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3"))
         ll = LineLoad(el, [0.0, 0.0, -1e3]u"N/m"); nf = NodeForce(n2, [500.0, 0.0, 0.0]u"N")
         m = Model([n1, n2], [el], Asap.AbstractLoad[ll, ll, nf, nf])
         solve!(m)

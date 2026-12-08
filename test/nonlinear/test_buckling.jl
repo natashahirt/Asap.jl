@@ -31,7 +31,7 @@ using LinearAlgebra: norm
         I = b^4 / 12 * u"m^4"
         J = 0.141 * b^4 * u"m^4"  # Approx torsional constant for square
         
-        section = Section(A, E, G, I, I, J)
+        section = Section(A, E, G, I, I, J, 7850.0u"kg/m^3")
         
         # Create cantilever column with 10 elements
         n_elem = 10
@@ -84,7 +84,7 @@ using LinearAlgebra: norm
         Iy = h * b^3 / 12 * u"m^4"  # Weak axis (will buckle about this)
         J = 0.02 * (h + b) * (h * b)^3 / (h^2 + b^2) * u"m^4"  # Approx
         
-        section = Section(A, E, G, Ix, Iy, J)
+        section = Section(A, E, G, Ix, Iy, J, 7850.0u"kg/m^3")
         
         # Create fixed-pinned column
         n_elem = 8
@@ -136,7 +136,7 @@ using LinearAlgebra: norm
         # Simple cantilever under light load (stable)
         L = 3.0u"m"
         section = Section(0.01u"m^2", 200e9u"Pa", 77e9u"Pa", 
-                         1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4")
+                         1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4", 7850.0u"kg/m^3")
         
         nodes = [
             Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed),
@@ -154,11 +154,46 @@ using LinearAlgebra: norm
         @test critical_load_factor(model) > 1.0
     end
     
+    @testset "failures propagate; the mode cutoff is relative (audit analysis S-3)" begin
+        # Cantilever column, I = 1e-2 m⁴: P_cr ≈ 5.5e8 N. Before: a −0.01 N reference load
+        # gave μ = 1/λ ≈ 2e-11 < 1e-10 (absolute cutoff), no mode, λ = Inf, "stable";
+        # a NaN load was caught, warned, and also read as λ = Inf, stable.
+        function col(P)
+            n1 = Node([0.0, 0, 0], :fixed); n2 = Node([0.0, 0, 3.0], :free)
+            sec = Section(0.1, 200e9, 77e9, 1e-2, 1e-2, 1e-2, 7850.0)
+            return Model([n1, n2], Asap.FrameElement[Element(n1, n2, sec)],
+                         Asap.AbstractLoad[NodeForce(n2, [0.0, 0, P])])
+        end
+        Pcr = critical_load_factor(col(-1e3)) * 1e3
+        @test isfinite(Pcr)
+        @test critical_load_factor(col(-1e-2)) * 1e-2 ≈ Pcr rtol = 1e-8
+        @test_throws ArgumentError critical_load_factor(col(NaN))
+        @test_throws ArgumentError is_stable(col(NaN))
+        # The cutoff scales with the largest POSITIVE μ (critic F1): a tension tie with a
+        # tiny I gives a huge negative μ, which must not hide the column's mode.
+        # Column alone at P = 1.2e9 N: λ ≈ 0.46 (unstable); adding a separate hanging tie
+        # (I = 1e-14 m⁴, in tension under the same load) must not change that.
+        function col_tie(P)
+            n1 = Node([0.0, 0, 0], :fixed); n2 = Node([0.0, 0, 3.0], :free)
+            n3 = Node([5.0, 0, 3.0], :fixed); n4 = Node([5.0, 0, 0.0], :free)
+            colsec = Section(0.1, 200e9, 77e9, 1e-2, 1e-2, 1e-2, 7850.0)
+            tie = Section(1e-4, 200e9, 77e9, 1e-14, 1e-14, 2e-14, 7850.0)
+            return Model([n1, n2, n3, n4], Asap.FrameElement[Element(n1, n2, colsec), Element(n3, n4, tie)],
+                         Asap.AbstractLoad[NodeForce(n2, [0.0, 0, -P]), NodeForce(n4, [0.0, 0, -P])])
+        end
+        λcol = critical_load_factor(col(-1.2e9))
+        @test λcol < 1
+        @test critical_load_factor(col_tie(1.2e9)) ≈ λcol rtol = 1e-8
+        @test !is_stable(col_tie(1.2e9))
+        # Tension only: no compressive mode, λ = Inf.
+        @test (@test_logs (:warn, r"No valid buckling modes") critical_load_factor(col(1e3))) == Inf
+    end
+
     @testset "Result Summary" begin
         # Just test that summary functions work without error
         L = 3.0u"m"
         section = Section(0.01u"m^2", 200e9u"Pa", 77e9u"Pa", 
-                         1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4")
+                         1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4", 7850.0u"kg/m^3")
         
         nodes = [
             Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed),
@@ -194,8 +229,8 @@ using LinearAlgebra: norm
             top = TrussNode([0.0, 0.0, L], [true, false, true])
             anchor = TrussNode([Lh, 0.0, L], :fixed)
             m = TrussModel([base, top, anchor],
-                           [TrussElement(base, top, TrussSection(Av, E)),
-                            TrussElement(top, anchor, TrussSection(Ah, E))],
+                           [TrussElement(base, top, TrussSection(Av, E, 7850.0)),
+                            TrussElement(top, anchor, TrussSection(Ah, E, 7850.0))],
                            [NodeForce(top, [0.0, 0.0, -P])])
             b = solve_buckling!(m; n = 2)
             @test b.n_modes >= 1
@@ -206,8 +241,8 @@ using LinearAlgebra: norm
             a = TrussNode([0.0, 0.0, 0.0], :fixed)
             c = TrussNode([1.0, 2.0, 2.0], :free)                 # m; L = 3, n = (1, 2, 2)/3
             d = TrussNode([3.0, 0.0, 0.0], :fixed); e = TrussNode([0.0, 3.0, 0.0], :fixed)
-            els = [TrussElement(a, c, TrussSection(0.01, 200e9)), TrussElement(d, c, TrussSection(0.01, 200e9)),
-                   TrussElement(e, c, TrussSection(0.01, 200e9))]
+            els = [TrussElement(a, c, TrussSection(0.01, 200e9, 7850.0)), TrussElement(d, c, TrussSection(0.01, 200e9, 7850.0)),
+                   TrussElement(e, c, TrussSection(0.01, 200e9, 7850.0))]
             m = TrussModel([a, c, d, e], els, [NodeForce(c, [1.0e3, -2.0e3, -3.0e4])])
             solve!(m)
             el = els[1]

@@ -73,7 +73,7 @@ const _NX_J = 1.0e-4
 const _NX_RTOL = 1e-9
 
 _nx_section(; E = _NX_E, Ix = _NX_IX, Iy = _NX_IY) =
-    Section(_NX_A * u"m^2", E * u"Pa", _NX_G * u"Pa", Ix * u"m^4", Iy * u"m^4", _NX_J * u"m^4")
+    Section(_NX_A * u"m^2", E * u"Pa", _NX_G * u"Pa", Ix * u"m^4", Iy * u"m^4", _NX_J * u"m^4", 7850.0u"kg/m^3")
 
 """Column along Z, `n` elements, length L, in plane :x or :y. `bc` ∈ (:pp, :free,
 :pinned, :fixed) is the top condition; the base is clamped except for :pp (pinned).
@@ -274,8 +274,8 @@ end
         # the vertical translation, which passed the old 1e-12 guard and gave
         # amplification = 0.54 (noise over noise). Must be NaN.
         E = 200e9u"Pa"; G = 77e9u"Pa"
-        col = Section(1.0u"m^2", E, G, 3e-4u"m^4", 1e-4u"m^4", 5e-6u"m^4")
-        bm = Section(0.02u"m^2", E, G, 5e-4u"m^4", 2e-4u"m^4", 8e-6u"m^4")
+        col = Section(1.0u"m^2", E, G, 3e-4u"m^4", 1e-4u"m^4", 5e-6u"m^4", 7850.0u"kg/m^3")
+        bm = Section(0.02u"m^2", E, G, 5e-4u"m^4", 2e-4u"m^4", 8e-6u"m^4", 7850.0u"kg/m^3")
         ns, nb, nsub, P = 30, 2, 10, 200e3
         nodes = Node[]; els = Element[]; loads = NodeForce[]
         top = Dict{NTuple{3, Int}, Node}()

@@ -7,7 +7,7 @@ using ForwardDiff
 using Random
 using Unitful
 
-const _SS_SEC = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-4u"m^4", 5e-5u"m^4", 2e-5u"m^4")
+const _SS_SEC = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-4u"m^4", 5e-5u"m^4", 2e-5u"m^4", 7850.0u"kg/m^3")
 
 """Nodes at the outline vertices (elevation `z`, m) and one beam per edge; beams in
 `flip` run from the edge's end to its start."""

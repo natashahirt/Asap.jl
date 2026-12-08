@@ -1,7 +1,7 @@
 abstract type AbstractCrossSection end
 
 """
-    Section(A, E, G, Ix, Iy, J, ρ=1.0; Ay=Inf, Az=Inf)
+    Section(A, E, G, Ix, Iy, J, ρ; Ay=Inf, Az=Inf)
     Section(mat::Material, A, Ix, Iy, J; Ay=Inf, Az=Inf)
 
 A cross section assigned to an element. Every value is a plain number in SI units;
@@ -14,7 +14,7 @@ the `Unitful` methods (`AsapUnitfulExt`) convert quantities to these once.
 - `Ix` Strong axis moment of inertia [m⁴]
 - `Iy` Weak axis moment of inertia [m⁴]
 - `J` Torsional constant [m⁴]
-- `ρ` Density [kg/m³]
+- `ρ` Density [kg/m³], required: it sets `GravityLoad` and the mass matrix
 - `Ay` Effective shear area in Y direction [m²] (default: Inf for Bernoulli-Euler)
 - `Az` Effective shear area in Z direction [m²] (default: Inf for Bernoulli-Euler)
 
@@ -28,10 +28,10 @@ For I-sections: `Ay ≈ web_area`, `Az ≈ 5/6 * flange_area`
 # Examples
 ```julia
 # Bernoulli-Euler beam (default, shear-rigid), SI numbers
-Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1e-4)
+Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1e-4, 7850.0)
 
 # Timoshenko beam (shear-flexible), with Unitful loaded
-Section(0.01u"m^2", 200u"GPa", 77u"GPa", 1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4";
+Section(0.01u"m^2", 200u"GPa", 77u"GPa", 1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4", 7850u"kg/m^3";
         Ay=0.0083u"m^2", Az=0.0083u"m^2")
 ```
 """
@@ -46,7 +46,7 @@ struct Section <: AbstractCrossSection
     Ay::Float64             # Effective shear area Y [m²] (Inf for Bernoulli-Euler)
     Az::Float64             # Effective shear area Z [m²] (Inf for Bernoulli-Euler)
 
-    function Section(A::Real, E::Real, G::Real, Ix::Real, Iy::Real, J::Real, ρ::Real = 1.0;
+    function Section(A::Real, E::Real, G::Real, Ix::Real, Iy::Real, J::Real, ρ::Real;
                      Ay::Real = Inf, Az::Real = Inf)
         return new(A, E, G, Ix, Iy, J, ρ, Ay, Az)
     end
@@ -66,7 +66,7 @@ Check if section uses Bernoulli-Euler (shear-rigid) formulation.
 is_bernoulli_euler(sec::Section) = !is_timoshenko(sec)
 
 """
-    TrussSection(A, E, ρ=1.0)
+    TrussSection(A, E, ρ)
     TrussSection(mat::Material, A)
 
 A cross section assigned to a truss element. Every value is a plain number in SI
@@ -75,7 +75,7 @@ units; the `Unitful` methods (`AsapUnitfulExt`) convert quantities to these once
 # Fields (`Float64`, SI)
 - `A` Area [m²]
 - `E` Modulus of Elasticity [Pa]
-- `ρ` Density [kg/m³]
+- `ρ` Density [kg/m³], required: it sets the mass matrix
 
 # Examples
 ```julia
@@ -88,7 +88,7 @@ struct TrussSection <: AbstractCrossSection
     E::Float64              # Young's modulus [Pa]
     ρ::Float64              # Density [kg/m³]
 
-    TrussSection(A::Real, E::Real, ρ::Real = 1.0) = new(A, E, ρ)
+    TrussSection(A::Real, E::Real, ρ::Real) = new(A, E, ρ)
 end
 
 TrussSection(mat::Material, A::Real) = TrussSection(A, mat.E, mat.ρ)

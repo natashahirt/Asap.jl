@@ -8,7 +8,7 @@ using Unitful
 # distributed load w(x) sends ∫ w (L - x) / L and ∫ w x / L. Internal axial
 # force is tension positive.
 
-const _AX_SEC = Section(0.01u"m^2", 200e9u"Pa", 77e9u"Pa", 1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4")
+const _AX_SEC = Section(0.01u"m^2", 200e9u"Pa", 77e9u"Pa", 1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4", 7850.0u"kg/m^3")
 
 _ax_node(x, fix) = Node([x * u"m", 0.0u"m", 0.0u"m"], fix)
 
@@ -101,11 +101,8 @@ end
         NA, NB = Asap._fem_axial_partial(2.0, 0.0, 2.0, 0.0, 0.0, 1.0)
         @test NB ≈ 0.5 rtol = 1e-12
         @test NA ≈ 2.0 / 3 - 0.5 rtol = 1e-12
-        # The quadratic and linear accumulators agree on a linear axial load.
-        fq = zeros(12); fl = zeros(12)
-        Asap._fem_quadratic_segment!(fq, 8.0, 0.25, 0.75, 100.0, 50.0, 0.0, -1.0, 0.0, 0.0)
+        fl = zeros(12)
         Asap._fem_linear_segment!(fl, 8.0, 0.25, 0.75, 100.0, 150.0, -1.0, 0.0, 0.0)
-        @test fq ≈ fl rtol = 1e-12
         # 100 → 150 N/m on [2, 6] of L = 8: total 500 N,
         # ∫ w x = ℓ/6 (w_a (2a + b) + w_b (a + 2b)) = 6200/3, so N_B = 775/3.
         @test fl[7] ≈ -775 / 3 rtol = 1e-12

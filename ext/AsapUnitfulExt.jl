@@ -28,7 +28,7 @@ Asap.Material(E::Quantity, G::Quantity, ρ::Quantity, ν::Real) =
     Asap.Material(ustrip(u"Pa", E), ustrip(u"Pa", G), ustrip(u"kg/m^3", ρ), ν)
 
 function Asap.Section(A::Quantity, E::Quantity, G::Quantity, Ix::Quantity, Iy::Quantity,
-                      J::Quantity, ρ::Quantity = 1.0u"kg/m^3";
+                      J::Quantity, ρ::Quantity;
                       Ay::Quantity = Inf * u"m^2", Az::Quantity = Inf * u"m^2")
     return Asap.Section(ustrip(u"m^2", A), ustrip(u"Pa", E), ustrip(u"Pa", G),
                         ustrip(u"m^4", Ix), ustrip(u"m^4", Iy), ustrip(u"m^4", J),
@@ -42,7 +42,7 @@ function Asap.Section(mat::Asap.Material, A::Quantity, Ix::Quantity, Iy::Quantit
                         ustrip(u"m^4", J); Ay = ustrip(u"m^2", Ay), Az = ustrip(u"m^2", Az))
 end
 
-Asap.TrussSection(A::Quantity, E::Quantity, ρ::Quantity = 1.0u"kg/m^3") =
+Asap.TrussSection(A::Quantity, E::Quantity, ρ::Quantity) =
     Asap.TrussSection(ustrip(u"m^2", A), ustrip(u"Pa", E), ustrip(u"kg/m^3", ρ))
 
 Asap.TrussSection(mat::Asap.Material, A::Quantity) = Asap.TrussSection(mat, ustrip(u"m^2", A))

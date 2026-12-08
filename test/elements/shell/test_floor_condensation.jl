@@ -391,7 +391,7 @@ const _FC_TOL = 1e-9
         @test Asap._check_floor_pivots(cholesky(Symmetric(Kw)), Kw, [1, 2], [sq[1, 1]], Asap.PIVOT_RTOL) === nothing
 
         # Unsupported element type mixed into the floor.
-        sec = Section(1.0e-2u"m^2", 200.0u"GPa", 80.0u"GPa", 1e-4u"m^4", 1e-4u"m^4", 1e-5u"m^4")
+        sec = Section(1.0e-2u"m^2", 200.0u"GPa", 80.0u"GPa", 1e-4u"m^4", 1e-4u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
         beam = Element(grid[1, 1], grid[4, 1], sec)
         err = try condense_floor(Any[shells..., beam], ret); nothing catch e; e end
         @test err isa ArgumentError && occursin("only ShellTri3 and CompositeShellTri3", err.msg)

@@ -57,7 +57,7 @@ include("test_helpers.jl")
         include("loads/test_tributary_load.jl")
         include("loads/test_tributary_release_fields.jl")
         include("loads/test_tributary_moment.jl")
-        include("loads/test_quadratic_fem.jl")
+        include("loads/test_linear_fem.jl")
         include("loads/test_area_load.jl")
         include("loads/test_areaload_member_forces.jl")
         include("loads/test_polygon_split.jl")
@@ -103,6 +103,7 @@ include("test_helpers.jl")
         include("integration_and_api/test_shell_queries.jl")
         include("integration_and_api/test_recovery_kernels.jl")
         include("integration_and_api/test_recovery_map.jl")
+        include("integration_and_api/test_cell_unit_basis.jl")        # A-17
     end
     
     # =========================================================================

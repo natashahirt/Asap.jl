@@ -68,8 +68,8 @@ function _aj_model(p)
     corners = [top[1, 1], top[3, 1], top[3, 3], top[1, 3]]
     base = [Node([c.position[1], ys[k in (1, 2) ? 1 : 3], 0.0], :fixed)
             for (k, c) in enumerate(corners)]
-    colsec = Section(0.02u"m^2", Ecol * u"Pa", Gcol * u"Pa", 1e-4u"m^4", 6e-5u"m^4", 2e-5u"m^4")
-    beamsec(Ix) = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", Ix * u"m^4", 3e-5u"m^4", 1e-5u"m^4";
+    colsec = Section(0.02u"m^2", Ecol * u"Pa", Gcol * u"Pa", 1e-4u"m^4", 6e-5u"m^4", 2e-5u"m^4", 7850.0u"kg/m^3")
+    beamsec(Ix) = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", Ix * u"m^4", 3e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3";
                           Ay = Ayb * u"m^2", Az = 0.003u"m^2")
     cols = [Element(base[k], corners[k], colsec, :column) for k in 1:4]
     ring = [top[1, 1], top[2, 1], top[3, 1], top[3, 2], top[3, 3], top[2, 3], top[1, 3], top[1, 2], top[1, 1]]

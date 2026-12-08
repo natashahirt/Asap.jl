@@ -158,7 +158,6 @@ export AreaLoad
 export SelfWeight
 export intensities
 export nodal_forces
-export fem_quadratic_segment
 
 # TRIBUTARY AREA COMPUTATION
 # Must be included before shell_loads.jl (which uses get_tributary_polygons)
@@ -231,7 +230,7 @@ export stale_frame_elements
 export solve!
 export solve
 export StiffnessFactor, factor_stiffness, refactor!
-export load_matrix, full_displacements
+export load_matrix, cell_unit_basis, full_displacements
 export drift_participation, DriftParticipation, BatchedDriftParticipation
 export linear_response
 export assemble_stiffness

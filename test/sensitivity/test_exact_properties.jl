@@ -34,7 +34,7 @@ const _SX_I = 1.0e-4    # m⁴ (Ix = Iy, so the bending axis does not matter)
 const _SX_J = 2.0e-4    # m⁴
 
 _sx_section(; E = _SX_E, G = _SX_G) =
-    Section(_SX_A * u"m^2", E * u"Pa", G * u"Pa", _SX_I * u"m^4", _SX_I * u"m^4", _SX_J * u"m^4")
+    Section(_SX_A * u"m^2", E * u"Pa", G * u"Pa", _SX_I * u"m^4", _SX_I * u"m^4", _SX_J * u"m^4", 7850.0u"kg/m^3")
 
 _sx_node(x, y, z, fix) = Node([x * u"m", y * u"m", z * u"m"], fix)
 

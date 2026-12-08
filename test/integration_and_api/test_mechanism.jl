@@ -8,7 +8,7 @@
 
 using LinearAlgebra, SparseArrays
 
-const _MECH_SEC = Section(0.01, 200e9, 77e9, 1e-4, 2e-4, 1.5e-4)   # m², Pa, Pa, m⁴, m⁴, m⁴
+const _MECH_SEC = Section(0.01, 200e9, 77e9, 1e-4, 2e-4, 1.5e-4, 7850.0)   # m², Pa, Pa, m⁴, m⁴, m⁴
 
 """Three nodes on the x axis, two members: `:nosupport` (no support at all),
 `:pinchain` (pinned ends, members released at both ends), `:onepin` (one pinned

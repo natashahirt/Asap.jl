@@ -765,7 +765,9 @@ Each must be able to fail; each piece shows its planted mutation failing.
   3b-6 report (12b), lean pass, register.
 - S5's refusals apply until 3b-2.
 
-A-17 (per-cell basis through `load_matrix`/`solve`) and A-18 follow.
+A-17 done: `cell_unit_basis(model, cells)` (beside `load_matrix`), one 1 Pa AreaLoad per
+cell; the caller names each cell's shells (user, 8 Dec 2026); refuses empty cells, foreign
+and repeated shells; tests `test_cell_unit_basis.jl`. A-18 follows.
 
 ## 8. Decisions and open questions
 
