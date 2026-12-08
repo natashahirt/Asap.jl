@@ -367,18 +367,19 @@ end
 """`∫ c_o·L_o⁴ / (c_k·L_k⁴ + c_o·L_o⁴) da` over a stretch of length `Δa` along axis k
 (the axis-k share), where the crossing strips' length `L_o` runs linearly from `Lo0`
 to `Lo1`. With `L_o = κx`, `κ = L_k·(c_k/c_o)^¼`, the integrand is `1 − 1/(1 + x⁴)`. A
-crossing strip with no support (`c_o = ∞`) takes nothing: the share is 1."""
-function _grashof_width(Δa, Lk, ck, Lo0, Lo1, co)
+crossing strip with no support (`c_o = ∞`) takes nothing: the share is 1. `q` is
+`(c_k/c_o)^¼`, passed in by the pieces, which compute it once per part (`_grashof_pieces`)."""
+function _grashof_width(Δa, Lk, ck, Lo0, Lo1, co, q = (ck / co)^0.25)
     iszero(Δa) && return 0.0                    # no stretch (at a vertex L_k may be 0 too)
     isinf(co) && return Δa
-    κ = Lk * (ck / co)^0.25
+    κ = Lk * q
     x0, x1 = Lo0 / κ, Lo1 / κ
     x0 == x1 && return Δa * (co * Lo0^4 / (ck * Lk^4 + co * Lo0^4))
     return Δa - Δa / (x1 - x0) * _quartic_integral(x0, x1)
 end
 
 """
-    _grashof_first_moment(Δa, ξ0, ξ1, Lk, ck, Lo0, Lo1, co)
+    _grashof_first_moment(Δa, ξ0, ξ1, Lk, ck, Lo0, Lo1, co, q = (ck / co)^0.25)
 
 `∫ ξ · c_o·L_o⁴ / (c_k·L_k⁴ + c_o·L_o⁴) da` over a stretch of length `Δa` along axis k,
 where `ξ` (the distance from a cantilever's root, or from a supported strip's far end for
@@ -394,9 +395,9 @@ cancels as `d → 0` (relative error ≈ eps·x0/|d|), so for `|d| ≤ 1e-3·max
 range of `x`, and the rule is exact to degree 9. For `d = 0` (a constant share) the
 integral is `Δa (ξ0 + ξ1)/2 ×` the share, as in `_grashof_width`.
 """
-function _grashof_first_moment(Δa, ξ0, ξ1, Lk, ck, Lo0, Lo1, co)
+function _grashof_first_moment(Δa, ξ0, ξ1, Lk, ck, Lo0, Lo1, co, q = (ck / co)^0.25)
     iszero(Δa) && return 0.0
-    κ = Lk * (ck / co)^0.25
+    κ = Lk * q
     x0, x1 = Lo0 / κ, Lo1 / κ
     d = x1 - x0
     # A constant share (as `_grashof_width`): the τ integrals below take it as 1 − 1/(1 + x⁴),
@@ -427,10 +428,11 @@ const _GAUSS5_W = ((322 - 13sqrt(70)) / 1800, (322 + 13sqrt(70)) / 1800, 128 / 4
 # A piece of one axis on an edge (`_grashof_profile`): its stretch (iL, iR), whether the
 # edge is its left end, whether it receives the whole stretch (the other end is free: a
 # cantilever) or its lever-rule reaction, c_k, the other axis's band lines inside the
-# stretch, and per part of it the crossing stretch (jL, jR) and c_o.
+# stretch, and per part of it the crossing stretch (jL, jR) and (c_o, (c_k/c_o)^¼): the
+# root is taken once per part here, not at every profile evaluation.
 const _GrashofPiece = @NamedTuple{iL::Int, iR::Int, left::Bool, whole::Bool, ck::Float64,
                                   cuts::Vector{Float64}, jL::Vector{Int}, jR::Vector{Int},
-                                  co::Vector{Float64}}
+                                  co::Vector{NTuple{2, Float64}}}
 
 """
     _grashof_frames(loop, holes, u) -> (segs, bands)
@@ -630,7 +632,8 @@ function _cantilever_moment_profile(segs, ivs, sinθ, e::Int, dirs::NTuple{2, NT
         for k in 1:2
             P = Ps[k]
             (P === nothing || !P.whole) && continue
-            c = sinθ[k] * _piece_first_moment(segs, k, P, _edge_t(segs, k, e, α), true)
+            sL, sR = _piece_ends(segs, k, P, _edge_t(segs, k, e, α))
+            c = sinθ[k] * _piece_first_moment(segs, k, P, sL, sR, true)
             M = M .+ (P.left ? c : -c) .* dirs[k]
         end
         return M
@@ -692,38 +695,37 @@ band lines). A strip supported at both ends: its reaction at the edge by the lev
 function _piece_width(segs, k, P::_GrashofPiece, t)
     o = 3 - k
     sL, sR = _piece_ends(segs, k, P, t)
-    P.whole || return sR > sL ? _piece_first_moment(segs, k, P, t, false) / (sR - sL) : 0.0
-    a0, hi = sL, sR
+    P.whole || return sR > sL ? _piece_first_moment(segs, k, P, sL, sR, false) / (sR - sL) : 0.0
+    a0 = sL
     W = 0.0
     for j in eachindex(P.co)
-        a1 = j < length(P.co) ? clamp(P.cuts[j], a0, hi) : hi
+        a1 = j < length(P.co) ? clamp(P.cuts[j], a0, sR) : sR
         Lo(a) = _seg_s_at_t(segs[o][P.jR[j]], a) - _seg_s_at_t(segs[o][P.jL[j]], a)
         # ≥ 0 exactly; at a vertex, where the stretch shrinks to nothing, rounding can
         # give −1 ulp (as in one-way, `max.(ws, 0.0)`).
-        W += max(0.0, _grashof_width(a1 - a0, sR - sL, P.ck, Lo(a0), Lo(a1), P.co[j]))
+        W += max(0.0, _grashof_width(a1 - a0, sR - sL, P.ck, Lo(a0), Lo(a1), P.co[j]...))
         a0 = a1
     end
     return W
 end
 
-"""`∫ ξ s_k ds` (m²) over piece `P`'s stretch at `t`, `ξ` the distance from the stretch's end
-on the edge (`near`: a cantilever's root) or from its other end (`!near`: the lever arm of
-the edge's reaction) (`_grashof_first_moment` per part; share 1 where the crossing strip
-has no support, `c_o = ∞`, which is every part with one axis)."""
-function _piece_first_moment(segs, k, P::_GrashofPiece, t, near::Bool)
+"""`∫ ξ s_k ds` (m²) over piece `P`'s stretch `(sL, sR)` (`_piece_ends`), `ξ` the distance
+from the stretch's end on the edge (`near`: a cantilever's root) or from its other end
+(`!near`: the lever arm of the edge's reaction) (`_grashof_first_moment` per part; share 1
+where the crossing strip has no support, `c_o = ∞`, which is every part with one axis)."""
+function _piece_first_moment(segs, k, P::_GrashofPiece, sL, sR, near::Bool)
     o = 3 - k
-    sL, sR = _piece_ends(segs, k, P, t)
-    a0, hi = sL, sR
+    a0 = sL
     root = P.left == near ? sL : sR
     W = 0.0
     for j in eachindex(P.co)
-        a1 = j < length(P.co) ? clamp(P.cuts[j], a0, hi) : hi
+        a1 = j < length(P.co) ? clamp(P.cuts[j], a0, sR) : sR
         ξ0, ξ1 = abs(a0 - root), abs(a1 - root)
-        if isinf(P.co[j])
+        if isinf(P.co[j][1])
             W += (a1 - a0) * (ξ0 + ξ1) / 2
         else
             Lo(a) = _seg_s_at_t(segs[o][P.jR[j]], a) - _seg_s_at_t(segs[o][P.jL[j]], a)
-            W += max(0.0, _grashof_first_moment(a1 - a0, ξ0, ξ1, sR - sL, P.ck, Lo(a0), Lo(a1), P.co[j]))
+            W += max(0.0, _grashof_first_moment(a1 - a0, ξ0, ξ1, sR - sL, P.ck, Lo(a0), Lo(a1), P.co[j]...))
         end
         a0 = a1
     end
@@ -768,10 +770,10 @@ function _grashof_pieces(segs, bands, types::Vector{Symbol}, e::Int, na::Int)
             if na == 1
                 α0, α1 = minmax((t0 - tP) / (tQ - tP), (t1 - tP) / (tQ - tP))
                 push!(pieces[k], (clamp(α0, 0.0, 1.0), clamp(α1, 0.0, 1.0),
-                                  _GrashofPiece((iL, iR, left, whole, ck, Float64[], [0], [0], [Inf]))))
+                                  _GrashofPiece((iL, iR, left, whole, ck, Float64[], [0], [0], [(Inf, 0.0)]))))
                 continue
             end
-            proto = _GrashofPiece((iL, iR, left, whole, ck, Float64[], Int[], Int[], Float64[]))
+            proto = _GrashofPiece((iL, iR, left, whole, ck, Float64[], Int[], Int[], NTuple{2, Float64}[]))
             # Where the stretch's ends cross the other axis's band lines.
             tc = [t0, t1]
             for f in 1:2
@@ -790,7 +792,7 @@ function _grashof_pieces(segs, bands, types::Vector{Symbol}, e::Int, na::Int)
                 lo, hi = _piece_ends(segs, k, proto, tq)
                 cuts = filter(c -> lo + 1e-9 < c < hi - 1e-9, bands[o])
                 as = [lo; cuts; hi]
-                jL, jR, co = Int[], Int[], Float64[]
+                jL, jR, co = Int[], Int[], NTuple{2, Float64}[]
                 for r in 1:(length(as) - 1)
                     am = (as[r] + as[r + 1]) / 2
                     crossing = _strip_stretches(segs[o], am)
@@ -798,7 +800,8 @@ function _grashof_pieces(segs, bands, types::Vector{Symbol}, e::Int, na::Int)
                     x === nothing && found(e)
                     a, b = crossing[x]
                     push!(jL, a); push!(jR, b)
-                    push!(co, _grashof_c(ty(o, a), ty(o, b)))
+                    c = _grashof_c(ty(o, a), ty(o, b))
+                    push!(co, (c, (ck / c)^0.25))
                 end
                 α0, α1 = minmax((ta - tP) / (tQ - tP), (tz - tP) / (tQ - tP))
                 push!(pieces[k], (clamp(α0, 0.0, 1.0), clamp(α1, 0.0, 1.0),
