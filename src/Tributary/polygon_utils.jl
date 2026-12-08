@@ -76,8 +76,8 @@ Area centroid of a closed loop, either orientation. The signed fan from `P[1]` s
 to the exact area and first moment of any simple polygon, convex or not; for a convex
 loop the centroid is strictly inside it. A zero-area loop gives non-finite values.
 """
-function _poly_centroid(P::Vector{NTuple{2,Float64}})
-    o = P[1]; A = 0.0; cx = 0.0; cy = 0.0
+function _poly_centroid(P::Vector{NTuple{2,T}}) where {T <: Real}
+    o = P[1]; A = zero(T); cx = zero(T); cy = zero(T)
     for k in 2:(length(P) - 1)
         a = (P[k][1] - o[1], P[k][2] - o[2]); b = (P[k + 1][1] - o[1], P[k + 1][2] - o[2])
         w = a[1] * b[2] - a[2] * b[1]

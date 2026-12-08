@@ -68,6 +68,63 @@ function _one_way_ccw(
     pts_orig = copy(vertices)
     pts_orig, weights = _ccw_loop_weights(pts_orig, weights)
     hole_loops, hole_is_support = _supported_holes(holes, hole_supports)
+    sw = _one_way_sweep(pts_orig, weights, axis, hole_loops, hole_is_support)
+    sw === nothing &&
+        return [_make_tributary_with_depths(i, NTuple{2,Float64}[], pts_orig, 0.0, 0.0) for i in 1:m]
+    (; u, n, pts_st, ring_st, ring_xy, ring_len, edge_areas, edge_pieces, edge_interior_pts,
+       edge_t_range, edge_is_left) = sw
+    n_ring = length(ring_st)
+    n_slot = m + n_ring
+    
+    net_area = _net_area(pts_orig, hole_loops)
+    results = TributaryPolygon[]
+    
+    lengths = Float64[hypot(pts_orig[mod1(i + 1, m)][1] - pts_orig[i][1],
+                            pts_orig[mod1(i + 1, m)][2] - pts_orig[i][2]) for i in 1:m]
+    append!(lengths, ring_len)
+    for i in 1:n_slot
+        if edge_areas[i] < 1e-12
+            push!(results, _make_tributary_with_depths(i, NTuple{2,Float64}[], pts_orig, 0.0, 0.0;
+                                                       ends = i <= m ? nothing : ring_xy[i - m]))
+            continue
+        end
+
+        v1_st, v2_st = i <= m ? (pts_st[i], pts_st[mod1(i + 1, m)]) : ring_st[i - m]
+
+        # Clip the edge to the contributing t-range
+        t_min, t_max = edge_t_range[i]
+        actual_exterior = _get_edge_in_t_range(v1_st, v2_st, t_min, t_max)
+
+        # Reconstruct polygon from actual exterior + interior (split) points
+        poly_xy = _build_tributary_polygon_v2(
+            actual_exterior, edge_interior_pts[i], edge_is_left[i], u, n
+        )
+
+        area = edge_areas[i]
+        frac = net_area > 0 ? area / net_area : 0.0
+        push!(results, _make_tributary_with_depths(i, poly_xy, pts_orig, area, frac;
+                                                   profile = _assemble_profile(edge_pieces[i]),
+                                                   ends = i <= m ? nothing : ring_xy[i - m]))
+    end
+
+    assert_tributary_balance(results, pts_orig, net_area;
+                             context = " (one-way)", edge_lengths = n_ring == 0 ? nothing : lengths)
+    return results
+end
+
+"""
+    _one_way_sweep(pts, weights, axis, hole_loops, hole_is_support) -> NamedTuple or nothing
+
+The strip sweep of [`_one_way_ccw`](@ref) on the counterclockwise loop `pts` (its holes
+already read by `_supported_holes`): the sweep frame `u, n`, the loop and ring edges in
+`(s, t)`, and per edge slot (outer edges `1:m`, then ring edges) its area, its profile
+pieces `(α0, w0, α1, w1)`, its split points, its `t` range and its side. `nothing` when
+the loop has fewer than two strip boundaries. Generic in the coordinate type, so
+[`strip_split_tangent`](@ref) runs it in dual numbers; every comparison is on values.
+"""
+function _one_way_sweep(pts_orig::Vector{NTuple{2, T}}, weights, axis::AbstractVector{<:Real},
+                        hole_loops::Vector{Vector{NTuple{2, T}}}, hole_is_support) where {T <: Real}
+    m = length(pts_orig)
     
     # Normalize axis: u = load direction, n = perpendicular (sweep direction).
     vx, vy = Float64(axis[1]), Float64(axis[2])
@@ -82,20 +139,20 @@ function _one_way_ccw(
     
     # Transform to (s,t) coordinates
     pts_st = [_to_st(p, u, n) for p in pts_orig]
-    holes_st = [NTuple{2,Float64}[_to_st(p, u, n) for p in h] for h in hole_loops]
+    holes_st = [NTuple{2,T}[_to_st(p, u, n) for p in h] for h in hole_loops]
 
     # Boundary segments in (s, t). Outer edge i has id i, so it stays part of
     # the floor outline. A free opening edge has id 0. A supported hole edge
     # (a beam ring) has a negative id and carries load, and it is still a void
     # in the strip. A weight of 0 does not change an outer id: the edge still
     # bounds the floor, it just carries nothing.
-    segs = Tuple{NTuple{2,Float64}, NTuple{2,Float64}, Int}[]
+    segs = Tuple{NTuple{2,T}, NTuple{2,T}, Int}[]
     for i in 1:m
         push!(segs, (pts_st[i], pts_st[mod1(i + 1, m)], i))
     end
-    ring_st = NTuple{2, NTuple{2,Float64}}[]
-    ring_xy = NTuple{2, NTuple{2,Float64}}[]
-    ring_len = Float64[]
+    ring_st = NTuple{2, NTuple{2,T}}[]
+    ring_xy = NTuple{2, NTuple{2,T}}[]
+    ring_len = T[]
     for (k, hxy) in enumerate(hole_loops)
         h = holes_st[k]
         for j in eachindex(h)
@@ -115,10 +172,10 @@ function _one_way_ccw(
     
     # Strip boundaries: every vertex, and every place an opening crosses the
     # outline or another opening, so each strip has one arrangement of stretches.
-    swap(loop) = NTuple{2,Float64}[(p[2], p[1]) for p in loop]
+    swap(loop) = NTuple{2,T}[(p[2], p[1]) for p in loop]
     t_lo = minimum(p[2] for p in pts_st)
     t_hi = maximum(p[2] for p in pts_st)
-    t_all = Float64[p[2] for p in pts_st]
+    t_all = T[p[2] for p in pts_st]
     for (k, h) in enumerate(holes_st)
         append!(t_all, (p[2] for p in h))
         append!(t_all, _crossing_xs(swap(pts_st), swap(h)))
@@ -127,14 +184,13 @@ function _one_way_ccw(
         end
     end
     t_vals = sort!(unique!(clamp.(t_all, t_lo, t_hi)))
-    empty_result() = [_make_tributary_with_depths(i, NTuple{2,Float64}[], pts_orig, 0.0, 0.0) for i in 1:m]
-    length(t_vals) < 2 && return empty_result()
+    length(t_vals) < 2 && return nothing
     
     n_slot = m + n_ring
-    edge_areas = zeros(n_slot)
-    edge_pieces = [NTuple{4,Float64}[] for _ in 1:n_slot]  # (α0, w0, α1, w1) along the edge
-    edge_interior_pts = [NTuple{2,Float64}[] for _ in 1:n_slot]
-    edge_t_range = [(Inf, -Inf) for _ in 1:n_slot]
+    edge_areas = zeros(T, n_slot)
+    edge_pieces = [NTuple{4,T}[] for _ in 1:n_slot]  # (α0, w0, α1, w1) along the edge
+    edge_interior_pts = [NTuple{2,T}[] for _ in 1:n_slot]
+    edge_t_range = [(T(Inf), T(-Inf)) for _ in 1:n_slot]
     edge_is_left = [true for _ in 1:n_slot]
     # Outer ids are 1:m. A ring edge's id is negative and stores at m - id.
     slot(e) = e > 0 ? e : m - e
@@ -184,7 +240,7 @@ function _one_way_ccw(
                     "One-way strip between t = $(round(t0, digits=4)) and $(round(t1, digits=4)) m " *
                     "(its middle line from $(ends[1]) to $(ends[2]) m) runs between two edges " *
                     "that are not supports (an opening, or an edge with no beam or wall), so " *
-                    "nothing carries it; cell outline (counterclockwise): $vertices."))
+                    "nothing carries it; cell outline (counterclockwise): $pts_orig."))
             end
             holdL && credit!(eL, max(0.0, split0 - sL0), max(0.0, split1 - sL1), t0, t1,
                              (split0, t0), (split1, t1), true)
@@ -192,41 +248,24 @@ function _one_way_ccw(
                              (split0, t0), (split1, t1), false)
         end
     end
-    
-    net_area = _net_area(pts_orig, hole_loops)
-    results = TributaryPolygon[]
-    
-    lengths = Float64[hypot(pts_orig[mod1(i + 1, m)][1] - pts_orig[i][1],
-                            pts_orig[mod1(i + 1, m)][2] - pts_orig[i][2]) for i in 1:m]
-    append!(lengths, ring_len)
-    for i in 1:n_slot
-        if edge_areas[i] < 1e-12
-            push!(results, _make_tributary_with_depths(i, NTuple{2,Float64}[], pts_orig, 0.0, 0.0;
-                                                       ends = i <= m ? nothing : ring_xy[i - m]))
-            continue
-        end
+    return (; u, n, pts_st, ring_st, ring_xy, ring_len, edge_areas, edge_pieces, edge_interior_pts,
+            edge_t_range, edge_is_left)
+end
 
-        v1_st, v2_st = i <= m ? (pts_st[i], pts_st[mod1(i + 1, m)]) : ring_st[i - m]
+"""
+    _one_way_profiles(loop, holes, axis, weights) -> [(profile_s, profile_w)]
 
-        # Clip the edge to the contributing t-range
-        t_min, t_max = edge_t_range[i]
-        actual_exterior = _get_edge_in_t_range(v1_st, v2_st, t_min, t_max)
-
-        # Reconstruct polygon from actual exterior + interior (split) points
-        poly_xy = _build_tributary_polygon_v2(
-            actual_exterior, edge_interior_pts[i], edge_is_left[i], u, n
-        )
-
-        area = edge_areas[i]
-        frac = net_area > 0 ? area / net_area : 0.0
-        push!(results, _make_tributary_with_depths(i, poly_xy, pts_orig, area, frac;
-                                                   profile = _assemble_profile(edge_pieces[i]),
-                                                   ends = i <= m ? nothing : ring_xy[i - m]))
-    end
-
-    assert_tributary_balance(results, pts_orig, net_area;
-                             context = " (one-way)", edge_lengths = n_ring == 0 ? nothing : lengths)
-    return results
+The width profile of each edge of the counterclockwise `loop` under the one-way partition
+with free `holes`: bitwise the `profile_s, profile_w` of
+[`get_tributary_polygons_one_way`](@ref) on the same loop, without its outlines or
+cell depths. Generic in the coordinate type ([`strip_split`](@ref) and its tangent).
+"""
+function _one_way_profiles(loop::Vector{NTuple{2, T}}, holes::Vector{Vector{NTuple{2, T}}},
+                           axis::AbstractVector{<:Real}, weights) where {T <: Real}
+    sw = _one_way_sweep(loop, weights, axis, holes, falses(length(holes)))
+    none() = (T[0.0, 1.0], T[0.0, 0.0])
+    sw === nothing && return [none() for _ in loop]
+    return [sw.edge_areas[i] < 1e-12 ? none() : _assemble_profile(sw.edge_pieces[i]) for i in eachindex(loop)]
 end
 
 """
@@ -253,7 +292,7 @@ function _supported_holes(holes, hole_supports)
 end
 
 """`s` where segment `seg = (p1, p2, id)` meets the line at `t` (clamped to the segment)."""
-function _seg_s_at_t(seg, t::Float64)
+function _seg_s_at_t(seg, t::Real)
     (s1, t1), (s2, t2), _ = seg
     abs(t2 - t1) < 1e-12 && return (s1 + s2) / 2
     α = clamp((t - t1) / (t2 - t1), 0.0, 1.0)
@@ -264,9 +303,10 @@ end
 Stretches of floor on the line at `t`, as `(left, right)` indices into `segs`.
 The outline's spans minus the openings' spans; openings do not overlap each other.
 """
-function _strip_stretches(segs, t::Float64)
-    outer = Tuple{Float64, Int}[]
-    voids = Tuple{Float64, Int}[]
+function _strip_stretches(segs, t::Real)
+    S = promote_type(typeof(t), _seg_type(segs))
+    outer = Tuple{S, Int}[]
+    voids = Tuple{S, Int}[]
     for (k, ((s1, t1), (s2, t2), id)) in enumerate(segs)
         abs(t2 - t1) < 1e-12 && continue
         if (t1 <= t < t2) || (t2 <= t < t1)
@@ -289,15 +329,18 @@ function _strip_stretches(segs, t::Float64)
     return stretches
 end
 
+"""Coordinate type of the segments `(P, Q, id)` of a sweep."""
+_seg_type(segs) = fieldtype(fieldtype(eltype(segs), 1), 1)
+
 """
 Width profile on `[0, 1]` from `(α0, w0, α1, w1)` pieces along one edge.
 Pieces from different strips do not overlap. Gaps carry zero.
 """
-function _assemble_profile(pieces::Vector{NTuple{4,Float64}})
+function _assemble_profile(pieces::Vector{NTuple{4,T}}) where {T <: Real}
     spans = [a0 <= a1 ? (a0, w0, a1, w1) : (a1, w1, a0, w0) for (a0, w0, a1, w1) in pieces]
     sort!(spans; by = first)
-    pos = Float64[]
-    w = Float64[]
+    pos = T[]
+    w = T[]
     cursor = 0.0
     for (a, wa, b, wb) in spans
         a = max(clamp(a, 0.0, 1.0), cursor)
@@ -320,7 +363,7 @@ function _assemble_profile(pieces::Vector{NTuple{4,Float64}})
         push!(pos, cursor, 1.0)
         push!(w, 0.0, 0.0)
     end
-    isempty(pos) && return ([0.0, 1.0], [0.0, 0.0])
+    isempty(pos) && return (T[0.0, 1.0], T[0.0, 0.0])
     pos[1] = 0.0
     pos[end] = 1.0
     return pos, w
@@ -482,10 +525,10 @@ end
 # Coordinate Transforms
 # =============================================================================
 
-_to_st(p::NTuple{2,Float64}, u::NTuple{2,Float64}, n::NTuple{2,Float64}) = 
+_to_st(p::NTuple{2,Real}, u::NTuple{2,Float64}, n::NTuple{2,Float64}) = 
     (p[1]*u[1] + p[2]*u[2], p[1]*n[1] + p[2]*n[2])
 
-_to_xy(s::Float64, t::Float64, u::NTuple{2,Float64}, n::NTuple{2,Float64}) = 
+_to_xy(s::Real, t::Real, u::NTuple{2,Float64}, n::NTuple{2,Float64}) = 
     (s*u[1] + t*n[1], s*u[2] + t*n[2])
 
 # =============================================================================
@@ -515,7 +558,7 @@ and it fires only for cells centered on their span axis, where the two sweep
 directions assign the same load. A support perpendicular to `u` is invariant
 under either sign, so orthogonal grids are unchanged.
 """
-function _sweep_normal(u::NTuple{2,Float64}, pts::Vector{NTuple{2,Float64}})
+function _sweep_normal(u::NTuple{2,Float64}, pts::Vector{<:NTuple{2,Real}})
     left = (-u[2], u[1])
     n = length(pts)
     cx = sum(p[1] for p in pts) / n
@@ -544,7 +587,7 @@ function _ccw_loop_weights(pts, weights)
 end
 
 """Compute weighted split point between sL and sR based on edge weights."""
-function _weighted_split(sL::Float64, sR::Float64, wL::Float64, wR::Float64)
+function _weighted_split(sL::Real, sR::Real, wL::Float64, wR::Float64)
     denom = wL + wR
     denom < 1e-12 && return (sL + sR) / 2
     α = wR / denom

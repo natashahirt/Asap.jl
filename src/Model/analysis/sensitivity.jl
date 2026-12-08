@@ -166,6 +166,9 @@ function _tangent_number end
 function _tangent_value end
 """`_tangent_part(y)`: the partial of a dual number from `_tangent_number`."""
 function _tangent_part end
+"""`_split_number(x, dx)`: a dual number with value `x` and one partial `dx` whose
+comparisons are on the value alone ([`strip_split_tangent`](@ref))."""
+function _split_number end
 
 function _require_tangent_backend()
     hasmethod(_tangent_number, Tuple{Float64, Float64}) || throw(ErrorException(

@@ -162,8 +162,8 @@ function profile_area(trib::TributaryPolygon, edge_len::Real)
 end
 
 """`∫ w ds` over a piecewise-linear profile."""
-function _trapezoid(pos::Vector{Float64}, w::Vector{Float64})
-    acc = 0.0
+function _trapezoid(pos::Vector{T}, w::Vector{T}) where {T <: Real}
+    acc = zero(T)
     @inbounds for i in 1:(length(pos) - 1)
         acc += (w[i] + w[i + 1]) * 0.5 * (pos[i + 1] - pos[i])
     end
@@ -211,8 +211,8 @@ function _slice_length(poly, holes, x0::Float64)
 end
 
 """x of every proper crossing between an edge of `p` and an edge of `q`."""
-function _crossing_xs(p::Vector{NTuple{2,Float64}}, q::Vector{NTuple{2,Float64}})
-    xs = Float64[]
+function _crossing_xs(p::Vector{NTuple{2,T}}, q::Vector{NTuple{2,T}}) where {T <: Real}
+    xs = T[]
     np, nq = length(p), length(q)
     for i in 1:np
         a = p[i]
@@ -813,7 +813,7 @@ function assert_tributary_balance(tribs::Vector{TributaryPolygon},
 end
 
 """Shoelace formula for signed polygon area."""
-function _polygon_area(pts::Vector{NTuple{2,Float64}})
+function _polygon_area(pts::Vector{<:NTuple{2,Real}})
     n = length(pts)
     n < 3 && return 0.0
     sum(pts[i][1] * pts[mod1(i+1,n)][2] - pts[mod1(i+1,n)][1] * pts[i][2] for i in 1:n) / 2
