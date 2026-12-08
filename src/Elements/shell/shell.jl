@@ -464,9 +464,16 @@ For transverse shear: τ = Dt · γ
 """
 function _transverse_shear_D(E::Real, ν::Real, κ::Real)
     G = E / (2.0 * (1.0 + ν))
+    return _transverse_shear_D!(Matrix{typeof(κ*G)}(undef, 2, 2), E, ν, κ)
+end
+
+"""Fill the transverse shear D matrix (see `_transverse_shear_D`) in place."""
+function _transverse_shear_D!(D::AbstractMatrix, E::Real, ν::Real, κ::Real)
+    G = E / (2.0 * (1.0 + ν))
     z = zero(κ*G)
-    return [κ*G  z;
-            z    κ*G]
+    D[1,1] = κ*G;     D[1,2] = z
+    D[2,1] = z;       D[2,2] = κ*G
+    return D
 end
 
 # =============================================================================
@@ -775,28 +782,29 @@ function _shell_local_K(ecoords_e::AbstractMatrix, Ae, t, E, ν, κ,
                         drilling_scale, membrane_only::Bool)
     T = float(promote_type(eltype(ecoords_e), typeof(Ae), typeof(t), typeof(E)))
     gradN_e = zeros(T, 3, 2)
-    Bm = zeros(T, 3, 18)
-    DBm = zeros(T, 3, 18)
+    B = zeros(T, 3, 18)              # Bm, then reused as Bb
+    DB = zeros(T, 3, 18)             # D·Bm, then D·Bb
     gradN_e, _ = _compute_gradN_Ae!(gradN_e, ecoords_e)
-    Dps = _plane_stress_D(E, ν)
-    _Bmmat!(Bm, gradN_e)
+    Dps = _plane_stress_D!(Matrix{T}(undef, 3, 3), E, ν)   # in T: reused in place as Db
+    _Bmmat!(B, gradN_e)
 
     if membrane_only
         # In-plane element: w, θx, θy, and θz carry no stiffness from it.
         K = zeros(T, 18, 18)
-        _add_btdb!(K, Bm, t * Ae, Dps, DBm)
+        _add_btdb!(K, B, t * Ae, Dps, DB)
         _complete_lt!(K)
         return K
     end
 
     # Membrane, bending and shear on [u v w θx θy θz]×3 + bubble (upper triangle).
     K20 = zeros(T, 20, 20)
-    _add_btdb!(K20, Bm, t * Ae, Dps, DBm)
-    Db = (t^3 / 12.0) .* Dps
-    H = t .* _transverse_shear_D(E, ν, κ)
-    _add_mitc3plus_bending_shear!(K20, zeros(T, 3, 18), zeros(T, 3, 18), zeros(T, 2, 20),
-                                  zeros(T, 2, 20), zeros(T, 1, 20), gradN_e, ecoords_e,
-                                  Ae, Db, H, MITC3PLUS_D)
+    _add_btdb!(K20, B, t * Ae, Dps, DB)
+    Db = Dps .= (t^3 / 12.0) .* Dps                 # Dps is not needed after the membrane
+    H = _transverse_shear_D!(Matrix{T}(undef, 2, 2), E, ν, κ)
+    H .= t .* H
+    S = zeros(T, 3, 20)              # rows 1:2 H·Bc, row 3 Bĉ
+    _add_mitc3plus_bending_shear!(K20, B, DB, zeros(T, 2, 20), view(S, 1:2, :),
+                                  view(S, 3:3, :), gradN_e, ecoords_e, Ae, Db, H, MITC3PLUS_D)
     K = _condense_bubble!(zeros(T, 18, 18), K20)
 
     # Drilling penalty. Ties θz to the element's own in-plane rotation, so a
