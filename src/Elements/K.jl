@@ -284,81 +284,50 @@ end
 # =============================================================================
 # Released-Element Local Stiffness (member end releases)
 # =============================================================================
-#
-# The released-element stiffness matrices below are obtained by *static
-# condensation* (member end-release modification) of the fully fixed-fixed
-# 12x12 local stiffness matrix. This is a standard, closed-form matrix-analysis
-# operation — NOT an approximation and NOT invented mechanics.
-#
-# Derivation (static condensation of released DOFs):
-#   Partition the fixed-fixed stiffness K and the local end forces/displacements
-#   into retained (r) and released (c) sets:
-#       [f_r]   [K_rr  K_rc] [u_r]
-#       [f_c] = [K_cr  K_cc] [u_c]
-#   A member end release (internal hinge / moment release) enforces zero force
-#   conjugate to each released DOF, i.e. f_c = 0. Solving the second row for u_c
-#   and back-substituting gives the reduced stiffness on the retained DOFs:
-#       u_c = -K_cc^{-1} K_cr u_r
-#       f_r = (K_rr - K_rc K_cc^{-1} K_cr) u_r
-#   The released DOFs then carry zero rows and zero columns.
-#
-# References (member end releases / static condensation):
-#   - W. McGuire, R.H. Gallagher, R.D. Ziemian, "Matrix Structural Analysis,"
-#     2nd ed., Sec. 7.4 (static condensation) and Sec. 13.x (member releases).
-#   - A. Kassimali, "Structural Analysis," 5th ed., Table 8.1 / Table 8.2
-#     (member stiffness coefficients with end moment releases).
-#   - Weaver & Gere, "Matrix Analysis of Framed Structures," 3rd ed., Sec. 6.5.
-#
-# Local DOF ordering (matches `local_cartesian_to_natural!` and the assembled
-# global DOFs, node i then node j):
-#   1: u_x,i  2: u_y,i  3: u_z,i  4: theta_x,i  5: theta_y,i  6: theta_z,i
-#   7: u_x,j  8: u_y,j  9: u_z,j 10: theta_x,j 11: theta_y,j 12: theta_z,j
-#
-# The four physical actions (axial, torsion, bending in the x-y plane, bending
-# in the x-z plane) are uncoupled in the local frame, so releasing a rotational
-# DOF only affects its own action. Per `natural_stiffness_bernoulli!` and
-# `_frame_local_K!` the plane assignment is I3 = Ix (bending with transverse
-# translation u_y / rotation theta_z) and I2 = Iy (bending with transverse
-# translation u_z / rotation theta_y).
 
 """
-    _condense_released_dofs(K, released)
+    _condense_released_dofs!(K, released) -> K
 
-Static condensation of the `released` local DOFs from a 12x12 stiffness matrix
-`K`, returning a 12x12 matrix whose released rows/columns are zero and whose
-retained block is `K_rr - K_rc K_cc^{-1} K_cr` (see derivation above). `K_cc`
-must be non-singular (true for every release handled here).
+Statically condense the `released` local DOFs out of the symmetric 12×12 frame stiffness
+`K`, in place: the retained block becomes the Schur complement `K_rr − K_rc K_cc⁻¹ K_cr`
+and the released rows and columns become zero. A member end release makes the force
+conjugate to each released DOF zero (f_c = 0); eliminating u_c gives that complement
+(McGuire, Gallagher & Ziemian, "Matrix Structural Analysis", 2nd ed., §7.4 (static
+condensation) and §13.x (member releases); Kassimali, "Structural Analysis", 5th ed.,
+Tables 8.1–8.2; Weaver & Gere, "Matrix Analysis of Framed Structures", 3rd ed., §6.5).
+One DOF at a time: eliminating DOFs in turn gives the block complement (quotient
+property of Schur complements); `K_cc` is non-singular for every release handled here.
+Each update `K_ij −= K_ic K_cj / K_cc` keeps an exactly symmetric `K` symmetric.
+
+Entries below `1e-9·max|K|` (the matrix before condensation) are set to zero: releasing
+both rotations of a plane leaves its transverse-translation stiffness analytically zero,
+but the difference of two large near-equal terms leaves ~1e-18-relative dust.
 """
-function _condense_released_dofs(K::AbstractMatrix, released::Vector{Int})
+function _condense_released_dofs!(K::AbstractMatrix, released)
     n = size(K, 1)
-    retained = setdiff(1:n, released)
-    Krr = K[retained, retained]
-    Krc = K[retained, released]
-    Kcc = K[released, released]
-    # K_rc K_cc^{-1} K_cr, with K_cr = K_rc' by symmetry of K.
-    Kred = Krr .- Krc * (Kcc \ transpose(Krc))
-    out = zeros(eltype(Kred), n, n)
-    out[retained, retained] .= 0.5 .* (Kred .+ transpose(Kred))
-    # Snap catastrophic-cancellation round-off to exactly zero. When an entire
-    # plane's rotations are released (pin-pin), the retained transverse-
-    # translation stiffness is analytically zero (McGuire §7.4 Schur complement),
-    # but the difference of two large near-equal terms leaves ~1e-18-relative
-    # dust. The threshold is scaled to the matrix and sits many orders below any
-    # physical stiffness coefficient, so no retained term is altered.
     tol = 1e-9 * maximum(abs, K)
-    @inbounds for j in 1:n, i in 1:n
-        if abs(out[i, j]) < tol
-            out[i, j] = zero(eltype(out))
+    @inbounds for c in released
+        kcc = K[c, c]
+        for j in 1:n, i in 1:n
+            (i == c || j == c) && continue
+            K[i, j] -= K[i, c] * K[c, j] / kcc
+        end
+        for k in 1:n
+            K[k, c] = zero(eltype(K)); K[c, k] = zero(eltype(K))
         end
     end
-    return out
+    @inbounds for j in 1:n, i in 1:n
+        abs(K[i, j]) < tol && (K[i, j] = zero(eltype(K)))
+    end
+    return K
 end
 
 # Released DOFs condensed out of the fixed-fixed matrix, per release type.
-_released_dofs(::Type{FixedFree}) = [11, 12]       # theta_y,j  theta_z,j
-_released_dofs(::Type{FreeFixed}) = [5, 6]         # theta_y,i  theta_z,i
-_released_dofs(::Type{FreeFree})  = [5, 6, 11, 12]
-_released_dofs(::Type{Joist})     = [5, 6, 11, 12]
+# Local DOFs: 1-6 node i, 7-12 node j, each (u_x, u_y, u_z, theta_x, theta_y, theta_z).
+_released_dofs(::Type{FixedFree}) = (11, 12)       # theta_y,j  theta_z,j
+_released_dofs(::Type{FreeFixed}) = (5, 6)         # theta_y,i  theta_z,i
+_released_dofs(::Type{FreeFree})  = (5, 6, 11, 12)
+_released_dofs(::Type{Joist})     = (5, 6, 11, 12)
 
 # =============================================================================
 # Frame element stiffness: the one kernel (Float64 assembly and derivatives)
@@ -377,7 +346,7 @@ derivatives), so the production path and the derivative path run the same code.
   Timoshenko from `Ay`, `Az` (`natural_stiffness!`). I2 = Iy (weak), I3 = Ix (strong).
 - Released types: the fixed-fixed matrix (Bernoulli–Euler, `Ay = Az = Inf`),
   symmetrised as `0.5(K + Kᵀ)`, with the released bending rotations condensed out
-  (`_condense_released_dofs`, McGuire–Gallagher–Ziemian §7.4; Kassimali 5e
+  (`_condense_released_dofs!`, McGuire–Gallagher–Ziemian §7.4; Kassimali 5e
   Table 8.2). `:fixedfree` / `:freefixed`: one end's bending rotations released, a
   propped cantilever in each plane (3EI/L³ transverse, 3EI/L at the fixed end);
   torsion released at that end, so G = J = 0 member-wide. `:freefree`: both ends,
@@ -393,10 +362,12 @@ function _frame_local_K!(ws::_KWorkspace, ::Type{R}, L, E, G, A, Ix, Iy, J, Ay, 
     # Torsion is released member-wide except for the joist (see docstring).
     Gr = R === Joist ? G : 0.0
     Jr = R === Joist ? J : 0.0
-    local_stiffness_natural!(ws.K_local, E, Gr, A, Iy, Ix, Jr, Inf, Inf, L,
-                             ws.aN, ws.DN, ws.temp6x12)
-    Kff = 0.5 .* (ws.K_local .+ transpose(ws.K_local))
-    return copyto!(ws.K_local, _condense_released_dofs(Kff, _released_dofs(R)))
+    K = ws.K_local
+    local_stiffness_natural!(K, E, Gr, A, Iy, Ix, Jr, Inf, Inf, L, ws.aN, ws.DN, ws.temp6x12)
+    @inbounds for j in 1:12, i in 1:(j - 1)            # symmetrise: 0.5(K + Kᵀ), in place
+        K[i, j] = K[j, i] = 0.5 * (K[i, j] + K[j, i])
+    end
+    return _condense_released_dofs!(K, _released_dofs(R))
 end
 
 """

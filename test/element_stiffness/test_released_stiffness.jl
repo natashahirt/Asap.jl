@@ -223,6 +223,9 @@ using LinearAlgebra
             Asap.lcs!(el, el.Ψ); Asap.R!(el); Asap.length!(el); Asap.global_K!(el)
             # The non-mutating evaluation is the production kernel: identical bits.
             @test Asap.global_K(el) == el.K
+            # Released members condense in the workspace (audit analysis P-1): no
+            # allocation per call after warm-up (before: 6-7 kB per released member).
+            @test (@allocated Asap.global_K!(el)) == 0
             # The generic (derivative) kernel at Float64 input is the same code path.
             xs = [0.3, -0.2, 0.1]; xe = [2.1, 1.4, 3.0]
             @test Asap._frame_K_global(el, xs, xe, Asap._frame_section_props(el)...) ≈ el.K rtol = 1e-14
