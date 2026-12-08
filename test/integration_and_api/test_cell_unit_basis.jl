@@ -1,4 +1,4 @@
-using Asap, Test, LinearAlgebra, SparseArrays
+using Asap, Test
 
 # Register A-17: the per-cell unit live-load basis `cell_unit_basis` through the A-8
 # multi-case solve (docs/solve_plan.md §7). Plain SI throughout: m, N, Pa.
@@ -121,7 +121,7 @@ end
             # a shell twice in one cell
             @test occursin("listed twice in cell 2", msg([cells[1], vcat(cells[2], cells[2][end:end])]))
             # a shell not of the model (an equal plate's shell)
-            _, sh2, cells2 = _cb_plate(; beams)
+            _, _, cells2 = _cb_plate(; beams)
             @test occursin("not a shell element of this model", msg([cells[1], cells2[2]]))
             @test occursin("basis column 2", msg([cells[1], cells2[2]]))
             # the valid partition passes

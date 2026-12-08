@@ -208,8 +208,8 @@ element of `model` (as `load_matrix`), and a shell listed twice, in one cell or 
 """
 function cell_unit_basis(model::AbstractModel,
                          cells::AbstractVector{<:AbstractVector{<:ShellElement}})
-    nel = model isa ShellModel ? length(model.elements) :
-          model isa Model ? model.nFrameElements + length(model.shell_elements) : 0
+    nel = model isa Model ? model.nFrameElements + length(model.shell_elements) :
+          length(model.elements)                # other models: _check_basis_load throws first
     owner = zeros(Int, nel)                     # by elementID: the cell holding the shell
     basis = Vector{Vector{AreaLoad}}(undef, length(cells))
     for (c, cell) in enumerate(cells)

@@ -765,14 +765,9 @@ Each must be able to fail; each piece shows its planted mutation failing.
   3b-6 report (12b), lean pass, register.
 - S5's refusals apply until 3b-2.
 
-A-17 (per-cell basis through `load_matrix`/`solve`): done. `cell_unit_basis(model, cells)`
-(linear_solve.jl, beside `load_matrix`) returns column c = `[AreaLoad(cells[c], 1.0)]` (1 Pa,
-−z, nodal); the caller (mesher) names each cell's shells (user, 8 Dec 2026), Asap does no
-geometry and does not check that a cell's shells stay inside the cell. Refuses an empty
-cell, a foreign shell (`_check_basis_load`) and a shell listed twice, in one cell or two.
-Tests `test_cell_unit_basis.jl` (2 × 3 unequal cells, ShellModel and Model with beams):
-Σ columns = full-floor solve, column = single-column solve (same and fresh factor),
-Σ vertical reactions = cell area, refusals. A-18 follows.
+A-17 done: `cell_unit_basis(model, cells)` (beside `load_matrix`), one 1 Pa AreaLoad per
+cell; the caller names each cell's shells (user, 8 Dec 2026); refuses empty cells, foreign
+and repeated shells; tests `test_cell_unit_basis.jl`. A-18 follows.
 
 ## 8. Decisions and open questions
 
