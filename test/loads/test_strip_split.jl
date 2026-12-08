@@ -615,19 +615,26 @@ end
         @test isapprox(2 * (6 * w4[1] + 2 * w4[2] + 4 * w1[1] + 2 * w1[2]), 44; rtol = 1e-14)   # the hand sum
     end
 
-    @testset "no support along either axis throws, naming the cell and a point" begin
+    @testset "no support along either axis: the zone goes to a node (3b-3 throw, 3b-7)" begin
         # Edges 1 (y = 0) and 2 (x = 6) free and an L-shaped hole around the corner region
-        # x ∈ (5, 6), y ∈ (0.5, 1): there the x-strip runs from the hole to edge 2 and the
-        # y-strip from edge 1 to the hole, both free at both ends.
+        # x ∈ (5, 5.5), y ∈ (0.5, 1): there the x-strip runs from the hole to edge 2 and the
+        # y-strip from edge 1 to the hole, both free at both ends (for x ∈ (5.5, 6) the
+        # y-strip reaches beam 3). Until 3b-7 this threw; now (A-47 3b-7) the zone, A = 0.25,
+        # centroid (5.25, 0.75), goes to the nearest beam-end node, (0, 0) (5.30 m; (6, 8)
+        # is 7.29 m): force −0.25p ẑ, moment 0.25p·(r × −ẑ) = 0.25p·(−0.75, 5.25, 0).
         types = [:free, :free, :continuous, :discontinuous]
         beams = _ss_free_cell(rect, types)
         hole = [(4.0, 0.5), (5.0, 0.5), (5.0, 1.0), (5.5, 1.0), (5.5, 2.0), (4.0, 2.0)]
         for ax in (_SS_X, _SS_Y)
-            @test _ss_throws(() -> strip_split(rect, beams, ax, types, p; holes = [hole]),
-                             "of the cell [(0.0, 0.0), (6.0, 0.0), (6.0, 8.0), (0.0, 8.0)] has no support along either axis")
+            nl = strip_split(rect, beams, ax, types, p; holes = [hole]).node_loads
+            @test length(nl) == 2 && nl[1] isa NodeForce && nl[2] isa NodeMoment
+            @test nl[1].node === nl[2].node === beams[4].nodeEnd       # (0, 0)
+            @test isapprox(nl[1].value, [0.0, 0.0, -0.25p]; rtol = 1e-14)
+            @test isapprox(nl[2].value, 0.25p .* [-0.75, 5.25, 0.0]; rtol = 1e-14)
         end
         # Without the hole every point has a cantilever along one axis or the other.
-        @test length(strip_split(rect, beams, _SS_X, types, p).loads) == 2
+        sp = strip_split(rect, beams, _SS_X, types, p)
+        @test length(sp.loads) == 2 && isempty(sp.node_loads)
     end
 
     @testset "refusals" begin
@@ -701,8 +708,8 @@ const _SS_WILD = [
      [[(1.0, 0.0)], [(cosd(25), sind(25))], _ss_ax2(0.0), _ss_ax2(25.0)]),
     # a hole 0.3 m from a free edge: the x-strips between them are free at both ends and
     # take nothing (with the axes turned, the sliver between them has no support along
-    # either axis and throws, and one tilted axis has strips from the free edge to the
-    # hole, which throw: the hand fixtures above cover both)
+    # either axis and goes to a node (3b-7), and one tilted axis has strips from the free
+    # edge to the hole, which throw: the hand fixtures above cover both)
     ("hole near a free edge", [(0.0, 0.0), (6.0, 0.0), (6.0, 8.0), (0.0, 8.0)], [[(0.3, 3.0), (1.5, 3.0), (1.5, 4.5), (0.3, 4.0)]],
      [:discontinuous, :continuous, :discontinuous, :free],
      [[(0.0, 1.0)], _ss_ax2(0.0)]),
@@ -961,16 +968,14 @@ const _SS_OVERHANG = [
         @test length(strip_split(rect, beams, [(1.0, 0.0)], [:discontinuous, :continuous, :discontinuous, :free], p).loads) == 3
     end
 
-    @testset "overhangs that cannot be carried throw, naming the strip or point" begin
-        # Past both ends of the only beam: beyond them the strips along either axis end on
-        # free edges at both ends; nothing supports that slab in the strip method.
+    @testset "one axis: overhangs that cannot be carried throw, naming the strip" begin
+        # Past both ends of the only beam: beyond them the strips end on free edges at both
+        # ends; nothing supports that slab in the strip method. With two axes these go to
+        # a node (3b-7, the zone tests below); one axis still refuses them.
         xy = [(-1.5, 0.0), (0.0, 0.0), (6.0, 0.0), (7.5, 0.0), (7.5, 2.0), (-1.5, 2.0)]
         types = [:free, :discontinuous, :free, :free, :free, :free]
         beams = _ss_free_cell(xy, types)
         @test _ss_throws(() -> strip_split(xy, beams, [(0.0, 1.0)], types, p), "runs between two edges that are not supports")
-        for ax in (_SS_X, _ss_ax2(20.0))
-            @test _ss_throws(() -> strip_split(xy, beams, ax, types, p), "has no support along either axis")
-        end
         # The curved overhang along a tilted axis: strips near the beam's left end run
         # from the arc back to the arc.
         arc = [(0.0, 0.0); _SS_ARC[1:12]]
@@ -983,8 +988,6 @@ const _SS_OVERHANG = [
         hole = [(3.0, 0.4), (4.5, 0.4), (4.5, 1.2), (3.0, 1.2)]
         @test _ss_throws(() -> strip_split(sk, _ss_free_cell(sk, sk_types), [(0.0, 1.0)], sk_types, p; holes = [hole]),
                          "runs between two edges that are not supports")
-        @test _ss_throws(() -> strip_split(sk, _ss_free_cell(sk, sk_types), _SS_X, sk_types, p; holes = [hole]),
-                         "has no support along either axis")
     end
 
     @testset "_grashof_first_moment against adaptive quadrature" begin
@@ -1081,3 +1084,273 @@ const _SS_MOM_ERR = Tuple{String, Int, Float64}[]     # (case, axes, worst momen
 end
 println("strip_split root moments, wild set, worst profile error / peak (case, axes, error):")
 foreach(r -> println("  ", r), _SS_MOM_ERR)
+
+# ---- Unsupported zones (A-47 3b-7) -----------------------------------------------------
+# Two axes: a connected zone where both strips through every point are free at both ends
+# goes whole to the beam-end node nearest its centroid, as a force p·A·(−ẑ) and a moment
+# p·A·(c − x_node) × (−ẑ) (statics of a rigid zone; the node is ENGINEERING JUDGMENT).
+
+"""Σ force z (N) and Σ moment about the origin (N·m, x and y) of the node loads."""
+function _ss_node_totals(nl)
+    F, Mx, My = 0.0, 0.0, 0.0
+    for l in nl
+        X = l.node.position
+        if l isa NodeForce
+            F += l.value[3]
+            Mx += X[2] * l.value[3] - X[3] * l.value[2]
+            My += X[3] * l.value[1] - X[1] * l.value[3]
+        else
+            Mx += l.value[1]
+            My += l.value[2]
+        end
+    end
+    return F, Mx, My
+end
+
+"""Independent reference: area and first moments ∫x dA, ∫y dA (m², m³) of the points of
+the floor where both strips (ray casts, `_ss_strip`) are free at both ends, by the
+midpoint rule on an `h` grid from `o` (exact for zones whose vertices lie on the grid)."""
+function _ss_zone_ref(xy, types, axes, h; o = (0.0, 0.0), holes = Vector{NTuple{2, Float64}}[])
+    ty = _ss_types(types, holes)
+    lo = (minimum(first, xy), minimum(last, xy))
+    hi = (maximum(first, xy), maximum(last, xy))
+    i0, j0 = floor(Int, (lo[1] - o[1]) / h), floor(Int, (lo[2] - o[2]) / h)
+    A = Sx = Sy = 0.0
+    for i in i0:ceil(Int, (hi[1] - o[1]) / h), j in j0:ceil(Int, (hi[2] - o[2]) / h)
+        Y = (o[1] + (i + 0.5) * h, o[2] + (j + 0.5) * h)
+        (Asap._point_in_polygon(Y, xy) && !any(H -> Asap._point_in_polygon(Y, H), holes)) || continue
+        all(d -> isinf(_ss_strip(xy, ty, Y, d; holes = holes)[2]), axes) || continue
+        A += h^2; Sx += h^2 * Y[1]; Sy += h^2 * Y[2]
+    end
+    return A, Sx, Sy
+end
+
+const _SS_CORNER = [(6.0, 0.0), (8.0, 0.0), (8.0, 8.0), (0.0, 8.0), (0.0, 6.0), (6.0, 6.0)]
+const _SS_CORNER_TYPES = [:free, :free, :free, :free, :discontinuous, :discontinuous]
+const _SS_RING = [(4.0, 0.0), (5.5, 0.0), (5.5, 7.0), (0.0, 7.0), (0.0, 6.0), (4.0, 6.0)]
+const _SS_U = [(6.0, 0.0), (7.0, 0.0), (7.0, 5.0), (-1.0, 5.0), (-1.0, 0.0), (0.0, 0.0), (0.0, 4.0), (6.0, 4.0)]
+const _SS_U_TYPES = [:free, :free, :free, :free, :free, :discontinuous, :discontinuous, :discontinuous]
+
+# (name, outline, holes, edge types, axis sets, grid h for the reference, whether the
+# reference grid is exact (zone vertices on it), whether every supported point has share 1
+# (its other strip free at both ends: then the beam loads keep the slab load's moment)).
+const _SS_ZONES = [
+    ("corner L", _SS_CORNER, _SS_NOHOLE, _SS_CORNER_TYPES, [_SS_X, _SS_Y], 0.05, true, true),
+    ("corner L, 20°", _SS_CORNER, _SS_NOHOLE, _SS_CORNER_TYPES, [_ss_ax2(20.0)], 0.01, false, false),
+    ("L ring", _SS_RING, _SS_NOHOLE, _SS_CORNER_TYPES, [_SS_X, _SS_Y], 0.05, true, true),
+    ("U ring, two corners", _SS_U, _SS_NOHOLE, _SS_U_TYPES, [_SS_X], 0.05, true, true),
+    ("past both ends", [(-1.5, 0.0), (0.0, 0.0), (6.0, 0.0), (7.5, 0.0), (7.5, 2.0), (-1.5, 2.0)], _SS_NOHOLE,
+     [:free, :discontinuous, :free, :free, :free, :free], [_SS_X], 0.05, true, true),
+    ("past both ends, 20°", [(-1.5, 0.0), (0.0, 0.0), (6.0, 0.0), (7.5, 0.0), (7.5, 2.0), (-1.5, 2.0)], _SS_NOHOLE,
+     [:free, :discontinuous, :free, :free, :free, :free], [_ss_ax2(20.0)], 0.01, false, false),
+    ("hole in an overhang", [(0.0, 0.0), (8.0, 0.0), (9.5, 3.0), (1.5, 3.0)], [[(3.0, 0.4), (4.5, 0.4), (4.5, 1.2), (3.0, 1.2)]],
+     [:discontinuous, :free, :free, :free], [_SS_X], 0.01, false, true),
+    ("hole notch at a free corner", [(0.0, 0.0), (6.0, 0.0), (6.0, 8.0), (0.0, 8.0)],
+     [[(4.0, 0.5), (5.0, 0.5), (5.0, 1.0), (5.5, 1.0), (5.5, 2.0), (4.0, 2.0)]],
+     [:free, :free, :continuous, :discontinuous], [_SS_X, _SS_Y], 0.05, true, false),
+]
+
+@testset "strip_split unsupported zones (A-47 3b-7)" begin
+    p = 4.0e3
+
+    @testset "hand: square corner past both beam ends" begin
+        # Building corner column at (6, 6); beams 5 ((0, 6) → (6, 6)) and 6 ((6, 6) → (6, 0)),
+        # :discontinuous; the slab overhangs 2 m beyond both (edges 1–4 free). Zone: the
+        # corner square [6, 8]², free at both ends along x (x = 0 to 8) and y (y = 0 to 8).
+        # A = 4, c = (7, 7), nearest beam-end node (6, 6) (√2 m; (0, 6) and (6, 0) are
+        # √50 m): force −4p ẑ, moment 4p·((1, 1, 0) × (0, 0, −1)) = 4p·(−1, 1, 0).
+        # Elsewhere one strip is a 2 m cantilever and the other free at both ends (share 1):
+        # beam 6 takes w = 2 and the root moment (a²/2)·(x̂ × −ẑ) = (0, 2, 0) per unit
+        # pressure, beam 5 w = 2 and (ŷ × −ẑ)·2 = (−2, 0, 0) — as the two arms alone.
+        beams = _ss_free_cell(_SS_CORNER, _SS_CORNER_TYPES)
+        corner = beams[6].nodeStart
+        @test corner.position[1] == 6.0 && corner.position[2] == 6.0
+        for ax in (_SS_X, _SS_Y)
+            sp = strip_split(_SS_CORNER, beams, ax, _SS_CORNER_TYPES, p)
+            @test length(sp.node_loads) == 2
+            f, m = sp.node_loads
+            @test f isa NodeForce && m isa NodeMoment && f.node === corner && m.node === corner
+            @test isapprox(f.value, [0.0, 0.0, -4p]; rtol = 1e-14)
+            @test isapprox(m.value, [-4p, 4p, 0.0]; rtol = 1e-14, atol = 1e-12 * p)
+            for l in sp.loads
+                @test all(isapprox.(l.widths, 2.0; rtol = 1e-14))
+            end
+            @test all(isapprox.(collect.(sp.loads[1].moments), Ref([-2.0, 0.0, 0.0]); atol = 1e-13))
+            @test all(isapprox.(collect.(sp.loads[2].moments), Ref([0.0, 2.0, 0.0]); atol = 1e-13))
+            # The rest unchanged against the same cell without the corner: the two arms as
+            # cells of their own, on the same beams.
+            armx = [(6.0, 0.0), (8.0, 0.0), (8.0, 6.0), (6.0, 6.0)]        # beam 6 on edge 4
+            army = [(0.0, 6.0), (6.0, 6.0), (6.0, 8.0), (0.0, 8.0)]        # beam 5 on edge 1
+            lx = strip_split(armx, [nothing, nothing, nothing, beams[6]], ax, [:free, :free, :free, :discontinuous], p)
+            ly = strip_split(army, [beams[5], nothing, nothing, nothing], ax, [:discontinuous, :free, :free, :free], p)
+            @test isempty(lx.node_loads) && isempty(ly.node_loads)
+            for (a, b) in ((sp.loads[1], ly.loads[1]), (sp.loads[2], lx.loads[1]))
+                @test a.element === b.element
+                @test a.positions == b.positions && a.widths == b.widths
+                @test a.moment_positions == b.moment_positions && a.moments == b.moments
+            end
+        end
+    end
+
+    @testset "hand: L ring and U ring around building corners" begin
+        # L ring: arms 1.5 m (x) and 1 m (y) deep around the corner (4, 6). Zone [4, 5.5] ×
+        # [6, 7]: A = 1.5, c = (4.75, 6.5), node (4, 6): force −1.5p ẑ, moment
+        # 1.5p·(−0.5, 0.75, 0).
+        beams = _ss_free_cell(_SS_RING, _SS_CORNER_TYPES)
+        for ax in (_SS_X, _SS_Y)
+            f, m = strip_split(_SS_RING, beams, ax, _SS_CORNER_TYPES, p).node_loads
+            @test f.node === m.node === beams[6].nodeStart
+            @test f.node.position[1] == 4.0 && f.node.position[2] == 6.0
+            @test isapprox(f.value, [0.0, 0.0, -1.5p]; rtol = 1e-14)
+            @test isapprox(m.value, 1.5p .* [-0.5, 0.75, 0.0]; rtol = 1e-14)
+        end
+        # One axis: the arm along the other axis is a strip free at both ends: still refused.
+        for ax in ([(1.0, 0.0)], [(0.0, 1.0)])
+            @test _ss_throws(() -> strip_split(_SS_RING, beams, ax, _SS_CORNER_TYPES, p),
+                             "runs between two edges that are not supports")
+        end
+        # U ring around the two top corners of a 6 × 4 building, 1 m deep: zones [6, 7] ×
+        # [4, 5] to (6, 4) and [−1, 0] × [4, 5] to (0, 4), A = 1 each: moments
+        # p·((0.5, 0.5, 0) × −ẑ) = p·(−0.5, 0.5, 0) and p·(−0.5, −0.5, 0).
+        ub = _ss_free_cell(_SS_U, _SS_U_TYPES)
+        nl = strip_split(_SS_U, ub, _SS_X, _SS_U_TYPES, p).node_loads
+        @test length(nl) == 4
+        got = sort([(l.node.position[1], l isa NodeForce, collect(l.value)) for l in nl]; by = x -> (x[1], x[2]))
+        @test got[1][1] == 0.0 && got[3][1] == 6.0
+        @test all(isapprox.(getindex.(got, 3), [p .* [-0.5, -0.5, 0.0], [0.0, 0.0, -p],
+                                                p .* [-0.5, 0.5, 0.0], [0.0, 0.0, -p]]; rtol = 1e-14))
+    end
+
+    @testset "zone set: $name, axes $ax" for (name, xy, holes, types, axsets, h, exact, closes) in _SS_ZONES,
+                                              ax in axsets
+        m = length(xy)
+        beams = _ss_free_cell(xy, types; flip = [i for i in 1:m if iseven(i)])
+        sp = strip_split(xy, beams, ax, types, p; holes = holes)
+        nl = sp.node_loads
+        @test !isempty(nl) && iseven(length(nl))
+        on = findall(t -> t !== :free, types)
+        Lb = [hypot(xy[mod1(i + 1, m)][1] - xy[i][1], xy[mod1(i + 1, m)][2] - xy[i][2]) for i in on]
+        A, Sx, Sy = _ss_net_moments(xy, holes)
+        D = maximum(hypot(q[1], q[2]) for q in xy)
+        F, Mx, My = _ss_moments(sp.loads)
+        Fn, Mxn, Myn = _ss_node_totals(nl)
+        # Σ force = p·net area: beams to their profile tolerance, the nodes to rounding.
+        @test abs(F - Fn - p * A) <= p * sum(1e-4 * maximum(sp.loads[k].widths) * Lb[k] for k in eachindex(on)) + 1e-12 * p * A
+        # The node loads against the independent grid reference of the zones: their force
+        # and their moment about the origin (any point: Σ force is checked) are the zones'
+        # load p·A_z and its moment p·(−S_y, S_x, 0) — exactly where the zone vertices lie
+        # on the grid, within h × the cell's perimeter (× extent) otherwise.
+        Az, Szx, Szy = _ss_zone_ref(xy, types, ax, h; holes = holes)
+        per = sum(Lb; init = 0.0) + sum(hypot(xy[mod1(i + 1, m)][1] - xy[i][1], xy[mod1(i + 1, m)][2] - xy[i][2]) for i in 1:m if types[i] === :free)
+        tolA = exact ? 1e-9 * Az : h * per
+        @test abs(-Fn - p * Az) <= p * tolA
+        @test abs(Mxn + p * Szy) <= p * tolA * D
+        @test abs(Myn - p * Szx) <= p * tolA * D
+        # Each zone at its nearest beam-end node: c = x_node + r, r from the moment.
+        ends = unique([n for b in beams if b !== nothing for n in (b.nodeStart, b.nodeEnd)])
+        for k in 1:2:length(nl)
+            f, mo = nl[k], nl[k + 1]
+            @test f isa NodeForce && mo isa NodeMoment && f.node === mo.node
+            Az_k = -f.value[3] / p
+            c = (f.node.position[1] + mo.value[2] / (p * Az_k), f.node.position[2] - mo.value[1] / (p * Az_k))
+            d = [hypot(n.position[1] - c[1], n.position[2] - c[2]) for n in ends]
+            @test f.node === ends[argmin(d)] && count(<=(minimum(d) * (1 + 1e-6)), d) == 1
+            @test mo.value[3] == 0.0 && f.value[1] == f.value[2] == 0.0
+        end
+        # Where every supported point has share 1 (no varying split), the beams keep the
+        # slab load's moment (with the root moments; all roots :discontinuous here), so
+        # beams + nodes reproduce the slab load's moment about the origin, to the profile
+        # tolerance of the root moments.
+        if closes
+            C = _ss_moment_total(sp.loads)
+            blen(l) = _ss_norm(l.element.nodeEnd.position .- l.element.nodeStart.position)
+            bound = sum(1e-4 * maximum(_ss_norm, l.moments; init = 0.0) * blen(l) for l in sp.loads)
+            res = (-My + C[1] + Mxn + p * Sy, Mx + C[2] + Myn - p * Sx)
+            @test _ss_norm(res) <= p * bound + 1e-12 * p * A * D
+        end
+        # Both windings give the same node loads (to rounding).
+        phys(i) = i < m ? m - i : m
+        nlcw = strip_split(reverse(xy), beams[phys.(1:m)], ax, types[phys.(1:m)], p; holes = reverse.(holes)).node_loads
+        @test length(nlcw) == length(nl)
+        key(l) = (l.node.position[1], l.node.position[2], l isa NodeForce)
+        for (a, b) in zip(sort(nl; by = key), sort(nlcw; by = key))
+            @test a.node === b.node && isapprox(a.value, b.value; rtol = 1e-12, atol = 1e-12 * p * A * D)
+        end
+    end
+
+    @testset "a tie between two beam-end nodes throws, naming both" begin
+        # One beam (0, 0) → (2, 0) on a 4 × 4 slab x ∈ [−1, 3], everything else free, a hole
+        # x ∈ [0.5, 1.5], y ∈ [1, 2]. Above the hole both strips are free at both ends: the
+        # zone [0.5, 1.5] × [2, 4] has its centroid (1, 3) equally far from both beam ends.
+        xy = [(-1.0, 0.0), (0.0, 0.0), (2.0, 0.0), (3.0, 0.0), (3.0, 4.0), (-1.0, 4.0)]
+        types = [:free, :discontinuous, :free, :free, :free, :free]
+        hole = [(0.5, 1.0), (1.5, 1.0), (1.5, 2.0), (0.5, 2.0)]
+        beams = _ss_free_cell(xy, types)
+        msg = try
+            strip_split(xy, beams, _SS_X, types, p; holes = [hole]); ""
+        catch e
+            e isa ArgumentError ? sprint(showerror, e) : ""
+        end
+        @test occursin("is equally near the beam-end nodes at (0.0, 0.0) and (2.0, 0.0) m", msg) ||
+              occursin("is equally near the beam-end nodes at (2.0, 0.0) and (0.0, 0.0) m", msg)
+        @test occursin("strip_split: the unsupported zone of the cell $xy", msg)
+        # The hole moved off the beam's middle: no tie.
+        hole2 = [(0.4, 1.0), (1.4, 1.0), (1.4, 2.0), (0.4, 2.0)]
+        @test !isempty(strip_split(xy, beams, _SS_X, types, p; holes = [hole2]).node_loads)
+    end
+
+    @testset "cells without an unsupported zone have no node loads" begin
+        for (name, xy, holes, types, axsets) in [_SS_WILD; _SS_OVERHANG], ax in axsets
+            m = length(xy)
+            beams = _ss_free_cell(xy, types; flip = [i for i in 1:m if iseven(i)])
+            @test isempty(strip_split(xy, beams, ax, types, p; holes = holes).node_loads)
+        end
+        # Turned axes on the L ring and the curved overhang: every point has a strip
+        # reaching a beam (the grid reference finds no unsupported point either).
+        for (xy, types, ax) in ((_SS_RING, _SS_CORNER_TYPES, _ss_ax2(20.0)), (_SS_RING, _SS_CORNER_TYPES, _ss_ax2(-35.0)),
+                                ([(0.0, 0.0); _SS_ARC[1:12]], [:discontinuous; fill(:free, 12)], _ss_ax2(20.0)))
+            @test isempty(strip_split(xy, _ss_free_cell(xy, types), ax, types, p).node_loads)
+            @test _ss_zone_ref(xy, types, ax, 0.01)[1] == 0.0
+        end
+        for (name, xy) in _SS_CASES, ax in _SS_AXES
+            _, beams = _ss_cell(xy)
+            types = fill(:discontinuous, length(xy))
+            @test isempty(strip_split(xy, beams, [ax], types, p).node_loads)
+            @test isempty(strip_split(xy, beams, [ax, (-ax[2], ax[1])], types, p).node_loads)
+        end
+    end
+
+    @testset "model path: corner L on columns, solve! and the basis column" begin
+        # The corner L on three columns (fixed bases at z = 0) under (0, 6), (6, 6) and
+        # (6, 0); beams 5, 6 rigidly framed. Loads: the beam loads and the corner zone's
+        # node loads. Global equilibrium (A-11), and the base reactions carry the slab
+        # load's total p·28 and its moment about the origin (share 1 everywhere: exact
+        # to rounding here, the profiles being constant).
+        tops = [Node([x, y, 3.0], :free) for (x, y) in ((0.0, 6.0), (6.0, 6.0), (6.0, 0.0))]
+        bases = [Node([n.position[1], n.position[2], 0.0], :fixed) for n in tops]
+        b5, b6 = Element(tops[1], tops[2], _SS_SEC, :b5), Element(tops[2], tops[3], _SS_SEC, :b6)
+        beams = Union{Nothing, Asap.FrameElement}[nothing, nothing, nothing, nothing, b5, b6]
+        sp = strip_split(_SS_CORNER, beams, _SS_X, _SS_CORNER_TYPES, p)
+        col = AbstractLoad[sp.loads; sp.node_loads]
+        els = Asap.FrameElement[b5; b6; [Element(bases[i], tops[i], _SS_SEC) for i in 1:3]]
+        model = Model([tops; bases], els, col)
+        solve!(model)
+        assert_equilibrium(model)
+        A, Sx, Sy = _ss_area_moments(_SS_CORNER)
+        R = [model.reactions[n.globalID] for n in bases]
+        @test isapprox(sum(r[3] for r in R), p * A; rtol = 1e-12)
+        # Σ (x × R_F + R_M) about the origin balances the load's (−p·S_y, p·S_x).
+        Mx = sum(n.position[2] * r[3] - n.position[3] * r[2] + r[4] for (n, r) in zip(bases, R))
+        My = sum(n.position[3] * r[1] - n.position[1] * r[3] + r[5] for (n, r) in zip(bases, R))
+        @test isapprox(Mx, p * Sy; rtol = 1e-12)
+        @test isapprox(My, -p * Sx; rtol = 1e-12)
+        # The same cell as one basis column: recovery-map reactions equal the model path's.
+        f = factor_stiffness(model)
+        U = solve(f, load_matrix(model, f, [col]))
+        rows = [RecoveryRow(:reaction, 3 + i, k, 0.0) for i in 1:3 for k in 1:6]
+        rm = recovery_map(model, f, rows, [col])
+        Dm = demands!(zeros(length(rows), 1), rm, f, U)[:, 1]
+        @test maximum(abs.(Dm .- reduce(vcat, R))) <= 1e-10 * p * A
+        @test isapprox(sum(Dm[3:6:end]), p * A; rtol = 1e-12)
+    end
+end
