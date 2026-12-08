@@ -9,7 +9,7 @@
 #
 # with an exact record of the state it was factored from. A write of S or of the DOF
 # set bumps `model._stiffness_generation` (`_set_S!`, `_assemble_S!`,
-# `_assemble_springs!`, `_populate_DOFs_flat!`); a factor is used only at the
+# `_assemble_model_springs!`, `_populate_DOFs_flat!`); a factor is used only at the
 # generation it was factored at, after the record matches, and is refactored only
 # after a generation change. Nothing refactors on a record mismatch: that throws.
 
@@ -63,6 +63,7 @@ function _factor_stiffness(model::AbstractModel; links::AbstractVector = _NO_LIN
     ls = isempty(links) ? _NO_LINKS : RigidLink[l for l in links]
     hd = isempty(hold) ? _NO_DOFS : copy(hold)
     _check_geometry(model)
+    _check_springs_assembled(model)
     K, G, dofs = _solve_stiffness(model, ls, geometric_stiffness, exclude_shells, hd)
     log_analysis!(model, :factor; n_free = length(dofs))
     fact, kind = _factor_ladder(K, model, dofs, geometric_stiffness !== nothing)
@@ -121,6 +122,7 @@ function _refactor!(f::StiffnessFactor, model::AbstractModel,
         "refactor!: the model is not processed; call process!(model) first."))
     reuse && f.generation == model._stiffness_generation && _check_factor_state(f, model)
     _check_geometry(model)
+    _check_springs_assembled(model)
     K, G, dofs = _solve_stiffness(model, f.links, geometric_stiffness, f.exclude_shells, f.hold)
     old = f.factor
     # A deepcopy (generation -1) shares its factor object with the original: never
@@ -737,26 +739,41 @@ function _frame_record_mismatch(secs::Vector{Section}, eccs::Vector{NTuple{4, Fl
 end
 _frame_record_mismatch(::StiffnessFactor, ::Union{ShellModel, TrussModel}) = nothing
 
-const _SPRINGS_CHANGED = "StiffnessFactor: the model's springs (their number or sizes) " *
-    "differ from those factored: update!(model) after changing springs."
+_spring_record_mismatch(f::StiffnessFactor, model::Union{FrameModel, Model}) =
+    _spring_record_mismatch(f.spring_k, model, "factoring")
+_spring_record_mismatch(::StiffnessFactor, ::Union{ShellModel, TrussModel}) = nothing
 
-function _spring_record_mismatch(f::StiffnessFactor, model::Union{FrameModel, Model})
-    rec = f.spring_k
-    changed = _SPRINGS_CHANGED
+"""The first spring whose `stiffness` differs from the record `rec` (a `_spring_record!`
+vector, written at `since`), as a message naming the spring and the DOF, or `nothing`.
+Allocates only the message."""
+function _spring_record_mismatch(rec::Vector{Float64}, model::Union{FrameModel, Model},
+                                 since::String)
     k = 0
     for (i, s) in enumerate(model.springs)
         n = length(s.stiffness)
-        k + n <= length(rec) || return changed
+        k + n <= length(rec) || return _springs_changed(since)
         for j in 1:n
             s.stiffness[j] == rec[k + j] || return "StiffnessFactor: spring $i (id :$(s.id)) " *
-                "stiffness[$j] changed since factoring without update!(model) or " *
-                "process!(model), so S does not hold it."
+                "stiffness[$j] (DOF $j of its node) changed since $since without " *
+                "update!(model) or process!(model), so S does not hold it."
         end
         k += n
     end
-    return k == length(rec) ? nothing : changed
+    return k == length(rec) ? nothing : _springs_changed(since)
 end
-_spring_record_mismatch(::StiffnessFactor, ::Union{ShellModel, TrussModel}) = nothing
+
+_springs_changed(since::String) = "StiffnessFactor: the model's springs (their number " *
+    "or sizes) differ from those at $since: update!(model) after changing springs."
+
+"""Every stored spring's `stiffness` equals what S was last assembled with
+(`model._spring_k`); throws `ArgumentError` naming the spring and the DOF otherwise.
+Run before anything is factored from S (Register A-41(g))."""
+function _check_springs_assembled(model::Union{FrameModel, Model})
+    msg = _spring_record_mismatch(model._spring_k, model, "S was assembled")
+    msg === nothing || throw(ArgumentError(msg))
+    return nothing
+end
+_check_springs_assembled(::Union{ShellModel, TrussModel}) = nothing
 
 """
     _check_geometry(model)

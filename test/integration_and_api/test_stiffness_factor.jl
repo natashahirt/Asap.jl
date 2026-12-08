@@ -389,6 +389,7 @@ end
         ff = factor_stiffness(mf)
         @test allocs(Asap._check_geometry, mf) == 0
         @test allocs(Asap._check_factor_state, ff, mf) == 0
+        @test allocs(Asap._check_springs_assembled, mf) == 0
         @test allocs(Asap._node_positions!, ff.positions, mf) == 0
         @test allocs(Asap._spring_record!, ff.spring_k, mf) == 0
         @test allocs(Asap._frame_record!, ff.sections, ff.eccentricities, mf) == 0

@@ -24,8 +24,10 @@ function make_ids!(springs::Vector{Spring})
 end
 
 """
-Add `springs` into `model.S` (each spring's `stiffness` on the diagonal at its node's
-DOFs) and bump the stiffness generation.
+Add every stored spring into `model.S` (each spring's `stiffness` on the diagonal at
+its node's DOFs), record the stiffnesses added in `model._spring_k` (a check only:
+`factor_stiffness` and `refactor!` refuse a spring edited since, Register A-41(g)) and
+bump the stiffness generation. Called right after the element part of S is assembled.
 
 A spring sits on its node's own DOFs, which elements already store, so the
 sparsity pattern usually holds, and the next solve refactors numerically, reusing
@@ -33,7 +35,11 @@ the symbolic analysis (`refactor!` compares the pattern). A spring that adds a
 stored entry changes the pattern: the scatter map is dropped and the next solve
 factors afresh.
 """
-function _assemble_springs!(model::Union{FrameModel,Model}, springs::Vector{Spring})
+function _assemble_model_springs!(model::Union{FrameModel,Model})
+    springs = model.springs
+    model._spring_k = _spring_record!(model._spring_k, model)
+    isempty(springs) && return model
+    make_ids!(springs)
     S = model.S
     n_before = nnz(S)
     for spring in springs
@@ -48,12 +54,6 @@ function _assemble_springs!(model::Union{FrameModel,Model}, springs::Vector{Spri
     return model
 end
 
-function _assemble_model_springs!(model::Union{FrameModel,Model})
-    isempty(model.springs) && return model
-    make_ids!(model.springs)
-    return _assemble_springs!(model, model.springs)
-end
-
 """
     add_springs!(model::AbstractModel, springs::Vector{Spring})
 
@@ -62,9 +62,10 @@ attached nodes' DOFs.
 
 A `FrameModel` or `Model` stores its springs in `model.springs`. `process!` and
 every `update!` that rebuilds `S` add the stored springs back, so a spring is
-added once and stays. Only springs not already stored (by `===`) are stored and
-added to `S`; adding a stored spring again does nothing. Before `process!` the
-springs are only stored. To remove springs or change the set, edit
+added once and stays. Only springs not already stored (by `===`) are stored;
+adding a stored spring again does nothing. On a processed model the spring part
+of `S` is then rebuilt in full from the elements' `K` and every stored spring's
+current `stiffness`. Before `process!` the springs are only stored. To remove springs or change the set, edit
 `model.springs` and call `update!` (or `process!`):
 
 ```julia
@@ -103,7 +104,8 @@ function add_springs!(
     append!(model.springs, new)
     make_ids!(model.springs)
     model.processed || return model
-    return _assemble_springs!(model, new)
+    _update_S_values!(model)
+    return _assemble_model_springs!(model)
 end
 
 function add_springs!(

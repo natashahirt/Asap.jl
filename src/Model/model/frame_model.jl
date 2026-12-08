@@ -33,6 +33,7 @@ mutable struct FrameModel{E,L} <: ElementModel
     _scatter::Union{Nothing, _ScatterMap}  # Cached nzval positions for in-place S updates
     _stiffness_generation::Int  # Bumped by every write of S or of the DOF set (StiffnessFactor validity)
     springs::Vector{Spring}      # Model-owned grounded springs, reassembled after every process!
+    _spring_k::Vector{Float64}    # Every spring's `stiffness` when S was last assembled (`_spring_record!`); a check only, assembly reads `stiffness`
     _reactions_from::Symbol       # What wrote `reactions`: :linear, :pdelta or :none (`check_equilibrium`)
     
     function FrameModel(nodes::Vector{Node}, elements::Vector{E}, loads::Vector{L}) where {E<:FrameElement, L<:AbstractLoad}
@@ -62,6 +63,7 @@ mutable struct FrameModel{E,L} <: ElementModel
             nothing,
             0,
             Spring[],
+            Float64[],
             :none
         )
 
