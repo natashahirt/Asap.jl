@@ -1212,6 +1212,36 @@ end
 println("strip_split moment balance, worst residual / bound per case (case, axes, ratio):")
 foreach(r -> println("  ", r), sort(_SS_CLOSE_ERR; by = r -> -r[3])[1:10])
 
+@testset "strip_split, two axes β off the edges of a long thin cell (A-47 3b-6)" begin
+    # 20 × 0.5 m, all edges pinned, both axes turned β from the edges, in place and after a
+    # rigid motion. Each corner has a sliver L·β wide; there one ulp of t moved a strip's far
+    # end by ulp/sin β, the profile was a staircase, and refining threw after 40 bisections
+    # for β from 1e-10 to 1e-8. An edge within the length tolerance of an axis now runs
+    # along it, and band lines within it are one line. H6 (by hand, the 3b-6 report §2):
+    # each beam's total moves from β = 0 by at most p·(Lx² + Ly²)·tan β plus both profiles'
+    # tolerances.
+    p = 4.0e3
+    Lx, Ly = 20.0, 0.5
+    bay = [(0.0, 0.0), (Lx, 0.0), (Lx, Ly), (0.0, Ly)]
+    rot(q) = (cosd(37.0) * q[1] - sind(37.0) * q[2], sind(37.0) * q[1] + cosd(37.0) * q[2])
+    tolF(l) = p * 1e-4 * maximum(l.widths) * hypot(l.element.nodeEnd.position[1] - l.element.nodeStart.position[1],
+                                                   l.element.nodeEnd.position[2] - l.element.nodeStart.position[2])
+    @testset "β = $β, $(moved ? "moved" : "in place")" for β in (1e-10, 3e-10, 1e-9, 3e-9, 1e-8), moved in (false, true)
+        g(q) = moved ? rot(q) .+ (5.3, -2.1) : q
+        dirs(b) = (moved ? rot : identity).([(cos(b), sin(b)), (-sin(b), cos(b))])
+        xy = g.(bay)
+        _, beams = _ss_cell(xy)
+        sp = strip_split(xy, beams, dirs(β), fill(:discontinuous, 4), p)
+        sp0 = strip_split(xy, beams, dirs(0.0), fill(:discontinuous, 4), p)
+        @test abs(_ss_moments(sp.loads)[1] - p * Lx * Ly) <= sum(tolF, sp.loads) + 1e-12 * p * Lx * Ly
+        res, bound = _ss_closure(sp, xy, _SS_NOHOLE, p, 2)
+        @test res <= bound
+        for (l, l0) in zip(sp.loads, sp0.loads)
+            @test abs(_ss_moments([l])[1] - _ss_moments([l0])[1]) <= p * (Lx^2 + Ly^2) * tan(β) + tolF(l) + tolF(l0)
+        end
+    end
+end
+
 # ---- Unsupported zones (A-47 3b-7) -----------------------------------------------------
 # Two axes: a connected zone where both strips through every point are free at both ends
 # goes whole to the beam-end node nearest its centroid, as a force p·A·(−ẑ) and a moment
