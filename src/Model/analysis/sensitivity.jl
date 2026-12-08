@@ -604,16 +604,15 @@ pressure, which no `TributaryLoad` seed reaches. Throw when a nonzero `Tributary
 leaves such a load at one of its beam's end nodes unlisted ([`pressure_seed`](@ref) seeds
 both; list it with a zero seed to hold it fixed).
 """
-function _check_zone_seeds(lidx::_LoadIndex, s::ParameterSeed)
+function _check_zone_seeds(lidx::_LoadIndex, s::ParameterSeed, idx::_SeedIndex)
     any(((l, v),) -> l isa TributaryLoad && v[1] != 0, s.loads) || return nothing
     ends = IdDict{Node, Nothing}()
     for (l, v) in s.loads
         (l isa TributaryLoad && v[1] != 0) || continue
         ends[l.element.nodeStart] = nothing; ends[l.element.nodeEnd] = nothing
     end
-    listed = IdDict{AbstractLoad, Nothing}(l => nothing for (l, _) in s.loads)
     for l in lidx.loads
-        (l isa NodeLoad && l.id === :tributary_zone && haskey(ends, l.node) && !haskey(listed, l)) &&
+        (l isa NodeLoad && l.id === :tributary_zone && haskey(ends, l.node) && !haskey(idx.loads, l)) &&
             throw(ArgumentError("sensitivity: a TributaryLoad pressure seed leaves the " *
                 "$(nameof(typeof(l))) :tributary_zone at node $(l.node.nodeID) unseeded; that " *
                 "unsupported-zone load scales with the same pressure. Seed the whole split " *
@@ -653,7 +652,7 @@ function _foreach_rhs(f, ctx::_SensContext, lidx::Union{_LoadIndex, Nothing}, s:
         f(el.globalID, .-(_dK_u_element(el, idx, u, buf)::Array{Float64, ndims(u)}), nothing)
     end
     lidx === nothing && return nothing              # no seed can move a load (see `_sensitivity_state`)
-    _check_zone_seeds(lidx, s)
+    _check_zone_seeds(lidx, s, idx)
     for k in _touched_loads(lidx, s)
         load = lidx.loads[k]
         _dF_load(f, load, idx, get(idx.loads, load, _ZERO_LOAD_SEED))
@@ -861,7 +860,7 @@ function _basis_tangent_rhs(model::Union{Model, ShellModel}, f::StiffnessFactor,
         idx = _SeedIndex(s)
         for b in 1:nb
             lidx = lidxs[b]
-            _check_zone_seeds(lidx, s)
+            _check_zone_seeds(lidx, s, idx)
             for k in _touched_loads(lidx, s; strict = false)
                 load = lidx.loads[k]
                 _dF_load(load, idx, get(idx.loads, load, _ZERO_LOAD_SEED)) do gid, v, _
