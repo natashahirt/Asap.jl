@@ -553,6 +553,183 @@ function _complete_lt!(K::AbstractMatrix)
     return K
 end
 
+# =============================================================================
+# MITC3+ kernels (register A-44; design note docs/mitc3plus_plan.md §3)
+# =============================================================================
+#
+# Flat-facet MITC3+ of Lee, Lee & Bathe (2014), Computers and Structures 138, 12–23
+# (corpus `lee-lee-bathe-2014-mitc3plus`, cited [2014] with PDF page = printed − 11),
+# in the element frame. 20 local DOFs: [u v w θx θy θz] × 3 corners, then the bubble
+# b = (bx, by). Rotations θ = Σᵢ hᵢ θᵢ + f₄ b with h = (1 − r − s, r, s) and
+# f₄ = 27 r s (1 − r − s): [2014] Eq. (7), PDF p. 2, written with b = θ₄ − θ̄ (θ̄ the
+# corner mean), a change of the two internal variables only (note §3.3). r, s run from
+# node 1 to nodes 2 and 3 ([2014] Eq. (1)). Signs as `_Bbmat!`: transverse shear
+# γ = (w,x + θy, w,y − θx). θz takes no part (drilling is added after condensation).
+
+"""
+Distance d of the tying points (D), (E), (F) from the barycentre, [2014] Table 1 (PDF
+p. 3); "we choose and always use the distance d = 1/10,000" ([2014] PDF p. 5).
+"""
+const MITC3PLUS_D = 1 / 10_000
+
+"""
+    _add_mitc3plus_tying!(B, k, α, β, r, s, xr, yr, xs, ys) -> B
+
+Add α·e_rt + β·e_st, the displacement-based covariant transverse shear strains at the
+point (r, s), to row `k` of `B` (20 columns). With the director equal to the facet
+normal, e_rt = x,r·γ and e_st = x,s·γ up to the common factor t/4, which cancels
+(note §3.2 item 3); x,r = (xr, yr), x,s = (xs, ys).
+"""
+@inline function _add_mitc3plus_tying!(B::AbstractMatrix, k::Int, α, β, r, s, xr, yr, xs, ys)
+    px = α * xr + β * xs                 # coefficient of θy (γx = w,x + θy)
+    py = α * yr + β * ys                 # minus the coefficient of θx (γy = w,y − θx)
+    h = (1 - r - s, r, s)
+    f4 = 27 * r * s * (1 - r - s)
+    B[k, 3] -= α + β                     # w,r = w₂ − w₁, w,s = w₃ − w₁
+    B[k, 9] += α
+    B[k, 15] += β
+    @inbounds for i in 1:3
+        o = 6 * (i - 1)
+        B[k, o + 4] -= h[i] * py
+        B[k, o + 5] += h[i] * px
+    end
+    B[k, 19] -= f4 * py
+    B[k, 20] += f4 * px
+    return B
+end
+
+"""
+    _mitc3plus_shear_B!(Bc, Bĉ, ec, d) -> (Bc, Bĉ)
+
+The MITC3+ assumed transverse shear of [2014] Eq. (17) (PDF p. 4) on a flat triangle
+with element-frame node coordinates `ec`, tying points of Table 1 (PDF p. 3) at
+distance `d` (production: `MITC3PLUS_D`):
+
+    γ(r, s) = Bc·u + (Bĉ·u / 3) · J⁻ᵀ (3s − 1, 1 − 3r)
+
+- `Bc` (2×20): the Cartesian constant part, J⁻ᵀ of Eq. (15) (tying points (A), (B), (C)).
+- `Bĉ` (1×20): ĉ of Eq. (16), (e_rt⁽ᶠ⁾ − e_rt⁽ᴰ⁾) − (e_st⁽ᶠ⁾ − e_st⁽ᴱ⁾), covariant.
+
+J = [x,r x,s] is the constant Jacobian of the facet. Generic in the number type.
+"""
+function _mitc3plus_shear_B!(Bc::AbstractMatrix, Bĉ::AbstractMatrix, ec, d)
+    xr, yr, xs, ys, J = _tri_jacobian(ec)
+    T = eltype(Bc)
+    fill!(Bc, zero(T))
+    fill!(Bĉ, zero(T))
+    o3 = one(T) / 3
+    o6 = one(T) / 6
+    tw3 = 2 * one(T) / 3
+    g = (xr, yr, xs, ys)
+    # Eq. (15): ê_rt = ⅔(e_rt⁽ᴮ⁾ − ½e_st⁽ᴮ⁾) + ⅓(e_rt⁽ᶜ⁾ + e_st⁽ᶜ⁾),
+    #           ê_st = ⅔(e_st⁽ᴬ⁾ − ½e_rt⁽ᴬ⁾) + ⅓(e_rt⁽ᶜ⁾ + e_st⁽ᶜ⁾);
+    # (A) = (1/6, 2/3), (B) = (2/3, 1/6), (C) = (1/6, 1/6).
+    _add_mitc3plus_tying!(Bc, 1, tw3, -o3, tw3, o6, g...)     # (B)
+    _add_mitc3plus_tying!(Bc, 1, o3, o3, o6, o6, g...)        # (C)
+    _add_mitc3plus_tying!(Bc, 2, -o3, tw3, o6, tw3, g...)     # (A)
+    _add_mitc3plus_tying!(Bc, 2, o3, o3, o6, o6, g...)        # (C)
+    # Eq. (16): (D) = (1/3 + d, 1/3 − 2d), (E) = (1/3 − 2d, 1/3 + d), (F) = (1/3 + d, 1/3 + d).
+    _add_mitc3plus_tying!(Bĉ, 1, one(T), -one(T), o3 + d, o3 + d, g...)   # (F)
+    _add_mitc3plus_tying!(Bĉ, 1, -one(T), zero(T), o3 + d, o3 - 2d, g...) # (D)
+    _add_mitc3plus_tying!(Bĉ, 1, zero(T), one(T), o3 - 2d, o3 + d, g...)  # (E)
+    # Cartesian γ = J⁻ᵀ (e_rt, e_st), J⁻ᵀ = [ys −yr; −xs xr] / J (note §3.2 item 3).
+    @inbounds for j in 1:20
+        er, es = Bc[1, j], Bc[2, j]
+        Bc[1, j] = (ys * er - yr * es) / J
+        Bc[2, j] = (xr * es - xs * er) / J
+    end
+    return Bc, Bĉ
+end
+
+"""
+    _add_mitc3plus_bending_shear!(K, Bb, DBb, Bc, DBc, Bĉ, gradN, ec, Ae, Db, H, d) -> K
+
+Add the MITC3+ bending and transverse shear stiffness to the upper triangle of the
+20×20 `K` (complete it with `_complete_lt!`), in closed form (note §3.5; no quadrature):
+
+- corner bending A·Bbᵀ Db Bb, the constant curvature of Σ hᵢθᵢ (`_Bbmat!`);
+- corner–bubble bending 0, since ∫∇f₄ dA = 0 (f₄ vanishes on the boundary);
+- bubble–bubble bending from ∫∇f₄∇f₄ᵀ dA = (81/20)·A·Σₐ ∇λₐ∇λₐᵀ;
+- shear A·Bcᵀ H Bc + (1/9)·tr(J⁻¹ H J⁻ᵀ V)·Bĉᵀ Bĉ, V = [A/2 A/4; A/4 A/2]
+  (∫(3s − 1)² dA = ∫(1 − 3r)² dA = A/2, ∫(3s − 1)(1 − 3r) dA = A/4, ∫(3s − 1) dA =
+  ∫(1 − 3r) dA = 0), with `Bc`, `Bĉ` from `_mitc3plus_shear_B!`.
+
+`Db` (3×3) is the bending rigidity (t³/12·Dps for a homogeneous plate), `H` (2×2) the
+transverse shear rigidity (κGt·I), `gradN` the Cartesian ∇λₐ (`_compute_gradN_Ae!`),
+`Ae` the area, `d` the tying distance. Buffers: `Bb`, `DBb` 3×18; `Bc`, `DBc` 2×20;
+`Bĉ` 1×20. Generic in the number type.
+"""
+function _add_mitc3plus_bending_shear!(K::AbstractMatrix, Bb::AbstractMatrix, DBb::AbstractMatrix,
+                                       Bc::AbstractMatrix, DBc::AbstractMatrix, Bĉ::AbstractMatrix,
+                                       gradN::AbstractMatrix, ec, Ae, Db::AbstractMatrix,
+                                       H::AbstractMatrix, d)
+    # Corner bending.
+    _Bbmat!(Bb, gradN)
+    _add_btdb!(K, Bb, Ae, Db, DBb)
+
+    # Bubble bending. κ(f₄b) = g₁·L₁b + g₂·L₂b with g = ∇f₄ (`_Bbmat!` signs): L₁b =
+    # (by, 0, −bx), L₂b = (0, −bx, by). Lp·e_α as (row of κ, sign), indexed [p][α].
+    c = 81 * Ae / 20
+    g11 = c * (gradN[1, 1]^2 + gradN[2, 1]^2 + gradN[3, 1]^2)
+    g12 = c * (gradN[1, 1] * gradN[1, 2] + gradN[2, 1] * gradN[2, 2] + gradN[3, 1] * gradN[3, 2])
+    g22 = c * (gradN[1, 2]^2 + gradN[2, 2]^2 + gradN[3, 2]^2)
+    G = ((g11, g12), (g12, g22))
+    L = (((3, -1), (1, 1)), ((2, -1), (3, 1)))
+    @inbounds for β in 1:2, α in 1:β
+        kαβ = zero(eltype(K))
+        for p in 1:2, q in 1:2
+            (i, si), (j, sj) = L[p][α], L[q][β]
+            kαβ += (si * sj) * G[p][q] * Db[i, j]
+        end
+        K[18 + α, 18 + β] += kαβ
+    end
+
+    # Shear, constant part.
+    _mitc3plus_shear_B!(Bc, Bĉ, ec, d)
+    _add_btdb!(K, Bc, Ae, H, DBc)
+
+    # Shear, linear part: (1/9)·tr(M V)·Bĉᵀ Bĉ with M = J⁻¹ H J⁻ᵀ, J⁻¹ rows
+    # (ys, −xs)/J and (−yr, xr)/J.
+    xr, yr, xs, ys, J = _tri_jacobian(ec)
+    a1, a2 = ys / J, -xs / J
+    b1, b2 = -yr / J, xr / J
+    m11 = a1 * (H[1, 1] * a1 + H[1, 2] * a2) + a2 * (H[2, 1] * a1 + H[2, 2] * a2)
+    m22 = b1 * (H[1, 1] * b1 + H[1, 2] * b2) + b2 * (H[2, 1] * b1 + H[2, 2] * b2)
+    m12 = a1 * (H[1, 1] * b1 + H[1, 2] * b2) + a2 * (H[2, 1] * b1 + H[2, 2] * b2)
+    m21 = b1 * (H[1, 1] * a1 + H[1, 2] * a2) + b2 * (H[2, 1] * a1 + H[2, 2] * a2)
+    kĉ = (Ae / 2 * (m11 + m22) + Ae / 4 * (m12 + m21)) / 9
+    @inbounds for j in 1:20
+        cj = kĉ * Bĉ[1, j]
+        for i in 1:j
+            K[i, j] += Bĉ[1, i] * cj
+        end
+    end
+    return K
+end
+
+"""
+    _condense_bubble!(Kc, K) -> Kc
+
+Static condensation of the bubble DOFs 19:20 of the symmetric 20×20 `K` into the 18×18
+`Kc = K_cc − K_cb K_bb⁻¹ K_bc` ([2014] PDF p. 2: "static condensation can be carried
+out on the element level for the rotations α₄ and β₄"; note §3.3). The bubble carries
+no load (note §3.3), so the condensed load term is zero. K_bb⁻¹ is the explicit 2×2
+inverse, so any number type passes.
+"""
+function _condense_bubble!(Kc::AbstractMatrix, K::AbstractMatrix)
+    p, q, r = K[19, 19], K[19, 20], K[20, 20]
+    Δ = p * r - q * q
+    @inbounds for j in 1:18
+        # (K_bb⁻¹ K_bc)[:, j]
+        w1 = (r * K[19, j] - q * K[20, j]) / Δ
+        w2 = (p * K[20, j] - q * K[19, j]) / Δ
+        for i in 1:j
+            Kc[i, j] = K[i, j] - K[i, 19] * w1 - K[i, 20] * w2
+        end
+    end
+    return _complete_lt!(Kc)
+end
+
 """
     local_K(elem::ShellTri3) -> Matrix{Float64}
 

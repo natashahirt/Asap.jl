@@ -218,6 +218,11 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
     ["_frame_K_global($(nameof(T)))" => (Asap._frame_K_global,
         (typeof(ELS[T]), Vector{Float64}, Vector{Float64}, ntuple(_ -> Float64, 8)...)) for (T, _) in RELEASES]...,
     "_shell_K_global"             => (Asap._shell_K_global, (ShellTri3, Matrix{Float64}, Float64, Float64)),
+    # A-44 piece 1: MITC3+ kernels (no caller yet)
+    "_mitc3plus_shear_B!"         => (Asap._mitc3plus_shear_B!, (Matrix{Float64}, Matrix{Float64}, Matrix{Float64}, Float64)),
+    "_add_mitc3plus_bending_shear!" => (Asap._add_mitc3plus_bending_shear!, (ntuple(_ -> Matrix{Float64}, 7)...,
+                                      Matrix{Float64}, Float64, Matrix{Float64}, Matrix{Float64}, Float64)),
+    "_condense_bubble!"           => (Asap._condense_bubble!, (Matrix{Float64}, Matrix{Float64})),
     "_frame_M_global"             => (Asap._frame_M_global, (Element{FixedFixed}, Vector{Float64}, Vector{Float64},
                                       Float64, Float64, Float64, Float64, MassMatrixType)),
     "_frame_Kg_global"            => (Asap._frame_Kg_global, (Element{FixedFixed}, Vector{Float64}, Vector{Float64}, Float64)),
@@ -249,6 +254,11 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
         @inferred Asap._fill_R12!(zeros(12, 12), ntuple(i -> Float64(i), 9))
         @inferred Asap.R!(ELS[FixedFixed])
         @inferred Asap._shell_K_global(S1, X1, 0.2, 3e10)
+        @inferred Asap._mitc3plus_shear_B!(zeros(2, 20), zeros(1, 20), S1.ecoords_e, Asap.MITC3PLUS_D)
+        @inferred Asap._add_mitc3plus_bending_shear!(zeros(20, 20), zeros(3, 18), zeros(3, 18), zeros(2, 20),
+            zeros(2, 20), zeros(1, 20), zeros(3, 2), S1.ecoords_e, S1.area, Matrix(1.0I, 3, 3),
+            Matrix(1.0I, 2, 2), Asap.MITC3PLUS_D)
+        @inferred Asap._condense_bubble!(zeros(18, 18), Matrix(1.0I, 20, 20))
         @inferred Asap._plane_stress_D(3e10, 0.2)
         @inferred Asap._shell_membrane_A(0.2, 3e10, 0.2)
         @inferred Asap.global_K!(S1)
