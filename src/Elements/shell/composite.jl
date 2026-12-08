@@ -5,18 +5,19 @@ Composite Shell Elements for Asap.jl
 Triangular shell element for layered (composite) materials using Classical 
 Laminate Theory (CLT) and ABD matrix formulation.
 
-Uses the same T3FF (Triangular Flat-Facet) geometry as ShellTri3 but with
-laminate-based material stiffness instead of isotropic.
+Same flat-facet MITC3+ kinematics as ShellTri3 (see `local_K`), with the laminate's
+stiffness in place of the isotropic one.
 
 Mathematical foundation:
 - ABD matrices computed from ply stack using CLT
 - Membrane-bending coupling (B matrix) included
-- Transverse shear with Vinson-Sierakowski correction
+- Transverse shear stiffness H with Vinson-Sierakowski correction
 
 References:
 [1] R.M. Jones, "Mechanics of Composite Materials", 2nd Ed., 1999
 [2] Barbero, "Introduction to Composite Materials Design", 3rd Ed., 2015
-[3] Cui et al, "Analysis of plates and shells using ES-FEM", Comput Mech 2010
+[3] Lee, Lee & Bathe, "The MITC3+ shell element and its performance",
+    Computers and Structures 138 (2014) 12–23
 
 Original FinEtools implementation by Petr Krysl (FinEtoolsFlexStructures.jl)
 Adapted for Asap.jl with permission - MIT License
@@ -118,95 +119,59 @@ end
 """
     local_K(elem::CompositeShellTri3) -> Matrix{Float64}
 
-Compute 18×18 element stiffness matrix in local coordinates.
+18×18 element stiffness in the element frame: **MITC3+ (flat-facet)** with a laminate
+(Lee, Lee & Bathe 2014, Computers and Structures 138, 12–23, corpus
+`lee-lee-bathe-2014-mitc3plus`; design note `docs/mitc3plus_plan.md` §3, §4.3), the same
+kinematics as `ShellTri3`:
 
-Uses ABD matrices from Classical Laminate Theory:
-- K = Bm'*A*Bm + Bm'*B*Bb + Bb'*B'*Bm + Bb'*D*Bb + Bs'*H*Bs + K_drilling
+- membrane A and extension–bending coupling B on the corner DOFs (CST strains ε₀ and the
+  constant corner curvature κ, `_Bmmat!`, `_Bbmat!`): Ae·[Bm; Bb]ᵀ [A B; Bᵀ 0] [Bm; Bb];
+- bending D and transverse shear H through the MITC3+ kernel
+  (`_add_mitc3plus_bending_shear!`: cubic-bubble rotation, [2014] Eq. (7), and the
+  assumed transverse shear of Eq. (17)); the bubble is condensed (`_condense_bubble!`);
+- the equilibrated drilling penalty (`_add_equilibrated_drilling!`, scale 1), added after
+  condensation (note §4.2, Q5).
 
-The extension-bending coupling (B matrix) allows proper modeling of 
-asymmetric laminates.
+The coupling B does not reach the bubble: ε₀ is constant and the bubble curvature
+integrates to zero over the element (f₄ = 0 on the boundary), so ∫ε₀ᵀ B κ_bubble dA = 0
+(note §4.3, derived). No shear stabilisation factor is applied to H (note §3.6, Q3).
+
+ENGINEERING JUDGMENT (note Q7): [2014] and Lee & Bathe (2004) test isotropic homogeneous
+shells only. Using the laminate's A, B, D and H in MITC3+ rests on the assumed-strain
+field being independent of the material; the evidence is this package's own tests
+(rank, isotropy, B-coupling and unsymmetric-laminate membrane and bending patch tests,
+`test/elements/shell/test_composite_mitc3plus.jl`). Curved shells are faceted, each
+node has 6 DOF (θz through the drilling penalty), and fold lines are facet-assembled.
 """
 function local_K(elem::CompositeShellTri3)
-    lam = elem.laminate
-    Ae = elem.area
-    ecoords_e = elem.ecoords_e
-    t = thickness(lam)
-    
-    # Get ABD matrices
-    A, B, D = laminate_stiffnesses(lam)
-    H = laminate_transverse_shear_stiffness(lam)
-    
-    # Preallocate
-    K = zeros(18, 18)
-    gradN_e = zeros(3, 2)
-    Bm = zeros(3, 18)
-    Bb = zeros(3, 18)
-    Bs = zeros(2, 18)
-    
-    # Temporary storage for matrix products
-    ABm = zeros(3, 18)
-    BBm = zeros(3, 18)
-    BBb = zeros(3, 18)
-    DBb = zeros(3, 18)
-    HBs = zeros(2, 18)
-    
-    # Compute gradients
-    gradN_e, _ = _compute_gradN_Ae!(gradN_e, ecoords_e)
-    
-    # Build strain-displacement matrices
-    _Bmmat!(Bm, gradN_e)
-    _Bbmat!(Bb, gradN_e)
-    _Bsmat!(Bs, ecoords_e, Ae)
-    
-    # --- Membrane stiffness: Bm' * A * Bm ---
-    mul!(ABm, A, Bm)
-    _add_btc!(K, Bm, ABm, Ae)
-    
-    # --- Extension-bending coupling: Bm' * B * Bb + Bb' * B' * Bm ---
-    mul!(BBb, B, Bb)
-    _add_btc!(K, Bm, BBb, Ae)  # Bm' * B * Bb
-    
-    mul!(BBm, B', Bm)  # B' * Bm (B is generally not symmetric)
-    _add_btc!(K, Bb, BBm, Ae)  # Bb' * B' * Bm
-    
-    # --- Bending stiffness: Bb' * D * Bb ---
-    mul!(DBb, D, Bb)
-    _add_btc!(K, Bb, DBb, Ae)
-    
-    # --- Transverse shear stiffness with stabilization ---
-    # Shear factor from Lyly-Stenberg-Vihinen stabilization
-    mult_el_size = 5.0 / 12.0 / 1.5
-    shear_factor = t^2 / (t^2 + mult_el_size * 2.0 * Ae)
-    
-    mul!(HBs, H, Bs)
-    _add_btc!(K, Bs, HBs, shear_factor * Ae)
-    
-    # Make symmetric (numerical cleanup)
-    for i in 2:18
-        for j in 1:(i-1)
-            avg = (K[i,j] + K[j,i]) / 2
-            K[i,j] = avg
-            K[j,i] = avg
-        end
-    end
-    
-    # Same equilibrated drilling penalty as ShellTri3, at the default scale.
-    _add_equilibrated_drilling!(K, gradN_e, 1.0)
-    
-    return K
+    gradN = zeros(3, 2)
+    _compute_gradN_Ae!(gradN, elem.ecoords_e)
+    K20 = _composite_K20(elem.ecoords_e, gradN, elem.area, elem.laminate)
+    K = _condense_bubble!(zeros(18, 18), K20)
+    return _add_equilibrated_drilling!(K, gradN, 1.0)
 end
 
-"""Add B' * C contribution to K (where C = D*B for some stiffness D)."""
-function _add_btc!(K::Matrix{Float64}, B::Matrix{Float64}, C::Matrix{Float64}, factor::Float64)
-    # K += factor * B' * C
-    n = size(B, 2)
-    for j in 1:n
-        for i in 1:n
-            for k in axes(B, 1)
-                K[i, j] += factor * B[k, i] * C[k, j]
-            end
-        end
-    end
+"""
+    _composite_K20(ec, gradN, Ae, lam) -> Matrix{Float64}
+
+The uncondensed 20×20 laminate stiffness of [`local_K`](@ref) (corner DOFs
+`[u v w θx θy θz]`×3, then the bubble (bx, by)), without drilling, **upper triangle
+only** (as the MITC3+ kernel fills it; `_condense_bubble!` reads only that triangle).
+`ec` element-frame node coordinates (3×2), `gradN` from `_compute_gradN_Ae!`, `Ae` the
+area. Membrane and coupling rows have no bubble entries (columns 19:20 never written).
+"""
+function _composite_K20(ec::AbstractMatrix, gradN::AbstractMatrix, Ae::Float64, lam::Laminate)
+    A, B, D = laminate_stiffnesses(lam)
+    H = laminate_transverse_shear_stiffness(lam)
+    K = zeros(20, 20)
+    # Generalised strains [ε₀; κ] = Bε·d on the corner DOFs; [A B; Bᵀ 0] adds membrane
+    # and both coupling blocks (B need not be symmetric), D goes through the kernel.
+    Bε = zeros(6, 18)
+    _Bmmat!(view(Bε, 1:3, :), gradN)
+    _Bbmat!(view(Bε, 4:6, :), gradN)
+    _add_btdb!(K, Bε, Ae, [A B; B' zeros(3, 3)], zeros(6, 18))
+    _add_mitc3plus_bending_shear!(K, zeros(3, 18), zeros(3, 18), zeros(2, 20), zeros(2, 20),
+                                  zeros(1, 20), gradN, ec, Ae, D, H, MITC3PLUS_D)
     return K
 end
 

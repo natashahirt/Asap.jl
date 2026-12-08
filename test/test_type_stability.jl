@@ -223,6 +223,8 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
     "_add_mitc3plus_bending_shear!" => (Asap._add_mitc3plus_bending_shear!, (ntuple(_ -> Matrix{Float64}, 7)...,
                                       Matrix{Float64}, Float64, Matrix{Float64}, Matrix{Float64}, Float64)),
     "_condense_bubble!"           => (Asap._condense_bubble!, (Matrix{Float64}, Matrix{Float64})),
+    # A-44 piece 3: CompositeShellTri3 on the MITC3+ kernel
+    "local_K(CompositeShellTri3)" => (Asap.local_K, (CompositeShellTri3,)),
     "_frame_M_global"             => (Asap._frame_M_global, (Element{FixedFixed}, Vector{Float64}, Vector{Float64},
                                       Float64, Float64, Float64, Float64, MassMatrixType)),
     "_frame_Kg_global"            => (Asap._frame_Kg_global, (Element{FixedFixed}, Vector{Float64}, Vector{Float64}, Float64)),
