@@ -286,8 +286,9 @@ within it are one; two edges are parallel when each one's extent across the othe
 it; a profile segment no longer than it along its beam is not refined (it misplaces at most
 its largest width × the tolerance of load, `_refine_profile`). An edge runs along an axis
 only to rounding (`|Δt| < 1e-12` m): taking it within the tolerance would drop a thin
-cell's short-edge load and tighten its profile tolerance (3b-6 report). With two axes turned β from the edges of an Lx × Ly rectangle, each beam's total
-moves from β = 0 by at most p·(Lx² + Ly²)·tan β (A-47 3b-6, relation H6).
+cell's short-edge load and tighten its profile tolerance (3b-6 report). With two axes
+turned β from the edges of an Lx × Ly rectangle, each beam's total moves from β = 0 by at
+most p·(Lx² + Ly²)·tan β (A-47 3b-6, relation H6).
 """
 function strip_split(outline::Vector{NTuple{2, Float64}},
                      beams::AbstractVector{<:Union{Nothing, FrameElement}},
@@ -882,25 +883,23 @@ they differ by at most `W` at every point, and the load the segment misplaces is
 largest distance from `o` to the segment). A moment vector can change sign: at most
 `2W·ltol`. `W` is the true largest value, which the samples can miss (the sampled peak is
 not a bound). Every other segment holds `tol/2` at its check points (a sampled check, not a
-proven bound between them). The 40-bisection throw is a backstop only: a segment of an
-edge of length `L` is bisected at depth 40 only if `L > 2⁴⁰·ltol`, and no edge is longer
-than the outline's bounding-box diagonal, `≤ 10⁶·ltol`.
+proven bound between them). The recursion ends: a segment no longer than `ltol` is
+accepted and no edge is longer than the bounding-box diagonal, `≤ 10⁶·ltol`, so the depth
+is at most about 20.
 """
 function _refine_profile(f, ::Type{V}, segs, ivs, tol, e::Int, ltol::Float64) where {V}
     α, v = eltype(V)[], V[]          # eltype: the number type of a width or a moment vector
     P, Q, _ = segs[1][e]
     lα = ltol / hypot(Q[1] - P[1], Q[2] - P[2])     # ltol as a fraction of the edge
     # Recursion through the argument `r`: a closure that names itself is boxed.
-    function refine!(r, Ps, a, fa, m, fm, b, fb, depth)        # m = (a + b) / 2, fm = f(Ps, m)
+    function refine!(r, Ps, a, fa, m, fm, b, fb)        # m = (a + b) / 2, fm = f(Ps, m)
         l, h = (a + m) / 2, (m + b) / 2
         fl, fh = f(Ps, l), f(Ps, h)
         err = max(_pnorm(fl .- (3 .* fa .+ fb) ./ 4), _pnorm(fm .- (fa .+ fb) ./ 2),
                   _pnorm(fh .- (fa .+ 3 .* fb) ./ 4))
         if err > tol / 2 && b - a > lα
-            depth < 40 || throw(ArgumentError(
-                "strip_split: the profile on edge $e did not reach 1e-4 of its peak in 40 bisections."))
-            r(r, Ps, a, fa, l, fl, m, fm, depth + 1)
-            r(r, Ps, m, fm, h, fh, b, fb, depth + 1)
+            r(r, Ps, a, fa, l, fl, m, fm)
+            r(r, Ps, m, fm, h, fh, b, fb)
         else
             push!(α, b); push!(v, fb)
         end
@@ -911,7 +910,7 @@ function _refine_profile(f, ::Type{V}, segs, ivs, tol, e::Int, ltol::Float64) wh
         fa = f(Ps, a)
         (isempty(α) || α[end] != a || v[end] != fa) && (push!(α, a); push!(v, fa))
         m = (a + b) / 2
-        return refine!(refine!, Ps, a, fa, m, f(Ps, m), b, f(Ps, b), 0)
+        return refine!(refine!, Ps, a, fa, m, f(Ps, m), b, f(Ps, b))
     end
     for (a, b, Ps) in ivs
         interval!(Ps, a, b)

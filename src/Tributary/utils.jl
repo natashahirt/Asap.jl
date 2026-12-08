@@ -499,7 +499,8 @@ end
 """
     _point_in_polygon(pt, poly_pts) -> Bool
 
-Check if a point is strictly inside a polygon using ray casting (crossing number).
+Check if a point is inside a polygon by ray casting (crossing number); a point on the
+boundary may go either way.
 False below 3 vertices. Generic in the coordinate types (`shell_tris_in_region` takes any
 `Real` region).
 """

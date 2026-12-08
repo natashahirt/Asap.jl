@@ -1246,8 +1246,12 @@ end
     # bisections (fd7a091). A segment no longer than ltol along its beam is now accepted: a
     # width w ≥ 0 and its interpolant between the exact end values both lie in [0, W] (W the
     # largest width on the segment), so the segment misplaces at most W·ℓ of load (ℓ ≤ ltol
-    # its length) and W·ℓ·r of moment about o (r the farthest beam end from o). Every strip
-    # is a chord of the cell, ≤ its diagonal d, and |sin θ₁| + |sin θ₂| ≤ √2: W ≤ √2·d.
+    # its length) and W·ℓ·r of moment about o (r the farthest beam end from o).
+    # W, by hand: a width is Σₖ |sin θₖ|·Dₖ ≤ D₁ + D₂, Dₖ the lever-rule reaction of the
+    # axis-k strip (length ℓₖ), ≤ ∫ sₖ dξ. Every strip is pinned at both ends (one c), so
+    # sₖ = Lₒ⁴/(ℓₖ⁴ + Lₒ⁴) ≤ aₒ⁴/(ℓₖ⁴ + aₒ⁴), aₒ the longest axis-o strip, and
+    # Dₖ ≤ ℓₖ·aₒ⁴/(ℓₖ⁴ + aₒ⁴) ≤ min(aₖ, (3^¾/4)·aₒ) (the maximum over ℓ is at ℓ = aₒ/3^¼).
+    # A strip turned β from the Lx edge is a chord no longer than Lx/cos β (Ly/cos β across).
     p = 4.0e3
     rot(q) = (cosd(37.0) * q[1] - sind(37.0) * q[2], sind(37.0) * q[1] + cosd(37.0) * q[2])
     blen(l) = hypot(l.element.nodeEnd.position[1] - l.element.nodeStart.position[1],
@@ -1262,7 +1266,8 @@ end
         β = k * ltol / Lx
         _, beams = _ss_cell(xy)
         sp = strip_split(xy, beams, rot.([(cos(β), sin(β)), (-sin(β), cos(β))]), fill(:discontinuous, 4), p)
-        W = sqrt(2) * hypot(Lx, Ly)
+        ax, ay, c = Lx / cos(β), Ly / cos(β), 3^0.75 / 4
+        W = min(ax, c * ay) + min(ay, c * ax)
         @test any(l -> short(l, ltol) > 0, sp.loads)
         @test abs(_ss_moments(sp.loads)[1] - p * Lx * Ly) <=
               sum(l -> tolF(l) + p * W * short(l, ltol), sp.loads) + 1e-12 * p * Lx * Ly

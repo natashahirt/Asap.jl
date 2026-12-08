@@ -164,7 +164,8 @@ function accumulatedisp!(
         # `Δy` (`Δz`) adds `+Δ·DPoint` (the sign rules of `_fem_spread!`): direction −1.
         a, b, Δy, Δz, _, _ = _couple_piece(ep.Rv, mpos, load.moments, load.pressure, L, k)
         if b > a
-            sag!(a, b, -Δy / (b - a), -Δy / (b - a), -Δz / (b - a), -Δz / (b - a))
+            q = 1 / (b - a)
+            sag!(a, b, -Δy * q, -Δy * q, -Δz * q, -Δz * q)
         else
             @inbounds for j in eachindex(xvals)
                 Dy[j] += Δy * DPoint(element, 1.0, L, xvals[j], a / L, ep.E, ep.Ix)

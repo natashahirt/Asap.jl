@@ -154,7 +154,7 @@ function shell_tris_in_region(shells::Vector{<:ShellElement},
     # Refuse a region that is not a simple polygon of nonzero area (`_check_polygon`, in
     # a local frame with its origin at the bounding-box minimum, as it asks).
     v = NTuple{2, Float64}[(Float64(p[1]), Float64(p[2])) for p in polygon]
-    lo = isempty(v) ? (0.0, 0.0) : (minimum(first, v), minimum(last, v))
+    lo = (minimum(first, v), minimum(last, v))
     _check_polygon([(p[1] - lo[1], p[2] - lo[2]) for p in v], "shell_tris_in_region: the region polygon")
     result = ShellTri3[]
     
