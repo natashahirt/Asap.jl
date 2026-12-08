@@ -36,10 +36,16 @@
         @test s.ρ ≈ 490 * pcf rtol = rtol
         @test s.Ay ≈ 5 * inch^2 rtol = rtol
         @test s.Az ≈ 3 * inch^2 rtol = rtol
-        # The defaults are Inf (shear-rigid) and 1 kg/m³.
-        q = Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4"; Ay = 3000.0u"mm^2")
+        # The shear areas default to Inf (shear-rigid).
+        q = Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4", 7850.0u"kg/m^3"; Ay = 3000.0u"mm^2")
         @test q.Ay ≈ 0.003 rtol = rtol
-        @test q.Az == Inf && q.ρ == 1.0
+        @test q.Az == Inf && q.ρ == 7850.0
+        # The density has no default (audit model S4): a default of 1 kg/m³ made
+        # GravityLoad and modal mass ~7850x too small without an error.
+        @test_throws MethodError Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4")
+        @test_throws MethodError Section(1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
+        @test_throws MethodError TrussSection(1u"m^2", 1u"Pa")
+        @test_throws MethodError TrussSection(1.0, 1.0)
     end
 
     @testset "Material, Section(mat, …), TrussSection, ShellSection" begin
@@ -202,14 +208,14 @@
         @test_throws ArgumentError ParameterSeed(shells = [shell => (; thickness = 1.0u"mm")])
         @test_throws ArgumentError ParameterSeed(loads = [GravityLoad(el, 9.81) => 1.0u"m/s^2"])
         # Section shear areas are keywords of the Quantity method, Quantities there only.
-        @test_throws TypeError Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4"; Ay = 0.003)
+        @test_throws TypeError Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4", 7850.0u"kg/m^3"; Ay = 0.003)
     end
 
     @testset "wrong dimension throws" begin
-        @test_throws Unitful.DimensionError Section(1u"m^2", 1e3u"lbf", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4")
+        @test_throws Unitful.DimensionError Section(1u"m^2", 1e3u"lbf", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4", 7850.0u"kg/m^3")
         @test_throws Unitful.DimensionError Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4",
                                                     77u"kN/m^3")
-        @test_throws Unitful.DimensionError Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4";
+        @test_throws Unitful.DimensionError Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4", 7850.0u"kg/m^3";
                                                     Ay = 1u"m")
         @test_throws Unitful.DimensionError TrussSection(1u"m^2", 1u"Pa", 490u"lbf/ft^3")
         @test_throws Unitful.DimensionError Asap.Material(200u"GPa", 77u"GPa", 77u"kN/m^3", 0.3)
@@ -234,10 +240,10 @@
     end
 
     @testset "mixed Quantity and plain arguments throw" begin
-        @test_throws MethodError Section(1.0, 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4")
-        @test_throws MethodError Section(1u"m^2", 2e11, 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4")
+        @test_throws MethodError Section(1.0, 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4", 7850.0u"kg/m^3")
+        @test_throws MethodError Section(1u"m^2", 2e11, 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4", 7850.0u"kg/m^3")
         @test_throws MethodError Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4", 7850.0)
-        @test_throws MethodError TrussSection(1u"m^2", 2e11)
+        @test_throws MethodError TrussSection(1u"m^2", 2e11, 7850.0u"kg/m^3")
         @test_throws MethodError Asap.Material(200e9, 77u"GPa", 7850u"kg/m^3", 0.3)
         @test_throws MethodError ShellSection(0.15, 30u"GPa", 0.2)
         @test_throws MethodError Node(Any[1.0u"m", 2.0, 3.0], :free)

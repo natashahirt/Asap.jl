@@ -26,13 +26,13 @@ using LinearAlgebra: norm
         # Column section
         col_section = Section(
             0.015u"m^2", E, G,
-            3e-4u"m^4", 1e-4u"m^4", 5e-6u"m^4"
+            3e-4u"m^4", 1e-4u"m^4", 5e-6u"m^4", 7850.0u"kg/m^3"
         )
         
         # Beam section (larger)
         beam_section = Section(
             0.02u"m^2", E, G,
-            5e-4u"m^4", 2e-4u"m^4", 8e-6u"m^4"
+            5e-4u"m^4", 2e-4u"m^4", 8e-6u"m^4", 7850.0u"kg/m^3"
         )
         
         # Nodes: 2 stories, single bay
@@ -113,7 +113,7 @@ using LinearAlgebra: norm
         # Moderately slender section
         section = Section(
             0.01u"m^2", E, G,
-            1e-4u"m^4", 1e-4u"m^4", 1e-5u"m^4"
+            1e-4u"m^4", 1e-4u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3"
         )
         
         nodes = [
@@ -150,7 +150,7 @@ using LinearAlgebra: norm
     @testset "Amplification: lateral + gravity cantilever" begin
         L = 3.0u"m"
         section = Section(0.01u"m^2", 200e9u"Pa", 77e9u"Pa", 
-                         1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4")
+                         1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4", 7850.0u"kg/m^3")
         
         nodes = [
             Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed),
@@ -175,7 +175,7 @@ using LinearAlgebra: norm
     # moved by Δx: M_y = V·L + P·Δx, so the base reaction is −(V·L + P·Δx). The
     # first-order reaction −V·L leaves out P·Δx (~6 % here).
     @testset "Reactions include K_G (frame and unified model)" begin
-        sec = Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1e-5)
+        sec = Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1e-5, 7850.0)
         L = 4.0; P = 200e3; V = 5e3
         for M in (FrameModel, Model)
             n = [Node([0.0, 0.0, 0.0], :fixed), Node([0.0, 0.0, L / 2], :free),
@@ -207,7 +207,7 @@ using LinearAlgebra: norm
     # (d) events: the writer's first-order factor, then one P-Δ factor and one
     #     numeric refactor per further iteration (symbolic reuse).
     @testset "T2 P-Δ on the factor (A-8 1d)" begin
-        sec = Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1e-5)      # SI: m², Pa, Pa, m⁴, m⁴, m⁴
+        sec = Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1e-5, 7850.0)      # SI: m², Pa, Pa, m⁴, m⁴, m⁴
         n = [Node([0.0, 0.0, 0.0], :fixed), Node([6.0, 0.0, 0.0], :fixed),
              Node([0.0, 0.0, 3.5], :free), Node([6.0, 0.0, 3.5], :free),
              Node([0.0, 0.0, 7.0], :free), Node([6.0, 0.0, 7.0], :free)]   # m
@@ -250,7 +250,7 @@ using LinearAlgebra: norm
     @testset "non-finite state throws (A-8 1d)" begin
         # The ladder accepts a Cholesky with NaN pivots, so solve_pdelta! checks the
         # displacements of every iteration before writing them.
-        sec = Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1e-5)
+        sec = Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1e-5, 7850.0)
         n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([0.0, 0.0, 4.0], :free)
         pm = Model([n1, n2], Element[Element(n1, n2, sec)],
                    Asap.AbstractLoad[NodeForce(n2, [1.0e3, 0.0, -1.0e4]), NodeForce(n2, [0.0, NaN, 0.0])])
@@ -260,7 +260,7 @@ using LinearAlgebra: norm
     # the ladder factors it by LDLᵀ and the iteration used to "converge" (amplification
     # 1.95, 0.47, 0.22 at P/Pcr = 1.5, 3, 5). Now it throws, naming the iteration.
     @testset "S + K_G not positive definite throws (critic B1)" begin
-        sec = Section(0.01, 200e9, 77e9, 1e-5, 1e-5, 1e-6)        # SI
+        sec = Section(0.01, 200e9, 77e9, 1e-5, 1e-5, 1e-6, 7850.0)        # SI
         E = 200e9; I = 1e-5; L = 4.0                               # Pa, m⁴, m
         Pcr = π^2 * E * I / (4 * L^2)                              # fixed-free Euler load, N
         function cantilever(P; ne = 4)
@@ -286,7 +286,7 @@ using LinearAlgebra: norm
         # A portal whose first-order state is below its critical load but whose
         # second-order axial forces (overturning adds compression to the leeward column)
         # are not: S + K_G is positive definite at iteration 1, indefinite at 2.
-        bsec = Section(0.02, 200e9, 77e9, 1e-3, 1e-3, 1e-5)
+        bsec = Section(0.02, 200e9, 77e9, 1e-3, 1e-3, 1e-5, 7850.0)
         function portal(P, H; ne = 4)
             nodes = Node[]; els = Element[]; tops = Node[]
             for x in (0.0, 1.0)

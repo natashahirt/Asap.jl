@@ -26,7 +26,7 @@ _mom(p, f, o) = cross(collect(p .- o), collect(f))
 
 @testset "RigidLink support reactions (A-40)" begin
     A = 0.01; E = 200e9; Gm = 77e9; Iv = 1e-5; J = 2e-5
-    sec = Section(A, E, Gm, Iv, Iv, J)
+    sec = Section(A, E, Gm, Iv, Iv, J, 7850.0)
 
     # -------------------------------------------------------------------------
     # (1) Fixed base is the master of a link to W, 0.5 m away; column W→T 3 m;

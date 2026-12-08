@@ -8,7 +8,7 @@ using Unitful
 # distributed load w(x) sends ∫ w (L - x) / L and ∫ w x / L. Internal axial
 # force is tension positive.
 
-const _AX_SEC = Section(0.01u"m^2", 200e9u"Pa", 77e9u"Pa", 1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4")
+const _AX_SEC = Section(0.01u"m^2", 200e9u"Pa", 77e9u"Pa", 1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4", 7850.0u"kg/m^3")
 
 _ax_node(x, fix) = Node([x * u"m", 0.0u"m", 0.0u"m"], fix)
 

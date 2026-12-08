@@ -11,7 +11,7 @@ using ForwardDiff   # loads AsapForwardDiffExt (displacement_tangent / _adjoint)
 # the condensation (`K_II` from `_factor_stiffness(…; hold = masters)`). Plain SI
 # throughout: m, N, Pa.
 
-const _FC_SEC = Section(1.0e-2, 200e9, 77e9, 1.0e-4, 5.0e-5, 2.0e-5)
+const _FC_SEC = Section(1.0e-2, 200e9, 77e9, 1.0e-4, 5.0e-5, 2.0e-5, 7850.0)
 
 """Two storeys of four columns with edge beams; per floor a master node at the floor
 centre tied rigidly to the four column tops (a rigid diaphragm). Lateral loads at the
@@ -64,7 +64,7 @@ function _fc_events(f)
 end
 
 """A section that differs from `_FC_SEC` (another object and other values)."""
-_fc_stiffer() = Section(2.0e-2, 200e9, 77e9, 3.0e-4, 1.5e-4, 6.0e-5)
+_fc_stiffer() = Section(2.0e-2, 200e9, 77e9, 3.0e-4, 1.5e-4, 6.0e-5, 7850.0)
 
 @testset "Factor consumers (A-8 piece 1c)" begin
     @testset "drift participation and linear response: core = adapter, bitwise" begin

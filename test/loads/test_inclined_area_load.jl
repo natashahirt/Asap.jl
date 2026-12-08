@@ -14,7 +14,7 @@ using Unitful
 # flat: the 6 m edges a triangle of depth 3 m, the Ls edges a trapezoid of depth 3 m
 # with 3 m ramps.
 
-const _A31_SEC = Section(0.012u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4")
+const _A31_SEC = Section(0.012u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4", 7850.0u"kg/m^3")
 _a31_node(p) = Node([p[1] * u"m", p[2] * u"m", p[3] * u"m"], :fixed)
 
 """Quadrilateral panel on corners `P` (4 points, in order): four edge beams, fixed

@@ -66,7 +66,7 @@ using LinearAlgebra
         n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :xfree)
         section = Section(
             1.0e-2u"m^2", 100.0u"GPa", 40.0u"GPa",
-            1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4",
+            1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4", 7850.0u"kg/m^3",
         )
         model = FrameModel(
             [n1, n2],
@@ -90,7 +90,7 @@ using LinearAlgebra
     function a41g_bar(T, kx; solved = true)
         n1 = Node([0.0, 0.0, 0.0], :fixed)
         n2 = Node([1.0, 0.0, 0.0], :xfree)
-        sec = Section(1.0e-2, 100e9, 40e9, 1.0e-4, 1.0e-4, 1.0e-5)
+        sec = Section(1.0e-2, 100e9, 40e9, 1.0e-4, 1.0e-4, 1.0e-5, 7850.0)
         m = T([n1, n2], [Element(n1, n2, sec)], [NodeForce(n2, [1000.0, 0.0, 0.0])])
         process!(m)
         sp = Spring(n2, [kx, 0.0, 0.0])
@@ -234,7 +234,7 @@ using LinearAlgebra
         A = 100.0u"cm^2"
         G = 80.0u"GPa"
         J = 1.0u"cm^4"
-        sec = Section(A, E, G, I, I, J)
+        sec = Section(A, E, G, I, I, J, 7850.0u"kg/m^3")
         
         elem = Element(n1, n2, sec)
         elem.Ψ = 0.0  # Planar
@@ -290,7 +290,7 @@ using LinearAlgebra
         A = 100.0u"cm^2"
         G = 4.0u"GPa"
         J = 1.0u"cm^4"
-        sec = Section(A, E, G, I, I, J)
+        sec = Section(A, E, G, I, I, J, 7850.0u"kg/m^3")
         
         elem = Element(n1, n2, sec)
         elem.Ψ = 0.0
@@ -368,7 +368,7 @@ using LinearAlgebra
         A = 100.0u"cm^2"
         G = 80.0u"GPa"
         J = 1.0u"cm^4"
-        sec = Section(A, E, G, I, I, J)
+        sec = Section(A, E, G, I, I, J, 7850.0u"kg/m^3")
         
         elem = Element(n1, n2, sec)
         elem.Ψ = 0.0
@@ -438,7 +438,7 @@ using LinearAlgebra
         A = 100.0u"cm^2"
         G = 80.0u"GPa"
         J = 1.0u"cm^4"
-        sec = Section(A, E, G, I, I, J)
+        sec = Section(A, E, G, I, I, J, 7850.0u"kg/m^3")
         
         elem = Element(n1, n2, sec)
         elem.Ψ = 0.0
@@ -475,7 +475,7 @@ using LinearAlgebra
         n3 = Node([4.0u"m", 0.0u"m", 0.0u"m"], :free)
         section = Section(
             1.0e-2u"m^2", 100.0u"GPa", 40.0u"GPa",
-            1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4",
+            1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4", 7850.0u"kg/m^3",
         )
         e1 = Element(n1, n2, section)
         e2 = Element(n2, n3, section)
@@ -568,7 +568,7 @@ using LinearAlgebra
             n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)
             section = Section(
                 1.0e-2u"m^2", 100.0u"GPa", 40.0u"GPa",
-                1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4",
+                1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4", 7850.0u"kg/m^3",
             )
             element = Element(n1, n2, section)
             model = T([n1, n2], [element],
@@ -612,7 +612,7 @@ using LinearAlgebra
         n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)
         section = Section(
             1.0e-2u"m^2", 100.0u"GPa", 40.0u"GPa",
-            1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4",
+            1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4", 7850.0u"kg/m^3",
         )
         model = T([n1, n2], [Element(n1, n2, section)],
                   [NodeForce(n2, [0.0u"N", 0.0u"N", -1000.0u"N"])])

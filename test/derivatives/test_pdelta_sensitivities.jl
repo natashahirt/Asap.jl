@@ -161,7 +161,7 @@ _ps_u(; kw...) = (m = _ps_portal(; kw...)[1]; m.u[m.freeDOFs])
             push!(shells, ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2))
             push!(shells, ShellTri3((a, c, d), 0.2u"m", 30e9u"Pa", 0.2))
         end
-        beam = Element(grid[1, 1], grid[3, 1], Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 3e-5u"m^4", 8e-5u"m^4", 1e-5u"m^4"))
+        beam = Element(grid[1, 1], grid[3, 1], Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 3e-5u"m^4", 8e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3"))
         mixed = Model(collect(vec(grid)), [beam], shells,
                       Asap.AbstractLoad[NodeForce(grid[3, 2], [-1e3u"N", 0.0u"N", -1e3u"N"])])
         solve_pdelta!(mixed; tol = 1e-12)

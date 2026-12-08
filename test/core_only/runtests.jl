@@ -31,7 +31,7 @@ _loaded(name) = any(k -> k.name == name, keys(Base.loaded_modules))
         L, E, G, I, P = 2.0, 200e9, 77e9, 1.0e-5, 1.0e3
         n1 = Node([0.0, 0.0, 0.0], :fixed)
         n2 = Node([L, 0.0, 0.0], :free)
-        el = Element(n1, n2, Section(1.0e-3, E, G, I, I, 2.0e-5))
+        el = Element(n1, n2, Section(1.0e-3, E, G, I, I, 2.0e-5, 7850.0))
         m = Model([n1, n2], [el], AbstractLoad[NodeForce(n2, [0.0, 0.0, -P])])
         solve!(m)
         @test n2.displacement[3] ≈ -P * L^3 / (3 * E * I) rtol = 1e-10
@@ -117,7 +117,7 @@ _loaded(name) = any(k -> k.name == name, keys(Base.loaded_modules))
         base = [Node([x, y, 0.0], :fixed) for (x, y) in ((0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0))]
         top = [Node([x, y, H], :free) for (x, y) in ((0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0))]
         mid = Node([3.0, 2.0, H], :free)
-        s = Section(0.02, 200e9, 77e9, 2e-4, 2e-4, 1e-5)
+        s = Section(0.02, 200e9, 77e9, 2e-4, 2e-4, 1e-5, 7850.0)
         cols = [Element(base[i], top[i], s, :col) for i in 1:4]
         beams = [Element(top[i], top[mod1(i + 1, 4)], s, :beam) for i in 1:4]
         slab = [ShellTri3((top[i], top[mod1(i + 1, 4)], mid), 0.2, 30e9, 0.2; id = :slab) for i in 1:4]

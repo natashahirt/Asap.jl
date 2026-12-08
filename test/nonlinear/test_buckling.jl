@@ -31,7 +31,7 @@ using LinearAlgebra: norm
         I = b^4 / 12 * u"m^4"
         J = 0.141 * b^4 * u"m^4"  # Approx torsional constant for square
         
-        section = Section(A, E, G, I, I, J)
+        section = Section(A, E, G, I, I, J, 7850.0u"kg/m^3")
         
         # Create cantilever column with 10 elements
         n_elem = 10
@@ -84,7 +84,7 @@ using LinearAlgebra: norm
         Iy = h * b^3 / 12 * u"m^4"  # Weak axis (will buckle about this)
         J = 0.02 * (h + b) * (h * b)^3 / (h^2 + b^2) * u"m^4"  # Approx
         
-        section = Section(A, E, G, Ix, Iy, J)
+        section = Section(A, E, G, Ix, Iy, J, 7850.0u"kg/m^3")
         
         # Create fixed-pinned column
         n_elem = 8
@@ -136,7 +136,7 @@ using LinearAlgebra: norm
         # Simple cantilever under light load (stable)
         L = 3.0u"m"
         section = Section(0.01u"m^2", 200e9u"Pa", 77e9u"Pa", 
-                         1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4")
+                         1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4", 7850.0u"kg/m^3")
         
         nodes = [
             Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed),
@@ -158,7 +158,7 @@ using LinearAlgebra: norm
         # Just test that summary functions work without error
         L = 3.0u"m"
         section = Section(0.01u"m^2", 200e9u"Pa", 77e9u"Pa", 
-                         1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4")
+                         1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4", 7850.0u"kg/m^3")
         
         nodes = [
             Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed),
@@ -194,8 +194,8 @@ using LinearAlgebra: norm
             top = TrussNode([0.0, 0.0, L], [true, false, true])
             anchor = TrussNode([Lh, 0.0, L], :fixed)
             m = TrussModel([base, top, anchor],
-                           [TrussElement(base, top, TrussSection(Av, E)),
-                            TrussElement(top, anchor, TrussSection(Ah, E))],
+                           [TrussElement(base, top, TrussSection(Av, E, 7850.0)),
+                            TrussElement(top, anchor, TrussSection(Ah, E, 7850.0))],
                            [NodeForce(top, [0.0, 0.0, -P])])
             b = solve_buckling!(m; n = 2)
             @test b.n_modes >= 1
@@ -206,8 +206,8 @@ using LinearAlgebra: norm
             a = TrussNode([0.0, 0.0, 0.0], :fixed)
             c = TrussNode([1.0, 2.0, 2.0], :free)                 # m; L = 3, n = (1, 2, 2)/3
             d = TrussNode([3.0, 0.0, 0.0], :fixed); e = TrussNode([0.0, 3.0, 0.0], :fixed)
-            els = [TrussElement(a, c, TrussSection(0.01, 200e9)), TrussElement(d, c, TrussSection(0.01, 200e9)),
-                   TrussElement(e, c, TrussSection(0.01, 200e9))]
+            els = [TrussElement(a, c, TrussSection(0.01, 200e9, 7850.0)), TrussElement(d, c, TrussSection(0.01, 200e9, 7850.0)),
+                   TrussElement(e, c, TrussSection(0.01, 200e9, 7850.0))]
             m = TrussModel([a, c, d, e], els, [NodeForce(c, [1.0e3, -2.0e3, -3.0e4])])
             solve!(m)
             el = els[1]

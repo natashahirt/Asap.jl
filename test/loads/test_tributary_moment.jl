@@ -16,7 +16,7 @@ using Unitful
 #     end forces, internal forces (at element midpoints) and deflections converge to
 #     the kernel's.
 
-const _TM_SEC = Section(0.01, 200e9, 77e9, 1e-4, 2e-4, 1.5e-4)
+const _TM_SEC = Section(0.01, 200e9, 77e9, 1e-4, 2e-4, 1.5e-4, 7850.0)
 const _TM_L = 10.0
 
 _tm_load(el, mpos, ms; p = 1000.0) =

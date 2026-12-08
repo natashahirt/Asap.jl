@@ -83,7 +83,7 @@ end
         t2 = TrussNode([4.0, 0.0, 0.0], :pinned)
         t3 = TrussNode([2.0, 3.0, 1.0], :pinned)
         t4 = TrussNode([2.0, 1.0, 4.0], :free)
-        ts = TrussSection(1.0e-3, 200e9)
+        ts = TrussSection(1.0e-3, 200e9, 7850.0)
         truss = TrussModel([t1, t2, t3, t4],
             [TrussElement(t1, t4, ts), TrussElement(t2, t4, ts), TrussElement(t3, t4, ts)],
             [NodeForce(t4, [1.0e3, 2.0e3, -5.0e3])])
@@ -253,7 +253,7 @@ end
         t2 = TrussNode([4.0, 0.0, 0.0], :pinned)
         t3 = TrussNode([2.0, 3.0, 1.0], :pinned)
         t4 = TrussNode([2.0, 1.0, 4.0], :free)
-        ts = TrussSection(1.0e-3, 200e9)
+        ts = TrussSection(1.0e-3, 200e9, 7850.0)
         tmk() = TrussModel([t1, t2, t3, t4],
             [TrussElement(t1, t4, ts), TrussElement(t2, t4, ts), TrussElement(t3, t4, ts)],
             [NodeForce(t4, [1.0e3, 2.0e3, -5.0e3])])

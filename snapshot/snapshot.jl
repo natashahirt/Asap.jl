@@ -359,7 +359,7 @@ function truss_model()
     fix = [:fixed, :fixed, :fixed, :fixed, :free, :free, :free]
     nodes = [TrussNode([p[1] * u"m", p[2] * u"m", p[3] * u"m"], f) for (p, f) in zip(pts, fix)]
     ts = TrussSection(0.003u"m^2", 200e9u"Pa", 7850.0u"kg/m^3")
-    ts2 = TrussSection(4.5u"inch^2", 29e6u"psi")
+    ts2 = TrussSection(4.5u"inch^2", 29e6u"psi", 7850.0u"kg/m^3")
     pairs = [(1, 6), (2, 6), (4, 6), (6, 5), (2, 7), (3, 7), (4, 7), (7, 5), (6, 7), (1, 5), (3, 5), (2, 5)]
     els = TrussElement[]
     for (k, (a, b)) in enumerate(pairs)

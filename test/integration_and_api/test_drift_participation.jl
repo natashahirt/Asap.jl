@@ -20,7 +20,7 @@ using LinearAlgebra: dot, norm
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         n2 = Node([L * 1.0u"m", 0.0u"m", 0.0u"m"], :xfree)
         sec = Section(A * u"m^2", E * u"Pa", 80.0e9u"Pa",
-                      1.0e-5u"m^4", 1.0e-5u"m^4", 1.0e-6u"m^4")
+                      1.0e-5u"m^4", 1.0e-5u"m^4", 1.0e-6u"m^4", 7850.0u"kg/m^3")
         el = Element(n1, n2, sec)
         model = FrameModel([n1, n2], [el],
                            [NodeForce(n2, [P * 1.0u"N", 0.0u"N", 0.0u"N"])])
@@ -50,7 +50,7 @@ using LinearAlgebra: dot, norm
         E = 200.0e9
         P = 500.0
         sec = Section(A * u"m^2", E * u"Pa", 80.0e9u"Pa",
-                      I * u"m^4", I * u"m^4", 1.0e-6u"m^4")
+                      I * u"m^4", I * u"m^4", 1.0e-6u"m^4", 7850.0u"kg/m^3")
         nodes = [Node([x * 1.0u"m", 0.0u"m", 0.0u"m"],
                       x == 0.0 ? :fixed : :free)
                  for x in range(0.0, Ltot; length = nseg + 1)]
@@ -83,9 +83,9 @@ using LinearAlgebra: dot, norm
         E = 200.0e9
         P = 10_000.0
         col = Section(1.0e-2u"m^2", E * u"Pa", 80.0e9u"Pa",
-                      8.0e-5u"m^4", 8.0e-5u"m^4", 1.0e-6u"m^4")
+                      8.0e-5u"m^4", 8.0e-5u"m^4", 1.0e-6u"m^4", 7850.0u"kg/m^3")
         beam = Section(1.2e-2u"m^2", E * u"Pa", 80.0e9u"Pa",
-                       1.5e-4u"m^4", 1.5e-4u"m^4", 1.0e-6u"m^4")
+                       1.5e-4u"m^4", 1.5e-4u"m^4", 1.0e-6u"m^4", 7850.0u"kg/m^3")
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)     # base, column 1
         n2 = Node([0.0u"m", 0.0u"m", H * 1.0u"m"], :free)  # top, column 1
         n3 = Node([W * 1.0u"m", 0.0u"m", H * 1.0u"m"], :free)
@@ -115,7 +115,7 @@ using LinearAlgebra: dot, norm
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         n2 = Node([3.0u"m", 0.0u"m", 0.0u"m"], :free)
         sec = Section(1.0e-2u"m^2", 200.0e9u"Pa", 80.0e9u"Pa",
-                      5.0e-5u"m^4", 5.0e-5u"m^4", 1.0e-6u"m^4")
+                      5.0e-5u"m^4", 5.0e-5u"m^4", 1.0e-6u"m^4", 7850.0u"kg/m^3")
         el = Element(n1, n2, sec)
         model = FrameModel([n1, n2], [el],
                            [NodeForce(n2, [0.0u"N", 0.0u"N", -1000.0u"N"])])
@@ -142,7 +142,7 @@ using LinearAlgebra: dot, norm
     function _two_story_column()
         h = 3.0; E = 200.0e9; I = 8.0e-5; A = 1.0e-2
         sec = Section(A * u"m^2", E * u"Pa", 80.0e9u"Pa",
-                      I * u"m^4", I * u"m^4", 1.0e-6u"m^4")
+                      I * u"m^4", I * u"m^4", 1.0e-6u"m^4", 7850.0u"kg/m^3")
         base = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         mid  = Node([0.0u"m", 0.0u"m", h * 1.0u"m"], :free)
         top  = Node([0.0u"m", 0.0u"m", 2h * 1.0u"m"], :free)
@@ -191,7 +191,7 @@ using LinearAlgebra: dot, norm
         # on the SAME reduced system, not the unreduced factor.
         h = 4.0; E = 200.0e9; I = 8.0e-5; A = 1.0e-2; b = 1.5
         sec = Section(A * u"m^2", E * u"Pa", 80.0e9u"Pa",
-                      I * u"m^4", I * u"m^4", 1.0e-6u"m^4")
+                      I * u"m^4", I * u"m^4", 1.0e-6u"m^4", 7850.0u"kg/m^3")
         base1 = Node([0.0u"m",  b * 1.0u"m", 0.0u"m"], :fixed)
         base2 = Node([0.0u"m", -b * 1.0u"m", 0.0u"m"], :fixed)
         top1  = Node([0.0u"m",  b * 1.0u"m", h * 1.0u"m"], :free)
@@ -229,7 +229,7 @@ using LinearAlgebra: dot, norm
         mk(I1) = begin
             h = 3.0; E = 200.0e9; I = 8.0e-5; A = 1.0e-2
             s(Ix) = Section(A * u"m^2", E * u"Pa", 80.0e9u"Pa",
-                            Ix * u"m^4", Ix * u"m^4", 1.0e-6u"m^4")
+                            Ix * u"m^4", Ix * u"m^4", 1.0e-6u"m^4", 7850.0u"kg/m^3")
             base = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
             mid  = Node([0.0u"m", 0.0u"m", h * 1.0u"m"], :free)
             top  = Node([0.0u"m", 0.0u"m", 2h * 1.0u"m"], :free)

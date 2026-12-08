@@ -8,7 +8,7 @@ using SparseArrays
 # factor's own checks, refactor! and the model-path writer `solve!`). Plain SI
 # throughout: m, N, Pa.
 
-const _SF_SEC = Section(1.0e-2, 200e9, 77e9, 1.0e-4, 5.0e-5, 2.0e-5)
+const _SF_SEC = Section(1.0e-2, 200e9, 77e9, 1.0e-4, 5.0e-5, 2.0e-5, 7850.0)
 
 """Two-element cantilever along x, tip load −1 kN in z; processed."""
 function _sf_cantilever()
@@ -41,7 +41,7 @@ function _sf_truss()
     c = TrussNode([2.0, 0.0, 1.5], :free)
     fixnode!(c, :free)
     c.dof[2] = false   # in-plane
-    sec = TrussSection(1.0e-3, 200e9)
+    sec = TrussSection(1.0e-3, 200e9, 7850.0)
     m = TrussModel([a, b, c], [TrussElement(a, c, sec), TrussElement(b, c, sec)],
                    [NodeForce(c, [0.0, 0.0, -1000.0])])
     process!(m)
@@ -130,7 +130,7 @@ end
         f = factor_stiffness(m)
         el = m.elements[2]
         s = el.section
-        el.section = Section(s.A, 2 * s.E, s.G, s.Ix, s.Iy, s.J)
+        el.section = Section(s.A, 2 * s.E, s.G, s.Ix, s.Iy, s.J, s.ρ)
         update!(m; values_only = true)
         @test f.generation != m._stiffness_generation
         @test _sf_events(() -> refactor!(f, m)) == [:refactor]

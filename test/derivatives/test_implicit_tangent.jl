@@ -40,7 +40,7 @@ const _TG_IX = 1e-5      # m⁴, governs this bending plane (checked against the
 function _tg_cantilever(L, E)
     n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
     n2 = Node([L * u"m", 0.0u"m", 0.0u"m"], :free)
-    sec = Section(0.01u"m^2", E * u"Pa", 80e9u"Pa", _TG_IX * u"m^4", 2e-5u"m^4", 1e-5u"m^4")
+    sec = Section(0.01u"m^2", E * u"Pa", 80e9u"Pa", _TG_IX * u"m^4", 2e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
     el = Element(n1, n2, sec)
     model = Model([n1, n2], [el], [NodeForce(n2, [0.0u"N", 0.0u"N", -_TG_P * u"N"])])
     solve!(model)
@@ -141,7 +141,7 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         # A LineLoad does not depend on E, and with Bernoulli members under a load that
         # only bends and stretches them, u ∝ 1/E: du/dE = −u/E.
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed); n2 = Node([3.0u"m", 0.0u"m", 0.0u"m"], :free)
-        el3 = Element(n1, n2, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-5u"m^4", 2e-5u"m^4", 1e-5u"m^4"))
+        el3 = Element(n1, n2, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-5u"m^4", 2e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3"))
         m3 = Model([n1, n2], [el3], Asap.AbstractLoad[LineLoad(el3, [0.0u"N/m", 0.0u"N/m", -1e3u"N/m"])])
         solve!(m3)
         assert_equilibrium(m3)
@@ -149,7 +149,7 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
                        -m3.u ./ 200e9; rtol = 1e-10)
         # A member along global Y moved transversely: its local axes have no derivative.
         n4 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed); n5 = Node([0.0u"m", 3.0u"m", 0.0u"m"], :free)
-        el4 = Element(n4, n5, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-5u"m^4", 2e-5u"m^4", 1e-5u"m^4"))
+        el4 = Element(n4, n5, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-5u"m^4", 2e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3"))
         m4 = Model([n4, n5], [el4], [NodeForce(n5, [0.0u"N", 0.0u"N", -1e3u"N"])])
         solve!(m4)
         assert_equilibrium(m4)
@@ -158,7 +158,7 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         # A shear area seeded while the other is infinite: the element is Bernoulli–Euler
         # and ignores both, so the derivative would be a silent zero.
         n6 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed); n7 = Node([3.0u"m", 0.0u"m", 0.0u"m"], :free)
-        el5 = Element(n6, n7, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-5u"m^4", 2e-5u"m^4", 1e-5u"m^4";
+        el5 = Element(n6, n7, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-5u"m^4", 2e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3";
                                       Ay = 0.004u"m^2"))
         m5 = Model([n6, n7], [el5], [NodeForce(n7, [0.0u"N", 0.0u"N", -1e3u"N"])])
         solve!(m5)

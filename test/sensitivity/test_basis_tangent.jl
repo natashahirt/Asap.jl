@@ -124,8 +124,8 @@ const _BT_NAMES = (:A_beam, :E_beam, :Ix_col, :Iy_col, :w_z, :g, :p_trib, :F_x, 
         # of beam 1 is P₁ = P·k₁/(k₁+k₂); each of its supports carries P₁/2, and
         # dP₁/dI₁ = P·(48E/L₁³)·k₂/(k₁+k₂)².
         E, L1, L2, I1, I2, P = 200e9, 6.0, 4.0, 3e-5, 1e-5, 1.0e4
-        s1 = Section(0.01, E, 77e9, I1, I1, 2e-5)
-        s2 = Section(0.01, E, 77e9, I2, I2, 2e-5)
+        s1 = Section(0.01, E, 77e9, I1, I1, 2e-5, 7850.0)
+        s2 = Section(0.01, E, 77e9, I2, I2, 2e-5, 7850.0)
         c = Node([0.0, 0.0, 0.0], :free)
         e1 = Node([-L1 / 2, 0.0, 0.0], :pinned); e2 = Node([L1 / 2, 0.0, 0.0], :pinned)
         e3 = Node([0.0, -L2 / 2, 0.0], :pinned); e4 = Node([0.0, L2 / 2, 0.0], :pinned)
@@ -158,7 +158,7 @@ const _BT_NAMES = (:A_beam, :E_beam, :Ix_col, :Iy_col, :w_z, :g, :p_trib, :F_x, 
         # So dM/dI = 0 and dM/dw = L²/8 (magnitudes).
         L, w = 5.0, 3.0e3
         a = Node([0.0, 0.0, 0.0], :fixed); b = Node([L, 0.0, 0.0], :pinned)
-        el = Element(a, b, Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 2e-4))
+        el = Element(a, b, Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 2e-4, 7850.0))
         ll = LineLoad(el, [0.0, 0.0, -w])
         pm = Model([a, b], Asap.FrameElement[el], Asap.AbstractLoad[ll])
         process!(pm)

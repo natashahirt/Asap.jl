@@ -8,7 +8,7 @@ using SparseArrays
 # `full_displacements`; the legacy writer `solve!` and the `solve(model, …)` adapters run
 # on it. Plain SI throughout: m, N, Pa.
 
-const _SP_SEC = Section(1.0e-2, 200e9, 77e9, 1.0e-4, 5.0e-5, 2.0e-5)
+const _SP_SEC = Section(1.0e-2, 200e9, 77e9, 1.0e-4, 5.0e-5, 2.0e-5, 7850.0)
 
 """A processed 3D moment frame on a fixed base, `nx × ny` bays, `nz` storeys. Large
 enough at (8, 8, 6) (2916 free DOFs) for CHOLMOD's supernodal multi-RHS kernels."""
@@ -168,7 +168,7 @@ end
         fresh_u(edit!) = (r = _sp_frame(2, 2, 2); r.loads = _sp_basis(r, 1)[1];
                           edit!(r); process!(r); solve!(r); copy(r.u))
         stiffer!(r) = (r.elements[1].section = Section(2.0e-2, 200e9, 77e9, 3.0e-4,
-                                                       1.5e-4, 6.0e-5); nothing)
+                                                       1.5e-4, 6.0e-5, 7850.0); nothing)
         m = _sp_frame(2, 2, 2)
         m.loads = _sp_basis(m, 1)[1]
         process!(m)
@@ -350,7 +350,7 @@ end
         b = TrussNode([4.0, 0.0, 0.0], :fixed)
         c = TrussNode([2.0, 0.0, 1.5], :free)
         c.dof[2] = false
-        tsec = TrussSection(1.0e-3, 200e9)
+        tsec = TrussSection(1.0e-3, 200e9, 7850.0)
         t = TrussModel([a, b, c], [TrussElement(a, c, tsec), TrussElement(b, c, tsec)],
                        [NodeForce(c, [0.0, 0.0, -1000.0])])
         process!(t)
@@ -380,7 +380,7 @@ end
     end
 
     @testset "a section or eccentricity assigned without update! throws (user decision 5 Dec 2026)" begin
-        sec2 = Section(2.0e-2, 200e9, 77e9, 3.0e-4, 1.5e-4, 6.0e-5)
+        sec2 = Section(2.0e-2, 200e9, 77e9, 3.0e-4, 1.5e-4, 6.0e-5, 7850.0)
         edits = (("section", el -> (el.section = sec2)),
                  ("eccentricity", el -> (el.eccentricity = (0.0, 0.0, 0.15, -0.05))))
         for (what, edit!) in edits, refresh! in (m -> update!(m), m -> process!(m))

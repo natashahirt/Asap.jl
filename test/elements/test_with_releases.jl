@@ -10,7 +10,7 @@ using Unitful
     n1 = Node([0.0, 0.0, 0.0] .* u"m", :fixed)
     n2 = Node([L, 0.0, 0.0] .* u"m", :fixed)
     section = Section(1.0e-2u"m^2", 30.0u"GPa", 12.0u"GPa",
-                      1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4")
+                      1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4", 2400.0u"kg/m^3")
     beam = Element(n1, n2, section, :joist)
     load = LineLoad(beam, [0.0, 0.0, -w] .* u"N/m", :dead)
     case = AbstractLoad[load]

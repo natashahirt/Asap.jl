@@ -403,7 +403,7 @@ end
         # Shell elements: the shell geometric stiffness has no generic kernel.
         sm, grid, shells = _es_strip()
         a = grid[1, 1]; b = grid[4, 1]
-        beam = Element(a, b, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 3e-5u"m^4", 8e-5u"m^4", 1e-5u"m^4"))
+        beam = Element(a, b, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 3e-5u"m^4", 8e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3"))
         mixed = Model(collect(vec(grid)), [beam], shells, Asap.AbstractLoad[NodeForce(b, [-1e3u"N", 0.0u"N", 0.0u"N"])])
         rb = solve_buckling!(mixed; n = 3)
         @test_throws ArgumentError buckling_tangent(mixed, factor_stiffness(mixed), mixed.u, rb, [1],

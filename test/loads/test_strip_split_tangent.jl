@@ -7,7 +7,7 @@ using Asap
 using ForwardDiff
 using Unitful
 
-const _SST_SEC = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-4u"m^4", 5e-5u"m^4", 2e-5u"m^4")
+const _SST_SEC = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-4u"m^4", 5e-5u"m^4", 2e-5u"m^4", 7850.0u"kg/m^3")
 const _SST_P = 4.0e3
 const _SST_NOHOLE = Vector{NTuple{2, Float64}}[]
 
