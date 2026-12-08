@@ -23,8 +23,6 @@ Original FinEtools implementation by Petr Krysl (FinEtoolsFlexStructures.jl)
 Adapted for Asap.jl with permission - MIT License
 =#
 
-# _mean is defined in shell.jl and shared across the module
-
 # =============================================================================
 # CompositeShellTri3: 3-Node Triangular Shell with Laminate Material
 # =============================================================================

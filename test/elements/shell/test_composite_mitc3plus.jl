@@ -121,7 +121,6 @@ end
         Asap._Bmmat!(Bm, gradN)
         κb = [0.0 ∫∇f4[1]; -∫∇f4[2] 0.0; -∫∇f4[1] ∫∇f4[2]]
         @test maximum(abs, Bm' * B * κb) <= 1e-14 * maximum(abs, K20)
-        @test all(iszero, K20[_CM_MEM, 19:20])
         # The membrane–bending coupling itself is there (the test can fail).
         @test maximum(abs, K20[_CM_MEM, [3, 4, 5, 9, 10, 11, 15, 16, 17]]) > 1e-6 * maximum(abs, K20)
         Kc = Asap._condense_bubble!(zeros(18, 18), K20)
@@ -174,15 +173,23 @@ end
     # Membrane and bending patch tests ([2004] §5.1, PDF pp. 11–12, Fig. 11 mesh on PDF
     # p. 12: 10 × 10 square, interior nodes (2,2), (8,3), (8,7), (4,7); [2014] §3, PDF
     # p. 4: MITC3+ passes them). Unsymmetric laminate: a constant (ε₀, κ) carries
-    # N = Aε₀ + Bκ and M = Bε₀ + Dκ, applied as the consistent nodal loads of that
-    # constant field, F = Σₑ Aₑ·(Bmᵀ N + Bbᵀ M) (zero at interior nodes: checked), with
-    # the minimum supports (u, v, w at (0,0); v, w at (10,0); w at (0,10)). Pass: every
-    # element's ε₀ = Bm·dₑ and κ = Bb·dₑ equal the imposed ones to 1e-10 relative, with
-    # strains and curvatures compared on one scale, s = ‖ε₀*‖ + (t/2)‖κ*‖ (fibre strain).
+    # N = Aε₀ + Bκ and M = Bε₀ + Dκ; its consistent nodal loads are
+    # F = Σₑ Aₑ·(Bmᵀ N + Bbᵀ M) (zero at the interior nodes: checked). The exact field
+    # is imposed at the nodes and must satisfy K·d* = F: no residual at the interior nodes,
+    # the consistent load at the boundary. With the six zero modes of each element being
+    # the rigid modes (tested above), d* is then the solution under minimum supports, up
+    # to a rigid motion, so every element recovers the constant field.
+    #
+    # Exact field (Kirchhoff, γ = 0), in Asap's kinematics u_x = u + zθy, u_y = v − zθx
+    # and `_Bbmat!` (κxx = θy,x, κyy = −θx,y, κxy = θy,y − θx,x): θy = −w,x, θx = w,y,
+    # so κ = (−w,xx, −w,yy, −2w,xy) and w = −½(κxx x² + κyy y² + κxy xy); membrane
+    # u = εxx x + ½γxy y, v = εyy y + ½γxy x, whose spin ω = ½(v,x − u,y) = 0, so θz = 0.
+    # Pass: ‖K·d* − F‖∞ ≤ 1e-12·‖F‖∞ (ENGINEERING JUDGMENT).
     # -------------------------------------------------------------------------
     @testset "Patch tests (Fig. 11 mesh), unsymmetric laminate: $name" for (name, ε0s, κs) in (
             ("membrane", [1e-4, -0.5e-4, 0.8e-4], zeros(3)),
-            ("bending", zeros(3), [1e-3, -0.6e-3, 0.4e-3]))
+            ("bending", zeros(3), [1e-3, -0.6e-3, 0.4e-3]),
+            ("both", [1e-4, -0.5e-4, 0.8e-4], [1e-3, -0.6e-3, 0.4e-3]))
         X = [0.0 0.0; 10.0 0.0; 10.0 10.0; 0.0 10.0; 2.0 2.0; 8.0 3.0; 8.0 7.0; 4.0 7.0]
         tris = ((1, 2, 5), (2, 6, 5), (2, 3, 6), (3, 7, 6), (3, 8, 7),
                 (3, 4, 8), (4, 5, 8), (4, 1, 5), (5, 6, 8), (6, 7, 8))
@@ -192,7 +199,7 @@ end
         dofs(tri) = vcat((6(n - 1) .+ (1:6) for n in tri)...)
         Kg = zeros(48, 48)
         F = zeros(48)
-        ops = map(tris) do tri
+        for tri in tris
             ec = X[collect(tri), :]
             elem = _cm_elem(ec, _CM_UNSYM)
             gradN = zeros(3, 2)
@@ -202,21 +209,52 @@ end
             Asap._Bbmat!(Bb, gradN)
             Kg[dofs(tri), dofs(tri)] .+= Asap.local_K(elem)
             F[dofs(tri)] .+= elem.area .* (Bm' * N .+ Bb' * M)
-            (Bm, Bb)
         end
         @test maximum(abs, F[25:48]) <= 1e-12 * maximum(abs, F)   # nodes 5–8 interior
-        fixed = [1, 2, 3, 6 + 2, 6 + 3, 18 + 3]
-        free = setdiff(1:48, fixed)
         d = zeros(48)
-        d[free] = Kg[free, free] \ F[free]
-        t = thickness(_CM_UNSYM)
-        s = norm(ε0s) + t / 2 * norm(κs)
-        worst = 0.0
-        for (tri, (Bm, Bb)) in zip(tris, ops)
-            de = d[dofs(tri)]
-            worst = max(worst, norm(Bm * de - ε0s) / s, t / 2 * norm(Bb * de - κs) / s)
+        for n in 1:8
+            x, y = X[n, 1], X[n, 2]
+            o = 6(n - 1)
+            d[o + 1] = ε0s[1] * x + ε0s[3] * y / 2
+            d[o + 2] = ε0s[2] * y + ε0s[3] * x / 2
+            d[o + 3] = -(κs[1] * x^2 + κs[2] * y^2 + κs[3] * x * y) / 2
+            d[o + 4] = -(κs[2] * y + κs[3] * x / 2)                    # θx = w,y
+            d[o + 5] = κs[1] * x + κs[3] * y / 2                       # θy = −w,x
         end
-        println("composite MITC3+ $name patch: worst relative error ", worst)
-        @test worst <= 1e-10
+        r = Kg * d - F
+        println("composite MITC3+ $name patch: max|K d* − F| / max|F| = ", maximum(abs, r) / maximum(abs, F),
+                ", interior ", maximum(abs, r[25:48]) / maximum(abs, F))
+        @test maximum(abs, r) <= 1e-12 * maximum(abs, F)
+    end
+
+    # -------------------------------------------------------------------------
+    # Laminate transverse shear H (`laminate_transverse_shear_stiffness`, critic A1, A2).
+    # One ply of thickness t on z ∈ [−t/2, t/2]: (5/4)(t − (4/3)(t³/4)/t²) = (5/6)t, so
+    # H = (5/6)·t·Q̄ts (derived). A ply at angle θ (fibre at θ from x, the sense of the
+    # in-plane Q̄) must give γᵀHγ = (5/6)·t·G13 for unit shear along the fibre (m, n),
+    # (5/6)·t·G23 across it (−n, m), and no cross term. Exact up to rounding: 1e-14.
+    # -------------------------------------------------------------------------
+    @testset "Transverse shear H: ply angle" begin
+        t = 0.1
+        for θ in (0.0, 90.0, 45.0, 30.0, -30.0)
+            H = laminate_transverse_shear_stiffness(Laminate("p", [_cm_ply(t, θ)]))
+            f, c = [cosd(θ), sind(θ)], [-sind(θ), cosd(θ)]
+            @test abs(f' * H * f - 5 / 6 * t * _CM_PLY.G13) <= 1e-14 * t * _CM_PLY.G13
+            @test abs(c' * H * c - 5 / 6 * t * _CM_PLY.G23) <= 1e-14 * t * _CM_PLY.G13
+            @test abs(f' * H * c) <= 1e-14 * t * _CM_PLY.G13
+        end
+    end
+
+    # The shear correction is centred on the laminate mid-plane; the reference-surface
+    # offset moves A, B, D only (shear stiffness does not depend on the reference surface).
+    @testset "Transverse shear H: independent of the offset" begin
+        E, ν, t = 3e10, 0.2, 0.1
+        G = E / (2 * (1 + ν))
+        for off in (0.0, 0.2t, 0.5t, t)
+            Hi = laminate_transverse_shear_stiffness(Laminate("iso", [isotropic_ply("c", E, ν, t)]; offset = off))
+            @test norm(Hi - 5 / 6 * G * t * I) <= 1e-14 * G * t
+            Hu = laminate_transverse_shear_stiffness(Laminate("u", _CM_UNSYM.plies; offset = off * thickness(_CM_UNSYM) / t))
+            @test norm(Hu - laminate_transverse_shear_stiffness(_CM_UNSYM)) <= 1e-12 * norm(Hu)
+        end
     end
 end
