@@ -657,29 +657,35 @@ Nodes of the piecewise-linear profile of `f(Ps, α)` (a width or a moment vector
 `V`) on the elementary intervals `ivs` of `_grashof_pieces`: both ends of every interval
 (one node where the one-sided values agree), then bisection until the profile is within
 `tol/2` (in norm) of `f` at the quarter, mid and three-quarter points of every segment.
+The quarter points are the halves' midpoints, so a bisected segment passes its values on.
 """
 function _refine_profile(f, ::Type{V}, ivs, tol, e::Int) where {V}
     α, v = Float64[], V[]
     # Recursion through the argument `r`: a closure that names itself is boxed.
-    function refine!(r, Ps, a, fa, b, fb, depth)
-        q1, q2, q3 = f(Ps, a + (b - a) / 4), f(Ps, (a + b) / 2), f(Ps, a + 3(b - a) / 4)
-        err = max(_pnorm(q1 .- (3 .* fa .+ fb) ./ 4), _pnorm(q2 .- (fa .+ fb) ./ 2),
-                  _pnorm(q3 .- (fa .+ 3 .* fb) ./ 4))
+    function refine!(r, Ps, a, fa, m, fm, b, fb, depth)        # m = (a + b) / 2, fm = f(Ps, m)
+        l, h = (a + m) / 2, (m + b) / 2
+        fl, fh = f(Ps, l), f(Ps, h)
+        err = max(_pnorm(fl .- (3 .* fa .+ fb) ./ 4), _pnorm(fm .- (fa .+ fb) ./ 2),
+                  _pnorm(fh .- (fa .+ 3 .* fb) ./ 4))
         if err > tol / 2
             depth < 40 || throw(ArgumentError(
                 "strip_split: the profile on edge $e did not reach 1e-4 of its peak in 40 bisections."))
-            mid = (a + b) / 2
-            r(r, Ps, a, fa, mid, q2, depth + 1)
-            r(r, Ps, mid, q2, b, fb, depth + 1)
+            r(r, Ps, a, fa, l, fl, m, fm, depth + 1)
+            r(r, Ps, m, fm, h, fh, b, fb, depth + 1)
         else
             push!(α, b); push!(v, fb)
         end
         return nothing
     end
-    for (a, b, Ps) in ivs
+    # One call per interval: `Ps` (a tuple of unions in `ivs`) is concrete inside it.
+    function interval!(Ps, a, b)
         fa = f(Ps, a)
         (isempty(α) || α[end] != a || v[end] != fa) && (push!(α, a); push!(v, fa))
-        refine!(refine!, Ps, a, fa, b, f(Ps, b), 0)
+        m = (a + b) / 2
+        return refine!(refine!, Ps, a, fa, m, f(Ps, m), b, f(Ps, b), 0)
+    end
+    for (a, b, Ps) in ivs
+        interval!(Ps, a, b)
     end
     return α, v
 end
