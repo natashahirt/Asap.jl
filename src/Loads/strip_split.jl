@@ -128,8 +128,10 @@ equally near (within 1e-9 relative) two beam-end nodes, or a `:freefree` beam (t
 released at both ends) that roots a cantilever. The length
 tolerance is `1e-6` × the outline's bounding-box diagonal (at least 1 m), as for
 `AreaLoad`. It is the one length rule of the split: points, band lines and crossings
-within it are one; an edge whose extent across an axis (or across another edge) is within
-it is parallel to it. With two axes turned β from an edge of length L ≤ tolerance / tan β,
+within it are one; two edges are parallel when each one's extent across the other is within
+it. An edge runs along an axis only to rounding (`|Δt| ≤ 1e-12` m): taking it within the
+tolerance would drop a thin cell's short-edge load and tighten its profile tolerance (3b-6
+report). With two axes turned β from an edge of length L ≤ tolerance / tan β,
 the corner slivers L·tan β wide go to the neighbouring strips: each beam's total moves by
 at most p·(Lx² + Ly²)·tan β on an Lx × Ly rectangle (A-47 3b-6, relation H6).
 """
@@ -748,8 +750,8 @@ end
 The pieces of the `na` axes on the beamed edge `e` (see `_grashof_profile`), cut into
 elementary intervals `ivs = [(α0, α1, (piece of axis 1, piece of axis 2))]` along the
 edge (`nothing` for an axis that runs along the edge or is not used), and `|sin θ|` of
-the edge to each axis. An edge whose extent across an axis is within `ltol` (m) runs
-along it, as band lines within `ltol` are one line. With one axis the crossing strips are not looked up: each piece
+the edge to each axis. An edge runs along an axis only to rounding (`1e-12` m across it;
+not `ltol`, see `strip_split`). With one axis the crossing strips are not looked up: each piece
 has one part with `c_o = ∞` (share 1).
 """
 function _grashof_pieces(segs, bands, types::Vector{Symbol}, e::Int, na::Int, ltol::Float64)
@@ -766,7 +768,7 @@ function _grashof_pieces(segs, bands, types::Vector{Symbol}, e::Int, na::Int, lt
     for k in 1:na
         o = 3 - k
         (sP, tP), (sQ, tQ), _ = segs[k][e]
-        abs(tQ - tP) <= ltol && continue                     # the edge runs along axis k
+        abs(tQ - tP) < 1e-12 && continue                     # the edge runs along axis k
         sinθ[k] = abs(tQ - tP) / hypot(sQ - sP, tQ - tP)
         tlo, thi = minmax(tP, tQ)
         # Band lines and crossings within `ltol` of a band end or a stretch end are
