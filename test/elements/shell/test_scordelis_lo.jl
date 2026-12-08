@@ -2,37 +2,29 @@
 Scordelis-Lo Barrel Vault Test
 ==============================
 
-This is a DIRECT comparison with FinEtools' Scordelis-Lo test.
-We use the EXACT same:
-- Geometry (cylindrical barrel vault)
-- Material properties
-- Boundary conditions
-- Loading
-- Mesh topology
+Same geometry, material, boundary conditions, loading and mesh topology as the
+FinEtoolsFlexStructures Scordelis–Lo test (test/test_shell_statics.jl): quarter of a
+cylindrical roof, R = 25, L = 50, 40° arc, t = 0.25, E = 4.32e8, ν = 0, 90 per unit
+area of self-weight, rigid diaphragm at the end, vertical deflection at the midpoint of
+the free edge.
 
-Reference values from FinEtoolsFlexStructures/test/test_shell_statics.jl lines 95-102:
-  n=4:  66.54771615057949%
-  n=8:  85.54615143134853%
-  n=10: 89.85075281481419%
-  n=12: 92.50616661644985%
-  n=16: 95.40469210310079%
-  n=24: 97.65376880486126%
+Reference (A-44 piece 5, design note docs/mitc3plus_plan.md Q14, §12 N6): −0.3024, the
+value as used in FinEtools; the primary source (MacNeal & Harder 1985) is not in the
+corpus. A 0.3024 / 0.3086 spread is reported in the literature but is not verified here.
+The FinEtools DSG3 percentages this test used to compare against are dropped: they are
+another element's results, not references.
+
+The shell is curved and Asap's MITC3+ (flat-facet) elements facet it (note §12 N7), so
+the windows are on convergence towards the reference, written before the MITC3+ run
+(docs/mitc3plus_report.md §1.6, ENGINEERING JUDGMENT): with e(n) = |w_n/w_ref − 1| over
+n = 4, 8, 12, 16, 24, e(n) ≤ e(4) for every n; e(24) ≤ 5 %; |w(24) − w(16)| ≤
+|w(16) − w(8)|; and the percentage increases with n (kept from the earlier test).
 =#
 
 using Test
 using Asap
 using LinearAlgebra
 using Unitful
-
-# FinEtools hardcoded reference values (% of analytical solution)
-const FINETOOLS_SCORDELIS_LO = Dict(
-    4 => 66.54771615057949,
-    8 => 85.54615143134853,
-    10 => 89.85075281481419,
-    12 => 92.50616661644985,
-    16 => 95.40469210310079,
-    24 => 97.65376880486126,
-)
 
 """
 Create Scordelis-Lo barrel vault mesh matching FinEtools exactly.
@@ -183,65 +175,24 @@ function solve_scordelis_lo(n::Int)
     w_z = u[free_edge_node.globalID[3]]
     
     # Analytical solution
-    analyt_sol = -0.3024  # ft (from FinEtools)
+    analyt_sol = -0.3024  # ft; as used in FinEtools, primary source (MacNeal & Harder 1985) not in the corpus
     
     # Return percentage of analytical
     return w_z / analyt_sol * 100, w_z, analyt_sol
 end
 
 @testset "Scordelis-Lo Barrel Vault" begin
-    
-    @testset "Direct FinEtools Comparison" begin
-        @info "Scordelis-Lo Barrel Vault - ASAP vs FinEtools"
-        @info "  Same geometry, mesh, BCs, and loading"
-        @info ""
-        
-        results = Dict{Int, Float64}()
-        
-        for n in [4, 8, 16]
-            percent, w_z, analyt = solve_scordelis_lo(n)
-            results[n] = percent
-            
-            finetools_ref = FINETOOLS_SCORDELIS_LO[n]
-            diff = percent - finetools_ref
-            
-            @info "  n=$n:"
-            @info "    ASAP:      $(round(percent, digits=2))%"
-            @info "    FinEtools: $(round(finetools_ref, digits=2))%"
-            @info "    Diff:      $(round(diff, digits=2))%"
-            @info ""
-        end
-        
-        # Tests
-        @testset "Convergence" begin
-            # Should show convergence (improving with mesh refinement)
-            @test results[16] > results[4]
-        end
-        
-        @testset "Agreement with FinEtools" begin
-            # At each mesh density, ASAP should be within 15% of FinEtools
-            # (Some difference is expected due to element formulation details)
-            for n in [4, 8, 16]
-                diff = abs(results[n] - FINETOOLS_SCORDELIS_LO[n])
-                @test diff < 20  # Within 20 percentage points
-            end
-        end
-    end
-    
-    @testset "Full Convergence Study" begin
-        @info "\nFull Convergence Study:"
-        
-        all_results = Float64[]
-        for n in [4, 8, 12, 16, 24]
-            percent, _, _ = solve_scordelis_lo(n)
-            push!(all_results, percent)
-            
-            ref = get(FINETOOLS_SCORDELIS_LO, n, NaN)
-            @info "  n=$n: ASAP=$(round(percent, digits=2))%, FinEtools=$(round(ref, digits=2))%"
-        end
-        
-        # Verify monotonic convergence
-        @test issorted(all_results)
+    ns = [4, 8, 12, 16, 24]
+    sol = Dict(n => solve_scordelis_lo(n) for n in ns)
+    percent = [sol[n][1] for n in ns]
+    w = Dict(n => sol[n][2] for n in ns)
+    e = Dict(n => abs(sol[n][1] / 100 - 1) for n in ns)
+    for n in ns
+        @info "Scordelis-Lo n=$n" w = w[n] percent = sol[n][1] e = e[n]
     end
 
+    @test all(e[n] <= e[4] for n in ns)
+    @test e[24] <= 0.05
+    @test abs(w[24] - w[16]) <= abs(w[16] - w[8])
+    @test issorted(percent)
 end
