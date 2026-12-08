@@ -184,21 +184,3 @@ function assemble_stiffness(elements::Vector, n_dof::Int)
     return sparse(I, J, V, n_dof, n_dof)
 end
 
-"""
-    assemble_stiffness!(S, elements)
-
-Add element stiffness contributions to existing sparse matrix S.
-"""
-function assemble_stiffness!(S::SparseMatrixCSC, elements::Vector)
-    for elem in elements
-        idx = elem.globalID
-        n = length(idx)
-        
-        for i = 1:n, j = 1:n
-            S[idx[i], idx[j]] += elem.K[i, j]
-        end
-    end
-    
-    return S
-end
-
