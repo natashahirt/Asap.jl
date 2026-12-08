@@ -147,6 +147,18 @@ using LinearAlgebra
         
         @info "shell_tris_in_region (strip) test passed" n_tris=length(tris_in_strip)
     end
+
+    @testset "shell_tris_in_region - invalid region throws (A-47 3b-6 follow-up)" begin
+        # The region is checked as a simple polygon of nonzero area (`_check_polygon`)
+        # before any triangle is selected; Int coordinates take the same check.
+        model, shells, _ = create_test_plate(4)
+        for (what, region) in (("2-gon", [(0, 0), (3, 1)]),
+                               ("collinear triangle", [(0.0, 0.0), (1.0, 1.0), (2.0, 2.0)]),
+                               ("bow-tie", [(0.0, 0.0), (Lx, Ly), (Lx, 0.0), (0.0, Ly)]))
+            @test_throws ArgumentError Asap.shell_tris_in_region(model, region)
+            @test_throws ArgumentError Asap.shell_tris_in_region(shells, region)
+        end
+    end
     
     @testset "bending_moments(elem, model)" begin
         model, shells, _ = create_test_plate(4)

@@ -129,7 +129,7 @@ function _generate_mesh_points_with_supports(
         key = (round_coord(pt[1]), round_coord(pt[2]))
         if !haskey(points_dict, key)
             # Only add if inside polygon or on boundary
-            if _point_inside_polygon(pt, boundary_pts) || _is_on_boundary_edge(pt, boundary_pts, tol)
+            if _point_in_polygon(pt, boundary_pts) || _is_on_boundary_edge(pt, boundary_pts, tol)
                 points_dict[key] = (pt, false, idx)  # Track which interior node
             end
         end
@@ -142,7 +142,7 @@ function _generate_mesh_points_with_supports(
             key = (round_coord(pt[1]), round_coord(pt[2]))
             if !haskey(points_dict, key) && !_excluded(pt)
                 # Only add if inside polygon
-                if _point_inside_polygon(pt, boundary_pts) || _is_on_boundary_edge(pt, boundary_pts, tol)
+                if _point_in_polygon(pt, boundary_pts) || _is_on_boundary_edge(pt, boundary_pts, tol)
                     points_dict[key] = (pt, true, 0)  # Mark as support point
                 end
             end
@@ -203,7 +203,7 @@ function _generate_mesh_points_with_supports(
             y = ymin + j * dy
             pt = (x, y)
             
-            if _point_inside_polygon(pt, boundary_pts) && !_excluded(pt)
+            if _point_in_polygon(pt, boundary_pts) && !_excluded(pt)
                 key = (round_coord(pt[1]), round_coord(pt[2]))
                 if !haskey(points_dict, key)
                     points_dict[key] = (pt, false, 0)
@@ -269,7 +269,7 @@ end
 """False when `pt` is strictly inside a hole. A point on the hole edge stays."""
 function _outside_holes(pt, holes)
     for h in holes
-        _point_inside_polygon(pt, h) && !_is_on_boundary_edge(pt, h, 1e-7) && return false
+        _point_in_polygon(pt, h) && !_is_on_boundary_edge(pt, h, 1e-7) && return false
     end
     return true
 end
@@ -353,25 +353,6 @@ function _remap_pairs(pairs, remap)
         haskey(remap, i) && haskey(remap, j) && push!(out, (remap[i], remap[j]))
     end
     return out
-end
-
-function _point_inside_polygon(pt::Tuple{Float64, Float64}, polygon::Vector{Tuple{Float64, Float64}})
-    x, y = pt
-    n = length(polygon)
-    inside = false
-    
-    j = n
-    for i in 1:n
-        xi, yi = polygon[i]
-        xj, yj = polygon[j]
-        
-        if ((yi > y) != (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)
-            inside = !inside
-        end
-        j = i
-    end
-    
-    return inside
 end
 
 # ============================================================================
@@ -459,77 +440,6 @@ function _create_shells_from_structured(
     end
     
     return shells
-end
-
-# ============================================================================
-# Refinement rings for Delaunay meshing
-# ============================================================================
-
-"""
-    _add_refinement_rings!(all_points, refine_pts, h_near, r_transition,
-                           boundary_pts, patches=ShellPatch[])
-
-Add concentric rings of points around each refinement target to improve
-Delaunay mesh density near supports.
-
-Points are discarded if they:
-- fall outside the slab boundary polygon,
-- duplicate an existing mesh point, or
-- fall **inside any ShellPatch** interior (column footprint).  Placing ring
-  points inside a patch creates degenerate slivers between the ring nodes
-  and the patch's constrained edges, tanking the stiffness-matrix condition
-  number.  Patch geometry must be added to `all_points` *before* calling
-  this function.
-"""
-function _add_refinement_rings!(
-    all_points::Vector{Tuple{Float64, Float64}},
-    refine_pts::Vector{Tuple{Float64, Float64}},
-    h_near::Float64,
-    r_transition::Float64,
-    boundary_pts::Vector{Tuple{Float64, Float64}},
-    patches::Vector{ShellPatch} = ShellPatch[]
-)
-    tol = 1e-6
-    round_coord(x) = round(Int64, x / tol)
-    
-    # Existing point set for deduplication
-    existing = Set{Tuple{Int64, Int64}}()
-    for pt in all_points
-        push!(existing, (round_coord(pt[1]), round_coord(pt[2])))
-    end
-
-    # Precompute patch vertex arrays for point-in-polygon tests
-    patch_polys = [p.vertices for p in patches]
-    
-    for center in refine_pts
-        # Add rings at increasing radii
-        radii = Float64[]
-        r = h_near
-        while r < r_transition
-            push!(radii, r)
-            r *= 1.6  # growth factor
-        end
-        
-        for r in radii
-            # Number of points on this ring (circumference / desired spacing)
-            n_ring = max(6, round(Int, 2π * r / h_near))
-            for k in 0:n_ring-1
-                θ = 2π * k / n_ring
-                pt = (center[1] + r * cos(θ), center[2] + r * sin(θ))
-                key = (round_coord(pt[1]), round_coord(pt[2]))
-                
-                # Skip duplicates
-                key in existing && continue
-                # Must be inside the slab boundary
-                _point_inside_polygon(pt, boundary_pts) || continue
-                # Must NOT be inside any patch interior
-                any(poly -> _point_inside_polygon(pt, poly), patch_polys) && continue
-                
-                push!(all_points, pt)
-                push!(existing, key)
-            end
-        end
-    end
 end
 
 # ============================================================================

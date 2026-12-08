@@ -500,8 +500,10 @@ end
     _point_in_polygon(pt, poly_pts) -> Bool
 
 Check if a point is strictly inside a polygon using ray casting (crossing number).
+False below 3 vertices. Generic in the coordinate types (`shell_tris_in_region` takes any
+`Real` region).
 """
-function _point_in_polygon(pt::NTuple{2,Float64}, poly_pts::Vector{NTuple{2,Float64}})::Bool
+function _point_in_polygon(pt::NTuple{2,Real}, poly_pts::Vector{<:NTuple{2,Real}})::Bool
     n = length(poly_pts)
     n < 3 && return false
     

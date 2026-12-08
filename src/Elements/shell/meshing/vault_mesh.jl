@@ -201,7 +201,7 @@ function VaultShell(
         for (idx, pt) in enumerate(interior_node_pts)
             key = (round_coord(pt[1]), round_coord(pt[2]))
             if key ∉ existing_keys
-                if _point_inside_polygon(pt, boundary_pts) ||
+                if _point_in_polygon(pt, boundary_pts) ||
                    _is_on_boundary_edge(pt, boundary_pts, tol_dedup)
                     push!(seed_points, pt)
                     interior_node_map[idx] = length(seed_points)
