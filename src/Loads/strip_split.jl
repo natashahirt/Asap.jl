@@ -11,10 +11,33 @@ edge has no beam and no load), and the `node_loads` of its unsupported zones (a
 most cells), built by [`strip_split`](@ref) at its pressure. The cell's load is both:
 model loads and basis column `AbstractLoad[split.loads; split.node_loads]`. A new
 pressure or new geometry is a new split; do not mutate its loads (they are mutable).
+The node loads have id `:tributary_zone`; a pressure derivative seeds them with the beam
+loads ([`pressure_seed`](@ref)).
 """
 struct TributarySplit
     loads::Vector{TributaryLoad}
     node_loads::Vector{NodeLoad}
+end
+
+"""
+    pressure_seed(split::TributarySplit, dp) -> Vector{Pair}
+
+The `loads` entries of a [`ParameterSeed`](@ref) for a change `dp` (Pa, a plain number)
+of the cell's slab pressure: `dp` on each beam `TributaryLoad` and `value · dp / p` on
+each node load (`p` the split's pressure). Every load of the split is linear in `p`, so
+this is the exact derivative of the whole cell load. The sensitivity throws when a seeded
+`TributaryLoad` leaves a `:tributary_zone` node load at one of its beam's ends unseeded.
+"""
+function pressure_seed(split::TributarySplit, dp::Real)
+    seeds = Pair{AbstractLoad, Any}[l => dp for l in split.loads]
+    isempty(split.node_loads) && return seeds
+    p = split.loads[1].pressure
+    p == 0 && throw(ArgumentError("pressure_seed: the split's pressure is zero, so its node " *
+                                  "loads give no derivative per pressure; build it at a nonzero pressure."))
+    for l in split.node_loads
+        push!(seeds, l => l.value .* (dp / p))
+    end
+    return seeds
 end
 
 """
@@ -214,8 +237,8 @@ function strip_split(outline::Vector{NTuple{2, Float64}},
             c = (s * u[1] - t * u[2], s * u[2] + t * u[1])
             n = _zone_node(beams, A, c, outline)
             r = (c[1] - n.position[1], c[2] - n.position[2])
-            push!(node_loads, NodeForce(n, [0.0, 0.0, -A] .* pressure),
-                  NodeMoment(n, [-A * r[2], A * r[1], 0.0] .* pressure))
+            push!(node_loads, NodeForce(n, [0.0, 0.0, -A] .* pressure, :tributary_zone),
+                  NodeMoment(n, [-A * r[2], A * r[1], 0.0] .* pressure, :tributary_zone))
             zone_area += A
         end
         total = bound = 0.0

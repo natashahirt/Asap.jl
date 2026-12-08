@@ -3,6 +3,7 @@
 
 using Test
 using Asap
+using ForwardDiff
 using Unitful
 
 const _SS_SEC = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-4u"m^4", 5e-5u"m^4", 2e-5u"m^4")
@@ -1353,4 +1354,56 @@ const _SS_ZONES = [
         @test maximum(abs.(Dm .- reduce(vcat, R))) <= 1e-10 * p * A
         @test isapprox(sum(Dm[3:6:end]), p * A; rtol = 1e-12)
     end
+end
+
+@testset "strip_split zones under a pressure seed (A-47 3b-7)" begin
+    # The corner L of the model-path test. Every load of a split is linear in p, so the
+    # exact pressure derivative of the response is u/p (locals in `corner_model` are
+    # declared `local`: it is a closure over this testset's `model`, `sp`, `col`); `pressure_seed` must give it, and
+    # seeding the beam loads alone must throw (the zone's node loads scale with p too).
+    p = 5.0e3
+    function corner_model(p; parts = :all)
+        tops = [Node([x, y, 3.0], :free) for (x, y) in ((0.0, 6.0), (6.0, 6.0), (6.0, 0.0))]
+        bases = [Node([n.position[1], n.position[2], 0.0], :fixed) for n in tops]
+        b5, b6 = Element(tops[1], tops[2], _SS_SEC, :b5), Element(tops[2], tops[3], _SS_SEC, :b6)
+        beams = Union{Nothing, Asap.FrameElement}[nothing, nothing, nothing, nothing, b5, b6]
+        local spl = strip_split(_SS_CORNER, beams, _SS_X, _SS_CORNER_TYPES, p)
+        local cl = parts === :all ? AbstractLoad[spl.loads; spl.node_loads] : AbstractLoad[spl.node_loads...]
+        els = Asap.FrameElement[b5; b6; [Element(bases[i], tops[i], _SS_SEC) for i in 1:3]]
+        local mdl = Model([tops; bases], els, cl)
+        solve!(mdl)
+        return mdl, spl, cl
+    end
+    model, sp, col = corner_model(p)
+    @test length(sp.node_loads) == 2 && all(l -> l.id === :tributary_zone, sp.node_loads)
+    f = factor_stiffness(model)
+    seed = ParameterSeed(loads = pressure_seed(sp, 1.0))
+    du = displacement_tangent(model, f, model.u, [seed])[:, 1]
+    @test maximum(abs.(du .- model.u ./ p)) <= 1e-10 * maximum(abs.(model.u ./ p))
+    # Finite difference: a new split at p + h.
+    h = 1.0
+    du_fd = (corner_model(p + h)[1].u .- model.u) ./ h
+    @test maximum(abs.(du .- du_fd)) <= 1e-8 * maximum(abs.(du))
+    # The basis path gives the same.
+    U = solve(f, load_matrix(model, f, [col]))
+    dU = displacement_tangent(model, f, U, [col], [seed])[:, 1, 1]
+    @test maximum(abs.(dU .- U[:, 1] ./ p)) <= 1e-10 * maximum(abs.(U ./ p))
+    # The beam loads alone: throws on both paths, naming the zone load.
+    part = ParameterSeed(loads = [l => 1.0 for l in sp.loads])
+    @test_throws ArgumentError displacement_tangent(model, f, model.u, [part])
+    @test_throws ArgumentError displacement_tangent(model, f, U, [col], [part])
+    err = try displacement_tangent(model, f, model.u, [part]); nothing catch e; e end
+    @test err isa ArgumentError && occursin("tributary_zone", err.msg)
+    # The node loads listed with a zero seed are held fixed: the difference from the full
+    # seed is exactly the node loads' own response per pascal.
+    held = ParameterSeed(loads = [[l => 1.0 for l in sp.loads]; [l => (0.0, 0.0, 0.0) for l in sp.node_loads]])
+    du_held = displacement_tangent(model, f, model.u, [held])[:, 1]
+    u_nodes = corner_model(p; parts = :nodes)[1].u
+    @test maximum(abs.((du .- du_held) .- u_nodes ./ p)) <= 1e-10 * maximum(abs.(u_nodes ./ p))
+    @test maximum(abs.(u_nodes)) > 0
+    # A cell without a zone: the seed is dp on each beam load only.
+    rect = [(0.0, 0.0), (6.0, 0.0), (6.0, 8.0), (0.0, 8.0)]
+    nz = strip_split(rect, _ss_cell(rect)[2], _SS_X, fill(:continuous, 4), p)
+    @test isempty(nz.node_loads) && length(pressure_seed(nz, 2.0)) == 4 &&
+          all(pr -> pr.second == 2.0, pressure_seed(nz, 2.0))
 end

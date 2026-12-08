@@ -597,6 +597,31 @@ function _shell_pressure_node_force(X::AbstractMatrix, p, direction)
     return [fpn * d for d in direction]
 end
 
+"""
+A slab pressure seed moves the cell's corner loads too (A-47 3b-7): `strip_split` puts an
+unsupported zone's load on a beam-end node as `:tributary_zone` node loads at the split's
+pressure, which no `TributaryLoad` seed reaches. Throw when a nonzero `TributaryLoad` seed
+leaves such a load at one of its beam's end nodes unlisted ([`pressure_seed`](@ref) seeds
+both; list it with a zero seed to hold it fixed).
+"""
+function _check_zone_seeds(lidx::_LoadIndex, s::ParameterSeed)
+    ends = IdDict{Node, Nothing}()
+    for (l, v) in s.loads
+        (l isa TributaryLoad && v[1] != 0) || continue
+        ends[l.element.nodeStart] = nothing; ends[l.element.nodeEnd] = nothing
+    end
+    isempty(ends) && return nothing
+    listed = IdDict{AbstractLoad, Nothing}(l => nothing for (l, _) in s.loads)
+    for l in lidx.loads
+        (l isa NodeLoad && l.id === :tributary_zone && haskey(ends, l.node) && !haskey(listed, l)) &&
+            throw(ArgumentError("sensitivity: a TributaryLoad pressure seed leaves the " *
+                "$(nameof(typeof(l))) :tributary_zone at node $(l.node.nodeID) unseeded; that " *
+                "unsupported-zone load scales with the same pressure. Seed the whole split " *
+                "with pressure_seed(split, dp), or list the node load with a zero seed to hold it fixed."))
+    end
+    return nothing
+end
+
 """Fixed nodal loads: only a magnitude seed moves them."""
 function _dF_load(f, load::NodeForce, idx::_SeedIndex, dm)
     f(view(load.node.globalID, 1:3), collect(dm), nothing)
@@ -628,6 +653,7 @@ function _foreach_rhs(f, ctx::_SensContext, lidx::Union{_LoadIndex, Nothing}, s:
         f(el.globalID, .-(_dK_u_element(el, idx, u, buf)::Array{Float64, ndims(u)}), nothing)
     end
     lidx === nothing && return nothing              # no seed can move a load (see `_sensitivity_state`)
+    _check_zone_seeds(lidx, s)
     for k in _touched_loads(lidx, s)
         load = lidx.loads[k]
         _dF_load(f, load, idx, get(idx.loads, load, _ZERO_LOAD_SEED))
@@ -835,6 +861,7 @@ function _basis_tangent_rhs(model::Union{Model, ShellModel}, f::StiffnessFactor,
         idx = _SeedIndex(s)
         for b in 1:nb
             lidx = lidxs[b]
+            _check_zone_seeds(lidx, s)
             for k in _touched_loads(lidx, s; strict = false)
                 load = lidx.loads[k]
                 _dF_load(load, idx, get(idx.loads, load, _ZERO_LOAD_SEED)) do gid, v, _
