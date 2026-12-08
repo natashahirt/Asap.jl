@@ -58,6 +58,21 @@ function _p2_rigid_basis(ec)
     return Matrix(qr(R).Q)[:, 1:6]
 end
 
+"""The steps of `_shell_local_K` (membrane, MITC3+ bending and shear, condensation,
+drilling) with the tying distance `d` passed explicitly (test only, note Q12)."""
+function _p2_local_K_d(el, d)
+    ec, Ae, t = el.ecoords_e, el.area, el.thickness
+    gradN = zeros(3, 2); Asap._compute_gradN_Ae!(gradN, ec)
+    Dps = Asap._plane_stress_D(el.E, el.ν)
+    Bm = zeros(3, 18); Asap._Bmmat!(Bm, gradN)
+    K20 = zeros(20, 20)
+    Asap._add_btdb!(K20, Bm, t * Ae, Dps, zeros(3, 18))
+    Asap._add_mitc3plus_bending_shear!(K20, zeros(3, 18), zeros(3, 18), zeros(2, 20), zeros(2, 20),
+        zeros(1, 20), gradN, ec, Ae, (t^3 / 12) .* Dps, t .* Asap._transverse_shear_D(el.E, el.ν, el.κ), d)
+    K = Asap._condense_bubble!(zeros(18, 18), K20)
+    return Asap._add_equilibrated_drilling!(K, gradN, el.drilling_scale)
+end
+
 """process! without the attachment check (the same steps), to eigen-analyse a model the
 check refuses."""
 function _p2_assemble_unchecked!(model)
@@ -89,17 +104,29 @@ end
             (("general", _P2_GENERAL), ("Fig. 4(a)", _P2_FIG4A), ("obtuse", _P2_OBTUSE))
         # [2004] PDF p. 11: exactly six zero eigenvalues, the rigid modes. Condensed
         # 18×18 local K with the drilling penalty (note §9.1). Zero: |λ| ≤ 1e-12·λmax
-        # (note §9 preamble). Rigid-mode projection residual ≤ 1e-10.
+        # (note §9 preamble). The form is that of the piece-1 test ("Zero-energy modes",
+        # test_mitc3plus_kernels.jl): at the production d the twist sits at
+        # λ₇/λmax ≈ 1e-9…1e-8, so the eigenvectors of the near-null cluster are fixed only
+        # to about ε/(λ₇/λmax) and their projection on the rigid modes cannot meet 1e-10
+        # (measured 1.9e-9 to 1.6e-8 here, while the rigid basis lies in the span of the
+        # 7 lowest eigenvectors to 2e-13). So: at the production d, exactly 6 zero
+        # eigenvalues and ‖K·R‖ ≤ 1e-12·λmax for the rigid basis R; the projection
+        # residual ≤ 1e-10 at d = 1/6 (twist well separated), through the same steps as
+        # `_shell_local_K` with d passed explicitly (checked equal to `local_K` at the
+        # production d).
         X = hcat(ec, zeros(3))
         el = _p2_tri(X, (1, 2, 3))
         K = Asap.local_K(el)
-        F = eigen(Symmetric(K))
-        λ = F.values
+        @test norm(_p2_local_K_d(el, Asap.MITC3PLUS_D) - K) <= 1e-14 * norm(K)
+        λ = eigvals(Symmetric(K))
         @test count(x -> abs(x) <= 1e-12 * λ[end], λ) == 6
         Rb = _p2_rigid_basis(el.ecoords_e)
+        @test opnorm(K * Rb) <= 1e-12 * λ[end]
+        K6 = _p2_local_K_d(el, 1 / 6)
+        F = eigen(Symmetric(K6))
+        @test count(x -> abs(x) <= 1e-12 * F.values[end], F.values) == 6
         V = F.vectors[:, 1:6]
         @test opnorm(V - Rb * (Rb' * V)) <= 1e-10
-        @test opnorm(K * Rb) <= 1e-12 * λ[end]
     end
 
     @testset "Isotropy: cyclic renumbering ([2004] §5.1, PDF p. 11)" begin
