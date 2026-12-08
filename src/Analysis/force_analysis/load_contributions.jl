@@ -3,20 +3,6 @@
 # =============================================================================
 
 """
-    _tributary_end_moments(element, mA, mB) -> (eA, eB)
-
-End moments of a load whose fixed-fixed end moment magnitudes are `mA` and
-`mB`, after the element's releases. The carry-over is the one
-[`q`](@ref) applies to the fixed-end forces, so the recovered field and the
-assembled load vector describe the same member.
-"""
-_tributary_end_moments(::Element{FixedFixed}, mA, mB) = (mA, mB)
-_tributary_end_moments(::Element{FreeFixed}, mA, mB) = (0.0, mB + mA / 2)
-_tributary_end_moments(::Element{FixedFree}, mA, mB) = (mA + mB / 2, 0.0)
-_tributary_end_moments(::Element{FreeFree}, mA, mB) = (0.0, 0.0)
-_tributary_end_moments(::Element{Joist}, mA, mB) = (0.0, 0.0)
-
-"""
     _segment_partial_integrals(a, b, wa, wb, x) -> (F, Fm)
 
 For `w(ξ)` linear from `wa` at `a` to `wb` at `b`, the integrals up to station
@@ -46,7 +32,7 @@ method: a uniform tributary load gives the same field as the equal `LineLoad`. T
 load's distributed moment, if any, adds its field ([`_accumulate_couple!`](@ref)),
 including the torque `T`.
 """
-function accumulate_force!(load::TributaryLoad,
+function accumulate_force!(load::TributaryLoad{R},
     xvals::AbstractVector,
     P::AbstractVector,
     My::AbstractVector,
@@ -55,7 +41,7 @@ function accumulate_force!(load::TributaryLoad,
     Vz::AbstractVector,
     T::AbstractVector,
     ep::ElementProps,
-    magof = _load_magnitude)
+    magof = _load_magnitude) where {R}
 
     mag = magof(load)
     L = ep.L
@@ -84,7 +70,11 @@ function accumulate_force!(load::TributaryLoad,
         mA -= u.M_A + t.M_A
         mB += u.M_B + t.M_B
     end
-    eA, eB = _tributary_end_moments(load.element, mA, mB)
+    # End moments after the element's release: the carry-over `q` applies to the
+    # fixed-end forces (`_q_release`, the local z slots: start −mA, end mB), so the
+    # recovered field and the assembled load vector describe the same member.
+    qr = _q_release(R, (z, z, z, z, z, -mA, z, z, z, z, z, mB), L)
+    eA, eB = -qr[6], qr[12]
     Vend = (eA - eB) / L
 
     @inbounds for (j, x) in enumerate(xvals)
@@ -147,11 +137,10 @@ function _accumulate_couple!(load::TributaryLoad{R}, xvals, My, Vy, Mz, Vz, T, e
         NA, NB = _fem_axial_partial(L, a, b, ta, tb - ta, 0.0)
         TA += NA; TB += NB
     end
-    eAy, eBy = _tributary_end_moments(load.element, mAy, mBy)
-    eAz, eBz = _tributary_end_moments(load.element, mAz, mBz)
-    # The start torque after the release, read from the rule assembly applies (`_q_release`).
-    tq = zeros(typeof(z), 12); tq[4] = -TA; tq[10] = -TB
-    TA′ = -_q_release(R, tq, L)[4]
+    # End moments and the start torque after the release, read from the rule assembly
+    # applies (`_q_release`; start moments −mA, end mB, as in `accumulate_force!`).
+    qr = _q_release(R, (z, z, z, -TA, -mAy, -mAz, z, z, z, -TB, mBy, mBz), L)
+    eAy, eBy, eAz, eBz, TA′ = -qr[5], qr[11], -qr[6], qr[12], -qr[4]
     Vy0 = Ray + (eAy - eBy) / L
     Vz0 = Raz + (eAz - eBz) / L
     @inbounds for (j, x) in enumerate(xvals)
