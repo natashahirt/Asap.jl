@@ -385,64 +385,6 @@ function _Bbmat!(Bb::AbstractMatrix, gradN::AbstractMatrix)
     return Bb
 end
 
-"""
-Transverse shear strain-displacement matrix Bs (2×18) of the Discrete Shear Gap (DSG3)
-formulation, averaged over the three node orderings. Not used by `ShellTri3` (MITC3+
-shear, `_mitc3plus_shear_B!`); `CompositeShellTri3` and the shell shear recovery still
-call it.
-"""
-function _Bsmat!(Bs::AbstractMatrix, ecoords_e::AbstractMatrix, Ae::Real)
-    fill!(Bs, zero(eltype(Bs)))
-    
-    # Average three orderings for isotropy
-    for ordering in [(1, 2, 3), (2, 3, 1), (3, 1, 2)]
-        _add_Bsmat_ordering!(Bs, ecoords_e, Ae, ordering)
-    end
-    
-    Bs .*= (1.0 / 3.0)
-    return Bs
-end
-
-"""Add DSG shear contribution for one node ordering."""
-function _add_Bsmat_ordering!(Bs::AbstractMatrix, ecoords_e::AbstractMatrix,
-                              Ae::Real, ordering::NTuple{3, Int})
-    s, p, q = ordering
-    
-    a = ecoords_e[p, 1] - ecoords_e[s, 1]
-    b = ecoords_e[p, 2] - ecoords_e[s, 2]
-    c = ecoords_e[q, 1] - ecoords_e[s, 1]
-    d = ecoords_e[q, 2] - ecoords_e[s, 2]
-    
-    m = 1.0 / (2.0 * Ae)
-    
-    # Node s contributions
-    co = (s - 1) * 6
-    Bs[1, co + 3] += m * (b - d)
-    Bs[1, co + 5] += m * Ae
-    Bs[2, co + 3] += m * (c - a)
-    Bs[2, co + 4] += m * (-Ae)
-    
-    # Node p contributions
-    co = (p - 1) * 6
-    Bs[1, co + 3] += m * d
-    Bs[1, co + 4] += m * (-b * d / 2)
-    Bs[1, co + 5] += m * (a * d / 2)
-    Bs[2, co + 3] += m * (-c)
-    Bs[2, co + 4] += m * (b * c / 2)
-    Bs[2, co + 5] += m * (-a * c / 2)
-    
-    # Node q contributions
-    co = (q - 1) * 6
-    Bs[1, co + 3] += m * (-b)
-    Bs[1, co + 4] += m * (b * d / 2)
-    Bs[1, co + 5] += m * (-b * c / 2)
-    Bs[2, co + 3] += m * a
-    Bs[2, co + 4] += m * (-a * d / 2)
-    Bs[2, co + 5] += m * (a * c / 2)
-    
-    return Bs
-end
-
 # =============================================================================
 # Material Stiffness Matrices
 # =============================================================================

@@ -231,6 +231,9 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
     "_condense_bubble!"           => (Asap._condense_bubble!, (Matrix{Float64}, Matrix{Float64})),
     # A-44 piece 3: CompositeShellTri3 on the MITC3+ kernel
     "local_K(CompositeShellTri3)" => (Asap.local_K, (CompositeShellTri3,)),
+    # A-44 piece 4: shell recovery with the MITC3+ bubble
+    "_shell_resultants!"          => (Asap._shell_resultants!, (Vector{Float64}, ShellTri3, Vector{Float64}, ShellForcesWorkspace)),
+    "ShellInternalForces(CompositeShellTri3)" => (ShellInternalForces, (CompositeShellTri3, Vector{Float64}, ShellForcesWorkspace)),
     "_frame_M_global"             => (Asap._frame_M_global, (Element{FixedFixed}, Vector{Float64}, Vector{Float64},
                                       Float64, Float64, Float64, Float64, MassMatrixType)),
     "_frame_Kg_global"            => (Asap._frame_Kg_global, (Element{FixedFixed}, Vector{Float64}, Vector{Float64}, Float64)),

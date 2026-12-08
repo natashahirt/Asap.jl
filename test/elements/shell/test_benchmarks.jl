@@ -25,6 +25,28 @@ using Unitful
 # Helper - define at top so it's available in all testsets
 _test_mean(x) = sum(x) / length(x)
 
+"""The pre-A-44 DSG3 transverse shear operator (2×18), averaged over the three node
+orderings: the formula of the deleted `Asap._Bsmat!`, kept here as the oracle of the drilling
+weight comparison below (A-44 piece 4 removed it from src with the old recovery)."""
+function _dsg3_Bs(ec, Ae)
+    Bs = zeros(2, 18)
+    m = 1.0 / (2.0 * Ae)
+    for (s, p, q) in ((1, 2, 3), (2, 3, 1), (3, 1, 2))
+        a = ec[p, 1] - ec[s, 1]; b = ec[p, 2] - ec[s, 2]
+        c = ec[q, 1] - ec[s, 1]; d = ec[q, 2] - ec[s, 2]
+        co = (s - 1) * 6
+        Bs[1, co + 3] += m * (b - d); Bs[1, co + 5] += m * Ae
+        Bs[2, co + 3] += m * (c - a); Bs[2, co + 4] += m * (-Ae)
+        co = (p - 1) * 6
+        Bs[1, co + 3] += m * d;  Bs[1, co + 4] += m * (-b * d / 2); Bs[1, co + 5] += m * (a * d / 2)
+        Bs[2, co + 3] += m * (-c); Bs[2, co + 4] += m * (b * c / 2); Bs[2, co + 5] += m * (-a * c / 2)
+        co = (q - 1) * 6
+        Bs[1, co + 3] += m * (-b); Bs[1, co + 4] += m * (b * d / 2); Bs[1, co + 5] += m * (-b * c / 2)
+        Bs[2, co + 3] += m * a;  Bs[2, co + 4] += m * (-a * d / 2); Bs[2, co + 5] += m * (a * c / 2)
+    end
+    return Bs .* (1.0 / 3.0)
+end
+
 @testset "Shell Element Benchmarks" begin
 
     @testset "Simply Supported Plate - Uniform Load (Navier Solution)" begin
@@ -467,7 +489,7 @@ _test_mean(x) = sum(x) / length(x)
         # drilling_scale × the mean θx, θy diagonal of the condensed MITC3+ K₁₈. The
         # in-plane response of this flat, in-plane-loaded mesh changes only through
         # it. kpen_old is the pre-A-44 weight, recomputed here from that formula:
-        # bending (t³/12)·A·Bbᵀ Dps Bb plus DSG3 shear (`_Bsmat!`) scaled by
+        # bending (t³/12)·A·Bbᵀ Dps Bb plus DSG3 shear (`_dsg3_Bs`) scaled by
         # Lyly–Stenberg–Vihinen t³/(t² + (5/18)·2A)·A with κG. If kpen_new ≥ kpen_old
         # on every element, the in-plane K_new − K_old is PSD (derived), so the tip
         # compliance cannot increase.
@@ -476,7 +498,7 @@ _test_mean(x) = sum(x) / length(x)
             Dps = Asap._plane_stress_D(el.E, el.ν)
             gradN = zeros(3, 2); Asap._compute_gradN_Ae!(gradN, el.ecoords_e)
             Bb = zeros(3, 18); Asap._Bbmat!(Bb, gradN)
-            Bs = zeros(2, 18); Asap._Bsmat!(Bs, el.ecoords_e, el.area)
+            Bs = _dsg3_Bs(el.ecoords_e, el.area)
             Kold = (el.thickness^3 / 12) * el.area * (Bb' * Dps * Bb) +
                    (el.thickness^3 / (el.thickness^2 + 5 / 18 * 2 * el.area)) * el.area *
                    (Bs' * Asap._transverse_shear_D(el.E, el.ν, el.κ) * Bs)

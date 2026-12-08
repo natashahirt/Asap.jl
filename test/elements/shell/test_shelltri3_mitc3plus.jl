@@ -208,6 +208,11 @@ end
             for el in shells
                 Nh = Asap.stress(el, model.u) .* t
                 @test norm(Nh .- in_frame(el, N)) <= 1e-10 * norm(collect(N))
+                # A-44 piece 4: the recovery kernel returns the same N, and Q = 0 (no
+                # bending state; window 1e-10·‖N‖).
+                s = ShellInternalForces(el, model.u)
+                @test norm([s.Nxx, s.Nyy, s.Nxy] .- in_frame(el, N)) <= 1e-10 * norm(collect(N))
+                @test norm([s.Qxz, s.Qyz]) <= 1e-10 * norm(collect(N))
             end
         end
 
@@ -224,6 +229,10 @@ end
             for el in shells
                 Mh = Asap.bending_moments(el, model.u)
                 @test norm(Mh .- in_frame(el, M)) <= 1e-10 * norm(collect(M))
+                # A-44 piece 4: Q = 0 for the Kirchhoff field (zero assumed shear, so the
+                # condensed bubble is zero too); window 1e-10·‖M‖/L, L = 10 m.
+                s = ShellInternalForces(el, model.u)
+                @test norm([s.Qxz, s.Qyz]) <= 1e-10 * norm(collect(M)) / 10
             end
         end
     end
