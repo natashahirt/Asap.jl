@@ -1,8 +1,11 @@
 # `strip_split` system report (rule 12b; register A-47 3b-6)
 
-Status: **results filled** from the full run on Asap **ddd7064** (8 Dec 2026). The
-relations (§2) were written and committed before any run (f358ddf); the one correction
-since then (I2's condition) is marked in §2 with its reason. Shape: framework §11.2
+Status: **results filled** from the full run on Asap **ddd7064** and **re-run on
+bdbae28** after the 3b-6 fixes (8 Dec 2026; §6 gives both side by side, §7 marks findings
+1 and 2 fixed). The relations (§2) were written and committed before any run (f358ddf);
+the one correction since then (I2's condition) is marked in §2 with its reason. §2 is
+left as written: where it names the 1e-9 m band merge, bdbae28 replaced that with the
+cell's ltol (§7). Shape: framework §11.2
 (menegroth `engine/docs/framework.md`).
 
 Marking used throughout:
@@ -16,7 +19,8 @@ Marking used throughout:
 
 - **Code.** Asap `src/Loads/strip_split.jl` at **ddd7064** (integration/phase0 with
   3b-1 to 3b-8 merged, plus 3b-8b fix 1: fourth powers as squared squares, results
-  changed at rounding only). The report branch is `a47/3b6-report`. If `strip_split.jl`
+  changed at rounding only), then at **bdbae28** (the one length rule, §7, and A-9 G5:
+  generic in T, `strip_split_tangent`). The report branch is `a47/3b6-report`. If `strip_split.jl`
   changes, this report is stale until it is re-run.
 - **Runner.** menegroth `scripts/runners/strip_split_report.jl`, run with an env that
   `Pkg.develop`s this Asap checkout. It takes the case sets and the reference helpers
@@ -237,7 +241,9 @@ Expected throws by design (the runner's `expect` column):
 Known limits, logged and not fixed:
 - **Near-parallel axis:** a 20 × 0.5 m strip with the axis 1e-10 to 1e-9 rad off throws
   "did not reach 1e-4 of its peak in 40 bisections" (the register's statement before this
-  report). The parallel family marks β > 0 as `limit:40 bisections`. The run measured the
+  report; on ddd7064. Fixed in bdbae28 for L·β ≤ ltol; thin long cells after a motion
+  just above ltol still throw, §7 finding 1). The parallel family marks β > 0 as
+  `limit:40 bisections`. The run measured the
   range and found the cause; the register's explanation (a cross extent under the 1e-9 m
   filter) was not it. See §7, finding 1.
 - **`pressure_seed` reads p from the split** (`split.loads[1].pressure`; `TributaryLoad`
@@ -265,51 +271,76 @@ Known limits, logged and not fixed:
 
 ### 6.0 Run and data
 
-- **Code:** Asap **ddd7064** (integration/phase0), developed from
-  `/private/tmp/claude-501/s/795240129687/scratchpad/asap-int`. Julia 1.12.4, `-t 1`,
-  `P = 5e3` Pa, 8 Dec 2026.
-- **Runner:** menegroth `scripts/runners/strip_split_report.jl` as committed with this
-  report (the I2 correction of §2). Driver: the loop in the runner header, 600 s cap per
-  process, `--resume`. The run finished in one process with no timeout.
-- **Data:** `/private/tmp/claude-501/s/795240129687/scratchpad/p3b6/data_ddd7064b/`
-  (scratch: copy it before the scratchpad is cleared). The first run, with I2 as first
-  written, is in `…/p3b6/data_ddd7064/`. Apart from the I2 columns and the runtimes, the
-  two runs' `cases.csv` agree cell for cell, and their `beams.csv` files are identical.
+Two code states were run with the same runner and the same 887 cases.
 
-| file | sha256 |
-|---|---|
-| `cases.csv` | `244e7abde16ffaca8c7ae82890f68af908f721b8f7ed41e25fa5807087b1a803` |
-| `beams.csv` | `121ea1eca206dedf7e826d048db933b683c6d43489b2dc9126accb479e544401` |
-| `relations.csv` | `64f97469846f09cde1ba7e3257500ae3c51098503daebb4a3d4f133cf308cb62` |
-| `relations_declared.csv` | `d740657c4946a93289ff59b6464a7c222b8843301f6a5987370c1472df8380e1` |
+- **ddd7064 (first full run).** Asap **ddd7064** (integration/phase0), developed from
+  `/private/tmp/claude-501/s/795240129687/scratchpad/asap-int`. Runner: menegroth
+  `scripts/runners/strip_split_report.jl` at ffec426b (the I2 correction of §2). Data:
+  `/private/tmp/claude-501/s/795240129687/scratchpad/p3b6/data_ddd7064b/`. The run before
+  it, with I2 as first written (runner 9c3bdf47), is in `…/p3b6/data_ddd7064/`; apart from
+  the I2 columns and the runtimes the two runs' `cases.csv` agree cell for cell, and their
+  `beams.csv` files are identical.
+- **bdbae28 (after the 3b-6 fixes).** Asap **bdbae28** (integration/phase0: the one length
+  rule of §7 findings 1 and 2, and A-9 G5: `strip_split` generic in T,
+  `strip_split_tangent`), developed from the same checkout. Runner: menegroth 526707af
+  (ffec426b plus the `ltol` argument that `_grashof_frames` and `_grashof_pieces` take
+  since bdbae28; no relation or case changed). Data:
+  `/private/tmp/claude-501/s/795240129687/scratchpad/p3b6/data_bdbae28/`.
+- Both: Julia 1.12.4, `-t 1`, `P = 5e3` Pa, 8 Dec 2026. Driver: the loop in the runner
+  header, 600 s cap per process, `--resume`. Each run finished in one process with no
+  timeout. The data folders are scratch: copy them before the scratchpad is cleared.
+
+| file | ddd7064 (`data_ddd7064b`) sha256 | bdbae28 (`data_bdbae28`) sha256 |
+|---|---|---|
+| `cases.csv` | `244e7abde16ffaca8c7ae82890f68af908f721b8f7ed41e25fa5807087b1a803` | `fdeff9f84ab231c0f8b725264d88e666d397d9b1dcdcb1afc441f2d8ae9814a3` |
+| `beams.csv` | `121ea1eca206dedf7e826d048db933b683c6d43489b2dc9126accb479e544401` | `507207e20e5d35f40f50d7a42eaca5cd543a4b9e028025ad1ac4d5dfa995028b` |
+| `relations.csv` | `64f97469846f09cde1ba7e3257500ae3c51098503daebb4a3d4f133cf308cb62` | `9f24d021715d23eeaffbf2d4709f2f7fc8682e28380833284cb4ea0a37014c69` |
+| `relations_declared.csv` | `d740657c4946a93289ff59b6464a7c222b8843301f6a5987370c1472df8380e1` | `d740657c4946a93289ff59b6464a7c222b8843301f6a5987370c1472df8380e1` (same) |
+
+**What changed between the runs** (every `cases.csv` column but `runtime_s`, and every
+`beams.csv` row, compared cell for cell). 866 of 887 cases are unchanged; in 844 of the
+860 cases that ran both times the beam rows are identical. The 21 that changed:
+- 574–576 (20 × 0.5, two axes, β = 1e-10 to 1e-9) threw on ddd7064 and run on bdbae28,
+  with 2 nodes per beam.
+- 577–580 and 595–600 (the parallel family, two axes, β ≥ 3e-9): beam totals move by at
+  most 5.6e-7 p·A (579, β = 1e-6, where L·β equals ltol), within the per-beam profile
+  tolerance (5.0e-5 p·A) and within H6's p·(Lx² + Ly²)·tan β. On 20 × 0.5 the beams now
+  carry 2 nodes up to β = 1e-6 (L·β ≤ ltol; was ~5,600 from β = 3e-9).
+- 644 (holes 1e-4 m apart): its I4 no longer throws (finding 2).
+- 821, 829, 830, 859 (weird): totals move by at most 4.9e-8 p·A (829, vertex 1e-6 m off
+  an edge); 823 and 825 change one beam's node count (3 → 2) with the same totals to
+  1e-17 p·A.
 
 The probes cited below are in `/private/tmp/claude-501/s/795240129687/scratchpad/p3b6/probe/`
-(Asap ddd7064, same env).
+(Asap ddd7064, same env). The post-fix sweep is
+`/private/tmp/claude-501/s/795240129687/scratchpad/p3b6tol/sweep_c2.log` (Asap bdbae28's
+branch head c2ff31f, same code as bdbae28 for `strip_split`).
 
 ### 6.1 Relations
 
-887 cases: 860 ran, 27 threw, 0 timed out. "× bound" is the measure divided by the
-relation's own bound (§2), so ≤ 1 holds.
+887 cases. ddd7064: 860 ran, 27 threw. bdbae28: **863 ran, 24 threw**, 0 timed out in
+either. "× bound" is the measure divided by the relation's own bound (§2), so ≤ 1 holds.
+Where a cell shows one value, the two runs agree.
 
-| relation | checked | violated | worst (case) | note | basis |
+| relation | checked (ddd7064 → bdbae28) | violated (ddd7064 → bdbae28) | worst (case), bdbae28 | note | basis |
 |---|---|---|---|---|---|
-| I1 force total | 860 | 0 | 0.168 × bound (857: regular 8-gon, axes 17°, `cdcd…`; −6.79 N against 40.4 N on p·A = 3.54e5 N) | with one axis, and on rectangles, every error is rounding | [construction]; the two-axis bound is the sampled profile tolerance, [tested] |
-| I2 moment balance (corrected) | 860 | 0 | 0.186 × bound (799: curved overhang, one axis y) | 139 cells root a cantilever on a `:continuous` edge (W added back; worst 0.163 × bound, 802); 475 cells have a `:continuous` edge and no cantilever rooted on it (checked as first written; worst 0.181 × bound; 98 of them with a free edge or a hole, worst 0.181); 721 cells with W = 0 have the first run's residual unchanged to the last digit | [construction]; W on rectangles [hand] (§2) |
-| I2 as first written | 860 | 106 | 3.6e11 × bound (201: fixity `fccc`, one axis y) | all 106 root a cantilever on a `:continuous` edge; 0 violations in the other 721 cells. The other 33 cells that root one balance by symmetry (centred holes: W ≤ 4.4e-11 N·m, 8 cells W = 0 exactly) | the condition was wrong (§2) |
-| I3 p × 3 | 860 | 0 | 0 (profiles bitwise, node loads × 3 to rtol 1e-14 in all) | | [construction] |
-| I4 rigid motion | 860 | **4** | 577, 578: throw after the motion; 644: throw after the motion; 826: 1.32 × bound | §7 findings 1, 2, 4. Next worst: the one-axis slivers, 0.33 × bound (824, apex 0.01°) and 0.018 (822, 0.1°), then 0.016 (839, 1000 × 1), the same needle rounding as finding 4 | [construction] |
-| I5 vertex order | 860 | 0 | 1.3e-12 × bound (634) | bitwise in 846; the 14 others are the 20° holes sweep (8) and `_SS_WILD` cells (6) | [construction] |
-| I6 mirror | 860 | 0 | 1.5e-4 × bound (737: `bay_offset`, one axis 31°) | the one-axis bound is rounding only (1e-12·p·A per split), so this is ~3e-16·p·A | [construction] |
-| I7 axis swap | 519 | 0 | 3.2e-5 × bound (807: corner L zone, 20°) | two axes only | [construction] |
-| I8 plan × 2 | 860 | 0 | 1.5e-4 × bound (572: 20 × 0.5, β = 1e-12, two axes) | bitwise in 856; the 4 others (572, 577, 594, 595) are near-parallel cells, where the absolute 1e-9 m band merge breaks bitwise scaling, as §2 expected | [hand] |
+| I1 force total | 860 → 863 | 0 | 0.168 × bound (857: regular 8-gon, axes 17°, `cdcd…`; −6.79 N against 40.4 N on p·A = 3.54e5 N) | same worst in both runs. With one axis, and on rectangles, every error is rounding | [construction]; the two-axis bound is the sampled profile tolerance, [tested] |
+| I2 moment balance (corrected) | 860 → 863 | 0 | 0.186 × bound (799: curved overhang, one axis y) | 139 cells root a cantilever on a `:continuous` edge (W added back; worst 0.163 × bound, 802); 475 cells have a `:continuous` edge and no cantilever rooted on it (checked as first written; worst 0.181 × bound; 98 of them with a free edge or a hole, worst 0.181); on ddd7064, 721 cells with W = 0 had the first run's residual unchanged to the last digit. Same counts and worst on bdbae28 | [construction]; W on rectangles [hand] (§2) |
+| I2 as first written (ddd7064 only) | 860 | 106 | 3.6e11 × bound (201: fixity `fccc`, one axis y) | all 106 root a cantilever on a `:continuous` edge; 0 violations in the other 721 cells. The other 33 cells that root one balance by symmetry (centred holes: W ≤ 4.4e-11 N·m, 8 cells W = 0 exactly) | the condition was wrong (§2) |
+| I3 p × 3 | 860 → 863 | 0 | 0 (profiles bitwise, node loads × 3 to rtol 1e-14 in all) | | [construction] |
+| I4 rigid motion | 860 → 863 | **4 → 1** | 826: 1.32 × bound | ddd7064: 577, 578, 644 threw after the motion (§7 findings 1, 2) and 826. bdbae28: 577 and 578 at 3.3e-6 × bound, 644 at 5.9e-13; only 826 is left (finding 4, the runner's bound). Next worst, unchanged: the one-axis slivers, 0.33 × bound (824, apex 0.01°) and 0.018 (822, 0.1°), then 0.016 (839, 1000 × 1) | [construction] |
+| I5 vertex order | 860 → 863 | 0 | 1.3e-12 × bound (634) | bitwise in 846 → 849; the 14 others are the 20° holes sweep (8) and `_SS_WILD` cells (6), in both runs | [construction] |
+| I6 mirror | 860 → 863 | 0 | 1.5e-4 × bound (737: `bay_offset`, one axis 31°) | the one-axis bound is rounding only (1e-12·p·A per split), so this is ~3e-16·p·A | [construction] |
+| I7 axis swap | 519 → 522 | 0 | 3.2e-5 × bound (807: corner L zone, 20°) | two axes only | [construction] |
+| I8 plan × 2 | 860 → 863 | 0 | 1.5e-4 × bound (572: 20 × 0.5, β = 1e-12, two axes) | bitwise in 856 → 862. ddd7064: 572, 577, 594, 595 were not bitwise (the absolute 1e-9 m band merge, as §2 expected). bdbae28: only 572; the band merge is now ltol, which scales. 572 sits at the absolute 1e-12 m edge-along-axis rule (the short edges' extent across the near-y axis is 5e-13 m in place, 1e-12 m doubled); inferred, not probed | [hand] |
 | I9 one axis = AreaLoad | 190 | 0 | bitwise in all 190 | | [tested] (3b-1 contract) |
-| I10 outcome | 887 | 0 | | 27 throws, each by design (§6.3) | design |
+| I10 outcome | 887 | 0 | | 27 → 24 throws, each by design (§6.3) | design |
 | H1 hand rectangle | 308 | 0 | 1.6e-16 relative (287: overhang `ddfd`, 6 × 6, two axes) | aspect 36, fixity 224, overhang 33, skew ψ = 90° 4, parallel β = 0 4, weird 7 (high aspect 6, hand L 1) | [hand] |
 | H2 aspect | 32 steps | 0 | fraction on the long beams rises at every step; smallest rise 1.2e-6 of p·A (36: `dcdc`, r 20 → 50) | | [hand] |
 | H3 fixity d → c | 72 pairs | 0 | no wrong-way change (worst 0) | | [hand] |
 | H4 cantilever root d → c | 104 pairs | 0 | forces bitwise equal, root moment on e exactly 0, in all | | [hand] |
 | H5 overhang | 3 series | 0 | argmax a = 3.4 (`ddfd` xy), 20 (`dfff` xy), 20 (`ddfd` y) | as derived: a* = 3.409 m | [hand] |
-| H6 near alignment | 33 | 0 | 0.25 × bound (590: 20 × 0.5, β = 1e-4, one axis) | 3 throws (574–576) are not counted: no F(β) | [hand] |
+| H6 near alignment | 33 → 36 | 0 | 0.25 × bound (590: 20 × 0.5, β = 1e-4, one axis) | ddd7064: 3 throws (574–576) not counted (no F(β)); bdbae28: they run and are counted | [hand] |
 | O1 skew | 128 steps | 0 flags | | §6.2 | observed |
 | O2 axis angle | 1224 steps | 0 flags | | §6.2 | observed |
 | O3 hole size | 3 series | | | §6.2 | observed; the sum is I1 |
@@ -318,9 +349,14 @@ relation's own bound (§2), so ≤ 1 holds.
 measures rounding against them (H1 to 1.6e-16). I2's added term W is [hand] on
 rectangles only. I1 to I7 are [construction] arguments; on two-axis cells their bounds
 are the sampled profile tolerance (1e-4 × peak, a sampled check, not a proven bound, §5),
-so a pass there is [tested]. I9 is [tested]. The O relations claim no direction.
+so a pass there is [tested]. I9 is [tested]. The O relations claim no direction. The
+3b-6 fixes (§7) are [tested]: their regression tests and the sweep show the throws gone;
+the load the length rule moves is bounded by H6 [hand] where H6 applies (aligned
+rectangles turned β), and elsewhere only measured (≤ 4.9e-8 p·A in this run).
 
 ### 6.2 What was observed (O1 to O4)
+
+O1 to O3 are the same in both runs (the cases they read did not change).
 
 - **O1, skew (6 × 4 parallelogram).** No step was flagged. With axes x, y the slanted
   beams' (edges 2, 4) share of p·A rises steadily as ψ falls: `dddd` 0.165 → 0.332,
@@ -336,37 +372,41 @@ so a pass there is [tested]. I9 is [tested]. The O relations claim no direction.
   h = 5 (13.77). As the hole grows, the x-strips beside it shorten into cantilevers, which
   take a larger share. [tested]
 - **O4, nodes and time** (one `strip_split` call; first case of a code path includes
-  compilation, so read medians):
+  compilation, so read medians). bdbae28 run; ddd7064 in brackets where it differs:
 
 | family | median | max (case) | max width nodes | max moment nodes |
 |---|---|---|---|---|
-| aspect | 0.016 ms | 0.10 ms | 2 | 0 |
-| fixity | 0.016 ms | 0.10 ms | 2 | 2 |
-| overhang | 0.016 ms | 0.03 ms | 2 | 2 |
-| skew | 0.065 ms | 90 ms (ψ = 75°, first two-axis skewed case: compilation) | 155 | 0 |
-| angle | 0.71 ms | 2.6 ms (concave 10-gon) | 260 | 0 |
-| parallel | 0.025 ms | 9.2 ms (20 × 0.5, β = 1e-4) | **5,650** (20 × 0.5, β = 3e-9, two axes) | 0 |
-| holes | 0.044 ms | 80 ms (first hole case: compilation) | 304 | 158 |
-| weird | 0.085 ms | 65 ms (star 40) | **19,478** (triangle apex 0.01°, two axes) | 1,357 |
+| aspect | 0.017 ms [0.016] | 0.07 ms [0.10] | 2 | 0 |
+| fixity | 0.009 ms [0.016] | 0.03 ms [0.10] | 2 | 2 |
+| overhang | 0.010 ms [0.016] | 0.04 ms [0.03] | 2 | 2 |
+| skew | 0.065 ms | 86 ms [90] (ψ = 75°, first two-axis skewed case: compilation) | 155 | 0 |
+| angle | 0.70 ms [0.71] | 12 ms [2.6] (rect 6 × 8; ddd7064: concave 10-gon) | 260 | 0 |
+| parallel | 0.016 ms [0.025] | 4.9 ms [9.2] (20 × 0.5, β = 1e-4) | **5,458** (20 × 0.5, β = 1e-4, two axes) [5,650 at β = 3e-9] | 0 |
+| holes | 0.040 ms [0.044] | 76 ms [80] (first hole case: compilation) | 304 | 158 |
+| weird | 0.051 ms [0.085] | 65 ms (star 40) | **19,478** (triangle apex 0.01°, two axes) | 1,357 |
 
-  The node outliers are near-parallel geometry: the 20 × 0.5 cell carries ~5,600 nodes
-  at every β from 3e-9 to 1e-6 (2 at β = 0), the 6 × 8 cell 136 (2 at β = 0), and the
-  sliver triangles with two axes 308, 1,937, 6,138, 19,478 nodes at apex 10°, 1°, 0.1°,
-  0.01° (3 at 0.001°, where the band lines merge). Same mechanism as §7 finding 1.
+  Timing differences between the runs are machine noise and compilation order, not
+  measured as speed; the speed gate is `benchmark/compare.jl`. The node outliers are
+  near-parallel geometry. ddd7064: the 20 × 0.5 cell carried ~5,600 nodes at every β from
+  3e-9 to 1e-6 (2 at β = 0), the 6 × 8 cell 136 from β = 3e-10. bdbae28: both carry 2
+  nodes up to β = 1e-6 (L·β ≤ ltol) and 5,458 and 137 at β = 1e-4. The sliver triangles
+  with two axes are unchanged: 308, 1,937, 6,138, 19,478 nodes at apex 10°, 1°, 0.1°,
+  0.01° (2 [3] at 0.001°, where the band lines merge). Same mechanism as §7 finding 1.
 
 ### 6.3 Throws
 
-27 of 887, every one by design (I10), and all fail loudly with the named message:
+ddd7064: 27 of 887. bdbae28: **24 of 887**. Every one by design (I10), and all fail
+loudly with the named message:
 
-| count | cases | message | rule |
-|---|---|---|---|
-| 16 | fixity, one axis, both ends of the axis free | "…runs between two edges that are not supports…" | 3b-7 |
-| 3 | fixity `ffff` (xy, x, y) | "every edge is :free" | |
-| 4 | holes 1e-5 and 5e-6 m from edge 4 / apart | "…within 1.2806e-5 m…" | ltol = 1e-6 × 12.806 m; 2e-5 and up ran |
-| 1 | short edge 1e-6 m | "no longer than the tolerance 7.2111e-6 m" | 1e-5 and 1e-3 ran |
-| 3 | parallel 20 × 0.5, two axes, β = 1e-10, 3e-10, 1e-9 | "did not reach 1e-4 of its peak in 40 bisections" | known limit, §7 finding 1 |
+| ddd7064 | bdbae28 | cases | message | rule |
+|---|---|---|---|---|
+| 16 | 16 | fixity, one axis, both ends of the axis free | "…runs between two edges that are not supports…" | 3b-7 |
+| 3 | 3 | fixity `ffff` (xy, x, y) | "every edge is :free" | |
+| 4 | 4 | holes 1e-5 and 5e-6 m from edge 4 / apart | "…within 1.2806e-5 m…" | ltol = 1e-6 × 12.806 m; 2e-5 and up ran |
+| 1 | 1 | short edge 1e-6 m | "no longer than the tolerance 7.2111e-6 m" | 1e-5 and 1e-3 ran |
+| 3 | **0** | parallel 20 × 0.5, two axes, β = 1e-10, 3e-10, 1e-9 | "did not reach 1e-4 of its peak in 40 bisections" | §7 finding 1, FIXED in bdbae28 |
 
-The 20 random stars were marked as a known limit ("equally near"); all 20 ran.
+The 20 random stars were marked as a known limit ("equally near"); all 20 ran in both.
 
 ## 7. Findings
 
@@ -375,29 +415,29 @@ below can: each either throws or is a bound in the runner. Each is tagged.
 
 | # | case | relation | observation | explanation | disposition |
 |---|---|---|---|---|---|
-| 1 | parallel 574–576; I4 of 577, 578; probes `sweep.jl`, `beyond.jl`, `noise.jl`, `jump.jl`, `stoprule.jl` | I10 (limit), I4 | Two axes, a long thin cell, an axis β off an edge: throw "did not reach 1e-4 of its peak in 40 bisections". | Below. | **register line** (loud). A regression test belongs with the fix. |
-| 2 | holes 644 (1e-4 apart), I4 | I4 | In place the holes pass; after the 37° rotation and translation the split throws "holes 1 and 2 cross or come within 1.78e-5 m". The gap is 1e-4 m, 5.6 × that tolerance. | Below: a defect in `_crossing_xs`, not the tolerance. | **register line** (loud: refuses valid input). A regression test belongs with the fix. |
-| 3 | — | I4 | The length tolerance ltol = 1e-6 × max(axis-aligned bounding-box diagonal, 1 m) is taken in the input frame, so it changes under rotation: 1.2806e-5 m for the 10 × 8 bay in place, 1.7827e-5 m after the 37° turn. A gap in (1.28e-5, 1.78e-5] passes in place and throws once turned. | By design (the rule as documented); it is a limit on I4's exactness near the tolerance, of at most √2. No grid point of this run fell in that window. | **register line** |
-| 4 | weird 826 (triangle apex 0.001°, one axis x) | I4 | Beam totals change by 1.1e-11 N under the rigid motion: 1.32 × the bound 2 × 1e-12·p·A. | The runner's rounding term scales with the area, but the rounding of a needle scales with its coordinates: the motion changes the shoelace area by 1.0e-15 m² (1.2e-12 of A = 8.7e-4 m²; probe `needle.jl`). The code is not at fault; the bound is too tight for needles. | **register line** (runner bound) |
+| 1 | parallel 574–576; I4 of 577, 578; probes `sweep.jl`, `beyond.jl`, `noise.jl`, `jump.jl`, `stoprule.jl` | I10 (limit), I4 | Two axes, a long thin cell, an axis β off an edge: throw "did not reach 1e-4 of its peak in 40 bisections". | Below. | **FIXED in bdbae28** for L·β ≤ ltol (fix (a)); thin long cells after a motion above ltol still throw (below). Regression test: `test/loads/test_strip_split.jl`, "strip_split, two axes β off the edges of a long thin cell (A-47 3b-6)" (20 × 0.5, β 1e-10 to 1e-8, in place and moved). |
+| 2 | holes 644 (1e-4 apart), I4 | I4 | In place the holes pass; after the 37° rotation and translation the split throws "holes 1 and 2 cross or come within 1.78e-5 m". The gap is 1e-4 m, 5.6 × that tolerance. | Below: a defect in `_crossing_xs`, not the tolerance. | **FIXED in bdbae28** (2d3953a). Regression test: `test/loads/test_strip_split.jl`, "two aligned holes after a rigid motion: taken, no false crossing (A-47 3b-6)" (gaps 0.1, 0.01, 1e-4 m, 1,000 seeded motions each, none refused). |
+| 3 | — | I4 | The length tolerance ltol = 1e-6 × max(axis-aligned bounding-box diagonal, 1 m) is taken in the input frame, so it changes under rotation: 1.2806e-5 m for the 10 × 8 bay in place, 1.7827e-5 m after the 37° turn. A gap in (1.28e-5, 1.78e-5] passes in place and throws once turned. | By design (the rule as documented); it is a limit on I4's exactness near the tolerance, of at most √2. No grid point of either run fell in that window. Since bdbae28 the same ltol also sets parallel edges, band-line merges, crossings, cuts and zone touch, so the same √2 frame dependence applies to those. | **register line** |
+| 4 | weird 826 (triangle apex 0.001°, one axis x) | I4 | Beam totals change by 1.1e-11 N under the rigid motion: 1.32 × the bound 2 × 1e-12·p·A. Unchanged on bdbae28. | The runner's rounding term scales with the area, but the rounding of a needle scales with its coordinates: the motion changes the shoelace area by 1.0e-15 m² (1.2e-12 of A = 8.7e-4 m²; probe `needle.jl`). The code is not at fault; the bound is too tight for needles. | **register line** (runner bound) |
 | 5 | first run, 106 cells | I2 | I2 as first written fails in every cell with a cantilever on a `:continuous` root. | The relation's condition was wrong (3b-5 design); corrected in §2. | runner corrected; no code change |
-| 6 | parallel, slivers | O4 | ~5,600 nodes on the 20 × 0.5 cell at every β from 3e-9 to 1e-6, 19,478 on the 0.01° sliver triangle. | Finding 1's sampled peak: the tolerance is set 570× below the spike it misses. | **register line** (size and speed) |
+| 6 | parallel, slivers | O4 | ddd7064: ~5,600 nodes on the 20 × 0.5 cell at every β from 3e-9 to 1e-6, 19,478 on the 0.01° sliver triangle. bdbae28: 2 nodes on 20 × 0.5 up to β = 1e-6; 5,458 at β = 1e-4 and the slivers unchanged; thin cells just above ltol carry up to 133,203 (`sweep_c2.log`). | Finding 1's sampled peak: the tolerance is set 570× below the spike it misses. The length rule removes it only where L·β ≤ ltol. | **register line** (size and speed) |
 
-**Finding 1: near-parallel axis (root cause).** Turn the axes of a long thin rectangle
-by a small β. In each corner a sliver of width L·sin β appears in which the strips of the
-near-x axis run from the short edge to the long edge, with lengths from 0 to L. On the
-short edge's profile those strips form a spike, and the profile's far end is found on
-the long edge, which runs at angle β to the strips. That location is ill-conditioned: one
-ulp of the strip coordinate t moves the strip's far end along the long edge by
-ulp(t)/sin β. Measured on 20 × 0.5, β = 1e-10, edge 4 (`jump.jl`): f(α) is a staircase,
-constant over runs of α, with jumps of 2.8e-7 m at one-ulp steps of t (5.6e-17 m) because
-the strip length jumps 5.6e-7 m there. The bisection asks for tol/2 = 1.25e-8 m, where
-tol = 1e-4 × the peak *sampled* at five points per interval (2.5e-4 m). The true peak in
-the sliver is at least 0.1425 m, 570 × the sampled one (`noise.jl`). Bisection cannot
-shrink a step, so it reaches depth 40 and throws. The step grows with the coordinates
-(ulp(t)), which is why β = 3e-9 and 1e-8 run in place and throw after I4's motion moves
-the cell to |t| ≈ 8–15.
+**Finding 1: near-parallel axis (root cause, as found on ddd7064).** Turn the axes of a
+long thin rectangle by a small β. In each corner a sliver of width L·sin β appears in
+which the strips of the near-x axis run from the short edge to the long edge, with lengths
+from 0 to L. On the short edge's profile those strips form a spike, and the profile's far
+end is found on the long edge, which runs at angle β to the strips. That location is
+ill-conditioned: one ulp of the strip coordinate t moves the strip's far end along the
+long edge by ulp(t)/sin β. Measured on 20 × 0.5, β = 1e-10, edge 4 (`jump.jl`): f(α) is a
+staircase, constant over runs of α, with jumps of 2.8e-7 m at one-ulp steps of t
+(5.6e-17 m) because the strip length jumps 5.6e-7 m there. The bisection asks for tol/2 =
+1.25e-8 m, where tol = 1e-4 × the peak *sampled* at five points per interval (2.5e-4 m).
+The true peak in the sliver is at least 0.1425 m, 570 × the sampled one (`noise.jl`).
+Bisection cannot shrink a step, so it reaches depth 40 and throws. The step grows with
+the coordinates (ulp(t)), which is why β = 3e-9 and 1e-8 run in place and throw after
+I4's motion moves the cell to |t| ≈ 8–15.
 
-Where it throws (two axes; one axis never throws, `sweep.jl`, `beyond.jl`):
+Where it threw on ddd7064 (two axes; one axis never throws, `sweep.jl`, `beyond.jl`):
 
 | cell | in place | after the I4 motion | runs, nodes |
 |---|---|---|---|
@@ -408,37 +448,64 @@ Where it throws (two axes; one axis never throws, `sweep.jl`, `beyond.jl`):
 | 20 × 0.05 | at L·β = 0.5·ltol (smaller β not run) | to β = 1e-5 (L·β ≤ 10·ltol) | up to 138,000 nodes |
 | 100 × 0.3 | at L·β = 0.5·ltol (smaller β not run) | to L·β = 2·ltol | up to 119,000 nodes |
 
-What would remove it (not edited; the decision goes to the user):
-- **(a) Treat a near-parallel edge as parallel, at the length tolerance.** In
-  `_grashof_pieces`, an edge whose extent across axis k is ≤ ltol runs along axis k
-  (today `abs(tQ - tP) < 1e-12`, absolute), and band lines and crossings closer than ltol
-  merge (today 1e-9 m, absolute). This is one length rule, consistent with the existing
-  1e-6 × diagonal rules. It covers every throw of the report's parallel family (all have
-  L·β ≤ 2e-5 m ≤ ltol) and of 100 × 1; every case of these two cells with L·β from 0.5 to
-  10,000 × ltol already runs (`beyond.jl`). It does **not** cover thin long cells: after
-  the motion, 20 × 0.1 still throws up to L·β = 5·ltol, 20 × 0.05 up to 10·ltol, 100 × 0.3
-  up to 2·ltol. The coverage is inferred from runs at L·β above ltol, not tested with the
-  change. The load moved by the snap is bounded by H6: per beam ≤ p·(Lx² + Ly²)·tan β with
-  Lx·tan β ≤ ltol, e.g. 2 N of 5e4 N on 20 × 0.5.
-- **(b) The cause in full** is the tolerance basis: no profile tolerance below the
-  ulp(t)/sin β step can be met, and the sampled peak sets it far below that step. A
-  bisection that stops at the resolution of t converges, but with 1e5 to 2.7e7 nodes per
-  beam (`stoprule.jl`): rejected. A peak search that sees the sliver would raise the
-  tolerance with the spike (570× here) but loosen it on the rest of the beam, which §5
-  already notes. Either is a design choice.
+The two remedies proposed on ddd7064 were (a) one length rule, the cell's ltol, for
+near-parallel geometry, and (b) a different profile-tolerance basis (a bisection to the
+resolution of t: 1e5 to 2.7e7 nodes per beam, rejected; or a peak search that sees the
+sliver: a design choice, not taken). **(a) was taken, in bdbae28** (21958d7, c2ff31f,
+71dea44):
+- Band lines within ltol of the one before are one line (was 1e-9 m). Band lines,
+  crossings and cuts within ltol of a band end or stretch end are not breaks (the 1e-9 m
+  filters in `_grashof_pieces` and `_unsupported_zones`). Zone pieces touch when they
+  share an edge longer than ltol (was 1e-9 m). Two edges are parallel when each one's
+  extent across the other is within ltol (`_crossing_xs`, finding 2). ltol is
+  `_partition_length_tol(outline, 1e-6)`, as for the other length rules.
+- **An edge runs along an axis only to rounding, `|Δt| < 1e-12` m, not within ltol
+  (user, 8 Dec 2026).** 21958d7 first took this within ltol too. That dropped a thin
+  cell's short-edge load and tightened its profile tolerance, so thin cells that ran on
+  ddd7064 threw (c2ff31f). c2ff31f put it back to 1e-12; the user chose this over ltol. Kept at their
+  rounding bounds as before: axis perpendicularity `|cos| ≤ 1e-12`, a nonzero axis ≥
+  1e-12, `_zone_node`'s 1e-9 relative tie, and one_way.jl's 1e-12 Δt division guards.
+- **`strip_split_tangent`'s topology tie** (A-9 G5c, bf84498) was 1e-9 m, "the widest
+  merge the split makes"; it is now ltol, to stay the widest merge. A seed that separates
+  two vertices within ltol across an axis throws (one-sided derivative). This widens the
+  set of seeds the tangent refuses; it changes no value it returns.
 
-**Finding 2: holes 1e-4 m apart throw after a rigid motion.** The message names ltol, but
-ltol is not the cause: after the motion the gap is still 1.0e-4 m and ltol is 1.78e-5 m.
-`apart` also requires `_crossing_xs(A, B)` to be empty, and `_crossing_xs`
-(`src/Tributary/utils.jl`) skips a parallel pair only when |r × s| < 1e-15, an absolute
+After the fix (`sweep_c2.log`, two axes, all edges pinned, L·β from 1e-6 to 100 × ltol,
+in place and after the I4 motion; H6 held in every run case, worst 0.098 × its bound on
+6 × 8):
+- **Runs:** every case of 20 × 0.5, 6 × 8 and 100 × 1, and every case in place. Up to
+  L·β = ltol the band lines merge and each beam carries 2 nodes. Just above ltol the node
+  counts of ddd7064 remain (in place): 5,619 on 20 × 0.5, 62,778 on 20 × 0.1 and 133,203
+  on 20 × 0.05 at 1.1·ltol, falling to 5,458, 17,501 and 17,916 at 100·ltol (finding 6).
+- **Still throws (40 bisections), as on ddd7064:** thin long cells after the motion, just
+  above ltol. 20 × 0.1 at L·β = 1.1 to 5·ltol; 20 × 0.05 at 1 to 10·ltol; 100 × 0.3 at 1
+  to 3·ltol (L·β at ltol to rounding: the sweep's second "1·ltol" point is just above it).
+  Below ltol and above these ranges they run. Each fails loudly; it is
+  the cause in (b), which the length rule does not reach. **register line** (loud).
+- What the snap moves is bounded by H6 [hand] on aligned rectangles: per beam ≤
+  p·(Lx² + Ly²)·tan β with Lx·tan β ≤ ltol, e.g. 2 N of 5e4 N on 20 × 0.5. In this run the
+  largest change was 5.6e-7 p·A (case 579, β = 1e-6, L·β = ltol).
+
+**Finding 2: holes 1e-4 m apart threw after a rigid motion (ddd7064).** The message named
+ltol, but ltol was not the cause: after the motion the gap is still 1.0e-4 m and ltol is
+1.78e-5 m. `apart` also requires `_crossing_xs(A, B)` to be empty, and `_crossing_xs`
+(`src/Tributary/utils.jl`) skipped a parallel pair only when |r × s| < 1e-15, an absolute
 threshold not scaled by |r|·|s|. The two holes' top edges are collinear and disjoint, and
 so are their bottom edges. After the rotation, rounding leaves r × s = −2.2e-15 and
 1.8e-15 (|r||s| = 4). The quotients t, u are then ratios of rounding residues and can land
-in [0, 1]: here t = 0.90, u = −0.0 and t = 0.0, u = 1.0, so two crossings are reported
-(`holes2.jl`). Over 1,000 random rigid motions this happens for 30, 54 and 60 of them at
+in [0, 1]: here t = 0.90, u = −0.0 and t = 0.0, u = 1.0, so two crossings were reported
+(`holes2.jl`). Over 1,000 random rigid motions this happened for 30, 54 and 60 of them at
 gaps of 0.1, 0.01 and 1e-4 m, and for none at 1 m or when the edges are parallel but not
-collinear. It is a defect, not the tolerance rule, and it fails loudly (a valid cell is
-refused). Minimal fix: test parallelism relative to the lengths (|r × s| ≤ ε·|r|·|s|),
-and treat collinear overlap by the existing `gap` test. `_crossing_xs` also feeds
-`one_way.jl` and `_slice_profile`, where a false crossing adds one extra break; no result
-change is expected there, but that is not tested.
+collinear.
+
+**Fixed in bdbae28** (2d3953a): two edges are parallel when each one's extent across the
+other is within a length, `|r × s| ≤ ltol·min(|r|, |s|)`; `strip_split` passes its ltol.
+A crossing this skips puts the nearer end of one edge within ltol of the other edge,
+which the existing gap test then refuses, so no true crossing goes unrefused [construction].
+The one-way callers (`_slice_profile`, `one_way.jl`) pass 0.0, so there only exact
+parallels (r × s = 0) are skipped; on ddd7064 they skipped |r × s| < 1e-15. A near-parallel
+pair there can now add one break where ddd7064 skipped it; a break changes no result as
+long as the profile is linear across it, which is expected but not tested in isolation
+(the suite passes on bdbae28). The regression test runs the 1,000 motions at each gap
+and refuses none (on ddd7064 it refuses 30, 54, 60). In the bdbae28 run, case 644's I4 is
+5.9e-13 × its bound.
