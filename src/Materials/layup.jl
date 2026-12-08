@@ -121,9 +121,14 @@ function _transform_Q_to_laminate(Q::Matrix{Float64}, θ::Float64)
     return T \ (Q * Tbar)
 end
 
+# Transverse shear stiffness of a ply in laminate axes. θ is the angle from the laminate
+# x axis to the fibre (1) axis, the same sense as `_strain_transform_matrix`, whose first
+# row gives ε₁₁ = m²εxx + n²εyy + mn·γxy. (γxz, γyz) is an in-plane vector, so in ply axes
+# γ₁₃ = m·γxz + n·γyz, γ₂₃ = −n·γxz + m·γyz, i.e. γ₁₂ = T·γxy with T = [m n; −n m]. Equal
+# energy, γ₁₂ᵀ Qts γ₁₂ = γxyᵀ (Tᵀ Qts T) γxy, gives H_xy = Tᵀ Qts T.
 function _transform_Qts_to_laminate(Qts::Matrix{Float64}, θ::Float64)
     m, n = cos(θ), sin(θ)
-    T_ts = [m -n; n m]
+    T_ts = [m n; -n m]
     return T_ts' * Qts * T_ts
 end
 
@@ -209,14 +214,25 @@ end
 """
     laminate_transverse_shear_stiffness(lam::Laminate) -> H
 
-Compute transverse shear stiffness with Vinson-Sierakowski correction.
+Transverse shear stiffness H (2×2, N/m) for [Qxz, Qyz]ᵀ = H·[γxz, γyz]ᵀ:
 
-Returns 2×2 matrix H for: [Qxz, Qyz]' = H × [γxz, γyz]'
+    H = Σₖ (5/4)·Q̄tsₖ·[(zₖ − zₖ₋₁) − (4/3)(zₖ³ − zₖ₋₁³)/t²],
+
+the ply shear stiffnesses weighted by the parabolic shear-stress distribution
+(5/4)(1 − 4z²/t²), whose integral over the thickness is (5/6)t (so one homogeneous ply
+gives H = (5/6)·G·t). z is measured from the **laminate mid-plane**, the centre of that
+parabola, whatever the reference-surface `offset` (which shifts A, B, D only): the shear
+stiffness does not depend on where the reference surface is.
+
+ENGINEERING JUDGMENT, source unverified: FinEtoolsFlexStructures (from which this was
+ported) attributes the correction to Vinson & Sierakowski, "The Behavior of Structures
+Composed of Composite Materials" (2008); that book is not in the corpus and the formula
+has not been checked against it.
 """
 function laminate_transverse_shear_stiffness(lam::Laminate)
     H = zeros(2, 2)
     t_total = lam.total_thickness
-    z = -t_total / 2 - lam.offset
+    z = -t_total / 2
     
     for ply in lam.plies
         z_bot, z_top = z, z + ply.thickness
