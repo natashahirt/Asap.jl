@@ -104,6 +104,32 @@ end
     end
 
     # -------------------------------------------------------------------------
+    # One-element virtual-work identity (critic, piece 4): ties recovery to the stiffness
+    # itself for both element types. Derived: δ with w = x (or w = y) at the corners in
+    # the element frame, all other DOFs and the bubble 0, is a linear w with θ = 0, so its
+    # curvature is zero, its membrane and drilling strains are zero, and its MITC3+ shear
+    # is the constant (1, 0) (or (0, 1)) everywhere (constant-shear check, note §9.1);
+    # the condensed equations hold for any bubble virtual value, so
+    # δᵀ·local_K·d = ∫ e·H·γ(d) dA = A·Q_x (or A·Q_y) with Q the element mean = the
+    # recovered centroid Q, for any d. Window 1e-12 relative.
+    # -------------------------------------------------------------------------
+    @testset "δᵀ·local_K·d = A·Q: $name" for name in ("ShellTri3 κ = 0.8", "laminate")
+        rng = Xoshiro(47)
+        el = name == "laminate" ? _rc_composite(_RC_X, _RC_UNSYM) : _rc_shell(_RC_X; κ = 0.8)
+        K = Asap.local_K(el)
+        δx, δy = zeros(18), zeros(18)
+        for i in 1:3
+            δx[6(i - 1) + 3] = el.ecoords_e[i, 1]
+            δy[6(i - 1) + 3] = el.ecoords_e[i, 2]
+        end
+        for _ in 1:5
+            d = randn(rng, 18)
+            AQ = el.area .* _rc_recover(el, d)[7:8]
+            @test norm([δx' * K * d, δy' * K * d] - AQ) <= 1e-12 * norm(AQ)
+        end
+    end
+
+    # -------------------------------------------------------------------------
     # Centroid M (note §6, §9.1 last bullet). Derived: ∇f₄ = 0 at the barycentre (F1), so
     # the MITC3+ curvature there is Bb·d (`_Bbmat!`) and M = Db·Bb·d, today's formula; and
     # ∫∇f₄ dA = 0 (F2), so it is also the element mean of the curvature field including
@@ -225,7 +251,7 @@ end
     # second triangle), so Q and M are rotated to global x before they are averaged.
     # Sign (statics of the free end, Q on the +x face in +z): Q·b = −P, dM/dx = Q.
     #
-    # (a) Derived (note §6): the width resultant of the recovered moments of two
+    # (a) ENGINEERING JUDGMENT (note §6 statics; not derived for centroid M): the width resultant of the recovered moments of two
     #     neighbouring mid-span cell columns differs by −P·Δx, 1e-8 relative.
     # (b) Note §6, ENGINEERING JUDGMENT: −Q̄·b/P within 5 % of 1, Q̄ the mean over the
     #     elements with centroid in 0.3 < x < 0.7 m, and moving towards 1 under the

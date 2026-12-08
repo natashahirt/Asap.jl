@@ -35,17 +35,16 @@ The 18 global DOFs of `elem` (its nodes' `globalID`, node by node) gathered from
 end
 
 """
-    _shell_local!(ws, elem::ShellTri3, u_e) -> Ae
+    _shell_local!(ws, elem::ShellTri3, u_e) -> ws
 
 The state every shell resultant shares, written into `ws`: `ws.u_local = R·u_e`, the
-shape-function gradients `ws.gradN_e` and the plane-stress matrix `ws.Dps`. Returns the
-element area `Ae` (m²).
+shape-function gradients `ws.gradN_e` and the plane-stress matrix `ws.Dps`.
 """
 @inline function _shell_local!(ws::ShellForcesWorkspace, elem::ShellTri3, u_e::AbstractVector{Float64})
     mul!(ws.u_local, elem.R, u_e)
-    _, Ae = _compute_gradN_Ae!(ws.gradN_e, elem.ecoords_e)
+    _compute_gradN_Ae!(ws.gradN_e, elem.ecoords_e)
     _plane_stress_D!(ws.Dps, elem.E, elem.ν)
-    return Ae
+    return ws
 end
 
 """Membrane forces `out[1:3] = t·D·Bm·ũ` (N/m), after [`_shell_local!`](@ref)."""
@@ -186,15 +185,6 @@ Bending moments `[Mxx, Myy, Mxy]` in local coordinates ([`bending_moments!`](@re
 bending_moments(elem::ShellTri3, u_global::Vector{Float64}) = bending_moments!(zeros(3), elem, u_global)
 
 """
-    membrane_forces(elem::ShellTri3, u_global::Vector{Float64}) -> Vector{Float64}
-
-Membrane forces `[Nxx, Nyy, Nxy]` (N/m, local axes) at the centroid
-([`ShellInternalForces`](@ref)).
-"""
-membrane_forces(elem::ShellTri3, u_global::Vector{Float64}) =
-    (s = ShellInternalForces(elem, u_global); [s.Nxx, s.Nyy, s.Nxy])
-
-"""
     ShellInternalForces(elem::CompositeShellTri3, u_global[, ws::ShellForcesWorkspace])
 
 Centroid resultants of a laminate element (design note docs/mitc3plus_plan.md §4.3, §6):
@@ -202,7 +192,8 @@ N = Aε₀ + Bκ, M = Bε₀ + Dκ (`laminate_stiffnesses`; ε₀ and κ the con
 corner curvature, the bubble dropping out at the barycentre), and Q = H·γ_c
 ([`_shell_shear!`](@ref)) with the laminate's D and H
 (`laminate_transverse_shear_stiffness`), as its stiffness uses them. Also the ply
-stresses at the middle of each ply (`ply_stresses`).
+stresses at the middle of each ply (`ply_stresses`). N and M are about the laminate
+reference surface (`Laminate.offset`); H, and so Q, do not depend on the offset.
 """
 function ShellInternalForces(elem::CompositeShellTri3, u_global::Vector{Float64},
                              ws::ShellForcesWorkspace = ShellForcesWorkspace())
