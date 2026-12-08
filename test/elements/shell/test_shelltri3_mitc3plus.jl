@@ -263,14 +263,33 @@ end
             @test _p2_process_error(ShellModel(n, [tri(n)], [NodeMoment(n[2], [100.0, 0.0, 0.0])])) isa ArgumentError
         end
 
-        @testset "rotational spring and rotational support count" begin
-            n = nodes3((:fixed, :free, :free))
-            m = Model(n, Asap.Element[], [tri(n)], [NodeMoment(n[2], [100.0, 0.0, 0.0])])
-            push!(m.springs, Asap.Spring(n[2], [0.0, 0.0, 0.0, 1e6, 1e6, 0.0]))
-            @test _p2_process_error(m) === nothing
-            n = nodes3((:fixed, :free, :free))
-            n[3].dof[4] = false
-            @test _p2_process_error(ShellModel(n, [tri(n)], [NodeMoment(n[2], [100.0, 0.0, 0.0])])) === nothing
+        @testset "supports and springs count only if they hold both in-plane rotations" begin
+            # A node's restrained rotation axes S (fixed rotation DOFs, rotational spring
+            # components with k > 0) hold the twist only if the element's in-plane x̂, ŷ
+            # lie in span(S) (§9.2 derivation: the twist is an in-plane rotation field).
+            # Node 1 is fixed; node 3 gets S; node 2 is free.
+            R(θ, ax) = ax == 1 ? [1 0 0; 0 cos(θ) -sin(θ); 0 sin(θ) cos(θ)] :
+                                 [cos(θ) -sin(θ) 0; sin(θ) cos(θ) 0; 0 0 1]
+            flat = X
+            inclined = X * (R(deg2rad(40), 3) * R(deg2rad(30), 1))'   # off-axis plane
+            wall = X * R(π / 2, 1)'                                     # x–z plane, normal −y
+            function err_with(Y, rot::Vector{Int}; spring = false)
+                n = [Asap.Node(Y[i, :], i == 1 ? :fixed : :free) for i in 1:3]
+                spring || (n[3].dof[3 .+ rot] .= false)
+                m = Model(n, Asap.Element[], [tri(n)], [NodeMoment(n[2], [100.0, 0.0, 0.0])])
+                spring && push!(m.springs, Asap.Spring(n[3], [0.0, 0.0, 0.0, (k in rot ? 1e6 : 0.0 for k in 1:3)...]))
+                return _p2_process_error(m)
+            end
+            for spring in (false, true)
+                @test err_with(flat, [3]; spring) isa ArgumentError        # rz only: drilling axis
+                @test err_with(flat, [1]; spring) isa ArgumentError        # rx only
+                @test err_with(flat, [1, 2]; spring) === nothing           # rx + ry: the plane
+                @test err_with(inclined, [1, 2]; spring) isa ArgumentError # plane not horizontal
+                @test err_with(inclined, [2, 3]; spring) isa ArgumentError
+                @test err_with(inclined, [1, 2, 3]; spring) === nothing
+                @test err_with(wall, [1, 3]; spring) === nothing           # x–z plane
+                @test err_with(wall, [1, 2]; spring) isa ArgumentError
+            end
         end
 
         @testset "CompositeShellTri3 is checked" begin
