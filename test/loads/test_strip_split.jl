@@ -870,6 +870,48 @@ end
 
 _ss_norm(v) = sqrt(sum(abs2, v))
 
+"""Σ force z (N) and Σ moment about the origin (N·m, x and y) of the node loads."""
+function _ss_node_totals(nl)
+    F, Mx, My = 0.0, 0.0, 0.0
+    for l in nl
+        X = l.node.position
+        if l isa NodeForce
+            F += l.value[3]
+            Mx += X[2] * l.value[3] - X[3] * l.value[2]
+            My += X[3] * l.value[1] - X[1] * l.value[3]
+        else
+            Mx += l.value[1]
+            My += l.value[2]
+        end
+    end
+    return F, Mx, My
+end
+
+"""Moment balance of a cell's split `sp` (`nax` axes) about the plan point `o`: the residual
+(N·m, about x and y) of the beams' force moments, their root moments and the zone node
+loads against the slab load's moment over the net floor, and its bound: per beam 1e-4 ×
+its peak root moment × its length (the root-moment profiles' tolerance) and, with two
+axes, 1e-4 × its peak width × p × its length × its farthest point from `o` (the width
+profiles'; with one axis they are exact), plus 1e-12 × p·A·D for rounding."""
+function _ss_closure(sp, xy, holes, p, nax; o = (1.7, -2.3))
+    A, Sx, Sy = _ss_net_moments(xy, holes)
+    F, Mx, My = _ss_moments(sp.loads)
+    Fn, Mxn, Myn = _ss_node_totals(sp.node_loads)
+    C = _ss_moment_total(sp.loads)
+    # A downward force f at (x, y) has moment (−(y − o₂) f, (x − o₁) f, 0) about o; the
+    # node forces carry their own sign (Fn < 0).
+    res = (-(My - o[2] * F) + C[1] + (Mxn - o[2] * Fn) + p * (Sy - o[2] * A),
+           (Mx - o[1] * F) + C[2] + (Myn + o[1] * Fn) - p * (Sx - o[1] * A))
+    ends(l) = (l.element.nodeStart.position, l.element.nodeEnd.position)
+    blen(l) = _ss_norm(ends(l)[2] .- ends(l)[1])
+    far(l) = maximum(X -> hypot(X[1] - o[1], X[2] - o[2]), ends(l))
+    D = maximum(q -> hypot(q[1] - o[1], q[2] - o[2]), xy)
+    bound = sum(l -> p * 1e-4 * maximum(_ss_norm, l.moments; init = 0.0) * blen(l) +
+                     (nax == 2 ? p * 1e-4 * maximum(l.widths) * blen(l) * far(l) : 0.0), sp.loads) +
+            1e-12 * p * A * D
+    return _ss_norm(res), bound
+end
+
 # Overhangs past the beam line (the slab's only support a :discontinuous beam on edge 1,
 # every other edge free): a curved (13-edge) free edge, a sawtooth one between a pinned
 # and a continuous side beam.
@@ -1008,6 +1050,7 @@ const _SS_OVERHANG = [
 end
 
 const _SS_MOM_ERR = Tuple{String, Int, Float64}[]     # (case, axes, worst moment error / peak)
+const _SS_CLOSE_ERR = Tuple{String, Int, Float64}[]   # (case, axes, moment balance residual / bound)
 
 @testset "strip_split root moments, wild geometry (A-47 3b-5): $name, axes $ax" for (name, xy, holes, types, axsets) in [_SS_WILD; _SS_OVERHANG],
                                                                                     ax in axsets
@@ -1051,27 +1094,18 @@ const _SS_MOM_ERR = Tuple{String, Int, Float64}[]     # (case, axes, worst momen
         @test err <= 1e-4 * peak
     end
     push!(_SS_MOM_ERR, (name, length(ax), worst))
-    # One axis: the cell's load moment about any point is the beams' force moments plus
-    # the root moments (each strip's load moves along its axis to its ends: half to each
-    # of two supports, which keeps its moment, or all to a root, whose moment the root
-    # moment restores), to the root-moment profiles' tolerance. Every beam is made
-    # :discontinuous for this (one axis: the force does not change), so that every root
-    # carries its moment; on a :continuous root the next panel holds it. Two axes: the
-    # half split of a supported strip with a varying share moves the moment (3b-3
-    # judgment), so only the hand cases with constant shares above close.
-    if length(ax) == 1
-        types_d = [t === :continuous ? :discontinuous : t for t in types]
-        loads_d = strip_split(xy, beams, ax, types_d, p; holes = holes).loads
-        blen(l) = _ss_norm(l.element.nodeEnd.position .- l.element.nodeStart.position)
-        bound_d = sum(1e-4 * maximum(_ss_norm, l.moments; init = 0.0) * blen(l) for l in loads_d)
-        A, Sx, Sy = _ss_net_moments(xy, holes)
-        F, Mx, My = _ss_moments(loads_d)
-        @test isapprox(F, p * A; rtol = 1e-12)
-        C = _ss_moment_total(loads_d)
-        o = (1.7, -2.3)
-        res = (-(My - o[2] * F) + C[1] + p * (Sy - o[2] * A), (Mx - o[1] * F) + C[2] - p * (Sx - o[1] * A), C[3])
-        @test _ss_norm(res) <= p * bound_d + 1e-12 * p * A * D
-    end
+    # The cell's load moment about any point is the beams' force moments plus the root
+    # moments (each strip's load moves along its axis to its ends: to two supports by the
+    # lever rule (statics, 3b-8), which keeps its moment, or all to a root, whose moment
+    # the root moment restores), to the profiles' tolerance. Every :continuous beam is
+    # made :discontinuous for this, so that every root carries its moment (on a
+    # :continuous root the next panel holds it); one axis: the force does not change.
+    types_d = [t === :continuous ? :discontinuous : t for t in types]
+    sp_d = strip_split(xy, beams, ax, types_d, p; holes = holes)
+    length(ax) == 1 && @test isapprox(_ss_moments(sp_d.loads)[1], p * _ss_net_moments(xy, holes)[1]; rtol = 1e-12)
+    res, bound = _ss_closure(sp_d, xy, holes, p, length(ax))
+    @test res <= bound
+    push!(_SS_CLOSE_ERR, (name, length(ax), res / bound))
     # Both windings give the same moments.
     phys(i) = i < m ? m - i : m
     cw = strip_split(reverse(xy), beams[phys.(1:m)], ax, types[phys.(1:m)], p; holes = reverse.(holes)).loads
@@ -1088,27 +1122,75 @@ end
 println("strip_split root moments, wild set, worst profile error / peak (case, axes, error):")
 foreach(r -> println("  ", r), _SS_MOM_ERR)
 
+@testset "strip_split, two axes, L by hand: a share that varies along a strip, lever-rule reactions (A-47 3b-8)" begin
+    p = 4.0e3
+    # L (0, 0), (6, 0), (6, 2), (2, 2), (2, 6), (0, 6), all edges :discontinuous (c = 5/384
+    # both ways, so a share is a ratio of L⁴), axes x and y. Edges: 1 y = 0, 2 x = 6
+    # (y ∈ [0, 2]), 3 y = 2 (x ∈ [2, 6]), 4 x = 2 (y ∈ [2, 6]), 5 y = 6 (x ∈ [0, 2]),
+    # 6 x = 0. Strip lengths: x-strips 6 m for y < 2 (edge 6 to 2), 2 m above (6 to 4);
+    # y-strips 6 m for x < 2 (edge 1 to 5), 2 m right of it (1 to 3). Shares s_x:
+    #   corner square [0, 2]²:  L_x = L_y = 6:          s_x = s_y = 1/2;
+    #   arm [2, 6] × [0, 2]:    L_x = 6, L_y = 2:       s_x = 2⁴/(6⁴ + 2⁴) = 16/1312 = 1/82, s_y = 81/82;
+    #   arm [0, 2] × [2, 6]:    L_x = 2, L_y = 6:       s_x = 81/82, s_y = 1/82.
+    # The x-strip at y < 2 carries p·s(ξ), ξ from x = 0: 1/2 on [0, 2], 1/82 on [2, 6]. Simple
+    # span, lever rule: R(x = 0) = (1/6)∫ s (6 − ξ) dξ = (1/6)(10·1/2 + 8·1/82) = 209/246,
+    # R(x = 6) = (1/6)∫ s ξ dξ = (1/6)(2·1/2 + 16·1/82) = 49/246 (sum 43/41 = ∫ s dξ = 1 + 4/82).
+    # (The midline split gave 1 + 1/82 = 83/82 and 3/82 instead.) The x-strip at y > 2 has
+    # the constant share 81/82: half to each end, 81/82. By the x ↔ y symmetry of the L the
+    # y-strips give the same numbers. Widths (× p, |sin θ| = 1 on every receiving edge):
+    #   edge 1 (y = 0): 209/246 for x < 2, 81/82 for x > 2;   edge 2: 49/246;
+    #   edge 3: 81/82;   edge 4: 81/82;   edge 5: 49/246;
+    #   edge 6 (x = 0, run from y = 6 down): 81/82 for y > 2, 209/246 for y < 2.
+    # Σ: 2·(2·209/246 + 4·81/82) + 2·(2·49/246) + 2·(4·81/82) = 20 = the area (36 − 16).
+    # Every share is constant on each piece, so each profile is piecewise constant and exact.
+    xy = [(0.0, 0.0), (6.0, 0.0), (6.0, 2.0), (2.0, 2.0), (2.0, 6.0), (0.0, 6.0)]
+    _, beams = _ss_cell(xy)
+    types = fill(:discontinuous, 6)
+    a, b, c = 209 / 246, 49 / 246, 81 / 82
+    # (α ranges along each edge from its start, width)
+    hand = ([((0.0, 1 / 3), a), ((1 / 3, 1.0), c)], [((0.0, 1.0), b)], [((0.0, 1.0), c)],
+            [((0.0, 1.0), c)], [((0.0, 1.0), b)], [((0.0, 2 / 3), c), ((2 / 3, 1.0), a)])
+    for ax in (_SS_X, _SS_Y)
+        sp = strip_split(xy, beams, ax, types, p)
+        @test isempty(sp.node_loads) && all(l -> isempty(l.moments), sp.loads)
+        for e in 1:6
+            P, Q = xy[e], xy[mod1(e + 1, 6)]
+            for ((α0, α1), w) in hand[e], r in (0.02, 0.3, 0.5, 0.7, 0.98)
+                α = α0 + r * (α1 - α0)
+                @test isapprox(_ss_profile_at(sp.loads[e], (P[1] + α * (Q[1] - P[1]), P[2] + α * (Q[2] - P[2]))), w;
+                               rtol = 1e-14)
+            end
+            @test all(w -> any(h -> isapprox(w, h[2]; rtol = 1e-14), hand[e]), sp.loads[e].widths)
+        end
+        F, _, _ = _ss_moments(sp.loads)
+        @test isapprox(F, 20p; rtol = 1e-14)
+        res, _ = _ss_closure(sp, xy, _SS_NOHOLE, p, 2)
+        @test res <= 1e-13 * p * 20 * 6                        # statics: exact to rounding
+    end
+end
+
+@testset "strip_split moment balance, two axes, no free edge (A-47 3b-8): $name" for (name, xy0) in _SS_CASES,
+                                                                                     a in _SS_AXES, cw in (false, true)
+    # Supported strips only (no free edge, no hole: no root moments), mixed end types (so
+    # mixed coefficients and, on concave and skewed cells, shares varying along a strip):
+    # the beam loads keep the slab load's moment to the width profiles' tolerance.
+    p = 4.0e3
+    xy = cw ? reverse(xy0) : xy0
+    m = length(xy)
+    _, beams = _ss_cell(xy; flip = [i for i in 1:m if iseven(i)])
+    types = [isodd(i) ? :continuous : :discontinuous for i in 1:m]
+    sp = strip_split(xy, beams, [a, (-a[2], a[1])], types, p)
+    res, bound = _ss_closure(sp, xy, _SS_NOHOLE, p, 2)
+    @test res <= bound
+    push!(_SS_CLOSE_ERR, (name, 2, res / bound))
+end
+println("strip_split moment balance, worst residual / bound per case (case, axes, ratio):")
+foreach(r -> println("  ", r), sort(_SS_CLOSE_ERR; by = r -> -r[3])[1:10])
+
 # ---- Unsupported zones (A-47 3b-7) -----------------------------------------------------
 # Two axes: a connected zone where both strips through every point are free at both ends
 # goes whole to the beam-end node nearest its centroid, as a force p·A·(−ẑ) and a moment
 # p·A·(c − x_node) × (−ẑ) (statics of a rigid zone; the node is ENGINEERING JUDGMENT).
-
-"""Σ force z (N) and Σ moment about the origin (N·m, x and y) of the node loads."""
-function _ss_node_totals(nl)
-    F, Mx, My = 0.0, 0.0, 0.0
-    for l in nl
-        X = l.node.position
-        if l isa NodeForce
-            F += l.value[3]
-            Mx += X[2] * l.value[3] - X[3] * l.value[2]
-            My += X[3] * l.value[1] - X[1] * l.value[3]
-        else
-            Mx += l.value[1]
-            My += l.value[2]
-        end
-    end
-    return F, Mx, My
-end
 
 """Independent reference: area and first moments ∫x dA, ∫y dA (m², m³) of the points of
 the floor where both strips (ray casts, `_ss_strip`) are free at both ends, by the
@@ -1135,22 +1217,21 @@ const _SS_U = [(6.0, 0.0), (7.0, 0.0), (7.0, 5.0), (-1.0, 5.0), (-1.0, 0.0), (0.
 const _SS_U_TYPES = [:free, :free, :free, :free, :free, :discontinuous, :discontinuous, :discontinuous]
 
 # (name, outline, holes, edge types, axis sets, grid h for the reference, whether the
-# reference grid is exact (zone vertices on it), whether every supported point has share 1
-# (its other strip free at both ends: then the beam loads keep the slab load's moment)).
+# reference grid is exact (zone vertices on it)).
 const _SS_ZONES = [
-    ("corner L", _SS_CORNER, _SS_NOHOLE, _SS_CORNER_TYPES, [_SS_X, _SS_Y], 0.05, true, true),
-    ("corner L, 20°", _SS_CORNER, _SS_NOHOLE, _SS_CORNER_TYPES, [_ss_ax2(20.0)], 0.01, false, false),
-    ("L ring", _SS_RING, _SS_NOHOLE, _SS_CORNER_TYPES, [_SS_X, _SS_Y], 0.05, true, true),
-    ("U ring, two corners", _SS_U, _SS_NOHOLE, _SS_U_TYPES, [_SS_X], 0.05, true, true),
+    ("corner L", _SS_CORNER, _SS_NOHOLE, _SS_CORNER_TYPES, [_SS_X, _SS_Y], 0.05, true),
+    ("corner L, 20°", _SS_CORNER, _SS_NOHOLE, _SS_CORNER_TYPES, [_ss_ax2(20.0)], 0.01, false),
+    ("L ring", _SS_RING, _SS_NOHOLE, _SS_CORNER_TYPES, [_SS_X, _SS_Y], 0.05, true),
+    ("U ring, two corners", _SS_U, _SS_NOHOLE, _SS_U_TYPES, [_SS_X], 0.05, true),
     ("past both ends", [(-1.5, 0.0), (0.0, 0.0), (6.0, 0.0), (7.5, 0.0), (7.5, 2.0), (-1.5, 2.0)], _SS_NOHOLE,
-     [:free, :discontinuous, :free, :free, :free, :free], [_SS_X], 0.05, true, true),
+     [:free, :discontinuous, :free, :free, :free, :free], [_SS_X], 0.05, true),
     ("past both ends, 20°", [(-1.5, 0.0), (0.0, 0.0), (6.0, 0.0), (7.5, 0.0), (7.5, 2.0), (-1.5, 2.0)], _SS_NOHOLE,
-     [:free, :discontinuous, :free, :free, :free, :free], [_ss_ax2(20.0)], 0.01, false, false),
+     [:free, :discontinuous, :free, :free, :free, :free], [_ss_ax2(20.0)], 0.01, false),
     ("hole in an overhang", [(0.0, 0.0), (8.0, 0.0), (9.5, 3.0), (1.5, 3.0)], [[(3.0, 0.4), (4.5, 0.4), (4.5, 1.2), (3.0, 1.2)]],
-     [:discontinuous, :free, :free, :free], [_SS_X], 0.01, false, true),
+     [:discontinuous, :free, :free, :free], [_SS_X], 0.01, false),
     ("hole notch at a free corner", [(0.0, 0.0), (6.0, 0.0), (6.0, 8.0), (0.0, 8.0)],
      [[(4.0, 0.5), (5.0, 0.5), (5.0, 1.0), (5.5, 1.0), (5.5, 2.0), (4.0, 2.0)]],
-     [:free, :free, :continuous, :discontinuous], [_SS_X, _SS_Y], 0.05, true, false),
+     [:free, :free, :continuous, :discontinuous], [_SS_X, _SS_Y], 0.05, true),
 ]
 
 @testset "strip_split unsupported zones (A-47 3b-7)" begin
@@ -1224,7 +1305,7 @@ const _SS_ZONES = [
                                                 p .* [-0.5, 0.5, 0.0], [0.0, 0.0, -p]]; rtol = 1e-14))
     end
 
-    @testset "zone set: $name, axes $ax" for (name, xy, holes, types, axsets, h, exact, closes) in _SS_ZONES,
+    @testset "zone set: $name, axes $ax" for (name, xy, holes, types, axsets, h, exact) in _SS_ZONES,
                                               ax in axsets
         m = length(xy)
         beams = _ss_free_cell(xy, types; flip = [i for i in 1:m if iseven(i)])
@@ -1260,17 +1341,12 @@ const _SS_ZONES = [
             @test f.node === ends[argmin(d)] && count(<=(minimum(d) * (1 + 1e-6)), d) == 1
             @test mo.value[3] == 0.0 && f.value[1] == f.value[2] == 0.0
         end
-        # Where every supported point has share 1 (no varying split), the beams keep the
-        # slab load's moment (with the root moments; all roots :discontinuous here), so
-        # beams + nodes reproduce the slab load's moment about the origin, to the profile
-        # tolerance of the root moments.
-        if closes
-            C = _ss_moment_total(sp.loads)
-            blen(l) = _ss_norm(l.element.nodeEnd.position .- l.element.nodeStart.position)
-            bound = sum(1e-4 * maximum(_ss_norm, l.moments; init = 0.0) * blen(l) for l in sp.loads)
-            res = (-My + C[1] + Mxn + p * Sy, Mx + C[2] + Myn - p * Sx)
-            @test _ss_norm(res) <= p * bound + 1e-12 * p * A * D
-        end
+        # Beams (lever rule, 3b-8) + root moments + nodes reproduce the slab load's moment
+        # about any point, to the profiles' tolerance; every :continuous beam made
+        # :discontinuous so that every root carries its moment (the zones are unchanged).
+        sp_d = strip_split(xy, beams, ax, [t === :continuous ? :discontinuous : t for t in types], p; holes = holes)
+        res, bound = _ss_closure(sp_d, xy, holes, p, length(ax))
+        @test res <= bound
         # Both windings give the same node loads (to rounding).
         phys(i) = i < m ? m - i : m
         nlcw = strip_split(reverse(xy), beams[phys.(1:m)], ax, types[phys.(1:m)], p; holes = reverse.(holes)).node_loads
