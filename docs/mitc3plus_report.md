@@ -316,6 +316,9 @@ No run crashed. The full study ran twice (second run added D1–D3); tables iden
 - **Scordelis–Lo windows were not set blind.** The earlier test printed the Asap
   percentages (72.76 … 97.62 %) with the same element, so the §1.6 windows were
   written with those values visible in the old test's output, not before any Asap run.
+- **§1 edits after 7477fb4.** Two §1 lines were corrected after the runs, at the
+  critic's request: the C₁ notation (now e·N with h = 2L/N) and the warped-mesh row
+  (now "deterministic sin-hash"). No window or relation changed; `git diff 7477fb4 -- docs/mitc3plus_report.md` shows both.
 - **Faceting (N7).** Scordelis–Lo passes its convergence windows, but the converged
   value of the faceted element against the curved shell solution is not separated
   from the 0.3024 / 0.3086 reference spread.
