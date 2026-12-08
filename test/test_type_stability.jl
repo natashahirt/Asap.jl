@@ -46,7 +46,9 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
     "_writer_factor!(Model)"         => (4, 0, "The three barriers of factor_stiffness(Model) and " *
         "the record-check barrier `_frame_record_mismatch` (src/Model/analysis/linear_solve.jl) " *
         "when the slot's factor is reused, once per call."),
-    "solve!(Model)"                  => (38, 0, "Abstract model fields reached from process!: the " *
+    "solve!(Model)"                  => (39, 0, "Abstract model fields reached from process!: the " *
+        "function barrier of the A-44 single-node-attachment check " *
+        "(`_check_shell_attachment`, src/Model/analysis/processing_pipeline.jl; typed inside, own target), " *
         "abstract load vector (src/Model/preprocessing/load_assembly.jl; A-7 step 3 removed 2), " *
         "ids " *
         "(src/Model/model/mixed_model.jl:190-200), DOF indices " *
@@ -218,6 +220,10 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
     ["_frame_K_global($(nameof(T)))" => (Asap._frame_K_global,
         (typeof(ELS[T]), Vector{Float64}, Vector{Float64}, ntuple(_ -> Float64, 8)...)) for (T, _) in RELEASES]...,
     "_shell_K_global"             => (Asap._shell_K_global, (ShellTri3, Matrix{Float64}, Float64, Float64)),
+    # A-44 piece 2: ShellTri3 on the MITC3+ kernel; the single-node-attachment check
+    "_shell_local_K"              => (Asap._shell_local_K, (Matrix{Float64}, ntuple(_ -> Float64, 6)..., Bool)),
+    "_check_shell_attachment"     => (Asap._check_shell_attachment, (Vector{Node}, Vector{ShellTri3},
+                                      Vector{Element{FixedFixed}}, Vector{Spring})),
     # A-44 piece 1: MITC3+ kernels (no caller yet)
     "_mitc3plus_shear_B!"         => (Asap._mitc3plus_shear_B!, (Matrix{Float64}, Matrix{Float64}, Matrix{Float64}, Float64)),
     "_add_mitc3plus_bending_shear!" => (Asap._add_mitc3plus_bending_shear!, (ntuple(_ -> Matrix{Float64}, 7)...,
@@ -254,6 +260,7 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
         @inferred Asap._fill_R12!(zeros(12, 12), ntuple(i -> Float64(i), 9))
         @inferred Asap.R!(ELS[FixedFixed])
         @inferred Asap._shell_K_global(S1, X1, 0.2, 3e10)
+        @inferred Asap._shell_local_K(S1.ecoords_e, S1.area, 0.2, 3e10, 0.2, 5 / 6, 1.0, false)
         @inferred Asap._mitc3plus_shear_B!(zeros(2, 20), zeros(1, 20), S1.ecoords_e, Asap.MITC3PLUS_D)
         @inferred Asap._add_mitc3plus_bending_shear!(zeros(20, 20), zeros(3, 18), zeros(3, 18), zeros(2, 20),
             zeros(2, 20), zeros(1, 20), zeros(3, 2), S1.ecoords_e, S1.area, Matrix(1.0I, 3, 3),

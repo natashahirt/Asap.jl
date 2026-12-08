@@ -2,22 +2,28 @@
 Shell Elements for Asap.jl
 ==========================
 
-Full shell element implementation with membrane, bending, and transverse shear stiffness.
-Based on the T3FF (Triangular Flat-Facet) formulation with Discrete Shear Gap (DSG) technology.
+`ShellTri3`: a 3-node flat triangular shell, MITC3+ (flat-facet).
 
 Mathematical foundation:
 - Membrane: constant strain triangle (CST)
-- Bending: Discrete Kirchhoff Triangle (DKT) style curvature-displacement
-- Transverse Shear: DSG formulation to avoid shear locking
+- Bending: Reissner–Mindlin, rotations interpolated with the cubic bubble of [1] Eq. (7),
+  the bubble condensed at element level ([1] PDF p. 2)
+- Transverse shear: the MITC3+ assumed shear field, [1] Eq. (17)
+- Drilling: a penalty tying θz to the element's in-plane rotation (not in [1]; [2])
+
+Each element is a flat facet with one normal (the paper's directors set to the facet
+normal, design note docs/mitc3plus_plan.md §3.2). On a flat plate this is the MITC3+
+element of [1]; curved shells are faceted, each node has 6 DOF in global axes with the
+drilling penalty, and fold lines are assembled facet to facet, so on curved or folded
+meshes it is a flat-facet specialisation of [1], not the paper's element.
 
 References:
-[1] Cui et al, "Analysis of plates and shells using an edge-based smoothed FEM"
-    Comput Mech (2010) 45:141–156, DOI 10.1007/s00466-009-0429-9
-[2] Lyly, Stenberg, Vihinen, "A stable bilinear element for Reissner-Mindlin plate"
-    CMAME 110 (1993) 343-357
+[1] Lee, Lee & Bathe, "The MITC3+ shell element and its performance",
+    Computers and Structures 138 (2014) 12–23 (corpus `lee-lee-bathe-2014-mitc3plus`)
+[2] Hughes & Brezzi, "On drilling degrees of freedom", CMAME 72 (1989) 105–121
 
-Original FinEtools implementation by Petr Krysl (FinEtoolsFlexStructures.jl)
-Adapted for Asap.jl with permission - MIT License
+Geometry and transformation code originally from FinEtoolsFlexStructures.jl by Petr
+Krysl, adapted for Asap.jl with permission - MIT License
 =#
 
 using LinearAlgebra: norm, dot, cross, mul!, lmul!
@@ -37,11 +43,15 @@ abstract type ShellElement <: AbstractElement end
 # =============================================================================
 
 """
-    ShellTri3(nodes, thickness, E, ν; id=:shell, ρ=0.0, κ=5/6, drilling_scale=1.0, shear_stab=5/18)
+    ShellTri3(nodes, thickness, E, ν; id=:shell, ρ=0.0, κ=5/6, drilling_scale=1.0, membrane_only=false)
 
-A 3-node triangular shell element with full membrane, bending, and transverse shear stiffness.
+A 3-node flat triangular shell element, MITC3+ (flat-facet) of Lee, Lee & Bathe (2014),
+"The MITC3+ shell element and its performance", Computers and Structures 138, 12–23:
+membrane, Reissner–Mindlin bending and the MITC3+ assumed transverse shear.
 
-Uses 6 DOFs per node: [u, v, w, θx, θy, θz] for a total of 18 DOFs.
+Uses 6 DOFs per node: [u, v, w, θx, θy, θz] for a total of 18 DOFs. The element is a
+flat facet: curved shells are faceted, fold lines are assembled facet to facet, and θz
+(not in the paper, which has 5 DOF per node) carries a drilling penalty.
 Suitable for flat or nearly-flat shell structures, plates, and slabs.
 
 # Arguments
@@ -58,7 +68,6 @@ thickness and modulus as quantities and convert them once.
 - `ρ::Real`: Mass density in kg/m³ (default: 0.0)
 - `κ::Real`: Shear correction factor (default: 5/6 ≈ 0.833 for rectangular sections)
 - `drilling_scale::Real`: Drilling DOF stabilization scale (default: 1.0)
-- `shear_stab::Real`: Lyly-Stenberg-Vihinen shear stabilization factor (default: 5/18 ≈ 0.278)
 - `membrane_only::Bool`: Keep only the membrane stiffness Kₘ (default: `false`). The element
   then resists in-plane stretch and shear and nothing else: `w`, `θx`, `θy`, and `θz` get no
   stiffness from it, so a node that only membrane elements touch must have those DOFs fixed.
@@ -72,13 +81,15 @@ thickness. Standard value 5/6 is for rectangular cross-sections. Use:
 - κ = 1.0: No correction (conservative for thin shells)
 
 **Drilling scale**: Scales the penalty that ties each node's drilling rotation θz to the
-triangle's own in-plane rotation, relative to the average bending-rotation stiffness.
-The penalty is self-equilibrated (no net force, no net moment). Values 0.1–1.0 are
-typical. Set to 0.0 to disable (not recommended: the drilling rotation is then unrestrained).
+triangle's own in-plane rotation, relative to the mean bending-rotation diagonal of the
+condensed stiffness. The penalty is self-equilibrated (no net force, no net moment).
+Values 0.1–1.0 are typical. Set to 0.0 to disable (not recommended: the drilling
+rotation is then unrestrained).
 
-**Shear stabilization (shear_stab)**: Controls the Lyly-Stenberg-Vihinen transverse shear 
-stabilization. Factor appears as: t³/(t² + shear_stab·h²) where h² ≈ 2·Area.
-Standard value 5/18 from [Lyly, Stenberg, Vihinen 1993].
+**Attachment**: a triangle that is not `membrane_only` must share an edge with another
+such shell element or receive rotational stiffness at two of its nodes; `process!` of a
+model refuses one that hangs from a single node (its in-plane twisting mode is held
+only by the O(d²) MITC3+ stiffness, design note docs/mitc3plus_plan.md §1.1, §9.2).
 
 # Example
 ```julia
@@ -94,13 +105,12 @@ shell = ShellTri3((n1, n2, n3), 0.5, 30e9, 0.2; κ=0.9, drilling_scale=0.5)
 ```
 
 # Mathematical Formulation
-The element stiffness is K = Kₘ + Kᵦ + Kₛ + Kᵈ where:
-- Kₘ: Membrane stiffness (in-plane)
-- Kᵦ: Bending stiffness (curvature)
-- Kₛ: Transverse shear stiffness (DSG formulation)
+The element stiffness is K = condense(Kₘ + Kᵦ + Kₛ) + Kᵈ where:
+- Kₘ: Membrane stiffness (CST)
+- Kᵦ: Bending stiffness, rotations interpolated with the cubic bubble of [2014] Eq. (7)
+- Kₛ: Transverse shear stiffness, the MITC3+ assumed shear of [2014] Eq. (17)
+- condense: static condensation of the two bubble rotations ([2014] PDF p. 2)
 - Kᵈ: Equilibrated drilling penalty (θz tied to the element's in-plane rotation)
-
-The shear stabilization factor follows Lyly-Stenberg-Vihinen (1993).
 """
 mutable struct ShellTri3 <: ShellElement
     nodes::NTuple{3, Node}
@@ -110,7 +120,6 @@ mutable struct ShellTri3 <: ShellElement
     ρ::Float64                  # [kg/m³]
     κ::Float64                  # Shear correction factor
     drilling_scale::Float64     # Drilling DOF stabilization scale
-    shear_stab::Float64         # Shear stabilization factor
     elementID::Int64
     globalID::Vector{Int64}     # 18 DOFs
     area::Float64               # [m²]
@@ -131,13 +140,11 @@ mutable struct ShellTri3 <: ShellElement
         ρ::Real = 0.0,
         κ::Real = 5.0/6.0,
         drilling_scale::Real = 1.0,
-        shear_stab::Real = 5.0/18.0,
         membrane_only::Bool = false
     )
         @assert 0.0 <= ν < 0.5 "Poisson's ratio must be in [0, 0.5)"
         @assert 0.0 < κ <= 1.0 "Shear correction factor must be in (0, 1]"
         @assert drilling_scale >= 0.0 "Drilling scale must be non-negative"
-        @assert shear_stab >= 0.0 "Shear stabilization must be non-negative"
         
         area = _compute_triangle_area(nodes)
         
@@ -149,7 +156,6 @@ mutable struct ShellTri3 <: ShellElement
             Float64(ρ),
             Float64(κ),
             Float64(drilling_scale),
-            Float64(shear_stab),
             0,
             Vector{Int64}(undef, 18),
             area,
@@ -170,12 +176,10 @@ mutable struct ShellTri3 <: ShellElement
         material::ShellMaterial;
         id::Symbol = :shell,
         κ::Real = 5.0/6.0,
-        drilling_scale::Real = 1.0,
-        shear_stab::Real = 5.0/18.0
+        drilling_scale::Real = 1.0
     )
         @assert 0.0 < κ <= 1.0 "Shear correction factor must be in (0, 1]"
         @assert drilling_scale >= 0.0 "Drilling scale must be non-negative"
-        @assert shear_stab >= 0.0 "Shear stabilization must be non-negative"
         
         area = _compute_triangle_area(nodes)
         
@@ -187,7 +191,6 @@ mutable struct ShellTri3 <: ShellElement
             material.ρ,
             Float64(κ),
             Float64(drilling_scale),
-            Float64(shear_stab),
             0,
             Vector{Int64}(undef, 18),
             area,
@@ -220,7 +223,6 @@ mutable struct ShellTri3 <: ShellElement
             ρ_val,
             5.0/6.0,
             1.0,
-            5.0/18.0,
             0,
             Vector{Int64}(undef, 18),
             area,
@@ -367,8 +369,9 @@ end
 """
 Bending curvature-displacement matrix Bb (3×18).
 
-Maps nodal DOFs to curvatures [κxx, κyy, κxy].
-Uses DKT-style formulation.
+Maps nodal DOFs to curvatures [κxx, κyy, κxy]: the constant curvature of the linear
+Reissner–Mindlin rotation field Σ hᵢθᵢ (the corner part of the MITC3+ bending; the bubble
+part is in `_add_mitc3plus_bending_shear!`).
 """
 function _Bbmat!(Bb::AbstractMatrix, gradN::AbstractMatrix)
     fill!(Bb, zero(eltype(Bb)))
@@ -383,10 +386,10 @@ function _Bbmat!(Bb::AbstractMatrix, gradN::AbstractMatrix)
 end
 
 """
-Transverse shear strain-displacement matrix Bs (2×18).
-
-Uses Discrete Shear Gap (DSG) formulation to avoid shear locking.
-Averages contributions from three node orderings.
+Transverse shear strain-displacement matrix Bs (2×18) of the Discrete Shear Gap (DSG3)
+formulation, averaged over the three node orderings. Not used by `ShellTri3` (MITC3+
+shear, `_mitc3plus_shear_B!`); `CompositeShellTri3` and the shell shear recovery still
+call it.
 """
 function _Bsmat!(Bs::AbstractMatrix, ecoords_e::AbstractMatrix, Ae::Real)
     fill!(Bs, zero(eltype(Bs)))
@@ -503,7 +506,9 @@ a potential of that relative rotation, and the nodal forces it produces sum to
 zero force and zero moment. A diagonal spring on θz alone is anchored to the
 ground and leaks moment out of the element.
 
-`scale` multiplies the mean of the bending-rotation diagonals already in `K`.
+`scale` multiplies the mean of the bending-rotation diagonals already in `K`
+(for `ShellTri3`, the condensed MITC3+ stiffness: design note docs/mitc3plus_plan.md
+§4.2, Q5).
 That product is the stiffness of a pure drilling mode (ω = 0). `scale ≤ 0`
 adds nothing.
 
@@ -736,74 +741,68 @@ end
 
 Compute 18×18 element stiffness matrix in local coordinates.
 
-The stiffness combines:
-- Membrane (in-plane stretch/shear)
-- Bending (plate curvature)
-- Transverse shear (DSG formulation with Lyly-Stenberg-Vihinen stabilization)
-- Equilibrated drilling penalty (θz tied to the in-plane rotation)
+The stiffness combines (design note docs/mitc3plus_plan.md §3.3, §4):
+- Membrane (CST)
+- MITC3+ bending and transverse shear on 20 DOFs (corners + bubble rotations), the bubble
+  condensed out
+- Equilibrated drilling penalty (θz tied to the in-plane rotation), weighted from the
+  condensed stiffness
 
-Uses element's configurable parameters: κ (shear correction), drilling_scale, shear_stab.
+Uses element's configurable parameters: κ (shear correction), drilling_scale.
 """
 local_K(elem::ShellTri3) = _shell_local_K(elem.ecoords_e, elem.area, elem.thickness, elem.E,
-                                          elem.ν, elem.κ, elem.shear_stab, elem.drilling_scale,
+                                          elem.ν, elem.κ, elem.drilling_scale,
                                           elem.membrane_only)
 
 """
-    _shell_local_K(ecoords_e, Ae, t, E, ν, κ, shear_stab, drilling_scale, membrane_only)
+    _shell_local_K(ecoords_e, Ae, t, E, ν, κ, drilling_scale, membrane_only)
 
 The `ShellTri3` local stiffness kernel (see [`local_K`](@ref)) from the element-frame
 node coordinates `ecoords_e` (3×2), area `Ae`, thickness `t` and modulus `E`. Generic in
 the number type: buffers take the promoted type of `ecoords_e`, `Ae`, `t` and `E`, so
 dual-number inputs give the derivative of the local stiffness.
+
+1. Membrane: t·A·Bmᵀ Dps Bm (CST). A `membrane_only` element stops here.
+2. MITC3+ bending and shear on the 20 local DOFs (`_add_mitc3plus_bending_shear!`), with
+   bending rigidity Db = (t³/12)·Dps and transverse shear rigidity H = κGt·I
+   (`_transverse_shear_D` is κG·I, Pa; times t gives N/m), tying distance
+   `MITC3PLUS_D` ([2014] PDF p. 5).
+3. Static condensation of the bubble (`_condense_bubble!`) to 18×18.
+4. Drilling penalty from the mean θx, θy diagonal of the condensed 18×18 (design note
+   §4.2, Q5): `_add_equilibrated_drilling!` takes that mean from the matrix it is given.
 """
-function _shell_local_K(ecoords_e::AbstractMatrix, Ae, t, E, ν, κ, shear_stab,
+function _shell_local_K(ecoords_e::AbstractMatrix, Ae, t, E, ν, κ,
                         drilling_scale, membrane_only::Bool)
     T = float(promote_type(eltype(ecoords_e), typeof(Ae), typeof(t), typeof(E)))
-    # Preallocate
-    K = zeros(T, 18, 18)
     gradN_e = zeros(T, 3, 2)
     Bm = zeros(T, 3, 18)
-    Bb = zeros(T, 3, 18)
-    Bs = zeros(T, 2, 18)
     DBm = zeros(T, 3, 18)
-    DBb = zeros(T, 3, 18)
-    DBs = zeros(T, 2, 18)
-    
-    # Compute gradients
     gradN_e, _ = _compute_gradN_Ae!(gradN_e, ecoords_e)
-    
-    # Material matrices
     Dps = _plane_stress_D(E, ν)
-    Dt = _transverse_shear_D(E, ν, κ)
-    
-    # Membrane stiffness: K_m = t * Ae * Bm' * Dps * Bm
     _Bmmat!(Bm, gradN_e)
-    _add_btdb!(K, Bm, t * Ae, Dps, DBm)
 
     if membrane_only
         # In-plane element: w, θx, θy, and θz carry no stiffness from it.
+        K = zeros(T, 18, 18)
+        _add_btdb!(K, Bm, t * Ae, Dps, DBm)
         _complete_lt!(K)
         return K
     end
-    
-    # Bending stiffness: K_b = (t³/12) * Ae * Bb' * Dps * Bb
-    _Bbmat!(Bb, gradN_e)
-    _add_btdb!(K, Bb, (t^3 / 12.0) * Ae, Dps, DBb)
-    
-    # Transverse shear stiffness with Lyly-Stenberg-Vihinen stabilization
-    # Shear factor: t³/(t² + shear_stab·h²) where h² ≈ 2·Ae
-    shear_factor = (t^3 / (t^2 + shear_stab * 2.0 * Ae)) * Ae
-    
-    _Bsmat!(Bs, ecoords_e, Ae)
-    _add_btdb!(K, Bs, shear_factor, Dt, DBs)
-    
-    # Complete symmetric matrix
-    _complete_lt!(K)
-    
+
+    # Membrane, bending and shear on [u v w θx θy θz]×3 + bubble (upper triangle).
+    K20 = zeros(T, 20, 20)
+    _add_btdb!(K20, Bm, t * Ae, Dps, DBm)
+    Db = (t^3 / 12.0) .* Dps
+    H = t .* _transverse_shear_D(E, ν, κ)
+    _add_mitc3plus_bending_shear!(K20, zeros(T, 3, 18), zeros(T, 3, 18), zeros(T, 2, 20),
+                                  zeros(T, 2, 20), zeros(T, 1, 20), gradN_e, ecoords_e,
+                                  Ae, Db, H, MITC3PLUS_D)
+    K = _condense_bubble!(zeros(T, 18, 18), K20)
+
     # Drilling penalty. Ties θz to the element's own in-plane rotation, so a
     # rigid rotation stores no energy and the element leaks no moment.
     _add_equilibrated_drilling!(K, gradN_e, drilling_scale)
-    
+
     return K
 end
 
@@ -812,15 +811,15 @@ end
 
 Global 18×18 stiffness of `elem` from node coordinates `X` (3×3, row = node, metres),
 thickness `t` and modulus `E`, generic in the number type. The other properties (ν, κ,
-shear_stab, drilling_scale, membrane_only) come from `elem`. Same functions as `lcs!` →
+drilling_scale, membrane_only) come from `elem`. Same functions as `lcs!` →
 `R!` → `global_K!`: `_shell_frame`, `_build_transformation!`, `_shell_local_K`,
 `_shell_K_to_global!`.
 """
 function _shell_K_global(elem::ShellTri3, X::AbstractMatrix, t, E)
     E_G, ecoords_e, Ae = _shell_frame(X)
     T = float(promote_type(eltype(E_G), typeof(t), typeof(E)))
-    Kl = _shell_local_K(ecoords_e, Ae, t, E, elem.ν, elem.κ, elem.shear_stab,
-                        elem.drilling_scale, elem.membrane_only)
+    Kl = _shell_local_K(ecoords_e, Ae, t, E, elem.ν, elem.κ, elem.drilling_scale,
+                        elem.membrane_only)
     R = zeros(T, 18, 18)
     _build_transformation!(R, E_G)
     return _shell_K_to_global!(zeros(T, 18, 18), Kl, R)

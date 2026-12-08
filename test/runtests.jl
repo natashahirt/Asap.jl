@@ -30,6 +30,7 @@ include("test_helpers.jl")
         # Shell elements
         include("elements/shell/test_shell_tri3.jl")
         include("elements/shell/test_mitc3plus_kernels.jl")
+        include("elements/shell/test_shelltri3_mitc3plus.jl")
         include("elements/shell/test_composite_shell.jl")
         include("elements/shell/test_benchmarks.jl")
         include("elements/shell/test_plate_analytical.jl")

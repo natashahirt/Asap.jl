@@ -411,7 +411,12 @@ element = TrussElement(truss_node1, truss_node2, truss_section)
 
 ### `ShellTri3`
 
-3-node triangular shell element with membrane, bending, and shear stiffness.
+3-node flat triangular shell element, MITC3+ (flat-facet) of Lee, Lee & Bathe (2014),
+*Computers and Structures* 138, 12–23: CST membrane, Reissner–Mindlin bending with the
+condensed cubic bubble, and the MITC3+ assumed transverse shear. Curved shells are
+faceted; each node has 6 DOF, with a drilling penalty on θz. A triangle that is not
+`membrane_only` must share an edge with another such shell or receive rotational
+stiffness at two of its nodes: `process!` refuses one that hangs from a single node.
 
 ```julia
 # With explicit properties
@@ -1338,7 +1343,7 @@ Ll = long_span(span_info)
 
 **Original Author**: [Keith Janghyun Lee](https://github.com/keithjlee) created the original Asap.jl package. This fork extends his excellent work with additional capabilities.
 
-**Shell Formulations**: Based on [FinEtoolsFlexStructures.jl](https://github.com/PetrKryslUCSD/FinEtoolsFlexStructures.jl) by Petr Krysl (MIT License). The T3FF shell element with DSG shear technology is adapted from his work.
+**Shell Formulations**: Based on [FinEtoolsFlexStructures.jl](https://github.com/PetrKryslUCSD/FinEtoolsFlexStructures.jl) by Petr Krysl (MIT License). The shell geometry and transformation code is adapted from his work; `ShellTri3`'s bending and shear are MITC3+ (Lee, Lee & Bathe 2014).
 
 **Shell Buckling**: The shell geometric stiffness implementation follows classical plate theory (Cook et al., Przemieniecki). The [FEniCSx-Shells](https://github.com/FEniCS-Shells/fenicsx-shells) nonlinear Naghdi demo was a helpful reference for understanding shell strain measures.
 
