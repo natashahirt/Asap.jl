@@ -95,12 +95,11 @@ using LinearAlgebra
             
             shell_new = ShellTri3((n1b, n2b, n3b), 0.2u"m", concrete)
             
-            # Process both to populate stiffness matrices
-            model_old = ShellModel([n1, n2, n3], [shell_old], AbstractLoad[])
-            model_new = ShellModel([n1b, n2b, n3b], [shell_new], AbstractLoad[])
-            
-            process!(model_old)
-            process!(model_new)
+            # Process both elements to populate their stiffness matrices. (Element
+            # process!: a model of one triangle on two pins is refused by the
+            # single-node-attachment check, register A-44, since pins hold no rotation.)
+            process!(shell_old)
+            process!(shell_new)
             
             # Stiffness matrices should be identical
             @test shell_old.K ≈ shell_new.K

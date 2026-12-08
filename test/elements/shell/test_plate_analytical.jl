@@ -12,21 +12,21 @@ Analytical Solutions Implemented:
 4. Simply Supported Rectangular Plate - Uniform Load (Navier series)
 
 Uniform-load references are the Navier series in test/navier_plate.jl, for the
-Reissner–Mindlin plate with κ = 5/6 (the theory ShellTri3 discretises: DSG shear,
+Reissner–Mindlin plate with κ = 5/6 (the theory ShellTri3 discretises: MITC3+ shear,
 κ = 5/6 default). Several plates here are thick (t/L = 0.1, 0.2), where the
 Kirchhoff value is 5–21 % stiffer than the Mindlin one; comparing ShellTri3 with
 Kirchhoff there measures plate theory, not the element.
 
 Tolerances. e = w_FE / w_ref − 1. Windows were written down before the FE runs
 from this error model (ENGINEERING JUDGMENT on the constants):
-- bending discretisation e_bend = C (h/L)² with |C| ≤ 2. The union-jack thin
-  plate sweep in test/sensitivity/test_exact_properties.jl gives C ≈ 0.6; the
-  single-diagonal meshes here are allowed three times that.
-- Lyly–Stenberg–Vihinen stabilisation scales the element shear stiffness by
-  t²/(t² + α h²), α = 5/18, h² = 2A. That adds about
-  e_stab ≈ s/(1+s) · α (h/t)², s = (Mindlin − Kirchhoff)/Kirchhoff from the series,
-  and vanishes as h → 0 (O(h²), same rate as e_bend). For thin plates
-  s ∝ (t/L)², so e_stab ≈ 5.19 α (h/L)² independently of t (square plate).
+- discretisation e = C (h/L)² with |C| ≤ 2 (MITC3+ bending and assumed shear; Lee,
+  Lee & Bathe, Computers and Structures 138 (2014) 12–23, report near-optimal
+  convergence in their s-norm, not a deflection constant). The union-jack thin plate sweep in
+  test/sensitivity/test_exact_properties.jl gave C ≈ 0.6 for the pre-A-44 element;
+  the single-diagonal meshes here are allowed three times that.
+- No stabilisation term: A-44 deleted the Lyly–Stenberg–Vihinen factor (design note
+  docs/mitc3plus_plan.md Q3), so the e_stab term of the earlier model is gone and every
+  window below was rewritten from e alone before the MITC3+ run.
 
 References:
 [1] Felippa & Bergan, "A Triangular Plate Bending Element Based on an 
@@ -311,10 +311,10 @@ Test Suites
             @info "  n=$n: w=$w_center, accuracy=$(round(accuracy, digits=2))%"
         end
         
-        # n = 16 (h = 0.625, h/t = 0.625): e_bend ≤ 2/16² = 0.78 %, e_stab ≈
-        # 0.0518/1.0518 · (5/18) · 0.625² = 0.53 %  →  |e| ≤ 2 %.
-        # (Was 90–115 % of the Kirchhoff value, i.e. 85.6–109.3 % of Mindlin.)
-        @test abs(results[end] - 100) <= 2.0
+        # n = 16 (h/L = 1/16): e ≤ 2/16² = 0.78 %  →  |e| ≤ 1 %.
+        # (Was |e| ≤ 2 % with the LSV term e_stab = 0.53 %; before that 90–115 %
+        # of the Kirchhoff value.)
+        @test abs(results[end] - 100) <= 1.0
         
         # Error shrinks with refinement
         @test abs(results[end] - 100) < abs(results[1] - 100)
@@ -367,13 +367,14 @@ Test Suites
             
             # Thin plate (t/L = 1e-4): the Mindlin shear term is ~1e-8 of the
             # Kirchhoff value, so Kirchhoff is the reference. ENGINEERING JUDGMENT
-            # windows (the point-load error constant is not known a priori; the
-            # stabilisation alone adds ~1 % at n = 16): |e| ≤ 5 % at n = 16,
-            # ≤ 3 % at n = 32. (Was 70–130 % for both.)
+            # windows (the point-load error constant is not known a priori). The
+            # earlier 5 % / 3 % held ~1 % / 0.25 % for the LSV stabilisation, which
+            # is gone: |e| ≤ 4 % at n = 16, ≤ 2.75 % at n = 32. (Was 70–130 %, then
+            # 5 % / 3 %.)
             if n == 16
-                @test abs(accuracy - 100) <= 5.0
+                @test abs(accuracy - 100) <= 4.0
             elseif n == 32
-                @test abs(accuracy - 100) <= 3.0
+                @test abs(accuracy - 100) <= 2.75
             end
         end
     end
@@ -471,11 +472,10 @@ Test Suites
         
         @info "  FEM w_center = $w_center, accuracy = $(round(accuracy, digits=2))%"
         
-        # h = 0.625 = a/8, h/t = 1.25: e_bend ≤ 2/64 = 3.1 %, e_stab ≈
-        # 0.0321/1.0321 · (5/18) · 1.25² = 1.35 %  →  |e| ≤ 5 %.
-        # (Was 85–115 % of the sign-less series 0.011359 q a⁴/D, i.e.
-        # 91.5–123.8 % of the Mindlin value.)
-        @test abs(accuracy - 100) <= 5.0
+        # h = 0.625 = a/8: e ≤ 2/64 = 3.1 %  →  |e| ≤ 3.5 %.
+        # (Was |e| ≤ 5 % with the LSV term e_stab = 1.35 %; before that 85–115 %
+        # of the sign-less series 0.011359 q a⁴/D.)
+        @test abs(accuracy - 100) <= 3.5
     end
 
 end
@@ -519,15 +519,23 @@ end
         # Error should decrease with mesh refinement
         @test errors[end] < errors[1]
         
-        # e_bend ≤ 2/n², e_stab ≈ 0.0492 · (5/18) · (10/n)²: n = 8: 3.1 + 2.1 %,
-        # n = 16: 0.78 + 0.53 %, n = 32: 0.20 + 0.13 %.
-        # (Was < 10, 5, 6 % against Kirchhoff.)
+        # Windows re-based on the convergence rate (user, 8 Dec 2026, A-44 piece 2),
+        # SET AFTER SEEING THE MITC3+ RESULTS. The windows written before the run
+        # (e ≤ 2/n²: 3.5, 1.0, 0.25 % at n = 8, 16, 32) assumed the pre-A-44 constant;
+        # MITC3+ measured 3.91, 0.98, 0.25 % (C ≈ 2.5 on this single-diagonal mesh,
+        # stiffer than DSG3 + LSV, which the LSV factor softened). The independent check
+        # is the order: [2014] Eq. (21) (PDF p. 7) gives E_h ≈ C·h^k with k = 2 for a
+        # uniformly optimal 3-node element (s-norm); taking the same order for the centre
+        # deflection (our inference), successive halvings of h divide e by about 4.
+        # Windows: ratio in [3.5, 4.5] for n = 8 → 16 and 16 → 32, e(32) ≤ 0.3 %.
+        # (Was 5.0, 1.5, 0.4 % with the LSV term; before that < 10, 5, 6 % against
+        # Kirchhoff.)
         idx_8 = findfirst(==(8), mesh_sizes)
-        @test errors[idx_8] <= 5.0
         idx_16 = findfirst(==(16), mesh_sizes)
-        @test errors[idx_16] <= 1.5
         idx_32 = findfirst(==(32), mesh_sizes)
-        @test errors[idx_32] <= 0.4
+        @test 3.5 <= errors[idx_8] / errors[idx_16] <= 4.5
+        @test 3.5 <= errors[idx_16] / errors[idx_32] <= 4.5
+        @test errors[idx_32] <= 0.3
     end
     
     @info "\nRecommended mesh density:"
@@ -566,10 +574,13 @@ end
         
         # Mindlin reference for every ratio (it tends to Kirchhoff as t/L → 0,
         # and is 0.05 / 1.3 / 5.2 / 20.7 % above it at t/L = 0.01 / 0.05 / 0.1 / 0.2).
-        # n = 16, h/L = 1/16: e_bend ≤ 0.78 %, e_stab ≤ 5.19 · (5/18) / 256 = 0.56 %
-        # →  |e| ≤ 2 % at every ratio, t/L = 0.001 included (DSG + stabilisation
-        # is meant to be locking-free). (Was 80–115 % / 80–130 % of Kirchhoff,
-        # t/L = 0.001 unchecked.)
-        @test abs(accuracy - 100) <= 2.0
+        # n = 16: |e| ≤ 1.2 % at every ratio, t/L = 0.001 included (MITC3+ is meant to
+        # be locking-free, C independent of t, [2014] Eq. (21), PDF p. 7). Re-based
+        # with the convergence study above (user, 8 Dec 2026), SET AFTER SEEING THE
+        # RESULTS: 1.2 % = 4 × its e(32) window of 0.3 %. The window written before the
+        # run was 1.0 % (from C ≤ 2); MITC3+ measured 1.01–1.06 % at three ratios.
+        # (Was |e| ≤ 2 % with the LSV term e_stab ≤ 0.56 %; before that 80–115 % /
+        # 80–130 % of Kirchhoff, t/L = 0.001 unchecked.)
+        @test abs(accuracy - 100) <= 1.2
     end
 end

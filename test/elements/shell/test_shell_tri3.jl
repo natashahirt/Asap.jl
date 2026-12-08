@@ -47,11 +47,14 @@ using Random
         eigvals_K = eigvals(Symmetric(elem.K))
         @test all(eigvals_K .>= -1e-6 * maximum(eigvals_K))
         
-        # For a single unconstrained shell element there are at least 6 near-zero
-        # eigenvalues: the six rigid-body modes. The in-plane rotation is one of
-        # them, because the drilling penalty vanishes when θz equals that rotation.
-        rbm_count = count(x -> abs(x) < 1e-3 * maximum(abs, eigvals_K), eigvals_K)
-        @test rbm_count >= 6  # At least 6 rigid body modes
+        # A single unconstrained element has exactly the six rigid-body modes as zero
+        # eigenvalues (|λ| ≤ 1e-12·λmax, design note docs/mitc3plus_plan.md §9
+        # preamble and §9.2 last bullet). The in-plane rotation is one of them,
+        # because the drilling penalty vanishes when θz equals that rotation. The
+        # MITC3+ twist is a near-mechanism (≈ 3.4e-9·λmax here, §9.2) and must not
+        # count. (Was `>= 6` with 1e-3·λmax, which counted 12.)
+        rbm_count = count(x -> abs(x) <= 1e-12 * maximum(abs, eigvals_K), eigvals_K)
+        @test rbm_count == 6
         
         @info "Rigid body mode count: $rbm_count"
     end
