@@ -110,8 +110,8 @@ function add_springs!(
     append!(model.springs, new)
     make_ids!(model.springs)
     model.processed || return model
-    _update_S_values!(model)
-    return _assemble_model_springs!(model)
+    _update_S_values!(model)                      # the elements, then every stored spring
+    return model
 end
 
 function add_springs!(
