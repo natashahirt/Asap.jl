@@ -530,3 +530,26 @@ end
         @test_logs warn solve!(m, links; reprocess = false)      # refactored: one warning
     end
 end
+
+@testset "process! refuses an element node missing from model.nodes (audit model S1)" begin
+    # Before: node c, numbered 1:6 by model A, kept that globalID in model B, which does not
+    # list it; B solved with element b–c attached to a's DOFs (uz(b) 8× too small).
+    a = Node([0.0, 0, 0], :fixed); b = Node([4.0, 0, 0], :free); c = Node([8.0, 0, 0], :free)
+    A = Model([c, a, b], [Element(a, b, _SP_SEC), Element(b, c, _SP_SEC)],
+              AbstractLoad[NodeForce(b, [0.0, 0.0, -1e4])])
+    solve!(A)
+    for M in (Model, FrameModel)
+        B = M([a, b], [Element(a, b, _SP_SEC), Element(b, c, _SP_SEC)],
+              AbstractLoad[NodeForce(b, [0.0, 0.0, -1e4])])
+        @test_throws r"not in model.nodes" process!(B)
+    end
+    ta, tb, tc = TrussNode([0.0, 0, 0], :fixed), TrussNode([4.0, 0, 0], :fixed), TrussNode([2.0, 1, 0], :free)
+    tsec = TrussSection(1.0e-3, 200e9, 7850.0)
+    T = TrussModel([ta, tb], [TrussElement(ta, tc, tsec), TrussElement(tb, tc, tsec)],
+                   [NodeForce(tc, [0.0, -1e3, 0.0])])
+    @test_throws r"not in model.nodes" process!(T)
+    s1, s2, s3 = Node([0.0, 0, 0], :fixed), Node([1.0, 0, 0], :fixed), Node([0.0, 1, 0], :free)
+    S = ShellModel([s1, s2], [ShellTri3((s1, s2, s3), 0.2, 30e9, 0.2)],
+                   AbstractLoad[NodeForce(s3, [0.0, 0.0, -1e3])])
+    @test_throws r"not in model.nodes" process!(S)
+end
