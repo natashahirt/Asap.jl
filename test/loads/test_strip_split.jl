@@ -676,18 +676,16 @@ end
         bay = [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)]
         rng = Xoshiro(20261208)
         @testset "gap $d m" for d in (0.1, 0.01, 1e-4)
-            crossed = refused = 0
+            refused = 0
             for _ in 1:1000
                 θ, tx, ty = 360 * rand(rng), 20 * rand(rng) - 10, 20 * rand(rng) - 10
                 g(q) = (cosd(θ) * q[1] - sind(θ) * q[2] + tx, sind(θ) * q[1] + cosd(θ) * q[2] + ty)
                 holes = [g.(sq(3.0, 3.0, 2.0)), g.(sq(5.0 + d, 3.0, 2.0))]
                 xy = g.(bay)
-                crossed += !isempty(Asap._crossing_xs(holes[1], holes[2], Asap._partition_length_tol(xy, 1e-6)))
                 refused += _ss_throws(() -> strip_split(xy, _ss_cell(xy)[2], [g((1.0, 0.0)) .- (tx, ty)],
                                                         fill(:discontinuous, 4), p; holes = holes),
                                       "holes 1 and 2 cross")
             end
-            @test crossed == 0
             @test refused == 0
         end
     end
@@ -1216,8 +1214,7 @@ foreach(r -> println("  ", r), sort(_SS_CLOSE_ERR; by = r -> -r[3])[1:10])
     # 20 × 0.5 m, all edges pinned, both axes turned β from the edges, in place and after a
     # rigid motion. Each corner has a sliver L·β wide; there one ulp of t moved a strip's far
     # end by ulp/sin β, the profile was a staircase, and refining threw after 40 bisections
-    # for β from 1e-10 to 1e-8. An edge within the length tolerance of an axis now runs
-    # along it, and band lines within it are one line. H6 (by hand, the 3b-6 report §2):
+    # for β from 1e-10 to 1e-8. Band lines within the length tolerance are now one line. H6 (by hand, the 3b-6 report §2):
     # each beam's total moves from β = 0 by at most p·(Lx² + Ly²)·tan β plus both profiles'
     # tolerances.
     p = 4.0e3

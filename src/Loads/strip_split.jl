@@ -129,11 +129,10 @@ released at both ends) that roots a cantilever. The length
 tolerance is `1e-6` × the outline's bounding-box diagonal (at least 1 m), as for
 `AreaLoad`. It is the one length rule of the split: points, band lines and crossings
 within it are one; two edges are parallel when each one's extent across the other is within
-it. An edge runs along an axis only to rounding (`|Δt| ≤ 1e-12` m): taking it within the
+it. An edge runs along an axis only to rounding (`|Δt| < 1e-12` m): taking it within the
 tolerance would drop a thin cell's short-edge load and tighten its profile tolerance (3b-6
-report). With two axes turned β from an edge of length L ≤ tolerance / tan β,
-the corner slivers L·tan β wide go to the neighbouring strips: each beam's total moves by
-at most p·(Lx² + Ly²)·tan β on an Lx × Ly rectangle (A-47 3b-6, relation H6).
+report). With two axes turned β from the edges of an Lx × Ly rectangle, each beam's total
+moves from β = 0 by at most p·(Lx² + Ly²)·tan β (A-47 3b-6, relation H6).
 """
 function strip_split(outline::Vector{NTuple{2, Float64}},
                      beams::AbstractVector{<:Union{Nothing, FrameElement}},
@@ -448,8 +447,7 @@ frame 1, `(s, t) = (X·u, X·v)` with `v = (-u₂, u₁)`, and frame 2, its swap
 `i` is segment `i` with id `i`, hole edges follow with id 0. `bands[k]` are frame k's
 band lines, the `t` values of all vertices, so frame 2's band lines are frame 1's vertex
 `s` values and the reverse. Band lines within `ltol` (m, the cell's length tolerance) of
-the one before are one line: the sliver between the vertex lines of an edge within `ltol`
-of an axis gets no strips (`_grashof_pieces` takes that edge as running along the axis).
+the one before are one line.
 """
 function _grashof_frames(loop::Vector{NTuple{2, Float64}}, holes::Vector{Vector{NTuple{2, Float64}}},
                          u::NTuple{2, Float64}, ltol::Float64)
