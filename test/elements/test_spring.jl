@@ -50,9 +50,6 @@ using LinearAlgebra
         # Dimensionless (assumes SI)
         s5 = Spring(n, 1e6)
         @test s5.stiffness[1:3] ≈ [1e6, 1e6, 1e6]
-        
-        # Stiffness matrix is diagonal
-        @test s1.K ≈ diagm(s1.stiffness)
     end
     
     @testset "Spring Accessors" begin
@@ -86,7 +83,34 @@ using LinearAlgebra
         assert_equilibrium(model)
         @test model.u[n2.globalID[1]] ≈ 5.0e-7
     end
-    
+
+    @testset "$(nameof(T)): a stiffness edited in place reaches S on every rebuild (A-41(g))" for T in (FrameModel, Model)
+        # Bar along x, n2 free in x only, spring kx at n2, F = 1000 N at n2:
+        # EA/L = 1e-2 m² · 100e9 Pa / 1 m = 1e9 N/m in parallel with kx, u = F / (1e9 + kx).
+        function bar(kx)
+            n1 = Node([0.0, 0.0, 0.0], :fixed)
+            n2 = Node([1.0, 0.0, 0.0], :xfree)
+            sec = Section(1.0e-2, 100e9, 40e9, 1.0e-4, 1.0e-4, 1.0e-5)
+            m = T([n1, n2], [Element(n1, n2, sec)], [NodeForce(n2, [1000.0, 0.0, 0.0])])
+            process!(m)
+            sp = Spring(n2, [kx, 0.0, 0.0])
+            add_springs!(m, sp)
+            solve!(m)
+            return m, sp, n2.globalID[1]
+        end
+        for rebuild in (m -> update!(m), m -> update!(m; values_only = true),
+                        m -> update!(m; geometry = true), m -> process!(m))
+            m, sp, x = bar(1.0e9)
+            @test m.u[x] ≈ 1000.0 / 2.0e9 rtol = 1e-12
+            sp.stiffness[1] = 3.0e9
+            rebuild(m)
+            solve!(m)
+            assert_equilibrium(m)
+            @test m.u[x] ≈ 1000.0 / 4.0e9 rtol = 1e-12
+            @test m.u == bar(3.0e9)[1].u
+        end
+    end
+
     @testset "Cantilever on Spring Support - Analytical" begin
         #=
         Test case: Cantilever beam with far end on a spring support.

@@ -655,42 +655,28 @@ function _link_state!(buf::Vector{_LinkState}, links::Vector{RigidLink})
     return buf
 end
 
-"""`diag(spring.K)` of every spring of the model, concatenated, written into `buf` when it
-has that length (a fresh vector otherwise). `S` assembles `spring.K`, not
-`spring.stiffness` (Register A-41(g)), so a spring whose `stiffness` no longer equals
-`diag(spring.K)` (edited in place) throws, naming it."""
+"""`spring.stiffness` of every spring of the model, concatenated, written into `buf` when
+it has that length (a fresh vector otherwise)."""
 function _spring_record!(buf::Vector{Float64}, model::Union{FrameModel, Model})
     springs = model.springs
     n = 0
-    for (i, s) in enumerate(springs)
-        msg = _spring_stiffness_mismatch(s, i)
-        msg === nothing || throw(ArgumentError(msg))
-        n += size(s.K, 1)
+    for s in springs
+        n += length(s.stiffness)
     end
     length(buf) == n || (buf = Vector{Float64}(undef, n))
     k = 0
-    for s in springs, j in 1:size(s.K, 1)
-        buf[k += 1] = s.K[j, j]
+    for s in springs, x in s.stiffness
+        buf[k += 1] = x
     end
     return buf
 end
 _spring_record!(::Vector{Float64}, ::Union{ShellModel, TrussModel}) = _NO_SPRING_K
 
-function _spring_stiffness_mismatch(s::Spring, i::Int)
-    for j in eachindex(s.stiffness)
-        s.stiffness[j] == s.K[j, j] || return "StiffnessFactor: spring $i (id :$(s.id)) " *
-            "has stiffness[$j] = $(s.stiffness[j]) but its assembled K[$j, $j] = " *
-            "$(s.K[j, j]): `stiffness` was edited in place, which S does not see. Build a " *
-            "new Spring and update!(model) instead."
-    end
-    return nothing
-end
-
 """
     _check_factor_state(f, model)
 
 The use-time record check at an unchanged generation (docs/solve_plan.md §2.3): the
-free DOFs, every node position, every spring's `diag(K)` (and `stiffness == diag(K)`),
+free DOFs, every node position, every spring's `stiffness`,
 every frame element's `section` and `eccentricity` (`===`; user decision 5 Dec 2026),
 and every link's master, slave and release equal the record exactly (link nodes are
 model nodes, `_check_link_nodes`, so their positions are among the node positions).
@@ -759,15 +745,14 @@ function _spring_record_mismatch(f::StiffnessFactor, model::Union{FrameModel, Mo
     changed = _SPRINGS_CHANGED
     k = 0
     for (i, s) in enumerate(model.springs)
-        n = size(s.K, 1)
+        n = length(s.stiffness)
         k + n <= length(rec) || return changed
         for j in 1:n
-            s.K[j, j] == rec[k + j] || return "StiffnessFactor: spring $i (id :$(s.id)) " *
-                "K[$j, $j] changed since factoring."
+            s.stiffness[j] == rec[k + j] || return "StiffnessFactor: spring $i (id :$(s.id)) " *
+                "stiffness[$j] changed since factoring without update!(model) or " *
+                "process!(model), so S does not hold it."
         end
         k += n
-        msg = _spring_stiffness_mismatch(s, i)
-        msg === nothing || return msg
     end
     return k == length(rec) ? nothing : changed
 end

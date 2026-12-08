@@ -111,7 +111,7 @@ function _rm_reference(m, rows, u, loads, G)
         q === :reaction && return r[m.nodes[row.target].globalID[row.k]]
         if q === :spring_force
             s = m.springs[row.target]
-            return -s.K[row.k, row.k] * u[s.globalID[row.k]]
+            return -s.stiffness[row.k] * u[s.globalID[row.k]]
         end
         el = els[row.target]
         xs = [row.ξ * el.length]
@@ -309,6 +309,19 @@ end
         D = _rm_demands(m, rows)[4][:, 1]
         @test D[1:3] ≈ fill(M0, 3) rtol = 1e-12
         @test D[4] ≈ -M0 rtol = 1e-12
+    end
+
+    @testset ":spring_force after an in-place stiffness edit is -stiffness[k]·u (A-41(g))" begin
+        m = _rm_frame(:fixedfixed, :line)
+        s = m.springs[1]
+        s.stiffness .= [8e6, 1e6, 2e6, 4e5, 1e5, 6e5]    # every component changed
+        update!(m)
+        rows = [RecoveryRow(:spring_force, 1, k, 0.0) for k in 1:6]
+        _, _, _, D, X = _rm_demands(m, rows)
+        @test D[:, 1] == -s.stiffness .* X[s.globalID, 1]
+        solve!(m)                                        # equilibrium reads `stiffness` too
+        assert_equilibrium(m)
+        @test X[:, 1] ≈ m.u rtol = 1e-12
     end
 
     @testset "A-40: supported rigid-link master, slave carrying a member" begin

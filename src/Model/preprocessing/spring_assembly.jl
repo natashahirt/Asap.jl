@@ -24,7 +24,8 @@ function make_ids!(springs::Vector{Spring})
 end
 
 """
-Add `springs` into `model.S` and bump the stiffness generation.
+Add `springs` into `model.S` (each spring's `stiffness` on the diagonal at its node's
+DOFs) and bump the stiffness generation.
 
 A spring sits on its node's own DOFs, which elements already store, so the
 sparsity pattern usually holds, and the next solve refactors numerically, reusing
@@ -33,12 +34,16 @@ stored entry changes the pattern: the scatter map is dropped and the next solve
 factors afresh.
 """
 function _assemble_springs!(model::Union{FrameModel,Model}, springs::Vector{Spring})
+    S = model.S
+    n_before = nnz(S)
     for spring in springs
         populate_globalID!(spring)
+        g, k = spring.globalID, spring.stiffness
+        for j in eachindex(k, g)
+            S[g[j], g[j]] += k[j]
+        end
     end
-    n_before = nnz(model.S)
-    assemble_stiffness!(model.S, springs)
-    nnz(model.S) == n_before || (model._scatter = nothing)
+    nnz(S) == n_before || (model._scatter = nothing)
     model._stiffness_generation += 1
     return model
 end

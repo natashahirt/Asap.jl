@@ -188,17 +188,27 @@ end
         @test_throws ArgumentError solve!(m)
         m.freeDOFs = free
 
-        # a spring's stiffness edited in place (S assembles spring.K; Register A-41(g))
+        # a spring's stiffness edited in place (Register A-41(g)): S holds it only after
+        # update!/process!, so a factor recorded before the edit refuses every use
         sp = Spring(n3, [0.0, 0.0, 1.0e5])
         add_springs!(m, sp)
         solve!(m)
+        f = m._factor
+        basis = [m.loads]
         sp.stiffness[3] = 2.0e5
         @test_throws ArgumentError solve!(m)
-        @test_throws ArgumentError refactor!(m._factor, m)
-        update!(m)                                       # S still from spring.K: still refused
-        @test_throws ArgumentError factor_stiffness(m)
-        sp.stiffness[3] = 1.0e5
-        @test factor_stiffness(m) isa StiffnessFactor
+        @test_throws ArgumentError refactor!(f, m)
+        @test_throws ArgumentError load_matrix(m, f, basis)
+        sp.stiffness[3] = 1.0e5                          # back to the recorded value
+        @test load_matrix(m, f, basis) isa Matrix{Float64}
+        sp.stiffness[3] = 2.0e5
+        update!(m)                                       # S now holds 2e5
+        refactor!(f, m)
+        u = full_displacements(f, solve(f, load_matrix(m, f, basis)))[:, 1]
+        ref = _sf_cantilever()
+        add_springs!(ref, Spring(ref.nodes[3], [0.0, 0.0, 2.0e5]))
+        solve!(ref)
+        @test u ≈ ref.u rtol = 1e-12
     end
 
     @testset "rigid links: changed release, swapped or moved link node throws" begin

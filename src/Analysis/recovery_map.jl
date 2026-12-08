@@ -17,7 +17,7 @@ One demand row of a [`RecoveryMap`](@ref) (docs/solve_plan.md §2.4):
 |---|---|---|---|
 | `:u` | node | 1–6 (1–3 truss) | nodal displacement, global axes (m, rad) |
 | `:reaction` | node | 1–6 (1–3 truss), a restrained DOF | the force the support applies to the structure, `(Gᵀ(S·u − F))[d]` (N, N·m), as `reactions!` |
-| `:spring_force` | spring | 1–6 | force the spring exerts on the structure, `−K[k, k]·u` (N, N·m); 0 on a restrained DOF |
+| `:spring_force` | spring | 1–6 | force the spring exerts on the structure, `−stiffness[k]·u` (N, N·m); 0 on a restrained DOF |
 | `:P, :Vy, :Vz, :T, :My, :Mz` | frame element | 0 | internal force at `x = ξ·L` (N, N·m; [`_internal_forces!`](@ref)) |
 | `:deflection` | frame element | 1–3 global X, Y, Z; 4–6 local x, y, z | member displacement at `x = ξ·L` (m; [`_deflections!`](@ref)) |
 
@@ -73,7 +73,7 @@ factor `f` (docs/solve_plan.md §2.4):
 
 - R: row `r` is `Σₖ cₖ · Gs[gidₖ, :]`, `Gs = G[:, f.dofs]` (or the selection of
   `f.dofs` with nothing tied), where `cₖ` is the row's kernel on the k-th unit vector of
-  its DOFs with no loads: 1 for `:u`, `−K[k, k]` for `:spring_force`, the row `d` of
+  its DOFs with no loads: 1 for `:u`, `−stiffness[k]` for `:spring_force`, the row `d` of
   `Gᵀ S` for `:reaction` (so `R[r, :] = (Gᵀ S G)[d, f.dofs]`), and
   `_internal_forces!`/`_deflections!` on each of the element's 12 unit vectors.
 - C: for column `j`, the kernel with `u = 0` and column `j`'s loads: the member loads on
@@ -112,7 +112,7 @@ function recovery_map(model::AbstractModel, f::StiffnessFactor,
             push!(I, r); push!(J, model.nodes[row.target].globalID[row.k]); push!(V, 1.0)
         elseif q === :spring_force
             s = model.springs[row.target]
-            push!(I, r); push!(J, s.globalID[row.k]); push!(V, -s.K[row.k, row.k])
+            push!(I, r); push!(J, s.globalID[row.k]); push!(V, -s.stiffness[row.k])
         elseif q === :reaction
             St === nothing && (St = sparse(transpose(_reaction_rows(model, f))))
             d = model.nodes[row.target].globalID[row.k]
