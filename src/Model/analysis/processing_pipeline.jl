@@ -34,7 +34,7 @@ the global stiffness matrix, S.
 """
 function process!(model::ShellModel)
     make_ids!(model)
-    _check_shell_attachment(model.nodes, model.elements, FrameElement[], Spring[])
+    _check_shell_attachment(model, model.elements, FrameElement[], Spring[])
     process_elements!(model)
     populate_DOF_indices!(model)
     populate_loads!(model)
@@ -59,7 +59,7 @@ function process!(model::Model)
     model.nFrameElements = length(model.frame_elements)
     model.nShellElements = length(model.shell_elements)
     make_ids!(model)
-    _check_shell_attachment(model.nodes, model.shell_elements, model.frame_elements,
+    _check_shell_attachment(model, model.shell_elements, model.frame_elements,
                             model.springs)
     process_elements!(model)
     populate_DOF_indices!(model)
@@ -108,7 +108,7 @@ _rotation_ends(::Element{<:Union{FreeFree, Joist}}) = (false, false)
     (i = nd.nodeID; (1 <= i <= length(nodes) && nodes[i] === nd) ? i : 0)
 
 """
-    _check_shell_attachment(nodes, shells, frames, springs)
+    _check_shell_attachment(model, shells, frames, springs)
 
 Refuse a shell triangle that hangs from a single node (register A-44, design note
 docs/mitc3plus_plan.md §1.1 and §9.2, user decision Q16 (a), 4 Dec 2026). MITC3+ holds
@@ -156,22 +156,21 @@ edge), and mechanisms of the frame graph itself.
 Topological (plus that axis test), ENGINEERING JUDGMENT (§9.2). Throws an `ArgumentError`
 naming the first failing element (index, id, its three node indices and ids).
 """
-function _check_shell_attachment(nodes::Vector{Node}, shells::AbstractVector{<:ShellElement},
+function _check_shell_attachment(model::Union{ShellModel, Model},
+                                 shells::AbstractVector{<:ShellElement},
                                  frames::AbstractVector{<:FrameElement},
                                  springs::Vector{Spring})
     any(_bends, shells) || return nothing
+    nodes = model.nodes
     n = length(nodes)
     nshell = zeros(Int, n)           # shell elements with bending stiffness at each node
     fend = falses(n)                 # an unreleased frame end (walked before it counts)
     raxes = zeros(UInt8, n)          # restrained global rotation axes (bits 1, 2, 4 = rx, ry, rz)
     for el in shells
         _bends(el) || continue
+        _check_element_nodes(model, el, el.nodes)   # the one missing-node check (audit S1)
         for nd in el.nodes
-            i = _model_index(nodes, nd)
-            i == 0 && throw(ArgumentError(
-                "process!: shell element :$(el.id) (elementID $(el.elementID)) has node at " *
-                "$(nd.position) m, which is not in model.nodes."))
-            nshell[i] += 1
+            nshell[nd.nodeID] += 1
         end
     end
     for (i, nd) in enumerate(nodes)

@@ -96,7 +96,7 @@ function update!(model::Model; values_only::Bool = false, loads_only::Bool = fal
         _update_S_values!(model)
     else
         # Full element reprocess + S rebuild (supports or springs may have changed)
-        _check_shell_attachment(model.nodes, model.shell_elements, model.frame_elements,
+        _check_shell_attachment(model, model.shell_elements, model.frame_elements,
                                 model.springs)
         process_elements!(model)
         populate_loads!(model)
@@ -123,7 +123,7 @@ function update!(model::ShellModel; values_only::Bool = false, loads_only::Bool 
         populate_loads!(model)
         _update_S_values!(model)
     else
-        _check_shell_attachment(model.nodes, model.elements, FrameElement[], Spring[])
+        _check_shell_attachment(model, model.elements, FrameElement[], Spring[])
         process_elements!(model)
         populate_loads!(model)
         create_S!(model)
