@@ -189,11 +189,14 @@ function _check_shell_attachment(nodes::Vector{Node}, shells::AbstractVector{<:S
         _bends(el) || continue
         h = _holds_twist(el, held, raxes)
         h[1] + h[2] + h[3] >= 2 && continue
-        ids = map(nd -> nd.nodeID, el.nodes)
-        any(k -> !h[k] && fend[ids[k]], 1:3) || _throw_single_node(el, e, nodes, h)
+        t = (el.nodes[1].nodeID, el.nodes[2].nodeID, el.nodes[3].nodeID)
+        ((!h[1] && fend[t[1]]) || (!h[2] && fend[t[2]]) || (!h[3] && fend[t[3]])) ||
+            _throw_single_node(el, e, nodes, h)
         walk === nothing && (walk = _FrameWalk(nodes, frames, springs))
-        h = ntuple(k -> h[k] || (fend[ids[k]] && _frame_reaches_anchor(walk, ids[k], ids, nshell)), 3)
-        h[1] + h[2] + h[3] >= 2 || _throw_single_node(el, e, nodes, h)
+        hw = (h[1] || (fend[t[1]] && _frame_reaches_anchor(walk, t[1], t, nshell)),
+              h[2] || (fend[t[2]] && _frame_reaches_anchor(walk, t[2], t, nshell)),
+              h[3] || (fend[t[3]] && _frame_reaches_anchor(walk, t[3], t, nshell)))
+        hw[1] + hw[2] + hw[3] >= 2 || _throw_single_node(el, e, nodes, hw)
     end
     return nothing
 end

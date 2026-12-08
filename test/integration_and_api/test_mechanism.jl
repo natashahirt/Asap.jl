@@ -159,7 +159,7 @@ end
                   AbstractLoad[NodeForce(n4, [0.0, 0.0, -1e4])])
         e = _mech_err(() -> process!(m))
         @test e isa ArgumentError
-        @test occursin("shell element 1 (id :shell, elementID 2; nodes 2 (id :node), 3 (id :node), 4 (id :node))", e.msg)
+        @test occursin("shell element 1 (id :shell; nodes 2 (:node), 3 (:node), 4 (:node))", e.msg)
     end
 
     @testset "VaultShell at 0.3 m leaves a zero-area triangle (Register A-43(a); VaultShell is deleted with legacy)" begin

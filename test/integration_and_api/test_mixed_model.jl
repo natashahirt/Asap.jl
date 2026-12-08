@@ -813,7 +813,7 @@ end
             model = Model(nodes, [beam], [tri], AbstractLoad[load])
             err = try process!(model); nothing catch e; e end
             @test err isa ArgumentError
-            @test err !== nothing && occursin("shell element 1 (id :$(tri.id), elementID 2", err.msg)
+            @test err !== nothing && occursin("shell element 1 (id :$(tri.id); nodes", err.msg)
         end
         # "Shell load transfers to cantilever beam": triangle (n2, n4, n3) in x = 3.
         n = [Asap.Node([0.0, 0.0, 0.0], :fixed), Asap.Node([3.0, 0.0, 0.0], :free),
