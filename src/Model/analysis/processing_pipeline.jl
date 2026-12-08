@@ -126,9 +126,11 @@ least two nodes that receive rotational stiffness from outside it:
   directions. Supports and springs act on global rotation axes; the twist plus a rigid
   motion is a field of in-plane rotations θ = k(x − x_c) + ω (local θx, θy, §9.2), so a
   node's fixed rotation DOFs and its springs' rotational components with k > 0 (the axis
-  set S) hold it only if the element's in-plane unit vectors x̂, ŷ both lie in span(S):
-  each has |component on the unrestrained axes| ≤ `_SPAN_TOL` (rz alone on a horizontal
-  slab does not count; rx + ry does);
+  set S) hold it only if no in-plane rotation a x̂ + b ŷ ≠ 0 is free, i.e. the
+  projections P x̂, P ŷ of x̂, ŷ on span(S) have rank 2: their 2×2 Gram determinant
+  exceeds `_GRAM_TOL` (rz alone on a horizontal slab does not count, nor does any single
+  axis; rx + ry does, on a flat or an inclined slab, but not on a wall whose plane
+  contains z);
 - an unreleased frame-element end (`:fixedfixed` ends, the start of `:fixedfree`, the end
   of `:freefixed`; `:freefree` and `:joist` ends do not count) whose frame leads
   somewhere: walking the frame graph from the node, first along a frame with an
@@ -207,18 +209,25 @@ function _check_shell_attachment(nodes::Vector{Node}, shells::AbstractVector{<:S
     return nothing
 end
 
-"""Tolerance of the span test of `_check_shell_attachment` on a unit vector's component
-along an unrestrained axis (ENGINEERING JUDGMENT: round-off of the element frame, far
-below any intended slope)."""
-const _SPAN_TOL = 1e-9
+"""Rank tolerance of the support test of `_check_shell_attachment` on the Gram
+determinant det[P x̂ · P x̂, P x̂ · P ŷ; P ŷ · P x̂, P ŷ · P ŷ] of the element's in-plane unit
+vectors projected on the restrained axes. The determinant is 1 when the plane lies in
+span(S) and exactly 0 when the rank is short (one axis, or a plane containing the free
+axis), up to round-off of the element frame (~1e-16). ENGINEERING JUDGMENT: 1e-9,
+relative to that 1, is far above round-off and far below any intended geometry (with two
+axes restrained the determinant is cos² of the plane's tilt from the free axis, so 1e-9
+is a tilt of 3e-5 rad); measured, rx + ry on a plane tilted toward z keeps λmin/λmax at
+1.8e-4 down to a determinant of 9e-9 (8 Dec 2026)."""
+const _GRAM_TOL = 1e-9
 
-"""Whether `e` (a unit 3-tuple) lies in the span of the axes in `mask`."""
-@inline function _in_span(e, mask::UInt8)
-    r = 0.0
+"""Whether the projections of the unit vectors `x`, `y` on the axes in `mask` have rank 2."""
+@inline function _rank2_on(x, y, mask::UInt8)
+    xx = 0.0; yy = 0.0; xy = 0.0
     for k in 1:3
-        (mask >> (k - 1)) & 0x01 == 0x01 || (r += e[k]^2)
+        (mask >> (k - 1)) & 0x01 == 0x01 || continue
+        xx += x[k]^2; yy += y[k]^2; xy += x[k] * y[k]
     end
-    return r <= _SPAN_TOL^2
+    return xx * yy - xy^2 > _GRAM_TOL
 end
 
 """Per node of `el`: whether a bending-shell neighbour or its supports and springs hold
@@ -227,7 +236,7 @@ function _holds_twist(el::ShellElement, held::BitVector, raxes::Vector{UInt8})
     ids = (el.nodes[1].nodeID, el.nodes[2].nodeID, el.nodes[3].nodeID)
     if any(i -> !held[i] && raxes[i] != 0x00, ids)
         (x, y, _), _, _ = _shell_axes(_shell_positions(el)...)
-        return map(i -> held[i] || (_in_span(x, raxes[i]) && _in_span(y, raxes[i])), ids)
+        return map(i -> held[i] || _rank2_on(x, y, raxes[i]), ids)
     end
     return map(i -> held[i], ids)
 end

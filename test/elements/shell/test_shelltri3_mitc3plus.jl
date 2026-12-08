@@ -354,9 +354,11 @@ end
 
         @testset "supports and springs count only if they hold both in-plane rotations" begin
             # A node's restrained rotation axes S (fixed rotation DOFs, rotational spring
-            # components with k > 0) hold the twist only if the element's in-plane x̂, ŷ
-            # lie in span(S) (§9.2 derivation: the twist is an in-plane rotation field).
-            # Node 1 is fixed; node 3 gets S; node 2 is free.
+            # components with k > 0) hold the twist only if no in-plane rotation is free:
+            # x̂, ŷ projected on span(S) have rank 2 (§9.2 derivation: the twist is an
+            # in-plane rotation field; critic E8). With two axes restrained that fails only
+            # when the plane contains the free axis. Node 1 is fixed; node 3 gets S; node 2
+            # is free.
             R(θ, ax) = ax == 1 ? [1 0 0; 0 cos(θ) -sin(θ); 0 sin(θ) cos(θ)] :
                                  [cos(θ) -sin(θ) 0; sin(θ) cos(θ) 0; 0 0 1]
             flat = X
@@ -373,11 +375,22 @@ end
                 @test err_with(flat, [3]; spring) isa ArgumentError        # rz only: drilling axis
                 @test err_with(flat, [1]; spring) isa ArgumentError        # rx only
                 @test err_with(flat, [1, 2]; spring) === nothing           # rx + ry: the plane
-                @test err_with(inclined, [1, 2]; spring) isa ArgumentError # plane not horizontal
-                @test err_with(inclined, [2, 3]; spring) isa ArgumentError
+                @test err_with(inclined, [3]; spring) isa ArgumentError    # one axis: rank 1
+                @test err_with(inclined, [1, 2]; spring) === nothing       # normal has a z part
+                @test err_with(inclined, [2, 3]; spring) === nothing       # normal has an x part
                 @test err_with(inclined, [1, 2, 3]; spring) === nothing
                 @test err_with(wall, [1, 3]; spring) === nothing           # x–z plane
                 @test err_with(wall, [1, 2]; spring) isa ArgumentError
+            end
+            # Critic E8: slab tilted by α about x, rx + ry fixed at node 3: sound (no
+            # near-null mode) and accepted; refused before (plane not inside span(S)).
+            for α in (0.1, 0.5)
+                Y = X * R(α, 1)'
+                n = [Asap.Node(Y[i, :], i == 1 ? :fixed : :free) for i in 1:3]
+                n[3].dof[4:5] .= false
+                m = ShellModel(n, [tri(n)], [NodeMoment(n[2], [100.0, 0.0, 0.0])])
+                @test _p2_lambda_ratio(_p2_assemble_unchecked!(m)) > 1e-6
+                @test err_with(Y, [1, 2]) === nothing
             end
         end
 
