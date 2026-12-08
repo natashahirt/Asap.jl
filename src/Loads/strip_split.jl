@@ -77,8 +77,10 @@ profile Asap applies, which is within `1e-4` of its peak of the true load (the p
 own tolerance, [`strip_split`](@ref)); the derivative of that interpolation error is not
 bounded by the same number, though in the tests it stays at that order. The edge types
 and the split's topology (which edges each strip reaches, the band lines, which zone node
-is nearest) are held: a seed that changes them, as at a degenerate cell, is outside the
-derivative.
+is nearest) are held. A seed that separates two vertices lying on one strip line across an
+axis (within 1e-9 m), such as one that turns an edge along an axis or moves one grid node of
+an orthogonal grid, changes that topology: the derivative is one-sided there, and this
+throws an `ArgumentError` naming the vertices (and the edge).
 
 Needs ForwardDiff loaded (the dual numbers of `AsapForwardDiffExt`).
 """
@@ -128,6 +130,36 @@ function strip_split_tangent(split::TributarySplit, outline::Vector{NTuple{2, Fl
                     "$(b.elementID)) has its end node at vertex $v seeded by $dn in plan, but " *
                     "doutline moves that vertex by $dv; the seed would move the vertex off its " *
                     "beam's end. Seed the beam's nodes and the outline together."))
+        end
+    end
+    # Topology held: every value tie that sets the split's topology is a tie of two vertex
+    # coordinates across a strip axis (a band line, a one-way strip boundary, an edge
+    # along the axis, a stretch shrinking to nothing at a vertex). Ties are taken within
+    # 1e-9 m, the widest merge the split makes (band lines); a seed that separates tied
+    # vertices (turns an edge off the axis, splits a band line) changes the topology, and
+    # the split's derivative is one-sided there.
+    # Vertices as (loop, index): loop 0 the outline, k ≥ 1 hole k.
+    pts = [(0, j, outline[j], doutline[j]) for j in 1:m]
+    for (k, h) in enumerate(holes), j in eachindex(h)
+        push!(pts, (k, j, h[j], dholes[k][j]))
+    end
+    scale = max(scale, maximum(abs, Iterators.flatten(Iterators.flatten(dholes)); init = 0.0))
+    name(k, j) = k == 0 ? "vertex $j of the outline" : "vertex $j of hole $k"
+    for a in axes
+        nrm = (-a[2], a[1]) ./ hypot(a[1], a[2])
+        ts = sort!([(P[1] * nrm[1] + P[2] * nrm[2], dP[1] * nrm[1] + dP[2] * nrm[2], k, j) for (k, j, P, dP) in pts];
+                   by = first)
+        for p in eachindex(ts)
+            q = p + 1
+            q <= length(ts) && ts[q][1] - ts[p][1] <= 1e-9 || continue     # sorted: neighbours suffice
+            (_, dt1, k1, j1), (_, dt2, k2, j2) = ts[p], ts[q]
+            abs(dt2 - dt1) <= 1e-12 * scale && continue
+            n = k1 == 0 ? m : length(holes[k1])
+            e = k1 != k2 ? 0 : mod1(j1 + 1, n) == j2 ? j1 : mod1(j2 + 1, n) == j1 ? j2 : 0
+            throw(ArgumentError("strip_split_tangent: $(name(k1, j1)) and $(name(k2, j2)) lie on one " *
+                "strip line across axis $a" * (e == 0 ? "" : " (edge $e" * (k1 == 0 ? "" : " of hole $k1") *
+                " runs along the axis)") * " and the seed separates them; the split's topology changes " *
+                "along this seed (an edge turns off the axis or a band line splits), so its derivative is one-sided."))
         end
     end
     D = typeof(_split_number(0.0, 0.0))

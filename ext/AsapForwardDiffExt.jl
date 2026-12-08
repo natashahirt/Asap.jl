@@ -36,6 +36,5 @@ for f in (:<, :<=, :isless, :(==), :isequal)
         @eval Base.$f(x::$R, y::_SplitDual) = $f(x, ForwardDiff.value(y))
     end
 end
-Base.iszero(x::_SplitDual) = iszero(ForwardDiff.value(x))
 
 end
