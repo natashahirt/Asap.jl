@@ -183,36 +183,44 @@
       "run_spread_pct": 2.9
     },
     "tributary/strip_split(10-gon)": {
-      "allocs": 1438,
-      "median_ns": 37500.0,
-      "memory_bytes": 73552.0,
-      "min_ns": 34833.0,
-      "run_spread_pct": 2.9
+      "allocs": 290,
+      "median_ns": 5847.166666666667,
+      "memory_bytes": 20336.0,
+      "min_ns": 5062.5,
+      "recorded_from": "median of three compare.jl runs on a47/3b6-lean 73c6a2b (Asap bdbae28 + the 3b-6 lean pass), 8 Dec 2026, 1-minute load 2.46, 2.04, 2.17 at the starts (A-47 3b-6 re-record on a quieter machine)",
+      "run_spread_pct": 1.4
     },
     "tributary/strip_split(6x8)": {
-      "allocs": 453,
-      "median_ns": 11354.0,
-      "memory_bytes": 20288.0,
-      "min_ns": 10625.0,
-      "run_spread_pct": 1.8
+      "allocs": 126,
+      "median_ns": 1500.0,
+      "memory_bytes": 6800.0,
+      "min_ns": 1329.2,
+      "recorded_from": "median of three compare.jl runs on a47/3b6-lean 73c6a2b (Asap bdbae28 + the 3b-6 lean pass), 8 Dec 2026, 1-minute load 2.46, 2.04, 2.17 at the starts (A-47 3b-6 re-record on a quieter machine)",
+      "run_spread_pct": 0.6
     },
     "tributary/strip_split(6x8, two axes)": {
-      "allocs": 626,
-      "median_ns": 13042.0,
-      "memory_bytes": 31760.0,
-      "recorded_from": "one quiet compare.jl run (A-47 3b-3, 7 Dec 2026); machine load ~7 during a 5-process merge gave ~2.5x inflated medians; re-record on a quiet machine"
+      "allocs": 553,
+      "median_ns": 11041.0,
+      "memory_bytes": 28208.0,
+      "min_ns": 10042.0,
+      "recorded_from": "median of three compare.jl runs on a47/3b6-lean 73c6a2b (Asap bdbae28 + the 3b-6 lean pass), 8 Dec 2026, 1-minute load 2.46, 2.04, 2.17 at the starts (A-47 3b-6 re-record on a quieter machine)",
+      "run_spread_pct": 2.6
     },
     "tributary/strip_split(L, two axes)": {
-      "allocs": 10534,
-      "median_ns": 1.305e6,
-      "memory_bytes": 530320.0,
-      "recorded_from": "one quiet compare.jl run (A-47 3b-3, 7 Dec 2026); machine load ~7 during a 5-process merge gave ~2.5x inflated medians; re-record on a quiet machine"
-     },
+      "allocs": 2253,
+      "median_ns": 1219625.0,
+      "memory_bytes": 179280.0,
+      "min_ns": 1206750.0,
+      "recorded_from": "median of three compare.jl runs on a47/3b6-lean 73c6a2b (Asap bdbae28 + the 3b-6 lean pass), 8 Dec 2026, 1-minute load 2.46, 2.04, 2.17 at the starts (A-47 3b-6 re-record on a quieter machine)",
+      "run_spread_pct": 0.3
+    },
     "tributary/strip_split(L, free edge, two holes, two axes)": {
-      "allocs": 8530,
-      "median_ns": 3.158e6,
-      "memory_bytes": 584192.0,
-      "recorded_from": "median of three compare.jl runs at load 3.0-4.6 (A-47 3b-5, 7 Dec 2026; 3.200, 3.151, 3.158 ms); adds the cantilever root-moment profiles on two :discontinuous edges (user approved the new baseline). A-47 3b-7: +3 allocations (the zone and node-load vectors), time unchanged (3.13 ms at load 1.8; user approved, 7 Dec 2026)"
+      "allocs": 5694,
+      "median_ns": 2215937.0,
+      "memory_bytes": 465280.0,
+      "min_ns": 2187250.0,
+      "recorded_from": "median of three compare.jl runs on a47/3b6-lean 73c6a2b (Asap bdbae28 + the 3b-6 lean pass), 8 Dec 2026, 1-minute load 2.46, 2.04, 2.17 at the starts (A-47 3b-6 re-record on a quieter machine). Before: median of three compare.jl runs at load 3.0-4.6 (A-47 3b-5, 7 Dec 2026; 3.200, 3.151, 3.158 ms); adds the cantilever root-moment profiles on two :discontinuous edges (user approved the new baseline). A-47 3b-7: +3 allocations (the zone and node-load vectors), time unchanged (3.13 ms at load 1.8; user approved, 7 Dec 2026)",
+      "run_spread_pct": 0.3
     }
   },
   "machine": {
