@@ -26,8 +26,7 @@ Accumulate the internal forces caused by a TributaryLoad to the current element.
 The load is piecewise linear in intensity. Each segment is integrated exactly:
 the simple-span field `Ra x - ∫ w (x - ξ) dξ`, minus the end moments of the
 element's release, interpolated linearly. The fixed-fixed end moments are the
-same integrals as the fixed-end forces ([`_fem_uniform_partial`](@ref),
-[`_fem_triangular_partial`](@ref)). Sign conventions match the `LineLoad`
+same integrals as the fixed-end forces ([`_fem_linear_partial`](@ref)). Sign conventions match the `LineLoad`
 method: a uniform tributary load gives the same field as the equal `LineLoad`. The
 load's distributed moment, if any, adds its field ([`_accumulate_couple!`](@ref)),
 including the torque `T`.
@@ -65,10 +64,9 @@ function accumulate_force!(load::TributaryLoad{R},
         k = (wb - wa) / ℓ
         Ra += (wa * ℓ + k * ℓ^2 / 2) -
               (wa * (a * ℓ + ℓ^2 / 2) + k * (a * ℓ^2 / 2 + ℓ^3 / 3)) / L
-        u = _fem_uniform_partial(L, a, b, wa)
-        t = _fem_triangular_partial(L, a, b, wb - wa)
-        mA -= u.M_A + t.M_A
-        mB += u.M_B + t.M_B
+        _, _, MA, MB = _fem_linear_partial(L, a, b, wa, wb)
+        mA -= MA
+        mB += MB
     end
     # End moments after the element's release: the carry-over `q` applies to the
     # fixed-end forces (`_q_release`, the local z slots: start −mA, end mB), so the

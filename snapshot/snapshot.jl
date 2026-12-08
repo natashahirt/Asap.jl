@@ -1033,7 +1033,6 @@ function snap_tributary!(R)
     vor("voronoi_hull", [(0.0, 0.0), (6.0, 0.5), (5.0, 5.0), (0.5, 4.0), (2.5, 2.2)])
     vor("voronoi_meshes_boundary", [(2.0, 2.0), (8.0, 6.0)]; floor_boundary = Meshes.Ring(pts(rect)...))
     # load kernels with plain numbers
-    d["fem_quadratic_segment"] = _f(fem_quadratic_segment(5.0, 0.7, 3.9, 1.0e3, 2.5e3, 0.4e3))
     fm = frame_model()
     tl = filter(l -> l isa TributaryLoad, fm.loads)
     d["intensities"] = _f(reduce(vcat, intensities.(tl)))
