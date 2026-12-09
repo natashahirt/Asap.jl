@@ -128,32 +128,6 @@ function create_S!(model::Model)
     return model.S
 end
 
-"""
-    create_S!(model::TrussModel)
-
-Assemble the global stiffness matrix S for a truss model.
-"""
-function create_S!(model::TrussModel)
-    nnz_tot = 36 * length(model.elements)  # 6×6 per truss element (exact)
-    I = Vector{Int64}(undef, nnz_tot)
-    J = Vector{Int64}(undef, nnz_tot)
-    V = Vector{Float64}(undef, nnz_tot)
-
-    pos = 0
-    for element in model.elements
-        idx = element.globalID
-        n = length(idx)
-        @inbounds for i = 1:n, j = 1:n
-            pos += 1
-            I[pos] = idx[i]
-            J[pos] = idx[j]
-            V[pos] = element.K[i,j]
-        end
-    end
-
-    _set_S!(model, I, J, V)
-end
-
 # =============================================================================
 # General Assembly Functions (for direct element vectors)
 # =============================================================================

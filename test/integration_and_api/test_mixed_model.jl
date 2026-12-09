@@ -25,7 +25,6 @@ using Meshes
         # Single-element-type models inherit from ElementModel
         @test FrameModel <: ElementModel
         @test ShellModel <: ElementModel
-        @test TrussModel <: ElementModel
         
         # Mixed model inherits directly from AbstractModel (not ElementModel)
         @test Model <: AbstractModel
@@ -279,7 +278,7 @@ end
         
         @info "Mixed model modal" f1=result.frequencies[1]
         
-        # MASS_CONSISTENT_NO_ROTATION is for frames and trusses only: the shell throws
+        # MASS_CONSISTENT_NO_ROTATION is for frames only: the shell throws
         # at mass assembly, before any eigensolve (A-21).
         @test_throws ArgumentError assemble_mass_matrix(model; type=Asap.MASS_CONSISTENT_NO_ROTATION)
         @test_throws ArgumentError modal_analysis(model; n_modes=4, mass_type=Asap.MASS_CONSISTENT_NO_ROTATION)
@@ -316,20 +315,6 @@ end
         @test s2.nodeID == 2
         @test s3.nodeID == 3
         @test shell.elementID == 1
-        
-        # TrussModel
-        t1 = Asap.TrussNode([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        t2 = Asap.TrussNode([1.0u"m", 0.0u"m", 0.0u"m"], :free)
-        # TrussSection(A, E, ρ)
-        truss_sec = Asap.TrussSection(0.001u"m^2", 200e9u"Pa", 7850u"kg/m^3")
-        # TrussElement(nodeStart, nodeEnd, section, id)
-        truss = Asap.TrussElement(t1, t2, truss_sec)
-        
-        truss_model = TrussModel([t1, t2], [truss], Asap.NodeForce[])
-        Asap.make_ids!(truss_model)
-        @test t1.nodeID == 1
-        @test t2.nodeID == 2
-        @test truss.elementID == 1
     end
     
 end

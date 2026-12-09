@@ -15,8 +15,8 @@ One demand row of a [`RecoveryMap`](@ref) (docs/solve_plan.md §2.4):
 
 | `quantity` | `target` | `k` | row |
 |---|---|---|---|
-| `:u` | node | 1–6 (1–3 truss) | nodal displacement, global axes (m, rad) |
-| `:reaction` | node | 1–6 (1–3 truss), a restrained DOF | the force the support applies to the structure, `(Gᵀ(S·u − F))[d]` (N, N·m), as `reactions!` |
+| `:u` | node | 1–6 | nodal displacement, global axes (m, rad) |
+| `:reaction` | node | 1–6, a restrained DOF | the force the support applies to the structure, `(Gᵀ(S·u − F))[d]` (N, N·m), as `reactions!` |
 | `:spring_force` | spring | 1–6 | force the spring exerts on the structure, `−stiffness[k]·u` (N, N·m); 0 on a restrained DOF |
 | `:P, :Vy, :Vz, :T, :My, :Mz` | frame element | 0 | internal force at `x = ξ·L` (N, N·m; [`_internal_forces!`](@ref)) |
 | `:deflection` | frame element | 1–3 global X, Y, Z; 4–6 local x, y, z | member displacement at `x = ξ·L` (m; [`_deflections!`](@ref)) |

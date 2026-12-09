@@ -7,7 +7,7 @@ Provides consistent and lumped mass matrix formulations for dynamic analysis.
 Three formulation types are supported:
 1. Consistent with rotational inertia (most accurate)
 2. Consistent without rotational inertia: the Euler–Bernoulli consistent mass, for
-   frames and trusses only (shells throw)
+   frames only (shells throw)
 3. Lumped diagonal with rotational inertia
 (`MASS_LUMPED_NO_ROTATION` was deleted, register A-21: its M is zero on every rotation,
 so modal analysis of any model with a free rotation failed.)
@@ -39,7 +39,7 @@ Enumeration of available mass matrix formulations.
 
 - `MASS_CONSISTENT`: Consistent mass with rotational inertia (most accurate)
 - `MASS_CONSISTENT_NO_ROTATION`: the Euler–Bernoulli consistent mass (cubic-Hermite
-  translational mass, no rotary inertia), for frames and trusses only. Shell elements
+  translational mass, no rotary inertia), for frames only. Shell elements
   throw an `ArgumentError`: their consistent mass without the rotational terms is zero on
   every rotation, so M is singular and modal analysis cannot run (register A-21).
 - `MASS_LUMPED`: Lumped diagonal mass with rotational inertia
@@ -329,64 +329,6 @@ function global_mass!(element::Element, M::Matrix{Float64}; type::MassMatrixType
 end
 
 # =============================================================================
-# Truss Element Mass
-# =============================================================================
-
-"""
-    local_mass(element::TrussElement; type=MASS_LUMPED)
-
-Compute the local mass matrix for a truss element.
-
-For truss elements, only consistent and lumped formulations are available
-(no rotational DOFs).
-"""
-function local_mass(element::TrussElement; type::MassMatrixType = MASS_LUMPED)
-    sec = element.section
-    A = sec.A
-    ρ = sec.ρ
-    L = element.length
-    
-    M = zeros(6, 6)
-    HLM = A * ρ * L / 2.0
-    
-    if type == MASS_LUMPED
-        # Lumped mass (diagonal)
-        M[1, 1] = HLM
-        M[2, 2] = HLM
-        M[3, 3] = HLM
-        M[4, 4] = HLM
-        M[5, 5] = HLM
-        M[6, 6] = HLM
-    else
-        # Consistent mass
-        c = ρ * A * L
-        M[1, 1] = c/3;  M[1, 4] = c/6
-        M[2, 2] = c/3;  M[2, 5] = c/6
-        M[3, 3] = c/3;  M[3, 6] = c/6
-        M[4, 1] = c/6;  M[4, 4] = c/3
-        M[5, 2] = c/6;  M[5, 5] = c/3
-        M[6, 3] = c/6;  M[6, 6] = c/3
-    end
-    
-    return M
-end
-
-function global_mass(element::TrussElement; type::MassMatrixType = MASS_LUMPED)
-    M_local = local_mass(element; type=type)
-    # Truss R is 2×6, need to expand for mass transformation
-    # For diagonal lumped mass, transformation is trivial
-    if type == MASS_LUMPED
-        return M_local  # Already in global coords for diagonal
-    else
-        # Build full 6×6 transformation from element R
-        R_full = zeros(6, 6)
-        R_full[1:3, 1:3] = element.R[1:1, 1:3]' * element.R[1:1, 1:3] # This isn't quite right
-        # For truss, the consistent mass is simpler - just transform the axial component
-        return M_local  # Approximate for now
-    end
-end
-
-# =============================================================================
 # Shell Element Mass Matrices
 # =============================================================================
 #
@@ -406,7 +348,7 @@ function _shell_no_rotation_error(element)
     throw(ArgumentError(
         "MASS_CONSISTENT_NO_ROTATION is not defined for $(nameof(typeof(element))) " *
         "elements (elementID $(element.elementID)): it is the Euler–Bernoulli consistent " *
-        "mass for frames and trusses; a shell's mass without rotational terms is singular " *
+        "mass for frames; a shell's mass without rotational terms is singular " *
         "on its rotations (register A-21). Use MASS_CONSISTENT or MASS_LUMPED."))
 end
 

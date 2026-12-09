@@ -118,26 +118,3 @@ function populate_DOF_indices!(model::Model)
         populate_globalID!(element)
     end
 end
-
-"""
-    populate_DOF_indices!(model::TrussModel)
-
-Populate all indices, references, and other information in a truss model.
-"""
-function populate_DOF_indices!(model::TrussModel)
-    n_dof = 3
-    nn = length(model.nodes)
-    _populate_DOFs_flat!(model, nn, n_dof)
-    model.nElements = length(model.elements)
-
-    for (i, node) in enumerate(model.nodes)
-        base = (i - 1) * n_dof
-        node.globalID = [base + 1, base + 2, base + 3]
-    end
-
-    for element in model.elements
-        _check_element_nodes(model, element, (element.nodeStart, element.nodeEnd))
-        element.globalID = [element.nodeStart.globalID; element.nodeEnd.globalID]
-    end
-end
-

@@ -34,9 +34,7 @@ include("Materials/material.jl")
 include("Sections/section.jl")
 include("Materials/layup.jl")
 # ShellMaterial is exported as a convenience type for shell elements.
-export AbstractCrossSection
 export Section
-export TrussSection
 export ShellMaterial
 # Section helpers
 export is_timoshenko
@@ -77,7 +75,6 @@ export depth_from_area
 include("Nodes/nodes.jl")
 include("Nodes/utilities.jl")
 export Node
-export TrussNode
 export planarize!
 export fixnode!
 
@@ -91,7 +88,6 @@ include("Elements/shell/meshing.jl")     # Shell meshing utilities
 include("Elements/spring.jl")            # Grounded spring elements
 include("Elements/utilities.jl")
 export Element
-export TrussElement
 export Release
 export FixedFixed
 export FixedFree
@@ -193,7 +189,6 @@ export ElementModel    # Base for single-element-type models
 export Model           # Unified model (frames + shells)
 export FrameModel      # Frame elements only (FrameModel <: ElementModel)
 export ShellModel      # Shell elements only (ShellModel <: ElementModel)
-export TrussModel      # Truss elements only (TrussModel <: ElementModel)
 # Model helpers
 export has_frame_elements
 export has_shell_elements

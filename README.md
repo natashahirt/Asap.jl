@@ -287,16 +287,6 @@ node = Node([0.0u"m", 5.0u"m", 0.0u"m"], :free, :floor_node)
 
 Available fixity symbols: `:fixed`, `:free`, `:pinned`, `:xfixed`, `:yfixed`, `:zfixed`, `:xfree`, `:yfree`, `:zfree`
 
-### `TrussNode` (3 DOF)
-
-For pure truss models: translations only (optimized, smaller matrices).
-
-```julia
-node = TrussNode([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-```
-
-> **Note:** Use `TrussNode` with `TrussElement` and `TrussModel` for pure truss structures. For truss-like elements in mixed models, use regular `Node` with `Element(...; release=:freefree)`.
-
 ## Springs
 
 Grounded springs connect nodes to "ground" with elastic stiffness. Useful for foundation modeling, elastic supports, and isolators.
@@ -336,15 +326,6 @@ w310 = Section(
     2.0e-7u"m^4",    # J: Torsional constant
     7850u"kg/m^3"    # ρ: Density (required)
 )
-```
-
-### `TrussSection` (Truss Elements)
-
-Simplified section for axial-only members.
-
-```julia
-section = TrussSection(A, E, ρ)
-section = TrussSection(0.01u"m^2", 200u"GPa", 7850u"kg/m^3")
 ```
 
 ### `ShellMaterial` (Shell Elements)
@@ -403,14 +384,6 @@ element = Element(n1, n2, section; release=:joist)     # Joist connection
 ```
 
 Release options: `:fixedfixed` (default), `:fixedfree`, `:freefixed`, `:freefree`, `:joist`
-
-### `TrussElement`
-
-Axial-only element for truss structures. Use with `TrussNode` and `TrussModel`.
-
-```julia
-element = TrussElement(truss_node1, truss_node2, truss_section)
-```
 
 ### `ShellTri3`
 
@@ -910,14 +883,6 @@ Shell elements only.
 model = ShellModel(nodes, shell_elements, loads)
 ```
 
-## `TrussModel`
-
-Optimized for pure truss structures (3 DOF per node).
-
-```julia
-model = TrussModel(truss_nodes, truss_elements, node_forces)
-```
-
 ## Diaphragm Behavior
 
 Shell elements inherently provide **diaphragm action** through their membrane (in-plane) stiffness. When shell elements share nodes with frame elements, they automatically:
@@ -1016,7 +981,7 @@ print_modal_summary(result)
 result = modal!(model; n=6, mass_type=MASS_LUMPED)
 ```
 
-Mass types: `MASS_CONSISTENT` (default), `MASS_LUMPED`, `MASS_CONSISTENT_NO_ROTATION` (Euler–Bernoulli consistent mass; frames and trusses only)
+Mass types: `MASS_CONSISTENT` (default), `MASS_LUMPED`, `MASS_CONSISTENT_NO_ROTATION` (Euler–Bernoulli consistent mass; frames only)
 
 ## Buckling Analysis
 

@@ -1,5 +1,7 @@
 > 6 Dec 2026: a read-only inventory at Asap 6901646, copied unchanged below. The deletion piece `del/no-caller` deleted four class C groups (parametric frame landing, stiff-shell `Diaphragm`, `solve!(model, :sym)` dispatch, envelopes) and kept two whose callers it found (truss types: `StructuralVisualization` draws `Asap.TrussElement`; shell `K_G`: `scripts/runners/wall_inplane_pdelta_probe.jl` runs `solve_pdelta!` on a shell model).
 
+> 8 Dec 2026 (register A-50, `lean/truss`): the truss groups are deleted (user decision): `TrussSection`, `TrussNode`, `TrussElement`, truss mass, `TrussModel`, truss `K_G`/buckling, every `::Truss*` method in shared files, and the then one-member `AbstractNode` and `AbstractCrossSection`. The legacy drawing fallback went in the same piece. Pin-jointed bars are frame `Element`s with both ends released.
+
 # Asap inventory: what the engine needs against what the code holds
 
 Read-only inventory, 6 Dec 2026. Asap at `integration/phase0` 6901646 (`src/` 118 files,

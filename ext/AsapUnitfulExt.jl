@@ -42,11 +42,6 @@ function Asap.Section(mat::Asap.Material, A::Quantity, Ix::Quantity, Iy::Quantit
                         ustrip(u"m^4", J); Ay = ustrip(u"m^2", Ay), Az = ustrip(u"m^2", Az))
 end
 
-Asap.TrussSection(A::Quantity, E::Quantity, ρ::Quantity) =
-    Asap.TrussSection(ustrip(u"m^2", A), ustrip(u"Pa", E), ustrip(u"kg/m^3", ρ))
-
-Asap.TrussSection(mat::Asap.Material, A::Quantity) = Asap.TrussSection(mat, ustrip(u"m^2", A))
-
 Asap.ShellSection(thickness::Quantity, E::Quantity, ν::Real;
                   ρ::Quantity = 0.0u"kg/m^3", name::Symbol = :section) =
     Asap.ShellSection(ustrip(u"m", thickness), ustrip(u"Pa", E), ν;
@@ -67,17 +62,11 @@ Asap.Node(position::AbstractVector{<:Quantity}, dofs::Vector{Bool}, id = :node) 
 Asap.Node(position::AbstractVector{<:Quantity}, fixity::Symbol, id = :node) =
     Asap.Node(_position_m(position), fixity, id)
 
-Asap.TrussNode(position::AbstractVector{<:Quantity}, dofs::Vector{Bool}, id = :node) =
-    Asap.TrussNode(_position_m(position), dofs, id)
-
-Asap.TrussNode(position::AbstractVector{<:Quantity}, fixity::Symbol, id = :node) =
-    Asap.TrussNode(_position_m(position), fixity, id)
-
 # -----------------------------------------------------------------------------
 # Loads (A-7 step 3): N, N·m, N/m, m/s², m, Pa
 # -----------------------------------------------------------------------------
 
-Asap.NodeForce(node::Asap.AbstractNode, value::AbstractVector{<:Quantity}, id::Symbol = :force) =
+Asap.NodeForce(node::Asap.Node, value::AbstractVector{<:Quantity}, id::Symbol = :force) =
     Asap.NodeForce(node, [ustrip(u"N", v) for v in value], id)
 
 Asap.NodeMoment(node::Asap.Node, value::AbstractVector{<:Quantity}, id::Symbol = :moment) =

@@ -32,11 +32,13 @@ the reordered operation named in the commit.
   removed with deleted features; `LEAF_COUNTS` and `MIN_LEAVES` record it): 9690 leaves
   (9546 arrays and 144 non-array leaves) at c1f6763. A-50 (lean/mesher) deleted
   `mesh()` and `Shell(::DT.Triangulation)` and their 16 leaves (`meshing/mesh_points`,
-  `step4/tri_*`): 9674 leaves (9530 arrays and 144 non-array leaves).
+  `step4/tri_*`): 9674 leaves (9530 arrays and 144 non-array leaves). A-50 (lean/truss)
+  deleted `TrussModel` and the truss types and the `truss` block with them (151 leaves):
+  9523 leaves.
 - `LEAF_COUNTS` is the exact number of leaves expected in each top-level block;
   `compare.jl` requires it on both sides and names the block that differs (a dropped
   block, however small, fails). Regenerate it only when coverage changes on purpose.
-- `MIN_LEAVES` is the overall floor (9662; 9674 leaves after A-50). The margin of 12
+- `MIN_LEAVES` is the overall floor (9511; 9523 leaves after the A-50 truss deletion). The margin of 12
   is smaller than every block except `sensitivity`, which `LEAF_COUNTS` covers.
 
 No snapshot file is committed: `Serialization` output is not stable across Julia
@@ -96,8 +98,8 @@ value. Scales are always read from the reference snapshot.
 |---|---|---|
 | `rel` (default) | every path no pattern matches: K, P, Pf, Q, u, reactions, M, Kg, S, drift contributions c, displacement samples, tangents, … | max\|Δ\|/max\|x\| ≤ rtol AND, per entry, \|Δᵢ\| ≤ rtol·\|xᵢ\| or \|Δᵢ\| ≤ 16·eps·max\|x\| (the floor; max\|x\| of the reference array) |
 | `scale=drift(δ,c)` | `DriftParticipation.nonframe` (= δ − Σc) | \|Δⱼ\| / max(\|δⱼ\|, Σᵢ\|cᵢⱼ\|), per virtual load j (batched: column j of c) |
-| `scale=maxabs(forces)` | `axial_force` (Element `forces[7]`, TrussElement `forces[2]`) | \|Δ\| / max\|forces\| of that element |
-| `scale=terms(K,u_e,Q)` | element end forces `forces` = R·(K·u_e + Q) (`post_process_elements!`; a truss has no Q) | \|Δᵢ\| / Σⱼ\|Rᵢⱼ\|(Σₖ\|Kⱼₖ\|\|uₖ\| + \|Qⱼ\|) AND max\|Δ\|/max\|forces\|; K, R, Q from the reference, u_e = u[globalID] recorded per element |
+| `scale=maxabs(forces)` | `axial_force` (Element `forces[7]`) | \|Δ\| / max\|forces\| of that element |
+| `scale=terms(K,u_e,Q)` | element end forces `forces` = R·(K·u_e + Q) (`post_process_elements!`) | \|Δᵢ\| / Σⱼ\|Rᵢⱼ\|(Σₖ\|Kⱼₖ\|\|uₖ\| + \|Qⱼ\|) AND max\|Δ\|/max\|forces\|; K, R, Q from the reference, u_e = u[globalID] recorded per element |
 | `normwise` | sampled internal forces P, Vy, Vz, My, Mz (T where a result has it) | max\|Δ\| / max\|x\| over that element's array (no per-entry measure) |
 | `eigval spectrum=…` (`as=` derived) | ω, f, T, buckling factors, `frequencies_api`, `critical_load_factor`, the recorded `spectrum` | \|Δsᵢ\| ≤ rtol·S in the solver's units, carried to the recorded quantity (below), AND, except `spectrum`, \|Δqᵢ\|/\|qᵢ\| ≤ 1e-9 (cap) |
 | `subspace eig=… spectrum=… system=… gap=… norm=…` | mode shapes (modal, buckling) | see below |
@@ -340,9 +342,9 @@ arguments that already take plain numbers get plain SI numbers (`increment`,
 `target_edge_length`, `refinement_*`, vault rise). Constructors the snapshot calls
 with Unitful quantities, i.e. the methods `AsapUnitfulExt` must provide:
 
-- `Node`, `TrussNode` (m, ft);
+- `Node` (m, ft);
 - `Section` (positional A, E, G, Ix, Iy, J, ρ and keywords `Ay`, `Az`; SI and inch,
-  psi, lb/ft³), `TrussSection` (with and without ρ; SI and inch², psi);
+  psi, lb/ft³);
 - `Element` keyword `eccentricity` (a 4-tuple of lengths);
 - `ShellTri3` (thickness, E; m/Pa and inch/psi), `ShellSection` (thickness, E,
   keyword ρ; SI and inch/psi/lb/ft³),
@@ -380,8 +382,6 @@ Asap: the default must stay 9.80665 m/s² exactly or the snapshot shows it.
   `norot`: the same frame with every rotation restrained.
 - `springs`: the portal on grounded springs (every `Spring` constructor, `add_springs!`):
   static, modal, buckling.
-- `truss`: 3D `TrussModel` (TrussSection, US units, a `Section` member): static,
-  geometric stiffness, truss mass matrices, buckling, `solve` with a load case.
 - `shell`: ShellTri3 bending plate (distorted, non-planar, two thicknesses, κ and
   drilling variants; AreaLoad pressure and vector, SelfWeight, NodeForce, NodeMoment):
   static, `ShellInternalForces`, principal values, von Mises, surface stresses,
@@ -453,7 +453,6 @@ with mixed units would be wrong. Reported, not fixed.
 A-7 must keep these fields or update `snapshot.jl` in the same commit (with the
 reason): `Node.position/displacement/reaction/globalID/dof`;
 `Element.length/K/Q/R/LCS/forces/Ψ/eccentricity/elementID`;
-`TrussElement.length/K/R/LCS/forces/Ψ`;
 `ShellTri3.area/K/M/R/LCS/ecoords_e/thickness/E/nodes`, the same less
 thickness/E for `CompositeShellTri3`; `Spring.K/stiffness`; model
 `S/P/Pf/u/reactions/compliance/freeDOFs/nDOFs/nodes/loads/springs/elements/frame_elements/shell_elements`;
@@ -471,7 +470,7 @@ change the one call in `snapshot.jl` from `4e3u"Pa"` to `4e3` in that same commi
 The value is identical, and the commit names the reason. There is no
 run-time choice between the two forms: a silent fallback would weaken the gate.
 
-`u_e` reads `Element.globalID`/`TrussElement.globalID` and the model's `u`. The
+`u_e` reads `Element.globalID` and the model's `u`. The
 `spectrum`, `K_ff` and `B_ff` leaves rebuild each eigen problem from exported pieces (`m.S`,
 `m.freeDOFs`, `assemble_mass_matrix!`, `assemble_geometric_stiffness(m[, σ])`) the way
 `_modal_analysis_impl` and `_solve_buckling_eigen` build it. If A-7 changes how those
@@ -486,7 +485,7 @@ harvested field by field, so a renamed field shows as MISSING.
 ### Not covered, and why
 
 - `MASS_CONSISTENT_NO_ROTATION` on shell, composite and mixed models: it is the
-  Euler–Bernoulli consistent mass for frames and trusses, and shells throw an
+  Euler–Bernoulli consistent mass for frames, and shells throw an
   `ArgumentError` (A-21). `MASS_LUMPED_NO_ROTATION` was deleted (A-21).
 - `ShellInternalForces` for `CompositeShellTri3` (and so `geometric_stiffness(::CompositeShellTri3, model)`):
   reads `laminate.A`, `.B`, `.D`, `.h`, `.E_eq`, `.ν_eq`, which `Laminate` does not have.

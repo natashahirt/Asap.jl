@@ -59,13 +59,13 @@ function reactions!(model::Union{FrameModel, Model}; G = nothing, geometric_stif
 end
 
 """
-    reactions!(model::Union{ShellModel, TrussModel})
+    reactions!(model::ShellModel)
 
 Support reactions `(S u − P)[d]` at every restrained DOF `d` (`_restrained_rows!` with
 no links), zero elsewhere. The applied forces at supports are subtracted: an `AreaLoad`
 distributes pressure to every node, supports included.
 """
-function reactions!(model::Union{ShellModel, TrussModel})
+function reactions!(model::ShellModel)
     if length(model.reactions) == model.nDOFs
         fill!(model.reactions, 0.0)
     else
@@ -102,16 +102,6 @@ post_process_nodes!(model::FrameModel) = _post_process_nodes_6dof!(model)
 post_process_nodes!(model::ShellModel) = _post_process_nodes_6dof!(model)
 post_process_nodes!(model::Model) = _post_process_nodes_6dof!(model)
 
-function post_process_nodes!(model::TrussModel)
-    rxn = model.reactions
-    u_vec = model.u
-    for node in model.nodes
-        gid = node.globalID
-        node.reaction = rxn[gid]    # N
-        node.displacement = u_vec[gid]  # m
-    end
-end
-
 # =============================================================================
 # Element Post-Processing
 # =============================================================================
@@ -121,7 +111,7 @@ end
 
 The end-force kernel: `element.forces = R·(K·u_e + Q)` (local, at the nodes) for every
 frame element, `u_e` the element's entries of `model.u`. Geometric stiffness reads
-`element.forces[1]`. A truss element has no `Q`; shells have no `forces`.
+`element.forces[1]`. Shells have no `forces`.
 """
 function post_process_elements!(model::Union{FrameModel, Model})
     u_e  = Vector{Float64}(undef, 12)  # Element displacement buffer
@@ -136,18 +126,6 @@ function post_process_elements!(model::Union{FrameModel, Model})
 end
 
 post_process_elements!(model::ShellModel) = nothing
-
-function post_process_elements!(model::TrussModel)
-    n_dof = 6  # 3 DOFs per node × 2 nodes for truss
-    u_e  = Vector{Float64}(undef, n_dof)
-    Ku_e = Vector{Float64}(undef, n_dof)
-    @inbounds for element in model.elements
-        idx = element.globalID
-        for i in 1:n_dof; u_e[i] = model.u[idx[i]]; end
-        mul!(Ku_e, element.K, u_e)
-        mul!(element.forces, element.R, Ku_e)
-    end
-end
 
 # =============================================================================
 # Main Post-Processing Entry Point
@@ -166,7 +144,7 @@ Post process a model after solving for displacements using `solve!(model)`.
 
 `G` (the rigid-link reduction) and `geometric_stiffness` (`K_G`) are the operators
 the displacement was solved with; they enter the reactions only (see
-[`reactions!`](@ref)). A model type whose `reactions!` takes neither (shell, truss)
+[`reactions!`](@ref)). A model type whose `reactions!` takes neither (shell)
 raises a `MethodError` when they are given.
 """
 function post_process!(model::AbstractModel; targets::Symbol = :all,
