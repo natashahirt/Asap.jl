@@ -148,9 +148,12 @@ function Shell(
     hole_loops = [_as_hole_loop(h) for h in holes]
     filter!(h -> !isempty(h), hole_loops)
 
+    # A simple polygon: no crossing, touching or overlapping edges (checked in a
+    # local frame, as `_check_polygon` expects).
+    x0, y0 = minimum(first, boundary_pts), minimum(last, boundary_pts)
+    _check_polygon([(p[1] - x0, p[2] - y0) for p in boundary_pts], "Shell outline")
     area = _polygon_area(boundary_pts)
     @assert abs(area) > 1e-12 "Shell polygon is degenerate (zero area). Check corner positions."
-    @assert !_is_self_intersecting(boundary_pts) "Shell polygon is self-intersecting. Corners must form a simple polygon."
     
     # ===========================================================================
     # Mesh sizes (SI numbers, m)

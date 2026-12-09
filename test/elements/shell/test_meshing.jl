@@ -230,4 +230,17 @@ using LinearAlgebra
         @test all(nd -> nd.position[3] ≈ 3.00025 || any(nd === c for c in near),
                   get_nodes(Shell(near, sec; target_edge_length = 1.0)))
     end
+
+    @testset "Outline must be a simple polygon (L-5)" begin
+        # A vertex touching an edge and a collinear fold-back used to mesh; the
+        # outline check now refuses them, as it does a crossing.
+        sec = ShellSection(0.2, 30e9, 0.2)
+        P(x, y) = Node([x, y, 0.0], :pinned)
+        touching = [P(0, 0), P(4, 0), P(4, 4), P(2, 0), P(0, 4)]
+        overlap = [P(0, 0), P(4, 0), P(2, 0), P(2, 3), P(0, 3)]
+        bowtie = [P(0, 0), P(4, 4), P(4, 0), P(0, 4)]
+        for c in (touching, overlap, bowtie)
+            @test_throws ArgumentError Shell(c, sec; target_edge_length = 0.5)
+        end
+    end
 end
