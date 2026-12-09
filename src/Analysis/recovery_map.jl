@@ -26,9 +26,9 @@ One demand row of a [`RecoveryMap`](@ref) (docs/solve_plan.md §2.4):
 `target` is a position in `model.nodes`, in `model.frame_elements`, in
 `model.shell_elements` or in `model.springs`. `ξ` is the station as a fraction of the
 element length, in [0, 1] (as `PointLoad.position`), and `0.0` for node, spring and
-shell rows. Shell rows are centroid values (Q6; a point value is the caller's weighted
-sum of centroid rows); a `membrane_only` shell's M and Q rows are 0, as its stiffness. End forces are the rows at
-`ξ = 0` and `ξ = 1`. At a point load's position a shear row gives the value just right
+shell rows. Shell rows are centroid values (Q6; a point value is the caller's
+weighted sum of centroid rows); a `membrane_only` shell's M and Q rows are 0, as its
+stiffness. End forces are the rows at `ξ = 0` and `ξ = 1`. At a point load's position a shear row gives the value just right
 of the load. On an eccentric member, force rows are the member-end forces on the offset
 line and deflection rows the displacements of that line (Q16); members with axial
 offsets throw.
@@ -373,7 +373,7 @@ displacements) is:
   breakpoints and widths unless the seed moves them.
 
 Throws `ArgumentError` for: `:deflection` rows (the in-span sag depends on EI; not
-implemented), a transverse move of one end of a member along global Y (its local axes
+implemented), shell rows (`∂Br/∂p` not implemented), a transverse move of one end of a member along global Y (its local axes
 are not differentiable there, `_frame_dual_ends`), a profile seed that opens a
 zero-length segment, a magnitude seed on a zero-pressure `TributaryLoad`, a map not
 built at `f`'s stiffness state, and what the basis method of `displacement_tangent`
@@ -395,6 +395,8 @@ function demand_tangent(model::Model, f::StiffnessFactor, rm::RecoveryMap,
     for row in rm.rows
         row.quantity === :deflection && throw(ArgumentError(
             "$who: :deflection rows are not differentiated (the in-span sag depends on EI)."))
+        row.quantity in _SHELL_ROWS && throw(ArgumentError(
+            "$who: shell rows are not differentiated (their map Br depends on the section and the node positions)."))
     end
     # Checks of U, the factor, the basis and the seeds; the reaction partials.
     rhs = _basis_tangent_rhs(model, f, U, basis, seeds, who)

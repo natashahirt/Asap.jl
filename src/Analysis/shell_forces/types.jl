@@ -37,7 +37,6 @@ struct ShellForcesWorkspace
     DBb::Matrix{Float64}      # 3×18
     ε::Vector{Float64}        # 3
     κ::Vector{Float64}        # 3
-    σ::Vector{Float64}        # 2: laminate Q
     K20::Matrix{Float64}      # 20×20 MITC3+ bending and shear (laminate bubble)
     Bc::Matrix{Float64}       # 2×20
     DBc::Matrix{Float64}      # 2×20
@@ -50,7 +49,7 @@ function ShellForcesWorkspace()
     ShellForcesWorkspace(
         zeros(18), zeros(18),
         zeros(3, 2), zeros(3, 18), zeros(3, 18), zeros(3, 18),
-        zeros(3), zeros(3), zeros(2),
+        zeros(3), zeros(3),
         zeros(20, 20), zeros(2, 20), zeros(2, 20), zeros(1, 20), zeros(2, 18), zeros(8),
     )
 end

@@ -116,7 +116,7 @@ function ShellInternalForces(elem::CompositeShellTri3, u_global::Vector{Float64}
     _add_mitc3plus_bending_shear!(K, ws.Bb, ws.DBb, ws.Bc, ws.DBc, ws.Bĉ, ws.gradN_e, elem.ecoords_e,
                                   elem.area, D, laminate_transverse_shear_stiffness(elem.laminate),
                                   MITC3PLUS_D)
-    Q = mul!(ws.σ, _condensed_shear!(ws.Q, K, ws.DBc), ws.u_local)
+    Q = mul!(view(ws.r, 7:8), _condensed_shear!(ws.Q, K, ws.DBc), ws.u_local)
     plies = [ply_stresses(elem, u_global, i; z_position = :middle) for i in eachindex(elem.laminate.plies)]
     return ShellInternalForces(elem, N[1], N[2], N[3], M[1], M[2], M[3], Q[1], Q[2], plies)
 end
