@@ -41,13 +41,16 @@ function _add_element_mass!(M::AbstractMatrix{Float64}, element, type::MassMatri
 end
 
 # =============================================================================
-# Mass Matrix Assembly - FrameModel
+# Mass Matrix Assembly
 # =============================================================================
 
 """
     assemble_mass_matrix(model; type=MASS_CONSISTENT)
+    assemble_mass_matrix!(M, model; type=MASS_CONSISTENT)
 
-Assemble the global mass matrix for a structural model.
+Assemble the global mass matrix for a structural model (`assemble_mass_matrix!` adds
+into `M`, sparse or dense, and returns it). Elements are added in model order (a `Model`:
+frame elements, then shell elements).
 
 # Arguments
 - `model`: Processed structural model (FrameModel, ShellModel, or Model)
@@ -56,94 +59,19 @@ Assemble the global mass matrix for a structural model.
 # Returns
 - `SparseMatrixCSC{Float64}`: Global mass matrix
 """
-function assemble_mass_matrix(model::FrameModel; type::MassMatrixType = MASS_CONSISTENT)
-    n_dof = model.nDOFs
-    M = spzeros(Float64, n_dof, n_dof)
-    assemble_mass_matrix!(M, model; type=type)
-    return M
+function assemble_mass_matrix(model::Union{FrameModel, ShellModel, Model};
+                              type::MassMatrixType = MASS_CONSISTENT)
+    return assemble_mass_matrix!(spzeros(Float64, model.nDOFs, model.nDOFs), model; type=type)
 end
 
-function assemble_mass_matrix!(M::SparseMatrixCSC{Float64}, model::FrameModel; 
+function assemble_mass_matrix!(M::Union{SparseMatrixCSC{Float64}, Matrix{Float64}},
+                               model::Union{FrameModel, ShellModel, Model};
                                type::MassMatrixType = MASS_CONSISTENT)
-    for element in model.elements
-        _add_element_mass!(M, element, type)
+    for elements in (model isa Model ? (model.frame_elements, model.shell_elements) : (model.elements,))
+        for element in elements
+            _add_element_mass!(M, element, type)
+        end
     end
-    return M
-end
-
-function assemble_mass_matrix!(M::Matrix{Float64}, model::FrameModel; 
-                               type::MassMatrixType = MASS_CONSISTENT)
-    for element in model.elements
-        _add_element_mass!(M, element, type)
-    end
-    return M
-end
-
-# =============================================================================
-# Mass Matrix Assembly - ShellModel
-# =============================================================================
-
-function assemble_mass_matrix(model::ShellModel; type::MassMatrixType = MASS_CONSISTENT)
-    n_dof = model.nDOFs
-    M = spzeros(Float64, n_dof, n_dof)
-    assemble_mass_matrix!(M, model; type=type)
-    return M
-end
-
-function assemble_mass_matrix!(M::SparseMatrixCSC{Float64}, model::ShellModel; 
-                               type::MassMatrixType = MASS_CONSISTENT)
-    for element in model.elements
-        _add_element_mass!(M, element, type)
-    end
-    return M
-end
-
-function assemble_mass_matrix!(M::Matrix{Float64}, model::ShellModel; 
-                               type::MassMatrixType = MASS_CONSISTENT)
-    for element in model.elements
-        _add_element_mass!(M, element, type)
-    end
-    return M
-end
-
-# =============================================================================
-# Mass Matrix Assembly - Unified Model
-# =============================================================================
-
-function assemble_mass_matrix(model::Model; type::MassMatrixType = MASS_CONSISTENT)
-    n_dof = model.nDOFs
-    M = spzeros(Float64, n_dof, n_dof)
-    assemble_mass_matrix!(M, model; type=type)
-    return M
-end
-
-function assemble_mass_matrix!(M::SparseMatrixCSC{Float64}, model::Model; 
-                               type::MassMatrixType = MASS_CONSISTENT)
-    # Frame elements
-    for element in model.frame_elements
-        _add_element_mass!(M, element, type)
-    end
-    
-    # Shell elements
-    for element in model.shell_elements
-        _add_element_mass!(M, element, type)
-    end
-    
-    return M
-end
-
-function assemble_mass_matrix!(M::Matrix{Float64}, model::Model; 
-                               type::MassMatrixType = MASS_CONSISTENT)
-    # Frame elements
-    for element in model.frame_elements
-        _add_element_mass!(M, element, type)
-    end
-    
-    # Shell elements
-    for element in model.shell_elements
-        _add_element_mass!(M, element, type)
-    end
-    
     return M
 end
 
