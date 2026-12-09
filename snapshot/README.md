@@ -36,6 +36,9 @@ the reordered operation named in the commit.
   deleted `TrussModel` and the truss types and the `truss` block with them (151 leaves):
   9523 leaves. The A-50 Model merge added seven all-zero `Pf` leaves on shell-only models
   (`composite` +1, `meshing` +1, `shell` +3, `step4` +2): 9530 leaves.
+  A-53(v) (lean/skel-lring) changes 13 `tributary/hole_iso_suptrue` leaves against 0ff2110 on
+  purpose: ring faces 6 and 8 become the hand value 7.5 m² without micro-spoke drift, listed
+  with the derivation in `named_changes_0ff2110_to_skellring.txt`.
 - `LEAF_COUNTS` is the exact number of leaves expected in each top-level block;
   `compare.jl` requires it on both sides and names the block that differs (a dropped
   block, however small, fails). Regenerate it only when coverage changes on purpose.
