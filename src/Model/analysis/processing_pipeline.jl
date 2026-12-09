@@ -70,8 +70,10 @@ least two nodes that receive rotational stiffness from outside it:
   exceeds `_GRAM_TOL` (rz alone on a horizontal slab does not count, nor does any single
   axis; rx + ry does, on a flat or an inclined slab, but not on a wall whose plane
   contains z);
-- an unreleased frame-element end (`:fixedfixed` ends, the start of `:fixedfree`, the end
-  of `:freefixed`; `:freefree` and `:joist` ends do not count) whose frame leads
+- an unreleased frame-element end (`:fixedfixed` ends, the start of `:fixedfree` and
+  `:fixedfree_torsion`, the end of `:freefixed` and `:freefixed_torsion`; `:freefree` and
+  `:joist` ends and the released ends of the `_torsion` releases do not count, though the
+  latter two carry torsion) whose frame leads
   somewhere: walking the frame graph from the node, first along a frame with an
   unreleased end there and then along any frame, reaches another node with a fixed DOF,
   a restraint that holds the path (below), or a bending shell element other than the one

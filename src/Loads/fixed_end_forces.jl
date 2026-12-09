@@ -150,7 +150,7 @@ function _q_release(::Type{R}, q, L) where {R<:_FixedFreeBending}
     #fixed end components
     FAb, FSby, FSbz, FTb, FMby, FMbz, FAe, FSey, FSez, FTe, FMey, FMez = q
     #torsion: kept fixed-fixed, or all at the start (G = J = 0)
-    Tb, Te = R === FixedFreeTorsion ? (FTb, FTe) : (FTb + FTe, 0)
+    Tb, Te = R <: _TorsionKept ? (FTb, FTe) : (FTb + FTe, 0)
 
     #modified fixed end forces
     return [FAb, 
@@ -173,7 +173,7 @@ function _q_release(::Type{R}, q, L) where {R<:_FreeFixedBending}
     #fixed end components
     FAb, FSby, FSbz, FTb, FMby, FMbz, FAe, FSey, FSez, FTe, FMey, FMez = q
     #torsion: kept fixed-fixed, or all at the end (G = J = 0)
-    Tb, Te = R === FreeFixedTorsion ? (FTb, FTe) : (0, FTb + FTe)
+    Tb, Te = R <: _TorsionKept ? (FTb, FTe) : (0, FTb + FTe)
 
     #modified fixed end forces
     return [FAb, #axial beginning
