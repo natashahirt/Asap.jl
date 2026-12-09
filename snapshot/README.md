@@ -36,6 +36,10 @@ the reordered operation named in the commit.
   deleted `TrussModel` and the truss types and the `truss` block with them (151 leaves):
   9523 leaves. The A-50 Model merge added seven all-zero `Pf` leaves on shell-only models
   (`composite` +1, `meshing` +1, `shell` +3, `step4` +2): 9530 leaves.
+  A-52(c) (lean/mesh-merge) gives the triangulator mesh points in insertion order, not Dict
+  hash order, so 249 leaves in `meshing` and `step4/patched_*` change by node renumbering
+  and diagonal flips on co-circular points; no point merges and the leaf count is
+  unchanged (`named_changes_0ff2110_to_meshmerge.txt`).
 - `LEAF_COUNTS` is the exact number of leaves expected in each top-level block;
   `compare.jl` requires it on both sides and names the block that differs (a dropped
   block, however small, fails). Regenerate it only when coverage changes on purpose.
