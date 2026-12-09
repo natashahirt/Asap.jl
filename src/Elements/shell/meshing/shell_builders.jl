@@ -307,7 +307,7 @@ function Shell(
             node_map[i] = corner
         end
         for (input_idx, point_idx) in interior_node_map
-            node_map[point_idx] = interior_nodes[input_idx]
+            _place_interior_node!(node_map, point_idx, interior_nodes[input_idx])
         end
         tol = 1e-6
         for i in (nc+1):length(tri_points)
@@ -319,6 +319,7 @@ function Shell(
         end
         
         shells = _create_shells_from_tri(tri, node_map, section, id)
+        _check_nodes_kept(shells, corners, interior_nodes)
         
         if !isempty(interior_patches)
             _apply_patches!(shells, interior_patches)

@@ -260,7 +260,7 @@ function _create_vault_shells_from_tri(
     
     # Map interior nodes (use actual Node objects for structural connectivity)
     for (input_idx, point_idx) in interior_node_map
-        node_map[point_idx] = interior_nodes[input_idx]
+        _place_interior_node!(node_map, point_idx, interior_nodes[input_idx])
     end
     
     # Create nodes for remaining points, projected onto vault surface
@@ -295,7 +295,7 @@ function _create_vault_shells_from_tri(
             section.thickness, section.E, section.ν;
             ρ=section.ρ, id=id))
     end
-    
+    _check_nodes_kept(shells, corners, interior_nodes)
     return shells
 end
 
