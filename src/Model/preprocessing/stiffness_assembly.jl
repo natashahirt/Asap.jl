@@ -33,7 +33,7 @@ function create_S!(model::FrameModel)
 
     pos = 0
     for element in model.elements
-        pos = _coo_fill!(I, J, V, pos, element)
+        pos = _coo_fill!(I, J, V, pos, element)::Int
     end
 
     _set_S!(model, I, J, V)
@@ -104,7 +104,7 @@ function create_S!(model::Model)
     # Frame elements — sequential (typically few)
     pos = 0
     for element in model.frame_elements
-        pos = _coo_fill!(I, J, V, pos, element)
+        pos = _coo_fill!(I, J, V, pos, element)::Int
     end
 
     # Shell elements — parallel COO fill
@@ -128,13 +128,13 @@ Assemble global stiffness matrix from a vector of elements.
 Works with any element type that has `globalID` and `K` fields.
 """
 function assemble_stiffness(elements::Vector, n_dof::Int)
-    nnz_tot = sum(length(e.globalID)^2 for e in elements; init=0)
+    nnz_tot = sum(length(e.globalID)^2 for e in elements; init=0)::Int
     I = Vector{Int64}(undef, nnz_tot)
     J = Vector{Int64}(undef, nnz_tot)
     V = Vector{Float64}(undef, nnz_tot)
     p = 0
     for elem in elements
-        p = _coo_fill!(I, J, V, p, elem)
+        p = _coo_fill!(I, J, V, p, elem)::Int
     end
     return sparse(I, J, V, n_dof, n_dof)
 end
