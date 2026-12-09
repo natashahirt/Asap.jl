@@ -14,7 +14,6 @@
 # positive. Asap's own normalisation (mass or unit-max) is kept; only the sign is
 # fixed, which removes LAPACK's arbitrary sign without reordering anything.
 using Asap, Unitful, LinearAlgebra, SparseArrays, Serialization
-using Random: MersenneTwister
 using ForwardDiff          # loads AsapForwardDiffExt: displacement_tangent/_adjoint
 using Meshes: Meshes, Point
 
@@ -807,7 +806,7 @@ function _seed(; nodes = (), frames = (), shells = (), loads = (), factor = 0.0)
                          factor = factor)
 end
 
-"""Shell meshing: Shell from corners (graded, interior node, hole), mesh(), Shell from
+"""Shell meshing: Shell from corners (graded, interior node, hole), Shell from
 points/triangles, VaultShell, get_vault_mesh_data; then solve one meshed plate."""
 function snap_meshing!(R)
     d = sub!(R, "meshing")
@@ -821,8 +820,6 @@ function snap_meshing!(R)
                                     refinement_edge_length = 0.4, refinement_radius = 1.0))
     rec_mesh("hole", Shell(corners(), sec; target_edge_length = 1.0,
                            holes = [[(2.0, 1.5), (3.5, 1.5), (3.5, 2.6), (2.0, 2.6)]]))
-    tri = mesh(corners(), 5)
-    d["mesh_points"] = _f([(p[1], p[2]) for p in Asap.DT.get_points(tri)])
     pts = [(0.0, 0.0, 0.0), (2.0, 0.0, 0.1), (2.0, 1.5, 0.0), (0.0, 1.5, 0.2), (1.0, 0.7, 0.3)]
     tris = [(1, 2, 5), (2, 3, 5), (3, 4, 5), (4, 1, 5)]
     rec_mesh("points_tris", Shell(pts, tris, sec, [1, 2]))
@@ -1072,13 +1069,6 @@ function snap_step4!(R)
     mpf = [Meshes.Point(0.0u"ft", 0.0u"ft", 0.0u"ft"), Meshes.Point(3.0u"ft", 0.0u"ft", 0.0u"ft"),
            Meshes.Point(1.5u"ft", 3.0u"ft", 0.5u"ft")]
     rec_mesh!(d, "simplemesh_ft", Shell(Meshes.SimpleMesh(mpf, [Meshes.connect((1, 2, 3))]), sec, :none))
-    # --- Shell(::DT.Triangulation, section[, supports])
-    # DT draws from an RNG; a seeded one makes the triangulation (an input here) fixed.
-    tri = Asap.DT.triangulate([(0.0, 0.0), (2.0, 0.0), (2.0, 1.5), (0.0, 1.5), (1.1, 0.7)];
-                              rng = MersenneTwister(0x41534150))
-    rec_mesh!(d, "tri_z3", Shell(tri, sec; z = 3.0))
-    rec_mesh!(d, "tri_supports", Shell(tri, sec, [1, 2]; z = 0.0, support_type = :fixed))
-    rec_mesh!(d, "tri_xy", Shell(tri, sec, :xy_plane))
     # --- collapse_degenerate_shells!
     p = N(0.0, 0.0, 0.0); q = N(1e-5, 0.0, 0.0); r = N(8.0, 0.0, 0.0); s_ = N(0.0, 2.0, 0.0); t = N(2.0, 2.0, 0.0)
     far3 = N(24.0, 0.0, 0.0); up = N(0.0, 1.0, 0.0); over = N(1.0, 1.0, 0.0)

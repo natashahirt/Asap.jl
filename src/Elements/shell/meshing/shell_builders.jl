@@ -1,42 +1,4 @@
 # ============================================================================
-# mesh() - Triangulation only
-# ============================================================================
-
-"""
-    mesh(corners, n=4)
-
-Triangulate a polygon defined by corner nodes. Returns a DelaunayTriangulation object.
-
-# Arguments
-- `corners`: Tuple or vector of corner `Node`s in counter-clockwise order (3+ nodes)
-- `n`: Subdivision level (default: 4). Higher = finer mesh.
-
-# Example
-```julia
-tri = mesh((n1, n2, n3, n4), 6)
-```
-"""
-function mesh(
-    corners::Union{NTuple{N, Node}, Vector{Node}},
-    n::Int = 4
-) where N
-    nc = length(corners)
-    @assert nc >= 3 "mesh requires at least 3 corner nodes"
-    @assert n >= 1 "Subdivision level must be at least 1"
-    
-    # Extract corner positions in meters (2D)
-    boundary_pts = [(node.position[1], node.position[2]) 
-                    for node in corners]
-    
-    # Generate all points (boundary + interior) without duplicates
-    all_points, _ = _generate_mesh_points(boundary_pts, n)
-    
-    # Build constrained triangulation
-    boundary_loop = vcat(collect(1:nc), [1])
-    return DT.triangulate(all_points; boundary_nodes=[boundary_loop], rng=_mesh_rng())
-end
-
-# ============================================================================
 # Shell() - Create shell elements
 # ============================================================================
 

@@ -3,7 +3,7 @@ Test Shell() creation from meshes
 =================================
 
 Tests the new Shell(mesh, section, supports) API for both:
-1. DelaunayTriangulation.Triangulation (2D meshes)
+1. raw points + triangles
 2. Meshes.SimpleMesh (3D meshes)
 
 Includes barrel vault benchmark to verify structural analysis works correctly.
@@ -13,7 +13,6 @@ using Test
 using Asap
 using Unitful
 using LinearAlgebra
-import DelaunayTriangulation as DT
 import Meshes
 
 # ============================================================================
@@ -292,64 +291,6 @@ end
         @test nodes[1].dof == [false, false, false, true, true, true]  # pinned (z=0)
         @test nodes[2].dof == [false, false, false, true, true, true]  # pinned (z=0)
         @test nodes[3].dof == [true, true, true, true, true, true]     # free (z=1)
-    end
-end
-
-# ============================================================================
-# Test: Shell from DT.Triangulation
-# ============================================================================
-
-@testset "Shell from DT.Triangulation" begin
-    
-    @testset "Basic creation with supports" begin
-        # Create corner nodes for triangulation
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n3 = Node([1.0u"m", 1.0u"m", 0.0u"m"], :pinned)
-        n4 = Node([0.0u"m", 1.0u"m", 0.0u"m"], :pinned)
-        
-        tri = mesh((n1, n2, n3, n4), 2)
-        section = ShellSection(0.1u"m", 30e9u"Pa", 0.2)
-        
-        # Pin corners only
-        shells = Shell(tri, section, [1, 2, 3, 4])
-        nodes = get_nodes(shells)
-        
-        @test length(shells) > 0
-        @test length(nodes) > 4  # corners + interior nodes
-        
-        # First 4 nodes (corners) should be pinned
-        pinned = filter(n -> n.dof == [false, false, false, true, true, true], nodes)
-        @test length(pinned) == 4
-    end
-    
-    @testset ":xy_plane pins all at z=0" begin
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n3 = Node([0.5u"m", 1.0u"m", 0.0u"m"], :free)
-        
-        tri = mesh((n1, n2, n3), 2)
-        section = ShellSection(0.1u"m", 30e9u"Pa", 0.2)
-        
-        # :xy_plane at z=0 should pin all nodes
-        shells = Shell(tri, section, :xy_plane; z=0.0)
-        nodes = get_nodes(shells)
-        
-        @test all(n -> n.dof == [false, false, false, true, true, true], nodes)
-    end
-    
-    @testset ":none creates all free" begin
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n3 = Node([0.5u"m", 1.0u"m", 0.0u"m"], :free)
-        
-        tri = mesh((n1, n2, n3), 2)
-        section = ShellSection(0.1u"m", 30e9u"Pa", 0.2)
-        
-        shells = Shell(tri, section, :none)
-        nodes = get_nodes(shells)
-        
-        @test all(n -> all(n.dof), nodes)
     end
 end
 
