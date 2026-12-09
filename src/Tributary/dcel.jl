@@ -33,32 +33,42 @@ DCEL() = DCEL(DCELVertex[], HalfEdge[])
 # =============================================================================
 
 """
-Registry for deduplicating vertices by position within tolerance.
+    VertexRegistry(dcel; tol)
+
+The skeleton's vertices, one per point: a point within `tol` (m) of a recorded
+vertex is that vertex. `tol` is the skeleton's identity length, and every other
+tolerance of the wavefront is derived from it ([`_isotropic_ccw`](@ref)). Any two
+vertices are more than `tol` apart.
+
+Points are binned on a grid of cell `tol`; a point within `tol` of a vertex lies in
+the vertex's cell or one of the eight around it, so those nine are searched.
 """
 struct VertexRegistry
     tol::Float64
-    map::Dict{Tuple{Int,Int}, Int}
+    map::Dict{Tuple{Int,Int}, Vector{Int}}
     dcel::DCEL
 end
 
-VertexRegistry(dcel::DCEL; tol::Float64=1e-9) = VertexRegistry(tol, Dict{Tuple{Int,Int}, Int}(), dcel)
+VertexRegistry(dcel::DCEL; tol::Float64) = VertexRegistry(tol, Dict{Tuple{Int,Int}, Vector{Int}}(), dcel)
 
-"""Compute hash key for position (quantized to tolerance grid)."""
-_vertex_key(p::NTuple{2,Float64}, tol::Float64) = (round(Int, p[1] / tol), round(Int, p[2] / tol))
+"""Grid cell of `p` on cells of side `tol`."""
+_vertex_key(p::NTuple{2,Float64}, tol::Float64) = (floor(Int, p[1] / tol), floor(Int, p[2] / tol))
 
 """
-Get existing vertex index or create new vertex at position p.
-Returns vertex index in DCEL.
+Index of the vertex within `reg.tol` of `p` (the first recorded, if several), or
+of a new vertex at `p`.
 """
 function get_or_create_vertex!(reg::VertexRegistry, p::NTuple{2,Float64})
-    key = _vertex_key(p, reg.tol)
-    idx = get(reg.map, key, 0)
-    if idx == 0
-        # Create new vertex
-        push!(reg.dcel.V, DCELVertex(p))
-        idx = length(reg.dcel.V)
-        reg.map[key] = idx
+    kx, ky = _vertex_key(p, reg.tol)
+    for dx in -1:1, dy in -1:1
+        for v in get(reg.map, (kx + dx, ky + dy), Int[])
+            q = reg.dcel.V[v].p
+            hypot(q[1] - p[1], q[2] - p[2]) <= reg.tol && return v
+        end
     end
+    push!(reg.dcel.V, DCELVertex(p))
+    idx = length(reg.dcel.V)
+    push!(get!(Vector{Int}, reg.map, (kx, ky)), idx)
     return idx
 end
 
@@ -98,25 +108,6 @@ pos(dcel::DCEL, v::Int) = dcel.V[v].p
 # =============================================================================
 # Face Construction and Extraction
 # =============================================================================
-
-"""
-Remove consecutive duplicate vertices (several halfedges at the same
-coordinate, within `atol`). Also removes closing duplicate if last ≈ first.
-"""
-function _dedup_consecutive(verts::Vector{NTuple{2,Float64}}; atol=1e-6)
-    isempty(verts) && return verts
-    out = NTuple{2,Float64}[verts[1]]
-    for i in 2:length(verts)
-        if hypot(verts[i][1] - out[end][1], verts[i][2] - out[end][2]) > atol
-            push!(out, verts[i])
-        end
-    end
-    # Drop if last equals first (cycle closure duplicate)
-    if length(out) >= 2 && hypot(out[end][1] - out[1][1], out[end][2] - out[1][2]) <= atol
-        pop!(out)
-    end
-    return out
-end
 
 """
 Extract polygon for face by collecting all halfedges with that face ID
@@ -192,8 +183,9 @@ function extract_face_polygon_by_edges(dcel::DCEL, face_id::Int)
         end
     end
     
-    # Remove consecutive duplicates
-    return _dedup_consecutive(best_vertices)
+    # Consecutive vertices are distinct registry vertices, so more than the
+    # identity length apart: no duplicates to remove.
+    return best_vertices
 end
 
 # =============================================================================

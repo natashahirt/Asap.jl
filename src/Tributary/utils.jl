@@ -844,14 +844,19 @@ function _in_caller_orientation(compute, vertices::AbstractVector, weights)
     return sort!(res; by = r -> r.local_edge_idx)
 end
 
-"""Simplify polygon by dropping collinear vertices."""
-function simplify_collinear_polygon(pts::Vector{NTuple{2,Float64}}; tol=1e-12)
+"""
+Simplify polygon by dropping collinear vertices: a vertex within `tol` (m) of the
+line through its two neighbours (a straight run or a fold back onto itself).
+"""
+function simplify_collinear_polygon(pts::Vector{NTuple{2,Float64}}; tol::Float64)
     n = length(pts)
     n ≤ 3 && return pts, collect(1:n)
     
+    # |cross| is the vertex's distance from the neighbours' chord times the chord.
     is_collinear(i) = begin
         p_prev, p, p_next = pts[mod1(i-1,n)], pts[i], pts[mod1(i+1,n)]
-        abs((p[1]-p_prev[1])*(p_next[2]-p[2]) - (p[2]-p_prev[2])*(p_next[1]-p[1])) ≤ tol
+        abs((p[1]-p_prev[1])*(p_next[2]-p[2]) - (p[2]-p_prev[2])*(p_next[1]-p[1])) ≤
+            tol * hypot(p_next[1] - p_prev[1], p_next[2] - p_prev[2])
     end
     
     keep = [i for i in 1:n if !is_collinear(i)]

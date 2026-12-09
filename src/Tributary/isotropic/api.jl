@@ -59,15 +59,18 @@ function _isotropic_ccw(
     original_pts = copy(pts_orig)  # Keep for area calculation
     _, hole_loops = _span_region(pts_orig, holes)
     net_area = _net_area(original_pts, hole_loops)
+    # The identity length: points closer than ε are one point. Every tolerance
+    # of the skeleton is ε or derived from it, and travels in `registry`.
+    ε = _geom_length_tol(vcat([pts_orig], hole_loops))
     
     # Simplify collinear vertices (removes 180° degeneracies)
-    pts, keep_idx = simplify_collinear_polygon(pts_orig; tol=1e-12)
+    pts, keep_idx = simplify_collinear_polygon(pts_orig; tol = ε)
     n = length(pts)
     n >= 3 || return TributaryPolygon[]  # Degenerate after simplification
     
     # Initialize DCEL and vertex registry
     dcel = DCEL()
-    registry = VertexRegistry(dcel; tol=1e-9)
+    registry = VertexRegistry(dcel; tol = ε)
     
     # =========================================================================
     # Step 1: Build boundary halfedges for the simplified polygon
@@ -115,7 +118,7 @@ function _isotropic_ccw(
         for loop in supported
             # A ring's 180° vertices leave its wavefront as the outer loop's
             # do; each chain's face is cut per edge afterwards.
-            _, keep = simplify_collinear_polygon(loop; tol=1e-12)
+            _, keep = simplify_collinear_polygon(loop; tol = ε)
             sort!(keep)
             hpts, hem = _cw_hole_front(loop[keep], id0)
             _add_hole_boundary!(dcel, registry, hpts, hem)
@@ -164,12 +167,12 @@ function _isotropic_ccw(
             end
             continue
         end
-        for (i, split_poly) in zip(idxs, split_collinear_face(poly, chain_pts))
+        for (i, split_poly) in zip(idxs, split_collinear_face(poly, chain_pts, ε))
             push!(results, piece(i, split_poly, abs(_polygon_area(split_poly))))
         end
     end
     
-    isempty(ring_ends) || append!(results, _ring_tributaries(dcel, pts_orig, rings, ring_ends))
+    isempty(ring_ends) || append!(results, _ring_tributaries(dcel, pts_orig, rings, ring_ends, ε))
 
     # Sort results by edge index
     sort!(results, by=r -> r.local_edge_idx)

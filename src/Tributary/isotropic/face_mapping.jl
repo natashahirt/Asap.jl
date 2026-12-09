@@ -6,13 +6,14 @@
 _dist(p1, p2) = hypot(p1[1] - p2[1], p1[2] - p2[2])
 
 """
-Clip polygon poly by half-plane: dot(x - p0, n) >= 0
-Sutherland–Hodgman clipping against a half-plane.
+Clip polygon poly by half-plane: dot(x - p0, n) >= 0, `n` a unit normal.
+Sutherland–Hodgman clipping against a half-plane. A point up to `eps` (m)
+outside counts as inside.
 """
 function clip_halfplane(poly::Vector{NTuple{2,Float64}},
                         p0::NTuple{2,Float64},
-                        n::NTuple{2,Float64};
-                        eps=1e-12)
+                        n::NTuple{2,Float64},
+                        eps::Float64)
     isempty(poly) && return poly
 
     function inside(p)
@@ -79,25 +80,26 @@ the part of `P` between the perpendiculars through its interior end
 vertices. A straight skeleton face is monotone along its edge, so each cut
 is one segment. The chain's own ends are not cut: past a re-entrant end the
 face runs beyond the chain, and that part stays with the end sub-edge.
+`ε` is the skeleton's identity length: a face point within `ε` of a cut is on it.
 """
 function split_collinear_face(P::Vector{NTuple{2,Float64}},
-                              chain_pts::Vector{NTuple{2,Float64}})
+                              chain_pts::Vector{NTuple{2,Float64}}, ε::Float64)
     k = length(chain_pts) - 1
     k >= 2 || return [P]
 
     # tangent along the chain
     tvec = (chain_pts[end][1]-chain_pts[1][1], chain_pts[end][2]-chain_pts[1][2])
     tl = hypot(tvec...)
-    tl < 1e-15 && error("degenerate chain")
+    tl <= ε && error("degenerate chain")
     t = (tvec[1]/tl, tvec[2]/tl)
 
     polys = Vector{Vector{NTuple{2,Float64}}}(undef, k)
     for i in 1:k
         Pi = P
         # keep points with dot(x - p_i, t) >= 0
-        i > 1 && (Pi = clip_halfplane(Pi, chain_pts[i], t))
+        i > 1 && (Pi = clip_halfplane(Pi, chain_pts[i], t, ε))
         # keep points with dot(x - p_{i+1}, t) <= 0  <=> dot(x - p_{i+1}, -t) >= 0
-        i < k && (Pi = clip_halfplane(Pi, chain_pts[i+1], (-t[1], -t[2])))
+        i < k && (Pi = clip_halfplane(Pi, chain_pts[i+1], (-t[1], -t[2]), ε))
         polys[i] = Pi
     end
     return polys
