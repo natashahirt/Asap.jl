@@ -375,4 +375,34 @@ end
             @test _rotation_invariant(P)
         end
     end
+
+    @testset "T and H floors: a front folding to three collinear vertices" begin
+        # Every arm is 2 m wide, so all fronts meet at t = 1. A front can then
+        # fold to three collinear vertices, which _drop_reversals must still
+        # reduce to the two-edge ridge (it stopped at four; 1789ab2 threw
+        # "no further event" on half the start vertices).
+        # T: bar 10 × 2 (y 4..6), stem 2 × 4 (x 4..6). Ridges y = 5 and x = 5.
+        # Bar ends and stem bottom: triangles of base 2, height 1, area 1. The
+        # reflex corners (4,4),(6,4) move (±1,1) to (5,5). Stem walls
+        # (4,4)→(4,0) and (6,0)→(6,4): (4,4),(4,0),(5,1),(5,5) = 1 · 4 = 4.
+        # Bar undersides (0,4)→(4,4), (6,4)→(10,4): (0,4),(4,4),(5,5),(1,5)
+        # = 4 · 1 = 4. Top (10,6)→(0,6): (10 + 8)/2 · 1 = 9. Sum 28.
+        T = [(0.0, 6.0), (0.0, 4.0), (4.0, 4.0), (4.0, 0.0), (6.0, 0.0), (6.0, 4.0),
+             (10.0, 4.0), (10.0, 6.0)]
+        _check_partition(T, Dict(1 => 1.0, 2 => 4.0, 3 => 4.0, 4 => 1.0, 5 => 4.0,
+                                 6 => 4.0, 7 => 1.0, 8 => 9.0))
+        @test _rotation_invariant(T)
+        # H: legs 2 × 10 (x 0..2, 6..8), crossbar 4 × 2 (y 4..6). Leg ends:
+        # triangles of area 1. Reflex corners (2,4),(6,4),(6,6),(2,6) move to
+        # (1,5),(7,5),(7,5),(1,5). Inner leg walls, e.g. (2,0)→(2,4):
+        # (2,0),(2,4),(1,5),(1,1) = 1 · 4 = 4. Crossbar sides, e.g.
+        # (2,4)→(6,4): (2,4),(6,4),(7,5),(1,5) = (4 + 6)/2 · 1 = 5. Outer leg
+        # sides: (10 + 8)/2 · 1 = 9. Sum 4 + 16 + 10 + 18 = 48.
+        H = [(0.0, 0.0), (2.0, 0.0), (2.0, 4.0), (6.0, 4.0), (6.0, 0.0), (8.0, 0.0),
+             (8.0, 10.0), (6.0, 10.0), (6.0, 6.0), (2.0, 6.0), (2.0, 10.0), (0.0, 10.0)]
+        _check_partition(H, Dict(1 => 1.0, 2 => 4.0, 3 => 5.0, 4 => 4.0, 5 => 1.0,
+                                 6 => 9.0, 7 => 1.0, 8 => 4.0, 9 => 5.0, 10 => 4.0,
+                                 11 => 1.0, 12 => 9.0))
+        @test _rotation_invariant(H)
+    end
 end

@@ -116,7 +116,7 @@ function _drop_reversals(pts::Vector{NTuple{2,Float64}}, em::Vector{Int},
                          dcel::DCEL, registry::VertexRegistry)
     pts, em = _drop_tiny_edges(pts, em)
     changed = true
-    while changed && length(pts) >= 4
+    while changed && length(pts) >= 3
         changed = false
         n = length(pts)
         for i in 1:n
