@@ -711,7 +711,8 @@ function _check_zone_seeds(lidx::_LoadIndex, s::ParameterSeed, idx::_SeedIndex)
     any(((l, v),) -> l isa TributaryLoad && v[1] != 0, s.loads) || return nothing
     ends = IdDict{Node, Nothing}()
     for (l, v) in s.loads
-        (l isa TributaryLoad && v[1] != 0) || continue
+        l isa TributaryLoad || continue
+        v[1] != 0 || continue
         ends[l.element.nodeStart] = nothing; ends[l.element.nodeEnd] = nothing
     end
     for l in lidx.loads

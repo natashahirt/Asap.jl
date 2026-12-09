@@ -27,7 +27,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "(the fixture's `F = Element`, a UnionAll over the releases) is abstract, so the per-element calls at " *
         "src/Model/preprocessing/element_processing.jl:42-46 dispatch at run time (one dispatch per " *
         "element and call; mixed release types make some dispatch inherent, but it needs a function barrier)." *
-        " A-50 step 1 (9 Dec 2026): `Model{F,S,L}` stores its element and load vectors concretely typed; the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 5 to 3."),
+        " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 5 to 3."),
     # A-8 piece 1a: the factor is a `StiffnessFactor` whose `factor` field is a concrete
     # two-member Union, so the abstract-factorisation findings are gone (solve!, tangent,
     # adjoint, and the slot refactor's `cholesky!` narrowing). `factor_stiffness` adds two
@@ -44,11 +44,11 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "src/Model/analysis/linear_solve.jl. A-8 piece 1c: 3, not the 4 of the deleted " *
         "slot-filling target, whose refill also reached the record check " *
         "`_frame_record_mismatch`; a fresh factor records and never compares." *
-        " A-50 step 1 (9 Dec 2026): `Model{F,S,L}` stores its element and load vectors concretely typed; the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 3 to 1: the shell barriers infer."),
+        " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 3 to 1: the shell barriers infer."),
     "_writer_factor!(Model)"         => (1, 0, "The three barriers of factor_stiffness(Model) and " *
         "the record-check barrier `_frame_record_mismatch` (src/Model/analysis/linear_solve.jl) " *
         "when the slot's factor is reused, once per call." *
-        " A-50 step 1 (9 Dec 2026): `Model{F,S,L}` stores its element and load vectors concretely typed; the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 4 to 1."),
+        " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 4 to 1."),
     "solve!(Model)"                  => (17, 0, "Abstract model fields reached from process!: the " *
         "function barrier of the A-44 single-node-attachment check " *
         "(`_check_shell_attachment`, src/Model/analysis/processing_pipeline.jl; typed inside, own target), " *
@@ -64,8 +64,8 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "(the `Element` inner constructor reached with an `id` that may be `nothing`, from its clones). " *
         "A-50 folds (8 Dec 2026): 41 at 69e48f1 to 33, the COO stiffness fill of create_S! now " *
         "goes through the per-element barrier `_coo_fill!` (src/Model/preprocessing/stiffness_assembly.jl)." *
-        " A-50 step 1 (9 Dec 2026): `Model{F,S,L}` stores its element and load vectors concretely typed; the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 33 to 17."),
-    "displacement_tangent"           => (17, 0, "A-3 load records: one dispatch per load in the " *
+        " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 33 to 17."),
+    "displacement_tangent"           => (18, 0, "A-3 load records: one dispatch per load in the " *
         "staleness check (by design, per load not per DOF). Loads and elements gathered into abstract " *
         "vectors (src/Model/analysis/sensitivity.jl:592,636-649), `_elem_nodes` and " *
         "`_dK_u_element` on `AbstractElement` (sensitivity.jl:219-224,608,613). Per touched element, " *
@@ -74,10 +74,12 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "1c (+1, 16 to 17): the caller's factor is checked at use (`_check_consumer_factor`), " *
         "whose frame-record check reaches `Model.frame_elements` through the barrier " *
         "`_frame_record_mismatch` (src/Model/analysis/linear_solve.jl), once per call; the " *
-        "record check at every point of use is the user decision of 5 Dec 2026."),
-    "displacement_adjoint"           => (17, 0, "As displacement_tangent (A-8 piece 1a: 6 " *
+        "record check at every point of use is the user decision of 5 Dec 2026." *
+        " A-50 (9 Dec 2026): +1, a `Vector{<:AbstractLoad}` read, since the loads field went back to abstract in the c7d8a70 merge."),
+    "displacement_adjoint"           => (18, 0, "As displacement_tangent (A-8 piece 1a: 6 " *
         "abstract-factorisation findings gone, the back-substitution included; A-8 piece 1c: " *
-        "+1, the record-check barrier `_frame_record_mismatch`, once per call)."),
+        "+1, the record-check barrier `_frame_record_mismatch`, once per call)." *
+        " A-50 (9 Dec 2026): +1, a `Vector{<:AbstractLoad}` read, since the loads field went back to abstract in the c7d8a70 merge."),
     # A-8 piece 1c: the factor's consumers on an explicit factor. A-50 step 1: the
     # drift_participation and linear_response findings (2, 2, 1) are gone.
     "solve_condensed"                => (3, 0, "The record-check barrier `_frame_record_mismatch` " *
@@ -93,7 +95,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "(src/Model/analysis/linear_solve.jl, `load_matrix`/`_assemble_basis_column!`); and " *
         "the frame-record check barrier `_frame_record_mismatch` of the use-time check " *
         "(A-8 piece 1b fix 5, user decision 5 Dec 2026), once per call." *
-        " A-50 step 1 (9 Dec 2026): `Model{F,S,L}` stores its element and load vectors concretely typed; the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 4 to 3."),
+        " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 4 to 3."),
     # A-8 piece 3: the recovery map. Rows reach the frame elements of a `Model` through
     # its abstract element vector, and basis columns are vectors of abstract loads.
     "recovery_map(Model)"            => (7, 0, "Once per call: the record-check barrier " *
@@ -105,7 +107,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "Vector{<:FrameElement}` (src/Model/model/mixed_model.jl:27) in `_check_row`, before " *
         "`_member_coefficients!` and before `_member_row` in `_load_terms!` (3), and those two " *
         "function barriers (2); all in src/Analysis/recovery_map.jl." *
-        " A-50 step 1 (9 Dec 2026): `Model{F,S,L}` stores its element and load vectors concretely typed; the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 12 to 7."),
+        " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 12 to 7."),
     # A-14: eigenvalue and P-Δ sensitivities. Shared with displacement_tangent: the seed
     # context over the abstract element vector (`_sens_elements`, `_SensContext`,
     # src/Model/analysis/sensitivity.jl:220-225,602; 5 findings), once per call. Every other
@@ -115,9 +117,9 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "before the A-50 fold of assemble_mass_matrix!); the per-element barrier " *
         "`_modal_element_terms!` over `ctx.elems::Vector{AbstractElement}` " *
         "(src/Model/analysis/eigen_sensitivity.jl, `_modal_terms`), once per touched element." *
-        " A-50 step 1 (9 Dec 2026): `Model{F,S,L}` stores its element and load vectors concretely typed; the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 7 to 6."),
+        " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 7 to 6."),
     "modal_cluster_tangent"          => (6, 0, "As modal_tangent (same `_modal_terms`)."),
-    "buckling_tangent"               => (23, 0, "The 17 of displacement_tangent (it calls it " *
+    "buckling_tangent"               => (24, 0, "The 18 of displacement_tangent (it calls it " *
         "for du: load-record check, seed context, `_foreach_rhs` dispatch, `_touched_loads` " *
         "messages, `_frame_record_mismatch`); `_check_frames_only` error message (1); the Kg " *
         "assembly barriers `geometric_stiffness`/`_add_element_Kg!` over the abstract element " *
@@ -125,12 +127,14 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "(`_dF_load` per touched load, 1) and `_LoadIndex` (1); the per-element barriers " *
         "`_buckling_dK_terms!` and `_buckling_dKg_terms!` (src/Model/analysis/eigen_sensitivity.jl, " *
         "2, once per element)." *
-        " A-50 step 1 (9 Dec 2026): `Model{F,S,L}` stores its element and load vectors concretely typed; the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 25 to 23."),
-    "pdelta_tangent"                 => (20, 0, "The load-record check (4), the seed context (5), " *
+        " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 25 to 23." *
+        " A-50 (9 Dec 2026): +1, a `Vector{<:AbstractLoad}` read, since the loads field went back to abstract in the c7d8a70 merge."),
+    "pdelta_tangent"                 => (21, 0, "The load-record check (4), the seed context (5), " *
         "`_foreach_rhs` dispatch (3) and `_touched_loads` messages (2), as displacement_tangent; " *
         "`_check_frames_only` error message (1); `_dQ_by_element` (1) and `_LoadIndex` (1); the " *
         "per-element barriers `_pdelta_element!` (Jacobian assembly) and `_pdelta_dKg_rhs!` " *
-        "(src/Model/analysis/pdelta_sensitivity.jl, 2, once per element)."),
+        "(src/Model/analysis/pdelta_sensitivity.jl, 2, once per element)." *
+        " A-50 (9 Dec 2026): +1, a `Vector{<:AbstractLoad}` read, since the loads field went back to abstract in the c7d8a70 merge."),
 )
 
 # -----------------------------------------------------------------------------
