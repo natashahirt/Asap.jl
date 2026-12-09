@@ -23,10 +23,11 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
     # A-7 step 3 made `Element.length` Float64: the 2 findings per global_K!(Element) are gone.
     # A-7 step 6: `R!(ShellTri3)` rebuilds E_G with `reduce(hcat, elem.LCS)` (shell.jl:741), which
     # infers; the splat findings of R!(ShellTri3) and process!(ShellTri3) are gone.
-    "process_elements!(Model)"       => (5, 0, "`Model.frame_elements::Vector{<:FrameElement}` " *
-        "(src/Model/model/mixed_model.jl:27) is abstract, so the per-element calls at " *
+    "process_elements!(Model)"       => (3, 0, "`Model.frame_elements::Vector{Element}` " *
+        "(the fixture's `F = Element`, a UnionAll over the releases) is abstract, so the per-element calls at " *
         "src/Model/preprocessing/element_processing.jl:42-46 dispatch at run time (one dispatch per " *
-        "element and call; mixed release types make some dispatch inherent, but it needs a function barrier)."),
+        "element and call; mixed release types make some dispatch inherent, but it needs a function barrier)." *
+        " A-50 step 1 (9 Dec 2026): `Model{F,S,L}` stores its element and load vectors concretely typed; the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 5 to 3."),
     # A-8 piece 1a: the factor is a `StiffnessFactor` whose `factor` field is a concrete
     # two-member Union, so the abstract-factorisation findings are gone (solve!, tangent,
     # adjoint, and the slot refactor's `cholesky!` narrowing). `factor_stiffness` adds two
@@ -34,7 +35,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
     # A-8 piece 1c: the old factorisation-cache targets were deleted with their functions;
     # they are `factor_stiffness(Model)` (a fresh factor) and `_writer_factor!(Model)` (the
     # slot).
-    "factor_stiffness(Model)"        => (3, 0, "`Model.frame_elements::Vector{<:FrameElement}` " *
+    "factor_stiffness(Model)"        => (1, 0, "`Model.frame_elements::Vector{<:FrameElement}` " *
         "and `Model.shell_elements::Vector{<:ShellElement}` (src/Model/model/mixed_model.jl:27-28) " *
         "are abstract, so factor_stiffness reaches them through function barriers, one call " *
         "each per factorisation: the geometry check `_check_geometry(frames, shells)`, " *
@@ -42,11 +43,13 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "`_fill_frame_record!` (A-8 piece 1b fix 5, user decision 5 Dec 2026), all in " *
         "src/Model/analysis/linear_solve.jl. A-8 piece 1c: 3, not the 4 of the deleted " *
         "slot-filling target, whose refill also reached the record check " *
-        "`_frame_record_mismatch`; a fresh factor records and never compares."),
-    "_writer_factor!(Model)"         => (4, 0, "The three barriers of factor_stiffness(Model) and " *
+        "`_frame_record_mismatch`; a fresh factor records and never compares." *
+        " A-50 step 1 (9 Dec 2026): `Model{F,S,L}` stores its element and load vectors concretely typed; the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 3 to 1: the shell barriers infer."),
+    "_writer_factor!(Model)"         => (1, 0, "The three barriers of factor_stiffness(Model) and " *
         "the record-check barrier `_frame_record_mismatch` (src/Model/analysis/linear_solve.jl) " *
-        "when the slot's factor is reused, once per call."),
-    "solve!(Model)"                  => (33, 0, "Abstract model fields reached from process!: the " *
+        "when the slot's factor is reused, once per call." *
+        " A-50 step 1 (9 Dec 2026): `Model{F,S,L}` stores its element and load vectors concretely typed; the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 4 to 1."),
+    "solve!(Model)"                  => (17, 0, "Abstract model fields reached from process!: the " *
         "function barrier of the A-44 single-node-attachment check " *
         "(`_check_shell_attachment`, src/Model/analysis/processing_pipeline.jl; typed inside, own target), " *
         "abstract load vector (src/Model/preprocessing/load_assembly.jl; A-7 step 3 removed 2), " *
@@ -60,7 +63,8 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "landing removed 6 report_opt findings (its topology code) and the one report_call finding " *
         "(the `Element` inner constructor reached with an `id` that may be `nothing`, from its clones). " *
         "A-50 folds (8 Dec 2026): 41 at 69e48f1 to 33, the COO stiffness fill of create_S! now " *
-        "goes through the per-element barrier `_coo_fill!` (src/Model/preprocessing/stiffness_assembly.jl)."),
+        "goes through the per-element barrier `_coo_fill!` (src/Model/preprocessing/stiffness_assembly.jl)." *
+        " A-50 step 1 (9 Dec 2026): `Model{F,S,L}` stores its element and load vectors concretely typed; the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 33 to 17."),
     "displacement_tangent"           => (17, 0, "A-3 load records: one dispatch per load in the " *
         "staleness check (by design, per load not per DOF). Loads and elements gathered into abstract " *
         "vectors (src/Model/analysis/sensitivity.jl:592,636-649), `_elem_nodes` and " *
@@ -74,14 +78,8 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
     "displacement_adjoint"           => (17, 0, "As displacement_tangent (A-8 piece 1a: 6 " *
         "abstract-factorisation findings gone, the back-substitution included; A-8 piece 1c: " *
         "+1, the record-check barrier `_frame_record_mismatch`, once per call)."),
-    # A-8 piece 1c: the factor's consumers on an explicit factor (new targets).
-    "drift_participation(f, v)"      => (2, 0, "Two function barriers over " *
-        "`Model.frame_elements::Vector{<:FrameElement}`, once per call: the record check " *
-        "`_frame_record_mismatch` (src/Model/analysis/linear_solve.jl) and the participation " *
-        "loop `_participation!` (src/Model/analysis/drift_participation.jl)."),
-    "drift_participation(f, V)"      => (2, 0, "As drift_participation(f, v)."),
-    "linear_response(f)"             => (1, 0, "The record-check barrier `_frame_record_mismatch`, " *
-        "once per call (src/Model/analysis/linear_solve.jl)."),
+    # A-8 piece 1c: the factor's consumers on an explicit factor. A-50 step 1: the
+    # drift_participation and linear_response findings (2, 2, 1) are gone.
     "solve_condensed"                => (3, 0, "The record-check barrier `_frame_record_mismatch` " *
         "on the internal factor, once per call; and the case right-hand side `_basis_rhs!` " *
         "(src/Model/analysis/linear_solve.jl), one " *
@@ -90,14 +88,15 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
     # A-8 piece 1b: the pure path. A basis column is a vector of abstract loads, so the
     # basis check and the load kernel are dispatched once per load (by design, as in
     # `populate_loads!`; src/Model/analysis/linear_solve.jl, `load_matrix`).
-    "load_matrix(Model)"             => (4, 0, "One dispatch per basis load: " *
+    "load_matrix(Model)"             => (3, 0, "One dispatch per basis load: " *
         "`_check_basis_load` and `populate_load!` for node loads and for member loads " *
         "(src/Model/analysis/linear_solve.jl, `load_matrix`/`_assemble_basis_column!`); and " *
         "the frame-record check barrier `_frame_record_mismatch` of the use-time check " *
-        "(A-8 piece 1b fix 5, user decision 5 Dec 2026), once per call."),
+        "(A-8 piece 1b fix 5, user decision 5 Dec 2026), once per call." *
+        " A-50 step 1 (9 Dec 2026): `Model{F,S,L}` stores its element and load vectors concretely typed; the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 4 to 3."),
     # A-8 piece 3: the recovery map. Rows reach the frame elements of a `Model` through
     # its abstract element vector, and basis columns are vectors of abstract loads.
-    "recovery_map(Model)"            => (12, 0, "Once per call: the record-check barrier " *
+    "recovery_map(Model)"            => (7, 0, "Once per call: the record-check barrier " *
         "`_frame_record_mismatch` (src/Model/analysis/linear_solve.jl) and the `_exclude_shells` " *
         "barrier (`_factored_S`, reaction rows). Once per basis load, as load_matrix: " *
         "`_check_basis_load`, the two `populate_load!` dispatches of `_basis_rhs!` (reaction " *
@@ -105,25 +104,28 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "(`_load_terms!`). Once per member row: indexing `Model.frame_elements::" *
         "Vector{<:FrameElement}` (src/Model/model/mixed_model.jl:27) in `_check_row`, before " *
         "`_member_coefficients!` and before `_member_row` in `_load_terms!` (3), and those two " *
-        "function barriers (2); all in src/Analysis/recovery_map.jl."),
+        "function barriers (2); all in src/Analysis/recovery_map.jl." *
+        " A-50 step 1 (9 Dec 2026): `Model{F,S,L}` stores its element and load vectors concretely typed; the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 12 to 7."),
     # A-14: eigenvalue and P-Δ sensitivities. Shared with displacement_tangent: the seed
     # context over the abstract element vector (`_sens_elements`, `_SensContext`,
     # src/Model/analysis/sensitivity.jl:220-225,602; 5 findings), once per call. Every other
     # finding is a function barrier or check dispatched once per element, load or call.
-    "modal_tangent"                  => (7, 0, "The 5 shared seed-context findings; the mass " *
+    "modal_tangent"                  => (6, 0, "The 5 shared seed-context findings; the mass " *
         "assembly barrier `_add_element_mass!` (src/Dynamics/modal.jl, 1, once per element; 2 " *
         "before the A-50 fold of assemble_mass_matrix!); the per-element barrier " *
         "`_modal_element_terms!` over `ctx.elems::Vector{AbstractElement}` " *
-        "(src/Model/analysis/eigen_sensitivity.jl, `_modal_terms`), once per touched element."),
-    "modal_cluster_tangent"          => (7, 0, "As modal_tangent (same `_modal_terms`)."),
-    "buckling_tangent"               => (25, 0, "The 17 of displacement_tangent (it calls it " *
+        "(src/Model/analysis/eigen_sensitivity.jl, `_modal_terms`), once per touched element." *
+        " A-50 step 1 (9 Dec 2026): `Model{F,S,L}` stores its element and load vectors concretely typed; the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 7 to 6."),
+    "modal_cluster_tangent"          => (6, 0, "As modal_tangent (same `_modal_terms`)."),
+    "buckling_tangent"               => (23, 0, "The 17 of displacement_tangent (it calls it " *
         "for du: load-record check, seed context, `_foreach_rhs` dispatch, `_touched_loads` " *
         "messages, `_frame_record_mismatch`); `_check_frames_only` error message (1); the Kg " *
         "assembly barriers `geometric_stiffness`/`_add_element_Kg!` over the abstract element " *
         "vectors (src/Nonlinear/geometric_stiffness.jl, 3, once per element); `_dQ_by_element` " *
         "(`_dF_load` per touched load, 1) and `_LoadIndex` (1); the per-element barriers " *
         "`_buckling_dK_terms!` and `_buckling_dKg_terms!` (src/Model/analysis/eigen_sensitivity.jl, " *
-        "2, once per element)."),
+        "2, once per element)." *
+        " A-50 step 1 (9 Dec 2026): `Model{F,S,L}` stores its element and load vectors concretely typed; the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 25 to 23."),
     "pdelta_tangent"                 => (20, 0, "The load-record check (4), the seed context (5), " *
         "`_foreach_rhs` dispatch (3) and `_touched_loads` messages (2), as displacement_tangent; " *
         "`_check_frames_only` error message (1); `_dQ_by_element` (1) and `_LoadIndex` (1); the " *
@@ -190,6 +192,11 @@ const RETAINED = [FGRID[1, 1], FGRID[5, 1], FGRID[1, 5], FGRID[5, 5], FGRID[3, 3
 const S1 = PSHELLS[1]
 const X1 = [S1.nodes[a].position[c] for a in 1:3, c in 1:3]
 
+# The model fixtures' concrete types: `Model` is parametric in its element and load
+# types (A-50), so a target names the type of a model the tests build. FM is built from
+# `Element[]` and `AbstractLoad[]`, as the frame callers build theirs.
+const FMT = typeof(FM)
+
 # name => (function, argument types)
 const TARGETS = Pair{String, Tuple{Any, Any}}[
     ["global_K!(Element{$(nameof(T))})" => (Asap.global_K!, (typeof(ELS[T]),)) for (T, _) in RELEASES]...,
@@ -197,34 +204,34 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
     "global_K!(ShellTri3)"        => (Asap.global_K!, (ShellTri3,)),
     "R!(ShellTri3)"               => (Asap.R!, (ShellTri3,)),
     "process!(ShellTri3)"         => (process!, (ShellTri3,)),
-    "process_elements!(Model)"    => (Asap.process_elements!, (Model,)),
-    "factor_stiffness(Model)"     => (factor_stiffness, (Model,)),
-    "_writer_factor!(Model)"      => (Asap._writer_factor!, (Model,)),
-    "solve!(Model)"               => (solve!, (Model,)),
-    "load_matrix(Model)"          => (load_matrix, (Model, StiffnessFactor, Vector{Vector{Asap.AbstractLoad}})),
+    "process_elements!(Model)"    => (Asap.process_elements!, (FMT,)),
+    "factor_stiffness(Model)"     => (factor_stiffness, (FMT,)),
+    "_writer_factor!(Model)"      => (Asap._writer_factor!, (FMT,)),
+    "solve!(Model)"               => (solve!, (FMT,)),
+    "load_matrix(Model)"          => (load_matrix, (FMT, StiffnessFactor, Vector{Vector{Asap.AbstractLoad}})),
     "solve(StiffnessFactor)"      => (solve, (StiffnessFactor, Matrix{Float64})),
     "full_displacements"          => (full_displacements, (StiffnessFactor, Matrix{Float64})),
-    "recovery_map(Model)"         => (recovery_map, (Model, StiffnessFactor, Vector{RecoveryRow}, Vector{Vector{Asap.AbstractLoad}})),
+    "recovery_map(Model)"         => (recovery_map, (FMT, StiffnessFactor, Vector{RecoveryRow}, Vector{Vector{Asap.AbstractLoad}})),
     "demands!"                    => (demands!, (Matrix{Float64}, RecoveryMap, StiffnessFactor, Matrix{Float64})),
     "condense_floor"              => (condense_floor, (Vector{ShellTri3}, Vector{Node})),
-    "displacement_tangent"        => (displacement_tangent, (Model, StiffnessFactor, Vector{Float64}, Vector{ParameterSeed})),
-    "displacement_adjoint"        => (displacement_adjoint, (Model, StiffnessFactor, Vector{Float64}, Vector{Float64}, Vector{ParameterSeed})),
-    "drift_participation(f, v)"   => (drift_participation, (Model, StiffnessFactor, Vector{Float64}, Vector{Float64})),
-    "drift_participation(f, V)"   => (drift_participation, (Model, StiffnessFactor, Vector{Float64}, Matrix{Float64})),
-    "linear_response(f)"          => (linear_response, (Model, StiffnessFactor, Vector{Float64})),
+    "displacement_tangent"        => (displacement_tangent, (FMT, StiffnessFactor, Vector{Float64}, Vector{ParameterSeed})),
+    "displacement_adjoint"        => (displacement_adjoint, (FMT, StiffnessFactor, Vector{Float64}, Vector{Float64}, Vector{ParameterSeed})),
+    "drift_participation(f, v)"   => (drift_participation, (FMT, StiffnessFactor, Vector{Float64}, Vector{Float64})),
+    "drift_participation(f, V)"   => (drift_participation, (FMT, StiffnessFactor, Vector{Float64}, Matrix{Float64})),
+    "linear_response(f)"          => (linear_response, (FMT, StiffnessFactor, Vector{Float64})),
     "solve_condensed"             => (solve_condensed, (RigidLinkCondensation, Model, Vector{Vector{Asap.AbstractLoad}})),
     # A-14: eigenvalue and P-Δ sensitivities
-    "modal_tangent"               => (modal_tangent, (Model, ModalResult, Vector{Int}, Vector{ParameterSeed})),
-    "modal_cluster_tangent"       => (modal_cluster_tangent, (Model, ModalResult, UnitRange{Int}, Vector{ParameterSeed})),
-    "buckling_tangent"            => (buckling_tangent, (Model, StiffnessFactor, Vector{Float64}, BucklingResult, Vector{Int}, Vector{ParameterSeed})),
-    "pdelta_tangent"              => (pdelta_tangent, (Model, Vector{Float64}, Vector{ParameterSeed})),
+    "modal_tangent"               => (modal_tangent, (FMT, ModalResult, Vector{Int}, Vector{ParameterSeed})),
+    "modal_cluster_tangent"       => (modal_cluster_tangent, (FMT, ModalResult, UnitRange{Int}, Vector{ParameterSeed})),
+    "buckling_tangent"            => (buckling_tangent, (FMT, StiffnessFactor, Vector{Float64}, BucklingResult, Vector{Int}, Vector{ParameterSeed})),
+    "pdelta_tangent"              => (pdelta_tangent, (FMT, Vector{Float64}, Vector{ParameterSeed})),
     # generic (number-type) kernels at Float64
     ["_frame_K_global($(nameof(T)))" => (Asap._frame_K_global,
         (typeof(ELS[T]), Vector{Float64}, Vector{Float64}, ntuple(_ -> Float64, 8)...)) for (T, _) in RELEASES]...,
     "_shell_K_global"             => (Asap._shell_K_global, (ShellTri3, Matrix{Float64}, Float64, Float64)),
     # A-44 piece 2: ShellTri3 on the MITC3+ kernel; the single-node-attachment check
     "_shell_local_K"              => (Asap._shell_local_K, (Matrix{Float64}, ntuple(_ -> Float64, 6)..., Bool)),
-    "_check_shell_attachment"     => (Asap._check_shell_attachment, (Model, Vector{ShellTri3},
+    "_check_shell_attachment"     => (Asap._check_shell_attachment, (Model{Element{FixedFixed}, ShellTri3, Asap.AbstractLoad}, Vector{ShellTri3},
                                       Vector{Element{FixedFixed}}, Vector{Spring})),
     # A-44 piece 1: MITC3+ kernels (no caller yet)
     "_mitc3plus_shear_B!"         => (Asap._mitc3plus_shear_B!, (Matrix{Float64}, Matrix{Float64}, Matrix{Float64}, Float64)),

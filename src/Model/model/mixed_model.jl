@@ -4,29 +4,29 @@
 
 """
     Model(nodes, frame_elements, shell_elements, loads)
-    Model(nodes, frame_elements, loads)  # Frame-only (dispatches to FrameModel internally)
-    Model(nodes, shell_elements, loads)  # Shell-only (dispatches to ShellModel internally)
+    Model(nodes, frame_elements, loads)  # frame-only: no shell elements
+    Model(nodes, shell_elements, loads)  # shell-only: no frame elements
 
-Create a unified structural model that can contain both frame elements 
-(beams, columns) and shell elements (slabs, walls).
+A structural model of frame elements (beams, columns) and shell elements (slabs,
+walls); either list may be empty. Every form returns a `Model`.
+
+The element and load vectors are stored as given (not copied), with their element
+types as the type parameters `F`, `S` and `L`, so the loops over them are concretely
+typed when the vectors are. A frame-only model carries an empty `ShellTri3[]`, a
+shell-only model an empty `Element{FixedFixed}[]`.
 
 # Examples
 ```julia
-# Mixed model with frames and shells
-model = Model(nodes, beams, slabs, loads)
-
-# Frame-only model
-model = Model(nodes, beams, loads)
-
-# Shell-only model  
-model = Model(nodes, slabs, loads)
+model = Model(nodes, beams, slabs, loads)   # frames and shells
+model = Model(nodes, beams, loads)          # frames only
+model = Model(nodes, slabs, loads)          # shells only
 ```
 """
-mutable struct Model <: AbstractModel
+mutable struct Model{F<:FrameElement, S<:ShellElement, L<:AbstractLoad} <: AbstractModel
     nodes::Vector{Node}
-    frame_elements::Vector{<:FrameElement}
-    shell_elements::Vector{<:ShellElement}
-    loads::Vector{<:AbstractLoad}
+    frame_elements::Vector{F}
+    shell_elements::Vector{S}
+    loads::Vector{L}
     nNodes::Int64
     nFrameElements::Int64
     nShellElements::Int64
@@ -52,30 +52,27 @@ mutable struct Model <: AbstractModel
     _load_generation::Int         # Bumped at each load assembly
     _u_generation::Int            # The load generation `u` was solved with
     _reactions_from::Symbol       # What wrote `reactions`: :linear, :pdelta or :none (`check_equilibrium`)
-    
-    # Full constructor: frame + shell elements
+
     function Model(
         nodes::Vector{Node},
-        frame_elements::Vector{E1},
-        shell_elements::Vector{E2},
+        frame_elements::Vector{F},
+        shell_elements::Vector{S},
         loads::Vector{L}
-    ) where {E1<:FrameElement, E2<:ShellElement, L<:AbstractLoad}
-        
+    ) where {F<:FrameElement, S<:ShellElement, L<:AbstractLoad}
+
         # Merge shell nodes into nodes list (shells may have interior mesh nodes)
         all_nodes = _merge_shell_nodes(nodes, shell_elements)
-        
-        nnodes = length(all_nodes)
-        n_frame = length(frame_elements)
-        n_shell = length(shell_elements)
 
-        new(
+        nnodes = length(all_nodes)
+
+        new{F, S, L}(
             all_nodes,
             frame_elements,
             shell_elements,
             loads,
             nnodes,
-            n_frame,
-            n_shell,
+            length(frame_elements),
+            length(shell_elements),
             Bool[],
             0,
             Int64[],
@@ -129,25 +126,11 @@ function _merge_shell_nodes(nodes::Vector{Node}, shell_elements::Vector{<:ShellE
     return merged
 end
 
-# Convenience constructor: Frame elements only
-function Model(
-    nodes::Vector{Node},
-    frame_elements::Vector{E},
-    loads::Vector{L}
-) where {E<:FrameElement, L<:AbstractLoad}
-    # Create Model with empty shell elements
-    Model(nodes, frame_elements, ShellTri3[], loads)
-end
+Model(nodes::Vector{Node}, frame_elements::Vector{<:FrameElement},
+      loads::Vector{<:AbstractLoad}) = Model(nodes, frame_elements, ShellTri3[], loads)
 
-# Convenience constructor: Shell elements only
-function Model(
-    nodes::Vector{Node},
-    shell_elements::Vector{E},
-    loads::Vector{L}
-) where {E<:ShellElement, L<:AbstractLoad}
-    # Create Model with empty frame elements
-    Model(nodes, Element{FixedFixed}[], shell_elements, loads)
-end
+Model(nodes::Vector{Node}, shell_elements::Vector{<:ShellElement},
+      loads::Vector{<:AbstractLoad}) = Model(nodes, Element{FixedFixed}[], shell_elements, loads)
 
 # =============================================================================
 # Helper functions for Model

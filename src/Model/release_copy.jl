@@ -14,7 +14,6 @@ _rebind_load(ld::ElementLoad, ::FrameElement) = throw(ArgumentError(
     "with_releases cannot move a $(typeof(ld)) onto a re-released element"))
 
 _set_frame_elements!(model::FrameModel, frames) = (model.elements = frames)
-_set_frame_elements!(model::Model, frames) = (model.frame_elements = frames)
 
 """
     with_releases(model, releases; links = nothing, load_cases = nothing)
@@ -61,7 +60,6 @@ function with_releases(model::Union{FrameModel, Model},
         frames[i] = new
         swapped[old] = new
     end
-    _set_frame_elements!(copied, frames)
     rebuilt = IdDict{AbstractLoad, AbstractLoad}()
     swap(e) = get(swapped, e, e)
     function rebind(ld)
@@ -77,13 +75,26 @@ function with_releases(model::Union{FrameModel, Model},
         ld isa ElementLoad && haskey(swapped, ld.element) || return ld
         return get!(() -> _rebind_load(ld, swapped[ld.element]), rebuilt, ld)
     end
-    copied.loads = AbstractLoad[rebind(ld) for ld in copied.loads]
+    loads = AbstractLoad[rebind(ld) for ld in copied.loads]
     if copied_cases !== nothing
         copied_cases = [AbstractLoad[rebind(ld) for ld in case] for case in copied_cases]
     end
-    copied._factor = nothing
-    copied._scatter = nothing
-    copied._elemental_loads = nothing
-    copied.processed = false
-    return (; model = copied, links = copied_links, load_cases = copied_cases)
+    if copied isa FrameModel
+        _set_frame_elements!(copied, frames)
+        copied.loads = loads
+        copied._factor = nothing
+        copied._scatter = nothing
+        copied._elemental_loads = nothing
+        copied.processed = false
+        return (; model = copied, links = copied_links, load_cases = copied_cases)
+    end
+    # The element and load types are the model's type parameters, and a re-released
+    # element (and its rebuilt loads) has a new type, so the copy is a new model. Its
+    # vectors hold the original element type and every rebuilt one.
+    widen(v, T0) = Vector{mapreduce(typeof, (a, b) -> Union{a, b}, v; init = T0)}(v)
+    out = Model(copied.nodes, widen(frames, eltype(copied.frame_elements)),
+                copied.shell_elements, widen(loads, eltype(copied.loads)))
+    out.springs = copied.springs
+    out.tol = copied.tol
+    return (; model = out, links = copied_links, load_cases = copied_cases)
 end
