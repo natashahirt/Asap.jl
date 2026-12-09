@@ -260,13 +260,6 @@ function ElementDisplacements(element::AbstractElement, loads_for_elem::Abstract
     return _element_displacements((element,), (loads_for_elem,), resolution, resolution)
 end
 
-function ElementDisplacements(elements::AbstractVector{<:AbstractElement}, model::Union{FrameModel, Model}; resolution = 20)
-    per_elem_res = max(Int(round(resolution / length(elements))), 2)
-    by_id = get_elemental_loads(model)
-    return _element_displacements(elements, [by_id[el.elementID] for el in elements],
-                                  resolution, per_elem_res)
-end
-
 """
     _element_displacements(elements, el_loads, resolution, per_elem_res)
 
@@ -322,12 +315,13 @@ Get the displacements of all elements in a model.
 - `model` - Structural model (FrameModel or Model)
 - `increment` - Distance between sampling points, a plain number in m (SI; convert a `Unitful` length at the call site, naming the unit)
 """
-function displacements(model::FrameModel, increment::Real)
+function displacements(model::Union{FrameModel, Model}, increment::Real)
     inc_m = Float64(increment)
+    elements = model isa Model ? model.frame_elements : model.elements
 
     results = Vector{ElementDisplacements}()
-    sizehint!(results, length(model.elements))
-    for element in model.elements
+    sizehint!(results, length(elements))
+    for element in elements
         L = element.length
         n = max(Int(round(L / inc_m)), 2)
 
@@ -336,30 +330,6 @@ function displacements(model::FrameModel, increment::Real)
 
     return results
 end
-
-function displacements(model::Model, increment::Real)
-    inc_m = Float64(increment)
-    
-    if isempty(model.frame_elements)
-        return ElementDisplacements[]
-    end
-    
-    results = Vector{ElementDisplacements}()
-    ids = groupbyid(model.frame_elements)
-    sizehint!(results, length(ids))
-
-    for id in ids
-        elements = model.frame_elements[id]
-        L = sum(el.length for el in elements)
-        n = max(Int(round(L / inc_m)), 2)
-
-        push!(results, ElementDisplacements(elements, model; resolution = n))
-    end
-
-    return results
-end
-
-
 
 # =============================================================================
 # Vertical deflection from an arbitrary displacement vector and load case
