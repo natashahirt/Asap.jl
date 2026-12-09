@@ -191,7 +191,8 @@ const _TL_SHAPES = [
         # estimate, observed ≤ 0.11·ε·P) and the sum by ε·P.
         # References: an independent 128-bit BigFloat straight skeleton (edge
         # and split events, every chain vertex kept) of the same inputs,
-        # critic probe of e36312d, 9 Dec 2026: (chain total, right, top, left).
+        # computed with the critic's ss.jl (review of e36312d, 9 Dec 2026): the sine
+        # values by the critic, the bow values by the builder; (chain total, right, top, left).
         L, W, N = 50.0, 20.0, 200
         chain(f, n) = vcat([(L * i / n, f(L * i / n)) for i in 0:n], [(L, W), (0.0, W)])
         bow(s) = x -> -4s * x * (L - x) / L^2   # bows out (down) by s at midspan
