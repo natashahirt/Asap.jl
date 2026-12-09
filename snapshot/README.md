@@ -30,13 +30,14 @@ the reordered operation named in the commit.
   (75cfbee, torsion and tributary noise on zero-valued quantities, max 2e-10 N·m).
   Leaf coverage changed on purpose between 8502621 and 75cfbee (blocks and leaves
   removed with deleted features; `LEAF_COUNTS` and `MIN_LEAVES` record it): 9690 leaves
-  (9546 arrays and 144 non-array leaves) at c1f6763.
+  (9546 arrays and 144 non-array leaves) at c1f6763. A-50 (lean/mesher) deleted
+  `mesh()` and `Shell(::DT.Triangulation)` and their 16 leaves (`meshing/mesh_points`,
+  `step4/tri_*`): 9674 leaves (9530 arrays and 144 non-array leaves).
 - `LEAF_COUNTS` is the exact number of leaves expected in each top-level block;
   `compare.jl` requires it on both sides and names the block that differs (a dropped
   block, however small, fails). Regenerate it only when coverage changes on purpose.
-- `MIN_LEAVES` is the overall floor (9662; 9690 leaves at c1f6763). The margin of 28
-  is smaller than every block except `sensitivity` and `degenerate`, which
-  `LEAF_COUNTS` covers.
+- `MIN_LEAVES` is the overall floor (9662; 9674 leaves after A-50). The margin of 12
+  is smaller than every block except `sensitivity`, which `LEAF_COUNTS` covers.
 
 No snapshot file is committed: `Serialization` output is not stable across Julia
 versions, so the reference is regenerated from `BASE_REF` on every run.

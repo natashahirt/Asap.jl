@@ -2,12 +2,11 @@
 Shell Creation Tests
 ====================
 
-Tests for ShellSection, Shell(), mesh(), and get_nodes().
+Tests for ShellSection, Shell(), and get_nodes().
 =#
 
 using Test
 using Asap
-using Asap: DT  # Access DelaunayTriangulation through Asap
 using Unitful
 using LinearAlgebra
 
@@ -37,21 +36,6 @@ using LinearAlgebra
             @test sec_150.thickness ≈ 0.15
             @test sec_200.thickness ≈ 0.20
         end
-    end
-    
-    @testset "mesh() - triangulation only" begin
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n3 = Node([2.0u"m", 2.0u"m", 0.0u"m"], :fixed)
-        n4 = Node([0.0u"m", 2.0u"m", 0.0u"m"], :fixed)
-        
-        # Default n=4
-        tri = mesh((n1, n2, n3, n4))
-        @test tri isa DT.Triangulation
-        
-        # Custom n
-        tri2 = mesh((n1, n2, n3, n4), 6)
-        @test tri2 isa DT.Triangulation
     end
     
     @testset "Shell from corners" begin
@@ -112,22 +96,6 @@ using LinearAlgebra
         end
     end
     
-    @testset "Shell from external triangulation" begin
-        points = [(0.0, 0.0), (1.0, 0.0), (0.5, 1.0)]
-        tri = DT.triangulate(points)
-        
-        sec = ShellSection(0.15u"m", 30u"GPa", 0.2)
-        shells = Shell(tri, sec; z=3.0)
-        
-        @test length(shells) >= 1
-        
-        # Check z-coordinate of nodes
-        nodes = get_nodes(shells)
-        for node in nodes
-            @test node.position[3] ≈ 3.0
-        end
-    end
-    
     @testset "get_nodes" begin
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :fixed)
@@ -172,22 +140,6 @@ using LinearAlgebra
         @test abs(n4.displacement[3]) > 0
     end
     
-    @testset "Two-step workflow: mesh then Shell" begin
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n3 = Node([1.0u"m", 1.0u"m", 0.0u"m"], :fixed)
-        n4 = Node([0.0u"m", 1.0u"m", 0.0u"m"], :fixed)
-        
-        # Step 1: Create triangulation
-        tri = mesh((n1, n2, n3, n4), 3)
-        
-        # Step 2: Create shells from triangulation
-        sec = ShellSection(0.15u"m", 30u"GPa", 0.2)
-        shells = Shell(tri, sec; z=0.0)
-        
-        @test length(shells) >= 2
-    end
-
     @testset "A hole is left out of the mesh" begin
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
         n2 = Node([10.0u"m", 0.0u"m", 0.0u"m"], :free)
@@ -210,5 +162,45 @@ using LinearAlgebra
         shared = Shell((n1, n2, n3, n4), sec; target_edge_length = 1.0,
                        holes = [hole], interior_nodes = [edge], edge_support_type = :free)
         @test any(s -> edge in s.nodes, shared)
+    end
+
+    @testset "Corners must be level (S-2)" begin
+        # Generated nodes take the corners' z; a sloped outline used to come out
+        # as a kinked surface at the mean z. Every path refuses it now.
+        sec = ShellSection(0.2, 30e9, 0.2)
+        sloped() = [Node([0.0, 0, 0], :pinned), Node([8.0, 0, 0], :pinned),
+                    Node([8.0, 6, 3], :pinned), Node([0.0, 6, 3], :pinned)]
+        @test_throws ArgumentError Shell(sloped(), sec; target_edge_length = 0.5)          # structured
+        @test_throws ArgumentError Shell(sloped(), 4, sec)                                   # grid (B)
+        @test_throws ArgumentError Shell(sloped(), sec; target_edge_length = 0.5,
+                                         refinement_edge_length = 0.25,
+                                         refinement_targets = [Node([4.0, 3, 0], :free)])   # Ruppert (A)
+        @test_throws ArgumentError VaultShell(sloped(), sec, (1.0, 0.0), 0.5)
+        # an interior Node off the corners' plane would kink the surface the same way
+        flat() = [Node([0.0, 0, 0], :pinned), Node([8.0, 0, 0], :pinned),
+                  Node([8.0, 6, 0], :pinned), Node([0.0, 6, 0], :pinned)]
+        @test_throws ArgumentError Shell(flat(), 4, sec; interior_nodes = [Node([4.0, 3, 0.5], :free)])
+        @test_throws ArgumentError Shell(flat(), sec; target_edge_length = 0.5,
+                                         interior_nodes = [Node([4.0, 3, 0.5], :free)])
+        # within 1 mm is level; generated nodes sit at the mean
+        near = [Node([0.0, 0, 3.0], :pinned), Node([8.0, 0, 3.0005], :pinned),
+                Node([8.0, 6, 3.0], :pinned), Node([0.0, 6, 3.0005], :pinned)]
+        for shells in (Shell(near, sec; target_edge_length = 1.0),   # structured
+                       Shell(near, 4, sec))                           # grid (B)
+            @test all(nd -> nd.position[3] ≈ 3.00025 || any(nd === c for c in near), get_nodes(shells))
+        end
+    end
+
+    @testset "Outline must be a simple polygon (L-5)" begin
+        # A vertex touching an edge and a collinear fold-back used to mesh; the
+        # outline check now refuses them, as it does a crossing.
+        sec = ShellSection(0.2, 30e9, 0.2)
+        P(x, y) = Node([x, y, 0.0], :pinned)
+        touching = [P(0, 0), P(4, 0), P(4, 4), P(2, 0), P(0, 4)]
+        overlap = [P(0, 0), P(4, 0), P(2, 0), P(2, 3), P(0, 3)]
+        bowtie = [P(0, 0), P(4, 4), P(4, 0), P(0, 4)]
+        for c in (touching, overlap, bowtie)
+            @test_throws ArgumentError Shell(c, sec; target_edge_length = 0.5)
+        end
     end
 end

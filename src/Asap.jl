@@ -122,7 +122,6 @@ export Shell
 export collapse_degenerate_shells!
 export VaultShell
 export get_vault_mesh_data
-export mesh
 export get_nodes
 export stress
 export bending_moments, bending_moments!
