@@ -53,13 +53,37 @@ function clip_halfplane(poly::Vector{NTuple{2,Float64}},
 end
 
 """
-Split a merged-face polygon P for a collinear chain p0..pk into per-subedge polygons.
-Returns a vector of polygons, one for each sub-edge in the chain.
+    _collinear_chains(loop, keep) -> Vector{(edges, chain)}
+
+Chain `k` of `loop` runs from kept vertex `keep[k]` to `keep[k + 1]`, wrapping
+past vertex 1: its loop edges in order, and its vertices from end to end.
+"""
+function _collinear_chains(loop::Vector{NTuple{2,Float64}}, keep::Vector{Int})
+    m, n = length(loop), length(keep)
+    return map(1:n) do k
+        b = keep[mod1(k + 1, n)]
+        idxs = Int[keep[k]]
+        while mod1(idxs[end] + 1, m) != b
+            push!(idxs, mod1(idxs[end] + 1, m))
+        end
+        (idxs, [loop[i] for i in vcat(idxs, b)])
+    end
+end
+
+"""
+Split the face `P` of a collinear chain `p0..pk` into one polygon per sub-edge.
+
+The wavefront treats the chain as one edge, so each interior chain vertex
+(a 180° vertex) moves along the chain's inward normal. Sub-edge `i`'s face is
+the part of `P` between the perpendiculars through its interior end
+vertices. A straight skeleton face is monotone along its edge, so each cut
+is one segment. The chain's own ends are not cut: past a re-entrant end the
+face runs beyond the chain, and that part stays with the end sub-edge.
 """
 function split_collinear_face(P::Vector{NTuple{2,Float64}},
                               chain_pts::Vector{NTuple{2,Float64}})
     k = length(chain_pts) - 1
-    k >= 1 || return [P]
+    k >= 2 || return [P]
 
     # tangent along the chain
     tvec = (chain_pts[end][1]-chain_pts[1][1], chain_pts[end][2]-chain_pts[1][2])
@@ -71,9 +95,9 @@ function split_collinear_face(P::Vector{NTuple{2,Float64}},
     for i in 1:k
         Pi = P
         # keep points with dot(x - p_i, t) >= 0
-        Pi = clip_halfplane(Pi, chain_pts[i], t)
+        i > 1 && (Pi = clip_halfplane(Pi, chain_pts[i], t))
         # keep points with dot(x - p_{i+1}, t) <= 0  <=> dot(x - p_{i+1}, -t) >= 0
-        Pi = clip_halfplane(Pi, chain_pts[i+1], (-t[1], -t[2]))
+        i < k && (Pi = clip_halfplane(Pi, chain_pts[i+1], (-t[1], -t[2])))
         polys[i] = Pi
     end
     return polys

@@ -6,7 +6,6 @@
 """Clockwise hole front. Edge `j` of `loop`, as given, keeps face id `id0 + j`."""
 function _cw_hole_front(loop::Vector{NTuple{2,Float64}}, id0::Int)
     nh = length(loop)
-    ends = NTuple{2, NTuple{2,Float64}}[(loop[j], loop[mod1(j + 1, nh)]) for j in 1:nh]
     if _polygon_area(loop) > 0
         pts = reverse(loop)
         # reverse(loop) walks each given edge backwards. Edge i of `pts`
@@ -16,7 +15,7 @@ function _cw_hole_front(loop::Vector{NTuple{2,Float64}}, id0::Int)
         pts = copy(loop)
         em = collect((id0 + 1):(id0 + nh))
     end
-    return pts, em, ends
+    return pts, em
 end
 
 """Boundary halfedges of one clockwise hole. The face sits on the left."""
@@ -474,15 +473,22 @@ function _vertex_on_edge(fronts)
     return nothing
 end
 
-"""Tributary polygons of the ring edges, in the order the loops were given."""
-function _ring_tributaries(dcel::DCEL, pts_orig, faces::Vector{Int},
+"""
+Tributary polygons of the ring edges. `rings` holds each ring wavefront face
+as `(face id, ring edge numbers, chain)`; a chain's face is cut per edge
+([`split_collinear_face`](@ref)).
+"""
+function _ring_tributaries(dcel::DCEL, pts_orig, rings,
                            ends::Vector{NTuple{2, NTuple{2,Float64}}})
     out = TributaryPolygon[]
     m = length(pts_orig)
-    for k in eachindex(faces)
-        poly = extract_face_polygon_by_edges(dcel, faces[k])
-        area = length(poly) < 3 ? 0.0 : abs(_polygon_area(poly))
-        push!(out, _make_tributary_with_depths(m + k, poly, pts_orig, area, 0.0; ends = ends[k]))
+    for (face, ks, chain_pts) in rings
+        poly = extract_face_polygon_by_edges(dcel, face)
+        pieces = length(poly) < 3 ? [poly for _ in ks] : split_collinear_face(poly, chain_pts)
+        for (k, p) in zip(ks, pieces)
+            area = length(p) < 3 ? 0.0 : abs(_polygon_area(p))
+            push!(out, _make_tributary_with_depths(m + k, p, pts_orig, area, 0.0; ends = ends[k]))
+        end
     end
     return out
 end
