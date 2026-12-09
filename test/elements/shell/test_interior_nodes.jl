@@ -22,7 +22,7 @@ using Unitful
         # Interior column top node - this is the key: we want THIS node in the mesh
         interior_col_top = Asap.Node([2.0u"m", 2.0u"m", 0.0u"m"], :free)
         
-        sec = Asap.ShellSection(0.15u"m", 30u"GPa", 0.2)
+        sec = Asap.ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
         
         # Create shells with interior node embedded
         shells = Asap.Shell((n1, n2, n3, n4), sec;
@@ -58,7 +58,7 @@ using Unitful
         col_top_1 = Asap.Node([2.0u"m", 3.0u"m", 0.0u"m"], :free)
         col_top_2 = Asap.Node([4.0u"m", 3.0u"m", 0.0u"m"], :free)
         
-        sec = Asap.ShellSection(0.15u"m", 30u"GPa", 0.2)
+        sec = Asap.ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
         
         shells = Asap.Shell((n1, n2, n3, n4), sec;
             interior_nodes = [col_top_1, col_top_2],
@@ -137,7 +137,7 @@ using Unitful
         # Interior node at same position as corner - should be ignored/deduplicated
         duplicate_corner = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
         
-        sec = Asap.ShellSection(0.15u"m", 30u"GPa", 0.2)
+        sec = Asap.ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
         
         shells = Asap.Shell((n1, n2, n3, n4), sec;
             interior_nodes = [duplicate_corner],

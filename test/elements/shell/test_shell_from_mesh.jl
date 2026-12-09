@@ -103,7 +103,7 @@ end
         points = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.5, 1.0, 0.0), (1.5, 1.0, 0.0)]
         triangles = [(1, 2, 3), (2, 4, 3)]
         
-        section = ShellSection(0.1u"m", 30e9u"Pa", 0.2)
+        section = ShellSection(0.1u"m", 30e9u"Pa", 0.2; ρ = 0.0u"kg/m^3")
         
         # Default: :xy_plane pins all nodes at z≈0
         shells = Shell(points, triangles, section)
@@ -120,7 +120,7 @@ end
         points = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.5, 1.0, 0.0)]
         triangles = [(1, 2, 3)]
         
-        section = ShellSection(0.1u"m", 30e9u"Pa", 0.2)
+        section = ShellSection(0.1u"m", 30e9u"Pa", 0.2; ρ = 0.0u"kg/m^3")
         
         # Only pin node 1
         shells = Shell(points, triangles, section, [1])
@@ -135,7 +135,7 @@ end
         points = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.5, 1.0, 0.0)]
         triangles = [(1, 2, 3)]
         
-        section = ShellSection(0.1u"m", 30e9u"Pa", 0.2)
+        section = ShellSection(0.1u"m", 30e9u"Pa", 0.2; ρ = 0.0u"kg/m^3")
         
         shells = Shell(points, triangles, section, :none)
         nodes = get_nodes(shells)
@@ -149,7 +149,7 @@ end
         points = [0.0 0.0 0.0; 1.0 0.0 0.0; 0.5 1.0 0.0; 1.5 1.0 0.0]
         triangles = [(1, 2, 3), (2, 4, 3)]
         
-        section = ShellSection(0.1u"m", 30e9u"Pa", 0.2)
+        section = ShellSection(0.1u"m", 30e9u"Pa", 0.2; ρ = 0.0u"kg/m^3")
         
         shells = Shell(points, triangles, section, [1, 2])
         @test length(shells) == 2
@@ -164,7 +164,7 @@ end
         points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, 1.0, 0.0]]
         triangles = [[1, 2, 3]]
         
-        section = ShellSection(0.1u"m", 30e9u"Pa", 0.2)
+        section = ShellSection(0.1u"m", 30e9u"Pa", 0.2; ρ = 0.0u"kg/m^3")
         
         shells = Shell(points, triangles, section)
         @test length(shells) == 1
@@ -175,7 +175,7 @@ end
         points = [(0.0u"m", 0.0u"m", 0.0u"m"), (1.0u"m", 0.0u"m", 0.0u"m"), (0.5u"m", 1.0u"m", 0.0u"m")]
         triangles = [(1, 2, 3)]
         
-        section = ShellSection(0.1u"m", 30e9u"Pa", 0.2)
+        section = ShellSection(0.1u"m", 30e9u"Pa", 0.2; ρ = 0.0u"kg/m^3")
         
         shells = Shell(points, triangles, section)
         @test length(shells) == 1
@@ -191,7 +191,7 @@ end
         points = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.5, 0.0, 1.0)]
         triangles = [(1, 2, 3)]
         
-        section = ShellSection(0.1u"m", 30e9u"Pa", 0.2)
+        section = ShellSection(0.1u"m", 30e9u"Pa", 0.2; ρ = 0.0u"kg/m^3")
         
         # :xy_plane should only pin z≈0
         shells = Shell(points, triangles, section, :xy_plane)
@@ -224,7 +224,7 @@ end
         conn = [Meshes.connect((1, 2, 3)), Meshes.connect((2, 4, 3))]
         mesh = Meshes.SimpleMesh(pts, conn)
         
-        section = ShellSection(0.1u"m", 30e9u"Pa", 0.2)
+        section = ShellSection(0.1u"m", 30e9u"Pa", 0.2; ρ = 0.0u"kg/m^3")
         
         # Default: :xy_plane pins all nodes at z≈0
         shells = Shell(mesh, section)
@@ -245,7 +245,7 @@ end
         conn = [Meshes.connect((1, 2, 3))]
         mesh = Meshes.SimpleMesh(pts, conn)
         
-        section = ShellSection(0.1u"m", 30e9u"Pa", 0.2)
+        section = ShellSection(0.1u"m", 30e9u"Pa", 0.2; ρ = 0.0u"kg/m^3")
         
         # Only pin node 1
         shells = Shell(mesh, section, [1])
@@ -264,7 +264,7 @@ end
         conn = [Meshes.connect((1, 2, 3))]
         mesh = Meshes.SimpleMesh(pts, conn)
         
-        section = ShellSection(0.1u"m", 30e9u"Pa", 0.2)
+        section = ShellSection(0.1u"m", 30e9u"Pa", 0.2; ρ = 0.0u"kg/m^3")
         
         shells = Shell(mesh, section, :none)
         nodes = get_nodes(shells)
@@ -282,7 +282,7 @@ end
         conn = [Meshes.connect((1, 2, 3))]
         mesh = Meshes.SimpleMesh(pts, conn)
         
-        section = ShellSection(0.1u"m", 30e9u"Pa", 0.2)
+        section = ShellSection(0.1u"m", 30e9u"Pa", 0.2; ρ = 0.0u"kg/m^3")
         
         # :xy_plane should only pin z≈0
         shells = Shell(mesh, section, :xy_plane)
@@ -312,7 +312,7 @@ end
     thickness = 0.25  # ft
     E = 4.32e8        # psf
     ν = 0.001
-    section = ShellSection(thickness*u"m", E*u"Pa", ν)
+    section = ShellSection(thickness*u"m", E*u"Pa", ν; ρ = 0.0u"kg/m^3")
     
     # Create shells with diaphragm supports (y≈0)
     shells = Shell(mesh, section, data.diaphragm_nodes)
@@ -418,7 +418,7 @@ end
     end
     
     # Create shells directly
-    section = ShellSection(0.25u"m", 4.32e8u"Pa", 0.001)
+    section = ShellSection(0.25u"m", 4.32e8u"Pa", 0.001; ρ = 0.0u"kg/m^3")
     shells = ShellTri3[]
     
     for (i, j, k) in data.triangles
@@ -469,7 +469,7 @@ end
     data = barrel_vault_mesh_data(n=4)
     
     # Use raw points and triangles directly from mesh data
-    section = ShellSection(0.25u"m", 4.32e8u"Pa", 0.001)
+    section = ShellSection(0.25u"m", 4.32e8u"Pa", 0.001; ρ = 0.0u"kg/m^3")
     
     # Create shells with :none support initially, then apply BCs
     shells = Shell(data.points, data.triangles, section, :none)
@@ -539,7 +539,7 @@ end
     conn = [Meshes.connect(t) for t in data.triangles]
     simplemesh = Meshes.SimpleMesh(pts, conn)
     
-    section = ShellSection(0.25u"m", 4.32e8u"Pa", 0.001)
+    section = ShellSection(0.25u"m", 4.32e8u"Pa", 0.001; ρ = 0.0u"kg/m^3")
     # Start with :none supports, apply BCs identically to manual
     shells_mesh = Shell(simplemesh, section, :none)
     nodes_mesh = get_nodes(shells_mesh)

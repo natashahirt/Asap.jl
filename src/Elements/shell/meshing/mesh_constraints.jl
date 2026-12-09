@@ -18,7 +18,7 @@ fall inside the polygon receive `section` instead of the main shell section.
 its area centroid. With Meshes loaded, `AsapMeshesExt` also accepts a `Meshes.Ngon`,
 converted to these vertices in m.
 ```julia
-stiff = ShellSection(0.5, 200e9, 0.3)
+stiff = ShellSection(0.5, 200e9, 0.3; ρ=7850.0)
 patch = ShellPatch([(2.75, 2.75), (3.25, 2.75), (3.25, 3.25), (2.75, 3.25)], stiff)
 
 using Meshes   # loads AsapMeshesExt

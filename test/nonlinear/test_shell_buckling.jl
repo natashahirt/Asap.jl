@@ -63,8 +63,8 @@ function create_plate_mesh(a::Float64, b::Float64, nx::Int, ny::Int,
             n3 = (j+1) * (nx+1) + i + 1
             n4 = (j+1) * (nx+1) + i + 2
             
-            tri1 = Asap.ShellTri3((nodes[n1], nodes[n2], nodes[n4]), t*u"m", E*u"Pa", ν)
-            tri2 = Asap.ShellTri3((nodes[n1], nodes[n4], nodes[n3]), t*u"m", E*u"Pa", ν)
+            tri1 = Asap.ShellTri3((nodes[n1], nodes[n2], nodes[n4]), t*u"m", E*u"Pa", ν; ρ = 0.0)
+            tri2 = Asap.ShellTri3((nodes[n1], nodes[n4], nodes[n3]), t*u"m", E*u"Pa", ν; ρ = 0.0)
             push!(elements, tri1, tri2)
         end
     end
@@ -181,7 +181,7 @@ Test Suites
             node.globalID = collect((idx-1)*6+1 : idx*6)
         end
         
-        elem = Asap.ShellTri3((n1, n2, n3), t*u"m", E*u"Pa", ν)
+        elem = Asap.ShellTri3((n1, n2, n3), t*u"m", E*u"Pa", ν; ρ = 0.0)
         Asap.process!(elem)
         
         # Test with biaxial compression
@@ -232,7 +232,7 @@ Test Suites
             node.globalID = collect((idx-1)*6+1 : idx*6)
         end
         
-        elem = Asap.ShellTri3((n1, n2, n3), t*u"m", E*u"Pa", ν)
+        elem = Asap.ShellTri3((n1, n2, n3), t*u"m", E*u"Pa", ν; ρ = 0.0)
         Asap.process!(elem)
         
         σ1 = [-1000.0, -500.0, 100.0]
@@ -258,7 +258,7 @@ Test Suites
             node.globalID = collect((idx-1)*6+1 : idx*6)
         end
         
-        elem = Asap.ShellTri3((n1, n2, n3), t*u"m", E*u"Pa", ν)
+        elem = Asap.ShellTri3((n1, n2, n3), t*u"m", E*u"Pa", ν; ρ = 0.0)
         Asap.process!(elem)
         
         σ_comp = [-1000.0, -1000.0, 0.0]  # Compression

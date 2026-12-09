@@ -138,7 +138,7 @@ function _sx_unionjack(xs, ys; t, E, ν, zf = (x, y) -> 0.0, dofs = (x, y) -> fi
     for i in 1:nx, j in 1:ny
         a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
         for (p, q) in ((a, b), (b, c), (c, d), (d, a))
-            push!(shells, ShellTri3((p, q, cen[i, j]), t * u"m", E * u"Pa", ν))
+            push!(shells, ShellTri3((p, q, cen[i, j]), t * u"m", E * u"Pa", ν; ρ = 0.0))
         end
     end
     return vcat(vec(grid), vec(cen)), shells, grid, cen

@@ -44,7 +44,7 @@ using LinearAlgebra
             n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :fixed)
             n3 = Node([1.0u"m", 2.0u"m", 0.0u"m"], :fixed)
             
-            sec = ShellSection(0.15u"m", 30u"GPa", 0.2)
+            sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
             shells = Shell((n1, n2, n3), sec)  # Default n=4
             
             @test length(shells) >= 1
@@ -70,7 +70,7 @@ using LinearAlgebra
             n3 = Node([1.0u"m", 1.0u"m", 0.0u"m"], :fixed)
             n4 = Node([0.0u"m", 1.0u"m", 0.0u"m"], :fixed)
             
-            sec = ShellSection(0.15u"m", 30u"GPa", 0.2)
+            sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
             
             shells_coarse = Shell((n1, n2, n3, n4), 2, sec)
             
@@ -89,7 +89,7 @@ using LinearAlgebra
             n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)
             n3 = Node([1.0u"m", 1.0u"m", 0.0u"m"], :fixed)
             
-            sec = ShellSection(0.1u"m", 30u"GPa", 0.2)
+            sec = ShellSection(0.1u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
             shells = Shell((n1, n2, n3), sec; id=:floor_slab)
             
             @test all(s.id == :floor_slab for s in shells)
@@ -102,7 +102,7 @@ using LinearAlgebra
         n3 = Node([2.0u"m", 2.0u"m", 0.0u"m"], :fixed)
         n4 = Node([0.0u"m", 2.0u"m", 0.0u"m"], :fixed)
         
-        sec = ShellSection(0.15u"m", 30u"GPa", 0.2)
+        sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
         shells = Shell((n1, n2, n3, n4), 3, sec)
         
         nodes = get_nodes(shells)
@@ -145,7 +145,7 @@ using LinearAlgebra
         n2 = Node([10.0u"m", 0.0u"m", 0.0u"m"], :free)
         n3 = Node([10.0u"m", 6.0u"m", 0.0u"m"], :free)
         n4 = Node([0.0u"m", 6.0u"m", 0.0u"m"], :free)
-        sec = ShellSection(0.2u"m", 30u"GPa", 0.2)
+        sec = ShellSection(0.2u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
         hole = [(4.0, 2.0), (6.0, 2.0), (6.0, 4.0), (4.0, 4.0)]
         shells = Shell((n1, n2, n3, n4), sec; target_edge_length = 1.0,
                        holes = [hole], edge_support_type = :free)
@@ -167,7 +167,7 @@ using LinearAlgebra
     @testset "Corners must be level (S-2)" begin
         # Generated nodes take the corners' z; a sloped outline used to come out
         # as a kinked surface at the mean z. Every path refuses it now.
-        sec = ShellSection(0.2, 30e9, 0.2)
+        sec = ShellSection(0.2, 30e9, 0.2; ρ = 0.0)
         sloped() = [Node([0.0, 0, 0], :pinned), Node([8.0, 0, 0], :pinned),
                     Node([8.0, 6, 3], :pinned), Node([0.0, 6, 3], :pinned)]
         @test_throws ArgumentError Shell(sloped(), sec; target_edge_length = 0.5)          # structured
@@ -194,7 +194,7 @@ using LinearAlgebra
     @testset "Outline must be a simple polygon (L-5)" begin
         # A vertex touching an edge and a collinear fold-back used to mesh; the
         # outline check now refuses them, as it does a crossing.
-        sec = ShellSection(0.2, 30e9, 0.2)
+        sec = ShellSection(0.2, 30e9, 0.2; ρ = 0.0)
         P(x, y) = Node([x, y, 0.0], :pinned)
         touching = [P(0, 0), P(4, 0), P(4, 4), P(2, 0), P(0, 4)]
         overlap = [P(0, 0), P(4, 0), P(2, 0), P(2, 3), P(0, 3)]

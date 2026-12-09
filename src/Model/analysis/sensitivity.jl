@@ -40,9 +40,9 @@ Scope (Asap/docs/derivatives_plan.md §2.4 pieces 2–4, and §3):
   `ArgumentError` naming the load: an `AreaLoad` distributed to beams under a seed that
   moves one of its shell or beam nodes (its tributary split is not differentiable
   here), a `SelfWeight` load under a thickness seed when the load is distributed to
-  beams, is stale (pressure ≠ ρ·t·g of its shells now), or is seeded non-uniformly, and
-  a magnitude seed on a tributary load whose pressure is zero. A load listed more than
-  once in `model.loads` counts once per listing, as in the assembly.
+  beams or under a magnitude seed, and a magnitude seed on a tributary load whose
+  pressure is zero. A load listed more than once in `model.loads` counts once per
+  listing, as in the assembly.
 
 Reference: the implicit-function derivative of a linear system (e.g. Haftka &
 Gürdal, "Elements of Structural Optimization", 3rd ed., §7.2, direct and adjoint
@@ -86,8 +86,8 @@ call site, naming the unit, e.g. `ustrip(u"Pa", 1u"GPa")`).
   its elements. `G` is a separate property: seeding `E` does not move `G`. `A` also
   moves the element's `GravityLoad`s (w = ρ A g).
 - `shells`: `shell => (; thickness = …, E = …)` for `ShellTri3` elements: a length and
-  a pressure. A thickness seed also moves a `SelfWeight` load on the shell (uniform
-  thickness only, see `_dF_load`).
+  a pressure. A thickness seed also moves a `SelfWeight` load on the shell (its
+  pressure ρ·t·g on that shell, see `_dF_load`).
 - `loads`: `load => d(magnitude)/dp`, in the dimension of the load's magnitude:
   `NodeForce`, `PointLoad`: a 3-vector of forces; `NodeMoment`: 3 moments; `LineLoad`:
   3 forces per length; `GravityLoad`: an acceleration (its `factor`); `TributaryLoad`,
@@ -631,12 +631,10 @@ Calls `f(globalIDs, dF/dp, el)` for an `AreaLoad` (`el` as for `_foreach_rhs`).
 - Distributed to shell nodes (`:nodes`): each node of each shell gets
   `p·area/nnodes` along the load direction (`_shell_pressure_per_node`, as the
   assembly), with the area from `_shell_frame` at dual node coordinates and p carrying
-  the magnitude seed. A `SelfWeight` load stores g, and its one pressure is
-  p = ρ·t·g. Under a thickness seed, dp = ρ·g·dt. This is the self-weight derivative
-  only while the stored pressure equals ρ·t·g of every shell at its current t and ρ.
-  It also needs the seed to give every shell the same d(ρ t), because the load has one
-  pressure. Anything else throws, naming the load. A stale load, such as t changed
-  after `SelfWeight` was built, falls under this check.
+  the magnitude seed. A `SelfWeight` load stores g, and its pressure on shell i is
+  p_i = ρ_i·t_i·g at the shell's current t and ρ (`_shell_pressure`), so under a
+  thickness seed dp_i = ρ_i·g·dt_i, shell by shell. It has no pressure input: a
+  magnitude seed on it throws.
 - Distributed to beams: dF/dp from the magnitude seed through the cached tributary
   loads (`_q_local_trib`). A seed that moves a node of its shells or beams throws: the
   tributary widths come from the straight-skeleton / one-way partition
@@ -645,9 +643,12 @@ Calls `f(globalIDs, dF/dp, el)` for an `AreaLoad` (`el` as for `_foreach_rhs`).
   pressure only.
 """
 function _dF_load(f, load::AreaLoad, idx::_SeedIndex, dm)
-    p0 = load.pressure
-    selfweight = !isnan(load._selfweight_g)
-    dts = selfweight ? [get(idx.shells, sh, (0.0, 0.0))[1] for sh in load.shells] : Float64[]
+    g = load._selfweight_g
+    selfweight = !isnan(g)
+    selfweight && dm[1] != 0 && throw(ArgumentError(
+        "sensitivity: a magnitude seed on a SelfWeight load (id :$(load.id)). Its pressure " *
+        "on each shell is ρ·t·g of that shell, not an input; seed the shell thicknesses."))
+    dt(sh) = get(idx.shells, sh, (0.0, 0.0))[1]         # d(thickness)/dp, 0 if unseeded
     if !(load.distribute_to isa Symbol)
         moved = any(_seed_of(idx, n) != _ZERO3 for sh in load.shells for n in sh.nodes) ||
                 any(_seed_of(idx, n) != _ZERO3 for el in [load.distribute_to; load.interior_beams]
@@ -656,7 +657,7 @@ function _dF_load(f, load::AreaLoad, idx::_SeedIndex, dm)
             "sensitivity: the parameter moves a node of an AreaLoad (id :$(load.id)) " *
             "distributed to beams. Its tributary widths come from the straight-skeleton / " *
             "one-way partition (src/Tributary), whose derivative is not implemented."))
-        any(!=(0), dts) && throw(ArgumentError(
+        (selfweight && any(sh -> dt(sh) != 0, load.shells)) && throw(ArgumentError(
             "sensitivity: a thickness seed on a SelfWeight load (id :$(load.id)) distributed " *
             "to beams. Its tributary loads carry the pressure only, so the thickness " *
             "dependence is not implemented; distribute it to :nodes."))
@@ -668,26 +669,12 @@ function _dF_load(f, load::AreaLoad, idx::_SeedIndex, dm)
         end
         return nothing
     end
-    dp = dm[1]
-    if any(!=(0), dts)
-        g = load._selfweight_g
-        ρt = [sh.ρ * sh.thickness for sh in load.shells]
-        all(x -> abs(p0 - x * g) <= _SENS_PRIMAL_RTOL * abs(p0), ρt) || throw(ArgumentError(
-            "sensitivity: a thickness seed on a SelfWeight load (id :$(load.id)) whose " *
-            "pressure $(p0) Pa is not ρ·t·g of every one of its shells at their current " *
-            "thickness and density (ρ·t·g ranges over $(extrema(ρt) .* g) Pa): the load is " *
-            "stale or its shells are not uniform. Rebuild it with SelfWeight after changing " *
-            "the shells."))
-        dρt = [sh.ρ * dt for (sh, dt) in zip(load.shells, dts)]
-        all(==(dρt[1]), dρt) || throw(ArgumentError(
-            "sensitivity: a thickness seed on a SelfWeight load (id :$(load.id)) that does " *
-            "not move ρ·t of every one of its shells by the same amount: the load has one " *
-            "pressure, so its derivative is defined only for a uniform change."))
-        dp += dρt[1] * g                            # p = ρ t g: dp = ρ g dt
-    end
-    P = _tangent_number(p0, dp)
     for sh in load.shells
+        p0 = _shell_pressure(load, sh)
+        # SelfWeight: p = ρ t g, so dp = ρ g dt (only a ShellTri3 takes a thickness seed)
+        dp = !selfweight ? dm[1] : sh isa ShellTri3 ? sh.ρ * dt(sh) * g : 0.0
         (dp == 0 && all(n -> _seed_of(idx, n) == _ZERO3, sh.nodes)) && continue
+        P = _tangent_number(p0, dp)
         fd = _shell_pressure_node_force(_shell_dual_coords(sh, idx), P, load.direction)
         fp = _shell_pressure_per_node(p0, sh.area, length(sh.nodes)) .* collect(load.direction)
         _check_primal_load(fd, fp, "an AreaLoad (id :$(load.id)) on shell element (id :$(sh.id))")

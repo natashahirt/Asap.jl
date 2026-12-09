@@ -136,6 +136,27 @@ function _ls_strip_seeds(h)
 end
 
 # -----------------------------------------------------------------------------
+# (b2) Mixed shells under SelfWeight (A-51(c)): per-shell pressure ρ·t_i·g
+# -----------------------------------------------------------------------------
+# p = (thickness of the left two triangles, of the right two), m. A 4 m × 3 m plate in
+# two 2 m × 3 m halves, fixed at x = 0 and x = 4, ρ = 2400 kg/m³, SelfWeight to nodes.
+const _LS_MIXED_P0 = (0.2, 0.3)
+
+function _ls_mixed(p)
+    tl, tr = p
+    g = [Node([x, y, 0.0], (x == 0.0 || x == 4.0) ? :fixed : :free) for x in (0.0, 2.0, 4.0), y in (0.0, 3.0)]
+    left = [ShellTri3((g[1, 1], g[2, 1], g[2, 2]), tl, 30e9, 0.2; ρ = 2400.0),
+            ShellTri3((g[1, 1], g[2, 2], g[1, 2]), tl, 30e9, 0.2; ρ = 2400.0)]
+    right = [ShellTri3((g[2, 1], g[3, 1], g[3, 2]), tr, 30e9, 0.2; ρ = 2400.0),
+             ShellTri3((g[2, 1], g[3, 2], g[2, 2]), tr, 30e9, 0.2; ρ = 2400.0)]
+    shells = [left; right]
+    model = ShellModel(vec(g), shells, Asap.AbstractLoad[SelfWeight(shells)])
+    solve!(model)
+    assert_equilibrium(model)
+    return (; model, left, right, shells)
+end
+
+# -----------------------------------------------------------------------------
 # (c) AreaLoad distributed to beams (tributary), magnitude seed
 # -----------------------------------------------------------------------------
 function _ls_trib(pr)
@@ -146,7 +167,7 @@ function _ls_trib(pr)
     cols = [Element(b[i], c[i], sec) for i in 1:4]
     beams = [Element(c[i], c[mod1(i + 1, 4)], sec) for i in 1:4]
     mid = N(2.0, 1.5, 3.0)
-    shells = [ShellTri3((c[i], c[mod1(i + 1, 4)], mid), 0.2u"m", 30e9u"Pa", 0.2) for i in 1:4]
+    shells = [ShellTri3((c[i], c[mod1(i + 1, 4)], mid), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0) for i in 1:4]
     area = AreaLoad(shells, pr * u"Pa"; distribute_to = beams)
     model = Model([c; b; mid], [cols; beams], shells, Asap.AbstractLoad[area])
     solve!(model)
@@ -213,6 +234,16 @@ end
         h = _ls_strip(_LS_SHELL_P0)
         u_at(j, v) = _ls_strip(ntuple(i -> i == j ? v : _LS_SHELL_P0[i], 5)).model.u
         _ls_check(h.model, _ls_strip_seeds(h), u_at, _LS_SHELL_P0)
+    end
+
+    @testset "(b2) mixed shells under SelfWeight: per-shell thickness seeds" begin
+        # Each seed moves one half only, so ρ·t changes on some shells and not others;
+        # dp_i = ρ g dt_i shell by shell (and K moves with t), against a central FD.
+        h = _ls_mixed(_LS_MIXED_P0)
+        seeds = [ParameterSeed(shells = [s => (; thickness = 1.0) for s in h.left]),
+                 ParameterSeed(shells = [s => (; thickness = 1.0) for s in h.right])]
+        u_at(j, v) = _ls_mixed(ntuple(i -> i == j ? v : _LS_MIXED_P0[i], 2)).model.u
+        _ls_check(h.model, seeds, u_at, _LS_MIXED_P0)
     end
 
     @testset "(c) AreaLoad to beams: pressure seed" begin
@@ -346,31 +377,33 @@ end
             e
         end
         @test err isa ArgumentError && occursin("model.P", err.msg)
-        # (4) Stale SelfWeight: built at t = 0.2, thickness changed to 0.25, re-processed
-        # and solved (production keeps the t = 0.2 pressure). A thickness seed must throw.
+        # (4) SelfWeight after a thickness change (A-51(c)): built at t = 0.2, thickness
+        # changed to 0.25, re-processed and solved. The load reads ρ·t·g from the shells,
+        # so the model and its thickness tangent are those of a strip built at t = 0.25.
         s = _ls_strip(_LS_SHELL_P0)
         for sh in s.shells
             sh.thickness = 0.25
         end
         process!(s.model); solve!(s.model); assert_equilibrium(s.model)
+        s25 = _ls_strip((0.25, _LS_SHELL_P0[2:end]...))
+        @test s.model.u == s25.model.u
+        tseed(x) = [ParameterSeed(shells = [sh => (; thickness = 1.0) for sh in x.shells])]
+        @test displacement_tangent(s.model, factor_stiffness(s.model), s.model.u, tseed(s)) ==
+              displacement_tangent(s25.model, factor_stiffness(s25.model), s25.model.u, tseed(s25))
+        # A SelfWeight has no one pressure: reading or setting it throws.
+        sw = s.model.loads[2]
+        @test_throws ArgumentError sw.pressure
+        @test_throws ArgumentError (sw.pressure = 1.0)
+        # (5) A shell density changed after solve! (no change to K): the assembled
+        # SelfWeight forces are stale, and the load record (per-shell ρ·t) catches it.
+        s = _ls_strip(_LS_SHELL_P0)
+        s.shells[3].ρ = 2500.0
         err = try
-            displacement_tangent(s.model, factor_stiffness(s.model), s.model.u, [ParameterSeed(shells = [sh => (; thickness = 1.0) for sh in s.shells])]); nothing
+            displacement_tangent(s.model, factor_stiffness(s.model), s.model.u, [ParameterSeed(shells = [s.shells[1] => (; E = 1.0)])]); nothing
         catch e
             e
         end
-        @test err isa ArgumentError && occursin("SelfWeight", err.msg)
-        # A load-factored SelfWeight (pressure × factor, changed in place) is not ρ·t·g
-        # either: a thickness seed throws.
-        s2 = _ls_strip(_LS_SHELL_P0)
-        s2.model.loads[2].pressure = 1.2 * s2.model.loads[2].pressure
-        process!(s2.model); solve!(s2.model); assert_equilibrium(s2.model)
-        @test_throws ArgumentError displacement_tangent(s2.model, factor_stiffness(s2.model), s2.model.u,
-            [ParameterSeed(shells = [sh => (; thickness = 1.0) for sh in s2.shells])])
-        # Rebuilt with SelfWeight at the new thickness it is supported again.
-        loads = s.model.loads
-        loads[2] = SelfWeight(s.shells)
-        process!(s.model); solve!(s.model); assert_equilibrium(s.model)
-        @test displacement_tangent(s.model, factor_stiffness(s.model), s.model.u, [ParameterSeed(shells = [sh => (; thickness = 1.0) for sh in s.shells])]) isa Matrix{Float64}
+        @test err isa ArgumentError && occursin("model.P", err.msg)
     end
 
     @testset "stale models: exact load records and the solved generation" begin
@@ -502,14 +535,14 @@ end
         @test err isa ArgumentError && occursin("AreaLoad", err.msg)
         @test_throws ArgumentError displacement_tangent(h.model, factor_stiffness(h.model), h.model.u,
             [ParameterSeed(nodes = [h.corners[2] => (0.0, 0.0, 1.0)])])      # a beam end
-        # SelfWeight under a non-uniform thickness seed.
+        # A magnitude seed on a SelfWeight: its pressure is ρ·t·g per shell, not an input.
         s = _ls_strip(_LS_SHELL_P0)
         err = try
-            displacement_tangent(s.model, factor_stiffness(s.model), s.model.u, [ParameterSeed(shells = [s.shells[1] => (; thickness = 1.0)])]); nothing
+            displacement_tangent(s.model, factor_stiffness(s.model), s.model.u, [ParameterSeed(loads = [s.model.loads[2] => 1.0])]); nothing
         catch e
             e
         end
-        @test err isa ArgumentError && occursin("SelfWeight", err.msg)
+        @test err isa ArgumentError && occursin("SelfWeight", err.msg) && occursin("magnitude", err.msg)
         # A thickness seed on a plain AreaLoad shell is fine (pressure is an input).
         m2 = ShellModel(s.model.nodes, s.shells, Asap.AbstractLoad[s.area])
         solve!(m2)

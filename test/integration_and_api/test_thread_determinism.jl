@@ -24,7 +24,7 @@ end
 shells = ShellTri3[]
 for i in 1:nx, j in 1:ny
     a, b, c, d = top[i, j], top[i + 1, j], top[i + 1, j + 1], top[i, j + 1]
-    push!(shells, ShellTri3((a, b, c), 0.18, 30e9, 0.2), ShellTri3((a, c, d), 0.18, 30e9, 0.2))
+    push!(shells, ShellTri3((a, b, c), 0.18, 30e9, 0.2; ρ = 0.0), ShellTri3((a, c, d), 0.18, 30e9, 0.2; ρ = 0.0))
 end
 loads = Asap.AbstractLoad[]
 for (k, el) in enumerate(els)

@@ -90,7 +90,7 @@ let
     # [2014] Fig. 4(a) triangle (PDF p. 3), Table 3 setting (PDF p. 5): t = 1e-4, κ = 1,
     # E = 1.7472e7, ν = 0.3; condensed, no drilling, θz rows dropped (15 DOFs).
     nodes = (Asap.Node([0.0, 0.0, 0.0], :free), Asap.Node([1.0, 0.0, 0.0], :free), Asap.Node([0.0, 1.0, 0.0], :free))
-    el = ShellTri3(nodes, 1e-4, P5_E, P5_ν; κ = 1.0, drilling_scale = 0.0); Asap.process!(el)
+    el = ShellTri3(nodes, 1e-4, P5_E, P5_ν; κ = 1.0, drilling_scale = 0.0, ρ = 0.0); Asap.process!(el)
     keep = [1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17]
     # The in-plane twisting mode (note §1; [2014] Fig. 4, PDF p. 3): (θx, θy) =
     # k(x − xc, y − yc), w = 0, which has zero constant curvature. The eigenvector with
@@ -201,7 +201,7 @@ for (name, P) in (("needle", a -> (0.0, 0.0, 1.0, 0.0, 1.0, a)), ("near-collinea
     for a in (1.0, 1e-1, 1e-2, 1e-3, 1e-4)
         p = P(a)
         nodes = (Asap.Node([p[1], p[2], 0.0], :free), Asap.Node([p[3], p[4], 0.0], :free), Asap.Node([p[5], p[6], 0.0], :free))
-        el = ShellTri3(nodes, 0.01, 3e10, 0.2); Asap.process!(el)
+        el = ShellTri3(nodes, 0.01, 3e10, 0.2; ρ = 0.0); Asap.process!(el)
         λ = eigvals(Symmetric(el.K)); λm = maximum(λ)
         row(name, f3(a), count(x -> abs(x) <= 1e-12λm, λ), f3(λ[7] / λm), f3(abs(λ[6]) / λm))
     end
@@ -238,11 +238,11 @@ let
     shells = ShellTri3[]
     for j in 0:3, i in 0:3
         n1, n2, n3, n4 = nodes[_p5_id(i, j, 4)], nodes[_p5_id(i + 1, j, 4)], nodes[_p5_id(i, j + 1, 4)], nodes[_p5_id(i + 1, j + 1, 4)]
-        push!(shells, ShellTri3((n1, n2, n4), 0.1, 3e10, 0.2), ShellTri3((n1, n4, n3), 0.1, 3e10, 0.2))
+        push!(shells, ShellTri3((n1, n2, n4), 0.1, 3e10, 0.2; ρ = 0.0), ShellTri3((n1, n4, n3), 0.1, 3e10, 0.2; ρ = 0.0))
     end
     a = Asap.Node([1.3, 1.1, 0.0], :free); b = Asap.Node([1.1, 1.3, 0.0], :free)
     push!(nodes, a, b)
-    push!(shells, ShellTri3((nodes[_p5_id(4, 4, 4)], a, b), 0.1, 3e10, 0.2))
+    push!(shells, ShellTri3((nodes[_p5_id(4, 4, 4)], a, b), 0.1, 3e10, 0.2; ρ = 0.0))
     model = ShellModel(nodes, shells, [NodeMoment(a, [100.0, 0.0, 0.0])])
     msg = try
         process!(model); "no error"
@@ -344,7 +344,7 @@ println("|Δw(1e-3)|/|Δw(1e-2)| = ", f3(abs(dw[1e-3]) / abs(dw[1e-2])))
 # ---------------------------------------------------------------- laminate
 println("\n### Unsymmetric laminate (clamped (a), CompositeShellTri3, u v θz free inside)\n")
 const PLY = (E1 = 181e9, E2 = 10.3e9, G12 = 7.17e9, ν12 = 0.28, G13 = 7.17e9, G23 = 3.0e9)
-ply(t, θ) = Ply("T300", PLY.E1, PLY.E2, PLY.G12, PLY.ν12, t, θ; G13 = PLY.G13, G23 = PLY.G23)
+ply(t, θ) = Ply("T300", PLY.E1, PLY.E2, PLY.G12, PLY.ν12, t, θ; G13 = PLY.G13, G23 = PLY.G23, ρ = 0.0)
 unsym = Laminate("0/45/-30", [ply(0.03, 0.0), ply(0.05, 45.0), ply(0.02, -30.0)])
 flip = Laminate("-30/45/0", [ply(0.02, -30.0), ply(0.05, 45.0), ply(0.03, 0.0)])
 sym = Laminate("0/90/90/0", [ply(0.025, 0.0), ply(0.025, 90.0), ply(0.025, 90.0), ply(0.025, 0.0)])

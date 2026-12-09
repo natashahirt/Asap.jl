@@ -91,8 +91,8 @@ function create_scordelis_lo_mesh(n::Int)
             n4 = node_grid[i+2, j+2]
             
             # Two triangles per cell (matching FinEtools)
-            tri1 = Asap.ShellTri3((n1, n2, n4), thickness*u"m", E*u"Pa", ν)
-            tri2 = Asap.ShellTri3((n1, n4, n3), thickness*u"m", E*u"Pa", ν)
+            tri1 = Asap.ShellTri3((n1, n2, n4), thickness*u"m", E*u"Pa", ν; ρ = 0.0)
+            tri2 = Asap.ShellTri3((n1, n4, n3), thickness*u"m", E*u"Pa", ν; ρ = 0.0)
             push!(elements, tri1, tri2)
         end
     end

@@ -58,8 +58,8 @@ function _tg_strip(; t = 0.2, E = 30e9, Lx = 3.0, y2 = 1.0)
     shells = ShellTri3[]
     for i in 1:3
         a, b, c, d = grid[i, 1], grid[i + 1, 1], grid[i + 1, 2], grid[i, 2]
-        push!(shells, ShellTri3((a, b, c), t * u"m", E * u"Pa", 0.2))
-        push!(shells, ShellTri3((a, c, d), t * u"m", E * u"Pa", 0.2))
+        push!(shells, ShellTri3((a, b, c), t * u"m", E * u"Pa", 0.2; ρ = 0.0))
+        push!(shells, ShellTri3((a, c, d), t * u"m", E * u"Pa", 0.2; ρ = 0.0))
     end
     loads = Asap.AbstractLoad[NodeForce(grid[4, j], [0.0u"N", 0.0u"N", -500.0u"N"]) for j in 1:2]
     model = ShellModel(vec(grid), shells, loads)

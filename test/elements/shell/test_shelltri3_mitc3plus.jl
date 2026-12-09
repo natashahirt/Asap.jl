@@ -19,7 +19,7 @@ const _P2_OBTUSE = [0.0 0.0; 2.0 0.0; 1.6 0.4]
 """A processed ShellTri3 on the points `X` (rows, 3-D, m) in the given node order."""
 function _p2_tri(X, order; t = 0.1, E = 3e10, ν = 0.2)
     nodes = [Asap.Node(X[i, :], :free) for i in 1:3]
-    el = Asap.ShellTri3((nodes[order[1]], nodes[order[2]], nodes[order[3]]), t, E, ν)
+    el = Asap.ShellTri3((nodes[order[1]], nodes[order[2]], nodes[order[3]]), t, E, ν; ρ = 0.0)
     Asap.process!(el)
     return el
 end
@@ -172,7 +172,7 @@ end
             nodes[1].dof[1:3] .= false
             nodes[2].dof[2:3] .= false
             nodes[4].dof[3] = false
-            shells = [Asap.ShellTri3((nodes[a], nodes[b], nodes[c]), t, E, ν) for (a, b, c) in tris]
+            shells = [Asap.ShellTri3((nodes[a], nodes[b], nodes[c]), t, E, ν; ρ = 0.0) for (a, b, c) in tris]
             @test sum(s.area for s in shells) ≈ 100.0 rtol = 1e-14
             model = ShellModel(nodes, shells, loads_of(nodes))
             solve!(model)
@@ -245,7 +245,7 @@ end
         X = [0.0 0.0 0.0; 0.5 0.0 0.0; 0.2 0.45 0.0]
         t, E, ν = 0.2, 3e10, 0.2
         sec = Asap.Section(0.01, 2e11, 8e10, 1e-5, 1e-5, 2e-5, 7850.0)
-        tri(n) = Asap.ShellTri3((n[1], n[2], n[3]), t, E, ν)
+        tri(n) = Asap.ShellTri3((n[1], n[2], n[3]), t, E, ν; ρ = 0.0)
         nodes3(fix) = [Asap.Node(X[i, :], fix[i]) for i in 1:3]
 
         @testset "single node held: near-null mode, throws" begin
@@ -337,7 +337,7 @@ end
             function build()
                 n = nodes3((:fixed, :free, :free))
                 n4 = Asap.Node([0.7, 0.45, 0.0], :free)
-                shells = [tri(n), Asap.ShellTri3((n[2], n4, n[3]), t, E, ν)]
+                shells = [tri(n), Asap.ShellTri3((n[2], n4, n[3]), t, E, ν; ρ = 0.0)]
                 return ShellModel([n; n4], shells, [NodeMoment(n[2], [100.0, 0.0, 0.0])])
             end
             @test _p2_lambda_ratio(_p2_assemble_unchecked!(build())) > 1e-6
@@ -348,7 +348,7 @@ end
             n = nodes3((:fixed, :free, :free))
             n4 = Asap.Node([0.7, 0.45, 0.0], [true, true, false, false, false, false])
             n[2].dof[3:6] .= true
-            shells = [tri(n), Asap.ShellTri3((n[2], n4, n[3]), t, E, ν; membrane_only = true)]
+            shells = [tri(n), Asap.ShellTri3((n[2], n4, n[3]), t, E, ν; membrane_only = true, ρ = 0.0)]
             err = _p2_process_error(ShellModel([n; n4], shells, [NodeMoment(n[2], [100.0, 0.0, 0.0])]))
             @test err isa ArgumentError && occursin("shell element 1 (id :shell", err.msg)
         end
@@ -405,7 +405,7 @@ end
 
         @testset "CompositeShellTri3 is checked" begin
             n = nodes3((:fixed, :free, :free))
-            ply = Asap.Ply("CF", 181e9, 10.3e9, 7.17e9, 0.28, 0.2, 0.0)
+            ply = Asap.Ply("CF", 181e9, 10.3e9, 7.17e9, 0.28, 0.2, 0.0; ρ = 0.0)
             el = Asap.CompositeShellTri3((n[1], n[2], n[3]), Asap.Laminate("one ply", [ply]))
             err = _p2_process_error(ShellModel(n, [el], [NodeMoment(n[2], [100.0, 0.0, 0.0])]))
             @test err isa ArgumentError && occursin("shell element 1 (id :composite_shell", err.msg)

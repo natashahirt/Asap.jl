@@ -547,7 +547,7 @@ points = [
 # Define triangle connectivity (1-based indices)
 triangles = [(1, 2, 3), (2, 4, 3)]
 
-section = ShellSection(0.15u"m", 30u"GPa", 0.2)
+section = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
 
 # Create shells with automatic support detection
 shells = Shell(points, triangles, section)           # pins all at z≈0
@@ -678,7 +678,7 @@ for j in 1:n, i in 1:n
 end
 
 # Create shells with all nodes free initially
-section = ShellSection(0.25u"m", 30u"GPa", 0.2)
+section = ShellSection(0.25u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
 shells = Shell(points, triangles, section, :none)
 nodes = get_nodes(shells)
 
@@ -836,10 +836,14 @@ Line load intensity at each breakpoint is `width × pressure` (N/m).
 
 ## `SelfWeight`
 
-Automatic self-weight from shell properties (`p = ρ × t × g`).
+Automatic self-weight from shell properties: each shell gets its own pressure
+`p = ρ × t × g` (Σ ply ρ × thickness × g for a `CompositeShellTri3`), read from the
+shell whenever the load is assembled, so mixed thicknesses and a thickness changed
+later are carried. The load has no single `pressure` (reading it throws). Distributed
+to beams, its shells must share one areal density.
 
 ```julia
-# Shell self-weight (requires ρ in ShellSection)
+# Shell self-weight (ρ is a required keyword of ShellSection)
 section = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
 shells = Shell(corners, section)
 
@@ -895,7 +899,7 @@ Shell elements inherently provide **diaphragm action** through their membrane (i
 ```julia
 # Concrete slab at floor level (E=30GPa, t=150mm)
 # Provides very stiff diaphragm through membrane action
-section = ShellSection(0.15u"m", 30u"GPa", 0.2)
+section = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
 floor_shells = Shell((col1, col2, col3, col4), section)
 
 # Share nodes with columns → automatic load transfer

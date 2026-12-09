@@ -176,8 +176,8 @@ function create_plate_mesh(L::Float64, n::Int, E::Float64, ν::Float64, t::Float
             n3 = (j+1) * (n+1) + i + 1
             n4 = (j+1) * (n+1) + i + 2
             
-            tri1 = Asap.ShellTri3((nodes[n1], nodes[n2], nodes[n4]), t*u"m", E*u"Pa", ν)
-            tri2 = Asap.ShellTri3((nodes[n1], nodes[n4], nodes[n3]), t*u"m", E*u"Pa", ν)
+            tri1 = Asap.ShellTri3((nodes[n1], nodes[n2], nodes[n4]), t*u"m", E*u"Pa", ν; ρ = 0.0)
+            tri2 = Asap.ShellTri3((nodes[n1], nodes[n4], nodes[n3]), t*u"m", E*u"Pa", ν; ρ = 0.0)
             push!(elements, tri1, tri2)
         end
     end

@@ -57,7 +57,7 @@ end
         c = [Node([p[1], p[2], 0.0], :pinned) for p in pts]
         n = length(c)
         beams = Element[Element(c[i], c[mod1(i + 1, n)], sec) for i in 1:n]
-        slab = [ShellTri3((c[1], c[i], c[i + 1]), 0.2, 30e9, 0.2) for i in 2:(n - 1)]
+        slab = [ShellTri3((c[1], c[i], c[i + 1]), 0.2, 30e9, 0.2; ρ = 0.0) for i in 2:(n - 1)]
         load = AreaLoad(slab, 5.0e3; distribute_to = beams, axis = axis)
         return Model(c, beams, Asap.AbstractLoad[load]), load
     end
@@ -86,8 +86,8 @@ end
         shells = ShellTri3[]
         for i in 1:4, j in 1:3
             a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
-            push!(shells, ShellTri3((a, b, c), 0.2, 30e9, 0.2))
-            push!(shells, ShellTri3((a, c, d), 0.2, 30e9, 0.2))
+            push!(shells, ShellTri3((a, b, c), 0.2, 30e9, 0.2; ρ = 0.0))
+            push!(shells, ShellTri3((a, c, d), 0.2, 30e9, 0.2; ρ = 0.0))
         end
         sm = ShellModel(vec(grid), shells,
             Asap.AbstractLoad[AreaLoad(shells, [1.0e3, -2.0e3, -5.0e3]),
@@ -226,7 +226,7 @@ end
         shells = ShellTri3[]
         for i in 1:3, j in 1:2
             a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
-            push!(shells, ShellTri3((a, b, c), 0.2, 30e9, 0.2), ShellTri3((a, c, d), 0.2, 30e9, 0.2))
+            push!(shells, ShellTri3((a, b, c), 0.2, 30e9, 0.2; ρ = 0.0), ShellTri3((a, c, d), 0.2, 30e9, 0.2; ρ = 0.0))
         end
         mk() = ShellModel(vec(grid), shells, Asap.AbstractLoad[AreaLoad(shells, 4.0e3)])
         sm = mk()

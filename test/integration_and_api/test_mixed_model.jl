@@ -307,7 +307,7 @@ end
         s1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         s2 = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         s3 = Asap.Node([0.5u"m", 1.0u"m", 0.0u"m"], :free)
-        shell = Asap.ShellTri3((s1, s2, s3), 0.1u"m", 200e9u"Pa", 0.3; id=:test)
+        shell = Asap.ShellTri3((s1, s2, s3), 0.1u"m", 200e9u"Pa", 0.3; id=:test, ρ = 0.0)
         
         shell_model = ShellModel([s1, s2, s3], [shell], Asap.AbstractLoad[])
         Asap.make_ids!(shell_model)
@@ -509,12 +509,12 @@ function _edge_attached_cantilever(kind::Symbol)
     nC = Asap.Node([Lf + a / 2, c, 0.0], :free)
     sec = Asap.Section(0.01, E, G, I, I, J, 7850.0)
     beams = [Asap.Element(n1, nA, sec), Asap.Element(nA, nB, sec)]
-    shell = Asap.ShellTri3((nA, nB, nC), 0.5, 2e13, 0.3; id = :slab)
+    shell = Asap.ShellTri3((nA, nB, nC), 0.5, 2e13, 0.3; id = :slab, ρ = 0.0)
     nodes, shells = [n1, nA, nB, nC], [shell]
     if kind === :panel
         nD = Asap.Node([Lf + a, c, 0.0], :free)
         push!(nodes, nD)
-        push!(shells, Asap.ShellTri3((nB, nD, nC), 0.5, 2e13, 0.3; id = :slab))
+        push!(shells, Asap.ShellTri3((nB, nD, nC), 0.5, 2e13, 0.3; id = :slab, ρ = 0.0))
     end
     if kind === :point || kind === :panel
         loads = AbstractLoad[Asap.NodeForce(nC, [0.0, 0.0, -P])]
@@ -825,14 +825,14 @@ end
         # "Shell load transfers to cantilever beam": triangle (n2, n4, n3) in x = 3.
         n = [Asap.Node([0.0, 0.0, 0.0], :fixed), Asap.Node([3.0, 0.0, 0.0], :free),
              Asap.Node([3.0, 0.0, 1.0], :free), Asap.Node([3.0, 1.0, 0.0], :free)]
-        refused(n, Asap.ShellTri3((n[2], n[4], n[3]), 0.05, 200e9, 0.3; id = :shell),
+        refused(n, Asap.ShellTri3((n[2], n[4], n[3]), 0.05, 200e9, 0.3; id = :shell, ρ = 0.0),
                 Asap.NodeForce(n[3], [0.0, 0.0, -1e4]), 1e-4)
         # "Slab on beam" (area load) and "Beam displacements along length" (point load):
         # triangle (n2, n3, n4).
         for kind in (:area, :point)
             n = [Asap.Node([0.0, 0.0, 0.0], :fixed), Asap.Node([4.0, 0.0, 0.0], :free),
                  Asap.Node([4.0, 2.0, 0.0], :free), Asap.Node([6.0, 1.0, 0.0], :free)]
-            tri = Asap.ShellTri3((n[2], n[3], n[4]), 0.1, 30e9, 0.2; id = :slab)
+            tri = Asap.ShellTri3((n[2], n[3], n[4]), 0.1, 30e9, 0.2; id = :slab, ρ = 0.0)
             load = kind === :area ? Asap.AreaLoad([tri], 5000.0; direction = (0.0, 0.0, -1.0)) :
                                     Asap.NodeForce(n[4], [0.0, 0.0, -1e4])
             refused(n, tri, load, 5e-4)

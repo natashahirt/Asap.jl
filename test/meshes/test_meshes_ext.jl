@@ -95,7 +95,7 @@ _same(a, b) = typeof(a) == typeof(b) &&
     end
 
     @testset "ShellPatch(::Ngon) = ShellPatch(vertices)" begin
-        stiff = ShellSection(0.4, 30e9, 0.2; name = :stiff)
+        stiff = ShellSection(0.4, 30e9, 0.2; name = :stiff, ρ = 0.0)
         trap = [(1.0, 1.0), (2.0, 1.0), (2.2, 1.8), (1.0, 1.8)]
         p = ShellPatch(Meshes.Ngon([P(x * u"m", y * u"m") for (x, y) in trap]...), stiff; id = :ngon)
         q = ShellPatch(trap, stiff; id = :ngon)

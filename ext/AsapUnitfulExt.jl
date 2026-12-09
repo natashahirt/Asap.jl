@@ -43,7 +43,7 @@ function Asap.Section(mat::Asap.Material, A::Quantity, Ix::Quantity, Iy::Quantit
 end
 
 Asap.ShellSection(thickness::Quantity, E::Quantity, ν::Real;
-                  ρ::Quantity = 0.0u"kg/m^3", name::Symbol = :section) =
+                  ρ::Quantity, name::Symbol = :section) =
     Asap.ShellSection(ustrip(u"m", thickness), ustrip(u"Pa", E), ν;
                       ρ = ustrip(u"kg/m^3", ρ), name = name)
 
@@ -120,7 +120,7 @@ end
 # Shells (A-7 step 3): thickness in m, modulus in Pa, density in kg/m³
 # -----------------------------------------------------------------------------
 
-Asap.ShellMaterial(E::Quantity, ν::Real; ρ::Quantity = 0.0u"kg/m^3", name::Symbol = :material) =
+Asap.ShellMaterial(E::Quantity, ν::Real; ρ::Quantity, name::Symbol = :material) =
     Asap.ShellMaterial(ustrip(u"Pa", E), ν; ρ = ustrip(u"kg/m^3", ρ), name = name)
 
 Asap.ShellTri3(nodes::NTuple{3, Asap.Node}, thickness::Quantity, E::Quantity, ν::Real; kwargs...) =
