@@ -69,7 +69,7 @@ function _kept_vertex_areas(outer; ring = nothing)
         Asap._add_hole_boundary!(dcel, reg, hp, he)
         Asap._propagate_with_holes!(dcel, reg, copy(outer), collect(1:m), [(hp, he)])
     end
-    Asap.insert_artificial_bisectors!(dcel, reg)
+    Asap._check_face_chains(dcel)
     n = m + (ring === nothing ? 0 : length(ring))
     return [abs(Asap._polygon_area(Asap.extract_face_polygon_by_edges(dcel, i))) for i in 1:n]
 end
