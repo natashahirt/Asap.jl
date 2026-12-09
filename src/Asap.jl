@@ -259,8 +259,6 @@ export solve_pdelta!
 # Convenience functions
 export critical_load_factor
 export is_stable
-# Summary printing
-
 # Sensitivities of modes, buckling and P-Δ (register A-14; need `using ForwardDiff`).
 # After Dynamics and Nonlinear: they take ModalResult / BucklingResult and the mass and
 # geometric stiffness kernels.
