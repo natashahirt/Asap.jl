@@ -19,21 +19,23 @@ the reordered operation named in the commit.
   and mode shapes; every other path is primary (see "Tolerance rules").
 - `run.sh` snapshots the base ref and the working tree with the same `snapshot.jl`
   and compares them.
-- `BASE_REF` is the reference commit: 8502621 (`integration/phase0` at the end of A-7,
-  4 Dec 2026). History: c914b3f → 9c63f2e (after the A-24..A-28 fixes, which changed
-  `step4`/`trib` results on purpose) → 8502621. A-7 steps 1–6 changed no leaf; the move to
-  8502621 absorbs 753 named, critic-approved changes: A-40 (edf12d8, 15 P-Δ reaction
-  leaves) and A-41d (2070380, 738 `frame`, `sensitivity/frame_*` and `step4/parametric_*`
-  leaves), listed in `named_changes_9c63f2e_to_8502621.txt`. The leaf count is unchanged
-  (10506). Work after A-7 (A-7b onward) is judged against this reference.
+- `BASE_REF` is the reference commit: c1f6763 (`integration/phase0` at the A-44 merge,
+  8 Dec 2026). History: c914b3f → 9c63f2e (after the A-24..A-28 fixes, which changed
+  `step4`/`trib` results on purpose) → 8502621 (end of A-7; absorbs 753 named,
+  critic-approved changes: A-40 (edf12d8, 15 P-Δ reaction leaves) and A-41d (2070380,
+  738 `frame`, `sensitivity/frame_*` and `step4/parametric_*` leaves), listed in
+  `named_changes_9c63f2e_to_8502621.txt`) → c1f6763. The move to c1f6763 absorbs the
+  A-44 MITC3+ changes (1785 leaves, all in the design note's expected set, listed in
+  `named_changes_75cfbee_to_a44.txt`) and the audit batch's 40 near-zero leaves
+  (75cfbee, torsion and tributary noise on zero-valued quantities, max 2e-10 N·m).
+  Leaf coverage changed on purpose between 8502621 and 75cfbee (blocks and leaves
+  removed with deleted features; `LEAF_COUNTS` and `MIN_LEAVES` record it): 9690 leaves
+  (9546 arrays and 144 non-array leaves) at c1f6763.
 - `LEAF_COUNTS` is the exact number of leaves expected in each top-level block;
   `compare.jl` requires it on both sides and names the block that differs (a dropped
   block, however small, fails). Regenerate it only when coverage changes on purpose.
-- `MIN_LEAVES` is the overall floor (10472). With the `degenerate` block, the
-  `spectrum`/`K_ff`/`B_ff`/`free_dofs` leaves of each eigen result and each frame
-  element's `u_e`, a snapshot has 10506 leaves at 9c63f2e (10500 at c914b3f; A-24..A-27
-  added 6 `step4` leaves); the margin
-  of 34 is smaller than every block except `sensitivity` and `degenerate`, which
+- `MIN_LEAVES` is the overall floor (9662; 9690 leaves at c1f6763). The margin of 28
+  is smaller than every block except `sensitivity` and `degenerate`, which
   `LEAF_COUNTS` covers.
 
 No snapshot file is committed: `Serialization` output is not stable across Julia
