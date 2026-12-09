@@ -91,13 +91,7 @@ function _add_patch_geometry!(
     boundary_pts::Vector{Tuple{Float64, Float64}}
 )
     tol = 1e-6
-    round_coord(x) = round(Int64, x / tol)
-
-    # Build existing-point index for deduplication
-    existing = Dict{Tuple{Int64, Int64}, Int}()
-    for (i, pt) in enumerate(all_points)
-        existing[(round_coord(pt[1]), round_coord(pt[2]))] = i
-    end
+    grid = _merge_grid(all_points, tol)  # a vertex within tol of a point maps to it
 
     segments = Set{Tuple{Int, Int}}()
 
@@ -105,17 +99,12 @@ function _add_patch_geometry!(
         vertex_indices = Int[]
 
         for v in patch.vertices
-            key = (round_coord(v[1]), round_coord(v[2]))
-            if haskey(existing, key)
-                push!(vertex_indices, existing[key])
-            else
-                if _point_in_polygon(v, boundary_pts) ||
+            k = _within(grid, v, tol)
+            if k > 0
+                push!(vertex_indices, k)
+            elseif _point_in_polygon(v, boundary_pts) ||
                    _is_on_boundary_edge(v, boundary_pts, tol)
-                    push!(all_points, v)
-                    idx = length(all_points)
-                    existing[key] = idx
-                    push!(vertex_indices, idx)
-                end
+                push!(vertex_indices, _push!(grid, v))
             end
         end
 
@@ -153,13 +142,7 @@ function _add_constrained_line_geometry!(
     boundary_pts::Vector{Tuple{Float64, Float64}}
 )
     tol = 1e-6
-    round_coord(x) = round(Int64, x / tol)
-
-    # Build existing-point index for deduplication
-    existing = Dict{Tuple{Int64, Int64}, Int}()
-    for (i, pt) in enumerate(all_points)
-        existing[(round_coord(pt[1]), round_coord(pt[2]))] = i
-    end
+    grid = _merge_grid(all_points, tol)  # a vertex within tol of a point maps to it
 
     segments = Set{Tuple{Int, Int}}()
 
@@ -168,15 +151,12 @@ function _add_constrained_line_geometry!(
         # Index 0 is a sentinel for a vertex dropped as outside the domain.
         vertex_indices = Int[]
         for v in line
-            key = (round_coord(v[1]), round_coord(v[2]))
-            if haskey(existing, key)
-                push!(vertex_indices, existing[key])
+            k = _within(grid, v, tol)
+            if k > 0
+                push!(vertex_indices, k)
             elseif _point_in_polygon(v, boundary_pts) ||
                    _is_on_boundary_edge(v, boundary_pts, tol)
-                push!(all_points, v)
-                idx = length(all_points)
-                existing[key] = idx
-                push!(vertex_indices, idx)
+                push!(vertex_indices, _push!(grid, v))
             else
                 push!(vertex_indices, 0)
             end
@@ -194,23 +174,24 @@ function _add_constrained_line_geometry!(
 end
 
 """
-    _on_any_constrained_segment_interior(pt, lines, tol) -> Bool
+    _near_constrained_line(pt, lines, tol) -> Bool
 
-True if `pt` lies on the interior (not within `tol` of a vertex) of any polyline
-segment in `lines`. Used to drop auto-generated mesh points that would otherwise
-force `DT.triangulate` to split a constrained edge.
+True if `pt` lies within `tol` of a vertex or a segment of any polyline in `lines`.
+Used to drop auto-generated mesh points: one on a segment would force
+`DT.triangulate` to split the constrained edge, and one next to a vertex would
+take the vertex's place or leave a sliver beside it.
 """
-function _on_any_constrained_segment_interior(
+function _near_constrained_line(
     pt::Tuple{Float64, Float64},
     lines::Vector{Vector{Tuple{Float64, Float64}}},
     tol::Float64
 )
     for line in lines
+        for v in line
+            hypot(pt[1] - v[1], pt[2] - v[2]) < tol && return true
+        end
         for i in 1:(length(line) - 1)
-            a, b = line[i], line[i + 1]
-            hypot(pt[1] - a[1], pt[2] - a[2]) < tol && continue
-            hypot(pt[1] - b[1], pt[2] - b[2]) < tol && continue
-            _point_on_segment(pt, a, b, tol) && return true
+            _point_on_segment(pt, line[i], line[i + 1], tol) && return true
         end
     end
     return false

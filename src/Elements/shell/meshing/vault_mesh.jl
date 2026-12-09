@@ -181,32 +181,18 @@ function VaultShell(
     want_refinement = h_near !== nothing && !isempty(refine_pts)
     
     tol_dedup = 1e-6
-    round_coord(x) = round(Int64, x / tol_dedup)
-    
-    # Build node map to track corner and interior nodes
-    corner_map = Dict{Tuple{Int64, Int64}, Node}()
-    for corner in corners
-        key = (round_coord(corner.position[1]),
-               round_coord(corner.position[2]))
-        corner_map[key] = corner
-    end
     
     if want_refinement
         # ── Minimal seed + Ruppert refinement ──
         seed_points = copy(boundary_pts)
-        existing_keys = Set{Tuple{Int64,Int64}}(
-            (round_coord(p[1]), round_coord(p[2])) for p in boundary_pts)
+        grid = _merge_grid(seed_points, tol_dedup)
         
         interior_node_map = Dict{Int, Int}()
         for (idx, pt) in enumerate(interior_node_pts)
-            key = (round_coord(pt[1]), round_coord(pt[2]))
-            if key ∉ existing_keys
-                if _point_in_polygon(pt, boundary_pts) ||
-                   _is_on_boundary_edge(pt, boundary_pts, tol_dedup)
-                    push!(seed_points, pt)
-                    interior_node_map[idx] = length(seed_points)
-                    push!(existing_keys, key)
-                end
+            if _within(grid, pt, tol_dedup) == 0 &&
+               (_point_in_polygon(pt, boundary_pts) ||
+                _is_on_boundary_edge(pt, boundary_pts, tol_dedup))
+                interior_node_map[idx] = _push!(grid, pt)
             end
         end
         
@@ -235,7 +221,7 @@ function VaultShell(
         DT.refine!(tri; min_angle=30.0, custom_constraint=_needs_refine,
                    max_points=max_pts, rng=_mesh_rng())
         return _create_vault_shells_from_tri(tri, corners, interior_nodes, interior_node_map,
-                                              boundary_pts, corner_map, section, id,
+                                              boundary_pts, section, id,
                                               edge_support_type, _project_to_vault)
     end
     
@@ -247,7 +233,7 @@ function VaultShell(
     tri = DT.triangulate(all_points; boundary_nodes=[boundary_loop], rng=_mesh_rng())
     
     return _create_vault_shells_from_tri(tri, corners, interior_nodes, interior_node_map,
-                                          boundary_pts, corner_map, section, id,
+                                          boundary_pts, section, id,
                                           edge_support_type, _project_to_vault)
 end
 
@@ -260,7 +246,6 @@ function _create_vault_shells_from_tri(
     interior_nodes::Vector{Node},
     interior_node_map::Dict{Int, Int},
     boundary_pts::Vector{Tuple{Float64, Float64}},
-    corner_map::Dict{Tuple{Int64, Int64}, Node},
     section::ShellSection,
     id::Symbol,
     edge_support_type::Union{Symbol, Vector{Bool}},
@@ -268,7 +253,7 @@ function _create_vault_shells_from_tri(
 )
     nc = length(corners)
     tol = 1e-6
-    round_coord(x) = round(Int64, x / tol)
+    corner_grid = _merge_grid(boundary_pts, tol)
     
     points = DT.get_points(tri)
     node_map = Dict{Int, Node}()
@@ -295,10 +280,10 @@ function _create_vault_shells_from_tri(
         haskey(node_map, i) && continue
         pt = points[i]
         
-        # Check if this matches a corner (due to floating point)
-        key = (round_coord(pt[1]), round_coord(pt[2]))
-        if haskey(corner_map, key)
-            node_map[i] = corner_map[key]
+        # A point within tol of a corner is that corner
+        k = _within(corner_grid, (pt[1], pt[2]), tol)
+        if k > 0
+            node_map[i] = corners[k]
             continue
         end
         

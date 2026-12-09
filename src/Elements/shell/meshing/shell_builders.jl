@@ -239,23 +239,16 @@ function Shell(
             # Ruppert refinement may insert Steiner points that subdivide the
             # constrained lines; the constrained edges themselves are preserved.
             tol_dedup = 1e-6
-            round_coord(x) = round(Int64, x / tol_dedup)
-            
             points = copy(boundary_pts)  # indices 1:nc
-            existing_keys = Set{Tuple{Int64,Int64}}(
-                (round_coord(p[1]), round_coord(p[2])) for p in boundary_pts)
+            grid = _merge_grid(points, tol_dedup)
             
             # Track which seed-point index corresponds to each interior node
             interior_node_map = Dict{Int, Int}()
             for (idx, pt) in enumerate(interior_node_pts)
-                key = (round_coord(pt[1]), round_coord(pt[2]))
-                if key ∉ existing_keys
-                    if _point_in_polygon(pt, boundary_pts) ||
-                       _is_on_boundary_edge(pt, boundary_pts, tol_dedup)
-                        push!(points, pt)
-                        interior_node_map[idx] = length(points)
-                        push!(existing_keys, key)
-                    end
+                if _within(grid, pt, tol_dedup) == 0 &&
+                   (_point_in_polygon(pt, boundary_pts) ||
+                    _is_on_boundary_edge(pt, boundary_pts, tol_dedup))
+                    interior_node_map[idx] = _push!(grid, pt)
                 end
             end
             lines = interior_constrained_lines

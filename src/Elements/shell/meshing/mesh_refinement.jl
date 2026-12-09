@@ -116,113 +116,55 @@ function _generate_mesh_points(
     interior_node_pts::Vector{Tuple{Float64, Float64}} = Tuple{Float64, Float64}[],
     constrained_lines::Vector{Vector{Tuple{Float64, Float64}}} = Vector{Tuple{Float64, Float64}}[]
 )
-    nc = length(boundary_pts)
-    
-    # Tolerance for deduplication (in meters)
+    # Points closer than tol (m) merge into the first one added: boundary corners,
+    # then interior nodes, then edge subdivisions and grid points.
     tol = 1e-6
-    round_coord(x) = round(Int64, x / tol)
-    
-    # Auto-generated points (grid, edge subdivisions) that land
-    # on a constrained-line segment interior must be dropped, or DT would split
-    # the constrained edge there. Boundary corners and interior nodes are exempt.
+
+    # Auto-generated points (grid, edge subdivisions) within tol of a constrained
+    # line are dropped: on a segment interior DT would split the constrained edge
+    # there, and next to a vertex the vertex must keep its exact coordinates.
+    # Boundary corners and interior nodes are exempt.
     _excluded(pt) = !isempty(constrained_lines) &&
-        _on_any_constrained_segment_interior(pt, constrained_lines, tol)
-    
-    # Use a dict to dedupe: key is rounded coords, value is (exact coords, interior_node_idx)
-    # interior_node_idx=0 means not an interior node
-    points_dict = Dict{Tuple{Int64, Int64}, Tuple{Tuple{Float64, Float64}, Int}}()
-    
-    # Add boundary points first (these take priority)
-    for pt in boundary_pts
-        key = (round_coord(pt[1]), round_coord(pt[2]))
-        points_dict[key] = (pt, 0)
-    end
-    
-    # Add interior node points (these are actual nodes we want to embed)
+        _near_constrained_line(pt, constrained_lines, tol)
+
+    points = copy(boundary_pts)
+    grid = _merge_grid(points, tol)
+    interior_node_map = Dict{Int, Int}()  # input idx → point idx
     for (idx, pt) in enumerate(interior_node_pts)
-        key = (round_coord(pt[1]), round_coord(pt[2]))
-        if !haskey(points_dict, key)
-            # Only add if inside polygon or on boundary
-            if _point_in_polygon(pt, boundary_pts) || _is_on_boundary_edge(pt, boundary_pts, tol)
-                points_dict[key] = (pt, idx)  # Track which interior node
-            end
+        if _within(grid, pt, tol) == 0 &&
+           (_point_in_polygon(pt, boundary_pts) || _is_on_boundary_edge(pt, boundary_pts, tol))
+            interior_node_map[idx] = _push!(grid, pt)
         end
     end
-    
-    if n <= 1
-        result = collect(boundary_pts)
-        interior_node_map = Dict{Int, Int}()  # input idx → point idx
-        
-        for (key, (pt, interior_idx)) in points_dict
-            is_boundary = any(abs(pt[1] - bp[1]) < tol && abs(pt[2] - bp[2]) < tol for bp in boundary_pts)
-            if !is_boundary
-                push!(result, pt)
-                point_idx = length(result)
-                if interior_idx > 0
-                    interior_node_map[interior_idx] = point_idx
-                end
-            end
-        end
-        
-        return result, interior_node_map
-    end
-    
-    # Compute bounding box
+    n <= 1 && return points, interior_node_map
+
+    nc = length(boundary_pts)
     xmin = minimum(p[1] for p in boundary_pts)
     xmax = maximum(p[1] for p in boundary_pts)
     ymin = minimum(p[2] for p in boundary_pts)
     ymax = maximum(p[2] for p in boundary_pts)
-    
     dx = (xmax - xmin) / n
     dy = (ymax - ymin) / n
-    
-    # Add edge subdivision points
+
+    # Edge subdivision points
     for i in 1:nc
         p1 = boundary_pts[i]
         p2 = boundary_pts[mod1(i+1, nc)]
-        
         for k in 1:n-1
             t = k / n
             pt = (p1[1] * (1-t) + p2[1] * t, p1[2] * (1-t) + p2[2] * t)
-            key = (round_coord(pt[1]), round_coord(pt[2]))
-            if !haskey(points_dict, key) && !_excluded(pt)
-                points_dict[key] = (pt, 0)
-            end
+            _within(grid, pt, tol) == 0 && !_excluded(pt) && _push!(grid, pt)
         end
     end
-    
-    # Add interior grid points
-    for j in 1:n-1
-        for i in 1:n-1
-            x = xmin + i * dx
-            y = ymin + j * dy
-            pt = (x, y)
-            
-            if _point_in_polygon(pt, boundary_pts) && !_excluded(pt)
-                key = (round_coord(pt[1]), round_coord(pt[2]))
-                if !haskey(points_dict, key)
-                    points_dict[key] = (pt, 0)
-                end
-            end
-        end
+
+    # Interior grid points
+    for j in 1:n-1, i in 1:n-1
+        pt = (xmin + i * dx, ymin + j * dy)
+        _point_in_polygon(pt, boundary_pts) && !_excluded(pt) &&
+            _within(grid, pt, tol) == 0 && _push!(grid, pt)
     end
-    
-    # Build result: boundary points first, then others
-    result = collect(boundary_pts)
-    interior_node_map = Dict{Int, Int}()  # input idx → point idx
-    
-    for (key, (pt, interior_idx)) in points_dict
-        is_boundary = any(abs(pt[1] - bp[1]) < tol && abs(pt[2] - bp[2]) < tol for bp in boundary_pts)
-        if !is_boundary
-            push!(result, pt)
-            point_idx = length(result)
-            if interior_idx > 0
-                interior_node_map[interior_idx] = point_idx
-            end
-        end
-    end
-    
-    return result, interior_node_map
+
+    return points, interior_node_map
 end
 
 """Clockwise loop, so a hole boundary has the solid region on its left."""
@@ -356,44 +298,20 @@ function _create_shells_from_structured(
     
     z_val = _level_z(corners)
     
+    # Grid points within tol of a corner (first) or an interior node take that Node.
     tol = 1e-6
-    
-    # Build map from interior node positions to actual Node objects (for structural connectivity)
-    interior_map = Dict{Tuple{Int64, Int64}, Node}()
-    round_coord(x) = round(Int64, x / tol)
-    for nd in interior_nodes
-        key = (round_coord(nd.position[1]),
-               round_coord(nd.position[2]))
-        interior_map[key] = nd
-    end
-    
-    # Build map from corner positions to actual corner Node objects
-    corner_map = Dict{Tuple{Int64, Int64}, Node}()
-    for corner in corners
-        key = (round_coord(corner.position[1]),
-               round_coord(corner.position[2]))
-        corner_map[key] = corner
-    end
-    
-    # Create nodes for each mesh point
+    own = vcat(Node[nd for nd in corners], interior_nodes)
+    grid = _merge_grid([(nd.position[1], nd.position[2]) for nd in own], tol)
+
     node_array = Vector{Node}(undef, length(mesh_pts))
-    
     for (i, pt) in enumerate(mesh_pts)
-        key = (round_coord(pt[1]), round_coord(pt[2]))
-        
-        if haskey(corner_map, key)
-            # Use the actual corner node
-            node_array[i] = corner_map[key]
-        elseif haskey(interior_map, key)
-            # Use the actual interior node (structural connectivity)
-            node_array[i] = interior_map[key]
+        k = _within(grid, pt, tol)
+        if k > 0
+            node_array[i] = own[k]
         else
             pos = [pt[1], pt[2], z_val]  # m
-            
-            # Determine fixity
             is_edge = _is_on_boundary_edge(pt, boundary_pts, tol)
             fixity = is_edge ? edge_support_type : :free
-            
             node_array[i] = _create_node_with_fixity(pos, fixity, id)
         end
     end
