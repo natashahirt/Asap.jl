@@ -3,55 +3,10 @@
 # =============================================================================
 
 """
-    process!(model::FrameModel)
-
-Process a structural model: add linkages between nodes and elements, 
-determine DOF orders, generate the load vectors P, Pf, and assemble 
-the global stiffness matrix, S.
-"""
-function process!(model::FrameModel)
-    model.processed = false
-    model.nNodes = length(model.nodes)
-    model.nElements = length(model.elements)
-    make_ids!(model)
-    process_elements!(model)
-
-    populate_DOF_indices!(model)
-    populate_loads!(model)
-    create_S!(model)
-
-    model._factor = nothing
-    model._elemental_loads = nothing
-    model.processed = true
-end
-
-"""
-    process!(model::ShellModel)
-
-Process a shell model: add linkages between nodes and elements,
-determine DOF orders, generate the load vector P, and assemble
-the global stiffness matrix, S.
-"""
-function process!(model::ShellModel)
-    make_ids!(model)
-    _check_shell_attachment(model, model.elements, FrameElement[], Spring[])
-    process_elements!(model)
-    populate_DOF_indices!(model)
-    populate_loads!(model)
-    create_S!(model)
-
-    model._factor = nothing
-    model.processed = true
-end
-
-"""
     process!(model::Model)
 
-Process a unified model: add linkages between nodes and elements,
-determine DOF orders, generate the load vectors P, Pf, and assemble
-the global stiffness matrix, S.
-
-Works with mixed frame+shell models or single-type models.
+Process a model: add linkages between nodes and elements, determine DOF orders,
+generate the load vectors P, Pf, and assemble the global stiffness matrix, S.
 """
 function process!(model::Model)
     model.processed = false
@@ -140,7 +95,7 @@ edge), and mechanisms of the frame graph itself.
 Topological (plus that axis test), ENGINEERING JUDGMENT (§9.2). Throws an `ArgumentError`
 naming the first failing element (index, id, its three node indices and ids).
 """
-function _check_shell_attachment(model::Union{ShellModel, Model},
+function _check_shell_attachment(model::Model,
                                  shells::AbstractVector{<:ShellElement},
                                  frames::AbstractVector{<:FrameElement},
                                  springs::Vector{Spring})

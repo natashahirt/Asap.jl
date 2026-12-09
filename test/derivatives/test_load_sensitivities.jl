@@ -120,7 +120,7 @@ function _ls_strip(p)
     end
     area = AreaLoad(shells, pr * u"Pa")
     loads = Asap.AbstractLoad[area, SelfWeight(shells), NodeForce(grid[4, 2], [0.0, 0.0, -300.0]u"N")]
-    model = ShellModel(vec(grid), shells, loads)
+    model = Model(vec(grid), shells, loads)
     solve!(model)
     assert_equilibrium(model)
     return (; model, grid, shells, area)
@@ -150,7 +150,7 @@ function _ls_mixed(p)
     right = [ShellTri3((g[2, 1], g[3, 1], g[3, 2]), tr, 30e9, 0.2; ρ = 2400.0),
              ShellTri3((g[2, 1], g[3, 2], g[2, 2]), tr, 30e9, 0.2; ρ = 2400.0)]
     shells = [left; right]
-    model = ShellModel(vec(g), shells, Asap.AbstractLoad[SelfWeight(shells)])
+    model = Model(vec(g), shells, Asap.AbstractLoad[SelfWeight(shells)])
     solve!(model)
     assert_equilibrium(model)
     return (; model, left, right, shells)
@@ -438,7 +438,7 @@ end
         # (3) AreaLoad shells replaced by shells of equal areas on other DOFs.
         s = _ls_strip(_LS_SHELL_P0)
         al = AreaLoad(s.shells[1:2], 1000.0u"Pa")
-        ms = ShellModel(s.model.nodes, s.shells, Asap.AbstractLoad[al])
+        ms = Model(s.model.nodes, s.shells, Asap.AbstractLoad[al])
         solve!(ms)
         assert_equilibrium(ms)
         @test [sh.area for sh in s.shells[3:4]] == [sh.area for sh in s.shells[1:2]]
@@ -544,7 +544,7 @@ end
         end
         @test err isa ArgumentError && occursin("SelfWeight", err.msg) && occursin("magnitude", err.msg)
         # A thickness seed on a plain AreaLoad shell is fine (pressure is an input).
-        m2 = ShellModel(s.model.nodes, s.shells, Asap.AbstractLoad[s.area])
+        m2 = Model(s.model.nodes, s.shells, Asap.AbstractLoad[s.area])
         solve!(m2)
         assert_equilibrium(m2)
         @test displacement_tangent(m2, factor_stiffness(m2), m2.u, [ParameterSeed(shells = [s.shells[1] => (; thickness = 1.0)])]) isa Matrix{Float64}

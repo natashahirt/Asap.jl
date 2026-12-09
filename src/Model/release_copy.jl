@@ -13,9 +13,6 @@ _rebind_load(ld::TributaryLoad, element::FrameElement) =
 _rebind_load(ld::ElementLoad, ::FrameElement) = throw(ArgumentError(
     "with_releases cannot move a $(typeof(ld)) onto a re-released element"))
 
-_set_frame_elements!(model::FrameModel, frames) = (model.elements = frames)
-_set_frame_elements!(model::Model, frames) = (model.frame_elements = frames)
-
 """
     with_releases(model, releases; links = nothing, load_cases = nothing)
         -> (; model, links, load_cases)
@@ -41,11 +38,11 @@ elements, and recomputes its tributary split when the copy is processed.
 
 The copy is unprocessed.
 """
-function with_releases(model::Union{FrameModel, Model},
+function with_releases(model::Model,
                        releases::AbstractDict{<:Integer, Symbol};
                        links = nothing, load_cases = nothing)
     copied, copied_links, copied_cases = deepcopy((model, links, load_cases))
-    frames = FrameElement[e for e in _frame_elements(copied)]
+    frames = FrameElement[e for e in copied.frame_elements]
     swapped = IdDict{FrameElement, FrameElement}()
     for (i, release) in releases
         1 <= i <= length(frames) || throw(ArgumentError(
@@ -61,7 +58,6 @@ function with_releases(model::Union{FrameModel, Model},
         frames[i] = new
         swapped[old] = new
     end
-    _set_frame_elements!(copied, frames)
     rebuilt = IdDict{AbstractLoad, AbstractLoad}()
     swap(e) = get(swapped, e, e)
     function rebind(ld)
@@ -77,13 +73,17 @@ function with_releases(model::Union{FrameModel, Model},
         ld isa ElementLoad && haskey(swapped, ld.element) || return ld
         return get!(() -> _rebind_load(ld, swapped[ld.element]), rebuilt, ld)
     end
-    copied.loads = AbstractLoad[rebind(ld) for ld in copied.loads]
+    loads = AbstractLoad[rebind(ld) for ld in copied.loads]
     if copied_cases !== nothing
         copied_cases = [AbstractLoad[rebind(ld) for ld in case] for case in copied_cases]
     end
-    copied._factor = nothing
-    copied._scatter = nothing
-    copied._elemental_loads = nothing
-    copied.processed = false
-    return (; model = copied, links = copied_links, load_cases = copied_cases)
+    # The frame-element type is a type parameter of the model, and a re-released element
+    # has a new type, so the copy is a new model. Its frame vector holds the original
+    # element type and every rebuilt one.
+    frames = Vector{mapreduce(typeof, (a, b) -> Union{a, b}, frames;
+                              init = eltype(copied.frame_elements))}(frames)
+    out = Model(copied.nodes, frames, copied.shell_elements, loads)
+    out.springs = copied.springs
+    out.tol = copied.tol
+    return (; model = out, links = copied_links, load_cases = copied_cases)
 end

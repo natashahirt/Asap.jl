@@ -340,7 +340,7 @@ aluminum = ShellMaterial(70u"GPa", 0.33; ρ=2700u"kg/m^3", name=:aluminum)
 # Easy iteration
 for mat in [concrete, steel, aluminum]
     shells = [ShellTri3(nodes, 0.15u"m", mat) for nodes in mesh]
-    model = ShellModel(all_nodes, shells, loads)
+    model = Model(all_nodes, shells, loads)
     solve!(model)
 end
 ```
@@ -446,7 +446,7 @@ shells = Shell(corners, section; id=:floor_slab)
 Use `get_nodes(shells)` to extract all nodes (corners + interior) for the model:
 ```julia
 shells = Shell(corners, section)
-model = ShellModel(get_nodes(shells), shells, loads)
+model = Model(get_nodes(shells), shells, loads)
 ```
 
 #### Interior Supports (Continuous Slabs)
@@ -464,7 +464,7 @@ shells = Shell((n1, n2, n3, n4), sec;
 for nd in get_nodes(shells)
     abs(nd.position[1] - 4.0) < 1e-9 && (nd.dof[1:3] .= false)   # pinned on the wall
 end
-model = ShellModel(get_nodes(shells), shells, [AreaLoad(shells, 5u"kPa")])
+model = Model(get_nodes(shells), shells, [AreaLoad(shells, 5u"kPa")])
 solve!(model)
 ```
 
@@ -635,7 +635,7 @@ for node in nodes
     end
 end
 
-model = ShellModel(nodes, shells, loads)
+model = Model(nodes, shells, loads)
 solve!(model)
 ```
 
@@ -704,7 +704,7 @@ end
 
 # Load and solve
 load = AreaLoad(shells, [0, 0, -90]u"Pa")  # Vector form!
-model = ShellModel(nodes, shells, [load])
+model = Model(nodes, shells, [load])
 solve!(model)
 ```
 
@@ -857,33 +857,13 @@ sw = SelfWeight(shells; g=10.0)   # m/s²: keywords take SI numbers only
 
 # Models
 
-Asap provides specialized model types that auto-dispatch to optimized solvers.
-
-## `Model` (Unified)
-
-For mixed frame + shell structures. The most general model type.
+One model type, `Model`, holds a list of frame elements and a list of shell elements;
+either may be empty.
 
 ```julia
 model = Model(nodes, frame_elements, shell_elements, loads)
-
-# Frame-only convenience (creates Model with empty shells)
-model = Model(nodes, beams, loads)
-```
-
-## `FrameModel`
-
-Frame elements only. Equivalent to `Model` without shells.
-
-```julia
-model = FrameModel(nodes, elements, loads)
-```
-
-## `ShellModel`
-
-Shell elements only.
-
-```julia
-model = ShellModel(nodes, shell_elements, loads)
+model = Model(nodes, beams, loads)            # frame elements only
+model = Model(nodes, shell_elements, loads)   # shell elements only
 ```
 
 ## Diaphragm Behavior

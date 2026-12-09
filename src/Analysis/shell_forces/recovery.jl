@@ -210,18 +210,13 @@ function ShellInternalForces(elem::CompositeShellTri3, u_global::Vector{Float64}
 end
 
 """
-    ShellInternalForces(model::AbstractModel)
+    ShellInternalForces(model::Model)
 
 Compute internal forces for all shell elements in a model.
 
 # Returns
 Vector of `ShellInternalForces`, one per shell element.
 """
-function ShellInternalForces(model::ShellModel)
-    ws = ShellForcesWorkspace()
-    [ShellInternalForces(elem, model.u, ws) for elem in model.elements]
-end
-
 function ShellInternalForces(model::Model)
     ws = ShellForcesWorkspace()
     [ShellInternalForces(elem, model.u, ws) for elem in model.shell_elements]

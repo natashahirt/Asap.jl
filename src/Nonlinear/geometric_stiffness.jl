@@ -205,9 +205,10 @@ end
 # =============================================================================
 
 """
-    assemble_geometric_stiffness(model::AbstractModel) -> SparseMatrixCSC
+    assemble_geometric_stiffness(model::Model) -> SparseMatrixCSC
 
-Assemble the global geometric stiffness matrix from current internal forces.
+Assemble the global geometric stiffness matrix from current internal forces: the frame
+elements from their axial forces, then the shell elements from their membrane forces.
 
 # Prerequisites
 - Model must be processed (`process!(model)`)
@@ -223,36 +224,24 @@ solve!(model)  # Get internal forces first
 Kg = assemble_geometric_stiffness(model)
 ```
 """
-function assemble_geometric_stiffness(model::FrameModel)
+function assemble_geometric_stiffness(model::Model)
     !model.processed && error("Model must be processed. Call process!(model) first.")
-    
+
     n_dof = model.nDOFs
     Kg = spzeros(Float64, n_dof, n_dof)
-    
-    for element in model.elements
-        # Skip non-frame elements or elements without forces
-        if !(element isa FrameElement)
-            continue
-        end
-        
-        # Compute element geometric stiffness
-        Kg_elem = geometric_stiffness(element)
-        
-        # Assemble into global matrix
-        gid = element.globalID
-        for i in 1:12
-            for j in 1:12
-                Kg[gid[i], gid[j]] += Kg_elem[i, j]
-            end
-        end
+
+    for element in model.frame_elements
+        _add_element_Kg!(Kg, element, geometric_stiffness(element))
     end
-    
+    for elem in model.shell_elements
+        _add_element_Kg!(Kg, elem, geometric_stiffness(elem, model))
+    end
+
     return Kg
 end
 
 """Add an element's global geometric stiffness `Kg_elem` into `Kg` at its global DOFs,
-entry by entry in the order the assembly always used (a function barrier over the
-abstract element vectors of `Model`)."""
+entry by entry in the order the assembly always used."""
 function _add_element_Kg!(Kg::SparseMatrixCSC{Float64}, element, Kg_elem::Matrix{Float64})
     gid = element.globalID
     n = length(gid)
@@ -261,37 +250,6 @@ function _add_element_Kg!(Kg::SparseMatrixCSC{Float64}, element, Kg_elem::Matrix
             Kg[gid[i], gid[j]] += Kg_elem[i, j]
         end
     end
-    return Kg
-end
-
-"""
-    assemble_geometric_stiffness(model::Model) -> SparseMatrixCSC
-
-Assemble global geometric stiffness matrix for unified models (frames + shells).
-
-# Prerequisites
-- Model must be processed (`process!(model)`)
-- Static analysis must be run (`solve!(model)`) to compute internal forces
-"""
-function assemble_geometric_stiffness(model::Model)
-    !model.processed && error("Model must be processed. Call process!(model) first.")
-    
-    n_dof = model.nDOFs
-    Kg = spzeros(Float64, n_dof, n_dof)
-    
-    # Frame elements (function barriers over the abstract element vectors)
-    for element in model.frame_elements
-        if !(element isa FrameElement)
-            continue
-        end
-        _add_element_Kg!(Kg, element, geometric_stiffness(element))
-    end
-    
-    # Shell elements
-    for elem in model.shell_elements
-        _add_element_Kg!(Kg, elem, geometric_stiffness(elem, model))
-    end
-    
     return Kg
 end
 
@@ -371,19 +329,19 @@ function local_geometric_stiffness(elem::ShellTri3, σ_membrane::Vector{Float64}
 end
 
 """
-    geometric_stiffness(elem::ShellTri3, model::AbstractModel) -> Matrix{Float64}
+    geometric_stiffness(elem::ShellTri3, model::Model) -> Matrix{Float64}
 
 Compute the 18×18 global geometric stiffness matrix for a shell element
 using its current membrane forces from a solved model.
 
 # Arguments
 - `elem::ShellTri3`: The shell element
-- `model::AbstractModel`: Solved model with displacement vector
+- `model::Model`: Solved model with displacement vector
 
 # Returns
 - `Kg_global::Matrix{Float64}`: 18×18 geometric stiffness in global coordinates
 """
-function geometric_stiffness(elem::ShellTri3, model::AbstractModel)
+function geometric_stiffness(elem::ShellTri3, model::Model)
     # Get membrane forces from solved model
     sif = ShellInternalForces(elem, model.u)
     σ_membrane = [sif.Nxx, sif.Nyy, sif.Nxy]
@@ -441,7 +399,7 @@ function local_geometric_stiffness(elem::CompositeShellTri3, σ_membrane::Vector
 end
 
 """Geometric stiffness for composite shell from solved model."""
-function geometric_stiffness(elem::CompositeShellTri3, model::AbstractModel)
+function geometric_stiffness(elem::CompositeShellTri3, model::Model)
     sif = ShellInternalForces(elem, model.u)
     σ_membrane = [sif.Nxx, sif.Nyy, sif.Nxy]
     Kg_local = local_geometric_stiffness(elem, σ_membrane)
@@ -453,31 +411,7 @@ end
 # =============================================================================
 
 """
-    assemble_geometric_stiffness(model::ShellModel) -> SparseMatrixCSC
-
-Assemble global geometric stiffness matrix for shell-only models.
-"""
-function assemble_geometric_stiffness(model::ShellModel)
-    !model.processed && error("Model must be processed. Call process!(model) first.")
-    
-    n_dof = model.nDOFs
-    Kg = spzeros(Float64, n_dof, n_dof)
-    
-    for elem in model.elements
-        Kg_elem = geometric_stiffness(elem, model)
-        gid = elem.globalID
-        for i in 1:18
-            for j in 1:18
-                Kg[gid[i], gid[j]] += Kg_elem[i, j]
-            end
-        end
-    end
-    
-    return Kg
-end
-
-"""
-    assemble_geometric_stiffness(model::ShellModel, σ_uniform::Vector{Float64}) -> SparseMatrixCSC
+    assemble_geometric_stiffness(model::Model, σ_uniform::Vector{Float64}) -> SparseMatrixCSC
 
 Assemble global geometric stiffness matrix with specified uniform membrane forces.
 
@@ -486,7 +420,8 @@ This is useful for buckling analysis when you want to prescribe a known stress s
 a static solve.
 
 # Arguments
-- `model::ShellModel`: Processed shell model
+- `model::Model`: Processed shell-only model (a frame element throws: the prescribed
+  membrane forces give it no geometric stiffness)
 - `σ_uniform::Vector{Float64}`: [Nxx, Nyy, Nxy] uniform membrane forces [N/m]
 
 # Example
@@ -495,21 +430,19 @@ a static solve.
 Kg = assemble_geometric_stiffness(model, [-1000.0, 0.0, 0.0])
 ```
 """
-function assemble_geometric_stiffness(model::ShellModel, σ_uniform::Vector{Float64})
+function assemble_geometric_stiffness(model::Model, σ_uniform::Vector{Float64})
     !model.processed && error("Model must be processed. Call process!(model) first.")
-    
+    isempty(model.frame_elements) || throw(ArgumentError(
+        "assemble_geometric_stiffness(model, σ_uniform): the model has " *
+        "$(length(model.frame_elements)) frame elements; a prescribed membrane state " *
+        "applies to shell-only models."))
+
     n_dof = model.nDOFs
     Kg = spzeros(Float64, n_dof, n_dof)
-    
-    for elem in model.elements
-        Kg_elem = geometric_stiffness(elem, σ_uniform)
-        gid = elem.globalID
-        for i in 1:18
-            for j in 1:18
-                Kg[gid[i], gid[j]] += Kg_elem[i, j]
-            end
-        end
+
+    for elem in model.shell_elements
+        _add_element_Kg!(Kg, elem, geometric_stiffness(elem, σ_uniform))
     end
-    
+
     return Kg
 end

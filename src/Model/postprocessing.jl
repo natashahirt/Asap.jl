@@ -19,7 +19,7 @@ slave DOF as a support), so its row of `G` is the identity and `(Gᵀ r_s)[d] = 
 At a supported master the projection adds the force each tied slave carries, moved
 through the rigid offset; on a restrained row no link touches it is `r[d]` exactly.
 """
-function _restrained_rows!(out::AbstractVector{Float64}, model::AbstractModel,
+function _restrained_rows!(out::AbstractVector{Float64}, model::Model,
                            r::AbstractVector{Float64}, G)
     fixed = model.fixedDOFs
     if G === nothing
@@ -44,7 +44,7 @@ it for an unlinked solve. `geometric_stiffness` is the `K_G` the displacement wa
 solved with (`solve_pdelta!` passes it): the reactions then balance the loads in the
 deformed configuration. See `_restrained_rows!`.
 """
-function reactions!(model::Union{FrameModel, Model}; G = nothing, geometric_stiffness = nothing)
+function reactions!(model::Model; G = nothing, geometric_stiffness = nothing)
     if length(model.reactions) == model.nDOFs
         fill!(model.reactions, 0.0)
     else
@@ -58,37 +58,18 @@ function reactions!(model::Union{FrameModel, Model}; G = nothing, geometric_stif
     return model.reactions
 end
 
-"""
-    reactions!(model::ShellModel)
-
-Support reactions `(S u − P)[d]` at every restrained DOF `d` (`_restrained_rows!` with
-no links), zero elsewhere. The applied forces at supports are subtracted: an `AreaLoad`
-distributes pressure to every node, supports included.
-"""
-function reactions!(model::ShellModel)
-    if length(model.reactions) == model.nDOFs
-        fill!(model.reactions, 0.0)
-    else
-        model.reactions = zeros(model.nDOFs)
-    end
-    r = model.S * model.u
-    r .-= model.P
-    return _restrained_rows!(model.reactions, model, r, nothing)
-end
-
 # =============================================================================
 # Node Post-Processing
 # =============================================================================
 
 """
-    _post_process_nodes_6dof!(model)
+    post_process_nodes!(model)
 
-Shared 6-DOF node post-processing (Frame, Shell, Model).
 Populate nodal reaction and displacement fields as `Float64` SI values:
 reactions in N (DOFs 1-3) and N·m (DOFs 4-6), displacements in m (DOFs 1-3) and
 rad (DOFs 4-6), the units of `model.reactions` and `model.u`.
 """
-function _post_process_nodes_6dof!(model)
+function post_process_nodes!(model::Model)
     rxn = model.reactions
     u_vec = model.u
     for node in model.nodes
@@ -97,10 +78,6 @@ function _post_process_nodes_6dof!(model)
         node.displacement = u_vec[gid]
     end
 end
-
-post_process_nodes!(model::FrameModel) = _post_process_nodes_6dof!(model)
-post_process_nodes!(model::ShellModel) = _post_process_nodes_6dof!(model)
-post_process_nodes!(model::Model) = _post_process_nodes_6dof!(model)
 
 # =============================================================================
 # Element Post-Processing
@@ -113,10 +90,10 @@ The end-force kernel: `element.forces = R·(K·u_e + Q)` (local, at the nodes) f
 frame element, `u_e` the element's entries of `model.u`. Geometric stiffness reads
 `element.forces[1]`. Shells have no `forces`.
 """
-function post_process_elements!(model::Union{FrameModel, Model})
+function post_process_elements!(model::Model)
     u_e  = Vector{Float64}(undef, 12)  # Element displacement buffer
     Ku_e = Vector{Float64}(undef, 12)  # K * u buffer
-    @inbounds for element in _frame_elements(model)
+    @inbounds for element in model.frame_elements
         idx = element.globalID
         for i in 1:12; u_e[i] = model.u[idx[i]]; end
         mul!(Ku_e, element.K, u_e)
@@ -125,14 +102,12 @@ function post_process_elements!(model::Union{FrameModel, Model})
     end
 end
 
-post_process_elements!(model::ShellModel) = nothing
-
 # =============================================================================
 # Main Post-Processing Entry Point
 # =============================================================================
 
 """
-    post_process!(model::AbstractModel; targets::Symbol = :all)
+    post_process!(model::Model; targets::Symbol = :all)
 
 Post process a model after solving for displacements using `solve!(model)`.
 
@@ -144,10 +119,9 @@ Post process a model after solving for displacements using `solve!(model)`.
 
 `G` (the rigid-link reduction) and `geometric_stiffness` (`K_G`) are the operators
 the displacement was solved with; they enter the reactions only (see
-[`reactions!`](@ref)). A model type whose `reactions!` takes neither (shell)
-raises a `MethodError` when they are given.
+[`reactions!`](@ref)).
 """
-function post_process!(model::AbstractModel; targets::Symbol = :all,
+function post_process!(model::Model; targets::Symbol = :all,
                        G = nothing, geometric_stiffness = nothing)
     if targets ∈ (:all, :nodes)
         if G === nothing && geometric_stiffness === nothing

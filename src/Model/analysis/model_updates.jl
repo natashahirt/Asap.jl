@@ -33,45 +33,11 @@ geometry it was built from and rebuilt in every mode whenever that geometry diff
 changes reach it. `loads_only` and `values_only` do not reprocess the elements, so a
 rebuild there finds the beams' lengths stale and throws.
 
-Every option except `loads_only` rebuilds `S` from the elements. For a
-`FrameModel` or `Model` it then adds the stored `model.springs` back, as
-`process!` does. To change which springs act, edit `model.springs` before the
+Every option except `loads_only` rebuilds `S` from the elements, then adds the stored
+`model.springs` back, as `process!` does. To change which springs act, edit `model.springs` before the
 update (for example `empty!(model.springs)`, then `update!`, then
 [`add_springs!`](@ref) with the new set).
 """
-function update!(model::FrameModel; values_only::Bool = false, loads_only::Bool = false,
-                 geometry::Bool = false)
-    for element in model.elements
-        element isa Element && fill!(element.Q, 0.0)
-    end
-
-    if loads_only
-        # Only load magnitudes changed — K and S untouched, keep factorization
-        populate_loads!(model)
-    elseif geometry
-        # Node positions moved. Same elements and DOFs, so the pattern stands.
-        process_elements!(model)
-        populate_loads!(model)
-        _update_S_values!(model)
-    elseif values_only
-        # K-only pass: skip lcs!, R!, length! — geometry unchanged
-        for element in model.elements
-            global_K!(element)
-        end
-        populate_loads!(model)
-        _update_S_values!(model)
-    else
-        # Full element reprocess + S rebuild
-        process_elements!(model)
-        populate_loads!(model)
-        create_S!(model)
-        model._factor = nothing
-    end
-
-    model._elemental_loads = nothing
-    model.processed = true
-end
-
 function update!(model::Model; values_only::Bool = false, loads_only::Bool = false,
                  geometry::Bool = false)
     for element in model.frame_elements
@@ -108,31 +74,6 @@ function update!(model::Model; values_only::Bool = false, loads_only::Bool = fal
     model.processed = true
 end
 
-function update!(model::ShellModel; values_only::Bool = false, loads_only::Bool = false,
-                 geometry::Bool = false)
-    if loads_only
-        # Only load magnitudes changed — K and S untouched, keep factorization
-        populate_loads!(model)
-    elseif geometry
-        process_elements!(model)
-        populate_loads!(model)
-        _update_S_values!(model)
-    elseif values_only
-        # Shell global_K! is thread-safe (writes only to per-element fields)
-        _recompute_shell_K!(model.elements)
-        populate_loads!(model)
-        _update_S_values!(model)
-    else
-        _check_shell_attachment(model, model.elements, FrameElement[], Spring[])
-        process_elements!(model)
-        populate_loads!(model)
-        create_S!(model)
-        model._factor = nothing
-    end
-
-    model.processed = true
-end
-
 """
     stale_frame_elements(model; rtol = 1e-9) -> Vector{Int}
 
@@ -141,9 +82,9 @@ their current section and release give. Such an element got a new section
 without [`update!`](@ref) or [`process!`](@ref), so a solve still uses the old
 stiffness. The model is left unchanged.
 """
-function stale_frame_elements(model::Union{Model, FrameModel}; rtol::Real = 1e-9)
+function stale_frame_elements(model::Model; rtol::Real = 1e-9)
     stale = Int[]
-    for (i, el) in enumerate(_frame_elements(model))
+    for (i, el) in enumerate(model.frame_elements)
         el isa Element || continue
         stored = copy(el.K)
         global_K!(el)

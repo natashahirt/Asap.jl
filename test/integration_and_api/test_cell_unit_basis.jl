@@ -23,7 +23,7 @@ const _CB_MEASURED = Pair{String, Float64}[]
 """Node coordinates along one axis: each cell span split in two (cell edges are mesh lines)."""
 _cb_axis(e) = sort(unique(vcat(e, [(e[i] + e[i + 1]) / 2 for i in 1:length(e) - 1])))
 
-"""The plate (ShellModel, or a Model with frame beams along the free edge x = 5.2 when
+"""The plate (a shell-only Model, or a Model with frame beams along the free edge x = 5.2 when
 `beams`), its shells, and the cells (vector of shell vectors, in cell order (i, j) with
 i fastest)."""
 function _cb_plate(; beams::Bool = false)
@@ -41,7 +41,7 @@ function _cb_plate(; beams::Bool = false)
         fr = Element[Element(grid[end, j], grid[end, j + 1], sec) for j in 1:length(ys) - 1]
         m = Model(nodes, fr, sh, AbstractLoad[])
     else
-        m = ShellModel(nodes, sh, AbstractLoad[])
+        m = Model(nodes, sh, AbstractLoad[])
     end
     process!(m)
     cells = Vector{ShellTri3}[]
@@ -103,8 +103,8 @@ function _cb_check(label; beams = false)
 end
 
 @testset "A-17 cell_unit_basis" begin
-    @testset "ShellModel" begin
-        _cb_check("ShellModel")
+    @testset "shell-only Model" begin
+        _cb_check("shell-only Model")
     end
     @testset "Model with frame beams" begin
         _cb_check("Model+beams"; beams = true)

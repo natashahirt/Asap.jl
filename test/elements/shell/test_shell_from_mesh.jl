@@ -350,7 +350,7 @@ end
     loads = [AreaLoad(shells, p*u"Pa"; direction=(0.0, 0.0, -1.0))]
     
     # Build and solve model
-    model = ShellModel(nodes, shells, loads)
+    model = Model(nodes, shells, loads)
     solve!(model)
     assert_equilibrium(model)
     
@@ -433,7 +433,7 @@ end
     
     # Load and solve (AreaLoad takes scalar pressure + direction)
     loads = [AreaLoad(shells, 90.0u"Pa"; direction=(0.0, 0.0, -1.0))]
-    model = ShellModel(nodes, shells, loads)
+    model = Model(nodes, shells, loads)
     solve!(model)
     assert_equilibrium(model)
     
@@ -500,7 +500,7 @@ end
     
     # Load and solve
     loads = [AreaLoad(shells, 90.0u"Pa"; direction=(0.0, 0.0, -1.0))]
-    model = ShellModel(nodes, shells, loads)
+    model = Model(nodes, shells, loads)
     solve!(model)
     assert_equilibrium(model)
     
@@ -564,7 +564,7 @@ end
     end
     
     loads_mesh = [AreaLoad(shells_mesh, 90.0u"Pa"; direction=(0.0, 0.0, -1.0))]
-    model_mesh = ShellModel(nodes_mesh, shells_mesh, loads_mesh)
+    model_mesh = Model(nodes_mesh, shells_mesh, loads_mesh)
     solve!(model_mesh)
     assert_equilibrium(model_mesh)
     
@@ -597,7 +597,7 @@ end
     end
     
     loads_manual = [AreaLoad(shells_manual, 90.0u"Pa"; direction=(0.0, 0.0, -1.0))]
-    model_manual = ShellModel(nodes_manual, shells_manual, loads_manual)
+    model_manual = Model(nodes_manual, shells_manual, loads_manual)
     solve!(model_manual)
     assert_equilibrium(model_manual)
     

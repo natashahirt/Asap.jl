@@ -735,7 +735,6 @@ function _dF_load(f, load::NodeMoment, idx::_SeedIndex, dm)
 end
 
 _sens_elements(m::Model) = AbstractElement[m.frame_elements; m.shell_elements]
-_sens_elements(m::ShellModel) = AbstractElement[m.elements...]
 
 """
 Calls `f(globalIDs, v, el)` for each element and load seed `s` touches; together the `v`
@@ -848,7 +847,7 @@ end
     displacement_tangent(model, f::StiffnessFactor, u::Vector{Float64},
                          seeds::AbstractVector{ParameterSeed}) -> Matrix{Float64}
 
-Tangent-mode sensitivities du/dp of a solved `Model` or `ShellModel`: column j is
+Tangent-mode sensitivities du/dp of a solved `Model`: column j is
 du/dp_j over all `nDOFs` (zero on fixed DOFs), from
 
     K du/dp_j = dF/dp_j − (dK/dp_j) u,
@@ -874,7 +873,7 @@ elements. It also throws when the stored state does not match the current model:
   DOF-set change since factoring, a deepcopy, or a record mismatch such as a moved node
   or a section assigned without `update!`), or is not of the free-DOF stiffness alone.
 """
-function displacement_tangent(model::Union{Model, ShellModel}, f::StiffnessFactor,
+function displacement_tangent(model::Model, f::StiffnessFactor,
                               u::Vector{Float64}, seeds::AbstractVector{ParameterSeed})
     ctx, lidx, buf = _sensitivity_state(model, f, u, seeds)
     rhs = zeros(model.nDOFs, length(seeds))
@@ -908,7 +907,7 @@ stiffness alone) and per-element and per-load checks as the single-case method; 
 load must be in some basis column. Throws `DimensionMismatch` on the size of `U`, and
 `ArgumentError` for what `load_matrix` refuses.
 """
-function displacement_tangent(model::Union{Model, ShellModel}, f::StiffnessFactor,
+function displacement_tangent(model::Model, f::StiffnessFactor,
                               U::StridedMatrix{Float64},
                               basis::AbstractVector{<:AbstractVector{<:AbstractLoad}},
                               seeds::AbstractVector{ParameterSeed})
@@ -928,7 +927,7 @@ end
 [`displacement_tangent`](@ref)'s basis method; [`demand_tangent`](@ref) reads its
 restrained rows for the reaction partials), after the checks named there.
 """
-function _basis_tangent_rhs(model::Union{Model, ShellModel}, f::StiffnessFactor,
+function _basis_tangent_rhs(model::Model, f::StiffnessFactor,
                             U::StridedMatrix{Float64},
                             basis::AbstractVector{<:AbstractVector{<:AbstractLoad}},
                             seeds::AbstractVector{ParameterSeed}, who::String)
@@ -979,7 +978,7 @@ end
     displacement_adjoint(model, f::StiffnessFactor, u::Vector{Float64}, dJdu::AbstractVector,
                          seeds::AbstractVector{ParameterSeed}) -> Vector{Float64}
 
-Adjoint-mode sensitivities of a scalar output J(u) of a solved `Model` or `ShellModel`:
+Adjoint-mode sensitivities of a scalar output J(u) of a solved `Model`:
 entry j is the part of dJ/dp_j that flows through u,
 
     K λ = ∂J/∂u,      dJ/dp_j = λᵀ (dF/dp_j − (dK/dp_j) u),
@@ -990,7 +989,7 @@ elements and loads seed j touches. `dJdu` is ∂J/∂u over all `nDOFs`; its fix
 matter (u is fixed there). An explicit dependence of J on p (∂J/∂p) is not included:
 add it. Same `f`, `u`, requirements and errors as [`displacement_tangent`](@ref).
 """
-function displacement_adjoint(model::Union{Model, ShellModel}, f::StiffnessFactor,
+function displacement_adjoint(model::Model, f::StiffnessFactor,
                               u::Vector{Float64}, dJdu::AbstractVector{<:Real},
                               seeds::AbstractVector{ParameterSeed})
     length(dJdu) == model.nDOFs || throw(DimensionMismatch(

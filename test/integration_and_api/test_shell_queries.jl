@@ -34,7 +34,7 @@ using LinearAlgebra
         nodes = Asap.get_nodes(shells)
         load = Asap.AreaLoad(shells, pressure*u"Pa")
         
-        model = Asap.ShellModel(nodes, shells, [load])
+        model = Model(nodes, shells, [load])
         Asap.process!(model)
         Asap.solve!(model)
         assert_equilibrium(model)

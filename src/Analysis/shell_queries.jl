@@ -117,14 +117,9 @@ function shell_tris_at_point(shells::Vector{<:ShellElement}, pt::Tuple{T,T};
     return result
 end
 
-function shell_tris_at_point(model::AbstractModel, pt::Tuple{T,T}; tol::Float64=1e-6) where T<:Real
-    shells = _get_shell_elements(model)
-    return shell_tris_at_point(shells, pt; tol=tol)
+function shell_tris_at_point(model::Model, pt::Tuple{T,T}; tol::Float64=1e-6) where T<:Real
+    return shell_tris_at_point(model.shell_elements, pt; tol=tol)
 end
-
-# Helper to get shell elements from any model type
-_get_shell_elements(model::Model) = model.shell_elements
-_get_shell_elements(model::ElementModel) = model.elements  # ShellModel, etc.
 
 """
     shell_tris_in_region(shells, polygon) -> Vector{ShellTri3}
@@ -170,8 +165,8 @@ function shell_tris_in_region(shells::Vector{<:ShellElement},
     return result
 end
 
-function shell_tris_in_region(model::AbstractModel, polygon::Vector{Tuple{T,T}}) where T<:Real
-    shells = _get_shell_elements(model)
+function shell_tris_in_region(model::Model, polygon::Vector{Tuple{T,T}}) where T<:Real
+    shells = model.shell_elements
     return shell_tris_in_region(shells, polygon)
 end
 
@@ -189,11 +184,11 @@ end
 # - Element subset + region/point queries
 
 """
-    bending_moments(elem::ShellTri3, model::AbstractModel) -> Vector{Float64}
+    bending_moments(elem::ShellTri3, model::Model) -> Vector{Float64}
 
 Compute bending moments [Mxx, Myy, Mxy] for a single element using model's displacement.
 """
-function bending_moments(elem::ShellTri3, model::AbstractModel)
+function bending_moments(elem::ShellTri3, model::Model)
     @assert model.processed "Model must be solved first (call solve!)"
     return bending_moments(elem, model.u)
 end
@@ -203,7 +198,7 @@ end
 
 Bending moments into the pre-allocated `M` from `model.u`; with `ws` given, no allocation.
 """
-function bending_moments!(M::AbstractVector{Float64}, elem::ShellTri3, model::AbstractModel,
+function bending_moments!(M::AbstractVector{Float64}, elem::ShellTri3, model::Model,
                           ws::ShellForcesWorkspace = ShellForcesWorkspace())
     @assert model.processed "Model must be solved first (call solve!)"
     return bending_moments!(M, elem, model.u, ws)
@@ -223,7 +218,7 @@ If multiple triangles cover the point (edge/corner), returns averaged moments.
 # Returns
 `[Mxx, Myy, Mxy]` or `nothing` if no shells found at point.
 """
-function bending_moments(model::AbstractModel, pt::Tuple{T,T}; tol::Float64=1e-6) where T<:Real
+function bending_moments(model::Model, pt::Tuple{T,T}; tol::Float64=1e-6) where T<:Real
     @assert model.processed "Model must be solved first (call solve!)"
     
     tris = shell_tris_at_point(model, pt; tol=tol)
@@ -285,14 +280,14 @@ pts = [(1.0, 1.0), (5.0, 5.0), (9.0, 9.0)]
 moments = bending_moments(model; pts=pts, tol=0.01)
 ```
 """
-function bending_moments(model::AbstractModel; 
+function bending_moments(model::Model; 
                          polygon::Union{Nothing, Vector{Tuple{T,T}}}=nothing,
                          pts::Union{Nothing, Vector{Tuple{T,T}}}=nothing,
                          tol::Float64=1e-6) where T<:Real
     @assert model.processed "Model must be solved first (call solve!)"
     @assert !isnothing(polygon) ⊻ !isnothing(pts) "Specify exactly one of polygon= or pts="
     
-    shells = _get_shell_elements(model)
+    shells = model.shell_elements
     if !isnothing(polygon)
         return _integrate_bending_moments(shells, model.u, polygon)
     else
@@ -321,7 +316,7 @@ slab_tris = shell_tris_in_region(model, slab_boundary)
 result = bending_moments(slab_tris, model; polygon=strip_boundary)
 ```
 """
-function bending_moments(elems::Vector{<:ShellElement}, model::AbstractModel;
+function bending_moments(elems::Vector{<:ShellElement}, model::Model;
                          polygon::Union{Nothing, Vector{Tuple{T,T}}}=nothing,
                          pts::Union{Nothing, Vector{Tuple{T,T}}}=nothing,
                          tol::Float64=1e-6) where T<:Real

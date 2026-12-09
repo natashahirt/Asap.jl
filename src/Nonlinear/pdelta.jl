@@ -40,7 +40,7 @@ using SparseArrays: SparseMatrixCSC
 Perform P-delta analysis with iterative geometric stiffness update.
 
 # Arguments
-- `model`: Structural model (FrameModel or Model)
+- `model`: Structural model
 - `max_iter::Int`: Maximum iterations (default: 10)
 - `tol::Float64`: Convergence tolerance on displacement (default: 1e-3)
 - `verbose::Bool`: Print iteration info (default: false)
@@ -83,7 +83,7 @@ end
   at or above the elastic critical load, or S not positive definite): no result is
   returned
 """
-function solve_pdelta!(model::Union{FrameModel, Model}; 
+function solve_pdelta!(model::Model; 
                        max_iter::Int = 10, 
                        tol::Float64 = 1e-3,
                        verbose::Bool = false)

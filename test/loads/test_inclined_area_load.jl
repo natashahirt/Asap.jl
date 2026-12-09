@@ -25,7 +25,7 @@ function _a31_panel(P; pressure = 5000.0, direction = (0.0, 0.0, -1.0), axis = n
     beams = [Element(c[i], c[mod1(i + 1, 4)], _A31_SEC; release = :freefree) for i in 1:4]
     shells = [ShellTri3((c[i], c[mod1(i + 1, 4)], ctr), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0) for i in 1:4]
     al = AreaLoad(shells, pressure * u"Pa"; distribute_to = beams, direction = direction, axis = axis)
-    model = FrameModel(c, beams, Asap.AbstractLoad[al])
+    model = Model(c, beams, Asap.AbstractLoad[al])
     return model, al, beams, shells
 end
 

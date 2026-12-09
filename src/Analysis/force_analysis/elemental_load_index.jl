@@ -49,22 +49,6 @@ member loads of each `AreaLoad` distributed to frame elements (see
 [`_push_member_loads!`](@ref)). The result is lazily cached on the model
 (`model._elemental_loads`) and invalidated automatically by `process!`.
 """
-function get_elemental_loads(model::FrameModel)
-    cache = model._elemental_loads
-    cache !== nothing && return cache
-    element_to_loads = [AbstractLoad[] for _ in 1:model.nElements]
-    for load in model.loads
-        if load isa AreaLoad
-            _push_member_loads!(element_to_loads, load)
-            continue
-        end
-        hasproperty(load, :element) || continue
-        push!(element_to_loads[load.element.elementID], load)
-    end
-    model._elemental_loads = element_to_loads
-    return element_to_loads
-end
-
 function get_elemental_loads(model::Model)
     cache = model._elemental_loads
     cache !== nothing && return cache

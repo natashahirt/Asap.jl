@@ -14,7 +14,7 @@
 #
 # L-4 writer state: the slot `model._factor`, and `model._elemental_loads` (relabelled
 # under the writer). Written only here; reset to `nothing` (not written with content) by
-# `process!`, a full `update!` and `with_releases` (on its copy). Calls into this file
+# `process!` and a full `update!` (`with_releases` builds a fresh model). Calls into this file
 # from elsewhere in `src/` are allowed only from the functions on the allow-list in
 # test/integration_and_api/test_writer_allow_list.jl, which may only shrink.
 
@@ -29,7 +29,7 @@ refactors on a record mismatch), and after a generation change through
 [`refactor!`](@ref) (symbolic reuse when the pattern holds). Otherwise a fresh
 [`factor_stiffness`](@ref) replaces it.
 """
-function _writer_factor!(model::AbstractModel, links::AbstractVector)
+function _writer_factor!(model::Model, links::AbstractVector)
     f = model._factor
     if f !== nothing && f.model === model && !f.has_geometric && !f.exclude_shells &&
        _same_links(f.links, links)
@@ -43,7 +43,7 @@ function _writer_factor!(model::AbstractModel, links::AbstractVector)
     model._factor = f
     return f
 end
-_writer_factor!(model::AbstractModel) = _writer_factor!(model, _NO_LINKS)
+_writer_factor!(model::Model) = _writer_factor!(model, _NO_LINKS)
 
 # =============================================================================
 # The writer: solve!(model[, links]), solve!(model, L)
@@ -52,7 +52,7 @@ _writer_factor!(model::AbstractModel) = _writer_factor!(model, _NO_LINKS)
 """
     solve!(model; reprocess = false, postprocess = :all)
 
-Solve a `FrameModel`, `Model` or `ShellModel` under its assembled loads and
+Solve a `Model` under its assembled loads and
 write the result: `model.u` (m, rad), `model.compliance`, then [`post_process!`](@ref)
 (`postprocess`: `:all`, `:elements`, `:nodes` or `:none`). `reprocess = true` (or an
 unprocessed model) runs `process!` first (which zeroes the member fixed-end forces `Q`).
@@ -60,7 +60,7 @@ unprocessed model) runs `process!` first (which zeroes the member fixed-end forc
 Legacy writer (register L-3): new code uses [`factor_stiffness`](@ref),
 [`load_matrix`](@ref), `solve(f, F)` and [`full_displacements`](@ref).
 """
-function solve!(model::AbstractModel; reprocess = false, postprocess::Symbol = :all)
+function solve!(model::Model; reprocess = false, postprocess::Symbol = :all)
     if !model.processed || reprocess
         process!(model)
     end
@@ -80,7 +80,7 @@ links, or links that tie nothing, this is [`solve!(model)`](@ref) on the same ma
 
 Legacy writer (register L-3).
 """
-function solve!(model::AbstractModel, links::AbstractVector{RigidLink};
+function solve!(model::Model, links::AbstractVector{RigidLink};
                 reprocess::Bool = true, postprocess::Symbol = :all)
     if !model.processed || reprocess
         process!(model)
@@ -108,7 +108,7 @@ end
 
 Replace the model's loads with `L`, `process!` and solve (legacy writer, register L-3).
 """
-function solve!(model::Union{FrameModel, Model}, L::Vector{<:AbstractLoad})
+function solve!(model::Model, L::Vector{<:AbstractLoad})
     model.loads = L
     process!(model)          # also resets the slot and the elemental-load cache
     solve!(model)
@@ -117,7 +117,7 @@ end
 
 """The free-DOF solve on the factor `f` (no ties): today's operations, in today's
 order, so the result is bitwise that of the pre-A-8 `solve!`."""
-function _writer_solve!(model::AbstractModel, f::StiffnessFactor, postprocess::Symbol)
+function _writer_solve!(model::Model, f::StiffnessFactor, postprocess::Symbol)
     idx = model.freeDOFs
     F = _free_load(model, idx)
     U = f.factor \ F
@@ -132,10 +132,9 @@ end
     _free_load(model, idx) -> Vector{Float64}
 
 The assembled load on the DOFs `idx`: `model.P[idx] - model.Pf[idx]` (N, N·m) element by
-element in one allocation for models with member loads, `model.P[idx]` for shell models
-(CHOLMOD needs a materialised vector).
+element in one allocation (CHOLMOD needs a materialised vector).
 """
-function _free_load(model::Union{FrameModel, Model}, idx::AbstractVector{Int})
+function _free_load(model::Model, idx::AbstractVector{Int})
     P = model.P; Pf = model.Pf
     F = Vector{Float64}(undef, length(idx))
     for (k, i) in enumerate(idx)
@@ -143,7 +142,6 @@ function _free_load(model::Union{FrameModel, Model}, idx::AbstractVector{Int})
     end
     return F
 end
-_free_load(model::ShellModel, idx::AbstractVector{Int}) = model.P[idx]
 
 # =============================================================================
 # The adapters: solve(model, L | cases[, links]; …) -> full displacement vectors
@@ -152,12 +150,12 @@ _free_load(model::ShellModel, idx::AbstractVector{Int}) = model.P[idx]
 """
     solve(model, L::Vector{<:AbstractLoad}) -> Vector{Float64}
 
-The full displacement vector (m, rad; zero on fixed DOFs) of a `FrameModel` or `Model`
+The full displacement vector (m, rad; zero on fixed DOFs) of a `Model`
 under the load set `L`, on the model's factor (`_writer_factor!`). Does not
 write `model.u`. Legacy adapter (register L-3) over [`load_matrix`](@ref),
 `solve(f, F)` and [`full_displacements`](@ref).
 """
-function solve(model::Union{FrameModel, Model}, L::Vector{<:AbstractLoad})
+function solve(model::Model, L::Vector{<:AbstractLoad})
     model.processed || process!(model)
     f = _writer_factor!(model, _NO_LINKS)
     F = load_matrix(model, f, [L])
@@ -170,7 +168,7 @@ end
 One full displacement vector per load case, from one factor and one multi-right-hand-side
 back-substitution. Legacy adapter (register L-3); see `solve(model, L)`.
 """
-solve(model::Union{FrameModel, Model}, cases::Vector{<:Vector{<:AbstractLoad}}) =
+solve(model::Model, cases::Vector{<:Vector{<:AbstractLoad}}) =
     _adapter_solve(model, cases, _NO_LINKS, nothing, false, nothing)
 
 """
@@ -206,7 +204,7 @@ function solve(model::Model, cases::Vector{<:Vector{<:AbstractLoad}},
     return _adapter_solve(model, cases, links, geometric_stiffness, exclude_shells, factor)
 end
 
-function _adapter_solve(model::AbstractModel, cases::AbstractVector,
+function _adapter_solve(model::Model, cases::AbstractVector,
                         links::AbstractVector, Kg::Union{Nothing, AbstractMatrix},
                         exclude_shells::Bool, factor::Union{Nothing, StiffnessFactor})
     model.processed || process!(model)
@@ -218,7 +216,7 @@ function _adapter_solve(model::AbstractModel, cases::AbstractVector,
 end
 
 """The factor an adapter solves on (see `solve(model, cases, links; …)`)."""
-function _adapter_factor!(model::AbstractModel, links::AbstractVector,
+function _adapter_factor!(model::Model, links::AbstractVector,
                           Kg::Union{Nothing, AbstractMatrix}, exclude_shells::Bool,
                           factor::Union{Nothing, StiffnessFactor})
     if factor === nothing
@@ -257,7 +255,7 @@ end
 
 """The slot's factor for a drift or linear-response adapter: of `links` (`nothing` or
 empty: no links), as the `solve!` that wrote `model.u` used."""
-_drift_factor!(model::AbstractModel, links::Union{Nothing, AbstractVector}) =
+_drift_factor!(model::Model, links::Union{Nothing, AbstractVector}) =
     _writer_factor!(model, (links === nothing || isempty(links)) ? _NO_LINKS : links)
 
 """
@@ -267,7 +265,7 @@ _drift_factor!(model::AbstractModel, links::Union{Nothing, AbstractVector}) =
 `solve!(model[, links])` left; no refactorization at an unchanged stiffness). `model` must
 already be solved; pass the `links` it was solved with. Legacy adapter (register L-3).
 """
-function drift_participation(model::AbstractModel, v::AbstractVector{<:Real};
+function drift_participation(model::Model, v::AbstractVector{<:Real};
                              links::Union{Nothing, AbstractVector} = nothing)
     length(v) == model.nDOFs || error(
         "drift_participation: virtual load has length $(length(v)); expected " *
@@ -283,7 +281,7 @@ end
 Participation of the absolute displacement at free DOF `dof` (virtual load = a unit
 load at `dof`). Legacy adapter (register L-3).
 """
-function drift_participation(model::AbstractModel, dof::Integer;
+function drift_participation(model::Model, dof::Integer;
                              links::Union{Nothing, AbstractVector} = nothing)
     _require_free(model, Int(dof))
     return drift_participation(model, _unit_load(model, Int(dof)); links = links)
@@ -297,7 +295,7 @@ Participation of the **inter-story drift** `u[dof_top] − u[dof_bottom]` (virtu
 `dof_bottom` may be a restrained base DOF (its virtual term then does no work);
 `dof_top` must be free. Legacy adapter (register L-3).
 """
-function drift_participation(model::AbstractModel, dof_top::Integer, dof_bottom::Integer;
+function drift_participation(model::Model, dof_top::Integer, dof_bottom::Integer;
                              links::Union{Nothing, AbstractVector} = nothing)
     _require_free(model, Int(dof_top))
     v = _unit_load(model, Int(dof_top))
@@ -313,7 +311,7 @@ end
 `direction` is the node's local DOF (1–3 translations, 4–6 rotations), e.g. `1` for
 global-X story drift at a diaphragm master. Legacy adapter (register L-3).
 """
-function drift_participation(model::AbstractModel, node::Node, direction::Integer;
+function drift_participation(model::Model, node::Node, direction::Integer;
                              links::Union{Nothing, AbstractVector} = nothing)
     1 <= direction <= 6 || error(
         "drift_participation: direction must be 1–6 (1–3 translation, 4–6 " *
@@ -328,7 +326,7 @@ end
 of `V` in one multi-RHS back-substitution (the per-story multi-λ sizing path). Legacy
 adapter (register L-3).
 """
-function drift_participation(model::AbstractModel, V::AbstractMatrix{<:Real};
+function drift_participation(model::Model, V::AbstractMatrix{<:Real};
                              links::Union{Nothing, AbstractVector} = nothing)
     size(V, 1) == model.nDOFs || error(
         "drift_participation: virtual-load matrix has $(size(V, 1)) rows; " *
@@ -346,7 +344,7 @@ links])` left; one back-substitution, no refactorization at an unchanged stiffne
 `model` must already be solved. Sanity check: `linear_response(model, model.P .-
 model.Pf) ≈ model.u`. Legacy adapter (register L-3).
 """
-function linear_response(model::AbstractModel, p::AbstractVector{<:Real};
+function linear_response(model::Model, p::AbstractVector{<:Real};
                          links::Union{Nothing, AbstractVector} = nothing)
     length(p) == model.nDOFs || error(
         "linear_response: load vector has length $(length(p)); expected " *
@@ -357,7 +355,7 @@ function linear_response(model::AbstractModel, p::AbstractVector{<:Real};
 end
 
 """A unit load at one DOF, as an `nDOFs`-vector."""
-function _unit_load(model::AbstractModel, dof::Integer)
+function _unit_load(model::Model, dof::Integer)
     v = zeros(model.nDOFs)
     v[dof] = 1.0
     return v
@@ -365,7 +363,7 @@ end
 
 """Throw when `dof` is not a free DOF (restrained or out of range), so a virtual load is
 applied only where the structure can displace."""
-function _require_free(model::AbstractModel, dof::Integer)
+function _require_free(model::Model, dof::Integer)
     (1 <= dof <= model.nDOFs && dof in model.freeDOFs) || error(
         "drift_participation: DOF $dof is not a free DOF (it may be restrained " *
         "or out of range). Query a free lateral DOF.")

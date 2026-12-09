@@ -131,7 +131,7 @@ end
         load = AreaLoad(shells, pressure_Pa*u"Pa"; direction=(0.0, 0.0, -1.0))
         
         # Create and solve model
-        model = ShellModel(all_nodes, shells, [load])
+        model = Model(all_nodes, shells, [load])
         solve!(model)
         assert_equilibrium(model)
         
@@ -179,7 +179,7 @@ end
             all_nodes = get_nodes(shells)
             load = AreaLoad(shells, pressure_Pa*u"Pa"; direction=(0.0, 0.0, -1.0))
             
-            model = ShellModel(all_nodes, shells, [load])
+            model = Model(all_nodes, shells, [load])
             solve!(model)
             assert_equilibrium(model)
             
@@ -227,7 +227,7 @@ end
         all_nodes = get_nodes(shells)
         load = AreaLoad(shells, w_Pa*u"Pa"; direction=(0.0, 0.0, -1.0))
         
-        model = ShellModel(all_nodes, shells, [load])
+        model = Model(all_nodes, shells, [load])
         solve!(model)
         assert_equilibrium(model)
         

@@ -245,7 +245,7 @@ end
 
 Get the local/global displacements of an element
 """
-function ElementDisplacements(element::AbstractElement, model::Union{FrameModel, Model}; resolution = 20)
+function ElementDisplacements(element::AbstractElement, model::Model; resolution = 20)
     element_loads = get_elemental_loads(model)
     return ElementDisplacements(element, element_loads[element.elementID]; resolution=resolution)
 end
@@ -312,12 +312,12 @@ end
 Get the displacements of all elements in a model.
 
 # Arguments
-- `model` - Structural model (FrameModel or Model)
+- `model` - Structural model
 - `increment` - Distance between sampling points, a plain number in m (SI; convert a `Unitful` length at the call site, naming the unit)
 """
-function displacements(model::Union{FrameModel, Model}, increment::Real)
+function displacements(model::Model, increment::Real)
     inc_m = Float64(increment)
-    elements = model isa Model ? model.frame_elements : model.elements
+    elements = model.frame_elements
 
     results = Vector{ElementDisplacements}()
     sizehint!(results, length(elements))
@@ -431,15 +431,15 @@ end
     frame_loads_by_element(model, loads) -> Vector{Vector{AbstractLoad}}
 
 Member loads in `loads`, grouped by frame element in model order
-(`model.elements` for a `FrameModel`, `model.frame_elements` for a `Model`).
+(`model.frame_elements`).
 Loads are matched to elements by identity, not `elementID`. An `AreaLoad`
 distributed to frame elements contributes its tributary member loads; nodal
 loads, nodal area loads, and shell-element loads carry no member load and are
 skipped. A load on a frame element that is not in the model throws.
 """
-function frame_loads_by_element(model::Union{FrameModel, Model},
+function frame_loads_by_element(model::Model,
                                 loads::AbstractVector{<:AbstractLoad})
-    elements = model isa FrameModel ? model.elements : model.frame_elements
+    elements = model.frame_elements
     index = IdDict{Any, Int}()
     for (i, el) in enumerate(elements)
         index[el] = i
@@ -470,14 +470,14 @@ end
 for the displacement vector `u` of one load case and that case's `loads`.
 Profiles of separate cases on the same stiffness add station by station.
 """
-function element_deflection_profiles(model::Union{FrameModel, Model},
+function element_deflection_profiles(model::Model,
                                      u::AbstractVector{<:Real},
                                      loads::AbstractVector{<:AbstractLoad};
                                      resolution::Int = 20)
     length(u) == model.nDOFs || throw(DimensionMismatch(
         "element_deflection_profiles: u has length $(length(u)), the model has " *
         "$(model.nDOFs) DOFs"))
-    elements = model isa FrameModel ? model.elements : model.frame_elements
+    elements = model.frame_elements
     by_el = frame_loads_by_element(model, loads)
     return [element_deflection_profile(el, u, by_el[i]; resolution = resolution)
             for (i, el) in enumerate(elements)]
@@ -496,11 +496,11 @@ loads of the same case: the member-load term is what gives a span modelled as
 one element its own deflection. For the deflection of a sum of cases, add the
 profiles from [`element_deflection_profiles`](@ref) before taking the maximum.
 """
-function element_max_deflections(model::Union{FrameModel, Model},
+function element_max_deflections(model::Model,
                                  u::AbstractVector{<:Real},
                                  loads::AbstractVector{<:AbstractLoad};
                                  resolution::Int = 20)
-    elements = model isa FrameModel ? model.elements : model.frame_elements
+    elements = model.frame_elements
     profiles = element_deflection_profiles(model, u, loads; resolution = resolution)
     result = Dict{Int, Float64}()
     sizehint!(result, length(elements))

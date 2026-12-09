@@ -177,7 +177,7 @@ end
 
         function wall_reaction_fraction(shells)
             nodes = get_nodes(shells)
-            model = ShellModel(nodes, shells, [AreaLoad(shells, q)])
+            model = Model(nodes, shells, [AreaLoad(shells, q)])
             solve!(model)
             assert_equilibrium(model)
             R = sum(nd.reaction[3] for nd in nodes)

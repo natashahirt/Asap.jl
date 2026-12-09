@@ -306,7 +306,7 @@
         @test_throws TypeError VaultShell(corners(), sec, (1.0, 0.0), 1.0; refinement_edge_length = 0.1u"m")
         @test_throws TypeError get_vault_mesh_data(collect(corners()), (1.0, 0.0), 1.0; target_edge_length = 0.5u"m")
         @test_throws TypeError Shell(pts_m, tris, sec; tol = 1.0u"cm")
-        fm = FrameModel([n1, n2], [el], Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, -1.0])])
+        fm = Model([n1, n2], [el], Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, -1.0])])
         @test_throws MethodError Asap.displacements(fm, 0.5u"m")
         @test_throws MethodError ElementInternalForces(fm, 0.5u"m")
     end

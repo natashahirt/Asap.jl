@@ -122,7 +122,7 @@ using LinearAlgebra
                 shell = ShellTri3((n1, n2, n3), 0.1u"m", mat)
                 load = NodeForce(n3, [0.0u"N", 0.0u"N", -1000.0u"N"])
                 
-                model = ShellModel([n1, n2, n3], [shell], [load])
+                model = Model([n1, n2, n3], [shell], [load])
                 solve!(model)
                 assert_equilibrium(model)
                 
@@ -164,7 +164,7 @@ using LinearAlgebra
             e1.Ψ = 0.0
             e2.Ψ = 0.0
             
-            model = FrameModel([n1, n2, n3], [e1, e2], AbstractLoad[])
+            model = Model([n1, n2, n3], [e1, e2], AbstractLoad[])
             planarize!(model)
             
             @test_throws ErrorException modal_analysis(model; n_modes=3)
@@ -185,7 +185,7 @@ using LinearAlgebra
             e1.Ψ = 0.0
             e2.Ψ = 0.0
             
-            model = FrameModel([n1, n2, n3], [e1, e2], AbstractLoad[])
+            model = Model([n1, n2, n3], [e1, e2], AbstractLoad[])
             planarize!(model)
             
             process!(model)
@@ -200,7 +200,7 @@ using LinearAlgebra
             @test !isapprox(result_consistent.frequencies, result_lumped.frequencies)
         end
         
-        @testset "modal_analysis with ShellModel" begin
+        @testset "modal_analysis with a shell-only Model" begin
             # Simple shell structure
             n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
             n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)
@@ -217,7 +217,7 @@ using LinearAlgebra
                 ShellTri3((n4, n1, n5), 0.15u"m", mat),
             ]
             
-            model = ShellModel([n1, n2, n3, n4, n5], shells, AbstractLoad[])
+            model = Model([n1, n2, n3, n4, n5], shells, AbstractLoad[])
             
             process!(model)
             result = modal_analysis(model; n_modes=3)
@@ -262,7 +262,7 @@ using LinearAlgebra
         elem = Element(n1, n2, sec)
         elem.Ψ = 0.0
         
-        model = FrameModel([n1, n2], [elem], AbstractLoad[])
+        model = Model([n1, n2], [elem], AbstractLoad[])
         planarize!(model)
         
         process!(model)

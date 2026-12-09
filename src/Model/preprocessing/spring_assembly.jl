@@ -41,7 +41,7 @@ A spring whose node is not in `model.nodes` throws, naming it, before anything i
 recorded or added: its node's `globalID` would name DOFs of another model (register
 A-51(a)), and the record left from the last assembly makes the next solve refuse.
 """
-function _assemble_model_springs!(model::Union{FrameModel,Model})
+function _assemble_model_springs!(model::Model)
     springs = model.springs
     for i in eachindex(springs), j in 1:(i - 1)
         springs[j] === springs[i] && throw(ArgumentError("model.springs holds spring " *
@@ -69,12 +69,12 @@ function _assemble_model_springs!(model::Union{FrameModel,Model})
 end
 
 """
-    add_springs!(model::AbstractModel, springs::Vector{Spring})
+    add_springs!(model::Model, springs::Vector{Spring})
 
 Add grounded springs to a model. Springs add diagonal stiffness terms at their
 attached nodes' DOFs.
 
-A `FrameModel` or `Model` stores its springs in `model.springs`. `process!` and
+A model stores its springs in `model.springs`. `process!` and
 every `update!` that rebuilds `S` add the stored springs back, so a spring is
 added once and stays. Only springs not already stored (by `===`) are stored;
 adding a stored spring again does nothing. On a processed model the spring part
@@ -88,9 +88,6 @@ update!(model; values_only = true)   # S without springs
 add_springs!(model, active)          # S with the new set
 ```
 
-Springs are supported on `FrameModel` and `Model` only; a `ShellModel` throws an
-`ArgumentError`.
-
 # Example
 ```julia
 model = Model(nodes, elements, loads)
@@ -102,10 +99,7 @@ add_springs!(model, springs)
 solve!(model)
 ```
 """
-function add_springs!(
-    model::Union{FrameModel,Model},
-    springs::Vector{Spring},
-)
+function add_springs!(model::Model, springs::Vector{Spring})
     # A stored spring is already in S: process! and update! put it back.
     seen = Base.IdSet{Spring}(model.springs)
     new = Spring[]
@@ -122,21 +116,9 @@ function add_springs!(
     return model
 end
 
-function add_springs!(
-    model::ShellModel,
-    springs::Vector{Spring},
-)
-    throw(ArgumentError(
-        "add_springs!: grounded springs are supported on FrameModel and Model, " *
-        "not $(nameof(typeof(model)))."))
-end
-
 """
-    add_springs!(model::AbstractModel, spring::Spring)
+    add_springs!(model::Model, spring::Spring)
 
 Add a single spring to a model. Convenience wrapper.
 """
-add_springs!(
-    model::AbstractModel,
-    spring::Spring,
-) = add_springs!(model, [spring])
+add_springs!(model::Model, spring::Spring) = add_springs!(model, [spring])

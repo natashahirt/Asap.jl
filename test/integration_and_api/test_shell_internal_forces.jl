@@ -48,7 +48,7 @@ using LinearAlgebra
         
         load = Asap.AreaLoad(shells, pressure*u"Pa")
         
-        model = Asap.ShellModel([n1, n2, n3, n4, nc], shells, [load])
+        model = Model([n1, n2, n3, n4, nc], shells, [load])
         Asap.process!(model)
         Asap.solve!(model)
         assert_equilibrium(model)
@@ -87,7 +87,7 @@ using LinearAlgebra
         
         load = Asap.AreaLoad(shells, pressure*u"Pa")
         
-        model = Asap.ShellModel([n1, n2, n3, n4, nc], shells, [load])
+        model = Model([n1, n2, n3, n4, nc], shells, [load])
         Asap.process!(model)
         Asap.solve!(model)
         assert_equilibrium(model)
@@ -127,7 +127,7 @@ using LinearAlgebra
         
         load = Asap.AreaLoad(shells, pressure*u"Pa")
         
-        model = Asap.ShellModel([n1, n2, n3, n4, nc], shells, [load])
+        model = Model([n1, n2, n3, n4, nc], shells, [load])
         Asap.process!(model)
         Asap.solve!(model)
         assert_equilibrium(model)
@@ -222,7 +222,7 @@ using LinearAlgebra
         
         load = Asap.AreaLoad(shells, pressure*u"Pa")
         
-        model = Asap.ShellModel([n1, n2, n3, n4, nc], shells, [load])
+        model = Model([n1, n2, n3, n4, nc], shells, [load])
         Asap.process!(model)
         Asap.solve!(model)
         assert_equilibrium(model)

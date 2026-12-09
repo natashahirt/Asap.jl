@@ -3,11 +3,11 @@
 # =============================================================================
 
 """
-    populate_load!(model::AbstractModel, load::NodeForce)
+    populate_load!(model::Model, load::NodeForce)
 
 Populate the global load vector `model.P` with a nodal force.
 """
-function populate_load!(model::AbstractModel, load::NodeForce)
+function populate_load!(model::Model, load::NodeForce)
     gid = load.node.globalID
     @inbounds for i in 1:3
         model.P[gid[i]] += load.value[i]
@@ -31,7 +31,7 @@ end
 
 Populate the global load vector `model.P` with a nodal moment.
 """
-function populate_load!(model::AbstractModel, load::NodeMoment)
+function populate_load!(model::Model, load::NodeMoment)
     gid = load.node.globalID
     @inbounds for i in 1:3
         model.P[gid[i+3]] += load.value[i]
@@ -91,24 +91,10 @@ function _element_load_nodal!(buf::Vector{Float64}, load::ElementLoad)
 end
 
 """
-    populate_load!(model::FrameModel, load::ElementLoad)
+    populate_load!(model::Model, load::ElementLoad)
 
 Generate the nodal forces of a member load (`_element_load_nodal!`) and add them to the
 element's `Q` and the global fixed-end force vector `Pf`.
-"""
-function populate_load!(model::FrameModel, load::ElementLoad)
-    idx = load.element.globalID
-    buf = _element_load_nodal!(_thread_buffer(_POPULATE_LOAD_BUF), load)
-    @inbounds for i in eachindex(idx)
-        load.element.Q[i] += buf[i]
-        model.Pf[idx[i]] += buf[i]
-    end
-end
-
-"""
-    populate_load!(model::Model, load::ElementLoad)
-
-Generate the nodal forces of a member load in a unified model (`_element_load_nodal!`).
 """
 function populate_load!(model::Model, load::ElementLoad)
     idx = load.element.globalID
@@ -144,7 +130,7 @@ Behavior depends on `load.distribute_to`:
 - `:nodes` → FEM approach: equivalent nodal forces on shell nodes
 - `Vector{FrameElement}` → Tributary approach: compute tributary loads for beams
 """
-function populate_load!(model::AbstractModel, load::AreaLoad)
+function populate_load!(model::Model, load::AreaLoad)
     if load.distribute_to == :nodes
         # FEM approach: inline nodal forces — zero allocations
         d1, d2, d3 = load.direction
@@ -217,37 +203,10 @@ end
 # =============================================================================
 
 """
-    populate_loads!(model::FrameModel)
-
-Generate the nodal force vectors `model.P` (external) and `model.Pf` (fixed-end)
-"""
-function populate_loads!(model::FrameModel)
-    fill!(model.P, 0.0)
-    fill!(model.Pf, 0.0)
-
-    for load in model.loads
-        populate_load!(model, load)
-    end
-end
-
-"""
-    populate_loads!(model::ShellModel)
-
-Generate the nodal force vectors `model.P` for a shell model.
-"""
-function populate_loads!(model::ShellModel)
-    fill!(model.P, 0.0)
-
-    for load in model.loads
-        populate_load!(model, load)
-    end
-    _record_loads!(model)
-end
-
-"""
     populate_loads!(model::Model)
 
-Generate the nodal force vectors for a unified model.
+Generate the nodal force vectors `model.P` (external) and `model.Pf` (fixed-end) and
+record the loads' inputs (`_record_loads!`).
 """
 function populate_loads!(model::Model)
     fill!(model.P, 0.0)
@@ -401,13 +360,11 @@ function _record_loads!(model)
 end
 
 """The solution `model.u` now belongs to the loads of the current generation."""
-_mark_u_solved!(model::Union{Model, ShellModel}) = (model._u_generation = model._load_generation; nothing)
-_mark_u_solved!(::AbstractModel) = nothing      # models without sensitivities
+_mark_u_solved!(model::Model) = (model._u_generation = model._load_generation; nothing)
 
 """`model.u` was written by a solve that is not the linear one of the current loads (P-Δ):
 the linear sensitivities must refuse it (register A-14)."""
-_mark_u_unsolved!(model::Union{Model, ShellModel}) = (model._u_generation = -1; nothing)
-_mark_u_unsolved!(::AbstractModel) = nothing
+_mark_u_unsolved!(model::Model) = (model._u_generation = -1; nothing)
 
 # Function barrier: `model.loads` has an abstract field type, so its iteration is made
 # concrete here.

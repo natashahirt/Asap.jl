@@ -53,7 +53,7 @@ function _sx_space_frame(load_sets; E = _SX_E, G = _SX_G)
     for (c, f) in load_sets
         append!(loads, f(nodes, els, c))
     end
-    model = FrameModel(nodes, els, loads)
+    model = Model(nodes, els, loads)
     solve!(model)
     assert_equilibrium(model)
     return copy(model.u)
@@ -74,7 +74,7 @@ function _sx_cantilever(L, n, P; E = _SX_E, G = _SX_G)
     nodes = [_sx_node(L * (i - 1) / n, 0.0, 0.0, i == 1 ? :fixed : :free) for i in 1:(n + 1)]
     sec = _sx_section(; E, G)
     els = [Element(nodes[i], nodes[i + 1], sec) for i in 1:n]
-    model = FrameModel(nodes, els, AbstractLoad[NodeForce(nodes[end], P .* u"N")])
+    model = Model(nodes, els, AbstractLoad[NodeForce(nodes[end], P .* u"N")])
     solve!(model)
     assert_equilibrium(model)
     return copy(model.u), nodes[end].globalID
@@ -96,7 +96,7 @@ function _sx_portal()
                          NodeForce(top[5], [0.0, 0.0, -12e3] .* u"N"),
                          LineLoad(els[1], [0.0, 0.0, -5e3] .* u"N/m"),
                          LineLoad(els[6], [0.0, 0.0, -5e3] .* u"N/m")]
-    model = FrameModel(vcat(top, base), els, loads)
+    model = Model(vcat(top, base), els, loads)
     solve!(model)
     assert_equilibrium(model)
     return copy(model.u), top
@@ -111,7 +111,7 @@ function _sx_propped(k; L = 6.0, n = 4, P = -50e3)
              for i in 1:(n + 1)]
     sec = _sx_section()
     els = [Element(nodes[i], nodes[i + 1], sec) for i in 1:n]
-    model = FrameModel(nodes, els, AbstractLoad[NodeForce(nodes[n ÷ 2 + 1], [0.0, 0.0, P] .* u"N")])
+    model = Model(nodes, els, AbstractLoad[NodeForce(nodes[n ÷ 2 + 1], [0.0, 0.0, P] .* u"N")])
     k === nothing || add_springs!(model, Spring(nodes[end], [0.0u"N/m", 0.0u"N/m", k * u"N/m"]))
     solve!(model)
     assert_equilibrium(model)
@@ -159,7 +159,7 @@ function _sx_pressure_loads(shells, q)
 end
 
 function _sx_shell_solve(nodes, shells, loads)
-    model = ShellModel(nodes, shells, loads)
+    model = Model(nodes, shells, loads)
     solve!(model)
     assert_equilibrium(model)
     return model

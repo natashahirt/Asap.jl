@@ -177,7 +177,7 @@ using LinearAlgebra: norm
     @testset "Reactions include K_G (frame and unified model)" begin
         sec = Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1e-5, 7850.0)
         L = 4.0; P = 200e3; V = 5e3
-        for M in (FrameModel, Model)
+        for M in (Model,)
             n = [Node([0.0, 0.0, 0.0], :fixed), Node([0.0, 0.0, L / 2], :free),
                  Node([0.0, 0.0, L], :free)]
             m = M(n, [Element(n[1], n[2], sec), Element(n[2], n[3], sec)],

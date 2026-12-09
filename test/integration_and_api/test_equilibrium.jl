@@ -72,12 +72,6 @@ end
         # The sums are not trivially zero: the gross force is of the size of the loads.
         @test r.force_scale > 2.0e4
 
-        # FrameModel with the same loads
-        m2, n, e = frame_model()
-        fm = FrameModel(n, e, m2.loads)
-        solve!(fm)
-        @test (check_equilibrium(fm); true)
-
         # Shell model: pressure on an inclined, offset triangulated plate (AreaLoad to nodes)
         corners = [[2.0, 1.0, 0.5], [6.0, 1.0, 1.5], [6.0, 4.0, 1.5], [2.0, 4.0, 0.5]]
         grid = [Node(corners[1] .+ (i / 4) .* (corners[2] .- corners[1]) .+
@@ -89,7 +83,7 @@ end
             push!(shells, ShellTri3((a, b, c), 0.2, 30e9, 0.2; ρ = 0.0))
             push!(shells, ShellTri3((a, c, d), 0.2, 30e9, 0.2; ρ = 0.0))
         end
-        sm = ShellModel(vec(grid), shells,
+        sm = Model(vec(grid), shells,
             Asap.AbstractLoad[AreaLoad(shells, [1.0e3, -2.0e3, -5.0e3]),
                               NodeForce(grid[3, 2], [0.0, 0.0, -1.0e4])])
         solve!(sm)
@@ -220,15 +214,15 @@ end
         @test (check_equilibrium(solve_with_defect!(model, m -> nothing)); true)
     end
 
-    @testset "Planted defects: ShellModel" begin
-        # ShellModel (no Pf): one node's lump of an AreaLoad halved.
+    @testset "Planted defects: shell-only Model" begin
+        # shell-only Model (Pf zero): one node's lump of an AreaLoad halved.
         grid = [Node([i, j, 0.0], (i == 0 || i == 3) ? :fixed : :free) for i in 0.0:1.0:3.0, j in 0.0:1.0:2.0]
         shells = ShellTri3[]
         for i in 1:3, j in 1:2
             a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
             push!(shells, ShellTri3((a, b, c), 0.2, 30e9, 0.2; ρ = 0.0), ShellTri3((a, c, d), 0.2, 30e9, 0.2; ρ = 0.0))
         end
-        mk() = ShellModel(vec(grid), shells, Asap.AbstractLoad[AreaLoad(shells, 4.0e3)])
+        mk() = Model(vec(grid), shells, Asap.AbstractLoad[AreaLoad(shells, 4.0e3)])
         sm = mk()
         solve!(sm)
         @test (check_equilibrium(sm); true)
@@ -432,7 +426,7 @@ end
         base = Node([0.0, 0.0, 0.0], :fixed)
         W = Node([0.5, 0.0, 0.0], :free)
         T = Node([0.5, 0.0, 3.0], :free)
-        lm = FrameModel([base, W, T], [Element(W, T, sec)],
+        lm = Model([base, W, T], [Element(W, T, sec)],
                         Asap.AbstractLoad[NodeForce(T, [1000.0, 0.0, -1000.0])])
         process!(lm)
         links = [RigidLink(base, W)]

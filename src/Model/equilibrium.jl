@@ -242,7 +242,7 @@ end
 # Reactions: supports (model.reactions) and grounded springs (−k u)
 # -----------------------------------------------------------------------------
 
-function _eq_reactions!(acc::_EqSum, model::Union{FrameModel, ShellModel, Model},
+function _eq_reactions!(acc::_EqSum, model::Model,
                         r::AbstractVector{Float64})
     for node in model.nodes
         g = node.globalID
@@ -252,8 +252,7 @@ function _eq_reactions!(acc::_EqSum, model::Union{FrameModel, ShellModel, Model}
     return acc
 end
 
-_eq_springs!(acc::_EqSum, ::ShellModel, ::AbstractVector{Float64}) = acc
-function _eq_springs!(acc::_EqSum, model::Union{FrameModel, Model}, u::AbstractVector{Float64})
+function _eq_springs!(acc::_EqSum, model::Model, u::AbstractVector{Float64})
     for sp in model.springs
         g = sp.node.globalID
         k = sp.stiffness
@@ -267,7 +266,7 @@ end
 """
 The centre (m) and the diagonal (m) of the bounding box of the model's nodes.
 """
-function _eq_model_box(model::AbstractModel)
+function _eq_model_box(model::Model)
     lo = (Inf, Inf, Inf)
     hi = (-Inf, -Inf, -Inf)
     for node in model.nodes
@@ -308,7 +307,7 @@ force_scale, moment_scale, rtol)` (m, N, N·m) when it holds; throws an
   and the rotational entries as couples (6-DOF nodes), as written by the last linear
   solve's post-processing. Reactions and `u` from a solve older than the current loads
   do not balance them and fail the check.
-- **Grounded springs** (`FrameModel`, `Model`): each spring is a support, its reaction
+- **Grounded springs**: each spring is a support, its reaction
   on the structure is −k ⊙ u at its node (forces at the node position, rotational terms
   as couples), from `spring.stiffness` and `model.u`. A spring on a fixed DOF adds zero
   (u = 0 there; the fixed DOF's reaction already carries the load).
@@ -347,7 +346,7 @@ the model sits in the global frame. `rtol = 1e-8` allows the solve residual
 reactions roughly double the gross sums, so a relative defect δ in one of N equal loads
 is caught only when δ > 2N · rtol (about δ > 2 % for N = 10⁶).
 """
-function check_equilibrium(model::AbstractModel; rtol::Float64 = 1e-8)
+function check_equilibrium(model::Model; rtol::Float64 = 1e-8)
     model.processed || throw(ArgumentError(
         "check_equilibrium: the $(nameof(typeof(model))) is not processed or solved."))
     kind = model._reactions_from
@@ -376,7 +375,7 @@ The verdict of a filled global sum `acc` (the tolerance rule of
 [`check_equilibrium`](@ref)): the result NamedTuple, or the `:equilibrium`
 [`AsapAnalysisError`](@ref) (`column` > 0 names a basis column).
 """
-function _eq_verdict(acc::_EqSum, ℓ::Float64, model::AbstractModel, column::Int)
+function _eq_verdict(acc::_EqSum, ℓ::Float64, model::Model, column::Int)
     rtol = acc.rtol
     fscale = acc.Fg + acc.Cg / ℓ
     mscale = acc.Rg + acc.Cg
@@ -409,7 +408,7 @@ geometric stiffness (moments are taken about the undeformed positions, as the mo
 refuses a P-Δ solve), and the load types the model path refuses. `DimensionMismatch` on
 the size of `U`.
 """
-function check_equilibrium(model::AbstractModel, f::StiffnessFactor,
+function check_equilibrium(model::Model, f::StiffnessFactor,
                            U::StridedMatrix{Float64},
                            basis::AbstractVector{<:AbstractVector{<:AbstractLoad}};
                            rtol::Float64 = 1e-8)

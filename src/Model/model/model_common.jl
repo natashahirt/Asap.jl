@@ -1,6 +1,3 @@
-abstract type AbstractModel end
-abstract type ElementModel <: AbstractModel end  # Models with single .elements field
-
 """
     _ScatterMap
 
@@ -25,7 +22,7 @@ const _LinkState = Tuple{Node, Node, NTuple{6, Bool}}
 A factor of a model's stiffness on its solve DOFs, with an exact record of the state it
 was factored from (docs/solve_plan.md §2.1, §2.3). Built by [`factor_stiffness`](@ref)
 and refreshed by [`refactor!`](@ref) (src/Model/analysis/linear_solve.jl); defined here,
-before the model types, because the models' `_factor` slot holds one.
+before `Model`, because the model's `_factor` slot holds one.
 
 The factored matrix is `K = (Gᵀ (S [− S_shell] [+ K_G]) G)[dofs, dofs]`, with `G` the
 rigid-link master/slave map, or `S[dofs, dofs]` when nothing is tied.
@@ -40,12 +37,13 @@ Fields:
 
 - `factor`, `kind`: the factor and the ladder rung that produced it (`:cholesky`,
   `:ldlt` or `:lu`; only `:cholesky` without a geometric stiffness, A-10).
-- `model`: the model it was factored from (compared with `===`; a strong reference).
+- `model`: the `Model` it was factored from (compared with `===`; a strong reference).
+  Typed `Any`: `StiffnessFactor` is defined before `Model` (whose `_factor` slot holds
+  one), and the reads assert what they use.
 - `positions`: every node position at factoring, an exact copy.
-- `spring_k`: `spring.stiffness` of every spring of the model, concatenated (`FrameModel`,
-  `Model`; empty otherwise).
+- `spring_k`: `spring.stiffness` of every spring of the model, concatenated.
 - `sections`, `eccentricities`: every frame element's `section` and `eccentricity` at
-  factoring, in `_frame_elements(model)` order (`FrameModel`, `Model`; empty otherwise),
+  factoring, in `model.frame_elements` order,
   compared with `===` (both are isbits). Assigning either field changes the stiffness
   without touching S; `update!` or `process!` reassembles and bumps the generation.
 - `generation`: the model's `_stiffness_generation` at factoring; `-1` on a `deepcopy`
@@ -67,7 +65,7 @@ Fields:
 mutable struct StiffnessFactor
     factor::Union{SparseArrays.CHOLMOD.Factor{Float64, Int}, SparseArrays.UMFPACK.UmfpackLU{Float64, Int}}
     kind::Symbol
-    model::AbstractModel
+    model::Any
     positions::Vector{NTuple{3, Float64}}
     spring_k::Vector{Float64}
     sections::Vector{Section}
@@ -108,45 +106,12 @@ function Base.deepcopy_internal(f::StiffnessFactor, d::IdDict)
 end
 
 # =============================================================================
-# Shared Model Initialization
-# =============================================================================
-
-"""Default model state values for initializing any model type."""
-function _default_model_state(n_dof::Int)
-    (
-        DOFs = Bool[],
-        nDOFs = 0,
-        freeDOFs = Int64[],
-        fixedDOFs = Int64[],
-        S = spzeros(Float64, n_dof, n_dof),
-        P = zeros(n_dof),
-        u = zeros(n_dof),
-        reactions = zeros(n_dof),
-        compliance = 0.0,
-        tol = 1e-6,
-        processed = false
-    )
-end
-
-# =============================================================================
 # make_ids! - Assign sequential IDs to model components
 # =============================================================================
 
 function make_ids!(nodes::Vector{Node})
     for (i, node) in enumerate(nodes)
         node.nodeID = i
-    end
-end
-
-function make_ids!(elements::Vector{<:FrameElement})
-    for (i, element) in enumerate(elements)
-        element.elementID = i
-    end
-end
-
-function make_ids!(elements::Vector{<:ShellElement})
-    for (i, element) in enumerate(elements)
-        element.elementID = i
     end
 end
 

@@ -29,7 +29,7 @@ write `model.u` (m, rad), `model.compliance` and the post-processed element forc
 reactions, the operations of the writer's `solve!` in its order without the writer's
 factor slot (`model._factor` is not filled). Processes the model first if needed.
 """
-function _first_order_state!(model::AbstractModel)
+function _first_order_state!(model::Model)
     model.processed || process!(model)
     f = factor_stiffness(model)
     idx = model.freeDOFs
@@ -51,7 +51,7 @@ end
 Internal helper: solve the buckling eigenvalue problem of `model.S` and `Kg` on the free
 DOFs for up to `n_requested` modes. Returns a `BucklingResult`.
 """
-function _solve_buckling_eigen(model::AbstractModel, Kg::AbstractMatrix{Float64}, n_requested::Int)
+function _solve_buckling_eigen(model::Model, Kg::AbstractMatrix{Float64}, n_requested::Int)
     free_dofs = model.freeDOFs
     n_dofs = model.nDOFs
     n_free = length(free_dofs)
@@ -132,7 +132,7 @@ Perform linear buckling analysis to find critical load factors and mode shapes.
 Solves the eigenvalue problem: (K + λ·Kg)φ = 0
 
 # Arguments
-- `model`: Structural model (FrameModel, Model or ShellModel)
+- `model`: Structural model
 - `n::Int`: Number of buckling modes to compute (default: 6)
 
 # Returns
@@ -162,13 +162,13 @@ end
 - Mode shapes are normalized to unit maximum
 - For accuracy, use sufficient mesh refinement in slender members
 """
-function solve_buckling!(model::Union{FrameModel, Model, ShellModel}; n::Int = 6)
+function solve_buckling!(model::Model; n::Int = 6)
     _first_order_state!(model)  # processes the model first if needed
     return _solve_buckling_eigen(model, assemble_geometric_stiffness(model), n)
 end
 
 """
-    solve_buckling!(model::ShellModel, σ_uniform::Vector{Float64}; n=6) -> BucklingResult
+    solve_buckling!(model::Model, σ_uniform::Vector{Float64}; n=6) -> BucklingResult
 
 Perform linear buckling analysis with prescribed uniform membrane forces.
 
@@ -176,7 +176,8 @@ This is useful for validation against analytical solutions where you know
 the stress state (e.g., uniform compression).
 
 # Arguments
-- `model::ShellModel`: Processed shell model (must have BCs applied via node.dof)
+- `model::Model`: Processed shell-only model (must have BCs applied via node.dof; a frame
+  element throws, see `assemble_geometric_stiffness(model, σ_uniform)`)
 - `σ_uniform::Vector{Float64}`: [Nxx, Nyy, Nxy] membrane forces [N/m]
   - Nxx < 0 for compression in x
   - Nyy < 0 for compression in y
@@ -201,7 +202,7 @@ result = solve_buckling!(model, σ_unit; n=4)
 Ncr_computed = result.load_factors[1] * 1.0
 ```
 """
-function solve_buckling!(model::ShellModel, σ_uniform::Vector{Float64}; n::Int = 6)
+function solve_buckling!(model::Model, σ_uniform::Vector{Float64}; n::Int = 6)
     model.processed || process!(model)
     return _solve_buckling_eigen(model, assemble_geometric_stiffness(model, σ_uniform), n)
 end
@@ -215,7 +216,7 @@ end
 
 Convenience function to get just the first (most critical) buckling load factor.
 """
-function critical_load_factor(model::Union{FrameModel, Model, ShellModel})
+function critical_load_factor(model::Model)
     result = solve_buckling!(model; n=1)
     return result.n_modes > 0 ? result.load_factors[1] : Inf
 end
@@ -225,6 +226,6 @@ end
 
 Check if structure is stable under current loading (λ_cr > 1.0).
 """
-function is_stable(model::Union{FrameModel, Model, ShellModel})
+function is_stable(model::Model)
     return critical_load_factor(model) > 1.0
 end

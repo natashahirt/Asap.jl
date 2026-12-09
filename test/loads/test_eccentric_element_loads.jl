@@ -248,9 +248,8 @@ end
         _el_check([b1, b2, t1, t2], [c1, c2, bm], Asap.AbstractLoad[mk(bm)])
     end
 
-    @testset "every assembly path ($M): Pf, element.Q, load_matrix, solve(model, cases)" for M in (FrameModel, Model)
-        # The three populate_load! methods (model::FrameModel, model::Model,
-        # Pf::Vector via load_matrix) give the same Rᵀ Teᵀ q; element.Q (read by
+    @testset "every assembly path ($M): Pf, element.Q, load_matrix, solve(model, cases)" for M in (Model,)
+        # The populate_load! methods (model::Model, Pf::Vector via load_matrix) give the same Rᵀ Teᵀ q; element.Q (read by
         # post_process_elements!) holds it; the multi-case solve matches solve!.
         a = _el_node([0.0, 0, 0], :fixed); b = _el_node([3.0, 1.0, 2.0])
         el = Element(a, b, _EL_SEC; eccentricity = (0.0, 0.0, 0.3, -0.2)); el.Ψ = 0.4

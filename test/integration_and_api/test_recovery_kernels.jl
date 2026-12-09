@@ -176,7 +176,7 @@ _rk_rel(a, b) = maximum(abs.(a .- b)) / maximum(abs.(b))
             push!(shells, ShellTri3((a, c, d), 0.15, 30e9, 0.2; ρ = 0.0))
         end
         loads = [NodeForce(nd, [200.0, -100.0, -5e3]) for nd in grid if nd.position[1] == 1.0]
-        m = ShellModel(vec(grid), shells, loads)
+        m = Model(vec(grid), shells, loads)
         solve!(m)
         ws = ShellForcesWorkspace()
         M = zeros(3)
@@ -218,7 +218,7 @@ _rk_rel(a, b) = maximum(abs.(a .- b)) / maximum(abs.(b))
         end
         loads = [NodeMoment(grid[nx+1, j+1], [0.0, M0 / b * (b / ny) * ((j == 0 || j == ny) ? 0.5 : 1.0), 0.0])
                  for j in 0:ny]
-        m = ShellModel(vec(grid), shells, loads)
+        m = Model(vec(grid), shells, loads)
         solve!(m)
         # The ShellTri3 centroid values scatter a few per cent about the uniform state
         # (measured: 0.5-4 %), so the check is on the area-weighted mean of the larger

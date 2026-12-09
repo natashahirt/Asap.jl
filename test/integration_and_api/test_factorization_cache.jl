@@ -14,7 +14,7 @@ using Unitful
         1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4", 7850.0u"kg/m^3",
     )
     element = Element(n1, n2, section)
-    model = FrameModel(
+    model = Model(
         [n1, n2],
         [element],
         [NodeForce(n2, [1000.0u"N", 0.0u"N", 0.0u"N"])],
@@ -55,7 +55,7 @@ end
                 1.0e-4u"m^4", 1.0e-5u"m^4", 1.0e-6u"m^4", 7850.0u"kg/m^3")
     e1 = Element(n1, n2, s)
     e2 = Element(n2, n3, s)
-    model = FrameModel([n1, n2, n3], [e1, e2],
+    model = Model([n1, n2, n3], [e1, e2],
                        [NodeForce(n3, [0.0u"N", 0.0u"N", -1000.0u"N"])])
     solve!(model)
     assert_equilibrium(model)
@@ -81,7 +81,7 @@ end
             1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4", 7850.0u"kg/m^3",
         )
         element = Element(n1, n2, section)
-        model = FrameModel([n1, n2], [element],
+        model = Model([n1, n2], [element],
                            [NodeForce(n2, [0.0u"N", 0.0u"N", -1000.0u"N"])])
         process!(model)
         add_springs!(model, [Spring(n2, [0.0u"N/m", 0.0u"N/m", k])])
@@ -126,7 +126,7 @@ end
         1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4", 7850.0u"kg/m^3",
     )
     element = Element(n1, n2, section)
-    model = FrameModel([n1, n2], [element],
+    model = Model([n1, n2], [element],
                        [NodeForce(n2, [0.0u"N", 0.0u"N", -1000.0u"N"])])
     solve!(model)
     assert_equilibrium(model)
@@ -149,7 +149,7 @@ end
 
     n1b = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
     n2b = Node([4.0u"m", 0.0u"m", 0.0u"m"], :free)
-    fresh = FrameModel([n1b, n2b], [Element(n1b, n2b, section)],
+    fresh = Model([n1b, n2b], [Element(n1b, n2b, section)],
                        [NodeForce(n2b, [0.0u"N", 0.0u"N", -1000.0u"N"])])
     solve!(fresh)
     assert_equilibrium(fresh)

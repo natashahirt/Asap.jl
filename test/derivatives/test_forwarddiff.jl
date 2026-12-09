@@ -5,7 +5,7 @@ ForwardDiff duals and Asap: what is supported and what is pinned unsupported
 History: menegroth Phase 0.2 asked whether `ForwardDiff.Dual` numbers propagate through
 frame assembly + solve, shell assembly + solve and `condense_floor`; none did. Asap
 now differentiates by implicit differentiation instead. The supported route is
-`displacement_tangent` / `displacement_adjoint` (Model, ShellModel) and
+`displacement_tangent` / `displacement_adjoint` (frame, mixed and shell-only `Model`) and
 `condense_floor_tangent`, checked against closed forms and finite differences in
 test_implicit_tangent.jl, test_implicit_adjoint.jl and test_floor_tangent.jl; those
 functions evaluate the generic element kernels with duals (test_element_kernels.jl)
@@ -57,7 +57,7 @@ function _shell_tip_w(t; E = 30e9)
         push!(shells, Asap.ShellTri3((a, c, d), t * u"m", E * u"Pa", 0.2; ρ = 0.0))
     end
     loads = Asap.AbstractLoad[NodeForce(grid[4, j], [0.0u"N", 0.0u"N", -500.0u"N"]) for j in 1:2]
-    model = Asap.ShellModel(vec(grid), shells, loads)
+    model = Model(vec(grid), shells, loads)
     solve!(model)
     assert_equilibrium(model)
     return grid[4, 1].displacement[3]

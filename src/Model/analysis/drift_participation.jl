@@ -89,10 +89,6 @@ struct BatchedDriftParticipation
     nonframe::Vector{Float64}
 end
 
-# Frame elements that carry a 12-DOF `globalID` and GCS `K`.
-_participation_elements(model::FrameModel) = model.elements
-_participation_elements(model::Model)      = model.frame_elements
-
 """
     _virtual_fields(f, V) -> Matrix
 
@@ -114,10 +110,10 @@ end
 Per-element participation `c[e, k] = u_{v,e}(k)ᵀ K_e u_{e}` for every virtual field
 (column `k`, solved on `f`) and the non-frame remainder `δ[k] − Σ_e c[e, k]`.
 """
-function _participation(model::AbstractModel, f::StiffnessFactor, u::AbstractVector,
+function _participation(model::Model, f::StiffnessFactor, u::AbstractVector,
                         V::Matrix{Float64}, δ::AbstractVector)
     uv = _virtual_fields(f, V)
-    els = _participation_elements(model)
+    els = model.frame_elements
     nk = size(V, 2)
     ids = Vector{Int64}(undef, length(els))
     c = Matrix{Float64}(undef, length(els), nk)
@@ -126,8 +122,9 @@ function _participation(model::AbstractModel, f::StiffnessFactor, u::AbstractVec
     return ids, c, nonframe
 end
 
-# Function barrier over the model's abstractly typed frame-element vector (one dynamic
-# call per participation, not one per element).
+# Function barrier over the model's frame-element vector: the loop is compiled for its
+# element type when the caller holds the model abstractly (one dynamic call per
+# participation, not one per element).
 function _participation!(c::Matrix{Float64}, ids::Vector{Int64}, els::Vector{E},
                          u::AbstractVector, uv::Matrix{Float64}) where {E}
     nk = size(c, 2)
@@ -142,7 +139,7 @@ function _participation!(c::Matrix{Float64}, ids::Vector{Int64}, els::Vector{E},
     return nothing
 end
 
-function _check_participation_sizes(model::AbstractModel, u::AbstractVector, n::Int,
+function _check_participation_sizes(model::Model, u::AbstractVector, n::Int,
                                     who::String)
     n == model.nDOFs || throw(DimensionMismatch(
         "$who: the virtual load has $n rows; the model has nDOFs = $(model.nDOFs)."))
@@ -170,7 +167,7 @@ section assigned without `update!`, or a condensation's internal factor), and
 `DimensionMismatch` on sizes. `u` is not checked against `f`: it must be the solution on
 `f`, or the decomposition is of another state.
 """
-function drift_participation(model::AbstractModel, f::StiffnessFactor,
+function drift_participation(model::Model, f::StiffnessFactor,
                              u::AbstractVector{<:Real}, v::AbstractVector{<:Real})
     _check_participation_sizes(model, u, length(v), "drift_participation")
     _check_consumer_factor(f, model, "drift_participation")
@@ -190,7 +187,7 @@ Participation for several virtual loads at once: the columns of `V` (each an
 — 40–80 story/direction drift constraints at the cost of one solve rather than one per
 constraint. Same requirements and errors as the vector method.
 """
-function drift_participation(model::AbstractModel, f::StiffnessFactor,
+function drift_participation(model::Model, f::StiffnessFactor,
                              u::AbstractVector{<:Real}, V::AbstractMatrix{<:Real})
     _check_participation_sizes(model, u, size(V, 1), "drift_participation")
     _check_consumer_factor(f, model, "drift_participation")
@@ -224,7 +221,7 @@ predicted from the *current* factor without a fresh solve — one extra RHS, lik
 the virtual-load solve in [`drift_participation`](@ref). Same factor checks and errors
 as `drift_participation(model, f, u, v)`.
 """
-function linear_response(model::AbstractModel, f::StiffnessFactor, p::AbstractVector{<:Real})
+function linear_response(model::Model, f::StiffnessFactor, p::AbstractVector{<:Real})
     length(p) == model.nDOFs || throw(DimensionMismatch(
         "linear_response: the load vector has length $(length(p)); the model has " *
         "nDOFs = $(model.nDOFs)."))
