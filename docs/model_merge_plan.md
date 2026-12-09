@@ -18,11 +18,11 @@ truss type is already gone (69e48f1). After this piece: one `Model`, one method 
    with the cause stated (e.g. assembly order).
 
 ## Design
-- `mutable struct Model{F<:FrameElement, S<:ShellElement, L<:AbstractLoad}` with concrete
-  `frame_elements::Vector{F}`, `shell_elements::Vector{S}`, `loads::Vector{L}`. Today `Model`'s
-  element fields are abstract (`Vector{<:FrameElement}`), which is why the frame path needed function
-  barriers and why `create_S!(::Model)` allocates 38 MB; the parameters make every loop type-stable,
-  matching what `FrameModel{E,L}`/`ShellModel{E,L}` buy now. Empty lists carry a concrete element type
+- `mutable struct Model{F<:FrameElement, S<:ShellElement}` with concrete `const frame_elements::Vector{F}`
+  and `const shell_elements::Vector{S}`; `loads::Vector{<:AbstractLoad}` stays abstract, as in base, so
+  `model.loads = v` stores the caller's vector (a load type parameter copied on assignment and silently
+  dropped later pushes; critic finding, fixed in f79f77a). Concrete element fields make the element loops
+  type-stable, matching what `FrameModel{E,L}`/`ShellModel{E,L}` buy now. Empty lists carry a concrete element type
   (`ShellTri3[]`, `Element{FixedFixed}[]`, as the current convenience constructors do).
   Mixed frame types (released + fixed members) stay a small Union element type — check its
   inference cost against the current `FrameModel` benchmarks.
@@ -40,9 +40,11 @@ truss type is already gone (69e48f1). After this piece: one `Model`, one method 
 
 ## Pieces (one commit each, on branch lean/model; base = integration head after lean/folds)
 0. Copy this plan to Asap `docs/model_merge_plan.md`.
-1. Parametric `Model{F,S,L}` + constructors; FrameModel/ShellModel untouched. Check: suite, snapshot
-   bitwise, JET on `create_S!(::Model)`/`solve!` no worse, `@allocated` of `create_S!(::Model)`
-   (expect the 38 MB to go).
+1. Parametric `Model{F,S}` + constructors; FrameModel/ShellModel untouched. Check: suite, snapshot
+   bitwise, JET on `create_S!(::Model)`/`solve!` no worse, `@allocated` of `create_S!(::Model)`.
+   Measured: the ~32–38 MB `create_S!` allocates on shell and mixed models is the COO triplets and the
+   sparse matrix themselves; field abstraction was only ~100 KB of it (mixed 32.43 → 32.33 MB). The
+   clear gain is frame `solve!`, 611 KB → 123 KB.
 2. One pipeline file at a time (dof_indexing, element_processing, stiffness_assembly, load_assembly,
    spring_assembly, processing_pipeline, model_updates, stiffness_scatter, linear_solve,
    postprocessing, equilibrium, utilities, drift_participation, sensitivity, legacy_writer,
