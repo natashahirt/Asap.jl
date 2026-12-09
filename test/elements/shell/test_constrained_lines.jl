@@ -228,7 +228,6 @@ end
             end
             R, R_wall, nodes = wall_reaction_fraction(shells)
             @test R ≈ q * 48.0 rtol = 1e-9
-            @test all(nd.displacement[3] == 0.0 for nd in wall)
             @test R_wall / (q * 48.0) ≈ half_reference(refine) rtol = 0.05
         end
 

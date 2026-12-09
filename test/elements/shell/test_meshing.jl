@@ -176,6 +176,12 @@ using LinearAlgebra
                                          refinement_edge_length = 0.25,
                                          refinement_targets = [Node([4.0, 3, 0], :free)])   # Ruppert (A)
         @test_throws ArgumentError VaultShell(sloped(), sec, (1.0, 0.0), 0.5)
+        # an interior Node off the corners' plane would kink the surface the same way
+        flat() = [Node([0.0, 0, 0], :pinned), Node([8.0, 0, 0], :pinned),
+                  Node([8.0, 6, 0], :pinned), Node([0.0, 6, 0], :pinned)]
+        @test_throws ArgumentError Shell(flat(), 4, sec; interior_nodes = [Node([4.0, 3, 0.5], :free)])
+        @test_throws ArgumentError Shell(flat(), sec; target_edge_length = 0.5,
+                                         interior_nodes = [Node([4.0, 3, 0.5], :free)])
         # within 1 mm is level; generated nodes sit at the mean
         near = [Node([0.0, 0, 3.0], :pinned), Node([8.0, 0, 3.0005], :pinned),
                 Node([8.0, 6, 3.0], :pinned), Node([0.0, 6, 3.0005], :pinned)]

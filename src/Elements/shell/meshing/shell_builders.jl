@@ -114,8 +114,6 @@ function Shell(
     # local frame, as `_check_polygon` expects).
     x0, y0 = minimum(first, boundary_pts), minimum(last, boundary_pts)
     _check_polygon([(p[1] - x0, p[2] - y0) for p in boundary_pts], "Shell outline")
-    area = _polygon_area(boundary_pts)
-    @assert abs(area) > 1e-12 "Shell polygon is degenerate (zero area). Check corner positions."
     
     # ===========================================================================
     # Mesh sizes (SI numbers, m)
@@ -318,6 +316,10 @@ function Shell(
         # Nodes: the corners and interior Nodes themselves; generated points at
         # the corners' z, with the edge fixity on the outer boundary.
         z_val = _level_z(corners)
+        for nd in interior_nodes
+            abs(nd.position[3] - z_val) <= 1e-3 || throw(ArgumentError(
+                "interior node at z = $(nd.position[3]) m is not on the shell plane z = $z_val m"))
+        end
         tri_points = DT.get_points(tri)
         node_map = Dict{Int, Node}()
         for (i, corner) in enumerate(corners)
