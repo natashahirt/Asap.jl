@@ -91,7 +91,7 @@ upper triangular, so the solve is exact). With the start-end sign map
 
 then each load's field from `accumulate_force!`. The end-force part of the torsion is
 zero by construction for `FixedFree`, `FreeFixed` and `FreeFree`, whose local K has
-`G = J = 0` (`_frame_local_K!`); a `TributaryLoad` with a distributed torque adds its
+`G = J = 0` (`_frame_local_K!`; `Joist` and the `_torsion` one-end releases keep GJ); a `TributaryLoad` with a distributed torque adds its
 own field (its start share after the release, less the torque applied up to `x`).
 """
 function _internal_forces!(out, element::Element, u_e::AbstractVector{Float64},

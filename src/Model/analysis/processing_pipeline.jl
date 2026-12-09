@@ -38,8 +38,8 @@ _bends(::CompositeShellTri3) = true
 """Whether each end of a frame element passes rotational stiffness to its node (an
 unreleased end): `(start, end)`."""
 _rotation_ends(::Element{FixedFixed}) = (true, true)
-_rotation_ends(::Element{FixedFree}) = (true, false)
-_rotation_ends(::Element{FreeFixed}) = (false, true)
+_rotation_ends(::Element{<:_FixedFreeBending}) = (true, false)
+_rotation_ends(::Element{<:_FreeFixedBending}) = (false, true)
 _rotation_ends(::Element{<:Union{FreeFree, Joist}}) = (false, false)
 
 """Index of `nd` in `nodes`, or 0 if it is not in the model."""

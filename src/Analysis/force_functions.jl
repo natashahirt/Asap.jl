@@ -146,7 +146,7 @@ function MLine_freefixed(w, L, x)
     R1 * x - w * x^2 / 2
 end
 
-MLine(::Element{FreeFixed}, w, L, x) = MLine_freefixed(w, L, x)
+MLine(::Element{<:_FreeFixedBending}, w, L, x) = MLine_freefixed(w, L, x)
 
 
 """
@@ -162,7 +162,7 @@ function VLine_freefixed(w, L, x)
     R1 - w * x
 end
 
-VLine(::Element{FreeFixed}, w, L, x) = VLine_freefixed(w, L, x)
+VLine(::Element{<:_FreeFixedBending}, w, L, x) = VLine_freefixed(w, L, x)
 
 """
     DLine_freefixed(w, L, x, E, I)
@@ -178,7 +178,7 @@ function DLine_freefixed(w, L, x, E, I)
     w * x / 48 / E / I * (L^3 - 3L * x^2 + 2x^3)
 end
 
-DLine(::Element{FreeFixed}, w, L, x, E, I) = DLine_freefixed(w, L, x, E, I)
+DLine(::Element{<:_FreeFixedBending}, w, L, x, E, I) = DLine_freefixed(w, L, x, E, I)
 
 
 """
@@ -195,7 +195,7 @@ function ThetaLine_freefixed(w, L, x, E, I)
     w/48/E/I * (L^3 - 9L*x^2 + 8x^3)
 end
 
-ThetaLine(::Element{FreeFixed}, w, L, x, E, I) = ThetaLine_freefixed(w, L, x, E, I)
+ThetaLine(::Element{<:_FreeFixedBending}, w, L, x, E, I) = ThetaLine_freefixed(w, L, x, E, I)
 
 """
     MLine_fixedfree(w, L, x)
@@ -206,7 +206,7 @@ function MLine_fixedfree(w, L, x)
     MLine_freefixed(w, L, L-x)
 end
 
-MLine(::Element{FixedFree}, w, L, x) = MLine_fixedfree(w, L, x)
+MLine(::Element{<:_FixedFreeBending}, w, L, x) = MLine_fixedfree(w, L, x)
 
 """
     VLine_fixedfree(w, L, x)
@@ -217,7 +217,7 @@ function VLine_fixedfree(w, L, x)
     -VLine_freefixed(w, L, L-x)
 end
 
-VLine(::Element{FixedFree}, w, L, x) = VLine_fixedfree(w, L, x)
+VLine(::Element{<:_FixedFreeBending}, w, L, x) = VLine_fixedfree(w, L, x)
 
 """
     DLine_fixedfree(w, L, x, E, I)
@@ -232,7 +232,7 @@ function DLine_fixedfree(w, L, x, E, I)
     DLine_freefixed(w, L, L-x, E, I)
 end
 
-DLine(::Element{FixedFree}, w, L, x, E, I) = DLine_fixedfree(w, L, x, E, I)
+DLine(::Element{<:_FixedFreeBending}, w, L, x, E, I) = DLine_fixedfree(w, L, x, E, I)
 
 """
     ThetaLine_fixedfree(w, L, x, E, I)
@@ -247,7 +247,7 @@ function ThetaLine_fixedfree(w, L, x, E, I)
     -ThetaLine_freefixed(w, L, (L-x), E, I)
 end
 
-ThetaLine(::Element{FixedFree}, w, L, x, E, I) = ThetaLine_fixedfree(w, L, x, E, I)
+ThetaLine(::Element{<:_FixedFreeBending}, w, L, x, E, I) = ThetaLine_fixedfree(w, L, x, E, I)
 
 #### POINT - freefree
 
@@ -469,7 +469,7 @@ function MPoint_freefixed(P, L, x, frac)
     end
 end
 
-MPoint(::Element{FreeFixed}, P, L, x, frac) = MPoint_freefixed(P, L, x, frac)
+MPoint(::Element{<:_FreeFixedBending}, P, L, x, frac) = MPoint_freefixed(P, L, x, frac)
 
 """
     MPoint_fixedfree(P, L, x, frac)
@@ -480,7 +480,7 @@ function MPoint_fixedfree(P, L, x, frac)
     MPoint_freefixed(P, L, (L-x), 1-frac)
 end
 
-MPoint(::Element{FixedFree}, P, L, x, frac) = MPoint_fixedfree(P, L, x, frac)
+MPoint(::Element{<:_FixedFreeBending}, P, L, x, frac) = MPoint_fixedfree(P, L, x, frac)
 
 """
     VPoint_freefixed(P, L, x, frac)
@@ -500,7 +500,7 @@ function VPoint_freefixed(P, L, x, frac)
     x < a ? R1 : -R2
 end
 
-VPoint(::Element{FreeFixed}, P, L, x, frac) = VPoint_freefixed(P, L, x, frac)
+VPoint(::Element{<:_FreeFixedBending}, P, L, x, frac) = VPoint_freefixed(P, L, x, frac)
 
 """
     VPoint_fixedfree(P, L, x, frac)
@@ -511,7 +511,7 @@ function VPoint_fixedfree(P, L, x, frac)
     - VPoint_freefixed(P, L, (L-x), 1-frac)
 end
 
-VPoint(::Element{FixedFree}, P, L, x, frac) = VPoint_fixedfree(P, L, x, frac)
+VPoint(::Element{<:_FixedFreeBending}, P, L, x, frac) = VPoint_fixedfree(P, L, x, frac)
 
 """
     DPoint_freefixed(P, L, x, frac, E, I)
@@ -536,7 +536,7 @@ function DPoint_freefixed(P, L, x, frac, E, I)
 
 end
 
-DPoint(::Element{FreeFixed}, P, L, x, frac, E, I) = DPoint_freefixed(P, L, x, frac, E, I)
+DPoint(::Element{<:_FreeFixedBending}, P, L, x, frac, E, I) = DPoint_freefixed(P, L, x, frac, E, I)
 
 """
     DPoint_fixedfree(P, L, x, frac, E, I)
@@ -551,7 +551,7 @@ function DPoint_fixedfree(P, L, x, frac, E, I)
     DPoint_freefixed(P, L, (L-x), 1-frac, E, I)
 end
 
-DPoint(::Element{FixedFree}, P, L, x, frac, E, I) = DPoint_fixedfree(P, L, x, frac, E, I)
+DPoint(::Element{<:_FixedFreeBending}, P, L, x, frac, E, I) = DPoint_fixedfree(P, L, x, frac, E, I)
 
 """
     ThetaPoint_freefixed(P, L, x, frac, E, I)
@@ -575,7 +575,7 @@ function ThetaPoint_freefixed(P, L, x, frac, E, I)
 
 end
 
-ThetaPoint(::Element{FreeFixed}, P, L, x, frac, E, I) = ThetaPoint_freefixed(P, L, x, frac, E, I)
+ThetaPoint(::Element{<:_FreeFixedBending}, P, L, x, frac, E, I) = ThetaPoint_freefixed(P, L, x, frac, E, I)
 
 """
     ThetaPoint_fixedfree(P, L, x, frac, E, I)
@@ -590,4 +590,4 @@ function ThetaPoint_fixedfree(P, L, x, frac, E, I)
     -ThetaPoint_freefixed(P, L, (L-x), 1-frac, E, I)
 end
 
-ThetaPoint(::Element{FixedFree}, P, L, x, frac, E, I) = ThetaPoint_fixedfree(P, L, x, frac, E, I)
+ThetaPoint(::Element{<:_FixedFreeBending}, P, L, x, frac, E, I) = ThetaPoint_fixedfree(P, L, x, frac, E, I)

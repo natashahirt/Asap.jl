@@ -18,8 +18,8 @@ _rebind_load(ld::ElementLoad, ::FrameElement) = throw(ArgumentError(
         -> (; model, links, load_cases)
 
 An independent copy of `model` in which frame element `i` has the end release
-`releases[i]` (`:fixedfixed`, `:fixedfree`, `:freefixed`, `:freefree`, or
-`:joist`). Every other element, node, section, support, spring, and load is
+`releases[i]` (a key of `_ReleaseDict`: `:fixedfixed`, `:fixedfree`, `:freefixed`,
+`:freefree`, `:joist`, `:fixedfree_torsion`, `:freefixed_torsion`). Every other element, node, section, support, spring, and load is
 copied unchanged. The original model is not modified.
 
 The release is the element's type parameter, so each listed element is rebuilt

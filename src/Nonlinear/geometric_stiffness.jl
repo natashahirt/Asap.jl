@@ -145,7 +145,8 @@ between its ends, so its geometric stiffness is the axial-force-only (chord) for
 on the rotations: Wilson & Habibullah 1987, Eq. 7 (`wilson-habibullah-1987-pdelta`, PDF p. 6),
 "the exact form of the geometric stiffness for a column including axial force effects only".
 Other releases use the cubic form `local_geometric_stiffness(L, P)`; for one end released
-(`FixedFree`, `FreeFixed`) that form ignores the hinge (register A-50).
+(`FixedFree`, `FreeFixed` and their `_torsion` variants) that form ignores the hinge
+(register A-50). There are no torsion terms, so a release's torsion does not enter.
 """
 local_geometric_stiffness(::Type{<:Release}, L::Real, P::Real) = local_geometric_stiffness(L, P)
 
