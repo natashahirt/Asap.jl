@@ -211,6 +211,28 @@ end
     
 end
 
+@testset "Model stores the caller's load vector; element vectors are fixed (A-50 critic)" begin
+    # Assigning `model.loads` stores the caller's vector itself (no conversion copy), so a
+    # load pushed into it afterwards is in the model's next assembly. Cantilever tip under
+    # two 1000 N end loads: uz = 2 P L^3 / (3 E I) (Euler-Bernoulli, exact at the node).
+    n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([3.0, 0.0, 0.0], :free)
+    sec = Section(1e-2, 200e9, 80e9, 1e-4, 1e-4, 1e-5, 7850.0)
+    e = Element(n1, n2, sec)
+    m = Model([n1, n2], [e], [NodeForce(n2, [0.0, 0.0, -1000.0])])
+    solve!(m)
+    v = Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, -1000.0])]
+    m.loads = v
+    @test m.loads === v
+    push!(v, NodeForce(n2, [0.0, 0.0, -1000.0]))
+    update!(m; loads_only = true)
+    solve!(m)
+    @test m.u[n2.globalID[3]] ≈ -2 * 1000.0 * 3.0^3 / (3 * 200e9 * 1e-4)
+
+    # The element vectors are `const` fields: assigning one fails loudly (`push!` works).
+    @test_throws ErrorException m.frame_elements = Element[e]
+    @test_throws ErrorException m.shell_elements = ShellTri3[]
+end
+
 @testset "make_ids!" begin
     
     @testset "make_ids! numbers frame-only and shell-only models" begin

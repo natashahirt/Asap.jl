@@ -231,7 +231,7 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
     "_shell_K_global"             => (Asap._shell_K_global, (ShellTri3, Matrix{Float64}, Float64, Float64)),
     # A-44 piece 2: ShellTri3 on the MITC3+ kernel; the single-node-attachment check
     "_shell_local_K"              => (Asap._shell_local_K, (Matrix{Float64}, ntuple(_ -> Float64, 6)..., Bool)),
-    "_check_shell_attachment"     => (Asap._check_shell_attachment, (Model{Element{FixedFixed}, ShellTri3, Asap.AbstractLoad}, Vector{ShellTri3},
+    "_check_shell_attachment"     => (Asap._check_shell_attachment, (Model{Element{FixedFixed}, ShellTri3}, Vector{ShellTri3},
                                       Vector{Element{FixedFixed}}, Vector{Spring})),
     # A-44 piece 1: MITC3+ kernels (no caller yet)
     "_mitc3plus_shear_B!"         => (Asap._mitc3plus_shear_B!, (Matrix{Float64}, Matrix{Float64}, Matrix{Float64}, Float64)),

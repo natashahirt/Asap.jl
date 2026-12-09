@@ -10,10 +10,12 @@
 A structural model of frame elements (beams, columns) and shell elements (slabs,
 walls); either list may be empty. Every form returns a `Model`.
 
-The element and load vectors are stored as given (not copied), with their element
-types as the type parameters `F`, `S` and `L`, so the loops over them are concretely
-typed when the vectors are. A frame-only model carries an empty `ShellTri3[]`, a
-shell-only model an empty `Element{FixedFixed}[]`.
+The element and load vectors are stored as given (not copied). The element vectors'
+element types are the type parameters `F` and `S`, so the loops over them are concretely
+typed when the vectors are; both fields are `const` (`push!` works, assignment throws).
+`loads` is `Vector{<:AbstractLoad}`: assigning `model.loads = v` stores `v` itself, of
+any load type. A frame-only model carries an empty `ShellTri3[]`, a shell-only model an
+empty `Element{FixedFixed}[]`.
 
 # Examples
 ```julia
@@ -22,11 +24,11 @@ model = Model(nodes, beams, loads)          # frames only
 model = Model(nodes, slabs, loads)          # shells only
 ```
 """
-mutable struct Model{F<:FrameElement, S<:ShellElement, L<:AbstractLoad}
+mutable struct Model{F<:FrameElement, S<:ShellElement}
     nodes::Vector{Node}
-    frame_elements::Vector{F}
-    shell_elements::Vector{S}
-    loads::Vector{L}
+    const frame_elements::Vector{F}
+    const shell_elements::Vector{S}
+    loads::Vector{<:AbstractLoad}
     nNodes::Int64
     nFrameElements::Int64
     nShellElements::Int64
@@ -57,15 +59,15 @@ mutable struct Model{F<:FrameElement, S<:ShellElement, L<:AbstractLoad}
         nodes::Vector{Node},
         frame_elements::Vector{F},
         shell_elements::Vector{S},
-        loads::Vector{L}
-    ) where {F<:FrameElement, S<:ShellElement, L<:AbstractLoad}
+        loads::Vector{<:AbstractLoad}
+    ) where {F<:FrameElement, S<:ShellElement}
 
         # Merge shell nodes into nodes list (shells may have interior mesh nodes)
         all_nodes = _merge_shell_nodes(nodes, shell_elements)
 
         nnodes = length(all_nodes)
 
-        new{F, S, L}(
+        new{F, S}(
             all_nodes,
             frame_elements,
             shell_elements,

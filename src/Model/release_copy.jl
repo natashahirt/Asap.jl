@@ -77,12 +77,12 @@ function with_releases(model::Model,
     if copied_cases !== nothing
         copied_cases = [AbstractLoad[rebind(ld) for ld in case] for case in copied_cases]
     end
-    # The element and load types are the model's type parameters, and a re-released
-    # element (and its rebuilt loads) has a new type, so the copy is a new model. Its
-    # vectors hold the original element type and every rebuilt one.
-    widen(v, T0) = Vector{mapreduce(typeof, (a, b) -> Union{a, b}, v; init = T0)}(v)
-    out = Model(copied.nodes, widen(frames, eltype(copied.frame_elements)),
-                copied.shell_elements, widen(loads, eltype(copied.loads)))
+    # The frame-element type is a type parameter of the model, and a re-released element
+    # has a new type, so the copy is a new model. Its frame vector holds the original
+    # element type and every rebuilt one.
+    frames = Vector{mapreduce(typeof, (a, b) -> Union{a, b}, frames;
+                              init = eltype(copied.frame_elements))}(frames)
+    out = Model(copied.nodes, frames, copied.shell_elements, loads)
     out.springs = copied.springs
     out.tol = copied.tol
     return (; model = out, links = copied_links, load_cases = copied_cases)
