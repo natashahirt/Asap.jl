@@ -69,7 +69,7 @@ function VaultShell(
     target_edge_length::Union{Real, Nothing} = 0.25,
     refinement_edge_length::Union{Real, Nothing} = nothing,
     refinement_radius::Union{Real, Nothing} = nothing,
-    refinement_targets::Union{Symbol, Vector{Node}, Nothing} = :auto,
+    refinement_targets::Union{Symbol, Vector{Node}} = :auto,
     mesh_density_warn_shortest_side_m::Union{Float64, Nothing} = nothing,
 )
     length(corner_input) == 4 || throw(ArgumentError(
@@ -91,7 +91,7 @@ function VaultShell(
     # Extract corner positions (2D for triangulation)
     boundary_pts = [(node.position[1], node.position[2]) 
                     for node in corners]
-    z0 = sum(node.position[3] for node in corners) / nc
+    z0 = _level_z(corners)
     
     # Centroid
     cx = sum(p[1] for p in boundary_pts) / nc
@@ -232,24 +232,16 @@ function VaultShell(
         end
 
         max_pts = max(5000, 20 * length(seed_points))
-        try
-            DT.refine!(tri; min_angle=30.0, custom_constraint=_needs_refine,
-                       max_points=max_pts, rng=_mesh_rng())
-        catch e
-            @warn "VaultShell Ruppert refinement failed — falling back to grid mesh" exception=(e, catch_backtrace())
-            tri = nothing
-        end
-        
-        if tri !== nothing
-            return _create_vault_shells_from_tri(tri, corners, interior_nodes, interior_node_map,
-                                                  boundary_pts, corner_map, section, id,
-                                                  edge_support_type, _project_to_vault)
-        end
+        DT.refine!(tri; min_angle=30.0, custom_constraint=_needs_refine,
+                   max_points=max_pts, rng=_mesh_rng())
+        return _create_vault_shells_from_tri(tri, corners, interior_nodes, interior_node_map,
+                                              boundary_pts, corner_map, section, id,
+                                              edge_support_type, _project_to_vault)
     end
     
-    # ── Fallback: Dense grid mesh ──
-    all_points, _, interior_node_map = _generate_mesh_points_with_supports(
-        boundary_pts, effective_n, _SupportLine[], interior_node_pts)
+    # ── No refinement: dense grid mesh ──
+    all_points, interior_node_map = _generate_mesh_points(
+        boundary_pts, effective_n, interior_node_pts)
     
     boundary_loop = vcat(collect(1:nc), [1])
     tri = DT.triangulate(all_points; boundary_nodes=[boundary_loop], rng=_mesh_rng())
@@ -371,7 +363,7 @@ function get_vault_mesh_data(
     # Extract corner positions (2D for triangulation)
     boundary_pts = [(node.position[1], node.position[2]) 
                     for node in corners]
-    z0 = sum(node.position[3] for node in corners) / nc
+    z0 = _level_z(corners)
     
     cx = sum(p[1] for p in boundary_pts) / nc
     cy = sum(p[2] for p in boundary_pts) / nc
@@ -410,7 +402,7 @@ function get_vault_mesh_data(
     end
     
     # Generate 2D mesh points
-    all_points, _, _ = _generate_mesh_points_with_supports(boundary_pts, effective_n, _SupportLine[], Tuple{Float64, Float64}[])
+    all_points, _ = _generate_mesh_points(boundary_pts, effective_n)
     
     # Triangulate
     boundary_loop = vcat(collect(1:nc), [1])

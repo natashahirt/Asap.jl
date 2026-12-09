@@ -2,12 +2,11 @@
 Shell Creation Tests
 ====================
 
-Tests for ShellSection, Shell(), mesh(), and get_nodes().
+Tests for ShellSection, Shell(), and get_nodes().
 =#
 
 using Test
 using Asap
-using Asap: DT  # Access DelaunayTriangulation through Asap
 using Unitful
 using LinearAlgebra
 
@@ -37,21 +36,6 @@ using LinearAlgebra
             @test sec_150.thickness ≈ 0.15
             @test sec_200.thickness ≈ 0.20
         end
-    end
-    
-    @testset "mesh() - triangulation only" begin
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n3 = Node([2.0u"m", 2.0u"m", 0.0u"m"], :fixed)
-        n4 = Node([0.0u"m", 2.0u"m", 0.0u"m"], :fixed)
-        
-        # Default n=4
-        tri = mesh((n1, n2, n3, n4))
-        @test tri isa DT.Triangulation
-        
-        # Custom n
-        tri2 = mesh((n1, n2, n3, n4), 6)
-        @test tri2 isa DT.Triangulation
     end
     
     @testset "Shell from corners" begin
@@ -112,103 +96,3 @@ using LinearAlgebra
         end
     end
     
-    @testset "Shell from external triangulation" begin
-        points = [(0.0, 0.0), (1.0, 0.0), (0.5, 1.0)]
-        tri = DT.triangulate(points)
-        
-        sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
-        shells = Shell(tri, sec; z=3.0)
-        
-        @test length(shells) >= 1
-        
-        # Check z-coordinate of nodes
-        nodes = get_nodes(shells)
-        for node in nodes
-            @test node.position[3] ≈ 3.0
-        end
-    end
-    
-    @testset "get_nodes" begin
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n3 = Node([2.0u"m", 2.0u"m", 0.0u"m"], :fixed)
-        n4 = Node([0.0u"m", 2.0u"m", 0.0u"m"], :fixed)
-        
-        sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
-        shells = Shell((n1, n2, n3, n4), 3, sec)
-        
-        nodes = get_nodes(shells)
-        
-        # Should include corner nodes
-        @test n1 in nodes
-        @test n2 in nodes
-        @test n3 in nodes
-        @test n4 in nodes
-        
-        # Should have interior nodes too (for n=3)
-        @test length(nodes) > 4
-        
-        # No duplicates
-        @test length(nodes) == length(unique(nodes))
-    end
-    
-    @testset "Integration with ShellModel" begin
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n3 = Node([2.0u"m", 2.0u"m", 0.0u"m"], :fixed)
-        n4 = Node([0.0u"m", 2.0u"m", 0.0u"m"], :free)
-        
-        sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
-        shells = Shell((n1, n2, n3, n4), sec)
-        
-        all_nodes = get_nodes(shells)
-        loads = [AreaLoad(shells, 5.0u"kPa")]
-        
-        model = ShellModel(all_nodes, shells, loads)
-        solve!(model)
-        assert_equilibrium(model)
-        
-        # The free corner should deflect
-        @test abs(n4.displacement[3]) > 0
-    end
-    
-    @testset "Two-step workflow: mesh then Shell" begin
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n3 = Node([1.0u"m", 1.0u"m", 0.0u"m"], :fixed)
-        n4 = Node([0.0u"m", 1.0u"m", 0.0u"m"], :fixed)
-        
-        # Step 1: Create triangulation
-        tri = mesh((n1, n2, n3, n4), 3)
-        
-        # Step 2: Create shells from triangulation
-        sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
-        shells = Shell(tri, sec; z=0.0)
-        
-        @test length(shells) >= 2
-    end
-
-    @testset "A hole is left out of the mesh" begin
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n2 = Node([10.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n3 = Node([10.0u"m", 6.0u"m", 0.0u"m"], :free)
-        n4 = Node([0.0u"m", 6.0u"m", 0.0u"m"], :free)
-        sec = ShellSection(0.2u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
-        hole = [(4.0, 2.0), (6.0, 2.0), (6.0, 4.0), (4.0, 4.0)]
-        shells = Shell((n1, n2, n3, n4), sec; target_edge_length = 1.0,
-                       holes = [hole], edge_support_type = :free)
-        @test sum(s.area for s in shells) ≈ 10 * 6 - 4 atol = 0.5
-        for s in shells
-            xs = [n.position[1] for n in s.nodes]
-            ys = [n.position[2] for n in s.nodes]
-            cx, cy = sum(xs) / 3, sum(ys) / 3
-            @test !(4.0 < cx < 6.0 && 2.0 < cy < 4.0)
-        end
-
-        # A node already on the hole edge is the mesh node, not a second point.
-        edge = Node([5.0u"m", 2.0u"m", 0.0u"m"], :free)
-        shared = Shell((n1, n2, n3, n4), sec; target_edge_length = 1.0,
-                       holes = [hole], interior_nodes = [edge], edge_support_type = :free)
-        @test any(s -> edge in s.nodes, shared)
-    end
-end

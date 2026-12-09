@@ -4,10 +4,9 @@ Constrained Delaunay Interior Support Lines
 
 Tests for `Shell(...; interior_constrained_lines=...)` (Phase A3).
 
-Unlike `interior_supports` (sampled as points + given boundary conditions),
 `interior_constrained_lines` makes each consecutive-vertex pair of a polyline a
-*constrained edge* of the triangulation — the mesh is guaranteed to have an
-element edge aligned with each segment. This is what lets a slab FEA mesh
+*constrained edge* of the triangulation — the mesh is guaranteed to have
+element edges aligned with each segment. This is what lets a slab FEA mesh
 respect joist / framing lines exactly rather than by point sampling.
 
 Edge presence is checked against the RETURNED shell mesh (not the intermediate
@@ -55,6 +54,23 @@ function _mesh_edge_present(shells, a::Tuple{Float64, Float64}, b::Tuple{Float64
     return false
 end
 
+"""
+True if the segment `a–b` is a chain of mesh edges: mesh nodes at `a` and `b`, every
+consecutive pair of the mesh nodes on the segment an edge of the returned mesh, and
+no link of the chain longer than `max_gap`.
+"""
+function _segment_meshed(shells, a::Tuple{Float64, Float64}, b::Tuple{Float64, Float64},
+                         max_gap::Float64; tol::Float64 = 1e-6)
+    on = [(nd.position[1], nd.position[2]) for nd in get_nodes(shells)
+          if Asap._point_on_segment((nd.position[1], nd.position[2]), a, b, tol)]
+    sort!(on; by = p -> (p[1] - a[1]) * (b[1] - a[1]) + (p[2] - a[2]) * (b[2] - a[2]))
+    length(on) >= 2 || return false
+    hypot(on[1][1] - a[1], on[1][2] - a[2]) < tol || return false
+    hypot(on[end][1] - b[1], on[end][2] - b[2]) < tol || return false
+    return all(hypot(on[i + 1][1] - on[i][1], on[i + 1][2] - on[i][2]) <= max_gap * (1 + 1e-9) &&
+               _mesh_edge_present(shells, on[i], on[i + 1]) for i in 1:(length(on) - 1))
+end
+
 @testset "Constrained Delaunay interior lines" begin
 
     sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
@@ -80,9 +96,10 @@ end
         for v in line
             @test _node_at(shells, v) !== nothing
         end
-        # … and every consecutive vertex pair must be a mesh edge.
+        # … and every segment is a chain of mesh edges no longer than the
+        # target edge length (A-50: the grid mesh puts nodes along the line).
         for i in 1:(length(line) - 1)
-            @test _mesh_edge_present(shells, line[i], line[i + 1])
+            @test _segment_meshed(shells, line[i], line[i + 1], 1.0)
         end
     end
 
@@ -112,7 +129,7 @@ end
                 @test _node_at(shells, v) !== nothing
             end
             for i in 1:(length(line) - 1)
-                @test _mesh_edge_present(shells, line[i], line[i + 1])
+                @test _segment_meshed(shells, line[i], line[i + 1], 1.0)
             end
         end
     end
@@ -139,15 +156,89 @@ end
         )
 
         @test length(shells) > 0
-        # Constrained edge preserved despite passing through the patch region.
-        @test _mesh_edge_present(shells, line[1], line[2]) ||
-              # If a patch/grid vertex lands on the interior, the edge may split;
-              # then both sub-edges through the shared midpoint must exist.
-              (_node_at(shells, (3.0, 2.0)) !== nothing &&
-               _mesh_edge_present(shells, line[1], (3.0, 2.0)) &&
-               _mesh_edge_present(shells, (3.0, 2.0), line[2]))
+        # Constrained line preserved as a chain of mesh edges despite passing
+        # through the patch region.
+        @test _segment_meshed(shells, line[1], line[2], 1.0)
         # Patch section was applied to at least one element.
         @test any(s -> s.id == :col_patch, shells)
+    end
+
+    @testset "Wall line under a slab — constrained line plus fixity" begin
+        # A wall under a slab is a constrained line with supports on the mesh nodes
+        # that land on it (register A-50). 8 m × 6 m slab, pinned edges, wall at
+        # x = 4 m, uniform pressure q.
+        q = 5000.0                       # Pa
+        sec_si = ShellSection(0.2, 30e9, 0.2)
+        h = 0.5                          # target edge length, m
+        on_wall(nd) = abs(nd.position[1] - 4.0) < 1e-9
+        on_edge(nd) = abs(nd.position[1]) < 1e-9 || abs(nd.position[1] - 8.0) < 1e-9 ||
+                      abs(nd.position[2]) < 1e-9 || abs(nd.position[2] - 6.0) < 1e-9
+        pin(x, y) = Node([x, y, 0.0], :pinned)
+
+        function wall_reaction_fraction(shells)
+            nodes = get_nodes(shells)
+            model = ShellModel(nodes, shells, [AreaLoad(shells, q)])
+            solve!(model)
+            assert_equilibrium(model)
+            R = sum(nd.reaction[3] for nd in nodes)
+            return R, sum(nd.reaction[3] for nd in nodes if on_wall(nd)), nodes
+        end
+
+        # Reference: the half slab 0 ≤ x ≤ 4 with the symmetry condition on x = 4
+        # (w, u, v and the slope about y fixed). Supports and load are symmetric
+        # about x = 4, so the continuous slab has zero slope there: the same
+        # continuum problem, meshed differently.
+        function half_reference(refine)
+            targets = refine === nothing ? :auto : [Node([4.0, y, 0.0], :free) for y in 0.0:refine:6.0]
+            shells = Shell([pin(0, 0), pin(4, 0), pin(4, 6), pin(0, 6)], sec_si;
+                           target_edge_length = h, refinement_edge_length = refine,
+                           refinement_targets = targets)
+            for nd in get_nodes(shells)
+                on_wall(nd) && (nd.dof .= [false, false, false, true, false, true])
+            end
+            _, R_wall, _ = wall_reaction_fraction(shells)
+            return 2R_wall / (q * 48.0)
+        end
+
+        # Strategy B (no refinement): the grid spacing is at most h, so no gap
+        # along the line may exceed h. Strategy A (Ruppert, area ≤ 0.433·h_near²
+        # near the line, minimum angle 30°): the longest edge of such a triangle
+        # is at most √3·h_near (area ≥ c²·sin30°·sin30°/(2·sin120°) for longest
+        # edge c), so no gap may exceed √3·h_near.
+        for (refine, max_gap) in ((nothing, h), (0.25, sqrt(3) * 0.25))
+            shells = Shell([pin(0, 0), pin(8, 0), pin(8, 6), pin(0, 6)], sec_si;
+                           target_edge_length = h, refinement_edge_length = refine,
+                           interior_constrained_lines = [[(4.0, 0.0), (4.0, 6.0)]])
+            wall = filter(on_wall, get_nodes(shells))
+
+            # Fixity from the mesher (ported from the deleted interior-supports
+            # test): pinned outer edges, every other node free until the caller
+            # sets the wall supports.
+            @test all(nd.dof == [false, false, false, true, true, true] for nd in get_nodes(shells) if on_edge(nd))
+            @test all(all(nd.dof) for nd in get_nodes(shells) if !on_edge(nd))
+
+            # (a) nodes at both ends, no gap longer than the local edge length, and
+            # (b) the line is made of triangle edges
+            @test _segment_meshed(shells, (4.0, 0.0), (4.0, 6.0), max_gap)
+
+            # (c) supports on the line nodes; reactions carry the whole load, the
+            # line does not deflect, and the wall share matches the reference
+            for nd in wall
+                nd.dof[1:3] .= false
+            end
+            R, R_wall, nodes = wall_reaction_fraction(shells)
+            @test R ≈ q * 48.0 rtol = 1e-9
+            @test R_wall / (q * 48.0) ≈ half_reference(refine) rtol = 0.05
+        end
+
+        # Free edges stay free: only the corner Nodes carry supports.
+        corners = [Node([x, y, 0.0], :fixed) for (x, y) in ((0, 0), (8, 0), (8, 6), (0, 6))]
+        shells = Shell(corners, sec_si; target_edge_length = h, edge_support_type = :free,
+                       interior_constrained_lines = [[(4.0, 0.0), (4.0, 6.0)]])
+        @test all(all(nd.dof) for nd in get_nodes(shells) if !any(nd === c for c in corners))
+
+        # interior support lines were removed: a fixity for them throws, not ignored
+        @test_throws ArgumentError Shell(corners, sec_si; interior_support_type = :pinned)
     end
 
     @testset "Backward compatibility — empty lines" begin

@@ -103,7 +103,7 @@ Lines: total / non-blank non-comment / code only.
 | `ShellTri3` `bending_moments`/`bending_moments!` kernels | `shell.jl:854-962` | 109 / 77 / 65 | A (duplicate) | 2 of the 3 shell-resultant copies (`solve_plan.md` §1); legacy `fea/load_cases.jl:82`, `mat_winkler/design.jl:29` |
 | `CompositeShellTri3` | `composite.jl` | 407 / 291 / 198 | A? | N22 (hook). 0 legacy hits; result paths broken (A-20) |
 | Floor condensation | `floor_condensation.jl` | 774 / 626 / 429 | A | N9, N10. 0 legacy hits (engine-only capability) |
-| Shell meshing core | `meshing.jl`, `meshing/{delaunay_mesh, structured_mesh, mesh_types, geometry_predicates, mesh_constraints, shell_builders, mesh_adapters, mesh_refinement}.jl` | 2156 / 1695 / 1260 | A | N5. Legacy flat-plate FEA `fea/model.jl` (12 `ShellPatch` hits), `flat_plate_shells.jl`, mat Winkler |
+| Shell meshing core | `meshing.jl`, `meshing/{delaunay_mesh, structured_mesh, mesh_types, mesh_constraints, shell_builders, mesh_adapters, mesh_refinement}.jl` | 2156 / 1695 / 1260 | A | N5. Legacy flat-plate FEA `fea/model.jl` (12 `ShellPatch` hits), `flat_plate_shells.jl`, mat Winkler |
 | Degenerate-shell collapse | `meshing/degenerate_shells.jl` | 126 / 116 / 90 | A | N5 (D25 asks that it report and refuse on constrained lines; today silent). Legacy `story_shell.jl` |
 | Stiff-shell `Diaphragm`, `DiaphragmSection`, `RigidDiaphragm` | `meshing/diaphragm.jl` | 213 / 175 / 80 | C | 0 legacy calls (hits are prose); only `test/elements/shell/test_diaphragm.jl`. The engine's rigid diaphragm is the in-plane constraint (0002 §1.4b) |
 | `VaultShell`, `get_vault_mesh_data` | `meshing/vault_mesh.jl` | 439 / 344 / 268 | B | viewer only: `StructuralSynthesizer/src/api/visualization/slabs.jl:102`, `analyze/asap/asap/visualization_model.jl:354` |
@@ -210,7 +210,7 @@ code: about 600 lines.
 | Start buckling / P-Δ | `solve_buckling!` ×5 (`buckling.jl:167, 200, 227, 280, 341`) + `solve!(model, :buckling/:pdelta/:stability/:all)` | — | no row |
 | Mass / `K_G` assembly | `assemble_mass_matrix` 9 methods (`modal.jl:59-135`); `assemble_geometric_stiffness` 5 (`geometric_stiffness.jl:226, 276, 460, 498, 557`) | — | no row |
 | Point in polygon | 4 | `shell_queries.jl:88, 108`; `Tributary/utils.jl:524`; `mesh_refinement.jl:358` | no row |
-| Polygon area | 4 | `AsapSections/GeneralFunctions.jl:26, 48` (`poly_area`); `Tributary/utils.jl:816`; `meshing/geometry_predicates.jl:6` | no row |
+| Polygon area | 3 | `AsapSections/GeneralFunctions.jl:26, 48` (`poly_area`); `Tributary/utils.jl:816` | no row |
 | Plane fit | 2 | `shell_loads/boundary.jl:39` `_slab_plane`; `floor_condensation.jl:253` `_floor_plane` | A-29 (closed, not pursued) |
 | 3-vector helpers | 2 pairs | `floor_condensation.jl:241-243` (`_cross3`, `_dot3`, `_unit3`) vs `shell.jl:266` `_ddot3`, `Elements/utilities.jl:55` `_normalize3` | A-8 1a note ("merge at the next named-result change") |
 | Member-load map | 2 | `frame_loads_by_element` (`displacements.jl:612`) vs `get_elemental_loads` (`elemental_load_index.jl:52-94`) | A-29 (closed), A-8 3b |

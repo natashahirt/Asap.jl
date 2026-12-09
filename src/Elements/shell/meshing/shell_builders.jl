@@ -1,48 +1,4 @@
 # ============================================================================
-# mesh() - Triangulation only
-# ============================================================================
-
-"""
-    mesh(corners, n=4; interior_supports=[])
-
-Triangulate a polygon defined by corner nodes. Returns a DelaunayTriangulation object.
-
-# Arguments
-- `corners`: Tuple or vector of corner `Node`s in counter-clockwise order (3+ nodes)
-- `n`: Subdivision level (default: 4). Higher = finer mesh.
-- `interior_supports`: List of interior support lines (Elements or node pairs)
-
-# Example
-```julia
-tri = mesh((n1, n2, n3, n4), 6)
-tri = mesh((n1, n2, n3, n4), 6; interior_supports=[interior_beam])
-```
-"""
-function mesh(
-    corners::Union{NTuple{N, Node}, Vector{Node}},
-    n::Int = 4;
-    interior_supports::Vector = []
-) where N
-    nc = length(corners)
-    @assert nc >= 3 "mesh requires at least 3 corner nodes"
-    @assert n >= 1 "Subdivision level must be at least 1"
-    
-    # Extract corner positions in meters (2D)
-    boundary_pts = [(node.position[1], node.position[2]) 
-                    for node in corners]
-    
-    # Convert interior supports to _SupportLine (explicit type avoids Vector{Any} when interior_supports is untyped)
-    support_lines = _SupportLine[_to_support_line(s) for s in interior_supports]
-    
-    # Generate all points (boundary + interior + support lines) without duplicates
-    all_points, support_point_indices, _ = _generate_mesh_points_with_supports(boundary_pts, n, support_lines)
-    
-    # Build constrained triangulation
-    boundary_loop = vcat(collect(1:nc), [1])
-    return DT.triangulate(all_points; boundary_nodes=[boundary_loop], rng=_mesh_rng())
-end
-
-# ============================================================================
 # Shell() - Create shell elements
 # ============================================================================
 
@@ -70,7 +26,7 @@ Create triangular shell elements from any polygon with support conditions.
   When set, mesh is graded: fine near targets, coarse elsewhere.
 - `refinement_radius`: Transition distance from fine to coarse, in m (default: auto = 5× refinement_edge_length).
 - `refinement_targets`: Controls where to refine. Default `:auto`.
-  - `:auto` — auto-detect from `interior_nodes`, `interior_patches` centroids, and `interior_supports` endpoints.
+  - `:auto` — auto-detect from `interior_nodes` and `interior_patches` centroids.
     Boundary conditions (`edge_support_type`) are NOT considered — mesh refinement and DOF fixity are orthogonal.
   - `:none` — no refinement targets, even if `refinement_edge_length` is set (uniform mesh).
   - `Vector{Node}` — explicit list of points to refine around.
@@ -80,20 +36,20 @@ the call site naming the unit (`ustrip(u"m", h)`).
 
 # Keyword Arguments — supports
 - `id::Symbol`: Element identifier (default: `:shell`)
-- `interior_supports`: List of interior support lines - Elements or (Node, Node) pairs. 
-  Creates new mesh nodes with specified fixity along these lines.
-- `interior_nodes::Vector{Node}`: Actual Node objects to embed in the mesh. Unlike 
-  `interior_supports`, these exact node objects are used (not copies), enabling true 
-  structural connectivity with frame elements sharing the same nodes.
+- `interior_nodes::Vector{Node}`: Actual Node objects to embed in the mesh. These exact
+  node objects are used (not copies), enabling true structural connectivity with frame
+  elements sharing the same nodes.
 - `interior_constrained_lines::Vector{Vector{NTuple{2, Float64}}}`: Interior polylines
   (each a sequence of `(x, y)` points, in meters) whose consecutive-vertex edges become
-  **constrained edges** of the Delaunay triangulation. Unlike `interior_supports` (which
-  are sampled as points and given boundary conditions), these guarantee triangle edges
+  **constrained edges** of the Delaunay triangulation. These guarantee triangle edges
   align with the polyline — used for joist / framing lines the slab mesh must respect.
-  No boundary conditions are imposed; combine with `interior_nodes` for DOF sharing.
-  Empty by default (behavior identical to before when empty).
+  Without refinement each segment is cut into pieces no longer than the mesh size, so
+  the line carries nodes along its length. No boundary conditions are imposed: a wall
+  line under a slab is a constrained line plus supports set on the nodes that land on
+  it. Combine with `interior_nodes` for DOF sharing.
 - `edge_support_type::Symbol`: Fixity for edge nodes (default: `:pinned`)
-- `interior_support_type::Symbol`: Fixity for interior support line nodes (default: `:pinned`)
+- `interior_support_type`: accepted only as `:free` (its default); interior support
+  lines were removed (A-50) and anything else throws.
 
 # Support Types
 - `:pinned` - x, y, z translations fixed, rotations free (simply-supported)
@@ -125,17 +81,16 @@ function Shell(
     n::Int,
     section::ShellSection;
     id::Symbol = :shell,
-    interior_supports::Vector = [],
     interior_nodes::Vector{Node} = Node[],
     interior_patches::Vector{ShellPatch} = ShellPatch[],
     interior_constrained_lines::Vector{Vector{NTuple{2, Float64}}} = Vector{NTuple{2, Float64}}[],
     holes::Vector = [],
     edge_support_type::Union{Symbol, Vector{Bool}} = :pinned,
-    interior_support_type::Union{Symbol, Vector{Bool}} = :pinned,
+    interior_support_type::Union{Symbol, Vector{Bool}} = :free,
     target_edge_length::Union{Real, Nothing} = nothing,
     refinement_edge_length::Union{Real, Nothing} = nothing,
     refinement_radius::Union{Real, Nothing} = nothing,
-    refinement_targets::Union{Symbol, Vector{Node}, Nothing} = :auto,
+    refinement_targets::Union{Symbol, Vector{Node}} = :auto,
     mesh_density_warn_shortest_side_m::Union{Float64, Nothing} = nothing,
 ) where N
     nc = length(corners)
@@ -144,6 +99,9 @@ function Shell(
     # Input Validation
     # ===========================================================================
     @assert nc >= 3 "Shell requires at least 3 corner nodes, got $nc"
+    interior_support_type === :free || throw(ArgumentError(
+        "interior_support_type = $interior_support_type has no effect: interior support lines were removed (A-50). " *
+        "Mesh a wall line with interior_constrained_lines and set the supports on the nodes that land on it."))
     
     # Extract corner positions for validation
     boundary_pts = [(node.position[1], node.position[2]) 
@@ -152,9 +110,10 @@ function Shell(
     hole_loops = [_as_hole_loop(h) for h in holes]
     filter!(h -> !isempty(h), hole_loops)
 
-    area = _polygon_area(boundary_pts)
-    @assert abs(area) > 1e-12 "Shell polygon is degenerate (zero area). Check corner positions."
-    @assert !_is_self_intersecting(boundary_pts) "Shell polygon is self-intersecting. Corners must form a simple polygon."
+    # A simple polygon: no crossing, touching or overlapping edges (checked in a
+    # local frame, as `_check_polygon` expects).
+    x0, y0 = minimum(first, boundary_pts), minimum(last, boundary_pts)
+    _check_polygon([(p[1] - x0, p[2] - y0) for p in boundary_pts], "Shell outline")
     
     # ===========================================================================
     # Mesh sizes (SI numbers, m)
@@ -179,17 +138,13 @@ function Shell(
         nothing
     end
     
-    # Convert interior supports (explicit type avoids Vector{Any} when interior_supports is untyped)
-    support_lines = _SupportLine[_to_support_line(s) for s in interior_supports]
-    
     # ===========================================================================
     # Resolve refinement targets
     # ===========================================================================
     # refinement_targets controls WHERE to refine:
-    #   :auto (default) — auto-detect from interior_nodes + patches + support lines
+    #   :auto (default) — auto-detect from interior_nodes + patches
     #   :none           — no refinement targets (uniform mesh even with h_near set)
     #   Vector{Node}    — explicit list of points to refine around
-    #   nothing         — treated as :auto (backwards compatibility)
     refine_pts = if h_near !== nothing
         if refinement_targets isa Vector
             # Explicit targets (Vector{Node})
@@ -198,8 +153,8 @@ function Shell(
         elseif refinement_targets === :none
             Tuple{Float64, Float64}[]
         else
-            # :auto or nothing — auto-detect from interior features
-            _collect_refinement_targets(interior_nodes, support_lines, interior_patches)
+            # :auto — auto-detect from interior features
+            _collect_refinement_targets(interior_nodes, interior_patches)
         end
     else
         Tuple{Float64, Float64}[]
@@ -234,7 +189,7 @@ function Shell(
     # refines radially/locally instead of creating axis-aligned dense bands.
     # Constrained lines require the Delaunay path (structured T3 meshing cannot
     # honor arbitrary interior constrained edges), so exclude it here.
-    use_structured = h_far !== nothing && h_near === nothing && _is_rectangular(boundary_pts) && isempty(support_lines) && isempty(interior_nodes) && isempty(interior_patches) && isempty(interior_constrained_lines) && isempty(hole_loops)
+    use_structured = h_far !== nothing && h_near === nothing && _is_rectangular(boundary_pts) && isempty(interior_nodes) && isempty(interior_patches) && isempty(interior_constrained_lines) && isempty(hole_loops)
     
     if use_structured
         # ── Structured mesh (T3blockx) ──
@@ -251,7 +206,7 @@ function Shell(
         
         return _create_shells_from_structured(
             xs, ys, corners, boundary_pts, interior_nodes, section, id,
-            edge_support_type, interior_support_type)
+            edge_support_type)
     else
         # ── Delaunay mesh ──
         # Two strategies:
@@ -275,15 +230,18 @@ function Shell(
                              for node in interior_nodes]
         
         want_refinement = h_near !== nothing && !isempty(refine_pts)
+        far_h = h_far !== nothing ? h_far : max(Lx, Ly) / effective_n
         
         if want_refinement
             # ── Strategy A: Minimal seed + Ruppert ──
             # Build a minimal point set: boundary corners + interior nodes
             # + patch vertices.  No grid subdivision — refine! handles that.
+            # Ruppert refinement may insert Steiner points that subdivide the
+            # constrained lines; the constrained edges themselves are preserved.
             tol_dedup = 1e-6
             round_coord(x) = round(Int64, x / tol_dedup)
             
-            seed_points = copy(boundary_pts)  # indices 1:nc
+            points = copy(boundary_pts)  # indices 1:nc
             existing_keys = Set{Tuple{Int64,Int64}}(
                 (round_coord(p[1]), round_coord(p[2])) for p in boundary_pts)
             
@@ -294,34 +252,46 @@ function Shell(
                 if key ∉ existing_keys
                     if _point_in_polygon(pt, boundary_pts) ||
                        _is_on_boundary_edge(pt, boundary_pts, tol_dedup)
-                        push!(seed_points, pt)
-                        interior_node_map[idx] = length(seed_points)
+                        push!(points, pt)
+                        interior_node_map[idx] = length(points)
                         push!(existing_keys, key)
                     end
                 end
             end
-            
-            # Add patch vertices (no constrained segments — see comment below)
-            if !isempty(interior_patches)
-                _add_patch_geometry!(seed_points, interior_patches, boundary_pts)
-            end
-            
-            # Add constrained-line vertices and collect their segments. Ruppert
-            # refinement may insert Steiner points that subdivide these segments,
-            # but the constrained edges themselves are preserved by DT.
-            line_segments = isempty(interior_constrained_lines) ? Set{Tuple{Int,Int}}() :
-                _add_constrained_line_geometry!(seed_points, interior_constrained_lines, boundary_pts)
+            lines = interior_constrained_lines
+        else
+            # ── Strategy B: Dense grid mesh (no Ruppert) ──
+            # Constrained lines are cut at the mesh size, so they carry nodes along
+            # their length. Grid/edge points landing on a constrained segment
+            # interior are dropped — otherwise DT would split the constrained edge
+            # at those collinear points.
+            lines = _split_constrained_lines(interior_constrained_lines, far_h)
+            points, interior_node_map = _generate_mesh_points(
+                boundary_pts, effective_n, interior_node_pts, lines)
+        end
+        
+        # Add patch vertices as regular mesh points (no constrained segments).
+        # _apply_patches! assigns stiffened sections by centroid check, so
+        # strict edge conformity is not required.
+        if !isempty(interior_patches)
+            _add_patch_geometry!(points, interior_patches, boundary_pts)
+        end
+        
+        # Constrained-line vertices and their segments for a constrained
+        # Delaunay triangulation.
+        line_segments = isempty(lines) ? Set{Tuple{Int,Int}}() :
+            _add_constrained_line_geometry!(points, lines, boundary_pts)
 
-            seed_points, seed_remap = _drop_hole_interior(seed_points, nc, hole_loops)
-            interior_node_map = Dict(k => seed_remap[v] for (k, v) in interior_node_map if haskey(seed_remap, v))
-            line_segments = _remap_pairs(line_segments, seed_remap)
-            boundary_nodes = _boundary_curves!(seed_points, nc, hole_loops)
-            tri = isempty(line_segments) ?
-                DT.triangulate(seed_points; boundary_nodes=boundary_nodes, rng=_mesh_rng()) :
-                DT.triangulate(seed_points; boundary_nodes=boundary_nodes, segments=line_segments, rng=_mesh_rng())
-            
+        points, remap = _drop_hole_interior(points, nc, hole_loops)
+        interior_node_map = Dict(k => remap[v] for (k, v) in interior_node_map if haskey(remap, v))
+        line_segments = _remap_pairs(line_segments, remap)
+        boundary_nodes = _boundary_curves!(points, nc, hole_loops)
+        tri = isempty(line_segments) ?
+            DT.triangulate(points; boundary_nodes=boundary_nodes, rng=_mesh_rng()) :
+            DT.triangulate(points; boundary_nodes=boundary_nodes, segments=line_segments, rng=_mesh_rng())
+        
+        if want_refinement
             # Ruppert refinement: spatially-varying area constraint
-            far_h  = h_far !== nothing ? h_far : max(Lx, Ly) / max(effective_n, 1)
             A_far  = 0.433 * far_h^2
             A_near = 0.433 * h_near^2
             r_transition = r_trans !== nothing ? r_trans : 5.0 * h_near
@@ -339,130 +309,32 @@ function Shell(
                 return A > A_limit
             end
 
-            max_pts = max(5000, 20 * length(seed_points))
-            tri_backup = deepcopy(tri)
-            try
-                DT.refine!(tri; min_angle=30.0, custom_constraint=_needs_refine,
-                           max_points=max_pts, rng=_mesh_rng())
-            catch e
-                @warn "Ruppert refinement failed — falling back to grid mesh" exception=(e, catch_backtrace())
-                # Fall back to grid-based mesh (Strategy B)
-                tri = nothing  # signal to use grid path below
-            end
-            
-            if tri !== nothing
-                # Build node map from the refined triangulation
-                z_val = sum(node.position[3] for node in corners) / nc
-                points = DT.get_points(tri)
-                node_map = Dict{Int, Node}()
-                edge_node_indices = Set{Int}()
-                
-                tol = 1e-6
-                for (idx, pt) in enumerate(points)
-                    if _is_on_boundary_edge(pt, boundary_pts, tol)
-                        push!(edge_node_indices, idx)
-                    end
-                end
-                
-                for (i, corner) in enumerate(corners)
-                    node_map[i] = corner
-                end
-                
-                for (input_idx, point_idx) in interior_node_map
-                    node_map[point_idx] = interior_nodes[input_idx]
-                end
-                
-                for i in (nc+1):length(points)
-                    haskey(node_map, i) && continue
-                    pt = points[i]
-                    pos = [pt[1], pt[2], z_val]  # m
-                    fixity = if _on_hole_edge(pt, hole_loops, tol)
-                        :free
-                    elseif i in edge_node_indices
-                        edge_support_type
-                    else
-                        :free
-                    end
-                    node_map[i] = _create_node_with_fixity(pos, fixity, id)
-                end
-                
-                shells = _create_shells_from_tri(tri, node_map, section, id)
-                
-                if !isempty(interior_patches)
-                    _apply_patches!(shells, interior_patches)
-                end
-                
-                return shells
-            end
-            # If we fall through here, tri was set to nothing — use grid path
+            DT.refine!(tri; min_angle=30.0, custom_constraint=_needs_refine,
+                       max_points=max(5000, 20 * length(points)), rng=_mesh_rng())
         end
         
-        # ── Strategy B: Dense grid mesh (no Ruppert) ──
-        # Pass constrained lines so grid/edge/support points landing on a
-        # constrained segment interior are dropped — otherwise DT would split
-        # the constrained edge at those collinear points.
-        all_points, support_point_indices, interior_node_map = _generate_mesh_points_with_supports(
-            boundary_pts, effective_n, support_lines, interior_node_pts, interior_constrained_lines)
-        
-        # Add patch vertices as regular mesh points (no constrained segments).
-        # _apply_patches! assigns stiffened sections by centroid check, so
-        # strict edge conformity is not required.
-        if !isempty(interior_patches)
-            _add_patch_geometry!(all_points, interior_patches, boundary_pts)
+        # Nodes: the corners and interior Nodes themselves; generated points at
+        # the corners' z, with the edge fixity on the outer boundary.
+        z_val = _level_z(corners)
+        for nd in interior_nodes
+            abs(nd.position[3] - z_val) <= 1e-3 || throw(ArgumentError(
+                "interior node at z = $(nd.position[3]) m is not on the shell plane z = $z_val m"))
         end
-        
-        # Add constrained-line vertices and collect their segments for a
-        # constrained Delaunay triangulation. With no interior collinear points
-        # (dropped above), each consecutive-vertex pair survives as a mesh edge.
-        line_segments = isempty(interior_constrained_lines) ? Set{Tuple{Int,Int}}() :
-            _add_constrained_line_geometry!(all_points, interior_constrained_lines, boundary_pts)
-
-        all_points, grid_remap = _drop_hole_interior(all_points, nc, hole_loops)
-        support_point_indices = Set(grid_remap[i] for i in support_point_indices if haskey(grid_remap, i))
-        interior_node_map = Dict(k => grid_remap[v] for (k, v) in interior_node_map if haskey(grid_remap, v))
-        line_segments = _remap_pairs(line_segments, grid_remap)
-        boundary_nodes = _boundary_curves!(all_points, nc, hole_loops)
-        tri = isempty(line_segments) ?
-            DT.triangulate(all_points; boundary_nodes=boundary_nodes, rng=_mesh_rng()) :
-            DT.triangulate(all_points; boundary_nodes=boundary_nodes, segments=line_segments, rng=_mesh_rng())
-        
-        z_val = sum(node.position[3] for node in corners) / nc
-        
-        points = DT.get_points(tri)
+        tri_points = DT.get_points(tri)
         node_map = Dict{Int, Node}()
-        edge_node_indices = Set{Int}()
-        
-        tol = 1e-6
-        for (idx, pt) in enumerate(points)
-            if _is_on_boundary_edge(pt, boundary_pts, tol)
-                push!(edge_node_indices, idx)
-            end
-        end
-        
         for (i, corner) in enumerate(corners)
             node_map[i] = corner
         end
-        
         for (input_idx, point_idx) in interior_node_map
             node_map[point_idx] = interior_nodes[input_idx]
         end
-        
-        for i in (nc+1):length(points)
+        tol = 1e-6
+        for i in (nc+1):length(tri_points)
             haskey(node_map, i) && continue
-            pt = points[i]
-            pos = [pt[1], pt[2], z_val]  # m
-            
-            if _on_hole_edge(pt, hole_loops, tol)
-                fixity = :free
-            elseif i in support_point_indices
-                fixity = interior_support_type
-            elseif i in edge_node_indices
-                fixity = edge_support_type
-            else
-                fixity = :free
-            end
-            
-            node_map[i] = _create_node_with_fixity(pos, fixity, id)
+            pt = tri_points[i]
+            fixity = !_on_hole_edge(pt, hole_loops, tol) && _is_on_boundary_edge(pt, boundary_pts, tol) ?
+                edge_support_type : :free
+            node_map[i] = _create_node_with_fixity([pt[1], pt[2], z_val], fixity, id)
         end
         
         shells = _create_shells_from_tri(tri, node_map, section, id)
@@ -481,22 +353,20 @@ function Shell(
     section::ShellSection;
     n::Int = 4,
     id::Symbol = :shell,
-    interior_supports::Vector = [],
     interior_nodes::Vector{Node} = Node[],
     interior_patches::Vector{ShellPatch} = ShellPatch[],
     interior_constrained_lines::Vector{Vector{NTuple{2, Float64}}} = Vector{NTuple{2, Float64}}[],
     holes::Vector = [],
     edge_support_type::Union{Symbol, Vector{Bool}} = :pinned,
-    interior_support_type::Union{Symbol, Vector{Bool}} = :pinned,
+    interior_support_type::Union{Symbol, Vector{Bool}} = :free,
     target_edge_length::Union{Real, Nothing} = 0.25,
     refinement_edge_length::Union{Real, Nothing} = nothing,
     refinement_radius::Union{Real, Nothing} = nothing,
-    refinement_targets::Union{Symbol, Vector{Node}, Nothing} = :auto,
+    refinement_targets::Union{Symbol, Vector{Node}} = :auto,
     mesh_density_warn_shortest_side_m::Union{Float64, Nothing} = nothing,
 ) where N
     return Shell(corners, n, section; 
         id=id, 
-        interior_supports=interior_supports,
         interior_nodes=interior_nodes,
         interior_patches=interior_patches,
         interior_constrained_lines=interior_constrained_lines,
