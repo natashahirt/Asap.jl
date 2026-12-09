@@ -168,7 +168,7 @@ end
         # that land on it (register A-50). 8 m × 6 m slab, pinned edges, wall at
         # x = 4 m, uniform pressure q.
         q = 5000.0                       # Pa
-        sec_si = ShellSection(0.2, 30e9, 0.2)
+        sec_si = ShellSection(0.2, 30e9, 0.2; ρ = 0.0)
         h = 0.5                          # target edge length, m
         on_wall(nd) = abs(nd.position[1] - 4.0) < 1e-9
         on_edge(nd) = abs(nd.position[1]) < 1e-9 || abs(nd.position[1] - 8.0) < 1e-9 ||
