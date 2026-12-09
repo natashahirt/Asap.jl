@@ -19,11 +19,11 @@ beam_forces = InternalForces(frames[1], model)   # → ElementInternalForces
 shell_forces = InternalForces(shells[1], model)  # → ShellInternalForces
 ```
 """
-function InternalForces(elem::FrameElement, model::AbstractModel; resolution=20)
+function InternalForces(elem::FrameElement, model::Model; resolution=20)
     ElementInternalForces(elem, model; resolution=resolution)
 end
 
-function InternalForces(elem::ShellElement, model::AbstractModel)
+function InternalForces(elem::ShellElement, model::Model)
     ShellInternalForces(elem, model.u)
 end
 
@@ -62,7 +62,7 @@ disp = Displacements(shell1, model)
 println("w = \$(disp.w) m")
 ```
 """
-function Displacements(elem::ShellElement, model::AbstractModel)
+function Displacements(elem::ShellElement, model::Model)
     ShellDisplacements(elem, model.u)
 end
 

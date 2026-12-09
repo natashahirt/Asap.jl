@@ -39,7 +39,7 @@ model and, before anything is factored, on element geometry that differs from th
 `update!(; values_only = true)` after a move, or an edited `Ψ`). Emits the `:factor`
 analysis event.
 """
-factor_stiffness(model::AbstractModel; links::AbstractVector = _NO_LINKS,
+factor_stiffness(model::Model; links::AbstractVector = _NO_LINKS,
                  geometric_stiffness::Union{Nothing, AbstractMatrix} = nothing,
                  exclude_shells::Bool = false) =
     _factor_stiffness(model; links = links, geometric_stiffness = geometric_stiffness,
@@ -55,7 +55,7 @@ tied slaves and the held shell-only DOFs), recorded in `f.hold`. Only
 internal block `K_II` (docs/solve_plan.md §2.1, §2.5; S8). `hold` must be ascending free
 DOFs that are neither tied nor held; the caller checks that.
 """
-function _factor_stiffness(model::AbstractModel; links::AbstractVector = _NO_LINKS,
+function _factor_stiffness(model::Model; links::AbstractVector = _NO_LINKS,
                            geometric_stiffness::Union{Nothing, AbstractMatrix} = nothing,
                            exclude_shells::Bool = false, hold::Vector{Int} = _NO_DOFS)
     model.processed || throw(ArgumentError(
@@ -94,7 +94,7 @@ is given for a factor built without one or missing for a factor built with one, 
 the generation is unchanged but the record differs (nothing refactors on a record
 mismatch), and on stale element geometry (`_check_geometry`).
 """
-refactor!(f::StiffnessFactor, model::AbstractModel;
+refactor!(f::StiffnessFactor, model::Model;
           geometric_stiffness::Union{Nothing, AbstractMatrix} = nothing) =
     _refactor!(f, model, geometric_stiffness, true)
 
@@ -107,7 +107,7 @@ symbolic reuse, `:factor` event) and the record is not checked first, as a fresh
 A factor with a `hold` (a condensation's internal factor) is refactored on the same
 held DOFs.
 """
-function _refactor!(f::StiffnessFactor, model::AbstractModel,
+function _refactor!(f::StiffnessFactor, model::Model,
                     geometric_stiffness::Union{Nothing, AbstractMatrix}, reuse::Bool)
     f.model === model || throw(ArgumentError(
         "refactor!: the StiffnessFactor was factored from another model."))
@@ -168,7 +168,7 @@ changed link; see `_check_factor_use`), and when a basis load is not of `model` 
 node, element or shells are not the model's own) or is an `AreaLoad` distributed to
 beams (S5: pass the beam loads of [`strip_split`](@ref), `split.loads`, instead).
 """
-function load_matrix(model::AbstractModel, f::StiffnessFactor,
+function load_matrix(model::Model, f::StiffnessFactor,
                      basis::AbstractVector{<:AbstractVector{<:AbstractLoad}})
     _check_no_hold(f, "load_matrix")
     _check_factor_use(f, model, "load_matrix")
@@ -206,7 +206,7 @@ Throws `ArgumentError` naming the cell for an empty cell, a shell that is not a 
 element of `model` (as `load_matrix`), and a shell listed twice, in one cell or in two
 (a shared shell would count its live load twice).
 """
-function cell_unit_basis(model::AbstractModel,
+function cell_unit_basis(model::Model,
                          cells::AbstractVector{<:AbstractVector{<:ShellElement}})
     nel = model.nFrameElements + length(model.shell_elements)
     owner = zeros(Int, nel)                     # by elementID: the cell holding the shell
@@ -267,20 +267,20 @@ A basis load must be of `model` (docs/solve_plan.md §2.2, S4): a node load's no
 distributed to nodes (S5: a basis takes beam loads as `strip_split`'s `split.loads`). Throws
 `ArgumentError` naming the caller `who`, the load and the basis column.
 """
-function _check_basis_load(model::AbstractModel, load::NodeLoad, j::Int, who::String)
+function _check_basis_load(model::Model, load::NodeLoad, j::Int, who::String)
     _is_model_node(model, load.node) || throw(ArgumentError(
         "$who: basis column $j, $(nameof(typeof(load))) :$(load.id): its node is " *
         "not a node of this model."))
     return nothing
 end
-function _check_basis_load(model::AbstractModel, load::ElementLoad, j::Int, who::String)
+function _check_basis_load(model::Model, load::ElementLoad, j::Int, who::String)
     el = load.element
     _is_model_frame_element(model, el) || throw(ArgumentError(
         "$who: basis column $j, $(nameof(typeof(load))) :$(load.id): its element " *
         "(id :$(el.id)) is not a frame element of this model."))
     return nothing
 end
-function _check_basis_load(model::AbstractModel, load::AreaLoad, j::Int, who::String)
+function _check_basis_load(model::Model, load::AreaLoad, j::Int, who::String)
     load.distribute_to === :nodes || throw(ArgumentError(
         "$who: basis column $j, AreaLoad :$(load.id) is distributed to beams; " *
         "a load basis does not take beam-distributed AreaLoads; pass the beam loads of " *
@@ -292,10 +292,10 @@ function _check_basis_load(model::AbstractModel, load::AreaLoad, j::Int, who::St
     end
     return nothing
 end
-_check_basis_load(::AbstractModel, load::AbstractLoad, j::Int, who::String) = throw(ArgumentError(
+_check_basis_load(::Model, load::AbstractLoad, j::Int, who::String) = throw(ArgumentError(
     "$who: basis column $j: a $(nameof(typeof(load))) is not a supported load."))
 
-function _is_model_node(model::AbstractModel, node)
+function _is_model_node(model::Model, node)
     i = node.nodeID
     nodes = model.nodes
     return 1 <= i <= length(nodes) && nodes[i] === node
@@ -352,7 +352,7 @@ The use-time checks of the pure path (docs/solve_plan.md §2.3): `f` is of `mode
 model's stiffness generation, and its record matches the model (`_check_factor_state`).
 Throws `ArgumentError` naming the mismatch; nothing refactors here.
 """
-function _check_factor_use(f::StiffnessFactor, model::AbstractModel, who::String)
+function _check_factor_use(f::StiffnessFactor, model::Model, who::String)
     f.model === model || throw(ArgumentError(
         "$who: the StiffnessFactor was factored from another model."))
     f.generation == model._stiffness_generation || throw(ArgumentError(
@@ -395,7 +395,7 @@ internal factor (`_check_no_hold`), then `_check_factor_use` (of `model`, at its
 generation, so a deepcopy (generation -1) or a stale factor is refused, and its record
 (free DOFs, node positions, springs, frame sections and eccentricities, links) matches).
 """
-function _check_consumer_factor(f::StiffnessFactor, model::AbstractModel, who::String)
+function _check_consumer_factor(f::StiffnessFactor, model::Model, who::String)
     _check_no_hold(f, who)
     _check_factor_use(f, model, who)
     return nothing
@@ -415,7 +415,7 @@ rows.
   LU (UMFPACK) on `K.data` with a residual spot-check, with today's warnings.
 """
 function _factor_ladder(K::Symmetric{Float64, SparseMatrixCSC{Float64, Int}},
-                        model::AbstractModel, dofs::Vector{Int}, has_geometric::Bool)
+                        model::Model, dofs::Vector{Int}, has_geometric::Bool)
     fact = cholesky(K; check = false)
     has_geometric || (_check_spd(fact, K, model, dofs); return fact, :cholesky)
     issuccess(fact) && return fact, :cholesky
@@ -441,7 +441,7 @@ end
 
 """Throw unless the Cholesky factor `F` of K (no geometric stiffness) succeeded with
 every pivot above [`PIVOT_RTOL`](@ref) (Register A-10)."""
-function _check_spd(F, K, model::AbstractModel, dofs::Vector{Int})
+function _check_spd(F, K, model::Model, dofs::Vector{Int})
     issuccess(F) || _throw_singular(K, model, dofs)
     bad = _small_pivots(F, K)
     isempty(bad) || _throw_mechanism(model, dofs, bad)
@@ -481,7 +481,7 @@ mode. If a shifted K is still not positive definite, K is indefinite (a negative
 stiffness), kind `:indefinite`.
 """
 @noinline function _throw_singular(K::Symmetric{Float64, SparseMatrixCSC{Float64, Int}},
-                                   model::AbstractModel, dofs::Vector{Int})
+                                   model::Model, dofs::Vector{Int})
     A = K.data
     dg = diag(A)
     top = maximum(dg; init = 0.0)
@@ -498,7 +498,7 @@ stiffness), kind `:indefinite`.
     _throw_mechanism(model, dofs, bad)
 end
 
-@noinline _throw_indefinite(model::AbstractModel) = throw(AsapAnalysisError(:indefinite,
+@noinline _throw_indefinite(model::Model) = throw(AsapAnalysisError(:indefinite,
     "the stiffness of the $(nameof(typeof(model))) (without a geometric stiffness) is not " *
     "positive semidefinite: some element or spring has a negative stiffness. Check the " *
     "section and material values.", (;)))
@@ -512,7 +512,7 @@ Throw the `:mechanism` [`AsapAnalysisError`](@ref) for K's rows `rows` (global D
 `dofs[rows]`), naming each DOF's node (index in `model.nodes`, id, position) and
 direction. With no row localised, the message says so.
 """
-@noinline function _throw_mechanism(model::AbstractModel, dofs::Vector{Int}, rows::Vector{Int})
+@noinline function _throw_mechanism(model::Model, dofs::Vector{Int}, rows::Vector{Int})
     gs = dofs[rows]
     owner = Dict{Int, Tuple{Int, Int}}()         # error path only: global DOF => (node, k)
     for (i, nd) in enumerate(model.nodes), (k, g) in enumerate(nd.globalID)
@@ -551,7 +551,7 @@ shell subtraction and `K_G` as in `solve(model, cases, links; …)`. `hold` (a
 condensation's masters) leaves the solve DOFs last, so `K` is the internal block `K_II`
 in the order `build_condensation` partitions the retained DOFs.
 """
-@inline function _solve_stiffness(model::AbstractModel, links::Vector{RigidLink},
+@inline function _solve_stiffness(model::Model, links::Vector{RigidLink},
                           geometric_stiffness::Union{Nothing, AbstractMatrix},
                           exclude_shells::Bool, hold::Vector{Int})
     G = nothing
@@ -615,7 +615,7 @@ end
 """Refresh `f`'s record after a refactor (the pattern is set by the caller), refilling
 its arrays in place when their sizes still fit. `dofs === model.freeDOFs` (nothing tied
 or held) stores the copied free DOFs as the solve DOFs."""
-function _record!(f::StiffnessFactor, model::AbstractModel,
+function _record!(f::StiffnessFactor, model::Model,
                   G::Union{Nothing, SparseMatrixCSC{Float64, Int}}, dofs::Vector{Int})
     f.positions = _node_positions!(f.positions, model)
     f.spring_k = _spring_record!(f.spring_k, model)
@@ -635,7 +635,7 @@ end
 
 """Every node position of the model, written into `buf` when it has the node count
 (a fresh vector otherwise)."""
-function _node_positions!(buf::Vector{NTuple{3, Float64}}, model::AbstractModel)
+function _node_positions!(buf::Vector{NTuple{3, Float64}}, model::Model)
     nodes = model.nodes
     length(buf) == length(nodes) || (buf = Vector{NTuple{3, Float64}}(undef, length(nodes)))
     for i in eachindex(nodes)
@@ -712,14 +712,14 @@ and every link's master, slave and release equal the record exactly (link nodes 
 model nodes, `_check_link_nodes`, so their positions are among the node positions).
 Throws `ArgumentError` naming the first mismatch (`_factor_state_mismatch`).
 """
-function _check_factor_state(f::StiffnessFactor, model::AbstractModel)
+function _check_factor_state(f::StiffnessFactor, model::Model)
     msg = _factor_state_mismatch(f, model)
     msg === nothing || throw(ArgumentError(msg))
     return nothing
 end
 
 """The first difference between `f`'s record and `model`, as a message, or `nothing`."""
-function _factor_state_mismatch(f::StiffnessFactor, model::AbstractModel)
+function _factor_state_mismatch(f::StiffnessFactor, model::Model)
     f.free == model.freeDOFs || return "StiffnessFactor: the model's free DOFs differ " *
         "from those factored (a fixity changed without process!/update!): re-process the model."
     nodes = model.nodes

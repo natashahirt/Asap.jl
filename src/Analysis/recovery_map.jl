@@ -89,7 +89,7 @@ Throws `ArgumentError`, naming the row or load: `f` not usable with `model` (as
 is not an `Element` or has axial offsets, shell rows (A-8 piece 4), and reaction rows
 on a factor with a geometric stiffness (the factor does not hold `K_G`).
 """
-function recovery_map(model::AbstractModel, f::StiffnessFactor,
+function recovery_map(model::Model, f::StiffnessFactor,
                       rows::AbstractVector{RecoveryRow},
                       basis::AbstractVector{<:AbstractVector{<:AbstractLoad}})
     _check_no_hold(f, "recovery_map")
@@ -166,7 +166,7 @@ end
 The row checks of [`recovery_map`](@ref) (docs/solve_plan.md §2.1). Throws
 `ArgumentError` naming row `r`.
 """
-function _check_row(model::AbstractModel, f::StiffnessFactor, row::RecoveryRow, r::Int)
+function _check_row(model::Model, f::StiffnessFactor, row::RecoveryRow, r::Int)
     q = row.quantity; t = row.target; k = row.k; ξ = row.ξ
     bad(msg) = throw(ArgumentError(
         "recovery_map: row $r (:$q, target $t, k $k, ξ $ξ): $msg"))
@@ -212,7 +212,7 @@ _row_scratch() = (ws = _frame_scratch(), xs = [0.0], e = zeros(12), zero_u = zer
 
 """Row `d` of `Gᵀ S` (`S` without the shells for an `exclude_shells` factor), as a
 matrix whose rows are the reaction coefficients over the full DOFs."""
-function _reaction_rows(model::AbstractModel, f::StiffnessFactor)
+function _reaction_rows(model::Model, f::StiffnessFactor)
     S = _factored_S(model, f)
     G = f.G
     return G === nothing ? S : transpose(G) * S
@@ -283,7 +283,7 @@ the kernel with `u = 0` and the column's member loads on the row's element, in l
 (the basis checks have run: every member load is on a frame element of the model, and
 no `AreaLoad` is distributed to beams).
 """
-function _load_terms!(C::Matrix{Float64}, model::AbstractModel, f::StiffnessFactor,
+function _load_terms!(C::Matrix{Float64}, model::Model, f::StiffnessFactor,
                       rows::AbstractVector{RecoveryRow},
                       basis::AbstractVector{<:AbstractVector{<:AbstractLoad}}, sc)
     nel = length(model.frame_elements)

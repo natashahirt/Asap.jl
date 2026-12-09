@@ -38,7 +38,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
     "factor_stiffness(Model)"        => (1, 0, "`Model.frame_elements::Vector{<:FrameElement}` " *
         "and `Model.shell_elements::Vector{<:ShellElement}` (src/Model/model/mixed_model.jl:27-28) " *
         "are abstract, so factor_stiffness reaches them through function barriers, one call " *
-        "each per factorisation: the geometry check `_check_geometry(frames, shells)`, " *
+        "each per factorisation: the geometry check `_check_geometry`, " *
         "`_exclude_shells` (the exclude_shells variant) and the frame record " *
         "`_fill_frame_record!` (A-8 piece 1b fix 5, user decision 5 Dec 2026), all in " *
         "src/Model/analysis/linear_solve.jl. A-8 piece 1c: 3, not the 4 of the deleted " *

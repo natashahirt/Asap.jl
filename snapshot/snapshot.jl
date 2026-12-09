@@ -66,7 +66,7 @@ end
 
 sub!(d::Dict, k::String) = get!(() -> Dict{String, Any}(), d, k)
 
-const _SKIP = Union{Asap.AbstractElement, Asap.Node, AbstractModel, Factorization,
+const _SKIP = Union{Asap.AbstractElement, Asap.Node, Model, Factorization,
                     Function, AbstractDict, Asap.AbstractLoad}
 
 """Generic harvest of a result struct: numeric fields → arrays; refs to model objects skipped."""

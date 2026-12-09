@@ -9,7 +9,7 @@ Assemble `model.S` from COO triplets and cache the `nzval` position of every
 triplet so later value-only updates can skip the sparse search. Every `create_S!`
 method ends here, so this is where they bump the stiffness generation.
 """
-function _set_S!(model::AbstractModel, I::Vector{Int64}, J::Vector{Int64}, V::Vector{Float64})
+function _set_S!(model::Model, I::Vector{Int64}, J::Vector{Int64}, V::Vector{Float64})
     S = sparse(I, J, V, model.nDOFs, model.nDOFs)
     model.S = S
     model._scatter = _build_scatter_map(S, I, J)

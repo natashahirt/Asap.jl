@@ -32,28 +32,28 @@ function connectivity(model::Model)
 end
 
 """
-    node_positions(model::AbstractModel)
+    node_positions(model::Model)
 
 Generate the [nₙ × 3] node position matrix
 """
-function node_positions(model::AbstractModel)
+function node_positions(model::Model)
     return vcat([collect(node.position)' for node in model.nodes]...)
 end
 
 export nodePositions
-nodePositions(model::AbstractModel) = node_positions(model)
+nodePositions(model::Model) = node_positions(model)
 
 """
-    update_DOF!(model::AbstractModel)
+    update_DOF!(model::Model)
 
 Update the free/fixed degrees of freedom for a model
 """
-function update_DOF!(model::AbstractModel)
-    _populate_DOFs_flat!(model, length(model.nodes), 6)
+function update_DOF!(model::Model)
+    _populate_DOFs_flat!(model)
 end
 
 export updateDOF!
-updateDOF!(model::AbstractModel) = update_DOF!(model)
+updateDOF!(model::Model) = update_DOF!(model)
 
 """
     volume(model::Model)

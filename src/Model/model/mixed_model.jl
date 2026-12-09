@@ -22,7 +22,7 @@ model = Model(nodes, beams, loads)          # frames only
 model = Model(nodes, slabs, loads)          # shells only
 ```
 """
-mutable struct Model{F<:FrameElement, S<:ShellElement, L<:AbstractLoad} <: AbstractModel
+mutable struct Model{F<:FrameElement, S<:ShellElement, L<:AbstractLoad}
     nodes::Vector{Node}
     frame_elements::Vector{F}
     shell_elements::Vector{S}
@@ -154,17 +154,8 @@ end
 """Total number of elements."""
 n_elements(model::Model) = model.nFrameElements + model.nShellElements
 
-# For FrameModel/ShellModel compatibility
-has_frame_elements(model::FrameModel) = true
-has_shell_elements(model::FrameModel) = false
-has_frame_elements(model::ShellModel) = false
-has_shell_elements(model::ShellModel) = true
-
-_frame_elements(model::FrameModel) = model.elements
-_frame_elements(model::Model) = model.frame_elements
-
 # =============================================================================
-# make_ids! for unified Model
+# make_ids!
 # =============================================================================
 
 function make_ids!(model::Model)
@@ -183,11 +174,3 @@ function make_ids!(model::Model)
     
     make_ids!(model.loads)
 end
-
-# Generic make_ids! for all ElementModel types (FrameModel, ShellModel)
-function make_ids!(model::ElementModel)
-    make_ids!(model.nodes)
-    make_ids!(model.elements)
-    make_ids!(model.loads)
-end
-

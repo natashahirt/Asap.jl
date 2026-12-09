@@ -329,19 +329,19 @@ function local_geometric_stiffness(elem::ShellTri3, σ_membrane::Vector{Float64}
 end
 
 """
-    geometric_stiffness(elem::ShellTri3, model::AbstractModel) -> Matrix{Float64}
+    geometric_stiffness(elem::ShellTri3, model::Model) -> Matrix{Float64}
 
 Compute the 18×18 global geometric stiffness matrix for a shell element
 using its current membrane forces from a solved model.
 
 # Arguments
 - `elem::ShellTri3`: The shell element
-- `model::AbstractModel`: Solved model with displacement vector
+- `model::Model`: Solved model with displacement vector
 
 # Returns
 - `Kg_global::Matrix{Float64}`: 18×18 geometric stiffness in global coordinates
 """
-function geometric_stiffness(elem::ShellTri3, model::AbstractModel)
+function geometric_stiffness(elem::ShellTri3, model::Model)
     # Get membrane forces from solved model
     sif = ShellInternalForces(elem, model.u)
     σ_membrane = [sif.Nxx, sif.Nyy, sif.Nxy]
@@ -399,7 +399,7 @@ function local_geometric_stiffness(elem::CompositeShellTri3, σ_membrane::Vector
 end
 
 """Geometric stiffness for composite shell from solved model."""
-function geometric_stiffness(elem::CompositeShellTri3, model::AbstractModel)
+function geometric_stiffness(elem::CompositeShellTri3, model::Model)
     sif = ShellInternalForces(elem, model.u)
     σ_membrane = [sif.Nxx, sif.Nyy, sif.Nxy]
     Kg_local = local_geometric_stiffness(elem, σ_membrane)

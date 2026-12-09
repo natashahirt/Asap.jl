@@ -183,12 +183,8 @@ export TributarySplit, strip_split, strip_split_tangent, pressure_seed
 
 include("Model/model.jl")
 include("Model/utilities.jl")
-# Model types
-export AbstractModel
-export ElementModel    # Base for single-element-type models
-export Model           # Unified model (frames + shells)
-export FrameModel      # Frame elements only (FrameModel <: ElementModel)
-export ShellModel      # Shell elements only (ShellModel <: ElementModel)
+# Model type (frames + shells)
+export Model
 # Model helpers
 export has_frame_elements
 export has_shell_elements
@@ -205,7 +201,7 @@ include("Model/preprocessing.jl")
 include("Model/postprocessing.jl")
 include("Model/analysis_error.jl")  # AsapAnalysisError (Register A-13)
 include("Model/analysis.jl")
-# RigidLink defines methods on AbstractModel and calls process!/post_process!,
+# RigidLink defines methods on Model and calls process!/post_process!,
 # so it must be included after the Model + analysis includes above.
 include("Elements/rigidlink.jl")         # Rigid kinematic-offset links (master/slave reduction)
 include("Model/release_copy.jl")

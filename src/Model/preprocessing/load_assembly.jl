@@ -3,11 +3,11 @@
 # =============================================================================
 
 """
-    populate_load!(model::AbstractModel, load::NodeForce)
+    populate_load!(model::Model, load::NodeForce)
 
 Populate the global load vector `model.P` with a nodal force.
 """
-function populate_load!(model::AbstractModel, load::NodeForce)
+function populate_load!(model::Model, load::NodeForce)
     gid = load.node.globalID
     @inbounds for i in 1:3
         model.P[gid[i]] += load.value[i]
@@ -31,7 +31,7 @@ end
 
 Populate the global load vector `model.P` with a nodal moment.
 """
-function populate_load!(model::AbstractModel, load::NodeMoment)
+function populate_load!(model::Model, load::NodeMoment)
     gid = load.node.globalID
     @inbounds for i in 1:3
         model.P[gid[i+3]] += load.value[i]
@@ -130,7 +130,7 @@ Behavior depends on `load.distribute_to`:
 - `:nodes` → FEM approach: equivalent nodal forces on shell nodes
 - `Vector{FrameElement}` → Tributary approach: compute tributary loads for beams
 """
-function populate_load!(model::AbstractModel, load::AreaLoad)
+function populate_load!(model::Model, load::AreaLoad)
     if load.distribute_to == :nodes
         # FEM approach: inline nodal forces — zero allocations
         d1, d2, d3 = load.direction

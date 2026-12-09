@@ -6,14 +6,16 @@ const _POPULATE_LOAD_BUF = Vector{Float64}[]
 # DOF Index Population
 # =============================================================================
 
-"""Populate model.DOFs as a flat Bool vector from node.dof — zero extra allocation."""
-function _populate_DOFs_flat!(model, n_nodes::Int, n_dof_per_node::Int)
-    total = n_nodes * n_dof_per_node
+"""Populate model.DOFs as a flat Bool vector from node.dof (6 per node) — zero extra
+allocation."""
+function _populate_DOFs_flat!(model::Model)
+    n_nodes = length(model.nodes)
+    total = 6n_nodes
     DOFs = Vector{Bool}(undef, total)
     @inbounds for (i, node) in enumerate(model.nodes)
-        base = (i - 1) * n_dof_per_node
+        base = (i - 1) * 6
         dofs = node.dof
-        for j in 1:n_dof_per_node
+        for j in 1:6
             DOFs[base + j] = dofs[j]
         end
     end
@@ -27,8 +29,7 @@ function _populate_DOFs_flat!(model, n_nodes::Int, n_dof_per_node::Int)
     # `process!` is also the topology-change boundary. Keep all nodal state
     # vectors synchronized when normalization adds or removes nodes.
     length(model.P) == total || (model.P = zeros(total))
-    hasproperty(model, :Pf) &&
-        length(model.Pf) != total && (model.Pf = zeros(total))
+    length(model.Pf) == total || (model.Pf = zeros(total))
     length(model.u) == total || (model.u = zeros(total))
     length(model.reactions) == total || (model.reactions = zeros(total))
 end
@@ -56,12 +57,10 @@ Number the DOFs of every node (6 per node) and give every frame and shell elemen
 global DOF indices.
 """
 function populate_DOF_indices!(model::Model)
-    n_dof = 6
-    nn = length(model.nodes)
-    _populate_DOFs_flat!(model, nn, n_dof)
+    _populate_DOFs_flat!(model)
 
     for (i, node) in enumerate(model.nodes)
-        base = (i - 1) * n_dof
+        base = (i - 1) * 6
         node.globalID = [base + 1, base + 2, base + 3, base + 4, base + 5, base + 6]
     end
 

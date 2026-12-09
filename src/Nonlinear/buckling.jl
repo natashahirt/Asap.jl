@@ -29,7 +29,7 @@ write `model.u` (m, rad), `model.compliance` and the post-processed element forc
 reactions, the operations of the writer's `solve!` in its order without the writer's
 factor slot (`model._factor` is not filled). Processes the model first if needed.
 """
-function _first_order_state!(model::AbstractModel)
+function _first_order_state!(model::Model)
     model.processed || process!(model)
     f = factor_stiffness(model)
     idx = model.freeDOFs
@@ -51,7 +51,7 @@ end
 Internal helper: solve the buckling eigenvalue problem of `model.S` and `Kg` on the free
 DOFs for up to `n_requested` modes. Returns a `BucklingResult`.
 """
-function _solve_buckling_eigen(model::AbstractModel, Kg::AbstractMatrix{Float64}, n_requested::Int)
+function _solve_buckling_eigen(model::Model, Kg::AbstractMatrix{Float64}, n_requested::Int)
     free_dofs = model.freeDOFs
     n_dofs = model.nDOFs
     n_free = length(free_dofs)
