@@ -47,6 +47,32 @@ function _check_partition(outer, want; ring = nothing)
     return a
 end
 
+"""
+Face areas from the wavefront with every vertex kept (no collinear merge):
+a 180° vertex moves along the side's inward normal (its bisector). Outer
+edges `1:m`, then ring edges. Used to check that the merged face cut on the
+perpendicular is exact.
+"""
+function _kept_vertex_areas(outer; ring = nothing)
+    dcel = Asap.DCEL()
+    reg = Asap.VertexRegistry(dcel; tol = 1e-9)
+    m = length(outer)
+    vs = [Asap.get_or_create_vertex!(reg, p) for p in outer]
+    for i in 1:m
+        Asap.create_halfedge_pair!(dcel, vs[i], vs[mod1(i + 1, m)], i, 0)
+    end
+    if ring === nothing
+        Asap._propagate_isotropic!(dcel, reg, copy(outer), collect(1:m))
+    else
+        hp, he = Asap._cw_hole_front(ring, m)
+        Asap._add_hole_boundary!(dcel, reg, hp, he)
+        Asap._propagate_with_holes!(dcel, reg, copy(outer), collect(1:m), [(hp, he)])
+    end
+    Asap.insert_artificial_bisectors!(dcel, reg)
+    n = m + (ring === nothing ? 0 : length(ring))
+    return [abs(Asap._polygon_area(Asap.extract_face_polygon_by_edges(dcel, i))) for i in 1:n]
+end
+
 @testset "Two-way skeleton: 180° vertices (A-53(iv))" begin
     # 8 × 6 m rectangle. Its skeleton is the hip roof: hips at 45° from the
     # corners to the ridge y = 3, x ∈ [3, 5]. Long-side faces are trapezoids
@@ -56,7 +82,12 @@ end
     @testset "one vertex on the long side, perpendicular meets a hip" begin
         # x = 2 < 3: left piece under the hip y = x, ∫₀² x dx = 2; right 15 - 2 = 13.
         xy = [(0.0, 0.0), (2.0, 0.0), (8.0, 0.0), (8.0, 6.0), (0.0, 6.0)]
-        _check_partition(xy, Dict(1 => 2.0, 2 => 13.0, 3 => 9.0, 4 => 15.0, 5 => 9.0))
+        a = _check_partition(xy, Dict(1 => 2.0, 2 => 13.0, 3 => 9.0, 4 => 15.0, 5 => 9.0))
+        # Exactness: the wavefront with the vertex kept gives the same faces.
+        kept = _kept_vertex_areas(xy)
+        for i in eachindex(kept)
+            @test kept[i] ≈ a[i] atol = 1e-9
+        end
     end
 
     @testset "one vertex on the long side, perpendicular meets the ridge" begin
@@ -163,5 +194,53 @@ end
             want[m + 6 + k] = rside[k]
         end
         _check_partition(bay, want; ring = ring)
+    end
+
+    @testset "ring: perpendicular cut meets a hip (L-shaped ring)" begin
+        # Bay 10 × 10, ring L (3,3),(7,3),(7,5),(5,5),(5,7),(3,7), area 12; floor 88.
+        # At the ring's inner corner (5,5) the slab angle is 90°, so the hip
+        # from (5,5) runs along (1,1). Ring corner (7,5) (slab angle 270°)
+        # also moves along (1,1). Edge (7,5)→(5,5) moves +y: its face is the
+        # strip between those two diagonals. At t = 1.5 the corner (7,5)
+        # reaches (8.5, 6.5) on the bay's right front x = 10 - t; after that
+        # the face's right side is the arc y - 5 = 10 - x (x + y = 15). The
+        # hip from (5,5) reaches (7.5, 7.5) on that arc at t = 2.5, where the
+        # face closes. Face (5,5),(7,5),(8.5,6.5),(7.5,7.5), shoelace area 4.
+        # Vertex (6,5): the perpendicular x = 6 meets the hip y = x at (6,6).
+        # Piece (6,5)→(5,5) is the triangle (5,5),(6,5),(6,6) = 0.5; piece
+        # (7,5)→(6,5) is 4 - 0.5 = 3.5. Edge (5,5)→(5,7) is the mirror face
+        # about y = x, 4.
+        ring = [(3.0, 3.0), (7.0, 3.0), (7.0, 5.0), (6.0, 5.0), (5.0, 5.0), (5.0, 7.0), (3.0, 7.0)]
+        tribs = get_tributary_polygons_isotropic(sq; holes = [ring], hole_supports = [true])
+        @test sort([t.local_edge_idx for t in tribs]) == collect(1:11)
+        a = Dict(t.local_edge_idx => t.area for t in tribs)
+        # Hand values: cut pieces 3.5 and 0.5, mirror face 4; ring bottom and
+        # left (4 + 7)/2 · 1.5 = 8.25; ring top (2 + 5)/2 · 1.5 = 5.25.
+        # The faces the cut touches hold to 1e-9; faces 5, 10, 11 are 2e-7 to
+        # 4e-7 m² off on 0ff2110 too (ring-contact tolerances, see below).
+        for (i, w) in (7 => 3.5, 8 => 0.5, 9 => 4.0)
+            @test a[i] ≈ w atol = 1e-9
+        end
+        @test a[10] ≈ 5.25 atol = 1e-6
+        @test a[5] ≈ 8.25 atol = 1e-6
+        @test a[11] ≈ 8.25 atol = 1e-6
+        for i in 7:9
+            f = _face(tribs[findfirst(t -> t.local_edge_idx == i, tribs)], sq, _loop_edges(ring))
+            @test Asap._check_polygon(f, "face $i") isa Vector
+        end
+        # Pre-existing ring-contact defect, also on 0ff2110 and on the ring
+        # without the vertex (not part of A-53(iv)): 1 m² of the bay's right
+        # face lands on ring edge (7,3)→(7,5), whose face polygon then crosses
+        # itself, and the sum is 1e-6 m² short. Hand values: bay right face
+        # (10,0),(10,10),(7.5,7.5),(8.5,6.5),(8.5,1.5) = 13.75; ring edge
+        # (7,3),(7,5),(8.5,6.5),(8.5,1.5) = (2 + 5)/2 · 1.5 = 5.25.
+        @test_broken a[2] ≈ 13.75 atol = 1e-6
+        @test_broken a[6] ≈ 5.25 atol = 1e-6
+        # Exactness: here the ring contact never involves the split edge, so
+        # the wavefront also runs with the vertex kept; it gives the same faces.
+        kept = _kept_vertex_areas(sq; ring = ring)
+        for i in eachindex(kept)
+            @test kept[i] ≈ a[i] atol = 1e-9
+        end
     end
 end
