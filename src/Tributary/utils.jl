@@ -844,17 +844,39 @@ function _in_caller_orientation(compute, vertices::AbstractVector, weights)
     return sort!(res; by = r -> r.local_edge_idx)
 end
 
-"""Simplify polygon by dropping collinear vertices."""
-function simplify_collinear_polygon(pts::Vector{NTuple{2,Float64}}; tol=1e-12)
+"""
+Simplify polygon by dropping collinear vertices (a straight run or a fold back
+onto itself). Vertices go in runs: a run of dropped vertices lies, every vertex
+of it, within `tol` (m) of the line through the kept vertices at its two ends,
+so the simplified outline stays within `tol` of the input. Runs grow greedily
+from the vertex farthest off its neighbours' line. Returns the kept points and
+their indices into `pts`.
+"""
+function simplify_collinear_polygon(pts::Vector{NTuple{2,Float64}}; tol::Float64)
     n = length(pts)
     n ≤ 3 && return pts, collect(1:n)
-    
-    is_collinear(i) = begin
-        p_prev, p, p_next = pts[mod1(i-1,n)], pts[i], pts[mod1(i+1,n)]
-        abs((p[1]-p_prev[1])*(p_next[2]-p[2]) - (p[2]-p_prev[2])*(p_next[1]-p[1])) ≤ tol
+
+    # Distance of pts[i] from the line through pts[a] and pts[b] (from pts[a]
+    # when the two are within tol of each other).
+    dist(a, b, i) = begin
+        pa, pb, p = pts[a], pts[b], pts[i]
+        L = hypot(pb[1] - pa[1], pb[2] - pa[2])
+        L ≤ tol ? hypot(p[1] - pa[1], p[2] - pa[2]) :
+            abs((pb[1] - pa[1]) * (p[2] - pa[2]) - (pb[2] - pa[2]) * (p[1] - pa[1])) / L
     end
-    
-    keep = [i for i in 1:n if !is_collinear(i)]
+    s = argmax(i -> dist(mod1(i - 1, n), mod1(i + 1, n), i), 1:n)
+    at(k) = mod1(s + k, n)   # k-th vertex after the anchor s; at(n) == s
+    keep = Int[]
+    a = 0
+    while a < n
+        push!(keep, at(a))
+        j = a + 1   # extend the run a+1:j while it stays within tol of chord a → j+1
+        while j < n && all(i -> dist(at(a), at(j + 1), at(i)) ≤ tol, a+1:j)
+            j += 1
+        end
+        a = j
+    end
+    sort!(keep)
     simp = [pts[i] for i in keep]
     
     if _polygon_area(simp) < 0

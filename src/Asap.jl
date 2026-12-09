@@ -28,6 +28,7 @@ _si_number(x::Real, what, unit) = Float64(x)
 _si_number(x, what, unit) = throw(ArgumentError(
     "$what takes a plain number in $unit (SI); got $(repr(x)). Convert at the call site, naming the unit."))
 
+include("tolerances.jl")
 include("threading.jl")
 
 include("Materials/material.jl")

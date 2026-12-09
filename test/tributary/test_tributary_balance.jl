@@ -61,17 +61,25 @@ _carried(t, xy) = Asap.profile_area(t, _len(xy, t.local_edge_idx))
         @test_throws ArgumentError get_tributary_polygons(_pts(rect); weights = [1.0, 2.0, 1.0, 2.0])
     end
 
-    @testset "a face that does not close into a polygon throws" begin
+    @testset "a thin quad with a short reflex-adjacent edge" begin
         # A thin quad with a 0.011 m first edge (A-47). The old zero-area fallback
         # gave edge 2 no load and edge 1 0.156 m², and the area balance still
-        # passed. Edge 1 folds back onto edge 2 within the reversal tolerance;
-        # since A-53(v) the longer edge 2 keeps the run on and face 1 is left as
-        # their 0.011 m contact, 2 vertices (on 0ff2110 it was face 2 that failed).
+        # passed; until A-53(v) step 1 this input threw instead. Its skeleton,
+        # from an independent 256-bit BigFloat event simulation (critic probe of
+        # e36312d, 9 Dec 2026): edge 1 collapses at t₁ = 3.973977290258742e-4 at
+        # X = (-0.6519137433562329, 0.6557379077095836), where reflex vertex 1
+        # reaches line 2 at the same point; the triangle of lines 4, 2, 3 then
+        # collapses at t₂ = 0.16209959570251578 at C = (0.601665029413932,
+        # -0.5540299661989815). Faces: 1 = (v1, v2, X), a sliver; 2 = (v2, v3, C,
+        # X); 3 = (v3, v4, C); 4 = (v4, v1, X, C). They sum to the quad's area
+        # 0.3395759247405265 m².
         thin = [(-0.6516477930899325, 0.6560340671906053), (-0.6594278546249968, 0.6638664961773008),
                 (0.5980231518920369, -0.7984111488128951), (0.8380619698501168, -0.5355412901358583)]
-        err = try get_tributary_polygons_isotropic(_pts(thin)); nothing catch e; e end
-        @test err isa ErrorException && occursin("4-vertex panel", err.msg) &&
-              occursin("face 1 of 4", err.msg)
+        tribs = get_tributary_polygons_isotropic(_pts(thin))
+        @test [t.local_edge_idx for t in tribs] == 1:4
+        @test [t.area for t in tribs] ≈ [2.19358778066571e-6, 0.155761652297979,
+                                          0.0288518151881709, 0.154960263666596] atol = 1e-12
+        @test sum(t.area for t in tribs) ≈ 0.3395759247405265 atol = 1e-12
     end
 
     @testset "one-way is reflection-covariant for a diagonal mirror" begin

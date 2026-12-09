@@ -1,5 +1,8 @@
-"""Find all edges collapsing at the minimum time."""
-function _find_all_collapses(pts::Vector{NTuple{2,Float64}}, n::Int, bisectors, speeds)
+"""
+Find all edges collapsing at the minimum time: every edge whose collapse time
+is within [`_event_window`](@ref)`(ε)` of it.
+"""
+function _find_all_collapses(pts::Vector{NTuple{2,Float64}}, n::Int, bisectors, speeds, ε::Float64)
     # First pass: find t_min
     t_min = Inf
     for i in 1:n
@@ -8,16 +11,14 @@ function _find_all_collapses(pts::Vector{NTuple{2,Float64}}, n::Int, bisectors, 
         p2 = pts[next_i]
         d1 = bisectors[i] .* speeds[i]
         d2 = bisectors[next_i] .* speeds[next_i]
-        t = _ray_ray_intersect_time(p1, d1, p2, d2)
-        if t > 1e-10 && t < t_min
-            t_min = t
-        end
+        t = _ray_ray_intersect_time(p1, d1, p2, d2, ε)
+        t < t_min && (t_min = t)
     end
     
     t_min == Inf && return (Inf, Tuple{Int, NTuple{2,Float64}}[])
     
     # Second pass: collect all edges collapsing at t_min
-    tol = max(1e-9, 1e-6 * t_min)
+    tol = _event_window(ε)
     collapses = Tuple{Int, NTuple{2,Float64}}[]
     
     for i in 1:n
@@ -26,9 +27,9 @@ function _find_all_collapses(pts::Vector{NTuple{2,Float64}}, n::Int, bisectors, 
         p2 = pts[next_i]
         d1 = bisectors[i] .* speeds[i]
         d2 = bisectors[next_i] .* speeds[next_i]
-        t = _ray_ray_intersect_time(p1, d1, p2, d2)
+        t = _ray_ray_intersect_time(p1, d1, p2, d2, ε)
         
-        if isfinite(t) && t > 1e-10 && abs(t - t_min) <= tol
+        if isfinite(t) && abs(t - t_min) <= tol
             pt = (p1[1] + d1[1] * t, p1[2] + d1[2] * t)
             push!(collapses, (i, pt))
         end
@@ -38,13 +39,14 @@ function _find_all_collapses(pts::Vector{NTuple{2,Float64}}, n::Int, bisectors, 
 end
 
 """
-Robust time when p1 + t*d1 == p2 + t*d2 (edge-collapse event).
-Returns Inf if (d1-d2) is too small or the fit residual is too large.
+Time `t > 0` when p1 + t*d1 == p2 + t*d2 (edge-collapse event), or Inf.
 
-This is the 2D system: (p1 - p2) + t*(d1 - d2) = 0
-We solve using least-squares and verify consistency with scaled tolerance.
+This is the 2D system: (p1 - p2) + t*(d1 - d2) = 0, solved by least squares.
+Inf when the vertices move together (`|d1 - d2|` below `_GEOM_RTOL`), when `t`
+is not in the future, or when the two points at `t` are more than `ε` (the
+identity length) apart: the rays then miss each other.
 """
-function _ray_ray_intersect_time(p1, d1, p2, d2; tol_rel=1e-10, tol_abs=1e-12)
+function _ray_ray_intersect_time(p1, d1, p2, d2, ε::Float64)
     # Solve (p1 - p2) + t*(d1 - d2) = 0 in least-squares sense
     ax = d1[1] - d2[1]
     ay = d1[2] - d2[2]
@@ -52,22 +54,16 @@ function _ray_ray_intersect_time(p1, d1, p2, d2; tol_rel=1e-10, tol_abs=1e-12)
     by = p2[2] - p1[2]
     
     denom = ax*ax + ay*ay
-    denom < tol_abs && return Inf
+    denom < _GEOM_RTOL^2 && return Inf
     
     # Least-squares t
     t = (bx*ax + by*ay) / denom
-    t <= 1e-12 && return Inf
+    t <= 0 && return Inf
     
     # Residual check: p1 + t*d1 should equal p2 + t*d2
     rx = (p1[1] + t*d1[1]) - (p2[1] + t*d2[1])
     ry = (p1[2] + t*d1[2]) - (p2[2] + t*d2[2])
-    r = hypot(rx, ry)
-    
-    # Scale tolerance to problem magnitude (position + displacement scale)
-    scale = max(hypot(bx, by), hypot(d1[1]*t, d1[2]*t), hypot(d2[1]*t, d2[2]*t), 1.0)
-    tol = max(tol_abs, tol_rel * scale)
-    
-    return (r <= tol) ? t : Inf
+    return hypot(rx, ry) <= ε ? t : Inf
 end
 
 """Build new polygon after batch collapse, also tracking weights."""
