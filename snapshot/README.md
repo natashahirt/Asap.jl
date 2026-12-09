@@ -34,11 +34,12 @@ the reordered operation named in the commit.
   `mesh()` and `Shell(::DT.Triangulation)` and their 16 leaves (`meshing/mesh_points`,
   `step4/tri_*`): 9674 leaves (9530 arrays and 144 non-array leaves). A-50 (lean/truss)
   deleted `TrussModel` and the truss types and the `truss` block with them (151 leaves):
-  9523 leaves.
+  9523 leaves. The A-50 Model merge added seven all-zero `Pf` leaves on shell-only models
+  (`composite` +1, `meshing` +1, `shell` +3, `step4` +2): 9530 leaves.
 - `LEAF_COUNTS` is the exact number of leaves expected in each top-level block;
   `compare.jl` requires it on both sides and names the block that differs (a dropped
   block, however small, fails). Regenerate it only when coverage changes on purpose.
-- `MIN_LEAVES` is the overall floor (9511; 9523 leaves after the A-50 truss deletion). The margin of 12
+- `MIN_LEAVES` is the overall floor (9518; 9530 leaves after the A-50 Model merge). The margin of 12
   is smaller than every block except `sensitivity`, which `LEAF_COUNTS` covers.
 
 No snapshot file is committed: `Serialization` output is not stable across Julia
