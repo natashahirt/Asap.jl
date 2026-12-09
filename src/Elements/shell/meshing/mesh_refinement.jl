@@ -89,16 +89,15 @@ function _create_shells_from_tri(
 end
 
 """
-Generate mesh points including support line points and interior nodes.
-Returns (all_points, support_point_indices, interior_node_point_indices).
+Generate mesh points including interior nodes.
+Returns (all_points, interior_node_point_indices).
 
-The third return value maps input interior node index → output point index,
+The second return value maps input interior node index → output point index,
 allowing the caller to reuse actual Node objects instead of creating new ones.
 """
-function _generate_mesh_points_with_supports(
+function _generate_mesh_points(
     boundary_pts::Vector{Tuple{Float64, Float64}}, 
     n::Int,
-    support_lines::Vector{_SupportLine},
     interior_node_pts::Vector{Tuple{Float64, Float64}} = Tuple{Float64, Float64}[],
     constrained_lines::Vector{Vector{Tuple{Float64, Float64}}} = Vector{Tuple{Float64, Float64}}[]
 )
@@ -108,20 +107,20 @@ function _generate_mesh_points_with_supports(
     tol = 1e-6
     round_coord(x) = round(Int64, x / tol)
     
-    # Auto-generated points (grid, edge subdivisions, support samples) that land
+    # Auto-generated points (grid, edge subdivisions) that land
     # on a constrained-line segment interior must be dropped, or DT would split
     # the constrained edge there. Boundary corners and interior nodes are exempt.
     _excluded(pt) = !isempty(constrained_lines) &&
         _on_any_constrained_segment_interior(pt, constrained_lines, tol)
     
-    # Use a dict to dedupe: key is rounded coords, value is (exact coords, is_support, interior_node_idx)
+    # Use a dict to dedupe: key is rounded coords, value is (exact coords, interior_node_idx)
     # interior_node_idx=0 means not an interior node
-    points_dict = Dict{Tuple{Int64, Int64}, Tuple{Tuple{Float64, Float64}, Bool, Int}}()
+    points_dict = Dict{Tuple{Int64, Int64}, Tuple{Tuple{Float64, Float64}, Int}}()
     
     # Add boundary points first (these take priority)
     for pt in boundary_pts
         key = (round_coord(pt[1]), round_coord(pt[2]))
-        points_dict[key] = (pt, false, 0)
+        points_dict[key] = (pt, 0)
     end
     
     # Add interior node points (these are actual nodes we want to embed)
@@ -130,46 +129,27 @@ function _generate_mesh_points_with_supports(
         if !haskey(points_dict, key)
             # Only add if inside polygon or on boundary
             if _point_in_polygon(pt, boundary_pts) || _is_on_boundary_edge(pt, boundary_pts, tol)
-                points_dict[key] = (pt, false, idx)  # Track which interior node
-            end
-        end
-    end
-    
-    # Add support line points
-    for line in support_lines
-        line_pts = _points_along_line(line.start_pt, line.end_pt, n)
-        for pt in line_pts
-            key = (round_coord(pt[1]), round_coord(pt[2]))
-            if !haskey(points_dict, key) && !_excluded(pt)
-                # Only add if inside polygon
-                if _point_in_polygon(pt, boundary_pts) || _is_on_boundary_edge(pt, boundary_pts, tol)
-                    points_dict[key] = (pt, true, 0)  # Mark as support point
-                end
+                points_dict[key] = (pt, idx)  # Track which interior node
             end
         end
     end
     
     if n <= 1
-        # Build result with support tracking
         result = collect(boundary_pts)
-        support_indices = Set{Int}()
         interior_node_map = Dict{Int, Int}()  # input idx → point idx
         
-        for (key, (pt, is_support, interior_idx)) in points_dict
+        for (key, (pt, interior_idx)) in points_dict
             is_boundary = any(abs(pt[1] - bp[1]) < tol && abs(pt[2] - bp[2]) < tol for bp in boundary_pts)
             if !is_boundary
                 push!(result, pt)
                 point_idx = length(result)
-                if is_support
-                    push!(support_indices, point_idx)
-                end
                 if interior_idx > 0
                     interior_node_map[interior_idx] = point_idx
                 end
             end
         end
         
-        return result, support_indices, interior_node_map
+        return result, interior_node_map
     end
     
     # Compute bounding box
@@ -181,7 +161,7 @@ function _generate_mesh_points_with_supports(
     dx = (xmax - xmin) / n
     dy = (ymax - ymin) / n
     
-    # Add edge subdivision points (not supports)
+    # Add edge subdivision points
     for i in 1:nc
         p1 = boundary_pts[i]
         p2 = boundary_pts[mod1(i+1, nc)]
@@ -191,12 +171,12 @@ function _generate_mesh_points_with_supports(
             pt = (p1[1] * (1-t) + p2[1] * t, p1[2] * (1-t) + p2[2] * t)
             key = (round_coord(pt[1]), round_coord(pt[2]))
             if !haskey(points_dict, key) && !_excluded(pt)
-                points_dict[key] = (pt, false, 0)
+                points_dict[key] = (pt, 0)
             end
         end
     end
     
-    # Add interior grid points (not supports)
+    # Add interior grid points
     for j in 1:n-1
         for i in 1:n-1
             x = xmin + i * dx
@@ -206,7 +186,7 @@ function _generate_mesh_points_with_supports(
             if _point_in_polygon(pt, boundary_pts) && !_excluded(pt)
                 key = (round_coord(pt[1]), round_coord(pt[2]))
                 if !haskey(points_dict, key)
-                    points_dict[key] = (pt, false, 0)
+                    points_dict[key] = (pt, 0)
                 end
             end
         end
@@ -214,40 +194,20 @@ function _generate_mesh_points_with_supports(
     
     # Build result: boundary points first, then others
     result = collect(boundary_pts)
-    support_indices = Set{Int}()
     interior_node_map = Dict{Int, Int}()  # input idx → point idx
     
-    for (key, (pt, is_support, interior_idx)) in points_dict
+    for (key, (pt, interior_idx)) in points_dict
         is_boundary = any(abs(pt[1] - bp[1]) < tol && abs(pt[2] - bp[2]) < tol for bp in boundary_pts)
         if !is_boundary
             push!(result, pt)
             point_idx = length(result)
-            if is_support
-                push!(support_indices, point_idx)
-            end
             if interior_idx > 0
                 interior_node_map[interior_idx] = point_idx
             end
         end
     end
     
-    return result, support_indices, interior_node_map
-end
-
-"""
-Generate points along a line at spacing consistent with n divisions.
-"""
-function _points_along_line(p1::Tuple{Float64, Float64}, p2::Tuple{Float64, Float64}, n::Int)
-    points = Tuple{Float64, Float64}[]
-    
-    # Include endpoints and n-1 interior points
-    for k in 0:n
-        t = k / n
-        pt = (p1[1] * (1-t) + p2[1] * t, p1[2] * (1-t) + p2[2] * t)
-        push!(points, pt)
-    end
-    
-    return points
+    return result, interior_node_map
 end
 
 """Clockwise loop, so a hole boundary has the solid region on its left."""
@@ -361,7 +321,7 @@ end
 
 """
     _create_shells_from_structured(xs, ys, corners, boundary_pts, interior_nodes,
-                                    section, id, edge_support_type, interior_support_type)
+                                    section, id, edge_support_type)
 
 Build ShellTri3 elements from a structured rectangular grid via `_t3blockx`.
 Maps grid nodes to Asap `Node`s with appropriate fixities.
@@ -374,8 +334,7 @@ function _create_shells_from_structured(
     interior_nodes::Vector{Node},
     section::ShellSection,
     id::Symbol,
-    edge_support_type::Union{Symbol, Vector{Bool}},
-    interior_support_type::Union{Symbol, Vector{Bool}}
+    edge_support_type::Union{Symbol, Vector{Bool}}
 )
     # Generate structured mesh
     mesh_pts, mesh_conn = _t3blockx(xs, ys)

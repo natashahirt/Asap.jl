@@ -4,10 +4,9 @@ Constrained Delaunay Interior Support Lines
 
 Tests for `Shell(...; interior_constrained_lines=...)` (Phase A3).
 
-Unlike `interior_supports` (sampled as points + given boundary conditions),
 `interior_constrained_lines` makes each consecutive-vertex pair of a polyline a
-*constrained edge* of the triangulation — the mesh is guaranteed to have an
-element edge aligned with each segment. This is what lets a slab FEA mesh
+*constrained edge* of the triangulation — the mesh is guaranteed to have
+element edges aligned with each segment. This is what lets a slab FEA mesh
 respect joist / framing lines exactly rather than by point sampling.
 
 Edge presence is checked against the RETURNED shell mesh (not the intermediate
@@ -172,6 +171,8 @@ end
         sec_si = ShellSection(0.2, 30e9, 0.2)
         h = 0.5                          # target edge length, m
         on_wall(nd) = abs(nd.position[1] - 4.0) < 1e-9
+        on_edge(nd) = abs(nd.position[1]) < 1e-9 || abs(nd.position[1] - 8.0) < 1e-9 ||
+                      abs(nd.position[2]) < 1e-9 || abs(nd.position[2] - 6.0) < 1e-9
         pin(x, y) = Node([x, y, 0.0], :pinned)
 
         function wall_reaction_fraction(shells)
@@ -210,6 +211,12 @@ end
                            interior_constrained_lines = [[(4.0, 0.0), (4.0, 6.0)]])
             wall = filter(on_wall, get_nodes(shells))
 
+            # Fixity from the mesher (ported from the deleted interior-supports
+            # test): pinned outer edges, every other node free until the caller
+            # sets the wall supports.
+            @test all(nd.dof == [false, false, false, true, true, true] for nd in get_nodes(shells) if on_edge(nd))
+            @test all(all(nd.dof) for nd in get_nodes(shells) if !on_edge(nd))
+
             # (a) nodes at both ends, no gap longer than the local edge length, and
             # (b) the line is made of triangle edges
             @test _segment_meshed(shells, (4.0, 0.0), (4.0, 6.0), max_gap)
@@ -224,6 +231,15 @@ end
             @test all(nd.displacement[3] == 0.0 for nd in wall)
             @test R_wall / (q * 48.0) ≈ half_reference(refine) rtol = 0.05
         end
+
+        # Free edges stay free: only the corner Nodes carry supports.
+        corners = [Node([x, y, 0.0], :fixed) for (x, y) in ((0, 0), (8, 0), (8, 6), (0, 6))]
+        shells = Shell(corners, sec_si; target_edge_length = h, edge_support_type = :free,
+                       interior_constrained_lines = [[(4.0, 0.0), (4.0, 6.0)]])
+        @test all(all(nd.dof) for nd in get_nodes(shells) if !any(nd === c for c in corners))
+
+        # interior support lines were removed: a fixity for them throws, not ignored
+        @test_throws ArgumentError Shell(corners, sec_si; interior_support_type = :pinned)
     end
 
     @testset "Backward compatibility — empty lines" begin

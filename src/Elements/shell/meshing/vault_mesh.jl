@@ -248,8 +248,8 @@ function VaultShell(
     end
     
     # ── Fallback: Dense grid mesh ──
-    all_points, _, interior_node_map = _generate_mesh_points_with_supports(
-        boundary_pts, effective_n, _SupportLine[], interior_node_pts)
+    all_points, interior_node_map = _generate_mesh_points(
+        boundary_pts, effective_n, interior_node_pts)
     
     boundary_loop = vcat(collect(1:nc), [1])
     tri = DT.triangulate(all_points; boundary_nodes=[boundary_loop], rng=_mesh_rng())
@@ -410,7 +410,7 @@ function get_vault_mesh_data(
     end
     
     # Generate 2D mesh points
-    all_points, _, _ = _generate_mesh_points_with_supports(boundary_pts, effective_n, _SupportLine[], Tuple{Float64, Float64}[])
+    all_points, _ = _generate_mesh_points(boundary_pts, effective_n)
     
     # Triangulate
     boundary_loop = vcat(collect(1:nc), [1])

@@ -1,19 +1,5 @@
-# ============================================================================
-# SupportLine - internal representation of a support line (forward declaration)
-# ============================================================================
-# Defined here because _collect_refinement_targets (below) references the type.
-# Helper constructors and converters follow later in the file.
-
 """
-Internal struct representing a support line for meshing.
-"""
-struct _SupportLine
-    start_pt::Tuple{Float64, Float64}  # (x, y) in meters
-    end_pt::Tuple{Float64, Float64}
-end
-
-"""
-    _collect_refinement_targets(interior_nodes, support_lines, patches)
+    _collect_refinement_targets(interior_nodes, patches)
         -> Vector{Tuple{Float64,Float64}}
 
 Auto-detect mesh refinement targets from interior features only.
@@ -21,15 +7,13 @@ Returns point locations (in meters) where the mesh should be refined.
 
 Targets are:
 1. Interior nodes (column connection points)
-2. Support-line endpoints (beam connections)
-3. Patch centroids (column footprints — stress concentrations)
+2. Patch centroids (column footprints — stress concentrations)
 
 Boundary conditions (`edge_support_type`) are **not** considered here.
 Mesh refinement and DOF fixity are orthogonal concerns.
 """
 function _collect_refinement_targets(
     interior_nodes::Vector{Node},
-    support_lines::Vector{_SupportLine},
     patches::Vector  # Vector{ShellPatch} — untyped to avoid forward-declaration order
 )
     targets = Tuple{Float64, Float64}[]
@@ -40,13 +24,7 @@ function _collect_refinement_targets(
                         node.position[2]))
     end
     
-    # 2. Support line endpoints (beam connections)
-    for line in support_lines
-        push!(targets, line.start_pt)
-        push!(targets, line.end_pt)
-    end
-    
-    # 3. Patch centroids (column footprints — stress concentrations)
+    # 2. Patch centroids (column footprints — stress concentrations)
     for patch in patches
         push!(targets, patch.center)
     end
@@ -92,44 +70,3 @@ end
 
 # Note: ShellSection presets removed. Create sections inline:
 # ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3", name=:concrete)
-
-# ============================================================================
-# SupportLine - helper constructors and converters
-# ============================================================================
-# The struct itself is forward-declared above _collect_refinement_targets.
-
-"""
-Extract support line geometry from an Element.
-"""
-function _support_line_from_element(elem::Element)
-    p1 = elem.nodeStart.position
-    p2 = elem.nodeEnd.position
-    start_pt = (p1[1], p1[2])  # m
-    end_pt = (p2[1], p2[2])
-    return _SupportLine(start_pt, end_pt)
-end
-
-"""
-Extract support line geometry from a node pair.
-"""
-function _support_line_from_nodes(n1::Node, n2::Node)
-    p1, p2 = n1.position, n2.position
-    start_pt = (p1[1], p1[2])  # m
-    end_pt = (p2[1], p2[2])
-    return _SupportLine(start_pt, end_pt)
-end
-
-"""
-Convert various input types to _SupportLine.
-"""
-function _to_support_line(input)
-    if input isa Element
-        return _support_line_from_element(input)
-    elseif input isa Tuple{Node, Node}
-        return _support_line_from_nodes(input[1], input[2])
-    elseif input isa _SupportLine
-        return input
-    else
-        error("interior_supports must contain Elements or (Node, Node) tuples")
-    end
-end
