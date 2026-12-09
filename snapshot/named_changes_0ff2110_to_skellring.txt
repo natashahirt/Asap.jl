@@ -1,0 +1,19 @@
+# Named result changes between 0ff2110 and lean/skel-lring (register A-53(v)): a wavefront folding onto itself records its contact. 13 of 9530 leaves differ, all in tributary/hole_iso_suptrue faces 6, 7, 8 (10 × 8 m bay, supported ring (4,3),(6,3),(6,5),(4,5)). Every other block unchanged.
+# Run: SNAP_ENV=<env> bash snapshot/run.sh 0ff2110 (bitwise).
+# Hand values: faces 6 and 8 are the ring's right and left sides. Ring left: its front x = 4 - t meets the bay left's x = t at t = 2; its ends move (-1,∓1) until the ring bottom/top meet the bay at t = 1.5, then (-1,±1). Face (4,5),(4,3),(2.5,1.5),(2,2),(2,6),(2.5,6.5): x ∈ [2.5, 4] gives (2 + 5)/2 · 1.5 = 5.25, x ∈ [2, 2.5] gives (4 + 5)/2 · 0.5 = 2.25, total 7.5; the right side the same by symmetry. New 7.5 and 7.5; old 7.49999995 and 7.49999986.
+# Why the old values were wrong: the ring's contacts with the bay are not simultaneous, so a front folded onto itself (a reversal). The old _drop_reversals recorded no arc there, the faces' arcs did not join, and insert_artificial_bisectors! (now deleted) added a micro-spoke of ~1e-8 × bbox diagonal. Face extraction walked through it, so the area carried ~1e-7 m² of drift. Face 7 (ring top, 5.25) moves by 8.9e-16 only.
+# Why s/d/profile vectors change shape: the old face polygons included the micro-spoke vertices and started at a different vertex; the new ones are the exact skeleton faces. The parametric s/d lists, and the profile_s/profile_w breakpoints built from them, therefore differ in length and order, not in the face they describe.
+# Hand-value tests: test/tributary/test_skeleton_flat_vertices.jl (A-53(v) sets).
+MISMATCH tributary/hole_iso_suptrue/6/trib/area  size (1,)  entries 1  max|Δ| = 4.527692354372448e-8  max|Δ|/max|x| = 6.036923175607705e-9  max|Δᵢ|/|xᵢ| = 6.036923175607705e-9
+MISMATCH tributary/hole_iso_suptrue/6/trib/d  size (6,)  entries 6  max|Δ| = 2.0  max|Δ|/max|x| = 1.0  max|Δᵢ|/|xᵢ| = Inf
+MISMATCH tributary/hole_iso_suptrue/6/trib/fraction  size (1,)  entries 1  max|Δ| = 5.957489918051451e-10  max|Δ|/max|x| = 6.0369231534032444e-9  max|Δᵢ|/|xᵢ| = 6.0369231534032444e-9
+MISMATCH tributary/hole_iso_suptrue/6/trib/profile_s  size (7,) vs (8,)
+MISMATCH tributary/hole_iso_suptrue/6/trib/profile_w  size (7,) vs (8,)
+MISMATCH tributary/hole_iso_suptrue/6/trib/s  size (6,)  entries 6  max|Δ| = 2.25  max|Δ|/max|x| = 1.2857143189789668  max|Δᵢ|/|xᵢ| = Inf
+MISMATCH tributary/hole_iso_suptrue/7/trib/area  size (1,)  entries 1  max|Δ| = 8.881784197001252e-16  max|Δ|/max|x| = 1.691768418476429e-16  max|Δᵢ|/|xᵢ| = 1.691768418476429e-16
+MISMATCH tributary/hole_iso_suptrue/8/trib/area  size (1,)  entries 1  max|Δ| = 1.3583077951295763e-7  max|Δ|/max|x| = 1.8110770929727697e-8  max|Δᵢ|/|xᵢ| = 1.8110770929727697e-8
+MISMATCH tributary/hole_iso_suptrue/8/trib/d  size (6,)  entries 6  max|Δ| = 2.0000000000000004  max|Δ|/max|x| = 1.0  max|Δᵢ|/|xᵢ| = Inf
+MISMATCH tributary/hole_iso_suptrue/8/trib/fraction  size (1,)  entries 1  max|Δ| = 1.7872471003155255e-9  max|Δ|/max|x| = 1.811077094453067e-8  max|Δᵢ|/|xᵢ| = 1.811077094453067e-8
+MISMATCH tributary/hole_iso_suptrue/8/trib/profile_s  size (11,)  entries 2  max|Δ| = 0.25  max|Δ|/max|x| = 0.25  max|Δᵢ|/|xᵢ| = 0.5
+MISMATCH tributary/hole_iso_suptrue/8/trib/profile_w  size (11,)  entries 7  max|Δ| = 0.49999987926152345  max|Δ|/max|x| = 0.12499996981538086  max|Δᵢ|/|xᵢ| = 0.12499997358845744
+MISMATCH tributary/hole_iso_suptrue/8/trib/s  size (6,)  entries 6  max|Δ| = 2.25  max|Δ|/max|x| = 1.2857142857142858  max|Δᵢ|/|xᵢ| = Inf

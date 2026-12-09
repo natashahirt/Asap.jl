@@ -105,14 +105,18 @@ end
 Drop a vertex where the boundary reverses along the same line.
 
 The walk goes out to that vertex and comes straight back, so the vertex
-encloses no area. The incoming edge keeps its face and runs on to the
-vertex after the tip.
+encloses no area. The two edges touch along the shorter one: that segment
+is recorded as the skeleton arc between their faces. The rest runs on from
+the vertex before the tip to the vertex after it, with the face of the
+longer edge, which it lies on. Zero-length edges are dropped first, so a
+reversal across one is still found. A front left with two edges is recorded
+as their ridge.
 """
-function _drop_reversals(pts::Vector{NTuple{2,Float64}}, em::Vector{Int})
-    pts = copy(pts)
-    em = copy(em)
+function _drop_reversals(pts::Vector{NTuple{2,Float64}}, em::Vector{Int},
+                         dcel::DCEL, registry::VertexRegistry)
+    pts, em = _drop_tiny_edges(pts, em)
     changed = true
-    while changed && length(pts) >= 4
+    while changed && length(pts) >= 3
         changed = false
         n = length(pts)
         for i in 1:n
@@ -134,12 +138,22 @@ function _drop_reversals(pts::Vector{NTuple{2,Float64}}, em::Vector{Int})
             dist = Lc < 1e-9 ? 0.0 :
                 abs(chord[1] * (curr[2] - prev[2]) - chord[2] * (curr[1] - prev[1])) / Lc
             dist < 1e-3 || continue
+            # Edge `ein` runs prev → curr, edge `i` curr → nxt; a front edge's
+            # swept face is on its right. Walking from the tip along edge i,
+            # edge i's face is on the right and edge ein's on the left.
+            ein = mod1(i - 1, n)
+            em[ein] != em[i] && _record_skeleton_arc!(dcel, registry, curr,
+                                                      lin <= lout ? prev : nxt, em[ein], em[i])
+            lout > lin && (em[ein] = em[i])
             deleteat!(pts, i)
             deleteat!(em, i)
+            pts, em = _drop_tiny_edges(pts, em)
             changed = true
             break
         end
     end
+    # Two edges left lie on each other: the last contact.
+    _record_ridge!(dcel, registry, pts, em)
     return pts, em
 end
 
@@ -189,7 +203,7 @@ concave polygon, not only of a convex one.
 function _propagate_isotropic!(dcel::DCEL, registry::VertexRegistry,
                                pts::Vector{NTuple{2,Float64}}, edge_map::Vector{Int};
                                max_events::Int = 50 * length(pts) + 100)
-    pts, edge_map = _drop_reversals(pts, edge_map)
+    pts, edge_map = _drop_reversals(pts, edge_map, dcel, registry)
     length(pts) < 3 && return dcel
     # A stitched ring can come back clockwise. The shrink walks with the
     # slab on the left, so a clockwise front is reversed, edge faces with it.
@@ -202,7 +216,7 @@ function _propagate_isotropic!(dcel::DCEL, registry::VertexRegistry,
     n_events = 0
     while !isempty(fronts)
         fronts = [(p, e) for (fp, em) in fronts
-                  for (p, e) in (_drop_reversals(fp, em),)
+                  for (p, e) in (_drop_reversals(fp, em, dcel, registry),)
                   if length(p) >= 3]
         isempty(fronts) && break
         n_events += 1

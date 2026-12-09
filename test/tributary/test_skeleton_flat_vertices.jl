@@ -6,6 +6,7 @@
 
 using Test
 using Asap
+using Random
 
 _len2(a, b) = hypot(b[1] - a[1], b[2] - a[2])
 
@@ -68,7 +69,7 @@ function _kept_vertex_areas(outer; ring = nothing)
         Asap._add_hole_boundary!(dcel, reg, hp, he)
         Asap._propagate_with_holes!(dcel, reg, copy(outer), collect(1:m), [(hp, he)])
     end
-    Asap.insert_artificial_bisectors!(dcel, reg)
+    Asap._check_face_chains(dcel)
     n = m + (ring === nothing ? 0 : length(ring))
     return [abs(Asap._polygon_area(Asap.extract_face_polygon_by_edges(dcel, i))) for i in 1:n]
 end
@@ -211,36 +212,197 @@ end
         # (7,5)→(6,5) is 4 - 0.5 = 3.5. Edge (5,5)→(5,7) is the mirror face
         # about y = x, 4.
         ring = [(3.0, 3.0), (7.0, 3.0), (7.0, 5.0), (6.0, 5.0), (5.0, 5.0), (5.0, 7.0), (3.0, 7.0)]
-        tribs = get_tributary_polygons_isotropic(sq; holes = [ring], hole_supports = [true])
-        @test sort([t.local_edge_idx for t in tribs]) == collect(1:11)
-        a = Dict(t.local_edge_idx => t.area for t in tribs)
-        # Hand values: cut pieces 3.5 and 0.5, mirror face 4; ring bottom and
-        # left (4 + 7)/2 · 1.5 = 8.25; ring top (2 + 5)/2 · 1.5 = 5.25.
-        # The faces the cut touches hold to 1e-9; faces 5, 10, 11 are 2e-7 to
-        # 4e-7 m² off on 0ff2110 too (ring-contact tolerances, see below).
-        for (i, w) in (7 => 3.5, 8 => 0.5, 9 => 4.0)
-            @test a[i] ≈ w atol = 1e-9
-        end
-        @test a[10] ≈ 5.25 atol = 1e-6
-        @test a[5] ≈ 8.25 atol = 1e-6
-        @test a[11] ≈ 8.25 atol = 1e-6
-        for i in 7:9
-            f = _face(tribs[findfirst(t -> t.local_edge_idx == i, tribs)], sq, _loop_edges(ring))
-            @test Asap._check_polygon(f, "face $i") isa Vector
-        end
-        # Pre-existing ring-contact defect, also on 0ff2110 and on the ring
-        # without the vertex (not part of A-53(iv)): 1 m² of the bay's right
-        # face lands on ring edge (7,3)→(7,5), whose face polygon then crosses
-        # itself, and the sum is 1e-6 m² short. Hand values: bay right face
-        # (10,0),(10,10),(7.5,7.5),(8.5,6.5),(8.5,1.5) = 13.75; ring edge
-        # (7,3),(7,5),(8.5,6.5),(8.5,1.5) = (2 + 5)/2 · 1.5 = 5.25.
-        @test_broken a[2] ≈ 13.75 atol = 1e-6
-        @test_broken a[6] ≈ 5.25 atol = 1e-6
+        # Other faces: ring bottom and left (4 + 7)/2 · 1.5 = 8.25; ring top
+        # (2 + 5)/2 · 1.5 = 5.25; ring edge (7,3)→(7,5) is (7,3),(7,5),
+        # (8.5,6.5),(8.5,1.5) = (2 + 5)/2 · 1.5 = 5.25. Bay bottom and left
+        # (10 + 7)/2 · 1.5 = 12.75; bay right (10,0),(10,10),(7.5,7.5),
+        # (8.5,6.5),(8.5,1.5), shoelace 13.75, and bay top by the mirror.
+        # Sum 53 + 35 = 88 = 100 - 12. On 0ff2110 and d9c8208, 1 m² of the bay
+        # right face went to ring edge (7,3)→(7,5) (A-53(v)).
+        a = _check_partition(sq, Dict(1 => 12.75, 2 => 13.75, 3 => 13.75, 4 => 12.75,
+                                      5 => 8.25, 6 => 5.25, 7 => 3.5, 8 => 0.5, 9 => 4.0,
+                                      10 => 5.25, 11 => 8.25); ring = ring)
         # Exactness: here the ring contact never involves the split edge, so
         # the wavefront also runs with the vertex kept; it gives the same faces.
         kept = _kept_vertex_areas(sq; ring = ring)
         for i in eachindex(kept)
             @test kept[i] ≈ a[i] atol = 1e-9
         end
+    end
+
+    @testset "U-shaped ring: notch and several simultaneous contacts (A-53(v))" begin
+        # Bay 10 × 10, ring U (2,2),(8,2),(8,8),(6,8),(6,4),(4,4),(4,8),(2,8),
+        # area 36 - 8 = 28; floor 72. Every gap is 2 m, so everything meets at
+        # t = 1. Ring outer sides reach the midline square 1..9: bottom, right
+        # and left are trapezoids (6 + 8)/2 · 1 = 7. The notch walls x = 6 and
+        # x = 4 meet on x = 5. The notch's inner corners (6,4),(4,4) send hips
+        # at 45° that meet at (5,5): notch bottom triangle (4,4),(6,4),(5,5) = 1.
+        # Wall (6,8)→(6,4): (6,4),(6,8),(5,9),(5,5), widths 1 and heights 4,
+        # area 4; wall (4,4)→(4,8) likewise 4. The top corners (8,8),(6,8)
+        # move to (9,9),(5,9): top-right (8,8)→(6,8) is (2 + 4)/2 · 1 = 3,
+        # top-left 3. Ring 7·3 + 3·2 + 4·2 + 1 = 36. Bay faces
+        # (10 + 8)/2 · 1 = 9 each, 36. Ring edges are 5..12.
+        U = [(2.0, 2.0), (8.0, 2.0), (8.0, 8.0), (6.0, 8.0), (6.0, 4.0), (4.0, 4.0),
+             (4.0, 8.0), (2.0, 8.0)]
+        want = Dict(1 => 9.0, 2 => 9.0, 3 => 9.0, 4 => 9.0, 5 => 7.0, 6 => 7.0, 7 => 3.0,
+                    8 => 4.0, 9 => 1.0, 10 => 4.0, 11 => 3.0, 12 => 7.0)
+        _check_partition(sq, want; ring = U)
+        # Clockwise input: edge j of reverse(U) is edge 8 - j (mod 8) of U, reversed.
+        cw = Dict(i => want[i] for i in 1:4)
+        for j in 1:8
+            cw[4 + j] = want[4 + mod1(8 - j, 8)]
+        end
+        _check_partition(sq, cw; ring = reverse(U))
+    end
+
+    @testset "square ring off centre: contacts one at a time (A-53(v))" begin
+        # Bay 10 × 10, ring (1,4),(3,4),(3,6),(1,6) near the left side. The
+        # ring's left side meets the bay's left side at x = 0.5 (t = 0.5). The
+        # bay-left stub and ring bottom then meet at a corner moving (1,-1), so
+        # the ring bottom's face is the strip between x + y = 4 and x + y = 7
+        # until its front y = 4 - t lies on the bay bottom's y = t (t = 2):
+        # (1,4),(3,4),(5,2),(2,2),(0.5,3.5), shoelace 5.75; ring top the same.
+        # Ring left (2 + 3)/2 · 0.5 = 1.25. Ring right (3,4),(5,2),(6.5,3.5),
+        # (6.5,6.5),(5,8),(3,6): 8 + (6 + 3)/2 · 1.5 = 14.75. Bay right
+        # (10 + 3)/2 · 3.5 = 22.75; bay left (0,0),(2,2),(0.5,3.5),(0.5,6.5),
+        # (2,8),(0,10) = 9.25; bay bottom (0,0),(10,0),(6.5,3.5),(5,2),(2,2)
+        # = 18.25, top the same. Sum 68.5 + 27.5 = 96. On 0ff2110 and d9c8208
+        # the ring bottom and top got 8 and the bay bottom and top 16.
+        ring = [(1.0, 4.0), (3.0, 4.0), (3.0, 6.0), (1.0, 6.0)]
+        _check_partition(sq, Dict(1 => 18.25, 2 => 22.75, 3 => 18.25, 4 => 9.25,
+                                  5 => 5.75, 6 => 14.75, 7 => 5.75, 8 => 1.25); ring = ring)
+    end
+
+    # Rotation invariance (A-53(v)): the partition may not depend on where
+    # the vertex list starts or which way it runs. On 0ff2110 a reversal in
+    # a front (two of its edges folded onto each other, e.g. after one of two
+    # simultaneous split events or ring contacts) gave the leftover to the
+    # wrong edge and recorded no arc, so the result depended on event order.
+    _rot(l, k) = vcat(l[k:end], l[1:(k - 1)])
+    _ekey(a, b) = minmax(round.(a; digits = 7), round.(b; digits = 7))
+
+    """Areas keyed by geometric edge; each face checked simple, the sum checked."""
+    function _keyed_areas(outer, ring)
+        holes = ring === nothing ? nothing : [ring]
+        tribs = ring === nothing ? get_tributary_polygons_isotropic(outer) :
+            get_tributary_polygons_isotropic(outer; holes = holes, hole_supports = [true])
+        E = vcat(_loop_edges(outer), ring === nothing ? NTuple{2, NTuple{2, Float64}}[] : _loop_edges(ring))
+        floor = abs(Asap._polygon_area(outer)) - (ring === nothing ? 0.0 : abs(Asap._polygon_area(ring)))
+        simple = all(tribs) do t
+            a, b = E[t.local_edge_idx]
+            try
+                Asap._check_polygon(Asap.vertices(t, a, b), "face")
+                true
+            catch
+                false
+            end
+        end
+        ok = simple && length(tribs) == length(E) &&
+             isapprox(sum(t.area for t in tribs), floor; rtol = 1e-12)
+        return Dict(_ekey(E[t.local_edge_idx]...) => t.area for t in tribs), ok
+    end
+
+    """True when every start vertex and both orientations, of the outer loop and of the ring, agree to 1e-9."""
+    function _rotation_invariant(outer; ring = nothing)
+        ref, ok = _keyed_areas(outer, ring)
+        variants = [(o, ring) for k in eachindex(outer) for o in (_rot(outer, k), reverse(_rot(outer, k)))]
+        ring === nothing || append!(variants,
+            [(outer, r) for k in eachindex(ring) for r in (_rot(ring, k), reverse(_rot(ring, k)))])
+        for (o, r) in variants
+            d, okv = _keyed_areas(o, r)
+            ok &= okv && keys(d) == keys(ref) && all(abs(d[e] - ref[e]) <= 1e-9 for e in keys(ref))
+        end
+        return ok
+    end
+
+    @testset "rotation invariance: named cases, with hand values" begin
+        # U floor (0,0),(10,0),(10,6),(7,6),(7,2),(3,2),(3,6),(0,6). The notch
+        # floor (7,2)→(3,2) faces the bottom edge 2 m away; its reflex ends move
+        # (1,-1) and (-1,-1), and it meets the bottom's front at y = 1 (t = 1):
+        # (3,2),(7,2),(8,1),(2,1) = (4 + 6)/2 · 1 = 5. 0ff2110 gave 5 or 5.25
+        # by start vertex.
+        U = [(0.0, 0.0), (10.0, 0.0), (10.0, 6.0), (7.0, 6.0), (7.0, 2.0), (3.0, 2.0),
+             (3.0, 6.0), (0.0, 6.0)]
+        _check_partition(U, Dict(5 => 5.0))
+        @test _rotation_invariant(U)
+        # Ring (1,1),(8,1),(8,4),(1,4): bottom and left gaps 1 m, so the ring
+        # bottom meets the bay bottom at y = 0.5 (t = 0.5), its ends moving
+        # (∓1,-1): (1,1),(8,1),(8.5,0.5),(0.5,0.5) = (7 + 8)/2 · 0.5 = 3.75.
+        rect = [(1.0, 1.0), (8.0, 1.0), (8.0, 4.0), (1.0, 4.0)]
+        _check_partition(sq, Dict(5 => 3.75); ring = rect)
+        @test _rotation_invariant(sq; ring = rect)
+        # Ring (2,3),(6,3),(6,7),(2,7): the left side meets the bay at x = 1
+        # (t = 1); the ring bottom's left end then moves (1,-1) along x + y = 3,
+        # its right end along x - y = 3, and its front y = 3 - t meets the bay
+        # bottom's y = t at t = 1.5: (2,3),(6,3),(7.5,1.5),(1.5,1.5),(1,2),
+        # shoelace 8.
+        off = [(2.0, 3.0), (6.0, 3.0), (6.0, 7.0), (2.0, 7.0)]
+        _check_partition(sq, Dict(5 => 8.0); ring = off)
+        @test _rotation_invariant(sq; ring = off)
+        @test _rotation_invariant(sq; ring = [(3.0, 3.0), (7.0, 3.0), (7.0, 5.0), (5.0, 5.0),
+                                              (5.0, 7.0), (3.0, 7.0)])
+        @test _rotation_invariant(sq; ring = [(2.0, 2.0), (8.0, 2.0), (8.0, 8.0), (6.0, 8.0),
+                                              (6.0, 4.0), (4.0, 4.0), (4.0, 8.0), (2.0, 8.0)])
+        @test _rotation_invariant(sq; ring = [(1.0, 4.0), (3.0, 4.0), (3.0, 6.0), (1.0, 6.0)])
+        # A staircase whose notch floor has a vertex 1e-4 m below its line, so
+        # slightly reflex. On 0ff2110 3.25 m² moved onto an edge receding
+        # from that region and its face crossed itself.
+        y0 = 4.276292255776156
+        near = [(0.0, 0.0), (12.0, 0.0), (12.0, 8.0), (4.1199238650973165, 8.0),
+                (4.1199238650973165, y0), (2.537328572575097, y0 - 1e-4),
+                (2.147991682330619, y0), (2.147991682330619, 4.739290564973139),
+                (0.0, 4.739290564973139)]
+        @test _rotation_invariant(near)
+    end
+
+    @testset "rotation invariance: seeded random staircases" begin
+        # 12 × 8 m floor with 2–4 random steps down to the left: reflex corners
+        # whose short edges face parallel edges, the case that depended on the
+        # start vertex on 0ff2110.
+        rng = Random.MersenneTwister(1)
+        for _ in 1:20
+            nst = rand(rng, 2:4)
+            xs = sort(rand(rng, nst) .* 10 .+ 1)
+            ys = sort(rand(rng, nst) .* 6 .+ 1; rev = true)
+            P = [(0.0, 0.0), (12.0, 0.0), (12.0, 8.0)]
+            y = 8.0
+            for i in nst:-1:1
+                push!(P, (xs[i], y))
+                y = ys[i]
+                push!(P, (xs[i], y))
+            end
+            push!(P, (0.0, y))
+            @test _rotation_invariant(P)
+        end
+    end
+
+    @testset "T and H floors: a front folding to three collinear vertices" begin
+        # Every arm is 2 m wide, so all fronts meet at t = 1. A front can then
+        # fold to three collinear vertices, which _drop_reversals must still
+        # reduce to the two-edge ridge (it stopped at four; 1789ab2 threw
+        # "no further event" on half the start vertices).
+        # T: bar 10 × 2 (y 4..6), stem 2 × 4 (x 4..6). Ridges y = 5 and x = 5.
+        # Bar ends and stem bottom: triangles of base 2, height 1, area 1. The
+        # reflex corners (4,4),(6,4) move (±1,1) to (5,5). Stem walls
+        # (4,4)→(4,0) and (6,0)→(6,4): (4,4),(4,0),(5,1),(5,5) = 1 · 4 = 4.
+        # Bar undersides (0,4)→(4,4), (6,4)→(10,4): (0,4),(4,4),(5,5),(1,5)
+        # = 4 · 1 = 4. Top (10,6)→(0,6): (10 + 8)/2 · 1 = 9. Sum 28.
+        T = [(0.0, 6.0), (0.0, 4.0), (4.0, 4.0), (4.0, 0.0), (6.0, 0.0), (6.0, 4.0),
+             (10.0, 4.0), (10.0, 6.0)]
+        _check_partition(T, Dict(1 => 1.0, 2 => 4.0, 3 => 4.0, 4 => 1.0, 5 => 4.0,
+                                 6 => 4.0, 7 => 1.0, 8 => 9.0))
+        @test _rotation_invariant(T)
+        # H: legs 2 × 10 (x 0..2, 6..8), crossbar 4 × 2 (y 4..6). Leg ends:
+        # triangles of area 1. Reflex corners (2,4),(6,4),(6,6),(2,6) move to
+        # (1,5),(7,5),(7,5),(1,5). Inner leg walls, e.g. (2,0)→(2,4):
+        # (2,0),(2,4),(1,5),(1,1) = 1 · 4 = 4. Crossbar sides, e.g.
+        # (2,4)→(6,4): (2,4),(6,4),(7,5),(1,5) = (4 + 6)/2 · 1 = 5. Outer leg
+        # sides: (10 + 8)/2 · 1 = 9. Sum 4 + 16 + 10 + 18 = 48.
+        H = [(0.0, 0.0), (2.0, 0.0), (2.0, 4.0), (6.0, 4.0), (6.0, 0.0), (8.0, 0.0),
+             (8.0, 10.0), (6.0, 10.0), (6.0, 6.0), (2.0, 6.0), (2.0, 10.0), (0.0, 10.0)]
+        _check_partition(H, Dict(1 => 1.0, 2 => 4.0, 3 => 5.0, 4 => 4.0, 5 => 1.0,
+                                 6 => 9.0, 7 => 1.0, 8 => 4.0, 9 => 5.0, 10 => 4.0,
+                                 11 => 1.0, 12 => 9.0))
+        @test _rotation_invariant(H)
     end
 end
