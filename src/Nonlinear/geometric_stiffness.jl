@@ -136,6 +136,32 @@ function local_geometric_stiffness(L::Real, P::Real)
 end
 
 """
+    local_geometric_stiffness(R, L, P) -> Matrix
+
+12×12 local geometric stiffness of a frame element with end release `R`. A member released
+in bending at both ends (`FreeFree`, `Joist`) has a transverse displacement that is linear
+between its ends, so its geometric stiffness is the axial-force-only (chord) form
+`(P/L)[1 −1; −1 1]` on each transverse translation pair (v₁, v₂) and (w₁, w₂), with nothing
+on the rotations: Wilson & Habibullah 1987, Eq. 7 (`wilson-habibullah-1987-pdelta`, PDF p. 6),
+"the exact form of the geometric stiffness for a column including axial force effects only".
+Other releases use the cubic form `local_geometric_stiffness(L, P)`; for one end released
+(`FixedFree`, `FreeFixed`) that form ignores the hinge (register A-50).
+"""
+local_geometric_stiffness(::Type{<:Release}, L::Real, P::Real) = local_geometric_stiffness(L, P)
+
+function local_geometric_stiffness(::Type{<:Union{FreeFree, Joist}}, L::Real, P::Real)
+    Kg = zeros(float(promote_type(typeof(L), typeof(P))), 12, 12)
+    c = P / L
+    for (i, j) in ((2, 8), (3, 9))   # (v1, v2), (w1, w2)
+        Kg[i, i] = c
+        Kg[j, j] = c
+        Kg[i, j] = -c
+        Kg[j, i] = -c
+    end
+    return Kg
+end
+
+"""
     geometric_stiffness(element::Element) -> Matrix{Float64}
 
 Compute the 12×12 global geometric stiffness matrix for a frame element
@@ -151,7 +177,7 @@ using its current internal axial force.
   eccentric element also its eccentricity transform Te, `Rᵀ Teᵀ Kg_local Te R`
   (`_member_line_global`, Register A-46)
 """
-function geometric_stiffness(element::FrameElement)
+function geometric_stiffness(element::FrameElement{R}) where {R}
     # Get axial force from element (in local coordinates)
     # element.forces[1] is the local-x force at node 1, −N for an axial force N
     P = -element.forces[1]  # axial force, tension positive
@@ -160,7 +186,7 @@ function geometric_stiffness(element::FrameElement)
     L = element.length
     
     # Compute local geometric stiffness
-    Kg_local = local_geometric_stiffness(L, P)
+    Kg_local = local_geometric_stiffness(R, L, P)
     
     # Transform to global coordinates: Kg_global = R' * Kg_local * R (Te first if eccentric)
     return _member_line_global(element, Kg_local, "geometric stiffness")
@@ -178,9 +204,9 @@ using a specified axial force.
 
 On an eccentric element the transform is `Rᵀ Teᵀ Kg_local Te R` (`_member_line_global`).
 """
-function geometric_stiffness(element::FrameElement, P::Float64)
+function geometric_stiffness(element::FrameElement{R}, P::Float64) where {R}
     L = element.length
-    Kg_local = local_geometric_stiffness(L, P)
+    Kg_local = local_geometric_stiffness(R, L, P)
     return _member_line_global(element, Kg_local, "geometric stiffness")
 end
 
@@ -193,9 +219,9 @@ axial force `N` (N, tension positive), generic in the number type: the steps of
 store them, then `local_geometric_stiffness` and `_member_line_congruence`). Dual inputs
 give dKg/dp (register A-14).
 """
-function _frame_Kg_global(element::Element, xs::AbstractVector, xe::AbstractVector, N)
+function _frame_Kg_global(element::Element{R}, xs::AbstractVector, xe::AbstractVector, N) where {R}
     L, _, Λ = _frame_geometry(xs, xe, element.Ψ)
-    Kl = local_geometric_stiffness(L, N)
+    Kl = local_geometric_stiffness(R, L, N)
     T = promote_type(eltype(Kl), eltype(Λ))
     return _member_line_congruence(element, Kl, _fill_R12!(zeros(T, 12, 12), Λ), "geometric stiffness")
 end
