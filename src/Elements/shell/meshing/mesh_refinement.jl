@@ -18,6 +18,21 @@ function _create_node_with_fixity(pos, fixity::Vector{Bool}, id::Symbol)
 end
 
 """
+    _level_z(corners) -> Float64
+
+z of every generated node: the mean corner z. The mesher builds a flat surface, so
+the corners must be level: throws unless all corner z lie within 1e-3 m (1 mm) of
+each other. Below that the mean moves no node more than 1 mm.
+"""
+function _level_z(corners)
+    lo, hi = extrema(nd.position[3] for nd in corners)
+    hi - lo <= 1e-3 || throw(ArgumentError(
+        "shell corners are not level: z = $([nd.position[3] for nd in corners]) m " *
+        "(spread $(hi - lo) m > 1e-3 m); the mesher only builds a flat surface"))
+    return sum(nd.position[3] for nd in corners) / length(corners)
+end
+
+"""
 Check if a point is on any boundary edge.
 """
 function _is_on_boundary_edge(pt::Tuple{Float64, Float64}, boundary_pts::Vector{Tuple{Float64, Float64}}, tol::Float64)
@@ -339,9 +354,7 @@ function _create_shells_from_structured(
     # Generate structured mesh
     mesh_pts, mesh_conn = _t3blockx(xs, ys)
     
-    # Average z from corners
-    nc = length(corners)
-    z_val = sum(node.position[3] for node in corners) / nc
+    z_val = _level_z(corners)
     
     tol = 1e-6
     

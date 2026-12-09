@@ -91,7 +91,7 @@ function VaultShell(
     # Extract corner positions (2D for triangulation)
     boundary_pts = [(node.position[1], node.position[2]) 
                     for node in corners]
-    z0 = sum(node.position[3] for node in corners) / nc
+    z0 = _level_z(corners)
     
     # Centroid
     cx = sum(p[1] for p in boundary_pts) / nc
@@ -371,7 +371,7 @@ function get_vault_mesh_data(
     # Extract corner positions (2D for triangulation)
     boundary_pts = [(node.position[1], node.position[2]) 
                     for node in corners]
-    z0 = sum(node.position[3] for node in corners) / nc
+    z0 = _level_z(corners)
     
     cx = sum(p[1] for p in boundary_pts) / nc
     cy = sum(p[2] for p in boundary_pts) / nc

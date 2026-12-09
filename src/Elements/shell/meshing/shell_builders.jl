@@ -345,7 +345,7 @@ function Shell(
             
             if tri !== nothing
                 # Build node map from the refined triangulation
-                z_val = sum(node.position[3] for node in corners) / nc
+                z_val = _level_z(corners)
                 points = DT.get_points(tri)
                 node_map = Dict{Int, Node}()
                 edge_node_indices = Set{Int}()
@@ -421,7 +421,7 @@ function Shell(
             DT.triangulate(all_points; boundary_nodes=boundary_nodes, rng=_mesh_rng()) :
             DT.triangulate(all_points; boundary_nodes=boundary_nodes, segments=line_segments, rng=_mesh_rng())
         
-        z_val = sum(node.position[3] for node in corners) / nc
+        z_val = _level_z(corners)
         
         points = DT.get_points(tri)
         node_map = Dict{Int, Node}()

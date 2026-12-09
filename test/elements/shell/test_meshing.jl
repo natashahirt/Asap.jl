@@ -211,4 +211,23 @@ using LinearAlgebra
                        holes = [hole], interior_nodes = [edge], edge_support_type = :free)
         @test any(s -> edge in s.nodes, shared)
     end
+
+    @testset "Corners must be level (S-2)" begin
+        # Generated nodes take the corners' z; a sloped outline used to come out
+        # as a kinked surface at the mean z. Every path refuses it now.
+        sec = ShellSection(0.2, 30e9, 0.2)
+        sloped() = [Node([0.0, 0, 0], :pinned), Node([8.0, 0, 0], :pinned),
+                    Node([8.0, 6, 3], :pinned), Node([0.0, 6, 3], :pinned)]
+        @test_throws ArgumentError Shell(sloped(), sec; target_edge_length = 0.5)          # structured
+        @test_throws ArgumentError Shell(sloped(), 4, sec)                                   # grid (B)
+        @test_throws ArgumentError Shell(sloped(), sec; target_edge_length = 0.5,
+                                         refinement_edge_length = 0.25,
+                                         refinement_targets = [Node([4.0, 3, 0], :free)])   # Ruppert (A)
+        @test_throws ArgumentError VaultShell(sloped(), sec, (1.0, 0.0), 0.5)
+        # within 1 mm is level; generated nodes sit at the mean
+        near = [Node([0.0, 0, 3.0], :pinned), Node([8.0, 0, 3.0005], :pinned),
+                Node([8.0, 6, 3.0], :pinned), Node([0.0, 6, 3.0005], :pinned)]
+        @test all(nd -> nd.position[3] ≈ 3.00025 || any(nd === c for c in near),
+                  get_nodes(Shell(near, sec; target_edge_length = 1.0)))
+    end
 end
