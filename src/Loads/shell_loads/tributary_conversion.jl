@@ -191,7 +191,7 @@ function _build_split!(load::AreaLoad)
     _check_beams_processed(load, beams)
     _check_beams_processed(load, interior)
     axis_vec = isnothing(load.axis) ? nothing : [load.axis[1], load.axis[2]]
-    split = _shell_to_tributary_loads(load.shells, beams, load.pressure;
+    split = _shell_to_tributary_loads(load.shells, beams, _tributary_pressure(load);
         axis = axis_vec, direction = load.direction, interior_beams = interior)
     pos, shells, frames, nodes = Float64[], ShellElement[], FrameElement[], Node[]
     _record_split_geometry!(pos, shells, nodes, load.shells)

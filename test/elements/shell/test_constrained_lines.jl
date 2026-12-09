@@ -73,7 +73,7 @@ end
 
 @testset "Constrained Delaunay interior lines" begin
 
-    sec = ShellSection(0.15u"m", 30u"GPa", 0.2)
+    sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
 
     @testset "Rectangular slab — one interior support line" begin
         # 6m x 4m slab. A bent (non-axis-aligned) polyline so we exercise two
@@ -144,7 +144,7 @@ end
         n3 = Node([6.0u"m", 4.0u"m", 0.0u"m"], :pinned)
         n4 = Node([0.0u"m", 4.0u"m", 0.0u"m"], :pinned)
 
-        stiff = ShellSection(0.5u"m", 200e9u"Pa", 0.3; name = :column)
+        stiff = ShellSection(0.5u"m", 200e9u"Pa", 0.3; name = :column, ρ = 0.0u"kg/m^3")
         patch = ShellPatch(3.0, 2.0, 0.6, 0.6, stiff; id = :col_patch)
 
         line = [(1.0, 2.0), (5.0, 2.0)]
@@ -168,7 +168,7 @@ end
         # that land on it (register A-50). 8 m × 6 m slab, pinned edges, wall at
         # x = 4 m, uniform pressure q.
         q = 5000.0                       # Pa
-        sec_si = ShellSection(0.2, 30e9, 0.2)
+        sec_si = ShellSection(0.2, 30e9, 0.2; ρ = 0.0)
         h = 0.5                          # target edge length, m
         on_wall(nd) = abs(nd.position[1] - 4.0) < 1e-9
         on_edge(nd) = abs(nd.position[1]) < 1e-9 || abs(nd.position[1] - 8.0) < 1e-9 ||

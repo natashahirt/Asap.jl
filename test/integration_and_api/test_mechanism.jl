@@ -155,7 +155,7 @@ end
         n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([4.0, 0.0, 0.0], :free)
         n3 = Node([4.0, 2.0, 0.0], :free);  n4 = Node([6.0, 1.0, 0.0], :free)
         beam = Element(n1, n2, Section(0.02, 200e9, 80e9, 5e-4, 5e-4, 1e-3, 7850.0))
-        m = Model([n1, n2, n3, n4], [beam], [ShellTri3((n2, n3, n4), 0.1, 30e9, 0.2)],
+        m = Model([n1, n2, n3, n4], [beam], [ShellTri3((n2, n3, n4), 0.1, 30e9, 0.2; ρ = 0.0)],
                   AbstractLoad[NodeForce(n4, [0.0, 0.0, -1e4])])
         e = _mech_err(() -> process!(m))
         @test e isa ArgumentError

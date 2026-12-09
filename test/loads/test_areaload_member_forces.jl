@@ -28,7 +28,7 @@ using Unitful
 
 const _A28_SEC = Section(0.012u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4", 7850.0u"kg/m^3")
 _a28_node(x, y, f = :free) = Node([x * u"m", y * u"m", 3.0u"m"], f)
-_a28_shell(a, b, c) = ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2)
+_a28_shell(a, b, c) = ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0)
 
 """Integrated tributary load (N) of every TributaryLoad on `el` in `loads`."""
 function _a28_trib_resultant(el, loads)

@@ -181,7 +181,7 @@ end
         F(X, p) = Asap._shell_pressure_node_force(X, p, dir)
         function prod(X, p)
             nodes = [Node(collect(X[a, :]) .* u"m", :fixed) for a in 1:3]
-            sh = ShellTri3((nodes...,), 0.2u"m", 30e9u"Pa", 0.2)
+            sh = ShellTri3((nodes...,), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0)
             m = Model(nodes, [sh], Asap.AbstractLoad[AreaLoad([sh], p * u"Pa"; direction = dir)])
             process!(m)
             return m.P[nodes[2].globalID[1:3]]

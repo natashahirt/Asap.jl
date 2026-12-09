@@ -28,7 +28,7 @@ using Unitful
 # that bending is not lost under membrane at the 1e-12 eigenvalue threshold (note §9).
 const _CM_PLY = (E1 = 181e9, E2 = 10.3e9, G12 = 7.17e9, ν12 = 0.28, G13 = 7.17e9, G23 = 3.0e9)
 _cm_ply(t, θ) = Ply("T300", _CM_PLY.E1, _CM_PLY.E2, _CM_PLY.G12, _CM_PLY.ν12, t, θ;
-                    G13 = _CM_PLY.G13, G23 = _CM_PLY.G23)
+                    G13 = _CM_PLY.G13, G23 = _CM_PLY.G23, ρ = 0.0)
 const _CM_UNSYM = Laminate("0/45/-30", [_cm_ply(0.03, 0.0), _cm_ply(0.05, 45.0), _cm_ply(0.02, -30.0)])
 
 const _CM_GENERAL = [0.0 0.0; 2.0 0.3; 0.7 1.6]   # m
@@ -78,7 +78,7 @@ end
     @testset "Isotropic laminate ≡ MITC3+ kernel" begin
         E, ν, t = 3e10, 0.2, 0.1
         ec = _CM_GENERAL
-        lam = Laminate("iso", [isotropic_ply("c", E, ν, t)])
+        lam = Laminate("iso", [isotropic_ply("c", E, ν, t; ρ = 0.0)])
         gradN = zeros(3, 2)
         _, Ae = Asap._compute_gradN_Ae!(gradN, ec)
         Dps = Asap._plane_stress_D(E, ν)
@@ -251,7 +251,7 @@ end
         E, ν, t = 3e10, 0.2, 0.1
         G = E / (2 * (1 + ν))
         for off in (0.0, 0.2t, 0.5t, t)
-            Hi = laminate_transverse_shear_stiffness(Laminate("iso", [isotropic_ply("c", E, ν, t)]; offset = off))
+            Hi = laminate_transverse_shear_stiffness(Laminate("iso", [isotropic_ply("c", E, ν, t; ρ = 0.0)]; offset = off))
             @test norm(Hi - 5 / 6 * G * t * I) <= 1e-14 * G * t
             Hu = laminate_transverse_shear_stiffness(Laminate("u", _CM_UNSYM.plies; offset = off * thickness(_CM_UNSYM) / t))
             @test norm(Hu - laminate_transverse_shear_stiffness(_CM_UNSYM)) <= 1e-12 * norm(Hu)

@@ -253,7 +253,7 @@ end
         n3 = Node([6.0u"m", 4.0u"m", 0.0u"m"], :free)
         n4 = Node([0.0u"m", 4.0u"m", 0.0u"m"], :free)
         
-        section = ShellSection(0.10u"m", 30u"GPa", 0.2)
+        section = ShellSection(0.10u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
         
         # Zero rise
         @test_throws DomainError VaultShell(
@@ -274,7 +274,7 @@ end
         n3 = Node([6.0u"m", 4.0u"m", 0.0u"m"], :free)
         n4 = Node([0.0u"m", 4.0u"m", 0.0u"m"], :free)
         
-        section = ShellSection(0.10u"m", 30u"GPa", 0.2)
+        section = ShellSection(0.10u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
         
         # Rise as Unitful Length - all should produce similar number of elements
         shells_m = VaultShell((n1, n2, n3, n4), section, (1.0, 0.0), 0.75u"m"; target_edge_length=0.5)
@@ -296,7 +296,7 @@ end
         # Column top node in the middle
         col_top = Node([3.0u"m", 2.0u"m", 0.5u"m"], :free)
         
-        section = ShellSection(0.10u"m", 30u"GPa", 0.2)
+        section = ShellSection(0.10u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
         
         # Without refinement
         shells_coarse = VaultShell((n1, n2, n3, n4), section, (1.0, 0.0), 0.75u"m";

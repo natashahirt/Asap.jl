@@ -106,14 +106,14 @@ end
                 # Triangle 1: n1-n2-n4
                 tri1 = Asap.ShellTri3(
                     (nodes[n1], nodes[n2], nodes[n4]),
-                    t*u"m", E*u"Pa", ν
+                    t*u"m", E*u"Pa", ν; ρ = 0.0
                 )
                 push!(elements, tri1)
                 
                 # Triangle 2: n1-n4-n3
                 tri2 = Asap.ShellTri3(
                     (nodes[n1], nodes[n4], nodes[n3]),
-                    t*u"m", E*u"Pa", ν
+                    t*u"m", E*u"Pa", ν; ρ = 0.0
                 )
                 push!(elements, tri2)
             end
@@ -250,8 +250,8 @@ end
                 n3 = (j+1) * (nx+1) + i + 1
                 n4 = (j+1) * (nx+1) + i + 2
                 
-                tri1 = Asap.ShellTri3((nodes[n1], nodes[n2], nodes[n4]), t*u"m", E*u"Pa", ν)
-                tri2 = Asap.ShellTri3((nodes[n1], nodes[n4], nodes[n3]), t*u"m", E*u"Pa", ν)
+                tri1 = Asap.ShellTri3((nodes[n1], nodes[n2], nodes[n4]), t*u"m", E*u"Pa", ν; ρ = 0.0)
+                tri2 = Asap.ShellTri3((nodes[n1], nodes[n4], nodes[n3]), t*u"m", E*u"Pa", ν; ρ = 0.0)
                 push!(elements, tri1, tri2)
             end
         end
@@ -331,8 +331,8 @@ end
         ν = 0.3
         t = 0.1
         
-        elem1 = Asap.ShellTri3((nodes[1], nodes[2], nodes[4]), t*u"m", E*u"Pa", ν)
-        elem2 = Asap.ShellTri3((nodes[2], nodes[3], nodes[4]), t*u"m", E*u"Pa", ν)
+        elem1 = Asap.ShellTri3((nodes[1], nodes[2], nodes[4]), t*u"m", E*u"Pa", ν; ρ = 0.0)
+        elem2 = Asap.ShellTri3((nodes[2], nodes[3], nodes[4]), t*u"m", E*u"Pa", ν; ρ = 0.0)
         
         Asap.process!(elem1)
         Asap.process!(elem2)
@@ -386,7 +386,7 @@ end
         ν = 0.3
         t = 0.1
         
-        elem = Asap.ShellTri3((nodes[1], nodes[2], nodes[3]), t*u"m", E*u"Pa", ν)
+        elem = Asap.ShellTri3((nodes[1], nodes[2], nodes[3]), t*u"m", E*u"Pa", ν; ρ = 0.0)
         Asap.process!(elem)
         elem.globalID = vcat([n.globalID for n in elem.nodes]...)
         
@@ -474,8 +474,8 @@ end
                 n3 = (j+1) * (n+1) + i + 1
                 n4 = (j+1) * (n+1) + i + 2
                 
-                tri1 = Asap.ShellTri3((nodes[n1], nodes[n2], nodes[n4]), t*u"m", E*u"Pa", ν)
-                tri2 = Asap.ShellTri3((nodes[n1], nodes[n4], nodes[n3]), t*u"m", E*u"Pa", ν)
+                tri1 = Asap.ShellTri3((nodes[n1], nodes[n2], nodes[n4]), t*u"m", E*u"Pa", ν; ρ = 0.0)
+                tri2 = Asap.ShellTri3((nodes[n1], nodes[n4], nodes[n3]), t*u"m", E*u"Pa", ν; ρ = 0.0)
                 push!(elements, tri1, tri2)
             end
         end
@@ -610,8 +610,8 @@ end
         ply_t = total_t / 4  # 4 plies
         
         # Create laminate [0/90/90/0] - symmetric
-        ply_0 = Asap.Ply("E-glass_0", E1, E2, G12, ν12, ply_t, 0.0; G13=G13, G23=G23)
-        ply_90 = Asap.Ply("E-glass_90", E1, E2, G12, ν12, ply_t, 90.0; G13=G13, G23=G23)
+        ply_0 = Asap.Ply("E-glass_0", E1, E2, G12, ν12, ply_t, 0.0; G13=G13, G23=G23, ρ = 0.0)
+        ply_90 = Asap.Ply("E-glass_90", E1, E2, G12, ν12, ply_t, 90.0; G13=G13, G23=G23, ρ = 0.0)
         laminate = Asap.Laminate("0/90/90/0", [ply_0, ply_90, ply_90, ply_0])
         
         # Verify symmetric laminate has B ≈ 0

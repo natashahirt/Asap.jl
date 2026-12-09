@@ -159,8 +159,8 @@ function _plate(n; membrane_only = false)
     sh = ShellTri3[]
     for i in 1:n, j in 1:n
         a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
-        push!(sh, ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2; membrane_only))
-        push!(sh, ShellTri3((a, c, d), 0.2u"m", 30e9u"Pa", 0.2; membrane_only))
+        push!(sh, ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2; membrane_only, ρ = 0.0))
+        push!(sh, ShellTri3((a, c, d), 0.2u"m", 30e9u"Pa", 0.2; membrane_only, ρ = 0.0))
     end
     return grid, sh
 end

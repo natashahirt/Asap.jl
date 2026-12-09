@@ -77,8 +77,8 @@ function _aj_model(p)
     shells = ShellTri3[]
     for i in 1:2, j in 1:2
         a, b, c, d = top[i, j], top[i + 1, j], top[i + 1, j + 1], top[i, j + 1]
-        push!(shells, ShellTri3((a, b, c), t * u"m", Es * u"Pa", 0.2))
-        push!(shells, ShellTri3((a, c, d), t * u"m", Es * u"Pa", 0.2))
+        push!(shells, ShellTri3((a, b, c), t * u"m", Es * u"Pa", 0.2; ρ = 0.0))
+        push!(shells, ShellTri3((a, c, d), t * u"m", Es * u"Pa", 0.2; ρ = 0.0))
     end
     loads = Asap.AbstractLoad[
         NodeForce(top[2, 2], [0.0u"N", 0.0u"N", -2e4u"N"]),

@@ -43,7 +43,7 @@ abstract type ShellElement <: AbstractElement end
 # =============================================================================
 
 """
-    ShellTri3(nodes, thickness, E, ν; id=:shell, ρ=0.0, κ=5/6, drilling_scale=1.0, membrane_only=false)
+    ShellTri3(nodes, thickness, E, ν; ρ, id=:shell, κ=5/6, drilling_scale=1.0, membrane_only=false)
 
 A 3-node flat triangular shell element, MITC3+ (flat-facet) of Lee, Lee & Bathe (2014),
 "The MITC3+ shell element and its performance", Computers and Structures 138, 12–23:
@@ -63,9 +63,10 @@ Every value is a plain number in SI; the `Unitful` methods (`AsapUnitfulExt`) ac
 thickness and modulus as quantities and convert them once.
 - `ν::Real`: Poisson's ratio
 
-# Optional
+# Keywords
+- `ρ::Real`: Mass density in kg/m³, required (no default: a missing density would make
+  the mass and `SelfWeight` silently zero; pass `ρ = 0.0` for a stiffness-only model)
 - `id::Symbol`: Element identifier (default: `:shell`)
-- `ρ::Real`: Mass density in kg/m³ (default: 0.0)
 - `κ::Real`: Shear correction factor (default: 5/6 ≈ 0.833 for rectangular sections)
 - `drilling_scale::Real`: Drilling DOF stabilization scale (default: 1.0)
 - `membrane_only::Bool`: Keep only the membrane stiffness Kₘ (default: `false`). The element
@@ -98,10 +99,10 @@ n2 = Node([1.0, 0.0, 0.0], :free)
 n3 = Node([0.5, 1.0, 0.0], :free)
 
 # Default parameters
-shell = ShellTri3((n1, n2, n3), 0.2, 30e9, 0.2)
+shell = ShellTri3((n1, n2, n3), 0.2, 30e9, 0.2; ρ=2400.0)
 
 # Custom parameters for thick shell
-shell = ShellTri3((n1, n2, n3), 0.5, 30e9, 0.2; κ=0.9, drilling_scale=0.5)
+shell = ShellTri3((n1, n2, n3), 0.5, 30e9, 0.2; ρ=2400.0, κ=0.9, drilling_scale=0.5)
 ```
 
 # Mathematical Formulation
@@ -136,8 +137,8 @@ mutable struct ShellTri3 <: ShellElement
         thickness::Real,
         E::Real,
         ν::Real;
+        ρ::Real,
         id::Symbol = :shell,
-        ρ::Real = 0.0,
         κ::Real = 5.0/6.0,
         drilling_scale::Real = 1.0,
         membrane_only::Bool = false

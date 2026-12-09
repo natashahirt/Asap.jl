@@ -33,7 +33,7 @@ end
 # =============================================================================
 
 """
-    ShellMaterial(E, ν; ρ=0.0, name=:material)
+    ShellMaterial(E, ν; ρ, name=:material)
 
 Define a material for shell elements. Simpler than `Material` since shells
 derive shear modulus from E and ν. Every value is a plain number in SI units;
@@ -42,7 +42,8 @@ the `Unitful` method (`AsapUnitfulExt`) converts quantities to these once.
 # Arguments
 - `E`: Young's modulus [Pa]
 - `ν`: Poisson's ratio (0 < ν < 0.5)
-- `ρ`: Mass density [kg/m³] (keyword, default `0.0`)
+- `ρ`: Mass density [kg/m³] (keyword, required: no default, so a missing density
+  cannot make mass and self-weight silently zero)
 - `name`: Optional identifier symbol (keyword, default `:material`)
 
 # Examples
@@ -64,7 +65,7 @@ struct ShellMaterial
     ρ::Float64      # Density [kg/m³]
     name::Symbol    # Identifier
 
-    function ShellMaterial(E::Real, ν::Real; ρ::Real = 0.0, name::Symbol = :material)
+    function ShellMaterial(E::Real, ν::Real; ρ::Real, name::Symbol = :material)
         @assert 0.0 < ν < 0.5 "Poisson's ratio must be in (0, 0.5)"
         return new(E, ν, ρ, name)
     end

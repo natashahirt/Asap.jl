@@ -5,7 +5,9 @@
 """
     populate_globalID!(spring::Spring)
 
-Set the global DOF indices for a spring element based on its attached node.
+Set the global DOF indices for a spring element based on its attached node: the
+spring holds its node's `globalID` vector itself (`===`), which the spring record checks
+read to see that a stored spring is still the one S was assembled with at its node.
 """
 function populate_globalID!(spring::Spring)
     spring.globalID = spring.node.globalID
@@ -35,6 +37,9 @@ the symbolic analysis (`refactor!` compares the pattern). A spring that adds a
 stored entry changes the pattern: the scatter map is dropped and the next solve
 factors afresh. A spring object stored twice (`===`, pushed into `model.springs`
 directly) throws, naming it: it would be assembled twice (O(n²) over the springs).
+A spring whose node is not in `model.nodes` throws, naming it, before anything is
+recorded or added: its node's `globalID` would name DOFs of another model (register
+A-51(a)), and the record left from the last assembly makes the next solve refuse.
 """
 function _assemble_model_springs!(model::Union{FrameModel,Model})
     springs = model.springs
@@ -42,6 +47,9 @@ function _assemble_model_springs!(model::Union{FrameModel,Model})
         springs[j] === springs[i] && throw(ArgumentError("model.springs holds spring " *
             "$j (id :$(springs[i].id)) again at $i: each spring is stored once (add " *
             "springs with add_springs!, which skips stored ones)."))
+    end
+    for spring in springs
+        _check_element_nodes(model, spring, (spring.node,))   # A-51(a)
     end
     model._spring_k = _spring_record!(model._spring_k, model)
     isempty(springs) && return model

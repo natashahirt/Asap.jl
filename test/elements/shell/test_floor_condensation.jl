@@ -43,8 +43,8 @@ function _fc_shells(grid; t = _FC_T, E = _FC_E, ν = _FC_NU, membrane_only = fal
     for i in 1:nx, j in 1:ny
         (i, j) in holes && continue
         a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
-        push!(shells, Asap.ShellTri3((a, b, c), t * u"m", E * u"Pa", ν; membrane_only))
-        push!(shells, Asap.ShellTri3((a, c, d), t * u"m", E * u"Pa", ν; membrane_only))
+        push!(shells, Asap.ShellTri3((a, b, c), t * u"m", E * u"Pa", ν; membrane_only, ρ = 0.0))
+        push!(shells, Asap.ShellTri3((a, c, d), t * u"m", E * u"Pa", ν; membrane_only, ρ = 0.0))
     end
     return shells
 end
@@ -249,8 +249,8 @@ const _FC_TOL = 1e-9
             end
             out
         end
-        p0 = Ply("T300", 181e9, 10.3e9, 7.17e9, 0.28, 0.05, 0.0)
-        p90 = Ply("T300", 181e9, 10.3e9, 7.17e9, 0.28, 0.05, 90.0)
+        p0 = Ply("T300", 181e9, 10.3e9, 7.17e9, 0.28, 0.05, 0.0; ρ = 0.0)
+        p90 = Ply("T300", 181e9, 10.3e9, 7.17e9, 0.28, 0.05, 90.0; ρ = 0.0)
         unsym = comp_shells(Laminate("unsym", [p0, p90]))
         fc_u = condense_floor(unsym, retained)
         @test !fc_u.decoupled
@@ -264,7 +264,7 @@ const _FC_TOL = 1e-9
         sym = comp_shells(Laminate("sym", [p0, p90, p90, p0]))
         @test condense_floor(sym, retained).decoupled
 
-        iso = comp_shells(Laminate("iso", [isotropic_ply("c", _FC_E, _FC_NU, _FC_T)]))
+        iso = comp_shells(Laminate("iso", [isotropic_ply("c", _FC_E, _FC_NU, _FC_T; ρ = 0.0)]))
         fc_iso = condense_floor(iso, retained)
         @test fc_iso.decoupled
         @test fc_iso.S ≈ condense_floor(_fc_shells(grid), retained).S rtol = 1e-12
@@ -362,8 +362,8 @@ const _FC_TOL = 1e-9
         n3 = Asap.Node([2.0u"m", 2.0u"m", 0.0u"m"], :free)
         n4 = Asap.Node([1.0u"m", 2.0u"m", 0.0u"m"], :free)
         hinged = vcat(_fc_shells(sq),
-                      [Asap.ShellTri3((sq[2, 2], n2, n3), _FC_T * u"m", _FC_E * u"Pa", _FC_NU),
-                       Asap.ShellTri3((sq[2, 2], n3, n4), _FC_T * u"m", _FC_E * u"Pa", _FC_NU)])
+                      [Asap.ShellTri3((sq[2, 2], n2, n3), _FC_T * u"m", _FC_E * u"Pa", _FC_NU; ρ = 0.0),
+                       Asap.ShellTri3((sq[2, 2], n3, n4), _FC_T * u"m", _FC_E * u"Pa", _FC_NU; ρ = 0.0)])
         err = try condense_floor(hinged, [sq[1, 1], sq[2, 1]]); nothing catch e; e end
         @test err isa ArgumentError && occursin("singular", err.msg) && occursin("mechanism", err.msg)
         # ...and is fine once the second square is held at a second node.
@@ -375,7 +375,7 @@ const _FC_TOL = 1e-9
         for θ in (0.1, 0.37, 0.9, 1.3, 2.2)
             R(x, y) = Asap.Node([(cos(θ)x - sin(θ)y) * u"m", (sin(θ)x + cos(θ)y) * u"m", 0.0u"m"], :free)
             a, b, c, d, e, f, g = R(0, 0), R(1, 0), R(1, 1), R(0, 1), R(2, 1), R(2, 2), R(1, 2)
-            mk3(p, q, r) = Asap.ShellTri3((p, q, r), _FC_T * u"m", _FC_E * u"Pa", _FC_NU)
+            mk3(p, q, r) = Asap.ShellTri3((p, q, r), _FC_T * u"m", _FC_E * u"Pa", _FC_NU; ρ = 0.0)
             err = try condense_floor([mk3(a, b, c), mk3(a, c, d), mk3(c, e, f), mk3(c, f, g)], [a, b]); nothing catch ex; ex end
             @test err isa ArgumentError && occursin("singular", err.msg)
         end
@@ -411,7 +411,7 @@ const _FC_TOL = 1e-9
         a = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
         b = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
         c = Asap.Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)
-        err = try condense_floor([Asap.ShellTri3((a, b, c), _FC_T * u"m", _FC_E * u"Pa", _FC_NU)], [a, c]); nothing catch e; e end
+        err = try condense_floor([Asap.ShellTri3((a, b, c), _FC_T * u"m", _FC_E * u"Pa", _FC_NU; ρ = 0.0)], [a, c]); nothing catch e; e end
         @test err isa ArgumentError && occursin("degenerate", err.msg)
 
         # Bad factor.
@@ -431,9 +431,9 @@ const _FC_TOL = 1e-9
             n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
             n2 = Asap.Node([1.3u"m", 0.2u"m", 0.0u"m"], :free)
             n3 = Asap.Node([0.4u"m", 0.9u"m", 0.0u"m"], :free)
-            el = Asap.ShellTri3((n1, n2, n3), _FC_T * u"m", _FC_E * u"Pa", _FC_NU)
+            el = Asap.ShellTri3((n1, n2, n3), _FC_T * u"m", _FC_E * u"Pa", _FC_NU; ρ = 0.0)
             fc = condense_floor([el], [n1, n2, n3])
-            mem = Asap.ShellTri3((n1, n2, n3), _FC_T * u"m", _FC_E * u"Pa", _FC_NU; membrane_only = true)
+            mem = Asap.ShellTri3((n1, n2, n3), _FC_T * u"m", _FC_E * u"Pa", _FC_NU; membrane_only = true, ρ = 0.0)
             Asap.process!(mem)
             uv = [1, 2, 7, 8, 13, 14]
             @test fc.S ≈ mem.K[uv, uv] rtol = 1e-12

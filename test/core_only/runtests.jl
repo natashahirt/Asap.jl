@@ -64,7 +64,7 @@ _loaded(name) = any(k -> k.name == name, keys(Base.loaded_modules))
     end
 
     @testset "ShellPatch centroid from plain vertices" begin
-        stiff = ShellSection(0.4, 30e9, 0.2)
+        stiff = ShellSection(0.4, 30e9, 0.2; ρ = 0.0)
         # trapezoid: rectangle 1 × 0.8 at (1.5, 1.4) plus a triangle of area 0.08 at
         # (6.2/3, 4.6/3); area 0.88, so the centroid is (4.096, 3.728) / 2.64
         trap = [(1.0, 1.0), (2.0, 1.0), (2.2, 1.8), (1.0, 1.8)]
@@ -120,7 +120,7 @@ _loaded(name) = any(k -> k.name == name, keys(Base.loaded_modules))
         s = Section(0.02, 200e9, 77e9, 2e-4, 2e-4, 1e-5, 7850.0)
         cols = [Element(base[i], top[i], s, :col) for i in 1:4]
         beams = [Element(top[i], top[mod1(i + 1, 4)], s, :beam) for i in 1:4]
-        slab = [ShellTri3((top[i], top[mod1(i + 1, 4)], mid), 0.2, 30e9, 0.2; id = :slab) for i in 1:4]
+        slab = [ShellTri3((top[i], top[mod1(i + 1, 4)], mid), 0.2, 30e9, 0.2; id = :slab, ρ = 0.0) for i in 1:4]
         m = Model([base; top], [cols; beams], AbstractLoad[AreaLoad(slab, q; distribute_to = beams)])
         solve!(m)
         @test sum(n.reaction[3] for n in base) ≈ q * 24.0 rtol = 1e-9

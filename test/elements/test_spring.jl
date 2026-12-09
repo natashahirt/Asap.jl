@@ -627,7 +627,7 @@ using LinearAlgebra
         s1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         s2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         s3 = Node([0.5u"m", 1.0u"m", 0.0u"m"], :free)
-        shell = Asap.ShellTri3((s1, s2, s3), 0.1u"m", 200e9u"Pa", 0.3)
+        shell = Asap.ShellTri3((s1, s2, s3), 0.1u"m", 200e9u"Pa", 0.3; ρ = 0.0)
         shell_model = ShellModel([s1, s2, s3], [shell],
                                  [NodeForce(s3, [0.0u"N", 0.0u"N", -1000.0u"N"])])
         process!(shell_model)

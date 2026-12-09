@@ -13,7 +13,7 @@ using LinearAlgebra
 using Random
 
 # Unsymmetric laminate [0 / 45 / −30] of test_composite_mitc3plus.jl: A, B, D, H full.
-_rc_ply(t, θ) = Ply("T300", 181e9, 10.3e9, 7.17e9, 0.28, t, θ; G13 = 7.17e9, G23 = 3.0e9)
+_rc_ply(t, θ) = Ply("T300", 181e9, 10.3e9, 7.17e9, 0.28, t, θ; G13 = 7.17e9, G23 = 3.0e9, ρ = 0.0)
 const _RC_UNSYM = Laminate("0/45/-30", [_rc_ply(0.03, 0.0), _rc_ply(0.05, 45.0), _rc_ply(0.02, -30.0)])
 
 # A general triangle, tilted out of the global xy plane so that R is not the identity (m).
@@ -29,7 +29,7 @@ function _rc_nodes(X)
 end
 
 function _rc_shell(X; t = 0.1, E = 3e10, ν = 0.2, κ = 5 / 6)
-    el = ShellTri3(_rc_nodes(X), t, E, ν; κ = κ)
+    el = ShellTri3(_rc_nodes(X), t, E, ν; κ = κ, ρ = 0.0)
     process!(el)
     return el
 end
@@ -181,7 +181,7 @@ end
     @testset "Isotropic laminate ≡ ShellTri3" begin
         E, ν, t = 3e10, 0.2, 0.1
         sh = _rc_shell(_RC_X; t = t, E = E, ν = ν, κ = 5 / 6)
-        co = _rc_composite(_RC_X, Laminate("iso", [isotropic_ply("c", E, ν, t)]))
+        co = _rc_composite(_RC_X, Laminate("iso", [isotropic_ply("c", E, ν, t; ρ = 0.0)]))
         @test co.R == sh.R && co.ecoords_e == sh.ecoords_e
         rng = Xoshiro(46)
         for _ in 1:5
@@ -274,8 +274,8 @@ end
             els = ShellTri3[]
             for j in 1:ny, i in 1:nx
                 n1, n2, n3, n4 = grid[i, j], grid[i+1, j], grid[i, j+1], grid[i+1, j+1]
-                push!(els, ShellTri3((n1, n2, n4), t, E, ν; κ = κ))
-                push!(els, ShellTri3((n1, n4, n3), t, E, ν; κ = κ))
+                push!(els, ShellTri3((n1, n2, n4), t, E, ν; κ = κ, ρ = 0.0))
+                push!(els, ShellTri3((n1, n4, n3), t, E, ν; κ = κ, ρ = 0.0))
             end
             loads = [NodeForce(grid[nx+1, j+1], [0.0, 0.0, -P / ny * ((j == 0 || j == ny) ? 0.5 : 1.0)]) for j in 0:ny]
             m = ShellModel(vec(grid), els, loads)

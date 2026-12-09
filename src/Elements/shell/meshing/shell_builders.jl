@@ -60,7 +60,7 @@ the call site naming the unit (`ustrip(u"m", h)`).
 
 # Examples
 ```julia
-section = ShellSection(0.15u"m", 30u"GPa", 0.2)
+section = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
 
 # Target edge length (uniform mesh)
 shells = Shell((n1, n2, n3, n4), section; target_edge_length=0.5)
