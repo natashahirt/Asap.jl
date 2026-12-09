@@ -40,6 +40,9 @@ the reordered operation named in the commit.
   hash order, so 249 leaves in `meshing` and `step4/patched_*` change by node renumbering
   and diagonal flips on co-circular points; no point merges and the leaf count is
   unchanged (`named_changes_0ff2110_to_meshmerge.txt`).
+  A-53(v) (lean/skel-lring) changes 13 `tributary/hole_iso_suptrue` leaves against 0ff2110 on
+  purpose: ring faces 6 and 8 become the hand value 7.5 m² without micro-spoke drift, listed
+  with the derivation in `named_changes_0ff2110_to_skellring.txt`.
 - `LEAF_COUNTS` is the exact number of leaves expected in each top-level block;
   `compare.jl` requires it on both sides and names the block that differs (a dropped
   block, however small, fails). Regenerate it only when coverage changes on purpose.

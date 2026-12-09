@@ -133,10 +133,9 @@ function _isotropic_ccw(
     end
     
     # =========================================================================
-    # Step 3: Insert artificial bisectors (micro-spokes) where a face has incoming
-    # but no outgoing edges, so its edges join into one chain
+    # Step 3: Every face's arcs join end to end, or this throws
     # =========================================================================
-    insert_artificial_bisectors!(dcel, registry)
+    _check_face_chains(dcel)
     
     # =========================================================================
     # Step 4: Extract tributary polygons for simplified faces

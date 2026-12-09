@@ -96,56 +96,12 @@ dest(dcel::DCEL, h::Int) = dcel.E[dcel.E[h].twin].origin
 pos(dcel::DCEL, v::Int) = dcel.V[v].p
 
 # =============================================================================
-# Angular Ordering
-# =============================================================================
-
-"""Compute angle of direction from origin to dest (in radians, [-π, π])."""
-function _edge_angle(dcel::DCEL, h::Int)
-    v_orig = dcel.E[h].origin
-    v_dest = dest(dcel, h)
-    p1 = pos(dcel, v_orig)
-    p2 = pos(dcel, v_dest)
-    return atan(p2[2] - p1[2], p2[1] - p1[1])
-end
-
-"""
-Collect all outgoing halfedges from vertex v.
-Returns vector of halfedge indices.
-"""
-function outgoing_halfedges(dcel::DCEL, v::Int)
-    out = Int[]
-    for (i, he) in enumerate(dcel.E)
-        if he.origin == v
-            push!(out, i)
-        end
-    end
-    return out
-end
-
-"""
-Collect all incoming halfedges to vertex v.
-Returns vector of halfedge indices.
-"""
-function incoming_halfedges(dcel::DCEL, v::Int)
-    inc = Int[]
-    for i in 1:length(dcel.E)
-        if dest(dcel, i) == v
-            push!(inc, i)
-        end
-    end
-    return inc
-end
-
-# =============================================================================
 # Face Construction and Extraction
 # =============================================================================
 
 """
-Remove consecutive duplicate vertices (from micro-spokes or multiple halfedges
-at same coordinate). Also removes closing duplicate if last ≈ first.
-
-Note: atol must be larger than micro-spoke eps (which is ~1e-8 * bbox_diag).
-Using 1e-6 to safely catch micro-spoke artifacts without merging real vertices.
+Remove consecutive duplicate vertices (several halfedges at the same
+coordinate, within `atol`). Also removes closing duplicate if last ≈ first.
 """
 function _dedup_consecutive(verts::Vector{NTuple{2,Float64}}; atol=1e-6)
     isempty(verts) && return verts
@@ -174,7 +130,7 @@ function extract_face_polygon_by_edges(dcel::DCEL, face_id::Int)
     face_edges = Int[]
     for (i, he) in enumerate(dcel.E)
         if he.face == face_id
-            # Skip zero-length self-loops (artificial bisectors)
+            # Skip zero-length self-loops
             v_start = he.origin
             v_end = dest(dcel, i)
             if v_start != v_end  # Only include real edges
@@ -241,93 +197,28 @@ function extract_face_polygon_by_edges(dcel::DCEL, face_id::Int)
 end
 
 # =============================================================================
-# Artificial Bisector Insertion (for multi-degree vertices)
+# Face chain check
 # =============================================================================
 
-"""Compute bounding box diagonal of all vertices (for epsilon scaling)."""
-function _bbox_diag(dcel::DCEL)
-    isempty(dcel.V) && return 1.0
-    xs = [v.p[1] for v in dcel.V]
-    ys = [v.p[2] for v in dcel.V]
-    return hypot(maximum(xs)-minimum(xs), maximum(ys)-minimum(ys))
-end
-
-"""Unit vector from angle."""
-_angle_unit(a::Float64) = (cos(a), sin(a))
-
-"""Create auxiliary vertex at tiny offset from p in direction dir."""
-function create_aux_vertex!(reg::VertexRegistry, p::NTuple{2,Float64}, dir::NTuple{2,Float64}, eps::Float64)
-    dlen = hypot(dir...)
-    dlen < 1e-14 && return get_or_create_vertex!(reg, p)
-    pe = (p[1] + eps*dir[1]/dlen, p[2] + eps*dir[2]/dlen)
-    return get_or_create_vertex!(reg, pe)
-end
-
 """
-Insert artificial bisectors as MICRO-SPOKES (not self-loops!) at vertices 
-where faces have incoming but no outgoing edges.
+    _check_face_chains(dcel)
 
-Each spoke v→v_aux (v_aux at a micro-offset) gives that face an outgoing
-edge at v, so [`extract_face_polygon_by_edges`](@ref) can chain past v.
+Throw if a face's halfedges do not join end to end: at some vertex the face
+has an incoming halfedge and no outgoing one, so the wavefront failed to
+record a skeleton arc there (register A-53(v)). Names the face and vertex.
 """
-function insert_artificial_bisectors!(dcel::DCEL, reg::VertexRegistry; eps_scale=1e-8)
-    diag = _bbox_diag(dcel)
-    eps = eps_scale * max(diag, 1.0)
-    
-    inserted = 0
-    
-    for v in 1:length(dcel.V)
-        out = outgoing_halfedges(dcel, v)
-        inc = incoming_halfedges(dcel, v)
-        
-        isempty(out) && continue
-        isempty(inc) && continue
-        
-        # Outgoing edges sorted CCW by angle
-        sort!(out, by = h -> _edge_angle(dcel, h))
-        
-        # Faces present
-        out_faces = Set(dcel.E[h].face for h in out if dcel.E[h].face != 0)
-        inc_faces = Set(dcel.E[h].face for h in inc if dcel.E[h].face != 0)
-        
-        missing = collect(setdiff(inc_faces, out_faces))
-        isempty(missing) && continue
-        
-        # For each missing face, insert a spoke roughly continuing its incoming direction
-        for f in missing
-            h_in_idx = findfirst(h -> dcel.E[h].face == f, inc)
-            h_in_idx === nothing && continue
-            h_in = inc[h_in_idx]
-            
-            # Incoming direction into v is angle of h_in (origin -> v)
-            a_in = _edge_angle(dcel, h_in)
-            # Continuation direction out of v is +π
-            a_spoke = a_in + π
-            dir = _angle_unit(a_spoke)
-            
-            # Choose an adjacent face to pair with (best aligned outgoing)
-            best_out = 0
-            best_diff = Inf
-            for h_out in out
-                a_out = _edge_angle(dcel, h_out)
-                diff = abs(mod(a_out - a_spoke + π, 2π) - π)
-                if diff < best_diff
-                    best_diff = diff
-                    best_out = h_out
-                end
-            end
-            
-            best_out == 0 && continue
-            
-            f_out = dcel.E[best_out].face
-            p = dcel.V[v].p
-            v_aux = create_aux_vertex!(reg, p, dir, eps)
-            
-            # Skeleton separator between faces f and f_out
-            create_halfedge_pair!(dcel, v, v_aux, f, f_out)
-            inserted += 1
-        end
+function _check_face_chains(dcel::DCEL)
+    starts = Set{Tuple{Int,Int}}()
+    for he in dcel.E
+        he.face != 0 && push!(starts, (he.origin, he.face))
     end
-    
-    return inserted
+    for h in eachindex(dcel.E)
+        f = dcel.E[h].face
+        f == 0 && continue
+        v = dest(dcel, h)
+        (v, f) in starts || error(
+            "straight skeleton: face $f has an arc into $(pos(dcel, v)) and none out of it; " *
+            "the wavefront did not record the arc that continues it")
+    end
+    return nothing
 end

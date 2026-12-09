@@ -62,14 +62,16 @@ _carried(t, xy) = Asap.profile_area(t, _len(xy, t.local_edge_idx))
     end
 
     @testset "a face that does not close into a polygon throws" begin
-        # A thin quad with a 0.011 m first edge (A-47). The face of edge 2 (1.93 m)
-        # chains to 2 vertices. The old zero-area fallback gave edge 2 no load and
-        # edge 1 0.156 m², and the area balance still passed.
+        # A thin quad with a 0.011 m first edge (A-47). The old zero-area fallback
+        # gave edge 2 no load and edge 1 0.156 m², and the area balance still
+        # passed. Edge 1 folds back onto edge 2 within the reversal tolerance;
+        # since A-53(v) the longer edge 2 keeps the run on and face 1 is left as
+        # their 0.011 m contact, 2 vertices (on 0ff2110 it was face 2 that failed).
         thin = [(-0.6516477930899325, 0.6560340671906053), (-0.6594278546249968, 0.6638664961773008),
                 (0.5980231518920369, -0.7984111488128951), (0.8380619698501168, -0.5355412901358583)]
         err = try get_tributary_polygons_isotropic(_pts(thin)); nothing catch e; e end
         @test err isa ErrorException && occursin("4-vertex panel", err.msg) &&
-              occursin("face 2 of 4", err.msg)
+              occursin("face 1 of 4", err.msg)
     end
 
     @testset "one-way is reflection-covariant for a diagonal mirror" begin

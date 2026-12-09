@@ -164,16 +164,22 @@ function _stitch_overlap(longer, il, shorter, is_, dcel, registry)
     add(pa[end], pa[1], ea[end])
     isempty(segs) && return (NTuple{2,Float64}[], Int[])
 
+    return _join_segments(segs, "beam-ring stitch")
+end
+
+"""
+Join segments `(p, q, face)` end to end into one closed front. A front may
+pass through its start point more than once; only the last segment closes it.
+"""
+function _join_segments(segs, what::AbstractString)
     pts = NTuple{2,Float64}[segs[1][1]]
     em = Int[]
     for (p, q, f) in segs
-        _dist(pts[end], p) > 1e-5 && error(
-            "beam-ring stitch left a gap in the wavefront")
+        _dist(pts[end], p) > 1e-5 && error("$what left a gap in the wavefront")
         push!(em, f)
-        _dist(q, pts[1]) > 1e-8 && push!(pts, q)
+        push!(pts, q)
     end
-    length(pts) == length(em) || error(
-        "beam-ring stitch produced $(length(pts)) vertices and $(length(em)) edges")
+    _dist(pop!(pts), pts[1]) > 1e-8 && error("$what did not close the wavefront")
     return _drop_tiny_edges(pts, em)
 end
 
@@ -255,14 +261,7 @@ function _merge_vertex_hit(A, ia, B, jb, hit)
         add(pb[k], pb[k + 1], eb[k])
     end
     add(pb[nb], pb[1], eb[nb])
-    pts = NTuple{2,Float64}[segs[1][1]]
-    em = Int[]
-    for (p, q, f) in segs
-        _dist(pts[end], p) > 1e-5 && error("beam-ring vertex hit left a gap in the wavefront")
-        push!(em, f)
-        _dist(q, pts[1]) > 1e-8 && push!(pts, q)
-    end
-    return _drop_tiny_edges(pts, em)
+    return _join_segments(segs, "beam-ring vertex hit")
 end
 
 function _earliest_intra(fronts, motions)
