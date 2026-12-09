@@ -187,7 +187,7 @@ end
 """Record an eigen result plus `spectrum`: every eigenvalue of the full problem the solver
 works on, sorted, for the backward-error rules in TOLERANCES (scale max|spectrum|, gaps
 to every other eigenvalue). Modal: λ = ω² of K_ff φ = λ M_ff φ, built and solved as
-`_modal_analysis_impl` does (model.S and `assemble_mass_matrix!` on the free DOFs,
+`modal_analysis` does (model.S and `assemble_mass_matrix!` on the free DOFs,
 symmetrised, dense `eigvals`). Buckling: μ = 1/λ_buckling, the eigenvalues of
 A = K_ff \\ (−Kg_ff) that `_solve_buckling_eigen` takes (model.S and
 `assemble_geometric_stiffness(m[, σ])`), real parts. Each recorded eigenvalue must appear
@@ -465,7 +465,7 @@ function rec_modal_types!(d, m, n; types = MASS_TYPES)
     for (name, t) in types
         md = sub!(sub!(d, "modal"), name)
         md["M"] = _mat(assemble_mass_matrix(m; type = t))
-        rec_modal!(md, modal!(m; n = n, mass_type = t), m)
+        rec_modal!(md, modal_analysis(m; n_modes = n, mass_type = t), m)
     end
     return d
 end
@@ -541,8 +541,8 @@ function snap_portal!(R)
     solve!(mr)
     rec_model!(sub!(sub!(d, "norot"), "static"), mr; elements = false)
     rec_modal_types!(sub!(d, "norot"), mr, 6)
-    rec_modal!(sub!(d, "modal_bang"), modal!(m; n = 5), m)
-    rec_modal!(sub!(d, "modal_nonmut"), modal(m; n = 5, mass_type = MASS_LUMPED), m)
+    rec_modal!(sub!(d, "modal_bang"), modal_analysis(m; n_modes = 5), m)
+    rec_modal!(sub!(d, "modal_nonmut"), modal_analysis(m; n_modes = 5, mass_type = MASS_LUMPED), m)
     b = solve_buckling!(m; n = 6)
     rec_buckling!(sub!(d, "buckling"), b, m)
     d["critical_load_factor"] = _f(critical_load_factor(m))
@@ -570,7 +570,7 @@ function snap_springs!(R)
         d["translational_$i"] = _f(translational_stiffness(s))
         d["rotational_$i"] = _f(rotational_stiffness(s))
     end
-    rec_modal!(sub!(d, "modal"), modal!(m; n = 6, mass_type = MASS_LUMPED), m)
+    rec_modal!(sub!(d, "modal"), modal_analysis(m; n_modes = 6, mass_type = MASS_LUMPED), m)
     rec_buckling!(sub!(d, "buckling"), solve_buckling!(m; n = 4), m)
     return d
 end
@@ -1151,7 +1151,7 @@ function snap_degenerate!(R)
     els = [Element(nodes[i], nodes[i + 1], sq) for i in 1:3]
     m = Model(nodes, els, Asap.AbstractLoad[NodeForce(nodes[4], [0.0, 0.0, -1.0e5]u"N")])
     solve!(m)
-    rec_modal!(sub!(d, "modal"), modal!(m; n = 4, mass_type = MASS_CONSISTENT), m)
+    rec_modal!(sub!(d, "modal"), modal_analysis(m; n_modes = 4, mass_type = MASS_CONSISTENT), m)
     rec_buckling!(sub!(d, "buckling"), solve_buckling!(m; n = 4), m)
     return d
 end

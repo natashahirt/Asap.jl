@@ -136,7 +136,7 @@ sorted, in the solver's own units, computed by a dense solve on the same matrice
 solver builds:
 - modal: s = λ = ω² of K_ff φ = λ M_ff φ (rad²/s²), with model.S and
   `assemble_mass_matrix!` (the result's mass type) on the free DOFs, symmetrised, dense
-  `eigvals(Symmetric(K), Symmetric(M))`, as `_modal_analysis_impl` does;
+  `eigvals(Symmetric(K), Symmetric(M))`, as `modal_analysis` does;
 - buckling: s = μ = 1/λ_b, the eigenvalues of K_ff⁻¹(−Kg_ff) (real parts), with model.S
   and `assemble_geometric_stiffness(m[, σ])`, as `_solve_buckling_eigen` does (it
   inverts μ to report λ_b).
@@ -376,7 +376,7 @@ Asap: the default must stay 9.80665 m/s² exactly or the snapshot shows it.
   `with_releases`; modal.
 - `portal`: two-storey 3D frame (fixed and pinned bases, a brace, a released beam).
   Static, geometric stiffness (assembled, element, local), modal for every mass type
-  plus `local_mass`/`global_mass`/`natural_frequencies`/`mode_shapes`/`modal!`/`modal`,
+  plus `local_mass`/`global_mass`/`natural_frequencies`/`mode_shapes`/`modal_analysis`,
   buckling (`solve_buckling!`, `critical_load_factor`, `is_stable`), P-Δ
   (`solve_pdelta!` result fields and final state).
   `norot`: the same frame with every rotation restrained.
@@ -473,7 +473,7 @@ run-time choice between the two forms: a silent fallback would weaken the gate.
 `u_e` reads `Element.globalID` and the model's `u`. The
 `spectrum`, `K_ff` and `B_ff` leaves rebuild each eigen problem from exported pieces (`m.S`,
 `m.freeDOFs`, `assemble_mass_matrix!`, `assemble_geometric_stiffness(m[, σ])`) the way
-`_modal_analysis_impl` and `_solve_buckling_eigen` build it. If A-7 changes how those
+`modal_analysis` and `_solve_buckling_eigen` build it. If A-7 changes how those
 solvers form their matrices, change `rec_modal!`/`rec_buckling!` in the same commit;
 the in-spectrum check stops the snapshot when the two drift apart.
 

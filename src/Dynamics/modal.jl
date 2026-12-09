@@ -102,18 +102,39 @@ struct ModalResult
 end
 
 # =============================================================================
-# Modal Analysis - Generic Implementation
+# Modal Analysis
 # =============================================================================
 
 """
-    _modal_analysis_impl(S, nDOFs, freeDOFs, model, n_modes, mass_type)
+    modal_analysis(model; n_modes=6, mass_type=MASS_CONSISTENT)
 
-Internal implementation of modal analysis.
+Perform eigenvalue analysis to find natural frequencies and mode shapes.
+
+Works with FrameModel, ShellModel, or unified Model.
+
+# Arguments
+- `model`: Processed structural model
+- `n_modes::Int`: Number of modes to compute (default: 6)
+- `mass_type::MassMatrixType`: Mass matrix formulation
+
+# Returns
+- `ModalResult`: Container with frequencies, mode shapes, etc.
+
+# Example
+```julia
+process!(model)
+result = modal_analysis(model; n_modes=10)
+println("First natural frequency: \$(result.frequencies[1]) Hz")
+```
 """
-function _modal_analysis_impl(S::SparseMatrixCSC, nDOFs::Int, freeDOFs::Vector{Int},
-                              model, n_modes::Int, mass_type::MassMatrixType)
+function modal_analysis(model::Union{FrameModel, ShellModel, Model}; n_modes::Int = 6,
+                        mass_type::MassMatrixType = MASS_CONSISTENT)
+    if !model.processed
+        error("Model must be processed before modal analysis. Call process!(model) first.")
+    end
+    _check_springs_assembled(model)
     
-    n_free = length(freeDOFs)
+    n_free = length(model.freeDOFs)
     
     if n_free == 0
         error("No free DOFs in model - cannot perform modal analysis")
@@ -123,13 +144,13 @@ function _modal_analysis_impl(S::SparseMatrixCSC, nDOFs::Int, freeDOFs::Vector{I
     n_modes = min(n_modes, n_free)
     
     # Extract reduced stiffness matrix (free DOFs only)
-    K_full = Matrix(S)
-    K_ff = K_full[freeDOFs, freeDOFs]
+    K_full = Matrix(model.S)
+    K_ff = K_full[model.freeDOFs, model.freeDOFs]
     
     # Assemble and reduce mass matrix
-    M_full = zeros(nDOFs, nDOFs)
+    M_full = zeros(model.nDOFs, model.nDOFs)
     assemble_mass_matrix!(M_full, model; type=mass_type)
-    M_ff = M_full[freeDOFs, freeDOFs]
+    M_ff = M_full[model.freeDOFs, model.freeDOFs]
     
     # Solve generalized eigenvalue problem: K*φ = ω²*M*φ
     # Make matrices symmetric (numerical symmetry)
@@ -157,8 +178,8 @@ function _modal_analysis_impl(S::SparseMatrixCSC, nDOFs::Int, freeDOFs::Vector{I
     
     # Extract mode shapes and expand to full DOF vector
     mode_shapes_reduced = eigvecs[:, mode_idx]
-    mode_shapes_full = zeros(nDOFs, n_modes)
-    mode_shapes_full[freeDOFs, :] = mode_shapes_reduced
+    mode_shapes_full = zeros(model.nDOFs, n_modes)
+    mode_shapes_full[model.freeDOFs, :] = mode_shapes_reduced
     
     # Normalize mode shapes (mass normalization: φᵀMφ = 1)
     for i in 1:n_modes
@@ -170,58 +191,6 @@ function _modal_analysis_impl(S::SparseMatrixCSC, nDOFs::Int, freeDOFs::Vector{I
     end
     
     return ModalResult(frequencies, omegas, periods, mode_shapes_full, n_modes, mass_type)
-end
-
-# =============================================================================
-# Modal Analysis - Public API
-# =============================================================================
-
-"""
-    modal_analysis(model; n_modes=6, mass_type=MASS_CONSISTENT)
-
-Perform eigenvalue analysis to find natural frequencies and mode shapes.
-
-Works with FrameModel, ShellModel, or unified Model.
-
-# Arguments
-- `model`: Processed structural model
-- `n_modes::Int`: Number of modes to compute (default: 6)
-- `mass_type::MassMatrixType`: Mass matrix formulation
-
-# Returns
-- `ModalResult`: Container with frequencies, mode shapes, etc.
-
-# Example
-```julia
-process!(model)
-result = modal_analysis(model; n_modes=10)
-println("First natural frequency: \$(result.frequencies[1]) Hz")
-```
-"""
-function modal_analysis(model::FrameModel; n_modes::Int = 6, 
-                        mass_type::MassMatrixType = MASS_CONSISTENT)
-    if !model.processed
-        error("Model must be processed before modal analysis. Call process!(model) first.")
-    end
-    _check_springs_assembled(model)
-    return _modal_analysis_impl(model.S, model.nDOFs, model.freeDOFs, model, n_modes, mass_type)
-end
-
-function modal_analysis(model::ShellModel; n_modes::Int = 6, 
-                        mass_type::MassMatrixType = MASS_CONSISTENT)
-    if !model.processed
-        error("Model must be processed before modal analysis. Call process!(model) first.")
-    end
-    return _modal_analysis_impl(model.S, model.nDOFs, model.freeDOFs, model, n_modes, mass_type)
-end
-
-function modal_analysis(model::Model; n_modes::Int = 6, 
-                        mass_type::MassMatrixType = MASS_CONSISTENT)
-    if !model.processed
-        error("Model must be processed before modal analysis. Call process!(model) first.")
-    end
-    _check_springs_assembled(model)
-    return _modal_analysis_impl(model.S, model.nDOFs, model.freeDOFs, model, n_modes, mass_type)
 end
 
 # =============================================================================
@@ -275,86 +244,4 @@ function print_modal_summary(result::ModalResult)
         w_str = lpad(round(result.omegas[i], digits=4), 10)
         println(" $(lpad(i, 3)) | $f_str   | $p_str   | $w_str")
     end
-end
-
-# =============================================================================
-# Primary Modal API: modal! and modal
-# =============================================================================
-
-"""
-    modal!(model; n=6, mass_type=MASS_CONSISTENT)
-
-Perform modal analysis on a structural model (mutating).
-
-Automatically processes the model if not already processed.
-This is the recommended way to run modal analysis.
-
-# Arguments
-- `model`: Structural model (Model, FrameModel, ShellModel)
-- `n::Int`: Number of modes to compute (default: 6)
-- `mass_type::MassMatrixType`: Mass formulation (default: MASS_CONSISTENT)
-
-# Returns
-- `ModalResult`: Container with frequencies, periods, mode shapes
-
-# Example
-```julia
-model = Model(nodes, elements, loads)
-result = modal!(model; n=10)
-
-# Access results
-result.frequencies   # Natural frequencies [Hz]
-result.periods       # Periods [s]
-result.mode_shapes   # Mode shape matrix (columns are modes)
-
-# Pretty print
-print_modal_summary(result)
-```
-"""
-function modal!(model::FrameModel; n::Int = 6, mass_type::MassMatrixType = MASS_CONSISTENT)
-    if !model.processed
-        process!(model)
-    end
-    return modal_analysis(model; n_modes=n, mass_type=mass_type)
-end
-
-function modal!(model::ShellModel; n::Int = 6, mass_type::MassMatrixType = MASS_CONSISTENT)
-    if !model.processed
-        process!(model)
-    end
-    return modal_analysis(model; n_modes=n, mass_type=mass_type)
-end
-
-function modal!(model::Model; n::Int = 6, mass_type::MassMatrixType = MASS_CONSISTENT)
-    if !model.processed
-        process!(model)
-    end
-    return modal_analysis(model; n_modes=n, mass_type=mass_type)
-end
-
-"""
-    modal(model; n=6, mass_type=MASS_CONSISTENT)
-
-Perform modal analysis on a structural model (non-mutating).
-
-Returns the modal result without modifying the model. Model must already
-be processed.
-
-# Arguments
-- `model`: Processed structural model
-- `n::Int`: Number of modes to compute (default: 6)
-- `mass_type::MassMatrixType`: Mass formulation (default: MASS_CONSISTENT)
-
-# Returns
-- `ModalResult`: Container with frequencies, periods, mode shapes
-
-# Example
-```julia
-solve!(model)  # Process and solve statics first
-result = modal(model; n=6)
-```
-"""
-function modal(model::Union{FrameModel, ShellModel, Model}; n::Int = 6, 
-               mass_type::MassMatrixType = MASS_CONSISTENT)
-    return modal_analysis(model; n_modes=n, mass_type=mass_type)
 end

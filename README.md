@@ -219,7 +219,7 @@ add_springs!(model, springs)
 solve!(model)
 
 # Modal analysis
-modal_result = modal!(model; n=10)
+modal_result = modal_analysis(model; n_modes=10)
 print_modal_summary(modal_result)
 
 # Access results
@@ -965,8 +965,9 @@ or a `Vector{<:Vector{<:AbstractLoad}}` for multiple cases.
 Compute natural frequencies and mode shapes.
 
 ```julia
-result = modal!(model)       # 6 modes (default)
-result = modal!(model; n=10) # 10 modes
+process!(model)
+result = modal_analysis(model)              # 6 modes (default)
+result = modal_analysis(model; n_modes=10)  # 10 modes
 
 # Access results
 result.frequencies   # Natural frequencies [Hz]
@@ -978,7 +979,7 @@ result.omegas        # Angular frequencies [rad/s]
 print_modal_summary(result)
 
 # Mass matrix options
-result = modal!(model; n=6, mass_type=MASS_LUMPED)
+result = modal_analysis(model; n_modes=6, mass_type=MASS_LUMPED)
 ```
 
 Mass types: `MASS_CONSISTENT` (default), `MASS_LUMPED`, `MASS_CONSISTENT_NO_ROTATION` (Euler–Bernoulli consistent mass; frames only)
