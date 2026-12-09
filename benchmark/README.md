@@ -47,7 +47,7 @@ Commit a new `baseline.json` only with a change that is meant to move the number
 |---|---|---|
 | frame | `process!`, `solve!(; reprocess = true)`, `factorize!`, back-substitution | 12×12×8 moment frame: 3848 elements, 8112 free DOFs |
 | kernels | `global_K!` per release type, `R!` (frame, shell), `global_K!`/`process!` (ShellTri3) | one element |
-| shell | `process!`, `factorize!`, back-substitution | 60×60 plate, 7200 ShellTri3 |
+| shell | `process!`, `factorize!`, back-substitution; `recovery_map` and `demands!` for every resultant of every shell (57,600 rows) over the 36-cell unit basis (A-8 pieces 4–5) | 60×60 plate, 7200 ShellTri3 (nova e6c6 floors: 6423–16162) |
 | floor | `condense_floor` | 4608 membrane triangles, 25 retained nodes |
 | derivatives | `displacement_tangent` (10 seeds), `displacement_adjoint` (1000 seeds) | the solved frame |
 | modal | `modal_analysis(; n_modes = 10)`; `modal_tangent` (modes 1-3, 5 seeds) | 5×5×4 frame, 864 free DOFs (dense eigensolve) |
