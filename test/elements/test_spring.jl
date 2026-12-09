@@ -623,7 +623,7 @@ using LinearAlgebra
         @test ids(model) == [1, 2]
     end
 
-    @testset "ShellModel and TrussModel refuse springs" begin
+    @testset "ShellModel refuses springs" begin
         s1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         s2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         s3 = Node([0.5u"m", 1.0u"m", 0.0u"m"], :free)
@@ -635,12 +635,6 @@ using LinearAlgebra
         @test_throws ArgumentError add_springs!(shell_model, Spring(s3, [0.0u"N/m", 0.0u"N/m", 1.0e6u"N/m"]))
         @test_throws ArgumentError add_springs!(shell_model, [Spring(s3, [0.0u"N/m", 0.0u"N/m", 1.0e6u"N/m"])])
         @test shell_model.S == S_shell
-
-        t1 = Asap.TrussNode([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        t2 = Asap.TrussNode([1.0u"m", 0.0u"m", 0.0u"m"], :free)
-        truss = Asap.TrussElement(t1, t2, Asap.TrussSection(0.001u"m^2", 200e9u"Pa", 7850u"kg/m^3"))
-        truss_model = TrussModel([t1, t2], [truss], Asap.NodeForce[])
-        @test_throws ArgumentError add_springs!(truss_model, Spring(s3, [0.0u"N/m", 0.0u"N/m", 1.0e6u"N/m"]))
     end
 
 end

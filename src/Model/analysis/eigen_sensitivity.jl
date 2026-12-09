@@ -203,7 +203,7 @@ Throws an `ArgumentError` for:
   `_EIG_RESULT_RTOL`) or whose shapes are not mass-orthonormal; a touched element whose
   stored stiffness differs from its current geometry and properties;
 - load seeds, `factor`, seeds on objects not in the model, and elements without generic
-  kernels (CompositeShellTri3, TrussElement, …).
+  kernels (CompositeShellTri3, …).
 """
 function modal_tangent(model::Union{Model, ShellModel}, r::ModalResult,
                        modes::AbstractVector{<:Integer}, seeds::AbstractVector{ParameterSeed})

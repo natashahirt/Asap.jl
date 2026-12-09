@@ -9,24 +9,24 @@ abstract type NodeLoad <: AbstractLoad end
 abstract type ElementLoad{R} <: AbstractLoad end
 
 """
-    NodeForce(node::AbstractNode, value::AbstractVector{<:Real}, id = :force)
+    NodeForce(node::Node, value::AbstractVector{<:Real}, id = :force)
     NodeForce(nodes, index, value, id = :force)
 
 A force vector [Fx, Fy, Fz] (N) in the global coordinate system applied to a node.
 """
 mutable struct NodeForce <: NodeLoad
-    node::Union{Node, TrussNode}
+    node::Node
     value::Vector{Float64}           # [Fx, Fy, Fz] [N]
     loadID::Int64
     id::Symbol
     
-    function NodeForce(node::AbstractNode, value::AbstractVector{<:Real}, id::Symbol = :force)
+    function NodeForce(node::Node, value::AbstractVector{<:Real}, id::Symbol = :force)
         @assert length(value) == 3 "load vector must be in R³ (GCS)"
         return new(node, Float64.(value), 0, id)
     end
 end
 
-NodeForce(nodes::Vector{<:AbstractNode}, index::Integer, value::AbstractVector, id::Symbol = :force) =
+NodeForce(nodes::Vector{Node}, index::Integer, value::AbstractVector, id::Symbol = :force) =
     NodeForce(nodes[index], value, id)
 
 """

@@ -25,17 +25,13 @@ function planarize!(model::ShellModel, plane = :XY)
     planarize!(model.nodes, plane)
 end
 
-function planarize!(model::TrussModel, plane = :XY)
-    planarize!(model.nodes, plane)
-end
-
 """
     connectivity(model::AbstractModel)
 
 Get the [nₑ × nₙ] sparse matrix where C[i, j] = -1 if element i starts at node j, 
 and C[i,j] = 1 if element i ends at node j, and 0 otherwise.
 
-Only works for frame/truss models with 2-node elements.
+Only works for frame models with 2-node elements.
 """
 function connectivity(model::FrameModel)
     I = vcat([[i, i] for i = 1:model.nElements]...)
@@ -52,13 +48,6 @@ function connectivity(model::Model)
     I = vcat([[i, i] for i = 1:n_elem]...)
     J = vcat([nodeids(e) for e in model.frame_elements]...)
     V = repeat([-1, 1], n_elem)
-    return sparse(I, J, V)
-end
-
-function connectivity(model::TrussModel)
-    I = vcat([[i, i] for i = 1:model.nElements]...)
-    J = vcat([nodeids(e) for e in model.elements]...)
-    V = repeat([-1, 1], model.nElements)
     return sparse(I, J, V)
 end
 
@@ -80,8 +69,7 @@ nodePositions(model::AbstractModel) = node_positions(model)
 Update the free/fixed degrees of freedom for a model
 """
 function update_DOF!(model::AbstractModel)
-    n_dof_per_node = model isa TrussModel ? 3 : 6
-    _populate_DOFs_flat!(model, length(model.nodes), n_dof_per_node)
+    _populate_DOFs_flat!(model, length(model.nodes), 6)
 end
 
 export updateDOF!
@@ -122,44 +110,4 @@ function volume(model::ShellModel)
         vol += elem.area * elem.thickness
     end
     return vol
-end
-
-function volume(model::TrussModel)
-    lengths = [el.length for el in model.elements]
-    areas = [el.section.A for el in model.elements]
-    dot(lengths, areas)
-end
-
-function Base.copy(model::TrussModel)
-    
-    #new model
-    nodes = Vector{TrussNode}()
-    elements = Vector{TrussElement}()
-    loads = Vector{NodeForce}()
-
-    #new nodes
-    for node in model.nodes
-        newnode = TrussNode(collect(node.position), node.dof)
-        newnode.id = node.id
-        push!(nodes, newnode)
-    end
-
-    #new elements
-    for element in model.elements
-        newelement = TrussElement(nodes, deepcopy(element.nodeIDs), element.section)
-        newelement.id = element.id
-        push!(elements, newelement)
-    end
-
-    #new loads
-    for load in model.loads
-        newload = NodeForce(nodes[load.node.nodeID], deepcopy(load.value))
-        newload.id = load.id
-        push!(loads, newload)
-    end
-
-    model = TrussModel(nodes, elements, loads)
-    solve!(model)
-
-    return model
 end

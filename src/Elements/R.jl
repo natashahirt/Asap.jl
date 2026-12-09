@@ -69,8 +69,3 @@ Store the 12×12 rotation of a frame element from its local x axis (`element.LCS
 set by `lcs!`) and roll `Ψ`.
 """
 R!(element::Element) = _fill_R12!(element.R, _frame_Λ(element.LCS[1], element.Ψ))
-
-function R!(element::TrussElement)
-    element.R[1, 1:3] = element.LCS[1]
-    element.R[2, 4:6] = element.LCS[1]
-end

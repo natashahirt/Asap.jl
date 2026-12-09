@@ -133,31 +133,6 @@ function update!(model::ShellModel; values_only::Bool = false, loads_only::Bool 
     model.processed = true
 end
 
-function update!(model::TrussModel; values_only::Bool = false, loads_only::Bool = false,
-                 geometry::Bool = false)
-    if loads_only
-        # Only load magnitudes changed — K and S untouched, keep factorization
-        populate_loads!(model)
-    elseif geometry
-        process_elements!(model)
-        populate_loads!(model)
-        _update_S_values!(model)
-    elseif values_only
-        for element in model.elements
-            global_K!(element)
-        end
-        populate_loads!(model)
-        _update_S_values!(model)
-    else
-        process_elements!(model)
-        populate_loads!(model)
-        create_S!(model)
-        model._factor = nothing
-    end
-
-    model.processed = true
-end
-
 """
     stale_frame_elements(model; rtol = 1e-9) -> Vector{Int}
 

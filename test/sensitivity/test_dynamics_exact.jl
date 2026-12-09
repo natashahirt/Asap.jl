@@ -6,7 +6,7 @@ What Asap provides (src/Dynamics/mass.jl, modal.jl)
 - Three frame mass matrices: MASS_CONSISTENT (cubic-Hermite consistent
   translational mass + consistent rotary inertia, the default),
   MASS_CONSISTENT_NO_ROTATION (consistent translational mass only, i.e. the
-  Euler–Bernoulli consistent mass; frames and trusses only) and MASS_LUMPED
+  Euler–Bernoulli consistent mass; frames only) and MASS_LUMPED
   (ρAL/2 per node per translation plus ρIL/2 per node per rotation).
   MASS_LUMPED_NO_ROTATION was deleted (register A-21): zero mass on every
   rotational DOF, so the dense Cholesky-based eigensolve failed on any frame.

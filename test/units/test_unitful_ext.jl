@@ -44,11 +44,9 @@
         # GravityLoad and modal mass ~7850x too small without an error.
         @test_throws MethodError Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4")
         @test_throws MethodError Section(1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
-        @test_throws MethodError TrussSection(1u"m^2", 1u"Pa")
-        @test_throws MethodError TrussSection(1.0, 1.0)
     end
 
-    @testset "Material, Section(mat, …), TrussSection, ShellSection" begin
+    @testset "Material, Section(mat, …), ShellSection" begin
         m = Asap.Material(29000.0e3u"psi", 11200.0e3u"psi", 490.0u"lb/ft^3", 0.3)
         @test m.E ≈ 29000 * ksi rtol = rtol
         @test m.G ≈ 11200 * ksi rtol = rtol
@@ -62,14 +60,6 @@
         @test sm.Ay ≈ 5 * inch^2 rtol = rtol
         @test (sm.E, sm.G, sm.ρ) == (m.E, m.G, m.ρ)
 
-        t = TrussSection(2.0u"inch^2", 29000.0e3u"psi", 490.0u"lb/ft^3")
-        @test t.A ≈ 2 * inch^2 rtol = rtol
-        @test t.E ≈ 29000 * ksi rtol = rtol
-        @test t.ρ ≈ 490 * pcf rtol = rtol
-        tm = TrussSection(m, 2.0u"inch^2")
-        @test tm.A ≈ 2 * inch^2 rtol = rtol
-        @test (tm.E, tm.ρ) == (m.E, m.ρ)
-
         sh = ShellSection(6.0u"inch", 4.0e3u"psi", 0.2; ρ = 150.0u"lb/ft^3")
         @test sh.thickness ≈ 6 * inch rtol = rtol
         @test sh.E ≈ 4 * ksi rtol = rtol
@@ -78,7 +68,7 @@
         @test shm.thickness ≈ 6 * inch rtol = rtol
     end
 
-    @testset "Node, TrussNode: position in m" begin
+    @testset "Node: position in m" begin
         n = Node([12.5u"ft", 30.0u"inch", 4.0u"m"], :zfixed, :a)
         @test n.position isa NTuple{3, Float64}
         @test n.position[1] ≈ 12.5 * ft rtol = rtol
@@ -90,13 +80,6 @@
         nd = Node([10u"ft", 7u"inch", 250u"mm"], [false, false, false, true, true, true])
         @test nd.position == (3.048, 0.1778, 0.25)
         @test nd.dof == [false, false, false, true, true, true]
-        t = TrussNode([3.0u"ft", -2.0u"ft", 1.5u"inch"], :pinned)
-        @test t.position[1] ≈ 3 * ft rtol = rtol
-        @test t.position[2] ≈ -2 * ft rtol = rtol
-        @test t.position[3] ≈ 1.5 * inch rtol = rtol
-        @test t.dof == [false, false, false]
-        tb = TrussNode([1.0u"m", 2.0u"m", 3.0u"m"], [true, false, true], :t)
-        @test tb.position == (1.0, 2.0, 3.0) && tb.dof == [true, false, true] && tb.id == :t
         # the plain-Real core constructor agrees with the SI Quantity one
         @test Node([3.81, 0.762, 4.0], :zfixed).position == Node([3.81u"m", 0.762u"m", 4.0u"m"], :zfixed).position
     end
@@ -225,11 +208,9 @@
                                                     77u"kN/m^3")
         @test_throws Unitful.DimensionError Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4", 7850.0u"kg/m^3";
                                                     Ay = 1u"m")
-        @test_throws Unitful.DimensionError TrussSection(1u"m^2", 1u"Pa", 490u"lbf/ft^3")
         @test_throws Unitful.DimensionError Asap.Material(200u"GPa", 77u"GPa", 77u"kN/m^3", 0.3)
         @test_throws Unitful.DimensionError ShellSection(0.2u"m", 30u"GPa", 0.2; ρ = 24u"kN/m^3")
         @test_throws Unitful.DimensionError Node([1.0u"m", 2.0u"s", 0.0u"m"], :free)
-        @test_throws Unitful.DimensionError TrussNode([1.0u"m^2", 2.0u"m", 0.0u"m"], :pinned)
         # a plain number promoted into a Quantity vector is dimensionless, not a length
         @test_throws Unitful.DimensionError Node([1.0u"ft", 2.0, 3.0], :free)
         # A-7 step 3
@@ -251,11 +232,9 @@
         @test_throws MethodError Section(1.0, 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4", 7850.0u"kg/m^3")
         @test_throws MethodError Section(1u"m^2", 2e11, 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4", 7850.0u"kg/m^3")
         @test_throws MethodError Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4", 7850.0)
-        @test_throws MethodError TrussSection(1u"m^2", 2e11, 7850.0u"kg/m^3")
         @test_throws MethodError Asap.Material(200e9, 77u"GPa", 7850u"kg/m^3", 0.3)
         @test_throws MethodError ShellSection(0.15, 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
         @test_throws MethodError Node(Any[1.0u"m", 2.0, 3.0], :free)
-        @test_throws MethodError TrussNode(Any[1.0, 2.0u"m", 3.0], [true, true, false])
         # A-7 step 3
         @test_throws MethodError NodeForce(n2, Any[1.0u"kN", 0.0, 0.0])
         @test_throws MethodError LineLoad(el, Any[0.0, 0.0, -1.0u"kN/m"])

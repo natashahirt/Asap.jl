@@ -417,17 +417,3 @@ function _fp_foreach!(c::_FPCursor, loads::AbstractVector)
     end
     return c
 end
-
-"""
-    populate_loads!(model::TrussModel)
-
-Generate the nodal force vectors `model.P`
-"""
-function populate_loads!(model::TrussModel)
-    fill!(model.P, 0.0)
-
-    for load in model.loads
-        populate_load!(model, load)
-    end
-end
-

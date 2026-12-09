@@ -66,7 +66,7 @@ end
 
 sub!(d::Dict, k::String) = get!(() -> Dict{String, Any}(), d, k)
 
-const _SKIP = Union{Asap.AbstractElement, Asap.AbstractNode, AbstractModel, Factorization,
+const _SKIP = Union{Asap.AbstractElement, Asap.Node, AbstractModel, Factorization,
                     Function, AbstractDict, Asap.AbstractLoad}
 
 """Generic harvest of a result struct: numeric fields → arrays; refs to model objects skipped."""
@@ -124,7 +124,7 @@ end
 
 """Frame element record. `u_e` = the model's u at the element's DOFs (`u[globalID]`), so
 the end-force rule in TOLERANCES can size the terms of forces = R·(K·u_e + Q)
-(`post_process_elements!`; trusses have no Q)."""
+(`post_process_elements!`)."""
 function rec_frame!(d, el, u)
     d["u_e"] = _f(u[el.globalID])
     d["length"] = _f(el.length)
@@ -351,24 +351,6 @@ function springs_model()
     return m, sp
 end
 
-"""3D space truss (TrussNode/TrussElement, TrussSection and Section)."""
-function truss_model()
-    pts = [(0.0, 0.0, 0.0), (4.0, 0.0, 0.0), (4.0, 3.0, 0.0), (0.0, 3.0, 0.0),
-           (2.0, 1.5, 2.5), (1.0, 0.8, 1.2), (3.1, 2.2, 1.3)]
-    fix = [:fixed, :fixed, :fixed, :fixed, :free, :free, :free]
-    nodes = [TrussNode([p[1] * u"m", p[2] * u"m", p[3] * u"m"], f) for (p, f) in zip(pts, fix)]
-    ts = TrussSection(0.003u"m^2", 200e9u"Pa", 7850.0u"kg/m^3")
-    ts2 = TrussSection(4.5u"inch^2", 29e6u"psi", 7850.0u"kg/m^3")
-    pairs = [(1, 6), (2, 6), (4, 6), (6, 5), (2, 7), (3, 7), (4, 7), (7, 5), (6, 7), (1, 5), (3, 5), (2, 5)]
-    els = TrussElement[]
-    for (k, (a, b)) in enumerate(pairs)
-        push!(els, TrussElement(nodes[a], nodes[b], k == 9 ? SEC : (isodd(k) ? ts : ts2)))
-    end
-    loads = [NodeForce(nodes[5], [3.0, -2.0, -60.0]u"kN"), NodeForce(nodes[6], [1000.0, 0.0, -5000.0]u"lbf"),
-             NodeForce(nodes[7], [0.0, 4.0, -10.0]u"kN")]
-    return TrussModel(nodes, els, loads)
-end
-
 """Shell plate (ShellTri3 bending): pinned/fixed edges, distorted grid, two thicknesses,
 AreaLoad (pressure and vector), SelfWeight, NodeForce, NodeMoment."""
 function shell_model()
@@ -475,7 +457,7 @@ end
 
 const MASS_TYPES = (("consistent", MASS_CONSISTENT), ("consistent_no_rot", MASS_CONSISTENT_NO_ROTATION),
                     ("lumped", MASS_LUMPED))
-# MASS_CONSISTENT_NO_ROTATION (Euler–Bernoulli) is for frames and trusses; shells throw (A-21).
+# MASS_CONSISTENT_NO_ROTATION (Euler–Bernoulli) is for frames; shells throw (A-21).
 const SHELL_MASS_TYPES = (("consistent", MASS_CONSISTENT), ("lumped", MASS_LUMPED))
 
 """Mass matrix and modal result for every mass type in `types`."""
@@ -590,21 +572,6 @@ function snap_springs!(R)
     end
     rec_modal!(sub!(d, "modal"), modal!(m; n = 6, mass_type = MASS_LUMPED), m)
     rec_buckling!(sub!(d, "buckling"), solve_buckling!(m; n = 4), m)
-    return d
-end
-
-function snap_truss!(R)
-    d = sub!(R, "truss")
-    m = truss_model()
-    solve!(m)
-    rec_model!(sub!(d, "static"), m)
-    d["Kg"] = _mat(assemble_geometric_stiffness(m))
-    for (name, t) in MASS_TYPES
-        d["local_mass_$name"] = _f(local_mass(m.elements[1]; type = t))
-        d["global_mass_$name"] = _f(global_mass(m.elements[1]; type = t))
-    end
-    rec_buckling!(sub!(d, "buckling"), solve_buckling!(m; n = 4), m)
-    d["solve_case"] = _f(solve(m, [NodeForce(m.nodes[5], [0.0, 0.0, -1.0]u"kN")]))
     return d
 end
 
@@ -1204,7 +1171,7 @@ end
 
 function snap()
     R = Dict{String, Any}()
-    for f in (snap_frame!, snap_portal!, snap_springs!, snap_truss!, snap_shell!, snap_composite!,
+    for f in (snap_frame!, snap_portal!, snap_springs!, snap_shell!, snap_composite!,
               snap_mixed!, snap_trib!, snap_rigidlink!, snap_meshing!, snap_floor!,
               snap_sensitivity!, snap_tributary!, snap_step4!, snap_degenerate!)
         f(R)

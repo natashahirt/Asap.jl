@@ -1,5 +1,3 @@
-abstract type AbstractCrossSection end
-
 """
     Section(A, E, G, Ix, Iy, J, ρ; Ay=Inf, Az=Inf)
     Section(mat::Material, A, Ix, Iy, J; Ay=Inf, Az=Inf)
@@ -35,7 +33,7 @@ Section(0.01u"m^2", 200u"GPa", 77u"GPa", 1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4", 785
         Ay=0.0083u"m^2", Az=0.0083u"m^2")
 ```
 """
-struct Section <: AbstractCrossSection
+struct Section
     A::Float64              # Area [m²]
     E::Float64              # Young's modulus [Pa]
     G::Float64              # Shear modulus [Pa]
@@ -64,31 +62,3 @@ is_timoshenko(sec::Section) = isfinite(sec.Ay) && isfinite(sec.Az)
 Check if section uses Bernoulli-Euler (shear-rigid) formulation.
 """
 is_bernoulli_euler(sec::Section) = !is_timoshenko(sec)
-
-"""
-    TrussSection(A, E, ρ)
-    TrussSection(mat::Material, A)
-
-A cross section assigned to a truss element. Every value is a plain number in SI
-units; the `Unitful` methods (`AsapUnitfulExt`) convert quantities to these once.
-
-# Fields (`Float64`, SI)
-- `A` Area [m²]
-- `E` Modulus of Elasticity [Pa]
-- `ρ` Density [kg/m³], required: it sets the mass matrix
-
-# Examples
-```julia
-TrussSection(0.01, 200e9, 7850.0)
-TrussSection(0.01u"m^2", 200u"GPa", 7850u"kg/m^3")   # with Unitful loaded
-```
-"""
-struct TrussSection <: AbstractCrossSection
-    A::Float64              # Area [m²]
-    E::Float64              # Young's modulus [Pa]
-    ρ::Float64              # Density [kg/m³]
-
-    TrussSection(A::Real, E::Real, ρ::Real) = new(A, E, ρ)
-end
-
-TrussSection(mat::Material, A::Real) = TrussSection(A, mat.E, mat.ρ)

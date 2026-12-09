@@ -201,7 +201,7 @@ function make_ids!(model::Model)
     make_ids!(model.loads)
 end
 
-# Generic make_ids! for all ElementModel types (FrameModel, ShellModel, TrussModel)
+# Generic make_ids! for all ElementModel types (FrameModel, ShellModel)
 function make_ids!(model::ElementModel)
     make_ids!(model.nodes)
     make_ids!(model.elements)

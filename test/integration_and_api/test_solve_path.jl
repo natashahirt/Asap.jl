@@ -345,24 +345,6 @@ end
         @test throws(m, f)
         @test_throws ArgumentError refactor!(f, m)
 
-        # the same on a truss
-        a = TrussNode([0.0, 0.0, 0.0], :fixed)
-        b = TrussNode([4.0, 0.0, 0.0], :fixed)
-        c = TrussNode([2.0, 0.0, 1.5], :free)
-        c.dof[2] = false
-        tsec = TrussSection(1.0e-3, 200e9, 7850.0)
-        t = TrussModel([a, b, c], [TrussElement(a, c, tsec), TrussElement(b, c, tsec)],
-                       [NodeForce(c, [0.0, 0.0, -1000.0])])
-        process!(t)
-        ft = factor_stiffness(t)
-        tb = [AbstractLoad[NodeForce(c, [0.0, 0.0, -1.0])]]
-        @test load_matrix(t, ft, tb) isa Matrix{Float64}
-        c.position = (2.0, 0.0, 2.0)
-        @test_throws ArgumentError load_matrix(t, ft, tb)
-        update!(t; values_only = true)
-        @test_throws ArgumentError load_matrix(t, ft, tb)
-        @test_throws ArgumentError refactor!(ft, t)
-
         # rigid links: a changed release and a swapped master
         ml, links = _sp_linked()
         fl = factor_stiffness(ml; links = links)
@@ -543,11 +525,6 @@ end
               AbstractLoad[NodeForce(b, [0.0, 0.0, -1e4])])
         @test_throws r"not in model.nodes" process!(B)
     end
-    ta, tb, tc = TrussNode([0.0, 0, 0], :fixed), TrussNode([4.0, 0, 0], :fixed), TrussNode([2.0, 1, 0], :free)
-    tsec = TrussSection(1.0e-3, 200e9, 7850.0)
-    T = TrussModel([ta, tb], [TrussElement(ta, tc, tsec), TrussElement(tb, tc, tsec)],
-                   [NodeForce(tc, [0.0, -1e3, 0.0])])
-    @test_throws r"not in model.nodes" process!(T)
     s1, s2, s3 = Node([0.0, 0, 0], :fixed), Node([1.0, 0, 0], :fixed), Node([0.0, 1, 0], :free)
     S = ShellModel([s1, s2], [ShellTri3((s1, s2, s3), 0.2, 30e9, 0.2; ρ = 0.0)],
                    AbstractLoad[NodeForce(s3, [0.0, 0.0, -1e3])])

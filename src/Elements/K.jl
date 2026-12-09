@@ -486,14 +486,3 @@ function _frame_K_global!(buf::_FrameKBuffers, element::Element{R}, xs::Abstract
     _frame_local_K!(buf.ws, R, L, E, G, A, Ix, Iy, J, Ay, Az)
     return _frame_K_to_global!(buf.K, buf.ws, _fill_R12!(buf.Rm, Λ), element)
 end
-
-# =============================================================================
-# Truss
-# =============================================================================
-
-local_K(element::TrussElement) = element.section.E * element.section.A / element.length .* [1 -1; -1 1]
-
-"""Global stiffness of a truss element (2×6 `R`): `Rᵀ K_local R`."""
-global_K(element::TrussElement) = element.R' * local_K(element) * element.R
-
-global_K!(element::TrussElement) = (element.K = global_K(element))

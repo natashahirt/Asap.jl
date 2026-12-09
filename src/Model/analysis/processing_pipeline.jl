@@ -71,22 +71,6 @@ function process!(model::Model)
     model.processed = true
 end
 
-"""
-    process!(model::TrussModel)
-
-Process a structural truss model.
-"""
-function process!(model::TrussModel)
-    make_ids!(model)
-    process_elements!(model)
-    populate_DOF_indices!(model)
-    populate_loads!(model)
-    create_S!(model)
-
-    model._factor = nothing
-    model.processed = true
-end
-
 
 # =============================================================================
 # Single-node-attached triangles (register A-44; design note docs/mitc3plus_plan.md §9.2)

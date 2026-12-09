@@ -78,18 +78,6 @@ end
         solve!(fm)
         @test (check_equilibrium(fm); true)
 
-        # Truss
-        t1 = TrussNode([0.0, 0.0, 0.0], :pinned)
-        t2 = TrussNode([4.0, 0.0, 0.0], :pinned)
-        t3 = TrussNode([2.0, 3.0, 1.0], :pinned)
-        t4 = TrussNode([2.0, 1.0, 4.0], :free)
-        ts = TrussSection(1.0e-3, 200e9, 7850.0)
-        truss = TrussModel([t1, t2, t3, t4],
-            [TrussElement(t1, t4, ts), TrussElement(t2, t4, ts), TrussElement(t3, t4, ts)],
-            [NodeForce(t4, [1.0e3, 2.0e3, -5.0e3])])
-        solve!(truss)
-        @test (check_equilibrium(truss); true)
-
         # Shell model: pressure on an inclined, offset triangulated plate (AreaLoad to nodes)
         corners = [[2.0, 1.0, 0.5], [6.0, 1.0, 1.5], [6.0, 4.0, 1.5], [2.0, 4.0, 0.5]]
         grid = [Node(corners[1] .+ (i / 4) .* (corners[2] .- corners[1]) .+
@@ -232,7 +220,7 @@ end
         @test (check_equilibrium(solve_with_defect!(model, m -> nothing)); true)
     end
 
-    @testset "Planted defects: ShellModel and TrussModel" begin
+    @testset "Planted defects: ShellModel" begin
         # ShellModel (no Pf): one node's lump of an AreaLoad halved.
         grid = [Node([i, j, 0.0], (i == 0 || i == 3) ? :fixed : :free) for i in 0.0:1.0:3.0, j in 0.0:1.0:2.0]
         shells = ShellTri3[]
@@ -247,20 +235,6 @@ end
         sm = mk()
         solve_with_defect!(sm, m -> (m.P[grid[2, 2].globalID[3]] *= 0.5))
         @test_throws r"^AsapAnalysisError \(:equilibrium\)" check_equilibrium(sm)
-
-        # TrussModel: one nodal force component assembled at the wrong DOF.
-        t1 = TrussNode([0.0, 0.0, 0.0], :pinned)
-        t2 = TrussNode([4.0, 0.0, 0.0], :pinned)
-        t3 = TrussNode([2.0, 3.0, 1.0], :pinned)
-        t4 = TrussNode([2.0, 1.0, 4.0], :free)
-        ts = TrussSection(1.0e-3, 200e9, 7850.0)
-        tmk() = TrussModel([t1, t2, t3, t4],
-            [TrussElement(t1, t4, ts), TrussElement(t2, t4, ts), TrussElement(t3, t4, ts)],
-            [NodeForce(t4, [1.0e3, 2.0e3, -5.0e3])])
-        tm = tmk()
-        solve_with_defect!(tm, m -> (m.P[t4.globalID[1]], m.P[t4.globalID[2]]) =
-                                    (m.P[t4.globalID[2]], m.P[t4.globalID[1]]))
-        @test_throws r"^AsapAnalysisError \(:equilibrium\)" check_equilibrium(tm)
     end
 
     @testset "Moments are checked: zero net force, nonzero net moment" begin

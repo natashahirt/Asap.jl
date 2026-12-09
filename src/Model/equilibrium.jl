@@ -252,15 +252,7 @@ function _eq_reactions!(acc::_EqSum, model::Union{FrameModel, ShellModel, Model}
     return acc
 end
 
-function _eq_reactions!(acc::_EqSum, model::TrussModel, r::AbstractVector{Float64})
-    for node in model.nodes
-        g = node.globalID
-        _eq_point!(acc, node.position, (r[g[1]], r[g[2]], r[g[3]]))
-    end
-    return acc
-end
-
-_eq_springs!(acc::_EqSum, ::Union{ShellModel, TrussModel}, ::AbstractVector{Float64}) = acc
+_eq_springs!(acc::_EqSum, ::ShellModel, ::AbstractVector{Float64}) = acc
 function _eq_springs!(acc::_EqSum, model::Union{FrameModel, Model}, u::AbstractVector{Float64})
     for sp in model.springs
         g = sp.node.globalID

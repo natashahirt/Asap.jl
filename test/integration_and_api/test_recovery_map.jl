@@ -5,7 +5,7 @@ using Asap, Test, LinearAlgebra, SparseArrays
 #   - T2 demand oracle: every row of R·U + C against the kernels themselves on the solved
 #     displacement (`_internal_forces!`, `_deflections!` rotated by the element axes, u,
 #     `(S·u − F)[d]`, `−k·u`), for every release type and every member-load type, with
-#     springs, a load at a support, an eccentric released member and a truss; tolerance
+#     springs, a load at a support, an eccentric released member and a ShellModel; tolerance
 #     the snapshot primary rule (snapshot/TOLERANCES): max|Δ| ≤ 1e-12·max|x| per quantity,
 #     or ≤ 16·eps·max over the element's forces (quantities that are zero to rounding);
 #   - equilibrium (A-11 `check_equilibrium`) with the reactions taken from the rows;
@@ -64,7 +64,7 @@ end
 spring."""
 function _rm_rows(m)
     rows = RecoveryRow[]
-    for t in eachindex(m isa TrussModel ? [] : Asap._frame_elements(m)), ξ in _RM_XI
+    for t in eachindex(m isa ShellModel ? [] : Asap._frame_elements(m)), ξ in _RM_XI
         for q in (:P, :Vy, :Vz, :T, :My, :Mz)
             push!(rows, RecoveryRow(q, t, 0, ξ))
         end
@@ -96,7 +96,7 @@ end
 """Each row from the kernels themselves on the full displacement `u` and the loads
 `loads`, with `G` the factor's link map (`nothing` without ties)."""
 function _rm_reference(m, rows, u, loads, G)
-    els = m isa TrussModel ? [] : Asap._frame_elements(m)
+    els = m isa ShellModel ? [] : Asap._frame_elements(m)
     by_el = isempty(els) ? [] : get_elemental_loads(loads, length(els))
     p = zeros(m.nDOFs); pf = zeros(m.nDOFs)
     for l in loads
@@ -391,12 +391,13 @@ end
         @test (check_equilibrium(m); true)
     end
 
-    @testset "truss: :u and :reaction rows; member rows throw" begin
-        n1 = TrussNode([0.0, 0.0, 0.0], :pinned); n2 = TrussNode([4.0, 0.0, 0.0], :pinned)
-        n3 = TrussNode([2.0, 0.0, 3.0], :free); n3.dof[2] = false
-        sec = TrussSection(0.01, 200e9, 7850.0)
-        els = [TrussElement(n1, n3, sec), TrussElement(n2, n3, sec), TrussElement(n1, n2, sec)]
-        m = TrussModel([n1, n2, n3], els, [NodeForce(n3, [1e3, 0.0, -5e3])])
+    @testset "no frame elements (ShellModel): :u and :reaction rows; member rows throw" begin
+        # Ported from a TrussModel case (truss types deleted, register A-50): the same
+        # checks on the remaining model type without frame elements.
+        n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([2.0, 0.0, 0.0], :fixed)
+        n3 = Node([2.0, 1.5, 0.2], :free); n4 = Node([0.0, 1.5, 0.0], :pinned)
+        sh = [ShellTri3((n1, n2, n3), 0.2, 30e9, 0.2), ShellTri3((n1, n3, n4), 0.2, 30e9, 0.2)]
+        m = ShellModel([n1, n2, n3, n4], sh, [NodeForce(n3, [1e3, 2e3, -5e3])])
         solve!(m)
         rows = _rm_rows(m)
         f, rm, U, D, X = _rm_demands(m, rows)
@@ -405,7 +406,7 @@ end
         ri = findall(r -> r.quantity === :reaction, rows)
         @test D[ri, 1] ≈ m.reactions[[m.nodes[r.target].globalID[r.k] for r in rows[ri]]] rtol = 1e-12
         @test_throws ArgumentError recovery_map(m, f, [RecoveryRow(:P, 1, 0, 0.0)], [m.loads])
-        @test_throws ArgumentError recovery_map(m, f, [RecoveryRow(:u, 3, 4, 0.0)], [m.loads])
+        @test_throws ArgumentError recovery_map(m, f, [RecoveryRow(:u, 3, 7, 0.0)], [m.loads])
     end
 
     @testset "exclude_shells: reaction rows on S without the shells" begin

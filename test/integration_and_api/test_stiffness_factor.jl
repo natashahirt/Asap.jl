@@ -34,20 +34,6 @@ function _sf_linked()
     return m, links
 end
 
-"""Two-bar truss to a loaded apex; processed."""
-function _sf_truss()
-    a = TrussNode([0.0, 0.0, 0.0], :fixed)
-    b = TrussNode([4.0, 0.0, 0.0], :fixed)
-    c = TrussNode([2.0, 0.0, 1.5], :free)
-    fixnode!(c, :free)
-    c.dof[2] = false   # in-plane
-    sec = TrussSection(1.0e-3, 200e9, 7850.0)
-    m = TrussModel([a, b, c], [TrussElement(a, c, sec), TrussElement(b, c, sec)],
-                   [NodeForce(c, [0.0, 0.0, -1000.0])])
-    process!(m)
-    return m
-end
-
 """A 2 × 2-bay plate clamped on one edge, point load at the far corner; processed."""
 function _sf_plate()
     grid = [Node([(i - 1) * 0.5, (j - 1) * 0.5, 0.0], i == 1 ? :fixed : :free)
@@ -264,18 +250,6 @@ end
         update!(m)                                       # full update: geometry recomputed
         solve!(m)
         assert_equilibrium(m)
-
-        # truss
-        t = _sf_truss()
-        solve!(t)
-        ft = t._factor
-        t.nodes[3].position = (2.0, 0.0, 2.0)
-        update!(t; values_only = true)
-        @test_throws ArgumentError refactor!(ft, t)
-        @test_throws ArgumentError solve!(t)
-        update!(t)
-        solve!(t)
-        assert_equilibrium(t)
 
         # shells
         s, grid = _sf_plate()
