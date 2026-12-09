@@ -382,7 +382,9 @@ element = Element(n1, n2, section; release=:fixedfree) # Fixed-pin
 element = Element(n1, n2, section; release=:joist)     # Joist connection
 ```
 
-Release options: `:fixedfixed` (default), `:fixedfree`, `:freefixed`, `:freefree`, `:joist`
+Release options: `:fixedfixed` (default), `:fixedfree`, `:freefixed`, `:freefree`, `:joist`,
+`:fixedfree_torsion`, `:freefixed_torsion` (one end released in bending as `:fixedfree` /
+`:freefixed`, St. Venant torsion GJ/L kept member-wide; the plain one-end releases drop it)
 
 ### `ShellTri3`
 

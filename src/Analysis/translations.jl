@@ -3,7 +3,9 @@ const etype2DOF = Dict(
     Element{FreeFree} => [1, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0],
     Element{FixedFree} => [1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0],
     Element{FreeFixed} => [1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1],
-    Element{Joist} => [1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0]
+    Element{Joist} => [1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0],
+    Element{FixedFreeTorsion} => [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0],
+    Element{FreeFixedTorsion} => [1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1]
 )
 
 """
@@ -25,8 +27,8 @@ In the local xz plane the slope dw/dx is `-ul[5]` (`-ul[11]` at the end).
 """
 function release_end_rotations!(ul::AbstractVector{Float64}, element::Element{R}, L::Real) where {R}
     R === FixedFixed && return ul
-    start_rel = R === FreeFixed || R === FreeFree || R === Joist
-    end_rel = R === FixedFree || R === FreeFree || R === Joist
+    start_rel = R <: Union{_FreeFixedBending, FreeFree, Joist}
+    end_rel = R <: Union{_FixedFreeBending, FreeFree, Joist}
     # (v₁, v₂, slope index at start, slope index at end, slope sign)
     for (i1, i2, s1, s2, sgn) in ((2, 8, 6, 12, 1.0), (3, 9, 5, 11, -1.0))
         chord = (ul[i2] - ul[i1]) / L

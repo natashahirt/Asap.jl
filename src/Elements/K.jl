@@ -324,8 +324,8 @@ end
 
 # Released DOFs condensed out of the fixed-fixed matrix, per release type.
 # Local DOFs: 1-6 node i, 7-12 node j, each (u_x, u_y, u_z, theta_x, theta_y, theta_z).
-_released_dofs(::Type{FixedFree}) = (11, 12)       # theta_y,j  theta_z,j
-_released_dofs(::Type{FreeFixed}) = (5, 6)         # theta_y,i  theta_z,i
+_released_dofs(::Type{<:_FixedFreeBending}) = (11, 12)   # theta_y,j  theta_z,j
+_released_dofs(::Type{<:_FreeFixedBending}) = (5, 6)     # theta_y,i  theta_z,i
 _released_dofs(::Type{FreeFree})  = (5, 6, 11, 12)
 _released_dofs(::Type{Joist})     = (5, 6, 11, 12)
 
@@ -349,7 +349,9 @@ derivatives), so the production path and the derivative path run the same code.
   (`_condense_released_dofs!`, McGuire–Gallagher–Ziemian §7.4; Kassimali 5e
   Table 8.2). `:fixedfree` / `:freefixed`: one end's bending rotations released, a
   propped cantilever in each plane (3EI/L³ transverse, 3EI/L at the fixed end);
-  torsion released at that end, so G = J = 0 member-wide. `:freefree`: both ends,
+  torsion released at that end, so G = J = 0 member-wide. `:fixedfree_torsion` /
+  `:freefixed_torsion`: the same bending, torsion retained (real G, J), so St. Venant
+  ±GJ/L at local (4, 4), (4, 10), (10, 4), (10, 10). `:freefree`: both ends,
   torsion released (G = J = 0): only the axial EA/L survives. `:joist`: both ends,
   torsion retained (real G, J): axial EA/L and St. Venant GJ/L survive.
 """
@@ -359,9 +361,9 @@ function _frame_local_K!(ws::_KWorkspace, ::Type{FixedFixed}, L, E, G, A, Ix, Iy
 end
 
 function _frame_local_K!(ws::_KWorkspace, ::Type{R}, L, E, G, A, Ix, Iy, J, Ay, Az) where {R<:Release}
-    # Torsion is released member-wide except for the joist (see docstring).
-    Gr = R === Joist ? G : 0.0
-    Jr = R === Joist ? J : 0.0
+    # Torsion is released member-wide except for `_TorsionKept` (see docstring).
+    Gr = R <: _TorsionKept ? G : 0.0
+    Jr = R <: _TorsionKept ? J : 0.0
     K = ws.K_local
     local_stiffness_natural!(K, E, Gr, A, Iy, Ix, Jr, Inf, Inf, L, ws.aN, ws.DN, ws.temp6x12)
     @inbounds for j in 1:12, i in 1:(j - 1)            # symmetrise: 0.5(K + Kᵀ), in place

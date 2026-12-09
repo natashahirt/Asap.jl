@@ -138,48 +138,54 @@ q_local(load::GravityLoad) = _q_local_udl(load.element.length, load.element.LCS,
     _q_release(release, q, L)
 
 Fixed-end forces `q` (fixed-fixed, local) of a member of length `L` modified for its
-end-release type: the released end moments are redistributed as end shears.
+end-release type: the released end moments are redistributed as end shears. Torsion: a
+release that keeps GJ member-wide (`_TorsionKept`) keeps the fixed-fixed end torques;
+`FixedFree` / `FreeFixed` (G = J = 0) put the whole torque at their unreleased end.
 """
 _q_release(::Type{FixedFixed}, q, L) = q
 
-function _q_release(::Type{FixedFree}, q, L)
+function _q_release(::Type{R}, q, L) where {R<:_FixedFreeBending}
     #length of element
     factor = 3 / 2 / L
     #fixed end components
     FAb, FSby, FSbz, FTb, FMby, FMbz, FAe, FSey, FSez, FTe, FMey, FMez = q
+    #torsion: kept fixed-fixed, or all at the start (G = J = 0)
+    Tb, Te = R <: _TorsionKept ? (FTb, FTe) : (FTb + FTe, 0)
 
     #modified fixed end forces
     return [FAb, 
         FSby - factor*FMez,
         FSbz + factor*FMey,
-        FTb + FTe,
+        Tb,
         FMby - 1/2 * FMey,
         FMbz - 1/2 * FMez,
         FAe,
         FSey + factor*FMez,
         FSez - factor*FMey,
-        0,
+        Te,
         0,
         0]
 end
 
-function _q_release(::Type{FreeFixed}, q, L)
+function _q_release(::Type{R}, q, L) where {R<:_FreeFixedBending}
     #length of element
     factor = 3 / 2 / L
     #fixed end components
     FAb, FSby, FSbz, FTb, FMby, FMbz, FAe, FSey, FSez, FTe, FMey, FMez = q
+    #torsion: kept fixed-fixed, or all at the end (G = J = 0)
+    Tb, Te = R <: _TorsionKept ? (FTb, FTe) : (0, FTb + FTe)
 
     #modified fixed end forces
     return [FAb, #axial beginning
         FSby - factor*FMbz, #shear local Y
         FSbz + factor*FMby, #shear local Z
-        0, #torsion beginning
+        Tb, #torsion beginning
         0, #moment local Y
         0, #moment local Z
         FAe, # axial end
         FSey + factor*FMbz, #shear local Y
         FSez - factor*FMby, #shear local Z
-        FTb + FTe, #torsion end
+        Te, #torsion end
         FMey - 1/2*FMby, #moment local Y
         FMez - 1/2*FMbz] #moment local Z
 end

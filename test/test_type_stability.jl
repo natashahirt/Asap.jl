@@ -174,7 +174,8 @@ function _plate(n; membrane_only = false)
 end
 
 const RELEASES = (FixedFixed => :fixedfixed, FixedFree => :fixedfree, FreeFixed => :freefixed,
-                  FreeFree => :freefree, Asap.Joist => :joist)
+                  FreeFree => :freefree, Asap.Joist => :joist,
+                  Asap.FixedFreeTorsion => :fixedfree_torsion, Asap.FreeFixedTorsion => :freefixed_torsion)
 const ELS = Dict(T => _one_element(r) for (T, r) in RELEASES)
 const FM = _portal()
 const FMF = factor_stiffness(FM)

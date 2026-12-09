@@ -18,13 +18,25 @@ struct FixedFree <: Release end
 struct FreeFixed <: Release end
 struct FreeFree <: Release end
 struct Joist <: Release end
+struct FixedFreeTorsion <: Release end
+struct FreeFixedTorsion <: Release end
+
+# Releases that share one bending behaviour and differ only in torsion (register A-52(g)):
+# `:fixedfree` / `:freefixed` drop torsion member-wide, the `_torsion` variants keep the
+# St. Venant GJ/L (as `:joist` keeps it beside `:freefree`).
+const _FixedFreeBending = Union{FixedFree, FixedFreeTorsion}
+const _FreeFixedBending = Union{FreeFixed, FreeFixedTorsion}
+# Releases whose local stiffness keeps the St. Venant torsion GJ/L member-wide.
+const _TorsionKept = Union{Joist, FixedFreeTorsion, FreeFixedTorsion}
 
 const _ReleaseDict = Dict(
     :fixedfixed => FixedFixed,
     :fixedfree => FixedFree,
     :freefixed => FreeFixed,
     :freefree => FreeFree,
-    :joist => Joist
+    :joist => Joist,
+    :fixedfree_torsion => FixedFreeTorsion,
+    :freefixed_torsion => FreeFixedTorsion
 )
 
 """
@@ -48,10 +60,12 @@ Create a frame element with an optional `id` tag.
 
 # Available Releases
 - `:fixedfixed` - all DOFs tied to nodes (default)
-- `:fixedfree` - rotational DOFs released at end node
-- `:freefixed` - rotational DOFs released at start node  
+- `:fixedfree` - rotational DOFs released at end node (torsion dropped member-wide)
+- `:freefixed` - rotational DOFs released at start node (torsion dropped member-wide)
 - `:freefree` - all rotational DOFs released (truss behavior)
 - `:joist` - all rotational DOFs except torsion released
+- `:fixedfree_torsion` / `:freefixed_torsion` - bending as `:fixedfree` / `:freefixed`,
+  St. Venant torsion GJ/L kept member-wide
 
 # Example
 ```julia
@@ -81,7 +95,7 @@ mutable struct Element{R<:Release} <: FrameElement{R}
     function Element(nodeStart::Node, nodeEnd::Node, section::Section, id = :element; 
                      release = :fixedfixed, eccentricity = nothing)
 
-        @assert in(release, keys(_ReleaseDict)) "Release not recognized; choose from: :fixedfixed, :freefixed, :fixedfree, :freefree, :joist"
+        @assert in(release, keys(_ReleaseDict)) "Release not recognized; choose from: :fixedfixed, :freefixed, :fixedfree, :freefree, :joist, :fixedfree_torsion, :freefixed_torsion"
 
         # Eccentricity in m, or zeros
         ecc = eccentricity === nothing ? (0.0, 0.0, 0.0, 0.0) : _eccentricity_m(eccentricity)
