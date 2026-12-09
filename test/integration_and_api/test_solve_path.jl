@@ -560,4 +560,45 @@ end
     process!(U)
     push!(U.elements, ShellTri3((s2, s4, s3), 0.2, 30e9, 0.2))
     @test_throws r"not in model.nodes" update!(U)
+    # A spring on a node of another model (register A-51(a)): before, c's globalID from A
+    # named B's same-index DOF and the spring stiffened it (tip uz -4.5e-3 -> -1.0e-6 m).
+    # Every path that assembles springs reaches the check: add_springs! on a processed
+    # model, process! with stored springs, update! after a direct push!.
+    for M in (Model, FrameModel)
+        mk() = (B = M([a, b], [Element(a, b, _SP_SEC)], AbstractLoad[NodeForce(b, [0.0, 0.0, -1e4])]);
+                process!(B); B)
+        B = mk()
+        @test_throws r"Spring :spring .* not in model.nodes" add_springs!(B, Spring(c, [0.0, 0.0, 1e9]))
+        B = mk(); push!(B.springs, Spring(c, [0.0, 0.0, 1e9]))
+        @test_throws r"not in model.nodes" process!(B)
+        B = mk(); push!(B.springs, Spring(c, [0.0, 0.0, 1e9]))
+        @test_throws r"not in model.nodes" update!(B)
+        B = mk(); push!(B.springs, Spring(Node([9.0, 0, 0], :free), [0.0, 0.0, 1e9]))   # never numbered
+        @test_throws r"not in model.nodes" process!(B)
+        B = mk(); add_springs!(B, Spring(b, [0.0, 0.0, 1e9]))                         # own node: accepted
+        @test length(B.springs) == 1
+        # A caught refusal leaves the foreign spring stored: the next solve refuses too
+        # (before, the record already held it and solve! returned the no-spring answer).
+        B = mk()
+        @test_throws r"not in model.nodes" add_springs!(B, Spring(c, [0.0, 0.0, 1e9]))
+        @test_throws ArgumentError solve!(B)
+        # A stored spring given another node, or replaced by an equal-stiffness spring at
+        # another node, after assembly: S still holds the old one, so solve! refuses.
+        B = mk(); add_springs!(B, Spring(b, [0.0, 0.0, 1e9])); solve!(B)
+        B.springs[1].node = c
+        @test_throws r"not the spring S holds" solve!(B)
+        B = mk(); add_springs!(B, Spring(b, [0.0, 0.0, 1e9])); solve!(B)
+        B.springs[1] = Spring(a, [0.0, 0.0, 1e9])
+        @test_throws r"not the spring S holds" solve!(B)
+        B = mk(); add_springs!(B, Spring(b, [0.0, 0.0, 1e9])); solve!(B)
+        xa, xb = Node([0.0, 0, 0], :fixed), Node([4.0, 0, 0], :free)                  # another model's assembled spring
+        X = M([xa, xb], [Element(xa, xb, _SP_SEC)], AbstractLoad[NodeForce(xb, [0.0, 0.0, -1e4])])
+        process!(X); add_springs!(X, Spring(xb, [0.0, 0.0, 1e9]))
+        B.springs[1] = X.springs[1]
+        @test_throws r"not the spring S holds" solve!(B)
+        B = mk(); add_springs!(B, Spring(b, [0.0, 0.0, 1e9])); solve!(B)
+        B.springs[1] = Spring(a, [0.0, 0.0, 1e9])
+        update!(B); solve!(B)                                                         # reassembled: accepted
+        @test B.springs[1].globalID === a.globalID
+    end
 end

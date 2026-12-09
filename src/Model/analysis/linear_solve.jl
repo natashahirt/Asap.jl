@@ -784,7 +784,11 @@ _spring_record_mismatch(f::StiffnessFactor, model::Union{FrameModel, Model}) =
 _spring_record_mismatch(::StiffnessFactor, ::Union{ShellModel, TrussModel}) = nothing
 
 """The first spring whose `stiffness` differs from the record `rec` (a `_spring_record!`
-vector, written at `since`), as a message naming the spring and the DOF, or `nothing`.
+vector, written at `since`), or that is not at the DOFs it was assembled at, as a message
+naming the spring, or `nothing`. A spring assembled into S holds its node's `globalID`
+vector itself (`populate_globalID!`), so `s.globalID !== s.node.globalID` is a spring
+stored or given another node since, or a node renumbered since; the node must also be
+this model's (a spring assembled in another model; register A-51).
 Allocates only the message."""
 function _spring_record_mismatch(rec::Vector{Float64}, model::Union{FrameModel, Model},
                                  since::String)
@@ -792,6 +796,10 @@ function _spring_record_mismatch(rec::Vector{Float64}, model::Union{FrameModel, 
     for (i, s) in enumerate(model.springs)
         n = length(s.stiffness)
         k + n <= length(rec) || return _springs_changed(since)
+        (s.globalID === s.node.globalID && _is_model_node(model, s.node)) || return "StiffnessFactor: spring $i " *
+            "(id :$(s.id)) is not the spring S holds at its node's DOFs (stored, given " *
+            "another node, or its node renumbered since $since) without update!(model) " *
+            "or process!(model)."
         for j in 1:n
             s.stiffness[j] == rec[k + j] || return "StiffnessFactor: spring $i (id :$(s.id)) " *
                 "stiffness[$j] (DOF $j of its node) changed since $since without " *
