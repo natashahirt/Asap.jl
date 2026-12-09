@@ -332,7 +332,7 @@ condensation's internal factor, whose held masters are not zero).
 """
 function full_displacements(f::StiffnessFactor, U::StridedMatrix{Float64})
     _check_no_hold(f, "full_displacements")
-    model = f.model                             # abstractly typed field: assert the reads
+    model = f.model::Model                      # `Any` field: assert the model type
     f.generation == (model._stiffness_generation::Int) || throw(ArgumentError(
         "full_displacements: the factor's model changed its stiffness or DOF set since " *
         "factoring; refactor!(f, model) and solve again."))

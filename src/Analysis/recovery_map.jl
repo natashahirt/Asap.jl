@@ -142,7 +142,7 @@ end
 """
 function demands!(D::StridedMatrix{Float64}, m::RecoveryMap, f::StiffnessFactor,
                   U::StridedMatrix{Float64})
-    model = f.model                             # abstractly typed field: assert the read
+    model = f.model::Model                      # `Any` field: assert the model type
     f.generation == (model._stiffness_generation::Int) || throw(ArgumentError(
         "demands!: the factor's model changed its stiffness or DOF set since factoring; " *
         "refactor!(f, model), rebuild the recovery map and solve again."))
