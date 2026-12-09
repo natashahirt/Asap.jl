@@ -24,6 +24,21 @@ Tolerances (ENGINEERING JUDGMENT, not from a code):
   R(h) = (4 D(h/2) − D(h)) / 3, truncation O(h⁴) ≈ 1e-12 relative and round-off
   ≈ eps/h ≈ 1e-13 relative (times conditioning). The reference is accepted only if
   R(h) and R(h/2) agree to rtol = 1e-7.
+- Exception, Gcol (parameter 7): step h = 1e-1·p (`_AJ_FD_STEP_G`). The column shear
+  modulus barely moves u: ‖du/dG‖ = 4.3e-17 m/Pa against ‖u‖ = 8.1e-4 m, so at the
+  shared step (h = 8e7 Pa) the differences u(p ± h) are tiny and the pair is round-off
+  limited. Floor: an error δu in each solve gives D(h') an error ≈ δu/h'; R(h/2) uses
+  h/2 and h/4 with weights 4/3 and 1/3, so its error ≈ (4/3)·δu/(h/4) + (1/3)·δu/(h/2)
+  = 6 δu/h. With δu = ε‖u‖ (a backward-stable solve, best case) the relative floor
+  ε‖u‖/(h‖R‖) is 5.2e-11 (3.1e-10 with the weights); with the bound δu = ε·κ·‖u‖,
+  κ = cond(K_ff) ≈ 1.3e4, it is 6.7e-7 (4.0e-6 with the weights), above the 1e-7
+  criterion. Measured ‖R(h) − R(h/2)‖/‖R‖ for G against the step (× 1e-3·p), 8 Dec 2026:
+      step ×   100     30      10      3       1
+      base     1.5e-9  1.0e-8  1.2e-8  3.4e-8  7.0e-8   (A-44 base ce4c259)
+      branch   3.0e-9  6.8e-9  9.9e-9  6.1e-8  2.7e-7   (MITC3+ ShellTri3)
+  The error falls as the step grows all the way to ×100, i.e. round-off dominates there
+  and truncation is still below it. The other seven columns stay at the shared step:
+  at ×10, parameter 4 (z_centre) is truncation-limited (pair 3.4e-5 base, 4.6e-5 branch).
 =#
 
 using Test
@@ -37,6 +52,7 @@ const _AJ_RTOL = 1e-8
 const _AJ_FD_RTOL = 1e-6
 const _AJ_FD_CONV_RTOL = 1e-7
 const _AJ_FD_STEP = 1e-3
+const _AJ_FD_STEP_G = 1e-1   # parameter 7 only (round-off limited at 1e-3; see above)
 # (Ecol, Ix_beam1, t, z_centre, y_corner2, Ay_beams, Gcol, Eslab)
 const _AJ_P0 = (200e9, 8e-5, 0.15, 3.2, 0.5, 0.004, 80e9, 30e9)
 
@@ -114,7 +130,7 @@ end
         D(j, h) = (u_at(j, _AJ_P0[j] + h) .- u_at(j, _AJ_P0[j] - h)) ./ (2h)
         R(j, h) = (4 .* D(j, h / 2) .- D(j, h)) ./ 3
         for j in 1:8
-            h = _AJ_FD_STEP * abs(_AJ_P0[j])
+            h = (j == 7 ? _AJ_FD_STEP_G : _AJ_FD_STEP) * abs(_AJ_P0[j])
             r1 = R(j, h); r2 = R(j, h / 2)
             @test isapprox(r1, r2; rtol = _AJ_FD_CONV_RTOL)          # converged reference
             @test isapprox(du[:, j], r2; rtol = _AJ_FD_RTOL)

@@ -552,4 +552,12 @@ end
     S = ShellModel([s1, s2], [ShellTri3((s1, s2, s3), 0.2, 30e9, 0.2)],
                    AbstractLoad[NodeForce(s3, [0.0, 0.0, -1e3])])
     @test_throws r"not in model.nodes" process!(S)
+    # update! (full branch) does not renumber DOFs, so the missing-node check reaches it
+    # only through the shell attachment check (A-44): same check, same message.
+    s4 = Node([1.0, 1, 0], :free)
+    U = ShellModel([s1, s2, s3], [ShellTri3((s1, s2, s3), 0.2, 30e9, 0.2)],
+                   AbstractLoad[NodeForce(s3, [0.0, 0.0, -1e3])])
+    process!(U)
+    push!(U.elements, ShellTri3((s2, s4, s3), 0.2, 30e9, 0.2))
+    @test_throws r"not in model.nodes" update!(U)
 end

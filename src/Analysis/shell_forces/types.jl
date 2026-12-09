@@ -34,21 +34,27 @@ struct ShellForcesWorkspace
     gradN_e::Matrix{Float64}  # 3×2
     Bm::Matrix{Float64}       # 3×18
     Bb::Matrix{Float64}       # 3×18
-    Bs::Matrix{Float64}       # 2×18
+    DBb::Matrix{Float64}      # 3×18
     ε::Vector{Float64}        # 3
     κ::Vector{Float64}        # 3
-    γ::Vector{Float64}        # 2
     Dps::Matrix{Float64}      # 3×3
+    Db::Matrix{Float64}       # 3×3 bending rigidity
+    H::Matrix{Float64}        # 2×2 transverse shear rigidity
     σ::Vector{Float64}        # 3
+    K20::Matrix{Float64}      # 20×20 MITC3+ bending and shear (bubble recovery)
+    Bc::Matrix{Float64}       # 2×20
+    DBc::Matrix{Float64}      # 2×20
+    Bĉ::Matrix{Float64}       # 1×20
     r::Vector{Float64}        # 8: Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz
 end
 
 function ShellForcesWorkspace()
     ShellForcesWorkspace(
         zeros(18), zeros(18),
-        zeros(3, 2), zeros(3, 18), zeros(3, 18), zeros(2, 18),
-        zeros(3), zeros(3), zeros(2),
-        zeros(3, 3), zeros(3), zeros(8),
+        zeros(3, 2), zeros(3, 18), zeros(3, 18), zeros(3, 18),
+        zeros(3), zeros(3),
+        zeros(3, 3), zeros(3, 3), zeros(2, 2), zeros(3),
+        zeros(20, 20), zeros(2, 20), zeros(2, 20), zeros(1, 20), zeros(8),
     )
 end
 
@@ -101,16 +107,16 @@ Base.eltype(::Type{Vector{ShellInternalForces}}) = ShellInternalForces
 """
     ShellDisplacements
 
-Displacement results for a shell element at its centroid.
+Displacement results for a shell element: the mean of its three corner values, local axes.
 
 # Fields
 - `element::ShellElement` - Reference to the shell element
-- `u::Float64` - Translation in local X [m]
-- `v::Float64` - Translation in local Y [m]
-- `w::Float64` - Translation in local Z (out-of-plane) [m]
-- `θx::Float64` - Rotation about local X [rad]
-- `θy::Float64` - Rotation about local Y [rad]
-- `θz::Float64` - Rotation about local Z (drilling) [rad]
+- `u::Float64` - Translation in local X at the centroid [m]
+- `v::Float64` - Translation in local Y at the centroid [m]
+- `w::Float64` - Translation in local Z (out-of-plane) at the centroid [m]
+- `θx::Float64` - Mean of the corner rotations about local X, not the MITC3+ centroid rotation θ₄ [rad]
+- `θy::Float64` - Mean of the corner rotations about local Y, not the MITC3+ centroid rotation θ₄ [rad]
+- `θz::Float64` - Mean of the corner drilling rotations about local Z [rad]
 """
 struct ShellDisplacements
     element::ShellElement

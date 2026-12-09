@@ -470,6 +470,89 @@ end
     
 end
 
+"""
+Statics at the only support `root` (exact for any element): its reaction balances the
+applied nodal forces `forces` (pairs (node, F), N) and their moment about `root`, to
+1e-9 relative (register A-44, design note docs/mitc3plus_plan.md §9.2).
+"""
+function _root_statics(root, forces)
+    F = sum(f for (_, f) in forces)
+    M = sum(cross(collect(nd.position) .- collect(root.position), f) for (nd, f) in forces)
+    @test norm(root.reaction[1:3] .+ F) <= 1e-9 * norm(F)
+    @test norm(root.reaction[4:6] .+ M) <= 1e-9 * norm(M)
+end
+
+"""
+Edge-attached shell on a cantilever (register A-44, note §9.2 item 2): beam n1 (root,
+fixed) → nA (x = Lf) → nB (x = Lf + a), triangle (nA, nB, nC) on the beam's last
+segment, nC = (Lf + a/2, c, 0); `kind` :point (10 kN down at nC), :area (the same
+total as a pressure on the triangle, pA/3 per node) or :panel (the point load on a
+two-triangle panel nA, nB, nD, nC with nD = (Lf + a, c, 0)). Returns the model, nodes
+and the closed-form values.
+
+Closed form (Euler–Bernoulli, exact for the frame element): the shell is stiff, so it
+and the segment nA–nB move as one rigid body; the flexible cantilever 0–Lf carries the
+resultant P at (xR, yR): end shear P, end moment M = P (xR − Lf) about y, torque
+T = P yR about x. w_A = P Lf³/(3EI) + M Lf²/(2EI), θ_A = P Lf²/(2EI) + M Lf/(EI),
+φ_A = T Lf/(GJ); at the tip nB: w_B = w_A + θ_A a, θy_B = θ_A.
+
+Torsion. The whole torque T reaches the root through segment 0–A whatever path it takes
+from the load to the beam (statics: segment A–B ends free at nB), so θx_A = −φ_A exactly
+for the Euler–Bernoulli frame element. Not so at nB: θx_B = θx_A − T_B a/(GJ), where
+T_B is the part of T that the shell passes into the beam at nB rather than at nA. That
+split is set by how stiffly the shell ties θx at nA to θx at nB. One MITC3+ triangle
+ties them only through its in-plane twisting mode, whose stiffness is O(d²) in the
+tying distance d = `MITC3PLUS_D` ([2014] Fig. 4, note §1.1; λ₇/λmax = 3.8e-9 here), so
+T_B has no hand closed form: measured θx_B = −1.953e-3 against θx_A = −1.875e-3 for the
+point load, i.e. T_B = GJ·Δθ/a ≈ 1.25e3 N·m ≈ 12.5 % of T (8 Dec 2026). For one
+triangle only θx_A is asserted. A two-triangle panel holds the twist (each triangle
+shares an edge with the other), the panel rotates rigidly and θx_B = θx_A = −φ_A: that
+is the :panel fixture, window 1 % (written before the run).
+Shell stiffness (estimate, ENGINEERING JUDGMENT): a plate strip cantilevered from
+nA–nB to nC, length c = 1 m, mean width a/2 = 0.5 m, t = 0.5 m, E = 2e13 Pa, ν = 0.3:
+D = E t³/(12(1−ν²)) = 2.3e11 N·m, compliance c³/(3 D a/2) + c/(κ G t a/2) ≈ 3.5e-12 m/N,
+against the beam's (Lf + a)³/(3EI) = 1.1e-6 m/N: ratio 3e-6 ≤ 1e-3. Window 1 % (note
+§9.2, ENGINEERING JUDGMENT).
+"""
+function _edge_attached_cantilever(kind::Symbol)
+    Lf, a, c = 3.0, 1.0, 1.0
+    E, G, I, J = 200e9, 80e9, 1e-4, 2e-4
+    P = 1e4
+    n1 = Asap.Node([0.0, 0.0, 0.0], :fixed)
+    nA = Asap.Node([Lf, 0.0, 0.0], :free)
+    nB = Asap.Node([Lf + a, 0.0, 0.0], :free)
+    nC = Asap.Node([Lf + a / 2, c, 0.0], :free)
+    sec = Asap.Section(0.01, E, G, I, I, J, 7850.0)
+    beams = [Asap.Element(n1, nA, sec), Asap.Element(nA, nB, sec)]
+    shell = Asap.ShellTri3((nA, nB, nC), 0.5, 2e13, 0.3; id = :slab)
+    nodes, shells = [n1, nA, nB, nC], [shell]
+    if kind === :panel
+        nD = Asap.Node([Lf + a, c, 0.0], :free)
+        push!(nodes, nD)
+        push!(shells, Asap.ShellTri3((nB, nD, nC), 0.5, 2e13, 0.3; id = :slab))
+    end
+    if kind === :point || kind === :panel
+        loads = AbstractLoad[Asap.NodeForce(nC, [0.0, 0.0, -P])]
+        forces = [(nC, [0.0, 0.0, -P])]
+        xR, yR = Lf + a / 2, c
+    elseif kind === :area
+        A = a * c / 2
+        p = P / A
+        loads = AbstractLoad[Asap.AreaLoad([shell], p; direction = (0.0, 0.0, -1.0))]
+        forces = [(nd, [0.0, 0.0, -p * A / 3]) for nd in (nA, nB, nC)]
+        xR, yR = (Lf + Lf + a + Lf + a / 2) / 3, c / 3
+    else
+        throw(ArgumentError("kind must be :point, :area or :panel, got :$kind"))
+    end
+    model = Model(nodes, beams, shells, loads)
+    solve!(model)
+    M = P * (xR - Lf)
+    wA = P * Lf^3 / (3E * I) + M * Lf^2 / (2E * I)
+    θA = P * Lf^2 / (2E * I) + M * Lf / (E * I)
+    φA = P * yR * Lf / (G * J)
+    return (; model, n1, nA, nB, nC, forces, wB = wA + θA * a, θA, φA)
+end
+
 @testset "Shell-Beam Load Transfer" begin
     
     @testset "Shell load transfers to cantilever beam" begin
@@ -522,6 +605,9 @@ end
         
         # n2 (beam tip) should deflect
         @test model.u[n2.globalID[3]] != 0.0
+
+        # Statics (exact): the root reaction balances the load and its moment.
+        _root_statics(n1, [(n3, [0.0, 0.0, -P_applied])])
         
         @info "Shell-beam transfer (cantilever)" beam_forces_norm=norm(beam_forces) u_n2_z=model.u[n2.globalID[3]] u_n3_z=model.u[n3.globalID[3]]
     end
@@ -577,6 +663,10 @@ end
         # Beam should develop internal forces
         @test !all(beam_forces .≈ 0.0)
         @test norm(beam_forces) > 1.0
+
+        # Statics (exact): pA/3 at each shell node (consistent load, design note
+        # docs/mitc3plus_plan.md §3.3); the root reaction balances it and its moment.
+        _root_statics(n1, [(nd, [0.0, 0.0, -pressure * s.area / 3]) for s in shells for nd in s.nodes])
         
         @info "Slab on cantilever beam" total_load u_n2_z=model.u[n2.globalID[3]] beam_forces_norm=norm(beam_forces)
     end
@@ -667,6 +757,9 @@ end
         check_equilibrium(model)
         Asap.post_process!(model)
         
+        # Statics (exact): the root reaction balances the load and its moment.
+        _root_statics(n1, [(n4, [0.0, 0.0, -10000.0])])
+
         # First verify nodal displacements are non-zero
         u_n2_z = model.u[n2.globalID[3]]
         @test u_n2_z < 0  # Tip should deflect down
@@ -731,6 +824,54 @@ end
         @info "Beam deflection verified" z_root=z_global[1] z_mid=z_global[div(end,2)] z_tip=z_global[end]
     end
     
+    @testset "A-41(c) fixtures with a lone triangle are refused at process!" begin
+        # The three fixtures above as first written: one triangle hung from the beam tip
+        # by one node. Its twist is held only by the O(d²) MITC3+ stiffness, so the
+        # single-node check refuses it, naming the triangle (register A-44, design note
+        # docs/mitc3plus_plan.md §9.2 item 1).
+        sec(I) = Asap.Section(0.01, 200e9, 80e9, I, I, 2 * I, 7850.0)
+        function refused(nodes, tri, load, I)
+            beam = Asap.Element(nodes[1], nodes[2], sec(I))
+            model = Model(nodes, [beam], [tri], AbstractLoad[load])
+            err = try process!(model); nothing catch e; e end
+            @test err isa ArgumentError
+            @test err !== nothing && occursin("shell element 1 (id :$(tri.id); nodes", err.msg)
+        end
+        # "Shell load transfers to cantilever beam": triangle (n2, n4, n3) in x = 3.
+        n = [Asap.Node([0.0, 0.0, 0.0], :fixed), Asap.Node([3.0, 0.0, 0.0], :free),
+             Asap.Node([3.0, 0.0, 1.0], :free), Asap.Node([3.0, 1.0, 0.0], :free)]
+        refused(n, Asap.ShellTri3((n[2], n[4], n[3]), 0.05, 200e9, 0.3; id = :shell),
+                Asap.NodeForce(n[3], [0.0, 0.0, -1e4]), 1e-4)
+        # "Slab on beam" (area load) and "Beam displacements along length" (point load):
+        # triangle (n2, n3, n4).
+        for kind in (:area, :point)
+            n = [Asap.Node([0.0, 0.0, 0.0], :fixed), Asap.Node([4.0, 0.0, 0.0], :free),
+                 Asap.Node([4.0, 2.0, 0.0], :free), Asap.Node([6.0, 1.0, 0.0], :free)]
+            tri = Asap.ShellTri3((n[2], n[3], n[4]), 0.1, 30e9, 0.2; id = :slab)
+            load = kind === :area ? Asap.AreaLoad([tri], 5000.0; direction = (0.0, 0.0, -1.0)) :
+                                    Asap.NodeForce(n[4], [0.0, 0.0, -1e4])
+            refused(n, tri, load, 5e-4)
+        end
+    end
+
+    @testset "Edge-attached shell on a cantilever: $kind (A-44 §9.2 item 2)" for kind in (:point, :area, :panel)
+        r = _edge_attached_cantilever(kind)
+        _root_statics(r.n1, r.forces)
+        uB = r.nB.displacement
+        @test uB[3] ≈ -r.wB rtol = 0.01
+        @test uB[5] ≈ r.θA rtol = 0.01
+        # Statically determinate: all of the torque passes segment 0–A (see the helper).
+        @test r.nA.displacement[4] ≈ -r.φA rtol = 1e-9
+        # θx_B only where the shell holds its twist (two triangles; see the helper).
+        kind === :panel && @test uB[4] ≈ -r.φA rtol = 0.01
+        # Every shell-node rotation within 1.1× the beam-tip rotation (a near-mechanism
+        # gives rotations orders of magnitude larger).
+        for nd in r.model.nodes[2:end]
+            @test norm(nd.displacement[4:6]) <= 1.1 * norm(uB[4:6])
+        end
+        @info "Edge-attached cantilever ($kind)" uz_B = uB[3] wB = r.wB θy_B = uB[5] θA = r.θA θx_B = uB[4] φA = r.φA
+    end
+
     @testset "InternalForces and displacement from distributed loads" begin
         # Test ElementInternalForces computation for a beam with shell load
         # The shell doesn't have a LineLoad, but we can verify ElementInternalForces works

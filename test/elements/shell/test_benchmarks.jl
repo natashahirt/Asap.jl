@@ -25,6 +25,28 @@ using Unitful
 # Helper - define at top so it's available in all testsets
 _test_mean(x) = sum(x) / length(x)
 
+"""The pre-A-44 DSG3 transverse shear operator (2×18), averaged over the three node
+orderings: the formula of the deleted `Asap._Bsmat!`, kept here as the oracle of the drilling
+weight comparison below (A-44 piece 4 removed it from src with the old recovery)."""
+function _dsg3_Bs(ec, Ae)
+    Bs = zeros(2, 18)
+    m = 1.0 / (2.0 * Ae)
+    for (s, p, q) in ((1, 2, 3), (2, 3, 1), (3, 1, 2))
+        a = ec[p, 1] - ec[s, 1]; b = ec[p, 2] - ec[s, 2]
+        c = ec[q, 1] - ec[s, 1]; d = ec[q, 2] - ec[s, 2]
+        co = (s - 1) * 6
+        Bs[1, co + 3] += m * (b - d); Bs[1, co + 5] += m * Ae
+        Bs[2, co + 3] += m * (c - a); Bs[2, co + 4] += m * (-Ae)
+        co = (p - 1) * 6
+        Bs[1, co + 3] += m * d;  Bs[1, co + 4] += m * (-b * d / 2); Bs[1, co + 5] += m * (a * d / 2)
+        Bs[2, co + 3] += m * (-c); Bs[2, co + 4] += m * (b * c / 2); Bs[2, co + 5] += m * (-a * c / 2)
+        co = (q - 1) * 6
+        Bs[1, co + 3] += m * (-b); Bs[1, co + 4] += m * (b * d / 2); Bs[1, co + 5] += m * (-b * c / 2)
+        Bs[2, co + 3] += m * a;  Bs[2, co + 4] += m * (-a * d / 2); Bs[2, co + 5] += m * (a * c / 2)
+    end
+    return Bs .* (1.0 / 3.0)
+end
+
 @testset "Shell Element Benchmarks" begin
 
     @testset "Simply Supported Plate - Uniform Load (Navier Solution)" begin
@@ -165,12 +187,19 @@ _test_mean(x) = sum(x) / length(x)
         
         w_center = u[nodes[center_idx].globalID[3]]
         
-        # Convergence check - with soft simple support, solution converges from above
-        # (slightly too flexible), reaching ~100-115% at moderate mesh densities
+        # Window from an error model written before the A-44 (MITC3+) run.
+        # Reference is Kirchhoff (Felippa & Bergan). At t/L = 0.1 the Mindlin
+        # (κ = 5/6) hard-simple-support value is 5.18 % above it (Navier series,
+        # test_plate_analytical.jl). Bending + MITC3+ shear discretisation
+        # e = C (h/L)², |C| ≤ 2 (test_plate_analytical.jl header), h/L = 1/8:
+        # ≤ 3.1 %. Soft simple support (rotations free, θz fixed) adds a Mindlin
+        # boundary layer that only increases w: ENGINEERING JUDGMENT ≤ 3 % at
+        # t/L = 0.1. So 105.18·(1 − 0.031) = 101.9 % ≤ w/w_K ≤ 105.18·1.031 + 3 =
+        # 111.4 %: window [101, 112] %. (Was 80–130 %; DSG3 + LSV gave 108.28 %.)
         accuracy_percent = w_center / w_analytical * 100
         
-        @test accuracy_percent > 80   # Should be close to or exceeding analytical
-        @test accuracy_percent < 130  # Not overshooting too much
+        @test accuracy_percent > 101
+        @test accuracy_percent < 112
         @test w_center < 0  # Deflects downward
         
         @info "Simply supported plate benchmark" n=n w_analytical w_center accuracy_percent
@@ -266,10 +295,16 @@ _test_mean(x) = sum(x) / length(x)
         # Get tip deflection (average of tip nodes)
         w_tip = _test_mean([u[n.globalID[3]] for n in tip_nodes])
         
-        # Shell should be slightly stiffer than beam (2D vs 1D)
-        # But should be within reasonable range
-        @test abs(w_tip) > 0.5 * w_beam  # At least 50% of beam theory
-        @test abs(w_tip) < 2.0 * w_beam  # Not more than 200%
+        # Window from an error model written before the A-44 (MITC3+) run.
+        # Plate vs beam: the clamped edge restrains the anticlastic curvature, so
+        # the strip is between the beam (1) and the plate-strip 1 − ν² = 0.91
+        # in compliance. Shear deflection P L/(κ G b t) is 8e-5 of w_beam
+        # (negligible). Discretisation e = C (h/L)², |C| ≤ 2 (as
+        # test_plate_analytical.jl), h/L = 1/4: ≤ 12.5 %. So
+        # 0.91·(1 − 0.125) = 0.80 ≤ |w|/w_beam ≤ 1.0·1.125 = 1.125 (ENGINEERING
+        # JUDGMENT on C). (Was 0.5–2.0; DSG3 + LSV gave 0.9617.)
+        @test abs(w_tip) > 0.80 * w_beam
+        @test abs(w_tip) < 1.125 * w_beam
         @test w_tip < 0  # Deflects downward
         
         @info "Cantilever plate benchmark" w_beam w_tip ratio=abs(w_tip)/w_beam
@@ -370,8 +405,14 @@ _test_mean(x) = sum(x) / length(x)
         D = E * t^3 / (12 * (1 - ν^2))
         Mxx_expected = D * κxx
         
-        # Check Mxx is close to expected (allow 20% tolerance for element formulation)
-        @test isapprox(M[1], Mxx_expected, rtol=0.2)
+        # `bending_moments` is (t³/12)·Dps·Bb·u with Bb the constant curvature of
+        # the corner rotations (design note docs/mitc3plus_plan.md §6: the bubble
+        # drops out at the centroid). A linear θy = κxx·x gives κ = (κxx, 0, 0)
+        # exactly, so M = D·(κxx, ν κxx, 0) to round-off (derived; no stiffness
+        # is involved, so A-44 does not change it). (Was rtol = 0.2.)
+        @test isapprox(M[1], Mxx_expected, rtol=1e-12)
+        @test isapprox(M[2], ν * Mxx_expected, rtol=1e-12)
+        @test abs(M[3]) <= 1e-12 * Mxx_expected
         
         @info "Pure bending test" M Mxx_expected
     end
@@ -443,6 +484,28 @@ _test_mean(x) = sum(x) / length(x)
             Asap.process!(elem)
             elem.globalID = vcat([n.globalID for n in elem.nodes]...)
         end
+
+        # A-44 §4.2 (design note docs/mitc3plus_plan.md, Q5): the drilling weight is
+        # drilling_scale × the mean θx, θy diagonal of the condensed MITC3+ K₁₈. The
+        # in-plane response of this flat, in-plane-loaded mesh changes only through
+        # it. kpen_old is the pre-A-44 weight, recomputed here from that formula:
+        # bending (t³/12)·A·Bbᵀ Dps Bb plus DSG3 shear (`_dsg3_Bs`) scaled by
+        # Lyly–Stenberg–Vihinen t³/(t² + (5/18)·2A)·A with κG. If kpen_new ≥ kpen_old
+        # on every element, the in-plane K_new − K_old is PSD (derived), so the tip
+        # compliance cannot increase.
+        θdiag = (4, 5, 10, 11, 16, 17)
+        kpen_ratio = map(elements) do el
+            Dps = Asap._plane_stress_D(el.E, el.ν)
+            gradN = zeros(3, 2); Asap._compute_gradN_Ae!(gradN, el.ecoords_e)
+            Bb = zeros(3, 18); Asap._Bbmat!(Bb, gradN)
+            Bs = _dsg3_Bs(el.ecoords_e, el.area)
+            Kold = (el.thickness^3 / 12) * el.area * (Bb' * Dps * Bb) +
+                   (el.thickness^3 / (el.thickness^2 + 5 / 18 * 2 * el.area)) * el.area *
+                   (Bs' * Asap._transverse_shear_D(el.E, el.ν, el.κ) * Bs)
+            Knew = Asap.local_K(el)
+            sum(Knew[i, i] for i in θdiag) / sum(Kold[i, i] for i in θdiag)
+        end
+        @test all(kpen_ratio .>= 1)
         
         # Assemble
         K = zeros(n_dof, n_dof)
@@ -519,8 +582,14 @@ _test_mean(x) = sum(x) / length(x)
         # At n=16 with correct geometry, expect ~90% accuracy (FinEtools gets ~95%)
         @test accuracy_percent > 80   # At least 80%
         @test accuracy_percent < 110  # Not overshooting
+        # A-44 §4.2 window (written before the MITC3+ run): the change against the
+        # pre-A-44 tip (DSG3 + LSV, Asap ce4c259: 21.394762586574657) is at most
+        # 15 % (ENGINEERING JUDGMENT), and not an increase (the PSD argument above).
+        u_tip_base = 21.394762586574657
+        @test u_tip <= u_tip_base * (1 + 1e-12)
+        @test abs(u_tip / u_tip_base - 1) <= 0.15
         
-        @info "Cook's membrane benchmark" n=n u_tip_ref u_tip accuracy_percent
+        @info "Cook's membrane benchmark" n=n u_tip_ref u_tip accuracy_percent u_tip_base extrema(kpen_ratio)
     end
     
     @testset "Composite Plate - Symmetric Layup [0/90/90/0]" begin

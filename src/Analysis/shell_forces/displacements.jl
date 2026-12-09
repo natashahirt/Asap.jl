@@ -1,8 +1,12 @@
 """
     ShellDisplacements(elem::ShellElement, u_global::Vector{Float64})
 
-Compute shell displacement at element centroid.
-Works for all shell element types (ShellTri3, CompositeShellTri3).
+The mean of the element's three corner values of each local DOF (`ShellTri3`,
+`CompositeShellTri3`). For u, v, w this is the displacement at the centroid (the
+translations are interpolated linearly). θx, θy are the **mean of the corner rotations,
+not the MITC3+ centroid rotation** θ₄ = θ̄ + b, which adds the condensed bubble b
+([2014] Eq. (7): fᵢ(⅓, ⅓) = 0, f₄(⅓, ⅓) = 1; design note docs/mitc3plus_plan.md §6, Q17).
+θz is the corner mean of the drilling DOF.
 """
 function ShellDisplacements(elem::ShellElement, u_global::Vector{Float64})
     u_local = _extract_local_dofs(elem, u_global)

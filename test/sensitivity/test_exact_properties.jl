@@ -250,9 +250,10 @@ end
 
     @testset "Shell: u ∝ 1/E (folded plate, all terms active)" begin
         # At fixed ν every ShellTri3 term is proportional to E: membrane and
-        # bending use E/(1-ν²), DSG shear uses G = E/(2(1+ν)) with a geometric
-        # stabilisation factor, and the drilling penalty is a multiple of the
-        # mean bending-rotation diagonal. So u(αE) = u(E)/α exactly.
+        # bending use E/(1-ν²), MITC3+ shear uses G = E/(2(1+ν)), the bubble
+        # condensation K_cc − K_cb K_bb⁻¹ K_bc is homogeneous of degree 1 in K, and
+        # the drilling penalty is a multiple of the mean bending-rotation diagonal
+        # of the condensed K. So u(αE) = u(E)/α exactly.
         function solve_E(E)
             nodes, shells, grid, _ = _sx_unionjack([0.0, 0.5, 1.0, 1.5, 2.0], [0.0, 0.5, 1.0, 1.5];
                 t = 0.05, E = E, ν = 0.2, zf = (x, y) -> 0.3 * abs(x - 1.0),
@@ -270,12 +271,19 @@ end
         # width) at x = Lx, free long edges. Kirchhoff solution (My = 0):
         #   κx = 12 m /(E t³), κy = -ν κx, w = (κx x² + κy y²)/2,
         # so w(Lx, 0) = 6 m Lx² /(E t³). The field is quadratic in w with linear
-        # rotations, so on every triangle edge the DSG shear gap
-        # w_p - w_s - ∫θ·ds vanishes exactly (the trapezoid rule integrates a linear
-        # θ exactly): the transverse-shear terms store no energy. u, v and θz are
-        # fixed everywhere, so membrane and drilling terms take no part either. Only
-        # the bending term (∝ t³) is loaded, so the FE solution equals the
-        # Kirchhoff field and u(αt) = u(t)/α³ exactly.
+        # rotations θ = (w,y, −w,x) (γ = 0), and the MITC3+ assumed shear of this
+        # field is exactly zero (A-44, derived): with the constant Hessian Hs of w,
+        # a = x,rᵀHs x,r, b = x,sᵀHs x,s, c = x,rᵀHs x,s, the covariant strains of the
+        # linearly interpolated w and the bubble b = 0 are
+        #   e_rt(r, s) = −[(r − ½) a + s c],  e_st(r, s) = −[r c + (s − ½) b]
+        # (w₂ − w₁ is ∇w at the edge midpoint times x,r). Lee, Lee & Bathe (2014)
+        # Eq. (15) at (B) = (2/3, 1/6), (C) = (1/6, 1/6) gives
+        #   ê_rt = −(a − c + b)/9 + (a − c + b)/9 = 0, and ê_st = 0 likewise;
+        # Eq. (16) gives ĉ = −3d c + 3d c = 0. So the shear stores no energy and
+        # K_bc u = 0 (bending by ∫∇f₄ = 0, shear by γ = 0): the condensed bubble is
+        # 0. u, v and θz are fixed everywhere, so membrane and drilling terms take
+        # no part either. Only the bending term (∝ t³) is loaded, so the FE
+        # solution equals the Kirchhoff field and u(αt) = u(t)/α³ exactly.
         # Supports: θy = 0 on x = 0 (∂w/∂x = 0 there); w = θx = 0 at (0, 0).
         # The centre nodes are moved off-centre so the triangles are irregular
         # (a patch test on a regular mesh can pass by cancellation).

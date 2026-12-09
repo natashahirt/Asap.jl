@@ -35,17 +35,16 @@ The 18 global DOFs of `elem` (its nodes' `globalID`, node by node) gathered from
 end
 
 """
-    _shell_local!(ws, elem::ShellTri3, u_e) -> Ae
+    _shell_local!(ws, elem::ShellTri3, u_e) -> ws
 
 The state every shell resultant shares, written into `ws`: `ws.u_local = R·u_e`, the
-shape-function gradients `ws.gradN_e` and the plane-stress matrix `ws.Dps`. Returns the
-element area `Ae` (m²).
+shape-function gradients `ws.gradN_e` and the plane-stress matrix `ws.Dps`.
 """
 @inline function _shell_local!(ws::ShellForcesWorkspace, elem::ShellTri3, u_e::AbstractVector{Float64})
     mul!(ws.u_local, elem.R, u_e)
-    _, Ae = _compute_gradN_Ae!(ws.gradN_e, elem.ecoords_e)
+    _compute_gradN_Ae!(ws.gradN_e, elem.ecoords_e)
     _plane_stress_D!(ws.Dps, elem.E, elem.ν)
-    return Ae
+    return ws
 end
 
 """Membrane forces `out[1:3] = t·D·Bm·ũ` (N/m), after [`_shell_local!`](@ref)."""
@@ -72,16 +71,48 @@ end
     return out
 end
 
-"""Transverse shear `out[7:8] = κ G t Bs·ũ` (N/m), `κ = 5/6`, `G = E/(2(1+ν))`, after
-[`_shell_local!`](@ref) (which returns `Ae`)."""
-@inline function _shell_shear!(out::AbstractVector{Float64}, elem::ShellTri3, Ae::Float64, ws::ShellForcesWorkspace)
-    _Bsmat!(ws.Bs, elem.ecoords_e, Ae) # _Bsmat! fills internally
-    mul!(ws.γ, ws.Bs, ws.u_local)
-    G = elem.E / (2 * (1 + elem.ν))
-    κ_shear = 5.0 / 6.0
-    t = elem.thickness
-    out[7] = κ_shear * G * t * ws.γ[1]
-    out[8] = κ_shear * G * t * ws.γ[2]
+"""
+    _shell_shear!(out, elem, Db, H, ws) -> out
+
+Transverse shear `out[7:8] = H·γ_c` (N/m) at the centroid, after the state of
+[`_shell_local!`](@ref) (`ws.u_local`, `ws.gradN_e`). `Db` (3×3) and `H` (2×2) are the
+bending and transverse shear rigidities the element's stiffness uses (design note
+docs/mitc3plus_plan.md §6, register A-45).
+
+At the barycentre the linear part of the MITC3+ assumed shear, [2014] Eq. (17) (PDF
+p. 4), vanishes (3s − 1 = 1 − 3r = 0), so γ_c is the constant part Eq. (15), `Bc` of
+`_mitc3plus_shear_B!` on the 20 DOFs. Since ∫(3s − 1) dA = ∫(1 − 3r) dA = 0 it is also
+the element mean of γ. The bubble (bx, by) is recovered from the corner DOFs as the
+stiffness condensed it, b = −K_bb⁻¹K_bc·d₁₈ (no bubble load, note §3.3), with K_bb and
+K_bc from the same kernel `_add_mitc3plus_bending_shear!` on the same `Db`, `H`, area
+and tying distance (membrane, coupling and drilling do not reach the bubble). So
+γ_c = S·d₁₈, S = Bc,corner − Bc,bubble·K_bb⁻¹K_bc (note Q9: recomputed here, no element
+state).
+"""
+function _shell_shear!(out::AbstractVector{Float64}, elem::ShellElement, Db::AbstractMatrix{Float64},
+                       H::AbstractMatrix{Float64}, ws::ShellForcesWorkspace)
+    K, Bc, d = fill!(ws.K20, 0.0), ws.Bc, ws.u_local
+    _add_mitc3plus_bending_shear!(K, ws.Bb, ws.DBb, Bc, ws.DBc, ws.Bĉ, ws.gradN_e,
+                                  elem.ecoords_e, elem.area, Db, H, MITC3PLUS_D)
+    # K_bc·d from the upper triangle (K[1:18, 19:20]), then b = −K_bb⁻¹(K_bc·d) with the
+    # explicit 2×2 inverse of `_condense_bubble!`.
+    k1 = 0.0; k2 = 0.0
+    @inbounds for j in 1:18
+        k1 += K[j, 19] * d[j]
+        k2 += K[j, 20] * d[j]
+    end
+    p, q, r = K[19, 19], K[19, 20], K[20, 20]
+    Δ = p * r - q * q
+    b1 = -(r * k1 - q * k2) / Δ
+    b2 = -(p * k2 - q * k1) / Δ
+    γ1 = Bc[1, 19] * b1 + Bc[1, 20] * b2
+    γ2 = Bc[2, 19] * b1 + Bc[2, 20] * b2
+    @inbounds for j in 1:18
+        γ1 += Bc[1, j] * d[j]
+        γ2 += Bc[2, j] * d[j]
+    end
+    out[7] = H[1, 1] * γ1 + H[1, 2] * γ2
+    out[8] = H[2, 1] * γ1 + H[2, 2] * γ2
     return out
 end
 
@@ -93,14 +124,18 @@ The shell-resultant kernel. Writes the centroid resultants of `elem`,
 18-vector `u_e` of the element's global DOFs (m, rad; [`_shell_dofs!`](@ref)). Linear in
 `u_e`, no load term. `ws` is the caller's [`ShellForcesWorkspace`](@ref). One formula per
 quantity: [`_shell_membrane!`](@ref), [`_shell_bending!`](@ref), [`_shell_shear!`](@ref),
-on the state from [`_shell_local!`](@ref).
+on the state from [`_shell_local!`](@ref). The shear takes the rigidities of
+`_shell_local_K`: Db = (t³/12)·Dps and H = κGt·I with the element's κ.
 """
 function _shell_resultants!(out::AbstractVector{Float64}, elem::ShellTri3,
                             u_e::AbstractVector{Float64}, ws::ShellForcesWorkspace)
-    Ae = _shell_local!(ws, elem, u_e)
+    _shell_local!(ws, elem, u_e)
     _shell_membrane!(out, elem, ws)
     _shell_bending!(out, elem, ws)
-    _shell_shear!(out, elem, Ae, ws)
+    t = elem.thickness
+    ws.Db .= (t^3 / 12.0) .* ws.Dps
+    ws.H .= t .* _transverse_shear_D!(ws.H, elem.E, elem.ν, elem.κ)
+    _shell_shear!(out, elem, ws.Db, ws.H, ws)
     return out
 end
 
@@ -150,61 +185,28 @@ Bending moments `[Mxx, Myy, Mxy]` in local coordinates ([`bending_moments!`](@re
 bending_moments(elem::ShellTri3, u_global::Vector{Float64}) = bending_moments!(zeros(3), elem, u_global)
 
 """
-    ShellInternalForces(elem::CompositeShellTri3, u_global::Vector{Float64})
+    ShellInternalForces(elem::CompositeShellTri3, u_global[, ws::ShellForcesWorkspace])
 
-Compute internal force resultants for a composite shell element.
-Uses the laminate ABD matrix for proper coupling between membrane and bending.
-Also computes ply stresses at the middle of each ply.
+Centroid resultants of a laminate element (design note docs/mitc3plus_plan.md §4.3, §6):
+N = Aε₀ + Bκ, M = Bε₀ + Dκ (`laminate_stiffnesses`; ε₀ and κ the constant CST strains and
+corner curvature, the bubble dropping out at the barycentre), and Q = H·γ_c
+([`_shell_shear!`](@ref)) with the laminate's D and H
+(`laminate_transverse_shear_stiffness`), as its stiffness uses them. Also the ply
+stresses at the middle of each ply (`ply_stresses`). N and M are about the laminate
+reference surface (`Laminate.offset`); H, and so Q, do not depend on the offset.
 """
-function ShellInternalForces(elem::CompositeShellTri3, u_global::Vector{Float64})
-    u_local = _extract_local_dofs(elem, u_global)
-    
-    # Compute gradient matrix and area
-    gradN_e = zeros(3, 2)
-    gradN_e, Ae = _compute_gradN_Ae!(gradN_e, elem.ecoords_e)
-    
-    # --- Membrane strains ---
-    Bm = zeros(3, 18)
-    _Bmmat!(Bm, gradN_e)
-    ε0 = Bm * u_local
-    
-    # --- Curvatures ---
-    Bb = zeros(3, 18)
-    _Bbmat!(Bb, gradN_e)
-    κ = Bb * u_local
-    
-    # Get laminate ABD matrix
-    A, B, D = elem.laminate.A, elem.laminate.B, elem.laminate.D
-    
-    # Resultant forces and moments
-    N = A * ε0 + B * κ
-    M = B * ε0 + D * κ
-    
-    Nxx, Nyy, Nxy = N[1], N[2], N[3]
-    Mxx, Myy, Mxy = M[1], M[2], M[3]
-    
-    # --- Transverse shear (effective properties) ---
-    Bs = zeros(2, 18)
-    _Bsmat!(Bs, elem.ecoords_e, Ae)
-    γ = Bs * u_local
-    
-    h = elem.laminate.h
-    G_eff = elem.laminate.E_eq / (2 * (1 + elem.laminate.ν_eq))
-    κ_shear = 5.0 / 6.0
-    
-    Qxz = κ_shear * G_eff * h * γ[1]
-    Qyz = κ_shear * G_eff * h * γ[2]
-    
-    # --- Compute ply stresses at middle of each ply ---
-    n_plies = length(elem.laminate.plies)
-    ply_stress_results = Vector{Vector{Float64}}(undef, n_plies)
-    
-    for i in 1:n_plies
-        # Use the existing ply_stresses function from composite.jl
-        ply_stress_results[i] = ply_stresses(elem, u_global, i; z_position=:middle)
-    end
-    
-    return ShellInternalForces(elem, Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz, ply_stress_results)
+function ShellInternalForces(elem::CompositeShellTri3, u_global::Vector{Float64},
+                             ws::ShellForcesWorkspace = ShellForcesWorkspace())
+    mul!(ws.u_local, elem.R, _shell_dofs!(ws.u_elem, elem, u_global))
+    _compute_gradN_Ae!(ws.gradN_e, elem.ecoords_e)
+    mul!(ws.ε, _Bmmat!(ws.Bm, ws.gradN_e), ws.u_local)
+    mul!(ws.κ, _Bbmat!(ws.Bb, ws.gradN_e), ws.u_local)
+    A, B, D = laminate_stiffnesses(elem.laminate)
+    N = A * ws.ε + B * ws.κ
+    M = B * ws.ε + D * ws.κ
+    Q = _shell_shear!(ws.r, elem, D, laminate_transverse_shear_stiffness(elem.laminate), ws)
+    plies = [ply_stresses(elem, u_global, i; z_position = :middle) for i in eachindex(elem.laminate.plies)]
+    return ShellInternalForces(elem, N[1], N[2], N[3], M[1], M[2], M[3], Q[7], Q[8], plies)
 end
 
 """
@@ -222,7 +224,6 @@ end
 
 function ShellInternalForces(model::Model)
     ws = ShellForcesWorkspace()
-    [elem isa ShellTri3 ? ShellInternalForces(elem, model.u, ws) : ShellInternalForces(elem, model.u)
-     for elem in model.shell_elements]
+    [ShellInternalForces(elem, model.u, ws) for elem in model.shell_elements]
 end
 

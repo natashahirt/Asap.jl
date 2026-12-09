@@ -143,20 +143,23 @@ end
         @test f.kind === :cholesky
     end
 
-    # Two element and mesher defects the strict test catches. Before A-10 each solved by
-    # the LU fallback to a result that broke equilibrium. When a defect is fixed, its
+    # Element and mesher defects the strict test catches. Before A-10 each solved by the
+    # LU fallback to a result that broke equilibrium. When a defect is fixed, its
     # testset fails here and moves to a passing fixture.
-    @testset "a lone ShellTri3 has a spurious zero-energy mode (Register A-41(c))" begin
+    @testset "a lone ShellTri3 hung from one node is refused at process! (A-41(c) fixed by A-44)" begin
+        # A-41(c): the pre-A-44 element had an exact seventh zero mode here (nullity 1,
+        # A-10 refused it). MITC3+ (A-44) holds that twist only by an O(d²) stiffness,
+        # a near-mechanism A-10's pivot test does not see (design note
+        # docs/mitc3plus_plan.md §1.1), so the single-node check refuses the model at
+        # process! (§9.2), naming the triangle.
         n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([4.0, 0.0, 0.0], :free)
         n3 = Node([4.0, 2.0, 0.0], :free);  n4 = Node([6.0, 1.0, 0.0], :free)
         beam = Element(n1, n2, Section(0.02, 200e9, 80e9, 5e-4, 5e-4, 1e-3, 7850.0))
         m = Model([n1, n2, n3, n4], [beam], [ShellTri3((n2, n3, n4), 0.1, 30e9, 0.2)],
                   AbstractLoad[NodeForce(n4, [0.0, 0.0, -1e4])])
-        process!(m)
-        @test _nullity(m) == 1                      # beam holds n2, nothing should be free
-        e = _mech_err(() -> factor_stiffness(m))
-        @test e isa AsapAnalysisError && e.kind === :mechanism
-        @test _held_by(m, e.data.dofs)
+        e = _mech_err(() -> process!(m))
+        @test e isa ArgumentError
+        @test occursin("shell element 1 (id :shell; nodes 2 (:node), 3 (:node), 4 (:node))", e.msg)
     end
 
     @testset "VaultShell at 0.3 m leaves a zero-area triangle (Register A-43(a); VaultShell is deleted with legacy)" begin
