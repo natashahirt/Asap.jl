@@ -45,6 +45,7 @@ include("test_helpers.jl")
         include("elements/shell/test_interior_nodes.jl")
         include("elements/shell/test_shell_from_mesh.jl")
         include("elements/shell/test_constrained_lines.jl")
+        include("elements/shell/test_mesh_near_coincident.jl")
         include("elements/shell/test_degenerate_shells.jl")
         include("elements/shell/test_floor_condensation.jl")
     end
