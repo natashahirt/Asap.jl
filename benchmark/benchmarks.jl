@@ -142,6 +142,22 @@ let
     sf = factor_stiffness(sm)
     s["factorize!"] = @benchmarkable Asap._refactor!($sf, $sm, nothing, false)   # as frame
     s["backsub"] = @benchmarkable f.factor \ $Fs setup = (f = factor_stiffness($sm))
+    # A-8 pieces 4–5: shell rows of the recovery map on a floor of nova e6c6 size (the
+    # e6c6 story-shell floors have 6423–16162 triangles): every resultant of every
+    # shell (57,600 rows) over the per-cell unit basis of 36 cells (6 × 6 cells of
+    # 10 × 10 bays), the pattern-loading basis. Build R and C, then D = R·U + C.
+    cells = [[sm.shell_elements[2 * ((i - 1) * 60 + (j - 1)) + k] for i in (10ci - 9):10ci
+              for j in (10cj - 9):10cj for k in 1:2] for ci in 1:6, cj in 1:6]
+    cbasis = cell_unit_basis(sm, vec(cells))
+    srows = [RecoveryRow(q, t, 0, 0.0) for t in eachindex(sm.shell_elements)
+             for q in (:Nxx, :Nyy, :Nxy, :Mxx, :Myy, :Mxy, :Qxz, :Qyz)]
+    sD = zeros(length(srows), length(cbasis))
+    s["recovery_map(57600 rows, 36 cells)"] = @benchmarkable(recovery_map($sm, f, $srows, $cbasis),
+                                                             setup = (f = factor_stiffness($sm)))
+    s["demands!(57600 rows, 36 cells)"] = @benchmarkable(demands!($sD, m, f, U),
+                                         setup = (f = factor_stiffness($sm);
+                                                  m = recovery_map($sm, f, $srows, $cbasis);
+                                                  U = solve(f, load_matrix($sm, f, $cbasis))))
 
     # ---- floor condensation (4608 triangles, 25 retained nodes) -----------------
     shells, retained = floor_mesh(48)
