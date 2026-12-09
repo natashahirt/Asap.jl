@@ -17,7 +17,11 @@ using Asap, Test, LinearAlgebra, SparseArrays
 #   - an `exclude_shells` factor: shell rows exactly 0;
 #   - generation: an in-place section edit reaches neither K nor Br until `update!`;
 #     after `update!` the old map and factor throw and the rebuilt map follows the new
-#     section.
+#     section;
+#   - T4 (piece 5): recovery_map and demands! write nothing on the model (the digest
+#     `_rm_digest` of test_recovery_map.jl, included before this file); maps and demands
+#     from 16 tasks equal the serial ones bitwise. Thread-count independence of the
+#     shell rows is in the A-12 script (test_thread_determinism.jl).
 
 const _RS_SEC = Section(0.02, 200e9, 77e9, 2e-4, 3e-4, 2.5e-4, 7850.0)   # m², Pa, Pa, m⁴, m⁴, m⁴, kg/m³
 const _RS_Q = (:Nxx, :Nyy, :Nxy, :Mxx, :Myy, :Mxy, :Qxz, :Qyz)
@@ -233,6 +237,26 @@ end
             @test _rs_err(D2[:, j], ref, 3) <= 1.0
         end
         @test maximum(abs.(D2 .- D)) > 1e-3 * maximum(abs, D)   # the section change shows
+    end
+
+    @testset "T4 purity and concurrency with shell rows (A-8 piece 5)" begin
+        m, links, cells = _rs_floor()
+        process!(m)
+        rows = _rs_rows(m)
+        basis = cell_unit_basis(m, cells)
+        f = factor_stiffness(m; links = links)
+        U = solve(f, load_matrix(m, f, basis))
+        h0 = _rm_digest(m)
+        rm = recovery_map(m, f, rows, basis)
+        D = demands!(zeros(length(rows), 4), rm, f, U)
+        @test _rm_digest(m) == h0                       # nothing on the model written
+        Us = [U .* (1 + 0.1k) for k in 0:15]
+        serial = [demands!(zeros(length(rows), 4), rm, f, Us[k]) for k in 1:16]
+        par = fetch.([Threads.@spawn demands!(zeros(length(rows), 4), rm, f, Us[k]) for k in 1:16])
+        @test all(par[k] == serial[k] for k in 1:16)
+        maps = fetch.([Threads.@spawn recovery_map(m, f, rows, basis) for _ in 1:16])
+        @test all(x.R == rm.R && x.C == rm.C for x in maps)
+        @test _rm_digest(m) == h0
     end
 
     @testset "shell row checks" begin

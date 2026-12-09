@@ -41,6 +41,8 @@ f = factor_stiffness(m)
 U = solve(f, load_matrix(m, f, basis))
 rows = RecoveryRow[RecoveryRow(q, t, 0, ξ) for t in 1:length(els) for ξ in (0.0, 0.5, 1.0)
                    for q in (:P, :Vy, :Vz, :T, :My, :Mz)]
+append!(rows, [RecoveryRow(q, t, 0, 0.0) for t in 1:length(shells)       # A-8 piece 5
+               for q in (:Nxx, :Nyy, :Nxy, :Mxx, :Myy, :Mxy, :Qxz, :Qyz)])
 rm = recovery_map(m, f, rows, basis)
 D = demands!(zeros(length(rows), 3), rm, f, U)
 S = m.S

@@ -182,6 +182,20 @@
       "min_ns": 6.235425e7,
       "run_spread_pct": 2.9
     },
+    "shell/demands!(57600 rows, 36 cells)": {
+      "allocs": 0,
+      "median_ns": 1.13299375e7,
+      "memory_bytes": 0.0,
+      "min_ns": 9.530083e6,
+      "run_spread_pct": 3.1
+    },
+    "shell/recovery_map(57600 rows, 36 cells)": {
+      "allocs": 115722,
+      "median_ns": 2.7853292e7,
+      "memory_bytes": 6.994672e7,
+      "min_ns": 2.5285083e7,
+      "run_spread_pct": 5.6
+    },
     "tributary/strip_split(10-gon)": {
       "allocs": 290,
       "median_ns": 5847.166666666667,
