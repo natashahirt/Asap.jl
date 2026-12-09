@@ -25,7 +25,7 @@ stored springs (`_assemble_model_springs!`), as `create_S!` does.
 # The element vectors are stored in abstractly typed fields
 # (`Vector{<:FrameElement}`, `Vector{<:ShellElement}`). A barrier on the
 # runtime vector type lets the scatter loop see a concrete `K`.
-_update_S_values!(model::Union{ShellModel, TrussModel}) =
+_update_S_values!(model::ShellModel) =
     _assemble_S!(model, model.elements)
 
 function _update_S_values!(model::FrameModel)

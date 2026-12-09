@@ -127,7 +127,7 @@ Perform linear buckling analysis to find critical load factors and mode shapes.
 Solves the eigenvalue problem: (K + λ·Kg)φ = 0
 
 # Arguments
-- `model`: Structural model (FrameModel, Model, or TrussModel)
+- `model`: Structural model (FrameModel or Model)
 - `n::Int`: Number of buckling modes to compute (default: 6)
 
 # Returns
@@ -193,33 +193,6 @@ function solve_buckling!(model::FrameModel; n::Int = 6)
 end
 
 function solve_buckling!(model::Model; n::Int = 6)
-    if !model.processed
-        process!(model)
-    end
-    
-    _first_order_state!(model)
-    
-    K = model.S
-    Kg = assemble_geometric_stiffness(model)
-    
-    idx = model.freeDOFs
-    n_free = length(idx)
-    
-    if n_free == 0
-        error("No free DOFs - cannot perform buckling analysis")
-    end
-    
-    n = min(n, n_free)
-    
-    K_ff = Matrix(K[idx, idx])
-    Kg_ff = Matrix(Kg[idx, idx])
-    
-    eigvals, mode_shapes, n_modes = _solve_buckling_eigen(K_ff, Kg_ff, n, model.nDOFs, idx)
-    
-    return BucklingResult(eigvals, mode_shapes, n_modes)
-end
-
-function solve_buckling!(model::TrussModel; n::Int = 6)
     if !model.processed
         process!(model)
     end
@@ -367,7 +340,7 @@ end
 
 Convenience function to get just the first (most critical) buckling load factor.
 """
-function critical_load_factor(model::Union{FrameModel, Model, TrussModel, ShellModel})
+function critical_load_factor(model::Union{FrameModel, Model, ShellModel})
     result = solve_buckling!(model; n=1)
     return result.n_modes > 0 ? result.load_factors[1] : Inf
 end
@@ -377,6 +350,6 @@ end
 
 Check if structure is stable under current loading (λ_cr > 1.0).
 """
-function is_stable(model::Union{FrameModel, Model, TrussModel, ShellModel})
+function is_stable(model::Union{FrameModel, Model, ShellModel})
     return critical_load_factor(model) > 1.0
 end

@@ -91,7 +91,6 @@ end
 
 # Frame elements that carry a 12-DOF `globalID` and GCS `K`.
 _participation_elements(model::FrameModel) = model.elements
-_participation_elements(model::TrussModel) = model.elements
 _participation_elements(model::Model)      = model.frame_elements
 
 """

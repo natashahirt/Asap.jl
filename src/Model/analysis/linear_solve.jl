@@ -303,11 +303,11 @@ function _is_model_node(model::AbstractModel, node)
 end
 _is_model_frame_element(model::Union{FrameModel, Model}, el) =
     _is_listed(_frame_elements(model), el, el.elementID)
-_is_model_frame_element(::Union{ShellModel, TrussModel}, el) = false
+_is_model_frame_element(::ShellModel, el) = false
 _is_model_shell(model::ShellModel, sh) = _is_listed(model.elements, sh, sh.elementID)
 _is_model_shell(model::Model, sh) =
     _is_listed(model.shell_elements, sh, sh.elementID - model.nFrameElements)
-_is_model_shell(::Union{FrameModel, TrussModel}, sh) = false
+_is_model_shell(::FrameModel, sh) = false
 _is_listed(v::AbstractVector, x, i::Int) = 1 <= i <= length(v) && v[i] === x
 
 """
@@ -665,7 +665,7 @@ function _frame_record!(secs::Vector{Section}, eccs::Vector{NTuple{4, Float64}},
     _fill_frame_record!(secs, eccs, elements)
     return secs, eccs
 end
-_frame_record!(::Vector{Section}, ::Vector{NTuple{4, Float64}}, ::Union{ShellModel, TrussModel}) =
+_frame_record!(::Vector{Section}, ::Vector{NTuple{4, Float64}}, ::ShellModel) =
     (_NO_SECTIONS, _NO_ECCENTRICITIES)
 
 # Function barrier over the abstractly typed frame-element field: one dynamic call per
@@ -712,7 +712,7 @@ function _spring_record!(buf::Vector{Float64}, model::Union{FrameModel, Model})
     end
     return buf
 end
-_spring_record!(::Vector{Float64}, ::Union{ShellModel, TrussModel}) = _NO_SPRING_K
+_spring_record!(::Vector{Float64}, ::ShellModel) = _NO_SPRING_K
 
 """
     _check_factor_state(f, model)
@@ -777,11 +777,11 @@ function _frame_record_mismatch(secs::Vector{Section}, eccs::Vector{NTuple{4, Fl
     end
     return nothing
 end
-_frame_record_mismatch(::StiffnessFactor, ::Union{ShellModel, TrussModel}) = nothing
+_frame_record_mismatch(::StiffnessFactor, ::ShellModel) = nothing
 
 _spring_record_mismatch(f::StiffnessFactor, model::Union{FrameModel, Model}) =
     _spring_record_mismatch(f.spring_k, model, "factoring")
-_spring_record_mismatch(::StiffnessFactor, ::Union{ShellModel, TrussModel}) = nothing
+_spring_record_mismatch(::StiffnessFactor, ::ShellModel) = nothing
 
 """The first spring whose `stiffness` differs from the record `rec` (a `_spring_record!`
 vector, written at `since`), as a message naming the spring and the DOF, or `nothing`.
@@ -813,13 +813,13 @@ function _check_springs_assembled(model::Union{FrameModel, Model})
     msg === nothing || throw(ArgumentError(msg))
     return nothing
 end
-_check_springs_assembled(::Union{ShellModel, TrussModel}) = nothing
+_check_springs_assembled(::ShellModel) = nothing
 
 """
     _check_geometry(model)
 
 Every element's stored geometry equals what its nodes give now, exactly
-(docs/solve_plan.md §2.3): for frame and truss elements `length(el) == el.length` and
+(docs/solve_plan.md §2.3): for frame elements `length(el) == el.length` and
 `_lcs_unit` of the unit chord against `el.LCS` (all three axes, so an edited `Ψ` is
 caught); for shells `_shell_axes` of the node positions against the stored `area`,
 `ecoords_e` and `LCS`. These are the functions `length!`, `lcs!` store, so a processed,
@@ -827,7 +827,7 @@ unmoved element matches bitwise; all of them are allocation-free. Throws `Argume
 moved without `update!`/`process!`, `update!(; values_only = true)` after a move
 (which skips `lcs!`/`length!`), an edited `Ψ`, or an element never processed.
 """
-_check_geometry(model::Union{FrameModel, ShellModel, TrussModel}) =
+_check_geometry(model::Union{FrameModel, ShellModel}) =
     _check_element_geometry(model.elements, "element")
 # One function barrier over a Model's two abstractly typed element vectors.
 _check_geometry(model::Model) = _check_geometry(model.frame_elements, model.shell_elements)
@@ -848,7 +848,7 @@ function _check_element_geometry(elements::Vector{E}, what::String) where {E}
     return nothing
 end
 
-function _geometry_matches(el::Union{Element, TrussElement})
+function _geometry_matches(el::Element)
     x = _chord(el)
     return norm(x) == el.length && _lcs_equal(_lcs_unit(_normalize3(x), el.Ψ), el.LCS)
 end

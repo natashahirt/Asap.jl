@@ -23,8 +23,6 @@ const _WRITER_FILE = joinpath("src", "Model", "analysis", "legacy_writer.jl")
 # (file under src/, enclosing function) => why it is allowed. Function names as written
 # at the definition (`Base.copy` → "copy").
 const _WRITER_ALLOW = Dict{Tuple{String, String}, String}(
-    # Calls of the writer (§5.2 allow-list).
-    ("Model/utilities.jl", "copy") => "Base.copy(::TrussModel) solves the copy",
     # Resets of the L-4 state to `nothing` (invalidations, not writes of content).
     ("Model/analysis/processing_pipeline.jl", "process!") => "resets the slot and the load index",
     ("Model/analysis/model_updates.jl", "update!") => "resets the slot and the load index",

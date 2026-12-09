@@ -121,7 +121,7 @@ using LinearAlgebra
             @test K[7, 7] ≈ EA
             @test rank(K, atol = 1e-8 * EA) == 1
             @test zero_rows_cols(K, [2, 3, 4, 5, 6, 8, 9, 10, 11, 12])
-            # Embedded axial block equals Asap's truss member scaling EA/L·[1 -1; -1 1].
+            # Embedded axial block is the bar stiffness EA/L·[1 -1; -1 1].
             @test [K[1,1] K[1,7]; K[7,1] K[7,7]] ≈ EA * [1.0 -1.0; -1.0 1.0]
         end
 

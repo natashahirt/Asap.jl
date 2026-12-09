@@ -16,12 +16,12 @@
 frame/*/nonframe                                scale=drift(δ,c)
 rigidlink/drift_links/nonframe                  scale=drift(δ,c)
 
-# axial_force = one end force of the member (Element: forces[7]; TrussElement:
-# forces[2]); near-balanced members cancel: |Δ| / max|forces of that element|.
+# axial_force = one end force of the member (Element: forces[7]); near-balanced
+# members cancel: |Δ| / max|forces of that element|.
 */*/frames/*/axial_force                        scale=maxabs(forces)
 
-# Element end forces (user, 3 Dec 2026): forces = R·(K·u_e + Q) (post_process_elements!;
-# trusses have no Q) cancel where K·u_e and Q balance, and K·u_e itself is a sum.
+# Element end forces (user, 3 Dec 2026): forces = R·(K·u_e + Q) (post_process_elements!)
+# cancel where K·u_e and Q balance, and K·u_e itself is a sum.
 # Entry i against the size of all its terms Σⱼ|Rᵢⱼ|·(Σₖ|Kⱼₖ||uₖ| + |Qⱼ|) (reference K, R,
 # Q and the recorded u_e), AND array-wide max|Δ|/max|forces| ≤ rtol.
 */*/frames/*/forces                             scale=terms(K,u_e,Q)

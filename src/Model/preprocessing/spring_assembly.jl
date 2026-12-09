@@ -80,8 +80,8 @@ update!(model; values_only = true)   # S without springs
 add_springs!(model, active)          # S with the new set
 ```
 
-Springs are supported on `FrameModel` and `Model` only; a `ShellModel` or
-`TrussModel` throws an `ArgumentError`.
+Springs are supported on `FrameModel` and `Model` only; a `ShellModel` throws an
+`ArgumentError`.
 
 # Example
 ```julia
@@ -115,7 +115,7 @@ function add_springs!(
 end
 
 function add_springs!(
-    model::Union{ShellModel,TrussModel},
+    model::ShellModel,
     springs::Vector{Spring},
 )
     throw(ArgumentError(

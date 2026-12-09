@@ -2,7 +2,7 @@
 Element Definitions for Asap.jl
 ===============================
 
-Core structural element types: frame beams and truss elements.
+Core structural element types: frame elements and rigid links.
 
 Eccentric connection support based on formulations from:
 - FinEtoolsFlexStructures.jl by Petr Krysl - MIT License
@@ -111,51 +111,6 @@ end
 Check if element has eccentric connections.
 """
 has_eccentricity(elem::Element) = any(e != 0.0 for e in elem.eccentricity)
-
-"""
-    TrussElement(nodeStart, nodeEnd, section, id=:element)
-
-Create a truss element (axial force only, no bending).
-
-# Example
-```julia
-TrussElement(node1, node2, TrussSection(0.01, 200e9, 7850.0))
-```
-"""
-mutable struct TrussElement <: AbstractElement
-    section::Union{TrussSection, Section}   # Cross section
-    nodeStart::TrussNode                    # Start node
-    nodeEnd::TrussNode                      # End node
-    elementID::Int64                        # Element index
-    globalID::Vector{Int64}                 # Element global DOFs
-    length::Float64                         # Length of element [m]
-    K::Matrix{Float64}                      # Stiffness matrix in GCS
-    R::Matrix{Float64}                      # Transformation matrix
-    forces::Vector{Float64}                 # Elemental forces in LCS
-    Ψ::Float64
-    LCS::Vector{Vector{Float64}}
-    id::Union{Symbol, Nothing}              # Optional identifier
-
-    function TrussElement(nodeStart::TrussNode, nodeEnd::TrussNode, section::AbstractCrossSection, id = :element)
-        
-        element = new(
-            section,
-            nodeStart,
-            nodeEnd,
-            0,
-            Vector{Int64}(undef, 6),
-            0.0,  # length, set by process!
-            zeros(2, 2),
-            zeros(2, 6),
-            zeros(2),  # local axial end forces; R maps 6 global DOFs to 2
-            pi/2,
-            [zeros(3), zeros(3), zeros(3)],
-            id
-        )
-
-        return element
-    end
-end
 
 # The kinematics, the reduction and the solve are in rigidlink.jl. The type is defined
 # here, before the model types, because a `StiffnessFactor` (model_common.jl) records links.

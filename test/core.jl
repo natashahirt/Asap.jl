@@ -3,25 +3,28 @@
     #tol
     tol = 0.1
     # 2D truss test: Example 3.9 from Kassimali "Matrix Analysis of Structures 2e"
-    # in kips, ft
+    # in kips, ft. Pin-jointed bars are frame elements with both ends released; node
+    # rotations are fixed (a released bar gives them no stiffness).
 
-    n1 = TrussNode([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-    n2 = TrussNode([10.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-    n3 = TrussNode([0.0u"m", 8.0u"m", 0.0u"m"], :yfree)
-    n4 = TrussNode([6.0u"m", 8.0u"m", 0.0u"m"], :free)
+    n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
+    n2 = Node([10.0u"m", 0.0u"m", 0.0u"m"], :fixed)
+    n3 = Node([0.0u"m", 8.0u"m", 0.0u"m"], :yfree)
+    n4 = Node([6.0u"m", 8.0u"m", 0.0u"m"], [true, true, true, false, false, false])
 
     nodes = [n1, n2, n3, n4]
 
     E = 70.0u"kN/m^2"  # 70 kN/m² = 70 kPa
     A = 4e3 / 1e6 * u"m^2"  # 0.004 m²
 
-    sec = TrussSection(A, E, 7850.0u"kg/m^3")
+    # G, Ix, Iy, J are dummies: both ends released, node rotations fixed
+    sec = Section(A, E, 1.0u"Pa", 1.0u"m^4", 1.0u"m^4", 1.0u"m^4", 7850.0u"kg/m^3")
 
-    e1 = TrussElement(nodes[[1,3]]..., sec)
-    e2 = TrussElement(nodes[[3,4]]..., sec)
-    e3 = TrussElement(nodes[[1,4]]..., sec)
-    e4 = TrussElement(nodes[[2,3]]..., sec)
-    e5 = TrussElement(nodes[[2,4]]..., sec)
+    bar(a, b) = Element(a, b, sec; release = :freefree)
+    e1 = bar(nodes[[1,3]]...)
+    e2 = bar(nodes[[3,4]]...)
+    e3 = bar(nodes[[1,4]]...)
+    e4 = bar(nodes[[2,3]]...)
+    e5 = bar(nodes[[2,4]]...)
 
     elements = [e1,e2,e3,e4,e5]
 
@@ -30,13 +33,13 @@
 
     loads = [l1, l2]
 
-    model = TrussModel(nodes, elements, loads)
+    model = Model(nodes, elements, loads)
     planarize!(model)
     solve!(model)
     assert_equilibrium(model)
 
-    reactions = model.reactions[model.fixedDOFs]
-    reactions2d = reactions[reactions .!= 0]
+    # Restrained in-plane translations, in global DOF order: n1 x, y; n2 x, y; n3 x
+    reactions2d = [n1.reaction[1:2]; n2.reaction[1:2]; n3.reaction[1]]
 
     reactions_textbook = [-.57994,
         320.82,
@@ -106,36 +109,37 @@
 
     @test err <= tol
 
-    # 3D truss test: Example 8.1
+    # 3D truss test: Example 8.1 (released frame elements, as the 2D truss above)
     # in kips, in
 
     E = 10e6u"psi"
     A = 8.4u"inch^2"
-    sec = TrussSection(A, E, 7850.0u"kg/m^3")
+    sec = Section(A, E, 1.0u"Pa", 1.0u"m^4", 1.0u"m^4", 1.0u"m^4", 7850.0u"kg/m^3")
 
-    n1 = TrussNode([-6.0u"ft", 0.0u"inch", 8.0u"ft"], :fixed)
-    n2 = TrussNode([12.0u"ft", 0.0u"inch", 8.0u"ft"], :fixed)
-    n3 = TrussNode([6.0u"ft", 0.0u"inch", -8.0u"ft"], :fixed)
-    n4 = TrussNode([-12.0u"ft", 0.0u"inch", -8.0u"ft"], :fixed)
-    n5 = TrussNode([0.0u"inch", 24.0u"ft", 0.0u"inch"], :free)
+    n1 = Node([-6.0u"ft", 0.0u"inch", 8.0u"ft"], :fixed)
+    n2 = Node([12.0u"ft", 0.0u"inch", 8.0u"ft"], :fixed)
+    n3 = Node([6.0u"ft", 0.0u"inch", -8.0u"ft"], :fixed)
+    n4 = Node([-12.0u"ft", 0.0u"inch", -8.0u"ft"], :fixed)
+    n5 = Node([0.0u"inch", 24.0u"ft", 0.0u"inch"], [true, true, true, false, false, false])
 
     nodes = [n1, n2, n3, n4, n5]
 
-    e1 = TrussElement(nodes[[1,5]]..., sec)
-    e2 = TrussElement(nodes[[2,5]]..., sec)
-    e3 = TrussElement(nodes[[3,5]]..., sec)
-    e4 = TrussElement(nodes[[4,5]]..., sec)
+    e1 = Element(nodes[[1,5]]..., sec; release = :freefree)
+    e2 = Element(nodes[[2,5]]..., sec; release = :freefree)
+    e3 = Element(nodes[[3,5]]..., sec; release = :freefree)
+    e4 = Element(nodes[[4,5]]..., sec; release = :freefree)
 
     elements = [e1, e2, e3, e4]
 
     l1 = NodeForce(n5, [0.0u"lbf", -100.0e3u"lbf", -50.0e3u"lbf"])
     loads = [l1]
 
-    model = TrussModel(nodes, elements, loads)
+    model = Model(nodes, elements, loads)
     solve!(model)
     assert_equilibrium(model)
 
-    reactions_si = model.reactions[model.fixedDOFs]
+    # Support force reactions (translations of n1..n4), in global DOF order
+    reactions_si = reduce(vcat, [n.reaction[1:3] for n in (n1, n2, n3, n4)])
 
     reactions_textbook = [-5.5581,
         -22.232,

@@ -6,7 +6,7 @@
     InternalForces(element, model; kwargs...)
 
 Unified interface for internal force recovery. Dispatches to:
-- `ElementInternalForces` for frame elements (beams, columns, trusses)
+- `ElementInternalForces` for frame elements (beams and columns)
 - `ShellInternalForces` for shell elements
 
 # Example

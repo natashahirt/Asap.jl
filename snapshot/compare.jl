@@ -331,8 +331,8 @@ end
 the element's largest |end force| in the reference record."""
 endforce_scale(par) = fill(_maxfin(par["forces"]), 1)
 
-"""scale=terms(K,u_e,Q): forces = R·(K·u_e + Q) (`post_process_elements!`; a truss has
-no Q), so entry i is the sum of the terms R_ij·K_jk·u_k and R_ij·Q_j. It is measured
+"""scale=terms(K,u_e,Q): forces = R·(K·u_e + Q) (`post_process_elements!`), so
+entry i is the sum of the terms R_ij·K_jk·u_k and R_ij·Q_j. It is measured
 against their size sᵢ = Σ_j |R_ij|·(Σ_k |K_jk|·|u_k| + |Q_j|), from the reference. K·u_e
 is itself a cancelling sum (end forces of an unloaded direction are ~0 while each
 K_jk·u_k is not), so its terms are counted one by one, not as |(K u_e)_j|."""

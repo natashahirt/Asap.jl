@@ -132,15 +132,9 @@ end
 # make_ids! - Assign sequential IDs to model components
 # =============================================================================
 
-function make_ids!(nodes::Vector{<:AbstractNode})
+function make_ids!(nodes::Vector{Node})
     for (i, node) in enumerate(nodes)
         node.nodeID = i
-    end
-end
-
-function make_ids!(elements::Vector{TrussElement})
-    for (i, element) in enumerate(elements)
-        element.elementID = i
     end
 end
 

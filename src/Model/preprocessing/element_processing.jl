@@ -69,20 +69,6 @@ function process_elements!(elements::Vector{T}) where {T<:FrameElement}
 end
 
 """
-    process_elements!(model::TrussModel)
-    
-Populate the transformation matrix and global elemental stiffness matrix of the elements in a truss model.
-"""
-function process_elements!(model::TrussModel)
-    for element in model.elements
-        lcs!(element, element.Ψ)
-        R!(element)
-        length!(element)
-        global_K!(element)
-    end
-end
-
-"""
     process_elements!(elements::Vector{<:ShellElement})
 
 Process a vector of shell elements: compute LCS, transformation R, stiffness K, and mass M.

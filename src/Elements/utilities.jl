@@ -11,14 +11,6 @@ function Base.findall(elements::Vector{<:AbstractElement}, i::Symbol)
     return findall([element.id == i for element in elements])
 end
 
-function Base.getindex(elements::Vector{TrussElement}, i::Symbol)
-    return [element for element in elements if element.id == i]
-end
-
-function Base.findall(elements::Vector{TrussElement}, i::Symbol)
-    return findall([element.id == i for element in elements])
-end
-
 """Chord `nodeEnd.position − nodeStart.position` of an element (m), a 3-tuple."""
 @inline _chord(element::AbstractElement) = element.nodeEnd.position .- element.nodeStart.position
 
@@ -199,15 +191,6 @@ Extract the centerpoint of an element as a vector.
 """
 function midpoint(element::T) where {T<:AbstractElement}
     return collect((element.nodeStart.position .+ element.nodeEnd.position) ./ 2)
-end
-
-"""
-    axial_force(element::TrussElement)
-
-Extract the axial force of an element
-"""
-function axial_force(element::TrussElement)
-    element.forces[2]
 end
 
 """
