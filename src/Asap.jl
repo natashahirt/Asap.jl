@@ -240,13 +240,10 @@ export condense_floor_tangent
 include("Dynamics/modal.jl")
 export ModalResult
 export modal_analysis
-export modal!
-export modal
 export natural_frequencies
 export mode_shapes
 export assemble_mass_matrix
 export assemble_mass_matrix!
-export print_modal_summary
 
 # SECOND-ORDER ANALYSIS - P-delta, buckling
 include("Nonlinear/_nonlinear.jl")
@@ -262,10 +259,6 @@ export solve_pdelta!
 # Convenience functions
 export critical_load_factor
 export is_stable
-# Summary printing
-export print_buckling_summary
-export print_pdelta_summary
-
 # Sensitivities of modes, buckling and P-Δ (register A-14; need `using ForwardDiff`).
 # After Dynamics and Nonlinear: they take ModalResult / BucklingResult and the mass and
 # geometric stiffness kernels.
@@ -287,8 +280,6 @@ include("Analysis/shell_queries.jl")
 include("Analysis/recovery_map.jl")      # D = R·U + C (A-8 piece 3)
 export RecoveryRow, RecoveryMap, recovery_map, demands!, demand_tangent
 export etype2DOF
-export planarDOFs
-export groupbyid
 export ElementInternalForces, ElementForceAndDisplacement, ElementProps
 export get_elemental_loads
 export ElementDisplacements

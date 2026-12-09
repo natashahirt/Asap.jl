@@ -64,39 +64,3 @@ struct PDeltaResult
     iterations::Int
     amplification::Float64           # max lateral translation, 2nd / 1st order
 end
-
-# =============================================================================
-# Pretty Printing
-# =============================================================================
-
-"""Print a formatted summary of buckling analysis results."""
-function print_buckling_summary(result::BucklingResult)
-    println("Buckling Analysis Summary")
-    println("=" ^ 50)
-    println("Number of modes: $(result.n_modes)")
-    println()
-    println("Mode | Load Factor (λ) | Status")
-    println("-" ^ 50)
-    for i in 1:result.n_modes
-        λ = result.load_factors[i]
-        status = λ > 1.0 ? "Stable" : "CRITICAL"
-        λ_str = lpad(round(λ, digits=4), 14)
-        println(" $(lpad(i, 3)) | $λ_str    | $status")
-    end
-    println()
-    if result.load_factors[1] < 1.0
-        println("⚠️  WARNING: Structure will buckle before reaching design load!")
-    else
-        println("✓  Structure is stable under current loading.")
-    end
-end
-
-"""Print a formatted summary of P-delta analysis results."""
-function print_pdelta_summary(result::PDeltaResult)
-    println("P-Delta Analysis Summary")
-    println("=" ^ 50)
-    println("Converged: $(result.converged ? "Yes" : "No")")
-    println("Iterations: $(result.iterations)")
-    println("Amplification factor: $(round(result.amplification, digits=4))")
-end
-

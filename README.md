@@ -219,8 +219,7 @@ add_springs!(model, springs)
 solve!(model)
 
 # Modal analysis
-modal_result = modal!(model; n=10)
-print_modal_summary(modal_result)
+modal_result = modal_analysis(model; n_modes=10)
 
 # Access results
 println("\\nFirst 3 natural frequencies: ", round.(modal_result.frequencies[1:3], digits=2), " Hz")
@@ -969,8 +968,9 @@ or a `Vector{<:Vector{<:AbstractLoad}}` for multiple cases.
 Compute natural frequencies and mode shapes.
 
 ```julia
-result = modal!(model)       # 6 modes (default)
-result = modal!(model; n=10) # 10 modes
+process!(model)
+result = modal_analysis(model)              # 6 modes (default)
+result = modal_analysis(model; n_modes=10)  # 10 modes
 
 # Access results
 result.frequencies   # Natural frequencies [Hz]
@@ -978,11 +978,8 @@ result.periods       # Periods [s]
 result.mode_shapes   # Mode shape matrix (columns = modes)
 result.omegas        # Angular frequencies [rad/s]
 
-# Pretty print summary
-print_modal_summary(result)
-
 # Mass matrix options
-result = modal!(model; n=6, mass_type=MASS_LUMPED)
+result = modal_analysis(model; n_modes=6, mass_type=MASS_LUMPED)
 ```
 
 Mass types: `MASS_CONSISTENT` (default), `MASS_LUMPED`, `MASS_CONSISTENT_NO_ROTATION` (Euler–Bernoulli consistent mass; frames only)
@@ -1003,8 +1000,6 @@ result.n_modes       # Number of modes computed
 # λ > 1.0 → Structure is stable under current loads
 # λ < 1.0 → Structure will buckle before reaching full load
 # λ = 1.0 → At critical load
-
-print_buckling_summary(result)
 
 # Convenience functions
 critical_load_factor(model)  # Just λ₁
@@ -1043,8 +1038,6 @@ result = solve_pdelta!(model; max_iter=10, tol=1e-3)
 result.converged      # Did iteration converge?
 result.iterations     # Number of iterations
 result.amplification  # max lateral (X, Y) translation, second order / first order (NaN if no sway)
-
-print_pdelta_summary(result)
 ```
 
 `amplification` is a model-wide displacement ratio, not a code amplifier. Code

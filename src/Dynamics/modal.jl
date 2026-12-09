@@ -41,13 +41,16 @@ function _add_element_mass!(M::AbstractMatrix{Float64}, element, type::MassMatri
 end
 
 # =============================================================================
-# Mass Matrix Assembly - FrameModel
+# Mass Matrix Assembly
 # =============================================================================
 
 """
     assemble_mass_matrix(model; type=MASS_CONSISTENT)
+    assemble_mass_matrix!(M, model; type=MASS_CONSISTENT)
 
-Assemble the global mass matrix for a structural model.
+Assemble the global mass matrix for a structural model (`assemble_mass_matrix!` adds
+into `M`, sparse or dense, and returns it). Elements are added in model order (a `Model`:
+frame elements, then shell elements).
 
 # Arguments
 - `model`: Processed structural model (FrameModel, ShellModel, or Model)
@@ -56,94 +59,19 @@ Assemble the global mass matrix for a structural model.
 # Returns
 - `SparseMatrixCSC{Float64}`: Global mass matrix
 """
-function assemble_mass_matrix(model::FrameModel; type::MassMatrixType = MASS_CONSISTENT)
-    n_dof = model.nDOFs
-    M = spzeros(Float64, n_dof, n_dof)
-    assemble_mass_matrix!(M, model; type=type)
-    return M
+function assemble_mass_matrix(model::Union{FrameModel, ShellModel, Model};
+                              type::MassMatrixType = MASS_CONSISTENT)
+    return assemble_mass_matrix!(spzeros(Float64, model.nDOFs, model.nDOFs), model; type=type)
 end
 
-function assemble_mass_matrix!(M::SparseMatrixCSC{Float64}, model::FrameModel; 
+function assemble_mass_matrix!(M::Union{SparseMatrixCSC{Float64}, Matrix{Float64}},
+                               model::Union{FrameModel, ShellModel, Model};
                                type::MassMatrixType = MASS_CONSISTENT)
-    for element in model.elements
-        _add_element_mass!(M, element, type)
+    for elements in (model isa Model ? (model.frame_elements, model.shell_elements) : (model.elements,))
+        for element in elements
+            _add_element_mass!(M, element, type)
+        end
     end
-    return M
-end
-
-function assemble_mass_matrix!(M::Matrix{Float64}, model::FrameModel; 
-                               type::MassMatrixType = MASS_CONSISTENT)
-    for element in model.elements
-        _add_element_mass!(M, element, type)
-    end
-    return M
-end
-
-# =============================================================================
-# Mass Matrix Assembly - ShellModel
-# =============================================================================
-
-function assemble_mass_matrix(model::ShellModel; type::MassMatrixType = MASS_CONSISTENT)
-    n_dof = model.nDOFs
-    M = spzeros(Float64, n_dof, n_dof)
-    assemble_mass_matrix!(M, model; type=type)
-    return M
-end
-
-function assemble_mass_matrix!(M::SparseMatrixCSC{Float64}, model::ShellModel; 
-                               type::MassMatrixType = MASS_CONSISTENT)
-    for element in model.elements
-        _add_element_mass!(M, element, type)
-    end
-    return M
-end
-
-function assemble_mass_matrix!(M::Matrix{Float64}, model::ShellModel; 
-                               type::MassMatrixType = MASS_CONSISTENT)
-    for element in model.elements
-        _add_element_mass!(M, element, type)
-    end
-    return M
-end
-
-# =============================================================================
-# Mass Matrix Assembly - Unified Model
-# =============================================================================
-
-function assemble_mass_matrix(model::Model; type::MassMatrixType = MASS_CONSISTENT)
-    n_dof = model.nDOFs
-    M = spzeros(Float64, n_dof, n_dof)
-    assemble_mass_matrix!(M, model; type=type)
-    return M
-end
-
-function assemble_mass_matrix!(M::SparseMatrixCSC{Float64}, model::Model; 
-                               type::MassMatrixType = MASS_CONSISTENT)
-    # Frame elements
-    for element in model.frame_elements
-        _add_element_mass!(M, element, type)
-    end
-    
-    # Shell elements
-    for element in model.shell_elements
-        _add_element_mass!(M, element, type)
-    end
-    
-    return M
-end
-
-function assemble_mass_matrix!(M::Matrix{Float64}, model::Model; 
-                               type::MassMatrixType = MASS_CONSISTENT)
-    # Frame elements
-    for element in model.frame_elements
-        _add_element_mass!(M, element, type)
-    end
-    
-    # Shell elements
-    for element in model.shell_elements
-        _add_element_mass!(M, element, type)
-    end
-    
     return M
 end
 
@@ -174,18 +102,39 @@ struct ModalResult
 end
 
 # =============================================================================
-# Modal Analysis - Generic Implementation
+# Modal Analysis
 # =============================================================================
 
 """
-    _modal_analysis_impl(S, nDOFs, freeDOFs, model, n_modes, mass_type)
+    modal_analysis(model; n_modes=6, mass_type=MASS_CONSISTENT)
 
-Internal implementation of modal analysis.
+Perform eigenvalue analysis to find natural frequencies and mode shapes.
+
+Works with FrameModel, ShellModel, or unified Model.
+
+# Arguments
+- `model`: Processed structural model
+- `n_modes::Int`: Number of modes to compute (default: 6)
+- `mass_type::MassMatrixType`: Mass matrix formulation
+
+# Returns
+- `ModalResult`: Container with frequencies, mode shapes, etc.
+
+# Example
+```julia
+process!(model)
+result = modal_analysis(model; n_modes=10)
+println("First natural frequency: \$(result.frequencies[1]) Hz")
+```
 """
-function _modal_analysis_impl(S::SparseMatrixCSC, nDOFs::Int, freeDOFs::Vector{Int},
-                              model, n_modes::Int, mass_type::MassMatrixType)
+function modal_analysis(model::Union{FrameModel, ShellModel, Model}; n_modes::Int = 6,
+                        mass_type::MassMatrixType = MASS_CONSISTENT)
+    if !model.processed
+        error("Model must be processed before modal analysis. Call process!(model) first.")
+    end
+    _check_springs_assembled(model)
     
-    n_free = length(freeDOFs)
+    n_free = length(model.freeDOFs)
     
     if n_free == 0
         error("No free DOFs in model - cannot perform modal analysis")
@@ -195,13 +144,13 @@ function _modal_analysis_impl(S::SparseMatrixCSC, nDOFs::Int, freeDOFs::Vector{I
     n_modes = min(n_modes, n_free)
     
     # Extract reduced stiffness matrix (free DOFs only)
-    K_full = Matrix(S)
-    K_ff = K_full[freeDOFs, freeDOFs]
+    K_full = Matrix(model.S)
+    K_ff = K_full[model.freeDOFs, model.freeDOFs]
     
     # Assemble and reduce mass matrix
-    M_full = zeros(nDOFs, nDOFs)
+    M_full = zeros(model.nDOFs, model.nDOFs)
     assemble_mass_matrix!(M_full, model; type=mass_type)
-    M_ff = M_full[freeDOFs, freeDOFs]
+    M_ff = M_full[model.freeDOFs, model.freeDOFs]
     
     # Solve generalized eigenvalue problem: K*φ = ω²*M*φ
     # Make matrices symmetric (numerical symmetry)
@@ -229,8 +178,8 @@ function _modal_analysis_impl(S::SparseMatrixCSC, nDOFs::Int, freeDOFs::Vector{I
     
     # Extract mode shapes and expand to full DOF vector
     mode_shapes_reduced = eigvecs[:, mode_idx]
-    mode_shapes_full = zeros(nDOFs, n_modes)
-    mode_shapes_full[freeDOFs, :] = mode_shapes_reduced
+    mode_shapes_full = zeros(model.nDOFs, n_modes)
+    mode_shapes_full[model.freeDOFs, :] = mode_shapes_reduced
     
     # Normalize mode shapes (mass normalization: φᵀMφ = 1)
     for i in 1:n_modes
@@ -242,58 +191,6 @@ function _modal_analysis_impl(S::SparseMatrixCSC, nDOFs::Int, freeDOFs::Vector{I
     end
     
     return ModalResult(frequencies, omegas, periods, mode_shapes_full, n_modes, mass_type)
-end
-
-# =============================================================================
-# Modal Analysis - Public API
-# =============================================================================
-
-"""
-    modal_analysis(model; n_modes=6, mass_type=MASS_CONSISTENT)
-
-Perform eigenvalue analysis to find natural frequencies and mode shapes.
-
-Works with FrameModel, ShellModel, or unified Model.
-
-# Arguments
-- `model`: Processed structural model
-- `n_modes::Int`: Number of modes to compute (default: 6)
-- `mass_type::MassMatrixType`: Mass matrix formulation
-
-# Returns
-- `ModalResult`: Container with frequencies, mode shapes, etc.
-
-# Example
-```julia
-process!(model)
-result = modal_analysis(model; n_modes=10)
-println("First natural frequency: \$(result.frequencies[1]) Hz")
-```
-"""
-function modal_analysis(model::FrameModel; n_modes::Int = 6, 
-                        mass_type::MassMatrixType = MASS_CONSISTENT)
-    if !model.processed
-        error("Model must be processed before modal analysis. Call process!(model) first.")
-    end
-    _check_springs_assembled(model)
-    return _modal_analysis_impl(model.S, model.nDOFs, model.freeDOFs, model, n_modes, mass_type)
-end
-
-function modal_analysis(model::ShellModel; n_modes::Int = 6, 
-                        mass_type::MassMatrixType = MASS_CONSISTENT)
-    if !model.processed
-        error("Model must be processed before modal analysis. Call process!(model) first.")
-    end
-    return _modal_analysis_impl(model.S, model.nDOFs, model.freeDOFs, model, n_modes, mass_type)
-end
-
-function modal_analysis(model::Model; n_modes::Int = 6, 
-                        mass_type::MassMatrixType = MASS_CONSISTENT)
-    if !model.processed
-        error("Model must be processed before modal analysis. Call process!(model) first.")
-    end
-    _check_springs_assembled(model)
-    return _modal_analysis_impl(model.S, model.nDOFs, model.freeDOFs, model, n_modes, mass_type)
 end
 
 # =============================================================================
@@ -322,111 +219,4 @@ function mode_shapes(model::Union{FrameModel, ShellModel, Model};
                     mass_type::MassMatrixType = MASS_CONSISTENT)
     result = modal_analysis(model; n_modes=n_modes, mass_type=mass_type)
     return result.mode_shapes
-end
-
-# =============================================================================
-# Utility Functions
-# =============================================================================
-
-"""
-    print_modal_summary(result::ModalResult)
-
-Print a formatted summary of modal analysis results.
-"""
-function print_modal_summary(result::ModalResult)
-    println("Modal Analysis Summary")
-    println("=" ^ 50)
-    println("Number of modes: $(result.n_modes)")
-    println("Mass formulation: $(result.mass_type)")
-    println()
-    println("Mode |  Frequency (Hz)  |  Period (s)  | ω (rad/s)")
-    println("-" ^ 50)
-    for i in 1:result.n_modes
-        f_str = lpad(round(result.frequencies[i], digits=4), 14)
-        p_str = lpad(round(result.periods[i], digits=4), 10)
-        w_str = lpad(round(result.omegas[i], digits=4), 10)
-        println(" $(lpad(i, 3)) | $f_str   | $p_str   | $w_str")
-    end
-end
-
-# =============================================================================
-# Primary Modal API: modal! and modal
-# =============================================================================
-
-"""
-    modal!(model; n=6, mass_type=MASS_CONSISTENT)
-
-Perform modal analysis on a structural model (mutating).
-
-Automatically processes the model if not already processed.
-This is the recommended way to run modal analysis.
-
-# Arguments
-- `model`: Structural model (Model, FrameModel, ShellModel)
-- `n::Int`: Number of modes to compute (default: 6)
-- `mass_type::MassMatrixType`: Mass formulation (default: MASS_CONSISTENT)
-
-# Returns
-- `ModalResult`: Container with frequencies, periods, mode shapes
-
-# Example
-```julia
-model = Model(nodes, elements, loads)
-result = modal!(model; n=10)
-
-# Access results
-result.frequencies   # Natural frequencies [Hz]
-result.periods       # Periods [s]
-result.mode_shapes   # Mode shape matrix (columns are modes)
-
-# Pretty print
-print_modal_summary(result)
-```
-"""
-function modal!(model::FrameModel; n::Int = 6, mass_type::MassMatrixType = MASS_CONSISTENT)
-    if !model.processed
-        process!(model)
-    end
-    return modal_analysis(model; n_modes=n, mass_type=mass_type)
-end
-
-function modal!(model::ShellModel; n::Int = 6, mass_type::MassMatrixType = MASS_CONSISTENT)
-    if !model.processed
-        process!(model)
-    end
-    return modal_analysis(model; n_modes=n, mass_type=mass_type)
-end
-
-function modal!(model::Model; n::Int = 6, mass_type::MassMatrixType = MASS_CONSISTENT)
-    if !model.processed
-        process!(model)
-    end
-    return modal_analysis(model; n_modes=n, mass_type=mass_type)
-end
-
-"""
-    modal(model; n=6, mass_type=MASS_CONSISTENT)
-
-Perform modal analysis on a structural model (non-mutating).
-
-Returns the modal result without modifying the model. Model must already
-be processed.
-
-# Arguments
-- `model`: Processed structural model
-- `n::Int`: Number of modes to compute (default: 6)
-- `mass_type::MassMatrixType`: Mass formulation (default: MASS_CONSISTENT)
-
-# Returns
-- `ModalResult`: Container with frequencies, periods, mode shapes
-
-# Example
-```julia
-solve!(model)  # Process and solve statics first
-result = modal(model; n=6)
-```
-"""
-function modal(model::Union{FrameModel, ShellModel, Model}; n::Int = 6, 
-               mass_type::MassMatrixType = MASS_CONSISTENT)
-    return modal_analysis(model; n_modes=n, mass_type=mass_type)
 end

@@ -179,3 +179,20 @@ function ElementInternalForces(element::AbstractElement, loads::AbstractVector{<
     u_e = _fill_uglobal!(Vector{Float64}(undef, 12), element)
     return _element_internal_forces(element, u_e, loads, resolution)
 end
+
+"""
+    ElementInternalForces(model::Model, increment)
+
+Get the internal forces of all frame elements in a Model.
+
+# Arguments
+- `model` - Model (may contain both frame and shell elements)
+- `increment` - Distance between sampling points, a plain number in m (SI; convert a `Unitful` length at the call site, naming the unit)
+
+# Returns
+Vector of `ElementInternalForces`, one per frame element.
+"""
+function ElementInternalForces(model::Model, increment::Real)
+    return [ElementInternalForces(element, model; resolution = max(Int(round(element.length / increment)), 2))
+            for element in model.frame_elements]
+end

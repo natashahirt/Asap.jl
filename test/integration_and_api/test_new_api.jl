@@ -2,7 +2,7 @@
 Tests for New API Features
 ===========================
 
-Tests for ShellMaterial, modal!/modal, and other new API additions.
+Tests for ShellMaterial, modal_analysis, and other new API additions.
 These tests verify both new and old approaches work correctly.
 =#
 
@@ -135,7 +135,7 @@ using LinearAlgebra
         end
     end
     
-    @testset "Modal API: modal! and modal" begin
+    @testset "Modal API: modal_analysis" begin
         # Create a simple cantilever beam for modal testing
         L = 2.0u"m"
         E = 200u"GPa"
@@ -154,22 +154,7 @@ using LinearAlgebra
         e1.Ψ = 0.0
         e2.Ψ = 0.0
         
-        @testset "modal! auto-processes" begin
-            model = FrameModel([n1, n2, n3], [e1, e2], AbstractLoad[])
-            planarize!(model)
-            
-            # Model not processed yet
-            @test model.processed == false
-            
-            # modal! should auto-process
-            result = modal!(model; n=3)
-            
-            @test model.processed == true
-            @test length(result.frequencies) == 3
-            @test all(result.frequencies .> 0)
-        end
-        
-        @testset "modal requires processed model" begin
+        @testset "modal_analysis requires processed model" begin
             n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
             n2 = Node([L/2, 0.0u"m", 0.0u"m"], :free)
             n3 = Node([L, 0.0u"m", 0.0u"m"], :free)
@@ -182,16 +167,15 @@ using LinearAlgebra
             model = FrameModel([n1, n2, n3], [e1, e2], AbstractLoad[])
             planarize!(model)
             
-            # modal (without !) requires processing first
-            @test_throws ErrorException modal(model; n=3)
+            @test_throws ErrorException modal_analysis(model; n_modes=3)
             
             # After processing, it works
             process!(model)
-            result = modal(model; n=3)
+            result = modal_analysis(model; n_modes=3)
             @test length(result.frequencies) == 3
         end
         
-        @testset "modal! and modal_analysis give same results" begin
+        @testset "modal_analysis with different mass types" begin
             n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
             n2 = Node([L/2, 0.0u"m", 0.0u"m"], :free)
             n3 = Node([L, 0.0u"m", 0.0u"m"], :free)
@@ -203,31 +187,10 @@ using LinearAlgebra
             
             model = FrameModel([n1, n2, n3], [e1, e2], AbstractLoad[])
             planarize!(model)
+            
             process!(model)
-            
-            result1 = modal!(model; n=4)
-            result2 = modal_analysis(model; n_modes=4)
-            
-            @test result1.frequencies ≈ result2.frequencies
-            @test result1.periods ≈ result2.periods
-            @test result1.mode_shapes ≈ result2.mode_shapes
-        end
-        
-        @testset "modal! with different mass types" begin
-            n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-            n2 = Node([L/2, 0.0u"m", 0.0u"m"], :free)
-            n3 = Node([L, 0.0u"m", 0.0u"m"], :free)
-            
-            e1 = Element(n1, n2, sec)
-            e2 = Element(n2, n3, sec)
-            e1.Ψ = 0.0
-            e2.Ψ = 0.0
-            
-            model = FrameModel([n1, n2, n3], [e1, e2], AbstractLoad[])
-            planarize!(model)
-            
-            result_consistent = modal!(model; n=3, mass_type=MASS_CONSISTENT)
-            result_lumped = modal!(model; n=3, mass_type=MASS_LUMPED)
+            result_consistent = modal_analysis(model; n_modes=3, mass_type=MASS_CONSISTENT)
+            result_lumped = modal_analysis(model; n_modes=3, mass_type=MASS_LUMPED)
             
             # Both should give positive frequencies
             @test all(result_consistent.frequencies .> 0)
@@ -237,7 +200,7 @@ using LinearAlgebra
             @test !isapprox(result_consistent.frequencies, result_lumped.frequencies)
         end
         
-        @testset "modal! with ShellModel" begin
+        @testset "modal_analysis with ShellModel" begin
             # Simple shell structure
             n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
             n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)
@@ -256,13 +219,14 @@ using LinearAlgebra
             
             model = ShellModel([n1, n2, n3, n4, n5], shells, AbstractLoad[])
             
-            result = modal!(model; n=3)
+            process!(model)
+            result = modal_analysis(model; n_modes=3)
             
             @test length(result.frequencies) == 3
             @test all(result.frequencies .> 0)
         end
         
-        @testset "modal! with unified Model" begin
+        @testset "modal_analysis with unified Model" begin
             # Mixed frame + shell model
             n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
             n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :fixed)
@@ -281,7 +245,8 @@ using LinearAlgebra
             
             model = Model([n1, n2, n3, n4], [col1, col2], [shell1, shell2], AbstractLoad[])
             
-            result = modal!(model; n=4)
+            process!(model)
+            result = modal_analysis(model; n_modes=4)
             
             @test length(result.frequencies) == 4
             @test all(result.frequencies .> 0)
@@ -300,7 +265,8 @@ using LinearAlgebra
         model = FrameModel([n1, n2], [elem], AbstractLoad[])
         planarize!(model)
         
-        result = modal!(model; n=3)
+        process!(model)
+        result = modal_analysis(model; n_modes=3)
         
         @test length(result.frequencies) == 3
         @test length(result.periods) == 3

@@ -1,4 +1,25 @@
 """
+    _coo_fill!(I, J, V, p, element) -> p
+
+Write the element's `K` into the COO triplets after position `p`, row-major over its
+`globalID` (entry `(i, j)` at `p + (i-1)n + j`), and return the last position written. A
+function barrier: the model's element vectors are abstract, so the element type is
+resolved once per element and the loop inside is concrete.
+"""
+function _coo_fill!(I::Vector{Int64}, J::Vector{Int64}, V::Vector{Float64}, p::Int, element)
+    idx = element.globalID
+    K = element.K
+    n = length(idx)
+    @inbounds for i = 1:n, j = 1:n
+        p += 1
+        I[p] = idx[i]
+        J[p] = idx[j]
+        V[p] = K[i, j]
+    end
+    return p
+end
+
+"""
     create_S!(model::FrameModel)
 
 Assemble the global stiffness matrix S for a frame model: the elements, then the
@@ -12,14 +33,7 @@ function create_S!(model::FrameModel)
 
     pos = 0
     for element in model.elements
-        idx = element.globalID
-        n = length(idx)
-        @inbounds for i = 1:n, j = 1:n
-            pos += 1
-            I[pos] = idx[i]
-            J[pos] = idx[j]
-            V[pos] = element.K[i,j]
-        end
+        pos = _coo_fill!(I, J, V, pos, element)::Int
     end
 
     _set_S!(model, I, J, V)
@@ -53,16 +67,7 @@ function create_S!(model::ShellModel)
     V = Vector{Float64}(undef, nnz_tot)
 
     Threads.@threads for k in 1:n_elem
-        element = model.elements[k]
-        idx = element.globalID
-        n = length(idx)
-        p = offsets[k]
-        @inbounds for i = 1:n, j = 1:n
-            p += 1
-            I[p] = idx[i]
-            J[p] = idx[j]
-            V[p] = element.K[i,j]
-        end
+        _coo_fill!(I, J, V, offsets[k], model.elements[k])
     end
 
     _set_S!(model, I, J, V)
@@ -99,28 +104,12 @@ function create_S!(model::Model)
     # Frame elements — sequential (typically few)
     pos = 0
     for element in model.frame_elements
-        idx = element.globalID
-        n = length(idx)
-        @inbounds for i = 1:n, j = 1:n
-            pos += 1
-            I[pos] = idx[i]
-            J[pos] = idx[j]
-            V[pos] = element.K[i,j]
-        end
+        pos = _coo_fill!(I, J, V, pos, element)::Int
     end
 
     # Shell elements — parallel COO fill
     Threads.@threads for k in 1:n_shell
-        element = model.shell_elements[k]
-        idx = element.globalID
-        n = length(idx)
-        p = shell_offsets[k]
-        @inbounds for i = 1:n, j = 1:n
-            p += 1
-            I[p] = idx[i]
-            J[p] = idx[j]
-            V[p] = element.K[i,j]
-        end
+        _coo_fill!(I, J, V, shell_offsets[k], model.shell_elements[k])
     end
 
     _set_S!(model, I, J, V)
@@ -139,22 +128,14 @@ Assemble global stiffness matrix from a vector of elements.
 Works with any element type that has `globalID` and `K` fields.
 """
 function assemble_stiffness(elements::Vector, n_dof::Int)
-    nnz_est = sum(length(e.globalID)^2 for e in elements; init=0)
-    I = Int[]; sizehint!(I, nnz_est)
-    J = Int[]; sizehint!(J, nnz_est)
-    V = Float64[]; sizehint!(V, nnz_est)
-    
+    nnz_tot = sum(length(e.globalID)^2 for e in elements; init=0)::Int
+    I = Vector{Int64}(undef, nnz_tot)
+    J = Vector{Int64}(undef, nnz_tot)
+    V = Vector{Float64}(undef, nnz_tot)
+    p = 0
     for elem in elements
-        idx = elem.globalID
-        n = length(idx)
-        
-        for i = 1:n, j = 1:n
-            push!(I, idx[i])
-            push!(J, idx[j])
-            push!(V, elem.K[i, j])
-        end
+        p = _coo_fill!(I, J, V, p, elem)::Int
     end
-    
     return sparse(I, J, V, n_dof, n_dof)
 end
 

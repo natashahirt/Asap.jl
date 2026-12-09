@@ -46,7 +46,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
     "_writer_factor!(Model)"         => (4, 0, "The three barriers of factor_stiffness(Model) and " *
         "the record-check barrier `_frame_record_mismatch` (src/Model/analysis/linear_solve.jl) " *
         "when the slot's factor is reused, once per call."),
-    "solve!(Model)"                  => (39, 0, "Abstract model fields reached from process!: the " *
+    "solve!(Model)"                  => (33, 0, "Abstract model fields reached from process!: the " *
         "function barrier of the A-44 single-node-attachment check " *
         "(`_check_shell_attachment`, src/Model/analysis/processing_pipeline.jl; typed inside, own target), " *
         "abstract load vector (src/Model/preprocessing/load_assembly.jl; A-7 step 3 removed 2), " *
@@ -58,7 +58,9 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "(see factor_stiffness(Model)), and the two frame-record barriers of A-8 piece 1b fix 5 " *
         "(see factor_stiffness(Model) and _writer_factor!(Model)). Deleting the parametric frame " *
         "landing removed 6 report_opt findings (its topology code) and the one report_call finding " *
-        "(the `Element` inner constructor reached with an `id` that may be `nothing`, from its clones)."),
+        "(the `Element` inner constructor reached with an `id` that may be `nothing`, from its clones). " *
+        "A-50 folds (8 Dec 2026): 41 at 69e48f1 to 33, the COO stiffness fill of create_S! now " *
+        "goes through the per-element barrier `_coo_fill!` (src/Model/preprocessing/stiffness_assembly.jl)."),
     "displacement_tangent"           => (17, 0, "A-3 load records: one dispatch per load in the " *
         "staleness check (by design, per load not per DOF). Loads and elements gathered into abstract " *
         "vectors (src/Model/analysis/sensitivity.jl:592,636-649), `_elem_nodes` and " *
@@ -108,12 +110,12 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
     # context over the abstract element vector (`_sens_elements`, `_SensContext`,
     # src/Model/analysis/sensitivity.jl:220-225,602; 5 findings), once per call. Every other
     # finding is a function barrier or check dispatched once per element, load or call.
-    "modal_tangent"                  => (8, 0, "The 5 shared seed-context findings; the mass " *
-        "assembly barrier `_add_element_mass!` over `frame_elements` and `shell_elements` " *
-        "(src/Dynamics/modal.jl, 2, once per element); the per-element barrier " *
+    "modal_tangent"                  => (7, 0, "The 5 shared seed-context findings; the mass " *
+        "assembly barrier `_add_element_mass!` (src/Dynamics/modal.jl, 1, once per element; 2 " *
+        "before the A-50 fold of assemble_mass_matrix!); the per-element barrier " *
         "`_modal_element_terms!` over `ctx.elems::Vector{AbstractElement}` " *
         "(src/Model/analysis/eigen_sensitivity.jl, `_modal_terms`), once per touched element."),
-    "modal_cluster_tangent"          => (8, 0, "As modal_tangent (same `_modal_terms`)."),
+    "modal_cluster_tangent"          => (7, 0, "As modal_tangent (same `_modal_terms`)."),
     "buckling_tangent"               => (25, 0, "The 17 of displacement_tangent (it calls it " *
         "for du: load-record check, seed context, `_foreach_rhs` dispatch, `_touched_loads` " *
         "messages, `_frame_record_mismatch`); `_check_frames_only` error message (1); the Kg " *

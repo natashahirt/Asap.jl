@@ -48,12 +48,17 @@ end
 # =============================================================================
 
 """
-Internal helper to solve the buckling eigenvalue problem.
-Returns (load_factors, mode_shapes_reduced, n_modes).
+Internal helper: solve the buckling eigenvalue problem of `model.S` and `Kg` on the free
+DOFs for up to `n_requested` modes. Returns a `BucklingResult`.
 """
-function _solve_buckling_eigen(K_ff::Matrix{Float64}, Kg_ff::Matrix{Float64}, 
-                                n_requested::Int, n_dofs::Int, free_dofs::Vector{Int})
-    n_free = size(K_ff, 1)
+function _solve_buckling_eigen(model::AbstractModel, Kg::AbstractMatrix{Float64}, n_requested::Int)
+    free_dofs = model.freeDOFs
+    n_dofs = model.nDOFs
+    n_free = length(free_dofs)
+    n_free == 0 && error("No free DOFs - cannot perform buckling analysis")
+    n_requested = min(n_requested, n_free)
+    K_ff = Matrix(model.S[free_dofs, free_dofs])
+    Kg_ff = Matrix(Kg[free_dofs, free_dofs])
     
     # Make symmetric (handle numerical asymmetry)
     K_sym = Symmetric(0.5 * (K_ff + K_ff'))
@@ -88,7 +93,7 @@ function _solve_buckling_eigen(K_ff::Matrix{Float64}, Kg_ff::Matrix{Float64},
     
     if isempty(valid_eigvals)
         @warn "No valid buckling modes found"
-        return (Float64[], zeros(n_dofs, 0), 0)
+        return BucklingResult(Float64[], zeros(n_dofs, 0), 0)
     end
     
     # Sort by buckling factor (lowest first = most critical)
@@ -112,7 +117,7 @@ function _solve_buckling_eigen(K_ff::Matrix{Float64}, Kg_ff::Matrix{Float64},
         end
     end
     
-    return (eigvals, mode_shapes_full, n)
+    return BucklingResult(eigvals, mode_shapes_full, n)
 end
 
 # =============================================================================
@@ -127,11 +132,11 @@ Perform linear buckling analysis to find critical load factors and mode shapes.
 Solves the eigenvalue problem: (K + λ·Kg)φ = 0
 
 # Arguments
-- `model`: Structural model (FrameModel or Model)
+- `model`: Structural model (FrameModel, Model or ShellModel)
 - `n::Int`: Number of buckling modes to compute (default: 6)
 
 # Returns
-- `BucklingResult`: Contains load factors, mode shapes, and summary methods
+- `BucklingResult`: Contains load factors and mode shapes
 
 # Prerequisites
 - Model must have loads applied
@@ -150,8 +155,6 @@ else
     println("Column will buckle at ", result.load_factors[1], " × P")
 end
 
-# Pretty print
-print_buckling_summary(result)
 ```
 
 # Notes
@@ -159,117 +162,9 @@ print_buckling_summary(result)
 - Mode shapes are normalized to unit maximum
 - For accuracy, use sufficient mesh refinement in slender members
 """
-function solve_buckling!(model::FrameModel; n::Int = 6)
-    # Ensure model is processed and solved
-    if !model.processed
-        process!(model)
-    end
-    
-    # Linear static analysis first, for the internal forces (pure path)
-    _first_order_state!(model)
-    
-    # Get stiffness matrices
-    K = model.S
-    Kg = assemble_geometric_stiffness(model)
-    
-    # Extract free DOFs
-    idx = model.freeDOFs
-    n_free = length(idx)
-    
-    if n_free == 0
-        error("No free DOFs - cannot perform buckling analysis")
-    end
-    
-    # Limit modes to available DOFs
-    n = min(n, n_free)
-    
-    # Extract reduced matrices (free DOFs only)
-    K_ff = Matrix(K[idx, idx])
-    Kg_ff = Matrix(Kg[idx, idx])
-    
-    eigvals, mode_shapes, n_modes = _solve_buckling_eigen(K_ff, Kg_ff, n, model.nDOFs, idx)
-    
-    return BucklingResult(eigvals, mode_shapes, n_modes)
-end
-
-function solve_buckling!(model::Model; n::Int = 6)
-    if !model.processed
-        process!(model)
-    end
-    
-    _first_order_state!(model)
-    
-    K = model.S
-    Kg = assemble_geometric_stiffness(model)
-    
-    idx = model.freeDOFs
-    n_free = length(idx)
-    
-    if n_free == 0
-        error("No free DOFs - cannot perform buckling analysis")
-    end
-    
-    n = min(n, n_free)
-    
-    K_ff = Matrix(K[idx, idx])
-    Kg_ff = Matrix(Kg[idx, idx])
-    
-    eigvals, mode_shapes, n_modes = _solve_buckling_eigen(K_ff, Kg_ff, n, model.nDOFs, idx)
-    
-    return BucklingResult(eigvals, mode_shapes, n_modes)
-end
-
-"""
-    solve_buckling!(model::ShellModel; n=6) -> BucklingResult
-
-Perform linear buckling analysis for shell structures.
-
-Solves the eigenvalue problem: (K + λ·Kg)φ = 0
-
-# Shell Buckling Physics
-For plates and shells under membrane (in-plane) forces:
-- Compression forces cause destabilization → positive eigenvalues
-- Tension forces add stiffness → negative eigenvalues (stable)
-
-The critical buckling load for a simply supported square plate is:
-    Ncr = k·π²·D/b² where D = Et³/12(1-ν²), k=4 for uniaxial compression
-
-# Example
-```julia
-# Simply supported plate under edge compression
-model = ShellModel(nodes, shells, [EdgeForce(...)])
-result = solve_buckling!(model; n=4)
-
-if result.load_factors[1] < 1.0
-    println("Plate will buckle before reaching applied load")
-end
-```
-"""
-function solve_buckling!(model::ShellModel; n::Int = 6)
-    if !model.processed
-        process!(model)
-    end
-    
-    _first_order_state!(model)
-    
-    K = model.S
-    Kg = assemble_geometric_stiffness(model)
-    
-    idx = model.freeDOFs
-    n_free = length(idx)
-    
-    if n_free == 0
-        error("No free DOFs - cannot perform buckling analysis")
-    end
-    
-    n = min(n, n_free)
-    
-    K_ff = Matrix(K[idx, idx])
-    Kg_ff = Matrix(Kg[idx, idx])
-    
-    eigvals, mode_shapes, n_modes = _solve_buckling_eigen(K_ff, Kg_ff, n, model.nDOFs, idx)
-    
-    return BucklingResult(eigvals, mode_shapes, n_modes)
+function solve_buckling!(model::Union{FrameModel, Model, ShellModel}; n::Int = 6)
+    _first_order_state!(model)  # processes the model first if needed
+    return _solve_buckling_eigen(model, assemble_geometric_stiffness(model), n)
 end
 
 """
@@ -288,7 +183,7 @@ the stress state (e.g., uniform compression).
 - `n::Int`: Number of buckling modes to compute (default: 6)
 
 # Returns
-- `BucklingResult`: Contains load factors, mode shapes, and summary methods
+- `BucklingResult`: Contains load factors and mode shapes
 
 # Example
 ```julia
@@ -307,28 +202,8 @@ Ncr_computed = result.load_factors[1] * 1.0
 ```
 """
 function solve_buckling!(model::ShellModel, σ_uniform::Vector{Float64}; n::Int = 6)
-    if !model.processed
-        process!(model)
-    end
-    
-    K = model.S
-    Kg = assemble_geometric_stiffness(model, σ_uniform)
-    
-    idx = model.freeDOFs
-    n_free = length(idx)
-    
-    if n_free == 0
-        error("No free DOFs - cannot perform buckling analysis")
-    end
-    
-    n = min(n, n_free)
-    
-    K_ff = Matrix(K[idx, idx])
-    Kg_ff = Matrix(Kg[idx, idx])
-    
-    eigvals, mode_shapes, n_modes = _solve_buckling_eigen(K_ff, Kg_ff, n, model.nDOFs, idx)
-    
-    return BucklingResult(eigvals, mode_shapes, n_modes)
+    model.processed || process!(model)
+    return _solve_buckling_eigen(model, assemble_geometric_stiffness(model, σ_uniform), n)
 end
 
 # =============================================================================

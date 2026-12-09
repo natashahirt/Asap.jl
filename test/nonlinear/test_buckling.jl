@@ -188,25 +188,4 @@ using LinearAlgebra: norm
         # Tension only: no compressive mode, λ = Inf.
         @test (@test_logs (:warn, r"No valid buckling modes") critical_load_factor(col(1e3))) == Inf
     end
-
-    @testset "Result Summary" begin
-        # Just test that summary functions work without error
-        L = 3.0u"m"
-        section = Section(0.01u"m^2", 200e9u"Pa", 77e9u"Pa", 
-                         1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4", 7850.0u"kg/m^3")
-        
-        nodes = [
-            Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed),
-            Node([0.0u"m", 0.0u"m", L], :free)
-        ]
-        elements = [Element(nodes[1], nodes[2], section)]
-        loads = [NodeForce(nodes[2], [0.0u"N", 0.0u"N", -1e6u"N"])]
-        
-        model = Model(nodes, elements, loads)
-        result = solve_buckling!(model; n=2)
-        
-        # Should not throw
-        print_buckling_summary(result)
-        @test true
-    end
 end
