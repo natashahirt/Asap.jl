@@ -268,15 +268,18 @@ function Shell(
                              for node in interior_nodes]
         
         want_refinement = h_near !== nothing && !isempty(refine_pts)
+        far_h = h_far !== nothing ? h_far : max(Lx, Ly) / effective_n
         
         if want_refinement
             # ── Strategy A: Minimal seed + Ruppert ──
             # Build a minimal point set: boundary corners + interior nodes
             # + patch vertices.  No grid subdivision — refine! handles that.
+            # Ruppert refinement may insert Steiner points that subdivide the
+            # constrained lines; the constrained edges themselves are preserved.
             tol_dedup = 1e-6
             round_coord(x) = round(Int64, x / tol_dedup)
             
-            seed_points = copy(boundary_pts)  # indices 1:nc
+            points = copy(boundary_pts)  # indices 1:nc
             existing_keys = Set{Tuple{Int64,Int64}}(
                 (round_coord(p[1]), round_coord(p[2])) for p in boundary_pts)
             
@@ -287,34 +290,46 @@ function Shell(
                 if key ∉ existing_keys
                     if _point_in_polygon(pt, boundary_pts) ||
                        _is_on_boundary_edge(pt, boundary_pts, tol_dedup)
-                        push!(seed_points, pt)
-                        interior_node_map[idx] = length(seed_points)
+                        push!(points, pt)
+                        interior_node_map[idx] = length(points)
                         push!(existing_keys, key)
                     end
                 end
             end
-            
-            # Add patch vertices (no constrained segments — see comment below)
-            if !isempty(interior_patches)
-                _add_patch_geometry!(seed_points, interior_patches, boundary_pts)
-            end
-            
-            # Add constrained-line vertices and collect their segments. Ruppert
-            # refinement may insert Steiner points that subdivide these segments,
-            # but the constrained edges themselves are preserved by DT.
-            line_segments = isempty(interior_constrained_lines) ? Set{Tuple{Int,Int}}() :
-                _add_constrained_line_geometry!(seed_points, interior_constrained_lines, boundary_pts)
+            lines = interior_constrained_lines
+        else
+            # ── Strategy B: Dense grid mesh (no Ruppert) ──
+            # Constrained lines are cut at the mesh size, so they carry nodes along
+            # their length. Grid/edge points landing on a constrained segment
+            # interior are dropped — otherwise DT would split the constrained edge
+            # at those collinear points.
+            lines = _split_constrained_lines(interior_constrained_lines, far_h)
+            points, interior_node_map = _generate_mesh_points(
+                boundary_pts, effective_n, interior_node_pts, lines)
+        end
+        
+        # Add patch vertices as regular mesh points (no constrained segments).
+        # _apply_patches! assigns stiffened sections by centroid check, so
+        # strict edge conformity is not required.
+        if !isempty(interior_patches)
+            _add_patch_geometry!(points, interior_patches, boundary_pts)
+        end
+        
+        # Constrained-line vertices and their segments for a constrained
+        # Delaunay triangulation.
+        line_segments = isempty(lines) ? Set{Tuple{Int,Int}}() :
+            _add_constrained_line_geometry!(points, lines, boundary_pts)
 
-            seed_points, seed_remap = _drop_hole_interior(seed_points, nc, hole_loops)
-            interior_node_map = Dict(k => seed_remap[v] for (k, v) in interior_node_map if haskey(seed_remap, v))
-            line_segments = _remap_pairs(line_segments, seed_remap)
-            boundary_nodes = _boundary_curves!(seed_points, nc, hole_loops)
-            tri = isempty(line_segments) ?
-                DT.triangulate(seed_points; boundary_nodes=boundary_nodes, rng=_mesh_rng()) :
-                DT.triangulate(seed_points; boundary_nodes=boundary_nodes, segments=line_segments, rng=_mesh_rng())
-            
+        points, remap = _drop_hole_interior(points, nc, hole_loops)
+        interior_node_map = Dict(k => remap[v] for (k, v) in interior_node_map if haskey(remap, v))
+        line_segments = _remap_pairs(line_segments, remap)
+        boundary_nodes = _boundary_curves!(points, nc, hole_loops)
+        tri = isempty(line_segments) ?
+            DT.triangulate(points; boundary_nodes=boundary_nodes, rng=_mesh_rng()) :
+            DT.triangulate(points; boundary_nodes=boundary_nodes, segments=line_segments, rng=_mesh_rng())
+        
+        if want_refinement
             # Ruppert refinement: spatially-varying area constraint
-            far_h  = h_far !== nothing ? h_far : max(Lx, Ly) / max(effective_n, 1)
             A_far  = 0.433 * far_h^2
             A_near = 0.433 * h_near^2
             r_transition = r_trans !== nothing ? r_trans : 5.0 * h_near
@@ -332,120 +347,28 @@ function Shell(
                 return A > A_limit
             end
 
-            max_pts = max(5000, 20 * length(seed_points))
             DT.refine!(tri; min_angle=30.0, custom_constraint=_needs_refine,
-                       max_points=max_pts, rng=_mesh_rng())
-            
-            # Build node map from the refined triangulation
-            z_val = _level_z(corners)
-            points = DT.get_points(tri)
-            node_map = Dict{Int, Node}()
-            edge_node_indices = Set{Int}()
-            
-            tol = 1e-6
-            for (idx, pt) in enumerate(points)
-                if _is_on_boundary_edge(pt, boundary_pts, tol)
-                    push!(edge_node_indices, idx)
-                end
-            end
-            
-            for (i, corner) in enumerate(corners)
-                node_map[i] = corner
-            end
-            
-            for (input_idx, point_idx) in interior_node_map
-                node_map[point_idx] = interior_nodes[input_idx]
-            end
-            
-            for i in (nc+1):length(points)
-                haskey(node_map, i) && continue
-                pt = points[i]
-                pos = [pt[1], pt[2], z_val]  # m
-                fixity = if _on_hole_edge(pt, hole_loops, tol)
-                    :free
-                elseif i in edge_node_indices
-                    edge_support_type
-                else
-                    :free
-                end
-                node_map[i] = _create_node_with_fixity(pos, fixity, id)
-            end
-            
-            shells = _create_shells_from_tri(tri, node_map, section, id)
-            
-            if !isempty(interior_patches)
-                _apply_patches!(shells, interior_patches)
-            end
-            
-            return shells
+                       max_points=max(5000, 20 * length(points)), rng=_mesh_rng())
         end
         
-        # ── Strategy B: Dense grid mesh (no Ruppert) ──
-        # Constrained lines are cut at the mesh size, so they carry nodes along
-        # their length. Grid/edge points landing on a constrained segment
-        # interior are dropped — otherwise DT would split the constrained edge at
-        # those collinear points.
-        lines_b = _split_constrained_lines(interior_constrained_lines,
-                                           h_far !== nothing ? h_far : max(Lx, Ly) / effective_n)
-        all_points, interior_node_map = _generate_mesh_points(
-            boundary_pts, effective_n, interior_node_pts, lines_b)
-        
-        # Add patch vertices as regular mesh points (no constrained segments).
-        # _apply_patches! assigns stiffened sections by centroid check, so
-        # strict edge conformity is not required.
-        if !isempty(interior_patches)
-            _add_patch_geometry!(all_points, interior_patches, boundary_pts)
-        end
-        
-        # Add constrained-line vertices and collect their segments for a
-        # constrained Delaunay triangulation. With no interior collinear points
-        # (dropped above), each consecutive-vertex pair survives as a mesh edge.
-        line_segments = isempty(lines_b) ? Set{Tuple{Int,Int}}() :
-            _add_constrained_line_geometry!(all_points, lines_b, boundary_pts)
-
-        all_points, grid_remap = _drop_hole_interior(all_points, nc, hole_loops)
-        interior_node_map = Dict(k => grid_remap[v] for (k, v) in interior_node_map if haskey(grid_remap, v))
-        line_segments = _remap_pairs(line_segments, grid_remap)
-        boundary_nodes = _boundary_curves!(all_points, nc, hole_loops)
-        tri = isempty(line_segments) ?
-            DT.triangulate(all_points; boundary_nodes=boundary_nodes, rng=_mesh_rng()) :
-            DT.triangulate(all_points; boundary_nodes=boundary_nodes, segments=line_segments, rng=_mesh_rng())
-        
+        # Nodes: the corners and interior Nodes themselves; generated points at
+        # the corners' z, with the edge fixity on the outer boundary.
         z_val = _level_z(corners)
-        
-        points = DT.get_points(tri)
+        tri_points = DT.get_points(tri)
         node_map = Dict{Int, Node}()
-        edge_node_indices = Set{Int}()
-        
-        tol = 1e-6
-        for (idx, pt) in enumerate(points)
-            if _is_on_boundary_edge(pt, boundary_pts, tol)
-                push!(edge_node_indices, idx)
-            end
-        end
-        
         for (i, corner) in enumerate(corners)
             node_map[i] = corner
         end
-        
         for (input_idx, point_idx) in interior_node_map
             node_map[point_idx] = interior_nodes[input_idx]
         end
-        
-        for i in (nc+1):length(points)
+        tol = 1e-6
+        for i in (nc+1):length(tri_points)
             haskey(node_map, i) && continue
-            pt = points[i]
-            pos = [pt[1], pt[2], z_val]  # m
-            
-            if _on_hole_edge(pt, hole_loops, tol)
-                fixity = :free
-            elseif i in edge_node_indices
-                fixity = edge_support_type
-            else
-                fixity = :free
-            end
-            
-            node_map[i] = _create_node_with_fixity(pos, fixity, id)
+            pt = tri_points[i]
+            fixity = !_on_hole_edge(pt, hole_loops, tol) && _is_on_boundary_edge(pt, boundary_pts, tol) ?
+                edge_support_type : :free
+            node_map[i] = _create_node_with_fixity([pt[1], pt[2], z_val], fixity, id)
         end
         
         shells = _create_shells_from_tri(tri, node_map, section, id)
