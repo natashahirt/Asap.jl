@@ -45,8 +45,8 @@ function floor_mesh(n)
     shells = ShellTri3[]
     for i in 1:n, j in 1:n
         a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
-        push!(shells, ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2; membrane_only = true))
-        push!(shells, ShellTri3((a, c, d), 0.2u"m", 30e9u"Pa", 0.2; membrane_only = true))
+        push!(shells, ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2; membrane_only = true, ρ = 0.0))
+        push!(shells, ShellTri3((a, c, d), 0.2u"m", 30e9u"Pa", 0.2; membrane_only = true, ρ = 0.0))
     end
     step = n ÷ 4
     retained = [grid[i, j] for i in 1:step:(n + 1), j in 1:step:(n + 1)]
@@ -61,8 +61,8 @@ function shell_plate(n)
     shells = ShellTri3[]
     for i in 1:n, j in 1:n
         a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
-        push!(shells, ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2))
-        push!(shells, ShellTri3((a, c, d), 0.2u"m", 30e9u"Pa", 0.2))
+        push!(shells, ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0))
+        push!(shells, ShellTri3((a, c, d), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0))
     end
     loads = Asap.AbstractLoad[NodeForce(grid[n ÷ 2, j], [0.0u"N", 0.0u"N", -1e3u"N"]) for j in 1:(n + 1)]
     return ShellModel(vec(grid), shells, loads)

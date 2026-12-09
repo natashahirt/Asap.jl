@@ -6,7 +6,7 @@ using Test
 using Asap
 using Unitful
 
-_flat_tri(nodes) = Asap.ShellTri3(nodes, 0.2u"m", 30e9u"Pa", 0.2)
+_flat_tri(nodes) = Asap.ShellTri3(nodes, 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0)
 
 @testset "Degenerate shell triangles" begin
 
@@ -49,7 +49,7 @@ _flat_tri(nodes) = Asap.ShellTri3(nodes, 0.2u"m", 30e9u"Pa", 0.2)
     end
 
     @testset "A collinear boundary point is not a shell" begin
-        section = Asap.ShellSection(0.2u"m", 30e9u"Pa", 0.2)
+        section = Asap.ShellSection(0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0u"kg/m^3")
         pts = [(0.0, 0.0), (4.0, 0.0), (8.0, 0.0), (8.0, 4.0), (0.0, 4.0)]
         corners = Tuple(Asap.Node([pt[1] * u"m", pt[2] * u"m", 0.0u"m"], :free) for pt in pts)
         shells = Asap.Shell(corners, section; target_edge_length = 1.0,

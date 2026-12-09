@@ -60,12 +60,12 @@ end
 # ============================================================================
 
 """
-    ShellSection(thickness, E, ν; ρ=0.0, name=:section)
+    ShellSection(thickness, E, ν; ρ, name=:section)
     ShellSection(thickness, material::ShellMaterial)
 
 A shell section combining thickness with material properties. Every value is a
 plain number in SI units (m, Pa, kg/m³); the `Unitful` methods (`AsapUnitfulExt`)
-convert quantities to these once.
+convert quantities to these once. The density `ρ` is required (no default).
 
 # Examples
 ```julia
@@ -81,7 +81,7 @@ struct ShellSection
     ρ::Float64          # kg/m³
     name::Symbol
 
-    function ShellSection(thickness::Real, E::Real, ν::Real; ρ::Real = 0.0, name::Symbol = :section)
+    function ShellSection(thickness::Real, E::Real, ν::Real; ρ::Real, name::Symbol = :section)
         @assert 0.0 < ν < 0.5 "Poisson's ratio must be in (0, 0.5)"
         return new(thickness, E, ν, ρ, name)
     end

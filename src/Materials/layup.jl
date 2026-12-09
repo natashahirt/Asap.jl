@@ -22,7 +22,7 @@ using LinearAlgebra: I
 # =============================================================================
 
 """
-    Ply(name, E1, E2, G12, ν12, thickness, angle; G13=G12, G23=G12, ρ=0.0)
+    Ply(name, E1, E2, G12, ν12, thickness, angle; ρ, G13=G12, G23=G12)
 
 Define a single ply (lamina) with orthotropic material properties.
 
@@ -35,10 +35,11 @@ Define a single ply (lamina) with orthotropic material properties.
 - `thickness`: Ply thickness [m]
 - `angle`: Fiber orientation angle from laminate x-axis [degrees]
 
-# Optional
+# Keywords
+- `ρ`: Mass density [kg/m³], required (no default: a missing density would make the
+  ply's mass and self-weight silently zero)
 - `G13`: Transverse shear modulus in 1-3 plane (default: G12) [Pa]
 - `G23`: Transverse shear modulus in 2-3 plane (default: G12) [Pa]
-- `ρ`: Mass density [kg/m³]
 
 # Example
 ```julia
@@ -64,7 +65,7 @@ struct Ply
     
     function Ply(name::String, E1::Real, E2::Real, G12::Real, ν12::Real,
                  thickness::Real, angle::Real;
-                 G13::Real=G12, G23::Real=G12, ρ::Real=0.0)
+                 ρ::Real, G13::Real=G12, G23::Real=G12)
         
         @assert 0.0 < ν12 < 1.0 "Poisson's ratio must be in (0, 1)"
         @assert thickness > 0 "Thickness must be positive"
@@ -92,11 +93,11 @@ struct Ply
 end
 
 """
-    isotropic_ply(name, E, ν, thickness; ρ=0.0)
+    isotropic_ply(name, E, ν, thickness; ρ)
 
-Create an isotropic ply (E1 = E2, standard shear modulus).
+Create an isotropic ply (E1 = E2, standard shear modulus). `ρ` (kg/m³) is required.
 """
-function isotropic_ply(name::String, E::Real, ν::Real, thickness::Real; ρ::Real=0.0)
+function isotropic_ply(name::String, E::Real, ν::Real, thickness::Real; ρ::Real)
     G = E / (2 * (1 + ν))
     return Ply(name, E, E, G, ν, thickness, 0.0; G13=G, G23=G, ρ=ρ)
 end
@@ -150,8 +151,8 @@ Plies are stacked from bottom (z = -t/2) to top (z = +t/2).
 
 # Example
 ```julia
-ply_0 = Ply("Mat", 100e9, 10e9, 5e9, 0.3, 0.001, 0.0)
-ply_90 = Ply("Mat", 100e9, 10e9, 5e9, 0.3, 0.001, 90.0)
+ply_0 = Ply("Mat", 100e9, 10e9, 5e9, 0.3, 0.001, 0.0; ρ=1600.0)
+ply_90 = Ply("Mat", 100e9, 10e9, 5e9, 0.3, 0.001, 90.0; ρ=1600.0)
 laminate = Laminate("MyLaminate", [ply_0, ply_90, ply_90, ply_0])
 ```
 """

@@ -57,7 +57,7 @@ end
 
 @testset "Constrained Delaunay interior lines" begin
 
-    sec = ShellSection(0.15u"m", 30u"GPa", 0.2)
+    sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
 
     @testset "Rectangular slab — one interior support line" begin
         # 6m x 4m slab. A bent (non-axis-aligned) polyline so we exercise two
@@ -127,7 +127,7 @@ end
         n3 = Node([6.0u"m", 4.0u"m", 0.0u"m"], :pinned)
         n4 = Node([0.0u"m", 4.0u"m", 0.0u"m"], :pinned)
 
-        stiff = ShellSection(0.5u"m", 200e9u"Pa", 0.3; name = :column)
+        stiff = ShellSection(0.5u"m", 200e9u"Pa", 0.3; name = :column, ρ = 0.0u"kg/m^3")
         patch = ShellPatch(3.0, 2.0, 0.6, 0.6, stiff; id = :col_patch)
 
         line = [(1.0, 2.0), (5.0, 2.0)]

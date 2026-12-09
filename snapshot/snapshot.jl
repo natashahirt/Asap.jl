@@ -399,8 +399,8 @@ function membrane_model()
     shells = ShellTri3[]
     for i in 1:nx, j in 1:ny
         a, b, c, d = g[i, j], g[i + 1, j], g[i + 1, j + 1], g[i, j + 1]
-        push!(shells, ShellTri3((a, b, c), 0.25u"m", 30e9u"Pa", 0.2; membrane_only = true))
-        push!(shells, ShellTri3((a, c, d), 0.25u"m", 30e9u"Pa", 0.2; membrane_only = true))
+        push!(shells, ShellTri3((a, b, c), 0.25u"m", 30e9u"Pa", 0.2; membrane_only = true, ρ = 0.0))
+        push!(shells, ShellTri3((a, c, d), 0.25u"m", 30e9u"Pa", 0.2; membrane_only = true, ρ = 0.0))
     end
     loads = Asap.AbstractLoad[NodeForce(g[nx + 1, j], [50.0, -20.0 * j, 0.0]u"kN") for j in 1:(ny + 1)]
     return ShellModel(vec(g), shells, loads)
@@ -672,8 +672,8 @@ function plate_buckling_model()
     shells = ShellTri3[]
     for i in 1:n, j in 1:n
         p, q, r, s = g[i, j], g[i + 1, j], g[i + 1, j + 1], g[i, j + 1]
-        push!(shells, ShellTri3((p, q, r), 0.01u"m", 70e9u"Pa", 0.3))
-        push!(shells, ShellTri3((p, r, s), 0.01u"m", 70e9u"Pa", 0.3))
+        push!(shells, ShellTri3((p, q, r), 0.01u"m", 70e9u"Pa", 0.3; ρ = 0.0))
+        push!(shells, ShellTri3((p, r, s), 0.01u"m", 70e9u"Pa", 0.3; ρ = 0.0))
     end
     P = 1.0e4
     loads = Asap.AbstractLoad[NodeForce(g[n + 1, j], [-(j == 1 || j == n + 1 ? P / 2 : P), 0.0, 0.0]u"N") for j in 1:(n + 1)]
@@ -848,8 +848,8 @@ function snap_floor!(R)
     els = ShellTri3[]
     for i in 1:4, j in 1:3
         a, b, c, e = g[i, j], g[i + 1, j], g[i + 1, j + 1], g[i, j + 1]
-        push!(els, ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2))
-        push!(els, ShellTri3((a, c, e), 0.15u"m", 25e9u"Pa", 0.25))
+        push!(els, ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0))
+        push!(els, ShellTri3((a, c, e), 0.15u"m", 25e9u"Pa", 0.25; ρ = 0.0))
     end
     retained = [g[1, 1], g[5, 1], g[5, 4], g[1, 4], g[3, 2]]
     fc = condense_floor(els, retained)
@@ -876,7 +876,7 @@ function snap_floor!(R)
     d["recovered"] = _f(recover_floor_displacements(fc, ub; loads = f))
     d["recovered_nof"] = _f(recover_floor_displacements(fc, ub))
     # membrane-only floor (coupled vs decoupled path)
-    ms = ShellTri3[ShellTri3(e.nodes, e.thickness * u"m", e.E * u"Pa", e.ν; membrane_only = true) for e in els]
+    ms = ShellTri3[ShellTri3(e.nodes, e.thickness * u"m", e.E * u"Pa", e.ν; membrane_only = true, ρ = 0.0) for e in els]
     d["membrane_only_S"] = _f(condense_floor(ms, retained; factor = 0.8).S)
     # tangent: thickness, E, in-plane node moves, factor
     # Seeds are plain SI numbers (m, m², m⁴, Pa, N, N·m, N/m, m/s²); US values name their unit.
@@ -1082,7 +1082,7 @@ function snap_step4!(R)
     # --- collapse_degenerate_shells!
     p = N(0.0, 0.0, 0.0); q = N(1e-5, 0.0, 0.0); r = N(8.0, 0.0, 0.0); s_ = N(0.0, 2.0, 0.0); t = N(2.0, 2.0, 0.0)
     far3 = N(24.0, 0.0, 0.0); up = N(0.0, 1.0, 0.0); over = N(1.0, 1.0, 0.0)
-    tri3(ns) = ShellTri3(ns, 0.2u"m", 30e9u"Pa", 0.2)
+    tri3(ns) = ShellTri3(ns, 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0)
     shs = ShellTri3[tri3((p, q, r)), tri3((q, s_, t)), tri3((p, r, far3)), tri3((p, up, over)), tri3((r, t, s_))]
     along = collect(1:length(shs))
     collapse_degenerate_shells!(shs; alongside = along)
@@ -1097,10 +1097,10 @@ function snap_step4!(R)
         edges = [Element(c[i], c[mod1(i + 1, 6)], SEC) for i in 1:6]
         mid = Element(c[2], c[5], SEC)
         mids = [N(1.5, 2.0, 3.0), N(4.5, 2.0, 3.0)]
-        shells = ShellTri3[ShellTri3((c[1], c[2], mids[1]), 0.2u"m", 30e9u"Pa", 0.2), ShellTri3((c[2], c[5], mids[1]), 0.2u"m", 30e9u"Pa", 0.2),
-                           ShellTri3((c[5], c[6], mids[1]), 0.2u"m", 30e9u"Pa", 0.2), ShellTri3((c[6], c[1], mids[1]), 0.2u"m", 30e9u"Pa", 0.2),
-                           ShellTri3((c[2], c[3], mids[2]), 0.2u"m", 30e9u"Pa", 0.2), ShellTri3((c[3], c[4], mids[2]), 0.2u"m", 30e9u"Pa", 0.2),
-                           ShellTri3((c[4], c[5], mids[2]), 0.2u"m", 30e9u"Pa", 0.2), ShellTri3((c[5], c[2], mids[2]), 0.2u"m", 30e9u"Pa", 0.2)]
+        shells = ShellTri3[ShellTri3((c[1], c[2], mids[1]), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0), ShellTri3((c[2], c[5], mids[1]), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0),
+                           ShellTri3((c[5], c[6], mids[1]), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0), ShellTri3((c[6], c[1], mids[1]), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0),
+                           ShellTri3((c[2], c[3], mids[2]), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0), ShellTri3((c[3], c[4], mids[2]), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0),
+                           ShellTri3((c[4], c[5], mids[2]), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0), ShellTri3((c[5], c[2], mids[2]), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0)]
         al = if kw === :interior
             AreaLoad(shells, 4e3u"Pa"; distribute_to = [edges; mid], interior_beams = [mid])
         elseif kw === :axis

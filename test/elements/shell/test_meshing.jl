@@ -60,7 +60,7 @@ using LinearAlgebra
             n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :fixed)
             n3 = Node([1.0u"m", 2.0u"m", 0.0u"m"], :fixed)
             
-            sec = ShellSection(0.15u"m", 30u"GPa", 0.2)
+            sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
             shells = Shell((n1, n2, n3), sec)  # Default n=4
             
             @test length(shells) >= 1
@@ -86,7 +86,7 @@ using LinearAlgebra
             n3 = Node([1.0u"m", 1.0u"m", 0.0u"m"], :fixed)
             n4 = Node([0.0u"m", 1.0u"m", 0.0u"m"], :fixed)
             
-            sec = ShellSection(0.15u"m", 30u"GPa", 0.2)
+            sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
             
             shells_coarse = Shell((n1, n2, n3, n4), 2, sec)
             
@@ -105,7 +105,7 @@ using LinearAlgebra
             n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)
             n3 = Node([1.0u"m", 1.0u"m", 0.0u"m"], :fixed)
             
-            sec = ShellSection(0.1u"m", 30u"GPa", 0.2)
+            sec = ShellSection(0.1u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
             shells = Shell((n1, n2, n3), sec; id=:floor_slab)
             
             @test all(s.id == :floor_slab for s in shells)
@@ -116,7 +116,7 @@ using LinearAlgebra
         points = [(0.0, 0.0), (1.0, 0.0), (0.5, 1.0)]
         tri = DT.triangulate(points)
         
-        sec = ShellSection(0.15u"m", 30u"GPa", 0.2)
+        sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
         shells = Shell(tri, sec; z=3.0)
         
         @test length(shells) >= 1
@@ -134,7 +134,7 @@ using LinearAlgebra
         n3 = Node([2.0u"m", 2.0u"m", 0.0u"m"], :fixed)
         n4 = Node([0.0u"m", 2.0u"m", 0.0u"m"], :fixed)
         
-        sec = ShellSection(0.15u"m", 30u"GPa", 0.2)
+        sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
         shells = Shell((n1, n2, n3, n4), 3, sec)
         
         nodes = get_nodes(shells)
@@ -182,7 +182,7 @@ using LinearAlgebra
         tri = mesh((n1, n2, n3, n4), 3)
         
         # Step 2: Create shells from triangulation
-        sec = ShellSection(0.15u"m", 30u"GPa", 0.2)
+        sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
         shells = Shell(tri, sec; z=0.0)
         
         @test length(shells) >= 2
@@ -193,7 +193,7 @@ using LinearAlgebra
         n2 = Node([10.0u"m", 0.0u"m", 0.0u"m"], :free)
         n3 = Node([10.0u"m", 6.0u"m", 0.0u"m"], :free)
         n4 = Node([0.0u"m", 6.0u"m", 0.0u"m"], :free)
-        sec = ShellSection(0.2u"m", 30u"GPa", 0.2)
+        sec = ShellSection(0.2u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
         hole = [(4.0, 2.0), (6.0, 2.0), (6.0, 4.0), (4.0, 4.0)]
         shells = Shell((n1, n2, n3, n4), sec; target_edge_length = 1.0,
                        holes = [hole], edge_support_type = :free)

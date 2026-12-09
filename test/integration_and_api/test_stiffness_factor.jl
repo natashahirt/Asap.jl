@@ -55,8 +55,8 @@ function _sf_plate()
     sh = ShellTri3[]
     for i in 1:2, j in 1:2
         a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
-        push!(sh, ShellTri3((a, b, c), 0.2, 30e9, 0.2))
-        push!(sh, ShellTri3((a, c, d), 0.2, 30e9, 0.2))
+        push!(sh, ShellTri3((a, b, c), 0.2, 30e9, 0.2; ρ = 0.0))
+        push!(sh, ShellTri3((a, c, d), 0.2, 30e9, 0.2; ρ = 0.0))
     end
     m = ShellModel(vec(grid), sh, AbstractLoad[NodeForce(grid[3, 3], [0.0, 0.0, -1000.0])])
     process!(m)

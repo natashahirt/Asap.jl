@@ -23,7 +23,7 @@ function _a31_panel(P; pressure = 5000.0, direction = (0.0, 0.0, -1.0), axis = n
     c = [_a31_node(p) for p in P]
     ctr = _a31_node(ntuple(k -> sum(p[k] for p in P) / 4, 3))
     beams = [Element(c[i], c[mod1(i + 1, 4)], _A31_SEC; release = :freefree) for i in 1:4]
-    shells = [ShellTri3((c[i], c[mod1(i + 1, 4)], ctr), 0.2u"m", 30e9u"Pa", 0.2) for i in 1:4]
+    shells = [ShellTri3((c[i], c[mod1(i + 1, 4)], ctr), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0) for i in 1:4]
     al = AreaLoad(shells, pressure * u"Pa"; distribute_to = beams, direction = direction, axis = axis)
     model = FrameModel(c, beams, Asap.AbstractLoad[al])
     return model, al, beams, shells
@@ -115,7 +115,7 @@ const _A31_ROOF = [(0.0, 0.0, 0.0), (8.0, 0.0, 4.0), (8.0, 6.0, 4.0), (0.0, 6.0,
         beams = [Element(c[1], m1, _A31_SEC), Element(m1, c[2], _A31_SEC), Element(c[2], c[3], _A31_SEC),
                  Element(c[3], m2, _A31_SEC), Element(m2, c[4], _A31_SEC), Element(c[4], c[1], _A31_SEC)]
         joist = Element(m1, m2, _A31_SEC)
-        tri(a, b, d) = ShellTri3((a, b, d), 0.2u"m", 30e9u"Pa", 0.2)
+        tri(a, b, d) = ShellTri3((a, b, d), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0)
         shells = [tri(c[1], m1, cs), tri(m1, m2, cs), tri(m2, c[4], cs), tri(c[4], c[1], cs),
                   tri(m1, c[2], cn), tri(c[2], c[3], cn), tri(c[3], m2, cn), tri(m2, m1, cn)]
         al = AreaLoad(shells, p * u"Pa"; distribute_to = [beams; joist], interior_beams = [joist])
@@ -166,7 +166,7 @@ const _A31_ROOF = [(0.0, 0.0, 0.0), (8.0, 0.0, 4.0), (8.0, 6.0, 4.0), (0.0, 6.0,
         a, b = _a31_node((0.0, 0.0, 0.0)), _a31_node((4.0, 0.0, 2.0))
         cc, dd = _a31_node((8.0, 0.0, 0.0)), _a31_node((4.0, 6.0, 2.0))
         e, f = _a31_node((0.0, 6.0, 0.0)), _a31_node((8.0, 6.0, 0.0))
-        tri(x, y, z) = ShellTri3((x, y, z), 0.2u"m", 30e9u"Pa", 0.2)
+        tri(x, y, z) = ShellTri3((x, y, z), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0)
         gable = [tri(a, b, dd), tri(a, dd, e), tri(b, cc, f), tri(b, f, dd)]
         edge = [Element(a, cc, _A31_SEC), Element(cc, f, _A31_SEC), Element(f, e, _A31_SEC), Element(e, a, _A31_SEC)]
         @test_throws ArgumentError Asap._shell_to_tributary_loads(gable, edge, p)

@@ -7,7 +7,7 @@ using Unitful
 
     @testset "Ply Definition" begin
         # Test orthotropic ply
-        ply = Asap.Ply("T300/5208", 181e9, 10.3e9, 7.17e9, 0.28, 0.125e-3, 0.0)
+        ply = Asap.Ply("T300/5208", 181e9, 10.3e9, 7.17e9, 0.28, 0.125e-3, 0.0; ρ = 0.0)
         
         @test ply.E1 == 181e9
         @test ply.E2 == 10.3e9
@@ -20,7 +20,7 @@ using Unitful
         @test all(eigvals_Q .> 0)
         
         # Test isotropic ply
-        steel_ply = Asap.isotropic_ply("Steel", 200e9, 0.3, 0.01)
+        steel_ply = Asap.isotropic_ply("Steel", 200e9, 0.3, 0.01; ρ = 0.0)
         @test steel_ply.E1 == steel_ply.E2
         @test steel_ply.Qbar[1,1] ≈ steel_ply.Qbar[2,2]
         
@@ -29,8 +29,8 @@ using Unitful
     
     @testset "Laminate ABD Matrices" begin
         # Symmetric [0/90]s laminate - should have B ≈ 0
-        ply_0 = Asap.Ply("CF", 181e9, 10.3e9, 7.17e9, 0.28, 0.125e-3, 0.0)
-        ply_90 = Asap.Ply("CF", 181e9, 10.3e9, 7.17e9, 0.28, 0.125e-3, 90.0)
+        ply_0 = Asap.Ply("CF", 181e9, 10.3e9, 7.17e9, 0.28, 0.125e-3, 0.0; ρ = 0.0)
+        ply_90 = Asap.Ply("CF", 181e9, 10.3e9, 7.17e9, 0.28, 0.125e-3, 90.0; ρ = 0.0)
         
         # Symmetric layup: [0/90/90/0]
         sym_lam = Asap.Laminate("Symmetric", [ply_0, ply_90, ply_90, ply_0])
@@ -56,8 +56,8 @@ using Unitful
     end
     
     @testset "Laminate Thickness" begin
-        ply_1 = Asap.Ply("Ply1", 100e9, 10e9, 5e9, 0.3, 0.001, 0.0)
-        ply_2 = Asap.Ply("Ply2", 100e9, 10e9, 5e9, 0.3, 0.002, 45.0)
+        ply_1 = Asap.Ply("Ply1", 100e9, 10e9, 5e9, 0.3, 0.001, 0.0; ρ = 0.0)
+        ply_2 = Asap.Ply("Ply2", 100e9, 10e9, 5e9, 0.3, 0.002, 45.0; ρ = 0.0)
         
         lam = Asap.Laminate("Test", [ply_1, ply_2, ply_1])
         
@@ -66,7 +66,7 @@ using Unitful
     end
     
     @testset "Transverse Shear Stiffness" begin
-        ply = Asap.Ply("Test", 100e9, 10e9, 5e9, 0.3, 0.001, 0.0; G13=5e9, G23=3e9)
+        ply = Asap.Ply("Test", 100e9, 10e9, 5e9, 0.3, 0.001, 0.0; G13=5e9, G23=3e9, ρ = 0.0)
         lam = Asap.Laminate("Single", [ply])
         
         H = Asap.laminate_transverse_shear_stiffness(lam)
@@ -135,11 +135,11 @@ using Unitful
         end
         
         # Isotropic shell
-        shell_iso = Asap.ShellTri3((n1, n2, n3), t*u"m", E*u"Pa", ν)
+        shell_iso = Asap.ShellTri3((n1, n2, n3), t*u"m", E*u"Pa", ν; ρ = 0.0)
         Asap.process!(shell_iso)
         
         # Composite shell with single isotropic ply
-        ply_iso = Asap.isotropic_ply("Steel", E, ν, t)
+        ply_iso = Asap.isotropic_ply("Steel", E, ν, t; ρ = 0.0)
         lam_iso = Asap.Laminate("Isotropic", [ply_iso])
         shell_comp = Asap.CompositeShellTri3((n1, n2, n3), lam_iso)
         Asap.process!(shell_comp)
@@ -186,8 +186,8 @@ using Unitful
         end
         
         # Simple laminate
-        ply_0 = Asap.Ply("CF", 140e9, 10e9, 5e9, 0.3, 0.5e-3, 0.0)
-        ply_90 = Asap.Ply("CF", 140e9, 10e9, 5e9, 0.3, 0.5e-3, 90.0)
+        ply_0 = Asap.Ply("CF", 140e9, 10e9, 5e9, 0.3, 0.5e-3, 0.0; ρ = 0.0)
+        ply_90 = Asap.Ply("CF", 140e9, 10e9, 5e9, 0.3, 0.5e-3, 90.0; ρ = 0.0)
         lam = Asap.Laminate("Test", [ply_0, ply_90])
         
         elem = Asap.CompositeShellTri3((n1, n2, n3), lam)

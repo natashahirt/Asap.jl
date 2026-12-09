@@ -146,7 +146,7 @@ function _ls_trib(pr)
     cols = [Element(b[i], c[i], sec) for i in 1:4]
     beams = [Element(c[i], c[mod1(i + 1, 4)], sec) for i in 1:4]
     mid = N(2.0, 1.5, 3.0)
-    shells = [ShellTri3((c[i], c[mod1(i + 1, 4)], mid), 0.2u"m", 30e9u"Pa", 0.2) for i in 1:4]
+    shells = [ShellTri3((c[i], c[mod1(i + 1, 4)], mid), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0) for i in 1:4]
     area = AreaLoad(shells, pr * u"Pa"; distribute_to = beams)
     model = Model([c; b; mid], [cols; beams], shells, Asap.AbstractLoad[area])
     solve!(model)

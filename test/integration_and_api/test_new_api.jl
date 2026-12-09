@@ -22,8 +22,8 @@ using LinearAlgebra
             @test concrete.ρ ≈ 2400.0
             @test concrete.name == :concrete
             
-            # Default density
-            mat = ShellMaterial(200u"GPa", 0.3)
+            # An explicit zero density (ρ is required, A-51(b))
+            mat = ShellMaterial(200u"GPa", 0.3; ρ = 0.0u"kg/m^3")
             @test mat.ρ ≈ 0.0
             @test mat.name == :material
             
@@ -48,9 +48,9 @@ using LinearAlgebra
         end
         
         @testset "Invalid Poisson Ratio" begin
-            @test_throws AssertionError ShellMaterial(30u"GPa", 0.5)
-            @test_throws AssertionError ShellMaterial(30u"GPa", 0.0)
-            @test_throws AssertionError ShellMaterial(30u"GPa", -0.1)
+            @test_throws AssertionError ShellMaterial(30u"GPa", 0.5; ρ = 0.0u"kg/m^3")
+            @test_throws AssertionError ShellMaterial(30u"GPa", 0.0; ρ = 0.0u"kg/m^3")
+            @test_throws AssertionError ShellMaterial(30u"GPa", -0.1; ρ = 0.0u"kg/m^3")
         end
     end
     
@@ -108,8 +108,8 @@ using LinearAlgebra
         @testset "Iteration with ShellMaterial" begin
             # This tests the main use case: iterating over materials
             materials = [
-                ShellMaterial(30u"GPa", 0.2; name=:concrete),
-                ShellMaterial(200u"GPa", 0.3; name=:steel),
+                ShellMaterial(30u"GPa", 0.2; name=:concrete, ρ = 0.0u"kg/m^3"),
+                ShellMaterial(200u"GPa", 0.3; name=:steel, ρ = 0.0u"kg/m^3"),
             ]
             
             results = Dict{Symbol, Float64}()

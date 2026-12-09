@@ -25,7 +25,7 @@ function _ss_shells(ns)
     xy = [(n.position[1], n.position[2]) for n in ns]
     loop = Asap._polygon_area(xy) > 0 ? [collect(1:m); 1] : [collect(m:-1:1); m]
     tri = Asap.DT.triangulate(xy; boundary_nodes = loop, rng = Asap._mesh_rng())
-    return [ShellTri3((ns[a], ns[b], ns[c]), 0.2u"m", 30e9u"Pa", 0.2)
+    return [ShellTri3((ns[a], ns[b], ns[c]), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0)
             for (a, b, c) in Asap.DT.each_solid_triangle(tri)]
 end
 

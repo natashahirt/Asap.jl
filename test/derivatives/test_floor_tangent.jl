@@ -41,8 +41,8 @@ function _ft_floor(; Lx = 3.0, t = 0.2, α = 1.0, y22 = 1.0, z = 0.0, scaled = f
     shells = ShellTri3[]
     for i in 1:nx, j in 1:ny
         a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
-        push!(shells, ShellTri3((a, b, c), t * u"m", 30e9u"Pa", 0.2; membrane_only = true))
-        push!(shells, ShellTri3((a, c, d), t * u"m", 30e9u"Pa", 0.2; membrane_only = true))
+        push!(shells, ShellTri3((a, b, c), t * u"m", 30e9u"Pa", 0.2; membrane_only = true, ρ = 0.0))
+        push!(shells, ShellTri3((a, c, d), t * u"m", 30e9u"Pa", 0.2; membrane_only = true, ρ = 0.0))
     end
     retained = [grid[1, 1], grid[nx + 1, 1], grid[nx + 1, ny + 1], grid[1, ny + 1]]
     fc = scaled ? scaled_floor_stiffness(shells, retained, α) : condense_floor(shells, retained; factor = α)

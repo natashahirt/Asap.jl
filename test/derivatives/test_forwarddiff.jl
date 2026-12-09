@@ -53,8 +53,8 @@ function _shell_tip_w(t; E = 30e9)
     shells = Asap.ShellTri3[]
     for i in 1:3
         a, b, c, d = grid[i, 1], grid[i + 1, 1], grid[i + 1, 2], grid[i, 2]
-        push!(shells, Asap.ShellTri3((a, b, c), t * u"m", E * u"Pa", 0.2))
-        push!(shells, Asap.ShellTri3((a, c, d), t * u"m", E * u"Pa", 0.2))
+        push!(shells, Asap.ShellTri3((a, b, c), t * u"m", E * u"Pa", 0.2; ρ = 0.0))
+        push!(shells, Asap.ShellTri3((a, c, d), t * u"m", E * u"Pa", 0.2; ρ = 0.0))
     end
     loads = Asap.AbstractLoad[NodeForce(grid[4, j], [0.0u"N", 0.0u"N", -500.0u"N"]) for j in 1:2]
     model = Asap.ShellModel(vec(grid), shells, loads)
@@ -70,8 +70,8 @@ function _floor_S33(; Lx = 3.0, t = 0.2, α = 1.0)
     shells = Asap.ShellTri3[]
     for i in 1:nx, j in 1:ny
         a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
-        push!(shells, Asap.ShellTri3((a, b, c), t * u"m", 30e9u"Pa", 0.2; membrane_only = true))
-        push!(shells, Asap.ShellTri3((a, c, d), t * u"m", 30e9u"Pa", 0.2; membrane_only = true))
+        push!(shells, Asap.ShellTri3((a, b, c), t * u"m", 30e9u"Pa", 0.2; membrane_only = true, ρ = 0.0))
+        push!(shells, Asap.ShellTri3((a, c, d), t * u"m", 30e9u"Pa", 0.2; membrane_only = true, ρ = 0.0))
     end
     retained = [grid[1, 1], grid[nx + 1, 1], grid[nx + 1, ny + 1], grid[1, ny + 1]]
     return condense_floor(shells, retained; factor = α).S[3, 3]

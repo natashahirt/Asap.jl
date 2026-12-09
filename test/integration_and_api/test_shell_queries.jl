@@ -48,7 +48,7 @@ using LinearAlgebra
         n2 = Asap.Node([3.0u"m", 0.0u"m", 0.0u"m"], :free)
         n3 = Asap.Node([1.5u"m", 3.0u"m", 0.0u"m"], :free)
         
-        shell = Asap.ShellTri3((n1, n2, n3), t*u"m", E*u"Pa", ν)
+        shell = Asap.ShellTri3((n1, n2, n3), t*u"m", E*u"Pa", ν; ρ = 0.0)
         
         cx, cy = Asap.shell_centroid(shell)
         
@@ -64,7 +64,7 @@ using LinearAlgebra
         n2 = Asap.Node([3.0u"m", 0.0u"m", 5.0u"m"], :free)
         n3 = Asap.Node([1.5u"m", 3.0u"m", 5.0u"m"], :free)
         
-        shell = Asap.ShellTri3((n1, n2, n3), t*u"m", E*u"Pa", ν)
+        shell = Asap.ShellTri3((n1, n2, n3), t*u"m", E*u"Pa", ν; ρ = 0.0)
         
         cx, cy, cz = Asap.shell_centroid_3d(shell)
         

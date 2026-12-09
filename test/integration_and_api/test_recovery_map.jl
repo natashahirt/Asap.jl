@@ -414,7 +414,7 @@ end
         n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([2.0, 0.0, 0.0], :fixed)
         n3 = Node([0.0, 2.0, 0.0], :fixed); top = Node([0.0, 0.0, 3.0], :free)
         n4 = Node([2.0, 0.0, 3.0], :fixed); n5 = Node([0.0, 2.0, 3.0], :fixed)
-        sh = ShellTri3((top, n4, n5), 0.2, 30e9, 0.2)
+        sh = ShellTri3((top, n4, n5), 0.2, 30e9, 0.2; ρ = 0.0)
         frames = Asap.FrameElement[Element(n1, top, _RM_SEC), Element(n2, top, _RM_SEC),
                                    Element(n3, top, _RM_SEC)]
         m = Model([n1, n2, n3, top, n4, n5], frames, [sh],

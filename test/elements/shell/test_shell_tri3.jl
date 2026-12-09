@@ -13,7 +13,7 @@ using Random
         n2 = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
         n3 = Asap.Node([0.0u"m", 1.0u"m", 0.0u"m"], :free)
         
-        elem = Asap.ShellTri3((n1, n2, n3), 0.1u"m", 200e9u"Pa", 0.3)
+        elem = Asap.ShellTri3((n1, n2, n3), 0.1u"m", 200e9u"Pa", 0.3; ρ = 0.0)
         Asap.lcs!(elem)
         
         # Check LCS
@@ -31,7 +31,7 @@ using Random
         n2 = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
         n3 = Asap.Node([0.5u"m", 0.866u"m", 0.0u"m"], :free)  # equilateral
         
-        elem = Asap.ShellTri3((n1, n2, n3), 0.1u"m", 200e9u"Pa", 0.3)
+        elem = Asap.ShellTri3((n1, n2, n3), 0.1u"m", 200e9u"Pa", 0.3; ρ = 0.0)
         Asap.process!(elem)
         
         # Local K should be 18×18, symmetric
@@ -84,8 +84,8 @@ using Random
         ν = 0.3
         t = 0.1    # m
         
-        elem1 = Asap.ShellTri3((n1, n2, n4), t*u"m", E*u"Pa", ν)
-        elem2 = Asap.ShellTri3((n2, n3, n4), t*u"m", E*u"Pa", ν)
+        elem1 = Asap.ShellTri3((n1, n2, n4), t*u"m", E*u"Pa", ν; ρ = 0.0)
+        elem2 = Asap.ShellTri3((n2, n3, n4), t*u"m", E*u"Pa", ν; ρ = 0.0)
         
         Asap.process!(elem1)
         Asap.process!(elem2)
@@ -145,7 +145,7 @@ using Random
         ν = 0.3
         t = 0.01    # 10mm plate
         
-        elem = Asap.ShellTri3((n1, n2, n3), t*u"m", E*u"Pa", ν)
+        elem = Asap.ShellTri3((n1, n2, n3), t*u"m", E*u"Pa", ν; ρ = 0.0)
         Asap.process!(elem)
         
         K = Asap.local_K(elem)
@@ -183,7 +183,7 @@ using Random
         ν = 0.3
         t = 0.1
         
-        elem = Asap.ShellTri3((n1, n2, n3), t*u"m", E*u"Pa", ν)
+        elem = Asap.ShellTri3((n1, n2, n3), t*u"m", E*u"Pa", ν; ρ = 0.0)
         Asap.process!(elem)
         elem.globalID = vcat([n.globalID for n in elem.nodes]...)
         
@@ -219,7 +219,7 @@ using Random
             node.globalID = collect((i-1)*6+1 : i*6)
         end
         
-        elem = Asap.ShellTri3((n1, n2, n3), 0.1u"m", 200e9u"Pa", 0.3)
+        elem = Asap.ShellTri3((n1, n2, n3), 0.1u"m", 200e9u"Pa", 0.3; ρ = 0.0)
         Asap.process!(elem)
         
         # Apply 1000 Pa pressure
@@ -250,7 +250,7 @@ using Random
         n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
         n2 = Asap.Node([2.0u"m", 0.1u"m", 0.0u"m"], :free)
         n3 = Asap.Node([0.3u"m", 1.4u"m", 0.2u"m"], :free)
-        elem = Asap.ShellTri3((n1, n2, n3), 0.3u"m", 30e9u"Pa", 0.2)
+        elem = Asap.ShellTri3((n1, n2, n3), 0.3u"m", 30e9u"Pa", 0.2; ρ = 0.0)
         Asap.process!(elem)
         K = Asap.local_K(elem)
 
@@ -298,8 +298,8 @@ using Random
         n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
         n2 = Asap.Node([1.3u"m", 0.2u"m", 0.0u"m"], :free)
         n3 = Asap.Node([0.4u"m", 0.9u"m", 0.0u"m"], :free)
-        full = Asap.ShellTri3((n1, n2, n3), 0.2u"m", 30e9u"Pa", 0.2)
-        mem = Asap.ShellTri3((n1, n2, n3), 0.2u"m", 30e9u"Pa", 0.2; membrane_only=true)
+        full = Asap.ShellTri3((n1, n2, n3), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0)
+        mem = Asap.ShellTri3((n1, n2, n3), 0.2u"m", 30e9u"Pa", 0.2; membrane_only=true, ρ = 0.0)
         @test !full.membrane_only && mem.membrane_only
         Asap.process!(full)
         Asap.process!(mem)
@@ -309,7 +309,7 @@ using Random
         other = setdiff(1:18, inplane)
         # The drilling penalty in the full element also touches u and v, so
         # compare against a full element with the drilling penalty off.
-        nodrill = Asap.ShellTri3((n1, n2, n3), 0.2u"m", 30e9u"Pa", 0.2; drilling_scale=0.0)
+        nodrill = Asap.ShellTri3((n1, n2, n3), 0.2u"m", 30e9u"Pa", 0.2; drilling_scale=0.0, ρ = 0.0)
         Asap.process!(nodrill)
         @test Km[inplane, inplane] ≈ Asap.local_K(nodrill)[inplane, inplane] rtol=1e-12
         @test all(iszero, Km[other, :])
@@ -341,8 +341,8 @@ using Random
             shells = Asap.ShellTri3[]
             for i in 1:nx, j in 1:ny
                 a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
-                push!(shells, Asap.ShellTri3((a, b, c), t * u"m", E * u"Pa", 0.0; membrane_only=true))
-                push!(shells, Asap.ShellTri3((a, c, d), t * u"m", E * u"Pa", 0.0; membrane_only=true))
+                push!(shells, Asap.ShellTri3((a, b, c), t * u"m", E * u"Pa", 0.0; membrane_only=true, ρ = 0.0))
+                push!(shells, Asap.ShellTri3((a, c, d), t * u"m", E * u"Pa", 0.0; membrane_only=true, ρ = 0.0))
             end
             loads = Asap.AbstractLoad[]
             # Consistent parabolic shear would be closer to beam theory; equal

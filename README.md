@@ -518,7 +518,7 @@ beam_n2 = Node([4.0u"m", 4.0u"m", 0.0u"m"], :pinned)
 interior_beam = Element(beam_n1, beam_n2, beam_section)
 
 # Create continuous slab
-sec = ShellSection(0.15u"m", 30u"GPa", 0.2)
+sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
 shells = Shell((n1, n2, n3, n4), 6, sec;
     interior_supports = [interior_beam]
 )
@@ -609,7 +609,7 @@ points = [
 # Define triangle connectivity (1-based indices)
 triangles = [(1, 2, 3), (2, 4, 3)]
 
-section = ShellSection(0.15u"m", 30u"GPa", 0.2)
+section = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
 
 # Create shells with automatic support detection
 shells = Shell(points, triangles, section)           # pins all at z≈0
@@ -753,7 +753,7 @@ for j in 1:n, i in 1:n
 end
 
 # Create shells with all nodes free initially
-section = ShellSection(0.25u"m", 30u"GPa", 0.2)
+section = ShellSection(0.25u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
 shells = Shell(points, triangles, section, :none)
 nodes = get_nodes(shells)
 
@@ -978,7 +978,7 @@ Shell elements inherently provide **diaphragm action** through their membrane (i
 ```julia
 # Concrete slab at floor level (E=30GPa, t=150mm)
 # Provides very stiff diaphragm through membrane action
-section = ShellSection(0.15u"m", 30u"GPa", 0.2)
+section = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
 floor_shells = Shell((col1, col2, col3, col4), section)
 
 # Share nodes with columns → automatic load transfer

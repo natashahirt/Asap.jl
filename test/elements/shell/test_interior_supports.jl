@@ -26,7 +26,7 @@ using LinearAlgebra
         beam_sec = Section(0.01u"m^2", 200u"GPa", 77u"GPa", 1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4", 7850.0u"kg/m^3")
         interior_beam = Element(beam_n1, beam_n2, beam_sec)
         
-        sec = ShellSection(0.15u"m", 30u"GPa", 0.2)
+        sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
         
         # Create shells with interior support
         shells = Shell((n1, n2, n3, n4), sec;
@@ -59,7 +59,7 @@ using LinearAlgebra
         beam_sec = Section(0.01u"m^2", 200u"GPa", 77u"GPa", 1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4", 7850.0u"kg/m^3")
         interior_beam = Element(beam_n1, beam_n2, beam_sec)
         
-        sec = ShellSection(0.15u"m", 30u"GPa", 0.2)
+        sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
         
         shells = Shell((n1, n2, n3, n4), 4, sec;
             interior_supports = [interior_beam],
@@ -108,7 +108,7 @@ using LinearAlgebra
         support_start = Node([0.0u"m", 2.0u"m", 0.0u"m"], :pinned)
         support_end = Node([4.0u"m", 2.0u"m", 0.0u"m"], :pinned)
         
-        sec = ShellSection(0.15u"m", 30u"GPa", 0.2)
+        sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
         
         shells = Shell((n1, n2, n3, n4), sec;
             interior_supports = [(support_start, support_end)]
@@ -201,7 +201,7 @@ using LinearAlgebra
         n3 = Node([2.0u"m", 2.0u"m", 0.0u"m"], :fixed)
         n4 = Node([0.0u"m", 2.0u"m", 0.0u"m"], :fixed)
         
-        sec = ShellSection(0.15u"m", 30u"GPa", 0.2)
+        sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
         
         shells = Shell((n1, n2, n3, n4), 4, sec;
             edge_support_type = :free  # Edges not supported
@@ -240,7 +240,7 @@ using LinearAlgebra
         beam2_n2 = Node([6.0u"m", 4.0u"m", 0.0u"m"], :pinned)
         beam2 = Element(beam2_n1, beam2_n2, beam_sec)
         
-        sec = ShellSection(0.15u"m", 30u"GPa", 0.2)
+        sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
         
         shells = Shell((n1, n2, n3, n4), 6, sec;
             interior_supports = [beam1, beam2]

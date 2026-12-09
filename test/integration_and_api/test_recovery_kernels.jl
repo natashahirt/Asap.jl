@@ -172,8 +172,8 @@ _rk_rel(a, b) = maximum(abs.(a .- b)) / maximum(abs.(b))
         shells = ShellTri3[]
         for i in 1:n, j in 1:n
             a, b, c, d = grid[i, j], grid[i+1, j], grid[i+1, j+1], grid[i, j+1]
-            push!(shells, ShellTri3((a, b, c), 0.15, 30e9, 0.2))
-            push!(shells, ShellTri3((a, c, d), 0.15, 30e9, 0.2))
+            push!(shells, ShellTri3((a, b, c), 0.15, 30e9, 0.2; ρ = 0.0))
+            push!(shells, ShellTri3((a, c, d), 0.15, 30e9, 0.2; ρ = 0.0))
         end
         loads = [NodeForce(nd, [200.0, -100.0, -5e3]) for nd in grid if nd.position[1] == 1.0]
         m = ShellModel(vec(grid), shells, loads)
@@ -213,8 +213,8 @@ _rk_rel(a, b) = maximum(abs.(a .- b)) / maximum(abs.(b))
         shells = ShellTri3[]
         for i in 1:nx, j in 1:ny
             a, bb, c, d = grid[i, j], grid[i+1, j], grid[i+1, j+1], grid[i, j+1]
-            push!(shells, ShellTri3((a, bb, c), 0.1, 30e9, 0.2))
-            push!(shells, ShellTri3((a, c, d), 0.1, 30e9, 0.2))
+            push!(shells, ShellTri3((a, bb, c), 0.1, 30e9, 0.2; ρ = 0.0))
+            push!(shells, ShellTri3((a, c, d), 0.1, 30e9, 0.2; ρ = 0.0))
         end
         loads = [NodeMoment(grid[nx+1, j+1], [0.0, M0 / b * (b / ny) * ((j == 0 || j == ny) ? 0.5 : 1.0), 0.0])
                  for j in 0:ny]

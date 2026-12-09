@@ -118,7 +118,7 @@ _w(t, s) = (Asap._profile_limit(t.positions, t.widths, s, true),
     # whose nodes include the joist ends.
     n, edges, mid = _hex_frame()
     m = [Asap.Node([1.5, 2.0, 0.0]u"m", :free), Asap.Node([4.5, 2.0, 0.0]u"m", :free)]
-    tri(a, b, c) = Asap.ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2)
+    tri(a, b, c) = Asap.ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0)
     shells = [tri(n[1], n[2], m[1]), tri(n[2], n[5], m[1]), tri(n[5], n[6], m[1]), tri(n[6], n[1], m[1]),
               tri(n[2], n[3], m[2]), tri(n[3], n[4], m[2]), tri(n[4], n[5], m[2]), tri(n[5], n[2], m[2])]
     tls = Asap._shell_to_tributary_loads(shells, [edges; mid], 1.0; interior_beams = [mid])

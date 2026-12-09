@@ -158,8 +158,8 @@ _ps_u(; kw...) = (m = _ps_portal(; kw...)[1]; m.u[m.freeDOFs])
         shells = ShellTri3[]
         for i in 1:2
             a, b, c, d = grid[i, 1], grid[i + 1, 1], grid[i + 1, 2], grid[i, 2]
-            push!(shells, ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2))
-            push!(shells, ShellTri3((a, c, d), 0.2u"m", 30e9u"Pa", 0.2))
+            push!(shells, ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0))
+            push!(shells, ShellTri3((a, c, d), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0))
         end
         beam = Element(grid[1, 1], grid[3, 1], Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 3e-5u"m^4", 8e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3"))
         mixed = Model(collect(vec(grid)), [beam], shells,
