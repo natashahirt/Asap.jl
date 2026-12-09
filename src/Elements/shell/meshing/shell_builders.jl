@@ -333,61 +333,51 @@ function Shell(
             end
 
             max_pts = max(5000, 20 * length(seed_points))
-            tri_backup = deepcopy(tri)
-            try
-                DT.refine!(tri; min_angle=30.0, custom_constraint=_needs_refine,
-                           max_points=max_pts, rng=_mesh_rng())
-            catch e
-                @warn "Ruppert refinement failed — falling back to grid mesh" exception=(e, catch_backtrace())
-                # Fall back to grid-based mesh (Strategy B)
-                tri = nothing  # signal to use grid path below
+            DT.refine!(tri; min_angle=30.0, custom_constraint=_needs_refine,
+                       max_points=max_pts, rng=_mesh_rng())
+            
+            # Build node map from the refined triangulation
+            z_val = _level_z(corners)
+            points = DT.get_points(tri)
+            node_map = Dict{Int, Node}()
+            edge_node_indices = Set{Int}()
+            
+            tol = 1e-6
+            for (idx, pt) in enumerate(points)
+                if _is_on_boundary_edge(pt, boundary_pts, tol)
+                    push!(edge_node_indices, idx)
+                end
             end
             
-            if tri !== nothing
-                # Build node map from the refined triangulation
-                z_val = _level_z(corners)
-                points = DT.get_points(tri)
-                node_map = Dict{Int, Node}()
-                edge_node_indices = Set{Int}()
-                
-                tol = 1e-6
-                for (idx, pt) in enumerate(points)
-                    if _is_on_boundary_edge(pt, boundary_pts, tol)
-                        push!(edge_node_indices, idx)
-                    end
-                end
-                
-                for (i, corner) in enumerate(corners)
-                    node_map[i] = corner
-                end
-                
-                for (input_idx, point_idx) in interior_node_map
-                    node_map[point_idx] = interior_nodes[input_idx]
-                end
-                
-                for i in (nc+1):length(points)
-                    haskey(node_map, i) && continue
-                    pt = points[i]
-                    pos = [pt[1], pt[2], z_val]  # m
-                    fixity = if _on_hole_edge(pt, hole_loops, tol)
-                        :free
-                    elseif i in edge_node_indices
-                        edge_support_type
-                    else
-                        :free
-                    end
-                    node_map[i] = _create_node_with_fixity(pos, fixity, id)
-                end
-                
-                shells = _create_shells_from_tri(tri, node_map, section, id)
-                
-                if !isempty(interior_patches)
-                    _apply_patches!(shells, interior_patches)
-                end
-                
-                return shells
+            for (i, corner) in enumerate(corners)
+                node_map[i] = corner
             end
-            # If we fall through here, tri was set to nothing — use grid path
+            
+            for (input_idx, point_idx) in interior_node_map
+                node_map[point_idx] = interior_nodes[input_idx]
+            end
+            
+            for i in (nc+1):length(points)
+                haskey(node_map, i) && continue
+                pt = points[i]
+                pos = [pt[1], pt[2], z_val]  # m
+                fixity = if _on_hole_edge(pt, hole_loops, tol)
+                    :free
+                elseif i in edge_node_indices
+                    edge_support_type
+                else
+                    :free
+                end
+                node_map[i] = _create_node_with_fixity(pos, fixity, id)
+            end
+            
+            shells = _create_shells_from_tri(tri, node_map, section, id)
+            
+            if !isempty(interior_patches)
+                _apply_patches!(shells, interior_patches)
+            end
+            
+            return shells
         end
         
         # ── Strategy B: Dense grid mesh (no Ruppert) ──

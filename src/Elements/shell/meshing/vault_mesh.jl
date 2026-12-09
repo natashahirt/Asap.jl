@@ -232,22 +232,14 @@ function VaultShell(
         end
 
         max_pts = max(5000, 20 * length(seed_points))
-        try
-            DT.refine!(tri; min_angle=30.0, custom_constraint=_needs_refine,
-                       max_points=max_pts, rng=_mesh_rng())
-        catch e
-            @warn "VaultShell Ruppert refinement failed — falling back to grid mesh" exception=(e, catch_backtrace())
-            tri = nothing
-        end
-        
-        if tri !== nothing
-            return _create_vault_shells_from_tri(tri, corners, interior_nodes, interior_node_map,
-                                                  boundary_pts, corner_map, section, id,
-                                                  edge_support_type, _project_to_vault)
-        end
+        DT.refine!(tri; min_angle=30.0, custom_constraint=_needs_refine,
+                   max_points=max_pts, rng=_mesh_rng())
+        return _create_vault_shells_from_tri(tri, corners, interior_nodes, interior_node_map,
+                                              boundary_pts, corner_map, section, id,
+                                              edge_support_type, _project_to_vault)
     end
     
-    # ── Fallback: Dense grid mesh ──
+    # ── No refinement: dense grid mesh ──
     all_points, interior_node_map = _generate_mesh_points(
         boundary_pts, effective_n, interior_node_pts)
     
