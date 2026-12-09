@@ -89,10 +89,6 @@ struct BatchedDriftParticipation
     nonframe::Vector{Float64}
 end
 
-# Frame elements that carry a 12-DOF `globalID` and GCS `K`.
-_participation_elements(model::FrameModel) = model.elements
-_participation_elements(model::Model)      = model.frame_elements
-
 """
     _virtual_fields(f, V) -> Matrix
 
@@ -117,7 +113,7 @@ Per-element participation `c[e, k] = u_{v,e}(k)ᵀ K_e u_{e}` for every virtual 
 function _participation(model::AbstractModel, f::StiffnessFactor, u::AbstractVector,
                         V::Matrix{Float64}, δ::AbstractVector)
     uv = _virtual_fields(f, V)
-    els = _participation_elements(model)
+    els = model.frame_elements
     nk = size(V, 2)
     ids = Vector{Int64}(undef, length(els))
     c = Matrix{Float64}(undef, length(els), nk)

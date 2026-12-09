@@ -8,7 +8,7 @@
 #     K = (Gᵀ (S [− S_shell] [+ K_G]) G)[dofs, dofs]
 #
 # with an exact record of the state it was factored from. A write of S or of the DOF
-# set bumps `model._stiffness_generation` (`_set_S!`, `_assemble_S!`,
+# set bumps `model._stiffness_generation` (`_set_S!`, `_update_S_values!`,
 # `_assemble_model_springs!`, `_populate_DOFs_flat!`); a factor is used only at the
 # generation it was factored at, after the record matches, and is refactored only
 # after a generation change. Nothing refactors on a record mismatch: that throws.
@@ -208,8 +208,7 @@ element of `model` (as `load_matrix`), and a shell listed twice, in one cell or 
 """
 function cell_unit_basis(model::AbstractModel,
                          cells::AbstractVector{<:AbstractVector{<:ShellElement}})
-    nel = model isa Model ? model.nFrameElements + length(model.shell_elements) :
-          length(model.elements)                # other models: _check_basis_load throws first
+    nel = model.nFrameElements + length(model.shell_elements)
     owner = zeros(Int, nel)                     # by elementID: the cell holding the shell
     basis = Vector{Vector{AreaLoad}}(undef, length(cells))
     for (c, cell) in enumerate(cells)
@@ -301,13 +300,9 @@ function _is_model_node(model::AbstractModel, node)
     nodes = model.nodes
     return 1 <= i <= length(nodes) && nodes[i] === node
 end
-_is_model_frame_element(model::Union{FrameModel, Model}, el) =
-    _is_listed(_frame_elements(model), el, el.elementID)
-_is_model_frame_element(::ShellModel, el) = false
-_is_model_shell(model::ShellModel, sh) = _is_listed(model.elements, sh, sh.elementID)
+_is_model_frame_element(model::Model, el) = _is_listed(model.frame_elements, el, el.elementID)
 _is_model_shell(model::Model, sh) =
     _is_listed(model.shell_elements, sh, sh.elementID - model.nFrameElements)
-_is_model_shell(::FrameModel, sh) = false
 _is_listed(v::AbstractVector, x, i::Int) = 1 <= i <= length(v) && v[i] === x
 
 """
@@ -568,9 +563,6 @@ in the order `build_condensation` partitions the retained DOFs.
     S = model.S
     held = _NO_DOFS
     if exclude_shells
-        model isa Model || throw(ArgumentError(
-            "factor_stiffness: exclude_shells applies to a Model with shells, not a " *
-            "$(nameof(typeof(model)))."))
         S, held = _exclude_shells(S, model.frame_elements, model.shell_elements, dependent)
     end
     if geometric_stiffness !== nothing
@@ -654,19 +646,16 @@ end
 
 """Every frame element's `section` and `eccentricity` (user decision, 5 Dec 2026: a
 section or eccentricity assigned without `update!` must throw), written into `secs` and
-`eccs` when they have the frame-element count (fresh vectors otherwise). One function
-barrier over the model's frame-element vector."""
+`eccs` when they have the frame-element count (fresh vectors otherwise)."""
 function _frame_record!(secs::Vector{Section}, eccs::Vector{NTuple{4, Float64}},
-                        model::Union{FrameModel, Model})
-    elements = _frame_elements(model)
+                        model::Model)
+    elements = model.frame_elements
     n = length(elements)
     length(secs) == n || (secs = Vector{Section}(undef, n))
     length(eccs) == n || (eccs = Vector{NTuple{4, Float64}}(undef, n))
     _fill_frame_record!(secs, eccs, elements)
     return secs, eccs
 end
-_frame_record!(::Vector{Section}, ::Vector{NTuple{4, Float64}}, ::ShellModel) =
-    (_NO_SECTIONS, _NO_ECCENTRICITIES)
 
 # Function barrier over the abstractly typed frame-element field: one dynamic call per
 # record, then a concrete loop (indexing `Vector{<:FrameElement}` inline dispatches per
@@ -699,7 +688,7 @@ end
 
 """`spring.stiffness` of every spring of the model, concatenated, written into `buf` when
 it has that length (a fresh vector otherwise)."""
-function _spring_record!(buf::Vector{Float64}, model::Union{FrameModel, Model})
+function _spring_record!(buf::Vector{Float64}, model::Model)
     springs = model.springs
     n = 0
     for s in springs
@@ -712,7 +701,6 @@ function _spring_record!(buf::Vector{Float64}, model::Union{FrameModel, Model})
     end
     return buf
 end
-_spring_record!(::Vector{Float64}, ::ShellModel) = _NO_SPRING_K
 
 """
     _check_factor_state(f, model)
@@ -756,8 +744,8 @@ function _factor_state_mismatch(f::StiffnessFactor, model::AbstractModel)
     return nothing
 end
 
-_frame_record_mismatch(f::StiffnessFactor, model::Union{FrameModel, Model}) =
-    _frame_record_mismatch(f.sections, f.eccentricities, _frame_elements(model))
+_frame_record_mismatch(f::StiffnessFactor, model::Model) =
+    _frame_record_mismatch(f.sections, f.eccentricities, model.frame_elements)
 # Function barrier over the frame-element field, as `_fill_frame_record!`.
 function _frame_record_mismatch(secs::Vector{Section}, eccs::Vector{NTuple{4, Float64}},
                                 elements::Vector{E}) where {E}
@@ -777,11 +765,9 @@ function _frame_record_mismatch(secs::Vector{Section}, eccs::Vector{NTuple{4, Fl
     end
     return nothing
 end
-_frame_record_mismatch(::StiffnessFactor, ::ShellModel) = nothing
 
-_spring_record_mismatch(f::StiffnessFactor, model::Union{FrameModel, Model}) =
+_spring_record_mismatch(f::StiffnessFactor, model::Model) =
     _spring_record_mismatch(f.spring_k, model, "factoring")
-_spring_record_mismatch(::StiffnessFactor, ::ShellModel) = nothing
 
 """The first spring whose `stiffness` differs from the record `rec` (a `_spring_record!`
 vector, written at `since`), or that is not at the DOFs it was assembled at, as a message
@@ -790,7 +776,7 @@ vector itself (`populate_globalID!`), so `s.globalID !== s.node.globalID` is a s
 stored or given another node since, or a node renumbered since; the node must also be
 this model's (a spring assembled in another model; register A-51).
 Allocates only the message."""
-function _spring_record_mismatch(rec::Vector{Float64}, model::Union{FrameModel, Model},
+function _spring_record_mismatch(rec::Vector{Float64}, model::Model,
                                  since::String)
     k = 0
     for (i, s) in enumerate(model.springs)
@@ -816,12 +802,11 @@ _springs_changed(since::String) = "StiffnessFactor: the model's springs (their n
 """Every stored spring's `stiffness` equals what S was last assembled with
 (`model._spring_k`); throws `ArgumentError` naming the spring and the DOF otherwise.
 Run before anything is factored from S (Register A-41(g))."""
-function _check_springs_assembled(model::Union{FrameModel, Model})
+function _check_springs_assembled(model::Model)
     msg = _spring_record_mismatch(model._spring_k, model, "S was assembled")
     msg === nothing || throw(ArgumentError(msg))
     return nothing
 end
-_check_springs_assembled(::ShellModel) = nothing
 
 """
     _check_geometry(model)
@@ -835,13 +820,9 @@ unmoved element matches bitwise; all of them are allocation-free. Throws `Argume
 moved without `update!`/`process!`, `update!(; values_only = true)` after a move
 (which skips `lcs!`/`length!`), an edited `Ψ`, or an element never processed.
 """
-_check_geometry(model::Union{FrameModel, ShellModel}) =
-    _check_element_geometry(model.elements, "element")
-# One function barrier over a Model's two abstractly typed element vectors.
-_check_geometry(model::Model) = _check_geometry(model.frame_elements, model.shell_elements)
-function _check_geometry(frames::Vector{F}, shells::Vector{Sh}) where {F, Sh}
-    _check_element_geometry(frames, "frame element")
-    _check_element_geometry(shells, "shell element")
+function _check_geometry(model::Model)
+    _check_element_geometry(model.frame_elements, "frame element")
+    _check_element_geometry(model.shell_elements, "shell element")
     return nothing
 end
 

@@ -1,17 +1,8 @@
 """
-    planarize!(model::AbstractModel, plane = :XY)
+    planarize!(model::Model, plane = :XY)
 
 Fix all nodal DOFs to remain on plane = `plane`
 """
-function planarize!(model::FrameModel, plane = :XY)
-    planarize!(model.nodes, plane)
-    if plane == :XY
-        for element in model.elements
-            element.Ψ = 0.
-        end
-    end
-end
-
 function planarize!(model::Model, plane = :XY)
     planarize!(model.nodes, plane)
     if plane == :XY
@@ -21,25 +12,14 @@ function planarize!(model::Model, plane = :XY)
     end
 end
 
-function planarize!(model::ShellModel, plane = :XY)
-    planarize!(model.nodes, plane)
-end
-
 """
-    connectivity(model::AbstractModel)
+    connectivity(model::Model)
 
 Get the [nₑ × nₙ] sparse matrix where C[i, j] = -1 if element i starts at node j, 
 and C[i,j] = 1 if element i ends at node j, and 0 otherwise.
 
-Only works for frame models with 2-node elements.
+Only works for models with frame elements (2-node elements).
 """
-function connectivity(model::FrameModel)
-    I = vcat([[i, i] for i = 1:model.nElements]...)
-    J = vcat([nodeids(e) for e in model.elements]...)
-    V = repeat([-1, 1], model.nElements)
-    return sparse(I, J, V)
-end
-
 function connectivity(model::Model)
     if isempty(model.frame_elements)
         error("connectivity() only works for frame elements")
@@ -76,16 +56,10 @@ export updateDOF!
 updateDOF!(model::AbstractModel) = update_DOF!(model)
 
 """
-    volume(model::AbstractModel)
+    volume(model::Model)
 
 Get the material volume of a structural model.
 """
-function volume(model::FrameModel)
-    lengths = [el.length for el in model.elements]
-    areas = [el.section.A for el in model.elements]
-    dot(lengths, areas)
-end
-
 function volume(model::Model)
     vol = 0.0
     
@@ -104,10 +78,3 @@ function volume(model::Model)
     return vol
 end
 
-function volume(model::ShellModel)
-    vol = 0.0
-    for elem in model.elements
-        vol += elem.area * elem.thickness
-    end
-    return vol
-end

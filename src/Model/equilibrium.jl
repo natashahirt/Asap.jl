@@ -242,7 +242,7 @@ end
 # Reactions: supports (model.reactions) and grounded springs (−k u)
 # -----------------------------------------------------------------------------
 
-function _eq_reactions!(acc::_EqSum, model::Union{FrameModel, ShellModel, Model},
+function _eq_reactions!(acc::_EqSum, model::Model,
                         r::AbstractVector{Float64})
     for node in model.nodes
         g = node.globalID
@@ -252,8 +252,7 @@ function _eq_reactions!(acc::_EqSum, model::Union{FrameModel, ShellModel, Model}
     return acc
 end
 
-_eq_springs!(acc::_EqSum, ::ShellModel, ::AbstractVector{Float64}) = acc
-function _eq_springs!(acc::_EqSum, model::Union{FrameModel, Model}, u::AbstractVector{Float64})
+function _eq_springs!(acc::_EqSum, model::Model, u::AbstractVector{Float64})
     for sp in model.springs
         g = sp.node.globalID
         k = sp.stiffness
@@ -308,7 +307,7 @@ force_scale, moment_scale, rtol)` (m, N, N·m) when it holds; throws an
   and the rotational entries as couples (6-DOF nodes), as written by the last linear
   solve's post-processing. Reactions and `u` from a solve older than the current loads
   do not balance them and fail the check.
-- **Grounded springs** (`FrameModel`, `Model`): each spring is a support, its reaction
+- **Grounded springs**: each spring is a support, its reaction
   on the structure is −k ⊙ u at its node (forces at the node position, rotational terms
   as couples), from `spring.stiffness` and `model.u`. A spring on a fixed DOF adds zero
   (u = 0 there; the fixed DOF's reaction already carries the load).

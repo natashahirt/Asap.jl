@@ -185,7 +185,7 @@ _modal_complete(model, r::ModalResult) = r.n_modes == length(model.freeDOFs)
                   seeds::AbstractVector{ParameterSeed}) -> Matrix{Float64}
 
 Derivatives dλᵢ/dp_j of the eigenvalues λᵢ = ωᵢ² (rad²/s²) of the modes `modes` of a
-`Model` or `ShellModel`, for the result `r = modal_analysis(model; mass_type)` (its mass
+`Model`, for the result `r = modal_analysis(model; mass_type)` (its mass
 type is used): entry (a, j) is
 
     dλ/dp_j = φᵀ (dK/dp_j − λ dM/dp_j) φ,      φ = r.mode_shapes[:, modes[a]],
@@ -205,7 +205,7 @@ Throws an `ArgumentError` for:
 - load seeds, `factor`, seeds on objects not in the model, and elements without generic
   kernels (CompositeShellTri3, …).
 """
-function modal_tangent(model::Union{Model, ShellModel}, r::ModalResult,
+function modal_tangent(model::Model, r::ModalResult,
                        modes::AbstractVector{<:Integer}, seeds::AbstractVector{ParameterSeed})
     who = "modal_tangent"
     λ, M = _modal_state(model, r, modes, who)
@@ -267,7 +267,7 @@ its first and last modes must be separated from their outer neighbours by more t
 mode). Inside, the modes may be repeated or distinct. Same inputs, seeds, checks and
 errors as [`modal_tangent`](@ref) otherwise.
 """
-function modal_cluster_tangent(model::Union{Model, ShellModel}, r::ModalResult,
+function modal_cluster_tangent(model::Model, r::ModalResult,
                                modes::UnitRange{Int}, seeds::AbstractVector{ParameterSeed})
     who = "modal_cluster_tangent"
     isempty(modes) && throw(ArgumentError("$who: the mode range is empty."))

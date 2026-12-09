@@ -13,8 +13,6 @@ _rebind_load(ld::TributaryLoad, element::FrameElement) =
 _rebind_load(ld::ElementLoad, ::FrameElement) = throw(ArgumentError(
     "with_releases cannot move a $(typeof(ld)) onto a re-released element"))
 
-_set_frame_elements!(model::FrameModel, frames) = (model.elements = frames)
-
 """
     with_releases(model, releases; links = nothing, load_cases = nothing)
         -> (; model, links, load_cases)
@@ -40,11 +38,11 @@ elements, and recomputes its tributary split when the copy is processed.
 
 The copy is unprocessed.
 """
-function with_releases(model::Union{FrameModel, Model},
+function with_releases(model::Model,
                        releases::AbstractDict{<:Integer, Symbol};
                        links = nothing, load_cases = nothing)
     copied, copied_links, copied_cases = deepcopy((model, links, load_cases))
-    frames = FrameElement[e for e in _frame_elements(copied)]
+    frames = FrameElement[e for e in copied.frame_elements]
     swapped = IdDict{FrameElement, FrameElement}()
     for (i, release) in releases
         1 <= i <= length(frames) || throw(ArgumentError(
@@ -78,15 +76,6 @@ function with_releases(model::Union{FrameModel, Model},
     loads = AbstractLoad[rebind(ld) for ld in copied.loads]
     if copied_cases !== nothing
         copied_cases = [AbstractLoad[rebind(ld) for ld in case] for case in copied_cases]
-    end
-    if copied isa FrameModel
-        _set_frame_elements!(copied, frames)
-        copied.loads = loads
-        copied._factor = nothing
-        copied._scatter = nothing
-        copied._elemental_loads = nothing
-        copied.processed = false
-        return (; model = copied, links = copied_links, load_cases = copied_cases)
     end
     # The element and load types are the model's type parameters, and a re-released
     # element (and its rebuilt loads) has a new type, so the copy is a new model. Its

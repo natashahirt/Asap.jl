@@ -52,7 +52,7 @@ _writer_factor!(model::AbstractModel) = _writer_factor!(model, _NO_LINKS)
 """
     solve!(model; reprocess = false, postprocess = :all)
 
-Solve a `FrameModel`, `Model` or `ShellModel` under its assembled loads and
+Solve a `Model` under its assembled loads and
 write the result: `model.u` (m, rad), `model.compliance`, then [`post_process!`](@ref)
 (`postprocess`: `:all`, `:elements`, `:nodes` or `:none`). `reprocess = true` (or an
 unprocessed model) runs `process!` first (which zeroes the member fixed-end forces `Q`).
@@ -108,7 +108,7 @@ end
 
 Replace the model's loads with `L`, `process!` and solve (legacy writer, register L-3).
 """
-function solve!(model::Union{FrameModel, Model}, L::Vector{<:AbstractLoad})
+function solve!(model::Model, L::Vector{<:AbstractLoad})
     model.loads = L
     process!(model)          # also resets the slot and the elemental-load cache
     solve!(model)
@@ -132,10 +132,9 @@ end
     _free_load(model, idx) -> Vector{Float64}
 
 The assembled load on the DOFs `idx`: `model.P[idx] - model.Pf[idx]` (N, N·m) element by
-element in one allocation for models with member loads, `model.P[idx]` for shell models
-(CHOLMOD needs a materialised vector).
+element in one allocation (CHOLMOD needs a materialised vector).
 """
-function _free_load(model::Union{FrameModel, Model}, idx::AbstractVector{Int})
+function _free_load(model::Model, idx::AbstractVector{Int})
     P = model.P; Pf = model.Pf
     F = Vector{Float64}(undef, length(idx))
     for (k, i) in enumerate(idx)
@@ -143,7 +142,6 @@ function _free_load(model::Union{FrameModel, Model}, idx::AbstractVector{Int})
     end
     return F
 end
-_free_load(model::ShellModel, idx::AbstractVector{Int}) = model.P[idx]
 
 # =============================================================================
 # The adapters: solve(model, L | cases[, links]; …) -> full displacement vectors
@@ -152,12 +150,12 @@ _free_load(model::ShellModel, idx::AbstractVector{Int}) = model.P[idx]
 """
     solve(model, L::Vector{<:AbstractLoad}) -> Vector{Float64}
 
-The full displacement vector (m, rad; zero on fixed DOFs) of a `FrameModel` or `Model`
+The full displacement vector (m, rad; zero on fixed DOFs) of a `Model`
 under the load set `L`, on the model's factor (`_writer_factor!`). Does not
 write `model.u`. Legacy adapter (register L-3) over [`load_matrix`](@ref),
 `solve(f, F)` and [`full_displacements`](@ref).
 """
-function solve(model::Union{FrameModel, Model}, L::Vector{<:AbstractLoad})
+function solve(model::Model, L::Vector{<:AbstractLoad})
     model.processed || process!(model)
     f = _writer_factor!(model, _NO_LINKS)
     F = load_matrix(model, f, [L])
@@ -170,7 +168,7 @@ end
 One full displacement vector per load case, from one factor and one multi-right-hand-side
 back-substitution. Legacy adapter (register L-3); see `solve(model, L)`.
 """
-solve(model::Union{FrameModel, Model}, cases::Vector{<:Vector{<:AbstractLoad}}) =
+solve(model::Model, cases::Vector{<:Vector{<:AbstractLoad}}) =
     _adapter_solve(model, cases, _NO_LINKS, nothing, false, nothing)
 
 """
