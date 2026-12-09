@@ -13,37 +13,6 @@ function planarize!(model::Model, plane = :XY)
 end
 
 """
-    connectivity(model::Model)
-
-Get the [nₑ × nₙ] sparse matrix where C[i, j] = -1 if element i starts at node j, 
-and C[i,j] = 1 if element i ends at node j, and 0 otherwise.
-
-Only works for models with frame elements (2-node elements).
-"""
-function connectivity(model::Model)
-    if isempty(model.frame_elements)
-        error("connectivity() only works for frame elements")
-    end
-    n_elem = model.nFrameElements
-    I = vcat([[i, i] for i = 1:n_elem]...)
-    J = vcat([nodeids(e) for e in model.frame_elements]...)
-    V = repeat([-1, 1], n_elem)
-    return sparse(I, J, V)
-end
-
-"""
-    node_positions(model::Model)
-
-Generate the [nₙ × 3] node position matrix
-"""
-function node_positions(model::Model)
-    return vcat([collect(node.position)' for node in model.nodes]...)
-end
-
-export nodePositions
-nodePositions(model::Model) = node_positions(model)
-
-"""
     update_DOF!(model::Model)
 
 Update the free/fixed degrees of freedom for a model
@@ -51,9 +20,6 @@ Update the free/fixed degrees of freedom for a model
 function update_DOF!(model::Model)
     _populate_DOFs_flat!(model)
 end
-
-export updateDOF!
-updateDOF!(model::Model) = update_DOF!(model)
 
 """
     volume(model::Model)

@@ -87,11 +87,11 @@ using LinearAlgebra
     # Bar along x, n2 free in x only, spring kx at n2, F = 1000 N at n2:
     # EA/L = 1e-2 m² · 100e9 Pa / 1 m = 1e9 N/m in parallel with kx, u = F / (1e9 + kx).
     # Processed with the spring added; solved when `solved`.
-    function a41g_bar(T, kx; solved = true)
+    function a41g_bar(kx; solved = true)
         n1 = Node([0.0, 0.0, 0.0], :fixed)
         n2 = Node([1.0, 0.0, 0.0], :xfree)
         sec = Section(1.0e-2, 100e9, 40e9, 1.0e-4, 1.0e-4, 1.0e-5, 7850.0)
-        m = T([n1, n2], [Element(n1, n2, sec)], [NodeForce(n2, [1000.0, 0.0, 0.0])])
+        m = Model([n1, n2], [Element(n1, n2, sec)], [NodeForce(n2, [1000.0, 0.0, 0.0])])
         process!(m)
         sp = Spring(n2, [kx, 0.0, 0.0])
         add_springs!(m, sp)
@@ -99,8 +99,8 @@ using LinearAlgebra
         return m, sp, n2.globalID[1]
     end
 
-    @testset "$(nameof(T)): a stiffness edited in place reaches S on every rebuild (A-41(g))" for T in (Model,)
-        bar(kx) = a41g_bar(T, kx)
+    @testset "Model: a stiffness edited in place reaches S on every rebuild (A-41(g))" begin
+        bar(kx) = a41g_bar(kx)
         for rebuild in (m -> update!(m), m -> update!(m; values_only = true),
                         m -> update!(m; geometry = true), m -> process!(m))
             m, sp, x = bar(1.0e9)
@@ -114,8 +114,8 @@ using LinearAlgebra
         end
     end
 
-    @testset "$(nameof(T)): an edit S does not hold is refused, before any factor (A-41(g) path 1)" for T in (Model,)
-        m, sp, x = a41g_bar(T, 1.0e9; solved = false)
+    @testset "Model: an edit S does not hold is refused, before any factor (A-41(g) path 1)" begin
+        m, sp, x = a41g_bar(1.0e9; solved = false)
         sp.stiffness[1] = 3.0e9                           # S still holds 1e9
         @test_throws ArgumentError solve!(m)
         @test_throws ArgumentError factor_stiffness(m)
@@ -129,13 +129,13 @@ using LinearAlgebra
         @test m.u[x] ≈ 1000.0 / 4.0e9 rtol = 1e-12
     end
 
-    @testset "$(nameof(T)): modal_analysis and solve_buckling! refuse an edit S does not hold (A-41(g))" for T in (Model,)
+    @testset "Model: modal_analysis and solve_buckling! refuse an edit S does not hold (A-41(g))" begin
         # Cantilever column, 3 m, axial load -1e5 N, spring kx at the top.
         function column(kx)
             n1 = Node([0.0, 0.0, 0.0], :fixed)
             n2 = Node([0.0, 0.0, 3.0], :free)
             sec = Section(1.0e-2, 200e9, 77e9, 1.0e-4, 5.0e-5, 2.0e-5, 7850.0)
-            m = T([n1, n2], [Element(n1, n2, sec)], [NodeForce(n2, [0.0, 0.0, -1.0e5])])
+            m = Model([n1, n2], [Element(n1, n2, sec)], [NodeForce(n2, [0.0, 0.0, -1.0e5])])
             process!(m)
             sp = Spring(n2, [kx, 0.0, 0.0])
             add_springs!(m, sp)
@@ -151,8 +151,8 @@ using LinearAlgebra
         @test solve_buckling!(m; n = 3).load_factors == solve_buckling!(ref; n = 3).load_factors
     end
 
-    @testset "$(nameof(T)): a spring stored twice is refused, never assembled twice" for T in (Model,)
-        m, sp, x = a41g_bar(T, 1.0e9)
+    @testset "Model: a spring stored twice is refused, never assembled twice" begin
+        m, sp, x = a41g_bar(1.0e9)
         push!(m.springs, sp)                              # bypasses add_springs!'s check
         @test_throws ArgumentError update!(m)
         @test_throws ArgumentError process!(m)
@@ -162,14 +162,14 @@ using LinearAlgebra
         @test m.u[x] ≈ 1000.0 / 2.0e9 rtol = 1e-12
     end
 
-    @testset "$(nameof(T)): add_springs! rebuilds every stored spring (A-41(g) path 2)" for T in (Model,)
-        m, sp, x = a41g_bar(T, 1.0e9)
+    @testset "Model: add_springs! rebuilds every stored spring (A-41(g) path 2)" begin
+        m, sp, x = a41g_bar(1.0e9)
         sp.stiffness[1] = 3.0e9                           # edited, then a new spring added
         add_springs!(m, Spring(m.nodes[2], [0.0, 5.0e8, 0.0]))   # y is restrained: no effect on u
         solve!(m)
         assert_equilibrium(m)
         @test m.u[x] ≈ 1000.0 / 4.0e9 rtol = 1e-12
-        @test m.u == a41g_bar(T, 3.0e9)[1].u
+        @test m.u == a41g_bar(3.0e9)[1].u
     end
 
     @testset "Cantilever on Spring Support - Analytical" begin
@@ -469,7 +469,7 @@ using LinearAlgebra
 
     # Two-element frame along x with springs at the middle and far nodes.
     # Nodes and springs are new on each call, so two calls share nothing.
-    function stored_spring_frame(T; with = (:mid, :tip))
+    function stored_spring_frame(; with = (:mid, :tip))
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)
         n3 = Node([4.0u"m", 0.0u"m", 0.0u"m"], :free)
@@ -480,7 +480,7 @@ using LinearAlgebra
         e1 = Element(n1, n2, section)
         e2 = Element(n2, n3, section)
         load = NodeForce(n3, [0.0u"N", 0.0u"N", -1000.0u"N"])
-        model = T([n1, n2, n3], [e1, e2], [load])
+        model = Model([n1, n2, n3], [e1, e2], [load])
         process!(model)
         springs = (
             mid = Spring(n2, [0.0u"N/m", 2.0e6u"N/m", 1.0e6u"N/m"]),
@@ -498,9 +498,9 @@ using LinearAlgebra
         return Matrix(model.S)
     end
 
-    @testset "$(nameof(T)) stored springs" for T in (Model,)
+    @testset "Model stored springs" begin
         @testset "a repeat add_springs! leaves S unchanged" begin
-            f = stored_spring_frame(T)
+            f = stored_spring_frame()
             S1 = copy(f.model.S)
             add_springs!(f.model, f.springs.tip)
             add_springs!(f.model, [f.springs.mid, f.springs.tip])
@@ -510,7 +510,7 @@ using LinearAlgebra
 
         @testset "every S rebuild keeps the stored springs" begin
             # values_only: new E on one element, same pattern.
-            f = stored_spring_frame(T)
+            f = stored_spring_frame()
             solve!(f.model)
             assert_equilibrium(f.model)
             factor = f.model._factor
@@ -523,36 +523,36 @@ using LinearAlgebra
             @test S_values ≈ processed_S(f.model) rtol = 1e-12
 
             # geometry: the tip node moves, connectivity does not.
-            f = stored_spring_frame(T)
+            f = stored_spring_frame()
             f.n3.position = (4.5, 0.5, f.n3.position[3])  # m
             update!(f.model; geometry = true)
             S_geometry = Matrix(f.model.S)
             @test S_geometry ≈ processed_S(f.model) rtol = 1e-12
 
             # Full update.
-            f = stored_spring_frame(T)
+            f = stored_spring_frame()
             f.e2.section = with_E(f.e2.section, 50.0u"GPa")
             update!(f.model)
             S_full = Matrix(f.model.S)
             @test S_full ≈ processed_S(f.model) rtol = 1e-12
 
             # loads_only leaves S alone, springs included.
-            f = stored_spring_frame(T)
+            f = stored_spring_frame()
             S_before = copy(f.model.S)
             update!(f.model; loads_only = true)
             @test f.model.S == S_before
         end
 
         @testset "a smaller active set drops the other springs" begin
-            f = stored_spring_frame(T)
+            f = stored_spring_frame()
             empty!(f.model.springs)
             update!(f.model; values_only = true)
             add_springs!(f.model, f.springs.mid)
             # A second rebuild must keep `mid` and leave `tip` out.
             update!(f.model; values_only = true)
-            mid_only = stored_spring_frame(T; with = (:mid,))
+            mid_only = stored_spring_frame(; with = (:mid,))
             @test Matrix(f.model.S) ≈ Matrix(mid_only.model.S) rtol = 1e-12
-            no_springs = stored_spring_frame(T; with = ())
+            no_springs = stored_spring_frame(; with = ())
             tip_z = f.n3.globalID[3]
             @test f.model.S[tip_z, tip_z] ≈ no_springs.model.S[tip_z, tip_z] rtol = 1e-12
         end
@@ -571,7 +571,7 @@ using LinearAlgebra
                 1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4", 7850.0u"kg/m^3",
             )
             element = Element(n1, n2, section)
-            model = T([n1, n2], [element],
+            model = Model([n1, n2], [element],
                       [NodeForce(n2, [0.0u"N", 0.0u"N", -1000.0u"N"])])
             process!(model)
             spring = Spring(n2, [0.0u"N/m", 0.0u"N/m", 1.0e6u"N/m"])
@@ -590,9 +590,9 @@ using LinearAlgebra
         end
     end
 
-    @testset "$(nameof(T)) stored springs have unique element IDs" for T in (Model,)
+    @testset "Model stored springs have unique element IDs" begin
         ids(model) = [s.elementID for s in model.springs]
-        f = stored_spring_frame(T; with = (:mid,))
+        f = stored_spring_frame(; with = (:mid,))
         @test ids(f.model) == [1]
         # A second call adds one new spring: it takes the next ID.
         add_springs!(f.model, [f.springs.mid, f.springs.tip])
@@ -614,7 +614,7 @@ using LinearAlgebra
             1.0e-2u"m^2", 100.0u"GPa", 40.0u"GPa",
             1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4", 7850.0u"kg/m^3",
         )
-        model = T([n1, n2], [Element(n1, n2, section)],
+        model = Model([n1, n2], [Element(n1, n2, section)],
                   [NodeForce(n2, [0.0u"N", 0.0u"N", -1000.0u"N"])])
         add_springs!(model, Spring(n2, [0.0u"N/m", 0.0u"N/m", 1.0e6u"N/m"]))
         add_springs!(model, Spring(n2, [0.0u"N/m", 1.0e6u"N/m", 0.0u"N/m"]))

@@ -657,9 +657,9 @@ function _frame_record!(secs::Vector{Section}, eccs::Vector{NTuple{4, Float64}},
     return secs, eccs
 end
 
-# Function barrier over the abstractly typed frame-element field: one dynamic call per
-# record, then a concrete loop (indexing `Vector{<:FrameElement}` inline dispatches per
-# element). Returns `nothing`, so nothing is boxed across the call.
+# Function barrier over the frame-element vector: the loop is compiled for its element
+# type when the caller holds the model abstractly (`Model` without parameters). Returns
+# `nothing`, so nothing is boxed across the call.
 function _fill_frame_record!(secs::Vector{Section}, eccs::Vector{NTuple{4, Float64}},
                              elements::Vector{E}) where {E}
     for i in eachindex(elements, secs, eccs)

@@ -192,8 +192,6 @@ export is_mixed
 export all_elements
 export n_elements
 export update_DOF!
-export connectivity
-export node_positions
 export volume
 
 

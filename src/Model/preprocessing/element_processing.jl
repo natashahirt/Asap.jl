@@ -32,16 +32,3 @@ function process_elements!(elements::Vector{T}) where {T<:FrameElement}
     end
 end
 
-"""
-    process_elements!(elements::Vector{<:ShellElement})
-
-Process a vector of shell elements: compute LCS, transformation R, stiffness K, and mass M.
-Thread-parallel: each element's processing is independent.
-"""
-function process_elements!(elements::Vector{T}) where {T<:ShellElement}
-    Threads.@threads for i in eachindex(elements)
-        process!(elements[i])
-        populate_globalID!(elements[i])
-    end
-end
-
