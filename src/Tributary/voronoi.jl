@@ -1024,10 +1024,9 @@ neighbours. `ε` is round-off (`64 eps × extent`), so curved-boundary vertices
 (≥ about `δ` off their chord) and genuine sub-tolerance vertices stay, and
 the enclosed area changes only at round-off.
 
-Not `simplify_collinear_polygon`: that tests an absolute cross-product in one
-pass against each vertex's original neighbours (so a densely sampled curve
-can lose a whole arc), has no fold-back guard, and its caller (the isotropic
-slab input) must stay unchanged.
+Not `simplify_collinear_polygon`: that works at the skeleton's identity length
+(`_geom_length_tol`), not round-off, has no fold-back guard, and its caller
+(the isotropic slab input) must stay unchanged.
 """
 function _drop_collinear_vertices(P::Vector{_Pt}, ε::Float64)
     out = copy(P)

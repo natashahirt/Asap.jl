@@ -66,7 +66,11 @@ function _isotropic_ccw(
     # Simplify collinear vertices (removes 180° degeneracies)
     pts, keep_idx = simplify_collinear_polygon(pts_orig; tol = ε)
     n = length(pts)
-    n >= 3 || return TributaryPolygon[]  # Degenerate after simplification
+    n >= 3 || net_area <= 0 || error(
+        "two-way straight skeleton of a $m-vertex panel starting at $(original_pts[1]): " *
+        "it encloses $net_area m² but simplifies to $n vertices at ε = $ε m (its outline " *
+        "lies within ε of a line), so it has no edges to take tributaries")
+    n >= 3 || return TributaryPolygon[]
     
     # Initialize DCEL and vertex registry
     dcel = DCEL()

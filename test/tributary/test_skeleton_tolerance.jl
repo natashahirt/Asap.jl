@@ -180,4 +180,49 @@ const _TL_SHAPES = [
             @test maximum(abs.(as ./ s^2 .- a)) <= 1e-12 * sum(a)
         end
     end
+
+    @testset "curved chains: dropped runs stay within ε of their chord" begin
+        # A 50 m × 20 m floor whose bottom side is a chain of N vertices on a
+        # curve. Each vertex is within ε of its neighbours' chord, so a
+        # per-vertex test drops the whole chain and moves areas between faces
+        # with nothing flagging it (sine: 0.055 m² ≈ 73·ε·P, balance passing).
+        # Dropped runs must stay within ε of the chord between their kept
+        # ends: the outline moves by at most ε, and we bound each face (an
+        # estimate, observed ≤ 0.11·ε·P) and the sum by ε·P.
+        # References: an independent 128-bit BigFloat straight skeleton (edge
+        # and split events, every chain vertex kept) of the same inputs,
+        # critic probe of e36312d, 9 Dec 2026: (chain total, right, top, left).
+        L, W, N = 50.0, 20.0, 200
+        chain(f, n) = vcat([(L * i / n, f(L * i / n)) for i in 0:n], [(L, W), (0.0, W)])
+        bow(s) = x -> -4s * x * (L - x) / L^2   # bows out (down) by s at midspan
+        refs = ((x -> 0.01 * sin(2π * x / L), (400.0000627018, 100.0549870936, 399.9999274082, 99.9450227965)),
+                (bow(1e-4), (400.0013199763, 100.0003466501, 400.0013199734, 100.0003466501)),
+                (bow(0.04), (400.5281987947, 100.1386836915, 400.5277338223, 100.1386836915)))
+        for (f, r) in refs
+            P = chain(f, N)
+            εP = Asap._geom_length_tol([P]) * _tl_perimeter(P)
+            a = _tl_run(P, []; sum_atol = εP)
+            @test maximum(abs.((sum(a[1:N]), a[N + 1], a[N + 2], a[N + 3]) .- r)) <= εP
+        end
+        # One-sided bows, sagitta 1e-4 to 0.04 m: no throw, every face simple,
+        # sum within ε·P of the floor.
+        for n in (200, 1000), s in (1e-4, 1e-3, 0.01, 0.04)
+            P = chain(bow(s), n)
+            _tl_run(P, []; sum_atol = Asap._geom_length_tol([P]) * _tl_perimeter(P))
+        end
+        # A fine circle: every vertex is within ε of its neighbours' chord. It
+        # gives one face per edge summing to the area, never an empty result.
+        # (Its 10 000 faces meet at the centre in a cluster of points within ε
+        # of each other, so they are simple only to within ε: not checked.)
+        P = [(10cos(2π * i / 10_000), 10sin(2π * i / 10_000)) for i in 0:9_999]
+        tribs = get_tributary_polygons_isotropic(P)
+        @test sort([t.local_edge_idx for t in tribs]) == 1:10_000
+        @test abs(sum(t.area for t in tribs) - Asap._polygon_area(P)) <=
+              Asap._geom_length_tol([P]) * _tl_perimeter(P)
+        # A floor with area that is within ε of a line throws, naming it.
+        sliver = [(0.0, 0.0), (5.0, 0.0), (10.0, 1e-7), (5.0, 2e-7)]
+        err = try get_tributary_polygons_isotropic(sliver); nothing catch e; e end
+        @test err isa ErrorException && occursin("4-vertex panel starting at (0.0, 0.0)", err.msg) &&
+              occursin("simplifies to 2 vertices", err.msg)
+    end
 end
