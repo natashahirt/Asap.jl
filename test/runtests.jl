@@ -77,6 +77,7 @@ include("test_helpers.jl")
         include("tributary/test_voronoi_tributaries.jl")
         include("tributary/test_tributary_balance.jl")
         include("tributary/test_ring_supports.jl")
+        include("tributary/test_skeleton_flat_vertices.jl")
         # Note: test_tributaries.jl and test_cell_depths.jl are debug/visualization scripts
         # that require GLMakie and should be run manually
     end
