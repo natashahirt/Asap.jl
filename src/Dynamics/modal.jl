@@ -220,28 +220,3 @@ function mode_shapes(model::Union{FrameModel, ShellModel, Model};
     result = modal_analysis(model; n_modes=n_modes, mass_type=mass_type)
     return result.mode_shapes
 end
-
-# =============================================================================
-# Utility Functions
-# =============================================================================
-
-"""
-    print_modal_summary(result::ModalResult)
-
-Print a formatted summary of modal analysis results.
-"""
-function print_modal_summary(result::ModalResult)
-    println("Modal Analysis Summary")
-    println("=" ^ 50)
-    println("Number of modes: $(result.n_modes)")
-    println("Mass formulation: $(result.mass_type)")
-    println()
-    println("Mode |  Frequency (Hz)  |  Period (s)  | ω (rad/s)")
-    println("-" ^ 50)
-    for i in 1:result.n_modes
-        f_str = lpad(round(result.frequencies[i], digits=4), 14)
-        p_str = lpad(round(result.periods[i], digits=4), 10)
-        w_str = lpad(round(result.omegas[i], digits=4), 10)
-        println(" $(lpad(i, 3)) | $f_str   | $p_str   | $w_str")
-    end
-end

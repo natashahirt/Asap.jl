@@ -136,7 +136,7 @@ Solves the eigenvalue problem: (K + λ·Kg)φ = 0
 - `n::Int`: Number of buckling modes to compute (default: 6)
 
 # Returns
-- `BucklingResult`: Contains load factors, mode shapes, and summary methods
+- `BucklingResult`: Contains load factors and mode shapes
 
 # Prerequisites
 - Model must have loads applied
@@ -155,8 +155,6 @@ else
     println("Column will buckle at ", result.load_factors[1], " × P")
 end
 
-# Pretty print
-print_buckling_summary(result)
 ```
 
 # Notes
@@ -185,7 +183,7 @@ the stress state (e.g., uniform compression).
 - `n::Int`: Number of buckling modes to compute (default: 6)
 
 # Returns
-- `BucklingResult`: Contains load factors, mode shapes, and summary methods
+- `BucklingResult`: Contains load factors and mode shapes
 
 # Example
 ```julia

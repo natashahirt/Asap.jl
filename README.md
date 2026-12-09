@@ -220,7 +220,6 @@ solve!(model)
 
 # Modal analysis
 modal_result = modal_analysis(model; n_modes=10)
-print_modal_summary(modal_result)
 
 # Access results
 println("\\nFirst 3 natural frequencies: ", round.(modal_result.frequencies[1:3], digits=2), " Hz")
@@ -975,9 +974,6 @@ result.periods       # Periods [s]
 result.mode_shapes   # Mode shape matrix (columns = modes)
 result.omegas        # Angular frequencies [rad/s]
 
-# Pretty print summary
-print_modal_summary(result)
-
 # Mass matrix options
 result = modal_analysis(model; n_modes=6, mass_type=MASS_LUMPED)
 ```
@@ -1000,8 +996,6 @@ result.n_modes       # Number of modes computed
 # λ > 1.0 → Structure is stable under current loads
 # λ < 1.0 → Structure will buckle before reaching full load
 # λ = 1.0 → At critical load
-
-print_buckling_summary(result)
 
 # Convenience functions
 critical_load_factor(model)  # Just λ₁
@@ -1040,8 +1034,6 @@ result = solve_pdelta!(model; max_iter=10, tol=1e-3)
 result.converged      # Did iteration converge?
 result.iterations     # Number of iterations
 result.amplification  # max lateral (X, Y) translation, second order / first order (NaN if no sway)
-
-print_pdelta_summary(result)
 ```
 
 `amplification` is a model-wide displacement ratio, not a code amplifier. Code

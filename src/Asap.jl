@@ -244,7 +244,6 @@ export natural_frequencies
 export mode_shapes
 export assemble_mass_matrix
 export assemble_mass_matrix!
-export print_modal_summary
 
 # SECOND-ORDER ANALYSIS - P-delta, buckling
 include("Nonlinear/_nonlinear.jl")
@@ -261,8 +260,6 @@ export solve_pdelta!
 export critical_load_factor
 export is_stable
 # Summary printing
-export print_buckling_summary
-export print_pdelta_summary
 
 # Sensitivities of modes, buckling and P-Δ (register A-14; need `using ForwardDiff`).
 # After Dynamics and Nonlinear: they take ModalResult / BucklingResult and the mass and
