@@ -180,21 +180,9 @@ function VaultShell(
     # ===========================================================================
     want_refinement = h_near !== nothing && !isempty(refine_pts)
     
-    tol_dedup = 1e-6
-    
     if want_refinement
         # ── Minimal seed + Ruppert refinement ──
-        seed_points = copy(boundary_pts)
-        grid = _merge_grid(seed_points, tol_dedup)
-        
-        interior_node_map = Dict{Int, Int}()
-        for (idx, pt) in enumerate(interior_node_pts)
-            if _within(grid, pt, tol_dedup) == 0 &&
-               (_point_in_polygon(pt, boundary_pts) ||
-                _is_on_boundary_edge(pt, boundary_pts, tol_dedup))
-                interior_node_map[idx] = _push!(grid, pt)
-            end
-        end
+        seed_points, interior_node_map = _generate_mesh_points(boundary_pts, 1, interior_node_pts)
         
         boundary_loop = vcat(collect(1:nc), [1])
         tri = DT.triangulate(seed_points; boundary_nodes=[boundary_loop], rng=_mesh_rng())

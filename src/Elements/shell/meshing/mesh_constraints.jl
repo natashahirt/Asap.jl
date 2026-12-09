@@ -135,6 +135,10 @@ Vertices outside the boundary polygon (and not on its edge) are dropped; the
 polyline is simply broken there (the two segments touching a dropped vertex are
 omitted). Callers must ensure no other mesh point lies on a segment interior, or
 `DT.triangulate` will split the constrained edge at that point.
+
+Constrained vertices outrank generated points (the callers drop those within tol of a
+line). A vertex within tol of a point already in `all_points` (a corner, an interior
+Node or a patch vertex) maps onto that point.
 """
 function _add_constrained_line_geometry!(
     all_points::Vector{Tuple{Float64, Float64}},
@@ -142,7 +146,7 @@ function _add_constrained_line_geometry!(
     boundary_pts::Vector{Tuple{Float64, Float64}}
 )
     tol = 1e-6
-    grid = _merge_grid(all_points, tol)  # a vertex within tol of a point maps to it
+    grid = _merge_grid(all_points, tol)
 
     segments = Set{Tuple{Int, Int}}()
 
