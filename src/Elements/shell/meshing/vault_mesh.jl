@@ -69,7 +69,7 @@ function VaultShell(
     target_edge_length::Union{Real, Nothing} = 0.25,
     refinement_edge_length::Union{Real, Nothing} = nothing,
     refinement_radius::Union{Real, Nothing} = nothing,
-    refinement_targets::Union{Symbol, Vector{Node}, Nothing} = :auto,
+    refinement_targets::Union{Symbol, Vector{Node}} = :auto,
     mesh_density_warn_shortest_side_m::Union{Float64, Nothing} = nothing,
 )
     length(corner_input) == 4 || throw(ArgumentError(

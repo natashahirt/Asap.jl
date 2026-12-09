@@ -128,7 +128,7 @@ function Shell(
     target_edge_length::Union{Real, Nothing} = nothing,
     refinement_edge_length::Union{Real, Nothing} = nothing,
     refinement_radius::Union{Real, Nothing} = nothing,
-    refinement_targets::Union{Symbol, Vector{Node}, Nothing} = :auto,
+    refinement_targets::Union{Symbol, Vector{Node}} = :auto,
     mesh_density_warn_shortest_side_m::Union{Float64, Nothing} = nothing,
 ) where N
     nc = length(corners)
@@ -182,7 +182,6 @@ function Shell(
     #   :auto (default) — auto-detect from interior_nodes + patches
     #   :none           — no refinement targets (uniform mesh even with h_near set)
     #   Vector{Node}    — explicit list of points to refine around
-    #   nothing         — treated as :auto (backwards compatibility)
     refine_pts = if h_near !== nothing
         if refinement_targets isa Vector
             # Explicit targets (Vector{Node})
@@ -191,7 +190,7 @@ function Shell(
         elseif refinement_targets === :none
             Tuple{Float64, Float64}[]
         else
-            # :auto or nothing — auto-detect from interior features
+            # :auto — auto-detect from interior features
             _collect_refinement_targets(interior_nodes, interior_patches)
         end
     else
@@ -396,7 +395,7 @@ function Shell(
     target_edge_length::Union{Real, Nothing} = 0.25,
     refinement_edge_length::Union{Real, Nothing} = nothing,
     refinement_radius::Union{Real, Nothing} = nothing,
-    refinement_targets::Union{Symbol, Vector{Node}, Nothing} = :auto,
+    refinement_targets::Union{Symbol, Vector{Node}} = :auto,
     mesh_density_warn_shortest_side_m::Union{Float64, Nothing} = nothing,
 ) where N
     return Shell(corners, n, section; 
