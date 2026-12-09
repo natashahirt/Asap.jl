@@ -218,7 +218,7 @@ end
 function _eq_pressure!(acc::_EqSum, load::AreaLoad)
     d = load.direction
     for sh in load.shells
-        _eq_shell_pressure!(acc, sh, load.pressure, d)
+        _eq_shell_pressure!(acc, sh, _shell_pressure(load, sh), d)
     end
     return acc
 end

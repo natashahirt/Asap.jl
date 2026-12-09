@@ -144,8 +144,8 @@
         @test av.direction == (0.0, 0.0, -1.0)
         sw = SelfWeight([shell]; g = ustrip(u"m/s^2", 32.174u"ft/s^2"))
         @test sw._selfweight_g ≈ 32.174 * ft rtol = rtol
-        @test sw.pressure ≈ 2400.0 * 0.2 * 32.174 * ft rtol = rtol
-        @test SelfWeight([shell]).pressure == SelfWeight([shell]; g = 9.80665).pressure   # m/s²
+        @test Asap._shell_pressure(sw, shell) ≈ 2400.0 * 0.2 * 32.174 * ft rtol = rtol
+        @test SelfWeight([shell])._selfweight_g == SelfWeight([shell]; g = 9.80665)._selfweight_g   # m/s²
         # the plain-Real core constructors agree with the SI Quantity ones
         @test LineLoad(el, [0.0, 0.0, -2000.0]).value == LineLoad(el, [0.0, 0.0, -2.0]u"kN/m").value
         @test TributaryLoad(el, [0.0, 1.0], [1.5, 2.0], 5000.0).widths ==

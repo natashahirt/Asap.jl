@@ -911,10 +911,14 @@ Line load intensity at each breakpoint is `width × pressure` (N/m).
 
 ## `SelfWeight`
 
-Automatic self-weight from shell properties (`p = ρ × t × g`).
+Automatic self-weight from shell properties: each shell gets its own pressure
+`p = ρ × t × g` (Σ ply ρ × thickness × g for a `CompositeShellTri3`), read from the
+shell whenever the load is assembled, so mixed thicknesses and a thickness changed
+later are carried. The load has no single `pressure` (reading it throws). Distributed
+to beams, its shells must share one areal density.
 
 ```julia
-# Shell self-weight (requires ρ in ShellSection)
+# Shell self-weight (ρ is a required keyword of ShellSection)
 section = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
 shells = Shell(corners, section)
 

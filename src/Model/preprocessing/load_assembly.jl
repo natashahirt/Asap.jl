@@ -147,15 +147,15 @@ Behavior depends on `load.distribute_to`:
 function populate_load!(model::AbstractModel, load::AreaLoad)
     if load.distribute_to == :nodes
         # FEM approach: inline nodal forces — zero allocations
-        p = load.pressure
         d1, d2, d3 = load.direction
-        _accumulate_shell_pressure!(model.P, load.shells, p, d1, d2, d3)
+        _accumulate_shell_pressure!(model.P, load, load.shells, d1, d2, d3)
     else
         # Tributary approach: the split is cached with the geometry it was built from
         # and rebuilt whenever that geometry differs (`_tributary_split!`, A-36).
         split = _tributary_split!(load; assembly = true)
+        p = _tributary_pressure(load)
         for trib_load in split
-            trib_load.pressure = load.pressure
+            trib_load.pressure = p
         end
         
         # Apply each tributary load
@@ -175,14 +175,15 @@ assembly and the sensitivity path call it.
 _shell_pressure_per_node(p, area, nnodes) = p * area / nnodes
 
 """
-Add an area load's nodal forces. `shells` is stored as
-`Vector{<:ShellElement}`; the barrier makes `area` and `nodes` concrete.
+Add an area load's nodal forces, each shell at its own pressure (`_shell_pressure`).
+`shells` (the load's) is stored as `Vector{<:ShellElement}`; the barrier makes `area`
+and `nodes` concrete.
 """
 function _accumulate_shell_pressure!(
-    P::Vector{Float64}, shells::Vector{S}, p::Float64, d1::Float64, d2::Float64, d3::Float64,
+    P::Vector{Float64}, load::AreaLoad, shells::Vector{S}, d1::Float64, d2::Float64, d3::Float64,
 ) where {S}
     @inbounds for shell in shells
-        fpn = _shell_pressure_per_node(p, shell.area, length(shell.nodes))
+        fpn = _shell_pressure_per_node(_shell_pressure(load, shell), shell.area, length(shell.nodes))
         for node in shell.nodes
             gid = node.globalID
             P[gid[1]] += fpn * d1
@@ -270,7 +271,7 @@ nodal forces depend on, apart from node positions:
   beam);
 - the raw bits of each Float64 input, in SI: magnitude, position, widths, breakpoints,
   direction, the element's length and eccentricity (with A and ρ for GravityLoad), and for AreaLoad
-  its SelfWeight g and each shell's area.
+  its SelfWeight g and each shell's area (and, for a SelfWeight, each shell's areal density).
 The record is one flat `Vector{UInt64}`. The sensitivities replay the same emission
 in check mode and compare it entry by entry (`_check_stored_loads`). That comparison
 is exact: no hashing, no sums, and NaN and −0.0 compare as their bits. It needs one
@@ -359,17 +360,18 @@ function _fp_load!(c::_FPCursor, l::TributaryLoad)
     for m in l.moments; _fp_dir!(c, m); end
 end
 function _fp_load!(c::_FPCursor, l::AreaLoad)
-    _fp!(c, 7); _fp!(c, l.pressure); _fp_dir!(c, l.direction)
+    _fp!(c, 7); _fp!(c, getfield(l, :pressure)); _fp_dir!(c, l.direction)
     _fp!(c, l._selfweight_g)
-    _fp_shells!(c, l.shells)
+    _fp_shells!(c, l.shells, !isnan(l._selfweight_g))
     d = l.distribute_to
     d isa Symbol ? _fp_id!(c, d) : _fp_ids!(c, d)
     _fp_ids!(c, l.interior_beams)
 end
-function _fp_shells!(c::_FPCursor, shells::AbstractVector)
+function _fp_shells!(c::_FPCursor, shells::AbstractVector, selfweight::Bool)
     _fp!(c, length(shells))
     for sh in shells
         _fp_id!(c, sh); _fp!(c, sh.area::Float64)
+        selfweight && _fp!(c, _areal_density(sh)::Float64)
     end
 end
 function _fp_ids!(c::_FPCursor, xs::AbstractVector)
