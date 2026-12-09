@@ -125,30 +125,57 @@ using Unitful
         # The interior node should be the primary load path to the column
     end
     
-    @testset "Interior node at corner position is handled correctly" begin
-        # Edge case: what if interior node is at same position as corner?
-        # The corner node should take precedence (it's added first)
-        
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n2 = Asap.Node([4.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n3 = Asap.Node([4.0u"m", 4.0u"m", 0.0u"m"], :pinned)
-        n4 = Asap.Node([0.0u"m", 4.0u"m", 0.0u"m"], :pinned)
-        
-        # Interior node at same position as corner - should be ignored/deduplicated
-        duplicate_corner = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        
+    @testset "A second Node on an occupied mesh point throws; the same Node is accepted" begin
+        # Nodes closer than 1e-6 m share one mesh point. A distinct second Node
+        # there used to be left out of the mesh silently, so it was not connected
+        # to the shell (the docstring promises the interior Nodes themselves are
+        # used). Now it throws; passing the same Node twice is fine.
+        corners() = (Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned),
+                     Asap.Node([4.0u"m", 0.0u"m", 0.0u"m"], :pinned),
+                     Asap.Node([4.0u"m", 4.0u"m", 0.0u"m"], :pinned),
+                     Asap.Node([0.0u"m", 4.0u"m", 0.0u"m"], :pinned))
         sec = Asap.ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
-        
-        shells = Asap.Shell((n1, n2, n3, n4), sec;
-            interior_nodes = [duplicate_corner],
-            edge_support_type = :pinned
-        )
-        
-        all_nodes = Asap.get_nodes(shells)
-        
-        # The corner n1 should be used, not the duplicate
-        @test n1 in all_nodes
-        # duplicate_corner at same position might not be added since boundary takes priority
+        for kw in ((;), (; refinement_edge_length = 0.5))
+            c = corners()
+            dup = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)      # on corner c[1]
+            @test_throws r"nodes closer than 1e-6 m share a mesh point" Asap.Shell(
+                c, sec; interior_nodes = [dup], kw...)
+            c = corners()
+            @test c[1] in Asap.get_nodes(Asap.Shell(c, sec; interior_nodes = [c[1]], kw...))
+            a = Asap.Node([2.0u"m", 2.0u"m", 0.0u"m"], :free)
+            b = Asap.Node([(2.0 + 9e-7)u"m", 2.0u"m", 0.0u"m"], :free)
+            @test_throws r"is [89]\.\d+e-7 m from the node at" Asap.Shell(
+                corners(), sec; interior_nodes = [a, b], kw...)
+            b = Asap.Node([(2.0 + 1.1e-6)u"m", 2.0u"m", 0.0u"m"], :free)
+            if isempty(kw)
+                ns = Asap.get_nodes(Asap.Shell(corners(), sec; interior_nodes = [a, b], kw...))
+                @test any(n -> n === a, ns) && any(n -> n === b, ns)
+            else
+                # Refinement makes a sliver between two interior points this close
+                # (and at 1e-5 m); its corners are welded, and that Node used to be lost silently.
+                for d in (1.1e-6, 1e-5)
+                    b = Asap.Node([(2.0 + d)u"m", 2.0u"m", 0.0u"m"], :free)
+                    @test_throws r"is in no mesh triangle" Asap.Shell(
+                        corners(), sec; interior_nodes = [a, b], kw...)
+                end
+            end
+            @test Asap.get_nodes(Asap.Shell(corners(), sec; interior_nodes = [a, a], kw...)) |>
+                  ns -> count(n -> n === a, ns) == 1
+        end
+        # A caller Node the mesh leaves out throws: outside the boundary, inside
+        # a hole, or welded away (here the corner, through refinement slivers to an
+        # interior Node 1.13e-4 m from it).
+        for (kw, inner) in (((;), (5.0, 2.0)), ((;), (2.0, 2.0)),
+                            ((; refinement_edge_length = 0.5), (8e-5, 8e-5)))
+            nd = Asap.Node([inner[1] * u"m", inner[2] * u"m", 0.0u"m"], :free)
+            h = inner == (2.0, 2.0) ? (; holes = [[(1.5, 1.5), (2.5, 1.5), (2.5, 2.5), (1.5, 2.5)]]) : (;)
+            @test_throws r"is in no mesh triangle" Asap.Shell(corners(), sec;
+                interior_nodes = [nd], kw..., h...)
+        end
+        # Vaults place their interior Nodes the same way.
+        c = corners()
+        @test_throws r"share a mesh point" Asap.VaultShell(c, sec, (1.0, 0.0), 0.5;
+            interior_nodes = [Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)])
     end
     
 end

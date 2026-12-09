@@ -104,11 +104,51 @@ function _create_shells_from_tri(
 end
 
 """
+Put interior Node `nd` on mesh point `k`. Throws if `k` already holds a different
+Node: two Nodes closer than 1e-6 m share one mesh point, and the second would be
+left out of the mesh (not connected to the shell).
+"""
+function _place_interior_node!(node_map::Dict{Int, Node}, k::Int, nd::Node)
+    old = get(node_map, k, nd)
+    if old !== nd
+        d = hypot(nd.position[1] - old.position[1], nd.position[2] - old.position[2])
+        throw(ArgumentError("interior node at $(nd.position) is $d m from the node at " *
+                            "$(old.position); nodes closer than 1e-6 m share a mesh point, " *
+                            "so pass one Node"))
+    end
+    node_map[k] = nd
+    return node_map
+end
+
+"""
+Throw if a caller's Node (a corner or an interior Node) is a corner of none of
+`shells`. Such a Node is left out of the mesh, not connected to the shell: an
+interior Node outside the boundary or inside a hole, one on a boundary edge that
+the triangulation leaves outside, or one welded away with corners closer than
+1e-4 m (`collapse_degenerate_shells!`, which can chain through refinement
+slivers).
+"""
+function _check_nodes_kept(shells, corners, interior_nodes::Vector{Node})
+    kept = Base.IdSet{Node}(nd for el in shells for nd in el.nodes)
+    for nd in Iterators.flatten((corners, interior_nodes))
+        nd in kept || throw(ArgumentError(
+            "node at $(nd.position) is in no mesh triangle (outside the shell boundary, " *
+            "inside a hole, or welded to a node within 1e-4 m); the shell would not be " *
+            "connected to it"))
+    end
+    return nothing
+end
+
+"""
 Generate mesh points including interior nodes.
 Returns (all_points, interior_node_point_indices).
 
 The second return value maps input interior node index → output point index,
 allowing the caller to reuse actual Node objects instead of creating new ones.
+An interior node within `tol` of a corner or an earlier interior node maps to
+that point; the caller places it with `_place_interior_node!`, which allows it
+only when it is the same Node. Nodes outside the boundary are not mapped; the
+caller's `_check_nodes_kept` names them.
 """
 function _generate_mesh_points(
     boundary_pts::Vector{Tuple{Float64, Float64}}, 
@@ -131,10 +171,9 @@ function _generate_mesh_points(
     grid = _merge_grid(points, tol)
     interior_node_map = Dict{Int, Int}()  # input idx → point idx
     for (idx, pt) in enumerate(interior_node_pts)
-        if _within(grid, pt, tol) == 0 &&
-           (_point_in_polygon(pt, boundary_pts) || _is_on_boundary_edge(pt, boundary_pts, tol))
-            interior_node_map[idx] = _push!(grid, pt)
-        end
+        _point_in_polygon(pt, boundary_pts) || _is_on_boundary_edge(pt, boundary_pts, tol) || continue
+        k = _within(grid, pt, tol)  # a node closer than tol shares that point
+        interior_node_map[idx] = k > 0 ? k : _push!(grid, pt)
     end
     n <= 1 && return points, interior_node_map
 
