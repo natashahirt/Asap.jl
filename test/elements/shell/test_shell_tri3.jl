@@ -351,7 +351,7 @@ using Random
                 w = (j == 1 || j == ny + 1) ? 0.5 / ny : 1.0 / ny
                 push!(loads, Asap.NodeForce(grid[end, j], [0.0u"N", -P * w * u"N", 0.0u"N"]))
             end
-            model = Asap.ShellModel(vec(grid), shells, loads)
+            model = Model(vec(grid), shells, loads)
             Asap.solve!(model)
             assert_equilibrium(model)
             return -sum(grid[end, j].displacement[2] for j in 1:(ny + 1)) / (ny + 1)

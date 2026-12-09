@@ -6,7 +6,7 @@ Floor diaphragm superelement tests
 retained (boundary) nodes by static condensation, S = K_bb − K_bi K_ii⁻¹ K_ib.
 
 The reference for every "condensed equals full" check is an independent Asap
-`ShellModel` solve of the same mesh built from `membrane_only = true` `ShellTri3`
+shell-only `Model` solve of the same mesh built from `membrane_only = true` `ShellTri3`
 elements (Asap's own 18-DOF assembly + `solve!`), with w and all rotations fixed.
 Static condensation is exact for loads on retained DOFs only, so the two must agree
 to round-off. Tolerance for displacement agreement: ‖u_c − u_full‖ ≤ 1e-9·‖u_full‖
@@ -51,7 +51,7 @@ end
 
 _fc_nodes_of(shells) = unique(n for s in shells for n in s.nodes)
 
-"""Reference: full membrane solve in an Asap ShellModel (membrane_only elements on the
+"""Reference: full membrane solve in an Asap shell-only Model (membrane_only elements on the
 same nodes). `fixed` nodes are pinned in plane; `loads` maps node => (Fx, Fy) [N].
 Returns Dict node => (ux, uy) [m]."""
 function _fc_full_solve(mem_shells, fixed, loads)
@@ -60,7 +60,7 @@ function _fc_full_solve(mem_shells, fixed, loads)
         n.dof = any(f -> f === n, fixed) ? fill(false, 6) : [true, true, false, false, false, false]
     end
     ld = Asap.AbstractLoad[Asap.NodeForce(n, [f[1] * u"N", f[2] * u"N", 0.0u"N"]) for (n, f) in loads]
-    model = Asap.ShellModel(nodes, mem_shells, ld)
+    model = Model(nodes, mem_shells, ld)
     Asap.solve!(model)
     assert_equilibrium(model)
     return Dict(n => (n.displacement[1], n.displacement[2]) for n in nodes)
@@ -94,7 +94,7 @@ const _FC_TOL = 1e-9
         # A 6 × 4 floor, 8 m × 6 m. Retained: corners, mid-edges and one interior
         # "column". Two corners pinned, in-plane loads only at retained nodes.
         # Static condensation is exact for this load pattern, so retained-node
-        # displacements must match the full ShellModel solve to round-off.
+        # displacements must match the full shell-only Model solve to round-off.
         grid = _fc_grid_nodes(6, 4, 8.0, 6.0)
         full = _fc_shells(grid)                       # full shells (bending etc.)
         mem = _fc_shells(grid; membrane_only = true)  # reference model elements

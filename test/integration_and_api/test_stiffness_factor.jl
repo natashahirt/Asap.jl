@@ -15,7 +15,7 @@ function _sf_cantilever()
     n1 = Node([0.0, 0.0, 0.0], :fixed)
     n2 = Node([3.0, 0.0, 0.0], :free)
     n3 = Node([6.0, 0.0, 0.0], :free)
-    m = FrameModel([n1, n2, n3], [Element(n1, n2, _SF_SEC), Element(n2, n3, _SF_SEC)],
+    m = Model([n1, n2, n3], [Element(n1, n2, _SF_SEC), Element(n2, n3, _SF_SEC)],
                    AbstractLoad[NodeForce(n3, [0.0, 0.0, -1000.0])])
     process!(m)
     return m
@@ -27,7 +27,7 @@ function _sf_linked()
     n1 = Node([0.0, 0.0, 0.0], :fixed)
     n2 = Node([0.0, 0.0, 3.0], :free)
     n3 = Node([0.5, 0.0, 3.0], :free)
-    m = FrameModel([n1, n2, n3], [Element(n1, n2, _SF_SEC)],
+    m = Model([n1, n2, n3], [Element(n1, n2, _SF_SEC)],
                    AbstractLoad[NodeForce(n3, [1000.0, 0.0, -1000.0])])
     links = [RigidLink(n2, n3)]
     process!(m)
@@ -44,7 +44,7 @@ function _sf_plate()
         push!(sh, ShellTri3((a, b, c), 0.2, 30e9, 0.2; ρ = 0.0))
         push!(sh, ShellTri3((a, c, d), 0.2, 30e9, 0.2; ρ = 0.0))
     end
-    m = ShellModel(vec(grid), sh, AbstractLoad[NodeForce(grid[3, 3], [0.0, 0.0, -1000.0])])
+    m = Model(vec(grid), sh, AbstractLoad[NodeForce(grid[3, 3], [0.0, 0.0, -1000.0])])
     process!(m)
     return m, grid
 end
@@ -78,7 +78,7 @@ end
     @testset "an unprocessed model is refused" begin
         n1 = Node([0.0, 0.0, 0.0], :fixed)
         n2 = Node([3.0, 0.0, 0.0], :free)
-        m = FrameModel([n1, n2], [Element(n1, n2, _SF_SEC)],
+        m = Model([n1, n2], [Element(n1, n2, _SF_SEC)],
                        AbstractLoad[NodeForce(n2, [0.0, 0.0, -1.0])])
         @test_throws ArgumentError factor_stiffness(m)
     end
@@ -114,7 +114,7 @@ end
     @testset "refactor!: same pattern reuses the symbolic analysis, a new one factors afresh" begin
         m = _sf_cantilever()
         f = factor_stiffness(m)
-        el = m.elements[2]
+        el = m.frame_elements[2]
         s = el.section
         el.section = Section(s.A, 2 * s.E, s.G, s.Ix, s.Iy, s.J, s.ρ)
         update!(m; values_only = true)
@@ -266,7 +266,7 @@ end
 
     @testset "Ψ edited without process! throws" begin
         m = _sf_cantilever()
-        m.elements[1].Ψ = 0.3
+        m.frame_elements[1].Ψ = 0.3
         @test_throws ArgumentError factor_stiffness(m)
         process!(m)
         @test factor_stiffness(m) isa StiffnessFactor
@@ -294,10 +294,6 @@ end
         @test_throws ArgumentError factor_stiffness(ml; links = links, geometric_stiffness = Kgl)
     end
 
-    @testset "exclude_shells needs a Model" begin
-        @test_throws ArgumentError factor_stiffness(_sf_cantilever(); exclude_shells = true)
-    end
-
     @testset "other links tying as many DOFs factor afresh" begin
         # Two columns; the loaded slave n3 is tied to the left top (links A) or to the
         # right top (links B): 6 tied DOFs either way, different responses.
@@ -305,7 +301,7 @@ end
             n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([0.0, 0.0, 3.0], :free)
             n3 = Node([0.5, 0.0, 3.0], :free)
             n4 = Node([1.0, 0.0, 0.0], :fixed); n5 = Node([1.0, 0.0, 3.0], :free)
-            m = FrameModel([n1, n2, n3, n4, n5],
+            m = Model([n1, n2, n3, n4, n5],
                            [Element(n1, n2, _SF_SEC), Element(n4, n5, _SF_SEC)],
                            AbstractLoad[NodeForce(n3, [1000.0, 0.0, -1000.0])])
             process!(m)
@@ -344,7 +340,7 @@ end
         o1 = Node([5.0, 0.0, 0.0], :fixed)
         o2 = Node([5.0, 0.0, 3.0], :free)
         o3 = Node([5.0, 0.0, 6.0], :free)
-        other = FrameModel([o1, o2, o3], [Element(o1, o2, _SF_SEC), Element(o2, o3, _SF_SEC)],
+        other = Model([o1, o2, o3], [Element(o1, o2, _SF_SEC), Element(o2, o3, _SF_SEC)],
                            AbstractLoad[NodeForce(o3, [1.0, 0.0, 0.0])])
         process!(other)
         @test !any(n -> n === o2, m.nodes) && o2.globalID == m.nodes[2].globalID
@@ -370,11 +366,11 @@ end
         # mixed releases: an abstractly typed element vector (Vector{Element})
         a = Node([0.0, 0.0, 0.0], :fixed); b = Node([3.0, 0.0, 0.0], :free)
         c = Node([6.0, 0.0, 0.0], :fixed)
-        mr = FrameModel([a, b, c], Element[Element(a, b, _SF_SEC; release = :freefixed),
+        mr = Model([a, b, c], Element[Element(a, b, _SF_SEC; release = :freefixed),
                                             Element(b, c, _SF_SEC)],
                         AbstractLoad[NodeForce(b, [0.0, 0.0, -1000.0])])
         process!(mr)
-        @test !isconcretetype(eltype(mr.elements))
+        @test !isconcretetype(eltype(mr.frame_elements))
         fr = factor_stiffness(mr)
         @test allocs(Asap._check_factor_state, fr, mr) == 0
         @test allocs(Asap._frame_record!, fr.sections, fr.eccentricities, mr) == 0
@@ -382,7 +378,7 @@ end
         @test allocs(Asap._check_geometry, ms) == 0
         @test allocs(Asap._check_factor_state, factor_stiffness(ms), ms) == 0
         mm = Model(vec(grid), Element[Element(grid[1, 1], grid[3, 3], _SF_SEC)],
-                   ms.elements, AbstractLoad[NodeForce(grid[3, 3], [0.0, 0.0, -1000.0])])
+                   ms.shell_elements, AbstractLoad[NodeForce(grid[3, 3], [0.0, 0.0, -1000.0])])
         process!(mm)
         @test allocs(Asap._check_geometry, mm) == 0
         fm = factor_stiffness(mm)

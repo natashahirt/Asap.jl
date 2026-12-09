@@ -307,7 +307,7 @@ end
             
             # No loads needed - we prescribe stress directly
             loads = Asap.AbstractLoad[]
-            model = Asap.ShellModel(nodes, elements, loads)
+            model = Model(nodes, elements, loads)
             Asap.process!(model)
             
             # Prescribe unit uniaxial compression
@@ -353,7 +353,7 @@ end
         apply_simply_supported_bc!(nodes, edge_nodes)
         
         loads = Asap.AbstractLoad[]
-        model = Asap.ShellModel(nodes, elements, loads)
+        model = Model(nodes, elements, loads)
         Asap.process!(model)
         
         # Unit biaxial compression
@@ -389,7 +389,7 @@ end
         apply_simply_supported_bc!(nodes, edge_nodes)
         
         loads = Asap.AbstractLoad[]
-        model = Asap.ShellModel(nodes, elements, loads)
+        model = Model(nodes, elements, loads)
         Asap.process!(model)
         
         # Uniaxial
@@ -399,7 +399,7 @@ end
         # Biaxial (need fresh model since process! might cache things)
         nodes2, elements2, edge_nodes2 = create_plate_mesh(a, a, n, n, E, ν, t)
         apply_simply_supported_bc!(nodes2, edge_nodes2)
-        model2 = Asap.ShellModel(nodes2, elements2, loads)
+        model2 = Model(nodes2, elements2, loads)
         Asap.process!(model2)
         
         σ_bi = [-1.0, -1.0, 0.0]
@@ -435,7 +435,7 @@ end
     apply_simply_supported_bc!(nodes, edge_nodes)
     
     loads = Asap.AbstractLoad[]
-    model = Asap.ShellModel(nodes, elements, loads)
+    model = Model(nodes, elements, loads)
     Asap.process!(model)
     
     σ_unit = [-1.0, 0.0, 0.0]

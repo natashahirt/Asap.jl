@@ -192,14 +192,6 @@ end
         @test abs(δy / (H / (P * k) * (tan(k * L) - k * L)) - 1) < 1e-5
     end
 
-    @testset "FrameModel method of solve_pdelta! gives the same closed form" begin
-        P = 0.5P_e
-        model, tip = _nx_column(16, L, :free; P, H)
-        fm = FrameModel(model.nodes, model.frame_elements, model.loads)   # same, unprocessed, nodes and elements
-        res = solve_pdelta!(fm; max_iter = 50, tol = 1e-12)
-        @test res.converged
-        @test abs(fm.u[tip.globalID[1]] / δ_exact(P) - 1) < 1e-5
-    end
 
     @testset "P → 0 limit is first order" begin
         δ, _, _ = _nx_pdelta_tip(4, L, 0.0, H)

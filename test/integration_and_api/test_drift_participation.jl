@@ -22,7 +22,7 @@ using LinearAlgebra: dot, norm
         sec = Section(A * u"m^2", E * u"Pa", 80.0e9u"Pa",
                       1.0e-5u"m^4", 1.0e-5u"m^4", 1.0e-6u"m^4", 7850.0u"kg/m^3")
         el = Element(n1, n2, sec)
-        model = FrameModel([n1, n2], [el],
+        model = Model([n1, n2], [el],
                            [NodeForce(n2, [P * 1.0u"N", 0.0u"N", 0.0u"N"])])
         solve!(model)
         assert_equilibrium(model)
@@ -56,7 +56,7 @@ using LinearAlgebra: dot, norm
                  for x in range(0.0, Ltot; length = nseg + 1)]
         els = [Element(nodes[i], nodes[i + 1], sec) for i in 1:nseg]
         tip = nodes[end]
-        model = FrameModel(nodes, els,
+        model = Model(nodes, els,
                            [NodeForce(tip, [0.0u"N", 0.0u"N", -P * 1.0u"N"])])
         solve!(model)
         assert_equilibrium(model)
@@ -93,7 +93,7 @@ using LinearAlgebra: dot, norm
         c1 = Element(n1, n2, col)                          # columns bend in X–Z
         c2 = Element(n4, n3, col)
         gb = Element(n2, n3, beam)                         # girder
-        model = FrameModel([n1, n2, n3, n4], [c1, c2, gb],
+        model = Model([n1, n2, n3, n4], [c1, c2, gb],
                            [NodeForce(n2, [P * 1.0u"N", 0.0u"N", 0.0u"N"])])
         solve!(model)
         assert_equilibrium(model)
@@ -117,7 +117,7 @@ using LinearAlgebra: dot, norm
         sec = Section(1.0e-2u"m^2", 200.0e9u"Pa", 80.0e9u"Pa",
                       5.0e-5u"m^4", 5.0e-5u"m^4", 1.0e-6u"m^4", 7850.0u"kg/m^3")
         el = Element(n1, n2, sec)
-        model = FrameModel([n1, n2], [el],
+        model = Model([n1, n2], [el],
                            [NodeForce(n2, [0.0u"N", 0.0u"N", -1000.0u"N"])])
         solve!(model)
         assert_equilibrium(model)
@@ -147,7 +147,7 @@ using LinearAlgebra: dot, norm
         mid  = Node([0.0u"m", 0.0u"m", h * 1.0u"m"], :free)
         top  = Node([0.0u"m", 0.0u"m", 2h * 1.0u"m"], :free)
         e1 = Element(base, mid, sec); e2 = Element(mid, top, sec)
-        model = FrameModel([base, mid, top], [e1, e2],
+        model = Model([base, mid, top], [e1, e2],
             [NodeForce(mid, [5.0e3u"N", 0.0u"N", 0.0u"N"]),
              NodeForce(top, [5.0e3u"N", 0.0u"N", 0.0u"N"])])
         solve!(model)
@@ -198,7 +198,7 @@ using LinearAlgebra: dot, norm
         top2  = Node([0.0u"m", -b * 1.0u"m", h * 1.0u"m"], :free)
         master = Node([0.0u"m", 0.0u"m", h * 1.0u"m"], :free)
         c1 = Element(base1, top1, sec); c2 = Element(base2, top2, sec)
-        model = FrameModel([base1, base2, top1, top2, master], [c1, c2],
+        model = Model([base1, base2, top1, top2, master], [c1, c2],
             [NodeForce(master, [1.0e4u"N", 0.0u"N", 0.0u"N"])])
         links = [RigidLink(master, top1), RigidLink(master, top2)]
         solve!(model, links)
@@ -234,15 +234,15 @@ using LinearAlgebra: dot, norm
             mid  = Node([0.0u"m", 0.0u"m", h * 1.0u"m"], :free)
             top  = Node([0.0u"m", 0.0u"m", 2h * 1.0u"m"], :free)
             e1 = Element(base, mid, s(I1)); e2 = Element(mid, top, s(I))
-            m = FrameModel([base, mid, top], [e1, e2],
+            m = Model([base, mid, top], [e1, e2],
                 [NodeForce(mid, [5.0e3u"N", 0.0u"N", 0.0u"N"]),
                  NodeForce(top, [5.0e3u"N", 0.0u"N", 0.0u"N"])])
             solve!(m); assert_equilibrium(m); m
         end
         I0 = 8.0e-5; ε = 1.0e-3
         m0 = mk(I0); m1 = mk(I0 * (1 + ε))                  # exact perturbed solve
-        ΔK = m1.elements[1].K - m0.elements[1].K            # exact element stiffness delta
-        g = m0.elements[1].globalID
+        ΔK = m1.frame_elements[1].K - m0.frame_elements[1].K            # exact element stiffness delta
+        g = m0.frame_elements[1].globalID
         f = zeros(m0.nDOFs); f[g] .-= ΔK * m0.u[g]          # perturbation load −ΔK u
         Δu = linear_response(m0, f)                          # first-order prediction
         exact = m1.u .- m0.u

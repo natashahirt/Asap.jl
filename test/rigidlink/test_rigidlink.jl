@@ -101,7 +101,7 @@ using SparseArrays: spzeros
         elements = [Element(base1, top1, sec), Element(base2, top2, sec)]
         loads = [NodeForce(master, [H*u"N", 0.0u"N", 0.0u"N"])]
 
-        model = FrameModel(nodes, elements, loads)
+        model = Model(nodes, elements, loads)
         links = [RigidLink(master, top1), RigidLink(master, top2)]
         solve!(model, links)
         assert_equilibrium(model)
@@ -147,7 +147,7 @@ using SparseArrays: spzeros
         elements = [Element(base, C, sec)]
         loads = [NodeForce(W, [0.0u"N", 0.0u"N", -P*u"N"])]
 
-        model = FrameModel(nodes, elements, loads)
+        model = Model(nodes, elements, loads)
         links = [RigidLink(C, W)]
         solve!(model, links)
         assert_equilibrium(model)
@@ -188,7 +188,7 @@ using SparseArrays: spzeros
         elements = [Element(base, C, sec)]
         loads = [NodeMoment(S, [0.0u"N*m", M*u"N*m", 0.0u"N*m"])]
 
-        model = FrameModel(nodes, elements, loads)
+        model = Model(nodes, elements, loads)
         links = [RigidLink(C, S)]
         solve!(model, links)
         assert_equilibrium(model)
@@ -241,7 +241,7 @@ using SparseArrays: spzeros
             nodes = [baseA, baseB, C, S]
             elements = [Element(baseA, C, sec), Element(baseB, S, sec)]
             loads = [NodeMoment(S, [0.0u"N*m", M*u"N*m", 0.0u"N*m"])]
-            model = FrameModel(nodes, elements, loads)
+            model = Model(nodes, elements, loads)
             links = [RigidLink(C, S; release = release)]
             return model, links, baseA, C, S
         end

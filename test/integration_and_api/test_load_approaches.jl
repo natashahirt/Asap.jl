@@ -182,7 +182,7 @@ for (i, beam) in enumerate(beams_t)
     push!(loads_t, Asap.TributaryLoad(beam, positions, widths, pressure*u"Pa", (0.0, 0.0, -1.0)))
 end
 
-model_trib = Asap.FrameModel(
+model_trib = Model(
     [n1_base_t, n2_base_t, n3_base_t, n4_base_t, n1_top_t, n2_top_t, n3_top_t, n4_top_t],
     [col1_t, col2_t, col3_t, col4_t, beam1_t, beam2_t, beam3_t, beam4_t],
     loads_t
@@ -245,7 +245,7 @@ shells_h = [shell1_h, shell2_h, shell3_h, shell4_h]
 beams_h = [beam1_h, beam2_h, beam3_h, beam4_h]
 loads_h = Asap._shell_to_tributary_loads(shells_h, beams_h, pressure)
 
-model_hybrid = Asap.FrameModel(
+model_hybrid = Model(
     [n1_base_h, n2_base_h, n3_base_h, n4_base_h, n1_top_h, n2_top_h, n3_top_h, n4_top_h],
     [col1_h, col2_h, col3_h, col4_h, beam1_h, beam2_h, beam3_h, beam4_h],
     loads_h
@@ -306,7 +306,7 @@ beams_ow = [beam1_ow, beam2_ow, beam3_ow, beam4_ow]
 
 loads_ow = Asap._shell_to_tributary_loads(shells_ow, beams_ow, pressure; axis=[1.0, 0.0])  # One-way X
 
-model_oneway = Asap.FrameModel(
+model_oneway = Model(
     [n1_base_ow, n2_base_ow, n3_base_ow, n4_base_ow, n1_top_ow, n2_top_ow, n3_top_ow, n4_top_ow],
     [col1_ow, col2_ow, col3_ow, col4_ow, beam1_ow, beam2_ow, beam3_ow, beam4_ow],
     loads_ow

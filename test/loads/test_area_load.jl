@@ -137,7 +137,7 @@ using LinearAlgebra
         # Create frame model (no shells in model, shells only define geometry for tributary)
         nodes = [n1_base, n2_base, n3_base, n4_base, n1_top, n2_top, n3_top, n4_top]
         elements = [col1, col2, col3, col4, beam1, beam2, beam3, beam4]
-        model = Asap.FrameModel(nodes, elements, [load])
+        model = Model(nodes, elements, [load])
         
         Asap.process!(model)
         Asap.solve!(model)
@@ -192,7 +192,7 @@ using LinearAlgebra
         
         nodes = [n1_base, n2_base, n3_base, n4_base, n1_top, n2_top, n3_top, n4_top]
         elements = [col1, col2, col3, col4, beam1, beam2, beam3, beam4]
-        model = Asap.FrameModel(nodes, elements, [load])
+        model = Model(nodes, elements, [load])
         
         Asap.process!(model)
         Asap.solve!(model)

@@ -243,7 +243,7 @@ let
     a = Asap.Node([1.3, 1.1, 0.0], :free); b = Asap.Node([1.1, 1.3, 0.0], :free)
     push!(nodes, a, b)
     push!(shells, ShellTri3((nodes[_p5_id(4, 4, 4)], a, b), 0.1, 3e10, 0.2; ρ = 0.0))
-    model = ShellModel(nodes, shells, [NodeMoment(a, [100.0, 0.0, 0.0])])
+    model = Model(nodes, shells, [NodeMoment(a, [100.0, 0.0, 0.0])])
     msg = try
         process!(model); "no error"
     catch err

@@ -174,7 +174,7 @@ end
             nodes[4].dof[3] = false
             shells = [Asap.ShellTri3((nodes[a], nodes[b], nodes[c]), t, E, ν; ρ = 0.0) for (a, b, c) in tris]
             @test sum(s.area for s in shells) ≈ 100.0 rtol = 1e-14
-            model = ShellModel(nodes, shells, loads_of(nodes))
+            model = Model(nodes, shells, loads_of(nodes))
             solve!(model)
             return model, shells
         end
@@ -250,10 +250,10 @@ end
 
         @testset "single node held: near-null mode, throws" begin
             n = nodes3((:fixed, :free, :free))
-            m = ShellModel(n, [tri(n)], [NodeMoment(n[2], [100.0, 0.0, 0.0])])
+            m = Model(n, [tri(n)], [NodeMoment(n[2], [100.0, 0.0, 0.0])])
             @test _p2_lambda_ratio(_p2_assemble_unchecked!(m)) < 1e-7
             n = nodes3((:fixed, :free, :free))
-            err = _p2_process_error(ShellModel(n, [tri(n)], [NodeMoment(n[2], [100.0, 0.0, 0.0])]))
+            err = _p2_process_error(Model(n, [tri(n)], [NodeMoment(n[2], [100.0, 0.0, 0.0])]))
             @test err isa ArgumentError
             @test occursin("shell element 1 (id :shell", err.msg)
             @test occursin("nodes 1 (:node), 2 (:node), 3 (:node)", err.msg)
@@ -325,9 +325,9 @@ end
             process!(m)
             empty!(m.springs)
             @test_throws ArgumentError update!(m)
-            # ShellModel: freeing the second fixed node, then update!.
+            # Shell-only Model: freeing the second fixed node, then update!.
             n = nodes3((:fixed, :fixed, :free))
-            m = ShellModel(n, [tri(n)], [NodeMoment(n[3], [100.0, 0.0, 0.0])])
+            m = Model(n, [tri(n)], [NodeMoment(n[3], [100.0, 0.0, 0.0])])
             process!(m)
             fixnode!(n[2], :free)
             @test_throws ArgumentError update!(m)
@@ -338,7 +338,7 @@ end
                 n = nodes3((:fixed, :free, :free))
                 n4 = Asap.Node([0.7, 0.45, 0.0], :free)
                 shells = [tri(n), Asap.ShellTri3((n[2], n4, n[3]), t, E, ν; ρ = 0.0)]
-                return ShellModel([n; n4], shells, [NodeMoment(n[2], [100.0, 0.0, 0.0])])
+                return Model([n; n4], shells, [NodeMoment(n[2], [100.0, 0.0, 0.0])])
             end
             @test _p2_lambda_ratio(_p2_assemble_unchecked!(build())) > 1e-6
             @test _p2_process_error(build()) === nothing
@@ -349,16 +349,16 @@ end
             n4 = Asap.Node([0.7, 0.45, 0.0], [true, true, false, false, false, false])
             n[2].dof[3:6] .= true
             shells = [tri(n), Asap.ShellTri3((n[2], n4, n[3]), t, E, ν; membrane_only = true, ρ = 0.0)]
-            err = _p2_process_error(ShellModel([n; n4], shells, [NodeMoment(n[2], [100.0, 0.0, 0.0])]))
+            err = _p2_process_error(Model([n; n4], shells, [NodeMoment(n[2], [100.0, 0.0, 0.0])]))
             @test err isa ArgumentError && occursin("shell element 1 (id :shell", err.msg)
         end
 
         @testset "triangle on three pins: near-null mode, throws" begin
             n = nodes3((:pinned, :pinned, :pinned))
-            m = ShellModel(n, [tri(n)], [NodeMoment(n[2], [100.0, 0.0, 0.0])])
+            m = Model(n, [tri(n)], [NodeMoment(n[2], [100.0, 0.0, 0.0])])
             @test _p2_lambda_ratio(_p2_assemble_unchecked!(m)) < 1e-7
             n = nodes3((:pinned, :pinned, :pinned))
-            @test _p2_process_error(ShellModel(n, [tri(n)], [NodeMoment(n[2], [100.0, 0.0, 0.0])])) isa ArgumentError
+            @test _p2_process_error(Model(n, [tri(n)], [NodeMoment(n[2], [100.0, 0.0, 0.0])])) isa ArgumentError
         end
 
         @testset "supports and springs count only if they hold both in-plane rotations" begin
@@ -397,7 +397,7 @@ end
                 Y = X * R(α, 1)'
                 n = [Asap.Node(Y[i, :], i == 1 ? :fixed : :free) for i in 1:3]
                 n[3].dof[4:5] .= false
-                m = ShellModel(n, [tri(n)], [NodeMoment(n[2], [100.0, 0.0, 0.0])])
+                m = Model(n, [tri(n)], [NodeMoment(n[2], [100.0, 0.0, 0.0])])
                 @test _p2_lambda_ratio(_p2_assemble_unchecked!(m)) > 1e-6
                 @test err_with(Y, [1, 2]) === nothing
             end
@@ -407,7 +407,7 @@ end
             n = nodes3((:fixed, :free, :free))
             ply = Asap.Ply("CF", 181e9, 10.3e9, 7.17e9, 0.28, 0.2, 0.0; ρ = 0.0)
             el = Asap.CompositeShellTri3((n[1], n[2], n[3]), Asap.Laminate("one ply", [ply]))
-            err = _p2_process_error(ShellModel(n, [el], [NodeMoment(n[2], [100.0, 0.0, 0.0])]))
+            err = _p2_process_error(Model(n, [el], [NodeMoment(n[2], [100.0, 0.0, 0.0])]))
             @test err isa ArgumentError && occursin("shell element 1 (id :composite_shell", err.msg)
         end
 
@@ -419,7 +419,7 @@ end
             # moment M: θ = M h / (D·A/h) = M h²/(A D), D = E t³/(12(1 − ν²)).
             n = nodes3((:fixed, :free, :fixed))
             Mx = 100.0
-            m = ShellModel(n, [tri(n)], [NodeMoment(n[2], [Mx, 0.0, 0.0])])
+            m = Model(n, [tri(n)], [NodeMoment(n[2], [Mx, 0.0, 0.0])])
             solve!(m)
             A = 0.5 * 0.5 * 0.45
             h = 0.5 * 0.45 / hypot(0.2, 0.45)

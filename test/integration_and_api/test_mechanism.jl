@@ -167,7 +167,7 @@ end
         shells = VaultShell(Tuple(c), ShellSection(0.1, 30e9, 0.2; ρ = 2400.0), (1.0, 0.0), 0.75;
                             target_edge_length = 0.3, edge_support_type = :pinned)
         @test minimum(s.area for s in shells) < 1e-12   # the sliver (≈ 2e-16 m²)
-        m = ShellModel(get_nodes(shells), shells, [AreaLoad(shells, 5000.0; direction = (0.0, 0.0, -1.0))])
+        m = Model(get_nodes(shells), shells, [AreaLoad(shells, 5000.0; direction = (0.0, 0.0, -1.0))])
         e = _mech_err(() -> solve!(m))
         @test e isa AsapAnalysisError && e.kind === :mechanism
         sliver = only(filter(s -> s.area < 1e-12, shells))

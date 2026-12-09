@@ -120,7 +120,7 @@ using LinearAlgebra
         @test length(nodes) == length(unique(nodes))
     end
     
-    @testset "Integration with ShellModel" begin
+    @testset "Integration with a shell-only Model" begin
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         n3 = Node([2.0u"m", 2.0u"m", 0.0u"m"], :fixed)
@@ -132,7 +132,7 @@ using LinearAlgebra
         all_nodes = get_nodes(shells)
         loads = [AreaLoad(shells, 5.0u"kPa")]
         
-        model = ShellModel(all_nodes, shells, loads)
+        model = Model(all_nodes, shells, loads)
         solve!(model)
         assert_equilibrium(model)
         

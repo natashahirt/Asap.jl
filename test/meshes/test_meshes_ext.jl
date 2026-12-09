@@ -127,7 +127,7 @@ _same(a, b) = typeof(a) == typeof(b) &&
         @test [n.dof for n in get_nodes(Shell(mesh, sec))] == [n.dof for n in get_nodes(Shell(xyz, tris, sec))]
         # the same displacements after a solve (pins 1, 3, 5: not collinear; 1, 2, 5 lie on
         # y = 0, a hinge line the load turns the shell about, a mechanism, A-10)
-        solved(sh) = (m = ShellModel(get_nodes(sh), sh, Asap.AbstractLoad[AreaLoad(sh, 5e3)]); solve!(m); m.u)
+        solved(sh) = (m = Model(get_nodes(sh), sh, Asap.AbstractLoad[AreaLoad(sh, 5e3)]); solve!(m); m.u)
         @test solved(Shell(mesh, sec, [1, 3, 5])) == solved(Shell(xyz, tris, sec, [1, 3, 5]))
         # feet; a 2D mesh lies at z = 0
         mft = Meshes.SimpleMesh([P((p .* u"ft")...) for p in xyz], [Meshes.connect(t) for t in tris])

@@ -56,7 +56,7 @@ _loaded(name) = any(k -> k.name == name, keys(Base.loaded_modules))
         patch = ShellPatch([(2.75, 1.75), (3.25, 1.75), (3.25, 2.25), (2.75, 2.25)], stiff; id = :col)
         @test patch.center == (3.0, 2.0)
         slab = Shell(corners, sec; target_edge_length = 0.5, interior_patches = [patch])
-        model = ShellModel(get_nodes(slab), slab, AbstractLoad[AreaLoad(slab, q)])
+        model = Model(get_nodes(slab), slab, AbstractLoad[AreaLoad(slab, q)])
         solve!(model)
         Rz = sum(n.reaction[3] for n in get_nodes(slab))
         @test Rz ≈ q * 24.0 rtol = 1e-9

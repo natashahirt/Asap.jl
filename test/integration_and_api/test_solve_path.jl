@@ -12,7 +12,7 @@ const _SP_SEC = Section(1.0e-2, 200e9, 77e9, 1.0e-4, 5.0e-5, 2.0e-5, 7850.0)
 
 """A processed 3D moment frame on a fixed base, `nx × ny` bays, `nz` storeys. Large
 enough at (8, 8, 6) (2916 free DOFs) for CHOLMOD's supernodal multi-RHS kernels."""
-function _sp_frame(nx, ny, nz; M = FrameModel)
+function _sp_frame(nx, ny, nz; M = Model)
     id = Dict{NTuple{3, Int}, Node}()
     nodes = Node[]
     for k in 0:nz, j in 0:ny, i in 0:nx
@@ -52,7 +52,7 @@ function _sp_plate(n)
         push!(sh, ShellTri3((a, b, c), 0.2, 30e9, 0.2; ρ = 0.0))
         push!(sh, ShellTri3((a, c, d), 0.2, 30e9, 0.2; ρ = 0.0))
     end
-    m = ShellModel(vec(grid), sh, AbstractLoad[])
+    m = Model(vec(grid), sh, AbstractLoad[])
     process!(m)
     return m, grid
 end
@@ -61,7 +61,7 @@ end
 line and point loads), spread over the free nodes."""
 function _sp_basis(m, nb; members = true)
     free = [n for n in m.nodes if any(n.dof)]
-    els = m isa ShellModel ? [] : Asap._frame_elements(m)
+    els = m.frame_elements
     basis = Vector{Vector{AbstractLoad}}()
     for j in 1:nb
         c = AbstractLoad[]
@@ -167,7 +167,7 @@ end
         # copy of a StiffnessFactor must neither solve with it nor refactor it in place.
         fresh_u(edit!) = (r = _sp_frame(2, 2, 2); r.loads = _sp_basis(r, 1)[1];
                           edit!(r); process!(r); solve!(r); copy(r.u))
-        stiffer!(r) = (r.elements[1].section = Section(2.0e-2, 200e9, 77e9, 3.0e-4,
+        stiffer!(r) = (r.frame_elements[1].section = Section(2.0e-2, 200e9, 77e9, 3.0e-4,
                                                        1.5e-4, 6.0e-5, 7850.0); nothing)
         m = _sp_frame(2, 2, 2)
         m.loads = _sp_basis(m, 1)[1]
@@ -419,32 +419,32 @@ end
         other = _sp_cantilever()
         on = other.nodes[3]                              # same nodeID, another model
         @test_throws ArgumentError load_matrix(m, f, [AbstractLoad[NodeForce(on, [0.0, 0.0, 1.0])]])
-        oe = Asap._frame_elements(other)[2]
+        oe = other.frame_elements[2]
         @test_throws ArgumentError load_matrix(m, f, [AbstractLoad[LineLoad(oe, [0.0, 0.0, -1.0])]])
         ok = [AbstractLoad[LineLoad(m.frame_elements[2], [0.0, 0.0, -1.0])]]
         @test load_matrix(m, f, ok) isa Matrix{Float64}
 
         s, grid = _sp_plate(2)
         fs = factor_stiffness(s)
-        @test load_matrix(s, fs, [AbstractLoad[AreaLoad(s.elements, 1.0e3)]]) isa Matrix{Float64}
+        @test load_matrix(s, fs, [AbstractLoad[AreaLoad(s.shell_elements, 1.0e3)]]) isa Matrix{Float64}
         s2, _ = _sp_plate(2)
-        @test_throws ArgumentError load_matrix(s, fs, [AbstractLoad[AreaLoad(s2.elements, 1.0e3)]])
+        @test_throws ArgumentError load_matrix(s, fs, [AbstractLoad[AreaLoad(s2.shell_elements, 1.0e3)]])
         beams = Element[Element(grid[1, 1], grid[3, 1], _SP_SEC)]
         @test_throws ArgumentError load_matrix(s, fs,
-            [AbstractLoad[AreaLoad(s.elements, 1.0e3; distribute_to = beams)]])
+            [AbstractLoad[AreaLoad(s.shell_elements, 1.0e3; distribute_to = beams)]])
 
         # A Model numbers its shells after its frame elements: shell k is
         # shell_elements[elementID - nFrameElements].
         t, g = _sp_plate(2)
         mm = Model(vec(g), Element[Element(g[2, 1], g[2, 2], _SP_SEC)],
-                   collect(t.elements), AbstractLoad[])
+                   collect(t.shell_elements), AbstractLoad[])
         process!(mm)
         @test mm.nFrameElements == 1
         fm = factor_stiffness(mm)
         @test load_matrix(mm, fm, [AbstractLoad[AreaLoad(mm.shell_elements, 1.0e3)]]) isa
               Matrix{Float64}
         @test_throws ArgumentError load_matrix(mm, fm,
-            [AbstractLoad[AreaLoad(s2.elements, 1.0e3)]])
+            [AbstractLoad[AreaLoad(s2.shell_elements, 1.0e3)]])
     end
 
     # =========================================================================
@@ -520,28 +520,23 @@ end
     A = Model([c, a, b], [Element(a, b, _SP_SEC), Element(b, c, _SP_SEC)],
               AbstractLoad[NodeForce(b, [0.0, 0.0, -1e4])])
     solve!(A)
-    for M in (Model, FrameModel)
-        B = M([a, b], [Element(a, b, _SP_SEC), Element(b, c, _SP_SEC)],
+    B = Model([a, b], [Element(a, b, _SP_SEC), Element(b, c, _SP_SEC)],
               AbstractLoad[NodeForce(b, [0.0, 0.0, -1e4])])
-        @test_throws r"not in model.nodes" process!(B)
-    end
+    @test_throws r"not in model.nodes" process!(B)
     s1, s2, s3 = Node([0.0, 0, 0], :fixed), Node([1.0, 0, 0], :fixed), Node([0.0, 1, 0], :free)
-    S = ShellModel([s1, s2], [ShellTri3((s1, s2, s3), 0.2, 30e9, 0.2; ρ = 0.0)],
-                   AbstractLoad[NodeForce(s3, [0.0, 0.0, -1e3])])
-    @test_throws r"not in model.nodes" process!(S)
     # update! (full branch) does not renumber DOFs, so the missing-node check reaches it
     # only through the shell attachment check (A-44): same check, same message.
     s4 = Node([1.0, 1, 0], :free)
-    U = ShellModel([s1, s2, s3], [ShellTri3((s1, s2, s3), 0.2, 30e9, 0.2; ρ = 0.0)],
+    U = Model([s1, s2, s3], [ShellTri3((s1, s2, s3), 0.2, 30e9, 0.2; ρ = 0.0)],
                    AbstractLoad[NodeForce(s3, [0.0, 0.0, -1e3])])
     process!(U)
-    push!(U.elements, ShellTri3((s2, s4, s3), 0.2, 30e9, 0.2; ρ = 0.0))
+    push!(U.shell_elements, ShellTri3((s2, s4, s3), 0.2, 30e9, 0.2; ρ = 0.0))
     @test_throws r"not in model.nodes" update!(U)
     # A spring on a node of another model (register A-51(a)): before, c's globalID from A
     # named B's same-index DOF and the spring stiffened it (tip uz -4.5e-3 -> -1.0e-6 m).
     # Every path that assembles springs reaches the check: add_springs! on a processed
     # model, process! with stored springs, update! after a direct push!.
-    for M in (Model, FrameModel)
+    for M in (Model,)
         mk() = (B = M([a, b], [Element(a, b, _SP_SEC)], AbstractLoad[NodeForce(b, [0.0, 0.0, -1e4])]);
                 process!(B); B)
         B = mk()

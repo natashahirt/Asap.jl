@@ -65,7 +65,7 @@ function shell_plate(n)
         push!(shells, ShellTri3((a, c, d), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0))
     end
     loads = Asap.AbstractLoad[NodeForce(grid[n ÷ 2, j], [0.0u"N", 0.0u"N", -1e3u"N"]) for j in 1:(n + 1)]
-    return ShellModel(vec(grid), shells, loads)
+    return Model(vec(grid), shells, loads)
 end
 
 """One processed, inclined element per release type (inclined so `R` is a full rotation)."""
@@ -129,9 +129,9 @@ let
     end
     k["R!(Element)"] = @benchmarkable Asap.R!($(last(first(release_elements()))))
     sp_small = shell_plate(4); process!(sp_small)
-    k["R!(ShellTri3)"] = @benchmarkable Asap.R!($(sp_small.elements[1]))
-    k["global_K!(ShellTri3)"] = @benchmarkable Asap.global_K!($(sp_small.elements[1]))
-    k["process!(ShellTri3)"] = @benchmarkable process!($(sp_small.elements[1]))
+    k["R!(ShellTri3)"] = @benchmarkable Asap.R!($(sp_small.shell_elements[1]))
+    k["global_K!(ShellTri3)"] = @benchmarkable Asap.global_K!($(sp_small.shell_elements[1]))
+    k["process!(ShellTri3)"] = @benchmarkable process!($(sp_small.shell_elements[1]))
 
     # ---- shell (7200 triangles) -------------------------------------------------
     sm = shell_plate(60)

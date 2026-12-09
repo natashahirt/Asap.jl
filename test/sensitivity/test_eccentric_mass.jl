@@ -111,7 +111,7 @@ end
     @test all(_em_offset(el) ≈ eg for el in m0.frame_elements)
 
     @testset "(a) modal: equals the column built on the offset line ($M, $type)" for
-            M in (Model, FrameModel), type in (MASS_CONSISTENT, MASS_LUMPED)
+            M in (Model,), type in (MASS_CONSISTENT, MASS_LUMPED)
         mA, nA = _em_eccentric(; M = M)
         mB, nB = _em_explicit(eg; M = M)
         nm = 8
@@ -241,7 +241,7 @@ end
         @test_throws ArgumentError global_mass!(m1.frame_elements[1], zeros(12, 12))
         @test_throws ArgumentError assemble_mass_matrix(m1)
         @test_throws ArgumentError modal_analysis(m1)
-        m2, _ = _em_eccentric((0.0, -0.1, 0.0, 0.0); M = FrameModel)
+        m2, _ = _em_eccentric((0.0, -0.1, 0.0, 0.0))
         @test_throws ArgumentError modal_analysis(m2; mass_type = MASS_LUMPED)
         @test_throws ArgumentError assemble_mass_matrix(m2)
     end

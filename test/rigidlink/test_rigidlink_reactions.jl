@@ -40,7 +40,7 @@ _mom(p, f, o) = cross(collect(p .- o), collect(f))
         W    = Node([e, 0.0, 0.0], :free)
         T    = Node([e, 0.0, L], :free)
         f = [P, 0.0, -P]
-        model = FrameModel([base, W, T], [Element(W, T, sec)], [NodeForce(T, f)])
+        model = Model([base, W, T], [Element(W, T, sec)], [NodeForce(T, f)])
         links = [RigidLink(base, W)]
         solve!(model, links)
 
@@ -78,7 +78,7 @@ _mom(p, f, o) = cross(collect(p .- o), collect(f))
             W = Node([e, 0.0, 0.0], :free)
             Mn = Node([e + a, 0.0, 0.0], :free)
             T = Node([e + 2a, 0.0, 0.0], [true, true, false, true, true, true])
-            model = FrameModel([Anode, W, Mn, T], [Element(W, Mn, sec), Element(Mn, T, sec)],
+            model = Model([Anode, W, Mn, T], [Element(W, Mn, sec), Element(Mn, T, sec)],
                                [NodeForce(Mn, [0.0, Q, -P])])
             links = [RigidLink(Anode, W; release = release)]
             solve!(model, links)
@@ -107,7 +107,7 @@ _mom(p, f, o) = cross(collect(p .- o), collect(f))
         base = Node([0.0, 0.0, 0.0], :fixed)
         C = Node([0.0, 0.0, h], :free)
         W = Node([e, 0.0, h], :free)
-        model = FrameModel([base, C, W], [Element(base, C, sec)], [NodeForce(W, [0.0, 0.0, -P])])
+        model = Model([base, C, W], [Element(base, C, sec)], [NodeForce(W, [0.0, 0.0, -P])])
         links = [RigidLink(C, W)]
         solve!(model, links)
         assert_equilibrium(model)
@@ -139,7 +139,7 @@ _mom(p, f, o) = cross(collect(p .- o), collect(f))
         fW1 = [700.0, -300.0, -900.0]; fA2 = [100.0, 200.0, -5000.0]
         loads = [NodeForce(T1, fT1), NodeMoment(T2, mT2), NodeForce(W1, fW1),
                  NodeForce(A2, fA2), LineLoad(bm, [0.0, 0.0, -w])]
-        model = FrameModel([A1, A2, W1, W2, T1, T2], [c1, c2, bm], loads)
+        model = Model([A1, A2, W1, W2, T1, T2], [c1, c2, bm], loads)
         links = [RigidLink(A1, W1), RigidLink(A2, W2)]
         solve!(model, links)
 

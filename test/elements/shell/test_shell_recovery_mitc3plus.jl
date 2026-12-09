@@ -278,7 +278,7 @@ end
                 push!(els, ShellTri3((n1, n4, n3), t, E, ν; κ = κ, ρ = 0.0))
             end
             loads = [NodeForce(grid[nx+1, j+1], [0.0, 0.0, -P / ny * ((j == 0 || j == ny) ? 0.5 : 1.0)]) for j in 0:ny]
-            m = ShellModel(vec(grid), els, loads)
+            m = Model(vec(grid), els, loads)
             solve!(m)
             return m, els
         end

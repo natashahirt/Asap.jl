@@ -28,7 +28,7 @@ using Asap
         n, left, right = plate(0.2, 0.3)
         shells = [left; right]
         sw = SelfWeight(shells)
-        m = ShellModel(vec(n), shells, Asap.AbstractLoad[sw])
+        m = Model(vec(n), shells, Asap.AbstractLoad[sw])
         solve!(m)
         assert_equilibrium(m)
         # Total weight: ρ g Σ t_i A_i = 2400 × 9.80665 × (0.2 × 6 + 0.3 × 6) = 70 607.88 N.
@@ -53,7 +53,7 @@ using Asap
     @testset "thickness changed after the load is built, then update!" begin
         n, left, right = plate(0.2, 0.3)
         shells = [left; right]
-        m = ShellModel(vec(n), shells, Asap.AbstractLoad[SelfWeight(shells)])
+        m = Model(vec(n), shells, Asap.AbstractLoad[SelfWeight(shells)])
         solve!(m)
         @test Rz(vec(n)) ≈ 70607.88 rtol = 1e-10
         for sh in right
@@ -77,7 +77,7 @@ using Asap
         shells = [CompositeShellTri3((n[i, 1], n[i + 1, 1], n[i + 1, 2]), lam) for i in 1:2]
         append!(shells, [CompositeShellTri3((n[i, 1], n[i + 1, 2], n[i, 2]), lam) for i in 1:2])
         sw = SelfWeight(shells)
-        m = ShellModel(vec(n), shells, Asap.AbstractLoad[sw])
+        m = Model(vec(n), shells, Asap.AbstractLoad[sw])
         solve!(m)
         assert_equilibrium(m)
         @test Asap._shell_pressure(sw, shells[1]) ≈ 7.6 * g0 rtol = 1e-14

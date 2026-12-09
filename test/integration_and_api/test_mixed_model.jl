@@ -16,23 +16,6 @@ using SparseArrays
 using Unitful
 using Meshes
 
-@testset "Model Type Hierarchy" begin
-    
-    @testset "Abstract type relationships" begin
-        # ElementModel <: AbstractModel
-        @test ElementModel <: AbstractModel
-        
-        # Single-element-type models inherit from ElementModel
-        @test FrameModel <: ElementModel
-        @test ShellModel <: ElementModel
-        
-        # Mixed model inherits directly from AbstractModel (not ElementModel)
-        @test Model <: AbstractModel
-        @test !(Model <: ElementModel)
-    end
-    
-end
-
 @testset "Model Constructor Dispatch" begin
     
     @testset "Frame-only Model" begin
@@ -53,7 +36,6 @@ end
         model = Model([n1, n2], [beam], [load])
         
         @test model isa Model
-        @test !(model isa ElementModel)  # Model is NOT ElementModel
         @test has_frame_elements(model)
         @test !has_shell_elements(model)
         @test !is_mixed(model)
@@ -152,63 +134,6 @@ end
     
 end
 
-@testset "FrameModel and ShellModel Direct Construction" begin
-    
-    @testset "FrameModel construction" begin
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Asap.Node([3.0u"m", 0.0u"m", 0.0u"m"], :free)
-        
-        # Section(A, E, G, Ix, Iy, J, ρ)
-        sec = Asap.Section(
-            0.01u"m^2", 200e9u"Pa", 80e9u"Pa",
-            0.001u"m^4", 0.001u"m^4", 0.002u"m^4", 7850u"kg/m^3"
-        )
-        
-        beam = Asap.Element(n1, n2, sec)
-        load = Asap.NodeForce(n2, [0.0u"N", 0.0u"N", -1000.0u"N"])
-        
-        model = FrameModel([n1, n2], [beam], [load])
-        
-        @test model isa FrameModel
-        @test model isa ElementModel  # FrameModel <: ElementModel
-        @test model isa AbstractModel
-        
-        # Has .elements field (not frame_elements)
-        @test hasproperty(model, :elements)
-        @test length(model.elements) == 1
-        
-        process!(model)
-        solve!(model)
-        assert_equilibrium(model)
-        @test model.u[n2.globalID[3]] < 0
-    end
-    
-    @testset "ShellModel construction" begin
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n3 = Asap.Node([0.5u"m", 1.0u"m", 0.0u"m"], :free)
-        
-        shell = Asap.ShellTri3((n1, n2, n3), 0.1u"m", 200e9u"Pa", 0.3; id=:test, ρ=7850.0)
-        load = Asap.NodeForce(n3, [0.0u"N", 0.0u"N", -1000.0u"N"])
-        
-        model = ShellModel([n1, n2, n3], [shell], [load])
-        
-        @test model isa ShellModel
-        @test model isa ElementModel  # ShellModel <: ElementModel
-        @test model isa AbstractModel
-        
-        # Has .elements field
-        @test hasproperty(model, :elements)
-        @test length(model.elements) == 1
-        
-        process!(model)
-        solve!(model)
-        assert_equilibrium(model)
-        @test model.u[n3.globalID[3]] < 0
-    end
-    
-end
-
 @testset "Modal Analysis on Mixed Model" begin
     
     @testset "Simple mixed model mass assembly" begin
@@ -286,10 +211,10 @@ end
     
 end
 
-@testset "ElementModel Generic Dispatch" begin
+@testset "make_ids!" begin
     
-    @testset "make_ids! works for all ElementModel types" begin
-        # FrameModel
+    @testset "make_ids! numbers frame-only and shell-only models" begin
+        # frame-only
         n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         n2 = Asap.Node([3.0u"m", 0.0u"m", 0.0u"m"], :free)
         # Section(A, E, G, Ix, Iy, J, ρ)
@@ -297,19 +222,19 @@ end
                           0.001u"m^4", 0.001u"m^4", 0.002u"m^4", 7850u"kg/m^3")
         beam = Asap.Element(n1, n2, sec)
         
-        frame_model = FrameModel([n1, n2], [beam], Asap.AbstractLoad[])
+        frame_model = Model([n1, n2], [beam], Asap.AbstractLoad[])
         Asap.make_ids!(frame_model)
         @test n1.nodeID == 1
         @test n2.nodeID == 2
         @test beam.elementID == 1
         
-        # ShellModel
+        # shell-only
         s1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         s2 = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         s3 = Asap.Node([0.5u"m", 1.0u"m", 0.0u"m"], :free)
         shell = Asap.ShellTri3((s1, s2, s3), 0.1u"m", 200e9u"Pa", 0.3; id=:test, ρ = 0.0)
         
-        shell_model = ShellModel([s1, s2, s3], [shell], Asap.AbstractLoad[])
+        shell_model = Model([s1, s2, s3], [shell], Asap.AbstractLoad[])
         Asap.make_ids!(shell_model)
         @test s1.nodeID == 1
         @test s2.nodeID == 2
@@ -876,8 +801,7 @@ end
         w = -10000.0u"N/m"  # 10 kN/m downward
         line_load = Asap.LineLoad(beam, [0.0u"N/m", 0.0u"N/m", w])
         
-        # Use FrameModel for this test (simpler)
-        model = Asap.FrameModel([n1, n2], [beam], [line_load])
+        model = Model([n1, n2], [beam], [line_load])
         process!(model)
         solve!(model)
         assert_equilibrium(model)
@@ -1154,7 +1078,7 @@ end
         nodes_trib = [n1_base_t, n2_base_t, n3_base_t, n4_base_t, n1_top_t, n2_top_t, n3_top_t, n4_top_t]
         frame_elements_t = [col1_t, col2_t, col3_t, col4_t, beam1_t, beam2_t, beam3_t, beam4_t]
         
-        model_trib = Asap.FrameModel(nodes_trib, frame_elements_t, loads_trib)
+        model_trib = Model(nodes_trib, frame_elements_t, loads_trib)
         process!(model_trib)
         solve!(model_trib)
         assert_equilibrium(model_trib)

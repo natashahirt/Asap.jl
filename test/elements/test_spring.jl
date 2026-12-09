@@ -68,7 +68,7 @@ using LinearAlgebra
             1.0e-2u"m^2", 100.0u"GPa", 40.0u"GPa",
             1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4", 7850.0u"kg/m^3",
         )
-        model = FrameModel(
+        model = Model(
             [n1, n2],
             [Element(n1, n2, section)],
             [NodeForce(n2, [1000.0u"N", 0.0u"N", 0.0u"N"])],
@@ -99,7 +99,7 @@ using LinearAlgebra
         return m, sp, n2.globalID[1]
     end
 
-    @testset "$(nameof(T)): a stiffness edited in place reaches S on every rebuild (A-41(g))" for T in (FrameModel, Model)
+    @testset "$(nameof(T)): a stiffness edited in place reaches S on every rebuild (A-41(g))" for T in (Model,)
         bar(kx) = a41g_bar(T, kx)
         for rebuild in (m -> update!(m), m -> update!(m; values_only = true),
                         m -> update!(m; geometry = true), m -> process!(m))
@@ -114,7 +114,7 @@ using LinearAlgebra
         end
     end
 
-    @testset "$(nameof(T)): an edit S does not hold is refused, before any factor (A-41(g) path 1)" for T in (FrameModel, Model)
+    @testset "$(nameof(T)): an edit S does not hold is refused, before any factor (A-41(g) path 1)" for T in (Model,)
         m, sp, x = a41g_bar(T, 1.0e9; solved = false)
         sp.stiffness[1] = 3.0e9                           # S still holds 1e9
         @test_throws ArgumentError solve!(m)
@@ -129,7 +129,7 @@ using LinearAlgebra
         @test m.u[x] ≈ 1000.0 / 4.0e9 rtol = 1e-12
     end
 
-    @testset "$(nameof(T)): modal_analysis and solve_buckling! refuse an edit S does not hold (A-41(g))" for T in (FrameModel, Model)
+    @testset "$(nameof(T)): modal_analysis and solve_buckling! refuse an edit S does not hold (A-41(g))" for T in (Model,)
         # Cantilever column, 3 m, axial load -1e5 N, spring kx at the top.
         function column(kx)
             n1 = Node([0.0, 0.0, 0.0], :fixed)
@@ -151,7 +151,7 @@ using LinearAlgebra
         @test solve_buckling!(m; n = 3).load_factors == solve_buckling!(ref; n = 3).load_factors
     end
 
-    @testset "$(nameof(T)): a spring stored twice is refused, never assembled twice" for T in (FrameModel, Model)
+    @testset "$(nameof(T)): a spring stored twice is refused, never assembled twice" for T in (Model,)
         m, sp, x = a41g_bar(T, 1.0e9)
         push!(m.springs, sp)                              # bypasses add_springs!'s check
         @test_throws ArgumentError update!(m)
@@ -162,7 +162,7 @@ using LinearAlgebra
         @test m.u[x] ≈ 1000.0 / 2.0e9 rtol = 1e-12
     end
 
-    @testset "$(nameof(T)): add_springs! rebuilds every stored spring (A-41(g) path 2)" for T in (FrameModel, Model)
+    @testset "$(nameof(T)): add_springs! rebuilds every stored spring (A-41(g) path 2)" for T in (Model,)
         m, sp, x = a41g_bar(T, 1.0e9)
         sp.stiffness[1] = 3.0e9                           # edited, then a new spring added
         add_springs!(m, Spring(m.nodes[2], [0.0, 5.0e8, 0.0]))   # y is restrained: no effect on u
@@ -498,7 +498,7 @@ using LinearAlgebra
         return Matrix(model.S)
     end
 
-    @testset "$(nameof(T)) stored springs" for T in (FrameModel, Model)
+    @testset "$(nameof(T)) stored springs" for T in (Model,)
         @testset "a repeat add_springs! leaves S unchanged" begin
             f = stored_spring_frame(T)
             S1 = copy(f.model.S)
@@ -590,7 +590,7 @@ using LinearAlgebra
         end
     end
 
-    @testset "$(nameof(T)) stored springs have unique element IDs" for T in (FrameModel, Model)
+    @testset "$(nameof(T)) stored springs have unique element IDs" for T in (Model,)
         ids(model) = [s.elementID for s in model.springs]
         f = stored_spring_frame(T; with = (:mid,))
         @test ids(f.model) == [1]
@@ -621,20 +621,6 @@ using LinearAlgebra
         @test ids(model) == [1, 2]
         process!(model)
         @test ids(model) == [1, 2]
-    end
-
-    @testset "ShellModel refuses springs" begin
-        s1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        s2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        s3 = Node([0.5u"m", 1.0u"m", 0.0u"m"], :free)
-        shell = Asap.ShellTri3((s1, s2, s3), 0.1u"m", 200e9u"Pa", 0.3; ρ = 0.0)
-        shell_model = ShellModel([s1, s2, s3], [shell],
-                                 [NodeForce(s3, [0.0u"N", 0.0u"N", -1000.0u"N"])])
-        process!(shell_model)
-        S_shell = copy(shell_model.S)
-        @test_throws ArgumentError add_springs!(shell_model, Spring(s3, [0.0u"N/m", 0.0u"N/m", 1.0e6u"N/m"]))
-        @test_throws ArgumentError add_springs!(shell_model, [Spring(s3, [0.0u"N/m", 0.0u"N/m", 1.0e6u"N/m"])])
-        @test shell_model.S == S_shell
     end
 
 end

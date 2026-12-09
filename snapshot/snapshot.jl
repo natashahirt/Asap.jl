@@ -111,8 +111,8 @@ end
 # Model-level recorders
 # =============================================================================
 
-_frames(m) = m isa Model ? m.frame_elements : (m isa ShellModel ? Any[] : m.elements)
-_shells(m) = m isa Model ? m.shell_elements : (m isa ShellModel ? m.elements : Any[])
+_frames(m) = m.frame_elements
+_shells(m) = m.shell_elements
 
 function rec_node!(d, n)
     d["position"] = _f(n.position)
@@ -368,7 +368,7 @@ function shell_model()
                               AreaLoad(shells[13:end], [0.3, -0.2, -4.0]u"kPa"),
                               NodeForce(g[3, 3], [1.0, 0.0, -10.0]u"kN"),
                               NodeMoment(g[4, 2], [0.5, -0.3, 0.1]u"kN*m")]
-    return ShellModel(vec(g), shells, loads), g
+    return Model(vec(g), shells, loads), g
 end
 
 """Membrane-only ShellTri3 panel: out-of-plane and rotational DOFs fixed, in-plane loads."""
@@ -384,7 +384,7 @@ function membrane_model()
         push!(shells, ShellTri3((a, c, d), 0.25u"m", 30e9u"Pa", 0.2; membrane_only = true, ρ = 0.0))
     end
     loads = Asap.AbstractLoad[NodeForce(g[nx + 1, j], [50.0, -20.0 * j, 0.0]u"kN") for j in 1:(ny + 1)]
-    return ShellModel(vec(g), shells, loads)
+    return Model(vec(g), shells, loads)
 end
 
 """A-4 mixed model: slab on four columns, shells + frames, AreaLoad, SelfWeight, LineLoad."""
@@ -436,7 +436,7 @@ function composite_model()
         push!(shells, Asap.CompositeShellTri3((a, b, c), lam)); push!(shells, Asap.CompositeShellTri3((a, c, d), lam))
     end
     loads = Asap.AbstractLoad[AreaLoad(shells, 1e3u"Pa"), NodeForce(g[3, 3], [0.0, 100.0, -200.0]u"N")]
-    return ShellModel(vec(g), shells, loads), lam
+    return Model(vec(g), shells, loads), lam
 end
 
 """Mesh record: node positions and fixities, element areas and thicknesses."""
@@ -596,7 +596,7 @@ function snap_shell!(R)
         harvest!(e, "von_mises_top", von_mises_stress(s, 0.09, 0.18))
         harvest!(e, "max_surface", max_surface_stresses(s, 0.2))
     end
-    el = m.elements[5]
+    el = m.shell_elements[5]
     d["stress_el5"] = _f(stress(el, m.u))
     d["bending_moments_el5_u"] = _f(bending_moments(el, m.u))
     d["bending_moments_el5_model"] = _f(bending_moments(el, m))
@@ -608,8 +608,8 @@ function snap_shell!(R)
     rec_modal_types!(d, m, 6; types = SHELL_MASS_TYPES)
     for (name, t) in SHELL_MASS_TYPES
         md = sub!(sub!(d, "modal"), name)
-        md["local_mass_el1"] = _f(local_mass(m.elements[1]; type = t))
-        md["global_mass_el1"] = _f(global_mass(m.elements[1]; type = t))
+        md["local_mass_el1"] = _f(local_mass(m.shell_elements[1]; type = t))
+        md["global_mass_el1"] = _f(global_mass(m.shell_elements[1]; type = t))
     end
     # shell buckling: in-plane compressed plate, stress-based and prescribed-membrane
     mb = plate_buckling_model()
@@ -618,8 +618,8 @@ function snap_shell!(R)
     d["Kg_stress"] = _mat(assemble_geometric_stiffness(mb))
     rec_buckling!(sub!(d, "buckling_uniform"), solve_buckling!(mb, [-1.0e5, -2.0e4, 0.0]; n = 4), mb; σ = [-1.0e5, -2.0e4, 0.0])
     d["Kg_uniform"] = _mat(assemble_geometric_stiffness(mb, [-1.0e5, -2.0e4, 0.0]))
-    d["local_Kg_el1"] = _f(local_geometric_stiffness(mb.elements[1], [-1.0e5, -2.0e4, 3.0e3]))
-    d["Kg_el1_model"] = _f(geometric_stiffness(mb.elements[1], mb))
+    d["local_Kg_el1"] = _f(local_geometric_stiffness(mb.shell_elements[1], [-1.0e5, -2.0e4, 3.0e3]))
+    d["Kg_el1_model"] = _f(geometric_stiffness(mb.shell_elements[1], mb))
     # membrane only
     mm = membrane_model()
     solve!(mm)
@@ -643,7 +643,7 @@ function plate_buckling_model()
     end
     P = 1.0e4
     loads = Asap.AbstractLoad[NodeForce(g[n + 1, j], [-(j == 1 || j == n + 1 ? P / 2 : P), 0.0, 0.0]u"N") for j in 1:(n + 1)]
-    return ShellModel(vec(g), shells, loads)
+    return Model(vec(g), shells, loads)
 end
 
 function snap_composite!(R)
@@ -658,7 +658,7 @@ function snap_composite!(R)
     d["thickness"] = _f(thickness(lam))
     # ShellInternalForces is not snapshotted for CompositeShellTri3: it reads
     # laminate.A/B/D/h/E_eq/ν_eq, which Laminate does not have (FieldError).
-    el = m.elements[2]
+    el = m.shell_elements[2]
     d["membrane_forces_el2"] = _f(membrane_forces(el, m.u))
     d["bending_moments_el2"] = _f(bending_moments(el, m.u))
     for p in 1:3, z in (:top, :middle, :bottom)
@@ -666,11 +666,11 @@ function snap_composite!(R)
     end
     rec_modal_types!(d, m, 4; types = SHELL_MASS_TYPES)
     for (name, t) in SHELL_MASS_TYPES
-        d["local_mass_el1_$name"] = _f(local_mass(m.elements[1]; type = t))
+        d["local_mass_el1_$name"] = _f(local_mass(m.shell_elements[1]; type = t))
     end
     # geometric_stiffness(::CompositeShellTri3, model) goes through the same broken
     # ShellInternalForces; the prescribed-membrane kernel is snapshotted instead.
-    d["local_Kg_el1"] = _f(local_geometric_stiffness(m.elements[1], [-2.0e4, 1.0e4, 5.0e3]))
+    d["local_Kg_el1"] = _f(local_geometric_stiffness(m.shell_elements[1], [-2.0e4, 1.0e4, 5.0e3]))
     return d
 end
 
@@ -797,7 +797,7 @@ function snap_meshing!(R)
     # solve a meshed plate
     shells = Shell(corners(), sec; target_edge_length = 1.0)
     nodes = get_nodes(shells)
-    m = ShellModel(nodes, shells, Asap.AbstractLoad[AreaLoad(shells, 3e3u"Pa"), SelfWeight(shells)])
+    m = Model(nodes, shells, Asap.AbstractLoad[AreaLoad(shells, 3e3u"Pa"), SelfWeight(shells)])
     solve!(m)
     rec_model!(sub!(d, "graded_static"), m; elements = false)
     return d
@@ -858,7 +858,7 @@ function snap_floor!(R)
 end
 
 """Implicit-differentiation tangents and adjoints: frame Model (all frame load types),
-mixed Model (shell + frame seeds), ShellModel."""
+mixed Model (shell + frame seeds), shell-only Model."""
 function snap_sensitivity!(R)
     d = sub!(R, "sensitivity")
     # (1) frame model: section seeds (all 8 keys), node seeds, every frame load type
@@ -909,12 +909,12 @@ function snap_sensitivity!(R)
     sm, sg = shell_model()
     solve!(sm)
     seeds3 = ParameterSeed[   # plain SI numbers; US values name their unit
-        _seed(shells = [sm.elements[k] => (; thickness = 1.0, E = 1.0) for k in (2, 10, 18)]),
-        _seed(shells = [sm.elements[k] => (; thickness = 0.5) for k in 1:2:length(sm.elements)]),
+        _seed(shells = [sm.shell_elements[k] => (; thickness = 1.0, E = 1.0) for k in (2, 10, 18)]),
+        _seed(shells = [sm.shell_elements[k] => (; thickness = 0.5) for k in 1:2:length(sm.shell_elements)]),
         _seed(nodes = [sg[3, 2] => (0.1, 0.2, 1.0)]),
         _seed(loads = [sm.loads[1] => 1.0, sm.loads[3] => 2.0,
                                sm.loads[4] => [0.0, 0.0, 1.0]]),
-        _seed(shells = [sm.elements[4] => (; thickness = ustrip(u"m", 1.0u"inch"), E = ustrip(u"Pa", 1.0u"psi"))],
+        _seed(shells = [sm.shell_elements[4] => (; thickness = ustrip(u"m", 1.0u"inch"), E = ustrip(u"Pa", 1.0u"psi"))],
                       loads = [sm.loads[1] => ustrip(u"Pa", 1.0u"lbf/ft^2"), sm.loads[5] => ustrip.(u"N*m", [1.0, 0.0, 0.0]u"lbf*ft")]),
         _seed(nodes = [sg[2, 3] => (ustrip(u"m", 1.0u"ft"), ustrip(u"m", 0.0u"ft"), ustrip(u"m", 1.0u"inch"))]),
     ]
@@ -1023,7 +1023,7 @@ function snap_step4!(R)
     end
     ps = Shell(corners(), sec; target_edge_length = 0.8, interior_patches = patches[[1, 3]])
     rec_mesh!(d, "patched_mesh", ps)
-    pm = ShellModel(get_nodes(ps), ps, Asap.AbstractLoad[AreaLoad(ps, 4e3u"Pa")])
+    pm = Model(get_nodes(ps), ps, Asap.AbstractLoad[AreaLoad(ps, 4e3u"Pa")])
     solve!(pm)
     rec_model!(sub!(d, "patched_static"), pm; elements = false)
     # --- Shell(::SimpleMesh, …)
@@ -1108,7 +1108,7 @@ function snap_step4!(R)
     end
     usl = Asap.AbstractLoad[AreaLoad(shells, 100.0u"lbf/ft^2"), AreaLoad(shells[1:4], [0.0, 5.0, -50.0]u"lbf/ft^2"),
                             SelfWeight(shells[1:2:end]; g = _selfweight_g(32.174u"ft/s^2")), NodeForce(g[4, 3], [0.0, 0.0, -2000.0]u"lbf")]
-    um = ShellModel(vec(g), shells, usl)
+    um = Model(vec(g), shells, usl)
     solve!(um)
     rec_model!(sub!(d, "us_shell_static"), um)
     ussec = ShellSection(8.0u"inch", 4.0e6u"psi", 0.2; ρ = 150.0u"lb/ft^3")

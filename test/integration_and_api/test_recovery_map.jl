@@ -5,7 +5,7 @@ using Asap, Test, LinearAlgebra, SparseArrays
 #   - T2 demand oracle: every row of R·U + C against the kernels themselves on the solved
 #     displacement (`_internal_forces!`, `_deflections!` rotated by the element axes, u,
 #     `(S·u − F)[d]`, `−k·u`), for every release type and every member-load type, with
-#     springs, a load at a support, an eccentric released member and a ShellModel; tolerance
+#     springs, a load at a support, an eccentric released member and a shell-only Model; tolerance
 #     the snapshot primary rule (snapshot/TOLERANCES): max|Δ| ≤ 1e-12·max|x| per quantity,
 #     or ≤ 16·eps·max over the element's forces (quantities that are zero to rounding);
 #   - equilibrium (A-11 `check_equilibrium`) with the reactions taken from the rows;
@@ -64,7 +64,7 @@ end
 spring."""
 function _rm_rows(m)
     rows = RecoveryRow[]
-    for t in eachindex(m isa ShellModel ? [] : Asap._frame_elements(m)), ξ in _RM_XI
+    for t in eachindex(m.frame_elements), ξ in _RM_XI
         for q in (:P, :Vy, :Vz, :T, :My, :Mz)
             push!(rows, RecoveryRow(q, t, 0, ξ))
         end
@@ -76,10 +76,8 @@ function _rm_rows(m)
         push!(rows, RecoveryRow(:u, i, k, 0.0))
         n.dof[k] || push!(rows, RecoveryRow(:reaction, i, k, 0.0))
     end
-    if m isa Union{FrameModel, Model}
-        for s in eachindex(m.springs), k in 1:6
-            push!(rows, RecoveryRow(:spring_force, s, k, 0.0))
-        end
+    for s in eachindex(m.springs), k in 1:6
+        push!(rows, RecoveryRow(:spring_force, s, k, 0.0))
     end
     return rows
 end
@@ -96,7 +94,7 @@ end
 """Each row from the kernels themselves on the full displacement `u` and the loads
 `loads`, with `G` the factor's link map (`nothing` without ties)."""
 function _rm_reference(m, rows, u, loads, G)
-    els = m isa ShellModel ? [] : Asap._frame_elements(m)
+    els = m.frame_elements
     by_el = isempty(els) ? [] : get_elemental_loads(loads, length(els))
     p = zeros(m.nDOFs); pf = zeros(m.nDOFs)
     for l in loads
@@ -334,7 +332,7 @@ end
         T = Node([0.5, 0.0, 3.0], :free)
         col = Element(W, T, sec)
         loads = AbstractLoad[NodeForce(T, [1000.0, 0.0, -1000.0]), NodeForce(W, [0.0, 0.0, -2000.0])]
-        m = FrameModel([base, W, T], [col], loads)
+        m = Model([base, W, T], [col], loads)
         links = [RigidLink(base, W)]
         solve!(m, links)
         rows = _rm_rows(m)
@@ -391,13 +389,13 @@ end
         @test (check_equilibrium(m); true)
     end
 
-    @testset "no frame elements (ShellModel): :u and :reaction rows; member rows throw" begin
+    @testset "no frame elements (shell-only Model): :u and :reaction rows; member rows throw" begin
         # Ported from a TrussModel case (truss types deleted, register A-50): the same
         # checks on the remaining model type without frame elements.
         n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([2.0, 0.0, 0.0], :fixed)
         n3 = Node([2.0, 1.5, 0.2], :free); n4 = Node([0.0, 1.5, 0.0], :pinned)
         sh = [ShellTri3((n1, n2, n3), 0.2, 30e9, 0.2; ρ = 0.0), ShellTri3((n1, n3, n4), 0.2, 30e9, 0.2; ρ = 0.0)]
-        m = ShellModel([n1, n2, n3, n4], sh, [NodeForce(n3, [1e3, 2e3, -5e3])])
+        m = Model([n1, n2, n3, n4], sh, [NodeForce(n3, [1e3, 2e3, -5e3])])
         solve!(m)
         rows = _rm_rows(m)
         f, rm, U, D, X = _rm_demands(m, rows)

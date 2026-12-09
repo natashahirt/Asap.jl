@@ -66,7 +66,7 @@ end
         beams = [Element(c[i], c[mod1(i + 1, 4)], _A28_SEC; release = :freefree) for i in 1:4]
         shells = [_a28_shell(c[i], c[mod1(i + 1, 4)], ctr) for i in 1:4]
         al = AreaLoad(shells, p * u"Pa"; distribute_to = beams)
-        model = FrameModel(c, beams, Asap.AbstractLoad[al])
+        model = Model(c, beams, Asap.AbstractLoad[al])
         solve!(model)
         assert_equilibrium(model)
 
@@ -114,7 +114,7 @@ end
                   _a28_shell(mW, c[1], sS), _a28_shell(mW, mE, sN), _a28_shell(mE, c[3], sN),
                   _a28_shell(c[3], c[4], sN), _a28_shell(c[4], mW, sN)]
         al = AreaLoad(shells, p * u"Pa"; distribute_to = els, interior_beams = [jI], axis = (0.0, 1.0))
-        model = FrameModel([c; mE; mW], els, Asap.AbstractLoad[al])
+        model = Model([c; mE; mW], els, Asap.AbstractLoad[al])
         return model, al, (; jS, jN, jI, gE, gW, Lx, Ly)
     end
 
@@ -145,7 +145,7 @@ end
         # Equilibrium on every member: shear jump = its integrated tributary load,
         # and the loads in the map sum to the slab load.
         tot = 0.0
-        for el in model.elements
+        for el in model.frame_elements
             r = _a28_trib_resultant(el, emap[el.elementID])
             f = _a28_read(ElementInternalForces(el, model; resolution = 41))
             @test f.jump ≈ r atol = 1e-9 * p * g.Lx * g.Ly
@@ -169,10 +169,10 @@ end
         model, al, g = oneway_bay(p)
         solve!(model)
         assert_equilibrium(model)
-        n = length(model.elements)
+        n = length(model.frame_elements)
         cmap = get_elemental_loads(model.loads, n)
         mmap = get_elemental_loads(model)
-        for el in model.elements
+        for el in model.frame_elements
             @test map(objectid, cmap[el.elementID]) == map(objectid, mmap[el.elementID])
             a = ElementInternalForces(el, model; resolution = 21)
             b = ElementInternalForces(el, cmap[el.elementID]; resolution = 21)
@@ -247,7 +247,7 @@ end
         beams = [Element(c[i], c[mod1(i + 1, 4)], _A28_SEC; release = :freefree) for i in 1:4]
         shells = [_a28_shell(c[i], c[mod1(i + 1, 4)], ctr) for i in 1:4]
         al = AreaLoad(shells, 5000.0u"Pa"; distribute_to = beams)
-        model = kind === :frame ? FrameModel(c, beams, Asap.AbstractLoad[al]) :
+        model = kind === :frame ? Model(c, beams, Asap.AbstractLoad[al]) :
                                   Model(c, beams, shells, Asap.AbstractLoad[al])
         return model, c, ctr, beams, al
     end
@@ -354,7 +354,7 @@ end
             ctr = Node([Lx / 2 * u"m", 3.0u"m", z(Lx / 2) * u"m"], :free)
             beams = [Element(c[i], c[mod1(i + 1, 4)], _A28_SEC; release = :freefree) for i in 1:4]
             shells = [_a28_shell(c[i], c[mod1(i + 1, 4)], ctr) for i in 1:4]
-            model = FrameModel(c, beams, Asap.AbstractLoad[])
+            model = Model(c, beams, Asap.AbstractLoad[])
             process!(model)
             return model, c, ctr, beams, AreaLoad(shells, p * u"Pa"; distribute_to = beams)
         end

@@ -604,7 +604,7 @@ end
         nodes = [n1_base, n2_base, n3_base, n4_base, n1_top, n2_top, n3_top, n4_top]
         elements = [col1, col2, col3, col4, beam1, beam2, beam3, beam4]
         
-        model = Asap.FrameModel(nodes, elements, trib_loads)
+        model = Model(nodes, elements, trib_loads)
         Asap.process!(model)
         Asap.solve!(model)
         assert_equilibrium(model)

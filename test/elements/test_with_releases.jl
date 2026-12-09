@@ -14,16 +14,16 @@ using Unitful
     beam = Element(n1, n2, section, :joist)
     load = LineLoad(beam, [0.0, 0.0, -w] .* u"N/m", :dead)
     case = AbstractLoad[load]
-    model = FrameModel([n1, n2], [beam], AbstractLoad[load])
+    model = Model([n1, n2], [beam], AbstractLoad[load])
 
     out = with_releases(model, Dict(1 => :freefree); load_cases = [case])
     copied = out.model
 
     @test beam isa Element{Asap.FixedFixed}
-    @test model.elements[1] === beam
+    @test model.frame_elements[1] === beam
     @test model.loads[1] === load && load.element === beam
 
-    pinned = copied.elements[1]
+    pinned = copied.frame_elements[1]
     @test pinned isa Element{Asap.FreeFree}
     @test pinned !== beam
     @test pinned.id == :joist

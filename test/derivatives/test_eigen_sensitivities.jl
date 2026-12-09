@@ -99,7 +99,7 @@ function _es_strip(; t = 0.2, Lx = 3.0, y2 = 1.0)
         push!(shells, ShellTri3((a, b, c), t * u"m", 30e9u"Pa", 0.2; ρ = 2400.0))
         push!(shells, ShellTri3((a, c, d), t * u"m", 30e9u"Pa", 0.2; ρ = 2400.0))
     end
-    model = ShellModel(vec(grid), shells, Asap.AbstractLoad[])
+    model = Model(vec(grid), shells, Asap.AbstractLoad[])
     process!(model)
     return model, grid, shells
 end
