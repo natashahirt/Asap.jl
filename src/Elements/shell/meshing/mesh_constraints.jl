@@ -245,6 +245,34 @@ function _sample_constrained_line_points(
 end
 
 """
+    _split_constrained_lines(lines, h) -> Vector{Vector{Tuple{Float64,Float64}}}
+
+Each polyline with every segment cut into equal pieces no longer than `h`, so the
+grid mesh (Strategy B, which drops grid points on a constrained segment) has nodes
+along the line and not only at its vertices. A segment within 1e-9·h of a whole
+number of `h` is not cut again, so a line the caller already sampled at `h` is
+returned unchanged.
+"""
+function _split_constrained_lines(lines::Vector{Vector{Tuple{Float64, Float64}}}, h::Float64)
+    out = Vector{Tuple{Float64, Float64}}[]
+    for line in lines
+        isempty(line) && continue
+        pts = [line[1]]
+        for i in 1:(length(line) - 1)
+            a, b = line[i], line[i + 1]
+            m = max(1, ceil(Int, hypot(b[1] - a[1], b[2] - a[2]) / h - 1e-9))
+            for k in 1:(m - 1)
+                t = k / m
+                push!(pts, (a[1] * (1 - t) + b[1] * t, a[2] * (1 - t) + b[2] * t))
+            end
+            push!(pts, b)
+        end
+        push!(out, pts)
+    end
+    return out
+end
+
+"""
     _apply_patches!(shells, patches)
 
 Reassign section properties for shell elements whose centroids lie inside a patch.

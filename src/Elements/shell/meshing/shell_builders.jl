@@ -398,11 +398,14 @@ function Shell(
         end
         
         # ── Strategy B: Dense grid mesh (no Ruppert) ──
-        # Pass constrained lines so grid/edge/support points landing on a
-        # constrained segment interior are dropped — otherwise DT would split
-        # the constrained edge at those collinear points.
+        # Constrained lines are cut at the mesh size, so they carry nodes along
+        # their length. Grid/edge/support points landing on a constrained segment
+        # interior are dropped — otherwise DT would split the constrained edge at
+        # those collinear points.
+        lines_b = _split_constrained_lines(interior_constrained_lines,
+                                           h_far !== nothing ? h_far : max(Lx, Ly) / effective_n)
         all_points, support_point_indices, interior_node_map = _generate_mesh_points_with_supports(
-            boundary_pts, effective_n, support_lines, interior_node_pts, interior_constrained_lines)
+            boundary_pts, effective_n, support_lines, interior_node_pts, lines_b)
         
         # Add patch vertices as regular mesh points (no constrained segments).
         # _apply_patches! assigns stiffened sections by centroid check, so
@@ -414,8 +417,8 @@ function Shell(
         # Add constrained-line vertices and collect their segments for a
         # constrained Delaunay triangulation. With no interior collinear points
         # (dropped above), each consecutive-vertex pair survives as a mesh edge.
-        line_segments = isempty(interior_constrained_lines) ? Set{Tuple{Int,Int}}() :
-            _add_constrained_line_geometry!(all_points, interior_constrained_lines, boundary_pts)
+        line_segments = isempty(lines_b) ? Set{Tuple{Int,Int}}() :
+            _add_constrained_line_geometry!(all_points, lines_b, boundary_pts)
 
         all_points, grid_remap = _drop_hole_interior(all_points, nc, hole_loops)
         support_point_indices = Set(grid_remap[i] for i in support_point_indices if haskey(grid_remap, i))
