@@ -20,65 +20,11 @@ function _coo_fill!(I::Vector{Int64}, J::Vector{Int64}, V::Vector{Float64}, p::I
 end
 
 """
-    create_S!(model::FrameModel)
-
-Assemble the global stiffness matrix S for a frame model: the elements, then the
-stored springs (`_assemble_model_springs!`).
-"""
-function create_S!(model::FrameModel)
-    nnz_tot = 144 * length(model.elements)  # 12×12 per frame element (exact)
-    I = Vector{Int64}(undef, nnz_tot)
-    J = Vector{Int64}(undef, nnz_tot)
-    V = Vector{Float64}(undef, nnz_tot)
-
-    pos = 0
-    for element in model.elements
-        pos = _coo_fill!(I, J, V, pos, element)::Int
-    end
-
-    _set_S!(model, I, J, V)
-    _assemble_model_springs!(model)   # S is never written without its springs
-    return model.S
-end
-
-"""
-    create_S!(model::ShellModel)
-
-Assemble the global stiffness matrix S for a shell model.
-Thread-parallel: each element fills its own contiguous block of COO triplets.
-"""
-function create_S!(model::ShellModel)
-    n_elem = length(model.elements)
-
-    # Precompute per-element nnz and cumulative offsets
-    elem_nnz = Vector{Int}(undef, n_elem)
-    @inbounds for k in 1:n_elem
-        elem_nnz[k] = length(model.elements[k].globalID)^2
-    end
-    offsets = Vector{Int}(undef, n_elem + 1)
-    offsets[1] = 0
-    @inbounds for k in 1:n_elem
-        offsets[k + 1] = offsets[k] + elem_nnz[k]
-    end
-    nnz_tot = offsets[end]
-
-    I = Vector{Int64}(undef, nnz_tot)
-    J = Vector{Int64}(undef, nnz_tot)
-    V = Vector{Float64}(undef, nnz_tot)
-
-    Threads.@threads for k in 1:n_elem
-        _coo_fill!(I, J, V, offsets[k], model.elements[k])
-    end
-
-    _set_S!(model, I, J, V)
-end
-
-"""
     create_S!(model::Model)
 
-Assemble the global stiffness matrix S for a unified model.
-Frame elements are filled sequentially (few elements), then shell elements
-are filled in parallel (each element writes to its own contiguous COO block).
+Assemble the global stiffness matrix S: the frame elements sequentially, then the
+shell elements in parallel (each writes its own contiguous COO block), then the stored
+springs (`_assemble_model_springs!`).
 """
 function create_S!(model::Model)
     n_frame = length(model.frame_elements)

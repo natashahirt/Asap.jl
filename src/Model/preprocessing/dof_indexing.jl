@@ -50,53 +50,10 @@ function _check_element_nodes(model, element, nodes)
 end
 
 """
-    populate_DOF_indices!(model::FrameModel)
-
-Populate all indices, references, and other information in a frame model.
-"""
-function populate_DOF_indices!(model::FrameModel)
-    n_dof = 6
-    nn = length(model.nodes)
-    _populate_DOFs_flat!(model, nn, n_dof)
-    model.nElements = length(model.elements)
-
-    for (i, node) in enumerate(model.nodes)
-        base = (i - 1) * n_dof
-        node.globalID = [base + 1, base + 2, base + 3, base + 4, base + 5, base + 6]
-    end
-
-    for element in model.elements
-        _check_element_nodes(model, element, (element.nodeStart, element.nodeEnd))
-        element.globalID = [element.nodeStart.globalID; element.nodeEnd.globalID]
-    end
-end
-
-"""
-    populate_DOF_indices!(model::ShellModel)
-
-Populate all indices, references, and other information in a shell model.
-"""
-function populate_DOF_indices!(model::ShellModel)
-    n_dof = 6
-    nn = length(model.nodes)
-    _populate_DOFs_flat!(model, nn, n_dof)
-    model.nElements = length(model.elements)
-
-    for (i, node) in enumerate(model.nodes)
-        base = (i - 1) * n_dof
-        node.globalID = [base + 1, base + 2, base + 3, base + 4, base + 5, base + 6]
-    end
-
-    for element in model.elements
-        _check_element_nodes(model, element, element.nodes)
-        populate_globalID!(element)
-    end
-end
-
-"""
     populate_DOF_indices!(model::Model)
 
-Populate all indices, references, and other information in a unified model.
+Number the DOFs of every node (6 per node) and give every frame and shell element its
+global DOF indices.
 """
 function populate_DOF_indices!(model::Model)
     n_dof = 6
