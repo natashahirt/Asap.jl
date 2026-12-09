@@ -167,7 +167,7 @@ using LinearAlgebra
     @testset "Corners must be level (S-2)" begin
         # Generated nodes take the corners' z; a sloped outline used to come out
         # as a kinked surface at the mean z. Every path refuses it now.
-        sec = ShellSection(0.2, 30e9, 0.2)
+        sec = ShellSection(0.2, 30e9, 0.2; ρ = 0.0)
         sloped() = [Node([0.0, 0, 0], :pinned), Node([8.0, 0, 0], :pinned),
                     Node([8.0, 6, 3], :pinned), Node([0.0, 6, 3], :pinned)]
         @test_throws ArgumentError Shell(sloped(), sec; target_edge_length = 0.5)          # structured
@@ -194,7 +194,7 @@ using LinearAlgebra
     @testset "Outline must be a simple polygon (L-5)" begin
         # A vertex touching an edge and a collinear fold-back used to mesh; the
         # outline check now refuses them, as it does a crossing.
-        sec = ShellSection(0.2, 30e9, 0.2)
+        sec = ShellSection(0.2, 30e9, 0.2; ρ = 0.0)
         P(x, y) = Node([x, y, 0.0], :pinned)
         touching = [P(0, 0), P(4, 0), P(4, 4), P(2, 0), P(0, 4)]
         overlap = [P(0, 0), P(4, 0), P(2, 0), P(2, 3), P(0, 3)]
