@@ -96,3 +96,111 @@ using LinearAlgebra
         end
     end
     
+    @testset "get_nodes" begin
+        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
+        n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :fixed)
+        n3 = Node([2.0u"m", 2.0u"m", 0.0u"m"], :fixed)
+        n4 = Node([0.0u"m", 2.0u"m", 0.0u"m"], :fixed)
+        
+        sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
+        shells = Shell((n1, n2, n3, n4), 3, sec)
+        
+        nodes = get_nodes(shells)
+        
+        # Should include corner nodes
+        @test n1 in nodes
+        @test n2 in nodes
+        @test n3 in nodes
+        @test n4 in nodes
+        
+        # Should have interior nodes too (for n=3)
+        @test length(nodes) > 4
+        
+        # No duplicates
+        @test length(nodes) == length(unique(nodes))
+    end
+    
+    @testset "Integration with ShellModel" begin
+        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
+        n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :fixed)
+        n3 = Node([2.0u"m", 2.0u"m", 0.0u"m"], :fixed)
+        n4 = Node([0.0u"m", 2.0u"m", 0.0u"m"], :free)
+        
+        sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
+        shells = Shell((n1, n2, n3, n4), sec)
+        
+        all_nodes = get_nodes(shells)
+        loads = [AreaLoad(shells, 5.0u"kPa")]
+        
+        model = ShellModel(all_nodes, shells, loads)
+        solve!(model)
+        assert_equilibrium(model)
+        
+        # The free corner should deflect
+        @test abs(n4.displacement[3]) > 0
+    end
+    
+    @testset "A hole is left out of the mesh" begin
+        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
+        n2 = Node([10.0u"m", 0.0u"m", 0.0u"m"], :free)
+        n3 = Node([10.0u"m", 6.0u"m", 0.0u"m"], :free)
+        n4 = Node([0.0u"m", 6.0u"m", 0.0u"m"], :free)
+        sec = ShellSection(0.2u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
+        hole = [(4.0, 2.0), (6.0, 2.0), (6.0, 4.0), (4.0, 4.0)]
+        shells = Shell((n1, n2, n3, n4), sec; target_edge_length = 1.0,
+                       holes = [hole], edge_support_type = :free)
+        @test sum(s.area for s in shells) ≈ 10 * 6 - 4 atol = 0.5
+        for s in shells
+            xs = [n.position[1] for n in s.nodes]
+            ys = [n.position[2] for n in s.nodes]
+            cx, cy = sum(xs) / 3, sum(ys) / 3
+            @test !(4.0 < cx < 6.0 && 2.0 < cy < 4.0)
+        end
+
+        # A node already on the hole edge is the mesh node, not a second point.
+        edge = Node([5.0u"m", 2.0u"m", 0.0u"m"], :free)
+        shared = Shell((n1, n2, n3, n4), sec; target_edge_length = 1.0,
+                       holes = [hole], interior_nodes = [edge], edge_support_type = :free)
+        @test any(s -> edge in s.nodes, shared)
+    end
+
+    @testset "Corners must be level (S-2)" begin
+        # Generated nodes take the corners' z; a sloped outline used to come out
+        # as a kinked surface at the mean z. Every path refuses it now.
+        sec = ShellSection(0.2, 30e9, 0.2)
+        sloped() = [Node([0.0, 0, 0], :pinned), Node([8.0, 0, 0], :pinned),
+                    Node([8.0, 6, 3], :pinned), Node([0.0, 6, 3], :pinned)]
+        @test_throws ArgumentError Shell(sloped(), sec; target_edge_length = 0.5)          # structured
+        @test_throws ArgumentError Shell(sloped(), 4, sec)                                   # grid (B)
+        @test_throws ArgumentError Shell(sloped(), sec; target_edge_length = 0.5,
+                                         refinement_edge_length = 0.25,
+                                         refinement_targets = [Node([4.0, 3, 0], :free)])   # Ruppert (A)
+        @test_throws ArgumentError VaultShell(sloped(), sec, (1.0, 0.0), 0.5)
+        # an interior Node off the corners' plane would kink the surface the same way
+        flat() = [Node([0.0, 0, 0], :pinned), Node([8.0, 0, 0], :pinned),
+                  Node([8.0, 6, 0], :pinned), Node([0.0, 6, 0], :pinned)]
+        @test_throws ArgumentError Shell(flat(), 4, sec; interior_nodes = [Node([4.0, 3, 0.5], :free)])
+        @test_throws ArgumentError Shell(flat(), sec; target_edge_length = 0.5,
+                                         interior_nodes = [Node([4.0, 3, 0.5], :free)])
+        # within 1 mm is level; generated nodes sit at the mean
+        near = [Node([0.0, 0, 3.0], :pinned), Node([8.0, 0, 3.0005], :pinned),
+                Node([8.0, 6, 3.0], :pinned), Node([0.0, 6, 3.0005], :pinned)]
+        for shells in (Shell(near, sec; target_edge_length = 1.0),   # structured
+                       Shell(near, 4, sec))                           # grid (B)
+            @test all(nd -> nd.position[3] ≈ 3.00025 || any(nd === c for c in near), get_nodes(shells))
+        end
+    end
+
+    @testset "Outline must be a simple polygon (L-5)" begin
+        # A vertex touching an edge and a collinear fold-back used to mesh; the
+        # outline check now refuses them, as it does a crossing.
+        sec = ShellSection(0.2, 30e9, 0.2)
+        P(x, y) = Node([x, y, 0.0], :pinned)
+        touching = [P(0, 0), P(4, 0), P(4, 4), P(2, 0), P(0, 4)]
+        overlap = [P(0, 0), P(4, 0), P(2, 0), P(2, 3), P(0, 3)]
+        bowtie = [P(0, 0), P(4, 4), P(4, 0), P(0, 4)]
+        for c in (touching, overlap, bowtie)
+            @test_throws ArgumentError Shell(c, sec; target_edge_length = 0.5)
+        end
+    end
+end

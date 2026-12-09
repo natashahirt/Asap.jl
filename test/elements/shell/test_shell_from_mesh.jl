@@ -295,3 +295,344 @@ end
 end
 
 # ============================================================================
+# Test: Barrel Vault with Meshes.SimpleMesh
+# ============================================================================
+
+@testset "Barrel Vault - Meshes.SimpleMesh workflow" begin
+    data = barrel_vault_mesh_data(n=4)
+    
+    # Create Meshes.jl SimpleMesh
+    pts = [Meshes.Point(p...) for p in data.points]
+    conn = [Meshes.connect(t) for t in data.triangles]
+    mesh = Meshes.SimpleMesh(pts, conn)
+    
+    # Section (Scordelis-Lo parameters)
+    # Note: Original benchmark uses ν=0.0, but ShellSection requires ν > 0
+    # Using ν=0.001 which is effectively zero
+    thickness = 0.25  # ft
+    E = 4.32e8        # psf
+    ν = 0.001
+    section = ShellSection(thickness*u"m", E*u"Pa", ν; ρ = 0.0u"kg/m^3")
+    
+    # Create shells with diaphragm supports (y≈0)
+    shells = Shell(mesh, section, data.diaphragm_nodes)
+    nodes = get_nodes(shells)
+    
+    @test length(shells) == 2 * data.n^2  # 2 triangles per cell
+    @test length(nodes) == (data.n + 1)^2
+    
+    # Note: nodes from get_nodes() are in order they appear in shells (mesh vertex order)
+    # so nodes[i] corresponds to mesh vertex i
+    
+    # Verify diaphragm nodes are pinned (dof = [false, false, false, true, true, true])
+    pinned_count = count(n -> n.dof == [false, false, false, true, true, true], nodes)
+    @test pinned_count == length(data.diaphragm_nodes)
+    
+    # Apply additional BCs manually for full Scordelis-Lo
+    # Use y-position to identify symmetry nodes
+    tol = data.R / data.n / 100
+    for node in nodes
+        y = node.position[2]
+        x = node.position[1]
+        
+        # Symmetry at y=L/2: fix y, θx, θz
+        if abs(y - data.L/2) < tol
+            node.dof[[2, 4, 6]] .= false
+        end
+        # Apex symmetry at x=0: fix x, θy, θz
+        if abs(x) < tol
+            node.dof[[1, 5, 6]] .= false
+        end
+    end
+    
+    # Create load (uniform pressure) - AreaLoad takes scalar pressure + direction
+    p = 90.0  # psf magnitude
+    loads = [AreaLoad(shells, p*u"Pa"; direction=(0.0, 0.0, -1.0))]
+    
+    # Build and solve model
+    model = ShellModel(nodes, shells, loads)
+    solve!(model)
+    assert_equilibrium(model)
+    
+    # Check that we got a solution
+    @test model.u !== nothing
+    @test !all(iszero, model.u)
+    
+    # Find deflection at free edge by position (i=n, j=n corresponds to x=max, y=L/2)
+    # The free edge is at θ=θ_max (max x), y=L/2
+    x_max = data.R * sin(data.θ_max)
+    free_edge_node = nothing
+    for node in nodes
+        x = node.position[1]
+        y = node.position[2]
+        if abs(x - x_max) < tol && abs(y - data.L/2) < tol
+            free_edge_node = node
+            break
+        end
+    end
+    
+    @test free_edge_node !== nothing
+    w_z = free_edge_node.displacement[3]
+    
+    @info "Barrel vault (Meshes.jl): w_z = $w_z m at free edge"
+    
+    # Analytical solution: -0.3024 ft (negative = downward)
+    # We expect ~65-70% of analytical for n=4
+    @test w_z < 0  # Should deflect downward
+end
+
+# ============================================================================
+# Test: Barrel Vault with manual node creation (traditional workflow)
+# ============================================================================
+
+@testset "Barrel Vault - Manual node workflow (comparison)" begin
+    data = barrel_vault_mesh_data(n=4)
+    
+    # Traditional approach: create nodes manually with fixity
+    nodes = Node[]
+    tol = data.R / data.n / 100
+    
+    for (i, pt) in enumerate(data.points)
+        x, y, z = pt
+        pos = [x, y, z] .* u"m"
+        
+        # Determine fixity based on location
+        dof = [true, true, true, true, true, true]  # start free
+        
+        # Rigid diaphragm at y=0
+        if abs(y) < tol
+            dof[[1, 3, 5]] .= false  # fix x, z, θy
+        end
+        # Symmetry at y=L/2
+        if abs(y - data.L/2) < tol
+            dof[[2, 4, 6]] .= false  # fix y, θx, θz
+        end
+        # Apex symmetry at x=0
+        if abs(x) < tol
+            dof[[1, 5, 6]] .= false  # fix x, θy, θz
+        end
+        
+        node = Node(pos, :free)
+        node.dof .= dof
+        push!(nodes, node)
+    end
+    
+    # Create shells directly
+    section = ShellSection(0.25u"m", 4.32e8u"Pa", 0.001; ρ = 0.0u"kg/m^3")
+    shells = ShellTri3[]
+    
+    for (i, j, k) in data.triangles
+        push!(shells, ShellTri3(
+            (nodes[i], nodes[j], nodes[k]),
+            section.thickness * u"m",
+            section.E * u"Pa",
+            section.ν;
+            ρ = section.ρ
+        ))
+    end
+    
+    # Load and solve (AreaLoad takes scalar pressure + direction)
+    loads = [AreaLoad(shells, 90.0u"Pa"; direction=(0.0, 0.0, -1.0))]
+    model = ShellModel(nodes, shells, loads)
+    solve!(model)
+    assert_equilibrium(model)
+    
+    # Get result - find free edge node by position
+    x_max = data.R * sin(data.θ_max)
+    free_edge_node = nothing
+    for node in nodes
+        x = node.position[1]
+        y = node.position[2]
+        if abs(x - x_max) < tol && abs(y - data.L/2) < tol
+            free_edge_node = node
+            break
+        end
+    end
+    @test free_edge_node !== nothing
+    
+    w_z_manual = free_edge_node.displacement[3]
+    
+    @info "Barrel vault (manual): w_z = $w_z_manual m at free edge"
+    
+    @test w_z_manual < 0
+end
+
+# ============================================================================
+# Test: Compare Meshes.SimpleMesh vs manual (should be identical)
+# ============================================================================
+
+# ============================================================================
+# Test: Barrel Vault with raw points + triangles
+# ============================================================================
+
+@testset "Barrel Vault - Raw points/triangles workflow" begin
+    data = barrel_vault_mesh_data(n=4)
+    
+    # Use raw points and triangles directly from mesh data
+    section = ShellSection(0.25u"m", 4.32e8u"Pa", 0.001; ρ = 0.0u"kg/m^3")
+    
+    # Create shells with :none support initially, then apply BCs
+    shells = Shell(data.points, data.triangles, section, :none)
+    nodes = get_nodes(shells)
+    
+    @test length(shells) == 2 * data.n^2
+    @test length(nodes) == (data.n + 1)^2
+    
+    # Apply full Scordelis-Lo BCs
+    tol = data.R / data.n / 100
+    for node in nodes
+        x = node.position[1]
+        y = node.position[2]
+        
+        # Rigid diaphragm at y=0
+        if abs(y) < tol
+            node.dof[[1, 3, 5]] .= false
+        end
+        # Symmetry at y=L/2
+        if abs(y - data.L/2) < tol
+            node.dof[[2, 4, 6]] .= false
+        end
+        # Apex symmetry at x=0
+        if abs(x) < tol
+            node.dof[[1, 5, 6]] .= false
+        end
+    end
+    
+    # Load and solve
+    loads = [AreaLoad(shells, 90.0u"Pa"; direction=(0.0, 0.0, -1.0))]
+    model = ShellModel(nodes, shells, loads)
+    solve!(model)
+    assert_equilibrium(model)
+    
+    @test model.u !== nothing
+    @test !all(iszero, model.u)
+    
+    # Find free edge deflection
+    x_max = data.R * sin(data.θ_max)
+    free_edge_node = nothing
+    for node in nodes
+        x = node.position[1]
+        y = node.position[2]
+        if abs(x - x_max) < tol && abs(y - data.L/2) < tol
+            free_edge_node = node
+            break
+        end
+    end
+    
+    @test free_edge_node !== nothing
+    w_z = free_edge_node.displacement[3]
+    @info "Barrel vault (raw points): w_z = $w_z m at free edge"
+    
+    @test w_z < 0  # Should deflect downward
+end
+
+# ============================================================================
+# Test: Compare all three interfaces
+# ============================================================================
+
+@testset "Meshes.SimpleMesh vs manual comparison" begin
+    data = barrel_vault_mesh_data(n=4)
+    tol = data.R / data.n / 100
+    
+    # --- Meshes.jl approach ---
+    pts = [Meshes.Point(p...) for p in data.points]
+    conn = [Meshes.connect(t) for t in data.triangles]
+    simplemesh = Meshes.SimpleMesh(pts, conn)
+    
+    section = ShellSection(0.25u"m", 4.32e8u"Pa", 0.001; ρ = 0.0u"kg/m^3")
+    # Start with :none supports, apply BCs identically to manual
+    shells_mesh = Shell(simplemesh, section, :none)
+    nodes_mesh = get_nodes(shells_mesh)
+    
+    # Apply IDENTICAL BCs as manual approach
+    for node in nodes_mesh
+        x = node.position[1]
+        y = node.position[2]
+        
+        # Rigid diaphragm at y=0
+        if abs(y) < tol
+            node.dof[[1, 3, 5]] .= false
+        end
+        # Symmetry at y=L/2
+        if abs(y - data.L/2) < tol
+            node.dof[[2, 4, 6]] .= false
+        end
+        # Apex symmetry at x=0
+        if abs(x) < tol
+            node.dof[[1, 5, 6]] .= false
+        end
+    end
+    
+    loads_mesh = [AreaLoad(shells_mesh, 90.0u"Pa"; direction=(0.0, 0.0, -1.0))]
+    model_mesh = ShellModel(nodes_mesh, shells_mesh, loads_mesh)
+    solve!(model_mesh)
+    assert_equilibrium(model_mesh)
+    
+    # --- Manual approach ---
+    nodes_manual = Node[]
+    for (i, pt) in enumerate(data.points)
+        x, y, z = pt
+        pos = [x, y, z] .* u"m"
+        dof = [true, true, true, true, true, true]
+        if abs(y) < tol
+            dof[[1, 3, 5]] .= false
+        end
+        if abs(y - data.L/2) < tol
+            dof[[2, 4, 6]] .= false
+        end
+        if abs(x) < tol
+            dof[[1, 5, 6]] .= false
+        end
+        node = Node(pos, :free)
+        node.dof .= dof
+        push!(nodes_manual, node)
+    end
+    
+    shells_manual = ShellTri3[]
+    for (i, j, k) in data.triangles
+        push!(shells_manual, ShellTri3(
+            (nodes_manual[i], nodes_manual[j], nodes_manual[k]),
+            section.thickness * u"m", section.E * u"Pa", section.ν; ρ = section.ρ
+        ))
+    end
+    
+    loads_manual = [AreaLoad(shells_manual, 90.0u"Pa"; direction=(0.0, 0.0, -1.0))]
+    model_manual = ShellModel(nodes_manual, shells_manual, loads_manual)
+    solve!(model_manual)
+    assert_equilibrium(model_manual)
+    
+    # --- Compare results ---
+    # Find free edge nodes by position
+    x_max = data.R * sin(data.θ_max)
+    
+    free_edge_mesh = nothing
+    for node in nodes_mesh
+        x = node.position[1]
+        y = node.position[2]
+        if abs(x - x_max) < tol && abs(y - data.L/2) < tol
+            free_edge_mesh = node
+            break
+        end
+    end
+    
+    free_edge_manual = nothing
+    for node in nodes_manual
+        x = node.position[1]
+        y = node.position[2]
+        if abs(x - x_max) < tol && abs(y - data.L/2) < tol
+            free_edge_manual = node
+            break
+        end
+    end
+    
+    @test free_edge_mesh !== nothing
+    @test free_edge_manual !== nothing
+    
+    w_mesh = free_edge_mesh.displacement[3]
+    w_manual = free_edge_manual.displacement[3]
+    
+    @info "Comparison: Meshes.jl=$w_mesh, Manual=$w_manual"
+    
+    # Should be identical (or very close)
+    @test isapprox(w_mesh, w_manual, rtol=1e-10)
+end
