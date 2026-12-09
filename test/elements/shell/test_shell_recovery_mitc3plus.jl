@@ -66,7 +66,7 @@ function _rc_mean_Q(el, d, Db, H)
 end
 
 """Centroid resultants of `el` for the local DOFs `d` (u_e = Rᵀd, so R·u_e = d)."""
-_rc_recover(el::ShellTri3, d) = Asap._shell_resultants!(zeros(8), el, el.R' * d, ShellForcesWorkspace())
+_rc_recover(el::ShellTri3, d) = Asap._shell_resultants!(zeros(8), el, el.R' * d)
 function _rc_recover(el::CompositeShellTri3, d)
     s = ShellInternalForces(el, el.R' * d)
     return [s.Nxx, s.Nyy, s.Nxy, s.Mxx, s.Myy, s.Mxy, s.Qxz, s.Qyz]

@@ -185,12 +185,12 @@ _rk_rel(a, b) = maximum(abs.(a .- b)) / maximum(abs.(b))
             bending_moments!(M, el, m.u, ws)
             @test M == [s.Mxx, s.Myy, s.Mxy]
             @test bending_moments(el, m.u) == M
-            r = Asap._shell_resultants!(zeros(8), el, 2 .* m.u[el.globalID], ws)   # linear in u_e
+            r = Asap._shell_resultants!(zeros(8), el, 2 .* m.u[el.globalID])   # linear in u_e
             @test r ≈ 2 .* [s.Nxx, s.Nyy, s.Nxy, s.Mxx, s.Myy, s.Mxy, s.Qxz, s.Qyz] rtol = 1e-12
         end
         # The kernel and bending_moments! allocate nothing after warm-up (A-44 piece 4
         # added the MITC3+ bubble recovery to the shear; its buffers live in `ws`).
-        alloc_r(out, el, u, ws) = @allocated Asap._shell_resultants!(out, el, u, ws)
+        alloc_r(out, el, u, ws) = @allocated Asap._shell_resultants!(out, el, u)
         alloc_m(M, el, u, ws) = @allocated bending_moments!(M, el, u, ws)
         out, ue = zeros(8), m.u[shells[3].globalID]
         alloc_r(out, shells[3], ue, ws); alloc_m(M, shells[3], m.u, ws)
