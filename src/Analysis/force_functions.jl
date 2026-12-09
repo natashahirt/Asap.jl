@@ -72,7 +72,7 @@ ThetaLine(::Element{FreeFree}, w, L, x, E, I) = ThetaLine_freefree(w, L, x, E, I
 ThetaLine(::Element{Joist}, w, L, x, E, I) = ThetaLine_freefree(w, L, x, E, I)
 
 """
-    MLine_fixedfixed(w, L::T, x::T) where T <: Real
+    MLine_fixedfixed(w, L, x)
 
 Fixed-fixed internal moment at `x` given distributed load `w` on beam of length `L`
 """
@@ -88,7 +88,7 @@ MLine(::Element{FixedFixed}, w, L, x) = MLine_fixedfixed(w, L, x)
 """
     VLine_fixedfixed(w, L, x)
 
-Simply supported internal shear at `x` given distributed load `w` on beam of length `L`
+Fixed-fixed internal shear at `x` given distributed load `w` on beam of length `L`
 """
 function VLine_fixedfixed(w, L, x)
     @assert 0 ≤ x ≤ L
@@ -101,7 +101,7 @@ VLine(::Element{FixedFixed}, w, L, x) = VLine_fixedfixed(w, L, x)
 """
     DLine_fixedfixed(w, L, x, E, I)
 
-Simply supported transverse displacement at `x` given:
+Fixed-fixed transverse displacement at `x` given:
 - Distributed load `w`
 - Beam length `L`
 - Young's Modulus `E`
@@ -304,7 +304,7 @@ VPoint(::Element{Joist}, P, L, x, frac) = VPoint_freefree(P, L, x, frac)
     DPoint_freefree(P, L, x, frac, E, I)
 
 Simply supported transverse displacement at `x` given:
-- Distributed load `w`
+- Point load `P` at `frac × L`
 - Beam length `L`
 - Young's Modulus `E`
 - Moment of Inertia `I`
@@ -330,7 +330,7 @@ DPoint(::Element{Joist}, P, L, x, frac, E, I) = DPoint_freefree(P, L, x, frac, E
     ThetaPoint_freefree(P, L, x, frac, E, I)
 
 Simply supported rotation at `x` given:
-- Distributed load `w`
+- Point load `P` at `frac × L`
 - Beam length `L`
 - Young's Modulus `E`
 - Moment of Inertia `I`
@@ -398,9 +398,8 @@ VPoint(::Element{FixedFixed}, P, L, x, frac) = VPoint_fixedfixed(P, L, x, frac)
 """
     DPoint_fixedfixed(P, L, x, frac, E, I)
 
-
 Fixed-fixed transverse displacement at `x` given:
-- Distributed load `w`
+- Point load `P` at `frac × L`
 - Beam length `L`
 - Young's Modulus `E`
 - Moment of Inertia `I`
@@ -425,9 +424,8 @@ DPoint(::Element{FixedFixed}, P, L, x, frac, E, I) = DPoint_fixedfixed(P, L, x, 
 """
     ThetaPoint_fixedfixed(P, L, x, frac, E, I)
 
-
 Fixed-fixed rotation at `x` given:
-- Distributed load `w`
+- Point load `P` at `frac × L`
 - Beam length `L`
 - Young's Modulus `E`
 - Moment of Inertia `I`
@@ -519,7 +517,7 @@ VPoint(::Element{FixedFree}, P, L, x, frac) = VPoint_fixedfree(P, L, x, frac)
     DPoint_freefixed(P, L, x, frac, E, I)
 
 Free-fixed transverse displacement at `x` given:
-- Distributed load `w`
+- Point load `P` at `frac × L`
 - Beam length `L`
 - Young's Modulus `E`
 - Moment of Inertia `I`
@@ -544,7 +542,7 @@ DPoint(::Element{FreeFixed}, P, L, x, frac, E, I) = DPoint_freefixed(P, L, x, fr
     DPoint_fixedfree(P, L, x, frac, E, I)
 
 Fixed-free transverse displacement at `x` given:
-- Distributed load `w`
+- Point load `P` at `frac × L`
 - Beam length `L`
 - Young's Modulus `E`
 - Moment of Inertia `I`
@@ -559,7 +557,7 @@ DPoint(::Element{FixedFree}, P, L, x, frac, E, I) = DPoint_fixedfree(P, L, x, fr
     ThetaPoint_freefixed(P, L, x, frac, E, I)
 
 Free-fixed rotation at `x` given:
-- Distributed load `w`
+- Point load `P` at `frac × L`
 - Beam length `L`
 - Young's Modulus `E`
 - Moment of Inertia `I`
@@ -582,9 +580,8 @@ ThetaPoint(::Element{FreeFixed}, P, L, x, frac, E, I) = ThetaPoint_freefixed(P, 
 """
     ThetaPoint_fixedfree(P, L, x, frac, E, I)
 
-
 Fixed-free rotation at `x` given:
-- Distributed load `w`
+- Point load `P` at `frac × L`
 - Beam length `L`
 - Young's Modulus `E`
 - Moment of Inertia `I`
