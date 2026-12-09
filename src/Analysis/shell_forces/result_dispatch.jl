@@ -43,10 +43,6 @@ function InternalForces(model::Model; increment::Real = 0.1)
     (frames=frame_forces, shells=shell_forces)
 end
 
-function InternalForces(model::ShellModel)
-    (frames=ElementInternalForces[], shells=ShellInternalForces(model))
-end
-
 # ============================================================================
 # Unified Displacements Interface
 # ============================================================================
@@ -88,6 +84,3 @@ function Displacements(model::Model)
     (shells=ShellDisplacements(model),)
 end
 
-function Displacements(model::ShellModel)
-    (shells=ShellDisplacements(model),)
-end

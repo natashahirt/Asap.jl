@@ -164,7 +164,7 @@ end
 Internal force sampling for a frame element from a solved model (`model.u` and the
 model's member loads on the element).
 """
-function ElementInternalForces(element::AbstractElement, model::Union{FrameModel, Model}; resolution = 20)
+function ElementInternalForces(element::AbstractElement, model::Model; resolution = 20)
     loads = get_elemental_loads(model)[element.elementID]
     return _element_internal_forces(element, model.u[element.globalID], loads, resolution)
 end

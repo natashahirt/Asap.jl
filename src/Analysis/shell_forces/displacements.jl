@@ -25,10 +25,6 @@ function ShellDisplacements(elem::ShellElement, u_global::Vector{Float64})
 end
 
 """Compute displacements for all shell elements in a model."""
-function ShellDisplacements(model::ShellModel)
-    [ShellDisplacements(elem, model.u) for elem in model.elements]
-end
-
 function ShellDisplacements(model::Model)
     [ShellDisplacements(elem, model.u) for elem in model.shell_elements]
 end

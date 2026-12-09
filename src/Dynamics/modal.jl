@@ -49,28 +49,29 @@ end
     assemble_mass_matrix!(M, model; type=MASS_CONSISTENT)
 
 Assemble the global mass matrix for a structural model (`assemble_mass_matrix!` adds
-into `M`, sparse or dense, and returns it). Elements are added in model order (a `Model`:
-frame elements, then shell elements).
+into `M`, sparse or dense, and returns it). Elements are added in model order (frame
+elements, then shell elements).
 
 # Arguments
-- `model`: Processed structural model (FrameModel, ShellModel, or Model)
+- `model`: Processed structural model
 - `type::MassMatrixType`: Mass matrix formulation (default: `MASS_CONSISTENT`)
 
 # Returns
 - `SparseMatrixCSC{Float64}`: Global mass matrix
 """
-function assemble_mass_matrix(model::Union{FrameModel, ShellModel, Model};
+function assemble_mass_matrix(model::Model;
                               type::MassMatrixType = MASS_CONSISTENT)
     return assemble_mass_matrix!(spzeros(Float64, model.nDOFs, model.nDOFs), model; type=type)
 end
 
 function assemble_mass_matrix!(M::Union{SparseMatrixCSC{Float64}, Matrix{Float64}},
-                               model::Union{FrameModel, ShellModel, Model};
+                               model::Model;
                                type::MassMatrixType = MASS_CONSISTENT)
-    for elements in (model isa Model ? (model.frame_elements, model.shell_elements) : (model.elements,))
-        for element in elements
-            _add_element_mass!(M, element, type)
-        end
+    for element in model.frame_elements
+        _add_element_mass!(M, element, type)
+    end
+    for element in model.shell_elements
+        _add_element_mass!(M, element, type)
     end
     return M
 end
@@ -110,8 +111,6 @@ end
 
 Perform eigenvalue analysis to find natural frequencies and mode shapes.
 
-Works with FrameModel, ShellModel, or unified Model.
-
 # Arguments
 - `model`: Processed structural model
 - `n_modes::Int`: Number of modes to compute (default: 6)
@@ -127,7 +126,7 @@ result = modal_analysis(model; n_modes=10)
 println("First natural frequency: \$(result.frequencies[1]) Hz")
 ```
 """
-function modal_analysis(model::Union{FrameModel, ShellModel, Model}; n_modes::Int = 6,
+function modal_analysis(model::Model; n_modes::Int = 6,
                         mass_type::MassMatrixType = MASS_CONSISTENT)
     if !model.processed
         error("Model must be processed before modal analysis. Call process!(model) first.")
@@ -202,7 +201,7 @@ end
 
 Convenience function to get just the natural frequencies [Hz].
 """
-function natural_frequencies(model::Union{FrameModel, ShellModel, Model}; 
+function natural_frequencies(model::Model; 
                             n_modes::Int = 6,
                             mass_type::MassMatrixType = MASS_CONSISTENT)
     result = modal_analysis(model; n_modes=n_modes, mass_type=mass_type)
@@ -214,7 +213,7 @@ end
 
 Convenience function to get just the mode shape vectors.
 """
-function mode_shapes(model::Union{FrameModel, ShellModel, Model}; 
+function mode_shapes(model::Model; 
                     n_modes::Int = 6,
                     mass_type::MassMatrixType = MASS_CONSISTENT)
     result = modal_analysis(model; n_modes=n_modes, mass_type=mass_type)

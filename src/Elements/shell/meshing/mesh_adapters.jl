@@ -52,7 +52,7 @@ shells = Shell(pts, tris, section)  # auto-pin at z≈0
 points = [(0.0u"m", 0.0u"m", 0.0u"m"), (1.0u"m", 0.0u"m", 0.0u"m"), ...]
 shells = Shell(points, triangles, section, :none)
 
-model = ShellModel(get_nodes(shells), shells, loads)
+model = Model(get_nodes(shells), shells, loads)
 solve!(model)
 ```
 """
@@ -161,7 +161,7 @@ Extract all unique nodes from shell elements.
 
 ```julia
 shells = Shell(corners, section)
-model = ShellModel(get_nodes(shells), shells, loads)
+model = Model(get_nodes(shells), shells, loads)
 ```
 """
 function get_nodes(shells::Vector{ShellTri3})

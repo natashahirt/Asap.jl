@@ -21,8 +21,7 @@ One demand row of a [`RecoveryMap`](@ref) (docs/solve_plan.md §2.4):
 | `:P, :Vy, :Vz, :T, :My, :Mz` | frame element | 0 | internal force at `x = ξ·L` (N, N·m; [`_internal_forces!`](@ref)) |
 | `:deflection` | frame element | 1–3 global X, Y, Z; 4–6 local x, y, z | member displacement at `x = ξ·L` (m; [`_deflections!`](@ref)) |
 
-`target` is a position in `model.nodes`, in the model's frame elements
-(`model.elements` of a `FrameModel`, `model.frame_elements` of a `Model`) or in
+`target` is a position in `model.nodes`, in `model.frame_elements` or in
 `model.springs`. `ξ` is the station as a fraction of the element length, in [0, 1] (as
 `PointLoad.position`), and `0.0` for node and spring rows. End forces are the rows at
 `ξ = 0` and `ξ = 1`. At a point load's position a shear row gives the value just right
@@ -121,7 +120,7 @@ function recovery_map(model::AbstractModel, f::StiffnessFactor,
                 push!(I, r); push!(J, rv[p]); push!(V, nz[p])
             end
         else
-            el = _frame_elements(model)[row.target]
+            el = model.frame_elements[row.target]
             _member_coefficients!(I, J, V, r, row, el, sc)
         end
     end
@@ -174,7 +173,6 @@ function _check_row(model::AbstractModel, f::StiffnessFactor, row::RecoveryRow, 
     if q === :u || q === :reaction || q === :spring_force
         ξ == 0.0 || bad("ξ must be 0.0 for a node or spring row.")
         if q === :spring_force
-            model isa Union{FrameModel, Model} || bad("a $(nameof(typeof(model))) has no springs.")
             n = length(model.springs)
             1 <= t <= n || bad("spring index outside 1:$n.")
             1 <= k <= 6 || bad("k must be in 1:6.")
@@ -191,9 +189,7 @@ function _check_row(model::AbstractModel, f::StiffnessFactor, row::RecoveryRow, 
             "rows of a K_G factor (which include K_G, Q13) are not built.")
         return nothing
     elseif q in _FORCE_ROWS || q === :deflection
-        model isa Union{FrameModel, Model} || bad(
-            "a $(nameof(typeof(model))) has no frame elements with force or deflection rows.")
-        els = _frame_elements(model)
+        els = model.frame_elements
         1 <= t <= length(els) || bad("frame element index outside 1:$(length(els)).")
         els[t] isa Element || bad("the element is not an Element; only Element rows are built.")
         if q === :deflection
@@ -223,7 +219,6 @@ function _reaction_rows(model::AbstractModel, f::StiffnessFactor)
 end
 _factored_S(model::Model, f::StiffnessFactor) = f.exclude_shells ?
     first(_exclude_shells(model.S, model.frame_elements, model.shell_elements, _NO_DOFS)) : model.S
-_factored_S(model::AbstractModel, ::StiffnessFactor) = model.S
 
 """
     _member_coefficients!(I, J, V, r, row, el, sc)
@@ -291,7 +286,7 @@ no `AreaLoad` is distributed to beams).
 function _load_terms!(C::Matrix{Float64}, model::AbstractModel, f::StiffnessFactor,
                       rows::AbstractVector{RecoveryRow},
                       basis::AbstractVector{<:AbstractVector{<:AbstractLoad}}, sc)
-    nel = model isa Union{FrameModel, Model} ? length(_frame_elements(model)) : 0
+    nel = length(model.frame_elements)
     by_el = [AbstractLoad[] for _ in 1:nel]
     p = Vector{Float64}(undef, model.nDOFs)
     pf = Vector{Float64}(undef, model.nDOFs)
@@ -309,7 +304,7 @@ function _load_terms!(C::Matrix{Float64}, model::AbstractModel, f::StiffnessFact
             elseif q in _FORCE_ROWS || q === :deflection
                 el_loads = by_el[row.target]
                 isempty(el_loads) && continue
-                el = _frame_elements(model)[row.target]       # function barrier: _member_row
+                el = model.frame_elements[row.target]       # function barrier: _member_row
                 C[r, j] = _member_row(row, el, sc.zero_u, el_loads, sc)
             end
         end
@@ -354,7 +349,7 @@ zero-length segment, a magnitude seed on a zero-pressure `TributaryLoad`, a map 
 built at `f`'s stiffness state, and what the basis method of `displacement_tangent`
 refuses; `DimensionMismatch` on sizes. Requires `using ForwardDiff`.
 """
-function demand_tangent(model::Union{Model, ShellModel}, f::StiffnessFactor, rm::RecoveryMap,
+function demand_tangent(model::Model, f::StiffnessFactor, rm::RecoveryMap,
                         U::StridedMatrix{Float64}, dU::AbstractArray{Float64, 3},
                         basis::AbstractVector{<:AbstractVector{<:AbstractLoad}},
                         seeds::AbstractVector{ParameterSeed})
@@ -378,7 +373,6 @@ function demand_tangent(model::Union{Model, ShellModel}, f::StiffnessFactor, rm:
     for j in 1:ns
         mul!(view(dD, :, :, j), rm.R, view(dU, :, :, j))
     end
-    model isa Model || return _add_reaction_partials!(dD, model, rm, rhs)
     els = model.frame_elements
     by_el = [[AbstractLoad[] for _ in eachindex(els)] for _ in 1:nb]
     for (b, loads) in enumerate(basis), load in loads

@@ -118,13 +118,8 @@ function shell_tris_at_point(shells::Vector{<:ShellElement}, pt::Tuple{T,T};
 end
 
 function shell_tris_at_point(model::AbstractModel, pt::Tuple{T,T}; tol::Float64=1e-6) where T<:Real
-    shells = _get_shell_elements(model)
-    return shell_tris_at_point(shells, pt; tol=tol)
+    return shell_tris_at_point(model.shell_elements, pt; tol=tol)
 end
-
-# Helper to get shell elements from any model type
-_get_shell_elements(model::Model) = model.shell_elements
-_get_shell_elements(model::ElementModel) = model.elements  # ShellModel, etc.
 
 """
     shell_tris_in_region(shells, polygon) -> Vector{ShellTri3}
@@ -171,7 +166,7 @@ function shell_tris_in_region(shells::Vector{<:ShellElement},
 end
 
 function shell_tris_in_region(model::AbstractModel, polygon::Vector{Tuple{T,T}}) where T<:Real
-    shells = _get_shell_elements(model)
+    shells = model.shell_elements
     return shell_tris_in_region(shells, polygon)
 end
 
@@ -292,7 +287,7 @@ function bending_moments(model::AbstractModel;
     @assert model.processed "Model must be solved first (call solve!)"
     @assert !isnothing(polygon) ⊻ !isnothing(pts) "Specify exactly one of polygon= or pts="
     
-    shells = _get_shell_elements(model)
+    shells = model.shell_elements
     if !isnothing(polygon)
         return _integrate_bending_moments(shells, model.u, polygon)
     else
