@@ -125,6 +125,7 @@ mutable struct ShellTri3 <: ShellElement
     globalID::Vector{Int64}     # 18 DOFs
     area::Float64               # [m²]
     K::Matrix{Float64}          # 18×18 global stiffness
+    Br::Matrix{Float64}         # 8×18 centroid resultants from the global u_e, built with K (global_K!)
     M::Matrix{Float64}          # 18×18 lumped mass (diagonal)
     R::Matrix{Float64}          # 18×18 transformation GCS→LCS
     LCS::Vector{Vector{Float64}}  # Local axes [x̂, ŷ, ẑ] in GCS
@@ -161,6 +162,7 @@ mutable struct ShellTri3 <: ShellElement
             Vector{Int64}(undef, 18),
             area,
             zeros(18, 18),
+            zeros(8, 18),
             zeros(18, 18),
             zeros(18, 18),
             [zeros(3), zeros(3), zeros(3)],
@@ -196,6 +198,7 @@ mutable struct ShellTri3 <: ShellElement
             Vector{Int64}(undef, 18),
             area,
             zeros(18, 18),
+            zeros(8, 18),
             zeros(18, 18),
             zeros(18, 18),
             [zeros(3), zeros(3), zeros(3)],
@@ -228,6 +231,7 @@ mutable struct ShellTri3 <: ShellElement
             Vector{Int64}(undef, 18),
             area,
             zeros(18, 18),
+            zeros(8, 18),
             zeros(18, 18),
             zeros(18, 18),
             [zeros(3), zeros(3), zeros(3)],
@@ -673,17 +677,42 @@ inverse, so any number type passes. Reads only the upper triangle of `K`, as the
 fill it.
 """
 function _condense_bubble!(Kc::AbstractMatrix, K::AbstractMatrix)
-    p, q, r = K[19, 19], K[19, 20], K[20, 20]
-    Δ = p * r - q * q
     @inbounds for j in 1:18
-        # (K_bb⁻¹ K_bc)[:, j]
-        w1 = (r * K[j, 19] - q * K[j, 20]) / Δ
-        w2 = (p * K[j, 20] - q * K[j, 19]) / Δ
+        w1, w2 = _bubble_weights(K, j)
         for i in 1:j
             Kc[i, j] = K[i, j] - K[i, 19] * w1 - K[i, 20] * w2
         end
     end
     return _complete_lt!(Kc)
+end
+
+"""Column `j` of `K_bb⁻¹ K_bc` (explicit 2×2 inverse) from the upper triangle of the
+20×20 `K`: the bubble rotations of the corner unit vector `e_j` are minus these."""
+@inline function _bubble_weights(K::AbstractMatrix, j::Int)
+    p, q, r = K[19, 19], K[19, 20], K[20, 20]
+    Δ = p * r - q * q
+    return (r * K[j, 19] - q * K[j, 20]) / Δ, (p * K[j, 20] - q * K[j, 19]) / Δ
+end
+
+"""
+    _condensed_shear!(Q, K, DBc) -> Q
+
+Centroid transverse shear `Q = H·γ_c` as a 2×18 map of the corner DOFs (local), with the
+bubble condensed as the stiffness condenses it (design note docs/mitc3plus_plan.md §6):
+`Q = DBc[:, 1:18] − DBc[:, 19:20]·K_bb⁻¹K_bc`, where `DBc = H·Bc` is the constant part of
+the MITC3+ assumed shear ([2014] Eq. (15), PDF p. 4) on the 20 DOFs and `K` the 20×20
+upper triangle, both as `_add_mitc3plus_bending_shear!` leaves them. At the barycentre the
+linear part Eq. (17) vanishes (3s − 1 = 1 − 3r = 0), and ∫(3s − 1) dA = ∫(1 − 3r) dA = 0,
+so this is also the element mean of H·γ. Membrane, coupling and drilling do not reach
+the bubble, so `K` may hold them.
+"""
+function _condensed_shear!(Q::AbstractMatrix, K::AbstractMatrix, DBc::AbstractMatrix)
+    @inbounds for j in 1:18
+        w1, w2 = _bubble_weights(K, j)
+        Q[1, j] = DBc[1, j] - DBc[1, 19] * w1 - DBc[1, 20] * w2
+        Q[2, j] = DBc[2, j] - DBc[2, 19] * w1 - DBc[2, 20] * w2
+    end
+    return Q
 end
 
 """
@@ -705,7 +734,7 @@ local_K(elem::ShellTri3) = _shell_local_K(elem.ecoords_e, elem.area, elem.thickn
                                           elem.membrane_only)
 
 """
-    _shell_local_K(ecoords_e, Ae, t, E, ν, κ, drilling_scale, membrane_only)
+    _shell_local_K(ecoords_e, Ae, t, E, ν, κ, drilling_scale, membrane_only[, Br])
 
 The `ShellTri3` local stiffness kernel (see [`local_K`](@ref)) from the element-frame
 node coordinates `ecoords_e` (3×2), area `Ae`, thickness `t` and modulus `E`. Generic in
@@ -720,9 +749,16 @@ dual-number inputs give the derivative of the local stiffness.
 3. Static condensation of the bubble (`_condense_bubble!`) to 18×18.
 4. Drilling penalty from the mean θx, θy diagonal of the condensed 18×18 (design note
    §4.2, Q5): `_add_equilibrated_drilling!` takes that mean from the matrix it is given.
+
+Given an 8×18 `Br`, also writes there the centroid resultants
+`[Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz]` (N/m, N·m/m, N/m; local axes) as a map of the
+18 local DOFs, from the same matrices: N = t·Dps·Bm, M = Db·Bb (the corner curvature; the
+bubble's curvature vanishes at the barycentre), Q = H·γ_c (`_condensed_shear!`). A
+`membrane_only` element has no bending or shear stiffness and carries no M or Q: those
+rows are 0.
 """
 function _shell_local_K(ecoords_e::AbstractMatrix, Ae, t, E, ν, κ,
-                        drilling_scale, membrane_only::Bool)
+                        drilling_scale, membrane_only::Bool, Br = nothing)
     T = float(promote_type(eltype(ecoords_e), typeof(Ae), typeof(t), typeof(E)))
     gradN_e = zeros(T, 3, 2)
     B = zeros(T, 3, 18)              # Bm, then reused as Bb
@@ -736,18 +772,27 @@ function _shell_local_K(ecoords_e::AbstractMatrix, Ae, t, E, ν, κ,
         K = zeros(T, 18, 18)
         _add_btdb!(K, B, t * Ae, Dps, DB)
         _complete_lt!(K)
+        if Br !== nothing
+            Br[1:3, :] .= t .* DB
+            Br[4:8, :] .= 0
+        end
         return K
     end
 
     # Membrane, bending and shear on [u v w θx θy θz]×3 + bubble (upper triangle).
     K20 = zeros(T, 20, 20)
     _add_btdb!(K20, B, t * Ae, Dps, DB)
+    Br === nothing || (Br[1:3, :] .= t .* DB)       # DB = Dps·Bm
     Db = Dps .= (t^3 / 12.0) .* Dps                 # Dps is not needed after the membrane
     H = _transverse_shear_D!(Matrix{T}(undef, 2, 2), E, ν, κ)
     H .= t .* H
     S = zeros(T, 3, 20)              # rows 1:2 H·Bc, row 3 Bĉ
     _add_mitc3plus_bending_shear!(K20, B, DB, zeros(T, 2, 20), view(S, 1:2, :),
                                   view(S, 3:3, :), gradN_e, ecoords_e, Ae, Db, H, MITC3PLUS_D)
+    if Br !== nothing
+        Br[4:6, :] .= DB                            # DB = Db·Bb
+        _condensed_shear!(view(Br, 7:8, :), K20, view(S, 1:2, :))
+    end
     K = _condense_bubble!(zeros(T, 18, 18), K20)
 
     # Drilling penalty. Ties θz to the element's own in-plane rotation, so a
@@ -892,11 +937,26 @@ end
 """
     global_K!(elem::ShellTri3)
 
-Compute and store global stiffness matrix `K = Rᵀ K_local R` (`_shell_K_to_global!`).
+Compute and store the global stiffness `K = Rᵀ K_local R` (`_shell_K_to_global!`) and,
+in the same call and from the same matrices, the centroid resultant map
+`Br = Br_local·R` (8×18, [`_shell_local_K`](@ref)), so the resultants a solve recovers
+always belong to the stiffness it solved with (register A-8 piece 4).
 """
 function global_K!(elem::ShellTri3)
     size(elem.K) == (18, 18) || (elem.K = zeros(18, 18))
-    _shell_K_to_global!(elem.K, local_K(elem), elem.R)
+    Br, R = elem.Br, elem.R
+    Kl = _shell_local_K(elem.ecoords_e, elem.area, elem.thickness, elem.E, elem.ν, elem.κ,
+                        elem.drilling_scale, elem.membrane_only, Br)
+    _shell_K_to_global!(elem.K, Kl, R)
+    # Br ← Br·R in place: R is block-diagonal with the same 3×3 rotation on all six DOF
+    # triples (`_build_transformation!`), so each row's triple maps as (a₁ a₂ a₃)·T.
+    @inbounds for b in 0:5, i in 1:8
+        o = 3b
+        a1, a2, a3 = Br[i, o+1], Br[i, o+2], Br[i, o+3]
+        for j in 1:3
+            Br[i, o+j] = a1 * R[1, j] + a2 * R[2, j] + a3 * R[3, j]
+        end
+    end
     return elem
 end
 

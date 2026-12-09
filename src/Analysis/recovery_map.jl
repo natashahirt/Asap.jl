@@ -5,8 +5,9 @@
 # Every row is affine in (u, loads) and separable. R is the existing kernel applied to
 # each unit vector of the row's DOFs with no loads, composed with the rigid-link map
 # `G[:, dofs]` (or the selection of `dofs`); C is the kernel with u = 0 and the column's
-# loads. No new formula: the kernels are `_internal_forces!`, `_deflections!` (piece 2)
-# and the reaction rows `Gᵀ(S·u − F)` of `_restrained_rows!`.
+# loads. No new formula: the kernels are `_internal_forces!`, `_deflections!` (piece 2),
+# the reaction rows `Gᵀ(S·u − F)` of `_restrained_rows!` and the shell resultant map
+# `Br` stored with each ShellTri3's stiffness (piece 4).
 
 """
     RecoveryRow(quantity, target, k, ξ)
@@ -20,10 +21,13 @@ One demand row of a [`RecoveryMap`](@ref) (docs/solve_plan.md §2.4):
 | `:spring_force` | spring | 1–6 | force the spring exerts on the structure, `−stiffness[k]·u` (N, N·m); 0 on a restrained DOF |
 | `:P, :Vy, :Vz, :T, :My, :Mz` | frame element | 0 | internal force at `x = ξ·L` (N, N·m; [`_internal_forces!`](@ref)) |
 | `:deflection` | frame element | 1–3 global X, Y, Z; 4–6 local x, y, z | member displacement at `x = ξ·L` (m; [`_deflections!`](@ref)) |
+| `:Nxx, :Nyy, :Nxy, :Mxx, :Myy, :Mxy, :Qxz, :Qyz` | ShellTri3 | 0 | centroid resultant, element local axes (N/m, N·m/m; [`_shell_resultants!`](@ref)) |
 
-`target` is a position in `model.nodes`, in `model.frame_elements` or in
-`model.springs`. `ξ` is the station as a fraction of the element length, in [0, 1] (as
-`PointLoad.position`), and `0.0` for node and spring rows. End forces are the rows at
+`target` is a position in `model.nodes`, in `model.frame_elements`, in
+`model.shell_elements` or in `model.springs`. `ξ` is the station as a fraction of the
+element length, in [0, 1] (as `PointLoad.position`), and `0.0` for node, spring and
+shell rows. Shell rows are centroid values (Q6; a point value is the caller's weighted
+sum of centroid rows); a `membrane_only` shell's M and Q rows are 0, as its stiffness. End forces are the rows at
 `ξ = 0` and `ξ = 1`. At a point load's position a shear row gives the value just right
 of the load. On an eccentric member, force rows are the member-end forces on the offset
 line and deflection rows the displacements of that line (Q16); members with axial
@@ -73,20 +77,23 @@ factor `f` (docs/solve_plan.md §2.4):
 - R: row `r` is `Σₖ cₖ · Gs[gidₖ, :]`, `Gs = G[:, f.dofs]` (or the selection of
   `f.dofs` with nothing tied), where `cₖ` is the row's kernel on the k-th unit vector of
   its DOFs with no loads: 1 for `:u`, `−stiffness[k]` for `:spring_force`, the row `d` of
-  `Gᵀ S` for `:reaction` (so `R[r, :] = (Gᵀ S G)[d, f.dofs]`), and
-  `_internal_forces!`/`_deflections!` on each of the element's 12 unit vectors.
+  `Gᵀ S` for `:reaction` (so `R[r, :] = (Gᵀ S G)[d, f.dofs]`),
+  `_internal_forces!`/`_deflections!` on each of the element's 12 unit vectors, and for
+  shell rows the row of the element's `Br` (its kernel on the 18 unit vectors).
 - C: for column `j`, the kernel with `u = 0` and column `j`'s loads: the member loads on
   the row's element (`accumulate_force!`, `accumulatedisp!`) for member rows,
-  `−(Gᵀ (p_j − pf_j))[d]` for `:reaction`, 0 for `:u` and `:spring_force`.
+  `−(Gᵀ (p_j − pf_j))[d]` for `:reaction`, 0 for `:u`, `:spring_force` and shell rows.
 
 With `exclude_shells` the reaction rows use `S` without the shell stiffness, the matrix
-the factor solved. Writes nothing but its output.
+the factor solved, and shell rows are 0: shells not in the solved stiffness carry
+nothing. Writes nothing but its output.
 
 Throws `ArgumentError`, naming the row or load: `f` not usable with `model` (as
 `load_matrix`), a condensation's internal factor, a basis load not of `model` or an
 `AreaLoad` distributed to beams (S5), an unknown quantity, a target, `k` or
 `ξ` out of range, a reaction row on an unrestrained DOF, a member row on an element that
-is not an `Element` or has axial offsets, shell rows (A-8 piece 4), and reaction rows
+is not an `Element` or has axial offsets, a shell row on an element that is not a
+`ShellTri3` (`CompositeShellTri3` rows wait for A-20), and reaction rows
 on a factor with a geometric stiffness (the factor does not hold `K_G`).
 """
 function recovery_map(model::Model, f::StiffnessFactor,
@@ -119,6 +126,8 @@ function recovery_map(model::Model, f::StiffnessFactor,
             for p in nzrange(St, d)
                 push!(I, r); push!(J, rv[p]); push!(V, nz[p])
             end
+        elseif q in _SHELL_ROWS
+            f.exclude_shells || _shell_coefficients!(I, J, V, r, q, model.shell_elements[row.target]::ShellTri3)
         else
             el = model.frame_elements[row.target]
             _member_coefficients!(I, J, V, r, row, el, sc)
@@ -200,7 +209,12 @@ function _check_row(model::Model, f::StiffnessFactor, row::RecoveryRow, r::Int)
         0.0 <= ξ <= 1.0 || bad("ξ must be in [0, 1].")
         return nothing
     elseif q in _SHELL_ROWS
-        bad("shell rows are not built yet (A-8 piece 4).")
+        els = model.shell_elements
+        1 <= t <= length(els) || bad("shell element index outside 1:$(length(els)).")
+        els[t] isa ShellTri3 || bad("the element is not a ShellTri3; laminate rows wait for A-20.")
+        k == 0 || bad("k must be 0 for a shell row.")
+        ξ == 0.0 || bad("ξ must be 0.0 for a shell row (centroid).")
+        return nothing
     end
     bad("unknown quantity.")
 end
@@ -235,6 +249,22 @@ function _member_coefficients!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64
         e[k] = 1.0
         c = _member_row(row, el, e, (), sc)
         c == 0.0 || (push!(I, r); push!(J, gid[k]); push!(V, c))
+    end
+    return nothing
+end
+
+"""
+    _shell_coefficients!(I, J, V, r, q, el::ShellTri3)
+
+R coefficients of shell row `r` (quantity `q`): row `q` of `el.Br`, built with the
+element's stiffness, pushed at `el.globalID` (exact zeros are not stored).
+"""
+function _shell_coefficients!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64}, r::Int,
+                              q::Symbol, el::ShellTri3)
+    i = findfirst(==(q), _SHELL_ROWS)::Int
+    for k in 1:18
+        c = el.Br[i, k]
+        c == 0.0 || (push!(I, r); push!(J, el.globalID[k]); push!(V, c))
     end
     return nothing
 end

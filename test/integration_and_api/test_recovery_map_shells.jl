@@ -1,0 +1,254 @@
+using Asap, Test, LinearAlgebra, SparseArrays
+
+# A-8 piece 4: ShellTri3 rows of the recovery map (docs/solve_plan.md §2.4, Q6; §6 T2,
+# T3). Shell rows are row q of the element's resultant map `Br`, which `global_K!` builds
+# in the same call as K (user decision, 9 Dec 2026). Plain SI: m, N, Pa. Oracles:
+#   - R·U equals the per-element recovery `ShellInternalForces` on the full displacement,
+#     per quantity to the snapshot primary rule (max|Δ| ≤ 1e-12·max|x| over the shells,
+#     snapshot/TOLERANCES), for one case and for a batch of per-cell unit cases, with
+#     frames, a spring, a rigid link and a membrane-only shell in the model;
+#   - independent of `Br`, on every shell and column: N = t·Dps·Bm·d, M = Db·Bb·d
+#     (d = R·u_e, today's formulas) and the one-element balance δᵀ·K_local·d = A·Q
+#     from the stored K (A-44 piece 4: δ = w linear in x or y, so its curvature,
+#     membrane and drilling strains vanish and its shear is constant), ≤ 1e-11;
+#   - global equilibrium (A-11 `check_equilibrium`) with the reactions from the rows;
+#   - T3: the weighted sum of the unit columns equals one solve under the combined loads;
+#   - a membrane-only shell carries no M or Q (its stiffness has none): rows exactly 0;
+#   - an `exclude_shells` factor: shell rows exactly 0;
+#   - generation: an in-place section edit reaches neither K nor Br until `update!`;
+#     after `update!` the old map and factor throw and the rebuilt map follows the new
+#     section.
+
+const _RS_SEC = Section(0.02, 200e9, 77e9, 2e-4, 3e-4, 2.5e-4, 7850.0)   # m², Pa, Pa, m⁴, m⁴, m⁴, kg/m³
+const _RS_Q = (:Nxx, :Nyy, :Nxy, :Mxx, :Myy, :Mxy, :Qxz, :Qyz)
+
+"""A 6 m × 4 m floor (6 × 4 grid, two triangles per bay) on a gentle slope (z = 3 +
+0.05x, so the element axes are not the global ones), on four fixed-base corner columns,
+with an edge beam along y = 0, a spring at an interior node, a short column whose top is
+the master of a rigid link to another interior node, and one membrane-only triangle.
+Loads: a pressure on every shell and node forces and moments. Also the four quadrant
+cells for `cell_unit_basis`."""
+function _rs_floor()
+    nx, ny = 6, 4
+    z(x) = 3.0 + 0.05x
+    grid = [Node([1.0i, 1.0j, z(1.0i)], :free) for i in 0:nx, j in 0:ny]
+    shells = ShellTri3[]
+    cells = [ShellTri3[] for _ in 1:4]
+    for i in 1:nx, j in 1:ny
+        a, b, c, d = grid[i, j], grid[i+1, j], grid[i+1, j+1], grid[i, j+1]
+        mo = (i, j) == (4, 2)                       # one membrane-only triangle, inside
+        s1 = ShellTri3((a, b, c), 0.2, 30e9, 0.2; ρ = 0.0, κ = 0.8, membrane_only = mo)
+        s2 = ShellTri3((a, c, d), 0.2, 30e9, 0.2; ρ = 0.0)
+        append!(shells, (s1, s2))
+        append!(cells[(i > nx ÷ 2 ? 2 : 1) + (j > ny ÷ 2 ? 2 : 0)], (s1, s2))
+    end
+    bases = [Node([p[1], p[2], 0.0], :fixed) for p in (grid[1, 1].position, grid[end, 1].position,
+                                                       grid[1, end].position, grid[end, end].position)]
+    tops = (grid[1, 1], grid[end, 1], grid[1, end], grid[end, end])
+    frames = Asap.FrameElement[Element(bases[k], tops[k], _RS_SEC) for k in 1:4]
+    for i in 1:nx
+        push!(frames, Element(grid[i, 1], grid[i+1, 1], _RS_SEC))
+    end
+    lb = Node([2.0, 3.0, 0.0], :fixed); lm = Node([2.0, 3.0, 2.7], :free)
+    push!(frames, Element(lb, lm, _RS_SEC))
+    nodes = [vec(grid); bases; lb; lm]
+    loads = AbstractLoad[AreaLoad(shells, 4000.0),
+                         NodeForce(grid[3, 3], [1.5e3, -2e3, -8e3]), NodeForce(grid[6, 4], [-1e3, 500.0, -3e3]),
+                         NodeMoment(grid[5, 2], [400.0, -300.0, 150.0]), NodeForce(lm, [2e3, 1e3, 0.0])]
+    m = Model(nodes, frames, shells, loads)
+    add_springs!(m, [Spring(grid[5, 3], [0.0, 0.0, 2e7, 0.0, 0.0, 0.0])])
+    links = [RigidLink(lm, grid[3, 4])]
+    return m, links, cells
+end
+
+"""Every shell row, every reaction row and the spring rows."""
+function _rs_rows(m)
+    rows = [RecoveryRow(q, t, 0, 0.0) for t in eachindex(m.shell_elements) for q in _RS_Q]
+    for (i, n) in enumerate(m.nodes), k in 1:6
+        n.dof[k] || push!(rows, RecoveryRow(:reaction, i, k, 0.0))
+    end
+    append!(rows, [RecoveryRow(:spring_force, 1, k, 0.0) for k in 1:6])
+    return rows
+end
+
+"""The per-element recovery of every shell row on the full displacement `u`."""
+_rs_reference(m, u) = [getfield(ShellInternalForces(m.shell_elements[t], u), q)
+                       for t in eachindex(m.shell_elements) for q in _RS_Q]
+
+"""Worst shell error per quantity relative to the snapshot primary rule (≤ 1 passes):
+max over shells |Δ| / (1e-12 · max over shells |x|)."""
+function _rs_err(D, ref, nsh)
+    Dq, Rq = reshape(D, 8, nsh), reshape(ref, 8, nsh)
+    return maximum(maximum(abs, Dq[i, :] .- Rq[i, :]) / (1e-12 * maximum(abs, Rq[i, :])) for i in 1:8)
+end
+
+"""Independent of `Br`, for every shell: N = t·Dps·Bm·d, M = (t³/12)·Dps·Bb·d (0 for a
+membrane-only shell), and A·Q against δᵀ·K_local·d from the stored K. Returns the worst
+error of each relative to the largest |x| of its kind over the floor."""
+function _rs_independent(m, Ds, u)
+    nsh = length(m.shell_elements)
+    D = reshape(Ds, 8, nsh)
+    eN = eM = eQ = 0.0; sN = sM = sQ = 0.0
+    errs = zeros(3, nsh)
+    for (t, el) in enumerate(m.shell_elements)
+        d = el.R * u[el.globalID]
+        g = zeros(3, 2); Asap._compute_gradN_Ae!(g, el.ecoords_e)
+        Bm = zeros(3, 18); Asap._Bmmat!(Bm, g)
+        Bb = zeros(3, 18); Asap._Bbmat!(Bb, g)
+        Dps = Asap._plane_stress_D(el.E, el.ν)
+        N = el.thickness * Dps * Bm * d
+        M = el.membrane_only ? zeros(3) : el.thickness^3 / 12 * Dps * Bb * d
+        Kl = el.R * el.K * el.R'                    # R orthogonal: the stored local K
+        δx, δy = zeros(18), zeros(18)
+        for i in 1:3
+            δx[6(i - 1) + 3] = el.ecoords_e[i, 1]
+            δy[6(i - 1) + 3] = el.ecoords_e[i, 2]
+        end
+        AQ = [δx' * Kl * d, δy' * Kl * d]
+        errs[:, t] = [maximum(abs, D[1:3, t] .- N), maximum(abs, D[4:6, t] .- M),
+                      maximum(abs, el.area .* D[7:8, t] .- AQ)]
+        sN = max(sN, maximum(abs, N)); sM = max(sM, maximum(abs, M)); sQ = max(sQ, maximum(abs, AQ))
+    end
+    return maximum(errs[1, :]) / sN, maximum(errs[2, :]) / sM, maximum(errs[3, :]) / sQ
+end
+
+@testset "Recovery map: ShellTri3 rows (A-8 piece 4)" begin
+
+    @testset "T2 shells: R·U + C against the per-element recovery and independent formulas" begin
+        m, links, cells = _rs_floor()
+        solve!(m, links)
+        rows = _rs_rows(m)
+        nsh = length(m.shell_elements)
+        basis = Vector{AbstractLoad}[m.loads, cell_unit_basis(m, cells)...]
+        f = factor_stiffness(m; links = links)
+        @test f.G !== nothing
+        rm = recovery_map(m, f, rows, basis)
+        U = solve(f, load_matrix(m, f, basis))
+        D = demands!(zeros(length(rows), length(basis)), rm, f, U)
+        X = full_displacements(f, U)
+        @test X[:, 1] ≈ m.u rtol = 1e-12
+        @test all(rm.C[1:8nsh, :] .== 0.0)          # shell rows: linear, no load term
+        si = 1:8nsh
+        for j in eachindex(basis)
+            @test _rs_err(D[si, j], _rs_reference(m, X[:, j]), nsh) <= 1.0
+            eN, eM, eQ = _rs_independent(m, D[si, j], X[:, j])
+            @test eN <= 1e-11
+            @test eM <= 1e-11
+            @test eQ <= 1e-11                       # δᵀ·K_local·d = A·Q
+        end
+        # The membrane-only triangle: M and Q rows exactly 0 in R (it has no bending or
+        # shear stiffness), its N rows not.
+        t = findfirst(el -> el.membrane_only, m.shell_elements)
+        @test iszero(rm.R[8(t - 1) .+ (4:8), :])
+        @test !iszero(rm.R[8(t - 1) .+ (1:3), :])
+        # Global equilibrium with the reactions from the rows (column 1, the model's loads).
+        for (r, row) in enumerate(rows)
+            row.quantity === :reaction && (m.reactions[m.nodes[row.target].globalID[row.k]] = D[r, 1])
+        end
+        @test (check_equilibrium(m); true)
+        # T3: the weighted unit columns equal one solve under the combined pressures.
+        w = [1.3, 0.7, 2.1, 0.4]
+        comb = [AbstractLoad[AreaLoad(cells[c], w[c]) for c in 1:4]]
+        rmc = recovery_map(m, f, rows, comb)
+        Dc = demands!(zeros(length(rows), 1), rmc, f, solve(f, load_matrix(m, f, comb)))
+        @test maximum(abs.(D[:, 2:5] * w .- Dc[:, 1])) <= 1e-12 * maximum(abs, Dc)
+        # Column j does not depend on the number of basis columns.
+        rm1 = recovery_map(m, f, rows, basis[3:3])
+        @test demands!(zeros(length(rows), 1), rm1, f, U[:, 3:3])[:, 1] == D[:, 3]
+    end
+
+    @testset "membrane-only ShellTri3: no M or Q (named result change)" begin
+        n = (Node([0.1, -0.2, 0.3], :free), Node([2.1, 0.2, 0.5], :free), Node([0.9, 1.5, -0.4], :free))
+        for (i, nd) in enumerate(n)
+            nd.globalID = collect(6(i - 1) + 1:6i)
+        end
+        mo = ShellTri3(n, 0.15, 30e9, 0.2; ρ = 0.0, membrane_only = true); process!(mo)
+        full = ShellTri3(n, 0.15, 30e9, 0.2; ρ = 0.0); process!(full)
+        @test iszero(mo.Br[4:8, :])
+        @test mo.Br[1:3, :] ≈ full.Br[1:3, :] rtol = 1e-14
+        u = collect(range(-1e-3, 2e-3; length = 18))
+        s = ShellInternalForces(mo, u)
+        @test (s.Mxx, s.Myy, s.Mxy, s.Qxz, s.Qyz) == (0.0, 0.0, 0.0, 0.0, 0.0)
+        # Before piece 4 the kernel returned the full shell's M for this element; it is
+        # not small here, so the change is a real one.
+        @test norm(full.Br[4:6, :] * u) > 1.0
+    end
+
+    @testset "exclude_shells factor: shell rows are 0" begin
+        n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([2.0, 0.0, 0.0], :fixed)
+        n3 = Node([0.0, 2.0, 0.0], :fixed); top = Node([0.0, 0.0, 3.0], :free)
+        n4 = Node([2.0, 0.0, 3.0], :fixed); n5 = Node([0.0, 2.0, 3.0], :fixed)
+        sh = ShellTri3((top, n4, n5), 0.2, 30e9, 0.2; ρ = 0.0)
+        frames = Asap.FrameElement[Element(n1, top, _RS_SEC), Element(n2, top, _RS_SEC),
+                                   Element(n3, top, _RS_SEC)]
+        m = Model([n1, n2, n3, top, n4, n5], frames, [sh], AbstractLoad[NodeForce(top, [1e3, 2e3, -3e3])])
+        process!(m)
+        rows = [RecoveryRow(q, 1, 0, 0.0) for q in _RS_Q]
+        fx = factor_stiffness(m; exclude_shells = true)
+        rmx = recovery_map(m, fx, rows, [m.loads])
+        @test nnz(rmx.R) == 0
+        @test demands!(zeros(8, 1), rmx, fx, solve(fx, load_matrix(m, fx, [m.loads]))) == zeros(8, 1)
+        f = factor_stiffness(m)                     # with the shell: not 0
+        rmf = recovery_map(m, f, rows, [m.loads])
+        U = solve(f, load_matrix(m, f, [m.loads]))
+        D = demands!(zeros(8, 1), rmf, f, U)
+        @test maximum(abs, D) > 1.0
+        @test _rs_err(D[:, 1], _rs_reference(m, full_displacements(f, U)[:, 1]), 1) <= 1.0
+    end
+
+    @testset "generation: a section edit reaches R only through update!" begin
+        m, links, cells = _rs_floor()
+        process!(m)
+        rows = [RecoveryRow(q, t, 0, 0.0) for t in (1, 7, 20) for q in _RS_Q]
+        basis = cell_unit_basis(m, cells)
+        f = factor_stiffness(m; links = links)
+        rm = recovery_map(m, f, rows, basis)
+        U = solve(f, load_matrix(m, f, basis))
+        D = demands!(zeros(length(rows), 4), rm, f, U)
+        # In place, without update!: K and Br keep the section the factor solved with, so
+        # a map built now is the same map.
+        for el in m.shell_elements
+            el.thickness = 0.25
+        end
+        @test recovery_map(m, f, rows, basis).R == rm.R
+        @test demands!(zeros(length(rows), 4), rm, f, U) == D
+        # update!: the old map and the old factor throw; rebuilt, the rows follow the new
+        # section and match the per-element recovery of the new solve.
+        update!(m; values_only = true)
+        @test_throws ArgumentError demands!(zeros(length(rows), 4), rm, f, U)
+        @test_throws ArgumentError recovery_map(m, f, rows, basis)
+        refactor!(f, m)
+        @test_throws ArgumentError demands!(zeros(length(rows), 4), rm, f, U)
+        rm2 = recovery_map(m, f, rows, basis)
+        U2 = solve(f, load_matrix(m, f, basis))
+        D2 = demands!(zeros(length(rows), 4), rm2, f, U2)
+        X2 = full_displacements(f, U2)
+        for j in 1:4
+            ref = [getfield(ShellInternalForces(m.shell_elements[t], X2[:, j]), q) for t in (1, 7, 20) for q in _RS_Q]
+            @test _rs_err(D2[:, j], ref, 3) <= 1.0
+        end
+        @test maximum(abs.(D2 .- D)) > 1e-3 * maximum(abs, D)   # the section change shows
+    end
+
+    @testset "shell row checks" begin
+        m, links, cells = _rs_floor()
+        process!(m)
+        f = factor_stiffness(m; links = links)
+        nsh = length(m.shell_elements)
+        for row in (RecoveryRow(:Mxx, 0, 0, 0.0), RecoveryRow(:Mxx, nsh + 1, 0, 0.0),
+                    RecoveryRow(:Qxz, 1, 1, 0.0), RecoveryRow(:Nxx, 1, 0, 0.5))
+            @test_throws ArgumentError recovery_map(m, f, [row], [m.loads])
+        end
+        # A laminate shell: rows wait for A-20.
+        ply = Ply("T300", 181e9, 10.3e9, 7.17e9, 0.28, 0.05, 0.0; G13 = 7.17e9, G23 = 3.0e9, ρ = 0.0)
+        a = Node([0.0, 0.0, 0.0], :fixed); b = Node([1.0, 0.0, 0.0], :fixed)
+        c = Node([1.0, 1.0, 0.0], :free); d = Node([0.0, 1.0, 0.0], :fixed)
+        lam = Laminate("0", [ply])
+        mc = Model([a, b, c, d], [CompositeShellTri3((a, b, c), lam), CompositeShellTri3((a, c, d), lam)],
+                   AbstractLoad[NodeForce(c, [0.0, 0.0, -1e3])])
+        process!(mc)
+        fc = factor_stiffness(mc)
+        err = try recovery_map(mc, fc, [RecoveryRow(:Mxx, 1, 0, 0.0)], [mc.loads]); nothing catch e; e end
+        @test err isa ArgumentError && occursin("A-20", err.msg)
+    end
+end

@@ -24,9 +24,9 @@ _fmt(x::Float64, decimals::Int=2) = string(round(x, digits=decimals))
 """
     ShellForcesWorkspace
 
-Scratch for the shell-resultant kernel [`_shell_resultants!`](@ref), through
-`ShellInternalForces(elem, u, ws)` and `bending_moments!(M, elem, u, ws)`, so repeated
-calls do not allocate. One per task; never shared between tasks running at once.
+Scratch for the shell-resultant readers (`ShellInternalForces(elem, u, ws)`,
+`bending_moments!(M, elem, u, ws)`), so repeated calls do not allocate. One per task;
+never shared between tasks running at once.
 """
 struct ShellForcesWorkspace
     u_elem::Vector{Float64}   # 18
@@ -37,14 +37,12 @@ struct ShellForcesWorkspace
     DBb::Matrix{Float64}      # 3×18
     ε::Vector{Float64}        # 3
     κ::Vector{Float64}        # 3
-    Dps::Matrix{Float64}      # 3×3
-    Db::Matrix{Float64}       # 3×3 bending rigidity
-    H::Matrix{Float64}        # 2×2 transverse shear rigidity
-    σ::Vector{Float64}        # 3
-    K20::Matrix{Float64}      # 20×20 MITC3+ bending and shear (bubble recovery)
+    σ::Vector{Float64}        # 2: laminate Q
+    K20::Matrix{Float64}      # 20×20 MITC3+ bending and shear (laminate bubble)
     Bc::Matrix{Float64}       # 2×20
     DBc::Matrix{Float64}      # 2×20
     Bĉ::Matrix{Float64}       # 1×20
+    Q::Matrix{Float64}        # 2×18 condensed shear map (laminate)
     r::Vector{Float64}        # 8: Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz
 end
 
@@ -52,9 +50,8 @@ function ShellForcesWorkspace()
     ShellForcesWorkspace(
         zeros(18), zeros(18),
         zeros(3, 2), zeros(3, 18), zeros(3, 18), zeros(3, 18),
-        zeros(3), zeros(3),
-        zeros(3, 3), zeros(3, 3), zeros(2, 2), zeros(3),
-        zeros(20, 20), zeros(2, 20), zeros(2, 20), zeros(1, 20), zeros(8),
+        zeros(3), zeros(3), zeros(2),
+        zeros(20, 20), zeros(2, 20), zeros(2, 20), zeros(1, 20), zeros(2, 18), zeros(8),
     )
 end
 
