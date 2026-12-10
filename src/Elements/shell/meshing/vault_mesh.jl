@@ -205,9 +205,13 @@ function VaultShell(
             return A > A_limit
         end
 
-        max_pts = max(5000, 20 * length(seed_points))
+        estimate = _refine_point_estimate(abs(_polygon_area(boundary_pts)), length(seed_points),
+                                          refine_pts, A_far, A_near, r_transition)
+        max_pts = _refine_point_cap(estimate)
+        _check_refine_prediction(seed_points, curves, (), estimate, max_pts, (boundary_pts, ()))
         DT.refine!(tri; min_angle=30.0, custom_constraint=_needs_refine,
                    max_points=max_pts, rng=_mesh_rng())
+        _check_refine_cap(tri, max_pts, (boundary_pts, ()))
         return _create_vault_shells_from_tri(tri, corners, interior_nodes, interior_node_map,
                                               boundary_pts, section, id,
                                               edge_support_type, _project_to_vault)
@@ -295,7 +299,7 @@ function _create_vault_shells_from_tri(
             section.thickness, section.E, section.ν;
             ρ=section.ρ, id=id))
     end
-    _check_nodes_kept(shells, corners, interior_nodes)
+    _check_nodes_kept(shells, corners, interior_nodes, (boundary_pts, ()))
     return shells
 end
 
