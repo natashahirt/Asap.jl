@@ -266,7 +266,7 @@ function Shell(
         points, remap = _drop_hole_interior(points, nc, hole_loops)
         interior_node_map = Dict(k => remap[v] for (k, v) in interior_node_map if haskey(remap, v))
         line_segments = _remap_pairs(line_segments, remap)
-        boundary_nodes = _boundary_curves!(points, nc, hole_loops, Set(values(interior_node_map)))
+        boundary_nodes = _boundary_curves!(points, nc, hole_loops)
         tri = isempty(line_segments) ?
             DT.triangulate(points; boundary_nodes=boundary_nodes, rng=_mesh_rng()) :
             DT.triangulate(points; boundary_nodes=boundary_nodes, segments=line_segments, rng=_mesh_rng())

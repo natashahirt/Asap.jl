@@ -191,7 +191,9 @@ function _generate_mesh_points(
         p2 = boundary_pts[mod1(i+1, nc)]
         for k in 1:n-1
             t = k / n
-            pt = (p1[1] * (1-t) + p2[1] * t, p1[2] * (1-t) + p2[2] * t)
+            # p1 + t·(p2 − p1): exact on an axis-aligned edge, where p1·(1−t) + p2·t
+            # can round off the edge.
+            pt = (p1[1] + t * (p2[1] - p1[1]), p1[2] + t * (p2[2] - p1[2]))
             _within(grid, pt, tol) == 0 && !_excluded(pt) && _push!(grid, pt)
         end
     end
@@ -247,19 +249,16 @@ end
 """
 Outer boundary plus one clockwise curve per hole.
 
-Each hole curve runs through every point within 1e-6 m of its edges, in order
-along the edge, at the point's own coordinates. The outer curve does so on each
-edge that holds a caller's Node (point index in `node_pts`): that Node, up to
-1e-6 m off the outline, is then a boundary vertex and not cut away with the
-exterior, and the edge's other points stay on the boundary next to it. Other
-outer edges run corner to corner (DelaunayTriangulation splits them at points
-exactly on them).
+Each curve runs through every point within 1e-6 m of its edges, in order along
+the edge, at the point's own coordinates: a caller's Node or a generated edge
+point a hair outside the outline is a boundary vertex, not cut away with the
+exterior.
 
 `DelaunayTriangulation` reads a `Vector{Vector{Int}}` as one curve and a
 `Vector{Vector{Vector{Int}}}` as several. Holes are the extra curves.
 """
-function _boundary_curves!(points, nc, holes, node_pts)
-    outer = _curve_through!(points, collect(1:nc); only_with = node_pts)
+function _boundary_curves!(points, nc, holes)
+    outer = _curve_through!(points, collect(1:nc))
     isempty(holes) && return Any[outer]
     curves = Vector{Vector{Vector{Int}}}()
     push!(curves, [outer])
@@ -285,31 +284,32 @@ end
 
 """
 Closed curve through point indices `corners`, with every other point within `tol`
-of an edge inserted in order along that edge. With `only_with`, only on an edge
-where one of those points is in `only_with`.
+of an edge inserted in order along that edge. A point within `tol` of two edges
+(next to a corner) goes on the nearer one only: listed twice, it would make the
+curve cross itself.
 """
-function _curve_through!(points, corners::Vector{Int}; tol::Float64 = 1e-6, only_with = nothing)
-    ids = Int[]
+function _curve_through!(points, corners::Vector{Int}; tol::Float64 = 1e-6)
     n = length(corners)
-    for i in 1:n
-        a = corners[i]
-        b = corners[mod1(i + 1, n)]
-        push!(ids, a)
-        pa, pb = points[a], points[b]
-        abx, aby = pb[1] - pa[1], pb[2] - pa[2]
-        len2 = abx * abx + aby * aby
-        len2 == 0 && continue
-        mids = Tuple{Float64, Int}[]
-        for (k, q) in enumerate(points)
-            (k == a || k == b) && continue
+    mids = [Tuple{Float64, Int}[] for _ in 1:n]   # (position along edge i, point)
+    for (k, q) in enumerate(points)
+        k in corners && continue
+        best, edge, along = Inf, 0, 0.0
+        for i in 1:n
+            pa, pb = points[corners[i]], points[corners[mod1(i + 1, n)]]
+            abx, aby = pb[1] - pa[1], pb[2] - pa[2]
+            len2 = abx * abx + aby * aby
+            len2 == 0 && continue
             s = ((q[1] - pa[1]) * abx + (q[2] - pa[2]) * aby) / len2
             (0 < s < 1) || continue
-            hypot(q[1] - (pa[1] + s * abx), q[2] - (pa[2] + s * aby)) <= tol || continue
-            push!(mids, (s, k))
+            d = hypot(q[1] - (pa[1] + s * abx), q[2] - (pa[2] + s * aby))
+            d <= tol && d < best && ((best, edge, along) = (d, i, s))
         end
-        only_with === nothing || any(m -> m[2] in only_with, mids) || continue
-        sort!(mids)
-        for (_, k) in mids
+        edge > 0 && push!(mids[edge], (along, k))
+    end
+    ids = Int[]
+    for i in 1:n
+        push!(ids, corners[i])
+        for (_, k) in sort!(mids[i])
             push!(ids, k)
         end
     end

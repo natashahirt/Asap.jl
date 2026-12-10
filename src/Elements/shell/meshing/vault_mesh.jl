@@ -184,7 +184,7 @@ function VaultShell(
         # ── Minimal seed + Ruppert refinement ──
         seed_points, interior_node_map = _generate_mesh_points(boundary_pts, 1, interior_node_pts)
         
-        curves = _boundary_curves!(seed_points, nc, (), Set(values(interior_node_map)))
+        curves = _boundary_curves!(seed_points, nc, ())
         tri = DT.triangulate(seed_points; boundary_nodes=curves, rng=_mesh_rng())
         
         far_h  = h_far !== nothing ? h_far : max(Lx, Ly) / max(effective_n, 1)
@@ -217,7 +217,7 @@ function VaultShell(
     all_points, interior_node_map = _generate_mesh_points(
         boundary_pts, effective_n, interior_node_pts)
     
-    curves = _boundary_curves!(all_points, nc, (), Set(values(interior_node_map)))
+    curves = _boundary_curves!(all_points, nc, ())
     tri = DT.triangulate(all_points; boundary_nodes=curves, rng=_mesh_rng())
     
     return _create_vault_shells_from_tri(tri, corners, interior_nodes, interior_node_map,
@@ -378,8 +378,8 @@ function get_vault_mesh_data(
     all_points, _ = _generate_mesh_points(boundary_pts, effective_n)
     
     # Triangulate
-    boundary_loop = vcat(collect(1:nc), [1])
-    tri = DT.triangulate(all_points; boundary_nodes=[boundary_loop], rng=_mesh_rng())
+    tri = DT.triangulate(all_points; boundary_nodes=_boundary_curves!(all_points, nc, ()),
+                         rng=_mesh_rng())
     
     # Extract vertices (projected to vault surface) and faces
     points = DT.get_points(tri)
