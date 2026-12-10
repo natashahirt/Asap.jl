@@ -230,6 +230,8 @@ function Shell(
                              for node in interior_nodes]
         
         want_refinement = h_near !== nothing && !isempty(refine_pts)
+        patch_lines = _patch_outline_lines(interior_patches, boundary_pts, hole_loops)
+        patch_lines, interior_constrained_lines = _split_at_crossings(patch_lines, interior_constrained_lines)
         far_h = h_far !== nothing ? h_far : max(Lx, Ly) / effective_n
         
         if want_refinement
@@ -239,27 +241,21 @@ function Shell(
             # Ruppert refinement may insert Steiner points that subdivide the
             # constrained lines; the constrained edges themselves are preserved.
             points, interior_node_map = _generate_mesh_points(boundary_pts, 1, interior_node_pts)
-            lines = interior_constrained_lines
+            lines = vcat(interior_constrained_lines, patch_lines)
         else
             # ── Strategy B: Dense grid mesh (no Ruppert) ──
             # Constrained lines are cut at the mesh size, so they carry nodes along
             # their length. Grid/edge points landing on a constrained segment
             # interior are dropped — otherwise DT would split the constrained edge
             # at those collinear points.
-            lines = _split_constrained_lines(interior_constrained_lines, far_h)
+            lines = _split_constrained_lines(vcat(interior_constrained_lines, patch_lines), far_h)
             points, interior_node_map = _generate_mesh_points(
                 boundary_pts, effective_n, interior_node_pts, lines)
         end
         
-        # Add patch vertices as regular mesh points (no constrained segments).
-        # _apply_patches! assigns stiffened sections by centroid check, so
-        # strict edge conformity is not required.
-        if !isempty(interior_patches)
-            _add_patch_geometry!(points, interior_patches, boundary_pts)
-        end
-        
         # Constrained-line vertices and their segments for a constrained
-        # Delaunay triangulation.
+        # Delaunay triangulation. Patch outlines are among them, so
+        # _apply_patches!'s centroid test tags exactly the patch area.
         line_segments = isempty(lines) ? Set{Tuple{Int,Int}}() :
             _add_constrained_line_geometry!(points, lines, boundary_pts)
 

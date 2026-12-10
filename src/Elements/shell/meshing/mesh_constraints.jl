@@ -80,44 +80,110 @@ function ShellPatch(
 end
 
 """
-    _add_patch_geometry!(all_points, patches, boundary_pts) -> Set{Tuple{Int,Int}}
+    _patch_outline_lines(patches, boundary_pts, holes) -> Vector{Vector{Tuple{Float64,Float64}}}
 
-Add patch vertex points to the mesh point list and return constrained segment
-index pairs for `DT.triangulate(...; segments=...)`.
+The part of every patch outline that lies inside the slab, as two-point polylines for
+the constrained-line path. Each outline edge is cut where it crosses the outer boundary
+or a hole edge; a piece is kept when its midpoint is strictly inside the slab (not on
+the boundary, not in or on a hole). With these pieces as mesh edges, every triangle is
+wholly inside or wholly outside each patch, so `_apply_patches!`'s centroid test tags
+exactly the patch area (register A-59: without them the tagged area was 0–1.33 × the
+patch on a column-head mesh).
 """
-function _add_patch_geometry!(
-    all_points::Vector{Tuple{Float64, Float64}},
+function _patch_outline_lines(
     patches::Vector{ShellPatch},
-    boundary_pts::Vector{Tuple{Float64, Float64}}
+    boundary_pts::Vector{Tuple{Float64, Float64}},
+    holes::Vector;
+    tol::Float64 = 1e-6
 )
-    tol = 1e-6
-    grid = _merge_grid(all_points, tol)  # a vertex within tol of a point maps to it
-
-    segments = Set{Tuple{Int, Int}}()
-
+    loops = vcat([boundary_pts], holes)
+    out = Vector{Tuple{Float64, Float64}}[]
     for patch in patches
-        vertex_indices = Int[]
-
-        for v in patch.vertices
-            k = _within(grid, v, tol)
-            if k > 0
-                push!(vertex_indices, k)
-            elseif _point_in_polygon(v, boundary_pts) ||
-                   _is_on_boundary_edge(v, boundary_pts, tol)
-                push!(vertex_indices, _push!(grid, v))
+        v = patch.vertices
+        n = length(v)
+        for i in 1:n
+            a, b = v[i], v[mod1(i + 1, n)]
+            L = hypot(b[1] - a[1], b[2] - a[2])
+            L > tol || continue
+            ts = [0.0, 1.0]
+            for loop in loops, j in eachindex(loop)
+                t = _segment_crossing_t(a, b, loop[j], loop[mod1(j + 1, length(loop))])
+                0.0 < t < 1.0 && push!(ts, t)
+            end
+            sort!(ts)
+            at(t) = (a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2]))
+            for k in 1:(length(ts) - 1)
+                (ts[k + 1] - ts[k]) * L > tol || continue
+                m = at((ts[k] + ts[k + 1]) / 2)
+                inside = _point_in_polygon(m, boundary_pts) &&
+                         !_is_on_boundary_edge(m, boundary_pts, tol) &&
+                         all(h -> !_point_in_polygon(m, h) && !_is_on_boundary_edge(m, h, tol), holes)
+                inside && push!(out, [at(ts[k]), at(ts[k + 1])])
             end
         end
+    end
+    return out
+end
 
-        # Constrained segments between consecutive vertices
-        nv = length(vertex_indices)
-        for i in 1:nv
-            j = mod1(i + 1, nv)
-            a, b = vertex_indices[i], vertex_indices[j]
-            a != b && push!(segments, (min(a, b), max(a, b)))
+"""
+    _segment_crossing_t(a, b, c, d) -> Float64
+
+Parameter t along a→b where it meets segment c–d (c–d inclusive of its ends), or NaN
+when they are parallel or do not meet.
+"""
+function _segment_crossing_t(a, b, c, d)
+    rx, ry = b[1] - a[1], b[2] - a[2]
+    sx, sy = d[1] - c[1], d[2] - c[2]
+    den = rx * sy - ry * sx
+    abs(den) <= 1e-14 * hypot(rx, ry) * hypot(sx, sy) && return NaN
+    qx, qy = c[1] - a[1], c[2] - a[2]
+    t = (qx * sy - qy * sx) / den
+    u = (qx * ry - qy * rx) / den
+    return 0.0 <= u <= 1.0 ? t : NaN
+end
+
+"""
+    _split_at_crossings(patch_lines, lines) -> (patch_lines, lines)
+
+Both sets with a vertex added wherever a patch outline piece crosses a constrained
+line or another patch's piece at a point interior to either (a beam line through a
+column or one of its corners, two overlapping patches). The constrained triangulation needs a vertex at
+every crossing of two constrained segments.
+"""
+function _split_at_crossings(
+    patch_lines::Vector{Vector{Tuple{Float64, Float64}}},
+    lines::Vector{Vector{Tuple{Float64, Float64}}};
+    tol::Float64 = 1e-9
+)
+    isempty(patch_lines) && return patch_lines, lines
+    all_lines = vcat(patch_lines, lines)
+    np = length(patch_lines)
+    cuts = [[Float64[] for _ in 1:(length(l) - 1)] for l in all_lines]
+    for i in 1:np, si in 1:(length(all_lines[i]) - 1)
+        a, b = all_lines[i][si], all_lines[i][si + 1]
+        for j in (i + 1):length(all_lines), sj in 1:(length(all_lines[j]) - 1)
+            c, d = all_lines[j][sj], all_lines[j][sj + 1]
+            t = _segment_crossing_t(a, b, c, d)
+            u = _segment_crossing_t(c, d, a, b)
+            # Each side is cut on its own: a crossing at one segment's end (a line
+            # through a patch corner) still needs a vertex inside the other.
+            tol < t < 1 - tol && push!(cuts[i][si], t)
+            tol < u < 1 - tol && push!(cuts[j][sj], u)
         end
     end
-
-    return segments
+    out = map(eachindex(all_lines)) do k
+        l = all_lines[k]
+        pts = [l[1]]
+        for s in 1:(length(l) - 1)
+            a, b = l[s], l[s + 1]
+            for t in sort!(cuts[k][s])
+                push!(pts, (a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])))
+            end
+            push!(pts, b)
+        end
+        pts
+    end
+    return out[1:np], out[(np + 1):end]
 end
 
 """
@@ -127,8 +193,7 @@ Add interior constrained-line polyline vertices to the mesh point list and
 return constrained segment index pairs for `DT.triangulate(...; segments=...)`.
 
 Each entry of `lines` is an **open** polyline `[(x1,y1), (x2,y2), ...]`; segments
-connect consecutive vertices only (no wrap-around edge, unlike `_add_patch_geometry!`
-which closes the polygon). The returned tuples are `(min(a,b), max(a,b))` index
+connect consecutive vertices only (no wrap-around edge). The returned tuples are `(min(a,b), max(a,b))` index
 pairs indexing into `all_points`.
 
 Vertices outside the boundary polygon (and not on its edge) are dropped; the
