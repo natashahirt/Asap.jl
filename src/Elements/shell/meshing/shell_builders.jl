@@ -292,7 +292,9 @@ function Shell(
             end
 
             plan_area = abs(_polygon_area(boundary_pts)) - sum(h -> abs(_polygon_area(h)), hole_loops; init=0.0)
-            cap = _refine_point_cap(plan_area, length(points), refine_pts, A_far, A_near, r_transition)
+            estimate = _refine_point_estimate(plan_area, length(points), refine_pts, A_far, A_near, r_transition)
+            cap = _refine_point_cap(estimate)
+            _check_refine_prediction(points, boundary_nodes, line_segments, estimate, cap, loops)
             DT.refine!(tri; min_angle=30.0, custom_constraint=_needs_refine,
                        max_points=cap, rng=_mesh_rng())
             _check_refine_cap(tri, cap, loops)

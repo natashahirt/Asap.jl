@@ -205,8 +205,10 @@ function VaultShell(
             return A > A_limit
         end
 
-        max_pts = _refine_point_cap(abs(_polygon_area(boundary_pts)), length(seed_points),
-                                    refine_pts, A_far, A_near, r_transition)
+        estimate = _refine_point_estimate(abs(_polygon_area(boundary_pts)), length(seed_points),
+                                          refine_pts, A_far, A_near, r_transition)
+        max_pts = _refine_point_cap(estimate)
+        _check_refine_prediction(seed_points, curves, (), estimate, max_pts, (boundary_pts, ()))
         DT.refine!(tri; min_angle=30.0, custom_constraint=_needs_refine,
                    max_points=max_pts, rng=_mesh_rng())
         _check_refine_cap(tri, max_pts, (boundary_pts, ()))

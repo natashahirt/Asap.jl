@@ -99,7 +99,9 @@ _flat_tri(nodes) = Asap.ShellTri3(nodes, 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0)
         # A 6 x 4 m slab with a 1.5 x 1.1 m hole whose lower edge is δ above the
         # outer edge y = 0. Refinement in a µm gap does not end; it used to stop at
         # its point cap and the weld then removed ~4980 nodes (39 supports became
-        # 16) without an error. Unrefined, these gaps mesh exactly, as before.
+        # 16) without an error. Now the outline's local feature size predicts the
+        # point count and refinement is refused before it starts. Unrefined, these
+        # gaps mesh exactly, as before.
         sec = Asap.ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
         B = [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)]
         area(el) = (p = el.nodes[1].position; q = el.nodes[2].position; r = el.nodes[3].position;
@@ -109,16 +111,22 @@ _flat_tri(nodes) = Asap.ShellTri3(nodes, 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0)
             interior_nodes = [Asap.Node([inner[1] * u"m", inner[2] * u"m", 0.0u"m"], :free)],
             holes = [[(2.0, δ), (3.5, δ), (3.5, 1.1), (2.0, 1.1)]], target_edge_length = 0.5, kw...)
         refined = (; refinement_edge_length = 0.2, refinement_radius = 1.0)
+        message(f) = try f(); "" catch e; sprint(showerror, e) end
         for δ in (5e-7, 1.5e-6, 1e-5)
-            gap = Regex("reached its cap of \\d+ points .* nearest: (outer edge 1|hole 1 edge 3) at \\S+ m " *
-                        "and (outer edge 1|hole 1 edge 3) at \\S+ m, a gap of $(δ) m there")
-            @test_throws gap slab(δ, (5.0, 3.0); refined...)
-            @test_throws gap slab(δ, (2.7, δ / 2); refined...)
+            for inner in ((5.0, 3.0), (2.7, δ / 2))
+                msg = message(() -> slab(δ, inner; refined...))
+                m = match(r"^ArgumentError: mesh refinement would need more than \d+ points: .*nearest: " *
+                          r"(outer edge 1|hole 1 edge 3) at \S+ m and (outer edge 1|hole 1 edge 3) at \S+ m, " *
+                          r"a gap of (\S+) m there.*\(predicted over \d+ points, 121 for the requested size alone\)$", msg)
+                @test m !== nothing && m[1] != m[2] && isapprox(parse(Float64, m[3]), δ; rtol = 1e-6)
+            end
             # A gap under the mesher's 1e-6 m point tolerance is closed: the area
             # moves by at most that tolerance times the 1.5 m gap length.
             s = slab(δ, (5.0, 3.0))
             @test sum(area, s) ≈ 24 - 1.5 * (1.1 - δ) atol = (δ < 1e-6 ? 1.5e-6 : 1e-12)
         end
+        # A 1 mm slot passes the prediction and meshes, area exact.
+        @test sum(area, slab(1e-3, (5.0, 3.0); refined...)) ≈ 24 - 1.5 * (1.1 - 1e-3) atol = 1e-12
         # The node in a 0.5 µm gap: the unrefined mesh does not fill the gap.
         @test_throws r"node at \(2\.7, 2\.5e-7, 0\.0\) is in no mesh triangle .*nearest: outer edge 1 at 2\.5e-7 m and hole 1 edge 3 at 2\.5e-7 m, a gap of 5\.0e-7 m there" slab(5e-7, (2.7, 2.5e-7))
     end

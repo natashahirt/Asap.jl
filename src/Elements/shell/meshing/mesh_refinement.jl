@@ -171,41 +171,118 @@ function _gap_context(p::NTuple{2,Float64}, loops)
 end
 
 """
-    _refine_point_cap(area, nseed, refine_pts, A_far, A_near, r) -> Int
+    _refine_point_estimate(area, nseed, refine_pts, A_far, A_near, r) -> Float64
 
-`max_points` for Ruppert refinement under the area limit of `_needs_refine`:
+Points Ruppert refinement needs to meet the area limit of `_needs_refine`,
 `A(d) = A_near + clamp(d / r, 0, 1) (A_far - A_near)` at distance `d` from the
 nearest of `refine_pts`, on a plan of area `area` (m²) seeded with `nseed`
-points. The cap only stops a refinement that does not terminate (Ruppert's
-termination proof needs no small input angles and no near-touching features).
+points, when no feature of the outline is narrower than the size asked for.
 
-Expected triangle count: `T = area / A_far` plus, for each refinement point,
-the extra triangles of its disk of radius `r` (overlapping disks are counted
-twice, so this is an upper estimate):
+Triangles: `T = area / A_far` plus, for each refinement point, the extra
+triangles of its disk of radius `r` (overlapping disks are counted twice, so
+this is an upper estimate):
 `∫₀ʳ 2πd (1/A(d) - 1/A_far) dd = 2π [r/b - (a/b²) ln(A_far/A_near)] - π r²/A_far`,
 `a = A_near`, `b = (A_far - A_near)/r` (zero when `A_near ≥ A_far`). A planar
 triangulation has about `T/2` vertices, so the estimate is `nseed + T/2`.
-
-Margin `_REFINE_POINT_MARGIN = 100`, measured (10 Dec 2026): the meshes of the
-Asap suite end at most 3.4 times this estimate, the legacy flat-plate meshes
-at most 1.4 times (the 30° angle bound makes triangles smaller than the area
-limit). A narrow slot needs more points than the size field says, about
-`L/w` along a slot of length `L` and width `w`: a 1.5 m slot in a 6 × 4 m slab
-ends at 20 times the estimate at w = 1 mm, 38 times at 0.3 mm and 71 times at
-0.1 mm, all of which mesh. A gap of a few µm does not end; at this margin it
-reaches the cap in 0.3 s.
 """
-function _refine_point_cap(area::Float64, nseed::Int, refine_pts, A_far::Float64,
-                           A_near::Float64, r::Float64)
+function _refine_point_estimate(area::Float64, nseed::Int, refine_pts, A_far::Float64,
+                                A_near::Float64, r::Float64)
     T = area / A_far
     if A_near < A_far
         a, b = A_near, (A_far - A_near) / r
         T += length(refine_pts) * (2π * (r / b - (a / b^2) * log(A_far / A_near)) - π * r^2 / A_far)
     end
-    return ceil(Int, _REFINE_POINT_MARGIN * (nseed + T / 2))
+    return nseed + T / 2
 end
 
+"""
+    _refine_point_cap(estimate) -> Int
+
+`max_points` for Ruppert refinement: `_REFINE_POINT_MARGIN` times
+[`_refine_point_estimate`](@ref). Refinement that would pass it is refused
+before it starts ([`_check_refine_prediction`](@ref)); the cap stays as the
+backstop for what the prediction misses, since Ruppert's termination proof
+needs no small input angles and no near-touching features.
+
+Margin `_REFINE_POINT_MARGIN = 100`, measured (10 Dec 2026): the meshes of the
+Asap suite end at most 3.4 times the estimate, the legacy flat-plate meshes
+at most 1.4 times (the 30° angle bound makes triangles smaller than the area
+limit). A narrow slot needs more points than the size field says, about
+`L/w` along a slot of length `L` and width `w`: a 1.5 m slot in a 6 × 4 m slab
+ends at 20 times the estimate at w = 1 mm and 38 times at 0.3 mm, both of
+which mesh.
+"""
+_refine_point_cap(estimate::Float64) = ceil(Int, _REFINE_POINT_MARGIN * estimate)
+
 const _REFINE_POINT_MARGIN = 100.0
+
+"""
+    _check_refine_prediction(points, curves, segments, estimate, cap, loops)
+
+Throw before refinement when the outline's local feature size asks for more
+than `cap` points. Ruppert refinement spaces points along a constrained
+segment at about the local feature size `f(x)`: the distance from `x` to the
+nearest segment that shares no endpoint with it, or the nearest seed point
+other than its ends. The prediction is `estimate` (the size field's points,
+[`_refine_point_estimate`](@ref)) plus `∫ dx / f(x)` along every segment of the
+boundary `curves` (closed index chains into `points`, as passed to
+`DT.triangulate`) and the constrained `segments`. The integral is summed in
+steps of `f/2`, within which `f` (1-Lipschitz) changes by at most half, and
+stops as soon as the prediction passes `cap`, so a µm gap costs at most about
+`2 cap` distance scans. The error names where `f` is smallest, the outline
+loops there and the gap ([`_gap_context`](@ref), `loops`), and the predicted
+against the allowed point count.
+
+Measured (10 Dec 2026): refinement ends at 0.68 to 2.2 times this prediction
+across the Asap suite, the snapshot and the legacy flat-plate meshes, whose
+predictions stay under 1.2 % of the cap (a 1 mm slot: 26 %). The scan takes
+under a millisecond on those meshes and 2 to 3 ms to refuse a µm gap.
+"""
+function _check_refine_prediction(points, curves, segments, estimate::Float64, cap::Int, loops)
+    segs = Tuple{Int, Int}[]
+    for c in curves, chain in (c isa AbstractVector{<:Integer} ? (c,) : c), k in 1:(length(chain) - 1)
+        push!(segs, (chain[k], chain[k + 1]))
+    end
+    append!(segs, segments)
+    pt(i) = (Float64(points[i][1]), Float64(points[i][2]))
+    tol = _geom_length_tol((loops[1],))
+    # An acute corner is a sliver: the segments meeting there count as features.
+    acute(v, p, q) = (pt(p)[1] - pt(v)[1]) * (pt(q)[1] - pt(v)[1]) +
+                     (pt(p)[2] - pt(v)[2]) * (pt(q)[2] - pt(v)[2]) > 0
+    predicted, fmin, at = estimate, Inf, (0.0, 0.0)
+    for (a, b) in segs
+        pa, pb = pt(a), pt(b)
+        L = hypot(pb[1] - pa[1], pb[2] - pa[2])
+        s = 0.0
+        while s < L
+            x = (pa[1] + s / L * (pb[1] - pa[1]), pa[2] + s / L * (pb[2] - pa[2]))
+            f = Inf
+            for (c, d) in segs
+                (c, d) == (a, b) && continue
+                shared = c == a || c == b ? c : d == a || d == b ? d : 0
+                shared == 0 || acute(shared, shared == a ? b : a, shared == c ? d : c) || continue
+                g = _point_segment_distance(x, pt(c), pt(d))
+                g > 0 && (f = min(f, g))              # 0: the same line, not a gap
+            end
+            for i in eachindex(points)
+                (i == a || i == b) && continue
+                g = hypot(x[1] - points[i][1], x[2] - points[i][2])
+                g > 0 && (f = min(f, g))
+            end
+            f < fmin && ((fmin, at) = (f, x))
+            f = max(f, tol)                           # lengths under tol are zero
+            h = min(f / 2, L - s)
+            predicted += h / f
+            s += h
+            predicted > cap && throw(ArgumentError(
+                "mesh refinement would need more than $cap points: the mesh outline comes " *
+                "within $fmin m of itself at $at" * _gap_context(at, loops) *
+                ", and points along it are spaced at that width (predicted over " *
+                "$(floor(Int, predicted)) points, $(ceil(Int, estimate)) for the requested size alone)"))
+        end
+    end
+    return predicted
+end
 
 """
 Throw if Ruppert refinement stopped at its point cap `cap` instead of meeting
