@@ -247,18 +247,25 @@ end
 """
 Outer boundary plus one clockwise curve per hole.
 
+Each hole curve runs through every point within 1e-6 m of its edges, in order
+along the edge, at the point's own coordinates. The outer curve does so on each
+edge that holds a caller's Node (point index in `node_pts`): that Node, up to
+1e-6 m off the outline, is then a boundary vertex and not cut away with the
+exterior, and the edge's other points stay on the boundary next to it. Other
+outer edges run corner to corner (DelaunayTriangulation splits them at points
+exactly on them).
+
 `DelaunayTriangulation` reads a `Vector{Vector{Int}}` as one curve and a
 `Vector{Vector{Vector{Int}}}` as several. Holes are the extra curves.
 """
-function _boundary_curves!(points, nc, holes)
-    outer = vcat(collect(1:nc), [1])
+function _boundary_curves!(points, nc, holes, node_pts)
+    outer = _curve_through!(points, collect(1:nc); only_with = node_pts)
     isempty(holes) && return Any[outer]
     curves = Vector{Vector{Vector{Int}}}()
     push!(curves, [outer])
     for h in holes
         # Reuse a seed point already on the hole (a wall node, a corner) so
-        # the slab and the wall are the same Node. Points that lie on an
-        # edge are inserted in order; the rest of the corner is appended.
+        # the slab and the wall are the same Node.
         push!(curves, [_hole_curve_indices!(points, h)])
     end
     return curves
@@ -273,7 +280,15 @@ function _hole_curve_indices!(points, loop; tol::Float64 = 1e-6)
         push!(points, (Float64(p[1]), Float64(p[2])))
         return length(points)
     end
-    corners = [locate(p) for p in loop]
+    return _curve_through!(points, [locate(p) for p in loop]; tol = tol)
+end
+
+"""
+Closed curve through point indices `corners`, with every other point within `tol`
+of an edge inserted in order along that edge. With `only_with`, only on an edge
+where one of those points is in `only_with`.
+"""
+function _curve_through!(points, corners::Vector{Int}; tol::Float64 = 1e-6, only_with = nothing)
     ids = Int[]
     n = length(corners)
     for i in 1:n
@@ -292,6 +307,7 @@ function _hole_curve_indices!(points, loop; tol::Float64 = 1e-6)
             hypot(q[1] - (pa[1] + s * abx), q[2] - (pa[2] + s * aby)) <= tol || continue
             push!(mids, (s, k))
         end
+        only_with === nothing || any(m -> m[2] in only_with, mids) || continue
         sort!(mids)
         for (_, k) in mids
             push!(ids, k)
