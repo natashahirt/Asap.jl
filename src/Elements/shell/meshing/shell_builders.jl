@@ -267,6 +267,7 @@ function Shell(
         interior_node_map = Dict(k => remap[v] for (k, v) in interior_node_map if haskey(remap, v))
         line_segments = _remap_pairs(line_segments, remap)
         boundary_nodes = _boundary_curves!(points, nc, hole_loops)
+        loops = (boundary_pts, hole_loops)
         tri = isempty(line_segments) ?
             DT.triangulate(points; boundary_nodes=boundary_nodes, rng=_mesh_rng()) :
             DT.triangulate(points; boundary_nodes=boundary_nodes, segments=line_segments, rng=_mesh_rng())
@@ -290,8 +291,11 @@ function Shell(
                 return A > A_limit
             end
 
+            plan_area = abs(_polygon_area(boundary_pts)) - sum(h -> abs(_polygon_area(h)), hole_loops; init=0.0)
+            cap = _refine_point_cap(plan_area, length(points), refine_pts, A_far, A_near, r_transition)
             DT.refine!(tri; min_angle=30.0, custom_constraint=_needs_refine,
-                       max_points=max(5000, 20 * length(points)), rng=_mesh_rng())
+                       max_points=cap, rng=_mesh_rng())
+            _check_refine_cap(tri, cap, loops)
         end
         
         # Nodes: the corners and interior Nodes themselves; generated points at
@@ -318,8 +322,13 @@ function Shell(
             node_map[i] = _create_node_with_fixity([pt[1], pt[2], z_val], fixity, id)
         end
         
-        shells = _create_shells_from_tri(tri, node_map, section, id)
-        _check_nodes_kept(shells, corners, interior_nodes)
+        # Protected from welding: the caller's Nodes and the outline's vertices.
+        protected = Base.IdSet{Node}(Iterators.flatten((corners, interior_nodes)))
+        for nd in values(node_map), h in hole_loops, v in h
+            hypot(nd.position[1] - v[1], nd.position[2] - v[2]) <= tol && push!(protected, nd)
+        end
+        shells = _create_shells_from_tri(tri, node_map, section, id; protected, loops)
+        _check_nodes_kept(shells, corners, interior_nodes, loops)
         
         if !isempty(interior_patches)
             _apply_patches!(shells, interior_patches)

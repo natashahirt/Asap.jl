@@ -77,7 +77,8 @@ function _degenerate_rep(node::Node, parent, canon)
 end
 
 """
-    collapse_degenerate_shells!(shells; tol=1e-4, min_area=1e-8, alongside=nothing)
+    collapse_degenerate_shells!(shells; tol=1e-4, min_area=1e-8, alongside=nothing,
+                                protected=(), loops=nothing)
 
 Weld nodes that sit on each other, and drop a shell triangle with no area.
 
@@ -86,6 +87,12 @@ shell is rewired onto the one that appears first, and a triangle that no
 longer has three corners is removed. A triangle that is flat because its
 corners lie along a straight edge, metres apart, is removed and those nodes
 stay. Welding them would collapse the edge.
+
+The welds and drops are decided first. If a support (a node with any fixed
+dof) or a node in `protected` (the caller's Nodes and the mesh outline's
+vertices) would be welded away or left in no triangle, this throws before
+changing anything, naming the node and, with `loops = (outer, holes)` plan
+vertex loops, the nearest outline loop and the gap there.
 
 `alongside` is a vector parallel to `shells`, such as a panel index. Entries
 for removed shells are removed with them.
@@ -96,26 +103,38 @@ from the nodes that remain.
 function collapse_degenerate_shells!(shells::AbstractVector;
                                      tol::Float64 = 1e-4,
                                      min_area::Float64 = 1e-8,
-                                     alongside = nothing)
+                                     alongside = nothing,
+                                     protected = (),
+                                     loops = nothing)
     alongside === nothing || length(alongside) == length(shells) ||
         throw(ArgumentError("alongside must name every shell"))
     parent, canon = _degenerate_parents(shells, tol, min_area)
-    keep = Int[]
-    for (i, el) in pairs(shells)
-        if el isa ShellTri3 && !isempty(parent)
-            rewritten = false
-            nodes = ntuple(3) do k
-                rep = _degenerate_rep(el.nodes[k], parent, canon)
-                rep !== el.nodes[k] && (rewritten = true)
-                rep
-            end
-            if rewritten
-                el.nodes = nodes
-                el.area = _compute_triangle_area(nodes)
-            end
-        end
-        _shell_is_flat(el, min_area) && continue
-        push!(keep, i)
+    isempty(parent) && return shells
+    # Plan: each shell's corners after welding, and whether it stays.
+    rewired = map(shells) do el
+        el isa ShellTri3 || return nothing
+        nodes = ntuple(k -> _degenerate_rep(el.nodes[k], parent, canon), 3)
+        all(k -> nodes[k] === el.nodes[k], 1:3) ? nothing : nodes
+    end
+    keep = [i for (i, el) in pairs(shells) if !(rewired[i] === nothing ?
+            _shell_is_flat(el, min_area) : _rewired_is_flat(rewired[i], min_area))]
+    kept = Base.IdSet{Node}(nd for i in keep
+                            for nd in (rewired[i] === nothing ? shells[i].nodes : rewired[i]))
+    guard = Base.IdSet{Node}(protected)
+    for el in shells, nd in el.nodes
+        (nd in kept || !(nd in guard || !all(nd.dof))) && continue
+        rep = _degenerate_rep(nd, parent, canon)
+        why = rep === nd ? "every triangle on it has no area" :
+              "welded to the node $(_node_separation(nd, rep)) m away at $(rep.position)"
+        throw(ArgumentError(
+            "node at $(nd.position) is in no mesh triangle ($why)" *
+            _gap_context((nd.position[1], nd.position[2]), loops) *
+            "; the shell would not be connected to it"))
+    end
+    for (i, nodes) in pairs(rewired)
+        nodes === nothing && continue
+        shells[i].nodes = nodes
+        shells[i].area = _compute_triangle_area(nodes)
     end
     if length(keep) != length(shells)
         drop = setdiff(eachindex(shells), keep)
@@ -124,3 +143,8 @@ function collapse_degenerate_shells!(shells::AbstractVector;
     end
     return shells
 end
+
+"""`_shell_is_flat` for corners `nodes` not yet written into the shell."""
+_rewired_is_flat(nodes, min_area::Float64) =
+    nodes[1] === nodes[2] || nodes[2] === nodes[3] || nodes[3] === nodes[1] ||
+    _compute_triangle_area(nodes) < min_area

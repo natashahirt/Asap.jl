@@ -81,7 +81,9 @@ function _create_shells_from_tri(
     tri::DT.Triangulation,
     node_map::Dict{Int, Node},
     section::ShellSection,
-    id::Symbol
+    id::Symbol;
+    protected = (),
+    loops = nothing
 )
     shells = ShellTri3[]
     
@@ -99,7 +101,7 @@ function _create_shells_from_tri(
 
     # A collinear boundary emits a triangle with no area. Drop it here, and
     # weld corners that are the same point, before any model is assembled.
-    collapse_degenerate_shells!(shells)
+    collapse_degenerate_shells!(shells; protected, loops)
     return shells
 end
 
@@ -123,20 +125,107 @@ end
 """
 Throw if a caller's Node (a corner or an interior Node) is a corner of none of
 `shells`. Such a Node is left out of the mesh, not connected to the shell: an
-interior Node outside the boundary or inside a hole, one on a boundary edge that
-the triangulation leaves outside, or one welded away with corners closer than
-1e-4 m (`collapse_degenerate_shells!`, which can chain through refinement
-slivers).
+interior Node outside the boundary or inside a hole, or one on a boundary edge
+that the triangulation leaves outside (a Node welded away throws earlier, in
+[`collapse_degenerate_shells!`](@ref)). The error names the nearest mesh
+outline loop and the slab's width there ([`_gap_context`](@ref), `loops`).
 """
-function _check_nodes_kept(shells, corners, interior_nodes::Vector{Node})
+function _check_nodes_kept(shells, corners, interior_nodes::Vector{Node}, loops)
     kept = Base.IdSet{Node}(nd for el in shells for nd in el.nodes)
     for nd in Iterators.flatten((corners, interior_nodes))
         nd in kept || throw(ArgumentError(
             "node at $(nd.position) is in no mesh triangle (outside the shell boundary, " *
-            "inside a hole, or welded to a node within 1e-4 m); the shell would not be " *
-            "connected to it"))
+            "inside a hole, or in a gap the mesh does not fill)" *
+            _gap_context((nd.position[1], nd.position[2]), loops) *
+            "; the shell would not be connected to it"))
     end
     return nothing
+end
+
+"""
+    _gap_context(p, loops) -> String
+
+Where plan point `p` (m) sits in the mesh outline `loops = (outer, holes)`: the
+nearest loop edge (`outer edge k` or `hole i edge k`) and its distance `d₁`, the
+nearest edge of another loop (or, with one loop, of the same loop sharing no
+vertex with the first) and its distance `d₂`, and the slab's width through
+`p`, `d₁ + d₂` (exact between two parallel edges with `p` on the line joining
+them). Empty for `loops === nothing`.
+"""
+function _gap_context(p::NTuple{2,Float64}, loops)
+    loops === nothing && return ""
+    outer, holes = loops
+    all_loops = [outer, holes...]
+    name(l, k) = l == 1 ? "outer edge $k" : "hole $(l - 1) edge $k"
+    dist(l, k) = (L = all_loops[l]; _point_segment_distance(p, L[k], L[mod1(k + 1, length(L))]))
+    edges = [(l, k) for l in eachindex(all_loops) for k in eachindex(all_loops[l])]
+    l1, k1 = edges[argmin([dist(e...) for e in edges])]
+    n1 = length(all_loops[l1])
+    other = [(l, k) for (l, k) in edges if l != l1 ||
+             (length(all_loops) == 1 && mod(k - k1, n1) ∉ (0, 1, n1 - 1))]
+    isempty(other) && return "; nearest: $(name(l1, k1)) at $(dist(l1, k1)) m"
+    l2, k2 = other[argmin([dist(e...) for e in other])]
+    d1, d2 = dist(l1, k1), dist(l2, k2)
+    return "; nearest: $(name(l1, k1)) at $d1 m and $(name(l2, k2)) at $d2 m, " *
+           "a gap of $(d1 + d2) m there"
+end
+
+"""
+    _refine_point_cap(area, nseed, refine_pts, A_far, A_near, r) -> Int
+
+`max_points` for Ruppert refinement under the area limit of `_needs_refine`:
+`A(d) = A_near + clamp(d / r, 0, 1) (A_far - A_near)` at distance `d` from the
+nearest of `refine_pts`, on a plan of area `area` (m²) seeded with `nseed`
+points. The cap only stops a refinement that does not terminate (Ruppert's
+termination proof needs no small input angles and no near-touching features).
+
+Expected triangle count: `T = area / A_far` plus, for each refinement point,
+the extra triangles of its disk of radius `r` (overlapping disks are counted
+twice, so this is an upper estimate):
+`∫₀ʳ 2πd (1/A(d) - 1/A_far) dd = 2π [r/b - (a/b²) ln(A_far/A_near)] - π r²/A_far`,
+`a = A_near`, `b = (A_far - A_near)/r` (zero when `A_near ≥ A_far`). A planar
+triangulation has about `T/2` vertices, so the estimate is `nseed + T/2`.
+
+Margin `_REFINE_POINT_MARGIN = 100`, measured (10 Dec 2026): the meshes of the
+Asap suite end at most 3.4 times this estimate, the legacy flat-plate meshes
+at most 1.4 times (the 30° angle bound makes triangles smaller than the area
+limit). A narrow slot needs more points than the size field says, about
+`L/w` along a slot of length `L` and width `w`: a 1.5 m slot in a 6 × 4 m slab
+ends at 20 times the estimate at w = 1 mm, 38 times at 0.3 mm and 71 times at
+0.1 mm, all of which mesh. A gap of a few µm does not end; at this margin it
+reaches the cap in 0.3 s.
+"""
+function _refine_point_cap(area::Float64, nseed::Int, refine_pts, A_far::Float64,
+                           A_near::Float64, r::Float64)
+    T = area / A_far
+    if A_near < A_far
+        a, b = A_near, (A_far - A_near) / r
+        T += length(refine_pts) * (2π * (r / b - (a / b^2) * log(A_far / A_near)) - π * r^2 / A_far)
+    end
+    return ceil(Int, _REFINE_POINT_MARGIN * (nseed + T / 2))
+end
+
+const _REFINE_POINT_MARGIN = 100.0
+
+"""
+Throw if Ruppert refinement stopped at its point cap `cap` instead of meeting
+its size and angle targets: names the cap, the smallest triangle, where it is,
+and the nearest outline loops and gap there ([`_gap_context`](@ref)).
+"""
+function _check_refine_cap(tri, cap::Int, loops)
+    np = DT.num_points(tri)
+    np < cap && return nothing
+    best, at = Inf, (0.0, 0.0)
+    for T in DT.each_solid_triangle(tri)
+        i, j, k = DT.triangle_vertices(T)
+        p, q, r = DT.get_point(tri, i, j, k)
+        A = abs(DT.triangle_area(p, q, r))
+        A < best && ((best, at) = (A, ((p[1] + q[1] + r[1]) / 3, (p[2] + q[2] + r[2]) / 3)))
+    end
+    throw(ArgumentError(
+        "mesh refinement reached its cap of $cap points ($np points) without meeting the " *
+        "requested size; its smallest triangle ($best m²) is at $at" * _gap_context(at, loops) *
+        ". Refinement does not end in a gap narrower than the mesh can resolve"))
 end
 
 """
