@@ -57,11 +57,12 @@ function _isotropic_ccw(
     # Ensure CCW orientation (algorithm assumes interior is on LEFT)
     pts_orig = _ensure_ccw(pts_orig)
     original_pts = copy(pts_orig)  # Keep for area calculation
-    _, hole_loops = _span_region(pts_orig, holes)
+    # Openings with three or more vertices, and which are beam rings.
+    hole_loops, hole_flags = _supported_holes(holes, hole_supports)
     # The identity length: points closer than ε are one point. Every tolerance
     # of the skeleton is ε or derived from it, and travels in `registry`.
     ε = _geom_length_tol(vcat([pts_orig], hole_loops))
-    _check_openings(pts_orig, _supported_holes(holes, hole_supports)..., ε,
+    _check_openings(pts_orig, hole_loops, hole_flags, ε,
                     "two-way straight skeleton")
     net_area = _net_area(original_pts, hole_loops)
     
@@ -115,8 +116,7 @@ function _isotropic_ccw(
     # Each ring wavefront face: (face id, ring edge numbers, collinear chain).
     rings = Tuple{Int, Vector{Int}, Vector{NTuple{2,Float64}}}[]
     ring_ends = NTuple{2, NTuple{2,Float64}}[]
-    hole_loops_s, hole_flags = _supported_holes(holes, hole_supports)
-    supported = [loop for (loop, flag) in zip(hole_loops_s, hole_flags) if flag]
+    supported = [loop for (loop, flag) in zip(hole_loops, hole_flags) if flag]
 
     if !isempty(supported)
         id0 = n
@@ -153,10 +153,17 @@ function _isotropic_ccw(
     
     for i in 1:n
         poly_verts = extract_face_polygon_by_edges(dcel, i)
-        length(poly_verts) >= 3 || error(
-            "two-way straight skeleton of a $m-vertex panel: face $i of $n (simplified " *
-            "edge $i) has $(length(poly_verts)) vertices, not a polygon")
-        simp_results[i] = (poly_verts, abs(_polygon_area(poly_verts)))
+        # An edge a beam ring lies along from the start has no slab to take
+        # (its face is empty, as a ring edge's can be); otherwise a face with
+        # fewer than 3 vertices is a defect. The balance check below still
+        # requires the faces to sum to the floor.
+        if length(poly_verts) < 3
+            isempty(supported) && error(
+                "two-way straight skeleton of a $m-vertex panel: face $i of $n (simplified " *
+                "edge $i) has $(length(poly_verts)) vertices, not a polygon")
+            poly_verts = NTuple{2,Float64}[]
+        end
+        simp_results[i] = (poly_verts, isempty(poly_verts) ? 0.0 : abs(_polygon_area(poly_verts)))
     end
     
     # =========================================================================
@@ -178,7 +185,8 @@ function _isotropic_ccw(
         end
     end
     
-    isempty(ring_ends) || append!(results, _ring_tributaries(dcel, pts_orig, rings, ring_ends, ε))
+    isempty(ring_ends) || append!(results, _ring_tributaries(dcel, pts_orig, rings, ring_ends, ε,
+        [l for (l, ring) in zip(hole_loops, hole_flags) if !ring]))
 
     # Sort results by edge index
     sort!(results, by=r -> r.local_edge_idx)

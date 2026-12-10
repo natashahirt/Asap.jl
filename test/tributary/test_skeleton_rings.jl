@@ -119,6 +119,67 @@ function _sr_against_reference(outer, rings; npts = 400, seed = 1, simple = true
     end
 end
 
+"""
+One floor given one way (loops as listed, rotated by `θ`), against the
+reference at `npts` sampled points: no throw, the areas sum to the net floor,
+and each point lies in the face of its reference edge only. `free` are free
+openings: they emit no front, so the reference is the floor with the beam
+rings alone, sampled outside every opening; a face's area is its polygon less
+its part in the free openings.
+"""
+function _sr_check_one(outer, rings; θ = 0.0, free = Vector{NTuple{2,Float64}}[], npts = 300, seed = 1)
+    o = Asap._ensure_ccw(outer)
+    rs = [reverse(Asap._ensure_ccw(r)) for r in rings]
+    E = vcat(_sr_edges(o), [_sr_edges(r) for r in rs]...)
+    rng = MersenneTwister(seed)
+    (xl, xh), (yl, yh) = extrema(first.(o)), extrema(last.(o))
+    P, F = NTuple{2,Float64}[], Int[]
+    while length(P) < npts
+        p = (xl + rand(rng) * (xh - xl), yl + rand(rng) * (yh - yl))
+        Asap._point_in_polygon(p, o) || continue
+        any(Asap._point_in_polygon(p, r) for r in vcat(rs, free)) && continue
+        k, gap = _sr_ref_face(p, E)
+        gap < 1e-6 && continue
+        push!(P, p)
+        push!(F, k)
+    end
+    rot(l) = [_sr_rot(q, θ) for q in l]
+    O, R, H = rot(o), [rot(r) for r in rs], [rot(h) for h in free]
+    tribs = get_tributary_polygons_isotropic(O; holes = vcat(R, H),
+        hole_supports = vcat(fill(true, length(R)), fill(false, length(H))))
+    EO = vcat(_sr_edges(O), [_sr_edges(r) for r in R]...)
+    floor = Asap._net_area(O, Vector{NTuple{2,Float64}}[R; H])
+    # Loops closer than ε touch: the merge moves the area by at most ε times
+    # the boundary length (`_GEOM_RTOL`).
+    ε = Asap._geom_length_tol(vcat([O], R, H))
+    bl = sum(hypot((b .- a)...) for l in vcat([O], R, H) for (a, b) in _sr_edges(l))
+    @test abs(sum(t.area for t in tribs) - floor) <= max(1e-9 * floor, ε * bl)
+    faces = Dict(t.local_edge_idx => Asap.vertices(t, EO[t.local_edge_idx]...) for t in tribs)
+    bad = 0
+    for (p, f) in zip(P, F)
+        pr = _sr_rot(p, θ)
+        hits = [k for (k, fc) in faces if length(fc) >= 3 && Asap._point_in_polygon(pr, fc)]
+        hits == [f] || (bad += 1)
+    end
+    @test bad == 0
+    return nothing
+end
+
+"""`N` axis-aligned rectangles of random size and position, at least `gap` apart, in a `W × H` bay."""
+function _sr_many(seed, N, W, H; gap = 0.1)
+    rng = MersenneTwister(seed)
+    boxes = NTuple{4,Float64}[]
+    while length(boxes) < N
+        w, h = 0.4 + 1.5rand(rng), 0.4 + 1.5rand(rng)
+        x, y = 0.2 + (W - w - 0.4)rand(rng), 0.2 + (H - h - 0.4)rand(rng)
+        r = (x, y, x + w, y + h)
+        any(q -> !(r[3] + gap <= q[1] || q[3] + gap <= r[1] ||
+                   r[4] + gap <= q[2] || q[4] + gap <= r[2]), boxes) && continue
+        push!(boxes, r)
+    end
+    return [_sr_sq(b...) for b in boxes]
+end
+
 const _SR_BAY = _sr_sq(0.0, 0.0, 12.0, 6.0)
 const _SR_L = [(0.0, 0.0), (12.0, 0.0), (12.0, 6.0), (6.0, 6.0), (6.0, 12.0), (0.0, 12.0)]
 _sr_dia(cx, cy, r) = [(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)]
@@ -253,4 +314,83 @@ _sr_dia(cx, cy, r) = [(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)]
             end
         end
     end
+
+    # Fix round (critic of f0f6a56). Each set failed at f0f6a56.
+    @testset "many rings, rotated: spikes dropped, no event limit" begin
+        # A split whose piece runs back along the edge it split leaves a spike
+        # (a reversal); it is dropped with its contact arc, as in the
+        # one-front skeleton. Without that the front split and re-joined at
+        # t = 0 forever (and an event limit of 200 stopped large floors).
+        for (seed, N, W, H) in ((9105, 5, 20.0, 12.0), (9120, 20, 30.0, 20.0),
+                                (9150, 50, 40.0, 30.0)), θ in (0.0, 0.3, 1.1)
+            _sr_check_one(_sr_sq(0.0, 0.0, W, H), _sr_many(seed, N, W, H); θ = θ)
+        end
+        _sr_check_one(_sr_sq(0.0, 0.0, 80.0, 60.0), _sr_many(9200, 200, 80.0, 60.0); θ = 1.1)
+        # L rings in L and U bays, rotated.
+        Lr(x, y, w, h, a, b) = [(x, y), (x + w, y), (x + w, y + b), (x + a, y + b), (x + a, y + h), (x, y + h)]
+        U = [(0.0, 0.0), (20.0, 0.0), (20.0, 12.0), (14.0, 12.0), (14.0, 5.0), (6.0, 5.0), (6.0, 12.0), (0.0, 12.0)]
+        for θ in (0.0, 0.3, 1.1)
+            _sr_check_one(U, [Lr(1.0, 1.0, 3.0, 3.0, 1.2, 1.4), _sr_sq(15.0, 6.0, 18.0, 8.5),
+                              Lr(8.0, 0.5, 4.0, 3.5, 1.0, 1.5)]; θ = θ)
+            _sr_check_one(_SR_L, [Lr(1.0, 1.0, 3.0, 3.0, 1.2, 1.4), Lr(7.0, 1.0, 3.5, 3.0, 2.0, 1.0),
+                                  _sr_sq(1.0, 7.0, 4.0, 10.0)]; θ = θ)
+        end
+        # A 15 × 15 grid of rings of slightly different sizes (no event exactly
+        # simultaneous): 225 rings.
+        n = 15
+        _sr_check_one(_sr_sq(0.0, 0.0, 3.0n, 3.0n),
+            [_sr_sq(3.0i + 0.5, 3.0j + 0.5, 3.0i + 1.5 + 0.01i, 3.0j + 1.6 + 0.013j) for i in 0:n-1 for j in 0:n-1])
+    end
+
+    @testset "two touching L rings enclosing a slab island" begin
+        P1 = [(2.0, 2.0), (8.0, 2.0), (8.0, 3.0), (3.0, 3.0), (3.0, 7.0), (2.0, 7.0)]
+        P2 = [(8.0, 2.0), (9.0, 2.0), (9.0, 8.0), (2.0, 8.0), (2.0, 7.0), (8.0, 7.0)]
+        for θ in (0.0, 0.3, 1.1)
+            _sr_check_one(_sr_sq(0.0, 0.0, 10.0, 10.0), [P1, P2]; θ = θ)
+        end
+    end
+
+    @testset "gaps around ε: every vertex is in contact or an event" begin
+        # Gap g = m ε between rings, and between a ring and the bay: edge to
+        # edge, offset, corner to corner (contact or event at a corner, where
+        # a vertex up to √2 ε from it is in contact), three in a row.
+        ε = Asap._GEOM_RTOL * hypot(20, 12)
+        for m in (0.1, 0.5, 0.9, 1.0, 1.1, 1.3, 1.5, 2.0, 10.0, 1000.0), θ in (0.0, 0.3)
+            g = m * ε
+            for rings in ([_sr_sq(3.0, 3.0, 7.0, 7.0), _sr_sq(7.0 + g, 3.0, 11.0, 7.0)],
+                          [_sr_sq(3.0, 3.0, 7.0, 7.0), _sr_sq(7.0 + g, 4.5, 11.0, 9.0)],
+                          [_sr_sq(3.0, 3.0, 7.0, 7.0), _sr_sq(7.0 + g, 7.0 + g, 11.0, 10.0)],
+                          [_sr_sq(g, 3.0, 4.0, 7.0), _sr_sq(8.0, 3.0, 11.0, 7.0)],
+                          [_sr_sq(3.0, 3.0, 7.0, 7.0), _sr_sq(7.0 + g, 3.0, 11.0, 7.0),
+                           _sr_sq(11.0 + 2g, 2.0, 14.0, 6.0)])
+                _sr_check_one(_sr_sq(0.0, 0.0, 20.0, 12.0), rings; θ = θ)
+            end
+        end
+    end
+
+    @testset "free openings cut ring faces as they cut outer faces" begin
+        # A free opening next to a ring lies in the ring's swept face; that
+        # face loses its part in the opening (the sum was 96 on a 92 m² floor).
+        B = _sr_sq(0.0, 0.0, 10.0, 10.0)
+        for θ in (0.0, 0.3)
+            _sr_check_one(B, [_sr_sq(4.0, 2.0, 6.0, 4.0)]; free = [_sr_sq(2.0, 2.0, 4.0, 4.0)], θ = θ)
+            _sr_check_one(B, [_sr_sq(4.0, 2.0, 6.0, 4.0)]; free = [_sr_sq(2.0, 2.0, 3.9, 4.0)], θ = θ)
+            _sr_check_one(B, [_sr_sq(4.0, 2.0, 6.0, 4.0), _sr_sq(6.5, 6.0, 8.5, 8.0)];
+                          free = [_sr_sq(2.0, 5.0, 5.0, 6.0)], θ = θ)
+        end
+    end
+
+    @testset "a ring along whole bay edges" begin
+        # The ring lies along two bay edges from the start: those edges take
+        # no slab (empty faces), the rest is the 5 × 5 square.
+        B = _sr_sq(0.0, 0.0, 10.0, 10.0)
+        Lring = [(0.0, 0.0), (10.0, 0.0), (10.0, 5.0), (5.0, 5.0), (5.0, 10.0), (0.0, 10.0)]
+        for θ in (0.0, 0.3)
+            _sr_check_one(B, [Lring]; θ = θ)
+        end
+        # A ring filling the bay leaves every face empty, as a free opening
+        # filling it does (test_tributary_balance.jl).
+        @test all(t -> t.area == 0.0, get_tributary_polygons_isotropic(B; holes = [B], hole_supports = [true]))
+    end
+
 end
