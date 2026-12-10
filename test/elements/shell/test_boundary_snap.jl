@@ -6,11 +6,13 @@ Seam ends computed by arithmetic are off by about 1e-16 m. A seam ending on anot
 seam 4e-16 m short of it (a T) shared no vertex, so Ruppert refinement saw two
 constrained segments 4e-16 m apart and DelaunayTriangulation threw "set must be
 non-empty" (`_split_subsegment_piecewise_linear!`): the medium-office flat plate below
-(18 × 15 m, 3 × 3 bays, 0.4 m columns, 82 seams, 12 column patches). A vertex within
+(18 × 15 m, 3 × 3 bays, 0.4 m columns, 82 seams, 16 column patches). A vertex within
 tol (1e-7 × the bounding-box diagonal) of a boundary vertex, a boundary or hole edge,
 or another constrained segment now goes exactly onto it (`_snap_line_vertices`).
-Checked here: the fixture builds with the outline's area; perturbed inputs give the
-same mesh as hand-rounded ones; two inputs that would snap to one point throw.
+Checked here: the fixture builds with the outline's area, in either seam order;
+perturbed inputs give the hand-rounded mesh; points within tol are one vertex; a
+vertex at a crossing cuts both segments; the tol edge; a skewed edge; two inputs
+more than tol apart that would snap to one point throw.
 =#
 
 using Test
@@ -26,26 +28,46 @@ _loop_area(p) = abs(sum(p[i][1] * p[mod1(i + 1, length(p))][2] -
 
 # Node coordinates of every triangle, in order: equal meshes give equal lists.
 _mesh_signature(shells) = [Tuple(Tuple(nd.position) for nd in s.nodes) for s in shells]
+_mesh_nodes(shells) = unique(Tuple(nd.position) for s in shells for nd in s.nodes)
 
 @testset "Constrained-line vertices snap onto the boundary and each other" begin
     sec = ShellSection(0.2, 30e9, 0.2; ρ = 0.0)
     stiff = ShellSection(0.2, 3e12, 0.2; ρ = 0.0)
     nodes(pts) = [Node([p[1], p[2], 0.0], :free) for p in pts]
 
-    @testset "medium-office flat plate: 82 seams, 12 patches, refinement" begin
+    @testset "medium-office flat plate: 82 seams, 16 patches, refinement ($order)" for order in (:given, :reversed)
         patches = [ShellPatch(v, stiff; id = :col_patch) for v in BS_PATCHES]
         seams = [collect(s) for s in BS_SEAMS]
+        order === :reversed && (seams = reverse(seams))
         shells = Shell(nodes(BS_OUTLINE), sec; interior_constrained_lines = seams,
                        interior_patches = patches, edge_support_type = :free,
                        target_edge_length = 0.4, refinement_edge_length = 0.2)
         @test isapprox(sum(s.area for s in shells), _loop_area(BS_OUTLINE); rtol = 1e-12)
     end
 
-    # 4 × 3 m with a 0.6 m square hole. A crossbar y = 1.5 wall to wall, a stem
-    # x = 2 from the y = 0 edge up to the crossbar (a T), and a seam y = 2.3 from
-    # x = 1 to the hole's x = 2.8 edge. Perturbed: every end 1e-16 m off where it ends.
+    # Reversed seam order: the snapped lines are the same set and the grid mesh is the
+    # same mesh. (The Ruppert mesh is not: refinement depends on the point order the
+    # triangulator is given, which the snap does not set; its area is checked above.)
+    @testset "input order does not change the snap" begin
+        patches = [ShellPatch(v, stiff; id = :col_patch) for v in BS_PATCHES]
+        lines = vcat([collect(s) for s in BS_SEAMS], Asap._patch_outline_lines(patches, BS_OUTLINE, []))
+        @test Set(Asap._snap_line_vertices(lines, [BS_OUTLINE])) ==
+              Set(Asap._snap_line_vertices(reverse(lines), [BS_OUTLINE]))
+        triangles(sh) = sort([Tuple(sort([Tuple(nd.position) for nd in s.nodes])) for s in sh])
+        grid(seams) = Shell(nodes(BS_OUTLINE), sec; interior_constrained_lines = seams, interior_patches = patches,
+                            edge_support_type = :free, target_edge_length = 0.4)
+        seams = [collect(s) for s in BS_SEAMS]
+        @test triangles(grid(seams)) == triangles(grid(reverse(seams)))
+    end
+
+    # 4 × 3 m with a 0.6 m square hole; tol = 1e-7 × 5 m = 5e-7 m. A crossbar y = 1.5
+    # wall to wall, a stem x = 2 from the y = 0 edge up to the crossbar (a T), and a
+    # seam y = 2.3 from x = 1 to the hole's x = 2.8 edge. Perturbed: every end 1e-16 m
+    # off where it ends.
     outline = [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)]
     hole = [(2.8, 2.0), (3.4, 2.0), (3.4, 2.6), (2.8, 2.6)]
+    tol = Asap._geom_length_tol((outline,))
+    @test tol == 5e-7
     exact = [[(0.0, 1.5), (4.0, 1.5)], [(2.0, 0.0), (2.0, 1.5)], [(1.0, 2.3), (2.8, 2.3)]]
     perturbed = [[(-1e-16, 1.5), (nextfloat(4.0), 1.5)],
                  [(2.0, 1e-16), (2.0, prevfloat(1.5))],
@@ -57,25 +79,68 @@ _mesh_signature(shells) = [Tuple(Tuple(nd.position) for nd in s.nodes) for s in 
         a, b = build(exact; kw...), build(perturbed; kw...)
         @test _mesh_signature(a) == _mesh_signature(b)
         @test isapprox(sum(s.area for s in b), _loop_area(outline) - 0.36; rtol = 1e-12)
+        @test (2.0, 1.5, 0.0) in _mesh_nodes(b)                 # the T is a node of the crossbar
     end
 
-    @testset "two points that would snap to one throw" begin
-        ε = 1e-12                                          # far under tol = 5e-7 m
+    # Points within tol of each other are one vertex, so these build.
+    near_ones(shells, p) = [q for q in _mesh_nodes(shells) if hypot(q[1] - p[1], q[2] - p[2]) <= 1e-6]
+    @testset "a + junction: one stem 1e-16 m short, the other on the crossbar" begin
+        sh = build([[(0.0, 1.5), (4.0, 1.5)], [(2.0, 0.5), (2.0, prevfloat(1.5))],
+                    [(2.0, 1.5), (2.0, 1.9)]]; refinement_edge_length = 0.25)
+        @test near_ones(sh, (2.0, 1.5)) == [(2.0, 1.5, 0.0)]
+    end
+    @testset "two seams meeting on a boundary edge, one end 1e-16 m off it" begin
+        sh = build([[(1.0, 1e-16), (1.0, 1.0)], [(1.0, 0.0), (2.0, 1.0)]]; refinement_edge_length = 0.25)
+        @test near_ones(sh, (1.0, 0.0)) == [(1.0, 0.0, 0.0)]
+    end
+
+    @testset "a vertex at a crossing cuts both segments" begin
+        lines = [[(0.0, 1.5), (4.0, 1.5)], [(2.0, 0.2), (2.0, 2.8)], [(1.0, 1.0), (nextfloat(2.0), prevfloat(1.5))]]
+        out = Asap._snap_line_vertices(lines, [outline])
+        @test out[1] == [(0.0, 1.5), (2.0, 1.5), (4.0, 1.5)]
+        @test out[2] == [(2.0, 0.2), (2.0, 1.5), (2.0, 2.8)]
+        @test out[3][end] == (2.0, 1.5)
+        sh = Shell(nodes(outline), sec; interior_constrained_lines = lines, edge_support_type = :free,
+                   target_edge_length = 0.5, refinement_edge_length = 0.25)
+        @test near_ones(sh, (2.0, 1.5)) == [(2.0, 1.5, 0.0)]
+    end
+
+    @testset "the tol edge: 0.9 tol snaps, 1.1 tol stays" begin
+        snap(lines) = Asap._snap_line_vertices(lines, [outline])
+        @test snap([[(1.0, 0.9tol), (1.0, 1.0)]])[1][1] == (1.0, 0.0)            # boundary edge
+        @test snap([[(1.0, 1.1tol), (1.0, 1.0)]])[1][1] == (1.0, 1.1tol)
+        @test snap([[(0.9tol, 0.0), (1.0, 1.0)]])[1][1] == (0.0, 0.0)            # boundary vertex
+        bar = [(0.0, 1.5), (4.0, 1.5)]
+        @test snap([bar, [(2.0, 0.5), (2.0, 1.5 - 0.9tol)]]) == [[(0.0, 1.5), (2.0, 1.5), (4.0, 1.5)],
+                                                                 [(2.0, 0.5), (2.0, 1.5)]]
+        @test snap([bar, [(2.0, 0.5), (2.0, 1.5 - 1.1tol)]]) == [bar, [(2.0, 0.5), (2.0, 1.5 - 1.1tol)]]
+    end
+
+    @testset "a skewed boundary edge" begin
+        skew = [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 2.0)]           # top edge y = 2 + x/4
+        lines = [[(1.0, 1.0), (1.0, 2.25 + 1e-12)]]
+        p = Asap._snap_line_vertices(lines, [skew])[1][2]
+        @test p != lines[1][2]
+        @test Asap._point_segment_distance(p, skew[3], skew[4]) <= 4eps(2.25)
+        sh = Shell(nodes(skew), sec; interior_constrained_lines = lines, edge_support_type = :free,
+                   target_edge_length = 0.5, refinement_edge_length = 0.25)
+        @test isapprox(sum(s.area for s in sh), _loop_area(skew); rtol = 1e-12)
+    end
+
+    @testset "two points more than tol apart that would snap to one throw" begin
+        d = 0.9tol                                                        # 1.27 tol apart
         cases = [
-            "two seam ends at one boundary point" =>
-                [[(1.0, ε), (1.0, 1.0)], [(1.0, -ε), (1.0, 2.0)]],
+            "two seam ends at one boundary vertex" =>
+                [[(d, 0.0), (1.0, 1.0)], [(0.0, d), (1.0, 2.0)]],
             "a segment collapsed to zero length" =>
-                [[(1.0, 1.0), (1.0, ε), (1.0, -ε)]],
-            "a seam end onto another seam's end at a corner" =>
-                [[(0.0, 0.0), (1.0, 1.0)], [(ε, 0.0), (1.0, 2.0)]],
+                [[(1.0, 1.0), (d, 0.0), (0.0, d)]],
             "two stems at one point of a crossbar" =>
-                [[(0.0, 1.5), (4.0, 1.5)], [(2.0, 0.5), (2.0, 1.5 - ε)], [(2.0, 1.5 + ε), (2.0, 2.5)]],
+                [[(0.0, 1.5), (4.0, 1.5)], [(2.0, 0.5), (2.0, 1.5 - 0.6tol)], [(2.0, 1.5 + 0.6tol), (2.0, 1.9)]],
         ]
         for (name, lines) in cases
             err = try build(lines); nothing catch e; e end
             @test err isa ArgumentError
-            msg = err isa ArgumentError ? err.msg : ""
-            @test occursin("snapped there they would be one point", msg)
+            @test occursin("there they would be one point", err isa ArgumentError ? err.msg : "")
         end
     end
 end
