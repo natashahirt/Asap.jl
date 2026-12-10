@@ -219,9 +219,9 @@ function _move_fronts!(dcel, registry, fronts, motions, t)
 end
 
 """
-A vertex of one front hitting the interior of another front's edge: the vertex
-starts more than `ε` (the identity length) off the edge's line and lands more
-than `ε` inside the moving edge's ends.
+A vertex of one front hitting another front's edge: the vertex starts more than
+`ε` (the identity length) off the edge's line and lands on the moving edge,
+its ends included (within `ε`), so a vertex meeting a vertex head-on is a hit.
 """
 function _earliest_vertex_hit(fronts, motions, ε)
     best_t = Inf
@@ -255,7 +255,7 @@ function _earliest_vertex_hit(fronts, motions, ε)
                     bt = pb[k] .+ (bisb[k] .* (spdb[k] * t))
                     span = (bt[1] - at[1]) * u[1] + (bt[2] - at[2]) * u[2]
                     s = (hit[1] - at[1]) * u[1] + (hit[2] - at[2]) * u[2]
-                    (span > ε && ε < s < span - ε) || continue
+                    (span > ε && -ε <= s <= span + ε) || continue
                     best_t = t
                     best = (a, i, b, j, hit)
                 end
@@ -346,83 +346,71 @@ function _split_front_edge(front, i::Int, points, ε::Float64)
 end
 
 """
+    _ring_along(a, b, loop, ε)
+
+Whether the beam ring `loop` runs along the whole segment `a`–`b`: cut at the
+feet of the ring's vertices, every piece of the segment has both ends within
+`ε` of one ring edge (so all of it is, the distance to a segment being convex).
+"""
+function _ring_along(a::NTuple{2,Float64}, b::NTuple{2,Float64},
+                     loop::Vector{NTuple{2,Float64}}, ε::Float64)
+    r = (b[1] - a[1], b[2] - a[2])
+    L2 = r[1]^2 + r[2]^2
+    ts = sort!([0.0; 1.0; [t for q in loop
+                           for t in (((q[1] - a[1]) * r[1] + (q[2] - a[2]) * r[2]) / L2,) if 0 < t < 1]])
+    at(t) = (a[1] + t * r[1], a[2] + t * r[2])
+    nl = length(loop)
+    return all(any(max(_point_segment_distance(at(ts[k]), loop[j], loop[mod1(j + 1, nl)]),
+                       _point_segment_distance(at(ts[k + 1]), loop[j], loop[mod1(j + 1, nl)])) <= ε
+                   for j in 1:nl) for k in 1:length(ts) - 1)
+end
+
+"""
 Shrink the outer front and each hole front together.
 
 An edge of one front meeting an edge of another is removed and the fronts
-are joined along that contact. A vertex hitting another front's edge joins
-the fronts at that point. With one front left, the ordinary skeleton
+are joined along that contact. A vertex hitting another front's edge or
+vertex joins the fronts at that point. Every contact present after an event,
+or at the start (loops that touch), is joined before time moves on
+([`_join_contacts`](@ref)). With one front left, the ordinary skeleton
 finishes it. Every tolerance comes from `registry.tol`, the identity length
 `ε` ([`VertexRegistry`](@ref)); events within [`_event_window`](@ref)`(ε)`
 are simultaneous.
 """
 function _propagate_with_holes!(dcel::DCEL, registry::VertexRegistry,
                                 outer_pts::Vector{NTuple{2,Float64}}, outer_em::Vector{Int},
-                                hole_fronts; max_events::Int = 200)
+                                hole_fronts)
     ε = registry.tol
     τ = _event_window(ε)
     fronts = Tuple{Vector{NTuple{2,Float64}}, Vector{Int}}[(copy(outer_pts), copy(outer_em))]
     for (pts, em) in hole_fronts
         push!(fronts, (copy(pts), copy(em)))
     end
+    # Event bound. The skeleton of a floor of n vertices with h rings is a
+    # planar graph with one face per input edge; by Euler's formula it has
+    # n - 2 + 2h nodes of degree 3 (a node of higher degree stands for several
+    # and lowers the count). Each event at t > 0 makes at least one node, and
+    # each event at t = 0 changes the fronts (checked below); twice the node
+    # count bounds both. Measured: 600 events for 200 rings (n + 2h = 1204).
+    n = length(outer_pts) + sum(length(p) for (p, _) in hole_fronts)
+    max_events = 2 * (n + 2 * length(hole_fronts))
     n_events = 0
-    while !isempty(fronts)
-        n_events += 1
-        n_events <= max_events || error(
-            "straight skeleton: a beam ring did not meet the slab after $max_events events")
-        motions = [_compute_bisectors(fp, length(fp), ε) for (fp, _) in fronts]
-        t_edge = _earliest_edge_meet(fronts, motions, ε)
-        hit = _earliest_vertex_hit(fronts, motions, ε)
-        t_in = _earliest_intra(fronts, motions, ε)
-        t = min(t_edge, hit.t, t_in)
-        isfinite(t) || error("straight skeleton: a beam ring's wavefront has no further event")
-        if t_edge <= hit.t + τ && t_edge <= t_in + τ
-            fronts = _move_fronts!(dcel, registry, fronts, motions, t_edge)
-            pairs = _coincident_pairs(fronts, ε)
-            isempty(pairs) && error(
-                "straight skeleton: opposing edges were due to meet and did not")
-            if _covers_all(fronts, pairs)
-                fronts = _consume_pairs!(dcel, registry, fronts, pairs)
-            else
-                a, i, b, j = pairs[1]
-                ov_ab = _line_overlap(fronts[a][1], i, fronts[b][1], j, ε)
-                # Each edge sticks out past the other. Cut both at the overlap
-                # so the contained stitch meets two equal edges. The fronts
-                # are already on the contact line, so the pair is recomputed
-                # here rather than on the next event.
-                if ov_ab !== nothing && !ov_ab.a_contains_b && !ov_ab.b_contains_a
-                    fa = _split_front_edge(fronts[a], i, (ov_ab.plo, ov_ab.phi), ε)
-                    fb = _split_front_edge(fronts[b], j, (ov_ab.plo, ov_ab.phi), ε)
-                    if fa === fronts[a] && fb === fronts[b]
-                        error("a beam ring met a slab edge in a partial overlap the skeleton does not stitch")
-                    end
-                    fronts[a] = fa
-                    fronts[b] = fb
-                    pairs = _coincident_pairs(fronts, ε)
-                    isempty(pairs) && error(
-                        "straight skeleton: splitting a partial overlap left no coincident edges")
-                    a, i, b, j = pairs[1]
-                    ov_ab = _line_overlap(fronts[a][1], i, fronts[b][1], j, ε)
-                end
-                longer, il, shorter, is_ = ov_ab.a_contains_b ?
-                    (fronts[a], i, fronts[b], j) : (fronts[b], j, fronts[a], i)
-                stitched = _stitch_overlap(longer, il, shorter, is_, dcel, registry)
-                keep = [fronts[k] for k in eachindex(fronts) if k != a && k != b]
-                length(stitched[1]) >= 3 && push!(keep, stitched)
-                fronts = keep
-            end
-        elseif hit.t <= t_in + τ
-            fronts = _move_fronts!(dcel, registry, fronts, motions, hit.t)
-            # The hit was computed on the unmoved front. Re-find it on the
-            # moved front: the vertex now sits on the edge.
-            hit2 = _vertex_on_edge(fronts, ε)
-            hit2 === nothing && error("straight skeleton: a ring vertex missed the slab edge")
-            a, ia, b, jb, pt = hit2
-            merged = _merge_vertex_hit(fronts[a], ia, fronts[b], jb, pt, ε)
-            keep = [fronts[k] for k in eachindex(fronts) if k != a && k != b]
-            length(merged[1]) >= 3 && push!(keep, merged)
-            fronts = keep
-        else
-            fronts = _apply_intra(dcel, registry, fronts, motions, t_in)
+    prev_event = nothing    # (kind, time, fronts before it)
+    while true
+        # A front that turns straight back on itself (a split piece whose
+        # incoming edge lies on the edge it split) loses the spike, as in
+        # `_propagate_isotropic!`; then fronts in contact now (at the start:
+        # loops that touch) are joined before time moves on.
+        fronts = [(p, e) for (fp, em) in fronts
+                  for (p, e) in (_drop_reversals(fp, em, dcel, registry),) if length(p) >= 3]
+        fronts = _join_contacts(dcel, registry, fronts)
+        if prev_event !== nothing
+            # Every event makes progress: fronts due to meet are joined (one
+            # front fewer); an intra-front event changes its front.
+            kind, t, before = prev_event
+            done = kind === :intra ? fronts != before : length(fronts) < length(before)
+            done || error("straight skeleton: a $kind at t = $t made no progress " *
+                          "($(length(before)) fronts of $(map(f -> length(f[1]), before)) vertices)")
         end
         if length(fronts) <= 1
             if length(fronts) == 1 && length(fronts[1][1]) >= 3
@@ -432,13 +420,107 @@ function _propagate_with_holes!(dcel::DCEL, registry::VertexRegistry,
             end
             return dcel
         end
+        n_events += 1
+        n_events <= max_events || error(
+            "straight skeleton: more than $max_events wavefront events, twice the skeleton's " *
+            "node bound for $n vertices and $(length(hole_fronts)) beam rings " *
+            "($(length(fronts)) fronts of $(map(f -> length(f[1]), fronts)) vertices left)")
+        motions = [_compute_bisectors(fp, length(fp), ε) for (fp, _) in fronts]
+        t_edge = _earliest_edge_meet(fronts, motions, ε)
+        hit = _earliest_vertex_hit(fronts, motions, ε)
+        t_in = _earliest_intra(fronts, motions, ε)
+        isfinite(min(t_edge, hit.t, t_in)) ||
+            error("straight skeleton: a beam ring's wavefront has no further event")
+        before = fronts
+        if t_edge <= hit.t + τ && t_edge <= t_in + τ
+            fronts = _move_fronts!(dcel, registry, fronts, motions, t_edge)
+            prev_event = (:edge_meet, t_edge, before)
+        elseif hit.t <= t_in + τ
+            fronts = _move_fronts!(dcel, registry, fronts, motions, hit.t)
+            prev_event = (:vertex_hit, hit.t, before)
+        else
+            fronts = _apply_intra(dcel, registry, fronts, motions, t_in)
+            prev_event = (:intra, t_in, before)
+        end
     end
-    return dcel
 end
 
 """
-A vertex of one front lying on an edge of another, after the move: within `ε`
-(the identity length) of the edge's line and more than `ε` inside its ends.
+Join every pair of fronts in contact now, until none is: two edges on one line
+([`_coincident_pairs`](@ref)) are stitched, or all consumed when every edge has
+met its partner; a vertex on another front's edge ([`_vertex_on_edge`](@ref))
+is merged into it. An event can bring more than two fronts into contact at
+once (two beam rings meeting the outer front together), and each join is one
+pair, so this repeats; each join leaves one front fewer.
+
+A vertex joined at another front's vertex moves on to it, up to √2 ε; the
+faces beside its two edges change by at most a triangle of that height on each
+edge, ½ √2 ε (ℓ₁ + ℓ₂), below the balance tolerance 1e-6 × floor area (about
+1.6e-5 m² in a 20 × 12 m bay with ε = 2.3e-6 m, against 2.1e-4 m²
+for its 212 m² floor).
+"""
+function _join_contacts(dcel, registry, fronts)
+    ε = registry.tol
+    while length(fronts) >= 2
+        pairs = _coincident_pairs(fronts, ε)
+        if !isempty(pairs)
+            _covers_all(fronts, pairs) && return _consume_pairs!(dcel, registry, fronts, pairs)
+            a, i, b, j = pairs[1]
+            ov_ab = _line_overlap(fronts[a][1], i, fronts[b][1], j, ε)
+            # Each edge sticks out past the other. Cut both at the overlap
+            # so the contained stitch meets two equal edges. The fronts
+            # are already on the contact line, so the pair is recomputed
+            # here rather than on the next event.
+            if !ov_ab.a_contains_b && !ov_ab.b_contains_a
+                fa = _split_front_edge(fronts[a], i, (ov_ab.plo, ov_ab.phi), ε)
+                fb = _split_front_edge(fronts[b], j, (ov_ab.plo, ov_ab.phi), ε)
+                if fa === fronts[a] && fb === fronts[b]
+                    error("a beam ring met a slab edge in a partial overlap the skeleton does not stitch")
+                end
+                fronts[a] = fa
+                fronts[b] = fb
+                pairs = _coincident_pairs(fronts, ε)
+                isempty(pairs) && error(
+                    "straight skeleton: splitting a partial overlap left no coincident edges")
+                a, i, b, j = pairs[1]
+                ov_ab = _line_overlap(fronts[a][1], i, fronts[b][1], j, ε)
+            end
+            longer, il, shorter, is_ = ov_ab.a_contains_b ?
+                (fronts[a], i, fronts[b], j) : (fronts[b], j, fronts[a], i)
+            joined = _stitch_overlap(longer, il, shorter, is_, dcel, registry)
+        else
+            hit = _vertex_on_edge(fronts, ε)
+            hit === nothing && return fronts
+            a, ia, b, jb, pt = hit
+            # A vertex meeting another front's vertex moves on to it (up to
+            # √2 ε): its arc ends there, where the joined front goes on from.
+            pa, ea = fronts[a]
+            na = length(pa)
+            _record_skeleton_arc!(dcel, registry, pa[ia], pt, ea[mod1(ia - 1, na)], ea[ia])
+            joined = _merge_vertex_hit(fronts[a], ia, fronts[b], jb, pt, ε)
+        end
+        keep = [fronts[k] for k in eachindex(fronts) if k != a && k != b]
+        length(joined[1]) >= 3 && push!(keep, joined)
+        fronts = keep
+    end
+    return fronts
+end
+
+"""
+A vertex of one front in contact with another front: within `ε` (the identity
+length) of the line of one of its edges and at most `ε` past the edge's ends,
+the box [`_earliest_vertex_hit`](@ref) lands a hit in. Against each edge a
+vertex is in this box (contact), more than `ε` in front of the edge's line
+(where that search looks), or not at the edge, so no vertex near an edge is
+missed by both, at a corner as along an edge. Within
+`ε` of an end the contact is at that end vertex. Returns `(a, i, b, j, pt)`:
+vertex `i` of front `a` meets front `b` at `pt` on edge `j` (`pt` is edge
+`j`'s start for a contact at a vertex).
+
+Two fronts touching at a point are in contact only if the slab on their left
+lies on both sides there: their wedges at the point overlap
+([`_wedges_overlap`](@ref)). The two pieces of a split share the split point
+with disjoint wedges; they are apart.
 """
 function _vertex_on_edge(fronts, ε)
     for a in eachindex(fronts), b in eachindex(fronts)
@@ -455,20 +537,53 @@ function _vertex_on_edge(fronts, ε)
             d = (p[1] - ea[1]) * nrm[1] + (p[2] - ea[2]) * nrm[2]
             abs(d) > ε && continue
             s = (p[1] - ea[1]) * u[1] + (p[2] - ea[2]) * u[2]
-            ε < s < L - ε || continue
-            return (a, i, b, j, p)
+            -ε <= s <= L + ε || continue
+            jb, pt, wb = if ε < s < L - ε
+                (j, p, (u, (-u[1], -u[2])))
+            elseif s <= ε
+                (j, ea, _front_wedge(pb, j))
+            else
+                (k, eb, _front_wedge(pb, k))
+            end
+            _wedges_overlap(_front_wedge(pa, i), wb) || continue
+            return (a, i, b, jb, pt)
         end
     end
     return nothing
 end
 
 """
+Wedge of front vertex `k`: the directions to its next and previous vertices.
+The slab on the front's left lies counterclockwise from the first to the second.
+"""
+function _front_wedge(pts, k)
+    n = length(pts)
+    p, q, r = pts[k], pts[mod1(k + 1, n)], pts[mod1(k - 1, n)]
+    return ((q[1] - p[1], q[2] - p[2]), (r[1] - p[1], r[2] - p[2]))
+end
+
+"""
+Whether two wedges `(start, end)` at one point, each running counterclockwise
+from its start direction to its end direction, share an interior direction:
+one's start lies inside the other, or both start along one direction.
+Directions closer than `_GEOM_RTOL` (rad) are one direction.
+"""
+function _wedges_overlap(wa, wb)
+    ccw(x, y) = mod(atan(x[1] * y[2] - x[2] * y[1], x[1] * y[1] + x[2] * y[2]), 2π)
+    inside(w, d) = _GEOM_RTOL < ccw(w[1], d) < ccw(w[1], w[2]) - _GEOM_RTOL
+    same_start = min(ccw(wa[1], wb[1]), ccw(wb[1], wa[1])) <= _GEOM_RTOL
+    return inside(wa, wb[1]) || inside(wb, wa[1]) || same_start
+end
+
+"""
 Tributary polygons of the ring edges. `rings` holds each ring wavefront face
 as `(face id, ring edge numbers, chain)`; a chain's face is cut per edge
-([`split_collinear_face`](@ref)).
+([`split_collinear_face`](@ref)). Each piece loses its part inside the free
+openings `holes`, as the outer edges' pieces do (a free opening next to a ring
+lies in the ring's swept face).
 """
 function _ring_tributaries(dcel::DCEL, pts_orig, rings,
-                           ends::Vector{NTuple{2, NTuple{2,Float64}}}, ε::Float64)
+                           ends::Vector{NTuple{2, NTuple{2,Float64}}}, ε::Float64, holes)
     out = TributaryPolygon[]
     m = length(pts_orig)
     for (face, ks, chain_pts) in rings
@@ -476,7 +591,8 @@ function _ring_tributaries(dcel::DCEL, pts_orig, rings,
         pieces = length(poly) < 3 ? [poly for _ in ks] : split_collinear_face(poly, chain_pts, ε)
         for (k, p) in zip(ks, pieces)
             area = length(p) < 3 ? 0.0 : abs(_polygon_area(p))
-            push!(out, _make_tributary_with_depths(m + k, p, pts_orig, area, 0.0; ends = ends[k]))
+            push!(out, _make_tributary_with_depths(m + k, p, pts_orig, area, 0.0; ends = ends[k],
+                                                   holes = holes))
         end
     end
     return out
