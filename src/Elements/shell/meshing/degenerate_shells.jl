@@ -10,13 +10,11 @@ function _node_separation(a::Node, b::Node)
     return hypot(dx, dy, dz)
 end
 
-"""True when `el` has no area or fewer than three distinct corners."""
-function _shell_is_flat(el, min_area::Float64)
-    el isa ShellTri3 || return false
-    n1, n2, n3 = el.nodes
-    (n1 === n2 || n2 === n3 || n3 === n1) && return true
-    return el.area < min_area
-end
+"""True when a triangle with corners `nodes` and area `area` has no area or fewer than three distinct corners."""
+_is_flat(nodes, area::Float64, min_area::Float64) =
+    nodes[1] === nodes[2] || nodes[2] === nodes[3] || nodes[3] === nodes[1] || area < min_area
+
+_shell_is_flat(el, min_area::Float64) = el isa ShellTri3 && _is_flat(el.nodes, el.area, min_area)
 
 function _degenerate_find!(parent::Dict{UInt64, UInt64}, id::UInt64)
     parent[id] == id && return id
@@ -117,7 +115,8 @@ function collapse_degenerate_shells!(shells::AbstractVector;
         all(k -> nodes[k] === el.nodes[k], 1:3) ? nothing : nodes
     end
     keep = [i for (i, el) in pairs(shells) if !(rewired[i] === nothing ?
-            _shell_is_flat(el, min_area) : _rewired_is_flat(rewired[i], min_area))]
+            _shell_is_flat(el, min_area) :
+            _is_flat(rewired[i], _compute_triangle_area(rewired[i]), min_area))]
     kept = Base.IdSet{Node}(nd for i in keep
                             for nd in (rewired[i] === nothing ? shells[i].nodes : rewired[i]))
     guard = Base.IdSet{Node}(protected)
@@ -143,8 +142,3 @@ function collapse_degenerate_shells!(shells::AbstractVector;
     end
     return shells
 end
-
-"""`_shell_is_flat` for corners `nodes` not yet written into the shell."""
-_rewired_is_flat(nodes, min_area::Float64) =
-    nodes[1] === nodes[2] || nodes[2] === nodes[3] || nodes[3] === nodes[1] ||
-    _compute_triangle_area(nodes) < min_area

@@ -290,7 +290,7 @@ its size and angle targets: names the cap, the smallest triangle, where it is,
 and the nearest outline loops and gap there ([`_gap_context`](@ref)).
 """
 function _check_refine_cap(tri, cap::Int, loops)
-    np = DT.num_points(tri)
+    np = DT.num_solid_vertices(tri)          # what `max_points` counts
     np < cap && return nothing
     best, at = Inf, (0.0, 0.0)
     for T in DT.each_solid_triangle(tri)

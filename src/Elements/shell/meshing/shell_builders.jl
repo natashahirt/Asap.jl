@@ -267,6 +267,7 @@ function Shell(
         interior_node_map = Dict(k => remap[v] for (k, v) in interior_node_map if haskey(remap, v))
         line_segments = _remap_pairs(line_segments, remap)
         boundary_nodes = _boundary_curves!(points, nc, hole_loops)
+        hole_points = [i for c in boundary_nodes[2:end] for chain in c for i in chain]
         loops = (boundary_pts, hole_loops)
         tri = isempty(line_segments) ?
             DT.triangulate(points; boundary_nodes=boundary_nodes, rng=_mesh_rng()) :
@@ -324,11 +325,10 @@ function Shell(
             node_map[i] = _create_node_with_fixity([pt[1], pt[2], z_val], fixity, id)
         end
         
-        # Protected from welding: the caller's Nodes and the outline's vertices.
-        protected = Base.IdSet{Node}(Iterators.flatten((corners, interior_nodes)))
-        for nd in values(node_map), h in hole_loops, v in h
-            hypot(nd.position[1] - v[1], nd.position[2] - v[2]) <= tol && push!(protected, nd)
-        end
+        # Protected from welding: the caller's Nodes and the hole loops' points
+        # (the outer loop's vertices are the corners).
+        protected = Base.IdSet{Node}(Iterators.flatten((corners, interior_nodes,
+                                                        (node_map[i] for i in hole_points))))
         shells = _create_shells_from_tri(tri, node_map, section, id; protected, loops)
         _check_nodes_kept(shells, corners, interior_nodes, loops)
         
