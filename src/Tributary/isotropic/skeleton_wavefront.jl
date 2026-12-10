@@ -4,17 +4,21 @@ function _cross(a, b, c)
 end
 
 """
-    _event_window(ε) -> Float64
+    _event_window(ε, vmax) -> Float64
 
-Time within which two wavefront events are simultaneous: `ε / 2`, with `ε` the
-identity length ([`VertexRegistry`](@ref)). Fronts close at relative speed 2,
-so in `ε / 2` they close a gap of `ε`, the widest gap still counted as contact;
-a vertex moving at speed 2 or less (a corner of 60° or more) moves at most `ε`,
-so a merged event leaves its points within identity of where the later event
-would have put them. A sharper corner can leave them farther apart; the face
-chain check ([`_check_face_chains`](@ref)) then throws.
+Time within which two wavefront events are simultaneous: the time in which no
+vertex moves more than `ε`, the identity length ([`VertexRegistry`](@ref)), so
+an event merged from later leaves every point within identity of where the
+later event would have put it. `vmax` is the fastest vertex speed over all the
+fronts: the window `τ` is computed once per step and passed to every event
+search of that step. Fronts close at relative speed 2, so the window is at
+most `ε / 2`, in which they close a gap of `ε`, the widest gap still counted
+as contact.
+Vertex speed is `1 / sin(φ / 2)` at a corner of angle `φ`, at most 2 for
+`φ ≥ 60°`; the tip of a sliver of angle `φ` runs at about `2 / φ`, and taking a
+window of `ε / 2` there would carry it far past the earlier event.
 """
-_event_window(ε::Float64) = ε / 2
+_event_window(ε::Float64, vmax::Float64) = ε / max(2.0, vmax)
 
 """
 Compute bisectors and speeds for active vertices (isotropic, all weights = 1).
@@ -72,15 +76,15 @@ end
 # =============================================================================
 
 """
-    _split_events(pts, bisectors, speeds, ε) -> (t_min, events)
+    _split_events(pts, bisectors, speeds, ε, τ) -> (t_min, events)
 
 Split events of one CCW wavefront: a reflex vertex `i` reaching the moving
 offset of a non-adjacent edge `j` (vertex `j` to `j + 1`) at time `t`.
-`events` holds every `(i, j, t, hit)` with `t` within `ε / 2` of `t_min`
-(simultaneous, [`_event_window`](@ref)), earliest first. The vertex may start
-up to `ε` behind the edge's line and must land within `ε` of the moving edge.
+`events` holds every `(i, j, t, hit)` with `t` within `τ` of `t_min`
+(simultaneous: the step's [`_event_window`](@ref)), earliest first. The vertex may start up to `ε`
+behind the edge's line and must land within `ε` of the moving edge.
 """
-function _split_events(pts::Vector{NTuple{2,Float64}}, bisectors, speeds, ε::Float64)
+function _split_events(pts::Vector{NTuple{2,Float64}}, bisectors, speeds, ε::Float64, τ::Float64)
     n = length(pts)
     found = Tuple{Int, Int, Float64, NTuple{2,Float64}}[]
     for i in 1:n
@@ -115,7 +119,7 @@ function _split_events(pts::Vector{NTuple{2,Float64}}, bisectors, speeds, ε::Fl
     end
     isempty(found) && return (Inf, found)
     t_min = minimum(e[3] for e in found)
-    events = sort!([e for e in found if e[3] <= t_min + _event_window(ε)]; by = e -> e[3])
+    events = sort!([e for e in found if e[3] <= t_min + τ]; by = e -> e[3])
     return (t_min, events)
 end
 
@@ -247,11 +251,12 @@ function _propagate_isotropic!(dcel::DCEL, registry::VertexRegistry,
         motion = map(fronts) do (fp, _)
             _compute_bisectors(fp, length(fp), ε)
         end
+        τ = _event_window(ε, maximum(maximum(m[2]) for m in motion))
         t_min = Inf
         for (f, (fp, _)) in enumerate(fronts)
             bis, spd = motion[f]
-            tc, _ = _find_all_collapses(fp, length(fp), bis, spd, ε)
-            ts, _ = _split_events(fp, bis, spd, ε)
+            tc, _ = _find_all_collapses(fp, length(fp), bis, spd, ε, τ)
+            ts, _ = _split_events(fp, bis, spd, ε, τ)
             t_min = min(t_min, tc, ts)
         end
         if t_min == Inf
@@ -262,7 +267,7 @@ function _propagate_isotropic!(dcel::DCEL, registry::VertexRegistry,
         end
         next_fronts = Tuple{Vector{NTuple{2,Float64}}, Vector{Int}}[]
         for (f, (fp, em)) in enumerate(fronts)
-            _step_front!(next_fronts, dcel, registry, fp, em, motion[f]..., t_min)
+            _step_front!(next_fronts, dcel, registry, fp, em, motion[f]..., t_min, τ)
         end
         fronts = next_fronts
     end
@@ -270,27 +275,26 @@ function _propagate_isotropic!(dcel::DCEL, registry::VertexRegistry,
 end
 
 """
-    _step_front!(out, dcel, registry, fp, em, bis, spd, t)
+    _step_front!(out, dcel, registry, fp, em, bis, spd, t, τ)
 
 Move the front `fp` (edge faces `em`) to time `t`, apply its event there, and
 push the pieces with three or more vertices to `out` (a two-vertex piece is
 recorded as its ridge). A split event (the first, if several) cuts the front
-in two at its hit point; edges collapsing within [`_event_window`](@ref) of
-`t` merge their end vertices at the collapse point. Each vertex's arc ends
+in two at its hit point; edges collapsing within `τ` (the step's
+[`_event_window`](@ref)) of `t` merge their end vertices at the collapse point. Each vertex's arc ends
 where the event puts it, the point the next arc starts from: an event merged
 from later sits up to a vertex speed times the window from the vertex's
 position at `t`, and an arc ending there instead could leave the two more
 than the identity length apart.
 """
-function _step_front!(out, dcel::DCEL, registry::VertexRegistry, fp, em, bis, spd, t)
+function _step_front!(out, dcel::DCEL, registry::VertexRegistry, fp, em, bis, spd, t, τ)
     ε = registry.tol
     n = length(fp)
     moved = [(fp[i][1] + bis[i][1] * spd[i] * t,
               fp[i][2] + bis[i][2] * spd[i] * t) for i in 1:n]
     target = copy(moved)
-    ts, splits = _split_events(fp, bis, spd, ε)
-    tol = _event_window(ε)
-    pieces = if !isempty(splits) && ts <= t + tol
+    ts, splits = _split_events(fp, bis, spd, ε, τ)
+    pieces = if !isempty(splits) && ts <= t + τ
         i, j, _, hit = splits[1]
         # Vertex i becomes `hit` in both pieces; edge j is in both.
         target[i] = hit
@@ -300,8 +304,8 @@ function _step_front!(out, dcel::DCEL, registry::VertexRegistry, fp, em, bis, sp
         [(vcat([hit], moved[one]), vcat([em[i]], em[one])),
          (vcat([hit], moved[two]), vcat([em[j]], em[two]))]
     else
-        tc, collapses = _find_all_collapses(fp, n, bis, spd, ε)
-        if isempty(collapses) || tc > t + tol
+        tc, collapses = _find_all_collapses(fp, n, bis, spd, ε, τ)
+        if isempty(collapses) || tc > t + τ
             [(moved, em)]
         else
             cset = Set(c[1] for c in collapses)

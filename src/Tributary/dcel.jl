@@ -214,3 +214,22 @@ function _check_face_chains(dcel::DCEL)
     end
     return nothing
 end
+
+"""
+    _face_on_edge(dcel, face, a, b, ε)
+
+Whether every arc recorded for `face` has both ends within `ε` (the identity
+length) of its edge `a`–`b`, of length `L`. Each registry vertex stands for the
+skeleton points within `ε` of it, so the face's true vertices lie within 2ε of
+the edge, and the face in that convex stadium: its area is at most
+4ε L + 4π ε². Such a face is narrower than the identity length resolves.
+"""
+function _face_on_edge(dcel::DCEL, face::Int, a, b, ε::Float64)
+    for (h, he) in enumerate(dcel.E)
+        he.face == face || continue
+        for v in (he.origin, dest(dcel, h))
+            _point_segment_distance(pos(dcel, v), a, b) <= ε || return false
+        end
+    end
+    return true
+end
