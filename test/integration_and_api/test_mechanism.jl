@@ -162,16 +162,14 @@ end
         @test occursin("shell element 1 (id :shell; nodes 2 (:node), 3 (:node), 4 (:node))", e.msg)
     end
 
-    @testset "VaultShell at 0.3 m leaves a zero-area triangle (Register A-43(a); VaultShell is deleted with legacy)" begin
+    @testset "VaultShell at 0.3 m has no zero-area triangle (Register A-43(a): the sliver was a generated edge point rounded off the edge, fixed in the mesher)" begin
         c = [Node([x, y, 0.0], :pinned) for (x, y) in ((0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0))]
         shells = VaultShell(Tuple(c), ShellSection(0.1, 30e9, 0.2; ρ = 2400.0), (1.0, 0.0), 0.75;
                             target_edge_length = 0.3, edge_support_type = :pinned)
-        @test minimum(s.area for s in shells) < 1e-12   # the sliver (≈ 2e-16 m²)
+        @test minimum(s.area for s in shells) > 1e-3
         m = Model(get_nodes(shells), shells, [AreaLoad(shells, 5000.0; direction = (0.0, 0.0, -1.0))])
-        e = _mech_err(() -> solve!(m))
-        @test e isa AsapAnalysisError && e.kind === :mechanism
-        sliver = only(filter(s -> s.area < 1e-12, shells))
-        @test all(i -> any(n -> n === m.nodes[i], sliver.nodes), e.data.nodes)
+        solve!(m)
+        @test sum(n.reaction[3] for n in m.nodes) ≈ 5000.0 * sum(s.area for s in shells) rtol = 1e-9
     end
 
     @testset "AsapAnalysisError refuses an unknown kind" begin
