@@ -463,6 +463,34 @@ _sr_dia(cx, cy, r) = [(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)]
         @test outcome(-6.5e-7) === :joined
     end
 
+    @testset "skew bay, two rings side by side: channel faces at hand value" begin
+        # Critic case C558: rings 2.86 and 2.22 m wide, 1.86 m apart, the second
+        # off true by up to d ≈ 6e-6 m. Each channel edge (length L) takes a
+        # trapezoid to the mid-line h = gap/2 with 45° ends: (L + h)·h. With the
+        # event window at ε/2 a sliver tip ran past an earlier event and the base
+        # gave 4.630/4.650 m² (θ = 3.39) or threw (θ = 0.7). Moving ring 2's
+        # vertices by d moves each face by at most d·(L + 2h).
+        O = [(-0.06475636217092344, 0.10916289629266475), (14.516580195352157, -0.14013928780132714),
+             (14.423160952433566, 15.166322561331501), (-0.06595327505100658, 15.045456367887347)]
+        R = [[(4.790840526751626, 3.9842819991534135), (7.650010145056831, 3.9842819991534135),
+              (7.650010145056831, 6.779921969061611), (4.790840526751626, 6.779921969061611)],
+             [(9.514677740316303, 3.9842819991551153), (11.731733987310818, 3.984284445465871),
+              (11.731727817865064, 6.779924415370665), (9.514674655593426, 6.779921969061611)]]
+        L = R[1][3][2] - R[1][2][2]
+        h = (R[2][1][1] - R[1][2][1]) / 2
+        true2 = _sr_sq(R[2][1][1], R[1][1][2], R[2][2][1], R[1][3][2])
+        d = maximum(hypot((R[2][k] .- true2[k])...) for k in 1:4)
+        for (θ, sc) in ((3.3937573915203147, 0.2578123173771472), (0.0, 1.0), (2.0, 1.0), (0.7, 1.0))
+            tf(p) = sc .* _sr_rot(p, θ)
+            tribs = get_tributary_polygons_isotropic(tf.(O); holes = [tf.(r) for r in R],
+                                                     hole_supports = [true, true])
+            a = Dict(t.local_edge_idx => t.area / sc^2 for t in tribs)
+            for k in (6, 12)   # ring 1's right edge, ring 2's left edge
+                @test a[k] ≈ (L + h) * h atol = d * (L + 2h)
+            end
+        end
+    end
+
     @testset "slab features between ε and 2ε wide close" begin
         # A slab tooth, and the slab between two openings side by side or one
         # above the other, of width w = k·ε and length 4 m, rotated and

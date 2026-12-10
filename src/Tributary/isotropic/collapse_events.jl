@@ -1,8 +1,9 @@
 """
 Find all edges collapsing at the minimum time: every edge whose collapse time
-is within [`_event_window`](@ref)`(ε, vmax)` of it.
+is within `τ` of it, the step's [`_event_window`](@ref).
 """
-function _find_all_collapses(pts::Vector{NTuple{2,Float64}}, n::Int, bisectors, speeds, ε::Float64)
+function _find_all_collapses(pts::Vector{NTuple{2,Float64}}, n::Int, bisectors, speeds, ε::Float64,
+                             τ::Float64)
     # First pass: find t_min
     t_min = Inf
     for i in 1:n
@@ -18,7 +19,6 @@ function _find_all_collapses(pts::Vector{NTuple{2,Float64}}, n::Int, bisectors, 
     t_min == Inf && return (Inf, Tuple{Int, NTuple{2,Float64}}[])
     
     # Second pass: collect all edges collapsing at t_min
-    tol = _event_window(ε, maximum(speeds))
     collapses = Tuple{Int, NTuple{2,Float64}}[]
     
     for i in 1:n
@@ -29,7 +29,7 @@ function _find_all_collapses(pts::Vector{NTuple{2,Float64}}, n::Int, bisectors, 
         d2 = bisectors[next_i] .* speeds[next_i]
         t = _ray_ray_intersect_time(p1, d1, p2, d2, ε)
         
-        if isfinite(t) && abs(t - t_min) <= tol
+        if isfinite(t) && abs(t - t_min) <= τ
             pt = (p1[1] + d1[1] * t, p1[2] + d1[2] * t)
             push!(collapses, (i, pt))
         end

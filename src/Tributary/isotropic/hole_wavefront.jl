@@ -68,11 +68,12 @@ function _edge_meet_time(ptsA, i, motA, ptsB, j, motB, ε)
     a1, a2 = s(ptsA, motA, i), s(ptsA, motA, mod1(i + 1, length(ptsA)))
     b1, b2 = s(ptsB, motB, j), s(ptsB, motB, mod1(j + 1, length(ptsB)))
     min(max(a1, a2), max(b1, b2)) - max(min(a1, a2), min(b1, b2)) > ε || return Inf
-    # B's moved ends' gaps to A's line at t (A moves rigidly along its normal,
-    # which shifts both gaps alike).
-    g(k) = (ptsB[k][1] + motB[1][k][1] * motB[2][k] * t - ea.a[1]) * ea.n[1] +
-           (ptsB[k][2] + motB[1][k][2] * motB[2][k] * t - ea.a[2]) * ea.n[2]
-    abs(g(j) - g(mod1(j + 1, length(ptsB)))) > ε && return Inf
+    # Gaps of B's moved ends at t differ by g1 - g2 plus t times the difference
+    # of their velocities along A's normal (A moves rigidly, shifting both).
+    (bis, spd), k = motB, mod1(j + 1, length(ptsB))
+    dw = (bis[j][1] * spd[j] - bis[k][1] * spd[k]) * ea.n[1] +
+         (bis[j][2] * spd[j] - bis[k][2] * spd[k]) * ea.n[2]
+    abs((g1 - g2) + t * dw) > ε && return Inf
     return t
 end
 
@@ -294,23 +295,23 @@ function _merge_vertex_hit(A, ia, B, jb, hit, ε)
     return _join_segments(segs, "beam-ring vertex hit", ε)
 end
 
-function _earliest_intra(fronts, motions, ε)
+function _earliest_intra(fronts, motions, ε, τ)
     t = Inf
     for (f, (pts, _)) in enumerate(fronts)
         length(pts) < 3 && continue
         bis, spd = motions[f]
-        tc, _ = _find_all_collapses(pts, length(pts), bis, spd, ε)
-        ts, _ = _split_events(pts, bis, spd, ε)
+        tc, _ = _find_all_collapses(pts, length(pts), bis, spd, ε, τ)
+        ts, _ = _split_events(pts, bis, spd, ε, τ)
         t = min(t, tc, ts)
     end
     return t
 end
 
 """Move every front to `t` and apply the intra-front event on each one."""
-function _apply_intra(dcel, registry, fronts, motions, t)
+function _apply_intra(dcel, registry, fronts, motions, t, τ)
     out = Tuple{Vector{NTuple{2,Float64}}, Vector{Int}}[]
     for (f, (fp, em)) in enumerate(fronts)
-        _step_front!(out, dcel, registry, fp, em, motions[f]..., t)
+        _step_front!(out, dcel, registry, fp, em, motions[f]..., t, τ)
     end
     return out
 end
@@ -416,7 +417,7 @@ function _propagate_with_holes!(dcel::DCEL, registry::VertexRegistry,
         τ = _event_window(ε, maximum(maximum(m[2]) for m in motions))
         t_edge = _earliest_edge_meet(fronts, motions, ε)
         hit = _earliest_vertex_hit(fronts, motions, ε)
-        t_in = _earliest_intra(fronts, motions, ε)
+        t_in = _earliest_intra(fronts, motions, ε, τ)
         isfinite(min(t_edge, hit.t, t_in)) ||
             error("straight skeleton: a beam ring's wavefront has no further event")
         before = fronts
@@ -427,7 +428,7 @@ function _propagate_with_holes!(dcel::DCEL, registry::VertexRegistry,
             fronts = _move_fronts!(dcel, registry, fronts, motions, hit.t)
             prev_event = (:vertex_hit, hit.t, before)
         else
-            fronts = _apply_intra(dcel, registry, fronts, motions, t_in)
+            fronts = _apply_intra(dcel, registry, fronts, motions, t_in, τ)
             prev_event = (:intra, t_in, before)
         end
     end
