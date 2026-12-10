@@ -391,29 +391,28 @@ _sr_dia(cx, cy, r) = [(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)]
         # A ring filling the bay leaves every face empty, as a free opening
         # filling it does (test_tributary_balance.jl).
         @test all(t -> t.area == 0.0, get_tributary_polygons_isotropic(B; holes = [B], hole_supports = [true]))
-        # Only an edge a ring runs along, end to end within ε, may have an
-        # empty face; any other face with fewer than 3 vertices still throws.
+        # A face with fewer than 3 vertices is empty only if every arc of it
+        # lies within ε of its edge; any other such face still throws.
         ε = 1e-6
         a, b = (0.0, 0.0), (10.0, 0.0)
-        @test Asap._ring_along(a, b, _sr_sq(0.0, 0.0, 10.0, 2.0), ε)
-        @test Asap._ring_along(a, b, Lring, ε)                       # ring vertex at (10, 0) only
-        @test Asap._ring_along(a, b, [(0.0, 0.0), (4.0, 0.0), (10.0, 0.0), (10.0, 2.0), (0.0, 2.0)], ε)
-        @test Asap._ring_along(a, b, _sr_sq(0.0, 0.5ε, 10.0, 2.0), ε)  # within ε
-        @test !Asap._ring_along(a, b, _sr_sq(0.0, 2ε, 10.0, 2.0), ε)   # 2ε off the edge
-        @test !Asap._ring_along(a, b, _sr_sq(0.0, 0.0, 6.0, 2.0), ε)   # part of the edge
-        @test !Asap._ring_along(a, b, _sr_sq(1.0, 0.0, 10.0, 2.0), ε)
-        @test !Asap._ring_along(a, b, _sr_sq(3.0, 3.0, 5.0, 5.0), ε)
-        # A slab tooth narrower than 2ε gives 2-vertex faces on edges no ring
-        # runs along: that throws with a ring in the bay as without one (its
-        # few μm² would pass the balance check if the faces were left empty).
+        dcel = Asap.DCEL()
+        reg = Asap.VertexRegistry(dcel; tol = ε)
+        Asap._record_skeleton_arc!(dcel, reg, a, (5.0, 0.5ε), 1, 2)
+        Asap._record_skeleton_arc!(dcel, reg, (5.0, 0.5ε), b, 1, 3)
+        @test Asap._face_on_edge(dcel, 1, a, b, ε)
+        Asap._record_skeleton_arc!(dcel, reg, b, (5.0, 2ε), 1, 4)          # 2ε off the edge
+        @test !Asap._face_on_edge(dcel, 1, a, b, ε)
+        @test !Asap._face_on_edge(dcel, 2, (0.0, 1.0), (10.0, 1.0), ε)   # another edge
+        # A slab tooth narrower than about 2ε: the faces of its two sides lie
+        # within ε of their edges and are empty, so the floor loses at most the
+        # tooth's own area (½ · 2e-6 · 4 m²), with a ring in the bay as without.
         tooth = [(0.0, 0.0), (20.0, 0.0), (20.0, 12.0), (7.000002, 12.0), (7.0, 16.0), (7.0, 12.0), (0.0, 12.0)]
         for rings in (Vector{NTuple{2,Float64}}[], [_sr_sq(3.0, 3.0, 5.0, 5.0)])
-            @test_throws r"face \d+ of 7 .* has 2 vertices" get_tributary_polygons_isotropic(
-                tooth; holes = rings, hole_supports = fill(true, length(rings)))
+            tribs = get_tributary_polygons_isotropic(tooth; holes = rings,
+                                                     hole_supports = fill(true, length(rings)))
+            floor = abs(_sr_sarea(tooth)) - sum((abs(_sr_sarea(r)) for r in rings); init = 0.0)
+            @test abs(sum(t.area for t in tribs) - floor) <= 4e-6 + 1e-12 * floor
         end
-        # A ring along the edge in two pieces with a gap in between.
-        @test !Asap._ring_along(a, b, [(0.0, 0.0), (4.0, 0.0), (4.0, 1.0), (6.0, 1.0),
-                                       (6.0, 0.0), (10.0, 0.0), (10.0, 2.0), (0.0, 2.0)], ε)
     end
 
     @testset "near-parallel ring edges: joined, or refused as overlapping" begin
@@ -444,15 +443,67 @@ _sr_dia(cx, cy, r) = [(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)]
             δ <= 0 && @test o === :joined
         end
         @test n_join > 0 && n_refuse > 0
-        # δ < 0 opens a slab sliver of angle |δ| between the rings. Wider
-        # than ε at its end and narrower than about 1.3 ε, the one-front
-        # propagation cannot close it and throws; it throws the same way for
-        # a bay with no openings and a slab tooth narrower than about 2 ε,
-        # on the base. Never a wrong area: either joined or that error.
-        for δ in [-1e-4; -1e-5; collect(-1.2e-6:2e-8:-5.2e-7)]
-            @test outcome(δ) in (:joined, :skeleton_error)
+        # δ < 0 opens a slab sliver of angle |δ| between the rings, 4|δ| wide
+        # at its open end. Every tilt is joined, the sliver turned about
+        # either end of the shared line and the floor rotated: the areas sum
+        # to the floor within the sliver's own area, ½ · 4 · 4|δ| = 8|δ| (a
+        # sliver under ε wide is contact and its slab is not assigned; a wider
+        # one is closed by events). Before the fix a sliver between about ε and
+        # 1.3 ε wide threw.
+        rotc(l, c, δ) = [(c[1] + cos(δ) * (p[1] - c[1]) - sin(δ) * (p[2] - c[2]),
+                          c[2] + sin(δ) * (p[1] - c[1]) + cos(δ) * (p[2] - c[2])) for p in l]
+        for c in ((7.0, 3.0), (7.0, 7.0)), θ in (0.0, 0.3),
+            δ in [-1e-4; -1e-5; collect(-1.4e-6:2e-8:-3e-7)]
+            rings = [[_sr_rot(p, θ) for p in r] for r in
+                     (A0, rotc(_sr_sq(7.0, 3.0, 10.0, 7.0), c, c[2] == 3.0 ? δ : -δ))]
+            tribs = get_tributary_polygons_isotropic([_sr_rot(p, θ) for p in B]; holes = rings,
+                                                     hole_supports = [true, true])
+            @test abs(sum(t.area for t in tribs) - 212.0) <= 8 * abs(δ) + 1e-12 * 212.0
         end
-        @test_broken outcome(-6.5e-7) === :joined
+        @test outcome(-6.5e-7) === :joined
+    end
+
+    @testset "slab features between ε and 2ε wide close" begin
+        # A slab tooth, and the slab between two openings side by side or one
+        # above the other, of width w = k·ε and length 4 m, rotated and
+        # scaled. Nothing throws, every face is simple, the areas sum to the
+        # floor within the feature's own area w · 4 (a feature under ε wide
+        # is contact and its slab is not assigned), and each face's area is
+        # the same in every variant within w · 4 plus the √2 ε · 4 a contact
+        # join may move it by ([`Asap._join_contacts`](@ref)). Before the fix
+        # a tooth up to about √2 ε wide threw (its side faces, w/2 wide, lost
+        # their skeleton vertices to the identity length).
+        Bb = _sr_sq(0.0, 0.0, 20.0, 12.0)
+        cases = (
+            (w -> [(0.0, 0.0), (20.0, 0.0), (20.0, 12.0), (7.0 + w, 12.0), (7.0 + w, 16.0),
+                   (7.0, 16.0), (7.0, 12.0), (0.0, 12.0)], w -> Vector{NTuple{2,Float64}}[], Bool[]),
+            (w -> Bb, w -> [_sr_sq(3.0, 3.0, 7.0, 7.0), _sr_sq(7.0 + w, 3.0, 10.0, 7.0)], [true, true]),
+            (w -> Bb, w -> [_sr_sq(3.0, 3.0, 7.0, 6.0), _sr_sq(3.0, 6.0 + w, 7.0, 9.0)], [true, true]),
+            (w -> Bb, w -> [_sr_sq(3.0, 3.0, 7.0, 7.0), _sr_sq(7.0 + w, 3.0, 10.0, 7.0)], [false, false]),
+            (w -> Bb, w -> [_sr_sq(3.0, 3.0, 7.0, 7.0), _sr_sq(7.0 + w, 3.0, 10.0, 7.0)], [true, false]))
+        for (mk_outer, mk_holes, sup) in cases, k in (0.5, 0.9, 1.1, 1.3, 1.6, 2.0, 3.0, 10.0)
+            ε = Asap._geom_length_tol(vcat([mk_outer(0.0)], mk_holes(0.0)))
+            w = k * ε
+            outer, holes = mk_outer(w), mk_holes(w)
+            floor = abs(_sr_sarea(outer)) - sum((abs(_sr_sarea(h)) for h in holes); init = 0.0)
+            ref = nothing
+            for θ in (0.0, 0.3), sc in (1.0, 1e-2, 1e3)
+                tf(p) = sc .* _sr_rot(p, θ)
+                O = tf.(outer)
+                H = [tf.(h) for h in holes]
+                tribs = isempty(H) ? get_tributary_polygons_isotropic(O) :
+                    get_tributary_polygons_isotropic(O; holes = H, hole_supports = sup)
+                E = vcat(_sr_edges(O), [_sr_edges(h) for h in H]...)
+                for t in tribs
+                    f = Asap.vertices(t, E[t.local_edge_idx]...)
+                    length(f) >= 3 && @test Asap._check_polygon(f, "face") isa Vector
+                end
+                areas = [t.area / sc^2 for t in sort(tribs; by = t -> t.local_edge_idx)]
+                @test abs(sum(areas) - floor) <= w * 4.0 + 1e-9 * floor
+                ref === nothing && (ref = areas)
+                @test maximum(abs.(areas .- ref)) <= (w + sqrt(2) * ε) * 4.0 + 1e-9 * floor
+            end
+        end
     end
 
     @testset "free openings overlapping only outside the bay are a valid floor" begin

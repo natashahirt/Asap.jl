@@ -4,17 +4,19 @@ function _cross(a, b, c)
 end
 
 """
-    _event_window(ε) -> Float64
+    _event_window(ε, vmax) -> Float64
 
-Time within which two wavefront events are simultaneous: `ε / 2`, with `ε` the
-identity length ([`VertexRegistry`](@ref)). Fronts close at relative speed 2,
-so in `ε / 2` they close a gap of `ε`, the widest gap still counted as contact;
-a vertex moving at speed 2 or less (a corner of 60° or more) moves at most `ε`,
-so a merged event leaves its points within identity of where the later event
-would have put them. A sharper corner can leave them farther apart; the face
-chain check ([`_check_face_chains`](@ref)) then throws.
+Time within which two wavefront events are simultaneous: the time in which no
+vertex moves more than `ε`, the identity length ([`VertexRegistry`](@ref)), so
+an event merged from later leaves every point within identity of where the
+later event would have put it. `vmax` is the fastest vertex speed of the fronts
+concerned; fronts close at relative speed 2, so the window is at most `ε / 2`,
+in which they close a gap of `ε`, the widest gap still counted as contact.
+Vertex speed is `1 / sin(φ / 2)` at a corner of angle `φ`, at most 2 for
+`φ ≥ 60°`; the tip of a sliver of angle `φ` runs at about `2 / φ`, and taking a
+window of `ε / 2` there would carry it far past the earlier event.
 """
-_event_window(ε::Float64) = ε / 2
+_event_window(ε::Float64, vmax::Float64) = ε / max(2.0, vmax)
 
 """
 Compute bisectors and speeds for active vertices (isotropic, all weights = 1).
@@ -76,9 +78,9 @@ end
 
 Split events of one CCW wavefront: a reflex vertex `i` reaching the moving
 offset of a non-adjacent edge `j` (vertex `j` to `j + 1`) at time `t`.
-`events` holds every `(i, j, t, hit)` with `t` within `ε / 2` of `t_min`
-(simultaneous, [`_event_window`](@ref)), earliest first. The vertex may start
-up to `ε` behind the edge's line and must land within `ε` of the moving edge.
+`events` holds every `(i, j, t, hit)` with `t` within [`_event_window`](@ref)
+of `t_min` (simultaneous), earliest first. The vertex may start up to `ε`
+behind the edge's line and must land within `ε` of the moving edge.
 """
 function _split_events(pts::Vector{NTuple{2,Float64}}, bisectors, speeds, ε::Float64)
     n = length(pts)
@@ -115,7 +117,7 @@ function _split_events(pts::Vector{NTuple{2,Float64}}, bisectors, speeds, ε::Fl
     end
     isempty(found) && return (Inf, found)
     t_min = minimum(e[3] for e in found)
-    events = sort!([e for e in found if e[3] <= t_min + _event_window(ε)]; by = e -> e[3])
+    events = sort!([e for e in found if e[3] <= t_min + _event_window(ε, maximum(speeds))]; by = e -> e[3])
     return (t_min, events)
 end
 
@@ -289,7 +291,7 @@ function _step_front!(out, dcel::DCEL, registry::VertexRegistry, fp, em, bis, sp
               fp[i][2] + bis[i][2] * spd[i] * t) for i in 1:n]
     target = copy(moved)
     ts, splits = _split_events(fp, bis, spd, ε)
-    tol = _event_window(ε)
+    tol = _event_window(ε, maximum(spd))
     pieces = if !isempty(splits) && ts <= t + tol
         i, j, _, hit = splits[1]
         # Vertex i becomes `hit` in both pieces; edge j is in both.

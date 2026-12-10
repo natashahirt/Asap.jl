@@ -1,6 +1,6 @@
 """
 Find all edges collapsing at the minimum time: every edge whose collapse time
-is within [`_event_window`](@ref)`(ε)` of it.
+is within [`_event_window`](@ref)`(ε, vmax)` of it.
 """
 function _find_all_collapses(pts::Vector{NTuple{2,Float64}}, n::Int, bisectors, speeds, ε::Float64)
     # First pass: find t_min
@@ -18,7 +18,7 @@ function _find_all_collapses(pts::Vector{NTuple{2,Float64}}, n::Int, bisectors, 
     t_min == Inf && return (Inf, Tuple{Int, NTuple{2,Float64}}[])
     
     # Second pass: collect all edges collapsing at t_min
-    tol = _event_window(ε)
+    tol = _event_window(ε, maximum(speeds))
     collapses = Tuple{Int, NTuple{2,Float64}}[]
     
     for i in 1:n

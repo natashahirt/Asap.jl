@@ -44,8 +44,11 @@ end
 """
 Time until two anti-parallel edges meet, or `Inf`. The edges face each other,
 both ends of B are more than `ε` (the identity length) ahead of A, a gap of `ε`
-or less being contact already, and B is parallel to A: its ends' gaps differ by
-`ε` or less. At the meeting time the moving edges must overlap along the line
+or less being contact already, and B is parallel to A: its ends' gaps to A's
+line differ by `ε` or less, now and where they meet. (An edge lengthens as its
+reflex ends move out, so a tilt within `ε` now can exceed it at the meeting
+time; the fronts then first meet at B's leading vertex, a vertex hit.) At the
+meeting time the moving edges must overlap along the line
 by more than `ε`, as [`_line_overlap`](@ref) then requires; otherwise they pass
 beside each other.
 """
@@ -65,6 +68,11 @@ function _edge_meet_time(ptsA, i, motA, ptsB, j, motB, ε)
     a1, a2 = s(ptsA, motA, i), s(ptsA, motA, mod1(i + 1, length(ptsA)))
     b1, b2 = s(ptsB, motB, j), s(ptsB, motB, mod1(j + 1, length(ptsB)))
     min(max(a1, a2), max(b1, b2)) - max(min(a1, a2), min(b1, b2)) > ε || return Inf
+    # B's moved ends' gaps to A's line at t (A moves rigidly along its normal,
+    # which shifts both gaps alike).
+    g(k) = (ptsB[k][1] + motB[1][k][1] * motB[2][k] * t - ea.a[1]) * ea.n[1] +
+           (ptsB[k][2] + motB[1][k][2] * motB[2][k] * t - ea.a[2]) * ea.n[2]
+    abs(g(j) - g(mod1(j + 1, length(ptsB)))) > ε && return Inf
     return t
 end
 
@@ -346,26 +354,6 @@ function _split_front_edge(front, i::Int, points, ε::Float64)
 end
 
 """
-    _ring_along(a, b, loop, ε)
-
-Whether the beam ring `loop` runs along the whole segment `a`–`b`: cut at the
-feet of the ring's vertices, every piece of the segment has both ends within
-`ε` of one ring edge (so all of it is, the distance to a segment being convex).
-"""
-function _ring_along(a::NTuple{2,Float64}, b::NTuple{2,Float64},
-                     loop::Vector{NTuple{2,Float64}}, ε::Float64)
-    r = (b[1] - a[1], b[2] - a[2])
-    L2 = r[1]^2 + r[2]^2
-    ts = sort!([0.0; 1.0; [t for q in loop
-                           for t in (((q[1] - a[1]) * r[1] + (q[2] - a[2]) * r[2]) / L2,) if 0 < t < 1]])
-    at(t) = (a[1] + t * r[1], a[2] + t * r[2])
-    nl = length(loop)
-    return all(any(max(_point_segment_distance(at(ts[k]), loop[j], loop[mod1(j + 1, nl)]),
-                       _point_segment_distance(at(ts[k + 1]), loop[j], loop[mod1(j + 1, nl)])) <= ε
-                   for j in 1:nl) for k in 1:length(ts) - 1)
-end
-
-"""
 Shrink the outer front and each hole front together.
 
 An edge of one front meeting an edge of another is removed and the fronts
@@ -374,14 +362,13 @@ vertex joins the fronts at that point. Every contact present after an event,
 or at the start (loops that touch), is joined before time moves on
 ([`_join_contacts`](@ref)). With one front left, the ordinary skeleton
 finishes it. Every tolerance comes from `registry.tol`, the identity length
-`ε` ([`VertexRegistry`](@ref)); events within [`_event_window`](@ref)`(ε)`
+`ε` ([`VertexRegistry`](@ref)); events within [`_event_window`](@ref)`(ε, vmax)`
 are simultaneous.
 """
 function _propagate_with_holes!(dcel::DCEL, registry::VertexRegistry,
                                 outer_pts::Vector{NTuple{2,Float64}}, outer_em::Vector{Int},
                                 hole_fronts)
     ε = registry.tol
-    τ = _event_window(ε)
     fronts = Tuple{Vector{NTuple{2,Float64}}, Vector{Int}}[(copy(outer_pts), copy(outer_em))]
     for (pts, em) in hole_fronts
         push!(fronts, (copy(pts), copy(em)))
@@ -426,6 +413,7 @@ function _propagate_with_holes!(dcel::DCEL, registry::VertexRegistry,
             "node bound for $n vertices and $(length(hole_fronts)) beam rings " *
             "($(length(fronts)) fronts of $(map(f -> length(f[1]), fronts)) vertices left)")
         motions = [_compute_bisectors(fp, length(fp), ε) for (fp, _) in fronts]
+        τ = _event_window(ε, maximum(maximum(m[2]) for m in motions))
         t_edge = _earliest_edge_meet(fronts, motions, ε)
         hit = _earliest_vertex_hit(fronts, motions, ε)
         t_in = _earliest_intra(fronts, motions, ε)
