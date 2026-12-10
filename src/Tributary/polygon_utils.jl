@@ -151,9 +151,11 @@ end
 Refuse a floor that is not a polygon with openings: `ArgumentError` naming the
 loops and a point where the test fails. Each loop passes [`_check_polygon`](@ref)
 (simple, nonzero area); the outer loop is checked only when there are openings,
-whose inside and outside it must define. No two openings share interior: one's boundary entering
-the other, or the two running along a stretch of edge with their interiors on
-the same side. A beam ring (`supported[k]`) lies in the closed outer loop; a free
+whose inside and outside it must define. No two openings share interior inside the outer loop:
+one's boundary entering the other there, or the two running along a stretch of
+edge with their interiors on the same side. Free openings that overlap only
+outside the outer loop leave a valid floor (the floor is the outer loop less
+the openings). A beam ring (`supported[k]`) lies in the closed outer loop; a free
 opening may cross it (only its part inside is cut from the floor, `_net_area`).
 
 Loops may touch: share a vertex, or a stretch of edge with their interiors on
@@ -179,8 +181,8 @@ function _check_openings(outer, holes, supported, ε::Float64, what::AbstractStr
                 "$what: beam ring (opening $k) crosses or lies outside the outer loop at $x"))
         end
         for l in (k + 1):length(ccw)
-            x = something(_boundary_piece(h, ccw[l], ε, :inside),
-                          _boundary_piece(ccw[l], h, ε, :inside), Some(nothing))
+            x = something(_boundary_piece(h, ccw[l], ε, :inside; within = out),
+                          _boundary_piece(ccw[l], h, ε, :inside; within = out), Some(nothing))
             x === nothing || throw(ArgumentError(
                 "$what: openings $k and $l overlap at $x"))
         end
@@ -195,17 +197,20 @@ vertices lie on it and where `B`'s edges cross it; each piece longer than `ε` i
 then wholly inside `B`, outside it, or on its boundary. `:outside`: a piece
 farther than `ε` from `B` and not in it. `:inside`: a piece farther than `ε` from
 `B`'s boundary and in it, or a piece on `B`'s boundary running the same way as
-`B`'s edge there (the interiors lie on the same side of it).
+`B`'s edge there (the interiors lie on the same side of it). With `within` (a
+counterclockwise loop), edges are also cut at `within`'s vertices and crossings,
+and only pieces farther than `ε` inside `within` count.
 """
-function _boundary_piece(A, B, ε::Float64, where::Symbol)
-    na, nb = length(A), length(B)
+function _boundary_piece(A, B, ε::Float64, where::Symbol; within = nothing)
+    na = length(A)
+    cutters = within === nothing ? (B,) : (B, within)
     for i in 1:na
         a, b = A[i], A[mod1(i + 1, na)]
         r = (b[1] - a[1], b[2] - a[2])
         L = hypot(r...)
         ts = [0.0, 1.0]
-        for j in 1:nb
-            c, d = B[j], B[mod1(j + 1, nb)]
+        for C in cutters, j in eachindex(C)
+            c, d = C[j], C[mod1(j + 1, length(C))]
             _point_segment_distance(c, a, b) <= ε &&
                 push!(ts, clamp(((c[1] - a[1]) * r[1] + (c[2] - a[2]) * r[2]) / L^2, 0.0, 1.0))
             sv = (d[1] - c[1], d[2] - c[2])
@@ -221,6 +226,10 @@ function _boundary_piece(A, B, ε::Float64, where::Symbol)
             (ts[k + 1] - ts[k]) * L > ε || continue
             tm = (ts[k] + ts[k + 1]) / 2
             m = (a[1] + tm * r[1], a[2] + tm * r[2])
+            within === nothing || (_point_in_polygon(m, within) &&
+                minimum(_point_segment_distance(m, within[j], within[mod1(j + 1, length(within))])
+                        for j in eachindex(within)) > ε) || continue
+            nb = length(B)
             dists = [_point_segment_distance(m, B[j], B[mod1(j + 1, nb)]) for j in 1:nb]
             jn = argmin(dists)
             if dists[jn] <= ε

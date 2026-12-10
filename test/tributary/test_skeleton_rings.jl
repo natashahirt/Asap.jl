@@ -393,4 +393,28 @@ _sr_dia(cx, cy, r) = [(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)]
         @test all(t -> t.area == 0.0, get_tributary_polygons_isotropic(B; holes = [B], hole_supports = [true]))
     end
 
+
+    @testset "free openings overlapping only outside the bay are a valid floor" begin
+        # The floor is the bay less the openings: two free openings that cross
+        # the bay's right edge and overlap only beyond it cut 2 × 2 m² from the
+        # right edge's triangle (21 m²); the other edges keep 25 m².
+        B = _sr_sq(0.0, 0.0, 10.0, 10.0)
+        free = [_sr_sq(8.0, 4.0, 12.0, 6.0), _sr_sq(11.0, 4.0, 13.0, 6.0)]
+        tribs = get_tributary_polygons_isotropic(B; holes = free, hole_supports = [false, false])
+        @test [t.area for t in sort(tribs; by = t -> t.local_edge_idx)] ≈ [25.0, 21.0, 25.0, 25.0] atol = 1e-9
+        for θ in (0.0, 0.3)
+            _sr_check_one(B, [_sr_sq(2.0, 2.0, 4.0, 4.0)]; free = free, θ = θ)
+        end
+        # Overlap inside the bay is still refused, also when the openings
+        # cross the bay's edge and overlap on both sides of it.
+        refused(h) = try
+            get_tributary_polygons_isotropic(B; holes = h, hole_supports = fill(false, length(h)))
+            false
+        catch e
+            e isa ArgumentError && occursin("openings 1 and 2 overlap", e.msg)
+        end
+        @test refused([_sr_sq(2.0, 2.0, 4.0, 4.0), _sr_sq(3.0, 2.0, 6.0, 4.0)])
+        @test refused([_sr_sq(8.0, 4.0, 12.0, 6.0), _sr_sq(9.0, 4.5, 13.0, 5.5)])
+    end
+
 end
