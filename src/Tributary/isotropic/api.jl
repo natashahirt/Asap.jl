@@ -58,10 +58,12 @@ function _isotropic_ccw(
     pts_orig = _ensure_ccw(pts_orig)
     original_pts = copy(pts_orig)  # Keep for area calculation
     _, hole_loops = _span_region(pts_orig, holes)
-    net_area = _net_area(original_pts, hole_loops)
     # The identity length: points closer than ε are one point. Every tolerance
     # of the skeleton is ε or derived from it, and travels in `registry`.
     ε = _geom_length_tol(vcat([pts_orig], hole_loops))
+    _check_openings(pts_orig, _supported_holes(holes, hole_supports)..., ε,
+                    "two-way straight skeleton")
+    net_area = _net_area(original_pts, hole_loops)
     
     # Simplify collinear vertices (removes 180° degeneracies)
     pts, keep_idx = simplify_collinear_polygon(pts_orig; tol = ε)

@@ -145,6 +145,95 @@ function _check_polygon(verts::Vector{NTuple{2, Float64}}, what::AbstractString)
     return loop
 end
 
+"""
+    _check_openings(outer, holes, supported, ε, what)
+
+Refuse a floor that is not a polygon with openings: `ArgumentError` naming the
+loops and a point where the test fails. Each loop passes [`_check_polygon`](@ref)
+(simple, nonzero area); the outer loop is checked only when there are openings,
+whose inside and outside it must define. No two openings share interior: one's boundary entering
+the other, or the two running along a stretch of edge with their interiors on
+the same side. A beam ring (`supported[k]`) lies in the closed outer loop; a free
+opening may cross it (only its part inside is cut from the floor, `_net_area`).
+
+Loops may touch: share a vertex, or a stretch of edge with their interiors on
+opposite sides. The floor is then still the outer loop less the openings, with
+positive area wherever the loops do not meet, and the wavefronts join at the
+contact from the start (`_join_contacts`). `ε` is the identity length
+([`_geom_length_tol`](@ref)): boundaries closer than `ε` touch.
+"""
+function _check_openings(outer, holes, supported, ε::Float64, what::AbstractString)
+    isempty(holes) && return nothing
+    o = (minimum(first, outer), minimum(last, outer))
+    loc(l) = [(p[1] - o[1], p[2] - o[2]) for p in l]
+    _check_polygon(loc(outer), "$what: the outer loop")
+    for (k, h) in enumerate(holes)
+        _check_polygon(loc(h), "$what: opening $k")
+    end
+    out = _ensure_ccw(outer)
+    ccw = [_ensure_ccw(h) for h in holes]
+    for (k, h) in enumerate(ccw)
+        if supported[k]
+            x = _boundary_piece(h, out, ε, :outside)
+            x === nothing || throw(ArgumentError(
+                "$what: beam ring (opening $k) crosses or lies outside the outer loop at $x"))
+        end
+        for l in (k + 1):length(ccw)
+            x = something(_boundary_piece(h, ccw[l], ε, :inside),
+                          _boundary_piece(ccw[l], h, ε, :inside), Some(nothing))
+            x === nothing || throw(ArgumentError(
+                "$what: openings $k and $l overlap at $x"))
+        end
+    end
+    return nothing
+end
+
+"""
+Midpoint of a piece of the boundary of `A` that lies `where` relative to `B`
+(both counterclockwise), or `nothing`. Each edge of `A` is cut where `B`'s
+vertices lie on it and where `B`'s edges cross it; each piece longer than `ε` is
+then wholly inside `B`, outside it, or on its boundary. `:outside`: a piece
+farther than `ε` from `B` and not in it. `:inside`: a piece farther than `ε` from
+`B`'s boundary and in it, or a piece on `B`'s boundary running the same way as
+`B`'s edge there (the interiors lie on the same side of it).
+"""
+function _boundary_piece(A, B, ε::Float64, where::Symbol)
+    na, nb = length(A), length(B)
+    for i in 1:na
+        a, b = A[i], A[mod1(i + 1, na)]
+        r = (b[1] - a[1], b[2] - a[2])
+        L = hypot(r...)
+        ts = [0.0, 1.0]
+        for j in 1:nb
+            c, d = B[j], B[mod1(j + 1, nb)]
+            _point_segment_distance(c, a, b) <= ε &&
+                push!(ts, clamp(((c[1] - a[1]) * r[1] + (c[2] - a[2]) * r[2]) / L^2, 0.0, 1.0))
+            sv = (d[1] - c[1], d[2] - c[2])
+            den = r[1] * sv[2] - r[2] * sv[1]
+            den == 0 && continue
+            w = (c[1] - a[1], c[2] - a[2])
+            t = (w[1] * sv[2] - w[2] * sv[1]) / den
+            u = (w[1] * r[2] - w[2] * r[1]) / den
+            (0 < t < 1 && 0 < u < 1) && push!(ts, t)
+        end
+        sort!(ts)
+        for k in 1:(length(ts) - 1)
+            (ts[k + 1] - ts[k]) * L > ε || continue
+            tm = (ts[k] + ts[k + 1]) / 2
+            m = (a[1] + tm * r[1], a[2] + tm * r[2])
+            dists = [_point_segment_distance(m, B[j], B[mod1(j + 1, nb)]) for j in 1:nb]
+            jn = argmin(dists)
+            if dists[jn] <= ε
+                c, d = B[jn], B[mod1(jn + 1, nb)]
+                where === :inside && r[1] * (d[1] - c[1]) + r[2] * (d[2] - c[2]) > 0 && return m
+            elseif _point_in_polygon(m, B) == (where === :inside)
+                return m
+            end
+        end
+    end
+    return nothing
+end
+
 """Drop consecutive vertices (cyclically) within `tol` of each other."""
 function _drop_repeated_vertices(poly::Vector{NTuple{2,Float64}}, tol::Float64)
     near(a, b) = hypot(a[1] - b[1], a[2] - b[2]) <= tol
