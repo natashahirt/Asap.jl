@@ -48,6 +48,7 @@ include("test_helpers.jl")
         include("elements/shell/test_constrained_lines.jl")
         include("elements/shell/test_patch_outlines.jl")
         include("elements/shell/test_shell_geometry_update.jl")   # A-61 A0
+        include("elements/shell/test_shell_shape_check.jl")       # A-61 A1
         include("elements/shell/test_mesh_near_coincident.jl")
         include("elements/shell/test_degenerate_shells.jl")
         include("elements/shell/test_floor_condensation.jl")

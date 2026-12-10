@@ -142,3 +142,41 @@ function collapse_degenerate_shells!(shells::AbstractVector;
     end
     return shells
 end
+
+"""
+    shell_shape_ok(elem::ShellTri3, min_angle; normal = elem.LCS[3]) -> Bool
+
+False when the triangle is inverted or has an interior angle under `min_angle`
+(rad, `0 < min_angle ≤ π/3`; pass `deg2rad(20)` for 20°), true otherwise.
+
+Inverted: the signed area `((p₂ − p₁) × (p₃ − p₁)) · n̂ / 2` is not positive, with
+`n̂` the unit `normal`. The default is the element's stored normal, the `LCS[3]` of
+its last [`lcs!`](@ref): checked after its nodes move and before
+`update!(model; geometry = true)` recomputes it, a flipped triangle shows against
+the normal it had. Pass the shell plane's normal to check against that instead. A
+collinear triangle has zero signed area and fails.
+
+Throws `ArgumentError` for a `min_angle` outside `(0, π/3]` (a value in degrees
+lands there) and for a zero `normal` (the element was never processed; pass one).
+"""
+function shell_shape_ok(elem::ShellTri3, min_angle::Real; normal = elem.LCS[3])
+    0 < min_angle <= π / 3 || throw(ArgumentError(
+        "shell_shape_ok: min_angle = $min_angle rad is outside (0, π/3]; pass radians, e.g. deg2rad(20)"))
+    nn = hypot(normal[1], normal[2], normal[3])
+    nn > 0 || throw(ArgumentError(
+        "shell_shape_ok: element $(elem.elementID) with nodes at " *
+        "$([nd.position for nd in elem.nodes]) has a zero reference normal " *
+        "(never processed by lcs!); pass normal"))
+    p = _shell_positions(elem)
+    edge(i, j) = (p[j][1] - p[i][1], p[j][2] - p[i][2], p[j][3] - p[i][3])
+    cross(a, b) = (a[2] * b[3] - a[3] * b[2], a[3] * b[1] - a[1] * b[3], a[1] * b[2] - a[2] * b[1])
+    c = cross(edge(1, 2), edge(1, 3))
+    (c[1] * normal[1] + c[2] * normal[2] + c[3] * normal[3]) / nn > 0 || return false
+    for (i, j, k) in ((1, 2, 3), (2, 3, 1), (3, 1, 2))
+        a, b = edge(i, j), edge(i, k)
+        ab = cross(a, b)
+        angle = atan(hypot(ab[1], ab[2], ab[3]), a[1] * b[1] + a[2] * b[2] + a[3] * b[3])
+        angle < min_angle && return false
+    end
+    return true
+end
