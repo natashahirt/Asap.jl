@@ -369,3 +369,125 @@ function Shell(
         mesh_density_warn_shortest_side_m=mesh_density_warn_shortest_side_m,
     )
 end
+
+"""
+    remesh_region(chain, section; target_edge_length, patches = ShellPatch[],
+                  constrained_lines = [], id = :shell) -> Vector{ShellTri3}
+
+Triangulate the inside of a closed chain of existing `Node`s without adding a point
+on the chain: every chain segment is an edge of exactly one new triangle, so the
+triangles splice into the mesh around the chain. The chain's Node objects are the new
+triangles' corners; every other node is new, `:free`, with id `id`.
+
+- `chain`: the Nodes in order around the region, closed by repeating the first
+  (`chain[end] === chain[1]`), either orientation, level (z within 1 mm, as
+  [`Shell`](@ref)).
+- `target_edge_length`: mesh size in m. The dense-grid Delaunay path of `Shell`
+  (Strategy B) fills the inside; grid points within
+  `_CHAIN_CLEARANCE · target_edge_length` of the chain are dropped, so no sliver sits
+  against it (register A-65(b) on this path; the clearance next to a constrained
+  line is still 1e-6 m). Ruppert refinement is not used: it splits boundary
+  segments, which would put points on the chain.
+- `patches`, `constrained_lines`: as in `Shell` (plan coordinates, m). Patch
+  outlines are mesh edges, so each patch's tagged area is exact.
+
+Throws `ArgumentError` for an open chain, fewer than 3 nodes, a self-crossing or
+touching chain, nodes off the level plane, a constrained-line vertex outside the
+chain, a patch vertex outside the chain, a patch outline or constrained line that
+meets the chain away from a chain node, and when the triangulation leaves a chain
+segment in other than exactly one triangle.
+"""
+function remesh_region(
+    chain::Vector{Node},
+    section::ShellSection;
+    target_edge_length::Real,
+    patches::Vector{ShellPatch} = ShellPatch[],
+    constrained_lines::Vector{Vector{NTuple{2, Float64}}} = Vector{NTuple{2, Float64}}[],
+    id::Symbol = :shell,
+)
+    h = Float64(target_edge_length)
+    h > 0 || throw(ArgumentError("remesh_region: target_edge_length = $h m must be positive"))
+    length(chain) >= 4 && chain[end] === chain[1] || throw(ArgumentError(
+        "remesh_region: the chain is not closed (its last Node must be its first, " *
+        "chain[end] === chain[1]); got $(length(chain)) Nodes from $(chain[1].position) " *
+        "to $(chain[end].position)"))
+    nodes = chain[1:end-1]
+    nc = length(nodes)
+    z_val = _level_z(nodes)
+    pts = [(nd.position[1], nd.position[2]) for nd in nodes]
+    x0, y0 = minimum(first, pts), minimum(last, pts)
+    length(_check_polygon([(p[1] - x0, p[2] - y0) for p in pts], "remesh_region chain")) == nc ||
+        throw(ArgumentError("remesh_region: two consecutive chain Nodes are at the same point: $pts"))
+    if _polygon_area(pts) < 0                       # DT wants the boundary counter-clockwise
+        reverse!(nodes)
+        reverse!(pts)
+    end
+
+    tol = 1e-6
+    inside(p) = _point_in_polygon(p, pts) || _is_on_boundary_edge(p, pts, tol)
+    for patch in patches, v in patch.vertices
+        inside(v) || throw(ArgumentError(
+            "remesh_region: patch $(patch.id) has a vertex at $v m outside the chain"))
+    end
+    for line in constrained_lines, v in line
+        inside(v) || throw(ArgumentError(
+            "remesh_region: a constrained line has a vertex at $v m outside the chain"))
+    end
+
+    # Strategy B of `Shell`: patch outlines and constrained lines as constrained
+    # edges, cut at the mesh size, in a dense grid.
+    patch_lines = _patch_outline_lines(patches, pts, [])
+    patch_lines, lines = _split_at_crossings(patch_lines, constrained_lines)
+    lines = _split_constrained_lines(vcat(lines, patch_lines), h)
+    n = max(1, ceil(Int, max(maximum(first, pts) - x0, maximum(last, pts) - y0) / h))
+    points, _ = _generate_mesh_points(pts, n, Tuple{Float64, Float64}[], lines)
+    chain_dist(p) = minimum(_point_segment_distance(p, pts[i], pts[mod1(i + 1, nc)]) for i in 1:nc)
+    points = vcat(pts, [p for p in points[(nc + 1):end] if chain_dist(p) >= _CHAIN_CLEARANCE * h])
+    segments = isempty(lines) ? Set{Tuple{Int, Int}}() :
+        _add_constrained_line_geometry!(points, lines, pts)
+    for p in points[(nc + 1):end]
+        chain_dist(p) > tol || throw(ArgumentError(
+            "remesh_region: a patch outline or constrained line meets the chain at $p m, " *
+            "away from a chain Node; the chain would gain a point there"))
+    end
+    boundary = [collect(1:nc); 1]
+    tri = isempty(segments) ?
+        DT.triangulate(points; boundary_nodes = boundary, rng = _mesh_rng()) :
+        DT.triangulate(points; boundary_nodes = boundary, segments = segments, rng = _mesh_rng())
+
+    node_map = Dict{Int, Node}(i => nodes[i] for i in 1:nc)
+    tri_points = DT.get_points(tri)
+    for i in (nc + 1):length(tri_points)
+        node_map[i] = Node([tri_points[i][1], tri_points[i][2], z_val], :free, id)
+    end
+    loops = (pts, Vector{Tuple{Float64, Float64}}[])
+    shells = _create_shells_from_tri(tri, node_map, section, id;
+                                     protected = Base.IdSet{Node}(nodes), loops)
+    _check_nodes_kept(shells, nodes, Node[], loops)
+
+    # Every chain segment is an edge of exactly one new triangle.
+    count = Dict{Tuple{UInt64, UInt64}, Int}()
+    key(a, b) = minmax(objectid(a), objectid(b))
+    for s in shells, (a, b) in ((1, 2), (2, 3), (3, 1))
+        k = key(s.nodes[a], s.nodes[b])
+        count[k] = get(count, k, 0) + 1
+    end
+    for i in 1:nc
+        a, b = nodes[i], nodes[mod1(i + 1, nc)]
+        c = get(count, key(a, b), 0)
+        c == 1 || throw(ArgumentError(
+            "remesh_region: chain segment $(a.position) → $(b.position) is an edge of $c " *
+            "new triangles, not 1"))
+    end
+
+    _apply_patches!(shells, patches)
+    return shells
+end
+
+"""
+Grid points closer than this fraction of the mesh size to the chain are dropped by
+[`remesh_region`](@ref). A point at distance `d` from a chain segment of length `h`
+makes a triangle with base angles about `atan(2d/h)`: `d = 0.3h` gives 31°, above the
+20° shape check; the strip it can leave next to the chain is at most 1.3h wide.
+"""
+const _CHAIN_CLEARANCE = 0.3

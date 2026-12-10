@@ -1,0 +1,172 @@
+#=
+remesh_region: triangulate inside a closed chain of existing Nodes (A3)
+=======================================================================
+
+A flat-plate zone is remeshed inside its fixed seam: the chain's Nodes are kept and no
+point is added on the chain, so the new triangles splice into the mesh around it.
+Checked: each chain segment is an edge of exactly one new triangle; the triangles
+tile the chain polygon (area) and each patch (tagged area); two calls give the same
+mesh; bad input throws; a regular square chain gives no angle under 20°; a remeshed
+zone spliced into a solved plate solves as a fresh model of the same triangles.
+=#
+
+using Test
+using Asap
+using LinearAlgebra
+
+_plan_area(s) = (p = [nd.position for nd in s.nodes];
+                 ((p[2][1] - p[1][1]) * (p[3][2] - p[1][2]) -
+                  (p[3][1] - p[1][1]) * (p[2][2] - p[1][2])) / 2)    # signed, +z normal
+
+_shoelace(ps) = sum(ps[i][1] * ps[mod1(i + 1, length(ps))][2] -
+                    ps[mod1(i + 1, length(ps))][1] * ps[i][2] for i in eachindex(ps)) / 2
+
+"""Closed chain of new Nodes through plan points `ps` (each edge cut into `m` pieces)."""
+function _chain(ps, m; z = 0.0)
+    out = Node[]
+    for i in eachindex(ps), k in 0:(m - 1)
+        a, b = ps[i], ps[mod1(i + 1, length(ps))]
+        push!(out, Node([a[1] + k / m * (b[1] - a[1]), a[2] + k / m * (b[2] - a[2]), z], :free))
+    end
+    return push!(out, out[1])
+end
+
+"""How many of `shells` have each chain segment as an edge."""
+function _segment_uses(shells, chain)
+    map(1:(length(chain) - 1)) do i
+        a, b = chain[i], chain[i + 1]
+        count(s -> any(((s.nodes[j] === a && s.nodes[mod1(j + 1, 3)] === b) ||
+                        (s.nodes[j] === b && s.nodes[mod1(j + 1, 3)] === a)) for j in 1:3), shells)
+    end
+end
+
+@testset "remesh_region" begin
+    sec = ShellSection(0.2, 30e9, 0.2; ρ = 2400.0)
+    stiff = ShellSection(0.2, 3000e9, 0.2; ρ = 2400.0)
+    up = (0.0, 0.0, 1.0)
+
+    @testset "regular square chain" begin
+        chain = _chain([(1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0)], 8)   # 0.25 m segments
+        shells = remesh_region(chain, sec; target_edge_length = 0.25)
+        @test all(==(1), _segment_uses(shells, chain))
+        @test sum(_plan_area, shells) ≈ 4.0 rtol = 1e-12
+        @test all(s -> shell_shape_ok(s, deg2rad(20); normal = up), shells)
+        @test all(s -> s.id == :shell && s.thickness == 0.2, shells)
+
+        # Slanted chains put grid points next to the chain; the clearance drops them
+        # (without it the smallest angle here is 1–8°).
+        θ = 0.3
+        rotated = [(2 + cos(θ) * x - sin(θ) * y, 2 + sin(θ) * x + cos(θ) * y)
+                   for (x, y) in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        octagon = [(2 + cos(k * π / 4 + 0.1), 2 + sin(k * π / 4 + 0.1)) for k in 0:7]
+        for (ps, m) in ((rotated, 8), (octagon, 3))
+            chain = _chain(ps, m)
+            shells = remesh_region(chain, sec; target_edge_length = 0.25)
+            @test all(==(1), _segment_uses(shells, chain))
+            @test sum(_plan_area, shells) ≈ _shoelace(ps) rtol = 1e-12
+            @test all(s -> shell_shape_ok(s, deg2rad(20); normal = up), shells)
+        end
+    end
+
+    @testset "irregular, non-convex, clockwise chain" begin
+        ps = [(0.0, 0.0), (0.0, 2.3), (1.1, 2.3), (1.1, 0.9), (2.7, 1.2), (2.4, 0.0)]  # clockwise
+        chain = _chain(ps, 5)
+        shells = remesh_region(chain, sec; target_edge_length = 0.3)
+        @test all(==(1), _segment_uses(shells, chain))
+        @test all(>(0), _plan_area.(shells))                    # counter-clockwise triangles
+        @test sum(_plan_area, shells) ≈ abs(_shoelace(ps)) rtol = 1e-12
+        corner_ids = Base.IdSet{Node}(chain)
+        new_nodes = [nd for s in shells for nd in s.nodes if !(nd in corner_ids)]
+        @test all(nd -> nd.position[3] == 0.0 && all(nd.dof), new_nodes)
+
+        # Deterministic: a second call gives the same triangles at the same points.
+        again = remesh_region(chain, sec; target_edge_length = 0.3)
+        @test length(again) == length(shells)
+        @test all(i -> [nd.position for nd in again[i].nodes] == [nd.position for nd in shells[i].nodes],
+                  eachindex(shells))
+        @test all(i -> all(k -> (shells[i].nodes[k] in corner_ids) ==
+                                (again[i].nodes[k] in corner_ids) &&
+                                (!(shells[i].nodes[k] in corner_ids) || shells[i].nodes[k] === again[i].nodes[k]),
+                           1:3), eachindex(shells))
+    end
+
+    @testset "patches and lines inside the chain" begin
+        chain = _chain([(0.0, 0.0), (3.0, 0.0), (3.0, 2.5), (0.0, 2.5)], 12)
+        θ = 0.4
+        rot = [(1.9 + cos(θ) * x - sin(θ) * y, 1.2 + sin(θ) * x + cos(θ) * y)
+               for (x, y) in ((-0.2, -0.3), (0.2, -0.3), (0.2, 0.3), (-0.2, 0.3))]
+        patches = [ShellPatch(0.77, 0.81, 0.43, 0.37, stiff; id = :col),
+                   ShellPatch(rot, stiff; id = :rot)]
+        line = [(0.3, 2.1), (2.6, 1.9)]
+        for h in (0.3, 0.17)
+            shells = remesh_region(chain, sec; target_edge_length = h, patches,
+                                   constrained_lines = [line])
+            @test all(==(1), _segment_uses(shells, chain))
+            @test sum(_plan_area, shells) ≈ 7.5 rtol = 1e-12
+            @test sum(_plan_area(s) for s in shells if s.id == :col) ≈ 0.43 * 0.37 rtol = 1e-12
+            @test sum(_plan_area(s) for s in shells if s.id == :rot) ≈ 0.4 * 0.6 rtol = 1e-12
+            @test all(s -> s.E == (s.id == :shell ? 30e9 : 3000e9), shells)
+        end
+    end
+
+    @testset "bad input throws" begin
+        ps = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]
+        chain = _chain(ps, 4)
+        @test_throws ArgumentError remesh_region(chain[1:end-1], sec; target_edge_length = 0.3)  # open
+        crossed = copy(chain)
+        crossed[5], crossed[9] = crossed[9], crossed[5]                              # bow-tie
+        @test_throws ArgumentError remesh_region(crossed, sec; target_edge_length = 0.3)
+        @test_throws ArgumentError remesh_region(chain, sec; target_edge_length = 0.3,
+                                                 patches = [ShellPatch(3.0, 1.0, 0.4, 0.4, stiff)])   # outside
+        @test_throws ArgumentError remesh_region(chain, sec; target_edge_length = 0.3,     # straddles
+                                                 patches = [ShellPatch(2.0, 1.1, 0.4, 0.4, stiff)])
+        @test_throws ArgumentError remesh_region(chain, sec; target_edge_length = 0.3,
+                                                 constrained_lines = [[(1.0, 1.0), (2.5, 1.0)]])
+        @test_throws "meets the chain" remesh_region(chain, sec; target_edge_length = 0.3,     # meets the chain between nodes
+                                                 constrained_lines = [[(1.0, 1.0), (1.25, 0.0)]])
+        off = _chain(ps, 4)
+        off[3].position = (off[3].position[1], off[3].position[2], 0.01)             # 1 cm off the plane
+        @test_throws ArgumentError remesh_region(off, sec; target_edge_length = 0.3)
+        @test_throws ArgumentError remesh_region(chain, sec; target_edge_length = 0.0)
+    end
+
+    @testset "spliced into a solved plate = a fresh model of the same triangles" begin
+        q = 5e3
+        corners = [Node([0.0, 0.0, 0.0], :pinned), Node([4.0, 0.0, 0.0], :pinned),
+                   Node([4.0, 4.0, 0.0], :pinned), Node([0.0, 4.0, 0.0], :pinned)]
+        shells = Shell(corners, sec; target_edge_length = 0.5)       # structured: nodes every 0.5 m
+        model = Model(get_nodes(shells), shells, Asap.AbstractLoad[AreaLoad(shells, q)])
+        solve!(model)
+
+        # The zone [1, 3]²: its boundary nodes in order, closed.
+        at(x, y) = only(nd for nd in model.nodes if hypot(nd.position[1] - x, nd.position[2] - y) < 1e-9)
+        ring = [(1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0)]
+        chain = Node[]
+        for i in 1:4, k in 0:3
+            a, b = ring[i], ring[mod1(i + 1, 4)]
+            push!(chain, at(a[1] + k / 4 * (b[1] - a[1]), a[2] + k / 4 * (b[2] - a[2])))
+        end
+        push!(chain, chain[1])
+        incenter(s) = all(1 < sum(nd.position[j] for nd in s.nodes) / 3 < 3 for j in 1:2)
+        n_zone = count(incenter, model.shell_elements)
+        @test n_zone == 32
+        new = remesh_region(chain, sec; target_edge_length = 0.3)
+        deleteat!(model.shell_elements, findall(incenter, model.shell_elements))
+        append!(model.shell_elements, new)
+        model.nodes = get_nodes(model.shell_elements)
+        model.loads[1].shells = model.shell_elements
+        process!(model)
+        solve!(model)
+        @test sum(s.area for s in model.shell_elements) ≈ 16.0 rtol = 1e-12
+
+        copies = IdDict(nd => Node([nd.position...], Vector{Bool}(nd.dof), nd.id) for nd in model.nodes)
+        fresh_shells = [ShellTri3(Tuple(copies[nd] for nd in s.nodes), s.thickness, s.E, s.ν;
+                                  ρ = s.ρ, id = s.id) for s in model.shell_elements]
+        fresh = Model([copies[nd] for nd in model.nodes], fresh_shells,
+                      Asap.AbstractLoad[AreaLoad(fresh_shells, q)])
+        solve!(fresh)
+        @test norm(model.u - fresh.u) <= 1e-10 * norm(fresh.u)
+        @test norm(model.reactions - fresh.reactions) <= 1e-10 * norm(fresh.reactions)
+        @test sum(model.reactions[3:6:end]) ≈ q * 16.0 rtol = 1e-10
+    end
+end
