@@ -187,6 +187,81 @@ function _split_at_crossings(
 end
 
 """
+    _snap_line_vertices(lines, loops) -> Vector{Vector{Tuple{Float64,Float64}}}
+
+`lines` with every vertex within `tol = _geom_length_tol(loops)` of the boundary or
+of another constrained segment moved exactly onto it. In order of preference: onto a
+vertex of a boundary loop (`loops`: the outer loop and the holes); else onto a loop
+edge; else onto a segment of `lines` that does not end within `tol` of it, which is
+split there so both share the vertex. "Onto an edge" is the orthogonal foot, exact on
+an axis-aligned edge (the coordinate along it is kept, the other copied from the edge).
+
+`tol` is 1e-7 × the outline's bounding-box diagonal ([`_GEOM_RTOL`](@ref)): seam
+ends computed by arithmetic are off by about 1e-16 × the model size, nine orders
+below it, and it is 2.4 µm on a 24 m floor, far under anything built.
+
+Why (register A-61): a seam ending on another seam 4e-16 m short of it (a T) has no
+shared vertex, so Ruppert refinement sees two constrained segments 4e-16 m apart,
+splits down to that gap and DelaunayTriangulation throws ("set must be non-empty"
+in `_split_subsegment_piecewise_linear!`). A vertex 1e-16 m off a boundary edge
+puts a 1e-16 m kink into the boundary curve ([`_curve_through!`](@ref) inserts it
+at its own coordinates); snapped, the boundary stays straight.
+
+Throws when two distinct input points snap to the same location, which would weld
+them silently or collapse the segment between them to zero length.
+"""
+function _snap_line_vertices(lines::Vector{Vector{Tuple{Float64, Float64}}}, loops)
+    isempty(lines) && return lines
+    tol = _geom_length_tol(loops)
+    # Foot of v on segment a–b: (position along it in [0, 1], point, distance).
+    function foot(v, a, b)
+        dx, dy = b[1] - a[1], b[2] - a[2]
+        s = ((v[1] - a[1]) * dx + (v[2] - a[2]) * dy) / (dx * dx + dy * dy)
+        p = (dy == 0 ? v[1] : a[1] + s * dx, dx == 0 ? v[2] : a[2] + s * dy)
+        return s, p, hypot(v[1] - p[1], v[2] - p[2])
+    end
+    near(v, w) = hypot(v[1] - w[1], v[2] - w[2]) <= tol
+    cuts = [[Tuple{Float64, Tuple{Float64, Float64}}[] for _ in 1:(length(l) - 1)] for l in lines]
+    function snap(v)
+        for loop in loops, c in loop
+            near(v, c) && return c
+        end
+        best, at = Inf, v
+        for loop in loops, i in eachindex(loop)
+            s, p, d = foot(v, loop[i], loop[mod1(i + 1, length(loop))])
+            0 < s < 1 && d <= min(best, tol) && ((best, at) = (d, p))
+        end
+        best <= tol && return at
+        seg = (0, 0, 0.0)
+        for (i, l) in enumerate(lines), k in 1:(length(l) - 1)
+            a, b = l[k], l[k + 1]
+            (near(v, a) || near(v, b)) && continue
+            s, p, d = foot(v, a, b)
+            0 < s < 1 && d <= min(best, tol) && ((best, at, seg) = (d, p, (i, k, s)))
+        end
+        seg[1] > 0 && push!(cuts[seg[1]][seg[2]], (seg[3], at))
+        return at
+    end
+    snapped = [map(snap, l) for l in lines]
+    moved = [(l[k], snapped[i][k]) for (i, l) in enumerate(lines) for k in eachindex(l)
+             if snapped[i][k] != l[k]]
+    for (v, s) in moved, (w, t) in Iterators.flatten((moved, ((u, u) for l in lines for u in l)))
+        s == t && v != w && throw(ArgumentError(
+            "constrained-line points $v and $w both lie within $tol m of $s on the shell " *
+            "boundary or a constrained line; snapped there they would be one point " *
+            "(welded, or a segment of zero length). Pass one point"))
+    end
+    return map(eachindex(lines)) do i
+        pts = [snapped[i][1]]
+        for k in 1:(length(lines[i]) - 1)
+            append!(pts, last.(sort!(cuts[i][k])))
+            push!(pts, snapped[i][k + 1])
+        end
+        pts
+    end
+end
+
+"""
     _add_constrained_line_geometry!(all_points, lines, boundary_pts) -> Set{Tuple{Int,Int}}
 
 Add interior constrained-line polyline vertices to the mesh point list and

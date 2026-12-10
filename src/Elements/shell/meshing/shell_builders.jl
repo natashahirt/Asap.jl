@@ -114,6 +114,16 @@ function Shell(
     # local frame, as `_check_polygon` expects).
     x0, y0 = minimum(first, boundary_pts), minimum(last, boundary_pts)
     _check_polygon([(p[1] - x0, p[2] - y0) for p in boundary_pts], "Shell outline")
+
+    # Constrained lines (the caller's and the patch outlines inside the slab), with
+    # every vertex near the boundary or another line exactly on it (register A-61).
+    # Before the refinement targets are sampled along them, so near-equal inputs
+    # give the same mesh.
+    ns = length(interior_constrained_lines)
+    snapped = _snap_line_vertices(
+        vcat(interior_constrained_lines, _patch_outline_lines(interior_patches, boundary_pts, hole_loops)),
+        vcat([boundary_pts], hole_loops))
+    interior_constrained_lines, patch_lines = snapped[1:ns], snapped[(ns + 1):end]
     
     # ===========================================================================
     # Mesh sizes (SI numbers, m)
@@ -230,7 +240,6 @@ function Shell(
                              for node in interior_nodes]
         
         want_refinement = h_near !== nothing && !isempty(refine_pts)
-        patch_lines = _patch_outline_lines(interior_patches, boundary_pts, hole_loops)
         patch_lines, interior_constrained_lines = _split_at_crossings(patch_lines, interior_constrained_lines)
         far_h = h_far !== nothing ? h_far : max(Lx, Ly) / effective_n
         
