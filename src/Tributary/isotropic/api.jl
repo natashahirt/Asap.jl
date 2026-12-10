@@ -155,10 +155,9 @@ function _isotropic_ccw(
         poly_verts = extract_face_polygon_by_edges(dcel, i)
         # An edge a beam ring lies along from the start has no slab to take
         # (its face is empty, as a ring edge's can be); otherwise a face with
-        # fewer than 3 vertices is a defect. The balance check below still
-        # requires the faces to sum to the floor.
+        # fewer than 3 vertices is a defect.
         if length(poly_verts) < 3
-            isempty(supported) && error(
+            any(l -> _ring_along(pts[i], pts[mod1(i + 1, n)], l, ε), supported) || error(
                 "two-way straight skeleton of a $m-vertex panel: face $i of $n (simplified " *
                 "edge $i) has $(length(poly_verts)) vertices, not a polygon")
             poly_verts = NTuple{2,Float64}[]

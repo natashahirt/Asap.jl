@@ -194,9 +194,10 @@ end
 Midpoint of a piece of the boundary of `A` that lies `where` relative to `B`
 (both counterclockwise), or `nothing`. Each edge of `A` is cut where `B`'s
 vertices lie on it and where `B`'s edges cross it; each piece longer than `ε` is
-then wholly inside `B`, outside it, or on its boundary. `:outside`: a piece
-farther than `ε` from `B` and not in it. `:inside`: a piece farther than `ε` from
-`B`'s boundary and in it, or a piece on `B`'s boundary running the same way as
+then wholly inside `B`, outside it, or on its boundary (all of it within `ε` of
+one of `B`'s edges). `:outside`: a piece not on `B`'s boundary whose midpoint is
+not in `B`. `:inside`: a piece not on `B`'s boundary whose midpoint is in `B`,
+or a piece on `B`'s boundary running the same way as
 `B`'s edge there (the interiors lie on the same side of it). With `within` (a
 counterclockwise loop), edges are also cut at `within`'s vertices and crossings,
 and only pieces farther than `ε` inside `within` count.
@@ -232,8 +233,14 @@ function _boundary_piece(A, B, ε::Float64, where::Symbol; within = nothing)
             nb = length(B)
             dists = [_point_segment_distance(m, B[j], B[mod1(j + 1, nb)]) for j in 1:nb]
             jn = argmin(dists)
-            if dists[jn] <= ε
-                c, d = B[jn], B[mod1(jn + 1, nb)]
+            c, d = B[jn], B[mod1(jn + 1, nb)]
+            # On B's boundary: the whole piece within ε of that edge (both ends
+            # are; the distance to a segment is convex along a straight piece),
+            # as the wavefronts take contact. A piece that leaves it by more
+            # than ε at one end goes by its midpoint, inside or outside.
+            p0 = (a[1] + ts[k] * r[1], a[2] + ts[k] * r[2])
+            p1 = (a[1] + ts[k + 1] * r[1], a[2] + ts[k + 1] * r[2])
+            if max(_point_segment_distance(p0, c, d), _point_segment_distance(p1, c, d)) <= ε
                 where === :inside && r[1] * (d[1] - c[1]) + r[2] * (d[2] - c[2]) > 0 && return m
             elseif _point_in_polygon(m, B) == (where === :inside)
                 return m

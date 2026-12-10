@@ -391,8 +391,69 @@ _sr_dia(cx, cy, r) = [(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)]
         # A ring filling the bay leaves every face empty, as a free opening
         # filling it does (test_tributary_balance.jl).
         @test all(t -> t.area == 0.0, get_tributary_polygons_isotropic(B; holes = [B], hole_supports = [true]))
+        # Only an edge a ring runs along, end to end within ε, may have an
+        # empty face; any other face with fewer than 3 vertices still throws.
+        ε = 1e-6
+        a, b = (0.0, 0.0), (10.0, 0.0)
+        @test Asap._ring_along(a, b, _sr_sq(0.0, 0.0, 10.0, 2.0), ε)
+        @test Asap._ring_along(a, b, Lring, ε)                       # ring vertex at (10, 0) only
+        @test Asap._ring_along(a, b, [(0.0, 0.0), (4.0, 0.0), (10.0, 0.0), (10.0, 2.0), (0.0, 2.0)], ε)
+        @test Asap._ring_along(a, b, _sr_sq(0.0, 0.5ε, 10.0, 2.0), ε)  # within ε
+        @test !Asap._ring_along(a, b, _sr_sq(0.0, 2ε, 10.0, 2.0), ε)   # 2ε off the edge
+        @test !Asap._ring_along(a, b, _sr_sq(0.0, 0.0, 6.0, 2.0), ε)   # part of the edge
+        @test !Asap._ring_along(a, b, _sr_sq(1.0, 0.0, 10.0, 2.0), ε)
+        @test !Asap._ring_along(a, b, _sr_sq(3.0, 3.0, 5.0, 5.0), ε)
+        # A slab tooth narrower than 2ε gives 2-vertex faces on edges no ring
+        # runs along: that throws with a ring in the bay as without one (its
+        # few μm² would pass the balance check if the faces were left empty).
+        tooth = [(0.0, 0.0), (20.0, 0.0), (20.0, 12.0), (7.000002, 12.0), (7.0, 16.0), (7.0, 12.0), (0.0, 12.0)]
+        for rings in (Vector{NTuple{2,Float64}}[], [_sr_sq(3.0, 3.0, 5.0, 5.0)])
+            @test_throws r"face \d+ of 7 .* has 2 vertices" get_tributary_polygons_isotropic(
+                tooth; holes = rings, hole_supports = fill(true, length(rings)))
+        end
+        # A ring along the edge in two pieces with a gap in between.
+        @test !Asap._ring_along(a, b, [(0.0, 0.0), (4.0, 0.0), (4.0, 1.0), (6.0, 1.0),
+                                       (6.0, 0.0), (10.0, 0.0), (10.0, 2.0), (0.0, 2.0)], ε)
     end
 
+    @testset "near-parallel ring edges: joined, or refused as overlapping" begin
+        # Two rings sharing the line x = 7, the second turned about (7, 3) by
+        # δ: for δ > 0 its top end crosses into the first by 4δ. The openings
+        # check takes contact as the wavefronts do (a whole piece within ε),
+        # so each such tilt is either joined (balance holds) or refused as an
+        # overlap, never left to the propagation (ε ≈ 2.3e-6 m).
+        B = _sr_sq(0.0, 0.0, 20.0, 12.0)
+        A0 = _sr_sq(3.0, 3.0, 7.0, 7.0)
+        rot(l, δ) = [(7.0 + cos(δ) * (p[1] - 7.0) - sin(δ) * (p[2] - 3.0),
+                      3.0 + sin(δ) * (p[1] - 7.0) + cos(δ) * (p[2] - 3.0)) for p in l]
+        outcome(δ) = try
+            rings = [A0, rot(_sr_sq(7.0, 3.0, 10.0, 7.0), δ)]
+            tribs = get_tributary_polygons_isotropic(B; holes = rings, hole_supports = [true, true])
+            abs(sum(t.area for t in tribs) - (240.0 - 16.0 - 12.0)) < 1e-4 ? :joined : :wrong
+        catch e
+            e isa ArgumentError && occursin("openings 1 and 2 overlap", e.msg) ? :refused :
+                (e isa ErrorException && occursin("straight skeleton", e.msg) ? :skeleton_error : e)
+        end
+        n_join = n_refuse = 0
+        for δ in [collect(-5e-7:2e-8:1.2e-6); 1e-5; 1e-4]
+            o = outcome(δ)
+            @test o in (:joined, :refused)
+            n_join += o === :joined
+            n_refuse += o === :refused
+            δ >= 1e-5 && @test o === :refused
+            δ <= 0 && @test o === :joined
+        end
+        @test n_join > 0 && n_refuse > 0
+        # δ < 0 opens a slab sliver of angle |δ| between the rings. Wider
+        # than ε at its end and narrower than about 1.3 ε, the one-front
+        # propagation cannot close it and throws; it throws the same way for
+        # a bay with no openings and a slab tooth narrower than about 2 ε,
+        # on the base. Never a wrong area: either joined or that error.
+        for δ in [-1e-4; -1e-5; collect(-1.2e-6:2e-8:-5.2e-7)]
+            @test outcome(δ) in (:joined, :skeleton_error)
+        end
+        @test_broken outcome(-6.5e-7) === :joined
+    end
 
     @testset "free openings overlapping only outside the bay are a valid floor" begin
         # The floor is the bay less the openings: two free openings that cross
