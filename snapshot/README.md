@@ -58,10 +58,20 @@ the reordered operation named in the commit.
   Review step 1 (11 Dec 2026) merged `integration/phase0` (A-61: boundary snap,
   `remesh_region`, `shell_shape_ok`) and `review/piece0` onto main: bitwise identical to
   12bdf6a over all 9538 leaves, so `BASE_REF` moves to that head, 2608780, with no named changes.
+  Review step 2a (11 Dec 2026, user approvals U-1 and U-4) deleted vault_mesh, release_copy,
+  the shell_forces read-outs, GravityLoad and SelfWeight, among others. 1592 leaves in 31
+  subtrees went with them (`frame` 1720 → 1121, `meshing` 182 → 175, `mixed` 776 → 608,
+  `shell` 1905 → 1087; 9538 → 7946 leaves, `MIN_LEAVES` 9526 → 7934, margin 12 kept).
+  The models' self weights became the equal plain `LineLoad`/`AreaLoad`, which leaves every
+  static, modal and buckling leaf bitwise unchanged. The 6 `sensitivity` leaves change only
+  in the seed columns on section A and on the self-weight shells' thickness, which a plain
+  load does not follow. All of these are listed in `named_changes_f18f54a_to_step2a.txt`. The
+  gate against f18f54a, with this `snapshot.jl` on both trees, is bitwise identical over all
+  7946 leaves.
 - `LEAF_COUNTS` is the exact number of leaves expected in each top-level block;
   `compare.jl` requires it on both sides and names the block that differs (a dropped
   block, however small, fails). Regenerate it only when coverage changes on purpose.
-- `MIN_LEAVES` is the overall floor (9526; 9538 leaves at 12bdf6a). The margin of 12
+- `MIN_LEAVES` is the overall floor (7934; 7946 leaves at review step 2a). The margin of 12
   is smaller than every block except `sensitivity`, which `LEAF_COUNTS` covers.
 
 No snapshot file is committed: `Serialization` output is not stable across Julia

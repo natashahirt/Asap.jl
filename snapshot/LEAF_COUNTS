@@ -3,13 +3,13 @@
 composite 142
 degenerate 17
 floor 61
-frame 1720
-meshing 182
-mixed 776
+frame 1121
+meshing 175
+mixed 608
 portal 739
 rigidlink 263
 sensitivity 6
-shell 1905
+shell 1087
 springs 282
 step4 1050
 trib 240

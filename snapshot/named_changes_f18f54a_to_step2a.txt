@@ -1,0 +1,67 @@
+# Named result changes between f18f54a (asap-legacy-last) and review/step2a (Asap production review step 2a, 11 Dec 2026: deletions D1, D2, D4, D5, D6, D7 and D-3, approved by the user as U-1 and U-4).
+# Run 1 (the gate): SNAP_ENV=<env> snapshot/run.sh f18f54a. The working-tree snapshot.jl on both trees: 7946 leaves each side, 0 mismatches, 0 missing (bitwise).
+# Run 2 (what the step removed): snapshot.jl at f18f54a run on f18f54a, against the step2a snapshot.jl run on step2a. 9538 -> 7946 leaves: 1592 leaves in 31 subtrees removed with the deleted features, and 6 sensitivity leaves changed. Every other leaf is bitwise identical, including every static, modal, buckling and P-Δ result of the models whose self weight became a plain load.
+#
+# Removed subtrees (leaves), by deleted feature:
+#   D2 vault_mesh:            meshing/vault (5), meshing/vault_mesh_data (2)                         meshing 182 -> 175
+#   D4 release_copy:          frame/with_releases (278)
+#   D5 shell_forces read-outs (InternalForces/Displacements dispatch, displacements, invariants, max_deflection):
+#                             frame/element_results/*/internal_api (20 x 8 = 160), frame/InternalForces_model (161)   frame 1720 -> 1121 (with D4)
+#                             shell/InternalForces (217), shell/Displacements (144), shell/displacements (144),
+#                             shell/invariants (312), shell/max_deflection (1)                                         shell 1905 -> 1087
+#                             mixed/InternalForces (120), mixed/Displacements (48)                                     mixed 776 -> 608
+#   (D1, D6, D7 had no snapshot leaves; D7's planarize!/update_DOF! were not snapshotted.)
+#
+# Changed leaves (6), all in sensitivity, D-3 (GravityLoad and SelfWeight deleted):
+#   The frame and mixed models' GravityLoads became LineLoad(el, [0, 0, -(rho A) 9.81]), and the SelfWeights became
+#   AreaLoad(shells, (rho t) g); the plain loads are bitwise equal to the old ones (all static leaves identical).
+#   A plain load does not follow the section area A or the shell thickness t, so the seed columns on A and on
+#   the self-weight shells' t lose the self-weight term; every other column is bitwise identical, including
+#   the g-seed columns (7 and 13 of the frame), now seeded as 3-vector LineLoad seeds -(rho A) dg.
+#     sensitivity/frame_tangent  columns 1, 2, 11 (seeds with A: els[1] all keys, A on five elements, els[1] US keys)
+#     sensitivity/frame_adjoint  entries 1, 2, 11 (the same seeds)
+#     sensitivity/mixed_tangent  column 2 (thickness of shells[1:2:end], the self-weight shells)
+#     sensitivity/mixed_adjoint  entry 2
+#     sensitivity/shell_tangent  column 2 (thickness 0.5 on shells 1:2:end, the self-weight shells)
+#     sensitivity/shell_adjoint  entry 2
+# No value was checked against a hand result here: the removed term is the self weight's dependence on A and t,
+# which the deleted GravityLoad/SelfWeight carried; test_load_sensitivities.jl checked it before the deletion.
+#
+# compare.jl output of run 2:
+MISSING in new: frame/InternalForces_model
+MISSING in new: frame/element_results/1/internal_api
+MISSING in new: frame/element_results/10/internal_api
+MISSING in new: frame/element_results/11/internal_api
+MISSING in new: frame/element_results/12/internal_api
+MISSING in new: frame/element_results/13/internal_api
+MISSING in new: frame/element_results/14/internal_api
+MISSING in new: frame/element_results/15/internal_api
+MISSING in new: frame/element_results/16/internal_api
+MISSING in new: frame/element_results/17/internal_api
+MISSING in new: frame/element_results/18/internal_api
+MISSING in new: frame/element_results/19/internal_api
+MISSING in new: frame/element_results/2/internal_api
+MISSING in new: frame/element_results/20/internal_api
+MISSING in new: frame/element_results/3/internal_api
+MISSING in new: frame/element_results/4/internal_api
+MISSING in new: frame/element_results/5/internal_api
+MISSING in new: frame/element_results/6/internal_api
+MISSING in new: frame/element_results/7/internal_api
+MISSING in new: frame/element_results/8/internal_api
+MISSING in new: frame/element_results/9/internal_api
+MISSING in new: frame/with_releases
+MISSING in new: meshing/vault
+MISSING in new: meshing/vault_mesh_data
+MISSING in new: mixed/Displacements
+MISSING in new: mixed/InternalForces
+MISMATCH sensitivity/frame_adjoint  size (13,)  entries 3  max|Δ| = 0.0844416701962416  max|Δ|/max|x| = 6.139405925158994e-5  max|Δᵢ|/|xᵢ| = 1.265331187336039
+MISMATCH sensitivity/frame_tangent  size (72, 13)  entries 126  max|Δ| = 1.8032947725488064  max|Δ|/max|x| = 0.0005877062582497763  max|Δᵢ|/|xᵢ| = 1.08991824903791
+MISMATCH sensitivity/mixed_adjoint  size (7,)  entries 1  max|Δ| = 0.000627895911223012  max|Δ|/max|x| = 0.00016980490790549893  max|Δᵢ|/|xᵢ| = 0.6195596583519924
+MISMATCH sensitivity/mixed_tangent  size (78, 7)  entries 54  max|Δ| = 0.001980642398688463  max|Δ|/max|x| = 0.00019994583245630667  max|Δᵢ|/|xᵢ| = 61.42364752199136
+MISMATCH sensitivity/shell_adjoint  size (6,)  entries 1  max|Δ| = 5.335327651273051e-5  max|Δ|/max|x| = 0.2711386355404929  max|Δᵢ|/|xᵢ| = 0.2711386355404929
+MISMATCH sensitivity/shell_tangent  size (120, 6)  entries 75  max|Δ| = 0.0003039075269246507  max|Δ|/max|x| = 0.22843399832756806  max|Δᵢ|/|xᵢ| = 42.177674752102845
+MISSING in new: shell/Displacements
+MISSING in new: shell/InternalForces
+MISSING in new: shell/displacements
+MISSING in new: shell/invariants
+MISSING in new: shell/max_deflection

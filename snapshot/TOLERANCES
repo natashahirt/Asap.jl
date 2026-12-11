@@ -29,11 +29,8 @@ rigidlink/drift_links/nonframe                  scale=drift(δ,c)
 # Sampled internal forces (ElementInternalForces / InternalForces): each array against
 # that element's largest |sample| of the same quantity, normwise (no per-entry check).
 frame/element_results/*/internal/P|Vy|Vz|My|Mz              normwise
-frame/element_results/*/internal_api/P|Vy|Vz|My|Mz          normwise
 frame/element_results/*/force_disp/forces/P|Vy|Vz|My|Mz     normwise
 frame/internal_forces_model/*/P|Vy|Vz|My|Mz                 normwise
-frame/InternalForces_model/frames/*/P|Vy|Vz|My|Mz           normwise
-mixed/InternalForces/frames/*/P|Vy|Vz|My|Mz                 normwise
 mixed/frame_forces/*/P|Vy|Vz|My|Mz                          normwise
 trib/frame_forces/*/P|Vy|Vz|My|Mz                           normwise
 
