@@ -410,19 +410,6 @@ function mixed_model()
     return Model([vec(g); bases], [cols; bms], shells, loads), (g, bases, cols, bms, shells, loads)
 end
 
-"""A-4 trib model: one panel on four edge beams, AreaLoad distributed to the beams."""
-function trib_model()
-    c = [N(0.0, 0.0, 3.0), N(4.0, 0.0, 3.0), N(4.0, 3.0, 3.0), N(0.0, 3.0, 3.0)]
-    b = [N(p[1], p[2], 0.0, :fixed) for p in ((0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0))]
-    cols = [Element(b[i], c[i], SECT) for i in 1:4]
-    beams = [Element(c[i], c[mod1(i + 1, 4)], SEC) for i in 1:4]
-    mid = N(2.0, 1.5, 3.0)
-    shells = [ShellTri3((c[i], c[mod1(i + 1, 4)], mid), 0.2u"m", 30e9u"Pa", 0.2; ρ = 2400.0) for i in 1:4]
-    al = AreaLoad(shells, 4e3u"Pa"; distribute_to = beams)
-    sw = SelfWeight(shells)
-    return Model([c; b; mid], [cols; beams], shells, Asap.AbstractLoad[al, sw]), al
-end
-
 """A-4 composite: CompositeShellTri3 with an unsymmetric laminate."""
 function composite_model()
     g = [N(x, y, 0.02x * y, x == 0.0 ? :fixed : :free) for x in 0.0:1.0:2.0, y in 0.0:1.0:2.0]
@@ -690,18 +677,6 @@ function snap_mixed!(R)
     mp, _ = mixed_model()
     harvest!(d, "pdelta_result", solve_pdelta!(mp; max_iter = 15, tol = 1e-10))
     rec_model!(sub!(d, "pdelta"), mp)
-    return d
-end
-
-function snap_trib!(R)
-    d = sub!(R, "trib")
-    m, al = trib_model()
-    solve!(m)
-    rec_model!(sub!(d, "static"), m)
-    harvest!(d, "frame_forces", ElementInternalForces(m, 0.25))
-    md = element_max_deflections(m, m.u, m.loads)
-    ks = sort!(collect(keys(md)))
-    d["max_deflections"] = Dict{String, Any}("ids" => ks, "vals" => Float64[md[k] for k in ks])
     return d
 end
 
@@ -974,8 +949,7 @@ function snap_tributary!(R)
 end
 
 """A-7 step-4 coverage: ShellPatch, mesh adapters (SimpleMesh, Triangulation),
-degenerate-shell collapse, AreaLoad polygon partition
-(interior beams, one-way axis, direction), non-SI shell and load inputs, and Meshes
+degenerate-shell collapse, non-SI shell and load inputs, and Meshes
 Points in feet through the Tributary entry points (recorded as the base computes them)."""
 function snap_step4!(R)
     d = sub!(R, "step4")
@@ -1016,58 +990,6 @@ function snap_step4!(R)
     d["collapse_kept"] = along
     d["collapse_area"] = _f([e.area for e in shs])
     d["collapse_nodes"] = _f([n.position for e in shs for n in e.nodes])
-    # --- AreaLoad polygon partition: interior beams, one-way axis, direction
-    for (k, kw) in (("interior", :interior), ("oneway_x", :axis), ("direction", :direction))
-        c = [N(0.0, 0.0, 3.0), N(3.0, 0.0, 3.0), N(6.0, 0.0, 3.0), N(6.0, 4.0, 3.0), N(3.0, 4.0, 3.0), N(0.0, 4.0, 3.0)]
-        b = [N(x, y, 0.0, :fixed) for (x, y) in ((0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0))]
-        cols = [Element(b[1], c[1], SECT), Element(b[2], c[3], SECT), Element(b[3], c[4], SECT), Element(b[4], c[6], SECT)]
-        edges = [Element(c[i], c[mod1(i + 1, 6)], SEC) for i in 1:6]
-        mid = Element(c[2], c[5], SEC)
-        mids = [N(1.5, 2.0, 3.0), N(4.5, 2.0, 3.0)]
-        shells = ShellTri3[ShellTri3((c[1], c[2], mids[1]), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0), ShellTri3((c[2], c[5], mids[1]), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0),
-                           ShellTri3((c[5], c[6], mids[1]), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0), ShellTri3((c[6], c[1], mids[1]), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0),
-                           ShellTri3((c[2], c[3], mids[2]), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0), ShellTri3((c[3], c[4], mids[2]), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0),
-                           ShellTri3((c[4], c[5], mids[2]), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0), ShellTri3((c[5], c[2], mids[2]), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0)]
-        al = if kw === :interior
-            AreaLoad(shells, 4e3u"Pa"; distribute_to = [edges; mid], interior_beams = [mid])
-        elseif kw === :axis
-            AreaLoad(shells, 4e3u"Pa"; distribute_to = [edges; mid], interior_beams = [mid], axis = (1.0, 0.0))
-        else
-            AreaLoad(shells, 4e3u"Pa"; distribute_to = edges, direction = (0.1, 0.0, -1.0))
-        end
-        m = Model([c; b; mids], [cols; edges; mid], shells, Asap.AbstractLoad[al])
-        solve!(m)
-        rec_model!(sub!(d, "areaload_$k"), m; elements = false)
-        tl = al._tributary_loads
-        # The order of the generated tributary loads varies between processes at the
-        # base (built through an object-keyed Dict); record them sorted, not in order.
-        tl === nothing || for (i, x) in enumerate(sort(tl; by = x -> (x.element.elementID, x.positions, _f(x.widths))))
-            d["areaload_$(k)_trib_$i"] = Dict{String, Any}("positions" => _f(x.positions), "widths" => _f(x.widths),
-                                                            "elementID" => [x.element.elementID])
-        end
-    end
-    # --- interior-beam split that does reach the combination of depths. Through AreaLoad
-    # above, the 6-vertex outline is returned unsplit (beam ends on outline vertices,
-    # register A-24), so the mid beam gets no load; this case calls the internal routine
-    # on the plain rectangle, where the split happens. When A-24 is fixed, the AreaLoad
-    # cases above change and the snapshot shows it.
-    c = [N(0.0, 0.0, 3.0), N(3.0, 0.0, 3.0), N(6.0, 0.0, 3.0), N(6.0, 4.0, 3.0), N(3.0, 4.0, 3.0), N(0.0, 4.0, 3.0)]
-    edges = [Element(c[i], c[mod1(i + 1, 6)], SEC) for i in 1:6]
-    mid = Element(c[2], c[5], SEC)
-    for (i, e) in enumerate([edges; mid])
-        e.elementID = i                       # mid beam is element 7
-    end
-    rect = [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)]
-    # The internal helper takes the pressure in Pa as a plain number from A-7 step 3, as
-    # a Quantity before it (a base ref): 4e3 Pa either way.
-    p = applicable(Asap._shell_to_tributary_loads_with_interior, rect, [edges; mid], [mid], 4e3) ? 4e3 : 4e3u"Pa"
-    for (k, kw) in (("twoway", (;)), ("oneway_x", (; axis = [1.0, 0.0])))
-        tl = Asap._shell_to_tributary_loads_with_interior(rect, [edges; mid], [mid], p; kw...)
-        for (i, x) in enumerate(sort(tl; by = x -> (x.element.elementID, x.positions, _f(x.widths))))
-            d["interior_split_$(k)_$i"] = Dict{String, Any}("positions" => _f(x.positions), "widths" => _f(x.widths),
-                                                            "elementID" => [x.element.elementID])
-        end
-    end
     # --- non-SI shell inputs and US load magnitudes
     g = [Nft(x, y, 0.0, x == 0.0 ? :fixed : :free) for x in 0.0:5.0:15.0, y in 0.0:5.0:10.0]
     shells = ShellTri3[]
@@ -1137,7 +1059,7 @@ end
 function snap()
     R = Dict{String, Any}()
     for f in (snap_frame!, snap_portal!, snap_springs!, snap_shell!, snap_composite!,
-              snap_mixed!, snap_trib!, snap_rigidlink!, snap_meshing!, snap_floor!,
+              snap_mixed!, snap_rigidlink!, snap_meshing!, snap_floor!,
               snap_sensitivity!, snap_tributary!, snap_step4!, snap_degenerate!)
         f(R)
     end

@@ -281,10 +281,6 @@ function _check_basis_load(model::Model, load::ElementLoad, j::Int, who::String)
     return nothing
 end
 function _check_basis_load(model::Model, load::AreaLoad, j::Int, who::String)
-    load.distribute_to === :nodes || throw(ArgumentError(
-        "$who: basis column $j, AreaLoad :$(load.id) is distributed to beams; " *
-        "a load basis does not take beam-distributed AreaLoads; pass the beam loads of " *
-        "strip_split (split.loads) instead."))
     for sh in load.shells
         _is_model_shell(model, sh) || throw(ArgumentError(
             "$who: basis column $j, AreaLoad :$(load.id): shell (id :$(sh.id)) is " *

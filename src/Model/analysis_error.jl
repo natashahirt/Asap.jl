@@ -22,7 +22,7 @@ An analysis failure (Register A-13). `kind` is one of [`ANALYSIS_ERROR_KINDS`](@
   not a mechanism). `data` is `(;)`.
 - `:equilibrium`: [`check_equilibrium`](@ref) found reactions and loads out of balance.
   `data` is `(balance, model_type, about, force_residual, moment_residual, force_scale,
-  moment_scale, rtol)` (`balance` `:global` or `:tributary_split`; m, N, N·m).
+  moment_scale, rtol)` (`balance` `:global`; m, N, N·m).
 
 `message` is the full explanation shown by `showerror`.
 """

@@ -140,7 +140,7 @@ export local_mass
 export global_mass
 export global_mass!
 
-# LOADS - Basic load types (loads.jl defines TributaryLoad used by shell_loads)
+# LOADS - Basic load types
 include("Loads/loads.jl")
 include("Loads/utilities.jl")
 include("Loads/fixed_end_forces.jl")
@@ -157,7 +157,6 @@ export intensities
 export nodal_forces
 
 # TRIBUTARY AREA COMPUTATION
-# Must be included before shell_loads.jl (which uses get_tributary_polygons)
 include("Tributary/_tributary.jl")
 # Types
 export TributaryPolygon
@@ -170,8 +169,6 @@ export vertices  # for converting parametric → absolute coords
 # Polygon utilities
 export is_convex_polygon
 
-# Shell-to-beam load distribution (requires Tributary)
-include("Loads/shell_loads.jl")
 include("Loads/strip_split.jl")          # A-47 3b: cell pressure onto edge beams
 export TributarySplit, strip_split, strip_split_tangent, pressure_seed
 

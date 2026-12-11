@@ -124,31 +124,13 @@ end
 """
     populate_load!(model, load::AreaLoad)
 
-Populate the global load vector with forces from an area load.
-
-Behavior depends on `load.distribute_to`:
-- `:nodes` → FEM approach: equivalent nodal forces on shell nodes
-- `Vector{FrameElement}` → Tributary approach: compute tributary loads for beams
+Populate the global load vector with forces from an area load: equivalent nodal forces
+on the shell nodes.
 """
 function populate_load!(model::Model, load::AreaLoad)
-    if load.distribute_to == :nodes
-        # FEM approach: inline nodal forces — zero allocations
-        d1, d2, d3 = load.direction
-        _accumulate_shell_pressure!(model.P, load, load.shells, d1, d2, d3)
-    else
-        # Tributary approach: the split is cached with the geometry it was built from
-        # and rebuilt whenever that geometry differs (`_tributary_split!`, A-36).
-        split = _tributary_split!(load; assembly = true)
-        p = _tributary_pressure(load)
-        for trib_load in split
-            trib_load.pressure = p
-        end
-        
-        # Apply each tributary load
-        for trib_load in split
-            populate_load!(model, trib_load)
-        end
-    end
+    # inline nodal forces — zero allocations
+    d1, d2, d3 = load.direction
+    _accumulate_shell_pressure!(model.P, load, load.shells, d1, d2, d3)
 end
 
 """
@@ -186,15 +168,11 @@ end
 Populate an external load vector with area load contributions.
 """
 function populate_load!(P::Vector{Float64}, load::AreaLoad)
-    if load.distribute_to == :nodes
-        for (node, fvec) in nodal_forces(load)
-            gid = node.globalID
-            @inbounds for k in 1:3
-                P[gid[k]] += fvec[k]
-            end
+    for (node, fvec) in nodal_forces(load)
+        gid = node.globalID
+        @inbounds for k in 1:3
+            P[gid[k]] += fvec[k]
         end
-    else
-        error("Tributary distribution requires model context. Use populate_load!(model, load) instead.")
     end
 end
 
@@ -322,21 +300,12 @@ function _fp_load!(c::_FPCursor, l::AreaLoad)
     _fp!(c, 7); _fp!(c, getfield(l, :pressure)); _fp_dir!(c, l.direction)
     _fp!(c, l._selfweight_g)
     _fp_shells!(c, l.shells, !isnan(l._selfweight_g))
-    d = l.distribute_to
-    d isa Symbol ? _fp_id!(c, d) : _fp_ids!(c, d)
-    _fp_ids!(c, l.interior_beams)
 end
 function _fp_shells!(c::_FPCursor, shells::AbstractVector, selfweight::Bool)
     _fp!(c, length(shells))
     for sh in shells
         _fp_id!(c, sh); _fp!(c, sh.area::Float64)
         selfweight && _fp!(c, _areal_density(sh)::Float64)
-    end
-end
-function _fp_ids!(c::_FPCursor, xs::AbstractVector)
-    _fp!(c, length(xs))
-    for x in xs
-        _fp_id!(c, x)
     end
 end
 function _fp_load!(c::_FPCursor, ::AbstractLoad)      # no record: the check refuses it

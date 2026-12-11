@@ -19,16 +19,6 @@ function _ss_cell(xy; z = 3.0, flip = Int[])
     return ns, beams
 end
 
-"""Shells on the outline vertices only (constrained Delaunay, no added points)."""
-function _ss_shells(ns)
-    m = length(ns)
-    xy = [(n.position[1], n.position[2]) for n in ns]
-    loop = Asap._polygon_area(xy) > 0 ? [collect(1:m); 1] : [collect(m:-1:1); m]
-    tri = Asap.DT.triangulate(xy; boundary_nodes = loop, rng = Asap._mesh_rng())
-    return [ShellTri3((ns[a], ns[b], ns[c]), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0)
-            for (a, b, c) in Asap.DT.each_solid_triangle(tri)]
-end
-
 """Total force (N) and its first moments about the y and x axes (N·m) of the loads,
 by exact integration of each linear piece."""
 function _ss_moments(loads)
@@ -121,17 +111,6 @@ const _SS_AXES = [(1.0, 0.0), (0.0, 1.0), (1.0, 0.6), (-0.3, 1.0)]
             end
             @test isequal(loads[i].positions, s)
             @test isequal(loads[i].widths, w)
-        end
-
-        # Bitwise the AreaLoad conversion of the same bay (shells on the outline, no
-        # interior beams), whatever vertex its boundary walk starts from.
-        ref = Asap._shell_to_tributary_loads(_ss_shells(ns), beams, p; axis = [ax[1], ax[2]])
-        @test length(ref) == m
-        for r in ref
-            l = loads[findfirst(b -> b === r.element, beams)]
-            @test isequal(l.positions, r.positions)
-            @test isequal(l.widths, r.widths)
-            @test l.pressure === r.pressure
         end
 
         # Σ load = p × area, and the first moments of the load about both axes equal

@@ -1091,3 +1091,23 @@ function _clip_halfplane(poly::Vector{NTuple{2,T}}, m::NTuple{2,Real}, g::NTuple
     end
     return out
 end
+
+"""
+Internal: plan coordinates (m) of a beam's start and end nodes.
+"""
+function _beam_ends_xy(beam::FrameElement)
+    s, e = beam.nodeStart.position, beam.nodeEnd.position
+    return (s[1], s[2]), (e[1], e[2])
+end
+
+"""
+Internal: length tolerance of the partition, `tol` times the outline's
+bounding-box diagonal (at least 1 m). The diagonal bounds every edge, so a hit
+that the parametric test in [`_line_segment_intersection`](@ref) admits past an
+edge's end lies within this distance of that end.
+"""
+function _partition_length_tol(polygon::Vector{NTuple{2, Float64}}, tol::Float64)
+    xs = (p[1] for p in polygon)
+    ys = (p[2] for p in polygon)
+    return tol * max(hypot(maximum(xs) - minimum(xs), maximum(ys) - minimum(ys)), 1.0)
+end

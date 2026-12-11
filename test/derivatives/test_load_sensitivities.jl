@@ -157,25 +157,6 @@ function _ls_mixed(p)
 end
 
 # -----------------------------------------------------------------------------
-# (c) AreaLoad distributed to beams (tributary), magnitude seed
-# -----------------------------------------------------------------------------
-function _ls_trib(pr)
-    N(x, y, z, f = :free) = Node([x * u"m", y * u"m", z * u"m"], f)
-    c = [N(0.0, 0.0, 3.0), N(4.0, 0.0, 3.0), N(4.0, 3.0, 3.0), N(0.0, 3.0, 3.0)]
-    b = [N(x, y, 0.0, :fixed) for (x, y) in ((0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0))]
-    sec = Section(0.012u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4", 7850.0u"kg/m^3")
-    cols = [Element(b[i], c[i], sec) for i in 1:4]
-    beams = [Element(c[i], c[mod1(i + 1, 4)], sec) for i in 1:4]
-    mid = N(2.0, 1.5, 3.0)
-    shells = [ShellTri3((c[i], c[mod1(i + 1, 4)], mid), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0) for i in 1:4]
-    area = AreaLoad(shells, pr * u"Pa"; distribute_to = beams)
-    model = Model([c; b; mid], [cols; beams], shells, Asap.AbstractLoad[area])
-    solve!(model)
-    assert_equilibrium(model)
-    return (; model, area, corners = c, mid, beams)
-end
-
-# -----------------------------------------------------------------------------
 # (d) TributaryLoads with a distributed moment (A-47 3b-5)
 # -----------------------------------------------------------------------------
 # p = (span S, storey height H, pressure q)
@@ -244,15 +225,6 @@ end
                  ParameterSeed(shells = [s => (; thickness = 1.0) for s in h.right])]
         u_at(j, v) = _ls_mixed(ntuple(i -> i == j ? v : _LS_MIXED_P0[i], 2)).model.u
         _ls_check(h.model, seeds, u_at, _LS_MIXED_P0)
-    end
-
-    @testset "(c) AreaLoad to beams: pressure seed" begin
-        h = _ls_trib(4000.0)
-        _ls_check(h.model, [ParameterSeed(loads = [h.area => 1.0])],
-                  (j, v) -> _ls_trib(v).model.u, (4000.0,))
-        # The structure is linear in the pressure: du/dq = u/q.
-        du = displacement_tangent(h.model, factor_stiffness(h.model), h.model.u, [ParameterSeed(loads = [h.area => 1.0])])
-        @test isapprox(du[:, 1], h.model.u ./ 4000.0; rtol = 1e-12)
     end
 
     @testset "(d) TributaryLoads with a distributed moment: span, height, pressure" begin
@@ -508,33 +480,6 @@ end
     end
 
     @testset "errors: unsupported loads and seeds fail loudly, naming the load" begin
-        # SelfWeight whose distribution is changed to beams: its tributary loads carry
-        # the pressure only, so a thickness seed must throw.
-        hb = _ls_trib(4000.0)
-        for sh in hb.model.shell_elements
-            sh.ρ = 2400.0
-        end
-        swb = SelfWeight(hb.model.shell_elements)
-        swb.distribute_to = hb.beams
-        mb = Model(hb.model.nodes, hb.model.frame_elements, hb.model.shell_elements, Asap.AbstractLoad[swb])
-        solve!(mb)
-        assert_equilibrium(mb)
-        err = try
-            displacement_tangent(mb, factor_stiffness(mb), mb.u, [ParameterSeed(shells = [sh => (; thickness = 1.0) for sh in hb.model.shell_elements])]); nothing
-        catch e
-            e
-        end
-        @test err isa ArgumentError && occursin("SelfWeight", err.msg) && occursin("beams", err.msg)
-        # AreaLoad distributed to beams under a coordinate seed (tributary split).
-        h = _ls_trib(4000.0)
-        err = try
-            displacement_tangent(h.model, factor_stiffness(h.model), h.model.u, [ParameterSeed(nodes = [h.mid => (0.1, 0.0, 0.0)])]); nothing
-        catch e
-            e
-        end
-        @test err isa ArgumentError && occursin("AreaLoad", err.msg)
-        @test_throws ArgumentError displacement_tangent(h.model, factor_stiffness(h.model), h.model.u,
-            [ParameterSeed(nodes = [h.corners[2] => (0.0, 0.0, 1.0)])])      # a beam end
         # A magnitude seed on a SelfWeight: its pressure is ρ·t·g per shell, not an input.
         s = _ls_strip(_LS_SHELL_P0)
         err = try

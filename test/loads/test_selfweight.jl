@@ -83,41 +83,4 @@ using Asap
         @test Asap._shell_pressure(sw, shells[1]) ≈ 7.6 * g0 rtol = 1e-14
         @test Rz(vec(n)) ≈ 894.36648 rtol = 1e-10
     end
-
-    @testset "distributed to beams: uniform as before, mixed throws" begin
-        sec = Section(1.0e-2, 200e9, 80e9, 1.0e-4, 2.0e-4, 1.0e-5, 7850.0)
-        function framed(tl, tr; selfweight = true)
-            n, left, right = plate(tl, tr)
-            for nd in vec(n)
-                nd.dof .= [false, false, false, true, true, true]   # pinned
-            end
-            c = (n[1, 1], n[3, 1], n[3, 2], n[1, 2])
-            beams = Element[Element(c[i], c[mod1(i + 1, 4)], sec) for i in 1:4]
-            shells = [left; right]
-            load = selfweight ? SelfWeight(shells) :
-                                AreaLoad(shells, 2400.0 * tl * g0; direction = (0.0, 0.0, -1.0))
-            load.distribute_to = beams
-            return Model(vec(n), beams, shells, Asap.AbstractLoad[load]), load
-        end
-        # Uniform shells: the same model as an AreaLoad of pressure ρ t g, bitwise (the
-        # pre-A-51(c) SelfWeight was exactly that load).
-        ms, sw = framed(0.2, 0.2)
-        ma, _ = framed(0.2, 0.2; selfweight = false)
-        # A split built before any assembly (as a load-case reader builds it) carries
-        # ρ t g = 2400 × 0.2 × 9.80665 = 4707.192 Pa.
-        @test all(t -> t.pressure ≈ 4707.192, Asap._tributary_split!(sw))
-        solve!(ms); solve!(ma)
-        assert_equilibrium(ms)
-        @test ms.u == ma.u
-        @test ms.P == ma.P && ms.Pf == ma.Pf
-        # Mixed shells: the split carries one pressure, so assembly throws, naming the load.
-        mm, _ = framed(0.2, 0.3)
-        err = try
-            solve!(mm); nothing
-        catch e
-            e
-        end
-        @test err isa ArgumentError && occursin("selfweight", err.msg) &&
-              occursin("areal density", err.msg) && occursin(":nodes", err.msg)
-    end
 end

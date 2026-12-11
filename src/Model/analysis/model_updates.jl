@@ -27,12 +27,6 @@ matrix after property or load changes.  Topology must be unchanged
   and keeps the symbolic factorization. Requires a model that has already
   been processed.
 
-The tributary split of an `AreaLoad` distributed to frame elements is cached with the
-geometry it was built from and rebuilt in every mode whenever that geometry differs
-(Register A-30, A-36); with the geometry unchanged the cached split is kept and pressure
-changes reach it. `loads_only` and `values_only` do not reprocess the elements, so a
-rebuild there finds the beams' lengths stale and throws.
-
 Every option except `loads_only` rebuilds `S` from the elements, then adds the stored
 `model.springs` back, as `process!` does. To change which springs act, edit `model.springs` before the
 update (for example `empty!(model.springs)`, then `update!`, then

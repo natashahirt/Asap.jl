@@ -8,21 +8,17 @@
 
 The `:equilibrium` [`AsapAnalysisError`](@ref) of [`check_equilibrium`](@ref), when a
 balance does not hold to the stated tolerance. `balance` is `:global` (support and spring
-reactions against the applied loads) or `:tributary_split` (the member loads of a
-beam-distributed `AreaLoad` against its pressure × true area). Moments are about the
-point `about` (m), the centre of the bounding box of the model's nodes. Residuals are in N
-and N·m; `force_scale` (N) and `moment_scale` (N·m) are the measures the relative
-tolerance `rtol` multiplies. They are all in the error's `data`, with `column`, the basis
+reactions against the applied loads). Moments are about the point `about` (m), the
+centre of the bounding box of the model's nodes. Residuals are in N and N·m;
+`force_scale` (N) and `moment_scale` (N·m) are the measures the relative tolerance
+`rtol` multiplies. They are all in the error's `data`, with `column`, the basis
 column of the pure-path check (0 on the model path).
 """
 function _equilibrium_error(balance::Symbol, model_type::Symbol, about::NTuple{3, Float64},
                             force_residual::NTuple{3, Float64},
                             moment_residual::NTuple{3, Float64}, force_scale::Float64,
                             moment_scale::Float64, rtol::Float64; column::Int = 0)
-    what = balance === :global ?
-        "the reactions and applied loads of the solved $(model_type) do not balance" :
-        "in the solved $(model_type), the member loads of a beam-distributed AreaLoad's " *
-        "tributary split do not match its pressure × true area"
+    what = "the reactions and applied loads of the solved $(model_type) do not balance"
     msg = string(column > 0 ? "basis column $column: " : "", what, ". ",
           "Force residual ", force_residual, " N (|R| = ", _norm3(force_residual),
           " N, limit ", rtol * force_scale, " N = ", rtol, " × force scale ",
@@ -50,8 +46,8 @@ mutable struct _EqSum
 end
 _EqSum(o, rtol) = _EqSum(o, rtol, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 0.0, 0.0, 0.0)
 
-# 3-vector helpers on tuples; `_cross3`, `_dot3` (floor_condensation.jl) and `_sub3`
-# (shell_loads/boundary.jl) are the existing ones.
+# 3-vector helpers on tuples; `_cross3`, `_dot3` and `_sub3` (floor_condensation.jl) are
+# the existing ones.
 @inline _norm3(a) = sqrt(_dot3(a, a))
 @inline _add3(a, b) = (a[1] + b[1], a[2] + b[2], a[3] + b[3])
 @inline _scale3(s, a) = (s * a[1], s * a[2], s * a[3])
@@ -68,16 +64,6 @@ to the sums. `ρ` (m) is the largest distance from `acc.o` of the points `f` act
     acc.Fg += nf
     acc.Cg += c
     acc.Rg += ρ * nf
-    return acc
-end
-
-"""Add the sums of `b` (same reference point) to `acc`."""
-function _eq_merge!(acc::_EqSum, b::_EqSum)
-    acc.F = _add3(acc.F, b.F)
-    acc.M = _add3(acc.M, b.M)
-    acc.Fg += b.Fg
-    acc.Cg += b.Cg
-    acc.Rg += b.Rg
     return acc
 end
 
@@ -182,37 +168,7 @@ function _eq_load!(acc::_EqSum, load::TributaryLoad)
     _eq_add!(acc, (0.0, 0.0, 0.0), C, 0.0, Cg)
 end
 
-function _eq_load!(acc::_EqSum, load::AreaLoad)
-    load.distribute_to === :nodes && return _eq_pressure!(acc, load)
-    # Distributed to frame elements: the applied loads are the member loads of the split
-    # the model was assembled with (not rebuilt here).
-    split = load._tributary_loads
-    (split === nothing || !load._split_assembled) && throw(ArgumentError(
-        "check_equilibrium: AreaLoad :$(load.id) (loadID $(load.loadID)) is distributed to " *
-        "frame elements but has no assembled tributary split; process and solve the model."))
-    _split_matches(load) || throw(ArgumentError(
-        "check_equilibrium: AreaLoad :$(load.id) (loadID $(load.loadID)): its geometry " *
-        "changed since its tributary split was assembled; re-process and solve the model."))
-    members = _EqSum(acc.o, acc.rtol)
-    for t in split
-        _eq_load!(members, t)
-    end
-    # The split must carry pressure × true area: the same total force always, and the same
-    # moment when no piece of a region was folded back from past an edge end. Folds happen
-    # only at re-entrant corners (`_edge_slice_profile`), so the moment is compared when the
-    # panel boundary is convex (interior beams cut a convex panel into convex pieces); on a
-    # non-convex panel the fold moves the moment (Register A-41(e)) and only the force is
-    # compared.
-    pressure = _eq_pressure!(_EqSum(acc.o, acc.rtol), load)
-    convex = is_convex_polygon(_get_shell_panel_boundary(load.shells;
-                                                         plane = _slab_plane(load.shells)))
-    dF = _sub3(members.F, pressure.F)
-    dM = convex ? _sub3(members.M, pressure.M) : (0.0, 0.0, 0.0)
-    (_norm3(dF) <= acc.rtol * pressure.Fg && _norm3(dM) <= acc.rtol * pressure.Rg) ||
-        throw(_equilibrium_error(:tributary_split, :AreaLoad, acc.o, dF, dM, pressure.Fg,
-                               pressure.Rg, acc.rtol))
-    return _eq_merge!(acc, members)
-end
+_eq_load!(acc::_EqSum, load::AreaLoad) = _eq_pressure!(acc, load)
 
 """The pressure × true area resultant of an `AreaLoad`, triangle by triangle."""
 function _eq_pressure!(acc::_EqSum, load::AreaLoad)
@@ -293,16 +249,9 @@ force_scale, moment_scale, rtol)` (m, N, N·m) when it holds; throws an
   `position × (x_end − x_start)` from the start node; `LineLoad` (w·L at the member
   midpoint); `GravityLoad` (ρ·A·g·L along −Z at the midpoint); `TributaryLoad` (the
   exact integrals ∫q ds and ∫s q ds of its piecewise-linear intensity widths × pressure,
-  along `direction`, and its distributed moment ∫ moments × pressure as a couple); `AreaLoad` with `distribute_to = :nodes` (pressure × true triangle
+  along `direction`, and its distributed moment ∫ moments × pressure as a couple); `AreaLoad` (pressure × true triangle
   area from the node positions, along `direction`, at each triangle's centroid). Member
   geometry is the node-to-node line.
-- **`AreaLoad` distributed to frame elements**: the member loads of the tributary split
-  the model was assembled with, summed as `TributaryLoad`s. Separately, the split must
-  match pressure × true area (the error's `data.balance` is `:tributary_split`): in
-  total force always, and in moment when the panel boundary is convex. On a non-convex
-  panel the split folds regions that run past an edge end back onto the edge at
-  re-entrant corners, which moves the moment (Register A-41(e)), so only the force is
-  compared there.
 - **Support reactions**: `model.reactions` at every node, forces at the node position
   and the rotational entries as couples (6-DOF nodes), as written by the last linear
   solve's post-processing. Reactions and `u` from a solve older than the current loads
@@ -318,8 +267,7 @@ force_scale, moment_scale, rtol)` (m, N, N·m) when it holds; throws an
 Refused with an `ArgumentError` (never skipped): an unprocessed model; reactions not
 written by a linear solve (`model._reactions_from`, set by `post_process!` and by the
 P-Δ solve: after a P-Δ solve, or a solve with `postprocess` other than `:all` or
-`:nodes`); any load type not listed above; a
-beam-distributed `AreaLoad` without a current assembled split; an element load on an
+`:nodes`); any load type not listed above; an element load on an
 eccentric element (Register A-41(d)) or on anything but an `Element`.
 
 A P-Δ solve's reactions include the geometric-stiffness term K_G·u (Register A-41(f),

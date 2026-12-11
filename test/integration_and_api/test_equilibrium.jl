@@ -51,17 +51,6 @@ end
         TributaryLoad(e[5], [0.0, 0.25, 0.7, 1.0], [0.0, 1.2, 0.8, 0.3], 2.0e3, (1.0, 0.5, -0.2)),
     ]
 
-    # A slab of triangles fanned from its first corner (plan polygon `pts`, at z = 0),
-    # distributed to pinned edge beams.
-    function trib_model(pts; axis = nothing)
-        c = [Node([p[1], p[2], 0.0], :pinned) for p in pts]
-        n = length(c)
-        beams = Element[Element(c[i], c[mod1(i + 1, n)], sec) for i in 1:n]
-        slab = [ShellTri3((c[1], c[i], c[i + 1]), 0.2, 30e9, 0.2; ρ = 0.0) for i in 2:(n - 1)]
-        load = AreaLoad(slab, 5.0e3; distribute_to = beams, axis = axis)
-        return Model(c, beams, Asap.AbstractLoad[load]), load
-    end
-
     @testset "Correct models pass" begin
         model, _, _ = frame_model()
         solve!(model)
@@ -109,58 +98,6 @@ end
         model.P[nodes[3].globalID[5]] = 0.0
         solve!(model)
         @test_throws r"^AsapAnalysisError \(:equilibrium\)" check_equilibrium(model)
-    end
-
-    @testset "Beam-distributed AreaLoads: the assembled split" begin
-        # Convex panels, two-way and one-way: global balance, and the split matches
-        # pressure × true area in force and moment.
-        for (pts, axis) in (([(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)], nothing),
-                            ([(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)], (1.0, 0.0)),
-                            ([(0.0, 0.0), (6.0, 0.0), (5.0, 3.0), (1.0, 4.0)], nothing))
-            m, _ = trib_model(pts; axis = axis)
-            solve!(m)
-            @test (check_equilibrium(m); true)
-        end
-        # A non-convex (L-shaped) panel: the re-entrant corner fold moves the moment by
-        # about 1 % (Register A-41(e)); the force is still compared and the model passes.
-        L = [(0.0, 0.0), (6.0, 0.0), (6.0, 2.0), (2.0, 2.0), (2.0, 5.0), (0.0, 5.0)]
-        m, _ = trib_model(L)
-        solve!(m)
-        @test (check_equilibrium(m); true)
-
-        # Planted split defect, lost area: one member load at half width, assembled.
-        # The model balances what it was loaded with; the split check catches it.
-        quad = [(0.0, 0.0), (6.0, 0.0), (5.0, 3.0), (1.0, 4.0)]
-        m, load = trib_model(quad)
-        process!(m)
-        load._tributary_loads[1].widths .*= 0.5
-        update!(m; loads_only = true)
-        solve!(m)
-        err = try
-            check_equilibrium(m); nothing
-        catch e
-            e
-        end
-        @test err isa AsapAnalysisError && err.kind === :equilibrium && err.data.balance === :tributary_split
-
-        # Planted split defect with the same force and a different moment: one member
-        # load's (asymmetric) profile mirrored end for end on a convex panel.
-        m, load = trib_model(quad)
-        process!(m)
-        t = load._tributary_loads[1]
-        @test t.widths != reverse(t.widths)                 # the mirror changes the moment
-        t.positions .= 1.0 .- reverse(t.positions)
-        reverse!(t.widths)
-        update!(m; loads_only = true)
-        solve!(m)
-        err = try
-            check_equilibrium(m); nothing
-        catch e
-            e
-        end
-        @test err isa AsapAnalysisError && err.kind === :equilibrium && err.data.balance === :tributary_split
-        @test _norm(err.data.force_residual) <= 1e-8 * err.data.force_scale
-        @test _norm(err.data.moment_residual) > 1e-6 * err.data.moment_scale
     end
 
     @testset "Grounded springs are support reactions" begin
@@ -291,12 +228,6 @@ end
         model = Model([n1, n2], Element[el], Asap.AbstractLoad[LineLoad(el, [0.0, 0.0, -1.0e3])])
         solve!(model)
         @test_throws ArgumentError check_equilibrium(model)
-
-        # A beam-distributed AreaLoad whose geometry moved after its split was assembled
-        tm, _ = trib_model([(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)])
-        solve!(tm)
-        tm.nodes[3].position = (4.0, 3.5, 0.0)
-        @test_throws ArgumentError check_equilibrium(tm)
 
         # Reactions not written by a linear solve: P-Δ, and partial post-processing
         model, _, _ = frame_model()

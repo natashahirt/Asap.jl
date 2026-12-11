@@ -413,7 +413,7 @@ end
         @test_throws ArgumentError full_displacements(f, U)
     end
 
-    @testset "basis loads must belong to the model (S4) and AreaLoads go to nodes (S5)" begin
+    @testset "basis loads must belong to the model (S4)" begin
         m = _sp_cantilever()
         f = factor_stiffness(m)
         other = _sp_cantilever()
@@ -429,9 +429,6 @@ end
         @test load_matrix(s, fs, [AbstractLoad[AreaLoad(s.shell_elements, 1.0e3)]]) isa Matrix{Float64}
         s2, _ = _sp_plate(2)
         @test_throws ArgumentError load_matrix(s, fs, [AbstractLoad[AreaLoad(s2.shell_elements, 1.0e3)]])
-        beams = Element[Element(grid[1, 1], grid[3, 1], _SP_SEC)]
-        @test_throws ArgumentError load_matrix(s, fs,
-            [AbstractLoad[AreaLoad(s.shell_elements, 1.0e3; distribute_to = beams)]])
 
         # A Model numbers its shells after its frame elements: shell k is
         # shell_elements[elementID - nFrameElements].

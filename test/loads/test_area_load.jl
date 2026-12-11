@@ -36,7 +36,7 @@ using LinearAlgebra
     pressure = 5000.0  # Pa
     total_expected_load = pressure * Lx * Ly  # 60000 N
     
-    @testset "AreaLoad with distribute_to=:nodes (FEM)" begin
+    @testset "AreaLoad on the shell nodes (FEM)" begin
         # Slab on a platform of columns - each slab node has a column below
         # Column bases are fixed, slab-column connections are pinned (released)
         
@@ -68,11 +68,7 @@ using LinearAlgebra
         shell4 = Asap.ShellTri3((n4, n1, nc), t_slab*u"m", E_concrete*u"Pa", ν_concrete; id=:slab, ρ=ρ_concrete)
         shells = [shell1, shell2, shell3, shell4]
         
-        # Create AreaLoad with default distribute_to=:nodes
         load = Asap.AreaLoad(shells, pressure*u"Pa")
-        
-        @test load.distribute_to == :nodes
-        @test isnothing(load.axis)
         
         # Create mixed model (shells + columns)
         nodes = [nb1, nb2, nb3, nb4, nbc, n1, n2, n3, n4, nc]
@@ -93,130 +89,6 @@ using LinearAlgebra
         @test isapprox(abs(R_z), total_expected_load, rtol=0.01)
         
         @info "AreaLoad FEM test passed" total_reaction=R_z expected=total_expected_load
-    end
-    
-    @testset "AreaLoad with distribute_to=beams (Tributary)" begin
-        # Create frame with beams + shells
-        n1_base = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2_base = Asap.Node([Lx*u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n3_base = Asap.Node([Lx*u"m", Ly*u"m", 0.0u"m"], :fixed)
-        n4_base = Asap.Node([0.0u"m", Ly*u"m", 0.0u"m"], :fixed)
-        
-        n1_top = Asap.Node([0.0u"m", 0.0u"m", H*u"m"], :free)
-        n2_top = Asap.Node([Lx*u"m", 0.0u"m", H*u"m"], :free)
-        n3_top = Asap.Node([Lx*u"m", Ly*u"m", H*u"m"], :free)
-        n4_top = Asap.Node([0.0u"m", Ly*u"m", H*u"m"], :free)
-        nc_top = Asap.Node([Lx/2*u"m", Ly/2*u"m", H*u"m"], :free)
-        
-        # Columns
-        col1 = Asap.Element(n1_base, n1_top, col_sec, :col)
-        col2 = Asap.Element(n2_base, n2_top, col_sec, :col)
-        col3 = Asap.Element(n3_base, n3_top, col_sec, :col)
-        col4 = Asap.Element(n4_base, n4_top, col_sec, :col)
-        
-        # Beams (edge)
-        beam1 = Asap.Element(n1_top, n2_top, beam_sec, :beam)
-        beam2 = Asap.Element(n2_top, n3_top, beam_sec, :beam)
-        beam3 = Asap.Element(n3_top, n4_top, beam_sec, :beam)
-        beam4 = Asap.Element(n4_top, n1_top, beam_sec, :beam)
-        beams = [beam1, beam2, beam3, beam4]
-        
-        # Shells (for geometry only in tributary mode)
-        shell1 = Asap.ShellTri3((n1_top, n2_top, nc_top), t_slab*u"m", E_concrete*u"Pa", ν_concrete; id=:slab, ρ=ρ_concrete)
-        shell2 = Asap.ShellTri3((n2_top, n3_top, nc_top), t_slab*u"m", E_concrete*u"Pa", ν_concrete; id=:slab, ρ=ρ_concrete)
-        shell3 = Asap.ShellTri3((n3_top, n4_top, nc_top), t_slab*u"m", E_concrete*u"Pa", ν_concrete; id=:slab, ρ=ρ_concrete)
-        shell4 = Asap.ShellTri3((n4_top, n1_top, nc_top), t_slab*u"m", E_concrete*u"Pa", ν_concrete; id=:slab, ρ=ρ_concrete)
-        shells = [shell1, shell2, shell3, shell4]
-        
-        # Create AreaLoad with distribute_to=beams
-        load = Asap.AreaLoad(shells, pressure*u"Pa"; distribute_to=beams)
-        
-        @test load.distribute_to === beams
-        @test isnothing(load.axis)
-        
-        # Create frame model (no shells in model, shells only define geometry for tributary)
-        nodes = [n1_base, n2_base, n3_base, n4_base, n1_top, n2_top, n3_top, n4_top]
-        elements = [col1, col2, col3, col4, beam1, beam2, beam3, beam4]
-        model = Model(nodes, elements, [load])
-        
-        Asap.process!(model)
-        Asap.solve!(model)
-        assert_equilibrium(model)
-        Asap.post_process!(model)
-        
-        # Check total reaction
-        R_z = sum(model.reactions[n.globalID[3]] for n in [n1_base, n2_base, n3_base, n4_base])
-        @test isapprox(abs(R_z), total_expected_load, rtol=0.01)
-        
-        # Check beams have shear (load went through beams, not bypassed)
-        Vy_beam1 = abs(beam1.forces[2])  # Local shear
-        @test Vy_beam1 > 1000.0  # Significant shear
-        
-        @info "AreaLoad Tributary test passed" total_reaction=R_z beam_shear=Vy_beam1
-    end
-    
-    @testset "AreaLoad with one-way axis" begin
-        # Same setup as above
-        n1_base = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2_base = Asap.Node([Lx*u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n3_base = Asap.Node([Lx*u"m", Ly*u"m", 0.0u"m"], :fixed)
-        n4_base = Asap.Node([0.0u"m", Ly*u"m", 0.0u"m"], :fixed)
-        
-        n1_top = Asap.Node([0.0u"m", 0.0u"m", H*u"m"], :free)
-        n2_top = Asap.Node([Lx*u"m", 0.0u"m", H*u"m"], :free)
-        n3_top = Asap.Node([Lx*u"m", Ly*u"m", H*u"m"], :free)
-        n4_top = Asap.Node([0.0u"m", Ly*u"m", H*u"m"], :free)
-        nc_top = Asap.Node([Lx/2*u"m", Ly/2*u"m", H*u"m"], :free)
-        
-        col1 = Asap.Element(n1_base, n1_top, col_sec, :col)
-        col2 = Asap.Element(n2_base, n2_top, col_sec, :col)
-        col3 = Asap.Element(n3_base, n3_top, col_sec, :col)
-        col4 = Asap.Element(n4_base, n4_top, col_sec, :col)
-        
-        beam1 = Asap.Element(n1_top, n2_top, beam_sec, :beam_x1)  # X-parallel (no load for axis=(1,0))
-        beam2 = Asap.Element(n2_top, n3_top, beam_sec, :beam_y1)  # Y-parallel (gets load)
-        beam3 = Asap.Element(n3_top, n4_top, beam_sec, :beam_x2)  # X-parallel (no load)
-        beam4 = Asap.Element(n4_top, n1_top, beam_sec, :beam_y2)  # Y-parallel (gets load)
-        beams = [beam1, beam2, beam3, beam4]
-        
-        shell1 = Asap.ShellTri3((n1_top, n2_top, nc_top), t_slab*u"m", E_concrete*u"Pa", ν_concrete; id=:slab, ρ=ρ_concrete)
-        shell2 = Asap.ShellTri3((n2_top, n3_top, nc_top), t_slab*u"m", E_concrete*u"Pa", ν_concrete; id=:slab, ρ=ρ_concrete)
-        shell3 = Asap.ShellTri3((n3_top, n4_top, nc_top), t_slab*u"m", E_concrete*u"Pa", ν_concrete; id=:slab, ρ=ρ_concrete)
-        shell4 = Asap.ShellTri3((n4_top, n1_top, nc_top), t_slab*u"m", E_concrete*u"Pa", ν_concrete; id=:slab, ρ=ρ_concrete)
-        shells = [shell1, shell2, shell3, shell4]
-        
-        # One-way along X: load goes to Y-parallel edges (beams 2 and 4)
-        load = Asap.AreaLoad(shells, pressure*u"Pa"; distribute_to=beams, axis=(1.0, 0.0))
-        
-        @test load.axis == (1.0, 0.0)
-        
-        nodes = [n1_base, n2_base, n3_base, n4_base, n1_top, n2_top, n3_top, n4_top]
-        elements = [col1, col2, col3, col4, beam1, beam2, beam3, beam4]
-        model = Model(nodes, elements, [load])
-        
-        Asap.process!(model)
-        Asap.solve!(model)
-        assert_equilibrium(model)
-        Asap.post_process!(model)
-        
-        # Total reaction should still equal total load
-        R_z = sum(model.reactions[n.globalID[3]] for n in [n1_base, n2_base, n3_base, n4_base])
-        @test isapprox(abs(R_z), total_expected_load, rtol=0.01)
-        
-        # Y-parallel beams should have significant shear
-        Vy_beam2 = abs(beam2.forces[2])
-        Vy_beam4 = abs(beam4.forces[2])
-        
-        # X-parallel beams should have minimal shear (near zero)
-        Vy_beam1 = abs(beam1.forces[2])
-        Vy_beam3 = abs(beam3.forces[2])
-        
-        @test Vy_beam2 > 5000.0  # Y-beam gets load
-        @test Vy_beam4 > 5000.0  # Y-beam gets load
-        @test Vy_beam1 < 100.0   # X-beam minimal
-        @test Vy_beam3 < 100.0   # X-beam minimal
-        
-        @info "AreaLoad One-Way test passed" Vy_Y_beams=(Vy_beam2, Vy_beam4) Vy_X_beams=(Vy_beam1, Vy_beam3)
     end
     
     @testset "AreaLoad single shell (backward compat)" begin
@@ -246,7 +118,6 @@ using LinearAlgebra
         load = Asap.AreaLoad(shell, pressure*u"Pa")
         
         @test load isa Asap.AreaLoad
-        @test load.distribute_to == :nodes
         
         @info "AreaLoad backward compat test passed"
     end
@@ -281,7 +152,7 @@ using LinearAlgebra
         shells = [shell1, shell2, shell3, shell4]
         
         # AreaLoad in FEM mode on mixed model
-        load = Asap.AreaLoad(shells, pressure*u"Pa")  # distribute_to=:nodes
+        load = Asap.AreaLoad(shells, pressure*u"Pa")
         
         nodes = [n1_base, n2_base, n3_base, n4_base, n1_top, n2_top, n3_top, n4_top, nc_top]
         frame_elements = [col1, col2, col3, col4, beam1, beam2, beam3, beam4]

@@ -432,10 +432,8 @@ end
 
 Member loads in `loads`, grouped by frame element in model order
 (`model.frame_elements`).
-Loads are matched to elements by identity, not `elementID`. An `AreaLoad`
-distributed to frame elements contributes its tributary member loads; nodal
-loads, nodal area loads, and shell-element loads carry no member load and are
-skipped. A load on a frame element that is not in the model throws.
+Loads are matched to elements by identity, not `elementID`. Nodal loads, area
+loads and shell-element loads carry no member load and are skipped. A load on a frame element that is not in the model throws.
 """
 function frame_loads_by_element(model::Model,
                                 loads::AbstractVector{<:AbstractLoad})
@@ -453,10 +451,7 @@ function frame_loads_by_element(model::Model,
         push!(out[i], load)
     end
     for load in loads
-        if load isa AreaLoad
-            load.distribute_to isa Symbol && continue
-            foreach(add!, _tributary_split!(load))
-        elseif hasproperty(load, :element) && load.element isa FrameElement
+        if hasproperty(load, :element) && load.element isa FrameElement
             add!(load)
         end
     end

@@ -89,11 +89,10 @@ the factor solved, and shell rows are 0: shells not in the solved stiffness carr
 nothing. Writes nothing but its output.
 
 Throws `ArgumentError`, naming the row or load: `f` not usable with `model` (as
-`load_matrix`), a condensation's internal factor, a basis load not of `model` or an
-`AreaLoad` distributed to beams (S5), an unknown quantity, a target, `k` or
-`ξ` out of range, a reaction row on an unrestrained DOF, a member row on an element that
-is not an `Element` or has axial offsets, a shell row on an element that is not a
-`ShellTri3` (`CompositeShellTri3` rows wait for A-20), and reaction rows
+`load_matrix`), a condensation's internal factor, a basis load not of `model`, an unknown
+quantity, a target, `k` or `ξ` out of range, a reaction row on an unrestrained DOF, a
+member row on an element that is not an `Element` or has axial offsets, a shell row on an
+element that is not a `ShellTri3` (`CompositeShellTri3` rows wait for A-20), and reaction rows
 on a factor with a geometric stiffness (the factor does not hold `K_G`).
 """
 function recovery_map(model::Model, f::StiffnessFactor,
@@ -310,8 +309,7 @@ end
 C of [`recovery_map`](@ref), column by column: the reaction rows from the projected
 right-hand side `Gᵀ (p_j − pf_j)` (`_basis_rhs!`, as `load_matrix`), the member rows from
 the kernel with `u = 0` and the column's member loads on the row's element, in load order
-(the basis checks have run: every member load is on a frame element of the model, and
-no `AreaLoad` is distributed to beams).
+(the basis checks have run: every member load is on a frame element of the model).
 """
 function _load_terms!(C::Matrix{Float64}, model::Model, f::StiffnessFactor,
                       rows::AbstractVector{RecoveryRow},

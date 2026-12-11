@@ -101,19 +101,4 @@ _loaded(name) = any(k -> k.name == name, keys(Base.loaded_modules))
         err = try get_tributary_polygons_isotropic(rect; holes = [[(; x = 2.0, y = 1.0)]]); nothing catch e; e end
         @test err isa ArgumentError && occursin("hole", err.msg)
     end
-
-    @testset "AreaLoad to beams (tributary on plain pieces)" begin
-        # a 6 × 4 slab on four edge beams: the beams carry q A in all
-        q, H = 4.0e3, 3.0
-        base = [Node([x, y, 0.0], :fixed) for (x, y) in ((0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0))]
-        top = [Node([x, y, H], :free) for (x, y) in ((0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0))]
-        mid = Node([3.0, 2.0, H], :free)
-        s = Section(0.02, 200e9, 77e9, 2e-4, 2e-4, 1e-5, 7850.0)
-        cols = [Element(base[i], top[i], s, :col) for i in 1:4]
-        beams = [Element(top[i], top[mod1(i + 1, 4)], s, :beam) for i in 1:4]
-        slab = [ShellTri3((top[i], top[mod1(i + 1, 4)], mid), 0.2, 30e9, 0.2; id = :slab, ρ = 0.0) for i in 1:4]
-        m = Model([base; top], [cols; beams], AbstractLoad[AreaLoad(slab, q; distribute_to = beams)])
-        solve!(m)
-        @test sum(n.reaction[3] for n in base) ≈ q * 24.0 rtol = 1e-9
-    end
 end
