@@ -58,10 +58,3 @@ const fixDict = Dict(:fixed => [false, false, false, false, false, false],
     :yfree => [false, true, false, false, false, false],
     :zfree => [false, false, true, false, false, false],
     :pinned => [false, false, false, true, true, true])
-
-"""
-Inactive DOF w/r/t plane
-"""
-const planeDict = Dict(:XY => [3, 4, 5],
-    :YZ => [1, 5, 6],
-    :ZX => [2, 4, 6])

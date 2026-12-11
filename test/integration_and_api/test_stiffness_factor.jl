@@ -98,13 +98,13 @@ end
         update!(m; loads_only = true);               @test !bumped!()  # S untouched
         n2.dof = Bool[false, true, true, true, true, true]
         n3.dof = Bool[true, true, true, true, true, true]
-        update_DOF!(m);                              @test bumped!()   # _populate_DOFs_flat!
+        process!(m);                                 @test bumped!()   # a fixity change
         # a spring on a node no element touches adds stored entries: new pattern
         lone = Node([9.0, 0.0, 0.0], :fixed)
         push!(m.nodes, lone)
         process!(m);                                 @test bumped!()
         lone.dof = Bool[false, false, true, false, false, false]
-        update_DOF!(m);                              @test bumped!()
+        process!(m);                                 @test bumped!()
         nnz0 = nnz(m.S)
         add_springs!(m, Spring(lone, [0.0, 0.0, 1.0e5]))
         @test nnz(m.S) > nnz0
@@ -128,7 +128,7 @@ end
         n2.dof = Bool[false, true, true, true, true, true]
         n3.dof = Bool[false, true, true, true, true, true]
         free0 = copy(m.freeDOFs)
-        update_DOF!(m)
+        process!(m)
         @test length(m.freeDOFs) == length(free0) - 2
         @test _sf_events(() -> refactor!(f, m)) == [:factor]
         @test f.free == f.dofs == m.freeDOFs
@@ -167,7 +167,7 @@ end
         solve!(m)
         assert_equilibrium(m)
 
-        # free DOFs written without update_DOF! (no generation bump)
+        # free DOFs written without process! (no generation bump)
         free = m.freeDOFs
         m.freeDOFs = free[2:end]
         @test_throws ArgumentError refactor!(f, m)

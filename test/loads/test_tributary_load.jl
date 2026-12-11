@@ -33,7 +33,7 @@ using Unitful
 
     # Solve with TributaryLoad
     model = Model(nodes, elements, [trib_load])
-    planarize!(model)
+    planarize_xy!(model)
     solve!(model)
     assert_equilibrium(model)
     
@@ -98,7 +98,7 @@ using Unitful
     @test intensities(trib_trap) ≈ [0.0, 30000.0, 30000.0, 0.0]
     
     model_trap = Model([n1_trap, n2_trap], [e_trap], [trib_trap])
-    planarize!(model_trap)
+    planarize_xy!(model_trap)
     solve!(model_trap)
     assert_equilibrium(model_trap)
     

@@ -11,26 +11,6 @@ import Base: -
 -(node1::Node, node2::Node) = collect(node1.position .- node2.position)  # m
 
 """
-    planarize!(nodes, plane = :XY)
-
-Restrict the DOFs of a set of nodes to a given global plane. E.g., when analyzing a 2D structure.
-
-# Arguments
-- `nodes::Vector{Node}` vector of nodes to restrict
-- `plane::Symbol = :XY` plane to restrict DOFs. Defaults to the XY plane, can be:
-    - :XY
-    - :XZ
-    - :YZ
-"""
-function planarize!(nodes::Vector{Node}, plane = :XY)
-    idx = planeDict[plane]
-
-    for node in nodes
-        node.dof[idx] .= false
-    end
-end
-
-"""
     fixnode!(node::Node, fixity::Symbol)
 
 Fix the DOFs of a node to a common boundary condition.

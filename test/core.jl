@@ -34,7 +34,7 @@
     loads = [l1, l2]
 
     model = Model(nodes, elements, loads)
-    planarize!(model)
+    planarize_xy!(model)
     solve!(model)
     assert_equilibrium(model)
 
@@ -80,7 +80,7 @@
     loads = [l1, l2, l3]
 
     model = Model(nodes, elements, loads)
-    planarize!(model)
+    planarize_xy!(model)
     solve!(model)
     assert_equilibrium(model)
 
@@ -266,7 +266,7 @@
     loads = [p]
 
     model = Model(nodes, elements, loads)
-    planarize!(model)
+    planarize_xy!(model)
     solve!(model)
     assert_equilibrium(model)
 
@@ -287,7 +287,7 @@
     loads = [p]
     
     model = Model(nodes, elements, loads)
-    planarize!(model)
+    planarize_xy!(model)
     solve!(model; reprocess = true)
     assert_equilibrium(model)
     

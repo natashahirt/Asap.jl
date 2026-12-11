@@ -53,7 +53,6 @@ export symmetric_laminate
 include("Nodes/nodes.jl")
 include("Nodes/utilities.jl")
 export Node
-export planarize!
 export fixnode!
 
 include("Elements/elements.jl")
@@ -167,7 +166,6 @@ export has_shell_elements
 export is_mixed
 export all_elements
 export n_elements
-export update_DOF!
 export volume
 
 
