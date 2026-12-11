@@ -371,7 +371,7 @@ function Shell(
 end
 
 """
-    remesh_region(chain, section; target_edge_length, patches = ShellPatch[],
+    remesh_region(chain, section; target_edge_length, min_angle, patches = ShellPatch[],
                   constrained_lines = [], id = :shell) -> Vector{ShellTri3}
 
 Triangulate the inside of a closed chain of existing `Node`s without adding a point
@@ -385,10 +385,14 @@ triangles' corners; every other node is new, `:free`, with id `id`.
 - `target_edge_length`: mesh size `h` in m. A grid of interior points, spacing at
   most `h` in x and in y, fills the inside (the dense-grid Delaunay path of `Shell`,
   Strategy B, without its edge points); grid points within `_CHAIN_CLEARANCE · h` of
-  the chain are dropped (register A-65(b) on this path; the clearance next to a
-  constrained line is still 1e-6 m). This does not bound the triangles' angles: check
-  the result with [`shell_shape_ok`](@ref). Ruppert refinement is not used: it splits
+  the chain or of a constrained line or patch outline are dropped (register A-65(b)
+  on this path). This does not bound the triangles' angles (see
+  `_CHAIN_CLEARANCE` for measured angles against chain spacing); `min_angle` does.
+  Ruppert refinement is not used: it splits
   boundary segments, which would put points on the chain.
+- `min_angle`: the smallest interior angle the caller accepts (rad, required, in
+  `(0, π/3]`). Every new triangle is checked with [`shell_shape_ok`](@ref) against
+  +z; if any fails, the call throws, naming the worst triangle.
 - `patches`, `constrained_lines`: as in `Shell` (plan coordinates, m). Patch
   outlines are mesh edges, so each patch's tagged area is exact.
 
@@ -397,12 +401,14 @@ touching chain, nodes off the level plane, a constrained-line vertex outside the
 chain, a constrained-line segment that crosses or touches the chain inside the
 segment, a patch vertex outside the chain, a patch outline or constrained line that
 meets the chain away from a chain node, and when the triangulation leaves a chain
-segment in other than exactly one triangle.
+segment in other than exactly one triangle, or when a new triangle fails
+`shell_shape_ok(tri, min_angle)`.
 """
 function remesh_region(
     chain::Vector{Node},
     section::ShellSection;
     target_edge_length::Real,
+    min_angle::Real,
     patches::Vector{ShellPatch} = ShellPatch[],
     constrained_lines::Vector{Vector{NTuple{2, Float64}}} = Vector{NTuple{2, Float64}}[],
     id::Symbol = :shell,
@@ -452,7 +458,7 @@ function remesh_region(
     for j in 1:(ny - 1), i in 1:(nx - 1)
         p = (x0 + i * dx, y0 + j * dy)
         _point_in_polygon(p, pts) && chain_dist(p) >= _CHAIN_CLEARANCE * h &&
-            !_near_constrained_line(p, lines, tol) && push!(points, p)
+            !_near_constrained_line(p, lines, _CHAIN_CLEARANCE * h) && push!(points, p)
     end
     segments = isempty(lines) ? Set{Tuple{Int, Int}}() :
         _add_constrained_line_geometry!(points, lines, pts)
@@ -489,6 +495,17 @@ function remesh_region(
             "new triangles, not 1"))
     end
 
+    up = (0.0, 0.0, 1.0)                            # DT triangles are counter-clockwise
+    bad = [s for s in shells if !shell_shape_ok(s, min_angle; normal = up)]
+    if !isempty(bad)
+        worst = bad[argmin(_shell_min_angle.(bad))]
+        throw(ArgumentError(
+            "remesh_region: $(length(bad)) of $(length(shells)) new triangles fail " *
+            "shell_shape_ok with min_angle = $(rad2deg(min_angle))°; the worst, with nodes at " *
+            "$([nd.position for nd in worst.nodes]) m, has a smallest angle of " *
+            "$(rad2deg(_shell_min_angle(worst)))°"))
+    end
+
     _apply_patches!(shells, patches)
     return shells
 end
@@ -499,6 +516,7 @@ by [`remesh_region`](@ref); without it a grid point can sit next to the chain (s
 angles of 1–8° measured on slanted chains). It does not bound the angles. Measured
 (10 Dec 2026; eight chains, convex and notched, h = 0.2, 0.25, 0.4 m, chain segments
 s = 0.3h to 1.8h): the smallest angle is at least 16.9° for s = 0.5h to 1.0h and as low
-as 11.4° outside it; no range of s gave 20° on every chain.
+as 11.4° outside it; no range of s gave 20° on every chain. `min_angle` makes a
+mesh that falls short throw.
 """
 const _CHAIN_CLEARANCE = 0.3

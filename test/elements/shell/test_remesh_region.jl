@@ -59,10 +59,11 @@ end
     sec = ShellSection(0.2, 30e9, 0.2; ρ = 2400.0)
     stiff = ShellSection(0.2, 3000e9, 0.2; ρ = 2400.0)
     up = (0.0, 0.0, 1.0)
+    amin = deg2rad(20)   # the caller's threshold (user choice: 20°)
 
     @testset "regular square chain" begin
         chain = _chain([(1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0)], 8)   # 0.25 m segments
-        shells = remesh_region(chain, sec; target_edge_length = 0.25)
+        shells = remesh_region(chain, sec; target_edge_length = 0.25, min_angle = amin)
         @test all(==(1), _segment_uses(shells, chain))
         @test sum(_plan_area, shells) ≈ 4.0 rtol = 1e-12
         @test all(s -> shell_shape_ok(s, deg2rad(20); normal = up), shells)
@@ -76,17 +77,28 @@ end
         octagon = [(2 + cos(k * π / 4 + 0.1), 2 + sin(k * π / 4 + 0.1)) for k in 0:7]
         for (ps, m) in ((rotated, 8), (octagon, 3))
             chain = _chain(ps, m)
-            shells = remesh_region(chain, sec; target_edge_length = 0.25)
+            shells = remesh_region(chain, sec; target_edge_length = 0.25, min_angle = amin)
             @test all(==(1), _segment_uses(shells, chain))
             @test sum(_plan_area, shells) ≈ _shoelace(ps) rtol = 1e-12
             @test all(s -> shell_shape_ok(s, deg2rad(20); normal = up), shells)
         end
     end
 
+    @testset "min_angle: a mesh that falls short throws" begin
+        # A bare 4 m square (four chain segments of 16h) leaves slivers at the corners.
+        bare = _chain([(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)], 1)
+        @test_throws "fail shell_shape_ok with min_angle = 20.0°" remesh_region(bare, sec;
+            target_edge_length = 0.25, min_angle = amin)
+        # The same square with chain nodes every h passes.
+        shells = remesh_region(_chain([(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)], 16), sec;
+                               target_edge_length = 0.25, min_angle = amin)
+        @test sum(_plan_area, shells) ≈ 16.0 rtol = 1e-12
+    end
+
     @testset "irregular, non-convex, clockwise chain" begin
         ps = [(0.0, 0.0), (0.0, 2.3), (1.1, 2.3), (1.1, 0.9), (2.7, 1.2), (2.4, 0.0)]  # clockwise
-        chain = _chain(ps, 5)
-        shells = remesh_region(chain, sec; target_edge_length = 0.3)
+        chain = _chain(ps, 5)        # segments 0.46–0.55 m, up to 1.8h: 19° measured, so 15°
+        shells = remesh_region(chain, sec; target_edge_length = 0.3, min_angle = deg2rad(15))
         @test all(==(1), _segment_uses(shells, chain))
         @test all(>(0), _plan_area.(shells))                    # counter-clockwise triangles
         @test sum(_plan_area, shells) ≈ abs(_shoelace(ps)) rtol = 1e-12
@@ -95,7 +107,7 @@ end
         @test all(nd -> nd.position[3] == 0.0 && all(nd.dof), new_nodes)
 
         # Deterministic: a second call gives the same triangles at the same points.
-        again = remesh_region(chain, sec; target_edge_length = 0.3)
+        again = remesh_region(chain, sec; target_edge_length = 0.3, min_angle = deg2rad(15))
         @test length(again) == length(shells)
         @test all(i -> [nd.position for nd in again[i].nodes] == [nd.position for nd in shells[i].nodes],
                   eachindex(shells))
@@ -106,6 +118,7 @@ end
     end
 
     @testset "patches and lines inside the chain" begin
+        # 15°: segments of 0.25 m are 1.5h at h = 0.17 (17° measured).
         chain = _chain([(0.0, 0.0), (3.0, 0.0), (3.0, 2.5), (0.0, 2.5)], 12)
         θ = 0.4
         rot = [(1.9 + cos(θ) * x - sin(θ) * y, 1.2 + sin(θ) * x + cos(θ) * y)
@@ -114,7 +127,7 @@ end
                    ShellPatch(rot, stiff; id = :rot)]
         line = [(0.3, 2.1), (2.6, 1.9)]
         for h in (0.3, 0.17)
-            shells = remesh_region(chain, sec; target_edge_length = h, patches,
+            shells = remesh_region(chain, sec; target_edge_length = h, min_angle = deg2rad(15), patches,
                                    constrained_lines = [line])
             @test all(==(1), _segment_uses(shells, chain))
             @test sum(_plan_area, shells) ≈ 7.5 rtol = 1e-12
@@ -128,31 +141,31 @@ end
     @testset "bad input throws" begin
         ps = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]
         chain = _chain(ps, 4)
-        @test_throws ArgumentError remesh_region(chain[1:end-1], sec; target_edge_length = 0.3)  # open
+        @test_throws ArgumentError remesh_region(chain[1:end-1], sec; target_edge_length = 0.3, min_angle = amin)  # open
         crossed = copy(chain)
         crossed[5], crossed[9] = crossed[9], crossed[5]                              # bow-tie
-        @test_throws ArgumentError remesh_region(crossed, sec; target_edge_length = 0.3)
-        @test_throws ArgumentError remesh_region(chain, sec; target_edge_length = 0.3,
+        @test_throws ArgumentError remesh_region(crossed, sec; target_edge_length = 0.3, min_angle = amin)
+        @test_throws ArgumentError remesh_region(chain, sec; target_edge_length = 0.3, min_angle = amin,
                                                  patches = [ShellPatch(3.0, 1.0, 0.4, 0.4, stiff)])   # outside
-        @test_throws ArgumentError remesh_region(chain, sec; target_edge_length = 0.3,     # straddles
+        @test_throws ArgumentError remesh_region(chain, sec; target_edge_length = 0.3, min_angle = amin,     # straddles
                                                  patches = [ShellPatch(2.0, 1.1, 0.4, 0.4, stiff)])
-        @test_throws ArgumentError remesh_region(chain, sec; target_edge_length = 0.3,
+        @test_throws ArgumentError remesh_region(chain, sec; target_edge_length = 0.3, min_angle = amin,
                                                  constrained_lines = [[(1.0, 1.0), (2.5, 1.0)]])
-        @test_throws "meets the chain" remesh_region(chain, sec; target_edge_length = 0.3,     # meets the chain between nodes
+        @test_throws "meets the chain" remesh_region(chain, sec; target_edge_length = 0.3, min_angle = amin,     # meets the chain between nodes
                                                  constrained_lines = [[(1.0, 1.0), (1.25, 0.0)]])
         # Both ends inside the notched chain, the segment between them leaves it.
         notch = _chain([(0.0, 0.0), (0.0, 2.3), (1.1, 2.3), (1.1, 0.9), (2.7, 1.2), (2.4, 0.0)], 5)
         @test_throws "crosses or touches chain segment" remesh_region(notch, sec;
-            target_edge_length = 0.3, constrained_lines = [[(0.5, 2.0), (2.5, 1.0)]])
+            target_edge_length = 0.3, min_angle = amin, constrained_lines = [[(0.5, 2.0), (2.5, 1.0)]])
         # Inside the same chain the line is kept whole.
         inner = [(0.3, 0.3), (1.5, 0.6), (2.2, 0.4)]
-        shells = remesh_region(notch, sec; target_edge_length = 0.3, constrained_lines = [inner])
+        shells = remesh_region(notch, sec; target_edge_length = 0.3, min_angle = amin, constrained_lines = [inner])
         @test _edge_length_on(shells, inner[1], inner[2]) ≈ hypot(1.2, 0.3) rtol = 1e-12
         @test _edge_length_on(shells, inner[2], inner[3]) ≈ hypot(0.7, 0.2) rtol = 1e-12
         off = _chain(ps, 4)
         off[3].position = (off[3].position[1], off[3].position[2], 0.01)             # 1 cm off the plane
-        @test_throws ArgumentError remesh_region(off, sec; target_edge_length = 0.3)
-        @test_throws ArgumentError remesh_region(chain, sec; target_edge_length = 0.0)
+        @test_throws ArgumentError remesh_region(off, sec; target_edge_length = 0.3, min_angle = amin)
+        @test_throws ArgumentError remesh_region(chain, sec; target_edge_length = 0.0, min_angle = amin)
     end
 
     @testset "spliced into a solved plate = a fresh model of the same triangles" begin
@@ -175,7 +188,7 @@ end
         incenter(s) = all(1 < sum(nd.position[j] for nd in s.nodes) / 3 < 3 for j in 1:2)
         n_zone = count(incenter, model.shell_elements)
         @test n_zone == 32
-        new = remesh_region(chain, sec; target_edge_length = 0.3)
+        new = remesh_region(chain, sec; target_edge_length = 0.3, min_angle = amin)
         deleteat!(model.shell_elements, findall(incenter, model.shell_elements))
         append!(model.shell_elements, new)
         model.nodes = get_nodes(model.shell_elements)
