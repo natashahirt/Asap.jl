@@ -256,16 +256,6 @@ export displacements
 export element_max_deflections
 # Shell internal forces
 export ShellInternalForces, ShellForcesWorkspace
-export principal_moments
-export principal_forces
-export von_mises_stress
-export max_surface_stresses
-# Shell displacements
-export ShellDisplacements
-export max_deflection
-# Unified interface (dispatches to ElementInternalForces or ShellInternalForces)
-export InternalForces
-export Displacements
 # Shell spatial queries and region integration
 export shell_centroid
 export shell_centroid_3d

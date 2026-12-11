@@ -1,6 +1,2 @@
 include("shell_forces/types.jl")
 include("shell_forces/recovery.jl")
-include("shell_forces/stress_invariants.jl")
-include("shell_forces/displacements.jl")
-include("shell_forces/display.jl")
-include("shell_forces/result_dispatch.jl")

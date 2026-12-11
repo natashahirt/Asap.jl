@@ -393,7 +393,7 @@ Asap: the default must stay 9.80665 m/s² exactly or the snapshot shows it.
   GravityLoad, PointLoad, TributaryLoad, NodeForce, NodeMoment). Model state (S, P,
   Pf, u, reactions, nodes, element K/Q/R/LCS/forces/length, `global_K`,
   `axial_force`), per-element `ElementInternalForces`, `ElementDisplacements`,
-  `ElementForceAndDisplacement`, `InternalForces`; model-level internal forces and
+  `ElementForceAndDisplacement`; model-level internal forces and
   displacements; `element_max_deflections`; `solve` for one and several load cases;
   `linear_response`; `drift_participation` (DOF, pair, node, batched); modal.
 - `portal`: two-storey 3D frame (fixed and pinned bases, a brace, a released beam).
@@ -406,8 +406,7 @@ Asap: the default must stay 9.80665 m/s² exactly or the snapshot shows it.
   static, modal, buckling.
 - `shell`: ShellTri3 bending plate (distorted, non-planar, two thicknesses, κ and
   drilling variants; AreaLoad pressure and vector, SelfWeight, NodeForce, NodeMoment):
-  static, `ShellInternalForces`, principal values, von Mises, surface stresses,
-  `ShellDisplacements`, `max_deflection`, `stress`, `bending_moments` (element, point,
+  static, `ShellInternalForces`, `stress`, `bending_moments` (element, point,
   region, points), `shell_tris_*`, AreaLoad `nodal_forces`, modal, mass matrices.
   Shell buckling (stress-based and prescribed membrane forces) and a `membrane_only`
   panel.
@@ -501,7 +500,7 @@ the in-spectrum check stops the snapshot when the two drift apart.
 
 Result structs (`ModalResult`, `BucklingResult`, `PDeltaResult`,
 `ElementInternalForces`, `ElementDisplacements`, `ShellInternalForces`,
-`ShellDisplacements`, `DriftParticipation`, `SpanInfo`, `TributaryPolygon`, …) are
+`DriftParticipation`, `SpanInfo`, `TributaryPolygon`, …) are
 harvested field by field, so a renamed field shows as MISSING.
 
 ### Not covered, and why
