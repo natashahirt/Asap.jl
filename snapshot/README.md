@@ -55,6 +55,9 @@ the reordered operation named in the commit.
   nodes) are named in `named_changes_0df20e9_to_a59.txt`, `step4` goes 1042 → 1050 and
   the total 9530 → 9538 leaves (`MIN_LEAVES` 9518 → 9526, margin 12 kept). A run against
   12bdf6a is bitwise identical over all 9538 leaves.
+  Review step 1 (11 Dec 2026) merged `integration/phase0` (A-61: boundary snap,
+  `remesh_region`, `shell_shape_ok`) and `review/piece0` onto main: bitwise identical to
+  12bdf6a over all 9538 leaves, so `BASE_REF` moves to that head, 2608780, with no named changes.
 - `LEAF_COUNTS` is the exact number of leaves expected in each top-level block;
   `compare.jl` requires it on both sides and names the block that differs (a dropped
   block, however small, fails). Regenerate it only when coverage changes on purpose.
