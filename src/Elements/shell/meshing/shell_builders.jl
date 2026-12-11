@@ -529,3 +529,61 @@ as 11.4° outside it; no range of s gave 20° on every chain. `min_angle` makes 
 mesh that falls short throw.
 """
 const _CHAIN_CLEARANCE = 0.3
+
+# ============================================================================
+# get_nodes - Extract unique nodes from shells
+# ============================================================================
+
+"""
+    get_nodes(shells)
+
+Extract all unique nodes from shell elements.
+
+```julia
+shells = Shell(corners, section)
+model = Model(get_nodes(shells), shells, loads)
+```
+"""
+function get_nodes(shells::Vector{ShellTri3})
+    seen = Set{UInt64}()
+    nodes = Node[]
+    
+    for shell in shells
+        for node in shell.nodes
+            id = objectid(node)
+            if !(id in seen)
+                push!(seen, id)
+                push!(nodes, node)
+            end
+        end
+    end
+    
+    return nodes
+end
+
+function get_nodes(elements::Vector{<:AbstractElement})
+    seen = Set{UInt64}()
+    nodes = Node[]
+    
+    for elem in elements
+        if hasproperty(elem, :nodes)
+            for node in elem.nodes
+                id = objectid(node)
+                if !(id in seen)
+                    push!(seen, id)
+                    push!(nodes, node)
+                end
+            end
+        elseif hasproperty(elem, :node_i) && hasproperty(elem, :node_j)
+            for node in (elem.node_i, elem.node_j)
+                id = objectid(node)
+                if !(id in seen)
+                    push!(seen, id)
+                    push!(nodes, node)
+                end
+            end
+        end
+    end
+    
+    return nodes
+end

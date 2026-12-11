@@ -259,20 +259,6 @@
         @test p.vertices[3][1] - p.vertices[1][1] ≈ 18 * inch rtol = rtol
         @test p.vertices[3][2] - p.vertices[1][2] ≈ 24 * inch rtol = rtol
         @test p.id == :col
-        # Shell from raw points: Quantity coordinates are read in m
-        tris = [(1, 2, 3), (2, 4, 3)]
-        pts_m = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.5, 1.0, 0.2), (1.5, 1.0, 0.2)]
-        pts_mm = [(1000 * a * u"mm", 1000 * b * u"mm", 1000 * c * u"mm") for (a, b, c) in pts_m]
-        pts_ft = [[a / ft * u"ft", b / ft * u"ft", c / ft * u"ft"] for (a, b, c) in pts_m]
-        s_m = Shell(pts_m, tris, sec, [1, 2])
-        for s_q in (Shell(pts_mm, tris, sec, [1, 2]), Shell(pts_ft, tris, sec, [1, 2]),
-                    Shell(permutedims(reduce(hcat, pts_ft)), tris, sec, [1, 2]))
-            @test length(s_q) == 2
-            for (a, b) in zip(s_q, s_m), k in 1:3
-                @test collect(a.nodes[k].position) ≈ collect(b.nodes[k].position) rtol = rtol
-            end
-        end
-        @test Shell(pts_mm, tris, sec)[1].nodes[1].dof[1:3] == [false, false, false]   # z≈0 pinned
         # Vault rise: a Unitful length is read in m
         corners() = (Node([0.0, 0.0, 0.0], :pinned), Node([6.0, 0.0, 0.0], :pinned),
                      Node([6.0, 4.0, 0.0], :pinned), Node([0.0, 4.0, 0.0], :pinned))
@@ -288,16 +274,10 @@
 
         # wrong dimension throws
         @test_throws Unitful.DimensionError ShellPatch(1u"m", 1u"m", 1u"m^2", 1u"m", sec)
-        @test_throws Unitful.DimensionError Shell([(0.0u"m", 0.0u"m", 0.0u"kg"), (1.0u"m", 0.0u"m", 0.0u"m"),
-                                                   (0.0u"m", 1.0u"m", 0.0u"m")], [(1, 2, 3)], sec)
         @test_throws Unitful.DimensionError VaultShell(corners(), sec, (1.0, 0.0), 1.0u"s")
         @test_throws Unitful.DimensionError get_vault_mesh_data(collect(corners()), (1.0, 0.0), 1.0u"m^2")
         # mixed Quantity and plain arguments throw
         @test_throws MethodError ShellPatch(1u"m", 1.0, 1u"m", 1u"m", sec)
-        @test_throws MethodError Shell([(0.0u"m", 0.0, 0.0), (1.0u"m", 0.0, 0.0), (0.0u"m", 1.0, 0.0)],
-                                       [(1, 2, 3)], sec)
-        @test_throws MethodError Shell([Any[0.0u"m", 0.0, 0.0], Any[1.0, 0.0, 0.0], Any[0.0, 1.0, 0.0]],
-                                       [(1, 2, 3)], sec)
         # mesh-size keywords and sampling increments take SI numbers only: a Quantity is refused
         @test_throws TypeError Shell(collect(corners()), sec; target_edge_length = 0.5u"m")
         @test_throws TypeError Shell(collect(corners()), sec; target_edge_length = 0.5, refinement_edge_length = 0.1u"m")
@@ -305,15 +285,8 @@
         @test_throws TypeError VaultShell(corners(), sec, (1.0, 0.0), 1.0; target_edge_length = 0.5u"m")
         @test_throws TypeError VaultShell(corners(), sec, (1.0, 0.0), 1.0; refinement_edge_length = 0.1u"m")
         @test_throws TypeError get_vault_mesh_data(collect(corners()), (1.0, 0.0), 1.0; target_edge_length = 0.5u"m")
-        @test_throws TypeError Shell(pts_m, tris, sec; tol = 1.0u"cm")
         fm = Model([n1, n2], [el], Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, -1.0])])
         @test_throws MethodError Asap.displacements(fm, 0.5u"m")
         @test_throws MethodError ElementInternalForces(fm, 0.5u"m")
-    end
-
-    @testset "the plain loop reader refuses Quantities" begin
-        sq = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
-        @test_throws ArgumentError Asap._plain_loop([(x * u"m", y * u"m") for (x, y) in sq], "floor boundary")
-        @test Asap._plain_loop([(0, 0), (1, 0), (1, 1)], "floor boundary") == [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]
     end
 end

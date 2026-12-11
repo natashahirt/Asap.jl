@@ -1,7 +1,6 @@
 # Tributary geometry utilities
 #
-# Every entry point takes plain coordinates: a polygon is a `Vector{NTuple{2,Float64}}`
-# of (x, y) in m. Meshes inputs are converted to that form by `AsapMeshesExt`.
+# Polygons are plain coordinates: a `Vector{NTuple{2,Float64}}` of (x, y) in m.
 
 """`∫ w ds` over a piecewise-linear profile."""
 function _trapezoid(pos::Vector{T}, w::Vector{T}) where {T <: Real}
@@ -40,29 +39,6 @@ function _crossing_xs(p::Vector{NTuple{2,T}}, q::Vector{NTuple{2,T}}, ltol::Real
     end
     return xs
 end
-
-"""
-    _plain_loop(loop, what) -> Vector{NTuple{2,Float64}}
-
-A vertex loop read as a new vector of plain `(x, y)` tuples in m. This is the one
-reader of the loops that arrive through keywords (`holes`, `floor_boundary`); the
-Meshes entry methods in `AsapMeshesExt` use it too. Core methods take a vector of
-`(x, y)` tuples or vectors of plain numbers (SI; a `Unitful` quantity is refused).
-`AsapMeshesExt` adds `Meshes.Point` vertices, a `Meshes.Ring` and a single-ring
-`Meshes.Polygon`. Any other type is an `ArgumentError` naming `what`.
-"""
-_plain_loop(loop::AbstractVector, what) = NTuple{2, Float64}[_plain_xy(p, what) for p in loop]
-_plain_loop(loop, what) = throw(ArgumentError(
-    "$what of type $(typeof(loop)) is not supported; pass a vector of (x, y) tuples in m. " *
-    "Meshes points, a Meshes.Ring or a single-ring Meshes.Polygon are read by AsapMeshesExt, " *
-    "which loads with Meshes."))
-
-"""One vertex of a [`_plain_loop`](@ref) as `(x, y)` in m."""
-_plain_xy(p::Union{Tuple, AbstractVector}, what) =
-    (_si_number(p[1], "$what vertex x", "m"), _si_number(p[2], "$what vertex y", "m"))
-_plain_xy(p, what) = throw(ArgumentError(
-    "$what vertex of type $(typeof(p)) is not supported; pass (x, y) in m. A Meshes.Point is " *
-    "read by AsapMeshesExt, which loads with Meshes."))
 
 """
     _point_in_polygon(pt, poly_pts) -> Bool

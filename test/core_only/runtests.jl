@@ -19,7 +19,6 @@ _loaded(name) = any(k -> k.name == name, keys(Base.loaded_modules))
         @test !_loaded("Meshes")
         @test !_loaded("Unitful")
         @test !_loaded("CoordRefSystems")
-        @test Base.get_extension(Asap, :AsapMeshesExt) === nothing
         @test Base.get_extension(Asap, :AsapUnitfulExt) === nothing
         @test !isdefined(Asap, :Meshes)
     end
@@ -41,12 +40,6 @@ _loaded(name) = any(k -> k.name == name, keys(Base.loaded_modules))
     sec = ShellSection(0.2, 30e9, 0.2; ρ = 2400.0)
 
     @testset "plain-coordinate shell mesh and solve" begin
-        # Shell(points, triangles, ...): two triangles, pinned at z = 0, one free corner
-        pts = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.5)]
-        sh = Shell(pts, [(1, 2, 3), (1, 3, 4)], sec)
-        @test [n.position for n in get_nodes(sh)] == pts
-        @test [all(n.dof[1:3]) for n in get_nodes(sh)] == [false, false, false, true]
-
         # Shell(corners, ...): a 6 × 4 m slab pinned on its corners, uniform pressure,
         # with a stiffened patch from plain vertices. Vertical equilibrium: Σ Rz = q A.
         q = 5.0e3

@@ -15,7 +15,6 @@
 # fixed, which removes LAPACK's arbitrary sign without reordering anything.
 using Asap, Unitful, LinearAlgebra, SparseArrays, Serialization
 using ForwardDiff          # loads AsapForwardDiffExt: displacement_tangent/_adjoint
-using Meshes: Meshes, Point
 
 # =============================================================================
 # Normalisation
@@ -748,8 +747,7 @@ function _seed(; nodes = (), frames = (), shells = (), loads = (), factor = 0.0)
                          factor = factor)
 end
 
-"""Shell meshing: Shell from corners (graded, interior node, hole), Shell from
-points/triangles, VaultShell, get_vault_mesh_data; then solve one meshed plate."""
+"""Shell meshing: Shell from corners (graded, interior node, hole), VaultShell, get_vault_mesh_data; then solve one meshed plate."""
 function snap_meshing!(R)
     d = sub!(R, "meshing")
     sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 2400u"kg/m^3", name = :c150)
@@ -762,9 +760,6 @@ function snap_meshing!(R)
                                     refinement_edge_length = 0.4, refinement_radius = 1.0))
     rec_mesh("hole", Shell(corners(), sec; target_edge_length = 1.0,
                            holes = [[(2.0, 1.5), (3.5, 1.5), (3.5, 2.6), (2.0, 2.6)]]))
-    pts = [(0.0, 0.0, 0.0), (2.0, 0.0, 0.1), (2.0, 1.5, 0.0), (0.0, 1.5, 0.2), (1.0, 0.7, 0.3)]
-    tris = [(1, 2, 5), (2, 3, 5), (3, 4, 5), (4, 1, 5)]
-    rec_mesh("points_tris", Shell(pts, tris, sec, [1, 2]))
     vc() = (N(0.0, 0.0, 0.0, :pinned), N(5.0, 0.0, 0.0, :pinned), N(5.0, 3.0, 0.0, :pinned), N(0.0, 3.0, 0.0, :pinned))
     vs = VaultShell(vc(), sec, (1.0, 0.0), 0.75; target_edge_length = 0.8)
     rec_mesh("vault", vs)
@@ -908,17 +903,17 @@ function snap_tributary!(R)
     return d
 end
 
-"""A-7 step-4 coverage: ShellPatch, mesh adapters (SimpleMesh, Triangulation),
-degenerate-shell collapse and non-SI shell and load inputs (recorded as the base
+"""A-7 step-4 coverage: ShellPatch, degenerate-shell collapse and non-SI shell and load inputs (recorded as the base
 computes them)."""
 function snap_step4!(R)
     d = sub!(R, "step4")
     sec = ShellSection(0.2u"m", 30u"GPa", 0.2; ρ = 2400u"kg/m^3")
     stiff = ShellSection(0.4u"m", 30u"GPa", 0.2; ρ = 2400u"kg/m^3", name = :stiff)
     corners() = (N(0.0, 0.0, 0.0, :fixed), N(6.0, 0.0, 0.0, :fixed), N(6.0, 4.0, 0.0, :fixed), N(0.0, 4.0, 0.0, :fixed))
-    # --- ShellPatch: Meshes.Ngon (m and ft) and Quantity methods
-    ngon = Meshes.Ngon(Point(1.0u"m", 1.0u"m"), Point(2.0u"m", 1.0u"m"), Point(2.2u"m", 1.8u"m"), Point(1.0u"m", 1.8u"m"))
-    ngon_ft = Meshes.Ngon(Point(13.0u"ft", 4.0u"ft"), Point(16.0u"ft", 4.0u"ft"), Point(16.0u"ft", 7.0u"ft"), Point(13.0u"ft", 7.0u"ft"))
+    # --- ShellPatch: polygon vertices (given in m and in ft, read in m) and Quantity methods
+    loop_m(xy, unit) = [(ustrip(u"m", x * unit), ustrip(u"m", y * unit)) for (x, y) in xy]
+    ngon = loop_m([(1.0, 1.0), (2.0, 1.0), (2.2, 1.8), (1.0, 1.8)], u"m")
+    ngon_ft = loop_m([(13.0, 4.0), (16.0, 4.0), (16.0, 7.0), (13.0, 7.0)], u"ft")
     patches = [ShellPatch(ngon, stiff; id = :ngon), ShellPatch(ngon_ft, stiff; id = :ngon_ft),
                ShellPatch(4.6u"m", 2.9u"m", 0.6u"m", 0.5u"m", stiff; id = :q),
                ShellPatch(3.0u"ft", 10.0u"ft", 2.0u"ft", 2.0u"ft", stiff; id = :q_ft)]
@@ -930,16 +925,6 @@ function snap_step4!(R)
     pm = Model(get_nodes(ps), ps, Asap.AbstractLoad[AreaLoad(ps, 4e3u"Pa")])
     solve!(pm)
     rec_model!(sub!(d, "patched_static"), pm; elements = false)
-    # --- Shell(::SimpleMesh, …)
-    mp = [Meshes.Point(0.0, 0.0, 0.0), Meshes.Point(1.0, 0.0, 0.0), Meshes.Point(0.5, 1.0, 0.2),
-          Meshes.Point(1.5, 1.0, 0.1), Meshes.Point(2.0, 0.0, 0.0)]
-    conn = [Meshes.connect((1, 2, 3)), Meshes.connect((2, 4, 3)), Meshes.connect((2, 5, 4))]
-    sm = Meshes.SimpleMesh(mp, conn)
-    rec_mesh!(d, "simplemesh_xy", Shell(sm, sec))
-    rec_mesh!(d, "simplemesh_idx", Shell(sm, sec, [1, 5]; support_type = :fixed))
-    mpf = [Meshes.Point(0.0u"ft", 0.0u"ft", 0.0u"ft"), Meshes.Point(3.0u"ft", 0.0u"ft", 0.0u"ft"),
-           Meshes.Point(1.5u"ft", 3.0u"ft", 0.5u"ft")]
-    rec_mesh!(d, "simplemesh_ft", Shell(Meshes.SimpleMesh(mpf, [Meshes.connect((1, 2, 3))]), sec, :none))
     # --- collapse_degenerate_shells!
     p = N(0.0, 0.0, 0.0); q = N(1e-5, 0.0, 0.0); r = N(8.0, 0.0, 0.0); s_ = N(0.0, 2.0, 0.0); t = N(2.0, 2.0, 0.0)
     far3 = N(24.0, 0.0, 0.0); up = N(0.0, 1.0, 0.0); over = N(1.0, 1.0, 0.0)

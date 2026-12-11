@@ -134,22 +134,6 @@ Asap.ShellTri3(nodes::NTuple{3, Asap.Node}, thickness::Quantity,
 # Shell meshing (A-7 step 4): coordinates and lengths in m
 # -----------------------------------------------------------------------------
 
-_points_m(pts::Vector{<:NTuple{3, Quantity}}) =
-    [(ustrip(u"m", p[1]), ustrip(u"m", p[2]), ustrip(u"m", p[3])) for p in pts]
-_points_m(pts::Vector{<:AbstractVector{<:Quantity}}) =
-    [(ustrip(u"m", p[1]), ustrip(u"m", p[2]), ustrip(u"m", p[3])) for p in pts]
-function _points_m(pts::AbstractMatrix{<:Quantity})
-    size(pts, 2) == 3 || error("Point matrix must have 3 columns (x, y, z)")
-    return [(ustrip(u"m", pts[i, 1]), ustrip(u"m", pts[i, 2]), ustrip(u"m", pts[i, 3]))
-            for i in 1:size(pts, 1)]
-end
-
-Asap.Shell(points::Union{Vector{<:NTuple{3, Quantity}}, Vector{<:AbstractVector{<:Quantity}},
-                         AbstractMatrix{<:Quantity}},
-           triangles::Union{Vector{<:NTuple{3, Int}}, Vector{<:AbstractVector{Int}}},
-           section::Asap.ShellSection, supports::Union{Symbol, Vector{Int}} = :xy_plane; kwargs...) =
-    Asap.Shell(_points_m(points), triangles, section, supports; kwargs...)
-
 Asap.ShellPatch(cx::Quantity, cy::Quantity, c1::Quantity, c2::Quantity,
                 section::Asap.ShellSection; id::Symbol = :patch) =
     Asap.ShellPatch(Float64(ustrip(u"m", cx)), Float64(ustrip(u"m", cy)),

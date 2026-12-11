@@ -4,7 +4,7 @@
 #   SNAP_ENV=<env dir> snapshot/run.sh [base_ref] [--rtol=1e-12]
 #
 # base_ref   git ref to compare against (default: the contents of snapshot/BASE_REF)
-# SNAP_ENV   a Julia environment with Asap, Unitful, ForwardDiff and Meshes (required;
+# SNAP_ENV   a Julia environment with Asap, Unitful and ForwardDiff (required;
 #            e.g. one of the test envs). It is copied twice; each copy has Asap
 #            dev'd to one of the two trees, so both runs use the same dependency
 #            versions. The original environment is not touched.
@@ -28,7 +28,7 @@ for a in "$@"; do
     *) BASE="$a" ;;
   esac
 done
-: "${SNAP_ENV:?set SNAP_ENV to a Julia environment with Asap, Unitful, ForwardDiff and Meshes}"
+: "${SNAP_ENV:?set SNAP_ENV to a Julia environment with Asap, Unitful and ForwardDiff}"
 SNAP_THREADS="${SNAP_THREADS:-4}"
 if [ -z "${JULIA:-}" ]; then
   if [ -x "$HOME/.juliaup/bin/julia" ]; then JULIA="$HOME/.juliaup/bin/julia"; else JULIA="julia"; fi

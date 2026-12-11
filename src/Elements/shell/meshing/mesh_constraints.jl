@@ -15,15 +15,10 @@ fall inside the polygon receive `section` instead of the main shell section.
 
 # From polygon vertices (any simple polygon, e.g. a circular approximation)
 `vertices` is a `Vector{NTuple{2,Float64}}` in m, either orientation; `center` is
-its area centroid. With Meshes loaded, `AsapMeshesExt` also accepts a `Meshes.Ngon`,
-converted to these vertices in m.
+its area centroid.
 ```julia
 stiff = ShellSection(0.5, 200e9, 0.3; ρ=7850.0)
 patch = ShellPatch([(2.75, 2.75), (3.25, 2.75), (3.25, 3.25), (2.75, 3.25)], stiff)
-
-using Meshes   # loads AsapMeshesExt
-patch = ShellPatch(Quadrangle(Point(2.75, 2.75), Point(3.25, 2.75),
-                              Point(3.25, 3.25), Point(2.75, 3.25)), stiff)
 ```
 
 # From center + dimensions (rectangular shorthand, in m; Unitful lengths via AsapUnitfulExt)
