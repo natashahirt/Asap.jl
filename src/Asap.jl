@@ -116,7 +116,9 @@ export rotational_stiffness
 export ShellSection
 export ShellPatch
 export Shell
+export remesh_region
 export collapse_degenerate_shells!
+export shell_shape_ok
 export VaultShell
 export get_vault_mesh_data
 export get_nodes
