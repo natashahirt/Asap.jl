@@ -1,0 +1,213 @@
+# Asap conventions: axes, degrees of freedom, signs
+
+Read from the code at `main` 12bdf6a (piece 0 of the production review, 11 Dec 2026).
+Every statement cites the line that sets it; paths are under `src/` (file names are unique there except `types.jl` and `recovery.jl`, written with their folder). Where the code disagrees with itself, or a
+convention is a trap for a caller, it is listed under **Findings** (§9); nothing is fixed
+here. Area sessions check their code against this document; a change to a convention
+changes this document in the same commit.
+
+## 1. Units and global axes
+
+- Every number inside Asap is a plain `Float64` in SI: m, N, Pa, kg, s, rad; moments N·m,
+  stiffnesses N/m and N·m/rad (`Asap.jl:8-16`). Keyword arguments and seeds take SI numbers
+  and refuse Quantities (`_si_number`, `Asap.jl:20-28`).
+- Global axes X, Y, Z, right-handed. Gravity acts along −Z with g = 9.80665 m/s²
+  (`_STANDARD_GRAVITY`, `Asap.jl:18`; `GravityLoad` "negative global Z", `loads.jl:69`).
+  Nothing in the solver assumes Z is up except the gravity loads and the default load
+  directions below.
+
+## 2. Degrees of freedom
+
+- **Node:** six DOFs, in the order `(u_X, u_Y, u_Z, θ_X, θ_Y, θ_Z)`, global axes
+  (`nodes.jl:5-19, 28-33`). Node `i` (its position in `model.nodes`) owns global DOFs
+  `6(i−1)+1 … 6(i−1)+6` (`dof_indexing.jl:62-65`).
+- **Fixity:** `node.dof[k] == true` means DOF `k` is **free**, `false` restrained
+  (`fixDict`, `nodes.jl:52-60`: `:fixed` is all `false`, `:free` all `true`, `:pinned`
+  translations restrained and rotations free). `:xfixed` restrains only u_X; `:xfree`
+  frees only u_X. See finding C-8.
+- **Frame element:** 12 DOFs, node `nodeStart` then `nodeEnd`, each in the node order above
+  (`element.globalID = [start.globalID; end.globalID]`, `dof_indexing.jl:69`; local order
+  "1-6 node i, 7-12 node j, each (u_x, u_y, u_z, θ_x, θ_y, θ_z)", `K.jl:326`).
+- **Shell element (`ShellTri3`, `CompositeShellTri3`):** 18 DOFs, corner nodes 1, 2, 3 in
+  the element's node order, each `[u, v, w, θx, θy, θz]` (`shell.jl:52`,
+  `populate_globalID!`, `shell.jl:1052-1053`). The MITC3+ bubble rotations are local DOFs
+  19–20, condensed out before assembly (`shell.jl:521, 672`).
+- **Spring:** stiffness `[k_X, k_Y, k_Z, k_θX, k_θY, k_θZ]` on the node's six global DOFs
+  (`spring.jl:58`); a 3-vector gives the translations only (`spring.jl:67-68`).
+- **Rigid link:** the release tuple is per global DOF of the slave, in node order;
+  `true` = released (the slave DOF stays independent), `false` = tied (`elements.jl:141-144`).
+- **Floor condensation:** two in-plane DOFs per floor node along `(e1, e2)`; a full-floor
+  vector has entries `2j−1` (e1) and `2j` (e2) for `nodes[j]`, nodes in first appearance in
+  element order (`floor_condensation.jl:105-107`); the condensed `S` is in the order of the
+  retained nodes as the caller gives them (`floor_condensation.jl:95`), row of a
+  (node, axis) pair by `floor_dof_index` (`:765-768`).
+
+## 3. Frame elements
+
+### 3.1 Local axes
+
+- Local x runs from `nodeStart` to `nodeEnd` (`_chord`, `utilities.jl:15`;
+  `lcs!`, `utilities.jl:101-102`).
+- Roll Ψ defaults to π/2 (`elements.jl:113`). The axes are (`_lcs_unit`,
+  `utilities.jl:68-84`; the same matrix as rows of `_frame_Λ`, `R.jl:25-47`):
+  - general member: z̄ = x × Y (normalised), ȳ = z̄ × x; then
+    y = cos Ψ·ȳ + sin Ψ·z̄, z = −sin Ψ·ȳ + cos Ψ·z̄. At Ψ = π/2: **y = z̄ = unit(x × Y)**,
+    **z = −ȳ**.
+  - member within `FRAME_Y_ALIGNED_TOL = 1e-6` of ±Y (`‖x × Y‖ < 1e-6`, `R.jl:10, 15`):
+    x is snapped to C·Y with C = x_Y, y = (−C cos Ψ, 0, sin Ψ), z = (C sin Ψ, 0, cos Ψ).
+    At Ψ = π/2: **y = +Z**, z = C·X.
+- Consequences at the default roll (derived from the lines above; checked by
+  MenegrothAnalysis on spans along ±X and ±Y, `floor_response.jl:55-71`):
+  - horizontal member not along Y: y = sign(x_X)·Z. A member along +X has y = +Z, along −X
+    has y = −Z.
+  - horizontal member along ±Y: y = +Z for both directions.
+  - vertical member (x = +Z): y = −X, z = −Y.
+  See finding C-2.
+- The 12×12 rotation `R` holds Λ (rows x, y, z in global components) on its four diagonal
+  blocks (`_fill_R12!`, `R.jl:56-63`), so `u_local = R·u_global`.
+
+### 3.2 Section properties and bending planes
+
+- `Ix` is the **strong-axis** inertia and `Iy` the weak (`section.jl:12-13, 40-41`). The
+  stiffness uses I3 = `Ix` for bending in the local **x–y** plane (displacement u_y,
+  rotation θ_z) and I2 = `Iy` for the **x–z** plane (u_z, θ_y)
+  (`K.jl:346`, `_frame_local_K!` `K.jl:358-360`, natural modes `K.jl:80-89, 108-117`).
+  So `Ix` is the inertia about local **z**, `Iy` about local **y**. See finding C-1.
+- Shear areas: `Ay` with the x–y plane (`Phi3 = 12EI3/(G·Ay·L²)`), `Az` with x–z
+  (`K.jl:147-148`). Timoshenko only when both are finite (`section.jl:59`,
+  `K.jl:162-168`).
+
+### 3.3 End releases
+
+Released local DOFs (condensed out of the fixed-fixed matrix, `K.jl:325-330`):
+`:fixedfree` θ_y, θ_z at the end node; `:freefixed` at the start node; `:freefree` and
+`:joist` both ends. Torsion is dropped member-wide (G·J = 0) for `:fixedfree`, `:freefixed`
+and `:freefree`, kept for `:joist`, `:fixedfree_torsion`, `:freefixed_torsion`
+(`elements.jl:24-30`, `K.jl:363-367`).
+
+### 3.4 Eccentricity
+
+`eccentricity = (e_start_f1, e_end_f1, e_f2, e_f3)` in m, local axes: axial offsets at the
+start and end along **+x** at both ends, and one transverse offset along local y (`e_f2`)
+and z (`e_f3`) for the whole member (`elements.jl:55-58, 93`). The member end moves as a
+rigid arm, `u_member = u_node + θ × e` (`eccentricity_transformation!`, `K.jl:216-243`;
+`utilities.jl:145-148`). Because local y depends on direction (§3.1), a physical "up"
+offset must be signed per member (`orient_up_eccentricity`, `utilities.jl:139-171`).
+
+### 3.5 End forces (`element.forces`)
+
+`forces = R·(K·u_e + Q)` (`post_process_elements!`, `postprocessing.jl:89-102`): the
+12 forces the nodes apply **to the element**, in local axes, in DOF order. `Q` is the
+fixed-end force vector in global axes (`elements.jl:87`); the assembled `Pf` enters the
+system as `S·u = P − Pf` (`reactions!`, `postprocessing.jl:39, 56`). `axial_force =
+forces[7]`, the end-node axial force: positive in tension (`utilities.jl:201-203`).
+
+### 3.6 Internal forces (`P, Vy, Vz, T, My, Mz` at a station x from the start node)
+
+Set by the one kernel `_internal_forces_Ku!` (`force_analysis/recovery.jl:116-147`). With f̃ the start-end
+forces on the element (local; on the offset line for an eccentric member, `force_analysis/recovery.jl:85-88`):
+
+    P = −f̃₁,  Vy = f̃₂,  Vz = f̃₃,  T = −f̃₄,  My = Vy·x − f̃₆,  Mz = Vz·x + f̃₅
+
+(`force_analysis/recovery.jl:90, 128-141`), plus each member load's field (`accumulate_force!`,
+`load_contributions.jl:174-200`). From the free body of `[0, x]`:
+
+- `P` > 0 is tension.
+- `T` is the right-hand torque about +x acting on the +x face.
+- `My` is the moment in the **x–y plane** (vector along local z) and `Mz` in the **x–z
+  plane** (vector along local y). Both are **positive with tension on the negative face**:
+  `My` > 0 puts the −y fibres in tension, `Mz` > 0 the −z fibres. With local y = +Z (a beam
+  along +X or ±Y at Ψ = π/2) `My` is sagging-positive. See C-1, C-3.
+- `dMy/dx = Vy`, `dMz/dx = Vz` (`My = Vy·x − f̃₆`, and `VLine` = −∫w with `MLine` its
+  integral, `force_functions.jl`). So `Vy` > 0 is the shear acting along −y on the +x face.
+- Recovery rows `:P … :Mz` use the same kernel (`recovery_map.jl:22`). End forces are the
+  rows at ξ = 0 and 1.
+
+## 4. Shell elements
+
+### 4.1 Element frame and normal
+
+`_shell_axes` (`shell.jl:285-310`, function at `:291`): x̂ along edge 1→2; ẑ = x̂ × (p₃ − p₁), normalised (the
+normal); ŷ = ẑ × x̂. So the normal follows the node winding: counter-clockwise seen from
++Z gives ẑ = +Z (`shell.jl:58`). Each element has its own x̂, so neighbouring elements have
+different in-plane axes. The 18×18 `R` rotates each node's six DOFs by the same 3×3
+(`_build_transformation!`, `shell.jl:851-875`).
+
+Winding from the built-in meshers: the constrained Delaunay mesher takes
+`DT.each_solid_triangle` (`mesh_refinement.jl:90`), which DelaunayTriangulation returns
+positively oriented; the structured mesher writes every triangle counter-clockwise
+(`structured_mesh.jl:72-79`). A horizontal floor from either has ẑ = +Z. See C-6.
+
+### 4.2 Resultants
+
+Centroid resultants `[Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz]` in N/m, N·m/m, N/m, in the
+**element frame** (`shell.jl:754-759`, `recovery_map.jl:24`, `shell_forces/types.jl:62-81`):
+
+- curvatures κxx = ∂θy/∂x, κyy = −∂θx/∂y, κxy = ∂θy/∂y − ∂θx/∂x (`_Bbmat!`,
+  `shell.jl:376-389`), i.e. u = z·θy, v = −z·θx, so ε = ε₀ + z·κ;
+- **Mxx > 0 puts the +z face in tension** (`shell_forces/types.jl:80-81`; surface stresses
+  σ_top = N/t + 6M/t² at z = +t/2, `stress_invariants.jl:60, 76, 80`). With ẑ = +Z
+  (a horizontal floor from the meshers) shell moments are **hogging-positive**. See C-3.
+- Qxz > 0 acts along +z on the +x face (`shell_forces/types.jl:81`).
+- Displacement summaries (`ShellDisplacements`) are corner means in the element frame
+  (`shell_forces/types.jl:104-112`).
+
+## 5. Loads
+
+- `NodeForce` [F_X, F_Y, F_Z] (N) and `NodeMoment` [M_X, M_Y, M_Z] (N·m), global
+  (`loads.jl:15, 35`).
+- `LineLoad` [w_X, w_Y, w_Z] (N/m), global, along the whole member (`loads.jl:52`).
+- `PointLoad` [P_X, P_Y, P_Z] (N), global, at `position` ∈ (0, 1) × length from the start
+  node (`loads.jl:89-102`).
+- `TributaryLoad`: intensity `widths[i]·pressure` at normalised `positions[i]`, along unit
+  `direction` (default (0, 0, −1)) (`loads.jl:107-154`); distributed moments are global,
+  per length per Pa (`loads.jl:154`).
+- `AreaLoad` on shells: `pressure` (Pa) per true (sloped) area along `direction`, default
+  −Z (`loads.jl:237-254`).
+- `strip_split`: `pressure` in Pa acting along −z; cell outline in either winding; edge `i`
+  runs from vertex `i` to `i + 1` (`strip_split.jl:198-222`).
+
+## 6. Results
+
+- `model.u`: global DOFs (m, rad); `node.displacement` its six entries
+  (`postprocessing.jl:68-79`).
+- Reactions: **the force the support applies to the structure**, at restrained DOFs only,
+  `(Gᵀ((S + K_G)u − (P − Pf)))[d]` (`postprocessing.jl:34-45`, recovery row `:reaction`,
+  `recovery_map.jl:20`).
+- Spring force row: the force the spring exerts on the structure, −k·u
+  (`recovery_map.jl:21`).
+- Deflection rows: k = 1–3 global X, Y, Z; 4–6 local x, y, z (`recovery_map.jl:23`).
+
+## 7. Rigid links and condensation
+
+- Rigid link, slave B tied to master A: u_B = u_A + θ_A × r_AB, θ_B = θ_A, with
+  r_AB = position_B − position_A (`rigidlink.jl:16, 56`).
+- Floor condensation axes: a horizontal floor uses e1 = X, e2 = Y, normal Z exactly; a
+  tilted planar floor takes the best-fit normal n, e1 = X projected on the plane (Y if X is
+  nearly normal), e2 = n × e1 (`floor_condensation.jl:26-34`).
+
+## 8. Where a caller converts
+
+The engine's core convention (framework §16.2, member forces: z = +Z for a horizontal
+member, y = z × x, My sagging-positive, Mz tension at −y) differs from Asap's frame
+convention; MenegrothAnalysis converts once at the boundary (`core_forces`,
+`analysis/MenegrothAnalysis/src/floor_response.jl:55-71`). Proposal 0037 converts shell
+moments (hogging-positive) for Wood–Armer (sagging-positive) once, at the boundary.
+
+## 9. Findings
+
+None of these is fixed in piece 0. "Silent" means it can change a reported number without
+an error.
+
+| Id | Finding | Where | Silent? |
+|---|---|---|---|
+| C-1 | **Frame moment names disagree with the kernel.** `ElementInternalForces` documents `My` as "Bending moment about local Y" and `Mz` as "about local Z", but the kernel builds `My` from `Vy` and f̃₆ (the x–y plane, vector along local z) and `Mz` from `Vz` and f̃₅ (vector along local y). The section names follow strength, not axes: `Ix` (strong) is the inertia about local z, used for u_y, and is the one `My` deflects with (`displacements.jl:78`). | `force_analysis/recovery.jl:15-18` vs `force_analysis/recovery.jl:90, 139-140`; `section.jl:12-13` vs `K.jl:346, 358-360` | no, if a caller reads the kernel; yes for a caller who trusts the docstring |
+| C-2 | **Local axes jump at the Y-aligned branch.** Off the branch, a horizontal member has y = sign(x_X)·Z; on it (within 1e-6 of ±Y), y = +Z. A member 1e-5 rad off +Y towards −X has y = −Z, the same member 1e-7 rad off has y = +Z. Global results are unchanged; every local-frame output (signs of `Vy`, `My`, `Vz`, `Mz`, the meaning of `e_f2`, `e_f3`) flips. Production bar 3 (invariance under rotation) fails for local outputs. | `utilities.jl:68-84`, `R.jl:15, 30-46` | yes, for a caller reading local results of a member near ±Y |
+| C-3 | **Frames and shells use opposite moment signs.** Frame `My`/`Mz` > 0 puts the negative local face in tension; shell `Mxx` > 0 the +z face. With y = +Z for a beam and ẑ = +Z for a slab, a beam's sagging moment is positive and a slab's sagging moment is negative. | `force_analysis/recovery.jl:139-140`; `shell_forces/types.jl:80-81`, `shell.jl:376-389` | no, each is documented; a trap for any read that combines a beam and a slab (0037 strip / T-beam reads) |
+| C-4 | Shell docstrings name moment axes without sign: `Mxx` "about local Y axis" (true: its vector on the +x face is +y), `Myy` "about local X axis" (its vector on the +y face is −x). | `shell_forces/types.jl:71-72` | no |
+| C-5 | Shell resultants are in each element's own frame (x̂ along edge 1→2). A point read that averages or weights centroid rows across elements adds components in different axes unless it rotates them first. | `shell.jl:285-310`, `recovery_map.jl:24` | yes, for a caller that sums `Mxx` rows of neighbouring elements (interface gap G-3) |
+| C-6 | **The shell normal is the winding, and nothing checks it.** The built-in meshers emit counter-clockwise triangles, but no assertion holds them to it, and `Shell(points, triangles)` takes any winding: a mesh with mixed winding flips the sign of `M`, `Q` and the local `w` of the reversed elements. | `shell.jl:298-301`; `mesh_adapters.jl:89-101` | yes |
+| C-7 | The closed-form member-load fields take the transverse load as positive along **−y / −z**, while the axial field takes +x: `_rotate_to_local` negates the y and z components only. The results are consistent; the sign flip is hidden in a helper named "rotate to local". | `force_analysis/types.jl:13-20`; `load_contributions.jl:193-199`; `displacements.jl:74, 103, 221` | no |
+| C-8 | `Node` docstring calls `dofs` "DOF fixities", but `true` means free (and `:xfree` frees only x while `:xfixed` restrains only x). | `nodes.jl:10` vs `nodes.jl:52-60` | no (a caller passing a Bool vector by the docstring gets the supports inverted, which is loud only if it leaves a mechanism) |
+| C-9 | Axial eccentricities are accepted by the stiffness (`Te` uses `e_f1_1`, `e_f1_2`) but refused by force and deflection recovery. | `K.jl:216-243` vs `force_analysis/recovery.jl:65-73` | no (recovery throws) |
+| C-10 | Timoshenko needs both shear areas finite; with one finite the stiffness silently uses Bernoulli–Euler in both planes. | `K.jl:162-168`, `section.jl:59` | yes |
