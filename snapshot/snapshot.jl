@@ -774,7 +774,7 @@ function _seed(; nodes = (), frames = (), shells = (), loads = (), factor = 0.0)
 end
 
 """Shell meshing: Shell from corners (graded, interior node, hole), Shell from
-points/triangles, VaultShell, get_vault_mesh_data; then solve one meshed plate."""
+points/triangles; then solve one meshed plate."""
 function snap_meshing!(R)
     d = sub!(R, "meshing")
     sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 2400u"kg/m^3", name = :c150)
@@ -790,10 +790,6 @@ function snap_meshing!(R)
     pts = [(0.0, 0.0, 0.0), (2.0, 0.0, 0.1), (2.0, 1.5, 0.0), (0.0, 1.5, 0.2), (1.0, 0.7, 0.3)]
     tris = [(1, 2, 5), (2, 3, 5), (3, 4, 5), (4, 1, 5)]
     rec_mesh("points_tris", Shell(pts, tris, sec, [1, 2]))
-    vc() = (N(0.0, 0.0, 0.0, :pinned), N(5.0, 0.0, 0.0, :pinned), N(5.0, 3.0, 0.0, :pinned), N(0.0, 3.0, 0.0, :pinned))
-    vs = VaultShell(vc(), sec, (1.0, 0.0), 0.75; target_edge_length = 0.8)
-    rec_mesh("vault", vs)
-    harvest!(d, "vault_mesh_data", get_vault_mesh_data(vc(), (1.0, 0.0), 0.6; target_edge_length = 0.9))
     # solve a meshed plate
     shells = Shell(corners(), sec; target_edge_length = 1.0)
     nodes = get_nodes(shells)

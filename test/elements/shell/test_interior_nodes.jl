@@ -172,10 +172,6 @@ using Unitful
             @test_throws r"is in no mesh triangle" Asap.Shell(corners(), sec;
                 interior_nodes = [nd], kw..., h...)
         end
-        # Vaults place their interior Nodes the same way.
-        c = corners()
-        @test_throws r"share a mesh point" Asap.VaultShell(c, sec, (1.0, 0.0), 0.5;
-            interior_nodes = [Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)])
     end
     
     @testset "A Node on the outer edge is a boundary vertex" begin
@@ -184,17 +180,13 @@ using Unitful
         # so such a Node a hair outside the outline was cut away with the exterior:
         # silently not connected to the slab, and a throw since the kept-node check.
         # It is now a boundary vertex at its own coordinates.
-        L, W, rise = 4.0, 3.0, 0.5
+        L, W = 4.0, 3.0
         sec = Asap.ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
         corners() = Tuple(Asap.Node([x * u"m", y * u"m", 0.0u"m"], :pinned)
                           for (x, y) in ((0.0, 0.0), (L, 0.0), (L, W), (0.0, W)))
-        vault_z(x) = 4rise / L^2 * x * (L - x)     # VaultShell profile, span along x
         builders = (
             (z = (x, y) -> 0.0,
-             mesh = (c, nds; kw...) -> Asap.Shell(c, sec; interior_nodes = nds, kw...)),
-            (z = (x, y) -> vault_z(x),
-             mesh = (c, nds; kw...) -> Asap.VaultShell(c, sec, (1.0, 0.0), rise;
-                                                       interior_nodes = nds, kw...)))
+             mesh = (c, nds; kw...) -> Asap.Shell(c, sec; interior_nodes = nds, kw...)),)
         # Plan area of a triangle (m²), and its shape quality 4√3·A / Σ edge² in plan
         # (1 equilateral, 0 flat): a sub-µm kink in the boundary must not leave slivers.
         function tri_area(el)
@@ -298,18 +290,16 @@ using Unitful
             m = Asap.Model(ns, shells, Asap.AbstractLoad[Asap.AreaLoad(shells, 5000.0u"Pa"; direction = (0.0, 0.0, -1.0))])
             Asap.solve!(m)
             @test sum(nd.reaction[3] for nd in m.nodes) ≈ 5000.0 * sum(el.area for el in shells) rtol = 1e-9
-            # VaultShell takes a rectangular plan.
+            # Rectangular plans (checked on the deleted VaultShell, the same 2-D mesh): no fin.
             b[2][2] == b[1][2] && b[3][1] == b[2][1] || continue
-            vs = Asap.VaultShell(mk(b), sec, (1.0, 0.0), 0.5; target_edge_length = h)
-            @test count(nd -> on_edge(nd, b), Asap.get_nodes(vs)) == 4n
-            @test minimum(quality3d, vs) > 0.1
+            @test minimum(quality3d, shells) > 0.1
         end
-        # (a) A 2.0 m × 3.06 m vault on four pinned corners, free edges: no fin, and
+        # (a) A 2.0 m × 3.06 m plate on four pinned corners, free edges: no fin, and
         # the mesh is symmetric under a half turn, so diagonal corners carry equal
-        # reactions to rounding (they differed by 0.1–0.3 %).
+        # reactions to rounding (on the deleted vault mesher they differed by 0.1–0.3 %).
         for h in (0.3, 0.5)
             c = mk([(0.0, 0.0), (2.0, 0.0), (2.0, 3.06), (0.0, 3.06)])
-            vs = Asap.VaultShell(c, sec, (1.0, 0.0), 0.5; target_edge_length = h, edge_support_type = :free)
+            vs = Asap.Shell(c, sec; target_edge_length = h, edge_support_type = :free)
             @test minimum(quality3d, vs) > 0.1
             m = Asap.Model(Asap.get_nodes(vs), vs, Asap.AbstractLoad[Asap.AreaLoad(vs, 5000.0u"Pa"; direction = (0.0, 0.0, -1.0))])
             Asap.solve!(m)

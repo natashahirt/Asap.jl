@@ -273,25 +273,13 @@
             end
         end
         @test Shell(pts_mm, tris, sec)[1].nodes[1].dof[1:3] == [false, false, false]   # z≈0 pinned
-        # Vault rise: a Unitful length is read in m
         corners() = (Node([0.0, 0.0, 0.0], :pinned), Node([6.0, 0.0, 0.0], :pinned),
                      Node([6.0, 4.0, 0.0], :pinned), Node([0.0, 4.0, 0.0], :pinned))
-        v_ft = VaultShell(corners(), sec, (1.0, 0.0), 2.5u"ft"; target_edge_length = 1.0)
-        v_m = VaultShell(corners(), sec, (1.0, 0.0), 2.5 * ft; target_edge_length = 1.0)
-        @test length(v_ft) == length(v_m)
-        @test maximum(n.position[3] for n in get_nodes(v_ft)) ≈
-              maximum(n.position[3] for n in get_nodes(v_m)) rtol = rtol
-        md_ft = get_vault_mesh_data(collect(corners()), (1.0, 0.0), 30.0u"inch"; target_edge_length = 1.0)
-        md_m = get_vault_mesh_data(collect(corners()), (1.0, 0.0), 30 * inch; target_edge_length = 1.0)
-        @test md_ft.faces == md_m.faces
-        @test all(isapprox(a[3], b[3]; rtol = rtol, atol = 1e-15) for (a, b) in zip(md_ft.vertices, md_m.vertices))
 
         # wrong dimension throws
         @test_throws Unitful.DimensionError ShellPatch(1u"m", 1u"m", 1u"m^2", 1u"m", sec)
         @test_throws Unitful.DimensionError Shell([(0.0u"m", 0.0u"m", 0.0u"kg"), (1.0u"m", 0.0u"m", 0.0u"m"),
                                                    (0.0u"m", 1.0u"m", 0.0u"m")], [(1, 2, 3)], sec)
-        @test_throws Unitful.DimensionError VaultShell(corners(), sec, (1.0, 0.0), 1.0u"s")
-        @test_throws Unitful.DimensionError get_vault_mesh_data(collect(corners()), (1.0, 0.0), 1.0u"m^2")
         # mixed Quantity and plain arguments throw
         @test_throws MethodError ShellPatch(1u"m", 1.0, 1u"m", 1u"m", sec)
         @test_throws MethodError Shell([(0.0u"m", 0.0, 0.0), (1.0u"m", 0.0, 0.0), (0.0u"m", 1.0, 0.0)],
@@ -302,9 +290,6 @@
         @test_throws TypeError Shell(collect(corners()), sec; target_edge_length = 0.5u"m")
         @test_throws TypeError Shell(collect(corners()), sec; target_edge_length = 0.5, refinement_edge_length = 0.1u"m")
         @test_throws TypeError Shell(collect(corners()), 4, sec; refinement_radius = 1.0u"m")
-        @test_throws TypeError VaultShell(corners(), sec, (1.0, 0.0), 1.0; target_edge_length = 0.5u"m")
-        @test_throws TypeError VaultShell(corners(), sec, (1.0, 0.0), 1.0; refinement_edge_length = 0.1u"m")
-        @test_throws TypeError get_vault_mesh_data(collect(corners()), (1.0, 0.0), 1.0; target_edge_length = 0.5u"m")
         @test_throws TypeError Shell(pts_m, tris, sec; tol = 1.0u"cm")
         fm = Model([n1, n2], [el], Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, -1.0])])
         @test_throws MethodError Asap.displacements(fm, 0.5u"m")

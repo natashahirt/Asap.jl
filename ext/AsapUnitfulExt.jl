@@ -10,8 +10,7 @@ refuse a quantity; the `Section` shear areas `Ay`/`Az` are keywords of the `Quan
 
 A-7 (docs/plan_phase0_finish.md §2.3) moves the constructors here one step at a time:
 step 1, sections and materials; step 2, nodes; step 3, elements, loads, springs,
-shells and seeds; step 4, shell meshing (raw-point `Shell`, `ShellPatch`, the vault
-rise). Mesh-size keywords and sampling increments take plain SI numbers only. Step 5
+shells and seeds; step 4, shell meshing (raw-point `Shell`, `ShellPatch`). Mesh-size keywords and sampling increments take plain SI numbers only. Step 5
 made Unitful a weak dependency of Asap: this extension loads only when Unitful is
 loaded, and Asap defines no units of its own.
 """
@@ -154,13 +153,5 @@ Asap.ShellPatch(cx::Quantity, cy::Quantity, c1::Quantity, c2::Quantity,
                 section::Asap.ShellSection; id::Symbol = :patch) =
     Asap.ShellPatch(Float64(ustrip(u"m", cx)), Float64(ustrip(u"m", cy)),
                     Float64(ustrip(u"m", c1)), Float64(ustrip(u"m", c2)), section; id = id)
-
-Asap.VaultShell(corner_input::Union{Tuple, AbstractVector}, section::Asap.ShellSection,
-                span_axis::Tuple{<:Real, <:Real}, rise::Quantity; kwargs...) =
-    Asap.VaultShell(corner_input, section, span_axis, ustrip(u"m", rise); kwargs...)
-
-Asap.get_vault_mesh_data(corners::Union{NTuple{4, Asap.Node}, Vector{Asap.Node}},
-                         span_axis::Tuple{Float64, Float64}, rise::Quantity; kwargs...) =
-    Asap.get_vault_mesh_data(corners, span_axis, ustrip(u"m", rise); kwargs...)
 
 end
