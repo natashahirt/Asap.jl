@@ -50,29 +50,6 @@ export laminate_transverse_shear_stiffness
 export laminate_inertias
 export symmetric_laminate
 
-# =============================================================================
-# POLYGONAL SECTIONS (AsapSections)
-# =============================================================================
-# Arbitrary polygonal cross-section geometry: area, inertia, centroid, plastic
-# moduli, and Sutherland-Hodgman depth/compression-zone analysis.
-include("Sections/AsapSections/AsapSections.jl")
-using .AsapSections
-# Types
-export AbstractPolygonalSection, PolygonalSection
-export SolidSection, VoidSection, CompoundSection, OffsetSection
-export SectionProperties
-# Geometry utilities
-export poly_area
-export center_at_centroid!
-export rotate_section!
-export translate_section!
-# Depth / compression-zone analysis
-export sutherland_hodgman, sutherland_hodgman_abs
-export intersection
-export depth_map, depth_map_abs
-export area_from_depth, area_from_depth_abs
-export depth_from_area
-
 include("Nodes/nodes.jl")
 include("Nodes/utilities.jl")
 export Node
