@@ -59,39 +59,56 @@ less on a shared machine.
 
 ## Noise and the threshold
 
-Current baseline: recorded at A-7 step 6 (Asap 0.5.0, plain-SI core) on the
-baseline machine (Apple M5 Pro, Julia 1.12.4, `-t 1`, one BLAS thread) over 8 runs
-of the whole suite, each in its own process, 2026-12-04, with no other Julia
-process running (checked with `ps` before each run; load average 1.5-2.8).
-`baseline.json` is the per-benchmark median of those 8 runs (allocations: the
-smallest count).
+Current baseline: recorded at Asap main 12bdf6a (0.6.0) in piece 0 of the production
+review, on the baseline machine (Apple M5 Pro, Julia 1.12.4, `-t 1`, one BLAS thread)
+over 8 runs of the whole suite, each in its own process, 2026-12-11, each run started
+only when no other Julia process was running (checked with `pgrep` before each run;
+load average 1.2-3.0 from other work). `baseline.json` is the per-benchmark median of
+those 8 runs (allocations: the smallest count). Run spreads are wider than on
+2026-12-04 (most 10-15 %, up to 24 %), so the shared machine was not as quiet as then;
+the gate's tolerance and re-run rule below are unchanged.
 
-| benchmark | median | max deviation of a run from the 8-run median | allocations | bytes |
+Against the 2026-12-04 baseline (A-7 step 6, 0.5.0) the large moves come from merged
+work, not from this re-record: `frame/process!` −78 % and `frame/solve!(reprocess)`
+−50 % (A-50 Model merge), `nonlinear/solve_pdelta!` −66 %, released `global_K!` −44 %
+and 0 allocations, `shell/demands!` −36 % and `shell/recovery_map` −31 %;
+`shell/process!` +7.7 % and `kernels/process!(ShellTri3)` +15 % (A-44 MITC3+ element).
+
+| benchmark | median | run spread | allocations | bytes |
 |---|---|---|---|---|
-| frame/process! | 62.5 ms | 19.9 % (two runs 12.7 %, 19.9 %; others ≤ 2.2 %) | 2 471 461 | 81.9 MiB |
-| frame/solve!(reprocess) | 105.0 ms | 1.6 % | 2 722 383 | varies |
-| frame/factorize! | 34.7 ms | 0.4 % | 57; 67 since 7 Dec 2026 (the A-10 pivot test: `diag(F)`, `F.p`, the result, per factorization) | varies |
-| frame/backsub | 962 µs | 2.2 % | 20 | 262 KiB |
-| shell/process! | 67.7 ms | 1.6 % | 317 120 | varies |
-| shell/factorize! | 47.3 ms | 0.4 % | 57; 67 since 7 Dec 2026 (as frame) | 102 MiB |
-| shell/backsub | 1.80 ms | 1.4 % | 20 | 708 KiB |
-| floor/condense_floor | 10.4 ms | 0.5 % | 29 837 | 30.0 MiB |
-| derivatives/displacement_tangent(10) | 20.8 ms | 1.6 % | 339 949-339 951 | varies |
-| derivatives/displacement_adjoint(1000) | 6.62 ms | 1.4 % | 107 299 | 9.2 MiB |
-| modal/modal_analysis(10) | 182 ms | 0.2 % | 390 251 | 86.4 MiB |
-| nonlinear/solve_pdelta! | 9.65 ms | 4.3 % | 302 840 | 17.0 MiB |
-| kernels/global_K!(fixedfixed) | 830 ns | 2.0 % | 0 | 0 B |
-| kernels/global_K!(fixedfree) | 2.08 µs | 2.5 % | 28 | 7.0 KiB |
-| kernels/global_K!(freefixed) | 2.07 µs | 2.7 % | 28 | 7.0 KiB |
-| kernels/global_K!(freefree) | 2.33 µs | 2.0 % | 29 | 6.1 KiB |
-| kernels/global_K!(joist) | 2.33 µs | 1.3 % | 29 | 6.1 KiB |
-| kernels/R!(Element) | 36.5 ns | 66.2 % (one run; others ≤ 0.7 %) | 2 | 80 B |
-| kernels/R!(ShellTri3) | 82.2 ns | 1.1 % | 2 | 144 B |
-| kernels/global_K!(ShellTri3) | 2.78 µs | 1.3 % | 21 | 6.3 KiB |
-| kernels/process!(ShellTri3) | 3.08 µs | 0.6 % | 39 | 7.4 KiB |
-
-On this quiet machine 2 of the 168 run-benchmark pairs were more than 15 % above
-the median (one run each of `frame/process!` and `R!(Element)`).
+| derivatives/displacement_adjoint(1000) | 6.65 ms | 15.0 % | 84 716 | 8.0 MiB |
+| derivatives/displacement_tangent(10) | 20 ms | 12.0 % | 239 401 | 28.0 MiB |
+| floor/condense_floor | 10.3 ms | 3.2 % | 29 833 | 30.0 MiB |
+| frame/backsub | 1 ms | 15.2 % | 20 | 262.5 KiB |
+| frame/demands! | 92.2 µs | 13.7 % | 0 | 0 B |
+| frame/factorize! | 35.8 ms | 13.1 % | 67 | 47.1 MiB |
+| frame/process! | 13.7 ms | 15.3 % | 60 345 | 33.1 MiB |
+| frame/recovery_map | 49.5 ms | 6.0 % | 73 782 | 27.2 MiB |
+| frame/solve!(reprocess) | 52 ms | 10.3 % | 66 542 | 81.1 MiB |
+| kernels/R!(Element) | 24.3 ns | 14.0 % | 0 | 0 B |
+| kernels/R!(ShellTri3) | 82 ns | 10.5 % | 2 | 144 B |
+| kernels/global_K!(ShellTri3) | 3.41 µs | 11.5 % | 20 | 9.1 KiB |
+| kernels/global_K!(fixedfixed) | 837 ns | 12.5 % | 0 | 0 B |
+| kernels/global_K!(fixedfree) | 1.16 µs | 11.4 % | 0 | 0 B |
+| kernels/global_K!(freefixed) | 1.12 µs | 10.1 % | 0 | 0 B |
+| kernels/global_K!(freefree) | 1.32 µs | 10.4 % | 0 | 0 B |
+| kernels/global_K!(joist) | 1.32 µs | 5.4 % | 0 | 0 B |
+| kernels/process!(ShellTri3) | 3.55 µs | 12.0 % | 28 | 9.5 KiB |
+| modal/modal_analysis(10) | 176 ms | 10.7 % | 2 843 | 76.8 MiB |
+| modal/modal_tangent(1:3  5) | 8.57 ms | 11.7 % | 44 897 | 13.5 MiB |
+| nonlinear/buckling_tangent(1  5) | 7 ms | 24.2 % | 89 994 | 18.9 MiB |
+| nonlinear/pdelta_tangent(5) | 3.33 ms | 19.7 % | 32 551 | 11.1 MiB |
+| nonlinear/solve_pdelta! | 3.24 ms | 18.2 % | 3 590 | 6.1 MiB |
+| shell/backsub | 1.87 ms | 3.6 % | 20 | 708.0 KiB |
+| shell/demands!(57600 rows  36 cells) | 7.31 ms | 0.9 % | 0 | 0 B |
+| shell/factorize! | 48.7 ms | 1.8 % | 67 | 102.5 MiB |
+| shell/process! | 72.9 ms | 3.3 % | 237 932 | 190.7 MiB |
+| shell/recovery_map(57600 rows  36 cells) | 19.3 ms | 5.6 % | 115 722 | 66.7 MiB |
+| tributary/strip_split(10-gon) | 5.82 µs | 9.4 % | 290 | 19.9 KiB |
+| tributary/strip_split(6x8) | 1.52 µs | 7.1 % | 126 | 6.6 KiB |
+| tributary/strip_split(6x8  two axes) | 11 µs | 10.9 % | 557 | 27.6 KiB |
+| tributary/strip_split(L  free edge  two holes  two axes) | 2.21 ms | 0.6 % | 5 703 | 454.5 KiB |
+| tributary/strip_split(L  two axes) | 1.22 ms | 0.5 % | 2 259 | 175.2 KiB |
 
 The tolerance and the re-run rule below were set from the first baseline (c914b3f,
 8 runs on 2026-12-03 with the machine shared with other Julia jobs, load average
