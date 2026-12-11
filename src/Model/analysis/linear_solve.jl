@@ -165,8 +165,7 @@ Writes nothing but its output (no model field, no load cache, no thread-pool scr
 Throws `ArgumentError` when `f` is not usable with `model` (another model, a stiffness or
 DOF-set change since factoring, or a record mismatch: a moved node, an edited spring, a
 changed link; see `_check_factor_use`), and when a basis load is not of `model` (its
-node, element or shells are not the model's own) or is an `AreaLoad` distributed to
-beams (S5: pass the beam loads of [`strip_split`](@ref), `split.loads`, instead).
+node, element or shells are not the model's own).
 """
 function load_matrix(model::Model, f::StiffnessFactor,
                      basis::AbstractVector{<:AbstractVector{<:AbstractLoad}})
@@ -263,8 +262,7 @@ end
 
 A basis load must be of `model` (docs/solve_plan.md §2.2, S4): a node load's node is
 `model.nodes[nodeID]`, a member load's element is the model's frame element at its
-`elementID`, an `AreaLoad`'s shells are the model's shell elements; and an `AreaLoad` is
-distributed to nodes (S5: a basis takes beam loads as `strip_split`'s `split.loads`). Throws
+`elementID`, an `AreaLoad`'s shells are the model's shell elements. Throws
 `ArgumentError` naming the caller `who`, the load and the basis column.
 """
 function _check_basis_load(model::Model, load::NodeLoad, j::Int, who::String)

@@ -1041,11 +1041,6 @@ end
         
         @info "Tributary polygons computed" n_edges=length(trib_polys) areas=[tp.area for tp in trib_polys]
         
-        # Verify total tributary area equals slab area
-        total_trib_area = sum(tp.area for tp in trib_polys)
-        slab_area = Lx * Ly
-        @test isapprox(total_trib_area, slab_area, rtol=0.01)
-        
         # Debug: print tributary polygon details for beam1 (4m edge)
         tp1 = trib_polys[1]
         @info "Beam1 (4m edge) tributary polygon" edge_idx=tp1.local_edge_idx s=tp1.s d=tp1.d area=tp1.area

@@ -34,7 +34,7 @@ end
 
 # Accumulator: net force, net moment about the reference point `o`, and the gross sums of
 # the terms: Fg = Σ‖f‖ (N), Cg = Σ‖couple‖ (N·m), Rg = Σ ρ‖f‖ (N·m, ρ the lever arm
-# from `o`). `rtol` is carried for the tributary-split balance.
+# from `o`). `rtol` is the tolerance `_eq_verdict` judges the sums by.
 mutable struct _EqSum
     o::NTuple{3, Float64}
     rtol::Float64

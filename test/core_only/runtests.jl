@@ -1,6 +1,6 @@
 # =============================================================================
-# Asap's core alone (A-7b): an environment with only Asap and Test, so neither Meshes
-# nor Unitful can load. Every geometric entry point takes plain coordinates in m.
+# Asap's core alone (A-7b): an environment with only Asap and Test, so Unitful cannot
+# load. Every geometric entry point takes plain coordinates in m.
 #
 #   julia --project=test/core_only test/core_only/runtests.jl
 # =============================================================================
@@ -10,17 +10,13 @@ using Asap
 
 _loaded(name) = any(k -> k.name == name, keys(Base.loaded_modules))
 
-@testset "Asap core without Meshes or Unitful" begin
-    @testset "nothing of Meshes or Unitful is loaded" begin
-        # this environment cannot provide them, and loading Asap did not load them
+@testset "Asap core without Unitful" begin
+    @testset "Unitful is not loaded" begin
+        # this environment cannot provide it, and loading Asap did not load it
         manifest = read(joinpath(dirname(Base.active_project()), "Manifest.toml"), String)
-        @test !occursin("[[deps.Meshes]]", manifest)
         @test !occursin("[[deps.Unitful]]", manifest)
-        @test !_loaded("Meshes")
         @test !_loaded("Unitful")
-        @test !_loaded("CoordRefSystems")
         @test Base.get_extension(Asap, :AsapUnitfulExt) === nothing
-        @test !isdefined(Asap, :Meshes)
     end
 
     @testset "plain-SI frame: cantilever tip load" begin

@@ -2,7 +2,7 @@
 Shell Creation Utilities
 ========================
 
-Convenient functions to create shell elements from corner nodes or external meshes.
+Convenient functions to create shell elements from corner nodes.
 Uses DelaunayTriangulation.jl for automatic polygon triangulation.
 Includes structured mesh generation (T3block) adapted from FinEtools.jl (Petr Krysl, MIT License).
 =#

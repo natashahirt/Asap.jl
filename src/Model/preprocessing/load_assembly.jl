@@ -204,8 +204,7 @@ end
 `populate_loads!` records, per load and in load order, every input its assembled
 nodal forces depend on, apart from node positions:
 - a type tag;
-- the `objectid` of each object it references (node, element, each shell, each
-  beam);
+- the `objectid` of each object it references (node, element, each shell);
 - the raw bits of each Float64 input, in SI: magnitude, position, widths, breakpoints,
   direction, the element's length and eccentricity (with A and ρ for GravityLoad), and for AreaLoad
   its SelfWeight g and each shell's area (and, for a SelfWeight, each shell's areal density).

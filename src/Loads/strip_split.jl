@@ -278,8 +278,7 @@ comes within the tolerance of it or of another hole, a one-axis strip free at bo
 (one axis: an unsupported strip, not taken to a node), an unsupported zone whose centroid is
 equally near (within 1e-9 relative) two beam-end nodes, or a `:freefree` beam (torsion
 released at both ends) that roots a cantilever. The length
-tolerance is `1e-6` × the outline's bounding-box diagonal (at least 1 m), as for
-`AreaLoad`. It is the one length rule of the split: points, band lines and crossings
+tolerance is `1e-6` × the outline's bounding-box diagonal (at least 1 m). It is the one length rule of the split: points, band lines and crossings
 within it are one; two edges are parallel when each one's extent across the other is within
 it; a profile segment no longer than it along its beam is not refined (it misplaces at most
 its largest width × the tolerance of load, `_refine_profile`). An edge runs along an axis
@@ -1068,8 +1067,7 @@ end
 
 Sutherland-Hodgman clip of the closed loop `poly` to the half-plane
 `s(x) = (x − m)·g ≤ 0` (`m` a point of its boundary line, `g` its outward
-normal). For the points at least as close to `p` as to `q`, `m` is the
-midpoint and `g = q − p`. Valid for non-convex loops.
+normal). Valid for non-convex loops.
 """
 function _clip_halfplane(poly::Vector{NTuple{2,T}}, m::NTuple{2,Real}, g::NTuple{2,Float64}) where {T <: Real}
     mx, my = m
@@ -1099,9 +1097,7 @@ end
 
 """
 Internal: length tolerance of the partition, `tol` times the outline's
-bounding-box diagonal (at least 1 m). The diagonal bounds every edge, so a hit
-that the parametric test in [`_line_segment_intersection`](@ref) admits past an
-edge's end lies within this distance of that end.
+bounding-box diagonal (at least 1 m).
 """
 function _partition_length_tol(polygon::Vector{NTuple{2, Float64}}, tol::Float64)
     xs = (p[1] for p in polygon)

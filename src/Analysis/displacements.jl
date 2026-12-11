@@ -486,7 +486,7 @@ element, keyed by `elementID` (the largest over elements that share an ID), for
 the displacement vector `u` of one load case and that case's `loads`.
 
 `u` can be any solved vector (service dead, live, or their sum) and the model is
-not mutated, apart from caching the tributary loads of an `AreaLoad`. Pass the
+not mutated. Pass the
 loads of the same case: the member-load term is what gives a span modelled as
 one element its own deflection. For the deflection of a sum of cases, add the
 profiles from [`element_deflection_profiles`](@ref) before taking the maximum.
