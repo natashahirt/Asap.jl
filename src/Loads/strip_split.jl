@@ -1065,3 +1065,29 @@ function _grashof_pieces(segs, bands, types::Vector{Symbol}, e::Int, na::Int, lt
     end
     return ivs, sinθ
 end
+
+"""
+    _clip_halfplane(poly, m, g) -> Vector{NTuple{2,Float64}}
+
+Sutherland-Hodgman clip of the closed loop `poly` to the half-plane
+`s(x) = (x − m)·g ≤ 0` (`m` a point of its boundary line, `g` its outward
+normal). For the points at least as close to `p` as to `q`, `m` is the
+midpoint and `g = q − p`. Valid for non-convex loops.
+"""
+function _clip_halfplane(poly::Vector{NTuple{2,T}}, m::NTuple{2,Real}, g::NTuple{2,Float64}) where {T <: Real}
+    mx, my = m
+    dx, dy = g
+    s(x) = (x[1] - mx) * dx + (x[2] - my) * dy
+    out = NTuple{2,T}[]
+    n = length(poly)
+    for k in 1:n
+        a, b = poly[k], poly[mod1(k + 1, n)]
+        sa, sb = s(a), s(b)
+        sa <= 0 && push!(out, a)
+        if (sa <= 0) != (sb <= 0)
+            t = sa / (sa - sb)  # signs differ, so sa ≠ sb
+            push!(out, (a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])))
+        end
+    end
+    return out
+end

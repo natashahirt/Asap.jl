@@ -85,15 +85,6 @@ _same(a, b) = typeof(a) == typeof(b) &&
         @test sum(t.area for t in tf) ≈ 2.5 * 4.0 + 3.5 * 2.0 rtol = 1e-12
     end
 
-    @testset "Voronoi floor boundary: Ring and Polygon = tuples" begin
-        cols = [(1.0, 1.0), (4.5, 1.0), (1.2, 3.0)]
-        ref = compute_voronoi_tributaries(cols; floor_boundary = Lxy)
-        @test _same(compute_voronoi_tributaries(cols; floor_boundary = Meshes.Ring(Lpt...)), ref)
-        @test _same(compute_voronoi_tributaries(cols; floor_boundary = Pgon(Lpt...)), ref)
-        @test_throws ArgumentError compute_voronoi_tributaries(cols;
-            floor_boundary = Pgon([Lpt, reverse(hole_pt)]))
-    end
-
     @testset "ShellPatch(::Ngon) = ShellPatch(vertices)" begin
         stiff = ShellSection(0.4, 30e9, 0.2; name = :stiff, ρ = 0.0)
         trap = [(1.0, 1.0), (2.0, 1.0), (2.2, 1.8), (1.0, 1.8)]

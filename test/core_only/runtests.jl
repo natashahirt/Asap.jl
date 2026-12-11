@@ -101,12 +101,6 @@ _loaded(name) = any(k -> k.name == name, keys(Base.loaded_modules))
         @test SpanInfo(rect; axis = (1.0, 0.0)).primary ≈ 6.0 rtol = 1e-12
         @test is_convex_polygon(rect)
         @test !is_convex_polygon([(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (1.0, 1.0), (1.0, 2.0), (0.0, 2.0)])
-        # Voronoi with a plain floor boundary: the cells tile the floor
-        vt = compute_voronoi_tributaries([(1.0, 1.0), (5.0, 1.0), (3.0, 3.0)]; floor_boundary = rect)
-        @test sum(t.area for t in vt) ≈ 24.0 rtol = 1e-12
-        # a type the core does not read is refused, naming what to load
-        err = try compute_voronoi_tributaries([(1.0, 1.0)]; floor_boundary = :not_a_loop); nothing catch e; e end
-        @test err isa ArgumentError && occursin("AsapMeshesExt", err.msg)
         err = try get_tributary_polygons_isotropic(rect; holes = [[(; x = 2.0, y = 1.0)]]); nothing catch e; e end
         @test err isa ArgumentError && occursin("hole", err.msg)
     end

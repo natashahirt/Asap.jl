@@ -923,8 +923,7 @@ function snap_sensitivity!(R)
     return d
 end
 
-"""Edge tributaries (straight skeleton, one-way, weights, holes, ring supports), spans,
-and geodesic Voronoi vertex tributaries (convex, reflex, hull, boundary columns)."""
+"""Edge tributaries (straight skeleton, one-way, weights, holes, ring supports) and spans."""
 function snap_tributary!(R)
     d = sub!(R, "tributary")
     pts(xy) = [Point(x * u"m", y * u"m") for (x, y) in xy]
@@ -976,26 +975,6 @@ function snap_tributary!(R)
     end
     d["span_hole"] = _f([get_polygon_span(pts(outer); holes = [hole]),
                          get_polygon_span(pts(outer); axis = [1.0, 0.0], holes = [pts(hole)])])
-    # geodesic Voronoi
-    vor(k, cols; kw...) = begin
-        s = sub!(d, k)
-        for t in compute_voronoi_tributaries(cols; kw...)
-            e = sub!(s, string(t.vertex_idx))
-            e["polygon"] = _f(t.polygon); e["area"] = _f(t.area); e["position"] = t.position
-        end
-    end
-    rect = [(0.0, 0.0), (12.0, 0.0), (12.0, 9.0), (0.0, 9.0)]
-    gridcols = [(x, y) for x in (0.0, 4.0, 8.0, 12.0) for y in (0.0, 4.5, 9.0)]
-    vor("voronoi_grid", gridcols; floor_boundary = rect)
-    vor("voronoi_irregular", [(1.0, 1.0), (5.5, 0.7), (10.2, 1.9), (2.3, 6.1), (7.7, 5.2), (11.0, 8.0)];
-        floor_boundary = rect)
-    lfloor = [(0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (4.0, 4.0), (4.0, 10.0), (0.0, 10.0)]
-    vor("voronoi_lshape", [(1.0, 1.0), (8.5, 1.0), (8.5, 3.0), (1.0, 8.5), (3.0, 9.0), (2.0, 3.0), (6.0, 2.0)];
-        floor_boundary = lfloor)
-    ufloor = [(0.0, 0.0), (9.0, 0.0), (9.0, 7.0), (6.0, 7.0), (6.0, 2.0), (3.0, 2.0), (3.0, 7.0), (0.0, 7.0)]
-    vor("voronoi_ushape", [(1.5, 6.0), (7.5, 6.0), (4.5, 1.0), (1.0, 1.0), (8.0, 1.0)]; floor_boundary = ufloor)
-    vor("voronoi_hull", [(0.0, 0.0), (6.0, 0.5), (5.0, 5.0), (0.5, 4.0), (2.5, 2.2)])
-    vor("voronoi_meshes_boundary", [(2.0, 2.0), (8.0, 6.0)]; floor_boundary = Meshes.Ring(pts(rect)...))
     # load kernels with plain numbers
     fm = frame_model()
     tl = filter(l -> l isa TributaryLoad, fm.loads)
@@ -1134,9 +1113,6 @@ function snap_step4!(R)
     ft["span"] = _f([get_polygon_span(pft), get_polygon_span(pft; axis = [0.0, 1.0])])
     ft["convex"] = is_convex_polygon(pft)
     ft["convex_rect"] = is_convex_polygon(pft[[1, 2, 3, 6]])
-    vt = compute_voronoi_tributaries([(1.0, 1.0), (5.0, 2.0), (1.5, 5.0)]; floor_boundary = Meshes.Ring(pft...))
-    ft["voronoi_area"] = _f([v.area for v in vt])
-    ft["voronoi_polygons"] = Dict{String, Any}(string(i) => _f(v.polygon) for (i, v) in enumerate(vt))
     return d
 end
 

@@ -162,15 +162,12 @@ include("Tributary/_tributary.jl")
 # Types
 export TributaryPolygon
 export TributaryBuffers
-export VertexTributary
 export SpanInfo
 # Edge tributaries (straight skeleton / one-way)
 export get_tributary_polygons
 export get_tributary_polygons_isotropic
 export get_tributary_polygons_one_way
 export vertices  # for converting parametric → absolute coords
-# Vertex tributaries (Voronoi)
-export compute_voronoi_tributaries
 # Span calculations
 export get_polygon_span
 export governing_spans
