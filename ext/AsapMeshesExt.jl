@@ -85,22 +85,6 @@ Asap.get_tributary_polygons_isotropic(vertices::_Points; kwargs...) =
 Asap.get_tributary_polygons_one_way(vertices::_Points; kwargs...) =
     Asap.get_tributary_polygons_one_way(Asap._plain_loop(vertices, "polygon"); kwargs...)
 
-"""
-    SpanInfo(verts::Vector{<:Meshes.Point}; kwargs...)
-
-`AsapMeshesExt`: the vertices read in plan as `(x, y)` in m, then the core method.
-"""
-Asap.SpanInfo(verts::_Points; kwargs...) =
-    Asap.SpanInfo(Asap._plain_loop(verts, "polygon"); kwargs...)
-
-"""
-    get_polygon_span(vertices::Vector{<:Meshes.Point}; kwargs...)
-
-`AsapMeshesExt`: the vertices read in plan as `(x, y)` in m, then the core method.
-"""
-Asap.get_polygon_span(vertices::_Points; kwargs...) =
-    Asap.get_polygon_span(Asap._plain_loop(vertices, "polygon"); kwargs...)
-
 # -----------------------------------------------------------------------------
 # Shell meshing
 # -----------------------------------------------------------------------------

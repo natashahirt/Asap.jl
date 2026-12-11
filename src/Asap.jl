@@ -162,16 +162,11 @@ include("Tributary/_tributary.jl")
 # Types
 export TributaryPolygon
 export TributaryBuffers
-export SpanInfo
 # Edge tributaries (straight skeleton / one-way)
 export get_tributary_polygons
 export get_tributary_polygons_isotropic
 export get_tributary_polygons_one_way
 export vertices  # for converting parametric → absolute coords
-# Span calculations
-export get_polygon_span
-export governing_spans
-export short_span, long_span, two_way_span, longer_axis_span
 # Polygon utilities
 export is_convex_polygon
 

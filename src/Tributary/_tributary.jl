@@ -1,7 +1,6 @@
 # Tributary Area Computation
 #
 # Edge Tributaries: Straight Skeleton (DCEL) and One-Way Directed
-# Span Calculations: Polygon span analysis
 # Polygon Utilities: Convexity checking, etc.
 
 include("utils.jl")
@@ -9,7 +8,6 @@ include("polygon_utils.jl")
 include("dcel.jl")
 include("isotropic.jl")
 include("one_way.jl")
-include("spans.jl")
 
 # =============================================================================
 # Main Dispatch Function

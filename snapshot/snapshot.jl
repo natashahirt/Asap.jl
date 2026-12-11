@@ -923,7 +923,7 @@ function snap_sensitivity!(R)
     return d
 end
 
-"""Edge tributaries (straight skeleton, one-way, weights, holes, ring supports) and spans."""
+"""Edge tributaries (straight skeleton, one-way, weights, holes, ring supports)."""
 function snap_tributary!(R)
     d = sub!(R, "tributary")
     pts(xy) = [Point(x * u"m", y * u"m") for (x, y) in xy]
@@ -955,15 +955,8 @@ function snap_tributary!(R)
         w = [1.0 + 0.5 * isodd(i) for i in 1:length(xy)]
         rec_tribs("oneway_x_$name", xy, get_tributary_polygons(P; axis = [1.0, 0.0]))
         rec_tribs("oneway_skew_$name", xy, get_tributary_polygons_one_way(P; axis = [1.0, 0.6], weights = w))
-        si = SpanInfo(P)
-        harvest!(d, "spaninfo_$name", si)
-        harvest!(d, "spaninfo_axis_$name", SpanInfo(P; axis = (0.6, 0.8)))
-        d["spans_$name"] = _f([get_polygon_span(P), get_polygon_span(P; axis = [1.0, 0.0]),
-                               get_polygon_span(P; axis = [0.3, 1.0]), short_span(si), long_span(si),
-                               two_way_span(si), longer_axis_span(si)])
         d["convex_$name"] = is_convex_polygon(xy)
     end
-    harvest!(d, "governing_spans", governing_spans([SpanInfo(pts(polys["rect"])), SpanInfo(pts(polys["irregular"]); axis = (1.0, 0.0))]))
     # holes and ring supports
     outer = [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)]
     hole = [(4.0, 3.0), (6.0, 3.0), (6.0, 5.0), (4.0, 5.0)]
@@ -973,8 +966,6 @@ function snap_tributary!(R)
         rec_tribs("hole_oneway_sup$(sup)", outer,
                   get_tributary_polygons(pts(outer); axis = [1.0, 0.0], holes = [pts(hole)], hole_supports = [sup]))
     end
-    d["span_hole"] = _f([get_polygon_span(pts(outer); holes = [hole]),
-                         get_polygon_span(pts(outer); axis = [1.0, 0.0], holes = [pts(hole)])])
     # load kernels with plain numbers
     fm = frame_model()
     tl = filter(l -> l isa TributaryLoad, fm.loads)
@@ -1109,8 +1100,6 @@ function snap_step4!(R)
     ft = sub!(d, "ft_points")
     harvest!(ft, "iso", get_tributary_polygons(pft))
     harvest!(ft, "oneway", get_tributary_polygons(pft; axis = [1.0, 0.0]))
-    harvest!(ft, "spaninfo", SpanInfo(pft))
-    ft["span"] = _f([get_polygon_span(pft), get_polygon_span(pft; axis = [0.0, 1.0])])
     ft["convex"] = is_convex_polygon(pft)
     ft["convex_rect"] = is_convex_polygon(pft[[1, 2, 3, 6]])
     return d

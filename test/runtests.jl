@@ -80,7 +80,6 @@ include("test_helpers.jl")
     # Tributary Geometry
     # =========================================================================
     @testset "Tributary Geometry" begin
-        include("tributary/test_spans.jl")
         include("tributary/test_tributary_balance.jl")
         include("tributary/test_ring_supports.jl")
         include("tributary/test_skeleton_flat_vertices.jl")

@@ -75,10 +75,7 @@ _same(a, b) = typeof(a) == typeof(b) &&
         @test _same(get_tributary_polygons_isotropic(Lxy; holes = [hole_pt]), ref)
         ref1 = get_tributary_polygons_one_way(Lxy; axis = [1.0, 0.0], holes = [hole_xy])
         @test _same(get_tributary_polygons_one_way(Lpt; axis = [1.0, 0.0], holes = [hole_pt]), ref1)
-        # spans and convexity
-        @test _same(SpanInfo(Lpt; axis = (1.0, 0.0), holes = [hole_pt]),
-                    SpanInfo(Lxy; axis = (1.0, 0.0), holes = [hole_xy]))
-        @test get_polygon_span(Lpt; axis = [0.0, 1.0]) === get_polygon_span(Lxy; axis = [0.0, 1.0])
+        # convexity
         @test is_convex_polygon(Lpt) === is_convex_polygon(Lxy) === false
         # the area in ft² is the area in m² of the same floor
         tf = get_tributary_polygons_isotropic([P(x / ft * u"ft", y / ft * u"ft") for (x, y) in Lxy])

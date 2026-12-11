@@ -268,6 +268,13 @@ function _one_way_profiles(loop::Vector{NTuple{2, T}}, holes::Vector{Vector{NTup
     return [sw.edge_areas[i] < 1e-12 ? none() : _assemble_profile(sw.edge_pieces[i]) for i in eachindex(loop)]
 end
 
+"""Vertex loop in meters, without a repeated closing vertex (see [`_plain_loop`](@ref))."""
+function _span_loop(vertices, what)
+    loop = _plain_loop(vertices, what)
+    length(loop) > 1 && loop[end] == loop[1] && pop!(loop)
+    return loop
+end
+
 """
 Void loops, and whether each one is a line support.
 

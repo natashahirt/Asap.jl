@@ -95,10 +95,7 @@ _loaded(name) = any(k -> k.name == name, keys(Base.loaded_modules))
         # a hole (plain tuples) is netted out
         hole = [(2.0, 1.0), (3.0, 1.0), (3.0, 2.0), (2.0, 2.0)]
         @test sum(x.area for x in get_tributary_polygons_isotropic(rect; holes = [hole])) ≈ 23.0 rtol = 1e-12
-        # spans and convexity
-        @test get_polygon_span(rect; axis = [1.0, 0.0]) ≈ 6.0 rtol = 1e-12
-        @test get_polygon_span(rect; axis = [0.0, 1.0]) ≈ 4.0 rtol = 1e-12
-        @test SpanInfo(rect; axis = (1.0, 0.0)).primary ≈ 6.0 rtol = 1e-12
+        # convexity
         @test is_convex_polygon(rect)
         @test !is_convex_polygon([(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (1.0, 1.0), (1.0, 2.0), (0.0, 2.0)])
         err = try get_tributary_polygons_isotropic(rect; holes = [[(; x = 2.0, y = 1.0)]]); nothing catch e; e end
