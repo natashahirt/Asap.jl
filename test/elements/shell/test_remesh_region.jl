@@ -40,6 +40,21 @@ function _segment_uses(shells, chain)
     end
 end
 
+"""Total length of the mesh edges of `shells` lying on segment a–b (plan, m)."""
+function _edge_length_on(shells, a, b)
+    on(p) = (d = Asap._point_segment_distance((p[1], p[2]), a, b)) < 1e-9
+    edges = Set{Tuple{UInt64, UInt64}}()
+    total = 0.0
+    for s in shells, j in 1:3
+        p, q = s.nodes[j], s.nodes[mod1(j + 1, 3)]
+        k = minmax(objectid(p), objectid(q))
+        (k in edges || !on(p.position) || !on(q.position)) && continue
+        push!(edges, k)
+        total += hypot(q.position[1] - p.position[1], q.position[2] - p.position[2])
+    end
+    return total
+end
+
 @testset "remesh_region" begin
     sec = ShellSection(0.2, 30e9, 0.2; ρ = 2400.0)
     stiff = ShellSection(0.2, 3000e9, 0.2; ρ = 2400.0)
@@ -103,6 +118,7 @@ end
                                    constrained_lines = [line])
             @test all(==(1), _segment_uses(shells, chain))
             @test sum(_plan_area, shells) ≈ 7.5 rtol = 1e-12
+            @test _edge_length_on(shells, line...) ≈ hypot(2.3, 0.2) rtol = 1e-12   # the line is mesh edges
             @test sum(_plan_area(s) for s in shells if s.id == :col) ≈ 0.43 * 0.37 rtol = 1e-12
             @test sum(_plan_area(s) for s in shells if s.id == :rot) ≈ 0.4 * 0.6 rtol = 1e-12
             @test all(s -> s.E == (s.id == :shell ? 30e9 : 3000e9), shells)
@@ -124,6 +140,15 @@ end
                                                  constrained_lines = [[(1.0, 1.0), (2.5, 1.0)]])
         @test_throws "meets the chain" remesh_region(chain, sec; target_edge_length = 0.3,     # meets the chain between nodes
                                                  constrained_lines = [[(1.0, 1.0), (1.25, 0.0)]])
+        # Both ends inside the notched chain, the segment between them leaves it.
+        notch = _chain([(0.0, 0.0), (0.0, 2.3), (1.1, 2.3), (1.1, 0.9), (2.7, 1.2), (2.4, 0.0)], 5)
+        @test_throws "crosses or touches chain segment" remesh_region(notch, sec;
+            target_edge_length = 0.3, constrained_lines = [[(0.5, 2.0), (2.5, 1.0)]])
+        # Inside the same chain the line is kept whole.
+        inner = [(0.3, 0.3), (1.5, 0.6), (2.2, 0.4)]
+        shells = remesh_region(notch, sec; target_edge_length = 0.3, constrained_lines = [inner])
+        @test _edge_length_on(shells, inner[1], inner[2]) ≈ hypot(1.2, 0.3) rtol = 1e-12
+        @test _edge_length_on(shells, inner[2], inner[3]) ≈ hypot(0.7, 0.2) rtol = 1e-12
         off = _chain(ps, 4)
         off[3].position = (off[3].position[1], off[3].position[2], 0.01)             # 1 cm off the plane
         @test_throws ArgumentError remesh_region(off, sec; target_edge_length = 0.3)

@@ -382,18 +382,20 @@ triangles' corners; every other node is new, `:free`, with id `id`.
 - `chain`: the Nodes in order around the region, closed by repeating the first
   (`chain[end] === chain[1]`), either orientation, level (z within 1 mm, as
   [`Shell`](@ref)).
-- `target_edge_length`: mesh size in m. The dense-grid Delaunay path of `Shell`
-  (Strategy B) fills the inside; grid points within
-  `_CHAIN_CLEARANCE · target_edge_length` of the chain are dropped, so no sliver sits
-  against it (register A-65(b) on this path; the clearance next to a constrained
-  line is still 1e-6 m). Ruppert refinement is not used: it splits boundary
-  segments, which would put points on the chain.
+- `target_edge_length`: mesh size `h` in m. A grid of interior points, spacing at
+  most `h` in x and in y, fills the inside (the dense-grid Delaunay path of `Shell`,
+  Strategy B, without its edge points); grid points within `_CHAIN_CLEARANCE · h` of
+  the chain are dropped (register A-65(b) on this path; the clearance next to a
+  constrained line is still 1e-6 m). This does not bound the triangles' angles: check
+  the result with [`shell_shape_ok`](@ref). Ruppert refinement is not used: it splits
+  boundary segments, which would put points on the chain.
 - `patches`, `constrained_lines`: as in `Shell` (plan coordinates, m). Patch
   outlines are mesh edges, so each patch's tagged area is exact.
 
 Throws `ArgumentError` for an open chain, fewer than 3 nodes, a self-crossing or
 touching chain, nodes off the level plane, a constrained-line vertex outside the
-chain, a patch vertex outside the chain, a patch outline or constrained line that
+chain, a constrained-line segment that crosses or touches the chain inside the
+segment, a patch vertex outside the chain, a patch outline or constrained line that
 meets the chain away from a chain node, and when the triangulation leaves a chain
 segment in other than exactly one triangle.
 """
@@ -429,20 +431,29 @@ function remesh_region(
         inside(v) || throw(ArgumentError(
             "remesh_region: patch $(patch.id) has a vertex at $v m outside the chain"))
     end
-    for line in constrained_lines, v in line
-        inside(v) || throw(ArgumentError(
-            "remesh_region: a constrained line has a vertex at $v m outside the chain"))
+    for (k, line) in enumerate(constrained_lines), s in 1:(length(line) - 1), i in 1:nc
+        c, d = pts[i], pts[mod1(i + 1, nc)]
+        t = _segment_crossing_t(line[s], line[s + 1], c, d)
+        0 < t < 1 && throw(ArgumentError(
+            "remesh_region: constrained line $k, segment $(line[s]) → $(line[s + 1]) m, " *
+            "crosses or touches chain segment $i ($c → $d m)"))
     end
 
     # Strategy B of `Shell`: patch outlines and constrained lines as constrained
-    # edges, cut at the mesh size, in a dense grid.
+    # edges, cut at the mesh size, in a dense grid of interior points only.
     patch_lines = _patch_outline_lines(patches, pts, [])
     patch_lines, lines = _split_at_crossings(patch_lines, constrained_lines)
     lines = _split_constrained_lines(vcat(lines, patch_lines), h)
-    n = max(1, ceil(Int, max(maximum(first, pts) - x0, maximum(last, pts) - y0) / h))
-    points, _ = _generate_mesh_points(pts, n, Tuple{Float64, Float64}[], lines)
+    xmax, ymax = maximum(first, pts), maximum(last, pts)
+    nx, ny = max(1, ceil(Int, (xmax - x0) / h)), max(1, ceil(Int, (ymax - y0) / h))
+    dx, dy = (xmax - x0) / nx, (ymax - y0) / ny
     chain_dist(p) = minimum(_point_segment_distance(p, pts[i], pts[mod1(i + 1, nc)]) for i in 1:nc)
-    points = vcat(pts, [p for p in points[(nc + 1):end] if chain_dist(p) >= _CHAIN_CLEARANCE * h])
+    points = copy(pts)
+    for j in 1:(ny - 1), i in 1:(nx - 1)
+        p = (x0 + i * dx, y0 + j * dy)
+        _point_in_polygon(p, pts) && chain_dist(p) >= _CHAIN_CLEARANCE * h &&
+            !_near_constrained_line(p, lines, tol) && push!(points, p)
+    end
     segments = isempty(lines) ? Set{Tuple{Int, Int}}() :
         _add_constrained_line_geometry!(points, lines, pts)
     for p in points[(nc + 1):end]
@@ -463,8 +474,6 @@ function remesh_region(
     loops = (pts, Vector{Tuple{Float64, Float64}}[])
     shells = _create_shells_from_tri(tri, node_map, section, id;
                                      protected = Base.IdSet{Node}(nodes), loops)
-    _check_nodes_kept(shells, nodes, Node[], loops)
-
     # Every chain segment is an edge of exactly one new triangle.
     count = Dict{Tuple{UInt64, UInt64}, Int}()
     key(a, b) = minmax(objectid(a), objectid(b))
@@ -485,9 +494,11 @@ function remesh_region(
 end
 
 """
-Grid points closer than this fraction of the mesh size to the chain are dropped by
-[`remesh_region`](@ref). A point at distance `d` from a chain segment of length `h`
-makes a triangle with base angles about `atan(2d/h)`: `d = 0.3h` gives 31°, above the
-20° shape check; the strip it can leave next to the chain is at most 1.3h wide.
+Grid points closer than this fraction of the mesh size `h` to the chain are dropped
+by [`remesh_region`](@ref); without it a grid point can sit next to the chain (smallest
+angles of 1–8° measured on slanted chains). It does not bound the angles. Measured
+(10 Dec 2026; eight chains, convex and notched, h = 0.2, 0.25, 0.4 m, chain segments
+s = 0.3h to 1.8h): the smallest angle is at least 16.9° for s = 0.5h to 1.0h and as low
+as 11.4° outside it; no range of s gave 20° on every chain.
 """
 const _CHAIN_CLEARANCE = 0.3

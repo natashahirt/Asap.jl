@@ -171,7 +171,7 @@ function shell_shape_ok(elem::ShellTri3, min_angle::Real; normal = elem.LCS[3])
     edge(i, j) = (p[j][1] - p[i][1], p[j][2] - p[i][2], p[j][3] - p[i][3])
     cross(a, b) = (a[2] * b[3] - a[3] * b[2], a[3] * b[1] - a[1] * b[3], a[1] * b[2] - a[2] * b[1])
     c = cross(edge(1, 2), edge(1, 3))
-    (c[1] * normal[1] + c[2] * normal[2] + c[3] * normal[3]) / nn > 0 || return false
+    (c[1] * normal[1] + c[2] * normal[2] + c[3] * normal[3]) > 0 || return false
     for (i, j, k) in ((1, 2, 3), (2, 3, 1), (3, 1, 2))
         a, b = edge(i, j), edge(i, k)
         ab = cross(a, b)
