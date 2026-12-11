@@ -61,7 +61,12 @@ changes this document in the same commit.
   - horizontal member not along Y: y = sign(x_X)·Z. A member along +X has y = +Z, along −X
     has y = −Z.
   - horizontal member along ±Y: y = +Z for both directions.
-  - vertical member (x = +Z): y = −X, z = −Y.
+  - vertical member (x = +Z): y = −X, z = −Y; a column tilted 1e-5 towards +X or +Y
+    keeps y = −X (the rule is continuous near vertical).
+  - sloped member in the X–Z plane: y in the vertical plane (rafter at 30°: y =
+    (−0.5, 0, 0.866)). Sloped member in the Y–Z plane: **y = −X, horizontal** (rafter at
+    30°: y = (−1, 0, 0), z = (0, −0.5, 0.866)), and so is a beam along +Y with a slope of
+    1e-5. Printed from `Element.LCS` at 12bdf6a. See finding C-11.
   See finding C-2.
 - The 12×12 rotation `R` holds Λ (rows x, y, z in global components) on its four diagonal
   blocks (`_fill_R12!`, `R.jl:56-63`), so `u_local = R·u_global`.
@@ -211,3 +216,4 @@ an error.
 | C-8 | `Node` docstring calls `dofs` "DOF fixities", but `true` means free (and `:xfree` frees only x while `:xfixed` restrains only x). | `nodes.jl:10` vs `nodes.jl:52-60` | no (a caller passing a Bool vector by the docstring gets the supports inverted, which is loud only if it leaves a mechanism) |
 | C-9 | Axial eccentricities are accepted by the stiffness (`Te` uses `e_f1_1`, `e_f1_2`) but refused by force and deflection recovery. | `K.jl:216-243` vs `force_analysis/recovery.jl:65-73` | no (recovery throws) |
 | C-10 | Timoshenko needs both shear areas finite; with one finite the stiffness silently uses Bernoulli–Euler in both planes. | `K.jl:162-168`, `section.jl:59` | yes |
+| C-11 | **The strong axis of a member near the Y–Z plane lies flat.** The rule takes its reference from global Y (z̄ = x × Y), so for any member sloping in the Y–Z plane x × Y is horizontal and local y = ∓X: `Ix` (strong) then bends in the horizontal plane. A rafter along Y at any slope, or a beam along Y with a slope of 1e-5, gets its strong and weak axes swapped relative to the same member along X. The stiffness is wrong, not only the signs. MenegrothAnalysis is protected (it accepts only exactly horizontal members and checks local y = ±Z, `floor_model.jl:117-119, 131-136`). | `utilities.jl:68-84`, `R.jl:25-47` | **yes** |
