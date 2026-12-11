@@ -1,0 +1,129 @@
+# Snapshot coverage removed by Asap review step 2b (deletions D8-D13, user approval U-2,
+# 11 Dec 2026), f18f54a -> review/step2b.
+#
+# Measured by running snapshot.jl as it stands at f18f54a against Asap f18f54a, and the
+# step 2b snapshot.jl against the step 2b head, then compare.jl (bitwise) on the two:
+# 9538 -> 6693 leaves, 0 mismatches over the 6693 common leaves, 111 keys missing in the
+# new snapshot and none missing in the old. Every missing key is a block of a deleted
+# feature, listed below with its leaf count and the deletion that removed it.
+# The step4 ShellPatch polygons (formerly Meshes.Ngon in m and ft) are now plain vertex
+# loops read with ustrip(u"m", x * unit); the step4/patch_* and patched_* leaves are
+# bitwise identical to the Meshes-read base values.
+#
+# Leaves removed per deletion: D8 111, D9 68, D10 1552, D11 423, D12 516, D13 20, D8-D11 155; total 2845.
+#   D8  Voronoi tributaries      D9  spans / SpanInfo        D10 straight skeleton, get_tributary_polygons
+#   D11 one-way polygon API, is_convex_polygon               D12 AreaLoad to beams, shell_loads (block `trib`)
+#   D13 plain-points Shell, Shell(::SimpleMesh)              step4/ft_points held Meshes ft points through D8-D11 APIs
+#
+# key                                                        leaves  deletion
+meshing/points_tris                                              5  D13
+step4/areaload_direction                                        58  D12
+step4/areaload_direction_trib_1                                  3  D12
+step4/areaload_direction_trib_2                                  3  D12
+step4/areaload_direction_trib_3                                  3  D12
+step4/areaload_direction_trib_4                                  3  D12
+step4/areaload_direction_trib_5                                  3  D12
+step4/areaload_direction_trib_6                                  3  D12
+step4/areaload_interior                                         58  D12
+step4/areaload_interior_trib_1                                   3  D12
+step4/areaload_interior_trib_2                                   3  D12
+step4/areaload_interior_trib_3                                   3  D12
+step4/areaload_interior_trib_4                                   3  D12
+step4/areaload_interior_trib_5                                   3  D12
+step4/areaload_interior_trib_6                                   3  D12
+step4/areaload_interior_trib_7                                   3  D12
+step4/areaload_oneway_x                                         58  D12
+step4/areaload_oneway_x_trib_1                                   3  D12
+step4/areaload_oneway_x_trib_2                                   3  D12
+step4/areaload_oneway_x_trib_3                                   3  D12
+step4/areaload_oneway_x_trib_4                                   3  D12
+step4/areaload_oneway_x_trib_5                                   3  D12
+step4/areaload_oneway_x_trib_6                                   3  D12
+step4/areaload_oneway_x_trib_7                                   3  D12
+step4/ft_points                                                155  D8-D11
+step4/interior_split_oneway_x_1                                  3  D12
+step4/interior_split_oneway_x_2                                  3  D12
+step4/interior_split_oneway_x_3                                  3  D12
+step4/interior_split_oneway_x_4                                  3  D12
+step4/interior_split_oneway_x_5                                  3  D12
+step4/interior_split_oneway_x_6                                  3  D12
+step4/interior_split_oneway_x_7                                  3  D12
+step4/interior_split_twoway_1                                    3  D12
+step4/interior_split_twoway_2                                    3  D12
+step4/interior_split_twoway_3                                    3  D12
+step4/interior_split_twoway_4                                    3  D12
+step4/interior_split_twoway_5                                    3  D12
+step4/interior_split_twoway_6                                    3  D12
+step4/interior_split_twoway_7                                    3  D12
+step4/simplemesh_ft                                              5  D13
+step4/simplemesh_idx                                             5  D13
+step4/simplemesh_xy                                              5  D13
+trib                                                           240  D12
+tributary/convex_chevron                                         1  D11
+tributary/convex_irregular                                       1  D11
+tributary/convex_lshape                                          1  D11
+tributary/convex_pentagon                                        1  D11
+tributary/convex_rect                                            1  D11
+tributary/convex_trapezoid                                       1  D11
+tributary/convex_triangle                                        1  D11
+tributary/governing_spans                                        4  D9
+tributary/hole_iso_supfalse                                     52  D10
+tributary/hole_iso_suptrue                                     100  D10
+tributary/hole_oneway_supfalse                                  52  D10
+tributary/hole_oneway_suptrue                                  100  D10
+tributary/iso_chevron                                           78  D10
+tributary/iso_direct_chevron                                    78  D10
+tributary/iso_direct_irregular                                  52  D10
+tributary/iso_direct_lshape                                     78  D10
+tributary/iso_direct_pentagon                                   65  D10
+tributary/iso_direct_rect                                       52  D10
+tributary/iso_direct_trapezoid                                  52  D10
+tributary/iso_direct_triangle                                   39  D10
+tributary/iso_irregular                                         52  D10
+tributary/iso_lshape                                            78  D10
+tributary/iso_pentagon                                          65  D10
+tributary/iso_rect                                              52  D10
+tributary/iso_trapezoid                                         52  D10
+tributary/iso_triangle                                          39  D10
+tributary/oneway_skew_chevron                                   78  D11
+tributary/oneway_skew_irregular                                 52  D11
+tributary/oneway_skew_lshape                                    78  D11
+tributary/oneway_skew_pentagon                                  65  D11
+tributary/oneway_skew_rect                                      52  D11
+tributary/oneway_skew_trapezoid                                 52  D11
+tributary/oneway_skew_triangle                                  39  D11
+tributary/oneway_x_chevron                                      78  D10
+tributary/oneway_x_irregular                                    52  D10
+tributary/oneway_x_lshape                                       78  D10
+tributary/oneway_x_pentagon                                     65  D10
+tributary/oneway_x_rect                                         52  D10
+tributary/oneway_x_trapezoid                                    52  D10
+tributary/oneway_x_triangle                                     39  D10
+tributary/span_hole                                              1  D9
+tributary/spaninfo_axis_chevron                                  4  D9
+tributary/spaninfo_axis_irregular                                4  D9
+tributary/spaninfo_axis_lshape                                   4  D9
+tributary/spaninfo_axis_pentagon                                 4  D9
+tributary/spaninfo_axis_rect                                     4  D9
+tributary/spaninfo_axis_trapezoid                                4  D9
+tributary/spaninfo_axis_triangle                                 4  D9
+tributary/spaninfo_chevron                                       4  D9
+tributary/spaninfo_irregular                                     4  D9
+tributary/spaninfo_lshape                                        4  D9
+tributary/spaninfo_pentagon                                      4  D9
+tributary/spaninfo_rect                                          4  D9
+tributary/spaninfo_trapezoid                                     4  D9
+tributary/spaninfo_triangle                                      4  D9
+tributary/spans_chevron                                          1  D9
+tributary/spans_irregular                                        1  D9
+tributary/spans_lshape                                           1  D9
+tributary/spans_pentagon                                         1  D9
+tributary/spans_rect                                             1  D9
+tributary/spans_trapezoid                                        1  D9
+tributary/spans_triangle                                         1  D9
+tributary/voronoi_grid                                          36  D8
+tributary/voronoi_hull                                          15  D8
+tributary/voronoi_irregular                                     18  D8
+tributary/voronoi_lshape                                        21  D8
+tributary/voronoi_meshes_boundary                                6  D8
+tributary/voronoi_ushape                                        15  D8

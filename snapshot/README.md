@@ -58,18 +58,30 @@ the reordered operation named in the commit.
   Review step 1 (11 Dec 2026) merged `integration/phase0` (A-61: boundary snap,
   `remesh_region`, `shell_shape_ok`) and `review/piece0` onto main: bitwise identical to
   12bdf6a over all 9538 leaves, so `BASE_REF` moves to that head, 2608780, with no named changes.
+  Review step 2b (11 Dec 2026, deletions D8–D13, user approval U-2) removes the blocks of
+  the deleted features: Voronoi tributaries, spans, the straight skeleton and
+  `get_tributary_polygons`, the one-way polygon API and `is_convex_polygon`, AreaLoad to
+  beams (the whole `trib` block) and the Meshes inputs and plain-points `Shell`. Measured
+  as the f18f54a `snapshot.jl` on Asap f18f54a against the step 2b `snapshot.jl` on the
+  step 2b head: 9538 → 6693 leaves, 111 keys (2845 leaves) missing, 0 mismatches over the
+  6693 common leaves (bitwise), listed per key and deletion in
+  `named_changes_f18f54a_to_step2b.txt`. `LEAF_COUNTS`: `meshing` 182 → 177, `step4`
+  1050 → 604, `tributary` 2155 → 1, `trib` gone; `MIN_LEAVES` 9526 → 6681 (margin 12
+  kept); the `trib/frame_forces` TOLERANCES rule goes with its block. The step4
+  `ShellPatch` polygons are plain vertex loops now, with the same values.
 - `LEAF_COUNTS` is the exact number of leaves expected in each top-level block;
   `compare.jl` requires it on both sides and names the block that differs (a dropped
   block, however small, fails). Regenerate it only when coverage changes on purpose.
-- `MIN_LEAVES` is the overall floor (9526; 9538 leaves at 12bdf6a). The margin of 12
-  is smaller than every block except `sensitivity`, which `LEAF_COUNTS` covers.
+- `MIN_LEAVES` is the overall floor (6681; 6693 leaves after review step 2b). The margin
+  of 12 is smaller than every block except `sensitivity` and `tributary`, which
+  `LEAF_COUNTS` covers.
 
 No snapshot file is committed: `Serialization` output is not stable across Julia
 versions, so the reference is regenerated from `BASE_REF` on every run.
 
 ## Run
 
-    SNAP_ENV=<env with Asap, Unitful, ForwardDiff, Meshes, Random> snapshot/run.sh [ref] [--rtol=1e-12]
+    SNAP_ENV=<env with Asap, Unitful, ForwardDiff, Random> snapshot/run.sh [ref] [--rtol=1e-12]
 
 `run.sh` copies `SNAP_ENV` twice, `Pkg.develop`s Asap from each tree (offline, all
 other versions preserved), runs both snapshots at `SNAP_THREADS` (default 4), and
@@ -378,10 +390,7 @@ with Unitful quantities, i.e. the methods `AsapUnitfulExt` must provide:
   (widths m/ft, pressure Pa/lbf/ft²), `AreaLoad` (pressure and 3-vector; Pa, kPa,
   lbf/ft²), `SelfWeight` (default g and keyword `g` in ft/s²);
 - `ParameterSeed` (every key in SI and in inch, inch², inch⁴, ft, psi, lbf, lbf/ft,
-  lbf/ft², lbf·ft, ft/s²);
-- Meshes inputs (not Asap constructors, but unit-bearing): `Point` in m and ft for
-  `get_tributary_polygons*`, `SpanInfo`, `get_polygon_span`, `is_convex_polygon`,
-  `ShellPatch(::Ngon)`, `Shell(::SimpleMesh)`, and `Meshes.Ring` floor boundaries.
+  lbf/ft², lbf·ft, ft/s²).
 
 `SelfWeight(shells)` without `g` uses Asap's `GRAVITY`, which A-7 step 5 moves out of
 Asap: the default must stay 9.80665 m/s² exactly or the snapshot shows it.
@@ -417,13 +426,12 @@ Asap: the default must stay 9.80665 m/s² exactly or the snapshot shows it.
   mass, `local_geometric_stiffness`.
 - `mixed`: A-4 slab on columns (shells + frames, every load type): static, shell and
   frame forces, modal, mass, geometric stiffness, buckling, P-Δ.
-- `trib`: AreaLoad distributed to edge beams, SelfWeight.
 - `rigidlink`: storey masters with `RigidLink`s (one with released DOFs):
   `solve!(m, links)`, `solve(m, cases, links)` with and without a master
   geometric stiffness, `build_condensation` + `solve_condensed`,
   `rigid_link_transformation`, drift participation and linear response with links.
 - `meshing`: `Shell` from corners (n, graded, interior node with refinement, hole),
-  `mesh`, `Shell` from points/triangles, `VaultShell`, `get_vault_mesh_data`, a solved
+  `mesh`, `VaultShell`, `get_vault_mesh_data`, a solved
   meshed plate.
 - `floor`: `condense_floor` (factors 1 and 0.35, cache miss and hit, membrane-only),
   `scaled_floor_stiffness` (both forms), `floor_dof_index`, `condense_floor_load`,
@@ -433,11 +441,7 @@ Asap: the default must stay 9.80665 m/s² exactly or the snapshot shows it.
   (all eight section keys, node moves, every frame load type), the mixed Model (shell
   thickness and E, frame, node and load seeds incl. AreaLoad, GravityLoad, PointLoad,
   TributaryLoad, NodeMoment, SelfWeight via thickness) and the ShellModel.
-- `tributary`: straight-skeleton and one-way edge tributaries (weights, skew axis,
-  holes with and without ring supports) on seven polygons incl. reflex ones,
-  `vertices`, `SpanInfo`, `get_polygon_span`, `governing_spans`, span accessors,
-  `is_convex_polygon`; geodesic Voronoi (grid, irregular, L- and U-shaped floors with
-  reflex corners, convex hull, Meshes ring boundary); `intensities`.
+- `tributary`: `intensities` of the frame's `TributaryLoad`s.
 
 Eigenvectors (modal and buckling) keep Asap's normalisation; their sign is fixed by
 making the largest-magnitude entry of each column (first such index) positive.
@@ -447,29 +451,11 @@ making the largest-magnitude entry of each column (first such index) positive.
   `subspace` rule acts on real clusters (and a rounding change does rotate them: the
   1-ulp GJ/L mutation rotates the modal pair by up to max|Δ| = 0.05, sin θ = 1.5e-13).
 
-- `step4` (for A-7 step 4, shell meshing and `Tributary/` units): `ShellPatch` (Ngon
-  in m and ft, Quantity method in m and ft) and a patched, solved mesh;
-  `Shell(::SimpleMesh, …)` (default, index and `:none` supports, ft points);
-  `Shell(::DT.Triangulation, section[, supports])`; `collapse_degenerate_shells!`; `AreaLoad`
-  polygon partition (`interior_beams` two-way and one-way, `direction`) with its
-  tributary loads. The two `interior_beams` cases currently record the UNSPLIT
-  result: `_split_polygon_by_beams` returns the 6-vertex outline unsplit when the
-  beam ends sit on outline vertices, so the mid beam gets no load (register A-24).
-  They are kept so a fix to A-24 shows up. `interior_split_*` calls
-  `Asap._shell_to_tributary_loads_with_interior` on the plain rectangle, where the
-  split happens and the depths are combined: the mid beam (element 7) is present at
-  the base (two-way widths 0, 3, 3, 0 m at s = 0, 0.375, 0.625, 1; one-way 3 m
-  uniform); a ShellTri3 model in feet/inch/psi with lbf/ft² area loads and a
-  ft/s² SelfWeight; a US `ShellSection` mesh; a `TributaryLoad` with ft widths and a
-  lbf/ft² pressure; Meshes Points in feet through the Tributary entry points.
-
-At the base, ft Points give the same isotropic and one-way tributary areas and
-`get_polygon_span` as the equivalent m Points (checked by hand; converted through
-`_to_2d`, `ustrip(u"m", …)`).
-`is_convex_polygon` reads them through `_poly_get_x` (`polygon_utils.jl:92`), which
-strips without a unit and so works in feet; its answer is scale-invariant here, so
-the two paths agree, but its 1e-10 tolerance is in the input's unit and a polygon
-with mixed units would be wrong. Reported, not fixed.
+- `step4` (for A-7 step 4, shell meshing units): `ShellPatch` (vertex loops given in m
+  and ft and read in m, Quantity method in m and ft) and a patched, solved mesh;
+  `collapse_degenerate_shells!`; a ShellTri3 model in feet/inch/psi with lbf/ft² area
+  loads and a ft/s² SelfWeight; a US `ShellSection` mesh; a `TributaryLoad` with ft
+  widths and a lbf/ft² pressure.
 
 ### Internal fields the snapshot reads
 
@@ -481,17 +467,7 @@ thickness/E for `CompositeShellTri3`; `Spring.K/stiffness`; model
 `S/P/Pf/u/reactions/compliance/freeDOFs/nDOFs/nodes/loads/springs/elements/frame_elements/shell_elements`;
 `FloorCondensation.S/e1/e2/normal/factor/dofs/K_ib/bdofs/idofs/nodes`;
 `ShellSection.thickness/E/ν/ρ`; `ShellPatch.vertices/center`;
-`AreaLoad._tributary_loads`; `TributaryLoad.positions/widths/element`;
-`VertexTributary.vertex_idx/polygon/area/position`; `TributaryPolygon.local_edge_idx`.
-
-Internal functions the snapshot calls directly:
-`Asap._shell_to_tributary_loads_with_interior(boundary, beams, interior_beams,
-pressure; axis)` (the plain-rectangle interior-beam case, which reaches
-`_combine_tributary_depths`). Today `pressure` is a `Quantity`
-(`tributary_conversion.jl:96`). When A-7 makes it a plain SI `Float64` (steps 3/5),
-change the one call in `snapshot.jl` from `4e3u"Pa"` to `4e3` in that same commit.
-The value is identical, and the commit names the reason. There is no
-run-time choice between the two forms: a silent fallback would weaken the gate.
+`TributaryLoad.positions/widths/element`.
 
 `u_e` reads `Element.globalID` and the model's `u`. The
 `spectrum`, `K_ff` and `B_ff` leaves rebuild each eigen problem from exported pieces (`m.S`,
@@ -502,7 +478,7 @@ the in-spectrum check stops the snapshot when the two drift apart.
 
 Result structs (`ModalResult`, `BucklingResult`, `PDeltaResult`,
 `ElementInternalForces`, `ElementDisplacements`, `ShellInternalForces`,
-`ShellDisplacements`, `DriftParticipation`, `SpanInfo`, `TributaryPolygon`, …) are
+`ShellDisplacements`, `DriftParticipation`, …) are
 harvested field by field, so a renamed field shows as MISSING.
 
 ### Not covered, and why

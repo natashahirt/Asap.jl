@@ -35,7 +35,6 @@ frame/internal_forces_model/*/P|Vy|Vz|My|Mz                 normwise
 frame/InternalForces_model/frames/*/P|Vy|Vz|My|Mz           normwise
 mixed/InternalForces/frames/*/P|Vy|Vz|My|Mz                 normwise
 mixed/frame_forces/*/P|Vy|Vz|My|Mz                          normwise
-trib/frame_forces/*/P|Vy|Vz|My|Mz                           normwise
 
 # Eigen results (user, 3 Dec 2026): measured against the solver's backward error.
 # `spectrum` (recorded by snapshot.jl) is every eigenvalue s of the full problem the
