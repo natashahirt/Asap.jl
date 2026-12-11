@@ -1,6 +1,6 @@
 #=
-Test: Shell Internal Forces and Displacements
-==============================================
+Test: Shell Internal Forces
+===========================
 Tests ShellInternalForces.
 =#
 
@@ -17,18 +17,8 @@ using LinearAlgebra
     ρ = 2400.0  # kg/m³
     t = 0.2  # m thickness
     
-    # Beam section for frame elements
-    E_steel = 200e9  # Pa
-    G_steel = 77e9   # Pa
-    A = 0.005    # m²
-    Ix = 0.0001  # m⁴
-    Iy = 0.00005 # m⁴
-    J = 0.00001  # m⁴
-    beam_sec = Asap.Section(A*u"m^2", E_steel*u"Pa", G_steel*u"Pa", 
-                             Ix*u"m^4", Iy*u"m^4", J*u"m^4", 7850.0*u"kg/m^3")
-    
     # Geometry
-    Lx, Ly, H = 4.0, 3.0, 3.0  # m
+    Lx, Ly = 4.0, 3.0  # m
     pressure = 5000.0  # Pa
     
     @testset "ShellInternalForces basic" begin

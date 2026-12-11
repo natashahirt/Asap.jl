@@ -100,11 +100,9 @@ at the load's DOFs (F = P − Pf, so an element load contributes −d(Rᵀq)/dp)
 | Load | Parameters with dF/dp | Kernel |
 |---|---|---|
 | LineLoad | end coordinates; w (N/m, 3-vector) | `_q_local_udl` → `_q_release` → Rᵀ |
-| GravityLoad | end coordinates; section A; factor g (m/s²) | `_gravity_w`, `_q_local_udl` |
 | PointLoad | end coordinates; P (N, 3-vector) | `_q_local_point` |
 | TributaryLoad | end coordinates; pressure (Pa) | `_q_local_trib` |
 | AreaLoad on shell nodes | node coordinates; pressure (Pa) | `_shell_frame`, `_shell_pressure_per_node` |
-| SelfWeight | as AreaLoad, plus shell thickness t (p = ρ g t) | as AreaLoad |
 | NodeForce / NodeMoment | magnitude (N / N·m, 3-vector) | — |
 
 Seeds: `ParameterSeed(loads = [load => value])`, where value is a Quantity 3-tuple for
@@ -118,9 +116,8 @@ Staleness checks: the derivative is of the last-solved state, so changes made af
   `populate_loads!` makes at assembly (`_check_stored_loads`).
   - The record holds a type tag, the `objectid` of each object the load references
     (node, element, each shell and beam), and the raw bits of every Float64 input:
-    magnitude, position, widths, breakpoints, direction, and the element's length
-    (with A and ρ for GravityLoad); for AreaLoad, also its SelfWeight g and each
-    shell's area.
+    magnitude, position, widths, breakpoints, direction, and the element's length;
+    for AreaLoad, also each shell's area.
   - Entries are compared one by one, so no two different loads can collide.
   - It catches a load changed after it was assembled, a load moved to another
     element, and an AreaLoad's shells replaced.
@@ -144,18 +141,6 @@ Still throws `ArgumentError` naming the load (never a silent zero):
   `src/Tributary`, which is Float64-only. Supporting it needs a generic (or explicitly
   differentiated) skeleton there. Magnitude seeds on these loads are supported, since
   they are linear in the pressure.
-- SelfWeight under a thickness seed in three cases. `SelfWeight` stores g, and
-  dp/dt = ρ·g holds only while the stored pressure equals ρ·t·g of every one of its
-  shells at their current t and ρ.
-  - The stored pressure no longer equals that. For example, t was changed after the
-    load was built (a stale load), or the load was factored in place (pressure ×
-    factor). A load-factored SelfWeight cannot be differentiated with respect to t.
-    An `AreaLoad` rebuilt through the keyword constructor (as menegroth's load
-    patterns do) is a plain pressure: thickness seeds do not reach it.
-  - The seed does not move ρ·t of every shell by the same amount (the load has one
-    pressure).
-  - The load was later set to distribute to beams (its tributary loads carry the
-    pressure only).
 - A magnitude seed on a TributaryLoad with zero pressure (zero segments are skipped).
 - An element load on a non-`Element`, and load types without a kernel.
 - `condense_floor_tangent` with load seeds (it has no load vector).

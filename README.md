@@ -1068,14 +1068,6 @@ forces.Nxx, forces.Nyy, forces.Nxy
 
 # Bending moments [N*m/m]  
 forces.Mxx, forces.Myy, forces.Mxy
-
-# Principal values (returns NamedTuple)
-pm = principal_moments(forces)  # (M1=..., M2=..., θ=...)
-pm.M1, pm.M2, pm.θ              # Named access
-M1, M2, θ = principal_moments(forces)  # Destructuring also works
-
-pf = principal_forces(forces)   # (N1=..., N2=..., θ=...)
-σ_vm = von_mises_stress(forces, shell.thickness)
 ```
 
 ## Shell Queries & Region Integration
@@ -1155,10 +1147,6 @@ Mu_avg = result.Mxx_avg     # Average for minimum steel calculation
 # Frame elements
 disp = ElementDisplacements(element, model)
 δ = disp.v(0.5)  # Transverse displacement at midspan
-
-# Shell elements
-disp = ShellDisplacements(shell, model)
-w = max_deflection(disp)
 ```
 
 ---

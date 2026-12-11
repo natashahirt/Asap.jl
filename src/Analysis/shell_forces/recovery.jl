@@ -1,23 +1,3 @@
-# ============================================================================
-# Helper: Extract element DOFs from global displacement vector
-# ============================================================================
-
-"""
-    _extract_local_dofs(elem::ShellElement, u_global::Vector{Float64})
-
-Extract and transform element DOFs from global displacement vector to local coordinates.
-Returns the 18-element local displacement vector.
-"""
-function _extract_local_dofs(elem::ShellElement, u_global::Vector{Float64})
-    u_elem = zeros(18)
-    for (i, node) in enumerate(elem.nodes)
-        for j in 1:6
-            u_elem[(i-1)*6 + j] = u_global[node.globalID[j]]
-        end
-    end
-    return elem.R * u_elem
-end
-
 """
     _shell_dofs!(u_e, elem, u_global) -> u_e
 

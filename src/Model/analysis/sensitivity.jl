@@ -87,8 +87,8 @@ call site, naming the unit, e.g. `ustrip(u"Pa", 1u"GPa")`).
 - `loads`: `load => d(magnitude)/dp`, in the dimension of the load's magnitude:
   `NodeForce`, `PointLoad`: a 3-vector of forces; `NodeMoment`: 3 moments; `LineLoad`:
   3 forces per length; `TributaryLoad`,
-  `AreaLoad`: a pressure. Geometry-dependent loads also move with `nodes`, `frames`
-  and `shells` seeds without being listed here. A `TributaryLoad` seed may instead be a
+  `AreaLoad`: a pressure. Geometry-dependent loads also move with `nodes` seeds
+  without being listed here. A `TributaryLoad` seed may instead be a
   NamedTuple with any of the keys `pressure` (Pa), `positions` (normalised), `widths`
   (m), `moment_positions` (normalised) and `moments` (m², one 3-vector per breakpoint):
   d/dp of its pressure and of its profile, each vector of the load's own length; a

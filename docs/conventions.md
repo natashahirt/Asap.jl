@@ -151,12 +151,10 @@ Centroid resultants `[Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz]` in N/m, N·m/m, N
 
 - curvatures κxx = ∂θy/∂x, κyy = −∂θx/∂y, κxy = ∂θy/∂y − ∂θx/∂x (`_Bbmat!`,
   `shell.jl:376-389`), i.e. u = z·θy, v = −z·θx, so ε = ε₀ + z·κ;
-- **Mxx > 0 puts the +z face in tension** (`shell_forces/types.jl:80-81`; surface stresses
-  σ_top = N/t + 6M/t² at z = +t/2, `stress_invariants.jl:60, 76, 80`). With ẑ = +Z
+- **Mxx > 0 puts the +z face in tension** (`shell_forces/types.jl:80-81`; surface stress
+  σ_top = N/t + 6M/t² at z = +t/2). With ẑ = +Z
   (a horizontal floor from the meshers) shell moments are **hogging-positive**. See C-3.
 - Qxz > 0 acts along +z on the +x face (`shell_forces/types.jl:81`).
-- Displacement summaries (`ShellDisplacements`) are corner means in the element frame
-  (`shell_forces/types.jl:104-112`).
 
 ## 5. Loads
 

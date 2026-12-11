@@ -450,7 +450,7 @@ end
 
 Frame element `el` at the dual end positions and section of seed `idx`: its global
 stiffness `K` (`_dK_element`, after the stored-vs-recomputed check), its 12×12 rotation
-`Rm` and its [`ElementProps`](@ref) `ep` (dual `L`, `A` and direction cosines), from the
+`Rm` and its [`ElementProps`](@ref) `ep` (dual `L`, `E`, `Ix`, `Iy` and direction cosines), from the
 same `_frame_geometry` that `_dK_element` and the load kernels use.
 """
 function _dual_member(el::Element, idx::_SeedIndex, buf::_FrameKBuffers{Td}) where {Td}
