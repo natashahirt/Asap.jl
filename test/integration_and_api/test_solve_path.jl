@@ -302,14 +302,14 @@ end
                             lone = Node([9.0, 0.0, 0.0], :fixed)
                             push!(m.nodes, lone); process!(m)
                             lone.dof = Bool[false, false, true, false, false, false]
-                            update_DOF!(m)
+                            process!(m)
                             add_springs!(m, Spring(lone, [0.0, 0.0, 1.0e5]))
                         end,
                         m -> begin                       # fixity swap: same free-DOF count
                             m.nodes[2].dof = Bool[false, true, true, true, true, true]
                             m.nodes[3].dof = Bool[true, true, true, true, true, true]
                             m.nodes[1].dof = Bool[true, false, false, false, false, false]
-                            update_DOF!(m)
+                            process!(m)
                         end)
             m, f = fresh()
             change!(m)

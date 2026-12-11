@@ -13,3 +13,16 @@ default tolerance of [`check_equilibrium`](@ref). An imbalance or a model the ch
 refuses is recorded as a test error carrying the residuals or the reason.
 """
 assert_equilibrium(model) = @test (check_equilibrium(model); true)
+
+"""
+    planarize_xy!(model)
+
+Restrict `model` to the global XY plane (out-of-plane z translation and x, y rotations
+fixed at every node; every frame element's roll Ψ = 0), for the 2-D test models. Asap's
+`planarize!` was a test-only helper and was deleted in review step 2a (D7).
+"""
+function planarize_xy!(model)
+    foreach(n -> n.dof[[3, 4, 5]] .= false, model.nodes)
+    foreach(el -> el.Ψ = 0.0, model.frame_elements)
+    return model
+end

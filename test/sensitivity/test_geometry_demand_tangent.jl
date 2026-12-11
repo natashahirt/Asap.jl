@@ -26,7 +26,6 @@ function _gm_member_loads(el; k = 1.0)
     return Asap.AbstractLoad[
         LineLoad(el, [0.3e3, -0.2e3, -2.0e3] .* k),
         PointLoad(el, 0.35, [0.5e3, 0.8e3, -3.0e3] .* k),
-        GravityLoad(el, 9.81),
         TributaryLoad(el, [0.0, 0.25, 0.7, 1.0], [0.4, 1.1, 0.9, 0.2], 3.0e3 * k, (0.1, -0.2, -1.0);
                       moment_positions = [0.1, 0.5, 0.9],
                       moments = [(0.2, 0.1, 0.05), (-0.1, 0.3, 0.2), (0.15, -0.2, 0.1)])]
@@ -155,7 +154,7 @@ end
         f = factor_stiffness(m)
         U = solve(f, load_matrix(m, f, basis))
         rm = recovery_map(m, f, rows, basis)
-        e1, trib = m.frame_elements[1], m.loads[5]
+        e1, trib = m.frame_elements[1], m.loads[4]
         parts = [ParameterSeed(nodes = [m.nodes[3] => (1.0, 0.0, 0.0)]),
                  ParameterSeed(frames = [e1 => (; A = 1e-3, Ix = 1e-5)]),
                  ParameterSeed(loads = [trib => 100.0])]
@@ -223,10 +222,7 @@ end
                 for l in loads
                     (l isa Asap.ElementLoad && l.element === el) || continue
                     dm = get(idx.loads, l, Asap._ZERO_LOAD_SEED)
-                    if l isa GravityLoad
-                        dA = get(idx.frames, el, ntuple(_ -> 0.0, 8))[3]
-                        out[r, b] += field(l) * (dA / el.section.A + dm[1] / l.factor)
-                    elseif l isa TributaryLoad
+                    if l isa TributaryLoad
                         out[r, b] += field(l) * (dm[1] / l.pressure)
                     elseif l isa LineLoad
                         dm == Asap._ZERO_LOAD_SEED || (out[r, b] += field(LineLoad(el, collect(dm))))
@@ -247,7 +243,7 @@ end
         seeds = [ParameterSeed(frames = [e1 => (; A = 1.0), e5 => (; E = 1e9, Iy = 1e-5)]),
                  ParameterSeed(frames = [e2 => (; Ix = 1e-5, J = 1e-5, A = 1e-3)]),
                  ParameterSeed(loads = [L[2] => [10.0, -5.0, 20.0], L[3] => [3.0, 1.0, -2.0],
-                                        L[4] => 0.5, L[5] => 50.0, L[9] => 30.0])]
+                                        L[4] => 50.0, L[7] => 30.0])]
         dU = zeros(length(f.dofs), length(basis), length(seeds))        # isolate the partial
         dD = demand_tangent(m, f, rm, U, dU, basis, seeds)
         for (j, s) in enumerate(seeds)

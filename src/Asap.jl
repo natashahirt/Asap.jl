@@ -47,33 +47,9 @@ export laminate_transverse_shear_stiffness
 export laminate_inertias
 export symmetric_laminate
 
-# =============================================================================
-# POLYGONAL SECTIONS (AsapSections)
-# =============================================================================
-# Arbitrary polygonal cross-section geometry: area, inertia, centroid, plastic
-# moduli, and Sutherland-Hodgman depth/compression-zone analysis.
-include("Sections/AsapSections/AsapSections.jl")
-using .AsapSections
-# Types
-export AbstractPolygonalSection, PolygonalSection
-export SolidSection, VoidSection, CompoundSection, OffsetSection
-export SectionProperties
-# Geometry utilities
-export poly_area
-export center_at_centroid!
-export rotate_section!
-export translate_section!
-# Depth / compression-zone analysis
-export sutherland_hodgman, sutherland_hodgman_abs
-export intersection
-export depth_map, depth_map_abs
-export area_from_depth, area_from_depth_abs
-export depth_from_area
-
 include("Nodes/nodes.jl")
 include("Nodes/utilities.jl")
 export Node
-export planarize!
 export fixnode!
 
 include("Elements/elements.jl")
@@ -92,7 +68,6 @@ export FixedFree
 export FreeFixed
 export FreeFree
 export has_eccentricity
-export orient_up_eccentricity
 export ShellElement
 export ShellTri3
 export CompositeShellTri3
@@ -116,8 +91,6 @@ export Shell
 export remesh_region
 export collapse_degenerate_shells!
 export shell_shape_ok
-export VaultShell
-export get_vault_mesh_data
 export get_nodes
 export stress
 export bending_moments, bending_moments!
@@ -145,11 +118,9 @@ export AbstractLoad
 export NodeForce
 export NodeMoment
 export LineLoad
-export GravityLoad
 export PointLoad
 export TributaryLoad
 export AreaLoad
-export SelfWeight
 export intensities
 export nodal_forces
 
@@ -169,7 +140,6 @@ export has_shell_elements
 export is_mixed
 export all_elements
 export n_elements
-export update_DOF!
 export volume
 
 
@@ -180,11 +150,9 @@ include("Model/analysis.jl")
 # RigidLink defines methods on Model and calls process!/post_process!,
 # so it must be included after the Model + analysis includes above.
 include("Elements/rigidlink.jl")         # Rigid kinematic-offset links (master/slave reduction)
-include("Model/release_copy.jl")
 include("Model/equilibrium.jl")      # Global equilibrium check (Register A-11)
 export check_equilibrium
 export AsapAnalysisError
-export with_releases
 export RigidLink
 export RigidLinkCondensation
 export build_condensation
@@ -192,7 +160,6 @@ export solve_condensed
 export rigid_link_transformation
 export process!
 export update!
-export stale_frame_elements
 export solve!
 export solve
 export StiffnessFactor, factor_stiffness, refactor!
@@ -259,16 +226,6 @@ export displacements
 export element_max_deflections
 # Shell internal forces
 export ShellInternalForces, ShellForcesWorkspace
-export principal_moments
-export principal_forces
-export von_mises_stress
-export max_surface_stresses
-# Shell displacements
-export ShellDisplacements
-export max_deflection
-# Unified interface (dispatches to ElementInternalForces or ShellInternalForces)
-export InternalForces
-export Displacements
 # Shell spatial queries and region integration
 export shell_centroid
 export shell_centroid_3d

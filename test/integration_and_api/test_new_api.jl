@@ -165,7 +165,7 @@ using LinearAlgebra
             e2.Ψ = 0.0
             
             model = Model([n1, n2, n3], [e1, e2], AbstractLoad[])
-            planarize!(model)
+            planarize_xy!(model)
             
             @test_throws ErrorException modal_analysis(model; n_modes=3)
             
@@ -186,7 +186,7 @@ using LinearAlgebra
             e2.Ψ = 0.0
             
             model = Model([n1, n2, n3], [e1, e2], AbstractLoad[])
-            planarize!(model)
+            planarize_xy!(model)
             
             process!(model)
             result_consistent = modal_analysis(model; n_modes=3, mass_type=MASS_CONSISTENT)
@@ -263,7 +263,7 @@ using LinearAlgebra
         elem.Ψ = 0.0
         
         model = Model([n1, n2], [elem], AbstractLoad[])
-        planarize!(model)
+        planarize_xy!(model)
         
         process!(model)
         result = modal_analysis(model; n_modes=3)

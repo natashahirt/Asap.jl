@@ -12,7 +12,7 @@ changes this document in the same commit.
   stiffnesses N/m and N·m/rad (`Asap.jl:8-16`). Keyword arguments and seeds take SI numbers
   and refuse Quantities (`_si_number`, `Asap.jl:20-28`).
 - Global axes X, Y, Z, right-handed. Gravity acts along −Z with g = 9.80665 m/s²
-  (`_STANDARD_GRAVITY`, `Asap.jl:18`; `GravityLoad` "negative global Z", `loads.jl:69`).
+  (`_STANDARD_GRAVITY`, `Asap.jl:18`).
   Nothing in the solver assumes Z is up except the gravity loads and the default load
   directions below.
 
@@ -95,9 +95,10 @@ and `:freefree`, kept for `:joist`, `:fixedfree_torsion`, `:freefixed_torsion`
 `eccentricity = (e_start_f1, e_end_f1, e_f2, e_f3)` in m, local axes: axial offsets at the
 start and end along **+x** at both ends, and one transverse offset along local y (`e_f2`)
 and z (`e_f3`) for the whole member (`elements.jl:55-58, 93`). The member end moves as a
-rigid arm, `u_member = u_node + θ × e` (`eccentricity_transformation!`, `K.jl:216-243`;
-`utilities.jl:145-148`). Because local y depends on direction (§3.1), a physical "up"
-offset must be signed per member (`orient_up_eccentricity`, `utilities.jl:139-171`).
+rigid arm, `u_member = u_node + θ × e` (`eccentricity_transformation!`, `K.jl:216-243`).
+Because local y depends on direction (§3.1), a physical "up" offset must be signed per
+member by the caller (Asap's `orient_up_eccentricity` was legacy-only and was deleted in
+review step 2a, D6).
 
 ### 3.5 End forces (`element.forces`)
 
@@ -150,12 +151,10 @@ Centroid resultants `[Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz]` in N/m, N·m/m, N
 
 - curvatures κxx = ∂θy/∂x, κyy = −∂θx/∂y, κxy = ∂θy/∂y − ∂θx/∂x (`_Bbmat!`,
   `shell.jl:376-389`), i.e. u = z·θy, v = −z·θx, so ε = ε₀ + z·κ;
-- **Mxx > 0 puts the +z face in tension** (`shell_forces/types.jl:80-81`; surface stresses
-  σ_top = N/t + 6M/t² at z = +t/2, `stress_invariants.jl:60, 76, 80`). With ẑ = +Z
+- **Mxx > 0 puts the +z face in tension** (`shell_forces/types.jl:80-81`; surface stress
+  σ_top = N/t + 6M/t² at z = +t/2). With ẑ = +Z
   (a horizontal floor from the meshers) shell moments are **hogging-positive**. See C-3.
 - Qxz > 0 acts along +z on the +x face (`shell_forces/types.jl:81`).
-- Displacement summaries (`ShellDisplacements`) are corner means in the element frame
-  (`shell_forces/types.jl:104-112`).
 
 ## 5. Loads
 

@@ -162,10 +162,10 @@ end
         @test occursin("shell element 1 (id :shell; nodes 2 (:node), 3 (:node), 4 (:node))", e.msg)
     end
 
-    @testset "VaultShell at 0.3 m has no zero-area triangle (Register A-43(a): the sliver was a generated edge point rounded off the edge, fixed in the mesher)" begin
+    @testset "A 6 m × 4 m plate at 0.3 m has no zero-area triangle (Register A-43(a): the sliver was a generated edge point rounded off the edge, fixed in the mesher; found on the deleted VaultShell, which used the same 2-D mesher)" begin
         c = [Node([x, y, 0.0], :pinned) for (x, y) in ((0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0))]
-        shells = VaultShell(Tuple(c), ShellSection(0.1, 30e9, 0.2; ρ = 2400.0), (1.0, 0.0), 0.75;
-                            target_edge_length = 0.3, edge_support_type = :pinned)
+        shells = Shell(c, ShellSection(0.1, 30e9, 0.2; ρ = 2400.0);
+                       target_edge_length = 0.3, edge_support_type = :pinned)
         @test minimum(s.area for s in shells) > 1e-3
         m = Model(get_nodes(shells), shells, [AreaLoad(shells, 5000.0; direction = (0.0, 0.0, -1.0))])
         solve!(m)

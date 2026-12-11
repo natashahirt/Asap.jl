@@ -68,25 +68,4 @@ function update!(model::Model; values_only::Bool = false, loads_only::Bool = fal
     model.processed = true
 end
 
-"""
-    stale_frame_elements(model; rtol = 1e-9) -> Vector{Int}
-
-Indices of the frame elements whose stored stiffness `K` differs from the one
-their current section and release give. Such an element got a new section
-without [`update!`](@ref) or [`process!`](@ref), so a solve still uses the old
-stiffness. The model is left unchanged.
-"""
-function stale_frame_elements(model::Model; rtol::Real = 1e-9)
-    stale = Int[]
-    for (i, el) in enumerate(model.frame_elements)
-        el isa Element || continue
-        stored = copy(el.K)
-        global_K!(el)
-        scale = max(norm(stored), norm(el.K))
-        scale > 0 && norm(el.K - stored) > rtol * scale && push!(stale, i)
-        copyto!(el.K, stored)
-    end
-    return stale
-end
-
 

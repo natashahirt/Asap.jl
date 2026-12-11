@@ -242,7 +242,7 @@ using LinearAlgebra
         load = NodeForce(n2, [0.0u"N", -P, 0.0u"N"])
         
         model = Model([n1, n2], [elem], [load])
-        planarize!(model)
+        planarize_xy!(model)
         process!(model)
         
         # Add spring at tip (vertical direction only)
@@ -299,7 +299,7 @@ using LinearAlgebra
         
         # Without spring
         model_no_spring = Model([n1, n2], [elem], [load])
-        planarize!(model_no_spring)
+        planarize_xy!(model_no_spring)
         solve!(model_no_spring)
         assert_equilibrium(model_no_spring)
         δ_no_spring = abs(n2.displacement[2])
@@ -312,7 +312,7 @@ using LinearAlgebra
         load_ws = NodeForce(n2_ws, [0.0u"N", -P, 0.0u"N"])
         
         model_with_spring = Model([n1_ws, n2_ws], [elem_ws], [load_ws])
-        planarize!(model_with_spring)
+        planarize_xy!(model_with_spring)
         process!(model_with_spring)
         
         spring = Spring(n2_ws, [0.0u"N/m", k_spring, 0.0u"N/m"])
@@ -376,7 +376,7 @@ using LinearAlgebra
         load = NodeForce(n2, [0.0u"N", -P, 0.0u"N"])
         
         model = Model([n1, n2], [elem], [load])
-        planarize!(model)
+        planarize_xy!(model)
         process!(model)
         
         # Add two springs
@@ -447,7 +447,7 @@ using LinearAlgebra
         load = NodeMoment(n2, [0.0u"N*m", 0.0u"N*m", M])
         
         model = Model([n1, n2], [elem], [load])
-        planarize!(model)
+        planarize_xy!(model)
         process!(model)
         
         # Add rotational spring about Z

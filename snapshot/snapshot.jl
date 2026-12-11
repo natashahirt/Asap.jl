@@ -242,6 +242,12 @@ const SECUS = Section(11.8u"inch^2", 29e6u"psi", 11.2e6u"psi", 310.0u"inch^4", 4
 const COLSEC = Section(0.02u"m^2", 210e9u"Pa", 81e9u"Pa", 2e-4u"m^4", 1.2e-4u"m^4", 5e-6u"m^4", 7850.0u"kg/m^3")
 
 N(x, y, z, f = :free) = Node([x * u"m", y * u"m", z * u"m"], f)
+# Self weight as plain loads (GravityLoad and SelfWeight were deleted in review step 2a):
+# a frame element's weight per length -(ρA)g, with `dg` a seed on g; a shell set's weight
+# per area (ρt)g, each set one thickness and density.
+_gw(el, dg = 9.81) = [0.0, 0.0, -((el.section.ρ * el.section.A) * dg)]
+_sw(shells, g = 9.80665) = AreaLoad(shells, ((shells[1].ρ * shells[1].thickness) * g) * u"Pa";
+                                    direction = (0.0, 0.0, -1.0), id = :selfweight)
 Nft(x, y, z, f = :free) = Node([x * u"ft", y * u"ft", z * u"ft"], f)
 
 # =============================================================================
@@ -283,7 +289,7 @@ function frame_model()
     end
     for (k, el) in enumerate(els)
         push!(loads, LineLoad(el, [100.0 * k, -50.0, -1e3]u"N/m"))
-        push!(loads, GravityLoad(el, 9.81u"m/s^2"))
+        push!(loads, LineLoad(el, _gw(el) * u"N/m"))
         push!(loads, PointLoad(el, 0.3, [10.0, 20.0 * k, -500.0]u"N"))
         push!(loads, TributaryLoad(el, [0.0, 0.4, 1.0], [0.5, 1.5, 0.7]u"m", 2.4e3u"Pa", (0.1, 0.0, -1.0)))
     end
@@ -324,7 +330,7 @@ function portal_model(; base_fix = (:fixed, :fixed, :pinned, :fixed))
     loads = Asap.AbstractLoad[]
     for b in beams
         push!(loads, LineLoad(b, [0.0, 0.0, -12.0]u"kN/m"))
-        push!(loads, GravityLoad(b, 9.81u"m/s^2"))
+        push!(loads, LineLoad(b, _gw(b) * u"N/m"))
     end
     for j in 2:3
         push!(loads, NodeForce(grid[1, j], [8.0 * j, 2.0, 0.0]u"kN"))
@@ -351,7 +357,7 @@ function springs_model()
 end
 
 """Shell plate (ShellTri3 bending): pinned/fixed edges, distorted grid, two thicknesses,
-AreaLoad (pressure and vector), SelfWeight, NodeForce, NodeMoment."""
+AreaLoad (pressure and vector, one a self weight), NodeForce, NodeMoment."""
 function shell_model()
     nx, ny = 4, 3
     g = [N(x + 0.08 * y^2, y + 0.05 * x, 0.02 * x * y,
@@ -363,7 +369,7 @@ function shell_model()
         push!(shells, ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2; ρ = 2400.0))
         push!(shells, ShellTri3((a, c, d), 0.18u"m", 28e9u"Pa", 0.22; ρ = 2400.0, drilling_scale = 0.5, κ = 0.8))
     end
-    loads = Asap.AbstractLoad[AreaLoad(shells[1:12], 5e3u"Pa"), SelfWeight(shells[1:2:end]),
+    loads = Asap.AbstractLoad[AreaLoad(shells[1:12], 5e3u"Pa"), _sw(shells[1:2:end]),
                               AreaLoad(shells[13:end], [0.3, -0.2, -4.0]u"kPa"),
                               NodeForce(g[3, 3], [1.0, 0.0, -10.0]u"kN"),
                               NodeMoment(g[4, 2], [0.5, -0.3, 0.1]u"kN*m")]
@@ -386,7 +392,7 @@ function membrane_model()
     return Model(vec(g), shells, loads)
 end
 
-"""A-4 mixed model: slab on four columns, shells + frames, AreaLoad, SelfWeight, LineLoad."""
+"""A-4 mixed model: slab on four columns, shells + frames, AreaLoad (one a self weight), LineLoad."""
 function mixed_model()
     g = [N(x, y + 0.1x, 3.0 + 0.05y) for x in 0.0:2.0:4.0, y in 0.0:1.5:3.0]
     bases = [N(x, y, 0.0, :fixed) for (x, y) in ((0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0))]
@@ -399,9 +405,9 @@ function mixed_model()
         push!(shells, ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2; ρ = 2400.0))
         push!(shells, ShellTri3((a, c, d), 0.18u"m", 30e9u"Pa", 0.2; ρ = 2400.0, drilling_scale = 0.5))
     end
-    loads = Asap.AbstractLoad[AreaLoad(shells, 5e3u"Pa"), SelfWeight(shells[1:2:end]),
+    loads = Asap.AbstractLoad[AreaLoad(shells, 5e3u"Pa"), _sw(shells[1:2:end]),
                               LineLoad(bms[1], [0.0, 0.0, -2e3]u"N/m"),
-                              GravityLoad(bms[2], 9.81u"m/s^2"),
+                              LineLoad(bms[2], _gw(bms[2]) * u"N/m"),
                               PointLoad(bms[1], 0.4, [0.0, 1e3, -3e3]u"N"),
                               TributaryLoad(bms[2], [0.0, 0.5, 1.0], [0.3, 0.9, 0.3]u"m", 3e3u"Pa", (0.0, 0.0, -1.0)),
                               NodeForce(g[2, 2], [2e3, 0.0, -1e4]u"N"),
@@ -469,11 +475,9 @@ function snap_frame!(R)
         harvest!(e, "internal", ElementInternalForces(el, m; resolution = 11))
         harvest!(e, "disp", ElementDisplacements(el, m; resolution = 11))
         harvest!(e, "force_disp", ElementForceAndDisplacement(el, eloads[el.elementID]; resolution = 9))
-        harvest!(e, "internal_api", InternalForces(el, m; resolution = 7))
     end
     harvest!(d, "internal_forces_model", ElementInternalForces(m, 0.5))
     harvest!(d, "displacements_model", displacements(m, 0.5))
-    harvest!(d, "InternalForces_model", InternalForces(m; increment = 0.4))
     md = element_max_deflections(m, m.u, m.loads; resolution = 15)
     ks = sort!(collect(keys(md)))
     d["max_deflections"] = Dict{String, Any}("ids" => ks, "vals" => Float64[md[k] for k in ks])
@@ -492,10 +496,6 @@ function snap_frame!(R)
     harvest!(d, "drift_node", drift_participation(m, m.nodes[8], 3))
     V = zeros(m.nDOFs, 3); V[m.freeDOFs[2], 1] = 1; V[m.freeDOFs[7], 2] = 1; V[m.freeDOFs[11], 3] = -1
     harvest!(d, "drift_batched", drift_participation(m, V))
-    # release swap copy
-    m2 = with_releases(m, Dict(6 => :freefixed, 16 => :fixedfree, 2 => :fixedfixed)).model
-    solve!(m2)
-    rec_model!(sub!(d, "with_releases"), m2)
     rec_modal_types!(d, m, 6)
     return d
 end
@@ -567,21 +567,8 @@ function snap_shell!(R)
     solve!(m)
     rec_model!(sub!(d, "static"), m)
     harvest!(d, "internal_forces", ShellInternalForces(m))
-    harvest!(d, "InternalForces", InternalForces(m))
-    sd = ShellDisplacements(m)
-    harvest!(d, "displacements", sd)
-    harvest!(d, "Displacements", Displacements(m))
-    harvest!(d, "max_deflection", max_deflection(sd))
     harvest!(d, "area_load_nodal_forces", nodal_forces(m.loads[1]))
     harvest!(d, "area_load_vec_nodal_forces", nodal_forces(m.loads[3]))
-    inv = sub!(d, "invariants")
-    for (i, s) in enumerate(ShellInternalForces(m))
-        e = sub!(inv, string(i))
-        harvest!(e, "principal_moments", principal_moments(s))
-        harvest!(e, "principal_forces", principal_forces(s))
-        harvest!(e, "von_mises_top", von_mises_stress(s, 0.09, 0.18))
-        harvest!(e, "max_surface", max_surface_stresses(s, 0.2))
-    end
     el = m.shell_elements[5]
     d["stress_el5"] = _f(stress(el, m.u))
     d["bending_moments_el5_u"] = _f(bending_moments(el, m.u))
@@ -668,8 +655,6 @@ function snap_mixed!(R)
     harvest!(d, "shell_forces", ShellInternalForces(m))
     harvest!(d, "frame_forces", ElementInternalForces(m, 0.25))
     harvest!(d, "frame_disps", displacements(m, 0.25))
-    harvest!(d, "InternalForces", InternalForces(m; increment = 0.3))
-    harvest!(d, "Displacements", Displacements(m))
     rec_modal_types!(d, m, 6; types = SHELL_MASS_TYPES)
     d["Kg"] = _mat(assemble_geometric_stiffness(m))
     rec_buckling!(sub!(d, "buckling"), solve_buckling!(m; n = 4), m)
@@ -714,17 +699,13 @@ function snap_rigidlink!(R)
     return d
 end
 
-# SelfWeight `g`: a plain number in m/s² after A-7 step 3 (keywords take SI only), the
-# quantity itself on a base ref from before it (which strips it to m/s², the same number).
-_selfweight_g(g) = isdefined(Asap, :_si_number) ? ustrip(u"m/s^2", g) : g
-
 # ParameterSeed: plain SI numbers after A-7 step 3 (seeds take SI only); a base ref from
 # before it takes quantities, so there each plain SI number gets its SI unit attached
 # (exact: the base strips it back to the same number).
 const _SEED_FRAME_U = (E = u"Pa", G = u"Pa", A = u"m^2", Ix = u"m^4", Iy = u"m^4", J = u"m^4", Ay = u"m^2", Az = u"m^2")
 const _SEED_SHELL_U = (thickness = u"m", E = u"Pa")
 _seed_load_u(l) = l isa NodeForce || l isa PointLoad ? u"N" : l isa NodeMoment ? u"N*m" :
-    l isa LineLoad ? u"N/m" : l isa GravityLoad ? u"m/s^2" : u"Pa"
+    l isa LineLoad ? u"N/m" : u"Pa"
 _seed_q(v, U) = v isa Number ? v * U : map(x -> x * U, v)
 _seed_nt(nt, units) = NamedTuple{keys(nt)}(Tuple(nt[k] * units[k] for k in keys(nt)))
 # Sensitivities of a solved model: from A-8 piece 1c they take the factor and `u`
@@ -747,7 +728,7 @@ function _seed(; nodes = (), frames = (), shells = (), loads = (), factor = 0.0)
                          factor = factor)
 end
 
-"""Shell meshing: Shell from corners (graded, interior node, hole), VaultShell, get_vault_mesh_data; then solve one meshed plate."""
+"""Shell meshing: Shell from corners (graded, interior node, hole); then solve one meshed plate."""
 function snap_meshing!(R)
     d = sub!(R, "meshing")
     sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 2400u"kg/m^3", name = :c150)
@@ -760,14 +741,10 @@ function snap_meshing!(R)
                                     refinement_edge_length = 0.4, refinement_radius = 1.0))
     rec_mesh("hole", Shell(corners(), sec; target_edge_length = 1.0,
                            holes = [[(2.0, 1.5), (3.5, 1.5), (3.5, 2.6), (2.0, 2.6)]]))
-    vc() = (N(0.0, 0.0, 0.0, :pinned), N(5.0, 0.0, 0.0, :pinned), N(5.0, 3.0, 0.0, :pinned), N(0.0, 3.0, 0.0, :pinned))
-    vs = VaultShell(vc(), sec, (1.0, 0.0), 0.75; target_edge_length = 0.8)
-    rec_mesh("vault", vs)
-    harvest!(d, "vault_mesh_data", get_vault_mesh_data(vc(), (1.0, 0.0), 0.6; target_edge_length = 0.9))
     # solve a meshed plate
     shells = Shell(corners(), sec; target_edge_length = 1.0)
     nodes = get_nodes(shells)
-    m = Model(nodes, shells, Asap.AbstractLoad[AreaLoad(shells, 3e3u"Pa"), SelfWeight(shells)])
+    m = Model(nodes, shells, Asap.AbstractLoad[AreaLoad(shells, 3e3u"Pa"), _sw(shells)])
     solve!(m)
     rec_model!(sub!(d, "graded_static"), m; elements = false)
     return d
@@ -845,7 +822,7 @@ function snap_sensitivity!(R)
                                m.nodes[9] => (0.0, 0.2, -0.4)]),
         _seed(nodes = [m.nodes[12] => (0.1, 0.1, 1.0)]),
         _seed(loads = [L[1] => [1.0, 0.0, 0.0], L[5] => [0.0, 1.0, 1.0]]),
-        _seed(loads = [L[2] => 1.0, L[6] => 0.5]),
+        _seed(loads = [L[2] => _gw(L[2].element, 1.0), L[6] => _gw(L[6].element, 0.5)]),
         _seed(loads = [L[3] => [0.0, 0.0, 1.0], L[7] => [1.0, 0.0, 0.0]]),
         _seed(loads = [L[4] => 1.0, L[8] => 2.0]),
         _seed(loads = [L[end - 3] => [1.0, 0.0, 0.0], L[end - 2] => [0.0, 1.0, 0.0]]),
@@ -853,13 +830,13 @@ function snap_sensitivity!(R)
         _seed(frames = [els[1] => (; E = ustrip(u"Pa", 1.0u"psi"), G = ustrip(u"Pa", 0.5u"psi"), A = ustrip(u"m^2", 1.0u"inch^2"), Ix = ustrip(u"m^4", 1.0u"inch^4"),
                                           Iy = ustrip(u"m^4", 2.0u"inch^4"), J = ustrip(u"m^4", 0.5u"inch^4"), Ay = ustrip(u"m^2", 1.0u"inch^2"), Az = ustrip(u"m^2", 1.0u"ft^2"))]),
         _seed(nodes = [m.nodes[3] => (ustrip(u"m", 1.0u"inch"), ustrip(u"m", 0.0u"inch"), ustrip(u"m", 2.0u"inch")), m.nodes[11] => (ustrip(u"m", 0.0u"ft"), ustrip(u"m", 1.0u"ft"), ustrip(u"m", 0.0u"ft"))]),
-        _seed(loads = [L[1] => ustrip.(u"N/m", [0.0, 1.0, 0.0]u"lbf/ft"), L[2] => ustrip(u"m/s^2", 1.0u"ft/s^2"), L[3] => ustrip.(u"N", [1.0, 0.0, 0.0]u"lbf"),
+        _seed(loads = [L[1] => ustrip.(u"N/m", [0.0, 1.0, 0.0]u"lbf/ft"), L[2] => _gw(L[2].element, ustrip(u"m/s^2", 1.0u"ft/s^2")), L[3] => ustrip.(u"N", [1.0, 0.0, 0.0]u"lbf"),
                                L[4] => ustrip(u"Pa", 1.0u"lbf/ft^2"), L[end - 2] => ustrip.(u"N*m", [0.0, 0.0, 1.0]u"lbf*ft")]),
     ]
     d["frame_tangent"] = _f(_tangent(m, seeds))
     dJ = [sin(0.37k) for k in 1:m.nDOFs]
     d["frame_adjoint"] = _f(_adjoint(m, dJ, seeds))
-    # (2) mixed model: shell thickness/E, frame, node, area-load and selfweight seeds
+    # (2) mixed model: shell thickness/E, frame, node and load seeds
     mm, (g, bases, cols, bms, shells, loads) = mixed_model()
     solve!(mm)
     seeds2 = ParameterSeed[   # plain SI numbers
@@ -870,7 +847,7 @@ function snap_sensitivity!(R)
         _seed(nodes = [g[2, 2] => (0.0, 0.0, 1.0), g[3, 3] => (0.2, 0.0, 0.0)]),
         _seed(loads = [loads[1] => 1.0, loads[3] => [0.0, 0.0, 1.0],
                                loads[7] => [1.0, 1.0, 0.0], loads[8] => [0.0, 0.0, 1.0]]),
-        _seed(loads = [loads[4] => 1.0, loads[5] => [0.0, 0.0, 1.0], loads[6] => 1.0]),
+        _seed(loads = [loads[4] => _gw(bms[2], 1.0), loads[5] => [0.0, 0.0, 1.0], loads[6] => 1.0]),
     ]
     d["mixed_tangent"] = _f(_tangent(mm, seeds2))
     dJ2 = [cos(0.21k) for k in 1:mm.nDOFs]
@@ -944,7 +921,7 @@ function snap_step4!(R)
         push!(shells, ShellTri3((a, c_, e), 7.5u"inch", 3.6e6u"psi", 0.2; ρ = 2400.0))
     end
     usl = Asap.AbstractLoad[AreaLoad(shells, 100.0u"lbf/ft^2"), AreaLoad(shells[1:4], [0.0, 5.0, -50.0]u"lbf/ft^2"),
-                            SelfWeight(shells[1:2:end]; g = _selfweight_g(32.174u"ft/s^2")), NodeForce(g[4, 3], [0.0, 0.0, -2000.0]u"lbf")]
+                            _sw(shells[1:2:end], ustrip(u"m/s^2", 32.174u"ft/s^2")), NodeForce(g[4, 3], [0.0, 0.0, -2000.0]u"lbf")]
     um = Model(vec(g), shells, usl)
     solve!(um)
     rec_model!(sub!(d, "us_shell_static"), um)

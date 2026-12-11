@@ -96,34 +96,3 @@ end
 # Type stability
 Base.eltype(::Type{Vector{ShellInternalForces}}) = ShellInternalForces
 
-# ============================================================================
-# ShellDisplacements
-# ============================================================================
-
-"""
-    ShellDisplacements
-
-Displacement results for a shell element: the mean of its three corner values, local axes.
-
-# Fields
-- `element::ShellElement` - Reference to the shell element
-- `u::Float64` - Translation in local X at the centroid [m]
-- `v::Float64` - Translation in local Y at the centroid [m]
-- `w::Float64` - Translation in local Z (out-of-plane) at the centroid [m]
-- `θx::Float64` - Mean of the corner rotations about local X, not the MITC3+ centroid rotation θ₄ [rad]
-- `θy::Float64` - Mean of the corner rotations about local Y, not the MITC3+ centroid rotation θ₄ [rad]
-- `θz::Float64` - Mean of the corner drilling rotations about local Z [rad]
-"""
-struct ShellDisplacements
-    element::ShellElement
-    u::Float64
-    v::Float64
-    w::Float64
-    θx::Float64
-    θy::Float64
-    θz::Float64
-end
-
-# Type stability
-Base.eltype(::Type{Vector{ShellDisplacements}}) = ShellDisplacements
-

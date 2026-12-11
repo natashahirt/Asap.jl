@@ -46,8 +46,8 @@ end
         NodeForce(n[1], [7.0e2, 0.0, -9.0e2]),           # on a support node
         LineLoad(e[2], [0.0, 4.0e2, -2.5e3]),
         PointLoad(e[4], 0.3, [1.0e3, 0.0, -4.0e3]),
-        GravityLoad(e[1], 9.81),
-        GravityLoad(e[6], 9.81),
+        LineLoad(e[1], [0.0, 0.0, -e[1].section.ρ * e[1].section.A * 9.81]),
+        LineLoad(e[6], [0.0, 0.0, -e[6].section.ρ * e[6].section.A * 9.81]),
         TributaryLoad(e[5], [0.0, 0.25, 0.7, 1.0], [0.0, 1.2, 0.8, 0.3], 2.0e3, (1.0, 0.5, -0.2)),
     ]
 
@@ -313,7 +313,7 @@ end
                                   NodeForce(n1, [7.0e2, 0.0, -9.0e2]),   # on a support
                                   LineLoad(els[2], [0.0, 4.0e2, -2.5e3]),
                                   PointLoad(els[3], 0.3, [1.0e3, 0.0, -4.0e3]),
-                                  GravityLoad(els[1], 9.81),
+                                  LineLoad(els[1], [0.0, 0.0, -els[1].section.ρ * els[1].section.A * 9.81]),
                                   TributaryLoad(els[2], [0.0, 0.4, 1.0], [0.0, 1.2, 0.3],
                                                 2.0e3, (1.0, 0.5, -0.2))]
         m = Model([n1, n2, n3, n4], els, loads)

@@ -41,7 +41,7 @@
         @test q.Ay ≈ 0.003 rtol = rtol
         @test q.Az == Inf && q.ρ == 7850.0
         # The density has no default (audit model S4): a default of 1 kg/m³ made
-        # GravityLoad and modal mass ~7850x too small without an error.
+        # the modal mass ~7850x too small without an error.
         @test_throws MethodError Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4")
         @test_throws MethodError Section(1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
     end
@@ -108,10 +108,6 @@
         pl = PointLoad(el, 0.25, [0.0u"N", 0.0u"N", -5.0e3u"lbf"])
         @test pl.value[3] ≈ -5 * kip rtol = rtol
         @test pl.position == 0.25
-        g = GravityLoad(el, 32.174u"ft/s^2")
-        @test g.factor isa Float64
-        @test g.factor ≈ 32.174 * ft rtol = rtol
-        @test GravityLoad(el, 9.80665u"m/s^2").factor == 9.80665
         t = TributaryLoad(el, [0.0, 1.0], [3.0u"ft", 4.5u"ft"], 50.0u"lbf/ft^2")
         @test t.widths isa Vector{Float64} && t.pressure isa Float64
         @test t.widths[1] ≈ 3 * ft rtol = rtol
@@ -125,10 +121,6 @@
         av = AreaLoad([shell], [0.0, 0.0, -100.0]u"lbf/ft^2")
         @test av.pressure ≈ 100 * psf rtol = rtol
         @test av.direction == (0.0, 0.0, -1.0)
-        sw = SelfWeight([shell]; g = ustrip(u"m/s^2", 32.174u"ft/s^2"))
-        @test sw._selfweight_g ≈ 32.174 * ft rtol = rtol
-        @test Asap._shell_pressure(sw, shell) ≈ 2400.0 * 0.2 * 32.174 * ft rtol = rtol
-        @test SelfWeight([shell])._selfweight_g == SelfWeight([shell]; g = 9.80665)._selfweight_g   # m/s²
         # the plain-Real core constructors agree with the SI Quantity ones
         @test LineLoad(el, [0.0, 0.0, -2000.0]).value == LineLoad(el, [0.0, 0.0, -2.0]u"kN/m").value
         @test TributaryLoad(el, [0.0, 1.0], [1.5, 2.0], 5000.0).widths ==
@@ -186,18 +178,15 @@
     end
 
     @testset "keywords and seeds take SI numbers only: a Quantity is refused" begin
-        @test_throws ArgumentError SelfWeight([shell]; g = 9.80665u"m/s^2")
-        @test_throws ArgumentError SelfWeight([shell]; g = 9.81u"m")
         @test_throws ArgumentError Element(n1, n2, el.section; eccentricity = (0.0, 0.0, 1.0u"m", 0.0))
         @test_throws ArgumentError Element(n1, n2, el.section; eccentricity = (0.0, 0.0, 1.0u"s", 0.0))
-        @test_throws ArgumentError Asap.orient_up_eccentricity((0.0u"m", 0.0u"m", 0.1u"m", 0.0u"m"), n1, n2)
         @test_throws MethodError Spring(n2; kz = 1.0e6u"N/m")   # no keyword constructor
         @test_throws MethodError Spring(n2; kz = 1.0e6)
         @test_throws ArgumentError ParameterSeed(frames = [el => (; E = 1.0u"Pa")])
         @test_throws ArgumentError ParameterSeed(frames = [el => (; E = 1.0u"m")])
         @test_throws ArgumentError ParameterSeed(nodes = [n2 => (1.0u"m", 0.0u"m", 0.0u"m")])
         @test_throws ArgumentError ParameterSeed(shells = [shell => (; thickness = 1.0u"mm")])
-        @test_throws ArgumentError ParameterSeed(loads = [GravityLoad(el, 9.81) => 1.0u"m/s^2"])
+        @test_throws ArgumentError ParameterSeed(loads = [LineLoad(el, [0.0, 0.0, -1.0]) => [0.0, 0.0, 1.0]u"N/m"])
         # Section shear areas are keywords of the Quantity method, Quantities there only.
         @test_throws TypeError Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4", 7850.0u"kg/m^3"; Ay = 0.003)
     end
@@ -218,7 +207,6 @@
         @test_throws Unitful.DimensionError NodeMoment(n2, [1.0u"N", 0.0u"N", 0.0u"N"])
         @test_throws Unitful.DimensionError LineLoad(el, [0.0u"N", 0.0u"N", 1.0u"N"])
         @test_throws Unitful.DimensionError PointLoad(el, 0.5, [0.0u"N/m", 0.0u"N/m", 1.0u"N/m"])
-        @test_throws Unitful.DimensionError GravityLoad(el, 9.81u"m")
         @test_throws Unitful.DimensionError TributaryLoad(el, [0.0, 1.0], [1.0u"m", 1.0u"m"], 5.0u"kN/m")
         @test_throws Unitful.DimensionError TributaryLoad(el, [0.0, 1.0], [1.0u"m^2", 1.0u"m^2"], 5.0u"kPa")
         @test_throws Unitful.DimensionError AreaLoad([shell], 5.0u"kN/m")
@@ -259,32 +247,17 @@
         @test p.vertices[3][1] - p.vertices[1][1] ≈ 18 * inch rtol = rtol
         @test p.vertices[3][2] - p.vertices[1][2] ≈ 24 * inch rtol = rtol
         @test p.id == :col
-        # Vault rise: a Unitful length is read in m
         corners() = (Node([0.0, 0.0, 0.0], :pinned), Node([6.0, 0.0, 0.0], :pinned),
                      Node([6.0, 4.0, 0.0], :pinned), Node([0.0, 4.0, 0.0], :pinned))
-        v_ft = VaultShell(corners(), sec, (1.0, 0.0), 2.5u"ft"; target_edge_length = 1.0)
-        v_m = VaultShell(corners(), sec, (1.0, 0.0), 2.5 * ft; target_edge_length = 1.0)
-        @test length(v_ft) == length(v_m)
-        @test maximum(n.position[3] for n in get_nodes(v_ft)) ≈
-              maximum(n.position[3] for n in get_nodes(v_m)) rtol = rtol
-        md_ft = get_vault_mesh_data(collect(corners()), (1.0, 0.0), 30.0u"inch"; target_edge_length = 1.0)
-        md_m = get_vault_mesh_data(collect(corners()), (1.0, 0.0), 30 * inch; target_edge_length = 1.0)
-        @test md_ft.faces == md_m.faces
-        @test all(isapprox(a[3], b[3]; rtol = rtol, atol = 1e-15) for (a, b) in zip(md_ft.vertices, md_m.vertices))
 
         # wrong dimension throws
         @test_throws Unitful.DimensionError ShellPatch(1u"m", 1u"m", 1u"m^2", 1u"m", sec)
-        @test_throws Unitful.DimensionError VaultShell(corners(), sec, (1.0, 0.0), 1.0u"s")
-        @test_throws Unitful.DimensionError get_vault_mesh_data(collect(corners()), (1.0, 0.0), 1.0u"m^2")
         # mixed Quantity and plain arguments throw
         @test_throws MethodError ShellPatch(1u"m", 1.0, 1u"m", 1u"m", sec)
         # mesh-size keywords and sampling increments take SI numbers only: a Quantity is refused
         @test_throws TypeError Shell(collect(corners()), sec; target_edge_length = 0.5u"m")
         @test_throws TypeError Shell(collect(corners()), sec; target_edge_length = 0.5, refinement_edge_length = 0.1u"m")
         @test_throws TypeError Shell(collect(corners()), 4, sec; refinement_radius = 1.0u"m")
-        @test_throws TypeError VaultShell(corners(), sec, (1.0, 0.0), 1.0; target_edge_length = 0.5u"m")
-        @test_throws TypeError VaultShell(corners(), sec, (1.0, 0.0), 1.0; refinement_edge_length = 0.1u"m")
-        @test_throws TypeError get_vault_mesh_data(collect(corners()), (1.0, 0.0), 1.0; target_edge_length = 0.5u"m")
         fm = Model([n1, n2], [el], Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, -1.0])])
         @test_throws MethodError Asap.displacements(fm, 0.5u"m")
         @test_throws MethodError ElementInternalForces(fm, 0.5u"m")

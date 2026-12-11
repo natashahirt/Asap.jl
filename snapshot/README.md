@@ -58,21 +58,33 @@ the reordered operation named in the commit.
   Review step 1 (11 Dec 2026) merged `integration/phase0` (A-61: boundary snap,
   `remesh_region`, `shell_shape_ok`) and `review/piece0` onto main: bitwise identical to
   12bdf6a over all 9538 leaves, so `BASE_REF` moves to that head, 2608780, with no named changes.
+  Review step 2a (11 Dec 2026, user approvals U-1 and U-4) deleted vault_mesh, release_copy,
+  the shell_forces read-outs, GravityLoad and SelfWeight, among others. 1592 leaves in 31
+  subtrees went with them (`frame` 1720 → 1121, `meshing` 182 → 175, `mixed` 776 → 608,
+  `shell` 1905 → 1087; 9538 → 7946 leaves, `MIN_LEAVES` 9526 → 7934, margin 12 kept).
+  The models' self weights became the equal plain `LineLoad`/`AreaLoad`, which leaves every
+  static, modal and buckling leaf bitwise unchanged. The 6 `sensitivity` leaves change only
+  in the seed columns on section A and on the self-weight shells' thickness, which a plain
+  load does not follow. All of these are listed in `named_changes_f18f54a_to_step2a.txt`. The
+  gate against f18f54a, with this `snapshot.jl` on both trees, is bitwise identical over all
+  7946 leaves.
   Review step 2b (11 Dec 2026, deletions D8–D13, user approval U-2) removes the blocks of
   the deleted features: Voronoi tributaries, spans, the straight skeleton and
   `get_tributary_polygons`, the one-way polygon API and `is_convex_polygon`, AreaLoad to
-  beams (the whole `trib` block) and the Meshes inputs and plain-points `Shell`. Measured
-  as the f18f54a `snapshot.jl` on Asap f18f54a against the step 2b `snapshot.jl` on the
-  step 2b head: 9538 → 6693 leaves, 111 keys (2845 leaves) missing, 0 mismatches over the
-  6693 common leaves (bitwise), listed per key and deletion in
-  `named_changes_f18f54a_to_step2b.txt`. `LEAF_COUNTS`: `meshing` 182 → 177, `step4`
-  1050 → 604, `tributary` 2155 → 1, `trib` gone; `MIN_LEAVES` 9526 → 6681 (margin 12
-  kept); the `trib/frame_forces` TOLERANCES rule goes with its block. The step4
-  `ShellPatch` polygons are plain vertex loops now, with the same values.
+  beams (the whole `trib` block) and the Meshes inputs and plain-points `Shell`: 111 keys,
+  2845 leaves, listed per key and deletion in `named_changes_f18f54a_to_step2b.txt`.
+  Measured before the merge with 2a (f18f54a `snapshot.jl` on f18f54a against the step 2b
+  `snapshot.jl` on the step 2b head: 9538 → 6693 leaves) and again after it (24727db
+  `snapshot.jl` on 24727db against the merged `snapshot.jl` on the merged head: 7946 → 5101
+  leaves); both times the same 111 keys are missing and the common leaves are bitwise
+  identical. `LEAF_COUNTS`: `meshing` 175 → 170, `step4` 1050 → 604, `tributary` 2155 → 1,
+  `trib` gone; `MIN_LEAVES` 7934 → 5089 (margin 12 kept); the `trib/frame_forces`
+  TOLERANCES rule goes with its block. The step4 `ShellPatch` polygons are plain vertex
+  loops now, with the same values.
 - `LEAF_COUNTS` is the exact number of leaves expected in each top-level block;
   `compare.jl` requires it on both sides and names the block that differs (a dropped
   block, however small, fails). Regenerate it only when coverage changes on purpose.
-- `MIN_LEAVES` is the overall floor (6681; 6693 leaves after review step 2b). The margin
+- `MIN_LEAVES` is the overall floor (5089; 5101 leaves after review step 2b). The margin
   of 12 is smaller than every block except `sensitivity` and `tributary`, which
   `LEAF_COUNTS` covers.
 
@@ -374,7 +386,7 @@ Top-level keys (array counts in the table below and in `snapshot.jl`'s output).
 
 Quantities are used only where a constructor builds the model; query and meshing
 arguments that already take plain numbers get plain SI numbers (`increment`,
-`target_edge_length`, `refinement_*`, vault rise). Constructors the snapshot calls
+`target_edge_length`, `refinement_*`). Constructors the snapshot calls
 with Unitful quantities, i.e. the methods `AsapUnitfulExt` must provide:
 
 - `Node` (m, ft);
@@ -386,26 +398,22 @@ with Unitful quantities, i.e. the methods `AsapUnitfulExt` must provide:
   `ShellPatch(cx, cy, c1, c2, section)` (m and ft);
 - `Spring` (scalar, 3-vector, 6-vector with N·m/rad, keywords kx…krz; SI and lbf/ft);
 - loads: `NodeForce` (N, kN, lbf), `NodeMoment` (N·m, kN·m, lbf·ft), `LineLoad` (N/m,
-  kN/m, lbf/ft), `GravityLoad` (m/s²), `PointLoad` (N, kN, lbf), `TributaryLoad`
+  kN/m, lbf/ft), `PointLoad` (N, kN, lbf), `TributaryLoad`
   (widths m/ft, pressure Pa/lbf/ft²), `AreaLoad` (pressure and 3-vector; Pa, kPa,
-  lbf/ft²), `SelfWeight` (default g and keyword `g` in ft/s²);
+  lbf/ft²);
 - `ParameterSeed` (every key in SI and in inch, inch², inch⁴, ft, psi, lbf, lbf/ft,
-  lbf/ft², lbf·ft, ft/s²).
-
-`SelfWeight(shells)` without `g` uses Asap's `GRAVITY`, which A-7 step 5 moves out of
-Asap: the default must stay 9.80665 m/s² exactly or the snapshot shows it.
+  lbf/ft², lbf·ft).
 
 - `frame`: the A-4 frame (all five release types, eccentric with transverse offsets
   and member loads (no axial offsets: a member load on one throws, A-41(d)), rolled Ψ,
   Timoshenko,
-  members along and near global Y, near-vertical, feet and US-unit inputs; LineLoad,
-  GravityLoad, PointLoad, TributaryLoad, NodeForce, NodeMoment). Model state (S, P,
+  members along and near global Y, near-vertical, feet and US-unit inputs; LineLoad
+  (incl. self weight), PointLoad, TributaryLoad, NodeForce, NodeMoment). Model state (S, P,
   Pf, u, reactions, nodes, element K/Q/R/LCS/forces/length, `global_K`,
   `axial_force`), per-element `ElementInternalForces`, `ElementDisplacements`,
-  `ElementForceAndDisplacement`, `InternalForces`; model-level internal forces and
+  `ElementForceAndDisplacement`; model-level internal forces and
   displacements; `element_max_deflections`; `solve` for one and several load cases;
-  `linear_response`; `drift_participation` (DOF, pair, node, batched);
-  `with_releases`; modal.
+  `linear_response`; `drift_participation` (DOF, pair, node, batched); modal.
 - `portal`: two-storey 3D frame (fixed and pinned bases, a brace, a released beam).
   Static, geometric stiffness (assembled, element, local), modal for every mass type
   plus `local_mass`/`global_mass`/`natural_frequencies`/`mode_shapes`/`modal_analysis`,
@@ -415,9 +423,8 @@ Asap: the default must stay 9.80665 m/s² exactly or the snapshot shows it.
 - `springs`: the portal on grounded springs (every `Spring` constructor, `add_springs!`):
   static, modal, buckling.
 - `shell`: ShellTri3 bending plate (distorted, non-planar, two thicknesses, κ and
-  drilling variants; AreaLoad pressure and vector, SelfWeight, NodeForce, NodeMoment):
-  static, `ShellInternalForces`, principal values, von Mises, surface stresses,
-  `ShellDisplacements`, `max_deflection`, `stress`, `bending_moments` (element, point,
+  drilling variants; AreaLoad pressure and vector (one a self weight), NodeForce, NodeMoment):
+  static, `ShellInternalForces`, `stress`, `bending_moments` (element, point,
   region, points), `shell_tris_*`, AreaLoad `nodal_forces`, modal, mass matrices.
   Shell buckling (stress-based and prescribed membrane forces) and a `membrane_only`
   panel.
@@ -431,7 +438,7 @@ Asap: the default must stay 9.80665 m/s² exactly or the snapshot shows it.
   geometric stiffness, `build_condensation` + `solve_condensed`,
   `rigid_link_transformation`, drift participation and linear response with links.
 - `meshing`: `Shell` from corners (n, graded, interior node with refinement, hole),
-  `mesh`, `VaultShell`, `get_vault_mesh_data`, a solved
+  `mesh`, a solved
   meshed plate.
 - `floor`: `condense_floor` (factors 1 and 0.35, cache miss and hit, membrane-only),
   `scaled_floor_stiffness` (both forms), `floor_dof_index`, `condense_floor_load`,
@@ -439,8 +446,8 @@ Asap: the default must stay 9.80665 m/s² exactly or the snapshot shows it.
   moves, factor).
 - `sensitivity`: `displacement_tangent` and `displacement_adjoint` on the frame Model
   (all eight section keys, node moves, every frame load type), the mixed Model (shell
-  thickness and E, frame, node and load seeds incl. AreaLoad, GravityLoad, PointLoad,
-  TributaryLoad, NodeMoment, SelfWeight via thickness) and the ShellModel.
+  thickness and E, frame, node and load seeds incl. AreaLoad, LineLoad, PointLoad,
+  TributaryLoad, NodeMoment) and the ShellModel.
 - `tributary`: `intensities` of the frame's `TributaryLoad`s.
 
 Eigenvectors (modal and buckling) keep Asap's normalisation; their sign is fixed by
@@ -454,8 +461,8 @@ making the largest-magnitude entry of each column (first such index) positive.
 - `step4` (for A-7 step 4, shell meshing units): `ShellPatch` (vertex loops given in m
   and ft and read in m, Quantity method in m and ft) and a patched, solved mesh;
   `collapse_degenerate_shells!`; a ShellTri3 model in feet/inch/psi with lbf/ft² area
-  loads and a ft/s² SelfWeight; a US `ShellSection` mesh; a `TributaryLoad` with ft
-  widths and a lbf/ft² pressure.
+  loads and a self-weight AreaLoad with g given in ft/s²; a US `ShellSection` mesh; a
+  `TributaryLoad` with ft widths and a lbf/ft² pressure.
 
 ### Internal fields the snapshot reads
 
@@ -478,7 +485,7 @@ the in-spectrum check stops the snapshot when the two drift apart.
 
 Result structs (`ModalResult`, `BucklingResult`, `PDeltaResult`,
 `ElementInternalForces`, `ElementDisplacements`, `ShellInternalForces`,
-`ShellDisplacements`, `DriftParticipation`, …) are
+`DriftParticipation`, …) are
 harvested field by field, so a renamed field shows as MISSING.
 
 ### Not covered, and why

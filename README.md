@@ -803,15 +803,6 @@ load = AreaLoad(shells, 5.0u"kPa";
 load = AreaLoad(shells, 5.0u"kPa"; distribute_to=beams, axis=(1.0, 0.0))
 ```
 
-## `GravityLoad`
-
-Self-weight for frame elements. Computes `w = ρ × A × g` as a distributed load in the global -Z direction.
-
-```julia
-load = GravityLoad(element, 9.81u"m/s^2")
-load = GravityLoad(element, 9.81u"m/s^2", :column_sw)  # with ID
-```
-
 ## `TributaryLoad`
 
 Piecewise-linear distributed load from tributary geometry. Defines a load intensity profile along a beam via breakpoint positions and tributary widths, combined with a uniform pressure.
@@ -835,25 +826,6 @@ load.pressure = 7500.0  # Pa (fields are plain SI); update in-place
 ```
 
 Line load intensity at each breakpoint is `width × pressure` (N/m).
-
-## `SelfWeight`
-
-Automatic self-weight from shell properties: each shell gets its own pressure
-`p = ρ × t × g` (Σ ply ρ × thickness × g for a `CompositeShellTri3`), read from the
-shell whenever the load is assembled, so mixed thicknesses and a thickness changed
-later are carried. The load has no single `pressure` (reading it throws). Distributed
-to beams, its shells must share one areal density.
-
-```julia
-# Shell self-weight (ρ is a required keyword of ShellSection)
-section = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
-shells = Shell(corners, section)
-
-sw = SelfWeight(shells)  # Computes: 2400 × 0.15 × 9.81 = 3531 Pa
-
-# Custom gravity
-sw = SelfWeight(shells; g=10.0)   # m/s²: keywords take SI numbers only
-```
 
 ---
 
@@ -1096,14 +1068,6 @@ forces.Nxx, forces.Nyy, forces.Nxy
 
 # Bending moments [N*m/m]  
 forces.Mxx, forces.Myy, forces.Mxy
-
-# Principal values (returns NamedTuple)
-pm = principal_moments(forces)  # (M1=..., M2=..., θ=...)
-pm.M1, pm.M2, pm.θ              # Named access
-M1, M2, θ = principal_moments(forces)  # Destructuring also works
-
-pf = principal_forces(forces)   # (N1=..., N2=..., θ=...)
-σ_vm = von_mises_stress(forces, shell.thickness)
 ```
 
 ## Shell Queries & Region Integration
@@ -1183,10 +1147,6 @@ Mu_avg = result.Mxx_avg     # Average for minimum steel calculation
 # Frame elements
 disp = ElementDisplacements(element, model)
 δ = disp.v(0.5)  # Transverse displacement at midspan
-
-# Shell elements
-disp = ShellDisplacements(shell, model)
-w = max_deflection(disp)
 ```
 
 ---

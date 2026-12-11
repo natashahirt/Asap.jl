@@ -124,14 +124,6 @@ function _eq_load!(acc::_EqSum, load::LineLoad)
     _eq_member!(acc, x0, x1, Ftot, _scale3(0.5, Ftot))     # uniform: ∫ s ds = 1/2
 end
 
-function _eq_load!(acc::_EqSum, load::GravityLoad)
-    x0, x1 = _eq_member_ends(load)
-    L = _norm3(_sub3(x1, x0))
-    s = load.element.section
-    Ftot = (0.0, 0.0, -s.ρ * s.A * load.factor * L)         # w = ρ A g along global −Z
-    _eq_member!(acc, x0, x1, Ftot, _scale3(0.5, Ftot))
-end
-
 function _eq_load!(acc::_EqSum, load::PointLoad)
     x0, x1 = _eq_member_ends(load)
     p = _add3(x0, _scale3(load.position, _sub3(x1, x0)))
@@ -174,7 +166,7 @@ _eq_load!(acc::_EqSum, load::AreaLoad) = _eq_pressure!(acc, load)
 function _eq_pressure!(acc::_EqSum, load::AreaLoad)
     d = load.direction
     for sh in load.shells
-        _eq_shell_pressure!(acc, sh, _shell_pressure(load, sh), d)
+        _eq_shell_pressure!(acc, sh, load.pressure, d)
     end
     return acc
 end
@@ -247,7 +239,7 @@ force_scale, moment_scale, rtol)` (m, N, N·m) when it holds; throws an
   from the assembled `P` or `Pf` (so an assembly defect cannot cancel):
   `NodeForce` at its node; `NodeMoment` as a couple; `PointLoad` at
   `position × (x_end − x_start)` from the start node; `LineLoad` (w·L at the member
-  midpoint); `GravityLoad` (ρ·A·g·L along −Z at the midpoint); `TributaryLoad` (the
+  midpoint); `TributaryLoad` (the
   exact integrals ∫q ds and ∫s q ds of its piecewise-linear intensity widths × pressure,
   along `direction`, and its distributed moment ∫ moments × pressure as a couple); `AreaLoad` (pressure × true triangle
   area from the node positions, along `direction`, at each triangle's centroid). Member

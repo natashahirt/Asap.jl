@@ -9,6 +9,9 @@
 # The step4 ShellPatch polygons (formerly Meshes.Ngon in m and ft) are now plain vertex
 # loops read with ustrip(u"m", x * unit); the step4/patch_* and patched_* leaves are
 # bitwise identical to the Meshes-read base values.
+# After merging Asap main 24727db (review step 2a), the same comparison with the 24727db
+# snapshot.jl on 24727db against the merged snapshot.jl on the merged head gives 7946 -> 5101
+# leaves: the same 111 keys with the same leaf counts missing, 0 mismatches over 5101 leaves.
 #
 # Leaves removed per deletion: D8 111, D9 68, D10 1552, D11 423, D12 516, D13 20, D8-D11 155; total 2845.
 #   D8  Voronoi tributaries      D9  spans / SpanInfo        D10 straight skeleton, get_tributary_polygons

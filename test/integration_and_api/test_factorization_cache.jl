@@ -47,29 +47,6 @@ using Unitful
     @test model.u[n2.globalID[1]] ≈ initial_displacement / 2
 end
 
-@testset "A section written without update! is reported stale" begin
-    n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-    n2 = Node([3.0u"m", 0.0u"m", 0.0u"m"], :free)
-    n3 = Node([6.0u"m", 0.0u"m", 0.0u"m"], :free)
-    s = Section(1.0e-2u"m^2", 200.0u"GPa", 77.0u"GPa",
-                1.0e-4u"m^4", 1.0e-5u"m^4", 1.0e-6u"m^4", 7850.0u"kg/m^3")
-    e1 = Element(n1, n2, s)
-    e2 = Element(n2, n3, s)
-    model = Model([n1, n2, n3], [e1, e2],
-                       [NodeForce(n3, [0.0u"N", 0.0u"N", -1000.0u"N"])])
-    solve!(model)
-    assert_equilibrium(model)
-    @test isempty(stale_frame_elements(model))
-
-    e2.section = Section(s.A, s.E, s.G, 30 * s.Ix, s.Iy, s.J, s.ρ)
-    K_before = copy(e2.K)
-    @test stale_frame_elements(model) == [2]
-    @test e2.K == K_before
-
-    update!(model)
-    @test isempty(stale_frame_elements(model))
-end
-
 @testset "Springs on stored DOFs keep the symbolic factorization" begin
     # Swapping the spring set (empty!, values-only update, add_springs!) on
     # the same DOFs must refactor in place, not from scratch.

@@ -120,20 +120,6 @@ q_local(load::LineLoad) = _q_local_udl(load.element.length, load.element.LCS,
                                        load.element.R[1:3, 1:3],
                                        load.value)
 
-"""Gravity line load (N/m, global −Z) of a member: w = ρ A g."""
-_gravity_w(ρ, A, g) = [0., 0., -1.] .* ρ .* A .* g
-
-"""
-    q_local(load::GravityLoad)
-
-Equivalent fixed end forces for a gravity (line) load, w = ρ A g along global −Z.
-"""
-q_local(load::GravityLoad) = _q_local_udl(load.element.length, load.element.LCS,
-                                          load.element.R[1:3, 1:3],
-                                          _gravity_w(load.element.section.ρ,
-                                                     load.element.section.A,
-                                                     load.factor))
-
 """
     _q_release(release, q, L)
 

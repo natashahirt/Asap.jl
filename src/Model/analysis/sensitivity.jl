@@ -37,8 +37,7 @@ Scope (Asap/docs/derivatives_plan.md §2.4 pieces 2–4, and §3):
   under every seed above, node moves included, A-9 G5a; reaction rows; not
   `:deflection` rows);
 - loads: every Asap load type (see `_dF_load`), with the exceptions that throw an
-  `ArgumentError` naming the load: a `SelfWeight` load under a magnitude seed, and a
-  magnitude seed on a tributary load whose
+  `ArgumentError` naming the load: a magnitude seed on a tributary load whose
   pressure is zero. A load listed more than once in `model.loads` counts once per
   listing, as in the assembly.
 
@@ -81,16 +80,14 @@ call site, naming the unit, e.g. `ustrip(u"Pa", 1u"GPa")`).
   keys from `(:E, :G, :A, :Ix, :Iy, :J, :Ay, :Az)`: pressures for E and G, areas for A,
   Ay and Az, length⁴ for Ix, Iy and J. Seeded per element (not per `Section`: `Section`
   is immutable, so equal sections are indistinguishable); a section group is a list of
-  its elements. `G` is a separate property: seeding `E` does not move `G`. `A` also
-  moves the element's `GravityLoad`s (w = ρ A g).
+  its elements. `G` is a separate property: seeding `E` does not move `G`.
 - `shells`: `shell => (; thickness = …, E = …)` for `ShellTri3` elements: a length and
-  a pressure. A thickness seed also moves a `SelfWeight` load on the shell (its
-  pressure ρ·t·g on that shell, see `_dF_load`).
+  a pressure.
 - `loads`: `load => d(magnitude)/dp`, in the dimension of the load's magnitude:
   `NodeForce`, `PointLoad`: a 3-vector of forces; `NodeMoment`: 3 moments; `LineLoad`:
-  3 forces per length; `GravityLoad`: an acceleration (its `factor`); `TributaryLoad`,
-  `AreaLoad`: a pressure. Geometry-dependent loads also move with `nodes`, `frames`
-  and `shells` seeds without being listed here. A `TributaryLoad` seed may instead be a
+  3 forces per length; `TributaryLoad`,
+  `AreaLoad`: a pressure. Geometry-dependent loads also move with `nodes` seeds
+  without being listed here. A `TributaryLoad` seed may instead be a
   NamedTuple with any of the keys `pressure` (Pa), `positions` (normalised), `widths`
   (m), `moment_positions` (normalised) and `moments` (m², one 3-vector per breakpoint):
   d/dp of its pressure and of its profile, each vector of the load's own length; a
@@ -202,7 +199,6 @@ _load_seed_spec(::NodeForce) = ("N", 3)
 _load_seed_spec(::NodeMoment) = ("N*m", 3)
 _load_seed_spec(::PointLoad) = ("N", 3)
 _load_seed_spec(::LineLoad) = ("N/m", 3)
-_load_seed_spec(::GravityLoad) = ("m/s^2", 1)
 _load_seed_spec(::TributaryLoad) = ("Pa", 1)
 _load_seed_spec(::AreaLoad) = ("Pa", 1)
 _load_seed_spec(load::AbstractLoad) = throw(ArgumentError(
@@ -440,9 +436,8 @@ _dK_element(el::AbstractElement, ::_SeedIndex, ::_FrameKBuffers) = throw(Argumen
 
 """
 Which loads each seed target moves, built once per call from `model.loads`:
-`by_node` (a load whose nodal forces depend on the node's position), `by_frame` (a
-`GravityLoad` on the element: w = ρ A g), `by_shell` (a `SelfWeight` load on the
-shell: p = ρ t g), and each load's first position. A load listed k times in `model.loads`
+`by_node` (a load whose nodal forces depend on the node's position), and each load's
+first position. A load listed k times in `model.loads`
 is assembled k times, so each listing is evaluated (a magnitude seed then counts it k
 times, as the assembly does).
 """
@@ -450,16 +445,13 @@ struct _LoadIndex
     loads::Vector{AbstractLoad}
     pos::IdDict{AbstractLoad, Int}
     by_node::IdDict{Node, Vector{Int}}
-    by_frame::IdDict{Element, Vector{Int}}
-    by_shell::IdDict{ShellElement, Vector{Int}}
 end
 
 _push_dep!(d::IdDict, key, k::Int) = push!(get!(() -> Int[], d, key), k)
 
 function _LoadIndex(loads)
     ls = AbstractLoad[loads...]
-    idx = _LoadIndex(ls, IdDict{AbstractLoad, Int}(), IdDict{Node, Vector{Int}}(),
-                     IdDict{Element, Vector{Int}}(), IdDict{ShellElement, Vector{Int}}())
+    idx = _LoadIndex(ls, IdDict{AbstractLoad, Int}(), IdDict{Node, Vector{Int}}())
     for (k, load) in enumerate(ls)
         haskey(idx.pos, load) || (idx.pos[load] = k)  # first listing
         _index_load!(idx, load, k)
@@ -471,14 +463,12 @@ _index_load!(::_LoadIndex, ::NodeLoad, ::Int) = nothing
 function _index_load!(idx::_LoadIndex, load::ElementLoad, k::Int)
     el = load.element
     _push_dep!(idx.by_node, el.nodeStart, k); _push_dep!(idx.by_node, el.nodeEnd, k)
-    (load isa GravityLoad && el isa Element) && _push_dep!(idx.by_frame, el, k)
     return nothing
 end
 function _index_load!(idx::_LoadIndex, load::AreaLoad, k::Int)
     for sh in load.shells, n in sh.nodes
         _push_dep!(idx.by_node, n, k)
     end
-    isnan(load._selfweight_g) || foreach(sh -> _push_dep!(idx.by_shell, sh, k), load.shells)
     return nothing
 end
 _index_load!(::_LoadIndex, load::AbstractLoad, k::Int) = throw(ArgumentError(
@@ -503,12 +493,6 @@ function _touched_loads(lidx::_LoadIndex, s::ParameterSeed; strict::Bool = true)
     for (n, dx) in s.nodes
         dx == _ZERO3 || append!(ks, get(lidx.by_node, n, Int[]))
     end
-    for (e, dpr) in s.frames
-        dpr[3] == 0 || append!(ks, get(lidx.by_frame, e, Int[]))      # A → GravityLoad
-    end
-    for (e, ds) in s.shells
-        ds[1] == 0 || append!(ks, get(lidx.by_shell, e, Int[]))       # t → SelfWeight
-    end
     return unique!(sort!(ks))
 end
 
@@ -525,32 +509,30 @@ end
 const _ZERO_LOAD_SEED = (0.0, 0.0, 0.0)
 
 """
-    _element_load_global(load::ElementLoad, xs, xe, A, mag) -> 12-vector
+    _element_load_global(load::ElementLoad, xs, xe, mag) -> 12-vector
 
 Global nodal-force vector Rᵀ Teᵀ q of an element load (what the assembly adds to `Pf`,
 `_element_load_nodal!`; Teᵀ only on an eccentric element, `_offset_q`) from
-the end positions `xs`, `xe` of its element (metres), its section area `A` (used by
-`GravityLoad` only) and the load's data `mag` in the form of [`_load_magnitude`](@ref)
+the end positions `xs`, `xe` of its element (metres) and the load's data `mag` in the
+form of [`_load_magnitude`](@ref)
 (for a `TributaryLoad` its pressure and profile). Roll, release, point-load position
 and direction come from the load and its element. Generic in the number type: the same kernels as
 `q(load)` (`_frame_geometry`, `_q_local_udl` / `_q_local_point` / `_q_local_trib`,
 `_q_release`, `_offset_q`, `_fill_R12!`). The offsets are not parameters: Te is constant.
 """
 function _element_load_global(load::ElementLoad{R}, xs::AbstractVector, xe::AbstractVector,
-                              A, mag) where {R}
+                              mag) where {R}
     el = load.element
     L, LCS, Λ = _frame_geometry(xs, xe, el.Ψ)
     R3 = [Λ[1] Λ[2] Λ[3]; Λ[4] Λ[5] Λ[6]; Λ[7] Λ[8] Λ[9]]
-    q = _offset_q(el, _q_release(R, _q_local_of(load, L, LCS, R3, A, mag), L))
+    q = _offset_q(el, _q_release(R, _q_local_of(load, L, LCS, R3, mag), L))
     T = promote_type(typeof(L), eltype(q))
     return transpose(_fill_R12!(zeros(T, 12, 12), Λ)) * q
 end
 
-_q_local_of(::LineLoad, L, LCS, R3, A, w) = _q_local_udl(L, LCS, R3, w)
-_q_local_of(load::GravityLoad, L, LCS, R3, A, g) =
-    _q_local_udl(L, LCS, R3, _gravity_w(load.element.section.ρ, A, g))
-_q_local_of(load::PointLoad, L, LCS, R3, A, P) = _q_local_point(L, LCS, R3, P, load.position)
-_q_local_of(load::TributaryLoad, L, LCS, R3, A, m) =
+_q_local_of(::LineLoad, L, LCS, R3, w) = _q_local_udl(L, LCS, R3, w)
+_q_local_of(load::PointLoad, L, LCS, R3, P) = _q_local_point(L, LCS, R3, P, load.position)
+_q_local_of(load::TributaryLoad, L, LCS, R3, m) =
     _q_local_trib(L, R3, m.positions, m.widths .* m.pressure, load.direction,
                   m.moment_positions, m.moments, m.pressure)
 
@@ -564,7 +546,6 @@ segment (below 1e-12, normalised or in m), so its derivative would be lost.
 """
 _dual_magnitude(load::Union{LineLoad, PointLoad}, dm, ::_SeedIndex) =
     [_tangent_number(load.value[c], dm[c]) for c in 1:3]
-_dual_magnitude(load::GravityLoad, dm, ::_SeedIndex) = _tangent_number(load.factor, dm[1])
 function _dual_magnitude(load::TributaryLoad, dm, idx::_SeedIndex)
     pr = get(idx.profiles, load, nothing)
     p = _tangent_number(load.pressure, dm[1])
@@ -598,8 +579,8 @@ end
 
 """
 Calls `f(globalID, dF_e/dp, element)` for an element load: dF = −d(Rᵀ Teᵀ q)/dp (F = P − Pf), from
-one dual evaluation of `_element_load_global` at the element's end positions, section
-area and the load's magnitude, each carrying its seed.
+one dual evaluation of `_element_load_global` at the element's end positions and the
+load's magnitude, each carrying its seed.
 """
 function _dF_load(f, load::ElementLoad, idx::_SeedIndex, dm)
     el = load.element
@@ -611,8 +592,7 @@ function _dF_load(f, load::ElementLoad, idx::_SeedIndex, dm)
         "pressure is zero: its fixed-end forces skip zero-intensity segments, so the " *
         "derivative is not available. Give the load a nonzero pressure."))
     Xs, Xe = _frame_dual_ends(el, idx)
-    A = _tangent_number(_frame_section_props(el)[3], get(idx.frames, el, ntuple(_ -> 0.0, 8))[3])
-    gd = _element_load_global(load, Xs, Xe, A, _dual_magnitude(load, dm, idx))
+    gd = _element_load_global(load, Xs, Xe, _dual_magnitude(load, dm, idx))
     _check_primal_load(gd, _element_load_nodal!(zeros(12), load), "a $(nameof(typeof(load))) on element (id :$(el.id))")
     f(el.globalID, .-_tangent_part.(gd), el)       # el: whose Q the load adds to
     return nothing
@@ -623,22 +603,12 @@ Calls `f(globalIDs, dF/dp, el)` for an `AreaLoad` (`el` as for `_foreach_rhs`).
 
 Each node of each shell gets `p·area/nnodes` along the load direction
 (`_shell_pressure_per_node`, as the assembly), with the area from `_shell_frame` at dual
-node coordinates and p carrying the magnitude seed. A `SelfWeight` load stores g, and its
-pressure on shell i is p_i = ρ_i·t_i·g at the shell's current t and ρ (`_shell_pressure`),
-so under a thickness seed dp_i = ρ_i·g·dt_i, shell by shell. It has no pressure input: a
-magnitude seed on it throws.
+node coordinates and p carrying the magnitude seed.
 """
 function _dF_load(f, load::AreaLoad, idx::_SeedIndex, dm)
-    g = load._selfweight_g
-    selfweight = !isnan(g)
-    selfweight && dm[1] != 0 && throw(ArgumentError(
-        "sensitivity: a magnitude seed on a SelfWeight load (id :$(load.id)). Its pressure " *
-        "on each shell is ρ·t·g of that shell, not an input; seed the shell thicknesses."))
-    dt(sh) = get(idx.shells, sh, (0.0, 0.0))[1]         # d(thickness)/dp, 0 if unseeded
+    p0 = load.pressure
+    dp = dm[1]
     for sh in load.shells
-        p0 = _shell_pressure(load, sh)
-        # SelfWeight: p = ρ t g, so dp = ρ g dt (only a ShellTri3 takes a thickness seed)
-        dp = !selfweight ? dm[1] : sh isa ShellTri3 ? sh.ρ * dt(sh) * g : 0.0
         (dp == 0 && all(n -> _seed_of(idx, n) == _ZERO3, sh.nodes)) && continue
         P = _tangent_number(p0, dp)
         fd = _shell_pressure_node_force(_shell_dual_coords(sh, idx), P, load.direction)
@@ -774,11 +744,9 @@ end
         "the model."))
 end
 
-"""Whether a seed can move any load: a load magnitude, a node, a frame A (GravityLoad)
-or a shell thickness (SelfWeight). Seeds on stiffness properties alone cannot."""
-_may_touch_loads(s::ParameterSeed) =
-    !isempty(s.loads) || any(x -> x[2] != _ZERO3, s.nodes) ||
-    any(x -> x[2][3] != 0, s.frames) || any(x -> x[2][1] != 0, s.shells)
+"""Whether a seed can move any load: a load magnitude or a node. Seeds on stiffness
+properties alone cannot."""
+_may_touch_loads(s::ParameterSeed) = !isempty(s.loads) || any(x -> x[2] != _ZERO3, s.nodes)
 
 """
     _sensitivity_state(model, f, u, seeds) -> (ctx, lidx, buf)
