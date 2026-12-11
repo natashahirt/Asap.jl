@@ -1091,7 +1091,8 @@ end
 Internal: plan coordinates (m) of a beam's start and end nodes.
 """
 function _beam_ends_xy(beam::FrameElement)
-    s, e = beam.nodeStart.position, beam.nodeEnd.position
+    s = beam.nodeStart.position::NTuple{3, Float64}   # FrameElement is abstract: pin the type
+    e = beam.nodeEnd.position::NTuple{3, Float64}
     return (s[1], s[2]), (e[1], e[2])
 end
 
