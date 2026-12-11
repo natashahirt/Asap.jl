@@ -26,7 +26,7 @@ Value `1e-7`, between two bounds.
   under any dimension that is built or drawn, so the features it merges are one
   feature. Merging them moves an outline by at most the tolerance: a dropped
   vertex lies within it of the chord between the kept vertices at the ends of
-  its run (`simplify_collinear_polygon`), so the enclosed area moves by at most
+  its run, so the enclosed area moves by at most
   the tolerance times the boundary length. That bounds the outline, not each
   tributary face: a face's area is checked against an exact reference in the
   tests, not bounded here.

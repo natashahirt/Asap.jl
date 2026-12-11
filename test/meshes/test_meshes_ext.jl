@@ -62,16 +62,6 @@ _same(a, b) = typeof(a) == typeof(b) &&
         @test err isa ArgumentError && occursin("floor boundary", err.msg) && occursin("inner ring", err.msg)
     end
 
-    @testset "tributary entry points: Meshes call = plain call" begin
-        @test _same(get_tributary_polygons_one_way(Lpt; axis = [0.0, 1.0]),
-                    get_tributary_polygons_one_way(Lxy; axis = [0.0, 1.0]))
-        # holes as Meshes points or as tuples, with Meshes or plain vertices: all the same
-        ref1 = get_tributary_polygons_one_way(Lxy; axis = [1.0, 0.0], holes = [hole_xy])
-        @test _same(get_tributary_polygons_one_way(Lpt; axis = [1.0, 0.0], holes = [hole_pt]), ref1)
-        # convexity
-        @test is_convex_polygon(Lpt) === is_convex_polygon(Lxy) === false
-    end
-
     @testset "ShellPatch(::Ngon) = ShellPatch(vertices)" begin
         stiff = ShellSection(0.4, 30e9, 0.2; name = :stiff, ρ = 0.0)
         trap = [(1.0, 1.0), (2.0, 1.0), (2.2, 1.8), (1.0, 1.8)]

@@ -3,120 +3,9 @@
 # =============================================================================
 
 """
-    get_tributary_polygons_one_way(vertices; weights=nothing, axis, buffers=nothing, holes=nothing)
-
-Compute tributary polygons using one-way directed partitioning along the specified axis.
-
-Load travels parallel to `axis`. The floor is swept in strips across `axis`;
-inside a strip each stretch of floor runs between two boundary crossings and
-goes to the edges at its ends, split by `weights`.
-
-## Arguments
-- `vertices::Vector{NTuple{2, Float64}}`: Polygon vertices as (x, y) in m. With Meshes
-  loaded, `AsapMeshesExt` also accepts a `Vector` of `Meshes.Point`s, converted to m.
-- `weights::Union{Nothing, AbstractVector{<:Real}}`: Optional edge weights (one per edge).
-  A weight of 0 is an edge of the floor that is not a support: the stretch
-  goes wholly to its other end. Both ends unsupported throws. Positive
-  weights keep their meaning (a heavier edge takes a smaller share).
-- `axis::AbstractVector{<:Real}`: Direction vector [vx, vy] for load distribution
-- `buffers`: Accepted for compatibility and not used.
-- `holes`: Optional openings, each a vertex loop of `(x, y)` in m (or `Meshes.Point`s, with
-  Meshes loaded).
-  An opening edge is not a support: a stretch that ends on an opening goes
-  wholly to the edge at its other end. A stretch with an opening at both ends
-  has no support along `axis`, and this throws.
-
-## Returns
-`Vector{TributaryPolygon}` in parametric form. Edges parallel to axis get zero area.
-Use `vertices(trib, beam_start, beam_end)` to get absolute coordinates.
-
-Each profile is measured along `axis`: a stretch of depth `D` (along `axis`)
-reaching an edge whose direction makes angle θ with `axis` loads it with
-`D·|sin θ|` per unit edge length. That keeps the whole stretch on the edge it
-reaches, including skewed edges. Areas are net of openings and sum to the net
-floor area; this throws otherwise.
-
-Result `i` is the caller's edge `vertices[i] → vertices[i+1]`, in that
-direction, whichever way the loop winds.
-"""
-function get_tributary_polygons_one_way(
-    vertices::Vector{NTuple{2, Float64}};
-    weights::Union{Nothing, AbstractVector{<:Real}} = nothing,
-    axis::AbstractVector{<:Real},
-    buffers::Union{Nothing, TributaryBuffers} = nothing,
-    holes = nothing,
-    hole_supports::Union{Nothing, AbstractVector{Bool}} = nothing
-)
-    return _in_caller_orientation(vertices, weights) do v, w
-        _one_way_ccw(v; weights = w, axis = axis, holes = holes, hole_supports = hole_supports)
-    end
-end
-
-"""[`get_tributary_polygons_one_way`](@ref) on a counterclockwise loop."""
-function _one_way_ccw(
-    vertices::Vector{NTuple{2, Float64}};
-    weights::Union{Nothing, AbstractVector{<:Real}} = nothing,
-    axis::AbstractVector{<:Real},
-    holes = nothing,
-    hole_supports::Union{Nothing, AbstractVector{Bool}} = nothing
-)
-    m = length(vertices)
-    m >= 3 || return TributaryPolygon[]
-    
-    # Ensure CCW. Weights follow the edges, so a reversal has to move each
-    # weight onto the edge it belongs to.
-    pts_orig = copy(vertices)
-    pts_orig, weights = _ccw_loop_weights(pts_orig, weights)
-    hole_loops, hole_is_support = _supported_holes(holes, hole_supports)
-    sw = _one_way_sweep(pts_orig, weights, axis, hole_loops, hole_is_support)
-    sw === nothing &&
-        return [_make_tributary_with_depths(i, NTuple{2,Float64}[], pts_orig, 0.0, 0.0) for i in 1:m]
-    (; u, n, pts_st, ring_st, ring_xy, ring_len, edge_areas, edge_pieces, edge_interior_pts,
-       edge_t_range, edge_is_left) = sw
-    n_ring = length(ring_st)
-    n_slot = m + n_ring
-    
-    net_area = _net_area(pts_orig, hole_loops)
-    results = TributaryPolygon[]
-    
-    lengths = Float64[hypot(pts_orig[mod1(i + 1, m)][1] - pts_orig[i][1],
-                            pts_orig[mod1(i + 1, m)][2] - pts_orig[i][2]) for i in 1:m]
-    append!(lengths, ring_len)
-    for i in 1:n_slot
-        if edge_areas[i] < 1e-12
-            push!(results, _make_tributary_with_depths(i, NTuple{2,Float64}[], pts_orig, 0.0, 0.0;
-                                                       ends = i <= m ? nothing : ring_xy[i - m]))
-            continue
-        end
-
-        v1_st, v2_st = i <= m ? (pts_st[i], pts_st[mod1(i + 1, m)]) : ring_st[i - m]
-
-        # Clip the edge to the contributing t-range
-        t_min, t_max = edge_t_range[i]
-        actual_exterior = _get_edge_in_t_range(v1_st, v2_st, t_min, t_max)
-
-        # Reconstruct polygon from actual exterior + interior (split) points
-        poly_xy = _build_tributary_polygon_v2(
-            actual_exterior, edge_interior_pts[i], edge_is_left[i], u, n
-        )
-
-        area = edge_areas[i]
-        frac = net_area > 0 ? area / net_area : 0.0
-        push!(results, _make_tributary_with_depths(i, poly_xy, pts_orig, area, frac;
-                                                   profile = _assemble_profile(edge_pieces[i]),
-                                                   ends = i <= m ? nothing : ring_xy[i - m]))
-    end
-
-    assert_tributary_balance(results, pts_orig, net_area;
-                             context = " (one-way)", edge_lengths = n_ring == 0 ? nothing : lengths)
-    return results
-end
-
-"""
     _one_way_sweep(pts, weights, axis, hole_loops, hole_is_support) -> NamedTuple or nothing
 
-The strip sweep of [`_one_way_ccw`](@ref) on the counterclockwise loop `pts` (its holes
-already read by `_supported_holes`): the sweep frame `u, n`, the loop and ring edges in
+The strip sweep of the one-way partition on the counterclockwise loop `pts`: the sweep frame `u, n`, the loop and ring edges in
 `(s, t)`, and per edge slot (outer edges `1:m`, then ring edges) its area, its profile
 pieces `(α0, w0, α1, w1)`, its split points, its `t` range and its side. `nothing` when
 the loop has fewer than two strip boundaries. Generic in the coordinate type, so
@@ -256,9 +145,7 @@ end
     _one_way_profiles(loop, holes, axis, weights) -> [(profile_s, profile_w)]
 
 The width profile of each edge of the counterclockwise `loop` under the one-way partition
-with free `holes`: bitwise the `profile_s, profile_w` of
-[`get_tributary_polygons_one_way`](@ref) on the same loop, without its outlines or
-cell depths. Generic in the coordinate type ([`strip_split`](@ref) and its tangent).
+with free `holes`. Generic in the coordinate type ([`strip_split`](@ref) and its tangent).
 """
 function _one_way_profiles(loop::Vector{NTuple{2, T}}, holes::Vector{Vector{NTuple{2, T}}},
                            axis::AbstractVector{<:Real}, weights) where {T <: Real}
@@ -266,36 +153,6 @@ function _one_way_profiles(loop::Vector{NTuple{2, T}}, holes::Vector{Vector{NTup
     none() = (T[0.0, 1.0], T[0.0, 0.0])
     sw === nothing && return [none() for _ in loop]
     return [sw.edge_areas[i] < 1e-12 ? none() : _assemble_profile(sw.edge_pieces[i]) for i in eachindex(loop)]
-end
-
-"""Vertex loop in meters, without a repeated closing vertex (see [`_plain_loop`](@ref))."""
-function _span_loop(vertices, what)
-    loop = _plain_loop(vertices, what)
-    length(loop) > 1 && loop[end] == loop[1] && pop!(loop)
-    return loop
-end
-
-"""
-Void loops, and whether each one is a line support.
-
-A hole with fewer than three vertices is dropped, and its support flag with
-it, so the two lists stay aligned. `hole_supports === nothing` leaves every
-hole free.
-"""
-function _supported_holes(holes, hole_supports)
-    loops = Vector{NTuple{2,Float64}}[]
-    flags = Bool[]
-    holes === nothing && return loops, flags
-    n = length(holes)
-    given = hole_supports === nothing ? falses(n) : collect(Bool, hole_supports)
-    length(given) == n || error("hole_supports must have one entry per hole (got $(length(given)) for $n)")
-    for (h, flag) in zip(holes, given)
-        loop = _span_loop(h, "hole")
-        length(loop) < 3 && continue
-        push!(loops, loop)
-        push!(flags, flag)
-    end
-    return loops, flags
 end
 
 """`s` where segment `seg = (p1, p2, id)` meets the line at `t` (clamped to the segment)."""
@@ -376,162 +233,6 @@ function _assemble_profile(pieces::Vector{NTuple{4,T}}) where {T <: Real}
     return pos, w
 end
 
-"""
-Get points along a polygon edge within a t-range, including the actual vertices.
-Returns points ordered by increasing t.
-"""
-function _get_edge_in_t_range(v1::NTuple{2,Float64}, v2::NTuple{2,Float64}, 
-                               t_min::Float64, t_max::Float64)
-    s1, t1 = v1
-    s2, t2 = v2
-    
-    # Handle horizontal edge
-    if abs(t2 - t1) < 1e-12
-        if t_min - 1e-9 <= t1 <= t_max + 1e-9
-            return t1 <= t2 ? [v1, v2] : [v2, v1]
-        else
-            return NTuple{2,Float64}[]
-        end
-    end
-    
-    # Collect points on edge within [t_min, t_max]
-    points = NTuple{2,Float64}[]
-    
-    # Add actual vertices if within range
-    if t_min - 1e-9 <= t1 <= t_max + 1e-9
-        push!(points, v1)
-    end
-    if t_min - 1e-9 <= t2 <= t_max + 1e-9
-        push!(points, v2)
-    end
-    
-    # Add clipped endpoints at t_min and t_max if they're strictly inside edge's t-range
-    edge_t_lo, edge_t_hi = minmax(t1, t2)
-    
-    if t_min > edge_t_lo + 1e-9 && t_min < edge_t_hi - 1e-9
-        # t_min is strictly inside edge - add point at t_min
-        α = (t_min - t1) / (t2 - t1)
-        s_at_tmin = s1 + α * (s2 - s1)
-        push!(points, (s_at_tmin, t_min))
-    end
-    
-    if t_max > edge_t_lo + 1e-9 && t_max < edge_t_hi - 1e-9
-        # t_max is strictly inside edge - add point at t_max
-        α = (t_max - t1) / (t2 - t1)
-        s_at_tmax = s1 + α * (s2 - s1)
-        push!(points, (s_at_tmax, t_max))
-    end
-    
-    # Sort by t
-    sort!(points, by=p->p[2])
-    
-    return points
-end
-
-# =============================================================================
-# Polygon Reconstruction with Exact Exterior Boundary
-# =============================================================================
-
-"""
-Build tributary polygon from exterior (polygon edge) and interior (split) points.
-
-For edge on LEFT of interval:
-- Exterior is on LEFT, Interior is on RIGHT
-- CCW order: exterior going UP, then interior going DOWN
-
-For edge on RIGHT of interval:  
-- Exterior is on RIGHT, Interior is on LEFT
-- CCW order: interior going UP, then exterior going DOWN
-"""
-function _build_tributary_polygon_v2(exterior_pts::Vector{NTuple{2,Float64}},
-                                     interior_pts::Vector{NTuple{2,Float64}},
-                                     is_left_edge::Bool,
-                                     u::NTuple{2,Float64}, n::NTuple{2,Float64})
-    
-    (isempty(exterior_pts) || isempty(interior_pts)) && return NTuple{2,Float64}[]
-    
-    # Sort and deduplicate both chains by t
-    exterior_chain = _sort_and_dedup(exterior_pts)
-    interior_chain = _sort_and_dedup(interior_pts)
-    
-    (length(exterior_chain) < 2 || length(interior_chain) < 2) && return NTuple{2,Float64}[]
-    
-    # Build polygon in CCW order
-    poly_st = NTuple{2,Float64}[]
-    
-    if is_left_edge
-        # Exterior on LEFT, Interior on RIGHT
-        # CCW: start at bottom-left (exterior), go UP along exterior,
-        #      then DOWN along interior (reversed), back to start
-        
-        # Exterior going up (bottom to top)
-        for pt in exterior_chain
-            if isempty(poly_st) || !_pts_equal(pt, poly_st[end])
-                push!(poly_st, pt)
-            end
-        end
-        
-        # Interior going down (top to bottom)
-        for i in length(interior_chain):-1:1
-            pt = interior_chain[i]
-            if isempty(poly_st) || !_pts_equal(pt, poly_st[end])
-                push!(poly_st, pt)
-            end
-        end
-    else
-        # Exterior on RIGHT, Interior on LEFT
-        # CCW: start at bottom-left (interior), go UP along interior,
-        #      then DOWN along exterior (reversed), back to start
-        
-        # Interior going up (bottom to top)
-        for pt in interior_chain
-            if isempty(poly_st) || !_pts_equal(pt, poly_st[end])
-                push!(poly_st, pt)
-            end
-        end
-        
-        # Exterior going down (top to bottom)
-        for i in length(exterior_chain):-1:1
-            pt = exterior_chain[i]
-            if isempty(poly_st) || !_pts_equal(pt, poly_st[end])
-                push!(poly_st, pt)
-            end
-        end
-    end
-    
-    length(poly_st) < 3 && return NTuple{2,Float64}[]
-    
-    # Close polygon
-    if !_pts_equal(poly_st[1], poly_st[end])
-        push!(poly_st, poly_st[1])
-    end
-    
-    # Transform to (x,y)
-    poly_xy = [_to_xy(s, t, u, n) for (s, t) in poly_st]
-    
-    # Simplify and ensure CCW
-    poly_xy = _simplify_collinear(poly_xy)
-    poly_xy = _ensure_ccw(poly_xy)
-    
-    return poly_xy
-end
-
-"""Sort points by t and remove duplicates."""
-function _sort_and_dedup(pts::Vector{NTuple{2,Float64}})
-    sorted = sort(pts, by=p->p[2])
-    result = NTuple{2,Float64}[]
-    for pt in sorted
-        if isempty(result) || !_pts_equal(pt, result[end])
-            push!(result, pt)
-        end
-    end
-    return result
-end
-
-# =============================================================================
-# Coordinate Transforms
-# =============================================================================
-
 _to_st(p::NTuple{2,Real}, u::NTuple{2,Float64}, n::NTuple{2,Float64}) = 
     (p[1]*u[1] + p[2]*u[2], p[1]*n[1] + p[2]*n[2])
 
@@ -579,20 +280,6 @@ function _sweep_normal(u::NTuple{2,Float64}, pts::Vector{<:NTuple{2,Real}})
     return left
 end
 
-"""CCW loop, and edge weights reordered onto that loop's edges."""
-function _ccw_loop_weights(pts, weights)
-    _is_ccw(pts) && return pts, weights
-    m = length(pts)
-    rev = reverse(pts)
-    weights === nothing && return rev, nothing
-    w = Vector{Float64}(undef, m)
-    for i in 1:(m - 1)
-        w[i] = weights[m - i]
-    end
-    w[m] = weights[m]
-    return rev, w
-end
-
 """Compute weighted split point between sL and sR based on edge weights."""
 function _weighted_split(sL::Real, sR::Real, wL::Float64, wR::Float64)
     denom = wL + wR
@@ -600,40 +287,3 @@ function _weighted_split(sL::Real, sR::Real, wL::Float64, wR::Float64)
     α = wR / denom
     return (1 - α) * sL + α * sR
 end
-
-# =============================================================================
-# Polygon Utilities
-# =============================================================================
-
-"""Remove collinear points from polygon."""
-function _simplify_collinear(pts::Vector{NTuple{2,Float64}})
-    length(pts) < 4 && return pts
-    
-    closed = _pts_equal(pts[1], pts[end])
-    work = closed ? pts[1:end-1] : pts
-    
-    nv = length(work)
-    nv < 3 && return pts
-    
-    result = NTuple{2,Float64}[]
-    
-    for i in 1:nv
-        prev = work[mod1(i - 1, nv)]
-        curr = work[i]
-        next = work[mod1(i + 1, nv)]
-        
-        cross = (curr[1] - prev[1]) * (next[2] - curr[2]) - 
-                (curr[2] - prev[2]) * (next[1] - curr[1])
-        
-        if abs(cross) > 1e-9
-            push!(result, curr)
-        end
-    end
-    
-    length(result) < 3 && return pts
-    
-    push!(result, result[1])
-    return result
-end
-
-_pts_equal(a::NTuple{2,Float64}, b::NTuple{2,Float64}) = hypot(a[1]-b[1], a[2]-b[2]) < 1e-9

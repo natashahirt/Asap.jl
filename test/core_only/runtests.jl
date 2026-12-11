@@ -76,19 +76,4 @@ _loaded(name) = any(k -> k.name == name, keys(Base.loaded_modules))
         @test_throws ArgumentError ShellPatch([(0.0, 0.0), (1.0, 0.0), (2.0, 0.0)], stiff)   # zero area
         @test_throws ArgumentError ShellPatch([(0.0, 0.0), (1.0, 0.0)], stiff)
     end
-
-    @testset "plain-coordinate tributary entry points" begin
-        rect = [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)]
-        for t in (get_tributary_polygons_one_way(rect; axis = [1.0, 0.0]),
-                  get_tributary_polygons_one_way(rect; axis = [0.0, 1.0]))
-            @test sum(x.area for x in t) ≈ 24.0 rtol = 1e-12
-        end
-        # one-way along x: all load to the edges across x (edges 2 and 4)
-        ow = get_tributary_polygons_one_way(rect; axis = [1.0, 0.0])
-        @test ow[1].area ≈ 0.0 atol = 1e-12
-        @test ow[2].area ≈ 12.0 rtol = 1e-12
-        # convexity
-        @test is_convex_polygon(rect)
-        @test !is_convex_polygon([(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (1.0, 1.0), (1.0, 2.0), (0.0, 2.0)])
-    end
 end

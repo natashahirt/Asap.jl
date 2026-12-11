@@ -225,10 +225,8 @@ unsupported zones (below).
 
 One axis: each strip runs between two edges and goes half to each (its nearer end);
 a strip that ends on a free edge or a hole is a cantilever and goes wholly to its other
-end (its root). This is the one-way partition [`get_tributary_polygons_one_way`](@ref),
-weight 0 on free edges and the holes as openings, on the outline turned
-counterclockwise (as the AreaLoad boundary is); with no free edge and no hole it is
-bitwise the result of an `AreaLoad` with the same axis and no interior beams.
+end (its root). This is the one-way partition (`_one_way_profiles`), weight 0 on free
+edges and the holes as openings, on the outline turned counterclockwise.
 
 Two axes: through each point run one strip per axis, the segment of the line along
 that axis inside the cell (holes excluded) that contains the point, between its two
@@ -400,8 +398,7 @@ function _strip_split(outline::Vector{NTuple{2, T}},
             "strip_split: beam :$(b.id) (elementID $(b.elementID)) runs $A → $B, which is " *
             "not edge $i ($P → $Q) within $ltol m."))
     end
-    # The loop is turned counterclockwise, as the AreaLoad boundary is, so the one-axis
-    # result is bitwise the AreaLoad result. Loop edge j is the caller's edge `caller(j)`
+    # The loop is turned counterclockwise. Loop edge j is the caller's edge `caller(j)`
     # run backward when the outline is clockwise (and the reverse: `caller` is its own
     # inverse); edge types follow their edges.
     cw = _polygon_area(voutline) < 0

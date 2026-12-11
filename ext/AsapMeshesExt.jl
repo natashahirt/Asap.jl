@@ -12,15 +12,13 @@ so loading Meshes loads both.
 
 Carried over unchanged from the core methods these replace:
 - a 2D point used as a 3D shell vertex has z = 0;
-- a tributary, span or convexity input is read in plan: x and y, any z dropped.
+- a `ShellPatch` polygon is read in plan: x and y, any z dropped.
 """
 module AsapMeshesExt
 
 using Asap
 import Meshes
 using Unitful: @u_str, ustrip
-
-const _Points = Vector{<:Meshes.Point}
 
 """A Meshes coordinate (a `Unitful` length) in m."""
 _meters(x) = Float64(ustrip(u"m", x))
@@ -41,8 +39,7 @@ function _xyz(p::Meshes.Point)
 end
 
 # -----------------------------------------------------------------------------
-# Loops: the Meshes methods of the core loop reader (keywords `holes`,
-# `floor_boundary`, `is_convex_polygon`, and every 2D entry point below)
+# Loops: the Meshes methods of the core loop reader (every 2D entry point below)
 # -----------------------------------------------------------------------------
 
 Asap._plain_xy(p::Meshes.Point, what) = _xy(p)
@@ -56,18 +53,6 @@ function Asap._plain_loop(poly::Meshes.Polygon, what)
         "only a single-ring polygon is supported"))
     return Asap._plain_loop(only(rs), what)
 end
-
-# -----------------------------------------------------------------------------
-# Tributary entry points: a vector of Meshes points → (x, y) in m
-# -----------------------------------------------------------------------------
-
-"""
-    get_tributary_polygons_one_way(vertices::Vector{<:Meshes.Point}; kwargs...)
-
-`AsapMeshesExt`: the vertices read in plan as `(x, y)` in m, then the core method.
-"""
-Asap.get_tributary_polygons_one_way(vertices::_Points; kwargs...) =
-    Asap.get_tributary_polygons_one_way(Asap._plain_loop(vertices, "polygon"); kwargs...)
 
 # -----------------------------------------------------------------------------
 # Shell meshing

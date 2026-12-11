@@ -898,37 +898,9 @@ function snap_sensitivity!(R)
     return d
 end
 
-"""Edge tributaries (one-way, weights)."""
+"""TributaryLoad intensities."""
 function snap_tributary!(R)
     d = sub!(R, "tributary")
-    pts(xy) = [Point(x * u"m", y * u"m") for (x, y) in xy]
-    polys = Dict(
-        "rect" => [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)],
-        "trapezoid" => [(0.0, 0.0), (6.0, 0.0), (5.0, 3.0), (1.0, 3.0)],
-        "pentagon" => [(2.0, 0.0), (4.0, 0.0), (5.0, 2.5), (3.0, 4.0), (1.0, 2.5)],
-        "irregular" => [(0.0, 0.0), (5.0, 0.5), (4.5, 3.5), (0.5, 2.5)],
-        "lshape" => [(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (2.0, 2.0), (2.0, 4.0), (0.0, 4.0)],
-        "chevron" => [(0.0, 0.0), (2.0, 2.0), (4.0, 0.0), (4.0, 1.0), (2.0, 3.0), (0.0, 1.0)],
-        "triangle" => [(0.0, 0.0), (8.0, 0.0), (4.0, 2.0)],
-    )
-    rec_tribs(k, xy, tribs) = begin
-        s = sub!(d, k)
-        for (i, t) in enumerate(tribs)     # keyed by position: hole edges included
-            e = sub!(s, string(i))
-            harvest!(e, "trib", t)
-            if t.local_edge_idx <= length(xy)  # absolute vertices for outer edges
-                a = xy[t.local_edge_idx]; b = xy[mod1(t.local_edge_idx + 1, length(xy))]
-                e["abs_vertices"] = _f(Asap.vertices(t, a, b))
-            end
-        end
-    end
-    for name in sort!(collect(keys(polys)))
-        xy = polys[name]
-        P = pts(xy)
-        w = [1.0 + 0.5 * isodd(i) for i in 1:length(xy)]
-        rec_tribs("oneway_skew_$name", xy, get_tributary_polygons_one_way(P; axis = [1.0, 0.6], weights = w))
-        d["convex_$name"] = is_convex_polygon(xy)
-    end
     # load kernels with plain numbers
     fm = frame_model()
     tl = filter(l -> l isa TributaryLoad, fm.loads)
@@ -937,8 +909,8 @@ function snap_tributary!(R)
 end
 
 """A-7 step-4 coverage: ShellPatch, mesh adapters (SimpleMesh, Triangulation),
-degenerate-shell collapse, non-SI shell and load inputs, and Meshes
-Points in feet through the Tributary entry points (recorded as the base computes them)."""
+degenerate-shell collapse and non-SI shell and load inputs (recorded as the base
+computes them)."""
 function snap_step4!(R)
     d = sub!(R, "step4")
     sec = ShellSection(0.2u"m", 30u"GPa", 0.2; ρ = 2400u"kg/m^3")
@@ -1004,12 +976,6 @@ function snap_step4!(R)
     solve!(tm)
     rec_model!(sub!(d, "us_tributary_load"), tm)
     d["us_tributary_intensities"] = _f(intensities(tlu))
-    # --- Meshes Points in feet through the Tributary entry points
-    xy = [(0.0, 0.0), (20.0, 0.0), (20.0, 12.0), (8.0, 12.0), (8.0, 20.0), (0.0, 20.0)]
-    pft = [Point(x * u"ft", y * u"ft") for (x, y) in xy]
-    ft = sub!(d, "ft_points")
-    ft["convex"] = is_convex_polygon(pft)
-    ft["convex_rect"] = is_convex_polygon(pft[[1, 2, 3, 6]])
     return d
 end
 

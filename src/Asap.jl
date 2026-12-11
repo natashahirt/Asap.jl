@@ -158,14 +158,6 @@ export nodal_forces
 
 # TRIBUTARY AREA COMPUTATION
 include("Tributary/_tributary.jl")
-# Types
-export TributaryPolygon
-export TributaryBuffers
-# Edge tributaries (one-way)
-export get_tributary_polygons_one_way
-export vertices  # for converting parametric → absolute coords
-# Polygon utilities
-export is_convex_polygon
 
 include("Loads/strip_split.jl")          # A-47 3b: cell pressure onto edge beams
 export TributarySplit, strip_split, strip_split_tangent, pressure_seed
