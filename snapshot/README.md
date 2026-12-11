@@ -19,8 +19,8 @@ the reordered operation named in the commit.
   and mode shapes; every other path is primary (see "Tolerance rules").
 - `run.sh` snapshots the base ref and the working tree with the same `snapshot.jl`
   and compares them.
-- `BASE_REF` is the reference commit: c1f6763 (`integration/phase0` at the A-44 merge,
-  8 Dec 2026). History: c914b3f → 9c63f2e (after the A-24..A-28 fixes, which changed
+- `BASE_REF` is the reference commit: 12bdf6a (`main` at the A-59 merge, 10 Dec 2026;
+  moved in piece 0 of the Asap production review, 11 Dec 2026). History: c914b3f → 9c63f2e (after the A-24..A-28 fixes, which changed
   `step4`/`trib` results on purpose) → 8502621 (end of A-7; absorbs 753 named,
   critic-approved changes: A-40 (edf12d8, 15 P-Δ reaction leaves) and A-41d (2070380,
   738 `frame`, `sensitivity/frame_*` and `step4/parametric_*` leaves), listed in
@@ -43,10 +43,22 @@ the reordered operation named in the commit.
   A-53(v) (lean/skel-lring) changes 13 `tributary/hole_iso_suptrue` leaves against 0ff2110 on
   purpose: ring faces 6 and 8 become the hand value 7.5 m² without micro-spoke drift, listed
   with the derivation in `named_changes_0ff2110_to_skellring.txt`.
+  The move c1f6763 → 12bdf6a absorbs every change named since c1f6763
+  (`named_changes_c7d8a70_to_kgbar.txt`, `named_changes_53df668_to_a8p4.txt`,
+  `named_changes_0ff2110_to_meshmerge.txt`, `named_changes_0ff2110_to_skellring.txt`) and
+  the merges after them up to the A-59 merge. It was overdue: `snapshot.jl` at 12bdf6a no
+  longer runs at c1f6763 (it calls `solve_buckling!(::Model, ::Vector; n)`, which the A-50
+  Model merge added), so no single c1f6763 → 12bdf6a comparison exists; each change was
+  named against its own branch point when it merged, except A-59 (12bdf6a itself), which
+  merged with its changes unnamed and `LEAF_COUNTS` stale (main's own gate failed on
+  `step4`): its 236 changed and 2 new `step4/patched_*` nodes (re-meshed patch, 89 → 91
+  nodes) are named in `named_changes_0df20e9_to_a59.txt`, `step4` goes 1042 → 1050 and
+  the total 9530 → 9538 leaves (`MIN_LEAVES` 9518 → 9526, margin 12 kept). A run against
+  12bdf6a is bitwise identical over all 9538 leaves.
 - `LEAF_COUNTS` is the exact number of leaves expected in each top-level block;
   `compare.jl` requires it on both sides and names the block that differs (a dropped
   block, however small, fails). Regenerate it only when coverage changes on purpose.
-- `MIN_LEAVES` is the overall floor (9518; 9530 leaves after the A-50 Model merge). The margin of 12
+- `MIN_LEAVES` is the overall floor (9526; 9538 leaves at 12bdf6a). The margin of 12
   is smaller than every block except `sensitivity`, which `LEAF_COUNTS` covers.
 
 No snapshot file is committed: `Serialization` output is not stable across Julia

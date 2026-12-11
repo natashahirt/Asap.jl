@@ -1,245 +1,240 @@
 {
   "benchmarks": {
     "derivatives/displacement_adjoint(1000)": {
-      "allocs": 107299,
-      "median_ns": 6.6246455e6,
-      "memory_bytes": 9.60416e6,
-      "min_ns": 6.41825e6,
-      "run_spread_pct": 2.0
+      "allocs": 84716,
+      "median_ns": 6.654417e6,
+      "memory_bytes": 8.41496e6,
+      "min_ns": 6.454208e6,
+      "run_spread_pct": 15.0
     },
     "derivatives/displacement_tangent(10)": {
-      "allocs": 339949,
-      "median_ns": 2.079390625e7,
-      "memory_bytes": 3.4696768e7,
-      "min_ns": 2.0272e7,
-      "run_spread_pct": 2.6
+      "allocs": 239401,
+      "median_ns": 2.00202915e7,
+      "memory_bytes": 2.9410032e7,
+      "min_ns": 1.9408959e7,
+      "run_spread_pct": 12.0
     },
     "floor/condense_floor": {
-      "allocs": 29837,
-      "median_ns": 1.0444771e7,
-      "memory_bytes": 3.144848e7,
-      "min_ns": 9.625458e6,
-      "run_spread_pct": 0.8
+      "allocs": 29833,
+      "median_ns": 1.0271656e7,
+      "memory_bytes": 3.149736e7,
+      "min_ns": 9.507958e6,
+      "run_spread_pct": 3.2
     },
     "frame/backsub": {
       "allocs": 20,
-      "median_ns": 961614.5,
+      "median_ns": 1.00226025e6,
       "memory_bytes": 268784.0,
-      "min_ns": 911125.0,
-      "run_spread_pct": 3.0
+      "min_ns": 937250.0,
+      "run_spread_pct": 15.2
     },
     "frame/demands!": {
       "allocs": 0,
-      "median_ns": 92281.25,
+      "median_ns": 92250.0,
       "memory_bytes": 0.0,
-      "min_ns": 90542.0,
-      "run_spread_pct": 0.4
+      "min_ns": 89625.0,
+      "run_spread_pct": 13.7
     },
     "frame/factorize!": {
       "allocs": 67,
-      "median_ns": 3.4743667e7,
-      "memory_bytes": 4.8794992e7,
-      "min_ns": 3.4088542e7,
-      "run_spread_pct": 0.7
+      "median_ns": 3.576309375e7,
+      "memory_bytes": 4.9368736e7,
+      "min_ns": 3.4618375e7,
+      "run_spread_pct": 13.1
     },
     "frame/process!": {
-      "allocs": 2471461,
-      "median_ns": 6.2527542e7,
-      "memory_bytes": 8.5896672e7,
-      "min_ns": 5.6732917e7,
-      "run_spread_pct": 22.1
+      "allocs": 60345,
+      "median_ns": 1.373949975e7,
+      "memory_bytes": 3.4694e7,
+      "min_ns": 1.3184709e7,
+      "run_spread_pct": 15.3
     },
     "frame/recovery_map": {
-      "allocs": 113826,
-      "median_ns": 4.80382083e7,
-      "memory_bytes": 2.9158768e7,
-      "min_ns": 4.7633583e7,
-      "run_spread_pct": 0.7
+      "allocs": 73782,
+      "median_ns": 4.9500573e7,
+      "memory_bytes": 2.8518064e7,
+      "min_ns": 4.8351583e7,
+      "run_spread_pct": 6.0
     },
     "frame/solve!(reprocess)": {
-      "allocs": 2722383,
-      "median_ns": 1.0504424e8,
-      "memory_bytes": 1.45755904e8,
-      "min_ns": 9.6533708e7,
-      "run_spread_pct": 3.1
+      "allocs": 66542,
+      "median_ns": 5.20280105e7,
+      "memory_bytes": 8.500896e7,
+      "min_ns": 4.9336209e7,
+      "run_spread_pct": 10.3
     },
     "kernels/R!(Element)": {
-      "allocs": 2,
-      "median_ns": 36.51106639839034,
-      "memory_bytes": 80.0,
-      "min_ns": 33.610271903323266,
-      "run_spread_pct": 66.9
+      "allocs": 0,
+      "median_ns": 24.31409489512715,
+      "memory_bytes": 0.0,
+      "min_ns": 24.13755020080321,
+      "run_spread_pct": 14.0
     },
     "kernels/R!(ShellTri3)": {
       "allocs": 2,
-      "median_ns": 82.24100719424462,
+      "median_ns": 82.00985180045078,
       "memory_bytes": 144.0,
-      "min_ns": 68.81603288797534,
-      "run_spread_pct": 1.5
+      "min_ns": 63.191908713692946,
+      "run_spread_pct": 10.5
     },
     "kernels/global_K!(ShellTri3)": {
       "allocs": 20,
-      "median_ns": 3244.875,
+      "median_ns": 3406.25,
       "memory_bytes": 9296.0,
-      "min_ns": 3000.0,
-      "run_spread_pct": 1.5
+      "min_ns": 3104.125,
+      "run_spread_pct": 11.5
     },
     "kernels/global_K!(fixedfixed)": {
       "allocs": 0,
-      "median_ns": 829.5434027777778,
+      "median_ns": 837.3544061302682,
       "memory_bytes": 0.0,
-      "min_ns": 686.7977528089888,
-      "run_spread_pct": 3.3
+      "min_ns": 769.0677966101695,
+      "run_spread_pct": 12.5
     },
     "kernels/global_K!(fixedfree)": {
-      "allocs": 28,
-      "median_ns": 2081.25,
-      "memory_bytes": 7120.0,
-      "min_ns": 1716.6,
-      "run_spread_pct": 4.2
+      "allocs": 0,
+      "median_ns": 1164.55,
+      "memory_bytes": 0.0,
+      "min_ns": 1045.8,
+      "run_spread_pct": 11.4
     },
     "kernels/global_K!(freefixed)": {
-      "allocs": 28,
-      "median_ns": 2068.8,
-      "memory_bytes": 7120.0,
-      "min_ns": 1729.1,
-      "run_spread_pct": 4.2
+      "allocs": 0,
+      "median_ns": 1118.6999999999998,
+      "memory_bytes": 0.0,
+      "min_ns": 1003.5714285714286,
+      "run_spread_pct": 10.1
     },
     "kernels/global_K!(freefree)": {
-      "allocs": 29,
-      "median_ns": 2328.7222222222226,
-      "memory_bytes": 6288.0,
-      "min_ns": 1875.0,
-      "run_spread_pct": 3.6
+      "allocs": 0,
+      "median_ns": 1318.75,
+      "memory_bytes": 0.0,
+      "min_ns": 1237.5,
+      "run_spread_pct": 10.4
     },
     "kernels/global_K!(joist)": {
-      "allocs": 29,
-      "median_ns": 2326.3888888888887,
-      "memory_bytes": 6288.0,
-      "min_ns": 2027.7777777777778,
-      "run_spread_pct": 2.2
+      "allocs": 0,
+      "median_ns": 1318.75,
+      "memory_bytes": 0.0,
+      "min_ns": 1154.2,
+      "run_spread_pct": 5.4
     },
     "kernels/process!(ShellTri3)": {
-      "allocs": 39,
-      "median_ns": 3083.3333333333335,
-      "memory_bytes": 7536.0,
-      "min_ns": 2694.4444444444443,
-      "run_spread_pct": 1.2
+      "allocs": 28,
+      "median_ns": 3546.875,
+      "memory_bytes": 9680.0,
+      "min_ns": 3359.375,
+      "run_spread_pct": 12.0
     },
     "modal/modal_analysis(10)": {
-      "allocs": 390251,
-      "median_ns": 1.820922705e8,
-      "memory_bytes": 9.0598768e7,
-      "min_ns": 1.7985775e8,
-      "run_spread_pct": 0.3
+      "allocs": 2843,
+      "median_ns": 1.75705323e8,
+      "memory_bytes": 8.0566384e7,
+      "min_ns": 1.74450416e8,
+      "run_spread_pct": 10.7
     },
     "modal/modal_tangent(1:3, 5)": {
-      "allocs": 44904,
-      "median_ns": 8.5594585e6,
-      "memory_bytes": 1.4116848e7,
-      "min_ns": 8.4088750e6,
-      "run_spread_pct": 0.0
+      "allocs": 44897,
+      "median_ns": 8.56544775e6,
+      "memory_bytes": 1.4110624e7,
+      "min_ns": 8.29875e6,
+      "run_spread_pct": 11.7
     },
     "nonlinear/buckling_tangent(1, 5)": {
-      "allocs": 90004,
-      "median_ns": 7.2385420e6,
-      "memory_bytes": 1.9826944e7,
-      "min_ns": 6.6404580e6,
-      "run_spread_pct": 1.1
+      "allocs": 89994,
+      "median_ns": 7.0049065e6,
+      "memory_bytes": 1.982688e7,
+      "min_ns": 6.613042e6,
+      "run_spread_pct": 24.2
     },
     "nonlinear/pdelta_tangent(5)": {
-      "allocs": 32554,
-      "median_ns": 3.3288540e6,
-      "memory_bytes": 1.1632400e7,
-      "min_ns": 3.2179160e6,
-      "run_spread_pct": 0.8
+      "allocs": 32551,
+      "median_ns": 3.33215625e6,
+      "memory_bytes": 1.1615952e7,
+      "min_ns": 3.200041e6,
+      "run_spread_pct": 19.7
     },
     "nonlinear/solve_pdelta!": {
-      "allocs": 302840,
-      "median_ns": 9.653854e6,
-      "memory_bytes": 1.7781632e7,
-      "min_ns": 9.315875e6,
-      "run_spread_pct": 6.2
+      "allocs": 3590,
+      "median_ns": 3.237125e6,
+      "memory_bytes": 6.437968e6,
+      "min_ns": 2.996e6,
+      "run_spread_pct": 18.2
     },
     "shell/backsub": {
       "allocs": 20,
-      "median_ns": 1.801854e6,
+      "median_ns": 1.869802e6,
       "memory_bytes": 724976.0,
-      "min_ns": 1.733708e6,
-      "run_spread_pct": 2.2
-    },
-    "shell/factorize!": {
-      "allocs": 67,
-      "median_ns": 4.7292646e7,
-      "memory_bytes": 1.0712408e8,
-      "min_ns": 4.6378667e7,
-      "run_spread_pct": 0.7
-    },
-    "shell/process!": {
-      "allocs": 317120,
-      "median_ns": 6.76791255e7,
-      "memory_bytes": 1.84450128e8,
-      "min_ns": 6.235425e7,
-      "run_spread_pct": 2.9
+      "min_ns": 1.811708e6,
+      "run_spread_pct": 3.6
     },
     "shell/demands!(57600 rows, 36 cells)": {
       "allocs": 0,
-      "median_ns": 1.13299375e7,
+      "median_ns": 7.3110315e6,
       "memory_bytes": 0.0,
-      "min_ns": 9.530083e6,
-      "run_spread_pct": 3.1
+      "min_ns": 7.203667e6,
+      "run_spread_pct": 0.9
+    },
+    "shell/factorize!": {
+      "allocs": 67,
+      "median_ns": 4.870241675e7,
+      "memory_bytes": 1.07484784e8,
+      "min_ns": 4.7692167e7,
+      "run_spread_pct": 1.8
+    },
+    "shell/process!": {
+      "allocs": 237932,
+      "median_ns": 7.289708325e7,
+      "memory_bytes": 1.9992504e8,
+      "min_ns": 6.7041e7,
+      "run_spread_pct": 3.3
     },
     "shell/recovery_map(57600 rows, 36 cells)": {
       "allocs": 115722,
-      "median_ns": 2.7853292e7,
+      "median_ns": 1.932725e7,
       "memory_bytes": 6.994672e7,
-      "min_ns": 2.5285083e7,
+      "min_ns": 1.8341292e7,
       "run_spread_pct": 5.6
     },
     "tributary/strip_split(10-gon)": {
       "allocs": 290,
-      "median_ns": 5847.166666666667,
+      "median_ns": 5823.0,
       "memory_bytes": 20336.0,
-      "min_ns": 5062.5,
-      "recorded_from": "median of three compare.jl runs on a47/3b6-lean 73c6a2b (Asap bdbae28 + the 3b-6 lean pass), 8 Dec 2026, 1-minute load 2.46, 2.04, 2.17 at the starts (A-47 3b-6 re-record on a quieter machine)",
-      "run_spread_pct": 1.4
+      "min_ns": 5083.333333333333,
+      "run_spread_pct": 9.4
     },
     "tributary/strip_split(6x8)": {
       "allocs": 126,
-      "median_ns": 1500.0,
+      "median_ns": 1518.6999999999998,
       "memory_bytes": 6800.0,
-      "min_ns": 1329.2,
-      "recorded_from": "median of three compare.jl runs on a47/3b6-lean 73c6a2b (Asap bdbae28 + the 3b-6 lean pass), 8 Dec 2026, 1-minute load 2.46, 2.04, 2.17 at the starts (A-47 3b-6 re-record on a quieter machine)",
-      "run_spread_pct": 0.6
+      "min_ns": 1116.7,
+      "run_spread_pct": 7.1
     },
     "tributary/strip_split(6x8, two axes)": {
       "allocs": 557,
-      "median_ns": 11041.0,
-      "memory_bytes": 28208.0,
-      "min_ns": 10042.0,
-      "recorded_from": "median of three compare.jl runs on a47/3b6-lean 73c6a2b (Asap bdbae28 + the 3b-6 lean pass), 8 Dec 2026, 1-minute load 2.46, 2.04, 2.17 at the starts (A-47 3b-6 re-record on a quieter machine). A-47 3b-6 follow-up 1 (61d965a): +1 allocation per profile call from the sub-ltol length condition in refine!; user approved, 8 Dec 2026",
-      "run_spread_pct": 2.6
-    },
-    "tributary/strip_split(L, two axes)": {
-      "allocs": 2259,
-      "median_ns": 1219625.0,
-      "memory_bytes": 179280.0,
-      "min_ns": 1206750.0,
-      "recorded_from": "median of three compare.jl runs on a47/3b6-lean 73c6a2b (Asap bdbae28 + the 3b-6 lean pass), 8 Dec 2026, 1-minute load 2.46, 2.04, 2.17 at the starts (A-47 3b-6 re-record on a quieter machine). A-47 3b-6 follow-up 1 (61d965a): +1 allocation per profile call from the sub-ltol length condition in refine!; user approved, 8 Dec 2026",
-      "run_spread_pct": 0.3
+      "median_ns": 11042.0,
+      "memory_bytes": 28272.0,
+      "min_ns": 9917.0,
+      "run_spread_pct": 10.9
     },
     "tributary/strip_split(L, free edge, two holes, two axes)": {
       "allocs": 5703,
-      "median_ns": 2215937.0,
-      "memory_bytes": 465280.0,
-      "min_ns": 2187250.0,
-      "recorded_from": "median of three compare.jl runs on a47/3b6-lean 73c6a2b (Asap bdbae28 + the 3b-6 lean pass), 8 Dec 2026, 1-minute load 2.46, 2.04, 2.17 at the starts (A-47 3b-6 re-record on a quieter machine). Before: median of three compare.jl runs at load 3.0-4.6 (A-47 3b-5, 7 Dec 2026; 3.200, 3.151, 3.158 ms); adds the cantilever root-moment profiles on two :discontinuous edges (user approved the new baseline). A-47 3b-7: +3 allocations (the zone and node-load vectors), time unchanged (3.13 ms at load 1.8; user approved, 7 Dec 2026). A-47 3b-6 follow-up 1 (61d965a): +1 allocation per profile call from the sub-ltol length condition in refine!; user approved, 8 Dec 2026",
-      "run_spread_pct": 0.3
+      "median_ns": 2.21242725e6,
+      "memory_bytes": 465456.0,
+      "min_ns": 2.17975e6,
+      "run_spread_pct": 0.6
+    },
+    "tributary/strip_split(L, two axes)": {
+      "allocs": 2259,
+      "median_ns": 1.2223545e6,
+      "memory_bytes": 179376.0,
+      "min_ns": 1.026e6,
+      "run_spread_pct": 0.5
     }
   },
   "machine": {
     "arch": "aarch64",
-    "asap": "0.5.0",
+    "asap": "0.6.0",
     "blas_threads": 1,
     "cpu": "Apple M5 Pro",
     "julia": "1.12.4",
