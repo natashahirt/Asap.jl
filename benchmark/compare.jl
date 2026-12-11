@@ -19,7 +19,9 @@ const CONFIRM_RERUNS = 2      # a time failure must repeat on every re-run
 # Allocation counts that vary between identical runs (README.md): the largest
 # run-to-run range seen, which growth must exceed to fail.
 const ALLOC_JITTER = Dict("derivatives/displacement_tangent(10)" => 6,
-                          "modal/modal_tangent(1:3, 5)" => 8)
+                          "modal/modal_tangent(1:3, 5)" => 8,
+                          "nonlinear/buckling_tangent(1, 5)" => 4,
+                          "nonlinear/pdelta_tangent(5)" => 2)
 const BASELINE = joinpath(@__DIR__, "baseline.json")
 
 function machine_info()

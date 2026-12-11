@@ -19,8 +19,11 @@ It fails, naming each benchmark, when
 - the **median** time is more than **15 %** above the baseline, and stays above it
   on two immediate re-runs of that benchmark, or
 - the **allocation count** grew beyond the benchmark's measured run-to-run jitter
-  (0 for every benchmark except `displacement_tangent(10)` and `modal_tangent(1:3, 5)`,
-  see `ALLOC_JITTER`; modal_tangent: 44 898-44 906 over five runs on two commits, 7 Dec 2026).
+  (0 for every benchmark except `displacement_tangent(10)`, `modal_tangent(1:3, 5)`,
+  `buckling_tangent(1, 5)` and `pdelta_tangent(5)`, see `ALLOC_JITTER`; modal_tangent:
+  44 898-44 906 over five runs on two commits, 7 Dec 2026; buckling_tangent 89 994-89 998
+  and pdelta_tangent 32 551-32 553 over twelve runs of unchanged Nonlinear code, 11 Dec 2026,
+  register A-49).
 
 Allocated bytes are printed (as a ratio) but not gated; see below.
 
