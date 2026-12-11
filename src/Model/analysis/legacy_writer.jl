@@ -14,7 +14,7 @@
 #
 # L-4 writer state: the slot `model._factor`, and `model._elemental_loads` (relabelled
 # under the writer). Written only here; reset to `nothing` (not written with content) by
-# `process!` and a full `update!` (`with_releases` builds a fresh model). Calls into this file
+# `process!` and a full `update!`. Calls into this file
 # from elsewhere in `src/` are allowed only from the functions on the allow-list in
 # test/integration_and_api/test_writer_allow_list.jl, which may only shrink.
 

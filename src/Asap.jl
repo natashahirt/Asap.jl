@@ -179,11 +179,9 @@ include("Model/analysis.jl")
 # RigidLink defines methods on Model and calls process!/post_process!,
 # so it must be included after the Model + analysis includes above.
 include("Elements/rigidlink.jl")         # Rigid kinematic-offset links (master/slave reduction)
-include("Model/release_copy.jl")
 include("Model/equilibrium.jl")      # Global equilibrium check (Register A-11)
 export check_equilibrium
 export AsapAnalysisError
-export with_releases
 export RigidLink
 export RigidLinkCondensation
 export build_condensation

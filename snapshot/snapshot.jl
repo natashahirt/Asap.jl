@@ -506,10 +506,6 @@ function snap_frame!(R)
     harvest!(d, "drift_node", drift_participation(m, m.nodes[8], 3))
     V = zeros(m.nDOFs, 3); V[m.freeDOFs[2], 1] = 1; V[m.freeDOFs[7], 2] = 1; V[m.freeDOFs[11], 3] = -1
     harvest!(d, "drift_batched", drift_participation(m, V))
-    # release swap copy
-    m2 = with_releases(m, Dict(6 => :freefixed, 16 => :fixedfree, 2 => :fixedfixed)).model
-    solve!(m2)
-    rec_model!(sub!(d, "with_releases"), m2)
     rec_modal_types!(d, m, 6)
     return d
 end

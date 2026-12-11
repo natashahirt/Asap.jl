@@ -22,7 +22,6 @@ include("test_helpers.jl")
     @testset "Elements" begin
         include("elements/test_beam_features.jl")
         include("elements/test_spring.jl")
-        include("elements/test_with_releases.jl")
         include("element_stiffness/test_released_stiffness.jl")
         include("element_stiffness/test_torsion_releases.jl")   # A-52(g)
         include("rigidlink/test_rigidlink.jl")

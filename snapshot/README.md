@@ -362,7 +362,7 @@ Top-level keys (array counts in the table below and in `snapshot.jl`'s output).
 
 Quantities are used only where a constructor builds the model; query and meshing
 arguments that already take plain numbers get plain SI numbers (`increment`,
-`target_edge_length`, `refinement_*`, vault rise). Constructors the snapshot calls
+`target_edge_length`, `refinement_*`). Constructors the snapshot calls
 with Unitful quantities, i.e. the methods `AsapUnitfulExt` must provide:
 
 - `Node` (m, ft);
@@ -395,8 +395,7 @@ Asap: the default must stay 9.80665 m/s² exactly or the snapshot shows it.
   `axial_force`), per-element `ElementInternalForces`, `ElementDisplacements`,
   `ElementForceAndDisplacement`, `InternalForces`; model-level internal forces and
   displacements; `element_max_deflections`; `solve` for one and several load cases;
-  `linear_response`; `drift_participation` (DOF, pair, node, batched);
-  `with_releases`; modal.
+  `linear_response`; `drift_participation` (DOF, pair, node, batched); modal.
 - `portal`: two-storey 3D frame (fixed and pinned bases, a brace, a released beam).
   Static, geometric stiffness (assembled, element, local), modal for every mass type
   plus `local_mass`/`global_mass`/`natural_frequencies`/`mode_shapes`/`modal_analysis`,
@@ -423,7 +422,7 @@ Asap: the default must stay 9.80665 m/s² exactly or the snapshot shows it.
   geometric stiffness, `build_condensation` + `solve_condensed`,
   `rigid_link_transformation`, drift participation and linear response with links.
 - `meshing`: `Shell` from corners (n, graded, interior node with refinement, hole),
-  `mesh`, `Shell` from points/triangles, `VaultShell`, `get_vault_mesh_data`, a solved
+  `mesh`, `Shell` from points/triangles, a solved
   meshed plate.
 - `floor`: `condense_floor` (factors 1 and 0.35, cache miss and hit, membrane-only),
   `scaled_floor_stiffness` (both forms), `floor_dof_index`, `condense_floor_load`,
