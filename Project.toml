@@ -24,11 +24,9 @@ DelaunayTriangulation = "1"
 ForwardDiff = "1"
 Meshes = "0.50 - 0.60"
 Unitful = "1.27.0"
-julia = "1"
+julia = "1.11"
 
 [extras]
-FinEtools = "91b48084-e73f-5aac-a89a-007e631e1619"
-FinEtoolsFlexStructures = "04cfd9f0-7cb3-4186-b64a-92978a10e4c5"
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 Meshes = "eacbb407-ea5a-433e-ab97-5258b1ca43fa"
 Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"

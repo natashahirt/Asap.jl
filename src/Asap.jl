@@ -126,7 +126,6 @@ export stress
 export bending_moments, bending_moments!
 export membrane_forces
 export ply_stresses
-export release!
 export endpoints
 export midpoint
 export axial_force
