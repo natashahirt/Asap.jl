@@ -161,15 +161,14 @@ assembly and the sensitivity path call it.
 _shell_pressure_per_node(p, area, nnodes) = p * area / nnodes
 
 """
-Add an area load's nodal forces, each shell at its own pressure (`_shell_pressure`).
-`shells` (the load's) is stored as `Vector{<:ShellElement}`; the barrier makes `area`
-and `nodes` concrete.
+Add an area load's nodal forces. `shells` (the load's) is stored as
+`Vector{<:ShellElement}`; the barrier makes `area` and `nodes` concrete.
 """
 function _accumulate_shell_pressure!(
     P::Vector{Float64}, load::AreaLoad, shells::Vector{S}, d1::Float64, d2::Float64, d3::Float64,
 ) where {S}
     @inbounds for shell in shells
-        fpn = _shell_pressure_per_node(_shell_pressure(load, shell), shell.area, length(shell.nodes))
+        fpn = _shell_pressure_per_node(load.pressure, shell.area, length(shell.nodes))
         for node in shell.nodes
             gid = node.globalID
             P[gid[1]] += fpn * d1
@@ -229,8 +228,7 @@ nodal forces depend on, apart from node positions:
 - the `objectid` of each object it references (node, element, each shell, each
   beam);
 - the raw bits of each Float64 input, in SI: magnitude, position, widths, breakpoints,
-  direction, the element's length and eccentricity (with A and ρ for GravityLoad), and for AreaLoad
-  its SelfWeight g and each shell's area (and, for a SelfWeight, each shell's areal density).
+  direction, the element's length and eccentricity, and for AreaLoad each shell's area.
 The record is one flat `Vector{UInt64}`. The sensitivities replay the same emission
 in check mode and compare it entry by entry (`_check_stored_loads`). That comparison
 is exact: no hashing, no sums, and NaN and −0.0 compare as their bits. It needs one
@@ -296,18 +294,6 @@ function _fp_load!(c::_FPCursor, l::PointLoad)
         _fp!(c, x)
     end
 end
-function _fp_load!(c::_FPCursor, l::GravityLoad{R}) where {R}
-    _fp!(c, 5); _fp!(c, l.factor)
-    el = l.element
-    # Narrow to the concrete element type so reading its (inline) section does not box it.
-    el isa Element{R} ? _fp_gravity_el!(c, el) : _fp_gravity_other!(c, el)
-end
-@inline function _fp_gravity_el!(c::_FPCursor, el)
-    _fp_elem!(c, el)
-    _fp!(c, el.section.A)
-    _fp!(c, el.section.ρ)
-end
-@noinline _fp_gravity_other!(c::_FPCursor, el) = (_fp_gravity_el!(c, el); nothing)
 function _fp_load!(c::_FPCursor, l::TributaryLoad)
     _fp!(c, 6); _fp_elem!(c, l.element); _fp!(c, l.pressure); _fp_dir!(c, l.direction)
     w = l.widths; x = l.positions
@@ -319,18 +305,16 @@ function _fp_load!(c::_FPCursor, l::TributaryLoad)
     for m in l.moments; _fp_dir!(c, m); end
 end
 function _fp_load!(c::_FPCursor, l::AreaLoad)
-    _fp!(c, 7); _fp!(c, getfield(l, :pressure)); _fp_dir!(c, l.direction)
-    _fp!(c, l._selfweight_g)
-    _fp_shells!(c, l.shells, !isnan(l._selfweight_g))
+    _fp!(c, 7); _fp!(c, l.pressure); _fp_dir!(c, l.direction)
+    _fp_shells!(c, l.shells)
     d = l.distribute_to
     d isa Symbol ? _fp_id!(c, d) : _fp_ids!(c, d)
     _fp_ids!(c, l.interior_beams)
 end
-function _fp_shells!(c::_FPCursor, shells::AbstractVector, selfweight::Bool)
+function _fp_shells!(c::_FPCursor, shells::AbstractVector)
     _fp!(c, length(shells))
     for sh in shells
         _fp_id!(c, sh); _fp!(c, sh.area::Float64)
-        selfweight && _fp!(c, _areal_density(sh)::Float64)
     end
 end
 function _fp_ids!(c::_FPCursor, xs::AbstractVector)

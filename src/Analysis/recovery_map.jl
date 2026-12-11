@@ -458,8 +458,7 @@ function _dual_member(el::Element, idx::_SeedIndex, buf::_FrameKBuffers{Td}) whe
     Xs, Xe = _frame_dual_ends(el, idx)
     L, _, Λ = _frame_geometry(Xs, Xe, el.Ψ)
     Rm = _fill_R12!(zeros(Td, 12, 12), Λ)
-    A = _tangent_number(el.section.A, get(idx.frames, el, ntuple(_ -> 0.0, 8))[3])
-    ep = ElementProps(view(Rm, 1:3, 1:3), L, A, el.section.E, el.section.Ix, el.section.Iy)
+    ep = ElementProps(view(Rm, 1:3, 1:3), L, el.section.E, el.section.Ix, el.section.Iy)
     return (K = K, Rm = Rm, ep = ep)
 end
 

@@ -23,7 +23,7 @@ using Asap, Test, LinearAlgebra
 
 const _RK_SEC = Section(0.01, 200e9, 77e9, 1e-4, 2e-4, 1.5e-4, 7850.0)   # SI: m², Pa, Pa, m⁴, m⁴, m⁴, kg/m³
 const _RK_RELEASES = (:fixedfixed, :freefixed, :fixedfree, :freefree, :joist)
-const _RK_LOADS = (:none, :line, :point, :gravity, :tributary)
+const _RK_LOADS = (:none, :line, :point, :tributary)
 
 """Two fixed-base columns and an inclined, rolled beam between their tops (release
 `rel`, eccentricity `ecc`), with nodal forces and moments at both tops so every end DOF
@@ -40,7 +40,6 @@ function _rk_frame(rel, kind; ecc = nothing)
                               NodeMoment(b, [800.0, -500.0, 300.0]), NodeMoment(c, [-400.0, 600.0, 200.0])]
     kind === :line && push!(loads, LineLoad(beam, [300.0, -1200.0, -2000.0]))
     kind === :point && push!(loads, PointLoad(beam, 0.37, [500.0, 1500.0, -2500.0]))
-    kind === :gravity && push!(loads, GravityLoad(beam, 9.81))
     kind === :tributary && push!(loads, TributaryLoad(beam, [0.0, 0.3, 1.0], [0.5, 1.2, 0.8],
                                                       2000.0, (0.2, 0.3, -1.0)))
     m = Model([a, b, c, d], els, loads)
@@ -234,11 +233,11 @@ _rk_rel(a, b) = maximum(abs.(a .- b)) / maximum(abs.(b))
         @test num / den ≈ M0 / b rtol = 0.01
     end
 
-    # Audit analysis P-2: the line, point and gravity accumulators read the release kernels
+    # Audit analysis P-2: the line and point accumulators read the release kernels
     # through `load.element` (an abstract field); bound to its concrete type they do not
     # allocate. Before: 5–9 kB per call at 21 stations.
     @testset "Member-load accumulators do not allocate ($rel, $kind)" for rel in _RK_RELEASES,
-                                                                         kind in (:line, :point, :gravity)
+                                                                         kind in (:line, :point)
         m, beam = _rk_frame(rel, kind)
         ld = m.loads[end]
         ep = Asap.ElementProps(beam); xs = collect(range(0, beam.length, 21))

@@ -41,7 +41,7 @@
         @test q.Ay ≈ 0.003 rtol = rtol
         @test q.Az == Inf && q.ρ == 7850.0
         # The density has no default (audit model S4): a default of 1 kg/m³ made
-        # GravityLoad and modal mass ~7850x too small without an error.
+        # the modal mass ~7850x too small without an error.
         @test_throws MethodError Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4")
         @test_throws MethodError Section(1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
     end
@@ -108,10 +108,6 @@
         pl = PointLoad(el, 0.25, [0.0u"N", 0.0u"N", -5.0e3u"lbf"])
         @test pl.value[3] ≈ -5 * kip rtol = rtol
         @test pl.position == 0.25
-        g = GravityLoad(el, 32.174u"ft/s^2")
-        @test g.factor isa Float64
-        @test g.factor ≈ 32.174 * ft rtol = rtol
-        @test GravityLoad(el, 9.80665u"m/s^2").factor == 9.80665
         t = TributaryLoad(el, [0.0, 1.0], [3.0u"ft", 4.5u"ft"], 50.0u"lbf/ft^2")
         @test t.widths isa Vector{Float64} && t.pressure isa Float64
         @test t.widths[1] ≈ 3 * ft rtol = rtol
@@ -125,10 +121,6 @@
         av = AreaLoad([shell], [0.0, 0.0, -100.0]u"lbf/ft^2")
         @test av.pressure ≈ 100 * psf rtol = rtol
         @test av.direction == (0.0, 0.0, -1.0)
-        sw = SelfWeight([shell]; g = ustrip(u"m/s^2", 32.174u"ft/s^2"))
-        @test sw._selfweight_g ≈ 32.174 * ft rtol = rtol
-        @test Asap._shell_pressure(sw, shell) ≈ 2400.0 * 0.2 * 32.174 * ft rtol = rtol
-        @test SelfWeight([shell])._selfweight_g == SelfWeight([shell]; g = 9.80665)._selfweight_g   # m/s²
         # the plain-Real core constructors agree with the SI Quantity ones
         @test LineLoad(el, [0.0, 0.0, -2000.0]).value == LineLoad(el, [0.0, 0.0, -2.0]u"kN/m").value
         @test TributaryLoad(el, [0.0, 1.0], [1.5, 2.0], 5000.0).widths ==
@@ -186,8 +178,6 @@
     end
 
     @testset "keywords and seeds take SI numbers only: a Quantity is refused" begin
-        @test_throws ArgumentError SelfWeight([shell]; g = 9.80665u"m/s^2")
-        @test_throws ArgumentError SelfWeight([shell]; g = 9.81u"m")
         @test_throws ArgumentError Element(n1, n2, el.section; eccentricity = (0.0, 0.0, 1.0u"m", 0.0))
         @test_throws ArgumentError Element(n1, n2, el.section; eccentricity = (0.0, 0.0, 1.0u"s", 0.0))
         @test_throws MethodError Spring(n2; kz = 1.0e6u"N/m")   # no keyword constructor
@@ -196,7 +186,7 @@
         @test_throws ArgumentError ParameterSeed(frames = [el => (; E = 1.0u"m")])
         @test_throws ArgumentError ParameterSeed(nodes = [n2 => (1.0u"m", 0.0u"m", 0.0u"m")])
         @test_throws ArgumentError ParameterSeed(shells = [shell => (; thickness = 1.0u"mm")])
-        @test_throws ArgumentError ParameterSeed(loads = [GravityLoad(el, 9.81) => 1.0u"m/s^2"])
+        @test_throws ArgumentError ParameterSeed(loads = [LineLoad(el, [0.0, 0.0, -1.0]) => [0.0, 0.0, 1.0]u"N/m"])
         # Section shear areas are keywords of the Quantity method, Quantities there only.
         @test_throws TypeError Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4", 7850.0u"kg/m^3"; Ay = 0.003)
     end
@@ -217,7 +207,6 @@
         @test_throws Unitful.DimensionError NodeMoment(n2, [1.0u"N", 0.0u"N", 0.0u"N"])
         @test_throws Unitful.DimensionError LineLoad(el, [0.0u"N", 0.0u"N", 1.0u"N"])
         @test_throws Unitful.DimensionError PointLoad(el, 0.5, [0.0u"N/m", 0.0u"N/m", 1.0u"N/m"])
-        @test_throws Unitful.DimensionError GravityLoad(el, 9.81u"m")
         @test_throws Unitful.DimensionError TributaryLoad(el, [0.0, 1.0], [1.0u"m", 1.0u"m"], 5.0u"kN/m")
         @test_throws Unitful.DimensionError TributaryLoad(el, [0.0, 1.0], [1.0u"m^2", 1.0u"m^2"], 5.0u"kPa")
         @test_throws Unitful.DimensionError AreaLoad([shell], 5.0u"kN/m")

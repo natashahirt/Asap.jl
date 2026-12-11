@@ -12,7 +12,7 @@ the `Unitful` methods (`AsapUnitfulExt`) convert quantities to these once.
 - `Ix` Strong axis moment of inertia [m⁴]
 - `Iy` Weak axis moment of inertia [m⁴]
 - `J` Torsional constant [m⁴]
-- `ρ` Density [kg/m³], required: it sets `GravityLoad` and the mass matrix
+- `ρ` Density [kg/m³], required: it sets the mass matrix
 - `Ay` Effective shear area in Y direction [m²] (default: Inf for Bernoulli-Euler)
 - `Az` Effective shear area in Z direction [m²] (default: Inf for Bernoulli-Euler)
 

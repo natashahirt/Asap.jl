@@ -21,7 +21,7 @@ using Asap, Test, LinearAlgebra, SparseArrays
 const _RM_SEC = Section(0.01, 200e9, 77e9, 1e-4, 2e-4, 1.5e-4, 7850.0)   # m², Pa, Pa, m⁴, m⁴, m⁴, kg/m³
 const _RM_EQ = Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1.5e-4, 7850.0)           # Ix = Iy: closed forms
 const _RM_RELEASES = (:fixedfixed, :freefixed, :fixedfree, :freefree, :joist)
-const _RM_LOADS = (:none, :line, :point, :gravity, :tributary, :tributary_moment)
+const _RM_LOADS = (:none, :line, :point, :tributary, :tributary_moment)
 const _RM_XI = (0.0, 0.37, 0.5, 1.0)        # 0.37: the point load's position
 const _RM_MEASURED = Tuple{Symbol, Symbol, Float64, Float64}[]   # printed after the T2 sets
 
@@ -41,7 +41,6 @@ function _rm_frame(rel, kind; ecc = nothing)
                          NodeForce(a, [150.0, -80.0, -900.0])]
     kind === :line && push!(loads, LineLoad(beam, [300.0, -1200.0, -2000.0]))
     kind === :point && push!(loads, PointLoad(beam, 0.37, [500.0, 1500.0, -2500.0]))
-    kind === :gravity && push!(loads, GravityLoad(beam, 9.81))
     kind === :tributary && push!(loads, TributaryLoad(beam, [0.0, 0.3, 1.0], [0.5, 1.2, 0.8],
                                                       2000.0, (0.2, 0.3, -1.0)))
     if kind === :tributary_moment       # A-47 3b-5: torque and couples, with a jump
@@ -638,14 +637,13 @@ end
         beam = m.frame_elements[3]; b, c = beam.nodeStart, beam.nodeEnd
         basis = [AbstractLoad[NodeForce(b, [2e3, -1e3, -3e3]), NodeForce(m.nodes[1], [0.0, 0.0, -500.0])],
                  AbstractLoad[LineLoad(beam, [300.0, -1200.0, -2000.0]), PointLoad(beam, 0.37, [500.0, 1500.0, -2500.0])],
-                 AbstractLoad[GravityLoad(beam, 9.81), TributaryLoad(beam, [0.0, 0.3, 1.0], [0.5, 1.2, 0.8], 2000.0, (0.2, 0.3, -1.0))]]
+                 AbstractLoad[LineLoad(beam, [0.0, 0.0, -beam.section.ρ * beam.section.A * 9.81]), TributaryLoad(beam, [0.0, 0.3, 1.0], [0.5, 1.2, 0.8], 2000.0, (0.2, 0.3, -1.0))]]
         wts = [1.2, 1.6, 0.9]
         rows = _rm_rows(m)
         D3 = _rm_demands(m, rows; basis = basis)[4]
         scaled(l, s) = l isa NodeForce ? NodeForce(l.node, s .* l.value) :
                        l isa LineLoad ? LineLoad(l.element, s .* l.value) :
                        l isa PointLoad ? PointLoad(l.element, l.position, s .* l.value) :
-                       l isa GravityLoad ? GravityLoad(l.element, s * l.factor) :
                        TributaryLoad(l.element, l.positions, l.widths, s * l.pressure, l.direction)
         combined = AbstractLoad[scaled(l, wts[j]) for j in 1:3 for l in basis[j]]
         D1 = _rm_demands(m, rows; basis = [combined])[4]

@@ -65,7 +65,7 @@ thickness and modulus as quantities and convert them once.
 
 # Keywords
 - `ρ::Real`: Mass density in kg/m³, required (no default: a missing density would make
-  the mass and `SelfWeight` silently zero; pass `ρ = 0.0` for a stiffness-only model)
+  the mass silently zero; pass `ρ = 0.0` for a stiffness-only model)
 - `id::Symbol`: Element identifier (default: `:shell`)
 - `κ::Real`: Shear correction factor (default: 5/6 ≈ 0.833 for rectangular sections)
 - `drilling_scale::Real`: Drilling DOF stabilization scale (default: 1.0)

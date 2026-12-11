@@ -121,11 +121,9 @@ export AbstractLoad
 export NodeForce
 export NodeMoment
 export LineLoad
-export GravityLoad
 export PointLoad
 export TributaryLoad
 export AreaLoad
-export SelfWeight
 export intensities
 export nodal_forces
 

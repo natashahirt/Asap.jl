@@ -3,9 +3,8 @@ Generic load kernels (implicit differentiation, dF/dp)
 =====================================================
 
 The load-to-nodal-force kernels are generic in the number type, and the production
-load assembly calls them: `_element_load_global` (end positions, section area and load
-magnitude → Rᵀ q, what `populate_load!` adds to Pf) for LineLoad, GravityLoad,
-PointLoad and TributaryLoad on every release type, and `_shell_pressure_node_force`
+load assembly calls them: `_element_load_global` (end positions and load magnitude
+→ Rᵀ q, what `populate_load!` adds to Pf) for LineLoad, PointLoad and TributaryLoad on every release type, and `_shell_pressure_node_force`
 (node coordinates and pressure → the force `populate_load!` adds at each shell node)
 for AreaLoad. For each load type and parameter:
 
@@ -56,14 +55,13 @@ const _LK_XE = (2.1, 1.4, 3.0)
 const _LK_A = 0.012
 
 """A one-element model carrying one load of `kind`; returns (model, element, load)."""
-function _lk_model(xs, xe, A, mag; kind, release = :fixedfixed, Ψ = 0.4)
+function _lk_model(xs, xe, mag; kind, release = :fixedfixed, Ψ = 0.4)
     n1 = Node(collect(xs) .* u"m", :fixed)
     n2 = Node(collect(xe) .* u"m", :fixed)
-    sec = Section(A * u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4", 7850.0u"kg/m^3")
+    sec = Section(_LK_A * u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4", 7850.0u"kg/m^3")
     el = Element(n1, n2, sec; release = release)
     el.Ψ = Ψ
     load = kind === :line ? LineLoad(el, collect(mag) .* u"N/m") :
-           kind === :gravity ? GravityLoad(el, mag * u"m/s^2") :
            kind === :point ? PointLoad(el, 0.3, collect(mag) .* u"N") :
            TributaryLoad(el, [0.0, 0.25, 0.7, 1.0], [0.5, 1.5, 0.9, 0.2]u"m", mag * u"Pa", (0.2, -0.1, -1.0))
     m = Model([n1, n2], [el], Asap.AbstractLoad[load])
@@ -72,35 +70,34 @@ function _lk_model(xs, xe, A, mag; kind, release = :fixedfixed, Ψ = 0.4)
 end
 
 """Production nodal-force vector of the load: what the assembly put in Pf."""
-_lk_prod(xs, xe, A, mag; kw...) = (r = _lk_model(xs, xe, A, mag; kw...); r[1].Pf[r[2].globalID])
+_lk_prod(xs, xe, mag; kw...) = (r = _lk_model(xs, xe, mag; kw...); r[1].Pf[r[2].globalID])
 
 function _lk_check_element_load(mag0; kind, kw...)
-    m, el, load = _lk_model(_LK_XS, _LK_XE, _LK_A, mag0; kind, kw...)
-    # Kernel as a function of (xs, xe, A, magnitude), with the load's own data.
+    m, el, load = _lk_model(_LK_XS, _LK_XE, mag0; kind, kw...)
+    # Kernel as a function of (xs, xe, magnitude), with the load's own data.
     # A tributary load's data is its profile and pressure (`_load_magnitude`); `mag` is the pressure.
-    F(xs, xe, A, mag) = Asap._element_load_global(load, _lk_vec(xs), _lk_vec(xe), A,
+    F(xs, xe, mag) = Asap._element_load_global(load, _lk_vec(xs), _lk_vec(xe),
                                                   mag isa Tuple ? _lk_vec(mag) :
                                                   kind === :tributary ? merge(Asap._load_magnitude(load), (; pressure = mag)) : mag)
-    @test isapprox(F(_LK_XS, _LK_XE, _LK_A, mag0), _lk_prod(_LK_XS, _LK_XE, _LK_A, mag0; kind, kw...);
+    @test isapprox(F(_LK_XS, _LK_XE, mag0), _lk_prod(_LK_XS, _LK_XE, mag0; kind, kw...);
                    rtol = _LK_PRIMAL_RTOL)
-    # Parameters: 6 end coordinates, A (gravity only), magnitude components.
+    # Parameters: 6 end coordinates, magnitude components.
     params = Any[]
     for (which, x0) in ((:start, _LK_XS), (:end, _LK_XE)), c in 1:3
         bump(p) = ntuple(i -> i == c ? p : x0[i], 3)
-        g(p) = which === :start ? (bump(p), _LK_XE, _LK_A, mag0) : (_LK_XS, bump(p), _LK_A, mag0)
+        g(p) = which === :start ? (bump(p), _LK_XE, mag0) : (_LK_XS, bump(p), mag0)
         push!(params, (x0[c], g))
     end
-    kind === :gravity && push!(params, (_LK_A, p -> (_LK_XS, _LK_XE, p, mag0)))
     if mag0 isa Tuple
         for c in 1:3
             mag0[c] == 0 && continue
-            push!(params, (mag0[c], p -> (_LK_XS, _LK_XE, _LK_A, ntuple(i -> i == c ? p : mag0[i], 3))))
+            push!(params, (mag0[c], p -> (_LK_XS, _LK_XE, ntuple(i -> i == c ? p : mag0[i], 3))))
         end
     else
-        push!(params, (mag0, p -> (_LK_XS, _LK_XE, _LK_A, p)))
+        push!(params, (mag0, p -> (_LK_XS, _LK_XE, p)))
     end
     L0 = norm(collect(_LK_XE) .- collect(_LK_XS))
-    floor = _LK_FLOOR * maximum(abs, F(_LK_XS, _LK_XE, _LK_A, mag0)) / L0
+    floor = _LK_FLOOR * maximum(abs, F(_LK_XS, _LK_XE, mag0)) / L0
     nzero = 0
     for (p0, g) in params
         d = ForwardDiff.derivative(p -> F(g(p)...), p0)
@@ -124,9 +121,6 @@ end
     for rel in (:fixedfixed, :fixedfree, :freefixed, :freefree, :joist)
         @testset "LineLoad, $rel" begin
             _lk_check_element_load((150.0, -400.0, -1200.0); kind = :line, release = rel)
-        end
-        @testset "GravityLoad, $rel" begin
-            _lk_check_element_load(9.81; kind = :gravity, release = rel)
         end
         @testset "PointLoad, $rel" begin
             _lk_check_element_load((300.0, 250.0, -2000.0); kind = :point, release = rel)

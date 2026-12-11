@@ -197,37 +197,6 @@ end
 
 
 # =============================================================================
-# accumulatedisp!  —  GravityLoad
-# =============================================================================
-
-"""
-Accumulate the displacement cause by a GravityLoad (self-weight) to an element.
-GravityLoad applies a distributed load equal to ρ * A * g in the global -Z direction.
-"""
-function accumulatedisp!(
-    load::GravityLoad{R}, 
-    xvals::AbstractVector{Float64}, 
-    Dy::Vector{Float64},
-    Dz::Vector{Float64},
-    ep::ElementProps) where {R}
-
-    element = load.element::Element{R}
-
-    ρ = element.section.ρ
-    A = element.section.A
-    g = load.factor
-    w_mag = ρ * A * g
-
-    _, wy, wz = _rotate_to_local(ep.Rv, 0.0, 0.0, -w_mag)
-
-    @inbounds for i in eachindex(xvals)
-        Dy[i] -= DLine(element, wy, ep.L, xvals[i], ep.E, ep.Ix)
-        Dz[i] -= DLine(element, wz, ep.L, xvals[i], ep.E, ep.Iy)
-    end
-end
-
-
-# =============================================================================
 # ElementDisplacements
 # =============================================================================
 

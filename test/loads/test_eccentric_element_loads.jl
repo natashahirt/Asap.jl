@@ -44,7 +44,6 @@ end
 """A copy of `load` on element `el`."""
 _el_reload(l::LineLoad, el) = LineLoad(el, copy(l.value))
 _el_reload(l::PointLoad, el) = PointLoad(el, l.position, copy(l.value))
-_el_reload(l::GravityLoad, el) = GravityLoad(el, l.factor)
 _el_reload(l::TributaryLoad, el) = TributaryLoad(el, copy(l.positions), copy(l.widths), l.pressure, l.direction)
 _el_reload(l::NodeForce, _) = NodeForce(l.node, copy(l.value))
 _el_reload(l::NodeMoment, _) = NodeMoment(l.node, copy(l.value))
@@ -102,8 +101,6 @@ function _el_resultant(l::Asap.ElementLoad)
     # for the force (linear) and the moment (quadratic) integrands.
     if l isa LineLoad
         brk = [0.0, 1.0]; wv = (s -> l.value)
-    elseif l isa GravityLoad
-        brk = [0.0, 1.0]; wv = (s -> [0.0, 0.0, -el.section.A * el.section.ρ * l.factor])
     elseif l isa TributaryLoad
         brk = l.positions
         wv = function (s)
@@ -219,7 +216,7 @@ end
         a = _el_node([0.0, 0, 0], :fixed); b = _el_node([3.0, 1.0, 2.0])
         el = Element(a, b, _EL_SEC; eccentricity = (0.0, 0.0, 0.3, -0.2)); el.Ψ = 0.4
         loads = Asap.AbstractLoad[LineLoad(el, [300.0, -200.0, -1.5e3]),
-                                  GravityLoad(el, 9.81),
+                                  LineLoad(el, [0.0, 0.0, -el.section.ρ * el.section.A * 9.81]),
                                   PointLoad(el, 0.7, [1.0e3, 2.0e3, -3.0e3])]
         _el_check([a, b], [el], loads)
     end
@@ -237,7 +234,6 @@ end
     @testset "each member load type alone: $name" for (name, mk) in (
             ("LineLoad", el -> LineLoad(el, [200.0, 800.0, -1.2e3])),
             ("PointLoad", el -> PointLoad(el, 0.35, [300.0, 1.5e3, -2.5e3])),
-            ("GravityLoad", el -> GravityLoad(el, 9.81)),
             ("TributaryLoad", el -> TributaryLoad(el, [0.0, 0.4, 1.0], [0.5, 1.5, 0.7], 2.4e3, (0.3, 0.2, -1.0))))
         H = 3.0; S = 6.0
         b1 = _el_node([0.0, 0, 0], :fixed); b2 = _el_node([S, 0.5, 0], :fixed)
@@ -252,7 +248,7 @@ end
         # post_process_elements!) holds it; the multi-case solve matches solve!.
         a = _el_node([0.0, 0, 0], :fixed); b = _el_node([3.0, 1.0, 2.0])
         el = Element(a, b, _EL_SEC; eccentricity = (0.0, 0.0, 0.3, -0.2)); el.Ψ = 0.4
-        lds = Asap.AbstractLoad[LineLoad(el, [300.0, -200.0, -1.5e3]), GravityLoad(el, 9.81),
+        lds = Asap.AbstractLoad[LineLoad(el, [300.0, -200.0, -1.5e3]), LineLoad(el, [0.0, 0.0, -el.section.ρ * el.section.A * 9.81]),
                                 PointLoad(el, 0.7, [1.0e3, 2.0e3, -3.0e3]),
                                 TributaryLoad(el, [0.0, 0.5, 1.0], [1.0, 2.0, 0.5], 1.0e3, (0.0, 1.0, -1.0))]
         m = M([a, b], [el], copy(lds)); solve!(m)
@@ -280,7 +276,7 @@ end
     @testset "zero offsets: Pf is Rᵀq bitwise" begin
         a = _el_node([0.0, 0, 0], :fixed); b = _el_node([3.0, 1.0, 2.0])
         el = Element(a, b, _EL_SEC); el.Ψ = 0.4
-        lds = Asap.AbstractLoad[LineLoad(el, [300.0, -200.0, -1.5e3]), GravityLoad(el, 9.81),
+        lds = Asap.AbstractLoad[LineLoad(el, [300.0, -200.0, -1.5e3]), LineLoad(el, [0.0, 0.0, -el.section.ρ * el.section.A * 9.81]),
                                 PointLoad(el, 0.7, [1.0e3, 2.0e3, -3.0e3]),
                                 TributaryLoad(el, [0.0, 0.5, 1.0], [1.0, 2.0, 0.5], 1.0e3, (0.0, 0.0, -1.0))]
         m = Model([a, b], [el], lds); process!(m)
@@ -319,7 +315,7 @@ end
             els = [Element(b1, t1, _EL_SEC), Element(b2, t2, _EL_SEC),
                    Element(t1, t2, _EL_SEC; eccentricity = (0.0, 0.0, 0.4, -0.2))]
             ld = LineLoad(els[3], [300.0, wy, -1.0e3])
-            m = Model([b1, b2, t1, t2], els, Asap.AbstractLoad[ld, GravityLoad(els[3], 9.81)])
+            m = Model([b1, b2, t1, t2], els, Asap.AbstractLoad[ld, LineLoad(els[3], [0.0, 0.0, -els[3].section.ρ * els[3].section.A * 9.81])])
             solve!(m)
             return m, ld, b2, t2
         end

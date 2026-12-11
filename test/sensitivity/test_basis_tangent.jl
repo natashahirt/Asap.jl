@@ -13,7 +13,7 @@ using Test, Asap, LinearAlgebra, ForwardDiff
 # by name, so a finite difference rebuilds the model at p ± h.
 # ---------------------------------------------------------------------------------------
 const _BT_P0 = (A_beam = 0.01, E_beam = 200e9, Ix_col = 1e-4, Iy_col = 2e-4,
-                w_z = -2.0e3, p_trib = 2.0e3, g = 9.81, F_x = 3.0e3, P_y = 1.5e3)
+                w_z = -2.0e3, p_trib = 2.0e3, F_x = 3.0e3, P_y = 1.5e3)
 
 function _bt_portal(p = _BT_P0)
     col = Section(0.01, 200e9, 77e9, p.Ix_col, p.Iy_col, 1.5e-4, 7850.0)
@@ -29,7 +29,6 @@ function _bt_portal(p = _BT_P0)
         NodeForce(n2, [p.F_x, -1.0e3, -2.0e3]),
         NodeForce(n1, [7.0e2, 0.0, -9.0e2]),                      # on a support
         LineLoad(beam, [0.0, 4.0e2, p.w_z]),
-        GravityLoad(beam, p.g),
         TributaryLoad(beam, [0.0, 0.4, 1.0], [0.5, 1.2, 0.3], p.p_trib, (0.2, 0.3, -1.0)),
         PointLoad(c2, 0.3, [1.0e3, p.P_y, -4.0e3])]
     m = Model([n1, n2, n3, n4], Asap.FrameElement[c1, beam, c2], loads)
@@ -64,14 +63,13 @@ function _bt_seed(m, name)
     name === :Ix_col && return ParameterSeed(frames = [c1 => (; Ix = 1.0), c2 => (; Ix = 1.0)])
     name === :Iy_col && return ParameterSeed(frames = [c1 => (; Iy = 1.0), c2 => (; Iy = 1.0)])
     name === :w_z && return ParameterSeed(loads = [L[3] => [0.0, 0.0, 1.0]])
-    name === :g && return ParameterSeed(loads = [L[4] => 1.0])
-    name === :p_trib && return ParameterSeed(loads = [L[5] => 1.0])
+    name === :p_trib && return ParameterSeed(loads = [L[4] => 1.0])
     name === :F_x && return ParameterSeed(loads = [L[1] => [1.0, 0.0, 0.0]])
-    name === :P_y && return ParameterSeed(loads = [L[6] => [0.0, 1.0, 0.0]])
+    name === :P_y && return ParameterSeed(loads = [L[5] => [0.0, 1.0, 0.0]])
     error("unknown parameter $name")
 end
 
-const _BT_NAMES = (:A_beam, :E_beam, :Ix_col, :Iy_col, :w_z, :g, :p_trib, :F_x, :P_y)
+const _BT_NAMES = (:A_beam, :E_beam, :Ix_col, :Iy_col, :w_z, :p_trib, :F_x, :P_y)
 
 @testset "A-9 G2: basis displacement and demand tangents" begin
     m, basis, rows = _bt_portal()

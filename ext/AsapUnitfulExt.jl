@@ -1,10 +1,10 @@
 """
 Unitful boundary for Asap's constructors. Asap's structs hold plain `Float64` values
-in SI units (m, m², m⁴, Pa, kg/m³, N, N·m, N/m, m/s²). These methods accept `Unitful`
+in SI units (m, m², m⁴, Pa, kg/m³, N, N·m, N/m). These methods accept `Unitful`
 quantities and convert each one to SI once, with `ustrip(u"…", x)` of the dimension the
 field expects; a quantity of another dimension throws a `DimensionError`. Only
-positional arguments dispatch here. Core keywords (`Spring` has none; `SelfWeight` `g`,
-`Element` `eccentricity`) and `ParameterSeed` components take plain SI numbers only and
+positional arguments dispatch here. Core keywords (`Spring` has none; `Element`
+`eccentricity`) and `ParameterSeed` components take plain SI numbers only and
 refuse a quantity; the `Section` shear areas `Ay`/`Az` are keywords of the `Quantity`
 `Section` methods below and are converted inside them.
 
@@ -62,7 +62,7 @@ Asap.Node(position::AbstractVector{<:Quantity}, fixity::Symbol, id = :node) =
     Asap.Node(_position_m(position), fixity, id)
 
 # -----------------------------------------------------------------------------
-# Loads (A-7 step 3): N, N·m, N/m, m/s², m, Pa
+# Loads (A-7 step 3): N, N·m, N/m, m, Pa
 # -----------------------------------------------------------------------------
 
 Asap.NodeForce(node::Asap.Node, value::AbstractVector{<:Quantity}, id::Symbol = :force) =
@@ -77,9 +77,6 @@ Asap.LineLoad(element::Asap.FrameElement, value::AbstractVector{<:Quantity}, id:
 Asap.PointLoad(element::Asap.FrameElement, position::Float64, value::AbstractVector{<:Quantity},
                id::Symbol = :pointload) =
     Asap.PointLoad(element, position, [ustrip(u"N", v) for v in value], id)
-
-Asap.GravityLoad(element::Asap.FrameElement, factor::Quantity, id::Symbol = :gravityload) =
-    Asap.GravityLoad(element, ustrip(u"m/s^2", factor), id)
 
 Asap.TributaryLoad(element::Asap.FrameElement, positions::Vector{Float64},
                    widths::AbstractVector{<:Quantity}, pressure::Quantity,

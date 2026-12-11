@@ -30,7 +30,7 @@ loads = Asap.AbstractLoad[]
 for (k, el) in enumerate(els)
     el.nodeStart.position[3] == el.nodeEnd.position[3] || continue
     push!(loads, k % 3 == 0 ? LineLoad(el, [0.0, 0.0, -4e3 - k]) :
-                 k % 3 == 1 ? PointLoad(el, 0.3, [1e2 * k, 0.0, -5e3]) : GravityLoad(el, 9.81))
+                 k % 3 == 1 ? PointLoad(el, 0.3, [1e2 * k, 0.0, -5e3]) : LineLoad(el, [0.0, 0.0, -el.section.ρ * el.section.A * 9.81]))
 end
 push!(loads, NodeForce(top[3, 3], [2e4, -1e4, 0.0]))
 m = Model(vec(vcat(top, base)), els, shells, loads)

@@ -374,23 +374,20 @@ with Unitful quantities, i.e. the methods `AsapUnitfulExt` must provide:
   `ShellPatch(cx, cy, c1, c2, section)` (m and ft);
 - `Spring` (scalar, 3-vector, 6-vector with N·m/rad, keywords kx…krz; SI and lbf/ft);
 - loads: `NodeForce` (N, kN, lbf), `NodeMoment` (N·m, kN·m, lbf·ft), `LineLoad` (N/m,
-  kN/m, lbf/ft), `GravityLoad` (m/s²), `PointLoad` (N, kN, lbf), `TributaryLoad`
+  kN/m, lbf/ft), `PointLoad` (N, kN, lbf), `TributaryLoad`
   (widths m/ft, pressure Pa/lbf/ft²), `AreaLoad` (pressure and 3-vector; Pa, kPa,
-  lbf/ft²), `SelfWeight` (default g and keyword `g` in ft/s²);
+  lbf/ft²);
 - `ParameterSeed` (every key in SI and in inch, inch², inch⁴, ft, psi, lbf, lbf/ft,
-  lbf/ft², lbf·ft, ft/s²);
+  lbf/ft², lbf·ft);
 - Meshes inputs (not Asap constructors, but unit-bearing): `Point` in m and ft for
   `get_tributary_polygons*`, `SpanInfo`, `get_polygon_span`, `is_convex_polygon`,
   `ShellPatch(::Ngon)`, `Shell(::SimpleMesh)`, and `Meshes.Ring` floor boundaries.
 
-`SelfWeight(shells)` without `g` uses Asap's `GRAVITY`, which A-7 step 5 moves out of
-Asap: the default must stay 9.80665 m/s² exactly or the snapshot shows it.
-
 - `frame`: the A-4 frame (all five release types, eccentric with transverse offsets
   and member loads (no axial offsets: a member load on one throws, A-41(d)), rolled Ψ,
   Timoshenko,
-  members along and near global Y, near-vertical, feet and US-unit inputs; LineLoad,
-  GravityLoad, PointLoad, TributaryLoad, NodeForce, NodeMoment). Model state (S, P,
+  members along and near global Y, near-vertical, feet and US-unit inputs; LineLoad
+  (incl. self weight), PointLoad, TributaryLoad, NodeForce, NodeMoment). Model state (S, P,
   Pf, u, reactions, nodes, element K/Q/R/LCS/forces/length, `global_K`,
   `axial_force`), per-element `ElementInternalForces`, `ElementDisplacements`,
   `ElementForceAndDisplacement`; model-level internal forces and
@@ -405,7 +402,7 @@ Asap: the default must stay 9.80665 m/s² exactly or the snapshot shows it.
 - `springs`: the portal on grounded springs (every `Spring` constructor, `add_springs!`):
   static, modal, buckling.
 - `shell`: ShellTri3 bending plate (distorted, non-planar, two thicknesses, κ and
-  drilling variants; AreaLoad pressure and vector, SelfWeight, NodeForce, NodeMoment):
+  drilling variants; AreaLoad pressure and vector (one a self weight), NodeForce, NodeMoment):
   static, `ShellInternalForces`, `stress`, `bending_moments` (element, point,
   region, points), `shell_tris_*`, AreaLoad `nodal_forces`, modal, mass matrices.
   Shell buckling (stress-based and prescribed membrane forces) and a `membrane_only`
@@ -415,7 +412,7 @@ Asap: the default must stay 9.80665 m/s² exactly or the snapshot shows it.
   mass, `local_geometric_stiffness`.
 - `mixed`: A-4 slab on columns (shells + frames, every load type): static, shell and
   frame forces, modal, mass, geometric stiffness, buckling, P-Δ.
-- `trib`: AreaLoad distributed to edge beams, SelfWeight.
+- `trib`: AreaLoad distributed to edge beams, and a self-weight AreaLoad.
 - `rigidlink`: storey masters with `RigidLink`s (one with released DOFs):
   `solve!(m, links)`, `solve(m, cases, links)` with and without a master
   geometric stiffness, `build_condensation` + `solve_condensed`,
@@ -429,8 +426,8 @@ Asap: the default must stay 9.80665 m/s² exactly or the snapshot shows it.
   moves, factor).
 - `sensitivity`: `displacement_tangent` and `displacement_adjoint` on the frame Model
   (all eight section keys, node moves, every frame load type), the mixed Model (shell
-  thickness and E, frame, node and load seeds incl. AreaLoad, GravityLoad, PointLoad,
-  TributaryLoad, NodeMoment, SelfWeight via thickness) and the ShellModel.
+  thickness and E, frame, node and load seeds incl. AreaLoad, LineLoad, PointLoad,
+  TributaryLoad, NodeMoment) and the ShellModel.
 - `tributary`: straight-skeleton and one-way edge tributaries (weights, skew axis,
   holes with and without ring supports) on seven polygons incl. reflex ones,
   `vertices`, `SpanInfo`, `get_polygon_span`, `governing_spans`, span accessors,
@@ -458,7 +455,7 @@ making the largest-magnitude entry of each column (first such index) positive.
   split happens and the depths are combined: the mid beam (element 7) is present at
   the base (two-way widths 0, 3, 3, 0 m at s = 0, 0.375, 0.625, 1; one-way 3 m
   uniform); a ShellTri3 model in feet/inch/psi with lbf/ft² area loads and a
-  ft/s² SelfWeight; a US `ShellSection` mesh; a `TributaryLoad` with ft widths and a
+  self-weight AreaLoad with g given in ft/s²; a US `ShellSection` mesh; a `TributaryLoad` with ft widths and a
   lbf/ft² pressure; Meshes Points in feet through the Tributary entry points.
 
 At the base, ft Points give the same isotropic and one-way tributary areas and

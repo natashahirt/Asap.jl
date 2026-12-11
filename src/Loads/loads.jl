@@ -63,25 +63,6 @@ mutable struct LineLoad{R<:Release} <: ElementLoad{R}
     end
 end
 
-"""
-    GravityLoad(element::FrameElement, factor::Real, id = :gravityload)
-
-A gravity load (negative global Z) applied along a member. 
-
-Generates distributed load w = element.section.A * element.section.ρ * factor, where factor
-should be the appropriate acceleration due to gravity (m/s²).
-"""
-mutable struct GravityLoad{R<:Release} <: ElementLoad{R}
-    element::FrameElement
-    factor::Float64                  # acceleration [m/s²]
-    loadID::Int64
-    id::Symbol
-
-    function GravityLoad(element::FrameElement{R}, factor::Real, id::Symbol = :gravityload) where R
-        return new{R}(element, factor, 0, id)
-    end
-end
-
 
 """
     PointLoad(element::FrameElement, position::Float64, value::AbstractVector{<:Real}, id = :pointload)
@@ -217,13 +198,12 @@ end
 The data of a member load that its fixed-end forces and its in-span field are linear in
 or move with, in SI, in the form `accumulate_force!` and the sensitivity kernels
 (`_element_load_global`) take: the global 3-vector `value` of a `LineLoad` (N/m) or
-`PointLoad` (N), the `factor` of a `GravityLoad` (m/s²), and for a `TributaryLoad` the
+`PointLoad` (N), and for a `TributaryLoad` the
 NamedTuple `(; pressure, positions, widths, moment_positions, moments)` (Pa, normalised,
 m, normalised, m²). The sensitivities pass the same forms in dual numbers.
 """
 _load_magnitude(load::LineLoad) = load.value
 _load_magnitude(load::PointLoad) = load.value
-_load_magnitude(load::GravityLoad) = load.factor
 _load_magnitude(load::TributaryLoad) = (pressure = load.pressure, positions = load.positions,
                                         widths = load.widths,
                                         moment_positions = load.moment_positions,
@@ -287,7 +267,7 @@ load = AreaLoad(shells, 5000.0; distribute_to=beams, axis=(1.0, 0.0))
 """
 mutable struct AreaLoad <: AbstractLoad
     shells::Vector{<:ShellElement}
-    pressure::Float64                # [Pa]; NaN for a SelfWeight (see `_shell_pressure`)
+    pressure::Float64                # [Pa]
     direction::NTuple{3, Float64}
     distribute_to::Union{Symbol, Vector{<:FrameElement}}
     interior_beams::Vector{<:FrameElement}
@@ -311,11 +291,6 @@ mutable struct AreaLoad <: AbstractLoad
     # Internal: true once a load assembly used the cached split; recovery then refuses
     # to rebuild it after a geometry change (the model must be re-assembled).
     _split_assembled::Bool
-
-    # Internal: the gravitational acceleration g (m/s²) of a load built by `SelfWeight`,
-    # whose pressure on each shell is that shell's areal density × g, read when the load
-    # is used (`_shell_pressure`); NaN for any other area load.
-    _selfweight_g::Float64
 
     function AreaLoad(
         shells::Vector{S},
@@ -341,30 +316,12 @@ mutable struct AreaLoad <: AbstractLoad
         
         new(shells, pressure, dir_norm, distribute_to, interior_beams, axis_tuple, 0, id,
             nothing, Float64[], ShellElement[], FrameElement[], Node[], dir_norm,
-            axis_tuple, false, NaN)
+            axis_tuple, false)
     end
-end
-
-# A SelfWeight has no one pressure: reading or writing `pressure` throws, so no reader
-# can take a stored value that differs from the shells' current weight.
-function _selfweight_pressure_error(load::AreaLoad)
-    return ArgumentError(
-        "AreaLoad :$(getfield(load, :id)) is a SelfWeight: its pressure on each shell is " *
-        "that shell's areal density × g, read from the shell when the load is used " *
-        "(`Asap._shell_pressure(load, shell)`), so it has no one `pressure` to read or set. " *
-        "To factor it, build SelfWeight(shells; g = factor * g).")
-end
-
-function Base.getproperty(load::AreaLoad, name::Symbol)
-    name === :pressure && !isnan(getfield(load, :_selfweight_g)) &&
-        throw(_selfweight_pressure_error(load))
-    return getfield(load, name)
 end
 
 """Keep the cached child `TributaryLoad` pressures in sync when `pressure` is mutated."""
 function Base.setproperty!(load::AreaLoad, name::Symbol, value)
-    name === :pressure && !isnan(getfield(load, :_selfweight_g)) &&
-        throw(_selfweight_pressure_error(load))
     setfield!(load, name, convert(fieldtype(AreaLoad, name), value))
     if name === :pressure && !isnothing(getfield(load, :_tributary_loads))
         for trib_load in getfield(load, :_tributary_loads)
@@ -449,8 +406,7 @@ function nodal_forces(load::AreaLoad)
     results = Tuple{Node, Vector{Float64}}[]
     
     for shell in load.shells
-        p = _shell_pressure(load, shell)
-        force_per_node = _shell_pressure_per_node(p, shell.area, length(shell.nodes))
+        force_per_node = _shell_pressure_per_node(load.pressure, shell.area, length(shell.nodes))
         fvec = [force_per_node * d for d in load.direction]
         
         for node in shell.nodes
@@ -461,107 +417,14 @@ function nodal_forces(load::AreaLoad)
     return results
 end
 
-# =============================================================================
-# Shell Self-Weight
-# =============================================================================
-
-"""
-    SelfWeight(shells; g = 9.80665, id = :selfweight)
-
-Create an AreaLoad representing the self-weight of shell elements, along global −Z.
-
-Each shell carries its own pressure `p = (areal density) × g`: `ρ × t` for a
-`ShellTri3`, the sum of ply `ρ × thickness` for a `CompositeShellTri3`. The pressure is
-read from the shell's current fields whenever the load is assembled, recorded,
-checked or differentiated, so shells of different thickness or density each get their
-own weight and a thickness changed later (sizing) is carried at the next assembly. The
-load stores g, not a pressure: reading or setting its `pressure` throws.
-
-Distributed to frame elements (`distribute_to = beams`), its tributary split carries
-one pressure, so every shell must then have the same areal density (checked exactly at
-each assembly; otherwise an `ArgumentError`).
-
-# Arguments
-- `shells`: Shell elements (`ShellTri3` or `CompositeShellTri3`)
-- `g`: Gravitational acceleration in m/s² (default: standard gravity 9.80665 m/s²); a
-  `Unitful` acceleration is converted once (`AsapUnitfulExt`)
-
-# Example
-```julia
-section = ShellSection(0.15, 30e9, 0.2; ρ=2400.0)
-shells = Shell(corners, section)
-
-# Self-weight load
-sw = SelfWeight(shells)
-
-# Or with custom g
-sw = SelfWeight(shells; g=10.0)
-```
-"""
-function SelfWeight(
-    shells::Vector{<:ShellElement};
-    g = _STANDARD_GRAVITY,
-    id::Symbol = :selfweight
-)
-    isempty(shells) && error("SelfWeight requires at least one shell element")
-    g_val = _si_number(g, "SelfWeight `g`", "m/s^2")
-    isfinite(g_val) || throw(ArgumentError("SelfWeight: g must be finite, got $g_val m/s²."))
-    # No stored pressure: each shell's is read live (`_shell_pressure`).
-    load = AreaLoad(shells, NaN; direction=(0.0, 0.0, -1.0), id=id)
-    load._selfweight_g = g_val
-    return load
-end
-
-"""
-    _areal_density(shell) -> Float64
-
-Mass per unit area of a shell (kg/m²) from its current fields: ρ·t for a `ShellTri3`,
-Σ ply ρ·thickness for a `CompositeShellTri3` (`laminate_inertias`).
-"""
-_areal_density(sh::ShellTri3) = sh.ρ * sh.thickness
-_areal_density(sh::CompositeShellTri3) = laminate_inertias(sh.laminate)[1]
-
-"""
-    _shell_pressure(load::AreaLoad, shell) -> Float64
-
-The pressure (Pa) that `load` applies to `shell`: the load's `pressure`, or for a
-`SelfWeight` the shell's areal density × g, read now. Every reader of an area load's
-pressure on a shell goes through this.
-"""
-@inline function _shell_pressure(load::AreaLoad, sh::ShellElement)
-    g = getfield(load, :_selfweight_g)
-    return isnan(g) ? getfield(load, :pressure) : _areal_density(sh) * g
-end
-
 """
     _tributary_pressure(load::AreaLoad) -> Float64
 
-The one pressure (Pa) of `load`'s tributary split onto frame elements: its `pressure`,
-or for a `SelfWeight` the common areal density of its shells × g, read now. A
-`SelfWeight` whose shells differ in areal density throws, naming the load and two
-differing shells: the split carries one pressure per load.
+The pressure (Pa) of `load`'s tributary split onto frame elements. Its callers are the
+`AreaLoad`-with-beams paths (`shell_loads/tributary_conversion.jl`, `load_assembly.jl`),
+which review step 2b (D12) deletes, and this with them.
 """
-function _tributary_pressure(load::AreaLoad)
-    g = getfield(load, :_selfweight_g)
-    isnan(g) && return getfield(load, :pressure)
-    shells = load.shells
-    a1 = _areal_density(shells[1])
-    for (i, sh) in enumerate(shells)
-        a = _areal_density(sh)
-        a == a1 || throw(ArgumentError(
-            "SelfWeight :$(load.id) is distributed to frame elements, and its tributary " *
-            "split carries one pressure, but its shells differ in areal density: shell 1 " *
-            "(id :$(shells[1].id), elementID $(shells[1].elementID)) has $a1 kg/m², shell $i " *
-            "(id :$(sh.id), elementID $(sh.elementID)) has $a kg/m². Distribute it to :nodes, " *
-            "or split it into one SelfWeight per group of shells of equal areal density."))
-    end
-    return a1 * g
-end
-
-# Convenience: single shell
-function SelfWeight(shell::ShellElement; kwargs...)
-    SelfWeight([shell]; kwargs...)
-end
+_tributary_pressure(load::AreaLoad) = load.pressure
 
 # populate_load! for AreaLoad is defined in Model/preprocessing.jl
 # to avoid circular dependency (loads.jl is included before model.jl)
