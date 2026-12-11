@@ -72,7 +72,6 @@ export FixedFree
 export FreeFixed
 export FreeFree
 export has_eccentricity
-export orient_up_eccentricity
 export ShellElement
 export ShellTri3
 export CompositeShellTri3
@@ -189,7 +188,6 @@ export solve_condensed
 export rigid_link_transformation
 export process!
 export update!
-export stale_frame_elements
 export solve!
 export solve
 export StiffnessFactor, factor_stiffness, refactor!

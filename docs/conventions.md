@@ -95,9 +95,10 @@ and `:freefree`, kept for `:joist`, `:fixedfree_torsion`, `:freefixed_torsion`
 `eccentricity = (e_start_f1, e_end_f1, e_f2, e_f3)` in m, local axes: axial offsets at the
 start and end along **+x** at both ends, and one transverse offset along local y (`e_f2`)
 and z (`e_f3`) for the whole member (`elements.jl:55-58, 93`). The member end moves as a
-rigid arm, `u_member = u_node + θ × e` (`eccentricity_transformation!`, `K.jl:216-243`;
-`utilities.jl:145-148`). Because local y depends on direction (§3.1), a physical "up"
-offset must be signed per member (`orient_up_eccentricity`, `utilities.jl:139-171`).
+rigid arm, `u_member = u_node + θ × e` (`eccentricity_transformation!`, `K.jl:216-243`).
+Because local y depends on direction (§3.1), a physical "up" offset must be signed per
+member by the caller (Asap's `orient_up_eccentricity` was legacy-only and was deleted in
+review step 2a, D6).
 
 ### 3.5 End forces (`element.forces`)
 

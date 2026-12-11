@@ -207,8 +207,7 @@ end
         b1 = _el_node([0.0, 0, 0], :fixed); b2 = _el_node([S, 0, 0], :fixed)
         t1 = _el_node([0.0, 0, H]); t2 = _el_node([S, 0, H])
         c1 = Element(b1, t1, _EL_SEC); c2 = Element(b2, t2, _EL_SEC)
-        ecc = orient_up_eccentricity((0.0, 0.0, 0.4, 0.0), t1, t2)
-        bm = Element(t1, t2, _EL_SEC; eccentricity = ecc)
+        bm = Element(t1, t2, _EL_SEC; eccentricity = (0.0, 0.0, 0.4, 0.0))   # local y = +Z here
         r = _el_offset(bm)
         @test r ≈ [0.0, 0.0, 0.4] atol = 1e-12          # physically 0.4 m above the node line
         loads = Asap.AbstractLoad[LineLoad(bm, [0.0, 2.0e3, 0.0]),

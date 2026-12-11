@@ -190,7 +190,6 @@
         @test_throws ArgumentError SelfWeight([shell]; g = 9.81u"m")
         @test_throws ArgumentError Element(n1, n2, el.section; eccentricity = (0.0, 0.0, 1.0u"m", 0.0))
         @test_throws ArgumentError Element(n1, n2, el.section; eccentricity = (0.0, 0.0, 1.0u"s", 0.0))
-        @test_throws ArgumentError Asap.orient_up_eccentricity((0.0u"m", 0.0u"m", 0.1u"m", 0.0u"m"), n1, n2)
         @test_throws MethodError Spring(n2; kz = 1.0e6u"N/m")   # no keyword constructor
         @test_throws MethodError Spring(n2; kz = 1.0e6)
         @test_throws ArgumentError ParameterSeed(frames = [el => (; E = 1.0u"Pa")])
