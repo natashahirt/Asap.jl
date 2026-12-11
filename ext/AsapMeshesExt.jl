@@ -62,22 +62,6 @@ end
 # -----------------------------------------------------------------------------
 
 """
-    get_tributary_polygons(vertices::Vector{<:Meshes.Point}; kwargs...)
-
-`AsapMeshesExt`: the vertices read in plan as `(x, y)` in m, then the core method.
-"""
-Asap.get_tributary_polygons(vertices::_Points; kwargs...) =
-    Asap.get_tributary_polygons(Asap._plain_loop(vertices, "polygon"); kwargs...)
-
-"""
-    get_tributary_polygons_isotropic(vertices::Vector{<:Meshes.Point}; kwargs...)
-
-`AsapMeshesExt`: the vertices read in plan as `(x, y)` in m, then the core method.
-"""
-Asap.get_tributary_polygons_isotropic(vertices::_Points; kwargs...) =
-    Asap.get_tributary_polygons_isotropic(Asap._plain_loop(vertices, "polygon"); kwargs...)
-
-"""
     get_tributary_polygons_one_way(vertices::Vector{<:Meshes.Point}; kwargs...)
 
 `AsapMeshesExt`: the vertices read in plan as `(x, y)` in m, then the core method.

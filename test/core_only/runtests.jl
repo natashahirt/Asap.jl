@@ -79,26 +79,16 @@ _loaded(name) = any(k -> k.name == name, keys(Base.loaded_modules))
 
     @testset "plain-coordinate tributary entry points" begin
         rect = [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)]
-        for t in (get_tributary_polygons(rect), get_tributary_polygons_isotropic(rect),
-                  get_tributary_polygons(rect; axis = [1.0, 0.0]),
+        for t in (get_tributary_polygons_one_way(rect; axis = [1.0, 0.0]),
                   get_tributary_polygons_one_way(rect; axis = [0.0, 1.0]))
             @test sum(x.area for x in t) ≈ 24.0 rtol = 1e-12
         end
-        # isotropic on a 6 × 4 rectangle: the short edges get triangles of height 2
-        iso = get_tributary_polygons_isotropic(rect)
-        @test iso[2].area ≈ 0.5 * 4.0 * 2.0 rtol = 1e-12
-        @test iso[1].area ≈ (6.0 + 2.0) / 2 * 2.0 rtol = 1e-12
         # one-way along x: all load to the edges across x (edges 2 and 4)
-        ow = get_tributary_polygons(rect; axis = [1.0, 0.0])
+        ow = get_tributary_polygons_one_way(rect; axis = [1.0, 0.0])
         @test ow[1].area ≈ 0.0 atol = 1e-12
         @test ow[2].area ≈ 12.0 rtol = 1e-12
-        # a hole (plain tuples) is netted out
-        hole = [(2.0, 1.0), (3.0, 1.0), (3.0, 2.0), (2.0, 2.0)]
-        @test sum(x.area for x in get_tributary_polygons_isotropic(rect; holes = [hole])) ≈ 23.0 rtol = 1e-12
         # convexity
         @test is_convex_polygon(rect)
         @test !is_convex_polygon([(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (1.0, 1.0), (1.0, 2.0), (0.0, 2.0)])
-        err = try get_tributary_polygons_isotropic(rect; holes = [[(; x = 2.0, y = 1.0)]]); nothing catch e; e end
-        @test err isa ArgumentError && occursin("hole", err.msg)
     end
 end

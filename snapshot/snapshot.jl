@@ -898,7 +898,7 @@ function snap_sensitivity!(R)
     return d
 end
 
-"""Edge tributaries (straight skeleton, one-way, weights, holes, ring supports)."""
+"""Edge tributaries (one-way, weights)."""
 function snap_tributary!(R)
     d = sub!(R, "tributary")
     pts(xy) = [Point(x * u"m", y * u"m") for (x, y) in xy]
@@ -925,21 +925,9 @@ function snap_tributary!(R)
     for name in sort!(collect(keys(polys)))
         xy = polys[name]
         P = pts(xy)
-        rec_tribs("iso_$name", xy, get_tributary_polygons(P))
-        rec_tribs("iso_direct_$name", xy, get_tributary_polygons_isotropic(P))
         w = [1.0 + 0.5 * isodd(i) for i in 1:length(xy)]
-        rec_tribs("oneway_x_$name", xy, get_tributary_polygons(P; axis = [1.0, 0.0]))
         rec_tribs("oneway_skew_$name", xy, get_tributary_polygons_one_way(P; axis = [1.0, 0.6], weights = w))
         d["convex_$name"] = is_convex_polygon(xy)
-    end
-    # holes and ring supports
-    outer = [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)]
-    hole = [(4.0, 3.0), (6.0, 3.0), (6.0, 5.0), (4.0, 5.0)]
-    for sup in (true, false)
-        rec_tribs("hole_iso_sup$(sup)", outer,
-                  get_tributary_polygons(pts(outer); holes = [pts(hole)], hole_supports = [sup]))
-        rec_tribs("hole_oneway_sup$(sup)", outer,
-                  get_tributary_polygons(pts(outer); axis = [1.0, 0.0], holes = [pts(hole)], hole_supports = [sup]))
     end
     # load kernels with plain numbers
     fm = frame_model()
@@ -1020,8 +1008,6 @@ function snap_step4!(R)
     xy = [(0.0, 0.0), (20.0, 0.0), (20.0, 12.0), (8.0, 12.0), (8.0, 20.0), (0.0, 20.0)]
     pft = [Point(x * u"ft", y * u"ft") for (x, y) in xy]
     ft = sub!(d, "ft_points")
-    harvest!(ft, "iso", get_tributary_polygons(pft))
-    harvest!(ft, "oneway", get_tributary_polygons(pft; axis = [1.0, 0.0]))
     ft["convex"] = is_convex_polygon(pft)
     ft["convex_rect"] = is_convex_polygon(pft[[1, 2, 3, 6]])
     return d

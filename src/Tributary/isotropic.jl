@@ -1,6 +1,0 @@
-include("isotropic/face_mapping.jl")
-include("isotropic/dcel_recording.jl")
-include("isotropic/skeleton_wavefront.jl")
-include("isotropic/hole_wavefront.jl")
-include("isotropic/collapse_events.jl")
-include("isotropic/api.jl")

@@ -161,9 +161,7 @@ include("Tributary/_tributary.jl")
 # Types
 export TributaryPolygon
 export TributaryBuffers
-# Edge tributaries (straight skeleton / one-way)
-export get_tributary_polygons
-export get_tributary_polygons_isotropic
+# Edge tributaries (one-way)
 export get_tributary_polygons_one_way
 export vertices  # for converting parametric → absolute coords
 # Polygon utilities

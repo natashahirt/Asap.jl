@@ -1031,16 +1031,14 @@ end
         beams_t = [beam1_t, beam2_t, beam3_t, beam4_t]
         
         # ---- FULL TRIBUTARY WORKFLOW ----
-        # Step 1: Define slab polygon as Meshes.Point objects (XY plane at Z=H)
-        slab_vertices = [
-            Point(0.0u"m", 0.0u"m"),    # n1
-            Point(Lx*u"m", 0.0u"m"),    # n2
-            Point(Lx*u"m", Ly*u"m"),    # n3
-            Point(0.0u"m", Ly*u"m")     # n4
-        ]
-        
-        # Step 2: Compute tributary polygons (isotropic straight skeleton)
-        trib_polys = Asap.get_tributary_polygons(slab_vertices)
+        # Steps 1-2: the two-way (45°) tributaries of the Lx × Ly rectangle (Ly ≤ Lx), in
+        # closed form: each edge takes the region nearer it than any other edge, so the
+        # long edges (1, 3) take trapezoids and the short edges (2, 4) triangles, all of
+        # height Ly/2. `s` is the position along the edge (0..1), `d` the width (m).
+        h = Ly / 2
+        long = (s = [0.0, h / Lx, 1 - h / Lx, 1.0], d = [0.0, h, h, 0.0], area = (Lx + Lx - 2h) / 2 * h)
+        short = (s = [0.0, 0.5, 1.0], d = [0.0, h, 0.0], area = Ly * h / 2)
+        trib_polys = [(; local_edge_idx = i, (isodd(i) ? long : short)...) for i in 1:4]
         
         @info "Tributary polygons computed" n_edges=length(trib_polys) areas=[tp.area for tp in trib_polys]
         

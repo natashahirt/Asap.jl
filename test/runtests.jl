@@ -74,19 +74,6 @@ include("test_helpers.jl")
     end
     
     # =========================================================================
-    # Tributary Geometry
-    # =========================================================================
-    @testset "Tributary Geometry" begin
-        include("tributary/test_tributary_balance.jl")
-        include("tributary/test_ring_supports.jl")
-        include("tributary/test_skeleton_flat_vertices.jl")
-        include("tributary/test_skeleton_tolerance.jl")
-        include("tributary/test_skeleton_rings.jl")
-        # Note: test_tributaries.jl and test_cell_depths.jl are debug/visualization scripts
-        # that require GLMakie and should be run manually
-    end
-    
-    # =========================================================================
     # Integration & API
     # =========================================================================
     @testset "Integration & API" begin
