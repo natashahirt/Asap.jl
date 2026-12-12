@@ -1,0 +1,25 @@
+# Snapshot changes of Asap review step 3 area B up to and including A-50 (commits C-10,
+# C-9, C-7, C-1/C-8, A-50, G-6 on review/area-b), f9ad7ab -> the G-6 commit.
+#
+# Measured 12 Dec 2026: snapshot.jl (this tree's) on f9ad7ab and on the G-6 commit, then
+# compare.jl --rtol=1e-12. 5101 leaves on both sides, no key missing, 41 mismatches, all in
+# block `mixed`, all its buckling and P-Delta leaves; every other leaf is bitwise equal
+# (so C-10, C-9, C-7, C-1/C-8 and G-6 change nothing in the snapshot).
+#
+# Cause: A-50. The mixed model's beam g[2,1]-g[3,1] has release = :fixedfree, whose
+# geometric stiffness was the fixed-fixed cubic form (Przemieniecki) with its end-2
+# rotation left in, and is now the propped-cantilever form (conventions §5; test
+# test/nonlinear/test_released_geometric_stiffness.jl). The condensed K_G couples more
+# DOFs, so the stored K_G pattern grows (nnz 861 -> 897).
+#
+# leaves                                              what changes
+mixed/Kg/{colptr,rowval,nzval}                        pattern and values of K_G
+mixed/buckling/result/{B_ff,load_factors,mode_shapes,spectrum}
+                                                      load factors [199.08844, 257.94920, 443.98446, 1970.72708]
+                                                      -> [199.09543, 257.98297, 444.14242, 1972.10112]
+                                                      (+3.5e-5, +1.3e-4, +3.6e-4, +7.0e-4 relative)
+mixed/pdelta/{frames,nodes,reactions,u,compliance,S}  P-Delta state: max|Δu| = 5.4e-10 m, max|Δ reaction| = 3.7e-3 N
+mixed/pdelta_result/amplification                     1.00476854 -> 1.00476844
+# The changes are small because the released beam carries little axial force; the
+# one-element released case in the test above shows the size of the error removed
+# (λ = 15EI/(L²P), against 22.5 from the cubic form).

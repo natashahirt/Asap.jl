@@ -1,6 +1,8 @@
 #=
-Geometric stiffness of members released in bending at both ends (register A-50)
-================================================================================
+Geometric stiffness of released members (register A-50)
+=======================================================
+
+Both ends released:
 
 A `:freefree` or `:joist` member carries its axial force N between two hinges, so its
 transverse displacement is linear between its ends and its geometric stiffness is the
@@ -17,6 +19,20 @@ Oracles are hand values:
   length L_r in tension N; a lateral force H at mid-span meets the beam's lateral stiffness
   48 E I_weak / L_b³ and the rod's N / L_r, so one (S + K_G) solve gives
   u_y = H / (48 E I_weak / L_b³ + N / L_r).
+
+One end released (`:fixedfree`, `:freefixed`, the `_torsion` variants; review step 3
+area B): the propped-cantilever form. ENGINEERING JUDGMENT, no table in the corpus; the
+oracles are
+- the integral P ∫ N′ᵀN′ dx of the propped-cantilever shape functions, by Gauss
+  quadrature here (independent of the closed form in the source);
+- the cubic form condensed with the map the elastic released stiffness implies,
+  u_c = −K_cc⁻¹ K_cr u_r from Asap's fixed-fixed K (consistency with the elastic K);
+- one element with only θ₁ free buckles at the Rayleigh quotient of that shape,
+  P = (3EI/L) / (L/5) = 15 EI/L² (the cubic form gave 22.5 EI/L²);
+- a fixed–pinned column (hinge by release at the top) converges from above to the exact
+  P_cr = x² EI/L², x = 4.4934094579 the first positive root of tan x = x (hand: the
+  column equation v⁗ + k² v″ = 0, k² = P/EI, with v(0) = v′(0) = v(L) = v″(L) = 0
+  gives tan kL = kL).
 =#
 
 using Test
@@ -78,5 +94,95 @@ end
             uy_hand = p.H / (48 * _RG_E * p.Iweak / p.Lb^3 + N / p.Lr)
             @test isapprox(u[mid.globalID[2]], uy_hand; rtol = 1e-9)
         end
+    end
+end
+
+"""Propped-cantilever shape-function derivatives on [0, L]: columns are the unit DOFs
+(v at the fixed end, v′ at the fixed end, v at the hinge); `hinge_end` 2 (hinge at L) or 1
+(hinge at 0). Returns x -> N′(x) as a 3-vector."""
+function _rg_propped_dN(L, hinge_end)
+    # cubic a + bx + cx² + dx³; rows: the three kinematic conditions and v″ = 0 at the hinge
+    rows = hinge_end == 2 ?
+        [1 0 0 0; 0 1 0 0; 1 L L^2 L^3; 0 0 2 6L] :     # v(0), v′(0), v(L), v″(L)
+        [1 L L^2 L^3; 0 1 2L 3L^2; 1 0 0 0; 0 0 2 0]    # v(L), v′(L), v(0), v″(0)
+    C = rows \ Matrix(1.0I, 4, 4)
+    return x -> [C[2, j] + 2C[3, j] * x + 3C[4, j] * x^2 for j in 1:3]
+end
+
+"""P ∫₀ᴸ N′ᵀN′ dx by 8-point Gauss–Legendre (exact for the quartic integrand)."""
+function _rg_gauss_integral(dN, L, P)
+    n = 8
+    β = [k / sqrt(4k^2 - 1) for k in 1:n-1]
+    E = eigen(SymTridiagonal(zeros(n), β))
+    K = zeros(3, 3)
+    for (ξ, w) in zip(E.values, 2 .* E.vectors[1, :] .^ 2)
+        g = dN(L * (ξ + 1) / 2)
+        K .+= P * (L / 2) * w .* (g * g')
+    end
+    return K
+end
+
+@testset "Geometric stiffness of members released at one end (A-50)" begin
+    L, N = 3.7, -2.3e4
+    for (R, hinge) in ((Asap.FixedFree, 2), (Asap.FixedFreeTorsion, 2),
+                       (Asap.FreeFixed, 1), (Asap.FreeFixedTorsion, 1))
+        K = local_geometric_stiffness(R, L, N)
+        Kq = _rg_gauss_integral(_rg_propped_dN(L, hinge), L, N)
+        @testset "$R: closed form = Gauss integral of the propped-cantilever shape" begin
+            for (v1, θ1, v2, θ2, s) in ((2, 6, 8, 12, 1.0), (3, 5, 9, 11, -1.0))
+                # DOFs in the quadrature's order (v_fixed, v′_fixed, v_hinge); θ = s·v′
+                vf, θf, vh, θh = hinge == 2 ? (v1, θ1, v2, θ2) : (v2, θ2, v1, θ1)
+                idx = (vf, θf, vh); sg = (1.0, s, 1.0)
+                for a in 1:3, b in 1:3
+                    @test isapprox(K[idx[a], idx[b]], sg[a] * sg[b] * Kq[a, b];
+                                   rtol = 1e-12, atol = 1e-12 * abs(N))
+                end
+                @test all(iszero, K[θh, :]) && all(iszero, K[:, θh])   # the released rotation
+            end
+            @test count(!iszero, K) == 18                               # 9 per plane
+            @test K == K'
+        end
+        @testset "$R: = cubic form condensed with the elastic released map" begin
+            Kff = Asap._frame_local_K(Asap.FixedFixed, L, 200e9, 80e9, 0.01, 3e-5, 1e-5, 1e-6, Inf, Inf)
+            c = collect(Asap._released_dofs(R)); r = setdiff(1:12, c)
+            T = zeros(12, length(r)); T[r, :] = Matrix(1.0I, length(r), length(r))
+            T[c, :] = -(Kff[c, c] \ Kff[c, r])
+            Kc = T' * local_geometric_stiffness(L, N) * T
+            @test isapprox(Kc, K[r, r]; rtol = 1e-10, atol = 1e-10 * abs(N))
+        end
+    end
+
+    E, I_, A = 200e9, 2e-6, 0.01
+    sec = Section(A, E, 80e9, I_, I_, 1e-6, 7850.0)
+    @testset "one element, θ₁ only: λ = 15 EI / (L² P) (the cubic form gave 22.5)" begin
+        H, P = 4.0, 1.0e5
+        a = Node([0.0, 0.0, 0.0], [false, false, false, false, true, false])   # θ_Y free
+        b = Node([0.0, 0.0, H], [false, false, true, false, false, false])     # u_Z free
+        m = Model([a, b], [Element(a, b, sec; release = :fixedfree)], [NodeForce(b, [0.0, 0.0, -P])])
+        λ = solve_buckling!(m; n = 1).load_factors[1]
+        @test isapprox(λ, 15 * E * I_ / (H^2 * P); rtol = 1e-9)
+    end
+
+    @testset "fixed–pinned column (hinge by release): converges from above to x² EI/L²" begin
+        H, P = 4.0, 1.0e5
+        x = 4.493409457909064                       # first positive root of tan x = x
+        @test abs(tan(x) - x) < 1e-9
+        Pcr = x^2 * E * I_ / H^2
+        errs = Float64[]
+        for ne in (2, 4, 8, 16)
+            nodes = [Node([0.0, 0.0, H * i / ne], i == 0 ? :fixed :
+                          i == ne ? [false, false, true, false, false, false] :
+                                    [true, false, true, false, true, false]) for i in 0:ne]
+            els = [Element(nodes[i], nodes[i + 1], sec; release = i == ne ? :fixedfree : :fixedfixed)
+                   for i in 1:ne]
+            m = Model(nodes, els, [NodeForce(nodes[end], [0.0, 0.0, -P])])
+            push!(errs, solve_buckling!(m; n = 1).load_factors[1] * P / Pcr - 1)
+        end
+
+        @test all(>(0), errs)                       # Rayleigh–Ritz: from above
+        @test issorted(errs; rev = true)
+        @test errs[end] < 1e-5
+        # rate: the cubic consistent element converges as h⁴ in the load
+        @test all(r -> 12 < r < 20, errs[1:end-1] ./ errs[2:end])
     end
 end
