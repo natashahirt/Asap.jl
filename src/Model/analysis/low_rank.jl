@@ -25,7 +25,10 @@
 # adjoint derivative along a change (Haftka & Gürdal, Elements of Structural
 # Optimization, 3rd ed., §7.2): y = cᵀu, λ = K⁻¹c, dy/ds of K + sΔK at s = 0 is −λᵀΔK u.
 
-const _CHANGE_RESIDUAL_TOL = 1e-8       # normwise backward error of u' (see changed_solve)
+# Normwise backward error allowed for u' (see changed_solve). ENGINEERING JUDGMENT: the
+# test fixtures measure 1e-23 to 2.6e-16 (12 Dec 2026); the Woodbury branch runs only with
+# the smallest eigenvalue of M above τ ≥ √eps, so its round-off grows by at most ~1/τ.
+const _CHANGE_RESIDUAL_TOL = 1e-8
 
 """
     ElementChange(element, ΔK)
