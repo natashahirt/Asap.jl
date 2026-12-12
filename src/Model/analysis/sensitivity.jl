@@ -965,8 +965,10 @@ with F = P − Pf over `model.loads`. `dJdu` is ∂J/∂u over all `nDOFs`; its 
 entries do not matter (u is fixed there). An explicit dependence of J on p (∂J/∂p) is not
 included: add it. Same `f`, `u`, requirements and errors as
 [`displacement_tangent`](@ref). It is the basis method below on the one column
-`model.loads`, with `u` on the solve DOFs, after the checks that `u` belongs to the
-loads as assembled now (one adjoint body).
+`model.loads`, with `u` on the solve DOFs (u is zero on the fixed DOFs, as every linear
+solve writes it), after the checks that `u` belongs to the loads as assembled now (one
+adjoint body); a seeded load outside `model.loads` is refused as "not a load of any basis
+column".
 """
 function displacement_adjoint(model::Model, f::StiffnessFactor,
                               u::Vector{Float64}, dJdu::AbstractVector{<:Real},
@@ -977,7 +979,6 @@ function displacement_adjoint(model::Model, f::StiffnessFactor,
         "sensitivity: u has length $(length(u)); the model has $(model.nDOFs) DOFs."))
     model.processed || throw(ArgumentError("sensitivity: process! and solve! the model first."))
     _check_stored_loads(model)
-    _check_consumer_factor(f, model, "displacement_adjoint")
     dofs = f.dofs
     return displacement_adjoint(model, f, reshape(u[dofs], :, 1), [model.loads],
                                 reshape(Vector{Float64}(dJdu[dofs]), :, 1), seeds)
