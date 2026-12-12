@@ -245,13 +245,14 @@ using LinearAlgebra: norm
     end
 
     @testset "non-finite state throws (A-8 1d)" begin
-        # The Cholesky factor accepts NaN pivots, so solve_pdelta! checks the
-        # displacements of every iteration before writing them.
+        # A NaN load is refused where loads are assembled (populate_loads!), and a
+        # non-finite S + K_G by the factor (Register A-80h), before anything is written.
         sec = Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1e-5, 7850.0)
         n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([0.0, 0.0, 4.0], :free)
         pm = Model([n1, n2], Element[Element(n1, n2, sec)],
                    Asap.AbstractLoad[NodeForce(n2, [1.0e3, 0.0, -1.0e4]), NodeForce(n2, [0.0, NaN, 0.0])])
-        @test_throws ArgumentError solve_pdelta!(pm)
+        e = try; solve_pdelta!(pm); nothing; catch err; err; end
+        @test e isa ArgumentError && occursin("load 2 (NodeForce)", sprint(showerror, e))
     end
     # Critic B1 (A-8 1d): at or above the elastic critical load S + K_G is indefinite;
     # a factor that fell back to LDLᵀ let the iteration "converge" (amplification 1.95,

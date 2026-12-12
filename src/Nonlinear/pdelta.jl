@@ -133,12 +133,6 @@ function solve_pdelta!(model::Model;
         
         # Solve (S + K_G) u = F on the factor
         U = solve(f, F)
-        # The Cholesky factor does not refuse a non-finite matrix (a Cholesky with NaN
-        # pivots reports success), so a non-finite state (e.g. a NaN load, through the
-        # first-order axial forces into K_G) is refused here, before it is written.
-        all(isfinite, U) || throw(ArgumentError(
-            "solve_pdelta!: iteration $i gave non-finite displacements; the loads or the " *
-            "stiffness S + K_G are not finite."))
         
         # Update model displacement vector
         model.u = zeros(model.nDOFs)
