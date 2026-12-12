@@ -1,4 +1,5 @@
-# Register A-12: the pure path the engine calls is bit-identical across thread counts
+# Register A-12: the pure path the engine calls is bit-identical across thread counts,
+# through process!, update! (geometry and values) and refactor!
 # (build-practices rule 28). Assembly, element processing and the scatter map are
 # threaded (`Threads.@threads`); each writes fixed slots, so S, and from it the factor, U,
 # R, C and D, must not depend on the thread count. BLAS is pinned to one thread (Q9);
@@ -47,11 +48,23 @@ rm = recovery_map(m, f, rows, basis)
 D = demands!(zeros(length(rows), 3), rm, f, U)
 S = m.S
 # Every Float64 of S, U, R, C and D, raw, in order (compared byte for byte by the parent).
-open(ARGS[2], "w") do io
-    for x in (S.colptr, S.rowval, S.nzval, U, rm.R.colptr, rm.R.rowval, nonzeros(rm.R), rm.C, D)
-        write(io, x)
-    end
+io = open(ARGS[2], "w")
+for x in (S.colptr, S.rowval, S.nzval, U, rm.R.colptr, rm.R.rowval, nonzeros(rm.R), rm.C, D)
+    write(io, x)
 end
+# The update paths (review step 3 A): a node move with update!(; geometry = true)
+# (threaded shell processing, the scatter map), a shell and section change with
+# update!(; values_only = true) (threaded shell K), each followed by refactor! and a solve.
+top[3, 3].position = top[3, 3].position .+ (0.05, -0.03, 0.02)
+update!(m; geometry = true)
+refactor!(f, m)
+write(io, m.S.nzval, solve(f, load_matrix(m, f, basis)))
+shells[7].thickness *= 1.1
+els[4].section = Section(0.03, 200e9, 77e9, 4e-4, 2e-4, 1e-4, 7850.0)
+update!(m; values_only = true)
+refactor!(f, m)
+write(io, m.S.nzval, solve(f, load_matrix(m, f, basis)))
+close(io)
 println("A12 ", Threads.nthreads(), " ", BLAS.get_num_threads())
 """
 
