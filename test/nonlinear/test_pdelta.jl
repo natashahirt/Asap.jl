@@ -257,8 +257,9 @@ using LinearAlgebra: norm
         @test_throws ArgumentError solve_pdelta!(pm)
     end
     # Critic B1 (A-8 1d): at or above the elastic critical load S + K_G is indefinite;
-    # the ladder factors it by LDLᵀ and the iteration used to "converge" (amplification
-    # 1.95, 0.47, 0.22 at P/Pcr = 1.5, 3, 5). Now it throws, naming the iteration.
+    # a factor that fell back to LDLᵀ let the iteration "converge" (amplification 1.95,
+    # 0.47, 0.22 at P/Pcr = 1.5, 3, 5). The factor is Cholesky only and throws
+    # :indefinite (Register A-80b).
     @testset "S + K_G not positive definite throws (critic B1)" begin
         sec = Section(0.01, 200e9, 77e9, 1e-5, 1e-5, 1e-6, 7850.0)        # SI
         E = 200e9; I = 1e-5; L = 4.0                               # Pa, m⁴, m
@@ -268,10 +269,9 @@ using LinearAlgebra: norm
             Model(n, Element[Element(n[i], n[i + 1], sec) for i in 1:ne],
                   Asap.AbstractLoad[NodeForce(n[end], [1e2, 0.0, -P])])
         end
-        errmsg(f) = try; f(); ""; catch e; e isa ArgumentError ? sprint(showerror, e) : "not an ArgumentError"; end
+        errkind(f) = try; f(); :none; catch e; e isa AsapAnalysisError ? e.kind : :other; end
         for k in (1.5, 3.0, 5.0)
-            msg = errmsg(() -> solve_pdelta!(cantilever(k * Pcr); max_iter = 30, tol = 1e-8))
-            @test occursin("iteration 1: S + K_G is not positive definite", msg)
+            @test errkind(() -> solve_pdelta!(cantilever(k * Pcr); max_iter = 30, tol = 1e-8)) === :indefinite
         end
         # Below Pcr: tip amplification of the beam-column, 3(tan u − u)/u³ with
         # u = (π/2)√α (see sensitivity/test_nonlinear_exact.jl), 19.7267 at α = 0.95;
@@ -298,8 +298,10 @@ using LinearAlgebra: norm
             Model(nodes, els, Asap.AbstractLoad[NodeForce(tops[1], [H, 0.0, -P]), NodeForce(tops[2], [0.0, 0.0, -P])])
         end
         λ = solve_buckling!(portal(1e3, 0.0); n = 1).load_factors[1] * 1e3   # critical P per column, N
-        @test occursin("iteration 2: S + K_G is not positive definite",
-                       errmsg(() -> solve_pdelta!(portal(0.98λ, 0.098λ); max_iter = 50, tol = 1e-10)))
+        pm = portal(0.98λ, 0.098λ)                       # iteration 1's factor: first-order K_G
+        solve!(pm)
+        @test factor_stiffness(pm; geometric_stiffness = assemble_geometric_stiffness(pm)) isa Asap.StiffnessFactor
+        @test errkind(() -> solve_pdelta!(portal(0.98λ, 0.098λ); max_iter = 50, tol = 1e-10)) === :indefinite
         @test solve_pdelta!(portal(0.98λ, 0.0098λ); max_iter = 50, tol = 1e-10).converged
     end
 end

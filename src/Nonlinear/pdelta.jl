@@ -49,6 +49,10 @@ Perform P-delta analysis with iterative geometric stiffness update.
 - `PDeltaResult`: Contains convergence info, iterations, amplification
   (largest lateral translation, second order / first order; see `PDeltaResult`)
 
+Throws `AsapAnalysisError` of kind `:indefinite` when `S + K_G` is not positive definite
+at any iteration (the loads are at or above an elastic critical load; Register A-80b):
+no P-Δ result exists there, so none is returned.
+
 # Algorithm
 1. Linear static analysis: K·u₁ = F
 2. Compute Kg from internal forces  
@@ -117,7 +121,6 @@ function solve_pdelta!(model::Model;
     # S + K_G on the free DOFs (no links, shells kept: `f.dofs == model.freeDOFs`).
     Kg = assemble_geometric_stiffness(model)
     f = factor_stiffness(model; geometric_stiffness = Kg)
-    _check_pdelta_spd(f, 1)
     
     for i in 1:max_iter
         iter = i
@@ -126,12 +129,11 @@ function solve_pdelta!(model::Model;
         if i > 1
             Kg = assemble_geometric_stiffness(model)
             refactor!(f, model; geometric_stiffness = Kg)
-            _check_pdelta_spd(f, i)
         end
         
         # Solve (S + K_G) u = F on the factor
         U = solve(f, F)
-        # The factorisation ladder does not refuse a non-finite matrix (a Cholesky with NaN
+        # The Cholesky factor does not refuse a non-finite matrix (a Cholesky with NaN
         # pivots reports success), so a non-finite state (e.g. a NaN load, through the
         # first-order axial forces into K_G) is refused here, before it is written.
         all(isfinite, U) || throw(ArgumentError(
@@ -189,23 +191,6 @@ end
 # =============================================================================
 # Utility Functions
 # =============================================================================
-
-"""
-    _check_pdelta_spd(f, i)
-
-A P-Δ iteration is meaningful only while `S + K_G` is positive definite. Above the
-elastic critical load the factorisation ladder falls back to LDLᵀ or LU (`f.kind` not
-`:cholesky`) and the iteration can "converge" to a state with no physical meaning, so
-this throws an `ArgumentError` naming iteration `i` instead of returning a result.
-"""
-function _check_pdelta_spd(f::StiffnessFactor, i::Int)
-    f.kind === :cholesky || throw(ArgumentError(
-        "solve_pdelta!: iteration $i: S + K_G is not positive definite (factored by " *
-        "$(f.kind), not Cholesky): the applied loads are at or above the elastic critical " *
-        "load (buckling load factor λ₁ ≤ 1), or S itself is not positive definite. No " *
-        "P-Δ result is returned."))
-    return nothing
-end
 
 """
     _lateral_amplification(u_first, u_final, n_nodes) -> Float64

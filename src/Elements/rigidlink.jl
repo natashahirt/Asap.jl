@@ -260,7 +260,7 @@ system is condensed instead. The resulting object is passed to
 [`solve_condensed`](@ref) with each gravity key's `K_G` and load cases.
 
 `K_II` is factored by `_factor_stiffness(model; links, exclude_shells, hold = masters)`
-(the one factor ladder; `:factor` event). `factor`, the `fact_II` of an earlier
+(the one checked Cholesky; `:factor` event). `factor`, the `fact_II` of an earlier
 condensation of this model, these links (the same objects, in order), this
 `exclude_shells` and these masters, is reused instead: as is at an unchanged stiffness
 generation (its record checked), else refactored in place with
