@@ -83,9 +83,6 @@ end
 - Final displacements and reactions are stored in nodes after analysis; the reactions
   include `K_G·u` at the supports (A-40, Register A-41(f))
 - If diverging, check if structure is near buckling (solve_buckling!)
-- Throws `ArgumentError` when `S + K_G` is not positive definite at any iteration (loads
-  at or above the elastic critical load, or S not positive definite): no result is
-  returned
 """
 function solve_pdelta!(model::Model; 
                        max_iter::Int = 10, 
