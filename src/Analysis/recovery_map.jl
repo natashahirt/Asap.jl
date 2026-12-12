@@ -448,15 +448,17 @@ end
 
 Frame element `el` at the dual end positions and section of seed `idx`: its global
 stiffness `K` (`_dK_element`, after the stored-vs-recomputed check), its 12×12 rotation
-`Rm` and its [`ElementProps`](@ref) `ep` (dual `L`, `E`, `Ix`, `Iy` and direction cosines), from the
-same `_frame_geometry` that `_dK_element` and the load kernels use.
+`Rm` and its [`ElementProps`](@ref) `ep` (dual `L`, direction cosines and section, which
+the deflection kernels and the shear parameters of the load fields read), from the same
+`_frame_geometry` and `_frame_dual_props` that `_dK_element` and the load kernels use.
 """
 function _dual_member(el::Element, idx::_SeedIndex, buf::_FrameKBuffers{Td}) where {Td}
     K = copy(_dK_element(el, idx, buf))
     Xs, Xe = _frame_dual_ends(el, idx)
     L, _, Λ = _frame_geometry(Xs, Xe, el.Ψ)
     Rm = _fill_R12!(zeros(Td, 12, 12), Λ)
-    ep = ElementProps(view(Rm, 1:3, 1:3), L, el.section.E, el.section.Ix, el.section.Iy)
+    E, G, _, Ix, Iy, _, Ay, Az = _frame_dual_props(el, idx)
+    ep = ElementProps(view(Rm, 1:3, 1:3), L, E, G, Ix, Iy, Ay, Az)
     return (K = K, Rm = Rm, ep = ep)
 end
 

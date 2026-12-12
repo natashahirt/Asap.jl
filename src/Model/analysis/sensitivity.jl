@@ -371,6 +371,19 @@ _dK_u_element(el::AbstractElement, idx::_SeedIndex, u::AbstractVector{Float64}, 
 _dK_u_element(el::AbstractElement, idx::_SeedIndex, u::AbstractMatrix{Float64}, buf::_FrameKBuffers) =
     _tangent_part.(_dK_element(el, idx, buf)) * u[el.globalID, :]
 
+"""The frame section properties (E, G, A, Ix, Iy, J, Ay, Az) of `el` as dual numbers
+carrying seed `idx`; throws when the seed names an infinite one (Bernoulli–Euler)."""
+function _frame_dual_props(el::Element, idx::_SeedIndex)
+    dpr = get(idx.frames, el, ntuple(_ -> 0.0, 8))
+    props = _frame_section_props(el)
+    for k in 1:8
+        (dpr[k] != 0 && !isfinite(props[k])) && throw(ArgumentError(
+            "sensitivity: frame element (id :$(el.id)) seeds :$(_FRAME_SEED_KEYS[k]), " *
+            "which is infinite (Bernoulli–Euler); it has no derivative."))
+    end
+    return ntuple(k -> _tangent_number(props[k], dpr[k]), 8)
+end
+
 """
     _dK_element(el, idx, buf) -> dual K_e
 
@@ -379,15 +392,8 @@ dK_e/dp), after the stored-vs-recomputed check. For a frame element it is `buf.K
 the next call overwrites (the rotation of this evaluation is left in `buf.Rm`).
 """
 function _dK_element(el::Element, idx::_SeedIndex, buf::_FrameKBuffers)
-    dpr = get(idx.frames, el, ntuple(_ -> 0.0, 8))
-    props = _frame_section_props(el)
-    for k in 1:8
-        (dpr[k] != 0 && !isfinite(props[k])) && throw(ArgumentError(
-            "sensitivity: frame element (id :$(el.id)) seeds :$(_FRAME_SEED_KEYS[k]), " *
-            "which is infinite (Bernoulli–Euler); it has no derivative."))
-    end
     Xs, Xe = _frame_dual_ends(el, idx)
-    P = ntuple(k -> _tangent_number(props[k], dpr[k]), 8)
+    P = _frame_dual_props(el, idx)
     Kd = _frame_K_global!(buf, el, Xs, Xe, P...)        # buf.K, overwritten by the next element
     _check_primal_K(Kd, el.K, "frame element (id :$(el.id))")
     return Kd
@@ -419,8 +425,9 @@ _dK_element(el::AbstractElement, ::_SeedIndex, ::_FrameKBuffers) = throw(Argumen
 
 """
 Which loads each seed target moves, built once per call from `model.loads`:
-`by_node` (a load whose nodal forces depend on the node's position), and each load's
-first position. A load listed k times in `model.loads`
+`by_node` (a load whose nodal forces depend on the node's position), `by_element` (an
+element load, whose fixed-end forces depend on its Timoshenko member's section), and each
+load's first position. A load listed k times in `model.loads`
 is assembled k times, so each listing is evaluated (a magnitude seed then counts it k
 times, as the assembly does).
 """
@@ -428,13 +435,15 @@ struct _LoadIndex
     loads::Vector{AbstractLoad}
     pos::IdDict{AbstractLoad, Int}
     by_node::IdDict{Node, Vector{Int}}
+    by_element::IdDict{Element, Vector{Int}}
 end
 
 _push_dep!(d::IdDict, key, k::Int) = push!(get!(() -> Int[], d, key), k)
 
 function _LoadIndex(loads)
     ls = AbstractLoad[loads...]
-    idx = _LoadIndex(ls, IdDict{AbstractLoad, Int}(), IdDict{Node, Vector{Int}}())
+    idx = _LoadIndex(ls, IdDict{AbstractLoad, Int}(), IdDict{Node, Vector{Int}}(),
+                     IdDict{Element, Vector{Int}}())
     for (k, load) in enumerate(ls)
         haskey(idx.pos, load) || (idx.pos[load] = k)  # first listing
         _index_load!(idx, load, k)
@@ -446,6 +455,7 @@ _index_load!(::_LoadIndex, ::NodeLoad, ::Int) = nothing
 function _index_load!(idx::_LoadIndex, load::ElementLoad, k::Int)
     el = load.element
     _push_dep!(idx.by_node, el.nodeStart, k); _push_dep!(idx.by_node, el.nodeEnd, k)
+    el isa Element && _push_dep!(idx.by_element, el, k)
     return nothing
 end
 function _index_load!(idx::_LoadIndex, load::AreaLoad, k::Int)
@@ -476,6 +486,9 @@ function _touched_loads(lidx::_LoadIndex, s::ParameterSeed; strict::Bool = true)
     for (n, dx) in s.nodes
         dx == _ZERO3 || append!(ks, get(lidx.by_node, n, Int[]))
     end
+    for (e, dp) in s.frames      # a Timoshenko member's fixed-end forces depend on its section
+        (_shear_params(e)[1] != 0 && any(!iszero, dp)) && append!(ks, get(lidx.by_element, e, Int[]))
+    end
     return unique!(sort!(ks))
 end
 
@@ -492,26 +505,35 @@ end
 const _ZERO_LOAD_SEED = (0.0, 0.0, 0.0)
 
 """
-    _element_load_global(load::ElementLoad, xs, xe, mag) -> 12-vector
+    _element_load_global(load::ElementLoad, xs, xe, mag, props) -> 12-vector
 
 Global nodal-force vector Rᵀ Teᵀ q of an element load (what the assembly adds to `Pf`,
 `_element_load_nodal!`; Teᵀ only on an eccentric element, `_offset_q`) from
 the end positions `xs`, `xe` of its element (metres) and the load's data `mag` in the
 form of [`_load_magnitude`](@ref)
-(for a `TributaryLoad` its pressure and profile). Roll, release, point-load position
+(for a `TributaryLoad` its pressure and profile), and the element's section `props`
+(E, G, A, Ix, Iy, J, Ay, Az; `_frame_dual_props`), which set the shear parameters of a
+Timoshenko member's fixed-end forces. Roll, release, point-load position
 and direction come from the load and its element. Generic in the number type: the same kernels as
 `q(load)` (`_frame_geometry`, `_q_local_udl` / `_q_local_point` / `_q_local_trib`,
-`_q_release`, `_offset_q`, `_fill_R12!`). The offsets are not parameters: Te is constant.
+`_shear_params`, `_couple_total`, `_q_release`, `_offset_q`, `_fill_R12!`). The offsets are not parameters: Te is constant.
 """
 function _element_load_global(load::ElementLoad{R}, xs::AbstractVector, xe::AbstractVector,
-                              mag) where {R}
+                              mag, props) where {R}
     el = load.element
     L, LCS, Λ = _frame_geometry(xs, xe, el.Ψ)
     R3 = [Λ[1] Λ[2] Λ[3]; Λ[4] Λ[5] Λ[6]; Λ[7] Λ[8] Λ[9]]
-    q = _offset_q(el, _q_release(R, _q_local_of(load, L, LCS, R3, mag), L))
+    E, G, _, Ix, Iy, _, Ay, Az = props
+    q = _offset_q(el, [_q_release(R, _q_local_of(load, L, LCS, R3, mag), L,
+                                  _shear_params(E, G, Ix, Iy, Ay, Az, L),
+                                  _couple_total_of(load, L, R3, mag))...])
     T = promote_type(typeof(L), eltype(q))
     return transpose(_fill_R12!(zeros(T, 12, 12), Λ)) * q
 end
+
+_couple_total_of(::Union{LineLoad, PointLoad}, L, R3, mag) = (zero(L), zero(L))
+_couple_total_of(::TributaryLoad, L, R3, m) =
+    _couple_total(R3, m.moment_positions, m.moments, m.pressure, L)
 
 _q_local_of(::LineLoad, L, LCS, R3, w) = _q_local_udl(L, LCS, R3, w)
 _q_local_of(load::PointLoad, L, LCS, R3, P) = _q_local_point(L, LCS, R3, P, load.position)
@@ -575,7 +597,8 @@ function _dF_load(f, load::ElementLoad, idx::_SeedIndex, dm)
         "pressure is zero: its fixed-end forces skip zero-intensity segments, so the " *
         "derivative is not available. Give the load a nonzero pressure."))
     Xs, Xe = _frame_dual_ends(el, idx)
-    gd = _element_load_global(load, Xs, Xe, _dual_magnitude(load, dm, idx))
+    gd = _element_load_global(load, Xs, Xe, _dual_magnitude(load, dm, idx),
+                              _frame_dual_props(el, idx))
     _check_primal_load(gd, _element_load_nodal!(zeros(12), load), "a $(nameof(typeof(load))) on element (id :$(el.id))")
     f(el.globalID, .-_tangent_part.(gd), el)       # el: whose Q the load adds to
     return nothing
@@ -727,9 +750,11 @@ end
         "the model."))
 end
 
-"""Whether a seed can move any load: a load magnitude or a node. Seeds on stiffness
-properties alone cannot."""
-_may_touch_loads(s::ParameterSeed) = !isempty(s.loads) || any(x -> x[2] != _ZERO3, s.nodes)
+"""Whether a seed can move any load: a load magnitude, a node, or the section of a
+Timoshenko member (its fixed-end forces depend on Φ, `_q_release`). Other seeds on
+stiffness properties alone cannot."""
+_may_touch_loads(s::ParameterSeed) = !isempty(s.loads) || any(x -> x[2] != _ZERO3, s.nodes) ||
+    any(x -> _shear_params(x[1])[1] != 0 && any(!iszero, x[2]), s.frames)
 
 """
     _sensitivity_state(model, f, u, seeds) -> (ctx, lidx, buf)
