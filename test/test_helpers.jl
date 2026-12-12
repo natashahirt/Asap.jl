@@ -36,7 +36,7 @@ from the factor itself (review step 3 A, D3: replaces the deleted analysis log):
 generation (used as it was); `[:refactor]` when it is the same factor and factor object at
 a new generation (refactored in place on its stored symbolic analysis); `[:factor]` when
 there was no factor before, or it is another `StiffnessFactor` or holds another factor
-object (the factor ladder ran); `[]` too when there is no factor afterwards. `value` is
+object (factored afresh); `[]` too when there is no factor afterwards. `value` is
 what `action()` returned. A refactor at an unchanged generation (a factor with a
 geometric stiffness) shows as `[]`.
 """

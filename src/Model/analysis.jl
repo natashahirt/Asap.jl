@@ -1,4 +1,3 @@
-include("analysis/analysis_log.jl")
 include("analysis/processing_pipeline.jl")
 include("analysis/linear_solve.jl")
 include("analysis/legacy_writer.jl")

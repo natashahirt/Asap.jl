@@ -37,8 +37,7 @@ positive definite to `PIVOT_RTOL` throws kind `:indefinite`: the loads are at or
 elastic critical load, a state with no design result (Register A-80b). Throws `ArgumentError` on an unprocessed
 model and, before anything is factored, on element geometry that differs from the nodes
 (`_check_geometry`: a node moved without `update!`/`process!`, or
-`update!(; values_only = true)` after a move, or an edited `Ψ`). Emits the `:factor`
-analysis event.
+`update!(; values_only = true)` after a move, or an edited `Ψ`).
 """
 factor_stiffness(model::Model; links::AbstractVector = _NO_LINKS,
                  geometric_stiffness::Union{Nothing, AbstractMatrix} = nothing,
@@ -66,7 +65,6 @@ function _factor_stiffness(model::Model; links::AbstractVector = _NO_LINKS,
     _check_geometry(model)
     _check_springs_assembled(model)
     K, G, dofs = _solve_stiffness(model, ls, geometric_stiffness, exclude_shells, hd)
-    log_analysis!(model, :factor; n_free = length(dofs))
     fact = _factor_cholesky(K, model, dofs, geometric_stiffness !== nothing)
     free = copy(model.freeDOFs)
     secs, eccs = _frame_record!(_NO_SECTIONS, _NO_ECCENTRICITIES, model)
@@ -84,9 +82,9 @@ end
 Refactor `f` from the model's current stiffness: `G` is rebuilt from `f.links` and K as
 in [`factor_stiffness`](@ref). When K's sparsity pattern equals the stored one, it is
 refactored in place with `cholesky!(f.factor, K; check = false)`, reusing the symbolic
-analysis (`:refactor` event); otherwise it is factored afresh (`:factor` event). Either
-way the factor is checked as in [`factor_stiffness`](@ref) (a mechanism or a `S + K_G`
-that is not positive definite throws). The
+analysis (the factor object is kept); otherwise it is factored afresh (a new factor
+object). Either way the factor is checked as in [`factor_stiffness`](@ref) (a mechanism
+or a `S + K_G` that is not positive definite throws). The
 record (generation, free DOFs, positions, springs, links, pattern) is then refreshed.
 
 Throws `ArgumentError` when `f` belongs to another model, when `geometric_stiffness`
@@ -102,7 +100,7 @@ refactor!(f::StiffnessFactor, model::Model;
     _refactor!(f, model, geometric_stiffness, reuse::Bool) -> f
 
 [`refactor!`](@ref) (`reuse = true`). With `reuse = false` it factors afresh (no
-symbolic reuse, `:factor` event) and the record is not checked first, as a fresh
+symbolic reuse) and the record is not checked first, as a fresh
 [`factor_stiffness`](@ref) would do; the record arrays of `f` are refilled in place.
 A factor with a `hold` (a condensation's internal factor) is refactored on the same
 held DOFs.
@@ -134,10 +132,8 @@ function _refactor!(f::StiffnessFactor, model::Model,
         f.generation = -1
         cholesky!(old, K; check = false)
         _check_spd(old, K, model, dofs, f.has_geometric)
-        log_analysis!(model, :refactor; n_free = length(dofs))
         return _record!(f, model, G, dofs)
     end
-    log_analysis!(model, :factor; n_free = length(dofs))
     f.factor = _factor_cholesky(K, model, dofs, f.has_geometric)
     f.colptr = K.data.colptr
     f.rowval = K.data.rowval

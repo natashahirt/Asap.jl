@@ -203,9 +203,9 @@ using LinearAlgebra: norm
     #     r, uᵀ K_G r = P·(v_end − v_start), which telescopes to P·Δ_top);
     # (c) the converged state is an equilibrium of S + K_G(u) with K_G from its own
     #     axial forces; a factor not refactored after the first iteration misses this
-    #     by ~1e-6 on the portal below (measured), the tolerance is 1e-12;
-    # (d) events: the writer's first-order factor, then one P-Δ factor and one
-    #     numeric refactor per further iteration (symbolic reuse).
+    #     by ~1e-6 on the portal below (measured), the tolerance is 1e-12.
+    # Symbolic reuse across iterations is not observable from outside solve_pdelta!
+    # since the analysis log was deleted (review step 3 A, D3; register line).
     @testset "T2 P-Δ on the factor (A-8 1d)" begin
         sec = Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1e-5, 7850.0)      # SI: m², Pa, Pa, m⁴, m⁴, m⁴
         n = [Node([0.0, 0.0, 0.0], :fixed), Node([6.0, 0.0, 0.0], :fixed),
@@ -217,12 +217,9 @@ using LinearAlgebra: norm
                                   NodeForce(n[5], [5e3, 0.0, -200e3]), NodeForce(n[6], [5e3, 0.0, -200e3]),
                                   LineLoad(els[3], [0.0, 0.0, -10e3])]                       # N, N/m
         m = Model(n, els, loads)
-        log = Asap.AnalysisLog()
-        res = Asap.with_analysis_log(() -> solve_pdelta!(m; max_iter = 50, tol = 1e-13), log)
+        res = solve_pdelta!(m; max_iter = 50, tol = 1e-13)
         @test res.converged
         @test res.iterations >= 3                        # K_G changes between iterations
-        @test [e.kind for e in log.events] ==
-              vcat([:factor, :factor], fill(:refactor, res.iterations - 1))     # (d)
         free = m.freeDOFs
         fixed = setdiff(1:m.nDOFs, free)
         # (a) horizontal force balance, X and Y
