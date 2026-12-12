@@ -58,19 +58,12 @@ _forces_out(n::Integer) = (P = Vector{Float64}(undef, n), Vy = Vector{Float64}(u
 The eccentricity transform `Te` of `element` (`eccentricity_transformation!`, written into
 `ws.Te`), or `nothing` when the element has no offset. An eccentric element is a member
 on the offset line tied to its nodes by rigid arms, `u_member = Te·u_node` in local
-coordinates (`_frame_K_to_global!`). Axial offsets (`e_start_f1`, `e_end_f1`) throw an
-`ArgumentError` naming `quantity` and the element: the member's length and end positions
-are not defined until rigid end zones are (solve_plan §2.4, Q16).
+coordinates (`_frame_K_to_global!`). Axial offsets throw, naming `quantity` and the
+element (`_offset_Te!`, conventions C-9).
 """
 function _member_Te!(ws, element::Element, quantity::String)
     has_eccentricity(element) || return nothing
-    e = element.eccentricity
-    (e[1] == 0 && e[2] == 0) || throw(ArgumentError(
-        "$quantity of element (id :$(element.id), elementID $(element.elementID)) with " *
-        "axial offsets (e_start_f1, e_end_f1) = ($(e[1]), $(e[2])) m: the member's length " *
-        "and end positions are not defined for axial offsets (rigid end zones are not " *
-        "defined). Use transverse offsets only."))
-    return eccentricity_transformation!(ws.Te, e...)
+    return _offset_Te!(ws.Te, element, quantity)
 end
 
 """

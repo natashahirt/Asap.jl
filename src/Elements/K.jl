@@ -238,6 +238,30 @@ function eccentricity_transformation!(Te::AbstractMatrix, e_f1_1, e_f1_2, e_f2, 
 end
 
 """
+    _offset_Te!(Te, element::Element, quantity::String) -> Te
+
+The eccentricity transform of `element` written into `Te` (`eccentricity_transformation!`),
+after the one rule for axial offsets (conventions C-9): `e_start_f1`, `e_end_f1` (slots
+1-2) must be zero, else an `ArgumentError` names `quantity` and the element. The element
+keeps its node-to-node length, so the length and end positions of a member with axial
+offsets are not defined until rigid end zones are (register A-16, A-41(d), A-46).
+`Element` refuses them at construction; this check catches a field set afterwards, on
+every path that uses `Te`: stiffness, geometric stiffness, mass, recovery.
+"""
+function _offset_Te!(Te::AbstractMatrix, element::Element, quantity::String)
+    e = element.eccentricity
+    (e[1] == 0 && e[2] == 0) || _throw_axial_offset(element, quantity)
+    return eccentricity_transformation!(Te, e...)
+end
+
+@noinline _throw_axial_offset(element, quantity::String) = throw(ArgumentError(
+    "$quantity of element (id :$(element.id), elementID $(element.elementID)) with axial " *
+    "offsets (e_start_f1, e_end_f1) = ($(element.eccentricity[1]), " *
+    "$(element.eccentricity[2])) m: the member's length and end positions are not defined " *
+    "for axial offsets (rigid end zones are not defined; register A-41(d)). Use transverse " *
+    "offsets only."))
+
+"""
     _member_line_global(element, X_local, quantity::String) -> Matrix{Float64}
 
 The global 12×12 form `Rᵀ X_local R` of a member matrix `X_local` (local geometric
@@ -246,12 +270,8 @@ stiffness, local mass) of a frame element, and on an eccentric `Element`
 nodes by rigid arms, `u_member = Te u_node` (`eccentricity_transformation!`), and its
 elastic stiffness is `Rᵀ Teᵀ K_l Te R` (`_frame_K_to_global!`); every other matrix of the
 same member takes the same congruence (geometric stiffness: Register A-46; mass: A-16).
-Without eccentricity the operations are exactly `R' * X_local * R`.
-
-Axial offsets (slots 1-2, `e_start_f1`, `e_end_f1`) throw an `ArgumentError` naming
-`quantity` and the element, as member loads on them do (Register A-41(d)): the element
-keeps its node-to-node length in `X_local`, so the length and end positions of the member
-it describes are not defined until rigid end zones are. (`K_l` itself still takes them.)
+Without eccentricity the operations are exactly `R' * X_local * R`. Axial offsets throw,
+naming `quantity` and the element (`_offset_Te!`).
 """
 _member_line_global(element::FrameElement, X_local::Matrix{Float64}, quantity::String) =
     _member_line_congruence(element, X_local, element.R, quantity)
@@ -267,14 +287,7 @@ positions (`_frame_geometry`, `_fill_R12!`); `_member_line_global` passes `eleme
 function _member_line_congruence(element::FrameElement, X_local::AbstractMatrix,
                                  R::AbstractMatrix, quantity::String)
     if element isa Element && has_eccentricity(element)
-        e = element.eccentricity
-        (e[1] == 0 && e[2] == 0) || throw(ArgumentError(
-            "$quantity of element (id :$(element.id), elementID " *
-            "$(element.elementID)) with axial offsets (e_start_f1, e_end_f1) = " *
-            "($(e[1]), $(e[2])) m: the member's length and end positions are not defined " *
-            "for axial offsets (register A-16, A-46, A-41(d); rigid end zones are not " *
-            "defined). Use transverse offsets only."))
-        Te = eccentricity_transformation!(Matrix{Float64}(undef, 12, 12), e...)
+        Te = _offset_Te!(Matrix{Float64}(undef, 12, 12), element, quantity)
         X_local = transpose(Te) * X_local * Te
     end
     return R' * X_local * R
@@ -377,13 +390,13 @@ end
 
 The global stiffness `K = Rmᵀ Teᵀ K_local Te Rm` of `element` from the local stiffness
 in `ws.K_local` (overwritten) and the 12×12 rotation `Rm`; the eccentricity transform
-`Te` (`eccentricity_transformation!`) applies only when the element is eccentric.
-Generic in the number type, like `_frame_local_K!`.
+`Te` (`_offset_Te!`, which refuses axial offsets) applies only when the element is
+eccentric. Generic in the number type, like `_frame_local_K!`.
 """
 function _frame_K_to_global!(K::AbstractMatrix, ws::_KWorkspace, Rm::AbstractMatrix, element::Element)
     Kl = ws.K_local
     if has_eccentricity(element)
-        eccentricity_transformation!(ws.Te, element.eccentricity...)
+        _offset_Te!(ws.Te, element, "stiffness")
         mul!(ws.temp12x12, Kl, ws.Te)
         mul!(Kl, transpose(ws.Te), ws.temp12x12)
     end

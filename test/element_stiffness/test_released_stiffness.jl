@@ -217,7 +217,7 @@ using LinearAlgebra
         n1 = Node([0.3u"m", -0.2u"m", 0.1u"m"], :free)
         n2 = Node([2.1u"m", 1.4u"m", 3.0u"m"], :free)
         for rel in (:fixedfixed, :fixedfree, :freefixed, :freefree, :joist),
-            ecc in (nothing, (0.05, -0.03, 0.2, -0.1))   # m
+            ecc in (nothing, (0.0, 0.0, 0.2, -0.1))   # m (axial offsets are refused, C-9)
             el = Element(n1, n2, sec; release = rel, eccentricity = ecc)
             el.Ψ = 0.4
             Asap.lcs!(el, el.Ψ); Asap.R!(el); Asap.length!(el); Asap.global_K!(el)

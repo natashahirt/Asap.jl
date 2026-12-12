@@ -225,21 +225,19 @@ end
         @test abs(Mrow(:Mz, ξr)) <= 1e-12 * sc
     end
 
-    @testset "axial offsets throw, naming the element" begin
+    @testset "axial offsets throw (C-9)" begin
         a = Node([0.0, 0.0, 0.0], :fixed); b = Node([3.0, 0.0, 0.0], :free)
-        el = Element(a, b, _RM_SEC; eccentricity = (0.1, 0.0, 0.0, 0.0))
+        @test_throws ArgumentError Element(a, b, _RM_SEC; eccentricity = (0.1, 0.0, 0.0, 0.0))
+        el = Element(a, b, _RM_SEC)
         m = Model([a, b], Asap.FrameElement[el], AbstractLoad[NodeForce(b, [0.0, 0.0, -1e3])])
         process!(m)
         f = factor_stiffness(m)
-        for q in (:My, :deflection)
-            err = try
-                recovery_map(m, f, [RecoveryRow(q, 1, q === :deflection ? 3 : 0, 0.5)], [m.loads]); nothing
-            catch e
-                e
-            end
-            @test err isa ArgumentError && occursin("axial offsets", err.msg)
-        end
         @test recovery_map(m, f, [RecoveryRow(:u, 2, 3, 0.0)], [m.loads]) isa RecoveryMap
+        # Set on the field after the factor: the factor-state check refuses every row.
+        el.eccentricity = (0.1, 0.0, 0.0, 0.0)
+        for (q, k) in ((:My, 0), (:deflection, 3), (:u, 3))
+            @test_throws ArgumentError recovery_map(m, f, [RecoveryRow(q, q === :u ? 2 : 1, k, 0.5)], [m.loads])
+        end
     end
 
     @testset "closed form: fixed-fixed beam under UDL (AISC Table 3-23, case 15)" begin

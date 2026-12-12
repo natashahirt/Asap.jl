@@ -97,6 +97,10 @@ and `:freefree`, kept for `:joist`, `:fixedfree_torsion`, `:freefixed_torsion`
 start and end along **+x** at both ends, and one transverse offset along local y (`e_f2`)
 and z (`e_f3`) for the whole member (`elements.jl:55-58, 93`). The member end moves as a
 rigid arm, `u_member = u_node + θ × e` (`eccentricity_transformation!`, `K.jl:216-243`).
+The axial offsets must be zero: `Element` throws at construction, and every path that uses
+the offsets (stiffness, geometric stiffness, mass, recovery) throws through `_offset_Te!`
+if the field is set afterwards (C-9, fixed in review step 3 area B). The element keeps its
+node-to-node length, so a member with axial offsets is not defined until rigid end zones are.
 Because local y depends on direction (§3.1), a physical "up" offset must be signed per
 member by the caller (Asap's `orient_up_eccentricity` was legacy-only and was deleted in
 review step 2a, D6).
@@ -214,6 +218,6 @@ an error.
 | C-6 | **The shell normal is the winding, and nothing checks it.** The built-in meshers emit counter-clockwise triangles, but no assertion holds them to it, and `Shell(points, triangles)` takes any winding: a mesh with mixed winding flips the sign of `M`, `Q` and the local `w` of the reversed elements. | `shell.jl:298-301`; `mesh_adapters.jl:89-101` | yes |
 | C-7 | The closed-form member-load fields take the transverse load as positive along **−y / −z**, while the axial field takes +x: `_rotate_to_local` negates the y and z components only. The results are consistent; the sign flip is hidden in a helper named "rotate to local". | `force_analysis/types.jl:13-20`; `load_contributions.jl:193-199`; `displacements.jl:74, 103, 221` | no |
 | C-8 | `Node` docstring calls `dofs` "DOF fixities", but `true` means free (and `:xfree` frees only x while `:xfixed` restrains only x). | `nodes.jl:10` vs `nodes.jl:52-60` | no (a caller passing a Bool vector by the docstring gets the supports inverted, which is loud only if it leaves a mechanism) |
-| C-9 | Axial eccentricities are accepted by the stiffness (`Te` uses `e_f1_1`, `e_f1_2`) but refused by force and deflection recovery. | `K.jl:216-243` vs `force_analysis/recovery.jl:65-73` | no (recovery throws) |
+| C-9 | Axial eccentricities are accepted by the stiffness (`Te` uses `e_f1_1`, `e_f1_2`) but refused by force and deflection recovery. **Fixed (step 3 area B): refused everywhere, one check (`_offset_Te!`) and the constructor.** | `K.jl:216-243` vs `force_analysis/recovery.jl:65-73` | no (recovery throws) |
 | C-10 | Timoshenko needs both shear areas finite; with one finite the stiffness silently uses Bernoulli–Euler in both planes. **Fixed (step 3 area B): `Section` throws on one finite shear area.** | `K.jl:162-168`, `section.jl:59` | was yes |
 | C-11 | **The strong axis of a member near the Y–Z plane lies flat.** The rule takes its reference from global Y (z̄ = x × Y), so for any member sloping in the Y–Z plane x × Y is horizontal and local y = ∓X: `Ix` (strong) then bends in the horizontal plane. A rafter along Y at any slope, or a beam along Y with a slope of 1e-5, gets its strong and weak axes swapped relative to the same member along X. The stiffness is wrong, not only the signs. MenegrothAnalysis is protected (it accepts only exactly horizontal members and checks local y = ±Z, `floor_model.jl:117-119, 131-136`). | `utilities.jl:68-84`, `R.jl:25-47` | **yes** |

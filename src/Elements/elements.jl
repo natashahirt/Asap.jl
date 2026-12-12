@@ -55,6 +55,9 @@ Create a frame element with an optional `id` tag.
 - `eccentricity::Union{Nothing, NTuple{4}}`: Optional eccentric connection offsets, in m
   (`Unitful` lengths are converted once through `AsapUnitfulExt`)
   - `(e_start_axial, e_end_axial, e_transverse_y, e_transverse_z)`
+  - The axial offsets must be zero: an `ArgumentError` is thrown otherwise, here and on
+    every path that uses the offsets if the field is set later (`_offset_Te!`;
+    conventions C-9). Rigid end zones are not defined.
   - When specified, the beam connects to nodes with these offsets from the node positions
   - Useful for modeling real connections where beam centroids don't align with nodes
 
@@ -99,6 +102,10 @@ mutable struct Element{R<:Release} <: FrameElement{R}
 
         # Eccentricity in m, or zeros
         ecc = eccentricity === nothing ? (0.0, 0.0, 0.0, 0.0) : _eccentricity_m(eccentricity)
+        (ecc[1] == 0 && ecc[2] == 0) || throw(ArgumentError(
+            "Element (id :$id): axial offsets (e_start_f1, e_end_f1) = ($(ecc[1]), " *
+            "$(ecc[2])) m are not defined (rigid end zones are not defined; register " *
+            "A-41(d)). Use transverse offsets only."))
 
         element = new{_ReleaseDict[release]}(
             section,

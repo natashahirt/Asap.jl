@@ -131,10 +131,11 @@
     end
 
     @testset "Element eccentricity (SI), Spring, ShellTri3, ShellMaterial" begin
-        e = Element(n1, n2, el.section; eccentricity = (ustrip(u"m", 2.0u"inch"), 0.0, ustrip(u"m", 1.0u"ft"), 0.05))
-        @test e.eccentricity[1] ≈ 2 * inch rtol = rtol
+        # (axial offsets are refused, C-9, so the converted lengths go in the transverse slots)
+        e = Element(n1, n2, el.section; eccentricity = (0.0, 0.0, ustrip(u"m", 1.0u"ft"), ustrip(u"m", 2.0u"inch")))
+        @test e.eccentricity[4] ≈ 2 * inch rtol = rtol
         @test e.eccentricity[3] ≈ ft rtol = rtol
-        @test e.eccentricity[2] == 0.0 && e.eccentricity[4] == 0.05
+        @test e.eccentricity[1] == 0.0 && e.eccentricity[2] == 0.0
         s = Spring(n2, 100.0e3u"lbf/ft")
         @test s.stiffness[1:3] ≈ fill(100 * kip / ft, 3) rtol = rtol
         @test s.stiffness[4:6] == zeros(3)

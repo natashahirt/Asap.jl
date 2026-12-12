@@ -287,22 +287,28 @@ end
         @test m.Pf[el.globalID] == ref
     end
 
-    @testset "axial offsets: member loads throw, naming the element" begin
+    @testset "axial offsets throw, naming the element (C-9: one rule)" begin
         for ecc in ((0.1, 0.0, 0.0, 0.0), (0.0, -0.05, 0.2, 0.0))
             a = _el_node([0.0, 0, 0], :fixed); b = _el_node([4.0, 0, 0])
-            el = Element(a, b, _EL_SEC, :axially_offset; eccentricity = ecc)
-            m = Model([a, b], [el], Asap.AbstractLoad[LineLoad(el, [0.0, 0.0, -1.0e3])])
             err = try
-                solve!(m); nothing
+                Element(a, b, _EL_SEC, :axially_offset; eccentricity = ecc); nothing
             catch ex
                 ex
             end
-            @test err isa ArgumentError
-            @test occursin("axially_offset", sprint(showerror, err))
-            # Nodal loads only: stiffness with axial offsets still assembles and solves.
-            m2 = Model([a, b], [el], Asap.AbstractLoad[NodeForce(b, [0.0, 0.0, -1.0e3])])
-            solve!(m2)
-            @test all(isfinite, m2.u)
+            @test err isa ArgumentError && occursin("axially_offset", sprint(showerror, err))
+            # Set on the field afterwards: the stiffness refuses it too, with or without
+            # member loads (it used to assemble and solve with nodal loads only).
+            for mk in (el -> LineLoad(el, [0.0, 0.0, -1.0e3]), _ -> NodeForce(b, [0.0, 0.0, -1.0e3]))
+                el = Element(a, b, _EL_SEC, :axially_offset)
+                el.eccentricity = ecc
+                m = Model([a, b], [el], Asap.AbstractLoad[mk(el)])
+                err = try
+                    solve!(m); nothing
+                catch ex
+                    ex
+                end
+                @test err isa ArgumentError && occursin("axially_offset", sprint(showerror, err))
+            end
         end
     end
 
