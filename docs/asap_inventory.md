@@ -318,7 +318,8 @@ If M2b does not take the strip method from Asap, the A? tributary and shell-load
    links), symbolic reuse, determinism across threads and BLAS settings. A-8 1a–1d done;
    A-12 (open), A-9 concurrency test (A-8 piece 5, open).
 4. **Fail loudly**: mechanisms named by DOF, one error convention, finiteness in the
-   factor ladder. Register A-10, A-13 (open); A-43(b)(c) cases.
+   factor ladder. Register A-10, A-13 (open); A-43(b)(c) cases. (12 Dec 2026: the ladder
+   is gone, every factor is checked Cholesky, A-80b; non-finite K and loads throw.)
 5. **Per-cell unit loads** solved together and summing exactly to the full load.
    Register A-17 (open); A-18 harness (open).
 6. **Shared floor mesh with quality reporting** (constrained lines, column nodes, no

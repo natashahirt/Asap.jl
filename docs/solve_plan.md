@@ -9,6 +9,12 @@ are being fixed ahead of A-8 on their own branches; this note treats both correc
 formulas as existing behaviour. Spec: menegroth proposal 0010 §3, amended by §3 below (user, 4 Dec 2026); plan
 `docs/plan_phase0_finish.md` §3.
 
+**Superseded in part (12 Dec 2026, Asap review step 3 area A).** The factor ladder
+(Cholesky → LDLᵀ → LU, `_factor_ladder`, `StiffnessFactor.kind`) is gone: every factor
+is Cholesky, checked, and one with `K_G` that is not positive definite throws
+`:indefinite` (register A-80b). The analysis log and its `:factor`/`:refactor` events
+are deleted (D3). Read §2.1, §2.3 and the tests below with that in mind.
+
 **Where this sits in the frame.** Asap routine under framework §16.2 (the analysis
 boundary). No slot code. MenegrothAnalysis calls it to build `DemandSet`s (0010 D77).
 
@@ -278,7 +284,7 @@ quantities, out-of-range targets, `ξ` outside [0, 1] and unsupported element ty
 - **A-18 "refactor skipped when no stiffness-relevant size changed."** The caller skips
   both `update!` and `refactor!`; the generation then still matches. Any write to S forces
   a refactor before use. The exactness test (skipped vs refactored) is A-18's.
-- **One ladder.** `_factor_ladder(K::Symmetric) -> (factor, kind)`: `cholesky(K; check =
+- **One ladder** (superseded: Cholesky only, register A-80b). `_factor_ladder(K::Symmetric) -> (factor, kind)`: `cholesky(K; check =
   false)`, then `ldlt`, then `lu(K.data)`, with today's warnings and LU residual
   spot-check (`factorization_cache.jl:87-107`). Policy unchanged in A-8 (Q11 decided);
   `kind` is recorded. **A-10 hook:** the ladder is the one place a non-SPD K is seen; A-10

@@ -71,7 +71,7 @@ the shell Kg (membrane resultants through `ShellInternalForces`) has no generic 
 `pdelta_tangent` rebuilds and does not take `solve_pdelta!`'s factor: (1) that factor is
 of S + Kg(N(u₍ₖ₋₁₎)), one iterate behind the returned u; (2) the exact matrix is J, not
 S + Kg. It assembles J on the free DOFs (S's pattern plus the element blocks) and factors
-it once with `lu` (UMFPACK, already used by the ladder), one multi-RHS solve for all
+it once with `lu` (UMFPACK, already a dependency), one multi-RHS solve for all
 seeds. No new solver dependency. (Alternatives in Q2.)
 
 ## Thresholds (ENGINEERING JUDGMENT, constants with their reason in the code)
