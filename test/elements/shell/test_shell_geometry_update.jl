@@ -50,9 +50,8 @@ using LinearAlgebra
     @test sum(model.P[3:6:end]) ≈ -q * 12.0 rtol = 1e-12        # AreaLoad total, N
 
     # The symbolic factorization is kept: the next solve refactors numerically.
-    log = Asap.AnalysisLog()
-    Asap.with_analysis_log(() -> solve!(model), log)
-    @test [e.kind for e in log.events] == [:refactor]
+    kinds, _ = factor_events(() -> solve!(model), () -> model._factor)
+    @test kinds == [:refactor]
     @test model._factor === factor
     @test norm(model.u - fresh.u) <= 1e-10 * norm(fresh.u)
 end

@@ -37,9 +37,8 @@ using Unitful
     @test model._factor === initial_factor
     @test model._factor.generation != model._stiffness_generation  # stale: S written since
 
-    log = Asap.AnalysisLog()
-    Asap.with_analysis_log(() -> solve!(model), log)
-    @test [e.kind for e in log.events] == [:refactor]   # numeric refactor, symbolic analysis reused
+    kinds, _ = factor_events(() -> solve!(model), () -> model._factor)
+    @test kinds == [:refactor]   # numeric refactor, symbolic analysis reused
     assert_equilibrium(model)
 
     @test model._factor.generation == model._stiffness_generation
@@ -81,9 +80,8 @@ end
     @test model.S === matrix
     @test model._factor === factor
     @test model._factor.generation != model._stiffness_generation  # stale: S written since
-    log = Asap.AnalysisLog()
-    Asap.with_analysis_log(() -> solve!(model), log)
-    @test [e.kind for e in log.events] == [:refactor]   # numeric refactor, symbolic analysis reused
+    kinds, _ = factor_events(() -> solve!(model), () -> model._factor)
+    @test kinds == [:refactor]   # numeric refactor, symbolic analysis reused
     assert_equilibrium(model)
     @test model._factor === factor
 
@@ -117,9 +115,8 @@ end
     @test model.S === matrix
     @test model._factor === factor
     @test model._factor.generation != model._stiffness_generation  # stale: S written since
-    log = Asap.AnalysisLog()
-    Asap.with_analysis_log(() -> solve!(model), log)
-    @test [e.kind for e in log.events] == [:refactor]   # numeric refactor, symbolic analysis reused
+    kinds, _ = factor_events(() -> solve!(model), () -> model._factor)
+    @test kinds == [:refactor]   # numeric refactor, symbolic analysis reused
     assert_equilibrium(model)
     @test model._factor === factor
     @test abs(model.u[n2.globalID[3]]) > abs(short) * 2

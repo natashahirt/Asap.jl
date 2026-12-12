@@ -25,5 +25,5 @@ Fix the DOFs of a node to a common boundary condition.
     - :(x/y/z)fixed
 """
 function fixnode!(node::Node, fixity::Symbol)
-    node.dof = copy(fixDict[fixity])
+    node.dof = _fixity(fixity, node.id)
 end

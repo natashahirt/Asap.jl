@@ -232,6 +232,10 @@ export shell_centroid_3d
 export shell_tris_at_point
 export shell_tris_in_region
 
+if ccall(:jl_generating_output, Cint, ()) == 1
+    include("precompile_workload.jl")
+end
+
 function __init__()
     # Per-thread scratch is sized here, not at precompile. See threading.jl.
     _init_thread_pools!()
