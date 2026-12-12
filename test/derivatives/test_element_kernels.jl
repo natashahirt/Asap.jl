@@ -131,16 +131,18 @@ end
     @testset "frame, eccentric" begin
         _ek_check_frame(xs, xe, _EK_PROPS; ecc = (0.0, 0.0, 0.2, -0.1)) # m
     end
-    @testset "frame, member along global Y (special branch), axial move" begin
-        # Along Y the local axes are fixed by sign(x_y) alone, so only a move along the
-        # member is differentiable; the transverse case is rejected by the tangent driver.
+    @testset "frame, horizontal member along global Y: axial and transverse moves" begin
+        # The axis rule has no Y branch (U-5): a horizontal member along Y has y = +Z like
+        # any other, and its axes are smooth in a transverse (horizontal or vertical) move
+        # of an end, which the removed branch made non-differentiable.
         el = _ek_frame_element((0.0, 0.5, 0.0), (0.0, 3.5, 0.0), _EK_PROPS)
-        f(p) = Asap._frame_K_global(el, [0.0, 0.5, 0.0], _ek_vec((0.0, p, 0.0)), _EK_PROPS...)
-        @test isapprox(f(3.5), _ek_frame_K_prod((0.0, 0.5, 0.0), (0.0, 3.5, 0.0), _EK_PROPS);
-                       rtol = _EK_PRIMAL_RTOL)
-        @test _ek_close(ForwardDiff.derivative(f, 3.5), _ek_fd(f, 3.5))
-        p1 = 3.5 * (1 + _EK_PRIMAL_BUMP)
-        @test isapprox(f(p1), _ek_frame_K_prod((0.0, 0.5, 0.0), (0.0, p1, 0.0), _EK_PROPS); rtol = _EK_PRIMAL_RTOL)
+        for dir in ((0.0, 1.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+            # p is a coordinate offset by 1 (the FD step is relative to p)
+            f(p) = Asap._frame_K_global(el, [0.0, 0.5, 0.0], _ek_vec((0.0, 3.5, 0.0) .+ (p - 1) .* dir), _EK_PROPS...)
+            @test isapprox(f(1.0), _ek_frame_K_prod((0.0, 0.5, 0.0), (0.0, 3.5, 0.0), _EK_PROPS);
+                           rtol = _EK_PRIMAL_RTOL)
+            @test _ek_close(ForwardDiff.derivative(f, 1.0), _ek_fd(f, 1.0))
+        end
     end
     @testset "frame, one reused buffer set equals a fresh kernel call (bitwise)" begin
         # The sensitivities reuse one `_FrameKBuffers` for every element. Cycle elements whose

@@ -21,6 +21,7 @@ include("test_helpers.jl")
         include("elements/test_beam_features.jl")
         include("elements/test_spring.jl")
         include("element_stiffness/test_released_stiffness.jl")
+        include("elements/test_frame_axes.jl")                  # U-5: the one axis rule
         include("element_stiffness/test_torsion_releases.jl")   # A-52(g)
         include("rigidlink/test_rigidlink.jl")
         include("rigidlink/test_rigidlink_reactions.jl")

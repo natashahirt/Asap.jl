@@ -231,21 +231,18 @@ using LinearAlgebra
             @test Asap._frame_K_global(el, xs, xe, Asap._frame_section_props(el)...) ≈ el.K rtol = 1e-14
         end
 
-        # One global-Y tolerance (FRAME_Y_ALIGNED_TOL = 1e-6) for the local axes (lcs!)
-        # and the rotation (R!): both take the same branch on either side of it, so the
-        # rows of R's 3×3 block are the stored local axes. Members tilted from Y by
-        # ‖x × Y‖ = 5e-7 (special branch) and 5e-6, 5e-5 (general branch; the removed
-        # R(element; tol = 1e-4) would have taken the special branch here).
-        @test Asap.FRAME_Y_ALIGNED_TOL == 1e-6
-        for (ε, special) in ((5e-7, true), (5e-6, false), (5e-5, false))
+        # One axis rule for the local axes (lcs!) and the rotation (R!): R!'s 3×3 block is
+        # built from the same `_lcs_unit`, so its rows are the stored local axes bitwise,
+        # for members near ±Y (the removed Y branch), near vertical on both sides of the
+        # band edge, and general (conventions §3.1, U-5).
+        for (dx, dy, dz) in ((3e-7, 3.0, 0.0), (1.5e-5, 3.0, 0.0), (0.4, -2.5, 1.1),
+                             (2e-7, 0.0, 3.0), (0.0, 3.1e-3, 3.0), (-2.0, 0.0, -0.5))
             a = Node([1.0u"m", 0.0u"m", 2.0u"m"], :free)
-            b = Node([(1.0 + 3.0ε) * u"m", 3.0u"m", 2.0u"m"], :free)
+            b = Node([(1.0 + dx) * u"m", dy * u"m", (2.0 + dz) * u"m"], :free)
             el = Element(a, b, sec); el.Ψ = 0.3
             Asap.lcs!(el, el.Ψ); Asap.R!(el)
-            x = Asap.local_x(el)
-            @test Asap._frame_Y_aligned(x) == special
             for r in 1:3
-                @test isapprox(el.R[r, 1:3], el.LCS[r]; atol = 1e-12)
+                @test el.R[r, 1:3] == el.LCS[r]
             end
         end
     end

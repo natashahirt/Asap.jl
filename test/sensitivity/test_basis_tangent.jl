@@ -85,13 +85,17 @@ const _BT_NAMES = (:A_beam, :E_beam, :Ix_col, :Iy_col, :w_z, :p_trib, :F_x, :P_y
 
     @testset "finite differences: $(name)" for (j, name) in enumerate(_BT_NAMES)
         p0 = getfield(_BT_P0, name)
-        h = 1e-6 * abs(p0)
+        h = 1e-4 * abs(p0)
         Up, Dp = _bt_UD(merge(_BT_P0, NamedTuple{(name,)}((p0 + h,))))
         Um, Dm = _bt_UD(merge(_BT_P0, NamedTuple{(name,)}((p0 - h,))))
         dU_fd = (Up .- Um) ./ 2h
         dD_fd = (Dp .- Dm) ./ 2h
-        # Central differences: truncation O(h²) and rounding ~1e-16·|D|/h, both far
-        # under 1e-6 of the derivative's scale (the floor covers rows that are ~0).
+        # Central differences at h = 1e-4·p: truncation O(h²) ≈ 1e-8 relative, rounding
+        # ~1e-16·|D|/h, both far under 1e-6 of the derivative's scale (the floor covers
+        # rows that are ~0). At h = 1e-6·p the A_beam pair is round-off limited (A barely
+        # moves U): its error against the tangent was 1.4e-6, against 2.8e-8 at 1e-4·p
+        # and 9.9e-7 (truncation) at 1e-3·p (measured 12 Dec 2026, after U-5 turned the
+        # skew beam's axes).
         @test isapprox(dU[:, :, j], dU_fd; rtol = 1e-6,
                        atol = 1e-6 * maximum(abs, dU_fd) + 1e-9 * maximum(abs, U) / abs(p0))
         @test isapprox(dD[:, :, j], dD_fd; rtol = 1e-6,

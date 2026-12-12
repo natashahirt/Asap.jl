@@ -356,21 +356,11 @@ end
 # -----------------------------------------------------------------------------
 
 """End positions of a frame element (metres) as dual numbers carrying the node seeds.
-Throws for a transverse move of a member along global Y, whose local axes are not
-differentiable there."""
+The local axes are smooth in the end positions for every member the axis rule accepts
+(`_lcs_unit`: vertical members and members beyond the near-vertical band)."""
 function _frame_dual_ends(el::Element, idx::_SeedIndex)
     dxs = _seed_of(idx, el.nodeStart); dxe = _seed_of(idx, el.nodeEnd)
     xs = _node_position_m(el.nodeStart); xe = _node_position_m(el.nodeEnd)
-    d = xe .- xs
-    if _frame_Y_aligned(d ./ norm(d))
-        # Along global Y the local axes are set by sign(x_y) alone (see `_frame_Λ`), so a
-        # transverse move of one end rotates the member with no derivative of its axes.
-        dd = collect(dxe .- dxs)
-        norm(cross(dd, d)) <= 1e-12 * norm(dd) * norm(d) || throw(ArgumentError(
-            "sensitivity: frame element (id :$(el.id)) lies along global Y, where its " *
-            "local axes are not differentiable for a transverse move of its ends; only " *
-            "moves along the member are supported."))
-    end
     return _tangent_number.(xs, collect(dxs)), _tangent_number.(xe, collect(dxe))
 end
 

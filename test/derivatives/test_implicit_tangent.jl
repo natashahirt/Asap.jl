@@ -163,13 +163,14 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         assert_equilibrium(m3)
         @test isapprox(displacement_tangent(m3, factor_stiffness(m3), m3.u, [ParameterSeed(frames = [el3 => (; E = 1.0)])])[:, 1],
                        -m3.u ./ 200e9; rtol = 1e-10)
-        # A member along global Y moved transversely: its local axes have no derivative.
+        # A member along global Y moved transversely: accepted since the axis rule has no
+        # Y branch (U-5); the finite-difference check is in test_geometry_demand_tangent.jl.
         n4 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed); n5 = Node([0.0u"m", 3.0u"m", 0.0u"m"], :free)
         el4 = Element(n4, n5, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-5u"m^4", 2e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3"))
         m4 = Model([n4, n5], [el4], [NodeForce(n5, [0.0u"N", 0.0u"N", -1e3u"N"])])
         solve!(m4)
         assert_equilibrium(m4)
-        @test_throws ArgumentError displacement_tangent(m4, factor_stiffness(m4), m4.u, [ParameterSeed(nodes = [n5 => (1.0, 0.0, 0.0)])])
+        @test displacement_tangent(m4, factor_stiffness(m4), m4.u, [ParameterSeed(nodes = [n5 => (1.0, 0.0, 0.0)])]) isa Matrix{Float64}
         @test displacement_tangent(m4, factor_stiffness(m4), m4.u, [ParameterSeed(nodes = [n5 => (0.0, 1.0, 0.0)])]) isa Matrix{Float64}
         # A section with one shear area finite (whose seeded derivative would be a silent
         # zero) can no longer be built: `Section` throws (C-10).

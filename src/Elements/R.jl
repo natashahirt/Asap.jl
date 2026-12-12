@@ -1,49 +1,15 @@
 """
-Tolerance of the global-Y special case for frame local axes: a member whose unit
-local x satisfies ‖x × Y‖ < `FRAME_Y_ALIGNED_TOL` takes the Y-aligned branch of
-[`_lcs_unit`](@ref) and [`_frame_Λ`](@ref), whose local axes are set by sign(x_y)
-and the roll Ψ alone. One value for every frame axis computation (`lcs!`, `R!`,
-the generic kernels). It has been 1e-6 on the production path since 2024-07
-(`lcs!`, `R!`); the non-mutating `R(element; tol = 1e-4)` and `R(xvec, Ψ; tol = 1e-4)`
-that kept 1e-4 had no callers and were removed (Asap A-4).
-"""
-const FRAME_Y_ALIGNED_TOL = 1e-6
-
-"""`true` when the unit vector `x` is within `FRAME_Y_ALIGNED_TOL` of the global Y axis
-(‖x × Y‖ < tol): the special branch of `_lcs_unit` and `_frame_Λ`. Allocation-free; the
-same products as `cross(x, [0.0, 1.0, 0.0])`."""
-_frame_Y_aligned(x) = norm(_cross3(x, (0.0, 1.0, 0.0))) < FRAME_Y_ALIGNED_TOL
-
-"""
-    _frame_Λ(x, Ψ) -> NTuple{9}
+    _frame_Λ(x, Ψ, who = nothing) -> NTuple{9}
 
 Direction-cosine matrix Λ (3×3, row-major tuple) of a frame member with unit local x
-vector `x` and roll angle `Ψ`: the 3×3 block of `R!`. Generic in the number type of
-`x`. A member along global Y (`_frame_Y_aligned`) takes the special branch, whose
-local axes are fixed by the sign of `x[2]` alone.
+vector `x` and roll angle `Ψ`: the 3×3 block of `R!`, whose rows are the local axes
+`_lcs_unit(x, Ψ, who)` (one rule, conventions §3.1), so `R`'s rows equal `element.LCS`
+bitwise. Generic in the number type of `x`. Throws for a member in the near-vertical band
+(`_lcs_unit`).
 """
-function _frame_Λ(x, Ψ)
-    CXx, CYx, CZx = x[1], x[2], x[3]
-    cΨ = cos(Ψ)
-    sΨ = sin(Ψ)
-    z = zero(CXx)
-    if _frame_Y_aligned(x) # special case for horizontal members aligned with global Y
-        return (z, CYx, z,
-                -CYx*cΨ, z, sΨ + z,
-                CYx*sΨ, z, cΨ + z)
-    else # all other
-        b1 = (-CXx * CYx * cΨ - CZx * sΨ) / sqrt(CXx^2 + CZx^2)
-        b2 = sqrt(CXx^2 + CZx^2) * cΨ
-        b3 = (-CYx * CZx * cΨ + CXx * sΨ) / sqrt(CXx^2 + CZx^2)
-
-        c1 = (CXx * CYx * sΨ - CZx * cΨ) / sqrt(CXx^2 + CZx^2)
-        c2 = -sqrt(CXx^2 + CZx^2) * sΨ
-        c3 = (CYx * CZx * sΨ + CXx * cΨ) / sqrt(CXx^2 + CZx^2)
-
-        return (CXx, CYx, CZx,
-                b1, b2, b3,
-                c1, c2, c3)
-    end
+function _frame_Λ(x, Ψ, who = nothing)
+    ex, ey, ez = _lcs_unit(x, Ψ, who)
+    return (ex[1], ex[2], ex[3], ey[1], ey[2], ey[3], ez[1], ez[2], ez[3])
 end
 
 """
@@ -68,4 +34,4 @@ end
 Store the 12×12 rotation of a frame element from its local x axis (`element.LCS[1]`,
 set by `lcs!`) and roll `Ψ`.
 """
-R!(element::Element) = _fill_R12!(element.R, _frame_Λ(element.LCS[1], element.Ψ))
+R!(element::Element) = _fill_R12!(element.R, _frame_Λ(element.LCS[1], element.Ψ, element))

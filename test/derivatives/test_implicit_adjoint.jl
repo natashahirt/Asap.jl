@@ -11,7 +11,10 @@ Model: a mixed frame + shell `Model` (four columns, a perimeter beam ring with
 Timoshenko beams, a 2×2-quad ShellTri3 slab with a raised centre node) with eight
 parameters of different kinds: column E and G, one beam's Ix, the beams' Ay, slab
 thickness and E, the slab centre's height, and one corner's y (moves a column top,
-two beams and the slab).
+two beams and the slab). That column rakes 0.01 rad at p0 (corner y 0.53 over a base at
+0.5), outside the frame axes' near-vertical band (conventions §3.1, U-5): from a plumb
+column, the FD steps would tilt it into the band, which throws, and inside 1e-6 rad the
+pair is round-off limited (5e-7 at best, against the 1e-7 criterion; measured 12 Dec 2026).
 
 The tangent on this model is also checked end to end against finite differences of
 the full Float64 solve (`_aj_model(p).model.u`) for all eight parameters.
@@ -54,7 +57,7 @@ const _AJ_FD_CONV_RTOL = 1e-7
 const _AJ_FD_STEP = 1e-3
 const _AJ_FD_STEP_G = 1e-1   # parameter 7 only (round-off limited at 1e-3; see above)
 # (Ecol, Ix_beam1, t, z_centre, y_corner2, Ay_beams, Gcol, Eslab)
-const _AJ_P0 = (200e9, 8e-5, 0.15, 3.2, 0.5, 0.004, 80e9, 30e9)
+const _AJ_P0 = (200e9, 8e-5, 0.15, 3.2, 0.53, 0.004, 80e9, 30e9)
 
 function _aj_model(p)
     Ecol, Ixb1, t, zc, yc2, Ayb, Gcol, Es = p
