@@ -298,6 +298,24 @@ using LinearAlgebra
             Kb = Asap._frame_local_K(R, L, E, G, A, Ix, Iy, J, Inf, Inf)
             @test Kt ≈ Kb atol = 1e-9 * maximum(abs, Kb)
         end
+        # Fixed-fixed Timoshenko kernel against an oracle that does not read it: per plane, the
+        # cantilever tip flexibility by virtual work (ENGINEERING JUDGMENT, hand calculation;
+        # δ = ∫M m/EI + ∫V v/(G As)): F = [L³/(3EI) + L/(G As)  ±L²/(2EI); ±L²/(2EI)  L/EI]
+        # (− in x–z, where θy = −dw/dx), inverted, and carried to both ends by statics:
+        # K = Bᵀ F⁻¹ B, B the end-2 motion relative to the rigid motion of end 1. Hence also
+        # statics closure: K annihilates the six rigid-body motions.
+        Kf = Asap._frame_local_K(Asap.FixedFixed, L, E, G, A, Ix, Iy, J, Ay, Az)
+        for (idx, I, As, s) in ((xy, Ix, Ay, 1.0), (xz, Iy, Az, -1.0))
+            F = [L^3 / (3E * I) + L / (G * As)  s * L^2 / (2E * I); s * L^2 / (2E * I)  L / (E * I)]
+            B = [-1.0 -s * L 1.0 0.0; 0.0 -1.0 0.0 1.0]
+            @test Kf[idx, idx] ≈ B' * (F \ B) rtol = 1e-12
+        end
+        @test Kf[[1, 7], [1, 7]] ≈ E * A / L .* [1 -1; -1 1] rtol = 1e-14
+        @test Kf[[4, 10], [4, 10]] ≈ G * J / L .* [1 -1; -1 1] rtol = 1e-14
+        rb = zeros(12, 6)                                # rigid motions, member along local x
+        for k in 1:3; rb[k, k] = rb[k + 6, k] = 1.0; rb[k + 3, k + 3] = rb[k + 9, k + 3] = 1.0; end
+        rb[8, 6] = L; rb[9, 5] = -L                      # θz: v = θ x; θy: w = −θ x
+        @test maximum(abs, Kf * rb) < 1e-12 * maximum(abs, Kf)
         # A released member with shear areas in a model: the allocation gate holds
         sec = Section(A, E, G, Ix, Iy, J, 7850.0; Ay = Ay, Az = Az)
         for rel in (:fixedfree, :freefixed, :fixedfree_torsion, :freefixed_torsion, :freefree, :joist)

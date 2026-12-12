@@ -150,6 +150,17 @@ end
                   name === :line && rel === :fixedfixed     # uniform: m₁ + m₂ = 0
     end
 
+    @testset "Element statics closure ($rel, $name, $(isfinite(sec.Ay) ? "Timoshenko" : "Bernoulli–Euler"))" for rel in _TF_RELEASES,
+            (name, mk, (xs, F, M)) in _tf_cases(), sec in (_TF_SEC, _tf_section(Inf, Inf))
+        # The member's end forces balance its load (force and moment about the start), the
+        # load resultant taken from the oracle's nodal loads (exact for its profile).
+        r = _tf_member(rel, sec, mk)
+        Ftot = sum(F); Mtot = sum(M) .+ sum(cross([x, 0.0, 0.0], f) for (x, f) in zip(xs, F))
+        scale = max(norm(Ftot), norm(Mtot) / _TF_L, 1.0)
+        @test norm(r[1:3] .+ r[7:9] .+ Ftot) < 1e-10 * scale
+        @test norm(r[4:6] .+ r[10:12] .+ cross([_TF_L, 0.0, 0.0], r[7:9]) .+ Mtot) < 1e-10 * scale * _TF_L
+    end
+
     @testset "The closed forms of the derivation (point load, uniform couple)" begin
         # Point load P at a: m₁ = (P a b²/L²)(1 + ΦL/(2b))/(1 + Φ), x–y plane (local y = +Z).
         P, a = 1e4, 0.8; b = _TF_L - a
@@ -159,6 +170,15 @@ end
         q = qof(el -> PointLoad(el, a / _TF_L, [0.0, 0.0, -P]))
         @test q[6] ≈ P * a * b^2 / _TF_L^2 * (1 + Φy * _TF_L / (2b)) / (1 + Φy) rtol = 1e-13
         @test q[12] ≈ -P * a^2 * b / _TF_L^2 * (1 + Φy * _TF_L / (2a)) / (1 + Φy) rtol = 1e-13
+        # Φ = 0: the Bernoulli–Euler fixed-end moments P a b²/L², P a² b/L² (fixed-end beam,
+        # concentrated load at any point; e.g. AISC Manual Table 3-23, whose text is not
+        # searchable in the corpus: a standard result, also the m₁ above at Φ = 0).
+        qb = (el = Element(Node([0.0, 0, 0], :fixed), Node([_TF_L, 0, 0], :fixed), _tf_section(Inf, Inf));
+              ld = PointLoad(el, a / _TF_L, [0.0, 0.0, -P]);
+              solve!(Model([el.nodeStart, el.nodeEnd], Asap.FrameElement[el], Asap.AbstractLoad[ld])); Asap.q(ld))
+        @test qb[6] ≈ P * a * b^2 / _TF_L^2 rtol = 1e-13
+        @test qb[12] ≈ -P * a^2 * b / _TF_L^2 rtol = 1e-13
+        @test qb[2] ≈ P * b^2 * (3a + b) / _TF_L^3 rtol = 1e-13
         # Uniform couple m about local z over the whole member: end moments −Φy m L/(2(1+Φy))
         # each (zero for Bernoulli–Euler), end shears statics.
         mz = 700.0                                            # local z = −global Y
