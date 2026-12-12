@@ -89,12 +89,8 @@ function _sp_primary(a, ref; rtol = 1e-12)
     return all(i -> d[i] <= rtol * abs(ref[i]) || d[i] <= fl, eachindex(d))
 end
 
-"""Kinds of the analysis events `f()` emits."""
-function _sp_events(f)
-    log = Asap.AnalysisLog()
-    Asap.with_analysis_log(f, log)
-    return [e.kind for e in log.events]
-end
+"""The factorizations `action()` ran on the factor `getf()` returns (`factor_events`)."""
+_sp_events(getf, action) = first(factor_events(action, getf))
 
 """Column with a rigid link from its top (master) to an offset slave carrying the load,
 as a `Model` (the A-40 fixture: offset 0.5 m, 3 m column); processed."""
@@ -207,7 +203,7 @@ end
 
         # refactor! of a copy at an unchanged stiffness runs the ladder afresh
         c2 = deepcopy(m)
-        @test _sp_events(() -> refactor!(c2._factor, c2)) == [:factor]
+        @test _sp_events(() -> c2._factor, () -> refactor!(c2._factor, c2)) == [:factor]
         @test c2._factor.factor !== fact0
         @test solve(c2._factor, load_matrix(c2, c2._factor, [c2.loads])) == U0
         @test solve(f0, F0) == U0
@@ -454,10 +450,12 @@ end
         Kg[ml.nodes[2].globalID[1], ml.nodes[2].globalID[1]] = -2.0e4
         ref = solve(ml, cl, links; geometric_stiffness = Kg)   # fresh factor every call
         f = factor_stiffness(ml; links = links, geometric_stiffness = Kg)
-        # with K_G: refactored on every call (K_G is not in the stiffness generation)
-        @test _sp_events(() -> solve(ml, cl, links; geometric_stiffness = Kg, factor = f)) ==
-              [:refactor]
+        # with K_G: refactored on every call (K_G is not in the stiffness generation), in
+        # place on the stored symbolic analysis (the same factor object); the call with
+        # 2·K_G below equals a fresh factor, so the refactor did happen
+        F0 = f.factor
         @test solve(ml, cl, links; geometric_stiffness = Kg, factor = f) == ref
+        @test f.factor === F0
         Kg2 = 2 .* Kg
         @test solve(ml, cl, links; geometric_stiffness = Kg2, factor = f) ==
               solve(ml, cl, links; geometric_stiffness = Kg2)
@@ -471,10 +469,10 @@ end
         @test_throws ArgumentError solve(m2, cl, links2; geometric_stiffness = Kg, factor = f)
         # without K_G: reused at an unchanged generation, refactored after a change
         fp = factor_stiffness(ml; links = links)
-        @test isempty(_sp_events(() -> solve(ml, cl, links; factor = fp)))
+        @test isempty(_sp_events(() -> fp, () -> solve(ml, cl, links; factor = fp)))
         @test solve(ml, cl, links; factor = fp) == solve(ml, cl, links)
         update!(ml; values_only = true)
-        @test _sp_events(() -> solve(ml, cl, links; factor = fp)) == [:refactor]
+        @test _sp_events(() -> fp, () -> solve(ml, cl, links; factor = fp)) == [:refactor]
         ml.nodes[3].position = (0.6, 0.0, 3.0)                 # moved without update!
         @test_throws ArgumentError solve(ml, cl, links; factor = fp)
     end
@@ -486,7 +484,7 @@ end
         solve!(ml, links; reprocess = false)
         f = ml._factor
         cl = [ml.loads]
-        @test isempty(_sp_events(() -> solve(ml, cl, links)))
+        @test isempty(_sp_events(() -> ml._factor, () -> solve(ml, cl, links)))
         @test solve(ml, cl, links)[1] == ml.u
         @test ml._factor === f
         ml.nodes[3].position = (0.6, 0.0, 3.0)

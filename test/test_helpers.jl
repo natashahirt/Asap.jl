@@ -26,3 +26,25 @@ function planarize_xy!(model)
     foreach(el -> el.Ψ = 0.0, model.frame_elements)
     return model
 end
+
+"""
+    factor_events(action, getf) -> (kinds, value)
+
+The factorizations `action()` ran on the `StiffnessFactor` that `getf()` returns, seen
+from the factor itself (review step 3 A, D3: replaces the deleted analysis log): `[]` when
+`getf()` is afterwards the same factor holding the same CHOLMOD/UMFPACK object at the same
+generation (used as it was); `[:refactor]` when it is the same factor and factor object at
+a new generation (refactored in place on its stored symbolic analysis); `[:factor]` when
+there was no factor before, or it is another `StiffnessFactor` or holds another factor
+object (the factor ladder ran). `value` is what `action()` returned. A refactor at an
+unchanged generation (a factor with a geometric stiffness) shows as `[]`.
+"""
+function factor_events(action, getf)
+    f0 = getf()
+    F0, g0 = f0 === nothing ? (nothing, 0) : (f0.factor, f0.generation)
+    v = action()
+    f1 = getf()
+    kinds = (f0 === nothing || f1 !== f0 || f1.factor !== F0) ? [:factor] :
+            f1.generation == g0 ? Symbol[] : [:refactor]
+    return kinds, v
+end
