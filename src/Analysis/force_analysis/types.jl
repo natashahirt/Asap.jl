@@ -1,16 +1,20 @@
 
 # =============================================================================
-# Helper: rotate a 3-vector from global to local with beam sign convention
+# Helper: a global load vector in local axes, transverse components negated
 # =============================================================================
 
 """
-    _rotate_to_local(Rv, g1, g2, g3)
+    _to_local_flip_yz(Rv, g1, g2, g3) -> (wx, −wy, −wz)
 
-Rotate global vector (g1,g2,g3) into the local frame using the 3×3 rotation
-sub-block `Rv = @view element.R[1:3,1:3]`.  Returns `(wx, wy, wz)` with the
-beam sign convention (y,z flipped).
+The global vector (g1, g2, g3) in the element's local axes, `Rv = element.R[1:3, 1:3]`
+(rows x, y, z), with the **y and z components negated**: returns
+`(x·g, −(y·g), −(z·g))`. The closed-form member-load fields (`VLine`, `MLine`, `DLine`,
+`VPoint`, … in `force_functions.jl`, and the tributary fields) take a transverse load
+as positive along local −y / −z and an axial load as positive along +x; this helper puts
+a global load into that form, and only that (conventions C-7). It is not a rotation:
+for the plain local components use `Rv * g`.
 """
-@inline function _rotate_to_local(Rv, g1, g2, g3)
+@inline function _to_local_flip_yz(Rv, g1, g2, g3)
     @inbounds begin
         wx =  Rv[1,1]*g1 + Rv[1,2]*g2 + Rv[1,3]*g3
         wy = -(Rv[2,1]*g1 + Rv[2,2]*g2 + Rv[2,3]*g3)

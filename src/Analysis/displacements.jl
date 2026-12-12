@@ -71,7 +71,7 @@ function accumulatedisp!(
     v1 = load.value[1]
     v2 = load.value[2]
     v3 = load.value[3]
-    _, wy, wz = _rotate_to_local(ep.Rv, v1, v2, v3)
+    _, wy, wz = _to_local_flip_yz(ep.Rv, v1, v2, v3)
     el = load.element::Element{R}   # concrete: the release kernels dispatch statically
 
     @inbounds for i in eachindex(xvals)
@@ -100,7 +100,7 @@ function accumulatedisp!(
     v1 = load.value[1]
     v2 = load.value[2]
     v3 = load.value[3]
-    _, py, pz = _rotate_to_local(ep.Rv, v1, v2, v3)
+    _, py, pz = _to_local_flip_yz(ep.Rv, v1, v2, v3)
     el = load.element::Element{R}   # concrete: the release kernels dispatch statically
 
     @inbounds for i in eachindex(xvals)
@@ -135,7 +135,7 @@ function accumulatedisp!(
     L = ep.L
 
     d1, d2, d3 = load.direction
-    _, uy, uz = _rotate_to_local(ep.Rv, d1, d2, d3)
+    _, uy, uz = _to_local_flip_yz(ep.Rv, d1, d2, d3)
     w = intensities(load)
     positions = load.positions
 

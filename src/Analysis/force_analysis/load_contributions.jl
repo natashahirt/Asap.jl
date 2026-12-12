@@ -45,7 +45,7 @@ function accumulate_force!(load::TributaryLoad{R},
     mag = magof(load)
     L = ep.L
     d1, d2, d3 = load.direction
-    ux, uy, uz = _rotate_to_local(ep.Rv, d1, d2, d3)
+    ux, uy, uz = _to_local_flip_yz(ep.Rv, d1, d2, d3)
     w = mag.widths .* mag.pressure
     positions = mag.positions
     z = zero(promote_type(typeof(L), eltype(w), eltype(positions)))
@@ -189,7 +189,7 @@ function accumulate_force!(load::LineLoad{R},
     v1 = mag[1]
     v2 = mag[2]
     v3 = mag[3]
-    wx, wy, wz = _rotate_to_local(ep.Rv, v1, v2, v3)
+    wx, wy, wz = _to_local_flip_yz(ep.Rv, v1, v2, v3)
 
     @inbounds for (j, x) in enumerate(xvals)
         P[j]  += PLine(wx, L, x)
@@ -228,7 +228,7 @@ function accumulate_force!(load::PointLoad{R},
     v1 = mag[1]
     v2 = mag[2]
     v3 = mag[3]
-    px, py, pz = _rotate_to_local(ep.Rv, v1, v2, v3)
+    px, py, pz = _to_local_flip_yz(ep.Rv, v1, v2, v3)
 
     @inbounds for (j, x) in enumerate(xvals)
         P[j]  += PPoint(px, L, x, frac)
