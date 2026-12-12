@@ -158,6 +158,22 @@ end
         refactor!(f, m; geometric_stiffness = kg(0.25))
         @test solve(f, F) == solve(factor_stiffness(m; geometric_stiffness = kg(0.25)), F)
 
+        # The pivot threshold applies with K_G. Deflate S's smallest free-DOF eigenvalue λ
+        # to ε·λ: S − (1 − ε)λ φφᵀ (φ its unit eigenvector), near-singular in one mode.
+        # Cholesky succeeds at ε = 1e-11 (checked), so only PIVOT_RTOL refuses it (smallest
+        # d²/K_pp 1.7e-12, measured); at ε = 1e-6 it is 1.7e-7 and the factor is accepted.
+        fr = m.freeDOFs
+        ev = eigen(Symmetric(Matrix(m.S[fr, fr])))
+        λ, φ = ev.values[1], ev.vectors[:, 1]
+        function kgd(ε)
+            Kg = zeros(m.nDOFs, m.nDOFs)
+            Kg[fr, fr] = -(1 - ε) * λ * (φ * φ')
+            return sparse(Kg)
+        end
+        @test issuccess(cholesky(Symmetric((m.S + kgd(1e-11))[fr, fr]); check = false))
+        e = _mech_err(() -> factor_stiffness(m; geometric_stiffness = kgd(1e-11)))
+        @test e isa AsapAnalysisError && e.kind === :indefinite
+        @test factor_stiffness(m; geometric_stiffness = kgd(1e-6)) isa Asap.StiffnessFactor
     end
 
     # A throw from a fresh factor (the K_G pattern changed) leaves the factor refused: a
