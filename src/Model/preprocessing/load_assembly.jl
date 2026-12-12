@@ -183,7 +183,8 @@ end
     populate_loads!(model::Model)
 
 Generate the nodal force vectors `model.P` (external) and `model.Pf` (fixed-end) and
-record the loads' inputs (`_record_loads!`).
+record the loads' inputs (`_record_loads!`). A non-finite entry throws `ArgumentError`
+naming the load (`_throw_nonfinite_load`).
 """
 function populate_loads!(model::Model)
     fill!(model.P, 0.0)
@@ -192,7 +193,30 @@ function populate_loads!(model::Model)
     for load in model.loads
         populate_load!(model, load)
     end
+    (all(isfinite, model.P) && all(isfinite, model.Pf)) ||
+        _throw_nonfinite_load(model.loads, length(model.P), "populate_loads!")
     _record_loads!(model)
+end
+
+"""
+    _throw_nonfinite_load(loads, n, who)
+
+The assembled loads have a non-finite entry: assemble each load alone (length-`n`
+vectors) and throw `ArgumentError` naming the first whose nodal forces are not finite.
+A non-finite load passes every `demand ≤ capacity` comparison downstream, so it is
+refused where loads are assembled.
+"""
+@noinline function _throw_nonfinite_load(loads, n::Int, who::String)
+    q = zeros(n)
+    buf = zeros(12)
+    for (k, load) in enumerate(loads)
+        fill!(q, 0.0)
+        load isa ElementLoad ? populate_load!(q, load, buf) : populate_load!(q, load)
+        all(isfinite, q) || throw(ArgumentError(
+            "$who: load $k ($(nameof(typeof(load)))) has a non-finite value or gives " *
+            "non-finite nodal forces."))
+    end
+    throw(ArgumentError("$who: the assembled loads are not finite (their sum overflows)."))
 end
 
 # =============================================================================

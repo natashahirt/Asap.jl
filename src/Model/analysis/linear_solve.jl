@@ -226,6 +226,7 @@ end
 
 The full-length right-hand side of one basis column: `p − pf` (written into `p`) from
 the load kernels in load order, or `Gᵀ (p − pf)` (a new vector) when `G` ties slaves.
+A non-finite entry throws `ArgumentError` naming the load (`_throw_nonfinite_load`).
 `load_matrix` restricts it to the solve DOFs; the reaction rows of `recovery_map` read
 it at the restrained DOFs; `solve_condensed` takes it with `G = nothing`.
 """
@@ -235,6 +236,7 @@ function _basis_rhs!(p::Vector{Float64}, pf::Vector{Float64}, loads::AbstractVec
     fill!(pf, 0.0)
     _assemble_basis_column!(p, pf, loads, buf)
     p .-= pf
+    all(isfinite, p) || _throw_nonfinite_load(loads, length(p), "load assembly")
     return G === nothing ? p : transpose(G) * p
 end
 
@@ -406,26 +408,34 @@ end
 """
     _check_spd(F, K, model, dofs, has_geometric)
 
-Throw unless the Cholesky factor `F` of K succeeded with every pivot above
-[`PIVOT_RTOL`](@ref). Without a geometric stiffness the failure is localised
-(`_throw_singular`, `_throw_mechanism`; Register A-10). With one (K = S + K_G), a failure
-means the axial forces are at or above an elastic critical load, or S itself is singular,
-and throws kind `:indefinite` (`_throw_buckled`; Register A-80b), or `ArgumentError` when
-that failure comes with a non-finite entry in K. (A non-finite K that factors without a
-failing pivot gives non-finite displacements; P-Δ refuses those.)
+Throw unless K is finite and the Cholesky factor `F` of K succeeded with every pivot
+above [`PIVOT_RTOL`](@ref). A non-finite entry throws `ArgumentError` naming its DOF
+(`_throw_nonfinite_stiffness`): CHOLMOD can report success on NaN pivots, and a NaN
+result passes every `demand ≤ capacity` comparison. Without a geometric stiffness a
+failure is localised (`_throw_singular`, `_throw_mechanism`; Register A-10). With one
+(K = S + K_G), a failure means the axial forces are at or above an elastic critical load,
+or S itself is singular, and throws kind `:indefinite` (`_throw_buckled`; Register A-80b).
 """
 function _check_spd(F, K, model::Model, dofs::Vector{Int}, has_geometric::Bool)
+    all(isfinite, K.data.nzval) || _throw_nonfinite_stiffness(K, model, dofs)
     if has_geometric
         issuccess(F) && isempty(_small_pivots(F, K)) && return nothing
-        all(isfinite, K.data.nzval) || throw(ArgumentError(
-            "factor_stiffness: S + K_G has non-finite entries; the stiffness or the axial " *
-            "forces K_G is built from (the loads) are not finite."))
         _throw_buckled(model)
     end
     issuccess(F) || _throw_singular(K, model, dofs)
     bad = _small_pivots(F, K)
     isempty(bad) || _throw_mechanism(model, dofs, bad)
     return nothing
+end
+
+@noinline function _throw_nonfinite_stiffness(K, model::Model, dofs::Vector{Int})
+    A = K.data
+    k = findfirst(!isfinite, A.nzval)
+    g = dofs[A.rowval[k]]
+    i = findfirst(nd -> g in nd.globalID, model.nodes)
+    throw(ArgumentError("factor_stiffness: the stiffness has a non-finite entry ($(A.nzval[k])) " *
+        "at global DOF $g (node $i, id :$(model.nodes[i].id)); a section, material, spring, " *
+        "shell or geometric-stiffness value (the axial forces it is built from) is not finite."))
 end
 
 @noinline _throw_buckled(model::Model) = throw(AsapAnalysisError(:indefinite,

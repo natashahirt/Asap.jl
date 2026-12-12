@@ -332,4 +332,36 @@ end
         e = check(m; exclude_shells = true)
         @test e.data.nodes ⊆ [1, 2] && all(==(4), e.data.local_dofs)   # rx at a beam end
     end
+
+    # A NaN passes every `demand ≤ capacity` comparison, so a non-finite stiffness or load
+    # must throw where it enters (section, spring and load constructors accept NaN), not
+    # come out as NaN demands. CHOLMOD reports success on NaN pivots, so the factor checks K.
+    @testset "a non-finite stiffness or load throws, naming where it is" begin
+        msg(f) = try; f(); ""; catch e; e isa ArgumentError ? sprint(showerror, e) : "not an ArgumentError"; end
+        good = Section(0.01, 200e9, 77e9, 1e-4, 2e-4, 1.5e-4, 7850.0)
+        function cant(sec; loads = nothing)
+            a = Node([0.0, 0.0, 0.0], :fixed, :a); b = Node([3.0, 0.0, 0.0], :free, :tip)
+            el = Element(a, b, sec)
+            ld = loads === nothing ? Asap.AbstractLoad[NodeForce(b, [0.0, 0.0, -1e3])] : loads(b, el)
+            return Model([a, b], Element[el], ld)
+        end
+        # stiffness: a NaN section, and a NaN geometric stiffness on a sound S
+        m = cant(Section(0.01, 200e9, 77e9, NaN, 2e-4, 1.5e-4, 7850.0)); process!(m)
+        @test occursin(r"non-finite entry \(NaN\) at global DOF \d+ \(node 2, id :tip\)", msg(() -> factor_stiffness(m)))
+        m = cant(good); process!(m)
+        kg = spzeros(m.nDOFs, m.nDOFs); kg[m.nodes[2].globalID[3], m.nodes[2].globalID[3]] = NaN
+        @test occursin("non-finite entry (NaN)", msg(() -> factor_stiffness(m; geometric_stiffness = kg)))
+        # refactor! in place checks the same way
+        f = factor_stiffness(m; geometric_stiffness = spzeros(m.nDOFs, m.nDOFs))
+        @test occursin("non-finite entry (NaN)", msg(() -> refactor!(f, m; geometric_stiffness = kg)))
+        # loads: the pure path (node and member loads) and the legacy assembly
+        f = factor_stiffness(m)
+        b, el = m.nodes[2], m.frame_elements[1]
+        @test occursin("load assembly: load 2 (NodeForce)",
+                       msg(() -> load_matrix(m, f, [[NodeForce(b, [1.0, 0.0, 0.0]), NodeForce(b, [0.0, NaN, 0.0])]])))
+        @test occursin("load 1 (LineLoad)", msg(() -> load_matrix(m, f, [[LineLoad(el, [0.0, 0.0, Inf])]])))
+        @test load_matrix(m, f, [[LineLoad(el, [0.0, 0.0, -1e3])]]) |> F -> all(isfinite, F)
+        mn = cant(good; loads = (b, el) -> Asap.AbstractLoad[PointLoad(el, 0.5, [0.0, NaN, 0.0])])
+        @test occursin("populate_loads!: load 1 (PointLoad)", msg(() -> process!(mn)))
+    end
 end
