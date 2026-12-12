@@ -436,14 +436,16 @@ _dK_element(el::AbstractElement, ::_SeedIndex, ::_FrameKBuffers) = throw(Argumen
 
 """
 Which loads each seed target moves, built once per call from `model.loads`:
-`by_node` (a load whose nodal forces depend on the node's position), and each load's
-first position. A load listed k times in `model.loads`
+`by_node` (a load whose nodal forces depend on the node's position), each load's
+first position `pos`, and `next[k]`, the position of the next listing of load `k`'s
+load (0: none). A load listed k times in `model.loads`
 is assembled k times, so each listing is evaluated (a magnitude seed then counts it k
 times, as the assembly does).
 """
 struct _LoadIndex
     loads::Vector{AbstractLoad}
     pos::IdDict{AbstractLoad, Int}
+    next::Vector{Int}
     by_node::IdDict{Node, Vector{Int}}
 end
 
@@ -451,9 +453,13 @@ _push_dep!(d::IdDict, key, k::Int) = push!(get!(() -> Int[], d, key), k)
 
 function _LoadIndex(loads)
     ls = AbstractLoad[loads...]
-    idx = _LoadIndex(ls, IdDict{AbstractLoad, Int}(), IdDict{Node, Vector{Int}}())
+    idx = _LoadIndex(ls, IdDict{AbstractLoad, Int}(), zeros(Int, length(ls)), IdDict{Node, Vector{Int}}())
+    last = IdDict{AbstractLoad, Int}()
     for (k, load) in enumerate(ls)
         haskey(idx.pos, load) || (idx.pos[load] = k)  # first listing
+        k0 = get(last, load, 0)
+        k0 == 0 || (idx.next[k0] = k)                 # chain the listings of one load
+        last[load] = k
         _index_load!(idx, load, k)
     end
     return idx
@@ -486,8 +492,10 @@ function _touched_loads(lidx::_LoadIndex, s::ParameterSeed; strict::Bool = true)
                 "ParameterSeed: a seeded $(nameof(typeof(ld))) is not a load of the model."))
             continue
         end
-        for k in k0:length(lidx.loads)               # every listing of it
-            lidx.loads[k] === ld && push!(ks, k)
+        k = k0
+        while k != 0                                 # every listing of it
+            push!(ks, k)
+            k = lidx.next[k]
         end
     end
     for (n, dx) in s.nodes
@@ -866,6 +874,32 @@ function _basis_tangent_rhs(model::Model, f::StiffnessFactor,
                             U::StridedMatrix{Float64},
                             basis::AbstractVector{<:AbstractVector{<:AbstractLoad}},
                             seeds::AbstractVector{ParameterSeed}, who::String)
+    X, ctx, lidxs, buf = _basis_sens_setup(model, f, U, basis, seeds, who)
+    rhs = zeros(model.nDOFs, length(basis), length(seeds))
+    for (j, s) in enumerate(seeds)
+        _foreach_basis_rhs(ctx, lidxs, s, X, buf) do gid, v, b
+            if b === nothing
+                @views rhs[gid, :, j] .+= v           # −(dK/dp) u, every column at once
+            else
+                @views rhs[gid, b, j] .+= v           # dF_b/dp
+            end
+        end
+    end
+    return rhs
+end
+
+"""
+    _basis_sens_setup(model, f, U, basis, seeds, who) -> (X, ctx, lidxs, buf)
+
+The checks of the basis-path sensitivities (the basis methods of
+[`displacement_tangent`](@ref) and [`displacement_adjoint`](@ref)) and what their term
+loop reads: `X = full_displacements(f, U)`, the element context, one `_LoadIndex` per
+basis column (`nothing` when no seed can move a load) and the dual kernel buffers.
+"""
+function _basis_sens_setup(model::Model, f::StiffnessFactor,
+                           U::StridedMatrix{Float64},
+                           basis::AbstractVector{<:AbstractVector{<:AbstractLoad}},
+                           seeds::AbstractVector{ParameterSeed}, who::String)
     _require_tangent_backend()
     model.processed || throw(ArgumentError("$who: process! the model first."))
     (isempty(f.links) && !f.has_geometric && !f.exclude_shells && isempty(f.hold)) ||
@@ -880,33 +914,42 @@ function _basis_tangent_rhs(model::Model, f::StiffnessFactor,
     for (b, loads) in enumerate(basis), load in loads
         _check_basis_load(model, load, b, who)
     end
-    for s in seeds, (ld, _) in s.loads
-        any(loads -> any(l -> l === ld, loads), basis) || throw(ArgumentError(
+    lidxs = any(_may_touch_loads, seeds) ? [_LoadIndex(loads) for loads in basis] : nothing
+    for s in seeds, (ld, _) in s.loads                # a seed with loads makes `lidxs` (`_may_touch_loads`)
+        any(lidx -> haskey(lidx.pos, ld), lidxs) || throw(ArgumentError(
             "ParameterSeed: a seeded $(nameof(typeof(ld))) is not a load of any basis column."))
     end
     X = full_displacements(f, U)
     ctx = _SensContext(model.nodes, _sens_elements(model))
     buf = _FrameKBuffers(typeof(_tangent_number(0.0, 0.0)))
-    lidxs = any(_may_touch_loads, seeds) ? [_LoadIndex(loads) for loads in basis] : nothing
-    rhs = zeros(model.nDOFs, nb, length(seeds))
-    for (j, s) in enumerate(seeds)
-        _foreach_rhs(ctx, nothing, s, X, buf) do gid, v, _
-            @views rhs[gid, :, j] .+= v               # −(dK/dp) u, every column at once
-        end
-        lidxs === nothing && continue
-        idx = _SeedIndex(s)
-        for b in 1:nb
-            lidx = lidxs[b]
-            _check_zone_seeds(lidx, s, idx)
-            for k in _touched_loads(lidx, s; strict = false)
-                load = lidx.loads[k]
-                _dF_load(load, idx, get(idx.loads, load, _ZERO_LOAD_SEED)) do gid, v, _
-                    @views rhs[gid, b, j] .+= v       # dF_b/dp
-                end
+    return X, ctx, lidxs, buf
+end
+
+"""
+    _foreach_basis_rhs(g, ctx, lidxs, s, X, buf)
+
+Seed `s`'s right-hand sides `dF_b/dp − (dK/dp) u_b` of every basis column, term by term,
+the one body of the basis tangent and adjoint: `g(gid, v, nothing)` with `v` an
+element's −(dK_e/dp) u block for every column at once (|gid| × nb), then `g(gid, v, b)`
+with `v` one load's dF/dp for column `b`.
+"""
+function _foreach_basis_rhs(g, ctx::_SensContext, lidxs, s::ParameterSeed,
+                            X::Matrix{Float64}, buf::_FrameKBuffers)
+    _foreach_rhs(ctx, nothing, s, X, buf) do gid, v, _
+        g(gid, v, nothing)
+    end
+    lidxs === nothing && return nothing
+    idx = _SeedIndex(s)
+    for (b, lidx) in enumerate(lidxs)
+        _check_zone_seeds(lidx, s, idx)
+        for k in _touched_loads(lidx, s; strict = false)
+            load = lidx.loads[k]
+            _dF_load(load, idx, get(idx.loads, load, _ZERO_LOAD_SEED)) do gid, v, _
+                g(gid, v, b)
             end
         end
     end
-    return rhs
+    return nothing
 end
 
 """
@@ -918,27 +961,65 @@ entry j is the part of dJ/dp_j that flows through u,
 
     K λ = ∂J/∂u,      dJ/dp_j = λᵀ (dF/dp_j − (dK/dp_j) u),
 
-with one back-substitution for λ on the caller's factor `f` (K is symmetric), and
-λᵀ (dF/dp_j − (dK/dp_j) u) accumulated element by element and load by load over the
-elements and loads seed j touches. `dJdu` is ∂J/∂u over all `nDOFs`; its fixed-DOF entries do not
-matter (u is fixed there). An explicit dependence of J on p (∂J/∂p) is not included:
-add it. Same `f`, `u`, requirements and errors as [`displacement_tangent`](@ref).
+with F = P − Pf over `model.loads`. `dJdu` is ∂J/∂u over all `nDOFs`; its fixed-DOF
+entries do not matter (u is fixed there). An explicit dependence of J on p (∂J/∂p) is not
+included: add it. Same `f`, `u`, requirements and errors as
+[`displacement_tangent`](@ref). It is the basis method below on the one column
+`model.loads`, with `u` on the solve DOFs (u is zero on the fixed DOFs, as every linear
+solve writes it), after the checks that `u` belongs to the loads as assembled now (one
+adjoint body); a seeded load outside `model.loads` is refused as "not a load of any basis
+column".
 """
 function displacement_adjoint(model::Model, f::StiffnessFactor,
                               u::Vector{Float64}, dJdu::AbstractVector{<:Real},
                               seeds::AbstractVector{ParameterSeed})
     length(dJdu) == model.nDOFs || throw(DimensionMismatch(
         "displacement_adjoint: dJdu has length $(length(dJdu)); the model has $(model.nDOFs) DOFs."))
-    ctx, lidx, buf = _sensitivity_state(model, f, u, seeds)
-    _check_consumer_factor(f, model, "displacement_adjoint")
+    length(u) == model.nDOFs || throw(DimensionMismatch(
+        "sensitivity: u has length $(length(u)); the model has $(model.nDOFs) DOFs."))
+    model.processed || throw(ArgumentError("sensitivity: process! and solve! the model first."))
+    _check_stored_loads(model)
     dofs = f.dofs
-    λ = zeros(model.nDOFs)                            # zero on fixed DOFs
-    λ[dofs] = solve(f, Vector{Float64}(dJdu[dofs]))
+    return displacement_adjoint(model, f, reshape(u[dofs], :, 1), [model.loads],
+                                reshape(Vector{Float64}(dJdu[dofs]), :, 1), seeds)
+end
+
+"""
+    displacement_adjoint(model, f::StiffnessFactor, U::StridedMatrix{Float64}, basis,
+                         dJdU::AbstractMatrix, seeds::AbstractVector{ParameterSeed})
+        -> Vector{Float64}
+
+Adjoint-mode sensitivities of a scalar J of the pure-path displacements
+`U = solve(f, load_matrix(model, f, basis))` (solve DOFs × basis columns), with
+`dJdU = ∂J/∂U` of the same size: entry j is the part of dJ/dp_j that flows through U,
+
+    K λ_b = ∂J/∂u_b,      dJ/dp_j = Σ_b λ_bᵀ (dF_b/dp_j − (dK/dp_j) u_b),
+
+`u_b = full_displacements(f, U)[:, b]`, F_b = P − Pf over basis column `b`'s loads.
+One multi-RHS back-substitution on `f` gives every λ_b; each seed's right-hand sides are
+then accumulated term by term against λ (`_foreach_basis_rhs`, the terms of the basis
+`displacement_tangent`), with no `nDOFs × nb × ns` array. So one call serves one scalar
+output for every seed (for example one recovered force against a magnitude seed on each
+member's load), where the tangent serves one seed for every output. An explicit
+dependence of J on p is not included: add it (for a recovered member force, the
+member-load term on the row's own element, `RecoveryMap.C`). Same seeds, requirements
+and errors as the basis `displacement_tangent`; `DimensionMismatch` when `dJdU` is not
+the size of `U`.
+"""
+function displacement_adjoint(model::Model, f::StiffnessFactor, U::StridedMatrix{Float64},
+                              basis::AbstractVector{<:AbstractVector{<:AbstractLoad}},
+                              dJdU::AbstractMatrix{<:Real}, seeds::AbstractVector{ParameterSeed})
+    who = "displacement_adjoint"
+    X, ctx, lidxs, buf = _basis_sens_setup(model, f, U, basis, seeds, who)
+    size(dJdU) == size(U) || throw(DimensionMismatch(
+        "$who: dJdU is $(size(dJdU)); expected $(size(U)) (the size of U)."))
+    Λ = zeros(model.nDOFs, length(basis))            # zero on fixed DOFs
+    Λ[f.dofs, :] = solve(f, Matrix{Float64}(dJdU))
     out = zeros(length(seeds))
     for (j, s) in enumerate(seeds)
         acc = Ref(0.0)
-        _foreach_rhs(ctx, lidx, s, u, buf) do gid, v, _
-            acc[] += dot(view(λ, gid), v)
+        _foreach_basis_rhs(ctx, lidxs, s, X, buf) do gid, v, b
+            acc[] += b === nothing ? dot(view(Λ, gid, :), v) : dot(view(Λ, gid, b), v)
         end
         out[j] = acc[]
     end

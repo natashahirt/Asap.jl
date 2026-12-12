@@ -1,12 +1,12 @@
 # Register A-9 G2 (0010 §3.3): the basis-shaped displacement tangent and the demand
-# tangent dD = R·dU + dR·U + dC on the pure path.
+# tangent dD = R·dU + dR·U + dC on the pure path; and the basis adjoint (menegroth 0038).
 #
 # Oracles: (1) central finite differences of U and D, each model rebuilt at p ± h (no
 # shared state with the tangent); (2) closed forms: two crossed simply supported beams
 # (stiffness shares, the ToyGrillage oracle of menegroth 0029 D193) and a propped
 # cantilever under UDL; (3) the single-case `displacement_tangent` on a one-column basis.
 
-using Test, Asap, LinearAlgebra, ForwardDiff
+using Test, Asap, LinearAlgebra, ForwardDiff, Random
 
 # ---------------------------------------------------------------------------------------
 # A 3-D portal with every member load type, a load on a support and a spring. Parameters
@@ -194,5 +194,67 @@ const _BT_NAMES = (:A_beam, :E_beam, :Ix_col, :Iy_col, :w_z, :p_trib, :F_x, :P_y
         U2 = solve(f2, load_matrix(m2, f2, b2))
         @test_throws ArgumentError demand_tangent(m2, f2, rm2, U2, zeros(size(U2)..., 0), b2,
                                                   ParameterSeed[])
+    end
+end
+
+# The basis method of `displacement_adjoint` (menegroth proposal 0038 §6.2): one scalar
+# J = Σ dJdU .* U against every seed. Oracles: (1) the basis tangent, transposed;
+# (2) the single-case (stateful) adjoint on the same loads split over two columns;
+# (3) central finite differences of J, the model rebuilt at p ± h.
+@testset "basis displacement_adjoint" begin
+    m, basis, _ = _bt_portal()
+    f = factor_stiffness(m)
+    U = solve(f, load_matrix(m, f, basis))
+    seeds = [_bt_seed(m, n) for n in _BT_NAMES]
+    dJdU = randn(Xoshiro(20261212), size(U))
+    g = displacement_adjoint(m, f, U, basis, dJdU, seeds)
+    dU = displacement_tangent(m, f, U, basis, seeds)
+    @test length(g) == length(seeds)
+
+    # (1) Both exact; they differ only in the order of operations, Σ dJdUᵀ (K⁻¹ r) against
+    # (K⁻¹ dJdU)ᵀ r: round-off of order eps·cond(K_ff) (as test_implicit_adjoint.jl).
+    @testset "equals the basis tangent, transposed: $(name)" for (j, name) in enumerate(_BT_NAMES)
+        @test isapprox(g[j], sum(dJdU .* dU[:, :, j]); rtol = 1e-8)
+    end
+
+    # (2) The single-case method on `model.loads` against the basis method with those
+    # loads split over two columns and the same ∂J/∂u on each: Σ_b λᵀ r_b = λᵀ r. The
+    # stateful method is the basis method on one column, so this checks the column sum
+    # and the stateful wrapper's restriction to the solve DOFs. Bound: the column split
+    # changes only the summation order, a few eps of Σ|λ_i r_i| ≤ 1e-12·max|g|.
+    @testset "agrees with the single-case method" begin
+        ms, _, _ = _bt_portal()
+        solve!(ms)
+        fs = factor_stiffness(ms)
+        ss = [_bt_seed(ms, n) for n in _BT_NAMES]
+        c = randn(Xoshiro(20261213), ms.nDOFs)
+        gs = displacement_adjoint(ms, fs, ms.u, c, ss)
+        split = [ms.loads[1:2], ms.loads[3:end]]
+        Us = solve(fs, load_matrix(ms, fs, split))
+        gb = displacement_adjoint(ms, fs, Us, split, hcat(c[fs.dofs], c[fs.dofs]), ss)
+        @test isapprox(gb, gs; rtol = 0, atol = 1e-12 * maximum(abs, gs))
+        @test all(!iszero, gs)
+    end
+
+    # (3) As the tangent's finite differences above (h = 1e-6·p, central): truncation
+    # O(h²), under 1e-6 of the derivative; rounding of the two solves, which do not
+    # cancel in a random-weighted J, is covered by the same floor as there,
+    # 1e-9·Σ|dJdU .* U|/|p| (A_beam: |dJ/dA| = 2.8e-6 against that floor 5e-9 order).
+    J(p) = sum(dJdU .* _bt_UD(p)[1])
+    Jscale = sum(abs, dJdU .* U)
+    @testset "finite differences: $(name)" for (j, name) in enumerate(_BT_NAMES)
+        p0 = getfield(_BT_P0, name)
+        h = 1e-6 * abs(p0)
+        fd = (J(merge(_BT_P0, NamedTuple{(name,)}((p0 + h,)))) -
+              J(merge(_BT_P0, NamedTuple{(name,)}((p0 - h,))))) / 2h
+        @test isapprox(g[j], fd; rtol = 1e-6, atol = 1e-9 * Jscale / abs(p0))
+        @test abs(g[j]) > 1e-9 * Jscale / abs(p0)      # the floor does not swallow it
+    end
+
+    @testset "refusals" begin
+        @test_throws DimensionMismatch displacement_adjoint(m, f, U, basis, dJdU[:, 1:2], seeds)
+        stray = NodeForce(m.nodes[3], [1.0, 0.0, 0.0])
+        @test_throws ArgumentError displacement_adjoint(m, f, U, basis, dJdU,
+                                                        [ParameterSeed(loads = [stray => [1.0, 0, 0]])])
     end
 end
