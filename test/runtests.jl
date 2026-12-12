@@ -93,6 +93,7 @@ include("test_helpers.jl")
         include("integration_and_api/test_recovery_map.jl")
         include("integration_and_api/test_recovery_map_shells.jl")   # A-8 piece 4
         include("integration_and_api/test_cell_unit_basis.jl")        # A-17
+        include("integration_and_api/test_low_rank.jl")              # proposal 0039
     end
     
     # =========================================================================
