@@ -19,7 +19,9 @@ An analysis failure (Register A-13). `kind` is one of [`ANALYSIS_ERROR_KINDS`](@
   `(dofs, nodes, local_dofs)`: the global DOFs whose pivots fail, the node index in
   `model.nodes` of each and its DOF there (1–6: ux, uy, uz, rx, ry, rz).
 - `:indefinite`: that stiffness is not positive semidefinite (a negative stiffness, so
-  not a mechanism). `data` is `(;)`.
+  not a mechanism); or, for a factor with a geometric stiffness, `S + K_G` is not
+  positive definite to `PIVOT_RTOL` (the loads are at or above an elastic critical load,
+  Register A-80b). `data` is `(;)`.
 - `:equilibrium`: [`check_equilibrium`](@ref) found reactions and loads out of balance.
   `data` is `(balance, model_type, about, force_residual, moment_residual, force_scale,
   moment_scale, rtol)` (`balance` `:global`; m, N, N·m).

@@ -47,8 +47,7 @@ end
 @testset "A-10 mechanism detection, A-13 AsapAnalysisError" begin
     @testset "a stable model factors by Cholesky" begin
         m = _mech_model(:ok)
-        f = factor_stiffness(m)
-        @test f.kind === :cholesky
+        @test factor_stiffness(m) isa Asap.StiffnessFactor
     end
 
     @testset "$case names one DOF per mechanism, and they hold every one" for case in
@@ -137,10 +136,27 @@ end
         @test e isa AsapAnalysisError && e.kind === :indefinite
     end
 
-    @testset "with a geometric stiffness the ladder is unchanged" begin
+    # Register A-80b: with a geometric stiffness the factor is Cholesky only, and a
+    # S + K_G that is not positive definite to PIVOT_RTOL throws :indefinite. Oracle,
+    # independent of the factor: K_G = −t·S makes S + K_G = (1 − t)·S, positive definite
+    # exactly when t < 1 (zero at t = 1, negative definite above).
+    @testset "with a geometric stiffness: Cholesky only, not positive definite throws" begin
         m = _mech_model(:ok)
-        f = factor_stiffness(m; geometric_stiffness = spzeros(m.nDOFs, m.nDOFs))
-        @test f.kind === :cholesky
+        kg(t) = -t * m.S
+        F = load_matrix(m, factor_stiffness(m), [m.loads])
+        f = factor_stiffness(m; geometric_stiffness = kg(0.5))
+        @test solve(f, F) ≈ 2 * solve(factor_stiffness(m), F) rtol = 1e-12
+        for t in (1.5, 1.0)
+            e = _mech_err(() -> factor_stiffness(m; geometric_stiffness = kg(t)))
+            @test e isa AsapAnalysisError && e.kind === :indefinite
+            @test occursin("S + K_G", e.message)
+        end
+        # refactor! in place on the stored analysis throws too, and the next refactor!
+        # factors afresh and equals a fresh factor.
+        e = _mech_err(() -> refactor!(f, m; geometric_stiffness = kg(1.5)))
+        @test e isa AsapAnalysisError && e.kind === :indefinite
+        refactor!(f, m; geometric_stiffness = kg(0.25))
+        @test solve(f, F) == solve(factor_stiffness(m; geometric_stiffness = kg(0.25)), F)
     end
 
     # Element and mesher defects the strict test catches. Before A-10 each solved by the

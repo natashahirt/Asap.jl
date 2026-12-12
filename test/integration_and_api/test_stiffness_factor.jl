@@ -56,7 +56,6 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
     @testset "the plain factor is the free-DOF stiffness solve!(model) uses" begin
         m = _sf_cantilever()
         f = factor_stiffness(m)
-        @test f.kind === :cholesky
         @test f.model === m
         @test f.G === nothing
         @test f.dofs == m.freeDOFs == f.free
