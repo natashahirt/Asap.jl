@@ -32,7 +32,7 @@ end
 
 The factorizations `action()` ran on the `StiffnessFactor` that `getf()` returns, seen
 from the factor itself (review step 3 A, D3: replaces the deleted analysis log): `[]` when
-`getf()` is afterwards the same factor holding the same CHOLMOD/UMFPACK object at the same
+`getf()` is afterwards the same factor holding the same CHOLMOD object at the same
 generation (used as it was); `[:refactor]` when it is the same factor and factor object at
 a new generation (refactored in place on its stored symbolic analysis); `[:factor]` when
 there was no factor before, or it is another `StiffnessFactor` or holds another factor

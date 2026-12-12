@@ -199,7 +199,7 @@ end
         @test m.u == u0
         @test m._factor === f0 && f0.factor === fact0 && solve(f0, F0) == U0
 
-        # refactor! of a copy at an unchanged stiffness runs the ladder afresh
+        # refactor! of a copy at an unchanged stiffness factors afresh
         c2 = deepcopy(m)
         @test first(factor_events(() -> refactor!(c2._factor, c2), () -> c2._factor)) == [:factor]
         @test c2._factor.factor !== fact0

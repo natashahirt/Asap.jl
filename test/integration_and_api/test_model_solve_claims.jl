@@ -145,8 +145,8 @@ end
 _a_issuper(F::SparseArrays.CHOLMOD.Factor) = unsafe_load(pointer(F)).is_super != 0
 
 """`refactor!` of `f` (built before the change), then: `inplace`, whether it refactored
-the stored factor object (the numeric refactor on the stored symbolic analysis; the
-ladder makes a new one), and `same`, whether it equals a fresh `factor_stiffness`
+the stored factor object (the numeric refactor on the stored symbolic analysis; a
+fresh factor is a new one), and `same`, whether it equals a fresh `factor_stiffness`
 bitwise (the same permutation, the same L entries, the same solve of the model's loads)."""
 function _a_refactor_matches(f, m)
     old = f.factor

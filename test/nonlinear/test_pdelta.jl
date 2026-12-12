@@ -245,7 +245,7 @@ using LinearAlgebra: norm
     end
 
     @testset "non-finite state throws (A-8 1d)" begin
-        # The ladder accepts a Cholesky with NaN pivots, so solve_pdelta! checks the
+        # The Cholesky factor accepts NaN pivots, so solve_pdelta! checks the
         # displacements of every iteration before writing them.
         sec = Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1e-5, 7850.0)
         n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([0.0, 0.0, 4.0], :free)

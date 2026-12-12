@@ -98,7 +98,7 @@ let
     g["process!"] = @benchmarkable process!($fm)
     g["solve!(reprocess)"] = @benchmarkable solve!($fm; reprocess = true)
     # The operation the deleted `factorize!` timed (A-8 piece 1c): refill an existing
-    # factor of the free-DOF stiffness afresh, the full ladder with no symbolic reuse
+    # factor of the free-DOF stiffness afresh, a full Cholesky with no symbolic reuse
     # (`_refactor!(f, model, nothing, false)`, as `factorize!` did on its slot). The key
     # keeps its name for the baseline.
     ff = factor_stiffness(fm)

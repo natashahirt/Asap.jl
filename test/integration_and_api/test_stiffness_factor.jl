@@ -64,7 +64,7 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
         U = f.factor \ _sf_rhs(m)
         solve!(m)
         assert_equilibrium(m)
-        @test m.u[m.freeDOFs] == U                     # same matrix, same ladder: bitwise
+        @test m.u[m.freeDOFs] == U                     # same matrix, same factorisation: bitwise
         @test m._factor isa StiffnessFactor     # the writer slot
     end
 
