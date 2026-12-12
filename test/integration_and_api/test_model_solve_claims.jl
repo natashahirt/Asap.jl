@@ -316,7 +316,7 @@ end
         link = RigidLink(b, c; release = (false, false, false, true, true, true))
         e = check(m; links = [link])
         @test sort(e.data.local_dofs) == [4, 5, 6] && all(==(3), e.data.nodes)
-        @test factor_stiffness(m; links = [RigidLink(b, c)]).kind === :cholesky   # tied fully: stable
+        @test issuccess(factor_stiffness(m; links = [RigidLink(b, c)]).factor)   # tied fully: stable
 
         # exclude_shells: the slab stiffens a frame that is a mechanism without it
         # (a beam pinned at both ends rolls about its own axis). With the slab removed
@@ -328,7 +328,7 @@ end
                          ShellTri3((n1, n3, n4), 0.2, 30e9, 0.2; ρ = 0.0)]
         m = Model([n1, n2, n3, n4], Element[beam], slab, Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, 0.0])])
         process!(m)
-        @test factor_stiffness(m).kind === :cholesky
+        @test issuccess(factor_stiffness(m).factor)
         e = check(m; exclude_shells = true)
         @test e.data.nodes ⊆ [1, 2] && all(==(4), e.data.local_dofs)   # rx at a beam end
     end

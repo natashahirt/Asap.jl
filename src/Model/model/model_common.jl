@@ -35,8 +35,8 @@ stiffness are more columns of one solve. Solves on one factor may run on many ta
 
 Fields:
 
-- `factor`, `kind`: the factor and the ladder rung that produced it (`:cholesky`,
-  `:ldlt` or `:lu`; only `:cholesky` without a geometric stiffness, A-10).
+- `factor`: the Cholesky factor (CHOLMOD), the only factorisation, with or without a
+  geometric stiffness (A-10, A-82).
 - `model`: the `Model` it was factored from (compared with `===`; a strong reference).
   Typed `Any`: `StiffnessFactor` is defined before `Model` (whose `_factor` slot holds
   one), and the reads assert what they use.
@@ -63,8 +63,7 @@ Fields:
 - `colptr`, `rowval`: the sparsity pattern of `K` (symbolic reuse only when it matches).
 """
 mutable struct StiffnessFactor
-    factor::Union{SparseArrays.CHOLMOD.Factor{Float64, Int}, SparseArrays.UMFPACK.UmfpackLU{Float64, Int}}
-    kind::Symbol
+    factor::SparseArrays.CHOLMOD.Factor{Float64, Int}
     model::Any
     positions::Vector{NTuple{3, Float64}}
     spring_k::Vector{Float64}
@@ -83,17 +82,17 @@ mutable struct StiffnessFactor
     rowval::Vector{Int}
 end
 
-# A deepcopy must not share the CHOLMOD/UMFPACK C memory: `deepcopy` of a CHOLMOD
+# A deepcopy must not share the CHOLMOD C memory: `deepcopy` of a CHOLMOD
 # `Factor` copies its raw pointer and registers no finalizer on the copy. The copy keeps
 # a reference to the original's factor object (never deep-copied, never used) and has
 # generation -1, so it can never be used numerically: `solve(f, F)`, `load_matrix`,
 # `full_displacements`, the drift-participation and linear-response core methods, the
 # sensitivities and `solve_condensed` refuse it, and `refactor!` (or the writer,
-# which refactors on a generation change) runs the factor ladder afresh instead of
+# which refactors on a generation change) factors afresh instead of
 # refactoring the shared factor in place. The record is deep-copied with the model.
 function Base.deepcopy_internal(f::StiffnessFactor, d::IdDict)
     haskey(d, f) && return d[f]::StiffnessFactor
-    c = StiffnessFactor(f.factor, f.kind, f.model, f.positions, f.spring_k, f.sections,
+    c = StiffnessFactor(f.factor, f.model, f.positions, f.spring_k, f.sections,
                         f.eccentricities, -1, f.free,
                         f.dofs, f.links, f.link_state, f.G, f.hold, f.exclude_shells,
                         f.has_geometric, f.colptr, f.rowval)

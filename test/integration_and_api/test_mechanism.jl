@@ -48,7 +48,7 @@ end
     @testset "a stable model factors by Cholesky" begin
         m = _mech_model(:ok)
         f = factor_stiffness(m)
-        @test f.kind === :cholesky
+        @test issuccess(f.factor)
     end
 
     @testset "$case names one DOF per mechanism, and they hold every one" for case in
@@ -137,10 +137,11 @@ end
         @test e isa AsapAnalysisError && e.kind === :indefinite
     end
 
-    @testset "with a geometric stiffness the ladder is unchanged" begin
+    @testset "with a zero geometric stiffness: the same Cholesky factor (A-82)" begin
         m = _mech_model(:ok)
         f = factor_stiffness(m; geometric_stiffness = spzeros(m.nDOFs, m.nDOFs))
-        @test f.kind === :cholesky
+        F = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
+        @test solve(f, F) ≈ solve(factor_stiffness(m), F) rtol = 1e-12   # stored zeros only reorder
     end
 
     # Element and mesher defects the strict test catches. Before A-10 each solved by the
