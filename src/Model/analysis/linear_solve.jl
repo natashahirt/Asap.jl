@@ -125,11 +125,13 @@ function _refactor!(f::StiffnessFactor, model::Model,
     old = f.factor
     # A deepcopy (generation -1) shares its factor object with the original: never
     # refactor that in place.
-    if reuse && f.generation >= 0 && K.data.colptr == f.colptr && K.data.rowval == f.rowval
-        # Same pattern: numeric refactor on the stored symbolic analysis. It overwrites
-        # the factor, so until `_record!` the factor is refused by every use (a throw
-        # below leaves it so; the next refactor! starts afresh).
-        f.generation = -1
+    inplace = reuse && f.generation >= 0 && K.data.colptr == f.colptr && K.data.rowval == f.rowval
+    # Until `_record!` the factor is refused by every use, so a throw below leaves it
+    # refused (a K_G change does not bump the model's generation, so the old one would
+    # still match) and the next refactor! starts afresh.
+    f.generation = -1
+    if inplace
+        # Same pattern: numeric refactor on the stored symbolic analysis.
         cholesky!(old, K; check = false)
         _check_spd(old, K, model, dofs, f.has_geometric)
         return _record!(f, model, G, dofs)
@@ -409,7 +411,8 @@ Throw unless the Cholesky factor `F` of K succeeded with every pivot above
 (`_throw_singular`, `_throw_mechanism`; Register A-10). With one (K = S + K_G), a failure
 means the axial forces are at or above an elastic critical load, or S itself is singular,
 and throws kind `:indefinite` (`_throw_buckled`; Register A-80b), or `ArgumentError` when
-K has a non-finite entry.
+that failure comes with a non-finite entry in K. (A non-finite K that factors without a
+failing pivot gives non-finite displacements; P-Δ refuses those.)
 """
 function _check_spd(F, K, model::Model, dofs::Vector{Int}, has_geometric::Bool)
     if has_geometric

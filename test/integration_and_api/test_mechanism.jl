@@ -157,6 +157,26 @@ end
         @test e isa AsapAnalysisError && e.kind === :indefinite
         refactor!(f, m; geometric_stiffness = kg(0.25))
         @test solve(f, F) == solve(factor_stiffness(m; geometric_stiffness = kg(0.25)), F)
+
+    end
+
+    # A throw from a fresh factor (the K_G pattern changed) leaves the factor refused: a
+    # K_G change does not bump the model's generation, so its old one would still match
+    # and `solve` would return the previous K_G's displacements (critic, 12 Dec 2026).
+    @testset "a refactor! with K_G that throws leaves the factor refused" begin
+        a = Node([0.0, 0.0, 0.0], :fixed); b = Node([4.0, 0.0, 0.0], :free)
+        c = Node([8.0, 0.0, 0.0], :free); d = Node([12.0, 0.0, 0.0], :free)
+        m = Model([a, b, c, d], Asap.FrameElement[Element(a, b, _MECH_SEC), Element(b, c, _MECH_SEC),
+                                                  Element(c, d, _MECH_SEC)],
+                  AbstractLoad[NodeForce(d, [0.0, 0.0, -1e3])])
+        process!(m)
+        f = factor_stiffness(m; geometric_stiffness = -0.5 * m.S)
+        F = load_matrix(m, f, [m.loads])
+        i, j = b.globalID[1], d.globalID[1]         # b and d share no element: a new entry
+        kg2 = -1.5 * m.S + sparse([i, j], [j, i], [1.0, 1.0], m.nDOFs, m.nDOFs)
+        e = _mech_err(() -> refactor!(f, m; geometric_stiffness = kg2))
+        @test e isa AsapAnalysisError && e.kind === :indefinite
+        @test_throws ArgumentError solve(f, F)
     end
 
     # Element and mesher defects the strict test catches. Before A-10 each solved by the
