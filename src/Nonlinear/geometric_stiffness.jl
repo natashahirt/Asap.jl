@@ -264,7 +264,9 @@ give dKg/dp (register A-14).
 function _frame_Kg_global(element::Element{R}, xs::AbstractVector, xe::AbstractVector, N) where {R}
     L, _, Λ = _frame_geometry(xs, xe, element.Ψ)
     Kl = local_geometric_stiffness(R, L, N)
-    T = promote_type(eltype(Kl), eltype(Λ))
+    # From L and N, not eltype(Kl): inferable when the release R is not (the K_G form
+    # depends on R, A-50), so the buffer is concretely typed.
+    T = promote_type(float(promote_type(typeof(L), typeof(N))), eltype(Λ))
     return _member_line_congruence(element, Kl, _fill_R12!(zeros(T, 12, 12), Λ), "geometric stiffness")
 end
 

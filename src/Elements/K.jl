@@ -250,14 +250,17 @@ every path that uses `Te`: stiffness, geometric stiffness, mass, recovery.
 """
 function _offset_Te!(Te::AbstractMatrix, element::Element, quantity::String)
     e = element.eccentricity
-    (e[1] == 0 && e[2] == 0) || _throw_axial_offset(element, quantity)
+    (e[1] == 0 && e[2] == 0) || _throw_axial_offset(element.id, element.elementID, e, quantity)
     return eccentricity_transformation!(Te, e...)
 end
 
-@noinline _throw_axial_offset(element, quantity::String) = throw(ArgumentError(
-    "$quantity of element (id :$(element.id), elementID $(element.elementID)) with axial " *
-    "offsets (e_start_f1, e_end_f1) = ($(element.eccentricity[1]), " *
-    "$(element.eccentricity[2])) m: the member's length and end positions are not defined " *
+# Concrete arguments (not the element), so a caller holding an abstract `Element` calls it
+# statically (no runtime dispatch on the hot path's error branch).
+@noinline _throw_axial_offset(id::Symbol, eid::Int, e::NTuple{4, Float64}, quantity::String) =
+    throw(ArgumentError(
+    "$quantity of element (id :$id, elementID $eid) with axial " *
+    "offsets (e_start_f1, e_end_f1) = ($(e[1]), " *
+    "$(e[2])) m: the member's length and end positions are not defined " *
     "for axial offsets (rigid end zones are not defined; register A-41(d)). Use transverse " *
     "offsets only."))
 

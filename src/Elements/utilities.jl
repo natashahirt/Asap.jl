@@ -159,12 +159,12 @@ end
 Length, local axes and direction cosines of a frame member from its end positions
 `xs`, `xe` (metres, 3-vectors), generic in the number type: the quantities
 `length!`, `lcs!` and `R!` store (`norm` of the chord, `_lcs_unit` of the unit chord,
-`_frame_Λ` of the stored local x).
+and those axes as rows).
 """
 function _frame_geometry(xs::AbstractVector, xe::AbstractVector, Ψ)
     d = xe .- xs
     axes = _lcs_unit(_normalize3(d), Ψ)
-    return norm(d), _lcs_vectors(axes), _frame_Λ(axes[1], Ψ)
+    return norm(d), _lcs_vectors(axes), _axes_Λ(axes)
 end
 
 """Eccentricity tuple `(e_start_f1, e_end_f1, e_f2, e_f3)`: plain numbers in m only; a

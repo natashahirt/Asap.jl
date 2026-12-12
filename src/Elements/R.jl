@@ -7,10 +7,11 @@ vector `x` and roll angle `Ψ`: the 3×3 block of `R!`, whose rows are the local
 bitwise. Generic in the number type of `x`. Throws for a member in the near-vertical band
 (`_lcs_unit`).
 """
-function _frame_Λ(x, Ψ, who = nothing)
-    ex, ey, ez = _lcs_unit(x, Ψ, who)
-    return (ex[1], ex[2], ex[3], ey[1], ey[2], ey[3], ez[1], ez[2], ez[3])
-end
+_frame_Λ(x, Ψ, who = nothing) = _axes_Λ(_lcs_unit(x, Ψ, who))
+
+"""Direction cosines Λ (row-major 9-tuple) whose rows are the local axes `axes`
+(three 3-vectors or 3-tuples)."""
+@inline _axes_Λ(a) = (a[1][1], a[1][2], a[1][3], a[2][1], a[2][2], a[2][3], a[3][1], a[3][2], a[3][3])
 
 """
     _fill_R12!(Rm, Λ) -> Rm
@@ -31,7 +32,9 @@ end
 """
     R!(element::Element)
 
-Store the 12×12 rotation of a frame element from its local x axis (`element.LCS[1]`,
-set by `lcs!`) and roll `Ψ`.
+Store the 12×12 rotation of a frame element: its 3×3 blocks are the local axes
+`element.LCS` (rows), so `R` equals the stored axes bitwise. Call it after `lcs!`
+(`process!` does), which sets the axes from the chord and roll `Ψ` and refuses a member
+in the near-vertical band; `R!` reads them and recomputes nothing.
 """
-R!(element::Element) = _fill_R12!(element.R, _frame_Λ(element.LCS[1], element.Ψ, element))
+R!(element::Element) = _fill_R12!(element.R, _axes_Λ(element.LCS))
