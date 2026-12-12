@@ -34,16 +34,31 @@ mutable struct Node
     id::Symbol
 
     function Node(position::Base.AbstractVector{<:Real}, dofs::Vector{Bool}, id = :node)
-        @assert length(position) == 3 && length(dofs) == 6 "Position vector must be in R³, DOFs must be length 6"
-        return new(NTuple{3, Float64}(position), dofs, 0, Vector{Int64}(undef, 6),
+        length(dofs) == 6 || throw(DimensionMismatch(
+            "Node :$id: dofs has $(length(dofs)) entries; a node has 6 (ux, uy, uz, rx, ry, rz)."))
+        return new(_node_position(position, id), dofs, 0, Vector{Int64}(undef, 6),
                    Float64[], Float64[], id)
     end
 
-    function Node(position::Base.AbstractVector{<:Real}, fixity::Symbol, id = :node)
-        @assert length(position) == 3 "Position vector must be in R³"
-        return new(NTuple{3, Float64}(position), copy(fixDict[fixity]), 0,
-                   Vector{Int64}(undef, 6), Float64[], Float64[], id)
-    end
+    Node(position::Base.AbstractVector{<:Real}, fixity::Symbol, id = :node) =
+        Node(position, _fixity(fixity, id), id)
+end
+
+"""The position of node `id` as a finite 3-tuple (m); throws naming the node otherwise."""
+function _node_position(position::Base.AbstractVector{<:Real}, id)
+    length(position) == 3 || throw(DimensionMismatch(
+        "Node :$id: position has $(length(position)) coordinates; a node has 3 (x, y, z in m)."))
+    all(isfinite, position) || throw(ArgumentError(
+        "Node :$id: position $(Tuple(position)) is not finite."))
+    return NTuple{3, Float64}(position)
+end
+
+"""A fresh copy of the DOF vector of the fixity symbol `fixity` (`fixDict`); throws
+naming node `id` and the known symbols for an unknown one."""
+function _fixity(fixity::Symbol, id)
+    haskey(fixDict, fixity) || throw(ArgumentError(
+        "Node :$id: unknown fixity :$fixity; choose from $(join(sort!(collect(keys(fixDict))), ", "))."))
+    return copy(fixDict[fixity])
 end
 
 """
