@@ -264,4 +264,71 @@ end
             BLAS.set_num_threads(nb)
         end
     end
+
+    @testset "a mechanism or missing support throws, naming each DOF and its node" begin
+        # Oracle, independent of the factor (as test_mechanism.jl, here on the paths it
+        # does not cover: shells, rigid links, exclude_shells): the dense matrix the
+        # factor factors (`_solve_stiffness`). The named DOFs number its nullity (one per
+        # independent mechanism), removing them leaves it positive definite, and each is
+        # reported with the node that owns it.
+        function check(m; links = RigidLink[], exclude_shells = false)
+            K, _, dofs = Asap._solve_stiffness(m, RigidLink[l for l in links], nothing,
+                                               exclude_shells, Int[])
+            A = Symmetric(Matrix(K))
+            λ = eigvals(A)
+            nullity = count(<(1e-10 * maximum(λ)), λ)
+            e = try
+                factor_stiffness(m; links = links, exclude_shells = exclude_shells); nothing
+            catch err
+                err
+            end
+            @test e isa AsapAnalysisError && e.kind === :mechanism
+            e isa AsapAnalysisError || return nothing
+            named = e.data.dofs
+            @test nullity > 0 && length(named) == nullity
+            keep = findall(d -> !(d in named), dofs)
+            @test isposdef(A[keep, keep])
+            for (g, i, k) in zip(named, e.data.nodes, e.data.local_dofs)
+                @test m.nodes[i].globalID[k] == g
+                @test occursin("node $i (id :$(m.nodes[i].id)", e.message)
+            end
+            return e
+        end
+
+        # A plate with no support: its six rigid-body motions.
+        p = _a_plate(4)
+        for nd in p.nodes
+            nd.dof = fill(true, 6)
+        end
+        empty!(p.springs)
+        process!(p)
+        e = check(p)
+        @test length(e.data.dofs) == 6
+
+        # A rigid link that ties only the translations of a node no element touches: its
+        # three rotations are free and unrestrained.
+        a = Node([0.0, 0.0, 0.0], :fixed, :a); b = Node([3.0, 0.0, 0.0], :free, :b)
+        c = Node([3.0, 0.0, 1.0], :free, :lonely)
+        sec = Section(0.01, 200e9, 77e9, 1e-4, 2e-4, 1.5e-4, 7850.0)
+        m = Model([a, b, c], Element[Element(a, b, sec)], Asap.AbstractLoad[NodeForce(b, [0.0, 0.0, -1e3])])
+        process!(m)
+        link = RigidLink(b, c; release = (false, false, false, true, true, true))
+        e = check(m; links = [link])
+        @test sort(e.data.local_dofs) == [4, 5, 6] && all(==(3), e.data.nodes)
+        @test factor_stiffness(m; links = [RigidLink(b, c)]).kind === :cholesky   # tied fully: stable
+
+        # exclude_shells: the slab stiffens a frame that is a mechanism without it
+        # (a beam pinned at both ends rolls about its own axis). With the slab removed
+        # the factor names that roll.
+        n1 = Node([0.0, 0.0, 0.0], :pinned, :p1); n2 = Node([4.0, 0.0, 0.0], :pinned, :p2)
+        n3 = Node([4.0, 3.0, 0.0], :pinned, :p3); n4 = Node([0.0, 3.0, 0.0], :pinned, :p4)
+        beam = Element(n1, n2, sec)
+        slab = ShellTri3[ShellTri3((n1, n2, n3), 0.2, 30e9, 0.2; ρ = 0.0),
+                         ShellTri3((n1, n3, n4), 0.2, 30e9, 0.2; ρ = 0.0)]
+        m = Model([n1, n2, n3, n4], Element[beam], slab, Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, 0.0])])
+        process!(m)
+        @test factor_stiffness(m).kind === :cholesky
+        e = check(m; exclude_shells = true)
+        @test e.data.nodes ⊆ [1, 2] && all(==(4), e.data.local_dofs)   # rx at a beam end
+    end
 end
