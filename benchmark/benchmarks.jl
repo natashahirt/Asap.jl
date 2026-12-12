@@ -217,6 +217,16 @@ let
         @benchmarkable displacement_adjoint($fm, f, u, $dJdu, $aseeds) setup = (solve!($fm; reprocess = true);
                                                                             f = factor_stiffness($fm); u = $fm.u)
 
+    # ---- low-rank member changes on the solved frame (proposal 0039) -------------
+    lr = SUITE["lowrank"] = BenchmarkGroup()
+    lr["changed_solve(1 removal)"] =
+        @benchmarkable changed_solve(f, $fm, ch, Fl) setup = (solve!($fm; reprocess = true);
+            f = factor_stiffness($fm); ch = [ElementChange($fm.frame_elements[2], :removed)];
+            Fl = load_matrix($fm, f, [$fm.loads])[:, 1])
+    lr["change_ranking(3848 removals)"] =
+        @benchmarkable change_ranking(f, $fm, u, $dJdu, ch) setup = (solve!($fm; reprocess = true);
+            f = factor_stiffness($fm); u = $fm.u; ch = [ElementChange(e, :removed) for e in $fm.frame_elements])
+
     # ---- modal: first 10 modes of a 5×5×4 frame (864 free DOFs, dense eigen) ------
     mm = frame_grid(5, 5, 4); process!(mm)
     SUITE["modal"] = BenchmarkGroup()

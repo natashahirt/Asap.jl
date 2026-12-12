@@ -475,21 +475,21 @@ function _add_equilibrated_drilling!(K::AbstractMatrix, gradN::AbstractMatrix, s
     kpen = kavg * Float64(scale)
     kpen > 0.0 || return K
 
-    # ω = Bω · d. Only the in-plane translations take part.
-    Bω = zeros(eltype(K), 18)
-    @inbounds for i in 1:3
-        base = (i - 1) * 6
-        Bω[base + 1] = -0.5 * gradN[i, 2]   # u
-        Bω[base + 2] =  0.5 * gradN[i, 1]   # v
+    # ω = Bω · d. Only the in-plane translations take part. Bω and Gᵢ are tuples, not
+    # arrays, so the kernel allocates nothing whatever the compiler's escape analysis
+    # decides (benchmark gate); the arithmetic is the same operation for operation.
+    T = eltype(K)
+    Bω = ntuple(Val(18)) do j
+        i, r = divrem(j - 1, 6)                    # node i + 1, DOF r + 1
+        r == 0 ? T(-0.5 * gradN[i + 1, 2]) :       # u
+        r == 1 ? T( 0.5 * gradN[i + 1, 1]) :       # v
+        zero(T)
     end
 
     # K += kpen · Σᵢ Gᵢᵀ Gᵢ with Gᵢ = e_{θzᵢ} − Bω, so Gᵢ · d = θzᵢ − ω.
-    G = zeros(eltype(K), 18)
     @inbounds for i in 1:3
-        for j in 1:18
-            G[j] = -Bω[j]
-        end
-        G[(i - 1) * 6 + 6] += 1.0
+        k = (i - 1) * 6 + 6
+        G = ntuple(j -> j == k ? T(-Bω[j] + 1.0) : -Bω[j], Val(18))
         for a in 1:18
             ga = kpen * G[a]
             iszero(ga) && continue

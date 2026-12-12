@@ -20,6 +20,10 @@ the `Unitful` methods (`AsapUnitfulExt`) convert quantities to these once.
 - **Bernoulli-Euler** (default): Set `Ay=Inf, Az=Inf` - shear-rigid, good for slender beams
 - **Timoshenko**: Set finite `Ay, Az` - shear-flexible, better for stocky beams
 
+Give both shear areas or neither: one finite and one infinite throws an `ArgumentError`
+(the stiffness is Timoshenko in both bending planes or in neither, `natural_stiffness!`;
+conventions finding C-10).
+
 For rectangular sections: `Ay ≈ Az ≈ 5/6 * A`
 For I-sections: `Ay ≈ web_area`, `Az ≈ 5/6 * flange_area`
 
@@ -46,6 +50,10 @@ struct Section
 
     function Section(A::Real, E::Real, G::Real, Ix::Real, Iy::Real, J::Real, ρ::Real;
                      Ay::Real = Inf, Az::Real = Inf)
+        isfinite(Ay) == isfinite(Az) || throw(ArgumentError(
+            "Section: shear areas (Ay, Az) = ($Ay, $Az) m²: give both finite (Timoshenko) " *
+            "or both Inf (Bernoulli–Euler). The frame stiffness is shear-flexible in both " *
+            "bending planes or in neither."))
         return new(A, E, G, Ix, Iy, J, ρ, Ay, Az)
     end
 end

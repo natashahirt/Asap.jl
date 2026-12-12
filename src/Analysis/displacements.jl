@@ -9,8 +9,9 @@ caller's [`_frame_scratch`](@ref).
 
 1. End motion: `ũ = Te·R·u_e` (`Te` only on an eccentric element, so `ũ` is the motion
    of the member ends on the offset line; axial offsets throw, `_member_Te!`), masked
-   by `etype2DOF`, with the released ends' slopes from [`release_end_rotations!`](@ref).
-   Axial: linear between `ũ₁` and `ũ₇`. Transverse: the Hermite cubic through
+   by `etype2DOF`, with the released ends' rotations from [`release_end_rotations!`](@ref).
+   Axial: linear between `ũ₁` and `ũ₇`. Transverse: [`_shape_sum`](@ref) (the Timoshenko
+   interpolation; the Hermite cubic for Bernoulli–Euler) through
    `(v₁, θ₁, v₂, θ₂)`, in the local xy plane `(ũ₂, ũ₆, ũ₈, ũ₁₂)` and in the local xz
    plane `(ũ₃, −ũ₅, ũ₉, −ũ₁₁)`.
 2. Span sag: each load's particular solution (`accumulatedisp!`), zero at both ends,
@@ -26,7 +27,9 @@ function _deflections!(out, element::Element, u_e::AbstractVector{Float64},
         ul[i] *= mask[i]
     end
     L = element.length
-    release_end_rotations!(ul, element, L)
+    ep = ElementProps(element)
+    Φy, Φz = _shear_params(ep)
+    release_end_rotations!(ul, element, L, (Φy, Φz))
 
     uX1 = ul[1];  uX2 = ul[7]
     uY1 = ul[2];  uY2 = ul[6];  uY3 = ul[8];  uY4 = ul[12]
@@ -35,20 +38,82 @@ function _deflections!(out, element::Element, u_e::AbstractVector{Float64},
     @inbounds for (i, x) in enumerate(xs)
         xL = x / L
         out.Dx[i] = (1 - xL) * uX1 + xL * uX2
-        n1 = 1 - 3xL^2 + 2xL^3
-        n2 = x * (1 - xL)^2
-        n3 = 3xL^2 - 2xL^3
-        n4 = x^2/L * (-1 + xL)
-        out.Dy[i] = n1*uY1 + n2*uY2 + n3*uY3 + n4*uY4
-        out.Dz[i] = n1*uZ1 + n2*uZ2 + n3*uZ3 + n4*uZ4
+        out.Dy[i] = _shape_sum(x, xL, L, Φy, uY1, uY2, uY3, uY4)
+        out.Dz[i] = _shape_sum(x, xL, L, Φz, uZ1, uZ2, uZ3, uZ4)
     end
 
-    ep = ElementProps(element)
     for load in loads
         accumulatedisp!(load, xs, out.Dy, out.Dz, ep)
     end
     return out
 end
+
+"""
+    _shape_sum(x, xL, L, Φ, v₁, θ₁, v₂, θ₂) -> v(x)
+
+Transverse displacement at `x` (`xL = x/L`) of a member loaded only at its ends, from
+the end displacements `v` and section rotations `θ` of one plane, with shear parameter
+`Φ` (0: the Hermite cubic). ENGINEERING JUDGMENT (derived here; the textbooks that
+tabulate it, e.g. Przemieniecki, are not in the corpus), checked against split members
+in `test/loads/test_timoshenko_fef.jl`: with no span load V is constant and M
+linear, so θ is quadratic (θ′ = M/EI) and v cubic (v′ = θ + V/(G·As)). Fitting
+v(0) = v₁, v(L) = v₂, θ(0) = θ₁, θ(L) = θ₂ gives, with μ = 1/(1 + Φ),
+N₁ = μ(1 − 3ξ² + 2ξ³ + Φ(1 − ξ)),  N₂ = μ(x(1 − ξ)² + Φx(1 − ξ)/2),
+N₃ = μ(3ξ² − 2ξ³ + Φξ),            N₄ = μ(x²/L·(ξ − 1) − Φx(1 − ξ)/2).
+With Φ = 0 these are the Hermite functions exactly (μ = 1, the Φ terms 0).
+"""
+@inline function _shape_sum(x, xL, L, Φ, v1, θ1, v2, θ2)
+    μ = 1 / (1 + Φ)
+    s = Φ * x * (1 - xL) / 2
+    n1 = μ * (1 - 3xL^2 + 2xL^3 + Φ * (1 - xL))
+    n2 = μ * (x * (1 - xL)^2 + s)
+    n3 = μ * (3xL^2 - 2xL^3 + Φ * xL)
+    n4 = μ * (x^2/L * (-1 + xL) - s)
+    return n1*v1 + n2*θ1 + n3*v2 + n4*θ2
+end
+
+"""
+    _add_shear_sag!(xvals, Dy, Dz, R, mA, mB, Mss, wy, wz, ep, Φ)
+
+Add to the span sag of a force load (whose closed forms are Bernoulli–Euler) the change
+that shear deformation makes on a Timoshenko member, per plane (y: Φy, Ix, Ay;
+z: Φz, Iy, Az). `mA`, `mB`: its Bernoulli–Euler fixed-fixed end-moment magnitudes per
+unit load and `Mss(x)` its simple-span moment per unit load, in the form of the fields
+(a unit load along local −y or −z); `wy`, `wz` the load in that form.
+
+ENGINEERING JUDGMENT (derivation; checked against split members in
+`test/loads/test_timoshenko_fef.jl`). With the ends held (v = 0 at both ends, θ = 0
+at an unreleased end), per unit load: the moment is M = Mss − ē (ē linear between the end
+moments e_A, e_B of [`_field_end_moments`](@ref)), the sag s = −v satisfies
+s″ = −M/EI + (shear part) with the shear part of s′ equal to V/(G·As) = M′/(G·As).
+Subtracting the Bernoulli–Euler sag (same Mss, end moments ē₀ at Φ = 0) and imposing
+s(0) = s(L) = 0, the change is
+    Δs(x) = Mss(x)/(G·As) + [Δe_A(x²/2 − x³/(6L)) + Δe_B x³/(6L) − (Δe_A L/3 + Δe_B L/6) x]/EI,
+Δe = e(Φ) − e(0): the shear sag of the simple span (Mss(x) − Mss(0) − (Mss(L) − Mss(0))x/L
+with Mss(0) = Mss(L) = 0, and the end-moment terms of M − M(0) are linear, so they cancel
+against the chord) plus the bending sag of the end-moment change. The end slope at an
+unreleased end comes out zero because the end moments are those of the exact fixed-end
+forces (`_q_release`).
+"""
+@inline function _add_shear_sag!(xvals, Dy, Dz, ::Type{R}, mA, mB, Mss, wy, wz, ep, Φ) where {R}
+    L = ep.L
+    eAy, eBy, eAz, eBz = _field_end_moments(R, mA, mB, L, Φ)
+    bAy, bBy, bAz, bBz = _field_end_moments(R, mA, mB, L, (zero(Φ[1]), zero(Φ[2])))
+    dAy, dBy, dAz, dBz = eAy - bAy, eBy - bBy, eAz - bAz, eBz - bBz
+    @inbounds for i in eachindex(xvals)
+        x = xvals[i]
+        m = Mss(x)
+        Dy[i] -= wy * (m / (ep.G * ep.Ay) + _end_moment_sag(dAy, dBy, x, L) / (ep.E * ep.Ix))
+        Dz[i] -= wz * (m / (ep.G * ep.Az) + _end_moment_sag(dAz, dBz, x, L) / (ep.E * ep.Iy))
+    end
+    return nothing
+end
+
+"""EI × the sag at `x` of a member of length `L` with v(0) = v(L) = 0 under the end
+moments `−(a(1 − x/L) + b·x/L)` (the field's convention): the end-moment term of
+[`_add_shear_sag!`](@ref)."""
+@inline _end_moment_sag(a, b, x, L) =
+    a * (x^2 / 2 - x^3 / (6L)) + b * x^3 / (6L) - (a * L / 3 + b * L / 6) * x
 
 """`_deflections!` output vectors `(Dx, Dy, Dz)` of length `n`."""
 _deflections_out(n::Integer) = (Dx = Vector{Float64}(undef, n), Dy = Vector{Float64}(undef, n),
@@ -71,13 +136,20 @@ function accumulatedisp!(
     v1 = load.value[1]
     v2 = load.value[2]
     v3 = load.value[3]
-    _, wy, wz = _rotate_to_local(ep.Rv, v1, v2, v3)
+    _, wy, wz = _to_local_flip_yz(ep.Rv, v1, v2, v3)
     el = load.element::Element{R}   # concrete: the release kernels dispatch statically
 
     @inbounds for i in eachindex(xvals)
         Dy[i] -= DLine(el, wy, ep.L, xvals[i], ep.E, ep.Ix)
         Dz[i] -= DLine(el, wz, ep.L, xvals[i], ep.E, ep.Iy)
     end
+    Φ = _shear_params(ep)
+    if !(iszero(Φ[1]) && iszero(Φ[2]))
+        L = ep.L
+        _, _, MA, MB = _fem_linear_partial(L, zero(L), L, one(L), one(L))
+        _add_shear_sag!(xvals, Dy, Dz, R, -MA, MB, x -> x * (L - x) / 2, wy, wz, ep, Φ)
+    end
+    return nothing
 end
 
 
@@ -100,13 +172,22 @@ function accumulatedisp!(
     v1 = load.value[1]
     v2 = load.value[2]
     v3 = load.value[3]
-    _, py, pz = _rotate_to_local(ep.Rv, v1, v2, v3)
+    _, py, pz = _to_local_flip_yz(ep.Rv, v1, v2, v3)
     el = load.element::Element{R}   # concrete: the release kernels dispatch statically
 
     @inbounds for i in eachindex(xvals)
         Dy[i] -= DPoint(el, py, ep.L, xvals[i], frac, ep.E, ep.Ix)
         Dz[i] -= DPoint(el, pz, ep.L, xvals[i], frac, ep.E, ep.Iy)
     end
+    Φ = _shear_params(ep)
+    if !(iszero(Φ[1]) && iszero(Φ[2]))
+        L = ep.L
+        a = frac * L
+        _, _, MA, MB = _unit_point_fem(L, a)
+        _add_shear_sag!(xvals, Dy, Dz, R, -MA, MB, x -> x <= a ? (L - a) * x / L : a * (L - x) / L,
+                        py, pz, ep, Φ)
+    end
+    return nothing
 end
 
 
@@ -122,7 +203,8 @@ against the load intensity, so the result is exact for every segment. A distribu
 moment adds the sag of its equivalent transverse loads (`_couple_piece`; exact,
 derivation at `_fem_couple!`), spread over each piece or, for the jumps at the profile's
 ends, at a point (Maxwell reciprocity); `DPoint` vanishes for a load at either member
-end, so a jump there adds nothing.
+end, so a jump there adds nothing. On a Timoshenko member, the shear change
+([`_add_shear_sag!`](@ref); for the couple, the end-moment change only).
 """
 function accumulatedisp!(
     load::TributaryLoad{R}, 
@@ -135,7 +217,7 @@ function accumulatedisp!(
     L = ep.L
 
     d1, d2, d3 = load.direction
-    _, uy, uz = _rotate_to_local(ep.Rv, d1, d2, d3)
+    _, uy, uz = _to_local_flip_yz(ep.Rv, d1, d2, d3)
     w = intensities(load)
     positions = load.positions
 
@@ -160,8 +242,26 @@ function accumulatedisp!(
         (abs(wa) + abs(wb)) < 1e-12 && continue
         sag!(a, b, uy * wa, uy * wb, uz * wa, uz * wb)
     end
+    Φ = _shear_params(ep)
+    shear = !(iszero(Φ[1]) && iszero(Φ[2]))
+    if shear
+        Ra, mA, mB = _trib_span(L, positions, w, 0.0)
+        _add_shear_sag!(xvals, Dy, Dz, R, mA, mB, x -> Ra * x - _trib_partials(L, positions, w, x, 0.0)[2],
+                        uy, uz, ep, Φ)
+    end
     mpos = load.moment_positions
     isempty(mpos) && return nothing
+    if shear
+        # A couple carries a constant shear (V = V_eq ∓ m), whose shear sag is linear and
+        # vanishes with v(0) = v(L) = 0; only the end-moment change bends the member. The
+        # couple's fields are −1 × the form of `_add_shear_sag!` (`_accumulate_couple!`).
+        _, _, eAy, eBy, eAz, eBz, _ = _couple_ends(R, ep.Rv, mpos, load.moments, load.pressure, L, Φ, 0.0)
+        _, _, bAy, bBy, bAz, bBz, _ = _couple_ends(R, ep.Rv, mpos, load.moments, load.pressure, L, (0.0, 0.0), 0.0)
+        @inbounds for j in eachindex(xvals)
+            Dy[j] += _end_moment_sag(eAy - bAy, eBy - bBy, xvals[j], L) / (ep.E * ep.Ix)
+            Dz[j] += _end_moment_sag(eAz - bAz, eBz - bBz, xvals[j], L) / (ep.E * ep.Iy)
+        end
+    end
     for k in 0:length(mpos)
         # `Δy` (`Δz`) adds `+Δ·DPoint` (the sign rules of `_fem_spread!`): direction −1.
         a, b, Δy, Δz, _, _ = _couple_piece(ep.Rv, mpos, load.moments, load.pressure, L, k)

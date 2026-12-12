@@ -156,8 +156,8 @@ end
 """
     natural_stiffness!(DN, E, G, A, I2, I3, J, Ay, Az, L)
 
-Compute natural stiffness matrix, automatically selecting Bernoulli-Euler
-or Timoshenko formulation based on shear areas.
+Natural stiffness matrix: Timoshenko when both shear areas are finite, Bernoulli–Euler
+when both are `Inf`. `Section` refuses one finite and one infinite (conventions C-10).
 """
 function natural_stiffness!(DN::AbstractMatrix, E, G, A, I2, I3, J, Ay, Az, L)
     if !isfinite(Ay) || !isfinite(Az)
@@ -238,6 +238,33 @@ function eccentricity_transformation!(Te::AbstractMatrix, e_f1_1, e_f1_2, e_f2, 
 end
 
 """
+    _offset_Te!(Te, element::Element, quantity::String) -> Te
+
+The eccentricity transform of `element` written into `Te` (`eccentricity_transformation!`),
+after the one rule for axial offsets (conventions C-9): `e_start_f1`, `e_end_f1` (slots
+1-2) must be zero, else an `ArgumentError` names `quantity` and the element. The element
+keeps its node-to-node length, so the length and end positions of a member with axial
+offsets are not defined until rigid end zones are (register A-16, A-41(d), A-46).
+`Element` refuses them at construction; this check catches a field set afterwards, on
+every path that uses `Te`: stiffness, geometric stiffness, mass, recovery.
+"""
+function _offset_Te!(Te::AbstractMatrix, element::Element, quantity::String)
+    e = element.eccentricity
+    (e[1] == 0 && e[2] == 0) || _throw_axial_offset(element.id, element.elementID, e, quantity)
+    return eccentricity_transformation!(Te, e...)
+end
+
+# Concrete arguments (not the element), so a caller holding an abstract `Element` calls it
+# statically (no runtime dispatch on the hot path's error branch).
+@noinline _throw_axial_offset(id::Symbol, eid::Int, e::NTuple{4, Float64}, quantity::String) =
+    throw(ArgumentError(
+    "$quantity of element (id :$id, elementID $eid) with axial " *
+    "offsets (e_start_f1, e_end_f1) = ($(e[1]), " *
+    "$(e[2])) m: the member's length and end positions are not defined " *
+    "for axial offsets (rigid end zones are not defined; register A-41(d)). Use transverse " *
+    "offsets only."))
+
+"""
     _member_line_global(element, X_local, quantity::String) -> Matrix{Float64}
 
 The global 12×12 form `Rᵀ X_local R` of a member matrix `X_local` (local geometric
@@ -246,12 +273,8 @@ stiffness, local mass) of a frame element, and on an eccentric `Element`
 nodes by rigid arms, `u_member = Te u_node` (`eccentricity_transformation!`), and its
 elastic stiffness is `Rᵀ Teᵀ K_l Te R` (`_frame_K_to_global!`); every other matrix of the
 same member takes the same congruence (geometric stiffness: Register A-46; mass: A-16).
-Without eccentricity the operations are exactly `R' * X_local * R`.
-
-Axial offsets (slots 1-2, `e_start_f1`, `e_end_f1`) throw an `ArgumentError` naming
-`quantity` and the element, as member loads on them do (Register A-41(d)): the element
-keeps its node-to-node length in `X_local`, so the length and end positions of the member
-it describes are not defined until rigid end zones are. (`K_l` itself still takes them.)
+Without eccentricity the operations are exactly `R' * X_local * R`. Axial offsets throw,
+naming `quantity` and the element (`_offset_Te!`).
 """
 _member_line_global(element::FrameElement, X_local::Matrix{Float64}, quantity::String) =
     _member_line_congruence(element, X_local, element.R, quantity)
@@ -267,14 +290,7 @@ positions (`_frame_geometry`, `_fill_R12!`); `_member_line_global` passes `eleme
 function _member_line_congruence(element::FrameElement, X_local::AbstractMatrix,
                                  R::AbstractMatrix, quantity::String)
     if element isa Element && has_eccentricity(element)
-        e = element.eccentricity
-        (e[1] == 0 && e[2] == 0) || throw(ArgumentError(
-            "$quantity of element (id :$(element.id), elementID " *
-            "$(element.elementID)) with axial offsets (e_start_f1, e_end_f1) = " *
-            "($(e[1]), $(e[2])) m: the member's length and end positions are not defined " *
-            "for axial offsets (register A-16, A-46, A-41(d); rigid end zones are not " *
-            "defined). Use transverse offsets only."))
-        Te = eccentricity_transformation!(Matrix{Float64}(undef, 12, 12), e...)
+        Te = _offset_Te!(Matrix{Float64}(undef, 12, 12), element, quantity)
         X_local = transpose(Te) * X_local * Te
     end
     return R' * X_local * R
@@ -344,15 +360,19 @@ derivatives), so the production path and the derivative path run the same code.
 
 - `FixedFixed`: natural deformation formulation, `K = aNᵀ DN aN`, Bernoulli–Euler or
   Timoshenko from `Ay`, `Az` (`natural_stiffness!`). I2 = Iy (weak), I3 = Ix (strong).
-- Released types: the fixed-fixed matrix (Bernoulli–Euler, `Ay = Az = Inf`),
-  symmetrised as `0.5(K + Kᵀ)`, with the released bending rotations condensed out
-  (`_condense_released_dofs!`, McGuire–Gallagher–Ziemian §7.4; Kassimali 5e
-  Table 8.2). `:fixedfree` / `:freefixed`: one end's bending rotations released, a
-  propped cantilever in each plane (3EI/L³ transverse, 3EI/L at the fixed end);
-  torsion released at that end, so G = J = 0 member-wide. `:fixedfree_torsion` /
+- Released types: the fixed-fixed matrix (Bernoulli–Euler or Timoshenko from `Ay`,
+  `Az`, as for `FixedFixed`), symmetrised as `0.5(K + Kᵀ)`, with the released bending
+  rotations condensed out exactly (`_condense_released_dofs!`, the Schur complement;
+  McGuire–Gallagher–Ziemian §7.4; Kassimali 5e Table 8.2). `:fixedfree` /
+  `:freefixed`: one end's bending rotations released, a propped cantilever in each
+  plane: 12EI/((4 + Φ)L³)·[1 L −1; L L² −L; −1 −L 1] on (v_fixed, θ_fixed, v_free), i.e.
+  3EI/L³ transverse and 3EI/L at the fixed end divided by 1 + Φ/4 (Φ = 12EI/(G·As·L²),
+  0 for Bernoulli–Euler; hand condensation, checked against the cantilever's
+  δ = PL³/3EI + PL/(G·As) in the tests); torsion released at that end, so J = 0
+  member-wide (G stays: it sets Φ). `:fixedfree_torsion` /
   `:freefixed_torsion`: the same bending, torsion retained (real G, J), so St. Venant
   ±GJ/L at local (4, 4), (4, 10), (10, 4), (10, 10). `:freefree`: both ends,
-  torsion released (G = J = 0): only the axial EA/L survives. `:joist`: both ends,
+  torsion released (J = 0): only the axial EA/L survives. `:joist`: both ends,
   torsion retained (real G, J): axial EA/L and St. Venant GJ/L survive.
 """
 function _frame_local_K!(ws::_KWorkspace, ::Type{FixedFixed}, L, E, G, A, Ix, Iy, J, Ay, Az)
@@ -361,11 +381,11 @@ function _frame_local_K!(ws::_KWorkspace, ::Type{FixedFixed}, L, E, G, A, Ix, Iy
 end
 
 function _frame_local_K!(ws::_KWorkspace, ::Type{R}, L, E, G, A, Ix, Iy, J, Ay, Az) where {R<:Release}
-    # Torsion is released member-wide except for `_TorsionKept` (see docstring).
-    Gr = R <: _TorsionKept ? G : 0.0
-    Jr = R <: _TorsionKept ? J : 0.0
+    # Torsion is released member-wide except for `_TorsionKept` (see docstring), by
+    # J = 0 alone: G also sets the Timoshenko shear parameter.
+    Jr = R <: _TorsionKept ? J : zero(J)
     K = ws.K_local
-    local_stiffness_natural!(K, E, Gr, A, Iy, Ix, Jr, Inf, Inf, L, ws.aN, ws.DN, ws.temp6x12)
+    local_stiffness_natural!(K, E, G, A, Iy, Ix, Jr, Ay, Az, L, ws.aN, ws.DN, ws.temp6x12)
     @inbounds for j in 1:12, i in 1:(j - 1)            # symmetrise: 0.5(K + Kᵀ), in place
         K[i, j] = K[j, i] = 0.5 * (K[i, j] + K[j, i])
     end
@@ -377,13 +397,13 @@ end
 
 The global stiffness `K = Rmᵀ Teᵀ K_local Te Rm` of `element` from the local stiffness
 in `ws.K_local` (overwritten) and the 12×12 rotation `Rm`; the eccentricity transform
-`Te` (`eccentricity_transformation!`) applies only when the element is eccentric.
-Generic in the number type, like `_frame_local_K!`.
+`Te` (`_offset_Te!`, which refuses axial offsets) applies only when the element is
+eccentric. Generic in the number type, like `_frame_local_K!`.
 """
 function _frame_K_to_global!(K::AbstractMatrix, ws::_KWorkspace, Rm::AbstractMatrix, element::Element)
     Kl = ws.K_local
     if has_eccentricity(element)
-        eccentricity_transformation!(ws.Te, element.eccentricity...)
+        _offset_Te!(ws.Te, element, "stiffness")
         mul!(ws.temp12x12, Kl, ws.Te)
         mul!(Kl, transpose(ws.Te), ws.temp12x12)
     end

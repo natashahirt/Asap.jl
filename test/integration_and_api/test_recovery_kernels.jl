@@ -122,9 +122,11 @@ _rk_rel(a, b) = maximum(abs.(a .- b)) / maximum(abs.(b))
     @testset "Axial offsets throw" begin
         a = Node([0.0, 0.0, 0.0], :fixed)
         b = Node([3.0, 0.0, 0.0], :free)
-        el = Element(a, b, _RK_SEC; eccentricity = (0.1, 0.0, 0.0, 0.0))
+        @test_throws ArgumentError Element(a, b, _RK_SEC; eccentricity = (0.1, 0.0, 0.0, 0.0))
+        el = Element(a, b, _RK_SEC)                    # set on the field after the solve
         m = Model([a, b], Asap.FrameElement[el], Asap.AbstractLoad[NodeForce(b, [0.0, 0.0, -1e3])])
         solve!(m)
+        el.eccentricity = (0.1, 0.0, 0.0, 0.0)
         @test_throws ArgumentError ElementInternalForces(el, m)
         @test_throws ArgumentError ElementDisplacements(el, m)
         @test_throws ArgumentError Asap.element_deflection_profile(el, m.u, Asap.AbstractLoad[])

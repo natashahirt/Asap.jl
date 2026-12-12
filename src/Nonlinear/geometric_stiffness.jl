@@ -138,17 +138,36 @@ end
 """
     local_geometric_stiffness(R, L, P) -> Matrix
 
-12×12 local geometric stiffness of a frame element with end release `R`. A member released
-in bending at both ends (`FreeFree`, `Joist`) has a transverse displacement that is linear
-between its ends, so its geometric stiffness is the axial-force-only (chord) form
-`(P/L)[1 −1; −1 1]` on each transverse translation pair (v₁, v₂) and (w₁, w₂), with nothing
-on the rotations: Wilson & Habibullah 1987, Eq. 7 (`wilson-habibullah-1987-pdelta`, PDF p. 6),
-"the exact form of the geometric stiffness for a column including axial force effects only".
-Other releases use the cubic form `local_geometric_stiffness(L, P)`; for one end released
-(`FixedFree`, `FreeFixed` and their `_torsion` variants) that form ignores the hinge
-(register A-50). There are no torsion terms, so a release's torsion does not enter.
+12×12 local geometric stiffness of a frame element with end release `R`, consistent with
+its elastic stiffness: each form is `P ∫ N′ᵀN′ dx` over the transverse shape the elastic
+`_frame_local_K!` of that release implies for a Bernoulli–Euler section (the cubic Hermite
+field with the released rotations condensed out). A section with shear areas gets the same
+Bernoulli–Euler forms, as `FixedFixed` does: the Timoshenko K_G is not used for any release. There are no torsion or axial terms, so a release's torsion does
+not enter, and a released rotation gets no geometric stiffness (it is not a member DOF).
+
+- `FixedFixed`: the cubic form `local_geometric_stiffness(L, P)` (Przemieniecki; Cook).
+- `FreeFree`, `Joist` (bending released at both ends): the transverse field is linear
+  between the ends, so the form is the axial-force-only (chord) form `(P/L)[1 −1; −1 1]`
+  on each translation pair (v₁, v₂) and (w₁, w₂), nothing on the rotations: Wilson &
+  Habibullah 1987, Eq. 7 (`wilson-habibullah-1987-pdelta`, PDF p. 6), "the exact form of
+  the geometric stiffness for a column including axial force effects only".
+- `FixedFree`, `FreeFixed` and their `_torsion` variants (bending released at one end,
+  register A-50): the propped-cantilever cubic (v, v′ given at the fixed end, v at the
+  hinge, v″ = 0 there). Fixed at the start, on (v₁, θ₁, v₂) of each bending plane:
+
+      (P/L) [ 6/5    sL/5   −6/5
+              sL/5   L²/5   −sL/5
+              −6/5  −sL/5    6/5 ]
+
+  with s = +1 for (v, θz) and s = −1 for (w, θy) (θy = −w′); hinged at the start, the
+  same on (v₁, v₂, θ₂), with the θ₂ row in place of θ₁ (signs as in the cubic form). ENGINEERING JUDGMENT: no textbook table in the corpus
+  gives this matrix; it is the hand integral `P ∫ N′ᵀN′ dx` of the propped-cantilever
+  shape functions, checked in the tests against Gauss quadrature of that integral and
+  against the cubic form condensed with the elastic map θ_hinge = 3(v_h − v_f)/(2L)·(±1)
+  − θ_f/2. Before A-50 these releases took the cubic form, which ignores the hinge and
+  puts 2PL/15 on the released rotation's node DOF.
 """
-local_geometric_stiffness(::Type{<:Release}, L::Real, P::Real) = local_geometric_stiffness(L, P)
+local_geometric_stiffness(::Type{FixedFixed}, L::Real, P::Real) = local_geometric_stiffness(L, P)
 
 function local_geometric_stiffness(::Type{<:Union{FreeFree, Joist}}, L::Real, P::Real)
     Kg = zeros(float(promote_type(typeof(L), typeof(P))), 12, 12)
@@ -161,6 +180,28 @@ function local_geometric_stiffness(::Type{<:Union{FreeFree, Joist}}, L::Real, P:
     end
     return Kg
 end
+
+# One end hinged in bending: the propped-cantilever form of each plane (docstring above).
+# Plane DOFs (v1, θ1, v2, θ2) and rotation sign s: x–y (2, 6, 8, 12), s = +1;
+# x–z (3, 5, 9, 11), s = −1. `fixed_start`: the start end is the fixed one.
+function _propped_geometric_stiffness(L::Real, P::Real, fixed_start::Bool)
+    Kg = zeros(float(promote_type(typeof(L), typeof(P))), 12, 12)
+    c = P / L
+    for (v1, θ1, v2, θ2, s) in ((2, 6, 8, 12, 1), (3, 5, 9, 11, -1))
+        θ = fixed_start ? θ1 : θ2            # the retained rotation
+        Kg[v1, v1] = Kg[v2, v2] = 6c / 5
+        Kg[v1, v2] = Kg[v2, v1] = -6c / 5
+        Kg[θ, θ] = c * L^2 / 5
+        Kg[v1, θ] = Kg[θ, v1] = s * c * L / 5   # the same signs at either end, as in
+        Kg[v2, θ] = Kg[θ, v2] = -s * c * L / 5  # the cubic form
+    end
+    return Kg
+end
+
+local_geometric_stiffness(::Type{<:_FixedFreeBending}, L::Real, P::Real) =
+    _propped_geometric_stiffness(L, P, true)
+local_geometric_stiffness(::Type{<:_FreeFixedBending}, L::Real, P::Real) =
+    _propped_geometric_stiffness(L, P, false)
 
 """
     geometric_stiffness(element::Element) -> Matrix{Float64}
@@ -223,7 +264,9 @@ give dKg/dp (register A-14).
 function _frame_Kg_global(element::Element{R}, xs::AbstractVector, xe::AbstractVector, N) where {R}
     L, _, Λ = _frame_geometry(xs, xe, element.Ψ)
     Kl = local_geometric_stiffness(R, L, N)
-    T = promote_type(eltype(Kl), eltype(Λ))
+    # From L and N, not eltype(Kl): inferable when the release R is not (the K_G form
+    # depends on R, A-50), so the buffer is concretely typed.
+    T = promote_type(float(promote_type(typeof(L), typeof(N))), eltype(Λ))
     return _member_line_congruence(element, Kl, _fill_R12!(zeros(T, 12, 12), Λ), "geometric stiffness")
 end
 

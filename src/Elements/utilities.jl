@@ -57,26 +57,65 @@ Generic in the number type.
 end
 
 """
-    _lcs_unit(x, Ψ) -> (x̂, ŷ, ẑ)
+Frame local-axis rule tolerances (conventions §3.1; review U-5, signed off 12 Dec 2026).
+`h = ‖x × Z‖` is the sine of the angle between the unit local x and the global Z axis.
 
-Local coordinate system unit vectors of a frame member with unit local x vector `x`
-and roll angle `Ψ`, as three 3-tuples (allocation-free). Generic in the number type.
-A member along global Y (`_frame_Y_aligned`) has its x snapped to ±Y and y, z set by
-sign(x_y) and Ψ; any other member has ẑ̄ = x × Y, ȳ = ẑ̄ × x rolled by Ψ. The
-operations are the element-wise ones of the vector form it replaced (bitwise).
+- `h < FRAME_VERTICAL_TOL` (1e-6): a vertical member; reference z̄ = +X (projected
+  normal to x), so local y = +X at the default roll whichever way the column is drawn.
+- `FRAME_VERTICAL_TOL ≤ h < FRAME_VERTICAL_BAND` (1e-3 rad, ≈ 1 mm per m): refused, naming
+  the element. A member this close to vertical is a column out of plumb by a geometry
+  error (snap it) or a raking member (make it steeper than the band); either axis rule
+  would turn its strong axis on a rounding error.
+- `h ≥ FRAME_VERTICAL_BAND`: the vertical-plane rule, local y up in the vertical plane
+  through the member.
 """
-function _lcs_unit(xvec, Ψ)
+const FRAME_VERTICAL_TOL = 1e-6
+const FRAME_VERTICAL_BAND = 1e-3
+
+@noinline function _throw_vertical_band(x, h, who)
+    name = who === nothing ? "frame member" :
+        "element (id :$(who.id), elementID $(who.elementID))"
+    throw(ArgumentError(
+        "$name with local x = $(Tuple(x)) is $(h) rad from vertical: between " *
+        "FRAME_VERTICAL_TOL = $FRAME_VERTICAL_TOL and FRAME_VERTICAL_BAND = " *
+        "$FRAME_VERTICAL_BAND, where the local axes are not defined. Snap a column to " *
+        "vertical, or make a raking member steeper than the band (conventions §3.1)."))
+end
+
+"""
+    _lcs_unit(x, Ψ, who = nothing) -> (x̂, ŷ, ẑ)
+
+Local coordinate system unit vectors of a frame member with unit local x vector `x` and
+roll angle `Ψ`, as three 3-tuples (allocation-free; generic in the number type). The one
+frame axis rule (conventions §3.1; review U-5), with h = ‖x × Z‖:
+
+1. `h ≥ FRAME_VERTICAL_BAND`: z̄ = unit(Z − (x·Z) x), the upward direction in the vertical
+   plane through the member (exactly +Z for a horizontal member).
+2. `h < FRAME_VERTICAL_TOL` (vertical): z̄ = unit(X − (x·X) x), global +X made normal to x.
+3. In between: `ArgumentError` naming `who` (an element, or `nothing`).
+
+Then ȳ = unit(z̄ × x), and the roll Ψ turns (ȳ, z̄) about x:
+ŷ = cos Ψ·ȳ + sin Ψ·z̄, ẑ = −sin Ψ·ȳ + cos Ψ·z̄. At the default Ψ = π/2, ŷ = z̄: every
+non-vertical member has ŷ up in its vertical plane and ẑ = x̂ × ŷ horizontal, so its
+strong axis (`Ix`, bending in x–y) is vertical, in any plan direction; a column has
+ŷ = +X, ẑ = x̂ × X (+Y for a column along +Z, −Y along −Z).
+"""
+function _lcs_unit(xvec, Ψ, who = nothing)
     c = cos(Ψ); s = sin(Ψ)
-    if _frame_Y_aligned(xvec)
-        # x̂ = CYx·Y, ŷ = −CYx·X·cos Ψ + sin Ψ·Z, ẑ = CYx·X·sin Ψ + cos Ψ·Z (component-wise)
-        C = xvec[2] #cosine to global Y axis
-        xv = (C * 0.0, C * 1.0, C * 0.0)
-        yvec = ((-C * 1.0) * c + s * 0.0, (-C * 0.0) * c + s * 0.0, (-C * 0.0) * c + s * 1.0)
-        zvec = ((C * 1.0) * s + c * 0.0, (C * 0.0) * s + c * 0.0, (C * 0.0) * s + c * 1.0)
-        return (xv, yvec, zvec)
-    end
     xv = (xvec[1], xvec[2], xvec[3])
-    zb = _normalize3(_cross3(xv, (0, 1, 0)))
+    h2 = xv[1]^2 + xv[2]^2                     # ‖x × Z‖² (= 1 − x_Z² for a unit x)
+    if h2 >= FRAME_VERTICAL_BAND^2
+        # Z − (x·Z)x = (−x_Z x_X, −x_Z x_Y, 1 − x_Z²), its Z entry written as h² (no
+        # cancellation near vertical); a horizontal member gets +Z exactly.
+        zb = iszero(xv[3]) ? (zero(h2), zero(h2), one(h2)) :
+             _normalize3((-xv[3] * xv[1], -xv[3] * xv[2], h2))
+    elseif h2 < FRAME_VERTICAL_TOL^2
+        # X − (x·X)x = (1 − x_X², −x_X x_Y, −x_X x_Z), its X entry written x_Y² + x_Z²;
+        # an exactly vertical member gets +X exactly.
+        zb = _normalize3((xv[2]^2 + xv[3]^2, -xv[1] * xv[2], -xv[1] * xv[3]))
+    else
+        _throw_vertical_band(xv, sqrt(h2), who)
+    end
     yb = _normalize3(_cross3(zb, xv))
     yvec = (c * yb[1] + s * zb[1], c * yb[2] + s * zb[2], c * yb[3] + s * zb[3])
     zvec = (-s * yb[1] + c * zb[1], -s * yb[2] + c * zb[2], -s * yb[3] + c * zb[3])
@@ -99,7 +138,7 @@ Store the local coordinate system unit vectors [local_x, local_y, local_z] of an
 element at roll angle Ψ (`_lcs_unit` of its unit chord).
 """
 lcs!(element::AbstractElement, Ψ::Float64) =
-    (element.LCS = _lcs_vectors(_lcs_unit(_normalize3(_chord(element)), Ψ)))
+    (element.LCS = _lcs_vectors(_lcs_unit(_normalize3(_chord(element)), Ψ, element)))
 
 """
     lcs(xin::AbstractVector, Ψ::Real)
@@ -120,12 +159,12 @@ end
 Length, local axes and direction cosines of a frame member from its end positions
 `xs`, `xe` (metres, 3-vectors), generic in the number type: the quantities
 `length!`, `lcs!` and `R!` store (`norm` of the chord, `_lcs_unit` of the unit chord,
-`_frame_Λ` of the stored local x).
+and those axes as rows).
 """
 function _frame_geometry(xs::AbstractVector, xe::AbstractVector, Ψ)
     d = xe .- xs
     axes = _lcs_unit(_normalize3(d), Ψ)
-    return norm(d), _lcs_vectors(axes), _frame_Λ(axes[1], Ψ)
+    return norm(d), _lcs_vectors(axes), _axes_Λ(axes)
 end
 
 """Eccentricity tuple `(e_start_f1, e_end_f1, e_f2, e_f3)`: plain numbers in m only; a

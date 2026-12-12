@@ -29,12 +29,13 @@ was factored from (docs/solve_plan.md §2.1, §2.3).
 - `exclude_shells` (`Model` only): the shell stiffness is removed and the DOFs that
   only a shell touches are held (not solve DOFs).
 
-K is factored by Cholesky only (`_factor_cholesky`). Without `geometric_stiffness`, a K
-that is singular to [`PIVOT_RTOL`](@ref) throws an [`AsapAnalysisError`](@ref) of kind
-`:mechanism` naming the DOFs whose pivots fail, and one that is not positive
-semidefinite throws kind `:indefinite` (Register A-10). With it, a `S + K_G` that is not
-positive definite to `PIVOT_RTOL` throws kind `:indefinite`: the loads are at or above an
-elastic critical load, a state with no design result (Register A-80b). Throws `ArgumentError` on an unprocessed
+Without `geometric_stiffness`, K is factored by Cholesky only: a K that is singular to
+[`PIVOT_RTOL`](@ref) throws an [`AsapAnalysisError`](@ref) of kind `:mechanism` naming
+the DOFs whose pivots fail, and one that is not positive semidefinite throws kind
+`:indefinite` (Register A-10). With it, also Cholesky only (A-82, user decision 12 Dec
+2026): `S + K_G` is positive definite exactly below the first elastic buckling load, so a
+non-positive pivot, or one below `PIVOT_RTOL`, throws kind `:indefinite` naming the DOF
+and its node (the load is at or beyond the first elastic buckling load). Throws `ArgumentError` on an unprocessed
 model and, before anything is factored, on element geometry that differs from the nodes
 (`_check_geometry`: a node moved without `update!`/`process!`, or
 `update!(; values_only = true)` after a move, or an edited `Ψ`).
@@ -65,7 +66,7 @@ function _factor_stiffness(model::Model; links::AbstractVector = _NO_LINKS,
     _check_geometry(model)
     _check_springs_assembled(model)
     K, G, dofs = _solve_stiffness(model, ls, geometric_stiffness, exclude_shells, hd)
-    fact = _factor_cholesky(K, model, dofs, geometric_stiffness !== nothing)
+    fact = _factor_spd(K, model, dofs, geometric_stiffness !== nothing)
     free = copy(model.freeDOFs)
     secs, eccs = _frame_record!(_NO_SECTIONS, _NO_ECCENTRICITIES, model)
     return StiffnessFactor(fact, model, _node_positions!(_NO_POSITIONS, model),
@@ -136,7 +137,7 @@ function _refactor!(f::StiffnessFactor, model::Model,
         _check_spd(old, K, model, dofs, f.has_geometric)
         return _record!(f, model, G, dofs)
     end
-    f.factor = _factor_cholesky(K, model, dofs, f.has_geometric)
+    f.factor = _factor_spd(K, model, dofs, f.has_geometric)
     f.colptr = K.data.colptr
     f.rowval = K.data.rowval
     return _record!(f, model, G, dofs)
@@ -392,14 +393,24 @@ function _check_consumer_factor(f::StiffnessFactor, model::Model, who::String)
 end
 
 """
-    _factor_cholesky(K::Symmetric, model, dofs, has_geometric) -> CHOLMOD.Factor
+    _factor_spd(K::Symmetric, model, dofs, has_geometric) -> factor
 
-The one factorisation of a [`StiffnessFactor`](@ref): Cholesky (CHOLMOD), checked by
-[`_check_spd`](@ref); `dofs` are the global DOFs of K's rows. Nothing falls back to
-another factorisation (Register A-10 without a geometric stiffness, A-80b with one).
+The one factorisation of a [`StiffnessFactor`](@ref), Cholesky (CHOLMOD) only, never a
+fallback; `dofs` are the global DOFs of K's rows.
+
+- Without a geometric stiffness (Register A-10, Q11): a linear elastic K is symmetric
+  positive semidefinite, and definite exactly when nothing is a mechanism, so a failed
+  Cholesky or a pivot below [`PIVOT_RTOL`](@ref) throws (`_throw_singular`).
+- With one (A-82, user decision 12 Dec 2026): `S + K_G` is positive definite exactly
+  below the first elastic buckling load (K_G from compression lowers it to singular at
+  λ = 1), so the same failure throws kind `:indefinite` naming the DOF where the
+  elimination met the first non-positive pivot (`_throw_buckled`). The LDLᵀ/LU fallbacks
+  and their e₁ residual spot-check are deleted: an indefinite `S + K_G` has no physical
+  P-Δ solution, and a rigid-link, shell-excluded or held factor is `Gᵀ S G` (+ K_G) on
+  its solve DOFs, positive definite by the same argument.
 """
-function _factor_cholesky(K::Symmetric{Float64, SparseMatrixCSC{Float64, Int}},
-                          model::Model, dofs::Vector{Int}, has_geometric::Bool)
+function _factor_spd(K::Symmetric{Float64, SparseMatrixCSC{Float64, Int}},
+                     model::Model, dofs::Vector{Int}, has_geometric::Bool)
     fact = cholesky(K; check = false)
     _check_spd(fact, K, model, dofs, has_geometric)
     return fact
@@ -413,19 +424,19 @@ above [`PIVOT_RTOL`](@ref). A non-finite entry throws `ArgumentError` naming its
 (`_throw_nonfinite_stiffness`): CHOLMOD can report success on NaN pivots, and a NaN
 result passes every `demand ≤ capacity` comparison. Without a geometric stiffness a
 failure is localised (`_throw_singular`, `_throw_mechanism`; Register A-10). With one
-(K = S + K_G), a failure means the axial forces are at or above an elastic critical load,
-or S itself is singular, and throws kind `:indefinite` (`_throw_buckled`; Register A-80b).
+(K = S + K_G), a failure means the loads are at or beyond the first elastic buckling
+load, and throws kind `:indefinite` naming the DOF (`_throw_buckled`; A-82).
 """
 function _check_spd(F, K, model::Model, dofs::Vector{Int}, has_geometric::Bool)
     all(isfinite, K.data.nzval) || _throw_nonfinite_stiffness(K, model, dofs)
-    if has_geometric
-        issuccess(F) && isempty(_small_pivots(F, K)) && return nothing
-        _throw_buckled(model)
+    if !issuccess(F)
+        has_geometric || _throw_singular(K, model, dofs)
+        _throw_buckled(F, model, dofs)
     end
-    issuccess(F) || _throw_singular(K, model, dofs)
     bad = _small_pivots(F, K)
-    isempty(bad) || _throw_mechanism(model, dofs, bad)
-    return nothing
+    isempty(bad) && return nothing
+    has_geometric || _throw_mechanism(model, dofs, bad)
+    _throw_buckled(model, dofs, bad)
 end
 
 @noinline function _throw_nonfinite_stiffness(K, model::Model, dofs::Vector{Int})
@@ -437,13 +448,6 @@ end
         "at global DOF $g (node $i, id :$(model.nodes[i].id)); a section, material, spring, " *
         "shell or geometric-stiffness value (the axial forces it is built from) is not finite."))
 end
-
-@noinline _throw_buckled(model::Model) = throw(AsapAnalysisError(:indefinite,
-    "the stiffness of the $(nameof(typeof(model))) with its geometric stiffness, S + K_G, " *
-    "is not positive definite (a Cholesky pivot is not positive, or is below PIVOT_RTOL = " *
-    "$(PIVOT_RTOL) of its diagonal): the axial forces are at or above an elastic critical " *
-    "load (buckling load factor λ₁ ≤ 1), or S itself is singular. No result is returned; " *
-    "solve_buckling! gives the critical loads and modes.", (;)))
 
 """
     _small_pivots(F, K) -> Vector{Int}
@@ -511,12 +515,7 @@ direction. With no row localised, the message says so.
 """
 @noinline function _throw_mechanism(model::Model, dofs::Vector{Int}, rows::Vector{Int})
     gs = dofs[rows]
-    owner = Dict{Int, Tuple{Int, Int}}()         # error path only: global DOF => (node, k)
-    for (i, nd) in enumerate(model.nodes), (k, g) in enumerate(nd.globalID)
-        owner[g] = (i, k)
-    end
-    nodes = [owner[g][1] for g in gs]
-    ks = [owner[g][2] for g in gs]
+    nodes, ks = _dof_owners(model, gs)
     io = IOBuffer()
     print(io, "the stiffness of the $(nameof(typeof(model))) is singular: it has a mechanism ",
           "(a pivot below PIVOT_RTOL = $(PIVOT_RTOL) of its diagonal). ")
@@ -526,16 +525,66 @@ direction. With no row localised, the message says so.
     else
         print(io, length(gs), " unrestrained DOF", length(gs) == 1 ? "" : "s",
               " (one per independent mechanism): ")
-        for (m, g) in enumerate(gs)
-            m > 20 && (print(io, "… and $(length(gs) - 20) more"); break)
-            nd = model.nodes[nodes[m]]
-            print(io, m > 1 ? "; " : "", _DOF_NAMES[ks[m]], " of node ", nodes[m], " (id :",
-                  nd.id, ", at ", nd.position, " m; global DOF ", g, ")")
-        end
+        _print_dofs(io, model, gs, nodes, ks)
         print(io, ". Add a support or a restraint, or remove a release, there.")
     end
     throw(AsapAnalysisError(:mechanism, String(take!(io)),
                             (dofs = gs, nodes = nodes, local_dofs = ks)))
+end
+
+"""
+    _throw_buckled(F, model, dofs)
+    _throw_buckled(model, dofs, rows)
+
+`S + K_G` is not positive definite (A-82): throw the `:indefinite`
+[`AsapAnalysisError`](@ref) naming the DOF and node where the elimination met the first
+non-positive pivot (from the failed factor `F`: CHOLMOD's `minor`, the failing column in
+elimination order, mapped through `F.p`), or the rows whose pivots fell below
+[`PIVOT_RTOL`](@ref) in a successful factor. The applied loads are at or beyond the first
+elastic buckling load (λ₁ ≤ 1).
+"""
+@noinline function _throw_buckled(F::SparseArrays.CHOLMOD.Factor{Float64, Int},
+                                  model::Model, dofs::Vector{Int})
+    minor = Int(unsafe_load(pointer(F)).minor)          # 0-based, in elimination order
+    _throw_buckled(model, dofs, minor < length(F.p) ? [F.p[minor + 1]] : Int[])
+end
+
+@noinline function _throw_buckled(model::Model, dofs::Vector{Int}, rows::Vector{Int})
+    gs = dofs[rows]
+    nodes, ks = _dof_owners(model, gs)
+    io = IOBuffer()
+    print(io, "the stiffness S + K_G of the $(nameof(typeof(model))) is not positive ",
+          "definite: the applied loads are at or beyond the first elastic buckling load ",
+          "(load factor λ₁ ≤ 1), so there is no second-order (P-Δ) solution. ")
+    if isempty(gs)
+        print(io, "No DOF could be localised.")
+    else
+        print(io, "First non-positive (or below PIVOT_RTOL = $(PIVOT_RTOL)) pivot at ")
+        _print_dofs(io, model, gs, nodes, ks)
+        print(io, ".")
+    end
+    print(io, " Check the buckling load factors (solve_buckling!).")
+    throw(AsapAnalysisError(:indefinite, String(take!(io)),
+                            (dofs = gs, nodes = nodes, local_dofs = ks)))
+end
+
+"""The node (index in `model.nodes`) and local direction (1–6) of each global DOF in `gs`."""
+function _dof_owners(model::Model, gs::Vector{Int})
+    owner = Dict{Int, Tuple{Int, Int}}()         # error path only: global DOF => (node, k)
+    for (i, nd) in enumerate(model.nodes), (k, g) in enumerate(nd.globalID)
+        owner[g] = (i, k)
+    end
+    return [owner[g][1] for g in gs], [owner[g][2] for g in gs]
+end
+
+"""Print the DOFs `gs` as "ux of node i (id :…, at … m; global DOF g)", at most 20."""
+function _print_dofs(io::IO, model::Model, gs, nodes, ks)
+    for (m, g) in enumerate(gs)
+        m > 20 && (print(io, "… and $(length(gs) - 20) more"); break)
+        nd = model.nodes[nodes[m]]
+        print(io, m > 1 ? "; " : "", _DOF_NAMES[ks[m]], " of node ", nodes[m], " (id :",
+              nd.id, ", at ", nd.position, " m; global DOF ", g, ")")
+    end
 end
 
 """

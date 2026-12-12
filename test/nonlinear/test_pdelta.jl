@@ -254,11 +254,11 @@ using LinearAlgebra: norm
         e = try; solve_pdelta!(pm); nothing; catch err; err; end
         @test e isa ArgumentError && occursin("load 2 (NodeForce)", sprint(showerror, e))
     end
-    # Critic B1 (A-8 1d): at or above the elastic critical load S + K_G is indefinite;
-    # a factor that fell back to LDLᵀ let the iteration "converge" (amplification 1.95,
-    # 0.47, 0.22 at P/Pcr = 1.5, 3, 5). The factor is Cholesky only and throws
-    # :indefinite (Register A-80b).
-    @testset "S + K_G not positive definite throws (critic B1)" begin
+    # Critic B1 (A-8 1d), A-82: at or above the elastic critical load S + K_G is
+    # indefinite; the old ladder factored it by LDLᵀ and the iteration used to "converge"
+    # (amplification 1.95, 0.47, 0.22 at P/Pcr = 1.5, 3, 5). Now the Cholesky-only factor
+    # throws AsapAnalysisError(:indefinite) naming the DOF of the first bad pivot.
+    @testset "S + K_G not positive definite throws (critic B1, A-82)" begin
         sec = Section(0.01, 200e9, 77e9, 1e-5, 1e-5, 1e-6, 7850.0)        # SI
         E = 200e9; I = 1e-5; L = 4.0                               # Pa, m⁴, m
         Pcr = π^2 * E * I / (4 * L^2)                              # fixed-free Euler load, N
@@ -267,9 +267,13 @@ using LinearAlgebra: norm
             Model(n, Element[Element(n[i], n[i + 1], sec) for i in 1:ne],
                   Asap.AbstractLoad[NodeForce(n[end], [1e2, 0.0, -P])])
         end
-        errkind(f) = try; f(); :none; catch e; e isa AsapAnalysisError ? e.kind : :other; end
+        errmsg(f) = try; f(); ""; catch e
+            e isa AsapAnalysisError && e.kind === :indefinite ? sprint(showerror, e) : "not :indefinite"
+        end
         for k in (1.5, 3.0, 5.0)
-            @test errkind(() -> solve_pdelta!(cantilever(k * Pcr); max_iter = 30, tol = 1e-8)) === :indefinite
+            msg = errmsg(() -> solve_pdelta!(cantilever(k * Pcr); max_iter = 30, tol = 1e-8))
+            @test occursin("at or beyond the first elastic buckling load", msg)
+            @test occursin("pivot at ", msg) && occursin(" of node ", msg)
         end
         # Below Pcr: tip amplification of the beam-column, 3(tan u − u)/u³ with
         # u = (π/2)√α (see sensitivity/test_nonlinear_exact.jl), 19.7267 at α = 0.95;
@@ -299,7 +303,47 @@ using LinearAlgebra: norm
         pm = portal(0.98λ, 0.098λ)                       # iteration 1's factor: first-order K_G
         solve!(pm)
         @test factor_stiffness(pm; geometric_stiffness = assemble_geometric_stiffness(pm)) isa Asap.StiffnessFactor
-        @test errkind(() -> solve_pdelta!(portal(0.98λ, 0.098λ); max_iter = 50, tol = 1e-10)) === :indefinite
+        @test occursin("at or beyond the first elastic buckling load",
+                       errmsg(() -> solve_pdelta!(portal(0.98λ, 0.098λ); max_iter = 50, tol = 1e-10)))
         @test solve_pdelta!(portal(0.98λ, 0.0098λ); max_iter = 50, tol = 1e-10).converged
+    end
+
+    # A-82 (user decision 12 Dec 2026): just below P_cr the Cholesky-only factor solves and
+    # the amplification is 1/(1 − P/P_cr); just above it throws naming the DOF. The exact
+    # case: a pin-ended bar (:freefree) on a lateral spring k at its top. Its K_G is the
+    # chord form P/L (Wilson & Habibullah 1987, Eq. 7; source wilson-habibullah-1987-pdelta,
+    # PDF p. 6), exact for a chord rotation, and its axial force is P whatever the sway
+    # (local x vertical), so the second-order equilibrium is (k − P/L) v = H: v/v₀ =
+    # 1/(1 − P/(kL)) and P_cr = kL exactly (ENGINEERING JUDGMENT, hand calculation of the
+    # linearised equilibrium). ky > kx so only ux buckles.
+    @testset "A-82: exact 1/(1 − P/P_cr) below P_cr, :indefinite naming the DOF above" begin
+        L, kx, ky, H = 3.0, 1.0e5, 2.0e5, 1.0e3                       # m, N/m, N/m, N
+        Pcr = kx * L                                                    # N
+        function bar(P)
+            n1 = Node([0.0, 0.0, 0.0], :fixed, :base)
+            n2 = Node([0.0, 0.0, L], [true, true, true, false, false, false], :top)
+            el = Element(n1, n2, Section(0.01, 200e9, 77e9, 1e-5, 1e-5, 1e-6, 7850.0); release = :freefree)
+            m = Model([n1, n2], Element[el], Asap.AbstractLoad[NodeForce(n2, [H, 0.0, -P])])
+            add_springs!(m, [Spring(n2, [kx, ky, 0.0, 0.0, 0.0, 0.0])])
+            return m
+        end
+        for α in (0.5, 0.9, 0.99)
+            r = solve_pdelta!(bar(α * Pcr); max_iter = 20, tol = 1e-12)
+            @test r.converged
+            @test isapprox(r.amplification, 1 / (1 - α); rtol = 1e-9)
+        end
+        for α in (1.01, 2.0)
+            e = try; solve_pdelta!(bar(α * Pcr)); nothing; catch err; err; end
+            @test e isa AsapAnalysisError && e.kind === :indefinite
+            @test e.data.nodes == [2] && e.data.local_dofs == [1]          # ux of :top
+            @test occursin("ux of node 2 (id :top", sprint(showerror, e))
+        end
+        # At P_cr exactly the pivot is k − P/L = 0 to rounding: refused, not solved.
+        e = try; solve_pdelta!(bar(Pcr)); nothing; catch err; err; end
+        @test e isa AsapAnalysisError && e.kind === :indefinite
+        # The same refusal on the direct factor path, which had the LDLᵀ/LU fallbacks
+        m = bar(1.01Pcr); process!(m); solve!(m)
+        Kg = assemble_geometric_stiffness(m)
+        @test_throws AsapAnalysisError factor_stiffness(m; geometric_stiffness = Kg)
     end
 end

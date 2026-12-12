@@ -152,14 +152,18 @@ _ek_rel(a, b) = norm(a - b) / norm(b)
         end
     end
 
-    @testset "axial offsets throw (not defined, A-41(d))" begin
-        m1, _ = _ek_eccentric((0.1, 0.0, 0.0, 0.2))
+    @testset "axial offsets throw (not defined, A-41(d); C-9)" begin
+        @test_throws ArgumentError _ek_eccentric((0.1, 0.0, 0.0, 0.2))   # at construction
+        # Set on the field of a solved model: every geometric-stiffness path refuses it.
+        m1, _ = _ek_eccentric((0.0, 0.0, 0.0, 0.2))
         solve!(m1)
+        foreach(el -> (el.eccentricity = (0.1, 0.0, 0.0, 0.2)), m1.frame_elements)
         @test_throws ArgumentError geometric_stiffness(m1.frame_elements[1])
         @test_throws ArgumentError geometric_stiffness(m1.frame_elements[1], -1.0e5)
         @test_throws ArgumentError assemble_geometric_stiffness(m1)
         @test_throws ArgumentError solve_buckling!(m1)
-        m2, _ = _ek_eccentric((0.0, -0.1, 0.0, 0.0))
+        m2, _ = _ek_eccentric()
+        foreach(el -> (el.eccentricity = (0.0, -0.1, 0.0, 0.0)), m2.frame_elements)
         @test_throws ArgumentError solve_pdelta!(m2)
     end
 end

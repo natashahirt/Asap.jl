@@ -134,6 +134,7 @@ end
             ("transverse move of a −X member's end", _gm_plan, Dict(3 => (0.0, 0.6, -0.8)), nothing),
             ("along two Y members (+Y and −Y) and a skew one", _gm_plan, Dict(4 => (0.0, 1.0, 0.0)), nothing),
             ("span of a −Y member", _gm_plan, Dict(5 => (0.0, -1.0, 0.0)), nothing),
+            ("transverse move of a −Y member's end (no Y branch, U-5)", _gm_plan, Dict(5 => (1.0, 0.0, 0.3)), nothing),
             ("skewed member end, all three directions", _gm_plan, Dict(6 => (0.3, -0.5, 0.7)), nothing),
             ("two nodes at once", _gm_plan, Dict(3 => (0.4, 0.2, 0.1), 6 => (-0.2, 0.3, 0.5)), nothing),
             ("grid: transverse shift in plan", _gm_grid, Dict(5 => (cosd(120), sind(120), 0.0)), nothing),
@@ -260,9 +261,6 @@ end
         U = solve(f, load_matrix(m, f, basis))
         rm = recovery_map(m, f, rows, basis)
         dU0 = zeros(length(f.dofs), length(basis), 1)
-        # A transverse move of one end of a member along global Y (e4 at nE).
-        @test_throws ArgumentError demand_tangent(m, f, rm, U, dU0, basis,
-                                                  [ParameterSeed(nodes = [m.nodes[5] => (1.0, 0.0, 0.0)])])
         drow = recovery_map(m, f, [RecoveryRow(:deflection, 1, 3, 0.5)], basis)
         @test_throws ArgumentError demand_tangent(m, f, drow, U, dU0, basis,
                                                   [ParameterSeed(nodes = [m.nodes[3] => (1.0, 0.0, 0.0)])])

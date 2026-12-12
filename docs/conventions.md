@@ -48,26 +48,39 @@ changes this document in the same commit.
 
 - Local x runs from `nodeStart` to `nodeEnd` (`_chord`, `utilities.jl:15`;
   `lcs!`, `utilities.jl:101-102`).
-- Roll Ψ defaults to π/2 (`elements.jl:113`). The axes are (`_lcs_unit`,
-  `utilities.jl:68-84`; the same matrix as rows of `_frame_Λ`, `R.jl:25-47`):
-  - general member: z̄ = x × Y (normalised), ȳ = z̄ × x; then
-    y = cos Ψ·ȳ + sin Ψ·z̄, z = −sin Ψ·ȳ + cos Ψ·z̄. At Ψ = π/2: **y = z̄ = unit(x × Y)**,
-    **z = −ȳ**.
-  - member within `FRAME_Y_ALIGNED_TOL = 1e-6` of ±Y (`‖x × Y‖ < 1e-6`, `R.jl:10, 15`):
-    x is snapped to C·Y with C = x_Y, y = (−C cos Ψ, 0, sin Ψ), z = (C sin Ψ, 0, cos Ψ).
-    At Ψ = π/2: **y = +Z**, z = C·X.
-- Consequences at the default roll (derived from the lines above; checked by
-  MenegrothAnalysis on spans along ±X and ±Y, `floor_response.jl:55-71`):
-  - horizontal member not along Y: y = sign(x_X)·Z. A member along +X has y = +Z, along −X
-    has y = −Z.
-  - horizontal member along ±Y: y = +Z for both directions.
-  - vertical member (x = +Z): y = −X, z = −Y; a column tilted 1e-5 towards +X or +Y
-    keeps y = −X (the rule is continuous near vertical).
-  - sloped member in the X–Z plane: y in the vertical plane (rafter at 30°: y =
-    (−0.5, 0, 0.866)). Sloped member in the Y–Z plane: **y = −X, horizontal** (rafter at
-    30°: y = (−1, 0, 0), z = (0, −0.5, 0.866)), and so is a beam along +Y with a slope of
-    1e-5. Printed from `Element.LCS` at 12bdf6a. See finding C-11.
-  See finding C-2.
+- Roll Ψ defaults to π/2 (`elements.jl`). One rule for every frame member (`_lcs_unit`,
+  `utilities.jl`; `_frame_Λ`, `R.jl`, takes its rows from it, so `R`'s rows equal
+  `element.LCS` bitwise). Review U-5, signed off by the user 12 Dec 2026. With
+  h = ‖x × Z‖ (the sine of the angle from vertical):
+  1. **h ≥ `FRAME_VERTICAL_BAND` = 1e-3**: z̄ = unit(Z − (x·Z)x), the upward direction in
+     the vertical plane through the member (exactly +Z for a horizontal member).
+  2. **h < `FRAME_VERTICAL_TOL` = 1e-6** (vertical): z̄ = unit(X − (x·X)x), global +X
+     made normal to x (user, 12 Dec 2026: the same y for a column drawn either way).
+  3. **In between**: `ArgumentError` naming the element (a column out of plumb by a
+     geometry error, to be snapped, or a raking member, to be made steeper than the band).
+  Then ȳ = unit(z̄ × x); y = cos Ψ·ȳ + sin Ψ·z̄, z = −sin Ψ·ȳ + cos Ψ·z̄. At Ψ = π/2:
+  **y = z̄**, **z = x × y**.
+- Consequences at the default roll (checked by `test/elements/test_frame_axes.jl`):
+  - every horizontal member, in any plan direction: **y = +Z** exactly, z = x × Z;
+  - every sloped member (rafter, sloped beam, brace), in any plan direction: y up in its
+    vertical plane, z horizontal, so its strong axis (`Ix`, bending in x–y) is vertical;
+    rafter along +X at 30°: y = (−0.5, 0, 0.866); along +Y at 30°: y = (0, −0.5, 0.866);
+  - vertical member: **y = +X** in either direction; z = x × X (+Y for x = +Z, −Y for
+    x = −Z). A column within 1e-6 of vertical gets these, to O(h).
+  - Rotating a model about Z leaves every local result of a non-vertical member unchanged.
+    A column's axes do not turn with the model by themselves (its y stays on global X):
+    for a grid at plan angle θ from X, the caller puts the column's y on the grid line with
+    Ψ = π/2 + θ for x = +Z and Ψ = π/2 − θ for x = −Z (the roll is about x, so its sense
+    flips with x).
+  - Geometry derivatives (ForwardDiff duals) at a plumb column stay on rule 2 and are
+    smooth; a finite move that tilts a plumb column by more than 1e-6 rad and less than
+    1e-3 rad throws (a finite-difference step or an optimizer step included). A study that
+    moves column tops in plan should rake them past the band or keep them plumb.
+  Before U-5 (to f9ad7ab): z̄ = unit(x × Y) for every member, with a branch for members
+  within 1e-6 of ±Y (y = +Z there), and columns had y = −X (x = +Z) or +X (x = −Z). A
+horizontal member along −X had y = −Z, the local
+  signs flipped across the ±Y branch (C-2), and a member sloping in the Y–Z plane had its
+  strong axis horizontal (C-11).
 - The 12×12 rotation `R` holds Λ (rows x, y, z in global components) on its four diagonal
   blocks (`_fill_R12!`, `R.jl:56-63`), so `u_local = R·u_global`.
 
@@ -80,7 +93,8 @@ changes this document in the same commit.
   So `Ix` is the inertia about local **z**, `Iy` about local **y**. See finding C-1.
 - Shear areas: `Ay` with the x–y plane (`Phi3 = 12EI3/(G·Ay·L²)`), `Az` with x–z
   (`K.jl:147-148`). Timoshenko only when both are finite (`section.jl:59`,
-  `K.jl:162-168`).
+  `K.jl:162-168`). `Section` throws when one is finite and the other `Inf` (C-10, fixed
+  in review step 3 area B).
 
 ### 3.3 End releases
 
@@ -88,7 +102,15 @@ Released local DOFs (condensed out of the fixed-fixed matrix, `K.jl:325-330`):
 `:fixedfree` θ_y, θ_z at the end node; `:freefixed` at the start node; `:freefree` and
 `:joist` both ends. Torsion is dropped member-wide (G·J = 0) for `:fixedfree`, `:freefixed`
 and `:freefree`, kept for `:joist`, `:fixedfree_torsion`, `:freefixed_torsion`
-(`elements.jl:24-30`, `K.jl:363-367`).
+(`elements.jl:24-30`, `K.jl:363-367`). Released members condense the same fixed-fixed
+matrix as `:fixedfixed`, Timoshenko when the section has shear areas (step 3 area B; before,
+released members were always Bernoulli–Euler): a propped plane is
+12EI/((4 + Φ)L³)·[1 L −1; L L² −L; −1 −L 1], Φ = 12EI/(G·As·L²). Member-load fixed-end
+forces and the recovered member-load fields of a Timoshenko member include the shear
+correction and the carry-over (2 − Φ)/(4 + Φ) (`_q_release`, `fixed_end_forces.jl`), and
+its span deflections use the Timoshenko shape functions, the released-end rotation of the
+condensed stiffness and the shear sag (`_shape_sum`, `release_end_rotations!`,
+`_add_shear_sag!`); step 3 area B; before, all of these were Bernoulli–Euler.
 
 ### 3.4 Eccentricity
 
@@ -96,9 +118,13 @@ and `:freefree`, kept for `:joist`, `:fixedfree_torsion`, `:freefixed_torsion`
 start and end along **+x** at both ends, and one transverse offset along local y (`e_f2`)
 and z (`e_f3`) for the whole member (`elements.jl:55-58, 93`). The member end moves as a
 rigid arm, `u_member = u_node + θ × e` (`eccentricity_transformation!`, `K.jl:216-243`).
-Because local y depends on direction (§3.1), a physical "up" offset must be signed per
-member by the caller (Asap's `orient_up_eccentricity` was legacy-only and was deleted in
-review step 2a, D6).
+The axial offsets must be zero: `Element` throws at construction, and every path that uses
+the offsets (stiffness, geometric stiffness, mass, recovery) throws through `_offset_Te!`
+if the field is set afterwards (C-9, fixed in review step 3 area B). The element keeps its
+node-to-node length, so a member with axial offsets is not defined until rigid end zones are.
+Since U-5 local y is up (in the member's vertical plane) for every non-vertical member at
+the default roll (§3.1), so `e_f2 > 0` is an upward offset in any plan direction; before
+U-5 its sign depended on the direction.
 
 ### 3.5 End forces (`element.forces`)
 
@@ -205,14 +231,14 @@ an error.
 
 | Id | Finding | Where | Silent? |
 |---|---|---|---|
-| C-1 | **Frame moment names disagree with the kernel.** `ElementInternalForces` documents `My` as "Bending moment about local Y" and `Mz` as "about local Z", but the kernel builds `My` from `Vy` and f̃₆ (the x–y plane, vector along local z) and `Mz` from `Vz` and f̃₅ (vector along local y). The section names follow strength, not axes: `Ix` (strong) is the inertia about local z, used for u_y, and is the one `My` deflects with (`displacements.jl:78`). | `force_analysis/recovery.jl:15-18` vs `force_analysis/recovery.jl:90, 139-140`; `section.jl:12-13` vs `K.jl:346, 358-360` | no, if a caller reads the kernel; yes for a caller who trusts the docstring |
-| C-2 | **Local axes jump at the Y-aligned branch.** Off the branch, a horizontal member has y = sign(x_X)·Z; on it (within 1e-6 of ±Y), y = +Z. A member 1e-5 rad off +Y towards −X has y = −Z, the same member 1e-7 rad off has y = +Z. Global results are unchanged; every local-frame output (signs of `Vy`, `My`, `Vz`, `Mz`, the meaning of `e_f2`, `e_f3`) flips. Production bar 3 (invariance under rotation) fails for local outputs. | `utilities.jl:68-84`, `R.jl:15, 30-46` | yes, for a caller reading local results of a member near ±Y |
+| C-1 | **Frame moment names disagree with the kernel.** `ElementInternalForces` documents `My` as "Bending moment about local Y" and `Mz` as "about local Z", but the kernel builds `My` from `Vy` and f̃₆ (the x–y plane, vector along local z) and `Mz` from `Vz` and f̃₅ (vector along local y). The section names follow strength, not axes: `Ix` (strong) is the inertia about local z, used for u_y, and is the one `My` deflects with (`displacements.jl:78`). **Fixed (step 3 area B): the field docs name the plane and the moment vector, sign and dM/dx.** | `force_analysis/recovery.jl:15-18` vs `force_analysis/recovery.jl:90, 139-140`; `section.jl:12-13` vs `K.jl:346, 358-360` | no, if a caller reads the kernel; yes for a caller who trusts the docstring |
+| C-2 | **Local axes jump at the Y-aligned branch.** Off the branch, a horizontal member has y = sign(x_X)·Z; on it (within 1e-6 of ±Y), y = +Z. A member 1e-5 rad off +Y towards −X has y = −Z, the same member 1e-7 rad off has y = +Z. Global results are unchanged; every local-frame output (signs of `Vy`, `My`, `Vz`, `Mz`, the meaning of `e_f2`, `e_f3`) flips. Production bar 3 (invariance under rotation) fails for local outputs. **Fixed (step 3 area B, U-5): one rule, no ±Y branch; horizontal members have y = +Z in every direction.** | `utilities.jl:68-84`, `R.jl:15, 30-46` | yes, for a caller reading local results of a member near ±Y |
 | C-3 | **Frames and shells use opposite moment signs.** Frame `My`/`Mz` > 0 puts the negative local face in tension; shell `Mxx` > 0 the +z face. With y = +Z for a beam and ẑ = +Z for a slab, a beam's sagging moment is positive and a slab's sagging moment is negative. | `force_analysis/recovery.jl:139-140`; `shell_forces/types.jl:80-81`, `shell.jl:376-389` | no, each is documented; a trap for any read that combines a beam and a slab (0037 strip / T-beam reads) |
 | C-4 | Shell docstrings name moment axes without sign: `Mxx` "about local Y axis" (true: its vector on the +x face is +y), `Myy` "about local X axis" (its vector on the +y face is −x). | `shell_forces/types.jl:71-72` | no |
 | C-5 | Shell resultants are in each element's own frame (x̂ along edge 1→2). A point read that averages or weights centroid rows across elements adds components in different axes unless it rotates them first. | `shell.jl:285-310`, `recovery_map.jl:24` | yes, for a caller that sums `Mxx` rows of neighbouring elements (interface gap G-3) |
 | C-6 | **The shell normal is the winding, and nothing checks it.** The built-in meshers emit counter-clockwise triangles, but no assertion holds them to it, and `Shell(points, triangles)` takes any winding: a mesh with mixed winding flips the sign of `M`, `Q` and the local `w` of the reversed elements. | `shell.jl:298-301`; `mesh_adapters.jl:89-101` | yes |
-| C-7 | The closed-form member-load fields take the transverse load as positive along **−y / −z**, while the axial field takes +x: `_rotate_to_local` negates the y and z components only. The results are consistent; the sign flip is hidden in a helper named "rotate to local". | `force_analysis/types.jl:13-20`; `load_contributions.jl:193-199`; `displacements.jl:74, 103, 221` | no |
-| C-8 | `Node` docstring calls `dofs` "DOF fixities", but `true` means free (and `:xfree` frees only x while `:xfixed` restrains only x). | `nodes.jl:10` vs `nodes.jl:52-60` | no (a caller passing a Bool vector by the docstring gets the supports inverted, which is loud only if it leaves a mechanism) |
-| C-9 | Axial eccentricities are accepted by the stiffness (`Te` uses `e_f1_1`, `e_f1_2`) but refused by force and deflection recovery. | `K.jl:216-243` vs `force_analysis/recovery.jl:65-73` | no (recovery throws) |
-| C-10 | Timoshenko needs both shear areas finite; with one finite the stiffness silently uses Bernoulli–Euler in both planes. | `K.jl:162-168`, `section.jl:59` | yes |
-| C-11 | **The strong axis of a member near the Y–Z plane lies flat.** The rule takes its reference from global Y (z̄ = x × Y), so for any member sloping in the Y–Z plane x × Y is horizontal and local y = ∓X: `Ix` (strong) then bends in the horizontal plane. A rafter along Y at any slope, or a beam along Y with a slope of 1e-5, gets its strong and weak axes swapped relative to the same member along X. The stiffness is wrong, not only the signs. MenegrothAnalysis is protected (it accepts only exactly horizontal members and checks local y = ±Z, `floor_model.jl:117-119, 131-136`). | `utilities.jl:68-84`, `R.jl:25-47` | **yes** |
+| C-7 | The closed-form member-load fields take the transverse load as positive along **−y / −z**, while the axial field takes +x: `_to_local_flip_yz` negates the y and z components only. The results are consistent; the sign flip was hidden in a helper named "rotate to local". **Fixed (step 3 area B): renamed `_to_local_flip_yz`, docstring states the flip and why.** | `force_analysis/types.jl:13-20`; `load_contributions.jl:193-199`; `displacements.jl:74, 103, 221` | no |
+| C-8 | `Node` docstring calls `dofs` "DOF fixities", but `true` means free (and `:xfree` frees only x while `:xfixed` restrains only x). **Fixed (step 3 area B): docstring says `true` = free and spells out the symbols.** | `nodes.jl:10` vs `nodes.jl:52-60` | no (a caller passing a Bool vector by the docstring gets the supports inverted, which is loud only if it leaves a mechanism) |
+| C-9 | Axial eccentricities are accepted by the stiffness (`Te` uses `e_f1_1`, `e_f1_2`) but refused by force and deflection recovery. **Fixed (step 3 area B): refused everywhere, one check (`_offset_Te!`) and the constructor.** | `K.jl:216-243` vs `force_analysis/recovery.jl:65-73` | no (recovery throws) |
+| C-10 | Timoshenko needs both shear areas finite; with one finite the stiffness silently uses Bernoulli–Euler in both planes. **Fixed (step 3 area B): `Section` throws on one finite shear area.** | `K.jl:162-168`, `section.jl:59` | was yes |
+| C-11 | **The strong axis of a member near the Y–Z plane lies flat.** The rule takes its reference from global Y (z̄ = x × Y), so for any member sloping in the Y–Z plane x × Y is horizontal and local y = ∓X: `Ix` (strong) then bends in the horizontal plane. A rafter along Y at any slope, or a beam along Y with a slope of 1e-5, gets its strong and weak axes swapped relative to the same member along X. The stiffness is wrong, not only the signs. MenegrothAnalysis is protected (it accepts only exactly horizontal members and checks local y = ±Z, `floor_model.jl:117-119, 131-136`). **Fixed (step 3 area B, U-5): the reference is the vertical plane through the member; a member within θ_band = 1e-3 of vertical (and not within 1e-6) throws.** | `utilities.jl:68-84`, `R.jl:25-47` | **yes** |

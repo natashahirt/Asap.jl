@@ -21,6 +21,7 @@ include("test_helpers.jl")
         include("elements/test_beam_features.jl")
         include("elements/test_spring.jl")
         include("element_stiffness/test_released_stiffness.jl")
+        include("elements/test_frame_axes.jl")                  # U-5: the one axis rule
         include("element_stiffness/test_torsion_releases.jl")   # A-52(g)
         include("rigidlink/test_rigidlink.jl")
         include("rigidlink/test_rigidlink_reactions.jl")
@@ -60,6 +61,7 @@ include("test_helpers.jl")
         include("loads/test_tributary_release_fields.jl")
         include("loads/test_tributary_moment.jl")
         include("loads/test_linear_fem.jl")
+        include("loads/test_timoshenko_fef.jl")
         include("loads/test_area_load.jl")
         include("loads/test_strip_split.jl")
         include("loads/test_strip_split_tangent.jl")
@@ -91,6 +93,7 @@ include("test_helpers.jl")
         include("integration_and_api/test_recovery_map.jl")
         include("integration_and_api/test_recovery_map_shells.jl")   # A-8 piece 4
         include("integration_and_api/test_cell_unit_basis.jl")        # A-17
+        include("integration_and_api/test_low_rank.jl")              # proposal 0039
     end
     
     # =========================================================================
@@ -116,6 +119,7 @@ include("test_helpers.jl")
         include("nonlinear/test_pdelta.jl")
         include("nonlinear/test_eccentric_geometric_stiffness.jl")
         include("nonlinear/test_released_geometric_stiffness.jl")
+        include("nonlinear/test_factor_path_equality.jl")      # G-6, goes with D14
         include("nonlinear/test_shell_buckling.jl")
     end
     

@@ -1,16 +1,20 @@
 
 # =============================================================================
-# Helper: rotate a 3-vector from global to local with beam sign convention
+# Helper: a global load vector in local axes, transverse components negated
 # =============================================================================
 
 """
-    _rotate_to_local(Rv, g1, g2, g3)
+    _to_local_flip_yz(Rv, g1, g2, g3) -> (wx, −wy, −wz)
 
-Rotate global vector (g1,g2,g3) into the local frame using the 3×3 rotation
-sub-block `Rv = @view element.R[1:3,1:3]`.  Returns `(wx, wy, wz)` with the
-beam sign convention (y,z flipped).
+The global vector (g1, g2, g3) in the element's local axes, `Rv = element.R[1:3, 1:3]`
+(rows x, y, z), with the **y and z components negated**: returns
+`(x·g, −(y·g), −(z·g))`. The closed-form member-load fields (`VLine`, `MLine`, `DLine`,
+`VPoint`, … in `force_functions.jl`, and the tributary fields) take a transverse load
+as positive along local −y / −z and an axial load as positive along +x; this helper puts
+a global load into that form, and only that (conventions C-7). It is not a rotation:
+for the plain local components use `Rv * g`.
 """
-@inline function _rotate_to_local(Rv, g1, g2, g3)
+@inline function _to_local_flip_yz(Rv, g1, g2, g3)
     @inbounds begin
         wx =  Rv[1,1]*g1 + Rv[1,2]*g2 + Rv[1,3]*g3
         wy = -(Rv[2,1]*g1 + Rv[2,2]*g2 + Rv[2,3]*g3)
@@ -27,18 +31,25 @@ end
     ElementProps{T, M}
 
 Element properties read by `accumulate_force!` / `accumulatedisp!`, computed once per
-element: the 3×3 direction-cosine block `Rv` and the length `L` (m) in
-number type `T` (`Float64` on the production path; dual numbers when the demand tangent
-evaluates a member row at dual geometry, `demand_tangent`), and `E` (Pa), `Ix`, `Iy` (m⁴),
-which only the deflection kernels read.
+element, all in number type `T` (`Float64` on the production path; dual numbers when the
+demand tangent evaluates a member row at dual geometry and section, `demand_tangent`):
+the 3×3 direction-cosine block `Rv`, the length `L` (m), and the section's `E`, `G`
+(Pa), `Ix`, `Iy` (m⁴), `Ay`, `Az` (m², `Inf` for Bernoulli–Euler): the deflection kernels
+read `E`, `Ix`, `Iy`; the shear parameters ([`_shear_params`](@ref)) all six.
 """
 struct ElementProps{T <: Real, M <: AbstractMatrix{T}}
     Rv::M
     L::T
-    E::Float64
-    Ix::Float64   # strong-axis I (I₂ / Iy in Asap convention)
-    Iy::Float64   # weak-axis I  (I₃ / Iz in Asap convention)
+    E::T
+    G::T
+    Ix::T   # I of the x–y plane (local y displacements), with Ay
+    Iy::T   # I of the x–z plane (local z displacements), with Az
+    Ay::T
+    Az::T
 end
+
+"""Shear parameters `(Φy, Φz)` of the member ([`_shear_params`](@ref)), at `ep.L`."""
+_shear_params(ep::ElementProps) = _shear_params(ep.E, ep.G, ep.Ix, ep.Iy, ep.Ay, ep.Az, ep.L)
 
 """Element properties of `element` from its processed geometry and section."""
 @inline function ElementProps(element::AbstractElement)
@@ -46,8 +57,11 @@ end
         (@view element.R[1:3, 1:3]),
         element.length,
         element.section.E,
+        element.section.G,
         element.section.Ix,
         element.section.Iy,
+        element.section.Ay,
+        element.section.Az,
     )
 end
 

@@ -72,8 +72,8 @@ end
     @testset "fixed-end forces: $(nameof(R)) = $(nameof(B)) except torsion kept fixed-fixed" for (R, B) in
             ((Asap.FreeFixedTorsion, FreeFixed), (Asap.FixedFreeTorsion, FixedFree))
         q = [1.0, -2.0, 3.5, 0.7, -1.3, 2.2, -0.4, 5.0, -6.0, 1.9, 0.8, -3.1]
-        qr = Asap._q_release(R, q, 2.0)
-        qb = Asap._q_release(B, q, 2.0)
+        qr = Asap._q_release(R, q, 2.0, (0.0, 0.0), (0.0, 0.0))
+        qb = Asap._q_release(B, q, 2.0, (0.0, 0.0), (0.0, 0.0))
         @test qr[[1:3; 5:9; 11:12]] == qb[[1:3; 5:9; 11:12]]
         @test (qr[4], qr[10]) == (q[4], q[10])
         @test qb[4] + qb[10] == q[4] + q[10] && (B === FreeFixed ? qb[4] : qb[10]) == 0

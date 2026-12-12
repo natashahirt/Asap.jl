@@ -211,6 +211,13 @@ using LinearAlgebra
         sec_T = Section(A, E, G, Ix, Iy, J, ρ; Ay = 0.008u"m^2", Az = 0.008u"m^2")
         @test is_timoshenko(sec_T)
         @test !is_bernoulli_euler(sec_T)
+
+        # C-10: one shear area finite throws (it used to give Bernoulli–Euler in both
+        # planes without a word), in plain SI and through the Unitful method.
+        @test_throws ArgumentError Section(A, E, G, Ix, Iy, J, ρ; Ay = 0.008u"m^2")
+        @test_throws ArgumentError Section(A, E, G, Ix, Iy, J, ρ; Az = 0.008u"m^2")
+        @test_throws ArgumentError Section(0.01, 200e9, 77e9, 1e-4, 5e-5, 1e-5, 7850.0; Ay = 0.008)
+        @test_throws ArgumentError Section(0.01, 200e9, 77e9, 1e-4, 5e-5, 1e-5, 7850.0; Az = 0.008, Ay = Inf)
     end
     
     @testset "Mass Assembly - Conservation" begin

@@ -159,6 +159,11 @@ quantities, out-of-range targets, `ξ` outside [0, 1] and unsupported element ty
 
 ### 2.3 The factor: validity, refactoring, ladder
 
+> Superseded in part (A-82, user decision 12 Dec 2026, step 3 area B): there is no
+> ladder. Every factor is Cholesky only; with a geometric stiffness a non-positive pivot
+> throws `AsapAnalysisError(:indefinite)` naming the DOF, and `StiffnessFactor` has no
+> `kind` field.
+
 - **Generation, bumped at the writers** (B3). `model._stiffness_generation::Int` is new
   and is incremented unconditionally inside every function that writes `S` or the DOF
   set, not at call sites: `create_S!` (`stiffness_assembly.jl:6, 33, 75, 131`),

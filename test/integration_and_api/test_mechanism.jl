@@ -47,7 +47,8 @@ end
 @testset "A-10 mechanism detection, A-13 AsapAnalysisError" begin
     @testset "a stable model factors by Cholesky" begin
         m = _mech_model(:ok)
-        @test factor_stiffness(m) isa Asap.StiffnessFactor
+        f = factor_stiffness(m)
+        @test issuccess(f.factor)
     end
 
     @testset "$case names one DOF per mechanism, and they hold every one" for case in
@@ -193,6 +194,13 @@ end
         e = _mech_err(() -> refactor!(f, m; geometric_stiffness = kg2))
         @test e isa AsapAnalysisError && e.kind === :indefinite
         @test_throws ArgumentError solve(f, F)
+    end
+
+    @testset "with a zero geometric stiffness: the same Cholesky factor (A-82)" begin
+        m = _mech_model(:ok)
+        f = factor_stiffness(m; geometric_stiffness = spzeros(m.nDOFs, m.nDOFs))
+        F = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
+        @test solve(f, F) ≈ solve(factor_stiffness(m), F) rtol = 1e-12   # stored zeros only reorder
     end
 
     # Element and mesher defects the strict test catches. Before A-10 each solved by the

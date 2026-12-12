@@ -121,70 +121,136 @@ q_local(load::LineLoad) = _q_local_udl(load.element.length, load.element.LCS,
                                        load.value)
 
 """
-    _q_release(release, q, L)
+    _shear_params(E, G, Ix, Iy, Ay, Az, L) -> (Φy, Φz)
+    _shear_params(element) -> (Φy, Φz)
 
-Fixed-end forces `q` (fixed-fixed, local) of a member of length `L` modified for its
-end-release type: the released end moments are redistributed as end shears. Torsion: a
-release that keeps GJ member-wide (`_TorsionKept`) keeps the fixed-fixed end torques;
-`FixedFree` / `FreeFixed` (G = J = 0) put the whole torque at their unreleased end.
+Timoshenko shear parameters Φ = 12EI/(G·As·L²) of a frame member, one per bending plane,
+as the stiffness uses them (`natural_stiffness_timoshenko!`): `Φy` for the x–y plane (local
+y displacements and θz; Ix and Ay), `Φz` for the x–z plane (local z displacements and θy;
+Iy and Az). Zero for a Bernoulli–Euler section (`Ay = Az = Inf`; `Section` refuses one of
+them finite, conventions C-10). Generic in the number type, so a derivative with respect
+to any input flows through.
 """
-_q_release(::Type{FixedFixed}, q, L) = q
+@inline function _shear_params(E, G, Ix, Iy, Ay, Az, L)
+    Φy = 12 * E * Ix / (G * Ay * L^2)
+    Φz = 12 * E * Iy / (G * Az * L^2)
+    return isfinite(Ay) ? (Φy, Φz) : (zero(Φy), zero(Φz))
+end
+_shear_params(el::Element) =
+    (s = el.section; _shear_params(s.E, s.G, s.Ix, s.Iy, s.Ay, s.Az, el.length))
 
-function _q_release(::Type{R}, q, L) where {R<:_FixedFreeBending}
-    #length of element
-    factor = 3 / 2 / L
-    #fixed end components
+"""
+    _q_release(release, q, L, Φ, C)
+
+Fixed-end forces of a member of length `L` from `q`, its Bernoulli–Euler fixed-fixed
+fixed-end forces (local, 12 entries), corrected for shear deformation and then modified
+for its end-release type. `Φ = (Φy, Φz)` from [`_shear_params`](@ref) (zeros:
+Bernoulli–Euler, `q` unchanged by the correction); `C = (C_y, C_z)` the total couple the
+load applies about local y and z (N·m, [`_couple_total`](@ref); zeros for a force load).
+Returns a 12-tuple (no allocation; `q(load)` makes it a vector).
+
+Shear correction, fixed-fixed. ENGINEERING JUDGMENT: derived here, not taken from a
+source in the corpus (Przemieniecki and Pilkey, which tabulate Timoshenko fixed-end
+forces, are not in it); checked against refined Timoshenko meshes in
+`test/loads/test_timoshenko_fef.jl`. In one plane, with θ the section rotation and both
+end moments `m₁`, `m₂` in the sense of θ (the slots of `q`):
+- Kinematics v′ = θ + γ, γ = V/(G·As). For a simple span, v(0) = v(L) = 0 gives
+  ∫θ dx = −∫V dx/(G·As). Under transverse forces ∫V dx = M(L) − M(0) = 0, so the end
+  rotations θ of the simple span are the Bernoulli–Euler ones. A couple m(x) carries
+  ∫V dx = −∫m dx, which shifts both end rotations equally by C/(G·As·L).
+- The end moments that restore θ₁ = θ₂ = 0 follow from the member's rotational
+  stiffness: the antisymmetric mode (θ₁ = θ₂) has stiffness 6EI/((1 + Φ)L) (the
+  Timoshenko stiffness, `natural_stiffness_timoshenko!`, is 3EI/(L(1 + Φ)) in that natural
+  mode); the symmetric mode (θ₁ = −θ₂) has 2EI/L, unchanged.
+- Hence m₁ − m₂ is unchanged, and m₁ + m₂ becomes (m₁ + m₂ − Φ·C)/(1 + Φ):
+  Δm₁ = Δm₂ = −Φ/(2(1 + Φ))·(m₁ + m₂ + C), with C in the sense of θ. The end shears
+  follow from moment equilibrium of the member, ±2Δm/L.
+- Checks: a point load P at a from the start gives m₁ = (P·a·b²/L²)(1 + ΦL/(2b))/(1 + Φ)
+  (b = L − a), the classical shear-flexible result; a uniform load is unchanged (m₁ + m₂ =
+  0); a uniform couple m on a fixed-fixed member gives end moments −Φ·m·L/(2(1 + Φ)), zero
+  for Bernoulli–Euler (the couple is then carried by end shears alone).
+
+Release (same plane, same convention): releasing an end moment m applies −m there with
+the other end fixed, so the fixed end receives the carry-over −c·m with
+c = k₁₂/k₂₂ = (2 − Φ)/(4 + Φ) (1/2 for Bernoulli–Euler), and the end shears change by
+(1 + c)·m/L = 6m/((4 + Φ)L) (3m/(2L)), from the condensed Timoshenko stiffness
+(`_frame_local_K!`). Both ends released: the end moments become end shears ±(m₁ + m₂)/L,
+independent of Φ (statically determinate). Torsion: a release that keeps GJ member-wide
+(`_TorsionKept`) keeps the fixed-fixed end torques; `FixedFree` / `FreeFixed` (G = J = 0
+in torsion) put the whole torque at their unreleased end.
+"""
+function _q_release(::Type{R}, q, L, Φ, C) where {R}
     FAb, FSby, FSbz, FTb, FMby, FMbz, FAe, FSey, FSez, FTe, FMey, FMez = q
+    Φy, Φz = Φ
+    Cy, Cz = C
+    # x–y plane: θz moments in slots 6, 12; the end shears along y (moment of an end-L
+    # force along +y about +z is +L·F).
+    Δz = -Φy / (2 * (1 + Φy)) * (FMbz + FMez + Cz)
+    # x–z plane: θy moments in slots 5, 11 (moment of an end-L force along +z about +y
+    # is −L·F).
+    Δy = -Φz / (2 * (1 + Φz)) * (FMby + FMey + Cy)
+    return _released_fef(R, (FAb, FSby + 2Δz / L, FSbz - 2Δy / L, FTb, FMby + Δy, FMbz + Δz,
+                             FAe, FSey - 2Δz / L, FSez + 2Δy / L, FTe, FMey + Δy, FMez + Δz),
+                         L, Φy, Φz)
+end
+
+_released_fef(::Type{FixedFixed}, q, L, Φy, Φz) = q
+
+function _released_fef(::Type{R}, q, L, Φy, Φz) where {R<:_FixedFreeBending}
+    FAb, FSby, FSbz, FTb, FMby, FMbz, FAe, FSey, FSez, FTe, FMey, FMez = q
+    # carry-over to the start and end-shear factor, per plane
+    cy, fy = (2 - Φy) / (4 + Φy), 6 / ((4 + Φy) * L)
+    cz, fz = (2 - Φz) / (4 + Φz), 6 / ((4 + Φz) * L)
     #torsion: kept fixed-fixed, or all at the start (G = J = 0)
     Tb, Te = R <: _TorsionKept ? (FTb, FTe) : (FTb + FTe, 0)
 
     #modified fixed end forces
-    return [FAb, 
-        FSby - factor*FMez,
-        FSbz + factor*FMey,
+    return (FAb, 
+        FSby - fy*FMez,
+        FSbz + fz*FMey,
         Tb,
-        FMby - 1/2 * FMey,
-        FMbz - 1/2 * FMez,
+        FMby - cz * FMey,
+        FMbz - cy * FMez,
         FAe,
-        FSey + factor*FMez,
-        FSez - factor*FMey,
+        FSey + fy*FMez,
+        FSez - fz*FMey,
         Te,
         0,
-        0]
+        0)
 end
 
-function _q_release(::Type{R}, q, L) where {R<:_FreeFixedBending}
-    #length of element
-    factor = 3 / 2 / L
-    #fixed end components
+function _released_fef(::Type{R}, q, L, Φy, Φz) where {R<:_FreeFixedBending}
     FAb, FSby, FSbz, FTb, FMby, FMbz, FAe, FSey, FSez, FTe, FMey, FMez = q
+    # carry-over to the end and end-shear factor, per plane
+    cy, fy = (2 - Φy) / (4 + Φy), 6 / ((4 + Φy) * L)
+    cz, fz = (2 - Φz) / (4 + Φz), 6 / ((4 + Φz) * L)
     #torsion: kept fixed-fixed, or all at the end (G = J = 0)
     Tb, Te = R <: _TorsionKept ? (FTb, FTe) : (0, FTb + FTe)
 
     #modified fixed end forces
-    return [FAb, #axial beginning
-        FSby - factor*FMbz, #shear local Y
-        FSbz + factor*FMby, #shear local Z
+    return (FAb, #axial beginning
+        FSby - fy*FMbz, #shear local Y
+        FSbz + fz*FMby, #shear local Z
         Tb, #torsion beginning
         0, #moment local Y
         0, #moment local Z
         FAe, # axial end
-        FSey + factor*FMbz, #shear local Y
-        FSez - factor*FMby, #shear local Z
+        FSey + fy*FMbz, #shear local Y
+        FSez - fz*FMby, #shear local Z
         Te, #torsion end
-        FMey - 1/2*FMby, #moment local Y
-        FMez - 1/2*FMbz] #moment local Z
+        FMey - cz*FMby, #moment local Y
+        FMez - cy*FMbz) #moment local Z
 end
 
 # Both ends released (FreeFree and Joist): end moments become end shears.
-function _q_release(::Type{<:Union{FreeFree, Joist}}, q, L)
+function _released_fef(::Type{<:Union{FreeFree, Joist}}, q, L, Φy, Φz)
     #length of element
     factor = 1 / L
     #fixed end components
     FAb, FSby, FSbz, FTb, FMby, FMbz, FAe, FSey, FSez, FTe, FMey, FMez = q
 
     #modified fixed end forces
-    return [FAb, 
+    return (FAb, 
         FSby - factor*(FMbz + FMez),
         FSbz + factor*(FMby + FMey),
         FTb,
@@ -195,15 +261,18 @@ function _q_release(::Type{<:Union{FreeFree, Joist}}, q, L)
         FSez - factor*(FMby + FMey),
         FTe,
         0,
-        0]
+        0)
 end
 
 """
     q(load::ElementLoad)
 
-Local fixed-end forces of an element load, modified for its element's end releases.
+Local fixed-end forces of an element load, corrected for its element's shear deformation
+and modified for its end releases ([`_q_release`](@ref)).
 """
-q(load::ElementLoad{R}) where {R} = _q_release(R, q_local(load), load.element.length)
+q(load::ElementLoad{R}) where {R} = [_q_release(R, q_local(load), load.element.length,
+                                                 _shear_params(load.element),
+                                                 _couple_total(load))...]
 
 # =============================================================================
 # TributaryLoad - Piecewise Linear Distributed Load
@@ -264,8 +333,9 @@ q_local(load::TributaryLoad) = _q_local_trib(load.element.length,
 #
 # The moment per length m (global, N·m/m) is piecewise linear between its breakpoints
 # and zero outside them. In local axes (m_loc = R3·m) its x component t is a torque, its
-# y and z components m_y, m_z bending couples. Euler–Bernoulli throughout, as the other
-# tributary kernels (`DPoint`, the release carry-over).
+# y and z components m_y, m_z bending couples. The kernels here are Euler–Bernoulli;
+# the shear-deformation correction of a Timoshenko member, which for a couple depends on
+# its total C = ∫ m dx ([`_couple_total`](@ref)), is applied by `_q_release`.
 #
 # Torque t(x): a bar of uniform GJ fixed at both ends, the same integrals as the axial
 # end forces: T_A = ∫ t (L − x)/L dx, T_B = ∫ t x/L dx (`_fem_axial_partial`). `fem` holds
@@ -396,6 +466,31 @@ function _fem_couple!(fem, L, R3, mpos, moments, p)
     end
     return fem
 end
+
+"""
+    _couple_total(R3, mpos, moments, p, L) -> (C_y, C_z)
+    _couple_total(load) -> (C_y, C_z)
+
+Total couple (C_y, C_z) = (∫ m_y dx, ∫ m_z dx) (N·m, about local y and z) of the moment
+profile `moments[i] .* p` (global, N·m/m) at the normalized breakpoints `mpos` of a member
+of length `L`: piecewise linear and zero outside the breakpoints, so the trapezoid rule
+is exact. Zero for a load with no moment profile.
+"""
+function _couple_total(R3, mpos, moments, p, L)
+    Cy = Cz = zero(promote_type(typeof(L), eltype(R3), eltype(mpos), eltype(eltype(moments)),
+                                typeof(p)))
+    for k in 1:(length(mpos) - 1)
+        _, y0, z0 = _local_moment(R3, moments, k, p)
+        _, y1, z1 = _local_moment(R3, moments, k + 1, p)
+        h = (mpos[k + 1] - mpos[k]) * L / 2
+        Cy += h * (y0 + y1); Cz += h * (z0 + z1)
+    end
+    return Cy, Cz
+end
+_couple_total(::Union{LineLoad, PointLoad}) = (0.0, 0.0)
+_couple_total(load::TributaryLoad) =
+    _couple_total(view(load.element.R, 1:3, 1:3), load.moment_positions, load.moments,
+                  load.pressure, load.element.length)
 
 """
 Accumulate fixed-end forces for a linear load segment into `fem` (in-place).

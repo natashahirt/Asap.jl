@@ -49,10 +49,6 @@ Perform P-delta analysis with iterative geometric stiffness update.
 - `PDeltaResult`: Contains convergence info, iterations, amplification
   (largest lateral translation, second order / first order; see `PDeltaResult`)
 
-Throws `AsapAnalysisError` of kind `:indefinite` when `S + K_G` is not positive definite
-at any iteration (the loads are at or above an elastic critical load; Register A-80b):
-no P-Δ result exists there, so none is returned.
-
 # Algorithm
 1. Linear static analysis: K·u₁ = F
 2. Compute Kg from internal forces  
@@ -83,6 +79,11 @@ end
 - Final displacements and reactions are stored in nodes after analysis; the reactions
   include `K_G·u` at the supports (A-40, Register A-41(f))
 - If diverging, check if structure is near buckling (solve_buckling!)
+- Throws `AsapAnalysisError` (kind `:indefinite`, naming the DOF and node of the first
+  non-positive pivot) when `S + K_G` is not positive definite at any iteration: the loads
+  are at or beyond the first elastic buckling load, and no result is returned (A-82;
+  the factor is Cholesky only). The margin to buckling is `critical_load_factor(model)`
+  (λ₁ from the first-order K_G); Asap applies no code limit to it
 """
 function solve_pdelta!(model::Model; 
                        max_iter::Int = 10, 

@@ -155,7 +155,7 @@
       "run_spread_pct": 19.7
     },
     "nonlinear/solve_pdelta!": {
-      "allocs": 3590,
+      "allocs": 3606,
       "median_ns": 3.237125e6,
       "memory_bytes": 6.437968e6,
       "min_ns": 2.996e6,
@@ -230,6 +230,20 @@
       "memory_bytes": 179376.0,
       "min_ns": 1.026e6,
       "run_spread_pct": 0.5
+    },
+    "lowrank/change_ranking(3848 removals)": {
+      "allocs": 23122,
+      "median_ns": 1.846334e6,
+      "memory_bytes": 6.749648e6,
+      "min_ns": 1.76025e6,
+      "run_spread_pct": 3.2
+    },
+    "lowrank/changed_solve(1 removal)": {
+      "allocs": 341,
+      "median_ns": 1.10467915e7,
+      "memory_bytes": 9.158272e6,
+      "min_ns": 1.0968917e7,
+      "run_spread_pct": 0.4
     }
   },
   "machine": {

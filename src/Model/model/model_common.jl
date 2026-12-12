@@ -35,8 +35,8 @@ stiffness are more columns of one solve. Solves on one factor may run on many ta
 
 Fields:
 
-- `factor`: the Cholesky factor (CHOLMOD; nothing falls back to another factorisation,
-  Register A-10, A-80b).
+- `factor`: the Cholesky factor (CHOLMOD), the only factorisation, with or without a
+  geometric stiffness (A-10, A-82).
 - `model`: the `Model` it was factored from (compared with `===`; a strong reference).
   Typed `Any`: `StiffnessFactor` is defined before `Model` (whose `_factor` slot holds
   one), and the reads assert what they use.
