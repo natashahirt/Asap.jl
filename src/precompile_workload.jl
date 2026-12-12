@@ -1,11 +1,7 @@
 # Precompile workload (review step 3 A): the engine's pure path on a small frame and a
-# meshed slab, run once while the package image is built, so their compiled code is
-# cached. Included from Asap.jl only while generating the image (`jl_generating_output`),
-# never at load. The thread pools are filled first, as `__init__` does at load (it refills
-# them). Measured 11 Dec 2026, fresh process, julia 1.12.4, -t 1: first frame solve
-# 4.0 s → 0.26 s, first pure path (load_matrix, recovery_map, demands!) 1.3 s → 0.015 s,
-# first meshed-slab solve 5.9 s → 0.033 s; `using Asap` 0.35 s → 0.52 s; precompiling
-# Asap 3 s → 20 s.
+# meshed slab, run once while the package image is built (Asap.jl includes this file only
+# when `jl_generating_output`), so its compiled code is cached. The thread pools are filled
+# first, as `__init__` does (and redoes) at load.
 let
     _init_thread_pools!()
     a = Node([0.0, 0.0, 0.0], :fixed); b = Node([3.0, 0.0, 0.0], :free); c = Node([3.0, 4.0, 0.0], :fixed)
