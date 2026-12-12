@@ -1,0 +1,297 @@
+# Proposal 0039 (revision 4): exact low-rank updates for changing members
+# (`ElementChange`, `changed_solve`, `change_ranking`, src/Model/analysis/low_rank.jl).
+#
+# Oracle: a fresh factor of the changed model, rebuilt from scratch (its own nodes,
+# elements, springs and links) and solved through the pure path. `changed_solve` must equal
+# it within 100·cond(K')·eps relative (K' the changed stiffness). The fresh solve is
+# backward stable, so its error is of order cond(K')·eps (Higham, Accuracy and Stability,
+# 2nd ed., Thm 7.2); the Woodbury update is not backward stable in general (its error grows
+# with cond(M)), so for it the bound is an empirical tolerance, checked here. cond(K') is
+# the dense 2-norm condition number on the small models, and Hager's 1-norm estimate times
+# the ‖K'‖∞ bound on the 12×12×8 frame.
+#
+# Mutations each test catches are in the testset names (§4.5 of the proposal).
+
+using LinearAlgebra, SparseArrays, ForwardDiff
+
+const _LR_SEC = Section(0.01, 200e9, 80e9, 1e-4, 5e-5, 2e-5, 7850.0)        # m², Pa, Pa, m⁴, m⁴, m⁴
+const _LR_SWAP = Section(0.012, 200e9, 80e9, 2e-4, 6e-5, 3e-5, 7850.0)
+const _LR_CRACK = Section(0.01, 200e9, 80e9, 0.35e-4, 0.35 * 5e-5, 2e-5, 7850.0)   # I only
+const _LR_K = [1e6, 2e6, 3e6, 1e5, 2e5, 3e5]                                  # spring, N/m, N·m/rad
+
+"""Moment frame of `nx × ny × nz` bays (4 m × 5 m × 3.5 m, base fixed), a lateral
+(`:lat`) and a gravity (`:grav`) node force at every upper node. Changes, applied to the
+built elements in this order: `section = (i, sec)`, `release = (i, sym)`, `brace = true`
+(a diagonal in the first bay, base (0,0,0) to (4,0,3.5)), `stub = ks` (an outrigger node
+4 m beyond the top corner in x, hung on one beam and loaded, with a spring of `ks` on
+its 6 DOFs when `ks > 0`), `drop = i` (element i deleted), `spring = true` (`_LR_K` at the top
+corner), `link = true` (a slave node 0.5 m off the top of column (0,0), rigidly linked to
+it, with a beam from the slave to the top of column (1,1); `drop`/`section` may name it).
+Returns the processed model, the node grid and the links."""
+function _lr_grid(nx, ny, nz; section = nothing, release = nothing, brace = false,
+                  stub = -1.0, drop = 0, spring = false, link = false)
+    nodes = Node[]
+    g = Array{Node, 3}(undef, nx + 1, ny + 1, nz + 1)
+    for k in 0:nz, j in 0:ny, i in 0:nx
+        n = Node([4.0i, 5.0j, 3.5k], k == 0 ? :fixed : :free)
+        push!(nodes, n); g[i + 1, j + 1, k + 1] = n
+    end
+    els = Element[]
+    for k in 1:nz, j in 0:ny, i in 0:nx
+        push!(els, Element(g[i + 1, j + 1, k], g[i + 1, j + 1, k + 1], _LR_SEC))
+        i < nx && push!(els, Element(g[i + 1, j + 1, k + 1], g[i + 2, j + 1, k + 1], _LR_SEC))
+        j < ny && push!(els, Element(g[i + 1, j + 1, k + 1], g[i + 1, j + 2, k + 1], _LR_SEC))
+    end
+    links = RigidLink[]
+    if link
+        s = Node([0.0, 0.5, 3.5], :free); push!(nodes, s)
+        push!(links, RigidLink(g[1, 1, 2], s))
+        push!(els, Element(s, g[2, 2, 2], _LR_SEC))
+    end
+    top = g[end, end, end]
+    if stub >= 0
+        d = Node([top.position[1] + 4.0, top.position[2], top.position[3]], :free)
+        push!(nodes, d); push!(els, Element(top, d, _LR_SEC))
+    end
+    section === nothing || (els[section[1]].section = section[2])
+    if release !== nothing
+        el = els[release[1]]
+        els[release[1]] = Element(el.nodeStart, el.nodeEnd, el.section; release = release[2])
+    end
+    brace && push!(els, Element(g[1, 1, 1], g[2, 1, 2], _LR_SEC))
+    drop > 0 && deleteat!(els, drop)
+    loads = Asap.AbstractLoad[]
+    for k in 2:(nz + 1), j in 1:(ny + 1), i in 1:(nx + 1)
+        push!(loads, NodeForce(g[i, j, k], [1e3 + 10i, 0.0, 0.0], :lat),
+                     NodeForce(g[i, j, k], [0.0, 2e2j, -1e4], :grav))
+    end
+    stub >= 0 && push!(loads, NodeForce(nodes[end], [2e2, 3e2, -5e3], :grav))
+    m = Model(nodes, els, loads)
+    spring && add_springs!(m, [Spring(top, _LR_K)])
+    stub > 0 && add_springs!(m, [Spring(nodes[end], fill(stub, 6))])
+    process!(m)
+    return m, g, links
+end
+
+_lr_loads(m, which) = which === :all ? m.loads : filter(l -> l.id === which, m.loads)
+
+"""Full displacements of `m` under `loads` from a fresh factor (the oracle) and the factor."""
+function _lr_fresh(m, loads; links = RigidLink[])
+    f = factor_stiffness(m; links = links)
+    return vec(full_displacements(f, solve(f, load_matrix(m, f, [loads])))), f
+end
+
+"""cond(K) of the factor `f`: dense 2-norm below 2000 solve DOFs, else Hager × ‖K‖∞ bound."""
+function _lr_cond(m, f)
+    length(f.dofs) > 2000 &&
+        return Asap._stiffness_norm_bound(f, m) * Asap._inv_norm1_estimate(f)
+    K, _, _ = Asap._solve_stiffness(m, f.links, nothing, false, Int[])
+    return cond(Matrix(K))
+end
+
+_lr_err(e) = try e(); nothing catch x; x end
+
+@testset "0039 low-rank updates for changing members" begin
+    @testset "exact against a fresh factor ($name; mutations: ΔK sign, F_new ignored)" for (name, dims) in
+            (("portal", (1, 1, 1)), ("12×12×8 frame", (12, 12, 8)))
+        m, g, _ = _lr_grid(dims...)
+        ms, _, _ = _lr_grid(dims...; spring = true)
+        e, e2 = 2, 3                        # the first beam and the next member
+        cand = Element(g[1, 1, 1], g[2, 1, 2], _LR_SEC)
+        cases = [
+            ("removal", m, [ElementChange(m.frame_elements[e], :removed)], (; drop = e)),
+            ("removal, explicit ΔK", m, [ElementChange(m.frame_elements[e], -m.frame_elements[e].K)], (; drop = e)),
+            ("addition", m, [ElementChange(cand, :added)], (; brace = true)),
+            ("section swap", m, [ElementChange(m.frame_elements[e], _LR_SWAP)], (; section = (e, _LR_SWAP))),
+            ("cracked section", m, [ElementChange(m.frame_elements[e], _LR_CRACK)], (; section = (e, _LR_CRACK))),
+            ("release change", m, [ElementChange(m.frame_elements[e], :fixedfree)], (; release = (e, :fixedfree))),
+            ("spring added", m, [ElementChange(Spring(g[end, end, end], _LR_K), :added)], (; spring = true)),
+            ("spring removed", ms, [ElementChange(ms.springs[1], :removed)], (;)),
+            ("k = 4 simultaneous", m, [ElementChange(m.frame_elements[e2], _LR_SWAP),
+                                       ElementChange(cand, :added),
+                                       ElementChange(Spring(g[end, end, end], _LR_K), :added),
+                                       ElementChange(m.frame_elements[e], :removed)],
+             (; section = (e2, _LR_SWAP), brace = true, spring = true, drop = e)),
+        ]
+        for (case, base, changes, mods) in cases, which in (:all, :grav)
+            f = factor_stiffness(base)
+            u = changed_solve(f, base, changes, load_matrix(base, f, [_lr_loads(base, which)])[:, 1])
+            mr, _, _ = _lr_grid(dims...; mods...)
+            ur, fr = _lr_fresh(mr, _lr_loads(mr, which))
+            rel = norm(u - ur) / norm(ur)
+            tol = 100 * _lr_cond(mr, fr) * eps()
+            @test rel <= tol
+            rel <= tol || @info "0039 exactness" name case which rel tol
+        end
+    end
+
+    @testset "exact through the link map (mutation: missing link mapping)" begin
+        m, _, links = _lr_grid(1, 1, 1; link = true)
+        f = factor_stiffness(m; links = links)
+        el = m.frame_elements[end]                    # the beam from the slave node
+        for (changes, mods) in (([ElementChange(el, :removed)], (; drop = length(m.frame_elements))),
+                                ([ElementChange(el, _LR_SWAP)], (; section = (length(m.frame_elements), _LR_SWAP))))
+            u = changed_solve(f, m, changes, load_matrix(m, f, [m.loads])[:, 1])
+            mr, _, lr = _lr_grid(1, 1, 1; link = true, mods...)
+            ur, fr = _lr_fresh(mr, mr.loads; links = lr)
+            @test norm(u - ur) / norm(ur) <= 100 * _lr_cond(mr, fr) * eps()
+        end
+    end
+
+    @testset "mechanisms throw, naming DOF and node (mutation: skipped confirmation)" begin
+        for (dims, sec) in (((12, 12, 8), _LR_SEC), ((12, 12, 8), :soft))
+            m, _, _ = _lr_grid(dims...; stub = 0.0)
+            if sec === :soft
+                # Soft columns and beams lift cond(K) so that eps·cond(K) > PIVOT_RTOL.
+                soft = Section(0.01, 200e9, 80e9, 1e-9, 5e-10, 2e-10, 7850.0)
+                foreach(el -> el.section = soft, m.frame_elements[1:end-1]); update!(m)
+            end
+            f = factor_stiffness(m)
+            sec === :soft && @test eps() * _lr_cond(m, f) > Asap.PIVOT_RTOL
+            stubel = m.frame_elements[end]
+            x = _lr_err(() -> changed_solve(f, m, [ElementChange(stubel, :removed)],
+                                            load_matrix(m, f, [m.loads])[:, 1]))
+            @test x isa AsapAnalysisError && x.kind === :mechanism
+            @test x.data.nodes == fill(length(m.nodes), 6)      # the outrigger node, 6 DOFs
+            # Area A's check on the changed model names the same DOFs.
+            mr, _, _ = _lr_grid(dims...; stub = 0.0, drop = length(m.frame_elements))
+            xr = _lr_err(() -> factor_stiffness(mr))
+            @test xr isa AsapAnalysisError && xr.data.dofs == x.data.dofs
+        end
+        # A near-sole path that is not a mechanism: the outrigger also on a spring, from
+        # stiff (no suspect) to soft (a suspect that the factor does not confirm, solved
+        # with that factor). Checked over all DOFs and over the outrigger node's own.
+        for dims in ((4, 4, 3), (12, 12, 8)), ks in (1e2, 1e-2)
+            m, _, _ = _lr_grid(dims...; stub = ks)
+            f = factor_stiffness(m)
+            u = changed_solve(f, m, [ElementChange(m.frame_elements[end], :removed)],
+                              load_matrix(m, f, [m.loads])[:, 1])
+            mr, _, _ = _lr_grid(dims...; stub = ks, drop = length(m.frame_elements))
+            ur, fr = _lr_fresh(mr, mr.loads)
+            tol = 100 * _lr_cond(mr, fr) * eps()
+            gd = m.nodes[end].globalID
+            @test norm(u - ur) / norm(ur) <= tol
+            @test norm(u[gd] - ur[gd]) / norm(ur[gd]) <= tol
+            if dims == (4, 4, 3) && ks == 1e-2
+                # The case really is a suspect: the smallest eigenvalue of M (the generalized
+                # eigenvalue of K' against K, dense oracle) is below τ's floor √eps.
+                K = Matrix(Asap._solve_stiffness(m, RigidLink[], nothing, false, Int[])[1])
+                Kc = Matrix(Asap._solve_stiffness(mr, RigidLink[], nothing, false, Int[])[1])
+                @test minimum(eigvals(Symmetric(Kc), Symmetric(K))) < sqrt(eps())
+            end
+        end
+        # An indefinite change (a typo'd scale) is not a mechanism but must not solve.
+        m, _, _ = _lr_grid(4, 4, 3)
+        f = factor_stiffness(m)
+        el = m.frame_elements[2]
+        x = _lr_err(() -> changed_solve(f, m, [ElementChange(el, -1.5 .* el.K)],
+                                        load_matrix(m, f, [m.loads])[:, 1]))
+        @test x isa AsapAnalysisError && x.kind === :indefinite
+    end
+
+    @testset "ranking equals central differences and the forward derivative" begin
+        for (dims, links) in (((1, 1, 1), false), ((4, 4, 3), false), ((1, 1, 1), true))
+            m, g, lk = _lr_grid(dims...; link = links)
+            f = factor_stiffness(m; links = lk)
+            F = load_matrix(m, f, [m.loads])
+            u = vec(full_displacements(f, solve(f, F)))
+            c = zeros(m.nDOFs); c[g[end, end, end].globalID[1]] = 1.0; c[g[1, 1, 2].globalID[3]] = -0.5
+            el = m.frame_elements[links ? end : 2]
+            ΔK = Asap._frame_K_at_nodes(el, _LR_SWAP) .- el.K
+            r = change_ranking(f, m, u, c, [ElementChange(el, ΔK), ElementChange(el, :removed)])
+            y(s) = dot(c, changed_solve(f, m, [ElementChange(el, s .* ΔK)], F[:, 1]))
+            h = 1e-4
+            @test isapprox(r[1], (y(h) - y(-h)) / 2h; rtol = 1e-6)
+            @test isapprox(r[2], -change_ranking(f, m, u, c, [ElementChange(el, el.K)])[1]; rtol = 1e-14)
+            links && continue
+            # E and G together scale K_e: the forward derivative on (E, G) seeded by their
+            # values is the ranking of ΔK = K_e (the tangent's own path, sensitivity.jl).
+            seed = ParameterSeed(frames = [el => (; E = el.section.E, G = el.section.G)])
+            dU = displacement_tangent(m, f, solve(f, F), [m.loads], [seed])
+            dy = dot(c, vec(full_displacements(f, dU[:, :, 1])))
+            @test isapprox(change_ranking(f, m, u, c, [ElementChange(el, el.K)])[1], dy; rtol = 1e-10)
+        end
+    end
+
+    @testset "refusals name the reason" begin
+        m, g, _ = _lr_grid(1, 1, 1)
+        el = m.frame_elements[2]
+        F = zeros(length(factor_stiffness(m).dofs))
+        msg(x) = x isa ArgumentError ? x.msg : ""
+        fg = factor_stiffness(m; geometric_stiffness = spzeros(m.nDOFs, m.nDOFs))
+        @test occursin("geometric", msg(_lr_err(() -> changed_solve(fg, m, [ElementChange(el, :removed)], F))))
+        @test occursin("geometric", msg(_lr_err(() -> change_ranking(fg, m, zeros(m.nDOFs), zeros(m.nDOFs), [ElementChange(el, :removed)]))))
+        fh = Asap._factor_stiffness(m; hold = [m.freeDOFs[end]])
+        @test occursin("condensation", msg(_lr_err(() -> changed_solve(fh, m, [ElementChange(el, :removed)], F[1:end-1]))))
+        fs = factor_stiffness(m)
+        m.frame_elements[3].section = _LR_SWAP; update!(m)
+        @test occursin("changed since factoring", msg(_lr_err(() -> changed_solve(fs, m, [ElementChange(el, :removed)], F))))
+        # Shells excluded
+        a, b, c = g[1, 1, 2], g[2, 1, 2], g[2, 2, 2]
+        msh = Model(collect(vec(g)), Asap.FrameElement[Element(e.nodeStart, e.nodeEnd, _LR_SEC) for e in m.frame_elements],
+                    [ShellTri3((a, b, c), 0.18, 30e9, 0.2; ρ = 0.0)], m.loads[1:0])
+        process!(msh)
+        fx = factor_stiffness(msh; exclude_shells = true)
+        @test occursin("exclude_shells", msg(_lr_err(() -> changed_solve(fx, msh, [ElementChange(msh.frame_elements[2], :removed)], zeros(length(fx.dofs))))))
+    end
+
+    @testset "bad changes and inputs name the element" begin
+        m, g, _ = _lr_grid(1, 1, 1)
+        f = factor_stiffness(m)
+        F = load_matrix(m, f, [m.loads])[:, 1]
+        el = m.frame_elements[2]
+        cand = Element(g[1, 1, 1], g[2, 1, 2], _LR_SEC, :brace)
+        stranger = Element(Node([9.0, 9.0, 9.0], :free), g[1, 1, 2], _LR_SEC, :stranger)
+        bad(f_) = (x = _lr_err(f_); x isa Union{ArgumentError, DimensionMismatch} ? sprint(showerror, x) : "no throw")
+        @test occursin("elementID 2", bad(() -> ElementChange(el, :bogus)))
+        @test occursin("not symmetric", bad(() -> ElementChange(el, triu(ones(12, 12)))))
+        @test occursin("12 × 12", bad(() -> ElementChange(el, zeros(6, 6))))
+        @test occursin("non-finite", bad(() -> ElementChange(el, fill(NaN, 12, 12))))
+        @test occursin("is in the model", bad(() -> changed_solve(f, m, [ElementChange(el, :added)], F)))
+        @test occursin(":brace", bad(() -> changed_solve(f, m, [ElementChange(cand, :removed)], F)))
+        @test occursin(":brace", bad(() -> changed_solve(f, m, [ElementChange(cand, _LR_SWAP)], F)))
+        @test occursin(":stranger", bad(() -> changed_solve(f, m, [ElementChange(stranger, :added)], F)))
+        @test occursin("not in the model", bad(() -> changed_solve(f, m, [ElementChange(Spring(g[2, 2, 2], _LR_K), :removed)], F)))
+        @test occursin("no changes", bad(() -> changed_solve(f, m, ElementChange[], F)))
+        @test occursin("F_new", bad(() -> changed_solve(f, m, [ElementChange(el, :removed)], F[1:end-1])))
+        @test occursin("two changes", bad(() -> changed_solve(f, m, [ElementChange(el, :removed), ElementChange(el, :removed)], F)))
+        ml, _, _ = _lr_grid(1, 1, 1)
+        push!(ml.loads, LineLoad(ml.frame_elements[2], [0.0, 0.0, -1e3])); process!(ml)
+        fl = factor_stiffness(ml)
+        @test occursin("member load", bad(() -> changed_solve(fl, ml, [ElementChange(ml.frame_elements[2], :fixedfree)], zeros(length(fl.dofs)))))
+        @test occursin("u and c", bad(() -> change_ranking(f, m, F, F, [ElementChange(el, :removed)])))
+    end
+
+    @testset "a factor that no longer matches model.S is caught (mutation: dropped residual check)" begin
+        m, _, _ = _lr_grid(4, 4, 3)
+        f = factor_stiffness(m)
+        F = load_matrix(m, f, [m.loads])[:, 1]
+        m.S.nzval .*= 1.01                  # S edited in place: no generation bump, record unchanged
+        x = _lr_err(() -> changed_solve(f, m, [ElementChange(m.frame_elements[2], :removed)], F))
+        @test x isa AsapAnalysisError && x.kind === :equilibrium
+    end
+
+    # changed_solve and change_ranking use no Julia threads themselves; process! does
+    # (A-12). A regression guard that nothing threaded enters this path.
+    @testset "1 and 4 threads give bitwise equal results" begin
+        # The builder above, then both functions on the 4×4×3 frame; the bytes are compared.
+        src = read(@__FILE__, String)
+        builder = src[findfirst("const _LR_SEC", src).start:(findfirst("_lr_loads(m, which)", src).start - 1)]
+        script = tempname() * ".jl"
+        code = """
+            using Asap, LinearAlgebra
+            $builder
+            m, g, _ = _lr_grid(4, 4, 3)
+            f = factor_stiffness(m)
+            F = load_matrix(m, f, [m.loads])[:, 1]
+            ch = [ElementChange(m.frame_elements[2], :removed), ElementChange(m.frame_elements[7], _LR_SWAP)]
+            u = changed_solve(f, m, ch, F)
+            r = change_ranking(f, m, u, u, ch)
+            write(ARGS[1], u, r)
+            """
+        write(script, code)
+        run1(t) = (out = tempname(); run(`$(Base.julia_cmd()) --startup-file=no -t $t --project=$(Base.active_project()) $script $out`); read(out))
+        b1, b4 = run1(1), run1(4)
+        @test length(b1) > 1000 && b1 == b4
+    end
+end
