@@ -279,6 +279,6 @@ function _confirm_change(f::StiffnessFactor, model::Model, U, D)
     K, _, dofs = _solve_stiffness(model, f.links, nothing, false, _NO_DOFS)
     Kc = Symmetric(K.data + U * sparse(D) * transpose(U))
     fact = cholesky(Kc; check = false)
-    _check_spd(fact, Kc, model, dofs)
+    _check_spd(fact, Kc, model, dofs, false)    # no geometric stiffness here (A-82)
     return fact
 end
