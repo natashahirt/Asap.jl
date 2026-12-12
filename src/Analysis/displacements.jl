@@ -9,8 +9,9 @@ caller's [`_frame_scratch`](@ref).
 
 1. End motion: `ũ = Te·R·u_e` (`Te` only on an eccentric element, so `ũ` is the motion
    of the member ends on the offset line; axial offsets throw, `_member_Te!`), masked
-   by `etype2DOF`, with the released ends' slopes from [`release_end_rotations!`](@ref).
-   Axial: linear between `ũ₁` and `ũ₇`. Transverse: the Hermite cubic through
+   by `etype2DOF`, with the released ends' rotations from [`release_end_rotations!`](@ref).
+   Axial: linear between `ũ₁` and `ũ₇`. Transverse: [`_shape_sum`](@ref) (the Timoshenko
+   interpolation; the Hermite cubic for Bernoulli–Euler) through
    `(v₁, θ₁, v₂, θ₂)`, in the local xy plane `(ũ₂, ũ₆, ũ₈, ũ₁₂)` and in the local xz
    plane `(ũ₃, −ũ₅, ũ₉, −ũ₁₁)`.
 2. Span sag: each load's particular solution (`accumulatedisp!`), zero at both ends,

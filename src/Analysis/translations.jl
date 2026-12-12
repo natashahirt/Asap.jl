@@ -9,7 +9,7 @@ const etype2DOF = Dict(
 )
 
 """
-    release_end_rotations!(ul, element, L, Φ = (Φy, Φz)) -> ul
+    release_end_rotations!(ul, element, L, Φ) -> ul
 
 Replace the bending rotations of `element`'s released ends in the local
 12-vector `ul` (after the `etype2DOF` mask) with the member's own end rotations.
@@ -24,7 +24,7 @@ is the one that makes the end moment of the member's stiffness zero
 - both released:  θ₁ = θ₂ = (v₂ − v₁)/L (straight chord, for any Φ)
 
 With Φ = 0: 3(v₂ − v₁)/(2L) − θ_other/2, the Bernoulli–Euler zero-curvature slope.
-`Φ = (Φy, Φz)` from [`_shear_params`](@ref): Φy for the local xy plane, Φz for xz, where
+`Φ`: the tuple `(Φy, Φz)` from [`_shear_params`](@ref) (zeros for Bernoulli–Euler): Φy for the local xy plane, Φz for xz, where
 the rotation is `-ul[5]` (`-ul[11]` at the end).
 """
 function release_end_rotations!(ul::AbstractVector{Float64}, element::Element{R}, L::Real,

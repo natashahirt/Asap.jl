@@ -140,8 +140,9 @@ end
 
 12×12 local geometric stiffness of a frame element with end release `R`, consistent with
 its elastic stiffness: each form is `P ∫ N′ᵀN′ dx` over the transverse shape the elastic
-`_frame_local_K!` of that release implies (the cubic Hermite field with the released
-rotations condensed out). There are no torsion or axial terms, so a release's torsion does
+`_frame_local_K!` of that release implies for a Bernoulli–Euler section (the cubic Hermite
+field with the released rotations condensed out). A section with shear areas gets the same
+Bernoulli–Euler forms, as `FixedFixed` does: the Timoshenko K_G is not used for any release. There are no torsion or axial terms, so a release's torsion does
 not enter, and a released rotation gets no geometric stiffness (it is not a member DOF).
 
 - `FixedFixed`: the cubic form `local_geometric_stiffness(L, P)` (Przemieniecki; Cook).
