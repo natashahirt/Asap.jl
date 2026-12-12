@@ -56,9 +56,6 @@ function _fc_portal()
     return m
 end
 
-"""The factorizations `action()` ran on the factor `getf()` returns, and its value
-(`factor_events`)."""
-_fc_events(getf, action) = factor_events(action, getf)
 
 """A section that differs from `_FC_SEC` (another object and other values)."""
 _fc_stiffer() = Section(2.0e-2, 200e9, 77e9, 3.0e-4, 1.5e-4, 6.0e-5, 7850.0)
@@ -112,16 +109,16 @@ _fc_stiffer() = Section(2.0e-2, 200e9, 77e9, 3.0e-4, 1.5e-4, 6.0e-5, 7850.0)
         solve!(m)
         f = m._factor
         v = zeros(m.nDOFs); v[m.nodes[3].globalID[1]] = 1.0
-        kinds, dp = _fc_events(() -> m._factor, () -> drift_participation(m, v))
+        kinds, dp = factor_events(() -> drift_participation(m, v), () -> m._factor)
         @test isempty(kinds) && m._factor === f                # no factor event, same slot
-        kinds, _ = _fc_events(() -> m._factor, () -> linear_response(m, v))
+        kinds, _ = factor_events(() -> linear_response(m, v), () -> m._factor)
         @test isempty(kinds) && m._factor === f
         # A stiffness change: the adapter refactors the slot once (symbolic reuse) and
         # agrees with a core call on a fresh factor.
         m.frame_elements[1].section = _fc_stiffer()
         update!(m; values_only = true)
         solve!(m)
-        kinds, dp2 = _fc_events(() -> m._factor, () -> drift_participation(m, v))
+        kinds, dp2 = factor_events(() -> drift_participation(m, v), () -> m._factor)
         @test isempty(kinds)                                   # solve! refactored already
         @test dp2.c == drift_participation(m, factor_stiffness(m), m.u, v).c
         @test dp2.c != dp.c
@@ -271,7 +268,7 @@ _fc_stiffer() = Section(2.0e-2, 200e9, 77e9, 3.0e-4, 1.5e-4, 6.0e-5, 7850.0)
         # Reuse across passes: `factor = cond.fact_II` at an unchanged stiffness is used
         # as is (no event); after a section change it is refactored in place with
         # symbolic reuse (`:refactor`) and equals a fresh condensation bitwise.
-        kinds, cond2 = _fc_events(() -> fII, () -> build_condensation(mb, links, mdofs; factor = fII))
+        kinds, cond2 = factor_events(() -> build_condensation(mb, links, mdofs; factor = fII), () -> fII)
         @test isempty(kinds) && cond2.fact_II === fII
         @test solve_condensed(cond2, mb, cases) == uc
         mb.frame_elements[1].section = _fc_stiffer()
@@ -281,7 +278,7 @@ _fc_stiffer() = Section(2.0e-2, 200e9, 77e9, 3.0e-4, 1.5e-4, 6.0e-5, 7850.0)
         @test err isa ArgumentError && occursin("section", err.msg)
         update!(mb; values_only = true)
         @test_throws ArgumentError solve_condensed(cond, mb, cases)   # generation
-        kinds, cond3 = _fc_events(() -> fII, () -> build_condensation(mb, links, mdofs; factor = fII))
+        kinds, cond3 = factor_events(() -> build_condensation(mb, links, mdofs; factor = fII), () -> fII)
         @test kinds == [:refactor] && cond3.fact_II === fII
         fresh = build_condensation(mb, links, mdofs)
         @test solve_condensed(cond3, mb, cases) == solve_condensed(fresh, mb, cases)

@@ -51,8 +51,6 @@ end
 
 _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
 
-"""The factorizations `action()` ran on the factor `getf()` returns (`factor_events`)."""
-_sf_events(getf, action) = first(factor_events(action, getf))
 
 @testset "StiffnessFactor (A-8 piece 1a)" begin
     @testset "the plain factor is the free-DOF stiffness solve!(model) uses" begin
@@ -115,7 +113,7 @@ _sf_events(getf, action) = first(factor_events(action, getf))
         el.section = Section(s.A, 2 * s.E, s.G, s.Ix, s.Iy, s.J, s.ρ)
         update!(m; values_only = true)
         @test f.generation != m._stiffness_generation
-        @test _sf_events(() -> f, () -> refactor!(f, m)) == [:refactor]
+        @test first(factor_events(() -> refactor!(f, m), () -> f)) == [:refactor]
         @test f.generation == m._stiffness_generation
         @test f.factor \ _sf_rhs(m) == factor_stiffness(m).factor \ _sf_rhs(m)   # bitwise
 
@@ -126,20 +124,20 @@ _sf_events(getf, action) = first(factor_events(action, getf))
         free0 = copy(m.freeDOFs)
         process!(m)
         @test length(m.freeDOFs) == length(free0) - 2
-        @test _sf_events(() -> f, () -> refactor!(f, m)) == [:factor]
+        @test first(factor_events(() -> refactor!(f, m), () -> f)) == [:factor]
         @test f.free == f.dofs == m.freeDOFs
         @test f.factor \ _sf_rhs(m) == factor_stiffness(m).factor \ _sf_rhs(m)
     end
 
     @testset "the model path refactors only after a generation change" begin
         m = _sf_cantilever()
-        @test _sf_events(() -> m._factor, () -> solve!(m)) == [:factor]
+        @test first(factor_events(() -> solve!(m), () -> m._factor)) == [:factor]
         f = m._factor
-        @test isempty(_sf_events(() -> m._factor, () -> solve!(m)))     # reused, no refactor
+        @test isempty(first(factor_events(() -> solve!(m), () -> m._factor)))     # reused, no refactor
         update!(m; loads_only = true)
-        @test isempty(_sf_events(() -> m._factor, () -> solve!(m)))
+        @test isempty(first(factor_events(() -> solve!(m), () -> m._factor)))
         update!(m; values_only = true)
-        @test _sf_events(() -> m._factor, () -> solve!(m)) == [:refactor]
+        @test first(factor_events(() -> solve!(m), () -> m._factor)) == [:refactor]
         @test m._factor === f
         solve!(m; reprocess = true)                      # process! resets the slot
         @test m._factor !== f
@@ -198,7 +196,7 @@ _sf_events(getf, action) = first(factor_events(action, getf))
         solve!(m, links; reprocess = false)
         f = m._factor
         @test f.links == links && f.G !== nothing
-        @test isempty(_sf_events(() -> m._factor, () -> solve!(m, links; reprocess = false)))   # reused
+        @test isempty(first(factor_events(() -> solve!(m, links; reprocess = false), () -> m._factor)))   # reused
         link = links[1]
         link.release = (false, false, false, false, false, true)
         @test_throws ArgumentError solve!(m, links; reprocess = false)
@@ -308,7 +306,7 @@ _sf_events(getf, action) = first(factor_events(action, getf))
         linksB = [RigidLink(m.nodes[5], m.nodes[3])]
         solve!(m, linksA; reprocess = false)
         uA = copy(m.u)
-        @test _sf_events(() -> m._factor, () -> solve!(m, linksB; reprocess = false)) == [:factor]
+        @test first(factor_events(() -> solve!(m, linksB; reprocess = false), () -> m._factor)) == [:factor]
         @test m._factor.links == linksB
         fresh = two_columns()
         solve!(fresh, [RigidLink(fresh.nodes[5], fresh.nodes[3])]; reprocess = false)
@@ -323,8 +321,8 @@ _sf_events(getf, action) = first(factor_events(action, getf))
         n3 = m.nodes[3]
         n3.position = (6.0, 0.0, 0.5)
         update!(m; geometry = true)
-        @test _sf_events(() -> m._factor, () -> solve!(m)) == [:refactor]
-        @test isempty(_sf_events(() -> m._factor, () -> solve!(m)))       # record matches: reused, no throw
+        @test first(factor_events(() -> solve!(m), () -> m._factor)) == [:refactor]
+        @test isempty(first(factor_events(() -> solve!(m), () -> m._factor)))       # record matches: reused, no throw
         @test m._factor === f
         @test f.positions == [n.position for n in m.nodes]
     end

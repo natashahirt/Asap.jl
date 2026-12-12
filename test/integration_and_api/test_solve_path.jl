@@ -89,8 +89,6 @@ function _sp_primary(a, ref; rtol = 1e-12)
     return all(i -> d[i] <= rtol * abs(ref[i]) || d[i] <= fl, eachindex(d))
 end
 
-"""The factorizations `action()` ran on the factor `getf()` returns (`factor_events`)."""
-_sp_events(getf, action) = first(factor_events(action, getf))
 
 """Column with a rigid link from its top (master) to an offset slave carrying the load,
 as a `Model` (the A-40 fixture: offset 0.5 m, 3 m column); processed."""
@@ -203,7 +201,7 @@ end
 
         # refactor! of a copy at an unchanged stiffness runs the ladder afresh
         c2 = deepcopy(m)
-        @test _sp_events(() -> c2._factor, () -> refactor!(c2._factor, c2)) == [:factor]
+        @test first(factor_events(() -> refactor!(c2._factor, c2), () -> c2._factor)) == [:factor]
         @test c2._factor.factor !== fact0
         @test solve(c2._factor, load_matrix(c2, c2._factor, [c2.loads])) == U0
         @test solve(f0, F0) == U0
@@ -459,6 +457,7 @@ end
         Kg2 = 2 .* Kg
         @test solve(ml, cl, links; geometric_stiffness = Kg2, factor = f) ==
               solve(ml, cl, links; geometric_stiffness = Kg2)
+        @test f.factor === F0
         # the wrong variant, links or model is refused
         @test_throws ArgumentError solve(ml, cl, links; factor = f)            # K_G missing
         @test_throws ArgumentError solve(ml, cl, [RigidLink(ml.nodes[2], ml.nodes[3])];
@@ -469,10 +468,10 @@ end
         @test_throws ArgumentError solve(m2, cl, links2; geometric_stiffness = Kg, factor = f)
         # without K_G: reused at an unchanged generation, refactored after a change
         fp = factor_stiffness(ml; links = links)
-        @test isempty(_sp_events(() -> fp, () -> solve(ml, cl, links; factor = fp)))
+        @test isempty(first(factor_events(() -> solve(ml, cl, links; factor = fp), () -> fp)))
         @test solve(ml, cl, links; factor = fp) == solve(ml, cl, links)
         update!(ml; values_only = true)
-        @test _sp_events(() -> fp, () -> solve(ml, cl, links; factor = fp)) == [:refactor]
+        @test first(factor_events(() -> solve(ml, cl, links; factor = fp), () -> fp)) == [:refactor]
         ml.nodes[3].position = (0.6, 0.0, 3.0)                 # moved without update!
         @test_throws ArgumentError solve(ml, cl, links; factor = fp)
     end
@@ -484,7 +483,7 @@ end
         solve!(ml, links; reprocess = false)
         f = ml._factor
         cl = [ml.loads]
-        @test isempty(_sp_events(() -> ml._factor, () -> solve(ml, cl, links)))
+        @test isempty(first(factor_events(() -> solve(ml, cl, links), () -> ml._factor)))
         @test solve(ml, cl, links)[1] == ml.u
         @test ml._factor === f
         ml.nodes[3].position = (0.6, 0.0, 3.0)

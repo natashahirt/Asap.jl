@@ -188,7 +188,8 @@ end
         # resultants) agrees within 100·cond(K)·eps of the largest demand of its quantity:
         # the factor's elimination order follows the numbering, so U differs by the
         # round-off of a backward-stable solve, of order cond(K)·eps (Higham, 2nd ed.,
-        # Thm 10.4 with eq. (7.2)); cond(K) ≈ 2e3 here, so the rule is ≈ 5e-11.
+        # Thm 10.4 with eq. (7.2); a tolerance, not a rigorous bound); cond(K) ≈ 2e3 here, so
+        # it is ≈ 5e-11.
         m0, b0 = _a_frame()
         D0, q0, S0, n0 = _a_demands(m0, b0)
         rng = Random.Xoshiro(20261211)
