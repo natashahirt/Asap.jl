@@ -11,11 +11,15 @@ Internal force results for a frame element (beam/column).
 - `element::Element` - Reference to the frame element
 - `resolution::Integer` - Number of sampling points
 - `x::Vector{Float64}` - Position along element [m]
-- `P::Vector{Float64}` - Axial force [N]
-- `My::Vector{Float64}` - Bending moment about local Y [N·m]
-- `Vy::Vector{Float64}` - Shear force in local Y [N]
-- `Mz::Vector{Float64}` - Bending moment about local Z [N·m]
-- `Vz::Vector{Float64}` - Shear force in local Z [N]
+- `P::Vector{Float64}` - Axial force [N], positive in tension
+- `My::Vector{Float64}` - Bending moment in the local **x–y plane** (moment vector along
+  local **z**; the plane of `Vy` and of `Ix`, the strong axis) [N·m], positive with the
+  −y fibres in tension; `dMy/dx = Vy`
+- `Vy::Vector{Float64}` - Shear force along local y [N]
+- `Mz::Vector{Float64}` - Bending moment in the local **x–z plane** (moment vector along
+  local **y**; the plane of `Vz` and of `Iy`) [N·m], positive with the −z fibres in
+  tension; `dMz/dx = Vz`
+- `Vz::Vector{Float64}` - Shear force along local z [N]
 - `T::Vector{Float64}` - Torsion about the local x axis [N·m] (see [`_internal_forces!`](@ref))
 """
 struct ElementInternalForces

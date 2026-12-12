@@ -7,12 +7,14 @@ quantities are accepted through `AsapUnitfulExt`, which converts them to m once.
 
 # Arguments
 - `position`: Vector of 3 coordinates [x, y, z] in m
-- `dofs`: Vector of 6 booleans for DOF fixities, or a `fixity` symbol
+- `dofs`: Vector of 6 booleans, one per DOF `(u_X, u_Y, u_Z, θ_X, θ_Y, θ_Z)`:
+  **`true` = free, `false` = restrained**, or a `fixity` symbol
 - `id`: Optional symbol identifier
 
 Available boundary conditions:
-- :free, :fixed, :pinned
-- :(x/y/z)free, :(x/y/z)fixed
+- `:fixed` restrains all six, `:free` none, `:pinned` the three translations
+- `:xfixed` restrains only u_X (the rest free); `:xfree` frees only u_X (the rest
+  restrained); likewise for y and z
 
 Fields hold `Float64` SI values: `position` in m; after an analysis, `displacement`
 (m for DOFs 1-3, rad for 4-6) and `reaction` (N for DOFs 1-3, N·m for 4-6). Before an
