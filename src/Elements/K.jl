@@ -156,8 +156,8 @@ end
 """
     natural_stiffness!(DN, E, G, A, I2, I3, J, Ay, Az, L)
 
-Compute natural stiffness matrix, automatically selecting Bernoulli-Euler
-or Timoshenko formulation based on shear areas.
+Natural stiffness matrix: Timoshenko when both shear areas are finite, Bernoulli–Euler
+when both are `Inf`. `Section` refuses one finite and one infinite (conventions C-10).
 """
 function natural_stiffness!(DN::AbstractMatrix, E, G, A, I2, I3, J, Ay, Az, L)
     if !isfinite(Ay) || !isfinite(Az)

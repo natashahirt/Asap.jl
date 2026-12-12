@@ -36,10 +36,13 @@
         @test s.ρ ≈ 490 * pcf rtol = rtol
         @test s.Ay ≈ 5 * inch^2 rtol = rtol
         @test s.Az ≈ 3 * inch^2 rtol = rtol
-        # The shear areas default to Inf (shear-rigid).
-        q = Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4", 7850.0u"kg/m^3"; Ay = 3000.0u"mm^2")
+        # The shear areas default to Inf (shear-rigid); given, they convert to m².
+        q = Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4", 7850.0u"kg/m^3")
+        @test q.Ay == Inf && q.Az == Inf && q.ρ == 7850.0
+        q = Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4", 7850.0u"kg/m^3";
+                    Ay = 3000.0u"mm^2", Az = 2000.0u"mm^2")
         @test q.Ay ≈ 0.003 rtol = rtol
-        @test q.Az == Inf && q.ρ == 7850.0
+        @test q.Az ≈ 0.002 rtol = rtol
         # The density has no default (audit model S4): a default of 1 kg/m³ made
         # the modal mass ~7850x too small without an error.
         @test_throws MethodError Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4")
@@ -54,7 +57,7 @@
         @test m.ν == 0.3
 
         sm = Section(m, 10.0u"inch^2", 100.0u"inch^4", 50.0u"inch^4", 2.0u"inch^4";
-                     Ay = 5.0u"inch^2")
+                     Ay = 5.0u"inch^2", Az = 3.0u"inch^2")
         @test sm.A ≈ 10 * inch^2 rtol = rtol
         @test sm.Ix ≈ 100 * inch^4 rtol = rtol
         @test sm.Ay ≈ 5 * inch^2 rtol = rtol

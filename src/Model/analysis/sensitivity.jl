@@ -396,13 +396,6 @@ function _dK_element(el::Element, idx::_SeedIndex, buf::_FrameKBuffers)
             "sensitivity: frame element (id :$(el.id)) seeds :$(_FRAME_SEED_KEYS[k]), " *
             "which is infinite (Bernoulli–Euler); it has no derivative."))
     end
-    # Shear deformation is used only when both Ay and Az are finite (`natural_stiffness!`):
-    # with either infinite the element is Bernoulli–Euler and K does not depend on Ay, Az.
-    ((dpr[7] != 0 || dpr[8] != 0) && !(isfinite(props[7]) && isfinite(props[8]))) &&
-        throw(ArgumentError(
-            "sensitivity: frame element (id :$(el.id)) seeds a shear area while Ay or Az is " *
-            "infinite, so the element is Bernoulli–Euler and ignores both shear areas; the " *
-            "derivative would be a silent zero."))
     Xs, Xe = _frame_dual_ends(el, idx)
     P = ntuple(k -> _tangent_number(props[k], dpr[k]), 8)
     Kd = _frame_K_global!(buf, el, Xs, Xe, P...)        # buf.K, overwritten by the next element

@@ -171,15 +171,10 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         assert_equilibrium(m4)
         @test_throws ArgumentError displacement_tangent(m4, factor_stiffness(m4), m4.u, [ParameterSeed(nodes = [n5 => (1.0, 0.0, 0.0)])])
         @test displacement_tangent(m4, factor_stiffness(m4), m4.u, [ParameterSeed(nodes = [n5 => (0.0, 1.0, 0.0)])]) isa Matrix{Float64}
-        # A shear area seeded while the other is infinite: the element is Bernoulli–Euler
-        # and ignores both, so the derivative would be a silent zero.
-        n6 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed); n7 = Node([3.0u"m", 0.0u"m", 0.0u"m"], :free)
-        el5 = Element(n6, n7, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-5u"m^4", 2e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3";
-                                      Ay = 0.004u"m^2"))
-        m5 = Model([n6, n7], [el5], [NodeForce(n7, [0.0u"N", 0.0u"N", -1e3u"N"])])
-        solve!(m5)
-        assert_equilibrium(m5)
-        @test_throws ArgumentError displacement_tangent(m5, factor_stiffness(m5), m5.u, [ParameterSeed(frames = [el5 => (; Ay = 1.0)])])
+        # A section with one shear area finite (whose seeded derivative would be a silent
+        # zero) can no longer be built: `Section` throws (C-10).
+        @test_throws ArgumentError Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-5u"m^4", 2e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3";
+                                           Ay = 0.004u"m^2")
     end
 
     @testset "seed units: plain SI numbers only; a Quantity is refused (A-7 step 3)" begin
