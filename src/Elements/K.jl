@@ -357,15 +357,19 @@ derivatives), so the production path and the derivative path run the same code.
 
 - `FixedFixed`: natural deformation formulation, `K = aNᵀ DN aN`, Bernoulli–Euler or
   Timoshenko from `Ay`, `Az` (`natural_stiffness!`). I2 = Iy (weak), I3 = Ix (strong).
-- Released types: the fixed-fixed matrix (Bernoulli–Euler, `Ay = Az = Inf`),
-  symmetrised as `0.5(K + Kᵀ)`, with the released bending rotations condensed out
-  (`_condense_released_dofs!`, McGuire–Gallagher–Ziemian §7.4; Kassimali 5e
-  Table 8.2). `:fixedfree` / `:freefixed`: one end's bending rotations released, a
-  propped cantilever in each plane (3EI/L³ transverse, 3EI/L at the fixed end);
-  torsion released at that end, so G = J = 0 member-wide. `:fixedfree_torsion` /
+- Released types: the fixed-fixed matrix (Bernoulli–Euler or Timoshenko from `Ay`,
+  `Az`, as for `FixedFixed`), symmetrised as `0.5(K + Kᵀ)`, with the released bending
+  rotations condensed out exactly (`_condense_released_dofs!`, the Schur complement;
+  McGuire–Gallagher–Ziemian §7.4; Kassimali 5e Table 8.2). `:fixedfree` /
+  `:freefixed`: one end's bending rotations released, a propped cantilever in each
+  plane: 12EI/((4 + Φ)L³)·[1 L −1; L L² −L; −1 −L 1] on (v_fixed, θ_fixed, v_free), i.e.
+  3EI/L³ transverse and 3EI/L at the fixed end divided by 1 + Φ/4 (Φ = 12EI/(G·As·L²),
+  0 for Bernoulli–Euler; hand condensation, checked against the cantilever's
+  δ = PL³/3EI + PL/(G·As) in the tests); torsion released at that end, so J = 0
+  member-wide (G stays: it sets Φ). `:fixedfree_torsion` /
   `:freefixed_torsion`: the same bending, torsion retained (real G, J), so St. Venant
   ±GJ/L at local (4, 4), (4, 10), (10, 4), (10, 10). `:freefree`: both ends,
-  torsion released (G = J = 0): only the axial EA/L survives. `:joist`: both ends,
+  torsion released (J = 0): only the axial EA/L survives. `:joist`: both ends,
   torsion retained (real G, J): axial EA/L and St. Venant GJ/L survive.
 """
 function _frame_local_K!(ws::_KWorkspace, ::Type{FixedFixed}, L, E, G, A, Ix, Iy, J, Ay, Az)
@@ -374,11 +378,11 @@ function _frame_local_K!(ws::_KWorkspace, ::Type{FixedFixed}, L, E, G, A, Ix, Iy
 end
 
 function _frame_local_K!(ws::_KWorkspace, ::Type{R}, L, E, G, A, Ix, Iy, J, Ay, Az) where {R<:Release}
-    # Torsion is released member-wide except for `_TorsionKept` (see docstring).
-    Gr = R <: _TorsionKept ? G : 0.0
-    Jr = R <: _TorsionKept ? J : 0.0
+    # Torsion is released member-wide except for `_TorsionKept` (see docstring), by
+    # J = 0 alone: G also sets the Timoshenko shear parameter.
+    Jr = R <: _TorsionKept ? J : zero(J)
     K = ws.K_local
-    local_stiffness_natural!(K, E, Gr, A, Iy, Ix, Jr, Inf, Inf, L, ws.aN, ws.DN, ws.temp6x12)
+    local_stiffness_natural!(K, E, G, A, Iy, Ix, Jr, Ay, Az, L, ws.aN, ws.DN, ws.temp6x12)
     @inbounds for j in 1:12, i in 1:(j - 1)            # symmetrise: 0.5(K + Kᵀ), in place
         K[i, j] = K[j, i] = 0.5 * (K[i, j] + K[j, i])
     end

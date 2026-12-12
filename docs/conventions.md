@@ -102,7 +102,10 @@ Released local DOFs (condensed out of the fixed-fixed matrix, `K.jl:325-330`):
 `:fixedfree` θ_y, θ_z at the end node; `:freefixed` at the start node; `:freefree` and
 `:joist` both ends. Torsion is dropped member-wide (G·J = 0) for `:fixedfree`, `:freefixed`
 and `:freefree`, kept for `:joist`, `:fixedfree_torsion`, `:freefixed_torsion`
-(`elements.jl:24-30`, `K.jl:363-367`).
+(`elements.jl:24-30`, `K.jl:363-367`). Released members condense the same fixed-fixed
+matrix as `:fixedfixed`, Timoshenko when the section has shear areas (step 3 area B; before,
+released members were always Bernoulli–Euler): a propped plane is
+12EI/((4 + Φ)L³)·[1 L −1; L L² −L; −1 −L 1], Φ = 12EI/(G·As·L²).
 
 ### 3.4 Eccentricity
 

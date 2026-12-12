@@ -246,4 +246,64 @@ using LinearAlgebra
             end
         end
     end
+
+    # =========================================================================
+    # Released members with shear areas: the Timoshenko matrix condensed exactly
+    # (step 3 area B; before, released members were Bernoulli–Euler whatever the section)
+    # =========================================================================
+    @testset "released Timoshenko: exact condensation, closed form, cantilever energy" begin
+        # Oracles, none read the release kernel:
+        # (1) the cantilever tip stiffness by virtual work (ENGINEERING JUDGMENT, hand
+        #     calculation): δ = ∫M m/EI dx + ∫V v/(G As) dx = PL³/(3EI) + PL/(G As), so
+        #     k_tip = 1/(L³/(3EI) + L/(G As)). A fixed–free member restrained at its
+        #     fixed end is that cantilever: K[8,8] (x–y plane, Ix, Ay), K[9,9] (x–z, Iy, Az);
+        #     a free–fixed member at its start: K[2,2], K[3,3].
+        # (2) the closed form (hand condensation of the Przemieniecki Timoshenko matrix):
+        #     each propped plane is the Bernoulli–Euler propped matrix divided by
+        #     1 + Φ/4, Φ = 12EI/(G As L²); axial and torsion unchanged.
+        # (3) the Schur complement, by a dense solve, of the fixed-fixed Timoshenko kernel.
+        L, E, G, A = 2.4, 200e9, 80e9, 0.012
+        Ix, Iy, J, Ay, Az = 8e-5, 3e-5, 2e-6, 0.006, 0.004
+        Φy = 12E * Ix / (G * Ay * L^2); Φz = 12E * Iy / (G * Az * L^2)
+        kt(I, As) = 1 / (L^3 / (3E * I) + L / (G * As))
+        xy = [2, 6, 8, 12]; xz = [3, 5, 9, 11]
+        for R in (Asap.FixedFree, Asap.FreeFixed, Asap.FixedFreeTorsion, Asap.FreeFixedTorsion)
+            Kt = Asap._frame_local_K(R, L, E, G, A, Ix, Iy, J, Ay, Az)
+            Kb = Asap._frame_local_K(R, L, E, G, A, Ix, Iy, J, Inf, Inf)
+            if R <: Asap._FixedFreeBending
+                @test Kt[8, 8] ≈ kt(Ix, Ay) rtol = 1e-13
+                @test Kt[9, 9] ≈ kt(Iy, Az) rtol = 1e-13
+            else
+                @test Kt[2, 2] ≈ kt(Ix, Ay) rtol = 1e-13
+                @test Kt[3, 3] ≈ kt(Iy, Az) rtol = 1e-13
+            end
+            @test Kt[xy, xy] ≈ Kb[xy, xy] ./ (1 + Φy / 4) rtol = 1e-13
+            @test Kt[xz, xz] ≈ Kb[xz, xz] ./ (1 + Φz / 4) rtol = 1e-13
+            rest = [1, 4, 7, 10]
+            @test Kt[rest, :] == Kb[rest, :]
+            @test Kt[:, rest] == Kb[:, rest]
+            # (3): only the torsion-kept variants have the fixed-fixed torsion
+            if R <: Asap._TorsionKept
+                Kf = Asap._frame_local_K(Asap.FixedFixed, L, E, G, A, Ix, Iy, J, Ay, Az)
+                Kf = 0.5 .* (Kf .+ Kf')
+                r = collect(Asap._released_dofs(R)); k = setdiff(1:12, r)
+                S = Kf[k, k] .- Kf[k, r] * (Kf[r, r] \ Kf[r, k])
+                @test Kt[k, k] ≈ S rtol = 1e-12 atol = 1e-6 * maximum(abs, S)
+                @test all(iszero, Kt[r, :]) && all(iszero, Kt[:, r])
+            end
+        end
+        # Both ends released: the bending is a mechanism either way (nothing left to scale)
+        for R in (Asap.FreeFree, Asap.Joist)
+            Kt = Asap._frame_local_K(R, L, E, G, A, Ix, Iy, J, Ay, Az)
+            Kb = Asap._frame_local_K(R, L, E, G, A, Ix, Iy, J, Inf, Inf)
+            @test Kt ≈ Kb atol = 1e-9 * maximum(abs, Kb)
+        end
+        # A released member with shear areas in a model: the allocation gate holds
+        sec = Section(A, E, G, Ix, Iy, J, 7850.0; Ay = Ay, Az = Az)
+        for rel in (:fixedfree, :freefixed, :fixedfree_torsion, :freefixed_torsion, :freefree, :joist)
+            el = Element(Node([0.0, 0.0, 0.0], :free), Node([L, 0.0, 0.0], :free), sec; release = rel)
+            Asap.lcs!(el, el.Ψ); Asap.R!(el); Asap.length!(el); Asap.global_K!(el)
+            @test (@allocated Asap.global_K!(el)) == 0
+        end
+    end
 end

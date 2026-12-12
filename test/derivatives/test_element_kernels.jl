@@ -126,6 +126,7 @@ end
     @testset "frame, releases" begin
         for rel in (:fixedfree, :freefixed, :freefree, :joist)
             _ek_check_frame(xs, xe, (_EK_PROPS[1:6]..., Inf, Inf); release = rel)
+            _ek_check_frame(xs, xe, _EK_PROPS; release = rel)    # Timoshenko, condensed
         end
     end
     @testset "frame, eccentric" begin

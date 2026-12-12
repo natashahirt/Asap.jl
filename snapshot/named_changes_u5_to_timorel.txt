@@ -1,0 +1,16 @@
+# Snapshot changes of "released members condense the Timoshenko matrix" (step 3 area B,
+# user decision 12 Dec 2026: condense, do not keep Bernoulli–Euler), the U-5 commit -> this.
+#
+# Measured 12 Dec 2026 with compare.jl --rtol=1e-12: 5101 leaves, no key missing,
+# 312 mismatches, 29 within rule, 283 beyond: frame 281, sensitivity 2. LEAF_COUNTS unchanged.
+#
+# Cause: the one released member with shear areas in the snapshot, frame model element 3
+# (SECT: Ay = 0.006, Az = 0.004 m²; release = :freefixed). Its K is the only element K
+# that changes (frame/static/frames/3/K): each propped bending plane divided by 1 + Φ/4,
+# Φ = 12EI/(G·As·L²). Element 5 (SECT, :joist) has no bending left to condense, so it is
+# unchanged; the other released members have Bernoulli–Euler sections.
+#
+# Effect: frame/static/u max|Δ|/max|u| = 1.3e-5; compliance +9.5e-7 relative; reactions
+# equal to rounding (3e-14); every element's end forces, internal forces and
+# displacements (the load path moves), the modal results (K changes, M does not), and
+# sensitivity/frame_tangent, frame_adjoint follow.
