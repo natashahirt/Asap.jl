@@ -29,7 +29,7 @@ points, composite-slab kinematic coupling, coupled-wall link beams, and hinged
 connections at offsets (via the per-DOF release vector).
 =#
 
-using LinearAlgebra: I, Symmetric, cholesky, ldlt, lu, issuccess
+using LinearAlgebra: I, Symmetric
 using SparseArrays: sparse, SparseMatrixCSC
 
 """
