@@ -177,7 +177,7 @@ _tr_rel_err(a, b) = maximum(abs.(a .- b)) / max(maximum(abs.(b)), 1e-9)
             ul[2], ul[6], ul[8], ul[12] = v1, θ1, v2, θ2
             ul[3], ul[5], ul[9], ul[11] = v1, -θ1, v2, -θ2
             ul .*= etype2DOF[typeof(el)]
-            Asap.release_end_rotations!(ul, el, L)
+            Asap.release_end_rotations!(ul, el, L, Asap._shear_params(el))
             sy = (ul[6], ul[12]); sz = (-ul[5], -ul[11])
             for s in (sy, sz)
                 zero_start && @test k0(v1, s[1], v2, s[2]) ≈ 0 atol = 1e-12

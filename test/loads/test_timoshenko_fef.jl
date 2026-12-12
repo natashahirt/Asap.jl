@@ -249,3 +249,139 @@ end
         end
     end
 end
+
+# =============================================================================
+# Span deflections of Timoshenko members (`_deflections!`: `_shape_sum`,
+# `release_end_rotations!`, `_add_shear_sag!`)
+# ====================================================================================
+#
+# The deflected shape of a member with finite shear areas, against an exact oracle that
+# does not use the span kernels: the same member split at the stations and at the nodes of
+# a Gauss rule, with the load as nodal forces and moments there, in the same frame. Its
+# nodal displacements at the stations are exact: the element is exact for nodal loads,
+# and the displacement at a station is the integral of the load against an influence line
+# (Maxwell) that is cubic in the load position (quadratic for a couple) on each side of
+# the station. So with the load's segments also split at the stations, three-point Gauss
+# nodes give it exactly (as for the fixed-end forces above).
+#
+# The member sits in a frame (free, rotating ends; a general orientation and roll), so
+# both parts are tested: the end-motion shape (Timoshenko shape functions and the released
+# end's rotation from the condensed stiffness) and the span sag.
+#
+# Tolerance (ENGINEERING JUDGMENT): rtol 1e-9 of the largest transverse station displacement; the two
+# models are equal in exact arithmetic. Φy ≈ 0.42, Φz ≈ 0.63, so the shear part is 10–40 %
+# of the member's own deflection and a wrong term fails by orders of magnitude.
+# =============================================================================
+
+const _TD_NST = 9                                        # stations: k·L/8
+_td_stations() = collect(range(0.0, 1.0, _TD_NST))
+
+"""The frame: column a–b, the member b–c (release `rel`, section `sec`, roll 0.4), column
+d–c; nodal loads at b and c, and the member load `mk(member)` (or, split, its nodal
+loads). Returns the member's local displacements (Dx, Dy, Dz) at the stations."""
+function _td_frame(rel, sec, mk; split = nothing)
+    a = Node([0.0, 0.0, 0.0], :fixed); b = Node([0.0, 0.0, 3.0], :free)
+    c = Node([_TF_L, 0.0, 3.0], :free); d = Node([_TF_L, 0.0, 0.0], :fixed)
+    # the member along +X at the default roll + 0.4 (as _tf_member: local y ≈ +Z)
+    csec = _tf_section(Inf, Inf)
+    cols = Asap.FrameElement[Element(a, b, csec), Element(d, c, csec)]
+    nl = Asap.AbstractLoad[NodeForce(b, [2e3, -1e3, -3e3]), NodeMoment(c, [-400.0, 600.0, 200.0])]
+    if split === nothing
+        beam = Element(b, c, sec; release = rel); beam.Ψ = π / 2 + 0.4
+        m = Model([a, b, c, d], [cols; beam], [nl; mk(beam)]); solve!(m)
+        return permutedims(ElementDisplacements(beam, m; resolution = _TD_NST).ulocal)
+    end
+    xs, F, M = split
+    st = _td_stations()[2:(end - 1)] .* _TF_L
+    pts = sort(unique([xs; st]))
+    # :freefree has no torsion member-wide: hold the twist of its interior nodes.
+    inner = [Node([x, 0.0, 3.0], rel === :freefree ? [true, true, true, false, true, true] : :free)
+             for x in pts]
+    chain = [b; inner; c]
+    r1, r2 = _TF_SPLIT[rel]
+    n = length(chain) - 1
+    els = Asap.FrameElement[]
+    for i in 1:n
+        e = Element(chain[i], chain[i + 1], sec; release = i == 1 ? r1 : i == n ? r2 : :fixedfixed)
+        e.Ψ = π / 2 + 0.4
+        push!(els, e)
+    end
+    loads = copy(nl)
+    for (k, x) in enumerate(xs)
+        nd = inner[findfirst(==(x), pts)]
+        any(!iszero, F[k]) && push!(loads, NodeForce(nd, F[k]))
+        any(!iszero, M[k]) && push!(loads, NodeMoment(nd, M[k]))
+    end
+    m = Model([a, b, c, d, inner...], [cols; els], loads); solve!(m)
+    R3 = els[1].R[1:3, 1:3]                              # every part has the same axes
+    out = zeros(_TD_NST, 3)
+    for (i, s) in enumerate(_td_stations())
+        nd = s == 0 ? b : s == 1 ? c : inner[findfirst(x -> isapprox(x, s * _TF_L; atol = 1e-12), pts)]
+        out[i, :] = R3 * nd.displacement[1:3]
+    end
+    return out
+end
+
+"""The oracle's nodal loads for a case, with the load segments also split at the stations."""
+function _td_split_loads(name)
+    st = _td_stations()
+    if name === :point
+        return ([_TF_A * _TF_L], [_TF_P], [zeros(3)])
+    elseif name === :line
+        xs, ws = _tf_gauss(st)
+        return (xs, [_TF_W .* w for w in ws], [zeros(3) for _ in xs])
+    elseif name === :tributary
+        s = sort(unique([_TF_TS; filter(x -> _TF_TS[1] < x < _TF_TS[end], st)]))
+        xs, ws = _tf_gauss(s)
+        wint(x) = (u = x / _TF_L; i = clamp(searchsortedlast(_TF_TS, u), 1, length(_TF_TS) - 1);
+                   t = (u - _TF_TS[i]) / (_TF_TS[i + 1] - _TF_TS[i]); _TF_TW[i] + t * (_TF_TW[i + 1] - _TF_TW[i]))
+        return (xs, [collect(_TF_TD) .* (_TF_TQ * wint(x) * w) for (x, w) in zip(xs, ws)],
+                [zeros(3) for _ in xs])
+    else
+        s = sort(unique([_TF_MS; filter(x -> _TF_MS[1] < x < _TF_MS[end], st)]))
+        xs, ws = _tf_gauss(s)
+        mint(x) = (u = x / _TF_L; i = clamp(searchsortedlast(_TF_MS, u), 1, length(_TF_MS) - 1);
+                   t = (u - _TF_MS[i]) / (_TF_MS[i + 1] - _TF_MS[i]);
+                   collect(_TF_MM[i]) .+ t .* (collect(_TF_MM[i + 1]) .- collect(_TF_MM[i])))
+        return (xs, [zeros(3) for _ in xs], [mint(x) .* (_TF_TQ * w) for (x, w) in zip(xs, ws)])
+    end
+end
+
+@testset "Timoshenko span deflections" begin
+    @testset "Against the split member ($rel, $name)" for rel in _TF_RELEASES,
+            (name, mk, _) in _tf_cases()
+        D = _td_frame(rel, _TF_SEC, mk)
+        ref = _td_frame(rel, _TF_SEC, mk; split = _td_split_loads(name))
+        # Transverse (Dy, Dz) only: the axial Dx of `_deflections!` is linear between the
+        # ends, without the span part of an axial member load (register; for every
+        # section, not only Timoshenko).
+        @test maximum(abs.(D[:, 2:3] .- ref[:, 2:3])) / maximum(abs.(ref[:, 2:3])) < 1e-9
+    end
+
+    @testset "End motion only ($rel)" for rel in _TF_RELEASES
+        # No member load: the Timoshenko shape functions and released-end rotation alone.
+        none(el) = NodeForce(el.nodeEnd, [0.0, 0.0, 0.0])
+        D = _td_frame(rel, _TF_SEC, none)
+        ref = _td_frame(rel, _TF_SEC, none; split = (Float64[], Vector{Float64}[], Vector{Float64}[]))
+        @test maximum(abs.(D .- ref)) / maximum(abs.(ref)) < 1e-9
+    end
+
+    @testset "Φ → 0 recovers Bernoulli–Euler ($rel)" for rel in _TF_RELEASES
+        for (name, mk, _) in _tf_cases()
+            be = _td_frame(rel, _tf_section(Inf, Inf), mk)
+            @test _td_frame(rel, _tf_section(1e4, 1e4), mk) ≈ be rtol = 1e-6
+        end
+    end
+
+    @testset "Timoshenko deflection accumulators do not allocate ($rel, $kind)" for rel in _TF_RELEASES,
+            kind in (:line, :point)
+        a = Node([0.0, 0, 0], :fixed); b = Node([_TF_L, 0.3, 0.5], :fixed)
+        beam = Element(a, b, _TF_SEC; release = rel)
+        ld = kind === :line ? LineLoad(beam, _TF_W) : PointLoad(beam, _TF_A, _TF_P)
+        solve!(Model([a, b], Asap.FrameElement[beam], Asap.AbstractLoad[ld]))
+        ep = Asap.ElementProps(beam); xs = collect(range(0, beam.length, 21)); d = Asap._deflections_out(21)
+        da(ld, xs, d, ep) = Asap.accumulatedisp!(ld, xs, d.Dy, d.Dz, ep)
+        da(ld, xs, d, ep)
+        @test (@allocated da(ld, xs, d, ep)) == 0
+    end
+end

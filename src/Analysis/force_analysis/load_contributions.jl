@@ -19,6 +19,48 @@ For `w(ξ)` linear from `wa` at `a` to `wb` at `b`, the integrals up to station
 end
 
 """
+    _trib_span(L, positions, w, z) -> (Ra, mA, mB)
+
+For a load of intensity `w[i]` (linear between the normalized breakpoints `positions`)
+on a member of length `L`: the start reaction `Ra` of the simple span and the magnitudes
+`mA`, `mB` of the Bernoulli–Euler fixed-fixed end moments (`_fem_linear_partial`), in
+the form of the fields here (a load along local −y or −z). `z` is the zero of the
+number type.
+"""
+function _trib_span(L, positions, w, z)
+    Ra = mA = mB = z
+    for i in 1:(length(positions) - 1)
+        a = positions[i] * L
+        b = positions[i + 1] * L
+        ℓ = b - a
+        ℓ < 1e-12 && continue
+        wa, wb = w[i], w[i + 1]
+        k = (wb - wa) / ℓ
+        Ra += (wa * ℓ + k * ℓ^2 / 2) -
+              (wa * (a * ℓ + ℓ^2 / 2) + k * (a * ℓ^2 / 2 + ℓ^3 / 3)) / L
+        _, _, MA, MB = _fem_linear_partial(L, a, b, wa, wb)
+        mA -= MA
+        mB += MB
+    end
+    return Ra, mA, mB
+end
+
+"""`(F, Fm)` of the load of [`_trib_span`](@ref) up to station `x`: `∫₀ˣ w` and
+`∫₀ˣ w (x − ξ) dξ` (`_segment_partial_integrals`, summed over the segments)."""
+@inline function _trib_partials(L, positions, w, x, z)
+    F = Fm = z
+    for i in 1:(length(positions) - 1)
+        a = positions[i] * L
+        b = positions[i + 1] * L
+        (b - a) < 1e-12 && continue
+        Fi, Fmi = _segment_partial_integrals(a, b, w[i], w[i + 1], x)
+        F += Fi
+        Fm += Fmi
+    end
+    return F, Fm
+end
+
+"""
     _field_end_moments(R, mA, mB, L, Φ) -> (eA_y, eB_y, eA_z, eB_z)
 
 End moments of the internal-force field of a transverse load whose Bernoulli–Euler
@@ -91,24 +133,7 @@ function accumulate_force!(load::TributaryLoad{R},
     positions = mag.positions
     z = zero(promote_type(typeof(L), eltype(w), eltype(positions)))
 
-    # Start reaction of the simple span and fixed-fixed end moment magnitudes,
-    # per unit load direction.
-    Ra = z
-    mA = z
-    mB = z
-    for i in 1:(length(positions) - 1)
-        a = positions[i] * L
-        b = positions[i + 1] * L
-        ℓ = b - a
-        ℓ < 1e-12 && continue
-        wa, wb = w[i], w[i + 1]
-        k = (wb - wa) / ℓ
-        Ra += (wa * ℓ + k * ℓ^2 / 2) -
-              (wa * (a * ℓ + ℓ^2 / 2) + k * (a * ℓ^2 / 2 + ℓ^3 / 3)) / L
-        _, _, MA, MB = _fem_linear_partial(L, a, b, wa, wb)
-        mA -= MA
-        mB += MB
-    end
+    Ra, mA, mB = _trib_span(L, positions, w, z)
     # End moments after the shear correction and the element's release, by the rule the
     # assembly applies (`_q_release`), so the recovered field and the assembled load
     # vector describe the same member. Per plane, from the same magnitudes:
@@ -117,16 +142,7 @@ function accumulate_force!(load::TributaryLoad{R},
     Vendz = (eAz - eBz) / L
 
     @inbounds for (j, x) in enumerate(xvals)
-        F = z
-        Fm = z
-        for i in 1:(length(positions) - 1)
-            a = positions[i] * L
-            b = positions[i + 1] * L
-            (b - a) < 1e-12 && continue
-            Fi, Fmi = _segment_partial_integrals(a, b, w[i], w[i + 1], x)
-            F += Fi
-            Fm += Fmi
-        end
+        F, Fm = _trib_partials(L, positions, w, x, z)
         M0 = Ra * x - Fm
         V0 = Ra - F
         P[j]  += ux * (Ra - F)
@@ -137,6 +153,36 @@ function accumulate_force!(load::TributaryLoad{R},
     end
     isempty(mag.moment_positions) || _accumulate_couple!(load, xvals, My, Vy, Mz, Vz, T, ep, mag)
     return nothing
+end
+
+"""
+    _couple_ends(R, R3, mpos, ms, p, L, Φ, z) -> (Ray, Raz, eAy, eBy, eAz, eBz, TA′)
+
+For the moment profile `ms .* p` at `mpos` on a member of length `L` (direction cosines
+`R3`, release `R`, shear parameters `Φ`): the simple-span start reactions of its
+equivalent loads along +y and +z (`_couple_piece`), the end moments of the y and z fields
+after the shear correction and the release, and the start torque, by the rule the
+assembly applies (`_q_release`). The slots hold the fixed-end moments of `_fem_spread!`:
+the loads along y (plane x–y) in 6/12 as start −mA, end mB; those along z (plane x–z) in
+5/11 with the opposite sign; with the couple's totals (`_couple_total`).
+"""
+function _couple_ends(::Type{R}, R3, mpos, ms, p, L, Φ, z) where {R}
+    Ray = Raz = mAy = mBy = mAz = mBz = TA = TB = z
+    for k in 0:length(mpos)
+        a, b, Δy, Δz, ta, tb = _couple_piece(R3, mpos, ms, p, L, k)
+        c = (a + b) / 2
+        Ray += Δy * (L - c) / L
+        Raz += Δz * (L - c) / L
+        _, _, MA, MB = _spread_fem(L, a, b, Δy)
+        mAy -= MA; mBy += MB
+        _, _, MA, MB = _spread_fem(L, a, b, Δz)
+        mAz -= MA; mBz += MB
+        NA, NB = _fem_axial_partial(L, a, b, ta, tb - ta, 0.0)
+        TA += NA; TB += NB
+    end
+    qr = _q_release(R, (z, z, z, -TA, mAz, -mAy, z, z, z, -TB, -mBz, mBy), L, Φ,
+                    _couple_total(R3, mpos, ms, p, L))
+    return Ray, Raz, -qr[6], qr[12], qr[5], -qr[11], -qr[4]
 end
 
 """
@@ -162,27 +208,7 @@ function _accumulate_couple!(load::TributaryLoad{R}, xvals, My, Vy, Mz, Vz, T, e
     mpos, ms, p = mag.moment_positions, mag.moments, mag.pressure
     n = length(mpos)
     z = zero(promote_type(typeof(L), eltype(R3), eltype(mpos), eltype(eltype(ms)), typeof(p)))
-    # Simple-span start reactions, fixed-fixed end moment magnitudes, end torques.
-    Ray = Raz = mAy = mBy = mAz = mBz = TA = TB = z
-    for k in 0:n
-        a, b, Δy, Δz, ta, tb = _couple_piece(R3, mpos, ms, p, L, k)
-        c = (a + b) / 2
-        Ray += Δy * (L - c) / L
-        Raz += Δz * (L - c) / L
-        _, _, MA, MB = _spread_fem(L, a, b, Δy)
-        mAy -= MA; mBy += MB
-        _, _, MA, MB = _spread_fem(L, a, b, Δz)
-        mAz -= MA; mBz += MB
-        NA, NB = _fem_axial_partial(L, a, b, ta, tb - ta, 0.0)
-        TA += NA; TB += NB
-    end
-    # End moments and the start torque after the shear correction and the release, read
-    # from the rule assembly applies (`_q_release`). The slots hold the fixed-end moments
-    # of `_fem_spread!`: the loads along y (plane x–y) in 6/12 as start −mA, end mB; those
-    # along z (plane x–z) in 5/11 with the opposite sign; with the couple's totals.
-    qr = _q_release(R, (z, z, z, -TA, mAz, -mAy, z, z, z, -TB, -mBz, mBy), L,
-                    _shear_params(ep), _couple_total(R3, mpos, ms, p, L))
-    eAy, eBy, eAz, eBz, TA′ = -qr[6], qr[12], qr[5], -qr[11], -qr[4]
+    Ray, Raz, eAy, eBy, eAz, eBz, TA′ = _couple_ends(R, R3, mpos, ms, p, L, _shear_params(ep), z)
     Vy0 = Ray + (eAy - eBy) / L
     Vz0 = Raz + (eAz - eBz) / L
     @inbounds for (j, x) in enumerate(xvals)

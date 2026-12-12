@@ -107,8 +107,10 @@ matrix as `:fixedfixed`, Timoshenko when the section has shear areas (step 3 are
 released members were always Bernoulli–Euler): a propped plane is
 12EI/((4 + Φ)L³)·[1 L −1; L L² −L; −1 −L 1], Φ = 12EI/(G·As·L²). Member-load fixed-end
 forces and the recovered member-load fields of a Timoshenko member include the shear
-correction and the carry-over (2 − Φ)/(4 + Φ) (`_q_release`, `fixed_end_forces.jl`;
-step 3 area B; before, they were Bernoulli–Euler for every section).
+correction and the carry-over (2 − Φ)/(4 + Φ) (`_q_release`, `fixed_end_forces.jl`), and
+its span deflections use the Timoshenko shape functions, the released-end rotation of the
+condensed stiffness and the shear sag (`_shape_sum`, `release_end_rotations!`,
+`_add_shear_sag!`); step 3 area B; before, all of these were Bernoulli–Euler.
 
 ### 3.4 Eccentricity
 
