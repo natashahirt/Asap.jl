@@ -115,6 +115,7 @@ include("test_helpers.jl")
         include("nonlinear/test_pdelta.jl")
         include("nonlinear/test_eccentric_geometric_stiffness.jl")
         include("nonlinear/test_released_geometric_stiffness.jl")
+        include("nonlinear/test_factor_path_equality.jl")      # G-6, goes with D14
         include("nonlinear/test_shell_buckling.jl")
     end
     
