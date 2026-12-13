@@ -102,6 +102,26 @@ function _create_shells_from_tri(
     # A collinear boundary emits a triangle with no area. Drop it here, and
     # weld corners that are the same point, before any model is assembled.
     collapse_degenerate_shells!(shells; protected, loops)
+    return _check_counterclockwise(shells)
+end
+
+"""
+    _check_counterclockwise(shells) -> shells
+
+Throw unless every triangle of a plan mesh is counter-clockwise seen from +Z: the
+z-component of `(p₂ − p₁) × (p₃ − p₁)` is positive. The winding is the shell normal
+(`docs/conventions.md` §4.1), so a reversed triangle flips the sign of its moments,
+shears and local `w` (register C-6). Every mesher's output passes through here; the
+error names the triangle.
+"""
+function _check_counterclockwise(shells::Vector{ShellTri3})
+    for (e, s) in pairs(shells)
+        p, q, r = s.nodes[1].position, s.nodes[2].position, s.nodes[3].position
+        twice_area = (q[1] - p[1]) * (r[2] - p[2]) - (q[2] - p[2]) * (r[1] - p[1])
+        twice_area > 0 || throw(ArgumentError(
+            "mesher output triangle $e with nodes at $([p, q, r]) m is not counter-clockwise " *
+            "seen from +Z (signed area $(twice_area / 2) m²); its normal would point down"))
+    end
     return shells
 end
 
@@ -550,7 +570,7 @@ function _create_shells_from_structured(
         ))
     end
     
-    return shells
+    return _check_counterclockwise(shells)
 end
 
 # ============================================================================

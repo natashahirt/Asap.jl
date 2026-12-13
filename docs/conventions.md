@@ -165,10 +165,11 @@ normal); ŷ = ẑ × x̂. So the normal follows the node winding: counter-clockw
 different in-plane axes. The 18×18 `R` rotates each node's six DOFs by the same 3×3
 (`_build_transformation!`, `shell.jl:851-875`).
 
-Winding from the built-in meshers: the constrained Delaunay mesher takes
-`DT.each_solid_triangle` (`mesh_refinement.jl:90`), which DelaunayTriangulation returns
-positively oriented; the structured mesher writes every triangle counter-clockwise
-(`structured_mesh.jl:72-79`). A horizontal floor from either has ẑ = +Z. See C-6.
+Winding from the built-in meshers: every triangle of `Shell` (structured, dense-grid and
+Ruppert paths) and `remesh_region` is counter-clockwise seen from +Z, so a horizontal floor
+has ẑ = +Z. The outline and the chain may be given in either orientation. Each mesher's
+output passes `_check_counterclockwise` (`mesh_refinement.jl`), which throws naming the
+first triangle that is not (C-6, closed in area D).
 
 ### 4.2 Resultants
 
@@ -236,7 +237,7 @@ an error.
 | C-3 | **Frames and shells use opposite moment signs.** Frame `My`/`Mz` > 0 puts the negative local face in tension; shell `Mxx` > 0 the +z face. With y = +Z for a beam and ẑ = +Z for a slab, a beam's sagging moment is positive and a slab's sagging moment is negative. | `force_analysis/recovery.jl:139-140`; `shell_forces/types.jl:80-81`, `shell.jl:376-389` | no, each is documented; a trap for any read that combines a beam and a slab (0037 strip / T-beam reads) |
 | C-4 | Shell docstrings name moment axes without sign: `Mxx` "about local Y axis" (true: its vector on the +x face is +y), `Myy` "about local X axis" (its vector on the +y face is −x). | `shell_forces/types.jl:71-72` | no |
 | C-5 | Shell resultants are in each element's own frame (x̂ along edge 1→2). A point read that averages or weights centroid rows across elements adds components in different axes unless it rotates them first. | `shell.jl:285-310`, `recovery_map.jl:24` | yes, for a caller that sums `Mxx` rows of neighbouring elements (interface gap G-3) |
-| C-6 | **The shell normal is the winding, and nothing checks it.** The built-in meshers emit counter-clockwise triangles, but no assertion holds them to it, and `Shell(points, triangles)` takes any winding: a mesh with mixed winding flips the sign of `M`, `Q` and the local `w` of the reversed elements. | `shell.jl:298-301`; `mesh_adapters.jl:89-101` | yes |
+| C-6 | **Closed (area D, 12 Dec 2026).** The shell normal is the winding. Every mesher's output is checked counter-clockwise from +Z and a reversed triangle throws, naming it; `Shell` accepts an outline in either orientation. `Shell(points, triangles)` was deleted with mesh_adapters (D13); a caller building `ShellTri3`s directly sets each normal by its node order. | `mesh_refinement.jl` `_check_counterclockwise` | no |
 | C-7 | The closed-form member-load fields take the transverse load as positive along **−y / −z**, while the axial field takes +x: `_to_local_flip_yz` negates the y and z components only. The results are consistent; the sign flip was hidden in a helper named "rotate to local". **Fixed (step 3 area B): renamed `_to_local_flip_yz`, docstring states the flip and why.** | `force_analysis/types.jl:13-20`; `load_contributions.jl:193-199`; `displacements.jl:74, 103, 221` | no |
 | C-8 | `Node` docstring calls `dofs` "DOF fixities", but `true` means free (and `:xfree` frees only x while `:xfixed` restrains only x). **Fixed (step 3 area B): docstring says `true` = free and spells out the symbols.** | `nodes.jl:10` vs `nodes.jl:52-60` | no (a caller passing a Bool vector by the docstring gets the supports inverted, which is loud only if it leaves a mechanism) |
 | C-9 | Axial eccentricities are accepted by the stiffness (`Te` uses `e_f1_1`, `e_f1_2`) but refused by force and deflection recovery. **Fixed (step 3 area B): refused everywhere, one check (`_offset_Te!`) and the constructor.** | `K.jl:216-243` vs `force_analysis/recovery.jl:65-73` | no (recovery throws) |

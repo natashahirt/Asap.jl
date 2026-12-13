@@ -9,7 +9,9 @@
 Create triangular shell elements from any polygon with support conditions.
 
 # Arguments
-- `corners`: Tuple or vector of corner `Node`s in counter-clockwise order
+- `corners`: Tuple or vector of corner `Node`s around the outline, either orientation.
+  Every triangle is counter-clockwise seen from +Z (shell normal +Z); the mesher throws,
+  naming the triangle, if one is not (register C-6).
 - `section`: `ShellSection` defining thickness and material properties
 - `n`: Subdivision level (default: 4). Higher = finer mesh. Ignored when `target_edge_length` is set.
 
@@ -106,6 +108,12 @@ function Shell(
     # Extract corner positions for validation
     boundary_pts = [(node.position[1], node.position[2]) 
                     for node in corners]
+    # Either orientation: the mesh is counter-clockwise from +Z (normal +Z) either
+    # way, as the structured path and `remesh_region` already were.
+    if _polygon_area(boundary_pts) < 0
+        corners = reverse(collect(corners))
+        reverse!(boundary_pts)
+    end
     
     hole_loops = [_as_hole_loop(h) for h in holes]
     filter!(h -> !isempty(h), hole_loops)
