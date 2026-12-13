@@ -124,8 +124,10 @@ export AreaLoad
 export intensities
 export nodal_forces
 
-# TRIBUTARY AREA COMPUTATION
-include("Tributary/_tributary.jl")
+# Tributary geometry: polygon utilities and the one-way strip sweep behind `strip_split`
+include("Tributary/utils.jl")
+include("Tributary/polygon_utils.jl")
+include("Tributary/one_way.jl")
 
 include("Loads/strip_split.jl")          # A-47 3b: cell pressure onto edge beams
 export TributarySplit, strip_split, strip_split_tangent, pressure_seed
