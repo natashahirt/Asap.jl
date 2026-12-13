@@ -49,6 +49,9 @@ the call site naming the unit (`ustrip(u"m", h)`).
   the line carries nodes along its length. No boundary conditions are imposed: a wall
   line under a slab is a constrained line plus supports set on the nodes that land on
   it. Combine with `interior_nodes` for DOF sharing.
+- `regions::Vector{ShellRegion}`: design regions (0037 D220); every region outline and
+  hole becomes mesh edges, and the mesh is checked with [`region_triangles`](@ref) before
+  it is returned (it throws, naming the region, if a family does not tile the slab).
 - `edge_support_type::Symbol`: Fixity for edge nodes (default: `:pinned`)
 - `interior_support_type`: accepted only as `:free` (its default); interior support
   lines were removed (A-50) and anything else throws.
@@ -85,6 +88,7 @@ function Shell(
     id::Symbol = :shell,
     interior_nodes::Vector{Node} = Node[],
     interior_patches::Vector{ShellPatch} = ShellPatch[],
+    regions::Vector{ShellRegion} = ShellRegion[],
     interior_constrained_lines::Vector{Vector{NTuple{2, Float64}}} = Vector{NTuple{2, Float64}}[],
     holes::Vector = [],
     edge_support_type::Union{Symbol, Vector{Bool}} = :pinned,
@@ -132,7 +136,9 @@ function Shell(
     # give the same mesh.
     ns = length(interior_constrained_lines)
     snapped = _snap_line_vertices(
-        vcat(interior_constrained_lines, _patch_outline_lines(interior_patches, boundary_pts, hole_loops)),
+        vcat(interior_constrained_lines,
+             _outline_lines([[p.vertices for p in interior_patches]; [l for r in regions for l in _region_loops(r)]],
+                            boundary_pts, hole_loops)),
         vcat([boundary_pts], hole_loops))
     node_pts = [(nd.position[1], nd.position[2]) for nd in interior_nodes]
     interior_constrained_lines = _split_lines_at_points(_canonical_lines(snapped[1:ns]), node_pts, tol_geom)
@@ -212,7 +218,7 @@ function Shell(
     # refines radially/locally instead of creating axis-aligned dense bands.
     # Constrained lines require the Delaunay path (structured T3 meshing cannot
     # honor arbitrary interior constrained edges), so exclude it here.
-    use_structured = h_far !== nothing && h_near === nothing && _is_rectangular(boundary_pts) && isempty(interior_nodes) && isempty(interior_patches) && isempty(interior_constrained_lines) && isempty(hole_loops)
+    use_structured = h_far !== nothing && h_near === nothing && _is_rectangular(boundary_pts) && isempty(interior_nodes) && isempty(interior_patches) && isempty(regions) && isempty(interior_constrained_lines) && isempty(hole_loops)
     
     if use_structured
         # ── Structured mesh (T3blockx) ──
@@ -351,6 +357,7 @@ function Shell(
         if !isempty(interior_patches)
             _apply_patches!(shells, interior_patches)
         end
+        isempty(regions) || region_triangles(shells, regions)   # 0037 D220's assertions
         
         return shells
     end
@@ -364,6 +371,7 @@ function Shell(
     id::Symbol = :shell,
     interior_nodes::Vector{Node} = Node[],
     interior_patches::Vector{ShellPatch} = ShellPatch[],
+    regions::Vector{ShellRegion} = ShellRegion[],
     interior_constrained_lines::Vector{Vector{NTuple{2, Float64}}} = Vector{NTuple{2, Float64}}[],
     holes::Vector = [],
     edge_support_type::Union{Symbol, Vector{Bool}} = :pinned,
@@ -378,6 +386,7 @@ function Shell(
         id=id, 
         interior_nodes=interior_nodes,
         interior_patches=interior_patches,
+        regions=regions,
         interior_constrained_lines=interior_constrained_lines,
         holes=holes,
         edge_support_type=edge_support_type,
@@ -413,8 +422,10 @@ triangles' corners; every other node is new, `:free`, with id `id`.
 - `min_angle`: the smallest interior angle the caller accepts (rad, required, in
   `(0, π/3]`). Every new triangle is checked with [`shell_shape_ok`](@ref) against
   +z; if any fails, the call throws, naming the worst triangle.
-- `patches`, `constrained_lines`: as in `Shell` (plan coordinates, m). Patch
-  outlines are mesh edges, so each patch's tagged area is exact.
+- `patches`, `regions`, `constrained_lines`: as in `Shell` (plan coordinates, m).
+  Patch and region outlines are mesh edges, so each patch's tagged area is exact. A
+  remeshed region is part of a mesh, so `region_triangles` is not run here; run it on
+  the spliced mesh.
 
 Throws `ArgumentError` for an open chain, fewer than 3 nodes, a self-crossing or
 touching chain, nodes off the level plane, a constrained line with a non-finite
@@ -429,6 +440,7 @@ function remesh_region(
     target_edge_length::Real,
     min_angle::Real,
     patches::Vector{ShellPatch} = ShellPatch[],
+    regions::Vector{ShellRegion} = ShellRegion[],
     constrained_lines::Vector{Vector{NTuple{2, Float64}}} = Vector{NTuple{2, Float64}}[],
     id::Symbol = :shell,
 )
@@ -461,7 +473,8 @@ function remesh_region(
 
     # Strategy B of `Shell`: patch outlines and constrained lines as constrained
     # edges, cut at the mesh size, in a dense grid of interior points only.
-    patch_lines = _canonical_lines(_patch_outline_lines(patches, pts, []))
+    patch_lines = _canonical_lines(_outline_lines(
+        [[p.vertices for p in patches]; [l for r in regions for l in _region_loops(r)]], pts, []))
     patch_lines, lines = _split_at_crossings(patch_lines, _canonical_lines(constrained_lines))
     lines = _split_constrained_lines(vcat(lines, patch_lines), h)
     xmax, ymax = maximum(first, pts), maximum(last, pts)

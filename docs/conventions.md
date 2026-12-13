@@ -171,6 +171,13 @@ has ẑ = +Z. The outline and the chain may be given in either orientation. Each
 output passes `_check_counterclockwise` (`mesh_refinement.jl`), which throws naming the
 first triangle that is not (C-6, closed in area D).
 
+Regions and patches (area D, user decisions 12 Dec 2026): a `ShellRegion` (polygon, holes,
+`id`, `family`) and a `ShellPatch` outline are mesh edges. `region_triangles` gives each
+family's region per triangle, read by vertices (centroid only when all three are on the
+outline), after checking 0037 D220's four assertions; vertices are matched by coordinate
+(the snap), not by id. Nested patches: the smallest containing patch sets the section;
+a partial overlap throws.
+
 ### 4.2 Resultants
 
 Centroid resultants `[Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz]` in N/m, N·m/m, N/m, in the

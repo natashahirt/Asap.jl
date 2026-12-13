@@ -223,4 +223,100 @@ _mc_key(shells) = [([nd.position for nd in s.nodes], s.id, s.thickness) for s in
             @test sum(s -> s.area, shells) ≈ abs(Asap._polygon_area(pts)) - sum(h -> abs(Asap._polygon_area(h)), holes; init = 0.0) rtol = 1e-12
         end
     end
+
+    @testset "G-2: regions are mesh edges, tile exactly, and are read by vertices" begin
+        # Three families on a 6 x 4 m slab: two strips; two panels split by a slanted
+        # seam; a head zone around (3, 2) and the rest of the slab with the head as a hole.
+        head = [(2.6, 1.6), (3.4, 1.6), (3.4, 2.4), (2.6, 2.4)]
+        regions = [
+            ShellRegion([(0.0, 0.0), (6.0, 0.0), (6.0, 2.0), (0.0, 2.0)]; id = :s1, family = :strips),
+            ShellRegion([(0.0, 2.0), (6.0, 2.0), (6.0, 4.0), (0.0, 4.0)]; id = :s2, family = :strips),
+            ShellRegion([(0.0, 0.0), (3.3, 0.0), (2.7, 4.0), (0.0, 4.0)]; id = :p1, family = :panels),
+            ShellRegion([(3.3, 0.0), (6.0, 0.0), (6.0, 4.0), (2.7, 4.0)]; id = :p2, family = :panels),
+            ShellRegion(head; id = :head, family = :heads),
+            ShellRegion(_MC_RECT; id = :rest, family = :heads, holes = [head]),
+        ]
+        area(shells, idx) = sum((s.area for (s, k) in zip(shells, idx) if k != 0); init = 0.0)
+        for kw in ((;), (refinement_edge_length = 0.15, interior_nodes = [Node([3.0, 2.0, 0.0], :free)]),
+                   (interior_patches = [ShellPatch(3.0, 2.0, 0.4, 0.4, _MC_SEC)],))
+            shells = _mc_shell(_MC_RECT, merge(kw, (regions = regions,)))
+            out = region_triangles(shells, regions)
+            @test sort(collect(keys(out))) == [:heads, :panels, :strips]
+            for (ri, r) in enumerate(regions)
+                a = sum((s.area for (s, k) in zip(shells, out[r.family]) if k == ri); init = 0.0)
+                @test a ≈ abs(Asap._polygon_area(r.vertices)) - sum(h -> abs(Asap._polygon_area(h)), r.holes; init = 0.0) rtol = 1e-12
+            end
+            @test all(f -> all(>(0), out[f]), keys(out))
+            # Reordering the regions renumbers, but each triangle keeps its region.
+            out2 = region_triangles(shells, reverse(regions))
+            n = length(regions)
+            @test all(f -> out2[f] == n + 1 .- out[f], keys(out))
+        end
+        # Vertex classification. A triangle whose vertices are all on a region's
+        # outline is placed by its centroid. An outline that is not a chain of mesh
+        # edges throws (assertion 1), before any triangle is classified: here the
+        # region's diagonal cuts both triangles, and neither has a vertex strictly
+        # inside it, so a vertex read alone would miss it.
+        nd(x, y) = Node([x, y, 0.0], :free)
+        a, b, c, d = nd(0.0, 0.0), nd(2.0, 0.0), nd(2.0, 2.0), nd(0.0, 2.0)
+        tri(p, q, r) = ShellTri3((p, q, r), 0.2, 30e9, 0.2; ρ = 0.0)
+        sq = [tri(a, b, c), tri(a, c, d)]
+        diag = [ShellRegion([(0.0, 0.0), (2.0, 0.0), (2.0, 2.0)]; id = :lo, family = :f),
+                ShellRegion([(0.0, 0.0), (2.0, 2.0), (0.0, 2.0)]; id = :hi, family = :f)]
+        @test region_triangles(sq, diag)[:f] == [1, 2]
+        other = [ShellRegion([(0.0, 0.0), (2.0, 0.0), (0.0, 2.0)]; id = :lo2, family = :f),
+                 ShellRegion([(2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]; id = :hi2, family = :f)]
+        @test_throws r"region lo2 \(family f\): mesh edges on its outline total 4\.0 m.*\(assertion 1\)" region_triangles(sq, other)
+        # A sliver inside region :r1 whose apex is 5e-9 m inside the seam y = 1, so its
+        # centroid is 1.7e-9 m from the seam, within the on-outline tolerance (1e-9 ×
+        # the 2.24 m diagonal): a centroid read leaves it in neither region (and
+        # assertion 3 then misses its 2.5e-9 m²); the apex, strictly inside, places it.
+        A, B, C, D, E = nd(0.0, 0.0), nd(1.0, 0.0), nd(1.0, 1.0), nd(0.0, 1.0), nd(0.5, 1.0 - 5e-9)
+        F, G = nd(1.0, 2.0), nd(0.0, 2.0)
+        sliver = [tri(A, B, E), tri(B, C, E), tri(C, D, E), tri(D, A, E), tri(D, C, F), tri(D, F, G)]
+        two = [ShellRegion([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]; id = :r1, family = :f),
+               ShellRegion([(0.0, 1.0), (1.0, 1.0), (1.0, 2.0), (0.0, 2.0)]; id = :r2, family = :f)]
+        @test region_triangles(sliver, two)[:f] == [1, 1, 1, 1, 2, 2]
+        # A region the mesh was not built for: its outline crosses triangles. The
+        # crossing check (assertion 2) itself, on a mesh whose edges do cover the
+        # outline but are mis-tagged, cannot arise from a conforming mesh; assertion 1
+        # throws first.
+        shells = _mc_shell(_MC_RECT, (;))
+        @test_throws "assertion 1" region_triangles(shells,
+            [ShellRegion([(0.0, 0.0), (6.0, 0.0), (6.0, 2.3), (0.0, 1.7)]; id = :a, family = :f),
+             ShellRegion([(0.0, 1.7), (6.0, 2.3), (6.0, 4.0), (0.0, 4.0)]; id = :b, family = :f)])
+        # Assertions 3 and 4: a region outside the slab, an overlap, a gap.
+        @test_throws "assertion 1" region_triangles(shells, [ShellRegion([(4.0, 0.0), (7.0, 0.0), (7.0, 4.0), (4.0, 4.0)]; id = :x, family = :f)])
+        # Assertion 3: every outline edge is a mesh edge, but the region spans the
+        # slab's hole, which has no triangles.
+        holed = _mc_shell(_MC_RECT, (holes = [[(2.0, 1.0), (4.0, 1.0), (4.0, 3.0), (2.0, 3.0)]],))
+        @test_throws r"its triangles cover (19\.99\d*|20\.0\d*) m², its polygon 24\.0 m² \(assertion 3\)" region_triangles(holed,
+            [ShellRegion(_MC_RECT; id = :x, family = :f)])
+        @test_throws "same family; a family's regions may not overlap (assertion 4)" region_triangles(shells,
+            [ShellRegion(_MC_RECT; id = :all, family = :f), ShellRegion([(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]; id = :part, family = :f)])
+        @test_throws "family f does not tile the mesh" region_triangles(shells,
+            [ShellRegion([(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]; id = :part, family = :f)])
+        # Assertion 1: a region's outline along no mesh edge although no triangle
+        # crosses it (it runs along the slab's own outline, short of it).
+        @test_throws "assertion" region_triangles(shells, [ShellRegion([(0.0, 0.0), (6.0, 0.0), (6.0, 4.0 + 1e-4), (0.0, 4.0 + 1e-4)]; id = :big, family = :f)])
+        # remesh_region honours regions inside its chain.
+        zone = [(1.0, 1.0), (1.6, 1.0), (1.6, 1.6), (1.0, 1.6)]
+        rs = [ShellRegion(zone; id = :zone, family = :z), ShellRegion(_MC_L; id = :rest, family = :z, holes = [zone])]
+        zs = _mc_remesh(_MC_L; regions = rs[1:1])
+        @test region_triangles(zs, rs)[:z] |> x -> count(==(1), x) > 0 && all(>(0), x)
+        # Shell asserts at creation: a family that does not tile throws there.
+        @test_throws "does not tile" _mc_shell(_MC_RECT, (regions = [regions[1]],))
+        # Re-runnable after a move: an interior node moved inside its regions keeps
+        # every assertion; a node moved off a seam breaks one.
+        shells = _mc_shell(_MC_RECT, (regions = regions,))
+        free = [n for s in shells for n in s.nodes if all(n.dof) &&
+                all(r -> !Asap._is_on_boundary_edge((n.position[1], n.position[2]), r.vertices, 1e-9) &&
+                         all(h -> !Asap._is_on_boundary_edge((n.position[1], n.position[2]), h, 1e-9), r.holes), regions)]
+        seam = first(n for s in shells for n in s.nodes if all(n.dof) && abs(n.position[2] - 2.0) < 1e-12 &&
+                     1.0 < n.position[1] < 2.0)
+        free[1].position = free[1].position .+ (1e-3, 1e-3, 0.0)
+        @test region_triangles(shells, regions) isa Dict
+        seam.position = seam.position .+ (0.0, 1e-3, 0.0)
+        @test_throws ArgumentError region_triangles(shells, regions)
+    end
 end

@@ -75,9 +75,48 @@ function ShellPatch(
 end
 
 """
-    _patch_outline_lines(patches, boundary_pts, holes) -> Vector{Vector{Tuple{Float64,Float64}}}
+    ShellRegion(vertices; id, family, holes = [])
 
-The part of every patch outline that lies inside the slab, as two-point polylines for
+A design region of a shell mesh (0037 D220): a column or middle strip, a panel, a bay,
+a cell, a column face or head outline, a d/2 critical section, the slab edge band. A
+polygon in plan (m, either orientation) with optional holes, an `id`, and the `family`
+it tiles with (`:strips`, `:panels`, …). Pass regions to [`Shell`](@ref) (or
+[`remesh_region`](@ref)) and their outlines become mesh edges, as patch outlines do;
+[`region_triangles`](@ref) gives each family's region of every triangle and checks
+D220's four assertions. A region changes no section.
+
+A family tiles the slab, so a family of head zones includes the rest of the slab as
+one region with the heads as its holes.
+
+Vertices are matched by coordinates, not by id as D220's text has it: an outline vertex
+within the snap tolerance of the slab outline or of another line is moved onto it
+(`_snap_line_vertices`, 1e-7 × the outline's diagonal; user, 12 Dec 2026, area D Q1).
+"""
+struct ShellRegion
+    vertices::Vector{Tuple{Float64, Float64}}
+    holes::Vector{Vector{Tuple{Float64, Float64}}}
+    id::Symbol
+    family::Symbol
+    function ShellRegion(vertices::Vector{NTuple{2, Float64}}; id::Symbol, family::Symbol,
+                         holes::Vector = Vector{NTuple{2, Float64}}[])
+        loops = vcat([vertices], [Tuple{Float64, Float64}[(Float64(p[1]), Float64(p[2])) for p in h] for h in holes])
+        for (k, l) in enumerate(loops)
+            x0, y0 = minimum(first, l), minimum(last, l)
+            _check_polygon([(p[1] - x0, p[2] - y0) for p in l],
+                           k == 1 ? "ShellRegion $id ($family)" : "ShellRegion $id ($family) hole $(k - 1)")
+        end
+        return new(vertices, loops[2:end], id, family)
+    end
+end
+
+"""Every closed loop of a region: its outline, then its holes."""
+_region_loops(r::ShellRegion) = vcat([r.vertices], r.holes)
+
+"""
+    _outline_lines(loops, boundary_pts, holes) -> Vector{Vector{Tuple{Float64,Float64}}}
+
+The part of every closed loop of `loops` (patch outlines, region outlines and their
+holes) that lies inside the slab, as two-point polylines for
 the constrained-line path. Each outline edge is cut where it crosses the outer boundary
 or a hole edge; a piece is kept when its midpoint is strictly inside the slab (not on
 the boundary, not in or on a hole). With these pieces as mesh edges, every triangle is
@@ -85,16 +124,15 @@ wholly inside or wholly outside each patch, so `_apply_patches!`'s centroid test
 exactly the patch area (register A-59: without them the tagged area was 0–1.33 × the
 patch on a column-head mesh).
 """
-function _patch_outline_lines(
-    patches::Vector{ShellPatch},
+function _outline_lines(
+    outlines::Vector{Vector{Tuple{Float64, Float64}}},
     boundary_pts::Vector{Tuple{Float64, Float64}},
     holes::Vector;
     tol::Float64 = 1e-6
 )
     loops = vcat([boundary_pts], holes)
     out = Vector{Tuple{Float64, Float64}}[]
-    for patch in patches
-        v = patch.vertices
+    for v in outlines
         n = length(v)
         for i in 1:n
             a, b = v[i], v[mod1(i + 1, n)]
@@ -335,7 +373,7 @@ function _check_shell_input(outline, holes, lines, patches, tol::Float64; what::
             "(it passes $m m, outside the outline or inside a hole)"))
     end
     for pa in patches
-        isempty(_patch_outline_lines([pa], outline, holes)) &&
+        isempty(_outline_lines([pa.vertices], outline, holes)) &&
             !_point_in_polygon(outline[1], pa.vertices) && throw(ArgumentError(
             "$what: patch $(pa.id) has no part inside the slab: $(pa.vertices)"))
     end
@@ -597,3 +635,96 @@ function _apply_patches!(shells::Vector{ShellTri3}, patches::Vector{ShellPatch})
     return shells
 end
 
+
+"""
+    region_triangles(shells, regions::Vector{ShellRegion}) -> Dict{Symbol, Vector{Int}}
+
+For each region family, the region of every triangle: `out[family][e]` is the index
+in `regions` of the family's region holding `shells[e]`. Re-runnable after nodes move
+or a zone is remeshed. A triangle is classified by its three vertices, not its centroid
+(0037 D220): inside when one vertex is strictly inside the region, outside when one is
+strictly outside, and by its centroid only when all three are on the region's outline
+(then, with no crossing, the centroid is strictly on one side).
+
+Throws an `ArgumentError` naming the region and family unless 0037 D220's four
+assertions hold, each to 1e-9 relative (round-off on shared vertices, not a modelling
+tolerance):
+
+1. the region's outline (and holes) is a chain of mesh edges: the mesh edges on it
+   total its perimeter. Checked first: it means no outline passes through a triangle,
+   which is what makes the vertex classification exact (a triangle with two vertices
+   on the outline and one outside can still overlap the region when the outline is
+   not a mesh edge);
+2. no triangle crosses it (a vertex strictly inside and another strictly outside);
+3. its triangles' area equals its polygon area;
+4. its family tiles the mesh: every triangle is in exactly one of the family's regions.
+
+Vertices are matched by coordinates within 1e-9 × the mesh's plan diagonal, not by id
+as D220's text has it (user, 12 Dec 2026, area D Q1). Plan coordinates: the mesh is a
+level floor.
+"""
+function region_triangles(shells::Vector{ShellTri3}, regions::Vector{ShellRegion})
+    isempty(shells) && throw(ArgumentError("region_triangles: no shells"))
+    xy(n) = (n.position[1], n.position[2])
+    xlo, xhi = extrema(n.position[1] for s in shells for n in s.nodes)
+    ylo, yhi = extrema(n.position[2] for s in shells for n in s.nodes)
+    tol = 1e-9 * hypot(xhi - xlo, yhi - ylo)
+    plan_area(s) = (p = xy(s.nodes[1]); q = xy(s.nodes[2]); r = xy(s.nodes[3]);
+                    abs((q[1] - p[1]) * (r[2] - p[2]) - (q[2] - p[2]) * (r[1] - p[1])) / 2)
+    # Distinct mesh edges.
+    seen = Set{Tuple{UInt, UInt}}()
+    edges = Tuple{NTuple{2, Float64}, NTuple{2, Float64}}[]
+    for s in shells, (i, j) in ((1, 2), (2, 3), (3, 1))
+        k = minmax(objectid(s.nodes[i]), objectid(s.nodes[j]))
+        k in seen || (push!(seen, k); push!(edges, (xy(s.nodes[i]), xy(s.nodes[j]))))
+    end
+    out = Dict{Symbol, Vector{Int}}()
+    for (ri, r) in enumerate(regions)
+        loops = _region_loops(r)
+        name = "region_triangles: region $(r.id) (family $(r.family))"
+        on(p) = any(l -> _is_on_boundary_edge(p, l, tol), loops)
+        side(p) = on(p) ? 0 : (_point_in_polygon(p, loops[1]) && !any(h -> _point_in_polygon(p, h), loops[2:end])) ? 1 : -1
+        bx = (minimum(first, loops[1]) - tol, maximum(first, loops[1]) + tol)
+        by = (minimum(last, loops[1]) - tol, maximum(last, loops[1]) + tol)
+        outside_box(p) = !(bx[1] <= p[1] <= bx[2] && by[1] <= p[2] <= by[2])
+        perimeter = sum(l -> sum(k -> hypot(l[mod1(k + 1, length(l))][1] - l[k][1], l[mod1(k + 1, length(l))][2] - l[k][2]),
+                                 eachindex(l)), loops)
+        L = 0.0
+        for (a, b) in edges
+            (outside_box(a) || outside_box(b)) && continue
+            on(a) && on(b) && on(((a[1] + b[1]) / 2, (a[2] + b[2]) / 2)) && (L += hypot(b[1] - a[1], b[2] - a[2]))
+        end
+        abs(L - perimeter) <= 1e-9 * perimeter || throw(ArgumentError(
+            "$name: mesh edges on its outline total $L m, its outline $perimeter m; the outline is not " *
+            "a chain of mesh edges (assertion 1)"))
+        fam = get!(() -> zeros(Int, length(shells)), out, r.family)
+        A = 0.0
+        for (e, s) in enumerate(shells)
+            any(n -> outside_box(xy(n)), s.nodes) && all(n -> outside_box(xy(n)) || side(xy(n)) < 0, s.nodes) && continue
+            sides = map(n -> side(xy(n)), s.nodes)
+            if any(==(1), sides) && any(==(-1), sides)
+                throw(ArgumentError("$name: triangle $e with nodes at $([n.position for n in s.nodes]) m " *
+                                    "crosses the region's outline (assertion 2)"))
+            end
+            inside = any(==(1), sides) ? true : any(==(-1), sides) ? false :
+                side(((xy(s.nodes[1])[1] + xy(s.nodes[2])[1] + xy(s.nodes[3])[1]) / 3,
+                      (xy(s.nodes[1])[2] + xy(s.nodes[2])[2] + xy(s.nodes[3])[2]) / 3)) == 1
+            inside || continue
+            fam[e] == 0 || throw(ArgumentError(
+                "$name: triangle $e is also in region $(regions[fam[e]].id) of the same family; " *
+                "a family's regions may not overlap (assertion 4)"))
+            fam[e] = ri
+            A += plan_area(s)
+        end
+        target = abs(_polygon_area(loops[1])) - sum(h -> abs(_polygon_area(h)), loops[2:end]; init = 0.0)
+        abs(A - target) <= 1e-9 * target || throw(ArgumentError(
+            "$name: its triangles cover $A m², its polygon $target m² (assertion 3)"))
+    end
+    for (family, fam) in out
+        e = findfirst(==(0), fam)
+        e === nothing || throw(ArgumentError(
+            "region_triangles: family $family does not tile the mesh: triangle $e with nodes at " *
+            "$([n.position for n in shells[e].nodes]) m is in none of its regions (assertion 4)"))
+    end
+    return out
+end
