@@ -65,20 +65,25 @@ Internal force resultants for a shell element evaluated at its centroid.
 
 # Fields
 - `element::ShellElement` - Reference to the shell element
-- `Nxx::Float64` - Membrane force in local X direction [N/m]
-- `Nyy::Float64` - Membrane force in local Y direction [N/m]
-- `Nxy::Float64` - Membrane shear force [N/m]
-- `Mxx::Float64` - Bending moment about local Y axis [N·m/m]
-- `Myy::Float64` - Bending moment about local X axis [N·m/m]
-- `Mxy::Float64` - Twisting moment [N·m/m]
-- `Qxz::Float64` - Transverse shear in X-Z plane [N/m]
-- `Qyz::Float64` - Transverse shear in Y-Z plane [N/m]
-- `ply_stresses::Union{Nothing, Vector{Vector{Float64}}}` - Ply stresses [σ1, σ2, τ12] 
+- `Nxx::Float64`, `Nyy::Float64` - Membrane forces ∫σxx dz, ∫σyy dz [N/m], tension positive
+- `Nxy::Float64` - Membrane shear ∫τxy dz [N/m]
+- `Mxx::Float64` - Bending moment ∫z·σxx dz [N·m/m]: positive puts the +z face in tension
+  along x; its vector on the +x face points along +y
+- `Myy::Float64` - Bending moment ∫z·σyy dz [N·m/m]: positive puts the +z face in tension
+  along y; its vector on the +y face points along −x
+- `Mxy::Float64` - Twisting moment ∫z·τxy dz [N·m/m]: positive gives positive shear stress
+  on the +z face
+- `Qxz::Float64`, `Qyz::Float64` - Transverse shears ∫τxz dz, ∫τyz dz [N/m]: positive acts
+  along +z on the +x (+y) face
+- `ply_stresses::Union{Nothing, Vector{Vector{Float64}}}` - Ply stresses [σ1, σ2, τ12]
    in ply material coordinates for each ply (composites only, `nothing` for isotropic)
 
-# Sign Convention
-- Positive Mxx causes tension on +Z face
-- Positive Qxz acts in +Z direction on +X face
+# Sign convention (docs/conventions.md §4.2; pinned by test_shell_resultant_signs.jl)
+x, y, z are the element's own axes (x̂ along edge 1→2, ẑ the normal of the node winding),
+so resultants of neighbouring elements are in different in-plane axes. z runs from the
+reference surface towards the +z face. On a floor meshed counter-clockwise from +Z
+(ẑ = +Z), shell moments are **hogging-positive**, the opposite of a beam's `My` with
+local y = +Z (C-3, kept by U-6).
 """
 struct ShellInternalForces
     element::ShellElement

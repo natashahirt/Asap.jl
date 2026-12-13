@@ -33,6 +33,7 @@ include("test_helpers.jl")
         include("elements/shell/test_composite_shell.jl")
         include("elements/shell/test_composite_mitc3plus.jl")
         include("elements/shell/test_shell_recovery_mitc3plus.jl")
+        include("elements/shell/test_shell_resultant_signs.jl")      # C-4
         include("elements/shell/test_benchmarks.jl")
         include("elements/shell/test_plate_analytical.jl")
         include("elements/shell/test_finetools_validation.jl")
