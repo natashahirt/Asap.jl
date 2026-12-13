@@ -255,11 +255,15 @@ end
             m = Model([a, b, c], Asap.FrameElement[col, beam], loads); solve!(m)
             return m, beam
         end
-        for key in (:E, :G, :Ix, :Iy, :Ay, :Az)
-            m, beam = build(props0)
+        # A-101 (area F): the same check on a Bernoulli–Euler member (Ay = Az = Inf), whose
+        # fixed-end forces do not depend on the section.
+        be = merge(props0, (Ay = Inf, Az = Inf))
+        for (pr0, key) in [[(props0, k) for k in (:E, :G, :Ix, :Iy, :Ay, :Az)];
+                           [(be, k) for k in (:E, :G, :Ix, :Iy)]]
+            m, beam = build(pr0)
             du = displacement_tangent(m, factor_stiffness(m), m.u, [ParameterSeed(frames = [beam => NamedTuple{(key,)}((1.0,))])])[:, 1]
-            p0 = props0[key]
-            u_at(v) = build(merge(props0, NamedTuple{(key,)}((v,))))[1].u
+            p0 = pr0[key]
+            u_at(v) = build(merge(pr0, NamedTuple{(key,)}((v,))))[1].u
             D(h) = (u_at(p0 + h) .- u_at(p0 - h)) ./ (2h)
             R(h) = (4 .* D(h / 2) .- D(h)) ./ 3
             h = 1e-3 * p0
