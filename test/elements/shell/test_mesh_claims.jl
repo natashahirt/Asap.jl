@@ -184,4 +184,43 @@ _mc_key(shells) = [([nd.position for nd in s.nodes], s.id, s.thickness) for s in
             end
         end
     end
+
+    @testset "no support, outline vertex or caller Node is lost" begin
+        # The mesh's free boundary (edges of one triangle) is exactly the outline and
+        # the holes: its length is their perimeter and every vertex on it lies on them.
+        # Every caller Node (corners, interior Nodes) is a triangle corner; every node
+        # on the outer outline carries the edge fixity and every other generated node is
+        # free; the area is the slab's.
+        perimeter(l) = sum(k -> hypot(l[mod1(k + 1, length(l))][1] - l[k][1], l[mod1(k + 1, length(l))][2] - l[k][2]), eachindex(l))
+        on_loop(p, l) = Asap._is_on_boundary_edge(p, l, 1e-9)
+        pinned = Node([0.0, 0.0, 0.0], :pinned).dof
+        for (name, pts, kw) in _mc_fixtures()
+            corners = _mc_nodes(pts)
+            inner = get(kw, :interior_nodes, Node[])
+            shells = Shell(corners, _MC_SEC; target_edge_length = 0.5, kw...)
+            holes = [Asap._as_hole_loop(h) for h in get(kw, :holes, [])]
+            loops = vcat([pts], holes)
+            count = Dict{Tuple{UInt, UInt}, Int}()
+            ends = Dict{Tuple{UInt, UInt}, Tuple{Node, Node}}()
+            for s in shells, (i, j) in ((1, 2), (2, 3), (3, 1))
+                k = minmax(objectid(s.nodes[i]), objectid(s.nodes[j]))
+                count[k] = get(count, k, 0) + 1
+                ends[k] = (s.nodes[i], s.nodes[j])
+            end
+            free_edges = [ends[k] for (k, c) in count if c == 1]
+            xy(n) = (n.position[1], n.position[2])
+            @test sum(e -> hypot(e[2].position[1] - e[1].position[1], e[2].position[2] - e[1].position[2]), free_edges) ≈
+                  sum(perimeter, loops) rtol = 1e-12
+            @test all(e -> all(n -> any(l -> on_loop(xy(n), l), loops), e), free_edges)
+            mesh_nodes = Base.IdSet{Node}(n for s in shells for n in s.nodes)
+            @test all(n -> n in mesh_nodes, corners) && all(n -> n in mesh_nodes, inner)
+            caller = Base.IdSet{Node}(vcat(corners, inner))
+            for n in mesh_nodes
+                n in caller && continue
+                outer = on_loop(xy(n), pts) && !any(h -> on_loop(xy(n), h), holes)
+                @test n.dof == (outer ? pinned : trues(6))
+            end
+            @test sum(s -> s.area, shells) ≈ abs(Asap._polygon_area(pts)) - sum(h -> abs(Asap._polygon_area(h)), holes; init = 0.0) rtol = 1e-12
+        end
+    end
 end
