@@ -123,6 +123,8 @@ function Shell(
     # local frame, as `_check_polygon` expects).
     x0, y0 = minimum(first, boundary_pts), minimum(last, boundary_pts)
     _check_polygon([(p[1] - x0, p[2] - y0) for p in boundary_pts], "Shell outline")
+    tol_geom = _geom_length_tol(vcat([boundary_pts], hole_loops))
+    _check_shell_input(boundary_pts, hole_loops, interior_constrained_lines, interior_patches, tol_geom)
 
     # Constrained lines (the caller's and the patch outlines inside the slab), with
     # every vertex near the boundary or another line exactly on it (register A-61).
@@ -132,8 +134,9 @@ function Shell(
     snapped = _snap_line_vertices(
         vcat(interior_constrained_lines, _patch_outline_lines(interior_patches, boundary_pts, hole_loops)),
         vcat([boundary_pts], hole_loops))
-    interior_constrained_lines = _canonical_lines(snapped[1:ns])
-    patch_lines = _canonical_lines(snapped[(ns + 1):end])
+    node_pts = [(nd.position[1], nd.position[2]) for nd in interior_nodes]
+    interior_constrained_lines = _split_lines_at_points(_canonical_lines(snapped[1:ns]), node_pts, tol_geom)
+    patch_lines = _split_lines_at_points(_canonical_lines(snapped[(ns + 1):end]), node_pts, tol_geom)
     
     # ===========================================================================
     # Mesh sizes (SI numbers, m)
@@ -414,9 +417,8 @@ triangles' corners; every other node is new, `:free`, with id `id`.
   outlines are mesh edges, so each patch's tagged area is exact.
 
 Throws `ArgumentError` for an open chain, fewer than 3 nodes, a self-crossing or
-touching chain, nodes off the level plane, a constrained-line vertex outside the
-chain, a constrained-line segment that crosses or touches the chain inside the
-segment, a patch vertex outside the chain, a patch outline or constrained line that
+touching chain, nodes off the level plane, a constrained line with a non-finite
+vertex or a piece outside the chain, a patch vertex outside the chain, a patch outline or constrained line that
 meets the chain away from a chain node, and when the triangulation leaves a chain
 segment in other than exactly one triangle, or when a new triangle fails
 `shell_shape_ok(tri, min_angle)`.
@@ -454,13 +456,8 @@ function remesh_region(
         inside(v) || throw(ArgumentError(
             "remesh_region: patch $(patch.id) has a vertex at $v m outside the chain"))
     end
-    for (k, line) in enumerate(constrained_lines), s in 1:(length(line) - 1), i in 1:nc
-        c, d = pts[i], pts[mod1(i + 1, nc)]
-        t = _segment_crossing_t(line[s], line[s + 1], c, d)
-        0 < t < 1 && throw(ArgumentError(
-            "remesh_region: constrained line $k, segment $(line[s]) → $(line[s + 1]) m, " *
-            "crosses or touches chain segment $i ($c → $d m)"))
-    end
+    _check_shell_input(pts, Vector{Tuple{Float64, Float64}}[], constrained_lines, ShellPatch[],
+                       _geom_length_tol((pts,)); what = "remesh_region")
 
     # Strategy B of `Shell`: patch outlines and constrained lines as constrained
     # edges, cut at the mesh size, in a dense grid of interior points only.

@@ -112,4 +112,42 @@ _mc_key(shells) = [([nd.position for nd in s.nodes], s.id, s.thickness) for s in
             @test _mc_key(remesh_region(ns(c), _MC_SEC; target_edge_length = 0.5, min_angle = deg2rad(10))) == ref
         end
     end
+
+    @testset "A-66: invalid Shell input throws, naming it" begin
+        # Before (fca7770): the first three were meshed without an error (hole
+        # ignored, union area wrong, line dropped), the rest died inside
+        # DelaunayTriangulation naming nothing.
+        sh(; kw...) = _mc_shell(_MC_RECT, kw)
+        msg(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : sprint(showerror, e) end
+        @test occursin("hole 1 is not inside the outline",
+            msg(() -> sh(holes = [[(5.0, 1.0), (7.0, 1.0), (7.0, 2.0), (5.0, 2.0)]])))
+        @test occursin("holes 1 and 2 overlap", msg(() -> sh(holes = [
+            [(1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0)], [(2.0, 2.0), (4.0, 2.0), (4.0, 3.5), (2.0, 3.5)]])))
+        @test occursin("constrained line 1, segment (1.0, 1.0) → (7.0, 3.0) m, leaves the slab",
+            msg(() -> sh(interior_constrained_lines = [[(1.0, 1.0), (7.0, 3.0)]])))
+        @test occursin("leaves the slab", msg(() -> sh(interior_constrained_lines = [[(1.0, 2.0), (5.0, 2.0)]],
+            holes = [[(2.5, 1.5), (3.5, 1.5), (3.5, 2.5), (2.5, 2.5)]])))
+        @test occursin("hole 1 is not inside the outline",
+            msg(() -> sh(holes = [[(7.0, 1.0), (8.0, 1.0), (8.0, 2.0), (7.0, 2.0)]])))
+        @test occursin("Shell hole 1 encloses zero area",
+            msg(() -> sh(holes = [[(1.0, 1.0), (3.0, 3.0), (3.0, 1.0), (1.0, 3.0)]])))
+        @test occursin("constrained line 1 has a non-finite vertex",
+            msg(() -> sh(interior_constrained_lines = [[(1.0, 1.0), (NaN, 2.0)]])))
+        @test occursin("patch far has no part inside the slab",
+            msg(() -> sh(interior_patches = [ShellPatch(8.0, 2.0, 0.4, 0.4, _MC_SEC; id = :far)])))
+        # Allowed: a hole and a line touching the outline, a patch partly outside.
+        @test sum(s -> s.area, sh(holes = [[(2.0, 0.0), (3.0, 0.0), (3.0, 1.0), (2.0, 1.0)]])) ≈ 23
+        @test !isempty(sh(interior_constrained_lines = [[(1.0, 0.0), (1.0, 4.0)]]))
+        @test !isempty(sh(interior_patches = [ShellPatch(6.0, 2.0, 0.4, 0.4, _MC_SEC)]))
+        # A Node 1e-9 m off a constrained line: the line is split at the Node, which
+        # stays where it is and is in the mesh. Refined, this died in DT.refine!
+        # ("set must be non-empty").
+        for kw in ((;), (refinement_edge_length = 0.2,))
+            nd = Node([3.1, 1.0 + 1e-9, 0.0], :free)
+            shells = sh(; interior_constrained_lines = [[(1.0, 1.0), (5.0, 1.0)]], interior_nodes = [nd], kw...)
+            @test nd.position == (3.1, 1.0 + 1e-9, 0.0)
+            @test any(s -> any(n -> n === nd, s.nodes), shells)
+            @test sum(s -> s.area, shells) ≈ 24 rtol = 1e-12
+        end
+    end
 end

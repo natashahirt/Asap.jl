@@ -282,6 +282,108 @@ function _snap_line_vertices(lines::Vector{Vector{Tuple{Float64, Float64}}}, loo
 end
 
 """
+    _check_shell_input(outline, holes, lines, patches, tol; what = "Shell")
+
+Throw an `ArgumentError` naming the input when the geometry given to `Shell` or
+[`remesh_region`](@ref) (`what`, which starts each message) is not one the
+mesher meshes as given (register A-66: before, some died on a bare
+DelaunayTriangulation error and some were meshed wrong without an error). In plan
+coordinates (m), `tol` the snap tolerance ([`_geom_length_tol`](@ref)):
+
+- a non-finite coordinate in a line or patch (a hole's is caught by
+  [`_check_polygon`](@ref), a Node's by its constructor);
+- a hole that is not a simple polygon, or that is not inside the outline (a hole
+  crossing the outline was ignored; one wholly outside died in `DT`);
+- two holes that overlap or nest (their union was not removed);
+- a constrained line not inside the slab: a piece outside the outline or inside a
+  hole (its vertices outside were dropped and the line broken there);
+- a patch with no part inside the slab.
+
+A hole or line may touch the outline or a hole edge.
+"""
+function _check_shell_input(outline, holes, lines, patches, tol::Float64; what::String = "Shell")
+    finite(p) = isfinite(p[1]) && isfinite(p[2])
+    for (k, l) in enumerate(lines), v in l
+        finite(v) || throw(ArgumentError("$what: constrained line $k has a non-finite vertex: $l"))
+    end
+    for pa in patches, v in pa.vertices
+        finite(v) || throw(ArgumentError("$what: patch $(pa.id) has a non-finite vertex: $(pa.vertices)"))
+    end
+    on(p, loop) = _is_on_boundary_edge(p, loop, tol)
+    in_or_on(p, loop) = _point_in_polygon(p, loop) || on(p, loop)
+    strictly_in(p, loop) = _point_in_polygon(p, loop) && !on(p, loop)
+    in_slab(p) = in_or_on(p, outline) && !any(h -> strictly_in(p, h), holes)
+    loops = vcat([outline], holes)
+    # Midpoints of the pieces of segment a–b between its crossings with `loops`.
+    function pieces(a, b)
+        ts = [0.0, 1.0]
+        for loop in loops, j in eachindex(loop)
+            t = _segment_crossing_t(a, b, loop[j], loop[mod1(j + 1, length(loop))])
+            0 < t < 1 && push!(ts, t)
+        end
+        sort!(ts)
+        return [(a[1] + (ts[i] + ts[i + 1]) / 2 * (b[1] - a[1]), a[2] + (ts[i] + ts[i + 1]) / 2 * (b[2] - a[2]))
+                for i in 1:(length(ts) - 1)]
+    end
+    for (i, h) in enumerate(holes)
+        x0, y0 = minimum(first, h), minimum(last, h)
+        _check_polygon([(p[1] - x0, p[2] - y0) for p in h], "$what hole $i")
+        for j in eachindex(h), m in pieces(h[j], h[mod1(j + 1, length(h))])
+            in_or_on(m, outline) || throw(ArgumentError(
+                "$what: hole $i is not inside the outline (its edge passes $m m, outside): $h"))
+            for (k, g) in enumerate(holes)
+                k != i && strictly_in(m, g) && throw(ArgumentError(
+                    "$what: holes $i and $k overlap (hole $i's edge passes $m m, inside hole $k); " *
+                    "pass their union as one hole"))
+            end
+        end
+    end
+    for (k, l) in enumerate(lines), s in 1:(length(l) - 1), m in pieces(l[s], l[s + 1])
+        in_slab(m) || throw(ArgumentError(
+            "$what: constrained line $k, segment $(l[s]) → $(l[s + 1]) m, leaves the slab " *
+            "(it passes $m m, outside the outline or inside a hole)"))
+    end
+    for pa in patches
+        isempty(_patch_outline_lines([pa], outline, holes)) &&
+            !_point_in_polygon(outline[1], pa.vertices) && throw(ArgumentError(
+            "$what: patch $(pa.id) has no part inside the slab: $(pa.vertices)"))
+    end
+    return nothing
+end
+
+"""
+    _split_lines_at_points(lines, pts, tol) -> lines
+
+`lines` with a vertex inserted, at the point's own coordinates, wherever a point of
+`pts` (the caller's Nodes) is within `tol` of a segment's interior. A Node is never
+moved; the line takes a kink of at most `tol`. Without it a Node 1e-9 m off a
+constrained segment made Ruppert refinement split down to that gap and
+DelaunayTriangulation died ("set must be non-empty", register A-66).
+"""
+function _split_lines_at_points(lines::Vector{Vector{Tuple{Float64, Float64}}}, pts, tol::Float64)
+    isempty(pts) && return lines
+    return map(lines) do l
+        out = [l[1]]
+        for s in 1:(length(l) - 1)
+            a, b = l[s], l[s + 1]
+            dx, dy = b[1] - a[1], b[2] - a[2]
+            L2 = dx * dx + dy * dy
+            hits = Tuple{Float64, Tuple{Float64, Float64}}[]
+            for p in pts
+                L2 > 0 || break
+                t = ((p[1] - a[1]) * dx + (p[2] - a[2]) * dy) / L2
+                d = hypot(p[1] - a[1] - t * dx, p[2] - a[2] - t * dy)
+                d <= tol && hypot(p[1] - a[1], p[2] - a[2]) > tol &&
+                    hypot(p[1] - b[1], p[2] - b[2]) > tol && 0 < t < 1 && push!(hits, (t, p))
+            end
+            append!(out, last.(sort!(hits)))
+            push!(out, b)
+        end
+        out
+    end
+end
+
+"""
     _canonical_lines(lines) -> Vector{Vector{Tuple{Float64,Float64}}}
 
 `lines` each run from its smaller end (lexicographic) and sorted, so the mesh does
