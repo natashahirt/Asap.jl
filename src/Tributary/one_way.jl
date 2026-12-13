@@ -32,20 +32,14 @@ function _one_way_profiles(pts_orig::Vector{NTuple{2, T}}, hole_loops::Vector{Ve
         push!(segs, (h[j], h[mod1(j + 1, length(h))], 0))
     end
 
-    # Strip boundaries: every vertex, and every place an opening crosses the
-    # outline or another opening, so each strip has one arrangement of stretches.
-    swap(loop) = NTuple{2,T}[(p[2], p[1]) for p in loop]
-    t_lo = minimum(p[2] for p in pts_st)
-    t_hi = maximum(p[2] for p in pts_st)
-    t_all = T[p[2] for p in pts_st]
-    for (k, h) in enumerate(holes_st)
-        append!(t_all, (p[2] for p in h))
-        append!(t_all, _crossing_xs(swap(pts_st), swap(h), 0.0))
-        for h2 in holes_st[k+1:end]
-            append!(t_all, _crossing_xs(swap(h), swap(h2), 0.0))
-        end
+    # Strip boundaries: every vertex. `strip_split` refuses holes that cross or come
+    # within its tolerance of the outline or of each other, and holes outside the
+    # outline, so no opening crosses anything and each strip has one arrangement.
+    t_vals = T[p[2] for p in pts_st]
+    for h in holes_st
+        append!(t_vals, (p[2] for p in h))
     end
-    t_vals = sort!(unique!(clamp.(t_all, t_lo, t_hi)))
+    sort!(unique!(t_vals))
     none() = (T[0.0, 1.0], T[0.0, 0.0])
     length(t_vals) < 2 && return [none() for _ in 1:m]
 
