@@ -147,7 +147,7 @@ function rec_shell!(d, el)
     end
     if el isa ShellTri3
         d["thickness"] = _f(el.thickness); d["E"] = _f(el.E)
-        d["centroid"] = _f(shell_centroid(el)); d["centroid3d"] = _f(shell_centroid_3d(el))
+        d["centroid"] = _f(shell_centroid(el))
     end
     return d
 end
@@ -572,12 +572,6 @@ function snap_shell!(R)
     el = m.shell_elements[5]
     d["stress_el5"] = _f(stress(el, m.u))
     d["bending_moments_el5_u"] = _f(bending_moments(el, m.u))
-    d["bending_moments_el5_model"] = _f(bending_moments(el, m))
-    harvest!(d, "bending_moments_at_pt", bending_moments(m, (1.3, 1.7)))
-    harvest!(d, "bending_moments_region", bending_moments(m; polygon = [(0.5, 0.5), (2.5, 0.5), (2.5, 2.0), (0.5, 2.0)]))
-    harvest!(d, "bending_moments_pts", bending_moments(m; pts = [(1.3, 1.7), (3.2, 0.4)]))
-    d["tris_at_point"] = collect(Int, map(e -> e.elementID, shell_tris_at_point(m, (1.3, 1.7))))
-    d["tris_in_region"] = collect(Int, map(e -> e.elementID, shell_tris_in_region(m, [(0.5, 0.5), (2.5, 0.5), (2.5, 2.0), (0.5, 2.0)])))
     rec_modal_types!(d, m, 6; types = SHELL_MASS_TYPES)
     for (name, t) in SHELL_MASS_TYPES
         md = sub!(sub!(d, "modal"), name)

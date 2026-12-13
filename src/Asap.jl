@@ -216,7 +216,6 @@ include("Analysis/force_analysis.jl")
 include("Analysis/displacements.jl")
 include("Analysis/force_displacement.jl")
 include("Analysis/shell_forces.jl")
-include("Analysis/shell_queries.jl")
 include("Analysis/recovery_map.jl")      # D = R·U + C (A-8 piece 3)
 export RecoveryRow, RecoveryMap, recovery_map, demands!, demand_tangent
 export etype2DOF
@@ -227,11 +226,8 @@ export displacements
 export element_max_deflections
 # Shell internal forces
 export ShellInternalForces, ShellForcesWorkspace
-# Shell spatial queries and region integration
+# Shell plan centroid
 export shell_centroid
-export shell_centroid_3d
-export shell_tris_at_point
-export shell_tris_in_region
 
 if ccall(:jl_generating_output, Cint, ()) == 1
     include("precompile_workload.jl")
