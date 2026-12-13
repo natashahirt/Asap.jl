@@ -144,6 +144,30 @@ const _FC_TOL = 1e-9
         @test_throws ArgumentError scaled_floor_stiffness(S1, NaN)
     end
 
+    @testset "Scaled and superposed equals one full solve (review area C)" begin
+        # S(1) condensed once; unit loads on the free retained DOFs solved once on it; the
+        # displacements under a combined load at E·α are Σ wₖ·u_k / α (S(α) = α·S(1),
+        # linearity). Against one full membrane solve at E·α under the combined load.
+        α = 0.6
+        grid = _fc_grid_nodes(5, 4, 7.0, 5.0; jitter = (i, j) -> (0.1 * sin(3i + j), 0.1 * cos(i - 2j)))
+        retained = [grid[1, 1], grid[6, 1], grid[6, 5], grid[1, 5], grid[3, 3], grid[4, 2]]
+        fixed = [grid[1, 1], grid[1, 5]]
+        fc = condense_floor(_fc_shells(grid), retained)
+        free = [r for r in 1:2length(retained) if !any(x -> x === retained[fc.dofs[r][1]], fixed)]
+        Ff = cholesky(Symmetric(fc.S[free, free]))
+        Uunit = Ff \ Matrix(1.0I, length(free), length(free))        # one column per free DOF
+        loads = Dict(grid[6, 1] => (1.0e5, -2.0e4), grid[6, 5] => (3.0e4, 5.0e4),
+                     grid[3, 3] => (-4.0e4, 1.0e4), grid[4, 2] => (0.0, -6.0e4))
+        w = zeros(length(free))
+        for (n, F) in loads, a in 1:2
+            w[findfirst(==(floor_dof_index(fc, n, a)), free)] = F[a]
+        end
+        u = zeros(2length(retained)); u[free] = Uunit * w ./ α
+        uc = Dict(retained[k] => (u[2k - 1], u[2k]) for k in eachindex(retained))
+        uf = _fc_full_solve(_fc_shells(grid; E = α * _FC_E, membrane_only = true), fixed, loads)
+        @test _fc_compare(uc, uf, retained) < _FC_TOL
+    end
+
     @testset "Interior displacement recovery" begin
         # Recovery u_i = K_ii⁻¹ (f_i − K_ib u_b) and the condensed load
         # f_b* = f_b − K_bi K_ii⁻¹ f_i are exact, so every floor node (retained and
