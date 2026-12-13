@@ -172,7 +172,7 @@ _mc_key(shells) = [([nd.position for nd in s.nodes], s.id, s.thickness) for s in
         end
         X = [[(1.0, 1.0), (5.0, 3.0)], [(1.0, 3.0), (5.0, 1.0)]]                  # two lines crossing
         Z = [[(1.0, 0.5), (5.0, 3.5), (5.0, 0.5), (1.0, 3.5)]]                   # one line crossing itself
-        P = [ShellPatch(3.0, 2.0, 0.6, 0.6, _MC_SEC), ShellPatch(3.3, 2.3, 0.6, 0.6, _MC_SEC)]  # overlapping
+        P = [ShellPatch(3.0, 2.0, 0.6, 0.6, _MC_SEC; id = :col), ShellPatch(3.2, 2.1, 1.8, 1.4, _MC_SEC; id = :drop)]  # nested
         for kw in ((;), (refinement_edge_length = 0.2,)), lines in (X, Z), ps in (ShellPatch[], P)
             shells = _mc_shell(_MC_RECT, merge(kw, (interior_constrained_lines = lines, interior_patches = ps)))
             for l in lines, s in 1:(length(l) - 1)

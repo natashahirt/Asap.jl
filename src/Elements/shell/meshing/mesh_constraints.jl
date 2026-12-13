@@ -315,17 +315,7 @@ function _check_shell_input(outline, holes, lines, patches, tol::Float64; what::
     strictly_in(p, loop) = _point_in_polygon(p, loop) && !on(p, loop)
     in_slab(p) = in_or_on(p, outline) && !any(h -> strictly_in(p, h), holes)
     loops = vcat([outline], holes)
-    # Midpoints of the pieces of segment a–b between its crossings with `loops`.
-    function pieces(a, b)
-        ts = [0.0, 1.0]
-        for loop in loops, j in eachindex(loop)
-            t = _segment_crossing_t(a, b, loop[j], loop[mod1(j + 1, length(loop))])
-            0 < t < 1 && push!(ts, t)
-        end
-        sort!(ts)
-        return [(a[1] + (ts[i] + ts[i + 1]) / 2 * (b[1] - a[1]), a[2] + (ts[i] + ts[i + 1]) / 2 * (b[2] - a[2]))
-                for i in 1:(length(ts) - 1)]
-    end
+    pieces(a, b) = _piece_midpoints(a, b, loops)
     for (i, h) in enumerate(holes)
         x0, y0 = minimum(first, h), minimum(last, h)
         _check_polygon([(p[1] - x0, p[2] - y0) for p in h], "$what hole $i")
@@ -348,6 +338,53 @@ function _check_shell_input(outline, holes, lines, patches, tol::Float64; what::
         isempty(_patch_outline_lines([pa], outline, holes)) &&
             !_point_in_polygon(outline[1], pa.vertices) && throw(ArgumentError(
             "$what: patch $(pa.id) has no part inside the slab: $(pa.vertices)"))
+    end
+    return nothing
+end
+
+"""
+    _piece_midpoints(a, b, loops) -> Vector{Tuple{Float64,Float64}}
+
+Midpoints of the pieces of segment a–b between its crossings with the edges of the
+closed `loops`. Each piece is wholly inside, wholly outside or along each loop, so
+its midpoint classifies it.
+"""
+function _piece_midpoints(a, b, loops)
+    ts = [0.0, 1.0]
+    for loop in loops, j in eachindex(loop)
+        t = _segment_crossing_t(a, b, loop[j], loop[mod1(j + 1, length(loop))])
+        0 < t < 1 && push!(ts, t)
+    end
+    sort!(ts)
+    return [(a[1] + (ts[i] + ts[i + 1]) / 2 * (b[1] - a[1]), a[2] + (ts[i] + ts[i + 1]) / 2 * (b[2] - a[2]))
+            for i in 1:(length(ts) - 1)]
+end
+
+"""
+    _check_patch_nesting(patches)
+
+Throw, naming both, when two patches overlap without one containing the other (some
+of one's outline strictly inside the other and some strictly outside), or are the
+same polygon. Nested and disjoint patches (touching allowed) pass: a triangle in
+several takes the smallest ([`_apply_patches!`](@ref)). User decision, 12 Dec 2026
+(area D, A-65(a)).
+"""
+function _check_patch_nesting(patches::Vector{ShellPatch})
+    for i in eachindex(patches), j in eachindex(patches)
+        i == j && continue
+        a, b = patches[i].vertices, patches[j].vertices
+        tol = _geom_length_tol((a, b))
+        ins = outs = 0
+        for k in eachindex(a), m in _piece_midpoints(a[k], a[mod1(k + 1, length(a))], (b,))
+            _is_on_boundary_edge(m, b, tol) && continue
+            _point_in_polygon(m, b) ? (ins += 1) : (outs += 1)
+        end
+        ins > 0 && outs > 0 && throw(ArgumentError(
+            "patches $(patches[i].id) and $(patches[j].id) overlap without one containing the other " *
+            "($(patches[i].vertices) and $(patches[j].vertices)); a triangle in both would have no " *
+            "one section. Nest them or keep them apart"))
+        i < j && ins == outs == 0 && throw(ArgumentError(
+            "patches $(patches[i].id) and $(patches[j].id) are the same polygon $(patches[i].vertices)"))
     end
     return nothing
 end
@@ -534,27 +571,29 @@ end
 """
     _apply_patches!(shells, patches)
 
-Reassign section properties for shell elements whose centroids lie inside a patch.
+Give each triangle inside a patch that patch's section and id; a triangle inside
+nested patches takes the smallest (a column patch inside a drop panel), whatever the
+order of `patches` (user decision, 12 Dec 2026, area D, A-65(a): it was the first
+listed, so a column listed after its drop panel got the drop panel's section).
+Partly overlapping patches throw ([`_check_patch_nesting`](@ref)). A triangle's centroid
+decides, which is exact because patch outlines are mesh edges.
 """
 function _apply_patches!(shells::Vector{ShellTri3}, patches::Vector{ShellPatch})
     isempty(patches) && return shells
-
+    _check_patch_nesting(patches)
+    by_size = sort(patches; by = p -> abs(_polygon_area(p.vertices)))
     for shell in shells
         cx = sum(n.position[1] for n in shell.nodes) / 3.0
         cy = sum(n.position[2] for n in shell.nodes) / 3.0
-
-        for patch in patches
-            if _point_in_polygon((cx, cy), patch.vertices)
-                shell.thickness = patch.section.thickness
-                shell.E = patch.section.E
-                shell.ν = patch.section.ν
-                shell.ρ = patch.section.ρ
-                shell.id = patch.id
-                break  # first matching patch wins
-            end
-        end
+        k = findfirst(p -> _point_in_polygon((cx, cy), p.vertices), by_size)
+        k === nothing && continue
+        patch = by_size[k]
+        shell.thickness = patch.section.thickness
+        shell.E = patch.section.E
+        shell.ν = patch.section.ν
+        shell.ρ = patch.section.ρ
+        shell.id = patch.id
     end
-
     return shells
 end
 
