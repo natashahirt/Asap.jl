@@ -130,8 +130,10 @@
                 @test isapprox(collect(_ss_moment_at(L[5], (y, 6.0))), [M2, 0.0, 0.0]; rtol = 1e-13)
                 @test isapprox(collect(_ss_moment_at(L[1], (y, 0.0))), [-M6, 0.0, 0.0]; rtol = 1e-13)
             end
-            for y in (0.25, 1.75, 3.0)
+            for y in (0.25, 1.75)                 # edge 2 spans y ∈ [0, 2]
                 @test _ss_norm(_ss_moment_at(L[2], (6.0, y))) <= 1e-15
+            end
+            for y in (0.25, 1.75, 3.0)
                 @test _ss_norm(_ss_moment_at(L[6], (0.0, y))) <= 1e-15
             end
             # Statics: Σ = p·19, and the beams and root moments reproduce the slab load's
