@@ -218,3 +218,103 @@ Deleted. None was exported, and none had callers in Asap or menegroth:
 Kept with the same signature: `global_K(element)`. menegroth calls it in
 `drift_governor.jl` and `moment_influence_proving_slice.jl`. It now equals
 `global_K!` bit for bit.
+
+## 4. Coverage: "derivatives complete" (Asap review area F, 13 Dec 2026)
+
+Every public quantity against every design parameter it depends on, at Asap main 00769cc.
+Read from the code and the tests, not from earlier reports. A cell is:
+
+- **F** forward (tangent) mode exists; **A** adjoint (reverse) mode exists;
+- each followed by the test that checks it against an independent oracle (central finite
+  differences of a rebuilt model, a closed form, or the other mode), or by **untested**;
+- **—** missing; **n/a** the output does not depend on the parameter, or the parameter does
+  not exist in Asap (reason given).
+
+Test files: IT `derivatives/test_implicit_tangent.jl`, IA `test_implicit_adjoint.jl`,
+LS `test_load_sensitivities.jl`, FT `test_floor_tangent.jl`, ES
+`test_eigen_sensitivities.jl`, PS `test_pdelta_sensitivities.jl`; BT
+`sensitivity/test_basis_tangent.jl`, GD `test_geometry_demand_tangent.jl`; TF
+`loads/test_timoshenko_fef.jl` (section seeds on a Timoshenko member), SST
+`loads/test_strip_split_tangent.jl`. Element and load kernels (dual dK_e/dp, dF/dp against
+BigFloat differences) are checked once in `test_element_kernels.jl` and
+`test_load_kernels.jl`; every row below rests on them.
+
+Paths: **case** = the loads assembled in the model (`model.loads`, `model.u`);
+**basis** = the pure path, `U = solve(f, load_matrix(model, f, basis))`, the path the engine
+uses (0010 §3.3).
+
+### 4.1 Existing parameters
+
+Parameter families: **N** node coordinates; **S** frame section (E, G, A, Ix, Iy, J, Ay,
+Az, per element); **T** ShellTri3 thickness and E; **L** load magnitudes (every load
+type: NodeForce, NodeMoment, LineLoad, PointLoad, TributaryLoad, AreaLoad); **Pr**
+TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membrane factor.
+
+| Output | Path | N | S | T | L | Pr | α |
+|---|---|---|---|---|---|---|---|
+| u, all DOFs | case | F IT, LS; A IA | F IT, LS, TF; A IA | F IT; A IA | F LS; A BT(2) | F GD¹; A untested | n/a |
+| U, solve DOFs | basis | F GD; A IA² | F BT; A BT | F —³; A —³ | F BT; A BT | F GD; A untested | n/a |
+| `:u` rows | basis | as U (R·dU, no partial) | | | | | n/a |
+| `:reaction` rows | basis | F GD; **A —** | F BT; **A —** | F —³; **A —** | F BT; **A —** | F GD; **A —** | n/a |
+| `:spring_force` rows | basis | F BT (R·dU; spring stiffness not a parameter); **A —** | same | same | same | same | n/a |
+| member force rows `:P … :Mz` | basis | F GD; **A —** | F BT, GD; **A —** | n/a (frame row) | F BT, GD; **A —** | F GD; **A —** | n/a |
+| `:deflection` rows | basis | **—** (throws) | **—** | n/a | **—** | **—** | n/a |
+| shell rows, k = 0 and k = 1 (A-109) | basis | **—** (throws) | n/a | **—** | **—**⁴ | n/a | n/a |
+| floor stiffness S (`condense_floor`) | — | F FT (horizontal floor, in-plane); **A —** | n/a | F FT; **A —** | n/a | n/a | F FT (closed form S(1)) |
+| floor load, floor recovery (`condense_floor_load`, `recover_floor_displacements`) | — | **—** | n/a | **—** | **—** | **—** | **—** |
+| modal λᵢ = ωᵢ² (`modal_tangent`, `modal_cluster_tangent`) | — | F/A⁵ ES | F/A ES | F/A ES | n/a (free vibration) | n/a | n/a |
+| mode shapes φᵢ | — | **—** | **—** | **—** | n/a | n/a | n/a |
+| buckling λᵢ (`buckling_tangent`) | case | F/A⁵ ES | F/A ES | n/a (frames only, throws on shells) | F/A ES | untested | n/a |
+| P-Δ u (`pdelta_tangent`) | case | F PS; **A —** | F PS; **A —** | n/a (frames only) | F PS; **A —** | untested | n/a |
+| strip_split loads (`strip_split_tangent`) | — | F SST (cell geometry); A not needed⁶ | n/a | n/a | n/a | n/a | n/a |
+
+1. Through `demand_tangent`'s `:u` rows (basis), equal to the case path on one column (BT
+   "agrees with the single-case method").
+2. The single-case adjoint is the basis adjoint on one column (one body since A-44's 0038).
+3. The basis methods accept shell seeds through the same `_foreach_rhs` as the case path,
+   but no basis test has a shell model. To add: a shell case in BT.
+4. Shell resultants depend on loads only through U (`C = 0` for shell rows): forward and
+   adjoint follow from U once the shell rows have their own partial (`dBr/dp`, `dw/dp`).
+5. An eigenvalue derivative is already in adjoint form: one mode against every seed at
+   the cost of a dot product per touched element (the eigenvector is its own adjoint).
+6. Parameters (the cell's vertices) are few and outputs (every edge load) many: forward
+   is the cheaper direction.
+
+### 4.2 Outputs and parameters the plan adds (all missing)
+
+| Item | Kind | Depends on | Notes |
+|---|---|---|---|
+| compliance c = Fᵀu | output | N, S, T, L, Pr | self-adjoint: dc/dp = 2uᵀ dF/dp − uᵀ dK/dp u, no extra solve |
+| inter-storey drift | output | N, S, T, L, Pr | a difference of `:u` rows over the storey height; see question Q1 |
+| effective modal mass, participation factor | output | N, S, T, ρ | not computed by `modal_analysis` today; its derivative needs dφ/dp; Q2 |
+| shell resultant rows in the recovery map | output | N, T, L | listed above (they feed Wood–Armer and punching) |
+| cut rows (G-1) | output, new row kind | N, S, T, L, Pr | the row kind is built in area F first; its derivative with it |
+| spring and support stiffness | parameter | every static output, modal | `Spring` stiffness per DOF; dK is diagonal on the spring DOFs |
+| density ρ (frame, shell) | parameter | modal outputs | ρ enters the mass only (no self-weight load in Asap since D8–D13) |
+| superimposed mass | parameter | modal outputs | Asap has no added-mass input; Q3 |
+| partial-fixity release stiffness | parameter | — | n/a: Asap releases are on or off (`FixedFixed` … `Joist`); no semi-rigid connection exists; Q4 |
+| rigid-link offsets | parameter | lateral path | every sensitivity refuses a factor with links; links are legacy L-7 (D-2); Q5 |
+| HVPs (forward over adjoint) | second order | compliance, drift, deflection | none exist; element kernels are generic in T, nested duals untested |
+
+### 4.3 Gaps in the order they would be filled (step b), each against central differences
+
+1. A-94 first (axial span displacement), since deflection rows build on `_deflections!`.
+2. `demand_adjoint`: the vector-Jacobian product of the recovery map,
+   Σ W[r, b] dD[r, b]/dp_j for every seed j, as `displacement_adjoint` on dJdU = Rᵀ W plus
+   the explicit partial of each row at fixed U. The partial is the one `demand_tangent`
+   evaluates (one shared function, read in two directions). Covers reaction, spring-force,
+   `:u` and member-force rows.
+3. `:deflection` rows, both modes, through `_deflections!` at dual geometry and section
+   (the kernel made generic in T, as the force kernel already is).
+4. Shell rows, both modes: dual `Br` from the shell kernel at dual thickness, E and node
+   positions; the k = 1 weights from the dual element axes (zero under T seeds, A-109).
+5. Compliance and its gradient (both modes; self-adjoint).
+6. P-Δ adjoint (Jᵀλ = ∂J/∂u on the LU of the exact Jacobian).
+7. Floor condensation adjoint (Σ W ⊙ dS/dp_j = Σ_e ⟨Z_eᵀ W Z_e, dK_e⟩), and the floor load
+   and recovery derivatives if the engine needs them (Q6).
+8. New parameters: spring stiffness, ρ; superimposed mass after Q3.
+9. Effective modal mass and participation, after Q2, with dφ/dp by Nelson's method.
+10. Missing tests on existing cells: profile-seed adjoint, shell seeds on the basis path,
+    profile seeds on buckling and P-Δ.
+11. HVPs (step c): forward over adjoint for compliance, `:u`-row combinations (drift) and
+    deflection rows; checked against differences of the adjoint gradient and for symmetry.
