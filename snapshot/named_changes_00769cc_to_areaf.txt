@@ -1,0 +1,143 @@
+# Snapshot changes of Asap review area F (branch review/area-f), 00769cc -> this.
+#
+# --- b5165c4  A-94: member axial span displacement ---
+# Measured 13 Dec 2026, snapshot/run.sh 00769cc (bitwise): 5022 leaves, no key missing,
+# 122 mismatches: frame/displacements_model 40, frame/element_results 80,
+# mixed/frame_disps 2. Only span displacement fields (uglobal, ulocal) change; no solve,
+# force, reaction or sensitivity leaf. LEAF_COUNTS unchanged.
+#
+# Cause: `_deflections!` now adds each member load's axial particular solution
+# ∫₀ˣ N/(EA), zero at both ends (`accumulatedisp!` LineLoad, PointLoad, TributaryLoad),
+# to the linear axial interpolation. Before, the local x displacement between the nodes
+# ignored the axial component of member loads (register A-94).
+# Proof: b5165c4 with only the three `Dx +=` lines commented out (ElementProps.A kept)
+# is bitwise identical to 00769cc: "checked 5022 leaves: 0 mismatches, 0 missing keys",
+# VERDICT PASS (identical).
+#
+# Effect: interior station displacements of members with an axial load component, up
+# to 0.094 % of the field's largest value (frame/element_results/5/disp/uglobal; largest
+# absolute change 6.2e-6 m); end values unchanged (they are the nodal displacements).
+#
+# The snapshot lines:
+MISMATCH frame/displacements_model/1/uglobal  size (3, 8)  entries 18  max|Δ| = 2.1729191889345405e-6  max|Δ|/max|x| = 0.00020477001812489138  max|Δᵢ|/|xᵢ| = 0.0026871739901610132
+MISMATCH frame/displacements_model/1/ulocal  size (3, 8)  entries 6  max|Δ| = 2.839613643735744e-6  max|Δ|/max|x| = 0.00017183796591175768  max|Δᵢ|/|xᵢ| = 0.6419995379097637
+MISMATCH frame/displacements_model/10/uglobal  size (3, 7)  entries 15  max|Δ| = 1.4563909392971506e-6  max|Δ|/max|x| = 0.00023875771383907577  max|Δᵢ|/|xᵢ| = 0.005973015202010651
+MISMATCH frame/displacements_model/10/ulocal  size (3, 7)  entries 6  max|Δ| = 1.957322788010189e-6  max|Δ|/max|x| = 0.0003295012011340335  max|Δᵢ|/|xᵢ| = 0.6686305218968998
+MISMATCH frame/displacements_model/11/uglobal  size (3, 6)  entries 4  max|Δ| = 2.699999999966618e-8  max|Δ|/max|x| = 1.4451891251389727e-7  max|Δᵢ|/|xᵢ| = 1.7913369371908797e-6
+MISMATCH frame/displacements_model/11/ulocal  size (3, 6)  entries 4  max|Δ| = 2.699999999966618e-8  max|Δ|/max|x| = 1.6067845783227871e-7  max|Δᵢ|/|xᵢ| = 1.7913369371908797e-6
+MISMATCH frame/displacements_model/12/uglobal  size (3, 6)  entries 8  max|Δ| = 3.150335961890627e-8  max|Δ|/max|x| = 1.0586900682200812e-7  max|Δᵢ|/|xᵢ| = 1.6463460507339284e-6
+MISMATCH frame/displacements_model/12/ulocal  size (3, 6)  entries 4  max|Δ| = 3.150335961890627e-8  max|Δ|/max|x| = 1.3400770091802134e-7  max|Δᵢ|/|xᵢ| = 1.6463262896487537e-6
+MISMATCH frame/displacements_model/13/uglobal  size (3, 6)  entries 8  max|Δ| = 2.2750783423841625e-6  max|Δ|/max|x| = 1.21761829264291e-5  max|Δᵢ|/|xᵢ| = 1.2176958638911725e-5
+MISMATCH frame/displacements_model/13/ulocal  size (3, 6)  entries 4  max|Δ| = 2.2750783423841625e-6  max|Δ|/max|x| = 1.2176183142984371e-5  max|Δᵢ|/|xᵢ| = 1.2176958779869283e-5
+MISMATCH frame/displacements_model/14/uglobal  size (3, 9)  entries 21  max|Δ| = 4.026390383077283e-6  max|Δ|/max|x| = 1.0788723334327176e-5  max|Δᵢ|/|xᵢ| = 0.0011216119561861851
+MISMATCH frame/displacements_model/14/ulocal  size (3, 9)  entries 7  max|Δ| = 5.6656334724014545e-6  max|Δ|/max|x| = 1.4137068761712496e-5  max|Δᵢ|/|xᵢ| = 0.00011044234071259363
+MISMATCH frame/displacements_model/15/uglobal  size (3, 8)  entries 12  max|Δ| = 4.5940097578422295e-7  max|Δ|/max|x| = 6.61349867781064e-6  max|Δᵢ|/|xᵢ| = 0.0004003989704722273
+MISMATCH frame/displacements_model/15/ulocal  size (3, 8)  entries 6  max|Δ| = 4.735396869174527e-7  max|Δ|/max|x| = 6.471795000029867e-6  max|Δᵢ|/|xᵢ| = 0.3304226805317743
+MISMATCH frame/displacements_model/16/uglobal  size (3, 10)  entries 24  max|Δ| = 5.613804845063658e-7  max|Δ|/max|x| = 3.004818412162511e-6  max|Δᵢ|/|xᵢ| = 0.00040521944234248313
+MISMATCH frame/displacements_model/16/ulocal  size (3, 10)  entries 8  max|Δ| = 7.156225112635446e-7  max|Δ|/max|x| = 3.870244164287381e-6  max|Δᵢ|/|xᵢ| = 0.06392769833478032
+MISMATCH frame/displacements_model/17/uglobal  size (3, 15)  entries 39  max|Δ| = 9.726503554831345e-7  max|Δ|/max|x| = 3.247904336536474e-6  max|Δᵢ|/|xᵢ| = 0.0014509487035311575
+MISMATCH frame/displacements_model/17/ulocal  size (3, 15)  entries 14  max|Δ| = 1.180168248001651e-6  max|Δ|/max|x| = 4.079185657071567e-6  max|Δᵢ|/|xᵢ| = 0.4400465975748823
+MISMATCH frame/displacements_model/18/uglobal  size (3, 13)  entries 33  max|Δ| = 2.3238791143007087e-6  max|Δ|/max|x| = 1.2437363877755862e-5  max|Δᵢ|/|xᵢ| = 0.0005163733551805688
+MISMATCH frame/displacements_model/18/ulocal  size (3, 13)  entries 11  max|Δ| = 3.7200216137093083e-6  max|Δ|/max|x| = 1.5426337104259642e-5  max|Δᵢ|/|xᵢ| = 0.2772217275174828
+MISMATCH frame/displacements_model/19/uglobal  size (3, 6)  entries 12  max|Δ| = 5.687417988725976e-7  max|Δ|/max|x| = 7.0262633959692796e-6  max|Δᵢ|/|xᵢ| = 0.0009813438786397078
+MISMATCH frame/displacements_model/19/ulocal  size (3, 6)  entries 4  max|Δ| = 6.045808251813873e-7  max|Δ|/max|x| = 6.997457311341837e-6  max|Δᵢ|/|xᵢ| = 0.06321779073953106
+MISMATCH frame/displacements_model/2/uglobal  size (3, 7)  entries 15  max|Δ| = 1.8201502435949424e-6  max|Δ|/max|x| = 9.013608370820307e-5  max|Δᵢ|/|xᵢ| = 0.00010949120438405696
+MISMATCH frame/displacements_model/2/ulocal  size (3, 7)  entries 5  max|Δ| = 2.4230495716719494e-6  max|Δ|/max|x| = 8.627893336969064e-5  max|Δᵢ|/|xᵢ| = 0.0005365251053425946
+MISMATCH frame/displacements_model/20/uglobal  size (3, 14)  entries 36  max|Δ| = 2.2164114112099842e-7  max|Δ|/max|x| = 5.938880047769874e-7  max|Δᵢ|/|xᵢ| = 7.16597027948462e-5
+MISMATCH frame/displacements_model/20/ulocal  size (3, 14)  entries 12  max|Δ| = 2.470578036210065e-7  max|Δ|/max|x| = 6.208819276759305e-7  max|Δᵢ|/|xᵢ| = 0.01132200899372725
+MISMATCH frame/displacements_model/3/uglobal  size (3, 11)  entries 27  max|Δ| = 2.177381723242333e-6  max|Δ|/max|x| = 0.00012005188423757375  max|Δᵢ|/|xᵢ| = 0.0008476617404399252
+MISMATCH frame/displacements_model/3/ulocal  size (3, 11)  entries 9  max|Δ| = 2.8456720521148225e-6  max|Δ|/max|x| = 0.00011645647222537569  max|Δᵢ|/|xᵢ| = 0.003184971379857126
+MISMATCH frame/displacements_model/4/uglobal  size (3, 10)  entries 24  max|Δ| = 4.577020590281616e-6  max|Δ|/max|x| = 0.00048206741679965466  max|Δᵢ|/|xᵢ| = 0.00539310078363932
+MISMATCH frame/displacements_model/4/ulocal  size (3, 10)  entries 8  max|Δ| = 5.653829326010204e-6  max|Δ|/max|x| = 0.0005656931916130169  max|Δᵢ|/|xᵢ| = 0.0011772196920814392
+MISMATCH frame/displacements_model/5/uglobal  size (3, 10)  entries 24  max|Δ| = 5.663174231528879e-6  max|Δ|/max|x| = 0.000928409052891205  max|Δᵢ|/|xᵢ| = 0.0036484449161462867
+MISMATCH frame/displacements_model/5/ulocal  size (3, 10)  entries 8  max|Δ| = 6.182568719791722e-6  max|Δ|/max|x| = 0.0008481624368145157  max|Δᵢ|/|xᵢ| = 0.0020645945024439123
+MISMATCH frame/displacements_model/6/uglobal  size (3, 8)  entries 18  max|Δ| = 2.00455273830771e-6  max|Δ|/max|x| = 0.00018890361990720858  max|Δᵢ|/|xᵢ| = 0.0026055381290176574
+MISMATCH frame/displacements_model/6/ulocal  size (3, 8)  entries 6  max|Δ| = 2.6195890460509666e-6  max|Δ|/max|x| = 0.00019842604871399904  max|Δᵢ|/|xᵢ| = 0.5903195309628353
+MISMATCH frame/displacements_model/7/uglobal  size (3, 6)  entries 12  max|Δ| = 1.493815876816608e-7  max|Δ|/max|x| = 8.236287133373624e-6  max|Δᵢ|/|xᵢ| = 0.00024354153420973757
+MISMATCH frame/displacements_model/7/ulocal  size (3, 6)  entries 4  max|Δ| = 1.546818910699133e-7  max|Δ|/max|x| = 6.202308921278865e-6  max|Δᵢ|/|xᵢ| = 0.03872740324435238
+MISMATCH frame/displacements_model/8/uglobal  size (3, 7)  entries 15  max|Δ| = 1.3991083167167254e-6  max|Δ|/max|x| = 0.00017789538173280814  max|Δᵢ|/|xᵢ| = 0.053184437560936916
+MISMATCH frame/displacements_model/8/ulocal  size (3, 7)  entries 5  max|Δ| = 1.8812674929645007e-6  max|Δ|/max|x| = 0.00018646175651160308  max|Δᵢ|/|xᵢ| = 0.4171259365507241
+MISMATCH frame/displacements_model/9/uglobal  size (3, 5)  entries 9  max|Δ| = 1.3841211038438574e-6  max|Δ|/max|x| = 0.00022704938183946258  max|Δᵢ|/|xᵢ| = 0.005101307721594475
+MISMATCH frame/displacements_model/9/ulocal  size (3, 5)  entries 3  max|Δ| = 1.4848377733472923e-6  max|Δ|/max|x| = 0.0002948521912345953  max|Δᵢ|/|xᵢ| = 0.07164893821469652
+MISMATCH frame/element_results/1/disp/uglobal  size (3, 11)  entries 27  max|Δ| = 2.2019514214119927e-6  max|Δ|/max|x| = 0.00020750593706789127  max|Δᵢ|/|xᵢ| = 0.003815641017995239
+MISMATCH frame/element_results/1/disp/ulocal  size (3, 11)  entries 9  max|Δ| = 2.877553537621711e-6  max|Δ|/max|x| = 0.0001741338818391426  max|Δᵢ|/|xᵢ| = 0.6660416326877958
+MISMATCH frame/element_results/1/force_disp/displacements/uglobal  size (3, 9)  entries 21  max|Δ| = 2.2019514214119927e-6  max|Δ|/max|x| = 0.00020750593706789127  max|Δᵢ|/|xᵢ| = 0.0030681809605837937
+MISMATCH frame/element_results/1/force_disp/displacements/ulocal  size (3, 9)  entries 7  max|Δ| = 2.877553537621711e-6  max|Δ|/max|x| = 0.0001741338818391426  max|Δᵢ|/|xᵢ| = 0.6521519200040116
+MISMATCH frame/element_results/10/disp/uglobal  size (3, 11)  entries 27  max|Δ| = 1.4563909392971506e-6  max|Δ|/max|x| = 0.00023875771383907577  max|Δᵢ|/|xᵢ| = 0.009823281373164943
+MISMATCH frame/element_results/10/disp/ulocal  size (3, 11)  entries 10  max|Δ| = 1.957322788010189e-6  max|Δ|/max|x| = 0.0003295012011340335  max|Δᵢ|/|xᵢ| = 0.7059902546824377
+MISMATCH frame/element_results/10/force_disp/displacements/uglobal  size (3, 9)  entries 21  max|Δ| = 1.4563909392971506e-6  max|Δ|/max|x| = 0.00023875771383907577  max|Δᵢ|/|xᵢ| = 0.00795428871116837
+MISMATCH frame/element_results/10/force_disp/displacements/ulocal  size (3, 9)  entries 8  max|Δ| = 1.957322788010189e-6  max|Δ|/max|x| = 0.0003295012011340335  max|Δᵢ|/|xᵢ| = 0.6923611231472977
+MISMATCH frame/element_results/11/disp/uglobal  size (3, 11)  entries 9  max|Δ| = 3.806250000078226e-8  max|Δ|/max|x| = 2.0373152250893615e-7  max|Δᵢ|/|xᵢ| = 2.5254252927893664e-6
+MISMATCH frame/element_results/11/disp/ulocal  size (3, 11)  entries 9  max|Δ| = 3.806250000078226e-8  max|Δ|/max|x| = 2.2651199264601536e-7  max|Δᵢ|/|xᵢ| = 2.5254252927893664e-6
+MISMATCH frame/element_results/11/force_disp/displacements/uglobal  size (3, 9)  entries 7  max|Δ| = 3.0546874999967666e-8  max|Δ|/max|x| = 1.6350374650918013e-7  max|Δᵢ|/|xᵢ| = 2.0268231373458226e-6
+MISMATCH frame/element_results/11/force_disp/displacements/ulocal  size (3, 9)  entries 7  max|Δ| = 3.0546874999967666e-8  max|Δ|/max|x| = 1.81786102468551e-7  max|Δᵢ|/|xᵢ| = 2.0268231373458226e-6
+MISMATCH frame/element_results/12/disp/uglobal  size (3, 11)  entries 18  max|Δ| = 4.33154346592135e-8  max|Δ|/max|x| = 1.4556422244827644e-7  max|Δᵢ|/|xᵢ| = 2.263722641552163e-6
+MISMATCH frame/element_results/12/disp/ulocal  size (3, 11)  entries 9  max|Δ| = 4.331543466268295e-8  max|Δ|/max|x| = 1.8425342197240978e-7  max|Δᵢ|/|xᵢ| = 2.263696590436811e-6
+MISMATCH frame/element_results/12/force_disp/displacements/uglobal  size (3, 9)  entries 14  max|Δ| = 3.4924487992554765e-8  max|Δ|/max|x| = 1.1736592231007544e-7  max|Δᵢ|/|xᵢ| = 1.825234740039509e-6
+MISMATCH frame/element_results/12/force_disp/displacements/ulocal  size (3, 9)  entries 7  max|Δ| = 3.4924487992554765e-8  max|Δ|/max|x| = 1.4856035668058033e-7  max|Δᵢ|/|xᵢ| = 1.8252141908161916e-6
+MISMATCH frame/element_results/13/disp/uglobal  size (3, 11)  entries 18  max|Δ| = 2.3424556245821293e-6  max|Δ|/max|x| = 1.2536785063878287e-5  max|Δᵢ|/|xᵢ| = 1.2537450626795156e-5
+MISMATCH frame/element_results/13/disp/ulocal  size (3, 11)  entries 9  max|Δ| = 2.3424556245821293e-6  max|Δ|/max|x| = 1.253678528684692e-5  max|Δᵢ|/|xᵢ| = 1.2537450786161947e-5
+MISMATCH frame/element_results/13/force_disp/displacements/uglobal  size (3, 9)  entries 14  max|Δ| = 2.3424556245821293e-6  max|Δ|/max|x| = 1.2536785063878287e-5  max|Δᵢ|/|xᵢ| = 1.2537450626795156e-5
+MISMATCH frame/element_results/13/force_disp/displacements/ulocal  size (3, 9)  entries 7  max|Δ| = 2.3424556245821293e-6  max|Δ|/max|x| = 1.253678528684692e-5  max|Δᵢ|/|xᵢ| = 1.2537450786161947e-5
+MISMATCH frame/element_results/14/disp/uglobal  size (3, 11)  entries 27  max|Δ| = 4.026390383077283e-6  max|Δ|/max|x| = 1.0788723334327176e-5  max|Δᵢ|/|xᵢ| = 0.006996701072702104
+MISMATCH frame/element_results/14/disp/ulocal  size (3, 11)  entries 9  max|Δ| = 5.6656334724014545e-6  max|Δ|/max|x| = 1.4137068761712496e-5  max|Δᵢ|/|xᵢ| = 0.00011044234071259363
+MISMATCH frame/element_results/14/force_disp/displacements/uglobal  size (3, 9)  entries 21  max|Δ| = 4.026390383077283e-6  max|Δ|/max|x| = 1.0788723334327176e-5  max|Δᵢ|/|xᵢ| = 0.0011216119561861851
+MISMATCH frame/element_results/14/force_disp/displacements/ulocal  size (3, 9)  entries 7  max|Δ| = 5.6656334724014545e-6  max|Δ|/max|x| = 1.4137068761712496e-5  max|Δᵢ|/|xᵢ| = 0.00011044234071259363
+MISMATCH frame/element_results/15/disp/uglobal  size (3, 11)  entries 18  max|Δ| = 4.6211172993401717e-7  max|Δ|/max|x| = 6.652522471686851e-6  max|Δᵢ|/|xᵢ| = 0.0005915061913271258
+MISMATCH frame/element_results/15/disp/ulocal  size (3, 11)  entries 9  max|Δ| = 4.7633386833906986e-7  max|Δ|/max|x| = 6.509982653257654e-6  max|Δᵢ|/|xᵢ| = 0.35272320027460285
+MISMATCH frame/element_results/15/force_disp/displacements/uglobal  size (3, 9)  entries 14  max|Δ| = 4.6211172993401717e-7  max|Δ|/max|x| = 6.652522471686851e-6  max|Δᵢ|/|xᵢ| = 0.0004645230391159112
+MISMATCH frame/element_results/15/force_disp/displacements/ulocal  size (3, 9)  entries 7  max|Δ| = 4.7633386833906986e-7  max|Δ|/max|x| = 6.509982653257654e-6  max|Δᵢ|/|xᵢ| = 0.3396241991776359
+MISMATCH frame/element_results/16/disp/uglobal  size (3, 11)  entries 27  max|Δ| = 5.66601177039161e-7  max|Δ|/max|x| = 3.0327624420668935e-6  max|Δᵢ|/|xᵢ| = 0.0004531696727376598
+MISMATCH frame/element_results/16/disp/ulocal  size (3, 11)  entries 9  max|Δ| = 7.222776145368149e-7  max|Δ|/max|x| = 3.90623642864562e-6  max|Δᵢ|/|xᵢ| = 0.06485857657004214
+MISMATCH frame/element_results/16/force_disp/displacements/uglobal  size (3, 9)  entries 21  max|Δ| = 5.66601177039161e-7  max|Δ|/max|x| = 3.0327624420668935e-6  max|Δᵢ|/|xᵢ| = 0.00035727326872763397
+MISMATCH frame/element_results/16/force_disp/displacements/ulocal  size (3, 9)  entries 7  max|Δ| = 7.222776145368149e-7  max|Δ|/max|x| = 3.90623642864562e-6  max|Δᵢ|/|xᵢ| = 0.06277444626737269
+MISMATCH frame/element_results/17/disp/uglobal  size (3, 11)  entries 27  max|Δ| = 9.726503554831345e-7  max|Δ|/max|x| = 3.247904336536474e-6  max|Δᵢ|/|xᵢ| = 0.001024583608582399
+MISMATCH frame/element_results/17/disp/ulocal  size (3, 11)  entries 10  max|Δ| = 1.180168248001651e-6  max|Δ|/max|x| = 4.079185657071567e-6  max|Δᵢ|/|xᵢ| = 0.4252006049618311
+MISMATCH frame/element_results/17/force_disp/displacements/uglobal  size (3, 9)  entries 21  max|Δ| = 9.726503554831345e-7  max|Δ|/max|x| = 3.247904336536474e-6  max|Δᵢ|/|xᵢ| = 0.0008119241039366094
+MISMATCH frame/element_results/17/force_disp/displacements/ulocal  size (3, 9)  entries 8  max|Δ| = 1.180168248001651e-6  max|Δ|/max|x| = 4.079185657071567e-6  max|Δᵢ|/|xᵢ| = 0.4124377170513573
+MISMATCH frame/element_results/18/disp/uglobal  size (3, 11)  entries 27  max|Δ| = 2.3238791143007087e-6  max|Δ|/max|x| = 1.2437363877755862e-5  max|Δᵢ|/|xᵢ| = 0.0004316310297277089
+MISMATCH frame/element_results/18/disp/ulocal  size (3, 11)  entries 9  max|Δ| = 3.7200216137093083e-6  max|Δ|/max|x| = 1.5426337104259642e-5  max|Δᵢ|/|xᵢ| = 0.27416731297537295
+MISMATCH frame/element_results/18/force_disp/displacements/uglobal  size (3, 9)  entries 21  max|Δ| = 2.3238791143007087e-6  max|Δ|/max|x| = 1.2437363877755862e-5  max|Δᵢ|/|xᵢ| = 0.0003458781897833732
+MISMATCH frame/element_results/18/force_disp/displacements/ulocal  size (3, 9)  entries 7  max|Δ| = 3.7200216137093083e-6  max|Δ|/max|x| = 1.5426337104259642e-5  max|Δᵢ|/|xᵢ| = 0.269367159047281
+MISMATCH frame/element_results/19/disp/uglobal  size (3, 11)  entries 27  max|Δ| = 5.911704124483483e-7  max|Δ|/max|x| = 7.30334756123025e-6  max|Δᵢ|/|xᵢ| = 0.0021246749498560207
+MISMATCH frame/element_results/19/disp/ulocal  size (3, 11)  entries 9  max|Δ| = 6.28422768450166e-7  max|Δ|/max|x| = 7.273405494436561e-6  max|Δᵢ|/|xᵢ| = 0.07165492168098439
+MISMATCH frame/element_results/19/force_disp/displacements/uglobal  size (3, 9)  entries 21  max|Δ| = 5.911704124483483e-7  max|Δ|/max|x| = 7.30334756123025e-6  max|Δᵢ|/|xᵢ| = 0.0016685993404504862
+MISMATCH frame/element_results/19/force_disp/displacements/ulocal  size (3, 9)  entries 7  max|Δ| = 6.28422768450166e-7  max|Δ|/max|x| = 7.273405494436561e-6  max|Δᵢ|/|xᵢ| = 0.06952180814767044
+MISMATCH frame/element_results/2/disp/uglobal  size (3, 11)  entries 27  max|Δ| = 1.8201502435949424e-6  max|Δ|/max|x| = 9.013608370820307e-5  max|Δᵢ|/|xᵢ| = 0.00011149140151175428
+MISMATCH frame/element_results/2/disp/ulocal  size (3, 11)  entries 9  max|Δ| = 2.4230495716719494e-6  max|Δ|/max|x| = 8.627893336969064e-5  max|Δᵢ|/|xᵢ| = 0.0005365251053425946
+MISMATCH frame/element_results/2/force_disp/displacements/uglobal  size (3, 9)  entries 21  max|Δ| = 1.8201502435949424e-6  max|Δ|/max|x| = 9.013608370820307e-5  max|Δᵢ|/|xᵢ| = 0.00011048579957233175
+MISMATCH frame/element_results/2/force_disp/displacements/ulocal  size (3, 9)  entries 7  max|Δ| = 2.4230495716719494e-6  max|Δ|/max|x| = 8.627893336969064e-5  max|Δᵢ|/|xᵢ| = 0.0005365251053425946
+MISMATCH frame/element_results/20/disp/uglobal  size (3, 11)  entries 27  max|Δ| = 2.2205531105545795e-7  max|Δ|/max|x| = 5.949977741761645e-7  max|Δᵢ|/|xᵢ| = 5.0036129735050305e-5
+MISMATCH frame/element_results/20/disp/ulocal  size (3, 11)  entries 9  max|Δ| = 2.47519468436175e-7  max|Δ|/max|x| = 6.220421393194441e-7  max|Δᵢ|/|xᵢ| = 0.010256600490540151
+MISMATCH frame/element_results/20/force_disp/displacements/uglobal  size (3, 9)  entries 21  max|Δ| = 2.1937743638344998e-7  max|Δ|/max|x| = 5.878224021402778e-7  max|Δᵢ|/|xᵢ| = 3.5772540643607685e-5
+MISMATCH frame/element_results/20/force_disp/displacements/ulocal  size (3, 9)  entries 7  max|Δ| = 2.445345089048084e-7  max|Δ|/max|x| = 6.145406259055526e-7  max|Δᵢ|/|xᵢ| = 0.00916650380328542
+MISMATCH frame/element_results/3/disp/uglobal  size (3, 11)  entries 27  max|Δ| = 2.177381723242333e-6  max|Δ|/max|x| = 0.00012005188423757375  max|Δᵢ|/|xᵢ| = 0.0008476617404399252
+MISMATCH frame/element_results/3/disp/ulocal  size (3, 11)  entries 9  max|Δ| = 2.8456720521148225e-6  max|Δ|/max|x| = 0.00011645647222537569  max|Δᵢ|/|xᵢ| = 0.003184971379857126
+MISMATCH frame/element_results/3/force_disp/displacements/uglobal  size (3, 9)  entries 21  max|Δ| = 2.177381723242333e-6  max|Δ|/max|x| = 0.00012005188423757375  max|Δᵢ|/|xᵢ| = 0.0008447730228688918
+MISMATCH frame/element_results/3/force_disp/displacements/ulocal  size (3, 9)  entries 7  max|Δ| = 2.8456720521148225e-6  max|Δ|/max|x| = 0.00011645647222537569  max|Δᵢ|/|xᵢ| = 0.003184971379857126
+MISMATCH frame/element_results/4/disp/uglobal  size (3, 11)  entries 27  max|Δ| = 4.612941945991017e-6  max|Δ|/max|x| = 0.00048585077647942987  max|Δᵢ|/|xᵢ| = 0.01670345763666358
+MISMATCH frame/element_results/4/disp/ulocal  size (3, 11)  entries 9  max|Δ| = 5.69820168797204e-6  max|Δ|/max|x| = 0.0005701328627828067  max|Δᵢ|/|xᵢ| = 0.0011870886831941998
+MISMATCH frame/element_results/4/force_disp/displacements/uglobal  size (3, 9)  entries 21  max|Δ| = 4.612941945991017e-6  max|Δ|/max|x| = 0.00048585077647942987  max|Δᵢ|/|xᵢ| = 0.03684871203029763
+MISMATCH frame/element_results/4/force_disp/displacements/ulocal  size (3, 9)  entries 7  max|Δ| = 5.69820168797204e-6  max|Δ|/max|x| = 0.0005701328627828067  max|Δᵢ|/|xᵢ| = 0.0011870886831941998
+MISMATCH frame/element_results/5/disp/uglobal  size (3, 11)  entries 27  max|Δ| = 5.7035516044332685e-6  max|Δ|/max|x| = 0.0009350284357679841  max|Δᵢ|/|xᵢ| = 0.003660005624041823
+MISMATCH frame/element_results/5/disp/ulocal  size (3, 11)  entries 9  max|Δ| = 6.2266492782386135e-6  max|Δ|/max|x| = 0.0008542096763298284  max|Δᵢ|/|xᵢ| = 0.0020775749718973833
+MISMATCH frame/element_results/5/force_disp/displacements/uglobal  size (3, 9)  entries 21  max|Δ| = 5.7035516044332685e-6  max|Δ|/max|x| = 0.0009350284357679841  max|Δᵢ|/|xᵢ| = 0.001649058004879714
+MISMATCH frame/element_results/5/force_disp/displacements/ulocal  size (3, 9)  entries 7  max|Δ| = 6.2266492782386135e-6  max|Δ|/max|x| = 0.0008542096763298284  max|Δᵢ|/|xᵢ| = 0.0020775749718973833
+MISMATCH frame/element_results/6/disp/uglobal  size (3, 11)  entries 27  max|Δ| = 2.0311932771134925e-6  max|Δ|/max|x| = 0.0001914141521174708  max|Δᵢ|/|xᵢ| = 0.0036994070422472474
+MISMATCH frame/element_results/6/disp/ulocal  size (3, 11)  entries 9  max|Δ| = 2.6544034274851646e-6  max|Δ|/max|x| = 0.00020106313415945234  max|Δᵢ|/|xᵢ| = 0.6119136103219632
+MISMATCH frame/element_results/6/force_disp/displacements/uglobal  size (3, 9)  entries 21  max|Δ| = 2.0311932771134925e-6  max|Δ|/max|x| = 0.0001914141521174708  max|Δᵢ|/|xᵢ| = 0.0029757081827714153
+MISMATCH frame/element_results/6/force_disp/displacements/ulocal  size (3, 9)  entries 7  max|Δ| = 2.6544034274851646e-6  max|Δ|/max|x| = 0.00020106313415945234  max|Δᵢ|/|xᵢ| = 0.5994519066325396
+MISMATCH frame/element_results/7/disp/uglobal  size (3, 11)  entries 27  max|Δ| = 1.5226856642106337e-7  max|Δ|/max|x| = 8.395463282286545e-6  max|Δᵢ|/|xᵢ| = 0.0005312914756649337
+MISMATCH frame/element_results/7/disp/ulocal  size (3, 11)  entries 9  max|Δ| = 1.5767130454355065e-7  max|Δ|/max|x| = 6.322175996401136e-6  max|Δᵢ|/|xᵢ| = 0.044845892613709776
+MISMATCH frame/element_results/7/force_disp/displacements/uglobal  size (3, 9)  entries 21  max|Δ| = 1.5226856642106337e-7  max|Δ|/max|x| = 8.395463282286545e-6  max|Δᵢ|/|xᵢ| = 0.00041757022262360984
+MISMATCH frame/element_results/7/force_disp/displacements/ulocal  size (3, 9)  entries 7  max|Δ| = 1.5767130454355065e-7  max|Δ|/max|x| = 6.322175996401136e-6  max|Δᵢ|/|xᵢ| = 0.04329702439694398
+MISMATCH frame/element_results/8/disp/uglobal  size (3, 11)  entries 27  max|Δ| = 1.3991083167167254e-6  max|Δ|/max|x| = 0.00017789538173280814  max|Δᵢ|/|xᵢ| = 0.264166249958677
+MISMATCH frame/element_results/8/disp/ulocal  size (3, 11)  entries 9  max|Δ| = 1.8812674929645007e-6  max|Δ|/max|x| = 0.00018646175651160308  max|Δᵢ|/|xᵢ| = 0.44320074928871556
+MISMATCH frame/element_results/8/force_disp/displacements/uglobal  size (3, 9)  entries 21  max|Δ| = 1.3991083167167254e-6  max|Δ|/max|x| = 0.00017789538173280814  max|Δᵢ|/|xᵢ| = 0.16091020148522292
+MISMATCH frame/element_results/8/force_disp/displacements/ulocal  size (3, 9)  entries 7  max|Δ| = 1.8812674929645007e-6  max|Δ|/max|x| = 0.00018646175651160308  max|Δᵢ|/|xᵢ| = 0.43362182564295454
+MISMATCH frame/element_results/9/disp/uglobal  size (3, 11)  entries 27  max|Δ| = 1.3841211038438574e-6  max|Δ|/max|x| = 0.00022704938183946258  max|Δᵢ|/|xᵢ| = 0.01221055472673104
+MISMATCH frame/element_results/9/disp/ulocal  size (3, 11)  entries 9  max|Δ| = 1.4848377733472923e-6  max|Δ|/max|x| = 0.0002948521912345953  max|Δᵢ|/|xᵢ| = 0.08246985704984364
+MISMATCH frame/element_results/9/force_disp/displacements/uglobal  size (3, 9)  entries 21  max|Δ| = 1.3841211038438574e-6  max|Δ|/max|x| = 0.00022704938183946258  max|Δᵢ|/|xᵢ| = 0.010076055151294042
+MISMATCH frame/element_results/9/force_disp/displacements/ulocal  size (3, 9)  entries 7  max|Δ| = 1.4848377733472923e-6  max|Δ|/max|x| = 0.0002948521912345953  max|Δᵢ|/|xᵢ| = 0.08077697043273088
+MISMATCH mixed/frame_disps/5/uglobal  size (3, 8)  entries 12  max|Δ| = 1.8953089337228092e-8  max|Δ|/max|x| = 2.4438652875066894e-5  max|Δᵢ|/|xᵢ| = 2.936991124483485e-5
+MISMATCH mixed/frame_disps/5/ulocal  size (3, 8)  entries 6  max|Δ| = 1.9047619047567882e-8  max|Δ|/max|x| = 2.4560542174287208e-5  max|Δᵢ|/|xᵢ| = 2.7765674995293278e-5
