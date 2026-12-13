@@ -1,0 +1,7 @@
+# Named result changes between Asap main fca7770 and review/area-c (step 4 area C of the production review, 12 Dec 2026).
+# Run: SNAP_ENV=<env> bash snapshot/run.sh fca7770 (working tree = review/area-c head). Result: 0 mismatches, 0 missing keys over 5022 leaves; every leaf present in both snapshots is bitwise identical.
+# Coverage change (not a result change): D16 deletes shell_queries.jl, so snapshot.jl no longer records the leaves of the deleted reads, on either side:
+#   - "centroid3d" in every ShellTri3 record (shell_centroid_3d deleted; "centroid", from the kept shell_centroid, stays);
+#   - shell/bending_moments_el5_model (bending_moments(elem, model)), shell/bending_moments_at_pt, shell/bending_moments_region, shell/bending_moments_pts, shell/tris_at_point, shell/tris_in_region.
+#   Block counts: shell 1087 -> 1036, step4 604 -> 592, mixed 608 -> 592; total 5089 -> 5022 (LEAF_COUNTS, MIN_LEAVES updated in a2552c0).
+# No other commit of area C changes a snapshot leaf: the plan-axes shell rows (k = 1) are new and not in the snapshot; k = 0 rows are unchanged; _plane_axes is the floor-condensation arithmetic moved verbatim (floor block bitwise identical); the rest is tests and docs.
