@@ -245,7 +245,7 @@ _rk_rel(a, b) = maximum(abs.(a .- b)) / maximum(abs.(b))
         ep = Asap.ElementProps(beam); xs = collect(range(0, beam.length, 21))
         o = Asap._forces_out(21); d = Asap._deflections_out(21)
         fa(ld, xs, o, ep) = Asap.accumulate_force!(ld, xs, o.P, o.My, o.Vy, o.Mz, o.Vz, o.T, ep)
-        da(ld, xs, d, ep) = Asap.accumulatedisp!(ld, xs, d.Dy, d.Dz, ep)
+        da(ld, xs, d, ep) = Asap.accumulatedisp!(ld, xs, d.Dx, d.Dy, d.Dz, ep)
         allocs(g, args...) = (g(args...); @allocated g(args...))
         @test allocs(fa, ld, xs, o, ep) == 0
         @test allocs(da, ld, xs, d, ep) == 0

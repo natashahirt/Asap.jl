@@ -14,8 +14,10 @@ caller's [`_frame_scratch`](@ref).
    interpolation; the Hermite cubic for Bernoulli–Euler) through
    `(v₁, θ₁, v₂, θ₂)`, in the local xy plane `(ũ₂, ũ₆, ũ₈, ũ₁₂)` and in the local xz
    plane `(ũ₃, −ũ₅, ũ₉, −ũ₁₁)`.
-2. Span sag: each load's particular solution (`accumulatedisp!`), zero at both ends,
-   transverse only.
+2. Span terms: each load's particular solution (`accumulatedisp!`), zero at both ends:
+   the transverse sag, and the axial stretch `∫₀ˣ N/(EA)` of the load's axial field
+   (axial ends are always fixed-fixed, so the axial field is the one the force kernel
+   reports; register A-94).
 """
 function _deflections!(out, element::Element, u_e::AbstractVector{Float64},
                        loads, xs::AbstractVector{Float64}, ws)
@@ -43,7 +45,7 @@ function _deflections!(out, element::Element, u_e::AbstractVector{Float64},
     end
 
     for load in loads
-        accumulatedisp!(load, xs, out.Dy, out.Dz, ep)
+        accumulatedisp!(load, xs, out.Dx, out.Dy, out.Dz, ep)
     end
     return out
 end
@@ -124,11 +126,12 @@ _deflections_out(n::Integer) = (Dx = Vector{Float64}(undef, n), Dy = Vector{Floa
 # =============================================================================
 
 """
-Accumlate the internal forces cause by a line load to an element
+Add the span displacements of a line load on its element to `Dx` (axial), `Dy`, `Dz` (sag).
 """
 function accumulatedisp!(
     load::LineLoad{R}, 
     xvals::AbstractVector{Float64}, 
+    Dx::Vector{Float64},
     Dy::Vector{Float64},
     Dz::Vector{Float64},
     ep::ElementProps) where {R}
@@ -136,10 +139,13 @@ function accumulatedisp!(
     v1 = load.value[1]
     v2 = load.value[2]
     v3 = load.value[3]
-    _, wy, wz = _to_local_flip_yz(ep.Rv, v1, v2, v3)
+    wx, wy, wz = _to_local_flip_yz(ep.Rv, v1, v2, v3)
     el = load.element::Element{R}   # concrete: the release kernels dispatch statically
 
     @inbounds for i in eachindex(xvals)
+        x = xvals[i]
+        # Axial: N = PLine = wx(L/2 − x), u = ∫₀ˣ N/EA, zero at both ends.
+        Dx[i] += wx * x * (ep.L - x) / (2 * ep.E * ep.A)
         Dy[i] -= DLine(el, wy, ep.L, xvals[i], ep.E, ep.Ix)
         Dz[i] -= DLine(el, wz, ep.L, xvals[i], ep.E, ep.Iy)
     end
@@ -158,11 +164,12 @@ end
 # =============================================================================
 
 """
-Accumlate the internal forces cause by a point load to an element
+Add the span displacements of a point load on its element to `Dx` (axial), `Dy`, `Dz` (sag).
 """
 function accumulatedisp!(
     load::PointLoad{R}, 
     xvals::AbstractVector{Float64}, 
+    Dx::Vector{Float64},
     Dy::Vector{Float64},
     Dz::Vector{Float64},
     ep::ElementProps) where {R}
@@ -172,17 +179,20 @@ function accumulatedisp!(
     v1 = load.value[1]
     v2 = load.value[2]
     v3 = load.value[3]
-    _, py, pz = _to_local_flip_yz(ep.Rv, v1, v2, v3)
+    px, py, pz = _to_local_flip_yz(ep.Rv, v1, v2, v3)
     el = load.element::Element{R}   # concrete: the release kernels dispatch statically
 
+    a = frac * ep.L
     @inbounds for i in eachindex(xvals)
+        x = xvals[i]
+        # Axial: N = PPoint = px(L − a)/L before the load, −px·a/L after; u = ∫₀ˣ N/EA.
+        Dx[i] += px * (x <= a ? x * (ep.L - a) : a * (ep.L - x)) / (ep.L * ep.E * ep.A)
         Dy[i] -= DPoint(el, py, ep.L, xvals[i], frac, ep.E, ep.Ix)
         Dz[i] -= DPoint(el, pz, ep.L, xvals[i], frac, ep.E, ep.Iy)
     end
     Φ = _shear_params(ep)
     if !(iszero(Φ[1]) && iszero(Φ[2]))
         L = ep.L
-        a = frac * L
         _, _, MA, MB = _unit_point_fem(L, a)
         _add_shear_sag!(xvals, Dy, Dz, R, -MA, MB, x -> x <= a ? (L - a) * x / L : a * (L - x) / L,
                         py, pz, ep, Φ)
@@ -196,7 +206,8 @@ end
 # =============================================================================
 
 """
-Accumulate the displacement caused by a TributaryLoad to an element.
+Add the span displacements of a TributaryLoad on its element to `Dx` (axial: the
+stretch of the axial field `ux(Ra − F)`), `Dy`, `Dz`.
 TributaryLoad represents a piecewise linear distributed load based on tributary widths.
 The release-specific point-load deflection [`DPoint`](@ref) is integrated
 against the load intensity, so the result is exact for every segment. A distributed
@@ -209,6 +220,7 @@ end, so a jump there adds nothing. On a Timoshenko member, the shear change
 function accumulatedisp!(
     load::TributaryLoad{R}, 
     xvals::AbstractVector{Float64}, 
+    Dx::Vector{Float64},
     Dy::Vector{Float64},
     Dz::Vector{Float64},
     ep::ElementProps) where {R}
@@ -217,9 +229,18 @@ function accumulatedisp!(
     L = ep.L
 
     d1, d2, d3 = load.direction
-    _, uy, uz = _to_local_flip_yz(ep.Rv, d1, d2, d3)
+    ux, uy, uz = _to_local_flip_yz(ep.Rv, d1, d2, d3)
     w = intensities(load)
     positions = load.positions
+
+    # Axial: N = ux(Ra − F(x)) (the force kernel's field), u = ∫₀ˣ N/EA = ux(Ra·x − Fm(x))/EA.
+    if !iszero(ux)
+        Ra, _, _ = _trib_span(L, positions, w, 0.0)
+        @inbounds for j in eachindex(xvals)
+            x = xvals[j]
+            Dx[j] += ux * (Ra * x - _trib_partials(L, positions, w, x, 0.0)[2]) / (ep.E * ep.A)
+        end
+    end
 
     # The sag of a load linear on [a, b] from (ya, za) to (yb, zb): N/m times the load
     # direction's local y, z components (`uy·w`). DPoint is a polynomial in the load

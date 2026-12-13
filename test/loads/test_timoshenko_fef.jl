@@ -404,7 +404,7 @@ end
         ld = kind === :line ? LineLoad(beam, _TF_W) : PointLoad(beam, _TF_A, _TF_P)
         solve!(Model([a, b], Asap.FrameElement[beam], Asap.AbstractLoad[ld]))
         ep = Asap.ElementProps(beam); xs = collect(range(0, beam.length, 21)); d = Asap._deflections_out(21)
-        da(ld, xs, d, ep) = Asap.accumulatedisp!(ld, xs, d.Dy, d.Dz, ep)
+        da(ld, xs, d, ep) = Asap.accumulatedisp!(ld, xs, d.Dx, d.Dy, d.Dz, ep)
         da(ld, xs, d, ep)
         @test (@allocated da(ld, xs, d, ep)) == 0
     end

@@ -492,8 +492,8 @@ function _dual_member(el::Element, idx::_SeedIndex, buf::_FrameKBuffers{Td}) whe
     Xs, Xe = _frame_dual_ends(el, idx)
     L, _, Λ = _frame_geometry(Xs, Xe, el.Ψ)
     Rm = _fill_R12!(zeros(Td, 12, 12), Λ)
-    E, G, _, Ix, Iy, _, Ay, Az = _frame_dual_props(el, idx)
-    ep = ElementProps(view(Rm, 1:3, 1:3), L, E, G, Ix, Iy, Ay, Az)
+    E, G, A, Ix, Iy, _, Ay, Az = _frame_dual_props(el, idx)
+    ep = ElementProps(view(Rm, 1:3, 1:3), L, E, G, A, Ix, Iy, Ay, Az)
     return (K = K, Rm = Rm, ep = ep)
 end
 

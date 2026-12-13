@@ -34,14 +34,16 @@ Element properties read by `accumulate_force!` / `accumulatedisp!`, computed onc
 element, all in number type `T` (`Float64` on the production path; dual numbers when the
 demand tangent evaluates a member row at dual geometry and section, `demand_tangent`):
 the 3×3 direction-cosine block `Rv`, the length `L` (m), and the section's `E`, `G`
-(Pa), `Ix`, `Iy` (m⁴), `Ay`, `Az` (m², `Inf` for Bernoulli–Euler): the deflection kernels
-read `E`, `Ix`, `Iy`; the shear parameters ([`_shear_params`](@ref)) all six.
+(Pa), `A` (m²), `Ix`, `Iy` (m⁴), `Ay`, `Az` (m², `Inf` for Bernoulli–Euler): the
+deflection kernels read `E`, `A` (axial span term), `Ix`, `Iy`; the shear parameters
+([`_shear_params`](@ref)) `E`, `G`, `Ix`, `Iy`, `Ay`, `Az`.
 """
 struct ElementProps{T <: Real, M <: AbstractMatrix{T}}
     Rv::M
     L::T
     E::T
     G::T
+    A::T
     Ix::T   # I of the x–y plane (local y displacements), with Ay
     Iy::T   # I of the x–z plane (local z displacements), with Az
     Ay::T
@@ -58,6 +60,7 @@ _shear_params(ep::ElementProps) = _shear_params(ep.E, ep.G, ep.Ix, ep.Iy, ep.Ay,
         element.length,
         element.section.E,
         element.section.G,
+        element.section.A,
         element.section.Ix,
         element.section.Iy,
         element.section.Ay,

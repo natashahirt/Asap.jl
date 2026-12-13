@@ -1,4 +1,5 @@
 using Asap
+using LinearAlgebra
 using Test
 using Unitful
 
@@ -90,6 +91,54 @@ end
         @test _axial_at(e2, model, 0.0) ≈ -15e3 rtol = 1e-9
         @test _axial_at(e1, model, 0.0) ≈ 30e3 rtol = 1e-9
         @test _axial_at(e1, model, L / 2) ≈ -15e3 rtol = 1e-9
+    end
+
+    @testset "Axial span displacement (A-94)" begin
+        # The member displacement along its axis between the nodes adds ∫₀ˣ N/(EA) of the
+        # load's axial field to the linear end interpolation. Before A-94 the kernel
+        # returned the linear part only (Dx = 0 here at every station).
+        sec = Section(0.01, 200e9, 80e9, 1e-4, 6e-5, 2e-5, 7850.0)
+        EA = 0.01 * 200e9
+        X0 = [0.0, 0.0, 0.0]; X1 = [4.0, 1.0, 2.0]; Lm = norm(X1 - X0); d = (X1 - X0) / Lm
+        Pv = [3e4, -1e4, 2e4]; a = 0.37
+
+        # Point load on a skew member whose end node moves (held by a second member):
+        # the oracle is the same structure split at the load, the load a node force.
+        X2 = X1 + [0.0, 3.0, 0.0]
+        n1 = Node(X0, :fixed); n2 = Node(X1, :free); n3 = Node(X2, :fixed)
+        e = Element(n1, n2, sec); e2 = Element(n2, n3, sec)
+        m = Model([n1, n2, n3], [e, e2], AbstractLoad[PointLoad(e, a, Pv)]); solve!(m)
+        s1 = Node(X0, :fixed); sm = Node(X0 + a * Lm * d, :free); s2 = Node(X1, :free); s3 = Node(X2, :fixed)
+        ms = Model([s1, sm, s2, s3], [Element(s1, sm, sec), Element(sm, s2, sec), Element(s2, s3, sec)],
+                   AbstractLoad[NodeForce(sm, Pv)]); solve!(ms)
+        ul = e.R[1:3, 1:3] * sm.displacement[1:3]
+        D = Asap._deflections!(Asap._deflections_out(1), e, Asap._fill_uglobal!(zeros(12), e),
+                               m.loads, [a * Lm], Asap._frame_scratch())
+        @test abs(ul[1]) > 1e-6                       # the case is not trivially zero
+        @test D.Dx[1] ≈ ul[1] rtol = 1e-9
+        @test D.Dy[1] ≈ ul[2] rtol = 1e-9
+        @test D.Dz[1] ≈ ul[3] rtol = 1e-9
+
+        # Uniform axial line load w on a fixed-fixed bar: N = w(L/2 − x), so
+        # u(x) = w x (L − x)/(2EA) (hand statics + compatibility).
+        L = 5.0; w = 4e4
+        n1 = _ax_node(0.0, :fixed); n2 = _ax_node(L, :fixed)
+        e = Element(n1, n2, _AX_SEC)
+        m = Model([n1, n2], [e], AbstractLoad[LineLoad(e, [w, 0.0, 0.0] .* u"N/m")]); solve!(m)
+        ed = ElementDisplacements(e, m; resolution = 11)
+        @test ed.ulocal[1, :] ≈ [w * x * (L - x) / (2EA) for x in ed.x] rtol = 1e-12
+        @test ed.ulocal[1, 6] ≈ w * L^2 / (8EA) rtol = 1e-12
+
+        # Triangular axial TributaryLoad 0 → wmax: N_A = wmax L/6, N = N_A − wmax x²/(2L),
+        # u(L/2) = (N_A L/2 − wmax L²/48)/EA = wmax L²/(16 EA).
+        L = 4.5; wmax = 20e3
+        n1 = _ax_node(0.0, :fixed); n2 = _ax_node(L, :fixed)
+        e = Element(n1, n2, _AX_SEC)
+        ld = TributaryLoad(e, [0.0, 1.0], [0.0u"m", 1.0u"m"], wmax * u"Pa", (1.0, 0.0, 0.0))
+        m = Model([n1, n2], [e], AbstractLoad[ld]); solve!(m)
+        ed = ElementDisplacements(e, m; resolution = 11)
+        @test ed.ulocal[1, 6] ≈ wmax * L^2 / (16EA) rtol = 1e-12
+        @test ed.ulocal[1, 1] == 0.0 && abs(ed.ulocal[1, end]) < 1e-18
     end
 
     @testset "_fem_axial_partial closed forms" begin
