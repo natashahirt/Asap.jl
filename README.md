@@ -26,7 +26,7 @@ This is an extended fork of the [original Asap.jl](https://github.com/keithjlee/
 - **Multi-case solve** - Solve multiple load cases with a single K factorization
 - **Mixed models** - Combined frame + shell structures in one model
 - **Tributary loads** - Piecewise-linear tributary distribution for frame elements
-- **Tributary areas** - Straight skeleton and Voronoi algorithms for load distribution
+- **Strip split** - A slab cell's pressure onto its edge beams, one-way or two-way (`strip_split`)
 - **Area loads** - Unified surface pressure API for shells
 - **Shell queries** - Spatial queries and region integration for design strips
 - **Plain SI core** - Every value is a `Float64` in SI units and every geometric input is plain coordinates; Unitful and Meshes.jl inputs convert once through optional extensions (see [Units](#units))
@@ -785,24 +785,6 @@ load = AreaLoad(shells, [0, 0, -5000]u"N/m^2")
 
 The vector is decomposed internally: magnitude = `norm([px,py,pz])`, direction = normalized vector.
 
-### Tributary Distribution
-
-For distributing shell loads to supporting beams:
-
-```julia
-# Tributary distribution to edge beams
-load = AreaLoad(shells, 5.0u"kPa"; distribute_to=edge_beams)
-
-# Tributary with interior beams (interior beams get load from both sides)
-load = AreaLoad(shells, 5.0u"kPa"; 
-    distribute_to=vcat(edge_beams, interior_beam),
-    interior_beams=[interior_beam]
-)
-
-# One-way slab (tributary distribution along X-axis)
-load = AreaLoad(shells, 5.0u"kPa"; distribute_to=beams, axis=(1.0, 0.0))
-```
-
 ## `TributaryLoad`
 
 Piecewise-linear distributed load from tributary geometry. Defines a load intensity profile along a beam via breakpoint positions and tributary widths, combined with a uniform pressure.
@@ -1151,51 +1133,27 @@ disp = ElementDisplacements(element, model)
 
 ---
 
-# Tributary Area Computation
+# Strip Split
 
-Asap includes algorithms for computing tributary areas—essential for distributing floor loads to beams.
-
-## Straight Skeleton (Isotropic)
-
-For two-way slab behavior. Polygons are `Vector{NTuple{2,Float64}}` in m (with Meshes
-loaded, a vector of `Meshes.Point`s is also accepted, through `AsapMeshesExt`):
+`strip_split` splits one slab cell's pressure onto the beams along its edges and returns
+a `TributarySplit`: one `TributaryLoad` per beam, in edge order, and the node loads of
+any unsupported zone. Polygons are `Vector{NTuple{2,Float64}}` in m; the pressure is in
+Pa and acts in −z.
 
 ```julia
-slab = [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)]
-tributaries = get_tributary_polygons(slab)
-
-# Each edge gets a TributaryPolygon with parametric coordinates
-for (i, trib) in enumerate(tributaries)
-    area = trib.area
-    pts = vertices(trib, slab[i], slab[mod1(i + 1, 4)])  # absolute coordinates (m)
-end
+outline = [(0.0, 0.0), (6.0, 0.0), (6.0, 8.0), (0.0, 8.0)]
+beams = [e1, e2, e3, e4]                      # the FrameElement on each edge (nothing on a :free edge)
+types = [:discontinuous, :continuous, :discontinuous, :discontinuous]   # or :free
+split = strip_split(outline, beams, [(1.0, 0.0)], types, 4.0e3)            # one way, along x
+split = strip_split(outline, beams, [(1.0, 0.0), (0.0, 1.0)], types, 4.0e3) # two way
+loads = AbstractLoad[split.loads; split.node_loads]
 ```
 
-## One-Way Distribution
-
-For one-way slabs with specified span direction:
-
-```julia
-tributaries = get_tributary_polygons(slab; axis=[1.0, 0.0])  # Span in X
-```
-
-## Voronoi Tributaries
-
-For column tributary areas:
-
-```julia
-columns = [(1.0, 1.0), (3.0, 1.0), (2.0, 2.5)]   # (x, y) in m
-column_tribs = compute_voronoi_tributaries(columns; floor_boundary = slab)
-```
-
-## Span Calculations
-
-```julia
-span_x = get_polygon_span(slab; axis = [1.0, 0.0])   # longest segment along x (m)
-span_info = SpanInfo(slab)
-Ln = short_span(span_info)
-Ll = long_span(span_info)
-```
+One axis: each strip goes half to each end, or wholly to its root when the other end is
+free. Two axes: the share of each axis is fixity-weighted Rankine–Grashof, and each strip
+sends its load to its ends by the lever rule. `holes` (keyword) are unbeamed openings.
+The docstring gives the rules, the tolerances and every refusal;
+`strip_split_tangent` and `pressure_seed` give its derivatives.
 
 ---
 

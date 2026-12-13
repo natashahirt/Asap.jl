@@ -3,109 +3,58 @@
 # =============================================================================
 
 """
-    _one_way_sweep(pts, weights, axis, hole_loops, hole_is_support) -> NamedTuple or nothing
+    _one_way_profiles(loop, holes, axis, weights) -> [(positions, widths)]
 
-The strip sweep of the one-way partition on the counterclockwise loop `pts`: the sweep frame `u, n`, the loop and ring edges in
-`(s, t)`, and per edge slot (outer edges `1:m`, then ring edges) its area, its profile
-pieces `(α0, w0, α1, w1)`, its split points, its `t` range and its side. `nothing` when
-the loop has fewer than two strip boundaries. Generic in the coordinate type, so
+The width profile (m) of each edge of the counterclockwise `loop` under the one-way
+partition along `axis`, with the `holes` as free openings. Each strip across the axis runs
+between two edges and is split between them in the ratio of their `weights` (half each at
+equal weights); a strip ending on an edge of weight 0 or on a hole goes wholly to its other
+end, and a strip with no carrying end throws. Generic in the coordinate type, so
 [`strip_split_tangent`](@ref) runs it in dual numbers; every comparison is on values.
 """
-function _one_way_sweep(pts_orig::Vector{NTuple{2, T}}, weights, axis::AbstractVector{<:Real},
-                        hole_loops::Vector{Vector{NTuple{2, T}}}, hole_is_support) where {T <: Real}
+function _one_way_profiles(pts_orig::Vector{NTuple{2, T}}, hole_loops::Vector{Vector{NTuple{2, T}}},
+                           axis::AbstractVector{<:Real}, w::Vector{Float64}) where {T <: Real}
     m = length(pts_orig)
-    
-    # Normalize axis: u = load direction, n = perpendicular (sweep direction).
+    # u = load direction, n = perpendicular (sweep direction). The sign of n does not
+    # change the split: each stretch goes to its ends by `s`; `t` only orders the strips.
     vx, vy = Float64(axis[1]), Float64(axis[2])
-    vlen = hypot(vx, vy)
-    vlen < 1e-12 && error("axis must be non-zero")
-    u = (vx / vlen, vy / vlen)
-    n = _sweep_normal(u, pts_orig)
-    
-    # Handle weights
-    w = isnothing(weights) ? ones(m) : Float64.(weights)
-    length(w) == m || error("weights must have same length as vertices ($m)")
-    
-    # Transform to (s,t) coordinates
+    u = (vx / hypot(vx, vy), vy / hypot(vx, vy))
+    n = (-u[2], u[1])
     pts_st = [_to_st(p, u, n) for p in pts_orig]
     holes_st = [NTuple{2,T}[_to_st(p, u, n) for p in h] for h in hole_loops]
 
-    # Boundary segments in (s, t). Outer edge i has id i, so it stays part of
-    # the floor outline. A free opening edge has id 0. A supported hole edge
-    # (a beam ring) has a negative id and carries load, and it is still a void
-    # in the strip. A weight of 0 does not change an outer id: the edge still
-    # bounds the floor, it just carries nothing.
+    # Boundary segments in (s, t): outer edge i has id i; a hole edge has id 0 (free).
     segs = Tuple{NTuple{2,T}, NTuple{2,T}, Int}[]
     for i in 1:m
         push!(segs, (pts_st[i], pts_st[mod1(i + 1, m)], i))
     end
-    ring_st = NTuple{2, NTuple{2,T}}[]
-    ring_xy = NTuple{2, NTuple{2,T}}[]
-    ring_len = T[]
-    for (k, hxy) in enumerate(hole_loops)
-        h = holes_st[k]
-        for j in eachindex(h)
-            a, b = h[j], h[mod1(j + 1, length(h))]
-            if hole_is_support[k]
-                push!(ring_st, (a, b))
-                c, d = hxy[j], hxy[mod1(j + 1, length(hxy))]
-                push!(ring_xy, (c, d))
-                push!(ring_len, hypot(d[1] - c[1], d[2] - c[2]))
-                push!(segs, (a, b, -length(ring_st)))
-            else
-                push!(segs, (a, b, 0))
-            end
-        end
+    for h in holes_st, j in eachindex(h)
+        push!(segs, (h[j], h[mod1(j + 1, length(h))], 0))
     end
-    n_ring = length(ring_st)
-    
-    # Strip boundaries: every vertex, and every place an opening crosses the
-    # outline or another opening, so each strip has one arrangement of stretches.
-    swap(loop) = NTuple{2,T}[(p[2], p[1]) for p in loop]
-    t_lo = minimum(p[2] for p in pts_st)
-    t_hi = maximum(p[2] for p in pts_st)
-    t_all = T[p[2] for p in pts_st]
-    for (k, h) in enumerate(holes_st)
-        append!(t_all, (p[2] for p in h))
-        append!(t_all, _crossing_xs(swap(pts_st), swap(h), 0.0))
-        for h2 in holes_st[k+1:end]
-            append!(t_all, _crossing_xs(swap(h), swap(h2), 0.0))
-        end
-    end
-    t_vals = sort!(unique!(clamp.(t_all, t_lo, t_hi)))
-    length(t_vals) < 2 && return nothing
-    
-    n_slot = m + n_ring
-    edge_areas = zeros(T, n_slot)
-    edge_pieces = [NTuple{4,T}[] for _ in 1:n_slot]  # (α0, w0, α1, w1) along the edge
-    edge_interior_pts = [NTuple{2,T}[] for _ in 1:n_slot]
-    edge_t_range = [(T(Inf), T(-Inf)) for _ in 1:n_slot]
-    edge_is_left = [true for _ in 1:n_slot]
-    # Outer ids are 1:m. A ring edge's id is negative and stores at m - id.
-    slot(e) = e > 0 ? e : m - e
-    function edge_ends(e)
-        e > 0 && return pts_st[e], pts_st[mod1(e + 1, m)]
-        return ring_st[-e]
-    end
-    holds(e) = e < 0 || (e > 0 && w[e] > 1e-12)
-    weight_of(e) = e < 0 ? 1.0 : w[e]
 
-    function credit!(e, d0, d1, t0, t1, interior0, interior1, is_left)
-        e == 0 && return
+    # Strip boundaries: every vertex. `strip_split` refuses holes that cross or come
+    # within its tolerance of the outline or of each other, and holes outside the
+    # outline, so no opening crosses anything and each strip has one arrangement.
+    t_vals = T[p[2] for p in pts_st]
+    for h in holes_st
+        append!(t_vals, (p[2] for p in h))
+    end
+    sort!(unique!(t_vals))
+    none() = (T[0.0, 1.0], T[0.0, 0.0])
+    length(t_vals) < 2 && return [none() for _ in 1:m]
+
+    edge_areas = zeros(T, m)
+    edge_pieces = [NTuple{4,T}[] for _ in 1:m]  # (α0, w0, α1, w1) along the edge
+    holds(e) = e > 0 && w[e] > 1e-12
+    function credit!(e, d0, d1, t0, t1)
         (d0 > 1e-12 || d1 > 1e-12) || return
-        s = slot(e)
-        edge_areas[s] += (d0 + d1) / 2 * (t1 - t0)
-        (sa, ta), (sb, tb) = edge_ends(e)
+        edge_areas[e] += (d0 + d1) / 2 * (t1 - t0)
+        (sa, ta), (sb, tb) = pts_st[e], pts_st[mod1(e + 1, m)]
         Δt = tb - ta
         k = abs(Δt) / hypot(sb - sa, Δt)
-        push!(edge_pieces[s], ((t0 - ta) / Δt, d0 * k, (t1 - ta) / Δt, d1 * k))
-        push!(edge_interior_pts[s], interior0)
-        push!(edge_interior_pts[s], interior1)
-        edge_is_left[s] = is_left
-        tmin, tmax = edge_t_range[s]
-        edge_t_range[s] = (min(tmin, t0), max(tmax, t1))
+        push!(edge_pieces[e], ((t0 - ta) / Δt, d0 * k, (t1 - ta) / Δt, d1 * k))
     end
-    
+
     for k in 1:(length(t_vals) - 1)
         t0, t1 = t_vals[k], t_vals[k + 1]
         t1 - t0 < 1e-12 && continue
@@ -116,8 +65,8 @@ function _one_way_sweep(pts_orig::Vector{NTuple{2, T}}, weights, axis::AbstractV
             eL, eR = segs[iL][3], segs[iR][3]
             holdL, holdR = holds(eL), holds(eR)
             if holdL && holdR
-                split0 = _weighted_split(sL0, sR0, weight_of(eL), weight_of(eR))
-                split1 = _weighted_split(sL1, sR1, weight_of(eL), weight_of(eR))
+                split0 = _weighted_split(sL0, sR0, w[eL], w[eR])
+                split1 = _weighted_split(sL1, sR1, w[eL], w[eR])
             elseif holdL
                 split0, split1 = sR0, sR1
             elseif holdR
@@ -131,28 +80,11 @@ function _one_way_sweep(pts_orig::Vector{NTuple{2, T}}, weights, axis::AbstractV
                     "that are not supports (an opening, or an edge with no beam or wall), so " *
                     "nothing carries it; cell outline (counterclockwise): $pts_orig."))
             end
-            holdL && credit!(eL, max(0.0, split0 - sL0), max(0.0, split1 - sL1), t0, t1,
-                             (split0, t0), (split1, t1), true)
-            holdR && credit!(eR, max(0.0, sR0 - split0), max(0.0, sR1 - split1), t0, t1,
-                             (split0, t0), (split1, t1), false)
+            holdL && credit!(eL, max(0.0, split0 - sL0), max(0.0, split1 - sL1), t0, t1)
+            holdR && credit!(eR, max(0.0, sR0 - split0), max(0.0, sR1 - split1), t0, t1)
         end
     end
-    return (; u, n, pts_st, ring_st, ring_xy, ring_len, edge_areas, edge_pieces, edge_interior_pts,
-            edge_t_range, edge_is_left)
-end
-
-"""
-    _one_way_profiles(loop, holes, axis, weights) -> [(profile_s, profile_w)]
-
-The width profile of each edge of the counterclockwise `loop` under the one-way partition
-with free `holes`. Generic in the coordinate type ([`strip_split`](@ref) and its tangent).
-"""
-function _one_way_profiles(loop::Vector{NTuple{2, T}}, holes::Vector{Vector{NTuple{2, T}}},
-                           axis::AbstractVector{<:Real}, weights) where {T <: Real}
-    sw = _one_way_sweep(loop, weights, axis, holes, falses(length(holes)))
-    none() = (T[0.0, 1.0], T[0.0, 0.0])
-    sw === nothing && return [none() for _ in loop]
-    return [sw.edge_areas[i] < 1e-12 ? none() : _assemble_profile(sw.edge_pieces[i]) for i in eachindex(loop)]
+    return [edge_areas[i] < 1e-12 ? none() : _assemble_profile(edge_pieces[i]) for i in 1:m]
 end
 
 """`s` where segment `seg = (p1, p2, id)` meets the line at `t` (clamped to the segment)."""
@@ -242,43 +174,6 @@ _to_xy(s::Real, t::Real, u::NTuple{2,Float64}, n::NTuple{2,Float64}) =
 # =============================================================================
 # Weighted Split
 # =============================================================================
-
-"""
-    _sweep_normal(u, pts) -> n
-
-Sweep direction perpendicular to the load direction `u`, with its sign taken
-from the cell geometry rather than from the handed left normal `(-u₂, u₁)`.
-
-The strips are stacked along `n` and each stretch of floor is handed to the
-supports at its two ends, so the sign of `n` decides which support catches a
-stretch whose ends sit at different positions along `u`. The plain left normal
-is odd under reflection across an axis parallel to `u`: mirroring the plan
-swaps the two supports, but recomputing the left normal does not, so a diagonal
-support picks up the opposite wedge on a shape and on its mirror.
-
-The sign is chosen so `n` points toward the cell's centroid. The centroid
-reflects and rotates with the shape, so the choice is covariant under every
-isometry, not only axis-aligned mirrors. A cell whose centroid lies on the span
-axis (`|g|` below tolerance) has no geometric preference; there the sign falls
-back to a fixed world direction, increasing world x then increasing world y.
-That fallback is the only part that is not covariant for an arbitrary mirror,
-and it fires only for cells centered on their span axis, where the two sweep
-directions assign the same load. A support perpendicular to `u` is invariant
-under either sign, so orthogonal grids are unchanged.
-"""
-function _sweep_normal(u::NTuple{2,Float64}, pts::Vector{<:NTuple{2,Real}})
-    left = (-u[2], u[1])
-    n = length(pts)
-    cx = sum(p[1] for p in pts) / n
-    cy = sum(p[2] for p in pts) / n
-    # Signed offset of the centroid from the span axis, measured along `left`.
-    g = cx * left[1] + cy * left[2]
-    abs(g) > 1e-9 && return g > 0 ? left : (-left[1], -left[2])
-    # Centered on the span axis: no geometric side, use a fixed world anchor.
-    left[1] < -1e-12 && return (-left[1], -left[2])
-    abs(left[1]) <= 1e-12 && left[2] < -1e-12 && return (-left[1], -left[2])
-    return left
-end
 
 """Compute weighted split point between sL and sR based on edge weights."""
 function _weighted_split(sL::Real, sR::Real, wL::Float64, wR::Float64)
