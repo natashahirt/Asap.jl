@@ -140,24 +140,25 @@ end
 """
     _split_at_crossings(patch_lines, lines) -> (patch_lines, lines)
 
-Both sets with a vertex added wherever a patch outline piece crosses a constrained
-line or another patch's piece at a point interior to either (a beam line through a
-column or one of its corners, two overlapping patches). The constrained triangulation needs a vertex at
-every crossing of two constrained segments.
+Both sets with a vertex added wherever two constrained segments cross at a point
+interior to either: a patch outline piece and a line (a beam line through a column or
+one of its corners), two patches' pieces (overlapping patches), or two lines. The
+constrained triangulation needs a vertex at every crossing of two constrained
+segments; without one, two caller lines crossing lost part or all of one of them
+from the mesh (area D: 0 of 4.47 m with refinement).
 """
 function _split_at_crossings(
     patch_lines::Vector{Vector{Tuple{Float64, Float64}}},
     lines::Vector{Vector{Tuple{Float64, Float64}}};
     tol::Float64 = 1e-9
 )
-    isempty(patch_lines) && return patch_lines, lines
     all_lines = vcat(patch_lines, lines)
     np = length(patch_lines)
     cuts = [[Float64[] for _ in 1:(length(l) - 1)] for l in all_lines]
-    for i in 1:np, si in 1:(length(all_lines[i]) - 1)
+    for i in eachindex(all_lines), si in 1:(length(all_lines[i]) - 1)
         a, b = all_lines[i][si], all_lines[i][si + 1]
-        for j in (i + 1):length(all_lines), sj in 1:(length(all_lines[j]) - 1)
-            c, d = all_lines[j][sj], all_lines[j][sj + 1]
+        for j in i:length(all_lines), sj in (j == i ? si + 1 : 1):(length(all_lines[j]) - 1)
+            c, d = all_lines[j][sj], all_lines[j][sj + 1]     # a polyline crossing itself too
             t = _segment_crossing_t(a, b, c, d)
             u = _segment_crossing_t(c, d, a, b)
             # Each side is cut on its own: a crossing at one segment's end (a line

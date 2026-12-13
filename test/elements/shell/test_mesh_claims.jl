@@ -150,4 +150,38 @@ _mc_key(shells) = [([nd.position for nd in s.nodes], s.id, s.thickness) for s in
             @test sum(s -> s.area, shells) ≈ 24 rtol = 1e-12
         end
     end
+
+    @testset "every constrained line and patch outline is a chain of mesh edges" begin
+        # Length of mesh edges lying on segment a–b; it equals |ab| exactly when the
+        # segment is a chain of mesh edges. Two caller lines crossing used to lose part
+        # of one (3.98 of 4.47 m dense) or all of it (0 of 4.47 m refined), because only
+        # crossings with a patch outline got a vertex.
+        function on_length(shells, a, b)
+            seen = Set{Tuple{UInt, UInt}}()
+            L = 0.0
+            for s in shells, (i, j) in ((1, 2), (2, 3), (3, 1))
+                p, q = s.nodes[i], s.nodes[j]
+                k = minmax(objectid(p), objectid(q))
+                k in seen && continue
+                push!(seen, k)
+                pp, qq = (p.position[1], p.position[2]), (q.position[1], q.position[2])
+                Asap._point_segment_distance(pp, a, b) < 1e-9 && Asap._point_segment_distance(qq, a, b) < 1e-9 &&
+                    (L += hypot(pp[1] - qq[1], pp[2] - qq[2]))
+            end
+            return L
+        end
+        X = [[(1.0, 1.0), (5.0, 3.0)], [(1.0, 3.0), (5.0, 1.0)]]                  # two lines crossing
+        Z = [[(1.0, 0.5), (5.0, 3.5), (5.0, 0.5), (1.0, 3.5)]]                   # one line crossing itself
+        P = [ShellPatch(3.0, 2.0, 0.6, 0.6, _MC_SEC), ShellPatch(3.3, 2.3, 0.6, 0.6, _MC_SEC)]  # overlapping
+        for kw in ((;), (refinement_edge_length = 0.2,)), lines in (X, Z), ps in (ShellPatch[], P)
+            shells = _mc_shell(_MC_RECT, merge(kw, (interior_constrained_lines = lines, interior_patches = ps)))
+            for l in lines, s in 1:(length(l) - 1)
+                @test on_length(shells, l[s], l[s + 1]) ≈ hypot(l[s + 1][1] - l[s][1], l[s + 1][2] - l[s][2]) rtol = 1e-12
+            end
+            for p in ps, k in eachindex(p.vertices)
+                a, b = p.vertices[k], p.vertices[mod1(k + 1, 4)]
+                @test on_length(shells, a, b) ≈ hypot(b[1] - a[1], b[2] - a[2]) rtol = 1e-12
+            end
+        end
+    end
 end
