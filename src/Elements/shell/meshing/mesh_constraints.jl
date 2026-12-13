@@ -86,7 +86,8 @@ it tiles with (`:strips`, `:panels`, …). Pass regions to [`Shell`](@ref) (or
 D220's four assertions. A region changes no section.
 
 A family tiles the slab, so a family of head zones includes the rest of the slab as
-one region with the heads as its holes.
+one region with the heads as its holes, and every region over a slab hole has that
+hole as a region hole.
 
 Vertices are matched by coordinates, not by id as D220's text has it: an outline vertex
 within the snap tolerance of the slab outline or of another line is moved onto it
@@ -647,28 +648,34 @@ strictly outside, and by its centroid only when all three are on the region's ou
 (then, with no crossing, the centroid is strictly on one side).
 
 Throws an `ArgumentError` naming the region and family unless 0037 D220's four
-assertions hold, each to 1e-9 relative (round-off on shared vertices, not a modelling
-tolerance):
+assertions hold, each to 1e-9 relative (D220) plus the snap allowance below:
 
 1. the region's outline (and holes) is a chain of mesh edges: the mesh edges on it
    total its perimeter. Checked first: it means no outline passes through a triangle,
    which is what makes the vertex classification exact (a triangle with two vertices
    on the outline and one outside can still overlap the region when the outline is
    not a mesh edge);
-2. no triangle crosses it (a vertex strictly inside and another strictly outside);
+2. no triangle crosses it (a vertex strictly inside and another strictly outside).
+   On a conforming mesh this follows from 1; it guards a non-conforming input;
 3. its triangles' area equals its polygon area;
 4. its family tiles the mesh: every triangle is in exactly one of the family's regions.
 
-Vertices are matched by coordinates within 1e-9 × the mesh's plan diagonal, not by id
-as D220's text has it (user, 12 Dec 2026, area D Q1). Plan coordinates: the mesh is a
-level floor.
+Vertices are matched by coordinates, not by id as D220's text has it (user, 12 Dec 2026,
+area D Q1), within the snap tolerance [`_GEOM_RTOL`](@ref) × the mesh's plan diagonal,
+the same tolerance by which [`Shell`](@ref) moved region vertices onto the slab outline,
+other lines and caller Nodes. So assertions 1 and 3 also allow what that snap can move:
+2·tol per outline edge on the perimeter, perimeter × tol on the area. Plan coordinates:
+the mesh is a level floor.
+
+A family tiles the *slab*: where the slab has a hole, the family's regions have it too
+(as a region hole), or assertion 3 fails.
 """
 function region_triangles(shells::Vector{ShellTri3}, regions::Vector{ShellRegion})
     isempty(shells) && throw(ArgumentError("region_triangles: no shells"))
     xy(n) = (n.position[1], n.position[2])
     xlo, xhi = extrema(n.position[1] for s in shells for n in s.nodes)
     ylo, yhi = extrema(n.position[2] for s in shells for n in s.nodes)
-    tol = 1e-9 * hypot(xhi - xlo, yhi - ylo)
+    tol = _GEOM_RTOL * hypot(xhi - xlo, yhi - ylo)
     plan_area(s) = (p = xy(s.nodes[1]); q = xy(s.nodes[2]); r = xy(s.nodes[3]);
                     abs((q[1] - p[1]) * (r[2] - p[2]) - (q[2] - p[2]) * (r[1] - p[1])) / 2)
     # Distinct mesh edges.
@@ -694,7 +701,8 @@ function region_triangles(shells::Vector{ShellTri3}, regions::Vector{ShellRegion
             (outside_box(a) || outside_box(b)) && continue
             on(a) && on(b) && on(((a[1] + b[1]) / 2, (a[2] + b[2]) / 2)) && (L += hypot(b[1] - a[1], b[2] - a[2]))
         end
-        abs(L - perimeter) <= 1e-9 * perimeter || throw(ArgumentError(
+        nedges = sum(length, loops)
+        abs(L - perimeter) <= 1e-9 * perimeter + 2 * nedges * tol || throw(ArgumentError(
             "$name: mesh edges on its outline total $L m, its outline $perimeter m; the outline is not " *
             "a chain of mesh edges (assertion 1)"))
         fam = get!(() -> zeros(Int, length(shells)), out, r.family)
@@ -717,7 +725,7 @@ function region_triangles(shells::Vector{ShellTri3}, regions::Vector{ShellRegion
             A += plan_area(s)
         end
         target = abs(_polygon_area(loops[1])) - sum(h -> abs(_polygon_area(h)), loops[2:end]; init = 0.0)
-        abs(A - target) <= 1e-9 * target || throw(ArgumentError(
+        abs(A - target) <= 1e-9 * target + perimeter * tol || throw(ArgumentError(
             "$name: its triangles cover $A m², its polygon $target m² (assertion 3)"))
     end
     for (family, fam) in out

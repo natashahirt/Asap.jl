@@ -129,6 +129,10 @@ _mc_key(shells) = [([nd.position for nd in s.nodes], s.id, s.thickness) for s in
             holes = [[(2.5, 1.5), (3.5, 1.5), (3.5, 2.5), (2.5, 2.5)]])))
         @test occursin("hole 1 is not inside the outline",
             msg(() -> sh(holes = [[(7.0, 1.0), (8.0, 1.0), (8.0, 2.0), (7.0, 2.0)]])))
+        # Holes are named in the caller's order, though the mesher sorts them: the bad
+        # hole is the second one passed and the first one sorted.
+        @test occursin("hole 2 is not inside the outline", msg(() -> sh(holes = [
+            [(4.0, 1.0), (5.0, 1.0), (5.0, 2.0), (4.0, 2.0)], [(-1.0, 1.0), (1.0, 1.0), (1.0, 2.0), (-1.0, 2.0)]])))
         @test occursin("Shell hole 1 encloses zero area",
             msg(() -> sh(holes = [[(1.0, 1.0), (3.0, 3.0), (3.0, 1.0), (1.0, 3.0)]])))
         @test occursin("constrained line 1 has a non-finite vertex",
@@ -267,11 +271,11 @@ _mc_key(shells) = [([nd.position for nd in s.nodes], s.id, s.thickness) for s in
         other = [ShellRegion([(0.0, 0.0), (2.0, 0.0), (0.0, 2.0)]; id = :lo2, family = :f),
                  ShellRegion([(2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]; id = :hi2, family = :f)]
         @test_throws r"region lo2 \(family f\): mesh edges on its outline total 4\.0 m.*\(assertion 1\)" region_triangles(sq, other)
-        # A sliver inside region :r1 whose apex is 5e-9 m inside the seam y = 1, so its
-        # centroid is 1.7e-9 m from the seam, within the on-outline tolerance (1e-9 ×
-        # the 2.24 m diagonal): a centroid read leaves it in neither region (and
-        # assertion 3 then misses its 2.5e-9 m²); the apex, strictly inside, places it.
-        A, B, C, D, E = nd(0.0, 0.0), nd(1.0, 0.0), nd(1.0, 1.0), nd(0.0, 1.0), nd(0.5, 1.0 - 5e-9)
+        # A sliver inside region :r1 whose apex is 5e-7 m inside the seam y = 1, so its
+        # centroid is 1.7e-7 m from the seam, within the on-outline tolerance (1e-7 ×
+        # the 2.24 m diagonal): a centroid read leaves it in neither region (and the
+        # family then fails to tile); the apex, strictly inside, places it.
+        A, B, C, D, E = nd(0.0, 0.0), nd(1.0, 0.0), nd(1.0, 1.0), nd(0.0, 1.0), nd(0.5, 1.0 - 5e-7)
         F, G = nd(1.0, 2.0), nd(0.0, 2.0)
         sliver = [tri(A, B, E), tri(B, C, E), tri(C, D, E), tri(D, A, E), tri(D, C, F), tri(D, F, G)]
         two = [ShellRegion([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]; id = :r1, family = :f),
@@ -304,14 +308,28 @@ _mc_key(shells) = [([nd.position for nd in s.nodes], s.id, s.thickness) for s in
         rs = [ShellRegion(zone; id = :zone, family = :z), ShellRegion(_MC_L; id = :rest, family = :z, holes = [zone])]
         zs = _mc_remesh(_MC_L; regions = rs[1:1])
         @test region_triangles(zs, rs)[:z] |> x -> count(==(1), x) > 0 && all(>(0), x)
+        # Region vertices within the snap tolerance (1e-7 × diagonal) of the slab
+        # outline, or of a caller Node, are matched to it: Shell's snap moves the
+        # mesh onto them and region_triangles accepts the mesh at that tolerance.
+        # Before (f59c3c0) both threw assertion 1 (critic, area D).
+        dd = 1e-8
+        near = [ShellRegion([(0.0, 0.0), (3.0, 0.0), (3.0, 4.0 - dd), (0.0, 4.0 - dd)]; id = :a, family = :f),
+                ShellRegion([(3.0, 0.0), (6.0, 0.0), (6.0, 4.0), (3.0, 4.0 - dd)]; id = :b, family = :f)]
+        @test region_triangles(_mc_shell(_MC_RECT, (regions = near,)), near)[:f] |> x -> all(>(0), x)
+        halves = [ShellRegion([(0.0, 0.0), (6.0, 0.0), (6.0, 2.0), (0.0, 2.0)]; id = :a, family = :f),
+                  ShellRegion([(0.0, 2.0), (6.0, 2.0), (6.0, 4.0), (0.0, 4.0)]; id = :b, family = :f)]
+        @test region_triangles(_mc_shell(_MC_RECT, (regions = halves, interior_nodes = [Node([3.1, 2.0 + dd, 0.0], :free)])),
+                               halves)[:f] |> x -> all(>(0), x)
         # Shell asserts at creation: a family that does not tile throws there.
         @test_throws "does not tile" _mc_shell(_MC_RECT, (regions = [regions[1]],))
         # Re-runnable after a move: an interior node moved inside its regions keeps
         # every assertion; a node moved off a seam breaks one.
         shells = _mc_shell(_MC_RECT, (regions = regions,))
+        # (a node at least 2e-3 m from every region outline, so the 1e-3 m move keeps it
+        # strictly inside its regions whatever the mesh)
         free = [n for s in shells for n in s.nodes if all(n.dof) &&
-                all(r -> !Asap._is_on_boundary_edge((n.position[1], n.position[2]), r.vertices, 1e-9) &&
-                         all(h -> !Asap._is_on_boundary_edge((n.position[1], n.position[2]), h, 1e-9), r.holes), regions)]
+                all(r -> !Asap._is_on_boundary_edge((n.position[1], n.position[2]), r.vertices, 2e-3) &&
+                         all(h -> !Asap._is_on_boundary_edge((n.position[1], n.position[2]), h, 2e-3), r.holes), regions)]
         seam = first(n for s in shells for n in s.nodes if all(n.dof) && abs(n.position[2] - 2.0) < 1e-12 &&
                      1.0 < n.position[1] < 2.0)
         free[1].position = free[1].position .+ (1e-3, 1e-3, 0.0)

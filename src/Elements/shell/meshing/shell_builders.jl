@@ -121,7 +121,6 @@ function Shell(
     
     hole_loops = [_as_hole_loop(h) for h in holes]
     filter!(h -> !isempty(h), hole_loops)
-    sort!(hole_loops; by = minimum)   # holes in any order give one mesh
 
     # A simple polygon: no crossing, touching or overlapping edges (checked in a
     # local frame, as `_check_polygon` expects).
@@ -129,6 +128,7 @@ function Shell(
     _check_polygon([(p[1] - x0, p[2] - y0) for p in boundary_pts], "Shell outline")
     tol_geom = _geom_length_tol(vcat([boundary_pts], hole_loops))
     _check_shell_input(boundary_pts, hole_loops, interior_constrained_lines, interior_patches, tol_geom)
+    sort!(hole_loops; by = minimum)   # holes in any order give one mesh (after the check, which names them in the caller's order)
 
     # Constrained lines (the caller's and the patch outlines inside the slab), with
     # every vertex near the boundary or another line exactly on it (register A-61).
