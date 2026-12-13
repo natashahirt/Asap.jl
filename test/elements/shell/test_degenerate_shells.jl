@@ -99,11 +99,13 @@ _flat_tri(nodes) = Asap.ShellTri3(nodes, 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0)
         # A caller Node 1e-5 m from a hole vertex: refinement leaves a sliver
         # between them, and the weld used to move the hole vertex onto the Node
         # without an error (the hole's outline changed). The hole loop's points
-        # are protected, so it throws.
+        # are protected, so it throws. The weld keeps the node met first in element
+        # order, so the error names either of the pair (area D: element order follows
+        # the canonical point order of `_triangulate`).
         sec = Asap.ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
         N(x, y, f = :free) = Asap.Node([x * u"m", y * u"m", 0.0u"m"], f)
         d, u = 1e-5, (-0.3, -1.0) ./ hypot(0.3, 1.0)
-        @test_throws r"node at \(1\.5, 1\.5, 0\.0\) is in no mesh triangle \(welded to the node 1\.0\d*e-5 m away" Asap.Shell(
+        @test_throws r"node at \((1\.5, 1\.5|1\.49999\d*, 1\.49999\d*), 0\.0\) is in no mesh triangle \(welded to the node 1\.0\d*e-5 m away at \((1\.5, 1\.5|1\.49999\d*, 1\.49999\d*), 0\.0\)" Asap.Shell(
             [N(0.0, 0.0, :pinned), N(4.0, 0.0, :pinned), N(4.0, 4.0, :pinned), N(0.0, 4.0, :pinned)], sec;
             interior_nodes = [N(1.5 + d * u[1], 1.5 + d * u[2])],
             holes = [[(1.5, 1.5), (2.5, 1.5), (2.5, 2.5), (1.5, 2.5)]], refinement_edge_length = 0.5)

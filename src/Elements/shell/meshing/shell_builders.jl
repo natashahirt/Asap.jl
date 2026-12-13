@@ -117,6 +117,7 @@ function Shell(
     
     hole_loops = [_as_hole_loop(h) for h in holes]
     filter!(h -> !isempty(h), hole_loops)
+    sort!(hole_loops; by = minimum)   # holes in any order give one mesh
 
     # A simple polygon: no crossing, touching or overlapping edges (checked in a
     # local frame, as `_check_polygon` expects).
@@ -131,7 +132,8 @@ function Shell(
     snapped = _snap_line_vertices(
         vcat(interior_constrained_lines, _patch_outline_lines(interior_patches, boundary_pts, hole_loops)),
         vcat([boundary_pts], hole_loops))
-    interior_constrained_lines, patch_lines = snapped[1:ns], snapped[(ns + 1):end]
+    interior_constrained_lines = _canonical_lines(snapped[1:ns])
+    patch_lines = _canonical_lines(snapped[(ns + 1):end])
     
     # ===========================================================================
     # Mesh sizes (SI numbers, m)
@@ -282,9 +284,7 @@ function Shell(
         boundary_nodes = _boundary_curves!(points, nc, hole_loops)
         hole_points = [i for c in boundary_nodes[2:end] for chain in c for i in chain]
         loops = (boundary_pts, hole_loops)
-        tri = isempty(line_segments) ?
-            DT.triangulate(points; boundary_nodes=boundary_nodes, rng=_mesh_rng()) :
-            DT.triangulate(points; boundary_nodes=boundary_nodes, segments=line_segments, rng=_mesh_rng())
+        tri, inv = _triangulate(points, boundary_nodes, line_segments)
         
         if want_refinement
             # Ruppert refinement: spatially-varying area constraint
@@ -324,13 +324,13 @@ function Shell(
         tri_points = DT.get_points(tri)
         node_map = Dict{Int, Node}()
         for (i, corner) in enumerate(corners)
-            node_map[i] = corner
+            node_map[inv[i]] = corner
         end
         for (input_idx, point_idx) in interior_node_map
-            _place_interior_node!(node_map, point_idx, interior_nodes[input_idx])
+            _place_interior_node!(node_map, inv[point_idx], interior_nodes[input_idx])
         end
         tol = 1e-6
-        for i in (nc+1):length(tri_points)
+        for i in eachindex(tri_points)
             haskey(node_map, i) && continue
             pt = tri_points[i]
             fixity = !_on_hole_edge(pt, hole_loops, tol) && _is_on_boundary_edge(pt, boundary_pts, tol) ?
@@ -341,7 +341,7 @@ function Shell(
         # Protected from welding: the caller's Nodes and the hole loops' points
         # (the outer loop's vertices are the corners).
         protected = Base.IdSet{Node}(Iterators.flatten((corners, interior_nodes,
-                                                        (node_map[i] for i in hole_points))))
+                                                        (node_map[inv[i]] for i in hole_points))))
         shells = _create_shells_from_tri(tri, node_map, section, id; protected, loops)
         _check_nodes_kept(shells, corners, interior_nodes, loops)
         
@@ -464,8 +464,8 @@ function remesh_region(
 
     # Strategy B of `Shell`: patch outlines and constrained lines as constrained
     # edges, cut at the mesh size, in a dense grid of interior points only.
-    patch_lines = _patch_outline_lines(patches, pts, [])
-    patch_lines, lines = _split_at_crossings(patch_lines, constrained_lines)
+    patch_lines = _canonical_lines(_patch_outline_lines(patches, pts, []))
+    patch_lines, lines = _split_at_crossings(patch_lines, _canonical_lines(constrained_lines))
     lines = _split_constrained_lines(vcat(lines, patch_lines), h)
     xmax, ymax = maximum(first, pts), maximum(last, pts)
     nx, ny = max(1, ceil(Int, (xmax - x0) / h)), max(1, ceil(Int, (ymax - y0) / h))
@@ -484,14 +484,12 @@ function remesh_region(
             "remesh_region: a patch outline or constrained line meets the chain at $p m, " *
             "away from a chain Node; the chain would gain a point there"))
     end
-    boundary = [collect(1:nc); 1]
-    tri = isempty(segments) ?
-        DT.triangulate(points; boundary_nodes = boundary, rng = _mesh_rng()) :
-        DT.triangulate(points; boundary_nodes = boundary, segments = segments, rng = _mesh_rng())
+    tri, inv = _triangulate(points, [collect(1:nc); 1], segments)
 
-    node_map = Dict{Int, Node}(i => nodes[i] for i in 1:nc)
+    node_map = Dict{Int, Node}(inv[i] => nodes[i] for i in 1:nc)
     tri_points = DT.get_points(tri)
-    for i in (nc + 1):length(tri_points)
+    for i in eachindex(tri_points)
+        haskey(node_map, i) && continue
         node_map[i] = Node([tri_points[i][1], tri_points[i][2], z_val], :free, id)
     end
     loops = (pts, Vector{Tuple{Float64, Float64}}[])

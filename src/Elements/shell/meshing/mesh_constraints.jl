@@ -282,6 +282,17 @@ function _snap_line_vertices(lines::Vector{Vector{Tuple{Float64, Float64}}}, loo
 end
 
 """
+    _canonical_lines(lines) -> Vector{Vector{Tuple{Float64,Float64}}}
+
+`lines` each run from its smaller end (lexicographic) and sorted, so the mesh does
+not depend on their order or direction: the points cut along a segment
+(`_split_constrained_lines`) are computed from its first end, and points within the
+merge tolerance keep the first one added.
+"""
+_canonical_lines(lines::Vector{Vector{Tuple{Float64, Float64}}}) =
+    sort!([l[end] < l[1] ? reverse(l) : l for l in lines])
+
+"""
     _add_constrained_line_geometry!(all_points, lines, boundary_pts) -> Set{Tuple{Int,Int}}
 
 Add interior constrained-line polyline vertices to the mesh point list and
