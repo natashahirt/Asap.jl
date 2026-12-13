@@ -289,10 +289,11 @@ them; they change no window.
   pre-asymptotic convergence on a mesh with only 16 cells per quarter side. The
   composite element is ENGINEERING JUDGMENT (Q7) and has no paper benchmark.
 
-**Area C of the production review (12 Dec 2026).** M1 and M2 came from the
-reference, not the element: at t/L = 1/10,000 the N = 256 reference is off by about 11 %
-of e(64) (w₁₂₈ − w₂₅₆ = −1.69e-7 against w₆₄ − w₁₂₈ = 1.61e-6; iterative refinement moves
-w₂₅₆ by 3.6e-7 relative, so not round-off). The test now measures the order without a
+**Area C of the production review (12 Dec 2026).** M1 and M2 came from
+taking e(N) against the N = 256 mesh: at t/L = 1/10,000 the element converges
+non-monotonically there, so the N = 256 solution's error has the opposite sign and about
+11 % of e(64) (w₁₂₈ − w₂₅₆ = −1.69e-7 against w₆₄ − w₁₂₈ = 1.61e-6; iterative refinement moves
+w₂₅₆ by 3.6e-7 relative, so not round-off), which contaminated e(N)/e(2N). The test now measures the order without a
 reference, ρ3(N) = (w_N − w_2N)/(w_2N − w_4N) = 2^p, windows unchanged: every clamped
 window passes (ρ3(32) = 3.79 for (a), 1/10,000), and the thin skew plates pass. The thick
 skew plate (1/100) does not: ρ3 = 1.45 (N = 64) and 1.53 (N = 128, from an N = 512 run),

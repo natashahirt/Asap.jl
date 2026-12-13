@@ -173,7 +173,7 @@ positively oriented; the structured mesher writes every triangle counter-clockwi
 ### 4.2 Resultants
 
 Centroid resultants `[Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz]` in N/m, N·m/m, N/m, in the
-**element frame** (`shell.jl:754-759`, `recovery_map.jl:24`, `shell_forces/types.jl:62-81`):
+**element frame** (`shell.jl:754-759`, `recovery_map.jl:24`, `shell_forces/types.jl:61-87`):
 
 - curvatures κxx = ∂θy/∂x, κyy = −∂θx/∂y, κxy = ∂θy/∂y − ∂θx/∂x (`_Bbmat!`,
   `shell.jl:376-389`), i.e. u = z·θy, v = −z·θx, so ε = ε₀ + z·κ;
@@ -181,7 +181,7 @@ Centroid resultants `[Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz]` in N/m, N·m/m, N
   `test_shell_resultant_signs.jl`; surface stress
   σ_top = N/t + 6M/t² at z = +t/2). With ẑ = +Z
   (a horizontal floor from the meshers) shell moments are **hogging-positive**. See C-3.
-- Qxz > 0 acts along +z on the +x face (`shell_forces/types.jl:81`).
+- Qxz > 0 acts along +z on the +x face (`shell_forces/types.jl`, `ShellInternalForces` docstring, `Qxz` field).
 - **Plan axes (G-3, step 4 area C).** A recovery row with `k = 1` gives the same resultant
   in plan axes: x along e1, y along e2, z along the element normal ẑ, with
   (e1, e2) = `_plane_axes(ẑ)` (e1 = X projected on the plane, Y if |ẑ·X| ≥ 0.9;
