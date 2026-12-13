@@ -65,6 +65,7 @@ include("test_helpers.jl")
         include("loads/test_area_load.jl")
         include("loads/test_strip_split.jl")
         include("loads/test_strip_split_tangent.jl")
+        include("loads/test_strip_split_claims.jl")      # area E: hand L with a hole, P6 invariance
         include("loads/test_axial_element_loads.jl")
         include("loads/test_eccentric_element_loads.jl")
         include("loads/test_vertical_deflection.jl")
