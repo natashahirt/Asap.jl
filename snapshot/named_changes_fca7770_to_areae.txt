@@ -1,0 +1,6 @@
+Snapshot changes, fca7770 -> review/area-e (Asap review step 5, area E).
+
+None. `SNAP_ENV=... snapshot/run.sh fca7770` at dfa920f: 5101 leaves checked,
+0 mismatches, 0 missing keys (bitwise). Area E changed only code paths whose
+results the snapshot records bit for bit (the one-way sweep's sign of n and its
+dead ring and crossing machinery), plus tests, benchmarks and the README.
