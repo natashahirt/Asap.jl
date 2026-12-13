@@ -245,6 +245,21 @@ _sub3(a, b) = (a[1] - b[1], a[2] - b[2], a[3] - b[3])
 _unit3(a) = (n = sqrt(_dot3(a, a)); (a[1]/n, a[2]/n, a[3]/n))
 
 """
+    _plane_axes(normal) -> (e1, e2)
+
+The in-plane axes of a plane with unit normal `normal`: e1 = global X projected on the
+plane (global Y when |normal·X| ≥ 0.9), e2 = normal × e1. For normal = +Z exactly,
+e1 = X and e2 = Y exactly. The one rule for a floor's axes (`condense_floor`) and for
+shell rows in plan axes (`RecoveryRow` `k = 1`; docs/conventions.md §4.2, §7).
+"""
+function _plane_axes(normal)
+    ref = abs(normal[1]) < 0.9 ? (1.0, 0.0, 0.0) : (0.0, 1.0, 0.0)
+    p = _dot3(ref, normal)
+    e1 = _unit3((ref[1] - p*normal[1], ref[2] - p*normal[2], ref[3] - p*normal[3]))
+    return e1, _cross3(normal, e1)
+end
+
+"""
     _floor_plane(rel, conn, planar_rtol) -> (e1, e2, normal)
 
 Fit and check the floor plane from node coordinates `rel` (relative to the first
@@ -273,10 +288,7 @@ function _floor_plane(rel::Matrix{Float64}, conn, planar_rtol::Float64)
         # Deterministic orientation: largest-magnitude component positive.
         v .*= sign(v[argmax(abs.(v))])
         normal = (v[1], v[2], v[3])
-        ref = abs(normal[1]) < 0.9 ? (1.0, 0.0, 0.0) : (0.0, 1.0, 0.0)
-        p = _dot3(ref, normal)
-        e1 = _unit3((ref[1] - p*normal[1], ref[2] - p*normal[2], ref[3] - p*normal[3]))
-        e2 = _cross3(normal, e1)
+        e1, e2 = _plane_axes(normal)
     end
 
     worst = 0.0; wj = 0

@@ -265,7 +265,7 @@ end
         f = factor_stiffness(m; links = links)
         nsh = length(m.shell_elements)
         for row in (RecoveryRow(:Mxx, 0, 0, 0.0), RecoveryRow(:Mxx, nsh + 1, 0, 0.0),
-                    RecoveryRow(:Qxz, 1, 1, 0.0), RecoveryRow(:Nxx, 1, 0, 0.5))
+                    RecoveryRow(:Qxz, 1, 2, 0.0), RecoveryRow(:Nxx, 1, 0, 0.5))   # k = 1 is plan axes (G-3)
             @test_throws ArgumentError recovery_map(m, f, [row], [m.loads])
         end
         # A laminate shell: rows wait for A-20.
