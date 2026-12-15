@@ -438,7 +438,7 @@ end
 """A `Spring`'s 6×6 stiffness `Diag(k)` (on `el.globalID`) as dual numbers carrying its
 `springs` seed; a node seed does not move it."""
 function _dK_element(el::Spring, idx::_SeedIndex, ::_FrameKBuffers)
-    dk = get(idx.springs, el, (0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
+    dk = get(idx.springs, el, ntuple(_ -> 0.0, 6))
     z = _tangent_number(0.0, 0.0)
     return [i == j ? _tangent_number(el.stiffness[i], dk[i]) : z for i in 1:6, j in 1:6]
 end

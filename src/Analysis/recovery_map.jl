@@ -62,10 +62,12 @@ The row is the force and moment that the cut nodes exert on the side's elements:
 `Σ_e Σ_{n ∈ cut ∩ e} (K_e u_e − f_e)_n`, summed over the side elements e, with forces
 taken about O: k = 1 the force along ẑ, k = 2 the moment about t through O, k = 3 the
 moment about ν through O, all in global axes, from the element's stored stiffness `K`
-and its share `f_e` of each `AreaLoad` (`p·area/3` per node, as the load assembly). By
-the equilibrium of every side node off the cut, this equals minus the loads on the side
-elements and the reactions and node loads at the side's off-cut nodes: a free body on
-every mesh. Loads and reactions applied at the cut nodes themselves are not counted (the
+and its share `f_e` of each `AreaLoad` (`p·area/3` per node, as the load assembly). When
+nothing but side shells attaches to the side's off-cut nodes, the equilibrium of each of
+them makes this equal to minus the loads on the side elements and the reactions and node
+loads at those nodes (a free body). A frame member or a spring at an off-cut side node is
+not part of the row: the row stays the force on the side's shells alone, and the free-body
+equality then needs that member's or spring's end force too (the caller adds it). Loads and reactions applied at the cut nodes themselves are not counted (the
 caller adds them). Asap's own signs: nothing is converted (0037 D225 converts at the
 floor service).
 
@@ -119,7 +121,6 @@ struct RecoveryMap
 end
 
 const _FORCE_ROWS = (:P, :Vy, :Vz, :T, :My, :Mz)
-
 const _SHELL_ROWS = (:Nxx, :Nyy, :Nxy, :Mxx, :Myy, :Mxy, :Qxz, :Qyz)
 
 """
@@ -702,12 +703,13 @@ on a spring the seed lists (X the full basis displacements; 0 on a restrained DO
 function _foreach_spring_partial(fn, model::Model, rm::RecoveryMap, X::AbstractMatrix{Float64},
                                  s::ParameterSeed)
     isempty(s.springs) && return nothing
+    idx = _SeedIndex(s)
     for (r, row) in enumerate(rm.rows)
         row.quantity === :spring_force || continue
         sp = model.springs[row.target]
-        i = findfirst(x -> x[1] === sp, s.springs)
-        i === nothing && continue
-        dk = s.springs[i][2][row.k]
+        dks = get(idx.springs, sp, nothing)
+        dks === nothing && continue
+        dk = dks[row.k]
         dk == 0 && continue
         g = sp.globalID[row.k]
         for b in axes(X, 2)
