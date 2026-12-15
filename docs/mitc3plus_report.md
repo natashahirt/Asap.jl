@@ -303,6 +303,25 @@ r(1e-3)/r(1e-4) = 100.0) and |r| ≤ 1e-3 at production d (2.7e-7). W5 holds at 
 at N = 128 (a), c(1/10,000) > c(1/1000) by 3.1e-6 (register C-2). Mutations: kĉ × 2 fails 2,
 tying point (D) at 1/3 + d fails 9, d = 1/100 fails 44.
 
+**C-1 study (15 Dec 2026; `mitc3plus_report_study.jl` "C-1"; predictions written before the
+run).** The slow thick skew plate is the boundary layer of the soft support ([2014] PDF
+p. 8: u_z = 0 only, rotations free), not the obtuse corner and not the element:
+- Soft skew, t/L (edge 2L) = 1/50 … 1/1000: ρ3(w) falls from about 2.9 and bottoms out at
+  1.35–1.6 where h/t ≈ 1.5–3 for every t, then recovers below h ≈ t (1/50: 2.35, 3.21 at
+  h/t = 0.78, 0.39; 1/100: 2.34 at 0.78). The thin plates pass the window only because their
+  dip lies beyond N = 256 (1/1000: 1.92 at h/t = 15.6, still falling).
+- Same skew plate clamped, t/L = 1/100 and 1/1000: ρ3 = 3.7–4.4 (order 2) from N = 8.
+- Square quarter, hard support: ρ3 = 4.0–4.2 at both t; soft support: erratic 0.8–3.7 at
+  t/L = 1/100 with no corner at all.
+- Error size through the dip (1/100, Richardson from N = 256, 512, 1024, ρ3 = 2.34): w is low
+  by 1.2 % at N = 64, 0.72 % at 128, 0.39 % at 256, monotone; the dip slows convergence, it
+  does not make the error large.
+New test "t/L = 1/100 converges at order 2 without a soft support": square hard (N = 8, 16)
+and skew clamped (N = 16, 32), window [3, 5] from [2014] Eq. (21) (PDF p. 7, k = 2), as W1.
+Mutations: bubble term of the shear tying dropped fails 2 of 4, tying point (C) at
+(1/3, 1/3) fails 4 of 4. The skew window is unchanged and its two misses stay broken until
+the user decides it (register C-1).
+
 No run crashed. The full study ran twice (second run added D1–D3); tables identical.
 
 ## 4. Self-review

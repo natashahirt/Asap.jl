@@ -79,7 +79,12 @@ include("mitc3plus_problems.jl")
         # is ENGINEERING JUDGMENT (report §1). Measured without the reference, the thin
         # plates (t/L = 1/1000, 1/10,000) are in it; the thick one is not: ρ3 = 1.45 at
         # N = 64 and 1.53 at N = 128 (an N = 512 run), order ≈ 0.6. The thick plate
-        # converges slowest, the opposite of locking. Kept broken for the user (register C-1).
+        # converges slowest, the opposite of locking. Cause (C-1 study 15 Dec 2026, report §3):
+        # the boundary layer of the soft support (u_z = 0 only, rotations free), width ~ t.
+        # ρ3 dips while h = 2L/N is 1.5–3 t and recovers below h ≈ t, for every t (t/L =
+        # 1/100 and 1/50: ρ3 = 2.3–3.2 at h/t ≤ 0.8); the thin plates have not reached their
+        # dip at these N. The element is not the cause: next testset. Kept broken until the
+        # user decides the window (register C-1).
         Ns = (8, 16, 32, 64, 128, 256)
         run = Dict((t, N) => skew_run(N, t) for t in TS for N in Ns)
         for t in TS, N in (16, 32, 64)
@@ -102,6 +107,26 @@ include("mitc3plus_problems.jl")
         for N in Ns
             c1, c2, c3 = (run[(t, N)].c for t in TS)
             @test c1 >= c2 * (1 - 1e-12) && c2 >= c3 * (1 - 1e-12)
+        end
+    end
+
+    @testset "t/L = 1/100 converges at order 2 without a soft support (C-1)" begin
+        # [2014] Eq. (21), PDF p. 7: E_h ≅ C h^k, k = 2, so ρ3 = 4 asymptotically; window
+        # [3, 5] as W1. Square quarter, hard simple support (u_z and the rotation along the
+        # edge fixed; symmetry at x, y = L), and the 60° skew plate clamped: neither has the
+        # soft-support layer, so both converge at order 2 at t/L = 1/100 from N = 8, which
+        # the soft-supported skew plate does not (testset above).
+        hard(x, y, z = 0.0; L = P5_L, tol = 1e-9) =
+            [d for (d, on) in ((3, x < tol || y < tol), (4, x < tol || abs(y - L) < tol), (5, y < tol || abs(x - L) < tol)) if on]
+        clamped(x, y, z = 0.0) = isempty(skew_bc(x, y)) ? Int[] : [3, 4, 5]
+        wc(m, bc, x, y) = (u = p5_solve(m, 1e-2; bc)[1]; u[6(p5_node(m, x, y) - 1) + 3])
+        sq = Dict(N => wc(clamped_mesh(N), hard, P5_L, P5_L) for N in (8, 16, 32, 64))
+        sk = Dict(N => wc(skew_mesh(N), clamped, 1.5P5_L, sind(60) * P5_L) for N in (16, 32, 64, 128))
+        for N in (8, 16)
+            @test 3 <= ρ3(n -> sq[n], N) <= 5        # measured 4.16, 4.08
+        end
+        for N in (16, 32)
+            @test 3 <= ρ3(n -> sk[n], N) <= 5        # measured 4.42, 4.22
         end
     end
 

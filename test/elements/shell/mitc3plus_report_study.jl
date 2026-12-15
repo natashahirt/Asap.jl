@@ -400,3 +400,29 @@ let
         println("D3 κ at d = 1e-6, ", tl(t), ": (c(5/6) − c(1))/c(1) = ", f3((a - b) / b))
     end
 end
+
+# ---------------------------------------------------------------- C-1: thick skew plate
+# Why ρ3 of the soft-supported skew plate dips at t/L = 1/100 (area C, 15 Dec 2026; ~3 min,
+# N up to 1024). Predictions written before the run: a soft-support boundary layer (width
+# ~ t) makes the dip collapse on h/t and vanish under a clamped or hard support; a corner
+# singularity does not move with t; an element defect also slows the clamped and hard cases.
+println("\n### C-1: ρ3 of w (and of c) against h/t\n")
+let
+    ρw(f, N) = (a = f(N); b = f(2N); c = f(4N); ((a.w - b.w) / (b.w - c.w), (a.c - b.c) / (b.c - c.c)))
+    memo(f) = (d = Dict{Int, Any}(); N -> get!(() -> f(N), d, N))
+    hard(x, y, z = 0.0; L = P5_L, tol = 1e-9) =
+        [d for (d, on) in ((3, x < tol || y < tol), (4, x < tol || abs(y - L) < tol), (5, y < tol || abs(x - L) < tol)) if on]
+    soft(x, y, z = 0.0; L = P5_L, tol = 1e-9) =
+        [d for (d, on) in ((3, x < tol || y < tol), (4, abs(y - L) < tol), (5, abs(x - L) < tol)) if on]
+    clamped(x, y, z = 0.0) = isempty(skew_bc(x, y)) ? Int[] : [3, 4, 5]
+    sq(bc, t) = memo(N -> (m = clamped_mesh(N); (u, F) = p5_solve(m, t; bc); D = p5_D(t);
+                           (w = u[6(p5_node(m, P5_L, P5_L) - 1) + 3] * D, c = dot(F, u) * D)))
+    cases = Any[("skew, soft (u_z = 0)", t, 2.0, memo(N -> skew_run(N, t)), (8, 16, 32, 64, 128, (t >= 1e-2 ? (256,) : ())...))
+             for t in (2e-2, 1e-2, 5e-3, 2e-3, 1e-3)]
+    append!(cases, [("skew, clamped", t, 2.0, memo(N -> skew_run(N, t; bc = clamped)), (8, 16, 32, 64, 128)) for t in (1e-2, 1e-3)])
+    append!(cases, [(name, t, 1.0, sq(bc, t), (8, 16, 32, 64)) for (name, bc) in (("square, soft", soft), ("square, hard", hard)) for t in (1e-2, 1e-3)])
+    row("case", "t/L", "N: h/t → ρ3(w) | ρ3(c)")
+    for (name, t, L, f, Ns) in cases
+        row(name, tl(t), join((begin r = ρw(f, N); string(N, ": ", f3(L / N / t), " → ", f3(r[1]), " | ", f3(r[2])) end for N in Ns), "; "))
+    end
+end
