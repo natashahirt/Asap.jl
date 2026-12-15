@@ -257,6 +257,26 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
         assert_equilibrium(s)
     end
 
+    @testset "eigen analyses on S refuse a move without update! (A-38)" begin
+        # modal_analysis and the σ-buckling solve read S (and the mass, K_G) directly,
+        # with no factor record: before A-38 both returned the old geometry's modes.
+        thrown(f) = try f(); nothing catch e; e end
+        m = _sf_cantilever()
+        r0 = modal_analysis(m; n_modes = 2)
+        m.nodes[3].position = (7.0, 0.0, 0.0)
+        err = thrown(() -> modal_analysis(m; n_modes = 2))
+        @test err isa ArgumentError && occursin("modal_analysis", err.msg) &&
+              occursin("frame element 2", err.msg)
+        update!(m)                                       # the 7 m cantilever
+        r1 = modal_analysis(m; n_modes = 2)
+        @test r1.frequencies[1] < r0.frequencies[1]      # longer: lower first frequency
+        s, grid = _sf_plate()
+        grid[2, 2].position = (0.5, 0.5, 0.05)
+        err = thrown(() -> solve_buckling!(s, [-1.0, 0.0, 0.0]; n = 1))
+        @test err isa ArgumentError && occursin("solve_buckling!", err.msg) &&
+              occursin("shell element", err.msg)
+    end
+
     @testset "Ψ edited without process! throws" begin
         m = _sf_cantilever()
         m.frame_elements[1].Ψ = 0.3
