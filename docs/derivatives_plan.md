@@ -310,6 +310,12 @@ TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membra
     analysis. BT: k_z and k_rx join the portal's FD loop (U and every row kind, including
     `:spring_force`), the basis adjoint and `demand_adjoint`; a ρ seed gives dU = dD = 0.
     Mutants caught: spring-row sign, undual frame ρ, undual shell ρ, undual spring k.
+13. Mode-shape derivatives (area F, item 9, first part): `mode_shape_tangent`, Nelson's
+    method, one factor of (K − λM) without row/column k per mode, reused for every seed;
+    simple modes only (the `modal_tangent` checks). ET: closed forms (all-ρ: dφ = −φ/(2ρ);
+    all-E: 0, 1e-9) and Richardson differences of the full analysis, sign-aligned, at a
+    relative step of 1e-2 (frame section, ρ-free; node height; shell thickness and node;
+    spring), consistent and lumped. Mutants caught: no c term, no dλ·Mφ, no φᵀdMφ in c.
 
 ### 4.2 Outputs and parameters the plan adds (all missing)
 

@@ -19,6 +19,14 @@ where dKg includes the change of every element's axial force N = −[R (K_e u_e 
 with p: through L, R and K_e directly, through Q_e (load seeds), and through u
 (du/dp = `displacement_tangent`, the one tangent solve).
 
+Mode shapes (`mode_shape_tangent`, area F), Nelson's method: with dλ as above,
+
+    (K − λM) v = −(dK − λ dM − dλ M) φ,   v_k = 0 at k = argmax |φ_k|,
+    dφ = v + c φ,   c = −φᵀ M v − ½ φᵀ dM φ   (keeps φᵀ M φ = 1)
+
+(R. B. Nelson, "Simplified calculation of eigenvector derivatives", AIAA J. 14(9), 1976).
+Removing row and column k leaves (K − λM) nonsingular for a simple λ.
+
 Both are derivatives of a simple eigenvalue. A mode whose eigenvalue is within
 `_EIG_CLUSTER_RTOL` of a neighbour has none (the eigenvalue branches cross or coincide),
 and asking for one throws an `ArgumentError` naming the modes.
@@ -197,8 +205,9 @@ type is used): entry (a, j) is
 
 per unit of p_j. (dω/dp = (dλ/dp)/(2ω).) dK/dp and dM/dp are summed over the elements
 seed j touches, each from one dual evaluation of its stiffness and mass kernels. Seeds:
-node coordinates (K and M), frame E, G, Ay, Az (K) and A, Ix, Iy, J (K and M), shell
-thickness (K and M) and E (K). Requires `using ForwardDiff`.
+node coordinates (K and M), frame E, G, Ay, Az (K), A, Ix, Iy, J (K and M) and ρ (M),
+shell thickness (K and M), E (K) and ρ (M), spring stiffness (K). Requires
+`using ForwardDiff`.
 
 Throws an `ArgumentError` for:
 - a mode in a cluster of repeated or nearly repeated eigenvalues (relative gap ≤
@@ -286,6 +295,75 @@ function modal_cluster_tangent(model::Model, r::ModalResult,
         "≤ $(_EIG_CLUSTER_RTOL)). Give whole clusters."))
     _check_m_orthonormal(r.mode_shapes, M, modes, who)
     return vec(sum(_modal_terms(model, r, λ, modes, seeds, who); dims = 1))
+end
+
+"""
+    mode_shape_tangent(model, r::ModalResult, modes::AbstractVector{<:Integer},
+                       seeds::AbstractVector{ParameterSeed}) -> Array{Float64, 3}
+
+Derivatives dφᵢ/dp_j of the mass-normalised mode shapes of `r`, `model.nDOFs ×
+length(modes) × length(seeds)` (zero on restrained DOFs), by Nelson's method (see the
+file header): each mode's `K − λM` with its largest-|φ| row and column removed is
+factored once and reused for every seed; per seed, `dK·φ`, `dM·φ` and dλ come from one
+pass over the elements it touches. The derivative keeps the sign of `r`'s φ and its mass
+normalisation (2φᵀM dφ + φᵀ dM φ = 0). Seeds, requirements and errors as
+[`modal_tangent`](@ref) (simple modes only; not the last mode of an incomplete result).
+"""
+function mode_shape_tangent(model::Model, r::ModalResult,
+                            modes::AbstractVector{<:Integer}, seeds::AbstractVector{ParameterSeed})
+    who = "mode_shape_tangent"
+    λ, M = _modal_state(model, r, modes, who)
+    complete = _modal_complete(model, r)
+    for i in modes
+        _check_simple(λ, Int(i), r.n_modes, complete, who, "mode")
+    end
+    _check_m_orthonormal(r.mode_shapes, M, modes, who)
+    Φ = r.mode_shapes
+    fr = model.freeDOFs
+    Kf = model.S[fr, fr]; Mf = M[fr, fr]
+    nm, ns = length(modes), length(seeds)
+    MΦ = M * Φ[:, modes]
+    # Per mode: k = argmax |φ| on the free DOFs, and the factor of (K − λM) without it.
+    ks = Int[argmax(abs.(view(Φ, fr, i))) for i in modes]
+    keeps = [deleteat!(collect(1:length(fr)), k) for k in ks]
+    Fs = [lu((Kf .- λ[i] .* Mf)[keeps[a], keeps[a]]) for (a, i) in enumerate(modes)]
+    ctx = _SensContext(model.nodes, _sens_elements(model))
+    buf = _FrameKBuffers(typeof(_tangent_number(0.0, 0.0)))
+    dKΦ = zeros(model.nDOFs, nm); dMΦ = zeros(model.nDOFs, nm)
+    out = zeros(model.nDOFs, nm, ns)
+    for (j, s) in enumerate(seeds)
+        _check_modal_seed(s, who)
+        idx = _SeedIndex(s)
+        fill!(dKΦ, 0.0); fill!(dMΦ, 0.0)
+        for k in _touched_elements(ctx, s, "model")
+            _modal_element_products!(dKΦ, dMΦ, ctx.elems[k], idx, buf, r.mass_type, Φ, modes)
+        end
+        for (a, i) in enumerate(modes)
+            φ = view(Φ, :, i)
+            dλ = dot(φ, view(dKΦ, :, a)) - λ[i] * dot(φ, view(dMΦ, :, a))
+            rhs = (λ[i] .* view(dMΦ, fr, a)) .- view(dKΦ, fr, a) .+ dλ .* view(MΦ, fr, a)
+            v = zeros(model.nDOFs)
+            v[fr[keeps[a]]] = Fs[a] \ rhs[keeps[a]]
+            c = -dot(view(MΦ, :, a), v) - 0.5 * dot(φ, view(dMΦ, :, a))
+            @views out[:, a, j] .= v .+ c .* φ
+        end
+    end
+    return out
+end
+
+"""One element's dK_e·φᵢ and dM_e·φᵢ added to columns `a` of `dKΦ`, `dMΦ` (function barrier)."""
+function _modal_element_products!(dKΦ::Matrix{Float64}, dMΦ::Matrix{Float64}, el::AbstractElement,
+                                  idx::_SeedIndex, buf::_FrameKBuffers, type::MassMatrixType,
+                                  Φ::Matrix{Float64}, modes)
+    gid = el.globalID
+    dK = Matrix{Float64}(_tangent_part.(_dK_element(el, idx, buf)))
+    dM = _dM_element(el, idx, type)::Matrix{Float64}
+    for (a, i) in enumerate(modes)
+        φe = view(Φ, gid, i)
+        @views dKΦ[gid, a] .+= dK * φe
+        @views dMΦ[gid, a] .+= dM * φe
+    end
+    return nothing
 end
 
 # -----------------------------------------------------------------------------

@@ -43,10 +43,10 @@ const _ES_KERNEL_RTOL = 1e-12
 
 """Richardson-extrapolated central FD of `f` at `p0` (relative step `_ES_FD_STEP`), and
 whether it converged (R(h) ≈ R(h/2))."""
-function _es_fd(f, p0)
+function _es_fd(f, p0; step = _ES_FD_STEP)
     D(h) = (f(p0 + h) .- f(p0 - h)) ./ (2h)
     R(h) = (4 .* D(h / 2) .- D(h)) ./ 3
-    h = _ES_FD_STEP * abs(p0)
+    h = step * abs(p0)
     r1 = R(h); r2 = R(h / 2)
     return r2, isapprox(r1, r2; rtol = _ES_FD_CONV_RTOL)
 end
@@ -454,4 +454,72 @@ end
     other = Spring(model.nodes[2], [1.0, 1.0, 1.0])
     r = modal_analysis(model; n_modes = 6)
     @test_throws ArgumentError modal_tangent(model, r, [1], [ParameterSeed(springs = [other => (1.0, 0.0, 0.0)])])
+end
+
+# Area F item 9: mode-shape derivatives by Nelson's method. Oracles: closed forms (all-ρ
+# scaling: φ ∝ ρ^(-1/2), so dφ = −φ/(2ρ); all-E scaling: φ unchanged, dφ = 0), and
+# Richardson central differences of the full analysis with each mode's sign aligned to φ,
+# at a relative step of 1e-2: plain central differences of the shapes reach their
+# round-off floor near 1e-3 (spring k: 1.6e-7 at 1e-3, 3.7e-6 at 1e-4; portal Ic, modes
+# 8 % apart: 1.6e-7 at 1e-3), so R(1e-3) vs R(5e-4) does not converge, while truncation
+# at 1e-2 is ≤ 1.1e-4 before extrapolation (measured 15 Dec 2026).
+_es_φ(model, nm, type, modes, φ0) = begin
+    Φ = modal_analysis(model; n_modes = nm, mass_type = type).mode_shapes[:, modes]
+    for (a, _) in enumerate(modes)
+        dot(Φ[:, a], φ0[:, a]) < 0 && (Φ[:, a] .*= -1)
+    end
+    vec(Φ)
+end
+
+@testset "Mode-shape derivatives (Nelson; area F)" begin
+    @testset "closed forms: all-ρ and all-E scaling" begin
+        model, els, _ = _es_column()
+        for type in (MASS_CONSISTENT, MASS_LUMPED)
+            r = modal_analysis(model; n_modes = 6, mass_type = type)
+            d = mode_shape_tangent(model, r, 1:4, [ParameterSeed(frames = [e => (; ρ = 1.0) for e in els]),
+                                                   ParameterSeed(frames = [e => (; E = 1.0) for e in els])])
+            Φ = r.mode_shapes[:, 1:4]
+            @test isapprox(d[:, :, 1], -Φ ./ (2 * 7850.0); rtol = _ES_CF_RTOL)
+            @test maximum(abs, d[:, :, 2]) <= _ES_CF_RTOL * maximum(abs, Φ) / 200e9
+        end
+    end
+    @testset "finite differences: frames, shells, springs" begin
+        model, els, n, _ = _es_portal()
+        H = 4.0
+        cases = [(model, [ParameterSeed(frames = [els[k] => (; Iy = 1.0) for k in _ES_COLS]),
+                          ParameterSeed(frames = [els[k] => (; A = 1.0) for k in _ES_BEAMS]),
+                          ParameterSeed(nodes = [n[2] => (0.0, 0.0, 0.5), n[3] => (0.0, 0.0, 1.0), n[4] => (0.0, 0.0, 1.0),
+                                                 n[5] => (0.0, 0.0, 1.0), n[6] => (0.0, 0.0, 0.5)])],
+                  [(p -> _es_portal(Ic = p)[1], 8e-5), (p -> _es_portal(Ab = p)[1], 0.012), (p -> _es_portal(H = p)[1], H)],
+                  6)]
+        ms, grid, shells = _es_strip()
+        push!(cases, (ms, [ParameterSeed(shells = [s => (; thickness = 1.0) for s in shells]),
+                           ParameterSeed(nodes = [grid[2, 2] => (0.0, 1.0, 0.0)])],
+                      [(p -> _es_strip(t = p)[1], 0.2), (p -> _es_strip(y2 = p)[1], 1.0)], 5))
+        mk, _, _ = _es_spring_column()
+        push!(cases, (mk, [ParameterSeed(springs = [mk.springs[1] => (1.0, 0.5, 0.0)])],
+                      [(p -> _es_spring_column(k = p)[1], 2e5)], 6))
+        for (m, seeds, refs, nm) in cases, type in (MASS_CONSISTENT, MASS_LUMPED)
+            r = modal_analysis(m; n_modes = nm, mass_type = type)
+            modes = 1:4
+            d = mode_shape_tangent(m, r, modes, seeds)
+            for (j, (mf, p0)) in enumerate(refs)
+                ref, conv = _es_fd(p -> _es_φ(mf(p), nm, type, modes, r.mode_shapes[:, modes]), p0; step = 1e-2)
+                @test conv
+                dj = vec(d[:, :, j])
+                @test maximum(abs, ref) > 0
+                @test isapprox(dj, ref; rtol = _ES_FD_RTOL, atol = _ES_FD_RTOL * maximum(abs, ref))
+            end
+        end
+    end
+    @testset "errors" begin
+        model, els, _ = _es_column(Ix = 1e-5, Iy = 1e-5)                   # repeated bending pairs
+        r = modal_analysis(model; n_modes = 6)
+        s = [ParameterSeed(frames = [els[1] => (; Ix = 1.0)])]
+        @test_throws ArgumentError mode_shape_tangent(model, r, [1], s)
+        model, els, _ = _es_column()
+        r = modal_analysis(model; n_modes = 6)
+        @test_throws ArgumentError mode_shape_tangent(model, r, [6], s)     # last mode
+        @test_throws ArgumentError mode_shape_tangent(model, r, [1], [ParameterSeed(factor = 1.0)])
+    end
 end
