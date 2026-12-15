@@ -25,15 +25,29 @@ Create triangular shell elements from any polygon with support conditions.
   reference shortest side instead of the polygon bounding-box `min(Lx, Ly)`. Use for one shell covering
   many structural cells so warnings reflect per-cell `n`, not divisions across the full outline.
 
-# Keyword Arguments — refinement
-- `refinement_edge_length`: Element size near refinement targets, in m (e.g., `0.1`).
-  When set, mesh is graded: fine near targets, coarse elsewhere.
+# Keyword Arguments — refinement (the size field, 0033 D206)
+The Ruppert path's triangle-area limit at a triangle's centroid is
+`A = min(A_far, A_near + clamp(d / r, 0, 1) (A_far - A_near))`, `A_x = (√3/4) h_x²`
+(an equilateral triangle of edge `h_x`), `d` the distance to the nearest refinement
+target, `r` the `refinement_radius` and `h_far` the far size there (`target_edge_length`,
+or a region's `region_edge_length`). Constrained lines and region and patch outlines are
+first cut at the far size at each segment's midpoint.
+- `refinement_edge_length`: Element size `h_near` at the refinement targets, in m (e.g., `0.1`).
+  When set, mesh is graded: fine near targets, coarse elsewhere. It must have targets to
+  refine around: with none (`:auto` on a slab with no interior node or patch, or an empty
+  vector) it throws; pass `refinement_targets = :none` for a uniform mesh.
 - `refinement_radius`: Transition distance from fine to coarse, in m (default: auto = 5× refinement_edge_length).
 - `refinement_targets`: Controls where to refine. Default `:auto`.
-  - `:auto` — auto-detect from `interior_nodes` and `interior_patches` centroids.
+  - `:auto` — the `interior_nodes` and the `interior_patches` centroids. Constrained
+    lines are not targets (user, 15 Dec 2026): list a line to refine along it.
     Boundary conditions (`edge_support_type`) are NOT considered — mesh refinement and DOF fixity are orthogonal.
   - `:none` — no refinement targets, even if `refinement_edge_length` is set (uniform mesh).
-  - `Vector{Node}` — explicit list of points to refine around.
+  - a vector of targets, each a `Node` (its plan point) or a polyline (a vector of
+    `(x, y)` points in m; `d` is the distance to its nearest segment), for example a
+    strip centreline or a cut. Needs `refinement_edge_length`.
+- `region_edge_length`: far sizes by region, `[:id => h, …]` (m), each `:id` the id of
+  exactly one region in `regions`. Inside that region (its outline included) the far size
+  is `h`; where sized regions overlap the smallest applies.
 
 Mesh sizes are plain numbers in m (SI); a `Unitful` quantity is refused, so convert at
 the call site naming the unit (`ustrip(u"m", h)`).
@@ -98,7 +112,8 @@ function Shell(
     target_edge_length::Union{Real, Nothing} = nothing,
     refinement_edge_length::Union{Real, Nothing} = nothing,
     refinement_radius::Union{Real, Nothing} = nothing,
-    refinement_targets::Union{Symbol, Vector{Node}} = :auto,
+    refinement_targets::Union{Symbol, AbstractVector} = :auto,
+    region_edge_length::AbstractVector{<:Pair} = Pair{Symbol, Float64}[],
     mesh_density_warn_shortest_side_m::Union{Float64, Nothing} = nothing,
 ) where N
     nc = length(corners)
@@ -170,32 +185,24 @@ function Shell(
     end
     
     # ===========================================================================
-    # Resolve refinement targets
+    # Resolve refinement targets (points are one-point polylines) and region sizes
     # ===========================================================================
-    # refinement_targets controls WHERE to refine:
-    #   :auto (default) — auto-detect from interior_nodes + patches
-    #   :none           — no refinement targets (uniform mesh even with h_near set)
-    #   Vector{Node}    — explicit list of points to refine around
-    refine_pts = if h_near !== nothing
-        if refinement_targets isa Vector
-            # Explicit targets (Vector{Node})
-            Tuple{Float64, Float64}[(nd.position[1], 
-                                     nd.position[2]) for nd in refinement_targets]
-        elseif refinement_targets === :none
-            Tuple{Float64, Float64}[]
-        else
-            # :auto — auto-detect from interior features
-            _collect_refinement_targets(interior_nodes, interior_patches)
-        end
+    refinement_targets isa Symbol && !(refinement_targets in (:auto, :none)) && throw(ArgumentError(
+        "Shell: refinement_targets = :$refinement_targets; use :auto, :none or a vector of Nodes and polylines"))
+    refine_lines = if refinement_targets isa AbstractVector
+        h_near === nothing && throw(ArgumentError(
+            "Shell: refinement_targets are given without refinement_edge_length, the size at them"))
+        _refinement_lines(refinement_targets)
+    elseif h_near !== nothing && refinement_targets === :auto
+        _collect_refinement_targets(interior_nodes, interior_patches)
     else
-        Tuple{Float64, Float64}[]
+        Vector{NTuple{2, Float64}}[]
     end
-    
-    # Refinement targets along constrained polylines so triangle quality stays
-    # acceptable near the constrained edges (only relevant when refinement is on).
-    if h_near !== nothing && !isempty(interior_constrained_lines)
-        append!(refine_pts, _sample_constrained_line_points(interior_constrained_lines, h_near))
-    end
+    h_near !== nothing && refinement_targets !== :none && isempty(refine_lines) && throw(ArgumentError(
+        "Shell: refinement_edge_length = $h_near m has no targets to refine around " *
+        "(no interior node or patch, and none listed in refinement_targets); " *
+        "pass refinement_targets = :none for a uniform mesh"))
+    sized = _sized_regions(region_edge_length, regions)
     
     # ===========================================================================
     # Bounding box
@@ -223,18 +230,10 @@ function Shell(
     use_structured = h_far !== nothing && h_near === nothing && _is_rectangular(boundary_pts) && isempty(interior_nodes) && isempty(interior_patches) && isempty(regions) && isempty(interior_constrained_lines) && isempty(hole_loops)
     
     if use_structured
-        # ── Structured mesh (T3blockx) ──
-        target_xs = [pt[1] for pt in refine_pts]
-        target_ys = [pt[2] for pt in refine_pts]
-        
-        if h_near !== nothing && !isempty(refine_pts)
-            xs = _graded_spacing(xmin, xmax, target_xs, h_far, h_near, r_trans)
-            ys = _graded_spacing(ymin, ymax, target_ys, h_far, h_near, r_trans)
-        else
-            xs = _uniform_spacing(xmin, xmax, h_far)
-            ys = _uniform_spacing(ymin, ymax, h_far)
-        end
-        
+        # ── Structured mesh (T3blockx), uniform: refinement takes the Delaunay path ──
+        xs = _uniform_spacing(xmin, xmax, h_far)
+        ys = _uniform_spacing(ymin, ymax, h_far)
+
         return _create_shells_from_structured(
             xs, ys, corners, boundary_pts, interior_nodes, section, id,
             edge_support_type)
@@ -247,13 +246,15 @@ function Shell(
         # 13 Dec 2026, area D Q3: the dense-grid path had no angle bound).
         n >= 1 || throw(ArgumentError("Shell: n = $n; the subdivision level must be at least 1"))
         far_h = h_far !== nothing ? h_far : max(Lx, Ly) / n
+        # The far size at a plan point: far_h, or a region's size.
+        far_size = p -> isempty(sized) ? far_h : _far_size(sized, far_h, p, tol_geom)
         interior_node_pts = Tuple{Float64, Float64}[(node.position[1], node.position[2])
                              for node in interior_nodes]
-        want_refinement = h_near !== nothing && !isempty(refine_pts)
+        want_refinement = h_near !== nothing && !isempty(refine_lines)
         patch_lines, interior_constrained_lines = _split_at_crossings(patch_lines, interior_constrained_lines)
         points, interior_node_map = _generate_mesh_points(boundary_pts, interior_node_pts)
         # Lines cut at the far size, so they carry nodes along their length (A-50).
-        lines = _split_constrained_lines(vcat(interior_constrained_lines, patch_lines), far_h)
+        lines = _split_constrained_lines(vcat(interior_constrained_lines, patch_lines), far_size)
 
         # Constrained-line vertices and their segments for a constrained
         # Delaunay triangulation. Patch outlines are among them, so
@@ -269,26 +270,31 @@ function Shell(
         loops = (boundary_pts, hole_loops)
         tri, inv = _triangulate(points, boundary_nodes, line_segments)
         
-        # Area limit: A_far everywhere, graded to A_near at the refinement targets.
+        # Area limit: A_far (the region's, with region sizes) everywhere, graded to
+        # A_near at the refinement targets.
         A_far  = 0.433 * far_h^2
         A_near = want_refinement ? 0.433 * h_near^2 : A_far
         r_transition = want_refinement ? r_trans : 1.0   # unused without targets
 
-        refine_grid = _PointGrid(refine_pts)
+        refine_grid = _SegmentGrid(want_refinement ? refine_lines : Vector{NTuple{2, Float64}}[], r_transition)
         function _needs_refine(_tri, T)
             i, j, k = DT.triangle_vertices(T)
             p, q, r = DT.get_point(_tri, i, j, k)
             A = abs(DT.triangle_area(p, q, r))
             cx = (p[1] + q[1] + r[1]) / 3
             cy = (p[2] + q[2] + r[2]) / 3
-            d_min = _min_dist(refine_grid, cx, cy)
-            α = clamp(d_min / r_transition, 0.0, 1.0)
-            A_limit = A_near + α * (A_far - A_near)
+            A_f = 0.433 * far_size((cx, cy))^2
+            α = clamp(_target_dist(refine_grid, cx, cy) / r_transition, 0.0, 1.0)
+            A_limit = min(A_f, A_near + α * (A_f - A_near))
             return A > A_limit
         end
 
         plan_area = abs(_polygon_area(boundary_pts)) - sum(h -> abs(_polygon_area(h)), hole_loops; init=0.0)
-        estimate = _refine_point_estimate(plan_area, length(points), refine_pts, A_far, A_near, r_transition)
+        A_min = 0.433 * minimum(last, sized; init = far_h)^2
+        line_len = sum(l -> sum(k -> hypot(l[k + 1][1] - l[k][1], l[k + 1][2] - l[k][2]), 1:(length(l) - 1); init = 0.0),
+                       refine_lines; init = 0.0)
+        estimate = _refine_point_estimate(plan_area, length(points), want_refinement ? length(refine_lines) : 0,
+                                          want_refinement ? line_len : 0.0, A_min, min(A_near, A_min), r_transition)
         cap = _refine_point_cap(estimate)
         _check_refine_prediction(points, boundary_nodes, line_segments, estimate, cap, loops)
         DT.refine!(tri; min_angle=30.0, custom_constraint=_needs_refine,
@@ -351,7 +357,8 @@ function Shell(
     target_edge_length::Union{Real, Nothing} = 0.25,
     refinement_edge_length::Union{Real, Nothing} = nothing,
     refinement_radius::Union{Real, Nothing} = nothing,
-    refinement_targets::Union{Symbol, Vector{Node}} = :auto,
+    refinement_targets::Union{Symbol, AbstractVector} = :auto,
+    region_edge_length::AbstractVector{<:Pair} = Pair{Symbol, Float64}[],
     mesh_density_warn_shortest_side_m::Union{Float64, Nothing} = nothing,
 ) where N
     return Shell(corners, n, section; 
@@ -367,6 +374,7 @@ function Shell(
         refinement_edge_length=refinement_edge_length,
         refinement_radius=refinement_radius,
         refinement_targets=refinement_targets,
+        region_edge_length=region_edge_length,
         mesh_density_warn_shortest_side_m=mesh_density_warn_shortest_side_m,
     )
 end

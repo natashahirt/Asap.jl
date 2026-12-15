@@ -197,28 +197,156 @@ function _gap_context(p::NTuple{2,Float64}, loops)
 end
 
 """
-    _refine_point_estimate(area, nseed, refine_pts, A_far, A_near, r) -> Float64
+    _refine_point_estimate(area, nseed, npts, len, A_far, A_near, r) -> Float64
 
-Points Ruppert refinement needs to meet the area limit of `_needs_refine`,
+Points Ruppert refinement needs to meet the area limit of `Shell`'s size field,
 `A(d) = A_near + clamp(d / r, 0, 1) (A_far - A_near)` at distance `d` from the
-nearest of `refine_pts`, on a plan of area `area` (m²) seeded with `nseed`
-points, when no feature of the outline is narrower than the size asked for.
+nearest refinement target, on a plan of area `area` (m²) seeded with `nseed`
+points, when no feature of the outline is narrower than the size asked for. The
+targets are `npts` points and polylines (a polyline's two end caps make one disk)
+of total length `len` (m).
 
-Triangles: `T = area / A_far` plus, for each refinement point, the extra
-triangles of its disk of radius `r` (overlapping disks are counted twice, so
-this is an upper estimate):
-`∫₀ʳ 2πd (1/A(d) - 1/A_far) dd = 2π [r/b - (a/b²) ln(A_far/A_near)] - π r²/A_far`,
+Triangles: `T = area / A_far` plus, for each target, the extra triangles of its disk
+of radius `r`, plus those of the band of half-width `r` along the lines (overlaps are
+counted twice, so this is an upper estimate):
+disk `∫₀ʳ 2πd (1/A(d) - 1/A_far) dd = 2π [r/b - (a/b²) ln(A_far/A_near)] - π r²/A_far`,
+band per unit length `2 ∫₀ʳ (1/A(d) - 1/A_far) dd = 2 [(1/b) ln(A_far/A_near) - r/A_far]`,
 `a = A_near`, `b = (A_far - A_near)/r` (zero when `A_near ≥ A_far`). A planar
-triangulation has about `T/2` vertices, so the estimate is `nseed + T/2`.
+triangulation has about `T/2` vertices, so the estimate is `nseed + T/2`. With region
+far sizes the caller passes the smallest far size as `A_far` (an upper estimate).
 """
-function _refine_point_estimate(area::Float64, nseed::Int, refine_pts, A_far::Float64,
-                                A_near::Float64, r::Float64)
+function _refine_point_estimate(area::Float64, nseed::Int, npts::Int, len::Float64,
+                                A_far::Float64, A_near::Float64, r::Float64)
     T = area / A_far
     if A_near < A_far
         a, b = A_near, (A_far - A_near) / r
-        T += length(refine_pts) * (2π * (r / b - (a / b^2) * log(A_far / A_near)) - π * r^2 / A_far)
+        T += npts * (2π * (r / b - (a / b^2) * log(A_far / A_near)) - π * r^2 / A_far)
+        T += len * 2 * (log(A_far / A_near) / b - r / A_far)
     end
     return nseed + T / 2
+end
+
+# =============================================================================
+# The size field (0033 D206): refinement targets (points and lines) and region
+# far sizes
+# =============================================================================
+
+"""
+Index of the refinement targets' segments (a point target is a zero-length segment) in
+square cells of side `cell` (the transition radius `r`): a segment is listed in every
+cell it may pass through, so every segment within `r` of a point is in the 3 × 3 cells
+around it.
+"""
+struct _SegmentGrid
+    segs::Vector{NTuple{2, NTuple{2, Float64}}}
+    cell::Float64
+    buckets::Dict{NTuple{2, Int}, Vector{Int}}
+end
+
+function _SegmentGrid(lines::Vector{Vector{NTuple{2, Float64}}}, cell::Float64)
+    segs = NTuple{2, NTuple{2, Float64}}[]
+    for l in lines
+        length(l) == 1 ? push!(segs, (l[1], l[1])) :
+            append!(segs, ((l[k], l[k + 1]) for k in 1:(length(l) - 1)))
+    end
+    buckets = Dict{NTuple{2, Int}, Vector{Int}}()
+    for (k, (a, b)) in enumerate(segs)
+        i0, i1 = floor(Int, min(a[1], b[1]) / cell), floor(Int, max(a[1], b[1]) / cell)
+        j0, j1 = floor(Int, min(a[2], b[2]) / cell), floor(Int, max(a[2], b[2]) / cell)
+        for i in i0:i1, j in j0:j1
+            # A segment through a cell passes within half its diagonal (√2/2 · cell) of
+            # the centre; the filter tests `cell`, so rounding never drops a target on a
+            # cell corner (critic, B2 Gate A1). The filter only prunes; distances are exact.
+            _point_segment_distance(((i + 0.5) * cell, (j + 0.5) * cell), a, b) <= cell || continue
+            push!(get!(() -> Int[], buckets, (i, j)), k)
+        end
+    end
+    return _SegmentGrid(segs, cell, buckets)
+end
+
+"""Distance from `(x, y)` to the nearest target, or `g.cell` when none is nearer (beyond
+the transition radius the size field no longer depends on it)."""
+function _target_dist(g::_SegmentGrid, x::Float64, y::Float64)
+    ix, iy = floor(Int, x / g.cell), floor(Int, y / g.cell)
+    best = g.cell
+    for dx in -1:1, dy in -1:1
+        bucket = get(g.buckets, (ix + dx, iy + dy), nothing)
+        bucket === nothing && continue
+        for k in bucket
+            a, b = g.segs[k]
+            best = min(best, _point_segment_distance((x, y), a, b))
+        end
+    end
+    return best
+end
+
+"""
+    _refinement_lines(targets) -> Vector{Vector{NTuple{2,Float64}}}
+
+`Shell`'s explicit `refinement_targets` as polylines in plan (m): a `Node` is a
+one-point polyline at its `(x, y)`, a vector of `(x, y)` points a polyline. Throws,
+naming the target, for an empty polyline, a non-finite coordinate or another type.
+"""
+function _refinement_lines(targets::AbstractVector)
+    lines = Vector{NTuple{2, Float64}}[]
+    for (k, t) in enumerate(targets)
+        l = t isa Node ? [(Float64(t.position[1]), Float64(t.position[2]))] :
+            t isa AbstractVector && all(p -> p isa Tuple && length(p) == 2, t) ?
+                NTuple{2, Float64}[(Float64(p[1]), Float64(p[2])) for p in t] :
+            throw(ArgumentError("Shell: refinement target $k is a $(typeof(t)); a target is a " *
+                                "Node or a polyline (a vector of (x, y) points in m)"))
+        isempty(l) && throw(ArgumentError("Shell: refinement target $k is an empty polyline"))
+        all(p -> isfinite(p[1]) && isfinite(p[2]), l) || throw(ArgumentError(
+            "Shell: refinement target $k has a non-finite point: $l"))
+        push!(lines, l)
+    end
+    return lines
+end
+
+"""
+    _sized_regions(sizes, regions) -> Vector{Tuple{ShellRegion, Float64}}
+
+`Shell`'s `region_edge_length` (region id => far size in m) resolved against `regions`.
+Throws, naming the id, for an id given twice, an id no region has or two regions have,
+and a size that is not finite and positive.
+"""
+function _sized_regions(sizes::AbstractVector{<:Pair}, regions::Vector{ShellRegion})
+    out = Tuple{ShellRegion, Float64}[]
+    seen = Symbol[]
+    for (id, h) in sizes
+        id isa Symbol || throw(ArgumentError("Shell: region_edge_length key $id is not a region id (a Symbol)"))
+        id in seen && throw(ArgumentError("Shell: region_edge_length gives region :$id twice"))
+        push!(seen, id)
+        (h isa Real && isfinite(h) && h > 0) || throw(ArgumentError(
+            "Shell: region_edge_length for region :$id is $h; it must be a finite length > 0 in m"))
+        hits = filter(r -> r.id === id, regions)
+        length(hits) == 1 || throw(ArgumentError(
+            "Shell: region_edge_length names region :$id, which $(isempty(hits) ? "is not in `regions`" :
+            "is the id of $(length(hits)) regions")"))
+        push!(out, (hits[1], Float64(h)))
+    end
+    return out
+end
+
+"""
+    _far_size(sized, h_far, p, tol) -> Float64
+
+The size field's far size at `p`: the smallest size of the sized regions that contain
+`p` (the outline and hole edges within `tol` count as inside, so a point on the seam
+of two sized regions takes the finer one), else `h_far`. On the seam between a sized
+region and an unsized part the sized region's size is used, also when it is the coarser;
+the area law on the unsized side's triangles then refines the seam to `h_far`.
+"""
+function _far_size(sized::Vector{Tuple{ShellRegion, Float64}}, h_far::Float64,
+                   p::NTuple{2, Float64}, tol::Float64)
+    h = Inf
+    for (r, hr) in sized
+        hr < h || continue
+        on_edge = _is_on_boundary_edge(p, r.vertices, tol) || any(l -> _is_on_boundary_edge(p, l, tol), r.holes)
+        (on_edge || (_point_in_polygon(p, r.vertices) &&
+                     !any(l -> _point_in_polygon(p, l), r.holes))) && (h = hr)
+    end
+    return isfinite(h) ? h : h_far
 end
 
 """

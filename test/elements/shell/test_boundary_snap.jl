@@ -75,7 +75,7 @@ _mesh_nodes(shells) = unique(Tuple(nd.position) for s in shells for nd in s.node
     build(lines; kw...) = Shell(nodes(outline), sec; holes = [hole], interior_constrained_lines = lines,
                                 edge_support_type = :free, target_edge_length = 0.5, kw...)
     @testset "perturbed inputs give the hand-rounded mesh ($name)" for (name, kw) in
-            (("Ruppert", (; refinement_edge_length = 0.25)), ("grid", (;)))
+            (("Ruppert", (; refinement_edge_length = 0.25, refinement_targets = exact)), ("grid", (;)))   # lines are refined only when listed as targets (B2 Gate A1, user 15 Dec 2026)
         a, b = build(exact; kw...), build(perturbed; kw...)
         @test _mesh_signature(a) == _mesh_signature(b)
         @test isapprox(sum(s.area for s in b), _loop_area(outline) - 0.36; rtol = 1e-12)
@@ -85,12 +85,13 @@ _mesh_nodes(shells) = unique(Tuple(nd.position) for s in shells for nd in s.node
     # Points within tol of each other are one vertex, so these build.
     near_ones(shells, p) = [q for q in _mesh_nodes(shells) if hypot(q[1] - p[1], q[2] - p[2]) <= 1e-6]
     @testset "a + junction: one stem 1e-16 m short, the other on the crossbar" begin
-        sh = build([[(0.0, 1.5), (4.0, 1.5)], [(2.0, 0.5), (2.0, prevfloat(1.5))],
-                    [(2.0, 1.5), (2.0, 1.9)]]; refinement_edge_length = 0.25)
+        plus = [[(0.0, 1.5), (4.0, 1.5)], [(2.0, 0.5), (2.0, prevfloat(1.5))], [(2.0, 1.5), (2.0, 1.9)]]
+        sh = build(plus; refinement_edge_length = 0.25, refinement_targets = plus)
         @test near_ones(sh, (2.0, 1.5)) == [(2.0, 1.5, 0.0)]
     end
     @testset "two seams meeting on a boundary edge, one end 1e-16 m off it" begin
-        sh = build([[(1.0, 1e-16), (1.0, 1.0)], [(1.0, 0.0), (2.0, 1.0)]]; refinement_edge_length = 0.25)
+        seams = [[(1.0, 1e-16), (1.0, 1.0)], [(1.0, 0.0), (2.0, 1.0)]]
+        sh = build(seams; refinement_edge_length = 0.25, refinement_targets = seams)
         @test near_ones(sh, (1.0, 0.0)) == [(1.0, 0.0, 0.0)]
     end
 
@@ -101,7 +102,7 @@ _mesh_nodes(shells) = unique(Tuple(nd.position) for s in shells for nd in s.node
         @test out[2] == [(2.0, 0.2), (2.0, 1.5), (2.0, 2.8)]
         @test out[3][end] == (2.0, 1.5)
         sh = Shell(nodes(outline), sec; interior_constrained_lines = lines, edge_support_type = :free,
-                   target_edge_length = 0.5, refinement_edge_length = 0.25)
+                   target_edge_length = 0.5, refinement_edge_length = 0.25, refinement_targets = lines)
         @test near_ones(sh, (2.0, 1.5)) == [(2.0, 1.5, 0.0)]
     end
 
@@ -123,7 +124,7 @@ _mesh_nodes(shells) = unique(Tuple(nd.position) for s in shells for nd in s.node
         @test p != lines[1][2]
         @test Asap._point_segment_distance(p, skew[3], skew[4]) <= 4eps(2.25)
         sh = Shell(nodes(skew), sec; interior_constrained_lines = lines, edge_support_type = :free,
-                   target_edge_length = 0.5, refinement_edge_length = 0.25)
+                   target_edge_length = 0.5, refinement_edge_length = 0.25, refinement_targets = lines)
         @test isapprox(sum(s.area for s in sh), _loop_area(skew); rtol = 1e-12)
     end
 

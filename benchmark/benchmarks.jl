@@ -187,6 +187,16 @@ let
     corners, msec, mkw = u8_floor_inputs()
     SUITE["mesh"] = BenchmarkGroup()
     SUITE["mesh"]["Shell(U-8 floor)"] = @benchmarkable Shell($corners, $msec; $mkw...)
+    # The size field's line targets and region far sizes (0033 D206, B2 Gate A1): the same
+    # floor with the columns and two column-line strips as targets, and the left quarter
+    # (no core) at a coarser far size.
+    strips = [[(0.0, 8.0), (48.0, 8.0)], [(0.0, 24.0), (48.0, 24.0)]]
+    sized = [ShellRegion([(0.0, 0.0), (12.0, 0.0), (12.0, 32.0), (0.0, 32.0)]; id = :west, family = :size),
+             ShellRegion([(12.0, 0.0), (48.0, 0.0), (48.0, 32.0), (12.0, 32.0)]; id = :east, family = :size,
+                         holes = mkw.holes)]
+    skw = merge(mkw, (refinement_targets = vcat(mkw.interior_nodes, strips), regions = sized,
+                      region_edge_length = [:west => 0.8]))
+    SUITE["mesh"]["Shell(U-8 floor, strips + region sizes)"] = @benchmarkable Shell($corners, $msec; $skw...)
 
     # ---- strip_split, one axis (A-47 3b-1): a 6 × 8 m bay and a concave 10-gon ------
     bsec = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-4u"m^4", 5e-5u"m^4", 2e-5u"m^4", 7850.0u"kg/m^3")

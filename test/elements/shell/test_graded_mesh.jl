@@ -37,27 +37,6 @@ using Random
         @test length(conn) == 2 * (length(xs)-1) * (length(ys)-1)
     end
     
-    @testset "_graded_spacing" begin
-        sp = Asap._graded_spacing(0.0, 10.0, [5.0], 1.0, 0.2, 2.0)
-        
-        # Should contain endpoints and target
-        @test sp[1] ≈ 0.0
-        @test sp[end] ≈ 10.0
-        @test 5.0 in sp
-        
-        # Spacing near target should be small (≤ ~2× h_near)
-        idx = findfirst(==(5.0), sp)
-        @test idx !== nothing
-        if idx !== nothing && idx > 1
-            @test sp[idx] - sp[idx-1] ≤ 0.5  # graded, so last step before target ≤ ~2×h_near
-        end
-        
-        # Multiple targets
-        sp2 = Asap._graded_spacing(0.0, 10.0, [2.0, 8.0], 1.0, 0.15, 1.5)
-        @test 2.0 in sp2
-        @test 8.0 in sp2
-    end
-    
     @testset "_uniform_spacing" begin
         sp = Asap._uniform_spacing(0.0, 6.0, 1.5)
         @test sp[1] ≈ 0.0
@@ -196,20 +175,29 @@ end
 @testset "Auto-detect refinement targets" begin
     sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
     
-    @testset "Pinned corners become targets" begin
+    @testset "Supports are not targets; refinement with no target throws" begin
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
         n2 = Node([6.0u"m", 0.0u"m", 0.0u"m"], :pinned)
         n3 = Node([6.0u"m", 6.0u"m", 0.0u"m"], :pinned)
         n4 = Node([0.0u"m", 6.0u"m", 0.0u"m"], :pinned)
         
-        # With refinement but no explicit targets → auto-detect from pinned corners
-        shells = Shell((n1, n2, n3, n4), sec;
+        # :auto takes interior nodes and patch centroids only (supports are not
+        # targets, as the docstring says; this testset was named "Pinned corners
+        # become targets" and passed only because a uniform mesh has > 48
+        # triangles too). With nothing to refine around, the requested refinement
+        # would do nothing, so it throws (B2 Gate A1, 15 Dec 2026); :none is the
+        # uniform mesh.
+        build(targets) = Shell((n1, n2, n3, n4), sec;
             target_edge_length = 1.0,
             refinement_edge_length = 0.2,
-            edge_support_type = :pinned  # corners are supported
-        )
-        
-        @test length(shells) > 48  # more than uniform because graded near corners
+            refinement_targets = targets,
+            edge_support_type = :pinned)
+        @test_throws ArgumentError build(:auto)
+        @test_throws ArgumentError build(Node[])
+        # :none: the refinement size is unused, so any value gives the same mesh.
+        sig(sh) = [Tuple(Tuple(nd.position) for nd in s.nodes) for s in sh]
+        @test sig(build(:none)) == sig(Shell((n1, n2, n3, n4), sec; target_edge_length = 1.0,
+            refinement_edge_length = 0.5, refinement_targets = :none, edge_support_type = :pinned))
     end
     
     @testset "Free edges — no corner refinement" begin

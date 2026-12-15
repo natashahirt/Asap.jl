@@ -552,50 +552,25 @@ function _near_constrained_line(
 end
 
 """
-    _sample_constrained_line_points(lines, spacing) -> Vector{Tuple{Float64,Float64}}
-
-Sample points along each polyline segment at roughly `spacing` intervals
-(endpoints included). Used as refinement targets so triangle quality stays good
-near constrained edges when Ruppert refinement is active.
-"""
-function _sample_constrained_line_points(
-    lines::Vector{Vector{Tuple{Float64, Float64}}},
-    spacing::Float64
-)
-    pts = Tuple{Float64, Float64}[]
-    spacing <= 0 && return pts
-    for line in lines
-        for i in 1:(length(line) - 1)
-            a, b = line[i], line[i + 1]
-            L = hypot(b[1] - a[1], b[2] - a[2])
-            L < 1e-12 && continue
-            nseg = max(1, ceil(Int, L / spacing))
-            for k in 0:nseg
-                t = k / nseg
-                push!(pts, (a[1] * (1 - t) + b[1] * t, a[2] * (1 - t) + b[2] * t))
-            end
-        end
-    end
-    return pts
-end
-
-"""
     _split_constrained_lines(lines, h) -> Vector{Vector{Tuple{Float64,Float64}}}
 
-Each polyline with every segment cut into equal pieces no longer than `h`, so the
+Each polyline with every segment cut into equal pieces no longer than `h` (a number, or
+the size field's far size at the segment's midpoint when `h` is a function of a point,
+0033 D206: a line's spacing follows the region it lies in), so the
 mesh (`Shell`'s Ruppert seed; `remesh_region`'s grid, which drops grid points near a
 constrained segment) has nodes along the line and not only at its vertices. A segment within 1e-9·h of a whole
 number of `h` is not cut again, so a line the caller already sampled at `h` is
 returned unchanged.
 """
-function _split_constrained_lines(lines::Vector{Vector{Tuple{Float64, Float64}}}, h::Float64)
+function _split_constrained_lines(lines::Vector{Vector{Tuple{Float64, Float64}}}, h)
     out = Vector{Tuple{Float64, Float64}}[]
     for line in lines
         isempty(line) && continue
         pts = [line[1]]
         for i in 1:(length(line) - 1)
             a, b = line[i], line[i + 1]
-            m = max(1, ceil(Int, hypot(b[1] - a[1], b[2] - a[2]) / h - 1e-9))
+            hs = h isa Real ? h : h(((a[1] + b[1]) / 2, (a[2] + b[2]) / 2))
+            m = max(1, ceil(Int, hypot(b[1] - a[1], b[2] - a[2]) / hs - 1e-9))
             for k in 1:(m - 1)
                 t = k / m
                 push!(pts, (a[1] * (1 - t) + b[1] * t, a[2] * (1 - t) + b[2] * t))
@@ -734,4 +709,69 @@ function region_triangles(shells::Vector{ShellTri3}, regions::Vector{ShellRegion
             "$([n.position for n in shells[e].nodes]) m is in none of its regions (assertion 4)"))
     end
     return out
+end
+
+"""
+    footprint_links(shells, column, outline; id = :footprint) -> Vector{RigidLink}
+
+The rigid column footprint (0002 D34 item 3; M2 plan A1): a fully rigid
+[`RigidLink`](@ref) from the column Node `column` (master) to every other node of
+`shells` inside or on the plan polygon `outline` (m), in the order the nodes first
+appear in `shells`. Pass them to `factor_stiffness(model; links)`; the column's stiffness
+is a grounded [`Spring`](@ref) on `column` (4EI/L from the columns above and below is the
+caller's).
+
+A column resize (A-190): after the footprint zone's nodes move to the new outline, call
+`footprint_links` again for the new outline, then `update!` the model and factor with the
+new links (`factor_stiffness(model; links)`). Order: zone move, re-link, `update!`.
+`refactor!` and `changed_solve` keep the factor's links; links from the first build leave
+the nodes the column grew over untied, a softer support and lower face moments, with no
+error. A change of the spring alone (the same outline) is a value change on the same
+factor pattern (`update!(model; values_only = true)` then `refactor!`, or `changed_solve`).
+
+`outline` must be on mesh edges (a `ShellPatch` or `ShellRegion` outline given to
+[`Shell`](@ref) is). Throws `ArgumentError`, naming the footprint, when `column` is not a
+node of `shells` or not inside `outline`, when a triangle crosses the outline, and when
+the triangles inside do not cover the polygon's area (to 1e-9 relative plus perimeter ×
+tol), so a footprint the mesh does not conform to is refused, never approximated. A node
+is on the outline within the mesh's snap tolerance (`_GEOM_RTOL` × the mesh's plan
+diagonal, as [`region_triangles`](@ref)). Plan coordinates: the mesh is a level floor.
+"""
+function footprint_links(shells::Vector{ShellTri3}, column::Node, outline::Vector{NTuple{2, Float64}};
+                         id::Symbol = :footprint)
+    name = "footprint_links ($id at $(column.position) m)"
+    isempty(shells) && throw(ArgumentError("$name: no shells"))
+    x0, y0 = minimum(first, outline), minimum(last, outline)
+    _check_polygon([(p[1] - x0, p[2] - y0) for p in outline], name)
+    xy(n) = (n.position[1], n.position[2])
+    xlo, xhi = extrema(n.position[1] for s in shells for n in s.nodes)
+    ylo, yhi = extrema(n.position[2] for s in shells for n in s.nodes)
+    tol = _GEOM_RTOL * hypot(xhi - xlo, yhi - ylo)
+    side(p) = _is_on_boundary_edge(p, outline, tol) ? 0 : _point_in_polygon(p, outline) ? 1 : -1
+    any(s -> any(n -> n === column, s.nodes), shells) || throw(ArgumentError(
+        "$name: the column Node is not a node of the shells"))
+    side(xy(column)) == 1 || throw(ArgumentError("$name: the column Node is not inside the outline $outline m"))
+    tied = Node[]
+    seen = Base.IdSet{Node}((column,))
+    A = 0.0
+    for (e, s) in enumerate(shells)
+        sides = map(n -> side(xy(n)), s.nodes)
+        any(==(1), sides) && any(==(-1), sides) && throw(ArgumentError(
+            "$name: triangle $e with nodes at $([n.position for n in s.nodes]) m crosses the outline; " *
+            "mesh the footprint outline as a patch or region outline"))
+        inside = any(==(1), sides) || (all(==(0), sides) &&
+            side(((xy(s.nodes[1])[1] + xy(s.nodes[2])[1] + xy(s.nodes[3])[1]) / 3,
+                  (xy(s.nodes[1])[2] + xy(s.nodes[2])[2] + xy(s.nodes[3])[2]) / 3)) == 1)
+        inside || continue
+        A += abs(_plan_twice_area(s)) / 2
+        for n in s.nodes
+            n in seen || (push!(seen, n); push!(tied, n))
+        end
+    end
+    perimeter = sum(k -> hypot(outline[mod1(k + 1, length(outline))][1] - outline[k][1],
+                               outline[mod1(k + 1, length(outline))][2] - outline[k][2]), eachindex(outline))
+    target = abs(_polygon_area(outline))
+    abs(A - target) <= 1e-9 * target + perimeter * tol || throw(ArgumentError(
+        "$name: the triangles inside cover $A m², the outline $target m²; the outline is not on mesh edges"))
+    return [RigidLink(column, n; id) for n in tied]
 end
