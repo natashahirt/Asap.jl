@@ -345,12 +345,13 @@ end
             ld = loads === nothing ? Asap.AbstractLoad[NodeForce(b, [0.0, 0.0, -1e3])] : loads(b, el)
             return Model([a, b], Element[el], ld)
         end
-        # stiffness: a NaN section, and a NaN geometric stiffness on a sound S
-        m = cant(Section(0.01, 200e9, 77e9, NaN, 2e-4, 1.5e-4, 7850.0)); process!(m)
-        @test occursin(r"non-finite entry \(NaN\) at global DOF \d+ \(node 2, id :tip\)", msg(() -> factor_stiffness(m)))
+        # stiffness: a NaN section is refused where it is built (A-34, user decision 15 Dec
+        # 2026); a NaN geometric stiffness on a sound S is refused by the factor
+        @test occursin("Section: Ix = NaN", msg(() -> Section(0.01, 200e9, 77e9, NaN, 2e-4, 1.5e-4, 7850.0)))
         m = cant(good); process!(m)
         kg = spzeros(m.nDOFs, m.nDOFs); kg[m.nodes[2].globalID[3], m.nodes[2].globalID[3]] = NaN
-        @test occursin("non-finite entry (NaN)", msg(() -> factor_stiffness(m; geometric_stiffness = kg)))
+        @test occursin(r"non-finite entry \(NaN\) at global DOF \d+ \(node 2, id :tip\)",
+                       msg(() -> factor_stiffness(m; geometric_stiffness = kg)))
         # refactor! in place checks the same way
         f = factor_stiffness(m; geometric_stiffness = spzeros(m.nDOFs, m.nDOFs))
         @test occursin("non-finite entry (NaN)", msg(() -> refactor!(f, m; geometric_stiffness = kg)))
