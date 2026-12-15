@@ -302,4 +302,25 @@
     ]
     
     @test norm(d_textbook .- d_converted) <= tol
+    @testset "Section and Material refuse bad properties, naming the field (A-34)" begin
+        msg(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : "not an ArgumentError" end
+        good = (A = 0.01, E = 200e9, G = 80e9, Ix = 8e-5, Iy = 3e-5, J = 2e-6, ρ = 7850.0)
+        sec(; kw...) = (p = merge(good, kw); Section(p.A, p.E, p.G, p.Ix, p.Iy, p.J, p.ρ))
+        for (f, bad) in ((:E, 0.0), (:E, -1.0), (:G, 0.0), (:A, -1e-3), (:Ix, -1.0),
+                         (:Iy, NaN), (:J, Inf), (:ρ, -1.0), (:E, NaN))
+            m = msg(() -> sec(; NamedTuple{(f,)}((bad,))...))
+            @test occursin("Section: $f = ", m)
+        end
+        # an exact zero area, inertia and density: legacy's inert placeholder (user, 15 Dec 2026)
+        @test sec(A = 0.0, Ix = 0.0, Iy = 0.0, J = 0.0, ρ = 0.0).A == 0.0
+        @test occursin("Ay = ", msg(() -> Section(good..., Ay = 0.0, Az = 1e-3)))
+        @test occursin("Az = ", msg(() -> Section(good..., Ay = 1e-3, Az = NaN)))
+        @test occursin("Ay = ", msg(() -> Section(good..., Ay = -Inf, Az = 1e-3)))
+        @test is_timoshenko(Section(good..., Ay = 1e-3, Az = 1e-3))
+        @test occursin("Material: E = ", msg(() -> Asap.Material(-2e11, 8e10, 7850.0, 0.3)))
+        @test occursin("Material: G = ", msg(() -> Asap.Material(2e11, NaN, 7850.0, 0.3)))
+        @test occursin("Material: ρ = ", msg(() -> Asap.Material(2e11, 8e10, -1.0, 0.3)))
+        @test occursin("Material: ν = ", msg(() -> Asap.Material(2e11, 8e10, 7850.0, 0.5)))
+        @test Asap.Material(2e11, 8e10, 0.0, 0.0).ρ == 0.0
+    end
 end
