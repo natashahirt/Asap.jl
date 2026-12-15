@@ -265,6 +265,26 @@ _fc_stiffer() = Section(2.0e-2, 200e9, 77e9, 3.0e-4, 1.5e-4, 6.0e-5, 7850.0)
             @test ucg[j] != uc[j]
         end
 
+        # A-102: the dense master system is Cholesky only. A K_G past the first elastic
+        # buckling load throws :indefinite naming a master DOF, as the uncondensed solve
+        # does (A-82); Bunch–Kaufman returned a displacement here.
+        Kbig = spzeros(mb.nDOFs, mb.nDOFs)
+        for mt in masters, c in 1:2
+            Kbig[mt.globalID[c], mt.globalID[c]] = -1.0e13
+        end
+        @test_throws AsapAnalysisError solve(mb, cases, links; geometric_stiffness = Kbig)
+        err = try solve_condensed(cond, mb, cases; geometric_stiffness = Kbig); nothing catch e; e end
+        @test err isa AsapAnalysisError && err.kind === :indefinite
+        @test !isempty(err.data.dofs) && all(in(cond.masters_full), err.data.dofs)
+        # F-1: a K_G entry outside the master block would be dropped; it throws instead.
+        Kout = copy(Kg)
+        g = first(setdiff(1:mb.nDOFs, cond.masters_full))   # a slave or support DOF
+        Kout[g, g] = -1.0
+        err = try solve_condensed(cond, mb, cases; geometric_stiffness = Kout); nothing catch e; e end
+        @test err isa ArgumentError && occursin("outside the master DOFs", err.msg)
+        Kout[g, g] = 0.0                          # a stored zero is not an entry K_G touches
+        @test solve_condensed(cond, mb, cases; geometric_stiffness = Kout) == ucg
+
         # Reuse across passes: `factor = cond.fact_II` at an unchanged stiffness is used
         # as is (no event); after a section change it is refactored in place with
         # symbolic reuse (`:refactor`) and equals a fresh condensation bitwise.

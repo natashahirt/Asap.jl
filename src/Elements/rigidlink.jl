@@ -346,6 +346,46 @@ function _condensation_factor!(model::Model, links::AbstractVector{RigidLink},
     return refactor!(factor, model)
 end
 
+"""Throw `ArgumentError` naming the first DOF pair where `Kg` has a nonzero entry
+outside the master block of `cond` (`solve_condensed` uses that block only; F-1)."""
+function _check_kg_masters(Kg::AbstractMatrix, cond, model::Model)
+    ism = falses(cond.nDOFs)
+    ism[cond.masters_full] .= true
+    S = sparse(Kg)
+    rows = rowvals(S); vals = nonzeros(S)
+    for j in axes(S, 2), k in nzrange(S, j)
+        i = rows[k]
+        (ism[i] && ism[j]) || iszero(vals[k]) || throw(ArgumentError(
+            "solve_condensed: geometric_stiffness has a nonzero entry ($(vals[k])) at DOFs " *
+            "($i, $j), outside the master DOFs of the condensation; only the master block is " *
+            "used, so the entry would be dropped. Put every DOF K_G touches among the masters."))
+    end
+    return nothing
+end
+
+"""Throw unless the dense Cholesky `F` of the master system `A` succeeded with every
+squared pivot at least [`PIVOT_RTOL`](@ref) of its diagonal (the sparse factor's test,
+`_small_pivots`): `:indefinite` with a geometric stiffness (`_throw_buckled`), else
+`:mechanism` (`_throw_mechanism`), naming the master DOF."""
+function _check_master_pivots(F::Cholesky, A::Symmetric, cond, model::Model, has_geometric::Bool)
+    all(isfinite, A) || throw(ArgumentError(
+        "solve_condensed: the master system has a non-finite entry; a section, spring or " *
+        "geometric-stiffness value is not finite."))
+    bad = Int[]
+    if !issuccess(F)
+        push!(bad, F.info)               # unpivoted: the failing column is the master position
+    else
+        @inbounds for j in axes(A, 1)
+            kd = A[j, j]
+            (kd > 0 ? F.U[j, j]^2 / kd : 0.0) < PIVOT_RTOL && push!(bad, j)
+        end
+    end
+    isempty(bad) && return nothing
+    dofs = cond.masters_full
+    has_geometric && _throw_buckled(model, dofs, bad)
+    _throw_mechanism(model, dofs, bad)
+end
+
 """
     solve_condensed(cond, model, cases; geometric_stiffness=nothing)
         -> Vector{Vector{Float64}}
@@ -354,7 +394,11 @@ Non-mutating multi-case solve on a precomputed [`RigidLinkCondensation`](@ref).
 
 `geometric_stiffness`, when given, is the same signed `nDOFs × nDOFs` story
 geometric stiffness `K_G` passed to [`solve`](@ref); only its master block is
-used (it must touch no non-master DOF). Each result is a full displacement vector
+used, and a nonzero entry outside it throws `ArgumentError` (register F-1). The dense
+master system `S_MM + K_GMM` is factored by Cholesky only: a non-positive pivot, or one
+below [`PIVOT_RTOL`](@ref), throws an [`AsapAnalysisError`](@ref) of kind `:indefinite`
+with K_G (the loads are at or beyond the first elastic buckling load; A-102) or
+`:mechanism` without, naming the master DOF and node. Each result is a full displacement vector
 (slaves included, `u = G u_retained`, in metres), identical to
 `solve(model, cases, links; geometric_stiffness=K_G, exclude_shells=...)` up to
 rounding. The internal factor and condensed loads are reused, so the only
@@ -386,11 +430,17 @@ function solve_condensed(cond::RigidLinkCondensation, model::Model,
         size(geometric_stiffness) == (cond.nDOFs, cond.nDOFs) || throw(DimensionMismatch(
             "geometric_stiffness is $(size(geometric_stiffness)); the model has " *
             "$((cond.nDOFs, cond.nDOFs))."))
+        _check_kg_masters(geometric_stiffness, cond, model)
         KgMM = Matrix(geometric_stiffness[cond.masters_full, cond.masters_full])
     end
-    # Tiny dense master system; factored once, reused across cases. A symmetric
-    # factorization handles both the SPD elastic case and an indefinite P-Δ block.
-    factA = factorize(Symmetric(cond.S_MM + KgMM))
+    # Tiny dense master system; factored once, reused across cases. Cholesky only (A-102,
+    # as A-82 for the sparse factor): with K_II positive definite, the retained S + K_G is
+    # positive definite exactly when this Schur complement is, so a failed factor or a
+    # pivot below PIVOT_RTOL means the loads are at or beyond the first elastic buckling
+    # load and throws `:indefinite`; without K_G it is a mechanism of the masters.
+    A_MM = Symmetric(cond.S_MM + KgMM)
+    factA = cholesky(A_MM; check = false)
+    _check_master_pivots(factA, A_MM, cond, model, geometric_stiffness !== nothing)
     fII = cond.fact_II
 
     K_IM = transpose(cond.K_MI)
