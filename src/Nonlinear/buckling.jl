@@ -65,15 +65,12 @@ function _solve_buckling_eigen(model::Model, Kg::AbstractMatrix{Float64}, n_requ
     K_sym = Symmetric(0.5 * (K_ff + K_ff'))
     Kg_sym = Symmetric(0.5 * (Kg_ff + Kg_ff'))
     
-    # Solve buckling eigenvalue problem: (K + λ·Kg)φ = 0
-    # Reformulate as standard eigenvalue problem: K⁻¹·(-Kg)·φ = (1/λ)·φ
-    # Then λ = 1/eigenvalue
-    
-    # Form K^-1 * (-Kg); a singular K or a non-finite matrix throws (fail loudly).
-    A = K_sym \ Matrix(-Kg_sym)
-    
-    # Solve standard eigenvalue problem
-    eigresult = eigen(A)
+    # Solve buckling eigenvalue problem: (K + λ·Kg)φ = 0, as the symmetric-definite pencil
+    # (−Kg)φ = μ·K·φ, μ = 1/λ (K positive definite on the free DOFs; LAPACK sygvd). The
+    # non-symmetric form eigen(K⁻¹(−Kg)) left eigenvector residuals up to ~1e-7 relative
+    # (its eigenvectors are only K-orthogonal); this one is backward stable, ~1e-15. A K
+    # that is not positive definite throws (fail loudly).
+    eigresult = eigen(Symmetric(-Kg_sym), K_sym)
     eigvals_raw = eigresult.values
     eigvecs_raw = eigresult.vectors
     
