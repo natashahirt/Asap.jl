@@ -92,6 +92,7 @@ include("test_helpers.jl")
         include("integration_and_api/test_factor_consumers.jl")
         include("integration_and_api/test_recovery_kernels.jl")
         include("integration_and_api/test_recovery_map.jl")
+        include("integration_and_api/test_recovery_free_body.jl")   # area F: rows = free-body cut (uses test_recovery_map fixtures)
         include("integration_and_api/test_recovery_map_shells.jl")   # A-8 piece 4
         include("integration_and_api/test_recovery_map_shell_plan.jl")   # G-3, C-5
         include("integration_and_api/test_cell_unit_basis.jl")        # A-17

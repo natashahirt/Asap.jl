@@ -508,7 +508,20 @@ VPoint(::Element{<:_FreeFixedBending}, P, L, x, frac) = VPoint_freefixed(P, L, x
 Fixed-free internal shear at `x` given point load `P` on beam length `L` at a point `frac × L`
 """
 function VPoint_fixedfree(P, L, x, frac)
-    - VPoint_freefixed(P, L, (L-x), 1-frac)
+    @assert 0 ≤ frac ≤ 1.
+    @assert 0 ≤ x ≤ L
+
+    a = frac * L
+    b = L - a
+
+    # The free-fixed reactions mirrored (a ↔ b): R2 at this beam's fixed start, R1 at its
+    # free end. Tested here as `x < a`, as every other release, so at the load's own
+    # station the row is the value just right of the load (mirroring the call through
+    # L − x took the left value, and its side depended on the rounding of L − x).
+    R1 = P*a^2/2/L^3 * (b + 2L)
+    R2 = P*b/2/L^3 * (3L^2 - b^2)
+
+    x < a ? R2 : -R1
 end
 
 VPoint(::Element{<:_FixedFreeBending}, P, L, x, frac) = VPoint_fixedfree(P, L, x, frac)
