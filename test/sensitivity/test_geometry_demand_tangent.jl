@@ -21,6 +21,14 @@ const _GM_H = 1e-6
 _gm_close(d, fd, D0, scale = 1.0) =
     isapprox(d, fd; rtol = 1e-6, atol = 1e-6 * maximum(abs, fd) + 1e-8 * maximum(abs, D0) / scale)
 
+"""The `:deflection` rows at their own scale (m, against forces in N), and live: the
+whole-matrix `_gm_close` would pass them on the forces' tolerance alone."""
+function _gm_close_defl(d, fd, D0, rows)
+    dr = findall(r -> r.quantity === :deflection, rows)
+    return maximum(abs, fd[dr, :]) > 1e-4 * maximum(abs, D0[dr, :]) &&
+           _gm_close(d[dr, :], fd[dr, :], D0[dr, :])
+end
+
 """Every member load type on `el`, the tributary load with a moment profile."""
 function _gm_member_loads(el; k = 1.0)
     return Asap.AbstractLoad[
@@ -32,7 +40,8 @@ function _gm_member_loads(el; k = 1.0)
 end
 
 """Force rows of every element at stations off every load breakpoint, a support's
-reactions and a free node's displacements."""
+reactions and a free node's displacements, then `:deflection` rows of every element
+(local and global, two stations; area F, derivatives_plan §4.3 item 3)."""
 function _gm_rows(m, support, free)
     rows = RecoveryRow[]
     for t in eachindex(m.frame_elements), ξ in (0.0, 0.37, 0.55, 0.81, 1.0), q in (:P, :Vy, :Vz, :T, :My, :Mz)
@@ -40,6 +49,9 @@ function _gm_rows(m, support, free)
     end
     append!(rows, [RecoveryRow(:reaction, support, k, 0.0) for k in 1:6])
     append!(rows, [RecoveryRow(:u, free, k, 0.0) for k in 1:6])
+    for t in eachindex(m.frame_elements), ξ in (0.37, 0.81), k in 1:6
+        push!(rows, RecoveryRow(:deflection, t, k, ξ))
+    end
     return rows
 end
 
@@ -144,6 +156,7 @@ end
         dU, dU_fd, dD, dD_fd, U, D0 = _gm_check(build, moves, seed)
         @test _gm_close(dU, dU_fd, U)
         @test _gm_close(dD, dD_fd, D0)
+        @test _gm_close_defl(dD, dD_fd, D0, build()[3])
         # The member rows carry most of the change (the test can fail on them alone).
         nf = count(r -> r.quantity in Asap._FORCE_ROWS, build()[3])
         @test maximum(abs, dD_fd[1:nf, :]) > 1e-3 * maximum(abs, D0)
@@ -260,10 +273,20 @@ end
         f = factor_stiffness(m)
         U = solve(f, load_matrix(m, f, basis))
         rm = recovery_map(m, f, rows, basis)
-        dU0 = zeros(length(f.dofs), length(basis), 1)
-        drow = recovery_map(m, f, [RecoveryRow(:deflection, 1, 3, 0.5)], basis)
-        @test_throws ArgumentError demand_tangent(m, f, drow, U, dU0, basis,
-                                                  [ParameterSeed(nodes = [m.nodes[3] => (1.0, 0.0, 0.0)])])
+        # Shell and cut rows are not differentiated yet (derivatives_plan §4.3 item 4).
+        ns = [Node([x, y, 0.0], x == 0.0 ? :fixed : :free) for x in (0.0, 1.0), y in (0.0, 1.0)]
+        sh = [ShellTri3((ns[1], ns[2], ns[4]), 0.2, 30e9, 0.2; ρ = 0.0), ShellTri3((ns[1], ns[4], ns[3]), 0.2, 30e9, 0.2; ρ = 0.0)]
+        sm = Model(vec(ns), sh, Asap.AbstractLoad[]); process!(sm)
+        sf = factor_stiffness(sm); sb = [Asap.AbstractLoad[AreaLoad(sh, 1.0)]]
+        sU = solve(sf, load_matrix(sm, sf, sb))
+        cut = ShellCut([2, 4], [1, 2], (1.0, 0.0, 0.0), (0.0, 1.0, 0.0))
+        sseed = [ParameterSeed(shells = [sh[1] => (; thickness = 0.01)])]
+        dU0 = zeros(length(sf.dofs), 1, 1)
+        for (rows_s, cuts) in (([RecoveryRow(:Mxx, 1, 0, 0.0)], ShellCut[]), ([RecoveryRow(:cut, 1, 1, 0.0)], [cut]))
+            srm = recovery_map(sm, sf, rows_s, sb; cuts)
+            @test_throws ArgumentError demand_tangent(sm, sf, srm, sU, dU0, sb, sseed)
+            @test_throws ArgumentError demand_adjoint(sm, sf, srm, sU, ones(1, 1), sb, sseed)
+        end
     end
 end
 
@@ -305,6 +328,7 @@ end
         @test maximum(abs, dD_fd) > 1e-3 * maximum(abs, D0)
         @test _gm_close(dU, dU_fd, U)
         @test _gm_close(dD, dD_fd, D0)
+        @test _gm_close_defl(dD, dD_fd, D0, build()[3])
     end
 
     @testset "segments of zero or uniform intensity keep their derivative" begin
@@ -329,6 +353,7 @@ end
         Up, Dp = _gm_UD((t, _) -> _gt_model(t, full; w0), h, nothing)
         @test _gm_close(dU[:, :, 1], (Up .- U) ./ h, U)
         @test _gm_close(dD[:, :, 1], (Dp .- D0) ./ h, D0)
+        @test _gm_close_defl(dD[:, :, 1], (Dp .- D0) ./ h, D0, rows)
     end
 
     @testset "with a node seed" begin
@@ -339,6 +364,7 @@ end
         dU, dU_fd, dD, dD_fd, U, D0 = _gm_check(buildn, nothing, seed)
         @test _gm_close(dU, dU_fd, U)
         @test _gm_close(dD, dD_fd, D0)
+        @test _gm_close_defl(dD, dD_fd, D0, buildn()[3])
     end
 
     @testset "a scalar seed is the pressure-only seed" begin
@@ -359,6 +385,7 @@ end
         Up, Dp = _gm_UD((t, _) -> _gt_model(t, dp), _GM_H, nothing)
         Um, Dm = _gm_UD((t, _) -> _gt_model(t, dp), -_GM_H, nothing)
         @test _gm_close(dD[:, :, 1], (Dp .- Dm) ./ 2_GM_H, Dp)
+        @test _gm_close_defl(dD[:, :, 1], (Dp .- Dm) ./ 2_GM_H, Dp, rows)
     end
 
     @testset "seed checks" begin
@@ -408,7 +435,7 @@ end
     @test maximum(abs, dD[nf .+ (1:6), :, 5] .- (rm.R * displacement_tangent(m, f, U, basis, seeds)[:, :, 5])[nf .+ (1:6), :]) > 0
     @test isapprox(g, ref; rtol = 1e-10)
     # Each term alone: weights on one row kind at a time.
-    for keep in (1:nf, nf .+ (1:6), nf .+ (7:12))
+    for keep in (1:nf, nf .+ (1:6), nf .+ (7:12), (nf + 13):length(rows))
         Wk = zero(W); Wk[keep, :] .= W[keep, :]
         gk = demand_adjoint(m, f, rm, U, Wk, basis, seeds)
         @test isapprox(gk, [sum(Wk .* dD[:, :, j]) for j in eachindex(seeds)];
@@ -420,6 +447,37 @@ end
     fd = (sum(W .* Dp) - sum(W .* Dm)) / 2_GM_H
     @test isapprox(g[1], fd; rtol = 1e-6)
     @test_throws DimensionMismatch demand_adjoint(m, f, rm, U, W[1:end - 1, :], basis, seeds)
-    drow = recovery_map(m, f, [RecoveryRow(:deflection, 1, 3, 0.5)], basis)
-    @test_throws ArgumentError demand_adjoint(m, f, drow, U, zeros(1, length(basis)), basis, seeds)
+end
+
+# Section seeds on `:deflection` rows (area F, derivatives_plan §4.3 item 3): central
+# differences of a rebuilt portal whose beam section moves by t·d, Bernoulli–Euler and
+# Timoshenko (the shear sag, `_add_shear_sag!`), fixed and released, every load type.
+const _GS_D = (; E = 2e9, G = 1e9, A = 1e-3, Ix = 1e-5, Iy = 2e-5, J = 1e-5, Ay = 1e-3, Az = 2e-3)
+
+function _gs_model(t = 0.0; timo = false, release = :fixedfixed)
+    n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([0.0, 0.0, 3.0], :free)
+    n3 = Node([5.0, 1.5, 3.2], :free);  n4 = Node([5.0, 1.5, 0.0], :fixed)
+    d = _GS_D
+    sec = Section(0.012 + t * d.A, 200e9 + t * d.E, 77e9 + t * d.G, 1.1e-4 + t * d.Ix,
+                  2.3e-4 + t * d.Iy, 1.6e-4 + t * d.J, 7850.0;
+                  Ay = timo ? 0.006 + t * d.Ay : Inf, Az = timo ? 0.005 + t * d.Az : Inf)   # Inf + t·d = Inf
+    c1, c2 = Element(n1, n2, _GM_COL), Element(n4, n3, _GM_COL)
+    beam = Element(n2, n3, sec; release)
+    loads = Asap.AbstractLoad[_gm_member_loads(beam)..., NodeForce(n3, [1.0e3, 0.0, 0.0])]
+    m = Model([n1, n2, n3, n4], Asap.FrameElement[c1, beam, c2], loads)
+    process!(m)
+    return m, [loads, loads[1:2]], _gm_rows(m, 1, 3)
+end
+
+@testset "deflection rows under section seeds" begin
+    @testset "$(timo ? "Timoshenko" : "Bernoulli–Euler"), $release" for timo in (false, true),
+            release in (:fixedfixed, :freefixed)
+        build(t = 0.0, _ = nothing) = _gs_model(t; timo, release)
+        d = timo ? _GS_D : Base.structdiff(_GS_D, (; Ay = 0, Az = 0))   # infinite on Bernoulli–Euler
+        seed(m) = ParameterSeed(frames = [m.frame_elements[2] => d])
+        dU, dU_fd, dD, dD_fd, U, D0 = _gm_check(build, nothing, seed)
+        @test _gm_close(dU, dU_fd, U)
+        @test _gm_close(dD, dD_fd, D0)
+        @test _gm_close_defl(dD, dD_fd, D0, build()[3])
+    end
 end

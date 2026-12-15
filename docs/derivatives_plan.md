@@ -255,10 +255,10 @@ TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membra
 | u, all DOFs | case | F IT, LS; A IA | F IT, LS, TF; A IA | F IT; A IA | F LS; A BT(2) | F GD¹; A untested | n/a |
 | U, solve DOFs | basis | F GD; A IA² | F BT; A BT | F —³; A —³ | F BT; A BT | F GD; A untested | n/a |
 | `:u` rows | basis | as U (R·dU, no partial) | | | | | n/a |
-| `:reaction` rows | basis | F GD; **A —** | F BT; **A —** | F —³; **A —** | F BT; **A —** | F GD; **A —** | n/a |
-| `:spring_force` rows | basis | F BT (R·dU; spring stiffness not a parameter); **A —** | same | same | same | same | n/a |
-| member force rows `:P … :Mz` | basis | F GD; **A —** | F BT, GD; **A —** | n/a (frame row) | F BT, GD; **A —** | F GD; **A —** | n/a |
-| `:deflection` rows | basis | **—** (throws) | **—** | n/a | **—** | **—** | n/a |
+| `:reaction` rows | basis | F GD; A GD⁷ | F BT; A GD | F —³; A untested³ | F BT; A GD | F GD; A untested | n/a |
+| `:spring_force` rows | basis | F BT (R·dU; spring stiffness not a parameter); A as U (Rᵀ W through the adjoint) | same | same | same | same | n/a |
+| member force rows `:P … :Mz` | basis | F GD; A GD | F BT, GD; A GD | n/a (frame row) | F BT, GD; A GD | F GD; A untested | n/a |
+| `:deflection` rows | basis | F GD⁸; A GD | F GD (Bernoulli–Euler and Timoshenko, fixed and released); A GD | n/a | F GD; A GD | F GD; A untested | n/a |
 | shell rows, k = 0 and k = 1 (A-109) | basis | **—** (throws) | n/a | **—** | **—**⁴ | n/a | n/a |
 | floor stiffness S (`condense_floor`) | — | F FT (horizontal floor, in-plane); **A —** | n/a | F FT; **A —** | n/a | n/a | F FT (closed form S(1)) |
 | floor load, floor recovery (`condense_floor_load`, `recover_floor_displacements`) | — | **—** | n/a | **—** | **—** | **—** | **—** |
@@ -279,6 +279,14 @@ TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membra
    the cost of a dot product per touched element (the eigenvector is its own adjoint).
 6. Parameters (the cell's vertices) are few and outputs (every edge load) many: forward
    is the cheaper direction.
+7. `demand_adjoint` (area F, item 2): Σ W ⊙ dD for every seed in one call, checked against
+   the tangent contracted with W (1e-10, each row kind alone) and central differences of
+   Σ W ⊙ D; it shares every partial with `demand_tangent` (one function per term).
+8. `:deflection` rows (area F, item 3): central differences in GD on every node-seed case,
+   the section-seed portal and the profile seeds, at the rows' own scale (m), not the
+   forces' (`_gm_close_defl`). Building it found that the tributary sag skipped a
+   zero-intensity segment whose derivative is nonzero; fixed with `_nonzero_part`, as the
+   fixed-end kernel already did (the existing "segments of zero intensity" case catches it).
 
 ### 4.2 Outputs and parameters the plan adds (all missing)
 

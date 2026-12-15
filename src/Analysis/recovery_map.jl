@@ -493,17 +493,20 @@ The value of member row `row` at `x = row.ξ · L` (written to `sc.xs[1]`): the
 function _member_row(row::RecoveryRow, el::Element, u_e::AbstractVector{Float64}, loads, sc)
     sc.xs[1] = row.ξ * el.length
     q = row.quantity
-    if q === :deflection
-        D = _deflections!(sc.dout, el, u_e, loads, sc.xs, sc.ws)
-        dx, dy, dz = D.Dx[1], D.Dy[1], D.Dz[1]
-        k = row.k
-        k == 4 && return dx
-        k == 5 && return dy
-        k == 6 && return dz
-        lx, ly, lz = el.LCS[1], el.LCS[2], el.LCS[3]
-        return dx*lx[k] + dy*ly[k] + dz*lz[k]
-    end
+    q === :deflection &&
+        return _deflection_entry(_deflections!(sc.dout, el, u_e, loads, sc.xs, sc.ws), row.k, el.R)
     return _force_entry(_internal_forces!(sc.fo, el, u_e, loads, sc.xs, sc.ws), q)
+end
+
+"""Entry `k` of a one-station deflection output `D`: local x, y, z for `k` 4–6, global
+X, Y, Z for `k` 1–3 through the rows of the element rotation `Rm` (its local axes, the
+rows of `el.LCS`)."""
+function _deflection_entry(D, k::Int, Rm::AbstractMatrix)
+    dx, dy, dz = D.Dx[1], D.Dy[1], D.Dz[1]
+    k == 4 && return dx
+    k == 5 && return dy
+    k == 6 && return dz
+    return dx * Rm[1, k] + dy * Rm[2, k] + dz * Rm[3, k]
 end
 
 """The `q` entry (`:P`, `:Vy`, `:Vz`, `:T`, `:My`, `:Mz`) of a one-station force output."""
@@ -581,10 +584,12 @@ displacements) is:
   (`_dual_magnitude`, G5b); the station `x = ξ·L_e`; through the production kernels
   (`_internal_forces_Ku!`, `accumulate_force!`). Its partial is the row's. A point
   load stays at its fraction of the member and a tributary profile at its normalised
-  breakpoints and widths unless the seed moves them.
+  breakpoints and widths unless the seed moves them;
+- `:deflection` rows: the same, through the deflection kernel (`_deflections!`,
+  `accumulatedisp!`) at the dual rotation, properties (the in-span sag's EI and shear
+  areas) and load data, the global components through the dual local axes.
 
-Throws `ArgumentError` for: `:deflection` rows (the in-span sag depends on EI; not
-implemented), shell rows (`∂Br/∂p` not implemented), a transverse move of one end of a member along global Y (its local axes
+Throws `ArgumentError` for: shell and `:cut` rows (`∂Br/∂p` not implemented), a transverse move of one end of a member along global Y (its local axes
 are not differentiable there, `_frame_dual_ends`), a profile seed that opens a
 zero-length segment, a magnitude seed on a zero-pressure `TributaryLoad`, a map not
 built at `f`'s stiffness state, and what the basis method of `displacement_tangent`
@@ -669,8 +674,6 @@ function _check_demand_sens(f::StiffnessFactor, rm::RecoveryMap, nb::Int, who::S
     size(rm.C, 2) == nb || throw(DimensionMismatch(
         "$who: the map's basis has $(size(rm.C, 2)) columns; basis has $nb."))
     for row in rm.rows
-        row.quantity === :deflection && throw(ArgumentError(
-            "$who: :deflection rows are not differentiated (the in-span sag depends on EI)."))
         row.quantity in _SHELL_ROWS && throw(ArgumentError(
             "$who: shell rows are not differentiated (their map Br depends on the section and the node positions)."))
         row.quantity === :cut && throw(ArgumentError(
@@ -691,7 +694,8 @@ dual numbers (`_dual_member`, `_dual_member_row`). The one source of these parti
 """
 function _foreach_member_partial(fn, model::Model, rm::RecoveryMap, X::Matrix{Float64},
                                  basis, s::ParameterSeed)
-    any(row -> row.quantity in _FORCE_ROWS, rm.rows) || return nothing
+    ismember(q) = q in _FORCE_ROWS || q === :deflection
+    any(row -> ismember(row.quantity), rm.rows) || return nothing
     els = model.frame_elements
     nb = length(basis)
     by_el = [[AbstractLoad[] for _ in eachindex(els)] for _ in 1:nb]
@@ -702,11 +706,12 @@ function _foreach_member_partial(fn, model::Model, rm::RecoveryMap, X::Matrix{Fl
     buf = _FrameKBuffers(Td)
     sc = (ws = (a = zeros(Td, 12), b = zeros(Td, 12), Te = zeros(12, 12)), Ku = zeros(Td, 12),
           xs = zeros(Td, 1), fo = (P = zeros(Td, 1), Vy = zeros(Td, 1), Vz = zeros(Td, 1),
-                                   T = zeros(Td, 1), My = zeros(Td, 1), Mz = zeros(Td, 1)))
+                                   T = zeros(Td, 1), My = zeros(Td, 1), Mz = zeros(Td, 1)),
+          dout = (Dx = zeros(Td, 1), Dy = zeros(Td, 1), Dz = zeros(Td, 1)))
     idx = _SeedIndex(s)
     members = IdDict{Element, Any}()               # dual K, rotation and properties, per element
     for (r, row) in enumerate(rm.rows)
-        row.quantity in _FORCE_ROWS || continue
+        ismember(row.quantity) || continue
         el = els[row.target]::Element
         moved = haskey(idx.frames, el) || _seed_of(idx, el.nodeStart) != _ZERO3 ||
                 _seed_of(idx, el.nodeEnd) != _ZERO3
@@ -750,13 +755,16 @@ function _dual_member(el::Element, idx::_SeedIndex, buf::_FrameKBuffers{Td}) whe
     return (K = K, Rm = Rm, ep = ep)
 end
 
-"""Member force row `row` of `el` in dual numbers: the force kernel on `K·u_e` at the
-station `ξ·L`, with the loads `loads` at their dual data (`_dual_magnitude`)."""
+"""Member row `row` of `el` in dual numbers at the station `ξ·L`, with the loads `loads`
+at their dual data (`_dual_magnitude`): a force row is the force kernel on `K·u_e`, a
+`:deflection` row the deflection kernel at the dual rotation and properties."""
 function _dual_member_row(row::RecoveryRow, el::Element, g, u_e::AbstractVector{Float64},
                           loads, idx::_SeedIndex, sc)
-    mul!(sc.Ku, g.K, u_e)
     sc.xs[1] = row.ξ * g.ep.L
     magof(l) = _dual_magnitude(l, get(idx.loads, l, _ZERO_LOAD_SEED), idx)
+    row.quantity === :deflection && return _deflection_entry(
+        _deflections!(sc.dout, el, u_e, loads, sc.xs, sc.ws, g.Rm, g.ep, magof), row.k, g.Rm)
+    mul!(sc.Ku, g.K, u_e)
     F = _internal_forces_Ku!(sc.fo, el, sc.Ku, loads, sc.xs, sc.ws, g.Rm, g.ep, magof)
     return _force_entry(F, row.quantity)
 end

@@ -18,18 +18,22 @@ caller's [`_frame_scratch`](@ref).
    the transverse sag, and the axial stretch `∫₀ˣ N/(EA)` of the load's axial field
    (axial ends are always fixed-fixed, so the axial field is the one the force kernel
    reports; register A-94).
+
+Generic in the number type, as [`_internal_forces_Ku!`](@ref): `demand_tangent` passes
+the rotation `Rm`, the properties `ep` and `magof` (each load's data, the form of
+[`_load_magnitude`](@ref)) in dual numbers, with `u_e` fixed; `out`, `ws.a` are then dual.
 """
 function _deflections!(out, element::Element, u_e::AbstractVector{Float64},
-                       loads, xs::AbstractVector{Float64}, ws)
-    ul = mul!(ws.a, element.R, u_e)
+                       loads, xs::AbstractVector, ws, Rm::AbstractMatrix = element.R,
+                       ep::ElementProps = ElementProps(element), magof = _load_magnitude)
+    ul = mul!(ws.a, Rm, u_e)
     Te = _member_Te!(ws, element, "deflections")
     Te === nothing || lmul!(UnitUpperTriangular(Te), ul)
     mask = etype2DOF[typeof(element)]
     @inbounds for i in 1:12
         ul[i] *= mask[i]
     end
-    L = element.length
-    ep = ElementProps(element)
+    L = ep.L
     Φy, Φz = _shear_params(ep)
     release_end_rotations!(ul, element, L, (Φy, Φz))
 
@@ -45,7 +49,7 @@ function _deflections!(out, element::Element, u_e::AbstractVector{Float64},
     end
 
     for load in loads
-        accumulatedisp!(load, xs, out.Dx, out.Dy, out.Dz, ep)
+        accumulatedisp!(load, xs, out.Dx, out.Dy, out.Dz, ep, magof)
     end
     return out
 end
@@ -130,15 +134,14 @@ Add the span displacements of a line load on its element to `Dx` (axial), `Dy`, 
 """
 function accumulatedisp!(
     load::LineLoad{R}, 
-    xvals::AbstractVector{Float64}, 
-    Dx::Vector{Float64},
-    Dy::Vector{Float64},
-    Dz::Vector{Float64},
-    ep::ElementProps) where {R}
+    xvals::AbstractVector, 
+    Dx::AbstractVector,
+    Dy::AbstractVector,
+    Dz::AbstractVector,
+    ep::ElementProps,
+    magof = _load_magnitude) where {R}
 
-    v1 = load.value[1]
-    v2 = load.value[2]
-    v3 = load.value[3]
+    v1, v2, v3 = magof(load)
     wx, wy, wz = _to_local_flip_yz(ep.Rv, v1, v2, v3)
     el = load.element::Element{R}   # concrete: the release kernels dispatch statically
 
@@ -168,17 +171,15 @@ Add the span displacements of a point load on its element to `Dx` (axial), `Dy`,
 """
 function accumulatedisp!(
     load::PointLoad{R}, 
-    xvals::AbstractVector{Float64}, 
-    Dx::Vector{Float64},
-    Dy::Vector{Float64},
-    Dz::Vector{Float64},
-    ep::ElementProps) where {R}
+    xvals::AbstractVector, 
+    Dx::AbstractVector,
+    Dy::AbstractVector,
+    Dz::AbstractVector,
+    ep::ElementProps,
+    magof = _load_magnitude) where {R}
 
     frac = load.position
-
-    v1 = load.value[1]
-    v2 = load.value[2]
-    v3 = load.value[3]
+    v1, v2, v3 = magof(load)
     px, py, pz = _to_local_flip_yz(ep.Rv, v1, v2, v3)
     el = load.element::Element{R}   # concrete: the release kernels dispatch statically
 
@@ -219,26 +220,29 @@ end, so a jump there adds nothing. On a Timoshenko member, the shear change
 """
 function accumulatedisp!(
     load::TributaryLoad{R}, 
-    xvals::AbstractVector{Float64}, 
-    Dx::Vector{Float64},
-    Dy::Vector{Float64},
-    Dz::Vector{Float64},
-    ep::ElementProps) where {R}
+    xvals::AbstractVector, 
+    Dx::AbstractVector,
+    Dy::AbstractVector,
+    Dz::AbstractVector,
+    ep::ElementProps,
+    magof = _load_magnitude) where {R}
 
     element = load.element::Element{R}
     L = ep.L
+    mag = magof(load)
 
     d1, d2, d3 = load.direction
     ux, uy, uz = _to_local_flip_yz(ep.Rv, d1, d2, d3)
-    w = intensities(load)
-    positions = load.positions
+    w = mag.widths .* mag.pressure
+    positions = mag.positions
+    z = zero(promote_type(typeof(L), eltype(w), eltype(positions)))
 
     # Axial: N = ux(Ra − F(x)) (the force kernel's field), u = ∫₀ˣ N/EA = ux(Ra·x − Fm(x))/EA.
     if !iszero(ux)
-        RxA, _, _ = _trib_span(L, positions, w, 0.0)    # own name: `Ra` below is captured
+        RxA, _, _ = _trib_span(L, positions, w, z)      # own name: `Ra` below is captured
         @inbounds for j in eachindex(xvals)
             x = xvals[j]
-            Dx[j] += ux * (RxA * x - _trib_partials(L, positions, w, x, 0.0)[2]) / (ep.E * ep.A)
+            Dx[j] += ux * (RxA * x - _trib_partials(L, positions, w, x, z)[2]) / (ep.E * ep.A)
         end
     end
 
@@ -251,8 +255,8 @@ function accumulatedisp!(
             fy(ξ) = (ya + (yb - ya) * (ξ - a) / (b - a)) * DPoint(element, 1.0, L, x, ξ / L, ep.E, ep.Ix)
             fz(ξ) = (za + (zb - za) * (ξ - a) / (b - a)) * DPoint(element, 1.0, L, x, ξ / L, ep.E, ep.Iy)
             mid = clamp(x, a, b)
-            Dy[j] -= _gauss3_integral(fy, a, mid) + _gauss3_integral(fy, mid, b)
-            Dz[j] -= _gauss3_integral(fz, a, mid) + _gauss3_integral(fz, mid, b)
+            Dy[j] -= _gauss3_integral(fy, a, mid, z) + _gauss3_integral(fy, mid, b, z)
+            Dz[j] -= _gauss3_integral(fz, a, mid, z) + _gauss3_integral(fz, mid, b, z)
         end
     end
     for i in 1:(length(positions) - 1)
@@ -260,24 +264,26 @@ function accumulatedisp!(
         b = positions[i + 1] * L
         (b - a) < 1e-12 && continue
         wa, wb = w[i], w[i + 1]
-        (abs(wa) + abs(wb)) < 1e-12 && continue
+        # A ~zero segment is skipped only if its derivative is zero too (`_nonzero_part`).
+        ((abs(wa) + abs(wb)) < 1e-12 && !_nonzero_part(wa) && !_nonzero_part(wb)) && continue
         sag!(a, b, uy * wa, uy * wb, uz * wa, uz * wb)
     end
     Φ = _shear_params(ep)
     shear = !(iszero(Φ[1]) && iszero(Φ[2]))
     if shear
-        Ra, mA, mB = _trib_span(L, positions, w, 0.0)
-        _add_shear_sag!(xvals, Dy, Dz, R, mA, mB, x -> Ra * x - _trib_partials(L, positions, w, x, 0.0)[2],
+        Ra, mA, mB = _trib_span(L, positions, w, z)
+        _add_shear_sag!(xvals, Dy, Dz, R, mA, mB, x -> Ra * x - _trib_partials(L, positions, w, x, z)[2],
                         uy, uz, ep, Φ)
     end
-    mpos = load.moment_positions
+    mpos, ms, p = mag.moment_positions, mag.moments, mag.pressure
     isempty(mpos) && return nothing
     if shear
         # A couple carries a constant shear (V = V_eq ∓ m), whose shear sag is linear and
         # vanishes with v(0) = v(L) = 0; only the end-moment change bends the member. The
         # couple's fields are −1 × the form of `_add_shear_sag!` (`_accumulate_couple!`).
-        _, _, eAy, eBy, eAz, eBz, _ = _couple_ends(R, ep.Rv, mpos, load.moments, load.pressure, L, Φ, 0.0)
-        _, _, bAy, bBy, bAz, bBz, _ = _couple_ends(R, ep.Rv, mpos, load.moments, load.pressure, L, (0.0, 0.0), 0.0)
+        zc = zero(promote_type(typeof(z), eltype(eltype(ms)), typeof(p), eltype(ep.Rv)))
+        _, _, eAy, eBy, eAz, eBz, _ = _couple_ends(R, ep.Rv, mpos, ms, p, L, Φ, zc)
+        _, _, bAy, bBy, bAz, bBz, _ = _couple_ends(R, ep.Rv, mpos, ms, p, L, (zero(Φ[1]), zero(Φ[2])), zc)
         @inbounds for j in eachindex(xvals)
             Dy[j] += _end_moment_sag(eAy - bAy, eBy - bBy, xvals[j], L) / (ep.E * ep.Ix)
             Dz[j] += _end_moment_sag(eAz - bAz, eBz - bBz, xvals[j], L) / (ep.E * ep.Iy)
@@ -285,7 +291,7 @@ function accumulatedisp!(
     end
     for k in 0:length(mpos)
         # `Δy` (`Δz`) adds `+Δ·DPoint` (the sign rules of `_fem_spread!`): direction −1.
-        a, b, Δy, Δz, _, _ = _couple_piece(ep.Rv, mpos, load.moments, load.pressure, L, k)
+        a, b, Δy, Δz, _, _ = _couple_piece(ep.Rv, mpos, ms, p, L, k)
         if b > a
             q = 1 / (b - a)
             sag!(a, b, -Δy * q, -Δy * q, -Δz * q, -Δz * q)
@@ -300,16 +306,16 @@ function accumulatedisp!(
 end
 
 """
-    _gauss3_integral(f, lo, hi) -> Float64
+    _gauss3_integral(f, lo, hi, z = 0.0) -> typeof(z)
 
 Three-point Gauss–Legendre integral of `f` over `[lo, hi]`; exact for a
-polynomial of degree ≤ 5.
+polynomial of degree ≤ 5. `z`: the zero of `f`'s number type (dual in the tangents).
 """
-@inline function _gauss3_integral(f, lo, hi)
-    hi - lo < 1e-15 && return 0.0
+@inline function _gauss3_integral(f, lo, hi, z = 0.0)
+    hi - lo < 1e-15 && return z
     h = (hi - lo) / 2
     m = (hi + lo) / 2
-    s = 0.0
+    s = z
     @inbounds for k in 1:3
         s += _GAUSS3_W[k] * f(m + h * _GAUSS3_ξ[k])
     end

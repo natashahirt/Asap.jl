@@ -182,7 +182,9 @@ const _BT_NAMES = (:A_beam, :E_beam, :Ix_col, :Iy_col, :w_z, :p_trib, :F_x, :P_y
 
     @testset "refusals" begin
         drow = recovery_map(m, f, [RecoveryRow(:deflection, 2, 3, 0.5)], basis)
-        @test_throws ArgumentError demand_tangent(m, f, drow, U, dU, basis, seeds)
+        # Differentiated since area F (derivatives_plan §4.3 item 3; checked against central
+        # differences in test_geometry_demand_tangent.jl): accepted, no longer refused.
+        @test size(demand_tangent(m, f, drow, U, dU, basis, seeds)) == (1, size(dU, 2), size(dU, 3))
         @test_throws DimensionMismatch demand_tangent(m, f, rm, U, dU[:, :, 1:2], basis, seeds)
         @test_throws DimensionMismatch displacement_tangent(m, f, U[:, 1:2], basis, seeds)
         stray = NodeForce(m.nodes[3], [1.0, 0.0, 0.0])

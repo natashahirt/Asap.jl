@@ -27,7 +27,7 @@ With Φ = 0: 3(v₂ − v₁)/(2L) − θ_other/2, the Bernoulli–Euler zero-cu
 `Φ`: the tuple `(Φy, Φz)` from [`_shear_params`](@ref) (zeros for Bernoulli–Euler): Φy for the local xy plane, Φz for xz, where
 the rotation is `-ul[5]` (`-ul[11]` at the end).
 """
-function release_end_rotations!(ul::AbstractVector{Float64}, element::Element{R}, L::Real,
+function release_end_rotations!(ul::AbstractVector, element::Element{R}, L::Real,
                                 Φ) where {R}
     R === FixedFixed && return ul
     start_rel = R <: Union{_FreeFixedBending, FreeFree, Joist}
