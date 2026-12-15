@@ -401,12 +401,12 @@ let
     end
 end
 
-# ---------------------------------------------------------------- C-1: thick skew plate
+# ---------------------------------------------------------------- A-104: thick skew plate
 # Why ρ3 of the soft-supported skew plate dips at t/L = 1/100 (area C, 15 Dec 2026; ~3 min,
 # N up to 1024). Predictions written before the run: a soft-support boundary layer (width
 # ~ t) makes the dip collapse on h/t and vanish under a clamped or hard support; a corner
 # singularity does not move with t; an element defect also slows the clamped and hard cases.
-println("\n### C-1: ρ3 of w (and of c) against h/t\n")
+println("\n### A-104: ρ3 of w (and of c) against h/t\n")
 let
     ρw(f, N) = (a = f(N); b = f(2N); c = f(4N); ((a.w - b.w) / (b.w - c.w), (a.c - b.c) / (b.c - c.c)))
     memo(f) = (d = Dict{Int, Any}(); N -> get!(() -> f(N), d, N))

@@ -59,7 +59,7 @@ include("mitc3plus_problems.jl")
         end
         # W5: normalised compliance non-increasing as t decreases, on its first meshes
         # (N ≤ 64). True of the exact plate, not a theorem of the MITC form: at N = 128,
-        # pattern (a), c(1/10,000) exceeds c(1/1000) by 3.1e-6 relative (register C-2).
+        # pattern (a), c(1/10,000) exceeds c(1/1000) by 3.1e-6 relative (register A-105).
         for p in (:a, :b), N in Ns[1:end-1]
             c1, c2, c3 = (run[(p, t, N)].c for t in TS)
             @test c1 >= c2 * (1 - 1e-12) && c2 >= c3 * (1 - 1e-12)
@@ -76,15 +76,16 @@ include("mitc3plus_problems.jl")
 
     @testset "60° skew plate ([2014] Fig. 9): order 1 expected (corner singularity)" begin
         # [2014] gives no rate for this plate (Fig. 10, PDF p. 7, a plot); the order-1 window
-        # is ENGINEERING JUDGMENT (report §1). It holds outside the soft-support layer
-        # transition, 1 < h/t < 5 (h = 2L/N): restated by the user, 15 Dec 2026 (register
-        # C-1). The support holds u_z only ([2014] PDF p. 8), so a thick plate has a boundary
-        # layer of width ~ t; ρ3 dips to 1.35–1.6 while h/t ≈ 1.5–3 for every t and recovers
-        # below h ≈ t (C-1 study, report §3). The element is not the cause: next testset.
-        # Inside the transition only convergence is asserted (ρ3 > 1: the differences shrink).
+        # is ENGINEERING JUDGMENT (report §1). It holds where the soft-support layer is far
+        # below the mesh, h/t ≥ 5 (h = 2L/N); for h/t < 5 only convergence is asserted (ρ3 > 1:
+        # the differences shrink). User, 15 Dec 2026 (register A-104). The support holds u_z
+        # only ([2014] PDF p. 8), so a thick plate has a boundary layer of width ~ t: ρ3 dips
+        # to 1.35–1.6 at h/t ≈ 1.5–3 for every t, and once the layer is resolved (h/t ≤ 1) it
+        # rises above the order-1 window (3.21 at t/L = 1/50, h/t = 0.39) (A-104 study,
+        # report §3). The element is not the cause: next testsets.
         Ns = (8, 16, 32, 64, 128, 256)
         run = Dict((t, N) => skew_run(N, t) for t in TS for N in Ns)
-        layer(t, N) = 1 < 2P5_L / N / t < 5
+        layer(t, N) = 2P5_L / N / t < 5
         for t in TS, N in (16, 32, 64)
             ρ = ρ3(N -> run[(t, N)].w, N)
             if layer(t, N)
@@ -94,7 +95,7 @@ include("mitc3plus_problems.jl")
             end
         end
         # C₁ from successive differences: |w_N − w_2N|·N/|w_256| = C₁(1 − 2^-p), compared
-        # across the thicknesses outside the transition at N.
+        # across the thicknesses with h/t ≥ 5 at N.
         for N in (32, 64, 128)
             C = [abs(run[(t, N)].w - run[(t, 2N)].w) * N / abs(run[(t, 256)].w) for t in TS if !layer(t, N)]
             @test length(C) >= 2 && maximum(C) / minimum(C) <= 2.0
@@ -105,7 +106,7 @@ include("mitc3plus_problems.jl")
         end
     end
 
-    @testset "t/L = 1/100 converges at order 2 without a soft support (C-1)" begin
+    @testset "t/L = 1/100 converges at order 2 without a soft support (A-104)" begin
         # [2014] Eq. (21), PDF p. 7: E_h ≅ C h^k, k = 2, so ρ3 = 4 asymptotically; window
         # [3, 5] as W1. Square quarter, hard simple support (u_z and the rotation along the
         # edge fixed; symmetry at x, y = L), and the 60° skew plate clamped: neither has the
@@ -122,6 +123,31 @@ include("mitc3plus_problems.jl")
         end
         for N in (16, 32)
             @test 3 <= ρ3(n -> sk[n], N) <= 5        # measured 4.42, 4.22
+        end
+    end
+
+    @testset "slab proportions, span/t = 30 (A-104)" begin
+        # Spans are 2L (square plate, skew edge), t = 2L/30. Clamped square, hard-supported
+        # square and clamped skew converge at order 2 ([2014] Eq. (21), PDF p. 7; window
+        # [3, 5] as W1). With the soft support (u_z only) the mesh sizes of a real slab lie in
+        # the layer transition (h/t = 3.75 at N = 8), so only convergence is asserted there.
+        t = 2P5_L / 30
+        hard(x, y, z = 0.0; L = P5_L, tol = 1e-9) =
+            [d for (d, on) in ((3, x < tol || y < tol), (4, x < tol || abs(y - L) < tol), (5, y < tol || abs(x - L) < tol)) if on]
+        soft(x, y, z = 0.0; L = P5_L, tol = 1e-9) =
+            [d for (d, on) in ((3, x < tol || y < tol), (4, abs(y - L) < tol), (5, abs(x - L) < tol)) if on]
+        clamped(x, y, z = 0.0) = isempty(skew_bc(x, y)) ? Int[] : [3, 4, 5]
+        wc(m, bc, x, y) = (u = p5_solve(m, t; bc)[1]; u[6(p5_node(m, x, y) - 1) + 3])
+        Ns = (8, 16, 32, 64, 128)
+        sq(bc) = Dict(N => wc(clamped_mesh(N), bc, P5_L, P5_L) for N in Ns)
+        sk(bc) = Dict(N => wc(skew_mesh(N), bc, 1.5P5_L, sind(60) * P5_L) for N in Ns)
+        for (w, measured) in ((sq(clamped_bc), (4.17, 3.91)), (sq(hard), (4.09, 4.03)), (sk(clamped), (4.02, 3.87)))
+            for N in (8, 16)
+                @test 3 <= ρ3(n -> w[n], N) <= 5     # measured: see the tuple
+            end
+        end
+        for w in (sq(soft), sk(skew_bc)), N in (8, 16, 32)
+            @test ρ3(n -> w[n], N) > 1               # square 1.57–2.34, skew 1.73–2.25
         end
     end
 

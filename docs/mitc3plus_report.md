@@ -297,13 +297,13 @@ w₂₅₆ by 3.6e-7 relative, so not round-off), which contaminated e(N)/e(2N).
 reference, ρ3(N) = (w_N − w_2N)/(w_2N − w_4N) = 2^p, windows unchanged: every clamped
 window passes (ρ3(32) = 3.79 for (a), 1/10,000), and the thin skew plates pass. The thick
 skew plate (1/100) does not: ρ3 = 1.45 (N = 64) and 1.53 (N = 128, from an N = 512 run),
-order ≈ 0.6, and its C₁ spread is 2.10; kept broken (register C-1). M3 is replaced by the
+order ≈ 0.6, and its C₁ spread is 2.10; kept broken (register A-104). M3 is replaced by the
 d² law ([2014] Table 3, PDF p. 5: twist ∝ d²; measured r(1e-2)/r(1e-3) = 99.6,
 r(1e-3)/r(1e-4) = 100.0) and |r| ≤ 1e-3 at production d (2.7e-7). W5 holds at N ≤ 64 only:
-at N = 128 (a), c(1/10,000) > c(1/1000) by 3.1e-6 (register C-2). Mutations: kĉ × 2 fails 2,
+at N = 128 (a), c(1/10,000) > c(1/1000) by 3.1e-6 (register A-105). Mutations: kĉ × 2 fails 2,
 tying point (D) at 1/3 + d fails 9, d = 1/100 fails 44.
 
-**C-1 study (15 Dec 2026; `mitc3plus_report_study.jl` "C-1"; predictions written before the
+**A-104 study (15 Dec 2026; `mitc3plus_report_study.jl` "A-104"; predictions written before the
 run).** The slow thick skew plate is the boundary layer of the soft support ([2014] PDF
 p. 8: u_z = 0 only, rotations free), not the obtuse corner and not the element:
 - Soft skew, t/L (edge 2L) = 1/50 … 1/1000: ρ3(w) falls from about 2.9 and bottoms out at
@@ -319,11 +319,19 @@ p. 8: u_z = 0 only, rotations free), not the obtuse corner and not the element:
 New test "t/L = 1/100 converges at order 2 without a soft support": square hard (N = 8, 16)
 and skew clamped (N = 16, 32), window [3, 5] from [2014] Eq. (21) (PDF p. 7, k = 2), as W1.
 Mutations: bubble term of the shear tying dropped fails 2 of 4, tying point (C) at
-(1/3, 1/3) fails 4 of 4. **Skew window restated (user, 15 Dec 2026, register C-1):** ρ3 ∈ [1.6, 3] and the C₁
-spread ≤ 2 hold outside the soft-support transition 1 < h/t < 5; inside it the test
-asserts only ρ3 > 1 (still converging). No test is broken now (102 pass). The bounds 1 and 5
-are ENGINEERING JUDGMENT from the study (dip below 1.6 seen at h/t = 1.56–3.12). Mutation:
-shear bubble dropped fails 9 of 18 skew checks, tying point (C) at (1/3, 1/3) fails 9 of 18.
+(1/3, 1/3) fails 4 of 4. **Skew window restated (user, 15 Dec 2026, register A-104):** ρ3 ∈ [1.6, 3] and the C₁
+spread ≤ 2 hold where h/t ≥ 5; for h/t < 5 the test asserts only ρ3 > 1 (still converging).
+(First stated as "outside 1 < h/t < 5"; corrected the same day: once the layer is resolved,
+h/t ≤ 1, the rate rises above the window, ρ3 = 3.21 at 1/50, h/t = 0.39; no test point had
+h/t ≤ 1, so no result changed.) No test is broken now. The bound 5 is ENGINEERING JUDGMENT
+from the study. Mutations: shear bubble dropped and tying point (C) at (1/3, 1/3) each fail
+9 of 18 skew checks.
+
+**Slab proportions (A-104, 15 Dec 2026).** Span/t = 30 (t = 2L/30), N = 4…128: clamped square
+ρ3 = 4.17, 3.91, 3.97, 4.01 (N = 8…64), hard square 4.09, 4.03, 4.01, 4.01, clamped skew
+4.02, 3.87, 3.89, 3.95: order 2 from N = 8. Soft support: square 1.93, 1.57, 2.34, 3.30, 3.78
+(N = 4…64), skew 2.75, 2.25, 1.73, 2.18, 3.02: the dip at h/t ≈ 2 lies at real slab meshes
+and recovers below h ≈ t. Span/t = 60: the same pattern. Test "slab proportions, span/t = 30".
 
 No run crashed. The full study ran twice (second run added D1–D3); tables identical.
 
