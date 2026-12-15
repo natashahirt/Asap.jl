@@ -710,3 +710,61 @@ function region_triangles(shells::Vector{ShellTri3}, regions::Vector{ShellRegion
     end
     return out
 end
+
+"""
+    footprint_links(shells, column, outline; id = :footprint) -> Vector{RigidLink}
+
+The rigid column footprint (0002 D34 item 3; M2 plan A1): a fully rigid
+[`RigidLink`](@ref) from the column Node `column` (master) to every other node of
+`shells` inside or on the plan polygon `outline` (m), in the order the nodes first
+appear in `shells`. Pass them to `factor_stiffness(model; links)`; the column's stiffness
+is a grounded [`Spring`](@ref) on `column` (4EI/L from the columns above and below is the
+caller's), so a column resize is a spring change on the same factor pattern
+(`update!(model; values_only = true)` then `refactor!`, or `changed_solve`).
+
+`outline` must be on mesh edges (a `ShellPatch` or `ShellRegion` outline given to
+[`Shell`](@ref) is). Throws `ArgumentError`, naming the footprint, when `column` is not a
+node of `shells` or not inside `outline`, when a triangle crosses the outline, and when
+the triangles inside do not cover the polygon's area (to 1e-9 relative plus perimeter ×
+tol), so a footprint the mesh does not conform to is refused, never approximated. A node
+is on the outline within the mesh's snap tolerance (`_GEOM_RTOL` × the mesh's plan
+diagonal, as [`region_triangles`](@ref)). Plan coordinates: the mesh is a level floor.
+"""
+function footprint_links(shells::Vector{ShellTri3}, column::Node, outline::Vector{NTuple{2, Float64}};
+                         id::Symbol = :footprint)
+    name = "footprint_links ($id at $(column.position) m)"
+    isempty(shells) && throw(ArgumentError("$name: no shells"))
+    x0, y0 = minimum(first, outline), minimum(last, outline)
+    _check_polygon([(p[1] - x0, p[2] - y0) for p in outline], name)
+    xy(n) = (n.position[1], n.position[2])
+    xlo, xhi = extrema(n.position[1] for s in shells for n in s.nodes)
+    ylo, yhi = extrema(n.position[2] for s in shells for n in s.nodes)
+    tol = _GEOM_RTOL * hypot(xhi - xlo, yhi - ylo)
+    side(p) = _is_on_boundary_edge(p, outline, tol) ? 0 : _point_in_polygon(p, outline) ? 1 : -1
+    any(s -> any(n -> n === column, s.nodes), shells) || throw(ArgumentError(
+        "$name: the column Node is not a node of the shells"))
+    side(xy(column)) == 1 || throw(ArgumentError("$name: the column Node is not inside the outline $outline m"))
+    tied = Node[]
+    seen = Base.IdSet{Node}((column,))
+    A = 0.0
+    for (e, s) in enumerate(shells)
+        sides = map(n -> side(xy(n)), s.nodes)
+        any(==(1), sides) && any(==(-1), sides) && throw(ArgumentError(
+            "$name: triangle $e with nodes at $([n.position for n in s.nodes]) m crosses the outline; " *
+            "mesh the footprint outline as a patch or region outline"))
+        inside = any(==(1), sides) || (all(==(0), sides) &&
+            side(((xy(s.nodes[1])[1] + xy(s.nodes[2])[1] + xy(s.nodes[3])[1]) / 3,
+                  (xy(s.nodes[1])[2] + xy(s.nodes[2])[2] + xy(s.nodes[3])[2]) / 3)) == 1)
+        inside || continue
+        A += abs(_plan_twice_area(s)) / 2
+        for n in s.nodes
+            n in seen || (push!(seen, n); push!(tied, n))
+        end
+    end
+    perimeter = sum(k -> hypot(outline[mod1(k + 1, length(outline))][1] - outline[k][1],
+                               outline[mod1(k + 1, length(outline))][2] - outline[k][2]), eachindex(outline))
+    target = abs(_polygon_area(outline))
+    abs(A - target) <= 1e-9 * target + perimeter * tol || throw(ArgumentError(
+        "$name: the triangles inside cover $A m², the outline $target m²; the outline is not on mesh edges"))
+    return [RigidLink(column, n; id) for n in tied]
+end
