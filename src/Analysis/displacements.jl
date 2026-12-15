@@ -235,10 +235,10 @@ function accumulatedisp!(
 
     # Axial: N = ux(Ra − F(x)) (the force kernel's field), u = ∫₀ˣ N/EA = ux(Ra·x − Fm(x))/EA.
     if !iszero(ux)
-        Ra, _, _ = _trib_span(L, positions, w, 0.0)
+        RxA, _, _ = _trib_span(L, positions, w, 0.0)    # own name: `Ra` below is captured
         @inbounds for j in eachindex(xvals)
             x = xvals[j]
-            Dx[j] += ux * (Ra * x - _trib_partials(L, positions, w, x, 0.0)[2]) / (ep.E * ep.A)
+            Dx[j] += ux * (RxA * x - _trib_partials(L, positions, w, x, 0.0)[2]) / (ep.E * ep.A)
         end
     end
 
