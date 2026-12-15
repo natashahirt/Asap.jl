@@ -405,7 +405,7 @@ function _cut_coefficients!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64}, 
 end
 
 """C of the `:cut` rows: `−w·f_e` at each cut node of each side element in an `AreaLoad`
-of column `j` (`f_e = p·area/3 · direction` per node, [`_shell_pressure_per_node`](@ref))."""
+of column `j` (`f_e = p·area/3 · direction` per node, [`_shell_node_force`](@ref))."""
 function _cut_load_terms!(C::Matrix{Float64}, model::Model, rows::AbstractVector{RecoveryRow},
                           basis, cuts::AbstractVector{ShellCut}, cutfr)
     any(row -> row.quantity === :cut, rows) || return C
@@ -429,8 +429,7 @@ function _cut_area_load(load::AreaLoad, shells::Vector{S}, k::Int, model::Model,
     for shell in shells
         e = shell.elementID
         (1 <= e <= ne && fr.side[e] && model.shell_elements[e] === shell) || continue
-        fpn = _shell_pressure_per_node(load.pressure, shell.area, length(shell.nodes))
-        F = (fpn * load.direction[1], fpn * load.direction[2], fpn * load.direction[3])
+        F = _shell_node_force(load.pressure, shell.area, load.direction)
         for nd in shell.nodes
             fr.iscut[nd.nodeID] || continue
             wF, _ = _cut_weights(k, nd.position, cut.origin, fr)

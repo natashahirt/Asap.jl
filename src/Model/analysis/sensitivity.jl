@@ -662,7 +662,7 @@ function _dF_load(f, load::AreaLoad, idx::_SeedIndex, dm)
         (dp == 0 && all(n -> _seed_of(idx, n) == _ZERO3, sh.nodes)) && continue
         P = _tangent_number(p0, dp)
         fd = _shell_pressure_node_force(_shell_dual_coords(sh, idx), P, load.direction)
-        fp = _shell_pressure_per_node(p0, sh.area, length(sh.nodes)) .* collect(load.direction)
+        fp = collect(_shell_node_force(p0, sh.area, load.direction))
         _check_primal_load(fd, fp, "an AreaLoad (id :$(load.id)) on shell element (id :$(sh.id))")
         v = _tangent_part.(fd)
         for n in sh.nodes
@@ -673,18 +673,26 @@ function _dF_load(f, load::AreaLoad, idx::_SeedIndex, dm)
 end
 
 """
+    _shell_node_force(p, area, direction) -> NTuple{3}
+
+Force on each node of a triangle of area `area` (m²) under pressure `p` (Pa) along
+`direction`: `_shell_pressure_per_node(p, area, 3)·direction`, the quantity the
+`AreaLoad` assembly adds at each shell node. Generic in the number type; the one
+per-node force of the derivative and recovery paths (register A-149).
+"""
+function _shell_node_force(p, area, direction)
+    fpn = _shell_pressure_per_node(p, area, 3)
+    return (fpn * direction[1], fpn * direction[2], fpn * direction[3])
+end
+
+"""
     _shell_pressure_node_force(X, p, direction) -> 3-vector
 
-Force on each node of a flat triangle with node coordinates `X` (3×3, row = node,
-metres) under pressure `p` along `direction`: `_shell_pressure_per_node(p, area, 3)`
-with the area of `_shell_frame(X)`, the quantity the `AreaLoad` assembly adds at each
-shell node. Generic in the number type.
+[`_shell_node_force`](@ref) with the area of `_shell_frame(X)`, `X` the node coordinates
+(3×3, row = node, metres), as a vector. Generic in the number type.
 """
-function _shell_pressure_node_force(X::AbstractMatrix, p, direction)
-    _, _, Ae = _shell_frame(X)
-    fpn = _shell_pressure_per_node(p, Ae, 3)
-    return [fpn * d for d in direction]
-end
+_shell_pressure_node_force(X::AbstractMatrix, p, direction) =
+    collect(_shell_node_force(p, _shell_frame(X)[3], direction))
 
 """
 A slab pressure seed moves the cell's corner loads too (A-47 3b-7): `strip_split` puts an
