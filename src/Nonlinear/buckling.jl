@@ -53,6 +53,7 @@ DOFs for up to `n_requested` modes. Returns a `BucklingResult`.
 """
 function _solve_buckling_eigen(model::Model, Kg::AbstractMatrix{Float64}, n_requested::Int)
     _check_geometry(model, "solve_buckling!")     # S and K_G hold the stored geometry (A-38)
+    _check_springs_assembled(model)               # S holds the springs' stiffness (A-41(g))
     free_dofs = model.freeDOFs
     n_dofs = model.nDOFs
     n_free = length(free_dofs)
