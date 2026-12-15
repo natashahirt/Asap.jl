@@ -719,8 +719,15 @@ The rigid column footprint (0002 D34 item 3; M2 plan A1): a fully rigid
 `shells` inside or on the plan polygon `outline` (m), in the order the nodes first
 appear in `shells`. Pass them to `factor_stiffness(model; links)`; the column's stiffness
 is a grounded [`Spring`](@ref) on `column` (4EI/L from the columns above and below is the
-caller's), so a column resize is a spring change on the same factor pattern
-(`update!(model; values_only = true)` then `refactor!`, or `changed_solve`).
+caller's).
+
+A column resize (A-190): after the footprint zone's nodes move to the new outline, call
+`footprint_links` again for the new outline, then `update!` the model and factor with the
+new links (`factor_stiffness(model; links)`). Order: zone move, re-link, `update!`.
+`refactor!` and `changed_solve` keep the factor's links; links from the first build leave
+the nodes the column grew over untied, a softer support and lower face moments, with no
+error. A change of the spring alone (the same outline) is a value change on the same
+factor pattern (`update!(model; values_only = true)` then `refactor!`, or `changed_solve`).
 
 `outline` must be on mesh edges (a `ShellPatch` or `ShellRegion` outline given to
 [`Shell`](@ref) is). Throws `ArgumentError`, naming the footprint, when `column` is not a

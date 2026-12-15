@@ -152,6 +152,64 @@ _fp_slab(m, X) = Dict((round(n.position[1]; digits = 9), round(n.position[2]; di
         @test maximum(abs, X2 .- X1) > 1e-6 * scale                     # the change did something
     end
 
+    @testset "a column resize re-links the footprint (A-190)" begin
+        # Grow c1 from 0.5 to 0.7 m. The mesh carries both outlines (the 0.5 m patch and
+        # a 0.7 × 0.5 m region), standing in for the zone move (A-191), so the grown
+        # outline is on mesh edges. After the move: re-link, then a new factor with the
+        # new links. `refactor!` keeps the factor's links; links kept from the first build
+        # leave the nodes the column grew over untied and soften the support.
+        c1 = 0.7
+        grown = [(_FP_COL[1] - c1 / 2, _FP_COL[2] - _FP_C / 2), (_FP_COL[1] + c1 / 2, _FP_COL[2] - _FP_C / 2),
+                 (_FP_COL[1] + c1 / 2, _FP_COL[2] + _FP_C / 2), (_FP_COL[1] - c1 / 2, _FP_COL[2] + _FP_C / 2)]
+        k2 = [0.0, 0.0, 0.0, 4 * _FP_E * (c1 * _FP_C^3 / 12) / _FP_L, 4 * _FP_E * (_FP_C * c1^3 / 12) / _FP_L, 0.0]
+        M = [0.0, 0.0, 0.0, 1e5, 4e4, 0.0]
+        function build(k)
+            corners = [Node([0.0, 0.0, 0.0], :pinned), Node([6.0, 0.0, 0.0], :pinned),
+                       Node([6.0, 5.0, 0.0], :pinned), Node([0.0, 5.0, 0.0], :pinned)]
+            col = Node([_FP_COL[1], _FP_COL[2], 0.0], copy(_FP_HEAD))
+            shells = Shell(corners, _FP_SLAB; target_edge_length = 0.4, interior_nodes = [col],
+                           interior_patches = [ShellPatch(_fp_outline(), _FP_SLAB; id = :col)],
+                           regions = [ShellRegion(grown; id = :grown, family = :footprint),
+                                      ShellRegion([(0.0, 0.0), (6.0, 0.0), (6.0, 5.0), (0.0, 5.0)]; id = :slab,
+                                                  family = :footprint, holes = [grown])],
+                           refinement_edge_length = 0.1, refinement_radius = 1.0)
+            mom = NodeMoment(col, M[4:6])
+            m = Model(get_nodes(shells), shells, AbstractLoad[AreaLoad(shells, 8000.0), mom])
+            sp = Spring(col, copy(k))
+            add_springs!(m, [sp])
+            process!(m)
+            return m, shells, col, sp, mom
+        end
+        head(m, f, col, mom) = vec(full_displacements(f, solve(f, load_matrix(m, f, [[mom]]))))[col.globalID][4:5]
+
+        local m, shells, col, f
+        m, shells, col, sp, mom = build([0.0, 0.0, 0.0, _FP_K, _FP_K, 0.0])
+        old = footprint_links(shells, col, _fp_outline())
+        f = factor_stiffness(m; links = old)
+        # The resize: the spring takes the grown column's 4EI/L ...
+        sp.stiffness .= k2
+        update!(m; values_only = true)
+        # ... stale: the first build's links, refactored.
+        refactor!(f, m)
+        θ_stale = head(m, f, col, mom)
+        # ... re-linked: the grown outline, a new factor.
+        new = footprint_links(shells, col, grown)
+        tol = 1e-9
+        inside(p) = grown[1][1] - tol <= p[1] <= grown[2][1] + tol && grown[1][2] - tol <= p[2] <= grown[3][2] + tol
+        @test Set(l.nodeB for l in new) == Set(n for n in get_nodes(shells) if n !== col && inside(n.position))
+        @test issubset(Set(l.nodeB for l in old), Set(l.nodeB for l in new))
+        @test length(new) > length(old)                                  # the column grew over nodes
+        fn = factor_stiffness(m; links = new)
+        θ_new = head(m, fn, col, mom)
+        # A fresh build at the grown size: the support stiffness M/θ matches.
+        mf, shf, cf, _, momf = build(k2)
+        ff = factor_stiffness(mf; links = footprint_links(shf, cf, grown))
+        θ_fresh = head(mf, ff, cf, momf)
+        @test M[4:5] ./ θ_new ≈ M[4:5] ./ θ_fresh rtol = 1e-9
+        # Mutant: the stale links are a softer support (larger head rotation).
+        @test all(abs.(θ_stale) .> abs.(θ_new) .* (1 + 1e-6))
+    end
+
     @testset "refusals" begin
         msg(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : rethrow() end
         @test occursin("not a node of the shells", msg(() -> footprint_links(shells, Node([2.0, 2.5, 0.0], :free), _fp_outline())))
