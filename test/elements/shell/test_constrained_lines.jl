@@ -206,9 +206,11 @@ end
         # is at most √3·h_near (area ≥ c²·sin30°·sin30°/(2·sin120°) for longest
         # edge c), so no gap may exceed √3·h_near.
         for (refine, max_gap) in ((nothing, h), (0.25, sqrt(3) * 0.25))
+            wall_line = [[(4.0, 0.0), (4.0, 6.0)]]
             shells = Shell([pin(0, 0), pin(8, 0), pin(8, 6), pin(0, 6)], sec_si;
                            target_edge_length = h, refinement_edge_length = refine,
-                           interior_constrained_lines = [[(4.0, 0.0), (4.0, 6.0)]])
+                           interior_constrained_lines = wall_line,
+                           refinement_targets = refine === nothing ? :auto : wall_line)   # lines are refined only when listed as targets (B2 Gate A1, user 15 Dec 2026)
             wall = filter(on_wall, get_nodes(shells))
 
             # Fixity from the mesher (ported from the deleted interior-supports

@@ -552,50 +552,25 @@ function _near_constrained_line(
 end
 
 """
-    _sample_constrained_line_points(lines, spacing) -> Vector{Tuple{Float64,Float64}}
-
-Sample points along each polyline segment at roughly `spacing` intervals
-(endpoints included). Used as refinement targets so triangle quality stays good
-near constrained edges when Ruppert refinement is active.
-"""
-function _sample_constrained_line_points(
-    lines::Vector{Vector{Tuple{Float64, Float64}}},
-    spacing::Float64
-)
-    pts = Tuple{Float64, Float64}[]
-    spacing <= 0 && return pts
-    for line in lines
-        for i in 1:(length(line) - 1)
-            a, b = line[i], line[i + 1]
-            L = hypot(b[1] - a[1], b[2] - a[2])
-            L < 1e-12 && continue
-            nseg = max(1, ceil(Int, L / spacing))
-            for k in 0:nseg
-                t = k / nseg
-                push!(pts, (a[1] * (1 - t) + b[1] * t, a[2] * (1 - t) + b[2] * t))
-            end
-        end
-    end
-    return pts
-end
-
-"""
     _split_constrained_lines(lines, h) -> Vector{Vector{Tuple{Float64,Float64}}}
 
-Each polyline with every segment cut into equal pieces no longer than `h`, so the
+Each polyline with every segment cut into equal pieces no longer than `h` (a number, or
+the size field's far size at the segment's midpoint when `h` is a function of a point,
+0033 D206: a line's spacing follows the region it lies in), so the
 mesh (`Shell`'s Ruppert seed; `remesh_region`'s grid, which drops grid points near a
 constrained segment) has nodes along the line and not only at its vertices. A segment within 1e-9·h of a whole
 number of `h` is not cut again, so a line the caller already sampled at `h` is
 returned unchanged.
 """
-function _split_constrained_lines(lines::Vector{Vector{Tuple{Float64, Float64}}}, h::Float64)
+function _split_constrained_lines(lines::Vector{Vector{Tuple{Float64, Float64}}}, h)
     out = Vector{Tuple{Float64, Float64}}[]
     for line in lines
         isempty(line) && continue
         pts = [line[1]]
         for i in 1:(length(line) - 1)
             a, b = line[i], line[i + 1]
-            m = max(1, ceil(Int, hypot(b[1] - a[1], b[2] - a[2]) / h - 1e-9))
+            hs = h isa Real ? h : h(((a[1] + b[1]) / 2, (a[2] + b[2]) / 2))
+            m = max(1, ceil(Int, hypot(b[1] - a[1], b[2] - a[2]) / hs - 1e-9))
             for k in 1:(m - 1)
                 t = k / m
                 push!(pts, (a[1] * (1 - t) + b[1] * t, a[2] * (1 - t) + b[2] * t))

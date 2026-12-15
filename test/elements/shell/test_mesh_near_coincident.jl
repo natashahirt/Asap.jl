@@ -122,7 +122,7 @@ end
     p = (1.2000004, 2.6)
     q = (p[1] + 3e-7, p[2])
     lines = [[(0.5, 3.3), p], [q, (2.1, 3.4)]]
-    for (label, kw) in (("no refinement", (;)), ("Ruppert", (; refinement_edge_length = 0.25)))
+    for (label, kw) in (("no refinement", (;)), ("Ruppert", (; refinement_edge_length = 0.25, refinement_targets = lines)))   # lines are refined only when listed as targets (B2 Gate A1, user 15 Dec 2026)
         @testset "two constrained vertices 3e-7 m apart ($label)" begin
             @test _nc_cell(p[1]) != _nc_cell(q[1])
             shells = Shell(corners(), sec; target_edge_length = 1.0,

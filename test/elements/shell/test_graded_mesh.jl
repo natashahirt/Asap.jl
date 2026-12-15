@@ -196,20 +196,29 @@ end
 @testset "Auto-detect refinement targets" begin
     sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
     
-    @testset "Pinned corners become targets" begin
+    @testset "Supports are not targets; refinement with no target throws" begin
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
         n2 = Node([6.0u"m", 0.0u"m", 0.0u"m"], :pinned)
         n3 = Node([6.0u"m", 6.0u"m", 0.0u"m"], :pinned)
         n4 = Node([0.0u"m", 6.0u"m", 0.0u"m"], :pinned)
         
-        # With refinement but no explicit targets → auto-detect from pinned corners
-        shells = Shell((n1, n2, n3, n4), sec;
+        # :auto takes interior nodes and patch centroids only (supports are not
+        # targets, as the docstring says; this testset was named "Pinned corners
+        # become targets" and passed only because a uniform mesh has > 48
+        # triangles too). With nothing to refine around, the requested refinement
+        # would do nothing, so it throws (B2 Gate A1, 15 Dec 2026); :none is the
+        # uniform mesh.
+        build(targets) = Shell((n1, n2, n3, n4), sec;
             target_edge_length = 1.0,
             refinement_edge_length = 0.2,
-            edge_support_type = :pinned  # corners are supported
-        )
-        
-        @test length(shells) > 48  # more than uniform because graded near corners
+            refinement_targets = targets,
+            edge_support_type = :pinned)
+        @test_throws ArgumentError build(:auto)
+        @test_throws ArgumentError build(Node[])
+        # :none: the refinement size is unused, so any value gives the same mesh.
+        sig(sh) = [Tuple(Tuple(nd.position) for nd in s.nodes) for s in sh]
+        @test sig(build(:none)) == sig(Shell((n1, n2, n3, n4), sec; target_edge_length = 1.0,
+            refinement_edge_length = 0.5, refinement_targets = :none, edge_support_type = :pinned))
     end
     
     @testset "Free edges — no corner refinement" begin

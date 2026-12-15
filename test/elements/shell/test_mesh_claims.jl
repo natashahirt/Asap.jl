@@ -178,7 +178,8 @@ _mc_key(shells) = [([nd.position for nd in s.nodes], s.id, s.thickness) for s in
         Z = [[(1.0, 0.5), (5.0, 3.5), (5.0, 0.5), (1.0, 3.5)]]                   # one line crossing itself
         P = [ShellPatch(3.0, 2.0, 0.6, 0.6, _MC_SEC; id = :col), ShellPatch(3.2, 2.1, 1.8, 1.4, _MC_SEC; id = :drop)]  # nested
         for kw in ((;), (refinement_edge_length = 0.2,)), lines in (X, Z), ps in (ShellPatch[], P)
-            shells = _mc_shell(_MC_RECT, merge(kw, (interior_constrained_lines = lines, interior_patches = ps)))
+            shells = _mc_shell(_MC_RECT, merge(kw, (interior_constrained_lines = lines, interior_patches = ps),
+                                               isempty(kw) ? (;) : (refinement_targets = lines,)))   # lines are refined only when listed as targets (B2 Gate A1, user 15 Dec 2026)
             for l in lines, s in 1:(length(l) - 1)
                 @test on_length(shells, l[s], l[s + 1]) ≈ hypot(l[s + 1][1] - l[s][1], l[s + 1][2] - l[s][2]) rtol = 1e-12
             end
