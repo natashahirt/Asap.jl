@@ -46,11 +46,12 @@ Gürdal, "Elements of Structural Optimization", 3rd ed., §7.2, direct and adjoi
 methods).
 =#
 
-const _FRAME_SEED_KEYS = (:E, :G, :A, :Ix, :Iy, :J, :Ay, :Az)
-const _SHELL_SEED_KEYS = (:thickness, :E)
+const _FRAME_SEED_KEYS = (:E, :G, :A, :Ix, :Iy, :J, :Ay, :Az, :ρ)
+const _SHELL_SEED_KEYS = (:thickness, :E, :ρ)
 # SI unit of each seed key (seeds are plain numbers in these units).
-const _FRAME_SEED_UNITS = ("Pa", "Pa", "m^2", "m^4", "m^4", "m^4", "m^2", "m^2")
-const _SHELL_SEED_UNITS = ("m", "Pa")
+const _FRAME_SEED_UNITS = ("Pa", "Pa", "m^2", "m^4", "m^4", "m^4", "m^2", "m^2", "kg/m^3")
+const _SHELL_SEED_UNITS = ("m", "Pa", "kg/m^3")
+const _SPRING_SEED_UNITS = ("N/m", "N/m", "N/m", "N*m", "N*m", "N*m")   # per rad for 4–6
 
 """The profile part of a `TributaryLoad` seed (see [`ParameterSeed`](@ref)): d/dp of its
 breakpoints (normalised), widths (m), moment breakpoints (normalised) and moments (m²),
@@ -64,7 +65,7 @@ struct _TribProfileSeed
 end
 
 """
-    ParameterSeed(; nodes = (), frames = (), shells = (), loads = (), factor = 0.0)
+    ParameterSeed(; nodes = (), frames = (), shells = (), springs = (), loads = (), factor = 0.0)
 
 One design parameter p, given as the derivative of the model inputs with respect to
 p at the current design (a direction in input space). Each seed is d(input)/dp in the
@@ -77,12 +78,16 @@ call site, naming the unit, e.g. `ustrip(u"Pa", 1u"GPa")`).
 - `nodes`: `node => (dx, dy, dz)`, d(position)/dp, lengths (m). A node moved by several
   elements moves once: list it once.
 - `frames`: `element => (; E = …, A = …)`, d(section property)/dp for that `Element`,
-  keys from `(:E, :G, :A, :Ix, :Iy, :J, :Ay, :Az)`: pressures for E and G, areas for A,
-  Ay and Az, length⁴ for Ix, Iy and J. Seeded per element (not per `Section`: `Section`
+  keys from `(:E, :G, :A, :Ix, :Iy, :J, :Ay, :Az, :ρ)`: pressures for E and G, areas for
+  A, Ay and Az, length⁴ for Ix, Iy and J, a density (kg/m³) for ρ. ρ enters the mass
+  only (Asap makes no self-weight load), so it moves modal outputs and nothing static. Seeded per element (not per `Section`: `Section`
   is immutable, so equal sections are indistinguishable); a section group is a list of
   its elements. `G` is a separate property: seeding `E` does not move `G`.
-- `shells`: `shell => (; thickness = …, E = …)` for `ShellTri3` elements: a length and
-  a pressure.
+- `shells`: `shell => (; thickness = …, E = …, ρ = …)` for `ShellTri3` elements: a
+  length, a pressure and a density (mass only, as for frames; a superimposed dead load
+  carried as added density is this seed, Q3).
+- `springs`: `spring => (dk₁, …, dk₆)` (or 3 translational components, as the `Spring`
+  constructor), d(stiffness)/dp of a `Spring` per DOF: N/m for 1–3, N·m/rad for 4–6.
 - `loads`: `load => d(magnitude)/dp`, in the dimension of the load's magnitude:
   `NodeForce`, `PointLoad`: a 3-vector of forces; `NodeMoment`: 3 moments; `LineLoad`:
   3 forces per length; `TributaryLoad`,
@@ -105,27 +110,38 @@ floor passed later is an error, never a silent zero.
 """
 struct ParameterSeed
     nodes::Vector{Tuple{Node, NTuple{3, Float64}}}
-    frames::Vector{Tuple{Element, NTuple{8, Float64}}}
-    shells::Vector{Tuple{ShellTri3, NTuple{2, Float64}}}
+    frames::Vector{Tuple{Element, NTuple{9, Float64}}}
+    shells::Vector{Tuple{ShellTri3, NTuple{3, Float64}}}
+    springs::Vector{Tuple{Spring, NTuple{6, Float64}}}
     loads::Vector{Tuple{AbstractLoad, NTuple{3, Float64}}}   # scalar magnitudes in slot 1
     profiles::Vector{Tuple{TributaryLoad, _TribProfileSeed}} # profile part of a TributaryLoad seed
     factor::Float64
 end
 
-function ParameterSeed(; nodes = (), frames = (), shells = (), loads = (), factor = 0.0)
+function ParameterSeed(; nodes = (), frames = (), shells = (), springs = (), loads = (), factor = 0.0)
     ns = Tuple{Node, NTuple{3, Float64}}[]
     for pr in nodes
         v = pr.second
         length(v) == 3 || throw(ArgumentError("ParameterSeed: a node seed needs 3 components (dx, dy, dz); got $(length(v))."))
         push!(ns, (pr.first, ntuple(c -> _si_number(v[c], "ParameterSeed node seed", "m"), 3)))
     end
-    fs = Tuple{Element, NTuple{8, Float64}}[]
+    fs = Tuple{Element, NTuple{9, Float64}}[]
     for pr in frames
         push!(fs, (pr.first, _named_seed(pr.second, _FRAME_SEED_KEYS, _FRAME_SEED_UNITS, "frame")))
     end
-    ss = Tuple{ShellTri3, NTuple{2, Float64}}[]
+    ss = Tuple{ShellTri3, NTuple{3, Float64}}[]
     for pr in shells
         push!(ss, (pr.first, _named_seed(pr.second, _SHELL_SEED_KEYS, _SHELL_SEED_UNITS, "shell")))
+    end
+    ks = Tuple{Spring, NTuple{6, Float64}}[]
+    for pr in springs
+        pr.first isa Spring || throw(ArgumentError(
+            "ParameterSeed: a `springs` seed must name a Spring; got $(typeof(pr.first))."))
+        v = pr.second
+        length(v) in (3, 6) || throw(ArgumentError(
+            "ParameterSeed: a spring seed needs 3 or 6 components; got $(length(v))."))
+        push!(ks, (pr.first, ntuple(c -> c <= length(v) ?
+            _si_number(v[c], "ParameterSeed spring seed", _SPRING_SEED_UNITS[c]) : 0.0, 6)))
     end
     ls = Tuple{AbstractLoad, NTuple{3, Float64}}[]
     ps = Tuple{TributaryLoad, _TribProfileSeed}[]
@@ -147,10 +163,12 @@ function ParameterSeed(; nodes = (), frames = (), shells = (), loads = (), facto
     allunique(objectid(first(x)) for x in ns) || throw(ArgumentError("ParameterSeed: a node is listed more than once."))
     allunique(objectid(first(x)) for x in fs) || throw(ArgumentError("ParameterSeed: a frame element is listed more than once."))
     allunique(objectid(first(x)) for x in ss) || throw(ArgumentError("ParameterSeed: a shell element is listed more than once."))
+    allunique(objectid(first(x)) for x in ks) || throw(ArgumentError("ParameterSeed: a spring is listed more than once."))
     allunique(objectid(first(x)) for x in ls) || throw(ArgumentError("ParameterSeed: a load is listed more than once."))
-    seed = ParameterSeed(ns, fs, ss, ls, ps, Float64(factor))
+    seed = ParameterSeed(ns, fs, ss, ks, ls, ps, Float64(factor))
     all(isfinite, (seed.factor, (v for x in ns for v in x[2])..., (v for x in fs for v in x[2])...,
-                   (v for x in ss for v in x[2])..., (v for x in ls for v in x[2])...)) &&
+                   (v for x in ss for v in x[2])..., (v for x in ks for v in x[2])...,
+                   (v for x in ls for v in x[2])...)) &&
         all(x -> all(isfinite, x[2].positions) && all(isfinite, x[2].widths) &&
                  all(isfinite, x[2].moment_positions) && all(m -> all(isfinite, m), x[2].moments), ps) ||
         throw(ArgumentError("ParameterSeed: seeds must be finite."))
@@ -256,15 +274,17 @@ const _NO_PROFILE_SEEDS = IdDict{TributaryLoad, _TribProfileSeed}()
 
 struct _SeedIndex
     nodes::IdDict{Node, NTuple{3, Float64}}
-    frames::IdDict{Element, NTuple{8, Float64}}
-    shells::IdDict{ShellTri3, NTuple{2, Float64}}
+    frames::IdDict{Element, NTuple{9, Float64}}
+    shells::IdDict{ShellTri3, NTuple{3, Float64}}
+    springs::IdDict{Spring, NTuple{6, Float64}}
     loads::IdDict{AbstractLoad, NTuple{3, Float64}}
     profiles::IdDict{TributaryLoad, _TribProfileSeed}
 end
 _SeedIndex(s::ParameterSeed) = _SeedIndex(
     IdDict{Node, NTuple{3, Float64}}(x[1] => x[2] for x in s.nodes),
-    IdDict{Element, NTuple{8, Float64}}(x[1] => x[2] for x in s.frames),
-    IdDict{ShellTri3, NTuple{2, Float64}}(x[1] => x[2] for x in s.shells),
+    IdDict{Element, NTuple{9, Float64}}(x[1] => x[2] for x in s.frames),
+    IdDict{ShellTri3, NTuple{3, Float64}}(x[1] => x[2] for x in s.shells),
+    IdDict{Spring, NTuple{6, Float64}}(x[1] => x[2] for x in s.springs),
     IdDict{AbstractLoad, NTuple{3, Float64}}(x[1] => x[2] for x in s.loads),
     isempty(s.profiles) ? _NO_PROFILE_SEEDS :
         IdDict{TributaryLoad, _TribProfileSeed}(x[1] => x[2] for x in s.profiles))
@@ -273,6 +293,7 @@ const _ZERO3 = (0.0, 0.0, 0.0)
 _seed_of(idx::_SeedIndex, n::Node) = get(idx.nodes, n, _ZERO3)
 
 _elem_nodes(el::ShellElement) = el.nodes
+_elem_nodes(el::Spring) = (el.node,)
 _elem_nodes(el::AbstractElement) = (el.nodeStart, el.nodeEnd)
 
 """
@@ -321,6 +342,10 @@ function _touched_elements(ctx::_SensContext, s::ParameterSeed, where_)
         haskey(ctx.elem_pos, e) || throw(ArgumentError(
             "ParameterSeed: a seeded shell element (id :$(e.id)) is not in the $where_."))
     end
+    for (e, _) in s.springs
+        haskey(ctx.elem_pos, e) || throw(ArgumentError(
+            "ParameterSeed: a seeded spring (id :$(e.id)) is not in the $where_."))
+    end
     ks = Int[]
     for (n, dx) in s.nodes
         dx == _ZERO3 || append!(ks, ctx.adj[ctx.node_pos[n]])
@@ -329,6 +354,9 @@ function _touched_elements(ctx::_SensContext, s::ParameterSeed, where_)
         push!(ks, ctx.elem_pos[e])
     end
     for (e, _) in s.shells
+        push!(ks, ctx.elem_pos[e])
+    end
+    for (e, _) in s.springs
         push!(ks, ctx.elem_pos[e])
     end
     return unique!(sort!(ks))
@@ -374,7 +402,7 @@ _dK_u_element(el::AbstractElement, idx::_SeedIndex, u::AbstractMatrix{Float64}, 
 """The frame section properties (E, G, A, Ix, Iy, J, Ay, Az) of `el` as dual numbers
 carrying seed `idx`; throws when the seed names an infinite one (Bernoulli–Euler)."""
 function _frame_dual_props(el::Element, idx::_SeedIndex)
-    dpr = get(idx.frames, el, ntuple(_ -> 0.0, 8))
+    dpr = get(idx.frames, el, ntuple(_ -> 0.0, 9))
     props = _frame_section_props(el)
     for k in 1:8
         (dpr[k] != 0 && !isfinite(props[k])) && throw(ArgumentError(
@@ -400,11 +428,19 @@ function _dK_element(el::Element, idx::_SeedIndex, buf::_FrameKBuffers)
 end
 
 function _dK_element(el::ShellTri3, idx::_SeedIndex, ::_FrameKBuffers)
-    ds = get(idx.shells, el, (0.0, 0.0))
+    ds = get(idx.shells, el, _ZERO3)
     Kd = _shell_K_global(el, _shell_dual_coords(el, idx), _tangent_number(el.thickness, ds[1]),
                          _tangent_number(el.E, ds[2]))
     _check_primal_K(Kd, el.K, "shell element (id :$(el.id))")
     return Kd
+end
+
+"""A `Spring`'s 6×6 stiffness `Diag(k)` (on `el.globalID`) as dual numbers carrying its
+`springs` seed; a node seed does not move it."""
+function _dK_element(el::Spring, idx::_SeedIndex, ::_FrameKBuffers)
+    dk = get(idx.springs, el, (0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
+    z = _tangent_number(0.0, 0.0)
+    return [i == j ? _tangent_number(el.stiffness[i], dk[i]) : z for i in 1:6, j in 1:6]
 end
 
 """Node coordinates of a shell (3×3, row = node, metres) as dual numbers carrying the
@@ -685,7 +721,7 @@ function _dF_load(f, load::NodeMoment, idx::_SeedIndex, dm)
     return nothing
 end
 
-_sens_elements(m::Model) = AbstractElement[m.frame_elements; m.shell_elements]
+_sens_elements(m::Model) = AbstractElement[m.frame_elements; m.shell_elements; m.springs]
 
 """
 Calls `f(globalIDs, v, el)` for each element and load seed `s` touches; together the `v`
@@ -1238,7 +1274,7 @@ function _floor_seed_dK(st, elements::AbstractVector, s::ParameterSeed, who::Str
             "implemented for ShellTri3 floors only."))
         tri = conn[k]
         dX = ntuple(a -> _seed_of(idx, nodes[tri[a]]), 3)
-        dsh = get(idx.shells, el, (0.0, 0.0))
+        dsh = get(idx.shells, el, _ZERO3)
         rel_e = [_tangent_number(rel[c, tri[a]], dX[a][c]) for c in 1:3, a in 1:3]
         A = _shell_membrane_A(_tangent_number(el.thickness, dsh[1]),
                               _tangent_number(el.E, dsh[2]), el.ν)

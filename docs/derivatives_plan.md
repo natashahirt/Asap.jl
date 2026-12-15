@@ -256,7 +256,7 @@ TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membra
 | U, solve DOFs | basis | F GD; A IA² | F BT; A BT | F —³; A —³ | F BT; A BT | F GD; A untested | n/a |
 | `:u` rows | basis | as U (R·dU, no partial) | | | | | n/a |
 | `:reaction` rows | basis | F GD; A GD⁷ | F BT; A GD | F —³; A untested³ | F BT; A GD | F GD; A untested | n/a |
-| `:spring_force` rows | basis | F BT (R·dU; spring stiffness not a parameter); A as U (Rᵀ W through the adjoint) | same | same | same | same | n/a |
+| `:spring_force` rows | basis | F BT (R·dU, plus −dk·u for a `springs` seed); A BT (Rᵀ W through the adjoint, plus the same partial) | same | same | same | same | n/a |
 | member force rows `:P … :Mz` | basis | F GD; A GD | F BT, GD; A GD | n/a (frame row) | F BT, GD; A GD | F GD; A untested | n/a |
 | `:deflection` rows | basis | F GD⁸; A GD | F GD (Bernoulli–Euler and Timoshenko, fixed and released); A GD | n/a | F GD; A GD | F GD; A untested | n/a |
 | shell rows, k = 0 and k = 1 (A-109) | basis | F GD⁹ (in-plane and out-of-plane); A GD | n/a | F GD; A GD | F GD⁴; A GD | n/a | n/a |
@@ -305,6 +305,11 @@ TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membra
     are shared with the tangent (`_floor_sens_setup`, `_floor_seed_dK`). FT: against the
     tangent contracted with a non-symmetric W (1e-12; direct and scaled), and central
     differences for the Lx seed.
+12. Spring and density seeds (area F, item 8). ET: dλ/dρ = −λ/ρ (frames, three mass types;
+    shells, two), spring k and k_rx against Richardson differences of the full modal
+    analysis. BT: k_z and k_rx join the portal's FD loop (U and every row kind, including
+    `:spring_force`), the basis adjoint and `demand_adjoint`; a ρ seed gives dU = dD = 0.
+    Mutants caught: spring-row sign, undual frame ρ, undual shell ρ, undual spring k.
 
 ### 4.2 Outputs and parameters the plan adds (all missing)
 
@@ -315,8 +320,8 @@ TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membra
 | effective modal mass, participation factor | output | N, S, T, ρ | not computed by `modal_analysis` today; a new function Γᵢ = φᵢᵀMr, Mᵢ = Γᵢ² (mass-normalised φ), ENGINEERING JUDGMENT (the formula is not in the corpus); its derivative needs dφ/dp (Q2, decided) |
 | shell resultant rows in the recovery map | output | N, T, L | listed above (they feed Wood–Armer and punching) |
 | cut rows (G-1) | output, row kind `:cut` (built, area F) | N, T, L | values `test_cut_rows.jl`; derivatives in both modes (item 4, table above) |
-| spring and support stiffness | parameter | every static output, modal | `Spring` stiffness per DOF; dK is diagonal on the spring DOFs |
-| density ρ (frame, shell) | parameter | modal outputs | ρ enters the mass only (no self-weight load in Asap since D8–D13) |
+| spring and support stiffness | parameter | every static output, modal | done (area F, item 8): `ParameterSeed(springs = [spring => dk])`, dK = Diag(dk) on the spring DOFs (`_dK_element(::Spring)`); `:spring_force` rows get −dk·u. Support (restraint) stiffness stays n/a: a restraint is rigid |
+| density ρ (frame, shell) | parameter | modal outputs | done (area F, item 8): key `ρ` on `frames` and `shells` seeds, through the generic mass kernels (`_frame_M_global`, `_shell_M_global` take ρ); static derivatives are exactly 0 (tested) |
 | superimposed mass | parameter | modal outputs | no new input: the engine raises the shell density (ρ + SDL/(g·t)), so it is the ρ seed (Q3, decided). Counted once: in Asap ρ enters the mass only and makes no gravity load, so the raised density is the SDL's *mass* and the static SDL stays an `AreaLoad` (applying it as a load does not count it twice); the engine must not add the same SDL mass again by any other route (a second density raise or nodal masses) |
 | partial-fixity release stiffness | parameter | — | n/a: Asap releases are on or off (`FixedFixed` … `Joist`); no semi-rigid connection exists; Q4 |
 | rigid-link offsets | parameter | lateral path | every sensitivity refuses a factor with links; links are legacy L-7; waits for D-2 (Q5, decided) |

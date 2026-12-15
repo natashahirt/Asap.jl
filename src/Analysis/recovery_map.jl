@@ -578,7 +578,9 @@ dC[:, b]/dp_j`, `length(rm.rows) × nb × ns` (0010 §3.3), with `dU` from the b
 of [`displacement_tangent`](@ref). The partial `(dR·U + dC)` (each row at fixed element
 displacements) is:
 
-- `:u`, `:spring_force`: 0 (a spring's stiffness is not a parameter);
+- `:u`: 0;
+- `:spring_force`: `−(dk/dp)[k]·u_b` at the spring's DOF, for a `springs` seed on it
+  (`_foreach_spring_partial`);
 - `:reaction`: `((dK/dp)·u_b − dF_b/dp)[d]`, the negated restrained rows of the
   tangent right-hand side (`_basis_tangent_rhs`);
 - member force rows on element `e` (A-9 G5a): when the seed moves a node of `e`, seeds
@@ -624,6 +626,9 @@ function demand_tangent(model::Model, f::StiffnessFactor, rm::RecoveryMap,
         _foreach_shell_partial(model, f, rm, X, basis, s) do r, b, v
             dD[r, b, j] += v
         end
+        _foreach_spring_partial(model, rm, X, s) do r, b, v
+            dD[r, b, j] += v
+        end
     end
     return _add_reaction_partials!(dD, model, rm, rhs)
 end
@@ -641,8 +646,9 @@ with the same terms read the other way (one function per term, shared with the t
 - the reaction-row partial `−((dK/dp)·u_b − dF_b/dp)[d]`: the same per-seed right-hand-side
   terms (`_foreach_basis_rhs`) contracted with `−W` placed at the rows' restrained DOFs, in
   the same pass as the adjoint (λ − W_reaction);
-- member force rows: the dual row evaluation of `demand_tangent`
-  (`_foreach_member_partial`), weighted by `W[r, b]`.
+- member force, deflection, shell, `:cut` and `:spring_force` rows: the partials of
+  `demand_tangent` (`_foreach_member_partial`, `_foreach_shell_partial`,
+  `_foreach_spring_partial`), weighted by `W[r, b]`.
 
 So one call costs one back-substitution plus one pass over each seed's terms, whatever
 the number of rows. Same seeds, requirements and errors as `demand_tangent`;
@@ -673,19 +679,40 @@ function demand_adjoint(model::Model, f::StiffnessFactor, rm::RecoveryMap,
         _foreach_shell_partial(model, f, rm, X, basis, s) do r, b, v
             g[j] += Wf[r, b] * v
         end
+        _foreach_spring_partial(model, rm, X, s) do r, b, v
+            g[j] += Wf[r, b] * v
+        end
     end
     return g
 end
 
-"""Checks shared by `demand_tangent` and `demand_adjoint`: the map at `f`'s state, its
-basis width, and only row kinds whose partial is built."""
+"""Checks shared by `demand_tangent` and `demand_adjoint`: the map at `f`'s state and its
+basis width."""
 function _check_demand_sens(f::StiffnessFactor, rm::RecoveryMap, nb::Int, who::String)
     (rm.generation == f.generation && rm.dofs == f.dofs) || throw(ArgumentError(
         "$who: the recovery map was built at another stiffness state or on other solve " *
         "DOFs than the factor; rebuild it with recovery_map."))
     size(rm.C, 2) == nb || throw(DimensionMismatch(
         "$who: the map's basis has $(size(rm.C, 2)) columns; basis has $nb."))
-    for row in rm.rows
+    return nothing
+end
+
+"""`:spring_force` row partials of seed `s`: `fn(r, b, −dk[k]·X[gid[k], b])` for each row
+on a spring the seed lists (X the full basis displacements; 0 on a restrained DOF)."""
+function _foreach_spring_partial(fn, model::Model, rm::RecoveryMap, X::AbstractMatrix{Float64},
+                                 s::ParameterSeed)
+    isempty(s.springs) && return nothing
+    for (r, row) in enumerate(rm.rows)
+        row.quantity === :spring_force || continue
+        sp = model.springs[row.target]
+        i = findfirst(x -> x[1] === sp, s.springs)
+        i === nothing && continue
+        dk = s.springs[i][2][row.k]
+        dk == 0 && continue
+        g = sp.globalID[row.k]
+        for b in axes(X, 2)
+            fn(r, b, -dk * X[g, b])
+        end
     end
     return nothing
 end
@@ -864,7 +891,7 @@ checked against the stored ones) and the element axes x̂, ẑ (`_shell_frame`).
 """
 function _dual_shell(el::ShellTri3, idx::_SeedIndex)
     X = _shell_dual_coords(el, idx)
-    ds = get(idx.shells, el, (0.0, 0.0))
+    ds = get(idx.shells, el, _ZERO3)
     t, E = _tangent_number(el.thickness, ds[1]), _tangent_number(el.E, ds[2])
     Br = zeros(typeof(t), 8, 18)
     K = _shell_K_global(el, X, t, E, Br)

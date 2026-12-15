@@ -121,23 +121,28 @@ end
     _dM_element(el, idx, type) -> Matrix{Float64}
 
 dM_e/dp of an element's global mass (formulation `type`), from one dual evaluation of the
-generic mass kernel (`_frame_M_global`, `_shell_M_global`) at its dual end positions and
-section (frames: A, Ix, Iy, J; shells: thickness). E, G, Ay, Az do not enter the mass.
+generic mass kernel (`_frame_M_global`, `_shell_M_global`) at its dual end positions,
+section and density (frames: A, Ix, Iy, J, ρ; shells: thickness, ρ). E, G, Ay, Az do not
+enter the mass; a `Spring` has none.
 """
 function _dM_element(el::Element, idx::_SeedIndex, type::MassMatrixType)
-    dpr = get(idx.frames, el, ntuple(_ -> 0.0, 8))
+    dpr = get(idx.frames, el, ntuple(_ -> 0.0, 9))
     pr = _frame_section_props(el)
     Xs, Xe = _frame_dual_ends(el, idx)
     Md = _frame_M_global(el, Xs, Xe, _tangent_number(pr[3], dpr[3]), _tangent_number(pr[4], dpr[4]),
-                         _tangent_number(pr[5], dpr[5]), _tangent_number(pr[6], dpr[6]), type)
+                         _tangent_number(pr[5], dpr[5]), _tangent_number(pr[6], dpr[6]), type,
+                         _tangent_number(el.section.ρ, dpr[9]))
     return _tangent_part.(Md)
 end
 
 function _dM_element(el::ShellTri3, idx::_SeedIndex, type::MassMatrixType)
-    ds = get(idx.shells, el, (0.0, 0.0))
-    Md = _shell_M_global(el, _shell_dual_coords(el, idx), _tangent_number(el.thickness, ds[1]), type)
+    ds = get(idx.shells, el, _ZERO3)
+    Md = _shell_M_global(el, _shell_dual_coords(el, idx), _tangent_number(el.thickness, ds[1]), type,
+                         _tangent_number(el.ρ, ds[3]))
     return _tangent_part.(Md)
 end
+
+_dM_element(::Spring, ::_SeedIndex, ::MassMatrixType) = zeros(6, 6)
 
 _dM_element(el::AbstractElement, ::_SeedIndex, ::MassMatrixType) = throw(ArgumentError(
     "modal sensitivity: the parameter moves a $(typeof(el)) (id :$(el.id)); mass " *

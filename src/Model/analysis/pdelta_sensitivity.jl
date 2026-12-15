@@ -190,6 +190,7 @@ function _pdelta_rhs!(r::AbstractVector{Float64}, model::Model, st, s::Parameter
         push!(ks, ctx.elem_pos[el])
     end
     for k in unique!(sort!(ks))                       # − ∂_p(Kg_e) u_e at fixed u
+        ctx.elems[k] isa Spring && continue           # a spring has no geometric stiffness
         el = ctx.elems[k]::Element
         _pdelta_dKg_rhs!(r, el, idx, u, get(dQ, el, nothing), buf)
     end

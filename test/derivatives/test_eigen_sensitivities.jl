@@ -410,3 +410,48 @@ end
                                                     [ParameterSeed(frames = [beam => (; Iy = 1.0)])])
     end
 end
+
+# Area F item 8: density and spring-stiffness seeds. Oracles: M ∝ ρ with K independent of
+# ρ, so dλ/dρ = −λ/ρ (closed form, frames and shells, each mass type); a spring's
+# stiffness through Richardson central differences of the full analysis.
+function _es_spring_column(; k = 2e5, kr = 3e5)
+    model, els, nodes = _es_column()
+    add_springs!(model, [Spring(nodes[3], [k, 0.5k, 0.0, kr, 0.0, 0.0])])
+    process!(model)
+    return model, els, nodes
+end
+
+@testset "Eigenvalue sensitivities: density and spring seeds (area F)" begin
+    for type in (MASS_CONSISTENT, MASS_CONSISTENT_NO_ROTATION, MASS_LUMPED)
+        model, els, _ = _es_column()
+        r = modal_analysis(model; n_modes = 6, mass_type = type)
+        d = modal_tangent(model, r, 1:4, [ParameterSeed(frames = [e => (; ρ = 1.0) for e in els])])
+        @test isapprox(d[:, 1], -(r.omegas[1:4] .^ 2) ./ 7850.0; rtol = _ES_CF_RTOL)
+    end
+    for type in (MASS_CONSISTENT, MASS_LUMPED)
+        model, _, shells = _es_strip()
+        r = modal_analysis(model; n_modes = 5, mass_type = type)
+        d = modal_tangent(model, r, 1:4, [ParameterSeed(shells = [s => (; ρ = 1.0) for s in shells])])
+        @test isapprox(d[:, 1], -(r.omegas[1:4] .^ 2) ./ 2400.0; rtol = _ES_CF_RTOL)
+    end
+    model, _, _ = _es_spring_column()
+    sp = model.springs[1]
+    seeds = [ParameterSeed(springs = [sp => (1.0, 0.5, 0.0)]),
+             ParameterSeed(springs = [sp => (0.0, 0.0, 0.0, 1.0, 0.0, 0.0)])]
+    refs = ((p -> _es_spring_column(k = p)[1], 2e5), (p -> _es_spring_column(kr = p)[1], 3e5))
+    for type in (MASS_CONSISTENT, MASS_LUMPED)
+        r = modal_analysis(model; n_modes = 6, mass_type = type)
+        d = modal_tangent(model, r, 1:4, seeds)
+        for (j, (mk, p0)) in enumerate(refs)
+            ref, conv = _es_fd(p -> _es_λ(mk(p), 6, type)[1:4], p0)
+            @test conv
+            @test maximum(abs, ref) > 0
+            @test isapprox(d[:, j], ref; rtol = _ES_FD_RTOL)
+        end
+    end
+    @test_throws ArgumentError ParameterSeed(springs = [sp => (1.0, 0.0)])         # 2 components
+    @test_throws ArgumentError ParameterSeed(springs = [els_ => (1.0, 0.0, 0.0) for els_ in model.frame_elements[1:1]])
+    other = Spring(model.nodes[2], [1.0, 1.0, 1.0])
+    r = modal_analysis(model; n_modes = 6)
+    @test_throws ArgumentError modal_tangent(model, r, [1], [ParameterSeed(springs = [other => (1.0, 0.0, 0.0)])])
+end

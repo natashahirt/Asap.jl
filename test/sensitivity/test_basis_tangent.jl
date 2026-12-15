@@ -13,7 +13,7 @@ using Test, Asap, LinearAlgebra, ForwardDiff, Random
 # by name, so a finite difference rebuilds the model at p ± h.
 # ---------------------------------------------------------------------------------------
 const _BT_P0 = (A_beam = 0.01, E_beam = 200e9, Ix_col = 1e-4, Iy_col = 2e-4,
-                w_z = -2.0e3, p_trib = 2.0e3, F_x = 3.0e3, P_y = 1.5e3)
+                w_z = -2.0e3, p_trib = 2.0e3, F_x = 3.0e3, P_y = 1.5e3, k_z = 5e6, k_rx = 1e5)
 
 function _bt_portal(p = _BT_P0)
     col = Section(0.01, 200e9, 77e9, p.Ix_col, p.Iy_col, 1.5e-4, 7850.0)
@@ -32,7 +32,7 @@ function _bt_portal(p = _BT_P0)
         TributaryLoad(beam, [0.0, 0.4, 1.0], [0.5, 1.2, 0.3], p.p_trib, (0.2, 0.3, -1.0)),
         PointLoad(c2, 0.3, [1.0e3, p.P_y, -4.0e3])]
     m = Model([n1, n2, n3, n4], Asap.FrameElement[c1, beam, c2], loads)
-    add_springs!(m, [Spring(n3, [4e6, 3e6, 5e6, 1e5, 2e5, 3e5])])
+    add_springs!(m, [Spring(n3, [4e6, 3e6, p.k_z, p.k_rx, 2e5, 3e5])])
     process!(m)
     basis = [loads, loads[1:2], loads[3:end]]
     rows = RecoveryRow[]
@@ -66,10 +66,12 @@ function _bt_seed(m, name)
     name === :p_trib && return ParameterSeed(loads = [L[4] => 1.0])
     name === :F_x && return ParameterSeed(loads = [L[1] => [1.0, 0.0, 0.0]])
     name === :P_y && return ParameterSeed(loads = [L[5] => [0.0, 1.0, 0.0]])
+    name === :k_z && return ParameterSeed(springs = [m.springs[1] => (0.0, 0.0, 1.0)])          # area F item 8
+    name === :k_rx && return ParameterSeed(springs = [m.springs[1] => (0.0, 0.0, 0.0, 1.0, 0.0, 0.0)])
     error("unknown parameter $name")
 end
 
-const _BT_NAMES = (:A_beam, :E_beam, :Ix_col, :Iy_col, :w_z, :p_trib, :F_x, :P_y)
+const _BT_NAMES = (:A_beam, :E_beam, :Ix_col, :Iy_col, :w_z, :p_trib, :F_x, :P_y, :k_z, :k_rx)
 
 @testset "A-9 G2: basis displacement and demand tangents" begin
     m, basis, rows = _bt_portal()
@@ -101,6 +103,20 @@ const _BT_NAMES = (:A_beam, :E_beam, :Ix_col, :Iy_col, :w_z, :p_trib, :F_x, :P_y
         @test isapprox(dD[:, :, j], dD_fd; rtol = 1e-6,
                        atol = 1e-6 * maximum(abs, dD_fd) + 1e-9 * maximum(abs, D0) / abs(p0))
         @test maximum(abs, dD_fd) > 0                  # every seed moves some demand
+    end
+
+    @testset "demand_adjoint = the contracted tangent (spring_force rows included)" begin
+        W = reshape(sin.(1:length(D0)), size(D0))
+        ref = [dot(W, dD[:, :, j]) for j in eachindex(seeds)]
+        g = demand_adjoint(m, f, rm, U, W, basis, seeds)
+        @test isapprox(g, ref; rtol = 1e-10, atol = 1e-10 * maximum(abs, ref))
+    end
+
+    @testset "a density seed moves nothing static (ρ enters the mass only)" begin
+        sρ = [ParameterSeed(frames = [m.frame_elements[2] => (; ρ = 1.0)])]
+        dUρ = displacement_tangent(m, f, U, basis, sρ)
+        @test iszero(dUρ)
+        @test iszero(demand_tangent(m, f, rm, U, dUρ, basis, sρ))
     end
 
     @testset "agrees with the single-case method on a one-column basis" begin

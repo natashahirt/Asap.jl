@@ -277,18 +277,19 @@ function _frame_local_mass!(M::AbstractMatrix, type::MassMatrixType, A, I1, I2, 
 end
 
 """
-    _frame_M_global(element::Element, xs, xe, A, Ix, Iy, J, type) -> Matrix
+    _frame_M_global(element::Element, xs, xe, A, Ix, Iy, J, type, ρ = element.section.ρ) -> Matrix
 
 Global 12×12 mass of `element` from its end positions `xs`, `xe` (m) and section
 properties (SI), generic in the number type: the steps of `global_mass` (`_frame_geometry`
 for L and R, as `lcs!`/`R!`/`length!` store them, `_frame_local_mass!`,
-`_member_line_congruence`). ρ and Ψ come from the element. Dual inputs give dM/dp.
+`_member_line_congruence`). Ψ comes from the element, ρ from its section unless given.
+Dual inputs give dM/dp.
 """
 function _frame_M_global(element::Element, xs::AbstractVector, xe::AbstractVector,
-                         A, Ix, Iy, J, type::MassMatrixType)
+                         A, Ix, Iy, J, type::MassMatrixType, ρ = element.section.ρ)
     L, _, Λ = _frame_geometry(xs, xe, element.Ψ)
-    T = float(promote_type(typeof(L), eltype(Λ), typeof(A), typeof(Ix), typeof(Iy), typeof(J)))
-    M = _frame_local_mass!(zeros(T, 12, 12), type, A, J, Iy, Ix, element.section.ρ, L)
+    T = float(promote_type(typeof(L), eltype(Λ), typeof(A), typeof(Ix), typeof(Iy), typeof(J), typeof(ρ)))
+    M = _frame_local_mass!(zeros(T, 12, 12), type, A, J, Iy, Ix, ρ, L)
     return _member_line_congruence(element, M, _fill_R12!(zeros(T, 12, 12), Λ), "mass")
 end
 
@@ -476,18 +477,18 @@ function global_mass(element::ShellTri3; type::MassMatrixType = MASS_LUMPED)
 end
 
 """
-    _shell_M_global(elem::ShellTri3, X, t, type) -> Matrix
+    _shell_M_global(elem::ShellTri3, X, t, type, ρ = elem.ρ) -> Matrix
 
 Global 18×18 mass of `elem` from its node coordinates `X` (3×3, row = node, m) and
 thickness `t` (m), generic in the number type: the steps of `global_mass` (`_shell_frame`
 for the axes and area, as `lcs!` stores them, `_shell_local_mass`, and for the consistent
-mass `Rᵀ M R` with `_build_transformation!`). ρ comes from the element. Dual inputs give
-dM/dp (register A-14).
+mass `Rᵀ M R` with `_build_transformation!`). ρ comes from the element unless given.
+Dual inputs give dM/dp (register A-14).
 """
-function _shell_M_global(elem::ShellTri3, X::AbstractMatrix, t, type::MassMatrixType)
+function _shell_M_global(elem::ShellTri3, X::AbstractMatrix, t, type::MassMatrixType, ρ = elem.ρ)
     type == MASS_CONSISTENT_NO_ROTATION && _shell_no_rotation_error(elem)
     E_G, _, Ae = _shell_frame(X)
-    M = _shell_local_mass(t, Ae, elem.ρ, type)
+    M = _shell_local_mass(t, Ae, ρ, type)
     type == MASS_LUMPED && return M
     R = zeros(promote_type(eltype(E_G), eltype(M)), 18, 18)
     _build_transformation!(R, E_G)
