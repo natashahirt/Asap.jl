@@ -70,14 +70,14 @@ const _ES_TRIB_W = [0.5, 1.5, 1.2, 0.4]
 const _ES_TRIB_DPOS = [0.0, 0.08, -0.05, 0.0]
 const _ES_TRIB_DW = [0.2, -0.3, 0.4, 0.1]
 
-function _es_portal(; Ic = 8e-5, Ab = 0.012, Ib = 2e-4, Jc = 1e-5, H = 4.0, W = 6.0, P = 8e5,
+function _es_portal(; Ic = 8e-5, Ab = 0.012, Ib = 2e-4, Jc = 1e-5, ρb = 7850.0, H = 4.0, W = 6.0, P = 8e5,
                     Hx = 2e4, w = -1e4, wc = nothing, rise = 0.0, trib = nothing)
     n = [Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed), Node([0.0u"m", 0.0u"m", (H / 2)u"m"], :free),
          Node([0.0u"m", 0.0u"m", H * u"m"], :free), Node([(W / 2)u"m", 0.0u"m", (H + rise) * u"m"], :free),
          Node([W * u"m", 0.0u"m", H * u"m"], :free), Node([W * u"m", 0.0u"m", (H / 2)u"m"], :free),
          Node([W * u"m", 0.0u"m", 0.0u"m"], :fixed)]
     secc = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 3e-5u"m^4", Ic * u"m^4", Jc * u"m^4", 7850.0u"kg/m^3")
-    secb = Section(Ab * u"m^2", 200e9u"Pa", 80e9u"Pa", 3e-5u"m^4", Ib * u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
+    secb = Section(Ab * u"m^2", 200e9u"Pa", 80e9u"Pa", 3e-5u"m^4", Ib * u"m^4", 1e-5u"m^4", ρb * u"kg/m^3")
     els = [Element(n[1], n[2], secc), Element(n[2], n[3], secc), Element(n[3], n[4], secb),
            Element(n[4], n[5], secb), Element(n[6], n[5], secc), Element(n[7], n[6], secc)]
     loads = Asap.AbstractLoad[NodeForce(n[3], [Hx * u"N", 0.0u"N", -P * u"N"]),
@@ -545,4 +545,93 @@ end
     @test conv
     @test maximum(abs, ref) > 0
     @test isapprox(d[:, 1], ref; rtol = _ES_FD_RTOL)
+end
+
+# Area F item 9b: participation factors and effective modal masses (user decision 15 Dec
+# 2026: r includes the restrained DOFs; ENGINEERING JUDGMENT). Oracles: the hand check
+# ρAL/2 (one-element lumped cantilever), Σ over all modes = the direct total, lumped mass
+# ⇒ the free-DOF-only definition and the hand-summed free mass agree exactly, a short
+# bottom member ⇒ the support coupling is nonzero under a consistent mass (total above the
+# free mass, measured 305 vs 300 kg; below the 314 kg structure); derivatives
+# against Richardson differences of the full analysis (sign-aligned Γ).
+_es_free_part(model, r) = begin
+    M = assemble_mass_matrix(model; type = r.mass_type); fr = model.freeDOFs
+    Rg = zeros(model.nDOFs, 3)
+    for n in model.nodes, c in 1:3; Rg[n.globalID[c], c] = 1.0; end
+    Mf = Matrix(M[fr, fr]); Rf = Rg[fr, :]
+    (transpose(r.mode_shapes[fr, :]) * (Mf * Rf), vec(sum(Rf .* (Mf * Rf); dims = 1)))
+end
+function _es_bottom_column(; hb = 0.3, H = 4.0, A = 0.01, ρ = 7850.0, I = 2e-5)
+    zs = [0.0, hb, hb + (H - hb) / 2, H]
+    nodes = [Node([0.0, 0.0, z], k == 1 ? :fixed : :free) for (k, z) in enumerate(zs)]
+    sec = Section(A, 200e9, 80e9, I, 0.6I, 1e-5, ρ)
+    model = Model(nodes, [Element(nodes[k], nodes[k + 1], sec) for k in 1:3], Asap.AbstractLoad[])
+    process!(model)
+    return model
+end
+
+@testset "Modal participation and its derivatives (area F)" begin
+    @testset "hand check: one-element lumped cantilever, total = ρAL/2" begin
+        A, ρ, L = 0.01, 7850.0, 3.0
+        nodes = [Node([0.0, 0.0, 0.0], :fixed), Node([0.0, 0.0, L], :free)]
+        model = Model(nodes, [Element(nodes[1], nodes[2], Section(A, 200e9, 80e9, 2e-5, 1e-5, 1e-5, ρ))],
+                      Asap.AbstractLoad[])
+        process!(model)
+        r = modal_analysis(model; n_modes = 6, mass_type = MASS_LUMPED)
+        p = modal_participation(model, r)
+        @test p.total ≈ fill(ρ * A * L / 2, 3) rtol = 1e-12
+        @test vec(sum(p.mass; dims = 1)) ≈ p.total rtol = 1e-10            # all 6 modes
+    end
+    @testset "lumped: equals the free-DOF definition; all modes = direct total" begin
+        model = _es_bottom_column()
+        nf = length(model.freeDOFs)
+        r = modal_analysis(model; n_modes = nf, mass_type = MASS_LUMPED)
+        p = modal_participation(model, r)
+        Γb, freemass = _es_free_part(model, r)
+        @test maximum(abs, p.gamma .- Γb) <= 1e-12 * maximum(abs, Γb)
+        @test p.total ≈ freemass rtol = 1e-12
+        @test vec(sum(p.mass; dims = 1)) ≈ p.total rtol = 1e-10
+    end
+    @testset "consistent: all modes = direct total; the support coupling is nonzero" begin
+        model = _es_bottom_column()
+        nf = length(model.freeDOFs)
+        r = modal_analysis(model; n_modes = nf, mass_type = MASS_CONSISTENT)
+        p = modal_participation(model, r)
+        Γb, freemass = _es_free_part(model, r)
+        @test vec(sum(p.mass; dims = 1)) ≈ p.total rtol = 1e-10
+        # total − free mass = 2 r_fᵀ M_fr r_r + ‖M_fr r_r‖² (M_ff⁻¹): positive for a consistent
+        # frame mass (positive translational coupling); below the structure's mass here.
+        @test all(p.total .> freemass .* (1 + 1e-3))
+        @test all(p.total .< 7850.0 * 0.01 * 4.0)
+        @test maximum(abs, p.gamma .- Γb) > 1e-3 * maximum(abs, Γb)
+    end
+    @testset "derivatives: Richardson differences" begin
+        model, els, n, _ = _es_portal()
+        H = 4.0
+        seeds = [ParameterSeed(frames = [els[k] => (; Iy = 1.0) for k in _ES_COLS]),
+                 ParameterSeed(nodes = [n[2] => (0.0, 0.0, 0.5), n[3] => (0.0, 0.0, 1.0), n[4] => (0.0, 0.0, 1.0),
+                                        n[5] => (0.0, 0.0, 1.0), n[6] => (0.0, 0.0, 0.5)]),
+                 ParameterSeed(frames = [els[k] => (; ρ = 1.0) for k in _ES_BEAMS])]
+        refs = [(p -> _es_portal(Ic = p)[1], 8e-5), (p -> _es_portal(H = p)[1], H),
+                (p -> _es_portal(ρb = p)[1], 7850.0)]
+        modes = 1:4
+        for type in (MASS_CONSISTENT, MASS_LUMPED)
+            r = modal_analysis(model; n_modes = 6, mass_type = type)
+            d = modal_participation_tangent(model, r, modes, seeds)
+            φ0 = r.mode_shapes[:, modes]
+            for (j, (mk, p0)) in enumerate(refs)
+                f = p -> begin
+                    m = mk(p); rp = modal_analysis(m; n_modes = 6, mass_type = type)
+                    pp = modal_participation(m, rp)
+                    sg = [sign(dot(rp.mode_shapes[:, i], φ0[:, a])) for (a, i) in enumerate(modes)]
+                    vcat(vec(pp.gamma[modes, :] .* sg), vec(pp.mass[modes, :]), pp.total)
+                end
+                ref, conv = _es_fd(f, p0; step = 1e-2)
+                @test conv
+                got = vcat(vec(d.gamma[:, :, j]), vec(d.mass[:, :, j]), d.total[:, j])
+                @test maximum(abs, ref) > 0
+                @test isapprox(got, ref; rtol = _ES_FD_RTOL, atol = _ES_FD_RTOL * maximum(abs, ref))
+            end
+        end
+    end
 end

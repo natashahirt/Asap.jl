@@ -351,6 +351,53 @@ function mode_shape_tangent(model::Model, r::ModalResult,
     return out
 end
 
+"""
+    modal_participation_tangent(model, r::ModalResult, modes, seeds) -> (; gamma, mass, total)
+
+Derivatives of [`modal_participation`](@ref): `gamma[a, c, j] = dΓᵢ/dp_j` and
+`mass[a, c, j] = 2Γᵢ dΓᵢ/dp_j` for i = `modes[a]` and ground direction c (X, Y, Z), and
+`total[c, j]` the derivative of the all-modes total. With B = M r,
+
+    dΓᵢ = dφᵢᵀ B + φᵢᵀ dM r,     d total = 2 yᵀ (dM r)_f − yᵀ dM_ff y,   y = M_ff⁻¹ B_f,
+
+dφᵢ from [`mode_shape_tangent`](@ref) (whose checks and seeds apply) and `dM r`, `yᵀdM y`
+from one pass over the elements each seed touches. dΓ keeps the sign of `r`'s φ.
+"""
+function modal_participation_tangent(model::Model, r::ModalResult,
+                                     modes::AbstractVector{<:Integer}, seeds::AbstractVector{ParameterSeed})
+    who = "modal_participation_tangent"
+    dΦ = mode_shape_tangent(model, r, modes, seeds)
+    _, B, F = _participation_state(model, r, who)
+    fr = model.freeDOFs
+    Rg = _ground_influence(model)
+    Y = zeros(model.nDOFs, 3)
+    Y[fr, :] = F \ B[fr, :]
+    Γ = transpose(r.mode_shapes[:, modes]) * B
+    nm, ns = length(modes), length(seeds)
+    dΓ = zeros(nm, 3, ns); dtot = zeros(3, ns)
+    ctx = _SensContext(model.nodes, _sens_elements(model))
+    dMR = zeros(model.nDOFs, 3)
+    for (j, s) in enumerate(seeds)
+        idx = _SeedIndex(s)
+        fill!(dMR, 0.0)
+        for k in _touched_elements(ctx, s, "model")
+            el = ctx.elems[k]; gid = el.globalID
+            dM = _dM_element(el, idx, r.mass_type)::Matrix{Float64}
+            @views dMR[gid, :] .+= dM * Rg[gid, :]
+            for c in 1:3
+                @views dtot[c, j] -= dot(Y[gid, c], dM, Y[gid, c])
+            end
+        end
+        for c in 1:3
+            dtot[c, j] += 2 * dot(view(Y, :, c), view(dMR, :, c))
+            for (a, i) in enumerate(modes)
+                dΓ[a, c, j] = dot(view(dΦ, :, a, j), view(B, :, c)) + dot(view(r.mode_shapes, :, i), view(dMR, :, c))
+            end
+        end
+    end
+    return (; gamma = dΓ, mass = 2 .* Γ .* dΓ, total = dtot)
+end
+
 """One element's dK_e·φᵢ and dM_e·φᵢ added to columns `a` of `dKΦ`, `dMΦ` (function barrier)."""
 function _modal_element_products!(dKΦ::Matrix{Float64}, dMΦ::Matrix{Float64}, el::AbstractElement,
                                   idx::_SeedIndex, buf::_FrameKBuffers, type::MassMatrixType,

@@ -209,7 +209,7 @@ include("Model/analysis/eigen_sensitivity.jl")
 include("Model/analysis/pdelta_sensitivity.jl")
 export modal_tangent
 export modal_cluster_tangent
-export mode_shape_tangent
+export mode_shape_tangent, modal_participation_tangent
 export buckling_tangent
 export pdelta_tangent, pdelta_adjoint
 

@@ -317,6 +317,11 @@ TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membra
     all-E: 0, 1e-9) and Richardson differences of the full analysis, sign-aligned, at a
     relative step of 1e-2 (frame section, ρ-free; node height; shell thickness and node;
     spring), consistent and lumped. Mutants caught: no c term, no dλ·Mφ, no φᵀdMφ in c.
+    Participation (item 9b): hand check ρAL/2 (lumped one-element cantilever); Σ all modes =
+    direct total (1e-10, both masses); lumped ⇒ the free-DOF definition exactly; a short
+    bottom member ⇒ nonzero coupling (total 305 vs free 300 kg); dΓ, dM_eff, d total against
+    Richardson differences (section, node, ρ; both masses). Mutants caught: no φᵀdM r, no
+    yᵀdM y, r without restrained DOFs.
 14. Missing tests (area F, item 10): profile seeds through the basis and single-case
     displacement adjoints, `demand_adjoint` (against the FD-checked tangent, 1e-10) and
     `compliance_gradient` (central differences, with and without a node move); shell seeds'
@@ -330,7 +335,7 @@ TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membra
 |---|---|---|---|
 | compliance c = Fᵀu | output | N, S, T, L, Pr | done (area F, item 5): `compliance_gradient`, self-adjoint, 2uᵀ dF/dp − uᵀ dK/dp u, no solve; GD against central differences (N, S Bernoulli–Euler and Timoshenko, T, L; Pr untested) |
 | inter-storey drift | output | N, S, T, L, Pr | no row kind: a combination of `:u` rows over the storey height, owned by the engine (Q1, decided 13 Dec 2026) |
-| effective modal mass, participation factor | output | N, S, T, ρ | not computed by `modal_analysis` today; a new function Γᵢ = φᵢᵀMr, Mᵢ = Γᵢ² (mass-normalised φ), ENGINEERING JUDGMENT (the formula is not in the corpus); its derivative needs dφ/dp (Q2, decided): dφ/dp done (`mode_shape_tangent`); Γ waits for the choice of r under a consistent mass (with or without the free–support mass coupling, asked 15 Dec 2026) |
+| effective modal mass, participation factor | output | N, S, T, ρ | not computed by `modal_analysis` today; a new function Γᵢ = φᵢᵀMr, Mᵢ = Γᵢ² (mass-normalised φ), ENGINEERING JUDGMENT (the formula is not in the corpus); done (area F, item 9): `modal_participation` (Γ, M_eff = Γ², and the all-modes total (M_f·r)ᵀM_ff⁻¹(M_f·r) computed directly) and `modal_participation_tangent` (dΓ = dφᵀMr + φᵀdM r, d total); r includes restrained DOFs (user decision 15 Dec 2026, exact physics). Under a consistent mass the total lies above the hand-summed free mass (positive support coupling) |
 | shell resultant rows in the recovery map | output | N, T, L | listed above (they feed Wood–Armer and punching) |
 | cut rows (G-1) | output, row kind `:cut` (built, area F) | N, T, L | values `test_cut_rows.jl`; derivatives in both modes (item 4, table above) |
 | spring and support stiffness | parameter | every static output, modal | done (area F, item 8): `ParameterSeed(springs = [spring => dk])`, dK = Diag(dk) on the spring DOFs (`_dK_element(::Spring)`); `:spring_force` rows get −dk·u. Support (restraint) stiffness stays n/a: a restraint is rigid |

@@ -18,7 +18,7 @@ References:
 using LinearAlgebra: eigen, Symmetric, I
 using SparseArrays: sparse, SparseMatrixCSC
 
-export modal_analysis, natural_frequencies, mode_shapes
+export modal_analysis, natural_frequencies, mode_shapes, modal_participation
 export assemble_mass_matrix, assemble_mass_matrix!
 
 """
@@ -226,4 +226,67 @@ function mode_shapes(model::Model;
                     mass_type::MassMatrixType = MASS_CONSISTENT)
     result = modal_analysis(model; n_modes=n_modes, mass_type=mass_type)
     return result.mode_shapes
+end
+
+# =============================================================================
+# Participation (area F, Q2; user decision 15 Dec 2026: exact rigid-body influence)
+# =============================================================================
+
+"""
+    modal_participation(model, r::ModalResult) -> (; gamma, mass, total)
+
+Participation factors and effective modal masses of the modes of `r` for a ground
+translation along global X, Y and Z: `gamma[i, c] = Γᵢ = φᵢᵀ M r_c`, `mass[i, c] = Γᵢ²`
+(kg; φ mass-normalised, as `modal_analysis` returns it), and `total[c]`, the sum of
+`mass[:, c]` over every mode of the model, computed directly as
+`(M_f· r_c)ᵀ M_ff⁻¹ (M_f· r_c)` (the 90 % participation of ASCE 7-22 §12.9.1 is measured
+against it). `M` is the mass of `r.mass_type`; `r_c` is 1 at the c-th translational DOF
+of every node, restrained ones included (the exact rigid-body ground translation), so
+`Γ = φ_fᵀ (M_ff r_f + M_fr r_r)` counts the mass coupled to the supports.
+
+ENGINEERING JUDGMENT (user decision, 15 Dec 2026): Γ = φᵀMr is the usual definition,
+but it is not in the corpus, and ASCE 7-22 §12.9.1 does not say which mass the 90 % is
+measured against. Under a consistent mass, members next to a support couple
+free DOFs to restrained ones (`M_fr ≠ 0`), so `total` differs from the hand-summed free
+mass `r_fᵀ M_ff r_f` by `2 r_fᵀ M_fr r_r + (M_fr r_r)ᵀ M_ff⁻¹ (M_fr r_r)`: the shape
+functions of those members give part of their mass to the free nodes. The translational
+coupling terms of a consistent frame mass are positive, so `total` lies above the free
+mass (and, in the tested columns, below the structure's mass: 305 kg against 300 kg
+free and 314 kg in all, for a 0.3 m bottom member). Under a lumped (diagonal) mass
+`M_fr = 0`, and `total` equals the free mass exactly. Hand check (`test_eigen_sensitivities.jl`): a one-element lumped
+cantilever has `total = ρAL/2` along each axis.
+
+Throws `ArgumentError` when the shapes are not mass-orthonormal (a result from another
+model state) or `M_ff` is not positive definite.
+"""
+function modal_participation(model::Model, r::ModalResult)
+    M, B, F = _participation_state(model, r, "modal_participation")
+    fr = model.freeDOFs
+    Γ = transpose(r.mode_shapes[fr, :]) * B[fr, :]
+    total = vec(sum(B[fr, :] .* (F \ B[fr, :]); dims = 1))
+    return (; gamma = Γ, mass = Γ .^ 2, total = total)
+end
+
+"""The ground-translation influence vectors (nDOFs × 3), 1 at each node's c-th DOF."""
+function _ground_influence(model::Model)
+    Rg = zeros(model.nDOFs, 3)
+    for n in model.nodes, c in 1:3
+        Rg[n.globalID[c], c] = 1.0
+    end
+    return Rg
+end
+
+"""Checks of a participation call; returns the mass, `B = M·r` (nDOFs × 3) and the
+Cholesky factor of `M_ff`."""
+function _participation_state(model::Model, r::ModalResult, who::String)
+    model.processed || throw(ArgumentError("$who: process! the model and run modal_analysis first."))
+    size(r.mode_shapes) == (model.nDOFs, r.n_modes) || throw(DimensionMismatch(
+        "$who: the result's mode shapes are $(size(r.mode_shapes)); the model has $(model.nDOFs) DOFs."))
+    M = assemble_mass_matrix(model; type = r.mass_type)
+    _check_m_orthonormal(r.mode_shapes, M, 1:r.n_modes, who)
+    fr = model.freeDOFs
+    F = cholesky(Symmetric(Matrix(M[fr, fr])); check = false)
+    issuccess(F) || throw(ArgumentError(
+        "$who: the free-DOF mass M_ff is not positive definite (a DOF without mass)."))
+    return M, M * _ground_influence(model), F
 end
