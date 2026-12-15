@@ -259,7 +259,8 @@ TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membra
 | `:spring_force` rows | basis | F BT (R·dU; spring stiffness not a parameter); A as U (Rᵀ W through the adjoint) | same | same | same | same | n/a |
 | member force rows `:P … :Mz` | basis | F GD; A GD | F BT, GD; A GD | n/a (frame row) | F BT, GD; A GD | F GD; A untested | n/a |
 | `:deflection` rows | basis | F GD⁸; A GD | F GD (Bernoulli–Euler and Timoshenko, fixed and released); A GD | n/a | F GD; A GD | F GD; A untested | n/a |
-| shell rows, k = 0 and k = 1 (A-109) | basis | **—** (throws) | n/a | **—** | **—**⁴ | n/a | n/a |
+| shell rows, k = 0 and k = 1 (A-109) | basis | F GD⁹ (in-plane and out-of-plane); A GD | n/a | F GD; A GD | F GD⁴; A GD | n/a | n/a |
+| `:cut` rows (G-1) | basis | F GD⁹ (in-plane only; a move along ẑ throws); A GD | n/a | F GD; A GD | F GD (AreaLoad pressure); A GD | n/a | n/a |
 | floor stiffness S (`condense_floor`) | — | F FT (horizontal floor, in-plane); **A —** | n/a | F FT; **A —** | n/a | n/a | F FT (closed form S(1)) |
 | floor load, floor recovery (`condense_floor_load`, `recover_floor_displacements`) | — | **—** | n/a | **—** | **—** | **—** | **—** |
 | modal λᵢ = ωᵢ² (`modal_tangent`, `modal_cluster_tangent`) | — | F/A⁵ ES | F/A ES | F/A ES | n/a (free vibration) | n/a | n/a |
@@ -287,6 +288,12 @@ TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membra
    forces' (`_gm_close_defl`). Building it found that the tributary sag skipped a
    zero-intensity segment whose derivative is nonzero; fixed with `_nonzero_part`, as the
    fixed-end kernel already did (the existing "segments of zero intensity" case catches it).
+9. Shell and `:cut` rows (area F, item 4): `_foreach_shell_partial`, dual `Br` and `K_e` from
+   the shell kernel (`_shell_K_global` now also returns `Br`), dual axes for the k = 1
+   weights, dual cut-node arms and `AreaLoad` shares. Central differences on an irregular
+   indeterminate plate, each row kind at its own scale, step 1e-4 (a cut row cancels
+   element forces much larger than itself, so 1e-6 leaves round-off; measured ∝ 1/h).
+   The cut frame (ẑ, t, ν, O) is held: in-plane node seeds only, as `condense_floor_tangent`.
 
 ### 4.2 Outputs and parameters the plan adds (all missing)
 
@@ -296,7 +303,7 @@ TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membra
 | inter-storey drift | output | N, S, T, L, Pr | no row kind: a combination of `:u` rows over the storey height, owned by the engine (Q1, decided 13 Dec 2026) |
 | effective modal mass, participation factor | output | N, S, T, ρ | not computed by `modal_analysis` today; a new function Γᵢ = φᵢᵀMr, Mᵢ = Γᵢ² (mass-normalised φ), ENGINEERING JUDGMENT (the formula is not in the corpus); its derivative needs dφ/dp (Q2, decided) |
 | shell resultant rows in the recovery map | output | N, T, L | listed above (they feed Wood–Armer and punching) |
-| cut rows (G-1) | output, row kind `:cut` (built, area F) | N, T, L | values done (`test_cut_rows.jl`); derivative missing: `demand_tangent` throws on `:cut`. A cut row is `w(N)·K_e(N, T)` plus `−w·f_e(L)`, so it comes with the shell rows (item 4) |
+| cut rows (G-1) | output, row kind `:cut` (built, area F) | N, T, L | values `test_cut_rows.jl`; derivatives in both modes (item 4, table above) |
 | spring and support stiffness | parameter | every static output, modal | `Spring` stiffness per DOF; dK is diagonal on the spring DOFs |
 | density ρ (frame, shell) | parameter | modal outputs | ρ enters the mass only (no self-weight load in Asap since D8–D13) |
 | superimposed mass | parameter | modal outputs | no new input: the engine raises the shell density (ρ + SDL/(g·t)), so it is the ρ seed (Q3, decided). Counted once: in Asap ρ enters the mass only and makes no gravity load, so the raised density is the SDL's *mass* and the static SDL stays an `AreaLoad` (applying it as a load does not count it twice); the engine must not add the same SDL mass again by any other route (a second density raise or nodal masses) |

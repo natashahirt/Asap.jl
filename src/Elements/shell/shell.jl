@@ -816,21 +816,23 @@ function _shell_local_K(ecoords_e::AbstractMatrix, Ae, t, E, ν, κ,
 end
 
 """
-    _shell_K_global(elem::ShellTri3, X, t, E) -> Matrix
+    _shell_K_global(elem::ShellTri3, X, t, E, Br = nothing) -> Matrix
 
 Global 18×18 stiffness of `elem` from node coordinates `X` (3×3, row = node, metres),
 thickness `t` and modulus `E`, generic in the number type. The other properties (ν, κ,
 drilling_scale, membrane_only) come from `elem`. Same functions as `lcs!` →
 `R!` → `global_K!`: `_shell_frame`, `_build_transformation!`, `_shell_local_K`,
-`_shell_K_to_global!`.
+`_shell_K_to_global!`. Given an 8×18 `Br` (of the promoted type), also writes there the
+global centroid resultant map `Br_local·R`, as `global_K!` stores in `elem.Br`.
 """
-function _shell_K_global(elem::ShellTri3, X::AbstractMatrix, t, E)
+function _shell_K_global(elem::ShellTri3, X::AbstractMatrix, t, E, Br = nothing)
     E_G, ecoords_e, Ae = _shell_frame(X)
     T = float(promote_type(eltype(E_G), typeof(t), typeof(E)))
     Kl = _shell_local_K(ecoords_e, Ae, t, E, elem.ν, elem.κ, elem.drilling_scale,
-                        elem.membrane_only)
+                        elem.membrane_only, Br)
     R = zeros(T, 18, 18)
     _build_transformation!(R, E_G)
+    Br === nothing || (Br .= Br * R)
     return _shell_K_to_global!(zeros(T, 18, 18), Kl, R)
 end
 

@@ -156,11 +156,9 @@ end
         rmc = recovery_map(m, f, rows, comb)
         Dc = demands!(zeros(length(rows), 1), rmc, f, solve(f, load_matrix(m, f, comb)))
         @test maximum(abs.(D[:, 2:5] * w .- Dc[:, 1])) <= 1e-12 * maximum(abs, Dc)
-        # demand_tangent refuses shell rows (critic, piece 4: it would add R·dU without
-        # the partial ∂Br/∂p, a wrong tangent with no error).
-        err = try demand_tangent(m, f, rm, U, zeros(length(f.dofs), length(basis), 0), basis,
-                                 ParameterSeed[]); nothing catch e; e end
-        @test err isa ArgumentError && occursin("shell rows", err.msg)
+        # demand_tangent refused shell rows while their partial ∂Br/∂p was missing (critic,
+        # piece 4); since area F it adds it (`_foreach_shell_partial`), checked against
+        # central differences in sensitivity/test_geometry_demand_tangent.jl.
         # Column j does not depend on the number of basis columns.
         rm1 = recovery_map(m, f, rows, basis[3:3])
         @test demands!(zeros(length(rows), 1), rm1, f, U[:, 3:3])[:, 1] == D[:, 3]

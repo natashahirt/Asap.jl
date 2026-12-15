@@ -49,32 +49,6 @@ struct RecoveryRow
 end
 
 """
-    RecoveryMap
-
-The affine demand map of [`recovery_map`](@ref): for basis column `j`,
-`D[:, j] = R·U[:, j] + C[:, j]` ([`demands!`](@ref)).
-
-- `rows`: the caller's [`RecoveryRow`](@ref)s, in the caller's order;
-- `R`: `length(rows) × length(dofs)`, the rows on the solve DOFs;
-- `C`: `length(rows) × nb`, the load term (member-load fields and sag, applied loads at
-  supports);
-- `dofs`: the factor's solve DOFs (rows of `U`);
-- `generation`: the factor's stiffness generation at build.
-
-R and C hold stiffness, geometry and load values: rebuild after any size or geometry
-change, or any change to a basis load's value (docs/solve_plan.md §2.4, rebuild rule).
-"""
-struct RecoveryMap
-    rows::Vector{RecoveryRow}
-    R::SparseMatrixCSC{Float64, Int}
-    C::Matrix{Float64}
-    dofs::Vector{Int}
-    generation::Int
-end
-
-const _FORCE_ROWS = (:P, :Vy, :Vz, :T, :My, :Mz)
-
-"""
     ShellCut(nodes, elements, origin, axis)
 
 A free-body section of a shell region for `:cut` rows of [`recovery_map`](@ref)
@@ -117,6 +91,35 @@ struct ShellCut
                    (t[1] / n, t[2] / n, t[3] / n))
     end
 end
+
+"""
+    RecoveryMap
+
+The affine demand map of [`recovery_map`](@ref): for basis column `j`,
+`D[:, j] = R·U[:, j] + C[:, j]` ([`demands!`](@ref)).
+
+- `rows`: the caller's [`RecoveryRow`](@ref)s, in the caller's order;
+- `R`: `length(rows) × length(dofs)`, the rows on the solve DOFs;
+- `C`: `length(rows) × nb`, the load term (member-load fields and sag, applied loads at
+  supports);
+- `dofs`: the factor's solve DOFs (rows of `U`);
+- `generation`: the factor's stiffness generation at build;
+- `cuts`: the [`ShellCut`](@ref)s of its `:cut` rows (their derivative re-reads them).
+
+R and C hold stiffness, geometry and load values: rebuild after any size or geometry
+change, or any change to a basis load's value (docs/solve_plan.md §2.4, rebuild rule).
+"""
+struct RecoveryMap
+    rows::Vector{RecoveryRow}
+    R::SparseMatrixCSC{Float64, Int}
+    C::Matrix{Float64}
+    dofs::Vector{Int}
+    generation::Int
+    cuts::Vector{ShellCut}               # the `cuts` the map was built with (`:cut` rows)
+end
+
+const _FORCE_ROWS = (:P, :Vy, :Vz, :T, :My, :Mz)
+
 const _SHELL_ROWS = (:Nxx, :Nyy, :Nxy, :Mxx, :Myy, :Mxy, :Qxz, :Qyz)
 
 """
@@ -197,7 +200,7 @@ function recovery_map(model::Model, f::StiffnessFactor,
     Rfull = sparse(I, J, V, nr, model.nDOFs)
     G = f.G
     R = G === nothing ? Rfull[:, f.dofs] : Rfull * G[:, f.dofs]
-    return RecoveryMap(collect(rows), R, C, copy(f.dofs), f.generation)
+    return RecoveryMap(collect(rows), R, C, copy(f.dofs), f.generation, collect(cuts))
 end
 
 """
@@ -465,13 +468,15 @@ in frame `k`: the unit vector of `q` for `k = 0`; for `k = 1` the rotation to pl
 A₁₁ = c²Axx + s²Ayy − 2cs·Axy, A₂₂ = s²Axx + c²Ayy + 2cs·Axy,
 A₁₂ = cs(Axx − Ayy) + (c² − s²)Axy; and Q goes to T·Q (derived).
 """
-function _shell_row_weights(q::Symbol, k::Int, el::ShellTri3)
+_shell_row_weights(q::Symbol, k::Int, el::ShellTri3) = _shell_row_weights(q, k, el.LCS[1], el.LCS[3])
+
+# The element's axes x̂, ẑ given (dual in the tangents, `_dual_shell`).
+function _shell_row_weights(q::Symbol, k::Int, x̂, ẑ)
     i = findfirst(==(q), _SHELL_ROWS)::Int
     k == 0 && return ntuple(j -> j == i ? 1.0 : 0.0, 8)
-    x̂, _, ẑ = el.LCS
     e1, e2 = _plane_axes(ẑ)
     c, s = _dot3(x̂, e1), _dot3(x̂, e2)
-    o = 0.0
+    o = zero(c)
     tensor(a) = (a == 1 ? (c^2, s^2, -2c * s) : a == 2 ? (s^2, c^2, 2c * s) : (c * s, -c * s, c^2 - s^2))
     if i <= 3
         t = tensor(i);     return (t..., o, o, o, o, o)
@@ -588,9 +593,10 @@ displacements) is:
 - `:deflection` rows: the same, through the deflection kernel (`_deflections!`,
   `accumulatedisp!`) at the dual rotation, properties (the in-span sag's EI and shear
   areas) and load data, the global components through the dual local axes.
+- shell and `:cut` rows: [`_foreach_shell_partial`](@ref) (dual `Br`, `K_e`, axes, arms
+  and load shares).
 
-Throws `ArgumentError` for: shell and `:cut` rows (`∂Br/∂p` not implemented), a transverse move of one end of a member along global Y (its local axes
-are not differentiable there, `_frame_dual_ends`), a profile seed that opens a
+Throws `ArgumentError` for: a node seed along the normal of a `:cut` row's side (the cut frame is held), a shear-area seed on a Bernoulli–Euler member, a profile seed that opens a
 zero-length segment, a magnitude seed on a zero-pressure `TributaryLoad`, a map not
 built at `f`'s stiffness state, and what the basis method of `displacement_tangent`
 refuses; `DimensionMismatch` on sizes. Requires `using ForwardDiff`.
@@ -613,6 +619,9 @@ function demand_tangent(model::Model, f::StiffnessFactor, rm::RecoveryMap,
     end
     for (j, s) in enumerate(seeds)
         _foreach_member_partial(model, rm, X, basis, s) do r, b, v
+            dD[r, b, j] += v
+        end
+        _foreach_shell_partial(model, f, rm, X, basis, s) do r, b, v
             dD[r, b, j] += v
         end
     end
@@ -661,6 +670,9 @@ function demand_adjoint(model::Model, f::StiffnessFactor, rm::RecoveryMap,
         _foreach_member_partial(model, rm, X, basis, s) do r, b, v
             g[j] += Wf[r, b] * v
         end
+        _foreach_shell_partial(model, f, rm, X, basis, s) do r, b, v
+            g[j] += Wf[r, b] * v
+        end
     end
     return g
 end
@@ -674,10 +686,6 @@ function _check_demand_sens(f::StiffnessFactor, rm::RecoveryMap, nb::Int, who::S
     size(rm.C, 2) == nb || throw(DimensionMismatch(
         "$who: the map's basis has $(size(rm.C, 2)) columns; basis has $nb."))
     for row in rm.rows
-        row.quantity in _SHELL_ROWS && throw(ArgumentError(
-            "$who: shell rows are not differentiated (their map Br depends on the section and the node positions)."))
-        row.quantity === :cut && throw(ArgumentError(
-            "$who: :cut rows are not differentiated (their weights K_e depend on the section and the node positions)."))
     end
     return nothing
 end
@@ -753,6 +761,118 @@ function _dual_member(el::Element, idx::_SeedIndex, buf::_FrameKBuffers{Td}) whe
     E, G, A, Ix, Iy, _, Ay, Az = _frame_dual_props(el, idx)
     ep = ElementProps(view(Rm, 1:3, 1:3), L, E, G, A, Ix, Iy, Ay, Az)
     return (K = K, Rm = Rm, ep = ep)
+end
+
+"""
+    _foreach_shell_partial(fn, model, f, rm, X, basis, s)
+
+The partials of the shell and `:cut` rows of seed `s` at fixed displacements `X` (full,
+one column per basis column): calls `fn(r, b, v)` with `v = ∂D[r, b]/∂p`. Zero for an
+`exclude_shells` factor (the rows are 0 there).
+
+- Shell row on element e, touched by the seed (its thickness or E, or a node): `w·Br·u_e`
+  with `Br` from the shell kernel at the dual node coordinates, thickness and E
+  (`_dual_shell`), and the `k = 1` weights from the dual element axes (A-109). Shell rows
+  have no load term (`C = 0`).
+- `:cut` row: for each side element touched by the seed, or carrying an `AreaLoad` of
+  column `b` that the seed scales, `Σ_{n ∈ cut} w(x_n)·(K_e u_e − f_e)_n` in dual numbers:
+  dual `K_e`, cut-node positions in the moment arms and load share `p·area/3` (the
+  `AreaLoad` assembly, `_shell_pressure_node_force`). The frame (ẑ, t, ν) and O are held:
+  a node seed with a component along ẑ on a side node throws `ArgumentError` (the frame's
+  derivative is not built; in-plane moves leave ẑ fixed, as `condense_floor_tangent`).
+"""
+function _foreach_shell_partial(fn, model::Model, f::StiffnessFactor, rm::RecoveryMap,
+                                X::Matrix{Float64}, basis, s::ParameterSeed)
+    f.exclude_shells && return nothing
+    any(row -> row.quantity in _SHELL_ROWS || row.quantity === :cut, rm.rows) || return nothing
+    idx = _SeedIndex(s)
+    shells = model.shell_elements
+    nb = length(basis)
+    touched(el) = haskey(idx.shells, el) || any(n -> _seed_of(idx, n) != _ZERO3, el.nodes)
+    duals = IdDict{ShellTri3, Any}()
+    dual(el) = get!(() -> _dual_shell(el, idx), duals, el)
+    for (r, row) in enumerate(rm.rows)
+        row.quantity in _SHELL_ROWS || continue
+        el = shells[row.target]::ShellTri3
+        touched(el) || continue
+        g = dual(el)
+        w = _shell_row_weights(row.quantity, row.k, g.x̂, g.ẑ)
+        for b in 1:nb
+            u = view(X, el.globalID, b)
+            v = zero(eltype(g.Br))
+            for j in 1:18, i in 1:8
+                v += w[i] * g.Br[i, j] * u[j]
+            end
+            fn(r, b, _tangent_part(v))
+        end
+    end
+    any(row -> row.quantity === :cut, rm.rows) || return nothing
+    # AreaLoads of each column by shell element, with their pressure seeds.
+    areas = [IdDict{ShellTri3, Vector{AreaLoad}}() for _ in 1:nb]
+    for (b, loads) in enumerate(basis), load in loads
+        load isa AreaLoad || continue
+        for sh in load.shells
+            sh isa ShellTri3 && push!(get!(() -> AreaLoad[], areas[b], sh), load)
+        end
+    end
+    frames = [_cut_frame(model, c) for c in rm.cuts]
+    for (r, row) in enumerate(rm.rows)
+        row.quantity === :cut || continue
+        cut, fr = rm.cuts[row.target], frames[row.target]
+        for e in cut.elements
+            el = shells[e]::ShellTri3
+            moved = touched(el)
+            for nd in el.nodes
+                _dot3(_seed_of(idx, nd), fr.ẑ) == 0 || throw(ArgumentError(
+                    "demand_tangent: a :cut row's side node $(nd.nodeID) is moved along the " *
+                    "cut's normal ẑ; only in-plane node seeds are differentiated for :cut rows."))
+            end
+            for b in 1:nb
+                lds = get(areas[b], el, AreaLoad[])
+                scaled = any(l -> haskey(idx.loads, l), lds)
+                (moved || scaled) || continue
+                g = dual(el)
+                Ku = g.K * view(X, el.globalID, b)
+                v = zero(eltype(Ku))
+                for (a, nd) in enumerate(el.nodes)
+                    fr.iscut[nd.nodeID] || continue
+                    x = ntuple(c -> g.X[a, c], 3)
+                    wF, wM = _cut_weights(row.k, x, cut.origin, fr)
+                    o = 6 * (a - 1)
+                    for d in 1:3
+                        v += wF[d] * Ku[o + d] + wM[d] * Ku[o + 3 + d]
+                    end
+                    for l in lds
+                        P = _tangent_number(l.pressure, get(idx.loads, l, _ZERO_LOAD_SEED)[1])
+                        F = _shell_pressure_node_force(g.X, P, l.direction)
+                        v -= wF[1] * F[1] + wF[2] * F[2] + wF[3] * F[3]
+                    end
+                end
+                fn(r, b, _tangent_part(v))
+            end
+        end
+    end
+    return nothing
+end
+
+"""
+    _dual_shell(el, idx) -> (X, K, Br, x̂, ẑ)
+
+`ShellTri3` `el` at the dual node coordinates, thickness and E of seed `idx`: coordinates
+`X` (3×3), global stiffness `K` and centroid resultant map `Br` (`_shell_K_global`, both
+checked against the stored ones) and the element axes x̂, ẑ (`_shell_frame`).
+"""
+function _dual_shell(el::ShellTri3, idx::_SeedIndex)
+    X = _shell_dual_coords(el, idx)
+    ds = get(idx.shells, el, (0.0, 0.0))
+    t, E = _tangent_number(el.thickness, ds[1]), _tangent_number(el.E, ds[2])
+    Br = zeros(typeof(t), 8, 18)
+    K = _shell_K_global(el, X, t, E, Br)
+    _check_primal_K(K, el.K, "shell element (id :$(el.id))")
+    _check_primal_K(Br, el.Br, "shell element (id :$(el.id)), resultant map")
+    E_G, _, _ = _shell_frame(X)
+    return (X = X, K = K, Br = Br, x̂ = (E_G[1, 1], E_G[2, 1], E_G[3, 1]),
+            ẑ = (E_G[1, 3], E_G[2, 3], E_G[3, 3]))
 end
 
 """Member row `row` of `el` in dual numbers at the station `ξ·L`, with the loads `loads`

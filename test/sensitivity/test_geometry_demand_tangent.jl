@@ -273,20 +273,11 @@ end
         f = factor_stiffness(m)
         U = solve(f, load_matrix(m, f, basis))
         rm = recovery_map(m, f, rows, basis)
-        # Shell and cut rows are not differentiated yet (derivatives_plan §4.3 item 4).
-        ns = [Node([x, y, 0.0], x == 0.0 ? :fixed : :free) for x in (0.0, 1.0), y in (0.0, 1.0)]
-        sh = [ShellTri3((ns[1], ns[2], ns[4]), 0.2, 30e9, 0.2; ρ = 0.0), ShellTri3((ns[1], ns[4], ns[3]), 0.2, 30e9, 0.2; ρ = 0.0)]
-        sm = Model(vec(ns), sh, Asap.AbstractLoad[]); process!(sm)
-        sf = factor_stiffness(sm); sb = [Asap.AbstractLoad[AreaLoad(sh, 1.0)]]
-        sU = solve(sf, load_matrix(sm, sf, sb))
-        cut = ShellCut([2, 4], [1, 2], (1.0, 0.0, 0.0), (0.0, 1.0, 0.0))
-        sseed = [ParameterSeed(shells = [sh[1] => (; thickness = 0.01)])]
-        dU0 = zeros(length(sf.dofs), 1, 1)
-        for (rows_s, cuts) in (([RecoveryRow(:Mxx, 1, 0, 0.0)], ShellCut[]), ([RecoveryRow(:cut, 1, 1, 0.0)], [cut]))
-            srm = recovery_map(sm, sf, rows_s, sb; cuts)
-            @test_throws ArgumentError demand_tangent(sm, sf, srm, sU, dU0, sb, sseed)
-            @test_throws ArgumentError demand_adjoint(sm, sf, srm, sU, ones(1, 1), sb, sseed)
-        end
+        # A shear-area seed on a Bernoulli–Euler member (infinite Ay: no derivative).
+        dU0 = zeros(length(f.dofs), length(basis), 1)
+        ty = [ParameterSeed(frames = [m.frame_elements[1] => (; Ay = 1e-3)])]
+        @test_throws ArgumentError demand_tangent(m, f, rm, U, dU0, basis, ty)
+        @test_throws ArgumentError demand_adjoint(m, f, rm, U, zero(rm.C), basis, ty)
     end
 end
 
@@ -479,5 +470,101 @@ end
         @test _gm_close(dU, dU_fd, U)
         @test _gm_close(dD, dD_fd, D0)
         @test _gm_close_defl(dD, dD_fd, D0, build()[3])
+    end
+end
+
+# Shell and `:cut` rows (area F, derivatives_plan §4.3 item 4): central differences of a
+# rebuilt indeterminate plate (fixed on x = 0 and y = 0), every shell quantity in element
+# and plan axes, both sides of a cut at x = 2, reactions; per-cell unit basis plus a
+# full-floor AreaLoad. Node `k` moves by t·moves[k]; elements in `thick` by t·(dt, dE);
+# the full-floor pressure by t·dp. Each row kind is checked at its own scale.
+const _GP_XS = [0.0, 0.7, 2.0, 3.1, 4.4, 5.2]
+const _GP_YS = [0.0, 0.9, 1.5, 2.6, 3.4, 5.0]
+# A cut row sums element forces K_e·u_e far larger than the row (they cancel across the
+# side), so a step of 1e-6 leaves round-off of ~5e-6 of the row scale in the difference
+# (measured: error ∝ 1/h between 1e-6 and 1e-4); at 1e-4 the O(h²) truncation is smaller.
+const _GP_H = 1e-4
+
+function _gp_plate(t = 0.0; moves = Dict{Int, NTuple{3, Float64}}(), thick = Int[], dte = (0.0, 0.0), dp = 0.0)
+    nx = length(_GP_XS)
+    grid = [Node(collect((x, y, 0.0) .+ t .* get(moves, i + nx * (j - 1), (0.0, 0.0, 0.0))),
+                 x == 0.0 || y == 0.0 ? :fixed : :free)
+            for (i, x) in enumerate(_GP_XS), (j, y) in enumerate(_GP_YS)]
+    sh = ShellTri3[]
+    for i in 1:nx - 1, j in 1:length(_GP_YS) - 1
+        a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
+        for tri in ((a, b, c), (a, c, d))
+            k = length(sh) + 1
+            th, E = k in thick ? (0.2 + t * dte[1], 30e9 + t * dte[2]) : (0.2, 30e9)
+            push!(sh, ShellTri3(tri, th, E, 0.2; ρ = 0.0))
+        end
+    end
+    m = Model(vec(grid), sh, AbstractLoad[]); process!(m)
+    cent(s) = sum(collect(n.position) for n in s.nodes) ./ 3
+    xs0 = [_GP_XS[i] for i in 1:nx, j in eachindex(_GP_YS)]                 # undeformed, for the cut
+    cutn = findall(==(2.0), vec(xs0))
+    side(right) = [e for (e, s) in enumerate(sh) if (sum(xs0[findfirst(x -> x === n, m.nodes)] for n in s.nodes) / 3 > 2.0) == right]
+    cuts = [ShellCut(cutn, side(true), (2.0, 0.0, 0.0), (0.0, 1.0, 0.0)),
+            ShellCut(cutn, side(false), (2.0, 0.0, 0.0), (0.0, 1.0, 0.0))]
+    cells = [filter(s -> cent(s)[2] < 2.6, sh), filter(s -> cent(s)[2] > 2.6, sh)]
+    basis = cell_unit_basis(m, cells)
+    push!(basis, AbstractLoad[AreaLoad(sh, 3.0e3 + t * dp)])
+    rows = RecoveryRow[]
+    for e in (1, 14, 23, 37, 50), q in Asap._SHELL_ROWS, k in (0, 1)
+        push!(rows, RecoveryRow(q, e, k, 0.0))
+    end
+    append!(rows, [RecoveryRow(:cut, c, k, 0.0) for c in 1:2 for k in 1:3])
+    append!(rows, [RecoveryRow(:reaction, i, k, 0.0) for i in (2, 8, 13) for k in 1:6
+                   if !m.nodes[i].dof[k]])
+    return m, basis, rows, cuts
+end
+
+function _gp_D(t; kw...)
+    m, basis, rows, cuts = _gp_plate(t; kw...)
+    f = factor_stiffness(m)
+    U = solve(f, load_matrix(m, f, basis))
+    return demands!(zeros(length(rows), length(basis)), recovery_map(m, f, rows, basis; cuts), f, U)
+end
+
+@testset "shell and :cut rows: tangent and adjoint against central differences" begin
+    cases = (
+        ("in-plane node moves (cut and side nodes)", (; moves = Dict(9 => (0.3, -0.2, 0.0), 15 => (0.0, 0.4, 0.0), 16 => (-0.25, 0.1, 0.0)))),
+        ("thickness and E", (; thick = [3, 14, 15, 23, 40], dte = (0.01, 2e9))),
+        ("pressure of the full-floor load", (; dp = 500.0)),
+        ("all at once", (; moves = Dict(22 => (0.2, 0.3, 0.0)), thick = [14, 37], dte = (0.02, -1e9), dp = 200.0)))
+    @testset "$name" for (name, kw) in cases
+        m, basis, rows, cuts = _gp_plate(; kw...)
+        f = factor_stiffness(m)
+        U = solve(f, load_matrix(m, f, basis))
+        rm = recovery_map(m, f, rows, basis; cuts)
+        nodes = [m.nodes[k] => v for (k, v) in get(kw, :moves, Dict{Int, NTuple{3, Float64}}())]
+        shs = [m.shell_elements[e] => (; thickness = kw.dte[1], E = kw.dte[2]) for e in get(kw, :thick, Int[])]
+        lds = get(kw, :dp, 0.0) == 0.0 ? [] : [basis[end][1] => kw.dp]
+        seeds = [ParameterSeed(nodes = nodes, shells = shs, loads = lds)]
+        dD = demand_tangent(m, f, rm, U, displacement_tangent(m, f, U, basis, seeds), basis, seeds)[:, :, 1]
+        Dp, Dm = _gp_D(_GP_H; kw...), _gp_D(-_GP_H; kw...)
+        fd = (Dp .- Dm) ./ 2_GP_H
+        for kind in (r -> r.quantity in Asap._SHELL_ROWS && r.k == 0, r -> r.quantity in Asap._SHELL_ROWS && r.k == 1,
+                     r -> r.quantity === :cut, r -> r.quantity === :reaction)
+            sel = findall(kind, rows)
+            @test maximum(abs, fd[sel, :]) > 1e-6 * maximum(abs, Dp[sel, :])
+            @test _gm_close(dD[sel, :], fd[sel, :], Dp[sel, :])
+        end
+        W = reshape(cos.(1:length(rm.C)), size(rm.C))
+        @test demand_adjoint(m, f, rm, U, W, basis, seeds)[1] ≈ sum(W .* dD) rtol = 1e-10
+    end
+    @testset "out-of-plane node move: shell rows; refused on :cut rows" begin
+        kw = (; moves = Dict(16 => (0.1, 0.0, 0.3), 22 => (0.0, 0.0, -0.2)))
+        m, basis, rows, cuts = _gp_plate(; kw...)
+        f = factor_stiffness(m)
+        U = solve(f, load_matrix(m, f, basis))
+        sel = findall(r -> r.quantity in Asap._SHELL_ROWS, rows)
+        rm = recovery_map(m, f, rows[sel], basis)
+        seeds = [ParameterSeed(nodes = [m.nodes[k] => v for (k, v) in kw.moves])]
+        dD = demand_tangent(m, f, rm, U, displacement_tangent(m, f, U, basis, seeds), basis, seeds)[:, :, 1]
+        Dp, Dm = _gp_D(_GP_H; kw...)[sel, :], _gp_D(-_GP_H; kw...)[sel, :]
+        @test _gm_close(dD, (Dp .- Dm) ./ 2_GP_H, Dp)
+        rmc = recovery_map(m, f, rows, basis; cuts)
+        @test_throws ArgumentError demand_tangent(m, f, rmc, U, zeros(length(f.dofs), length(basis), 1), basis, seeds)
     end
 end
