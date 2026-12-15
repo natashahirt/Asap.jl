@@ -119,6 +119,11 @@ Perform eigenvalue analysis to find natural frequencies and mode shapes.
 # Returns
 - `ModalResult`: Container with frequencies, mode shapes, etc.
 
+Throws `ArgumentError` unless `1 ≤ n_modes ≤` the number of free DOFs, and an
+[`AsapAnalysisError`](@ref) of kind `:mechanism` when any of the first `n_modes`
+eigenvalues ω² is ≤ 1e-10 rad²/s² (a rigid-body mode or a negative stiffness) or a mode
+carries no mass. It never returns fewer or other modes than asked (register F-2).
+
 # Example
 ```julia
 process!(model)
@@ -139,8 +144,10 @@ function modal_analysis(model::Model; n_modes::Int = 6,
         error("No free DOFs in model - cannot perform modal analysis")
     end
     
-    # Limit modes to available DOFs
-    n_modes = min(n_modes, n_free)
+    # F-2: never return fewer modes than asked.
+    1 <= n_modes <= n_free || throw(ArgumentError(
+        "modal_analysis: n_modes = $n_modes, but the model has $n_free free DOFs; ask for " *
+        "1 to $n_free modes."))
     
     # Extract reduced stiffness matrix (free DOFs only)
     K_full = Matrix(model.S)
@@ -159,16 +166,16 @@ function modal_analysis(model::Model; n_modes::Int = 6,
     # Solve generalized eigenvalue problem
     eigvals, eigvecs = eigen(K_sym, M_sym)
     
-    # Filter out negative/zero eigenvalues (rigid body modes or numerical noise)
-    valid_idx = findall(λ -> λ > 1e-10, eigvals)
-    
-    if length(valid_idx) < n_modes
-        @warn "Only $(length(valid_idx)) valid modes found (requested $n_modes)"
-        n_modes = length(valid_idx)
-    end
-    
-    # Take first n_modes valid eigenvalues
-    mode_idx = valid_idx[1:n_modes]
+    # F-2: a non-positive eigenvalue (ω² ≤ 1e-10 rad²/s²) among the first n_modes is a
+    # rigid-body mode or a negative stiffness: the model is a mechanism, so throw rather
+    # than skip it and return other modes in its place.
+    nbad = count(λ -> !(λ > 1e-10), view(eigvals, 1:n_modes))
+    nbad == 0 || throw(AsapAnalysisError(:mechanism,
+        "modal_analysis: $nbad of the first $n_modes eigenvalues ω² are ≤ 1e-10 rad²/s² " *
+        "(smallest $(eigvals[1])): the free stiffness is singular or indefinite, a mechanism " *
+        "or rigid-body mode. factor_stiffness(model) names the DOFs.",
+        (dofs = Int[], nodes = Int[], local_dofs = Int[])))
+    mode_idx = 1:n_modes
     
     omega_sq = eigvals[mode_idx]
     omegas = sqrt.(omega_sq)               # Angular frequencies [rad/s]
@@ -184,9 +191,10 @@ function modal_analysis(model::Model; n_modes::Int = 6,
     for i in 1:n_modes
         φ = mode_shapes_full[:, i]
         mass_norm = sqrt(φ' * M_full * φ)
-        if mass_norm > 1e-10
-            mode_shapes_full[:, i] ./= mass_norm
-        end
+        mass_norm > 1e-10 || throw(AsapAnalysisError(:mechanism,
+            "modal_analysis: mode $i has φᵀMφ = $(mass_norm^2) (≤ 1e-20): it carries no mass " *
+            "and cannot be mass-normalised (F-2).", (dofs = Int[], nodes = Int[], local_dofs = Int[])))
+        mode_shapes_full[:, i] ./= mass_norm
     end
     
     return ModalResult(frequencies, omegas, periods, mode_shapes_full, n_modes, mass_type)

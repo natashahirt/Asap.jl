@@ -316,3 +316,17 @@ end
     @test abs(φ1[top_l.globalID[1]] - φ1[top_r.globalID[1]]) / abs(φ1[top_l.globalID[1]]) < _DX_RTOL
     println("Portal modes: ω = ", round.(res.omegas, sigdigits = 5), ", mirror parity = ", Int.(signs))
 end
+
+@testset "Modal: no silent fallback (F-2)" begin
+    # Before F-2, both cases returned other or fewer modes with a @warn.
+    m = _dx_beam(4, 10.0, :cant)                   # 8 free DOFs (uz, θy at 4 nodes)
+    @test_throws ArgumentError modal_analysis(m; n_modes = 9)
+    @test_throws ArgumentError modal_analysis(m; n_modes = 0)
+    @test modal_analysis(m; n_modes = 8).n_modes == 8
+    # A free-free beam (uz, θy free at every node): two rigid-body modes, ω² = 0.
+    nodes = [Node([i * 2.5u"m", 0.0u"m", 0.0u"m"], [false, false, true, false, true, false]) for i in 0:4]
+    ff = Model(nodes, [Element(nodes[i], nodes[i+1], _dx_section()) for i in 1:4], NodeForce[])
+    process!(ff)
+    err = try modal_analysis(ff; n_modes = 3); nothing catch e; e end
+    @test err isa AsapAnalysisError && err.kind === :mechanism
+end
