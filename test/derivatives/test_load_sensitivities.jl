@@ -395,6 +395,11 @@ end
         for key in (:E, :G, :Iy, :Az)
             @test touches(tz, key)
         end
+        # Ix = Iy = 0: Φ = (0, 0), but dΦ/dI ≠ 0, so the inertia seeds still move the load
+        t0 = Element(n1, n2, Section(0.01, 200e9, 80e9, 0.0, 0.0, 2e-6, 7850.0; Ay = 6e-3, Az = 6e-3))
+        process!(Model([n1, n2], [t0], Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, -1.0])]))
+        @test Asap._shear_params(t0) == (0.0, 0.0)
+        @test touches(t0, :Ix) && touches(t0, :Iy)
         lidx = Asap._LoadIndex(Asap.AbstractLoad[LineLoad(tz, [0.0, 0.0, -1e3])])
         @test Asap._touched_loads(lidx, ParameterSeed(frames = [tz => (; Iy = 1.0)])) == [1]
         # and the check allocates nothing per entry (a splatting form allocated 80 B each)

@@ -825,10 +825,12 @@ _may_touch_loads(s::ParameterSeed) = !isempty(s.loads) || any(x -> x[2] != _ZERO
     any(x -> _moves_fef(x[1], x[2]), s.frames)       # not `x...`: splatting allocates per entry
 
 """Whether section seed `dp` (slots of `_FRAME_SEED_KEYS`) moves the fixed-end forces of
-`el`: only on a Timoshenko member (Φ nonzero in either plane: Ix = 0 gives Φy = 0 with
-Φz ≠ 0), and only in the slots `_shear_params` reads (E, G, Ix, Iy, Ay, Az)."""
-_moves_fef(el::Element, dp::NTuple{9, Float64}) =
-    any(!iszero, _shear_params(el)) && any(k -> dp[k] != 0, (1, 2, 4, 5, 7, 8))
+`el`: only on a Timoshenko member (finite Ay, as `_shear_params` switches; not Φ ≠ 0, since
+Ix = Iy = 0 gives Φ = 0 with dΦ/dI ≠ 0), and only in the slots `_shear_params` reads (E,
+G, Ix, Iy, Ay, Az). `@noinline`: inlined into `_may_touch_loads`' closure over the
+abstract `Element` entries it allocates per entry (tested, A-150 testset)."""
+@noinline _moves_fef(el::Element, dp::NTuple{9, Float64}) =
+    isfinite(el.section.Ay) && any(k -> dp[k] != 0, (1, 2, 4, 5, 7, 8))
 
 """
     _sensitivity_state(model, f, u, seeds) -> (ctx, lidx, buf)
