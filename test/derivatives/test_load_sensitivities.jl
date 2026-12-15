@@ -189,6 +189,32 @@ end
         _ls_check(h.model, _ls_strip_seeds(h), u_at, _LS_SHELL_P0)
     end
 
+    @testset "(c) mixed-thickness strip under self-weight: each thickness (A-22)" begin
+        # Two thicknesses on one slab: the first bay t1, the other two t2. Self-weight is
+        # one AreaLoad of ρ·t·g per thickness (Asap has no self-weight load since step 2a
+        # D-3), so a thickness seed carries d(pressure)/dt = ρ·g on that group's load.
+        # FD rebuilds stiffness and self-weight at the perturbed thickness.
+        ρ, g = 2400.0, Asap._STANDARD_GRAVITY
+        function mixed(t1, t2)
+            h = _ls_strip(_LS_SHELL_P0)
+            sh = [ShellTri3(s.nodes, t * u"m", 30e9u"Pa", 0.2; ρ = ρ)
+                  for (s, t) in zip(h.shells, (t1, t1, t2, t2, t2, t2))]
+            sw1 = AreaLoad(sh[1:2], ρ * t1 * g * u"Pa", id = :sw1)
+            sw2 = AreaLoad(sh[3:6], ρ * t2 * g * u"Pa", id = :sw2)
+            m = Model(vec(h.grid), sh, Asap.AbstractLoad[sw1, sw2, AreaLoad(sh, 5000.0u"Pa")])
+            solve!(m)
+            assert_equilibrium(m)
+            return (; model = m, sh1 = sh[1:2], sh2 = sh[3:6], sw1, sw2)
+        end
+        p0 = (0.2, 0.3)
+        h = mixed(p0...)
+        seeds = [ParameterSeed(shells = [s => (; thickness = 1.0) for s in h.sh1],
+                               loads = [h.sw1 => ρ * g]),
+                 ParameterSeed(shells = [s => (; thickness = 1.0) for s in h.sh2],
+                               loads = [h.sw2 => ρ * g])]
+        _ls_check(h.model, seeds, (j, v) -> mixed(ntuple(i -> i == j ? v : p0[i], 2)...).model.u, p0)
+    end
+
     @testset "(d) TributaryLoads with a distributed moment: span, height, pressure" begin
         h = _ls_moment(_LS_MOM_P0)
         b1, b2, b3 = h.base; t1, t2, t3 = h.top
