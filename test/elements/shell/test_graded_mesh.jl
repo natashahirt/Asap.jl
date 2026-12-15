@@ -250,7 +250,12 @@ end
             interior_nodes = [col2],
             refinement_edge_length = 0.1,
             edge_support_type = :pinned)
-        @test length(shells_ref) > length(shells_no_ref)
+        # More triangles near the column. (The totals are no measure since both
+        # meshes are Ruppert, the unrefined one at a uniform size: user, 13 Dec 2026, area D Q3; here
+        # they happen to be equal.)
+        near(s) = count(e -> hypot(sum(n.position[1] for n in e.nodes) / 3 - 3.0,
+                                   sum(n.position[2] for n in e.nodes) / 3 - 3.0) < 0.5, s)
+        @test near(shells_ref) > 1.5 * near(shells_no_ref)
     end
 
     @testset "Random convex polygon with random interior columns (seed 42)" begin

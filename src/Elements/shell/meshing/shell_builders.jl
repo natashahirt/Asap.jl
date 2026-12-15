@@ -17,7 +17,9 @@ Create triangular shell elements from any polygon with support conditions.
 
 # Keyword Arguments — mesh sizing
 - `target_edge_length`: Target element size in m (default: `0.25`). Overrides `n` when provided.
-  For rectangular panels **without refinement**, uses structured mesh; otherwise Delaunay.
+  For rectangular panels with no features and no refinement, uses the structured mesh
+  (45°); otherwise Ruppert refinement with a 30° minimum angle, uniform at this size or
+  graded to `refinement_edge_length` (area D Q3).
   Set to `nothing` to fall back to legacy `n`-based meshing.
 - `mesh_density_warn_shortest_side_m`: Optional. When set (meters), mesh-density warnings use this as the
   reference shortest side instead of the polygon bounding-box `min(Lx, Ly)`. Use for one shell covering
@@ -237,50 +239,22 @@ function Shell(
             xs, ys, corners, boundary_pts, interior_nodes, section, id,
             edge_support_type)
     else
-        # ── Delaunay mesh ──
-        # Two strategies:
-        #   A) Refinement requested (h_near set) → Minimal seed mesh +
-        #      Ruppert refinement.  Start with only boundary + interior
-        #      nodes + patch vertices.  Let DT.refine! optimally place all
-        #      Steiner points — avoids the near-collinear grid points that
-        #      cause refine! to crash.
-        #   B) No refinement → Dense grid mesh via _generate_mesh_points.
-        
-        # Compute effective n (used for grid-based path)
-        effective_n = if h_far !== nothing
-            max(1, ceil(Int, max(Lx, Ly) / h_far))
-        else
-            n
-        end
-        @assert effective_n >= 1 "Mesh refinement n must be at least 1"
-        
-        # Extract interior node positions
-        interior_node_pts = Tuple{Float64, Float64}[(node.position[1], node.position[2]) 
+        # ── Delaunay mesh: Ruppert refinement from a minimal seed ──
+        # Seed: the outline, interior Nodes and constrained lines; DT.refine!
+        # places every other point. Its 30° minimum angle holds away from input
+        # angles under 60° (Ruppert; Shewchuk 2002), and the area limit is uniform
+        # (`far_h`) unless refinement targets ask for `h_near` near them (user,
+        # 13 Dec 2026, area D Q3: the dense-grid path had no angle bound).
+        n >= 1 || throw(ArgumentError("Shell: n = $n; the subdivision level must be at least 1"))
+        far_h = h_far !== nothing ? h_far : max(Lx, Ly) / n
+        interior_node_pts = Tuple{Float64, Float64}[(node.position[1], node.position[2])
                              for node in interior_nodes]
-        
         want_refinement = h_near !== nothing && !isempty(refine_pts)
         patch_lines, interior_constrained_lines = _split_at_crossings(patch_lines, interior_constrained_lines)
-        far_h = h_far !== nothing ? h_far : max(Lx, Ly) / effective_n
-        
-        if want_refinement
-            # ── Strategy A: Minimal seed + Ruppert ──
-            # Build a minimal point set: boundary corners + interior nodes
-            # + patch vertices.  No grid subdivision — refine! handles that.
-            # Ruppert refinement may insert Steiner points that subdivide the
-            # constrained lines; the constrained edges themselves are preserved.
-            points, interior_node_map = _generate_mesh_points(boundary_pts, 1, interior_node_pts)
-            lines = vcat(interior_constrained_lines, patch_lines)
-        else
-            # ── Strategy B: Dense grid mesh (no Ruppert) ──
-            # Constrained lines are cut at the mesh size, so they carry nodes along
-            # their length. Grid/edge points landing on a constrained segment
-            # interior are dropped — otherwise DT would split the constrained edge
-            # at those collinear points.
-            lines = _split_constrained_lines(vcat(interior_constrained_lines, patch_lines), far_h)
-            points, interior_node_map = _generate_mesh_points(
-                boundary_pts, effective_n, interior_node_pts, lines)
-        end
-        
+        points, interior_node_map = _generate_mesh_points(boundary_pts, interior_node_pts)
+        # Lines cut at the far size, so they carry nodes along their length (A-50).
+        lines = _split_constrained_lines(vcat(interior_constrained_lines, patch_lines), far_h)
+
         # Constrained-line vertices and their segments for a constrained
         # Delaunay triangulation. Patch outlines are among them, so
         # _apply_patches!'s centroid test tags exactly the patch area.
@@ -295,33 +269,31 @@ function Shell(
         loops = (boundary_pts, hole_loops)
         tri, inv = _triangulate(points, boundary_nodes, line_segments)
         
-        if want_refinement
-            # Ruppert refinement: spatially-varying area constraint
-            A_far  = 0.433 * far_h^2
-            A_near = 0.433 * h_near^2
-            r_transition = r_trans !== nothing ? r_trans : 5.0 * h_near
+        # Area limit: A_far everywhere, graded to A_near at the refinement targets.
+        A_far  = 0.433 * far_h^2
+        A_near = want_refinement ? 0.433 * h_near^2 : A_far
+        r_transition = want_refinement ? r_trans : 1.0   # unused without targets
 
-            refine_grid = _PointGrid(refine_pts)
-            function _needs_refine(_tri, T)
-                i, j, k = DT.triangle_vertices(T)
-                p, q, r = DT.get_point(_tri, i, j, k)
-                A = abs(DT.triangle_area(p, q, r))
-                cx = (p[1] + q[1] + r[1]) / 3
-                cy = (p[2] + q[2] + r[2]) / 3
-                d_min = _min_dist(refine_grid, cx, cy)
-                α = clamp(d_min / r_transition, 0.0, 1.0)
-                A_limit = A_near + α * (A_far - A_near)
-                return A > A_limit
-            end
-
-            plan_area = abs(_polygon_area(boundary_pts)) - sum(h -> abs(_polygon_area(h)), hole_loops; init=0.0)
-            estimate = _refine_point_estimate(plan_area, length(points), refine_pts, A_far, A_near, r_transition)
-            cap = _refine_point_cap(estimate)
-            _check_refine_prediction(points, boundary_nodes, line_segments, estimate, cap, loops)
-            DT.refine!(tri; min_angle=30.0, custom_constraint=_needs_refine,
-                       max_points=cap, rng=_mesh_rng())
-            _check_refine_cap(tri, cap, loops)
+        refine_grid = _PointGrid(refine_pts)
+        function _needs_refine(_tri, T)
+            i, j, k = DT.triangle_vertices(T)
+            p, q, r = DT.get_point(_tri, i, j, k)
+            A = abs(DT.triangle_area(p, q, r))
+            cx = (p[1] + q[1] + r[1]) / 3
+            cy = (p[2] + q[2] + r[2]) / 3
+            d_min = _min_dist(refine_grid, cx, cy)
+            α = clamp(d_min / r_transition, 0.0, 1.0)
+            A_limit = A_near + α * (A_far - A_near)
+            return A > A_limit
         end
+
+        plan_area = abs(_polygon_area(boundary_pts)) - sum(h -> abs(_polygon_area(h)), hole_loops; init=0.0)
+        estimate = _refine_point_estimate(plan_area, length(points), refine_pts, A_far, A_near, r_transition)
+        cap = _refine_point_cap(estimate)
+        _check_refine_prediction(points, boundary_nodes, line_segments, estimate, cap, loops)
+        DT.refine!(tri; min_angle=30.0, custom_constraint=_needs_refine,
+                   max_points=cap, rng=_mesh_rng())
+        _check_refine_cap(tri, cap, loops)
         
         # Nodes: the corners and interior Nodes themselves; generated points at
         # the corners' z, with the edge fixity on the outer boundary.
@@ -412,8 +384,7 @@ triangles' corners; every other node is new, `:free`, with id `id`.
   (`chain[end] === chain[1]`), either orientation, level (z within 1 mm, as
   [`Shell`](@ref)).
 - `target_edge_length`: mesh size `h` in m. A grid of interior points, spacing at
-  most `h` in x and in y, fills the inside (the dense-grid Delaunay path of `Shell`,
-  Strategy B, without its edge points); grid points within `_CHAIN_CLEARANCE · h` of
+  most `h` in x and in y, fills the inside; grid points within `_CHAIN_CLEARANCE · h` of
   the chain or of a constrained line or patch outline are dropped (register A-65(b)
   on this path). This does not bound the triangles' angles (see
   `_CHAIN_CLEARANCE` for measured angles against chain spacing); `min_angle` does.
@@ -471,8 +442,8 @@ function remesh_region(
     _check_shell_input(pts, Vector{Tuple{Float64, Float64}}[], constrained_lines, ShellPatch[],
                        _geom_length_tol((pts,)); what = "remesh_region")
 
-    # Strategy B of `Shell`: patch outlines and constrained lines as constrained
-    # edges, cut at the mesh size, in a dense grid of interior points only.
+    # Patch outlines and constrained lines as constrained edges, cut at the mesh
+    # size, in a grid of interior points only.
     patch_lines = _canonical_lines(_outline_lines(
         [[p.vertices for p in patches]; [l for r in regions for l in _region_loops(r)]], pts, []))
     patch_lines, lines = _split_at_crossings(patch_lines, _canonical_lines(constrained_lines))

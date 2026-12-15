@@ -165,11 +165,19 @@ normal); ŷ = ẑ × x̂. So the normal follows the node winding: counter-clockw
 different in-plane axes. The 18×18 `R` rotates each node's six DOFs by the same 3×3
 (`_build_transformation!`, `shell.jl:851-875`).
 
-Winding from the built-in meshers: every triangle of `Shell` (structured, dense-grid and
+Winding from the built-in meshers: every triangle of `Shell` (structured and
 Ruppert paths) and `remesh_region` is counter-clockwise seen from +Z, so a horizontal floor
 has ẑ = +Z. The outline and the chain may be given in either orientation. Each mesher's
 output passes `_check_counterclockwise` (`mesh_refinement.jl`), which throws naming the
 first triangle that is not (C-6, closed in area D).
+
+Minimum angle (area D, user decision 13 Dec 2026, Q3; register A-65(b) closed): the
+structured mesh of a feature-free rectangle has 45° (right isosceles triangles on square
+cells); every other `Shell` mesh is Ruppert refinement (`DT.refine!`, `min_angle = 30°`),
+uniform at `target_edge_length` or graded to `refinement_edge_length`, so 30° holds away
+from input angles under 60°. Near a smaller input angle with a Node close to its apex, or
+in a gap narrower than the mesh can resolve, it throws naming the Node or the gap.
+`remesh_region` throws under the caller's `min_angle`.
 
 Regions and patches (area D, user decisions 12 Dec 2026): a `ShellRegion` (polygon, holes,
 `id`, `family`) and a `ShellPatch` outline are mesh edges. `region_triangles` gives each

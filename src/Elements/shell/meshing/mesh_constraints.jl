@@ -583,8 +583,8 @@ end
     _split_constrained_lines(lines, h) -> Vector{Vector{Tuple{Float64,Float64}}}
 
 Each polyline with every segment cut into equal pieces no longer than `h`, so the
-grid mesh (Strategy B, which drops grid points on a constrained segment) has nodes
-along the line and not only at its vertices. A segment within 1e-9·h of a whole
+mesh (`Shell`'s Ruppert seed; `remesh_region`'s grid, which drops grid points near a
+constrained segment) has nodes along the line and not only at its vertices. A segment within 1e-9·h of a whole
 number of `h` is not cut again, so a line the caller already sampled at `h` is
 returned unchanged.
 """

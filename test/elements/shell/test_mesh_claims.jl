@@ -2,8 +2,8 @@
 Mesher claims (Asap production review, area D)
 ==============================================
 
-Each testset proves one claim about every mesher (`Shell` structured, dense-grid and
-Ruppert paths, and `remesh_region`) on a common set of fixtures.
+Each testset proves one claim about every mesher (`Shell` structured and Ruppert
+paths, uniform or graded, and `remesh_region`) on a common set of fixtures.
 =#
 
 using Test
@@ -20,15 +20,15 @@ const _MC_L = [(0.0, 0.0), (6.0, 0.0), (6.0, 2.0), (3.0, 2.0), (3.0, 4.0), (0.0,
 # (name, outline, keywords): one fixture per mesher path.
 _mc_fixtures() = [
     ("structured", _MC_RECT, (;)),
-    ("dense grid", _MC_L, (;)),
-    ("dense grid, lines", _MC_L,
+    ("uniform Ruppert", _MC_L, (;)),
+    ("uniform Ruppert, lines", _MC_L,
      (interior_constrained_lines = [[(1.0, 1.0), (2.0, 3.0)], [(4.0, 0.5), (5.0, 1.5)]],)),
-    ("dense grid, patches", _MC_RECT,
+    ("uniform Ruppert, patches", _MC_RECT,
      (interior_patches = [ShellPatch(2.0, 2.0, 0.4, 0.4, _MC_SEC), ShellPatch(4.0, 2.0, 0.4, 0.4, _MC_SEC)],)),
-    ("dense grid, hole", _MC_RECT, (holes = [[(2.0, 1.0), (4.0, 1.0), (4.0, 3.0), (2.0, 3.0)]],)),
-    ("Ruppert, node", _MC_RECT,
+    ("uniform Ruppert, hole", _MC_RECT, (holes = [[(2.0, 1.0), (4.0, 1.0), (4.0, 3.0), (2.0, 3.0)]],)),
+    ("graded Ruppert, node", _MC_RECT,
      (refinement_edge_length = 0.2, interior_nodes = [Node([3.0, 2.0, 0.0], :free)])),
-    ("Ruppert, patches", _MC_RECT,
+    ("graded Ruppert, patches", _MC_RECT,
      (interior_patches = [ShellPatch(2.0, 2.0, 0.4, 0.4, _MC_SEC), ShellPatch(4.0, 2.0, 0.4, 0.4, _MC_SEC)],
       refinement_edge_length = 0.15)),
 ]
@@ -225,6 +225,48 @@ _mc_key(shells) = [([nd.position for nd in s.nodes], s.id, s.thickness) for s in
                 @test n.dof == (outer ? pinned : trues(6))
             end
             @test sum(s -> s.area, shells) ≈ abs(Asap._polygon_area(pts)) - sum(h -> abs(Asap._polygon_area(h)), holes; init = 0.0) rtol = 1e-12
+        end
+    end
+
+    @testset "the minimum angle holds: 45° structured, 30° Ruppert, the caller's in remesh_region" begin
+        # Bounds per path (user, 13 Dec 2026, area D Q3): the structured mesh of a
+        # rectangle is right isosceles triangles on h × h cells; Ruppert refinement
+        # (DT.refine!, min_angle = 30°) holds 30° away from input angles under 60°
+        # (none here); remesh_region throws under the caller's min_angle. The extra
+        # fixtures are where the deleted dense-grid path made needles (measured at
+        # 281b0e5: 0.11° for a line 1 mm off a grid line, 0.12° slanted line, 0.6°
+        # hole off the grid, 1.7° Node 1 cm from a grid point, 1.9° skewed outline,
+        # 6.1° partly overlapping region seams).
+        function min_angle(s)
+            P = [(n.position[1], n.position[2]) for n in s.nodes]
+            minimum(1:3) do i
+                a, b, c = P[i], P[mod1(i + 1, 3)], P[mod1(i + 2, 3)]
+                u, v = (b[1] - a[1], b[2] - a[2]), (c[1] - a[1], c[2] - a[2])
+                atand(abs(u[1] * v[2] - u[2] * v[1]), u[1] * v[1] + u[2] * v[2])
+            end
+        end
+        skew = [(0.0, 0.0), (7.0, 0.4), (6.3, 5.0), (0.9, 5.3)]
+        tee = [ShellRegion([(0.0, 0.0), (3.0, 0.0), (3.0, 2.0), (0.0, 2.0)]; id = :a, family = :f),
+               ShellRegion([(3.0, 0.0), (6.0, 0.0), (6.0, 2.0), (3.0, 2.0)]; id = :b, family = :f),
+               ShellRegion([(0.0, 2.0), (6.0, 2.0), (6.0, 4.0), (0.0, 4.0)]; id = :c, family = :f)]
+        extra = [
+            ("line 1 mm off a grid line", _MC_RECT, (interior_constrained_lines = [[(1.0, 2.001), (5.0, 2.001)]],)),
+            ("slanted line", _MC_RECT, (interior_constrained_lines = [[(1.0, 1.0), (5.0, 2.7)]],)),
+            ("hole off the grid", _MC_RECT, (holes = [[(2.03, 1.07), (3.91, 1.07), (3.91, 2.93), (2.03, 2.93)]],)),
+            ("Node 1 cm from a grid point", _MC_RECT, (interior_nodes = [Node([3.01, 2.0, 0.0], :free)],)),
+            ("skewed outline", skew, (;)),
+            ("overlapping seams, h = 0.37", _MC_RECT, (regions = tee, target_edge_length = 0.37)),
+            ("column on its drop panel's edge", _MC_RECT,
+             (interior_patches = [ShellPatch([(2.0, 1.5), (2.4, 1.5), (2.4, 1.9), (2.0, 1.9)], _MC_SEC; id = :col),
+                                  ShellPatch([(2.0, 1.0), (3.2, 1.0), (3.2, 2.4), (2.0, 2.4)], _MC_SEC; id = :drop)],)),
+        ]
+        for (name, pts, kw) in [_mc_fixtures(); extra]
+            shells = _mc_shell(pts, kw)
+            bound = name == "structured" ? 45.0 - 1e-9 : 30.0
+            @test minimum(min_angle, shells) >= bound
+        end
+        for θ in (10, 30)
+            @test minimum(min_angle, _mc_remesh(_MC_L; min_angle = deg2rad(θ))) >= θ
         end
     end
 
