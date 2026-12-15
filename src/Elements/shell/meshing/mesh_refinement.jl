@@ -102,7 +102,33 @@ function _create_shells_from_tri(
     # A collinear boundary emits a triangle with no area. Drop it here, and
     # weld corners that are the same point, before any model is assembled.
     collapse_degenerate_shells!(shells; protected, loops)
+    return _check_counterclockwise(shells)
+end
+
+"""
+    _check_counterclockwise(shells) -> shells
+
+Throw unless every triangle of a plan mesh is counter-clockwise seen from +Z: the
+z-component of `(p₂ − p₁) × (p₃ − p₁)` is positive. The winding is the shell normal
+(`docs/conventions.md` §4.1), so a reversed triangle flips the sign of its moments,
+shears and local `w` (register C-6). Every mesher's output passes through here; the
+error names the triangle.
+"""
+function _check_counterclockwise(shells::Vector{ShellTri3})
+    for (e, s) in pairs(shells)
+        twice_area = _plan_twice_area(s)
+        twice_area > 0 || throw(ArgumentError(
+            "mesher output triangle $e with nodes at $([n.position for n in s.nodes]) m is not counter-clockwise " *
+            "seen from +Z (signed area $(twice_area / 2) m²); its normal would point down"))
+    end
     return shells
+end
+
+"""Twice the signed plan (x, y) area of a triangle: positive when its nodes run
+counter-clockwise seen from +Z."""
+function _plan_twice_area(s::ShellTri3)
+    p, q, r = s.nodes[1].position, s.nodes[2].position, s.nodes[3].position
+    return (q[1] - p[1]) * (r[2] - p[2]) - (q[2] - p[2]) * (r[1] - p[1])
 end
 
 """
@@ -306,33 +332,18 @@ function _check_refine_cap(tri, cap::Int, loops)
 end
 
 """
-Generate mesh points including interior nodes.
-Returns (all_points, interior_node_point_indices).
+    _generate_mesh_points(boundary_pts, interior_node_pts) -> (points, interior_node_map)
 
-The second return value maps input interior node index → output point index,
-allowing the caller to reuse actual Node objects instead of creating new ones.
-An interior node within `tol` of a corner or an earlier interior node maps to
-that point; the caller places it with `_place_interior_node!`, which allows it
-only when it is the same Node. Nodes outside the boundary are not mapped; the
-caller's `_check_nodes_kept` names them.
+The Ruppert seed: the outline's points, then the interior Nodes' positions.
+`interior_node_map` maps input interior node index → point index. An interior
+node within 1e-6 m of a corner or an earlier interior node maps to that point;
+the caller places it with `_place_interior_node!`, which allows it only when it is
+the same Node. Nodes outside the boundary are not mapped; the caller's
+`_check_nodes_kept` names them.
 """
-function _generate_mesh_points(
-    boundary_pts::Vector{Tuple{Float64, Float64}}, 
-    n::Int,
-    interior_node_pts::Vector{Tuple{Float64, Float64}} = Tuple{Float64, Float64}[],
-    constrained_lines::Vector{Vector{Tuple{Float64, Float64}}} = Vector{Tuple{Float64, Float64}}[]
-)
-    # Points closer than tol (m) merge into the first one added: boundary corners,
-    # then interior nodes, then edge subdivisions and grid points.
+function _generate_mesh_points(boundary_pts::Vector{Tuple{Float64, Float64}},
+                               interior_node_pts::Vector{Tuple{Float64, Float64}})
     tol = 1e-6
-
-    # Auto-generated points (grid, edge subdivisions) within tol of a constrained
-    # line are dropped: on a segment interior DT would split the constrained edge
-    # there, and next to a vertex the vertex must keep its exact coordinates.
-    # Boundary corners and interior nodes are exempt.
-    _excluded(pt) = !isempty(constrained_lines) &&
-        _near_constrained_line(pt, constrained_lines, tol)
-
     points = copy(boundary_pts)
     grid = _merge_grid(points, tol)
     interior_node_map = Dict{Int, Int}()  # input idx → point idx
@@ -341,36 +352,6 @@ function _generate_mesh_points(
         k = _within(grid, pt, tol)  # a node closer than tol shares that point
         interior_node_map[idx] = k > 0 ? k : _push!(grid, pt)
     end
-    n <= 1 && return points, interior_node_map
-
-    nc = length(boundary_pts)
-    xmin = minimum(p[1] for p in boundary_pts)
-    xmax = maximum(p[1] for p in boundary_pts)
-    ymin = minimum(p[2] for p in boundary_pts)
-    ymax = maximum(p[2] for p in boundary_pts)
-    dx = (xmax - xmin) / n
-    dy = (ymax - ymin) / n
-
-    # Edge subdivision points
-    for i in 1:nc
-        p1 = boundary_pts[i]
-        p2 = boundary_pts[mod1(i+1, nc)]
-        for k in 1:n-1
-            t = k / n
-            # p1 + t·(p2 − p1): exact on an axis-aligned edge, where p1·(1−t) + p2·t
-            # can round off the edge.
-            pt = (p1[1] + t * (p2[1] - p1[1]), p1[2] + t * (p2[2] - p1[2]))
-            _within(grid, pt, tol) == 0 && !_excluded(pt) && _push!(grid, pt)
-        end
-    end
-
-    # Interior grid points
-    for j in 1:n-1, i in 1:n-1
-        pt = (xmin + i * dx, ymin + j * dy)
-        _point_in_polygon(pt, boundary_pts) && !_excluded(pt) &&
-            _within(grid, pt, tol) == 0 && _push!(grid, pt)
-    end
-
     return points, interior_node_map
 end
 
@@ -550,7 +531,7 @@ function _create_shells_from_structured(
         ))
     end
     
-    return shells
+    return _check_counterclockwise(shells)
 end
 
 # ============================================================================

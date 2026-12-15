@@ -38,6 +38,25 @@ function frame_grid(nx, ny, nz; ρ = 7850.0u"kg/m^3", lateral = 1e3u"N", gravity
     return Model(nodes, els, vec(loads))
 end
 
+"""
+The U-8 condensation-size floor (asap_review_plan.md §1 U-8: about 32,000 ShellTri3):
+a 48 × 32 m slab with a 6.2 × 4.6 m core opening and 8 × 4 bays of columns (each an
+interior Node and a 0.6 m stiff patch), meshed by `Shell` at 0.42 m, refined to 0.15 m
+at the columns (Ruppert path). Returns the Shell arguments; the mesh is built per sample.
+"""
+function u8_floor_inputs(; Lx = 48.0, Ly = 32.0, nx = 8, ny = 4)
+    sec = ShellSection(0.25, 30e9, 0.2; ρ = 2400.0)
+    stiff = ShellSection(0.25, 3e12, 0.2; ρ = 2400.0)
+    corners = [Node([x, y, 0.0], :pinned) for (x, y) in ((0.0, 0.0), (Lx, 0.0), (Lx, Ly), (0.0, Ly))]
+    cols = [Node([i * Lx / nx, j * Ly / ny, 0.0], :free) for i in 1:(nx - 1), j in 1:(ny - 1)][:]
+    filter!(n -> !(abs(n.position[1] - Lx / 2) < 4 && abs(n.position[2] - Ly / 2) < 3), cols)
+    patches = [ShellPatch(n.position[1], n.position[2], 0.6, 0.6, stiff) for n in cols]
+    core = [[(Lx / 2 - 3.1, Ly / 2 - 2.3), (Lx / 2 + 3.1, Ly / 2 - 2.3),
+             (Lx / 2 + 3.1, Ly / 2 + 2.3), (Lx / 2 - 3.1, Ly / 2 + 2.3)]]
+    return corners, sec, (target_edge_length = 0.42, refinement_edge_length = 0.15,
+                          interior_nodes = cols, interior_patches = patches, holes = core)
+end
+
 """Membrane-only floor plate, 0.25 m mesh, 2n² triangles; retained nodes on a 5 × 5 grid.
 `floor_mesh(48)` has 4608 triangles and 25 retained nodes."""
 function floor_mesh(n)
@@ -163,6 +182,11 @@ let
     shells, retained = floor_mesh(48)
     SUITE["floor"] = BenchmarkGroup()
     SUITE["floor"]["condense_floor"] = @benchmarkable condense_floor($shells, $retained)
+
+    # ---- mesh (U-8 floor, about 32,000 ShellTri3) -----------------------------
+    corners, msec, mkw = u8_floor_inputs()
+    SUITE["mesh"] = BenchmarkGroup()
+    SUITE["mesh"]["Shell(U-8 floor)"] = @benchmarkable Shell($corners, $msec; $mkw...)
 
     # ---- strip_split, one axis (A-47 3b-1): a 6 × 8 m bay and a concave 10-gon ------
     bsec = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-4u"m^4", 5e-5u"m^4", 2e-5u"m^4", 7850.0u"kg/m^3")

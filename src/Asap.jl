@@ -88,6 +88,8 @@ export rotational_stiffness
 # Shell creation
 export ShellSection
 export ShellPatch
+export ShellRegion
+export region_triangles
 export Shell
 export remesh_region
 export collapse_degenerate_shells!

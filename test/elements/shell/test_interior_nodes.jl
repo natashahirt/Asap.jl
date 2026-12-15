@@ -146,18 +146,13 @@ using Unitful
             b = Asap.Node([(2.0 + 9e-7)u"m", 2.0u"m", 0.0u"m"], :free)
             @test_throws r"is [89]\.\d+e-7 m from the node at" Asap.Shell(
                 corners(), sec; interior_nodes = [a, b], kw...)
-            b = Asap.Node([(2.0 + 1.1e-6)u"m", 2.0u"m", 0.0u"m"], :free)
-            if isempty(kw)
-                ns = Asap.get_nodes(Asap.Shell(corners(), sec; interior_nodes = [a, b], kw...))
-                @test any(n -> n === a, ns) && any(n -> n === b, ns)
-            else
-                # Refinement makes a sliver between two interior points this close
-                # (and at 1e-5 m); its corners are welded, and that Node used to be lost silently.
-                for d in (1.1e-6, 1e-5)
-                    b = Asap.Node([(2.0 + d)u"m", 2.0u"m", 0.0u"m"], :free)
-                    @test_throws r"is in no mesh triangle" Asap.Shell(
-                        corners(), sec; interior_nodes = [a, b], kw...)
-                end
+            # Ruppert refinement (every Delaunay mesh since user, 13 Dec 2026, area D Q3) makes a
+            # sliver between two interior points this close (and at 1e-5 m); its
+            # corners are welded, and that Node used to be lost silently.
+            for d in (1.1e-6, 1e-5)
+                b = Asap.Node([(2.0 + d)u"m", 2.0u"m", 0.0u"m"], :free)
+                @test_throws r"is in no mesh triangle" Asap.Shell(
+                    corners(), sec; interior_nodes = [a, b], kw...)
             end
             @test Asap.get_nodes(Asap.Shell(corners(), sec; interior_nodes = [a, a], kw...)) |>
                   ns -> count(n -> n === a, ns) == 1
@@ -227,8 +222,9 @@ using Unitful
             nd = Asap.Node([2.0u"m", -2e-6u"m", b.z(2.0, -2e-6) * u"m"], :free)
             @test_throws r"is in no mesh triangle" b.mesh(corners(), [nd]; kw...)
         end
-        # A Node on an edge of a 5 m × 3 m outline at 0.8 m: the edge keeps all its
-        # generated points (7 + 2 corners + the Node) and no triangle is a sliver.
+        # A Node on an edge of a 5 m × 3 m outline at 0.8 m: it is a vertex of the
+        # edge and no triangle is a sliver. (The count of edge points, 9 on the
+        # deleted grid path, is Ruppert's choice now: user, 13 Dec 2026, area D Q3.)
         vc() = Tuple(Asap.Node([x * u"m", y * u"m", 0.0u"m"], :pinned)
                      for (x, y) in ((0.0, 0.0), (5.0, 0.0), (5.0, 3.0), (0.0, 3.0)))
         for b in builders, δ in (0.0, -1e-9, 1e-9)
@@ -236,7 +232,6 @@ using Unitful
             shells = b.mesh(vc(), [nd]; target_edge_length = 0.8)
             @test any(m -> m === nd, Asap.get_nodes(shells))
             @test minimum(quality, shells) > 0.1
-            @test count(m -> abs(m.position[1] - 5.0) < 1e-6, Asap.get_nodes(shells)) == 9
         end
         # Structural: corners pinned, generated edge nodes free, an edge column
         # pinned 1e-9 m outside the edge y = 0. Under uniform pressure the reactions
@@ -271,8 +266,10 @@ using Unitful
                             (q[1] - p[1]) * (r[2] - p[2]) - (q[2] - p[2]) * (r[1] - p[1]))
             4sqrt(3) * a / (sum(abs2, q - p) + sum(abs2, r - q) + sum(abs2, p - r))
         end
-        # n subdivisions per edge (n = ceil(longest bounding-box side / h)): 4n
-        # boundary vertices, each pinned, and equilibrium under uniform pressure.
+        # Every mesh point on the outline is pinned, there are points between the
+        # corners, and equilibrium holds under uniform pressure. (On the deleted grid
+        # path each edge had n = ceil(longest bounding-box side / h) pieces, 4n
+        # vertices; Ruppert places them now: user, 13 Dec 2026, area D Q3.)
         # (a) rectangles with a centre Node (Delaunay path); (b) a parallelogram and
         # a general quad, whose skew edges round off whatever the formula.
         for (b, h) in (([(0.0, 0.0), (2.53, 0.0), (2.53, 2.0), (0.0, 2.0)], 0.3),
@@ -280,13 +277,11 @@ using Unitful
                        ([(0.0, 0.0), (8.0, 0.0), (10.0, 6.0), (2.0, 6.0)], 0.4),
                        ([(0.0, 0.0), (7.0, 0.4), (6.3, 5.0), (0.9, 5.3)], 0.5))
             xs, ys = extrema(p[1] for p in b), extrema(p[2] for p in b)
-            n = ceil(Int, max(xs[2] - xs[1], ys[2] - ys[1]) / h)
             mid = Asap.Node([sum(p[1] for p in b) / 4 * u"m", sum(p[2] for p in b) / 4 * u"m", 0.0u"m"], :free)
             shells = Asap.Shell(mk(b), sec; interior_nodes = [mid], target_edge_length = h,
                                 edge_support_type = :pinned)
             ns = Asap.get_nodes(shells)
-            @test count(nd -> on_edge(nd, b), ns) == 4n
-            @test count(nd -> !nd.dof[3], ns) == 4n
+            @test count(nd -> on_edge(nd, b), ns) == count(nd -> !nd.dof[3], ns) > 4
             m = Asap.Model(ns, shells, Asap.AbstractLoad[Asap.AreaLoad(shells, 5000.0u"Pa"; direction = (0.0, 0.0, -1.0))])
             Asap.solve!(m)
             @test sum(nd.reaction[3] for nd in m.nodes) ≈ 5000.0 * sum(el.area for el in shells) rtol = 1e-9
@@ -321,9 +316,14 @@ using Unitful
         θ = deg2rad(10.0)
         acute = [(0.0, 0.0), (4.0, 0.0), (4cos(θ), 4sin(θ))]
         L = [(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (2.0, 2.0), (2.0, 4.0), (0.0, 4.0)]
-        cases = Any[(acute, (d * cos(θ / 2), d * sin(θ / 2)), (;)) for d in (2e-6, 4e-6, 1e-5)]
-        append!(cases, [(L, (2.0 + 0.9e-6, 2.0 + 0.9e-6), kw)
-                        for kw in ((;), (; refinement_edge_length = 0.2))])
+        # The 10° corner: Ruppert refinement (every Delaunay mesh since user, 13 Dec 2026, area D Q3)
+        # cannot grade into an input angle under 60° with a Node 1e-3 m or closer to
+        # its apex; it throws, naming the Node (as the refined path did at fca7770).
+        for d in (2e-6, 4e-6, 1e-5, 1e-3)
+            nd = Asap.Node([d * cos(θ / 2) * u"m", d * sin(θ / 2) * u"m", 0.0u"m"], :free)
+            @test_throws r"is in no mesh triangle" Asap.Shell(mk(acute), sec; interior_nodes = [nd], target_edge_length = 0.5)
+        end
+        cases = Any[(L, (2.0 + 0.9e-6, 2.0 + 0.9e-6), kw) for kw in ((;), (; refinement_edge_length = 0.2))]
         for (b, p, kw) in cases
             nd = Asap.Node([p[1] * u"m", p[2] * u"m", 0.0u"m"], :free)
             shells = Asap.Shell(mk(b), sec; interior_nodes = [nd], target_edge_length = 0.5, kw...)
