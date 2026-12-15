@@ -102,7 +102,9 @@ struct ShellRegion
                          holes::Vector = Vector{NTuple{2, Float64}}[])
         loops = vcat([vertices], [Tuple{Float64, Float64}[(Float64(p[1]), Float64(p[2])) for p in h] for h in holes])
         for (k, l) in enumerate(loops)
-            _check_polygon(l, k == 1 ? "ShellRegion $id ($family)" : "ShellRegion $id ($family) hole $(k - 1)")
+            x0, y0 = minimum(first, l), minimum(last, l)
+            _check_polygon([(p[1] - x0, p[2] - y0) for p in l],
+                           k == 1 ? "ShellRegion $id ($family)" : "ShellRegion $id ($family) hole $(k - 1)")
         end
         return new(vertices, loops[2:end], id, family)
     end
@@ -354,7 +356,8 @@ function _check_shell_input(outline, holes, lines, patches, tol::Float64; what::
     loops = vcat([outline], holes)
     pieces(a, b) = _piece_midpoints(a, b, loops)
     for (i, h) in enumerate(holes)
-        _check_polygon(h, "$what hole $i")
+        x0, y0 = minimum(first, h), minimum(last, h)
+        _check_polygon([(p[1] - x0, p[2] - y0) for p in h], "$what hole $i")
         for j in eachindex(h), m in pieces(h[j], h[mod1(j + 1, length(h))])
             in_or_on(m, outline) || throw(ArgumentError(
                 "$what: hole $i is not inside the outline (its edge passes $m m, outside): $h"))
