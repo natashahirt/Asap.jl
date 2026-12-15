@@ -178,3 +178,12 @@ function RigidLink(nodeA::Node, nodeB::Node;
                    id::Symbol = :rigidlink)
     return RigidLink(nodeA, nodeB, release, 0, id)
 end
+
+"""
+    element_release(element::Element) -> Symbol
+
+The `release` keyword `element` was built with (`:fixedfixed`, `:joist`, …): the inverse
+of the constructor's `_ReleaseDict` lookup, so a caller can write a model out and build it
+again (G-7).
+"""
+element_release(::Element{R}) where {R} = only(k for (k, v) in _ReleaseDict if v === R)

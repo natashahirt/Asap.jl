@@ -285,15 +285,15 @@ TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membra
 | Item | Kind | Depends on | Notes |
 |---|---|---|---|
 | compliance c = Fᵀu | output | N, S, T, L, Pr | self-adjoint: dc/dp = 2uᵀ dF/dp − uᵀ dK/dp u, no extra solve |
-| inter-storey drift | output | N, S, T, L, Pr | a difference of `:u` rows over the storey height; see question Q1 |
-| effective modal mass, participation factor | output | N, S, T, ρ | not computed by `modal_analysis` today; its derivative needs dφ/dp; Q2 |
+| inter-storey drift | output | N, S, T, L, Pr | no row kind: a combination of `:u` rows over the storey height, owned by the engine (Q1, decided 13 Dec 2026) |
+| effective modal mass, participation factor | output | N, S, T, ρ | not computed by `modal_analysis` today; a new function Γᵢ = φᵢᵀMr, Mᵢ = Γᵢ² (mass-normalised φ), ENGINEERING JUDGMENT (the formula is not in the corpus); its derivative needs dφ/dp (Q2, decided) |
 | shell resultant rows in the recovery map | output | N, T, L | listed above (they feed Wood–Armer and punching) |
-| cut rows (G-1) | output, new row kind | N, S, T, L, Pr | the row kind is built in area F first; its derivative with it |
+| cut rows (G-1) | output, row kind `:cut` (built, area F) | N, T, L | values done (`test_cut_rows.jl`); derivative missing: `demand_tangent` throws on `:cut`. A cut row is `w(N)·K_e(N, T)` plus `−w·f_e(L)`, so it comes with the shell rows (item 4) |
 | spring and support stiffness | parameter | every static output, modal | `Spring` stiffness per DOF; dK is diagonal on the spring DOFs |
 | density ρ (frame, shell) | parameter | modal outputs | ρ enters the mass only (no self-weight load in Asap since D8–D13) |
-| superimposed mass | parameter | modal outputs | Asap has no added-mass input; Q3 |
+| superimposed mass | parameter | modal outputs | no new input: the engine raises the shell density (ρ + SDL/(g·t)), so it is the ρ seed (Q3, decided). Counted once: in Asap ρ enters the mass only and makes no gravity load, so the raised density is the SDL's *mass* and the static SDL stays an `AreaLoad` (applying it as a load does not count it twice); the engine must not add the same SDL mass again by any other route (a second density raise or nodal masses) |
 | partial-fixity release stiffness | parameter | — | n/a: Asap releases are on or off (`FixedFixed` … `Joist`); no semi-rigid connection exists; Q4 |
-| rigid-link offsets | parameter | lateral path | every sensitivity refuses a factor with links; links are legacy L-7 (D-2); Q5 |
+| rigid-link offsets | parameter | lateral path | every sensitivity refuses a factor with links; links are legacy L-7; waits for D-2 (Q5, decided) |
 | HVPs (forward over adjoint) | second order | compliance, drift, deflection | none exist; element kernels are generic in T, nested duals untested |
 
 ### 4.3 Gaps in the order they would be filled (step b), each against central differences
@@ -310,8 +310,8 @@ TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membra
    positions; the k = 1 weights from the dual element axes (zero under T seeds, A-109).
 5. Compliance and its gradient (both modes; self-adjoint).
 6. P-Δ adjoint (Jᵀλ = ∂J/∂u on the LU of the exact Jacobian).
-7. Floor condensation adjoint (Σ W ⊙ dS/dp_j = Σ_e ⟨Z_eᵀ W Z_e, dK_e⟩), and the floor load
-   and recovery derivatives if the engine needs them (Q6).
+7. Floor condensation adjoint (Σ W ⊙ dS/dp_j = Σ_e ⟨Z_eᵀ W Z_e, dK_e⟩). The floor load
+   and recovery derivatives wait until the engine calls them (Q6, decided).
 8. New parameters: spring stiffness, ρ; superimposed mass after Q3.
 9. Effective modal mass and participation, after Q2, with dφ/dp by Nelson's method.
 10. Missing tests on existing cells: profile-seed adjoint, shell seeds on the basis path,

@@ -63,6 +63,7 @@ include("Elements/spring.jl")            # Grounded spring elements
 include("Elements/utilities.jl")
 export Element
 export Release
+export element_release
 export FixedFixed
 export FixedFree
 export FreeFixed

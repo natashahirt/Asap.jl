@@ -463,3 +463,11 @@ end
     end
 
 end
+
+@testset "element_release round-trips the release keyword (G-7)" begin
+    n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([3.0, 0.0, 0.0], :fixed)
+    sec = Section(0.01, 2e11, 8e10, 1e-4, 1e-4, 1e-4, 7850.0)
+    for r in keys(Asap._ReleaseDict)
+        @test element_release(Element(n1, n2, sec; release = r)) === r
+    end
+end
