@@ -182,21 +182,16 @@ _zm_area(s) = (p = s.nodes[1].position; q = s.nodes[2].position; r = s.nodes[3].
 end
 
 @testset "resize, re-link, new factor: exact on the moved mesh (A-190 order)" begin
-    # Stand-in for `footprint_links` (B2 Gate A1, review/b2-gate-a1, not in this base):
-    # every node in or on the footprint tied to the column node, all six DOFs. At the
-    # merge, call `footprint_links(shells, col, outline)` here instead.
-    footprint(m, col, c) = [RigidLink(col, n) for n in m.nodes if n !== col &&
-                            max(abs(n.position[1] - _ZM_C[1]), abs(n.position[2] - _ZM_C[2])) <= c / 2 + 1e-9]
     linked(m, links, shells) = (f = factor_stiffness(m; links = links);
         basis = [AbstractLoad[AreaLoad(shells, 5.0e3)]];
         (f, full_displacements(f, solve(f, load_matrix(m, f, basis)))))
     m, shells = _zm_model(0.4, 0.4)
     col = m.nodes[findfirst(n -> n.position[1] == _ZM_C[1] && n.position[2] == _ZM_C[2], m.nodes)]
     zone = zone_map(shells, _ZM_C, _zm_loops(0.4, 0.4); id = :c7)
-    old = footprint(m, col, 0.4)
+    old = footprint_links(shells, col, _zm_rect(0.4, 0.4))
     f_old, = linked(m, old, shells)
     move_zones!(m, shells, _zm_regions(0.5, 0.5), [zone => _zm_loops(0.5, 0.5)])
-    new = footprint(m, col, 0.5)
+    new = footprint_links(shells, col, _zm_rect(0.5, 0.5))
     # The ring map carries the footprint's nodes with it: the same nodes are tied.
     @test Set(objectid(l.nodeB) for l in new) == Set(objectid(l.nodeB) for l in old)
     _, u = linked(m, new, shells)
@@ -205,12 +200,10 @@ end
     # map from the current positions, and the tied nodes are the same, so the answer is too.
     refactor!(f_old, m)
     @test maximum(abs, solve_with(f_old) .- u) <= 1e-12 * maximum(abs, u)
-    # Mutant: links from the first-build outline applied to the moved mesh (a footprint
-    # that does not follow the column) tie too few nodes and change the answer.
-    stale = footprint(m, col, 0.4)
-    @test length(stale) < length(new)
-    f_stale, u_stale = linked(m, stale, shells)
-    @test maximum(abs, u_stale .- u) > 1e-3 * maximum(abs, u)
+    # Mutant: re-linking with the first-build outline on the moved mesh (a footprint that
+    # does not follow the column) is refused, not a softer support: the old outline now
+    # cuts the footprint's triangles.
+    @test_throws "crosses the outline" footprint_links(shells, col, _zm_rect(0.4, 0.4))
     # The same moved mesh assembled and factored from scratch, with the same links.
     copies = [Node(collect(n.position), copy(n.dof)) for n in m.nodes]
     at = IdDict(n => copies[i] for (i, n) in enumerate(m.nodes))
