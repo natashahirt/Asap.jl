@@ -177,7 +177,8 @@
         @test ps.frames[1][2][1] ≈ ksi rtol = rtol
         @test ps.frames[1][2][3] ≈ inch^2 rtol = rtol
         @test ps.frames[1][2][4] ≈ inch^4 rtol = rtol
-        @test ps.shells[1][2] == (0.001, 1e9)
+        # Shell seed slots are (thickness, E, ρ) since da1fe58 (area F item 8); ρ unseeded = 0.
+        @test ps.shells[1][2] == (0.001, 1e9, 0.0)
         @test ps.loads[1][2][3] ≈ kip / ft rtol = rtol
     end
 

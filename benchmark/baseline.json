@@ -190,7 +190,7 @@
       "run_spread_pct": 3.3
     },
     "shell/recovery_map(57600 rows, 36 cells)": {
-      "allocs": 115722,
+      "allocs": 115725,
       "median_ns": 1.932725e7,
       "memory_bytes": 6.994672e7,
       "min_ns": 1.8341292e7,
