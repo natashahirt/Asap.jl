@@ -530,8 +530,8 @@ function _touched_loads(lidx::_LoadIndex, s::ParameterSeed; strict::Bool = true)
     for (n, dx) in s.nodes
         dx == _ZERO3 || append!(ks, get(lidx.by_node, n, Int[]))
     end
-    for (e, dp) in s.frames      # a Timoshenko member's fixed-end forces depend on its section
-        (_shear_params(e)[1] != 0 && any(!iszero, dp)) && append!(ks, get(lidx.by_element, e, Int[]))
+    for (e, dp) in s.frames
+        _moves_fef(e, dp) && append!(ks, get(lidx.by_element, e, Int[]))
     end
     return unique!(sort!(ks))
 end
@@ -782,18 +782,18 @@ end
 `model.P` / `model.Pf` (no generation check; `pdelta_tangent` checks its own state by the
 residual of the P-Δ equation)."""
 function _check_load_record(model)
-    c = _fp_foreach!(_FPCursor(model._load_record, 0, 0, 0, 0, false), model.loads)
+    c = _check_loads_assembled(model, "sensitivity")
     c.unsupported == 0 || throw(ArgumentError(
         "sensitivity: load $(c.unsupported) is a $(nameof(typeof(model.loads[c.unsupported]))), " *
         "whose dF/dp is not implemented."))
-    c.bad == 0 && c.pos == length(model._load_record) || _throw_stale_load(model, c.bad, "sensitivity")
     return nothing
 end
 
 """
     _check_loads_assembled(model, who)
 
-The record replay of `_check_load_record` without the dF/dp support check: the loads now
+The record replay (returns its cursor; `_check_load_record` adds the dF/dp support
+check): the loads now
 are the loads assembled into `model.P` / `model.Pf`, else `ArgumentError` naming the first
 load that changed. Run by every reader of the stored P/Pf (`_free_load`), so a load edited
 without `update!`/`process!` throws instead of solving the old loads (register A-41(h)).
@@ -801,7 +801,7 @@ without `update!`/`process!` throws instead of solving the old loads (register A
 function _check_loads_assembled(model, who::String)
     c = _fp_foreach!(_FPCursor(model._load_record, 0, 0, 0, 0, false), model.loads)
     c.bad == 0 && c.pos == length(model._load_record) || _throw_stale_load(model, c.bad, who)
-    return nothing
+    return c
 end
 
 @noinline function _throw_stale_load(model, k, who::String)
@@ -811,8 +811,9 @@ end
     load = model.loads[k]
     throw(ArgumentError(
         "$who: load $k (a $(nameof(typeof(load))), id :$(load.id)) changed after " *
-        "model.P / model.Pf were assembled (its value, position, direction or element, or " *
-        "its element's length, area or density, or its shells): update!(model; " *
+        "model.P / model.Pf were assembled (its value, position, direction or element, its " *
+        "element's length or eccentricity, or its shells or their areas; or the model was " *
+        "deepcopied): update!(model; " *
         "loads_only = true) or re-process, then re-solve the model."))
 end
 
@@ -821,10 +822,13 @@ Timoshenko member in a property Φ reads (its fixed-end forces depend on Φ, `_q
 `_shear_params` reads E, G, Ix, Iy, Ay, Az: slots 1, 2, 4, 5, 7, 8 of `_FRAME_SEED_KEYS`).
 Other seeds on stiffness properties alone, and ρ (mass only), cannot (register A-150)."""
 _may_touch_loads(s::ParameterSeed) = !isempty(s.loads) || any(x -> x[2] != _ZERO3, s.nodes) ||
-    any(x -> _shear_params(x[1])[1] != 0 && any(k -> x[2][k] != 0, _PHI_SEED_SLOTS), s.frames)
+    any(x -> _moves_fef(x...), s.frames)
 
-"""The `_FRAME_SEED_KEYS` slots `_shear_params` reads: E, G, Ix, Iy, Ay, Az."""
-const _PHI_SEED_SLOTS = (1, 2, 4, 5, 7, 8)
+"""Whether section seed `dp` (slots of `_FRAME_SEED_KEYS`) moves the fixed-end forces of
+`el`: only on a Timoshenko member, and only in the slots `_shear_params` reads (E, G,
+Ix, Iy, Ay, Az)."""
+_moves_fef(el::Element, dp::NTuple{9, Float64}) =
+    _shear_params(el)[1] != 0 && any(k -> dp[k] != 0, (1, 2, 4, 5, 7, 8))
 
 """
     _sensitivity_state(model, f, u, seeds) -> (ctx, lidx, buf)

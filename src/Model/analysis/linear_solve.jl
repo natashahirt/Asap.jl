@@ -865,9 +865,9 @@ caught); for shells `_shell_axes` of the node positions against the stored `area
 unmoved element matches bitwise; all of them are allocation-free. Throws `ArgumentError` naming the element: a node
 moved without `update!`/`process!`, `update!(; values_only = true)` after a move
 (which skips `lcs!`/`length!`), an edited `Ψ`, or an element never processed. `who`
-starts the message. Every analysis that reads `S` or the stored element geometry
-checks this first: the factor paths, `modal_analysis` and the buckling eigen solve
-(register A-38). A move that keeps every length and axis (a rigid translation) leaves
+starts the message. Run first by the factor paths, `modal_analysis` and the buckling
+eigen solve (register A-38); the sensitivities check each seeded element's stiffness
+against its current geometry instead. A move that keeps every length and axis (a rigid translation) leaves
 `S`, the mass and `K_G` unchanged, so only the factor record (positions) names it.
 """
 function _check_geometry(model::Model, who::String = "StiffnessFactor")
