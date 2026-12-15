@@ -10,10 +10,21 @@
 # arise in Asap's own code, not inside Base or the stdlibs). A count above the
 # allow-list fails: a new instability or error. A count below it also fails, so that
 # a fix tightens the list in the same commit instead of leaving room for a regression.
+#
+# Error-only helpers are not counted (A-144): every function named `_throw_*` throws on
+# every path and is `@noinline` (tested below), so `report_opt` skips the dispatched calls
+# into one (`function_filter`) and the reports inside one (`ignored_modules`,
+# `JET.AnyFrameMethod`). An error-only helper must take the `_throw_` name; any other
+# name is counted.
 
 using Asap, JET, Test, Unitful, LinearAlgebra, SparseArrays
 using ForwardDiff   # loads AsapForwardDiffExt (displacement_tangent / _adjoint)
 include("test_helpers.jl")   # assert_equilibrium (Register A-11)
+
+const THROW_HELPERS = filter(n -> startswith(String(n), "_throw_"), names(Asap; all = true))
+_not_throw_helper(@nospecialize f) = !(f isa Function && nameof(f) in THROW_HELPERS)
+_report_opt(f, tt) = JET.report_opt(f, tt; target_modules = (Asap,),
+    ignored_modules = map(JET.AnyFrameMethod, THROW_HELPERS), function_filter = _not_throw_helper)
 
 # -----------------------------------------------------------------------------
 # Allow-list of known problems: (report_opt count, report_call count, reason).
@@ -49,7 +60,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "the record-check barrier `_frame_record_mismatch` (src/Model/analysis/linear_solve.jl) " *
         "when the slot's factor is reused, once per call." *
         " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 4 to 1."),
-    "solve!(Model)"                  => (17, 0, "Abstract model fields reached from process!: the " *
+    "solve!(Model)"                  => (18, 0, "Abstract model fields reached from process!: the " *
         "function barrier of the A-44 single-node-attachment check " *
         "(`_check_shell_attachment`, src/Model/analysis/processing_pipeline.jl; typed inside, own target), " *
         "abstract load vector (src/Model/preprocessing/load_assembly.jl; A-7 step 3 removed 2), " *
@@ -64,8 +75,9 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "(the `Element` inner constructor reached with an `id` that may be `nothing`, from its clones). " *
         "A-50 folds (8 Dec 2026): 41 at 69e48f1 to 33, the COO stiffness fill of create_S! now " *
         "goes through the per-element barrier `_coo_fill!` (src/Model/preprocessing/stiffness_assembly.jl)." *
-        " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 33 to 17."),
-    "displacement_tangent"           => (18, 0, "A-3 load records: one dispatch per load in the " *
+        " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 33 to 17." *
+        " A-144 (15 Dec 2026): +1, the load-record check (barrier over Vector{<:AbstractLoad}, A-50 design), `_check_loads_assembled` in `_free_load` (A-41(h)); `_throw_*` error-only helpers are no longer counted."),
+    "displacement_tangent"           => (16, 0, "A-3 load records: one dispatch per load in the " *
         "staleness check (by design, per load not per DOF). Loads and elements gathered into abstract " *
         "vectors (src/Model/analysis/sensitivity.jl:592,636-649), `_elem_nodes` and " *
         "`_dK_u_element` on `AbstractElement` (sensitivity.jl:219-224,608,613). Per touched element, " *
@@ -75,11 +87,13 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "whose frame-record check reaches `Model.frame_elements` through the barrier " *
         "`_frame_record_mismatch` (src/Model/analysis/linear_solve.jl), once per call; the " *
         "record check at every point of use is the user decision of 5 Dec 2026." *
-        " A-50 (9 Dec 2026): +1, a `Vector{<:AbstractLoad}` read, since the loads field went back to abstract in the c7d8a70 merge."),
-    "displacement_adjoint"           => (18, 0, "As displacement_tangent (A-8 piece 1a: 6 " *
+        " A-50 (9 Dec 2026): +1, a `Vector{<:AbstractLoad}` read, since the loads field went back to abstract in the c7d8a70 merge." *
+        " A-144 (15 Dec 2026): `_throw_*` error-only helpers are no longer counted; the stale-load message `_throw_stale_load` (2) goes."),
+    "displacement_adjoint"           => (16, 0, "As displacement_tangent (A-8 piece 1a: 6 " *
         "abstract-factorisation findings gone, the back-substitution included; A-8 piece 1c: " *
         "+1, the record-check barrier `_frame_record_mismatch`, once per call)." *
-        " A-50 (9 Dec 2026): +1, a `Vector{<:AbstractLoad}` read, since the loads field went back to abstract in the c7d8a70 merge."),
+        " A-50 (9 Dec 2026): +1, a `Vector{<:AbstractLoad}` read, since the loads field went back to abstract in the c7d8a70 merge." *
+        " A-144 (15 Dec 2026): `_throw_*` error-only helpers are no longer counted; the stale-load message `_throw_stale_load` (2) goes."),
     # A-8 piece 1c: the factor's consumers on an explicit factor. A-50 step 1: the
     # drift_participation and linear_response findings (2, 2, 1) are gone.
     "solve_condensed"                => (3, 0, "The record-check barrier `_frame_record_mismatch` " *
@@ -120,7 +134,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "(src/Model/analysis/eigen_sensitivity.jl, `_modal_terms`), once per touched element." *
         " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 7 to 6."),
     "modal_cluster_tangent"          => (6, 0, "As modal_tangent (same `_modal_terms`)."),
-    "buckling_tangent"               => (24, 0, "The 18 of displacement_tangent (it calls it " *
+    "buckling_tangent"               => (22, 0, "The 16 of displacement_tangent (it calls it " *
         "for du: load-record check, seed context, `_foreach_rhs` dispatch, `_touched_loads` " *
         "messages, `_frame_record_mismatch`); `_check_frames_only` error message (1); the Kg " *
         "assembly barriers `geometric_stiffness`/`_add_element_Kg!` over the abstract element " *
@@ -129,13 +143,15 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "`_buckling_dK_terms!` and `_buckling_dKg_terms!` (src/Model/analysis/eigen_sensitivity.jl, " *
         "2, once per element)." *
         " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 25 to 23." *
-        " A-50 (9 Dec 2026): +1, a `Vector{<:AbstractLoad}` read, since the loads field went back to abstract in the c7d8a70 merge."),
-    "pdelta_tangent"                 => (21, 0, "The load-record check (4), the seed context (5), " *
+        " A-50 (9 Dec 2026): +1, a `Vector{<:AbstractLoad}` read, since the loads field went back to abstract in the c7d8a70 merge." *
+        " A-144 (15 Dec 2026): `_throw_*` error-only helpers are no longer counted; the stale-load message `_throw_stale_load` (2) goes."),
+    "pdelta_tangent"                 => (19, 0, "The load-record check (4), the seed context (5), " *
         "`_foreach_rhs` dispatch (3) and `_touched_loads` messages (2), as displacement_tangent; " *
         "`_check_frames_only` error message (1); `_dQ_by_element` (1) and `_LoadIndex` (1); the " *
         "per-element barriers `_pdelta_element!` (Jacobian assembly) and `_pdelta_dKg_rhs!` " *
         "(src/Model/analysis/pdelta_sensitivity.jl, 2, once per element)." *
-        " A-50 (9 Dec 2026): +1, a `Vector{<:AbstractLoad}` read, since the loads field went back to abstract in the c7d8a70 merge."),
+        " A-50 (9 Dec 2026): +1, a `Vector{<:AbstractLoad}` read, since the loads field went back to abstract in the c7d8a70 merge." *
+        " A-144 (15 Dec 2026): `_throw_*` error-only helpers are no longer counted; the stale-load message `_throw_stale_load` (2) goes."),
 )
 
 # -----------------------------------------------------------------------------
@@ -259,16 +275,23 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
 
 @testset "Type stability" begin
     @testset "JET: $name" for (name, (f, tt)) in TARGETS
-        nopt = length(JET.get_reports(JET.report_opt(f, tt; target_modules = (Asap,))))
+        nopt = length(JET.get_reports(_report_opt(f, tt)))
         ncall = length(JET.get_reports(JET.report_call(f, tt; target_modules = (Asap,))))
         aopt, acall, why = get(ALLOWED, name, (0, 0, ""))
         if (nopt, ncall) != (aopt, acall)
             println("JET $name: report_opt $nopt (allowed $aopt), report_call $ncall (allowed $acall)")
-            nopt > aopt && JET.report_opt(f, tt; target_modules = (Asap,)) |> display
+            nopt > aopt && _report_opt(f, tt) |> display
             ncall > acall && JET.report_call(f, tt; target_modules = (Asap,)) |> display
         end
         @test nopt == aopt
         @test ncall == acall
+    end
+
+    # The `_throw_*` filter hides only error paths: each method infers to `Union{}` on
+    # its declared signature (it cannot return) and is `@noinline` (A-144).
+    @testset "error-only helper $n" for n in THROW_HELPERS, m in methods(getfield(Asap, n))
+        @test only(Base.return_types(getfield(Asap, n), Base.tuple_type_tail(m.sig))) === Union{}
+        @test Base.uncompressed_ast(m).inlining == 2
     end
 
     @testset "@inferred (Float64)" begin
