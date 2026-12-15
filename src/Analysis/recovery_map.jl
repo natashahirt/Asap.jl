@@ -95,6 +95,97 @@ struct ShellCut
 end
 
 """
+    region_cut(model, shells, regions, tri, id, edges; loop = 1, origin = nothing, axis = nothing) -> ShellCut
+
+The [`ShellCut`](@ref) along a chain of region `id`'s outline edges, with that region's
+triangles as the named side (0037 D221: a cut is a chain of region-boundary edges). The
+caller names the region and the edges; the mesh work (which nodes lie on the chain, which
+triangles are the region's) happens here.
+
+- `shells`, `regions`: the floor's triangles (in `model`) and the regions it was meshed
+  with; `tri = region_triangles(shells, regions)`, run once per mesh by the caller (D220's
+  four assertions run there) and passed to every cut, so the side is the region's
+  triangles by their vertices, never by centroid. `tri` must come from the current mesh:
+  re-run it after a remesh or a node move (`move_zone!`). A `tri` of another size than
+  `shells` is refused; one from the same mesh before a move is the caller's contract.
+- `edges`: edge indices of the region's loop `loop` (1 the outline, `1 + k` hole `k`);
+  edge `k` runs from vertex `k` to vertex `k + 1` (the last to the first). Each must
+  follow the one before it around the loop (cyclically); all of them is the closed loop.
+- `origin`, `axis` (m; 3-vectors): as in `ShellCut`. Left out, the chain must be one
+  straight open line of the outline (`loop = 1`): `origin` is its first point (at the z of a
+  cut node: the side is level to `FLOOR_PLANAR_RTOL`, register A-201) and `axis` runs along it
+  with the region on its left seen from +z, whatever the orientation the region's vertices
+  were given in, so the moment about the axis has one sign.
+
+The cut nodes are the model positions of the side triangles' nodes on the chain (within
+the mesh's snap tolerance, as `region_triangles`). Throws an `ArgumentError` naming the
+region when it is not in `regions`, `loop` or an edge is out of range or repeated, the
+edges are not contiguous, no node lies on the chain, a triangle is not in `model`, or
+`origin`/`axis` are left out of a chain that is not one straight open line of the outline,
+and when `id` names more than one region (ids are not unique across families otherwise).
+The checks `recovery_map` makes on every cut (coplanar side, the cut separates the side)
+still apply: a chain whose region also borders other triangles off the chain is refused
+there. A frame member or spring at an off-cut side node is not refused: the row is then the
+force on the side's shells alone and the caller adds that member's force ([`ShellCut`](@ref)).
+"""
+function region_cut(model::Model, shells::Vector{ShellTri3}, regions::Vector{ShellRegion},
+                    tri::Dict{Symbol, Vector{Int}}, id::Symbol, edges::AbstractVector{<:Integer};
+                    loop::Integer = 1, origin = nothing, axis = nothing)
+    hits = findall(r -> r.id === id, regions)
+    isempty(hits) && throw(ArgumentError("region_cut: region $id is not in `regions`"))
+    length(hits) == 1 || throw(ArgumentError(
+        "region_cut: region id $id names $(length(hits)) regions (families $([regions[i].family for i in hits])); ids must be unique"))
+    ri = hits[1]
+    r = regions[ri]
+    name = "region_cut: region $id (family $(r.family))"
+    loops = _region_loops(r)
+    1 <= loop <= length(loops) || throw(ArgumentError(
+        "$name: loop $loop is out of range 1:$(length(loops)) (1 the outline, then the holes)"))
+    v = loops[loop]
+    n = length(v)
+    isempty(edges) && throw(ArgumentError("$name: no edges"))
+    all(k -> 1 <= k <= n, edges) || throw(ArgumentError("$name: edges $edges are out of range 1:$n of loop $loop"))
+    allunique(edges) || throw(ArgumentError("$name: edges $edges repeat an edge"))
+    for i in 2:length(edges)
+        edges[i] == mod1(edges[i - 1] + 1, n) || throw(ArgumentError(
+            "$name: edges $edges are not contiguous: edge $(edges[i]) does not follow edge $(edges[i - 1]) around loop $loop"))
+    end
+    pts = [v[mod1(edges[1] + i, n)] for i in 0:length(edges)]   # the chain's vertices, in order
+    haskey(tri, r.family) && length(tri[r.family]) == length(shells) || throw(ArgumentError(
+        "$name: `tri` has no family $(r.family) for these $(length(shells)) shells; pass region_triangles(shells, regions) of the current mesh"))
+    fam = tri[r.family]
+    xlo, xhi = extrema(nd.position[1] for s in shells for nd in s.nodes)
+    ylo, yhi = extrema(nd.position[2] for s in shells for nd in s.nodes)
+    tol = _GEOM_RTOL * hypot(xhi - xlo, yhi - ylo)
+    on(p) = any(k -> _point_on_segment(p, pts[k], pts[k + 1], tol), 1:(length(pts) - 1))
+    elements, nodes = Int[], Int[]
+    for (e, s) in enumerate(shells)
+        fam[e] == ri || continue
+        _is_model_shell(model, s) || throw(ArgumentError("$name: triangle $e of `shells` is not in the model"))
+        push!(elements, s.elementID - model.nFrameElements)
+        for nd in s.nodes
+            on((nd.position[1], nd.position[2])) && push!(nodes, nd.nodeID)   # model.nodes[nodeID] === nd: Model merged it
+        end
+    end
+    unique!(nodes)
+    isempty(nodes) && throw(ArgumentError("$name: no mesh node lies on edges $edges of loop $loop"))
+    if origin === nothing || axis === nothing
+        (origin === nothing && axis === nothing) || throw(ArgumentError("$name: pass both origin and axis, or neither"))
+        a, b = pts[1], pts[end]
+        L = hypot(b[1] - a[1], b[2] - a[2])
+        straight = loop == 1 && length(edges) < n && L > tol &&
+                   all(p -> abs((b[1] - a[1]) * (p[2] - a[2]) - (b[2] - a[2]) * (p[1] - a[1])) <= tol * L, pts)
+        straight || throw(ArgumentError(
+            "$name: edges $edges of loop $loop are not one straight open line of the outline; pass origin and axis"))
+        s = _polygon_area(v) > 0 ? 1.0 : -1.0   # the region on the left of the axis
+        z = model.nodes[nodes[1]].position[3]
+        origin = (a[1], a[2], z)
+        axis = (s * (b[1] - a[1]), s * (b[2] - a[2]), 0.0)
+    end
+    return ShellCut(nodes, elements, origin, axis)
+end
+
+"""
     RecoveryMap
 
 The affine demand map of [`recovery_map`](@ref): for basis column `j`,
