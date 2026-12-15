@@ -509,7 +509,10 @@ function snap_portal!(R)
     el = m.frame_elements[1]
     d["geometric_stiffness_el"] = _f(geometric_stiffness(el))
     d["geometric_stiffness_el_P"] = _f(geometric_stiffness(el, -1.5e5))
-    d["local_geometric_stiffness"] = _f(local_geometric_stiffness(3.5, -2.0e5))
+    # Bernoulli–Euler (Φ = 0): A-95 made Φ an argument; the base tree has the 2-argument form.
+    d["local_geometric_stiffness"] = _f(hasmethod(local_geometric_stiffness, Tuple{Float64, Float64, Tuple{Float64, Float64}}) ?
+                                        local_geometric_stiffness(3.5, -2.0e5, (0.0, 0.0)) :
+                                        local_geometric_stiffness(3.5, -2.0e5))
     rec_modal_types!(d, m, 8)
     for (name, t) in MASS_TYPES
         md = sub!(sub!(d, "modal"), name)

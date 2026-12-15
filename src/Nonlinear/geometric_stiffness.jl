@@ -61,11 +61,13 @@ function local_geometric_stiffness(L::Real, P::Real, Φ::Tuple{Real, Real})
     # Plane DOFs (v1, θ1, v2, θ2), rotation sign s and Φ: x–y (2, 6, 8, 12), +1, Φy;
     # x–z (3, 5, 9, 11), −1, Φz.
     for (v1, θ1, v2, θ2, s, ϕ) in ((2, 6, 8, 12, 1, Φ[1]), (3, 5, 9, 11, -1, Φ[2]))
-        q = P / (L * (1 + ϕ)^2)
-        a = q * (6 / 5 + 2ϕ + ϕ^2)
-        b = s * q * L / 10
-        d = q * L^2 * (2 / 15 + ϕ / 6 + ϕ^2 / 12)
-        e = -q * L^2 * (1 / 30 + ϕ / 6 + ϕ^2 / 12)
+        # Written so that Φ = 0 is bitwise the cubic form (P/L)·[6/5, L/10, 2L²/15, −L²/30].
+        c = P / L
+        den = (1 + ϕ)^2
+        a = (6 / 5 + 2ϕ + ϕ^2) / den * c
+        b = s * (L / 10 / den) * c
+        d = (2 * L^2 / 15 + L^2 * ϕ / 6 + L^2 * ϕ^2 / 12) / den * c
+        e = -(L^2 / 30 + L^2 * ϕ / 6 + L^2 * ϕ^2 / 12) / den * c
         Kg[v1, v1] = Kg[v2, v2] = a
         Kg[v1, v2] = Kg[v2, v1] = -a
         Kg[v1, θ1] = Kg[θ1, v1] = Kg[v1, θ2] = Kg[θ2, v1] = b

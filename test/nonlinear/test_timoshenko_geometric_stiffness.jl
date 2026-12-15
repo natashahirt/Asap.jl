@@ -76,9 +76,10 @@ const _TG_PLANES = ((2, 6, 8, 12, 1.0), (3, 5, 9, 11, -1.0))   # (v1, θ1, v2, �
     @testset "Φ = 0: the cubic form (P/L)[6/5, L/10, 2L²/15, −L²/30]" begin
         L, P = 3.0, 1.0e5
         K = local_geometric_stiffness(L, P, (0.0, 0.0))
+        # Bitwise the Bernoulli–Euler form as written before A-95 (coefficient × P/L).
         c = P / L
-        @test K[2, 2] ≈ 6c / 5 && K[2, 6] ≈ c * L / 10 && K[6, 6] ≈ 2c * L^2 / 15 && K[6, 12] ≈ -c * L^2 / 30
-        @test K[3, 5] ≈ -c * L / 10 && K[5, 5] ≈ 2c * L^2 / 15
+        @test K[2, 2] == 6.0 / 5.0 * c && K[2, 6] == L / 10.0 * c && K[6, 6] == 2.0 * L^2 / 15.0 * c
+        @test K[6, 12] == -L^2 / 30.0 * c && K[3, 5] == -(L / 10.0) * c && K[5, 5] == 2.0 * L^2 / 15.0 * c
     end
 
     @testset "one end released ($R): = fixed-fixed form condensed with the Timoshenko elastic map" for
