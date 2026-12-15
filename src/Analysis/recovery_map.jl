@@ -596,13 +596,78 @@ function demand_tangent(model::Model, f::StiffnessFactor, rm::RecoveryMap,
                         seeds::AbstractVector{ParameterSeed})
     who = "demand_tangent"
     nb, ns, nr = length(basis), length(seeds), length(rm.rows)
+    _check_demand_sens(f, rm, nb, who)
+    size(dU) == (length(f.dofs), nb, ns) || throw(DimensionMismatch(
+        "$who: dU is $(size(dU)); expected $((length(f.dofs), nb, ns))."))
+    # Checks of U, the factor, the basis and the seeds; the reaction partials.
+    rhs = _basis_tangent_rhs(model, f, U, basis, seeds, who)
+    X = full_displacements(f, U)
+    dD = Array{Float64}(undef, nr, nb, ns)
+    for j in 1:ns
+        mul!(view(dD, :, :, j), rm.R, view(dU, :, :, j))
+    end
+    for (j, s) in enumerate(seeds)
+        _foreach_member_partial(model, rm, X, basis, s) do r, b, v
+            dD[r, b, j] += v
+        end
+    end
+    return _add_reaction_partials!(dD, model, rm, rhs)
+end
+
+"""
+    demand_adjoint(model, f::StiffnessFactor, rm::RecoveryMap, U, W, basis,
+                   seeds::AbstractVector{ParameterSeed}) -> Vector{Float64}
+
+Adjoint of [`demand_tangent`](@ref): entry j is `Σ_{r,b} W[r, b] · dD[r, b, j]`, the
+derivative of the scalar `J = Σ W ⊙ D` (`W` the size of `rm.C`) for every seed at once,
+with the same terms read the other way (one function per term, shared with the tangent):
+
+- through U: [`displacement_adjoint`](@ref) on `∂J/∂U = rm.Rᵀ W` (one multi-RHS
+  back-substitution);
+- the reaction-row partial `−((dK/dp)·u_b − dF_b/dp)[d]`: the same per-seed right-hand-side
+  terms (`_foreach_basis_rhs`) contracted with `−W` placed at the rows' restrained DOFs, in
+  the same pass as the adjoint (λ − W_reaction);
+- member force rows: the dual row evaluation of `demand_tangent`
+  (`_foreach_member_partial`), weighted by `W[r, b]`.
+
+So one call costs one back-substitution plus one pass over each seed's terms, whatever
+the number of rows. Same seeds, requirements and errors as `demand_tangent`;
+`DimensionMismatch` when `W` is not `length(rm.rows) × length(basis)`. Requires
+`using ForwardDiff`.
+"""
+function demand_adjoint(model::Model, f::StiffnessFactor, rm::RecoveryMap,
+                        U::StridedMatrix{Float64}, W::AbstractMatrix{<:Real},
+                        basis::AbstractVector{<:AbstractVector{<:AbstractLoad}},
+                        seeds::AbstractVector{ParameterSeed})
+    who = "demand_adjoint"
+    nb = length(basis)
+    _check_demand_sens(f, rm, nb, who)
+    size(W) == size(rm.C) || throw(DimensionMismatch(
+        "$who: W is $(size(W)); expected $(size(rm.C)) (rows × basis columns)."))
+    Wf = Matrix{Float64}(W)
+    Wres = zeros(model.nDOFs, nb)                    # W of the reaction rows at their DOFs
+    for (r, row) in enumerate(rm.rows)
+        row.quantity === :reaction || continue
+        @views Wres[model.nodes[row.target].globalID[row.k], :] .+= Wf[r, :]
+    end
+    g = _basis_adjoint(model, f, U, basis, Matrix(transpose(rm.R) * Wf), Wres, seeds, who)
+    X = full_displacements(f, U)
+    for (j, s) in enumerate(seeds)
+        _foreach_member_partial(model, rm, X, basis, s) do r, b, v
+            g[j] += Wf[r, b] * v
+        end
+    end
+    return g
+end
+
+"""Checks shared by `demand_tangent` and `demand_adjoint`: the map at `f`'s state, its
+basis width, and only row kinds whose partial is built."""
+function _check_demand_sens(f::StiffnessFactor, rm::RecoveryMap, nb::Int, who::String)
     (rm.generation == f.generation && rm.dofs == f.dofs) || throw(ArgumentError(
         "$who: the recovery map was built at another stiffness state or on other solve " *
         "DOFs than the factor; rebuild it with recovery_map."))
     size(rm.C, 2) == nb || throw(DimensionMismatch(
         "$who: the map's basis has $(size(rm.C, 2)) columns; basis has $nb."))
-    size(dU) == (length(f.dofs), nb, ns) || throw(DimensionMismatch(
-        "$who: dU is $(size(dU)); expected $((length(f.dofs), nb, ns))."))
     for row in rm.rows
         row.quantity === :deflection && throw(ArgumentError(
             "$who: :deflection rows are not differentiated (the in-span sag depends on EI)."))
@@ -611,14 +676,24 @@ function demand_tangent(model::Model, f::StiffnessFactor, rm::RecoveryMap,
         row.quantity === :cut && throw(ArgumentError(
             "$who: :cut rows are not differentiated (their weights K_e depend on the section and the node positions)."))
     end
-    # Checks of U, the factor, the basis and the seeds; the reaction partials.
-    rhs = _basis_tangent_rhs(model, f, U, basis, seeds, who)
-    X = full_displacements(f, U)
-    dD = Array{Float64}(undef, nr, nb, ns)
-    for j in 1:ns
-        mul!(view(dD, :, :, j), rm.R, view(dU, :, :, j))
-    end
+    return nothing
+end
+
+"""
+    _foreach_member_partial(fn, model, rm, X, basis, s)
+
+The member-force-row partials of seed `s` at fixed element displacements (`X` the full
+displacements of the basis columns): for each force row `r` and column `b` that the seed
+touches (it moves a node of the row's element, seeds its section, or seeds one of column
+`b`'s loads on it), calls `fn(r, b, v)` with `v = ∂D[r, b]/∂p`, the row evaluated once in
+dual numbers (`_dual_member`, `_dual_member_row`). The one source of these partials for
+`demand_tangent` and `demand_adjoint`.
+"""
+function _foreach_member_partial(fn, model::Model, rm::RecoveryMap, X::Matrix{Float64},
+                                 basis, s::ParameterSeed)
+    any(row -> row.quantity in _FORCE_ROWS, rm.rows) || return nothing
     els = model.frame_elements
+    nb = length(basis)
     by_el = [[AbstractLoad[] for _ in eachindex(els)] for _ in 1:nb]
     for (b, loads) in enumerate(basis), load in loads
         load isa ElementLoad && push!(by_el[b][load.element.elementID::Int], load)
@@ -628,24 +703,22 @@ function demand_tangent(model::Model, f::StiffnessFactor, rm::RecoveryMap,
     sc = (ws = (a = zeros(Td, 12), b = zeros(Td, 12), Te = zeros(12, 12)), Ku = zeros(Td, 12),
           xs = zeros(Td, 1), fo = (P = zeros(Td, 1), Vy = zeros(Td, 1), Vz = zeros(Td, 1),
                                    T = zeros(Td, 1), My = zeros(Td, 1), Mz = zeros(Td, 1)))
-    for (j, s) in enumerate(seeds)
-        idx = _SeedIndex(s)
-        members = IdDict{Element, Any}()           # dual K, rotation and properties, per element
-        for (r, row) in enumerate(rm.rows)
-            row.quantity in _FORCE_ROWS || continue
-            el = els[row.target]::Element
-            moved = haskey(idx.frames, el) || _seed_of(idx, el.nodeStart) != _ZERO3 ||
-                    _seed_of(idx, el.nodeEnd) != _ZERO3
-            for b in 1:nb
-                loads = by_el[b][row.target]
-                (moved || any(l -> haskey(idx.loads, l), loads)) || continue
-                g = get!(() -> _dual_member(el, idx, buf), members, el)
-                dD[r, b, j] += _tangent_part(_dual_member_row(row, el, g, view(X, el.globalID, b),
-                                                              loads, idx, sc))
-            end
+    idx = _SeedIndex(s)
+    members = IdDict{Element, Any}()               # dual K, rotation and properties, per element
+    for (r, row) in enumerate(rm.rows)
+        row.quantity in _FORCE_ROWS || continue
+        el = els[row.target]::Element
+        moved = haskey(idx.frames, el) || _seed_of(idx, el.nodeStart) != _ZERO3 ||
+                _seed_of(idx, el.nodeEnd) != _ZERO3
+        for b in 1:nb
+            loads = by_el[b][row.target]
+            (moved || any(l -> haskey(idx.loads, l), loads)) || continue
+            g = get!(() -> _dual_member(el, idx, buf), members, el)
+            fn(r, b, _tangent_part(_dual_member_row(row, el, g, view(X, el.globalID, b),
+                                                     loads, idx, sc)))
         end
     end
-    return _add_reaction_partials!(dD, model, rm, rhs)
+    return nothing
 end
 
 """The reaction-row partials `−rhs[d, b, j]` added into `dD`."""

@@ -1017,12 +1017,27 @@ the size of `U`.
 function displacement_adjoint(model::Model, f::StiffnessFactor, U::StridedMatrix{Float64},
                               basis::AbstractVector{<:AbstractVector{<:AbstractLoad}},
                               dJdU::AbstractMatrix{<:Real}, seeds::AbstractVector{ParameterSeed})
-    who = "displacement_adjoint"
+    return _basis_adjoint(model, f, U, basis, dJdU, nothing, seeds, "displacement_adjoint")
+end
+
+"""
+    _basis_adjoint(model, f, U, basis, dJdU, Wfull, seeds, who) -> Vector{Float64}
+
+The body of the basis `displacement_adjoint`: `Λ = [K⁻¹ dJdU]` on the solve DOFs (zero on
+fixed DOFs), minus `Wfull` (an `nDOFs × nb` weight on the seed right-hand sides, the
+reaction rows of `demand_adjoint`; `nothing` for none), contracted with each seed's
+terms (`_foreach_basis_rhs`).
+"""
+function _basis_adjoint(model::Model, f::StiffnessFactor, U::StridedMatrix{Float64},
+                        basis, dJdU::AbstractMatrix{<:Real},
+                        Wfull::Union{Nothing, Matrix{Float64}},
+                        seeds::AbstractVector{ParameterSeed}, who::String)
     X, ctx, lidxs, buf = _basis_sens_setup(model, f, U, basis, seeds, who)
     size(dJdU) == size(U) || throw(DimensionMismatch(
         "$who: dJdU is $(size(dJdU)); expected $(size(U)) (the size of U)."))
     Λ = zeros(model.nDOFs, length(basis))            # zero on fixed DOFs
     Λ[f.dofs, :] = solve(f, Matrix{Float64}(dJdU))
+    Wfull === nothing || (Λ .-= Wfull)
     out = zeros(length(seeds))
     for (j, s) in enumerate(seeds)
         acc = Ref(0.0)

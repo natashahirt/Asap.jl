@@ -381,3 +381,45 @@ end
                                    [ParameterSeed(loads = [jl => (; positions = [0.0, 0.1, 0.1, 0.0])])]) isa Array
     end
 end
+
+# demand_adjoint (area F, derivatives_plan §4.3 item 2): Σ W ⊙ dD for every seed in one
+# call. Oracles: the tangent contracted with W (an identity, so to 1e-10), and central
+# differences of Σ W ⊙ D along a node move (to the tangent tests' tolerance).
+@testset "demand_adjoint: Σ W ⊙ dD" begin
+    m, basis, rows = _gm_plan()
+    f = factor_stiffness(m)
+    U = solve(f, load_matrix(m, f, basis))
+    rm = recovery_map(m, f, rows, basis)
+    e1, e2, e5 = m.frame_elements[[1, 2, 5]]
+    L = m.loads
+    moves = Dict(3 => (0.3, -0.2, 0.1), 4 => (0.0, 0.5, 0.0))
+    seeds = [ParameterSeed(nodes = [m.nodes[k] => v for (k, v) in moves]),
+             ParameterSeed(frames = [e1 => (; A = 1e-3, Ix = 1e-5), e5 => (; E = 1e9, Iy = 1e-5)]),
+             ParameterSeed(loads = [L[2] => [10.0, -5.0, 20.0], L[4] => 50.0, L[7] => 30.0]),
+             ParameterSeed(frames = [e2 => (; Ix = 1e-5, J = 1e-5)]),
+             ParameterSeed(frames = [m.frame_elements[6] => (; A = 1e-3, Iy = 1e-5)])]   # support 7's column
+    W = reshape(sin.(1:length(rows) * length(basis)) .* 1e-3, length(rows), length(basis))
+    nf = count(r -> r.quantity in Asap._FORCE_ROWS, rows)
+    dD = demand_tangent(m, f, rm, U, displacement_tangent(m, f, U, basis, seeds), basis, seeds)
+    ref = [sum(W .* dD[:, :, j]) for j in eachindex(seeds)]
+    g = demand_adjoint(m, f, rm, U, W, basis, seeds)
+    @test minimum(abs, ref) > 0
+    # The reaction rows' own partial is live for the column seed (else that term is untested).
+    @test maximum(abs, dD[nf .+ (1:6), :, 5] .- (rm.R * displacement_tangent(m, f, U, basis, seeds)[:, :, 5])[nf .+ (1:6), :]) > 0
+    @test isapprox(g, ref; rtol = 1e-10)
+    # Each term alone: weights on one row kind at a time.
+    for keep in (1:nf, nf .+ (1:6), nf .+ (7:12))
+        Wk = zero(W); Wk[keep, :] .= W[keep, :]
+        gk = demand_adjoint(m, f, rm, U, Wk, basis, seeds)
+        @test isapprox(gk, [sum(Wk .* dD[:, :, j]) for j in eachindex(seeds)];
+                       rtol = 1e-10, atol = 1e-12 * maximum(abs, ref))
+    end
+    # Central differences of J = Σ W ⊙ D along the node seed.
+    _, Dp = _gm_UD(_gm_plan, _GM_H, moves)
+    _, Dm = _gm_UD(_gm_plan, -_GM_H, moves)
+    fd = (sum(W .* Dp) - sum(W .* Dm)) / 2_GM_H
+    @test isapprox(g[1], fd; rtol = 1e-6)
+    @test_throws DimensionMismatch demand_adjoint(m, f, rm, U, W[1:end - 1, :], basis, seeds)
+    drow = recovery_map(m, f, [RecoveryRow(:deflection, 1, 3, 0.5)], basis)
+    @test_throws ArgumentError demand_adjoint(m, f, drow, U, zeros(1, length(basis)), basis, seeds)
+end
