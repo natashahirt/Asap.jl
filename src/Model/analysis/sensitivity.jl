@@ -1115,15 +1115,70 @@ coordinate seeds on a tilted floor or out of plane, and for seeds on
 """
 function condense_floor_tangent(fc::FloorCondensation, elements::AbstractVector,
                                 seeds::AbstractVector{ParameterSeed})
+    st = _floor_sens_setup(fc, elements, "condense_floor_tangent")
+    out = Vector{Matrix{Float64}}(undef, length(seeds))
+    for (j, s) in enumerate(seeds)
+        dofs, dKt = _floor_seed_dK(st, elements, s, "condense_floor_tangent")
+        Zt = st.Z[dofs, :]
+        dS = transpose(Zt) * (dKt * Zt)
+        dS .*= st.r
+        s.factor == 0 || (dS .+= s.factor .* st.S1)
+        @inbounds for c in axes(dS, 2), q in 1:(c - 1)       # symmetric analytically
+            v = 0.5 * (dS[q, c] + dS[c, q]); dS[q, c] = v; dS[c, q] = v
+        end
+        out[j] = dS
+    end
+    return out
+end
+
+"""
+    condense_floor_adjoint(fc::FloorCondensation, elements, W::AbstractMatrix,
+                           seeds::AbstractVector{ParameterSeed}) -> Vector{Float64}
+
+Adjoint of [`condense_floor_tangent`](@ref): entry j is `⟨W, dS/dp_j⟩ = Σ W ⊙ dS/dp_j` for
+a weight `W` the size of `fc.S` (boundary DOFs × boundary DOFs), the derivative of the
+scalar `⟨W, S⟩` for every seed at once. With Z = [I; −K_ii⁻¹K_ib] and dS = r·Zᵀ dK Z
+(+ the factor term),
+
+    ⟨W, dS/dp⟩ = r·⟨Z W Zᵀ, dK/dp⟩ + (dα/dp)·⟨W, S(1)⟩
+
+(`dK` and `S(1)` are symmetric, so `W` need not be; the tangent's symmetrisation of `dS`
+changes nothing here), summed over the DOFs each seed touches: `Z·W` is formed once, then each seed costs the
+touched block of `dK` (`_floor_seed_dK`, shared with the tangent) and its contraction,
+without the boundary × boundary product of the tangent. Same seeds, requirements and
+errors as `condense_floor_tangent`; `DimensionMismatch` when `W` is not `size(fc.S)`.
+"""
+function condense_floor_adjoint(fc::FloorCondensation, elements::AbstractVector,
+                                W::AbstractMatrix{<:Real}, seeds::AbstractVector{ParameterSeed})
+    who = "condense_floor_adjoint"
+    size(W) == size(fc.S) || throw(DimensionMismatch(
+        "$who: W is $(size(W)); expected $(size(fc.S)) (the boundary DOFs of fc)."))
+    st = _floor_sens_setup(fc, elements, who)
+    Wf = Matrix{Float64}(W)
+    ZW = st.Z * Wf
+    wS1 = dot(Wf, st.S1)
+    out = zeros(length(seeds))
+    for (j, s) in enumerate(seeds)
+        dofs, dKt = _floor_seed_dK(st, elements, s, who)
+        M = view(ZW, dofs, :) * transpose(view(st.Z, dofs, :))   # (Z W Zᵀ) on the touched DOFs
+        out[j] = st.r * dot(M, dKt) + s.factor * wS1
+    end
+    return out
+end
+
+"""The setup of `condense_floor_tangent` and `condense_floor_adjoint`: the topology,
+`Z = [I; −W]` from the held factor, the check of `fc` against `elements` now, `S(1)`, and
+the scratch the per-seed `dK` needs."""
+function _floor_sens_setup(fc::FloorCondensation, elements::AbstractVector, who::String)
     _require_tangent_backend()
     nodes, _, conn, coords = _floor_topology(elements)
     (length(nodes) == length(fc.nodes) && all(a === b for (a, b) in zip(nodes, fc.nodes))) ||
-        throw(ArgumentError("condense_floor_tangent: `elements` are not the floor `fc` was condensed from."))
+        throw(ArgumentError("$who: `elements` are not the floor `fc` was condensed from."))
     rel = coords .- coords[:, 1]       # the floor kernel uses coordinate differences only
     αF = fc.F_factor
     r = fc.factor / αF                 # S(fc) = r·S(α_F); r ≠ 1 only from scaled_floor_stiffness
     (r == 1 || fc.decoupled) || throw(ArgumentError(
-        "condense_floor_tangent: a scaled condensation of a coupled floor is not valid."))
+        "$who: a scaled condensation of a coupled floor is not valid."))
     e1, e2 = fc.e1, fc.e2
     bd, id = fc.bdofs, fc.idofs
     nb = length(bd)
@@ -1142,65 +1197,57 @@ function condense_floor_tangent(fc::FloorCondensation, elements::AbstractVector,
     S_now = transpose(Z) * (K * Z)
     S_now .= 0.5 .* (S_now .+ transpose(S_now))
     norm(r .* S_now .- fc.S) <= _SENS_PRIMAL_RTOL * norm(fc.S) || throw(ArgumentError(
-        "condense_floor_tangent: `fc` is not the condensation of `elements` at their current " *
+        "$who: `fc` is not the condensation of `elements` at their current " *
         "coordinates, properties and factor (relative difference " *
         "$(norm(r .* S_now .- fc.S) / norm(fc.S))). Condense again."))
-    S1 = S_now ./ αF                   # dS/dα
-
-    ctx = _SensContext(nodes, AbstractElement[elements...])
-    horizontal = fc.normal == (0.0, 0.0, 1.0)
     T = typeof(_tangent_number(0.0, 0.0))
-    ws = _FloorElemWS(T)
-    loc = zeros(Int, n)                # floor DOF → row in the touched block (0 = none)
-    out = Vector{Matrix{Float64}}(undef, length(seeds))
-    for (j, s) in enumerate(seeds)
-        isempty(s.frames) || throw(ArgumentError("condense_floor_tangent: frame seeds do not apply to a floor."))
-        isempty(s.loads) || throw(ArgumentError("condense_floor_tangent: load seeds do not apply to a floor stiffness."))
-        ks = _touched_elements(ctx, s, "floor")
-        idx = _SeedIndex(s)
-        for (nd, dx) in s.nodes
-            dx == _ZERO3 && continue
-            horizontal || throw(ArgumentError(
-                "condense_floor_tangent: coordinate seeds are supported on horizontal floors " *
-                "only (a tilted floor's in-plane axes move with its nodes)."))
-            dx[3] == 0 || throw(ArgumentError(
-                "condense_floor_tangent: the seed moves the node at $(_fmt_xyz(nd)) out of " *
-                "the floor plane (dz ≠ 0); the condensation is defined for a planar floor only."))
-        end
-        # Touched DOFs and the dense block of dK on them, at α_F (α held fixed here).
-        dofs = Int[]
-        for k in ks, a in conn[k], sa in 1:2
-            g = 2a - 2 + sa
-            loc[g] == 0 || continue
-            push!(dofs, g); loc[g] = length(dofs)
-        end
-        dKt = zeros(length(dofs), length(dofs))
-        for k in ks
-            el = elements[k]
-            el isa ShellTri3 || throw(ArgumentError(
-                "condense_floor_tangent: element $k is a $(typeof(el)); derivatives are " *
-                "implemented for ShellTri3 floors only."))
-            tri = conn[k]
-            dX = ntuple(a -> _seed_of(idx, nodes[tri[a]]), 3)
-            dsh = get(idx.shells, el, (0.0, 0.0))
-            rel_e = [_tangent_number(rel[c, tri[a]], dX[a][c]) for c in 1:3, a in 1:3]
-            A = _shell_membrane_A(_tangent_number(el.thickness, dsh[1]),
-                                  _tangent_number(el.E, dsh[2]), el.ν)
-            Kf = _floor_element_K!(ws, rel_e, (1, 2, 3), A, αF, e1, e2)
-            @inbounds for b in 1:3, sb in 1:2, a in 1:3, sa in 1:2
-                dKt[loc[2tri[a] - 2 + sa], loc[2tri[b] - 2 + sb]] +=
-                    _tangent_part(Kf[2a - 2 + sa, 2b - 2 + sb])
-            end
-        end
-        Zt = Z[dofs, :]
-        dS = transpose(Zt) * (dKt * Zt)
-        dS .*= r
-        s.factor == 0 || (dS .+= s.factor .* S1)
-        @inbounds for c in axes(dS, 2), q in 1:(c - 1)       # symmetric analytically
-            v = 0.5 * (dS[q, c] + dS[c, q]); dS[q, c] = v; dS[c, q] = v
-        end
-        out[j] = dS
-        loc[dofs] .= 0
+    return (nodes = nodes, conn = conn, rel = rel, αF = αF, r = r, e1 = e1, e2 = e2, Z = Z,
+            S1 = S_now ./ αF,          # dS/dα
+            ctx = _SensContext(nodes, AbstractElement[elements...]),
+            horizontal = fc.normal == (0.0, 0.0, 1.0), ws = _FloorElemWS(T),
+            loc = zeros(Int, n))       # floor DOF → row in the touched block (0 = none)
+end
+
+"""The DOFs seed `s` touches and the dense block of `dK/dp` on them, at α_F (α held)."""
+function _floor_seed_dK(st, elements::AbstractVector, s::ParameterSeed, who::String)
+    nodes, conn, rel, loc = st.nodes, st.conn, st.rel, st.loc
+    isempty(s.frames) || throw(ArgumentError("$who: frame seeds do not apply to a floor."))
+    isempty(s.loads) || throw(ArgumentError("$who: load seeds do not apply to a floor stiffness."))
+    ks = _touched_elements(st.ctx, s, "floor")
+    idx = _SeedIndex(s)
+    for (nd, dx) in s.nodes
+        dx == _ZERO3 && continue
+        st.horizontal || throw(ArgumentError(
+            "$who: coordinate seeds are supported on horizontal floors " *
+            "only (a tilted floor's in-plane axes move with its nodes)."))
+        dx[3] == 0 || throw(ArgumentError(
+            "$who: the seed moves the node at $(_fmt_xyz(nd)) out of " *
+            "the floor plane (dz ≠ 0); the condensation is defined for a planar floor only."))
     end
-    return out
+    dofs = Int[]
+    for k in ks, a in conn[k], sa in 1:2
+        g = 2a - 2 + sa
+        loc[g] == 0 || continue
+        push!(dofs, g); loc[g] = length(dofs)
+    end
+    dKt = zeros(length(dofs), length(dofs))
+    for k in ks
+        el = elements[k]
+        el isa ShellTri3 || throw(ArgumentError(
+            "$who: element $k is a $(typeof(el)); derivatives are " *
+            "implemented for ShellTri3 floors only."))
+        tri = conn[k]
+        dX = ntuple(a -> _seed_of(idx, nodes[tri[a]]), 3)
+        dsh = get(idx.shells, el, (0.0, 0.0))
+        rel_e = [_tangent_number(rel[c, tri[a]], dX[a][c]) for c in 1:3, a in 1:3]
+        A = _shell_membrane_A(_tangent_number(el.thickness, dsh[1]),
+                              _tangent_number(el.E, dsh[2]), el.ν)
+        Kf = _floor_element_K!(st.ws, rel_e, (1, 2, 3), A, st.αF, st.e1, st.e2)
+        @inbounds for b in 1:3, sb in 1:2, a in 1:3, sa in 1:2
+            dKt[loc[2tri[a] - 2 + sa], loc[2tri[b] - 2 + sb]] +=
+                _tangent_part(Kf[2a - 2 + sa, 2b - 2 + sb])
+        end
+    end
+    loc[dofs] .= 0
+    return dofs, dKt
 end

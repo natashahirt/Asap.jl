@@ -177,7 +177,7 @@ export add_springs!
 export ParameterSeed
 export displacement_tangent
 export displacement_adjoint, compliance_gradient
-export condense_floor_tangent
+export condense_floor_tangent, condense_floor_adjoint
 
 # DYNAMICS - Modal analysis (requires Model to be defined)
 include("Dynamics/modal.jl")

@@ -130,3 +130,33 @@ _ft_fd(f, p; rel = _FT_FD_STEP) = (h = rel * abs(p); (f(p + h) .- f(p - h)) ./ (
         @test_throws ArgumentError condense_floor_tangent(fc, other, seeds[1:1])
     end
 end
+
+# condense_floor_adjoint (area F, derivatives_plan §4.3 item 7): ⟨W, dS/dp⟩ for every seed.
+# Oracles: the FD-checked tangent contracted with a non-symmetric W (1e-12 relative), on
+# the direct and the scaled condensation, and central differences of ⟨W, S⟩ for the Lx seed.
+@testset "condense_floor_adjoint" begin
+    for scaled in (false, true)
+        fc, shells, grid = _ft_floor(α = 0.35, scaled = scaled)
+        seeds = [ParameterSeed(shells = [s => (; thickness = 1.0, E = 1e9) for s in shells[1:5]]),
+                 ParameterSeed(factor = 1.0),
+                 ParameterSeed(nodes = [grid[i, j] => ((i - 1) / 3, 0.0, 0.0) for i in 1:4, j in 1:3]),
+                 ParameterSeed(nodes = [grid[2, 2] => (0.3, 1.0, 0.0)], factor = 0.5)]
+        nb = size(fc.S, 1)
+        W = reshape(sin.(1:nb^2), nb, nb)                # not symmetric
+        dS = condense_floor_tangent(fc, shells, seeds)
+        ref = [dot(W, d) for d in dS]
+        g = condense_floor_adjoint(fc, shells, W, seeds)
+        @test minimum(abs, ref) > 0
+        @test isapprox(g, ref; rtol = 1e-12, atol = 1e-12 * maximum(abs, ref))
+    end
+    fc, shells, grid = _ft_floor(α = 2.0)
+    W = reshape(cos.(1:length(fc.S)), size(fc.S))
+    g = condense_floor_adjoint(fc, shells, W, [ParameterSeed(nodes = [grid[i, j] => ((i - 1) / 3, 0.0, 0.0)
+                                                                     for i in 1:4, j in 1:3])])
+    f(p) = [dot(W, _ft_floor(α = 2.0, Lx = p)[1].S)]
+    fd = _ft_fd(f, 3.0)
+    @test isapprox(fd, _ft_fd(f, 3.0; rel = _FT_FD_STEP / 2); rtol = _FT_FD_RTOL)
+    @test isapprox(g, fd; rtol = _FT_FD_RTOL)
+    @test_throws DimensionMismatch condense_floor_adjoint(fc, shells, W[1:end - 1, :], [ParameterSeed(factor = 1.0)])
+    @test_throws ArgumentError condense_floor_adjoint(fc, shells, W, [ParameterSeed(nodes = [grid[2, 2] => (0.0, 0.0, 1.0)])])
+end

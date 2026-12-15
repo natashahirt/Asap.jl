@@ -261,7 +261,7 @@ TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membra
 | `:deflection` rows | basis | F GD⁸; A GD | F GD (Bernoulli–Euler and Timoshenko, fixed and released); A GD | n/a | F GD; A GD | F GD; A untested | n/a |
 | shell rows, k = 0 and k = 1 (A-109) | basis | F GD⁹ (in-plane and out-of-plane); A GD | n/a | F GD; A GD | F GD⁴; A GD | n/a | n/a |
 | `:cut` rows (G-1) | basis | F GD⁹ (in-plane only; a move along ẑ throws); A GD | n/a | F GD; A GD | F GD (AreaLoad pressure); A GD | n/a | n/a |
-| floor stiffness S (`condense_floor`) | — | F FT (horizontal floor, in-plane); **A —** | n/a | F FT; **A —** | n/a | n/a | F FT (closed form S(1)) |
+| floor stiffness S (`condense_floor`) | — | F FT (horizontal floor, in-plane); A FT | n/a | F FT; A FT | n/a | n/a | F FT (closed form S(1)); A FT |
 | floor load, floor recovery (`condense_floor_load`, `recover_floor_displacements`) | — | **—** | n/a | **—** | **—** | **—** | **—** |
 | modal λᵢ = ωᵢ² (`modal_tangent`, `modal_cluster_tangent`) | — | F/A⁵ ES | F/A ES | F/A ES | n/a (free vibration) | n/a | n/a |
 | mode shapes φᵢ | — | **—** | **—** | **—** | n/a | n/a | n/a |
@@ -300,6 +300,11 @@ TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membra
     and Richardson differences for column-area and lateral-load seeds. Found: PS's first
     tangent seed (column Iy) is the out-of-plane inertia of the xz portal, so it checks a
     derivative of ~2e-15 (register row F-6).
+11. Floor condensation adjoint (area F, item 7): `condense_floor_adjoint`, ⟨W, dS/dp⟩ =
+    r⟨Z W Zᵀ, dK⟩ + dα⟨W, S(1)⟩ with `Z·W` formed once; the setup and each seed's dK block
+    are shared with the tangent (`_floor_sens_setup`, `_floor_seed_dK`). FT: against the
+    tangent contracted with a non-symmetric W (1e-12; direct and scaled), and central
+    differences for the Lx seed.
 
 ### 4.2 Outputs and parameters the plan adds (all missing)
 
