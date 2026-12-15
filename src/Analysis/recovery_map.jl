@@ -619,11 +619,12 @@ function demand_tangent(model::Model, f::StiffnessFactor, rm::RecoveryMap,
     for j in 1:ns
         mul!(view(dD, :, :, j), rm.R, view(dU, :, :, j))
     end
+    pc = _partial_context(model, f, rm, basis)
     for (j, s) in enumerate(seeds)
-        _foreach_member_partial(model, rm, X, basis, s) do r, b, v
+        _foreach_member_partial(model, rm, X, pc, s) do r, b, v
             dD[r, b, j] += v
         end
-        _foreach_shell_partial(model, f, rm, X, basis, s) do r, b, v
+        _foreach_shell_partial(model, rm, X, pc, s) do r, b, v
             dD[r, b, j] += v
         end
         _foreach_spring_partial(model, rm, X, s) do r, b, v
@@ -672,11 +673,12 @@ function demand_adjoint(model::Model, f::StiffnessFactor, rm::RecoveryMap,
     end
     g = _basis_adjoint(model, f, U, basis, Matrix(transpose(rm.R) * Wf), Wres, seeds, who)
     X = full_displacements(f, U)
+    pc = _partial_context(model, f, rm, basis)
     for (j, s) in enumerate(seeds)
-        _foreach_member_partial(model, rm, X, basis, s) do r, b, v
+        _foreach_member_partial(model, rm, X, pc, s) do r, b, v
             g[j] += Wf[r, b] * v
         end
-        _foreach_shell_partial(model, f, rm, X, basis, s) do r, b, v
+        _foreach_shell_partial(model, rm, X, pc, s) do r, b, v
             g[j] += Wf[r, b] * v
         end
         _foreach_spring_partial(model, rm, X, s) do r, b, v
@@ -718,36 +720,69 @@ function _foreach_spring_partial(fn, model::Model, rm::RecoveryMap, X::AbstractM
     return nothing
 end
 
+"""Whether `q` is a member row (force or deflection) of [`_foreach_member_partial`](@ref)."""
+_is_member_row(q::Symbol) = q in _FORCE_ROWS || q === :deflection
+
 """
-    _foreach_member_partial(fn, model, rm, X, basis, s)
+    _partial_context(model, f, rm, basis)
+
+What the member and shell partials of every seed share, built once per
+`demand_tangent` / `demand_adjoint` call (register A-147, A-148): each basis column's
+element loads by frame element and the dual scratch (`nothing` without member rows), and
+each column's `AreaLoad`s by shell element and the cut frames (`nothing` without `:cut`
+rows or on an `exclude_shells` factor, whose shell rows are 0).
+"""
+function _partial_context(model::Model, f::StiffnessFactor, rm::RecoveryMap, basis)
+    nb = length(basis)
+    member = nothing
+    if any(row -> _is_member_row(row.quantity), rm.rows)
+        els = model.frame_elements
+        by_el = [[AbstractLoad[] for _ in eachindex(els)] for _ in 1:nb]
+        for (b, loads) in enumerate(basis), load in loads
+            load isa ElementLoad && push!(by_el[b][load.element.elementID::Int], load)
+        end
+        Td = typeof(_tangent_number(0.0, 0.0))
+        sc = (ws = (a = zeros(Td, 12), b = zeros(Td, 12), Te = zeros(12, 12)), Ku = zeros(Td, 12),
+              xs = zeros(Td, 1), fo = (P = zeros(Td, 1), Vy = zeros(Td, 1), Vz = zeros(Td, 1),
+                                       T = zeros(Td, 1), My = zeros(Td, 1), Mz = zeros(Td, 1)),
+              dout = (Dx = zeros(Td, 1), Dy = zeros(Td, 1), Dz = zeros(Td, 1)))
+        member = (by_el = by_el, buf = _FrameKBuffers(Td), sc = sc)
+    end
+    cut = nothing
+    if !f.exclude_shells && any(row -> row.quantity === :cut, rm.rows)
+        areas = [IdDict{ShellTri3, Vector{AreaLoad}}() for _ in 1:nb]
+        for (b, loads) in enumerate(basis), load in loads
+            load isa AreaLoad || continue
+            for sh in load.shells
+                sh isa ShellTri3 && push!(get!(() -> AreaLoad[], areas[b], sh), load)
+            end
+        end
+        cut = (areas = areas, frames = [_cut_frame(model, c) for c in rm.cuts])
+    end
+    return (nb = nb, member = member, cut = cut, shells = !f.exclude_shells)
+end
+
+"""
+    _foreach_member_partial(fn, model, rm, X, pc, s)
 
 The member-force-row partials of seed `s` at fixed element displacements (`X` the full
 displacements of the basis columns): for each force row `r` and column `b` that the seed
 touches (it moves a node of the row's element, seeds its section, or seeds one of column
 `b`'s loads on it), calls `fn(r, b, v)` with `v = ∂D[r, b]/∂p`, the row evaluated once in
-dual numbers (`_dual_member`, `_dual_member_row`). The one source of these partials for
+dual numbers (`_dual_member`, `_dual_member_row`), with the loads and scratch of the
+call's context `pc` ([`_partial_context`](@ref)). The one source of these partials for
 `demand_tangent` and `demand_adjoint`.
 """
 function _foreach_member_partial(fn, model::Model, rm::RecoveryMap, X::Matrix{Float64},
-                                 basis, s::ParameterSeed)
-    ismember(q) = q in _FORCE_ROWS || q === :deflection
-    any(row -> ismember(row.quantity), rm.rows) || return nothing
+                                 pc, s::ParameterSeed)
+    pc.member === nothing && return nothing
     els = model.frame_elements
-    nb = length(basis)
-    by_el = [[AbstractLoad[] for _ in eachindex(els)] for _ in 1:nb]
-    for (b, loads) in enumerate(basis), load in loads
-        load isa ElementLoad && push!(by_el[b][load.element.elementID::Int], load)
-    end
-    Td = typeof(_tangent_number(0.0, 0.0))
-    buf = _FrameKBuffers(Td)
-    sc = (ws = (a = zeros(Td, 12), b = zeros(Td, 12), Te = zeros(12, 12)), Ku = zeros(Td, 12),
-          xs = zeros(Td, 1), fo = (P = zeros(Td, 1), Vy = zeros(Td, 1), Vz = zeros(Td, 1),
-                                   T = zeros(Td, 1), My = zeros(Td, 1), Mz = zeros(Td, 1)),
-          dout = (Dx = zeros(Td, 1), Dy = zeros(Td, 1), Dz = zeros(Td, 1)))
+    nb = pc.nb
+    by_el, buf, sc = pc.member.by_el, pc.member.buf, pc.member.sc
     idx = _SeedIndex(s)
     members = IdDict{Element, Any}()               # dual K, rotation and properties, per element
     for (r, row) in enumerate(rm.rows)
-        ismember(row.quantity) || continue
+        _is_member_row(row.quantity) || continue
         el = els[row.target]::Element
         moved = haskey(idx.frames, el) || _seed_of(idx, el.nodeStart) != _ZERO3 ||
                 _seed_of(idx, el.nodeEnd) != _ZERO3
@@ -792,7 +827,7 @@ function _dual_member(el::Element, idx::_SeedIndex, buf::_FrameKBuffers{Td}) whe
 end
 
 """
-    _foreach_shell_partial(fn, model, f, rm, X, basis, s)
+    _foreach_shell_partial(fn, model, rm, X, pc, s)
 
 The partials of the shell and `:cut` rows of seed `s` at fixed displacements `X` (full,
 one column per basis column): calls `fn(r, b, v)` with `v = ∂D[r, b]/∂p`. Zero for an
@@ -809,13 +844,13 @@ one column per basis column): calls `fn(r, b, v)` with `v = ∂D[r, b]/∂p`. Ze
   a node seed with a component along ẑ on a side node throws `ArgumentError` (the frame's
   derivative is not built; in-plane moves leave ẑ fixed, as `condense_floor_tangent`).
 """
-function _foreach_shell_partial(fn, model::Model, f::StiffnessFactor, rm::RecoveryMap,
-                                X::Matrix{Float64}, basis, s::ParameterSeed)
-    f.exclude_shells && return nothing
+function _foreach_shell_partial(fn, model::Model, rm::RecoveryMap, X::Matrix{Float64},
+                                pc, s::ParameterSeed)
+    pc.shells || return nothing
     any(row -> row.quantity in _SHELL_ROWS || row.quantity === :cut, rm.rows) || return nothing
     idx = _SeedIndex(s)
     shells = model.shell_elements
-    nb = length(basis)
+    nb = pc.nb
     touched(el) = haskey(idx.shells, el) || any(n -> _seed_of(idx, n) != _ZERO3, el.nodes)
     duals = IdDict{ShellTri3, Any}()
     dual(el) = get!(() -> _dual_shell(el, idx), duals, el)
@@ -834,16 +869,8 @@ function _foreach_shell_partial(fn, model::Model, f::StiffnessFactor, rm::Recove
             fn(r, b, _tangent_part(v))
         end
     end
-    any(row -> row.quantity === :cut, rm.rows) || return nothing
-    # AreaLoads of each column by shell element, with their pressure seeds.
-    areas = [IdDict{ShellTri3, Vector{AreaLoad}}() for _ in 1:nb]
-    for (b, loads) in enumerate(basis), load in loads
-        load isa AreaLoad || continue
-        for sh in load.shells
-            sh isa ShellTri3 && push!(get!(() -> AreaLoad[], areas[b], sh), load)
-        end
-    end
-    frames = [_cut_frame(model, c) for c in rm.cuts]
+    pc.cut === nothing && return nothing
+    areas, frames = pc.cut.areas, pc.cut.frames       # the call's, built once (A-148)
     for (r, row) in enumerate(rm.rows)
         row.quantity === :cut || continue
         cut, fr = rm.cuts[row.target], frames[row.target]
