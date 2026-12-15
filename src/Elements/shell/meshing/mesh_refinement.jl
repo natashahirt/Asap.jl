@@ -250,13 +250,14 @@ function _SegmentGrid(lines::Vector{Vector{NTuple{2, Float64}}}, cell::Float64)
             append!(segs, ((l[k], l[k + 1]) for k in 1:(length(l) - 1)))
     end
     buckets = Dict{NTuple{2, Int}, Vector{Int}}()
-    half_diag = cell * sqrt(2) / 2
     for (k, (a, b)) in enumerate(segs)
         i0, i1 = floor(Int, min(a[1], b[1]) / cell), floor(Int, max(a[1], b[1]) / cell)
         j0, j1 = floor(Int, min(a[2], b[2]) / cell), floor(Int, max(a[2], b[2]) / cell)
         for i in i0:i1, j in j0:j1
-            # A segment through a cell passes within half its diagonal of the centre.
-            _point_segment_distance(((i + 0.5) * cell, (j + 0.5) * cell), a, b) <= half_diag || continue
+            # A segment through a cell passes within half its diagonal (√2/2 · cell) of
+            # the centre; the filter tests `cell`, so rounding never drops a target on a
+            # cell corner (critic, B2 Gate A1). The filter only prunes; distances are exact.
+            _point_segment_distance(((i + 0.5) * cell, (j + 0.5) * cell), a, b) <= cell || continue
             push!(get!(() -> Int[], buckets, (i, j)), k)
         end
     end
@@ -331,15 +332,17 @@ end
     _far_size(sized, h_far, p, tol) -> Float64
 
 The size field's far size at `p`: the smallest size of the sized regions that contain
-`p` (the outline and hole edges within `tol` count as inside, so a line on the seam of
-two regions takes the finer one), else `h_far`.
+`p` (the outline and hole edges within `tol` count as inside, so a point on the seam
+of two sized regions takes the finer one), else `h_far`. On the seam between a sized
+region and an unsized part the sized region's size is used, also when it is the coarser;
+the area law on the unsized side's triangles then refines the seam to `h_far`.
 """
 function _far_size(sized::Vector{Tuple{ShellRegion, Float64}}, h_far::Float64,
                    p::NTuple{2, Float64}, tol::Float64)
     h = Inf
     for (r, hr) in sized
         hr < h || continue
-        on_edge = any(l -> _is_on_boundary_edge(p, l, tol), _region_loops(r))
+        on_edge = _is_on_boundary_edge(p, r.vertices, tol) || any(l -> _is_on_boundary_edge(p, l, tol), r.holes)
         (on_edge || (_point_in_polygon(p, r.vertices) &&
                      !any(l -> _point_in_polygon(p, l), r.holes))) && (h = hr)
     end

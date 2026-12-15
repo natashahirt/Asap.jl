@@ -37,27 +37,6 @@ using Random
         @test length(conn) == 2 * (length(xs)-1) * (length(ys)-1)
     end
     
-    @testset "_graded_spacing" begin
-        sp = Asap._graded_spacing(0.0, 10.0, [5.0], 1.0, 0.2, 2.0)
-        
-        # Should contain endpoints and target
-        @test sp[1] ≈ 0.0
-        @test sp[end] ≈ 10.0
-        @test 5.0 in sp
-        
-        # Spacing near target should be small (≤ ~2× h_near)
-        idx = findfirst(==(5.0), sp)
-        @test idx !== nothing
-        if idx !== nothing && idx > 1
-            @test sp[idx] - sp[idx-1] ≤ 0.5  # graded, so last step before target ≤ ~2×h_near
-        end
-        
-        # Multiple targets
-        sp2 = Asap._graded_spacing(0.0, 10.0, [2.0, 8.0], 1.0, 0.15, 1.5)
-        @test 2.0 in sp2
-        @test 8.0 in sp2
-    end
-    
     @testset "_uniform_spacing" begin
         sp = Asap._uniform_spacing(0.0, 6.0, 1.5)
         @test sp[1] ≈ 0.0

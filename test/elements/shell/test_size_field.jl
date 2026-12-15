@@ -44,6 +44,17 @@ end
         @test _sf_worst(a, [[(3.0, 2.0)]], 0.15, 0.75, _ -> 1.0) <= 1.0
     end
 
+    @testset "a target on a cell corner of the target index is kept" begin
+        # r = 5 · 0.12 = 0.6 m: (1.2, 1.2) is a corner of the 0.6 m index cells. Rounding
+        # once dropped it from every cell: no refinement there, worst ratio 1.36 (critic,
+        # B2 Gate A1).
+        for (h, p) in ((0.12, (1.2, 1.2)), (0.08, (0.4, 0.4)), (0.12, (1.8, 2.4)))
+            sh = Shell(_sf_corners(L, W), _SF_SEC; target_edge_length = 1.0, refinement_edge_length = h,
+                       refinement_targets = [[p]])
+            @test _sf_worst(sh, [[p]], h, 5h, _ -> 1.0) <= 1.0
+        end
+    end
+
     @testset "a line target refines along its whole length" begin
         strip = [(1.0, 3.0), (7.0, 3.0)]
         h_near, r = 0.15, 1.0
