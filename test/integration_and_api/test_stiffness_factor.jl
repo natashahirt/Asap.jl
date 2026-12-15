@@ -277,6 +277,33 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
               occursin("shell element", err.msg)
     end
 
+    @testset "a load edited without update! is refused by solve! (A-41(h))" begin
+        # The writer solves the stored P/Pf; before A-41(h) an edited load was silently
+        # ignored (u of the old load).
+        thrown(f) = try f(); nothing catch e; e end
+        s, grid = _sf_plate()
+        al = AreaLoad(s.shell_elements, 5000.0)
+        push!(s.loads, al); process!(s); solve!(s)
+        al.pressure = 10000.0
+        err = thrown(() -> solve!(s))
+        @test err isa ArgumentError && occursin("AreaLoad", err.msg) && occursin("load 2", err.msg)
+        update!(s; loads_only = true)
+        solve!(s)
+        assert_equilibrium(s)
+        s2, _ = _sf_plate()
+        push!(s2.loads, AreaLoad(s2.shell_elements, 10000.0)); process!(s2); solve!(s2)
+        @test s.u ≈ s2.u rtol = 1e-12                    # the edited load, solved
+        m = _sf_cantilever()
+        solve!(m)
+        m.loads[1].value = [0.0, 0.0, -2000.0]
+        @test thrown(() -> solve!(m)) isa ArgumentError
+        @test thrown(() -> solve_pdelta!(m)) isa ArgumentError   # its first-order state
+        ml, links = _sf_linked()                         # the linked writer reads P itself
+        solve!(ml, links; reprocess = false)
+        ml.loads[1].value = [2000.0, 0.0, -1000.0]
+        @test thrown(() -> solve!(ml, links; reprocess = false)) isa ArgumentError
+    end
+
     @testset "Ψ edited without process! throws" begin
         m = _sf_cantilever()
         m.frame_elements[1].Ψ = 0.3

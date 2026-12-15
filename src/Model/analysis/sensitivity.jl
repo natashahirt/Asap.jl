@@ -778,20 +778,34 @@ function _check_load_record(model)
     c.unsupported == 0 || throw(ArgumentError(
         "sensitivity: load $(c.unsupported) is a $(nameof(typeof(model.loads[c.unsupported]))), " *
         "whose dF/dp is not implemented."))
-    c.bad == 0 && c.pos == length(model._load_record) || _throw_stale_load(model, c.bad)
+    c.bad == 0 && c.pos == length(model._load_record) || _throw_stale_load(model, c.bad, "sensitivity")
     return nothing
 end
 
-@noinline function _throw_stale_load(model, k)
+"""
+    _check_loads_assembled(model, who)
+
+The record replay of `_check_load_record` without the dF/dp support check: the loads now
+are the loads assembled into `model.P` / `model.Pf`, else `ArgumentError` naming the first
+load that changed. Run by every reader of the stored P/Pf (`_free_load`), so a load edited
+without `update!`/`process!` throws instead of solving the old loads (register A-41(h)).
+"""
+function _check_loads_assembled(model, who::String)
+    c = _fp_foreach!(_FPCursor(model._load_record, 0, 0, 0, 0, false), model.loads)
+    c.bad == 0 && c.pos == length(model._load_record) || _throw_stale_load(model, c.bad, who)
+    return nothing
+end
+
+@noinline function _throw_stale_load(model, k, who::String)
     k == 0 && throw(ArgumentError(
-        "sensitivity: model.loads differs from the loads assembled into model.P / model.Pf " *
+        "$who: model.loads differs from the loads assembled into model.P / model.Pf " *
         "(a load was added or removed): re-process and re-solve the model."))
     load = model.loads[k]
     throw(ArgumentError(
-        "sensitivity: load $k (a $(nameof(typeof(load))), id :$(load.id)) changed after " *
+        "$who: load $k (a $(nameof(typeof(load))), id :$(load.id)) changed after " *
         "model.P / model.Pf were assembled (its value, position, direction or element, or " *
-        "its element's length, area or density, or its shells): re-process and re-solve " *
-        "the model."))
+        "its element's length, area or density, or its shells): update!(model; " *
+        "loads_only = true) or re-process, then re-solve the model."))
 end
 
 """Whether a seed can move any load: a load magnitude, a node, or the section of a
