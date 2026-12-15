@@ -319,8 +319,11 @@ p. 8: u_z = 0 only, rotations free), not the obtuse corner and not the element:
 New test "t/L = 1/100 converges at order 2 without a soft support": square hard (N = 8, 16)
 and skew clamped (N = 16, 32), window [3, 5] from [2014] Eq. (21) (PDF p. 7, k = 2), as W1.
 Mutations: bubble term of the shear tying dropped fails 2 of 4, tying point (C) at
-(1/3, 1/3) fails 4 of 4. The skew window is unchanged and its two misses stay broken until
-the user decides it (register C-1).
+(1/3, 1/3) fails 4 of 4. **Skew window restated (user, 15 Dec 2026, register C-1):** ρ3 ∈ [1.6, 3] and the C₁
+spread ≤ 2 hold outside the soft-support transition 1 < h/t < 5; inside it the test
+asserts only ρ3 > 1 (still converging). No test is broken now (102 pass). The bounds 1 and 5
+are ENGINEERING JUDGMENT from the study (dip below 1.6 seen at h/t = 1.56–3.12). Mutation:
+shear bubble dropped fails 9 of 18 skew checks, tying point (C) at (1/3, 1/3) fails 9 of 18.
 
 No run crashed. The full study ran twice (second run added D1–D3); tables identical.
 

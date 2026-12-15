@@ -76,33 +76,28 @@ include("mitc3plus_problems.jl")
 
     @testset "60° skew plate ([2014] Fig. 9): order 1 expected (corner singularity)" begin
         # [2014] gives no rate for this plate (Fig. 10, PDF p. 7, a plot); the order-1 window
-        # is ENGINEERING JUDGMENT (report §1). Measured without the reference, the thin
-        # plates (t/L = 1/1000, 1/10,000) are in it; the thick one is not: ρ3 = 1.45 at
-        # N = 64 and 1.53 at N = 128 (an N = 512 run), order ≈ 0.6. The thick plate
-        # converges slowest, the opposite of locking. Cause (C-1 study 15 Dec 2026, report §3):
-        # the boundary layer of the soft support (u_z = 0 only, rotations free), width ~ t.
-        # ρ3 dips while h = 2L/N is 1.5–3 t and recovers below h ≈ t, for every t (t/L =
-        # 1/100 and 1/50: ρ3 = 2.3–3.2 at h/t ≤ 0.8); the thin plates have not reached their
-        # dip at these N. The element is not the cause: next testset. Kept broken until the
-        # user decides the window (register C-1).
+        # is ENGINEERING JUDGMENT (report §1). It holds outside the soft-support layer
+        # transition, 1 < h/t < 5 (h = 2L/N): restated by the user, 15 Dec 2026 (register
+        # C-1). The support holds u_z only ([2014] PDF p. 8), so a thick plate has a boundary
+        # layer of width ~ t; ρ3 dips to 1.35–1.6 while h/t ≈ 1.5–3 for every t and recovers
+        # below h ≈ t (C-1 study, report §3). The element is not the cause: next testset.
+        # Inside the transition only convergence is asserted (ρ3 > 1: the differences shrink).
         Ns = (8, 16, 32, 64, 128, 256)
         run = Dict((t, N) => skew_run(N, t) for t in TS for N in Ns)
+        layer(t, N) = 1 < 2P5_L / N / t < 5
         for t in TS, N in (16, 32, 64)
             ρ = ρ3(N -> run[(t, N)].w, N)
-            if N == 64 && t == 1e-2
-                @test_broken 1.6 <= ρ <= 3.0         # measured 1.45 (register C-1)
+            if layer(t, N)
+                @test ρ > 1                          # t/L = 1/100, N = 64: measured 1.45
             else
                 @test 1.6 <= ρ <= 3.0
             end
         end
-        # C₁ from successive differences: |w_N − w_2N|·N/|w_256| = C₁(1 − 2^-p).
+        # C₁ from successive differences: |w_N − w_2N|·N/|w_256| = C₁(1 − 2^-p), compared
+        # across the thicknesses outside the transition at N.
         for N in (32, 64, 128)
-            C = [abs(run[(t, N)].w - run[(t, 2N)].w) * N / abs(run[(t, 256)].w) for t in TS]
-            if N == 128
-                @test_broken maximum(C) / minimum(C) <= 2.0   # measured 2.10, from t/L = 1/100 (register C-1)
-            else
-                @test maximum(C) / minimum(C) <= 2.0
-            end
+            C = [abs(run[(t, N)].w - run[(t, 2N)].w) * N / abs(run[(t, 256)].w) for t in TS if !layer(t, N)]
+            @test length(C) >= 2 && maximum(C) / minimum(C) <= 2.0
         end
         for N in Ns
             c1, c2, c3 = (run[(t, N)].c for t in TS)
@@ -115,7 +110,7 @@ include("mitc3plus_problems.jl")
         # [3, 5] as W1. Square quarter, hard simple support (u_z and the rotation along the
         # edge fixed; symmetry at x, y = L), and the 60° skew plate clamped: neither has the
         # soft-support layer, so both converge at order 2 at t/L = 1/100 from N = 8, which
-        # the soft-supported skew plate does not (testset above).
+        # the soft-supported skew plate does not inside 1 < h/t < 5 (testset above).
         hard(x, y, z = 0.0; L = P5_L, tol = 1e-9) =
             [d for (d, on) in ((3, x < tol || y < tol), (4, x < tol || abs(y - L) < tol), (5, y < tol || abs(x - L) < tol)) if on]
         clamped(x, y, z = 0.0) = isempty(skew_bc(x, y)) ? Int[] : [3, 4, 5]
