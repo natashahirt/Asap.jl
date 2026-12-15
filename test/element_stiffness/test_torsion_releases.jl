@@ -182,7 +182,7 @@ end
 
     @testset "geometric stiffness: no torsion terms, buckling and P-Δ as :fixedfree" begin
         for (R, B) in ((Asap.FreeFixedTorsion, FreeFixed), (Asap.FixedFreeTorsion, FixedFree))
-            @test Asap.local_geometric_stiffness(R, 2.0, -3e5) == Asap.local_geometric_stiffness(B, 2.0, -3e5)
+            @test Asap.local_geometric_stiffness(R, 2.0, -3e5, (0.3, 0.2)) == Asap.local_geometric_stiffness(B, 2.0, -3e5, (0.3, 0.2))
         end
         # Fixed-base column, roller top (free in z only), split in two; top child released at
         # its top. Twist of the middle node is held by the fixed-fixed bottom child either way.

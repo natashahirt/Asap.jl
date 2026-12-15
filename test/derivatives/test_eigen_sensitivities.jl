@@ -141,7 +141,7 @@ end
             for type in (MASS_CONSISTENT, MASS_CONSISTENT_NO_ROTATION, MASS_LUMPED)
                 @test Asap._frame_M_global(el, xs, xe, pr[3], pr[4], pr[5], pr[6], type) == global_mass(el; type = type)
             end
-            @test Asap._frame_Kg_global(el, xs, xe, -1234.5) == geometric_stiffness(el, -1234.5)
+            @test Asap._frame_Kg_global(el, xs, xe, -1234.5, pr...) == geometric_stiffness(el, -1234.5)
             # Dual partial vs BigFloat FD, for a direction moving the end and every input.
             dx = (0.3, -0.2, 0.5); dA = 1e-3; dI = 2e-6; dN = 10.0
             setprecision(BigFloat, 256) do
@@ -149,13 +149,13 @@ end
                 big3(v) = BigFloat.(collect(v))
                 FM(s) = Asap._frame_M_global(el, big3(xs), big3(xe) .+ s .* big3(dx), big(pr[3]) + s * dA,
                                              big(pr[4]) + s * dI, big(pr[5]) + s * dI, big(pr[6]) + s * dI, MASS_CONSISTENT)
-                FK(s) = Asap._frame_Kg_global(el, big3(xs), big3(xe) .+ s .* big3(dx), big(-1234.5) + s * dN)
+                FK(s) = Asap._frame_Kg_global(el, big3(xs), big3(xe) .+ s .* big3(dx), big(-1234.5) + s * dN, big.(pr)...)
                 for (Fb, Fd) in ((FM, () -> Asap._frame_M_global(el, Asap._tangent_number.(collect(xs), 0.0),
                                         Asap._tangent_number.(collect(xe), collect(dx)), Asap._tangent_number(pr[3], dA),
                                         Asap._tangent_number(pr[4], dI), Asap._tangent_number(pr[5], dI),
                                         Asap._tangent_number(pr[6], dI), MASS_CONSISTENT)),
                                  (FK, () -> Asap._frame_Kg_global(el, Asap._tangent_number.(collect(xs), 0.0),
-                                        Asap._tangent_number.(collect(xe), collect(dx)), Asap._tangent_number(-1234.5, dN))))
+                                        Asap._tangent_number.(collect(xe), collect(dx)), Asap._tangent_number(-1234.5, dN), pr...)))
                     ref = Float64.((Fb(hb) .- Fb(-hb)) ./ (2hb))
                     d = Asap._tangent_part.(Fd())
                     @test maximum(abs, d .- ref) <= _ES_KERNEL_RTOL * maximum(abs, ref)

@@ -69,12 +69,12 @@ end
     @testset "local form: chord terms only" begin
         L, N = 2.5, -3.0e4
         for R in (Asap.FreeFree, Asap.Joist)
-            K = local_geometric_stiffness(R, L, N)
+            K = local_geometric_stiffness(R, L, N, (0.0, 0.0))
             @test K[2, 2] == K[8, 8] == K[3, 3] == K[9, 9] == N / L
             @test K[2, 8] == K[8, 2] == K[3, 9] == K[9, 3] == -N / L
             @test count(!iszero, K) == 8
         end
-        @test local_geometric_stiffness(Asap.FixedFixed, L, N) == local_geometric_stiffness(L, N)
+        @test local_geometric_stiffness(Asap.FixedFixed, L, N, (0.0, 0.0)) == local_geometric_stiffness(L, N, (0.0, 0.0))
     end
 
     @testset "braced bar buckles at λ = k L / P" begin
@@ -126,7 +126,7 @@ end
     L, N = 3.7, -2.3e4
     for (R, hinge) in ((Asap.FixedFree, 2), (Asap.FixedFreeTorsion, 2),
                        (Asap.FreeFixed, 1), (Asap.FreeFixedTorsion, 1))
-        K = local_geometric_stiffness(R, L, N)
+        K = local_geometric_stiffness(R, L, N, (0.0, 0.0))
         Kq = _rg_gauss_integral(_rg_propped_dN(L, hinge), L, N)
         @testset "$R: closed form = Gauss integral of the propped-cantilever shape" begin
             for (v1, θ1, v2, θ2, s) in ((2, 6, 8, 12, 1.0), (3, 5, 9, 11, -1.0))
@@ -147,7 +147,7 @@ end
             c = collect(Asap._released_dofs(R)); r = setdiff(1:12, c)
             T = zeros(12, length(r)); T[r, :] = Matrix(1.0I, length(r), length(r))
             T[c, :] = -(Kff[c, c] \ Kff[c, r])
-            Kc = T' * local_geometric_stiffness(L, N) * T
+            Kc = T' * local_geometric_stiffness(L, N, (0.0, 0.0)) * T
             @test isapprox(Kc, K[r, r]; rtol = 1e-10, atol = 1e-10 * abs(N))
         end
     end

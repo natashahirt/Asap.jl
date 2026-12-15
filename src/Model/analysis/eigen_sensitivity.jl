@@ -438,7 +438,7 @@ function _buckling_dKg_terms!(num::Vector{Float64}, el::Element, idx::_SeedIndex
     ue = [_tangent_number(u[g], du[g]) for g in gid]
     N = _dual_axial_force(el, idx, ue, dQe, buf)
     Xs, Xe = _frame_dual_ends(el, idx)
-    dKg = Matrix{Float64}(_tangent_part.(_frame_Kg_global(el, Xs, Xe, N)))
+    dKg = Matrix{Float64}(_tangent_part.(_frame_Kg_global(el, Xs, Xe, N, _frame_dual_props(el, idx)...)))
     for (a, i) in enumerate(modes)
         φe = view(Φ, gid, i)
         num[a] += λ[i] * dot(φe, dKg, φe)

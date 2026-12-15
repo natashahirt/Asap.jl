@@ -3,8 +3,9 @@ Buckling and P-Δ: known answers and exact properties
 ====================================================
 
 What Asap provides (src/Nonlinear)
-- local_geometric_stiffness: the consistent (cubic-Hermite) beam geometric
-  stiffness (P/L)·[6/5, L/10, 2L²/15, −L²/30] in both bending planes, with the
+- local_geometric_stiffness: for the Bernoulli–Euler sections used here (Φ = 0) the
+  consistent (cubic-Hermite) beam geometric stiffness (P/L)·[6/5, L/10, 2L²/15, −L²/30]
+  in both bending planes (Timoshenko sections: test_timoshenko_geometric_stiffness.jl), with the
   axial force P = −forces[1] from the last linear post-process.
 - solve_buckling!: linear static solve for N, then the eigenproblem
   (K + λ Kg) φ = 0 (solved as eig(K⁻¹(−Kg)), λ = 1/μ).

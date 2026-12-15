@@ -1,0 +1,156 @@
+# Snapshot changes of roadmap bar B2, A-95 and A-42 (branch review/b2-a95-a42), 7d8b573 -> this.
+#
+# --- A-95  shear-consistent geometric stiffness for Timoshenko members ---
+# Measured 15 Dec 2026, snapshot/run.sh 7d8b573 (bitwise): 4982 leaves, no key missing,
+# 120 mismatches: portal/Kg 3, portal/buckling 4, portal/critical_load_factor 1,
+# portal/pdelta 66, portal/pdelta_result 1, mixed/Kg 3, mixed/buckling 4, mixed/pdelta 33,
+# mixed/pdelta_result 1, springs/buckling 4. Only leaves that read the frame K_G change
+# (assembled K_G, buckling, critical load factor, P-Δ state and amplification); no linear
+# solve, recovery, mass, modal or sensitivity leaf. LEAF_COUNTS unchanged.
+#
+# Cause: K_G of a member with finite shear areas is now P∫v′ᵀv′ over the Timoshenko
+# shape functions (Φ = 12EI/(G·As·L²)), not the Hermite cubic, for every release (user
+# decision 15 Dec 2026, the Engesser form). The fixtures' Timoshenko sections (SECT,
+# Ay = 0.006, Az = 0.004 m², and the mixed model's) change. With Φy ≠ Φz the two bending
+# planes of K_G differ, so on members rolled about their axis the cross-plane global terms
+# no longer cancel exactly: the stored pattern of the assembled K_G grows (portal nzval
+# 725 -> 757, mixed 808 -> 873; colptr, rowval with it).
+# Proof: this branch with only Φ forced to (0, 0) (in `geometric_stiffness(el[, P])` and
+# `_frame_Kg_global`) is bitwise identical to 7d8b573: "checked 4982 leaves: 0 mismatches,
+# 0 missing keys", VERDICT PASS (identical). (The closed form is written so that Φ = 0 is
+# bitwise the old cubic form.)
+#
+# Effect (base -> head):
+#   portal buckling factors +2.0e-6 .. +2.2e-5 relative (λ1 29.89366 -> 29.89374);
+#   mixed buckling factors +0.54 % .. +1.67 % (λ1 210.4696 -> 211.5955);
+#   springs buckling factors −4.2e-5 .. +6.2e-7 relative;
+#   P-Δ amplification portal −5.5e-7, mixed −1.5e-5 relative; P-Δ u up to 1.3e-5 of the
+#   field's largest value.
+# Coarse meshes rise: the consistent K_G converges to Engesser from above (Rayleigh–Ritz),
+# while the old Hermite K_G on a Timoshenko K converged below it (pinned column,
+# P_e/GAs = 0.19, 64 elements: old −0.52 %, new +0.003 %; 2 elements: old +1.5 %,
+# new +3.1 %). The fixtures use one or two elements per member.
+#
+# --- A-42  re-entrant corner L bays (test only): no snapshot change ---
+#
+# The snapshot lines:
+MISMATCH mixed/Kg/colptr  size (79,)  entries 77  max|Δ| = 65.0  max|Δ|/max|x| = 0.08034610630407911  max|Δᵢ|/|xᵢ| = 0.08034610630407911
+MISMATCH mixed/Kg/nzval  size (808,) vs (873,)
+MISMATCH mixed/Kg/rowval  size (808,) vs (873,)
+MISMATCH mixed/buckling/result/B_ff  size (54, 54)  entries 100  max|Δ| = 380.6937853095824  max|Δ|/max|x| = 0.03066485851383963  max|Δᵢ|/|xᵢ| = Inf
+MISMATCH mixed/buckling/result/load_factors  size (4,)  entries 4  max|Δ| = 32.715118707072406  max|Δ|/max|x| = 0.016719373573938604  max|Δᵢ|/|xᵢ| = 0.016719373573938604
+MISMATCH mixed/buckling/result/mode_shapes  size (78, 4)  entries 236  max|Δ| = 0.03756452303788904  max|Δ|/max|x| = 0.03756452303788904  max|Δᵢ|/|xᵢ| = 0.5757426332396434
+MISMATCH mixed/buckling/result/spectrum  size (54,)  entries 41  max|Δ| = 2.5282502490328596e-5  max|Δ|/max|x| = 0.005321198126340696  max|Δᵢ|/|xᵢ| = 19.1733205156894
+MISMATCH mixed/pdelta/frames/1/axial_force  size (1,)  entries 1  max|Δ| = 0.010933407142147189  max|Δ|/max|x| = 3.589063896667789e-7  max|Δᵢ|/|xᵢ| = 3.589063896667789e-7
+MISMATCH mixed/pdelta/frames/1/forces  size (12,)  entries 12  max|Δ| = 0.07843886658088195  max|Δ|/max|x| = 2.574879911457294e-6  max|Δᵢ|/|xᵢ| = 0.00019674379180608815
+MISMATCH mixed/pdelta/frames/1/u_e  size (12,)  entries 6  max|Δ| = 1.2009482385443547e-8  max|Δ|/max|x| = 1.8196838948944257e-5  max|Δᵢ|/|xᵢ| = 2.7459874900650143e-5
+MISMATCH mixed/pdelta/frames/2/axial_force  size (1,)  entries 1  max|Δ| = 0.0038973357186478097  max|Δ|/max|x| = 1.3061410434706758e-7  max|Δᵢ|/|xᵢ| = 1.3061410434706758e-7
+MISMATCH mixed/pdelta/frames/2/forces  size (12,)  entries 12  max|Δ| = 0.10742795799978921  max|Δ|/max|x| = 3.600307371222606e-6  max|Δᵢ|/|xᵢ| = 0.00016548153005904498
+MISMATCH mixed/pdelta/frames/2/u_e  size (12,)  entries 6  max|Δ| = 1.1756474728951381e-8  max|Δ|/max|x| = 1.5472000782666365e-5  max|Δᵢ|/|xᵢ| = 1.911706094456517e-5
+MISMATCH mixed/pdelta/frames/3/axial_force  size (1,)  entries 1  max|Δ| = 0.010943911878712242  max|Δ|/max|x| = 4.053436596457247e-7  max|Δᵢ|/|xᵢ| = 4.053436596457247e-7
+MISMATCH mixed/pdelta/frames/3/forces  size (12,)  entries 12  max|Δ| = 0.1421074754143774  max|Δ|/max|x| = 5.263416298108624e-6  max|Δᵢ|/|xᵢ| = 1.6028934632932147e-5
+MISMATCH mixed/pdelta/frames/3/u_e  size (12,)  entries 6  max|Δ| = 1.159386604960861e-8  max|Δ|/max|x| = 1.5277302579979497e-5  max|Δᵢ|/|xᵢ| = 3.372021796954895e-5
+MISMATCH mixed/pdelta/frames/4/axial_force  size (1,)  entries 1  max|Δ| = 0.01910036165645579  max|Δ|/max|x| = 8.26291308815973e-7  max|Δᵢ|/|xᵢ| = 8.26291308815973e-7
+MISMATCH mixed/pdelta/frames/4/forces  size (12,)  entries 12  max|Δ| = 0.045999808254236996  max|Δ|/max|x| = 1.9899749780303467e-6  max|Δᵢ|/|xᵢ| = 2.05381292064617e-5
+MISMATCH mixed/pdelta/frames/4/u_e  size (12,)  entries 6  max|Δ| = 9.934332773563984e-9  max|Δ|/max|x| = 2.0007669635011266e-5  max|Δᵢ|/|xᵢ| = 2.9825241450335315e-5
+MISMATCH mixed/pdelta/frames/5/axial_force  size (1,)  entries 1  max|Δ| = 0.020506596449934023  max|Δ|/max|x| = 4.304584044202356e-5  max|Δᵢ|/|xᵢ| = 4.304584044202356e-5
+MISMATCH mixed/pdelta/frames/5/forces  size (12,)  entries 12  max|Δ| = 0.03387983999436983  max|Δ|/max|x| = 4.531882650333341e-6  max|Δᵢ|/|xᵢ| = 0.003727967810635804
+MISMATCH mixed/pdelta/frames/5/u_e  size (12,)  entries 12  max|Δ| = 1.2009482385443547e-8  max|Δ|/max|x| = 1.5474626512714034e-5  max|Δᵢ|/|xᵢ| = 2.7459874900650143e-5
+MISMATCH mixed/pdelta/frames/6/axial_force  size (1,)  entries 1  max|Δ| = 0.018221970669401344  max|Δ|/max|x| = 3.3456314085213376e-5  max|Δᵢ|/|xᵢ| = 3.3456314085213376e-5
+MISMATCH mixed/pdelta/frames/6/forces  size (12,)  entries 9  max|Δ| = 0.05464299708910403  max|Δ|/max|x| = 1.003632906834405e-5  max|Δᵢ|/|xᵢ| = 3.9265508631262693
+MISMATCH mixed/pdelta/frames/6/u_e  size (12,)  entries 12  max|Δ| = 1.1861750222894388e-8  max|Δ|/max|x| = 1.5284268596694712e-5  max|Δᵢ|/|xᵢ| = 1.911706094456517e-5
+MISMATCH mixed/pdelta/nodes/1/displacement  size (6,)  entries 6  max|Δ| = 1.2009482385443547e-8  max|Δ|/max|x| = 1.8196838948944257e-5  max|Δᵢ|/|xᵢ| = 2.7459874900650143e-5
+MISMATCH mixed/pdelta/nodes/10/reaction  size (6,)  entries 6  max|Δ| = 0.1317653194155355  max|Δ|/max|x| = 4.325405105643245e-6  max|Δᵢ|/|xᵢ| = 0.0004326577705901089
+MISMATCH mixed/pdelta/nodes/11/reaction  size (6,)  entries 6  max|Δ| = 0.11300994127304875  max|Δ|/max|x| = 3.7937719761458116e-6  max|Δᵢ|/|xᵢ| = 2.8344080613588093e-5
+MISMATCH mixed/pdelta/nodes/12/reaction  size (6,)  entries 6  max|Δ| = 0.09768919548287158  max|Δ|/max|x| = 3.554577284495358e-6  max|Δᵢ|/|xᵢ| = 2.94289022026115e-5
+MISMATCH mixed/pdelta/nodes/13/reaction  size (6,)  entries 6  max|Δ| = 0.11278310045713624  max|Δ|/max|x| = 4.879053986789424e-6  max|Δᵢ|/|xᵢ| = 6.814072904298858e-5
+MISMATCH mixed/pdelta/nodes/2/displacement  size (6,)  entries 6  max|Δ| = 1.1861750222894388e-8  max|Δ|/max|x| = 1.5284268596694712e-5  max|Δᵢ|/|xᵢ| = 1.8705060322029142e-5
+MISMATCH mixed/pdelta/nodes/3/displacement  size (6,)  entries 6  max|Δ| = 1.1756474728951381e-8  max|Δ|/max|x| = 1.5472000782666365e-5  max|Δᵢ|/|xᵢ| = 1.911706094456517e-5
+MISMATCH mixed/pdelta/nodes/4/displacement  size (6,)  entries 6  max|Δ| = 1.0970742849217806e-8  max|Δ|/max|x| = 2.217409563019674e-5  max|Δᵢ|/|xᵢ| = 2.655839626598913e-5
+MISMATCH mixed/pdelta/nodes/5/displacement  size (6,)  entries 6  max|Δ| = 1.0817988970444371e-8  max|Δ|/max|x| = 1.203207363642018e-5  max|Δᵢ|/|xᵢ| = 2.565647920078028e-5
+MISMATCH mixed/pdelta/nodes/6/displacement  size (6,)  entries 6  max|Δ| = 1.1691882619837765e-8  max|Δ|/max|x| = 1.519180095721105e-5  max|Δᵢ|/|xᵢ| = 2.3749074388178633e-5
+MISMATCH mixed/pdelta/nodes/7/displacement  size (6,)  entries 6  max|Δ| = 9.934332773563984e-9  max|Δ|/max|x| = 2.0007669635011266e-5  max|Δᵢ|/|xᵢ| = 2.9825241450335315e-5
+MISMATCH mixed/pdelta/nodes/8/displacement  size (6,)  entries 6  max|Δ| = 1.0444387856748533e-8  max|Δ|/max|x| = 1.3542055222898318e-5  max|Δᵢ|/|xᵢ| = 3.18745884634196e-5
+MISMATCH mixed/pdelta/nodes/9/displacement  size (6,)  entries 6  max|Δ| = 1.159386604960861e-8  max|Δ|/max|x| = 1.5277302579979497e-5  max|Δᵢ|/|xᵢ| = 3.372021796954895e-5
+MISMATCH mixed/pdelta/reactions  size (78,)  entries 24  max|Δ| = 0.1317653194155355  max|Δ|/max|x| = 4.325405105643245e-6  max|Δᵢ|/|xᵢ| = 0.0004326577705901089
+MISMATCH mixed/pdelta/u  size (78,)  entries 54  max|Δ| = 1.2009482385443547e-8  max|Δ|/max|x| = 1.3357286348851975e-5  max|Δᵢ|/|xᵢ| = 3.372021796954895e-5
+MISMATCH mixed/pdelta_result/amplification  size (1,)  entries 1  max|Δ| = 1.5229841457964355e-5  max|Δ|/max|x| = 1.519180095718221e-5  max|Δᵢ|/|xᵢ| = 1.519180095718221e-5
+MISMATCH portal/Kg/colptr  size (73,)  entries 48  max|Δ| = 32.0  max|Δ|/max|x| = 0.0440771349862259  max|Δᵢ|/|xᵢ| = 0.05194805194805195
+MISMATCH portal/Kg/nzval  size (725,) vs (757,)
+MISMATCH portal/Kg/rowval  size (725,) vs (757,)
+MISMATCH portal/buckling/result/B_ff  size (51, 51)  entries 128  max|Δ| = 107.63514801133215  max|Δ|/max|x| = 0.0006847456570594287  max|Δᵢ|/|xᵢ| = Inf
+MISMATCH portal/buckling/result/load_factors  size (6,)  entries 6  max|Δ| = 0.002210821596122514  max|Δ|/max|x| = 2.078604925341477e-5  max|Δᵢ|/|xᵢ| = 2.201248793467941e-5
+MISMATCH portal/buckling/result/mode_shapes  size (72, 6)  entries 300  max|Δ| = 0.0010828221426384677  max|Δ|/max|x| = 0.0010828221426384677  max|Δᵢ|/|xᵢ| = 0.7556446859979904
+MISMATCH portal/buckling/result/spectrum  size (51,)  entries 50  max|Δ| = 6.848253436233208e-6  max|Δ|/max|x| = 0.00020471936330993532  max|Δᵢ|/|xᵢ| = 0.08991902627332823
+MISMATCH portal/critical_load_factor  size (1,)  entries 1  max|Δ| = 8.078263329736046e-5  max|Δ|/max|x| = 2.7023332679531022e-6  max|Δᵢ|/|xᵢ| = 2.7023332679531022e-6
+MISMATCH portal/pdelta/frames/1/axial_force  size (1,)  entries 1  max|Δ| = 0.0067773942719213665  max|Δ|/max|x| = 5.129330308258793e-8  max|Δᵢ|/|xᵢ| = 5.129330308258793e-8
+MISMATCH portal/pdelta/frames/1/forces  size (12,)  entries 12  max|Δ| = 0.0067773942719213665  max|Δ|/max|x| = 5.129330308258793e-8  max|Δᵢ|/|xᵢ| = 6.42807169968789e-6
+MISMATCH portal/pdelta/frames/1/u_e  size (12,)  entries 6  max|Δ| = 1.2357870253910767e-9  max|Δ|/max|x| = 1.0568134206976023e-6  max|Δᵢ|/|xᵢ| = 6.42807169975497e-6
+MISMATCH portal/pdelta/frames/10/axial_force  size (1,)  entries 1  max|Δ| = 0.0023016237100819126  max|Δ|/max|x| = 2.268839701337479e-7  max|Δᵢ|/|xᵢ| = 2.268839701337479e-7
+MISMATCH portal/pdelta/frames/10/forces  size (12,)  entries 12  max|Δ| = 0.00881190783547936  max|Δ|/max|x| = 2.0688907026296396e-7  max|Δᵢ|/|xᵢ| = 2.021503256397568e-6
+MISMATCH portal/pdelta/frames/10/u_e  size (12,)  entries 12  max|Δ| = 1.2723102079271326e-9  max|Δ|/max|x| = 5.043946255126262e-7  max|Δᵢ|/|xᵢ| = 1.5967708069286406e-6
+MISMATCH portal/pdelta/frames/11/axial_force  size (1,)  entries 1  max|Δ| = 0.0025398419238626957  max|Δ|/max|x| = 1.4909462564174002e-7  max|Δᵢ|/|xᵢ| = 1.4909462564174002e-7
+MISMATCH portal/pdelta/frames/11/forces  size (12,)  entries 12  max|Δ| = 0.006955252974876203  max|Δ|/max|x| = 1.7412317221598474e-7  max|Δᵢ|/|xᵢ| = 4.313157906595874e-6
+MISMATCH portal/pdelta/frames/11/u_e  size (12,)  entries 12  max|Δ| = 1.2723102079271326e-9  max|Δ|/max|x| = 5.043946255126262e-7  max|Δᵢ|/|xᵢ| = 6.057266556990803e-6
+MISMATCH portal/pdelta/frames/12/axial_force  size (1,)  entries 1  max|Δ| = 9.300103556597605e-6  max|Δ|/max|x| = 1.1060907971977432e-9  max|Δᵢ|/|xᵢ| = 1.1060907971977432e-9
+MISMATCH portal/pdelta/frames/12/forces  size (12,)  entries 12  max|Δ| = 0.006776358336537669  max|Δ|/max|x| = 2.071269745179183e-7  max|Δᵢ|/|xᵢ| = 5.122428194330484e-6
+MISMATCH portal/pdelta/frames/12/u_e  size (12,)  entries 12  max|Δ| = 1.2659606030574616e-9  max|Δ|/max|x| = 1.082617091696823e-6  max|Δᵢ|/|xᵢ| = 6.42807169975497e-6
+MISMATCH portal/pdelta/frames/13/axial_force  size (1,)  entries 1  max|Δ| = 0.003568916567019187  max|Δ|/max|x| = 1.2257423197997007e-7  max|Δᵢ|/|xᵢ| = 1.2257423197997007e-7
+MISMATCH portal/pdelta/frames/13/forces  size (12,)  entries 12  max|Δ| = 0.0170322363219384  max|Δ|/max|x| = 3.320002354595873e-7  max|Δᵢ|/|xᵢ| = 4.109654122212564e-6
+MISMATCH portal/pdelta/frames/13/u_e  size (12,)  entries 12  max|Δ| = 6.511248649873321e-9  max|Δ|/max|x| = 1.0058234342453571e-6  max|Δᵢ|/|xᵢ| = 4.416129172640885e-5
+MISMATCH portal/pdelta/frames/14/axial_force  size (1,)  entries 1  max|Δ| = 0.0002682518152141711  max|Δ|/max|x| = 3.7011569200999316e-8  max|Δᵢ|/|xᵢ| = 3.7011569200999316e-8
+MISMATCH portal/pdelta/frames/14/forces  size (12,)  entries 4  max|Δ| = 0.0002682518152141711  max|Δ|/max|x| = 8.302224380830906e-9  max|Δᵢ|/|xᵢ| = 136.4329834896209
+MISMATCH portal/pdelta/frames/14/u_e  size (12,)  entries 12  max|Δ| = 3.5565234177831195e-9  max|Δ|/max|x| = 5.462543060392102e-7  max|Δᵢ|/|xᵢ| = 1.958778093003331e-6
+MISMATCH portal/pdelta/frames/15/axial_force  size (1,)  entries 1  max|Δ| = 0.003770855862967437  max|Δ|/max|x| = 1.9203694144806318e-7  max|Δᵢ|/|xᵢ| = 1.9203694144806318e-7
+MISMATCH portal/pdelta/frames/15/forces  size (12,)  entries 12  max|Δ| = 0.017042913297245832  max|Δ|/max|x| = 4.321201291571756e-7  max|Δᵢ|/|xᵢ| = 4.209884551942678e-6
+MISMATCH portal/pdelta/frames/15/u_e  size (12,)  entries 12  max|Δ| = 6.491140912729147e-9  max|Δ|/max|x| = 9.969887044623456e-7  max|Δᵢ|/|xᵢ| = 3.5778503968214425e-5
+MISMATCH portal/pdelta/frames/16/axial_force  size (1,)  entries 1  max|Δ| = 4.172183253103867e-6  max|Δ|/max|x| = 3.0261075154869307e-10  max|Δᵢ|/|xᵢ| = 3.0261075154869307e-10
+MISMATCH portal/pdelta/frames/16/forces  size (12,)  entries 12  max|Δ| = 0.0528451037407649  max|Δ|/max|x| = 1.6223325053457084e-6  max|Δᵢ|/|xᵢ| = 1.2953113364241835e-5
+MISMATCH portal/pdelta/frames/16/u_e  size (12,)  entries 12  max|Δ| = 6.511248649873321e-9  max|Δ|/max|x| = 1.1766996848137831e-6  max|Δᵢ|/|xᵢ| = 4.416129172640885e-5
+MISMATCH portal/pdelta/frames/17/axial_force  size (1,)  entries 1  max|Δ| = 0.006771180291252676  max|Δ|/max|x| = 1.402517532500017e-7  max|Δᵢ|/|xᵢ| = 1.402517532500017e-7
+MISMATCH portal/pdelta/frames/17/forces  size (12,)  entries 6  max|Δ| = 0.006771180291252676  max|Δ|/max|x| = 1.402517532500017e-7  max|Δᵢ|/|xᵢ| = 0.8116672242444896
+MISMATCH portal/pdelta/frames/17/u_e  size (12,)  entries 6  max|Δ| = 1.150847935612459e-9  max|Δ|/max|x| = 4.599999798544453e-7  max|Δᵢ|/|xᵢ| = 7.738473689967855e-7
+MISMATCH portal/pdelta/frames/2/axial_force  size (1,)  entries 1  max|Δ| = 0.009487823903327808  max|Δ|/max|x| = 5.1742451458574316e-8  max|Δᵢ|/|xᵢ| = 5.1742451458574316e-8
+MISMATCH portal/pdelta/frames/2/forces  size (12,)  entries 12  max|Δ| = 0.011865481465065386  max|Δ|/max|x| = 6.470915828480115e-8  max|Δᵢ|/|xᵢ| = 1.6841505985363345e-6
+MISMATCH portal/pdelta/frames/2/u_e  size (12,)  entries 6  max|Δ| = 1.150847935612459e-9  max|Δ|/max|x| = 4.599999798544453e-7  max|Δᵢ|/|xᵢ| = 7.738473689967855e-7
+MISMATCH portal/pdelta/frames/3/axial_force  size (1,)  entries 1  max|Δ| = 0.007785031019011512  max|Δ|/max|x| = 3.58636834369419e-8  max|Δᵢ|/|xᵢ| = 3.58636834369419e-8
+MISMATCH portal/pdelta/frames/3/forces  size (12,)  entries 12  max|Δ| = 0.007785031019011512  max|Δ|/max|x| = 3.58636834369419e-8  max|Δᵢ|/|xᵢ| = 1.5440527032415743
+MISMATCH portal/pdelta/frames/3/u_e  size (12,)  entries 9  max|Δ| = 1.2723102079271326e-9  max|Δ|/max|x| = 5.043946255126262e-7  max|Δᵢ|/|xᵢ| = 1.5967708069286406e-6
+MISMATCH portal/pdelta/frames/4/axial_force  size (1,)  entries 1  max|Δ| = 0.008480931748636067  max|Δ|/max|x| = 6.015114754891405e-8  max|Δᵢ|/|xᵢ| = 6.015114754891405e-8
+MISMATCH portal/pdelta/frames/4/forces  size (12,)  entries 12  max|Δ| = 0.008820204217954597  max|Δ|/max|x| = 6.255744310300164e-8  max|Δᵢ|/|xᵢ| = 8.020657651320406e-6
+MISMATCH portal/pdelta/frames/4/u_e  size (12,)  entries 6  max|Δ| = 1.2659606030574616e-9  max|Δ|/max|x| = 1.0986721039291694e-6  max|Δᵢ|/|xᵢ| = 6.057266556990803e-6
+MISMATCH portal/pdelta/frames/5/axial_force  size (1,)  entries 1  max|Δ| = 0.0019743596203625202  max|Δ|/max|x| = 3.019923196522364e-8  max|Δᵢ|/|xᵢ| = 3.019923196522364e-8
+MISMATCH portal/pdelta/frames/5/forces  size (12,)  entries 12  max|Δ| = 0.008751096884225262  max|Δ|/max|x| = 1.3385423913214942e-7  max|Δᵢ|/|xᵢ| = 2.2806130969410567e-5
+MISMATCH portal/pdelta/frames/5/u_e  size (12,)  entries 12  max|Δ| = 6.511248649873321e-9  max|Δ|/max|x| = 1.1766996848137831e-6  max|Δᵢ|/|xᵢ| = 4.416129172640885e-5
+MISMATCH portal/pdelta/frames/6/axial_force  size (1,)  entries 1  max|Δ| = 0.001648462493903935  max|Δ|/max|x| = 2.145775783240681e-8  max|Δᵢ|/|xᵢ| = 2.145775783240681e-8
+MISMATCH portal/pdelta/frames/6/forces  size (12,)  entries 12  max|Δ| = 0.00875547835676116  max|Δ|/max|x| = 1.1396858283462316e-7  max|Δᵢ|/|xᵢ| = 1.5524803559804116e-6
+MISMATCH portal/pdelta/frames/6/u_e  size (12,)  entries 12  max|Δ| = 3.5301603229162537e-9  max|Δ|/max|x| = 5.453205936931015e-7  max|Δᵢ|/|xᵢ| = 1.958778093003331e-6
+MISMATCH portal/pdelta/frames/7/axial_force  size (1,)  entries 1  max|Δ| = 0.002153723471565172  max|Δ|/max|x| = 1.9272531935615702e-8  max|Δᵢ|/|xᵢ| = 1.9272531935615702e-8
+MISMATCH portal/pdelta/frames/7/forces  size (12,)  entries 12  max|Δ| = 0.009728255365189398  max|Δ|/max|x| = 8.705301060176704e-8  max|Δᵢ|/|xᵢ| = 1.3717293103400523e-6
+MISMATCH portal/pdelta/frames/7/u_e  size (12,)  entries 12  max|Δ| = 3.5565234177831195e-9  max|Δ|/max|x| = 5.462543060392102e-7  max|Δᵢ|/|xᵢ| = 1.7287170742131897e-6
+MISMATCH portal/pdelta/frames/8/axial_force  size (1,)  entries 1  max|Δ| = 0.002468784208758734  max|Δ|/max|x| = 3.4930003746457036e-8  max|Δᵢ|/|xᵢ| = 3.4930003746457036e-8
+MISMATCH portal/pdelta/frames/8/forces  size (12,)  entries 12  max|Δ| = 0.008750715271162335  max|Δ|/max|x| = 1.2381094958459794e-7  max|Δᵢ|/|xᵢ| = 2.0113645464593275e-5
+MISMATCH portal/pdelta/frames/8/u_e  size (12,)  entries 12  max|Δ| = 6.491140912729147e-9  max|Δ|/max|x| = 3.55345806014858e-6  max|Δᵢ|/|xᵢ| = 3.5778503968214425e-5
+MISMATCH portal/pdelta/frames/9/axial_force  size (1,)  entries 1  max|Δ| = 0.0020863346180703957  max|Δ|/max|x| = 1.353580186655413e-7  max|Δᵢ|/|xᵢ| = 1.353580186655413e-7
+MISMATCH portal/pdelta/frames/9/forces  size (12,)  entries 12  max|Δ| = 0.006110679596531554  max|Δ|/max|x| = 1.243693125711961e-7  max|Δᵢ|/|xᵢ| = 4.396032558421425e-6
+MISMATCH portal/pdelta/frames/9/u_e  size (12,)  entries 12  max|Δ| = 1.2357870253910767e-9  max|Δ|/max|x| = 4.939505813005224e-7  max|Δᵢ|/|xᵢ| = 6.42807169975497e-6
+MISMATCH portal/pdelta/nodes/1/reaction  size (6,)  entries 6  max|Δ| = 0.01017969730310142  max|Δ|/max|x| = 9.437152331255983e-8  max|Δᵢ|/|xᵢ| = 6.42807169968789e-6
+MISMATCH portal/pdelta/nodes/10/displacement  size (6,)  entries 6  max|Δ| = 3.5301603229162537e-9  max|Δ|/max|x| = 5.453205936931015e-7  max|Δᵢ|/|xᵢ| = 1.958778093003331e-6
+MISMATCH portal/pdelta/nodes/11/displacement  size (6,)  entries 6  max|Δ| = 3.5565234177831195e-9  max|Δ|/max|x| = 5.462543060392102e-7  max|Δᵢ|/|xᵢ| = 1.7287170742131897e-6
+MISMATCH portal/pdelta/nodes/12/displacement  size (6,)  entries 6  max|Δ| = 6.491140912729147e-9  max|Δ|/max|x| = 3.55345806014858e-6  max|Δᵢ|/|xᵢ| = 3.5778503968214425e-5
+MISMATCH portal/pdelta/nodes/2/reaction  size (6,)  entries 6  max|Δ| = 0.011830677860416472  max|Δ|/max|x| = 6.451681673915485e-8  max|Δᵢ|/|xᵢ| = 6.28930690815587e-7
+MISMATCH portal/pdelta/nodes/3/displacement  size (6,)  entries 3  max|Δ| = 3.6245176131266543e-10  max|Δ|/max|x| = 5.76990195051337e-7  max|Δᵢ|/|xᵢ| = 6.226470051143585e-7
+MISMATCH portal/pdelta/nodes/3/reaction  size (6,)  entries 3  max|Δ| = 0.007785031019011512  max|Δ|/max|x| = 3.58636834369419e-8  max|Δᵢ|/|xᵢ| = 2.0984534407250498e-7
+MISMATCH portal/pdelta/nodes/4/reaction  size (6,)  entries 6  max|Δ| = 0.008796240791525634  max|Δ|/max|x| = 6.238748210795673e-8  max|Δᵢ|/|xᵢ| = 7.047080185861165e-6
+MISMATCH portal/pdelta/nodes/5/displacement  size (6,)  entries 6  max|Δ| = 1.2357870253910767e-9  max|Δ|/max|x| = 1.0568134206976023e-6  max|Δᵢ|/|xᵢ| = 6.42807169975497e-6
+MISMATCH portal/pdelta/nodes/6/displacement  size (6,)  entries 6  max|Δ| = 1.150847935612459e-9  max|Δ|/max|x| = 4.599999798544453e-7  max|Δᵢ|/|xᵢ| = 7.738473689967855e-7
+MISMATCH portal/pdelta/nodes/7/displacement  size (6,)  entries 6  max|Δ| = 1.2723102079271326e-9  max|Δ|/max|x| = 5.043946255126262e-7  max|Δᵢ|/|xᵢ| = 1.5967708069286406e-6
+MISMATCH portal/pdelta/nodes/8/displacement  size (6,)  entries 6  max|Δ| = 1.2659606030574616e-9  max|Δ|/max|x| = 1.0986721039291694e-6  max|Δᵢ|/|xᵢ| = 6.057266556990803e-6
+MISMATCH portal/pdelta/nodes/9/displacement  size (6,)  entries 6  max|Δ| = 6.511248649873321e-9  max|Δ|/max|x| = 1.1766996848137831e-6  max|Δᵢ|/|xᵢ| = 4.416129172640885e-5
+MISMATCH portal/pdelta/reactions  size (72,)  entries 21  max|Δ| = 0.011830677860416472  max|Δ|/max|x| = 5.450096275715122e-8  max|Δᵢ|/|xᵢ| = 7.047080185861165e-6
+MISMATCH portal/pdelta/u  size (72,)  entries 51  max|Δ| = 6.511248649873321e-9  max|Δ|/max|x| = 1.0000770963297485e-6  max|Δᵢ|/|xᵢ| = 4.416129172640885e-5
+MISMATCH portal/pdelta_result/amplification  size (1,)  entries 1  max|Δ| = 5.645566032441707e-7  max|Δ|/max|x| = 5.462543060718529e-7  max|Δᵢ|/|xᵢ| = 5.462543060718529e-7
+MISMATCH springs/buckling/result/B_ff  size (69, 69)  entries 128  max|Δ| = 110.07578111917974  max|Δ|/max|x| = 0.0007199143095847122  max|Δᵢ|/|xᵢ| = Inf
+MISMATCH springs/buckling/result/load_factors  size (4,)  entries 4  max|Δ| = 0.0013611677521012666  max|Δ|/max|x| = 1.6304985713369498e-5  max|Δᵢ|/|xᵢ| = 4.224584464156942e-5
+MISMATCH springs/buckling/result/mode_shapes  size (72, 4)  entries 272  max|Δ| = 8.198339594289727e-5  max|Δ|/max|x| = 8.198339594289727e-5  max|Δᵢ|/|xᵢ| = 0.0723515455014961
+MISMATCH springs/buckling/result/spectrum  size (69,)  entries 65  max|Δ| = 6.840249902002665e-6  max|Δ|/max|x| = 0.0001311083296611084  max|Δᵢ|/|xᵢ| = Inf
