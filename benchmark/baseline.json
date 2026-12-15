@@ -258,6 +258,13 @@
       "memory_bytes": 1.50016e7,
       "min_ns": 6.933834e6,
       "run_spread_pct": 3.7
+    },
+    "mesh/Shell(U-8 floor)": {
+      "allocs": 1522179,
+      "median_ns": 2.54862958e8,
+      "memory_bytes": 4.36425696e8,
+      "min_ns": 2.06130709e8,
+      "run_spread_pct": 13.5
     }
   },
   "machine": {
