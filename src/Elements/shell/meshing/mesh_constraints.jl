@@ -102,9 +102,7 @@ struct ShellRegion
                          holes::Vector = Vector{NTuple{2, Float64}}[])
         loops = vcat([vertices], [Tuple{Float64, Float64}[(Float64(p[1]), Float64(p[2])) for p in h] for h in holes])
         for (k, l) in enumerate(loops)
-            x0, y0 = minimum(first, l), minimum(last, l)
-            _check_polygon([(p[1] - x0, p[2] - y0) for p in l],
-                           k == 1 ? "ShellRegion $id ($family)" : "ShellRegion $id ($family) hole $(k - 1)")
+            _check_polygon(l, k == 1 ? "ShellRegion $id ($family)" : "ShellRegion $id ($family) hole $(k - 1)")
         end
         return new(vertices, loops[2:end], id, family)
     end
@@ -356,8 +354,7 @@ function _check_shell_input(outline, holes, lines, patches, tol::Float64; what::
     loops = vcat([outline], holes)
     pieces(a, b) = _piece_midpoints(a, b, loops)
     for (i, h) in enumerate(holes)
-        x0, y0 = minimum(first, h), minimum(last, h)
-        _check_polygon([(p[1] - x0, p[2] - y0) for p in h], "$what hole $i")
+        _check_polygon(h, "$what hole $i")
         for j in eachindex(h), m in pieces(h[j], h[mod1(j + 1, length(h))])
             in_or_on(m, outline) || throw(ArgumentError(
                 "$what: hole $i is not inside the outline (its edge passes $m m, outside): $h"))
@@ -676,8 +673,7 @@ function region_triangles(shells::Vector{ShellTri3}, regions::Vector{ShellRegion
     xlo, xhi = extrema(n.position[1] for s in shells for n in s.nodes)
     ylo, yhi = extrema(n.position[2] for s in shells for n in s.nodes)
     tol = _GEOM_RTOL * hypot(xhi - xlo, yhi - ylo)
-    plan_area(s) = (p = xy(s.nodes[1]); q = xy(s.nodes[2]); r = xy(s.nodes[3]);
-                    abs((q[1] - p[1]) * (r[2] - p[2]) - (q[2] - p[2]) * (r[1] - p[1])) / 2)
+    plan_area(s) = abs(_plan_twice_area(s)) / 2
     # Distinct mesh edges.
     seen = Set{Tuple{UInt, UInt}}()
     edges = Tuple{NTuple{2, Float64}, NTuple{2, Float64}}[]

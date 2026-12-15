@@ -116,13 +116,19 @@ error names the triangle.
 """
 function _check_counterclockwise(shells::Vector{ShellTri3})
     for (e, s) in pairs(shells)
-        p, q, r = s.nodes[1].position, s.nodes[2].position, s.nodes[3].position
-        twice_area = (q[1] - p[1]) * (r[2] - p[2]) - (q[2] - p[2]) * (r[1] - p[1])
+        twice_area = _plan_twice_area(s)
         twice_area > 0 || throw(ArgumentError(
-            "mesher output triangle $e with nodes at $([p, q, r]) m is not counter-clockwise " *
+            "mesher output triangle $e with nodes at $([n.position for n in s.nodes]) m is not counter-clockwise " *
             "seen from +Z (signed area $(twice_area / 2) m²); its normal would point down"))
     end
     return shells
+end
+
+"""Twice the signed plan (x, y) area of a triangle: positive when its nodes run
+counter-clockwise seen from +Z."""
+function _plan_twice_area(s::ShellTri3)
+    p, q, r = s.nodes[1].position, s.nodes[2].position, s.nodes[3].position
+    return (q[1] - p[1]) * (r[2] - p[2]) - (q[2] - p[2]) * (r[1] - p[1])
 end
 
 """

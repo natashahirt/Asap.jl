@@ -35,8 +35,9 @@ end
 Refuse a polygon that would make every area derived from it meaningless:
 `ArgumentError` naming `what` for non-finite coordinates, fewer than 3
 distinct vertices, zero enclosed area (collinear or self-cancelling), or a
-self-intersecting loop. Returns the loop with consecutive repeated vertices
-(e.g. a closing copy of the first vertex) removed.
+self-intersecting loop. Returns the loop, in a local frame (origin at its
+bounding-box minimum), with consecutive repeated vertices (e.g. a closing copy
+of the first vertex) removed.
 
 Self-intersection is an O(m²) test over edge pairs with tolerance
 `1e-9 × extent`: non-adjacent edges may not cross or touch; adjacent edges
@@ -46,12 +47,14 @@ A shoelace area of a self-crossing loop is a signed sum, not the floor area.
 function _check_polygon(verts::Vector{NTuple{2, Float64}}, what::AbstractString)
     all(v -> isfinite(v[1]) && isfinite(v[2]), verts) ||
         throw(ArgumentError("$what has a non-finite vertex coordinate: $verts"))
+    x0, y0 = minimum(first, verts), minimum(last, verts)
+    verts = [(v[1] - x0, v[2] - y0) for v in verts]
     n_distinct = length(unique(verts))
     n_distinct >= 3 ||
         throw(ArgumentError("$what has $n_distinct distinct vertices; a polygon needs at least 3: $verts"))
     # `extent` is the bounding-box size. Shoelace round-off is
-    # ~ n·eps·X² with X the largest |coordinate|; the caller passes the loop in
-    # a local frame (origin at its bounding-box minimum) so X = extent, giving
+    # ~ n·eps·X² with X the largest |coordinate|; in the local frame X = extent,
+    # giving
     # ≈ 1e-14·extent² for n ≤ 100. 1e-12·extent² is above that and far below
     # any real slab or cell.
     extent = max(maximum(first, verts) - minimum(first, verts),

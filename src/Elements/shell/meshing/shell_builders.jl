@@ -117,17 +117,15 @@ function Shell(
     # Either orientation: the mesh is counter-clockwise from +Z (normal +Z) either
     # way, as the structured path and `remesh_region` already were.
     if _polygon_area(boundary_pts) < 0
-        corners = reverse(collect(corners))
+        corners = reverse(corners)   # same container type
         reverse!(boundary_pts)
     end
     
     hole_loops = [_as_hole_loop(h) for h in holes]
     filter!(h -> !isempty(h), hole_loops)
 
-    # A simple polygon: no crossing, touching or overlapping edges (checked in a
-    # local frame, as `_check_polygon` expects).
-    x0, y0 = minimum(first, boundary_pts), minimum(last, boundary_pts)
-    _check_polygon([(p[1] - x0, p[2] - y0) for p in boundary_pts], "Shell outline")
+    # A simple polygon: no crossing, touching or overlapping edges.
+    _check_polygon(boundary_pts, "Shell outline")
     tol_geom = _geom_length_tol(vcat([boundary_pts], hole_loops))
     _check_shell_input(boundary_pts, hole_loops, interior_constrained_lines, interior_patches, tol_geom)
     sort!(hole_loops; by = minimum)   # holes in any order give one mesh (after the check, which names them in the caller's order)
@@ -425,8 +423,7 @@ function remesh_region(
     nc = length(nodes)
     z_val = _level_z(nodes)
     pts = [(nd.position[1], nd.position[2]) for nd in nodes]
-    x0, y0 = minimum(first, pts), minimum(last, pts)
-    length(_check_polygon([(p[1] - x0, p[2] - y0) for p in pts], "remesh_region chain")) == nc ||
+    length(_check_polygon(pts, "remesh_region chain")) == nc ||
         throw(ArgumentError("remesh_region: two consecutive chain Nodes are at the same point: $pts"))
     if _polygon_area(pts) < 0                       # DT wants the boundary counter-clockwise
         reverse!(nodes)
@@ -448,7 +445,7 @@ function remesh_region(
         [[p.vertices for p in patches]; [l for r in regions for l in _region_loops(r)]], pts, []))
     patch_lines, lines = _split_at_crossings(patch_lines, _canonical_lines(constrained_lines))
     lines = _split_constrained_lines(vcat(lines, patch_lines), h)
-    xmax, ymax = maximum(first, pts), maximum(last, pts)
+    (x0, xmax), (y0, ymax) = extrema(first, pts), extrema(last, pts)
     nx, ny = max(1, ceil(Int, (xmax - x0) / h)), max(1, ceil(Int, (ymax - y0) / h))
     dx, dy = (xmax - x0) / nx, (ymax - y0) / ny
     chain_dist(p) = minimum(_point_segment_distance(p, pts[i], pts[mod1(i + 1, nc)]) for i in 1:nc)
