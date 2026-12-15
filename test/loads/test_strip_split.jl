@@ -1542,3 +1542,99 @@ end
     @test isempty(nz.node_loads) && length(pressure_seed(nz, 2.0)) == 4 &&
           all(pr -> pr.second == 2.0, pressure_seed(nz, 2.0))
 end
+
+# A-42 (user decision 14 Dec 2026, option 2: a beam's load past its end goes to that end's
+# node and on to the corner column). strip_split ends every strip on an edge, and every
+# strip delivers to the beam on that edge at the crossing point, so no tributary load lies
+# past a beam's end; the fold A-42 described (`_edge_slice_profile`) left with the
+# straight-skeleton tributaries (review step 2b, D10/D11). These L-shaped bays check that
+# on framed models: each beam's load lies on its own span, the slab load reaches the base
+# reactions (force and moment), and the re-entrant corner column carries exactly the
+# lever-rule end reactions of the two beams framing into it, computed from their load
+# profiles by hand, independently of the solve.
+const _SS_LBAYS = [
+    # (name, outline (counterclockwise from the outer corner), re-entrant vertex)
+    ("office L 9 × 7.5 m, notch 4.5 × 3 m",
+     [(0.0, 0.0), (9.0, 0.0), (9.0, 4.5), (4.5, 4.5), (4.5, 7.5), (0.0, 7.5)], 4),
+    ("square L 10 m, notch 6 × 6 m", [(0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (4.0, 4.0), (4.0, 10.0), (0.0, 10.0)], 4),
+    ("L in feet 20 × 20 ft, notch 12 × 8 ft",
+     [(0.3048x, 0.3048y) for (x, y) in ((0.0, 0.0), (20.0, 0.0), (20.0, 12.0), (8.0, 12.0), (8.0, 20.0), (0.0, 20.0))], 4),
+    ("L turned 30° about (2, 1), long arm 12 m",
+     [(2.0 + cosd(30) * x - sind(30) * y, 1.0 + sind(30) * x + cosd(30) * y) for (x, y) in
+      ((0.0, 0.0), (12.0, 0.0), (12.0, 3.0), (3.0, 3.0), (3.0, 8.0), (0.0, 8.0))], 4),
+]
+
+"""Simply supported end reactions (N) of a beam under its TributaryLoad `l` alone, from
+its piecewise-linear width profile: ∫q(s)(1 − s)L ds at the start, ∫q(s)s L ds at the end
+(lever rule, exact for linear pieces)."""
+function _ss_lever_ends(l)
+    A, B = l.element.nodeStart.position, l.element.nodeEnd.position
+    L = sqrt(sum(abs2, B .- A))
+    p, w = l.positions, l.widths .* l.pressure
+    Rs = Re = 0.0
+    for k in 1:(length(p) - 1)
+        a, b, wa, wb = p[k], p[k + 1], w[k], w[k + 1]
+        # ∫_a^b q(s) s ds with q linear from wa to wb
+        h = b - a
+        m1 = h * (wa * (2a + b) + wb * (a + 2b)) / 6
+        m0 = h * (wa + wb) / 2
+        Re += L * m1
+        Rs += L * (m0 - m1)
+    end
+    return Rs, Re
+end
+
+@testset "A-42: re-entrant corner of L-shaped bays on columns ($name, $axname)" for (name, xy, ire) in _SS_LBAYS,
+        (axname, ax) in (("one axis x", :x), ("one axis y", :y), ("two axes", :two), ("two axes at 25°", :two25))
+    p = 5.0e3
+    m = length(xy)
+    θ = atan(xy[2][2] - xy[1][2], xy[2][1] - xy[1][1])        # the bay's own x axis
+    d(φ) = (cos(θ + φ), sin(θ + φ))
+    axes = ax === :x ? [d(0.0)] : ax === :y ? [d(π / 2)] :
+           ax === :two ? [d(0.0), d(π / 2)] : [d(deg2rad(25)), d(deg2rad(25) + π / 2)]
+    # Outer edges pinned at the slab edge, the two re-entrant edges continuous.
+    types = [i in (ire - 1, ire) ? :continuous : :discontinuous for i in 1:m]
+    tops = [Node([x, y, 3.0], :free) for (x, y) in xy]
+    bases = [Node([x, y, 0.0], :fixed) for (x, y) in xy]
+    # Beams pinned at both ends in bending (torsion kept): each is a simple span, so its
+    # end reactions are the lever rule of its own load.
+    beams = [Element(tops[i], tops[mod1(i + 1, m)], _SS_SEC, Symbol(:b, i); release = :joist) for i in 1:m]
+    sp = strip_split(xy, beams, axes, types, p)
+    @test isempty(sp.node_loads)                       # no free edge: no unsupported zone
+    @test length(sp.loads) == m
+    for (i, l) in enumerate(sp.loads)
+        @test l.element === beams[i]
+        @test first(l.positions) == 0.0 && last(l.positions) == 1.0
+        @test all(0.0 .<= l.positions .<= 1.0) && issorted(l.positions)   # on its own span
+    end
+    cols = [Element(bases[i], tops[i], _SS_SEC, Symbol(:c, i)) for i in 1:m]
+    model = Model([tops; bases], Asap.FrameElement[beams; cols], AbstractLoad[sp.loads; sp.node_loads])
+    solve!(model)
+    assert_equilibrium(model)
+    A, Sx, Sy = _ss_area_moments(xy)
+    R = [model.reactions[n.globalID] for n in bases]
+    F, Mxl, Myl = _ss_moments(sp.loads)                # the applied beam loads
+    # Base reactions carry the applied load exactly (statics of the solve) ...
+    @test isapprox(sum(r[3] for r in R), F; rtol = 1e-12)
+    Mx = sum(n.position[2] * r[3] - n.position[3] * r[2] + r[4] for (n, r) in zip(bases, R))
+    My = sum(n.position[3] * r[1] - n.position[1] * r[3] + r[5] for (n, r) in zip(bases, R))
+    @test isapprox(Mx, Myl; rtol = 1e-10)
+    @test isapprox(My, -Mxl; rtol = 1e-10)
+    # ... and the applied load is the slab load, force and moment, to the profiles'
+    # tolerance (exact for one axis and two axes along the edges).
+    res, bound = _ss_closure(sp, xy, _SS_NOHOLE, p, length(axes))
+    @test res <= bound
+    @test isapprox(F, p * A; rtol = 1e-4)
+    # The re-entrant corner column: its base reaction is the lever-rule end reactions of
+    # the two beams meeting there (edge ire − 1 ends at it, edge ire starts at it).
+    _, Rin = _ss_lever_ends(sp.loads[ire - 1])
+    Rout, _ = _ss_lever_ends(sp.loads[ire])
+    @test Rin + Rout > 0
+    @test isapprox(R[ire][3], Rin + Rout; rtol = 1e-9)
+    # Every column likewise, so the load of each beam end reaches its column.
+    for i in 1:m
+        _, Ri = _ss_lever_ends(sp.loads[mod1(i - 1, m)])
+        Ro, _ = _ss_lever_ends(sp.loads[i])
+        @test isapprox(R[i][3], Ri + Ro; rtol = 1e-9)
+    end
+end
