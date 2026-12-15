@@ -30,146 +30,78 @@ using SparseArrays: spzeros, SparseMatrixCSC
 # =============================================================================
 
 """
-    local_geometric_stiffness(L, P) -> Matrix
+    local_geometric_stiffness(L, P, Φ) -> Matrix
 
-Compute the 12×12 local geometric stiffness matrix for a frame element.
+The 12×12 local geometric stiffness of a fixed-fixed frame member of length `L` (m) under
+axial force `P` (N, tension positive), with Timoshenko shear parameters `Φ = (Φy, Φz)`
+([`_shear_params`](@ref): Φ = 12EI/(G·As·L²) per bending plane, `(0, 0)` for a
+Bernoulli–Euler section). Local DOFs `[u₁, v₁, w₁, θx₁, θy₁, θz₁, u₂, v₂, w₂, θx₂, θy₂, θz₂]`.
+Generic in the number type (dual numbers for the sensitivities, register A-14).
 
-# Arguments
-- `L`: Element length [m]
-- `P`: Axial force [N] (positive = tension, negative = compression)
+Each bending plane is `P ∫₀ᴸ v′ᵀ v′ dx` over the shape functions of the elastic stiffness
+(the interdependent Timoshenko shapes of `_shape_sum`, `displacements.jl`; the cubic
+Hermite shapes at Φ = 0), with the axial force working on the total slope v′ (user
+decision A-95, 15 Dec 2026: the Engesser form; a refined mesh converges to
+P_E/(1 + P_E/(G·As))). On (v₁, θ₁, v₂, θ₂), θ = s·v′ (s = +1 for (v, θz), −1 for (w, θy)):
 
-# Returns
-- `Kg_local::Matrix`: 12×12 geometric stiffness in local coordinates, in the promoted
-  float type of `L` and `P` (`Float64` for plain inputs; generic so the sensitivities can
-  evaluate it with dual numbers, register A-14)
+    P/(L(1 + Φ)²) · [ a    sb   −a    sb
+                      sb   d    −sb   e
+                      −a   −sb   a    −sb
+                      sb   e    −sb   d ]
 
-# Local DOF Order
-`[u₁, v₁, w₁, θx₁, θy₁, θz₁, u₂, v₂, w₂, θx₂, θy₂, θz₂]`
-
-# Notes
-The geometric stiffness is proportional to P/L and affects only the
-transverse DOFs (not axial or torsional).
-
-Based on the consistent geometric stiffness formulation from
-Przemieniecki (1968) and Cook et al.
+a = 6/5 + 2Φ + Φ², b = L/10, d = L²(2/15 + Φ/6 + Φ²/12), e = −L²(1/30 + Φ/6 + Φ²/12).
+At Φ = 0 this is the consistent cubic form (Przemieniecki 1968; Cook et al.). ENGINEERING
+JUDGMENT: the Φ terms are the hand integral of the `_shape_sum` shapes, checked in the
+tests against Gauss quadrature of that integral; no table in the corpus gives them. There
+are no axial or torsion terms.
 """
-function local_geometric_stiffness(L::Real, P::Real)
-    # Geometric stiffness only affects transverse behavior
-    # Standard formulation from Przemieniecki / Cook et al.
-    
-    Kg = zeros(float(promote_type(typeof(L), typeof(P))), 12, 12)
-    
-    # Factor
-    c = P / L
-    
-    # Coefficients for consistent geometric stiffness
-    # These come from the virtual work of the axial force through
-    # the second-order transverse displacement terms
-    
-    a = 6.0 / 5.0        # Diagonal terms for translations
-    b = L / 10.0         # Coupling terms for rotation-translation  
-    d = 2.0 * L^2 / 15.0 # Diagonal terms for rotations
-    e = -L^2 / 30.0      # Off-diagonal rotation terms
-    
-    # Local DOF indices:
-    # 1=u1, 2=v1, 3=w1, 4=θx1, 5=θy1, 6=θz1
-    # 7=u2, 8=v2, 9=w2, 10=θx2, 11=θy2, 12=θz2
-    
-    # v-direction (local y, bending about z)
-    # v1-v1
-    Kg[2, 2] = a * c
-    # v1-θz1
-    Kg[2, 6] = b * c
-    Kg[6, 2] = b * c
-    # v1-v2
-    Kg[2, 8] = -a * c
-    Kg[8, 2] = -a * c
-    # v1-θz2
-    Kg[2, 12] = b * c
-    Kg[12, 2] = b * c
-    # θz1-θz1
-    Kg[6, 6] = d * c
-    # θz1-v2
-    Kg[6, 8] = -b * c
-    Kg[8, 6] = -b * c
-    # θz1-θz2
-    Kg[6, 12] = e * c
-    Kg[12, 6] = e * c
-    # v2-v2
-    Kg[8, 8] = a * c
-    # v2-θz2
-    Kg[8, 12] = -b * c
-    Kg[12, 8] = -b * c
-    # θz2-θz2
-    Kg[12, 12] = d * c
-    
-    # w-direction (local z, bending about y)
-    # Same structure but with opposite sign for coupling terms
-    # w1-w1
-    Kg[3, 3] = a * c
-    # w1-θy1 (note: opposite sign due to rotation convention)
-    Kg[3, 5] = -b * c
-    Kg[5, 3] = -b * c
-    # w1-w2
-    Kg[3, 9] = -a * c
-    Kg[9, 3] = -a * c
-    # w1-θy2
-    Kg[3, 11] = -b * c
-    Kg[11, 3] = -b * c
-    # θy1-θy1
-    Kg[5, 5] = d * c
-    # θy1-w2
-    Kg[5, 9] = b * c
-    Kg[9, 5] = b * c
-    # θy1-θy2
-    Kg[5, 11] = e * c
-    Kg[11, 5] = e * c
-    # w2-w2
-    Kg[9, 9] = a * c
-    # w2-θy2
-    Kg[9, 11] = b * c
-    Kg[11, 9] = b * c
-    # θy2-θy2
-    Kg[11, 11] = d * c
-    
+function local_geometric_stiffness(L::Real, P::Real, Φ::Tuple{Real, Real})
+    T = float(promote_type(typeof(L), typeof(P), typeof(Φ[1]), typeof(Φ[2])))
+    Kg = zeros(T, 12, 12)
+    # Plane DOFs (v1, θ1, v2, θ2), rotation sign s and Φ: x–y (2, 6, 8, 12), +1, Φy;
+    # x–z (3, 5, 9, 11), −1, Φz.
+    for (v1, θ1, v2, θ2, s, ϕ) in ((2, 6, 8, 12, 1, Φ[1]), (3, 5, 9, 11, -1, Φ[2]))
+        q = P / (L * (1 + ϕ)^2)
+        a = q * (6 / 5 + 2ϕ + ϕ^2)
+        b = s * q * L / 10
+        d = q * L^2 * (2 / 15 + ϕ / 6 + ϕ^2 / 12)
+        e = -q * L^2 * (1 / 30 + ϕ / 6 + ϕ^2 / 12)
+        Kg[v1, v1] = Kg[v2, v2] = a
+        Kg[v1, v2] = Kg[v2, v1] = -a
+        Kg[v1, θ1] = Kg[θ1, v1] = Kg[v1, θ2] = Kg[θ2, v1] = b
+        Kg[v2, θ1] = Kg[θ1, v2] = Kg[v2, θ2] = Kg[θ2, v2] = -b
+        Kg[θ1, θ1] = Kg[θ2, θ2] = d
+        Kg[θ1, θ2] = Kg[θ2, θ1] = e
+    end
     return Kg
 end
 
 """
-    local_geometric_stiffness(R, L, P) -> Matrix
+    local_geometric_stiffness(R, L, P, Φ) -> Matrix
 
-12×12 local geometric stiffness of a frame element with end release `R`, consistent with
-its elastic stiffness: each form is `P ∫ N′ᵀN′ dx` over the transverse shape the elastic
-`_frame_local_K!` of that release implies for a Bernoulli–Euler section (the cubic Hermite
-field with the released rotations condensed out). A section with shear areas gets the same
-Bernoulli–Euler forms, as `FixedFixed` does: the Timoshenko K_G is not used for any release. There are no torsion or axial terms, so a release's torsion does
-not enter, and a released rotation gets no geometric stiffness (it is not a member DOF).
+12×12 local geometric stiffness of a frame member with end release `R`, consistent with
+its elastic stiffness for every section and release (register A-50, A-95): the
+fixed-fixed form [`local_geometric_stiffness(L, P, Φ)`](@ref) with each released bending
+rotation replaced by the member's own end rotation, the one that makes its elastic end
+moment zero (`release_end_rotations!`, `_frame_local_K!`):
 
-- `FixedFixed`: the cubic form `local_geometric_stiffness(L, P)` (Przemieniecki; Cook).
-- `FreeFree`, `Joist` (bending released at both ends): the transverse field is linear
-  between the ends, so the form is the axial-force-only (chord) form `(P/L)[1 −1; −1 1]`
-  on each translation pair (v₁, v₂) and (w₁, w₂), nothing on the rotations: Wilson &
-  Habibullah 1987, Eq. 7 (`wilson-habibullah-1987-pdelta`, PDF p. 6), "the exact form of
-  the geometric stiffness for a column including axial force effects only".
-- `FixedFree`, `FreeFixed` and their `_torsion` variants (bending released at one end,
-  register A-50): the propped-cantilever cubic (v, v′ given at the fixed end, v at the
-  hinge, v″ = 0 there). Fixed at the start, on (v₁, θ₁, v₂) of each bending plane:
+- one end released: θ_rel = s·c·(v₂ − v₁)/L − d·θ_other, c = 6/(4 + Φ), d = (2 − Φ)/(4 + Φ)
+  (3/2 and 1/2 for Bernoulli–Euler);
+- both ends released (`FreeFree`, `Joist`): θ₁ = θ₂ = s·(v₂ − v₁)/L; the shape is then the
+  straight chord for any Φ, and the form is the chord form `(P/L)[1 −1; −1 1]` on each
+  translation pair (Wilson & Habibullah 1987, Eq. 7, `wilson-habibullah-1987-pdelta`,
+  PDF p. 6).
 
-      (P/L) [ 6/5    sL/5   −6/5
-              sL/5   L²/5   −sL/5
-              −6/5  −sL/5    6/5 ]
-
-  with s = +1 for (v, θz) and s = −1 for (w, θy) (θy = −w′); hinged at the start, the
-  same on (v₁, v₂, θ₂), with the θ₂ row in place of θ₁ (signs as in the cubic form). ENGINEERING JUDGMENT: no textbook table in the corpus
-  gives this matrix; it is the hand integral `P ∫ N′ᵀN′ dx` of the propped-cantilever
-  shape functions, checked in the tests against Gauss quadrature of that integral and
-  against the cubic form condensed with the elastic map θ_hinge = 3(v_h − v_f)/(2L)·(±1)
-  − θ_f/2. Before A-50 these releases took the cubic form, which ignores the hinge and
-  puts 2PL/15 on the released rotation's node DOF.
+That is `Tᵀ K_G T`, `T` the identity with each released rotation's row replaced by its
+map. A released rotation gets no geometric stiffness (it is not a member DOF); torsion
+releases do not enter (no torsion terms).
 """
-local_geometric_stiffness(::Type{FixedFixed}, L::Real, P::Real) = local_geometric_stiffness(L, P)
+local_geometric_stiffness(::Type{FixedFixed}, L::Real, P::Real, Φ::Tuple{Real, Real}) =
+    local_geometric_stiffness(L, P, Φ)
 
-function local_geometric_stiffness(::Type{<:Union{FreeFree, Joist}}, L::Real, P::Real)
+# Both ends released: the congruence gives the chord form for any Φ (the shape is the
+# straight chord), written out so it is exact.
+function local_geometric_stiffness(::Type{<:Union{FreeFree, Joist}}, L::Real, P::Real, Φ::Tuple{Real, Real})
     Kg = zeros(float(promote_type(typeof(L), typeof(P))), 12, 12)
     c = P / L
     for (i, j) in ((2, 8), (3, 9))   # (v1, v2), (w1, w2)
@@ -181,27 +113,25 @@ function local_geometric_stiffness(::Type{<:Union{FreeFree, Joist}}, L::Real, P:
     return Kg
 end
 
-# One end hinged in bending: the propped-cantilever form of each plane (docstring above).
-# Plane DOFs (v1, θ1, v2, θ2) and rotation sign s: x–y (2, 6, 8, 12), s = +1;
-# x–z (3, 5, 9, 11), s = −1. `fixed_start`: the start end is the fixed one.
-function _propped_geometric_stiffness(L::Real, P::Real, fixed_start::Bool)
-    Kg = zeros(float(promote_type(typeof(L), typeof(P))), 12, 12)
-    c = P / L
-    for (v1, θ1, v2, θ2, s) in ((2, 6, 8, 12, 1), (3, 5, 9, 11, -1))
-        θ = fixed_start ? θ1 : θ2            # the retained rotation
-        Kg[v1, v1] = Kg[v2, v2] = 6c / 5
-        Kg[v1, v2] = Kg[v2, v1] = -6c / 5
-        Kg[θ, θ] = c * L^2 / 5
-        Kg[v1, θ] = Kg[θ, v1] = s * c * L / 5   # the same signs at either end, as in
-        Kg[v2, θ] = Kg[θ, v2] = -s * c * L / 5  # the cubic form
+# One end released in bending: Tᵀ K_G T with the elastic zero-moment map, symmetrised
+# (as `_frame_local_K!` symmetrises the elastic form).
+function local_geometric_stiffness(::Type{R}, L::Real, P::Real, Φ::Tuple{Real, Real}) where {R<:Union{_FixedFreeBending, _FreeFixedBending}}
+    Kff = local_geometric_stiffness(L, P, Φ)
+    T = Matrix{eltype(Kff)}(I, 12, 12)
+    for (v1, θ1, v2, θ2, s, ϕ) in ((2, 6, 8, 12, 1, Φ[1]), (3, 5, 9, 11, -1, Φ[2]))
+        θr, θo = R <: _FreeFixedBending ? (θ1, θ2) : (θ2, θ1)   # released, retained
+        c, d = 6 / (4 + ϕ), (2 - ϕ) / (4 + ϕ)
+        T[θr, θr] = 0
+        T[θr, v1] = -s * c / L
+        T[θr, v2] = s * c / L
+        T[θr, θo] = -d
     end
-    return Kg
+    K = transpose(T) * Kff * T
+    @inbounds for j in 1:12, i in 1:(j - 1)
+        K[i, j] = K[j, i] = (K[i, j] + K[j, i]) / 2
+    end
+    return K
 end
-
-local_geometric_stiffness(::Type{<:_FixedFreeBending}, L::Real, P::Real) =
-    _propped_geometric_stiffness(L, P, true)
-local_geometric_stiffness(::Type{<:_FreeFixedBending}, L::Real, P::Real) =
-    _propped_geometric_stiffness(L, P, false)
 
 """
     geometric_stiffness(element::Element) -> Matrix{Float64}
@@ -227,8 +157,8 @@ function geometric_stiffness(element::FrameElement{R}) where {R}
     # Get length
     L = element.length
     
-    # Compute local geometric stiffness
-    Kg_local = local_geometric_stiffness(R, L, P)
+    # Compute local geometric stiffness (Timoshenko from the section's shear areas)
+    Kg_local = local_geometric_stiffness(R, L, P, _shear_params(element))
     
     # Transform to global coordinates: Kg_global = R' * Kg_local * R (Te first if eccentric)
     return _member_line_global(element, Kg_local, "geometric stiffness")
@@ -248,25 +178,29 @@ On an eccentric element the transform is `Rᵀ Teᵀ Kg_local Te R` (`_member_li
 """
 function geometric_stiffness(element::FrameElement{R}, P::Float64) where {R}
     L = element.length
-    Kg_local = local_geometric_stiffness(R, L, P)
+    Kg_local = local_geometric_stiffness(R, L, P, _shear_params(element))
     return _member_line_global(element, Kg_local, "geometric stiffness")
 end
 
 """
-    _frame_Kg_global(element::Element, xs, xe, N) -> Matrix
+    _frame_Kg_global(element::Element, xs, xe, N, E, G, A, Ix, Iy, J, Ay, Az) -> Matrix
 
-Global 12×12 geometric stiffness of `element` from its end positions `xs`, `xe` (m) and
-axial force `N` (N, tension positive), generic in the number type: the steps of
-`geometric_stiffness(element, N)` (`_frame_geometry` for L and R, as `lcs!`/`R!`/`length!`
-store them, then `local_geometric_stiffness` and `_member_line_congruence`). Dual inputs
-give dKg/dp (register A-14).
+Global 12×12 geometric stiffness of `element` from its end positions `xs`, `xe` (m), axial
+force `N` (N, tension positive) and section properties (SI, the order of
+[`_frame_section_props`](@ref); E, G, Ix, Iy, Ay, Az set the shear parameters Φ, A-95),
+generic in the number type: the steps of `geometric_stiffness(element, N)`
+(`_frame_geometry` for L and R, as `lcs!`/`R!`/`length!` store them, `_shear_params` at
+that L, then `local_geometric_stiffness` and `_member_line_congruence`). Dual inputs give
+dKg/dp (register A-14).
 """
-function _frame_Kg_global(element::Element{R}, xs::AbstractVector, xe::AbstractVector, N) where {R}
+function _frame_Kg_global(element::Element{R}, xs::AbstractVector, xe::AbstractVector, N,
+                          E, G, A, Ix, Iy, J, Ay, Az) where {R}
     L, _, Λ = _frame_geometry(xs, xe, element.Ψ)
-    Kl = local_geometric_stiffness(R, L, N)
-    # From L and N, not eltype(Kl): inferable when the release R is not (the K_G form
+    Φ = _shear_params(E, G, Ix, Iy, Ay, Az, L)
+    Kl = local_geometric_stiffness(R, L, N, Φ)
+    # From L, N and Φ, not eltype(Kl): inferable when the release R is not (the K_G form
     # depends on R, A-50), so the buffer is concretely typed.
-    T = promote_type(float(promote_type(typeof(L), typeof(N))), eltype(Λ))
+    T = promote_type(float(promote_type(typeof(L), typeof(N), typeof(Φ[1]))), eltype(Λ))
     return _member_line_congruence(element, Kl, _fill_R12!(zeros(T, 12, 12), Λ), "geometric stiffness")
 end
 

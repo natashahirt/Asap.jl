@@ -82,7 +82,7 @@ function _pdelta_dKg_rhs!(r::AbstractVector{Float64}, el::Element, idx::_SeedInd
     ue = u[gid]
     N = _dual_axial_force(el, idx, ue, dQe, buf)
     Xs, Xe = _frame_dual_ends(el, idx)
-    @views r[gid] .-= _tangent_part.(_frame_Kg_global(el, Xs, Xe, N) * ue)
+    @views r[gid] .-= _tangent_part.(_frame_Kg_global(el, Xs, Xe, N, _frame_dual_props(el, idx)...) * ue)
     return nothing
 end
 

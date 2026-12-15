@@ -251,7 +251,7 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
     "ShellInternalForces(CompositeShellTri3)" => (ShellInternalForces, (CompositeShellTri3, Vector{Float64}, ShellForcesWorkspace)),
     "_frame_M_global"             => (Asap._frame_M_global, (Element{FixedFixed}, Vector{Float64}, Vector{Float64},
                                       Float64, Float64, Float64, Float64, MassMatrixType)),
-    "_frame_Kg_global"            => (Asap._frame_Kg_global, (Element{FixedFixed}, Vector{Float64}, Vector{Float64}, Float64)),
+    "_frame_Kg_global"            => (Asap._frame_Kg_global, (Element{FixedFixed}, Vector{Float64}, Vector{Float64}, Float64, ntuple(_ -> Float64, 8)...)),
     "_shell_M_global"             => (Asap._shell_M_global, (ShellTri3, Matrix{Float64}, Float64, MassMatrixType)),
     "_floor_element_K!"           => (Asap._floor_element_K!, (Asap._FloorElemWS{Float64}, Matrix{Float64},
                                       NTuple{3, Int}, Matrix{Float64}, Float64, Vector{Float64}, Vector{Float64})),
@@ -295,7 +295,7 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
         @inferred drift_participation(FM, FMF, FM.u, DJDU)
         @inferred linear_response(FM, FMF, DJDU)
         @inferred Asap._frame_M_global(ELS[FixedFixed], [0.0, 0, 0], [3.0, 4, 2], 0.01, 1e-4, 5e-5, 2e-5, MASS_CONSISTENT)
-        @inferred Asap._frame_Kg_global(ELS[FixedFixed], [0.0, 0, 0], [3.0, 4, 2], -1e3)
+        @inferred Asap._frame_Kg_global(ELS[FixedFixed], [0.0, 0, 0], [3.0, 4, 2], -1e3, Asap._frame_section_props(ELS[FixedFixed])...)
         @inferred Asap._shell_M_global(S1, X1, 0.2, MASS_LUMPED)
         @inferred modal_tangent(FM, FMR, [1], SEEDS)
         @inferred modal_cluster_tangent(FM, FMR, 1:1, SEEDS)
