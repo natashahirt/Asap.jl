@@ -210,7 +210,7 @@ include("Model/analysis/pdelta_sensitivity.jl")
 export modal_tangent
 export modal_cluster_tangent
 export buckling_tangent
-export pdelta_tangent
+export pdelta_tangent, pdelta_adjoint
 
 # ANALYSIS - Internal forces and displacements
 include("Analysis/translations.jl")

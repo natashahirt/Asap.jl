@@ -266,7 +266,7 @@ TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membra
 | modal λᵢ = ωᵢ² (`modal_tangent`, `modal_cluster_tangent`) | — | F/A⁵ ES | F/A ES | F/A ES | n/a (free vibration) | n/a | n/a |
 | mode shapes φᵢ | — | **—** | **—** | **—** | n/a | n/a | n/a |
 | buckling λᵢ (`buckling_tangent`) | case | F/A⁵ ES | F/A ES | n/a (frames only, throws on shells) | F/A ES | untested | n/a |
-| P-Δ u (`pdelta_tangent`) | case | F PS; **A —** | F PS; **A —** | n/a (frames only) | F PS; **A —** | untested | n/a |
+| P-Δ u (`pdelta_tangent`, `pdelta_adjoint`) | case | F PS; A PS | F PS; A PS | n/a (frames only) | F PS; A PS | untested | n/a |
 | strip_split loads (`strip_split_tangent`) | — | F SST (cell geometry); A not needed⁶ | n/a | n/a | n/a | n/a | n/a |
 
 1. Through `demand_tangent`'s `:u` rows (basis), equal to the case path on one column (BT
@@ -294,6 +294,12 @@ TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membra
    indeterminate plate, each row kind at its own scale, step 1e-4 (a cut row cancels
    element forces much larger than itself, so 1e-6 leaves round-off; measured ∝ 1/h).
    The cut frame (ẑ, t, ν, O) is held: in-plane node seeds only, as `condense_floor_tangent`.
+10. P-Δ adjoint (area F, item 6): `pdelta_adjoint`, one transposed solve on the LU of the
+    exact Jacobian, the seeds' right-hand sides shared with `pdelta_tangent`
+    (`_pdelta_rhs!`). PS: against the tangent contracted with ∂J/∂u (1e-10, three portals),
+    and Richardson differences for column-area and lateral-load seeds. Found: PS's first
+    tangent seed (column Iy) is the out-of-plane inertia of the xz portal, so it checks a
+    derivative of ~2e-15 (register row F-6).
 
 ### 4.2 Outputs and parameters the plan adds (all missing)
 

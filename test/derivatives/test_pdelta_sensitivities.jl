@@ -168,3 +168,39 @@ _ps_u(; kw...) = (m = _ps_portal(; kw...)[1]; m.u[m.freeDOFs])
         @test_throws ArgumentError pdelta_tangent(mixed, mixed.u, [ParameterSeed(frames = [beam => (; Iy = 1.0)])])
     end
 end
+
+# pdelta_adjoint (area F, derivatives_plan §4.3 item 6): one transposed solve on the LU of
+# the exact Jacobian. Oracles: the FD-checked tangent contracted with ∂J/∂u (1e-10; entries
+# of ∂J/∂u on fixed DOFs must be ignored), and the Richardson difference of J = wᵀu_free.
+@testset "P-Δ adjoint (area F)" begin
+    for (kw, seedf) in (((;), (els, n, loads) -> [
+                            ParameterSeed(frames = [els[k] => (; Iy = 1.0) for k in _PS_COLS]),
+                            ParameterSeed(frames = [els[k] => (; A = 1.0) for k in _PS_COLS]),
+                            ParameterSeed(nodes = [n[4] => (0.5, 0.0, 0.0), n[5] => (1.0, 0.0, 0.0),
+                                                   n[6] => (1.0, 0.0, 0.0), n[7] => (1.0, 0.0, 0.0)]),
+                            ParameterSeed(loads = [loads[1] => (1.0, 0.0, 0.0)])]),
+                        ((; wc = -5e4), (els, n, loads) -> [ParameterSeed(loads = [loads[k] => (0.0, 0.0, 1.0) for k in 5:8])]),
+                        ((; rise = 0.3), (els, n, loads) -> [ParameterSeed(nodes = [n[4] => (0.0, 0.0, 1.0)])]))
+        model, els, n, loads = _ps_portal(; kw...)
+        seeds = seedf(els, n, loads)
+        w = sin.(1:model.nDOFs)                      # nonzero on fixed DOFs too
+        du = pdelta_tangent(model, model.u, seeds)
+        g = pdelta_adjoint(model, model.u, w, seeds)
+        ref = [dot(w[model.freeDOFs], du[model.freeDOFs, j]) for j in eachindex(seeds)]
+        @test minimum(abs, ref) > 0
+        @test g ≈ ref rtol = 1e-10
+    end
+    model, els, n, loads = _ps_portal()
+    w = cos.(1:length(model.freeDOFs))
+    wf = zeros(model.nDOFs); wf[model.freeDOFs] = w
+    # Seeds that move the in-plane state (the column Iy here is the out-of-plane inertia).
+    g = pdelta_adjoint(model, model.u, wf, [ParameterSeed(frames = [els[k] => (; A = 1.0) for k in _PS_COLS]),
+                                            ParameterSeed(loads = [loads[1] => (1.0, 0.0, 0.0)])])
+    for (j, (fun, p0)) in enumerate(((p -> [dot(w, _ps_u(Ac = p))], 0.01), (p -> [dot(w, _ps_u(Hx = p))], 2e4)))
+        ref, conv = _ps_fd(fun, p0)
+        @test conv
+        @test _ps_maxrel(g[j:j], ref) <= _PS_FD_RTOL
+    end
+    @test_throws DimensionMismatch pdelta_adjoint(model, model.u, wf[1:end - 1], [ParameterSeed(frames = [els[1] => (; Iy = 1.0)])])
+    @test_throws ArgumentError pdelta_adjoint(model, 1.001 .* model.u, wf, [ParameterSeed(frames = [els[1] => (; Iy = 1.0)])])
+end

@@ -74,15 +74,15 @@ function _pdelta_element!(rows::Vector{Int}, cols::Vector{Int}, vals::Vector{Flo
     return nothing
 end
 
-"""−∂_p(Kg_e) u_e of one frame element at fixed u, subtracted into column `j` of `rhs`
-(function barrier)."""
-function _pdelta_dKg_rhs!(rhs::Matrix{Float64}, j::Int, el::Element, idx::_SeedIndex,
+"""−∂_p(Kg_e) u_e of one frame element at fixed u, subtracted into `r` (function
+barrier)."""
+function _pdelta_dKg_rhs!(r::AbstractVector{Float64}, el::Element, idx::_SeedIndex,
                           u::Vector{Float64}, dQe::Union{Nothing, Vector{Float64}}, buf::_FrameKBuffers)
     gid = el.globalID
     ue = u[gid]
     N = _dual_axial_force(el, idx, ue, dQe, buf)
     Xs, Xe = _frame_dual_ends(el, idx)
-    @views rhs[gid, j] .-= _tangent_part.(_frame_Kg_global(el, Xs, Xe, N) * ue)
+    @views r[gid] .-= _tangent_part.(_frame_Kg_global(el, Xs, Xe, N) * ue)
     return nothing
 end
 
@@ -109,7 +109,53 @@ with shell elements or non-`Element` frames; and for the seed errors of
 `displacement_tangent`.
 """
 function pdelta_tangent(model::Model, u::Vector{Float64}, seeds::AbstractVector{ParameterSeed})
-    who = "pdelta_tangent"
+    J, st = _pdelta_setup(model, u, seeds, "pdelta_tangent")
+    rhs = zeros(model.nDOFs, length(seeds))
+    for (j, s) in enumerate(seeds)
+        _pdelta_rhs!(view(rhs, :, j), model, st, s, u)
+    end
+    fr = model.freeDOFs
+    du = zeros(model.nDOFs, length(seeds))
+    du[fr, :] = lu(J) \ rhs[fr, :]
+    return du
+end
+
+"""
+    pdelta_adjoint(model::Model, u::Vector{Float64}, dJdu::AbstractVector,
+                   seeds::AbstractVector{ParameterSeed}) -> Vector{Float64}
+
+Adjoint of [`pdelta_tangent`](@ref): entry j is `dJ/dp_j = (∂J/∂u)ᵀ du/dp_j` for a scalar
+J of the converged P-Δ displacements, `dJdu = ∂J/∂u` over all `nDOFs` (entries on fixed
+DOFs are ignored), from one transposed solve on the LU of the same exact Jacobian,
+
+    Jᵀ λ = ∂J/∂u (free DOFs),      dJ/dp_j = λᵀ (dF/dp_j − dS/dp_j u − ∂_{p_j}(Kg) u),
+
+with each seed's right-hand side the tangent's (`_pdelta_rhs!`, one function), not stored.
+An explicit dependence of J on p is not included. Same requirements and errors as
+`pdelta_tangent`; `DimensionMismatch` when `dJdu` is not of length `nDOFs`.
+"""
+function pdelta_adjoint(model::Model, u::Vector{Float64}, dJdu::AbstractVector{<:Real},
+                        seeds::AbstractVector{ParameterSeed})
+    length(dJdu) == model.nDOFs || throw(DimensionMismatch(
+        "pdelta_adjoint: dJdu has length $(length(dJdu)); the model has $(model.nDOFs) DOFs."))
+    J, st = _pdelta_setup(model, u, seeds, "pdelta_adjoint")
+    fr = model.freeDOFs
+    λ = zeros(model.nDOFs)
+    λ[fr] = transpose(lu(J)) \ Vector{Float64}(dJdu[fr])
+    r = zeros(model.nDOFs)
+    out = zeros(length(seeds))
+    for (j, s) in enumerate(seeds)
+        fill!(r, 0.0)
+        _pdelta_rhs!(r, model, st, s, u)
+        out[j] = dot(λ, r)
+    end
+    return out
+end
+
+"""The checks of `pdelta_tangent` and `pdelta_adjoint`, the exact Jacobian `J` on the free
+DOFs, and the sensitivity state `(ctx, lidx, buf)` their right-hand sides need."""
+function _pdelta_setup(model::Model, u::Vector{Float64}, seeds::AbstractVector{ParameterSeed},
+                       who::String)
     _require_tangent_backend()
     model.processed || throw(ArgumentError("$who: process! the model and run solve_pdelta! first."))
     _check_frames_only(model, who)
@@ -126,24 +172,26 @@ function pdelta_tangent(model::Model, u::Vector{Float64}, seeds::AbstractVector{
     ctx = _SensContext(model.nodes, _sens_elements(model))
     lidx = any(_may_touch_loads, seeds) ? _LoadIndex(model.loads) : nothing
     buf = _FrameKBuffers(typeof(_tangent_number(0.0, 0.0)))
-    rhs = zeros(model.nDOFs, length(seeds))
-    for (j, s) in enumerate(seeds)
-        _foreach_rhs(ctx, lidx, s, u, buf) do gid, v, _
-            @views rhs[gid, j] .+= v                  # dF/dp − (dS/dp) u
-        end
-        idx = _SeedIndex(s)
-        dQ = _dQ_by_element(lidx, s, idx)
-        ks = _touched_elements(ctx, s, "model")
-        for el in keys(dQ)
-            push!(ks, ctx.elem_pos[el])
-        end
-        for k in unique!(sort!(ks))                   # − ∂_p(Kg_e) u_e at fixed u
-            el = ctx.elems[k]::Element
-            _pdelta_dKg_rhs!(rhs, j, el, idx, u, get(dQ, el, nothing), buf)
-        end
+    return J, (ctx = ctx, lidx = lidx, buf = buf)
+end
+
+"""The P-Δ right-hand side of seed `s`, `dF/dp − (dS/dp) u − ∂_p(Kg) u` over all DOFs,
+added into `r` (zeroed by the caller)."""
+function _pdelta_rhs!(r::AbstractVector{Float64}, model::Model, st, s::ParameterSeed,
+                      u::Vector{Float64})
+    ctx, lidx, buf = st.ctx, st.lidx, st.buf
+    _foreach_rhs(ctx, lidx, s, u, buf) do gid, v, _
+        @views r[gid] .+= v                           # dF/dp − (dS/dp) u
     end
-    fr = model.freeDOFs
-    du = zeros(model.nDOFs, length(seeds))
-    du[fr, :] = lu(J) \ rhs[fr, :]
-    return du
+    idx = _SeedIndex(s)
+    dQ = _dQ_by_element(lidx, s, idx)
+    ks = _touched_elements(ctx, s, "model")
+    for el in keys(dQ)
+        push!(ks, ctx.elem_pos[el])
+    end
+    for k in unique!(sort!(ks))                       # − ∂_p(Kg_e) u_e at fixed u
+        el = ctx.elems[k]::Element
+        _pdelta_dKg_rhs!(r, el, idx, u, get(dQ, el, nothing), buf)
+    end
+    return r
 end
