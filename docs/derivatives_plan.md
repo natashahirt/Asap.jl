@@ -252,28 +252,29 @@ TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membra
 
 | Output | Path | N | S | T | L | Pr | α |
 |---|---|---|---|---|---|---|---|
-| u, all DOFs | case | F IT, LS; A IA | F IT, LS, TF; A IA | F IT; A IA | F LS; A BT(2) | F GD¹; A untested | n/a |
-| U, solve DOFs | basis | F GD; A IA² | F BT; A BT | F —³; A —³ | F BT; A BT | F GD; A untested | n/a |
+| u, all DOFs | case | F IT, LS; A IA | F IT, LS, TF; A IA | F IT; A IA | F LS; A BT(2) | F GD¹; A GD (item 10) | n/a |
+| U, solve DOFs | basis | F GD; A IA² | F BT; A BT | F GD³; A GD³ | F BT; A BT | F GD; A GD (item 10) | n/a |
 | `:u` rows | basis | as U (R·dU, no partial) | | | | | n/a |
-| `:reaction` rows | basis | F GD; A GD⁷ | F BT; A GD | F —³; A untested³ | F BT; A GD | F GD; A untested | n/a |
+| `:reaction` rows | basis | F GD; A GD⁷ | F BT; A GD | F GD³; A GD³ | F BT; A GD | F GD; A GD (item 10) | n/a |
 | `:spring_force` rows | basis | F BT (R·dU, plus −dk·u for a `springs` seed); A BT (Rᵀ W through the adjoint, plus the same partial) | same | same | same | same | n/a |
-| member force rows `:P … :Mz` | basis | F GD; A GD | F BT, GD; A GD | n/a (frame row) | F BT, GD; A GD | F GD; A untested | n/a |
-| `:deflection` rows | basis | F GD⁸; A GD | F GD (Bernoulli–Euler and Timoshenko, fixed and released); A GD | n/a | F GD; A GD | F GD; A untested | n/a |
+| member force rows `:P … :Mz` | basis | F GD; A GD | F BT, GD; A GD | n/a (frame row) | F BT, GD; A GD | F GD; A GD (item 10) | n/a |
+| `:deflection` rows | basis | F GD⁸; A GD | F GD (Bernoulli–Euler and Timoshenko, fixed and released); A GD | n/a | F GD; A GD | F GD; A GD (item 10) | n/a |
 | shell rows, k = 0 and k = 1 (A-109) | basis | F GD⁹ (in-plane and out-of-plane); A GD | n/a | F GD; A GD | F GD⁴; A GD | n/a | n/a |
 | `:cut` rows (G-1) | basis | F GD⁹ (in-plane only; a move along ẑ throws); A GD | n/a | F GD; A GD | F GD (AreaLoad pressure); A GD | n/a | n/a |
 | floor stiffness S (`condense_floor`) | — | F FT (horizontal floor, in-plane); A FT | n/a | F FT; A FT | n/a | n/a | F FT (closed form S(1)); A FT |
 | floor load, floor recovery (`condense_floor_load`, `recover_floor_displacements`) | — | **—** | n/a | **—** | **—** | **—** | **—** |
 | modal λᵢ = ωᵢ² (`modal_tangent`, `modal_cluster_tangent`) | — | F/A⁵ ES | F/A ES | F/A ES | n/a (free vibration) | n/a | n/a |
-| mode shapes φᵢ | — | **—** | **—** | **—** | n/a | n/a | n/a |
-| buckling λᵢ (`buckling_tangent`) | case | F/A⁵ ES | F/A ES | n/a (frames only, throws on shells) | F/A ES | untested | n/a |
-| P-Δ u (`pdelta_tangent`, `pdelta_adjoint`) | case | F PS; A PS | F PS; A PS | n/a (frames only) | F PS; A PS | untested | n/a |
+| mode shapes φᵢ (`mode_shape_tangent`) | — | F ES¹³ | F ES (section, ρ, spring) | F ES (thickness, node) | n/a | n/a | n/a |
+| buckling λᵢ (`buckling_tangent`) | case | F/A⁵ ES | F/A ES | n/a (frames only, throws on shells) | F/A ES | F/A ES (item 10) | n/a |
+| P-Δ u (`pdelta_tangent`, `pdelta_adjoint`) | case | F PS; A PS | F PS; A PS | n/a (frames only) | F PS; A PS | F PS; A PS (item 10) | n/a |
 | strip_split loads (`strip_split_tangent`) | — | F SST (cell geometry); A not needed⁶ | n/a | n/a | n/a | n/a | n/a |
 
 1. Through `demand_tangent`'s `:u` rows (basis), equal to the case path on one column (BT
    "agrees with the single-case method").
 2. The single-case adjoint is the basis adjoint on one column (one body since A-44's 0038).
-3. The basis methods accept shell seeds through the same `_foreach_rhs` as the case path,
-   but no basis test has a shell model. To add: a shell case in BT.
+3. Shell seeds on the basis path: dU against central differences of U on the irregular
+   plate of GD (thickness and E, in-plane and all-at-once cases), and the reaction rows
+   there (area F, item 10).
 4. Shell resultants depend on loads only through U (`C = 0` for shell rows): forward and
    adjoint follow from U once the shell rows have their own partial (`dBr/dp`, `dw/dp`).
 5. An eigenvalue derivative is already in adjoint form: one mode against every seed at
@@ -329,7 +330,7 @@ TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membra
 |---|---|---|---|
 | compliance c = Fᵀu | output | N, S, T, L, Pr | done (area F, item 5): `compliance_gradient`, self-adjoint, 2uᵀ dF/dp − uᵀ dK/dp u, no solve; GD against central differences (N, S Bernoulli–Euler and Timoshenko, T, L; Pr untested) |
 | inter-storey drift | output | N, S, T, L, Pr | no row kind: a combination of `:u` rows over the storey height, owned by the engine (Q1, decided 13 Dec 2026) |
-| effective modal mass, participation factor | output | N, S, T, ρ | not computed by `modal_analysis` today; a new function Γᵢ = φᵢᵀMr, Mᵢ = Γᵢ² (mass-normalised φ), ENGINEERING JUDGMENT (the formula is not in the corpus); its derivative needs dφ/dp (Q2, decided) |
+| effective modal mass, participation factor | output | N, S, T, ρ | not computed by `modal_analysis` today; a new function Γᵢ = φᵢᵀMr, Mᵢ = Γᵢ² (mass-normalised φ), ENGINEERING JUDGMENT (the formula is not in the corpus); its derivative needs dφ/dp (Q2, decided): dφ/dp done (`mode_shape_tangent`); Γ waits for the choice of r under a consistent mass (with or without the free–support mass coupling, asked 15 Dec 2026) |
 | shell resultant rows in the recovery map | output | N, T, L | listed above (they feed Wood–Armer and punching) |
 | cut rows (G-1) | output, row kind `:cut` (built, area F) | N, T, L | values `test_cut_rows.jl`; derivatives in both modes (item 4, table above) |
 | spring and support stiffness | parameter | every static output, modal | done (area F, item 8): `ParameterSeed(springs = [spring => dk])`, dK = Diag(dk) on the spring DOFs (`_dK_element(::Spring)`); `:spring_force` rows get −dk·u. Support (restraint) stiffness stays n/a: a restraint is rigid |
@@ -337,7 +338,7 @@ TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membra
 | superimposed mass | parameter | modal outputs | no new input: the engine raises the shell density (ρ + SDL/(g·t)), so it is the ρ seed (Q3, decided). Counted once: in Asap ρ enters the mass only and makes no gravity load, so the raised density is the SDL's *mass* and the static SDL stays an `AreaLoad` (applying it as a load does not count it twice); the engine must not add the same SDL mass again by any other route (a second density raise or nodal masses) |
 | partial-fixity release stiffness | parameter | — | n/a: Asap releases are on or off (`FixedFixed` … `Joist`); no semi-rigid connection exists; Q4 |
 | rigid-link offsets | parameter | lateral path | every sensitivity refuses a factor with links; links are legacy L-7; waits for D-2 (Q5, decided) |
-| HVPs (forward over adjoint) | second order | compliance, drift, deflection | none exist; element kernels are generic in T, nested duals untested |
+| HVPs (forward over adjoint) | second order | compliance, drift, deflection | not built: needs nested duals through every dual entry point; design and cost in §5.4 (decision D-b) |
 
 ### 4.3 Gaps in the order they would be filled (step b), each against central differences
 
@@ -361,3 +362,83 @@ TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membra
     profile seeds on buckling and P-Δ.
 11. HVPs (step c): forward over adjoint for compliance, `:u`-row combinations (drift) and
     deflection rows; checked against differences of the adjoint gradient and for symmetry.
+
+## 5. The boundary: what Asap differentiates and what the engine owns (area F, step d; proposal)
+
+Status: proposal, awaiting the user (decisions D-a and D-b below). Sections 2.3 and 2.4
+item 5 are superseded by this section once decided.
+
+### 5.1 What Asap differentiates
+
+Analysis outputs with respect to model inputs, at the current design, exactly (implicit
+differentiation of the linear, eigen and P-Δ problems; element and load kernels evaluated
+once in dual numbers). One input mechanism: a `ParameterSeed` is a direction in input
+space (node coordinates, frame section E, G, A, Ix, Iy, J, Ay, Az, ρ, shell thickness, E,
+ρ, spring stiffness, load magnitudes and TributaryLoad profiles, the floor factor α), in
+SI numbers. A design variable is a seed or a weighted sum of seeds. One set of
+element-level terms, read in two directions:
+
+| Output | Forward (few seeds) | Adjoint (few outputs, every seed) |
+|---|---|---|
+| u, U (case and basis path) | `displacement_tangent` | `displacement_adjoint` |
+| recovery rows D = R·U + C (every row kind) | `demand_tangent` | `demand_adjoint` |
+| compliance c_b = F_bᵀu_b | (from `demand_tangent`) | `compliance_gradient` (no solve) |
+| floor stiffness S | `condense_floor_tangent` | `condense_floor_adjoint` |
+| modal λᵢ, φᵢ | `mode_shape_tangent` | `modal_tangent` (λ; already adjoint form) |
+| buckling λᵢ | — | `buckling_tangent` (adjoint form) |
+| P-Δ u | `pdelta_tangent` | `pdelta_adjoint` |
+| strip_split loads | `strip_split_tangent` | not needed (few vertices, many loads) |
+
+Refused, loudly: rigid links (until D-2), clustered eigenvalues (only sums,
+`modal_cluster_tangent`), tilted-floor coordinate seeds, seeds along a `:cut` side's
+normal, topology changes (mesh, profile segments opening or closing, member releases).
+
+### 5.2 What the engine owns
+
+- The map from design variables to seeds: a catalogue section's continuous properties
+  (A, I, J as functions of depth or thickness), a layout move as node-coordinate seeds
+  (with area D's fixed-connectivity mesh moves), superimposed mass as a ρ seed (Q3).
+- Derived outputs: drift as `:u`-row combinations over the storey height (Q1); effective
+  modal mass from φ and M (Asap function after the r convention is answered; Q2).
+- Everything after the demands: utilization ratios, code checks, quantities and carbon,
+  the governing-check maximum (active set or KS aggregation), implicit differentiation
+  through the sizing fixed point, and snapping to discrete catalogues.
+- Floor load and floor recovery derivatives, if ever needed (Q6).
+
+### 5.3 D-a: how slot code receives derivatives (§2.3)
+
+Recommended: **the explicit seed API above is the boundary; no ForwardDiff `Dual` method
+on the analysis entry points and no ChainRules rules.** Slot code builds seeds from its
+design variables, calls the tangent (few variables) or adjoint (few outputs) function,
+and applies the chain rule itself (∂objective/∂D from the slot, then `demand_adjoint`
+with W = ∂objective/∂D). Reasons: a `Model` is a mutable Float64 structure, so a `Dual`
+entry point would need a second model type or a copy per call (a second mechanism); the
+seed API already picks the cheaper direction per request, which a `Dual` wrapper hides
+(forward only) and an `rrule` hides the other way (reverse only); and it keeps
+provenance hashes and the factor cache Float64-only with no dispatch at the boundary.
+Cost: slot code writes its own chain rule (one line per output kind with the adjoint).
+Alternative: a ChainRules `rrule` for `demands!` later, only if an AD-driven optimizer
+needs it, built on `demand_adjoint` (no new physics).
+
+### 5.4 D-b: Hessian–vector products (§4.3 item 11)
+
+The plan asks for forward-over-adjoint HVPs for compliance, drift (`:u` combinations) and
+deflection rows. For J = wᵀu with K u = F and seeds j and a direction v:
+
+    H_jv = dλ_vᵀ r_j + λᵀ (∂_v r_j − dK_j du_v),   K λ = w,   K dλ_v = −dK_v λ,
+    r_j = dF_j − dK_j u,  du_v = K⁻¹ r_v,
+
+so one HVP costs two extra back-substitutions on the held factor plus, per seed, the
+second derivative ∂_v r_j of the element terms. That last term is the new part: every
+dual entry (31 `_tangent_number(value, part)` call sites in `sensitivity.jl`,
+`recovery_map.jl`, `eigen_sensitivity.jl`, `pdelta_sensitivity.jl`) builds a first-order
+dual from a Float64 model value, and the scratch types, `::Float64` asserts and
+`Matrix{Float64}` conversions assume first order. Nested duals need the seed index to
+carry the direction v as an inner tag, every call site to lift its value with v's part,
+and the partial extraction to keep the inner dual. The kernels themselves need no change
+(they are generic in T). Estimate: about 300 changed lines across the four files, the
+Float64 path bitwise unchanged (snapshot), each call site covered by a second-order
+kernel test against BigFloat differences, and the HVPs checked against differences of
+the adjoint gradient and for symmetry. Recommended: do it as its own piece after the
+area F merge, since it touches every derivative entry point and its review is separate
+from this one. The alternative is to do it on this branch before hand-back.
