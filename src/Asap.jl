@@ -94,6 +94,7 @@ export Shell
 export remesh_region
 export collapse_degenerate_shells!
 export shell_shape_ok
+export ZoneMap, zone_map, move_zones!
 export get_nodes
 export stress
 export bending_moments, bending_moments!
