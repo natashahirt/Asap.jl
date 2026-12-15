@@ -822,13 +822,13 @@ Timoshenko member in a property Φ reads (its fixed-end forces depend on Φ, `_q
 `_shear_params` reads E, G, Ix, Iy, Ay, Az: slots 1, 2, 4, 5, 7, 8 of `_FRAME_SEED_KEYS`).
 Other seeds on stiffness properties alone, and ρ (mass only), cannot (register A-150)."""
 _may_touch_loads(s::ParameterSeed) = !isempty(s.loads) || any(x -> x[2] != _ZERO3, s.nodes) ||
-    any(x -> _moves_fef(x...), s.frames)
+    any(x -> _moves_fef(x[1], x[2]), s.frames)       # not `x...`: splatting allocates per entry
 
 """Whether section seed `dp` (slots of `_FRAME_SEED_KEYS`) moves the fixed-end forces of
-`el`: only on a Timoshenko member, and only in the slots `_shear_params` reads (E, G,
-Ix, Iy, Ay, Az)."""
+`el`: only on a Timoshenko member (Φ nonzero in either plane: Ix = 0 gives Φy = 0 with
+Φz ≠ 0), and only in the slots `_shear_params` reads (E, G, Ix, Iy, Ay, Az)."""
 _moves_fef(el::Element, dp::NTuple{9, Float64}) =
-    _shear_params(el)[1] != 0 && any(k -> dp[k] != 0, (1, 2, 4, 5, 7, 8))
+    any(!iszero, _shear_params(el)) && any(k -> dp[k] != 0, (1, 2, 4, 5, 7, 8))
 
 """
     _sensitivity_state(model, f, u, seeds) -> (ctx, lidx, buf)

@@ -387,6 +387,20 @@ end
             @test !touches(timo, key)
         end
         @test !any(key -> touches(be, key), Asap._FRAME_SEED_KEYS)
+        # Ix = 0 (allowed, A-34) gives Φy = 0 but Φz ≠ 0: the x–z plane's fixed-end forces
+        # still read Φz, so its seeds still move the load (the check read Φy only)
+        tz = Element(n1, n2, Section(0.01, 200e9, 80e9, 0.0, 3e-5, 2e-6, 7850.0; Ay = 6e-3, Az = 6e-3))
+        process!(Model([n1, n2], [tz], Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, -1.0])]))  # sets L
+        @test Asap._shear_params(tz)[1] == 0 && Asap._shear_params(tz)[2] != 0
+        for key in (:E, :G, :Iy, :Az)
+            @test touches(tz, key)
+        end
+        lidx = Asap._LoadIndex(Asap.AbstractLoad[LineLoad(tz, [0.0, 0.0, -1e3])])
+        @test Asap._touched_loads(lidx, ParameterSeed(frames = [tz => (; Iy = 1.0)])) == [1]
+        # and the check allocates nothing per entry (a splatting form allocated 80 B each)
+        bes = ParameterSeed(frames = [Element(n1, n2, be.section) => (; E = 1.0) for _ in 1:100])
+        Asap._may_touch_loads(bes)
+        @test (@allocated Asap._may_touch_loads(bes)) == 0
     end
 
     @testset "budget: the stored-load check is allocation-free and O(loads)" begin
