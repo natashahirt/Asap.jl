@@ -55,6 +55,7 @@ include("test_helpers.jl")
         include("elements/shell/test_degenerate_shells.jl")
         include("elements/shell/test_mesh_claims.jl")             # area D claims
         include("elements/shell/test_floor_condensation.jl")
+        include("elements/shell/test_zone_move.jl")               # A-191: column-zone move (ring map)
     end
     
     # =========================================================================
