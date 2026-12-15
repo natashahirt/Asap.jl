@@ -75,9 +75,49 @@ function ShellPatch(
 end
 
 """
-    _patch_outline_lines(patches, boundary_pts, holes) -> Vector{Vector{Tuple{Float64,Float64}}}
+    ShellRegion(vertices; id, family, holes = [])
 
-The part of every patch outline that lies inside the slab, as two-point polylines for
+A design region of a shell mesh (0037 D220): a column or middle strip, a panel, a bay,
+a cell, a column face or head outline, a d/2 critical section, the slab edge band. A
+polygon in plan (m, either orientation) with optional holes, an `id`, and the `family`
+it tiles with (`:strips`, `:panels`, …). Pass regions to [`Shell`](@ref) (or
+[`remesh_region`](@ref)) and their outlines become mesh edges, as patch outlines do;
+[`region_triangles`](@ref) gives each family's region of every triangle and checks
+D220's four assertions. A region changes no section.
+
+A family tiles the slab, so a family of head zones includes the rest of the slab as
+one region with the heads as its holes, and every region over a slab hole has that
+hole as a region hole.
+
+Vertices are matched by coordinates, not by id as D220's text has it: an outline vertex
+within the snap tolerance of the slab outline or of another line is moved onto it
+(`_snap_line_vertices`, 1e-7 × the outline's diagonal; user, 12 Dec 2026, area D Q1).
+"""
+struct ShellRegion
+    vertices::Vector{Tuple{Float64, Float64}}
+    holes::Vector{Vector{Tuple{Float64, Float64}}}
+    id::Symbol
+    family::Symbol
+    function ShellRegion(vertices::Vector{NTuple{2, Float64}}; id::Symbol, family::Symbol,
+                         holes::Vector = Vector{NTuple{2, Float64}}[])
+        loops = vcat([vertices], [Tuple{Float64, Float64}[(Float64(p[1]), Float64(p[2])) for p in h] for h in holes])
+        for (k, l) in enumerate(loops)
+            x0, y0 = minimum(first, l), minimum(last, l)
+            _check_polygon([(p[1] - x0, p[2] - y0) for p in l],
+                           k == 1 ? "ShellRegion $id ($family)" : "ShellRegion $id ($family) hole $(k - 1)")
+        end
+        return new(vertices, loops[2:end], id, family)
+    end
+end
+
+"""Every closed loop of a region: its outline, then its holes."""
+_region_loops(r::ShellRegion) = vcat([r.vertices], r.holes)
+
+"""
+    _outline_lines(loops, boundary_pts, holes) -> Vector{Vector{Tuple{Float64,Float64}}}
+
+The part of every closed loop of `loops` (patch outlines, region outlines and their
+holes) that lies inside the slab, as two-point polylines for
 the constrained-line path. Each outline edge is cut where it crosses the outer boundary
 or a hole edge; a piece is kept when its midpoint is strictly inside the slab (not on
 the boundary, not in or on a hole). With these pieces as mesh edges, every triangle is
@@ -85,16 +125,15 @@ wholly inside or wholly outside each patch, so `_apply_patches!`'s centroid test
 exactly the patch area (register A-59: without them the tagged area was 0–1.33 × the
 patch on a column-head mesh).
 """
-function _patch_outline_lines(
-    patches::Vector{ShellPatch},
+function _outline_lines(
+    outlines::Vector{Vector{Tuple{Float64, Float64}}},
     boundary_pts::Vector{Tuple{Float64, Float64}},
     holes::Vector;
     tol::Float64 = 1e-6
 )
     loops = vcat([boundary_pts], holes)
     out = Vector{Tuple{Float64, Float64}}[]
-    for patch in patches
-        v = patch.vertices
+    for v in outlines
         n = length(v)
         for i in 1:n
             a, b = v[i], v[mod1(i + 1, n)]
@@ -140,24 +179,25 @@ end
 """
     _split_at_crossings(patch_lines, lines) -> (patch_lines, lines)
 
-Both sets with a vertex added wherever a patch outline piece crosses a constrained
-line or another patch's piece at a point interior to either (a beam line through a
-column or one of its corners, two overlapping patches). The constrained triangulation needs a vertex at
-every crossing of two constrained segments.
+Both sets with a vertex added wherever two constrained segments cross at a point
+interior to either: a patch outline piece and a line (a beam line through a column or
+one of its corners), two patches' pieces (overlapping patches), or two lines. The
+constrained triangulation needs a vertex at every crossing of two constrained
+segments; without one, two caller lines crossing lost part or all of one of them
+from the mesh (area D: 0 of 4.47 m with refinement).
 """
 function _split_at_crossings(
     patch_lines::Vector{Vector{Tuple{Float64, Float64}}},
     lines::Vector{Vector{Tuple{Float64, Float64}}};
     tol::Float64 = 1e-9
 )
-    isempty(patch_lines) && return patch_lines, lines
     all_lines = vcat(patch_lines, lines)
     np = length(patch_lines)
     cuts = [[Float64[] for _ in 1:(length(l) - 1)] for l in all_lines]
-    for i in 1:np, si in 1:(length(all_lines[i]) - 1)
+    for i in eachindex(all_lines), si in 1:(length(all_lines[i]) - 1)
         a, b = all_lines[i][si], all_lines[i][si + 1]
-        for j in (i + 1):length(all_lines), sj in 1:(length(all_lines[j]) - 1)
-            c, d = all_lines[j][sj], all_lines[j][sj + 1]
+        for j in i:length(all_lines), sj in (j == i ? si + 1 : 1):(length(all_lines[j]) - 1)
+            c, d = all_lines[j][sj], all_lines[j][sj + 1]     # a polyline crossing itself too
             t = _segment_crossing_t(a, b, c, d)
             u = _segment_crossing_t(c, d, a, b)
             # Each side is cut on its own: a crossing at one segment's end (a line
@@ -282,6 +322,156 @@ function _snap_line_vertices(lines::Vector{Vector{Tuple{Float64, Float64}}}, loo
 end
 
 """
+    _check_shell_input(outline, holes, lines, patches, tol; what = "Shell")
+
+Throw an `ArgumentError` naming the input when the geometry given to `Shell` or
+[`remesh_region`](@ref) (`what`, which starts each message) is not one the
+mesher meshes as given (register A-66: before, some died on a bare
+DelaunayTriangulation error and some were meshed wrong without an error). In plan
+coordinates (m), `tol` the snap tolerance ([`_geom_length_tol`](@ref)):
+
+- a non-finite coordinate in a line or patch (a hole's is caught by
+  [`_check_polygon`](@ref), a Node's by its constructor);
+- a hole that is not a simple polygon, or that is not inside the outline (a hole
+  crossing the outline was ignored; one wholly outside died in `DT`);
+- two holes that overlap or nest (their union was not removed);
+- a constrained line not inside the slab: a piece outside the outline or inside a
+  hole (its vertices outside were dropped and the line broken there);
+- a patch with no part inside the slab.
+
+A hole or line may touch the outline or a hole edge.
+"""
+function _check_shell_input(outline, holes, lines, patches, tol::Float64; what::String = "Shell")
+    finite(p) = isfinite(p[1]) && isfinite(p[2])
+    for (k, l) in enumerate(lines), v in l
+        finite(v) || throw(ArgumentError("$what: constrained line $k has a non-finite vertex: $l"))
+    end
+    for pa in patches, v in pa.vertices
+        finite(v) || throw(ArgumentError("$what: patch $(pa.id) has a non-finite vertex: $(pa.vertices)"))
+    end
+    on(p, loop) = _is_on_boundary_edge(p, loop, tol)
+    in_or_on(p, loop) = _point_in_polygon(p, loop) || on(p, loop)
+    strictly_in(p, loop) = _point_in_polygon(p, loop) && !on(p, loop)
+    in_slab(p) = in_or_on(p, outline) && !any(h -> strictly_in(p, h), holes)
+    loops = vcat([outline], holes)
+    pieces(a, b) = _piece_midpoints(a, b, loops)
+    for (i, h) in enumerate(holes)
+        x0, y0 = minimum(first, h), minimum(last, h)
+        _check_polygon([(p[1] - x0, p[2] - y0) for p in h], "$what hole $i")
+        for j in eachindex(h), m in pieces(h[j], h[mod1(j + 1, length(h))])
+            in_or_on(m, outline) || throw(ArgumentError(
+                "$what: hole $i is not inside the outline (its edge passes $m m, outside): $h"))
+            for (k, g) in enumerate(holes)
+                k != i && strictly_in(m, g) && throw(ArgumentError(
+                    "$what: holes $i and $k overlap (hole $i's edge passes $m m, inside hole $k); " *
+                    "pass their union as one hole"))
+            end
+        end
+    end
+    for (k, l) in enumerate(lines), s in 1:(length(l) - 1), m in pieces(l[s], l[s + 1])
+        in_slab(m) || throw(ArgumentError(
+            "$what: constrained line $k, segment $(l[s]) → $(l[s + 1]) m, leaves the slab " *
+            "(it passes $m m, outside the outline or inside a hole)"))
+    end
+    for pa in patches
+        isempty(_outline_lines([pa.vertices], outline, holes)) &&
+            !_point_in_polygon(outline[1], pa.vertices) && throw(ArgumentError(
+            "$what: patch $(pa.id) has no part inside the slab: $(pa.vertices)"))
+    end
+    return nothing
+end
+
+"""
+    _piece_midpoints(a, b, loops) -> Vector{Tuple{Float64,Float64}}
+
+Midpoints of the pieces of segment a–b between its crossings with the edges of the
+closed `loops`. Each piece is wholly inside, wholly outside or along each loop, so
+its midpoint classifies it.
+"""
+function _piece_midpoints(a, b, loops)
+    ts = [0.0, 1.0]
+    for loop in loops, j in eachindex(loop)
+        t = _segment_crossing_t(a, b, loop[j], loop[mod1(j + 1, length(loop))])
+        0 < t < 1 && push!(ts, t)
+    end
+    sort!(ts)
+    return [(a[1] + (ts[i] + ts[i + 1]) / 2 * (b[1] - a[1]), a[2] + (ts[i] + ts[i + 1]) / 2 * (b[2] - a[2]))
+            for i in 1:(length(ts) - 1)]
+end
+
+"""
+    _check_patch_nesting(patches)
+
+Throw, naming both, when two patches overlap without one containing the other (some
+of one's outline strictly inside the other and some strictly outside), or are the
+same polygon. Nested and disjoint patches (touching allowed) pass: a triangle in
+several takes the smallest ([`_apply_patches!`](@ref)). User decision, 12 Dec 2026
+(area D, A-65(a)).
+"""
+function _check_patch_nesting(patches::Vector{ShellPatch})
+    for i in eachindex(patches), j in eachindex(patches)
+        i == j && continue
+        a, b = patches[i].vertices, patches[j].vertices
+        tol = _geom_length_tol((a, b))
+        ins = outs = 0
+        for k in eachindex(a), m in _piece_midpoints(a[k], a[mod1(k + 1, length(a))], (b,))
+            _is_on_boundary_edge(m, b, tol) && continue
+            _point_in_polygon(m, b) ? (ins += 1) : (outs += 1)
+        end
+        ins > 0 && outs > 0 && throw(ArgumentError(
+            "patches $(patches[i].id) and $(patches[j].id) overlap without one containing the other " *
+            "($(patches[i].vertices) and $(patches[j].vertices)); a triangle in both would have no " *
+            "one section. Nest them or keep them apart"))
+        i < j && ins == outs == 0 && throw(ArgumentError(
+            "patches $(patches[i].id) and $(patches[j].id) are the same polygon $(patches[i].vertices)"))
+    end
+    return nothing
+end
+
+"""
+    _split_lines_at_points(lines, pts, tol) -> lines
+
+`lines` with a vertex inserted, at the point's own coordinates, wherever a point of
+`pts` (the caller's Nodes) is within `tol` of a segment's interior. A Node is never
+moved; the line takes a kink of at most `tol`. Without it a Node 1e-9 m off a
+constrained segment made Ruppert refinement split down to that gap and
+DelaunayTriangulation died ("set must be non-empty", register A-66).
+"""
+function _split_lines_at_points(lines::Vector{Vector{Tuple{Float64, Float64}}}, pts, tol::Float64)
+    isempty(pts) && return lines
+    return map(lines) do l
+        out = [l[1]]
+        for s in 1:(length(l) - 1)
+            a, b = l[s], l[s + 1]
+            dx, dy = b[1] - a[1], b[2] - a[2]
+            L2 = dx * dx + dy * dy
+            hits = Tuple{Float64, Tuple{Float64, Float64}}[]
+            for p in pts
+                L2 > 0 || break
+                t = ((p[1] - a[1]) * dx + (p[2] - a[2]) * dy) / L2
+                d = hypot(p[1] - a[1] - t * dx, p[2] - a[2] - t * dy)
+                d <= tol && hypot(p[1] - a[1], p[2] - a[2]) > tol &&
+                    hypot(p[1] - b[1], p[2] - b[2]) > tol && 0 < t < 1 && push!(hits, (t, p))
+            end
+            append!(out, last.(sort!(hits)))
+            push!(out, b)
+        end
+        out
+    end
+end
+
+"""
+    _canonical_lines(lines) -> Vector{Vector{Tuple{Float64,Float64}}}
+
+`lines` each run from its smaller end (lexicographic) and sorted, so the mesh does
+not depend on their order or direction: the points cut along a segment
+(`_split_constrained_lines`) are computed from its first end, and points within the
+merge tolerance keep the first one added.
+"""
+_canonical_lines(lines::Vector{Vector{Tuple{Float64, Float64}}}) =
+    sort!([l[end] < l[1] ? reverse(l) : l for l in lines])
+
+"""
     _add_constrained_line_geometry!(all_points, lines, boundary_pts) -> Set{Tuple{Int,Int}}
 
 Add interior constrained-line polyline vertices to the mesh point list and
@@ -393,8 +583,8 @@ end
     _split_constrained_lines(lines, h) -> Vector{Vector{Tuple{Float64,Float64}}}
 
 Each polyline with every segment cut into equal pieces no longer than `h`, so the
-grid mesh (Strategy B, which drops grid points on a constrained segment) has nodes
-along the line and not only at its vertices. A segment within 1e-9·h of a whole
+mesh (`Shell`'s Ruppert seed; `remesh_region`'s grid, which drops grid points near a
+constrained segment) has nodes along the line and not only at its vertices. A segment within 1e-9·h of a whole
 number of `h` is not cut again, so a line the caller already sampled at `h` is
 returned unchanged.
 """
@@ -420,27 +610,128 @@ end
 """
     _apply_patches!(shells, patches)
 
-Reassign section properties for shell elements whose centroids lie inside a patch.
+Give each triangle inside a patch that patch's section and id; a triangle inside
+nested patches takes the smallest (a column patch inside a drop panel), whatever the
+order of `patches` (user decision, 12 Dec 2026, area D, A-65(a): it was the first
+listed, so a column listed after its drop panel got the drop panel's section).
+Partly overlapping patches throw ([`_check_patch_nesting`](@ref)). A triangle's centroid
+decides, which is exact because patch outlines are mesh edges.
 """
 function _apply_patches!(shells::Vector{ShellTri3}, patches::Vector{ShellPatch})
     isempty(patches) && return shells
-
+    _check_patch_nesting(patches)
+    by_size = sort(patches; by = p -> abs(_polygon_area(p.vertices)))
     for shell in shells
         cx = sum(n.position[1] for n in shell.nodes) / 3.0
         cy = sum(n.position[2] for n in shell.nodes) / 3.0
-
-        for patch in patches
-            if _point_in_polygon((cx, cy), patch.vertices)
-                shell.thickness = patch.section.thickness
-                shell.E = patch.section.E
-                shell.ν = patch.section.ν
-                shell.ρ = patch.section.ρ
-                shell.id = patch.id
-                break  # first matching patch wins
-            end
-        end
+        k = findfirst(p -> _point_in_polygon((cx, cy), p.vertices), by_size)
+        k === nothing && continue
+        patch = by_size[k]
+        shell.thickness = patch.section.thickness
+        shell.E = patch.section.E
+        shell.ν = patch.section.ν
+        shell.ρ = patch.section.ρ
+        shell.id = patch.id
     end
-
     return shells
 end
 
+
+"""
+    region_triangles(shells, regions::Vector{ShellRegion}) -> Dict{Symbol, Vector{Int}}
+
+For each region family, the region of every triangle: `out[family][e]` is the index
+in `regions` of the family's region holding `shells[e]`. Re-runnable after nodes move
+or a zone is remeshed. A triangle is classified by its three vertices, not its centroid
+(0037 D220): inside when one vertex is strictly inside the region, outside when one is
+strictly outside, and by its centroid only when all three are on the region's outline
+(then, with no crossing, the centroid is strictly on one side).
+
+Throws an `ArgumentError` naming the region and family unless 0037 D220's four
+assertions hold, each to 1e-9 relative (D220) plus the snap allowance below:
+
+1. the region's outline (and holes) is a chain of mesh edges: the mesh edges on it
+   total its perimeter. Checked first: it means no outline passes through a triangle,
+   which is what makes the vertex classification exact (a triangle with two vertices
+   on the outline and one outside can still overlap the region when the outline is
+   not a mesh edge);
+2. no triangle crosses it (a vertex strictly inside and another strictly outside).
+   On a conforming mesh this follows from 1; it guards a non-conforming input;
+3. its triangles' area equals its polygon area;
+4. its family tiles the mesh: every triangle is in exactly one of the family's regions.
+
+Vertices are matched by coordinates, not by id as D220's text has it (user, 12 Dec 2026,
+area D Q1), within the snap tolerance [`_GEOM_RTOL`](@ref) × the mesh's plan diagonal,
+the same tolerance by which [`Shell`](@ref) moved region vertices onto the slab outline,
+other lines and caller Nodes. So assertions 1 and 3 also allow what that snap can move:
+2·tol per outline edge on the perimeter, perimeter × tol on the area. Plan coordinates:
+the mesh is a level floor.
+
+A family tiles the *slab*: where the slab has a hole, the family's regions have it too
+(as a region hole), or assertion 3 fails.
+"""
+function region_triangles(shells::Vector{ShellTri3}, regions::Vector{ShellRegion})
+    isempty(shells) && throw(ArgumentError("region_triangles: no shells"))
+    xy(n) = (n.position[1], n.position[2])
+    xlo, xhi = extrema(n.position[1] for s in shells for n in s.nodes)
+    ylo, yhi = extrema(n.position[2] for s in shells for n in s.nodes)
+    tol = _GEOM_RTOL * hypot(xhi - xlo, yhi - ylo)
+    plan_area(s) = abs(_plan_twice_area(s)) / 2
+    # Distinct mesh edges.
+    seen = Set{Tuple{UInt, UInt}}()
+    edges = Tuple{NTuple{2, Float64}, NTuple{2, Float64}}[]
+    for s in shells, (i, j) in ((1, 2), (2, 3), (3, 1))
+        k = minmax(objectid(s.nodes[i]), objectid(s.nodes[j]))
+        k in seen || (push!(seen, k); push!(edges, (xy(s.nodes[i]), xy(s.nodes[j]))))
+    end
+    out = Dict{Symbol, Vector{Int}}()
+    for (ri, r) in enumerate(regions)
+        loops = _region_loops(r)
+        name = "region_triangles: region $(r.id) (family $(r.family))"
+        on(p) = any(l -> _is_on_boundary_edge(p, l, tol), loops)
+        side(p) = on(p) ? 0 : (_point_in_polygon(p, loops[1]) && !any(h -> _point_in_polygon(p, h), loops[2:end])) ? 1 : -1
+        bx = (minimum(first, loops[1]) - tol, maximum(first, loops[1]) + tol)
+        by = (minimum(last, loops[1]) - tol, maximum(last, loops[1]) + tol)
+        outside_box(p) = !(bx[1] <= p[1] <= bx[2] && by[1] <= p[2] <= by[2])
+        perimeter = sum(l -> sum(k -> hypot(l[mod1(k + 1, length(l))][1] - l[k][1], l[mod1(k + 1, length(l))][2] - l[k][2]),
+                                 eachindex(l)), loops)
+        L = 0.0
+        for (a, b) in edges
+            (outside_box(a) || outside_box(b)) && continue
+            on(a) && on(b) && on(((a[1] + b[1]) / 2, (a[2] + b[2]) / 2)) && (L += hypot(b[1] - a[1], b[2] - a[2]))
+        end
+        nedges = sum(length, loops)
+        abs(L - perimeter) <= 1e-9 * perimeter + 2 * nedges * tol || throw(ArgumentError(
+            "$name: mesh edges on its outline total $L m, its outline $perimeter m; the outline is not " *
+            "a chain of mesh edges (assertion 1)"))
+        fam = get!(() -> zeros(Int, length(shells)), out, r.family)
+        A = 0.0
+        for (e, s) in enumerate(shells)
+            any(n -> outside_box(xy(n)), s.nodes) && all(n -> outside_box(xy(n)) || side(xy(n)) < 0, s.nodes) && continue
+            sides = map(n -> side(xy(n)), s.nodes)
+            if any(==(1), sides) && any(==(-1), sides)
+                throw(ArgumentError("$name: triangle $e with nodes at $([n.position for n in s.nodes]) m " *
+                                    "crosses the region's outline (assertion 2)"))
+            end
+            inside = any(==(1), sides) ? true : any(==(-1), sides) ? false :
+                side(((xy(s.nodes[1])[1] + xy(s.nodes[2])[1] + xy(s.nodes[3])[1]) / 3,
+                      (xy(s.nodes[1])[2] + xy(s.nodes[2])[2] + xy(s.nodes[3])[2]) / 3)) == 1
+            inside || continue
+            fam[e] == 0 || throw(ArgumentError(
+                "$name: triangle $e is also in region $(regions[fam[e]].id) of the same family; " *
+                "a family's regions may not overlap (assertion 4)"))
+            fam[e] = ri
+            A += plan_area(s)
+        end
+        target = abs(_polygon_area(loops[1])) - sum(h -> abs(_polygon_area(h)), loops[2:end]; init = 0.0)
+        abs(A - target) <= 1e-9 * target + perimeter * tol || throw(ArgumentError(
+            "$name: its triangles cover $A m², its polygon $target m² (assertion 3)"))
+    end
+    for (family, fam) in out
+        e = findfirst(==(0), fam)
+        e === nothing || throw(ArgumentError(
+            "region_triangles: family $family does not tile the mesh: triangle $e with nodes at " *
+            "$([n.position for n in shells[e].nodes]) m is in none of its regions (assertion 4)"))
+    end
+    return out
+end

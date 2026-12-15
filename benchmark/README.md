@@ -52,6 +52,7 @@ Commit a new `baseline.json` only with a change that is meant to move the number
 | kernels | `global_K!` per release type, `R!` (frame, shell), `global_K!`/`process!` (ShellTri3) | one element |
 | shell | `process!`, `factorize!`, back-substitution; `recovery_map` and `demands!` for every resultant of every shell (57,600 rows) over the 36-cell unit basis (A-8 pieces 4–5) | 60×60 plate, 7200 ShellTri3 (nova e6c6 floors: 6423–16162) |
 | floor | `condense_floor` | 4608 membrane triangles, 25 retained nodes |
+| mesh | `Shell` (Ruppert path: column Nodes, patches, a core opening, refinement) | the U-8 condensation floor: 48 × 32 m, ~32,000 ShellTri3 |
 | derivatives | `displacement_tangent` (10 seeds), `displacement_adjoint` (1000 seeds) | the solved frame |
 | lowrank | `changed_solve` (one member removed), `change_ranking` (every member's removal, one output) (proposal 0039) | the solved frame |
 | modal | `modal_analysis(; n_modes = 10)`; `modal_tangent` (modes 1-3, 5 seeds) | 5×5×4 frame, 864 free DOFs (dense eigensolve) |

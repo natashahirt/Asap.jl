@@ -79,15 +79,29 @@ _tagged_area(shells, id) = sum((_tri_area(s) for s in shells if s.id == id); ini
         end
     end
 
-    @testset "two overlapping patches" begin
-        # First match wins: :a keeps its whole area, :b the part outside :a.
+    @testset "nested patches: the smallest wins, in either order; a partial overlap throws" begin
+        # User decision, 12 Dec 2026 (area D, A-65(a)). Before, the first listed won:
+        # a column listed after its drop panel got the drop panel's section (0 area).
+        col = ShellPatch(3.0, 2.5, 0.6, 0.4, stiff; id = :col)
+        drop = ShellPatch(3.05, 2.45, 2.0, 1.6, stiff; id = :drop)
+        for h in (0.3, 0.17), refine in (nothing, 0.08), ps in ([col, drop], [drop, col])
+            shells = Shell(corners(), sec; interior_patches = ps,
+                           target_edge_length = h, refinement_edge_length = refine)
+            @test _tagged_area(shells, :col) ≈ 0.6 * 0.4 rtol = 1e-9
+            @test _tagged_area(shells, :drop) ≈ 2.0 * 1.6 - 0.6 * 0.4 rtol = 1e-9
+        end
         a = ShellPatch(3.0, 2.5, 0.6, 0.4, stiff; id = :a)
         b = ShellPatch(3.25, 2.65, 0.5, 0.5, stiff; id = :b)
-        for h in (0.3, 0.17), refine in (nothing, 0.08)
-            shells = Shell(corners(), sec; interior_patches = [a, b],
-                           target_edge_length = h, refinement_edge_length = refine)
-            @test _tagged_area(shells, :a) ≈ 0.6 * 0.4 rtol = 1e-9
-            @test _tagged_area(shells, :b) ≈ 0.5 * 0.5 - 0.3 * 0.3 rtol = 1e-9
+        for ps in ([a, b], [b, a])
+            @test_throws r"patches (a and b|b and a) overlap without one containing the other" Shell(
+                corners(), sec; interior_patches = ps, target_edge_length = 0.3)
         end
+        @test_throws "are the same polygon" Shell(corners(), sec; target_edge_length = 0.3,
+            interior_patches = [a, ShellPatch(3.0, 2.5, 0.6, 0.4, stiff; id = :a2)])
+        # Touching patches (a shared edge) are disjoint: each keeps its area.
+        c = ShellPatch(3.6, 2.5, 0.6, 0.4, stiff; id = :c)
+        shells = Shell(corners(), sec; interior_patches = [a, c], target_edge_length = 0.3)
+        @test _tagged_area(shells, :a) ≈ 0.24 rtol = 1e-9
+        @test _tagged_area(shells, :c) ≈ 0.24 rtol = 1e-9
     end
 end

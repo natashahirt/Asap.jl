@@ -155,8 +155,14 @@ end
                                                  constrained_lines = [[(1.0, 1.0), (1.25, 0.0)]])
         # Both ends inside the notched chain, the segment between them leaves it.
         notch = _chain([(0.0, 0.0), (0.0, 2.3), (1.1, 2.3), (1.1, 0.9), (2.7, 1.2), (2.4, 0.0)], 5)
-        @test_throws "crosses or touches chain segment" remesh_region(notch, sec;
+        @test_throws "leaves the slab" remesh_region(notch, sec;
             target_edge_length = 0.3, min_angle = amin, constrained_lines = [[(0.5, 2.0), (2.5, 1.0)]])
+        # A line wholly outside the chain was dropped without an error, and a
+        # non-finite vertex died on an InexactError (area D, A-66).
+        @test_throws "leaves the slab" remesh_region(chain, sec;
+            target_edge_length = 0.3, min_angle = amin, constrained_lines = [[(3.0, 1.0), (4.0, 1.0)]])
+        @test_throws "non-finite vertex" remesh_region(chain, sec;
+            target_edge_length = 0.3, min_angle = amin, constrained_lines = [[(1.0, 1.0), (NaN, 1.0)]])
         # Inside the same chain the line is kept whole.
         inner = [(0.3, 0.3), (1.5, 0.6), (2.2, 0.4)]
         shells = remesh_region(notch, sec; target_edge_length = 0.3, min_angle = amin, constrained_lines = [inner])

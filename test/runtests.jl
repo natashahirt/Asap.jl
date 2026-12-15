@@ -51,6 +51,7 @@ include("test_helpers.jl")
         include("elements/shell/test_remesh_region.jl")          # A-61 A3
         include("elements/shell/test_mesh_near_coincident.jl")
         include("elements/shell/test_degenerate_shells.jl")
+        include("elements/shell/test_mesh_claims.jl")             # area D claims
         include("elements/shell/test_floor_condensation.jl")
     end
     
@@ -66,6 +67,7 @@ include("test_helpers.jl")
         include("loads/test_area_load.jl")
         include("loads/test_strip_split.jl")
         include("loads/test_strip_split_tangent.jl")
+        include("loads/test_strip_split_claims.jl")      # area E: hand L with a hole, P6 invariance
         include("loads/test_axial_element_loads.jl")
         include("loads/test_eccentric_element_loads.jl")
         include("loads/test_vertical_deflection.jl")

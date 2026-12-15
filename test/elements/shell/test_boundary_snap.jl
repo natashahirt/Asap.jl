@@ -50,7 +50,7 @@ _mesh_nodes(shells) = unique(Tuple(nd.position) for s in shells for nd in s.node
     # triangulator is given, which the snap does not set; its area is checked above.)
     @testset "input order does not change the snap" begin
         patches = [ShellPatch(v, stiff; id = :col_patch) for v in BS_PATCHES]
-        lines = vcat([collect(s) for s in BS_SEAMS], Asap._patch_outline_lines(patches, BS_OUTLINE, []))
+        lines = vcat([collect(s) for s in BS_SEAMS], Asap._outline_lines([p.vertices for p in patches], BS_OUTLINE, []))
         @test Set(Asap._snap_line_vertices(lines, [BS_OUTLINE])) ==
               Set(Asap._snap_line_vertices(reverse(lines), [BS_OUTLINE]))
         triangles(sh) = sort([Tuple(sort([Tuple(nd.position) for nd in s.nodes])) for s in sh])

@@ -38,6 +38,25 @@ function frame_grid(nx, ny, nz; ρ = 7850.0u"kg/m^3", lateral = 1e3u"N", gravity
     return Model(nodes, els, vec(loads))
 end
 
+"""
+The U-8 condensation-size floor (asap_review_plan.md §1 U-8: about 32,000 ShellTri3):
+a 48 × 32 m slab with a 6.2 × 4.6 m core opening and 8 × 4 bays of columns (each an
+interior Node and a 0.6 m stiff patch), meshed by `Shell` at 0.42 m, refined to 0.15 m
+at the columns (Ruppert path). Returns the Shell arguments; the mesh is built per sample.
+"""
+function u8_floor_inputs(; Lx = 48.0, Ly = 32.0, nx = 8, ny = 4)
+    sec = ShellSection(0.25, 30e9, 0.2; ρ = 2400.0)
+    stiff = ShellSection(0.25, 3e12, 0.2; ρ = 2400.0)
+    corners = [Node([x, y, 0.0], :pinned) for (x, y) in ((0.0, 0.0), (Lx, 0.0), (Lx, Ly), (0.0, Ly))]
+    cols = [Node([i * Lx / nx, j * Ly / ny, 0.0], :free) for i in 1:(nx - 1), j in 1:(ny - 1)][:]
+    filter!(n -> !(abs(n.position[1] - Lx / 2) < 4 && abs(n.position[2] - Ly / 2) < 3), cols)
+    patches = [ShellPatch(n.position[1], n.position[2], 0.6, 0.6, stiff) for n in cols]
+    core = [[(Lx / 2 - 3.1, Ly / 2 - 2.3), (Lx / 2 + 3.1, Ly / 2 - 2.3),
+             (Lx / 2 + 3.1, Ly / 2 + 2.3), (Lx / 2 - 3.1, Ly / 2 + 2.3)]]
+    return corners, sec, (target_edge_length = 0.42, refinement_edge_length = 0.15,
+                          interior_nodes = cols, interior_patches = patches, holes = core)
+end
+
 """Membrane-only floor plate, 0.25 m mesh, 2n² triangles; retained nodes on a 5 × 5 grid.
 `floor_mesh(48)` has 4608 triangles and 25 retained nodes."""
 function floor_mesh(n)
@@ -164,6 +183,11 @@ let
     SUITE["floor"] = BenchmarkGroup()
     SUITE["floor"]["condense_floor"] = @benchmarkable condense_floor($shells, $retained)
 
+    # ---- mesh (U-8 floor, about 32,000 ShellTri3) -----------------------------
+    corners, msec, mkw = u8_floor_inputs()
+    SUITE["mesh"] = BenchmarkGroup()
+    SUITE["mesh"]["Shell(U-8 floor)"] = @benchmarkable Shell($corners, $msec; $mkw...)
+
     # ---- strip_split, one axis (A-47 3b-1): a 6 × 8 m bay and a concave 10-gon ------
     bsec = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-4u"m^4", 5e-5u"m^4", 2e-5u"m^4", 7850.0u"kg/m^3")
     function cell(xy)
@@ -195,6 +219,32 @@ let
         ax = [(cosd(25.0), sind(25.0)), (-sind(25.0), cosd(25.0))]
         SUITE["tributary"]["strip_split(L, free edge, two holes, two axes)"] =
             @benchmarkable strip_split($xy, $beams, $ax, $types, 4.0e3; holes = $holes)
+    end
+    # ---- one U-8 floor (20 × 20 bays of 4 m × 5 m, as `frame_grid`): every cell split
+    # two ways as the engine does, perimeter edges :discontinuous, the rest :continuous;
+    # and its geometry tangent for a seed that stretches the floor along x ---------------
+    let nb = 20
+        gn = [Node([4.0i * u"m", 5.0j * u"m", 3.0u"m"], :free) for i in 0:nb, j in 0:nb]
+        hb = [Element(gn[i, j], gn[i + 1, j], bsec) for i in 1:nb, j in 1:(nb + 1)]
+        vb = [Element(gn[i, j], gn[i, j + 1], bsec) for i in 1:(nb + 1), j in 1:nb]
+        xy(n) = (n.position[1], n.position[2])
+        ax = [(1.0, 0.0), (0.0, 1.0)]
+        cells = [([xy(gn[i, j]), xy(gn[i + 1, j]), xy(gn[i + 1, j + 1]), xy(gn[i, j + 1])],
+                  [hb[i, j], vb[i + 1, j], hb[i, j + 1], vb[i, j]],
+                  [j == 1 ? :discontinuous : :continuous, i == nb ? :discontinuous : :continuous,
+                   j == nb ? :discontinuous : :continuous, i == 1 ? :discontinuous : :continuous],
+                  [gn[i, j], gn[i + 1, j], gn[i + 1, j + 1], gn[i, j + 1]]) for i in 1:nb, j in 1:nb]
+        floor_split(cells) = [strip_split(o, b, ax, t, 4.0e3) for (o, b, t, _) in cells]
+        dx(n) = n.position[1] / (4.0nb)                     # d(x)/dp of a node: the stretch
+        function floor_tangent(cells, splits)
+            for ((o, b, t, ns), sp) in zip(cells, splits)
+                strip_split_tangent(sp, o, [(dx(n), 0.0) for n in ns], b, ax, t;
+                                    nodes = [n => (dx(n), 0.0, 0.0) for n in ns])
+            end
+        end
+        SUITE["tributary"]["strip_split(20x20 floor, two axes)"] = @benchmarkable $floor_split($cells)
+        SUITE["tributary"]["strip_split_tangent(20x20 floor)"] =
+            @benchmarkable $floor_tangent($cells, splits) setup = (splits = $floor_split($cells))
     end
 
     # ---- implicit derivatives on the solved frame --------------------------------

@@ -22,6 +22,31 @@ function _mesh_rng()
 end
 
 """
+    _triangulate(points, curves, segments) -> (tri, inv)
+
+Constrained Delaunay triangulation (`DT.triangulate`) of `points` with boundary
+`curves` (closed index chains, nested as `DT` reads them) and constrained `segments`
+(index pairs), that does not depend on the order of the points. A point set with four or more points on one circle (any grid) has more
+than one Delaunay triangulation, and which one `DT` returns depends on the insertion
+order, so the points are triangulated in lexicographic order (where a curve starts
+then makes no difference; checked by test_mesh_claims.jl). Point `i` of the input is
+point `inv[i]` of `tri`.
+"""
+function _triangulate(points::Vector{Tuple{Float64, Float64}}, curves, segments)
+    perm = sortperm(points)
+    inv = invperm(perm)
+    tri = isempty(segments) ?
+        DT.triangulate(points[perm]; boundary_nodes = _renumber_curve(curves, inv), rng = _mesh_rng()) :
+        DT.triangulate(points[perm]; boundary_nodes = _renumber_curve(curves, inv),
+                       segments = Set(minmax(inv[a], inv[b]) for (a, b) in segments), rng = _mesh_rng())
+    return tri, inv
+end
+
+"""A boundary curve (nested as `DT` reads it) renumbered by `inv`."""
+_renumber_curve(c::Vector{Int}, inv::Vector{Int}) = inv[c]
+_renumber_curve(c::AbstractVector, inv::Vector{Int}) = [_renumber_curve(x, inv) for x in c]
+
+"""
 Points in square buckets of side `cell`.
 
 `_min_dist` gives the exact nearest-neighbor distance. Matches
