@@ -531,7 +531,7 @@ function _touched_loads(lidx::_LoadIndex, s::ParameterSeed; strict::Bool = true)
         dx == _ZERO3 || append!(ks, get(lidx.by_node, n, Int[]))
     end
     for (e, dp) in s.frames
-        _moves_fef(e, dp) && append!(ks, get(lidx.by_element, e, Int[]))
+        _timoshenko(e) && _seeds_phi(dp) && append!(ks, get(lidx.by_element, e, Int[]))
     end
     return unique!(sort!(ks))
 end
@@ -822,15 +822,15 @@ Timoshenko member in a property Φ reads (its fixed-end forces depend on Φ, `_q
 `_shear_params` reads E, G, Ix, Iy, Ay, Az: slots 1, 2, 4, 5, 7, 8 of `_FRAME_SEED_KEYS`).
 Other seeds on stiffness properties alone, and ρ (mass only), cannot (register A-150)."""
 _may_touch_loads(s::ParameterSeed) = !isempty(s.loads) || any(x -> x[2] != _ZERO3, s.nodes) ||
-    any(x -> _moves_fef(x[1], x[2]), s.frames)       # not `x...`: splatting allocates per entry
+    any(x -> _timoshenko(x[1]) && _seeds_phi(x[2]), s.frames)
 
-"""Whether section seed `dp` (slots of `_FRAME_SEED_KEYS`) moves the fixed-end forces of
-`el`: only on a Timoshenko member (finite Ay, as `_shear_params` switches; not Φ ≠ 0, since
-Ix = Iy = 0 gives Φ = 0 with dΦ/dI ≠ 0), and only in the slots `_shear_params` reads (E,
-G, Ix, Iy, Ay, Az). `@noinline`: inlined into `_may_touch_loads`' closure over the
-abstract `Element` entries it allocates per entry (tested, A-150 testset)."""
-@noinline _moves_fef(el::Element, dp::NTuple{9, Float64}) =
-    isfinite(el.section.Ay) && any(k -> dp[k] != 0, (1, 2, 4, 5, 7, 8))
+"""A Timoshenko member (finite Ay, as `_shear_params` switches): its fixed-end forces read
+Φ, and so do their derivatives even where Φ = 0 (Ix = Iy = 0). Section seeds `dp` move them
+only in the slots `_shear_params` reads (`_seeds_phi`: E, G, Ix, Iy, Ay, Az). Two
+one-argument predicates: one call taking the abstract `Element` and the tuple together
+allocates per seed entry (A-150 testset)."""
+_timoshenko(el::Element) = isfinite(el.section.Ay)
+_seeds_phi(dp::NTuple{9, Float64}) = any(k -> dp[k] != 0, (1, 2, 4, 5, 7, 8))
 
 """
     _sensitivity_state(model, f, u, seeds) -> (ctx, lidx, buf)
