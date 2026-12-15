@@ -817,10 +817,14 @@ end
 end
 
 """Whether a seed can move any load: a load magnitude, a node, or the section of a
-Timoshenko member (its fixed-end forces depend on Φ, `_q_release`). Other seeds on
-stiffness properties alone cannot."""
+Timoshenko member in a property Φ reads (its fixed-end forces depend on Φ, `_q_release`;
+`_shear_params` reads E, G, Ix, Iy, Ay, Az: slots 1, 2, 4, 5, 7, 8 of `_FRAME_SEED_KEYS`).
+Other seeds on stiffness properties alone, and ρ (mass only), cannot (register A-150)."""
 _may_touch_loads(s::ParameterSeed) = !isempty(s.loads) || any(x -> x[2] != _ZERO3, s.nodes) ||
-    any(x -> _shear_params(x[1])[1] != 0 && any(!iszero, x[2]), s.frames)
+    any(x -> _shear_params(x[1])[1] != 0 && any(k -> x[2][k] != 0, _PHI_SEED_SLOTS), s.frames)
+
+"""The `_FRAME_SEED_KEYS` slots `_shear_params` reads: E, G, Ix, Iy, Ay, Az."""
+const _PHI_SEED_SLOTS = (1, 2, 4, 5, 7, 8)
 
 """
     _sensitivity_state(model, f, u, seeds) -> (ctx, lidx, buf)

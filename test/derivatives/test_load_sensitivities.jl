@@ -373,6 +373,22 @@ end
         @test displacement_tangent(s.model, factor_stiffness(s.model), s.model.u, [ParameterSeed(shells = [s.shells[1] => (; E = 1.0)])]) isa Matrix{Float64}
     end
 
+    @testset "only seeds that can move a load build the load index (A-150)" begin
+        # A Timoshenko member's fixed-end forces read Φ (E, G, Ix, Iy, Ay, Az); A, J and
+        # ρ (mass only) cannot move a load, and a Bernoulli–Euler member's section never.
+        n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([4.0, 0.0, 0.0], :free)
+        timo = Element(n1, n2, Section(0.01, 200e9, 80e9, 8e-5, 3e-5, 2e-6, 7850.0; Ay = 6e-3, Az = 6e-3))
+        be = Element(n1, n2, Section(0.01, 200e9, 80e9, 8e-5, 3e-5, 2e-6, 7850.0))
+        touches(el, key) = Asap._may_touch_loads(ParameterSeed(frames = [el => NamedTuple{(key,)}((1.0,))]))
+        for key in (:E, :G, :Ix, :Iy, :Ay, :Az)
+            @test touches(timo, key)
+        end
+        for key in (:A, :J, :ρ)
+            @test !touches(timo, key)
+        end
+        @test !any(key -> touches(be, key), Asap._FRAME_SEED_KEYS)
+    end
+
     @testset "budget: the stored-load check is allocation-free and O(loads)" begin
         # Every sensitivity call runs `_check_stored_loads`. Budgets are ENGINEERING
         # JUDGMENT: allocation ≤ 64 bytes (one cursor), and time per load ≤ 250 ns
