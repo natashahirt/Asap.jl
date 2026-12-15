@@ -98,7 +98,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 4 to 3."),
     # A-8 piece 3: the recovery map. Rows reach the frame elements of a `Model` through
     # its abstract element vector, and basis columns are vectors of abstract loads.
-    "recovery_map(Model)"            => (7, 0, "Once per call: the record-check barrier " *
+    "recovery_map(Model)"            => (8, 0, "Once per call: the record-check barrier " *
         "`_frame_record_mismatch` (src/Model/analysis/linear_solve.jl) and the `_exclude_shells` " *
         "barrier (`_factored_S`, reaction rows). Once per basis load, as load_matrix: " *
         "`_check_basis_load`, the two `populate_load!` dispatches of `_basis_rhs!` (reaction " *
@@ -107,7 +107,8 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "Vector{<:FrameElement}` (src/Model/model/mixed_model.jl:27) in `_check_row`, before " *
         "`_member_coefficients!` and before `_member_row` in `_load_terms!` (3), and those two " *
         "function barriers (2); all in src/Analysis/recovery_map.jl." *
-        " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 12 to 7."),
+        " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 12 to 7." *
+        " G-1 (area F): once per AreaLoad per cut row, the `_cut_area_load` barrier over `AreaLoad.shells::Vector{<:ShellElement}` (as `_accumulate_shell_pressure!`). 7 to 8."),
     # A-14: eigenvalue and P-Δ sensitivities. Shared with displacement_tangent: the seed
     # context over the abstract element vector (`_sens_elements`, `_SensContext`,
     # src/Model/analysis/sensitivity.jl:220-225,602; 5 findings), once per call. Every other

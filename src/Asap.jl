@@ -219,7 +219,7 @@ include("Analysis/displacements.jl")
 include("Analysis/force_displacement.jl")
 include("Analysis/shell_forces.jl")
 include("Analysis/recovery_map.jl")      # D = R·U + C (A-8 piece 3)
-export RecoveryRow, RecoveryMap, recovery_map, demands!, demand_tangent
+export RecoveryRow, RecoveryMap, ShellCut, recovery_map, demands!, demand_tangent
 export etype2DOF
 export ElementInternalForces, ElementForceAndDisplacement, ElementProps
 export get_elemental_loads

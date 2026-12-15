@@ -22,9 +22,11 @@ One demand row of a [`RecoveryMap`](@ref) (docs/solve_plan.md §2.4):
 | `:P, :Vy, :Vz, :T, :My, :Mz` | frame element | 0 | internal force at `x = ξ·L` (N, N·m; [`_internal_forces!`](@ref)) |
 | `:deflection` | frame element | 1–3 global X, Y, Z; 4–6 local x, y, z | member displacement at `x = ξ·L` (m; [`_deflections!`](@ref)) |
 | `:Nxx, :Nyy, :Nxy, :Mxx, :Myy, :Mxy, :Qxz, :Qyz` | ShellTri3 | 0 element axes, 1 plan axes | centroid resultant (N/m, N·m/m; [`_shell_resultants!`](@ref)) |
+| `:cut` | a [`ShellCut`](@ref) (index in `recovery_map`'s `cuts`) | 1 force along ẑ, 2 moment about t, 3 moment about ν | free-body section read (N, N·m) |
 
 `target` is a position in `model.nodes`, in `model.frame_elements`, in
-`model.shell_elements` or in `model.springs`. `ξ` is the station as a fraction of the
+`model.shell_elements`, in `model.springs` or, for `:cut`, in the `cuts` passed to
+[`recovery_map`](@ref). `ξ` is the station as a fraction of the
 element length, in [0, 1] (as `PointLoad.position`), and `0.0` for node, spring and
 shell rows. Shell rows are centroid values (Q6; a point value is the caller's
 weighted sum of centroid rows); a `membrane_only` shell's M and Q rows are 0, as its
@@ -71,6 +73,50 @@ struct RecoveryMap
 end
 
 const _FORCE_ROWS = (:P, :Vy, :Vz, :T, :My, :Mz)
+
+"""
+    ShellCut(nodes, elements, origin, axis)
+
+A free-body section of a shell region for `:cut` rows of [`recovery_map`](@ref)
+(G-1; proposal 0037 D217; user decision 15 Dec 2026). `nodes` are the cut nodes (positions in
+`model.nodes`), `elements` the ShellTri3 on the named side (positions in
+`model.shell_elements`), `origin` the point O (m) and `axis` the cut direction t (a
+nonzero vector in the plane of the side; normalised here). ẑ is the side's common
+element normal (every side element wound the same way), ν = t × ẑ.
+
+The row is the force and moment that the cut nodes exert on the side's elements:
+`Σ_e Σ_{n ∈ cut ∩ e} (K_e u_e − f_e)_n`, summed over the side elements e, with forces
+taken about O: k = 1 the force along ẑ, k = 2 the moment about t through O, k = 3 the
+moment about ν through O, all in global axes, from the element's stored stiffness `K`
+and its share `f_e` of each `AreaLoad` (`p·area/3` per node, as the load assembly). By
+the equilibrium of every side node off the cut, this equals minus the loads on the side
+elements and the reactions and node loads at the side's off-cut nodes: a free body on
+every mesh. Loads and reactions applied at the cut nodes themselves are not counted (the
+caller adds them). Asap's own signs: nothing is converted (0037 D225 converts at the
+floor service).
+
+`recovery_map` throws `ArgumentError` when a cut node or side element is out of range or
+repeated, a side element is not a ShellTri3, the side elements are not coplanar to
+`FLOOR_PLANAR_RTOL` with one winding, `axis` is not in their plane, or a side node off
+the cut belongs to a shell element not on the side (the cut does not separate the side).
+"""
+struct ShellCut
+    nodes::Vector{Int}
+    elements::Vector{Int}
+    origin::NTuple{3, Float64}
+    axis::NTuple{3, Float64}
+    function ShellCut(nodes::AbstractVector{<:Integer}, elements::AbstractVector{<:Integer},
+                      origin, axis)
+        (length(origin) == 3 && length(axis) == 3) || throw(DimensionMismatch(
+            "ShellCut: origin and axis need 3 components."))
+        t = (Float64(axis[1]), Float64(axis[2]), Float64(axis[3]))
+        n = sqrt(_dot3(t, t))
+        (n > 0 && isfinite(n)) || throw(ArgumentError("ShellCut: axis $axis is zero or not finite."))
+        return new(collect(Int, nodes), collect(Int, elements),
+                   (Float64(origin[1]), Float64(origin[2]), Float64(origin[3])),
+                   (t[1] / n, t[2] / n, t[3] / n))
+    end
+end
 const _SHELL_ROWS = (:Nxx, :Nyy, :Nxy, :Mxx, :Myy, :Mxy, :Qxz, :Qyz)
 
 """
@@ -89,9 +135,13 @@ factor `f` (docs/solve_plan.md §2.4):
 - C: for column `j`, the kernel with `u = 0` and column `j`'s loads: the member loads on
   the row's element (`accumulate_force!`, `accumulatedisp!`) for member rows,
   `−(Gᵀ (p_j − pf_j))[d]` for `:reaction`, 0 for `:u`, `:spring_force` and shell rows.
+- `:cut` rows (G-1): R is `w·K_e` on the 6 rows of each cut node of each side element,
+  with `w` the row's weights on that node's force and moment ([`ShellCut`](@ref)); C
+  is `−w·f_e` for each `AreaLoad` of column `j` on a side element. `cuts` holds the
+  [`ShellCut`](@ref)s the rows' targets index.
 
 With `exclude_shells` the reaction rows use `S` without the shell stiffness, the matrix
-the factor solved, and shell rows are 0: shells not in the solved stiffness carry
+the factor solved, and shell and cut rows are 0: shells not in the solved stiffness carry
 nothing. Writes nothing but its output.
 
 Throws `ArgumentError`, naming the row or load: `f` not usable with `model` (as
@@ -103,15 +153,17 @@ on a factor with a geometric stiffness (the factor does not hold `K_G`).
 """
 function recovery_map(model::Model, f::StiffnessFactor,
                       rows::AbstractVector{RecoveryRow},
-                      basis::AbstractVector{<:AbstractVector{<:AbstractLoad}})
+                      basis::AbstractVector{<:AbstractVector{<:AbstractLoad}};
+                      cuts::AbstractVector{ShellCut} = ShellCut[])
     _check_no_hold(f, "recovery_map")
     _check_factor_use(f, model, "recovery_map")
     for (j, loads) in enumerate(basis), load in loads
         _check_basis_load(model, load, j, "recovery_map")
     end
     for (r, row) in enumerate(rows)
-        _check_row(model, f, row, r)
+        _check_row(model, f, row, r, length(cuts))
     end
+    cutfr = map(c -> _cut_frame(model, c), cuts)      # (ẑ, t, ν, …) of each cut, checked
     nr = length(rows)
     I = Int[]; J = Int[]; V = Float64[]
     C = zeros(nr, length(basis))
@@ -133,12 +185,15 @@ function recovery_map(model::Model, f::StiffnessFactor,
             end
         elseif q in _SHELL_ROWS
             f.exclude_shells || _shell_coefficients!(I, J, V, r, q, row.k, model.shell_elements[row.target]::ShellTri3)
+        elseif q === :cut
+            f.exclude_shells || _cut_coefficients!(I, J, V, r, row.k, model, cuts[row.target], cutfr[row.target])
         else
             el = model.frame_elements[row.target]
             _member_coefficients!(I, J, V, r, row, el, sc)
         end
     end
     _load_terms!(C, model, f, rows, basis, sc)
+    f.exclude_shells || _cut_load_terms!(C, model, rows, basis, cuts, cutfr)
     Rfull = sparse(I, J, V, nr, model.nDOFs)
     G = f.G
     R = G === nothing ? Rfull[:, f.dofs] : Rfull * G[:, f.dofs]
@@ -180,7 +235,7 @@ end
 The row checks of [`recovery_map`](@ref) (docs/solve_plan.md §2.1). Throws
 `ArgumentError` naming row `r`.
 """
-function _check_row(model::Model, f::StiffnessFactor, row::RecoveryRow, r::Int)
+function _check_row(model::Model, f::StiffnessFactor, row::RecoveryRow, r::Int, ncuts::Int = 0)
     q = row.quantity; t = row.target; k = row.k; ξ = row.ξ
     bad(msg) = throw(ArgumentError(
         "recovery_map: row $r (:$q, target $t, k $k, ξ $ξ): $msg"))
@@ -212,6 +267,11 @@ function _check_row(model::Model, f::StiffnessFactor, row::RecoveryRow, r::Int)
             k == 0 || bad("k must be 0 for a force row.")
         end
         0.0 <= ξ <= 1.0 || bad("ξ must be in [0, 1].")
+        return nothing
+    elseif q === :cut
+        1 <= t <= ncuts || bad("cut index outside 1:$ncuts (the `cuts` keyword).")
+        1 <= k <= 3 || bad("k must be 1 (force along ẑ), 2 (moment about t) or 3 (moment about ν).")
+        ξ == 0.0 || bad("ξ must be 0.0 for a cut row.")
         return nothing
     elseif q in _SHELL_ROWS
         els = model.shell_elements
@@ -256,6 +316,124 @@ function _member_coefficients!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64
         c == 0.0 || (push!(I, r); push!(J, gid[k]); push!(V, c))
     end
     return nothing
+end
+
+"""
+    _cut_frame(model, cut) -> (ẑ, t, ν, iscut, side)
+
+The checks of [`ShellCut`](@ref) `cut` and its frame: ẑ the side's common normal, `t`
+the axis, `ν = t × ẑ`; `iscut` and `side` flag the cut nodes and side elements by
+position. Throws `ArgumentError` naming the cut node or element.
+"""
+function _cut_frame(model::Model, cut::ShellCut)
+    bad(msg) = throw(ArgumentError("recovery_map: ShellCut: $msg"))
+    nn = length(model.nodes); ne = length(model.shell_elements)
+    isempty(cut.nodes) && bad("no cut nodes.")
+    isempty(cut.elements) && bad("no side elements.")
+    iscut = falses(nn); side = falses(ne)
+    for n in cut.nodes
+        1 <= n <= nn || bad("cut node $n outside 1:$nn.")
+        iscut[n] && bad("cut node $n repeated.")
+        iscut[n] = true
+    end
+    e1 = first(cut.elements)
+    (1 <= e1 <= ne && model.shell_elements[e1] isa ShellTri3) || bad("side element $e1 is out of range or not a ShellTri3.")
+    l = model.shell_elements[e1].LCS[3]
+    ẑ = (l[1], l[2], l[3])
+    for e in cut.elements
+        1 <= e <= ne || bad("side element $e outside 1:$ne.")
+        side[e] && bad("side element $e repeated.")
+        side[e] = true
+        el = model.shell_elements[e]
+        el isa ShellTri3 || bad("side element $e is not a ShellTri3.")
+        _dot3(el.LCS[3], ẑ) >= 1 - FLOOR_PLANAR_RTOL || bad(
+            "side element $e is not coplanar with element $e1 with the same winding " *
+            "(normals $(el.LCS[3]), $ẑ).")
+    end
+    t = cut.axis
+    abs(_dot3(t, ẑ)) <= FLOOR_PLANAR_RTOL || bad("axis $t is not in the side's plane (normal $ẑ).")
+    # The cut separates the side: an off-cut node of a side element is on no shell
+    # element off the side.
+    onside = falses(nn)
+    for e in cut.elements, nd in model.shell_elements[e].nodes
+        onside[nd.nodeID] = true
+    end
+    for (e, el) in enumerate(model.shell_elements)
+        side[e] && continue
+        for nd in el.nodes
+            i = nd.nodeID
+            (onside[i] && !iscut[i]) && bad("node $i is on a side element and on shell element $e, " *
+                "which is not on the side, and is not a cut node: the cut does not separate the side.")
+        end
+    end
+    return (ẑ = ẑ, t = t, ν = _cross3(t, ẑ), iscut = iscut, side = side)
+end
+
+"""Weights of `:cut` component `k` on a cut node's force F and moment m (global axes), for
+the node at `x`: `k = 1` (ẑ, 0); `k = 2, 3` with `a` = t or ν, the moment about `a`
+through O, `a·((x − O) × F + m) = (a × (x − O))·F + a·m` (scalar triple product)."""
+function _cut_weights(k::Int, x, O, fr)
+    k == 1 && return (fr.ẑ, (0.0, 0.0, 0.0))
+    a = k == 2 ? fr.t : fr.ν
+    return (_cross3(a, (x[1] - O[1], x[2] - O[2], x[3] - O[3])), a)
+end
+
+"""R coefficients of `:cut` row `r` (component `k`): `w·K_e[rows of the node, :]` for each
+cut node of each side element, pushed at `el.globalID` (exact zeros are not stored)."""
+function _cut_coefficients!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64}, r::Int, k::Int,
+                            model::Model, cut::ShellCut, fr)
+    for e in cut.elements
+        el = model.shell_elements[e]::ShellTri3
+        for (a, nd) in enumerate(el.nodes)
+            fr.iscut[nd.nodeID] || continue
+            wF, wM = _cut_weights(k, nd.position, cut.origin, fr)
+            o = 6 * (a - 1)
+            for j in 1:18
+                c = 0.0
+                for d in 1:3
+                    c += wF[d] * el.K[o + d, j] + wM[d] * el.K[o + 3 + d, j]
+                end
+                c == 0.0 || (push!(I, r); push!(J, el.globalID[j]); push!(V, c))
+            end
+        end
+    end
+    return nothing
+end
+
+"""C of the `:cut` rows: `−w·f_e` at each cut node of each side element in an `AreaLoad`
+of column `j` (`f_e = p·area/3 · direction` per node, [`_shell_pressure_per_node`](@ref))."""
+function _cut_load_terms!(C::Matrix{Float64}, model::Model, rows::AbstractVector{RecoveryRow},
+                          basis, cuts::AbstractVector{ShellCut}, cutfr)
+    any(row -> row.quantity === :cut, rows) || return C
+    for (j, loads) in enumerate(basis), load in loads
+        load isa AreaLoad || continue
+        for (r, row) in enumerate(rows)
+            row.quantity === :cut || continue
+            C[r, j] -= _cut_area_load(load, load.shells, row.k, model, cuts[row.target], cutfr[row.target])::Float64
+        end
+    end
+    return C
+end
+
+"""`w·f_e` of the `AreaLoad` `load` summed over its shells on the cut's side, at their cut
+nodes. `shells` (the load's) is stored as `Vector{<:ShellElement}`; the barrier makes it
+concrete (as `_accumulate_shell_pressure!`)."""
+function _cut_area_load(load::AreaLoad, shells::Vector{S}, k::Int, model::Model,
+                        cut::ShellCut, fr) where {S}
+    ne = length(model.shell_elements)
+    s = 0.0
+    for shell in shells
+        e = shell.elementID
+        (1 <= e <= ne && fr.side[e] && model.shell_elements[e] === shell) || continue
+        fpn = _shell_pressure_per_node(load.pressure, shell.area, length(shell.nodes))
+        F = (fpn * load.direction[1], fpn * load.direction[2], fpn * load.direction[3])
+        for nd in shell.nodes
+            fr.iscut[nd.nodeID] || continue
+            wF, _ = _cut_weights(k, nd.position, cut.origin, fr)
+            s += _dot3(wF, F)
+        end
+    end
+    return s
 end
 
 """
@@ -430,6 +608,8 @@ function demand_tangent(model::Model, f::StiffnessFactor, rm::RecoveryMap,
             "$who: :deflection rows are not differentiated (the in-span sag depends on EI)."))
         row.quantity in _SHELL_ROWS && throw(ArgumentError(
             "$who: shell rows are not differentiated (their map Br depends on the section and the node positions)."))
+        row.quantity === :cut && throw(ArgumentError(
+            "$who: :cut rows are not differentiated (their weights K_e depend on the section and the node positions)."))
     end
     # Checks of U, the factor, the basis and the seeds; the reaction partials.
     rhs = _basis_tangent_rhs(model, f, U, basis, seeds, who)
