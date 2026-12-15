@@ -541,7 +541,13 @@ end
         shs = [m.shell_elements[e] => (; thickness = kw.dte[1], E = kw.dte[2]) for e in get(kw, :thick, Int[])]
         lds = get(kw, :dp, 0.0) == 0.0 ? [] : [basis[end][1] => kw.dp]
         seeds = [ParameterSeed(nodes = nodes, shells = shs, loads = lds)]
-        dD = demand_tangent(m, f, rm, U, displacement_tangent(m, f, U, basis, seeds), basis, seeds)[:, :, 1]
+        dU = displacement_tangent(m, f, U, basis, seeds)
+        dD = demand_tangent(m, f, rm, U, dU, basis, seeds)[:, :, 1]
+        # dU itself on the basis path (area F item 10: shell seeds, every basis column).
+        Uh(t) = (r = _gp_plate(t; kw...); fh = factor_stiffness(r[1]); solve(fh, load_matrix(r[1], fh, r[2])))
+        dU_fd = (Uh(_GP_H) .- Uh(-_GP_H)) ./ 2_GP_H
+        @test maximum(abs, dU_fd) > 0
+        @test _gm_close(dU[:, :, 1], dU_fd, U)
         Dp, Dm = _gp_D(_GP_H; kw...), _gp_D(-_GP_H; kw...)
         fd = (Dp .- Dm) ./ 2_GP_H
         for kind in (r -> r.quantity in Asap._SHELL_ROWS && r.k == 0, r -> r.quantity in Asap._SHELL_ROWS && r.k == 1,
@@ -627,5 +633,46 @@ _gm_compliance(m, f, basis, U) = vec(sum(load_matrix(m, f, basis) .* U; dims = 1
         fd = (.-cp(2h) .+ 8 .* cp(h) .- 8 .* cp(-h) .+ cp(-2h)) ./ 12h
         @test maximum(abs, fd) > 0
         @test isapprox(g[:, 1], fd; rtol = 1e-6, atol = 1e-6 * maximum(abs, fd))
+    end
+end
+
+# Area F item 10: profile seeds through every adjoint. Oracles: the profile-seed tangents
+# (FD-checked in "A-9 G5b") contracted with weights (1e-10), and central differences of
+# the compliance (rtol 1e-6, as the compliance testset).
+@testset "profile seeds through the adjoints (area F)" begin
+    dn3 = (0.5, -0.3, 0.2)
+    m, basis, rows = _gt_model()
+    f = factor_stiffness(m)
+    U = solve(f, load_matrix(m, f, basis))
+    rm = recovery_map(m, f, rows, basis)
+    seeds = [ParameterSeed(loads = [m.loads[1] => _GT_D]),
+             ParameterSeed(loads = [m.loads[1] => (; positions = _GT_D.positions)]),
+             ParameterSeed(loads = [m.loads[1] => (; widths = _GT_D.widths)]),
+             ParameterSeed(loads = [m.loads[1] => (; moment_positions = _GT_D.moment_positions, moments = _GT_D.moments)]),
+             ParameterSeed(nodes = [m.nodes[3] => dn3], loads = [m.loads[1] => _GT_D])]
+    dU = displacement_tangent(m, f, U, basis, seeds)
+    dD = demand_tangent(m, f, rm, U, dU, basis, seeds)
+    close(g, ref) = isapprox(g, ref; rtol = 1e-10, atol = 1e-10 * maximum(abs, ref))
+    # Basis displacement adjoint and demand adjoint.
+    WU = reshape(cos.(1:length(U)), size(U))
+    @test close(displacement_adjoint(m, f, U, basis, WU, seeds), [dot(WU, dU[:, :, j]) for j in eachindex(seeds)])
+    WD = reshape(sin.(1:length(rm.C)), size(rm.C))
+    ref = [dot(WD, dD[:, :, j]) for j in eachindex(seeds)]
+    @test minimum(abs, ref) > 0
+    @test close(demand_adjoint(m, f, rm, U, WD, basis, seeds), ref)
+    # Single-case adjoint on the full load set.
+    solve!(m)
+    fs = factor_stiffness(m)
+    du = displacement_tangent(m, fs, m.u, seeds)
+    w = sin.(1:m.nDOFs)
+    @test close(displacement_adjoint(m, fs, m.u, w, seeds), vec(transpose(w) * du))
+    # Compliance gradient, full profile seed with and without the node move.
+    g = compliance_gradient(m, f, U, basis, seeds[[1, 5]])
+    for (j, mv) in enumerate(((0.0, 0.0, 0.0), dn3))
+        c(t) = (r = _gt_model(t, _GT_D; dn3 = mv); ff = factor_stiffness(r[1]);
+                _gm_compliance(r[1], ff, r[2], solve(ff, load_matrix(r[1], ff, r[2]))))
+        fd = (c(_GM_H) .- c(-_GM_H)) ./ 2_GM_H
+        @test maximum(abs, fd) > 0
+        @test g[:, j] ≈ fd rtol = 1e-6
     end
 end

@@ -44,8 +44,13 @@ end
 
 # Portal frame in the xz plane (as test_eigen_sensitivities.jl): columns and beam of two
 # elements each, gravity point loads P on the knees, lateral load Hx, beam LineLoad w.
+const _PS_TRIB_POS = [0.0, 0.3, 0.7, 1.0]
+const _PS_TRIB_W = [0.5, 1.5, 1.2, 0.4]
+const _PS_TRIB_DPOS = [0.0, 0.08, -0.05, 0.0]
+const _PS_TRIB_DW = [0.2, -0.3, 0.4, 0.1]
+
 function _ps_portal(; Ic = 8e-5, Ib = 2e-4, Ac = 0.01, H = 4.0, W = 6.0, P = 8e5, Hx = 2e4,
-                    w = -1e4, wc = nothing, rise = 0.0, tol = _PS_TOL, solve = true)
+                    w = -1e4, wc = nothing, rise = 0.0, trib = nothing, tol = _PS_TOL, solve = true)
     n = [Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed), Node([0.0u"m", 0.0u"m", (H / 2)u"m"], :free),
          Node([0.0u"m", 0.0u"m", H * u"m"], :free), Node([(W / 2)u"m", 0.0u"m", (H + rise) * u"m"], :free),
          Node([W * u"m", 0.0u"m", H * u"m"], :free), Node([W * u"m", 0.0u"m", (H / 2)u"m"], :free),
@@ -61,6 +66,10 @@ function _ps_portal(; Ic = 8e-5, Ib = 2e-4, Ac = 0.01, H = 4.0, W = 6.0, P = 8e5
     # Optional column LineLoad along the member axis (global z): its fixed-end forces
     # carry an axial part, so the seed reaches N through Q, not only through u.
     wc === nothing || append!(loads, [LineLoad(els[k], [0.0u"N/m", 0.0u"N/m", wc * u"N/m"]) for k in (1, 2, 5, 6)])
+    # Optional TributaryLoad on the first beam element, profile _PS_TRIB_* + (trib − 1)·d
+    # (area F item 10: profile seeds; FD about trib = 1).
+    trib === nothing || push!(loads, TributaryLoad(els[3], _PS_TRIB_POS .+ (trib - 1) .* _PS_TRIB_DPOS,
+                                                   _PS_TRIB_W .+ (trib - 1) .* _PS_TRIB_DW, 6e3, (0.0, 0.0, -1.0)))
     model = Model(n, els, loads)
     process!(model)
     solve && solve_pdelta!(model; tol = tol, max_iter = 100)
@@ -203,4 +212,17 @@ end
     end
     @test_throws DimensionMismatch pdelta_adjoint(model, model.u, wf[1:end - 1], [ParameterSeed(frames = [els[1] => (; Iy = 1.0)])])
     @test_throws ArgumentError pdelta_adjoint(model, 1.001 .* model.u, wf, [ParameterSeed(frames = [els[1] => (; Iy = 1.0)])])
+end
+
+# Area F item 10: a TributaryLoad profile seed on the P-Δ tangent and adjoint. Oracles:
+# Richardson differences of the converged solve_pdelta!, and the tangent contracted (1e-10).
+@testset "P-Δ: TributaryLoad profile seed (area F)" begin
+    model, els, n, loads = _ps_portal(trib = 1.0)
+    s = [ParameterSeed(loads = [loads[end] => (; positions = _PS_TRIB_DPOS, widths = _PS_TRIB_DW)])]
+    du = pdelta_tangent(model, model.u, s)
+    ref, conv = _ps_fd(p -> _ps_u(trib = p), 1.0)
+    @test conv
+    @test _ps_maxrel(du[model.freeDOFs, 1], ref) <= _PS_FD_RTOL
+    w = cos.(1:model.nDOFs)
+    @test pdelta_adjoint(model, model.u, w, s)[1] ≈ dot(w, du[:, 1]) rtol = 1e-10
 end

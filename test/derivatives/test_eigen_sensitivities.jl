@@ -65,8 +65,13 @@ end
 # Portal frame in the xz plane: columns of two elements, a beam of two elements under a
 # LineLoad, gravity point loads and a lateral load (an indeterminate frame whose axial
 # forces depend on the stiffnesses).
+const _ES_TRIB_POS = [0.0, 0.3, 0.7, 1.0]
+const _ES_TRIB_W = [0.5, 1.5, 1.2, 0.4]
+const _ES_TRIB_DPOS = [0.0, 0.08, -0.05, 0.0]
+const _ES_TRIB_DW = [0.2, -0.3, 0.4, 0.1]
+
 function _es_portal(; Ic = 8e-5, Ab = 0.012, Ib = 2e-4, Jc = 1e-5, H = 4.0, W = 6.0, P = 8e5,
-                    Hx = 2e4, w = -1e4, wc = nothing, rise = 0.0)
+                    Hx = 2e4, w = -1e4, wc = nothing, rise = 0.0, trib = nothing)
     n = [Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed), Node([0.0u"m", 0.0u"m", (H / 2)u"m"], :free),
          Node([0.0u"m", 0.0u"m", H * u"m"], :free), Node([(W / 2)u"m", 0.0u"m", (H + rise) * u"m"], :free),
          Node([W * u"m", 0.0u"m", H * u"m"], :free), Node([W * u"m", 0.0u"m", (H / 2)u"m"], :free),
@@ -82,6 +87,10 @@ function _es_portal(; Ic = 8e-5, Ab = 0.012, Ib = 2e-4, Jc = 1e-5, H = 4.0, W = 
     # Optional column LineLoad along the member axis (global z): its fixed-end forces
     # carry an axial part, so the seed reaches N through Q, not only through u.
     wc === nothing || append!(loads, [LineLoad(els[k], [0.0u"N/m", 0.0u"N/m", wc * u"N/m"]) for k in (1, 2, 5, 6)])
+    # Optional TributaryLoad on the first beam element, profile _ES_TRIB_* + (trib − 1)·d
+    # (area F item 10: profile seeds; FD about trib = 1).
+    trib === nothing || push!(loads, TributaryLoad(els[3], _ES_TRIB_POS .+ (trib - 1) .* _ES_TRIB_DPOS,
+                                                   _ES_TRIB_W .+ (trib - 1) .* _ES_TRIB_DW, 6e3, (0.0, 0.0, -1.0)))
     model = Model(n, els, loads)
     process!(model)
     return model, els, n, loads
@@ -522,4 +531,18 @@ end
         @test_throws ArgumentError mode_shape_tangent(model, r, [6], s)     # last mode
         @test_throws ArgumentError mode_shape_tangent(model, r, [1], [ParameterSeed(factor = 1.0)])
     end
+end
+
+# Area F item 10: a TributaryLoad profile seed on buckling (the profile moves N through u
+# and the beam's fixed-end forces). Oracle: Richardson differences of solve_buckling!.
+@testset "buckling: TributaryLoad profile seed (area F)" begin
+    model, els, n, loads = _es_portal(trib = 1.0)
+    r = solve_buckling!(model; n = 4)
+    f = factor_stiffness(model)
+    seeds = [ParameterSeed(loads = [loads[end] => (; positions = _ES_TRIB_DPOS, widths = _ES_TRIB_DW)])]
+    d = buckling_tangent(model, f, model.u, r, 1:3, seeds)
+    ref, conv = _es_fd(p -> solve_buckling!(_es_portal(trib = p)[1]; n = 4).load_factors[1:3], 1.0)
+    @test conv
+    @test maximum(abs, ref) > 0
+    @test isapprox(d[:, 1], ref; rtol = _ES_FD_RTOL)
 end

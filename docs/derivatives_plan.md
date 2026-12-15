@@ -316,6 +316,12 @@ TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membra
     all-E: 0, 1e-9) and Richardson differences of the full analysis, sign-aligned, at a
     relative step of 1e-2 (frame section, ρ-free; node height; shell thickness and node;
     spring), consistent and lumped. Mutants caught: no c term, no dλ·Mφ, no φᵀdMφ in c.
+14. Missing tests (area F, item 10): profile seeds through the basis and single-case
+    displacement adjoints, `demand_adjoint` (against the FD-checked tangent, 1e-10) and
+    `compliance_gradient` (central differences, with and without a node move); shell seeds'
+    dU on the basis path against central differences of U; a TributaryLoad profile seed on
+    `buckling_tangent` and on `pdelta_tangent` (Richardson differences of the full analysis)
+    and `pdelta_adjoint`. Mutant (profile seeds dropped from `_SeedIndex`) caught by each.
 
 ### 4.2 Outputs and parameters the plan adds (all missing)
 
