@@ -311,6 +311,19 @@ condensation kernel.
     return (x, y, z), ec, J / 2.0
 end
 
+"""
+    shell_centroid(elem::ShellElement) -> NamedTuple{(:x, :y)}
+
+Plan centroid `(x = …, y = …)` of a shell element: the mean of its corners' global X and
+Y (m). Membership and reads are by region and recovery row, never by centroid
+(proposal 0037); this is a plotting and indexing helper.
+"""
+function shell_centroid(elem::ShellElement)
+    x = sum(n.position[1] for n in elem.nodes) / length(elem.nodes)
+    y = sum(n.position[2] for n in elem.nodes) / length(elem.nodes)
+    return (x=x, y=y)
+end
+
 """Node positions of a shell element, three 3-tuples (m)."""
 @inline _shell_positions(elem::ShellElement) =
     (elem.nodes[1].position, elem.nodes[2].position, elem.nodes[3].position)

@@ -365,3 +365,11 @@ using Random
     end
 
 end
+
+# Plan centroid (moved from shell_queries.jl at D16): mean of the corners' X and Y.
+@testset "shell_centroid" begin
+    n1, n2, n3 = Node([0.0, 0.0, 0.4], :free), Node([3.0, 0.0, 0.4], :free), Node([1.5, 3.0, 0.4], :free)
+    c = shell_centroid(ShellTri3((n1, n2, n3), 0.2, 30e9, 0.2; ρ = 0.0))
+    @test c.x ≈ 1.5 atol = 1e-12
+    @test c.y ≈ 1.0 atol = 1e-12
+end

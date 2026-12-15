@@ -424,8 +424,8 @@ with Unitful quantities, i.e. the methods `AsapUnitfulExt` must provide:
   static, modal, buckling.
 - `shell`: ShellTri3 bending plate (distorted, non-planar, two thicknesses, κ and
   drilling variants; AreaLoad pressure and vector (one a self weight), NodeForce, NodeMoment):
-  static, `ShellInternalForces`, `stress`, `bending_moments` (element, point,
-  region, points), `shell_tris_*`, AreaLoad `nodal_forces`, modal, mass matrices.
+  static, `ShellInternalForces`, `stress`, `bending_moments` (element; the point,
+  region and points reads and `shell_tris_*` went with D16, step 4 area C), AreaLoad `nodal_forces`, modal, mass matrices.
   Shell buckling (stress-based and prescribed membrane forces) and a `membrane_only`
   panel.
 - `composite`: CompositeShellTri3 with an unsymmetric laminate: static, laminate

@@ -33,6 +33,7 @@ include("test_helpers.jl")
         include("elements/shell/test_composite_shell.jl")
         include("elements/shell/test_composite_mitc3plus.jl")
         include("elements/shell/test_shell_recovery_mitc3plus.jl")
+        include("elements/shell/test_shell_resultant_signs.jl")      # C-4
         include("elements/shell/test_benchmarks.jl")
         include("elements/shell/test_plate_analytical.jl")
         include("elements/shell/test_finetools_validation.jl")
@@ -66,6 +67,7 @@ include("test_helpers.jl")
         include("loads/test_area_load.jl")
         include("loads/test_strip_split.jl")
         include("loads/test_strip_split_tangent.jl")
+        include("loads/test_strip_split_claims.jl")      # area E: hand L with a hole, P6 invariance
         include("loads/test_axial_element_loads.jl")
         include("loads/test_eccentric_element_loads.jl")
         include("loads/test_vertical_deflection.jl")
@@ -89,10 +91,10 @@ include("test_helpers.jl")
         include("integration_and_api/test_writer_allow_list.jl")
         include("integration_and_api/test_drift_participation.jl")
         include("integration_and_api/test_factor_consumers.jl")
-        include("integration_and_api/test_shell_queries.jl")
         include("integration_and_api/test_recovery_kernels.jl")
         include("integration_and_api/test_recovery_map.jl")
         include("integration_and_api/test_recovery_map_shells.jl")   # A-8 piece 4
+        include("integration_and_api/test_recovery_map_shell_plan.jl")   # G-3, C-5
         include("integration_and_api/test_cell_unit_basis.jl")        # A-17
         include("integration_and_api/test_low_rank.jl")              # proposal 0039
     end

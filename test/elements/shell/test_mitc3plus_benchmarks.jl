@@ -31,33 +31,40 @@ include("mitc3plus_problems.jl")
         end
     end
 
+    # Rates are measured without the reference (area C, 12 Dec 2026): for w_N = w* + C·N^-p
+    # exactly, ρ3(N) = (w_N − w_2N)/(w_2N − w_4N) = 2^p, so the order needs no reference.
+    # The first runs (report §2) took e(N) against the N = 256 Asap mesh; at t/L = 1/10,000
+    # that reference is itself off by about 11 % of e(64) (w_128 − w_256 = −1.69e-7 has the
+    # opposite sign of w_64 − w_128 = 1.61e-6; iterative refinement moves w_256 by only
+    # 3.6e-7 relative, so it is not round-off), which made M1 and M2. The windows are
+    # unchanged; magnitudes (W2–W6) still use the reference.
+    ρ3(w, N) = (w(N) - w(2N)) / (w(2N) - w(4N))
+
     @testset "clamped square plate ([2014] Fig. 7)" begin
-        Ns = (4, 8, 16, 32, 64)
+        Ns = (4, 8, 16, 32, 64, 128)
         ref = Dict((p, t) => clamped_run(256, t; pattern = p) for p in (:a, :b) for t in TS)
         run = Dict((p, t, N) => clamped_run(N, t; pattern = p) for p in (:a, :b) for t in TS for N in Ns)
         e(p, t, N) = abs(run[(p, t, N)].w - ref[(:a, t)].w) / abs(ref[(:a, t)].w)
-        ec(p, t, N) = abs(run[(p, t, N)].c - ref[(:a, t)].c) / abs(ref[(:a, t)].c)
         for p in (:a, :b), t in TS
-            # W1: order 2 in deflection.
-            @test 2.0 <= e(p, t, 4) / e(p, t, 8) <= 6.0
+            w(N) = run[(p, t, N)].w
+            c(N) = run[(p, t, N)].c
+            # W1: order 2 in deflection ([2014] Eq. 21, PDF p. 7: k = 2).
+            @test 2.0 <= ρ3(w, 4) <= 6.0
             for N in (8, 16, 32)
-                ρ = e(p, t, N) / e(p, t, 2N)
-                if (p, t, N) == (:a, 1e-4, 32)
-                    @test_broken 3.0 <= ρ <= 5.0     # measured 5.23 (report §3, M1)
-                else
-                    @test 3.0 <= ρ <= 5.0
-                end
-                @test 3.0 <= ec(p, t, N) / ec(p, t, 2N) <= 5.0   # compliance proxy
+                @test 3.0 <= ρ3(w, N) <= 5.0
+                @test 3.0 <= ρ3(c, N) <= 5.0   # compliance proxy
             end
             # W3: size of the constant.
             @test all(e(p, t, N) * N^2 <= 2 for N in (8, 16, 32, 64))
-            # W5 (derived): normalised compliance non-increasing as t decreases.
         end
-        for p in (:a, :b), N in Ns
+        # W5: normalised compliance non-increasing as t decreases, on its first meshes
+        # (N ≤ 64). True of the exact plate, not a theorem of the MITC form: at N = 128,
+        # pattern (a), c(1/10,000) exceeds c(1/1000) by 3.1e-6 relative (register C-2).
+        for p in (:a, :b), N in Ns[1:end-1]
             c1, c2, c3 = (run[(p, t, N)].c for t in TS)
             @test c1 >= c2 * (1 - 1e-12) && c2 >= c3 * (1 - 1e-12)
         end
-        # W2: C independent of thickness.
+        # W2: C independent of thickness ([2014] Eq. 21, PDF p. 7).
         for p in (:a, :b), N in (16, 32, 64)
             C = [e(p, t, N) * N^2 for t in TS]
             @test maximum(C) / minimum(C) <= 2.0
@@ -68,22 +75,26 @@ include("mitc3plus_problems.jl")
     end
 
     @testset "60° skew plate ([2014] Fig. 9): order 1 expected (corner singularity)" begin
-        Ns = (8, 16, 32, 64, 128)
-        ref = Dict(t => skew_run(256, t) for t in TS)
+        # [2014] gives no rate for this plate (Fig. 10, PDF p. 7, a plot); the order-1 window
+        # is ENGINEERING JUDGMENT (report §1). Measured without the reference, the thin
+        # plates (t/L = 1/1000, 1/10,000) are in it; the thick one is not: ρ3 = 1.45 at
+        # N = 64 and 1.53 at N = 128 (an N = 512 run), order ≈ 0.6. The thick plate
+        # converges slowest, the opposite of locking. Kept broken for the user (register C-1).
+        Ns = (8, 16, 32, 64, 128, 256)
         run = Dict((t, N) => skew_run(N, t) for t in TS for N in Ns)
-        e(t, N) = abs(run[(t, N)].w - ref[t].w) / abs(ref[t].w)
         for t in TS, N in (16, 32, 64)
-            ρ = e(t, N) / e(t, 2N)
-            if N == 64 && t != 1e-2
-                @test_broken 1.6 <= ρ <= 3.0         # measured 3.12, 3.23 (report §3, M2)
+            ρ = ρ3(N -> run[(t, N)].w, N)
+            if N == 64 && t == 1e-2
+                @test_broken 1.6 <= ρ <= 3.0         # measured 1.45 (register C-1)
             else
                 @test 1.6 <= ρ <= 3.0
             end
         end
+        # C₁ from successive differences: |w_N − w_2N|·N/|w_256| = C₁(1 − 2^-p).
         for N in (32, 64, 128)
-            C = [e(t, N) * N for t in TS]
+            C = [abs(run[(t, N)].w - run[(t, 2N)].w) * N / abs(run[(t, 256)].w) for t in TS]
             if N == 128
-                @test_broken maximum(C) / minimum(C) <= 2.0   # measured 2.11 (report §3, M2)
+                @test_broken maximum(C) / minimum(C) <= 2.0   # measured 2.10, from t/L = 1/100 (register C-1)
             else
                 @test maximum(C) / minimum(C) <= 2.0
             end
@@ -95,10 +106,18 @@ include("mitc3plus_problems.jl")
     end
 
     @testset "d (test-only kernel): plate" begin
-        # The window assumed the ĉ term is O(d²) alone; measured (report §3, M3):
-        # w(d)/w(0) − 1 ≈ −1.8·d²(h/t)²(h/L)², here d = 1e-2, h/t = 62.5, h/L = 1/16.
+        # [2014] Table 3 (PDF p. 5): the twist eigenvalue falls as d² (1.3306e-1 at
+        # d = 1/100, 1.3599e-5 at 1/10,000), so the ĉ term is O(d²) in K and, to first
+        # order, r(d) = w(d)/w(0) − 1 ∝ d² (derived). The first window, |r(1/100)| ≤ 1e-3,
+        # missed the (h/t)²(h/L)² factor (report §3, M3). Here: the d² law, within 2 %
+        # (judgment, for the O(d⁴) term), and the old bound at the production d it was
+        # written to protect. w(1e-6) stands in for w(0).
         w(d) = clamped_run(16, 1e-3; d = d).w
-        @test_broken abs(w(1e-2) / w(1e-4) - 1) <= 1e-3   # measured 2.73e-3 (report §3, M3)
+        w0 = w(1e-6)
+        r(d) = w(d) / w0 - 1
+        @test abs(r(1e-2) / r(1e-3) / 100 - 1) <= 0.02     # measured 0.996
+        @test abs(r(1e-3) / r(1e-4) / 100 - 1) <= 0.02     # measured 1.000
+        @test abs(r(Asap.MITC3PLUS_D)) <= 1e-3             # measured 2.7e-7
     end
 
     @testset "drilling: in-plane monotone, plate decoupled (derived)" begin

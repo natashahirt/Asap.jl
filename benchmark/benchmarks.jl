@@ -220,6 +220,32 @@ let
         SUITE["tributary"]["strip_split(L, free edge, two holes, two axes)"] =
             @benchmarkable strip_split($xy, $beams, $ax, $types, 4.0e3; holes = $holes)
     end
+    # ---- one U-8 floor (20 × 20 bays of 4 m × 5 m, as `frame_grid`): every cell split
+    # two ways as the engine does, perimeter edges :discontinuous, the rest :continuous;
+    # and its geometry tangent for a seed that stretches the floor along x ---------------
+    let nb = 20
+        gn = [Node([4.0i * u"m", 5.0j * u"m", 3.0u"m"], :free) for i in 0:nb, j in 0:nb]
+        hb = [Element(gn[i, j], gn[i + 1, j], bsec) for i in 1:nb, j in 1:(nb + 1)]
+        vb = [Element(gn[i, j], gn[i, j + 1], bsec) for i in 1:(nb + 1), j in 1:nb]
+        xy(n) = (n.position[1], n.position[2])
+        ax = [(1.0, 0.0), (0.0, 1.0)]
+        cells = [([xy(gn[i, j]), xy(gn[i + 1, j]), xy(gn[i + 1, j + 1]), xy(gn[i, j + 1])],
+                  [hb[i, j], vb[i + 1, j], hb[i, j + 1], vb[i, j]],
+                  [j == 1 ? :discontinuous : :continuous, i == nb ? :discontinuous : :continuous,
+                   j == nb ? :discontinuous : :continuous, i == 1 ? :discontinuous : :continuous],
+                  [gn[i, j], gn[i + 1, j], gn[i + 1, j + 1], gn[i, j + 1]]) for i in 1:nb, j in 1:nb]
+        floor_split(cells) = [strip_split(o, b, ax, t, 4.0e3) for (o, b, t, _) in cells]
+        dx(n) = n.position[1] / (4.0nb)                     # d(x)/dp of a node: the stretch
+        function floor_tangent(cells, splits)
+            for ((o, b, t, ns), sp) in zip(cells, splits)
+                strip_split_tangent(sp, o, [(dx(n), 0.0) for n in ns], b, ax, t;
+                                    nodes = [n => (dx(n), 0.0, 0.0) for n in ns])
+            end
+        end
+        SUITE["tributary"]["strip_split(20x20 floor, two axes)"] = @benchmarkable $floor_split($cells)
+        SUITE["tributary"]["strip_split_tangent(20x20 floor)"] =
+            @benchmarkable $floor_tangent($cells, splits) setup = (splits = $floor_split($cells))
+    end
 
     # ---- implicit derivatives on the solved frame --------------------------------
     rng = Xoshiro(RNG_SEED)
