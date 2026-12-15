@@ -568,3 +568,64 @@ end
         @test_throws ArgumentError demand_tangent(m, f, rmc, U, zeros(length(f.dofs), length(basis), 1), basis, seeds)
     end
 end
+
+# compliance_gradient (area F, derivatives_plan §4.3 item 5): c_b = F_bᵀ u_b, self-adjoint.
+# Oracle: central differences of c on rebuilt models (frames: node, section and load
+# seeds; shells: in-plane node moves, thickness and E, pressure).
+_gm_compliance(m, f, basis, U) = vec(sum(load_matrix(m, f, basis) .* U; dims = 1))
+
+@testset "compliance_gradient against central differences" begin
+    function c_of(build, t)
+        r = build(t)
+        m, basis = r[1], r[2]
+        f = factor_stiffness(m)
+        return _gm_compliance(m, f, basis, solve(f, load_matrix(m, f, basis)))
+    end
+    @testset "frames: node move" begin
+        moves = Dict(3 => (0.3, -0.2, 0.1), 6 => (-0.2, 0.3, 0.5))
+        m, basis, _ = _gm_plan()
+        f = factor_stiffness(m); U = solve(f, load_matrix(m, f, basis))
+        g = compliance_gradient(m, f, U, basis, [ParameterSeed(nodes = [m.nodes[k] => v for (k, v) in moves])])
+        fd = (c_of(t -> _gm_plan(t, moves), _GM_H) .- c_of(t -> _gm_plan(t, moves), -_GM_H)) ./ 2_GM_H
+        @test maximum(abs, fd) > 0
+        @test g[:, 1] ≈ fd rtol = 1e-6
+    end
+    @testset "frames: section and member-load seeds (portal)" begin
+        for timo in (false, true)
+            d = timo ? _GS_D : Base.structdiff(_GS_D, (; Ay = 0, Az = 0))
+            m, basis, _ = _gs_model(; timo)
+            f = factor_stiffness(m); U = solve(f, load_matrix(m, f, basis))
+            g = compliance_gradient(m, f, U, basis, [ParameterSeed(frames = [m.frame_elements[2] => d])])
+            fd = (c_of(t -> _gs_model(t; timo), _GM_H) .- c_of(t -> _gs_model(t; timo), -_GM_H)) ./ 2_GM_H
+            @test g[:, 1] ≈ fd rtol = 1e-6
+        end
+        # A LineLoad magnitude seed: c is quadratic in the load, dc/dλ = 2c at λ = 1 for
+        # a seed equal to the load itself on a column that holds only that load.
+        m, _, _ = _gs_model()
+        line = m.loads[1]
+        basis = [Asap.AbstractLoad[line]]
+        f = factor_stiffness(m); U = solve(f, load_matrix(m, f, basis))
+        g = compliance_gradient(m, f, U, basis, [ParameterSeed(loads = [line => collect(line.value)])])
+        @test g[1, 1] ≈ 2 * _gm_compliance(m, f, basis, U)[1] rtol = 1e-10
+    end
+    @testset "shells: $name" for (name, kw) in (
+            ("in-plane node moves", (; moves = Dict(9 => (0.3, -0.2, 0.0), 16 => (-0.25, 0.1, 0.0)))),
+            ("out-of-plane node move", (; moves = Dict(22 => (0.0, 0.1, 0.3)))),
+            ("thickness and E", (; thick = [3, 14, 15, 23, 40], dte = (0.01, 2e9))),
+            ("pressure", (; dp = 500.0)))
+        m, basis, _, _ = _gp_plate(; kw...)
+        f = factor_stiffness(m); U = solve(f, load_matrix(m, f, basis))
+        nodes = [m.nodes[k] => v for (k, v) in get(kw, :moves, Dict{Int, NTuple{3, Float64}}())]
+        shs = [m.shell_elements[e] => (; thickness = kw.dte[1], E = kw.dte[2]) for e in get(kw, :thick, Int[])]
+        lds = get(kw, :dp, 0.0) == 0.0 ? [] : [basis[end][1] => kw.dp]
+        g = compliance_gradient(m, f, U, basis, [ParameterSeed(nodes = nodes, shells = shs, loads = lds)])
+        # Five-point stencil, h = 1e-3 (O(h⁴)): on the out-of-plane move the central
+        # difference bottoms out at ~2e-6 (h² truncation above h = 3e-4, round-off below;
+        # measured), above the 1e-6 tolerance; the stencil reaches ~3e-7.
+        cp(t) = c_of(τ -> _gp_plate(τ; kw...), t)
+        h = 1e-3
+        fd = (.-cp(2h) .+ 8 .* cp(h) .- 8 .* cp(-h) .+ cp(-2h)) ./ 12h
+        @test maximum(abs, fd) > 0
+        @test isapprox(g[:, 1], fd; rtol = 1e-6, atol = 1e-6 * maximum(abs, fd))
+    end
+end

@@ -1049,6 +1049,40 @@ function _basis_adjoint(model::Model, f::StiffnessFactor, U::StridedMatrix{Float
     return out
 end
 
+"""
+    compliance_gradient(model, f::StiffnessFactor, U, basis, seeds) -> Matrix{Float64}
+
+Derivatives of the compliances `c_b = F_bᵀ u_b` of the pure-path displacements
+`U = solve(f, load_matrix(model, f, basis))` (one per basis column; the value is
+`vec(sum(load_matrix(model, f, basis) .* U; dims = 1))`), `nb × ns`:
+
+    dc_b/dp_j = 2 u_bᵀ dF_b/dp_j − u_bᵀ (dK/dp_j) u_b
+
+(c = uᵀKu at equilibrium; the output is self-adjoint, λ_b = u_b, so no solve). Each
+seed's terms are those of the basis `displacement_tangent` (`_foreach_basis_rhs`): `dF_b`
+weighted by `2u_b`, `−(dK/dp)u_b` by `u_b`. Same seeds, requirements and errors as
+the basis `displacement_tangent`.
+"""
+function compliance_gradient(model::Model, f::StiffnessFactor, U::StridedMatrix{Float64},
+                             basis::AbstractVector{<:AbstractVector{<:AbstractLoad}},
+                             seeds::AbstractVector{ParameterSeed})
+    X, ctx, lidxs, buf = _basis_sens_setup(model, f, U, basis, seeds, "compliance_gradient")
+    nb = length(basis)
+    out = zeros(nb, length(seeds))
+    for (j, s) in enumerate(seeds)
+        _foreach_basis_rhs(ctx, lidxs, s, X, buf) do gid, v, b
+            if b === nothing                         # −(dK/dp)·u, every column
+                for c in 1:nb
+                    out[c, j] += dot(view(X, gid, c), view(v, :, c))
+                end
+            else                                     # dF_b/dp
+                out[b, j] += 2 * dot(view(X, gid, b), v)
+            end
+        end
+    end
+    return out
+end
+
 # -----------------------------------------------------------------------------
 # condense_floor (plan §2.2)
 # -----------------------------------------------------------------------------

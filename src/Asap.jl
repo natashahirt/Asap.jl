@@ -176,7 +176,7 @@ export add_springs!
 # Sensitivities by implicit differentiation (need `using ForwardDiff`)
 export ParameterSeed
 export displacement_tangent
-export displacement_adjoint
+export displacement_adjoint, compliance_gradient
 export condense_floor_tangent
 
 # DYNAMICS - Modal analysis (requires Model to be defined)

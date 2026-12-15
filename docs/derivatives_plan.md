@@ -299,7 +299,7 @@ TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membra
 
 | Item | Kind | Depends on | Notes |
 |---|---|---|---|
-| compliance c = Fᵀu | output | N, S, T, L, Pr | self-adjoint: dc/dp = 2uᵀ dF/dp − uᵀ dK/dp u, no extra solve |
+| compliance c = Fᵀu | output | N, S, T, L, Pr | done (area F, item 5): `compliance_gradient`, self-adjoint, 2uᵀ dF/dp − uᵀ dK/dp u, no solve; GD against central differences (N, S Bernoulli–Euler and Timoshenko, T, L; Pr untested) |
 | inter-storey drift | output | N, S, T, L, Pr | no row kind: a combination of `:u` rows over the storey height, owned by the engine (Q1, decided 13 Dec 2026) |
 | effective modal mass, participation factor | output | N, S, T, ρ | not computed by `modal_analysis` today; a new function Γᵢ = φᵢᵀMr, Mᵢ = Γᵢ² (mass-normalised φ), ENGINEERING JUDGMENT (the formula is not in the corpus); its derivative needs dφ/dp (Q2, decided) |
 | shell resultant rows in the recovery map | output | N, T, L | listed above (they feed Wood–Armer and punching) |
