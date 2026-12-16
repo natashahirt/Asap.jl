@@ -74,14 +74,23 @@ function _factor_stiffness(model::Model; links::AbstractVector = _NO_LINKS,
                            model._stiffness_generation,
                            free, dofs === model.freeDOFs ? free : dofs,
                            ls, _link_state!(_NO_LINK_STATE, ls), G, hd, exclude_shells,
-                           geometric_stiffness !== nothing, _kg_copy(geometric_stiffness),
+                           geometric_stiffness !== nothing, _kg_copy(nothing, geometric_stiffness),
                            K.data.colptr, K.data.rowval)
 end
 
-"""A copy of the caller's geometric stiffness as `SparseMatrixCSC{Float64, Int}`
-(`nothing` without one): the factor's record of the K_G it solved."""
-_kg_copy(::Nothing) = nothing
-_kg_copy(Kg::AbstractMatrix) = SparseMatrixCSC{Float64, Int}(Kg isa SparseMatrixCSC ? copy(Kg) : sparse(Kg))
+"""The factor's record of the K_G it solved: `nothing` without one, else a
+`SparseMatrixCSC{Float64, Int}` copy of the caller's `Kg`, written into `dst` (the record
+being replaced) when that has `Kg`'s pattern, so refactoring with a new K_G of the same
+pattern (`solve_pdelta!`) does not allocate."""
+_kg_copy(dst, ::Nothing) = nothing
+function _kg_copy(dst, Kg::AbstractMatrix)
+    if dst isa SparseMatrixCSC && Kg isa SparseMatrixCSC && size(dst) == size(Kg) &&
+       dst.colptr == Kg.colptr && dst.rowval == Kg.rowval
+        copyto!(dst.nzval, Kg.nzval)
+        return dst
+    end
+    return SparseMatrixCSC{Float64, Int}(Kg isa SparseMatrixCSC ? copy(Kg) : sparse(Kg))
+end
 
 """
     refactor!(f::StiffnessFactor, model; geometric_stiffness = nothing) -> f
@@ -137,7 +146,7 @@ function _refactor!(f::StiffnessFactor, model::Model,
     # refused (a K_G change does not bump the model's generation, so the old one would
     # still match) and the next refactor! starts afresh.
     f.generation = -1
-    f.Kg = _kg_copy(geometric_stiffness)
+    f.Kg = _kg_copy(f.Kg, geometric_stiffness)
     if inplace
         # Same pattern: numeric refactor on the stored symbolic analysis.
         cholesky!(old, K; check = false)

@@ -409,7 +409,8 @@ factor's copy of `K_G` when it has one: the matrix it solved), as a matrix whose
 the reaction coefficients over the full DOFs."""
 function _reaction_rows(model::Model, f::StiffnessFactor)
     S = _factored_S(model, f)
-    f.Kg === nothing || (S = S + f.Kg)
+    Kg = f.Kg
+    Kg === nothing || (S = S + Kg)
     G = f.G
     return G === nothing ? S : transpose(G) * S
 end

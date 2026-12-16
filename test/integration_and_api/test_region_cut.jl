@@ -367,9 +367,12 @@ end
             update!(mp; loads_only = true)
             solve!(mp)
             @test_throws "is not assemble_geometric_stiffness(model)" recovery_map(mp, fg, rows[1:1], basis; cuts)
-            # Factored at that state it is built and closes again.
+            # Refactored at that state (the record rewritten in place: same pattern) it is
+            # built and closes again.
             Kg2 = assemble_geometric_stiffness(mp)
-            fg2 = factor_stiffness(mp; geometric_stiffness = Kg2)
+            rec = fg.Kg
+            fg2 = refactor!(fg, mp; geometric_stiffness = Kg2)
+            @test fg2.Kg === rec && fg2.Kg == Kg2
             D2, _, U2, _ = _rc_factor_demands(mp, fg2, cuts, basis)
             R2 = _rc_reactions(mp, mp.S + Kg2, full_displacements(fg2, U2), basis, restrained)
             @test _rc_closure(mp, seam, 1, vcat(D2[1:nc, :], R2), restrained, basis;
