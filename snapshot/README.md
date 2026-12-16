@@ -89,6 +89,10 @@ the reordered operation named in the commit.
   Material orientation (16 Dec 2026, against a1ac250): the composite laminate's ply
   angles run from `material_axis` = X instead of each element's edge 1→2; 21 composite
   leaves change by design, listed in `named_changes_a1ac250_to_orientation.txt`.
+  A-497 (16 Dec 2026, against a1ac250): shell resultant outputs are in each element's
+  material frame and prescribed membrane states are read in it; 291 shell and mixed
+  leaves change by design (frame invariants unchanged), listed in
+  `named_changes_a1ac250_to_a497.txt`.
 - `LEAF_COUNTS` is the exact number of leaves expected in each top-level block;
   `compare.jl` requires it on both sides and names the block that differs (a dropped
   block, however small, fails). Regenerate it only when coverage changes on purpose.
