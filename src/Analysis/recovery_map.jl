@@ -924,8 +924,8 @@ The partials of the shell and `:cut` rows of seed `s` at fixed displacements `X`
 one column per basis column): calls `fn(r, b, v)` with `v = ∂D[r, b]/∂p`. Zero for an
 `exclude_shells` factor (the rows are 0 there).
 
-- Shell row on element e, touched by the seed (its thickness or E, or a node): `w·Br·u_e`
-  with `Br` from the shell kernel at the dual node coordinates, thickness and E
+- Shell row on element e, touched by the seed (its section, or a node): `w·Br·u_e`
+  with `Br` from the shell kernel at the dual node coordinates and section
   (`_dual_shell`), and the `k = 1` weights from the dual element axes (A-109). Shell rows
   have no load term (`C = 0`).
 - `:cut` row: for each side element touched by the seed, or carrying an `AreaLoad` of
@@ -1004,16 +1004,15 @@ end
 """
     _dual_shell(el, idx) -> (X, K, Br, x̂, ẑ)
 
-`ShellTri3` `el` at the dual node coordinates, thickness and E of seed `idx`: coordinates
+`ShellTri3` `el` at the dual node coordinates and section stiffnesses of seed `idx`: coordinates
 `X` (3×3), global stiffness `K` and centroid resultant map `Br` (`_shell_K_global`, both
 checked against the stored ones) and the element axes x̂, ẑ (`_shell_frame`).
 """
 function _dual_shell(el::ShellTri3, idx::_SeedIndex)
     X = _shell_dual_coords(el, idx)
-    ds = get(idx.shells, el, _ZERO3)
-    t, E = _tangent_number(el.thickness, ds[1]), _tangent_number(el.E, ds[2])
-    Br = zeros(typeof(t), 8, 18)
-    K = _shell_K_global(el, X, t, E, Br)
+    s = _dual_section(el, get(idx.shells, el, _ZERO_SHELL_SEED))
+    Br = zeros(eltype(s.A), 8, 18)
+    K = _shell_K_global(el, X, s, Br)
     _check_primal_K(K, el.K, "shell element (id :$(el.id))")
     _check_primal_K(Br, el.Br, "shell element (id :$(el.id)), resultant map")
     E_G, _, _ = _shell_frame(X)
