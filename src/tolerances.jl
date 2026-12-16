@@ -52,3 +52,6 @@ function _geom_length_tol(loops)
         "geometric tolerance: the geometry has no extent (bounding-box diagonal $D m)"))
     return _GEOM_RTOL * D
 end
+
+"""The snap tolerance of a meshed floor (every test on a mesh): `_geom_length_tol` of its node positions."""
+_mesh_plan_tol(shells) = _geom_length_tol(tuple(n.position for s in shells for n in s.nodes))

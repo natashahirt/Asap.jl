@@ -3,8 +3,8 @@
 # ============================================================================
 
 """
-    Shell(corners, section; n=4, target_edge_length=nothing, id=:shell, ...)
-    Shell(corners, n, section; ...)
+    Shell(corners, section; edge_support_type, n=4, target_edge_length=nothing, id=:shell, ...)
+    Shell(corners, n, section; edge_support_type, ...)
 
 Create triangular shell elements from any polygon with support conditions.
 
@@ -62,13 +62,16 @@ the call site naming the unit (`ustrip(u"m", h)`).
   **constrained edges** of the Delaunay triangulation. These guarantee triangle edges
   align with the polyline — used for joist / framing lines the slab mesh must respect.
   Without refinement each segment is cut into pieces no longer than the mesh size, so
-  the line carries nodes along its length. No boundary conditions are imposed: a wall
+  the line carries nodes along its length. A piece along the outline or a hole edge is
+  already mesh edges: its vertices join the boundary (register A-267). No boundary conditions are imposed: a wall
   line under a slab is a constrained line plus supports set on the nodes that land on
   it. Combine with `interior_nodes` for DOF sharing.
 - `regions::Vector{ShellRegion}`: design regions (0037 D220); every region outline and
   hole becomes mesh edges, and the mesh is checked with [`region_triangles`](@ref) before
   it is returned (it throws, naming the region, if a family does not tile the slab).
-- `edge_support_type::Symbol`: Fixity for edge nodes (default: `:pinned`)
+- `edge_support_type`: fixity of the outline nodes (a support type below). **Required**,
+  no default (register A-268): omitting it throws an `ArgumentError`, so a slab edge is
+  never pinned by accident.
 - `interior_support_type`: accepted only as `:free` (its default); interior support
   lines were removed (A-50) and anything else throws.
 
@@ -84,17 +87,18 @@ the call site naming the unit (`ustrip(u"m", h)`).
 section = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
 
 # Target edge length (uniform mesh)
-shells = Shell((n1, n2, n3, n4), section; target_edge_length=0.5)
+shells = Shell((n1, n2, n3, n4), section; edge_support_type=:pinned, target_edge_length=0.5)
 
 # With graded refinement near columns
 shells = Shell((n1, n2, n3, n4), section;
+    edge_support_type = :pinned,
     target_edge_length = 0.5,
     interior_nodes = [col_top],
     refinement_edge_length = 0.1
 )
 
 # Legacy: subdivision level
-shells = Shell((n1, n2, n3, n4), 6, section)
+shells = Shell((n1, n2, n3, n4), 6, section; edge_support_type = :pinned)
 ```
 """
 function Shell(
@@ -107,7 +111,7 @@ function Shell(
     regions::Vector{ShellRegion} = ShellRegion[],
     interior_constrained_lines::Vector{Vector{NTuple{2, Float64}}} = Vector{NTuple{2, Float64}}[],
     holes::Vector = [],
-    edge_support_type::Union{Symbol, Vector{Bool}} = :pinned,
+    edge_support_type::Union{Symbol, Vector{Bool}, Nothing} = nothing,
     interior_support_type::Union{Symbol, Vector{Bool}} = :free,
     target_edge_length::Union{Real, Nothing} = nothing,
     refinement_edge_length::Union{Real, Nothing} = nothing,
@@ -122,6 +126,9 @@ function Shell(
     # Input Validation
     # ===========================================================================
     @assert nc >= 3 "Shell requires at least 3 corner nodes, got $nc"
+    edge_support_type === nothing && throw(ArgumentError(
+        "Shell: edge_support_type is required (no default, register A-268): pass the outline " *
+        "fixity, e.g. edge_support_type = :pinned, :fixed, :zfixed, :free or a Vector{Bool}."))
     interior_support_type === :free || throw(ArgumentError(
         "interior_support_type = $interior_support_type has no effect: interior support lines were removed (A-50). " *
         "Mesh a wall line with interior_constrained_lines and set the supports on the nodes that land on it."))
@@ -143,9 +150,11 @@ function Shell(
     # local frame, as `_check_polygon` expects).
     x0, y0 = minimum(first, boundary_pts), minimum(last, boundary_pts)
     _check_polygon([(p[1] - x0, p[2] - y0) for p in boundary_pts], "Shell outline")
-    tol_geom = _geom_length_tol(vcat([boundary_pts], hole_loops))
+    all_loops = vcat([boundary_pts], hole_loops)   # outline then holes, in hole_loops' order
+    tol_geom = _geom_length_tol(all_loops)
     _check_shell_input(boundary_pts, hole_loops, interior_constrained_lines, interior_patches, tol_geom)
     sort!(hole_loops; by = minimum)   # holes in any order give one mesh (after the check, which names them in the caller's order)
+    all_loops[2:end] .= hole_loops
 
     # Constrained lines (the caller's and the patch outlines inside the slab), with
     # every vertex near the boundary or another line exactly on it (register A-61).
@@ -156,7 +165,7 @@ function Shell(
         vcat(interior_constrained_lines,
              _outline_lines([[p.vertices for p in interior_patches]; [l for r in regions for l in _region_loops(r)]],
                             boundary_pts, hole_loops)),
-        vcat([boundary_pts], hole_loops))
+        all_loops)
     node_pts = [(nd.position[1], nd.position[2]) for nd in interior_nodes]
     interior_constrained_lines = _split_lines_at_points(_canonical_lines(snapped[1:ns]), node_pts, tol_geom)
     patch_lines = _split_lines_at_points(_canonical_lines(snapped[(ns + 1):end]), node_pts, tol_geom)
@@ -265,6 +274,7 @@ function Shell(
         points, remap = _drop_hole_interior(points, nc, hole_loops)
         interior_node_map = Dict(k => remap[v] for (k, v) in interior_node_map if haskey(remap, v))
         line_segments = _remap_pairs(line_segments, remap)
+        line_segments = _drop_boundary_segments(line_segments, points, all_loops)
         boundary_nodes = _boundary_curves!(points, nc, hole_loops)
         hole_points = [i for c in boundary_nodes[2:end] for chain in c for i in chain]
         loops = (boundary_pts, hole_loops)
@@ -352,7 +362,7 @@ function Shell(
     regions::Vector{ShellRegion} = ShellRegion[],
     interior_constrained_lines::Vector{Vector{NTuple{2, Float64}}} = Vector{NTuple{2, Float64}}[],
     holes::Vector = [],
-    edge_support_type::Union{Symbol, Vector{Bool}} = :pinned,
+    edge_support_type::Union{Symbol, Vector{Bool}, Nothing} = nothing,
     interior_support_type::Union{Symbol, Vector{Bool}} = :free,
     target_edge_length::Union{Real, Nothing} = 0.25,
     refinement_edge_length::Union{Real, Nothing} = nothing,
@@ -535,7 +545,7 @@ const _CHAIN_CLEARANCE = 0.3
 Extract all unique nodes from shell elements.
 
 ```julia
-shells = Shell(corners, section)
+shells = Shell(corners, section; edge_support_type = :pinned)
 model = Model(get_nodes(shells), shells, loads)
 ```
 """

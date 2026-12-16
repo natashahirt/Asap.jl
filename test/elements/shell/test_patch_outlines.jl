@@ -41,7 +41,7 @@ _tagged_area(shells, id) = sum((_tri_area(s) for s in shells if s.id == id); ini
                     :corner => 0.36 * 0.44 / 4, :rotated => 0.44 * 0.62)
 
     for h in (0.4, 0.3, 0.25, 0.2, 0.15, 0.1), refine in (nothing, 0.08)
-        shells = Shell(corners(), sec; interior_patches = patches(),
+        shells = Shell(corners(), sec; edge_support_type = :pinned, interior_patches = patches(),
                        target_edge_length = h, refinement_edge_length = refine)
         @testset "h = $h, refinement = $refine" begin
             for (id, A) in expected
@@ -56,7 +56,7 @@ _tagged_area(shells, id) = sum((_tri_area(s) for s in shells if s.id == id); ini
         hole = [(3.0, 2.0), (4.0, 2.0), (4.0, 3.0), (3.0, 3.0)]
         p = ShellPatch(3.0, 2.5, 0.6, 0.4, stiff; id = :cut)      # left half in the hole
         for h in (0.3, 0.17)
-            shells = Shell(corners(), sec; interior_patches = [p], holes = [hole],
+            shells = Shell(corners(), sec; edge_support_type = :pinned, interior_patches = [p], holes = [hole],
                            target_edge_length = h)
             @test _tagged_area(shells, :cut) ≈ 0.3 * 0.4 rtol = 1e-9
         end
@@ -67,12 +67,12 @@ _tagged_area(shells, id) = sum((_tri_area(s) for s in shells if s.id == id); ini
         p = ShellPatch(3.0, 2.5, 0.6, 0.4, stiff; id = :col)
         line = [(1.0, 2.43), (5.0, 2.61)]
         for h in (0.3, 0.17), refine in (nothing, 0.08)
-            shells = Shell(corners(), sec; interior_patches = [p],
+            shells = Shell(corners(), sec; edge_support_type = :pinned, interior_patches = [p],
                            interior_constrained_lines = [line],
                            target_edge_length = h, refinement_edge_length = refine)
             @test _tagged_area(shells, :col) ≈ 0.6 * 0.4 rtol = 1e-9
             # A line through a patch corner, running on into the patch.
-            shells = Shell(corners(), sec; interior_patches = [p],
+            shells = Shell(corners(), sec; edge_support_type = :pinned, interior_patches = [p],
                            interior_constrained_lines = [[(1.4, 1.2), (4.0, 3.4)]],
                            target_edge_length = h, refinement_edge_length = refine)
             @test _tagged_area(shells, :col) ≈ 0.6 * 0.4 rtol = 1e-9
@@ -85,7 +85,7 @@ _tagged_area(shells, id) = sum((_tri_area(s) for s in shells if s.id == id); ini
         col = ShellPatch(3.0, 2.5, 0.6, 0.4, stiff; id = :col)
         drop = ShellPatch(3.05, 2.45, 2.0, 1.6, stiff; id = :drop)
         for h in (0.3, 0.17), refine in (nothing, 0.08), ps in ([col, drop], [drop, col])
-            shells = Shell(corners(), sec; interior_patches = ps,
+            shells = Shell(corners(), sec; edge_support_type = :pinned, interior_patches = ps,
                            target_edge_length = h, refinement_edge_length = refine)
             @test _tagged_area(shells, :col) ≈ 0.6 * 0.4 rtol = 1e-9
             @test _tagged_area(shells, :drop) ≈ 2.0 * 1.6 - 0.6 * 0.4 rtol = 1e-9
@@ -94,13 +94,13 @@ _tagged_area(shells, id) = sum((_tri_area(s) for s in shells if s.id == id); ini
         b = ShellPatch(3.25, 2.65, 0.5, 0.5, stiff; id = :b)
         for ps in ([a, b], [b, a])
             @test_throws r"patches (a and b|b and a) overlap without one containing the other" Shell(
-                corners(), sec; interior_patches = ps, target_edge_length = 0.3)
+                corners(), sec; edge_support_type = :pinned, interior_patches = ps, target_edge_length = 0.3)
         end
-        @test_throws "are the same polygon" Shell(corners(), sec; target_edge_length = 0.3,
+        @test_throws "are the same polygon" Shell(corners(), sec; edge_support_type = :pinned, target_edge_length = 0.3,
             interior_patches = [a, ShellPatch(3.0, 2.5, 0.6, 0.4, stiff; id = :a2)])
         # Touching patches (a shared edge) are disjoint: each keeps its area.
         c = ShellPatch(3.6, 2.5, 0.6, 0.4, stiff; id = :c)
-        shells = Shell(corners(), sec; interior_patches = [a, c], target_edge_length = 0.3)
+        shells = Shell(corners(), sec; edge_support_type = :pinned, interior_patches = [a, c], target_edge_length = 0.3)
         @test _tagged_area(shells, :a) ≈ 0.24 rtol = 1e-9
         @test _tagged_area(shells, :c) ≈ 0.24 rtol = 1e-9
     end

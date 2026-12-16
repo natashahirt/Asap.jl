@@ -32,7 +32,7 @@ _mc_fixtures() = [
      (interior_patches = [ShellPatch(2.0, 2.0, 0.4, 0.4, _MC_SEC), ShellPatch(4.0, 2.0, 0.4, 0.4, _MC_SEC)],
       refinement_edge_length = 0.15)),
 ]
-_mc_shell(pts, kw) = Shell(_mc_nodes(pts), _MC_SEC; target_edge_length = 0.5, kw...)
+_mc_shell(pts, kw) = Shell(_mc_nodes(pts), _MC_SEC; edge_support_type = :pinned, target_edge_length = 0.5, kw...)
 # The outline cut at the mesh size h (remesh_region adds no point on its chain).
 function _mc_chain(pts, h)
     out = NTuple{2, Float64}[]
@@ -202,7 +202,7 @@ _mc_key(shells) = [([nd.position for nd in s.nodes], s.id, s.thickness) for s in
         for (name, pts, kw) in _mc_fixtures()
             corners = _mc_nodes(pts)
             inner = get(kw, :interior_nodes, Node[])
-            shells = Shell(corners, _MC_SEC; target_edge_length = 0.5, kw...)
+            shells = Shell(corners, _MC_SEC; edge_support_type = :pinned, target_edge_length = 0.5, kw...)
             holes = [Asap._as_hole_loop(h) for h in get(kw, :holes, [])]
             loops = vcat([pts], holes)
             count = Dict{Tuple{UInt, UInt}, Int}()

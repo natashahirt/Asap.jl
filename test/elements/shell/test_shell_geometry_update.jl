@@ -18,7 +18,7 @@ using LinearAlgebra
     corners = [Node([0.0, 0.0, 0.0], :pinned), Node([4.0, 0.0, 0.0], :pinned),
                Node([4.0, 3.0, 0.0], :pinned), Node([0.0, 3.0, 0.0], :pinned)]
     col = Node([1.7, 1.3, 0.0], :free)
-    shells = Shell(corners, sec; target_edge_length = 0.5, interior_nodes = [col])
+    shells = Shell(corners, sec; edge_support_type = :pinned, target_edge_length = 0.5, interior_nodes = [col])
     nodes = get_nodes(shells)
     model = Model(nodes, shells, Asap.AbstractLoad[AreaLoad(shells, q)])
     solve!(model)

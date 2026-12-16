@@ -139,22 +139,22 @@ using Unitful
             c = corners()
             dup = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)      # on corner c[1]
             @test_throws r"nodes closer than 1e-6 m share a mesh point" Asap.Shell(
-                c, sec; interior_nodes = [dup], kw...)
+                c, sec; edge_support_type = :pinned, interior_nodes = [dup], kw...)
             c = corners()
-            @test c[1] in Asap.get_nodes(Asap.Shell(c, sec; interior_nodes = [c[1]], kw...))
+            @test c[1] in Asap.get_nodes(Asap.Shell(c, sec; edge_support_type = :pinned, interior_nodes = [c[1]], kw...))
             a = Asap.Node([2.0u"m", 2.0u"m", 0.0u"m"], :free)
             b = Asap.Node([(2.0 + 9e-7)u"m", 2.0u"m", 0.0u"m"], :free)
             @test_throws r"is [89]\.\d+e-7 m from the node at" Asap.Shell(
-                corners(), sec; interior_nodes = [a, b], kw...)
+                corners(), sec; edge_support_type = :pinned, interior_nodes = [a, b], kw...)
             # Ruppert refinement (every Delaunay mesh since user, 13 Dec 2026, area D Q3) makes a
             # sliver between two interior points this close (and at 1e-5 m); its
             # corners are welded, and that Node used to be lost silently.
             for d in (1.1e-6, 1e-5)
                 b = Asap.Node([(2.0 + d)u"m", 2.0u"m", 0.0u"m"], :free)
                 @test_throws r"is in no mesh triangle" Asap.Shell(
-                    corners(), sec; interior_nodes = [a, b], kw...)
+                    corners(), sec; edge_support_type = :pinned, interior_nodes = [a, b], kw...)
             end
-            @test Asap.get_nodes(Asap.Shell(corners(), sec; interior_nodes = [a, a], kw...)) |>
+            @test Asap.get_nodes(Asap.Shell(corners(), sec; edge_support_type = :pinned, interior_nodes = [a, a], kw...)) |>
                   ns -> count(n -> n === a, ns) == 1
         end
         # A caller Node the mesh leaves out throws: outside the boundary, inside
@@ -164,7 +164,7 @@ using Unitful
                             ((; refinement_edge_length = 0.5), (8e-5, 8e-5)))
             nd = Asap.Node([inner[1] * u"m", inner[2] * u"m", 0.0u"m"], :free)
             h = inner == (2.0, 2.0) ? (; holes = [[(1.5, 1.5), (2.5, 1.5), (2.5, 2.5), (1.5, 2.5)]]) : (;)
-            @test_throws r"is in no mesh triangle" Asap.Shell(corners(), sec;
+            @test_throws r"is in no mesh triangle" Asap.Shell(corners(), sec; edge_support_type = :pinned,
                 interior_nodes = [nd], kw..., h...)
         end
     end
@@ -181,7 +181,7 @@ using Unitful
                           for (x, y) in ((0.0, 0.0), (L, 0.0), (L, W), (0.0, W)))
         builders = (
             (z = (x, y) -> 0.0,
-             mesh = (c, nds; kw...) -> Asap.Shell(c, sec; interior_nodes = nds, kw...)),)
+             mesh = (c, nds; kw...) -> Asap.Shell(c, sec; edge_support_type = :pinned, interior_nodes = nds, kw...)),)
         # Plan area of a triangle (m²), and its shape quality 4√3·A / Σ edge² in plan
         # (1 equilateral, 0 flat): a sub-µm kink in the boundary must not leave slivers.
         function tri_area(el)
@@ -321,12 +321,12 @@ using Unitful
         # its apex; it throws, naming the Node (as the refined path did at fca7770).
         for d in (2e-6, 4e-6, 1e-5, 1e-3)
             nd = Asap.Node([d * cos(θ / 2) * u"m", d * sin(θ / 2) * u"m", 0.0u"m"], :free)
-            @test_throws r"is in no mesh triangle" Asap.Shell(mk(acute), sec; interior_nodes = [nd], target_edge_length = 0.5)
+            @test_throws r"is in no mesh triangle" Asap.Shell(mk(acute), sec; edge_support_type = :pinned, interior_nodes = [nd], target_edge_length = 0.5)
         end
         cases = Any[(L, (2.0 + 0.9e-6, 2.0 + 0.9e-6), kw) for kw in ((;), (; refinement_edge_length = 0.2))]
         for (b, p, kw) in cases
             nd = Asap.Node([p[1] * u"m", p[2] * u"m", 0.0u"m"], :free)
-            shells = Asap.Shell(mk(b), sec; interior_nodes = [nd], target_edge_length = 0.5, kw...)
+            shells = Asap.Shell(mk(b), sec; edge_support_type = :pinned, interior_nodes = [nd], target_edge_length = 0.5, kw...)
             @test any(m -> m === nd, Asap.get_nodes(shells))
             @test abs(sum(el.area for el in shells) - area(b)) <= 2e-6
         end

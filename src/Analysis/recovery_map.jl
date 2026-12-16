@@ -59,7 +59,8 @@ nonzero vector in the plane of the side; normalised here). ẑ is the side's com
 element normal (every side element wound the same way), ν = t × ẑ.
 
 The row is the force and moment that the cut nodes exert on the side's elements:
-`Σ_e Σ_{n ∈ cut ∩ e} (K_e u_e − f_e)_n`, summed over the side elements e, with forces
+`Σ_e Σ_{n ∈ cut ∩ e} (K_e u_e − f_e)_n`, summed over the side elements e (`K_e + K_G,e` on a
+factor with a geometric stiffness, [`recovery_map`](@ref)), with forces
 taken about O: k = 1 the force along ẑ, k = 2 the moment about t through O, k = 3 the
 moment about ν through O, all in global axes, from the element's stored stiffness `K`
 and its share `f_e` of each `AreaLoad` (`p·area/3` per node, as the load assembly). When
@@ -67,8 +68,13 @@ nothing but side shells attaches to the side's off-cut nodes, the equilibrium of
 them makes this equal to minus the loads on the side elements and the reactions and node
 loads at those nodes (a free body). A frame member or a spring at an off-cut side node is
 not part of the row: the row stays the force on the side's shells alone, and the free-body
-equality then needs that member's or spring's end force too (the caller adds it). Loads and reactions applied at the cut nodes themselves are not counted (the
-caller adds them). Asap's own signs: nothing is converted (0037 D225 converts at the
+equality then needs that member's or spring's end force too (the caller adds it). On a
+factor with a geometric stiffness, `K_G,e` vanishes on a rigid translation but not on a
+rigid rotation, so the force row keeps this free body and the moment rows differ from it
+by the side's membrane term `Σ_e ρᵀ K_G,e u_e` (`ρ` the rigid rotation about the row's
+axis through O): moments are taken about the undeformed positions. Loads and reactions applied at the cut nodes themselves are not counted (the
+caller adds them). A rigid link of the factor at an off-cut side node is refused for now (its force
+is in no row the caller can add; audit S-3; proposal 0061 adds it to the cut). Asap's own signs: nothing is converted (0037 D225 converts at the
 floor service).
 
 `recovery_map` throws `ArgumentError` when a cut node or side element is out of range or
@@ -154,9 +160,7 @@ function region_cut(model::Model, shells::Vector{ShellTri3}, regions::Vector{She
     haskey(tri, r.family) && length(tri[r.family]) == length(shells) || throw(ArgumentError(
         "$name: `tri` has no family $(r.family) for these $(length(shells)) shells; pass region_triangles(shells, regions) of the current mesh"))
     fam = tri[r.family]
-    xlo, xhi = extrema(nd.position[1] for s in shells for nd in s.nodes)
-    ylo, yhi = extrema(nd.position[2] for s in shells for nd in s.nodes)
-    tol = _GEOM_RTOL * hypot(xhi - xlo, yhi - ylo)
+    tol = _mesh_plan_tol(shells)
     on(p) = any(k -> _point_on_segment(p, pts[k], pts[k + 1], tol), 1:(length(pts) - 1))
     elements, nodes = Int[], Int[]
     for (e, s) in enumerate(shells)
@@ -185,6 +189,9 @@ function region_cut(model::Model, shells::Vector{ShellTri3}, regions::Vector{She
     return ShellCut(nodes, elements, origin, axis)
 end
 
+const _CutFrame = NamedTuple{(:ẑ, :t, :ν, :iscut, :side),
+    Tuple{NTuple{3, Float64}, NTuple{3, Float64}, NTuple{3, Float64}, BitVector, BitVector}}
+
 """
     RecoveryMap
 
@@ -197,7 +204,8 @@ The affine demand map of [`recovery_map`](@ref): for basis column `j`,
   supports);
 - `dofs`: the factor's solve DOFs (rows of `U`);
 - `generation`: the factor's stiffness generation at build;
-- `cuts`: the [`ShellCut`](@ref)s of its `:cut` rows (their derivative re-reads them).
+- `cuts`: the [`ShellCut`](@ref)s of its `:cut` rows (their derivative re-reads them);
+- `frames`: each cut's checked frame (`_cut_frame`), built once with the map.
 
 R and C hold stiffness, geometry and load values: rebuild after any size or geometry
 change, or any change to a basis load's value (docs/solve_plan.md §2.4, rebuild rule).
@@ -209,6 +217,7 @@ struct RecoveryMap
     dofs::Vector{Int}
     generation::Int
     cuts::Vector{ShellCut}               # the `cuts` the map was built with (`:cut` rows)
+    frames::Vector{_CutFrame}            # their frames, as built (audit S-6)
 end
 
 const _FORCE_ROWS = (:P, :Vy, :Vz, :T, :My, :Mz)
@@ -235,6 +244,16 @@ factor `f` (docs/solve_plan.md §2.4):
   is `−w·f_e` for each `AreaLoad` of column `j` on a side element. `cuts` holds the
   [`ShellCut`](@ref)s the rows' targets index.
 
+On a factor with a geometric stiffness the rows use the matrix it solved: `S + K_G` in
+the reaction rows (`r = (S + K_G)u − p`, from the factor's copy of `K_G`), and
+`w·(K_e + K_G,e)` in the cut rows, `K_G,e = geometric_stiffness(e, model)`. A cut row
+needs the factor's `K_G` to be `assemble_geometric_stiffness(model)` at the model's
+current state (compared exactly): a scaled, lumped or hand-built `K_G`, or one from
+another solved state, has no share per element, so a cut through it is not defined and
+is refused. To recover cuts with `K_G`, factor with `geometric_stiffness =
+assemble_geometric_stiffness(model)` at the state you recover. Reaction rows take any
+`K_G`.
+
 With `exclude_shells` the reaction rows use `S` without the shell stiffness, the matrix
 the factor solved, and shell and cut rows are 0: shells not in the solved stiffness carry
 nothing. Writes nothing but its output.
@@ -243,8 +262,9 @@ Throws `ArgumentError`, naming the row or load: `f` not usable with `model` (as
 `load_matrix`), a condensation's internal factor, a basis load not of `model`, an unknown
 quantity, a target, `k` or `ξ` out of range, a reaction row on an unrestrained DOF, a
 member row on an element that is not an `Element` or has axial offsets, a shell row on an
-element that is not a `ShellTri3` (`CompositeShellTri3` rows wait for A-20), and reaction rows
-on a factor with a geometric stiffness (the factor does not hold `K_G`).
+element that is not a `ShellTri3` (`CompositeShellTri3` rows wait for A-20), `:cut` rows on
+a factor whose `K_G` is not `assemble_geometric_stiffness(model)` (above), and a cut
+whose side has an off-cut node on one of the factor's rigid links.
 """
 function recovery_map(model::Model, f::StiffnessFactor,
                       rows::AbstractVector{RecoveryRow},
@@ -259,6 +279,9 @@ function recovery_map(model::Model, f::StiffnessFactor,
         _check_row(model, f, row, r, length(cuts))
     end
     cutfr = map(c -> _cut_frame(model, c), cuts)      # (ẑ, t, ν, …) of each cut, checked
+    isempty(f.links) || _check_cut_links(model, cuts, cutfr, f.links)
+    kg = f.has_geometric && !f.exclude_shells && any(row -> row.quantity === :cut, rows)
+    kg && _check_kg_attributable(model, f)
     nr = length(rows)
     I = Int[]; J = Int[]; V = Float64[]
     C = zeros(nr, length(basis))
@@ -281,7 +304,7 @@ function recovery_map(model::Model, f::StiffnessFactor,
         elseif q in _SHELL_ROWS
             f.exclude_shells || _shell_coefficients!(I, J, V, r, q, row.k, model.shell_elements[row.target]::ShellTri3)
         elseif q === :cut
-            f.exclude_shells || _cut_coefficients!(I, J, V, r, row.k, model, cuts[row.target], cutfr[row.target])
+            f.exclude_shells || _cut_coefficients!(I, J, V, r, row.k, model, cuts[row.target], cutfr[row.target], kg)
         else
             el = model.frame_elements[row.target]
             _member_coefficients!(I, J, V, r, row, el, sc)
@@ -292,7 +315,7 @@ function recovery_map(model::Model, f::StiffnessFactor,
     Rfull = sparse(I, J, V, nr, model.nDOFs)
     G = f.G
     R = G === nothing ? Rfull[:, f.dofs] : Rfull * G[:, f.dofs]
-    return RecoveryMap(collect(rows), R, C, copy(f.dofs), f.generation, collect(cuts))
+    return RecoveryMap(collect(rows), R, C, copy(f.dofs), f.generation, collect(cuts), cutfr)
 end
 
 """
@@ -348,9 +371,6 @@ function _check_row(model::Model, f::StiffnessFactor, row::RecoveryRow, r::Int, 
         1 <= k <= length(gid) || bad("k must be in 1:$(length(gid)).")
         q === :reaction && insorted(gid[k], f.free) && bad(
             "DOF $(gid[k]) is not restrained; a reaction row needs a fixed DOF.")
-        q === :reaction && f.has_geometric && bad(
-            "the factor includes a geometric stiffness K_G, which it does not hold; reaction " *
-            "rows of a K_G factor (which include K_G, Q13) are not built.")
         return nothing
     elseif q in _FORCE_ROWS || q === :deflection
         els = model.frame_elements
@@ -384,10 +404,13 @@ station, a unit vector and the one-station kernel outputs."""
 _row_scratch() = (ws = _frame_scratch(), xs = [0.0], e = zeros(12), zero_u = zeros(12),
                   fo = _forces_out(1), dout = _deflections_out(1))
 
-"""Row `d` of `Gᵀ S` (`S` without the shells for an `exclude_shells` factor), as a
-matrix whose rows are the reaction coefficients over the full DOFs."""
+"""Row `d` of `Gᵀ S` (`S` without the shells for an `exclude_shells` factor, plus the
+factor's copy of `K_G` when it has one: the matrix it solved), as a matrix whose rows are
+the reaction coefficients over the full DOFs."""
 function _reaction_rows(model::Model, f::StiffnessFactor)
     S = _factored_S(model, f)
+    Kg = f.Kg
+    Kg === nothing || (S = S + Kg)
     G = f.G
     return G === nothing ? S : transpose(G) * S
 end
@@ -464,6 +487,31 @@ function _cut_frame(model::Model, cut::ShellCut)
     return (ẑ = ẑ, t = t, ν = _cross3(t, ẑ), iscut = iscut, side = side)
 end
 
+"""
+    _check_cut_links(model, cuts, cutfr, links)
+
+Throws `ArgumentError` when an off-cut node of a cut's side element is a node of a rigid
+link of the factor (audit S-3): the link force enters that node, is in no row, and the
+row is then not the free body of the side (a footprint whose triangles move rigidly reads
+only their load share).
+"""
+function _check_cut_links(model::Model, cuts::AbstractVector{ShellCut}, cutfr, links::Vector{RigidLink})
+    linked = falses(length(model.nodes))
+    for l in links
+        linked[l.nodeA.nodeID] = true
+        linked[l.nodeB.nodeID] = true
+    end
+    for (c, cut) in enumerate(cuts), e in cut.elements, nd in model.shell_elements[e].nodes
+        i = nd.nodeID
+        (linked[i] && !cutfr[c].iscut[i]) && throw(ArgumentError(
+            "recovery_map: ShellCut $c: node $i is on side element $e, off the cut, and on a " *
+            "rigid link of the factor; the link force is in no row, so the cut is not the " *
+            "free body of its side. Cut on the other side of the linked nodes. (Interim " *
+            "refusal: proposal 0061 adds the link constraint forces to the cut.)"))
+    end
+    return nothing
+end
+
 """Weights of `:cut` component `k` on a cut node's force F and moment m (global axes), for
 the node at `x`: `k = 1` (ẑ, 0); `k = 2, 3` with `a` = t or ν, the moment about `a`
 through O, `a·((x − O) × F + m) = (a × (x − O))·F + a·m` (scalar triple product)."""
@@ -476,22 +524,47 @@ end
 """R coefficients of `:cut` row `r` (component `k`): `w·K_e[rows of the node, :]` for each
 cut node of each side element, pushed at `el.globalID` (exact zeros are not stored)."""
 function _cut_coefficients!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64}, r::Int, k::Int,
-                            model::Model, cut::ShellCut, fr)
+                            model::Model, cut::ShellCut, fr, kg::Bool)
     for e in cut.elements
         el = model.shell_elements[e]::ShellTri3
-        for (a, nd) in enumerate(el.nodes)
-            fr.iscut[nd.nodeID] || continue
-            wF, wM = _cut_weights(k, nd.position, cut.origin, fr)
-            o = 6 * (a - 1)
-            for j in 1:18
-                c = 0.0
-                for d in 1:3
-                    c += wF[d] * el.K[o + d, j] + wM[d] * el.K[o + 3 + d, j]
-                end
-                c == 0.0 || (push!(I, r); push!(J, el.globalID[j]); push!(V, c))
+        _cut_element_rows!(I, J, V, r, k, el, el.K, cut, fr)
+        # The side element's share of the solved K_G (S-1): exact once
+        # _check_kg_attributable has shown the factor's K_G is the sum of these.
+        kg && _cut_element_rows!(I, J, V, r, k, el, geometric_stiffness(el, model), cut, fr)
+    end
+    return nothing
+end
+
+"""`w·Ke` on the rows of each cut node of side element `el` (`Ke` its 18×18 `K` or
+`K_G,e`, global axes), pushed at `el.globalID` (exact zeros are not stored)."""
+function _cut_element_rows!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64}, r::Int, k::Int,
+                            el::ShellTri3, Ke::Matrix{Float64}, cut::ShellCut, fr)
+    for (a, nd) in enumerate(el.nodes)
+        fr.iscut[nd.nodeID] || continue
+        wF, wM = _cut_weights(k, nd.position, cut.origin, fr)
+        o = 6 * (a - 1)
+        for j in 1:18
+            c = 0.0
+            for d in 1:3
+                c += wF[d] * Ke[o + d, j] + wM[d] * Ke[o + 3 + d, j]
             end
+            c == 0.0 || (push!(I, r); push!(J, el.globalID[j]); push!(V, c))
         end
     end
+    return nothing
+end
+
+"""The `:cut` rows of a factor with a geometric stiffness need each side element's
+`K_G,e`, which exist only when the factor's K_G is [`assemble_geometric_stiffness`](@ref)
+of the model's current state. Re-assembly from one state is deterministic, so the copy
+the factor holds must equal it exactly; otherwise `ArgumentError`."""
+function _check_kg_attributable(model::Model, f::StiffnessFactor)
+    assemble_geometric_stiffness(model) == f.Kg || throw(ArgumentError(
+        "recovery_map: the factor's geometric stiffness K_G is not " *
+        "assemble_geometric_stiffness(model) at the model's current state (it is scaled, " *
+        "lumped, built by hand, or from another solved state), so it has no share per " *
+        "side element and a :cut row through it is not defined. Factor with " *
+        "geometric_stiffness = assemble_geometric_stiffness(model) at the state you recover."))
     return nothing
 end
 
@@ -518,7 +591,7 @@ function _cut_area_load(load::AreaLoad, shells::Vector{S}, k::Int, model::Model,
     ne = length(model.shell_elements)
     s = 0.0
     for shell in shells
-        e = shell.elementID
+        e = shell.elementID - model.nFrameElements          # shell ids follow the frames'
         (1 <= e <= ne && fr.side[e] && model.shell_elements[e] === shell) || continue
         F = _shell_node_force(load.pressure, shell.area, load.direction)
         for nd in shell.nodes
@@ -820,7 +893,7 @@ _is_member_row(q::Symbol) = q in _FORCE_ROWS || q === :deflection
 What the member and shell partials of every seed share, built once per
 `demand_tangent` / `demand_adjoint` call (register A-147, A-148): each basis column's
 element loads by frame element and the dual scratch (`nothing` without member rows), and
-each column's `AreaLoad`s by shell element and the cut frames (`nothing` without `:cut`
+each column's `AreaLoad`s by shell element and the map's cut frames (`nothing` without `:cut`
 rows or on an `exclude_shells` factor, whose shell rows are 0).
 """
 function _partial_context(model::Model, f::StiffnessFactor, rm::RecoveryMap, basis)
@@ -848,7 +921,7 @@ function _partial_context(model::Model, f::StiffnessFactor, rm::RecoveryMap, bas
                 sh isa ShellTri3 && push!(get!(() -> AreaLoad[], areas[b], sh), load)
             end
         end
-        cut = (areas = areas, frames = [_cut_frame(model, c) for c in rm.cuts])
+        cut = (areas = areas, frames = rm.frames)
     end
     return (nb = nb, member = member, cut = cut, shells = !f.exclude_shells)
 end
@@ -961,7 +1034,7 @@ function _foreach_shell_partial(fn, model::Model, rm::RecoveryMap, X::Matrix{Flo
         end
     end
     pc.cut === nothing && return nothing
-    areas, frames = pc.cut.areas, pc.cut.frames       # the call's, built once (A-148)
+    areas, frames = pc.cut.areas, pc.cut.frames       # the map's, built once (A-148, S-6)
     for (r, row) in enumerate(rm.rows)
         row.quantity === :cut || continue
         cut, fr = rm.cuts[row.target], frames[row.target]

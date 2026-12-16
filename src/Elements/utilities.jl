@@ -26,17 +26,6 @@ end
 
 
 """
-    local_x(element::AbstractElement; unit = true)
-
-Get the local x vector of an element: element.nodeEnd.position - element.nodeStart.position.
-`unit = true` gives the normalized vector.
-"""
-function local_x(element::T; unit = true) where {T<:AbstractElement}
-    x = _chord(element)  # m
-    collect(unit ? _normalize3(x) : x)
-end
-
-"""
     _normalize3(x) -> NTuple{3}
 
 `LinearAlgebra.normalize` of a 3-vector, on a tuple and allocation-free: the same
@@ -176,23 +165,6 @@ function _node_position_m(node)
     return collect(node.position)
 end
 
-"""
-    endpoints(element::AbstractElement)
-
-Extract the start and end points as two vectors.
-"""
-function endpoints(element::T) where {T<:AbstractElement}
-    return [collect(element.nodeStart.position), collect(element.nodeEnd.position)]
-end
-
-"""
-    midpoint(element::AbstractElement)
-
-Extract the centerpoint of an element as a vector.
-"""
-function midpoint(element::T) where {T<:AbstractElement}
-    return collect((element.nodeStart.position .+ element.nodeEnd.position) ./ 2)
-end
 
 """
     axial_force(element::Element)
@@ -201,8 +173,4 @@ Extract the axial force of an element
 """
 function axial_force(element::Element)
     element.forces[7]
-end
-
-function nodeids(element::T) where {T<:AbstractElement}
-    return [element.nodeStart.nodeID, element.nodeEnd.nodeID]
 end

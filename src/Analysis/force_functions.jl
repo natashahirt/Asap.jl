@@ -54,24 +54,6 @@ DLine(::Element{Joist}, w, L, x, E, I) = DLine_freefree(w, L, x, E, I)
 
 
 """
-    ThetaLine_freefree(w, L, x, E, I)
-
-Simply supported rotation at `x` given:
-- Distributed load `w`
-- Beam length `L`
-- Young's Modulus `E`
-- Moment of Inertia `I`
-"""
-function ThetaLine_freefree(w, L, x, E, I)
-    @assert 0 ≤ x ≤ L
-
-    w/24/E/I * (L^3 - 6L * x^2 + 4x^3)
-end
-
-ThetaLine(::Element{FreeFree}, w, L, x, E, I) = ThetaLine_freefree(w, L, x, E, I)
-ThetaLine(::Element{Joist}, w, L, x, E, I) = ThetaLine_freefree(w, L, x, E, I)
-
-"""
     MLine_fixedfixed(w, L, x)
 
 Fixed-fixed internal moment at `x` given distributed load `w` on beam of length `L`
@@ -131,7 +113,6 @@ function ThetaLine_fixedfixed(w, L, x, E, I)
     w/12/E/I * x * (L - x) * (L - 2x)
 end
 
-ThetaLine(::Element{FixedFixed}, w, L, x, E, I) = ThetaLine_fixedfixed(w, L, x, E, I)
 
 """
     MLine_freefixed(w, L, x)
@@ -182,22 +163,6 @@ DLine(::Element{<:_FreeFixedBending}, w, L, x, E, I) = DLine_freefixed(w, L, x, 
 
 
 """
-    ThetaLine_freefixed(w, L, x, E, I)
-
-Free-fixed rotation at `x` given:
-- Distributed load `w`
-- Beam length `L`
-- Young's Modulus `E`
-- Moment of Inertia `I`
-"""
-function ThetaLine_freefixed(w, L, x, E, I)
-    @assert 0 ≤ x ≤ L
-    w/48/E/I * (L^3 - 9L*x^2 + 8x^3)
-end
-
-ThetaLine(::Element{<:_FreeFixedBending}, w, L, x, E, I) = ThetaLine_freefixed(w, L, x, E, I)
-
-"""
     MLine_fixedfree(w, L, x)
 
 Fixed-free internal moment at `x` given distributed load `w` on beam of length `L`
@@ -234,20 +199,6 @@ end
 
 DLine(::Element{<:_FixedFreeBending}, w, L, x, E, I) = DLine_fixedfree(w, L, x, E, I)
 
-"""
-    ThetaLine_fixedfree(w, L, x, E, I)
-
-Fixed-free rotation at `x` given:
-- Distributed load `w`
-- Beam length `L`
-- Young's Modulus `E`
-- Moment of Inertia `I`
-"""
-function ThetaLine_fixedfree(w, L, x, E, I)
-    -ThetaLine_freefixed(w, L, (L-x), E, I)
-end
-
-ThetaLine(::Element{<:_FixedFreeBending}, w, L, x, E, I) = ThetaLine_fixedfree(w, L, x, E, I)
 
 #### POINT - freefree
 
@@ -262,7 +213,6 @@ function PPoint(P, L, x, frac)
     x < a ? -R : -(R + P)
 end
 
-PPoint(::Element, P, L, x, frac) = PPoint(P, L, x, frac)
 
 """
     MPoint_freefree(P, L, x, frac)
@@ -326,31 +276,6 @@ end
 DPoint(::Element{FreeFree}, P, L, x, frac, E, I) = DPoint_freefree(P, L, x, frac, E, I)
 DPoint(::Element{Joist}, P, L, x, frac, E, I) = DPoint_freefree(P, L, x, frac, E, I)
 
-"""
-    ThetaPoint_freefree(P, L, x, frac, E, I)
-
-Simply supported rotation at `x` given:
-- Point load `P` at `frac × L`
-- Beam length `L`
-- Young's Modulus `E`
-- Moment of Inertia `I`
-"""
-function ThetaPoint_freefree(P, L, x, frac, E, I)
-    @assert 0 ≤ frac ≤ 1.
-    @assert 0 ≤ x ≤ L
-
-    a = frac * L
-    b = L - a
-
-    if x < a
-        P * b / 6 / E / I / L * (L^2 - b^2 - 3x^2)
-    else
-        P * a / 6 / E / I / L * (3x^2 - 6L*x +2L^2 +a^2)
-    end
-end
-
-ThetaPoint(::Element{FreeFree}, P, L, x, frac, E, I) = ThetaPoint_freefree(P, L, x, frac, E, I)
-ThetaPoint(::Element{Joist}, P, L, x, frac, E, I) = ThetaPoint_freefree(P, L, x, frac, E, I)
 
 """
     MPoint_fixedfixed(P, L, x, frac)
@@ -421,31 +346,6 @@ end
 
 DPoint(::Element{FixedFixed}, P, L, x, frac, E, I) = DPoint_fixedfixed(P, L, x, frac, E, I)
 
-"""
-    ThetaPoint_fixedfixed(P, L, x, frac, E, I)
-
-Fixed-fixed rotation at `x` given:
-- Point load `P` at `frac × L`
-- Beam length `L`
-- Young's Modulus `E`
-- Moment of Inertia `I`
-"""
-function ThetaPoint_fixedfixed(P, L, x, frac, E, I)
-    @assert 0 ≤ frac ≤ 1.
-    @assert 0 ≤ x ≤ L
-
-    a = frac * L
-    b = L - a
-
-    if x < a
-        P * b^2 / 6 / E / I / L^3 * (6a * L * x - x^2 * (9a + 3b))
-    else
-        P * a^2 / (6E * I * L^3) * (3b*L^2 +a*L^2 - 6b*L^2 + (L-2x) * (6b*L + 2a*L) +6b*L*x - (2L*x - 3x^2) * (3b + a))
-    end
-
-end
-
-ThetaPoint(::Element{FixedFixed}, P, L, x, frac, E, I) = ThetaPoint_fixedfixed(P, L, x, frac, E, I)
 
 """
     MPoint_freefixed(P, L, x, frac)
@@ -566,41 +466,3 @@ end
 
 DPoint(::Element{<:_FixedFreeBending}, P, L, x, frac, E, I) = DPoint_fixedfree(P, L, x, frac, E, I)
 
-"""
-    ThetaPoint_freefixed(P, L, x, frac, E, I)
-
-Free-fixed rotation at `x` given:
-- Point load `P` at `frac × L`
-- Beam length `L`
-- Young's Modulus `E`
-- Moment of Inertia `I`
-"""
-function ThetaPoint_freefixed(P, L, x, frac, E, I)
-    @assert 0 ≤ frac ≤ 1.
-    a = frac * L
-    b = L - a
-
-    if x < a
-        P*b^2/(12*E*I*L^3) * (3a*L^2 - x^2 * (6L + 3a))
-    else
-        P*a/(12*E*I*L^3) * (x^2*(9L^2-3a^2) - 12L^3*x + 4a^2*L^2 + 3L^4 - L^2*a^2)
-    end
-
-end
-
-ThetaPoint(::Element{<:_FreeFixedBending}, P, L, x, frac, E, I) = ThetaPoint_freefixed(P, L, x, frac, E, I)
-
-"""
-    ThetaPoint_fixedfree(P, L, x, frac, E, I)
-
-Fixed-free rotation at `x` given:
-- Point load `P` at `frac × L`
-- Beam length `L`
-- Young's Modulus `E`
-- Moment of Inertia `I`
-"""
-function ThetaPoint_fixedfree(P, L, x, frac, E, I)
-    -ThetaPoint_freefixed(P, L, (L-x), 1-frac, E, I)
-end
-
-ThetaPoint(::Element{<:_FixedFreeBending}, P, L, x, frac, E, I) = ThetaPoint_fixedfree(P, L, x, frac, E, I)

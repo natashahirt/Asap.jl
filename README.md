@@ -168,7 +168,7 @@ for k in 1:2  # Each floor level
             level_id = k == 1 ? :floor1 : :floor2
             
             # Shell() auto-triangulates any polygon!
-            append!(shell_elements, Shell(corners, slab_section; id=level_id))
+            append!(shell_elements, Shell(corners, slab_section; edge_support_type = :pinned, id=level_id))
         end
     end
 end
@@ -350,17 +350,9 @@ end
 For laminated shells, define plies and stacking sequences:
 
 ```julia
-# Define a ply
-carbon = Ply("T300/5208", E1=181u"GPa", E2=10.3u"GPa", G12=7.17u"GPa", 
-             ν12=0.28, ρ=1600u"kg/m^3", t=0.125u"mm")
-
-# Create laminate [0/90/±45]s
-laminate = symmetric_laminate([
-    (carbon, 0.0),
-    (carbon, 90.0),
-    (carbon, 45.0),
-    (carbon, -45.0)
-])
+# Plies (SI: Pa, m, degrees), stacked bottom to top: [0/90/90/0]
+ply(θ) = Ply("T300/5208", 181e9, 10.3e9, 7.17e9, 0.28, 0.125e-3, θ; ρ = 1600.0)
+laminate = Laminate("[0/90]s", [ply(0.0), ply(90.0), ply(90.0), ply(0.0)])
 
 # Use in composite shell
 shell = CompositeShellTri3((n1, n2, n3), laminate)
@@ -436,18 +428,18 @@ Automatically triangulate any polygon into `ShellTri3` elements. Works with tria
 section = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
 
 # Default refinement (n=4)
-shells = Shell((n1, n2, n3, n4), section)
+shells = Shell((n1, n2, n3, n4), section; edge_support_type = :pinned)
 
 # Finer mesh for higher accuracy
-shells = Shell((n1, n2, n3, n4), 8, section)
+shells = Shell((n1, n2, n3, n4), 8, section; edge_support_type = :pinned)
 
 # Custom element ID
-shells = Shell(corners, section; id=:floor_slab)
+shells = Shell(corners, section; edge_support_type = :pinned, id=:floor_slab)
 ```
 
 Use `get_nodes(shells)` to extract all nodes (corners + interior) for the model:
 ```julia
-shells = Shell(corners, section)
+shells = Shell(corners, section; edge_support_type = :pinned)
 model = Model(get_nodes(shells), shells, loads)
 ```
 
@@ -470,7 +462,7 @@ model = Model(get_nodes(shells), shells, [AreaLoad(shells, 5u"kPa")])
 solve!(model)
 ```
 
-**Edge support types** (`edge_support_type`):
+**Edge support types** (`edge_support_type`, required: no default, register A-268):
 | Symbol | Description | Fixed DOFs |
 |--------|-------------|------------|
 | `:pinned` | Simply-supported | x, y, z translations |
@@ -504,7 +496,7 @@ patch = ShellPatch(
 )
 
 # Use with Shell() via interior_patches keyword
-shells = Shell(corners, slab_section; interior_patches=[patch])
+shells = Shell(corners, slab_section; edge_support_type = :pinned, interior_patches=[patch])
 ```
 
 Multiple patches per slab are supported:
@@ -515,7 +507,7 @@ patches = [
     ShellPatch(3.0u"m", 3.0u"m", 1.0u"m", 1.0u"m", drop_section),
     ShellPatch(9.0u"m", 3.0u"m", 1.0u"m", 1.0u"m", drop_section),
 ]
-shells = Shell(corners, slab_section; interior_patches=patches)
+shells = Shell(corners, slab_section; edge_support_type = :pinned, interior_patches=patches)
 ```
 
 ---
@@ -836,7 +828,7 @@ Shell elements inherently provide **diaphragm action** through their membrane (i
 # Concrete slab at floor level (E=30GPa, t=150mm)
 # Provides very stiff diaphragm through membrane action
 section = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
-floor_shells = Shell((col1, col2, col3, col4), section)
+floor_shells = Shell((col1, col2, col3, col4), section; edge_support_type = :pinned)
 
 # Share nodes with columns → automatic load transfer
 model = Model(all_nodes, columns, floor_shells, lateral_loads)

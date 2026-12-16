@@ -273,12 +273,3 @@ end
 # Utility Functions
 # =============================================================================
 
-"""
-    symmetric_laminate(name, half_plies)
-
-Create a symmetric laminate from half the ply stack.
-Example: [0/45] → [0/45/45/0]
-"""
-function symmetric_laminate(name::String, half_plies::Vector{Ply})
-    return Laminate(name, vcat(half_plies, reverse(half_plies)))
-end

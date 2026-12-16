@@ -39,7 +39,7 @@ function _fp_model(; head = :spring, k = _FP_K)
     corners = [Node([0.0, 0.0, 0.0], :pinned), Node([6.0, 0.0, 0.0], :pinned),
                Node([6.0, 5.0, 0.0], :pinned), Node([0.0, 5.0, 0.0], :pinned)]
     col = Node([_FP_COL[1], _FP_COL[2], 0.0], head === :fixed ? :fixed : copy(_FP_HEAD))
-    shells = Shell(corners, _FP_SLAB; target_edge_length = 0.4, interior_nodes = [col],
+    shells = Shell(corners, _FP_SLAB; edge_support_type = :pinned, target_edge_length = 0.4, interior_nodes = [col],
                    interior_patches = [ShellPatch(_fp_outline(), _FP_SLAB; id = :col)],
                    refinement_edge_length = 0.1, refinement_radius = 1.0)
     nodes = get_nodes(shells)
@@ -167,7 +167,7 @@ _fp_slab(m, X) = Dict((round(n.position[1]; digits = 9), round(n.position[2]; di
             corners = [Node([0.0, 0.0, 0.0], :pinned), Node([6.0, 0.0, 0.0], :pinned),
                        Node([6.0, 5.0, 0.0], :pinned), Node([0.0, 5.0, 0.0], :pinned)]
             col = Node([_FP_COL[1], _FP_COL[2], 0.0], copy(_FP_HEAD))
-            shells = Shell(corners, _FP_SLAB; target_edge_length = 0.4, interior_nodes = [col],
+            shells = Shell(corners, _FP_SLAB; edge_support_type = :pinned, target_edge_length = 0.4, interior_nodes = [col],
                            interior_patches = [ShellPatch(_fp_outline(), _FP_SLAB; id = :col)],
                            regions = [ShellRegion(grown; id = :grown, family = :footprint),
                                       ShellRegion([(0.0, 0.0), (6.0, 0.0), (6.0, 5.0), (0.0, 5.0)]; id = :slab,

@@ -12,8 +12,9 @@ matrix after property or load changes.  Topology must be unchanged
 # Keyword arguments
 - `values_only=false` (default): full property update — recomputes element
   geometry (LCS, R, length), stiffness K, loads P, and reassembles S from
-  COO triplets.  Drops the symbolic factorization.  Use when element
-  connectivity changed.
+  COO triplets.  Drops the symbolic factorization.  It does not renumber DOFs
+  (`element.globalID`, `model.freeDOFs` keep their values): when supports,
+  connectivity or the DOF set changed, call `process!` instead.
 
 - `values_only=true`: lightweight update — only recomputes element K
   matrices from current section/material properties and rebuilds P.

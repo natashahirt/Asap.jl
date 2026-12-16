@@ -136,7 +136,10 @@ not confirm is solved with that factor), and
 above) exceeds $(_CHANGE_RESIDUAL_TOL). Refuses (`ArgumentError`) the factors
 `_check_consumer_factor` refuses, and factors with a geometric stiffness or excluded
 shells; throws `ArgumentError` when an element or spring appears in two changes (combine
-them into one ΔK) and for a release change of a member that carries a member load.
+them into one ΔK) and for a release change of a member that carries a member load in
+`model.loads`. Member loads in the caller's basis (behind `F_new`) are not seen: the caller
+must not change the release of a member it loads there (its fixed-end forces would be the
+old release's).
 """
 function changed_solve(f::StiffnessFactor, model::Model,
                        changes::AbstractVector{<:ElementChange}, F_new::AbstractVector{<:Real})

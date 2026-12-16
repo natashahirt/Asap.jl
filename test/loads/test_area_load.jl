@@ -176,4 +176,20 @@ using LinearAlgebra
     end
 end
 
+@testset "load direction: zero or non-finite refused (audit S-4)" begin
+    # A collapsed normal or a NaN used to be stored as (0, 0, −1): full gravity, no error.
+    sec = ShellSection(0.2, 30e9, 0.2; ρ = 0.0)
+    corners = [Node([x, y, 0.0], :pinned) for (x, y) in ((0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0))]
+    shells = Shell(corners, sec; target_edge_length = 1.0, edge_support_type = :pinned)
+    n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([4.0, 0.0, 0.0], :fixed)
+    el = Element(n1, n2, Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1e-4, 7850.0))
+    for d in ((0.0, 0.0, 0.0), (NaN, 0.0, 0.0), (1e-13, 0.0, 0.0), (Inf, 0.0, 0.0))
+        @test_throws "AreaLoad: direction" AreaLoad(shells, 5.0e3; direction = d)
+        @test_throws "TributaryLoad: direction" TributaryLoad(el, [0.0, 1.0], [1.0, 1.0], 1.0e3, d)
+    end
+    # A nonzero direction is normalised, as before.
+    @test AreaLoad(shells, 5.0e3; direction = (0.0, 3.0, -4.0)).direction == (0.0, 0.6, -0.8)
+    @test TributaryLoad(el, [0.0, 1.0], [1.0, 1.0], 1.0e3, (0.0, 0.0, -2.0)).direction == (0.0, 0.0, -1.0)
+end
+
 println("\n✓ All AreaLoad API tests passed!")

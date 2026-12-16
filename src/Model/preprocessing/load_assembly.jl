@@ -66,7 +66,6 @@ Axial offsets (slots 1-2) throw an `ArgumentError` naming the element: the eleme
 its node-to-node length in `K_l` and in `q`, so a member load on it has no defined line
 (register A-41(d); rigid end zones are not defined yet).
 """
-_offset_q(::FrameElement, q::AbstractVector) = q
 function _offset_q(element::Element, q::AbstractVector)
     has_eccentricity(element) || return q
     e = element.eccentricity

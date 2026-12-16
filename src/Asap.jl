@@ -45,7 +45,6 @@ export isotropic_ply
 export laminate_stiffnesses
 export laminate_transverse_shear_stiffness
 export laminate_inertias
-export symmetric_laminate
 
 include("Nodes/nodes.jl")
 include("Nodes/utilities.jl")
@@ -101,8 +100,6 @@ export stress
 export bending_moments, bending_moments!
 export membrane_forces
 export ply_stresses
-export endpoints
-export midpoint
 export axial_force
 
 # DYNAMICS - Mass matrices for modal/dynamic analysis
@@ -138,7 +135,6 @@ include("Loads/strip_split.jl")          # A-47 3b: cell pressure onto edge beam
 export TributarySplit, strip_split, strip_split_tangent, pressure_seed
 
 include("Model/model.jl")
-include("Model/utilities.jl")
 # Model type (frames + shells)
 export Model
 # Model helpers
@@ -147,7 +143,6 @@ export has_shell_elements
 export is_mixed
 export all_elements
 export n_elements
-export volume
 
 
 include("Model/preprocessing.jl")
