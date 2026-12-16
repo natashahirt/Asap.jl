@@ -646,8 +646,9 @@ end
     add_springs!(m, [Spring(lone, [1e6, 1e6, 1e6, 1e5, 1e5, 1e5])])
     @test m._scatter === nothing                        # the fallback is what runs below
     col.section = Section(0.09, 45e9, 18.75e9, 6.75e-4, 6.75e-4, 1.1e-3, 0.0)
+    sec25 = ShellSection(; t = 0.2, E = 25e9, ν = 0.2, ρ = 0.0)
     for s in shells
-        s.E = 25e9
+        s.section = sec25
     end
     update!(m; values_only = true)
     S_fallback = copy(m.S)

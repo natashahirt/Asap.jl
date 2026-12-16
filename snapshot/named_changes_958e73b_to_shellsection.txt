@@ -41,3 +41,8 @@
 #    laminated plate; the mode shapes are within the subspace rule.
 # No static, modal, buckling or sensitivity leaf of the isotropic shell model is beyond
 # rtol. Bitwise: FAIL; every difference above is round-off.
+
+# Re-run after merging main a1ac250 (B6 audit fixes), base a1ac250, head dd95b8e: the same
+# 594 mismatches and 68 missing keys, 540 within rule, and the same 54 leaves beyond rtol 1e-12
+# with identical max|Δ| to the 958e73b run. The audit fixes change no snapshot leaf relative to
+# this branch; the changes above stand as named.

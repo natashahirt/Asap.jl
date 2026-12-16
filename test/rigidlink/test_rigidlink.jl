@@ -377,7 +377,7 @@ end
         top = [Node([x, y, 3.0], :free) for (x, y) in plan]
         els = Asap.FrameElement[[Element(base[k], top[k], csec) for k in 1:4];
                                 [Element(top[k], top[mod1(k + 1, 4)], bsec) for k in 1:4]]
-        shells = with_slab ? Shell(top, ShellSection(0.2, 30e9, 0.2; ρ = 0.0);
+        shells = with_slab ? Shell(top, ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0);
                                    target_edge_length = 1.0, edge_support_type = :free) : ShellTri3[]
         nodes = with_slab ? unique([base; top; get_nodes(shells)]) : [base; top]
         m = Model(nodes, els, shells, Asap.AbstractLoad[NodeForce(top[1], [1.0e3, 0.0, 0.0])])
