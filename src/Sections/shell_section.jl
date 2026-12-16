@@ -9,7 +9,11 @@ A shell element reads only the section's resultant stiffnesses and inertias:
 
 N (N/m), M (N·m/m) and Q (N/m) are the resultants of `ShellInternalForces`, about the
 reference surface; ε₀ the reference-surface strains [εxx, εyy, γxy], κ the curvatures
-[κxx, κyy, κxy], γ the transverse shear strains [γxz, γyz] (element axes).
+[κxx, κyy, κxy], γ the transverse shear strains [γxz, γyz], in the section's own axes:
+1-axis, 2-axis and the normal z (up). A `ShellTri3` places them with its `material_axis`
+and `reference_normal` (the section's z on the reference side, the 1-axis along the
+projected material axis) and rotates A, B, D and As into its element axes; an isotropic
+section with B = 0 needs neither (see [`ShellTri3`](@ref)).
 
 Three constructors build it (user decision, 16 Dec 2026, `asap_audit_surface.md`):
 isotropic keywords, a ply stack integrated once by classical laminate theory, and the
@@ -49,8 +53,8 @@ matrices and use the direct constructor. ν must be in (−1, 0.5).
 
 **Ply stack** `ShellSection(plies; offset = 0.0)`: `plies` is a vector (or tuple) of
 named tuples `(; t, E1, E2, G12, ν12, θ, ρ, G13 = G12, G23 = G12)`, first ply at the
-bottom (z = −h/2, h the total thickness); `θ` (rad) is the angle from the element x axis
-to the ply's fibre (1) axis. `offset` (m) is the distance from the stack's mid-plane up
+bottom (z = −h/2, h the total thickness); `θ` (rad) is the angle, counter-clockwise about the
+section's normal, from the section's 1-axis to the ply's fibre (1) axis. `offset` (m) is the distance from the stack's mid-plane up
 to the reference surface: ply z-coordinates are measured from the reference surface,
 z = −h/2 − offset at the bottom. Classical laminate theory, integrated once:
 A, B, D = Σₖ Q̄ₖ·(zₖ − zₖ₋₁, (zₖ² − zₖ₋₁²)/2, (zₖ³ − zₖ₋₁³)/3), m = Σ ρₖ(zₖ − zₖ₋₁),
@@ -205,7 +209,7 @@ m = cos θ, n = sin θ (θ from the element x axis to the fibre axis).
 Carried over unchanged from Asap 0.6 `Materials/layup.jl` (ported there from
 FinEtoolsFlexStructures.jl, which cites Jones, "Mechanics of Composite Materials", 2nd
 ed., 1999, and Barbero, "Introduction to Composite Materials Design", 3rd ed., 2015).
-Neither book is in the corpus, so no page is cited: SOURCE UNVERIFIED (register A-465).
+Neither book is in the corpus, so no page is cited: SOURCE UNVERIFIED (register A-482).
 The tests check it against closed forms (one isotropic ply, cross-ply and angle-ply
 couplings, parallel-axis offset) and against the 0.6 code.
 """
@@ -214,7 +218,19 @@ function _ply_Qbar(p)
     den = 1.0 - p.ν12 * ν21
     Q11, Q22, Q12 = p.E1 / den, p.E2 / den, p.ν12 * p.E2 / den
     Q = @SMatrix [Q11 Q12 0.0; Q12 Q22 0.0; 0.0 0.0 p.G12]
-    m, n = cos(p.θ), sin(p.θ)
+    return _rotate_plane_stiffness(Q, cos(p.θ), sin(p.θ))
+end
+
+"""
+    _rotate_plane_stiffness(Q, m, n) -> SMatrix{3,3}
+
+A 3×3 resultant stiffness (Voigt, engineering shear: A, B, D or a ply's Q) given in axes
+whose 1-axis is at angle θ (counter-clockwise, m = cos θ, n = sin θ) from the target x
+axis, expressed in the target axes: T⁻¹·Q·T̄ with T and T̄ of [`_ply_Qbar`](@ref). The one
+in-plane rotation of a stiffness, for a ply's θ and for a shell's material axis
+(`_element_section`). Generic in the number type.
+"""
+function _rotate_plane_stiffness(Q, m, n)
     T = @SMatrix [m^2 n^2 2*m*n; n^2 m^2 -2*m*n; -m*n m*n m^2-n^2]
     Tbar = @SMatrix [m^2 n^2 m*n; n^2 m^2 -m*n; -2*m*n 2*m*n m^2-n^2]
     return T \ (Q * Tbar)
@@ -231,8 +247,16 @@ ENGINEERING JUDGMENT, source unverified (FinEtoolsFlexStructures attributes it t
 Vinson & Sierakowski, 2008, not in the corpus); for one homogeneous ply it gives
 (5/6)·G·t, the isotropic shear correction.
 """
-function _ply_Qts_bar(p)
-    m, n = cos(p.θ), sin(p.θ)
+_ply_Qts_bar(p) = _rotate_shear_stiffness((@SMatrix [p.G13 0.0; 0.0 p.G23]), cos(p.θ), sin(p.θ))
+
+"""
+    _rotate_shear_stiffness(Qs, m, n) -> SMatrix{2,2}
+
+A 2×2 transverse shear stiffness given in axes whose 1-axis is at angle θ from the target
+x axis (m = cos θ, n = sin θ), in the target axes: Tᵀ·Qs·T, T = [m n; −n m] (see
+[`_ply_Qts_bar`](@ref)). Generic in the number type.
+"""
+function _rotate_shear_stiffness(Qs, m, n)
     T = @SMatrix [m n; -n m]
-    return transpose(T) * (@SMatrix [p.G13 0.0; 0.0 p.G23]) * T
+    return transpose(T) * Qs * T
 end
