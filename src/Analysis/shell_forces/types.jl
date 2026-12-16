@@ -14,9 +14,6 @@ Shell resultants are given per unit length at the element centroid:
 These are stress resultants integrated through the thickness.
 =#
 
-# Formatting helper
-_fmt(x::Float64, decimals::Int=2) = string(round(x, digits=decimals))
-
 # ============================================================================
 # ShellForcesWorkspace — pre-allocated buffers for zero-alloc ShellInternalForces
 # ============================================================================
@@ -97,7 +94,4 @@ struct ShellInternalForces
     Qyz::Float64
     ply_stresses::Union{Nothing, Vector{Vector{Float64}}}
 end
-
-# Type stability
-Base.eltype(::Type{Vector{ShellInternalForces}}) = ShellInternalForces
 

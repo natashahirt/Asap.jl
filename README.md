@@ -350,17 +350,9 @@ end
 For laminated shells, define plies and stacking sequences:
 
 ```julia
-# Define a ply
-carbon = Ply("T300/5208", E1=181u"GPa", E2=10.3u"GPa", G12=7.17u"GPa", 
-             ν12=0.28, ρ=1600u"kg/m^3", t=0.125u"mm")
-
-# Create laminate [0/90/±45]s
-laminate = symmetric_laminate([
-    (carbon, 0.0),
-    (carbon, 90.0),
-    (carbon, 45.0),
-    (carbon, -45.0)
-])
+# Plies (SI: Pa, m, degrees), stacked bottom to top: [0/90/90/0]
+ply(θ) = Ply("T300/5208", 181e9, 10.3e9, 7.17e9, 0.28, 0.125e-3, θ; ρ = 1600.0)
+laminate = Laminate("[0/90]s", [ply(0.0), ply(90.0), ply(90.0), ply(0.0)])
 
 # Use in composite shell
 shell = CompositeShellTri3((n1, n2, n3), laminate)
