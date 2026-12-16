@@ -29,7 +29,7 @@ patch = ShellPatch(3.0u"m", 3.0u"m", 0.5u"m", 0.5u"m", stiff)  # with Unitful lo
 
 # Use with Shell()
 ```julia
-shells = Shell(corners, section; interior_patches=[patch])
+shells = Shell(corners, section; edge_support_type=:pinned, interior_patches=[patch])
 ```
 """
 struct ShellPatch

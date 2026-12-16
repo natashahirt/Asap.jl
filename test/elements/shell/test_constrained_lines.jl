@@ -85,7 +85,7 @@ end
 
         line = [(1.0, 1.0), (3.0, 2.5), (5.0, 1.0)]  # NTuple{2,Float64} polyline
 
-        shells = Shell((n1, n2, n3, n4), sec;
+        shells = Shell((n1, n2, n3, n4), sec; edge_support_type = :pinned,
             target_edge_length = 1.0,
             interior_constrained_lines = [line],
         )
@@ -117,7 +117,7 @@ end
         line_a = [(1.0, 1.0), (3.0, 1.5), (5.0, 1.0)]  # in the wide bottom leg
         line_b = [(1.0, 4.0), (2.0, 4.5)]              # in the tall left leg
 
-        shells = Shell(c, sec;
+        shells = Shell(c, sec; edge_support_type = :pinned,
             target_edge_length = 1.0,
             interior_constrained_lines = [line_a, line_b],
         )
@@ -149,7 +149,7 @@ end
 
         line = [(1.0, 2.0), (5.0, 2.0)]
 
-        shells = Shell((n1, n2, n3, n4), sec;
+        shells = Shell((n1, n2, n3, n4), sec; edge_support_type = :pinned,
             target_edge_length = 1.0,
             interior_patches = [patch],
             interior_constrained_lines = [line],
@@ -190,7 +190,7 @@ end
         # continuum problem, meshed differently.
         function half_reference(refine)
             targets = refine === nothing ? :auto : [Node([4.0, y, 0.0], :free) for y in 0.0:refine:6.0]
-            shells = Shell([pin(0, 0), pin(4, 0), pin(4, 6), pin(0, 6)], sec_si;
+            shells = Shell([pin(0, 0), pin(4, 0), pin(4, 6), pin(0, 6)], sec_si; edge_support_type = :pinned,
                            target_edge_length = h, refinement_edge_length = refine,
                            refinement_targets = targets)
             for nd in get_nodes(shells)
@@ -207,7 +207,7 @@ end
         # edge c), so no gap may exceed √3·h_near.
         for (refine, max_gap) in ((nothing, h), (0.25, sqrt(3) * 0.25))
             wall_line = [[(4.0, 0.0), (4.0, 6.0)]]
-            shells = Shell([pin(0, 0), pin(8, 0), pin(8, 6), pin(0, 6)], sec_si;
+            shells = Shell([pin(0, 0), pin(8, 0), pin(8, 6), pin(0, 6)], sec_si; edge_support_type = :pinned,
                            target_edge_length = h, refinement_edge_length = refine,
                            interior_constrained_lines = wall_line,
                            refinement_targets = refine === nothing ? :auto : wall_line)   # lines are refined only when listed as targets (B2 Gate A1, user 15 Dec 2026)
@@ -240,7 +240,7 @@ end
         @test all(all(nd.dof) for nd in get_nodes(shells) if !any(nd === c for c in corners))
 
         # interior support lines were removed: a fixity for them throws, not ignored
-        @test_throws ArgumentError Shell(corners, sec_si; interior_support_type = :pinned)
+        @test_throws ArgumentError Shell(corners, sec_si; edge_support_type = :pinned, interior_support_type = :pinned)
     end
 
     @testset "Backward compatibility — empty lines" begin
@@ -250,8 +250,8 @@ end
         n3 = Node([6.0u"m", 4.0u"m", 0.0u"m"], :pinned)
         n4 = Node([0.0u"m", 4.0u"m", 0.0u"m"], :pinned)
 
-        shells_default = Shell((n1, n2, n3, n4), sec; target_edge_length = 1.0)
-        shells_empty = Shell((n1, n2, n3, n4), sec;
+        shells_default = Shell((n1, n2, n3, n4), sec; edge_support_type = :pinned, target_edge_length = 1.0)
+        shells_empty = Shell((n1, n2, n3, n4), sec; edge_support_type = :pinned,
             target_edge_length = 1.0,
             interior_constrained_lines = Vector{NTuple{2, Float64}}[],
         )

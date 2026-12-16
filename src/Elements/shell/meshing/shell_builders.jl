@@ -3,8 +3,8 @@
 # ============================================================================
 
 """
-    Shell(corners, section; n=4, target_edge_length=nothing, id=:shell, ...)
-    Shell(corners, n, section; ...)
+    Shell(corners, section; edge_support_type, n=4, target_edge_length=nothing, id=:shell, ...)
+    Shell(corners, n, section; edge_support_type, ...)
 
 Create triangular shell elements from any polygon with support conditions.
 
@@ -68,7 +68,9 @@ the call site naming the unit (`ustrip(u"m", h)`).
 - `regions::Vector{ShellRegion}`: design regions (0037 D220); every region outline and
   hole becomes mesh edges, and the mesh is checked with [`region_triangles`](@ref) before
   it is returned (it throws, naming the region, if a family does not tile the slab).
-- `edge_support_type::Symbol`: Fixity for edge nodes (default: `:pinned`)
+- `edge_support_type`: fixity of the outline nodes (a support type below). **Required**,
+  no default (register A-268): omitting it throws an `ArgumentError`, so a slab edge is
+  never pinned by accident.
 - `interior_support_type`: accepted only as `:free` (its default); interior support
   lines were removed (A-50) and anything else throws.
 
@@ -84,17 +86,18 @@ the call site naming the unit (`ustrip(u"m", h)`).
 section = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
 
 # Target edge length (uniform mesh)
-shells = Shell((n1, n2, n3, n4), section; target_edge_length=0.5)
+shells = Shell((n1, n2, n3, n4), section; edge_support_type=:pinned, target_edge_length=0.5)
 
 # With graded refinement near columns
 shells = Shell((n1, n2, n3, n4), section;
+    edge_support_type = :pinned,
     target_edge_length = 0.5,
     interior_nodes = [col_top],
     refinement_edge_length = 0.1
 )
 
 # Legacy: subdivision level
-shells = Shell((n1, n2, n3, n4), 6, section)
+shells = Shell((n1, n2, n3, n4), 6, section; edge_support_type = :pinned)
 ```
 """
 function Shell(
@@ -107,7 +110,7 @@ function Shell(
     regions::Vector{ShellRegion} = ShellRegion[],
     interior_constrained_lines::Vector{Vector{NTuple{2, Float64}}} = Vector{NTuple{2, Float64}}[],
     holes::Vector = [],
-    edge_support_type::Union{Symbol, Vector{Bool}} = :pinned,
+    edge_support_type::Union{Symbol, Vector{Bool}, Nothing} = nothing,
     interior_support_type::Union{Symbol, Vector{Bool}} = :free,
     target_edge_length::Union{Real, Nothing} = nothing,
     refinement_edge_length::Union{Real, Nothing} = nothing,
@@ -122,6 +125,9 @@ function Shell(
     # Input Validation
     # ===========================================================================
     @assert nc >= 3 "Shell requires at least 3 corner nodes, got $nc"
+    edge_support_type === nothing && throw(ArgumentError(
+        "Shell: edge_support_type is required (no default, register A-268): pass the outline " *
+        "fixity, e.g. edge_support_type = :pinned, :fixed, :zfixed, :free or a Vector{Bool}."))
     interior_support_type === :free || throw(ArgumentError(
         "interior_support_type = $interior_support_type has no effect: interior support lines were removed (A-50). " *
         "Mesh a wall line with interior_constrained_lines and set the supports on the nodes that land on it."))
@@ -352,7 +358,7 @@ function Shell(
     regions::Vector{ShellRegion} = ShellRegion[],
     interior_constrained_lines::Vector{Vector{NTuple{2, Float64}}} = Vector{NTuple{2, Float64}}[],
     holes::Vector = [],
-    edge_support_type::Union{Symbol, Vector{Bool}} = :pinned,
+    edge_support_type::Union{Symbol, Vector{Bool}, Nothing} = nothing,
     interior_support_type::Union{Symbol, Vector{Bool}} = :free,
     target_edge_length::Union{Real, Nothing} = 0.25,
     refinement_edge_length::Union{Real, Nothing} = nothing,
@@ -535,7 +541,7 @@ const _CHAIN_CLEARANCE = 0.3
 Extract all unique nodes from shell elements.
 
 ```julia
-shells = Shell(corners, section)
+shells = Shell(corners, section; edge_support_type = :pinned)
 model = Model(get_nodes(shells), shells, loads)
 ```
 """

@@ -47,7 +47,7 @@ _rc_meshes() = [
 function _rc_model(kw, regions; z = 0.0)
     corners = [Node([p[1], p[2], z], :pinned) for p in _RC_RECT]
     col = Node([3.0, 2.0, z], :fixed)
-    shells = Shell(corners, _RC_SEC; target_edge_length = 0.5, interior_nodes = [col],
+    shells = Shell(corners, _RC_SEC; edge_support_type = :pinned, target_edge_length = 0.5, interior_nodes = [col],
                    regions, kw...)
     m = Model(Node[], shells, AbstractLoad[])
     process!(m)
@@ -241,7 +241,7 @@ end
                     ShellRegion(slab; id = :rest, family = :heads, holes = [fp])]
         fcorners = [Node([p[1], p[2], 0.0], :pinned) for p in slab]
         fcol = Node([c[1], c[2], 0.0], [false, false, false, true, true, false])
-        fshells = Shell(fcorners, _RC_SEC; target_edge_length = 0.4, interior_nodes = [fcol], regions = fregions)
+        fshells = Shell(fcorners, _RC_SEC; edge_support_type = :pinned, target_edge_length = 0.4, interior_nodes = [fcol], regions = fregions)
         mf = Model(Node[], fshells, AbstractLoad[])
         process!(mf)
         kθ = 4 * 30e9 * (a^4 / 12) / 3.5

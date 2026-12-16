@@ -731,15 +731,15 @@ function snap_meshing!(R)
     sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 2400u"kg/m^3", name = :c150)
     rec_mesh(k, shells) = rec_mesh!(d, k, shells)
     corners() = (N(0.0, 0.0, 0.0, :fixed), N(6.0, 0.0, 0.0, :fixed), N(6.0, 4.0, 0.0, :fixed), N(0.0, 4.0, 0.0, :fixed))
-    rec_mesh("corners_n4", Shell(corners(), 4, sec))
-    rec_mesh("graded", Shell(corners(), sec; target_edge_length = 1.0))
+    rec_mesh("corners_n4", Shell(corners(), 4, sec; edge_support_type = :pinned))
+    rec_mesh("graded", Shell(corners(), sec; edge_support_type = :pinned, target_edge_length = 1.0))
     inode = N(2.2, 1.7, 0.0, :pinned)
-    rec_mesh("interior_node", Shell(corners(), sec; target_edge_length = 1.2, interior_nodes = [inode],
+    rec_mesh("interior_node", Shell(corners(), sec; edge_support_type = :pinned, target_edge_length = 1.2, interior_nodes = [inode],
                                     refinement_edge_length = 0.4, refinement_radius = 1.0))
-    rec_mesh("hole", Shell(corners(), sec; target_edge_length = 1.0,
+    rec_mesh("hole", Shell(corners(), sec; edge_support_type = :pinned, target_edge_length = 1.0,
                            holes = [[(2.0, 1.5), (3.5, 1.5), (3.5, 2.6), (2.0, 2.6)]]))
     # solve a meshed plate
-    shells = Shell(corners(), sec; target_edge_length = 1.0)
+    shells = Shell(corners(), sec; edge_support_type = :pinned, target_edge_length = 1.0)
     nodes = get_nodes(shells)
     m = Model(nodes, shells, Asap.AbstractLoad[AreaLoad(shells, 3e3u"Pa"), _sw(shells)])
     solve!(m)
@@ -894,7 +894,7 @@ function snap_step4!(R)
     for (i, p) in enumerate(patches)
         d["patch_$(i)_vertices"] = _f(p.vertices); d["patch_$(i)_center"] = _f(p.center)
     end
-    ps = Shell(corners(), sec; target_edge_length = 0.8, interior_patches = patches[[1, 3]])
+    ps = Shell(corners(), sec; edge_support_type = :pinned, target_edge_length = 0.8, interior_patches = patches[[1, 3]])
     rec_mesh!(d, "patched_mesh", ps)
     pm = Model(get_nodes(ps), ps, Asap.AbstractLoad[AreaLoad(ps, 4e3u"Pa")])
     solve!(pm)
@@ -924,7 +924,7 @@ function snap_step4!(R)
     rec_model!(sub!(d, "us_shell_static"), um)
     ussec = ShellSection(8.0u"inch", 4.0e6u"psi", 0.2; ρ = 150.0u"lb/ft^3")
     usm = Shell((Nft(0.0, 0.0, 0.0, :fixed), Nft(20.0, 0.0, 0.0, :fixed), Nft(20.0, 12.0, 0.0, :fixed), Nft(0.0, 12.0, 0.0, :fixed)),
-                ussec; target_edge_length = 1.5)
+                ussec; edge_support_type = :pinned, target_edge_length = 1.5)
     rec_mesh!(d, "us_section_mesh", usm)
     d["us_section"] = _f([ussec.thickness, ussec.E, ussec.ν, ussec.ρ])
     # TributaryLoad widths in ft, pressure in lbf/ft²

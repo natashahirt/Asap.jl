@@ -106,7 +106,7 @@ _flat_tri(nodes) = Asap.ShellTri3(nodes, 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0)
         N(x, y, f = :free) = Asap.Node([x * u"m", y * u"m", 0.0u"m"], f)
         d, u = 1e-5, (-0.3, -1.0) ./ hypot(0.3, 1.0)
         @test_throws r"node at \((1\.5, 1\.5|1\.49999\d*, 1\.49999\d*), 0\.0\) is in no mesh triangle \(welded to the node 1\.0\d*e-5 m away at \((1\.5, 1\.5|1\.49999\d*, 1\.49999\d*), 0\.0\)" Asap.Shell(
-            [N(0.0, 0.0, :pinned), N(4.0, 0.0, :pinned), N(4.0, 4.0, :pinned), N(0.0, 4.0, :pinned)], sec;
+            [N(0.0, 0.0, :pinned), N(4.0, 0.0, :pinned), N(4.0, 4.0, :pinned), N(0.0, 4.0, :pinned)], sec; edge_support_type = :pinned,
             interior_nodes = [N(1.5 + d * u[1], 1.5 + d * u[2])],
             holes = [[(1.5, 1.5), (2.5, 1.5), (2.5, 2.5), (1.5, 2.5)]], refinement_edge_length = 0.5)
     end
@@ -124,7 +124,7 @@ _flat_tri(nodes) = Asap.ShellTri3(nodes, 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0)
         area(el) = (p = el.nodes[1].position; q = el.nodes[2].position; r = el.nodes[3].position;
                     abs((q[1] - p[1]) * (r[2] - p[2]) - (r[1] - p[1]) * (q[2] - p[2])) / 2)
         slab(δ, inner; kw...) = Asap.Shell(
-            [Asap.Node([x * u"m", y * u"m", 0.0u"m"], :pinned) for (x, y) in B], sec;
+            [Asap.Node([x * u"m", y * u"m", 0.0u"m"], :pinned) for (x, y) in B], sec; edge_support_type = :pinned,
             interior_nodes = [Asap.Node([inner[1] * u"m", inner[2] * u"m", 0.0u"m"], :free)],
             holes = [[(2.0, δ), (3.5, δ), (3.5, 1.1), (2.0, 1.1)]], target_edge_length = 0.5, kw...)
         refined = (; refinement_edge_length = 0.2, refinement_radius = 1.0)

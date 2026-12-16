@@ -36,9 +36,9 @@ end
 
     @testset "a Node target and the same point as a polyline give one mesh" begin
         nd = Node([3.0, 2.0, 0.0], :free)
-        a = Shell(_sf_corners(L, W), _SF_SEC; target_edge_length = 1.0, refinement_edge_length = 0.15,
+        a = Shell(_sf_corners(L, W), _SF_SEC; edge_support_type = :pinned, target_edge_length = 1.0, refinement_edge_length = 0.15,
                   refinement_targets = [nd])
-        b = Shell(_sf_corners(L, W), _SF_SEC; target_edge_length = 1.0, refinement_edge_length = 0.15,
+        b = Shell(_sf_corners(L, W), _SF_SEC; edge_support_type = :pinned, target_edge_length = 1.0, refinement_edge_length = 0.15,
                   refinement_targets = [[(3.0, 2.0)]])
         @test _sf_sig(a) == _sf_sig(b)
         @test _sf_worst(a, [[(3.0, 2.0)]], 0.15, 0.75, _ -> 1.0) <= 1.0
@@ -49,7 +49,7 @@ end
         # once dropped it from every cell: no refinement there, worst ratio 1.36 (critic,
         # B2 Gate A1).
         for (h, p) in ((0.12, (1.2, 1.2)), (0.08, (0.4, 0.4)), (0.12, (1.8, 2.4)))
-            sh = Shell(_sf_corners(L, W), _SF_SEC; target_edge_length = 1.0, refinement_edge_length = h,
+            sh = Shell(_sf_corners(L, W), _SF_SEC; edge_support_type = :pinned, target_edge_length = 1.0, refinement_edge_length = h,
                        refinement_targets = [[p]])
             @test _sf_worst(sh, [[p]], h, 5h, _ -> 1.0) <= 1.0
         end
@@ -58,13 +58,13 @@ end
     @testset "a line target refines along its whole length" begin
         strip = [(1.0, 3.0), (7.0, 3.0)]
         h_near, r = 0.15, 1.0
-        sh = Shell(_sf_corners(L, W), _SF_SEC; target_edge_length = 1.0, refinement_edge_length = h_near,
+        sh = Shell(_sf_corners(L, W), _SF_SEC; edge_support_type = :pinned, target_edge_length = 1.0, refinement_edge_length = h_near,
                    refinement_radius = r, refinement_targets = [strip])
         @test _sf_worst(sh, [strip], h_near, r, _ -> 1.0) <= 1.0
         # The field is graded, not uniform: far from the line the mesh is coarse.
         @test maximum(s.area for s in sh) > 10 * 0.433 * h_near^2
         # Mutant: the same line given only by its end points leaves the middle coarse.
-        ends = Shell(_sf_corners(L, W), _SF_SEC; target_edge_length = 1.0, refinement_edge_length = h_near,
+        ends = Shell(_sf_corners(L, W), _SF_SEC; edge_support_type = :pinned, target_edge_length = 1.0, refinement_edge_length = h_near,
                      refinement_radius = r, refinement_targets = [[strip[1]], [strip[2]]])
         @test _sf_worst(ends, [strip], h_near, r, _ -> 1.0) > 2
     end
@@ -73,7 +73,7 @@ end
         # A beam line between two column nodes (D206): the column nodes are :auto
         # targets, the line is not.
         c1, c2 = Node([1.0, 3.0, 0.0], :free), Node([7.0, 3.0, 0.0], :free)
-        sh = Shell(_sf_corners(L, W), _SF_SEC; target_edge_length = 1.0, refinement_edge_length = 0.1,
+        sh = Shell(_sf_corners(L, W), _SF_SEC; edge_support_type = :pinned, target_edge_length = 1.0, refinement_edge_length = 0.1,
                    refinement_radius = 0.8, interior_nodes = [c1, c2],
                    interior_constrained_lines = [[(1.0, 3.0), (7.0, 3.0)]])
         xs = sort(unique(nd.position[1] for s in sh for nd in s.nodes if abs(nd.position[2] - 3.0) < 1e-9 &&
@@ -82,7 +82,7 @@ end
         @test xs[1] == 1.0 && xs[end] == 7.0
         @test maximum(gaps) >= 2 * max(gaps[1], gaps[end])              # finer at the columns than mid-span
         # Listing the line refines it end to end.
-        lined = Shell(_sf_corners(L, W), _SF_SEC; target_edge_length = 1.0, refinement_edge_length = 0.1,
+        lined = Shell(_sf_corners(L, W), _SF_SEC; edge_support_type = :pinned, target_edge_length = 1.0, refinement_edge_length = 0.1,
                       refinement_radius = 0.8, interior_nodes = [c1, c2],
                       interior_constrained_lines = [[(1.0, 3.0), (7.0, 3.0)]],
                       refinement_targets = [c1, c2, [(1.0, 3.0), (7.0, 3.0)]])
@@ -96,7 +96,7 @@ end
         left = ShellRegion([(0.0, 0.0), (4.0, 0.0), (4.0, W), (0.0, W)]; id = :left, family = :size)
         right = ShellRegion([(4.0, 0.0), (L, 0.0), (L, W), (4.0, W)]; id = :right, family = :size)
         far(c) = c[1] < 4.0 ? 0.3 : 1.2
-        sh = Shell(_sf_corners(L, W), _SF_SEC; target_edge_length = 1.2, regions = [left, right],
+        sh = Shell(_sf_corners(L, W), _SF_SEC; edge_support_type = :pinned, target_edge_length = 1.2, regions = [left, right],
                    region_edge_length = [:left => 0.3])
         @test _sf_worst(sh, [], 0.3, 1.0, far) <= 1.0
         @test maximum(s.area for s in sh if _sf_centroid(s)[1] > 4.0) > 4 * 0.433 * 0.3^2   # right stays coarse
@@ -107,7 +107,7 @@ end
         # 0.3 m pieces).
         beam = [(2.0, 3.0), (6.0, 3.0)]
         slab = ShellRegion([(0.0, 0.0), (L, 0.0), (L, W), (0.0, W)]; id = :slab, family = :size)
-        coarse = Shell(_sf_corners(L, W), _SF_SEC; target_edge_length = 0.3, regions = [slab],
+        coarse = Shell(_sf_corners(L, W), _SF_SEC; edge_support_type = :pinned, target_edge_length = 0.3, regions = [slab],
                        region_edge_length = [:slab => 1.25], interior_constrained_lines = [beam])
         bx = sort(unique(nd.position[1] for s in coarse for nd in s.nodes if abs(nd.position[2] - 3.0) < 1e-9 &&
                          2.0 <= nd.position[1] <= 6.0))
@@ -118,14 +118,14 @@ end
         spot = ShellRegion([(5.0, 2.0), (6.0, 2.0), (6.0, 3.0), (5.0, 3.0)]; id = :spot, family = :zones)
         rest = ShellRegion([(0.0, 0.0), (L, 0.0), (L, W), (0.0, W)]; id = :rest, family = :zones,
                            holes = [[(5.0, 2.0), (6.0, 2.0), (6.0, 3.0), (5.0, 3.0)]])
-        both = Shell(_sf_corners(L, W), _SF_SEC; target_edge_length = 1.2, regions = [left, right, spot, rest],
+        both = Shell(_sf_corners(L, W), _SF_SEC; edge_support_type = :pinned, target_edge_length = 1.2, regions = [left, right, spot, rest],
                      region_edge_length = [:right => 0.6, :spot => 0.2])
         far2(c) = (5.0 <= c[1] <= 6.0 && 2.0 <= c[2] <= 3.0) ? 0.2 : c[1] > 4.0 ? 0.6 : 1.2
         @test _sf_worst(both, [], 0.2, 1.0, far2) <= 1.0
         @test maximum(s.area for s in both if _sf_centroid(s)[1] < 4.0) > 0.433 * 0.6^2   # left at 1.2, not 0.6
         # Region sizes and targets together.
         nd = Node([2.0, 3.0, 0.0], :free)
-        mix = Shell(_sf_corners(L, W), _SF_SEC; target_edge_length = 1.2, regions = [left, right],
+        mix = Shell(_sf_corners(L, W), _SF_SEC; edge_support_type = :pinned, target_edge_length = 1.2, regions = [left, right],
                     region_edge_length = [:right => 0.5], interior_nodes = [nd], refinement_edge_length = 0.1,
                     refinement_radius = 1.0)
         @test _sf_worst(mix, [[(2.0, 3.0)]], 0.1, 1.0, c -> c[1] < 4.0 ? 1.2 : 0.5) <= 1.0
@@ -146,7 +146,7 @@ end
         right = ShellRegion([(4.0, 0.0), (L, 0.0), (L, W), (4.0, W)]; id = :right, family = :size)
         twin = ShellRegion([(4.0, 0.0), (L, 0.0), (L, W), (4.0, W)]; id = :left, family = :other)
         msg(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : rethrow() end
-        sh(; kw...) = Shell(_sf_corners(L, W), _SF_SEC; target_edge_length = 1.0, kw...)
+        sh(; kw...) = Shell(_sf_corners(L, W), _SF_SEC; edge_support_type = :pinned, target_edge_length = 1.0, kw...)
         @test occursin("names region :mid, which is not in `regions`",
                        msg(() -> sh(regions = [left, right], region_edge_length = [:mid => 0.5])))
         @test occursin("is the id of 2 regions",

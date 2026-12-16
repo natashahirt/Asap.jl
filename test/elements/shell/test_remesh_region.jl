@@ -178,7 +178,7 @@ end
         q = 5e3
         corners = [Node([0.0, 0.0, 0.0], :pinned), Node([4.0, 0.0, 0.0], :pinned),
                    Node([4.0, 4.0, 0.0], :pinned), Node([0.0, 4.0, 0.0], :pinned)]
-        shells = Shell(corners, sec; target_edge_length = 0.5)       # structured: nodes every 0.5 m
+        shells = Shell(corners, sec; edge_support_type = :pinned, target_edge_length = 0.5)       # structured: nodes every 0.5 m
         model = Model(get_nodes(shells), shells, Asap.AbstractLoad[AreaLoad(shells, q)])
         solve!(model)
 
