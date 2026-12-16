@@ -131,7 +131,12 @@ call site, naming the unit, e.g. `ustrip(u"Pa", 1u"GPa")`).
   Seeded per element, like frames. For the thickness t of an isotropic section
   (A, As, m ∝ t; D, I ∝ t³) the seed for dt is `A = A/t·dt, D = 3D/t·dt, As = As/t·dt,
   m = m/t·dt, I = 3I/t·dt`; for its modulus E (A, D, As ∝ E at fixed ν),
-  `A = A/E·dE, D = D/E·dE, As = As/E·dE`.
+  `A = A/E·dE, D = D/E·dE, As = As/E·dE`. The thickness `t` itself is not a seed key:
+  no derivative path reads `section.t` (the element's K, resultant rows and mass read
+  only A, B, D, As, m and I; `t` enters only `stress` = N/t and `volume`, which have no
+  tangent). A derivative path that comes to read `t` (a stress demand, say) must add the
+  key and its FD test, since dt would otherwise be silently zero. A slab self-weight is
+  the caller's load: seed its `AreaLoad` pressure (−ρ·g·dt) alongside.
 - `springs`: `spring => (dk₁, …, dk₆)` (or 3 translational components, as the `Spring`
   constructor), d(stiffness)/dp of a `Spring` per DOF: N/m for 1–3, N·m/rad for 4–6.
 - `loads`: `load => d(magnitude)/dp`, in the dimension of the load's magnitude:
