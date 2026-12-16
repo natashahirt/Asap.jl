@@ -184,6 +184,9 @@ function region_cut(model::Model, shells::Vector{ShellTri3}, regions::Vector{She
     return ShellCut(nodes, elements, origin, axis)
 end
 
+const _CutFrame = NamedTuple{(:ẑ, :t, :ν, :iscut, :side),
+    Tuple{NTuple{3, Float64}, NTuple{3, Float64}, NTuple{3, Float64}, BitVector, BitVector}}
+
 """
     RecoveryMap
 
@@ -196,7 +199,8 @@ The affine demand map of [`recovery_map`](@ref): for basis column `j`,
   supports);
 - `dofs`: the factor's solve DOFs (rows of `U`);
 - `generation`: the factor's stiffness generation at build;
-- `cuts`: the [`ShellCut`](@ref)s of its `:cut` rows (their derivative re-reads them).
+- `cuts`: the [`ShellCut`](@ref)s of its `:cut` rows (their derivative re-reads them);
+- `frames`: each cut's checked frame (`_cut_frame`), built once with the map.
 
 R and C hold stiffness, geometry and load values: rebuild after any size or geometry
 change, or any change to a basis load's value (docs/solve_plan.md §2.4, rebuild rule).
@@ -208,6 +212,7 @@ struct RecoveryMap
     dofs::Vector{Int}
     generation::Int
     cuts::Vector{ShellCut}               # the `cuts` the map was built with (`:cut` rows)
+    frames::Vector{_CutFrame}            # their frames, as built (audit S-6)
 end
 
 const _FORCE_ROWS = (:P, :Vy, :Vz, :T, :My, :Mz)
@@ -293,7 +298,7 @@ function recovery_map(model::Model, f::StiffnessFactor,
     Rfull = sparse(I, J, V, nr, model.nDOFs)
     G = f.G
     R = G === nothing ? Rfull[:, f.dofs] : Rfull * G[:, f.dofs]
-    return RecoveryMap(collect(rows), R, C, copy(f.dofs), f.generation, collect(cuts))
+    return RecoveryMap(collect(rows), R, C, copy(f.dofs), f.generation, collect(cuts), cutfr)
 end
 
 """
@@ -848,7 +853,7 @@ _is_member_row(q::Symbol) = q in _FORCE_ROWS || q === :deflection
 What the member and shell partials of every seed share, built once per
 `demand_tangent` / `demand_adjoint` call (register A-147, A-148): each basis column's
 element loads by frame element and the dual scratch (`nothing` without member rows), and
-each column's `AreaLoad`s by shell element and the cut frames (`nothing` without `:cut`
+each column's `AreaLoad`s by shell element and the map's cut frames (`nothing` without `:cut`
 rows or on an `exclude_shells` factor, whose shell rows are 0).
 """
 function _partial_context(model::Model, f::StiffnessFactor, rm::RecoveryMap, basis)
@@ -876,7 +881,7 @@ function _partial_context(model::Model, f::StiffnessFactor, rm::RecoveryMap, bas
                 sh isa ShellTri3 && push!(get!(() -> AreaLoad[], areas[b], sh), load)
             end
         end
-        cut = (areas = areas, frames = [_cut_frame(model, c) for c in rm.cuts])
+        cut = (areas = areas, frames = rm.frames)
     end
     return (nb = nb, member = member, cut = cut, shells = !f.exclude_shells)
 end
@@ -989,7 +994,7 @@ function _foreach_shell_partial(fn, model::Model, rm::RecoveryMap, X::Matrix{Flo
         end
     end
     pc.cut === nothing && return nothing
-    areas, frames = pc.cut.areas, pc.cut.frames       # the call's, built once (A-148)
+    areas, frames = pc.cut.areas, pc.cut.frames       # the map's, built once (A-148, S-6)
     for (r, row) in enumerate(rm.rows)
         row.quantity === :cut || continue
         cut, fr = rm.cuts[row.target], frames[row.target]
