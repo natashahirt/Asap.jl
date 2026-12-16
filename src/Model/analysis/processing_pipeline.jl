@@ -33,7 +33,6 @@ end
 
 """Whether a shell element carries rotational (bending) stiffness."""
 _bends(el::ShellTri3) = !el.membrane_only
-_bends(::CompositeShellTri3) = true
 
 """Whether each end of a frame element passes rotational stiffness to its node (an
 unreleased end): `(start, end)`."""
@@ -56,7 +55,7 @@ d = `MITC3PLUS_D`; at slab thicknesses that is 4–6 orders below every bending 
 triangle whose twist no neighbour restrains gives meaningless rotations at a
 non-singular K (A-10's pivot test does not see it).
 
-Every `ShellTri3` that is not `membrane_only` and every `CompositeShellTri3` must have at
+Every `ShellTri3` that is not `membrane_only` must have at
 least two nodes that receive rotational stiffness from outside it:
 
 - (i) another shell element that is not `membrane_only` (sharing an edge with one, §9.2

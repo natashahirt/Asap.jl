@@ -15,7 +15,7 @@ function volume(model::Model)
     
     # Shell elements
     for elem in model.shell_elements
-        vol += elem.area * elem.thickness
+        vol += elem.area * elem.section.t
     end
     
     return vol

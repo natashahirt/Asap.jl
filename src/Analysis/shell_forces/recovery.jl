@@ -48,7 +48,7 @@ println("Mx = \$(sif.Mxx) N·m/m")
 function ShellInternalForces(elem::ShellTri3, u_global::Vector{Float64},
                              ws::ShellForcesWorkspace = ShellForcesWorkspace())
     r = _shell_resultants!(ws.r, elem, _shell_dofs!(ws.u_elem, elem, u_global))
-    return ShellInternalForces(elem, r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], nothing)
+    return ShellInternalForces(elem, r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8])
 end
 
 """
@@ -73,33 +73,13 @@ Bending moments `[Mxx, Myy, Mxy]` in local coordinates ([`bending_moments!`](@re
 bending_moments(elem::ShellTri3, u_global::Vector{Float64}) = bending_moments!(zeros(3), elem, u_global)
 
 """
-    ShellInternalForces(elem::CompositeShellTri3, u_global[, ws::ShellForcesWorkspace])
+    membrane_forces(elem::ShellTri3, u_global::Vector{Float64}) -> Vector{Float64}
 
-Centroid resultants of a laminate element (design note docs/mitc3plus_plan.md §4.3, §6):
-N = Aε₀ + Bκ, M = Bε₀ + Dκ (`laminate_stiffnesses`; ε₀ and κ the constant CST strains and
-corner curvature, the bubble dropping out at the barycentre), and Q = H·γ_c
-(`_condensed_shear!` on the MITC3+ kernel) with the laminate's D and H
-(`laminate_transverse_shear_stiffness`), as its stiffness uses them. Also the ply
-stresses at the middle of each ply (`ply_stresses`). N and M are about the laminate
-reference surface (`Laminate.offset`); H, and so Q, do not depend on the offset.
+Membrane forces `[Nxx, Nyy, Nxy]` (N/m, local axes) at the centroid of `elem`: rows 1–3
+of the shell-resultant kernel [`_shell_resultants!`](@ref), N = A·ε₀ + B·κ.
 """
-function ShellInternalForces(elem::CompositeShellTri3, u_global::Vector{Float64},
-                             ws::ShellForcesWorkspace = ShellForcesWorkspace())
-    mul!(ws.u_local, elem.R, _shell_dofs!(ws.u_elem, elem, u_global))
-    _compute_gradN_Ae!(ws.gradN_e, elem.ecoords_e)
-    mul!(ws.ε, _Bmmat!(ws.Bm, ws.gradN_e), ws.u_local)
-    mul!(ws.κ, _Bbmat!(ws.Bb, ws.gradN_e), ws.u_local)
-    A, B, D = laminate_stiffnesses(elem.laminate)
-    N = A * ws.ε + B * ws.κ
-    M = B * ws.ε + D * ws.κ
-    K = fill!(ws.K20, 0.0)
-    _add_mitc3plus_bending_shear!(K, ws.Bb, ws.DBb, ws.Bc, ws.DBc, ws.Bĉ, ws.gradN_e, elem.ecoords_e,
-                                  elem.area, D, laminate_transverse_shear_stiffness(elem.laminate),
-                                  MITC3PLUS_D)
-    Q = mul!(view(ws.r, 7:8), _condensed_shear!(ws.Q, K, ws.DBc), ws.u_local)
-    plies = [ply_stresses(elem, u_global, i; z_position = :middle) for i in eachindex(elem.laminate.plies)]
-    return ShellInternalForces(elem, N[1], N[2], N[3], M[1], M[2], M[3], Q[1], Q[2], plies)
-end
+membrane_forces(elem::ShellTri3, u_global::Vector{Float64}) =
+    _shell_resultants!(zeros(8), elem, _shell_dofs!(zeros(18), elem, u_global))[1:3]
 
 """
     ShellInternalForces(model::Model)

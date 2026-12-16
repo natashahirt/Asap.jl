@@ -29,7 +29,7 @@ functions throw.
 
 Scope (Asap/docs/derivatives_plan.md §2.4 pieces 2–4, and §3):
 - parameters: node coordinates, frame section properties (E, G, A, Ix, Iy, J, Ay, Az)
-  per element, ShellTri3 thickness and E per element, load magnitudes, the profile of a
+  per element, ShellTri3 section stiffnesses (A, B, D, As) per element, load magnitudes, the profile of a
   `TributaryLoad` (its breakpoints, widths and moment profile; A-9 G5b), and (for
   `condense_floor_tangent` only) the membrane stiffness factor α;
 - outputs: displacements (`displacement_tangent`, `displacement_adjoint`) and, for the
@@ -47,10 +47,50 @@ methods).
 =#
 
 const _FRAME_SEED_KEYS = (:E, :G, :A, :Ix, :Iy, :J, :Ay, :Az, :ρ)
-const _SHELL_SEED_KEYS = (:thickness, :E, :ρ)
+const _SHELL_SEED_KEYS = (:A, :B, :D, :As, :m, :I)
 # SI unit of each seed key (seeds are plain numbers in these units).
 const _FRAME_SEED_UNITS = ("Pa", "Pa", "m^2", "m^4", "m^4", "m^4", "m^2", "m^2", "kg/m^3")
-const _SHELL_SEED_UNITS = ("m", "Pa", "kg/m^3")
+const _SHELL_SEED_UNITS = ("N/m", "N", "N*m", "N/m", "kg/m^2", "kg")
+
+"""d(section field)/dp of a `ShellTri3`'s [`ShellSection`](@ref): `A`, `B`, `D` (3×3),
+`As` (2×2), `m`, `I`, SI units of the fields (see [`ParameterSeed`](@ref))."""
+struct _ShellSeed
+    A::SMatrix{3, 3, Float64, 9}
+    B::SMatrix{3, 3, Float64, 9}
+    D::SMatrix{3, 3, Float64, 9}
+    As::SMatrix{2, 2, Float64, 4}
+    m::Float64
+    I::Float64
+end
+const _ZERO_SHELL_SEED = _ShellSeed(zero(SMatrix{3, 3, Float64, 9}), zero(SMatrix{3, 3, Float64, 9}),
+                                    zero(SMatrix{3, 3, Float64, 9}), zero(SMatrix{2, 2, Float64, 4}), 0.0, 0.0)
+_seed_values(s::_ShellSeed) = (s.A..., s.B..., s.D..., s.As..., s.m, s.I)
+
+"""A shell seed: a NamedTuple with keys from `_SHELL_SEED_KEYS` (missing keys are zero);
+matrices of the field's size, symmetric like the field, plain SI numbers."""
+function _shell_seed(nt)
+    nt isa NamedTuple || throw(ArgumentError(
+        "ParameterSeed: a shell seed is a NamedTuple with keys from $(_SHELL_SEED_KEYS); got $(repr(nt))."))
+    for k in keys(nt)
+        k in _SHELL_SEED_KEYS || throw(ArgumentError(
+            "ParameterSeed: unknown shell seed key :$k; allowed keys are $(_SHELL_SEED_KEYS)."))
+    end
+    function mat(k, n)
+        haskey(nt, k) || return zero(SMatrix{n, n, Float64, n * n})
+        M = nt[k]
+        (M isa AbstractMatrix{<:Real} && size(M) == (n, n) && M == transpose(M)) || throw(ArgumentError(
+            "ParameterSeed: shell seed :$k must be a symmetric $n×$n matrix of plain numbers (SI); got $(repr(M))."))
+        return SMatrix{n, n, Float64, n * n}(M)
+    end
+    num(k, u) = haskey(nt, k) ? _si_number(nt[k], "ParameterSeed shell seed :$k", u) : 0.0
+    return _ShellSeed(mat(:A, 3), mat(:B, 3), mat(:D, 3), mat(:As, 2), num(:m, "kg/m^2"), num(:I, "kg"))
+end
+
+"""The section stiffnesses of `el` as dual numbers carrying its shell seed `ds`: a
+NamedTuple with the fields `_shell_local_K` reads (`A`, `B`, `D`, `As`)."""
+_dual_section(el::ShellTri3, ds::_ShellSeed) = (s = el.section;
+    (A = _tangent_number.(s.A, ds.A), B = _tangent_number.(s.B, ds.B),
+     D = _tangent_number.(s.D, ds.D), As = _tangent_number.(s.As, ds.As)))
 const _SPRING_SEED_UNITS = ("N/m", "N/m", "N/m", "N*m", "N*m", "N*m")   # per rad for 4–6
 
 """The profile part of a `TributaryLoad` seed (see [`ParameterSeed`](@ref)): d/dp of its
@@ -83,9 +123,15 @@ call site, naming the unit, e.g. `ustrip(u"Pa", 1u"GPa")`).
   only (Asap makes no self-weight load), so it moves modal outputs and nothing static. Seeded per element (not per `Section`: `Section`
   is immutable, so equal sections are indistinguishable); a section group is a list of
   its elements. `G` is a separate property: seeding `E` does not move `G`.
-- `shells`: `shell => (; thickness = …, E = …, ρ = …)` for `ShellTri3` elements: a
-  length, a pressure and a density (mass only, as for frames; a superimposed dead load
-  carried as added density is this seed, Q3).
+- `shells`: `shell => (; A = …, B = …, D = …, As = …, m = …, I = …)` for `ShellTri3`
+  elements: d(field)/dp of the element's [`ShellSection`](@ref), any subset of the keys
+  (a missing key is zero): symmetric 3×3 matrices for `A` (N/m), `B` (N) and `D` (N·m),
+  a symmetric 2×2 for `As` (N/m), and numbers for `m` (kg/m²) and `I` (kg), which enter
+  the mass only (a superimposed dead load carried as added mass is the `m` seed, Q3).
+  Seeded per element, like frames. For the thickness t of an isotropic section
+  (A, As, m ∝ t; D, I ∝ t³) the seed for dt is `A = A/t·dt, D = 3D/t·dt, As = As/t·dt,
+  m = m/t·dt, I = 3I/t·dt`; for its modulus E (A, D, As ∝ E at fixed ν),
+  `A = A/E·dE, D = D/E·dE, As = As/E·dE`.
 - `springs`: `spring => (dk₁, …, dk₆)` (or 3 translational components, as the `Spring`
   constructor), d(stiffness)/dp of a `Spring` per DOF: N/m for 1–3, N·m/rad for 4–6.
 - `loads`: `load => d(magnitude)/dp`, in the dimension of the load's magnitude:
@@ -111,7 +157,7 @@ floor passed later is an error, never a silent zero.
 struct ParameterSeed
     nodes::Vector{Tuple{Node, NTuple{3, Float64}}}
     frames::Vector{Tuple{Element, NTuple{9, Float64}}}
-    shells::Vector{Tuple{ShellTri3, NTuple{3, Float64}}}
+    shells::Vector{Tuple{ShellTri3, _ShellSeed}}
     springs::Vector{Tuple{Spring, NTuple{6, Float64}}}
     loads::Vector{Tuple{AbstractLoad, NTuple{3, Float64}}}   # scalar magnitudes in slot 1
     profiles::Vector{Tuple{TributaryLoad, _TribProfileSeed}} # profile part of a TributaryLoad seed
@@ -129,9 +175,9 @@ function ParameterSeed(; nodes = (), frames = (), shells = (), springs = (), loa
     for pr in frames
         push!(fs, (pr.first, _named_seed(pr.second, _FRAME_SEED_KEYS, _FRAME_SEED_UNITS, "frame")))
     end
-    ss = Tuple{ShellTri3, NTuple{3, Float64}}[]
+    ss = Tuple{ShellTri3, _ShellSeed}[]
     for pr in shells
-        push!(ss, (pr.first, _named_seed(pr.second, _SHELL_SEED_KEYS, _SHELL_SEED_UNITS, "shell")))
+        push!(ss, (pr.first, _shell_seed(pr.second)))
     end
     ks = Tuple{Spring, NTuple{6, Float64}}[]
     for pr in springs
@@ -167,7 +213,7 @@ function ParameterSeed(; nodes = (), frames = (), shells = (), springs = (), loa
     allunique(objectid(first(x)) for x in ls) || throw(ArgumentError("ParameterSeed: a load is listed more than once."))
     seed = ParameterSeed(ns, fs, ss, ks, ls, ps, Float64(factor))
     all(isfinite, (seed.factor, (v for x in ns for v in x[2])..., (v for x in fs for v in x[2])...,
-                   (v for x in ss for v in x[2])..., (v for x in ks for v in x[2])...,
+                   (v for x in ss for v in _seed_values(x[2]))..., (v for x in ks for v in x[2])...,
                    (v for x in ls for v in x[2])...)) &&
         all(x -> all(isfinite, x[2].positions) && all(isfinite, x[2].widths) &&
                  all(isfinite, x[2].moment_positions) && all(m -> all(isfinite, m), x[2].moments), ps) ||
@@ -275,7 +321,7 @@ const _NO_PROFILE_SEEDS = IdDict{TributaryLoad, _TribProfileSeed}()
 struct _SeedIndex
     nodes::IdDict{Node, NTuple{3, Float64}}
     frames::IdDict{Element, NTuple{9, Float64}}
-    shells::IdDict{ShellTri3, NTuple{3, Float64}}
+    shells::IdDict{ShellTri3, _ShellSeed}
     springs::IdDict{Spring, NTuple{6, Float64}}
     loads::IdDict{AbstractLoad, NTuple{3, Float64}}
     profiles::IdDict{TributaryLoad, _TribProfileSeed}
@@ -283,7 +329,7 @@ end
 _SeedIndex(s::ParameterSeed) = _SeedIndex(
     IdDict{Node, NTuple{3, Float64}}(x[1] => x[2] for x in s.nodes),
     IdDict{Element, NTuple{9, Float64}}(x[1] => x[2] for x in s.frames),
-    IdDict{ShellTri3, NTuple{3, Float64}}(x[1] => x[2] for x in s.shells),
+    IdDict{ShellTri3, _ShellSeed}(x[1] => x[2] for x in s.shells),
     IdDict{Spring, NTuple{6, Float64}}(x[1] => x[2] for x in s.springs),
     IdDict{AbstractLoad, NTuple{3, Float64}}(x[1] => x[2] for x in s.loads),
     isempty(s.profiles) ? _NO_PROFILE_SEEDS :
@@ -428,9 +474,8 @@ function _dK_element(el::Element, idx::_SeedIndex, buf::_FrameKBuffers)
 end
 
 function _dK_element(el::ShellTri3, idx::_SeedIndex, ::_FrameKBuffers)
-    ds = get(idx.shells, el, _ZERO3)
-    Kd = _shell_K_global(el, _shell_dual_coords(el, idx), _tangent_number(el.thickness, ds[1]),
-                         _tangent_number(el.E, ds[2]))
+    Kd = _shell_K_global(el, _shell_dual_coords(el, idx),
+                         _dual_section(el, get(idx.shells, el, _ZERO_SHELL_SEED)))
     _check_primal_K(Kd, el.K, "shell element (id :$(el.id))")
     return Kd
 end
@@ -1171,15 +1216,15 @@ factorisation); dK is assembled from dual evaluations of `_floor_element_K!` ove
 elements each seed touches, and only the rows of Z at their DOFs enter the product.
 
 Seeds: floor node coordinates (horizontal floors only, and in-plane: dz = 0),
-`ShellTri3` thickness and E, and `factor` (dα/dp). K is linear in α, so S is
+`ShellTri3` membrane stiffness A (the other section seeds do not enter the in-plane
+condensation), and `factor` (dα/dp). K is linear in α, so S is
 homogeneous of degree one in α and dS/dα = S(1); a condensation held at factor α_F
 and scaled to α (`scaled_floor_stiffness`, decoupled floors only) has
 S = (α/α_F)·S(α_F), and its derivative is that ratio times the derivative at α_F.
 
 Requires `using ForwardDiff`. Throws if `fc` is not the condensation of `elements` at
 their current data (checked by recomputing S from `fc.F`), for frame seeds, for
-coordinate seeds on a tilted floor or out of plane, and for seeds on
-`CompositeShellTri3` elements.
+and for coordinate seeds on a tilted floor or out of plane.
 """
 function condense_floor_tangent(fc::FloorCondensation, elements::AbstractVector,
                                 seeds::AbstractVector{ParameterSeed})
@@ -1306,10 +1351,9 @@ function _floor_seed_dK(st, elements::AbstractVector, s::ParameterSeed, who::Str
             "implemented for ShellTri3 floors only."))
         tri = conn[k]
         dX = ntuple(a -> _seed_of(idx, nodes[tri[a]]), 3)
-        dsh = get(idx.shells, el, _ZERO3)
+        dsh = get(idx.shells, el, _ZERO_SHELL_SEED)
         rel_e = [_tangent_number(rel[c, tri[a]], dX[a][c]) for c in 1:3, a in 1:3]
-        A = _shell_membrane_A(_tangent_number(el.thickness, dsh[1]),
-                              _tangent_number(el.E, dsh[2]), el.ν)
+        A = _tangent_number.(el.section.A, dsh.A)
         Kf = _floor_element_K!(st.ws, rel_e, (1, 2, 3), A, st.αF, st.e1, st.e2)
         @inbounds for b in 1:3, sb in 1:2, a in 1:3, sa in 1:2
             dKt[loc[2tri[a] - 2 + sa], loc[2tri[b] - 2 + sb]] +=

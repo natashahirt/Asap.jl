@@ -130,7 +130,7 @@ end
 
 dM_e/dp of an element's global mass (formulation `type`), from one dual evaluation of the
 generic mass kernel (`_frame_M_global`, `_shell_M_global`) at its dual end positions,
-section and density (frames: A, Ix, Iy, J, ρ; shells: thickness, ρ). E, G, Ay, Az do not
+section and density (frames: A, Ix, Iy, J, ρ; shells: the section's m and I). E, G, Ay, Az do not
 enter the mass; a `Spring` has none.
 """
 function _dM_element(el::Element, idx::_SeedIndex, type::MassMatrixType)
@@ -144,9 +144,9 @@ function _dM_element(el::Element, idx::_SeedIndex, type::MassMatrixType)
 end
 
 function _dM_element(el::ShellTri3, idx::_SeedIndex, type::MassMatrixType)
-    ds = get(idx.shells, el, _ZERO3)
-    Md = _shell_M_global(el, _shell_dual_coords(el, idx), _tangent_number(el.thickness, ds[1]), type,
-                         _tangent_number(el.ρ, ds[3]))
+    ds = get(idx.shells, el, _ZERO_SHELL_SEED)
+    Md = _shell_M_global(el, _shell_dual_coords(el, idx), type, _tangent_number(el.section.m, ds.m),
+                         _tangent_number(el.section.I, ds.I))
     return _tangent_part.(Md)
 end
 
@@ -206,7 +206,7 @@ type is used): entry (a, j) is
 per unit of p_j. (dω/dp = (dλ/dp)/(2ω).) dK/dp and dM/dp are summed over the elements
 seed j touches, each from one dual evaluation of its stiffness and mass kernels. Seeds:
 node coordinates (K and M), frame E, G, Ay, Az (K), A, Ix, Iy, J (K and M) and ρ (M),
-shell thickness (K and M), E (K) and ρ (M), spring stiffness (K). Requires
+shell section A, B, D, As (K) and m, I (M), spring stiffness (K). Requires
 `using ForwardDiff`.
 
 Throws an `ArgumentError` for:
@@ -217,7 +217,7 @@ Throws an `ArgumentError` for:
   `_EIG_RESULT_RTOL`) or whose shapes are not mass-orthonormal; a touched element whose
   stored stiffness differs from its current geometry and properties;
 - load seeds, `factor`, seeds on objects not in the model, and elements without generic
-  kernels (CompositeShellTri3, …).
+  kernels.
 """
 function modal_tangent(model::Model, r::ModalResult,
                        modes::AbstractVector{<:Integer}, seeds::AbstractVector{ParameterSeed})

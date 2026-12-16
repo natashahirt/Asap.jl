@@ -43,7 +43,7 @@ abstract type ShellElement <: AbstractElement end
 # =============================================================================
 
 """
-    ShellTri3(nodes, thickness, E, ν; ρ, id=:shell, κ=5/6, drilling_scale=1.0, membrane_only=false)
+    ShellTri3(nodes, section::ShellSection; id = :shell, drilling_scale = 1.0, membrane_only = false)
 
 A 3-node flat triangular shell element, MITC3+ (flat-facet) of Lee, Lee & Bathe (2014),
 "The MITC3+ shell element and its performance", Computers and Structures 138, 12–23:
@@ -56,30 +56,20 @@ Suitable for flat or nearly-flat shell structures, plates, and slabs.
 
 # Arguments
 - `nodes::NTuple{3, Node}`: Three corner nodes (counter-clockwise order defines +Z normal)
-- `thickness::Real`: Shell thickness (m)
-- `E::Real`: Young's modulus (Pa)
-
-Every value is a plain number in SI; the `Unitful` methods (`AsapUnitfulExt`) accept a
-thickness and modulus as quantities and convert them once.
-- `ν::Real`: Poisson's ratio
+- `section::ShellSection`: the resultant stiffnesses A, B, D, As and inertias m, I
+  ([`ShellSection`](@ref): isotropic, ply stack or direct). The element reads nothing
+  else; move it to another section by assigning `elem.section`.
 
 # Keywords
-- `ρ::Real`: Mass density in kg/m³, required (no default: a missing density would make
-  the mass silently zero; pass `ρ = 0.0` for a stiffness-only model)
 - `id::Symbol`: Element identifier (default: `:shell`)
-- `κ::Real`: Shear correction factor (default: 5/6 ≈ 0.833 for rectangular sections)
 - `drilling_scale::Real`: Drilling DOF stabilization scale (default: 1.0)
 - `membrane_only::Bool`: Keep only the membrane stiffness Kₘ (default: `false`). The element
   then resists in-plane stretch and shear and nothing else: `w`, `θx`, `θy`, and `θz` get no
   stiffness from it, so a node that only membrane elements touch must have those DOFs fixed.
+  Refused for a section with membrane–bending coupling (B ≠ 0), whose in-plane response
+  is not A alone.
 
 # Formulation Parameters
-
-**Shear correction factor (κ)**: Accounts for non-uniform shear stress distribution through 
-thickness. Standard value 5/6 is for rectangular cross-sections. Use:
-- κ = 5/6 (≈0.833): Rectangular sections (default)
-- κ = 0.9: Parabolic shear distribution approximation
-- κ = 1.0: No correction (conservative for thin shells)
 
 **Drilling scale**: Scales the penalty that ties each node's drilling rotation θz to the
 triangle's own in-plane rotation, relative to the mean bending-rotation diagonal of the
@@ -97,29 +87,28 @@ only by the O(d²) MITC3+ stiffness, design note docs/mitc3plus_plan.md §1.1, �
 n1 = Node([0.0, 0.0, 0.0], :free)
 n2 = Node([1.0, 0.0, 0.0], :free)
 n3 = Node([0.5, 1.0, 0.0], :free)
-
-# Default parameters
-shell = ShellTri3((n1, n2, n3), 0.2, 30e9, 0.2; ρ=2400.0)
-
-# Custom parameters for thick shell
-shell = ShellTri3((n1, n2, n3), 0.5, 30e9, 0.2; ρ=2400.0, κ=0.9, drilling_scale=0.5)
+slab = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 2400.0)
+shell = ShellTri3((n1, n2, n3), slab)
 ```
 
 # Mathematical Formulation
-The element stiffness is K = condense(Kₘ + Kᵦ + Kₛ) + Kᵈ where:
-- Kₘ: Membrane stiffness (CST)
-- Kᵦ: Bending stiffness, rotations interpolated with the cubic bubble of [2014] Eq. (7)
-- Kₛ: Transverse shear stiffness, the MITC3+ assumed shear of [2014] Eq. (17)
+The element stiffness is K = condense(Kₘ + K_c + Kᵦ + Kₛ) + Kᵈ where:
+- Kₘ: Membrane stiffness (CST), A
+- K_c: membrane–bending coupling B on the CST strains and the corner curvature (zero for
+  B = 0; it does not reach the bubble, design note §4.3)
+- Kᵦ: Bending stiffness D, rotations interpolated with the cubic bubble of [2014] Eq. (7)
+- Kₛ: Transverse shear stiffness As, the MITC3+ assumed shear of [2014] Eq. (17)
 - condense: static condensation of the two bubble rotations ([2014] PDF p. 2)
 - Kᵈ: Equilibrated drilling penalty (θz tied to the element's in-plane rotation)
+
+ENGINEERING JUDGMENT (design note Q7): [2014] and Lee & Bathe (2004) test isotropic
+homogeneous shells only. Using a laminate's A, B, D and As in MITC3+ rests on the
+assumed-strain field being independent of the material; the evidence is this package's
+own tests (rank, isotropy, coupling and unsymmetric-laminate patch tests).
 """
 mutable struct ShellTri3 <: ShellElement
     nodes::NTuple{3, Node}
-    thickness::Float64          # [m]
-    E::Float64                  # [Pa]
-    ν::Float64                  # [-]
-    ρ::Float64                  # [kg/m³]
-    κ::Float64                  # Shear correction factor
+    section::ShellSection
     drilling_scale::Float64     # Drilling DOF stabilization scale
     elementID::Int64
     globalID::Vector{Int64}     # 18 DOFs
@@ -132,113 +121,17 @@ mutable struct ShellTri3 <: ShellElement
     ecoords_e::Matrix{Float64}  # Node coords in element frame (3×2)
     id::Symbol
     membrane_only::Bool         # In-plane stiffness only (no bending, shear, or drilling)
-    
-    function ShellTri3(
-        nodes::NTuple{3, Node},
-        thickness::Real,
-        E::Real,
-        ν::Real;
-        ρ::Real,
-        id::Symbol = :shell,
-        κ::Real = 5.0/6.0,
-        drilling_scale::Real = 1.0,
-        membrane_only::Bool = false
-    )
-        @assert 0.0 <= ν < 0.5 "Poisson's ratio must be in [0, 0.5)"
-        @assert 0.0 < κ <= 1.0 "Shear correction factor must be in (0, 1]"
-        @assert drilling_scale >= 0.0 "Drilling scale must be non-negative"
-        
-        area = _compute_triangle_area(nodes)
-        
-        new(
-            nodes,
-            thickness,
-            E,
-            Float64(ν),
-            Float64(ρ),
-            Float64(κ),
-            Float64(drilling_scale),
-            0,
-            Vector{Int64}(undef, 18),
-            area,
-            zeros(18, 18),
-            zeros(8, 18),
-            zeros(18, 18),
-            zeros(18, 18),
-            [zeros(3), zeros(3), zeros(3)],
-            zeros(3, 2),
-            id,
-            membrane_only
-        )
-    end
-    
-    # Constructor with ShellMaterial
-    function ShellTri3(
-        nodes::NTuple{3, Node},
-        thickness::Real,
-        material::ShellMaterial;
-        id::Symbol = :shell,
-        κ::Real = 5.0/6.0,
-        drilling_scale::Real = 1.0
-    )
-        @assert 0.0 < κ <= 1.0 "Shear correction factor must be in (0, 1]"
-        @assert drilling_scale >= 0.0 "Drilling scale must be non-negative"
-        
-        area = _compute_triangle_area(nodes)
-        
-        new(
-            nodes,
-            thickness,
-            material.E,
-            material.ν,
-            material.ρ,
-            Float64(κ),
-            Float64(drilling_scale),
-            0,
-            Vector{Int64}(undef, 18),
-            area,
-            zeros(18, 18),
-            zeros(8, 18),
-            zeros(18, 18),
-            zeros(18, 18),
-            [zeros(3), zeros(3), zeros(3)],
-            zeros(3, 2),
-            id,
-            false
-        )
-    end
-    
-    # Constructor with Material (Asap's frame material type)
-    function ShellTri3(
-        nodes::NTuple{3, Node},
-        thickness::Real,
-        material::Material;
-        id::Symbol = :shell
-    )
-        E_val = material.E
-        ρ_val = material.ρ
-        area = _compute_triangle_area(nodes)
-        
-        new(
-            nodes,
-            thickness,
-            E_val,
-            material.ν,
-            ρ_val,
-            5.0/6.0,
-            1.0,
-            0,
-            Vector{Int64}(undef, 18),
-            area,
-            zeros(18, 18),
-            zeros(8, 18),
-            zeros(18, 18),
-            zeros(18, 18),
-            [zeros(3), zeros(3), zeros(3)],
-            zeros(3, 2),
-            id,
-            false
-        )
+
+    function ShellTri3(nodes::NTuple{3, Node}, section::ShellSection; id::Symbol = :shell,
+                       drilling_scale::Real = 1.0, membrane_only::Bool = false)
+        (isfinite(drilling_scale) && drilling_scale >= 0) || throw(ArgumentError(
+            "ShellTri3: drilling_scale = $drilling_scale must be finite and ≥ 0."))
+        (membrane_only && !iszero(section.B)) && throw(ArgumentError(
+            "ShellTri3: membrane_only is refused for a section with coupling B ≠ 0 " *
+            "(its in-plane response is not A alone)."))
+        return new(nodes, section, Float64(drilling_scale), 0, Vector{Int64}(undef, 18),
+                   _compute_triangle_area(nodes), zeros(18, 18), zeros(8, 18), zeros(18, 18),
+                   zeros(18, 18), [zeros(3), zeros(3), zeros(3)], zeros(3, 2), id, membrane_only)
     end
 end
 
@@ -401,39 +294,6 @@ function _Bbmat!(Bb::AbstractMatrix, gradN::AbstractMatrix)
         Bb[3, offset + 5] = gradN[i, 2]       # ∂θy/∂y → κxy
     end
     return Bb
-end
-
-# =============================================================================
-# Material Stiffness Matrices
-# =============================================================================
-
-"""
-Plane stress constitutive matrix Dps (3×3), generic in the number type.
-
-For membrane and bending: σ = Dps · ε
-"""
-function _plane_stress_D(E::Real, ν::Real)
-    c = E / (1.0 - ν^2)
-    return _plane_stress_D!(Matrix{typeof(c)}(undef, 3, 3), E, ν)
-end
-
-"""
-Transverse shear constitutive matrix Dt (2×2).
-
-For transverse shear: τ = Dt · γ
-"""
-function _transverse_shear_D(E::Real, ν::Real, κ::Real)
-    G = E / (2.0 * (1.0 + ν))
-    return _transverse_shear_D!(Matrix{typeof(κ*G)}(undef, 2, 2), E, ν, κ)
-end
-
-"""Fill the transverse shear D matrix (see `_transverse_shear_D`) in place."""
-function _transverse_shear_D!(D::AbstractMatrix, E::Real, ν::Real, κ::Real)
-    G = E / (2.0 * (1.0 + ν))
-    z = zero(κ*G)
-    D[1,1] = κ*G;     D[1,2] = z
-    D[2,1] = z;       D[2,2] = κ*G
-    return D
 end
 
 # =============================================================================
@@ -734,76 +594,87 @@ end
 Compute 18×18 element stiffness matrix in local coordinates.
 
 The stiffness combines (design note docs/mitc3plus_plan.md §3.3, §4):
-- Membrane (CST)
+- Membrane (CST) and, for a coupled section, the membrane–bending coupling B
 - MITC3+ bending and transverse shear on 20 DOFs (corners + bubble rotations), the bubble
   condensed out
 - Equilibrated drilling penalty (θz tied to the in-plane rotation), weighted from the
   condensed stiffness
 
-Uses element's configurable parameters: κ (shear correction), drilling_scale.
+Reads the section's A, B, D, As and the element's drilling_scale and membrane_only.
 """
-local_K(elem::ShellTri3) = _shell_local_K(elem.ecoords_e, elem.area, elem.thickness, elem.E,
-                                          elem.ν, elem.κ, elem.drilling_scale,
-                                          elem.membrane_only)
+local_K(elem::ShellTri3) = _shell_local_K(elem.ecoords_e, elem.area, elem.section,
+                                          elem.drilling_scale, elem.membrane_only)
 
 """
-    _shell_local_K(ecoords_e, Ae, t, E, ν, κ, drilling_scale, membrane_only[, Br])
+    _shell_local_K(ecoords_e, Ae, s, drilling_scale, membrane_only[, Br])
 
 The `ShellTri3` local stiffness kernel (see [`local_K`](@ref)) from the element-frame
-node coordinates `ecoords_e` (3×2), area `Ae`, thickness `t` and modulus `E`. Generic in
-the number type: buffers take the promoted type of `ecoords_e`, `Ae`, `t` and `E`, so
-dual-number inputs give the derivative of the local stiffness.
+node coordinates `ecoords_e` (3×2), area `Ae` and section stiffnesses `s` (anything with
+fields `A`, `B`, `D` (3×3) and `As` (2×2): a [`ShellSection`](@ref), or the same
+matrices in dual numbers). Generic in the number type: buffers take the promoted type of
+`ecoords_e`, `Ae` and the matrices, so dual-number inputs give the derivative of the
+local stiffness.
 
-1. Membrane: t·A·Bmᵀ Dps Bm (CST). A `membrane_only` element stops here.
-2. MITC3+ bending and shear on the 20 local DOFs (`_add_mitc3plus_bending_shear!`), with
-   bending rigidity Db = (t³/12)·Dps and transverse shear rigidity H = κGt·I
-   (`_transverse_shear_D` is κG·I, Pa; times t gives N/m), tying distance
-   `MITC3PLUS_D` ([2014] PDF p. 5).
-3. Static condensation of the bubble (`_condense_bubble!`) to 18×18.
-4. Drilling penalty from the mean θx, θy diagonal of the condensed 18×18 (design note
+1. Membrane: Ae·Bmᵀ A Bm (CST). A `membrane_only` element stops here (it refuses B ≠ 0).
+2. Coupling (B ≠ 0 only): Ae·(Bmᵀ B Bb + Bbᵀ B Bm) on the corner DOFs, ε₀ the CST strains
+   and κ the corner curvature (`_add_shell_coupling!`); B does not reach the bubble (its
+   curvature integrates to zero over the element, design note §4.3).
+3. MITC3+ bending and shear on the 20 local DOFs (`_add_mitc3plus_bending_shear!`), with
+   bending rigidity D and transverse shear rigidity As, tying distance `MITC3PLUS_D`
+   ([2014] PDF p. 5).
+4. Static condensation of the bubble (`_condense_bubble!`) to 18×18.
+5. Drilling penalty from the mean θx, θy diagonal of the condensed 18×18 (design note
    §4.2, Q5): `_add_equilibrated_drilling!` takes that mean from the matrix it is given.
 
 Given an 8×18 `Br`, also writes there the centroid resultants
 `[Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz]` (N/m, N·m/m, N/m; local axes) as a map of the
-18 local DOFs, from the same matrices: N = t·Dps·Bm, M = Db·Bb (the corner curvature; the
-bubble's curvature vanishes at the barycentre), Q = H·γ_c (`_condensed_shear!`). A
-`membrane_only` element has no bending or shear stiffness and carries no M or Q: those
-rows are 0.
+18 local DOFs, from the same matrices: N = A·Bm + B·Bb, M = B·Bm + D·Bb (the corner
+curvature; the bubble's curvature vanishes at the barycentre), Q = As·γ_c
+(`_condensed_shear!`). A `membrane_only` element has no bending or shear stiffness and
+carries no M or Q: those rows are 0.
+
+The section matrices are copied into `Matrix` buffers (one 3×3 for A then D, one 2×2 for
+As) so the products go through the same BLAS calls as Asap 0.6's isotropic kernel.
 """
-function _shell_local_K(ecoords_e::AbstractMatrix, Ae, t, E, ν, κ,
-                        drilling_scale, membrane_only::Bool, Br = nothing)
-    T = float(promote_type(eltype(ecoords_e), typeof(Ae), typeof(t), typeof(E)))
+function _shell_local_K(ecoords_e::AbstractMatrix, Ae, s, drilling_scale,
+                        membrane_only::Bool, Br = nothing)
+    T = float(promote_type(eltype(ecoords_e), typeof(Ae), eltype(s.A), eltype(s.B),
+                           eltype(s.D), eltype(s.As)))
+    coupled = !iszero(s.B)
+    membrane_only && coupled && throw(ArgumentError(
+        "ShellTri3: membrane_only is refused for a section with coupling B ≠ 0."))
     gradN_e = zeros(T, 3, 2)
     B = zeros(T, 3, 18)              # Bm, then reused as Bb
-    DB = zeros(T, 3, 18)             # D·Bm, then D·Bb
+    DB = zeros(T, 3, 18)             # A·Bm, then D·Bb
     gradN_e, _ = _compute_gradN_Ae!(gradN_e, ecoords_e)
-    Dps = _plane_stress_D!(Matrix{T}(undef, 3, 3), E, ν)   # in T: reused in place as Db
+    C = copyto!(Matrix{T}(undef, 3, 3), s.A)   # A, then reused in place as D
     _Bmmat!(B, gradN_e)
 
     if membrane_only
         # In-plane element: w, θx, θy, and θz carry no stiffness from it.
         K = zeros(T, 18, 18)
-        _add_btdb!(K, B, t * Ae, Dps, DB)
+        _add_btdb!(K, B, Ae, C, DB)
         _complete_lt!(K)
         if Br !== nothing
-            Br[1:3, :] .= t .* DB
+            Br[1:3, :] .= DB
             Br[4:8, :] .= 0
         end
         return K
     end
 
-    # Membrane, bending and shear on [u v w θx θy θz]×3 + bubble (upper triangle).
+    # Membrane, coupling, bending and shear on [u v w θx θy θz]×3 + bubble (upper triangle).
     K20 = zeros(T, 20, 20)
-    _add_btdb!(K20, B, t * Ae, Dps, DB)
-    Br === nothing || (Br[1:3, :] .= t .* DB)       # DB = Dps·Bm
-    Db = Dps .= (t^3 / 12.0) .* Dps                 # Dps is not needed after the membrane
-    H = _transverse_shear_D!(Matrix{T}(undef, 2, 2), E, ν, κ)
-    H .= t .* H
+    _add_btdb!(K20, B, Ae, C, DB)
+    Br === nothing || (Br[1:3, :] .= DB)            # DB = A·Bm
+    Bm = coupled ? copy(B) : B                      # Bm is overwritten by Bb below
+    Db = copyto!(C, s.D)                            # A is not needed after the membrane
+    H = copyto!(Matrix{T}(undef, 2, 2), s.As)
     S = zeros(T, 3, 20)              # rows 1:2 H·Bc, row 3 Bĉ
     _add_mitc3plus_bending_shear!(K20, B, DB, zeros(T, 2, 20), view(S, 1:2, :),
                                   view(S, 3:3, :), gradN_e, ecoords_e, Ae, Db, H, MITC3PLUS_D)
+    coupled && _add_shell_coupling!(K20, Bm, B, Ae, s.B, Br)   # B now holds Bb
     if Br !== nothing
-        Br[4:6, :] .= DB                            # DB = Db·Bb
+        Br[4:6, :] .+= DB                           # DB = D·Bb (rows 4:6 hold B·Bm if coupled)
         _condensed_shear!(view(Br, 7:8, :), K20, view(S, 1:2, :))
     end
     K = _condense_bubble!(zeros(T, 18, 18), K20)
@@ -816,24 +687,50 @@ function _shell_local_K(ecoords_e::AbstractMatrix, Ae, t, E, ν, κ,
 end
 
 """
-    _shell_K_global(elem::ShellTri3, X, t, E, Br = nothing) -> Matrix
+    _add_shell_coupling!(K, Bm, Bb, Ae, Bc, Br) -> K
 
-Global 18×18 stiffness of `elem` from node coordinates `X` (3×3, row = node, metres),
-thickness `t` and modulus `E`, generic in the number type. The other properties (ν, κ,
-drilling_scale, membrane_only) come from `elem`. Same functions as `lcs!` →
-`R!` → `global_K!`: `_shell_frame`, `_build_transformation!`, `_shell_local_K`,
+Membrane–bending coupling of a section with B ≠ 0 on the corner DOFs: the off-diagonal
+blocks of Ae·[Bm; Bb]ᵀ [0 B; B 0] [Bm; Bb], i.e. K += Ae·(Bmᵀ B Bb + Bbᵀ B Bm) (B is
+symmetric, `ShellSection`), upper triangle of the 18 corner DOFs only, as the kernel
+fills it. Given `Br` (8×18, rows 1:3 already A·Bm, rows 4:6 still zero), adds the
+coupling resultants N += B·Bb and sets M = B·Bm, so N = A·ε₀ + B·κ and M = B·ε₀ + D·κ
+once the kernel adds D·Bb.
+"""
+function _add_shell_coupling!(K::AbstractMatrix, Bm::AbstractMatrix, Bb::AbstractMatrix,
+                              Ae, Bc::AbstractMatrix, Br)
+    BBb = Bc * Bb                    # 3×18
+    BBm = Bc * Bm
+    @inbounds for j in 1:18, i in 1:j
+        kij = zero(eltype(K))
+        for k in 1:3
+            kij += Bm[k, i] * BBb[k, j] + Bb[k, i] * BBm[k, j]
+        end
+        K[i, j] += Ae * kij
+    end
+    if Br !== nothing
+        Br[1:3, :] .+= BBb
+        Br[4:6, :] .= BBm
+    end
+    return K
+end
+
+"""
+    _shell_K_global(elem::ShellTri3, X, s = elem.section, Br = nothing) -> Matrix
+
+Global 18×18 stiffness of `elem` from node coordinates `X` (3×3, row = node, metres)
+and section stiffnesses `s` (fields `A`, `B`, `D`, `As`; see `_shell_local_K`), generic
+in the number type. drilling_scale and membrane_only come from `elem`. Same functions as
+`lcs!` → `R!` → `global_K!`: `_shell_frame`, `_build_transformation!`, `_shell_local_K`,
 `_shell_K_to_global!`. Given an 8×18 `Br` (of the promoted type), also writes there the
 global centroid resultant map `Br_local·R`, as `global_K!` stores in `elem.Br`.
 """
-function _shell_K_global(elem::ShellTri3, X::AbstractMatrix, t, E, Br = nothing)
+function _shell_K_global(elem::ShellTri3, X::AbstractMatrix, s = elem.section, Br = nothing)
     E_G, ecoords_e, Ae = _shell_frame(X)
-    T = float(promote_type(eltype(E_G), typeof(t), typeof(E)))
-    Kl = _shell_local_K(ecoords_e, Ae, t, E, elem.ν, elem.κ, elem.drilling_scale,
-                        elem.membrane_only, Br)
-    R = zeros(T, 18, 18)
+    Kl = _shell_local_K(ecoords_e, Ae, s, elem.drilling_scale, elem.membrane_only, Br)
+    R = zeros(eltype(Kl), 18, 18)
     _build_transformation!(R, E_G)
     Br === nothing || (Br .= Br * R)
-    return _shell_K_to_global!(zeros(T, 18, 18), Kl, R)
+    return _shell_K_to_global!(zeros(eltype(Kl), 18, 18), Kl, R)
 end
 
 """
@@ -898,8 +795,7 @@ end
 """
     lcs!(elem::ShellElement)
 
-Compute local coordinate system and element geometry (`ShellTri3` and
-`CompositeShellTri3`).
+Compute local coordinate system and element geometry (`ShellTri3`).
 """
 function lcs!(elem::ShellElement)
     (x, y, z), ec, elem.area = _shell_axes(_shell_positions(elem)...)
@@ -960,8 +856,8 @@ always belong to the stiffness it solved with (register A-8 piece 4).
 function global_K!(elem::ShellTri3)
     size(elem.K) == (18, 18) || (elem.K = zeros(18, 18))
     Br, R = elem.Br, elem.R
-    Kl = _shell_local_K(elem.ecoords_e, elem.area, elem.thickness, elem.E, elem.ν, elem.κ,
-                        elem.drilling_scale, elem.membrane_only, Br)
+    Kl = _shell_local_K(elem.ecoords_e, elem.area, elem.section, elem.drilling_scale,
+                        elem.membrane_only, Br)
     _shell_K_to_global!(elem.K, Kl, R)
     # Br ← Br·R in place: R is block-diagonal with the same 3×3 rotation on all six DOF
     # triples (`_build_transformation!`), so each row's triple maps as (a₁ a₂ a₃)·T.
@@ -985,25 +881,24 @@ function process!(elem::ShellTri3)
     R!(elem)
     global_K!(elem)
     
-    # Lumped mass matrix (if density specified)
-    if elem.ρ > 0.0
-        mass_per_node = elem.ρ * elem.thickness * elem.area / 3.0
-        rot_inertia = elem.ρ * (elem.thickness^3 / 12.0) * elem.area / 3.0
-        
+    # Lumped mass matrix (if the section has mass): m·Ae/3 on each translation and
+    # I·Ae/3 on each rotation (`_shell_local_mass`, lumped).
+    sec = elem.section
+    if sec.m > 0.0
+        mass_per_node = sec.m * elem.area / 3.0
+        rot_inertia = sec.I * elem.area / 3.0
         fill!(elem.M, 0.0)
         for i in 1:3
             offset = (i - 1) * 6
-            # Translational mass
             for d in 1:3
                 elem.M[offset + d, offset + d] = mass_per_node
             end
-            # Rotational inertia
             for d in 4:6
                 elem.M[offset + d, offset + d] = rot_inertia
             end
         end
     end
-    
+
     return elem
 end
 
@@ -1014,50 +909,11 @@ end
 """
     stress(elem::ShellTri3, u_global::Vector{Float64}) -> Vector{Float64}
 
-Compute membrane stresses [σxx, σyy, τxy] in local coordinates.
-
-# Arguments
-- `elem`: Processed shell element
-- `u_global`: Global displacement vector (must contain all 18 DOFs for this element)
+Mean membrane stresses [σxx, σyy, τxy] = [Nxx, Nyy, Nxy]/t (Pa) in local coordinates:
+the membrane forces ([`membrane_forces`](@ref)) over the section thickness. For an
+isotropic section this is the plane-stress Dps·ε₀.
 """
-function stress(elem::ShellTri3, u_global::Vector{Float64})
-    # Extract element DOFs from global vector
-    u_elem = zeros(18)
-    for (i, node) in enumerate(elem.nodes)
-        for j in 1:3  # Only translation DOFs for membrane
-            global_dof = node.globalID[j]
-            u_elem[(i-1)*6 + j] = u_global[global_dof]
-        end
-    end
-    
-    # Transform to local
-    u_local = elem.R * u_elem
-    
-    # Compute membrane strain
-    gradN_e = zeros(3, 2)
-    gradN_e, _ = _compute_gradN_Ae!(gradN_e, elem.ecoords_e)
-    
-    Bm = zeros(3, 18)
-    _Bmmat!(Bm, gradN_e)
-    
-    ε = Bm * u_local
-    
-    # Compute stress
-    Dps = _plane_stress_D(elem.E, elem.ν)
-    σ = Dps * ε
-    
-    return σ
-end
-
-"""Fill the plane-stress D matrix (see `_plane_stress_D`) in place."""
-function _plane_stress_D!(D::AbstractMatrix, E::Real, ν::Real)
-    c = E / (1.0 - ν^2)
-    z = zero(c)
-    D[1,1] = c;       D[1,2] = c*ν;     D[1,3] = z
-    D[2,1] = c*ν;     D[2,2] = c;       D[2,3] = z
-    D[3,1] = z;       D[3,2] = z;       D[3,3] = c*(1.0-ν)/2.0
-    return D
-end
+stress(elem::ShellTri3, u_global::Vector{Float64}) = membrane_forces(elem, u_global) ./ elem.section.t
 
 # =============================================================================
 # DOF Indexing for Preprocessing

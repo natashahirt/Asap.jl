@@ -89,14 +89,7 @@ function _create_shells_from_tri(
     
     for triangle in DT.each_solid_triangle(tri)
         i, j, k = triangle
-        push!(shells, ShellTri3(
-            (node_map[i], node_map[j], node_map[k]), 
-            section.thickness, 
-            section.E, 
-            section.ν; 
-            ρ=section.ρ,
-            id=id
-        ))
+        push!(shells, ShellTri3((node_map[i], node_map[j], node_map[k]), section; id = id))
     end
 
     # A collinear boundary emits a triangle with no area. Drop it here, and
@@ -649,14 +642,7 @@ function _create_shells_from_structured(
     # Create shell elements
     shells = ShellTri3[]
     for (i, j, k) in mesh_conn
-        push!(shells, ShellTri3(
-            (node_array[i], node_array[j], node_array[k]),
-            section.thickness,
-            section.E,
-            section.ν;
-            ρ=section.ρ,
-            id=id
-        ))
+        push!(shells, ShellTri3((node_array[i], node_array[j], node_array[k]), section; id = id))
     end
     
     return _check_counterclockwise(shells)

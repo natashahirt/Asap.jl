@@ -375,43 +375,6 @@ function geometric_stiffness(elem::ShellTri3, σ_membrane::Vector{Float64})
     return elem.R' * Kg_local * elem.R
 end
 
-"""Geometric stiffness for composite shells (same formulation as isotropic)."""
-function local_geometric_stiffness(elem::CompositeShellTri3, σ_membrane::Vector{Float64})
-    # Same formulation - membrane forces affect out-of-plane stability identically
-    Nxx, Nyy, Nxy = σ_membrane[1], σ_membrane[2], σ_membrane[3]
-    Ae = elem.area
-    
-    gradN_e = zeros(3, 2)
-    gradN_e, _ = _compute_gradN_Ae!(gradN_e, elem.ecoords_e)
-    
-    Bg = zeros(2, 3)
-    for i in 1:3
-        Bg[1, i] = gradN_e[i, 1]
-        Bg[2, i] = gradN_e[i, 2]
-    end
-    
-    σ_mat = [Nxx Nxy; Nxy Nyy]
-    Kg_ww = Ae * (Bg' * σ_mat * Bg)
-    
-    Kg = zeros(18, 18)
-    w_dofs = [3, 9, 15]
-    for i in 1:3
-        for j in 1:3
-            Kg[w_dofs[i], w_dofs[j]] = Kg_ww[i, j]
-        end
-    end
-    
-    return Kg
-end
-
-"""Geometric stiffness for composite shell from solved model."""
-function geometric_stiffness(elem::CompositeShellTri3, model::Model)
-    sif = ShellInternalForces(elem, model.u)
-    σ_membrane = [sif.Nxx, sif.Nyy, sif.Nxy]
-    Kg_local = local_geometric_stiffness(elem, σ_membrane)
-    return elem.R' * Kg_local * elem.R
-end
-
 # =============================================================================
 # Assembly for Shell Models
 # =============================================================================
