@@ -378,12 +378,15 @@ function _add_btdb!(K::AbstractMatrix, B::AbstractMatrix,
 end
 
 """
-    _add_equilibrated_drilling!(K, gradN, scale) -> K
+    _add_equilibrated_drilling!(K, gradN, scale, Kw = K, zc = 0) -> K
 
 Penalize, at each node, the gap between the drilling rotation θz and the
-triangle's constant in-plane rotation
+triangle's constant in-plane rotation at height `zc` above the reference surface,
 
-    ω = ½ (∂v/∂x − ∂u/∂y).
+    ω(zc) = ½ (∂v/∂x − ∂u/∂y) − (zc/2)(∂θx/∂x + ∂θy/∂y),
+
+from u(z) = u + z·θy, v(z) = v − z·θx (`_Bbmat!` signs). `zc` is the section centroid
+(`_shell_local_K` step 5; 0 for B = 0, which leaves the classical ω).
 
 A rigid rotation about the shell normal has θz = ω at every node, so the
 penalty stores no energy on any of the six rigid modes. It is the Hessian of
@@ -391,22 +394,24 @@ a potential of that relative rotation, and the nodal forces it produces sum to
 zero force and zero moment. A diagonal spring on θz alone is anchored to the
 ground and leaks moment out of the element.
 
-`scale` multiplies the mean of the bending-rotation diagonals already in `K`
-(for `ShellTri3`, the condensed MITC3+ stiffness: design note docs/mitc3plus_plan.md
-§4.2, Q5).
+`scale` multiplies the mean of the bending-rotation diagonals of `Kw` (default `K`
+itself; for `ShellTri3`, the condensed MITC3+ stiffness: design note
+docs/mitc3plus_plan.md §4.2, Q5, built with the reference-surface-invariant bending
+stiffness, see [`_shell_local_K`](@ref) step 5).
 That product is the stiffness of a pure drilling mode (ω = 0). `scale ≤ 0`
 adds nothing.
 
 This is the penalty form of tying the drilling rotation to the continuum spin
 (Hughes & Brezzi, "On drilling degrees of freedom", CMAME 72 (1989) 105–121).
 """
-function _add_equilibrated_drilling!(K::AbstractMatrix, gradN::AbstractMatrix, scale::Real)
+function _add_equilibrated_drilling!(K::AbstractMatrix, gradN::AbstractMatrix, scale::Real,
+                                     Kw::AbstractMatrix = K, zc = false)
     scale > 0.0 || return K
-    kavg = _mean((K[4, 4], K[5, 5], K[10, 10], K[11, 11], K[16, 16], K[17, 17]))
+    kavg = _mean((Kw[4, 4], Kw[5, 5], Kw[10, 10], Kw[11, 11], Kw[16, 16], Kw[17, 17]))
     kpen = kavg * Float64(scale)
     kpen > 0.0 || return K
 
-    # ω = Bω · d. Only the in-plane translations take part. Bω and Gᵢ are tuples, not
+    # ω = Bω · d: the in-plane translations, and θx, θy when zc ≠ 0. Bω and Gᵢ are tuples, not
     # arrays, so the kernel allocates nothing whatever the compiler's escape analysis
     # decides (benchmark gate); the arithmetic is the same operation for operation.
     T = eltype(K)
@@ -414,6 +419,9 @@ function _add_equilibrated_drilling!(K::AbstractMatrix, gradN::AbstractMatrix, s
         i, r = divrem(j - 1, 6)                    # node i + 1, DOF r + 1
         r == 0 ? T(-0.5 * gradN[i + 1, 2]) :       # u
         r == 1 ? T( 0.5 * gradN[i + 1, 1]) :       # v
+        iszero(zc) ? zero(T) :
+        r == 3 ? T(-0.5 * zc * gradN[i + 1, 1]) :  # θx
+        r == 4 ? T(-0.5 * zc * gradN[i + 1, 2]) :  # θy
         zero(T)
     end
 
@@ -683,7 +691,24 @@ local stiffness.
    ([2014] PDF p. 5).
 4. Static condensation of the bubble (`_condense_bubble!`) to 18×18.
 5. Drilling penalty from the mean θx, θy diagonal of the condensed 18×18 (design note
-   §4.2, Q5): `_add_equilibrated_drilling!` takes that mean from the matrix it is given.
+   §4.2, Q5). Those diagonals see only D and As (membrane and coupling do not reach the
+   θθ entries or the bubble). With coupling B ≠ 0 they are taken from the condensed
+   bending and shear stiffness built with D* = D − B·A⁻¹·B instead of D (A-706): D
+   depends on the reference surface (shifting it by e gives D + 2e·B + e²·A, so an
+   offset homogeneous section has D = D_c + e²A and the penalty grew with e²), while
+   D* does not (it is the inverse of the bending block of [A B; B D]⁻¹, the moment–
+   curvature stiffness at N = 0, a property of the section, not of the reference
+   surface; derived, ENGINEERING JUDGMENT: classical laminate theory has no corpus
+   source, A-494). For a homogeneous offset section D* = D_c, so the penalty equals
+   that of the same shell at its centroid (the rigid-link model). The tie is taken at
+   the section centroid z_c = I(B)/I(A), I(X) = X₁₁ + X₂₂ + 2X₁₂ (A-706): I is
+   invariant under in-plane rotation of the section and shifts with the reference
+   surface (B + d·A), so z_c moves with it; for a homogeneous offset section B = z_c·A
+   and z_c is its mid-plane. (For an unsymmetric laminate there is no single neutral
+   surface; this z_c is a definition, ENGINEERING JUDGMENT.) With both, the element of
+   an offset section equals the rigid-link model of the centroid shell up to
+   discretization (test_shell_section, offset vs rigid link, O(h²)). B = 0: D* = D and
+   z_c = 0, unchanged (bitwise).
 
 Given an 8×18 `Br`, also writes there the centroid resultants
 `[Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz]` (N/m, N·m/m, N/m; local axes) as a map of the
@@ -739,10 +764,33 @@ function _shell_local_K(ecoords_e::AbstractMatrix, Ae, s, drilling_scale,
     K = _condense_bubble!(zeros(T, 18, 18), K20)
 
     # Drilling penalty. Ties θz to the element's own in-plane rotation, so a
-    # rigid rotation stores no energy and the element leaks no moment.
-    _add_equilibrated_drilling!(K, gradN_e, drilling_scale)
+    # rigid rotation stores no energy and the element leaks no moment. Weighted from the
+    # reference-surface-invariant bending stiffness (step 5; A-706).
+    Kw = coupled && drilling_scale > 0 ?
+        _drilling_weight_matrix(gradN_e, ecoords_e, Ae, s, T) : K
+    zc = coupled ? (s.B[1, 1] + s.B[2, 2] + 2 * s.B[1, 2]) / (s.A[1, 1] + s.A[2, 2] + 2 * s.A[1, 2]) : false
+    _add_equilibrated_drilling!(K, gradN_e, drilling_scale, Kw, zc)
 
     return K
+end
+
+"""
+    _drilling_weight_matrix(gradN_e, ecoords_e, Ae, s, T) -> Matrix (18×18)
+
+The condensed MITC3+ bending and shear stiffness of the element on the bending stiffness
+D* = D − B·A⁻¹·B of section `s` (no membrane, no coupling): the matrix whose θx, θy
+diagonals weight the drilling penalty of a coupled section (`_shell_local_K` step 5,
+A-706). Generic in the number type `T`.
+"""
+function _drilling_weight_matrix(gradN_e, ecoords_e, Ae, s, ::Type{T}) where {T}
+    A = Matrix{T}(s.A); Bc = Matrix{T}(s.B)
+    Dstar = Matrix{T}(s.D) - Bc * (A \ Bc)
+    Dstar = (Dstar + Dstar') / 2                     # symmetric to round-off
+    K20 = zeros(T, 20, 20)
+    _add_mitc3plus_bending_shear!(K20, zeros(T, 3, 18), zeros(T, 3, 18), zeros(T, 2, 20),
+                                  zeros(T, 2, 20), zeros(T, 1, 20), gradN_e, ecoords_e, Ae,
+                                  Dstar, Matrix{T}(s.As), MITC3PLUS_D)
+    return _condense_bubble!(zeros(T, 18, 18), K20)
 end
 
 """

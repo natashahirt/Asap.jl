@@ -442,14 +442,60 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
         A0 = s0.A
         full = ParameterSeed(shells = [x => (; B = -A0, D = 2e .* A0, S = -s0.m, I = 2e * s0.m) for x in sh])
         noS = ParameterSeed(shells = [x => (; B = -A0, D = 2e .* A0, I = 2e * s0.m) for x in sh])
-        h = 1e-6
+        # FD reference (A-706): the 4-point central stencil at h = 1e-4 (truncation O(h⁴)).
+        # With the drilling penalty offset-invariant, mode 3's derivative is 0 and the
+        # two-point FD at h = 1e-6 is eigen-solver round-off (−0.17, above the 1e-6·‖fd‖
+        # window), while at h = 1e-4 its truncation is already 5e-7·‖fd‖ (measured 16 Dec 2026).
+        h = 1e-4
         for type in (MASS_CONSISTENT, MASS_LUMPED)
             r = modal_analysis(m; n_modes = 4, mass_type = type)
             dλ = modal_tangent(m, r, 1:3, [full, noS])
             λ(off) = modal_analysis(plate(off)[1]; n_modes = 4, mass_type = type).omegas[1:3] .^ 2
-            fd = (λ(e + h) .- λ(e - h)) ./ (2h)
+            fd = (8 .* (λ(e + h) .- λ(e - h)) .- (λ(e + 2h) .- λ(e - 2h))) ./ (12h)
             @test norm(dλ[:, 1] - fd) <= 1e-6 * norm(fd)
             @test norm(dλ[:, 2] - fd) > 1e-2 * norm(fd)
         end
     end
+
+    # A-706: an offset section and the rigid-link model of the same shell at its centroid
+    # (links from the reference nodes down to the centroid-surface nodes) are the same
+    # structure; the two discretizations differ only at the element level (the bubble), so
+    # the gap must close under refinement. Before the fix the drilling penalty was weighted
+    # from D about the reference surface (+e²A) and tied the reference-surface in-plane
+    # rotation, and the gap stalled at 0.3 % (then 0.1 %) on every mesh. Cantilever strip
+    # 4 × 1 m, t = 0.2 m, e = 0.15 m (e/t = 0.75), drilling_scale 1, n × n/4 bays, a fixed
+    # total tip load (in-plane and transverse). Windows written before the run (ENGINEERING
+    # JUDGMENT): the gap falls by ≥ 3× per halving (O(h²) gives 4×) and is < 2e-4 at n = 32.
+    @testset "offset section vs rigid-link model of the centroid shell (A-706)" begin
+        ply = (; t = 0.2, E1 = 30e9, E2 = 30e9, G12 = 30e9 / 2.4, ν12 = 0.2, θ = 0.0, ρ = 0.0)
+        e, L, W = 0.15, 4.0, 1.0
+        function tip(n, link)
+            ny = n ÷ 4
+            g = [Node([L * (i - 1) / n, W * (j - 1) / ny, 0.0], i == 1 ? :fixed : :free) for i in 1:(n + 1), j in 1:(ny + 1)]
+            nodes = vec(g); links = RigidLink[]
+            if link
+                sec = ShellSection([ply])
+                q = [Node([x.position[1], x.position[2], -e], :free) for x in g]
+                append!(links, RigidLink(g[k], q[k]) for k in eachindex(g))
+                append!(nodes, vec(q))
+            else
+                sec = ShellSection([ply]; offset = e); q = g
+            end
+            sh = ShellTri3[]
+            for i in 1:n, j in 1:ny
+                a, b, c, d = q[i, j], q[i + 1, j], q[i + 1, j + 1], q[i, j + 1]
+                push!(sh, ShellTri3((a, b, c), sec), ShellTri3((a, c, d), sec))
+            end
+            w(j) = (j == 1 || j == ny + 1 ? 0.5 : 1.0) / ny
+            loads = Asap.AbstractLoad[NodeForce(g[end, j], w(j) .* [4e4, 0.0, -4e3]) for j in 1:(ny + 1)]
+            mdl = Model(nodes, sh, loads)
+            link ? solve!(mdl, links) : solve!(mdl)
+            return reduce(vcat, [g[end, j].displacement for j in (1, ny + 1)])
+        end
+        gap = [(a = tip(n, false); b = tip(n, true); norm(a - b) / norm(b)) for n in (8, 16, 32)]
+        println("A-706 offset vs rigid link, gap at n = 8, 16, 32: ", gap)
+        @test gap[1] / gap[2] >= 3 && gap[2] / gap[3] >= 3
+        @test gap[3] < 2e-4
+    end
+
 end
