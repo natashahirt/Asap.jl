@@ -179,13 +179,10 @@ end
             return model, shells
         end
 
-        """The constant tensor (Txx, Tyy, Txy) in the element frame of `el` (`stress` and
-        `bending_moments` report in it: x̂ along the element's edge 1→2)."""
-        function in_frame(el, T)
-            Q = [el.LCS[1][1] el.LCS[2][1]; el.LCS[1][2] el.LCS[2][2]]
-            Tl = Q' * [T[1] T[3]; T[3] T[2]] * Q
-            return [Tl[1, 1], Tl[2, 2], Tl[1, 2]]
-        end
+        # `stress`, `bending_moments` and `ShellInternalForces` report in the material
+        # frame, global X, Y on this horizontal patch (A-497): every triangle, whatever its
+        # edge 1→2, must return the applied (Txx, Tyy, Txy) as it is.
+        in_frame(el, T) = collect(T)
 
         """Consistent nodal loads of a constant edge load q(n) per unit length on the
         boundary: q·L/2 at each end of every boundary edge (linear interpolation)."""

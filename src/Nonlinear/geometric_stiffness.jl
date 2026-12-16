@@ -285,18 +285,41 @@ where:
 
 # Arguments
 - `elem::ShellTri3`: Processed shell element (must have ecoords_e computed)
-- `σ_membrane::Vector{Float64}`: [Nxx, Nyy, Nxy] membrane forces [N/m]
+- `σ_membrane::Vector{Float64}`: [Nxx, Nyy, Nxy] membrane forces [N/m] in the element's
+  material frame, as every shell resultant ([`ShellInternalForces`](@ref)); converted to
+  element axes here (`_membrane_to_element`)
 
 # Returns
-- `Kg::Matrix{Float64}`: 18×18 geometric stiffness in local coordinates
+- `Kg::Matrix{Float64}`: 18×18 geometric stiffness in local (element) coordinates
 
 # References
 - Cook et al. "Concepts and Applications of FEA" Ch. 14
 - Przemieniecki "Theory of Matrix Structural Analysis"
 - FEniCSx-Shells nonlinear Naghdi formulation
 """
-function local_geometric_stiffness(elem::ShellTri3, σ_membrane::Vector{Float64})
-    Nxx, Nyy, Nxy = σ_membrane[1], σ_membrane[2], σ_membrane[3]
+local_geometric_stiffness(elem::ShellTri3, σ_membrane::Vector{Float64}) =
+    _local_Kg(elem, _membrane_to_element(elem, σ_membrane)...)
+
+"""
+    _membrane_to_element(elem, N) -> (Nxx, Nyy, Nxy)
+
+Membrane forces `N` = [Nxx, Nyy, Nxy] given in the material frame of `elem`
+(`_material_frame`, which throws where it is undefined) in element axes: the inverse of
+the N block of `_resultant_rotation`, diag(1, 1, σ)·T(−φ)·N (T(φ)⁻¹ = T(−φ)).
+"""
+function _membrane_to_element(elem::ShellTri3, N::AbstractVector)
+    length(N) == 3 || throw(ArgumentError("membrane forces: give [Nxx, Nyy, Nxy] (N/m); got $(length(N)) values."))
+    c, s, σ = _material_frame(elem, _stored_axes(elem)...)
+    Nx, Ny, Nxy = N[1], N[2], N[3]
+    ex = c^2 * Nx + s^2 * Ny - 2 * c * s * Nxy
+    ey = s^2 * Nx + c^2 * Ny + 2 * c * s * Nxy
+    exy = c * s * (Nx - Ny) + (c^2 - s^2) * Nxy
+    return ex, ey, σ * exy
+end
+
+"""The element-axis geometric stiffness (18×18, local) for membrane forces Nxx, Nyy, Nxy in
+element axes: the kernel of [`local_geometric_stiffness`](@ref)."""
+function _local_Kg(elem::ShellTri3, Nxx, Nyy, Nxy)
     Ae = elem.area
     
     # Compute shape function gradients in local coordinates
@@ -348,12 +371,10 @@ using its current membrane forces from a solved model.
 - `Kg_global::Matrix{Float64}`: 18×18 geometric stiffness in global coordinates
 """
 function geometric_stiffness(elem::ShellTri3, model::Model)
-    # Get membrane forces from solved model
-    sif = ShellInternalForces(elem, model.u)
-    σ_membrane = [sif.Nxx, sif.Nyy, sif.Nxy]
-    
-    # Compute local geometric stiffness
-    Kg_local = local_geometric_stiffness(elem, σ_membrane)
+    # Membrane forces of the solved model in element axes: the element-axis kernel elem.Br,
+    # so no material frame is needed (a wall without keywords buckles too).
+    r = elem.Br * _shell_dofs!(zeros(18), elem, model.u)
+    Kg_local = _local_Kg(elem, r[1], r[2], r[3])
     
     # Transform to global coordinates: Kg_global = R' · Kg_local · R
     Kg_global = elem.R' * Kg_local * elem.R
@@ -368,7 +389,8 @@ Compute geometric stiffness with specified membrane forces.
 
 # Arguments
 - `elem::ShellTri3`: Processed shell element
-- `σ_membrane::Vector{Float64}`: [Nxx, Nyy, Nxy] membrane forces [N/m]
+- `σ_membrane::Vector{Float64}`: [Nxx, Nyy, Nxy] membrane forces [N/m] in the element's
+  material frame (`material_axis`, `reference_normal`; see [`ShellTri3`](@ref))
 """
 function geometric_stiffness(elem::ShellTri3, σ_membrane::Vector{Float64})
     Kg_local = local_geometric_stiffness(elem, σ_membrane)
@@ -391,7 +413,9 @@ a static solve.
 # Arguments
 - `model::Model`: Processed shell-only model (a frame element throws: the prescribed
   membrane forces give it no geometric stiffness)
-- `σ_uniform::Vector{Float64}`: [Nxx, Nyy, Nxy] uniform membrane forces [N/m]
+- `σ_uniform::Vector{Float64}`: [Nxx, Nyy, Nxy] uniform membrane forces [N/m], in each
+  element's material frame (the same state on every element of a plane with the same
+  `material_axis` and `reference_normal`, whatever the node order)
 
 # Example
 ```julia

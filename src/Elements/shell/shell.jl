@@ -69,11 +69,13 @@ Suitable for flat or nearly-flat shell structures, plates, and slabs.
   stiffness from it, so a node that only membrane elements touch must have those DOFs fixed.
   Refused for a section with membrane–bending coupling (B ≠ 0), whose in-plane response
   is not A alone.
-- `material_axis`: a global direction (3 numbers, any length) for the section's 1-axis, or
-  `nothing` (default). Required for an anisotropic section; see Material orientation.
+- `material_axis`: a global direction (3 numbers, any length) for the section's 1-axis and
+  the x axis of the resultant outputs, or `nothing` (default: global X for the outputs).
+  Required for an anisotropic section; see Material orientation.
 - `reference_normal`: a global direction (default +Z) that says which side of the shell
   is the section's +z (its top: plies are listed from the other side, `offset` is measured
-  towards it, B and the bending sign follow it).
+  towards it, B, S and the bending sign follow it), and the z of the resultant outputs.
+  A wall gives its own (a horizontal normal): +Z does not cross a vertical plane.
 
 # Material orientation
 
@@ -92,14 +94,25 @@ So the result does not depend on the node order or on which edge is first. Both 
 computed from the current node positions each time the stiffness is built (also in dual
 numbers, so coordinate derivatives include them).
 
+The same frame, with global X as the axis when none is given, is the frame of every
+resultant input and output (user decision 16 Dec 2026, register A-497): internal forces
+(`ShellInternalForces`, `membrane_forces`, `bending_moments`, `stress`), recovery rows
+and their tangents, and the prescribed membrane forces of `solve_buckling!` and
+`geometric_stiffness`. Elements of a plane with the same keywords share axes. `Br` stays
+the element-axis map (the stiffness kernel's); the outputs rotate it.
+
 An isotropic section with B = 0 (within `_ORIENT_RTOL` of its own scale) is the same in
 every axis and on both sides: it needs neither keyword and is used as is. An isotropic
 section with B ≠ 0 (an offset stack of isotropic plies) needs only the side: B is
 multiplied by ±1; so does the first mass moment S in the mass (`local_mass`). Any other section needs `material_axis`. Assembly throws, naming the
 element, when the section needs an axis and has none, when the axis is within 1° of the
 oriented normal (the angle is reported), and when the element normal is within 1° of
-perpendicular to `reference_normal` (the side is undefined). Resultants (`Br`, internal
-forces) stay in element axes.
+perpendicular to `reference_normal` (the side is undefined). The frame is formed where it
+is used: an isotropic element whose frame is undefined (a wall with the defaults) still
+assembles, solves and gives modes, and refuses, with the keyword to pass, only when its
+resultants or a prescribed membrane state are asked for. There is no automatic switch to
+another axis or side: every rule that orients all planes jumps somewhere, so a wall
+names its own `reference_normal` (and, where X is normal to it, `material_axis`).
 
 # Formulation Parameters
 
@@ -844,26 +857,12 @@ Throws (naming the element) as listed in [`ShellTri3`](@ref).
 function _element_section(elem::ShellTri3, x, z, s = elem.section)
     need_axis, need_side = _orientation_need(s)
     need_side || return (A = s.A, B = s.B, D = s.D, As = s.As)
-    σ = _section_side(elem, z)
-    need_axis || return (A = s.A, B = σ * s.B, D = s.D, As = s.As)
-    a = elem.material_axis
-    all(iszero, a) && throw(ArgumentError(
+    need_axis || return (A = s.A, B = _section_side(elem, z) * s.B, D = s.D, As = s.As)
+    all(iszero, elem.material_axis) && throw(ArgumentError(
         "ShellTri3 (id :$(elem.id), nodes at $(join(_fmt_xyz.(elem.nodes), ", "))): the section is not " *
         "isotropic, so the element needs a material_axis (the global direction of the section's " *
         "1-axis); none was given."))
-    n = (σ * z[1], σ * z[2], σ * z[3])
-    la = sqrt(a[1]^2 + a[2]^2 + a[3]^2)
-    an = (a[1] * n[1] + a[2] * n[2] + a[3] * n[3]) / la
-    abs(an) > cos(_ORIENT_MIN_ANGLE) && throw(ArgumentError(
-        "ShellTri3 (id :$(elem.id), nodes at $(join(_fmt_xyz.(elem.nodes), ", "))): material_axis = $(a) " *
-        "is $(round(rad2deg(acos(clamp(abs(_plain_value(an)), 0.0, 1.0))); sigdigits = 4))° from the " *
-        "element normal, within 1°: its projection on the element plane is undefined."))
-    m = (a[1] / la - an * n[1], a[2] / la - an * n[2], a[3] / la - an * n[3])
-    lm = sqrt(m[1]^2 + m[2]^2 + m[3]^2)
-    m = (m[1] / lm, m[2] / lm, m[3] / lm)
-    y = (n[2] * x[3] - n[3] * x[2], n[3] * x[1] - n[1] * x[3], n[1] * x[2] - n[2] * x[1])
-    c = x[1] * m[1] + x[2] * m[2] + x[3] * m[3]
-    sn = y[1] * m[1] + y[2] * m[2] + y[3] * m[3]
+    c, sn, σ = _material_frame(elem, x, z)
     sym(M) = (M + transpose(M)) / 2
     A = sym(_rotate_plane_stiffness(s.A, c, sn))
     B = sym(_rotate_plane_stiffness(s.B, c, sn))
@@ -871,6 +870,89 @@ function _element_section(elem::ShellTri3, x, z, s = elem.section)
     As = sym(_rotate_shear_stiffness(s.As, c, sn))
     σ > 0 && return (A = A, B = B, D = D, As = As)
     return (A = A .* _FLIP3, B = -(B .* _FLIP3), D = D .* _FLIP3, As = As .* _FLIP2)
+end
+
+"""
+    _material_frame(elem::ShellTri3, x̂, ẑ) -> (c, s, σ)
+
+The material frame of `elem` relative to its element axes, from the element x axis `x̂`
+and normal `ẑ` (unit 3-vectors, global, any number type): σ = `_section_side` (the frame's
+z is n = σẑ), and the frame's x axis m, the unit projection of `material_axis` (global X
+when none is given) onto the element plane, at angle φ counter-clockwise about n from x̂:
+c = cos φ = x̂·m, s = sin φ = (n × x̂)·m. The frame's y is n × m. The section's own axes
+and the resultant outputs are in this frame (see Material orientation in
+[`ShellTri3`](@ref)). Throws, naming the element and the keyword to pass, when the side is
+undefined (`_section_side`) or the axis is within 1° of the element normal.
+"""
+function _material_frame(elem::ShellTri3, x, z)
+    σ = _section_side(elem, z)
+    given = !all(iszero, elem.material_axis)
+    a = given ? elem.material_axis : (1.0, 0.0, 0.0)
+    n = (σ * z[1], σ * z[2], σ * z[3])
+    la = sqrt(a[1]^2 + a[2]^2 + a[3]^2)
+    an = (a[1] * n[1] + a[2] * n[2] + a[3] * n[3]) / la
+    if abs(an) > cos(_ORIENT_MIN_ANGLE)
+        what = given ? "material_axis = $(a)" : "global X (the default material axis)"
+        throw(ArgumentError(
+            "ShellTri3 (id :$(elem.id), nodes at $(join(_fmt_xyz.(elem.nodes), ", "))): $what is " *
+            "$(round(rad2deg(acos(clamp(abs(_plain_value(an)), 0.0, 1.0))); sigdigits = 4))° from the " *
+            "element normal, within 1°: its projection on the element plane is undefined. Pass a " *
+            "material_axis that lies in (or near) the element's plane."))
+    end
+    m = (a[1] / la - an * n[1], a[2] / la - an * n[2], a[3] / la - an * n[3])
+    lm = sqrt(m[1]^2 + m[2]^2 + m[3]^2)
+    m = (m[1] / lm, m[2] / lm, m[3] / lm)
+    y = (n[2] * x[3] - n[3] * x[2], n[3] * x[1] - n[1] * x[3], n[1] * x[2] - n[2] * x[1])
+    return x[1] * m[1] + x[2] * m[2] + x[3] * m[3], y[1] * m[1] + y[2] * m[2] + y[3] * m[3], σ
+end
+
+"""
+    _resultant_rotation(c, s, σ) -> SMatrix{8,8}
+
+The map from the centroid resultants [Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz] in element
+axes to the material frame (`_material_frame`'s c, s, σ). First the side: with σ = −1 the
+oriented frame is (x̂, −ŷ, −ẑ), so Nxy, Mxx, Myy and Qxz change sign (diag(1, 1, σ),
+diag(σ, σ, 1), diag(σ, 1); the stiffness reflection of `_element_section`), then the
+rotation by φ of a symmetric tensor (N, M: the stress transformation T of
+[`_ply_Qbar`](@ref), applied to [Nxx, Nyy, Nxy] whose third entry is the tensor
+component, not an engineering strain) and of a vector (Q, [c s; −s c]). Generic in the
+number type.
+"""
+function _resultant_rotation(c, s, σ)
+    o = zero(c)
+    f = σ > 0 ? one(c) : -one(c)
+    t11, t12, t13 = c^2, s^2, 2 * c * s
+    t21, t22, t23 = s^2, c^2, -2 * c * s
+    t31, t32, t33 = -c * s, c * s, c^2 - s^2
+    return @SMatrix [t11 t12 f*t13 o o o o o;
+                     t21 t22 f*t23 o o o o o;
+                     t31 t32 f*t33 o o o o o;
+                     o o o f*t11 f*t12 t13 o o;
+                     o o o f*t21 f*t22 t23 o o;
+                     o o o f*t31 f*t32 t33 o o;
+                     o o o o o o f*c s;
+                     o o o o o o -f*s c]
+end
+
+"""
+    material_axes(elem::ShellTri3) -> (x, y, z)
+
+The global unit vectors of the element's material frame: the frame its resultants are
+reported in (`ShellInternalForces`, `bending_moments`, `membrane_forces`, recovery rows)
+and its prescribed membrane forces are read in (A-497). z is the side `reference_normal`
+picks, x the projection of `material_axis` (global X by default) onto the element plane,
+y = z × x. Throws, naming the keyword to pass, where the frame is undefined (see
+Material orientation in [`ShellTri3`](@ref)). Uses the axes stored by the last
+`process!`.
+"""
+function material_axes(elem::ShellTri3)
+    x̂, ẑ = _stored_axes(elem)
+    c, s, σ = _material_frame(elem, x̂, ẑ)
+    ŷ = (ẑ[2] * x̂[3] - ẑ[3] * x̂[2], ẑ[3] * x̂[1] - ẑ[1] * x̂[3], ẑ[1] * x̂[2] - ẑ[2] * x̂[1])
+    x = ntuple(i -> c * x̂[i] + σ * s * ŷ[i], 3)       # m = c x̂ + s (n × x̂), n × x̂ = σ ŷ
+    z = ntuple(i -> σ * ẑ[i], 3)
+    y = (z[2] * x[3] - z[3] * x[2], z[3] * x[1] - z[1] * x[3], z[1] * x[2] - z[2] * x[1])
+    return x, y, z
 end
 
 """
@@ -1074,7 +1156,7 @@ end
 """
     stress(elem::ShellTri3, u_global::Vector{Float64}) -> Vector{Float64}
 
-Mean membrane stresses [σxx, σyy, τxy] = [Nxx, Nyy, Nxy]/t (Pa) in local coordinates:
+Mean membrane stresses [σxx, σyy, τxy] = [Nxx, Nyy, Nxy]/t (Pa) in the material frame (A-497):
 the membrane forces ([`membrane_forces`](@ref)) over the section thickness. For an
 isotropic section this is the plane-stress Dps·ε₀.
 """

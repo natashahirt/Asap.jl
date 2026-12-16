@@ -28,8 +28,12 @@ function _rc_nodes(X)
     return nodes
 end
 
+# Both element builders put the section and output frame on the element's own axes
+# (`own_axes`), so the resultants these kernel tests read are in element axes (A-497: the
+# material frame; the rotation to it is tested in test_material_orientation.jl).
 function _rc_shell(X; t = 0.1, E = 3e10, ν = 0.2, κ = 5 / 6)
-    el = ShellTri3(_rc_nodes(X), iso_section(; t = t, E = E, ν = ν, ρ = 0.0, κ = κ))
+    nodes = _rc_nodes(X)
+    el = ShellTri3(nodes, iso_section(; t = t, E = E, ν = ν, ρ = 0.0, κ = κ); own_axes(nodes)...)
     process!(el)
     return el
 end
@@ -226,6 +230,7 @@ _rc_recover(el::ShellTri3, d) = Asap._shell_resultants!(zeros(8), el, el.R' * d)
             el.ecoords_e .= X[collect(tri), :]
             el.area = Asap._tri_jacobian(el.ecoords_e)[5] / 2
             el.R .= Matrix(1.0I, 18, 18)
+            el.LCS .= [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]   # output frame = global = given
             # Br for the coordinates as given (process! would take the edge-1→2 frame).
             Asap._shell_local_K(el.ecoords_e, el.area, el.section, el.drilling_scale, false, el.Br)
             el.globalID = vcat((nodes[k].globalID for k in tri)...)
@@ -242,8 +247,8 @@ _rc_recover(el::ShellTri3, d) = Asap._shell_resultants!(zeros(8), el, el.R' * d)
     # width b = 0.2 m, t = 0.05 m, E = 200 GPa, ν = 0.3, clamped at x = 0, tip line load
     # of total P = 1 kN in −z (consistent: half at the two corner nodes); square cells
     # of two triangles (n1, n2, n4) and (n1, n4, n3), nx × ny = 20 × 4 and refined 40 × 8.
-    # Each element reports in its own axes (x̂ along its edge 1→2, the diagonal for the
-    # second triangle), so Q and M are rotated to global x before they are averaged.
+    # Every element reports in its material frame, global X, Y here (A-497), whatever its
+    # edge 1→2 (the diagonal for the second triangle), so Q and M average as they are.
     # Sign (statics of the free end, Q on the +x face in +z): Q·b = −P, dM/dx = Q.
     #
     # (a) ENGINEERING JUDGMENT (note §6 statics; not derived for centroid M): the width resultant of the recovered moments of two
@@ -286,9 +291,8 @@ _rc_recover(el::ShellTri3, d) = Asap._shell_resultants!(zeros(8), el, el.R' * d)
             ws = ShellForcesWorkspace()
             for el in els
                 s = ShellInternalForces(el, m.u, ws)
-                R = [el.LCS[1][1] el.LCS[2][1]; el.LCS[1][2] el.LCS[2][2]]   # columns x̂, ŷ
-                Qg = R * [s.Qxz, s.Qyz]
-                Mg = R * [s.Mxx s.Mxy; s.Mxy s.Myy] * R'
+                Qg = [s.Qxz, s.Qyz]
+                Mg = [s.Mxx s.Mxy; s.Mxy s.Myy]
                 xc = sum(n.position[1] for n in el.nodes) / 3
                 i = floor(Int, xc / h) + 1
                 Mcol[i] += el.area * Mg[1, 1]; Qcol[i] += el.area * Qg[1]; Acol[i] += el.area

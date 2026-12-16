@@ -177,7 +177,9 @@ the stress state (e.g., uniform compression).
 # Arguments
 - `model::Model`: Processed shell-only model (must have BCs applied via node.dof; a frame
   element throws, see `assemble_geometric_stiffness(model, σ_uniform)`)
-- `σ_uniform::Vector{Float64}`: [Nxx, Nyy, Nxy] membrane forces [N/m]
+- `σ_uniform::Vector{Float64}`: [Nxx, Nyy, Nxy] membrane forces [N/m] in each element's
+  material frame (x = `material_axis` or global X, projected; z on the `reference_normal`
+  side; see [`ShellTri3`](@ref)), so the same state on every element of a plane
   - Nxx < 0 for compression in x
   - Nyy < 0 for compression in y
 - `n::Int`: Number of buckling modes to compute (default: 6)

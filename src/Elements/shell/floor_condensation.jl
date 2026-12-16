@@ -240,8 +240,9 @@ _unit3(a) = (n = sqrt(_dot3(a, a)); (a[1]/n, a[2]/n, a[3]/n))
 
 The in-plane axes of a plane with unit normal `normal`: e1 = global X projected on the
 plane (global Y when |normal·X| ≥ 0.9), e2 = normal × e1. For normal = +Z exactly,
-e1 = X and e2 = Y exactly. The one rule for a floor's axes (`condense_floor`) and for
-shell rows in plan axes (`RecoveryRow` `k = 1`; docs/conventions.md §4.2, §7).
+e1 = X and e2 = Y exactly. The rule for a floor's axes in `condense_floor`
+(docs/conventions.md §7). Shell resultants do not use it: they are in each element's
+material frame (A-497, `_material_frame`).
 """
 function _plane_axes(normal)
     ref = abs(normal[1]) < 0.9 ? (1.0, 0.0, 0.0) : (0.0, 1.0, 0.0)

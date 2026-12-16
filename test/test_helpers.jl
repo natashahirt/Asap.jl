@@ -95,6 +95,31 @@ function factor_events(action, getf)
 end
 
 """
+    to_material_frame(el::ShellTri3, v) -> Vector (8)
+
+The test's own map of element-axis centroid resultants v = [N; M; Q] (element frame:
+`el.LCS`) to the material frame of A-497, built from the keywords with plain 3-D
+algebra and none of Asap's rotation code: z_m = σẑ with σ = sign(ẑ·reference_normal),
+x_m the unit projection of `material_axis` (global X if none) onto the plane, y_m =
+z_m × x_m. N is a tensor, N_m = Fᵀ(E N Eᵀ)F; M and Q flip with the side (moments and
+transverse shears are taken about / along z), M_m = σ Fᵀ(E M Eᵀ)F, Q_m = σ Fᵀ(E Q),
+E = [x̂ ŷ], F = [x_m y_m].
+"""
+function to_material_frame(el::ShellTri3, v)
+    x, y, z = el.LCS
+    σ = sign(dot(z, collect(el.reference_normal)))
+    a = all(iszero, el.material_axis) ? [1.0, 0.0, 0.0] : collect(el.material_axis)
+    zm = σ * z
+    xm = normalize(a - dot(a, zm) * zm)
+    ym = cross(zm, xm)
+    E, F = hcat(x, y), hcat(xm, ym)
+    N = F' * E * [v[1] v[3]; v[3] v[2]] * E' * F
+    M = σ * F' * E * [v[4] v[6]; v[6] v[5]] * E' * F
+    Q = σ * F' * E * [v[7], v[8]]
+    return [N[1, 1], N[2, 2], N[1, 2], M[1, 1], M[2, 2], M[1, 2], Q[1], Q[2]]
+end
+
+"""
     own_axes(nodes) -> (; material_axis, reference_normal)
 
 `ShellTri3` keywords that put a section's axes on the element's own axes (x along edge

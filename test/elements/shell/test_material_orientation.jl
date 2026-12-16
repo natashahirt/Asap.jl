@@ -65,24 +65,6 @@ _mo_u(m) = reduce(vcat, [n.displacement for n in m.nodes])
 
 const _MO_Q = (:Nxx, :Nyy, :Nxy, :Mxx, :Myy, :Mxy, :Qxz, :Qyz)
 
-"""Centroid resultants of every element as global tensors on the reference side:
-N = E₂ [Nxx Nxy; Nxy Nyy] E₂ᵀ, M = σ E₂ [Mxx Mxy; Mxy Myy] E₂ᵀ, Q = σ (Qxz x̂ + Qyz ŷ),
-σ = sign(ẑ·r) (M and Q change sign with z)."""
-function _mo_global(shells, r, ref)
-    out = Float64[]
-    for (e, el) in enumerate(shells)
-        x, y, z = el.LCS
-        σ = sign(dot(z, collect(ref)))
-        E2 = hcat(x, y)
-        v = r[(8 * e - 7):(8 * e)]
-        N = E2 * [v[1] v[3]; v[3] v[2]] * E2'
-        M = σ * E2 * [v[4] v[6]; v[6] v[5]] * E2'
-        Q = σ * (v[7] * x + v[8] * y)
-        append!(out, vec(N), vec(M), Q)
-    end
-    return out
-end
-
 function _mo_recover(m, shells, seeds = nothing)
     f = factor_stiffness(m)
     basis = [m.loads]
@@ -130,7 +112,17 @@ _rel(a, b) = norm(a - b) / norm(b)
             # orientation changes u by more than 1e-2 (the axis check below).
             Ur = reduce(vcat, [[R * n.displacement[1:3]; R * n.displacement[4:6]] for n in g0])
             @test _rel(_mo_u(m1), Ur) < 1e-10
+            # A-497: the output frame turns with the axis and reference normal, so every
+            # resultant row is unchanged (same round-off as u)
+            @test _rel(_mo_recover(m1, m1.shell_elements)[2], _mo_recover(m0, m0.shell_elements)[2]) < 1e-10
         end
+        # a CLT-like wall: the plate stood up (plate x → global Z, y → X, z → Y), its axis
+        # along Z, its reference normal horizontal (+Y): the same plate, the same rows
+        Rw = [0.0 1.0 0.0; 0.0 0.0 1.0; 1.0 0.0 0.0]
+        mf, _, shf = _mo_plate(_MO_SEC; axis = (1.0, 0.0, 0.0))
+        mw, _, shw = _mo_plate(_MO_SEC; R = Rw, axis = (1.0, 0.0, 0.0))
+        @test all(el -> el.material_axis == (0.0, 0.0, 1.0) && el.reference_normal == (0.0, 1.0, 0.0), shw)
+        @test _rel(_mo_recover(mw, shw)[2], _mo_recover(mf, shf)[2]) < 1e-12
         # an axis given out of the plane projects: axis + k·normal is the same axis
         @test _rel(_mo_u(_mo_plate(_MO_SEC; axis = (1.0, 0.4, 0.7))[1]), _mo_u(m0)) < 1e-13
         # and the axis matters for this section
@@ -234,17 +226,24 @@ _rel(a, b) = norm(a - b) / norm(b)
         node_seed(g) = ParameterSeed(nodes = [g[3, 3] => (0.3, 1.0, 0.1)])
         UA, DA, dUA, dDA = _mo_recover(mA, shA, [sec_seed(shA), node_seed(gA)])
         UB, DB, dUB, dDB = _mo_recover(mB, shB, [sec_seed(shB), node_seed(gB)])
-        ref = (0.0, 0.0, 1.0)
         @test _rel(UB, UA) < 1e-11
-        @test _rel(_mo_global(shB, DB, ref), _mo_global(shA, DA, ref)) < 1e-10
+        # A-497: the resultants are in the material frame, so the reversed plate reports the
+        # same numbers row for row, with no rotation by the reader
+        @test _rel(DB, DA) < 1e-10
+        # and they are the element-axis kernel rotated by the test's own formula
+        @test _rel(reduce(vcat, (to_material_frame(el, el.Br * mB.u[el.globalID]) for el in shB)), DB) < 1e-12
         @test _rel(dUB[:, 1, 1], dUA[:, 1, 1]) < 1e-10                 # section seed
-        @test _rel(_mo_global(shB, dDB[:, 1, 1], ref), _mo_global(shA, dDA[:, 1, 1], ref)) < 1e-10
+        @test _rel(dDB[:, 1, 1], dDA[:, 1, 1]) < 1e-10
         @test _rel(dUB[:, 1, 2], dUA[:, 1, 2]) < 1e-10                 # node seed (frames move)
         # node seed against a central difference of the rebuilt reversed model
         h = 1e-6
         fd(s) = (mm = _mo_plate(_MO_SEC; reverse = true, nodeshift = s .* [0.3, 1.0, 0.1])[1];
                  f = factor_stiffness(mm); solve(f, load_matrix(mm, f, [mm.loads]))[:, 1])
         @test _rel(dUB[:, 1, 2], (fd(h) - fd(-h)) / (2h)) < 1e-6
+        # and the material-frame rows' node tangent (the frame moves with the node) vs FD
+        fdD(s) = (mm = _mo_plate(_MO_SEC; reverse = true, nodeshift = s .* [0.3, 1.0, 0.1]);
+                  _mo_recover(mm[1], mm[3])[2])
+        @test _rel(dDB[:, 1, 2], (fdD(h) - fdD(-h)) / (2h)) < 1e-6
         # without the orientation the reversed plate is a different plate (the test can fail)
         @test _rel(_mo_u(_mo_plate(_MO_SEC; reverse = true, ref = (0.0, 0.0, -1.0))[1]), _mo_u(mA)) > 1e-3
     end
@@ -262,6 +261,23 @@ _rel(a, b) = norm(a - b) / norm(b)
         @test (process!(ShellTri3(wall, _MO_SEC; material_axis = (1.0, 0.0, 0.0), reference_normal = (0.0, -1.0, 0.0))); true)
         @test_throws "reference_normal" ShellTri3(flat, _MO_SEC; reference_normal = (0.0, 0.0, 0.0))
         @test_throws "material_axis" ShellTri3(flat, _MO_SEC; material_axis = (NaN, 0.0, 0.0))
+        # A-497, lazy frame: an isotropic wall with the defaults assembles and solves, and
+        # only a resultant read refuses, naming the keyword; a wall in the YZ plane given
+        # its side still refuses the default axis (global X is its normal) by name
+        iso0 = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)
+        Rw = [0.0 1.0 0.0; 0.0 0.0 1.0; 1.0 0.0 0.0]
+        mw, _, shw = _mo_plate(iso0; R = Rw, axis = nothing, ref = (0.0, 0.0, 1.0))
+        @test all(el -> el.reference_normal == (0.0, 1.0, 0.0), shw)       # Rw·Z = Y: crosses the wall
+        w0 = _mo_plate(iso0; R = Rw, axis = nothing, ref = (0.0, 1.0, 0.0))  # Rw·ref = X: in the wall's plane
+        @test norm(_mo_u(w0[1])) > 0                                        # solved
+        @test_throws "Give a reference_normal" ShellInternalForces(w0[3][1], w0[1].u)
+        @test_throws "Give a reference_normal" _mo_recover(w0[1], w0[3])
+        yz = (Node([0.0, 0.0, 0.0], :free), Node([0.0, 1.0, 0.0], :free), Node([0.0, 0.0, 1.0], :free))
+        for (i, nd) in enumerate(yz); nd.globalID = collect((6i - 5):6i); end   # not in a model
+        e = ShellTri3(yz, iso0; reference_normal = (1.0, 0.0, 0.0)); process!(e)
+        @test_throws "global X (the default material axis)" ShellInternalForces(e, zeros(18))
+        e = ShellTri3(yz, iso0; reference_normal = (1.0, 0.0, 0.0), material_axis = (0.0, 0.0, 1.0)); process!(e)
+        @test maximum(norm.(collect.(material_axes(e)) .- [[0.0, 0.0, 1.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]])) < 1e-15
         # an anisotropic seed on an isotropic element without an axis: refused, not dropped
         iso = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)
         m, g, sh = _mo_plate(iso; axis = nothing)

@@ -87,7 +87,8 @@ function _rs_err(D, ref, nsh)
 end
 
 """Independent of `Br`, for every shell: N = A·Bm·d + B·Bb·d, M = B·Bm·d + D·Bb·d (0 for a
-membrane-only shell), and A·Q against δᵀ·K_local·d from the stored K. Returns the worst
+membrane-only shell), and A·Q against δᵀ·K_local·d from the stored K, all in element axes
+and taken to the material frame by `to_material_frame` (A-497). Returns the worst
 error of each relative to the largest |x| of its kind over the floor."""
 function _rs_independent(m, Ds, u)
     nsh = length(m.shell_elements)
@@ -109,8 +110,10 @@ function _rs_independent(m, Ds, u)
             δy[6(i - 1) + 3] = el.ecoords_e[i, 2]
         end
         AQ = [δx' * Kl * d, δy' * Kl * d]
-        errs[:, t] = [maximum(abs, D[1:3, t] .- N), maximum(abs, D[4:6, t] .- M),
-                      maximum(abs, el.area .* D[7:8, t] .- AQ)]
+        # these are element axes; the rows are in the material frame (A-497)
+        Dt = to_material_frame(el, vcat(N, M, AQ ./ el.area))
+        errs[:, t] = [maximum(abs, D[1:3, t] .- Dt[1:3]), maximum(abs, D[4:6, t] .- Dt[4:6]),
+                      el.area * maximum(abs, D[7:8, t] .- Dt[7:8])]
         sN = max(sN, maximum(abs, N)); sM = max(sM, maximum(abs, M)); sQ = max(sQ, maximum(abs, AQ))
     end
     return maximum(errs[1, :]) / sN, maximum(errs[2, :]) / sM, maximum(errs[3, :]) / sQ
@@ -264,7 +267,8 @@ end
         f = factor_stiffness(m; links = links)
         nsh = length(m.shell_elements)
         for row in (RecoveryRow(:Mxx, 0, 0, 0.0), RecoveryRow(:Mxx, nsh + 1, 0, 0.0),
-                    RecoveryRow(:Qxz, 1, 2, 0.0), RecoveryRow(:Nxx, 1, 0, 0.5))   # k = 1 is plan axes (G-3)
+                    RecoveryRow(:Qxz, 1, 2, 0.0), RecoveryRow(:Mxx, 1, 1, 0.0),   # k = 1 deleted (A-497)
+                    RecoveryRow(:Nxx, 1, 0, 0.5))
             @test_throws ArgumentError recovery_map(m, f, [row], [m.loads])
         end
         # A coupled ply section (B ≠ 0, the A-20 case): its rows are the Br rows like any

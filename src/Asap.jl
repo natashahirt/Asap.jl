@@ -87,6 +87,7 @@ export ZoneMap, zone_map, move_zones!
 export get_nodes
 export stress
 export bending_moments, bending_moments!
+export material_axes
 export membrane_forces
 export axial_force
 

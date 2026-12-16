@@ -55,11 +55,16 @@ Internal force resultants for a shell element evaluated at its centroid.
   along +z on the +x (+y) face
 
 # Sign convention (docs/conventions.md §4.2; pinned by test_shell_resultant_signs.jl)
-x, y, z are the element's own axes (x̂ along edge 1→2, ẑ the normal of the node winding),
-so resultants of neighbouring elements are in different in-plane axes. z runs from the
-reference surface towards the +z face. On a floor meshed counter-clockwise from +Z
-(ẑ = +Z), shell moments are **hogging-positive**, the opposite of a beam's `My` with
-local y = +Z (C-3, kept by U-6).
+x, y, z are the element's material frame (user decision 16 Dec 2026, register A-497;
+`_material_frame`): x the element's `material_axis` (global X when none is given)
+projected onto the element plane, z the element normal on the `reference_normal` side
+(default +Z), y = z × x. The values do not depend on the node order or on which edge is
+first, and neighbouring elements of a plane share axes. z runs from the reference surface
+towards the +z face. On a floor with the defaults (x = X, y = Y, z = +Z) shell moments
+are **hogging-positive**, the opposite of a beam's `My` with local y = +Z (C-3, kept by
+U-6). An element whose frame is undefined (its normal within 1° of perpendicular to
+`reference_normal`, or the axis within 1° of its normal: a wall with the defaults, say)
+refuses, naming the keyword to pass.
 """
 struct ShellInternalForces
     element::ShellElement

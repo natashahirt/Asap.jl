@@ -189,22 +189,29 @@ a partial overlap throws.
 ### 4.2 Resultants
 
 Centroid resultants `[Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz]` in N/m, N·m/m, N/m, in the
-**element frame** (`shell.jl:754-759`, `recovery_map.jl:24`, `shell_forces/types.jl:61-87`):
+element's **material frame** (A-497, user decision 16 Dec 2026; `_material_frame`,
+`_resultant_rotation` in `shell.jl`, `recovery_map.jl`, `shell_forces/types.jl`). The
+frame: z on the side of `reference_normal` (default +Z), x the projection of
+`material_axis` (default global X) onto the element plane, y = z × x; `material_axes(el)`
+returns it. On a floor with the defaults it is global X, Y, Z for every element,
+whatever the node order. A wall passes its own `reference_normal` (horizontal) and,
+where X is normal to it, `material_axis`; a read where the frame is undefined refuses,
+naming the keyword. Prescribed membrane forces (`solve_buckling!`,
+`geometric_stiffness`) are read in the same frame. Below, x, y, z are this frame's:
 
 - curvatures κxx = ∂θy/∂x, κyy = −∂θx/∂y, κxy = ∂θy/∂y − ∂θx/∂x (`_Bbmat!`,
   `shell.jl:376-389`), i.e. u = z·θy, v = −z·θx, so ε = ε₀ + z·κ;
 - **Mxx > 0 puts the +z face in tension** (`ShellInternalForces` docstring; pinned by
   `test_shell_resultant_signs.jl`; surface stress
   σ_top = N/t + 6M/t² at z = +t/2). With ẑ = +Z
-  (a horizontal floor from the meshers) shell moments are **hogging-positive**. See C-3.
+  (a floor with the default reference_normal) shell moments are **hogging-positive**. See C-3.
 - Qxz > 0 acts along +z on the +x face (`shell_forces/types.jl`, `ShellInternalForces` docstring, `Qxz` field).
-- **Plan axes (G-3, step 4 area C).** A recovery row with `k = 1` gives the same resultant
-  in plan axes: x along e1, y along e2, z along the element normal ẑ, with
-  (e1, e2) = `_plane_axes(ẑ)` (e1 = X projected on the plane, Y if |ẑ·X| ≥ 0.9;
-  e2 = ẑ × e1), the floor-condensation rule of §7. On a floor wound counter-clockwise
-  from +Z that is global X, Y exactly, the same for every element, so point reads sum
-  `k = 1` rows. N and M rotate as tensors, Q as a vector (`_shell_row_weights`,
-  `recovery_map.jl`); the sign convention is unchanged (+z face in tension).
+- **One frame for rows (G-3, A-497).** Recovery rows take `k = 0`, the material frame;
+  the plan-axis rows `k = 1` of step 4 area C were deleted with it (they took z from
+  the node order and switched X to Y silently on steep planes). Point reads sum rows of
+  neighbouring elements directly. N and M rotate as tensors, Q as a vector, M and Q
+  flip with the side (`_resultant_rotation`); the element axes (x̂ along edge 1→2) and
+  `Br` stay internal.
 
 ## 5. Loads
 
@@ -259,7 +266,7 @@ an error.
 | C-2 | **Local axes jump at the Y-aligned branch.** Off the branch, a horizontal member has y = sign(x_X)·Z; on it (within 1e-6 of ±Y), y = +Z. A member 1e-5 rad off +Y towards −X has y = −Z, the same member 1e-7 rad off has y = +Z. Global results are unchanged; every local-frame output (signs of `Vy`, `My`, `Vz`, `Mz`, the meaning of `e_f2`, `e_f3`) flips. Production bar 3 (invariance under rotation) fails for local outputs. **Fixed (step 3 area B, U-5): one rule, no ±Y branch; horizontal members have y = +Z in every direction.** | `utilities.jl:68-84`, `R.jl:15, 30-46` | yes, for a caller reading local results of a member near ±Y |
 | C-3 | **Frames and shells use opposite moment signs.** Frame `My`/`Mz` > 0 puts the negative local face in tension; shell `Mxx` > 0 the +z face. With y = +Z for a beam and ẑ = +Z for a slab, a beam's sagging moment is positive and a slab's sagging moment is negative. | `force_analysis/recovery.jl:139-140`; `shell_forces/types.jl:80-81`, `shell.jl:376-389` | no, each is documented; a trap for any read that combines a beam and a slab (0037 strip / T-beam reads) |
 | C-4 | Shell docstrings name moment axes without sign: `Mxx` "about local Y axis" (true: its vector on the +x face is +y), `Myy` "about local X axis" (its vector on the +y face is −x). **Fixed (step 4 area C): each field's docstring gives its integral (∫z·σ dz), the face in tension and the moment vector; `test_shell_resultant_signs.jl` pins Mxx, Myy, Mxy against Kirchhoff fields, the cantilever-strip test pins Q.** | `shell_forces/types.jl:71-72` | no |
-| C-5 | Shell resultants are in each element's own frame (x̂ along edge 1→2). A point read that averages or weights centroid rows across elements adds components in different axes unless it rotates them first. | `shell.jl:285-310`, `recovery_map.jl:24` | yes, for a caller that sums `Mxx` rows of neighbouring elements (interface gap G-3). **Fixed (step 4 area C): recovery rows take `k = 1` for plan axes, one frame per plane; `test_recovery_map_shell_plan.jl` (relisting corners, turning the model, mirror symmetry).** |
+| C-5 | Shell resultants are in each element's own frame (x̂ along edge 1→2). A point read that averages or weights centroid rows across elements adds components in different axes unless it rotates them first. | `shell.jl:285-310`, `recovery_map.jl:24` | yes, for a caller that sums `Mxx` rows of neighbouring elements (interface gap G-3). **Fixed (step 4 area C) with plan-axis rows `k = 1`; replaced (A-497): every resultant output is in the material frame, one frame per plane and keywords, `k = 1` deleted; `test_recovery_map_shell_plan.jl` (relisting corners, reversing them, turning the model, mirror symmetry), `test_material_orientation.jl` (rigid rotation into a wall).** |
 | C-6 | **Closed (area D, 12 Dec 2026).** The shell normal is the winding. Every mesher's output is checked counter-clockwise from +Z and a reversed triangle throws, naming it; `Shell` accepts an outline in either orientation. `Shell(points, triangles)` was deleted with mesh_adapters (D13); a caller building `ShellTri3`s directly sets each normal by its node order. | `mesh_refinement.jl` `_check_counterclockwise` | no |
 | C-7 | The closed-form member-load fields take the transverse load as positive along **−y / −z**, while the axial field takes +x: `_to_local_flip_yz` negates the y and z components only. The results are consistent; the sign flip was hidden in a helper named "rotate to local". **Fixed (step 3 area B): renamed `_to_local_flip_yz`, docstring states the flip and why.** | `force_analysis/types.jl:13-20`; `load_contributions.jl:193-199`; `displacements.jl:74, 103, 221` | no |
 | C-8 | `Node` docstring calls `dofs` "DOF fixities", but `true` means free (and `:xfree` frees only x while `:xfixed` restrains only x). **Fixed (step 3 area B): docstring says `true` = free and spells out the symbols.** | `nodes.jl:10` vs `nodes.jl:52-60` | no (a caller passing a Bool vector by the docstring gets the supports inverted, which is loud only if it leaves a mechanism) |

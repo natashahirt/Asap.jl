@@ -21,7 +21,7 @@ One demand row of a [`RecoveryMap`](@ref) (docs/solve_plan.md §2.4):
 | `:spring_force` | spring | 1–6 | force the spring exerts on the structure, `−stiffness[k]·u` (N, N·m); 0 on a restrained DOF |
 | `:P, :Vy, :Vz, :T, :My, :Mz` | frame element | 0 | internal force at `x = ξ·L` (N, N·m; [`_internal_forces!`](@ref)) |
 | `:deflection` | frame element | 1–3 global X, Y, Z; 4–6 local x, y, z | member displacement at `x = ξ·L` (m; [`_deflections!`](@ref)) |
-| `:Nxx, :Nyy, :Nxy, :Mxx, :Myy, :Mxy, :Qxz, :Qyz` | ShellTri3 | 0 element axes, 1 plan axes | centroid resultant (N/m, N·m/m; [`_shell_resultants!`](@ref)) |
+| `:Nxx, :Nyy, :Nxy, :Mxx, :Myy, :Mxy, :Qxz, :Qyz` | ShellTri3 | 0 (the element's material frame) | centroid resultant (N/m, N·m/m; [`_shell_resultants!`](@ref)) |
 | `:cut` | a [`ShellCut`](@ref) (index in `recovery_map`'s `cuts`) | 1 force along ẑ, 2 moment about t, 3 moment about ν | free-body section read (N, N·m) |
 
 `target` is a position in `model.nodes`, in `model.frame_elements`, in
@@ -30,13 +30,14 @@ One demand row of a [`RecoveryMap`](@ref) (docs/solve_plan.md §2.4):
 element length, in [0, 1] (as `PointLoad.position`), and `0.0` for node, spring and
 shell rows. Shell rows are centroid values (Q6; a point value is the caller's
 weighted sum of centroid rows); a `membrane_only` shell's M and Q rows are 0, as its
-stiffness. Shell `k = 0` gives the element's own axes (x̂ along edge 1→2, each element
-different: never sum these across elements); `k = 1` gives plan axes, the same for every
-element of a plane: x along e1, y along e2, z along the element normal ẑ, with
-(e1, e2) = `_plane_axes(ẑ)` (global X, Y on a floor wound counter-clockwise from +Z),
-the resultants rotated as a tensor (N, M) and a vector (Q). Signs are those of
-`ShellInternalForces` in either frame (+z face in tension: hogging-positive on such a
-floor). A point read sums `k = 1` rows (G-3). End forces are the rows at `ξ = 0` and `ξ = 1`. At a point load's position a shear row gives the value just right
+stiffness. Shell rows are in each element's material frame, as `ShellInternalForces`
+(x the projected `material_axis`, global X by default; z on the `reference_normal` side,
++Z by default; user decision 16 Dec 2026, A-497): the same axes for every element of a
+plane with the same keywords, whatever the node order, so rows of neighbouring elements
+sum (a point read sums them, G-3). On a floor with the defaults they are global X, Y,
+hogging-positive (+z face in tension). The element-axis and plan-axis frames (`k = 1`)
+were deleted with it: a frame the material frame does not give is the caller's rotation
+of these rows. End forces are the rows at `ξ = 0` and `ξ = 1`. At a point load's position a shear row gives the value just right
 of the load. On an eccentric member, force rows are the member-end forces on the offset
 line and deflection rows the displacements of that line (Q16); members with axial
 offsets throw.
@@ -392,7 +393,8 @@ function _check_row(model::Model, f::StiffnessFactor, row::RecoveryRow, r::Int, 
         els = model.shell_elements
         1 <= t <= length(els) || bad("shell element index outside 1:$(length(els)).")
         els[t] isa ShellTri3 || bad("the element is not a ShellTri3.")
-        k == 0 || k == 1 || bad("k must be 0 (element axes) or 1 (plan axes) for a shell row.")
+        k == 0 || bad("k must be 0 for a shell row (the element's material frame; the plan-axis " *
+                      "frame k = 1 was deleted, A-497).")
         ξ == 0.0 || bad("ξ must be 0.0 for a shell row (centroid).")
         return nothing
     end
@@ -606,12 +608,12 @@ end
 """
     _shell_coefficients!(I, J, V, r, q, k, el::ShellTri3)
 
-R coefficients of shell row `r` (quantity `q`, frame `k`): `w·el.Br`, pushed at
+R coefficients of shell row `r` (quantity `q`, material frame): `w·el.Br`, pushed at
 `el.globalID` (exact zeros are not stored), with `w` from [`_shell_row_weights`](@ref).
 """
 function _shell_coefficients!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64}, r::Int,
                               q::Symbol, k::Int, el::ShellTri3)
-    w = _shell_row_weights(q, k, el)
+    w = _shell_row_weights(q, el)
     for j in 1:18
         c = 0.0
         for i in 1:8
@@ -623,31 +625,20 @@ function _shell_coefficients!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64}
 end
 
 """
-    _shell_row_weights(q, k, el) -> NTuple{8, Float64}
+    _shell_row_weights(q, el[, x̂, ẑ]) -> NTuple{8}
 
-Weights on `[Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz]` (element axes) giving quantity `q`
-in frame `k`: the unit vector of `q` for `k = 0`; for `k = 1` the rotation to plan axes
-(e1, e2) = `_plane_axes(ẑ)`. With c = x̂·e1, s = x̂·e2 (x̂ = c·e1 + s·e2,
-ŷ = −s·e1 + c·e2), a symmetric tensor A goes to T·A·Tᵀ, T = [c −s; s c]:
-A₁₁ = c²Axx + s²Ayy − 2cs·Axy, A₂₂ = s²Axx + c²Ayy + 2cs·Axy,
-A₁₂ = cs(Axx − Ayy) + (c² − s²)Axy; and Q goes to T·Q (derived).
+Weights on the element-axis resultants `[Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz]` (`el.Br`
+rows) giving quantity `q` in the element's material frame: row `q` of
+`_resultant_rotation(_material_frame(el, x̂, ẑ)...)`, with the stored axes, or the dual
+axes of `_dual_shell` (so coordinate tangents include the frame). Throws, naming the
+element, where the frame is undefined.
 """
-_shell_row_weights(q::Symbol, k::Int, el::ShellTri3) = _shell_row_weights(q, k, el.LCS[1], el.LCS[3])
+_shell_row_weights(q::Symbol, el::ShellTri3) = _shell_row_weights(q, el, _stored_axes(el)...)
 
-# The element's axes x̂, ẑ given (dual in the tangents, `_dual_shell`).
-function _shell_row_weights(q::Symbol, k::Int, x̂, ẑ)
+function _shell_row_weights(q::Symbol, el::ShellTri3, x̂, ẑ)
     i = findfirst(==(q), _SHELL_ROWS)::Int
-    k == 0 && return ntuple(j -> j == i ? 1.0 : 0.0, 8)
-    e1, e2 = _plane_axes(ẑ)
-    c, s = _dot3(x̂, e1), _dot3(x̂, e2)
-    o = zero(c)
-    tensor(a) = (a == 1 ? (c^2, s^2, -2c * s) : a == 2 ? (s^2, c^2, 2c * s) : (c * s, -c * s, c^2 - s^2))
-    if i <= 3
-        t = tensor(i);     return (t..., o, o, o, o, o)
-    elseif i <= 6
-        t = tensor(i - 3); return (o, o, o, t..., o, o)
-    end
-    return i == 7 ? (o, o, o, o, o, o, c, -s) : (o, o, o, o, o, o, s, c)
+    Tr = _resultant_rotation(_material_frame(el, x̂, ẑ)...)
+    return ntuple(j -> Tr[i, j], 8)
 end
 
 """
@@ -999,7 +990,7 @@ one column per basis column): calls `fn(r, b, v)` with `v = ∂D[r, b]/∂p`. Ze
 
 - Shell row on element e, touched by the seed (its section, or a node): `w·Br·u_e`
   with `Br` from the shell kernel at the dual node coordinates and section
-  (`_dual_shell`), and the `k = 1` weights from the dual element axes (A-109). Shell rows
+  (`_dual_shell`), and the material-frame weights from the dual element axes (A-109, A-497). Shell rows
   have no load term (`C = 0`).
 - `:cut` row: for each side element touched by the seed, or carrying an `AreaLoad` of
   column `b` that the seed scales, `Σ_{n ∈ cut} w(x_n)·(K_e u_e − f_e)_n` in dual numbers:
@@ -1023,7 +1014,7 @@ function _foreach_shell_partial(fn, model::Model, rm::RecoveryMap, X::Matrix{Flo
         el = shells[row.target]::ShellTri3
         touched(el) || continue
         g = dual(el)
-        w = _shell_row_weights(row.quantity, row.k, g.x̂, g.ẑ)
+        w = _shell_row_weights(row.quantity, el, g.x̂, g.ẑ)
         for b in 1:nb
             u = view(X, el.globalID, b)
             v = zero(eltype(g.Br))

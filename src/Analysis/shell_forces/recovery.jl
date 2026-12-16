@@ -18,15 +18,21 @@ end
     _shell_resultants!(out, elem::ShellTri3, u_e) -> out
 
 The shell-resultant kernel: the centroid resultants of `elem`,
-`out = [Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz]` (N/m, N·m/m, N/m, local axes), for the
-18-vector `u_e` of the element's global DOFs (m, rad; [`_shell_dofs!`](@ref)):
-`out = elem.Br·u_e`. `Br` is built with the element's stiffness, from the same matrices
+`out = [Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz]` (N/m, N·m/m, N/m, the element's material
+frame, [`ShellInternalForces`](@ref)), for the 18-vector `u_e` of the element's global
+DOFs (m, rad; [`_shell_dofs!`](@ref)): `out = Tr·elem.Br·u_e`, `elem.Br` the element-axis
+map and Tr = `_resultant_rotation` of `_material_frame` (throws, naming the element, where
+the frame is undefined). `Br` is built with the element's stiffness, from the same matrices
 (`global_K!`, [`_shell_local_K`](@ref)), so the resultants belong to the stiffness the
 model was solved with; a section edited after the last `process!`/`update!` reaches
 neither. Linear in `u_e`, no load term.
 """
-_shell_resultants!(out::AbstractVector{Float64}, elem::ShellTri3, u_e::AbstractVector{Float64}) =
+function _shell_resultants!(out::AbstractVector{Float64}, elem::ShellTri3, u_e::AbstractVector{Float64})
     mul!(out, elem.Br, u_e)
+    c, s, σ = _material_frame(elem, _stored_axes(elem)...)
+    out .= _resultant_rotation(c, s, σ) * SVector{8, Float64}(out)
+    return out
+end
 
 """
     ShellInternalForces(elem::ShellTri3, u_global[, ws::ShellForcesWorkspace])
@@ -54,7 +60,7 @@ end
 """
     bending_moments!(M, elem::ShellTri3, u_global[, ws::ShellForcesWorkspace]) -> M
 
-Bending moments `[Mxx, Myy, Mxy]` (N·m/m, local axes) at the centroid of `elem`,
+Bending moments `[Mxx, Myy, Mxy]` (N·m/m, material frame) at the centroid of `elem`,
 written into the 3-vector `M`: rows 4–6 of the shell-resultant kernel
 [`_shell_resultants!`](@ref). Pass a workspace to avoid allocating one per call.
 """
@@ -68,14 +74,14 @@ end
 """
     bending_moments(elem::ShellTri3, u_global::Vector{Float64}) -> Vector{Float64}
 
-Bending moments `[Mxx, Myy, Mxy]` in local coordinates ([`bending_moments!`](@ref)).
+Bending moments `[Mxx, Myy, Mxy]` in the material frame ([`bending_moments!`](@ref)).
 """
 bending_moments(elem::ShellTri3, u_global::Vector{Float64}) = bending_moments!(zeros(3), elem, u_global)
 
 """
     membrane_forces(elem::ShellTri3, u_global::Vector{Float64}) -> Vector{Float64}
 
-Membrane forces `[Nxx, Nyy, Nxy]` (N/m, local axes) at the centroid of `elem`: rows 1–3
+Membrane forces `[Nxx, Nyy, Nxy]` (N/m, material frame) at the centroid of `elem`: rows 1–3
 of the shell-resultant kernel [`_shell_resultants!`](@ref), N = A·ε₀ + B·κ.
 """
 membrane_forces(elem::ShellTri3, u_global::Vector{Float64}) =
