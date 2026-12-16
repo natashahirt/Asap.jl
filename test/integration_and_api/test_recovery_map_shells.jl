@@ -99,7 +99,7 @@ function _rs_independent(m, Ds, u)
         g = zeros(3, 2); Asap._compute_gradN_Ae!(g, el.ecoords_e)
         Bm = zeros(3, 18); Asap._Bmmat!(Bm, g)
         Bb = zeros(3, 18); Asap._Bbmat!(Bb, g)
-        S = el.section
+        S = Asap._element_section(el, Asap._stored_axes(el)...)   # the section in element axes
         N = S.A * Bm * d .+ S.B * Bb * d
         M = el.membrane_only ? zeros(3) : S.B * Bm * d .+ S.D * Bb * d
         Kl = el.R * el.K * el.R'                    # R orthogonal: the stored local K
@@ -273,7 +273,8 @@ end
         lam = ShellSection([ply(0.03, 0.0), ply(0.02, π / 2)])
         a = Node([0.0, 0.0, 0.0], :fixed); b = Node([1.0, 0.0, 0.0], :fixed)
         c = Node([1.0, 1.0, 0.1], :free); d = Node([0.0, 1.0, 0.0], :fixed)
-        mc = Model([a, b, c, d], [ShellTri3((a, b, c), lam), ShellTri3((a, c, d), lam)],
+        mc = Model([a, b, c, d], [ShellTri3((a, b, c), lam; material_axis = (1.0, 0.0, 0.0)),
+                                  ShellTri3((a, c, d), lam; material_axis = (1.0, 0.0, 0.0))],
                    AbstractLoad[NodeForce(c, [2e2, -1e2, -1e3])])
         process!(mc)
         fc = factor_stiffness(mc)

@@ -43,7 +43,8 @@ abstract type ShellElement <: AbstractElement end
 # =============================================================================
 
 """
-    ShellTri3(nodes, section::ShellSection; id = :shell, drilling_scale = 1.0, membrane_only = false)
+    ShellTri3(nodes, section::ShellSection; id = :shell, drilling_scale = 1.0, membrane_only = false,
+              material_axis = nothing, reference_normal = (0.0, 0.0, 1.0))
 
 A 3-node flat triangular shell element, MITC3+ (flat-facet) of Lee, Lee & Bathe (2014),
 "The MITC3+ shell element and its performance", Computers and Structures 138, 12–23:
@@ -68,6 +69,37 @@ Suitable for flat or nearly-flat shell structures, plates, and slabs.
   stiffness from it, so a node that only membrane elements touch must have those DOFs fixed.
   Refused for a section with membrane–bending coupling (B ≠ 0), whose in-plane response
   is not A alone.
+- `material_axis`: a global direction (3 numbers, any length) for the section's 1-axis, or
+  `nothing` (default). Required for an anisotropic section; see Material orientation.
+- `reference_normal`: a global direction (default +Z) that says which side of the shell
+  is the section's +z (its top: plies are listed from the other side, `offset` is measured
+  towards it, B and the bending sign follow it).
+
+# Material orientation
+
+A section's matrices are in its own axes (1, 2, z; [`ShellSection`](@ref)). Each element
+places them (user decision, 16 Dec 2026):
+1. the oriented normal n is the element normal (node order, right-hand rule), flipped
+   if it points away from `reference_normal`; the section's z is n;
+2. the section's 1-axis is `material_axis` projected onto the element plane, and
+   φ = the angle from the element x axis (edge 1→2) to it, counter-clockwise about n;
+3. A, B, D and As are rotated by φ into the element axes with the ply transformation
+   (`_rotate_plane_stiffness`, `_rotate_shear_stiffness`); where n is the opposite of
+   the element normal, the element's y and z are the oriented frame's −y and −z, so the
+   entries 13, 23 of A and D flip sign, B also changes sign as a whole (z flips), and As₁₂
+   flips (`_element_section`).
+So the result does not depend on the node order or on which edge is first. Both are
+computed from the current node positions each time the stiffness is built (also in dual
+numbers, so coordinate derivatives include them).
+
+An isotropic section with B = 0 (within `_ORIENT_RTOL` of its own scale) is the same in
+every axis and on both sides: it needs neither keyword and is used as is. An isotropic
+section with B ≠ 0 (an offset stack of isotropic plies) needs only the side: B is
+multiplied by ±1. Any other section needs `material_axis`. Assembly throws, naming the
+element, when the section needs an axis and has none, when the axis is within 1° of the
+oriented normal (the angle is reported), and when the element normal is within 1° of
+perpendicular to `reference_normal` (the side is undefined). Resultants (`Br`, internal
+forces) stay in element axes.
 
 # Formulation Parameters
 
@@ -121,18 +153,31 @@ mutable struct ShellTri3 <: ShellElement
     ecoords_e::Matrix{Float64}  # Node coords in element frame (3×2)
     id::Symbol
     membrane_only::Bool         # In-plane stiffness only (no bending, shear, or drilling)
+    material_axis::NTuple{3, Float64}     # global direction of the section's 1-axis; (0, 0, 0) = none
+    reference_normal::NTuple{3, Float64}  # global direction of the section's +z side
 
     function ShellTri3(nodes::NTuple{3, Node}, section::ShellSection; id::Symbol = :shell,
-                       drilling_scale::Real = 1.0, membrane_only::Bool = false)
+                       drilling_scale::Real = 1.0, membrane_only::Bool = false,
+                       material_axis = nothing, reference_normal = (0.0, 0.0, 1.0))
         (isfinite(drilling_scale) && drilling_scale >= 0) || throw(ArgumentError(
             "ShellTri3: drilling_scale = $drilling_scale must be finite and ≥ 0."))
+        axis = material_axis === nothing ? (0.0, 0.0, 0.0) : _direction3(material_axis, "material_axis")
+        ref = _direction3(reference_normal, "reference_normal")
         (membrane_only && !iszero(section.B)) && throw(ArgumentError(
             "ShellTri3: membrane_only is refused for a section with coupling B ≠ 0 " *
             "(its in-plane response is not A alone)."))
         return new(nodes, section, Float64(drilling_scale), 0, Vector{Int64}(undef, 18),
                    _compute_triangle_area(nodes), zeros(18, 18), zeros(8, 18), zeros(18, 18),
-                   zeros(18, 18), [zeros(3), zeros(3), zeros(3)], zeros(3, 2), id, membrane_only)
+                   zeros(18, 18), [zeros(3), zeros(3), zeros(3)], zeros(3, 2), id, membrane_only,
+                   axis, ref)
     end
+end
+
+"""A direction keyword (3 finite plain numbers, not all zero) as an `NTuple{3, Float64}`."""
+function _direction3(v, name::String)
+    (length(v) == 3 && all(x -> x isa Real && isfinite(x), v) && any(!iszero, v)) ||
+        throw(ArgumentError("ShellTri3: $name = $(repr(v)) must be 3 finite plain numbers, not all zero."))
+    return (Float64(v[1]), Float64(v[2]), Float64(v[3]))
 end
 
 # =============================================================================
@@ -602,7 +647,8 @@ The stiffness combines (design note docs/mitc3plus_plan.md §3.3, §4):
 
 Reads the section's A, B, D, As and the element's drilling_scale and membrane_only.
 """
-local_K(elem::ShellTri3) = _shell_local_K(elem.ecoords_e, elem.area, elem.section,
+local_K(elem::ShellTri3) = _shell_local_K(elem.ecoords_e, elem.area,
+                                          _element_section(elem, _stored_axes(elem)...),
                                           elem.drilling_scale, elem.membrane_only)
 
 """
@@ -718,20 +764,125 @@ end
     _shell_K_global(elem::ShellTri3, X, s = elem.section, Br = nothing) -> Matrix
 
 Global 18×18 stiffness of `elem` from node coordinates `X` (3×3, row = node, metres)
-and section stiffnesses `s` (fields `A`, `B`, `D`, `As`; see `_shell_local_K`), generic
-in the number type. drilling_scale and membrane_only come from `elem`. Same functions as
+and section stiffnesses `s` in the section's own axes (a `ShellSection` or
+`_dual_section`'s dual matrices), placed in the element axes of `X` by
+`_element_section`; generic in the number type. drilling_scale and membrane_only come from `elem`. Same functions as
 `lcs!` → `R!` → `global_K!`: `_shell_frame`, `_build_transformation!`, `_shell_local_K`,
 `_shell_K_to_global!`. Given an 8×18 `Br` (of the promoted type), also writes there the
 global centroid resultant map `Br_local·R`, as `global_K!` stores in `elem.Br`.
 """
 function _shell_K_global(elem::ShellTri3, X::AbstractMatrix, s = elem.section, Br = nothing)
     E_G, ecoords_e, Ae = _shell_frame(X)
-    Kl = _shell_local_K(ecoords_e, Ae, s, elem.drilling_scale, elem.membrane_only, Br)
+    se = _element_section(elem, (E_G[1, 1], E_G[2, 1], E_G[3, 1]), (E_G[1, 3], E_G[2, 3], E_G[3, 3]), s)
+    Kl = _shell_local_K(ecoords_e, Ae, se, elem.drilling_scale, elem.membrane_only, Br)
     R = zeros(eltype(Kl), 18, 18)
     _build_transformation!(R, E_G)
     Br === nothing || (Br .= Br * R)
     return _shell_K_to_global!(zeros(eltype(Kl), 18, 18), Kl, R)
 end
+
+"""
+    _ORIENT_RTOL
+
+A section counts as isotropic (rotation-free) when each anisotropic residual of A, D and
+As (A₁₁ − A₂₂, A₁₃, A₂₃, A₃₃ − (A₁₁ − A₁₂)/2; As₁₁ − As₂₂, As₁₂) is at most `_ORIENT_RTOL`
+times the largest entry of its matrix, and its B as zero when max|Bᵢⱼ| ≤ `_ORIENT_RTOL`·
+√(max|A|·max|D|). ENGINEERING JUDGMENT: the constructors leave residuals of a few ulp
+(1e-16 relative); a residual below 1e-12 changes a result by less than that relative
+amount, so treating it as zero is invisible, while a real anisotropy is far above it.
+"""
+const _ORIENT_RTOL = 1e-12
+const _ORIENT_MIN_ANGLE = deg2rad(1.0)   # axis-to-normal and normal-to-reference limits (user, 16 Dec 2026)
+
+_maxabs(M) = maximum(abs, M)
+function _iso3(M)
+    sc = _maxabs(M)
+    r = max(abs(M[1, 1] - M[2, 2]), abs(M[1, 3]), abs(M[2, 3]), abs(M[3, 3] - (M[1, 1] - M[1, 2]) / 2))
+    return r <= _ORIENT_RTOL * sc
+end
+_iso2(M) = max(abs(M[1, 1] - M[2, 2]), abs(M[1, 2])) <= _ORIENT_RTOL * _maxabs(M)
+_zeroB(A, B, D) = iszero(B) || _maxabs(B) <= _ORIENT_RTOL * sqrt(_maxabs(A) * _maxabs(D))
+
+"""
+    _orientation_need(A, B, D, As) -> (axis::Bool, side::Bool)
+
+Whether a section (Float64 matrices) needs a material axis (it is not isotropic) and a
+side (it needs an axis, or B ≠ 0). See `_ORIENT_RTOL`.
+"""
+function _orientation_need(A, B, D, As)
+    axis = !(_iso3(A) && _iso3(D) && _iso3(B) && _iso2(As))
+    return (axis, axis || !_zeroB(A, B, D))
+end
+_orientation_need(s::ShellSection) = _orientation_need(s.A, s.B, s.D, s.As)
+# `_dual_section` gives the need of the section and its seed together; a bare NamedTuple
+# of matrices (a direct call of the kernel) is classified by its values.
+_orientation_need(s::NamedTuple) = haskey(s, :need) ? s.need : _orientation_need(s.A, s.B, s.D, s.As)
+
+const _FLIP3 = @SMatrix [1.0 1.0 -1.0; 1.0 1.0 -1.0; -1.0 -1.0 1.0]
+const _FLIP2 = @SMatrix [1.0 -1.0; -1.0 1.0]
+
+"""
+    _element_section(elem::ShellTri3, x̂, ẑ, s = elem.section) -> (; A, B, D, As)
+
+The section stiffnesses of `elem` in its element axes, from the element x axis `x̂` and
+normal `ẑ` (unit 3-vectors in global coordinates, any number type) and the section `s`
+in its own axes (a `ShellSection`, or `_dual_section`'s dual matrices). See Material
+orientation in [`ShellTri3`](@ref):
+
+- σ = sign(ẑ·r) with r the unit `reference_normal`, n = σẑ the oriented normal;
+- the 1-axis m = a − (a·n)n normalised (a = `material_axis`), c = x̂·m, s = (n × x̂)·m,
+  so m is at φ = atan(s, c) counter-clockwise about n from x̂;
+- A′, B′, D′ = `_rotate_plane_stiffness`(·, c, s), As′ = `_rotate_shear_stiffness`(As, c, s)
+  (the oriented frame x̂, n × x̂, n), each symmetrised (the products leave round-off);
+- σ = −1: the element frame is (x̂, −y′, −z′), so ε and N keep their normal parts and flip
+  the shear (Voigt S = diag(1, 1, −1)), κ and M also flip with z: A = S A′ S, D = S D′ S,
+  B = −S B′ S, and (γxz, γyz) → (−γxz, γyz): As = J As′ J, J = diag(−1, 1).
+
+An isotropic section with B = 0 is returned as is; isotropic with B ≠ 0 gets B·σ only.
+Throws (naming the element) as listed in [`ShellTri3`](@ref).
+"""
+function _element_section(elem::ShellTri3, x, z, s = elem.section)
+    need_axis, need_side = _orientation_need(s)
+    need_side || return (A = s.A, B = s.B, D = s.D, As = s.As)
+    r = elem.reference_normal
+    zr = (z[1] * r[1] + z[2] * r[2] + z[3] * r[3]) / sqrt(r[1]^2 + r[2]^2 + r[3]^2)
+    abs(zr) < sin(_ORIENT_MIN_ANGLE) && throw(ArgumentError(
+        "ShellTri3 (id :$(elem.id), nodes at $(join(_fmt_xyz.(elem.nodes), ", "))): its normal is " *
+        "$(round(rad2deg(acos(clamp(abs(_plain_value(zr)), 0.0, 1.0))); sigdigits = 4))° from " *
+        "reference_normal = $(r), within 1° of perpendicular: which side is the section's top " *
+        "is undefined. Give a reference_normal that crosses this element's plane."))
+    σ = zr > 0 ? 1 : -1
+    need_axis || return (A = s.A, B = σ * s.B, D = s.D, As = s.As)
+    a = elem.material_axis
+    all(iszero, a) && throw(ArgumentError(
+        "ShellTri3 (id :$(elem.id), nodes at $(join(_fmt_xyz.(elem.nodes), ", "))): the section is not " *
+        "isotropic, so the element needs a material_axis (the global direction of the section's " *
+        "1-axis); none was given."))
+    n = (σ * z[1], σ * z[2], σ * z[3])
+    la = sqrt(a[1]^2 + a[2]^2 + a[3]^2)
+    an = (a[1] * n[1] + a[2] * n[2] + a[3] * n[3]) / la
+    abs(an) > cos(_ORIENT_MIN_ANGLE) && throw(ArgumentError(
+        "ShellTri3 (id :$(elem.id), nodes at $(join(_fmt_xyz.(elem.nodes), ", "))): material_axis = $(a) " *
+        "is $(round(rad2deg(acos(clamp(abs(_plain_value(an)), 0.0, 1.0))); sigdigits = 4))° from the " *
+        "element normal, within 1°: its projection on the element plane is undefined."))
+    m = (a[1] / la - an * n[1], a[2] / la - an * n[2], a[3] / la - an * n[3])
+    lm = sqrt(m[1]^2 + m[2]^2 + m[3]^2)
+    m = (m[1] / lm, m[2] / lm, m[3] / lm)
+    y = (n[2] * x[3] - n[3] * x[2], n[3] * x[1] - n[1] * x[3], n[1] * x[2] - n[2] * x[1])
+    c = x[1] * m[1] + x[2] * m[2] + x[3] * m[3]
+    sn = y[1] * m[1] + y[2] * m[2] + y[3] * m[3]
+    sym(M) = (M + transpose(M)) / 2
+    A = sym(_rotate_plane_stiffness(s.A, c, sn))
+    B = sym(_rotate_plane_stiffness(s.B, c, sn))
+    D = sym(_rotate_plane_stiffness(s.D, c, sn))
+    As = sym(_rotate_shear_stiffness(s.As, c, sn))
+    σ > 0 && return (A = A, B = B, D = D, As = As)
+    return (A = A .* _FLIP3, B = -(B .* _FLIP3), D = D .* _FLIP3, As = As .* _FLIP2)
+end
+
+"""The element axes (x̂, ẑ) stored by `lcs!`, as tuples."""
+_stored_axes(elem::ShellTri3) = ((elem.LCS[1][1], elem.LCS[1][2], elem.LCS[1][3]),
+                                 (elem.LCS[3][1], elem.LCS[3][2], elem.LCS[3][3]))
 
 """
     _shell_frame(X) -> (E_G, ecoords_e, Ae)
@@ -856,8 +1007,8 @@ always belong to the stiffness it solved with (register A-8 piece 4).
 function global_K!(elem::ShellTri3)
     size(elem.K) == (18, 18) || (elem.K = zeros(18, 18))
     Br, R = elem.Br, elem.R
-    Kl = _shell_local_K(elem.ecoords_e, elem.area, elem.section, elem.drilling_scale,
-                        elem.membrane_only, Br)
+    Kl = _shell_local_K(elem.ecoords_e, elem.area, _element_section(elem, _stored_axes(elem)...),
+                        elem.drilling_scale, elem.membrane_only, Br)
     _shell_K_to_global!(elem.K, Kl, R)
     # Br ← Br·R in place: R is block-diagonal with the same 3×3 rotation on all six DOF
     # triples (`_build_transformation!`), so each row's triple maps as (a₁ a₂ a₃)·T.

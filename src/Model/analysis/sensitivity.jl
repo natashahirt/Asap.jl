@@ -86,11 +86,18 @@ function _shell_seed(nt)
     return _ShellSeed(mat(:A, 3), mat(:B, 3), mat(:D, 3), mat(:As, 2), num(:m, "kg/m^2"), num(:I, "kg"))
 end
 
-"""The section stiffnesses of `el` as dual numbers carrying its shell seed `ds`: a
-NamedTuple with the fields `_shell_local_K` reads (`A`, `B`, `D`, `As`)."""
-_dual_section(el::ShellTri3, ds::_ShellSeed) = (s = el.section;
-    (A = _tangent_number.(s.A, ds.A), B = _tangent_number.(s.B, ds.B),
-     D = _tangent_number.(s.D, ds.D), As = _tangent_number.(s.As, ds.As)))
+"""The section stiffnesses of `el` as dual numbers carrying its shell seed `ds`, in the
+section's own axes: a NamedTuple with `A`, `B`, `D`, `As` and `need`, the orientation the
+section or the seed needs (`_orientation_need` of each, or-ed), so an anisotropic seed on
+an isotropic section is placed by the element's material axis too (`_element_section`)."""
+function _dual_section(el::ShellTri3, ds::_ShellSeed)
+    s = el.section
+    na, ns = _orientation_need(s)
+    sa, ss = _orientation_need(ds.A, ds.B, ds.D, ds.As)
+    return (A = _tangent_number.(s.A, ds.A), B = _tangent_number.(s.B, ds.B),
+            D = _tangent_number.(s.D, ds.D), As = _tangent_number.(s.As, ds.As),
+            need = (na || sa, ns || ss))
+end
 const _SPRING_SEED_UNITS = ("N/m", "N/m", "N/m", "N*m", "N*m", "N*m")   # per rad for 4–6
 
 """The profile part of a `TributaryLoad` seed (see [`ParameterSeed`](@ref)): d/dp of its
@@ -1358,7 +1365,8 @@ function _floor_seed_dK(st, elements::AbstractVector, s::ParameterSeed, who::Str
         dX = ntuple(a -> _seed_of(idx, nodes[tri[a]]), 3)
         dsh = get(idx.shells, el, _ZERO_SHELL_SEED)
         rel_e = [_tangent_number(rel[c, tri[a]], dX[a][c]) for c in 1:3, a in 1:3]
-        A = _tangent_number.(el.section.A, dsh.A)
+        (xe, _, ze), _, _ = _shell_axes(ntuple(a -> (rel_e[1, a], rel_e[2, a], rel_e[3, a]), 3)...)
+        A = _element_section(el, xe, ze, _dual_section(el, dsh)).A
         Kf = _floor_element_K!(st.ws, rel_e, (1, 2, 3), A, st.αF, st.e1, st.e2)
         @inbounds for b in 1:3, sb in 1:2, a in 1:3, sa in 1:2
             dKt[loc[2tri[a] - 2 + sa], loc[2tri[b] - 2 + sb]] +=

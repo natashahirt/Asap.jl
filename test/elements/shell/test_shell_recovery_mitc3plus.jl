@@ -35,7 +35,8 @@ function _rc_shell(X; t = 0.1, E = 3e10, ν = 0.2, κ = 5 / 6)
 end
 
 function _rc_composite(X, lam)
-    el = ShellTri3(_rc_nodes(X), lam)
+    nodes = _rc_nodes(X)
+    el = ShellTri3(nodes, lam; own_axes(nodes)...)
     process!(el)
     el.globalID = collect(1:18)
     return el

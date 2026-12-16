@@ -464,7 +464,11 @@ function composite_model()
     if _SECTION_API
         ply(t, θ) = (; t, E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3, θ = deg2rad(θ), ρ = 1600.0)
         lam = ShellSection([ply(0.002, 0.0), ply(0.002, 90.0), ply(0.001, 45.0)])
-        el = (nodes) -> ShellTri3(nodes, lam)
+        # ply angles from global X (material_axis, 16 Dec 2026); before it, from each
+        # element's edge 1→2
+        el = hasfield(ShellTri3, :material_axis) ?
+             (nodes) -> ShellTri3(nodes, lam; material_axis = (1.0, 0.0, 0.0)) :
+             (nodes) -> ShellTri3(nodes, lam)
     else
         ply_0 = Asap.Ply("p0", 140e9, 10e9, 5e9, 0.3, 0.002, 0.0; ρ = 1600.0)
         ply_90 = Asap.Ply("p90", 140e9, 10e9, 5e9, 0.3, 0.002, 90.0; ρ = 1600.0)

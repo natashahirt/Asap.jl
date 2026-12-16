@@ -638,8 +638,8 @@ end
                 n3 = (j+1) * (n+1) + i + 1
                 n4 = (j+1) * (n+1) + i + 2
                 
-                tri1 = ShellTri3((nodes[n1], nodes[n2], nodes[n4]), laminate)
-                tri2 = ShellTri3((nodes[n1], nodes[n4], nodes[n3]), laminate)
+                tri1 = ShellTri3((nodes[n1], nodes[n2], nodes[n4]), laminate; material_axis = (1.0, 0.0, 0.0))
+                tri2 = ShellTri3((nodes[n1], nodes[n4], nodes[n3]), laminate; material_axis = (1.0, 0.0, 0.0))
                 push!(elements, tri1, tri2)
             end
         end

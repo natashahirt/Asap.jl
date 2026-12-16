@@ -190,10 +190,11 @@ _floor_supported(::Any) = false
 _floor_type_code(::ShellTri3) = 1
 
 """Membrane stiffness A (3×3, element-local axes, N/m) and coupling B (N) of one element,
-exactly as `local_K` uses them (the section's), and whether B is negligible
-(`FLOOR_COUPLING_RTOL`)."""
+exactly as `local_K` uses them (the section placed in the element axes,
+`_element_section`), and whether B is negligible (`FLOOR_COUPLING_RTOL`)."""
 function _floor_AB(elem::ShellTri3)
-    A, B, D = elem.section.A, elem.section.B, elem.section.D
+    (x, _, z), _, _ = _shell_axes(_shell_positions(elem)...)
+    A, B, D = _element_section(elem, x, z)
     decoupled = iszero(B) || norm(B) <= FLOOR_COUPLING_RTOL * sqrt(norm(A) * norm(D))
     return A, B, decoupled
 end

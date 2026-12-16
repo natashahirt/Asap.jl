@@ -1,0 +1,33 @@
+# Named result changes between a1ac250 (Asap main, B6 audit fixes) and review/shell-section with material
+# orientation (16 Dec 2026): snapshot run base a1ac250, head = the working tree of the orientation commits.
+# 594 mismatches, 68 missing keys; rtol 1e-12: 519 within their rule, 75 beyond. 54 of the 75 are the
+# round-off leaves named in named_changes_958e73b_to_shellsection.txt (same set, same max|Δ|). The 21 below
+# are new, all in the composite block, and are the material-orientation change itself: the laminate's
+# ply angles now run from material_axis = global X (snapshot.jl composite_model) instead of each
+# element's edge 1→2. Shells 2, 4, 6, 8 (triangles (a, c, d)) had their axis on the diagonal (45°): their
+# K changes by about 0.54 normwise. Shells 3 and 7 lie on the warped surface z = 0.02xy, where X projected
+# on the element plane is not exactly edge 1→2: 6e-4 and 1e-3. Shells 1 and 5 (on y = 0, flat) do not change.
+# Displacements, reactions, resultants and modes follow from those element stiffnesses.
+#
+# leaf   max|Δ|/max|x|   rule = value
+composite/bending_moments_el2                    0.8074646009235315 rel=2.5947054741582254
+composite/membrane_forces_el2                    0.8100909073579747 rel=2.854598713650232
+composite/modal/consistent/result/K_ff           0.19000560873175543 rel=5.509090839742573
+composite/modal/consistent/result/mode_shapes    1.8094542096044275 subspace=2.5247071472685695e-7
+composite/modal/consistent/result/spectrum       0.1653952039940276 eigval=0.1653952039940276
+composite/modal/lumped/result/K_ff               0.19000560873175543 rel=5.509090839742573
+composite/modal/lumped/result/mode_shapes        0.3702602660703123 subspace=3.790850482942482e-8
+composite/modal/lumped/result/spectrum           0.19419151682767924 eigval=0.19419151682767924
+composite/static/S/nzval                         0.19000560873175545 rel=5.5090908397425755
+composite/static/compliance                      0.05543045097464935 rel=0.05543045097464935
+composite/static/nodes/2/displacement            0.048461657835064516 rel=1.0825619122764654
+composite/static/nodes/4/reaction                0.9582294904989669 rel=0.9582294904989669
+composite/static/nodes/7/reaction                1.4709650902905504 rel=1.9065716355807332
+composite/static/nodes/8/displacement            0.04827121134133374 rel=0.5957303672339722
+composite/static/nodes/9/displacement            0.05803000756403404 rel=0.28982580243666434
+composite/static/shells/2/K                      0.5401800800234244 rel=19.684559835758904
+composite/static/shells/3/K                      0.0005842253707333575 rel=0.005487233599133555
+composite/static/shells/4/K                      0.5395721363798827 rel=19.699228654465013
+composite/static/shells/6/K                      0.5403049562142235 rel=19.719842556613177
+composite/static/shells/7/K                      0.0011680512508716215 rel=0.010961653148704082
+composite/static/shells/8/K                      0.5396194887455773 rel=19.7745380374033

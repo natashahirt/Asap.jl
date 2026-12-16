@@ -93,3 +93,16 @@ function factor_events(action, getf)
             f1.generation == g0 ? Symbol[] : [:refactor]
     return kinds, v
 end
+
+"""
+    own_axes(nodes) -> (; material_axis, reference_normal)
+
+`ShellTri3` keywords that put a section's axes on the element's own axes (x along edge
+1→2, z the node-order normal): the convention before `material_axis` (16 Dec 2026), for
+element-level tests that check the kernel against the section's matrices in element axes.
+"""
+function own_axes(nodes)
+    p = [collect(Float64, nd.position) for nd in nodes]
+    x = p[2] - p[1]
+    return (; material_axis = Tuple(x), reference_normal = Tuple(cross(x, p[3] - p[1])))
+end

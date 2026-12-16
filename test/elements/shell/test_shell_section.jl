@@ -2,7 +2,7 @@
 # decision, 16 Dec 2026, `asap_audit_surface.md`), replacing ShellMaterial, Ply,
 # Laminate and CompositeShellTri3 of Asap 0.6.
 #
-# Classical laminate theory has no corpus source (register A-465): every laminate check
+# Classical laminate theory has no corpus source (register A-482): every laminate check
 # below is a closed form derived here (ENGINEERING JUDGMENT for the windows, which are
 # round-off), plus a regression anchor to the 0.6 `laminate_stiffnesses` output captured
 # at 958e73b. Pages are not cited because no book is in the corpus.
@@ -260,7 +260,7 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
         end
         # Lumped element mass: m·A/3 on translations, I·A/3 on rotations.
         X = [0.0 0.0 0.0; 1.0 0.0 0.0; 0.0 2.0 0.0]
-        el = ShellTri3(Tuple(Node(X[i, :], :free) for i in 1:3), s); process!(el)
+        el = ShellTri3(Tuple(Node(X[i, :], :free) for i in 1:3), s; material_axis = (1.0, 0.0, 0.0)); process!(el)
         Ml = Asap.local_mass(el; type = MASS_LUMPED)
         @test all(Ml[6(i - 1) + k, 6(i - 1) + k] ≈ s.m * 1.0 / 3 for i in 1:3, k in 1:3)
         @test all(Ml[6(i - 1) + k, 6(i - 1) + k] ≈ s.I * 1.0 / 3 for i in 1:3, k in 4:6)
@@ -309,10 +309,11 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
             shells = ShellTri3[]
             for i in 1:nx, j in 1:ny
                 q = (grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1])
-                # Edge 1→2 is the element x axis, the axis of the prescribed Nx and of
-                # the ply angles: along +x for the first triangle, −x for the second
-                # (the same uniaxial stress and the same cross-ply stiffness).
-                push!(shells, ShellTri3((q[1], q[2], q[3]), sec), ShellTri3((q[3], q[4], q[1]), sec))
+                # Edge 1→2 is the element x axis, the axis of the prescribed Nx: along +x
+                # for the first triangle, −x for the second (the same uniaxial stress).
+                # The ply angles follow material_axis = X.
+                push!(shells, ShellTri3((q[1], q[2], q[3]), sec; material_axis = (1.0, 0.0, 0.0)),
+                      ShellTri3((q[3], q[4], q[1]), sec; material_axis = (1.0, 0.0, 0.0)))
             end
             m = Model(vec(grid), shells, Asap.AbstractLoad[])
             process!(m)
@@ -336,7 +337,7 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
         end
         sec = ShellSection([(; t = 0.0005, θ = 0.0, ρ = 1600.0, _SS_CF...), (; t = 0.0005, θ = π / 4, ρ = 1600.0, _SS_CF...)])
         @test !iszero(sec.B)
-        el = ShellTri3(nodes, sec); process!(el)
+        el = ShellTri3(nodes, sec; material_axis = (1.0, 0.0, 0.0)); process!(el)
         @test el.K == el.K'
         λ = eigvals(Symmetric(el.K))
         @test all(λ .>= -1e-12 * λ[end])

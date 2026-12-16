@@ -86,6 +86,9 @@ the reordered operation named in the commit.
   gain the 24 `ShellTri3` keys, and every value change is round-off (element K within
   5.4e-16, amplified by the solve's conditioning), listed with the measurement in
   `named_changes_958e73b_to_shellsection.txt`; 4953 leaves, `MIN_LEAVES` 4941.
+  Material orientation (16 Dec 2026, against a1ac250): the composite laminate's ply
+  angles run from `material_axis` = X instead of each element's edge 1→2; 21 composite
+  leaves change by design, listed in `named_changes_a1ac250_to_orientation.txt`.
 - `LEAF_COUNTS` is the exact number of leaves expected in each top-level block;
   `compare.jl` requires it on both sides and names the block that differs (a dropped
   block, however small, fails). Regenerate it only when coverage changes on purpose.

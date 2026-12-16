@@ -54,6 +54,8 @@ the call site naming the unit (`ustrip(u"m", h)`).
 
 # Keyword Arguments — supports
 - `id::Symbol`: Element identifier (default: `:shell`)
+- `material_axis`, `reference_normal`: set on every triangle, as the [`ShellTri3`](@ref)
+  keywords (Material orientation there). An anisotropic section needs `material_axis`.
 - `interior_nodes::Vector{Node}`: Actual Node objects to embed in the mesh. These exact
   node objects are used (not copies), enabling true structural connectivity with frame
   elements sharing the same nodes.
@@ -119,6 +121,8 @@ function Shell(
     refinement_targets::Union{Symbol, AbstractVector} = :auto,
     region_edge_length::AbstractVector{<:Pair} = Pair{Symbol, Float64}[],
     mesh_density_warn_shortest_side_m::Union{Float64, Nothing} = nothing,
+    material_axis = nothing,
+    reference_normal = (0.0, 0.0, 1.0),
 ) where N
     nc = length(corners)
     
@@ -243,9 +247,9 @@ function Shell(
         xs = _uniform_spacing(xmin, xmax, h_far)
         ys = _uniform_spacing(ymin, ymax, h_far)
 
-        return _create_shells_from_structured(
+        return _set_orientation!(_create_shells_from_structured(
             xs, ys, corners, boundary_pts, interior_nodes, section, id,
-            edge_support_type)
+            edge_support_type), material_axis, reference_normal)
     else
         # ── Delaunay mesh: Ruppert refinement from a minimal seed ──
         # Seed: the outline, interior Nodes and constrained lines; DT.refine!
@@ -347,7 +351,7 @@ function Shell(
         end
         isempty(regions) || region_triangles(shells, regions)   # 0037 D220's assertions
         
-        return shells
+        return _set_orientation!(shells, material_axis, reference_normal)
     end
 end
 
@@ -370,6 +374,8 @@ function Shell(
     refinement_targets::Union{Symbol, AbstractVector} = :auto,
     region_edge_length::AbstractVector{<:Pair} = Pair{Symbol, Float64}[],
     mesh_density_warn_shortest_side_m::Union{Float64, Nothing} = nothing,
+    material_axis = nothing,
+    reference_normal = (0.0, 0.0, 1.0),
 ) where N
     return Shell(corners, n, section; 
         id=id, 
@@ -386,12 +392,27 @@ function Shell(
         refinement_targets=refinement_targets,
         region_edge_length=region_edge_length,
         mesh_density_warn_shortest_side_m=mesh_density_warn_shortest_side_m,
+        material_axis=material_axis,
+        reference_normal=reference_normal,
     )
+end
+
+"""Set `material_axis` and `reference_normal` (the `ShellTri3` keywords, checked the same
+way) on every shell of a new mesh; returns `shells`."""
+function _set_orientation!(shells::Vector{ShellTri3}, material_axis, reference_normal)
+    axis = material_axis === nothing ? (0.0, 0.0, 0.0) : _direction3(material_axis, "material_axis")
+    ref = _direction3(reference_normal, "reference_normal")
+    for sh in shells
+        sh.material_axis = axis
+        sh.reference_normal = ref
+    end
+    return shells
 end
 
 """
     remesh_region(chain, section; target_edge_length, min_angle, patches = ShellPatch[],
-                  constrained_lines = [], id = :shell) -> Vector{ShellTri3}
+                  constrained_lines = [], id = :shell, material_axis = nothing,
+                  reference_normal = (0.0, 0.0, 1.0)) -> Vector{ShellTri3}
 
 Triangulate the inside of a closed chain of existing `Node`s without adding a point
 on the chain: every chain segment is an edge of exactly one new triangle, so the
@@ -432,6 +453,8 @@ function remesh_region(
     regions::Vector{ShellRegion} = ShellRegion[],
     constrained_lines::Vector{Vector{NTuple{2, Float64}}} = Vector{NTuple{2, Float64}}[],
     id::Symbol = :shell,
+    material_axis = nothing,
+    reference_normal = (0.0, 0.0, 1.0),
 )
     h = Float64(target_edge_length)
     h > 0 || throw(ArgumentError("remesh_region: target_edge_length = $h m must be positive"))
@@ -521,7 +544,7 @@ function remesh_region(
     end
 
     _apply_patches!(shells, patches)
-    return shells
+    return _set_orientation!(shells, material_axis, reference_normal)
 end
 
 """

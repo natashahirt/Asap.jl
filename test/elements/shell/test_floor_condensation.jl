@@ -244,8 +244,8 @@ const _FC_TOL = 1e-9
             out = ShellTri3[]
             for i in 1:nx, j in 1:ny
                 a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
-                push!(out, ShellTri3((a, b, c), lam))
-                push!(out, ShellTri3((a, c, d), lam))
+                push!(out, ShellTri3((a, b, c), lam; material_axis = (1.0, 0.0, 0.0)))
+                push!(out, ShellTri3((a, c, d), lam; material_axis = (1.0, 0.0, 0.0)))
             end
             out
         end

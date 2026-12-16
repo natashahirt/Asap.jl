@@ -145,7 +145,8 @@ function p5_solve(mesh::P5Mesh, t; bc, q = 1.0, F_extra = nothing, κ = 5 / 6, d
     for (e, tri) in enumerate(mesh.tris)
         el = laminate === nothing ?
             ShellTri3((nodes[tri[1]], nodes[tri[2]], nodes[tri[3]]), iso_section(; t = t, E = E, ν = ν, ρ = 0.0, κ = κ); drilling_scale = drilling_scale) :
-            ShellTri3((nodes[tri[1]], nodes[tri[2]], nodes[tri[3]]), laminate; drilling_scale = drilling_scale)
+            ShellTri3((nodes[tri[1]], nodes[tri[2]], nodes[tri[3]]), laminate; drilling_scale = drilling_scale,
+                      material_axis = (1.0, 0.0, 0.0))
         Asap.process!(el)
         Ke = d === nothing ? el.K : Asap._shell_K_to_global!(zeros(18, 18), p5_local_K_d(el, d), el.R)
         g = [6(tri[a] - 1) + k for a in 1:3 for k in 1:6]
