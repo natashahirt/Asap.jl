@@ -89,7 +89,7 @@ function _kg_copy(dst, Kg::AbstractMatrix)
         copyto!(dst.nzval, Kg.nzval)
         return dst
     end
-    return SparseMatrixCSC{Float64, Int}(Kg isa SparseMatrixCSC ? copy(Kg) : sparse(Kg))
+    return Kg isa SparseMatrixCSC{Float64, Int} ? copy(Kg) : SparseMatrixCSC{Float64, Int}(sparse(Kg))
 end
 
 """
