@@ -356,44 +356,68 @@ end
 """
     local_mass(element::ShellTri3; type=MASS_LUMPED)
 
-Compute the mass matrix for a triangular shell element from its section's mass per area
-`m` (kg/m²) and rotary inertia per area `I` (kg) ([`ShellSection`](@ref)).
+Compute the mass matrix for a triangular shell element, in element axes, from its
+section's mass per area `m` (kg/m²), first mass moment `S` (kg/m) and rotary inertia `I`
+(kg) per area ([`ShellSection`](@ref)); `S` enters with the section's side
+(`_section_side`: ±S as the section's z is ± the element normal).
 
 # Mass formulations
-- `MASS_LUMPED`: m·Ae/3 on each translation and I·Ae/3 on each rotation (diagonal)
-- `MASS_CONSISTENT`: (m·Ae/12)·[2 1 1; 1 2 1; 1 1 2] per translation and the same pattern
-  with I·Ae/12 per rotation (full matrix)
-- The drilling rotation θz gets the same rotary inertia as θx, θy (as in Asap 0.6)
+- `MASS_LUMPED`: m·Ae/3 on each translation and I·Ae/3 on each rotation (diagonal when
+  S = 0), S·Ae/3 coupling u–θy and −S·Ae/3 coupling v–θx at each node
+- `MASS_CONSISTENT`: the same with the pattern (Ae/12)·[2 1 1; 1 2 1; 1 1 2] (full matrix)
+- The drilling rotation θz gets the rotary inertia about the mass centre, I − S²/m (I when
+  S = 0, the 0.6 value; see `_shell_local_mass`)
 - `MASS_CONSISTENT_NO_ROTATION` throws an `ArgumentError` (no rotational mass: M singular)
 """
 function local_mass(element::ShellTri3; type::MassMatrixType = MASS_LUMPED)
     type == MASS_CONSISTENT_NO_ROTATION && _shell_no_rotation_error(element)
     s = element.section
-    return _shell_local_mass(s.m, s.I, element.area, type)
+    return _shell_local_mass(s.m, s.I, _element_S(element, _stored_axes(element)[2], s.S),
+                             element.area, type)
 end
 
-"""
-    _shell_local_mass(m, I, A, type) -> Matrix
+"""The section's first mass moment `S` in element axes, for element normal `ẑ`: S itself
+when zero (no side needed, as for an isotropic section), else `_section_side`·S."""
+_element_S(elem::ShellTri3, z, S) = iszero(S) ? S : _section_side(elem, z) * S
 
-The 18×18 mass of a flat triangle of area `A` (m²), mass per area `m` (kg/m²) and rotary
-inertia per area `I` (kg), formulation `type` (`MASS_LUMPED` or `MASS_CONSISTENT`; the
-caller refuses `MASS_CONSISTENT_NO_ROTATION`), generic in the number type:
+"""
+    _shell_local_mass(m, I, S, A, type) -> Matrix
+
+The 18×18 mass, in element axes, of a flat triangle of area `A` (m²), mass per area `m`
+(kg/m²), rotary inertia per area `I` (kg) and first mass moment `S` (kg/m, along the
+element normal), formulation `type` (`MASS_LUMPED` or `MASS_CONSISTENT`; the caller
+refuses `MASS_CONSISTENT_NO_ROTATION`), generic in the number type:
 `local_mass(::ShellTri3)` calls it with the section's fields, the mass derivative
 (register A-14) with duals.
 
-Linear shape functions on a triangle, ∫NᵢNⱼ dA = A/12·(1 + δᵢⱼ): the translational
-inertia is m·∫NᵢNⱼ dA, the rotational I·∫NᵢNⱼ dA (consistent), each row summed onto the
-diagonal for the lumped mass (A/3 per node). For an isotropic section m = ρt and
-I = ρt³/12, the 0.6 values (there written m·t²/12).
+A point at height z above the reference surface moves u + θ × (z·ẑ), i.e.
+(u + zθy, v − zθx, w) in element axes (right-hand rotations, as `rigid_link_transformation`),
+so ∫ρ|u̇(z)|² dz = m(u̇² + v̇² + ẇ²) + 2S(u̇θ̇y − v̇θ̇x) + I(θ̇x² + θ̇y²). Linear shape functions
+on a triangle, ∫NᵢNⱼ dA = A/12·(1 + δᵢⱼ): each coefficient times ∫NᵢNⱼ dA (consistent),
+each row summed onto its node for the lumped mass (A/3 per node). The drilling rotation
+θz has no inertia in this kinematics; it gets I − S²/m, the rotary inertia about the mass
+centre (ENGINEERING JUDGMENT, register A-484: as θx, θy for S = 0, the 0.6 value, and
+independent of where the reference surface is, as a rigid offset of the same plate gives).
+For an isotropic section m = ρt, S = 0 and I = ρt³/12, the 0.6 values (there written
+m·t²/12); S = 0 gives the 0.6 matrices bitwise.
 """
-function _shell_local_mass(m, I, A, type::MassMatrixType)
-    M = zeros(float(promote_type(typeof(m), typeof(I), typeof(A))), 18, 18)
+function _shell_local_mass(m, I, S, A, type::MassMatrixType)
+    M = zeros(float(promote_type(typeof(m), typeof(I), typeof(S), typeof(A))), 18, 18)
+    Iz = iszero(S) ? I : I - S^2 / m
     if type == MASS_LUMPED
         m_node = m * A / 3.0
         I_node = I * A / 3.0
         for base in (0, 6, 12), d in 1:3
             M[base + d, base + d] = m_node        # u, v, w
             M[base + 3 + d, base + 3 + d] = I_node  # θx, θy, θz
+        end
+        if !iszero(S)
+            S_node = S * A / 3.0
+            for base in (0, 6, 12)
+                M[base + 6, base + 6] = Iz * A / 3.0
+                M[base + 1, base + 5] = M[base + 5, base + 1] = S_node     # u–θy
+                M[base + 2, base + 4] = M[base + 4, base + 2] = -S_node    # v–θx
+            end
         end
     else
         c = m * A / 12.0
@@ -402,6 +426,16 @@ function _shell_local_mass(m, I, A, type::MassMatrixType)
             w = i == j ? 2 : 1
             M[6i + d, 6j + d] = w * c
             M[6i + 3 + d, 6j + 3 + d] = w * cI
+        end
+        if !iszero(S)
+            cS = S * A / 12.0
+            cz = Iz * A / 12.0
+            for i in 0:2, j in 0:2
+                w = i == j ? 2 : 1
+                M[6i + 6, 6j + 6] = w * cz
+                M[6i + 1, 6j + 5] = M[6j + 5, 6i + 1] = w * cS       # u–θy
+                M[6i + 2, 6j + 4] = M[6j + 4, 6i + 2] = -w * cS      # v–θx
+            end
         end
     end
     return M
@@ -412,13 +446,14 @@ end
 
 Compute the shell mass matrix in global coordinates.
 
-For shell elements, the lumped mass is already in global coordinates
-(diagonal matrix). Consistent mass requires transformation.
+The lumped mass of a section without a first mass moment is diagonal with equal
+entries on each node's translations and on its rotations, so it is the same in global
+coordinates; otherwise the mass is transformed, Rᵀ M R.
 """
 function global_mass(element::ShellTri3; type::MassMatrixType = MASS_LUMPED)
     M_local = local_mass(element; type=type)
     
-    if type == MASS_LUMPED
+    if type == MASS_LUMPED && iszero(element.section.S)
         # Lumped mass is diagonal - already in global coords
         return M_local
     else
@@ -429,20 +464,22 @@ function global_mass(element::ShellTri3; type::MassMatrixType = MASS_LUMPED)
 end
 
 """
-    _shell_M_global(elem::ShellTri3, X, type, m = elem.section.m, I = elem.section.I) -> Matrix
+    _shell_M_global(elem::ShellTri3, X, type, m = elem.section.m, I = elem.section.I,
+                    S = elem.section.S) -> Matrix
 
 Global 18×18 mass of `elem` from its node coordinates `X` (3×3, row = node, m), generic
 in the number type: the steps of `global_mass` (`_shell_frame` for the axes and area, as
-`lcs!` stores them, `_shell_local_mass`, and for the consistent mass `Rᵀ M R` with
-`_build_transformation!`). `m` and `I` come from the section unless given. Dual inputs
-give dM/dp (register A-14).
+`lcs!` stores them, `_shell_local_mass` with S on the section's side, and, for the consistent mass or a
+first mass moment, `Rᵀ M R` with `_build_transformation!`). `m`, `I` and `S` come from the
+section unless given. Dual inputs give dM/dp (register A-14).
 """
 function _shell_M_global(elem::ShellTri3, X::AbstractMatrix, type::MassMatrixType,
-                         m = elem.section.m, I = elem.section.I)
+                         m = elem.section.m, I = elem.section.I, S = elem.section.S)
     type == MASS_CONSISTENT_NO_ROTATION && _shell_no_rotation_error(elem)
     E_G, _, Ae = _shell_frame(X)
-    M = _shell_local_mass(m, I, Ae, type)
-    type == MASS_LUMPED && return M
+    Se = _element_S(elem, (E_G[1, 3], E_G[2, 3], E_G[3, 3]), S)
+    M = _shell_local_mass(m, I, Se, Ae, type)
+    type == MASS_LUMPED && iszero(Se) && return M
     R = zeros(promote_type(eltype(E_G), eltype(M)), 18, 18)
     _build_transformation!(R, E_G)
     return R' * M * R

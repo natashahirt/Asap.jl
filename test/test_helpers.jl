@@ -15,7 +15,7 @@ function iso_section(; t, E, ν, ρ, κ = 5 / 6)
     s = ShellSection(; t = t, E = E, ν = ν, ρ = ρ)
     κ == 5 / 6 && return s
     kG = κ * (E / (2.0 * (1.0 + ν)))
-    return ShellSection(; A = s.A, B = s.B, D = s.D, As = [t*kG 0.0; 0.0 t*kG], m = s.m, I = s.I, t = s.t)
+    return ShellSection(; A = s.A, B = s.B, D = s.D, As = [t*kG 0.0; 0.0 t*kG], m = s.m, S = s.S, I = s.I, t = s.t)
 end
 
 """

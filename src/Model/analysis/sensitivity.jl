@@ -47,13 +47,13 @@ methods).
 =#
 
 const _FRAME_SEED_KEYS = (:E, :G, :A, :Ix, :Iy, :J, :Ay, :Az, :ρ)
-const _SHELL_SEED_KEYS = (:A, :B, :D, :As, :m, :I)
+const _SHELL_SEED_KEYS = (:A, :B, :D, :As, :m, :I, :S)
 # SI unit of each seed key (seeds are plain numbers in these units).
 const _FRAME_SEED_UNITS = ("Pa", "Pa", "m^2", "m^4", "m^4", "m^4", "m^2", "m^2", "kg/m^3")
-const _SHELL_SEED_UNITS = ("N/m", "N", "N*m", "N/m", "kg/m^2", "kg")
+const _SHELL_SEED_UNITS = ("N/m", "N", "N*m", "N/m", "kg/m^2", "kg", "kg/m")
 
 """d(section field)/dp of a `ShellTri3`'s [`ShellSection`](@ref): `A`, `B`, `D` (3×3),
-`As` (2×2), `m`, `I`, SI units of the fields (see [`ParameterSeed`](@ref))."""
+`As` (2×2), `m`, `I`, `S`, SI units of the fields (see [`ParameterSeed`](@ref))."""
 struct _ShellSeed
     A::SMatrix{3, 3, Float64, 9}
     B::SMatrix{3, 3, Float64, 9}
@@ -61,10 +61,11 @@ struct _ShellSeed
     As::SMatrix{2, 2, Float64, 4}
     m::Float64
     I::Float64
+    S::Float64
 end
 const _ZERO_SHELL_SEED = _ShellSeed(zero(SMatrix{3, 3, Float64, 9}), zero(SMatrix{3, 3, Float64, 9}),
-                                    zero(SMatrix{3, 3, Float64, 9}), zero(SMatrix{2, 2, Float64, 4}), 0.0, 0.0)
-_seed_values(s::_ShellSeed) = (s.A..., s.B..., s.D..., s.As..., s.m, s.I)
+                                    zero(SMatrix{3, 3, Float64, 9}), zero(SMatrix{2, 2, Float64, 4}), 0.0, 0.0, 0.0)
+_seed_values(s::_ShellSeed) = (s.A..., s.B..., s.D..., s.As..., s.m, s.I, s.S)
 
 """A shell seed: a NamedTuple with keys from `_SHELL_SEED_KEYS` (missing keys are zero);
 matrices of the field's size, symmetric like the field, plain SI numbers."""
@@ -83,7 +84,8 @@ function _shell_seed(nt)
         return SMatrix{n, n, Float64, n * n}(M)
     end
     num(k, u) = haskey(nt, k) ? _si_number(nt[k], "ParameterSeed shell seed :$k", u) : 0.0
-    return _ShellSeed(mat(:A, 3), mat(:B, 3), mat(:D, 3), mat(:As, 2), num(:m, "kg/m^2"), num(:I, "kg"))
+    return _ShellSeed(mat(:A, 3), mat(:B, 3), mat(:D, 3), mat(:As, 2), num(:m, "kg/m^2"), num(:I, "kg"),
+                      num(:S, "kg/m"))
 end
 
 """The section stiffnesses of `el` as dual numbers carrying its shell seed `ds`, in the
@@ -130,17 +132,17 @@ call site, naming the unit, e.g. `ustrip(u"Pa", 1u"GPa")`).
   only (Asap makes no self-weight load), so it moves modal outputs and nothing static. Seeded per element (not per `Section`: `Section`
   is immutable, so equal sections are indistinguishable); a section group is a list of
   its elements. `G` is a separate property: seeding `E` does not move `G`.
-- `shells`: `shell => (; A = …, B = …, D = …, As = …, m = …, I = …)` for `ShellTri3`
+- `shells`: `shell => (; A = …, B = …, D = …, As = …, m = …, I = …, S = …)` for `ShellTri3`
   elements: d(field)/dp of the element's [`ShellSection`](@ref), any subset of the keys
   (a missing key is zero): symmetric 3×3 matrices for `A` (N/m), `B` (N) and `D` (N·m),
-  a symmetric 2×2 for `As` (N/m), and numbers for `m` (kg/m²) and `I` (kg), which enter
-  the mass only (a superimposed dead load carried as added mass is the `m` seed, Q3).
+  a symmetric 2×2 for `As` (N/m), and numbers for `m` (kg/m²), `I` (kg) and `S` (kg/m,
+  the first mass moment), which enter the mass only (a superimposed dead load carried as added mass is the `m` seed, Q3).
   Seeded per element, like frames. For the thickness t of an isotropic section
   (A, As, m ∝ t; D, I ∝ t³) the seed for dt is `A = A/t·dt, D = 3D/t·dt, As = As/t·dt,
-  m = m/t·dt, I = 3I/t·dt`; for its modulus E (A, D, As ∝ E at fixed ν),
+  m = m/t·dt, I = 3I/t·dt` (S = 0 stays 0); for its modulus E (A, D, As ∝ E at fixed ν),
   `A = A/E·dE, D = D/E·dE, As = As/E·dE`. The thickness `t` itself is not a seed key:
   no derivative path reads `section.t` (the element's K, resultant rows and mass read
-  only A, B, D, As, m and I; `t` enters only `stress` = N/t and `volume`, which have no
+  only A, B, D, As, m, I and S; `t` enters only `stress` = N/t and `volume`, which have no
   tangent). A derivative path that comes to read `t` (a stress demand, say) must add the
   key and its FD test, since dt would otherwise be silently zero. A slab self-weight is
   the caller's load: seed its `AreaLoad` pressure (−ρ·g·dt) alongside.

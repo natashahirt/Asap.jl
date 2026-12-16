@@ -259,7 +259,7 @@ function _shell(nodes, t, E, ν; ρ, κ = nothing, kw...)
     s = ShellSection(; t = t, E = E, ν = ν, ρ = ρ)
     if κ !== nothing
         kG = κ * (E / (2.0 * (1.0 + ν)))
-        s = ShellSection(; A = s.A, B = s.B, D = s.D, As = [t*kG 0.0; 0.0 t*kG], m = s.m, I = s.I, t = s.t)
+        s = ShellSection(; A = s.A, B = s.B, D = s.D, As = [t*kG 0.0; 0.0 t*kG], m = s.m, S = s.S, I = s.I, t = s.t)
     end
     return ShellTri3(nodes, s; kw...)
 end
@@ -270,7 +270,7 @@ _shell_A11(el) = _SECTION_API ? el.section.A[1, 1] : el.thickness * (el.E / (1.0
 function _membrane_copy(e)
     _SECTION_API || return ShellTri3(e.nodes, e.thickness * u"m", e.E * u"Pa", e.ν; membrane_only = true, ρ = 0.0)
     s = e.section
-    return ShellTri3(e.nodes, ShellSection(; A = s.A, B = s.B, D = s.D, As = s.As, m = 0.0, I = 0.0, t = s.t);
+    return ShellTri3(e.nodes, ShellSection(; A = s.A, B = s.B, D = s.D, As = s.As, m = 0.0, S = 0.0, I = 0.0, t = s.t);
                      membrane_only = true)
 end
 """A shell seed given as d(thickness), d(E) of an isotropic shell: on the new API the

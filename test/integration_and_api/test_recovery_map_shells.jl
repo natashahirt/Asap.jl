@@ -216,7 +216,7 @@ end
         # a map built now is the same map.
         for el in m.shell_elements
             s = el.section; k = 0.25 / s.t   # t = 0.25: the isotropic scaling of each field
-            el.section = ShellSection(; A = k .* s.A, B = s.B, D = k^3 .* s.D, As = k .* s.As, m = k * s.m, I = k^3 * s.I, t = 0.25)
+            el.section = ShellSection(; A = k .* s.A, B = s.B, D = k^3 .* s.D, As = k .* s.As, m = k * s.m, S = s.S, I = k^3 * s.I, t = 0.25)
         end
         @test recovery_map(m, f, rows, basis).R == rm.R
         @test demands!(zeros(length(rows), 4), rm, f, U) == D

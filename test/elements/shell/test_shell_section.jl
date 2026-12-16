@@ -11,6 +11,7 @@ using Test
 using Asap
 using LinearAlgebra
 using Unitful
+using ForwardDiff
 
 """The message of the ArgumentError `f()` throws (`nothing` if it does not throw one)."""
 _ss_msg(f) = try f(); nothing catch e; e isa ArgumentError ? e.msg : nothing end
@@ -45,7 +46,7 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
         @test _ss_throws(() -> ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0, κ = 0.8), "match no constructor")
 
         s = iso()
-        direct(; kw...) = ShellSection(; merge((; A = s.A, B = s.B, D = s.D, As = s.As, m = s.m, I = s.I, t = s.t), kw)...)
+        direct(; kw...) = ShellSection(; merge((; A = s.A, B = s.B, D = s.D, As = s.As, m = s.m, S = s.S, I = s.I, t = s.t), kw)...)
         @test direct() == s
         @test _ss_throws(() -> direct(A = zeros(2, 2)), "A must be a 3×3")
         @test _ss_throws(() -> direct(As = zeros(3, 3)), "As must be a 2×2")
@@ -79,7 +80,7 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
     @testset "direct ≡ isotropic (bitwise)" begin
         s = ShellSection(; t = 0.18, E = 31e9, ν = 0.2, ρ = 2400.0)
         d = ShellSection(; A = Matrix(s.A), B = Matrix(s.B), D = Matrix(s.D), As = Matrix(s.As),
-                         m = s.m, I = s.I, t = s.t)
+                         m = s.m, S = s.S, I = s.I, t = s.t)
         @test d === s
         X = [0.0 0.0 0.0; 1.3 0.2 0.1; 0.4 1.1 -0.2]
         el(sec) = (e = ShellTri3(Tuple(Node(X[i, :], :free) for i in 1:3), sec); process!(e); e)
@@ -239,15 +240,17 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
     # Mass per area and rotary inertia, by hand: plies t = 2, 2, 1 mm, ρ = 1600, 1500,
     # 1700 kg/m³, z = −2.5, −0.5, 1.5, 2.5 mm: m = 3.2 + 3.0 + 1.7 = 7.9 kg/m²;
     # I = Σρ(zₜ³ − z_b³)/3 = (1600·1.55e-8 + 1500·3.5e-9 + 1700·1.225e-8)/3
-    #   = 1.6958333…e-5 kg. Window 1e-14.
+    #   = 1.6958333…e-5 kg; S = Σρ(zₜ² − z_b²)/2 = (1600·(−6) + 1500·2 + 1700·4)·1e-6/2
+    #   = 1.0e-4 kg/m. Window 1e-14 (S: 1e-12, a sum of terms 96× larger).
     # -------------------------------------------------------------------------
-    @testset "m = Σρt, I = Σρ∫z² dz (hand)" begin
+    @testset "m = Σρt, S = Σρ∫z dz, I = Σρ∫z² dz (hand)" begin
         cf = (; E1 = 1.4e11, E2 = 1.0e10, G12 = 5.0e9, ν12 = 0.3, G13 = 4.0e9, G23 = 3.0e9)
         s = ShellSection([(; t = 0.002, θ = 0.0, ρ = 1600.0, cf...), (; t = 0.002, θ = π / 2, ρ = 1500.0, cf...),
                           (; t = 0.001, θ = π / 4, ρ = 1700.0, cf...)])
         @test s.m ≈ 7.9 rtol = 1e-14
         @test s.I ≈ (1600 * 1.55e-8 + 1500 * 3.5e-9 + 1700 * 1.225e-8) / 3 rtol = 1e-14
         @test s.I ≈ 1.6958333333333333e-5 rtol = 1e-14
+        @test s.S ≈ 1.0e-4 rtol = 1e-12
         # Proof 2 anchor: this stack through Asap 0.6 `laminate_stiffnesses` /
         # `laminate_transverse_shear_stiffness` at 958e73b (captured, 17 digits). 0.6 did not
         # symmetrise; the new sums do, so the window is round-off, 1e-14 relative.
@@ -258,12 +261,18 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
         for (M, R) in ((s.A, A06), (s.B, B06), (s.D, D06), (s.As, As06))
             @test norm(M - R) <= 1e-14 * norm(R)
         end
-        # Lumped element mass: m·A/3 on translations, I·A/3 on rotations.
+        # Lumped element mass, in element axes.
         X = [0.0 0.0 0.0; 1.0 0.0 0.0; 0.0 2.0 0.0]
         el = ShellTri3(Tuple(Node(X[i, :], :free) for i in 1:3), s; material_axis = (1.0, 0.0, 0.0)); process!(el)
+        # Area 1: m/3 on translations, I/3 on θx, θy, (I − S²/m)/3 on θz, S/3 on u–θy and
+        # −S/3 on v–θx; nothing between nodes.
         Ml = Asap.local_mass(el; type = MASS_LUMPED)
-        @test all(Ml[6(i - 1) + k, 6(i - 1) + k] ≈ s.m * 1.0 / 3 for i in 1:3, k in 1:3)
-        @test all(Ml[6(i - 1) + k, 6(i - 1) + k] ≈ s.I * 1.0 / 3 for i in 1:3, k in 4:6)
+        Mn = zeros(6, 6)
+        for k in 1:3; Mn[k, k] = s.m / 3; end
+        Mn[4, 4] = Mn[5, 5] = s.I / 3; Mn[6, 6] = (s.I - s.S^2 / s.m) / 3
+        Mn[1, 5] = Mn[5, 1] = s.S / 3; Mn[2, 4] = Mn[4, 2] = -s.S / 3
+        @test norm(Ml - kron(Matrix(1.0I, 3, 3), Mn)) <= 1e-14 * norm(Mn)
+        @test el.M ≈ Asap.global_mass(el; type = MASS_LUMPED) rtol = 1e-15   # process! stores it
     end
 
     @testset "0.6 anchor: Kaw-type stack with offset" begin
@@ -347,5 +356,100 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
         @test _ss_throws(() -> ShellTri3(nodes, sec; membrane_only = true), "membrane_only")
         nf = Asap.nodal_forces(AreaLoad(el, 5000.0; direction = (0.0, 0.0, -1.0)))
         @test sum(f[2][3] for f in nf) ≈ -5000.0 * el.area rtol = 1e-12
+    end
+
+    # -------------------------------------------------------------------------
+    # First mass moment S = ∫ρz dz (register A-483, 16 Dec 2026). Oracle: the same plate
+    # written as its mid-plane (S = 0) tied to the reference-surface nodes by rigid links,
+    # u_slave = u_master + θ × r (`rigid_link_transformation`): the element mass must be
+    # Tᵀ M₀ T exactly, lumped and consistent, on a tilted triangle and on both sides.
+    # -------------------------------------------------------------------------
+    @testset "first mass moment S: hand, rigid-link oracle, symmetric bitwise, seed vs FD" begin
+        ply = (; t = 0.2, E1 = 30e9, E2 = 12e9, G12 = 5e9, ν12 = 0.25, θ = 0.3, ρ = 2400.0)
+        e = 0.15
+        so, s0 = ShellSection([ply]; offset = e), ShellSection([ply])
+        # Hand: the reference surface e above the mid-plane puts the mass e below it.
+        @test so.S ≈ -s0.m * e rtol = 1e-14
+        @test so.I ≈ s0.I + s0.m * e^2 rtol = 1e-14
+        @test s0.S === 0.0 && ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 2400.0).S === 0.0
+        # direct constructor: S is required, S² ≤ m·I, plain SI only
+        d(; kw...) = ShellSection(; merge((; A = so.A, B = so.B, D = so.D, As = so.As, m = so.m, S = so.S, I = so.I, t = so.t), kw)...)
+        @test d() == so
+        @test _ss_throws(() -> ShellSection(; A = so.A, B = so.B, D = so.D, As = so.As, m = so.m, I = so.I, t = so.t), "match no constructor")
+        @test _ss_throws(() -> d(S = 1.01 * sqrt(so.m * so.I)), "exceeds m·I")
+        @test _ss_throws(() -> d(S = -72.0u"kg/m"), "plain number")
+        @test _ss_throws(() -> d(S = NaN), "finite")
+
+        # tilted triangle; n = the section's z (σẑ), the mid-plane at −e·n
+        X = [0.1 0.2 0.0; 1.4 0.4 0.5; 0.3 1.1 0.9]
+        z = normalize(cross(X[2, :] - X[1, :], X[3, :] - X[1, :]))
+        for (ref, σ) in ((Tuple(z .+ [0.1, 0.0, 0.0]), 1), (Tuple(-z), -1))
+            ax = (1.0, 0.0, 0.0)
+            el = ShellTri3(Tuple(Node(X[i, :], :free) for i in 1:3), so; material_axis = ax, reference_normal = ref)
+            el0 = ShellTri3(Tuple(Node(X[i, :] .- e * σ .* z, :free) for i in 1:3), s0; material_axis = ax, reference_normal = ref)
+            process!(el); process!(el0)
+            T = zeros(18, 18)
+            for i in 1:3
+                T[(6i - 5):(6i), (6i - 5):(6i)] = rigid_link_transformation(el.nodes[i], el0.nodes[i])
+            end
+            for type in (MASS_LUMPED, MASS_CONSISTENT)
+                M, M0 = global_mass(el; type = type), T' * global_mass(el0; type = type) * T
+                @test norm(M - M0) <= 1e-14 * norm(M0)
+            end
+            @test el.M == global_mass(el; type = MASS_LUMPED)
+            # the side matters: the section's mass on the other side is a different matrix
+            elr = ShellTri3(Tuple(Node(X[i, :], :free) for i in 1:3), so; material_axis = ax, reference_normal = Tuple(-σ .* z))
+            process!(elr)
+            @test norm(global_mass(elr; type = MASS_CONSISTENT) - global_mass(el; type = MASS_CONSISTENT)) > 1e-3 * norm(global_mass(el; type = MASS_CONSISTENT))
+        end
+
+        # A stack symmetric about the reference surface: S = 0 exactly, and the mass is the
+        # 0.6 one bitwise: m·A/3, I·A/3 (lumped), (A/12)·[2 1 1; 1 2 1; 1 1 2]·m, ·I.
+        cf = (; E1 = 1.4e11, E2 = 1.0e10, G12 = 5.0e9, ν12 = 0.3, ρ = 1600.0)
+        ss = ShellSection([(; t = 0.00137, θ = deg2rad(a), cf...) for a in (0, 45, -45, 90, -45, 45, 0)])
+        @test ss.S === 0.0
+        el = ShellTri3(Tuple(Node(X[i, :], :free) for i in 1:3), ss; material_axis = (1.0, 0.0, 0.0)); process!(el)
+        A = el.area
+        L = zeros(18, 18); C = zeros(18, 18)
+        for b in (0, 6, 12), k in 1:3
+            L[b + k, b + k] = ss.m * A / 3.0; L[b + 3 + k, b + 3 + k] = ss.I * A / 3.0
+        end
+        for i in 0:2, j in 0:2, k in 1:3
+            w = i == j ? 2 : 1
+            C[6i + k, 6j + k] = w * (ss.m * A / 12.0); C[6i + 3 + k, 6j + 3 + k] = w * (ss.I * A / 12.0)
+        end
+        @test local_mass(el; type = MASS_LUMPED) == L
+        @test local_mass(el; type = MASS_CONSISTENT) == C
+        @test global_mass(el; type = MASS_LUMPED) == L
+
+        # Seed: d/d(offset) of the offset ply (B = −e·A, D = D₀ + e²A, S = −m·e,
+        # I = I₀ + m·e²: dB = −A, dD = 2eA, dS = −m, dI = 2me) against a central FD of the
+        # rebuilt model's first eigenvalues; without dS the match breaks.
+        function plate(off)
+            g = [Node([0.5 * (i - 1), 0.4 * (j - 1), 0.0], i == 1 ? :fixed : :free) for i in 1:5, j in 1:4]
+            sec = ShellSection([ply]; offset = off)
+            shs = ShellTri3[]
+            for i in 1:4, j in 1:3
+                a, b, c, dd = g[i, j], g[i + 1, j], g[i + 1, j + 1], g[i, j + 1]
+                push!(shs, ShellTri3((a, b, c), sec; material_axis = (1.0, 0.0, 0.0)),
+                      ShellTri3((a, c, dd), sec; material_axis = (1.0, 0.0, 0.0)))
+            end
+            mdl = Model(vec(g), shs, Asap.AbstractLoad[NodeForce(g[end, end], [0.0, 0.0, -1.0])])
+            solve!(mdl)
+            return mdl, shs
+        end
+        m, sh = plate(e)
+        A0 = s0.A
+        full = ParameterSeed(shells = [x => (; B = -A0, D = 2e .* A0, S = -s0.m, I = 2e * s0.m) for x in sh])
+        noS = ParameterSeed(shells = [x => (; B = -A0, D = 2e .* A0, I = 2e * s0.m) for x in sh])
+        h = 1e-6
+        for type in (MASS_CONSISTENT, MASS_LUMPED)
+            r = modal_analysis(m; n_modes = 4, mass_type = type)
+            dλ = modal_tangent(m, r, 1:3, [full, noS])
+            λ(off) = modal_analysis(plate(off)[1]; n_modes = 4, mass_type = type).omegas[1:3] .^ 2
+            fd = (λ(e + h) .- λ(e - h)) ./ (2h)
+            @test norm(dλ[:, 1] - fd) <= 1e-6 * norm(fd)
+            @test norm(dλ[:, 2] - fd) > 1e-2 * norm(fd)
+        end
     end
 end

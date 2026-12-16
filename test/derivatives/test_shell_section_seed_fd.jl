@@ -10,7 +10,7 @@ one of the loads, as a `loads` seed on that `AreaLoad`: p = −ρ·g·t, so dp/d
 Each tangent here is checked against a central difference of the whole model rebuilt
 at t ± h (section and self-weight load rebuilt), so a dependence on t that the seed
 misses would show. `ShellTri3` reads only A, B, D, As (stiffness, resultant rows) and
-m, I (mass); `t` only in `stress` and `volume`, which have no tangent.
+m, S, I (mass); `t` only in `stress` and `volume`, which have no tangent.
 
 Model: cantilever plate 2.0 × 1.5 m on an 8 × 6 grid (h_e = 0.25 m), t = 0.25 m, so
 h_e/t = 1 and transverse shear is a large part of the deflection (thick-plate regime;

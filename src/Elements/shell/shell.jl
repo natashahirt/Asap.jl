@@ -57,7 +57,7 @@ Suitable for flat or nearly-flat shell structures, plates, and slabs.
 
 # Arguments
 - `nodes::NTuple{3, Node}`: Three corner nodes (counter-clockwise order defines +Z normal)
-- `section::ShellSection`: the resultant stiffnesses A, B, D, As and inertias m, I
+- `section::ShellSection`: the resultant stiffnesses A, B, D, As and inertias m, S, I
   ([`ShellSection`](@ref): isotropic, ply stack or direct). The element reads nothing
   else; move it to another section by assigning `elem.section`.
 
@@ -95,7 +95,7 @@ numbers, so coordinate derivatives include them).
 An isotropic section with B = 0 (within `_ORIENT_RTOL` of its own scale) is the same in
 every axis and on both sides: it needs neither keyword and is used as is. An isotropic
 section with B ≠ 0 (an offset stack of isotropic plies) needs only the side: B is
-multiplied by ±1. Any other section needs `material_axis`. Assembly throws, naming the
+multiplied by ±1; so does the first mass moment S in the mass (`local_mass`). Any other section needs `material_axis`. Assembly throws, naming the
 element, when the section needs an axis and has none, when the axis is within 1° of the
 oriented normal (the angle is reported), and when the element normal is within 1° of
 perpendicular to `reference_normal` (the side is undefined). Resultants (`Br`, internal
@@ -147,7 +147,7 @@ mutable struct ShellTri3 <: ShellElement
     area::Float64               # [m²]
     K::Matrix{Float64}          # 18×18 global stiffness
     Br::Matrix{Float64}         # 8×18 centroid resultants from the global u_e, built with K (global_K!)
-    M::Matrix{Float64}          # 18×18 lumped mass (diagonal)
+    M::Matrix{Float64}          # 18×18 lumped mass, global (diagonal unless section.S ≠ 0)
     R::Matrix{Float64}          # 18×18 transformation GCS→LCS
     LCS::Vector{Vector{Float64}}  # Local axes [x̂, ŷ, ẑ] in GCS
     ecoords_e::Matrix{Float64}  # Node coords in element frame (3×2)
@@ -844,14 +844,7 @@ Throws (naming the element) as listed in [`ShellTri3`](@ref).
 function _element_section(elem::ShellTri3, x, z, s = elem.section)
     need_axis, need_side = _orientation_need(s)
     need_side || return (A = s.A, B = s.B, D = s.D, As = s.As)
-    r = elem.reference_normal
-    zr = (z[1] * r[1] + z[2] * r[2] + z[3] * r[3]) / sqrt(r[1]^2 + r[2]^2 + r[3]^2)
-    abs(zr) < sin(_ORIENT_MIN_ANGLE) && throw(ArgumentError(
-        "ShellTri3 (id :$(elem.id), nodes at $(join(_fmt_xyz.(elem.nodes), ", "))): its normal is " *
-        "$(round(rad2deg(acos(clamp(abs(_plain_value(zr)), 0.0, 1.0))); sigdigits = 4))° from " *
-        "reference_normal = $(r), within 1° of perpendicular: which side is the section's top " *
-        "is undefined. Give a reference_normal that crosses this element's plane."))
-    σ = zr > 0 ? 1 : -1
+    σ = _section_side(elem, z)
     need_axis || return (A = s.A, B = σ * s.B, D = s.D, As = s.As)
     a = elem.material_axis
     all(iszero, a) && throw(ArgumentError(
@@ -878,6 +871,24 @@ function _element_section(elem::ShellTri3, x, z, s = elem.section)
     As = sym(_rotate_shear_stiffness(s.As, c, sn))
     σ > 0 && return (A = A, B = B, D = D, As = As)
     return (A = A .* _FLIP3, B = -(B .* _FLIP3), D = D .* _FLIP3, As = As .* _FLIP2)
+end
+
+"""
+    _section_side(elem::ShellTri3, ẑ) -> ±1
+
+σ = sign(ẑ·r), r = `reference_normal`: +1 where the section's z is the element normal `ẑ`
+(unit, global, any number type), −1 where it is −ẑ. Throws, naming the element, when ẑ
+is within 1° of perpendicular to r (the side is undefined).
+"""
+function _section_side(elem::ShellTri3, z)
+    r = elem.reference_normal
+    zr = (z[1] * r[1] + z[2] * r[2] + z[3] * r[3]) / sqrt(r[1]^2 + r[2]^2 + r[3]^2)
+    abs(zr) < sin(_ORIENT_MIN_ANGLE) && throw(ArgumentError(
+        "ShellTri3 (id :$(elem.id), nodes at $(join(_fmt_xyz.(elem.nodes), ", "))): its normal is " *
+        "$(round(rad2deg(acos(clamp(abs(_plain_value(zr)), 0.0, 1.0))); sigdigits = 4))° from " *
+        "reference_normal = $(r), within 1° of perpendicular: which side is the section's top " *
+        "is undefined. Give a reference_normal that crosses this element's plane."))
+    return zr > 0 ? 1 : -1
 end
 
 """The element axes (x̂, ẑ) stored by `lcs!`, as tuples."""
@@ -1033,9 +1044,12 @@ function process!(elem::ShellTri3)
     global_K!(elem)
     
     # Lumped mass matrix (if the section has mass): m·Ae/3 on each translation and
-    # I·Ae/3 on each rotation (`_shell_local_mass`, lumped).
+    # I·Ae/3 on each rotation (`_shell_local_mass`, lumped); a first mass moment couples
+    # them, and that mass is not diagonal, so it is `global_mass`'s.
     sec = elem.section
-    if sec.m > 0.0
+    if !iszero(sec.S)
+        elem.M .= global_mass(elem; type = MASS_LUMPED)
+    elseif sec.m > 0.0
         mass_per_node = sec.m * elem.area / 3.0
         rot_inertia = sec.I * elem.area / 3.0
         fill!(elem.M, 0.0)

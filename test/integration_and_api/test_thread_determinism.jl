@@ -61,7 +61,7 @@ refactor!(f, m)
 write(io, m.S.nzval, solve(f, load_matrix(m, f, basis)))
 s7 = shells[7].section   # t × 1.1, the isotropic scaling of each field
 shells[7].section = ShellSection(; A = 1.1 .* s7.A, B = s7.B, D = 1.1^3 .* s7.D, As = 1.1 .* s7.As,
-                                  m = 1.1 * s7.m, I = 1.1^3 * s7.I, t = 1.1 * s7.t)
+                                  m = 1.1 * s7.m, S = s7.S, I = 1.1^3 * s7.I, t = 1.1 * s7.t)
 els[4].section = Section(0.03, 200e9, 77e9, 4e-4, 2e-4, 1e-4, 7850.0)
 update!(m; values_only = true)
 refactor!(f, m)

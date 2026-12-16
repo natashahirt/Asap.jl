@@ -130,7 +130,7 @@ end
 
 dM_e/dp of an element's global mass (formulation `type`), from one dual evaluation of the
 generic mass kernel (`_frame_M_global`, `_shell_M_global`) at its dual end positions,
-section and density (frames: A, Ix, Iy, J, ρ; shells: the section's m and I). E, G, Ay, Az do not
+section and density (frames: A, Ix, Iy, J, ρ; shells: the section's m, I and S). E, G, Ay, Az do not
 enter the mass; a `Spring` has none.
 """
 function _dM_element(el::Element, idx::_SeedIndex, type::MassMatrixType)
@@ -146,7 +146,7 @@ end
 function _dM_element(el::ShellTri3, idx::_SeedIndex, type::MassMatrixType)
     ds = get(idx.shells, el, _ZERO_SHELL_SEED)
     Md = _shell_M_global(el, _shell_dual_coords(el, idx), type, _tangent_number(el.section.m, ds.m),
-                         _tangent_number(el.section.I, ds.I))
+                         _tangent_number(el.section.I, ds.I), _tangent_number(el.section.S, ds.S))
     return _tangent_part.(Md)
 end
 
