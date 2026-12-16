@@ -259,6 +259,13 @@
       "min_ns": 6.933834e6,
       "run_spread_pct": 3.7
     },
+    "mesh/Shell(U-8 floor, strips + region sizes)": {
+      "allocs": 1674105,
+      "median_ns": 2.51910709e8,
+      "memory_bytes": 4.43359936e8,
+      "min_ns": 2.29575916e8,
+      "run_spread_pct": 5.9
+    },
     "mesh/Shell(U-8 floor)": {
       "allocs": 1522245,
       "median_ns": 2.54862958e8,

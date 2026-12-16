@@ -20,6 +20,8 @@ const CONFIRM_RERUNS = 2      # a time failure must repeat on every re-run
 # run-to-run range seen, which growth must exceed to fail.
 const ALLOC_JITTER = Dict("derivatives/displacement_tangent(10)" => 6,
                           "modal/modal_tangent(1:3, 5)" => 8,
+                          "mesh/Shell(U-8 floor)" => 3,                          # 1522245–1522248 on identical code (B2 merge, 15 Dec 2026)
+                          "mesh/Shell(U-8 floor, strips + region sizes)" => 4,   # 1674101–1674105 on identical code
                           "nonlinear/buckling_tangent(1, 5)" => 4,
                           "nonlinear/pdelta_tangent(5)" => 2)
 const BASELINE = joinpath(@__DIR__, "baseline.json")
