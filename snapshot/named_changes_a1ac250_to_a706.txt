@@ -1,0 +1,13 @@
+# Named result changes between a1ac250 (Asap main) and review/shell-section with A-705 (shell recovery
+# refuses an element outside the model) and A-706 (drilling penalty invariant to the reference
+# surface), 16 Dec 2026: snapshot run base a1ac250, head f5e46bb (same tree as 870a6fe; ids renumbered
+# in comments only). 637 mismatches, 68 missing keys; rtol 1e-12: 269 within their rule, 368 beyond.
+# The 366 leaves of named_changes_a1ac250_to_a497.txt and _to_orientation.txt are still beyond (same
+# set, beyond-set diff against the 80e2374 run is empty). A-705 changes no leaf. A-706 touches only
+# coupled (B != 0) sections, so only the composite model (unsymmetric 0/90/45 laminate, 2x2 bays)
+# moves; every other leaf has the same value as the 80e2374 run to the printed digits. On the
+# composite, element K changes by 5e-6 of max|K| and the results by up to 4e-4 relative (compliance
+# against base 0.05543 -> 0.05508; consistent omegas 0.05905 -> 0.05910; lumped 0.06917 -> 0.06898).
+# The 2 leaves below were within rtol and are now beyond, by A-706 design:
+composite/static/shells/1/K
+composite/static/shells/5/K
