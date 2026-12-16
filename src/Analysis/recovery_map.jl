@@ -262,7 +262,7 @@ Throws `ArgumentError`, naming the row or load: `f` not usable with `model` (as
 `load_matrix`), a condensation's internal factor, a basis load not of `model`, an unknown
 quantity, a target, `k` or `ξ` out of range, a reaction row on an unrestrained DOF, a
 member row on an element that is not an `Element` or has axial offsets, a shell row on an
-element that is not a `ShellTri3` (`CompositeShellTri3` rows wait for A-20), `:cut` rows on
+element that is not a `ShellTri3`, `:cut` rows on
 a factor whose `K_G` is not `assemble_geometric_stiffness(model)` (above), and a cut
 whose side has an off-cut node on one of the factor's rigid links.
 """
@@ -391,7 +391,7 @@ function _check_row(model::Model, f::StiffnessFactor, row::RecoveryRow, r::Int, 
     elseif q in _SHELL_ROWS
         els = model.shell_elements
         1 <= t <= length(els) || bad("shell element index outside 1:$(length(els)).")
-        els[t] isa ShellTri3 || bad("the element is not a ShellTri3; laminate rows wait for A-20.")
+        els[t] isa ShellTri3 || bad("the element is not a ShellTri3.")
         k == 0 || k == 1 || bad("k must be 0 (element axes) or 1 (plan axes) for a shell row.")
         ξ == 0.0 || bad("ξ must be 0.0 for a shell row (centroid).")
         return nothing
