@@ -82,7 +82,7 @@ function _rc_closure(m, cut, c, D, restrained, basis)
     worst = 0.0
     for j in eachindex(basis)
         F = zeros(3); M = zeros(3)
-        for load in basis[j], s in load.shells
+        for load in basis[j], s in (load isa AreaLoad ? load.shells : ())
             findfirst(x -> x === s, m.shell_elements) in cut.elements || continue
             for nd in s.nodes
                 f = load.pressure * s.area / 3 .* collect(load.direction)
@@ -170,6 +170,32 @@ end
             short = ShellCut(seam.nodes, deleteat!(copy(seam.elements), far), seam.origin, seam.axis)
             @test_throws "does not separate the side" _rc_demands(m, [short], basis)
         end
+    end
+
+    @testset "R6 a model with frame elements" begin
+        # Shell element ids follow the frame elements' (make_ids!), so a load term that
+        # indexed shell_elements by elementID found no side shell and dropped the side's
+        # load share at the cut nodes, silently (the rows missed their free body by
+        # 3.9 kN of 20.8 kN here). A column under the slab at the seam's node (3, 2).
+        regions = _rc_regions()
+        corners = [Node([p[1], p[2], 0.0], :pinned) for p in _RC_RECT]
+        col = Node([3.0, 2.0, 0.0], :free)
+        base = Node([3.0, 2.0, -3.0], :fixed)
+        shells = Shell(corners, _RC_SEC; edge_support_type = :pinned, target_edge_length = 0.5,
+                       interior_nodes = [col], regions)
+        colsec = Section(0.09, 30e9, 12.5e9, 6.75e-4, 6.75e-4, 1.1e-3, 0.0)   # 0.3 m square
+        m = Model([base], [Element(base, col, colsec)], shells, AbstractLoad[])
+        process!(m)
+        @test m.shell_elements[1].elementID == 2
+        tri = region_triangles(shells, regions)
+        seam = region_cut(m, shells, regions, tri, :L, [2])
+        seam_r = region_cut(m, shells, regions, tri, :R, [4])
+        @test findfirst(x -> x === col, m.nodes) in seam.nodes
+        basis = [AbstractLoad[AreaLoad(shells, 5.0e3), NodeForce(col, [5e4, 2e4, 0.0])],
+                 AbstractLoad[AreaLoad(filter(s -> _rc_centroid(s)[1] > 4.0, shells), 2.0e3)]]
+        D, restrained = _rc_demands(m, [seam, seam_r], basis)
+        @test _rc_closure(m, seam, 1, D, restrained, basis) <= _RC_TOL
+        @test _rc_closure(m, seam_r, 2, D, restrained, basis) <= _RC_TOL
     end
 
     @testset "R4 refusals name the region" begin

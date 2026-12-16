@@ -552,7 +552,7 @@ function _cut_area_load(load::AreaLoad, shells::Vector{S}, k::Int, model::Model,
     ne = length(model.shell_elements)
     s = 0.0
     for shell in shells
-        e = shell.elementID
+        e = shell.elementID - model.nFrameElements          # shell ids follow the frames'
         (1 <= e <= ne && fr.side[e] && model.shell_elements[e] === shell) || continue
         F = _shell_node_force(load.pressure, shell.area, load.direction)
         for nd in shell.nodes
