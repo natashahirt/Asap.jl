@@ -243,8 +243,8 @@ Throws `ArgumentError`, naming the row or load: `f` not usable with `model` (as
 `load_matrix`), a condensation's internal factor, a basis load not of `model`, an unknown
 quantity, a target, `k` or `ξ` out of range, a reaction row on an unrestrained DOF, a
 member row on an element that is not an `Element` or has axial offsets, a shell row on an
-element that is not a `ShellTri3` (`CompositeShellTri3` rows wait for A-20), and reaction rows
-on a factor with a geometric stiffness (the factor does not hold `K_G`).
+element that is not a `ShellTri3` (`CompositeShellTri3` rows wait for A-20), and reaction and
+`:cut` rows on a factor with a geometric stiffness (the factor does not hold `K_G`).
 """
 function recovery_map(model::Model, f::StiffnessFactor,
                       rows::AbstractVector{RecoveryRow},
@@ -367,6 +367,9 @@ function _check_row(model::Model, f::StiffnessFactor, row::RecoveryRow, r::Int, 
         1 <= t <= ncuts || bad("cut index outside 1:$ncuts (the `cuts` keyword).")
         1 <= k <= 3 || bad("k must be 1 (force along ẑ), 2 (moment about t) or 3 (moment about ν).")
         ξ == 0.0 || bad("ξ must be 0.0 for a cut row.")
+        f.has_geometric && bad(
+            "the factor includes a geometric stiffness K_G, which it does not hold; cut rows " *
+            "of a K_G factor (which need each side element's K_G,e, Q13) are not built.")
         return nothing
     elseif q in _SHELL_ROWS
         els = model.shell_elements

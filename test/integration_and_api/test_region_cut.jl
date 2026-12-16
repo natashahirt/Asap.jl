@@ -205,4 +205,28 @@ end
         m2, _ = _rc_model((;), regions)
         @test_throws "is not in the model" region_cut(m2, shells, regions, tri, :L, [2])
     end
+
+    @testset "R5 seam refusals (audit S-1, S-3)" begin
+        # S-1: a :cut row is w·K_e·u_e. On a factor with a geometric stiffness the free body
+        # needs each side element's K_G,e too (2.6 % off on this fixture before the refusal),
+        # which the factor does not hold: refused, like reaction rows (Q13).
+        regions = _rc_regions()
+        m, shells = _rc_model((;), regions)
+        pre = AbstractLoad[]
+        for n in unique(n for s in shells for n in s.nodes)
+            d = (3.0 - n.position[1], 2.0 - n.position[2])
+            0.6 < hypot(d...) < 1.6 && push!(pre, NodeForce(n, [2e6 * d[1], 2e6 * d[2], 0.0]))
+        end
+        mp = Model(Node[], shells, pre)
+        process!(mp)
+        solve!(mp)
+        Kg = assemble_geometric_stiffness(mp)
+        tri = region_triangles(shells, regions)
+        seam = region_cut(mp, shells, regions, tri, :L, [2])
+        basis = [AbstractLoad[AreaLoad(shells, 5.0e3)]]
+        fg = factor_stiffness(mp; geometric_stiffness = Kg)
+        @test_throws "cut rows of a K_G factor" recovery_map(mp, fg, [RecoveryRow(:cut, 1, 1, 0.0)], basis; cuts = [seam])
+        # The same row on the factor without K_G is built.
+        @test recovery_map(mp, factor_stiffness(mp), [RecoveryRow(:cut, 1, 1, 0.0)], basis; cuts = [seam]) isa RecoveryMap
+    end
 end
