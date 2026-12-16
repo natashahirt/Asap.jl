@@ -112,4 +112,28 @@ _vd_flex(el) = el.LCS[2][3]^2 / _VD_IX + el.LCS[3][3]^2 / _VD_IY
         @test_throws ArgumentError Asap.element_deflection_profile(el, model.u, other_loads)
         @test_throws DimensionMismatch Asap.element_max_deflections(model, zeros(3), loads)
     end
+
+    @testset "vertical element: transverse magnitude √(Dy² + Dz²) (dead-code audit branch)" begin
+        # A vertical cantilever has no vertical plane (deflection_axis_local is nothing):
+        # the profile is the transverse magnitude. Tip force Px and a uniform wy on the
+        # member, equal I about both axes, so the two planes are the cantilever tables
+        # (Euler–Bernoulli, Ay = Az = Inf):
+        #   δx(z) = Px z²(3L − z) / (6EI),   δy(z) = wy z²(6L² − 4Lz + z²) / (24EI).
+        Lc, I = 4.0, 3.0e-5
+        sec = Section(0.01, _VD_E, 77e9, I, I, 1e-5, 0.0)
+        n1 = Node([1.0, 2.0, 0.0], :fixed)
+        n2 = Node([1.0, 2.0, Lc], :free)
+        el = Element(n1, n2, sec)
+        Px, wy = 3.0e3, -5.0e3
+        line = LineLoad(el, [0.0, wy, 0.0])
+        model = Model([n1, n2], Asap.FrameElement[el], Asap.AbstractLoad[NodeForce(n2, [Px, 0.0, 0.0]), line])
+        solve!(model)
+        @test Asap.deflection_axis_local(el) === nothing
+        prof = Asap.element_deflection_profile(el, model.u, Asap.AbstractLoad[line]; resolution = 9)
+        zs = range(0.0, Lc, 9)
+        δx = [Px * z^2 * (3Lc - z) / (6 * _VD_E * I) for z in zs]
+        δy = [wy * z^2 * (6Lc^2 - 4Lc * z + z^2) / (24 * _VD_E * I) for z in zs]
+        @test prof ≈ hypot.(δx, δy) rtol = 1e-9
+        @test prof[1] == 0.0
+    end
 end
