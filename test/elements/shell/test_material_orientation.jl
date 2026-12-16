@@ -6,7 +6,7 @@ User decision 16 Dec 2026 (option a): the section's z is the element normal flip
 `reference_normal` side, its 1-axis is `material_axis` projected on the element plane, and
 A, B, D, As are rotated into the element axes with the ply transformation
 (`_element_section`; Material orientation in `ShellTri3`). No published worked example is
-in the corpus (register A-482), so the checks are exactness and invariance properties and
+in the corpus (register A-494), so the checks are exactness and invariance properties and
 closed forms (ENGINEERING JUDGMENT for the tolerances):
 
   (i)   an isotropic section gives results that do not depend on the axis (bitwise);

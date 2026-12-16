@@ -2,7 +2,7 @@
 # decision, 16 Dec 2026, `asap_audit_surface.md`), replacing ShellMaterial, Ply,
 # Laminate and CompositeShellTri3 of Asap 0.6.
 #
-# Classical laminate theory has no corpus source (register A-482): every laminate check
+# Classical laminate theory has no corpus source (register A-494): every laminate check
 # below is a closed form derived here (ENGINEERING JUDGMENT for the windows, which are
 # round-off), plus a regression anchor to the 0.6 `laminate_stiffnesses` output captured
 # at 958e73b. Pages are not cited because no book is in the corpus.
@@ -359,7 +359,7 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
     end
 
     # -------------------------------------------------------------------------
-    # First mass moment S = ∫ρz dz (register A-483, 16 Dec 2026). Oracle: the same plate
+    # First mass moment S = ∫ρz dz (register A-495, 16 Dec 2026). Oracle: the same plate
     # written as its mid-plane (S = 0) tied to the reference-surface nodes by rigid links,
     # u_slave = u_master + θ × r (`rigid_link_transformation`): the element mass must be
     # Tᵀ M₀ T exactly, lumped and consistent, on a tilted triangle and on both sides.

@@ -78,7 +78,7 @@ As positive definite.
 
 S couples translation and rotation in the shell mass (`local_mass(::ShellTri3)`): a
 point at height z moves u + θ × (z·n), so the kinetic energy has the cross term
-2S·u̇·(θ̇ × n) (register A-483, 16 Dec 2026).
+2S·u̇·(θ̇ × n) (register A-495, 16 Dec 2026).
 """
 struct ShellSection
     A::SMatrix{3, 3, Float64, 9}    # membrane, N/m
@@ -225,7 +225,7 @@ m = cos θ, n = sin θ (θ from the element x axis to the fibre axis).
 Carried over unchanged from Asap 0.6 `Materials/layup.jl` (ported there from
 FinEtoolsFlexStructures.jl, which cites Jones, "Mechanics of Composite Materials", 2nd
 ed., 1999, and Barbero, "Introduction to Composite Materials Design", 3rd ed., 2015).
-Neither book is in the corpus, so no page is cited: SOURCE UNVERIFIED (register A-482).
+Neither book is in the corpus, so no page is cited: SOURCE UNVERIFIED (register A-494).
 The tests check it against closed forms (one isotropic ply, cross-ply and angle-ply
 couplings, parallel-axis offset) and against the 0.6 code.
 """

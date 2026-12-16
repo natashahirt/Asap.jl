@@ -396,7 +396,7 @@ so ∫ρ|u̇(z)|² dz = m(u̇² + v̇² + ẇ²) + 2S(u̇θ̇y − v̇θ̇x) + I
 on a triangle, ∫NᵢNⱼ dA = A/12·(1 + δᵢⱼ): each coefficient times ∫NᵢNⱼ dA (consistent),
 each row summed onto its node for the lumped mass (A/3 per node). The drilling rotation
 θz has no inertia in this kinematics; it gets I − S²/m, the rotary inertia about the mass
-centre (ENGINEERING JUDGMENT, register A-484: as θx, θy for S = 0, the 0.6 value, and
+centre (ENGINEERING JUDGMENT, register A-496: as θx, θy for S = 0, the 0.6 value, and
 independent of where the reference surface is, as a rigid offset of the same plate gives).
 For an isotropic section m = ρt, S = 0 and I = ρt³/12, the 0.6 values (there written
 m·t²/12); S = 0 gives the 0.6 matrices bitwise.
