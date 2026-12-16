@@ -46,6 +46,7 @@ include("Elements/elements.jl")
 include("Elements/K.jl")
 include("Elements/R.jl")
 include("Elements/shell/shell.jl")       # Full shell elements (membrane + bending)
+include("Elements/shell/coverage.jl")     # Exact area of triangle ∩ polygon / disc
 include("Elements/shell/floor_condensation.jl")  # Floor in-plane superelement (static condensation)
 include("Elements/shell/meshing.jl")     # Shell meshing utilities
 include("Elements/spring.jl")            # Grounded spring elements
