@@ -153,14 +153,27 @@ mutable struct TributaryLoad{R<:Release} <: ElementLoad{R}
         @assert issorted(positions) "positions must be sorted"
         @assert all(w -> w >= 0.0, widths) "widths must be non-negative"
         
-        # Normalize direction
-        dir_len = sqrt(sum(direction .^ 2))
-        dir_norm = dir_len > 1e-12 ? direction ./ dir_len : (0.0, 0.0, -1.0)
-        
+        dir_norm = _unit_direction(direction, "TributaryLoad")
         _check_moment_profile(element, moment_positions, moments)
         return new{R}(element, positions, Float64.(widths), pressure, dir_norm,
                       moment_positions, moments, 0, id)
     end
+end
+
+"""
+    _unit_direction(direction, who) -> NTuple{3, Float64}
+
+`direction` normalised to unit length, for the load types' `direction`. Throws
+`ArgumentError` naming `who` when it is not finite or its length is 1e-12 or less (a
+collapsed normal or a NaN would otherwise load the surface in some default direction;
+audit S-4).
+"""
+function _unit_direction(direction::NTuple{3, Float64}, who::AbstractString)
+    dir_len = sqrt(sum(direction .^ 2))
+    (isfinite(dir_len) && dir_len > 1e-12) || throw(ArgumentError(
+        "$who: direction $direction is not finite or has length 1e-12 or less; give a " *
+        "nonzero load direction."))
+    return direction ./ dir_len
 end
 
 """Throw unless `moments` at `moment_positions` is a valid moment profile on `element`
@@ -253,10 +266,7 @@ mutable struct AreaLoad <: AbstractLoad
         direction::NTuple{3, Float64} = (0.0, 0.0, -1.0),
         id::Symbol = :areaload
     ) where S <: ShellElement
-        # Normalize direction
-        dir_len = sqrt(sum(direction .^ 2))
-        dir_norm = dir_len > 1e-12 ? direction ./ dir_len : (0.0, 0.0, -1.0)
-        
+        dir_norm = _unit_direction(direction, "AreaLoad")
         new(shells, pressure, dir_norm, 0, id)
     end
 end
