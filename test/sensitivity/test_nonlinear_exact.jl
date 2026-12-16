@@ -155,6 +155,28 @@ end
         @test abs(λ(sec = _nx_section(Ix = 2_NX_IX)) / (2λ0) - 1) < _NX_RTOL
         @test abs(λ(L = 2L) / (λ0 / 4) - 1) < _NX_RTOL
     end
+
+    # A square column (Ix = Iy) buckles in two planes at the same load: each λ is a double
+    # eigenvalue. The non-symmetric eigen(K⁻¹(−Kg)) returned the second pair as a complex
+    # conjugate pair whose real parts are the same vector, so modes 3 and 4 came out
+    # identical and one mode was lost (snapshot `degenerate`, base 7d8b573). Every mode
+    # must be an eigenvector, and the modes must be independent.
+    @testset "double eigenvalues give independent modes" begin
+        sq = Section(0.01, 200e9, 80e9, 1.2e-5, 1.2e-5, 2e-5, 7850.0)
+        nodes = [Node([0.0, 0.0, 0.0], :fixed); [Node([0.0, 0.0, z], :free) for z in (1.5, 3.0, 4.5)]]
+        els = [Element(nodes[i], nodes[i + 1], sq) for i in 1:3]
+        m = Model(nodes, els, Asap.AbstractLoad[NodeForce(nodes[4], [0.0, 0.0, -1.0e5])])
+        solve!(m)
+        res = solve_buckling!(m; n = 4)
+        λ, Φ = res.load_factors, res.mode_shapes[m.freeDOFs, :]
+        @test abs(λ[2] / λ[1] - 1) < 1e-12 && abs(λ[4] / λ[3] - 1) < 1e-12   # two double pairs
+        K = m.S[m.freeDOFs, m.freeDOFs]
+        Kg = Asap.assemble_geometric_stiffness(m)[m.freeDOFs, m.freeDOFs]
+        for i in 1:4
+            @test norm((K + λ[i] * Kg) * Φ[:, i]) <= 1e-10 * norm(K * Φ[:, i])
+        end
+        @test rank(Φ; rtol = 1e-8) == 4
+    end
 end
 
 @testset "P-Δ: cantilever beam-column" begin

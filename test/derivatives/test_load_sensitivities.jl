@@ -189,6 +189,32 @@ end
         _ls_check(h.model, _ls_strip_seeds(h), u_at, _LS_SHELL_P0)
     end
 
+    @testset "(c) mixed-thickness strip under self-weight: each thickness (A-22)" begin
+        # Two thicknesses on one slab: the first bay t1, the other two t2. Self-weight is
+        # one AreaLoad of ρ·t·g per thickness (Asap has no self-weight load since step 2a
+        # D-3), so a thickness seed carries d(pressure)/dt = ρ·g on that group's load.
+        # FD rebuilds stiffness and self-weight at the perturbed thickness.
+        ρ, g = 2400.0, Asap._STANDARD_GRAVITY
+        function mixed(t1, t2)
+            h = _ls_strip(_LS_SHELL_P0)
+            sh = [ShellTri3(s.nodes, t * u"m", 30e9u"Pa", 0.2; ρ = ρ)
+                  for (s, t) in zip(h.shells, (t1, t1, t2, t2, t2, t2))]
+            sw1 = AreaLoad(sh[1:2], ρ * t1 * g * u"Pa", id = :sw1)
+            sw2 = AreaLoad(sh[3:6], ρ * t2 * g * u"Pa", id = :sw2)
+            m = Model(vec(h.grid), sh, Asap.AbstractLoad[sw1, sw2, AreaLoad(sh, 5000.0u"Pa")])
+            solve!(m)
+            assert_equilibrium(m)
+            return (; model = m, sh1 = sh[1:2], sh2 = sh[3:6], sw1, sw2)
+        end
+        p0 = (0.2, 0.3)
+        h = mixed(p0...)
+        seeds = [ParameterSeed(shells = [s => (; thickness = 1.0) for s in h.sh1],
+                               loads = [h.sw1 => ρ * g]),
+                 ParameterSeed(shells = [s => (; thickness = 1.0) for s in h.sh2],
+                               loads = [h.sw2 => ρ * g])]
+        _ls_check(h.model, seeds, (j, v) -> mixed(ntuple(i -> i == j ? v : p0[i], 2)...).model.u, p0)
+    end
+
     @testset "(d) TributaryLoads with a distributed moment: span, height, pressure" begin
         h = _ls_moment(_LS_MOM_P0)
         b1, b2, b3 = h.base; t1, t2, t3 = h.top
@@ -345,6 +371,41 @@ end
         solve!(s.model)
         assert_equilibrium(s.model)
         @test displacement_tangent(s.model, factor_stiffness(s.model), s.model.u, [ParameterSeed(shells = [s.shells[1] => (; E = 1.0)])]) isa Matrix{Float64}
+    end
+
+    @testset "only seeds that can move a load build the load index (A-150)" begin
+        # A Timoshenko member's fixed-end forces read Φ (E, G, Ix, Iy, Ay, Az); A, J and
+        # ρ (mass only) cannot move a load, and a Bernoulli–Euler member's section never.
+        n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([4.0, 0.0, 0.0], :free)
+        timo = Element(n1, n2, Section(0.01, 200e9, 80e9, 8e-5, 3e-5, 2e-6, 7850.0; Ay = 6e-3, Az = 6e-3))
+        be = Element(n1, n2, Section(0.01, 200e9, 80e9, 8e-5, 3e-5, 2e-6, 7850.0))
+        touches(el, key) = Asap._may_touch_loads(ParameterSeed(frames = [el => NamedTuple{(key,)}((1.0,))]))
+        for key in (:E, :G, :Ix, :Iy, :Ay, :Az)
+            @test touches(timo, key)
+        end
+        for key in (:A, :J, :ρ)
+            @test !touches(timo, key)
+        end
+        @test !any(key -> touches(be, key), Asap._FRAME_SEED_KEYS)
+        # Ix = 0 (allowed, A-34) gives Φy = 0 but Φz ≠ 0: the x–z plane's fixed-end forces
+        # still read Φz, so its seeds still move the load (the check read Φy only)
+        tz = Element(n1, n2, Section(0.01, 200e9, 80e9, 0.0, 3e-5, 2e-6, 7850.0; Ay = 6e-3, Az = 6e-3))
+        process!(Model([n1, n2], [tz], Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, -1.0])]))  # sets L
+        @test Asap._shear_params(tz)[1] == 0 && Asap._shear_params(tz)[2] != 0
+        for key in (:E, :G, :Iy, :Az)
+            @test touches(tz, key)
+        end
+        # Ix = Iy = 0: Φ = (0, 0), but dΦ/dI ≠ 0, so the inertia seeds still move the load
+        t0 = Element(n1, n2, Section(0.01, 200e9, 80e9, 0.0, 0.0, 2e-6, 7850.0; Ay = 6e-3, Az = 6e-3))
+        process!(Model([n1, n2], [t0], Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, -1.0])]))
+        @test Asap._shear_params(t0) == (0.0, 0.0)
+        @test touches(t0, :Ix) && touches(t0, :Iy)
+        lidx = Asap._LoadIndex(Asap.AbstractLoad[LineLoad(tz, [0.0, 0.0, -1e3])])
+        @test Asap._touched_loads(lidx, ParameterSeed(frames = [tz => (; Iy = 1.0)])) == [1]
+        # and the check allocates nothing per entry (a splatting form allocated 80 B each)
+        bes = ParameterSeed(frames = [Element(n1, n2, be.section) => (; E = 1.0) for _ in 1:100])
+        Asap._may_touch_loads(bes)
+        @test (@allocated Asap._may_touch_loads(bes)) == 0
     end
 
     @testset "budget: the stored-load check is allocation-free and O(loads)" begin

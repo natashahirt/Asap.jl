@@ -20,6 +20,10 @@ the `Unitful` methods (`AsapUnitfulExt`) convert quantities to these once.
 - **Bernoulli-Euler** (default): Set `Ay=Inf, Az=Inf` - shear-rigid, good for slender beams
 - **Timoshenko**: Set finite `Ay, Az` - shear-flexible, better for stocky beams
 
+Every value must be finite (shear areas: finite and positive, or `Inf`); `E` and `G`
+positive; `A`, `Ix`, `Iy`, `J` and `ρ` ≥ 0 (an exact zero is allowed: legacy's inert
+placeholder section). A value outside this throws an `ArgumentError` naming the field
+(register A-34; user decision 15 Dec 2026).
 Give both shear areas or neither: one finite and one infinite throws an `ArgumentError`
 (the stiffness is Timoshenko in both bending planes or in neither, `natural_stiffness!`;
 conventions finding C-10).
@@ -50,6 +54,15 @@ struct Section
 
     function Section(A::Real, E::Real, G::Real, Ix::Real, Iy::Real, J::Real, ρ::Real;
                      Ay::Real = Inf, Az::Real = Inf)
+        _check_property("Section", "E", E, true)
+        _check_property("Section", "G", G, true)
+        _check_property("Section", "A", A, false)
+        _check_property("Section", "Ix", Ix, false)
+        _check_property("Section", "Iy", Iy, false)
+        _check_property("Section", "J", J, false)
+        _check_property("Section", "ρ", ρ, false)
+        Ay == Inf || _check_property("Section", "Ay", Ay, true)
+        Az == Inf || _check_property("Section", "Az", Az, true)
         isfinite(Ay) == isfinite(Az) || throw(ArgumentError(
             "Section: shear areas (Ay, Az) = ($Ay, $Az) m²: give both finite (Timoshenko) " *
             "or both Inf (Bernoulli–Euler). The frame stiffness is shear-flexible in both " *

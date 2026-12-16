@@ -477,3 +477,20 @@ end
         @warn "No buckling modes found"
     end
 end
+
+@testset "prescribed-stress buckling refuses a spring edited without update! (A-41(g))" begin
+    # The σ overload reads S directly (no first-order solve), so it needs S's own spring
+    # check; the load-driven overload already gets it from its first-order solve.
+    nodes, elements, edge_nodes = create_plate_mesh(1.0, 1.0, 4, 4, 200e9, 0.3, 0.01)
+    apply_simply_supported_bc!(nodes, edge_nodes)
+    model = Model(nodes, elements, Asap.AbstractLoad[])
+    Asap.process!(model)
+    mid = argmin(n -> sum(abs2, n.position .- (0.5, 0.5, 0.0)), nodes)
+    sp = Spring(mid, [0.0, 0.0, 1e6])
+    add_springs!(model, [sp])
+    λ1 = solve_buckling!(model, [-1.0, 0.0, 0.0]; n = 1).load_factors[1]
+    sp.stiffness[3] = 1e8                              # edited without update!
+    @test_throws ArgumentError solve_buckling!(model, [-1.0, 0.0, 0.0]; n = 1)
+    update!(model)
+    @test solve_buckling!(model, [-1.0, 0.0, 0.0]; n = 1).load_factors[1] > λ1
+end

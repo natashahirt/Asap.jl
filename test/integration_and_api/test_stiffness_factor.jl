@@ -257,6 +257,53 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
         assert_equilibrium(s)
     end
 
+    @testset "eigen analyses on S refuse a move without update! (A-38)" begin
+        # modal_analysis and the σ-buckling solve read S (and the mass, K_G) directly,
+        # with no factor record: before A-38 both returned the old geometry's modes.
+        thrown(f) = try f(); nothing catch e; e end
+        m = _sf_cantilever()
+        r0 = modal_analysis(m; n_modes = 2)
+        m.nodes[3].position = (7.0, 0.0, 0.0)
+        err = thrown(() -> modal_analysis(m; n_modes = 2))
+        @test err isa ArgumentError && occursin("modal_analysis", err.msg) &&
+              occursin("frame element 2", err.msg)
+        update!(m)                                       # the 7 m cantilever
+        r1 = modal_analysis(m; n_modes = 2)
+        @test r1.frequencies[1] < r0.frequencies[1]      # longer: lower first frequency
+        s, grid = _sf_plate()
+        grid[2, 2].position = (0.5, 0.5, 0.05)
+        err = thrown(() -> solve_buckling!(s, [-1.0, 0.0, 0.0]; n = 1))
+        @test err isa ArgumentError && occursin("solve_buckling!", err.msg) &&
+              occursin("shell element", err.msg)
+    end
+
+    @testset "a load edited without update! is refused by solve! (A-41(h))" begin
+        # The writer solves the stored P/Pf; before A-41(h) an edited load was silently
+        # ignored (u of the old load).
+        thrown(f) = try f(); nothing catch e; e end
+        s, grid = _sf_plate()
+        al = AreaLoad(s.shell_elements, 5000.0)
+        push!(s.loads, al); process!(s); solve!(s)
+        al.pressure = 10000.0
+        err = thrown(() -> solve!(s))
+        @test err isa ArgumentError && occursin("AreaLoad", err.msg) && occursin("load 2", err.msg)
+        update!(s; loads_only = true)
+        solve!(s)
+        assert_equilibrium(s)
+        s2, _ = _sf_plate()
+        push!(s2.loads, AreaLoad(s2.shell_elements, 10000.0)); process!(s2); solve!(s2)
+        @test s.u ≈ s2.u rtol = 1e-12                    # the edited load, solved
+        m = _sf_cantilever()
+        solve!(m)
+        m.loads[1].value = [0.0, 0.0, -2000.0]
+        @test thrown(() -> solve!(m)) isa ArgumentError
+        @test thrown(() -> solve_pdelta!(m)) isa ArgumentError   # its first-order state
+        ml, links = _sf_linked()                         # the linked writer reads P itself
+        solve!(ml, links; reprocess = false)
+        ml.loads[1].value = [2000.0, 0.0, -1000.0]
+        @test thrown(() -> solve!(ml, links; reprocess = false)) isa ArgumentError
+    end
+
     @testset "Ψ edited without process! throws" begin
         m = _sf_cantilever()
         m.frame_elements[1].Ψ = 0.3

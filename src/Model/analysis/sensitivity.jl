@@ -530,8 +530,8 @@ function _touched_loads(lidx::_LoadIndex, s::ParameterSeed; strict::Bool = true)
     for (n, dx) in s.nodes
         dx == _ZERO3 || append!(ks, get(lidx.by_node, n, Int[]))
     end
-    for (e, dp) in s.frames      # a Timoshenko member's fixed-end forces depend on its section
-        (_shear_params(e)[1] != 0 && any(!iszero, dp)) && append!(ks, get(lidx.by_element, e, Int[]))
+    for (e, dp) in s.frames
+        _timoshenko(e) && _seeds_phi(dp) && append!(ks, get(lidx.by_element, e, Int[]))
     end
     return unique!(sort!(ks))
 end
@@ -662,7 +662,7 @@ function _dF_load(f, load::AreaLoad, idx::_SeedIndex, dm)
         (dp == 0 && all(n -> _seed_of(idx, n) == _ZERO3, sh.nodes)) && continue
         P = _tangent_number(p0, dp)
         fd = _shell_pressure_node_force(_shell_dual_coords(sh, idx), P, load.direction)
-        fp = _shell_pressure_per_node(p0, sh.area, length(sh.nodes)) .* collect(load.direction)
+        fp = collect(_shell_node_force(p0, sh.area, load.direction))
         _check_primal_load(fd, fp, "an AreaLoad (id :$(load.id)) on shell element (id :$(sh.id))")
         v = _tangent_part.(fd)
         for n in sh.nodes
@@ -673,18 +673,26 @@ function _dF_load(f, load::AreaLoad, idx::_SeedIndex, dm)
 end
 
 """
+    _shell_node_force(p, area, direction) -> NTuple{3}
+
+Force on each node of a triangle of area `area` (m²) under pressure `p` (Pa) along
+`direction`: `_shell_pressure_per_node(p, area, 3)·direction`, the quantity the
+`AreaLoad` assembly adds at each shell node. Generic in the number type; the one
+per-node force of the derivative and recovery paths (register A-149).
+"""
+function _shell_node_force(p, area, direction)
+    fpn = _shell_pressure_per_node(p, area, 3)
+    return (fpn * direction[1], fpn * direction[2], fpn * direction[3])
+end
+
+"""
     _shell_pressure_node_force(X, p, direction) -> 3-vector
 
-Force on each node of a flat triangle with node coordinates `X` (3×3, row = node,
-metres) under pressure `p` along `direction`: `_shell_pressure_per_node(p, area, 3)`
-with the area of `_shell_frame(X)`, the quantity the `AreaLoad` assembly adds at each
-shell node. Generic in the number type.
+[`_shell_node_force`](@ref) with the area of `_shell_frame(X)`, `X` the node coordinates
+(3×3, row = node, metres), as a vector. Generic in the number type.
 """
-function _shell_pressure_node_force(X::AbstractMatrix, p, direction)
-    _, _, Ae = _shell_frame(X)
-    fpn = _shell_pressure_per_node(p, Ae, 3)
-    return [fpn * d for d in direction]
-end
+_shell_pressure_node_force(X::AbstractMatrix, p, direction) =
+    collect(_shell_node_force(p, _shell_frame(X)[3], direction))
 
 """
 A slab pressure seed moves the cell's corner loads too (A-47 3b-7): `strip_split` puts an
@@ -774,31 +782,55 @@ end
 `model.P` / `model.Pf` (no generation check; `pdelta_tangent` checks its own state by the
 residual of the P-Δ equation)."""
 function _check_load_record(model)
-    c = _fp_foreach!(_FPCursor(model._load_record, 0, 0, 0, 0, false), model.loads)
+    c = _check_loads_assembled(model, "sensitivity")
     c.unsupported == 0 || throw(ArgumentError(
         "sensitivity: load $(c.unsupported) is a $(nameof(typeof(model.loads[c.unsupported]))), " *
         "whose dF/dp is not implemented."))
-    c.bad == 0 && c.pos == length(model._load_record) || _throw_stale_load(model, c.bad)
     return nothing
 end
 
-@noinline function _throw_stale_load(model, k)
+"""
+    _check_loads_assembled(model, who)
+
+The record replay (returns its cursor; `_check_load_record` adds the dF/dp support
+check): the loads now
+are the loads assembled into `model.P` / `model.Pf`, else `ArgumentError` naming the first
+load that changed. Run by every reader of the stored P/Pf (`_free_load`), so a load edited
+without `update!`/`process!` throws instead of solving the old loads (register A-41(h)).
+"""
+function _check_loads_assembled(model, who::String)
+    c = _fp_foreach!(_FPCursor(model._load_record, 0, 0, 0, 0, false), model.loads)
+    c.bad == 0 && c.pos == length(model._load_record) || _throw_stale_load(model, c.bad, who)
+    return c
+end
+
+@noinline function _throw_stale_load(model, k, who::String)
     k == 0 && throw(ArgumentError(
-        "sensitivity: model.loads differs from the loads assembled into model.P / model.Pf " *
+        "$who: model.loads differs from the loads assembled into model.P / model.Pf " *
         "(a load was added or removed): re-process and re-solve the model."))
     load = model.loads[k]
     throw(ArgumentError(
-        "sensitivity: load $k (a $(nameof(typeof(load))), id :$(load.id)) changed after " *
-        "model.P / model.Pf were assembled (its value, position, direction or element, or " *
-        "its element's length, area or density, or its shells): re-process and re-solve " *
-        "the model."))
+        "$who: load $k (a $(nameof(typeof(load))), id :$(load.id)) changed after " *
+        "model.P / model.Pf were assembled (its value, position, direction or element, its " *
+        "element's length or eccentricity, or its shells or their areas; or the model was " *
+        "deepcopied): update!(model; " *
+        "loads_only = true) or re-process, then re-solve the model."))
 end
 
 """Whether a seed can move any load: a load magnitude, a node, or the section of a
-Timoshenko member (its fixed-end forces depend on Φ, `_q_release`). Other seeds on
-stiffness properties alone cannot."""
+Timoshenko member in a property Φ reads (its fixed-end forces depend on Φ, `_q_release`;
+`_shear_params` reads E, G, Ix, Iy, Ay, Az: slots 1, 2, 4, 5, 7, 8 of `_FRAME_SEED_KEYS`).
+Other seeds on stiffness properties alone, and ρ (mass only), cannot (register A-150)."""
 _may_touch_loads(s::ParameterSeed) = !isempty(s.loads) || any(x -> x[2] != _ZERO3, s.nodes) ||
-    any(x -> _shear_params(x[1])[1] != 0 && any(!iszero, x[2]), s.frames)
+    any(x -> _timoshenko(x[1]) && _seeds_phi(x[2]), s.frames)
+
+"""A Timoshenko member (finite Ay, as `_shear_params` switches): its fixed-end forces read
+Φ, and so do their derivatives even where Φ = 0 (Ix = Iy = 0). Section seeds `dp` move them
+only in the slots `_shear_params` reads (`_seeds_phi`: E, G, Ix, Iy, Ay, Az). Two
+one-argument predicates: one call taking the abstract `Element` and the tuple together
+allocates per seed entry (A-150 testset)."""
+_timoshenko(el::Element) = isfinite(el.section.Ay)
+_seeds_phi(dp::NTuple{9, Float64}) = any(k -> dp[k] != 0, (1, 2, 4, 5, 7, 8))
 
 """
     _sensitivity_state(model, f, u, seeds) -> (ctx, lidx, buf)

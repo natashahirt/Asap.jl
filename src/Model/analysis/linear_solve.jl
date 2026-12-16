@@ -864,18 +864,22 @@ caught); for shells `_shell_axes` of the node positions against the stored `area
 `ecoords_e` and `LCS`. These are the functions `length!`, `lcs!` store, so a processed,
 unmoved element matches bitwise; all of them are allocation-free. Throws `ArgumentError` naming the element: a node
 moved without `update!`/`process!`, `update!(; values_only = true)` after a move
-(which skips `lcs!`/`length!`), an edited `Ψ`, or an element never processed.
+(which skips `lcs!`/`length!`), an edited `Ψ`, or an element never processed. `who`
+starts the message. Run first by the factor paths, `modal_analysis` and the buckling
+eigen solve (register A-38); the sensitivities check each seeded element's stiffness
+against its current geometry instead. A move that keeps every length and axis (a rigid translation) leaves
+`S`, the mass and `K_G` unchanged, so only the factor record (positions) names it.
 """
-function _check_geometry(model::Model)
-    _check_element_geometry(model.frame_elements, "frame element")
-    _check_element_geometry(model.shell_elements, "shell element")
+function _check_geometry(model::Model, who::String = "StiffnessFactor")
+    _check_element_geometry(model.frame_elements, "frame element", who)
+    _check_element_geometry(model.shell_elements, "shell element", who)
     return nothing
 end
 
-function _check_element_geometry(elements::Vector{E}, what::String) where {E}
+function _check_element_geometry(elements::Vector{E}, what::String, who::String) where {E}
     for (i, el) in enumerate(elements)
         _geometry_matches(el) || throw(ArgumentError(
-            "StiffnessFactor: $what $i (id :$(el.id)) has stored geometry (length, local " *
+            "$who: $what $i (id :$(el.id)) has stored geometry (length, local " *
             "axes or area) that differs from its nodes' positions: a node moved without " *
             "update!(model) or process!(model), update!(model; values_only = true) after a " *
             "move, Ψ edited without process!, or the element was never processed."))

@@ -89,6 +89,7 @@ function solve!(model::Model, links::AbstractVector{RigidLink};
     G = f.G
     G === nothing && return (_writer_solve!(model, f, postprocess); model)
 
+    _check_loads_assembled(model, "solve!")      # P/Pf hold the current loads (A-41(h))
     F = model.P .- model.Pf
     Fc = transpose(G) * F
     dofs = f.dofs
@@ -132,9 +133,12 @@ end
     _free_load(model, idx) -> Vector{Float64}
 
 The assembled load on the DOFs `idx`: `model.P[idx] - model.Pf[idx]` (N, N·m) element by
-element in one allocation (CHOLMOD needs a materialised vector).
+element in one allocation (CHOLMOD needs a materialised vector). Throws `ArgumentError`
+naming the load when a load changed after P/Pf were assembled (`_check_loads_assembled`;
+register A-41(h)): P/Pf would hold the old loads.
 """
 function _free_load(model::Model, idx::AbstractVector{Int})
+    _check_loads_assembled(model, "solve")
     P = model.P; Pf = model.Pf
     F = Vector{Float64}(undef, length(idx))
     for (k, i) in enumerate(idx)

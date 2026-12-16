@@ -52,6 +52,8 @@ Internal helper: solve the buckling eigenvalue problem of `model.S` and `Kg` on 
 DOFs for up to `n_requested` modes. Returns a `BucklingResult`.
 """
 function _solve_buckling_eigen(model::Model, Kg::AbstractMatrix{Float64}, n_requested::Int)
+    _check_geometry(model, "solve_buckling!")     # S and K_G hold the stored geometry (A-38)
+    _check_springs_assembled(model)               # S holds the springs' stiffness (A-41(g))
     free_dofs = model.freeDOFs
     n_dofs = model.nDOFs
     n_free = length(free_dofs)
@@ -64,15 +66,12 @@ function _solve_buckling_eigen(model::Model, Kg::AbstractMatrix{Float64}, n_requ
     K_sym = Symmetric(0.5 * (K_ff + K_ff'))
     Kg_sym = Symmetric(0.5 * (Kg_ff + Kg_ff'))
     
-    # Solve buckling eigenvalue problem: (K + λ·Kg)φ = 0
-    # Reformulate as standard eigenvalue problem: K⁻¹·(-Kg)·φ = (1/λ)·φ
-    # Then λ = 1/eigenvalue
-    
-    # Form K^-1 * (-Kg); a singular K or a non-finite matrix throws (fail loudly).
-    A = K_sym \ Matrix(-Kg_sym)
-    
-    # Solve standard eigenvalue problem
-    eigresult = eigen(A)
+    # Solve buckling eigenvalue problem: (K + λ·Kg)φ = 0, as the symmetric-definite pencil
+    # (−Kg)φ = μ·K·φ, μ = 1/λ (K positive definite on the free DOFs; real μ and φ). The
+    # non-symmetric form eigen(K⁻¹(−Kg)) left eigenvector residuals up to ~1e-7 relative
+    # (its eigenvectors are only K-orthogonal); this one is backward stable, ~1e-15. A K
+    # that is not positive definite throws (fail loudly).
+    eigresult = eigen(-Kg_sym, K_sym)
     eigvals_raw = eigresult.values
     eigvecs_raw = eigresult.vectors
     
@@ -80,14 +79,14 @@ function _solve_buckling_eigen(model::Model, Kg::AbstractMatrix{Float64}, n_requ
     # relative to the largest positive μ, so it does not depend on the size of the
     # reference load (an absolute cutoff dropped every mode of a small reference load),
     # and a large negative μ (a slender member in tension) cannot hide a compression mode.
-    μ_cut = 1e-10 * maximum(real, eigvals_raw; init = 0.0)
+    μ_cut = 1e-10 * maximum(eigvals_raw; init = 0.0)
     valid_eigvals = Float64[]
     valid_vecs = Vector{Float64}[]
     for i in eachindex(eigvals_raw)
-        μ = real(eigvals_raw[i])
+        μ = eigvals_raw[i]
         if μ > μ_cut  # Positive eigenvalue → positive buckling factor
             push!(valid_eigvals, 1.0 / μ)
-            push!(valid_vecs, real.(eigvecs_raw[:, i]))
+            push!(valid_vecs, eigvecs_raw[:, i])
         end
     end
     

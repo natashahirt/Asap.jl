@@ -123,6 +123,9 @@ Throws `ArgumentError` unless `1 ≤ n_modes ≤` the number of free DOFs, and a
 [`AsapAnalysisError`](@ref) of kind `:mechanism` when any of the first `n_modes`
 eigenvalues ω² is ≤ 1e-10 rad²/s² (a rigid-body mode or a negative stiffness) or a mode
 carries no mass. It never returns fewer or other modes than asked (register F-2).
+Throws `ArgumentError` when an element's stored geometry differs from its nodes (a node
+moved without `update!`/`process!`; register A-38): `S` and the mass would describe the
+old geometry.
 
 # Example
 ```julia
@@ -137,6 +140,7 @@ function modal_analysis(model::Model; n_modes::Int = 6,
         error("Model must be processed before modal analysis. Call process!(model) first.")
     end
     _check_springs_assembled(model)
+    _check_geometry(model, "modal_analysis")      # S and the mass hold the stored geometry (A-38)
     
     n_free = length(model.freeDOFs)
     
