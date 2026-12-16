@@ -150,9 +150,11 @@ function Shell(
     # local frame, as `_check_polygon` expects).
     x0, y0 = minimum(first, boundary_pts), minimum(last, boundary_pts)
     _check_polygon([(p[1] - x0, p[2] - y0) for p in boundary_pts], "Shell outline")
-    tol_geom = _geom_length_tol(vcat([boundary_pts], hole_loops))
+    all_loops = vcat([boundary_pts], hole_loops)   # outline then holes, in hole_loops' order
+    tol_geom = _geom_length_tol(all_loops)
     _check_shell_input(boundary_pts, hole_loops, interior_constrained_lines, interior_patches, tol_geom)
     sort!(hole_loops; by = minimum)   # holes in any order give one mesh (after the check, which names them in the caller's order)
+    all_loops[2:end] .= hole_loops
 
     # Constrained lines (the caller's and the patch outlines inside the slab), with
     # every vertex near the boundary or another line exactly on it (register A-61).
@@ -163,7 +165,7 @@ function Shell(
         vcat(interior_constrained_lines,
              _outline_lines([[p.vertices for p in interior_patches]; [l for r in regions for l in _region_loops(r)]],
                             boundary_pts, hole_loops)),
-        vcat([boundary_pts], hole_loops))
+        all_loops)
     node_pts = [(nd.position[1], nd.position[2]) for nd in interior_nodes]
     interior_constrained_lines = _split_lines_at_points(_canonical_lines(snapped[1:ns]), node_pts, tol_geom)
     patch_lines = _split_lines_at_points(_canonical_lines(snapped[(ns + 1):end]), node_pts, tol_geom)
@@ -272,8 +274,7 @@ function Shell(
         points, remap = _drop_hole_interior(points, nc, hole_loops)
         interior_node_map = Dict(k => remap[v] for (k, v) in interior_node_map if haskey(remap, v))
         line_segments = _remap_pairs(line_segments, remap)
-        isempty(line_segments) ||
-            (line_segments = _drop_boundary_segments(line_segments, points, vcat([boundary_pts], hole_loops)))
+        line_segments = _drop_boundary_segments(line_segments, points, all_loops)
         boundary_nodes = _boundary_curves!(points, nc, hole_loops)
         hole_points = [i for c in boundary_nodes[2:end] for chain in c for i in chain]
         loops = (boundary_pts, hole_loops)
