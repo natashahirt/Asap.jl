@@ -1,0 +1,43 @@
+# Snapshot changes of the stiffness-form ShellSection (review/shell-section, 16 Dec 2026),
+# 958e73b -> this. snapshot.jl runs on both trees (`_SECTION_API` picks the section
+# constructors; the shell seeds become tangents of the section fields on the new side).
+#
+# Measured 16 Dec 2026, SNAP_ENV=<env> snapshot/run.sh 958e73b, then compare.jl --rtol=1e-12:
+# 4929 common leaves, 594 mismatches, 540 within their rule, 54 beyond; 68 keys missing.
+#
+# Missing keys (coverage changed on purpose):
+#  - 44 `*/ply_stresses` (shell/internal_forces 24, shell/membrane_only_forces 12,
+#    mixed/shell_forces 8): the ply_stresses field of ShellInternalForces is deleted with
+#    the ply recovery.
+#  - 24 new `composite/static/shells/<i>/{thickness, A11, centroid}`: the composite shells
+#    are ShellTri3 now and are recorded by rec_shell! like every other shell. The shell
+#    "E" key is "A11" (= t·E/(1−ν²) for an isotropic section, the field the section holds).
+#  - 9 `composite/ply_stresses*` leaves, no longer recorded on either side.
+#  LEAF_COUNTS: composite 142 -> 157 (+24 −9), mixed 592 -> 584, shell 1036 -> 1000; MIN_LEAVES
+#  4982 -> 4941 (4953 leaves, margin 12 kept).
+#
+# Cause of the value changes: round-off only. The isotropic element stiffness is the same
+# expression, but the membrane block is now assembled from the stored resultant rows Br
+# with the section matrix A = t·Dps instead of t·(Bmᵀ·Dps·Bm), and stress() is N/t from
+# those rows: every element K differs by at most 5.4e-16 of its largest entry
+# (shell/static/shells/*/K, step4/us_shell_static/shells/*/K, mixed/pdelta/shells/*/K).
+# The composite model's section has uniform ρ, so I = Σρ∫z² equals the old m·t²/12
+# exactly in real arithmetic; its A, B, D match the old laminate_stiffnesses to 1.2e-16.
+#
+# Why 54 leaves are beyond 1e-12 although K moves by an ulp: conditioning. One-ulp
+# relative noise on K_ff (scratch cond.jl: E = ε·|K|·randn) moves u by 1.1e-12 (mixed,
+# cond(K_ff) = 3.5e4), 3.0e-12 (composite, cond 2.5e7) and 4.9e-15 (shell, cond 8.5e3);
+# the observed changes are smaller than that (mixed u 4.0e-13, composite u 1.6e-13,
+# shell u 1.4e-15). The beyond leaves are all downstream of those solves:
+#  - mixed/{static, pdelta, frame_disps, frame_forces, Kg, buckling/B_ff, shell_forces},
+#    sensitivity/mixed_{adjoint, tangent}: ≤ 1.5e-12 normwise. Per-entry outliers are
+#    near-zero entries: mixed/frame_forces/6/T is 1e-13 N·m torsion (Δ 4e-14 N·m),
+#    mixed/shell_forces/3/Nyy is 0.58 N/m against Nxx ~ 5e2 N/m (Δ 7e-10 N/m), and
+#    mixed/Kg and B_ff entries at 1e-11 of their array's largest.
+#  - composite/static: ≤ 3.4e-13 normwise, ≤ 5.9e-12 per entry.
+#  - composite/modal {frequencies, omegas, periods} (consistent and lumped): the spectrum
+#    and the backward error are within rtol (1.3e-16 and 2.0e-16 of S); only the 1e-9 cap
+#    on the recorded quantity trips (5.1e-9 and 4.8e-9), because S/λ₁ ≈ 3e6 on this stiff
+#    laminated plate; the mode shapes are within the subspace rule.
+# No static, modal, buckling or sensitivity leaf of the isotropic shell model is beyond
+# rtol. Bitwise: FAIL; every difference above is round-off.

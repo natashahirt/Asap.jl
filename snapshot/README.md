@@ -81,6 +81,11 @@ the reordered operation named in the commit.
   `trib` gone; `MIN_LEAVES` 7934 → 5089 (margin 12 kept); the `trib/frame_forces`
   TOLERANCES rule goes with its block. The step4 `ShellPatch` polygons are plain vertex
   loops now, with the same values.
+  The stiffness-form `ShellSection` (16 Dec 2026, against 958e73b) deletes the ply
+  recovery and the composite element: 44 `ply_stresses` leaves go, the composite shells
+  gain the 24 `ShellTri3` keys, and every value change is round-off (element K within
+  5.4e-16, amplified by the solve's conditioning), listed with the measurement in
+  `named_changes_958e73b_to_shellsection.txt`; 4953 leaves, `MIN_LEAVES` 4941.
 - `LEAF_COUNTS` is the exact number of leaves expected in each top-level block;
   `compare.jl` requires it on both sides and names the block that differs (a dropped
   block, however small, fails). Regenerate it only when coverage changes on purpose.
