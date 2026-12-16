@@ -116,6 +116,7 @@ include("test_helpers.jl")
         include("derivatives/test_load_kernels.jl")
         include("derivatives/test_load_sensitivities.jl")
         include("derivatives/test_floor_tangent.jl")
+        include("derivatives/test_shell_section_seed_fd.jl")    # t / E seeds + self-weight load seed vs FD
         include("derivatives/test_forwarddiff.jl")
         include("derivatives/test_eigen_sensitivities.jl")
         include("derivatives/test_pdelta_sensitivities.jl")
