@@ -272,7 +272,8 @@ function Shell(
         points, remap = _drop_hole_interior(points, nc, hole_loops)
         interior_node_map = Dict(k => remap[v] for (k, v) in interior_node_map if haskey(remap, v))
         line_segments = _remap_pairs(line_segments, remap)
-        line_segments = _drop_boundary_segments(line_segments, points, vcat([boundary_pts], hole_loops))
+        isempty(line_segments) ||
+            (line_segments = _drop_boundary_segments(line_segments, points, vcat([boundary_pts], hole_loops)))
         boundary_nodes = _boundary_curves!(points, nc, hole_loops)
         hole_points = [i for c in boundary_nodes[2:end] for chain in c for i in chain]
         loops = (boundary_pts, hole_loops)
