@@ -624,3 +624,40 @@ using LinearAlgebra
     end
 
 end
+
+@testset "update!(values_only) on a stale scatter map: indexed fallback (dead-code audit branch)" begin
+    # A spring at a node no element touches adds diagonal entries outside S's pattern, so
+    # the scatter map is dropped (spring_assembly) and the next in-place update takes the
+    # indexed `S[i, j] +=` fallback. Oracle: S from a full process! of the same model
+    # (COO assembly), and the solve on it.
+    sec = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)
+    corners = [Node([x, y, 0.0], :pinned) for (x, y) in ((0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0))]
+    shells = Shell(corners, sec; target_edge_length = 1.0, edge_support_type = :pinned,
+                   interior_nodes = [Node([2.0, 1.5, 0.0], :free)])
+    nodes = get_nodes(shells)
+    mid = only(filter(nd -> nd.position[1] == 2.0 && nd.position[2] == 1.5, nodes))
+    top = Node([2.0, 1.5, -3.0], :fixed)
+    col = Element(top, mid, Section(0.09, 30e9, 12.5e9, 6.75e-4, 6.75e-4, 1.1e-3, 0.0))
+    lone = Node([10.0, 10.0, 0.0], :free)
+    m = Model([nodes; top; lone], Asap.FrameElement[col], shells,
+              Asap.AbstractLoad[AreaLoad(shells, 5.0e3), NodeForce(lone, [0.0, 0.0, -1.0e3])])
+    process!(m)
+    @test m._scatter !== nothing
+    add_springs!(m, [Spring(lone, [1e6, 1e6, 1e6, 1e5, 1e5, 1e5])])
+    @test m._scatter === nothing                        # the fallback is what runs below
+    col.section = Section(0.09, 45e9, 18.75e9, 6.75e-4, 6.75e-4, 1.1e-3, 0.0)
+    for s in shells
+        s.E = 25e9
+    end
+    update!(m; values_only = true)
+    S_fallback = copy(m.S)
+    solve!(m)
+    u_fallback = copy(m.u)
+    process!(m)                                         # independent COO assembly (then the spring)
+    @test S_fallback.colptr == m.S.colptr && S_fallback.rowval == m.S.rowval
+    @test S_fallback ≈ m.S rtol = 1e-14
+    solve!(m)
+    @test u_fallback ≈ m.u rtol = 1e-12
+    # The spring and the new stiffnesses are in it (not the old values).
+    @test S_fallback[lone.globalID[3], lone.globalID[3]] == 1e6
+end

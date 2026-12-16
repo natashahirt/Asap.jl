@@ -89,7 +89,7 @@ end
             v = (g[1] + d, g[2])
             @test _nc_cell(v[1]) != _nc_cell(g[1])           # the fixture straddles a cell boundary
             line = [v, (v[1] + 0.6, v[2] + 0.35)]
-            shells = Shell(corners(), sec; target_edge_length = 1.0,
+            shells = Shell(corners(), sec; edge_support_type = :pinned, target_edge_length = 1.0,
                            interior_constrained_lines = [line])
             _nc_check(shells, [line])
             @test length(_nc_exact(shells, v)) == 1          # the vertex keeps its input coordinates
@@ -99,7 +99,7 @@ end
             v = (e[1] + d, e[2])
             @test _nc_cell(v[1]) != _nc_cell(e[1])
             line = [v, (v[1] + 0.4, v[2] + 0.55)]
-            shells = Shell(corners(), sec; target_edge_length = 1.0,
+            shells = Shell(corners(), sec; edge_support_type = :pinned, target_edge_length = 1.0,
                            interior_constrained_lines = [line])
             _nc_check(shells, [line])
             @test length(_nc_exact(shells, v)) == 1
@@ -110,7 +110,7 @@ end
             v = (g[1] + d, g[2])
             @test _nc_cell(v[1]) != _nc_cell(g[1])
             line = [v, (v[1] + 0.6, v[2] + 0.35)]
-            shells = Shell(corners(), sec; target_edge_length = 1.0, refinement_edge_length = 0.25,
+            shells = Shell(corners(), sec; edge_support_type = :pinned, target_edge_length = 1.0, refinement_edge_length = 0.25,
                            interior_nodes = [nd], interior_constrained_lines = [line])
             _nc_check(shells, [[g, line[2]]])
             @test isempty(_nc_exact(shells, v))              # an interior Node outranks the vertex
@@ -125,7 +125,7 @@ end
     for (label, kw) in (("no refinement", (;)), ("Ruppert", (; refinement_edge_length = 0.25, refinement_targets = lines)))   # lines are refined only when listed as targets (B2 Gate A1, user 15 Dec 2026)
         @testset "two constrained vertices 3e-7 m apart ($label)" begin
             @test _nc_cell(p[1]) != _nc_cell(q[1])
-            shells = Shell(corners(), sec; target_edge_length = 1.0,
+            shells = Shell(corners(), sec; edge_support_type = :pinned, target_edge_length = 1.0,
                            interior_constrained_lines = lines, kw...)
             _nc_check(shells, [lines[1], [p, lines[2][2]]])
             @test length(_nc_exact(shells, p)) == 1          # the first vertex keeps its coordinates

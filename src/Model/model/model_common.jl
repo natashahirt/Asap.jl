@@ -59,7 +59,9 @@ Fields:
   `factor_stiffness` builds. The demand path (`load_matrix`, `full_displacements`) and the
   factor's other consumers refuse a factor with a non-empty `hold`.
 - `exclude_shells`, `has_geometric`: the variant factored (shell stiffness removed;
-  a caller's geometric stiffness added).
+  a caller's geometric stiffness added); `Kg` a copy of that geometric stiffness
+  (`nothing` without one), so the reaction and cut rows of `recovery_map` use the matrix
+  that was solved, whatever the caller does to theirs afterwards.
 - `colptr`, `rowval`: the sparsity pattern of `K` (symbolic reuse only when it matches).
 """
 mutable struct StiffnessFactor
@@ -78,6 +80,7 @@ mutable struct StiffnessFactor
     hold::Vector{Int}
     exclude_shells::Bool
     has_geometric::Bool
+    Kg::Union{Nothing, SparseMatrixCSC{Float64, Int}}
     colptr::Vector{Int}
     rowval::Vector{Int}
 end
@@ -95,10 +98,10 @@ function Base.deepcopy_internal(f::StiffnessFactor, d::IdDict)
     c = StiffnessFactor(f.factor, f.model, f.positions, f.spring_k, f.sections,
                         f.eccentricities, -1, f.free,
                         f.dofs, f.links, f.link_state, f.G, f.hold, f.exclude_shells,
-                        f.has_geometric, f.colptr, f.rowval)
+                        f.has_geometric, f.Kg, f.colptr, f.rowval)
     d[f] = c
     for name in (:model, :positions, :spring_k, :sections, :eccentricities, :free, :dofs, :links, :link_state, :G,
-                 :hold, :colptr, :rowval)
+                 :hold, :Kg, :colptr, :rowval)
         setfield!(c, name, Base.deepcopy_internal(getfield(f, name), d))
     end
     return c

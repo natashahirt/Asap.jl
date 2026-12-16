@@ -687,9 +687,13 @@ end
         other = _rm_frame(:fixedfixed, :none)
         err = try recovery_map(m, f, [RecoveryRow(:u, 2, 1, 0.0)], [other.loads]); nothing catch e; e end
         @test err isa ArgumentError && startswith(err.msg, "recovery_map: basis column 1")
-        # A K_G factor: reaction rows refused (the factor does not hold K_G); others built.
+        # A K_G factor: reaction rows use S + K_G (audit S-1; K_G = 0 here, so they equal
+        # the plain factor's rows exactly; test_region_cut.jl R5 checks a nonzero K_G).
         fg = factor_stiffness(m; geometric_stiffness = spzeros(m.nDOFs, m.nDOFs))
-        @test_throws ArgumentError recovery_map(m, fg, [RecoveryRow(:reaction, 1, 3, 0.0)], [m.loads])
+        rr = [RecoveryRow(:reaction, 1, 3, 0.0)]
+        Ug = solve(fg, load_matrix(m, fg, [m.loads]))
+        @test demands!(zeros(1, 1), recovery_map(m, fg, rr, [m.loads]), fg, Ug) ==
+              demands!(zeros(1, 1), recovery_map(m, f, rr, [m.loads]), f, solve(f, load_matrix(m, f, [m.loads])))
         @test recovery_map(m, fg, [RecoveryRow(:Vy, 3, 0, 0.5)], [m.loads]) isa RecoveryMap
         # Stale map or factor, sizes.
         rm = recovery_map(m, f, [RecoveryRow(:u, 2, 1, 0.0)], [m.loads])

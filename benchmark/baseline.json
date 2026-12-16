@@ -155,7 +155,7 @@
       "run_spread_pct": 19.7
     },
     "nonlinear/solve_pdelta!": {
-      "allocs": 3606,
+      "allocs": 3616,
       "median_ns": 3.237125e6,
       "memory_bytes": 6.437968e6,
       "min_ns": 2.996e6,

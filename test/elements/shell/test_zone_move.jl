@@ -38,7 +38,7 @@ function _zm_model(c1, c2; h = 0.5, hn = 0.1)
     corners = [Node([p[1], p[2], 0.0], :pinned) for p in _ZM_SLAB]
     col = Node([_ZM_C[1], _ZM_C[2], 0.0], :fixed)
     patch = ShellPatch(_zm_rect(c1, c2), _ZM_C, _ZM_HEAD, :head)
-    shells = Shell(corners, _ZM_SEC; target_edge_length = h, refinement_edge_length = hn,
+    shells = Shell(corners, _ZM_SEC; edge_support_type = :pinned, target_edge_length = h, refinement_edge_length = hn,
                    interior_nodes = [col], interior_patches = [patch], regions = _zm_regions(c1, c2))
     m = Model(Node[], shells, AbstractLoad[])
     process!(m)

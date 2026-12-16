@@ -88,8 +88,6 @@ export get_nodes
 export stress
 export bending_moments, bending_moments!
 export membrane_forces
-export endpoints
-export midpoint
 export axial_force
 
 # DYNAMICS - Mass matrices for modal/dynamic analysis
@@ -125,7 +123,6 @@ include("Loads/strip_split.jl")          # A-47 3b: cell pressure onto edge beam
 export TributarySplit, strip_split, strip_split_tangent, pressure_seed
 
 include("Model/model.jl")
-include("Model/utilities.jl")
 # Model type (frames + shells)
 export Model
 # Model helpers
@@ -134,7 +131,6 @@ export has_shell_elements
 export is_mixed
 export all_elements
 export n_elements
-export volume
 
 
 include("Model/preprocessing.jl")

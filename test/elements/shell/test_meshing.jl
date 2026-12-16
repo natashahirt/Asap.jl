@@ -20,6 +20,18 @@ using LinearAlgebra
         @test iszero(sec.B)
     end
     
+    @testset "edge_support_type is required (A-268)" begin
+        sec = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
+        c = [Node([x, y, 0.0], :free) for (x, y) in ((0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0))]
+        @test_throws ArgumentError Shell(c, sec; target_edge_length = 1.0)
+        @test_throws "edge_support_type is required" Shell(c, sec; target_edge_length = 1.0)
+        @test_throws "edge_support_type is required" Shell(c, 4, sec)
+        # Given, the outline nodes take it.
+        sh = Shell(c, sec; target_edge_length = 1.0, edge_support_type = :zfixed)
+        @test all(nd -> nd.dof == [true, true, false, true, true, true],
+                  (nd for s in sh for nd in s.nodes if nd.position[2] == 0.0 && 0.0 < nd.position[1] < 4.0))
+    end
+
     @testset "Shell from corners" begin
         @testset "Default n=4" begin
             n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
@@ -27,7 +39,7 @@ using LinearAlgebra
             n3 = Node([1.0u"m", 2.0u"m", 0.0u"m"], :fixed)
             
             sec = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
-            shells = Shell((n1, n2, n3), sec)  # Default n=4
+            shells = Shell((n1, n2, n3), sec; edge_support_type = :pinned)  # Default n=4
             
             @test length(shells) >= 1
             @test all(s.section == sec for s in shells)
@@ -40,7 +52,7 @@ using LinearAlgebra
             n4 = Node([0.0u"m", 3.0u"m", 0.0u"m"], :fixed)
             
             sec = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 2400)
-            shells = Shell((n1, n2, n3, n4), sec)
+            shells = Shell((n1, n2, n3, n4), sec; edge_support_type = :pinned)
             
             @test length(shells) >= 2
             @test all(s.section.m == 2400.0 * 0.15 for s in shells)
@@ -54,14 +66,14 @@ using LinearAlgebra
             
             sec = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
             
-            shells_coarse = Shell((n1, n2, n3, n4), 2, sec)
+            shells_coarse = Shell((n1, n2, n3, n4), 2, sec; edge_support_type = :pinned)
             
             n1b = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
             n2b = Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)
             n3b = Node([1.0u"m", 1.0u"m", 0.0u"m"], :fixed)
             n4b = Node([0.0u"m", 1.0u"m", 0.0u"m"], :fixed)
             
-            shells_fine = Shell((n1b, n2b, n3b, n4b), 6, sec)
+            shells_fine = Shell((n1b, n2b, n3b, n4b), 6, sec; edge_support_type = :pinned)
             
             @test length(shells_fine) > length(shells_coarse)
         end
@@ -72,7 +84,7 @@ using LinearAlgebra
             n3 = Node([1.0u"m", 1.0u"m", 0.0u"m"], :fixed)
             
             sec = ShellSection(; t = 0.1, E = 30e9, ν = 0.2, ρ = 0.0)
-            shells = Shell((n1, n2, n3), sec; id=:floor_slab)
+            shells = Shell((n1, n2, n3), sec; edge_support_type = :pinned, id=:floor_slab)
             
             @test all(s.id == :floor_slab for s in shells)
         end
@@ -85,7 +97,7 @@ using LinearAlgebra
         n4 = Node([0.0u"m", 2.0u"m", 0.0u"m"], :fixed)
         
         sec = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
-        shells = Shell((n1, n2, n3, n4), 3, sec)
+        shells = Shell((n1, n2, n3, n4), 3, sec; edge_support_type = :pinned)
         
         nodes = get_nodes(shells)
         
@@ -109,7 +121,7 @@ using LinearAlgebra
         n4 = Node([0.0u"m", 2.0u"m", 0.0u"m"], :free)
         
         sec = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 2400)
-        shells = Shell((n1, n2, n3, n4), sec)
+        shells = Shell((n1, n2, n3, n4), sec; edge_support_type = :pinned)
         
         all_nodes = get_nodes(shells)
         loads = [AreaLoad(shells, 5.0u"kPa")]
@@ -152,22 +164,22 @@ using LinearAlgebra
         sec = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)
         sloped() = [Node([0.0, 0, 0], :pinned), Node([8.0, 0, 0], :pinned),
                     Node([8.0, 6, 3], :pinned), Node([0.0, 6, 3], :pinned)]
-        @test_throws ArgumentError Shell(sloped(), sec; target_edge_length = 0.5)          # structured
-        @test_throws ArgumentError Shell(sloped(), 4, sec)                                   # grid (B)
-        @test_throws ArgumentError Shell(sloped(), sec; target_edge_length = 0.5,
+        @test_throws ArgumentError Shell(sloped(), sec; edge_support_type = :pinned, target_edge_length = 0.5)          # structured
+        @test_throws ArgumentError Shell(sloped(), 4, sec; edge_support_type = :pinned)                                   # grid (B)
+        @test_throws ArgumentError Shell(sloped(), sec; edge_support_type = :pinned, target_edge_length = 0.5,
                                          refinement_edge_length = 0.25,
                                          refinement_targets = [Node([4.0, 3, 0], :free)])   # Ruppert (A)
         # an interior Node off the corners' plane would kink the surface the same way
         flat() = [Node([0.0, 0, 0], :pinned), Node([8.0, 0, 0], :pinned),
                   Node([8.0, 6, 0], :pinned), Node([0.0, 6, 0], :pinned)]
-        @test_throws ArgumentError Shell(flat(), 4, sec; interior_nodes = [Node([4.0, 3, 0.5], :free)])
-        @test_throws ArgumentError Shell(flat(), sec; target_edge_length = 0.5,
+        @test_throws ArgumentError Shell(flat(), 4, sec; edge_support_type = :pinned, interior_nodes = [Node([4.0, 3, 0.5], :free)])
+        @test_throws ArgumentError Shell(flat(), sec; edge_support_type = :pinned, target_edge_length = 0.5,
                                          interior_nodes = [Node([4.0, 3, 0.5], :free)])
         # within 1 mm is level; generated nodes sit at the mean
         near = [Node([0.0, 0, 3.0], :pinned), Node([8.0, 0, 3.0005], :pinned),
                 Node([8.0, 6, 3.0], :pinned), Node([0.0, 6, 3.0005], :pinned)]
-        for shells in (Shell(near, sec; target_edge_length = 1.0),   # structured
-                       Shell(near, 4, sec))                           # grid (B)
+        for shells in (Shell(near, sec; edge_support_type = :pinned, target_edge_length = 1.0),   # structured
+                       Shell(near, 4, sec; edge_support_type = :pinned))                           # grid (B)
             @test all(nd -> nd.position[3] ≈ 3.00025 || any(nd === c for c in near), get_nodes(shells))
         end
     end
@@ -181,7 +193,7 @@ using LinearAlgebra
         overlap = [P(0, 0), P(4, 0), P(2, 0), P(2, 3), P(0, 3)]
         bowtie = [P(0, 0), P(4, 4), P(4, 0), P(0, 4)]
         for c in (touching, overlap, bowtie)
-            @test_throws ArgumentError Shell(c, sec; target_edge_length = 0.5)
+            @test_throws ArgumentError Shell(c, sec; edge_support_type = :pinned, target_edge_length = 0.5)
         end
     end
 end

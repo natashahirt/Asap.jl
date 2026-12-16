@@ -363,3 +363,41 @@ using SparseArrays: spzeros
     end
 
 end
+
+@testset "build_condensation(exclude_shells = true) = the frame without the slab (dead-code audit branch)" begin
+    # Four columns and four edge beams with a slab over the top. exclude_shells drops the
+    # slab stiffness and holds the slab-only DOFs, so the condensation onto the top
+    # masters must equal that of the same frame built without the slab (no shells, no
+    # slab-only nodes): an independent model, not the same arithmetic.
+    csec = Section(0.09, 30e9, 12.5e9, 6.75e-4, 6.75e-4, 1.1e-3, 0.0)
+    bsec = Section(0.12, 30e9, 12.5e9, 1.6e-3, 9.0e-4, 1.5e-3, 0.0)
+    plan = ((0.0, 0.0), (5.0, 0.0), (5.0, 4.0), (0.0, 4.0))
+    function frame(with_slab)
+        base = [Node([x, y, 0.0], :fixed) for (x, y) in plan]
+        top = [Node([x, y, 3.0], :free) for (x, y) in plan]
+        els = Asap.FrameElement[[Element(base[k], top[k], csec) for k in 1:4];
+                                [Element(top[k], top[mod1(k + 1, 4)], bsec) for k in 1:4]]
+        shells = with_slab ? Shell(top, ShellSection(0.2, 30e9, 0.2; ρ = 0.0);
+                                   target_edge_length = 1.0, edge_support_type = :free) : ShellTri3[]
+        nodes = with_slab ? unique([base; top; get_nodes(shells)]) : [base; top]
+        m = Model(nodes, els, shells, Asap.AbstractLoad[NodeForce(top[1], [1.0e3, 0.0, 0.0])])
+        process!(m)
+        links = [RigidLink(top[1], top[3])]                       # one tie across the plan
+        masters = vcat([top[k].globalID[[1, 2, 6]] for k in (1, 2, 4)]...)
+        return m, links, masters, top
+    end
+    key(m, top, d) = only((k, i) for k in 1:4, i in 1:6 if top[k].globalID[i] == d)
+    function condensed(with_slab, exclude)
+        m, links, masters, top = frame(with_slab)
+        c = build_condensation(m, links, masters; exclude_shells = exclude)
+        p = sortperm([key(m, top, d) for d in c.masters_full])
+        return c.S_MM[p, p], m
+    end
+    S_ex, mslab = condensed(true, true)
+    S_ref, _ = condensed(false, false)
+    @test !isempty(mslab.shell_elements) && length(mslab.nodes) > 8
+    @test S_ex ≈ S_ref rtol = 1e-10
+    # The slab is stiff in plane: kept, it changes the condensation (the test can tell).
+    S_kept, _ = condensed(true, false)
+    @test !isapprox(S_kept, S_ref; rtol = 1e-3)
+end

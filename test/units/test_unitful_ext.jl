@@ -243,9 +243,9 @@
         # mixed Quantity and plain arguments throw
         @test_throws MethodError ShellPatch(1u"m", 1.0, 1u"m", 1u"m", sec)
         # mesh-size keywords and sampling increments take SI numbers only: a Quantity is refused
-        @test_throws TypeError Shell(collect(corners()), sec; target_edge_length = 0.5u"m")
-        @test_throws TypeError Shell(collect(corners()), sec; target_edge_length = 0.5, refinement_edge_length = 0.1u"m")
-        @test_throws TypeError Shell(collect(corners()), 4, sec; refinement_radius = 1.0u"m")
+        @test_throws TypeError Shell(collect(corners()), sec; edge_support_type = :pinned, target_edge_length = 0.5u"m")
+        @test_throws TypeError Shell(collect(corners()), sec; edge_support_type = :pinned, target_edge_length = 0.5, refinement_edge_length = 0.1u"m")
+        @test_throws TypeError Shell(collect(corners()), 4, sec; edge_support_type = :pinned, refinement_radius = 1.0u"m")
         fm = Model([n1, n2], [el], Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, -1.0])])
         @test_throws MethodError Asap.displacements(fm, 0.5u"m")
         @test_throws MethodError ElementInternalForces(fm, 0.5u"m")

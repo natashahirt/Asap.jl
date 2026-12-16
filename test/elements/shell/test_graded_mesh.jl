@@ -65,7 +65,7 @@ end
         n3 = Node([6.0u"m", 4.0u"m", 0.0u"m"], :pinned)
         n4 = Node([0.0u"m", 4.0u"m", 0.0u"m"], :pinned)
         
-        shells = Shell((n1, n2, n3, n4), sec; target_edge_length=1.0)
+        shells = Shell((n1, n2, n3, n4), sec; edge_support_type = :pinned, target_edge_length=1.0)
         @test length(shells) > 0
         
         # Structured mesh on 6×4 with h=1.0 → 6*4 cells * 2 tri = 48
@@ -83,14 +83,14 @@ end
         n3 = Node([4.0u"m", 4.0u"m", 0.0u"m"], :pinned)
         n4 = Node([0.0u"m", 4.0u"m", 0.0u"m"], :pinned)
         
-        shells_coarse = Shell((n1, n2, n3, n4), sec; target_edge_length=2.0)
+        shells_coarse = Shell((n1, n2, n3, n4), sec; edge_support_type = :pinned, target_edge_length=2.0)
         
         n1b = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
         n2b = Node([4.0u"m", 0.0u"m", 0.0u"m"], :pinned)
         n3b = Node([4.0u"m", 4.0u"m", 0.0u"m"], :pinned)
         n4b = Node([0.0u"m", 4.0u"m", 0.0u"m"], :pinned)
         
-        shells_fine = Shell((n1b, n2b, n3b, n4b), sec; target_edge_length=0.5)
+        shells_fine = Shell((n1b, n2b, n3b, n4b), sec; edge_support_type = :pinned, target_edge_length=0.5)
         
         @test length(shells_fine) > length(shells_coarse)
     end
@@ -101,7 +101,7 @@ end
         n3 = Node([3.0u"m", 3.0u"m", 0.0u"m"], :pinned)
         n4 = Node([1.0u"m", 4.0u"m", 0.0u"m"], :pinned)
         
-        shells = Shell((n1, n2, n3, n4), sec; target_edge_length=0.5)
+        shells = Shell((n1, n2, n3, n4), sec; edge_support_type = :pinned, target_edge_length=0.5)
         @test length(shells) > 0
         
         nodes = get_nodes(shells)
@@ -139,7 +139,7 @@ end
         
         target_pt = Node([2.0u"m", 2.0u"m", 0.0u"m"], :free)
         
-        shells = Shell((n1, n2, n3, n4), sec;
+        shells = Shell((n1, n2, n3, n4), sec; edge_support_type = :pinned,
             target_edge_length = 1.0,
             refinement_edge_length = 0.2,
             refinement_targets = [target_pt]

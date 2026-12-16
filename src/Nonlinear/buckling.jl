@@ -213,7 +213,11 @@ end
 """
     critical_load_factor(model) -> Float64
 
-Convenience function to get just the first (most critical) buckling load factor.
+The first (most critical) buckling load factor, from [`solve_buckling!`](@ref)`(model; n = 1)`.
+
+Overwrites the model's solution: `model.u`, the reactions and the element forces become the
+first-order (linear) state, as `solve_buckling!` writes them. A P-Δ state from
+`solve_pdelta!` is replaced; read it before calling this.
 """
 function critical_load_factor(model::Model)
     result = solve_buckling!(model; n=1)
@@ -223,7 +227,9 @@ end
 """
     is_stable(model) -> Bool
 
-Check if structure is stable under current loading (λ_cr > 1.0).
+Whether the structure is stable under its current loads (`critical_load_factor(model) > 1`).
+Overwrites the model's solution with the first-order state, as
+[`critical_load_factor`](@ref) does.
 """
 function is_stable(model::Model)
     return critical_load_factor(model) > 1.0
