@@ -276,7 +276,7 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
                                       Float64, Float64, Float64, Float64, MassMatrixType)),
     "_frame_Kg_global"            => (Asap._frame_Kg_global, (Element{FixedFixed}, Vector{Float64}, Vector{Float64}, Float64, ntuple(_ -> Float64, 8)...)),
     "_shell_M_global"             => (Asap._shell_M_global, (ShellTri3, Matrix{Float64}, MassMatrixType)),
-    "_shell_local_mass"           => (Asap._shell_local_mass, (Float64, Float64, Float64, MassMatrixType)),
+    "_shell_local_mass"           => (Asap._shell_local_mass, (Float64, Float64, Float64, Float64, MassMatrixType)),
     "_floor_element_K!"           => (Asap._floor_element_K!, (Asap._FloorElemWS{Float64}, Matrix{Float64},
                                       NTuple{3, Int}, Matrix{Float64}, Float64, Vector{Float64}, Vector{Float64})),
 ]
