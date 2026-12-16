@@ -528,6 +528,25 @@ function _add_constrained_line_geometry!(
 end
 
 """
+    _drop_boundary_segments(segments, points, loops; tol = 1e-6) -> segments
+
+`segments` (index pairs into `points`) without those that run along the shell boundary:
+both ends and the midpoint of every piece between crossings with the `loops` (outline
+and holes) within `tol` of a loop edge. Such a segment is already boundary edges: its
+end points stay in `points`, and the boundary curve runs through them
+([`_curve_through!`](@ref), same `tol`), so the mesh keeps every vertex and the line is
+still mesh edges. Passed to the triangulation, it spans boundary vertices that are off
+its line by round-off, and refinement threw "set must be non-empty" (register A-267: a
+column zone clipped to a slab edge whose outline vertices are 4e-16 m off collinear).
+`segments` itself is returned when none runs along the boundary.
+"""
+function _drop_boundary_segments(segments::Set{Tuple{Int, Int}}, points, loops; tol::Float64 = 1e-6)
+    on(p) = any(l -> _is_on_boundary_edge(p, l, tol), loops)
+    along((i, j)) = on(points[i]) && on(points[j]) && all(on, _piece_midpoints(points[i], points[j], loops))
+    return any(along, segments) ? filter(!along, segments) : segments
+end
+
+"""
     _near_constrained_line(pt, lines, tol) -> Bool
 
 True if `pt` lies within `tol` of a vertex or a segment of any polyline in `lines`.

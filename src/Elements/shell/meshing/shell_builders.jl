@@ -62,7 +62,8 @@ the call site naming the unit (`ustrip(u"m", h)`).
   **constrained edges** of the Delaunay triangulation. These guarantee triangle edges
   align with the polyline — used for joist / framing lines the slab mesh must respect.
   Without refinement each segment is cut into pieces no longer than the mesh size, so
-  the line carries nodes along its length. No boundary conditions are imposed: a wall
+  the line carries nodes along its length. A piece along the outline or a hole edge is
+  already mesh edges: its vertices join the boundary (register A-267). No boundary conditions are imposed: a wall
   line under a slab is a constrained line plus supports set on the nodes that land on
   it. Combine with `interior_nodes` for DOF sharing.
 - `regions::Vector{ShellRegion}`: design regions (0037 D220); every region outline and
@@ -271,6 +272,7 @@ function Shell(
         points, remap = _drop_hole_interior(points, nc, hole_loops)
         interior_node_map = Dict(k => remap[v] for (k, v) in interior_node_map if haskey(remap, v))
         line_segments = _remap_pairs(line_segments, remap)
+        line_segments = _drop_boundary_segments(line_segments, points, vcat([boundary_pts], hole_loops))
         boundary_nodes = _boundary_curves!(points, nc, hole_loops)
         hole_points = [i for c in boundary_nodes[2:end] for chain in c for i in chain]
         loops = (boundary_pts, hole_loops)

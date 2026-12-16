@@ -259,4 +259,42 @@ end
         @test length(shells_default) == length(shells_empty)
         @test length(shells_default) > 0
     end
+
+    @testset "A line along the outline (A-267): a column zone clipped to the slab edge" begin
+        # The left outline edge of the X1 B0 floor (reduced): its vertices are 4e-16 m off
+        # collinear, and a column zone clipped to the slab runs along it from the corner.
+        # The constrained segment spanned outline vertices off its line by round-off and
+        # Ruppert refinement threw "set must be non-empty". The piece along the outline is
+        # boundary edges already; its vertices join the boundary.
+        sec_si = ShellSection(0.2, 30e9, 0.2; ρ = 0.0)
+        outline = [(12.8016, 22.199600000000004), (-0.25399999999999956, 22.199600000000004),
+                   (-0.25399999999999956, 21.57325), (-0.25399999999999967, 20.1168),
+                   (-0.25399999999999995, 0.254)]
+        xl, ytop, ybot, xr = -0.25399999999999995, 22.199600000000004, 21.164550000000002, 0.78
+        zone = [(xl, ytop), (xr, ytop), (xr, ybot), (xl, ybot), (xl, ytop)]
+        for lines in ([[(xl, ytop), (xl, ybot)]], [zone])
+            nodes = [Node([p[1], p[2], 0.0], :free) for p in outline]
+            shells = Shell(nodes, sec_si; target_edge_length = 0.8, edge_support_type = :free,
+                           interior_constrained_lines = lines)
+            # The mesh tiles the outline (shoelace area, independent of the mesher).
+            A = sum(s -> s.area, shells)
+            shoelace = abs(sum(k -> outline[k][1] * outline[mod1(k + 1, 5)][2] -
+                                    outline[mod1(k + 1, 5)][1] * outline[k][2], 1:5)) / 2
+            @test A ≈ shoelace rtol = 1e-12
+            # The zone's foot on the outline is a mesh node, and the outline from it to the
+            # corner is covered by triangle edges with both ends on the outline.
+            pos = [(nd.position[1], nd.position[2]) for nd in get_nodes(shells)]
+            @test any(p -> abs(p[1] - xl) < 1e-9 && abs(p[2] - ybot) < 1e-9, pos)
+            covered = 0.0
+            for s in shells, (a, b) in ((1, 2), (2, 3), (3, 1))
+                p, q = s.nodes[a].position, s.nodes[b].position
+                (abs(p[1] - xl) < 1e-9 && abs(q[1] - xl) < 1e-9 && min(p[2], q[2]) >= ybot - 1e-9) || continue
+                covered += abs(p[2] - q[2])
+            end
+            @test covered ≈ ytop - ybot rtol = 1e-12
+            if lines == [zone]   # the zone's inside edges are mesh edges too
+                @test any(s -> count(nd -> abs(nd.position[2] - ybot) < 1e-9 && xl - 1e-9 <= nd.position[1] <= xr + 1e-9, s.nodes) == 2, shells)
+            end
+        end
+    end
 end
