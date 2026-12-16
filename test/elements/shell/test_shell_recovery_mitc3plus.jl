@@ -314,4 +314,23 @@ _rc_recover(el::ShellTri3, d) = Asap._shell_resultants!(zeros(8), el, el.R' * d)
         end
         @test abs(ratio[2] - 1) <= abs(ratio[1] - 1) + 1e-10                     # (b)
     end
+
+    # -------------------------------------------------------------------------
+    # A-705: recovery refuses an element whose nodes have no DOF numbers inside the
+    # displacement vector (not in the processed model that gave it), naming the element,
+    # instead of an unchecked read; the check allocates nothing.
+    # -------------------------------------------------------------------------
+    @testset "recovery refuses an element outside the model (A-705)" begin
+        loose = ShellTri3(ntuple(i -> Node(_RC_X[i, :], :free), 3),
+                          iso_section(; t = 0.1, E = 3e10, ν = 0.2, ρ = 0.0); own_axes(ntuple(i -> Node(_RC_X[i, :], :free), 3))...)
+        process!(loose)
+        @test_throws "its nodes have no DOF numbers" ShellInternalForces(loose, zeros(18))
+        @test_throws "id :shell" bending_moments(loose, zeros(18))
+        el = _rc_shell(_RC_X)                                  # globalIDs 1:18
+        @test_throws "length 12" membrane_forces(el, zeros(12))
+        u = randn(Xoshiro(9), 18); ws = ShellForcesWorkspace(); M = zeros(3)
+        bending_moments!(M, el, u, ws)
+        @test (@allocated bending_moments!(M, el, u, ws)) == 0
+    end
+
 end

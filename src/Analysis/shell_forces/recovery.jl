@@ -2,9 +2,15 @@
     _shell_dofs!(u_e, elem, u_global) -> u_e
 
 The 18 global DOFs of `elem` (its nodes' `globalID`, node by node) gathered from
-`u_global` into `u_e`.
+`u_global` into `u_e`. Refuses, naming the element, when a node has no 6 DOF numbers inside
+`u_global` (an element whose nodes are not in the processed model that gave `u_global`,
+A-705): checked once per node before the unchecked gather.
 """
 @inline function _shell_dofs!(u_e::Vector{Float64}, elem::ShellElement, u_global::AbstractVector{Float64})
+    for node in elem.nodes
+        g = node.globalID
+        (length(g) == 6 && checkbounds(Bool, u_global, g)) || _throw_shell_dofs(elem, length(u_global))
+    end
     @inbounds for (i, node) in enumerate(elem.nodes)
         off = (i - 1) * 6
         for j in 1:6
@@ -13,6 +19,11 @@ The 18 global DOFs of `elem` (its nodes' `globalID`, node by node) gathered from
     end
     return u_e
 end
+
+@noinline _throw_shell_dofs(elem, n) = throw(ArgumentError(
+    "$(nameof(typeof(elem))) (id :$(elem.id), nodes at $(join(_fmt_xyz.(elem.nodes), ", "))): " *
+    "its nodes have no DOF numbers inside the displacement vector (length $n). Recover " *
+    "resultants only for an element of the processed model that gave the displacements."))
 
 """
     _shell_resultants!(out, elem::ShellTri3, u_e) -> out
