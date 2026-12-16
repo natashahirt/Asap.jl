@@ -228,5 +228,34 @@ end
         @test_throws "cut rows of a K_G factor" recovery_map(mp, fg, [RecoveryRow(:cut, 1, 1, 0.0)], basis; cuts = [seam])
         # The same row on the factor without K_G is built.
         @test recovery_map(mp, factor_stiffness(mp), [RecoveryRow(:cut, 1, 1, 0.0)], basis; cuts = [seam]) isa RecoveryMap
+
+        # S-3: a cut along a column footprint whose inside nodes are tied by footprint_links.
+        # On the column side the triangles move rigidly and the link forces are in no row
+        # (1.5 kN against about 61 kN before the refusal): refused, naming the cut. The slab
+        # side's off-cut nodes are not linked, and its row is still the free body.
+        c = (3.0, 3.0); a = 0.6
+        fp = [(c[1] - a / 2, c[2] - a / 2), (c[1] + a / 2, c[2] - a / 2),
+              (c[1] + a / 2, c[2] + a / 2), (c[1] - a / 2, c[2] + a / 2)]
+        slab = [(0.0, 0.0), (6.0, 0.0), (6.0, 6.0), (0.0, 6.0)]
+        fregions = [ShellRegion(fp; id = :col, family = :heads),
+                    ShellRegion(slab; id = :rest, family = :heads, holes = [fp])]
+        fcorners = [Node([p[1], p[2], 0.0], :pinned) for p in slab]
+        fcol = Node([c[1], c[2], 0.0], [false, false, false, true, true, false])
+        fshells = Shell(fcorners, _RC_SEC; target_edge_length = 0.4, interior_nodes = [fcol], regions = fregions)
+        mf = Model(Node[], fshells, AbstractLoad[])
+        process!(mf)
+        kθ = 4 * 30e9 * (a^4 / 12) / 3.5
+        add_springs!(mf, [Spring(fcol, [0.0, 0.0, 0.0, kθ, kθ, 0.0])])
+        links = footprint_links(fshells, fcol, fp)
+        ftri = region_triangles(fshells, fregions)
+        O = (c[1], c[2], 0.0)
+        inner = region_cut(mf, fshells, fregions, ftri, :col, 1:4; origin = O, axis = (1.0, 0.0, 0.0))
+        outer = region_cut(mf, fshells, fregions, ftri, :rest, 1:4; loop = 2, origin = O, axis = (1.0, 0.0, 0.0))
+        fbasis = [AbstractLoad[AreaLoad(fshells, 5.0e3)]]
+        fl = factor_stiffness(mf; links)
+        @test_throws "ShellCut 1: node" recovery_map(mf, fl, [RecoveryRow(:cut, 1, 1, 0.0)], fbasis; cuts = [inner])
+        @test recovery_map(mf, fl, [RecoveryRow(:cut, 1, 1, 0.0)], fbasis; cuts = [outer]) isa RecoveryMap
+        # Without links both sides are built (and agree, as in R2).
+        @test recovery_map(mf, factor_stiffness(mf), [RecoveryRow(:cut, 1, 1, 0.0)], fbasis; cuts = [inner]) isa RecoveryMap
     end
 end

@@ -68,7 +68,8 @@ them makes this equal to minus the loads on the side elements and the reactions 
 loads at those nodes (a free body). A frame member or a spring at an off-cut side node is
 not part of the row: the row stays the force on the side's shells alone, and the free-body
 equality then needs that member's or spring's end force too (the caller adds it). Loads and reactions applied at the cut nodes themselves are not counted (the
-caller adds them). Asap's own signs: nothing is converted (0037 D225 converts at the
+caller adds them). A rigid link of the factor at an off-cut side node is refused (its force
+is in no row the caller can add; audit S-3). Asap's own signs: nothing is converted (0037 D225 converts at the
 floor service).
 
 `recovery_map` throws `ArgumentError` when a cut node or side element is out of range or
@@ -244,7 +245,8 @@ Throws `ArgumentError`, naming the row or load: `f` not usable with `model` (as
 quantity, a target, `k` or `ξ` out of range, a reaction row on an unrestrained DOF, a
 member row on an element that is not an `Element` or has axial offsets, a shell row on an
 element that is not a `ShellTri3` (`CompositeShellTri3` rows wait for A-20), and reaction and
-`:cut` rows on a factor with a geometric stiffness (the factor does not hold `K_G`).
+`:cut` rows on a factor with a geometric stiffness (the factor does not hold `K_G`), and a cut
+whose side has an off-cut node on one of the factor's rigid links.
 """
 function recovery_map(model::Model, f::StiffnessFactor,
                       rows::AbstractVector{RecoveryRow},
@@ -259,6 +261,7 @@ function recovery_map(model::Model, f::StiffnessFactor,
         _check_row(model, f, row, r, length(cuts))
     end
     cutfr = map(c -> _cut_frame(model, c), cuts)      # (ẑ, t, ν, …) of each cut, checked
+    isempty(f.links) || _check_cut_links(model, cuts, cutfr, f.links)
     nr = length(rows)
     I = Int[]; J = Int[]; V = Float64[]
     C = zeros(nr, length(basis))
@@ -465,6 +468,30 @@ function _cut_frame(model::Model, cut::ShellCut)
         end
     end
     return (ẑ = ẑ, t = t, ν = _cross3(t, ẑ), iscut = iscut, side = side)
+end
+
+"""
+    _check_cut_links(model, cuts, cutfr, links)
+
+Throws `ArgumentError` when an off-cut node of a cut's side element is a node of a rigid
+link of the factor (audit S-3): the link force enters that node, is in no row, and the
+row is then not the free body of the side (a footprint whose triangles move rigidly reads
+only their load share).
+"""
+function _check_cut_links(model::Model, cuts::AbstractVector{ShellCut}, cutfr, links::Vector{RigidLink})
+    linked = falses(length(model.nodes))
+    for l in links
+        linked[l.nodeA.nodeID] = true
+        linked[l.nodeB.nodeID] = true
+    end
+    for (c, cut) in enumerate(cuts), e in cut.elements, nd in model.shell_elements[e].nodes
+        i = nd.nodeID
+        (linked[i] && !cutfr[c].iscut[i]) && throw(ArgumentError(
+            "recovery_map: ShellCut $c: node $i is on side element $e, off the cut, and on a " *
+            "rigid link of the factor; the link force is in no row, so the cut is not the " *
+            "free body of its side. Cut on the other side of the linked nodes."))
+    end
+    return nothing
 end
 
 """Weights of `:cut` component `k` on a cut node's force F and moment m (global axes), for
