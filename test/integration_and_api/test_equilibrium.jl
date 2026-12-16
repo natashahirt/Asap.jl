@@ -69,8 +69,8 @@ end
         shells = ShellTri3[]
         for i in 1:4, j in 1:3
             a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
-            push!(shells, ShellTri3((a, b, c), 0.2, 30e9, 0.2; ρ = 0.0))
-            push!(shells, ShellTri3((a, c, d), 0.2, 30e9, 0.2; ρ = 0.0))
+            push!(shells, ShellTri3((a, b, c), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)))
+            push!(shells, ShellTri3((a, c, d), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)))
         end
         sm = Model(vec(grid), shells,
             Asap.AbstractLoad[AreaLoad(shells, [1.0e3, -2.0e3, -5.0e3]),
@@ -157,7 +157,7 @@ end
         shells = ShellTri3[]
         for i in 1:3, j in 1:2
             a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
-            push!(shells, ShellTri3((a, b, c), 0.2, 30e9, 0.2; ρ = 0.0), ShellTri3((a, c, d), 0.2, 30e9, 0.2; ρ = 0.0))
+            push!(shells, ShellTri3((a, b, c), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)), ShellTri3((a, c, d), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)))
         end
         mk() = Model(vec(grid), shells, Asap.AbstractLoad[AreaLoad(shells, 4.0e3)])
         sm = mk()

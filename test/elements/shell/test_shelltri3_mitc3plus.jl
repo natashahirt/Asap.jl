@@ -19,7 +19,7 @@ const _P2_OBTUSE = [0.0 0.0; 2.0 0.0; 1.6 0.4]
 """A processed ShellTri3 on the points `X` (rows, 3-D, m) in the given node order."""
 function _p2_tri(X, order; t = 0.1, E = 3e10, ν = 0.2)
     nodes = [Asap.Node(X[i, :], :free) for i in 1:3]
-    el = Asap.ShellTri3((nodes[order[1]], nodes[order[2]], nodes[order[3]]), t, E, ν; ρ = 0.0)
+    el = Asap.ShellTri3((nodes[order[1]], nodes[order[2]], nodes[order[3]]), ShellSection(; t = t, E = E, ν = ν, ρ = 0.0))
     Asap.process!(el)
     return el
 end
@@ -61,14 +61,14 @@ end
 """The steps of `_shell_local_K` (membrane, MITC3+ bending and shear, condensation,
 drilling) with the tying distance `d` passed explicitly (test only, note Q12)."""
 function _p2_local_K_d(el, d)
-    ec, Ae, t = el.ecoords_e, el.area, el.thickness
+    ec, Ae, S = el.ecoords_e, el.area, el.section
+    iszero(S.B) || throw(ArgumentError("test kernel: uncoupled sections only"))
     gradN = zeros(3, 2); Asap._compute_gradN_Ae!(gradN, ec)
-    Dps = Asap._plane_stress_D(el.E, el.ν)
     Bm = zeros(3, 18); Asap._Bmmat!(Bm, gradN)
     K20 = zeros(20, 20)
-    Asap._add_btdb!(K20, Bm, t * Ae, Dps, zeros(3, 18))
+    Asap._add_btdb!(K20, Bm, Ae, Matrix(S.A), zeros(3, 18))
     Asap._add_mitc3plus_bending_shear!(K20, zeros(3, 18), zeros(3, 18), zeros(2, 20), zeros(2, 20),
-        zeros(1, 20), gradN, ec, Ae, (t^3 / 12) .* Dps, t .* Asap._transverse_shear_D(el.E, el.ν, el.κ), d)
+        zeros(1, 20), gradN, ec, Ae, Matrix(S.D), Matrix(S.As), d)
     K = Asap._condense_bubble!(zeros(18, 18), K20)
     return Asap._add_equilibrated_drilling!(K, gradN, el.drilling_scale)
 end
@@ -172,7 +172,7 @@ end
             nodes[1].dof[1:3] .= false
             nodes[2].dof[2:3] .= false
             nodes[4].dof[3] = false
-            shells = [Asap.ShellTri3((nodes[a], nodes[b], nodes[c]), t, E, ν; ρ = 0.0) for (a, b, c) in tris]
+            shells = [Asap.ShellTri3((nodes[a], nodes[b], nodes[c]), ShellSection(; t = t, E = E, ν = ν, ρ = 0.0)) for (a, b, c) in tris]
             @test sum(s.area for s in shells) ≈ 100.0 rtol = 1e-14
             model = Model(nodes, shells, loads_of(nodes))
             solve!(model)
@@ -245,7 +245,7 @@ end
         X = [0.0 0.0 0.0; 0.5 0.0 0.0; 0.2 0.45 0.0]
         t, E, ν = 0.2, 3e10, 0.2
         sec = Asap.Section(0.01, 2e11, 8e10, 1e-5, 1e-5, 2e-5, 7850.0)
-        tri(n) = Asap.ShellTri3((n[1], n[2], n[3]), t, E, ν; ρ = 0.0)
+        tri(n) = Asap.ShellTri3((n[1], n[2], n[3]), ShellSection(; t = t, E = E, ν = ν, ρ = 0.0))
         nodes3(fix) = [Asap.Node(X[i, :], fix[i]) for i in 1:3]
 
         @testset "single node held: near-null mode, throws" begin
@@ -337,7 +337,7 @@ end
             function build()
                 n = nodes3((:fixed, :free, :free))
                 n4 = Asap.Node([0.7, 0.45, 0.0], :free)
-                shells = [tri(n), Asap.ShellTri3((n[2], n4, n[3]), t, E, ν; ρ = 0.0)]
+                shells = [tri(n), Asap.ShellTri3((n[2], n4, n[3]), ShellSection(; t = t, E = E, ν = ν, ρ = 0.0))]
                 return Model([n; n4], shells, [NodeMoment(n[2], [100.0, 0.0, 0.0])])
             end
             @test _p2_lambda_ratio(_p2_assemble_unchecked!(build())) > 1e-6
@@ -348,7 +348,7 @@ end
             n = nodes3((:fixed, :free, :free))
             n4 = Asap.Node([0.7, 0.45, 0.0], [true, true, false, false, false, false])
             n[2].dof[3:6] .= true
-            shells = [tri(n), Asap.ShellTri3((n[2], n4, n[3]), t, E, ν; membrane_only = true, ρ = 0.0)]
+            shells = [tri(n), Asap.ShellTri3((n[2], n4, n[3]), ShellSection(; t = t, E = E, ν = ν, ρ = 0.0); membrane_only = true)]
             err = _p2_process_error(Model([n; n4], shells, [NodeMoment(n[2], [100.0, 0.0, 0.0])]))
             @test err isa ArgumentError && occursin("shell element 1 (id :shell", err.msg)
         end
@@ -403,12 +403,12 @@ end
             end
         end
 
-        @testset "CompositeShellTri3 is checked" begin
+        @testset "a ply-stack section is checked" begin
             n = nodes3((:fixed, :free, :free))
-            ply = Asap.Ply("CF", 181e9, 10.3e9, 7.17e9, 0.28, 0.2, 0.0; ρ = 0.0)
-            el = Asap.CompositeShellTri3((n[1], n[2], n[3]), Asap.Laminate("one ply", [ply]))
+            ply = (; t = 0.2, E1 = 181e9, E2 = 10.3e9, G12 = 7.17e9, ν12 = 0.28, θ = 0.0, ρ = 0.0)
+            el = ShellTri3((n[1], n[2], n[3]), ShellSection([ply]); id = :ply_shell)
             err = _p2_process_error(Model(n, [el], [NodeMoment(n[2], [100.0, 0.0, 0.0])]))
-            @test err isa ArgumentError && occursin("shell element 1 (id :composite_shell", err.msg)
+            @test err isa ArgumentError && occursin("shell element 1 (id :ply_shell", err.msg)
         end
 
         @testset "critic fixture: edge-attached form solves" begin

@@ -17,8 +17,8 @@ using Asap
 using LinearAlgebra
 using ForwardDiff   # element duals for compliance_gradient
 
-const _ZM_SEC = ShellSection(0.2, 30e9, 0.2; ρ = 0.0)
-const _ZM_HEAD = ShellSection(1.0, 30e9, 0.2; ρ = 0.0)     # stiff footprint (stand-in for footprint_links)
+const _ZM_SEC = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)
+const _ZM_HEAD = ShellSection(; t = 1.0, E = 30e9, ν = 0.2, ρ = 0.0)     # stiff footprint (stand-in for footprint_links)
 const _ZM_SLAB = [(0.0, 0.0), (6.0, 0.0), (6.0, 6.0), (0.0, 6.0)]
 const _ZM_C = (3.0, 3.0)
 const _ZM_D = 0.3
@@ -207,7 +207,7 @@ end
     # The same moved mesh assembled and factored from scratch, with the same links.
     copies = [Node(collect(n.position), copy(n.dof)) for n in m.nodes]
     at = IdDict(n => copies[i] for (i, n) in enumerate(m.nodes))
-    sh2 = [ShellTri3((at[s.nodes[1]], at[s.nodes[2]], at[s.nodes[3]]), s.thickness, s.E, s.ν; ρ = s.ρ) for s in shells]
+    sh2 = [ShellTri3((at[s.nodes[1]], at[s.nodes[2]], at[s.nodes[3]]), s.section) for s in shells]
     m2 = Model(copies, sh2, AbstractLoad[]); process!(m2)
     _, u2 = linked(m2, [RigidLink(at[l.nodeA], at[l.nodeB]) for l in new], sh2)
     @test maximum(abs, u .- u2) <= 1e-9 * maximum(abs, u2)

@@ -22,7 +22,7 @@ using Unitful
         # Interior column top node - this is the key: we want THIS node in the mesh
         interior_col_top = Asap.Node([2.0u"m", 2.0u"m", 0.0u"m"], :free)
         
-        sec = Asap.ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
+        sec = Asap.ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
         
         # Create shells with interior node embedded
         shells = Asap.Shell((n1, n2, n3, n4), sec;
@@ -58,7 +58,7 @@ using Unitful
         col_top_1 = Asap.Node([2.0u"m", 3.0u"m", 0.0u"m"], :free)
         col_top_2 = Asap.Node([4.0u"m", 3.0u"m", 0.0u"m"], :free)
         
-        sec = Asap.ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
+        sec = Asap.ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
         
         shells = Asap.Shell((n1, n2, n3, n4), sec;
             interior_nodes = [col_top_1, col_top_2],
@@ -95,7 +95,7 @@ using Unitful
         column = Asap.Element(col_base, col_top, col_sec)
         
         # Shell with col_top as interior node
-        shell_sec = Asap.ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
+        shell_sec = Asap.ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 2400)
         shells = Asap.Shell((n1, n2, n3, n4), shell_sec;
             interior_nodes = [col_top],
             edge_support_type = :free  # Edges free - only column supports interior
@@ -134,7 +134,7 @@ using Unitful
                      Asap.Node([4.0u"m", 0.0u"m", 0.0u"m"], :pinned),
                      Asap.Node([4.0u"m", 4.0u"m", 0.0u"m"], :pinned),
                      Asap.Node([0.0u"m", 4.0u"m", 0.0u"m"], :pinned))
-        sec = Asap.ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
+        sec = Asap.ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
         for kw in ((;), (; refinement_edge_length = 0.5))
             c = corners()
             dup = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)      # on corner c[1]
@@ -176,7 +176,7 @@ using Unitful
         # silently not connected to the slab, and a throw since the kept-node check.
         # It is now a boundary vertex at its own coordinates.
         L, W = 4.0, 3.0
-        sec = Asap.ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
+        sec = Asap.ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
         corners() = Tuple(Asap.Node([x * u"m", y * u"m", 0.0u"m"], :pinned)
                           for (x, y) in ((0.0, 0.0), (L, 0.0), (L, W), (0.0, W)))
         builders = (
@@ -256,7 +256,7 @@ using Unitful
         # so a point a hair outside was cut away: a pinned edge lost supports, a
         # vault grew zero-area fins. Now p1 + t·(p2 − p1) (exact on an axis-aligned
         # edge) and the outer curve runs through every point on its edges.
-        sec = Asap.ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
+        sec = Asap.ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
         mk(b) = [Asap.Node([x * u"m", y * u"m", 0.0u"m"], :pinned) for (x, y) in b]
         on_edge(nd, b) = Asap._is_on_boundary_edge((nd.position[1], nd.position[2]), b, 1e-6)
         function quality3d(el)   # 4√3·A / Σ edge², in 3D
@@ -310,7 +310,7 @@ using Unitful
         # itself: a 10° corner threw, an L's reflex corner got a spike (or a
         # BoundsError with refinement). It goes on the nearer edge only; the mesh
         # area moves by at most the kink triangle, under ℓ·1e-6/2 ≤ 2e-6 m².
-        sec = Asap.ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
+        sec = Asap.ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
         mk(b) = [Asap.Node([x * u"m", y * u"m", 0.0u"m"], :pinned) for (x, y) in b]
         area(b) = abs(sum(b[i][1] * b[mod1(i + 1, end)][2] - b[mod1(i + 1, end)][1] * b[i][2] for i in eachindex(b))) / 2
         θ = deg2rad(10.0)

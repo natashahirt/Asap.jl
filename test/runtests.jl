@@ -30,7 +30,7 @@ include("test_helpers.jl")
         include("elements/shell/test_shell_tri3.jl")
         include("elements/shell/test_mitc3plus_kernels.jl")
         include("elements/shell/test_shelltri3_mitc3plus.jl")
-        include("elements/shell/test_composite_shell.jl")
+        include("elements/shell/test_shell_section.jl")           # stiffness-form section (16 Dec 2026)
         include("elements/shell/test_composite_mitc3plus.jl")
         include("elements/shell/test_shell_recovery_mitc3plus.jl")
         include("elements/shell/test_shell_resultant_signs.jl")      # C-4

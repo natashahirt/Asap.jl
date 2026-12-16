@@ -296,9 +296,9 @@ end
         E = 200e9  # Pa
         ν = 0.3
         ρ = 7850.0  # kg/m³
-        thickness = 0.1u"m"
+        thickness = 0.1  # m
         
-        shell = Asap.ShellTri3((n1, n2, n3), thickness, E*u"Pa", ν; id=:test, ρ=ρ)
+        shell = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = thickness, E = E, ν = ν, ρ = ρ); id = :test)
         Asap.lcs!(shell)
         Asap.R!(shell)
         
@@ -365,10 +365,8 @@ end
                 n3_idx = (j+1) * (n+1) + i + 2
                 n4_idx = (j+1) * (n+1) + i + 1
                 
-                push!(elements, Asap.ShellTri3((nodes[n1_idx], nodes[n2_idx], nodes[n4_idx]),
-                                                t*u"m", E*u"Pa", ν; id=:plate, ρ=ρ))
-                push!(elements, Asap.ShellTri3((nodes[n2_idx], nodes[n3_idx], nodes[n4_idx]),
-                                                t*u"m", E*u"Pa", ν; id=:plate, ρ=ρ))
+                push!(elements, Asap.ShellTri3((nodes[n1_idx], nodes[n2_idx], nodes[n4_idx]), ShellSection(; t = t, E = E, ν = ν, ρ = ρ); id = :plate))
+                push!(elements, Asap.ShellTri3((nodes[n2_idx], nodes[n3_idx], nodes[n4_idx]), ShellSection(; t = t, E = E, ν = ν, ρ = ρ); id = :plate))
             end
         end
         

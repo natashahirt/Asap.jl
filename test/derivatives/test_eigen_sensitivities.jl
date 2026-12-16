@@ -105,8 +105,8 @@ function _es_strip(; t = 0.2, Lx = 3.0, y2 = 1.0)
     shells = ShellTri3[]
     for i in 1:3
         a, b, c, d = grid[i, 1], grid[i + 1, 1], grid[i + 1, 2], grid[i, 2]
-        push!(shells, ShellTri3((a, b, c), t * u"m", 30e9u"Pa", 0.2; ρ = 2400.0))
-        push!(shells, ShellTri3((a, c, d), t * u"m", 30e9u"Pa", 0.2; ρ = 2400.0))
+        push!(shells, ShellTri3((a, b, c), ShellSection(; t = t, E = 30e9, ν = 0.2, ρ = 2400.0)))
+        push!(shells, ShellTri3((a, c, d), ShellSection(; t = t, E = 30e9, ν = 0.2, ρ = 2400.0)))
     end
     model = Model(vec(grid), shells, Asap.AbstractLoad[])
     process!(model)
@@ -165,14 +165,16 @@ end
         smodel, grid, shells = _es_strip()
         for sh in shells[1:2], type in (MASS_CONSISTENT, MASS_LUMPED)
             X = [Float64(sh.nodes[a].position[c]) for a in 1:3, c in 1:3]
-            @test Asap._shell_M_global(sh, X, sh.thickness, type) == global_mass(sh; type = type)
+            @test Asap._shell_M_global(sh, X, type) == global_mass(sh; type = type)
+            ρ, t = sh.section.m / sh.section.t, sh.section.t   # m = ρt, I = ρt³/12: d/dt through both
             dX = [0.1 -0.2 0.05; 0.0 0.3 -0.1; 0.2 0.1 0.0]
             setprecision(BigFloat, 256) do
                 hb = big"1e-30"
-                Fb(s) = Asap._shell_M_global(sh, BigFloat.(X) .+ s .* dX, big(sh.thickness) + s * 0.01, type)
+                Fb(s) = (tb = big(t) + s * 0.01; Asap._shell_M_global(sh, BigFloat.(X) .+ s .* dX, type, ρ * tb, ρ * tb^3 / 12))
                 ref = Float64.((Fb(hb) .- Fb(-hb)) ./ (2hb))
-                d = Asap._tangent_part.(Asap._shell_M_global(sh, Asap._tangent_number.(X, dX),
-                                                              Asap._tangent_number(sh.thickness, 0.01), type))
+                td = Asap._tangent_number(t, 0.01)
+                d = Asap._tangent_part.(Asap._shell_M_global(sh, Asap._tangent_number.(X, dX), type,
+                                                              ρ * td, ρ * td^3 / 12))
                 @test maximum(abs, d .- ref) <= _ES_KERNEL_RTOL * maximum(abs, ref)
             end
         end
@@ -212,8 +214,8 @@ end
 
     @testset "modes: FD of the full analysis, shells, each mass type" begin
         model, grid, shells = _es_strip()
-        seeds = [ParameterSeed(shells = [s => (; thickness = 1.0) for s in shells]),
-                 ParameterSeed(shells = [s => (; E = 1.0) for s in shells]),
+        seeds = [ParameterSeed(shells = [s => iso_seed(s.section; dt = 1.0) for s in shells]),
+                 ParameterSeed(shells = [s => iso_seed(s.section; dE = 1.0, E = 30e9) for s in shells]),
                  ParameterSeed(nodes = [grid[i, j] => ((i - 1) / 3, 0.0, 0.0) for i in 2:4, j in 1:2]),
                  ParameterSeed(nodes = [grid[2, 2] => (0.0, 1.0, 0.0)])]
         refs = Dict(1 => (p -> _es_strip(t = p)[1], 0.2), 3 => (p -> _es_strip(Lx = p)[1], 3.0),
@@ -440,7 +442,7 @@ end
     for type in (MASS_CONSISTENT, MASS_LUMPED)
         model, _, shells = _es_strip()
         r = modal_analysis(model; n_modes = 5, mass_type = type)
-        d = modal_tangent(model, r, 1:4, [ParameterSeed(shells = [s => (; ρ = 1.0) for s in shells])])
+        d = modal_tangent(model, r, 1:4, [ParameterSeed(shells = [s => (; m = s.section.t, I = s.section.t^3 / 12) for s in shells])])   # dρ = 1
         @test isapprox(d[:, 1], -(r.omegas[1:4] .^ 2) ./ 2400.0; rtol = _ES_CF_RTOL)
     end
     model, _, _ = _es_spring_column()
@@ -502,7 +504,7 @@ end
                   [(p -> _es_portal(Ic = p)[1], 8e-5), (p -> _es_portal(Ab = p)[1], 0.012), (p -> _es_portal(H = p)[1], H)],
                   6)]
         ms, grid, shells = _es_strip()
-        push!(cases, (ms, [ParameterSeed(shells = [s => (; thickness = 1.0) for s in shells]),
+        push!(cases, (ms, [ParameterSeed(shells = [s => iso_seed(s.section; dt = 1.0) for s in shells]),
                            ParameterSeed(nodes = [grid[2, 2] => (0.0, 1.0, 0.0)])],
                       [(p -> _es_strip(t = p)[1], 0.2), (p -> _es_strip(y2 = p)[1], 1.0)], 5))
         mk, _, _ = _es_spring_column()

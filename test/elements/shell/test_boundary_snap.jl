@@ -31,8 +31,8 @@ _mesh_signature(shells) = [Tuple(Tuple(nd.position) for nd in s.nodes) for s in 
 _mesh_nodes(shells) = unique(Tuple(nd.position) for s in shells for nd in s.nodes)
 
 @testset "Constrained-line vertices snap onto the boundary and each other" begin
-    sec = ShellSection(0.2, 30e9, 0.2; ρ = 0.0)
-    stiff = ShellSection(0.2, 3e12, 0.2; ρ = 0.0)
+    sec = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)
+    stiff = ShellSection(; t = 0.2, E = 3e12, ν = 0.2, ρ = 0.0)
     nodes(pts) = [Node([p[1], p[2], 0.0], :free) for p in pts]
 
     @testset "medium-office flat plate: 82 seams, 16 patches, refinement ($order)" for order in (:given, :reversed)

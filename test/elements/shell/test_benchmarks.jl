@@ -104,17 +104,11 @@ end
                 n4 = (j+1) * (n+1) + i + 2
                 
                 # Triangle 1: n1-n2-n4
-                tri1 = Asap.ShellTri3(
-                    (nodes[n1], nodes[n2], nodes[n4]),
-                    t*u"m", E*u"Pa", ν; ρ = 0.0
-                )
+                tri1 = Asap.ShellTri3((nodes[n1], nodes[n2], nodes[n4]), ShellSection(; t = t, E = E, ν = ν, ρ = 0.0))
                 push!(elements, tri1)
                 
                 # Triangle 2: n1-n4-n3
-                tri2 = Asap.ShellTri3(
-                    (nodes[n1], nodes[n4], nodes[n3]),
-                    t*u"m", E*u"Pa", ν; ρ = 0.0
-                )
+                tri2 = Asap.ShellTri3((nodes[n1], nodes[n4], nodes[n3]), ShellSection(; t = t, E = E, ν = ν, ρ = 0.0))
                 push!(elements, tri2)
             end
         end
@@ -250,8 +244,8 @@ end
                 n3 = (j+1) * (nx+1) + i + 1
                 n4 = (j+1) * (nx+1) + i + 2
                 
-                tri1 = Asap.ShellTri3((nodes[n1], nodes[n2], nodes[n4]), t*u"m", E*u"Pa", ν; ρ = 0.0)
-                tri2 = Asap.ShellTri3((nodes[n1], nodes[n4], nodes[n3]), t*u"m", E*u"Pa", ν; ρ = 0.0)
+                tri1 = Asap.ShellTri3((nodes[n1], nodes[n2], nodes[n4]), ShellSection(; t = t, E = E, ν = ν, ρ = 0.0))
+                tri2 = Asap.ShellTri3((nodes[n1], nodes[n4], nodes[n3]), ShellSection(; t = t, E = E, ν = ν, ρ = 0.0))
                 push!(elements, tri1, tri2)
             end
         end
@@ -331,8 +325,8 @@ end
         ν = 0.3
         t = 0.1
         
-        elem1 = Asap.ShellTri3((nodes[1], nodes[2], nodes[4]), t*u"m", E*u"Pa", ν; ρ = 0.0)
-        elem2 = Asap.ShellTri3((nodes[2], nodes[3], nodes[4]), t*u"m", E*u"Pa", ν; ρ = 0.0)
+        elem1 = Asap.ShellTri3((nodes[1], nodes[2], nodes[4]), ShellSection(; t = t, E = E, ν = ν, ρ = 0.0))
+        elem2 = Asap.ShellTri3((nodes[2], nodes[3], nodes[4]), ShellSection(; t = t, E = E, ν = ν, ρ = 0.0))
         
         Asap.process!(elem1)
         Asap.process!(elem2)
@@ -386,7 +380,7 @@ end
         ν = 0.3
         t = 0.1
         
-        elem = Asap.ShellTri3((nodes[1], nodes[2], nodes[3]), t*u"m", E*u"Pa", ν; ρ = 0.0)
+        elem = Asap.ShellTri3((nodes[1], nodes[2], nodes[3]), ShellSection(; t = t, E = E, ν = ν, ρ = 0.0))
         Asap.process!(elem)
         elem.globalID = vcat([n.globalID for n in elem.nodes]...)
         
@@ -474,8 +468,8 @@ end
                 n3 = (j+1) * (n+1) + i + 1
                 n4 = (j+1) * (n+1) + i + 2
                 
-                tri1 = Asap.ShellTri3((nodes[n1], nodes[n2], nodes[n4]), t*u"m", E*u"Pa", ν; ρ = 0.0)
-                tri2 = Asap.ShellTri3((nodes[n1], nodes[n4], nodes[n3]), t*u"m", E*u"Pa", ν; ρ = 0.0)
+                tri1 = Asap.ShellTri3((nodes[n1], nodes[n2], nodes[n4]), ShellSection(; t = t, E = E, ν = ν, ρ = 0.0))
+                tri2 = Asap.ShellTri3((nodes[n1], nodes[n4], nodes[n3]), ShellSection(; t = t, E = E, ν = ν, ρ = 0.0))
                 push!(elements, tri1, tri2)
             end
         end
@@ -495,13 +489,12 @@ end
         # compliance cannot increase.
         θdiag = (4, 5, 10, 11, 16, 17)
         kpen_ratio = map(elements) do el
-            Dps = Asap._plane_stress_D(el.E, el.ν)
+            S, t = el.section, el.section.t   # D = (t³/12)·Dps, As = t·κG·I
             gradN = zeros(3, 2); Asap._compute_gradN_Ae!(gradN, el.ecoords_e)
             Bb = zeros(3, 18); Asap._Bbmat!(Bb, gradN)
             Bs = _dsg3_Bs(el.ecoords_e, el.area)
-            Kold = (el.thickness^3 / 12) * el.area * (Bb' * Dps * Bb) +
-                   (el.thickness^3 / (el.thickness^2 + 5 / 18 * 2 * el.area)) * el.area *
-                   (Bs' * Asap._transverse_shear_D(el.E, el.ν, el.κ) * Bs)
+            Kold = el.area * (Bb' * S.D * Bb) +
+                   (t^3 / (t^2 + 5 / 18 * 2 * el.area)) * el.area * (Bs' * (S.As ./ t) * Bs)
             Knew = Asap.local_K(el)
             sum(Knew[i, i] for i in θdiag) / sum(Kold[i, i] for i in θdiag)
         end
@@ -594,7 +587,7 @@ end
     
     @testset "Composite Plate - Symmetric Layup [0/90/90/0]" begin
         # Composite plate with symmetric [0/90/90/0] layup under uniform load
-        # Tests the CompositeShellTri3 element with laminate material
+        # A ply-stack ShellSection on ShellTri3
         
         # E-glass/epoxy properties (from FinEtools example)
         E1 = 60000.0  # Fiber direction [psi]
@@ -610,13 +603,12 @@ end
         ply_t = total_t / 4  # 4 plies
         
         # Create laminate [0/90/90/0] - symmetric
-        ply_0 = Asap.Ply("E-glass_0", E1, E2, G12, ν12, ply_t, 0.0; G13=G13, G23=G23, ρ = 0.0)
-        ply_90 = Asap.Ply("E-glass_90", E1, E2, G12, ν12, ply_t, 90.0; G13=G13, G23=G23, ρ = 0.0)
-        laminate = Asap.Laminate("0/90/90/0", [ply_0, ply_90, ply_90, ply_0])
+        ply_0 = (; t = ply_t, E1, E2, G12, ν12, θ = 0.0, ρ = 0.0, G13, G23)
+        ply_90 = (; ply_0..., θ = π / 2)
+        laminate = ShellSection([ply_0, ply_90, ply_90, ply_0])
         
         # Verify symmetric laminate has B ≈ 0
-        A, B, D = Asap.laminate_stiffnesses(laminate)
-        @test maximum(abs.(B)) < 1e-6 * maximum(abs.(A))  # B matrix should be ~0
+        @test maximum(abs.(laminate.B)) < 1e-6 * maximum(abs.(laminate.A))  # B matrix should be ~0
         
         # Create mesh (6×6 for faster test)
         n = 6
@@ -638,7 +630,7 @@ end
         n_dof = n_nodes * 6
         
         # Create composite shell elements
-        elements = Asap.CompositeShellTri3[]
+        elements = ShellTri3[]
         for j in 0:n-1
             for i in 0:n-1
                 n1 = j * (n+1) + i + 1
@@ -646,8 +638,8 @@ end
                 n3 = (j+1) * (n+1) + i + 1
                 n4 = (j+1) * (n+1) + i + 2
                 
-                tri1 = Asap.CompositeShellTri3((nodes[n1], nodes[n2], nodes[n4]), laminate)
-                tri2 = Asap.CompositeShellTri3((nodes[n1], nodes[n4], nodes[n3]), laminate)
+                tri1 = ShellTri3((nodes[n1], nodes[n2], nodes[n4]), laminate)
+                tri2 = ShellTri3((nodes[n1], nodes[n4], nodes[n3]), laminate)
                 push!(elements, tri1, tri2)
             end
         end
@@ -708,7 +700,7 @@ end
         @test w_center < 0
         @test abs(w_center) > 0  # Non-zero deflection
         
-        @info "Composite plate benchmark" w_center laminate_thickness=Asap.thickness(laminate)
+        @info "Composite plate benchmark" w_center laminate_thickness=laminate.t
     end
 
 end

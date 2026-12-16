@@ -11,9 +11,8 @@ using Test
 using Asap
 
 @testset "shell_shape_ok" begin
-    sec = ShellSection(0.2, 30e9, 0.2; ρ = 2400.0)
-    tri(ps...) = ShellTri3(Tuple(Node([p...], :free) for p in ps), sec.thickness, sec.E, sec.ν;
-                           ρ = sec.ρ)
+    sec = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 2400.0)
+    tri(ps...) = ShellTri3(Tuple(Node([p...], :free) for p in ps), sec)
     up = (0.0, 0.0, 1.0)
     θ = deg2rad(20)
 

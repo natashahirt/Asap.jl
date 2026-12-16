@@ -5,6 +5,49 @@
 #       include("test_helpers.jl"); include("loads/test_area_load.jl")'
 
 """
+    iso_section(; t, E, ν, ρ, κ = 5/6) -> ShellSection
+
+Isotropic `ShellSection(; t, E, ν, ρ)` with the transverse shear correction `κ` in place
+of the constructor's 5/6: As = t·κ·G·I₂, G = E/(2(1 + ν)) (the Asap 0.6 `ShellTri3(...; κ)`
+arithmetic, so the matrices are bitwise those of 0.6), through the direct constructor.
+"""
+function iso_section(; t, E, ν, ρ, κ = 5 / 6)
+    s = ShellSection(; t = t, E = E, ν = ν, ρ = ρ)
+    κ == 5 / 6 && return s
+    kG = κ * (E / (2.0 * (1.0 + ν)))
+    return ShellSection(; A = s.A, B = s.B, D = s.D, As = [t*kG 0.0; 0.0 t*kG], m = s.m, I = s.I, t = s.t)
+end
+
+"""
+    iso_matrices(t, E, ν) -> NamedTuple
+
+The isotropic section matrices (A, B, D, As) as plain matrices, generic in the number
+type of `t` and `E` (duals, BigFloat): the `ShellSection(; t, E, ν, ρ)` formulas, for
+tests that differentiate a shell kernel with respect to t or E.
+"""
+function iso_matrices(t, E, ν)
+    c = E / (1 - ν^2)
+    Dps = [c c*ν 0; c*ν c 0; 0 0 c*(1-ν)/2]
+    kG = (5 / 6) * (E / (2 * (1 + ν)))
+    return (; A = t .* Dps, B = zero(Dps), D = (t^3 / 12) .* Dps, As = [t*kG 0; 0 t*kG])
+end
+
+"""
+    iso_seed(sec; dt = 0.0, dE = 0.0, E = NaN) -> NamedTuple
+
+The `ParameterSeed` `shells` value for d/dp of an isotropic section (`ShellSection(; t, E,
+ν, ρ)`, any shear correction) under dt/dp = `dt` and dE/dp = `dE` at fixed ν and ρ:
+A, As ∝ t·E, D ∝ t³·E, m ∝ t, I ∝ t³ (the constructor's formulas), so
+dA = A·(dt/t + dE/E), dD = D·(3dt/t + dE/E), dAs = As·(dt/t + dE/E), dm = m·dt/t,
+dI = 3I·dt/t, with t = `sec.t`; `E`, the section's modulus, is needed only for `dE`.
+"""
+function iso_seed(sec::ShellSection; dt = 0.0, dE = 0.0, E = NaN)
+    a, b = dt / sec.t, iszero(dE) ? 0.0 : dE / E
+    return (; A = Matrix(sec.A) .* (a + b), D = Matrix(sec.D) .* (3a + b), As = Matrix(sec.As) .* (a + b),
+            m = sec.m * a, I = 3 * sec.I * a)
+end
+
+"""
     assert_equilibrium(model)
 
 Register A-11: assert that a solved linear static `model` is in global equilibrium

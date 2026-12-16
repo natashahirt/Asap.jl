@@ -29,10 +29,10 @@ using LinearAlgebra
         n4 = Asap.Node([0.0u"m", Ly*u"m", 0.0u"m"], :fixed)
         nc = Asap.Node([Lx/2*u"m", Ly/2*u"m", 0.0u"m"], :free)
         
-        shell1 = Asap.ShellTri3((n1, n2, nc), t*u"m", E*u"Pa", ν; id=:slab, ρ=ρ)
-        shell2 = Asap.ShellTri3((n2, n3, nc), t*u"m", E*u"Pa", ν; id=:slab, ρ=ρ)
-        shell3 = Asap.ShellTri3((n3, n4, nc), t*u"m", E*u"Pa", ν; id=:slab, ρ=ρ)
-        shell4 = Asap.ShellTri3((n4, n1, nc), t*u"m", E*u"Pa", ν; id=:slab, ρ=ρ)
+        shell1 = Asap.ShellTri3((n1, n2, nc), ShellSection(; t = t, E = E, ν = ν, ρ = ρ); id = :slab)
+        shell2 = Asap.ShellTri3((n2, n3, nc), ShellSection(; t = t, E = E, ν = ν, ρ = ρ); id = :slab)
+        shell3 = Asap.ShellTri3((n3, n4, nc), ShellSection(; t = t, E = E, ν = ν, ρ = ρ); id = :slab)
+        shell4 = Asap.ShellTri3((n4, n1, nc), ShellSection(; t = t, E = E, ν = ν, ρ = ρ); id = :slab)
         shells = [shell1, shell2, shell3, shell4]
         
         load = Asap.AreaLoad(shells, pressure*u"Pa")

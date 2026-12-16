@@ -25,7 +25,7 @@ end
 shells = ShellTri3[]
 for i in 1:nx, j in 1:ny
     a, b, c, d = top[i, j], top[i + 1, j], top[i + 1, j + 1], top[i, j + 1]
-    push!(shells, ShellTri3((a, b, c), 0.18, 30e9, 0.2; ρ = 0.0), ShellTri3((a, c, d), 0.18, 30e9, 0.2; ρ = 0.0))
+    push!(shells, ShellTri3((a, b, c), ShellSection(; t = 0.18, E = 30e9, ν = 0.2, ρ = 0.0)), ShellTri3((a, c, d), ShellSection(; t = 0.18, E = 30e9, ν = 0.2, ρ = 0.0)))
 end
 loads = Asap.AbstractLoad[]
 for (k, el) in enumerate(els)
@@ -59,7 +59,9 @@ top[3, 3].position = top[3, 3].position .+ (0.05, -0.03, 0.02)
 update!(m; geometry = true)
 refactor!(f, m)
 write(io, m.S.nzval, solve(f, load_matrix(m, f, basis)))
-shells[7].thickness *= 1.1
+s7 = shells[7].section   # t × 1.1, the isotropic scaling of each field
+shells[7].section = ShellSection(; A = 1.1 .* s7.A, B = s7.B, D = 1.1^3 .* s7.D, As = 1.1 .* s7.As,
+                                  m = 1.1 * s7.m, I = 1.1^3 * s7.I, t = 1.1 * s7.t)
 els[4].section = Section(0.03, 200e9, 77e9, 4e-4, 2e-4, 1e-4, 7850.0)
 update!(m; values_only = true)
 refactor!(f, m)

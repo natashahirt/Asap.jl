@@ -215,7 +215,7 @@ end
         n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([4.0, 0.0, 0.0], :free)
         n3 = Node([4.0, 2.0, 0.0], :free);  n4 = Node([6.0, 1.0, 0.0], :free)
         beam = Element(n1, n2, Section(0.02, 200e9, 80e9, 5e-4, 5e-4, 1e-3, 7850.0))
-        m = Model([n1, n2, n3, n4], [beam], [ShellTri3((n2, n3, n4), 0.1, 30e9, 0.2; ρ = 0.0)],
+        m = Model([n1, n2, n3, n4], [beam], [ShellTri3((n2, n3, n4), ShellSection(; t = 0.1, E = 30e9, ν = 0.2, ρ = 0.0))],
                   AbstractLoad[NodeForce(n4, [0.0, 0.0, -1e4])])
         e = _mech_err(() -> process!(m))
         @test e isa ArgumentError
@@ -224,7 +224,7 @@ end
 
     @testset "A 6 m × 4 m plate at 0.3 m has no zero-area triangle (Register A-43(a): the sliver was a generated edge point rounded off the edge, fixed in the mesher; found on the deleted VaultShell, which used the same 2-D mesher)" begin
         c = [Node([x, y, 0.0], :pinned) for (x, y) in ((0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0))]
-        shells = Shell(c, ShellSection(0.1, 30e9, 0.2; ρ = 2400.0);
+        shells = Shell(c, ShellSection(; t = 0.1, E = 30e9, ν = 0.2, ρ = 2400.0);
                        target_edge_length = 0.3, edge_support_type = :pinned)
         @test minimum(s.area for s in shells) > 1e-3
         m = Model(get_nodes(shells), shells, [AreaLoad(shells, 5000.0; direction = (0.0, 0.0, -1.0))])

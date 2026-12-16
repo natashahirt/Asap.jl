@@ -1,4 +1,5 @@
-# CompositeShellTri3 on the MITC3+ kernel (register A-44 piece 3; design note
+# ShellTri3 with a ply-stack ShellSection on the MITC3+ kernel (register A-44 piece 3,
+# ported from CompositeShellTri3 to the stiffness-form section, 16 Dec 2026; design note
 # docs/mitc3plus_plan.md §4.3, §9.1, Q7).
 #
 # Sources: [2014] Lee, Lee & Bathe, "The MITC3+ shell element and its performance",
@@ -27,29 +28,38 @@ using Unitful
 # A, B, D all full (A16, B16, D16 ≠ 0), H full (G13 ≠ G23 and a 45° ply). Thick enough
 # that bending is not lost under membrane at the 1e-12 eigenvalue threshold (note §9).
 const _CM_PLY = (E1 = 181e9, E2 = 10.3e9, G12 = 7.17e9, ν12 = 0.28, G13 = 7.17e9, G23 = 3.0e9)
-_cm_ply(t, θ) = Ply("T300", _CM_PLY.E1, _CM_PLY.E2, _CM_PLY.G12, _CM_PLY.ν12, t, θ;
-                    G13 = _CM_PLY.G13, G23 = _CM_PLY.G23, ρ = 0.0)
-const _CM_UNSYM = Laminate("0/45/-30", [_cm_ply(0.03, 0.0), _cm_ply(0.05, 45.0), _cm_ply(0.02, -30.0)])
+_cm_ply(t, θ) = (; t, θ, ρ = 0.0, _CM_PLY...)    # θ in rad
+const _CM_PLIES = [_cm_ply(0.03, 0.0), _cm_ply(0.05, π / 4), _cm_ply(0.02, -π / 6)]
+const _CM_UNSYM = ShellSection(_CM_PLIES)
 
 const _CM_GENERAL = [0.0 0.0; 2.0 0.3; 0.7 1.6]   # m
 const _CM_FIG4A   = [0.0 0.0; 1.0 0.0; 0.0 1.0]   # [2014] Fig. 4(a), L = 1 (PDF p. 3)
 const _CM_OBTUSE  = [0.0 0.0; 2.0 0.0; 1.6 0.4]   # obtuse at node 3
 const _CM_MEM = [1, 2, 7, 8, 13, 14]                # u, v of the three corners
 
-"""A CompositeShellTri3 whose element-frame coordinates are `ec` (3×2, m) as given."""
+"""A ShellTri3 on section `lam` whose element-frame coordinates are `ec` (3×2, m) as given."""
 function _cm_elem(ec, lam)
     nodes = ntuple(i -> Node([ec[i, 1] * u"m", ec[i, 2] * u"m", 0.0u"m"], :free), 3)
-    elem = CompositeShellTri3(nodes, lam)
+    elem = ShellTri3(nodes, lam)
     elem.ecoords_e .= ec
     elem.area = Asap._tri_jacobian(ec)[5] / 2
     return elem
 end
 
-"""The uncondensed 20×20 (upper triangle, no drilling) and its gradN."""
+"""The uncondensed 20×20 (upper triangle, no drilling) and its gradN: the steps of
+`_shell_local_K` before the condensation (membrane, MITC3+ bending and shear, coupling)."""
 function _cm_K20(ec, lam)
     gradN = zeros(3, 2)
     Asap._compute_gradN_Ae!(gradN, ec)
-    return Asap._composite_K20(ec, gradN, Asap._tri_jacobian(ec)[5] / 2, lam), gradN
+    Ae = Asap._tri_jacobian(ec)[5] / 2
+    K20 = zeros(20, 20)
+    Bm, Bb = zeros(3, 18), zeros(3, 18)
+    Asap._Bmmat!(Bm, gradN)
+    Asap._add_btdb!(K20, Bm, Ae, Matrix(lam.A), zeros(3, 18))
+    Asap._add_mitc3plus_bending_shear!(K20, Bb, zeros(3, 18), zeros(2, 20), zeros(2, 20), zeros(1, 20),
+                                       gradN, ec, Ae, Matrix(lam.D), Matrix(lam.As), Asap.MITC3PLUS_D)
+    Asap._add_shell_coupling!(K20, Bm, Bb, Ae, Matrix(lam.B), nothing)
+    return K20, gradN
 end
 
 """Orthonormal basis of the six rigid modes on the 18 corner DOFs [u v w θx θy θz]×3."""
@@ -66,23 +76,23 @@ function _cm_rigid(ec)
     return Matrix(qr(R).Q)[:, 1:6]
 end
 
-@testset "CompositeShellTri3 MITC3+ (A-44 piece 3)" begin
+@testset "Ply-stack ShellTri3 MITC3+ (A-44 piece 3)" begin
 
     # -------------------------------------------------------------------------
     # One isotropic ply ≡ the piece-1 kernel built directly with t·Dps, (t³/12)·Dps and
-    # κGt·I. Derived: for one ply on z ∈ [−t/2, t/2], `laminate_stiffnesses` gives
+    # κGt·I. Derived: for one ply on z ∈ [−t/2, t/2], `ShellSection(plies)` gives
     # A = Q·t, B = Q·((t/2)² − (−t/2)²)/2 = 0, D = Q·(t³/8 + t³/8)/3 = Q·t³/12, and
-    # `laminate_transverse_shear_stiffness` gives H = (5/4)·G·(t − (4/3)(t³/4)/t²) =
-    # (5/6)·G·t, so κ = 5/6; Q of an isotropic ply is Dps.
+    # As = (5/4)·G·(t − (4/3)(t³/4)/t²) = (5/6)·G·t, so κ = 5/6; Q of an isotropic ply
+    # is Dps.
     # -------------------------------------------------------------------------
     @testset "Isotropic laminate ≡ MITC3+ kernel" begin
         E, ν, t = 3e10, 0.2, 0.1
         ec = _CM_GENERAL
-        lam = Laminate("iso", [isotropic_ply("c", E, ν, t; ρ = 0.0)])
+        G = E / (2 * (1 + ν))
+        lam = ShellSection([(; t, E1 = E, E2 = E, G12 = G, ν12 = ν, θ = 0.0, ρ = 0.0)])
         gradN = zeros(3, 2)
         _, Ae = Asap._compute_gradN_Ae!(gradN, ec)
-        Dps = Asap._plane_stress_D(E, ν)
-        G = E / (2 * (1 + ν))
+        Dps = [1 ν 0; ν 1 0; 0 0 (1 - ν) / 2] .* (E / (1 - ν^2))
         Kr = zeros(20, 20)
         Bm = zeros(3, 18)
         Asap._Bmmat!(Bm, gradN)
@@ -106,8 +116,8 @@ end
     # -------------------------------------------------------------------------
     @testset "B coupling with the bubble is zero" begin
         ec = _CM_GENERAL
-        A, B, D = laminate_stiffnesses(_CM_UNSYM)
-        @test maximum(abs, B) > 1e-3 * maximum(abs, A) * thickness(_CM_UNSYM)   # unsymmetric
+        A, B, D = _CM_UNSYM.A, _CM_UNSYM.B, _CM_UNSYM.D
+        @test maximum(abs, B) > 1e-3 * maximum(abs, A) * _CM_UNSYM.t   # unsymmetric
         K20, gradN = _cm_K20(ec, _CM_UNSYM)
         Ae = Asap._tri_jacobian(ec)[5] / 2
         # ∫∇f₄ dA, f₄ = 27λ₁λ₂λ₃: three edge midpoints, weight Ae/3 each.
@@ -194,7 +204,7 @@ end
         tris = ((1, 2, 5), (2, 6, 5), (2, 3, 6), (3, 7, 6), (3, 8, 7),
                 (3, 4, 8), (4, 5, 8), (4, 1, 5), (5, 6, 8), (6, 7, 8))
         @test sum(Asap._tri_jacobian(X[collect(tri), :])[5] / 2 for tri in tris) ≈ 100   # tiles the square
-        A, B, D = laminate_stiffnesses(_CM_UNSYM)
+        A, B, D = _CM_UNSYM.A, _CM_UNSYM.B, _CM_UNSYM.D
         N, M = A * ε0s + B * κs, B * ε0s + D * κs
         dofs(tri) = vcat((6(n - 1) .+ (1:6) for n in tri)...)
         Kg = zeros(48, 48)
@@ -228,7 +238,7 @@ end
     end
 
     # -------------------------------------------------------------------------
-    # Laminate transverse shear H (`laminate_transverse_shear_stiffness`, critic A1, A2).
+    # Laminate transverse shear H (the section's As, critic A1, A2).
     # One ply of thickness t on z ∈ [−t/2, t/2]: (5/4)(t − (4/3)(t³/4)/t²) = (5/6)t, so
     # H = (5/6)·t·Q̄ts (derived). A ply at angle θ (fibre at θ from x, the sense of the
     # in-plane Q̄) must give γᵀHγ = (5/6)·t·G13 for unit shear along the fibre (m, n),
@@ -236,9 +246,9 @@ end
     # -------------------------------------------------------------------------
     @testset "Transverse shear H: ply angle" begin
         t = 0.1
-        for θ in (0.0, 90.0, 45.0, 30.0, -30.0)
-            H = laminate_transverse_shear_stiffness(Laminate("p", [_cm_ply(t, θ)]))
-            f, c = [cosd(θ), sind(θ)], [-sind(θ), cosd(θ)]
+        for θ in (0.0, π / 2, π / 4, π / 6, -π / 6)
+            H = ShellSection([_cm_ply(t, θ)]).As
+            f, c = [cos(θ), sin(θ)], [-sin(θ), cos(θ)]
             @test abs(f' * H * f - 5 / 6 * t * _CM_PLY.G13) <= 1e-14 * t * _CM_PLY.G13
             @test abs(c' * H * c - 5 / 6 * t * _CM_PLY.G23) <= 1e-14 * t * _CM_PLY.G13
             @test abs(f' * H * c) <= 1e-14 * t * _CM_PLY.G13
@@ -251,10 +261,10 @@ end
         E, ν, t = 3e10, 0.2, 0.1
         G = E / (2 * (1 + ν))
         for off in (0.0, 0.2t, 0.5t, t)
-            Hi = laminate_transverse_shear_stiffness(Laminate("iso", [isotropic_ply("c", E, ν, t; ρ = 0.0)]; offset = off))
+            Hi = ShellSection([(; t, E1 = E, E2 = E, G12 = G, ν12 = ν, θ = 0.0, ρ = 0.0)]; offset = off).As
             @test norm(Hi - 5 / 6 * G * t * I) <= 1e-14 * G * t
-            Hu = laminate_transverse_shear_stiffness(Laminate("u", _CM_UNSYM.plies; offset = off * thickness(_CM_UNSYM) / t))
-            @test norm(Hu - laminate_transverse_shear_stiffness(_CM_UNSYM)) <= 1e-12 * norm(Hu)
+            Hu = ShellSection(_CM_PLIES; offset = off * _CM_UNSYM.t / t).As
+            @test norm(Hu - _CM_UNSYM.As) <= 1e-12 * norm(Hu)
         end
     end
 end

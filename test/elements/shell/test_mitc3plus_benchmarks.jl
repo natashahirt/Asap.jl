@@ -25,7 +25,7 @@ include("mitc3plus_problems.jl")
     @testset "test-only kernel equals production at d = MITC3PLUS_D" begin
         for X in ([0.0 0.0 0.0; 1.0 0.0 0.0; 0.0 1.0 0.0], [0.0 0.0 0.0; 2.0 0.3 0.1; 0.7 1.6 -0.2])
             nodes = ntuple(i -> Asap.Node(X[i, :], :free), 3)
-            el = ShellTri3(nodes, 0.01, P5_E, P5_ν; ρ = 0.0); Asap.process!(el)
+            el = ShellTri3(nodes, ShellSection(; t = 0.01, E = P5_E, ν = P5_ν, ρ = 0.0)); Asap.process!(el)
             K = Asap.local_K(el)
             @test norm(p5_local_K_d(el, Asap.MITC3PLUS_D) - K) <= 1e-14 * norm(K)
         end
@@ -193,12 +193,12 @@ include("mitc3plus_problems.jl")
 
     @testset "unsymmetric laminate: z → −z flips B (derived)" begin
         P = (E1 = 181e9, E2 = 10.3e9, G12 = 7.17e9, ν12 = 0.28, G13 = 7.17e9, G23 = 3.0e9)
-        ply(t, θ) = Ply("T300", P.E1, P.E2, P.G12, P.ν12, t, θ; G13 = P.G13, G23 = P.G23, ρ = 0.0)
+        ply(t, θ) = (; t, θ, ρ = 0.0, P...)   # θ in rad
         run(lam) = p5_solve(clamped_mesh(16), 0.1; bc = clamped_bc, fix_inplane = false,
                             laminate = lam, q = 1e3)[1]
-        uu = run(Laminate("0/45/-30", [ply(0.03, 0.0), ply(0.05, 45.0), ply(0.02, -30.0)]))
-        uf = run(Laminate("-30/45/0", [ply(0.02, -30.0), ply(0.05, 45.0), ply(0.03, 0.0)]))
-        us = run(Laminate("0/90/90/0", [ply(0.025, 0.0), ply(0.025, 90.0), ply(0.025, 90.0), ply(0.025, 0.0)]))
+        uu = run(ShellSection([ply(0.03, 0.0), ply(0.05, π / 4), ply(0.02, -π / 6)]))
+        uf = run(ShellSection([ply(0.02, -π / 6), ply(0.05, π / 4), ply(0.03, 0.0)]))
+        us = run(ShellSection([ply(0.025, 0.0), ply(0.025, π / 2), ply(0.025, π / 2), ply(0.025, 0.0)]))
         W = 3:6:length(uu); U = sort([1:6:length(uu); 2:6:length(uu)])
         @test maximum(abs.(uu[W] - uf[W])) <= 1e-10 * maximum(abs.(uu[W]))
         @test maximum(abs.(uu[U] + uf[U])) <= 1e-10 * maximum(abs.(uu[U]))

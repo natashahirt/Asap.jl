@@ -24,7 +24,7 @@ using Asap
 using LinearAlgebra
 
 const _RC_TOL = 1e-9
-const _RC_SEC = ShellSection(0.2, 30e9, 0.2; ρ = 0.0)
+const _RC_SEC = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)
 const _RC_RECT = [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)]
 const _RC_HEAD = [(2.6, 1.6), (3.4, 1.6), (3.4, 2.4), (2.6, 2.4)]
 const _RC_L = [(0.0, 0.0), (3.3, 0.0), (2.7, 4.0), (0.0, 4.0)]     # left of a slanted seam

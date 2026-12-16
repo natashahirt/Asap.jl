@@ -9,7 +9,7 @@ paths, uniform or graded, and `remesh_region`) on a common set of fixtures.
 using Test
 using Asap
 
-const _MC_SEC = ShellSection(0.2, 30e9, 0.2; ρ = 2400.0)
+const _MC_SEC = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 2400.0)
 _mc_nodes(pts) = [Node([p[1], p[2], 0.0], :pinned) for p in pts]
 _mc_twice_area(s) = (p = s.nodes[1].position; q = s.nodes[2].position; r = s.nodes[3].position;
                      (q[1] - p[1]) * (r[2] - p[2]) - (q[2] - p[2]) * (r[1] - p[1]))
@@ -48,7 +48,7 @@ _mc_remesh(pts; kw...) = (ns = _mc_nodes(_mc_chain(pts, 0.5));
 
 # The mesh as data: every element's node coordinates in order (node 1→2 sets the
 # element's x̂), its id and section.
-_mc_key(shells) = [([nd.position for nd in s.nodes], s.id, s.thickness) for s in shells]
+_mc_key(shells) = [([nd.position for nd in s.nodes], s.id, s.section) for s in shells]
 
 @testset "Mesher claims (area D)" begin
 
@@ -62,8 +62,8 @@ _mc_key(shells) = [([nd.position for nd in s.nodes], s.id, s.thickness) for s in
         end
         # The check names the reversed triangle.
         a, b, c = Node([0.0, 0.0, 0.0], :free), Node([1.0, 0.0, 0.0], :free), Node([0.0, 1.0, 0.0], :free)
-        good = ShellTri3((a, b, c), 0.2, 30e9, 0.2; ρ = 2400.0)
-        bad = ShellTri3((a, c, b), 0.2, 30e9, 0.2; ρ = 2400.0)
+        good = ShellTri3((a, b, c), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 2400.0))
+        bad = ShellTri3((a, c, b), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 2400.0))
         @test Asap._check_counterclockwise([good]) == [good]
         err = try Asap._check_counterclockwise([good, bad]); nothing catch e; e end
         @test err isa ArgumentError && occursin("triangle 2", err.msg) && occursin("counter-clockwise", err.msg)
@@ -306,7 +306,7 @@ _mc_key(shells) = [([nd.position for nd in s.nodes], s.id, s.thickness) for s in
         # inside it, so a vertex read alone would miss it.
         nd(x, y) = Node([x, y, 0.0], :free)
         a, b, c, d = nd(0.0, 0.0), nd(2.0, 0.0), nd(2.0, 2.0), nd(0.0, 2.0)
-        tri(p, q, r) = ShellTri3((p, q, r), 0.2, 30e9, 0.2; ρ = 0.0)
+        tri(p, q, r) = ShellTri3((p, q, r), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0))
         sq = [tri(a, b, c), tri(a, c, d)]
         diag = [ShellRegion([(0.0, 0.0), (2.0, 0.0), (2.0, 2.0)]; id = :lo, family = :f),
                 ShellRegion([(0.0, 0.0), (2.0, 2.0), (0.0, 2.0)]; id = :hi, family = :f)]

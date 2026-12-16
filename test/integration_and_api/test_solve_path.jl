@@ -49,8 +49,8 @@ function _sp_plate(n)
     sh = ShellTri3[]
     for i in 1:n, j in 1:n
         a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
-        push!(sh, ShellTri3((a, b, c), 0.2, 30e9, 0.2; ρ = 0.0))
-        push!(sh, ShellTri3((a, c, d), 0.2, 30e9, 0.2; ρ = 0.0))
+        push!(sh, ShellTri3((a, b, c), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)))
+        push!(sh, ShellTri3((a, c, d), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)))
     end
     m = Model(vec(grid), sh, AbstractLoad[])
     process!(m)
@@ -521,10 +521,10 @@ end
     # update! (full branch) does not renumber DOFs, so the missing-node check reaches it
     # only through the shell attachment check (A-44): same check, same message.
     s4 = Node([1.0, 1, 0], :free)
-    U = Model([s1, s2, s3], [ShellTri3((s1, s2, s3), 0.2, 30e9, 0.2; ρ = 0.0)],
+    U = Model([s1, s2, s3], [ShellTri3((s1, s2, s3), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0))],
                    AbstractLoad[NodeForce(s3, [0.0, 0.0, -1e3])])
     process!(U)
-    push!(U.shell_elements, ShellTri3((s2, s4, s3), 0.2, 30e9, 0.2; ρ = 0.0))
+    push!(U.shell_elements, ShellTri3((s2, s4, s3), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)))
     @test_throws r"not in model.nodes" update!(U)
     # A spring on a node of another model (register A-51(a)): before, c's globalID from A
     # named B's same-index DOF and the spring stiffened it (tip uz -4.5e-3 -> -1.0e-6 m).

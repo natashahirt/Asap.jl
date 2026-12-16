@@ -90,7 +90,7 @@ let
     # [2014] Fig. 4(a) triangle (PDF p. 3), Table 3 setting (PDF p. 5): t = 1e-4, κ = 1,
     # E = 1.7472e7, ν = 0.3; condensed, no drilling, θz rows dropped (15 DOFs).
     nodes = (Asap.Node([0.0, 0.0, 0.0], :free), Asap.Node([1.0, 0.0, 0.0], :free), Asap.Node([0.0, 1.0, 0.0], :free))
-    el = ShellTri3(nodes, 1e-4, P5_E, P5_ν; κ = 1.0, drilling_scale = 0.0, ρ = 0.0); Asap.process!(el)
+    el = ShellTri3(nodes, iso_section(; t = 1e-4, E = P5_E, ν = P5_ν, ρ = 0.0, κ = 1.0); drilling_scale = 0.0); Asap.process!(el)
     keep = [1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17]
     # The in-plane twisting mode (note §1; [2014] Fig. 4, PDF p. 3): (θx, θy) =
     # k(x − xc, y − yc), w = 0, which has zero constant curvature. The eigenvector with
@@ -201,7 +201,7 @@ for (name, P) in (("needle", a -> (0.0, 0.0, 1.0, 0.0, 1.0, a)), ("near-collinea
     for a in (1.0, 1e-1, 1e-2, 1e-3, 1e-4)
         p = P(a)
         nodes = (Asap.Node([p[1], p[2], 0.0], :free), Asap.Node([p[3], p[4], 0.0], :free), Asap.Node([p[5], p[6], 0.0], :free))
-        el = ShellTri3(nodes, 0.01, 3e10, 0.2; ρ = 0.0); Asap.process!(el)
+        el = ShellTri3(nodes, ShellSection(; t = 0.01, E = 3e10, ν = 0.2, ρ = 0.0)); Asap.process!(el)
         λ = eigvals(Symmetric(el.K)); λm = maximum(λ)
         row(name, f3(a), count(x -> abs(x) <= 1e-12λm, λ), f3(λ[7] / λm), f3(abs(λ[6]) / λm))
     end
@@ -238,11 +238,11 @@ let
     shells = ShellTri3[]
     for j in 0:3, i in 0:3
         n1, n2, n3, n4 = nodes[_p5_id(i, j, 4)], nodes[_p5_id(i + 1, j, 4)], nodes[_p5_id(i, j + 1, 4)], nodes[_p5_id(i + 1, j + 1, 4)]
-        push!(shells, ShellTri3((n1, n2, n4), 0.1, 3e10, 0.2; ρ = 0.0), ShellTri3((n1, n4, n3), 0.1, 3e10, 0.2; ρ = 0.0))
+        push!(shells, ShellTri3((n1, n2, n4), ShellSection(; t = 0.1, E = 3e10, ν = 0.2, ρ = 0.0)), ShellTri3((n1, n4, n3), ShellSection(; t = 0.1, E = 3e10, ν = 0.2, ρ = 0.0)))
     end
     a = Asap.Node([1.3, 1.1, 0.0], :free); b = Asap.Node([1.1, 1.3, 0.0], :free)
     push!(nodes, a, b)
-    push!(shells, ShellTri3((nodes[_p5_id(4, 4, 4)], a, b), 0.1, 3e10, 0.2; ρ = 0.0))
+    push!(shells, ShellTri3((nodes[_p5_id(4, 4, 4)], a, b), ShellSection(; t = 0.1, E = 3e10, ν = 0.2, ρ = 0.0)))
     model = Model(nodes, shells, [NodeMoment(a, [100.0, 0.0, 0.0])])
     msg = try
         process!(model); "no error"
@@ -311,7 +311,7 @@ function folded(φ, ns; load)
 end
 row("φ", "axial: max |u/(Pℓ/EA) − 1| (4 across)", "(8 across)", "bending δ/δ_beam (4 across)", "(8 across)")
 row("---", "---", "---", "---", "---")
-for φ in (30.0, 90.0)
+for φ in (30.0, π / 2)
     row("$(Int(φ))°", f3(folded(φ, 4; load = :axial)), f3(folded(φ, 8; load = :axial)),
         f5(folded(φ, 4; load = :bend)), f5(folded(φ, 8; load = :bend)))
 end
@@ -342,12 +342,12 @@ println("flat (u v θz free): ", f5(w0), "; flat (fixed): ", f5(clamped_run(16, 
 println("|Δw(1e-3)|/|Δw(1e-2)| = ", f3(abs(dw[1e-3]) / abs(dw[1e-2])))
 
 # ---------------------------------------------------------------- laminate
-println("\n### Unsymmetric laminate (clamped (a), CompositeShellTri3, u v θz free inside)\n")
+println("\n### Unsymmetric laminate (clamped (a), ShellTri3 with a ply-stack ShellSection, u v θz free inside)\n")
 const PLY = (E1 = 181e9, E2 = 10.3e9, G12 = 7.17e9, ν12 = 0.28, G13 = 7.17e9, G23 = 3.0e9)
-ply(t, θ) = Ply("T300", PLY.E1, PLY.E2, PLY.G12, PLY.ν12, t, θ; G13 = PLY.G13, G23 = PLY.G23, ρ = 0.0)
-unsym = Laminate("0/45/-30", [ply(0.03, 0.0), ply(0.05, 45.0), ply(0.02, -30.0)])
-flip = Laminate("-30/45/0", [ply(0.02, -30.0), ply(0.05, 45.0), ply(0.03, 0.0)])
-sym = Laminate("0/90/90/0", [ply(0.025, 0.0), ply(0.025, 90.0), ply(0.025, 90.0), ply(0.025, 0.0)])
+ply(t, θ) = (; t, θ, ρ = 0.0, PLY...)   # θ in rad
+unsym = ShellSection([ply(0.03, 0.0), ply(0.05, π / 4), ply(0.02, -π / 6)])
+flip = ShellSection([ply(0.02, -π / 6), ply(0.05, π / 4), ply(0.03, 0.0)])
+sym = ShellSection([ply(0.025, 0.0), ply(0.025, π / 2), ply(0.025, π / 2), ply(0.025, 0.0)])
 function lam_run(lam, N)
     m = clamped_mesh(N)
     u, _ = p5_solve(m, 0.1; bc = clamped_bc, fix_inplane = false, laminate = lam, q = 1e3)

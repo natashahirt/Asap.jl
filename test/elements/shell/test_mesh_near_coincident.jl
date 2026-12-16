@@ -72,7 +72,7 @@ function _nc_check(shells, lines)
 end
 
 @testset "Near-coincident mesh points (A-52(c))" begin
-    sec = ShellSection(0.2, 30e9, 0.2; ρ = 0.0)
+    sec = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)
     pin(x, y) = Node([x, y, 0.0], :pinned)
 
     # 3 m × 4 m rectangle shifted 4e-7 m in x, so generated x coordinates sit 0.4 of

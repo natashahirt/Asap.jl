@@ -57,7 +57,7 @@ using Random
 end
 
 @testset "Shell with target_edge_length" begin
-    sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
+    sec = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
     
     @testset "Uniform structured mesh" begin
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
@@ -110,7 +110,7 @@ end
 end
 
 @testset "Shell with graded refinement" begin
-    sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
+    sec = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
     
     @testset "Rectangular + interior column" begin
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
@@ -173,7 +173,7 @@ end
 end
 
 @testset "Auto-detect refinement targets" begin
-    sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
+    sec = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
     
     @testset "Supports are not targets; refinement with no target throws" begin
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
@@ -220,7 +220,7 @@ end
 end
 
 @testset "Graded mesh: refinement and random polygons" begin
-    sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
+    sec = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
 
     @testset "Refinement near a column adds elements" begin
         corners() = (Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned),

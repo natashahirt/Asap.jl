@@ -496,7 +496,7 @@ function _gp_plate(t = 0.0; moves = Dict{Int, NTuple{3, Float64}}(), thick = Int
         for tri in ((a, b, c), (a, c, d))
             k = length(sh) + 1
             th, E = k in thick ? (0.2 + t * dte[1], 30e9 + t * dte[2]) : (0.2, 30e9)
-            push!(sh, ShellTri3(tri, th, E, 0.2; ρ = 0.0))
+            push!(sh, ShellTri3(tri, ShellSection(; t = th, E = E, ν = 0.2, ρ = 0.0)))
         end
     end
     m = Model(vec(grid), sh, AbstractLoad[]); process!(m)
@@ -538,7 +538,7 @@ end
         U = solve(f, load_matrix(m, f, basis))
         rm = recovery_map(m, f, rows, basis; cuts)
         nodes = [m.nodes[k] => v for (k, v) in get(kw, :moves, Dict{Int, NTuple{3, Float64}}())]
-        shs = [m.shell_elements[e] => (; thickness = kw.dte[1], E = kw.dte[2]) for e in get(kw, :thick, Int[])]
+        shs = [m.shell_elements[e] => iso_seed(m.shell_elements[e].section; dt = kw.dte[1], dE = kw.dte[2], E = 30e9) for e in get(kw, :thick, Int[])]
         lds = get(kw, :dp, 0.0) == 0.0 ? [] : [basis[end][1] => kw.dp]
         seeds = [ParameterSeed(nodes = nodes, shells = shs, loads = lds)]
         dU = displacement_tangent(m, f, U, basis, seeds)
@@ -622,7 +622,7 @@ _gm_compliance(m, f, basis, U) = vec(sum(load_matrix(m, f, basis) .* U; dims = 1
         m, basis, _, _ = _gp_plate(; kw...)
         f = factor_stiffness(m); U = solve(f, load_matrix(m, f, basis))
         nodes = [m.nodes[k] => v for (k, v) in get(kw, :moves, Dict{Int, NTuple{3, Float64}}())]
-        shs = [m.shell_elements[e] => (; thickness = kw.dte[1], E = kw.dte[2]) for e in get(kw, :thick, Int[])]
+        shs = [m.shell_elements[e] => iso_seed(m.shell_elements[e].section; dt = kw.dte[1], dE = kw.dte[2], E = 30e9) for e in get(kw, :thick, Int[])]
         lds = get(kw, :dp, 0.0) == 0.0 ? [] : [basis[end][1] => kw.dp]
         g = compliance_gradient(m, f, U, basis, [ParameterSeed(nodes = nodes, shells = shs, loads = lds)])
         # Five-point stencil, h = 1e-3 (O(h⁴)): on the out-of-plane move the central

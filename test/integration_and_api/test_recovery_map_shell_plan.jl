@@ -31,7 +31,7 @@ function _pl_plate(; n = 8, L = 2.0, α = 0.0, shift = e -> 0, q = 5e3)
     end
     for (e, t) in enumerate(tris)
         k = shift(e)
-        push!(shells, ShellTri3(ntuple(i -> t[mod1(i + k, 3)], 3), 0.2, 30e9, 0.2; ρ = 0.0))
+        push!(shells, ShellTri3(ntuple(i -> t[mod1(i + k, 3)], 3), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)))
     end
     m = Model(vec(grid), shells, AbstractLoad[AreaLoad(shells, q)])
     process!(m)

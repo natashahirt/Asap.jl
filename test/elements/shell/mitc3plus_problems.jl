@@ -110,14 +110,14 @@ membrane, MITC3+ bending and shear, condensation, drilling. At d = `MITC3PLUS_D`
 equal production `local_K` (asserted by the test).
 """
 function p5_local_K_d(el::ShellTri3, d)
-    ec, Ae, t = el.ecoords_e, el.area, el.thickness
+    ec, Ae, S = el.ecoords_e, el.area, el.section
+    iszero(S.B) || throw(ArgumentError("test kernel: uncoupled sections only"))
     gradN = zeros(3, 2); Asap._compute_gradN_Ae!(gradN, ec)
-    Dps = Asap._plane_stress_D(el.E, el.ν)
     Bm = zeros(3, 18); Asap._Bmmat!(Bm, gradN)
     K20 = zeros(20, 20)
-    Asap._add_btdb!(K20, Bm, t * Ae, Dps, zeros(3, 18))
+    Asap._add_btdb!(K20, Bm, Ae, Matrix(S.A), zeros(3, 18))
     Asap._add_mitc3plus_bending_shear!(K20, zeros(3, 18), zeros(3, 18), zeros(2, 20), zeros(2, 20),
-        zeros(1, 20), gradN, ec, Ae, (t^3 / 12) .* Dps, t .* Asap._transverse_shear_D(el.E, el.ν, el.κ), d)
+        zeros(1, 20), gradN, ec, Ae, Matrix(S.D), Matrix(S.As), d)
     K = Asap._condense_bubble!(zeros(18, 18), K20)
     return Asap._add_equilibrated_drilling!(K, gradN, el.drilling_scale)
 end
@@ -132,7 +132,7 @@ load for w interpolated with hᵢ, note §3.3), plus the nodal vector `F_extra` 
 node) if given; `q = 0` skips the pressure. `bc(x, y)` returns the DOFs (1…6) fixed at a
 node (it gets x, y, z). `fix_inplane` also fixes u, v, θz at every node (exact for a flat isotropic plate:
 membrane and drilling decouple from bending, report §1.1). `d` replaces the production
-tying distance (test-only kernel). `laminate` switches to `CompositeShellTri3`.
+tying distance (test-only kernel). `laminate`, a `ShellSection`, replaces the isotropic section.
 """
 function p5_solve(mesh::P5Mesh, t; bc, q = 1.0, F_extra = nothing, κ = 5 / 6, drilling_scale = 1.0, d = nothing,
                   fix_inplane = true, laminate = nothing, E = P5_E, ν = P5_ν)
@@ -144,9 +144,8 @@ function p5_solve(mesh::P5Mesh, t; bc, q = 1.0, F_extra = nothing, κ = 5 / 6, d
     p = 0
     for (e, tri) in enumerate(mesh.tris)
         el = laminate === nothing ?
-            ShellTri3((nodes[tri[1]], nodes[tri[2]], nodes[tri[3]]), t, E, ν; κ = κ,
-                      drilling_scale = drilling_scale, ρ = 0.0) :
-            CompositeShellTri3((nodes[tri[1]], nodes[tri[2]], nodes[tri[3]]), laminate)
+            ShellTri3((nodes[tri[1]], nodes[tri[2]], nodes[tri[3]]), iso_section(; t = t, E = E, ν = ν, ρ = 0.0, κ = κ); drilling_scale = drilling_scale) :
+            ShellTri3((nodes[tri[1]], nodes[tri[2]], nodes[tri[3]]), laminate; drilling_scale = drilling_scale)
         Asap.process!(el)
         Ke = d === nothing ? el.K : Asap._shell_K_to_global!(zeros(18, 18), p5_local_K_d(el, d), el.R)
         g = [6(tri[a] - 1) + k for a in 1:3 for k in 1:6]

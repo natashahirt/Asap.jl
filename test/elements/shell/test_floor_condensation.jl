@@ -43,8 +43,8 @@ function _fc_shells(grid; t = _FC_T, E = _FC_E, ν = _FC_NU, membrane_only = fal
     for i in 1:nx, j in 1:ny
         (i, j) in holes && continue
         a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
-        push!(shells, Asap.ShellTri3((a, b, c), t * u"m", E * u"Pa", ν; membrane_only, ρ = 0.0))
-        push!(shells, Asap.ShellTri3((a, c, d), t * u"m", E * u"Pa", ν; membrane_only, ρ = 0.0))
+        push!(shells, Asap.ShellTri3((a, b, c), ShellSection(; t = t, E = E, ν = ν, ρ = 0.0); membrane_only))
+        push!(shells, Asap.ShellTri3((a, c, d), ShellSection(; t = t, E = E, ν = ν, ρ = 0.0); membrane_only))
     end
     return shells
 end
@@ -232,26 +232,26 @@ const _FC_TOL = 1e-9
         @test_throws ArgumentError floor_node_dof(fc, grid[1, 1], 3)
     end
 
-    @testset "Composite laminates: coupling detection" begin
+    @testset "Ply-stack sections: coupling detection" begin
         # Unsymmetric [0/90] layup has B ≠ 0 → the α·S(1) shortcut must throw;
         # the per-factor path still condenses. A symmetric [0/90/90/0] stack and an
-        # isotropic single-ply laminate are decoupled. The isotropic laminate must
-        # reproduce the ShellTri3 result (independent check of the composite path).
+        # isotropic single-ply stack are decoupled. The isotropic stack must reproduce
+        # the isotropic-section result (independent check of the ply-stack path).
         grid = _fc_grid_nodes(3, 3, 4.0, 4.0)
         retained = [grid[1, 1], grid[4, 1], grid[4, 4], grid[1, 4]]
         function comp_shells(lam)
             nx, ny = size(grid) .- 1
-            out = Asap.CompositeShellTri3[]
+            out = ShellTri3[]
             for i in 1:nx, j in 1:ny
                 a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
-                push!(out, Asap.CompositeShellTri3((a, b, c), lam))
-                push!(out, Asap.CompositeShellTri3((a, c, d), lam))
+                push!(out, ShellTri3((a, b, c), lam))
+                push!(out, ShellTri3((a, c, d), lam))
             end
             out
         end
-        p0 = Ply("T300", 181e9, 10.3e9, 7.17e9, 0.28, 0.05, 0.0; ρ = 0.0)
-        p90 = Ply("T300", 181e9, 10.3e9, 7.17e9, 0.28, 0.05, 90.0; ρ = 0.0)
-        unsym = comp_shells(Laminate("unsym", [p0, p90]))
+        p0 = (; t = 0.05, E1 = 181e9, E2 = 10.3e9, G12 = 7.17e9, ν12 = 0.28, θ = 0.0, ρ = 0.0)
+        p90 = (; p0..., θ = π / 2)
+        unsym = comp_shells(ShellSection([p0, p90]))
         fc_u = condense_floor(unsym, retained)
         @test !fc_u.decoupled
         @test_throws ArgumentError scaled_floor_stiffness(fc_u, 0.35)
@@ -261,10 +261,11 @@ const _FC_TOL = 1e-9
         @test all(isfinite, fc_u35.S)
         @test count(<(1e-9 * maximum(eigvals(Symmetric(fc_u35.S)))), eigvals(Symmetric(fc_u35.S))) == 3
 
-        sym = comp_shells(Laminate("sym", [p0, p90, p90, p0]))
+        sym = comp_shells(ShellSection([p0, p90, p90, p0]))
         @test condense_floor(sym, retained).decoupled
 
-        iso = comp_shells(Laminate("iso", [isotropic_ply("c", _FC_E, _FC_NU, _FC_T; ρ = 0.0)]))
+        Giso = _FC_E / (2 * (1 + _FC_NU))
+        iso = comp_shells(ShellSection([(; t = _FC_T, E1 = _FC_E, E2 = _FC_E, G12 = Giso, ν12 = _FC_NU, θ = 0.0, ρ = 0.0)]))
         fc_iso = condense_floor(iso, retained)
         @test fc_iso.decoupled
         @test fc_iso.S ≈ condense_floor(_fc_shells(grid), retained).S rtol = 1e-12
@@ -362,8 +363,8 @@ const _FC_TOL = 1e-9
         n3 = Asap.Node([2.0u"m", 2.0u"m", 0.0u"m"], :free)
         n4 = Asap.Node([1.0u"m", 2.0u"m", 0.0u"m"], :free)
         hinged = vcat(_fc_shells(sq),
-                      [Asap.ShellTri3((sq[2, 2], n2, n3), _FC_T * u"m", _FC_E * u"Pa", _FC_NU; ρ = 0.0),
-                       Asap.ShellTri3((sq[2, 2], n3, n4), _FC_T * u"m", _FC_E * u"Pa", _FC_NU; ρ = 0.0)])
+                      [Asap.ShellTri3((sq[2, 2], n2, n3), ShellSection(; t = _FC_T, E = _FC_E, ν = _FC_NU, ρ = 0.0)),
+                       Asap.ShellTri3((sq[2, 2], n3, n4), ShellSection(; t = _FC_T, E = _FC_E, ν = _FC_NU, ρ = 0.0))])
         err = try condense_floor(hinged, [sq[1, 1], sq[2, 1]]); nothing catch e; e end
         @test err isa ArgumentError && occursin("singular", err.msg) && occursin("mechanism", err.msg)
         # ...and is fine once the second square is held at a second node.
@@ -375,7 +376,7 @@ const _FC_TOL = 1e-9
         for θ in (0.1, 0.37, 0.9, 1.3, 2.2)
             R(x, y) = Asap.Node([(cos(θ)x - sin(θ)y) * u"m", (sin(θ)x + cos(θ)y) * u"m", 0.0u"m"], :free)
             a, b, c, d, e, f, g = R(0, 0), R(1, 0), R(1, 1), R(0, 1), R(2, 1), R(2, 2), R(1, 2)
-            mk3(p, q, r) = Asap.ShellTri3((p, q, r), _FC_T * u"m", _FC_E * u"Pa", _FC_NU; ρ = 0.0)
+            mk3(p, q, r) = Asap.ShellTri3((p, q, r), ShellSection(; t = _FC_T, E = _FC_E, ν = _FC_NU, ρ = 0.0))
             err = try condense_floor([mk3(a, b, c), mk3(a, c, d), mk3(c, e, f), mk3(c, f, g)], [a, b]); nothing catch ex; ex end
             @test err isa ArgumentError && occursin("singular", err.msg)
         end
@@ -394,7 +395,7 @@ const _FC_TOL = 1e-9
         sec = Section(1.0e-2u"m^2", 200.0u"GPa", 80.0u"GPa", 1e-4u"m^4", 1e-4u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
         beam = Element(grid[1, 1], grid[4, 1], sec)
         err = try condense_floor(Any[shells..., beam], ret); nothing catch e; e end
-        @test err isa ArgumentError && occursin("only ShellTri3 and CompositeShellTri3", err.msg)
+        @test err isa ArgumentError && occursin("only ShellTri3", err.msg)
 
         # Non-planar floor: one interior node lifted 1 cm (limit 1e-6·diag ≈ 4 µm).
         gnp = _fc_grid_nodes(3, 2, 3.0, 2.0)
@@ -411,7 +412,7 @@ const _FC_TOL = 1e-9
         a = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
         b = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
         c = Asap.Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)
-        err = try condense_floor([Asap.ShellTri3((a, b, c), _FC_T * u"m", _FC_E * u"Pa", _FC_NU; ρ = 0.0)], [a, c]); nothing catch e; e end
+        err = try condense_floor([Asap.ShellTri3((a, b, c), ShellSection(; t = _FC_T, E = _FC_E, ν = _FC_NU, ρ = 0.0))], [a, c]); nothing catch e; e end
         @test err isa ArgumentError && occursin("degenerate", err.msg)
 
         # Bad factor.
@@ -431,9 +432,9 @@ const _FC_TOL = 1e-9
             n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
             n2 = Asap.Node([1.3u"m", 0.2u"m", 0.0u"m"], :free)
             n3 = Asap.Node([0.4u"m", 0.9u"m", 0.0u"m"], :free)
-            el = Asap.ShellTri3((n1, n2, n3), _FC_T * u"m", _FC_E * u"Pa", _FC_NU; ρ = 0.0)
+            el = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = _FC_T, E = _FC_E, ν = _FC_NU, ρ = 0.0))
             fc = condense_floor([el], [n1, n2, n3])
-            mem = Asap.ShellTri3((n1, n2, n3), _FC_T * u"m", _FC_E * u"Pa", _FC_NU; membrane_only = true, ρ = 0.0)
+            mem = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = _FC_T, E = _FC_E, ν = _FC_NU, ρ = 0.0); membrane_only = true)
             Asap.process!(mem)
             uv = [1, 2, 7, 8, 13, 14]
             @test fc.S ≈ mem.K[uv, uv] rtol = 1e-12

@@ -41,8 +41,8 @@ function _rs_floor()
     for i in 1:nx, j in 1:ny
         a, b, c, d = grid[i, j], grid[i+1, j], grid[i+1, j+1], grid[i, j+1]
         mo = (i, j) == (4, 2)                       # one membrane-only triangle, inside
-        s1 = ShellTri3((a, b, c), 0.2, 30e9, 0.2; ρ = 0.0, κ = 0.8, membrane_only = mo)
-        s2 = ShellTri3((a, c, d), 0.2, 30e9, 0.2; ρ = 0.0)
+        s1 = ShellTri3((a, b, c), iso_section(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0, κ = 0.8); membrane_only = mo)
+        s2 = ShellTri3((a, c, d), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0))
         append!(shells, (s1, s2))
         append!(cells[(i > nx ÷ 2 ? 2 : 1) + (j > ny ÷ 2 ? 2 : 0)], (s1, s2))
     end
@@ -86,7 +86,7 @@ function _rs_err(D, ref, nsh)
     return maximum(maximum(abs, Dq[i, :] .- Rq[i, :]) / (1e-12 * maximum(abs, Rq[i, :])) for i in 1:8)
 end
 
-"""Independent of `Br`, for every shell: N = t·Dps·Bm·d, M = (t³/12)·Dps·Bb·d (0 for a
+"""Independent of `Br`, for every shell: N = A·Bm·d + B·Bb·d, M = B·Bm·d + D·Bb·d (0 for a
 membrane-only shell), and A·Q against δᵀ·K_local·d from the stored K. Returns the worst
 error of each relative to the largest |x| of its kind over the floor."""
 function _rs_independent(m, Ds, u)
@@ -99,9 +99,9 @@ function _rs_independent(m, Ds, u)
         g = zeros(3, 2); Asap._compute_gradN_Ae!(g, el.ecoords_e)
         Bm = zeros(3, 18); Asap._Bmmat!(Bm, g)
         Bb = zeros(3, 18); Asap._Bbmat!(Bb, g)
-        Dps = Asap._plane_stress_D(el.E, el.ν)
-        N = el.thickness * Dps * Bm * d
-        M = el.membrane_only ? zeros(3) : el.thickness^3 / 12 * Dps * Bb * d
+        S = el.section
+        N = S.A * Bm * d .+ S.B * Bb * d
+        M = el.membrane_only ? zeros(3) : S.B * Bm * d .+ S.D * Bb * d
         Kl = el.R * el.K * el.R'                    # R orthogonal: the stored local K
         δx, δy = zeros(18), zeros(18)
         for i in 1:3
@@ -169,8 +169,8 @@ end
         for (i, nd) in enumerate(n)
             nd.globalID = collect(6(i - 1) + 1:6i)
         end
-        mo = ShellTri3(n, 0.15, 30e9, 0.2; ρ = 0.0, membrane_only = true); process!(mo)
-        full = ShellTri3(n, 0.15, 30e9, 0.2; ρ = 0.0); process!(full)
+        mo = ShellTri3(n, ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0); membrane_only = true); process!(mo)
+        full = ShellTri3(n, ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)); process!(full)
         @test iszero(mo.Br[4:8, :])
         @test mo.Br[1:3, :] ≈ full.Br[1:3, :] rtol = 1e-14
         u = collect(range(-1e-3, 2e-3; length = 18))
@@ -185,7 +185,7 @@ end
         n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([2.0, 0.0, 0.0], :fixed)
         n3 = Node([0.0, 2.0, 0.0], :fixed); top = Node([0.0, 0.0, 3.0], :free)
         n4 = Node([2.0, 0.0, 3.0], :fixed); n5 = Node([0.0, 2.0, 3.0], :fixed)
-        sh = ShellTri3((top, n4, n5), 0.2, 30e9, 0.2; ρ = 0.0)
+        sh = ShellTri3((top, n4, n5), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0))
         frames = Asap.FrameElement[Element(n1, top, _RS_SEC), Element(n2, top, _RS_SEC),
                                    Element(n3, top, _RS_SEC)]
         m = Model([n1, n2, n3, top, n4, n5], frames, [sh], AbstractLoad[NodeForce(top, [1e3, 2e3, -3e3])])
@@ -215,7 +215,8 @@ end
         # In place, without update!: K and Br keep the section the factor solved with, so
         # a map built now is the same map.
         for el in m.shell_elements
-            el.thickness = 0.25
+            s = el.section; k = 0.25 / s.t   # t = 0.25: the isotropic scaling of each field
+            el.section = ShellSection(; A = k .* s.A, B = s.B, D = k^3 .* s.D, As = k .* s.As, m = k * s.m, I = k^3 * s.I, t = 0.25)
         end
         @test recovery_map(m, f, rows, basis).R == rm.R
         @test demands!(zeros(length(rows), 4), rm, f, U) == D
@@ -266,16 +267,24 @@ end
                     RecoveryRow(:Qxz, 1, 2, 0.0), RecoveryRow(:Nxx, 1, 0, 0.5))   # k = 1 is plan axes (G-3)
             @test_throws ArgumentError recovery_map(m, f, [row], [m.loads])
         end
-        # A laminate shell: rows wait for A-20.
-        ply = Ply("T300", 181e9, 10.3e9, 7.17e9, 0.28, 0.05, 0.0; G13 = 7.17e9, G23 = 3.0e9, ρ = 0.0)
+        # A coupled ply section (B ≠ 0, the A-20 case): its rows are the Br rows like any
+        # ShellTri3, checked against the per-element recovery and the independent N, M, Q.
+        ply(t, θ) = (; t, E1 = 181e9, E2 = 10.3e9, G12 = 7.17e9, ν12 = 0.28, θ, ρ = 0.0, G13 = 7.17e9, G23 = 3.0e9)
+        lam = ShellSection([ply(0.03, 0.0), ply(0.02, π / 2)])
         a = Node([0.0, 0.0, 0.0], :fixed); b = Node([1.0, 0.0, 0.0], :fixed)
-        c = Node([1.0, 1.0, 0.0], :free); d = Node([0.0, 1.0, 0.0], :fixed)
-        lam = Laminate("0", [ply])
-        mc = Model([a, b, c, d], [CompositeShellTri3((a, b, c), lam), CompositeShellTri3((a, c, d), lam)],
-                   AbstractLoad[NodeForce(c, [0.0, 0.0, -1e3])])
+        c = Node([1.0, 1.0, 0.1], :free); d = Node([0.0, 1.0, 0.0], :fixed)
+        mc = Model([a, b, c, d], [ShellTri3((a, b, c), lam), ShellTri3((a, c, d), lam)],
+                   AbstractLoad[NodeForce(c, [2e2, -1e2, -1e3])])
         process!(mc)
         fc = factor_stiffness(mc)
-        err = try recovery_map(mc, fc, [RecoveryRow(:Mxx, 1, 0, 0.0)], [mc.loads]); nothing catch e; e end
-        @test err isa ArgumentError && occursin("A-20", err.msg)
+        rc = [RecoveryRow(q, t, 0, 0.0) for t in 1:2 for q in _RS_Q]
+        Uc = solve(fc, load_matrix(mc, fc, [mc.loads]))
+        Dc = demands!(zeros(16, 1), recovery_map(mc, fc, rc, [mc.loads]), fc, Uc)
+        uc = full_displacements(fc, Uc)[:, 1]
+        @test _rs_err(Dc[:, 1], _rs_reference(mc, uc), 2) <= 1.0
+        eN, eM, eQ = _rs_independent(mc, Dc[:, 1], uc)
+        @test eN <= 1e-11
+        @test eM <= 1e-11
+        @test eQ <= 1e-11
     end
 end

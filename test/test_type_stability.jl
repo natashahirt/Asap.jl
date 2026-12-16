@@ -18,6 +18,7 @@
 # name is counted.
 
 using Asap, JET, Test, Unitful, LinearAlgebra, SparseArrays
+using StaticArrays: SMatrix
 using ForwardDiff   # loads AsapForwardDiffExt (displacement_tangent / _adjoint)
 include("test_helpers.jl")   # assert_equilibrium (Register A-11)
 
@@ -184,8 +185,8 @@ function _plate(n; membrane_only = false)
     sh = ShellTri3[]
     for i in 1:n, j in 1:n
         a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
-        push!(sh, ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2; membrane_only, ρ = 0.0))
-        push!(sh, ShellTri3((a, c, d), 0.2u"m", 30e9u"Pa", 0.2; membrane_only, ρ = 0.0))
+        push!(sh, ShellTri3((a, b, c), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0); membrane_only))
+        push!(sh, ShellTri3((a, c, d), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0); membrane_only))
     end
     return grid, sh
 end
@@ -213,6 +214,9 @@ const FGRID, FSHELLS = _plate(4; membrane_only = true)
 const RETAINED = [FGRID[1, 1], FGRID[5, 1], FGRID[1, 5], FGRID[5, 5], FGRID[3, 3]]
 const S1 = PSHELLS[1]
 const X1 = [S1.nodes[a].position[c] for a in 1:3, c in 1:3]
+# An unsymmetric ply stack (B ≠ 0): the coupling branch of the shell kernel.
+const PLY_SEC = ShellSection([(; t = 0.002, E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3, θ = 0.0, ρ = 1600.0),
+                              (; t = 0.001, E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3, θ = π / 4, ρ = 1600.0)])
 
 # The model fixtures' concrete types: `Model` is parametric in its element and load
 # types (A-50), so a target names the type of a model the tests build. FM is built from
@@ -250,9 +254,12 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
     # generic (number-type) kernels at Float64
     ["_frame_K_global($(nameof(T)))" => (Asap._frame_K_global,
         (typeof(ELS[T]), Vector{Float64}, Vector{Float64}, ntuple(_ -> Float64, 8)...)) for (T, _) in RELEASES]...,
-    "_shell_K_global"             => (Asap._shell_K_global, (ShellTri3, Matrix{Float64}, Float64, Float64)),
+    "_shell_K_global"             => (Asap._shell_K_global, (ShellTri3, Matrix{Float64}, ShellSection)),
     # A-44 piece 2: ShellTri3 on the MITC3+ kernel; the single-node-attachment check
-    "_shell_local_K"              => (Asap._shell_local_K, (Matrix{Float64}, ntuple(_ -> Float64, 6)..., Bool)),
+    "_shell_local_K"              => (Asap._shell_local_K, (Matrix{Float64}, Float64, ShellSection, Float64, Bool)),
+    "_shell_local_K(Br)"          => (Asap._shell_local_K, (Matrix{Float64}, Float64, ShellSection, Float64, Bool, Matrix{Float64})),
+    "_add_shell_coupling!"        => (Asap._add_shell_coupling!, (Matrix{Float64}, Matrix{Float64}, Matrix{Float64}, Float64,
+                                      SMatrix{3, 3, Float64, 9}, Matrix{Float64})),
     "_check_shell_attachment"     => (Asap._check_shell_attachment, (Model{Element{FixedFixed}, ShellTri3}, Vector{ShellTri3},
                                       Vector{Element{FixedFixed}}, Vector{Spring})),
     # A-44 piece 1: MITC3+ kernels (no caller yet)
@@ -260,15 +267,15 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
     "_add_mitc3plus_bending_shear!" => (Asap._add_mitc3plus_bending_shear!, (ntuple(_ -> Matrix{Float64}, 7)...,
                                       Matrix{Float64}, Float64, Matrix{Float64}, Matrix{Float64}, Float64)),
     "_condense_bubble!"           => (Asap._condense_bubble!, (Matrix{Float64}, Matrix{Float64})),
-    # A-44 piece 3: CompositeShellTri3 on the MITC3+ kernel
-    "local_K(CompositeShellTri3)" => (Asap.local_K, (CompositeShellTri3,)),
+    "local_K(ShellTri3)"          => (Asap.local_K, (ShellTri3,)),
     # A-44 piece 4: shell recovery with the MITC3+ bubble
     "_shell_resultants!"          => (Asap._shell_resultants!, (Vector{Float64}, ShellTri3, Vector{Float64})),
-    "ShellInternalForces(CompositeShellTri3)" => (ShellInternalForces, (CompositeShellTri3, Vector{Float64}, ShellForcesWorkspace)),
+    "ShellInternalForces(ShellTri3)" => (ShellInternalForces, (ShellTri3, Vector{Float64}, ShellForcesWorkspace)),
     "_frame_M_global"             => (Asap._frame_M_global, (Element{FixedFixed}, Vector{Float64}, Vector{Float64},
                                       Float64, Float64, Float64, Float64, MassMatrixType)),
     "_frame_Kg_global"            => (Asap._frame_Kg_global, (Element{FixedFixed}, Vector{Float64}, Vector{Float64}, Float64, ntuple(_ -> Float64, 8)...)),
-    "_shell_M_global"             => (Asap._shell_M_global, (ShellTri3, Matrix{Float64}, Float64, MassMatrixType)),
+    "_shell_M_global"             => (Asap._shell_M_global, (ShellTri3, Matrix{Float64}, MassMatrixType)),
+    "_shell_local_mass"           => (Asap._shell_local_mass, (Float64, Float64, Float64, MassMatrixType)),
     "_floor_element_K!"           => (Asap._floor_element_K!, (Asap._FloorElemWS{Float64}, Matrix{Float64},
                                       NTuple{3, Int}, Matrix{Float64}, Float64, Vector{Float64}, Vector{Float64})),
 ]
@@ -302,15 +309,14 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
         @inferred Asap._frame_Λ([0.6, 0.8, 0.0], π / 2)
         @inferred Asap._fill_R12!(zeros(12, 12), ntuple(i -> Float64(i), 9))
         @inferred Asap.R!(ELS[FixedFixed])
-        @inferred Asap._shell_K_global(S1, X1, 0.2, 3e10)
-        @inferred Asap._shell_local_K(S1.ecoords_e, S1.area, 0.2, 3e10, 0.2, 5 / 6, 1.0, false)
+        @inferred Asap._shell_K_global(S1, X1, S1.section)
+        @inferred Asap._shell_local_K(S1.ecoords_e, S1.area, S1.section, 1.0, false)
+        @inferred Asap._shell_local_K(S1.ecoords_e, S1.area, PLY_SEC, 1.0, false, zeros(8, 18))
         @inferred Asap._mitc3plus_shear_B!(zeros(2, 20), zeros(1, 20), S1.ecoords_e, Asap.MITC3PLUS_D)
         @inferred Asap._add_mitc3plus_bending_shear!(zeros(20, 20), zeros(3, 18), zeros(3, 18), zeros(2, 20),
             zeros(2, 20), zeros(1, 20), zeros(3, 2), S1.ecoords_e, S1.area, Matrix(1.0I, 3, 3),
             Matrix(1.0I, 2, 2), Asap.MITC3PLUS_D)
         @inferred Asap._condense_bubble!(zeros(18, 18), Matrix(1.0I, 20, 20))
-        @inferred Asap._plane_stress_D(3e10, 0.2)
-        @inferred Asap._shell_membrane_A(0.2, 3e10, 0.2)
         @inferred Asap.global_K!(S1)
         @inferred condense_floor(FSHELLS, RETAINED)
         @inferred displacement_tangent(FM, FMF, FM.u, SEEDS)
@@ -319,7 +325,7 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
         @inferred linear_response(FM, FMF, DJDU)
         @inferred Asap._frame_M_global(ELS[FixedFixed], [0.0, 0, 0], [3.0, 4, 2], 0.01, 1e-4, 5e-5, 2e-5, MASS_CONSISTENT)
         @inferred Asap._frame_Kg_global(ELS[FixedFixed], [0.0, 0, 0], [3.0, 4, 2], -1e3, Asap._frame_section_props(ELS[FixedFixed])...)
-        @inferred Asap._shell_M_global(S1, X1, 0.2, MASS_LUMPED)
+        @inferred Asap._shell_M_global(S1, X1, MASS_LUMPED)
         @inferred modal_tangent(FM, FMR, [1], SEEDS)
         @inferred modal_cluster_tangent(FM, FMR, 1:1, SEEDS)
         @inferred pdelta_tangent(PDM, PDM.u, PDSEEDS)

@@ -62,10 +62,10 @@ using LinearAlgebra
         colc = Asap.Element(nbc, nc, col_sec, :col; release=:freefree)
         
         # Shell panels
-        shell1 = Asap.ShellTri3((n1, n2, nc), t_slab*u"m", E_concrete*u"Pa", ν_concrete; id=:slab, ρ=ρ_concrete)
-        shell2 = Asap.ShellTri3((n2, n3, nc), t_slab*u"m", E_concrete*u"Pa", ν_concrete; id=:slab, ρ=ρ_concrete)
-        shell3 = Asap.ShellTri3((n3, n4, nc), t_slab*u"m", E_concrete*u"Pa", ν_concrete; id=:slab, ρ=ρ_concrete)
-        shell4 = Asap.ShellTri3((n4, n1, nc), t_slab*u"m", E_concrete*u"Pa", ν_concrete; id=:slab, ρ=ρ_concrete)
+        shell1 = Asap.ShellTri3((n1, n2, nc), ShellSection(; t = t_slab, E = E_concrete, ν = ν_concrete, ρ = ρ_concrete); id = :slab)
+        shell2 = Asap.ShellTri3((n2, n3, nc), ShellSection(; t = t_slab, E = E_concrete, ν = ν_concrete, ρ = ρ_concrete); id = :slab)
+        shell3 = Asap.ShellTri3((n3, n4, nc), ShellSection(; t = t_slab, E = E_concrete, ν = ν_concrete, ρ = ρ_concrete); id = :slab)
+        shell4 = Asap.ShellTri3((n4, n1, nc), ShellSection(; t = t_slab, E = E_concrete, ν = ν_concrete, ρ = ρ_concrete); id = :slab)
         shells = [shell1, shell2, shell3, shell4]
         
         load = Asap.AreaLoad(shells, pressure*u"Pa")
@@ -96,7 +96,7 @@ using LinearAlgebra
         n2 = Asap.Node([Lx*u"m", 0.0u"m", 0.0u"m"], :fixed)
         n3 = Asap.Node([Lx*u"m", Ly*u"m", 0.0u"m"], :fixed)
         
-        shell = Asap.ShellTri3((n1, n2, n3), t_slab*u"m", E_concrete*u"Pa", ν_concrete; id=:slab, ρ=ρ_concrete)
+        shell = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = t_slab, E = E_concrete, ν = ν_concrete, ρ = ρ_concrete); id = :slab)
         
         # Single shell (not vector)
         load = Asap.AreaLoad(shell, pressure*u"Pa")
@@ -112,7 +112,7 @@ using LinearAlgebra
         n2 = Asap.Node([Lx*u"m", 0.0u"m", 0.0u"m"], :fixed)
         n3 = Asap.Node([Lx*u"m", Ly*u"m", 0.0u"m"], :fixed)
         
-        shell = Asap.ShellTri3((n1, n2, n3), t_slab*u"m", E_concrete*u"Pa", ν_concrete; id=:slab, ρ=ρ_concrete)
+        shell = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = t_slab, E = E_concrete, ν = ν_concrete, ρ = ρ_concrete); id = :slab)
         
         # Old AreaLoad API should still work
         load = Asap.AreaLoad(shell, pressure*u"Pa")
@@ -145,10 +145,10 @@ using LinearAlgebra
         beam3 = Asap.Element(n3_top, n4_top, beam_sec, :beam)
         beam4 = Asap.Element(n4_top, n1_top, beam_sec, :beam)
         
-        shell1 = Asap.ShellTri3((n1_top, n2_top, nc_top), t_slab*u"m", E_concrete*u"Pa", ν_concrete; id=:slab, ρ=ρ_concrete)
-        shell2 = Asap.ShellTri3((n2_top, n3_top, nc_top), t_slab*u"m", E_concrete*u"Pa", ν_concrete; id=:slab, ρ=ρ_concrete)
-        shell3 = Asap.ShellTri3((n3_top, n4_top, nc_top), t_slab*u"m", E_concrete*u"Pa", ν_concrete; id=:slab, ρ=ρ_concrete)
-        shell4 = Asap.ShellTri3((n4_top, n1_top, nc_top), t_slab*u"m", E_concrete*u"Pa", ν_concrete; id=:slab, ρ=ρ_concrete)
+        shell1 = Asap.ShellTri3((n1_top, n2_top, nc_top), ShellSection(; t = t_slab, E = E_concrete, ν = ν_concrete, ρ = ρ_concrete); id = :slab)
+        shell2 = Asap.ShellTri3((n2_top, n3_top, nc_top), ShellSection(; t = t_slab, E = E_concrete, ν = ν_concrete, ρ = ρ_concrete); id = :slab)
+        shell3 = Asap.ShellTri3((n3_top, n4_top, nc_top), ShellSection(; t = t_slab, E = E_concrete, ν = ν_concrete, ρ = ρ_concrete); id = :slab)
+        shell4 = Asap.ShellTri3((n4_top, n1_top, nc_top), ShellSection(; t = t_slab, E = E_concrete, ν = ν_concrete, ρ = ρ_concrete); id = :slab)
         shells = [shell1, shell2, shell3, shell4]
         
         # AreaLoad in FEM mode on mixed model
