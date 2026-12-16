@@ -66,9 +66,7 @@ function zone_map(shells::Vector{ShellTri3}, centre, loops::Vector{Vector{NTuple
             "$name: loop $k needs at least 3 finite vertices; got $l"))
     end
     outline = loops[end]
-    xlo, xhi = extrema(nd.position[1] for s in shells for nd in s.nodes)
-    ylo, yhi = extrema(nd.position[2] for s in shells for nd in s.nodes)
-    tol = _GEOM_RTOL * hypot(xhi - xlo, yhi - ylo)
+    tol = _mesh_plan_tol(shells)
     _point_in_polygon(c, loops[1]) && !_is_on_boundary_edge(c, loops[1], tol) || throw(ArgumentError(
         "$name: centre $c is not strictly inside the innermost loop"))
     inside(p) = _point_in_polygon(p, outline) && !_is_on_boundary_edge(p, outline, tol)

@@ -155,9 +155,7 @@ function region_cut(model::Model, shells::Vector{ShellTri3}, regions::Vector{She
     haskey(tri, r.family) && length(tri[r.family]) == length(shells) || throw(ArgumentError(
         "$name: `tri` has no family $(r.family) for these $(length(shells)) shells; pass region_triangles(shells, regions) of the current mesh"))
     fam = tri[r.family]
-    xlo, xhi = extrema(nd.position[1] for s in shells for nd in s.nodes)
-    ylo, yhi = extrema(nd.position[2] for s in shells for nd in s.nodes)
-    tol = _GEOM_RTOL * hypot(xhi - xlo, yhi - ylo)
+    tol = _mesh_plan_tol(shells)
     on(p) = any(k -> _point_on_segment(p, pts[k], pts[k + 1], tol), 1:(length(pts) - 1))
     elements, nodes = Int[], Int[]
     for (e, s) in enumerate(shells)

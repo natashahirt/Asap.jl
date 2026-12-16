@@ -616,9 +616,8 @@ function _apply_patches!(shells::Vector{ShellTri3}, patches::Vector{ShellPatch})
     _check_patch_nesting(patches)
     by_size = sort(patches; by = p -> abs(_polygon_area(p.vertices)))
     for shell in shells
-        cx = sum(n.position[1] for n in shell.nodes) / 3.0
-        cy = sum(n.position[2] for n in shell.nodes) / 3.0
-        k = findfirst(p -> _point_in_polygon((cx, cy), p.vertices), by_size)
+        c = _plan_centroid(shell)
+        k = findfirst(p -> _point_in_polygon(c, p.vertices), by_size)
         k === nothing && continue
         patch = by_size[k]
         shell.thickness = patch.section.thickness
@@ -630,6 +629,19 @@ function _apply_patches!(shells::Vector{ShellTri3}, patches::Vector{ShellPatch})
     return shells
 end
 
+
+"""Side of plan point `p` of the polygon `loops` (an outline, then its holes): 0 on a
+loop edge (within `tol`), 1 inside the outline and in no hole, −1 otherwise."""
+_plan_side(p, loops, tol) = any(l -> _is_on_boundary_edge(p, l, tol), loops) ? 0 :
+    (_point_in_polygon(p, loops[1]) && !any(h -> _point_in_polygon(p, h), loops[2:end])) ? 1 : -1
+
+"""Whether triangle `s` is inside, by `side(p) ∈ (−1, 0, 1)` of its vertices, else of its centroid
+when all three are on the outline (0037 D220). Calls `crossing()` (it throws) when one is in, one out."""
+function _triangle_inside(s::ShellTri3, side, crossing)
+    sides = map(n -> side((n.position[1], n.position[2])), s.nodes)
+    any(==(1), sides) && any(==(-1), sides) && crossing()
+    return any(==(1), sides) || (all(==(0), sides) && side(_plan_centroid(s)) == 1)
+end
 
 """
     region_triangles(shells, regions::Vector{ShellRegion}) -> Dict{Symbol, Vector{Int}}
@@ -667,10 +679,7 @@ A family tiles the *slab*: where the slab has a hole, the family's regions have 
 function region_triangles(shells::Vector{ShellTri3}, regions::Vector{ShellRegion})
     isempty(shells) && throw(ArgumentError("region_triangles: no shells"))
     xy(n) = (n.position[1], n.position[2])
-    xlo, xhi = extrema(n.position[1] for s in shells for n in s.nodes)
-    ylo, yhi = extrema(n.position[2] for s in shells for n in s.nodes)
-    tol = _GEOM_RTOL * hypot(xhi - xlo, yhi - ylo)
-    plan_area(s) = abs(_plan_twice_area(s)) / 2
+    tol = _mesh_plan_tol(shells)
     # Distinct mesh edges.
     seen = Set{Tuple{UInt, UInt}}()
     edges = Tuple{NTuple{2, Float64}, NTuple{2, Float64}}[]
@@ -683,7 +692,7 @@ function region_triangles(shells::Vector{ShellTri3}, regions::Vector{ShellRegion
         loops = _region_loops(r)
         name = "region_triangles: region $(r.id) (family $(r.family))"
         on(p) = any(l -> _is_on_boundary_edge(p, l, tol), loops)
-        side(p) = on(p) ? 0 : (_point_in_polygon(p, loops[1]) && !any(h -> _point_in_polygon(p, h), loops[2:end])) ? 1 : -1
+        side(p) = _plan_side(p, loops, tol)
         bx = (minimum(first, loops[1]) - tol, maximum(first, loops[1]) + tol)
         by = (minimum(last, loops[1]) - tol, maximum(last, loops[1]) + tol)
         outside_box(p) = !(bx[1] <= p[1] <= bx[2] && by[1] <= p[2] <= by[2])
@@ -702,20 +711,13 @@ function region_triangles(shells::Vector{ShellTri3}, regions::Vector{ShellRegion
         A = 0.0
         for (e, s) in enumerate(shells)
             any(n -> outside_box(xy(n)), s.nodes) && all(n -> outside_box(xy(n)) || side(xy(n)) < 0, s.nodes) && continue
-            sides = map(n -> side(xy(n)), s.nodes)
-            if any(==(1), sides) && any(==(-1), sides)
-                throw(ArgumentError("$name: triangle $e with nodes at $([n.position for n in s.nodes]) m " *
-                                    "crosses the region's outline (assertion 2)"))
-            end
-            inside = any(==(1), sides) ? true : any(==(-1), sides) ? false :
-                side(((xy(s.nodes[1])[1] + xy(s.nodes[2])[1] + xy(s.nodes[3])[1]) / 3,
-                      (xy(s.nodes[1])[2] + xy(s.nodes[2])[2] + xy(s.nodes[3])[2]) / 3)) == 1
-            inside || continue
+            _triangle_inside(s, side, () -> throw(ArgumentError("$name: triangle $e with nodes at " *
+                "$([n.position for n in s.nodes]) m crosses the region's outline (assertion 2)"))) || continue
             fam[e] == 0 || throw(ArgumentError(
                 "$name: triangle $e is also in region $(regions[fam[e]].id) of the same family; " *
                 "a family's regions may not overlap (assertion 4)"))
             fam[e] = ri
-            A += plan_area(s)
+            A += abs(_plan_twice_area(s)) / 2
         end
         target = abs(_polygon_area(loops[1])) - sum(h -> abs(_polygon_area(h)), loops[2:end]; init = 0.0)
         abs(A - target) <= 1e-9 * target + perimeter * tol || throw(ArgumentError(
@@ -762,26 +764,18 @@ function footprint_links(shells::Vector{ShellTri3}, column::Node, outline::Vecto
     isempty(shells) && throw(ArgumentError("$name: no shells"))
     x0, y0 = minimum(first, outline), minimum(last, outline)
     _check_polygon([(p[1] - x0, p[2] - y0) for p in outline], name)
-    xy(n) = (n.position[1], n.position[2])
-    xlo, xhi = extrema(n.position[1] for s in shells for n in s.nodes)
-    ylo, yhi = extrema(n.position[2] for s in shells for n in s.nodes)
-    tol = _GEOM_RTOL * hypot(xhi - xlo, yhi - ylo)
-    side(p) = _is_on_boundary_edge(p, outline, tol) ? 0 : _point_in_polygon(p, outline) ? 1 : -1
+    tol = _mesh_plan_tol(shells)
+    side(p) = _plan_side(p, (outline,), tol)
     any(s -> any(n -> n === column, s.nodes), shells) || throw(ArgumentError(
         "$name: the column Node is not a node of the shells"))
-    side(xy(column)) == 1 || throw(ArgumentError("$name: the column Node is not inside the outline $outline m"))
+    side((column.position[1], column.position[2])) == 1 || throw(ArgumentError("$name: the column Node is not inside the outline $outline m"))
     tied = Node[]
     seen = Base.IdSet{Node}((column,))
     A = 0.0
     for (e, s) in enumerate(shells)
-        sides = map(n -> side(xy(n)), s.nodes)
-        any(==(1), sides) && any(==(-1), sides) && throw(ArgumentError(
-            "$name: triangle $e with nodes at $([n.position for n in s.nodes]) m crosses the outline; " *
-            "mesh the footprint outline as a patch or region outline"))
-        inside = any(==(1), sides) || (all(==(0), sides) &&
-            side(((xy(s.nodes[1])[1] + xy(s.nodes[2])[1] + xy(s.nodes[3])[1]) / 3,
-                  (xy(s.nodes[1])[2] + xy(s.nodes[2])[2] + xy(s.nodes[3])[2]) / 3)) == 1)
-        inside || continue
+        _triangle_inside(s, side, () -> throw(ArgumentError("$name: triangle $e with nodes at " *
+            "$([n.position for n in s.nodes]) m crosses the outline; mesh the footprint outline as a " *
+            "patch or region outline"))) || continue
         A += abs(_plan_twice_area(s)) / 2
         for n in s.nodes
             n in seen || (push!(seen, n); push!(tied, n))

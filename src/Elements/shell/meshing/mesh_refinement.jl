@@ -131,6 +131,12 @@ function _plan_twice_area(s::ShellTri3)
     return (q[1] - p[1]) * (r[2] - p[2]) - (q[2] - p[2]) * (r[1] - p[1])
 end
 
+"""Plan (x, y) centroid of a triangle."""
+function _plan_centroid(s::ShellTri3)
+    p, q, r = s.nodes[1].position, s.nodes[2].position, s.nodes[3].position
+    return ((p[1] + q[1] + r[1]) / 3, (p[2] + q[2] + r[2]) / 3)
+end
+
 """
 Put interior Node `nd` on mesh point `k`. Throws if `k` already holds a different
 Node: two Nodes closer than 1e-6 m share one mesh point, and the second would be
