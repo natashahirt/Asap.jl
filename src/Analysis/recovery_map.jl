@@ -68,8 +68,8 @@ them makes this equal to minus the loads on the side elements and the reactions 
 loads at those nodes (a free body). A frame member or a spring at an off-cut side node is
 not part of the row: the row stays the force on the side's shells alone, and the free-body
 equality then needs that member's or spring's end force too (the caller adds it). Loads and reactions applied at the cut nodes themselves are not counted (the
-caller adds them). A rigid link of the factor at an off-cut side node is refused (its force
-is in no row the caller can add; audit S-3). Asap's own signs: nothing is converted (0037 D225 converts at the
+caller adds them). A rigid link of the factor at an off-cut side node is refused for now (its force
+is in no row the caller can add; audit S-3; proposal 0061 adds it to the cut). Asap's own signs: nothing is converted (0037 D225 converts at the
 floor service).
 
 `recovery_map` throws `ArgumentError` when a cut node or side element is out of range or
@@ -492,7 +492,8 @@ function _check_cut_links(model::Model, cuts::AbstractVector{ShellCut}, cutfr, l
         (linked[i] && !cutfr[c].iscut[i]) && throw(ArgumentError(
             "recovery_map: ShellCut $c: node $i is on side element $e, off the cut, and on a " *
             "rigid link of the factor; the link force is in no row, so the cut is not the " *
-            "free body of its side. Cut on the other side of the linked nodes."))
+            "free body of its side. Cut on the other side of the linked nodes. (Interim " *
+            "refusal: proposal 0061 adds the link constraint forces to the cut.)"))
     end
     return nothing
 end
