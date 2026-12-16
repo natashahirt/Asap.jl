@@ -674,7 +674,7 @@ function _shell_local_K(ecoords_e::AbstractMatrix, Ae, s, drilling_scale,
                                   view(S, 3:3, :), gradN_e, ecoords_e, Ae, Db, H, MITC3PLUS_D)
     coupled && _add_shell_coupling!(K20, Bm, B, Ae, s.B, Br)   # B now holds Bb
     if Br !== nothing
-        Br[4:6, :] .+= DB                           # DB = D·Bb (rows 4:6 hold B·Bm if coupled)
+        @views Br[4:6, :] .+= DB                    # DB = D·Bb (rows 4:6 hold B·Bm if coupled)
         _condensed_shear!(view(Br, 7:8, :), K20, view(S, 1:2, :))
     end
     K = _condense_bubble!(zeros(T, 18, 18), K20)
@@ -708,7 +708,7 @@ function _add_shell_coupling!(K::AbstractMatrix, Bm::AbstractMatrix, Bb::Abstrac
         K[i, j] += Ae * kij
     end
     if Br !== nothing
-        Br[1:3, :] .+= BBb
+        @views Br[1:3, :] .+= BBb
         Br[4:6, :] .= BBm
     end
     return K
