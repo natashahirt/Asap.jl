@@ -105,6 +105,7 @@ include("test_helpers.jl")
         include("integration_and_api/test_cell_unit_basis.jl")        # A-17
         include("integration_and_api/test_cut_rows.jl")               # G-1, G-5 (area F)
         include("integration_and_api/test_region_cut.jl")             # M2 A1: region_cut, closure on Shell meshes
+        include("integration_and_api/test_cut_links.jl")              # 0061 §5: cuts next to rigid links (S-3)
         include("integration_and_api/test_low_rank.jl")              # proposal 0039
     end
     
