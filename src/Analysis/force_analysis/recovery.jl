@@ -98,6 +98,38 @@ function _internal_forces!(out, element::Element, u_e::AbstractVector{Float64},
 end
 
 """
+    _internal_forces!(out, element, u_e, loads, xs, ws, N, dout) -> out
+
+The second-order form of the kernel (register A-469; user decision 16 Dec 2026), for a
+state solved with the geometric stiffness of the axial force `N` (N, tension positive):
+the end forces of the matrix solved, `f̃` from `(K + K_G,e(N))·u_e`
+(`K_G,e = geometric_stiffness(element, N)`, undeformed member axes), and the moments
+of the free body `[0, x]` about its deformed section,
+
+    My(x) += N·(Dy(x) − Dy(0)),    Mz(x) += N·(Dz(x) − Dz(0)),
+
+`Dy`, `Dz` the member's local deflection ([`_deflections!`](@ref) into `dout`, member
+loads included; on an eccentric member the offset line). From `x = 0` to `x = L` the
+added moment is `N·(v₂ − v₁)`, which is `uᵀK_G,e ρ` for the rigid rotation `ρ`, so the
+moments at both ends equal the end forces. P, T, Vy and Vz are unchanged in form
+(`K_G,e` has no axial or torsion row; the shears stay transverse to the undeformed axis,
+so `dMy/dx = Vy + N·Dy′`).
+"""
+function _internal_forces!(out, element::Element, u_e::AbstractVector{Float64},
+                           loads, xs::AbstractVector{Float64}, ws, N::Float64, dout)
+    mul!(ws.a, element.K, u_e)
+    mul!(ws.a, geometric_stiffness(element, N), u_e, 1.0, 1.0)
+    _internal_forces_Ku!(out, element, ws.a, loads, xs, ws)
+    _deflections!(dout, element, u_e, loads, xs, ws)
+    v1, w1 = ws.a[2], ws.a[3]           # the member line's end-1 transverse displacement
+    @inbounds for j in eachindex(xs)
+        out.My[j] += N * (dout.Dy[j] - v1)
+        out.Mz[j] += N * (dout.Dz[j] - w1)
+    end
+    return out
+end
+
+"""
     _internal_forces_Ku!(out, element, Ku, loads, xs, ws, Rm = element.R,
                          ep = ElementProps(element), magof = _load_magnitude) -> out
 
@@ -147,11 +179,14 @@ end
 # ElementInternalForces  —  constructors
 # =============================================================================
 
-"""Sample `element` at `resolution` evenly spaced stations ([`_internal_forces!`](@ref))."""
+"""Sample `element` at `resolution` evenly spaced stations ([`_internal_forces!`](@ref));
+with `N`, its second-order form."""
 function _element_internal_forces(element::Element, u_e::AbstractVector{Float64},
-                                  loads, resolution::Integer)
+                                  loads, resolution::Integer, N::Union{Nothing, Float64} = nothing)
     xs = range(0, element.length, resolution)
-    o = _internal_forces!(_forces_out(resolution), element, u_e, loads, xs, _frame_scratch())
+    o = _forces_out(resolution); ws = _frame_scratch()
+    N === nothing ? _internal_forces!(o, element, u_e, loads, xs, ws) :
+                    _internal_forces!(o, element, u_e, loads, xs, ws, N, _deflections_out(resolution))
     return ElementInternalForces(element, resolution, collect(xs), o.P, o.My, o.Vy, o.Mz, o.Vz, o.T)
 end
 
@@ -159,18 +194,23 @@ end
     ElementInternalForces(element, model; resolution=20)
 
 Internal force sampling for a frame element from a solved model (`model.u` and the
-model's member loads on the element).
+model's member loads on the element). On a second-order state (`solve_pdelta!`,
+`model._reactions_from === :pdelta`) the forces are those of the matrix solved, with
+`K_G,e` from the element's axial force `−element.forces[1]` (the K_G of the state) and
+the P-δ moment along the member (register A-469; [`_internal_forces!`](@ref)).
 """
 function ElementInternalForces(element::AbstractElement, model::Model; resolution = 20)
     loads = get_elemental_loads(model)[element.elementID]
-    return _element_internal_forces(element, model.u[element.globalID], loads, resolution)
+    N = model._reactions_from === :pdelta ? -element.forces[1] : nothing
+    return _element_internal_forces(element, model.u[element.globalID], loads, resolution, N)
 end
 
 """
     ElementInternalForces(element::Element, loads; resolution = 20)
 
 Internal force sampling for a frame element from its nodes' `displacement` fields and
-the member loads `loads`.
+the member loads `loads`. First-order (`K·u_e`): the element does not know whether the state
+is second-order; after `solve_pdelta!` use `ElementInternalForces(element, model)`.
 """
 function ElementInternalForces(element::AbstractElement, loads::AbstractVector{<:AbstractLoad}; resolution = 20)
     u_e = _fill_uglobal!(Vector{Float64}(undef, 12), element)

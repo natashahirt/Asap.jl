@@ -12,7 +12,8 @@ analysis rebuilt on the writer path:
   Bitwise: the first-order state is the writer's operations in its order.
 - P-Δ: writer `solve!`, then per iteration the legacy adapter
   `solve(model, [loads], links; geometric_stiffness = K_G)` (a fresh factor and a freshly
-  assembled load each call) and `post_process!` with that K_G, with the same convergence
+  assembled load each call) and the second-order post-processing (`_post_process_pdelta!`,
+  the K_G of each state in reactions and element forces, A-469), with the same convergence
   test. Bitwise (measured on all three at review step 3): the factor path refactors one
   factor (`refactor!`) and reads the assembled P − Pf, the writer path factors afresh and
   assembles the load per call, and both give the same bits.
@@ -39,7 +40,7 @@ function _g6_writer_pdelta!(m; max_iter, tol)
     for i in 1:max_iter
         Kg = assemble_geometric_stiffness(m)
         m.u = solve(m, [m.loads], links; geometric_stiffness = Kg)[1]
-        Asap.post_process!(m; geometric_stiffness = Kg)
+        Asap._post_process_pdelta!(m)
         norm(m.u - u_prev) / max(norm(m.u), 1e-10) < tol && return i
         u_prev = copy(m.u)
     end

@@ -134,6 +134,13 @@ fixed-end force vector in global axes (`elements.jl:87`); the assembled `Pf` ent
 system as `S·u = P − Pf` (`reactions!`, `postprocessing.jl:39, 56`). `axial_force =
 forces[7]`, the end-node axial force: positive in tension (`utilities.jl:201-203`).
 
+On a second-order state (`solve_pdelta!`; register A-469, user decision 16 Dec 2026) the
+end forces are those of the matrix solved, `forces = R·((K + K_G,e)·u_e + Q)`, with
+`K_G,e = geometric_stiffness(element)` from the axial force `N(u) = −forces[1]` of the
+state (the K_G of the state; `K_G,e` has no axial row, so `forces[1]` is the same). They
+stay in the undeformed member axes: the shears carry the P·Δ/L share, and the end forces
+meeting at a node balance its load (and reaction) to the P-Δ residual.
+
 ### 3.6 Internal forces (`P, Vy, Vz, T, My, Mz` at a station x from the start node)
 
 Set by the one kernel `_internal_forces_Ku!` (`force_analysis/recovery.jl:116-147`). With f̃ the start-end
@@ -154,6 +161,13 @@ forces on the element (local; on the offset line for an eccentric member, `force
   integral, `force_functions.jl`). So `Vy` > 0 is the shear acting along −y on the +x face.
 - Recovery rows `:P … :Mz` use the same kernel (`recovery_map.jl:22`). End forces are the
   rows at ξ = 0 and 1.
+- Second order (A-469): with `K_G,e` in f̃ as above, the moments add the P-δ moment of the
+  free body about its deformed section, `My += N·(Dy(x) − Dy(0))`, `Mz += N·(Dz(x) − Dz(0))`
+  (`Dy`, `Dz` the member deflection, `_deflections!`), so both ends equal the end forces
+  and `dMy/dx = Vy + N·Dy′`. `ElementInternalForces(element, model)` does this on a
+  `solve_pdelta!` state, recovery rows on a factor whose K_G is
+  `assemble_geometric_stiffness(model)`; `ElementInternalForces(element, loads)` (node
+  fields, no model) stays first-order.
 
 ## 4. Shell elements
 

@@ -76,8 +76,13 @@ end
 ```
 
 # Notes
-- Final displacements and reactions are stored in nodes after analysis; the reactions
-  include `K_G·u` at the supports (A-40, Register A-41(f))
+- Each iterate is written whole by `_post_process_pdelta!` with the K_G of that state
+  (from its own axial forces N(u); user decision 16 Dec 2026): the reactions include
+  `K_G·u` at the supports (A-40, Register A-41(f)), the element end forces are
+  `R·((K + K_G,e)·u_e + Q)` and `ElementInternalForces(element, model)` adds the P-δ
+  moment along each member (A-469), so the end forces meeting at a node balance its load
+  and reaction to the P-Δ residual. That K_G is the one the next iteration solves with,
+  so the iterates are those of solving with the previous state's K_G
 - If diverging, check if structure is near buckling (solve_buckling!)
 - Throws `AsapAnalysisError` (kind `:indefinite`, naming the DOF and node of the first
   non-positive pivot) when `S + K_G` is not positive definite at any iteration: the loads
@@ -109,11 +114,6 @@ function solve_pdelta!(model::Model;
     
     converged = false
     iter = 0
-    # From here on the reactions are P-Δ ones: `post_process!` writes them with the K_G
-    # of each solve (A-40, Register A-41(f)), so they balance the loads in the deformed
-    # configuration. `check_equilibrium` takes moments about undeformed positions and
-    # refuses them, also when an iteration throws partway.
-    model._reactions_from = :pdelta
 
     # Geometric stiffness from the first-order internal forces, and the one factor of
     # S + K_G on the free DOFs (no links, shells kept: `f.dofs == model.freeDOFs`).
@@ -123,11 +123,8 @@ function solve_pdelta!(model::Model;
     for i in 1:max_iter
         iter = i
         
-        # From the second iteration: K_G from the current internal forces, refactored
-        if i > 1
-            Kg = assemble_geometric_stiffness(model)
-            refactor!(f, model; geometric_stiffness = Kg)
-        end
+        # From the second iteration: the K_G of the last state, refactored
+        i > 1 && refactor!(f, model; geometric_stiffness = Kg)
         
         # Solve (S + K_G) u = F on the factor
         U = solve(f, F)
@@ -139,10 +136,10 @@ function solve_pdelta!(model::Model;
         # and those built on it) must refuse it (register A-14).
         _mark_u_unsolved!(model)
         
-        # Post-process to get new internal forces
-        # Reactions with the K_G of this solve: equilibrium in the deformed configuration.
-        post_process!(model; geometric_stiffness = Kg)
-        model._reactions_from = :pdelta
+        # Reactions and element forces with the K_G of this state, which is also the
+        # next iteration's (A-40, Register A-41(f), A-469). A throw in the next refactor!
+        # leaves this state written whole.
+        Kg = _post_process_pdelta!(model)
         
         # Check convergence
         du = model.u - u_prev
@@ -183,6 +180,28 @@ end
 # =============================================================================
 # Utility Functions
 # =============================================================================
+
+"""
+    _post_process_pdelta!(model) -> Kg
+
+Write the second-order results of `model.u` and return `Kg`, the K_G of this state
+(`assemble_geometric_stiffness` from the axial forces N(u)): element forces
+`R·((K + K_G,e)·u_e + Q)` (`post_process_elements!`, `_add_geometric_end_forces!`), reactions
+`(S + K_G)·u − F` and the node fields, all with that one K_G (user decision 16 Dec 2026,
+register A-469), so the member end forces at each node balance its load and reaction to
+the P-Δ residual `‖(S + K_G(N(u)))u − F‖`. `model._reactions_from = :pdelta` marks the
+state: [`ElementInternalForces`](@ref) then recovers with K_G, and `check_equilibrium`
+refuses it.
+"""
+function _post_process_pdelta!(model::Model)
+    post_process_elements!(model)
+    _add_geometric_end_forces!(model)
+    Kg = assemble_geometric_stiffness(model)
+    reactions!(model; geometric_stiffness = Kg)
+    post_process_nodes!(model)
+    model._reactions_from = :pdelta
+    return Kg
+end
 
 """
     _lateral_amplification(u_first, u_final, n_nodes) -> Float64

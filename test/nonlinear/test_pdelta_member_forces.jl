@@ -1,0 +1,226 @@
+#=
+A-469: second-order member forces use the matrix solved
+=======================================================
+
+On a state solved with a geometric stiffness, member end forces are `R·((K + K_G,e)·u_e + Q)`,
+and the moments between the ends add the P-δ moment of the free body `[0, x]` about its
+deformed section, `N·(v(x) − v(0))` (user decisions 16 Dec 2026: `K_G,e` from the axial
+force of the state, `N(u)`; the P-δ term along the member). Before A-469 the forces were
+`R·(K·u_e + Q)`: they did not balance the nodal loads and understated the moments.
+
+1. Nodal equilibrium (3D, two storeys, a released beam, an eccentric column, a member
+   load): after `solve_pdelta!` the end forces of the members meeting at each free node
+   sum to its applied load, and at each support to load + reaction, to the P-Δ residual.
+   The first-order end forces miss by the P-Δ shears.
+2. Closed form. A fixed-base cantilever of height L, axial compression P and lateral tip
+   load H (AISC 360-22 Commentary C2, Fig. C-C2.3, benchmark Case 2, `aisc-360-22`
+   PDF p. 405: W14×48, L = 28 ft, H = 1 kip, E = 29,000 ksi). Bernoulli–Euler, no
+   axial shortening; z from the base, v the sway, k² = P/EI. The internal moment is
+   M(z) = H(L − z) + P(Δ − v(z)) = EI·v″ (the tip forces about the deformed section),
+   so v″ + k²v = (H(L − z) + PΔ)/EI with v(0) = v′(0) = 0 and v(L) = Δ, giving
+   (Timoshenko & Gere, Theory of Elastic Stability, §1.11, the same derivation)
+       M(z) = H·sin(k(L − z)) / (k·cos kL),   M(0) = H·tan(kL)/k,
+       Δ = H·(tan kL − kL)/(P·k).
+   The element's base end moment and its station moments converge to M(z) with elements
+   per member; with the real area A = 14.1 in² (W14×48) they are within the Commentary's
+   3 % of its bracketed (no-shear-deformation) M_base.
+3. Recovery: `ElementInternalForces` and recovery-map force rows (on a factor of
+   S + assemble_geometric_stiffness(model)) equal the stored end forces at both ends,
+   to round-off; a K_G with no element shares is refused.
+4. Linear states and factors are unchanged (the first-order kernel, bitwise).
+=#
+
+using Test
+using Asap
+using LinearAlgebra
+
+"""Σ over frame elements of their global end forces `Rᵀ·forces` scattered to the DOFs."""
+function _a469_gather(model)
+    g = zeros(model.nDOFs)
+    for el in model.frame_elements
+        g[el.globalID] .+= transpose(el.R) * el.forces
+    end
+    return g
+end
+
+"""Two-storey 3D frame: a released beam (`:freefixed`), an eccentric column, a member load
+and loads in X, Y and Z."""
+function _a469_frame()
+    sec = Section(0.01, 200e9, 77e9, 1e-4, 6e-5, 1e-5, 7850.0)        # SI: m², Pa, Pa, m⁴, m⁴, m⁴
+    n = [Node([0.0, 0.0, 0.0], :fixed), Node([6.0, 0.0, 0.0], :fixed),
+         Node([0.0, 0.0, 3.5], :free), Node([6.0, 0.0, 3.5], :free),
+         Node([0.0, 0.0, 7.0], :free), Node([6.0, 0.0, 7.0], :free),
+         Node([6.0, 5.0, 0.0], :fixed), Node([6.0, 5.0, 3.5], :free)]   # m
+    els = Element[Element(n[1], n[3], sec), Element(n[2], n[4], sec), Element(n[3], n[4], sec),
+                  Element(n[3], n[5], sec), Element(n[4], n[6], sec; eccentricity = (0.0, 0.0, 0.15, -0.1)),
+                  Element(n[5], n[6], sec), Element(n[7], n[8], sec),
+                  Element(n[4], n[8], sec; release = :freefixed)]
+    loads = Asap.AbstractLoad[NodeForce(n[3], [10e3, 1e3, -300e3]), NodeForce(n[4], [0.0, 2e3, -300e3]),
+                              NodeForce(n[5], [5e3, -2e3, -200e3]), NodeForce(n[6], [5e3, 0.0, -200e3]),
+                              NodeForce(n[8], [0.0, 3e3, -250e3]),
+                              LineLoad(els[3], [0.0, 0.0, -10e3])]                        # N, N/m
+    return Model(n, els, loads), els
+end
+
+"""End forces of `el` (local, at the nodes) read from its station kernel at x = 0 and
+x = L: the sign map of `_internal_forces_Ku!` (P = −f₁, Vy = f₂, Vz = f₃, T = −f₄,
+My = −f₆, Mz = f₅ at the start; P = f₇, Vy = −f₈, Vz = −f₉, T = f₁₀, My = f₁₂, Mz = −f₁₁
+at the end)."""
+function _a469_ends_from_stations(F)
+    return [-F.P[1], F.Vy[1], F.Vz[1], -F.T[1], F.Mz[1], -F.My[1],
+             F.P[end], -F.Vy[end], -F.Vz[end], F.T[end], -F.Mz[end], F.My[end]]
+end
+
+@testset "A-469: second-order member forces" begin
+    @testset "1. nodal equilibrium after solve_pdelta! (3D frame)" begin
+        m, els = _a469_frame()
+        res = solve_pdelta!(m; max_iter = 50, tol = 1e-13)
+        @test res.converged
+        g = _a469_gather(m)
+        free = m.freeDOFs
+        fixed = setdiff(1:m.nDOFs, free)
+        scale = maximum(abs, m.P)
+        # The P-Δ residual of the state, the accuracy equilibrium can have (P − Pf: the
+        # member load's fixed-end forces are in Q).
+        Kg = assemble_geometric_stiffness(m)
+        resid = norm(((m.S + Kg) * m.u)[free] - (m.P - m.Pf)[free])
+        @test resid <= 1e-12 * norm(m.P)
+        # Free nodes: Σ member end forces = applied nodal load.
+        @test norm(g[free] - m.P[free]) <= 1e-10 * scale
+        # Supports: Σ member end forces = load + reaction (the force the support applies).
+        @test norm(g[fixed] - m.P[fixed] - m.reactions[fixed]) <= 1e-10 * scale
+        # The first-order end forces miss by the P-Δ shears (the pre-A-469 forces).
+        Asap.post_process_elements!(m)
+        g1 = _a469_gather(m)
+        @test norm(g1[free] - m.P[free]) >= 1e-3 * scale
+        Asap._add_geometric_end_forces!(m)
+        @test _a469_gather(m) == g
+    end
+
+    @testset "1b. the axial forces, and so the iteration, are unchanged" begin
+        m, els = _a469_frame()
+        solve_pdelta!(m; max_iter = 50, tol = 1e-13)
+        f2 = [copy(el.forces) for el in els]
+        Asap.post_process_elements!(m)
+        @test all(i -> els[i].forces[1] == f2[i][1] && els[i].forces[7] == f2[i][7], eachindex(els))
+    end
+
+    @testset "2. cantilever, AISC 360-22 Fig. C-C2.3 Case 2: closed form and convergence" begin
+        inch = 0.0254; kip = 4448.2216152605                     # m, N (exact definitions)
+        L = 28 * 12 * inch                                        # 28 ft
+        E = 29000 * kip / inch^2                                  # 29,000 ksi
+        I = 484 * inch^4                                          # W14×48, Ix (Fig.: P = 0 gives Δ = HL³/3EI = 0.901 in.)
+        H = 1.0 * kip
+        Mz_exact(P, z) = (k = sqrt(P / (E * I)); H * sin(k * (L - z)) / (k * cos(k * L)))
+        Δ_exact(P) = (k = sqrt(P / (E * I)); H * (tan(k * L) - k * L) / (P * k))
+        function cantilever(n, P, A)
+            sec = Section(A, E, E / 2.6, I, I, I, 7850.0)        # Bernoulli (Ay = Az = Inf)
+            nd = [Node([0.0, 0.0, L * i / n], i == 0 ? :fixed : :free) for i in 0:n]
+            es = Element[Element(nd[i], nd[i + 1], sec) for i in 1:n]
+            m = Model(nd, es, Asap.AbstractLoad[NodeForce(nd[end], [H, 0.0, -P])])
+            @test solve_pdelta!(m; max_iter = 200, tol = 1e-13).converged
+            return m, es, nd
+        end
+        base_moment(es) = (transpose(es[1].R) * es[1].forces)[5]   # global My on the element at the base
+        Arigid = 1e6 * 14.1 * inch^2                              # no axial shortening (closed form)
+        for Pk in (100.0, 150.0, 200.0)
+            P = Pk * kip
+            errs = Float64[]
+            for n in (1, 2, 4, 8, 16)
+                m, es, nd = cantilever(n, P, Arigid)
+                # The element's base end moment equals the reaction at the support (no
+                # load there; the reaction is (S + K_G)u − F, A-40), −M(0) in Asap's signs.
+                push!(errs, abs(-base_moment(es) - Mz_exact(P, 0.0)) / Mz_exact(P, 0.0))
+                @test isapprox(base_moment(es), m.reactions[nd[1].globalID[5]]; rtol = 1e-10)
+            end
+            @info "A-469 Case 2, P = $Pk kips: relative error of the base end moment, n = 1, 2, 4, 8, 16" errs
+            @test all(diff(errs) .< 0)                            # converges with refinement
+            @test errs[end] < 1e-6
+            @test errs[end - 1] / errs[end] > 12                  # rate: about h⁴ (16 per halving)
+            # Stations: the P-δ moment along a coarse member converges to M(z).
+            serr = Float64[]
+            for n in (1, 2, 4, 8)
+                m, es, nd = cantilever(n, P, Arigid)
+                e = 0.0
+                for el in es
+                    F = ElementInternalForces(el, m; resolution = 9)
+                    z0 = el.nodeStart.position[3]
+                    # The column's local y is global X (Element axis rule), so the sway
+                    # bends the local x–y plane: My, with the sign of M(z) (−y fibres,
+                    # the windward face, in tension); Mz is zero.
+                    @test maximum(abs, F.Mz) <= 1e-10 * Mz_exact(P, 0.0)
+                    e = max(e, maximum(abs.(F.My .- Mz_exact.(P, z0 .+ F.x))) / Mz_exact(P, 0.0))
+                end
+                push!(serr, e)
+            end
+            @info "A-469 Case 2, P = $Pk kips: largest station-moment error / M(0), n = 1, 2, 4, 8" serr
+            @test all(diff(serr) .< 0)
+            @test serr[end] < 1e-4
+            # The tip sway converges to Δ (the displacement solve, unchanged by A-469).
+            m, es, nd = cantilever(16, P, Arigid)
+            @test isapprox(m.u[nd[end].globalID[1]], Δ_exact(P); rtol = 1e-6)
+        end
+        # The Commentary's own check (3 % on moments), real W14×48 area, 8 elements.
+        for (Pk, Mb) in ((0.0, 336.0), (100.0, 469.0), (150.0, 598.0), (200.0, 848.0))
+            m, es, nd = cantilever(8, Pk * kip, 14.1 * inch^2)
+            @test isapprox(-base_moment(es) / (kip * inch), Mb; rtol = 0.03)
+        end
+    end
+
+    @testset "3. recovery: stations and recovery rows meet the stored end forces" begin
+        m, els = _a469_frame()
+        solve_pdelta!(m; max_iter = 50, tol = 1e-13)
+        for (i, el) in enumerate(els)
+            Asap.has_eccentricity(el) && continue                # stations are on the offset line
+            F = ElementInternalForces(el, m; resolution = 7)
+            s = maximum(abs, el.forces)
+            @test norm(_a469_ends_from_stations(F) - el.forces) <= 1e-11 * s
+        end
+        # Recovery rows on a factor of S + K_G(state): one more solve on that factor, and
+        # the rows equal ElementInternalForces of that displacement at every station.
+        Kg = assemble_geometric_stiffness(m)
+        f = factor_stiffness(m; geometric_stiffness = Kg)
+        basis = [m.loads]
+        ξs = (0.0, 0.3, 0.5, 1.0)
+        qs = (:P, :Vy, :Vz, :T, :My, :Mz)
+        plain = [i for i in eachindex(els) if !Asap.has_eccentricity(els[i])]
+        rows = [RecoveryRow(q, i, 0, ξ) for i in plain for ξ in ξs for q in qs]
+        rm = recovery_map(m, f, rows, basis)
+        U = solve(f, load_matrix(m, f, basis))
+        D = zeros(length(rows), 1)
+        demands!(D, rm, f, U)
+        m.u = vec(full_displacements(f, U))                       # the state stays :pdelta, N stored
+        for (r, row) in enumerate(rows)
+            el = els[row.target]
+            o = Asap._forces_out(1); ws = Asap._frame_scratch()
+            Asap._internal_forces!(o, el, m.u[el.globalID], Asap.get_elemental_loads(m)[el.elementID],
+                                   [row.ξ * el.length], ws, -el.forces[1], Asap._deflections_out(1))
+            v = getfield(o, row.quantity)[1]
+            @test isapprox(D[r, 1], v; atol = 1e-9 * max(1.0, maximum(abs, el.forces)))
+        end
+        # A K_G with no element shares is refused for member force rows (as for cuts).
+        f2 = factor_stiffness(m; geometric_stiffness = 0.5 * Kg)
+        @test_throws ArgumentError recovery_map(m, f2, rows[1:1], basis)
+        # Displacement rows take any K_G.
+        @test recovery_map(m, f2, [RecoveryRow(:u, 3, 1, 0.0)], basis) isa Asap.RecoveryMap
+    end
+
+    @testset "4. linear states and factors: the first-order kernel" begin
+        m, els = _a469_frame()
+        solve!(m)
+        for el in els
+            ue = m.u[el.globalID]
+            @test el.forces == el.R * (el.K * ue .+ el.Q)
+            F = ElementInternalForces(el, m; resolution = 5)
+            o = Asap._internal_forces!(Asap._forces_out(5), el, ue, Asap.get_elemental_loads(m)[el.elementID],
+                                       range(0, el.length, 5), Asap._frame_scratch())
+            @test F.My == o.My && F.Mz == o.Mz && F.Vy == o.Vy
+        end
+        f = factor_stiffness(m)
+        rows = [RecoveryRow(:My, 3, 0, 0.5)]
+        rm = recovery_map(m, f, rows, [m.loads])
+        U = solve(f, load_matrix(m, f, [m.loads]))
+        D = zeros(1, 1); demands!(D, rm, f, U)
+        @test isapprox(D[1, 1], ElementInternalForces(els[3], m; resolution = 3).My[2]; rtol = 1e-12)
+    end
+end
