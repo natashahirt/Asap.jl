@@ -47,7 +47,7 @@ end
 """Two-storey 3D frame: a released beam (`:freefixed`), an eccentric column, a member load
 and loads in X, Y and Z."""
 function _a469_frame()
-    sec = Section(0.01, 200e9, 77e9, 1e-4, 6e-5, 1e-5, 7850.0)        # SI: m², Pa, Pa, m⁴, m⁴, m⁴
+    sec = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 6e-5, J = 1e-5, ρ = 7850.0)        # SI: m², Pa, Pa, m⁴, m⁴, m⁴
     n = [Node([0.0, 0.0, 0.0], :fixed), Node([6.0, 0.0, 0.0], :fixed),
          Node([0.0, 0.0, 3.5], :free), Node([6.0, 0.0, 3.5], :free),
          Node([0.0, 0.0, 7.0], :free), Node([6.0, 0.0, 7.0], :free),
@@ -110,12 +110,12 @@ end
         inch = 0.0254; kip = 4448.2216152605                     # m, N (exact definitions)
         L = 28 * 12 * inch                                        # 28 ft
         E = 29000 * kip / inch^2                                  # 29,000 ksi
-        I = 484 * inch^4                                          # W14×48, Ix (Fig.: P = 0 gives Δ = HL³/3EI = 0.901 in.)
+        I = 484 * inch^4                                          # W14×48, Iz (Fig.: P = 0 gives Δ = HL³/3EI = 0.901 in.)
         H = 1.0 * kip
         Mz_exact(P, z) = (k = sqrt(P / (E * I)); H * sin(k * (L - z)) / (k * cos(k * L)))
         Δ_exact(P) = (k = sqrt(P / (E * I)); H * (tan(k * L) - k * L) / (P * k))
         function cantilever(n, P, A)
-            sec = Section(A, E, E / 2.6, I, I, I, 7850.0)        # Bernoulli (Ay = Az = Inf)
+            sec = Section(; A = A, E = E, G = E / 2.6, Iz = I, Iy = I, J = I, ρ = 7850.0)        # Bernoulli (Ay = Az = Inf)
             nd = [Node([0.0, 0.0, L * i / n], i == 0 ? :fixed : :free) for i in 0:n]
             es = Element[Element(nd[i], nd[i + 1], sec) for i in 1:n]
             m = Model(nd, es, Asap.AbstractLoad[NodeForce(nd[end], [H, 0.0, -P])])

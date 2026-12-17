@@ -40,7 +40,7 @@ const _TG_IX = 1e-5      # m⁴, governs this bending plane (checked against the
 function _tg_cantilever(L, E)
     n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
     n2 = Node([L * u"m", 0.0u"m", 0.0u"m"], :free)
-    sec = Section(0.01u"m^2", E * u"Pa", 80e9u"Pa", _TG_IX * u"m^4", 2e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
+    sec = Section(; A = 0.01, E = E, G = 80e9, Iz = _TG_IX, Iy = 2e-5, J = 1e-5, ρ = 7850.0)
     el = Element(n1, n2, sec)
     model = Model([n1, n2], [el], [NodeForce(n2, [0.0u"N", 0.0u"N", -_TG_P * u"N"])])
     solve!(model)
@@ -143,7 +143,7 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         # Before, it was accepted and differed from the correct tangent by ~20%.
         nl = [Node([0.0, 0.0, 0.0], :fixed), Node([0.0, 0.0, 3.0], :free),
               Node([4.0, 0.0, 3.0], :free), Node([4.0, 0.0, 0.0], :fixed)]
-        secl = Section(1.0e-2, 200e9, 77e9, 1.0e-4, 5.0e-5, 2.0e-5, 7850.0)
+        secl = Section(; A = 1.0e-2, E = 200e9, G = 77e9, Iz = 1.0e-4, Iy = 5.0e-5, J = 2.0e-5, ρ = 7850.0)
         ell = Element[Element(nl[1], nl[2], secl), Element(nl[2], nl[3], secl), Element(nl[3], nl[4], secl)]
         ml = Model(nl, ell, Asap.AbstractLoad[NodeForce(nl[2], [1.0e4, 0.0, 0.0]),
                                               LineLoad(ell[2], [0.0, 0.0, -2.0e3])])
@@ -157,7 +157,7 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         # A LineLoad does not depend on E, and with Bernoulli members under a load that
         # only bends and stretches them, u ∝ 1/E: du/dE = −u/E.
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed); n2 = Node([3.0u"m", 0.0u"m", 0.0u"m"], :free)
-        el3 = Element(n1, n2, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-5u"m^4", 2e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3"))
+        el3 = Element(n1, n2, Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-5, Iy = 2e-5, J = 1e-5, ρ = 7850.0))
         m3 = Model([n1, n2], [el3], Asap.AbstractLoad[LineLoad(el3, [0.0u"N/m", 0.0u"N/m", -1e3u"N/m"])])
         solve!(m3)
         assert_equilibrium(m3)
@@ -166,7 +166,7 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         # A member along global Y moved transversely: accepted since the axis rule has no
         # Y branch (U-5); the finite-difference check is in test_geometry_demand_tangent.jl.
         n4 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed); n5 = Node([0.0u"m", 3.0u"m", 0.0u"m"], :free)
-        el4 = Element(n4, n5, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-5u"m^4", 2e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3"))
+        el4 = Element(n4, n5, Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-5, Iy = 2e-5, J = 1e-5, ρ = 7850.0))
         m4 = Model([n4, n5], [el4], [NodeForce(n5, [0.0u"N", 0.0u"N", -1e3u"N"])])
         solve!(m4)
         assert_equilibrium(m4)
@@ -174,8 +174,8 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         @test displacement_tangent(m4, factor_stiffness(m4), m4.u, [ParameterSeed(nodes = [n5 => (0.0, 1.0, 0.0)])]) isa Matrix{Float64}
         # A section with one shear area finite (whose seeded derivative would be a silent
         # zero) can no longer be built: `Section` throws (C-10).
-        @test_throws ArgumentError Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-5u"m^4", 2e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3";
-                                           Ay = 0.004u"m^2")
+        @test_throws ArgumentError Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-5, Iy = 2e-5, J = 1e-5, ρ = 7850.0,
+                                           Ay = 0.004)
     end
 
     @testset "seed units: plain SI numbers only; a Quantity is refused (A-7 step 3)" begin
@@ -183,7 +183,7 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         # Seeds take plain numbers in SI. A Quantity is refused, never stripped, whatever
         # its dimension; a dimensional factor (dα/dp is dimensionless) throws too.
         @test_throws ArgumentError ParameterSeed(frames = [el => (; E = 1.0u"Pa")])
-        @test_throws ArgumentError ParameterSeed(frames = [el => (; Ix = 1.0u"m^2")])
+        @test_throws ArgumentError ParameterSeed(frames = [el => (; Iz = 1.0u"m^2")])
         @test_throws ArgumentError ParameterSeed(nodes = [tip => (1.0, 0.0, 0.0) .* u"m"])
         @test_throws ArgumentError ParameterSeed(factor = 1.0u"m")
         # Other units convert at the call site, naming the SI unit: 1 MPa = 1e6 Pa,

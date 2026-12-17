@@ -69,11 +69,11 @@ function _ls_frame(p)
     N(x, y, z, f = :free) = Node([x * u"m", y * u"m", z * u"m"], f)
     b1, b2, b3 = N(0.0, 0.0, 0.0, :fixed), N(S, 0.0, 0.0, :fixed), N(S, 2.5, 0.0, :fixed)
     t1, t2, t3 = N(0.0, 0.0, H), N(S, 0.0, H), N(S, 2.5, H)
-    sec(A) = Section(A * u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4", 7850.0u"kg/m^3")
-    cols = [Element(b1, t1, sec(0.02), :col), Element(b2, t2, sec(0.02), :col), Element(b3, t3, sec(0.02), :col)]
+    sec(A) = Section(; A = A, E = 200e9, G = 80e9, Iz = 8e-5, Iy = 3e-5, J = 2e-6, ρ = 7850.0)
+    cols = [Element(b1, t1, sec(0.02); id = :col), Element(b2, t2, sec(0.02); id = :col), Element(b3, t3, sec(0.02); id = :col)]
     cols[1].Ψ = 0.2
-    beam1 = Element(t1, t2, sec(A1), :beam); beam1.Ψ = 0.3
-    beam2 = Element(t2, t3, sec(0.01), :beam; release = :fixedfree)
+    beam1 = Element(t1, t2, sec(A1); id = :beam); beam1.Ψ = 0.3
+    beam2 = Element(t2, t3, sec(0.01); id = :beam, release = :fixedfree)
     loads = Asap.AbstractLoad[
         LineLoad(beam1, [0.0, 200.0, wz]u"N/m"),
         PointLoad(beam1, 0.35, [0.0, 0.0, Pz]u"N"),
@@ -141,7 +141,7 @@ function _ls_moment(p)
     S, H, q = p
     b1, b2, b3 = Node([0.0, 0.0, 0.0], :fixed), Node([S, 0.5, 0.0], :fixed), Node([S, 3.0, 0.0], :fixed)
     t1, t2, t3 = Node([0.0, 0.0, H], :free), Node([S, 0.5, H + 0.3], :free), Node([S, 3.0, H], :free)
-    sec = Section(0.012, 200e9, 80e9, 8e-5, 3e-5, 2e-6, 7850.0)
+    sec = Section(; A = 0.012, E = 200e9, G = 80e9, Iz = 8e-5, Iy = 3e-5, J = 2e-6, ρ = 7850.0)
     cols = [Element(b1, t1, sec), Element(b2, t2, sec), Element(b3, t3, sec)]
     beam1 = Element(t1, t2, sec); beam1.Ψ = 0.3
     beam2 = Element(t2, t3, sec; release = :fixedfree)
@@ -163,11 +163,11 @@ end
 # -----------------------------------------------------------------------------
 const _LS_E = 200e9
 
-function _ls_ss_beam(L, A, Ix; w)
+function _ls_ss_beam(L, A, Iz; w)
     n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], [false, false, false, false, true, true])
     n2 = Node([L / 2 * u"m", 0.0u"m", 0.0u"m"], :free)
     n3 = Node([L * u"m", 0.0u"m", 0.0u"m"], [true, false, false, true, true, true])
-    sec = Section(A * u"m^2", _LS_E * u"Pa", 80e9u"Pa", Ix * u"m^4", 2e-4u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
+    sec = Section(; A = A, E = _LS_E, G = 80e9, Iz = Iz, Iy = 2e-4, J = 1e-5, ρ = 7850.0)
     e1 = Element(n1, n2, sec); e2 = Element(n2, n3, sec)
     loads = Asap.AbstractLoad[LineLoad(e1, [0.0, 0.0, -w]u"N/m"), LineLoad(e2, [0.0, 0.0, -w]u"N/m")]
     model = Model([n1, n2, n3], [e1, e2], loads)
@@ -247,7 +247,7 @@ end
     @testset "a load listed twice counts twice" begin
         # Linear in w with the load assembled twice: u = 2 w c, so du/dw = u/w.
         n1 = Node([0.0, 0.0, 0.0]u"m", :fixed); n2 = Node([3.0, 0.0, 0.0]u"m", :free)
-        el = Element(n1, n2, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-5u"m^4", 2e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3"))
+        el = Element(n1, n2, Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-5, Iy = 2e-5, J = 1e-5, ρ = 7850.0))
         ll = LineLoad(el, [0.0, 0.0, -1e3]u"N/m"); nf = NodeForce(n2, [500.0, 0.0, 0.0]u"N")
         m = Model([n1, n2], [el], Asap.AbstractLoad[ll, ll, nf, nf])
         solve!(m)
@@ -304,7 +304,7 @@ end
         function cols()
             b1 = Node([0.0, 0.0, 0.0]u"m", :fixed); b2 = Node([4.0, 0.0, 0.0]u"m", :fixed)
             t1 = Node([0.0, 0.0, 3.0]u"m", :free); t2 = Node([4.0, 0.0, 3.0]u"m", :free)
-            sec = Section(0.012u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4", 7850.0u"kg/m^3")
+            sec = Section(; A = 0.012, E = 200e9, G = 80e9, Iz = 8e-5, Iy = 3e-5, J = 2e-6, ρ = 7850.0)
             c1 = Element(b1, t1, sec); c2 = Element(b2, t2, sec); bm = Element(t1, t2, sec)
             ll = LineLoad(c1, [-5000.0, 0.0, 0.0]u"N/m")
             m = Model([b1, b2, t1, t2], [c1, c2, bm], Asap.AbstractLoad[ll, NodeForce(t2, [0.0, 0.0, -1e3]u"N")])
@@ -374,32 +374,32 @@ end
     end
 
     @testset "only seeds that can move a load build the load index (A-150)" begin
-        # A Timoshenko member's fixed-end forces read Φ (E, G, Ix, Iy, Ay, Az); A, J and
+        # A Timoshenko member's fixed-end forces read Φ (E, G, Iz, Iy, Ay, Az); A, J and
         # ρ (mass only) cannot move a load, and a Bernoulli–Euler member's section never.
         n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([4.0, 0.0, 0.0], :free)
-        timo = Element(n1, n2, Section(0.01, 200e9, 80e9, 8e-5, 3e-5, 2e-6, 7850.0; Ay = 6e-3, Az = 6e-3))
-        be = Element(n1, n2, Section(0.01, 200e9, 80e9, 8e-5, 3e-5, 2e-6, 7850.0))
+        timo = Element(n1, n2, Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 8e-5, Iy = 3e-5, J = 2e-6, ρ = 7850.0, Ay = 6e-3, Az = 6e-3))
+        be = Element(n1, n2, Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 8e-5, Iy = 3e-5, J = 2e-6, ρ = 7850.0))
         touches(el, key) = Asap._may_touch_loads(ParameterSeed(frames = [el => NamedTuple{(key,)}((1.0,))]))
-        for key in (:E, :G, :Ix, :Iy, :Ay, :Az)
+        for key in (:E, :G, :Iz, :Iy, :Ay, :Az)
             @test touches(timo, key)
         end
         for key in (:A, :J, :ρ)
             @test !touches(timo, key)
         end
         @test !any(key -> touches(be, key), Asap._FRAME_SEED_KEYS)
-        # Ix = 0 (allowed, A-34) gives Φy = 0 but Φz ≠ 0: the x–z plane's fixed-end forces
+        # Iz = 0 (allowed, A-34) gives Φy = 0 but Φz ≠ 0: the x–z plane's fixed-end forces
         # still read Φz, so its seeds still move the load (the check read Φy only)
-        tz = Element(n1, n2, Section(0.01, 200e9, 80e9, 0.0, 3e-5, 2e-6, 7850.0; Ay = 6e-3, Az = 6e-3))
+        tz = Element(n1, n2, Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 0.0, Iy = 3e-5, J = 2e-6, ρ = 7850.0, Ay = 6e-3, Az = 6e-3))
         process!(Model([n1, n2], [tz], Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, -1.0])]))  # sets L
         @test Asap._shear_params(tz)[1] == 0 && Asap._shear_params(tz)[2] != 0
         for key in (:E, :G, :Iy, :Az)
             @test touches(tz, key)
         end
-        # Ix = Iy = 0: Φ = (0, 0), but dΦ/dI ≠ 0, so the inertia seeds still move the load
-        t0 = Element(n1, n2, Section(0.01, 200e9, 80e9, 0.0, 0.0, 2e-6, 7850.0; Ay = 6e-3, Az = 6e-3))
+        # Iz = Iy = 0: Φ = (0, 0), but dΦ/dI ≠ 0, so the inertia seeds still move the load
+        t0 = Element(n1, n2, Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 0.0, Iy = 0.0, J = 2e-6, ρ = 7850.0, Ay = 6e-3, Az = 6e-3))
         process!(Model([n1, n2], [t0], Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, -1.0])]))
         @test Asap._shear_params(t0) == (0.0, 0.0)
-        @test touches(t0, :Ix) && touches(t0, :Iy)
+        @test touches(t0, :Iz) && touches(t0, :Iy)
         lidx = Asap._LoadIndex(Asap.AbstractLoad[LineLoad(tz, [0.0, 0.0, -1e3])])
         @test Asap._touched_loads(lidx, ParameterSeed(frames = [tz => (; Iy = 1.0)])) == [1]
         # and the check allocates nothing per entry (a splatting form allocated 80 B each)
@@ -416,7 +416,7 @@ end
         # allocated about 2 kB per load (16 MB for 7,489 loads) and fails the first budget.
         nb = 300
         nodes = [Node([4.0i, 0.0, 3.0]u"m", i == 0 ? :fixed : :free) for i in 0:nb]
-        sec = Section(0.012u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4", 7850.0u"kg/m^3")
+        sec = Section(; A = 0.012, E = 200e9, G = 80e9, Iz = 8e-5, Iy = 3e-5, J = 2e-6, ρ = 7850.0)
         els = [Element(nodes[i], nodes[i + 1], sec) for i in 1:nb]
         loads = Asap.AbstractLoad[]
         for e in els
@@ -460,7 +460,7 @@ end
         @test_throws ArgumentError ParameterSeed(loads = [h0.loads[2] => (1.0, 0.0, 0.0) .* u"N"])   # SI numbers only
         # Changing a section after solving: the stored stiffness is stale.
         h1 = _ls_frame(_LS_FRAME_P0)
-        h1.beam1.section = Section(0.013u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4", 7850.0u"kg/m^3")
+        h1.beam1.section = Section(; A = 0.013, E = 200e9, G = 80e9, Iz = 8e-5, Iy = 3e-5, J = 2e-6, ρ = 7850.0)
         @test_throws ArgumentError displacement_tangent(h1.model, factor_stiffness(h1.model), h1.model.u, [ParameterSeed(frames = [h1.beam1 => (; A = 1.0)])])
     end
 end

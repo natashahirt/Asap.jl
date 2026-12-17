@@ -295,7 +295,7 @@ function strip_split(outline::Vector{NTuple{2, Float64}},
     loads, node_loads = TributaryLoad[], NodeLoad[]
     _strip_split(outline, beams, axes, edge_types, pressure, holes, n -> (n.position[1], n.position[2]),
                  (i, α, w, μ, M) -> push!(loads, TributaryLoad(beams[i], α, w, pressure; moment_positions = μ, moments = M)),
-                 (n, F, C) -> push!(node_loads, NodeForce(n, F, :tributary_zone), NodeMoment(n, C, :tributary_zone)))
+                 (n, F, C) -> push!(node_loads, NodeForce(n, F; id = :tributary_zone), NodeMoment(n, C; id = :tributary_zone)))
     return TributarySplit(loads, node_loads)
 end
 

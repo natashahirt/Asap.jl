@@ -28,7 +28,6 @@ _si_number(x, what, unit) = throw(ArgumentError(
 include("tolerances.jl")
 include("threading.jl")
 
-include("Materials/material.jl")
 include("Sections/section.jl")
 include("Sections/shell_section.jl")
 export Section

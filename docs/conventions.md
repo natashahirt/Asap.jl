@@ -63,7 +63,7 @@ changes this document in the same commit.
 - Consequences at the default roll (checked by `test/elements/test_frame_axes.jl`):
   - every horizontal member, in any plan direction: **y = +Z** exactly, z = x × Z;
   - every sloped member (rafter, sloped beam, brace), in any plan direction: y up in its
-    vertical plane, z horizontal, so its strong axis (`Ix`, bending in x–y) is vertical;
+    vertical plane, z horizontal, so its `Iz` plane (bending in x–y) is vertical;
     rafter along +X at 30°: y = (−0.5, 0, 0.866); along +Y at 30°: y = (0, −0.5, 0.866);
   - vertical member: **y = +X** in either direction; z = x × X (+Y for x = +Z, −Y for
     x = −Z). A column within 1e-6 of vertical gets these, to O(h).
@@ -86,11 +86,12 @@ horizontal member along −X had y = −Z, the local
 
 ### 3.2 Section properties and bending planes
 
-- `Ix` is the **strong-axis** inertia and `Iy` the weak (`section.jl:12-13, 40-41`). The
-  stiffness uses I3 = `Ix` for bending in the local **x–y** plane (displacement u_y,
-  rotation θ_z) and I2 = `Iy` for the **x–z** plane (u_z, θ_y)
-  (`K.jl:346`, `_frame_local_K!` `K.jl:358-360`, natural modes `K.jl:80-89, 108-117`).
-  So `Ix` is the inertia about local **z**, `Iy` about local **y**. See finding C-1.
+- `Iz` is the inertia about local **z** and `Iy` about local **y** (keyword `Section`,
+  B6 17 Dec 2026; the field was named `Ix` and documented as "strong axis" before,
+  finding C-1 / audit N-1). The stiffness uses I3 = `Iz` for bending in the local **x–y**
+  plane (displacement u_y, rotation θ_z) and I2 = `Iy` for the **x–z** plane (u_z, θ_y)
+  (`_frame_local_K!`, natural modes `local_cartesian_to_natural!`,
+  `natural_stiffness_*`). Which axis is strong depends on the member's orientation.
 - Shear areas: `Ay` with the x–y plane (`Phi3 = 12EI3/(G·Ay·L²)`), `Az` with x–z
   (`K.jl:147-148`). Timoshenko only when both are finite (`section.jl:59`,
   `K.jl:162-168`). `Section` throws when one is finite and the other `Inf` (C-10, fixed

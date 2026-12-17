@@ -31,9 +31,9 @@ using SparseArrays: spzeros
     E   = 200e9u"Pa"
     Gm  = E / 2.6
     A   = 0.01u"m^2"
-    Iv  = 1e-4u"m^4"          # Ix = Iy = I  → same EI about either bending axis
+    Iv  = 1e-4u"m^4"          # Iz = Iy = I  → same EI about either bending axis
     J   = 1e-5u"m^4"
-    sec = Section(A, E, Gm, Iv, Iv, J, 7850.0u"kg/m^3")
+    sec = Section(; A = ustrip(u"m^2", A), E = ustrip(u"Pa", E), G = ustrip(u"Pa", Gm), Iz = ustrip(u"m^4", Iv), Iy = ustrip(u"m^4", Iv), J = ustrip(u"m^4", J), ρ = 7850.0)
 
     E_val  = 200e9            # Pa
     I_val  = 1e-4             # m^4
@@ -369,8 +369,8 @@ end
     # slab stiffness and holds the slab-only DOFs, so the condensation onto the top
     # masters must equal that of the same frame built without the slab (no shells, no
     # slab-only nodes): an independent model, not the same arithmetic.
-    csec = Section(0.09, 30e9, 12.5e9, 6.75e-4, 6.75e-4, 1.1e-3, 0.0)
-    bsec = Section(0.12, 30e9, 12.5e9, 1.6e-3, 9.0e-4, 1.5e-3, 0.0)
+    csec = Section(; A = 0.09, E = 30e9, G = 12.5e9, Iz = 6.75e-4, Iy = 6.75e-4, J = 1.1e-3, ρ = 0.0)
+    bsec = Section(; A = 0.12, E = 30e9, G = 12.5e9, Iz = 1.6e-3, Iy = 9.0e-4, J = 1.5e-3, ρ = 0.0)
     plan = ((0.0, 0.0), (5.0, 0.0), (5.0, 4.0), (0.0, 4.0))
     function frame(with_slab)
         base = [Node([x, y, 0.0], :fixed) for (x, y) in plan]

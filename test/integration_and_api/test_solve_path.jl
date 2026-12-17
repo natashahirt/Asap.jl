@@ -8,7 +8,7 @@ using SparseArrays
 # `full_displacements`; the legacy writer `solve!` and the `solve(model, …)` adapters run
 # on it. Plain SI throughout: m, N, Pa.
 
-const _SP_SEC = Section(1.0e-2, 200e9, 77e9, 1.0e-4, 5.0e-5, 2.0e-5, 7850.0)
+const _SP_SEC = Section(; A = 1.0e-2, E = 200e9, G = 77e9, Iz = 1.0e-4, Iy = 5.0e-5, J = 2.0e-5, ρ = 7850.0)
 
 """A processed 3D moment frame on a fixed base, `nx × ny` bays, `nz` storeys. Large
 enough at (8, 8, 6) (2916 free DOFs) for CHOLMOD's supernodal multi-RHS kernels."""
@@ -161,8 +161,8 @@ end
         # copy of a StiffnessFactor must neither solve with it nor refactor it in place.
         fresh_u(edit!) = (r = _sp_frame(2, 2, 2); r.loads = _sp_basis(r, 1)[1];
                           edit!(r); process!(r); solve!(r); copy(r.u))
-        stiffer!(r) = (r.frame_elements[1].section = Section(2.0e-2, 200e9, 77e9, 3.0e-4,
-                                                       1.5e-4, 6.0e-5, 7850.0); nothing)
+        stiffer!(r) = (r.frame_elements[1].section = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4,
+                                                       Iy = 1.5e-4, J = 6.0e-5, ρ = 7850.0); nothing)
         m = _sp_frame(2, 2, 2)
         m.loads = _sp_basis(m, 1)[1]
         process!(m)
@@ -291,13 +291,13 @@ end
         for change! in (m -> update!(m; values_only = true),
                         m -> (m.nodes[3].position = (6.5, 0.0, 0.0); update!(m; geometry = true)),
                         m -> process!(m),
-                        m -> add_springs!(m, Spring(m.nodes[3], [0.0, 0.0, 1.0e5])),
+                        m -> add_springs!(m, Spring(m.nodes[3]; kz = 1.0e5)),
                         m -> begin                       # a spring adding a stored entry
                             lone = Node([9.0, 0.0, 0.0], :fixed)
                             push!(m.nodes, lone); process!(m)
                             lone.dof = Bool[false, false, true, false, false, false]
                             process!(m)
-                            add_springs!(m, Spring(lone, [0.0, 0.0, 1.0e5]))
+                            add_springs!(m, Spring(lone; kz = 1.0e5))
                         end,
                         m -> begin                       # fixity swap: same free-DOF count
                             m.nodes[2].dof = Bool[false, true, true, true, true, true]
@@ -322,7 +322,7 @@ end
         @test !throws(m, f)
 
         m, f = fresh()
-        sp = Spring(m.nodes[3], [0.0, 0.0, 1.0e5])
+        sp = Spring(m.nodes[3]; kz = 1.0e5)
         add_springs!(m, sp)
         refactor!(f, m)
         sp.stiffness[3] = 2.0e5                          # edited in place (A-41(g))
@@ -356,7 +356,7 @@ end
     end
 
     @testset "a section or eccentricity assigned without update! throws (user decision 5 Dec 2026)" begin
-        sec2 = Section(2.0e-2, 200e9, 77e9, 3.0e-4, 1.5e-4, 6.0e-5, 7850.0)
+        sec2 = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5e-4, J = 6.0e-5, ρ = 7850.0)
         edits = (("section", el -> (el.section = sec2)),
                  ("eccentricity", el -> (el.eccentricity = (0.0, 0.0, 0.15, -0.05))))
         for (what, edit!) in edits, refresh! in (m -> update!(m), m -> process!(m))
@@ -391,8 +391,8 @@ end
         m = _sp_cantilever()
         f = factor_stiffness(m)
         el = m.frame_elements[1]
-        el.section = Section(el.section.A, el.section.E, el.section.G, el.section.Ix,
-                             el.section.Iy, el.section.J, el.section.ρ)
+        el.section = Section(; A = el.section.A, E = el.section.E, G = el.section.G, Iz = el.section.Iz,
+                             Iy = el.section.Iy, J = el.section.J, ρ = el.section.ρ)
         el.eccentricity = (0.0, 0.0, 0.0, 0.0)
         @test load_matrix(m, f, [m.loads]) isa Matrix{Float64}
     end
@@ -534,36 +534,36 @@ end
         mk() = (B = M([a, b], [Element(a, b, _SP_SEC)], AbstractLoad[NodeForce(b, [0.0, 0.0, -1e4])]);
                 process!(B); B)
         B = mk()
-        @test_throws r"Spring :spring .* not in model.nodes" add_springs!(B, Spring(c, [0.0, 0.0, 1e9]))
-        B = mk(); push!(B.springs, Spring(c, [0.0, 0.0, 1e9]))
+        @test_throws r"Spring :spring .* not in model.nodes" add_springs!(B, Spring(c; kz = 1e9))
+        B = mk(); push!(B.springs, Spring(c; kz = 1e9))
         @test_throws r"not in model.nodes" process!(B)
-        B = mk(); push!(B.springs, Spring(c, [0.0, 0.0, 1e9]))
+        B = mk(); push!(B.springs, Spring(c; kz = 1e9))
         @test_throws r"not in model.nodes" update!(B)
-        B = mk(); push!(B.springs, Spring(Node([9.0, 0, 0], :free), [0.0, 0.0, 1e9]))   # never numbered
+        B = mk(); push!(B.springs, Spring(Node([9.0, 0, 0], :free); kz = 1e9))   # never numbered
         @test_throws r"not in model.nodes" process!(B)
-        B = mk(); add_springs!(B, Spring(b, [0.0, 0.0, 1e9]))                         # own node: accepted
+        B = mk(); add_springs!(B, Spring(b; kz = 1e9))                         # own node: accepted
         @test length(B.springs) == 1
         # A caught refusal leaves the foreign spring stored: the next solve refuses too
         # (before, the record already held it and solve! returned the no-spring answer).
         B = mk()
-        @test_throws r"not in model.nodes" add_springs!(B, Spring(c, [0.0, 0.0, 1e9]))
+        @test_throws r"not in model.nodes" add_springs!(B, Spring(c; kz = 1e9))
         @test_throws ArgumentError solve!(B)
         # A stored spring given another node, or replaced by an equal-stiffness spring at
         # another node, after assembly: S still holds the old one, so solve! refuses.
-        B = mk(); add_springs!(B, Spring(b, [0.0, 0.0, 1e9])); solve!(B)
+        B = mk(); add_springs!(B, Spring(b; kz = 1e9)); solve!(B)
         B.springs[1].node = c
         @test_throws r"not the spring S holds" solve!(B)
-        B = mk(); add_springs!(B, Spring(b, [0.0, 0.0, 1e9])); solve!(B)
-        B.springs[1] = Spring(a, [0.0, 0.0, 1e9])
+        B = mk(); add_springs!(B, Spring(b; kz = 1e9)); solve!(B)
+        B.springs[1] = Spring(a; kz = 1e9)
         @test_throws r"not the spring S holds" solve!(B)
-        B = mk(); add_springs!(B, Spring(b, [0.0, 0.0, 1e9])); solve!(B)
+        B = mk(); add_springs!(B, Spring(b; kz = 1e9)); solve!(B)
         xa, xb = Node([0.0, 0, 0], :fixed), Node([4.0, 0, 0], :free)                  # another model's assembled spring
         X = M([xa, xb], [Element(xa, xb, _SP_SEC)], AbstractLoad[NodeForce(xb, [0.0, 0.0, -1e4])])
-        process!(X); add_springs!(X, Spring(xb, [0.0, 0.0, 1e9]))
+        process!(X); add_springs!(X, Spring(xb; kz = 1e9))
         B.springs[1] = X.springs[1]
         @test_throws r"not the spring S holds" solve!(B)
-        B = mk(); add_springs!(B, Spring(b, [0.0, 0.0, 1e9])); solve!(B)
-        B.springs[1] = Spring(a, [0.0, 0.0, 1e9])
+        B = mk(); add_springs!(B, Spring(b; kz = 1e9)); solve!(B)
+        B.springs[1] = Spring(a; kz = 1e9)
         update!(B); solve!(B)                                                         # reassembled: accepted
         @test B.springs[1].globalID === a.globalID
     end

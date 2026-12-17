@@ -14,10 +14,10 @@
 
 using LinearAlgebra, SparseArrays, ForwardDiff
 
-const _LR_SEC = Section(0.01, 200e9, 80e9, 1e-4, 5e-5, 2e-5, 7850.0)        # m², Pa, Pa, m⁴, m⁴, m⁴
-const _LR_SWAP = Section(0.012, 200e9, 80e9, 2e-4, 6e-5, 3e-5, 7850.0)
-const _LR_CRACK = Section(0.01, 200e9, 80e9, 0.35e-4, 0.35 * 5e-5, 2e-5, 7850.0)   # I only
-const _LR_K = [1e6, 2e6, 3e6, 1e5, 2e5, 3e5]                                  # spring, N/m, N·m/rad
+const _LR_SEC = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 5e-5, J = 2e-5, ρ = 7850.0)        # m², Pa, Pa, m⁴, m⁴, m⁴
+const _LR_SWAP = Section(; A = 0.012, E = 200e9, G = 80e9, Iz = 2e-4, Iy = 6e-5, J = 3e-5, ρ = 7850.0)
+const _LR_CRACK = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 0.35e-4, Iy = 0.35 * 5e-5, J = 2e-5, ρ = 7850.0)   # I only
+const _LR_K = (kx = 1e6, ky = 2e6, kz = 3e6, krx = 1e5, kry = 2e5, krz = 3e5)  # spring, N/m, N·m/rad
 
 """Moment frame of `nx × ny × nz` bays (4 m × 5 m × 3.5 m, base fixed), a lateral
 (`:lat`) and a gravity (`:grav`) node force at every upper node. Changes, applied to the
@@ -62,13 +62,13 @@ function _lr_grid(nx, ny, nz; section = nothing, release = nothing, brace = fals
     drop > 0 && deleteat!(els, drop)
     loads = Asap.AbstractLoad[]
     for k in 2:(nz + 1), j in 1:(ny + 1), i in 1:(nx + 1)
-        push!(loads, NodeForce(g[i, j, k], [1e3 + 10i, 0.0, 0.0], :lat),
-                     NodeForce(g[i, j, k], [0.0, 2e2j, -1e4], :grav))
+        push!(loads, NodeForce(g[i, j, k], [1e3 + 10i, 0.0, 0.0]; id = :lat),
+                     NodeForce(g[i, j, k], [0.0, 2e2j, -1e4]; id = :grav))
     end
-    stub >= 0 && push!(loads, NodeForce(nodes[end], [2e2, 3e2, -5e3], :grav))
+    stub >= 0 && push!(loads, NodeForce(nodes[end], [2e2, 3e2, -5e3]; id = :grav))
     m = Model(nodes, els, loads)
-    spring && add_springs!(m, [Spring(top, _LR_K)])
-    stub > 0 && add_springs!(m, [Spring(nodes[end], fill(stub, 6))])
+    spring && add_springs!(m, [Spring(top; _LR_K...)])
+    stub > 0 && add_springs!(m, [Spring(nodes[end]; kx = stub, ky = stub, kz = stub, krx = stub, kry = stub, krz = stub)])
     process!(m)
     return m, g, links
 end
@@ -105,11 +105,11 @@ _lr_err(e) = try e(); nothing catch x; x end
             ("section swap", m, [ElementChange(m.frame_elements[e], _LR_SWAP)], (; section = (e, _LR_SWAP))),
             ("cracked section", m, [ElementChange(m.frame_elements[e], _LR_CRACK)], (; section = (e, _LR_CRACK))),
             ("release change", m, [ElementChange(m.frame_elements[e], :fixedfree)], (; release = (e, :fixedfree))),
-            ("spring added", m, [ElementChange(Spring(g[end, end, end], _LR_K), :added)], (; spring = true)),
+            ("spring added", m, [ElementChange(Spring(g[end, end, end]; _LR_K...), :added)], (; spring = true)),
             ("spring removed", ms, [ElementChange(ms.springs[1], :removed)], (;)),
             ("k = 4 simultaneous", m, [ElementChange(m.frame_elements[e2], _LR_SWAP),
                                        ElementChange(cand, :added),
-                                       ElementChange(Spring(g[end, end, end], _LR_K), :added),
+                                       ElementChange(Spring(g[end, end, end]; _LR_K...), :added),
                                        ElementChange(m.frame_elements[e], :removed)],
              (; section = (e2, _LR_SWAP), brace = true, spring = true, drop = e)),
         ]
@@ -143,7 +143,7 @@ _lr_err(e) = try e(); nothing catch x; x end
             m, _, _ = _lr_grid(dims...; stub = 0.0)
             if sec === :soft
                 # Soft columns and beams lift cond(K) so that eps·cond(K) > PIVOT_RTOL.
-                soft = Section(0.01, 200e9, 80e9, 1e-9, 5e-10, 2e-10, 7850.0)
+                soft = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-9, Iy = 5e-10, J = 2e-10, ρ = 7850.0)
                 foreach(el -> el.section = soft, m.frame_elements[1:end-1]); update!(m)
             end
             f = factor_stiffness(m)
@@ -240,8 +240,8 @@ _lr_err(e) = try e(); nothing catch x; x end
         f = factor_stiffness(m)
         F = load_matrix(m, f, [m.loads])[:, 1]
         el = m.frame_elements[2]
-        cand = Element(g[1, 1, 1], g[2, 1, 2], _LR_SEC, :brace)
-        stranger = Element(Node([9.0, 9.0, 9.0], :free), g[1, 1, 2], _LR_SEC, :stranger)
+        cand = Element(g[1, 1, 1], g[2, 1, 2], _LR_SEC; id = :brace)
+        stranger = Element(Node([9.0, 9.0, 9.0], :free), g[1, 1, 2], _LR_SEC; id = :stranger)
         bad(f_) = (x = _lr_err(f_); x isa Union{ArgumentError, DimensionMismatch} ? sprint(showerror, x) : "no throw")
         @test occursin("elementID 2", bad(() -> ElementChange(el, :bogus)))
         @test occursin("not symmetric", bad(() -> ElementChange(el, triu(ones(12, 12)))))
@@ -251,7 +251,7 @@ _lr_err(e) = try e(); nothing catch x; x end
         @test occursin(":brace", bad(() -> changed_solve(f, m, [ElementChange(cand, :removed)], F)))
         @test occursin(":brace", bad(() -> changed_solve(f, m, [ElementChange(cand, _LR_SWAP)], F)))
         @test occursin(":stranger", bad(() -> changed_solve(f, m, [ElementChange(stranger, :added)], F)))
-        @test occursin("not in the model", bad(() -> changed_solve(f, m, [ElementChange(Spring(g[2, 2, 2], _LR_K), :removed)], F)))
+        @test occursin("not in the model", bad(() -> changed_solve(f, m, [ElementChange(Spring(g[2, 2, 2]; _LR_K...), :removed)], F)))
         @test occursin("no changes", bad(() -> changed_solve(f, m, ElementChange[], F)))
         @test occursin("F_new", bad(() -> changed_solve(f, m, [ElementChange(el, :removed)], F[1:end-1])))
         @test occursin("two changes", bad(() -> changed_solve(f, m, [ElementChange(el, :removed), ElementChange(el, :removed)], F)))

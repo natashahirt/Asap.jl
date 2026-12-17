@@ -86,7 +86,7 @@ _mc_key(shells) = [([nd.position for nd in s.nodes], s.id, s.section) for s in s
             end
             if haskey(kw, :interior_patches)
                 ps = kw.interior_patches
-                flip(p) = ShellPatch(reverse(circshift(p.vertices, 1)), p.center, p.section, p.id)
+                flip(p) = ShellPatch(reverse(circshift(p.vertices, 1)), p.center, p.section; id = p.id)
                 @test _mc_key(_mc_shell(pts, merge(kw, (interior_patches = reverse(ps),)))) == ref
                 @test _mc_key(_mc_shell(pts, merge(kw, (interior_patches = flip.(ps),)))) == ref
             end

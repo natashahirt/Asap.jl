@@ -47,12 +47,12 @@ function _fp_model(; head = :spring, k = _FP_K)
     loads = AbstractLoad[AreaLoad(shells, 8000.0), NodeForce(pt, [0.0, 0.0, -2e4])]
     if head === :stub
         base = Node([_FP_COL[1], _FP_COL[2], -_FP_L], :fixed)
-        sec = Section(_FP_C^2, _FP_E, _FP_E / (2 * (1 + _FP_NU)), _FP_I, _FP_I, 0.141 * _FP_C^4, 0.0)
+        sec = Section(; A = _FP_C^2, E = _FP_E, G = _FP_E / (2 * (1 + _FP_NU)), Iz = _FP_I, Iy = _FP_I, J = 0.141 * _FP_C^4, ρ = 0.0)
         m = Model([nodes; base], Asap.FrameElement[Element(base, col, sec)], shells, loads)
     else
         m = Model(nodes, shells, loads)
     end
-    spring = Spring(col, [0.0, 0.0, 0.0, k, k, 0.0])
+    spring = Spring(col; krx = k, kry = k)
     head === :spring && add_springs!(m, [spring])
     process!(m)
     links = footprint_links(shells, col, _fp_outline())
@@ -175,7 +175,7 @@ _fp_slab(m, X) = Dict((round(n.position[1]; digits = 9), round(n.position[2]; di
                            refinement_edge_length = 0.1, refinement_radius = 1.0)
             mom = NodeMoment(col, M[4:6])
             m = Model(get_nodes(shells), shells, AbstractLoad[AreaLoad(shells, 8000.0), mom])
-            sp = Spring(col, copy(k))
+            sp = Spring(col; kx = k[1], ky = k[2], kz = k[3], krx = k[4], kry = k[5], krz = k[6])
             add_springs!(m, [sp])
             process!(m)
             return m, shells, col, sp, mom

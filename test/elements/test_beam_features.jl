@@ -26,14 +26,14 @@ using LinearAlgebra
             E = 200e9u"Pa",
             ρ = 7850u"kg/m^3",
             A = 0.01u"m^2",
-            Ix = 1e-4u"m^4",
+            Iz = 1e-4u"m^4",
             Iy = 5e-5u"m^4",
             J = 1e-5u"m^4",
             n_elements = 4
         )
         
         G = E / (2 * (1 + 0.3))  # Shear modulus (ν = 0.3)
-        section = Section(A, E, G, Ix, Iy, J, ρ)
+        section = Section(; A = ustrip(u"m^2", A), E = ustrip(u"Pa", E), G = ustrip(u"Pa", G), Iz = ustrip(u"m^4", Iz), Iy = ustrip(u"m^4", Iy), J = ustrip(u"m^4", J), ρ = ustrip(u"kg/m^3", ρ))
         nodes = [Node([i * L / n_elements, 0.0u"m", 0.0u"m"], 
                       i == 0 ? :fixed : :free) 
                  for i in 0:n_elements]
@@ -46,18 +46,18 @@ using LinearAlgebra
     # ==========================================================================
     @testset "Modal Analysis - Cantilever Beam (Tight Tolerance)" begin
         # Analytical: f = (λ²/2π) * √(EI / ρAL⁴), λ₁ = 1.8751
-        # Mode 1 = weak axis (Iy), Mode 2 = strong axis (Ix)
+        # Mode 1 = weak axis (Iy), Mode 2 = strong axis (Iz)
         
         L = 10.0; E = 200e9; ρ = 7850.0; A = 0.01
-        Ix = 1e-4; Iy = 5e-5  # Iy < Ix, so weak axis is Mode 1
+        Iz = 1e-4; Iy = 5e-5  # Iy < Iz, so weak axis is Mode 1
         
         λ1 = 1.8751
         f1_weak = (λ1^2 / (2π)) * sqrt(E * Iy / (ρ * A * L^4))   # ~1.997 Hz
-        f2_strong = (λ1^2 / (2π)) * sqrt(E * Ix / (ρ * A * L^4)) # ~2.825 Hz
+        f2_strong = (λ1^2 / (2π)) * sqrt(E * Iz / (ρ * A * L^4)) # ~2.825 Hz
         
         model = create_cantilever_model(
             L = L * u"m", E = E * u"Pa", ρ = ρ * u"kg/m^3",
-            A = A * u"m^2", Ix = Ix * u"m^4", Iy = Iy * u"m^4",
+            A = A * u"m^2", Iz = Iz * u"m^4", Iy = Iy * u"m^4",
             n_elements = 10
         )
         process!(model)
@@ -76,15 +76,15 @@ using LinearAlgebra
     @testset "Modal Analysis - Higher Modes (Tight Tolerance)" begin
         # Test second bending modes: λ₂ = 4.6941
         L = 10.0; E = 200e9; ρ = 7850.0; A = 0.01
-        Ix = 1e-4; Iy = 5e-5
+        Iz = 1e-4; Iy = 5e-5
         
         λ2 = 4.6941
         f3_weak = (λ2^2 / (2π)) * sqrt(E * Iy / (ρ * A * L^4))   # ~12.52 Hz
-        f4_strong = (λ2^2 / (2π)) * sqrt(E * Ix / (ρ * A * L^4)) # ~17.70 Hz
+        f4_strong = (λ2^2 / (2π)) * sqrt(E * Iz / (ρ * A * L^4)) # ~17.70 Hz
         
         model = create_cantilever_model(
             L = L * u"m", E = E * u"Pa", ρ = ρ * u"kg/m^3",
-            A = A * u"m^2", Ix = Ix * u"m^4", Iy = Iy * u"m^4",
+            A = A * u"m^2", Iz = Iz * u"m^4", Iy = Iy * u"m^4",
             n_elements = 10
         )
         process!(model)
@@ -161,7 +161,7 @@ using LinearAlgebra
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         n2 = Node([5.0u"m", 0.0u"m", 0.0u"m"], :free)
         E = 200e9u"Pa"; G = E / 2.6
-        section = Section(0.01u"m^2", E, G, 1e-4u"m^4", 5e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
+        section = Section(; A = 0.01, E = ustrip(u"Pa", E), G = ustrip(u"Pa", G), Iz = 1e-4, Iy = 5e-5, J = 1e-5, ρ = 7850.0)
         
         # Default: no eccentricity
         elem1 = Element(n1, n2, section)
@@ -200,24 +200,24 @@ using LinearAlgebra
     
     @testset "Section Properties" begin
         E = 200e9u"Pa"; G = 77e9u"Pa"; ρ = 7850u"kg/m^3"
-        A = 0.01u"m^2"; Ix = 1e-4u"m^4"; Iy = 5e-5u"m^4"; J = 1e-5u"m^4"
+        A = 0.01u"m^2"; Iz = 1e-4u"m^4"; Iy = 5e-5u"m^4"; J = 1e-5u"m^4"
         
         # Bernoulli-Euler (default)
-        sec_BE = Section(A, E, G, Ix, Iy, J, ρ)
+        sec_BE = Section(; A = ustrip(u"m^2", A), E = ustrip(u"Pa", E), G = ustrip(u"Pa", G), Iz = ustrip(u"m^4", Iz), Iy = ustrip(u"m^4", Iy), J = ustrip(u"m^4", J), ρ = ustrip(u"kg/m^3", ρ))
         @test is_bernoulli_euler(sec_BE)
         @test !is_timoshenko(sec_BE)
         
         # Timoshenko
-        sec_T = Section(A, E, G, Ix, Iy, J, ρ; Ay = 0.008u"m^2", Az = 0.008u"m^2")
+        sec_T = Section(; A = ustrip(u"m^2", A), E = ustrip(u"Pa", E), G = ustrip(u"Pa", G), Iz = ustrip(u"m^4", Iz), Iy = ustrip(u"m^4", Iy), J = ustrip(u"m^4", J), ρ = ustrip(u"kg/m^3", ρ), Ay = 0.008, Az = 0.008)
         @test is_timoshenko(sec_T)
         @test !is_bernoulli_euler(sec_T)
 
         # C-10: one shear area finite throws (it used to give Bernoulli–Euler in both
-        # planes without a word), in plain SI and through the Unitful method.
-        @test_throws ArgumentError Section(A, E, G, Ix, Iy, J, ρ; Ay = 0.008u"m^2")
-        @test_throws ArgumentError Section(A, E, G, Ix, Iy, J, ρ; Az = 0.008u"m^2")
-        @test_throws ArgumentError Section(0.01, 200e9, 77e9, 1e-4, 5e-5, 1e-5, 7850.0; Ay = 0.008)
-        @test_throws ArgumentError Section(0.01, 200e9, 77e9, 1e-4, 5e-5, 1e-5, 7850.0; Az = 0.008, Ay = Inf)
+        # planes without a word).
+        @test_throws ArgumentError Section(; A = ustrip(u"m^2", A), E = ustrip(u"Pa", E), G = ustrip(u"Pa", G), Iz = ustrip(u"m^4", Iz), Iy = ustrip(u"m^4", Iy), J = ustrip(u"m^4", J), ρ = ustrip(u"kg/m^3", ρ), Ay = 0.008)
+        @test_throws ArgumentError Section(; A = ustrip(u"m^2", A), E = ustrip(u"Pa", E), G = ustrip(u"Pa", G), Iz = ustrip(u"m^4", Iz), Iy = ustrip(u"m^4", Iy), J = ustrip(u"m^4", J), ρ = ustrip(u"kg/m^3", ρ), Az = 0.008)
+        @test_throws ArgumentError Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 5e-5, J = 1e-5, ρ = 7850.0, Ay = 0.008)
+        @test_throws ArgumentError Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 5e-5, J = 1e-5, ρ = 7850.0, Az = 0.008, Ay = Inf)
     end
     
     @testset "Mass Assembly - Conservation" begin
@@ -464,7 +464,7 @@ end
 
 @testset "element_release round-trips the release keyword (G-7)" begin
     n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([3.0, 0.0, 0.0], :fixed)
-    sec = Section(0.01, 2e11, 8e10, 1e-4, 1e-4, 1e-4, 7850.0)
+    sec = Section(; A = 0.01, E = 2e11, G = 8e10, Iz = 1e-4, Iy = 1e-4, J = 1e-4, ρ = 7850.0)
     for r in keys(Asap._ReleaseDict)
         @test element_release(Element(n1, n2, sec; release = r)) === r
     end

@@ -10,9 +10,9 @@ using Unitful
 #   - fixed-fixed:     δ_mid =   w L⁴ / (384 E I)
 # With the beam rolled so that neither principal axis is vertical, a vertical
 # load splits into w·(ly·ẑ) along local y and w·(lz·ẑ) along local z. The two
-# planes bend independently (I about local z is Ix, about local y is Iy), so the
+# planes bend independently (I about local z is Iz, about local y is Iy), so the
 # vertical deflection is the table value with 1/I replaced by
-#   (ly·ẑ)²/Ix + (lz·ẑ)²/Iy.
+#   (ly·ẑ)²/Iz + (lz·ẑ)²/Iy.
 #
 # Each span is ONE element, as production models one element per skeleton
 # edge. Before the fix the nodal-only interpolation of local z returned 0 for
@@ -21,8 +21,8 @@ using Unitful
 const _VD_E = 200e9
 const _VD_IX = 8.0e-5
 const _VD_IY = 2.0e-5
-const _VD_SEC = Section(0.01u"m^2", _VD_E * u"Pa", 77e9u"Pa",
-                        _VD_IX * u"m^4", _VD_IY * u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
+const _VD_SEC = Section(; A = 0.01, E = _VD_E, G = 77e9,
+                        Iz = _VD_IX, Iy = _VD_IY, J = 1e-5, ρ = 7850.0)
 
 """Fixity that pins translations and the torsion rotation, freeing bending."""
 function _vd_pin(axis)
@@ -59,7 +59,7 @@ function _vd_beam(L, w; dir = (1.0, 0.0, 0.0), release = :freefree, supports = :
     return model, el, loads
 end
 
-"""Vertical-plane flexibility (ly·ẑ)²/Ix + (lz·ẑ)²/Iy of a horizontal element."""
+"""Vertical-plane flexibility (ly·ẑ)²/Iz + (lz·ẑ)²/Iy of a horizontal element."""
 _vd_flex(el) = el.LCS[2][3]^2 / _VD_IX + el.LCS[3][3]^2 / _VD_IY
 
 @testset "vertical deflection of one-element spans" begin
@@ -120,7 +120,7 @@ _vd_flex(el) = el.LCS[2][3]^2 / _VD_IX + el.LCS[3][3]^2 / _VD_IY
         # (Euler–Bernoulli, Ay = Az = Inf):
         #   δx(z) = Px z²(3L − z) / (6EI),   δy(z) = wy z²(6L² − 4Lz + z²) / (24EI).
         Lc, I = 4.0, 3.0e-5
-        sec = Section(0.01, _VD_E, 77e9, I, I, 1e-5, 0.0)
+        sec = Section(; A = 0.01, E = _VD_E, G = 77e9, Iz = I, Iy = I, J = 1e-5, ρ = 0.0)
         n1 = Node([1.0, 2.0, 0.0], :fixed)
         n2 = Node([1.0, 2.0, Lc], :free)
         el = Element(n1, n2, sec)

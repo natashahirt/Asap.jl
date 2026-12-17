@@ -13,7 +13,7 @@ Internal force results for a frame element (beam/column).
 - `x::Vector{Float64}` - Position along element [m]
 - `P::Vector{Float64}` - Axial force [N], positive in tension
 - `My::Vector{Float64}` - Bending moment in the local **x–y plane** (moment vector along
-  local **z**; the plane of `Vy` and of `Ix`, the strong axis) [N·m], positive with the
+  local **z**; the plane of `Vy` and of `Iz`) [N·m], positive with the
   −y fibres in tension; `dMy/dx = Vy`
 - `Vy::Vector{Float64}` - Shear force along local y [N]
 - `Mz::Vector{Float64}` - Bending moment in the local **x–z plane** (moment vector along

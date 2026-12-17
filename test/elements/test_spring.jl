@@ -18,43 +18,39 @@ using LinearAlgebra
         n = Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
         
         # Single scalar stiffness (applies to all translational DOFs)
-        s1 = Spring(n, 1000.0u"N/m")
+        s1 = Spring(n; kx = 1000.0, ky = 1000.0, kz = 1000.0)
         @test s1.stiffness[1:3] ≈ [1000.0, 1000.0, 1000.0]
         @test s1.stiffness[4:6] ≈ [0.0, 0.0, 0.0]
         @test s1.id == :spring
         
         # 3-element vector (translational only)
-        s2 = Spring(n, [100.0u"N/m", 200.0u"N/m", 300.0u"N/m"])
+        s2 = Spring(n; kx = 100.0, ky = 200.0, kz = 300.0)
         @test s2.stiffness[1:3] ≈ [100.0, 200.0, 300.0]
         @test s2.stiffness[4:6] ≈ [0.0, 0.0, 0.0]
-        
-        # Plain SI vectors: a 3-vector is translational (N/m), padded with zero rotation
-        # (regression: a Vector{Float64} once reached the 6-only inner constructor).
-        sp3 = Spring(n, [100.0, 200.0, 300.0])
-        @test sp3.stiffness == [100.0, 200.0, 300.0, 0.0, 0.0, 0.0]
-        sp6 = Spring(n, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0], :six)
+        sp6 = Spring(n; kx = 1.0, ky = 2.0, kz = 3.0, krx = 4.0, kry = 5.0, krz = 6.0, id = :six)
         @test sp6.stiffness == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] && sp6.id === :six
-        @test_throws ErrorException Spring(n, [1.0, 2.0])
+        # keyword-only: the positional (mixed-unit) stiffness vector is gone
+        @test_throws MethodError Spring(n; kx = 1.0, ky = 2.0, kz = 3.0)
 
         # Six components with rotation (formerly the keyword constructor)
-        s3 = Spring(n, [500.0u"N/m", 0.0u"N/m", 1000.0u"N/m", 0.0u"N*m/rad", 0.0u"N*m/rad", 50.0u"N*m/rad"])
+        s3 = Spring(n; kx = 500.0, kz = 1000.0, krz = 50.0)
         @test s3.stiffness[1] ≈ 500.0
         @test s3.stiffness[2] ≈ 0.0
         @test s3.stiffness[3] ≈ 1000.0
         @test s3.stiffness[6] ≈ 50.0
         
         # Custom ID
-        s4 = Spring(n, 100.0u"N/m", :my_spring)
+        s4 = Spring(n; kx = 100.0, ky = 100.0, kz = 100.0, id = :my_spring)
         @test s4.id == :my_spring
         
         # Dimensionless (assumes SI)
-        s5 = Spring(n, 1e6)
+        s5 = Spring(n; kx = 1e6, ky = 1e6, kz = 1e6)
         @test s5.stiffness[1:3] ≈ [1e6, 1e6, 1e6]
     end
     
     @testset "Spring Accessors" begin
         n = Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        s = Spring(n, [100.0u"N/m", 200.0u"N/m", 300.0u"N/m", 10.0u"N*m/rad", 20.0u"N*m/rad", 30.0u"N*m/rad"])
+        s = Spring(n; kx = 100.0, ky = 200.0, kz = 300.0, krx = 10.0, kry = 20.0, krz = 30.0)
         
         @test spring_stiffness(s) ≈ [100.0, 200.0, 300.0, 10.0, 20.0, 30.0]
         @test translational_stiffness(s) ≈ [100.0, 200.0, 300.0]
@@ -64,9 +60,9 @@ using LinearAlgebra
     @testset "Adding a spring invalidates the cached factorization" begin
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :xfree)
-        section = Section(
-            1.0e-2u"m^2", 100.0u"GPa", 40.0u"GPa",
-            1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4", 7850.0u"kg/m^3",
+        section = Section(;
+            A = 1.0e-2, E = ustrip(u"Pa", 100.0u"GPa"), G = ustrip(u"Pa", 40.0u"GPa"),
+            Iz = 1.0e-4, Iy = 1.0e-4, J = 1.0e-5, ρ = 7850.0,
         )
         model = Model(
             [n1, n2],
@@ -78,7 +74,7 @@ using LinearAlgebra
         assert_equilibrium(model)
         @test model.u[n2.globalID[1]] ≈ 1.0e-6
 
-        add_springs!(model, Spring(n2, [1.0e9u"N/m", 0.0u"N/m", 0.0u"N/m"]))
+        add_springs!(model, Spring(n2; kx = 1.0e9))
         solve!(model)
         assert_equilibrium(model)
         @test model.u[n2.globalID[1]] ≈ 5.0e-7
@@ -90,10 +86,10 @@ using LinearAlgebra
     function a41g_bar(kx; solved = true)
         n1 = Node([0.0, 0.0, 0.0], :fixed)
         n2 = Node([1.0, 0.0, 0.0], :xfree)
-        sec = Section(1.0e-2, 100e9, 40e9, 1.0e-4, 1.0e-4, 1.0e-5, 7850.0)
+        sec = Section(; A = 1.0e-2, E = 100e9, G = 40e9, Iz = 1.0e-4, Iy = 1.0e-4, J = 1.0e-5, ρ = 7850.0)
         m = Model([n1, n2], [Element(n1, n2, sec)], [NodeForce(n2, [1000.0, 0.0, 0.0])])
         process!(m)
-        sp = Spring(n2, [kx, 0.0, 0.0])
+        sp = Spring(n2; kx = kx)
         add_springs!(m, sp)
         solved && solve!(m)
         return m, sp, n2.globalID[1]
@@ -134,10 +130,10 @@ using LinearAlgebra
         function column(kx)
             n1 = Node([0.0, 0.0, 0.0], :fixed)
             n2 = Node([0.0, 0.0, 3.0], :free)
-            sec = Section(1.0e-2, 200e9, 77e9, 1.0e-4, 5.0e-5, 2.0e-5, 7850.0)
+            sec = Section(; A = 1.0e-2, E = 200e9, G = 77e9, Iz = 1.0e-4, Iy = 5.0e-5, J = 2.0e-5, ρ = 7850.0)
             m = Model([n1, n2], [Element(n1, n2, sec)], [NodeForce(n2, [0.0, 0.0, -1.0e5])])
             process!(m)
-            sp = Spring(n2, [kx, 0.0, 0.0])
+            sp = Spring(n2; kx = kx)
             add_springs!(m, sp)
             return m, sp
         end
@@ -165,7 +161,7 @@ using LinearAlgebra
     @testset "Model: add_springs! rebuilds every stored spring (A-41(g) path 2)" begin
         m, sp, x = a41g_bar(1.0e9)
         sp.stiffness[1] = 3.0e9                           # edited, then a new spring added
-        add_springs!(m, Spring(m.nodes[2], [0.0, 5.0e8, 0.0]))   # y is restrained: no effect on u
+        add_springs!(m, Spring(m.nodes[2]; ky = 5.0e8))   # y is restrained: no effect on u
         solve!(m)
         assert_equilibrium(m)
         @test m.u[x] ≈ 1000.0 / 4.0e9 rtol = 1e-12
@@ -234,7 +230,7 @@ using LinearAlgebra
         A = 100.0u"cm^2"
         G = 80.0u"GPa"
         J = 1.0u"cm^4"
-        sec = Section(A, E, G, I, I, J, 7850.0u"kg/m^3")
+        sec = Section(; A = ustrip(u"m^2", A), E = ustrip(u"Pa", E), G = ustrip(u"Pa", G), Iz = ustrip(u"m^4", I), Iy = ustrip(u"m^4", I), J = ustrip(u"m^4", J), ρ = 7850.0)
         
         elem = Element(n1, n2, sec)
         elem.Ψ = 0.0  # Planar
@@ -246,7 +242,7 @@ using LinearAlgebra
         process!(model)
         
         # Add spring at tip (vertical direction only)
-        spring = Spring(n2, [0.0u"N/m", k_spring, 0.0u"N/m"])
+        spring = Spring(n2; ky = ustrip(u"N/m", k_spring))
         add_springs!(model, spring)
         
         solve!(model)
@@ -290,7 +286,7 @@ using LinearAlgebra
         A = 100.0u"cm^2"
         G = 4.0u"GPa"
         J = 1.0u"cm^4"
-        sec = Section(A, E, G, I, I, J, 7850.0u"kg/m^3")
+        sec = Section(; A = ustrip(u"m^2", A), E = ustrip(u"Pa", E), G = ustrip(u"Pa", G), Iz = ustrip(u"m^4", I), Iy = ustrip(u"m^4", I), J = ustrip(u"m^4", J), ρ = 7850.0)
         
         elem = Element(n1, n2, sec)
         elem.Ψ = 0.0
@@ -315,7 +311,7 @@ using LinearAlgebra
         planarize_xy!(model_with_spring)
         process!(model_with_spring)
         
-        spring = Spring(n2_ws, [0.0u"N/m", k_spring, 0.0u"N/m"])
+        spring = Spring(n2_ws; ky = ustrip(u"N/m", k_spring))
         add_springs!(model_with_spring, spring)
         solve!(model_with_spring)
         assert_equilibrium(model_with_spring)
@@ -368,7 +364,7 @@ using LinearAlgebra
         A = 100.0u"cm^2"
         G = 80.0u"GPa"
         J = 1.0u"cm^4"
-        sec = Section(A, E, G, I, I, J, 7850.0u"kg/m^3")
+        sec = Section(; A = ustrip(u"m^2", A), E = ustrip(u"Pa", E), G = ustrip(u"Pa", G), Iz = ustrip(u"m^4", I), Iy = ustrip(u"m^4", I), J = ustrip(u"m^4", J), ρ = 7850.0)
         
         elem = Element(n1, n2, sec)
         elem.Ψ = 0.0
@@ -380,8 +376,8 @@ using LinearAlgebra
         process!(model)
         
         # Add two springs
-        spring1 = Spring(n2, [0.0u"N/m", k1, 0.0u"N/m"])
-        spring2 = Spring(n2, [0.0u"N/m", k2, 0.0u"N/m"])
+        spring1 = Spring(n2; ky = ustrip(u"N/m", k1))
+        spring2 = Spring(n2; ky = ustrip(u"N/m", k2))
         add_springs!(model, [spring1, spring2])
         
         solve!(model)
@@ -396,13 +392,13 @@ using LinearAlgebra
         n = Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
         
         # Test various unit inputs
-        s1 = Spring(n, 1.0u"kN/m")
+        s1 = Spring(n; kx = ustrip(u"N/m", 1.0u"kN/m"), ky = ustrip(u"N/m", 1.0u"kN/m"), kz = ustrip(u"N/m", 1.0u"kN/m"))
         @test s1.stiffness[1] ≈ 1000.0  # 1 kN/m = 1000 N/m
         
-        s2 = Spring(n, 1.0u"lbf/inch")
+        s2 = Spring(n; kx = ustrip(u"N/m", 1.0u"lbf/inch"), ky = ustrip(u"N/m", 1.0u"lbf/inch"), kz = ustrip(u"N/m", 1.0u"lbf/inch"))
         @test isapprox(s2.stiffness[1], 175.12683, rtol=1e-4)  # 1 lbf/in ≈ 175.13 N/m
         
-        s3 = Spring(n, 1.0e3u"lbf/ft")
+        s3 = Spring(n; kx = ustrip(u"N/m", 1.0e3u"lbf/ft"), ky = ustrip(u"N/m", 1.0e3u"lbf/ft"), kz = ustrip(u"N/m", 1.0e3u"lbf/ft"))
         @test isapprox(s3.stiffness[1], 14593.9, rtol=1e-3)  # 1 kip/ft ≈ 14594 N/m
     end
     
@@ -438,7 +434,7 @@ using LinearAlgebra
         A = 100.0u"cm^2"
         G = 80.0u"GPa"
         J = 1.0u"cm^4"
-        sec = Section(A, E, G, I, I, J, 7850.0u"kg/m^3")
+        sec = Section(; A = ustrip(u"m^2", A), E = ustrip(u"Pa", E), G = ustrip(u"Pa", G), Iz = ustrip(u"m^4", I), Iy = ustrip(u"m^4", I), J = ustrip(u"m^4", J), ρ = 7850.0)
         
         elem = Element(n1, n2, sec)
         elem.Ψ = 0.0
@@ -451,7 +447,7 @@ using LinearAlgebra
         process!(model)
         
         # Add rotational spring about Z
-        spring = Spring(n2, [0.0u"N/m", 0.0u"N/m", 0.0u"N/m", 0.0u"N*m/rad", 0.0u"N*m/rad", k_rot])
+        spring = Spring(n2; krz = ustrip(u"N*m/rad", k_rot))
         add_springs!(model, spring)
         
         solve!(model)
@@ -473,9 +469,9 @@ using LinearAlgebra
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)
         n3 = Node([4.0u"m", 0.0u"m", 0.0u"m"], :free)
-        section = Section(
-            1.0e-2u"m^2", 100.0u"GPa", 40.0u"GPa",
-            1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4", 7850.0u"kg/m^3",
+        section = Section(;
+            A = 1.0e-2, E = ustrip(u"Pa", 100.0u"GPa"), G = ustrip(u"Pa", 40.0u"GPa"),
+            Iz = 1.0e-4, Iy = 1.0e-4, J = 1.0e-5, ρ = 7850.0,
         )
         e1 = Element(n1, n2, section)
         e2 = Element(n2, n3, section)
@@ -483,14 +479,14 @@ using LinearAlgebra
         model = Model([n1, n2, n3], [e1, e2], [load])
         process!(model)
         springs = (
-            mid = Spring(n2, [0.0u"N/m", 2.0e6u"N/m", 1.0e6u"N/m"]),
-            tip = Spring(n3, [0.0u"N/m", 0.0u"N/m", 3.0e6u"N/m", 5.0e5u"N*m/rad", 0.0u"N*m/rad", 0.0u"N*m/rad"]),
+            mid = Spring(n2; ky = 2.0e6, kz = 1.0e6),
+            tip = Spring(n3; kz = 3.0e6, krx = 5.0e5),
         )
         add_springs!(model, Spring[springs[name] for name in with])
         return (; model, n2, n3, e1, e2, springs)
     end
 
-    with_E(s, E) = Section(s.A, ustrip(u"Pa", E), s.G, s.Ix, s.Iy, s.J, s.ρ; Ay = s.Ay, Az = s.Az)
+    with_E(s, E) = Section(; A = s.A, E = ustrip(u"Pa", E), G = s.G, Iz = s.Iz, Iy = s.Iy, J = s.J, ρ = s.ρ, Ay = s.Ay, Az = s.Az)
 
     # S after a full process! of the model in its current state.
     function processed_S(model)
@@ -566,15 +562,15 @@ using LinearAlgebra
             #   w = F / (3EI/L^3 + kz)
             n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
             n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)
-            section = Section(
-                1.0e-2u"m^2", 100.0u"GPa", 40.0u"GPa",
-                1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4", 7850.0u"kg/m^3",
+            section = Section(;
+                A = 1.0e-2, E = ustrip(u"Pa", 100.0u"GPa"), G = ustrip(u"Pa", 40.0u"GPa"),
+                Iz = 1.0e-4, Iy = 1.0e-4, J = 1.0e-5, ρ = 7850.0,
             )
             element = Element(n1, n2, section)
             model = Model([n1, n2], [element],
                       [NodeForce(n2, [0.0u"N", 0.0u"N", -1000.0u"N"])])
             process!(model)
-            spring = Spring(n2, [0.0u"N/m", 0.0u"N/m", 1.0e6u"N/m"])
+            spring = Spring(n2; kz = 1.0e6)
             add_springs!(model, spring)
             add_springs!(model, spring)
             solve!(model)
@@ -597,7 +593,7 @@ using LinearAlgebra
         # A second call adds one new spring: it takes the next ID.
         add_springs!(f.model, [f.springs.mid, f.springs.tip])
         @test ids(f.model) == [1, 2]
-        extra = Spring(f.n2, [1.0e6u"N/m", 0.0u"N/m", 0.0u"N/m"])
+        extra = Spring(f.n2; kx = 1.0e6)
         add_springs!(f.model, extra)
         @test ids(f.model) == [1, 2, 3]
         update!(f.model; values_only = true)
@@ -610,14 +606,14 @@ using LinearAlgebra
         # Springs added before process! are numbered too.
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)
-        section = Section(
-            1.0e-2u"m^2", 100.0u"GPa", 40.0u"GPa",
-            1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4", 7850.0u"kg/m^3",
+        section = Section(;
+            A = 1.0e-2, E = ustrip(u"Pa", 100.0u"GPa"), G = ustrip(u"Pa", 40.0u"GPa"),
+            Iz = 1.0e-4, Iy = 1.0e-4, J = 1.0e-5, ρ = 7850.0,
         )
         model = Model([n1, n2], [Element(n1, n2, section)],
                   [NodeForce(n2, [0.0u"N", 0.0u"N", -1000.0u"N"])])
-        add_springs!(model, Spring(n2, [0.0u"N/m", 0.0u"N/m", 1.0e6u"N/m"]))
-        add_springs!(model, Spring(n2, [0.0u"N/m", 1.0e6u"N/m", 0.0u"N/m"]))
+        add_springs!(model, Spring(n2; kz = 1.0e6))
+        add_springs!(model, Spring(n2; ky = 1.0e6))
         @test ids(model) == [1, 2]
         process!(model)
         @test ids(model) == [1, 2]
@@ -637,15 +633,15 @@ end
     nodes = get_nodes(shells)
     mid = only(filter(nd -> nd.position[1] == 2.0 && nd.position[2] == 1.5, nodes))
     top = Node([2.0, 1.5, -3.0], :fixed)
-    col = Element(top, mid, Section(0.09, 30e9, 12.5e9, 6.75e-4, 6.75e-4, 1.1e-3, 0.0))
+    col = Element(top, mid, Section(; A = 0.09, E = 30e9, G = 12.5e9, Iz = 6.75e-4, Iy = 6.75e-4, J = 1.1e-3, ρ = 0.0))
     lone = Node([10.0, 10.0, 0.0], :free)
     m = Model([nodes; top; lone], Asap.FrameElement[col], shells,
               Asap.AbstractLoad[AreaLoad(shells, 5.0e3), NodeForce(lone, [0.0, 0.0, -1.0e3])])
     process!(m)
     @test m._scatter !== nothing
-    add_springs!(m, [Spring(lone, [1e6, 1e6, 1e6, 1e5, 1e5, 1e5])])
+    add_springs!(m, [Spring(lone; kx = 1e6, ky = 1e6, kz = 1e6, krx = 1e5, kry = 1e5, krz = 1e5)])
     @test m._scatter === nothing                        # the fallback is what runs below
-    col.section = Section(0.09, 45e9, 18.75e9, 6.75e-4, 6.75e-4, 1.1e-3, 0.0)
+    col.section = Section(; A = 0.09, E = 45e9, G = 18.75e9, Iz = 6.75e-4, Iy = 6.75e-4, J = 1.1e-3, ρ = 0.0)
     sec25 = ShellSection(; t = 0.2, E = 25e9, ν = 0.2, ρ = 0.0)
     for s in shells
         s.section = sec25

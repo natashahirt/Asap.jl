@@ -58,7 +58,7 @@ const _LK_A = 0.012
 function _lk_model(xs, xe, mag; kind, release = :fixedfixed, Ψ = 0.4)
     n1 = Node(collect(xs) .* u"m", :fixed)
     n2 = Node(collect(xe) .* u"m", :fixed)
-    sec = Section(_LK_A * u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4", 7850.0u"kg/m^3")
+    sec = Section(; A = _LK_A, E = 200e9, G = 80e9, Iz = 8e-5, Iy = 3e-5, J = 2e-6, ρ = 7850.0)
     el = Element(n1, n2, sec; release = release)
     el.Ψ = Ψ
     load = kind === :line ? LineLoad(el, collect(mag) .* u"N/m") :
@@ -149,7 +149,7 @@ end
             n1 = Node([0.0, 0.0, 0.0]u"m", [false, false, false, false, true, true])
             n2 = Node([L / 2, 0.0, 0.0]u"m", :free)
             n3 = Node([L, 0.0, 0.0]u"m", [true, false, false, true, true, true])
-            sec = Section(0.01u"m^2", E * u"Pa", 80e9u"Pa", 8e-5u"m^4", Iy * u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
+            sec = Section(; A = 0.01, E = E, G = 80e9, Iz = 8e-5, Iy = Iy, J = 1e-5, ρ = 7850.0)
             e1 = Element(n1, n2, sec); e2 = Element(n2, n3, sec)
             m = Model([n1, n2, n3], [e1, e2], load(e1, e2))
             solve!(m)

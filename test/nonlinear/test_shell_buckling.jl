@@ -506,7 +506,7 @@ end
     model = Model(nodes, elements, Asap.AbstractLoad[])
     Asap.process!(model)
     mid = argmin(n -> sum(abs2, n.position .- (0.5, 0.5, 0.0)), nodes)
-    sp = Spring(mid, [0.0, 0.0, 1e6])
+    sp = Spring(mid; kz = 1e6)
     add_springs!(model, [sp])
     λ1 = solve_buckling!(model, [-1.0, 0.0, 0.0]; n = 1).load_factors[1]
     sp.stiffness[3] = 1e8                              # edited without update!

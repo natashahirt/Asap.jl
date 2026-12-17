@@ -23,11 +23,11 @@ using LinearAlgebra
     
     # Beam section (W12x26 equivalent)
     A_beam = 0.005    # m²
-    Ix = 0.0001       # m⁴
+    Iz = 0.0001       # m⁴
     Iy = 0.00005      # m⁴
     J = 0.00001       # m⁴
-    beam_sec = Asap.Section(A_beam*u"m^2", E_steel*u"Pa", G_steel*u"Pa", 
-                             Ix*u"m^4", Iy*u"m^4", J*u"m^4", ρ_steel*u"kg/m^3")
+    beam_sec = Asap.Section(; A = A_beam, E = E_steel, G = G_steel, 
+                             Iz = Iz, Iy = Iy, J = J, ρ = ustrip(u"kg/m^3", ρ_steel*u"kg/m^3"))
     
     # Column section
     col_sec = beam_sec
@@ -55,11 +55,11 @@ using LinearAlgebra
         nc = Asap.Node([Lx/2*u"m", Ly/2*u"m", H*u"m"], :free)
         
         # Columns (moments released at both ends for pinned behavior)
-        col1 = Asap.Element(nb1, n1, col_sec, :col; release=:freefree)
-        col2 = Asap.Element(nb2, n2, col_sec, :col; release=:freefree)
-        col3 = Asap.Element(nb3, n3, col_sec, :col; release=:freefree)
-        col4 = Asap.Element(nb4, n4, col_sec, :col; release=:freefree)
-        colc = Asap.Element(nbc, nc, col_sec, :col; release=:freefree)
+        col1 = Asap.Element(nb1, n1, col_sec; id = :col, release=:freefree)
+        col2 = Asap.Element(nb2, n2, col_sec; id = :col, release=:freefree)
+        col3 = Asap.Element(nb3, n3, col_sec; id = :col, release=:freefree)
+        col4 = Asap.Element(nb4, n4, col_sec; id = :col, release=:freefree)
+        colc = Asap.Element(nbc, nc, col_sec; id = :col, release=:freefree)
         
         # Shell panels
         shell1 = Asap.ShellTri3((n1, n2, nc), ShellSection(; t = t_slab, E = E_concrete, ν = ν_concrete, ρ = ρ_concrete); id = :slab)
@@ -135,15 +135,15 @@ using LinearAlgebra
         n4_top = Asap.Node([0.0u"m", Ly*u"m", H*u"m"], :free)
         nc_top = Asap.Node([Lx/2*u"m", Ly/2*u"m", H*u"m"], :free)
         
-        col1 = Asap.Element(n1_base, n1_top, col_sec, :col)
-        col2 = Asap.Element(n2_base, n2_top, col_sec, :col)
-        col3 = Asap.Element(n3_base, n3_top, col_sec, :col)
-        col4 = Asap.Element(n4_base, n4_top, col_sec, :col)
+        col1 = Asap.Element(n1_base, n1_top, col_sec; id = :col)
+        col2 = Asap.Element(n2_base, n2_top, col_sec; id = :col)
+        col3 = Asap.Element(n3_base, n3_top, col_sec; id = :col)
+        col4 = Asap.Element(n4_base, n4_top, col_sec; id = :col)
         
-        beam1 = Asap.Element(n1_top, n2_top, beam_sec, :beam)
-        beam2 = Asap.Element(n2_top, n3_top, beam_sec, :beam)
-        beam3 = Asap.Element(n3_top, n4_top, beam_sec, :beam)
-        beam4 = Asap.Element(n4_top, n1_top, beam_sec, :beam)
+        beam1 = Asap.Element(n1_top, n2_top, beam_sec; id = :beam)
+        beam2 = Asap.Element(n2_top, n3_top, beam_sec; id = :beam)
+        beam3 = Asap.Element(n3_top, n4_top, beam_sec; id = :beam)
+        beam4 = Asap.Element(n4_top, n1_top, beam_sec; id = :beam)
         
         shell1 = Asap.ShellTri3((n1_top, n2_top, nc_top), ShellSection(; t = t_slab, E = E_concrete, ν = ν_concrete, ρ = ρ_concrete); id = :slab)
         shell2 = Asap.ShellTri3((n2_top, n3_top, nc_top), ShellSection(; t = t_slab, E = E_concrete, ν = ν_concrete, ρ = ρ_concrete); id = :slab)
@@ -182,7 +182,7 @@ end
     corners = [Node([x, y, 0.0], :pinned) for (x, y) in ((0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0))]
     shells = Shell(corners, sec; target_edge_length = 1.0, edge_support_type = :pinned)
     n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([4.0, 0.0, 0.0], :fixed)
-    el = Element(n1, n2, Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1e-4, 7850.0))
+    el = Element(n1, n2, Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 1e-4, J = 1e-4, ρ = 7850.0))
     for d in ((0.0, 0.0, 0.0), (NaN, 0.0, 0.0), (1e-13, 0.0, 0.0), (Inf, 0.0, 0.0))
         @test_throws "AreaLoad: direction" AreaLoad(shells, 5.0e3; direction = d)
         @test_throws "TributaryLoad: direction" TributaryLoad(el, [0.0, 1.0], [1.0, 1.0], 1.0e3, d)

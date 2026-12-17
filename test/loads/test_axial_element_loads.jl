@@ -9,7 +9,7 @@ using Unitful
 # distributed load w(x) sends ∫ w (L - x) / L and ∫ w x / L. Internal axial
 # force is tension positive.
 
-const _AX_SEC = Section(0.01u"m^2", 200e9u"Pa", 77e9u"Pa", 1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4", 7850.0u"kg/m^3")
+const _AX_SEC = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 1e-4, J = 1e-4, ρ = 7850.0)
 
 _ax_node(x, fix) = Node([x * u"m", 0.0u"m", 0.0u"m"], fix)
 
@@ -97,7 +97,7 @@ end
         # The member displacement along its axis between the nodes adds ∫₀ˣ N/(EA) of the
         # load's axial field to the linear end interpolation. Before A-94 the kernel
         # returned the linear part only (Dx = 0 here at every station).
-        sec = Section(0.01, 200e9, 80e9, 1e-4, 6e-5, 2e-5, 7850.0)
+        sec = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 6e-5, J = 2e-5, ρ = 7850.0)
         EA = 0.01 * 200e9
         X0 = [0.0, 0.0, 0.0]; X1 = [4.0, 1.0, 2.0]; Lm = norm(X1 - X0); d = (X1 - X0) / Lm
         Pv = [3e4, -1e4, 2e4]; a = 0.37

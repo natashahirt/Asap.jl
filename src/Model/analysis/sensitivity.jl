@@ -28,7 +28,7 @@ through the package extension `AsapForwardDiffExt`; without `using ForwardDiff` 
 functions throw.
 
 Scope (Asap/docs/derivatives_plan.md §2.4 pieces 2–4, and §3):
-- parameters: node coordinates, frame section properties (E, G, A, Ix, Iy, J, Ay, Az)
+- parameters: node coordinates, frame section properties (E, G, A, Iz, Iy, J, Ay, Az)
   per element, ShellTri3 section stiffnesses (A, B, D, As) per element, load magnitudes, the profile of a
   `TributaryLoad` (its breakpoints, widths and moment profile; A-9 G5b), and (for
   `condense_floor_tangent` only) the membrane stiffness factor α;
@@ -46,7 +46,7 @@ Gürdal, "Elements of Structural Optimization", 3rd ed., §7.2, direct and adjoi
 methods).
 =#
 
-const _FRAME_SEED_KEYS = (:E, :G, :A, :Ix, :Iy, :J, :Ay, :Az, :ρ)
+const _FRAME_SEED_KEYS = (:E, :G, :A, :Iz, :Iy, :J, :Ay, :Az, :ρ)
 const _SHELL_SEED_KEYS = (:A, :B, :D, :As, :m, :I, :S)
 # SI unit of each seed key (seeds are plain numbers in these units).
 const _FRAME_SEED_UNITS = ("Pa", "Pa", "m^2", "m^4", "m^4", "m^4", "m^2", "m^2", "kg/m^3")
@@ -127,8 +127,8 @@ call site, naming the unit, e.g. `ustrip(u"Pa", 1u"GPa")`).
 - `nodes`: `node => (dx, dy, dz)`, d(position)/dp, lengths (m). A node moved by several
   elements moves once: list it once.
 - `frames`: `element => (; E = …, A = …)`, d(section property)/dp for that `Element`,
-  keys from `(:E, :G, :A, :Ix, :Iy, :J, :Ay, :Az, :ρ)`: pressures for E and G, areas for
-  A, Ay and Az, length⁴ for Ix, Iy and J, a density (kg/m³) for ρ. ρ enters the mass
+  keys from `(:E, :G, :A, :Iz, :Iy, :J, :Ay, :Az, :ρ)`: pressures for E and G, areas for
+  A, Ay and Az, length⁴ for Iz, Iy and J, a density (kg/m³) for ρ. ρ enters the mass
   only (Asap makes no self-weight load), so it moves modal outputs and nothing static. Seeded per element (not per `Section`: `Section`
   is immutable, so equal sections are indistinguishable); a section group is a list of
   its elements. `G` is a separate property: seeding `E` does not move `G`.
@@ -459,7 +459,7 @@ _dK_u_element(el::AbstractElement, idx::_SeedIndex, u::AbstractVector{Float64}, 
 _dK_u_element(el::AbstractElement, idx::_SeedIndex, u::AbstractMatrix{Float64}, buf::_FrameKBuffers) =
     _tangent_part.(_dK_element(el, idx, buf)) * u[el.globalID, :]
 
-"""The frame section properties (E, G, A, Ix, Iy, J, Ay, Az) of `el` as dual numbers
+"""The frame section properties (E, G, A, Iz, Iy, J, Ay, Az) of `el` as dual numbers
 carrying seed `idx`; throws when the seed names an infinite one (Bernoulli–Euler)."""
 function _frame_dual_props(el::Element, idx::_SeedIndex)
     dpr = get(idx.frames, el, ntuple(_ -> 0.0, 9))
@@ -615,7 +615,7 @@ Global nodal-force vector Rᵀ Teᵀ q of an element load (what the assembly add
 the end positions `xs`, `xe` of its element (metres) and the load's data `mag` in the
 form of [`_load_magnitude`](@ref)
 (for a `TributaryLoad` its pressure and profile), and the element's section `props`
-(E, G, A, Ix, Iy, J, Ay, Az; `_frame_dual_props`), which set the shear parameters of a
+(E, G, A, Iz, Iy, J, Ay, Az; `_frame_dual_props`), which set the shear parameters of a
 Timoshenko member's fixed-end forces. Roll, release, point-load position
 and direction come from the load and its element. Generic in the number type: the same kernels as
 `q(load)` (`_frame_geometry`, `_q_local_udl` / `_q_local_point` / `_q_local_trib`,
@@ -626,9 +626,9 @@ function _element_load_global(load::ElementLoad{R}, xs::AbstractVector, xe::Abst
     el = load.element
     L, LCS, Λ = _frame_geometry(xs, xe, el.Ψ)
     R3 = [Λ[1] Λ[2] Λ[3]; Λ[4] Λ[5] Λ[6]; Λ[7] Λ[8] Λ[9]]
-    E, G, _, Ix, Iy, _, Ay, Az = props
+    E, G, _, Iz, Iy, _, Ay, Az = props
     q = _offset_q(el, [_q_release(R, _q_local_of(load, L, LCS, R3, mag), L,
-                                  _shear_params(E, G, Ix, Iy, Ay, Az, L),
+                                  _shear_params(E, G, Iz, Iy, Ay, Az, L),
                                   _couple_total_of(load, L, R3, mag))...])
     T = promote_type(typeof(L), eltype(q))
     return transpose(_fill_R12!(zeros(T, 12, 12), Λ)) * q
@@ -878,14 +878,14 @@ end
 
 """Whether a seed can move any load: a load magnitude, a node, or the section of a
 Timoshenko member in a property Φ reads (its fixed-end forces depend on Φ, `_q_release`;
-`_shear_params` reads E, G, Ix, Iy, Ay, Az: slots 1, 2, 4, 5, 7, 8 of `_FRAME_SEED_KEYS`).
+`_shear_params` reads E, G, Iz, Iy, Ay, Az: slots 1, 2, 4, 5, 7, 8 of `_FRAME_SEED_KEYS`).
 Other seeds on stiffness properties alone, and ρ (mass only), cannot (register A-150)."""
 _may_touch_loads(s::ParameterSeed) = !isempty(s.loads) || any(x -> x[2] != _ZERO3, s.nodes) ||
     any(x -> _timoshenko(x[1]) && _seeds_phi(x[2]), s.frames)
 
 """A Timoshenko member (finite Ay, as `_shear_params` switches): its fixed-end forces read
-Φ, and so do their derivatives even where Φ = 0 (Ix = Iy = 0). Section seeds `dp` move them
-only in the slots `_shear_params` reads (`_seeds_phi`: E, G, Ix, Iy, Ay, Az). Two
+Φ, and so do their derivatives even where Φ = 0 (Iz = Iy = 0). Section seeds `dp` move them
+only in the slots `_shear_params` reads (`_seeds_phi`: E, G, Iz, Iy, Ay, Az). Two
 one-argument predicates: one call taking the abstract `Element` and the tuple together
 allocates per seed entry (A-150 testset)."""
 _timoshenko(el::Element) = isfinite(el.section.Ay)

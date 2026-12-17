@@ -21,12 +21,12 @@ _loaded(name) = any(k -> k.name == name, keys(Base.loaded_modules))
 
     @testset "plain-SI frame: cantilever tip load" begin
         # Euler-Bernoulli cantilever (shear areas default to Inf): δ = P L³ / (3 E I),
-        # which the cubic beam element reproduces exactly. Ix = Iy, so either bending
+        # which the cubic beam element reproduces exactly. Iz = Iy, so either bending
         # axis gives the same δ.
         L, E, G, I, P = 2.0, 200e9, 77e9, 1.0e-5, 1.0e3
         n1 = Node([0.0, 0.0, 0.0], :fixed)
         n2 = Node([L, 0.0, 0.0], :free)
-        el = Element(n1, n2, Section(1.0e-3, E, G, I, I, 2.0e-5, 7850.0))
+        el = Element(n1, n2, Section(; A = 1.0e-3, E = E, G = G, Iz = I, Iy = I, J = 2.0e-5, ρ = 7850.0))
         m = Model([n1, n2], [el], AbstractLoad[NodeForce(n2, [0.0, 0.0, -P])])
         solve!(m)
         @test n2.displacement[3] ≈ -P * L^3 / (3 * E * I) rtol = 1e-10

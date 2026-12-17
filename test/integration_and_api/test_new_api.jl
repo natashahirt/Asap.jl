@@ -41,7 +41,7 @@ using LinearAlgebra
         n2 = Node([L/2, 0.0u"m", 0.0u"m"], :free)
         n3 = Node([L, 0.0u"m", 0.0u"m"], :free)
         
-        sec = Section(A, E, 77u"GPa", I, I/2, 1e-6u"m^4", ρ)
+        sec = Section(; A = ustrip(u"m^2", A), E = ustrip(u"Pa", E), G = ustrip(u"Pa", 77u"GPa"), Iz = ustrip(u"m^4", I), Iy = ustrip(u"m^4", I/2), J = 1e-6, ρ = ustrip(u"kg/m^3", ρ))
         
         e1 = Element(n1, n2, sec)
         e2 = Element(n2, n3, sec)
@@ -128,7 +128,7 @@ using LinearAlgebra
             n4 = Node([0.0u"m", 0.0u"m", 2.0u"m"], :free)
             
             # Frame columns
-            sec = Section(0.01u"m^2", 200u"GPa", 77u"GPa", 1e-5u"m^4", 1e-5u"m^4", 1e-6u"m^4", 7850u"kg/m^3")
+            sec = Section(; A = 0.01, E = ustrip(u"Pa", 200u"GPa"), G = ustrip(u"Pa", 77u"GPa"), Iz = 1e-5, Iy = 1e-5, J = 1e-6, ρ = 7850)
             col1 = Element(n1, n4, sec)
             col2 = Element(n2, n3, sec)
             
@@ -152,7 +152,7 @@ using LinearAlgebra
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
         
-        sec = Section(0.01u"m^2", 200u"GPa", 77u"GPa", 1e-5u"m^4", 1e-5u"m^4", 1e-6u"m^4", 7850u"kg/m^3")
+        sec = Section(; A = 0.01, E = ustrip(u"Pa", 200u"GPa"), G = ustrip(u"Pa", 77u"GPa"), Iz = 1e-5, Iy = 1e-5, J = 1e-6, ρ = 7850)
         elem = Element(n1, n2, sec)
         elem.Ψ = 0.0
         

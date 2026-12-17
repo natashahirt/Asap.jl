@@ -30,7 +30,7 @@ using LinearAlgebra
 using ForwardDiff
 
 const _EL_RTOL = 1e-9
-const _EL_SEC = Section(1.0e-2, 200e9, 80e9, 1.0e-4, 2.0e-4, 1.0e-5, 7850.0)
+const _EL_SEC = Section(; A = 1.0e-2, E = 200e9, G = 80e9, Iz = 1.0e-4, Iy = 2.0e-4, J = 1.0e-5, ρ = 7850.0)
 
 _el_node(x, f = :free) = Node(collect(Float64, x), f)
 
@@ -291,7 +291,7 @@ end
         for ecc in ((0.1, 0.0, 0.0, 0.0), (0.0, -0.05, 0.2, 0.0))
             a = _el_node([0.0, 0, 0], :fixed); b = _el_node([4.0, 0, 0])
             err = try
-                Element(a, b, _EL_SEC, :axially_offset; eccentricity = ecc); nothing
+                Element(a, b, _EL_SEC; id = :axially_offset, eccentricity = ecc); nothing
             catch ex
                 ex
             end
@@ -299,7 +299,7 @@ end
             # Set on the field afterwards: the stiffness refuses it too, with or without
             # member loads (it used to assemble and solve with nodal loads only).
             for mk in (el -> LineLoad(el, [0.0, 0.0, -1.0e3]), _ -> NodeForce(b, [0.0, 0.0, -1.0e3]))
-                el = Element(a, b, _EL_SEC, :axially_offset)
+                el = Element(a, b, _EL_SEC; id = :axially_offset)
                 el.eccentricity = ecc
                 m = Model([a, b], [el], Asap.AbstractLoad[mk(el)])
                 err = try

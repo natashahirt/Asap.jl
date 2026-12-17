@@ -1,6 +1,6 @@
 """
-    Node(position::AbstractVector{<:Real}, dofs::Vector{Bool}, id::Symbol = :node)
-    Node(position::AbstractVector{<:Real}, fixity::Symbol, id::Symbol = :node)
+    Node(position::AbstractVector{<:Real}, dofs::Vector{Bool}; id::Symbol = :node)
+    Node(position::AbstractVector{<:Real}, fixity::Symbol; id::Symbol = :node)
 
 Instantiate a 6 DOF node with given position (m) and fixities. `Unitful` length
 quantities are accepted through `AsapUnitfulExt`, which converts them to m once.
@@ -9,7 +9,7 @@ quantities are accepted through `AsapUnitfulExt`, which converts them to m once.
 - `position`: Vector of 3 coordinates [x, y, z] in m
 - `dofs`: Vector of 6 booleans, one per DOF `(u_X, u_Y, u_Z, θ_X, θ_Y, θ_Z)`:
   **`true` = free, `false` = restrained**, or a `fixity` symbol
-- `id`: Optional symbol identifier
+- `id`: Optional symbol identifier (keyword)
 
 Available boundary conditions:
 - `:fixed` restrains all six, `:free` none, `:pinned` the three translations
@@ -35,15 +35,15 @@ mutable struct Node
     displacement::Vector{Float64}  # m for DOFs 1-3, rad for DOFs 4-6
     id::Symbol
 
-    function Node(position::Base.AbstractVector{<:Real}, dofs::Vector{Bool}, id = :node)
+    function Node(position::Base.AbstractVector{<:Real}, dofs::Vector{Bool}; id::Symbol = :node)
         length(dofs) == 6 || throw(DimensionMismatch(
             "Node :$id: dofs has $(length(dofs)) entries; a node has 6 (ux, uy, uz, rx, ry, rz)."))
         return new(_node_position(position, id), dofs, 0, Vector{Int64}(undef, 6),
                    Float64[], Float64[], id)
     end
 
-    Node(position::Base.AbstractVector{<:Real}, fixity::Symbol, id = :node) =
-        Node(position, _fixity(fixity, id), id)
+    Node(position::Base.AbstractVector{<:Real}, fixity::Symbol; id::Symbol = :node) =
+        Node(position, _fixity(fixity, id); id)
 end
 
 """The position of node `id` as a finite 3-tuple (m); throws naming the node otherwise."""

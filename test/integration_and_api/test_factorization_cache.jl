@@ -9,9 +9,9 @@ using Unitful
     # before the next solve, without rebuilding the sparsity pattern.
     n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
     n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :xfree)
-    section = Section(
-        1.0e-2u"m^2", 100.0u"GPa", 40.0u"GPa",
-        1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4", 7850.0u"kg/m^3",
+    section = Section(;
+        A = 1.0e-2, E = ustrip(u"Pa", 100.0u"GPa"), G = ustrip(u"Pa", 40.0u"GPa"),
+        Iz = 1.0e-4, Iy = 1.0e-4, J = 1.0e-5, ρ = 7850.0,
     )
     element = Element(n1, n2, section)
     model = Model(
@@ -26,9 +26,9 @@ using Unitful
     initial_factor = model._factor
     initial_matrix = model.S
 
-    element.section = Section(
-        section.A, 2 * section.E, section.G,
-        section.Ix, section.Iy, section.J, section.ρ;
+    element.section = Section(;
+        A = section.A, E = 2 * section.E, G = section.G,
+        Iz = section.Iz, Iy = section.Iy, J = section.J, ρ = section.ρ,
         Ay=section.Ay, Az=section.Az,
     )
     update!(model; values_only=true)
@@ -52,15 +52,15 @@ end
     function cantilever(k; E = 100.0u"GPa")
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)
-        section = Section(
-            1.0e-2u"m^2", E, 40.0u"GPa",
-            1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4", 7850.0u"kg/m^3",
+        section = Section(;
+            A = 1.0e-2, E = ustrip(u"Pa", E), G = ustrip(u"Pa", 40.0u"GPa"),
+            Iz = 1.0e-4, Iy = 1.0e-4, J = 1.0e-5, ρ = 7850.0,
         )
         element = Element(n1, n2, section)
         model = Model([n1, n2], [element],
                            [NodeForce(n2, [0.0u"N", 0.0u"N", -1000.0u"N"])])
         process!(model)
-        add_springs!(model, [Spring(n2, [0.0u"N/m", 0.0u"N/m", k])])
+        add_springs!(model, [Spring(n2; kz = ustrip(u"N/m", k))])
         return model, element, n2
     end
 
@@ -71,8 +71,8 @@ end
     matrix = model.S
 
     s = element.section
-    element.section = Section(s.A, 2 * s.E, s.G, s.Ix, s.Iy, s.J, s.ρ; Ay = s.Ay, Az = s.Az)
-    stiffer = Spring(n2, [0.0u"N/m", 0.0u"N/m", 3.0e6u"N/m"])
+    element.section = Section(; A = s.A, E = 2 * s.E, G = s.G, Iz = s.Iz, Iy = s.Iy, J = s.J, ρ = s.ρ, Ay = s.Ay, Az = s.Az)
+    stiffer = Spring(n2; kz = 3.0e6)
     empty!(model.springs)
     update!(model; values_only = true)
     add_springs!(model, [stiffer])
@@ -96,9 +96,9 @@ end
     # tip deflection by 8, and the sparsity pattern does not change.
     n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
     n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)
-    section = Section(
-        1.0e-2u"m^2", 100.0u"GPa", 40.0u"GPa",
-        1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4", 7850.0u"kg/m^3",
+    section = Section(;
+        A = 1.0e-2, E = ustrip(u"Pa", 100.0u"GPa"), G = ustrip(u"Pa", 40.0u"GPa"),
+        Iz = 1.0e-4, Iy = 1.0e-4, J = 1.0e-5, ρ = 7850.0,
     )
     element = Element(n1, n2, section)
     model = Model([n1, n2], [element],

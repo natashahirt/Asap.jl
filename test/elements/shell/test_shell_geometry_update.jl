@@ -36,7 +36,7 @@ using LinearAlgebra
     update!(model; geometry = true)
 
     # A fresh build: new Nodes at the moved positions, the same triangles and order.
-    copies = IdDict(nd => Node([nd.position...], Vector{Bool}(nd.dof), nd.id) for nd in nodes)
+    copies = IdDict(nd => Node([nd.position...], Vector{Bool}(nd.dof); id = nd.id) for nd in nodes)
     fresh_shells = [ShellTri3(Tuple(copies[nd] for nd in s.nodes), s.section; id = s.id) for s in shells]
     fresh = Model([copies[nd] for nd in nodes], fresh_shells,
                   Asap.AbstractLoad[AreaLoad(fresh_shells, q)])

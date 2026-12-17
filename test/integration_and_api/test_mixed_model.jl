@@ -22,10 +22,9 @@ using Unitful
         n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         n2 = Asap.Node([3.0u"m", 0.0u"m", 0.0u"m"], :free)
         
-        # Section(A, E, G, Ix, Iy, J, ρ)
-        sec = Asap.Section(
-            0.01u"m^2", 200e9u"Pa", 80e9u"Pa",
-            0.001u"m^4", 0.001u"m^4", 0.002u"m^4", 7850u"kg/m^3"
+        sec = Asap.Section(;
+            A = 0.01, E = 200e9, G = 80e9,
+            Iz = 0.001, Iy = 0.001, J = 0.002, ρ = 7850
         )
         
         beam = Asap.Element(n1, n2, sec)
@@ -93,10 +92,10 @@ using Unitful
         n3 = Asap.Node([1.0u"m", 0.0u"m", 1.0u"m"], :free)  # Shell tip
         n4 = Asap.Node([-1.0u"m", 0.0u"m", 0.0u"m"], :fixed) # Beam start
         
-        # Beam from n4 to n2 - Section(A, E, G, Ix, Iy, J, ρ)
-        beam_sec = Asap.Section(
-            0.01u"m^2", 200e9u"Pa", 80e9u"Pa",
-            0.001u"m^4", 0.001u"m^4", 0.002u"m^4", 7850u"kg/m^3"
+        # Beam from n4 to n2
+        beam_sec = Asap.Section(;
+            A = 0.01, E = 200e9, G = 80e9,
+            Iz = 0.001, Iy = 0.001, J = 0.002, ρ = 7850
         )
         beam = Asap.Element(n4, n2, beam_sec)
         
@@ -149,10 +148,9 @@ end
         A_beam = 0.01  # m²
         L_beam = 2.0  # m
         
-        # Section(A, E, G, Ix, Iy, J, ρ)
-        beam_sec = Asap.Section(
-            A_beam*u"m^2", 200e9u"Pa", 80e9u"Pa",
-            1e-4u"m^4", 1e-4u"m^4", 2e-4u"m^4", ρ_steel*u"kg/m^3"
+        beam_sec = Asap.Section(;
+            A = A_beam, E = 200e9, G = 80e9,
+            Iz = 1e-4, Iy = 1e-4, J = 2e-4, ρ = ustrip(u"kg/m^3", ρ_steel*u"kg/m^3")
         )
         beam = Asap.Element(n1, n2, beam_sec)
         
@@ -214,7 +212,7 @@ end
     # load pushed into it afterwards is in the model's next assembly. Cantilever tip under
     # two 1000 N end loads: uz = 2 P L^3 / (3 E I) (Euler-Bernoulli, exact at the node).
     n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([3.0, 0.0, 0.0], :free)
-    sec = Section(1e-2, 200e9, 80e9, 1e-4, 1e-4, 1e-5, 7850.0)
+    sec = Section(; A = 1e-2, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 1e-4, J = 1e-5, ρ = 7850.0)
     e = Element(n1, n2, sec)
     m = Model([n1, n2], [e], [NodeForce(n2, [0.0, 0.0, -1000.0])])
     solve!(m)
@@ -237,9 +235,8 @@ end
         # frame-only
         n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         n2 = Asap.Node([3.0u"m", 0.0u"m", 0.0u"m"], :free)
-        # Section(A, E, G, Ix, Iy, J, ρ)
-        sec = Asap.Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa",
-                          0.001u"m^4", 0.001u"m^4", 0.002u"m^4", 7850u"kg/m^3")
+        sec = Asap.Section(; A = 0.01, E = 200e9, G = 80e9,
+                          Iz = 0.001, Iy = 0.001, J = 0.002, ρ = 7850)
         beam = Asap.Element(n1, n2, sec)
         
         frame_model = Model([n1, n2], [beam], Asap.AbstractLoad[])
@@ -319,10 +316,9 @@ end
         n4 = Asap.Node([2.0u"m", -1.0u"m", 0.0u"m"], :free)  # Cantilever beam tip
         
         # Beam from fixed n2 to free n4 (cantilever)
-        # Section(A, E, G, Ix, Iy, J, ρ)
-        sec = Asap.Section(
-            0.01u"m^2", 200e9u"Pa", 80e9u"Pa",
-            0.001u"m^4", 0.001u"m^4", 0.002u"m^4", 7850u"kg/m^3"
+        sec = Asap.Section(;
+            A = 0.01, E = 200e9, G = 80e9,
+            Iz = 0.001, Iy = 0.001, J = 0.002, ρ = 7850
         )
         beam = Asap.Element(n2, n4, sec)
         
@@ -452,7 +448,7 @@ function _edge_attached_cantilever(kind::Symbol)
     nA = Asap.Node([Lf, 0.0, 0.0], :free)
     nB = Asap.Node([Lf + a, 0.0, 0.0], :free)
     nC = Asap.Node([Lf + a / 2, c, 0.0], :free)
-    sec = Asap.Section(0.01, E, G, I, I, J, 7850.0)
+    sec = Asap.Section(; A = 0.01, E = E, G = G, Iz = I, Iy = I, J = J, ρ = 7850.0)
     beams = [Asap.Element(n1, nA, sec), Asap.Element(nA, nB, sec)]
     shell = Asap.ShellTri3((nA, nB, nC), ShellSection(; t = 0.5, E = 2e13, ν = 0.3, ρ = 0.0); id = :slab)
     nodes, shells = [n1, nA, nB, nC], [shell]
@@ -504,9 +500,9 @@ end
         n5 = Asap.Node([3.0u"m", 0.5u"m", 0.5u"m"], :free)   # midpoint of n4–n3
         
         # Cantilever beam
-        beam_sec = Asap.Section(
-            0.01u"m^2", 200e9u"Pa", 80e9u"Pa",
-            1e-4u"m^4", 1e-4u"m^4", 2e-4u"m^4", 7850u"kg/m^3"
+        beam_sec = Asap.Section(;
+            A = 0.01, E = 200e9, G = 80e9,
+            Iz = 1e-4, Iy = 1e-4, J = 2e-4, ρ = 7850
         )
         beam = Asap.Element(n1, n2, beam_sec)
         
@@ -562,9 +558,9 @@ end
         n5 = Asap.Node([5.0u"m", 1.5u"m", 0.0u"m"], :free)   # midpoint of n3–n4
         
         # Strong beam
-        beam_sec = Asap.Section(
-            0.02u"m^2", 200e9u"Pa", 80e9u"Pa",
-            5e-4u"m^4", 5e-4u"m^4", 1e-3u"m^4", 7850u"kg/m^3"
+        beam_sec = Asap.Section(;
+            A = 0.02, E = 200e9, G = 80e9,
+            Iz = 5e-4, Iy = 5e-4, J = 1e-3, ρ = 7850
         )
         beam = Asap.Element(n1, n2, beam_sec)
         
@@ -610,9 +606,9 @@ end
         n2 = Asap.Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)
         n3 = Asap.Node([1.0u"m", 1.0u"m", 0.0u"m"], :free)
         
-        beam_sec = Asap.Section(
-            0.01u"m^2", 200e9u"Pa", 80e9u"Pa",
-            1e-4u"m^4", 1e-4u"m^4", 2e-4u"m^4", 7850u"kg/m^3"
+        beam_sec = Asap.Section(;
+            A = 0.01, E = 200e9, G = 80e9,
+            Iz = 1e-4, Iy = 1e-4, J = 2e-4, ρ = 7850
         )
         beam = Asap.Element(n1, n2, beam_sec)
         
@@ -666,9 +662,9 @@ end
         n4 = Asap.Node([6.0u"m", 1.0u"m", 0.0u"m"], :free)   # Shell tip
         n5 = Asap.Node([5.0u"m", 1.5u"m", 0.0u"m"], :free)   # midpoint of n3–n4
         
-        beam_sec = Asap.Section(
-            0.02u"m^2", 200e9u"Pa", 80e9u"Pa",
-            5e-4u"m^4", 5e-4u"m^4", 1e-3u"m^4", 7850u"kg/m^3"
+        beam_sec = Asap.Section(;
+            A = 0.02, E = 200e9, G = 80e9,
+            Iz = 5e-4, Iy = 5e-4, J = 1e-3, ρ = 7850
         )
         beam = Asap.Element(n1, n2, beam_sec)
         
@@ -759,7 +755,7 @@ end
         # by one node. Its twist is held only by the O(d²) MITC3+ stiffness, so the
         # single-node check refuses it, naming the triangle (register A-44, design note
         # docs/mitc3plus_plan.md §9.2 item 1).
-        sec(I) = Asap.Section(0.01, 200e9, 80e9, I, I, 2 * I, 7850.0)
+        sec(I) = Asap.Section(; A = 0.01, E = 200e9, G = 80e9, Iz = I, Iy = I, J = 2 * I, ρ = 7850.0)
         function refused(nodes, tri, load, I)
             beam = Asap.Element(nodes[1], nodes[2], sec(I))
             model = Model(nodes, [beam], [tri], AbstractLoad[load])
@@ -811,9 +807,9 @@ end
         n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         n2 = Asap.Node([4.0u"m", 0.0u"m", 0.0u"m"], :free)
         
-        beam_sec = Asap.Section(
-            0.02u"m^2", 200e9u"Pa", 80e9u"Pa",
-            5e-4u"m^4", 5e-4u"m^4", 1e-3u"m^4", 7850u"kg/m^3"
+        beam_sec = Asap.Section(;
+            A = 0.02, E = 200e9, G = 80e9,
+            Iz = 5e-4, Iy = 5e-4, J = 1e-3, ρ = 7850
         )
         beam = Asap.Element(n1, n2, beam_sec)
         
@@ -861,7 +857,7 @@ end
         # Analytical tip deflection for cantilever with uniform load:
         # δ_tip = wL⁴/(8EI)
         E = 200e9  # Pa
-        I = 5e-4   # m^4 (Ix = Iy in this section)
+        I = 5e-4   # m^4 (Iz = Iy in this section)
         δ_analytical = abs(w_val) * L^4 / (8 * E * I)
         
         # Get full displacement field
@@ -919,23 +915,23 @@ end
         ρ_concrete = 2400.0  # kg/m³
         
         # Column section (W10x49 equivalent)
-        col_sec = Asap.Section(
-            6.25e-3u"m^2",   # A
-            E_steel, G_steel,
-            2.0e-4u"m^4",    # Ix
-            7.0e-5u"m^4",    # Iy  
-            3.0e-7u"m^4",    # J
-            ρ_steel
+        col_sec = Asap.Section(;
+            A = 6.25e-3,   # A
+            E = ustrip(u"Pa", E_steel), G = ustrip(u"Pa", G_steel),
+            Iz = 2.0e-4,
+            Iy = 7.0e-5,
+            J = 3.0e-7,
+            ρ = ustrip(u"kg/m^3", ρ_steel)
         )
         
         # Beam section (W12x26 equivalent)
-        beam_sec = Asap.Section(
-            4.94e-3u"m^2",   # A
-            E_steel, G_steel,
-            1.5e-4u"m^4",    # Ix
-            5.0e-5u"m^4",    # Iy
-            2.0e-7u"m^4",    # J
-            ρ_steel
+        beam_sec = Asap.Section(;
+            A = 4.94e-3,   # A
+            E = ustrip(u"Pa", E_steel), G = ustrip(u"Pa", G_steel),
+            Iz = 1.5e-4,
+            Iy = 5.0e-5,
+            J = 2.0e-7,
+            ρ = ustrip(u"kg/m^3", ρ_steel)
         )
         
         slab_thickness = 0.15  # 150mm slab
@@ -960,16 +956,16 @@ end
         n_center = Asap.Node([Lx/2*u"m", Ly/2*u"m", H*u"m"], :free)
         
         # Columns (id is positional, 4th argument)
-        col1 = Asap.Element(n1_base, n1_top, col_sec, :col)
-        col2 = Asap.Element(n2_base, n2_top, col_sec, :col)
-        col3 = Asap.Element(n3_base, n3_top, col_sec, :col)
-        col4 = Asap.Element(n4_base, n4_top, col_sec, :col)
+        col1 = Asap.Element(n1_base, n1_top, col_sec; id = :col)
+        col2 = Asap.Element(n2_base, n2_top, col_sec; id = :col)
+        col3 = Asap.Element(n3_base, n3_top, col_sec; id = :col)
+        col4 = Asap.Element(n4_base, n4_top, col_sec; id = :col)
         
         # Beams (perimeter)
-        beam1 = Asap.Element(n1_top, n2_top, beam_sec, :beam)  # Bottom edge
-        beam2 = Asap.Element(n2_top, n3_top, beam_sec, :beam)  # Right edge
-        beam3 = Asap.Element(n3_top, n4_top, beam_sec, :beam)  # Top edge
-        beam4 = Asap.Element(n4_top, n1_top, beam_sec, :beam)  # Left edge
+        beam1 = Asap.Element(n1_top, n2_top, beam_sec; id = :beam)  # Bottom edge
+        beam2 = Asap.Element(n2_top, n3_top, beam_sec; id = :beam)  # Right edge
+        beam3 = Asap.Element(n3_top, n4_top, beam_sec; id = :beam)  # Top edge
+        beam4 = Asap.Element(n4_top, n1_top, beam_sec; id = :beam)  # Left edge
         
         # Shell elements (4 triangles meeting at center)
         shell1 = Asap.ShellTri3((n1_top, n2_top, n_center), ShellSection(; t = slab_thickness, E = ustrip(u"Pa", E_concrete), ν = ν_concrete, ρ = ρ_concrete); id = :slab)
@@ -1011,16 +1007,16 @@ end
         n4_top_t = Asap.Node([0.0u"m", Ly*u"m", H*u"m"], :free)
         
         # Same columns
-        col1_t = Asap.Element(n1_base_t, n1_top_t, col_sec, :col)
-        col2_t = Asap.Element(n2_base_t, n2_top_t, col_sec, :col)
-        col3_t = Asap.Element(n3_base_t, n3_top_t, col_sec, :col)
-        col4_t = Asap.Element(n4_base_t, n4_top_t, col_sec, :col)
+        col1_t = Asap.Element(n1_base_t, n1_top_t, col_sec; id = :col)
+        col2_t = Asap.Element(n2_base_t, n2_top_t, col_sec; id = :col)
+        col3_t = Asap.Element(n3_base_t, n3_top_t, col_sec; id = :col)
+        col4_t = Asap.Element(n4_base_t, n4_top_t, col_sec; id = :col)
         
         # Same beams (order: edge 1 = n1→n2, edge 2 = n2→n3, edge 3 = n3→n4, edge 4 = n4→n1)
-        beam1_t = Asap.Element(n1_top_t, n2_top_t, beam_sec, :beam)  # Edge 1
-        beam2_t = Asap.Element(n2_top_t, n3_top_t, beam_sec, :beam)  # Edge 2
-        beam3_t = Asap.Element(n3_top_t, n4_top_t, beam_sec, :beam)  # Edge 3
-        beam4_t = Asap.Element(n4_top_t, n1_top_t, beam_sec, :beam)  # Edge 4
+        beam1_t = Asap.Element(n1_top_t, n2_top_t, beam_sec; id = :beam)  # Edge 1
+        beam2_t = Asap.Element(n2_top_t, n3_top_t, beam_sec; id = :beam)  # Edge 2
+        beam3_t = Asap.Element(n3_top_t, n4_top_t, beam_sec; id = :beam)  # Edge 3
+        beam4_t = Asap.Element(n4_top_t, n1_top_t, beam_sec; id = :beam)  # Edge 4
         
         beams_t = [beam1_t, beam2_t, beam3_t, beam4_t]
         
@@ -1217,9 +1213,9 @@ end
         n2 = Asap.Node([2.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         n3 = Asap.Node([1.0u"m", 1.0u"m", 0.0u"m"], :free)
         
-        beam_sec = Asap.Section(
-            0.01u"m^2", 200e9u"Pa", 80e9u"Pa",
-            1e-4u"m^4", 1e-4u"m^4", 2e-4u"m^4", 7850u"kg/m^3"
+        beam_sec = Asap.Section(;
+            A = 0.01, E = 200e9, G = 80e9,
+            Iz = 1e-4, Iy = 1e-4, J = 2e-4, ρ = 7850
         )
         beam = Asap.Element(n1, n2, beam_sec)
         
@@ -1289,10 +1285,9 @@ end
         n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         n2 = Asap.Node([3.0u"m", 0.0u"m", 0.0u"m"], :free)
         
-        # Section(A, E, G, Ix, Iy, J, ρ)
-        sec = Asap.Section(
-            0.01u"m^2", 200e9u"Pa", 80e9u"Pa",
-            0.001u"m^4", 0.001u"m^4", 0.002u"m^4", 7850u"kg/m^3"
+        sec = Asap.Section(;
+            A = 0.01, E = 200e9, G = 80e9,
+            Iz = 0.001, Iy = 0.001, J = 0.002, ρ = 7850
         )
         beam = Asap.Element(n1, n2, sec)
         load = Asap.NodeForce(n2, [0.0u"N", 0.0u"N", -1000.0u"N"])

@@ -60,26 +60,14 @@ using Unitful
 # Materials
 # =============================================================================
 
-# Frame sections
-concrete_col = Section(
-    0.09u"m^2",      # 300×300mm column
-    30u"GPa",        # E (concrete)
-    12.5u"GPa",      # G
-    6.75e-4u"m^4",   # Ix
-    6.75e-4u"m^4",   # Iy
-    1.0e-3u"m^4",    # J
-    2400u"kg/m^3"    # ρ (required)
-)
+# Frame sections: keywords, plain SI numbers (m², Pa, m⁴, kg/m³)
+concrete = (E = 30e9, G = 12.5e9, ρ = 2400.0)    # name the material once, splat it
+concrete_col = Section(; concrete..., A = 0.09, Iz = 6.75e-4, Iy = 6.75e-4, J = 1.0e-3)  # 300×300mm
 
-steel_beam = Section(
-    7.6e-3u"m^2",    # W310×33
-    200u"GPa",       # E (steel)
-    77u"GPa",        # G
-    6.5e-5u"m^4",    # Ix
-    1.4e-5u"m^4",    # Iy
-    2.0e-7u"m^4",    # J
-    7850u"kg/m^3"    # ρ (required)
-)
+steel_beam = Section(; A = 7.6e-3, E = 200e9, G = 77e9,   # W310×33
+                     Iz = 6.5e-5,    # about local z: bending in the local x–y plane (vertical, U-5)
+                     Iy = 1.4e-5,    # about local y
+                     J = 2.0e-7, ρ = 7850.0)
 
 # Shell material
 slab_material = ShellMaterial(30u"GPa", 0.2; ρ=2400u"kg/m^3", name=:concrete)
@@ -119,7 +107,7 @@ for k in 0:1  # Between levels
         for i in 0:nx-1
             n_bot = nodes[node_idx(i, j, k)]
             n_top = nodes[node_idx(i, j, k+1)]
-            push!(elements, Element(n_bot, n_top, concrete_col, :column))
+            push!(elements, Element(n_bot, n_top, concrete_col; id = :column))
         end
     end
 end
@@ -130,7 +118,7 @@ for k in 1:2  # At each floor level
         for i in 0:nx-2
             n1 = nodes[node_idx(i, j, k)]
             n2 = nodes[node_idx(i+1, j, k)]
-            push!(elements, Element(n1, n2, steel_beam, :beam_x))
+            push!(elements, Element(n1, n2, steel_beam; id = :beam_x))
         end
     end
 end
@@ -141,7 +129,7 @@ for k in 1:2
         for i in 0:nx-1
             n1 = nodes[node_idx(i, j, k)]
             n2 = nodes[node_idx(i, j+1, k)]
-            push!(elements, Element(n1, n2, steel_beam, :beam_y))
+            push!(elements, Element(n1, n2, steel_beam; id = :beam_y))
         end
     end
 end
@@ -181,13 +169,13 @@ shell_nodes = get_nodes(shell_elements)
 # =============================================================================
 
 springs = Spring[]
-k_vertical = 50000u"kN/m"    # Vertical soil spring
-k_horizontal = 10000u"kN/m"  # Horizontal soil spring
+k_vertical = 5e7       # Vertical soil spring, N/m
+k_horizontal = 1e7     # Horizontal soil spring, N/m
 
 for j in 0:ny-1
     for i in 0:nx-1
         base_node = nodes[node_idx(i, j, 0)]
-        push!(springs, Spring(base_node, [k_horizontal, k_horizontal, k_vertical]))
+        push!(springs, Spring(base_node; kx = k_horizontal, ky = k_horizontal, kz = k_vertical))
     end
 end
 
@@ -281,7 +269,7 @@ node = Node([0.0u"m", 5.0u"m", 0.0u"m"], :pinned)  # Translations fixed, rotatio
 node = Node([0.0u"m", 5.0u"m", 0.0u"m"], :free)    # All DOFs free
 
 # With identifier (for filtering)
-node = Node([0.0u"m", 5.0u"m", 0.0u"m"], :free, :floor_node)
+node = Node([0.0u"m", 5.0u"m", 0.0u"m"], :free; id = :floor_node)
 ```
 
 Available fixity symbols: `:fixed`, `:free`, `:pinned`, `:xfixed`, `:yfixed`, `:zfixed`, `:xfree`, `:yfree`, `:zfree`
@@ -291,14 +279,14 @@ Available fixity symbols: `:fixed`, `:free`, `:pinned`, `:xfixed`, `:yfixed`, `:
 Grounded springs connect nodes to "ground" with elastic stiffness. Useful for foundation modeling, elastic supports, and isolators.
 
 ```julia
-# Uniform translational stiffness
-spring = Spring(node, 1000u"kN/m")
+# Keywords in SI (N/m, N·m/rad), each defaulting to 0 (free)
+spring = Spring(node; kx = 1e6, ky = 1e6, kz = 1e6)
 
 # Per-DOF specification
-spring = Spring(node, [100u"kN/m", 100u"kN/m", 500u"kN/m"])
+spring = Spring(node; kx = 1e5, ky = 1e5, kz = 5e5)
 
 # With rotational stiffness
-spring = Spring(node, [0.0u"N/m", 0.0u"N/m", 500u"kN/m", 0.0u"N*m/rad", 0.0u"N*m/rad", 1000u"kN*m/rad"])
+spring = Spring(node; kz = 5e5, krz = 1e6)
 
 # Add springs after processing
 process!(model)
@@ -313,18 +301,18 @@ solve!(model)
 Defines cross-section properties for beams and columns.
 
 ```julia
-section = Section(A, E, G, Ix, Iy, J, ρ)   # ρ (density) is required
+section = Section(; A, E, G, Iz, Iy, J, ρ)   # keyword-only, SI; ρ (density) is required
+section = Section(; A, E, G, Iz, Iy, J, ρ, Ay, Az)   # Timoshenko: both shear areas
 
 # Example: W310×33 steel beam
-w310 = Section(
-    4.18e-3u"m^2",   # A: Area
-    200u"GPa",       # E: Young's modulus
-    77u"GPa",        # G: Shear modulus
-    6.5e-5u"m^4",    # Ix: Strong axis moment of inertia
-    1.4e-5u"m^4",    # Iy: Weak axis moment of inertia
-    2.0e-7u"m^4",    # J: Torsional constant
-    7850u"kg/m^3"    # ρ: Density (required)
-)
+w310 = Section(; A = 4.18e-3,   # m²
+                 E = 200e9,     # Pa
+                 G = 77e9,      # Pa
+                 Iz = 6.5e-5,   # m⁴, about local z (bending in local x–y, paired with Ay)
+                 Iy = 1.4e-5,   # m⁴, about local y (bending in local x–z, paired with Az)
+                 J = 2.0e-7,    # m⁴
+                 ρ = 7850.0)    # kg/m³ (required)
+# With quantities, convert each at the call site: A = ustrip(u"m^2", 4.18e-3u"m^2")
 ```
 
 ### `ShellMaterial` (Shell Elements)
@@ -366,7 +354,7 @@ shell = CompositeShellTri3((n1, n2, n3), laminate)
 
 ```julia
 element = Element(node_start, node_end, section)
-element = Element(node_start, node_end, section, :beam_id)
+element = Element(node_start, node_end, section; id = :beam_id)
 
 # With end releases (hinges)
 element = Element(n1, n2, section; release=:freefree)  # Pin-pin (truss behavior)

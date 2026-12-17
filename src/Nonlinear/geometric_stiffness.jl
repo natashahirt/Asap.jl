@@ -227,20 +227,20 @@ geometric_stiffness(element::FrameElement, P::Float64) =
     _frame_Kg_global!(Matrix{Float64}(undef, 12, 12), element, P, _kg_scratch())
 
 """
-    _frame_Kg_global(element::Element, xs, xe, N, E, G, A, Ix, Iy, J, Ay, Az) -> Matrix
+    _frame_Kg_global(element::Element, xs, xe, N, E, G, A, Iz, Iy, J, Ay, Az) -> Matrix
 
 Global 12×12 geometric stiffness of `element` from its end positions `xs`, `xe` (m), axial
 force `N` (N, tension positive) and section properties (SI, the order of
-[`_frame_section_props`](@ref); E, G, Ix, Iy, Ay, Az set the shear parameters Φ, A-95),
+[`_frame_section_props`](@ref); E, G, Iz, Iy, Ay, Az set the shear parameters Φ, A-95),
 generic in the number type: the steps of `geometric_stiffness(element, N)`
 (`_frame_geometry` for L and R, as `lcs!`/`R!`/`length!` store them, `_shear_params` at
 that L, then `local_geometric_stiffness` and `_member_line_congruence`). Dual inputs give
 dKg/dp (register A-14).
 """
 function _frame_Kg_global(element::Element{R}, xs::AbstractVector, xe::AbstractVector, N,
-                          E, G, A, Ix, Iy, J, Ay, Az) where {R}
+                          E, G, A, Iz, Iy, J, Ay, Az) where {R}
     L, _, Λ = _frame_geometry(xs, xe, element.Ψ)
-    Φ = _shear_params(E, G, Ix, Iy, Ay, Az, L)
+    Φ = _shear_params(E, G, Iz, Iy, Ay, Az, L)
     Kl = local_geometric_stiffness(R, L, N, Φ)
     # From L, N and Φ, not eltype(Kl): inferable when the release R is not (the K_G form
     # depends on R, A-50), so the buffer is concretely typed.

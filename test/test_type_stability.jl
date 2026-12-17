@@ -161,7 +161,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
 # -----------------------------------------------------------------------------
 # Fixtures (small; JET analyses types, not sizes)
 # -----------------------------------------------------------------------------
-const SEC = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-4u"m^4", 5e-5u"m^4", 2e-5u"m^4", 7850.0u"kg/m^3")
+const SEC = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 5e-5, J = 2e-5, ρ = 7850.0)
 
 function _one_element(rel)
     n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)

@@ -51,11 +51,11 @@ function _es_fd(f, p0; step = _ES_FD_STEP)
     return r2, isapprox(r1, r2; rtol = _ES_FD_CONV_RTOL)
 end
 
-# Cantilever column along z, `n` elements, tip load −P z. Ix ≠ Iy separates the bending
-# pairs; Ix = Iy repeats them exactly.
-function _es_column(; Ix = 2e-5, Iy = 1e-5, n = 4, H = 4.0, P = 1e5, E = 200e9, A = 0.01)
+# Cantilever column along z, `n` elements, tip load −P z. Iz ≠ Iy separates the bending
+# pairs; Iz = Iy repeats them exactly.
+function _es_column(; Iz = 2e-5, Iy = 1e-5, n = 4, H = 4.0, P = 1e5, E = 200e9, A = 0.01)
     nodes = [Node([0.0u"m", 0.0u"m", (H * i / n) * u"m"], i == 0 ? :fixed : :free) for i in 0:n]
-    sec = Section(A * u"m^2", E * u"Pa", 80e9u"Pa", Ix * u"m^4", Iy * u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
+    sec = Section(; A = A, E = E, G = 80e9, Iz = Iz, Iy = Iy, J = 1e-5, ρ = 7850.0)
     els = [Element(nodes[i], nodes[i + 1], sec) for i in 1:n]
     model = Model(nodes, els, Asap.AbstractLoad[NodeForce(nodes[end], [0.0u"N", 0.0u"N", -P * u"N"])])
     process!(model)
@@ -76,8 +76,8 @@ function _es_portal(; Ic = 8e-5, Ab = 0.012, Ib = 2e-4, Jc = 1e-5, ρb = 7850.0,
          Node([0.0u"m", 0.0u"m", H * u"m"], :free), Node([(W / 2)u"m", 0.0u"m", (H + rise) * u"m"], :free),
          Node([W * u"m", 0.0u"m", H * u"m"], :free), Node([W * u"m", 0.0u"m", (H / 2)u"m"], :free),
          Node([W * u"m", 0.0u"m", 0.0u"m"], :fixed)]
-    secc = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 3e-5u"m^4", Ic * u"m^4", Jc * u"m^4", 7850.0u"kg/m^3")
-    secb = Section(Ab * u"m^2", 200e9u"Pa", 80e9u"Pa", 3e-5u"m^4", Ib * u"m^4", 1e-5u"m^4", ρb * u"kg/m^3")
+    secc = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 3e-5, Iy = Ic, J = Jc, ρ = 7850.0)
+    secb = Section(; A = Ab, E = 200e9, G = 80e9, Iz = 3e-5, Iy = Ib, J = 1e-5, ρ = ustrip(u"kg/m^3", ρb * u"kg/m^3"))
     els = [Element(n[1], n[2], secc), Element(n[2], n[3], secc), Element(n[3], n[4], secb),
            Element(n[4], n[5], secb), Element(n[6], n[5], secc), Element(n[7], n[6], secc)]
     loads = Asap.AbstractLoad[NodeForce(n[3], [Hx * u"N", 0.0u"N", -P * u"N"]),
@@ -132,7 +132,7 @@ end
         model, els, n, _ = _es_portal()
         # One inclined member with a transverse offset (eccentric congruence path).
         a = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed); b = Node([3.0u"m", 1.0u"m", 2.0u"m"], :free)
-        ecc = Element(a, b, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 3e-5u"m^4", 8e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3");
+        ecc = Element(a, b, Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 3e-5, Iy = 8e-5, J = 1e-5, ρ = 7850.0);
                       eccentricity = (0.0, 0.0, 0.05, -0.03))
         Model([a, b], [ecc], [NodeForce(b, [0.0u"N", 0.0u"N", -1.0u"N"])]) |> process!
         for el in (els[1], els[3], ecc)
@@ -183,7 +183,7 @@ end
     @testset "modes: closed form dω/dE = ω/(2E)" begin
         model, els, _ = _es_column()
         r = modal_analysis(model; n_modes = 7)
-        # Bending modes 1-6 (three bending pairs, Ix ≠ Iy); stiffness of a bending mode ∝ E
+        # Bending modes 1-6 (three bending pairs, Iz ≠ Iy); stiffness of a bending mode ∝ E
         # (no torsion, G not seeded), so dλ/dE = λ/E, i.e. dω/dE = ω/(2E).
         d = modal_tangent(model, r, 1:4, [ParameterSeed(frames = [e => (; E = 1.0) for e in els])])
         ω = r.omegas[1:4]
@@ -235,15 +235,15 @@ end
     end
 
     @testset "modes: clusters (user decision 6 Dec 2026: each mode's own λᵢ)" begin
-        # Exactly repeated pair: square section, Ix = Iy. Seed Ix on every element: it splits
+        # Exactly repeated pair: square section, Iz = Iy. Seed Iz on every element: it splits
         # the pair (one branch moves, the other does not), so λ₁ and λ₂ are not
         # differentiable, but λ₁ + λ₂ is.
         I0 = 2e-5
-        model, els, _ = _es_column(Ix = I0, Iy = I0)
+        model, els, _ = _es_column(Iz = I0, Iy = I0)
         r = modal_analysis(model; n_modes = 6)
         λ = r.omegas .^ 2
         @test abs(λ[2] - λ[1]) <= 1e-9 * λ[2]                      # the pair is repeated
-        sIx = [ParameterSeed(frames = [e => (; Ix = 1.0) for e in els]),
+        sIx = [ParameterSeed(frames = [e => (; Iz = 1.0) for e in els]),
                ParameterSeed(frames = [e => (; A = 1.0) for e in els])]
         @test_throws ArgumentError modal_tangent(model, r, [1], sIx)   # a mode in a cluster
         @test_throws ArgumentError modal_tangent(model, r, [2], sIx)
@@ -251,44 +251,44 @@ end
         @test_throws ArgumentError modal_cluster_tangent(model, r, 2:3, sIx)
         @test_throws ArgumentError modal_cluster_tangent(model, r, 5:6, sIx)   # ends on the last mode
         dsum = modal_cluster_tangent(model, r, 1:2, sIx)
-        ref, conv = _es_fd(p -> sum(_es_λ(_es_column(Ix = p, Iy = I0)[1], 6, MASS_CONSISTENT)[1:2]), I0)
+        ref, conv = _es_fd(p -> sum(_es_λ(_es_column(Iz = p, Iy = I0)[1], 6, MASS_CONSISTENT)[1:2]), I0)
         @test conv
         @test isapprox(dsum[1], ref; rtol = _ES_FD_RTOL)
-        ref, conv = _es_fd(p -> sum(_es_λ(_es_column(Ix = I0, Iy = I0, A = p)[1], 6, MASS_CONSISTENT)[1:2]), 0.01)
+        ref, conv = _es_fd(p -> sum(_es_λ(_es_column(Iz = I0, Iy = I0, A = p)[1], 6, MASS_CONSISTENT)[1:2]), 0.01)
         @test conv
         @test isapprox(dsum[2], ref; rtol = _ES_FD_RTOL)
-        # The sum over a repeated pair splits as: dλ_moving = dsum, dλ_fixed = 0 for Ix
-        # (Ix is the bending inertia of one of the two planes only).
-        # Split pair (Ix = 1.05 Iy): the modes are simple; the cluster sum over 1:2 is the
+        # The sum over a repeated pair splits as: dλ_moving = dsum, dλ_fixed = 0 for Iz
+        # (Iz is the bending inertia of one of the two planes only).
+        # Split pair (Iz = 1.05 Iy): the modes are simple; the cluster sum over 1:2 is the
         # derivative of λ₁ + λ₂ again.
-        model, els, _ = _es_column(Ix = 1.05I0, Iy = I0)
+        model, els, _ = _es_column(Iz = 1.05I0, Iy = I0)
         r = modal_analysis(model; n_modes = 6)
-        sIx = [ParameterSeed(frames = [e => (; Ix = 1.0) for e in els]),
+        sIx = [ParameterSeed(frames = [e => (; Iz = 1.0) for e in els]),
                ParameterSeed(frames = [e => (; A = 1.0) for e in els])]
         dsum = modal_cluster_tangent(model, r, 1:2, sIx)
-        ref, conv = _es_fd(p -> sum(_es_λ(_es_column(Ix = p, Iy = I0)[1], 6, MASS_CONSISTENT)[1:2]), 1.05I0)
+        ref, conv = _es_fd(p -> sum(_es_λ(_es_column(Iz = p, Iy = I0)[1], 6, MASS_CONSISTENT)[1:2]), 1.05I0)
         @test conv
         @test isapprox(dsum[1], ref; rtol = _ES_FD_RTOL)
-        ref, conv = _es_fd(p -> sum(_es_λ(_es_column(Ix = 1.05I0, Iy = I0, A = p)[1], 6, MASS_CONSISTENT)[1:2]), 0.01)
+        ref, conv = _es_fd(p -> sum(_es_λ(_es_column(Iz = 1.05I0, Iy = I0, A = p)[1], 6, MASS_CONSISTENT)[1:2]), 0.01)
         @test conv
         @test isapprox(dsum[2], ref; rtol = _ES_FD_RTOL)
         # Sanity check, an identity of the implementation (each mode with its own λᵢ): the
         # cluster sum equals the sum of the simple derivatives.
         @test isapprox(dsum, vec(sum(modal_tangent(model, r, 1:2, sIx); dims = 1)); rtol = 1e-12)
-        # Close but distinct (Ix = (1 + 1e-4) Iy): a relative gap between the cluster
+        # Close but distinct (Iz = (1 + 1e-4) Iy): a relative gap between the cluster
         # threshold (1e-6) and 1e-3, so each mode is simple and its own derivative is
         # returned. The two bending planes of this column are exactly decoupled, so each
         # mode is followed by its sway direction (`_es_xy_pair`) through the FD steps, where
         # the two may swap order; same Richardson reference and tolerances as above.
-        model, els, _ = _es_column(Ix = (1 + 1e-4) * I0, Iy = I0)
+        model, els, _ = _es_column(Iz = (1 + 1e-4) * I0, Iy = I0)
         r = modal_analysis(model; n_modes = 6)
         λc, xc = _es_xy_pair(model)
         @test 1e-6 < abs(λc[2] - λc[1]) / maximum(λc) < 1e-3
-        sc = [ParameterSeed(frames = [e => (; Ix = 1.0) for e in els]),
+        sc = [ParameterSeed(frames = [e => (; Iz = 1.0) for e in els]),
               ParameterSeed(frames = [e => (; A = 1.0) for e in els])]
         dc = modal_tangent(model, r, [1, 2], sc)[xc, :]       # rows in (x-sway, y-sway) order
-        for (j, mk, p0) in ((1, p -> _es_column(Ix = p, Iy = I0)[1], (1 + 1e-4) * I0),
-                            (2, p -> _es_column(Ix = (1 + 1e-4) * I0, Iy = I0, A = p)[1], 0.01))
+        for (j, mk, p0) in ((1, p -> _es_column(Iz = p, Iy = I0)[1], (1 + 1e-4) * I0),
+                            (2, p -> _es_column(Iz = (1 + 1e-4) * I0, Iy = I0, A = p)[1], 0.01))
             ref, conv = _es_fd(p -> _es_xy_pair(mk(p))[1], p0)
             @test conv
             @test isapprox(dc[:, j], ref; rtol = _ES_FD_RTOL)
@@ -319,7 +319,7 @@ end
         r2 = ModalResult(r.frequencies, r.omegas, r.periods, 2 .* r.mode_shapes, r.n_modes, r.mass_type)
         @test_throws ArgumentError modal_tangent(model, r2, [1], s)
         # Stale result: the model changed after the analysis (a different section, re-processed).
-        sec2 = Section(0.01u"m^2", 210e9u"Pa", 80e9u"Pa", 2e-5u"m^4", 1e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
+        sec2 = Section(; A = 0.01, E = 210e9, G = 80e9, Iz = 2e-5, Iy = 1e-5, J = 1e-5, ρ = 7850.0)
         els[2].section = sec2
         process!(model)
         @test_throws ArgumentError modal_tangent(model, r, [1], s)
@@ -394,7 +394,7 @@ end
     end
 
     @testset "buckling: errors" begin
-        model, els, nodes = _es_column(Ix = 2e-5, Iy = 2e-5)       # repeated pairs
+        model, els, nodes = _es_column(Iz = 2e-5, Iy = 2e-5)       # repeated pairs
         r = solve_buckling!(model; n = 4)
         f = factor_stiffness(model)
         s = [ParameterSeed(frames = [els[1] => (; Iy = 1.0)])]
@@ -408,13 +408,13 @@ end
         # u not the one the element forces come from.
         @test_throws ArgumentError buckling_tangent(model, f, 1.01 .* model.u, r, [1], s)
         # Stale result: a section changed and the model re-processed and re-solved.
-        els[2].section = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 2e-5u"m^4", 1.2e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
+        els[2].section = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 2e-5, Iy = 1.2e-5, J = 1e-5, ρ = 7850.0)
         solve!(model; reprocess = true)
         @test_throws ArgumentError buckling_tangent(model, factor_stiffness(model), model.u, r, [1], s)
         # Shell elements: the shell geometric stiffness has no generic kernel.
         sm, grid, shells = _es_strip()
         a = grid[1, 1]; b = grid[4, 1]
-        beam = Element(a, b, Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 3e-5u"m^4", 8e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3"))
+        beam = Element(a, b, Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 3e-5, Iy = 8e-5, J = 1e-5, ρ = 7850.0))
         mixed = Model(collect(vec(grid)), [beam], shells, Asap.AbstractLoad[NodeForce(b, [-1e3u"N", 0.0u"N", 0.0u"N"])])
         rb = solve_buckling!(mixed; n = 3)
         @test_throws ArgumentError buckling_tangent(mixed, factor_stiffness(mixed), mixed.u, rb, [1],
@@ -427,7 +427,7 @@ end
 # stiffness through Richardson central differences of the full analysis.
 function _es_spring_column(; k = 2e5, kr = 3e5)
     model, els, nodes = _es_column()
-    add_springs!(model, [Spring(nodes[3], [k, 0.5k, 0.0, kr, 0.0, 0.0])])
+    add_springs!(model, [Spring(nodes[3]; kx = k, ky = 0.5k, krx = kr)])
     process!(model)
     return model, els, nodes
 end
@@ -462,7 +462,7 @@ end
     end
     @test_throws ArgumentError ParameterSeed(springs = [sp => (1.0, 0.0)])         # 2 components
     @test_throws ArgumentError ParameterSeed(springs = [els_ => (1.0, 0.0, 0.0) for els_ in model.frame_elements[1:1]])
-    other = Spring(model.nodes[2], [1.0, 1.0, 1.0])
+    other = Spring(model.nodes[2]; kx = 1.0, ky = 1.0, kz = 1.0)
     r = modal_analysis(model; n_modes = 6)
     @test_throws ArgumentError modal_tangent(model, r, [1], [ParameterSeed(springs = [other => (1.0, 0.0, 0.0)])])
 end
@@ -524,9 +524,9 @@ end
         end
     end
     @testset "errors" begin
-        model, els, _ = _es_column(Ix = 1e-5, Iy = 1e-5)                   # repeated bending pairs
+        model, els, _ = _es_column(Iz = 1e-5, Iy = 1e-5)                   # repeated bending pairs
         r = modal_analysis(model; n_modes = 6)
-        s = [ParameterSeed(frames = [els[1] => (; Ix = 1.0)])]
+        s = [ParameterSeed(frames = [els[1] => (; Iz = 1.0)])]
         @test_throws ArgumentError mode_shape_tangent(model, r, [1], s)
         model, els, _ = _es_column()
         r = modal_analysis(model; n_modes = 6)
@@ -566,7 +566,7 @@ end
 function _es_bottom_column(; hb = 0.3, H = 4.0, A = 0.01, ρ = 7850.0, I = 2e-5)
     zs = [0.0, hb, hb + (H - hb) / 2, H]
     nodes = [Node([0.0, 0.0, z], k == 1 ? :fixed : :free) for (k, z) in enumerate(zs)]
-    sec = Section(A, 200e9, 80e9, I, 0.6I, 1e-5, ρ)
+    sec = Section(; A = A, E = 200e9, G = 80e9, Iz = I, Iy = 0.6I, J = 1e-5, ρ = ρ)
     model = Model(nodes, [Element(nodes[k], nodes[k + 1], sec) for k in 1:3], Asap.AbstractLoad[])
     process!(model)
     return model
@@ -576,7 +576,7 @@ end
     @testset "hand check: one-element lumped cantilever, total = ρAL/2" begin
         A, ρ, L = 0.01, 7850.0, 3.0
         nodes = [Node([0.0, 0.0, 0.0], :fixed), Node([0.0, 0.0, L], :free)]
-        model = Model(nodes, [Element(nodes[1], nodes[2], Section(A, 200e9, 80e9, 2e-5, 1e-5, 1e-5, ρ))],
+        model = Model(nodes, [Element(nodes[1], nodes[2], Section(; A = A, E = 200e9, G = 80e9, Iz = 2e-5, Iy = 1e-5, J = 1e-5, ρ = ρ))],
                       Asap.AbstractLoad[])
         process!(model)
         r = modal_analysis(model; n_modes = 6, mass_type = MASS_LUMPED)

@@ -5,7 +5,7 @@
 """
     ShellPatch(vertices, section; id=:patch)
     ShellPatch(cx, cy, c1, c2, section; id=:patch)
-    ShellPatch(vertices, center, section, id)
+    ShellPatch(vertices, center, section; id=:patch)
 
 A stiffened region within a shell mesh, typically representing a column footprint.
 
@@ -41,7 +41,7 @@ struct ShellPatch
     function ShellPatch(
         vertices::Vector{Tuple{Float64, Float64}},
         center::Tuple{Float64, Float64},
-        section::ShellSection,
+        section::ShellSection;
         id::Symbol = :patch
     )
         @assert length(vertices) >= 3 "ShellPatch requires at least 3 vertices"
@@ -56,7 +56,7 @@ function ShellPatch(vertices::Vector{NTuple{2, Float64}}, section::ShellSection;
     center = _poly_centroid(vertices)
     all(isfinite, center) || throw(ArgumentError(
         "ShellPatch $id: the polygon $vertices has zero area or a non-finite vertex, so it has no centroid"))
-    return ShellPatch(vertices, center, section, id)
+    return ShellPatch(vertices, center, section; id)
 end
 
 # Constructor from center + dimensions (rectangular, Float64 in meters)
@@ -71,7 +71,7 @@ function ShellPatch(
         (cx + c1/2, cy + c2/2),
         (cx - c1/2, cy + c2/2),
     ]
-    return ShellPatch(verts, (cx, cy), section, id)
+    return ShellPatch(verts, (cx, cy), section; id)
 end
 
 """

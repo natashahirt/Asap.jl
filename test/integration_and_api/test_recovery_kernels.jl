@@ -21,7 +21,7 @@ using Asap, Test, LinearAlgebra
 #     curvature at the released end through the end values (hand solution below);
 #   - shells: `bending_moments!` and `ShellInternalForces` are the same kernel.
 
-const _RK_SEC = Section(0.01, 200e9, 77e9, 1e-4, 2e-4, 1.5e-4, 7850.0)   # SI: m², Pa, Pa, m⁴, m⁴, m⁴, kg/m³
+const _RK_SEC = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 2e-4, J = 1.5e-4, ρ = 7850.0)   # SI: m², Pa, Pa, m⁴, m⁴, m⁴, kg/m³
 const _RK_RELEASES = (:fixedfixed, :freefixed, :fixedfree, :freefree, :joist)
 const _RK_LOADS = (:none, :line, :point, :tributary)
 

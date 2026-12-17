@@ -5,7 +5,7 @@
 let
     _init_thread_pools!()
     a = Node([0.0, 0.0, 0.0], :fixed); b = Node([3.0, 0.0, 0.0], :free); c = Node([3.0, 4.0, 0.0], :fixed)
-    s = Section(0.01, 200e9, 77e9, 1e-4, 2e-4, 1.5e-4, 7850.0)
+    s = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 2e-4, J = 1.5e-4, ρ = 7850.0)
     els = Element[Element(a, b, s), Element(b, c, s; release = :freefixed)]
     ldf = AbstractLoad[NodeForce(b, [0.0, 0.0, -1e3]), LineLoad(els[1], [0.0, 0.0, -1e3]),
                        PointLoad(els[2], 0.5, [0.0, 0.0, -1e3])]

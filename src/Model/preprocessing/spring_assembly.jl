@@ -93,7 +93,7 @@ add_springs!(model, active)          # S with the new set
 model = Model(nodes, elements, loads)
 process!(model)
 
-springs = [Spring(node1, 1000u"kN/m"), Spring(node2, [0.0u"N/m", 0.0u"N/m", 500u"kN/m"])]
+springs = [Spring(node1; kx = 1e6, ky = 1e6, kz = 1e6), Spring(node2; kz = 5e5)]   # N/m
 add_springs!(model, springs)
 
 solve!(model)

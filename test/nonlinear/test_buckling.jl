@@ -31,7 +31,7 @@ using LinearAlgebra: norm
         I = b^4 / 12 * u"m^4"
         J = 0.141 * b^4 * u"m^4"  # Approx torsional constant for square
         
-        section = Section(A, E, G, I, I, J, 7850.0u"kg/m^3")
+        section = Section(; A = ustrip(u"m^2", A), E = ustrip(u"Pa", E), G = ustrip(u"Pa", G), Iz = ustrip(u"m^4", I), Iy = ustrip(u"m^4", I), J = ustrip(u"m^4", J), ρ = 7850.0)
         
         # Create cantilever column with 10 elements
         n_elem = 10
@@ -39,7 +39,7 @@ using LinearAlgebra: norm
                       i == 0 ? :fixed : :free) 
                  for i in 0:n_elem]
         
-        elements = [Element(nodes[i], nodes[i+1], section, :column) 
+        elements = [Element(nodes[i], nodes[i+1], section; id = :column) 
                     for i in 1:n_elem]
         
         # Apply unit axial load at top (compression in -Z)
@@ -80,11 +80,11 @@ using LinearAlgebra: norm
         h = 0.15  # m (height)
         b = 0.10  # m (width)
         A = h * b * u"m^2"
-        Ix = b * h^3 / 12 * u"m^4"  # Strong axis
+        Iz = b * h^3 / 12 * u"m^4"  # Strong axis
         Iy = h * b^3 / 12 * u"m^4"  # Weak axis (will buckle about this)
         J = 0.02 * (h + b) * (h * b)^3 / (h^2 + b^2) * u"m^4"  # Approx
         
-        section = Section(A, E, G, Ix, Iy, J, 7850.0u"kg/m^3")
+        section = Section(; A = ustrip(u"m^2", A), E = ustrip(u"Pa", E), G = ustrip(u"Pa", G), Iz = ustrip(u"m^4", Iz), Iy = ustrip(u"m^4", Iy), J = ustrip(u"m^4", J), ρ = 7850.0)
         
         # Create fixed-pinned column
         n_elem = 8
@@ -103,7 +103,7 @@ using LinearAlgebra: norm
             end
         end
         
-        elements = [Element(nodes[i], nodes[i+1], section, :column) 
+        elements = [Element(nodes[i], nodes[i+1], section; id = :column) 
                     for i in 1:n_elem]
         
         # Apply compression load
@@ -135,8 +135,8 @@ using LinearAlgebra: norm
     @testset "Stability Check Functions" begin
         # Simple cantilever under light load (stable)
         L = 3.0u"m"
-        section = Section(0.01u"m^2", 200e9u"Pa", 77e9u"Pa", 
-                         1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4", 7850.0u"kg/m^3")
+        section = Section(; A = 0.01, E = 200e9, G = 77e9, 
+                         Iz = 1e-4, Iy = 1e-4, J = 1e-4, ρ = 7850.0)
         
         nodes = [
             Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed),
@@ -160,7 +160,7 @@ using LinearAlgebra: norm
         # a NaN load was caught, warned, and also read as λ = Inf, stable.
         function col(P)
             n1 = Node([0.0, 0, 0], :fixed); n2 = Node([0.0, 0, 3.0], :free)
-            sec = Section(0.1, 200e9, 77e9, 1e-2, 1e-2, 1e-2, 7850.0)
+            sec = Section(; A = 0.1, E = 200e9, G = 77e9, Iz = 1e-2, Iy = 1e-2, J = 1e-2, ρ = 7850.0)
             return Model([n1, n2], Asap.FrameElement[Element(n1, n2, sec)],
                          Asap.AbstractLoad[NodeForce(n2, [0.0, 0, P])])
         end
@@ -176,8 +176,8 @@ using LinearAlgebra: norm
         function col_tie(P)
             n1 = Node([0.0, 0, 0], :fixed); n2 = Node([0.0, 0, 3.0], :free)
             n3 = Node([5.0, 0, 3.0], :fixed); n4 = Node([5.0, 0, 0.0], :free)
-            colsec = Section(0.1, 200e9, 77e9, 1e-2, 1e-2, 1e-2, 7850.0)
-            tie = Section(1e-4, 200e9, 77e9, 1e-14, 1e-14, 2e-14, 7850.0)
+            colsec = Section(; A = 0.1, E = 200e9, G = 77e9, Iz = 1e-2, Iy = 1e-2, J = 1e-2, ρ = 7850.0)
+            tie = Section(; A = 1e-4, E = 200e9, G = 77e9, Iz = 1e-14, Iy = 1e-14, J = 2e-14, ρ = 7850.0)
             return Model([n1, n2, n3, n4], Asap.FrameElement[Element(n1, n2, colsec), Element(n3, n4, tie)],
                          Asap.AbstractLoad[NodeForce(n2, [0.0, 0, -P]), NodeForce(n4, [0.0, 0, -P])])
         end

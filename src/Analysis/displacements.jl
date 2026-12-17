@@ -82,7 +82,7 @@ end
     _add_shear_sag!(xvals, Dy, Dz, R, mA, mB, Mss, wy, wz, ep, Φ)
 
 Add to the span sag of a force load (whose closed forms are Bernoulli–Euler) the change
-that shear deformation makes on a Timoshenko member, per plane (y: Φy, Ix, Ay;
+that shear deformation makes on a Timoshenko member, per plane (y: Φy, Iz, Ay;
 z: Φz, Iy, Az). `mA`, `mB`: its Bernoulli–Euler fixed-fixed end-moment magnitudes per
 unit load and `Mss(x)` its simple-span moment per unit load, in the form of the fields
 (a unit load along local −y or −z); `wy`, `wz` the load in that form.
@@ -109,7 +109,7 @@ forces (`_q_release`).
     @inbounds for i in eachindex(xvals)
         x = xvals[i]
         m = Mss(x)
-        Dy[i] -= wy * (m / (ep.G * ep.Ay) + _end_moment_sag(dAy, dBy, x, L) / (ep.E * ep.Ix))
+        Dy[i] -= wy * (m / (ep.G * ep.Ay) + _end_moment_sag(dAy, dBy, x, L) / (ep.E * ep.Iz))
         Dz[i] -= wz * (m / (ep.G * ep.Az) + _end_moment_sag(dAz, dBz, x, L) / (ep.E * ep.Iy))
     end
     return nothing
@@ -149,7 +149,7 @@ function accumulatedisp!(
         x = xvals[i]
         # Axial: N = PLine = wx(L/2 − x), u = ∫₀ˣ N/EA, zero at both ends.
         Dx[i] += wx * x * (ep.L - x) / (2 * ep.E * ep.A)
-        Dy[i] -= DLine(el, wy, ep.L, xvals[i], ep.E, ep.Ix)
+        Dy[i] -= DLine(el, wy, ep.L, xvals[i], ep.E, ep.Iz)
         Dz[i] -= DLine(el, wz, ep.L, xvals[i], ep.E, ep.Iy)
     end
     Φ = _shear_params(ep)
@@ -188,7 +188,7 @@ function accumulatedisp!(
         x = xvals[i]
         # Axial: N = PPoint = px(L − a)/L before the load, −px·a/L after; u = ∫₀ˣ N/EA.
         Dx[i] += px * (x <= a ? x * (ep.L - a) : a * (ep.L - x)) / (ep.L * ep.E * ep.A)
-        Dy[i] -= DPoint(el, py, ep.L, xvals[i], frac, ep.E, ep.Ix)
+        Dy[i] -= DPoint(el, py, ep.L, xvals[i], frac, ep.E, ep.Iz)
         Dz[i] -= DPoint(el, pz, ep.L, xvals[i], frac, ep.E, ep.Iy)
     end
     Φ = _shear_params(ep)
@@ -252,7 +252,7 @@ function accumulatedisp!(
     function sag!(a, b, ya, yb, za, zb)
         @inbounds for j in eachindex(xvals)
             x = xvals[j]
-            fy(ξ) = (ya + (yb - ya) * (ξ - a) / (b - a)) * DPoint(element, 1.0, L, x, ξ / L, ep.E, ep.Ix)
+            fy(ξ) = (ya + (yb - ya) * (ξ - a) / (b - a)) * DPoint(element, 1.0, L, x, ξ / L, ep.E, ep.Iz)
             fz(ξ) = (za + (zb - za) * (ξ - a) / (b - a)) * DPoint(element, 1.0, L, x, ξ / L, ep.E, ep.Iy)
             mid = clamp(x, a, b)
             Dy[j] -= _gauss3_integral(fy, a, mid, z) + _gauss3_integral(fy, mid, b, z)
@@ -285,7 +285,7 @@ function accumulatedisp!(
         _, _, eAy, eBy, eAz, eBz, _ = _couple_ends(R, ep.Rv, mpos, ms, p, L, Φ, zc)
         _, _, bAy, bBy, bAz, bBz, _ = _couple_ends(R, ep.Rv, mpos, ms, p, L, (zero(Φ[1]), zero(Φ[2])), zc)
         @inbounds for j in eachindex(xvals)
-            Dy[j] += _end_moment_sag(eAy - bAy, eBy - bBy, xvals[j], L) / (ep.E * ep.Ix)
+            Dy[j] += _end_moment_sag(eAy - bAy, eBy - bBy, xvals[j], L) / (ep.E * ep.Iz)
             Dz[j] += _end_moment_sag(eAz - bAz, eBz - bBz, xvals[j], L) / (ep.E * ep.Iy)
         end
     end
@@ -297,7 +297,7 @@ function accumulatedisp!(
             sag!(a, b, -Δy * q, -Δy * q, -Δz * q, -Δz * q)
         else
             @inbounds for j in eachindex(xvals)
-                Dy[j] += Δy * DPoint(element, 1.0, L, xvals[j], a / L, ep.E, ep.Ix)
+                Dy[j] += Δy * DPoint(element, 1.0, L, xvals[j], a / L, ep.E, ep.Iz)
                 Dz[j] += Δz * DPoint(element, 1.0, L, xvals[j], a / L, ep.E, ep.Iy)
             end
         end

@@ -7,7 +7,7 @@ using Asap
 using ForwardDiff
 using Unitful
 
-const _SST_SEC = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-4u"m^4", 5e-5u"m^4", 2e-5u"m^4", 7850.0u"kg/m^3")
+const _SST_SEC = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 5e-5, J = 2e-5, ρ = 7850.0)
 const _SST_P = 4.0e3
 const _SST_NOHOLE = Vector{NTuple{2, Float64}}[]
 
@@ -18,8 +18,8 @@ function _sst_split(xy, types, ax; flip = Int[], holes = _SST_NOHOLE)
     ns = [Node([x, y, 3.0], :free) for (x, y) in xy]
     beams = Union{Nothing, Asap.FrameElement}[
         types[i] === :free ? nothing :
-        i in flip ? Element(ns[mod1(i + 1, m)], ns[i], _SST_SEC, Symbol(:e, i)) :
-                    Element(ns[i], ns[mod1(i + 1, m)], _SST_SEC, Symbol(:e, i)) for i in 1:m]
+        i in flip ? Element(ns[mod1(i + 1, m)], ns[i], _SST_SEC; id = Symbol(:e, i)) :
+                    Element(ns[i], ns[mod1(i + 1, m)], _SST_SEC; id = Symbol(:e, i)) for i in 1:m]
     return ns, beams, strip_split(xy, beams, ax, types, _SST_P; holes = holes)
 end
 

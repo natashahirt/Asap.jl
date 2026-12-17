@@ -1,7 +1,7 @@
 # =============================================================================
-# AsapUnitfulExt: the Quantity constructors of sections and materials (A-7 step 1),
-# nodes (A-7 step 2), elements, loads, springs, shells and seeds (A-7 step 3), and
-# shell meshing (A-7 step 4)
+# AsapUnitfulExt: the Quantity constructors of nodes (A-7 step 2), loads (A-7 step 3)
+# and shell meshing (A-7 step 4). Keyword inputs (Section, ShellSection, Spring, seeds)
+# take SI numbers only: the call site converts with a named unit.
 # =============================================================================
 # Each Quantity method converts to SI Float64 once. US inputs are checked against
 # hand SI values from the exact definitions below; a wrong dimension and a mixed
@@ -23,45 +23,32 @@
     kip = 1000 * lbf
     rtol = 1e-14
 
-    @testset "Section, US units" begin
-        s = Section(10.0u"inch^2", 29000.0e3u"psi", 11200.0e3u"psi", 100.0u"inch^4",
-                    50.0u"inch^4", 2.0u"inch^4", 490.0u"lb/ft^3";
-                    Ay = 5.0u"inch^2", Az = 3.0u"inch^2")
+    @testset "Section, ShellSection: keywords take SI numbers only" begin
+        # No Quantity method (units rule): a quantity in a keyword is refused loudly, and
+        # the call site converts with a named unit.
+        @test_throws TypeError Section(; A = 10.0u"inch^2", E = 29000.0e3u"psi", G = 11200.0e3u"psi",
+                                       Iz = 100.0u"inch^4", Iy = 50.0u"inch^4", J = 2.0u"inch^4",
+                                       ρ = 490.0u"lb/ft^3")
+        s = Section(; A = ustrip(u"m^2", 10.0u"inch^2"), E = ustrip(u"Pa", 29000.0e3u"psi"),
+                    G = ustrip(u"Pa", 11200.0e3u"psi"), Iz = ustrip(u"m^4", 100.0u"inch^4"),
+                    Iy = ustrip(u"m^4", 50.0u"inch^4"), J = ustrip(u"m^4", 2.0u"inch^4"),
+                    ρ = ustrip(u"kg/m^3", 490.0u"lb/ft^3"),
+                    Ay = ustrip(u"m^2", 5.0u"inch^2"), Az = ustrip(u"m^2", 3.0u"inch^2"))
         @test s.A ≈ 10 * inch^2 rtol = rtol
         @test s.E ≈ 29000 * ksi rtol = rtol
         @test s.G ≈ 11200 * ksi rtol = rtol
-        @test s.Ix ≈ 100 * inch^4 rtol = rtol
+        @test s.Iz ≈ 100 * inch^4 rtol = rtol
         @test s.Iy ≈ 50 * inch^4 rtol = rtol
         @test s.J ≈ 2 * inch^4 rtol = rtol
         @test s.ρ ≈ 490 * pcf rtol = rtol
         @test s.Ay ≈ 5 * inch^2 rtol = rtol
         @test s.Az ≈ 3 * inch^2 rtol = rtol
-        # The shear areas default to Inf (shear-rigid); given, they convert to m².
-        q = Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4", 7850.0u"kg/m^3")
+        # The shear areas default to Inf (shear-rigid).
+        q = Section(; A = 1, E = 1, G = 1, Iz = 1, Iy = 1, J = 1, ρ = 7850.0)
         @test q.Ay == Inf && q.Az == Inf && q.ρ == 7850.0
-        q = Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4", 7850.0u"kg/m^3";
-                    Ay = 3000.0u"mm^2", Az = 2000.0u"mm^2")
-        @test q.Ay ≈ 0.003 rtol = rtol
-        @test q.Az ≈ 0.002 rtol = rtol
         # The density has no default (audit model S4): a default of 1 kg/m³ made
         # the modal mass ~7850x too small without an error.
-        @test_throws MethodError Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4")
-        @test_throws MethodError Section(1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
-    end
-
-    @testset "Material, Section(mat, …), ShellSection" begin
-        m = Asap.Material(29000.0e3u"psi", 11200.0e3u"psi", 490.0u"lb/ft^3", 0.3)
-        @test m.E ≈ 29000 * ksi rtol = rtol
-        @test m.G ≈ 11200 * ksi rtol = rtol
-        @test m.ρ ≈ 490 * pcf rtol = rtol
-        @test m.ν == 0.3
-
-        sm = Section(m, 10.0u"inch^2", 100.0u"inch^4", 50.0u"inch^4", 2.0u"inch^4";
-                     Ay = 5.0u"inch^2", Az = 3.0u"inch^2")
-        @test sm.A ≈ 10 * inch^2 rtol = rtol
-        @test sm.Ix ≈ 100 * inch^4 rtol = rtol
-        @test sm.Ay ≈ 5 * inch^2 rtol = rtol
-        @test (sm.E, sm.G, sm.ρ) == (m.E, m.G, m.ρ)
+        @test_throws UndefKeywordError Section(; A = 1, E = 1, G = 1, Iz = 1, Iy = 1, J = 1)
 
         # ShellSection keywords take SI numbers only (units rule): convert at the call site.
         sh = ShellSection(; t = ustrip(u"m", 6.0u"inch"), E = ustrip(u"Pa", 4.0e3u"psi"), ν = 0.2, ρ = ustrip(u"kg/m^3", 150.0u"lb/ft^3"))
@@ -72,7 +59,7 @@
     end
 
     @testset "Node: position in m" begin
-        n = Node([12.5u"ft", 30.0u"inch", 4.0u"m"], :zfixed, :a)
+        n = Node([12.5u"ft", 30.0u"inch", 4.0u"m"], :zfixed; id = :a)
         @test n.position isa NTuple{3, Float64}
         @test n.position[1] ≈ 12.5 * ft rtol = rtol
         @test n.position[2] ≈ 30 * inch rtol = rtol
@@ -91,7 +78,7 @@
     n1 = Node([0.0, 0.0, 0.0], :fixed)
     n2 = Node([4.0, 0.0, 0.0], :free)
     n3 = Node([0.0, 3.0, 0.0], :free)
-    el = Element(n1, n2, Section(0.01, 2e11, 8e10, 1e-4, 1e-4, 2e-4, 7850.0))
+    el = Element(n1, n2, Section(; A = 0.01, E = 2e11, G = 8e10, Iz = 1e-4, Iy = 1e-4, J = 2e-4, ρ = 7850.0))
     shell = ShellTri3((n1, n2, n3), ShellSection(; t = 0.2, E = 3e10, ν = 0.2, ρ = 2400.0))
 
     @testset "Loads, US units" begin
@@ -136,10 +123,10 @@
         @test e.eccentricity[4] ≈ 2 * inch rtol = rtol
         @test e.eccentricity[3] ≈ ft rtol = rtol
         @test e.eccentricity[1] == 0.0 && e.eccentricity[2] == 0.0
-        s = Spring(n2, 100.0e3u"lbf/ft")
+        s = Spring(n2; kx = ustrip(u"N/m", 100.0e3u"lbf/ft"), ky = ustrip(u"N/m", 100.0e3u"lbf/ft"), kz = ustrip(u"N/m", 100.0e3u"lbf/ft"))
         @test s.stiffness[1:3] ≈ fill(100 * kip / ft, 3) rtol = rtol
         @test s.stiffness[4:6] == zeros(3)
-        s6 = Spring(n2, [1.0u"kN/m", 2.0u"kN/m", 3.0u"kN/m", 50.0e3u"lbf*ft/rad", 0.0u"N*m/rad", 1.0u"kN*m/rad"])
+        s6 = Spring(n2; kx = ustrip(u"N/m", 1.0u"kN/m"), ky = ustrip(u"N/m", 2.0u"kN/m"), kz = ustrip(u"N/m", 3.0u"kN/m"), krx = ustrip(u"N*m/rad", 50.0e3u"lbf*ft/rad"), krz = ustrip(u"N*m/rad", 1.0u"kN*m/rad"))
         @test s6.stiffness[1:3] == [1000.0, 2000.0, 3000.0]
         @test s6.stiffness[4] ≈ 50 * kip * ft rtol = rtol
         @test s6.stiffness[6] == 1000.0
@@ -150,13 +137,12 @@
         # ShellTri3 takes a ShellSection only: no thickness, material or Quantity forms.
         @test_throws MethodError ShellTri3((n1, n2, n3), 0.2, 3e10, 0.2)
         @test_throws MethodError ShellTri3((n1, n2, n3), 0.2u"m", 30u"GPa", 0.2)
-        @test_throws MethodError ShellTri3((n1, n2, n3), 0.15u"m", Asap.Material(2e11, 8e10, 7850.0, 0.3))
     end
 
     @testset "ParameterSeed: SI numbers only; US values converted at the call site" begin
         lla = LineLoad(el, [0.0, 0.0, -1000.0])
         ps = ParameterSeed(nodes = [n2 => (ustrip(u"m", 1.0u"inch"), 0.0, ustrip(u"m", 2.0u"ft"))],
-                           frames = [el => (; E = ustrip(u"Pa", 1.0e3u"psi"), Ix = ustrip(u"m^4", 1.0u"inch^4"),
+                           frames = [el => (; E = ustrip(u"Pa", 1.0e3u"psi"), Iz = ustrip(u"m^4", 1.0u"inch^4"),
                                               A = ustrip(u"m^2", 1.0u"inch^2"))],
                            shells = [shell => iso_seed(shell.section; dt = ustrip(u"m", 1.0u"mm"))],
                            loads = [lla => (0.0, 0.0, ustrip(u"N/m", 1.0e3u"lbf/ft"))])
@@ -173,25 +159,19 @@
     @testset "keywords and seeds take SI numbers only: a Quantity is refused" begin
         @test_throws ArgumentError Element(n1, n2, el.section; eccentricity = (0.0, 0.0, 1.0u"m", 0.0))
         @test_throws ArgumentError Element(n1, n2, el.section; eccentricity = (0.0, 0.0, 1.0u"s", 0.0))
-        @test_throws MethodError Spring(n2; kz = 1.0e6u"N/m")   # no keyword constructor
-        @test_throws MethodError Spring(n2; kz = 1.0e6)
+        @test_throws TypeError Spring(n2; kz = 1.0e6u"N/m")
+        @test Spring(n2; kz = 1.0e6).stiffness == [0.0, 0.0, 1.0e6, 0.0, 0.0, 0.0]
         @test_throws ArgumentError ParameterSeed(frames = [el => (; E = 1.0u"Pa")])
         @test_throws ArgumentError ParameterSeed(frames = [el => (; E = 1.0u"m")])
         @test_throws ArgumentError ParameterSeed(nodes = [n2 => (1.0u"m", 0.0u"m", 0.0u"m")])
         @test_throws ArgumentError ParameterSeed(shells = [shell => (; m = 1.0u"kg/m^2")])
         @test_throws ArgumentError ParameterSeed(shells = [shell => (; A = Matrix(shell.section.A) .* u"N/m")])
         @test_throws ArgumentError ParameterSeed(loads = [LineLoad(el, [0.0, 0.0, -1.0]) => [0.0, 0.0, 1.0]u"N/m"])
-        # Section shear areas are keywords of the Quantity method, Quantities there only.
-        @test_throws TypeError Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4", 7850.0u"kg/m^3"; Ay = 0.003)
+        @test_throws TypeError Section(; A = 1, E = 1, G = 1, Iz = 1, Iy = 1, J = 1, ρ = 7850.0,
+                                       Ay = 3000.0u"mm^2", Az = 3000.0u"mm^2")
     end
 
     @testset "wrong dimension throws" begin
-        @test_throws Unitful.DimensionError Section(1u"m^2", 1e3u"lbf", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4", 7850.0u"kg/m^3")
-        @test_throws Unitful.DimensionError Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4",
-                                                    77u"kN/m^3")
-        @test_throws Unitful.DimensionError Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4", 7850.0u"kg/m^3";
-                                                    Ay = 1u"m")
-        @test_throws Unitful.DimensionError Asap.Material(200u"GPa", 77u"GPa", 77u"kN/m^3", 0.3)
         @test_throws Unitful.DimensionError Node([1.0u"m", 2.0u"s", 0.0u"m"], :free)
         # a plain number promoted into a Quantity vector is dimensionless, not a length
         @test_throws Unitful.DimensionError Node([1.0u"ft", 2.0, 3.0], :free)
@@ -204,14 +184,9 @@
         @test_throws Unitful.DimensionError TributaryLoad(el, [0.0, 1.0], [1.0u"m^2", 1.0u"m^2"], 5.0u"kPa")
         @test_throws Unitful.DimensionError AreaLoad([shell], 5.0u"kN/m")
         @test_throws Unitful.DimensionError AreaLoad([shell], [0.0, 0.0, -5.0]u"kN")
-        @test_throws Unitful.DimensionError Spring(n2, 1.0u"kN")
     end
 
     @testset "mixed Quantity and plain arguments throw" begin
-        @test_throws MethodError Section(1.0, 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4", 7850.0u"kg/m^3")
-        @test_throws MethodError Section(1u"m^2", 2e11, 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4", 7850.0u"kg/m^3")
-        @test_throws MethodError Section(1u"m^2", 1u"Pa", 1u"Pa", 1u"m^4", 1u"m^4", 1u"m^4", 7850.0)
-        @test_throws MethodError Asap.Material(200e9, 77u"GPa", 7850u"kg/m^3", 0.3)
         @test_throws ArgumentError ShellSection(; t = 0.15u"m", E = 30e9, ν = 0.2, ρ = 0.0)   # SI numbers only
         @test_throws MethodError Node(Any[1.0u"m", 2.0, 3.0], :free)
         # A-7 step 3
@@ -220,7 +195,6 @@
         @test_throws MethodError TributaryLoad(el, [0.0, 1.0], [1.0u"m", 1.0u"m"], 5000.0)
         @test_throws MethodError TributaryLoad(el, [0.0, 1.0], [1.0, 1.0], 5.0u"kPa")
         @test_throws MethodError AreaLoad([shell], Any[0.0, 0.0, -5.0u"kPa"])
-        @test_throws MethodError Spring(n2, Any[1.0u"kN/m", 0.0, 0.0])
     end
 
     @testset "shell meshing (A-7 step 4): positional lengths in m, keywords SI only" begin

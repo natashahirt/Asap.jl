@@ -512,7 +512,7 @@ function remesh_region(
     tri_points = DT.get_points(tri)
     for i in eachindex(tri_points)
         haskey(node_map, i) && continue
-        node_map[i] = Node([tri_points[i][1], tri_points[i][2], z_val], :free, id)
+        node_map[i] = Node([tri_points[i][1], tri_points[i][2], z_val], :free; id)
     end
     loops = (pts, Vector{Tuple{Float64, Float64}}[])
     shells = _create_shells_from_tri(tri, node_map, section, id;

@@ -17,8 +17,8 @@ Models. All beams lie along global X and are restrained to bend in the XZ plane
 (free DOFs uz, θy; axial and out-of-plane DOFs fixed so that no axial or
 torsional mode interleaves with the bending modes). With Asap's default roll
 angle Ψ = π/2, a member along X has local y = global Z, so this bending uses
-Ix (K.jl: I3 = Ix with local v/θz). The sections use Ix ≠ Iy so that using the
-wrong inertia would move every frequency by √(Ix/Iy).
+Iz (K.jl: I3 = Iz with local v/θz). The sections use Iz ≠ Iy so that using the
+wrong inertia would move every frequency by √(Iz/Iy).
 
 Closed forms (Euler–Bernoulli beam, m̄ = ρA):
     ωₙ = (βₙL)² √(EI / (m̄ L⁴))
@@ -68,9 +68,9 @@ const _DX_IY = 4.0e-5    # m⁴ (deliberately different)
 const _DX_J = 1.0e-4     # m⁴
 const _DX_RTOL = 1e-9
 
-_dx_section(; E = _DX_E, ρ = _DX_ρ, A = _DX_A, Ix = _DX_IX, Iy = _DX_IY) =
-    Section(A * u"m^2", E * u"Pa", _DX_G * u"Pa", Ix * u"m^4", Iy * u"m^4", _DX_J * u"m^4",
-            ρ * u"kg/m^3")
+_dx_section(; E = _DX_E, ρ = _DX_ρ, A = _DX_A, Iz = _DX_IX, Iy = _DX_IY) =
+    Section(; A = A, E = E, G = _DX_G, Iz = Iz, Iy = Iy, J = _DX_J,
+            ρ = ustrip(u"kg/m^3", ρ * u"kg/m^3"))
 
 """Beam along X with `n` elements, bending in the XZ plane (uz, θy free).
 `bc` = :cant (x = 0 clamped) or :ss (uz fixed at both ends)."""
@@ -145,17 +145,17 @@ _dx_omegas(model, type, nm) = modal_analysis(model; n_modes = nm, mass_type = ty
         end
     end
 
-    @testset "Rayleigh SS beam: consistent rotary inertia, Ix = Iy" begin
+    @testset "Rayleigh SS beam: consistent rotary inertia, Iz = Iy" begin
         # Stocky beam (r/L = 0.05) so rotary inertia lowers mode 3 by ~9.5 %.
         Lr = 2.0
-        sec = _dx_section(Ix = 1.0e-4, Iy = 1.0e-4)
+        sec = _dx_section(Iz = 1.0e-4, Iy = 1.0e-4)
         k = (1:3) .* π ./ Lr
         ω_R = sqrt.(_DX_E * 1.0e-4 .* k .^ 4 ./ (_DX_ρ * _DX_A .+ _DX_ρ * 1.0e-4 .* k .^ 2))
         ω_EB = sqrt.(_DX_E * 1.0e-4 .* k .^ 4 ./ (_DX_ρ * _DX_A))
         @test ω_R[3] / ω_EB[3] < 0.95   # the reference really differs from Euler–Bernoulli
         errs = [(_dx_omegas(_dx_beam(n, Lr, :ss; sec), MASS_CONSISTENT, 3) ./ ω_R .- 1)
                 for n in meshes]
-        println("Rayleigh SS (MASS_CONSISTENT, Ix = Iy), ω_FE/ω_R − 1:")
+        println("Rayleigh SS (MASS_CONSISTENT, Iz = Iy), ω_FE/ω_R − 1:")
         for (n, e) in zip(meshes, errs)
             println("  n = ", lpad(n, 2), ": ", join(map(x -> string(round(x, sigdigits = 4)), e), "  "))
         end
@@ -167,19 +167,19 @@ _dx_omegas(model, type, nm) = modal_analysis(model; n_modes = nm, mass_type = ty
         end
     end
 
-    @testset "Rayleigh SS beam: rotary inertia uses the bending plane's I (Ix ≠ Iy)" begin
-        # Bending in XZ uses Ix for stiffness; the rotary inertia must be ρ·Ix too.
+    @testset "Rayleigh SS beam: rotary inertia uses the bending plane's I (Iz ≠ Iy)" begin
+        # Bending in XZ uses Iz for stiffness; the rotary inertia must be ρ·Iz too.
         Lr = 2.0
-        for (Ix, Iy) in ((1.0e-4, 2.5e-5), (2.5e-5, 1.0e-4))
-            sec = _dx_section(; Ix, Iy)
+        for (Iz, Iy) in ((1.0e-4, 2.5e-5), (2.5e-5, 1.0e-4))
+            sec = _dx_section(; Iz, Iy)
             k = (1:3) .* π ./ Lr
-            ω_R = sqrt.(_DX_E * Ix .* k .^ 4 ./ (_DX_ρ * _DX_A .+ _DX_ρ * Ix .* k .^ 2))
+            ω_R = sqrt.(_DX_E * Iz .* k .^ 4 ./ (_DX_ρ * _DX_A .+ _DX_ρ * Iz .* k .^ 2))
             model = _dx_beam(32, Lr, :ss; sec)
             e_lumped = _dx_omegas(model, MASS_LUMPED, 3) ./ ω_R .- 1
             e_cons = _dx_omegas(model, MASS_CONSISTENT, 3) ./ ω_R .- 1
-            println("Rayleigh SS n = 32, Ix = $Ix, Iy = $Iy: lumped ", round.(e_lumped, sigdigits = 3),
+            println("Rayleigh SS n = 32, Iz = $Iz, Iy = $Iy: lumped ", round.(e_lumped, sigdigits = 3),
                     "  consistent ", round.(e_cons, sigdigits = 3))
-            # MASS_LUMPED puts ρ·Ix·L/2 on θy for this plane: converges to ω_R.
+            # MASS_LUMPED puts ρ·Iz·L/2 on θy for this plane: converges to ω_R.
             @test all(abs.(e_lumped) .< 2e-4)
             # Regression: before the fix the consistent rotary terms used the other
             # plane's I and converged to the wrong limit (errors of 0.9-7.6 % here).
@@ -188,7 +188,7 @@ _dx_omegas(model, type, nm) = modal_analysis(model; n_modes = nm, mass_type = ty
     end
 
     @testset "Consistent rotary inertia: each plane uses its own I (K.jl pairing)" begin
-        # K.jl pairs I3 = Ix with v/θz (DOFs 2,6,8,12) and I2 = Iy with w/θy
+        # K.jl pairs I3 = Iz with v/θz (DOFs 2,6,8,12) and I2 = Iy with w/θy
         # (DOFs 3,5,9,11). The rotary part of the consistent mass is
         # ρI/(30L)·[36 3L −36 3L; 3L 4L² −3L −L²; −36 −3L 36 −3L; 3L −L² −3L 4L²]
         # in the v/θz plane (ρI·∫N'ᵢN'ⱼ dx over the cubic-Hermite slopes), with the
@@ -209,7 +209,7 @@ _dx_omegas(model, type, nm) = modal_analysis(model; n_modes = nm, mass_type = ty
 
     @testset "Lumped mass (with rotary inertia): convergence to the Rayleigh SS beam" begin
         Lr = 2.0
-        sec = _dx_section(Ix = 1.0e-4, Iy = 1.0e-4)
+        sec = _dx_section(Iz = 1.0e-4, Iy = 1.0e-4)
         k = (1:3) .* π ./ Lr
         ω_R = sqrt.(_DX_E * 1.0e-4 .* k .^ 4 ./ (_DX_ρ * _DX_A .+ _DX_ρ * 1.0e-4 .* k .^ 2))
         errs = [(_dx_omegas(_dx_beam(n, Lr, :ss; sec), MASS_LUMPED, 3) ./ ω_R .- 1)
@@ -262,7 +262,7 @@ end
 Each member has `n` elements. Free DOFs ux, uz, θy; bases clamped. Returns
 (model, nodes). Optional `loads(nodes)` returns the load list."""
 function _dx_portal(n; W = 6.0, h = 4.0, loads = nodes -> NodeForce[],
-                    sec_col = _dx_section(), sec_beam = _dx_section(Ix = 2.0e-4, Iy = 5.0e-5))
+                    sec_col = _dx_section(), sec_beam = _dx_section(Iz = 2.0e-4, Iy = 5.0e-5))
     inpl = [true, false, true, false, true, false]
     pt(x, z) = [x * u"m", 0.0u"m", z * u"m"]
     left = [Node(pt(0.0, i * h / n), i == 0 ? fill(false, 6) : copy(inpl)) for i in 0:n]

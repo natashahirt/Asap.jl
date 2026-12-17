@@ -43,7 +43,7 @@ const _RG_E = 200e9   # Pa
 
 function _rg_braced()
     L, Lh, Av, Ah, P = 3.0, 2.0, 0.01, 2.0e-4, 1.0e5          # m, m, m², m², N
-    s(A) = Section(A, _RG_E, 80e9, 1e-6, 1e-6, 1e-6, 7850.0)
+    s(A) = Section(; A = A, E = _RG_E, G = 80e9, Iz = 1e-6, Iy = 1e-6, J = 1e-6, ρ = 7850.0)
     base = Node([0.0, 0.0, 0.0], :fixed)
     top = Node([0.0, 0.0, L], [true, false, true, false, false, false])
     anchor = Node([Lh, 0.0, L], :fixed)
@@ -58,8 +58,8 @@ function _rg_hanger(release)
     e2 = Node([Lb, 0.0, 0.0], [false, false, false, false, true, true])
     mid = Node([Lb / 2, 0.0, 0.0], :free)
     anc = Node([Lb / 2, 0.0, Lr], :fixed)
-    bm = Section(0.01, _RG_E, 80e9, 2e-4, Iweak, 1e-6, 7850.0)
-    rod = Section(Arod, _RG_E, 80e9, 1e-9, 1e-9, 2e-9, 7850.0)
+    bm = Section(; A = 0.01, E = _RG_E, G = 80e9, Iz = 2e-4, Iy = Iweak, J = 1e-6, ρ = 7850.0)
+    rod = Section(; A = Arod, E = _RG_E, G = 80e9, Iz = 1e-9, Iy = 1e-9, J = 2e-9, ρ = 7850.0)
     els = [Element(e1, mid, bm), Element(mid, e2, bm), Element(mid, anc, rod; release = release)]
     m = Model([e1, e2, mid, anc], els, [NodeForce(mid, [0.0, H, -Q])])
     return m, mid, (; Lb, Lr, Iweak, H)
@@ -153,7 +153,7 @@ end
     end
 
     E, I_, A = 200e9, 2e-6, 0.01
-    sec = Section(A, E, 80e9, I_, I_, 1e-6, 7850.0)
+    sec = Section(; A = A, E = E, G = 80e9, Iz = I_, Iy = I_, J = 1e-6, ρ = 7850.0)
     @testset "one element, θ₁ only: λ = 15 EI / (L² P) (the cubic form gave 22.5)" begin
         H, P = 4.0, 1.0e5
         a = Node([0.0, 0.0, 0.0], [false, false, false, false, true, false])   # θ_Y free
