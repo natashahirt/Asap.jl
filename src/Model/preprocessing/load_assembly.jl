@@ -163,15 +163,27 @@ end
 """
     populate_load!(P::Vector{Float64}, load::AreaLoad)
 
-Populate an external load vector with area load contributions.
+Populate an external load vector with area load contributions: the forces of
+[`nodal_forces`](@ref), added in the same order with the same arithmetic, written straight
+into `P` (no per-shell vectors).
 """
-function populate_load!(P::Vector{Float64}, load::AreaLoad)
-    for (node, fvec) in nodal_forces(load)
-        gid = node.globalID
-        @inbounds for k in 1:3
-            P[gid[k]] += fvec[k]
+populate_load!(P::Vector{Float64}, load::AreaLoad) =
+    _add_area_load!(P, load.shells, load.pressure, load.direction)
+
+# Function barrier: `AreaLoad.shells` has an abstract element type.
+function _add_area_load!(P::Vector{Float64}, shells::AbstractVector, pressure::Float64,
+                         d::NTuple{3, Float64})
+    for shell in shells
+        f = _shell_pressure_per_node(pressure, shell.area, length(shell.nodes))
+        F = (f * d[1], f * d[2], f * d[3])
+        for node in shell.nodes
+            gid = node.globalID
+            @inbounds for k in 1:3
+                P[gid[k]] += F[k]
+            end
         end
     end
+    return nothing
 end
 
 # =============================================================================
