@@ -174,13 +174,13 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
         solve!(m)
         f = m._factor
         basis = [m.loads]
-        sp.stiffness[3] = 2.0e5
+        sp.stiffness = _with(sp.stiffness, 3, 2.0e5)
         @test_throws ArgumentError solve!(m)
         @test_throws ArgumentError refactor!(f, m)
         @test_throws ArgumentError load_matrix(m, f, basis)
-        sp.stiffness[3] = 1.0e5                          # back to the recorded value
+        sp.stiffness = _with(sp.stiffness, 3, 1.0e5)                          # back to the recorded value
         @test load_matrix(m, f, basis) isa Matrix{Float64}
-        sp.stiffness[3] = 2.0e5
+        sp.stiffness = _with(sp.stiffness, 3, 2.0e5)
         update!(m)                                       # S now holds 2e5
         refactor!(f, m)
         u = full_displacements(f, solve(f, load_matrix(m, f, basis)))[:, 1]

@@ -13,6 +13,7 @@ include("test_helpers.jl")
     include("test_no_bare_ustrip.jl")
     # Core functionality
     include("core.jl")
+    include("edit_log/test_edit_log.jl")      # proposal 0060: edit tracking
     
     # =========================================================================
     # Elements

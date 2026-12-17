@@ -171,12 +171,12 @@ end
         @test occursin(":n7", m) && occursin(":fixd", m) && occursin("pinned", m)
         n = Node([1.0, 2.0, 3.0], :pinned; id = :n8)
         @test_throws ArgumentError fixnode!(n, :fixd)
-        @test n.dof == [false, false, false, true, true, true]     # unchanged by the throw
+        @test n.dof == (false, false, false, true, true, true)     # unchanged by the throw
         fixnode!(n, :free)
-        @test n.dof == fill(true, 6)
+        @test n.dof == ntuple(_ -> true, 6)
         # Each node gets its own DOF vector, not the shared table entry.
         a, b = Node([0.0, 0.0, 0.0], :fixed), Node([1.0, 0.0, 0.0], :fixed)
-        a.dof[1] = true
+        a.dof = _with(a.dof, 1, true)
         @test b.dof[1] == false && Asap.fixDict[:fixed][1] == false
     end
 
@@ -244,7 +244,7 @@ end
             update!(m; values_only = true)
             r = _a_refactor_matches(f, m)
             @test r.inplace && r.same
-            m.springs[1].stiffness[3] *= 4
+            m.springs[1].stiffness = _with(m.springs[1].stiffness, 3, 4 * m.springs[1].stiffness[3])
             update!(m; values_only = true)
             r = _a_refactor_matches(f, m)
             @test r.inplace && r.same
@@ -257,7 +257,7 @@ end
             update!(p; geometry = true)
             r = _a_refactor_matches(f, p)
             @test r.inplace && r.same
-            p.springs[1].stiffness[3] = 3e7
+            p.springs[1].stiffness = _with(p.springs[1].stiffness, 3, 3e7)
             update!(p; values_only = true)
             r = _a_refactor_matches(f, p)
             @test r.inplace && r.same

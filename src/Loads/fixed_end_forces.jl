@@ -76,7 +76,7 @@ Equivalent fixed end forces for a point load.
 """
 q_local(load::PointLoad) = _q_local_point(load.element.length, load.element.LCS,
                                           load.element.R[1:3, 1:3],
-                                          load.value, load.position)
+                                          collect(load.value), load.position)
 
 """
     _q_local_udl(L, LCS, R3, w)
@@ -118,7 +118,7 @@ Equivalent fixed end forces for a line load
 """
 q_local(load::LineLoad) = _q_local_udl(load.element.length, load.element.LCS,
                                        load.element.R[1:3, 1:3],
-                                       load.value)
+                                       collect(load.value))
 
 """
     _shear_params(E, G, Iz, Iy, Ay, Az, L) -> (Φy, Φz)
@@ -324,8 +324,9 @@ Equivalent fixed end forces for a piecewise-linear tributary load.
 """
 q_local(load::TributaryLoad) = _q_local_trib(load.element.length,
                                              view(load.element.R, 1:3, 1:3),
-                                             load.positions, intensities(load), load.direction,
-                                             load.moment_positions, load.moments, load.pressure)
+                                             parent(load.positions), intensities(load), load.direction,
+                                             parent(load.moment_positions), parent(load.moments),
+                                             load.pressure)
 
 # -----------------------------------------------------------------------------
 # Distributed moment of a TributaryLoad (A-47 3b-5)
@@ -489,7 +490,7 @@ function _couple_total(R3, mpos, moments, p, L)
 end
 _couple_total(::Union{LineLoad, PointLoad}) = (0.0, 0.0)
 _couple_total(load::TributaryLoad) =
-    _couple_total(view(load.element.R, 1:3, 1:3), load.moment_positions, load.moments,
+    _couple_total(view(load.element.R, 1:3, 1:3), parent(load.moment_positions), parent(load.moments),
                   load.pressure, load.element.length)
 
 """

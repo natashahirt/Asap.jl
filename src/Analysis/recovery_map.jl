@@ -655,7 +655,7 @@ function _cut_load_terms!(C::Matrix{Float64}, model::Model, rows::AbstractVector
         load isa AreaLoad || continue
         for (r, row) in enumerate(rows)
             row.quantity === :cut || continue
-            C[r, j] -= _cut_area_load(load, load.shells, row.k, model, cuts[row.target], cutfr[row.target])::Float64
+            C[r, j] -= _cut_area_load(load, parent(load.shells), row.k, model, cuts[row.target], cutfr[row.target])::Float64
         end
     end
     (!isempty(cutlinks) && any(row -> row.quantity === :cut && !isempty(cutlinks[row.target]), rows)) || return C

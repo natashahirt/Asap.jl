@@ -137,7 +137,7 @@ _fp_slab(m, X) = Dict((round(n.position[1]; digits = 9), round(n.position[2]; di
         ΔK = zeros(6, 6); ΔK[4, 4] = ΔK[5, 5] = k2 - _FP_K
         Xc = changed_solve(f1, mm, [ElementChange(sp, ΔK)], F)
         # The spring edited, the stiffness updated in place, refactored.
-        sp.stiffness[4:5] .= k2
+        sp.stiffness = _with(sp.stiffness, 4:5, k2)
         update!(mm; values_only = true)
         obj = f1.factor
         refactor!(f1, mm)
@@ -187,7 +187,7 @@ _fp_slab(m, X) = Dict((round(n.position[1]; digits = 9), round(n.position[2]; di
         old = footprint_links(shells, col, _fp_outline())
         f = factor_stiffness(m; links = old)
         # The resize: the spring takes the grown column's 4EI/L ...
-        sp.stiffness .= k2
+        sp.stiffness = k2
         update!(m; values_only = true)
         # ... stale: the first build's links, refactored.
         refactor!(f, m)

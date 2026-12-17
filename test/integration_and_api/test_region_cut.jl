@@ -362,7 +362,7 @@ end
             @test maximum(abs, Dh .- Rh) <= _RC_TOL * maximum(abs, Rh)
             # A K_G from another solved state: the model re-solved under 1.5× the prestress.
             for l in mp.loads
-                l.value .*= 1.5
+                l.value = l.value .* 1.5
             end
             update!(mp; loads_only = true)
             solve!(mp)

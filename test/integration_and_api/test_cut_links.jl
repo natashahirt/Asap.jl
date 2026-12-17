@@ -331,7 +331,7 @@ end
                 Redge = sum(r[n.globalID[3]] for n in m.nodes if !n.dof[3] && n !== col)
                 Rcol = -(Wz + Redge)
                 θ = X[col.globalID[4:6], j]
-                kθ = m.springs[1].stiffness[4:6]
+                kθ = collect(m.springs[1].stiffness[4:6])
                 expect = -(Wfp .+ _cl_about(inner, col.position, [0.0, 0.0, Rcol], -kθ .* θ))
                 @test maximum(abs, D[1:3, j] .- expect) <= _CL_TOL * maximum(abs, expect)
                 @test maximum(abs, D[1:3, j] .+ D[4:6, j]) <= _CL_TOL * maximum(abs, expect)

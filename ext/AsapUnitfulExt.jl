@@ -25,7 +25,7 @@ using Unitful: Quantity, @u_str, ustrip
 
 _position_m(position::AbstractVector{<:Quantity}) = [ustrip(u"m", p) for p in position]
 
-Asap.Node(position::AbstractVector{<:Quantity}, dofs::Vector{Bool}; id::Symbol = :node) =
+Asap.Node(position::AbstractVector{<:Quantity}, dofs::Union{AbstractVector, Tuple}; id::Symbol = :node) =
     Asap.Node(_position_m(position), dofs; id)
 
 Asap.Node(position::AbstractVector{<:Quantity}, fixity::Symbol; id::Symbol = :node) =

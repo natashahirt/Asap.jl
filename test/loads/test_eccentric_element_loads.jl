@@ -42,12 +42,12 @@ function _el_offset(el)
 end
 
 """A copy of `load` on element `el`."""
-_el_reload(l::LineLoad, el) = LineLoad(el, copy(l.value))
-_el_reload(l::PointLoad, el) = PointLoad(el, l.position, copy(l.value))
+_el_reload(l::LineLoad, el) = LineLoad(el, collect(l.value))
+_el_reload(l::PointLoad, el) = PointLoad(el, l.position, collect(l.value))
 _el_reload(l::TributaryLoad, el) = TributaryLoad(el, copy(l.positions), copy(l.widths), l.pressure, l.direction;
                                                   moment_positions = copy(l.moment_positions), moments = copy(l.moments))
-_el_reload(l::NodeForce, _) = NodeForce(l.node, copy(l.value))
-_el_reload(l::NodeMoment, _) = NodeMoment(l.node, copy(l.value))
+_el_reload(l::NodeForce, _) = NodeForce(l.node, collect(l.value))
+_el_reload(l::NodeMoment, _) = NodeMoment(l.node, collect(l.value))
 
 """
     _el_explicit(nodes, elements, loads) -> (model, links, beams)
@@ -95,13 +95,13 @@ function _el_resultant(l::Asap.ElementLoad)
     L = norm(xv); xhat = xv ./ L
     p(s) = xs .+ s .* xhat
     if l isa PointLoad
-        F = copy(l.value)
+        F = collect(l.value)
         return F, cross(p(l.position * L), F)
     end
     # Distributed: intensity vector w(s), piecewise linear; Simpson per segment is exact
     # for the force (linear) and the moment (quadratic) integrands.
     if l isa LineLoad
-        brk = [0.0, 1.0]; wv = (s -> l.value)
+        brk = [0.0, 1.0]; wv = (s -> collect(l.value))
     elseif l isa TributaryLoad
         brk = l.positions
         wv = function (s)
@@ -124,8 +124,8 @@ function _el_resultant(l::Asap.ElementLoad)
     end
     return F, M
 end
-_el_resultant(l::NodeForce) = (copy(l.value), cross(collect(l.node.position), l.value))
-_el_resultant(l::NodeMoment) = (zeros(3), copy(l.value))
+_el_resultant(l::NodeForce) = (collect(l.value), cross(collect(l.node.position), collect(l.value)))
+_el_resultant(l::NodeMoment) = (zeros(3), collect(l.value))
 
 """Global statics of a solved eccentric model: (force residual, moment residual, scales)."""
 function _el_statics(model, loads)
@@ -297,19 +297,15 @@ end
                 ex
             end
             @test err isa ArgumentError && occursin("axially_offset", sprint(showerror, err))
-            # Set on the field afterwards: the stiffness refuses it too, with or without
-            # member loads (it used to assemble and solve with nodal loads only).
-            for mk in (el -> LineLoad(el, [0.0, 0.0, -1.0e3]), _ -> NodeForce(b, [0.0, 0.0, -1.0e3]))
-                el = Element(a, b, _EL_SEC; id = :axially_offset)
-                el.eccentricity = ecc
-                m = Model([a, b], [el], Asap.AbstractLoad[mk(el)])
-                err = try
-                    solve!(m); nothing
-                catch ex
-                    ex
-                end
-                @test err isa ArgumentError && occursin("axially_offset", sprint(showerror, err))
+            # Assigned on the field afterwards: refused by the assignment (0060), naming
+            # the element (it used to be refused only by the stiffness at the solve).
+            el = Element(a, b, _EL_SEC; id = :axially_offset)
+            err = try
+                el.eccentricity = ecc; nothing
+            catch ex
+                ex
             end
+            @test err isa ArgumentError && occursin("axially_offset", sprint(showerror, err))
         end
     end
 
@@ -467,9 +463,8 @@ end
         a = _el_node([0.0, 0, 0], :fixed); b = _el_node([4.0, 0, 0])
         el = Element(a, b, _EL_SEC; id = :axially_offset, eccentricity = (0.0, 0.0, 0.0, 0.2))
         m = Model([a, b], [el], Asap.AbstractLoad[LineLoad(el, [0.0, 0.0, -1.0e3])]); solve!(m)
-        el.eccentricity = (0.1, 0.0, 0.0, 0.2)
-        err = try
-            check_equilibrium(m); nothing
+        err = try                 # 0060: refused at the assignment, not at the check
+            el.eccentricity = (0.1, 0.0, 0.0, 0.2); nothing
         catch ex
             ex
         end

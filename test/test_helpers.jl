@@ -65,7 +65,7 @@ fixed at every node; every frame element's roll Ψ = 0), for the 2-D test models
 `planarize!` was a test-only helper and was deleted in review step 2a (D7).
 """
 function planarize_xy!(model)
-    foreach(n -> n.dof[[3, 4, 5]] .= false, model.nodes)
+    foreach(n -> n.dof = _with(n.dof, [3, 4, 5], false), model.nodes)
     foreach(el -> el.Ψ = 0.0, model.frame_elements)
     return model
 end
@@ -130,4 +130,13 @@ function own_axes(nodes)
     p = [collect(Float64, nd.position) for nd in nodes]
     x = p[2] - p[1]
     return (; material_axis = Tuple(x), reference_normal = Tuple(cross(x, p[3] - p[1])))
+end
+
+"""`t` with entries `idx` replaced by `v` (one value, or one per index): the whole-field
+form of an in-place write into a tuple input field (`node.dof`, `spring.stiffness`),
+which proposal 0060 makes immutable, e.g. `n.dof = _with(n.dof, 1:3, false)`."""
+function _with(t::Tuple, idx, v)
+    ix = collect(idx)
+    vals = v isa Union{AbstractVector, Tuple} ? v : fill(v, length(ix))
+    return ntuple(i -> (j = findfirst(==(i), ix); j === nothing ? t[i] : vals[j]), length(t))
 end

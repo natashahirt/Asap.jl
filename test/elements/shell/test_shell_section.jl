@@ -311,10 +311,10 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
             nx, ny = round(Int, 1.5n), n
             grid = [Node([a * (i - 1) / nx, b * (j - 1) / ny, 0.0], :free) for i in 1:nx + 1, j in 1:ny + 1]
             for i in 1:nx + 1, j in 1:ny + 1
-                (i in (1, nx + 1) || j in (1, ny + 1)) && (grid[i, j].dof[3] = false)
+                (i in (1, nx + 1) || j in (1, ny + 1)) && (grid[i, j].dof = _with(grid[i, j].dof, 3, false))
             end
-            grid[1, 1].dof[1:2] .= false
-            grid[end, 1].dof[2] = false
+            grid[1, 1].dof = _with(grid[1, 1].dof, 1:2, false)
+            grid[end, 1].dof = _with(grid[end, 1].dof, 2, false)
             shells = ShellTri3[]
             for i in 1:nx, j in 1:ny
                 q = (grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1])

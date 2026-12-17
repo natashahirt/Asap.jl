@@ -194,7 +194,7 @@ end
                            target_edge_length = h, refinement_edge_length = refine,
                            refinement_targets = targets)
             for nd in get_nodes(shells)
-                on_wall(nd) && (nd.dof .= [false, false, false, true, false, true])
+                on_wall(nd) && (nd.dof = [false, false, false, true, false, true])
             end
             _, R_wall, _ = wall_reaction_fraction(shells)
             return 2R_wall / (q * 48.0)
@@ -216,7 +216,7 @@ end
             # Fixity from the mesher (ported from the deleted interior-supports
             # test): pinned outer edges, every other node free until the caller
             # sets the wall supports.
-            @test all(nd.dof == [false, false, false, true, true, true] for nd in get_nodes(shells) if on_edge(nd))
+            @test all(nd.dof == (false, false, false, true, true, true) for nd in get_nodes(shells) if on_edge(nd))
             @test all(all(nd.dof) for nd in get_nodes(shells) if !on_edge(nd))
 
             # (a) nodes at both ends, no gap longer than the local edge length, and
@@ -226,7 +226,7 @@ end
             # (c) supports on the line nodes; reactions carry the whole load, the
             # line does not deflect, and the wall share matches the reference
             for nd in wall
-                nd.dof[1:3] .= false
+                nd.dof = _with(nd.dof, 1:3, false)
             end
             R, R_wall, nodes = wall_reaction_fraction(shells)
             @test R ≈ q * 48.0 rtol = 1e-9

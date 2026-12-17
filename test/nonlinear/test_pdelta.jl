@@ -26,13 +26,15 @@ using LinearAlgebra: norm
         # Column section
         col_section = Section(;
             A = 0.015, E = ustrip(u"Pa", E), G = ustrip(u"Pa", G),
-            Iz = 3e-4, Iy = 1e-4, J = 5e-6, ρ = 7850.0
+            Iz = 3e-4, Iy = 1e-4, J = 5e-6
+, ρ = 7850.0
         )
         
         # Beam section (larger)
         beam_section = Section(;
             A = 0.02, E = ustrip(u"Pa", E), G = ustrip(u"Pa", G),
-            Iz = 5e-4, Iy = 2e-4, J = 8e-6, ρ = 7850.0
+            Iz = 5e-4, Iy = 2e-4, J = 8e-6
+, ρ = 7850.0
         )
         
         # Nodes: 2 stories, single bay
@@ -113,7 +115,8 @@ using LinearAlgebra: norm
         # Moderately slender section
         section = Section(;
             A = 0.01, E = ustrip(u"Pa", E), G = ustrip(u"Pa", G),
-            Iz = 1e-4, Iy = 1e-4, J = 1e-5, ρ = 7850.0
+            Iz = 1e-4, Iy = 1e-4, J = 1e-5
+, ρ = 7850.0
         )
         
         nodes = [

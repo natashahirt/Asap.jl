@@ -397,14 +397,12 @@ function Shell(
     )
 end
 
-"""Set `material_axis` and `reference_normal` (the `ShellTri3` keywords, checked the same
-way) on every shell of a new mesh; returns `shells`."""
+"""Set `material_axis` and `reference_normal` (the `ShellTri3` keywords; the assignment
+checks them the same way) on every shell of a new mesh; returns `shells`."""
 function _set_orientation!(shells::Vector{ShellTri3}, material_axis, reference_normal)
-    axis = material_axis === nothing ? (0.0, 0.0, 0.0) : _direction3(material_axis, "material_axis")
-    ref = _direction3(reference_normal, "reference_normal")
     for sh in shells
-        sh.material_axis = axis
-        sh.reference_normal = ref
+        sh.material_axis = material_axis
+        sh.reference_normal = reference_normal
     end
     return shells
 end

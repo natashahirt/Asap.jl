@@ -205,7 +205,7 @@ end
     # cuts the footprint's triangles.
     @test_throws "crosses the outline" footprint_links(shells, col, _zm_rect(0.4, 0.4))
     # The same moved mesh assembled and factored from scratch, with the same links.
-    copies = [Node(collect(n.position), copy(n.dof)) for n in m.nodes]
+    copies = [Node(collect(n.position), n.dof) for n in m.nodes]
     at = IdDict(n => copies[i] for (i, n) in enumerate(m.nodes))
     sh2 = [ShellTri3((at[s.nodes[1]], at[s.nodes[2]], at[s.nodes[3]]), s.section) for s in shells]
     m2 = Model(copies, sh2, AbstractLoad[]); process!(m2)

@@ -325,7 +325,7 @@ end
         sp = Spring(m.nodes[3]; kz = 1.0e5)
         add_springs!(m, sp)
         refactor!(f, m)
-        sp.stiffness[3] = 2.0e5                          # edited in place (A-41(g))
+        sp.stiffness = _with(sp.stiffness, 3, 2.0e5)                          # edited in place (A-41(g))
         @test throws(m, f)
 
         m, f = fresh()

@@ -233,11 +233,8 @@ end
         process!(m)
         f = factor_stiffness(m)
         @test recovery_map(m, f, [RecoveryRow(:u, 2, 3, 0.0)], [m.loads]) isa RecoveryMap
-        # Set on the field after the factor: the factor-state check refuses every row.
-        el.eccentricity = (0.1, 0.0, 0.0, 0.0)
-        for (q, k) in ((:Mz, 0), (:deflection, 3), (:u, 3))
-            @test_throws ArgumentError recovery_map(m, f, [RecoveryRow(q, q === :u ? 2 : 1, k, 0.5)], [m.loads])
-        end
+        # 0060: the assignment refuses it, so the field never holds one.
+        @test_throws ArgumentError (el.eccentricity = (0.1, 0.0, 0.0, 0.0))
     end
 
     @testset "closed form: fixed-fixed beam under UDL (AISC Table 3-23, case 15)" begin
@@ -309,11 +306,11 @@ end
     @testset ":spring_force after an in-place stiffness edit is -stiffness[k]·u (A-41(g))" begin
         m = _rm_frame(:fixedfixed, :line)
         s = m.springs[1]
-        s.stiffness .= [8e6, 1e6, 2e6, 4e5, 1e5, 6e5]    # every component changed
+        s.stiffness = [8e6, 1e6, 2e6, 4e5, 1e5, 6e5]    # every component changed
         update!(m)
         rows = [RecoveryRow(:spring_force, 1, k, 0.0) for k in 1:6]
         _, _, _, D, X = _rm_demands(m, rows)
-        @test D[:, 1] == -s.stiffness .* X[s.globalID, 1]
+        @test D[:, 1] == .-s.stiffness .* X[s.globalID, 1]
         solve!(m)                                        # equilibrium reads `stiffness` too
         assert_equilibrium(m)
         @test X[:, 1] ≈ m.u rtol = 1e-12
@@ -639,10 +636,10 @@ end
         wts = [1.2, 1.6, 0.9]
         rows = _rm_rows(m)
         D3 = _rm_demands(m, rows; basis = basis)[4]
-        scaled(l, s) = l isa NodeForce ? NodeForce(l.node, s .* l.value) :
-                       l isa LineLoad ? LineLoad(l.element, s .* l.value) :
-                       l isa PointLoad ? PointLoad(l.element, l.position, s .* l.value) :
-                       TributaryLoad(l.element, l.positions, l.widths, s * l.pressure, l.direction)
+        scaled(l, s) = l isa NodeForce ? NodeForce(l.node, collect(s .* l.value)) :
+                       l isa LineLoad ? LineLoad(l.element, collect(s .* l.value)) :
+                       l isa PointLoad ? PointLoad(l.element, l.position, collect(s .* l.value)) :
+                       TributaryLoad(l.element, collect(l.positions), collect(l.widths), s * l.pressure, l.direction)
         combined = AbstractLoad[scaled(l, wts[j]) for j in 1:3 for l in basis[j]]
         D1 = _rm_demands(m, rows; basis = [combined])[4]
         @test maximum(abs.(D3 * wts .- D1[:, 1])) <= 1e-12 * maximum(abs, D1)

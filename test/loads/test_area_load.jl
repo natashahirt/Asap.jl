@@ -78,8 +78,8 @@ using LinearAlgebra
         # The pinned columns give the slab no stiffness in its own plane (a mechanism,
         # A-10): hold it there at nc (ux, uy) and n4 (uy). The load is vertical, so these
         # holds carry nothing.
-        nc.dof[1:2] .= false
-        n4.dof[2] = false
+        nc.dof = _with(nc.dof, 1:2, false)
+        n4.dof = _with(n4.dof, 2, false)
         Asap.process!(model)
         Asap.solve!(model)
         assert_equilibrium(model)

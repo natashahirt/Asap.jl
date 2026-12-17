@@ -188,7 +188,7 @@ function strip_split_tangent(split::TributarySplit, outline::Vector{NTuple{2, Fl
     end
     for (k, (n, F, C)) in enumerate(zones)
         lF, lC = split.node_loads[2k - 1], split.node_loads[2k]
-        (lF.node === n && lC.node === n && isequal(lF.value, val(F)) && isequal(lC.value, val(C))) || mismatch()
+        (lF.node === n && lC.node === n && isequal(lF.value, Tuple(val(F))) && isequal(lC.value, Tuple(val(C)))) || mismatch()
         push!(seeds, lF => part(F), lC => part(C))
     end
     return seeds

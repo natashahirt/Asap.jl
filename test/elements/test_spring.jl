@@ -19,16 +19,16 @@ using LinearAlgebra
         
         # Single scalar stiffness (applies to all translational DOFs)
         s1 = Spring(n; kx = 1000.0, ky = 1000.0, kz = 1000.0)
-        @test s1.stiffness[1:3] ≈ [1000.0, 1000.0, 1000.0]
-        @test s1.stiffness[4:6] ≈ [0.0, 0.0, 0.0]
+        @test collect(s1.stiffness[1:3]) ≈ [1000.0, 1000.0, 1000.0]
+        @test collect(s1.stiffness[4:6]) ≈ [0.0, 0.0, 0.0]
         @test s1.id == :spring
         
         # 3-element vector (translational only)
         s2 = Spring(n; kx = 100.0, ky = 200.0, kz = 300.0)
-        @test s2.stiffness[1:3] ≈ [100.0, 200.0, 300.0]
-        @test s2.stiffness[4:6] ≈ [0.0, 0.0, 0.0]
+        @test collect(s2.stiffness[1:3]) ≈ [100.0, 200.0, 300.0]
+        @test collect(s2.stiffness[4:6]) ≈ [0.0, 0.0, 0.0]
         sp6 = Spring(n; kx = 1.0, ky = 2.0, kz = 3.0, krx = 4.0, kry = 5.0, krz = 6.0, id = :six)
-        @test sp6.stiffness == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] && sp6.id === :six
+        @test sp6.stiffness == (1.0, 2.0, 3.0, 4.0, 5.0, 6.0) && sp6.id === :six
         # keyword-only: the positional (mixed-unit) stiffness vector is gone
         @test_throws MethodError Spring(n, [1.0, 2.0, 3.0])
 
@@ -45,16 +45,16 @@ using LinearAlgebra
         
         # Dimensionless (assumes SI)
         s5 = Spring(n; kx = 1e6, ky = 1e6, kz = 1e6)
-        @test s5.stiffness[1:3] ≈ [1e6, 1e6, 1e6]
+        @test collect(s5.stiffness[1:3]) ≈ [1e6, 1e6, 1e6]
     end
     
     @testset "Spring Accessors" begin
         n = Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
         s = Spring(n; kx = 100.0, ky = 200.0, kz = 300.0, krx = 10.0, kry = 20.0, krz = 30.0)
         
-        @test spring_stiffness(s) ≈ [100.0, 200.0, 300.0, 10.0, 20.0, 30.0]
-        @test translational_stiffness(s) ≈ [100.0, 200.0, 300.0]
-        @test rotational_stiffness(s) ≈ [10.0, 20.0, 30.0]
+        @test collect(spring_stiffness(s)) ≈ [100.0, 200.0, 300.0, 10.0, 20.0, 30.0]
+        @test collect(translational_stiffness(s)) ≈ [100.0, 200.0, 300.0]
+        @test collect(rotational_stiffness(s)) ≈ [10.0, 20.0, 30.0]
     end
 
     @testset "Adding a spring invalidates the cached factorization" begin
@@ -101,7 +101,7 @@ using LinearAlgebra
                         m -> update!(m; geometry = true), m -> process!(m))
             m, sp, x = bar(1.0e9)
             @test m.u[x] ≈ 1000.0 / 2.0e9 rtol = 1e-12
-            sp.stiffness[1] = 3.0e9
+            sp.stiffness = _with(sp.stiffness, 1, 3.0e9)
             rebuild(m)
             solve!(m)
             assert_equilibrium(m)
@@ -112,13 +112,13 @@ using LinearAlgebra
 
     @testset "Model: an edit S does not hold is refused, before any factor (A-41(g) path 1)" begin
         m, sp, x = a41g_bar(1.0e9; solved = false)
-        sp.stiffness[1] = 3.0e9                           # S still holds 1e9
+        sp.stiffness = _with(sp.stiffness, 1, 3.0e9)                           # S still holds 1e9
         @test_throws ArgumentError solve!(m)
         @test_throws ArgumentError factor_stiffness(m)
-        sp.stiffness[1] = 1.0e9                           # back to what S holds: accepted
+        sp.stiffness = _with(sp.stiffness, 1, 1.0e9)                           # back to what S holds: accepted
         solve!(m)
         @test m.u[x] ≈ 1000.0 / 2.0e9 rtol = 1e-12
-        sp.stiffness[1] = 3.0e9
+        sp.stiffness = _with(sp.stiffness, 1, 3.0e9)
         update!(m)
         solve!(m)
         assert_equilibrium(m)
@@ -138,7 +138,7 @@ using LinearAlgebra
             return m, sp
         end
         m, sp = column(1.0e6)
-        sp.stiffness[1] = 5.0e6                           # S still holds 1e6
+        sp.stiffness = _with(sp.stiffness, 1, 5.0e6)                           # S still holds 1e6
         @test_throws ArgumentError modal_analysis(m; n_modes = 3)
         @test_throws ArgumentError solve_buckling!(m; n = 3)
         update!(m)
@@ -160,7 +160,7 @@ using LinearAlgebra
 
     @testset "Model: add_springs! rebuilds every stored spring (A-41(g) path 2)" begin
         m, sp, x = a41g_bar(1.0e9)
-        sp.stiffness[1] = 3.0e9                           # edited, then a new spring added
+        sp.stiffness = _with(sp.stiffness, 1, 3.0e9)                           # edited, then a new spring added
         add_springs!(m, Spring(m.nodes[2]; ky = 5.0e8))   # y is restrained: no effect on u
         solve!(m)
         assert_equilibrium(m)

@@ -113,17 +113,17 @@ function apply_simply_supported_bc!(nodes::Vector{Asap.Node}, edge_nodes::Dict)
     
     for idx in all_edge_indices
         node = nodes[idx]
-        node.dof[3] = false  # w = 0 on edges
+        node.dof = _with(node.dof, 3, false)  # w = 0 on edges
     end
     
     # Pin bottom-left corner for in-plane stability
     corner_idx = intersect(edge_nodes[:left], edge_nodes[:bottom])[1]
-    nodes[corner_idx].dof[1] = false  # u
-    nodes[corner_idx].dof[2] = false  # v
+    nodes[corner_idx].dof = _with(nodes[corner_idx].dof, 1, false)  # u
+    nodes[corner_idx].dof = _with(nodes[corner_idx].dof, 2, false)  # v
     
     # Also fix v at bottom-right to prevent rotation
     corner_br = intersect(edge_nodes[:right], edge_nodes[:bottom])[1]
-    nodes[corner_br].dof[2] = false
+    nodes[corner_br].dof = _with(nodes[corner_br].dof, 2, false)
     
     return nothing
 end
@@ -509,7 +509,7 @@ end
     sp = Spring(mid; kz = 1e6)
     add_springs!(model, [sp])
     λ1 = solve_buckling!(model, [-1.0, 0.0, 0.0]; n = 1).load_factors[1]
-    sp.stiffness[3] = 1e8                              # edited without update!
+    sp.stiffness = _with(sp.stiffness, 3, 1e8)                              # edited without update!
     @test_throws ArgumentError solve_buckling!(model, [-1.0, 0.0, 0.0]; n = 1)
     update!(model)
     @test solve_buckling!(model, [-1.0, 0.0, 0.0]; n = 1).load_factors[1] > λ1

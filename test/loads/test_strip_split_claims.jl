@@ -198,7 +198,7 @@ const _SSC_CELLS = vcat(
         @test length(sk.node_loads) == length(sp.node_loads)
         key(l) = (l.node.position[1], l.node.position[2], l isa NodeForce)
         for (a, b) in zip(sort(sp.node_loads; by = key), sort(sk.node_loads; by = key))
-            @test a.node === b.node && isapprox(a.value, b.value; rtol = 1e-12, atol = 1e-9 * p)
+            @test a.node === b.node && isapprox(collect(a.value), collect(b.value); rtol = 1e-12, atol = 1e-9 * p)
         end
     end
     # Rigid motions and a mirror: the cell turned 23° and moved by (37.1, −12.4) m, with

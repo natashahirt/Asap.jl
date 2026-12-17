@@ -59,7 +59,7 @@ function _assemble_model_springs!(model::Model)
     for spring in springs
         populate_globalID!(spring)
         g, k = spring.globalID, spring.stiffness
-        for j in eachindex(k, g)
+        for j in 1:6
             S[g[j], g[j]] += k[j]
         end
     end

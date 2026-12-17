@@ -237,19 +237,11 @@ end
 
     @testset "axial offsets throw (not defined, A-41(d); C-9)" begin
         @test_throws ArgumentError _em_eccentric((0.1, 0.0, 0.0, 0.2))   # at construction
-        # Set on the field of a processed model: every mass path refuses it.
-        function axial!(ecc)
-            m, n = _em_eccentric((0.0, 0.0, 0.0, 0.2))
-            foreach(el -> (el.eccentricity = ecc), m.frame_elements)
-            return m, n
+        # Assigned on the field of a processed model: refused by the assignment (0060; it
+        # used to be refused by every mass path).
+        m1, _ = _em_eccentric((0.0, 0.0, 0.0, 0.2))
+        for ecc in ((0.1, 0.0, 0.0, 0.2), (0.0, -0.1, 0.0, 0.0))
+            @test_throws ArgumentError (m1.frame_elements[1].eccentricity = ecc)
         end
-        m1, _ = axial!((0.1, 0.0, 0.0, 0.2))
-        @test_throws ArgumentError global_mass(m1.frame_elements[1])
-        @test_throws ArgumentError global_mass!(m1.frame_elements[1], zeros(12, 12))
-        @test_throws ArgumentError assemble_mass_matrix(m1)
-        @test_throws ArgumentError modal_analysis(m1)
-        m2, _ = axial!((0.0, -0.1, 0.0, 0.0))
-        @test_throws ArgumentError modal_analysis(m2; mass_type = MASS_LUMPED)
-        @test_throws ArgumentError assemble_mass_matrix(m2)
     end
 end

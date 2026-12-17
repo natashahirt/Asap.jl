@@ -94,18 +94,14 @@ mutable struct Element{R<:Release} <: FrameElement{R}
     forces::Vector{Float64}             # Elemental forces in LCS
     id::Symbol                          # Optional identifier
     eccentricity::NTuple{4, Float64}    # (e_start_f1, e_end_f1, e_f2, e_f3) in meters
+    _log::Union{Nothing, EditLog}       # the edit log of the model that owns it (0060)
 
     function Element(nodeStart::Node, nodeEnd::Node, section::Section; id::Symbol = :element,
                      release = :fixedfixed, eccentricity = nothing)
 
         @assert in(release, keys(_ReleaseDict)) "Release not recognized; choose from: :fixedfixed, :freefixed, :fixedfree, :freefree, :joist, :fixedfree_torsion, :freefixed_torsion"
 
-        # Eccentricity in m, or zeros
-        ecc = eccentricity === nothing ? (0.0, 0.0, 0.0, 0.0) : _eccentricity_m(eccentricity)
-        (ecc[1] == 0 && ecc[2] == 0) || throw(ArgumentError(
-            "Element (id :$id): axial offsets (e_start_f1, e_end_f1) = ($(ecc[1]), " *
-            "$(ecc[2])) m are not defined (rigid end zones are not defined; register " *
-            "A-41(d)). Use transverse offsets only."))
+        ecc = _element_eccentricity(eccentricity, id)
 
         element = new{_ReleaseDict[release]}(
             section,
@@ -121,11 +117,24 @@ mutable struct Element{R<:Release} <: FrameElement{R}
             [zeros(3), zeros(3), zeros(3)],
             zeros(12),
             id,
-            ecc
+            ecc,
+            nothing
         )
 
         return element
     end
+end
+
+"""The eccentricity of element `id` in m, or zeros for `nothing`; throws for an axial
+offset (rigid end zones are not defined; register A-41(d), conventions C-9). The rule of
+the constructor and of `element.eccentricity = …` (0060 §2.3)."""
+function _element_eccentricity(eccentricity, id)
+    ecc = eccentricity === nothing ? (0.0, 0.0, 0.0, 0.0) : _eccentricity_m(eccentricity)
+    (ecc[1] == 0 && ecc[2] == 0) || throw(ArgumentError(
+        "Element (id :$id): axial offsets (e_start_f1, e_end_f1) = ($(ecc[1]), " *
+        "$(ecc[2])) m are not defined (rigid end zones are not defined; register " *
+        "A-41(d)). Use transverse offsets only."))
+    return ecc
 end
 
 """
@@ -171,12 +180,13 @@ mutable struct RigidLink <: AbstractElement
     release::NTuple{6, Bool}        # per-DOF: true = released (free), false = rigid
     elementID::Int64
     id::Symbol
+    _log::Union{Nothing, EditLog}   # the edit log of the model that owns it (0060)
 end
 
 function RigidLink(nodeA::Node, nodeB::Node;
                    release::NTuple{6, Bool} = (false, false, false, false, false, false),
                    id::Symbol = :rigidlink)
-    return RigidLink(nodeA, nodeB, release, 0, id)
+    return RigidLink(nodeA, nodeB, release, 0, id, nothing)
 end
 
 """

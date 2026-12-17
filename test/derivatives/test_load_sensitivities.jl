@@ -224,7 +224,8 @@ end
         _ls_check(h.model, seeds, (j, v) -> _ls_moment(ntuple(i -> i == j ? v : _LS_MOM_P0[i], 3)).model.u,
                   _LS_MOM_P0)
         # A moment changed after solving is a stale load (its fingerprint).
-        h.loads[1].moments[2] = (0.1, 0.4, -0.25)
+        ms = collect(h.loads[1].moments); ms[2] = (0.1, 0.4, -0.25)
+        h.loads[1].moments = ms                  # 0060: whole-field assignment
         err = try
             displacement_tangent(h.model, factor_stiffness(h.model), h.model.u, seeds[1:1]); nothing
         catch e
@@ -321,12 +322,13 @@ end
         h.ll.value = [2.718281828459045 * 1024.0, 0.0, -6024.0]
         err = thrown(() -> displacement_tangent(h.m, factor_stiffness(h.m), h.m.u, Eseed(h)))
         @test err isa ArgumentError && occursin("LineLoad", err.msg)
-        # (2) The load moved to another element of the same length.
+        # (2) The load moved to another element of the same length: since 0060 the
+        # assignment itself is refused (it used to be caught by the load record).
         h = cols()
         @test h.c1.length == h.c2.length
-        h.ll.element = h.c2
-        err = thrown(() -> displacement_tangent(h.m, factor_stiffness(h.m), h.m.u, Eseed(h)))
+        err = thrown(() -> (h.ll.element = h.c2))
         @test err isa ArgumentError && occursin("LineLoad", err.msg)
+        @test h.ll.element === h.c1
         # (3) AreaLoad shells replaced by shells of equal areas on other DOFs.
         s = _ls_strip(_LS_SHELL_P0)
         al = AreaLoad(s.shells[1:2], 1000.0u"Pa")
@@ -334,9 +336,9 @@ end
         solve!(ms)
         assert_equilibrium(ms)
         @test [sh.area for sh in s.shells[3:4]] == [sh.area for sh in s.shells[1:2]]
-        al.shells = s.shells[3:4]
-        err = thrown(() -> displacement_tangent(ms, factor_stiffness(ms), ms.u, [ParameterSeed(shells = [s.shells[1] => iso_seed(s.shells[1].section; dE = 1.0, E = 30e9)])]))
-        @test err isa ArgumentError && occursin("AreaLoad", err.msg)
+        # 0060: what a load is applied to cannot be assigned; the write itself is refused.
+        err = thrown(() -> (al.shells = s.shells[3:4]))
+        @test err isa ArgumentError && occursin("AreaLoad", err.msg) && occursin("shells", err.msg)
         # (4) update!(loads_only = true) re-populates P but does not solve: u is from the
         # old loads, so the derivative must throw until solve!.
         h = cols()

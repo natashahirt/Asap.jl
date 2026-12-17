@@ -129,7 +129,7 @@ on the shell nodes.
 function populate_load!(model::Model, load::AreaLoad)
     # inline nodal forces — zero allocations
     d1, d2, d3 = load.direction
-    _accumulate_shell_pressure!(model.P, load, load.shells, d1, d2, d3)
+    _accumulate_shell_pressure!(model.P, load, parent(load.shells), d1, d2, d3)
 end
 
 """
@@ -168,7 +168,7 @@ Populate an external load vector with area load contributions: the forces of
 into `P` (no per-shell vectors).
 """
 populate_load!(P::Vector{Float64}, load::AreaLoad) =
-    _add_area_load!(P, load.shells, load.pressure, load.direction)
+    _add_area_load!(P, parent(load.shells), load.pressure, load.direction)
 
 # Function barrier: `AreaLoad.shells` has an abstract element type.
 function _add_area_load!(P::Vector{Float64}, shells::AbstractVector, pressure::Float64,

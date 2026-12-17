@@ -78,7 +78,7 @@ _flat_tri(nodes) = Asap.ShellTri3(nodes, ShellSection(; t = 0.2, E = 30e9, ν = 
         shells = Asap.ShellTri3[_flat_tri((p, q, r)), _flat_tri((q, s, t))]
         @test_throws r"node at \(1\.0e-5, 0\.0, 0\.0\) is in no mesh triangle \(welded to the node 1\.0e-5 m away" Asap.collapse_degenerate_shells!(shells)
         @test length(shells) == 2 && shells[2].nodes === (q, s, t)
-        q.dof .= true                                      # free, but the caller's
+        q.dof = ntuple(_ -> true, 6)                                    # free, but the caller's
         @test_throws r"is in no mesh triangle \(welded" Asap.collapse_degenerate_shells!(
             shells; protected = [q])
         @test length(shells) == 2 && shells[2].nodes === (q, s, t)

@@ -16,14 +16,13 @@ A force vector [Fx, Fy, Fz] (N) in the global coordinate system applied to a nod
 """
 mutable struct NodeForce <: NodeLoad
     node::Node
-    value::Vector{Float64}           # [Fx, Fy, Fz] [N]
+    value::NTuple{3, Float64}        # (Fx, Fy, Fz) [N]
     loadID::Int64
     id::Symbol
-    
-    function NodeForce(node::Node, value::AbstractVector{<:Real}; id::Symbol = :force)
-        @assert length(value) == 3 "load vector must be in R³ (GCS)"
-        return new(node, Float64.(value), 0, id)
-    end
+    _log::Union{Nothing, EditLog}    # the edit log of the model that owns it (0060)
+
+    NodeForce(node::Node, value::AbstractVector{<:Real}; id::Symbol = :force) =
+        new(node, _load_value3(value), 0, id, nothing)
 end
 
 NodeForce(nodes::Vector{Node}, index::Integer, value::AbstractVector; id::Symbol = :force) =
@@ -36,14 +35,13 @@ A moment vector [Mx, My, Mz] (N·m) in the global coordinate system applied to a
 """
 mutable struct NodeMoment <: NodeLoad
     node::Node
-    value::Vector{Float64}           # [Mx, My, Mz] [N·m]
+    value::NTuple{3, Float64}        # (Mx, My, Mz) [N·m]
     loadID::Int64
     id::Symbol
-    
-    function NodeMoment(node::Node, value::AbstractVector{<:Real}; id::Symbol = :moment)
-        @assert length(value) == 3 "Moment vector must be in R³ (GCS)"
-        return new(node, Float64.(value), 0, id)
-    end
+    _log::Union{Nothing, EditLog}    # the edit log of the model that owns it (0060)
+
+    NodeMoment(node::Node, value::AbstractVector{<:Real}; id::Symbol = :moment) =
+        new(node, _load_value3(value), 0, id, nothing)
 end
 
 """
@@ -53,14 +51,13 @@ A distributed line load [wx, wy, wz] (N/m) applied along an element in the globa
 """
 mutable struct LineLoad{R<:Release} <: ElementLoad{R}
     element::FrameElement
-    value::Vector{Float64}           # [wx, wy, wz] [N/m]
+    value::NTuple{3, Float64}        # (wx, wy, wz) [N/m]
     loadID::Int64
     id::Symbol
+    _log::Union{Nothing, EditLog}    # the edit log of the model that owns it (0060)
 
-    function LineLoad(element::FrameElement{R}, value::AbstractVector{<:Real}; id::Symbol = :lineload) where R
-        @assert length(value) == 3 "load vector must be in R³ (GCS)"
-        return new{R}(element, Float64.(value), 0, id)
-    end
+    LineLoad(element::FrameElement{R}, value::AbstractVector{<:Real}; id::Symbol = :lineload) where R =
+        new{R}(element, _load_value3(value), 0, id, nothing)
 end
 
 
@@ -73,15 +70,24 @@ A point load [Px, Py, Pz] (N) applied in the global coordinate system at a dista
 mutable struct PointLoad{R<:Release} <: ElementLoad{R}
     element::FrameElement
     position::Float64  # Dimensionless fraction
-    value::Vector{Float64}           # [Px, Py, Pz] [N]
+    value::NTuple{3, Float64}        # (Px, Py, Pz) [N]
     loadID::Int64
     id::Symbol
+    _log::Union{Nothing, EditLog}    # the edit log of the model that owns it (0060)
 
-    function PointLoad(element::FrameElement{R}, position::Float64, value::AbstractVector{<:Real}; id::Symbol = :pointload) where R
-        @assert 0 < position < 1 "position must be ∈ ]0, 1["
-        @assert length(value) == 3 "load vector must be in R³ (GCS)"
-        return new{R}(element, position, Float64.(value), 0, id)
-    end
+    PointLoad(element::FrameElement{R}, position::Float64, value::AbstractVector{<:Real};
+              id::Symbol = :pointload) where R =
+        new{R}(element, _point_position(position), _load_value3(value), 0, id, nothing)
+end
+
+# The constructors' rules, applied also by assignment (`load.value = …`; 0060 §2.3).
+function _load_value3(value)
+    @assert length(value) == 3 "load vector must be in R³ (GCS)"
+    return NTuple{3, Float64}(value)
+end
+function _point_position(position::Real)
+    @assert 0 < position < 1 "position must be ∈ ]0, 1["
+    return Float64(position)
 end
 
 """
@@ -116,25 +122,28 @@ non-finite moment, or a torque (component along the member, above `1e-12` × the
 moment's norm) on a `:freefree` element, whose torsion is released at both ends.
 
 ## Updating
-The `pressure` field is mutable - update it and re-solve to change load magnitude
-while keeping the same tributary geometry (it scales the moments too).
+Assign a field to edit it (`load.pressure = p` scales the force and the moments; a new
+`positions`, `widths`, `moment_positions` or `moments` vector replaces the profile, of the
+same length, under the constructor's rules). The vectors are stored as read-only copies:
+an in-place write (`load.widths[1] = w`) throws. For a load of a model, the assignment is
+recorded in the model's edit log (proposal 0060); `update!(model; loads_only = true)`
+covers it. `element` is not assignable: build a new load to move it.
 """
-# The "no moment" profile, shared by every load without one so that it costs no
-# allocation. Never mutated in place (no code `push!`es into a load's vectors; the
-# positions and widths a caller passes are stored uncopied on the same rule).
+# The "no moment" profile: the default keywords (copied into the load like any profile).
 const _NO_MOMENT_POSITIONS = Float64[]
 const _NO_MOMENTS = NTuple{3, Float64}[]
 
 mutable struct TributaryLoad{R<:Release} <: ElementLoad{R}
     element::FrameElement
-    positions::Vector{Float64}       # Breakpoints [0, s1, s2, ..., 1], normalized
-    widths::Vector{Float64}          # Tributary widths at each position [m]
+    positions::_Frozen{Float64}      # Breakpoints [0, s1, s2, ..., 1], normalized
+    widths::_Frozen{Float64}         # Tributary widths at each position [m]
     pressure::Float64                # Load intensity [Pa]
     direction::NTuple{3, Float64}    # Unit load direction
-    moment_positions::Vector{Float64}          # Moment breakpoints, normalized (or empty)
-    moments::Vector{NTuple{3, Float64}}        # Global moment per length per Pa [m²]
+    moment_positions::_Frozen{Float64}          # Moment breakpoints, normalized (or empty)
+    moments::_Frozen{NTuple{3, Float64}}        # Global moment per length per Pa [m²]
     loadID::Int64
     id::Symbol
+    _log::Union{Nothing, EditLog}    # the edit log of the model that owns it (0060)
 
     function TributaryLoad(
         element::FrameElement{R},
@@ -146,18 +155,30 @@ mutable struct TributaryLoad{R<:Release} <: ElementLoad{R}
         moment_positions::Vector{Float64} = _NO_MOMENT_POSITIONS,
         moments::Vector{NTuple{3, Float64}} = _NO_MOMENTS
     ) where R
-        n = length(positions)
-        @assert n >= 2 "positions must have at least 2 elements"
-        @assert length(widths) == n "widths must have same length as positions"
-        @assert all(0.0 .<= positions .<= 1.0) "positions must be in [0, 1]"
-        @assert issorted(positions) "positions must be sorted"
-        @assert all(w -> w >= 0.0, widths) "widths must be non-negative"
-        
+        x = _trib_positions(positions, length(widths))
+        w = _trib_widths(widths, length(positions))
         dir_norm = _unit_direction(direction, "TributaryLoad")
-        _check_moment_profile(element, moment_positions, moments)
-        return new{R}(element, positions, Float64.(widths), pressure, dir_norm,
-                      moment_positions, moments, 0, id)
+        mp = _Frozen(moment_positions, :TributaryLoad, :moment_positions)
+        ms = _Frozen(moments, :TributaryLoad, :moments)
+        _check_moment_profile(element, mp, ms)
+        return new{R}(element, x, w, pressure, dir_norm, mp, ms, 0, id, nothing)
     end
+end
+
+# The constructor's rules, applied also by assignment (`load.widths = …`; 0060 §2.3). A
+# new profile keeps its length: the positions and widths are checked against each other.
+function _trib_positions(positions::AbstractVector{<:Real}, nw::Int)
+    n = length(positions)
+    @assert n >= 2 "positions must have at least 2 elements"
+    @assert nw == n "widths must have same length as positions"
+    @assert all(0.0 .<= positions .<= 1.0) "positions must be in [0, 1]"
+    @assert issorted(positions) "positions must be sorted"
+    return _Frozen{Float64}(positions, :TributaryLoad, :positions)
+end
+function _trib_widths(widths::AbstractVector{<:Real}, n::Int)
+    @assert length(widths) == n "widths must have same length as positions"
+    @assert all(w -> w >= 0.0, widths) "widths must be non-negative"
+    return _Frozen{Float64}(widths, :TributaryLoad, :widths)
 end
 
 """
@@ -178,8 +199,8 @@ end
 
 """Throw unless `moments` at `moment_positions` is a valid moment profile on `element`
 (see [`TributaryLoad`](@ref))."""
-function _check_moment_profile(element::FrameElement{R}, mpos::Vector{Float64},
-                               moments::Vector{NTuple{3, Float64}}) where {R}
+function _check_moment_profile(element::FrameElement{R}, mpos::AbstractVector{Float64},
+                               moments::AbstractVector{NTuple{3, Float64}}) where {R}
     n = length(mpos)
     what() = "TributaryLoad on element :$(element.id) (elementID $(element.elementID))"     # only on a throw
     length(moments) == n || throw(ArgumentError(
@@ -202,7 +223,7 @@ end
 
 """Compute line load intensities (N/m) at each breakpoint."""
 function intensities(load::TributaryLoad)::Vector{Float64}
-    return load.widths .* load.pressure
+    return parent(load.widths) .* load.pressure
 end
 
 """
@@ -217,10 +238,11 @@ m, normalised, m²). The sensitivities pass the same forms in dual numbers.
 """
 _load_magnitude(load::LineLoad) = load.value
 _load_magnitude(load::PointLoad) = load.value
-_load_magnitude(load::TributaryLoad) = (pressure = load.pressure, positions = load.positions,
-                                        widths = load.widths,
-                                        moment_positions = load.moment_positions,
-                                        moments = load.moments)
+_load_magnitude(load::TributaryLoad) = (pressure = load.pressure,
+                                        positions = parent(load.positions),
+                                        widths = parent(load.widths),
+                                        moment_positions = parent(load.moment_positions),
+                                        moments = parent(load.moments))
 
 # =============================================================================
 # Area Loads (Pressure on Shell Elements)
@@ -254,11 +276,12 @@ load = AreaLoad(shells, 5u"kPa")   # with Unitful loaded
 ```
 """
 mutable struct AreaLoad <: AbstractLoad
-    shells::Vector{<:ShellElement}
+    shells::_Frozen{<:ShellElement}
     pressure::Float64                # [Pa]
     direction::NTuple{3, Float64}
     loadID::Int64
     id::Symbol
+    _log::Union{Nothing, EditLog}    # the edit log of the model that owns it (0060)
 
     function AreaLoad(
         shells::Vector{S},
@@ -267,12 +290,8 @@ mutable struct AreaLoad <: AbstractLoad
         id::Symbol = :areaload
     ) where S <: ShellElement
         dir_norm = _unit_direction(direction, "AreaLoad")
-        new(shells, pressure, dir_norm, 0, id)
+        new(_Frozen(shells, :AreaLoad, :shells), pressure, dir_norm, 0, id, nothing)
     end
-end
-
-function Base.setproperty!(load::AreaLoad, name::Symbol, value)
-    setfield!(load, name, convert(fieldtype(AreaLoad, name), value))
 end
 
 # Convenience: single shell element (a pressure or a load vector)
