@@ -113,18 +113,28 @@ user decision 16 Dec 2026). The forces are then `R·((K + K_G,e)·u_e + Q)`, the
 the matrix solved, in the undeformed member axes: the shears carry the P·Δ/L share, and
 the end forces of the members meeting at a node balance its load to the P-Δ residual.
 `K_G,e` has no axial row, so `forces[1]`, and with it the next K_G, is unchanged. Its
-own loop, so the linear kernel reaches no geometric stiffness.
+own loop, so the linear kernel reaches no geometric stiffness; the buffers are made once,
+so the loop allocates nothing per element (A-708).
 """
 function _add_geometric_end_forces!(model::Model)
     u_e = Vector{Float64}(undef, 12)
     g = Vector{Float64}(undef, 12)
+    Kg = Matrix{Float64}(undef, 12, 12)
+    ws = _kg_scratch()
     for element in model.frame_elements
-        idx = element.globalID
-        for i in 1:12; u_e[i] = model.u[idx[i]]; end
-        mul!(g, geometric_stiffness(element), u_e)       # reads forces[1] = −N(u)
-        mul!(element.forces, element.R, g, 1.0, 1.0)
+        _add_geometric_end_force!(element, model.u, u_e, g, Kg, ws)
     end
     return model
+end
+
+"""One element of [`_add_geometric_end_forces!`](@ref) (function barrier)."""
+function _add_geometric_end_force!(element::FrameElement, u::Vector{Float64}, u_e::Vector{Float64},
+                                   g::Vector{Float64}, Kg::Matrix{Float64}, ws)
+    idx = element.globalID
+    @inbounds for i in 1:12; u_e[i] = u[idx[i]]; end
+    mul!(g, _frame_Kg_state!(Kg, element, ws), u_e)      # reads forces[1] = −N(u)
+    mul!(element.forces, element.R, g, 1.0, 1.0)
+    return nothing
 end
 
 # =============================================================================

@@ -57,7 +57,13 @@ are no axial or torsion terms.
 """
 function local_geometric_stiffness(L::Real, P::Real, Φ::Tuple{Real, Real})
     T = float(promote_type(typeof(L), typeof(P), typeof(Φ[1]), typeof(Φ[2])))
-    Kg = zeros(T, 12, 12)
+    return _local_Kg_ff!(Matrix{T}(undef, 12, 12), L, P, Φ)
+end
+
+"""The fixed-fixed local geometric stiffness written into `Kg` (12×12, any number type),
+the kernel of [`local_geometric_stiffness(L, P, Φ)`](@ref)."""
+function _local_Kg_ff!(Kg::AbstractMatrix, L::Real, P::Real, Φ::Tuple{Real, Real})
+    fill!(Kg, zero(eltype(Kg)))
     # Plane DOFs (v1, θ1, v2, θ2), rotation sign s and Φ: x–y (2, 6, 8, 12), +1, Φy;
     # x–z (3, 5, 9, 11), −1, Φz.
     for (v1, θ1, v2, θ2, s, ϕ) in ((2, 6, 8, 12, 1, Φ[1]), (3, 5, 9, 11, -1, Φ[2]))
@@ -98,13 +104,24 @@ That is `Tᵀ K_G T`, `T` the identity with each released rotation's row replace
 map. A released rotation gets no geometric stiffness (it is not a member DOF); torsion
 releases do not enter (no torsion terms).
 """
-local_geometric_stiffness(::Type{FixedFixed}, L::Real, P::Real, Φ::Tuple{Real, Real}) =
-    local_geometric_stiffness(L, P, Φ)
+local_geometric_stiffness(::Type{R}, L::Real, P::Real, Φ::Tuple{Real, Real}) where {R<:Release} =
+    _local_Kg!(Matrix{float(promote_type(typeof(L), typeof(P), typeof(Φ[1]), typeof(Φ[2])))}(undef, 12, 12),
+               R, L, P, Φ, nothing)
+
+"""
+    _local_Kg!(Kg, R, L, P, Φ, ws) -> Kg
+
+[`local_geometric_stiffness(R, L, P, Φ)`](@ref) written into `Kg`: the one kernel of the
+release forms. `ws` holds the one-end-release buffers `Kff`, `T`, `t` (12×12, the type of
+`Kg`), or is `nothing` to allocate them (the allocating form and the dual numbers).
+"""
+_local_Kg!(Kg::AbstractMatrix, ::Type{FixedFixed}, L::Real, P::Real, Φ::Tuple{Real, Real}, ws) =
+    _local_Kg_ff!(Kg, L, P, Φ)
 
 # Both ends released: the congruence gives the chord form for any Φ (the shape is the
 # straight chord), written out so it is exact.
-function local_geometric_stiffness(::Type{<:Union{FreeFree, Joist}}, L::Real, P::Real, Φ::Tuple{Real, Real})
-    Kg = zeros(float(promote_type(typeof(L), typeof(P))), 12, 12)
+function _local_Kg!(Kg::AbstractMatrix, ::Type{<:Union{FreeFree, Joist}}, L::Real, P::Real, Φ::Tuple{Real, Real}, ws)
+    fill!(Kg, zero(eltype(Kg)))
     c = P / L
     for (i, j) in ((2, 8), (3, 9))   # (v1, v2), (w1, w2)
         Kg[i, i] = c
@@ -117,9 +134,11 @@ end
 
 # One end released in bending: Tᵀ K_G T with the elastic zero-moment map, symmetrised
 # (as `_frame_local_K!` symmetrises the elastic form).
-function local_geometric_stiffness(::Type{R}, L::Real, P::Real, Φ::Tuple{Real, Real}) where {R<:Union{_FixedFreeBending, _FreeFixedBending}}
-    Kff = local_geometric_stiffness(L, P, Φ)
-    T = Matrix{eltype(Kff)}(I, 12, 12)
+function _local_Kg!(K::AbstractMatrix, ::Type{R}, L::Real, P::Real, Φ::Tuple{Real, Real}, ws) where {R<:Union{_FixedFreeBending, _FreeFixedBending}}
+    E = eltype(K)
+    Kff = _local_Kg_ff!(ws === nothing ? Matrix{E}(undef, 12, 12) : ws.Kff, L, P, Φ)
+    T = ws === nothing ? Matrix{E}(undef, 12, 12) : ws.T
+    copyto!(T, I)
     for (v1, θ1, v2, θ2, s, ϕ) in ((2, 6, 8, 12, 1, Φ[1]), (3, 5, 9, 11, -1, Φ[2]))
         θr, θo = R <: _FreeFixedBending ? (θ1, θ2) : (θ2, θ1)   # released, retained
         c, d = 6 / (4 + ϕ), (2 - ϕ) / (4 + ϕ)
@@ -128,11 +147,49 @@ function local_geometric_stiffness(::Type{R}, L::Real, P::Real, Φ::Tuple{Real, 
         T[θr, v2] = s * c / L
         T[θr, θo] = -d
     end
-    K = transpose(T) * Kff * T
+    t = ws === nothing ? Matrix{E}(undef, 12, 12) : ws.t
+    mul!(t, transpose(T), Kff)
+    mul!(K, t, T)
     @inbounds for j in 1:12, i in 1:(j - 1)
         K[i, j] = K[j, i] = (K[i, j] + K[j, i]) / 2
     end
     return K
+end
+
+"""Scratch of [`_frame_Kg_global!`](@ref): the local form, the one-end-release buffers and
+the congruence temporaries (12×12 each). One per loop; the kernel then allocates nothing.
+Mutable only so that passing it through the per-element dynamic dispatch (abstract
+`frame_elements`) does not box it on every call."""
+mutable struct _KgScratch
+    const Kl::Matrix{Float64}
+    const Kff::Matrix{Float64}
+    const T::Matrix{Float64}
+    const t::Matrix{Float64}
+    const X::Matrix{Float64}
+    const Te::Matrix{Float64}
+end
+_kg_scratch() = _KgScratch(zeros(12, 12), zeros(12, 12), zeros(12, 12), zeros(12, 12),
+                           zeros(12, 12), zeros(12, 12))
+
+"""
+    _frame_Kg_global!(out, element, P, ws) -> out
+
+The global 12×12 geometric stiffness of a frame element under axial force `P` (N, tension
+positive) written into `out`, with the scratch `ws` ([`_kg_scratch`](@ref)), allocating
+nothing: the local form ([`_local_Kg!`](@ref), Timoshenko from the section's shear areas)
+and the congruence `Rᵀ Kl R`, `Rᵀ Teᵀ Kl Te R` on an eccentric element, in the operations of
+[`_member_line_global`](@ref) (Register A-46). The one kernel of `geometric_stiffness`,
+`assemble_geometric_stiffness` and the second-order end forces (register A-469, A-708).
+"""
+function _frame_Kg_global!(out::Matrix{Float64}, element::FrameElement{R}, P::Float64, ws) where {R}
+    Kl = _local_Kg!(ws.Kl, R, element.length, P, _shear_params(element), ws)
+    if element isa Element && has_eccentricity(element)
+        Te = _offset_Te!(ws.Te, element, "geometric stiffness")
+        mul!(ws.t, transpose(Te), Kl)
+        Kl = mul!(ws.X, ws.t, Te)
+    end
+    mul!(ws.t, element.R', Kl)
+    return mul!(out, ws.t, element.R)
 end
 
 """
@@ -151,20 +208,8 @@ using its current internal axial force.
   eccentric element also its eccentricity transform Te, `Rᵀ Teᵀ Kg_local Te R`
   (`_member_line_global`, Register A-46)
 """
-function geometric_stiffness(element::FrameElement{R}) where {R}
-    # Get axial force from element (in local coordinates)
-    # element.forces[1] is the local-x force at node 1, −N for an axial force N
-    P = -element.forces[1]  # axial force, tension positive
-    
-    # Get length
-    L = element.length
-    
-    # Compute local geometric stiffness (Timoshenko from the section's shear areas)
-    Kg_local = local_geometric_stiffness(R, L, P, _shear_params(element))
-    
-    # Transform to global coordinates: Kg_global = R' * Kg_local * R (Te first if eccentric)
-    return _member_line_global(element, Kg_local, "geometric stiffness")
-end
+geometric_stiffness(element::FrameElement) =
+    geometric_stiffness(element, -element.forces[1])   # forces[1]: −N at node 1, tension positive
 
 """
     geometric_stiffness(element::Element, P::Float64) -> Matrix{Float64}
@@ -178,11 +223,8 @@ using a specified axial force.
 
 On an eccentric element the transform is `Rᵀ Teᵀ Kg_local Te R` (`_member_line_global`).
 """
-function geometric_stiffness(element::FrameElement{R}, P::Float64) where {R}
-    L = element.length
-    Kg_local = local_geometric_stiffness(R, L, P, _shear_params(element))
-    return _member_line_global(element, Kg_local, "geometric stiffness")
-end
+geometric_stiffness(element::FrameElement, P::Float64) =
+    _frame_Kg_global!(Matrix{Float64}(undef, 12, 12), element, P, _kg_scratch())
 
 """
     _frame_Kg_global(element::Element, xs, xe, N, E, G, A, Ix, Iy, J, Ay, Az) -> Matrix
@@ -236,20 +278,27 @@ function assemble_geometric_stiffness(model::Model)
     n_dof = model.nDOFs
     Kg = spzeros(Float64, n_dof, n_dof)
 
+    buf = Matrix{Float64}(undef, 12, 12)
+    ws = _kg_scratch()
     for element in model.frame_elements
-        _add_element_Kg!(Kg, element, geometric_stiffness(element))
+        _frame_Kg_state!(buf, element, ws)     # the only call that dispatches on the release
+        _add_element_Kg!(Kg, element.globalID::Vector{Int64}, buf)
     end
     for elem in model.shell_elements
-        _add_element_Kg!(Kg, elem, geometric_stiffness(elem, model))
+        _add_element_Kg!(Kg, elem.globalID, geometric_stiffness(elem, model))
     end
 
     return Kg
 end
 
-"""Add an element's global geometric stiffness `Kg_elem` into `Kg` at its global DOFs,
+"""`geometric_stiffness(element)` into `buf` with the scratch `ws` (no allocation): the
+axial force of the stored state, `−forces[1]`."""
+_frame_Kg_state!(buf::Matrix{Float64}, element::FrameElement, ws) =
+    _frame_Kg_global!(buf, element, -element.forces[1], ws)
+
+"""Add an element's global geometric stiffness `Kg_elem` into `Kg` at its global DOFs `gid`,
 entry by entry in the order the assembly always used."""
-function _add_element_Kg!(Kg::SparseMatrixCSC{Float64}, element, Kg_elem::Matrix{Float64})
-    gid = element.globalID
+function _add_element_Kg!(Kg::SparseMatrixCSC{Float64}, gid::Vector{Int64}, Kg_elem::Matrix{Float64})
     n = length(gid)
     for i in 1:n
         for j in 1:n
@@ -434,7 +483,7 @@ function assemble_geometric_stiffness(model::Model, σ_uniform::Vector{Float64})
     Kg = spzeros(Float64, n_dof, n_dof)
 
     for elem in model.shell_elements
-        _add_element_Kg!(Kg, elem, geometric_stiffness(elem, σ_uniform))
+        _add_element_Kg!(Kg, elem.globalID, geometric_stiffness(elem, σ_uniform))
     end
 
     return Kg
