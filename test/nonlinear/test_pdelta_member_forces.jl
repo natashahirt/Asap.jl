@@ -205,6 +205,41 @@ end
         @test recovery_map(m, f2, [RecoveryRow(:u, 3, 1, 0.0)], basis) isa Asap.RecoveryMap
     end
 
+    @testset "3b. a load subset (A-707): second-order with the solved loads, refused otherwise" begin
+        m, els = _a469_frame()
+        solve_pdelta!(m; tol = 1e-13, max_iter = 100)
+        el = els[3]                                       # carries the line load
+        solved = Asap.get_elemental_loads(m)[el.elementID]
+        @test !isempty(solved)
+        F = ElementInternalForces(el, m; resolution = 7)
+        G = ElementInternalForces(el, m, reverse(solved); resolution = 7)
+        @test G.My == F.My && G.Mz == F.Mz && G.Vy == F.Vy && G.Vz == F.Vz && G.P == F.P
+        @test maximum(abs, _a469_ends_from_stations(G) .- el.forces) <= 1e-11 * maximum(abs, el.forces)
+        # The first-order kernel misses the stored (second-order) end forces.
+        o = Asap._internal_forces!(Asap._forces_out(7), el, m.u[el.globalID], solved,
+                                   range(0, el.length, 7), Asap._frame_scratch())
+        @test maximum(abs, G.My .- o.My) > 1e-6 * maximum(abs, o.My)
+        FD = Asap.ElementForceAndDisplacement(el, m, solved; resolution = 7)
+        @test FD.forces.My == F.My
+        # Any other subset is refused, naming the element; so is a load the element lacks.
+        err = try ElementInternalForces(el, m, Asap.AbstractLoad[]); nothing catch e; e end
+        @test err isa ArgumentError && occursin("element $(el.elementID)", err.msg) &&
+              occursin("do not superpose", err.msg)
+        @test_throws ArgumentError ElementInternalForces(el, m, vcat(solved, solved))
+        @test_throws ArgumentError ElementInternalForces(el, m,
+            Asap.AbstractLoad[LineLoad(el, [0.0, 0.0, -10e3])])
+        @test_throws ArgumentError Asap.ElementForceAndDisplacement(el, m, Asap.AbstractLoad[])
+        # Linear state: a subset is accepted and is the first-order kernel on it.
+        m2, els2 = _a469_frame()
+        solve!(m2)
+        e2 = els2[3]
+        H = ElementInternalForces(e2, m2, Asap.AbstractLoad[]; resolution = 7)
+        o2 = Asap._internal_forces!(Asap._forces_out(7), e2, m2.u[e2.globalID], Asap.AbstractLoad[],
+                                    range(0, e2.length, 7), Asap._frame_scratch())
+        @test H.My == o2.My && H.Mz == o2.Mz && H.Vy == o2.Vy
+        @test H.My != ElementInternalForces(e2, m2; resolution = 7).My   # the line load is left out
+    end
+
     @testset "4. linear states and factors: the first-order kernel" begin
         m, els = _a469_frame()
         solve!(m)

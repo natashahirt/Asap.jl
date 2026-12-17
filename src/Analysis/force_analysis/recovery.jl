@@ -206,15 +206,36 @@ function ElementInternalForces(element::AbstractElement, model::Model; resolutio
 end
 
 """
-    ElementInternalForces(element::Element, loads; resolution = 20)
+    ElementInternalForces(element, model, loads; resolution = 20)
 
-Internal force sampling for a frame element from its nodes' `displacement` fields and
-the member loads `loads`. First-order (`K·u_e`): the element does not know whether the state
-is second-order; after `solve_pdelta!` use `ElementInternalForces(element, model)`.
+Internal force sampling for a frame element of `model` from its nodes' `displacement`
+fields and the member loads `loads`. On a linear state `loads` may be any subset of the
+element's loads (one case, one pattern): linear results superpose. On a second-order state
+(`solve_pdelta!`, `model._reactions_from === :pdelta`) the forces are those of the matrix
+solved, as `ElementInternalForces(element, model)`, and `loads` must be the element's
+solved loads: second-order results do not superpose, and the axial force that builds
+`K_G,e` belongs to the full solved state, so any other subset is refused (register A-707).
 """
-function ElementInternalForces(element::AbstractElement, loads::AbstractVector{<:AbstractLoad}; resolution = 20)
+function ElementInternalForces(element::AbstractElement, model::Model,
+                               loads::AbstractVector{<:AbstractLoad}; resolution = 20)
     u_e = _fill_uglobal!(Vector{Float64}(undef, 12), element)
-    return _element_internal_forces(element, u_e, loads, resolution)
+    model._reactions_from === :pdelta || return _element_internal_forces(element, u_e, loads, resolution)
+    _check_solved_loads(element, model, loads)
+    return _element_internal_forces(element, u_e, loads, resolution, -element.forces[1])
+end
+
+"""Refuse `loads` on a second-order state unless they are the loads solved on `element`
+(the same load objects, in any order)."""
+function _check_solved_loads(element::AbstractElement, model::Model, loads::AbstractVector{<:AbstractLoad})
+    solved = get(get_elemental_loads(model), element.elementID, AbstractLoad[])
+    same = length(loads) == length(solved) && all(l -> any(s -> s === l, solved), loads) &&
+           all(s -> any(l -> l === s, loads), solved)
+    same || throw(ArgumentError("element $(element.elementID): member forces on a second-order " *
+        "state (solve_pdelta!) exist only for the solved loads ($(length(solved)) on this element); " *
+        "this subset of $(length(loads)) has no meaning, since second-order results do not superpose " *
+        "and the axial force that builds K_G belongs to the full solved state. Pass the solved " *
+        "loads or call ElementInternalForces(element, model)."))
+    return nothing
 end
 
 """

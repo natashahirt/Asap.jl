@@ -27,7 +27,7 @@ _tr_el(n1, n2, rel) = Element(n1, n2, _TR_SEC; release = rel)
 
 function _tr_fields(model, el; resolution = 9)
     loads = get(Asap.get_elemental_loads(model), el.elementID, Asap.AbstractLoad[])
-    r = Asap.ElementForceAndDisplacement(el, loads; resolution = resolution)
+    r = Asap.ElementForceAndDisplacement(el, model, loads; resolution = resolution)
     return (P = r.forces.P, My = r.forces.My, Vy = r.forces.Vy,
             Mz = r.forces.Mz, Vz = r.forces.Vz, D = r.displacements.uglobal)
 end

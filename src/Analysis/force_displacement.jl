@@ -19,15 +19,17 @@ struct ElementForceAndDisplacement
 end
 
 """
-    ElementForceAndDisplacement(element, loads; resolution=20)
+    ElementForceAndDisplacement(element, model, loads; resolution=20)
 
-`ElementInternalForces(element, loads)` and `ElementDisplacements(element, loads)` at the
-same `resolution` stations, from the element's nodes' `displacement` fields and the
+`ElementInternalForces(element, model, loads)` and `ElementDisplacements(element, loads)` at
+the same `resolution` stations, from the element's nodes' `displacement` fields and the
 member loads `loads` (the kernels [`_internal_forces!`](@ref) and
-[`_deflections!`](@ref)).
+[`_deflections!`](@ref)). On a `solve_pdelta!` state the forces are second-order and
+`loads` must be the element's solved loads (register A-707).
 """
-function ElementForceAndDisplacement(element::AbstractElement, loads::AbstractVector{<:AbstractLoad}; resolution::Int = 20)
+function ElementForceAndDisplacement(element::AbstractElement, model::Model,
+                                     loads::AbstractVector{<:AbstractLoad}; resolution::Int = 20)
     return ElementForceAndDisplacement(
-        ElementInternalForces(element, loads; resolution = resolution),
+        ElementInternalForces(element, model, loads; resolution = resolution),
         ElementDisplacements(element, loads; resolution = resolution))
 end

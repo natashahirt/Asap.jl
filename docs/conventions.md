@@ -166,8 +166,9 @@ forces on the element (local; on the offset line for an eccentric member, `force
   (`Dy`, `Dz` the member deflection, `_deflections!`), so both ends equal the end forces
   and `dMy/dx = Vy + N·Dy′`. `ElementInternalForces(element, model)` does this on a
   `solve_pdelta!` state, recovery rows on a factor whose K_G is
-  `assemble_geometric_stiffness(model)`; `ElementInternalForces(element, loads)` (node
-  fields, no model) stays first-order.
+  `assemble_geometric_stiffness(model)`. `ElementInternalForces(element, model, loads)`
+  (a load subset, node fields) is second-order there too and accepts only the solved loads
+  (A-707); on a linear state any subset.
 
 ## 4. Shell elements
 
