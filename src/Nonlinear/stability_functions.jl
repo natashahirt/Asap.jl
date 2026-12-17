@@ -1,0 +1,183 @@
+#=
+The exact beam-column element (proposal 0062, register A-460)
+=============================================================
+
+The stiffness of a prismatic, linear elastic frame member as an exact function of its
+axial force N (tension positive): the exact static condensation, onto the end DOFs, of
+the energy that A-95 fixed (the Engesser form),
+
+    Π(v, ψ) = ½∫ EI ψ′² + ½∫ S (v′ − ψ)² + ½ N ∫ v′²      per bending plane,
+
+S = G·A_s (∞ for a Bernoulli–Euler section). Nothing is interpolated, so one element per
+member is exact at any N below the member's own clamped buckling loads.
+
+ENGINEERING JUDGMENT: the stability functions below (compression, tension, shear) rest on
+the hand derivation of proposal 0062, Appendix A (A.2–A.8), checked against two
+independent BigFloat solves of the boundary-value problem; no published source for the
+shear-flexible functions was available (0062 §13, P1–P3). The tests tie them to the
+published numbers that exist (McGuire, Gallagher & Ziemian 2e, Ex. 8.3–8.4; AISC 360-16
+Table C-A-7.1 and Figs. C-C2.2–C-C2.3; 0062 §9).
+=#
+
+# -----------------------------------------------------------------------------
+# f, h, g: the scalar stability functions of z
+# -----------------------------------------------------------------------------
+
+"""Bernoulli numbers B₀ … B_{2n} as exact rationals (B_m = −1/(m+1) Σ_{k<m} C(m+1, k) B_k)."""
+function _bernoulli_numbers(m::Int)
+    B = Vector{Rational{BigInt}}(undef, m + 1)
+    B[1] = 1
+    for j in 1:m
+        s = zero(Rational{BigInt})
+        for k in 0:(j - 1)
+            s += binomial(BigInt(j + 1), BigInt(k)) * B[k + 1]
+        end
+        B[j + 1] = -s / (j + 1)
+    end
+    return B
+end
+
+"""
+The coefficients c₂ … c₁₈ of `f(z) = √z cot √z = Σ cₙ zⁿ`, `cₙ = (−4)ⁿ B₂ₙ/(2n)!`, correctly
+rounded to Float64 from exact rationals. Source: Abramowitz & Stegun (1964), **4.3.70**,
+PDF p. 42 (book p. 75): `cot x = 1/x − Σ_{n≥1} (−1)^{n−1} 2^{2n} B_{2n} x^{2n−1}/(2n)!`,
+|x| < π; multiply by x and put x = √z (B₀ = 1). Truncation after z¹⁸ on |z| ≤ 1 is below
+Float64 ε for f, h and g (0062 §2.4, from 4.3.91 on the same page: cₙ = −2ζ(2n)/π²ⁿ).
+c₀ = 1 and c₁ = −1/3 are written out in [`_stability_fhg`](@ref).
+"""
+const _STAB_G_COEFFS = let B = _bernoulli_numbers(36)
+    ntuple(i -> (n = i + 1; Float64(big(-4)^n * B[2n + 1] / factorial(big(2n)))), 17)
+end
+
+"""Series branch of [`_stability_fhg`](@ref): |z| ≤ 1."""
+const _STAB_SERIES_RADIUS = 1.0
+
+"""
+    _stability_fhg(z) -> (f, h, g)
+
+The stability functions of the signed parameter `z` (compression positive), any number
+type (dual numbers: both branches are smooth):
+
+    f(z) = √z cot √z  (z > 0),   1  (z = 0),   √(−z) coth √(−z)  (z < 0)
+    h(z) = (1 − f)/z,             g(z) = (1/3 − h)/z
+
+For |z| ≤ 1 from the series of A&S 4.3.70 (`g = Σ_{n≥2} cₙ z^{n−2}`, `h = 1/3 − z g`,
+`f = 1 − z h`: no cancellation, g(0) = −1/45, h(0) = 1/3, f(0) = 1). For |z| > 1 the
+closed forms. The poles (z = (mπ)², the D_s poles of A.8) are not guarded here.
+"""
+@inline function _stability_fhg(z)
+    if abs(z) <= _STAB_SERIES_RADIUS
+        g = evalpoly(z, _STAB_G_COEFFS)
+        h = 1 / 3 - z * g            # −(c₁ + z g), c₁ = −1/3
+        f = 1 - z * h
+    else
+        if z > 0
+            t = sqrt(z)
+            s, c = sincos(t)
+            f = t * c / s
+        else
+            τ = sqrt(-z)
+            f = τ / tanh(τ)
+        end
+        h = (1 - f) / z
+        g = (1 / 3 - h) / z
+    end
+    return f, h, g
+end
+
+# -----------------------------------------------------------------------------
+# One bending plane
+# -----------------------------------------------------------------------------
+
+"""
+    _stability_plane(EI, L, Φ, N) -> (D_s, D_a, ΔD_s, ΔD_a, z)
+
+The natural bending stiffnesses of one plane of a member of length `L` (m), bending
+stiffness `EI` (N·m²) and Timoshenko parameter `Φ = 12EI/(S L²)` (0 for Bernoulli–Euler,
+[`_shear_params`](@ref)) under the axial force `N` (N, tension positive), and their
+increments over N = 0 (0062 §2.2; Appendix A.4–A.5):
+
+    z = −N L²/(4 EI (1 + N/S)),   c = Φ/3,   N/S = N Φ L²/(12 EI)
+    D_s = (EI/L) f                ΔD_s = −(EI/L) z h
+    D_a = (EI/L)/(h + c)          ΔD_a = (EI/L) z g / ((h + c)(1/3 + c))
+
+At N = 0 the increments are zero exactly. ENGINEERING JUDGMENT (0062 Appendix A, P1–P3).
+The caller checks the Engesser range 1 + N/S > 0 first ([`_engesser_ratio`](@ref)).
+"""
+@inline function _stability_plane(EI, L, Φ, N)
+    c = Φ / 3
+    r = _engesser_ratio(EI, L, Φ, N)
+    z = -N * L^2 / (4 * EI * r)
+    f, h, g = _stability_fhg(z)
+    k = EI / L
+    hc = h + c
+    return (k * f, k / hc, -k * z * h, k * z * g / (hc * (1 / 3 + c)), z)
+end
+
+"""`1 + N/S` of one plane, `N/S = N Φ L²/(12 EI)` (exactly 1 for Bernoulli–Euler, Φ = 0)."""
+@inline _engesser_ratio(EI, L, Φ, N) = 1 + N * Φ * L^2 / (12 * EI)
+
+# -----------------------------------------------------------------------------
+# The 12×12 local increment ΔK(N)
+# -----------------------------------------------------------------------------
+
+"""
+    _local_ΔK!(K, R, L, N, EI, Φ, who) -> K
+
+The exact local stiffness change of a frame member with end release `R` under the axial
+force `N` (N, tension positive), `ΔK(N) = K(N) − K(0)`, written into the 12×12 `K` (any
+number type). `EI = (E·Iz, E·Iy)` and `Φ = (Φy, Φz)` per plane, x–y then x–z (Iz pairs with
+Ay and Φy; [`_shear_params`](@ref)). `who` names the element in the range error.
+
+Per plane, on (v₁, ψ₁, v₂, ψ₂) with ψ = s·θ (s = +1 for (v, θz), −1 for (w, θy)), with the
+natural deformations `a = ψ₁ − ψ₂`, `b = ψ₁ + ψ₂ − 2(v₂ − v₁)/L` (the rows of
+`local_cartesian_to_natural!`) and the chord form `C` on (v₁, v₂) (0062 §2.2, A.3):
+
+- `FixedFixed`: `ΔD_s a aᵀ + ΔD_a b bᵀ + (N/L) C`.
+- One end's rotations released (A.3, by condensing the released ψ out of `D_s a aᵀ + D_a b bᵀ`,
+  pivot `D_s + D_a`): `κ e eᵀ` with `κ = D_s D_a/(D_s + D_a)`, `e = a ± b` restricted to the
+  retained DOFs (`a + b` for end 2 released, `b − a` for end 1); the increment is
+  `Δκ e eᵀ + (N/L) C`, `Δκ = (D_s D_s⁰ ΔD_a + D_a D_a⁰ ΔD_s)/((D_s⁰ + D_a⁰)(D_s + D_a))`, the exact
+  difference written without cancellation (zero at N = 0 exactly). No dust rule.
+- Both ends released (`FreeFree`, `Joist`): the chord form `(N/L) C` alone, exactly (A.3).
+
+Torsion and axial terms are zero (no N term). The range 1 + N/S > 0 is checked in each plane;
+past it the state is past every clamped buckling load of the member (A.8) and the kernel
+throws `AsapAnalysisError(:indefinite)` naming `who`. ENGINEERING JUDGMENT (0062 App. A).
+"""
+function _local_ΔK!(K::AbstractMatrix, ::Type{R}, L, N, EI::Tuple, Φ::Tuple, who) where {R<:Release}
+    fill!(K, zero(eltype(K)))
+    nL = N / L
+    for (v1, θ1, v2, θ2, s, p) in ((2, 6, 8, 12, 1, 1), (3, 5, 9, 11, -1, 2))
+        EIp, Φp = EI[p], Φ[p]
+        _engesser_ratio(EIp, L, Φp, N) > 0 || _throw_engesser_range(who, N, EIp, L, Φp)
+        # chord form on (v1, v2): every release
+        K[v1, v1] += nL; K[v2, v2] += nL; K[v1, v2] -= nL; K[v2, v1] -= nL
+        R <: Union{FreeFree, Joist} && continue
+        Ds, Da, ΔDs, ΔDa, _ = _stability_plane(EIp, L, Φp, N)
+        d = (v1, θ1, v2, θ2)
+        sg = (1, s, 1, s)
+        if R === FixedFixed
+            a = (0, 1, 0, -1)
+            b = (2 / L, 1, -2 / L, 1)
+            @inbounds for j in 1:4, i in 1:4
+                K[d[i], d[j]] += sg[i] * sg[j] * (ΔDs * a[i] * a[j] + ΔDa * b[i] * b[j])
+            end
+        else
+            k = EIp / L
+            Ds0, Da0 = k, 3 * k / (1 + Φp)          # D_s, D_a at N = 0 (`natural_stiffness!`)
+            Δκ = (Ds * Ds0 * ΔDa + Da * Da0 * ΔDs) / ((Ds0 + Da0) * (Ds + Da))
+            # e on (v1, ψ1, v2, ψ2), zero at the released rotation
+            e = R <: _FreeFixedBending ? (-2 / L, 0, 2 / L, -2) : (2 / L, 2, -2 / L, 0)
+            @inbounds for j in 1:4, i in 1:4
+                K[d[i], d[j]] += sg[i] * sg[j] * Δκ * e[i] * e[j]
+            end
+        end
+    end
+    return K
+end
+
+@noinline _throw_engesser_range(who, N, EI, L, Φ) = throw(AsapAnalysisError(:indefinite,
+    "frame element $who: axial force N = $N N is at or past the member's shear " *
+    "stiffness S = $(12 * EI / (Φ * L^2)) N (−N ≥ S), past every clamped buckling load of " *
+    "the member (proposal 0062 §2.2, Appendix A.8); the state is past buckling.", (;)))

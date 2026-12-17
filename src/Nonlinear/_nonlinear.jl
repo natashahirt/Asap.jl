@@ -18,6 +18,9 @@ References:
 # Result types
 include("types.jl")
 
+# The exact beam-column element (stability functions, proposal 0062)
+include("stability_functions.jl")
+
 # Geometric stiffness assembly
 include("geometric_stiffness.jl")
 

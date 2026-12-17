@@ -135,6 +135,7 @@ include("test_helpers.jl")
         include("nonlinear/test_eccentric_geometric_stiffness.jl")
         include("nonlinear/test_released_geometric_stiffness.jl")
         include("nonlinear/test_timoshenko_geometric_stiffness.jl")   # A-95
+        include("nonlinear/test_stability_functions.jl")   # 0062 piece 1: exact element kernel
         include("nonlinear/test_factor_path_equality.jl")      # G-6, goes with D14
         include("nonlinear/test_pdelta_member_forces.jl")    # A-469
         include("nonlinear/test_shell_buckling.jl")

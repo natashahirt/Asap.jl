@@ -277,6 +277,9 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
     "_frame_M_global"             => (Asap._frame_M_global, (Element{FixedFixed}, Vector{Float64}, Vector{Float64},
                                       Float64, Float64, Float64, Float64, MassMatrixType)),
     "_frame_Kg_global"            => (Asap._frame_Kg_global, (Element{FixedFixed}, Vector{Float64}, Vector{Float64}, Float64, ntuple(_ -> Float64, 8)...)),
+    # 0062 piece 1: the exact beam-column kernel, every bending-release form
+    ["_local_ΔK!($(nameof(T)))" => (Asap._local_ΔK!, (Matrix{Float64}, Type{T}, Float64, Float64,
+        NTuple{2, Float64}, NTuple{2, Float64}, Symbol)) for T in (FixedFixed, FixedFree, FreeFixed, Asap.FreeFree)]...,
     "_shell_M_global"             => (Asap._shell_M_global, (ShellTri3, Matrix{Float64}, MassMatrixType)),
     "_shell_local_mass"           => (Asap._shell_local_mass, (Float64, Float64, Float64, Float64, MassMatrixType)),
     "_floor_element_K!"           => (Asap._floor_element_K!, (Asap._FloorElemWS{Float64}, Matrix{Float64},
