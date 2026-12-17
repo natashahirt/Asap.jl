@@ -44,7 +44,8 @@ end
 """A copy of `load` on element `el`."""
 _el_reload(l::LineLoad, el) = LineLoad(el, copy(l.value))
 _el_reload(l::PointLoad, el) = PointLoad(el, l.position, copy(l.value))
-_el_reload(l::TributaryLoad, el) = TributaryLoad(el, copy(l.positions), copy(l.widths), l.pressure, l.direction)
+_el_reload(l::TributaryLoad, el) = TributaryLoad(el, copy(l.positions), copy(l.widths), l.pressure, l.direction;
+                                                  moment_positions = copy(l.moment_positions), moments = copy(l.moments))
 _el_reload(l::NodeForce, _) = NodeForce(l.node, copy(l.value))
 _el_reload(l::NodeMoment, _) = NodeMoment(l.node, copy(l.value))
 
@@ -335,5 +336,143 @@ end
         ref2 = fd(d -> build(2.0e3, 6.0 + d)[1].u)
         @test du[:, 1] ≈ ref1 rtol = 1e-7
         @test du[:, 2] ≈ ref2 rtol = 1e-6
+    end
+end
+
+#=
+check_equilibrium on eccentric elements (register A-41(d))
+==========================================================
+The check sums each member load on the offset member line, where the assembly applies
+it (F = Rᵀ Teᵀ q). Oracle: the explicit model (`_el_explicit`: the beam drawn between
+offset nodes, rigid-link slaves of the original nodes), which has no offsets. Stated
+before the runs:
+- `check_equilibrium` passes on both models;
+- the load resultant (force, and moment about the offset model's `about` point) the check
+  forms from the offset model's loads equals the one it forms from the explicit model's
+  loads (node-to-node lines between the offset nodes) to rtol 1e-12 of the gross sums;
+- the support reactions of the two models agree to rtol 1e-9 (solve round-off);
+- mutation: with the offset dropped from the check's geometry (the field zeroed after the
+  solve, so the check takes the node-to-node line), a transverse offset under a load not
+  parallel to it fails, with moment residual −r × ΣF_el (force residual unchanged);
+- axial offsets set on the field after the solve throw an `ArgumentError` naming the
+  element (one rule, conventions C-9), never a silent node-line sum.
+=#
+
+"""The load resultant (F, M about `o`, gross scale) `check_equilibrium` forms from `loads`."""
+function _el_check_resultant(loads, o)
+    acc = Asap._EqSum(o, 1e-8)
+    for l in loads
+        Asap._eq_load!(acc, l)
+    end
+    return collect(acc.F), collect(acc.M), acc.Fg, acc.Rg + acc.Cg
+end
+
+"""Offset model and its explicit oracle, both solved and checked; returns the offset model."""
+function _el_eq_oracle(nodes, elements, loads, supports)
+    m = Model(nodes, elements, copy(loads)); solve!(m)
+    rm = check_equilibrium(m)
+    xm, links, _ = _el_explicit(nodes, elements, loads); solve!(xm, links)
+    rx = check_equilibrium(xm)
+    @test rx.rtol == rm.rtol
+    o = rm.about
+    Fm, Mm, fg, mg = _el_check_resultant(m.loads, o)
+    Fx, Mx, _, _ = _el_check_resultant(xm.loads, o)
+    @test norm(Fm .- Fx) <= 1e-12 * fg
+    @test norm(Mm .- Mx) <= 1e-12 * mg
+    for n in supports
+        ra = m.reactions[n.globalID]; rb = xm.reactions[n.globalID]
+        @test norm(ra .- rb, Inf) <= 1e-9 * max(norm(rb, Inf), fg)
+    end
+    return m
+end
+
+"""Mutation: zero the offset after the solve; the check must fail by −r × ΣF_el."""
+function _el_eq_mutant(m, el)
+    r = _el_offset(el)
+    Fel = zeros(3)
+    for l in m.loads
+        l isa Asap.ElementLoad && l.element === el && (Fel .+= _el_check_resultant([l], (0.0, 0.0, 0.0))[1])
+    end
+    @test norm(cross(r, Fel)) > 1e-3 * norm(Fel) * norm(r)        # the case can fail
+    ecc = el.eccentricity
+    el.eccentricity = (0.0, 0.0, 0.0, 0.0)
+    err = try
+        check_equilibrium(m); nothing
+    catch ex
+        ex
+    end
+    el.eccentricity = ecc
+    @test err isa AsapAnalysisError && err.kind === :equilibrium
+    if err isa AsapAnalysisError
+        @test norm(collect(err.data.force_residual)) <= 1e-8 * err.data.force_scale
+        @test collect(err.data.moment_residual) ≈ -cross(r, Fel) rtol = 1e-6
+    end
+    @test (check_equilibrium(m); true)                              # restored: passes
+end
+
+@testset "A-41(d): check_equilibrium on eccentric elements" begin
+    g = 9.81
+
+    @testset "RC web below the slab (A-286): vertical offset, self-weight and lateral load" begin
+        # Beam between two column tops; local y is +Z for this member at the default
+        # roll (the portal test above), so e_f2 = −0.3 puts the web 0.3 m below.
+        H = 3.0; S = 6.0
+        b1 = _el_node([0.0, 0, 0], :fixed); b2 = _el_node([S, 0, 0], :fixed)
+        t1 = _el_node([0.0, 0, H]); t2 = _el_node([S, 0, H])
+        c1 = Element(b1, t1, _EL_SEC); c2 = Element(b2, t2, _EL_SEC)
+        bm = Element(t1, t2, _EL_SEC; eccentricity = (0.0, 0.0, -0.3, 0.0))
+        @test _el_offset(bm) ≈ [0.0, 0.0, -0.3] atol = 1e-12
+        sw = LineLoad(bm, [0.0, 0.0, -_EL_SEC.ρ * _EL_SEC.A * g])
+        # Self-weight alone: r ∥ load, the old refusal is the only thing that changes.
+        m = _el_eq_oracle([b1, b2, t1, t2], [c1, c2, bm], Asap.AbstractLoad[sw], [b1, b2])
+        # With a lateral (local z) load the offset matters: the mutation must fail.
+        loads = Asap.AbstractLoad[sw, LineLoad(bm, [0.0, 1.5e3, 0.0])]
+        m = _el_eq_oracle([b1, b2, t1, t2], [c1, c2, bm], loads, [b1, b2])
+        _el_eq_mutant(m, bm)
+    end
+
+    @testset "skewed member, offsets in both slots: $name" for (name, mk) in (
+            ("LineLoad", el -> Asap.AbstractLoad[LineLoad(el, [200.0, 800.0, -1.2e3])]),
+            ("PointLoad", el -> Asap.AbstractLoad[PointLoad(el, 0.35, [300.0, 1.5e3, -2.5e3])]),
+            ("TributaryLoad with distributed moments", el -> Asap.AbstractLoad[TributaryLoad(el,
+                [0.0, 0.4, 1.0], [0.5, 1.5, 0.7], 2.4e3, (0.3, 0.2, -1.0);
+                moment_positions = [0.1, 0.6, 0.9], moments = [(0.2, -0.1, 0.05), (0.4, 0.3, -0.2), (0.0, 0.1, 0.1)])]),
+            ("all three", el -> Asap.AbstractLoad[LineLoad(el, [0.0, 0.0, -_EL_SEC.ρ * _EL_SEC.A * g]),
+                PointLoad(el, 0.7, [1.0e3, 2.0e3, -3.0e3]),
+                TributaryLoad(el, [0.0, 0.5, 1.0], [1.0, 2.0, 0.5], 1.0e3, (0.0, 1.0, -1.0);
+                    moment_positions = [0.0, 1.0], moments = [(0.1, 0.2, 0.3), (-0.2, 0.1, 0.0)])]))
+        # Skewed in plan and sloped, rolled; columns at both ends.
+        b1 = _el_node([0.0, 0, 0], :fixed); b2 = _el_node([4.0, 3.0, 0], :fixed)
+        t1 = _el_node([0.0, 0, 3.0]); t2 = _el_node([4.0, 3.0, 3.5])
+        c1 = Element(b1, t1, _EL_SEC); c2 = Element(b2, t2, _EL_SEC)
+        bm = Element(t1, t2, _EL_SEC; eccentricity = (0.0, 0.0, -0.35, 0.15)); bm.Ψ = 1.2
+        m = _el_eq_oracle([b1, b2, t1, t2], [c1, c2, bm], mk(bm), [b1, b2])
+        _el_eq_mutant(m, bm)
+    end
+
+    @testset "supported master (cantilever) and the pure path" begin
+        L = 4.0
+        a = _el_node([0.0, 0, 0], :fixed); b = _el_node([L, 0, 0])
+        el = Element(a, b, _EL_SEC; eccentricity = (0.0, 0.0, 0.0, 0.5))
+        loads = Asap.AbstractLoad[LineLoad(el, [0.0, 0.0, -1.0e3]), PointLoad(el, 0.5, [0.0, 2.0e2, -5.0e2])]
+        m = _el_eq_oracle([a, b], [el], loads, [a])
+        _el_eq_mutant(m, el)
+        f = factor_stiffness(m)
+        basis = [m.loads, m.loads[1:1], m.loads[2:2]]
+        res = check_equilibrium(m, f, solve(f, load_matrix(m, f, basis)), basis)
+        @test length(res) == 3
+    end
+
+    @testset "axial offsets set after the solve throw, naming the element" begin
+        a = _el_node([0.0, 0, 0], :fixed); b = _el_node([4.0, 0, 0])
+        el = Element(a, b, _EL_SEC, :axially_offset; eccentricity = (0.0, 0.0, 0.0, 0.2))
+        m = Model([a, b], [el], Asap.AbstractLoad[LineLoad(el, [0.0, 0.0, -1.0e3])]); solve!(m)
+        el.eccentricity = (0.1, 0.0, 0.0, 0.2)
+        err = try
+            check_equilibrium(m); nothing
+        catch ex
+            ex
+        end
+        @test err isa ArgumentError && occursin("axially_offset", sprint(showerror, err))
     end
 end
