@@ -47,8 +47,9 @@ function _pdelta_jacobian(model::Model, u::Vector{Float64})
     n = model.nDOFs
     rows = Int[]; cols = Int[]; vals = Float64[]
     res = model.S * u
+    Kg, Kh, ws = Matrix{Float64}(undef, 12, 12), Matrix{Float64}(undef, 12, 12), _kg_scratch()
     for el in model.frame_elements
-        _pdelta_element!(rows, cols, vals, res, el, u)
+        _pdelta_element!(rows, cols, vals, res, el, u, Kg, Kh, ws)
     end
     fr = model.freeDOFs
     J = (model.S + sparse(rows, cols, vals, n, n))[fr, fr]
@@ -57,15 +58,18 @@ function _pdelta_jacobian(model::Model, u::Vector{Float64})
 end
 
 """One frame element's part of `_pdelta_jacobian` (function barrier): its block
-Kg_e + (K̂g_e u_e)(∂N_e/∂u_e)ᵀ appended to the triplets, Kg_e u_e added to `res`."""
+Kg_e + (K̂g_e u_e)(∂N_e/∂u_e)ᵀ appended to the triplets, Kg_e u_e added to `res`. `Kg`, `Kh`
+(12×12) and the scratch `ws` ([`_kg_scratch`](@ref)) are the loop's buffers for the two
+geometric stiffnesses (register A-709)."""
 function _pdelta_element!(rows::Vector{Int}, cols::Vector{Int}, vals::Vector{Float64},
-                          res::Vector{Float64}, el::Element, u::Vector{Float64})
+                          res::Vector{Float64}, el::Element, u::Vector{Float64},
+                          Kg::Matrix{Float64}, Kh::Matrix{Float64}, ws::_KgScratch)
     gid = el.globalID
     ue = u[gid]
     RK1 = vec(el.R[1:1, :] * el.K)                   # (R K)[1, :]
     N = -(dot(RK1, ue) + dot(view(el.R, 1, :), el.Q))
-    Kg = geometric_stiffness(el, N)
-    g = geometric_stiffness(el, 1.0) * ue            # K̂g u_e: Kg per unit N times u_e
+    _frame_Kg_global!(Kg, el, N, ws)                 # geometric_stiffness(el, N)
+    g = _frame_Kg_global!(Kh, el, 1.0, ws) * ue      # K̂g u_e: Kg per unit N times u_e
     B = Kg .- g * transpose(RK1)                     # Kg_e + (K̂g u_e)(∂N/∂u_e)ᵀ
     res[gid] .+= Kg * ue
     for b in 1:12, a in 1:12

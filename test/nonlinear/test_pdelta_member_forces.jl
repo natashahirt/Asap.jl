@@ -33,7 +33,7 @@ force of the state, `N(u)`; the P-δ term along the member). Before A-469 the fo
 using Test
 using Asap
 using LinearAlgebra
-using SparseArrays: spzeros, nnz, nonzeros, rowvals
+using SparseArrays: sparse, spzeros, nnz, nonzeros, rowvals
 
 """Σ over frame elements of their global end forces `Rᵀ·forces` scattered to the DOFs."""
 function _a469_gather(model)
@@ -260,7 +260,7 @@ end
         contrib = [(gidA, KA), (gidB, KB), (gidC, KC), (gidA, -KA)]
         I, J, V = Asap._kg_contributions(0)
         for (gid, Ke) in contrib; Asap._push_element_Kg!(I, J, V, gid, Ke); end
-        @test same(Asap._sparse_from_contributions(I, J, V, 5), insertion(5, contrib))
+        @test same(sparse(I, J, V, 5, 5), insertion(5, contrib))
         @test nnz(insertion(5, contrib)) > count(!iszero, nonzeros(insertion(5, contrib)))  # cancellations kept
         # Models: a P-Δ state (released, eccentric, member load) and an unsolved one (N = 0).
         m, els = _a469_frame()

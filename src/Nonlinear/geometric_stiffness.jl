@@ -300,7 +300,7 @@ function _assemble_geometric_stiffness(model::Model, end_forces::Bool)
     for elem in model.shell_elements
         _push_element_Kg!(I, J, V, elem.globalID, geometric_stiffness(elem, model))
     end
-    return _sparse_from_contributions(I, J, V, model.nDOFs)
+    return sparse(I, J, V, model.nDOFs, model.nDOFs)
 end
 
 """`geometric_stiffness(element)` into `buf` with the scratch `ws` (no allocation): the
@@ -311,46 +311,27 @@ _frame_Kg_state!(buf::Matrix{Float64}, element::FrameElement, ws) =
 """Empty coordinate lists `(I, J, V)` for `n` element-matrix entries."""
 _kg_contributions(n::Int) = (sizehint!(Int[], n), sizehint!(Int[], n), sizehint!(Float64[], n))
 
-"""Push an element's global geometric stiffness `Kg_elem` at its global DOFs `gid` onto the
-coordinate lists, entry by entry in the order the assembly always used (`i` outer, `j` inner)."""
+"""
+    _push_element_Kg!(I, J, V, gid, Kg_elem)
+
+Push the nonzero entries of an element's global geometric stiffness `Kg_elem` at its global
+DOFs `gid` onto the coordinate lists, in the order the assembly always used (`i` outer, `j`
+inner). `sparse(I, J, V, n, n)` then gives, bitwise and with the same stored pattern, the
+entry-by-entry assembly `Kg[gid[i], gid[j]] += Kg_elem[i, j]` into `spzeros` (register
+A-708, A-709): `sparse` combines repeated entries in input order, so each sum is the `+=`
+sum, and a skipped ±0 adds nothing to it (from `+0.0`, a sum is never `-0.0`); an entry is
+stored only when one of its contributions is nonzero, as `+=` stores no zero into an empty
+entry, and an entry whose nonzero contributions cancel stays stored, as with `+=`.
+"""
 function _push_element_Kg!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64},
                            gid::Vector{Int64}, Kg_elem::Matrix{Float64})
     n = length(gid)
     for i in 1:n, j in 1:n
-        push!(I, gid[i]); push!(J, gid[j]); push!(V, Kg_elem[i, j])
+        v = Kg_elem[i, j]
+        v == 0 && continue
+        push!(I, gid[i]); push!(J, gid[j]); push!(V, v)
     end
     return nothing
-end
-
-"""
-    _sparse_from_contributions(I, J, V, n) -> SparseMatrixCSC
-
-The `n × n` matrix the entry-by-entry assembly `Kg[I[k], J[k]] += V[k]` into `spzeros`
-gives, bitwise and with the same stored pattern, built in one pass (register A-708):
-`sparse` combines repeated entries in input order, so each sum is the `+=` sum (a leading
-zero adds nothing), and an entry is kept only when one of its contributions is nonzero, as
-`+=` stores no zero into an empty entry. An entry whose nonzero contributions cancel stays
-stored, as with `+=`.
-"""
-function _sparse_from_contributions(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64}, n::Int)
-    K = sparse(I, J, V, n, n)
-    C = sparse(I, J, Float64[v != 0 for v in V], n, n)    # nonzero contributions; K's pattern
-    colptr, rowval, nzval = K.colptr, K.rowval, K.nzval
-    k_out = 0
-    @inbounds for j in 1:n
-        lo, hi = colptr[j], colptr[j + 1] - 1
-        colptr[j] = k_out + 1
-        for k in lo:hi
-            C.nzval[k] == 0 && continue
-            k_out += 1
-            rowval[k_out] = rowval[k]
-            nzval[k_out] = nzval[k]
-        end
-    end
-    colptr[n + 1] = k_out + 1
-    resize!(rowval, k_out)
-    resize!(nzval, k_out)
-    return K
 end
 
 # =============================================================================
@@ -528,5 +509,5 @@ function assemble_geometric_stiffness(model::Model, σ_uniform::Vector{Float64})
     for elem in model.shell_elements
         _push_element_Kg!(I, J, V, elem.globalID, geometric_stiffness(elem, σ_uniform))
     end
-    return _sparse_from_contributions(I, J, V, model.nDOFs)
+    return sparse(I, J, V, model.nDOFs, model.nDOFs)
 end
