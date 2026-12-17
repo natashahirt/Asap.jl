@@ -292,6 +292,7 @@ function recovery_map(model::Model, f::StiffnessFactor,
     C = zeros(nr, length(basis))
     St = nothing                                  # (Gᵀ S)ᵀ: column d is row d of Gᵀ S
     sc = _row_scratch()
+    tr_e, Tr = 0, zero(SMatrix{8, 8, Float64, 64})   # resultant rotation of shell tr_e
     for (r, row) in enumerate(rows)
         q = row.quantity
         if q === :u
@@ -307,7 +308,13 @@ function recovery_map(model::Model, f::StiffnessFactor,
                 push!(I, r); push!(J, rv[p]); push!(V, nz[p])
             end
         elseif q in _SHELL_ROWS
-            f.exclude_shells || _shell_coefficients!(I, J, V, r, q, row.k, model.shell_elements[row.target]::ShellTri3)
+            if !f.exclude_shells
+                sh = model.shell_elements[row.target]::ShellTri3
+                # once per element, not per row (a shell's rows are usually consecutive)
+                row.target == tr_e ||
+                    (Tr = _resultant_rotation(_material_frame(sh, _stored_axes(sh)...)...); tr_e = row.target)
+                _shell_coefficients!(I, J, V, r, sh, _shell_row_window(q, Tr)...)
+            end
         elseif q === :cut
             f.exclude_shells || _cut_coefficients!(I, J, V, r, row.k, model, cuts[row.target], cutfr[row.target], kg)
         else
@@ -611,34 +618,48 @@ function _cut_area_load(load::AreaLoad, shells::Vector{S}, k::Int, model::Model,
 end
 
 """
-    _shell_coefficients!(I, J, V, r, q, k, el::ShellTri3)
+    _shell_coefficients!(I, J, V, r, el::ShellTri3, o, w1, w2, w3)
 
-R coefficients of shell row `r` (quantity `q`, material frame): `w·el.Br`, pushed at
-`el.globalID` (exact zeros are not stored), with `w` from [`_shell_row_weights`](@ref).
+R coefficients of shell row `r` in the material frame: `w·el.Br`, pushed at `el.globalID`
+(exact zeros are not stored), where row `r`'s weights are `w1, w2, w3` on `el.Br` rows
+`o + 1 … o + 3` ([`_shell_row_window`](@ref)).
 """
 function _shell_coefficients!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64}, r::Int,
-                              q::Symbol, k::Int, el::ShellTri3)
-    w = _shell_row_weights(q, el)
-    for j in 1:18
-        c = 0.0
-        for i in 1:8
-            c += w[i] * el.Br[i, j]
-        end
-        c == 0.0 || (push!(I, r); push!(J, el.globalID[j]); push!(V, c))
+                              el::ShellTri3, o::Int, w1::Float64, w2::Float64, w3::Float64)
+    Br = el.Br; g = el.globalID
+    checkbounds(Br, 8, 18); checkbounds(g, 18)        # once; 0 ≤ o ≤ 5 (_shell_row_window)
+    @inbounds for j in 1:18
+        c = 0.0 + w1 * Br[o + 1, j] + w2 * Br[o + 2, j] + w3 * Br[o + 3, j]
+        c == 0.0 || (push!(I, r); push!(J, g[j]); push!(V, c))
     end
     return nothing
 end
 
 """
-    _shell_row_weights(q, el[, x̂, ẑ]) -> NTuple{8}
+    _shell_row_window(q, Tr) -> (o, w1, w2, w3)
+
+The weights of quantity `q` on the element-axis resultants `el.Br` (rows `o + 1 … o + 3`),
+from `Tr`, the element's `_resultant_rotation(_material_frame(el, _stored_axes(el)...)...)`
+(formed once per element in `recovery_map`; it throws there, naming the element, where the
+frame is undefined). Tr is block diagonal (N, M: 3×3; Q: 2×2), so row `q` is non-zero only
+in those three columns (for Q, column 6 is an exact zero): `w·el.Br` over them skips only
+exact-zero terms of the full row, bitwise.
+"""
+function _shell_row_window(q::Symbol, Tr::SMatrix{8, 8, Float64})
+    i = findfirst(==(q), _SHELL_ROWS)::Int
+    o = i <= 3 ? 0 : i <= 6 ? 3 : 5
+    return o, Tr[i, o + 1], Tr[i, o + 2], Tr[i, o + 3]
+end
+
+"""
+    _shell_row_weights(q, el, x̂, ẑ) -> NTuple{8}
 
 Weights on the element-axis resultants `[Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz]` (`el.Br`
 rows) giving quantity `q` in the element's material frame: row `q` of
-`_resultant_rotation(_material_frame(el, x̂, ẑ)...)`, with the stored axes, or the dual
-axes of `_dual_shell` (so coordinate tangents include the frame). Throws, naming the
-element, where the frame is undefined.
+`_resultant_rotation(_material_frame(el, x̂, ẑ)...)`, with the dual axes of `_dual_shell`
+(so coordinate tangents include the frame; the primal rows take the rotation once per
+element in `recovery_map`). Throws, naming the element, where the frame is undefined.
 """
-_shell_row_weights(q::Symbol, el::ShellTri3) = _shell_row_weights(q, el, _stored_axes(el)...)
 
 function _shell_row_weights(q::Symbol, el::ShellTri3, x̂, ẑ)
     i = findfirst(==(q), _SHELL_ROWS)::Int
