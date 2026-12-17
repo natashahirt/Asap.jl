@@ -136,14 +136,14 @@ end
         @test minimum(uz) < -1e-4
         ξs = [0.0, 0.25, 0.5, 0.75, 1.0]
         F, Fr = _tr_forces(m, ξs), _tr_forces(mr, ξs)
-        Mmax = maximum(t -> maximum(abs, F[t].My) + maximum(abs, F[t].Mz), 1:4)
+        Mmax = maximum(t -> maximum(abs, F[t].Mz) + maximum(abs, F[t].My), 1:4)
         # The local y axis is vertical in both, but points down on the skewed beam and up
         # on the reference (Asap's LCS rule), so the local quantities differ by its sign s.
         s = es[1].LCS[2][3] * er[1].LCS[2][3]
         @test abs(s) ≈ 1
         for t in 1:4
             @test maximum(abs, F[t].T) <= 1e-10 * Mmax           # the twist chain carries no torque
-            for q in (:Vy, :Vz, :My, :Mz)
+            for q in (:Vy, :Vz, :Mz, :My)
                 @test maximum(abs.(getfield(F[t], q) .- s .* getfield(Fr[t], q))) <= 1e-9 * Mmax
             end
         end
@@ -163,7 +163,7 @@ end
                            PointLoad(es[1], 0.4, [0.0, 0.0, -6e3])]
         m = Model(ns, es, lds); solve!(m)
         ξs = [0.0, 0.25, 0.5, 1.0]
-        rows = [RecoveryRow(q, e, 0, ξ) for e in 1:4 for ξ in ξs for q in (:P, :Vy, :Vz, :T, :My, :Mz)]
+        rows = [RecoveryRow(q, e, 0, ξ) for e in 1:4 for ξ in ξs for q in (:P, :Vy, :Vz, :T, :Mz, :My)]
         f = factor_stiffness(m)
         rm = recovery_map(m, f, rows, [m.loads])
         U = solve(f, load_matrix(m, f, [m.loads]))

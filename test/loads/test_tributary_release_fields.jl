@@ -28,8 +28,8 @@ _tr_el(n1, n2, rel) = Element(n1, n2, _TR_SEC; release = rel)
 function _tr_fields(model, el; resolution = 9)
     loads = get(Asap.get_elemental_loads(model), el.elementID, Asap.AbstractLoad[])
     r = Asap.ElementForceAndDisplacement(el, model, loads; resolution = resolution)
-    return (P = r.forces.P, My = r.forces.My, Vy = r.forces.Vy,
-            Mz = r.forces.Mz, Vz = r.forces.Vz, D = r.displacements.uglobal)
+    return (P = r.forces.P, Mz = r.forces.Mz, Vy = r.forces.Vy,
+            My = r.forces.My, Vz = r.forces.Vz, D = r.displacements.uglobal)
 end
 
 _tr_rel_err(a, b) = maximum(abs.(a .- b)) / max(maximum(abs.(b)), 1e-9)
@@ -68,7 +68,7 @@ _tr_rel_err(a, b) = maximum(abs.(a .- b)) / max(maximum(abs.(b)), 1e-9)
         @test trib.m.reactions ≈ line.m.reactions atol = 1e-6 * _TR_W * _TR_L^2
         fl = _tr_fields(line.m, line.el)
         ft = _tr_fields(trib.m, trib.el)
-        for k in (:P, :My, :Vy, :Mz, :Vz, :D)
+        for k in (:P, :Mz, :Vy, :My, :Vz, :D)
             @test getproperty(ft, k) ≈ getproperty(fl, k) atol = 1e-8 * max(1.0, maximum(abs.(getproperty(fl, k))))
         end
     end
@@ -93,7 +93,7 @@ _tr_rel_err(a, b) = maximum(abs.(a .- b)) / max(maximum(abs.(b)), 1e-9)
         xs = range(0, L, 9)
         Mss(x) = Ra * x - W * (c0 * x^2 / 2 + c1 * x^3 / (6L))
         M_hand = [Mss(x) - eA * (1 - x / L) - eB * x / L for x in xs]
-        @test f.My ≈ M_hand atol = 1e-8 * W * L^2
+        @test f.Mz ≈ M_hand atol = 1e-8 * W * L^2
         V_hand = [Ra - W * (c0 * x + c1 * x^2 / (2L)) + (eA - eB) / L for x in xs]
         @test f.Vy ≈ V_hand atol = 1e-8 * W * L
         @test sum(m.reactions[[3, 9]]) ≈ tot rtol = 1e-10
@@ -108,8 +108,8 @@ _tr_rel_err(a, b) = maximum(abs.(a .- b)) / max(maximum(abs.(b)), 1e-9)
                 @test eA ≈ 7 * W * L^2 / 120
             end
             # End moments read off the FE field.
-            @test -f.My[1] ≈ eA atol = 1e-8 * W * L^2
-            @test -f.My[end] ≈ eB atol = 1e-8 * W * L^2
+            @test -f.Mz[1] ≈ eA atol = 1e-8 * W * L^2
+            @test -f.Mz[end] ≈ eB atol = 1e-8 * W * L^2
         end
     end
 
@@ -151,13 +151,13 @@ _tr_rel_err(a, b) = maximum(abs.(a .- b)) / max(maximum(abs.(b)), 1e-9)
         r = frame(64, false)
         ft = _tr_fields(t.m, t.els[1]; resolution = 9)
         stations = 0:8:64
-        My_ref = Float64[]
+        Mz_ref = Float64[]
         for j in stations
             # Station j is the start of element j + 1, or the end of element 64.
             k = j == 64 ? 64 : j + 1
-            push!(My_ref, _tr_fields(r.m, r.els[k]; resolution = 2).My[j == 64 ? 2 : 1])
+            push!(Mz_ref, _tr_fields(r.m, r.els[k]; resolution = 2).Mz[j == 64 ? 2 : 1])
         end
-        @test _tr_rel_err(ft.My, My_ref) < 2e-3
+        @test _tr_rel_err(ft.Mz, Mz_ref) < 2e-3
         uz_ref = [r.chain[j + 1].displacement[3] for j in stations]
         @test _tr_rel_err(ft.D[3, :], uz_ref) < 2e-3
     end

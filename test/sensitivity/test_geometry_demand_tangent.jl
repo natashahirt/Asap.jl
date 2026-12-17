@@ -44,7 +44,7 @@ reactions and a free node's displacements, then `:deflection` rows of every elem
 (local and global, two stations; area F, derivatives_plan §4.3 item 3)."""
 function _gm_rows(m, support, free)
     rows = RecoveryRow[]
-    for t in eachindex(m.frame_elements), ξ in (0.0, 0.37, 0.55, 0.81, 1.0), q in (:P, :Vy, :Vz, :T, :My, :Mz)
+    for t in eachindex(m.frame_elements), ξ in (0.0, 0.37, 0.55, 0.81, 1.0), q in (:P, :Vy, :Vz, :T, :Mz, :My)
         push!(rows, RecoveryRow(q, t, 0, ξ))
     end
     append!(rows, [RecoveryRow(:reaction, support, k, 0.0) for k in 1:6])
@@ -201,7 +201,7 @@ end
             sb = [sm.loads]
             sf = factor_stiffness(sm)
             sU = solve(sf, load_matrix(sm, sf, sb))
-            srows = [RecoveryRow(:My, 1, 0, 0.5), RecoveryRow(:Mz, 1, 0, 0.5)]
+            srows = [RecoveryRow(:Mz, 1, 0, 0.5), RecoveryRow(:My, 1, 0, 0.5)]
             srm = recovery_map(sm, sf, srows, sb)
             sD = demands!(zeros(2, 1), srm, sf, sU)
             r = argmax(abs.(sD[:, 1]))

@@ -54,3 +54,63 @@
     @test abs(u[6]) ≈ θ(Iy) rtol = 1e-10            # rotation about global Z (local y)
     @test abs(u[3]) < 1e-12 * δ(Iy, Az)
 end
+
+# =============================================================================
+# Moment names by axis (A-710, decision deci-bbf5b704): `Mz` is the moment about local z
+# (x–y plane, with `Vy` and `Iz`), `My` the moment about local y (x–z plane, with `Vz` and
+# `Iy`); each is positive with the fibres on its negative face in tension (dMz/dx = Vy,
+# dMy/dx = Vz). Same cantilever as above, a tip force F_y along local y and then F_z
+# along local z. Statics of the free part [x, L] with that sign rule:
+#     Mz(x) = F_y (L − x),  My(x) = F_z (L − x)    (the other moment zero)
+# and the fibre stress on the tension face is σ = M c / I with the inertia of that axis.
+# The stress is also computed from the solved kinematics alone, σ = E c κ, with κ the
+# mean curvature of an element, Δψ/h of its nodal section rotations (exact for a moment
+# linear in x; ψ about local z for the x–y plane, −ψ about local y for x–z). Iz = 4 Iy,
+# so a name paired with the wrong inertia misses by a factor 4, and a swapped name reads
+# the moment of the unloaded plane (zero).
+# =============================================================================
+
+@testset "Moment names: Mz with Iz (x–y plane), My with Iy (x–z plane)" begin
+    E, G = 200e9, 77e9
+    Iz, Iy = 8e-5, 2e-5
+    cy, cz = 0.2, 0.1                       # extreme fibre distances along local y and z
+    L, P, n = 2.0, 1e4, 4
+    h = L / n
+    sec = Section(; A = 0.01, E, G, Iz, Iy, J = 1e-5, ρ = 7850.0, Ay = 0.006, Az = 0.003)
+
+    function solved(Fglobal)
+        nodes = [Node([L * i / n, 0.0, 0.0], i == 0 ? :fixed : :free) for i in 0:n]
+        els = [Element(nodes[i], nodes[i + 1], sec) for i in 1:n]
+        m = Model(nodes, els, AbstractLoad[NodeForce(nodes[end], Fglobal)])
+        solve!(m)
+        return m, nodes, els
+    end
+    # section rotation of `node` about the element's local axis k (2 = y, 3 = z)
+    ψ(node, el, k) = sum(node.displacement[3 + j] * el.LCS[k][j] for j in 1:3)
+
+    # F_y = +P: global +Z is local +y (default roll, checked above)
+    m, nodes, els = solved([0.0, 0.0, P])
+    for (i, el) in enumerate(els)
+        F = ElementInternalForces(el, m; resolution = 3)       # stations 0, h/2, h
+        x = (i - 1) * h .+ F.x
+        @test F.Mz ≈ P .* (L .- x) rtol = 1e-10
+        @test maximum(abs, F.My) <= 1e-10 * P * L
+        κ = (ψ(nodes[i + 1], el, 3) - ψ(nodes[i], el, 3)) / h
+        σ = F.Mz[2] * cy / Iz
+        @test σ ≈ P * (L - x[2]) * cy / Iz rtol = 1e-10
+        @test σ ≈ E * cy * κ rtol = 1e-10
+    end
+
+    # F_z = +P: global −Y is local +z
+    m, nodes, els = solved([0.0, -P, 0.0])
+    for (i, el) in enumerate(els)
+        F = ElementInternalForces(el, m; resolution = 3)
+        x = (i - 1) * h .+ F.x
+        @test F.My ≈ P .* (L .- x) rtol = 1e-10
+        @test maximum(abs, F.Mz) <= 1e-10 * P * L
+        κ = -(ψ(nodes[i + 1], el, 2) - ψ(nodes[i], el, 2)) / h
+        σ = F.My[2] * cz / Iy
+        @test σ ≈ P * (L - x[2]) * cz / Iy rtol = 1e-10
+        @test σ ≈ E * cz * κ rtol = 1e-10
+    end
+end

@@ -127,7 +127,7 @@ let
     # and every reaction (24102 rows): build R and C, then D = R·U + C. The factor is
     # built in `setup`, since other entries re-process `fm`.
     rows = RecoveryRow[]
-    for t in eachindex(fm.frame_elements), q in (:P, :Vy, :Vz, :T, :My, :Mz)
+    for t in eachindex(fm.frame_elements), q in (:P, :Vy, :Vz, :T, :Mz, :My)
         push!(rows, RecoveryRow(q, t, 0, 0.0))
     end
     for (i, n) in enumerate(fm.nodes), d in 1:6

@@ -5,8 +5,8 @@ using Asap, Test, LinearAlgebra
 # (`_shell_resultants!`). Oracles (docs/solve_plan.md §2.4, §6 T2):
 #   - T2-ends: the samples at ξ = 0 and 1 against the end-force kernel
 #     `element.forces = R·(K·u_e + Q)` under the sign map
-#       start: P = −f₁, Vy = f₂, Vz = f₃, T = −f₄, My = −f₆, Mz = f₅
-#       end:   P = f₇,  Vy = −f₈, Vz = −f₉, T = f₁₀, My = f₁₂, Mz = −f₁₁
+#       start: P = −f₁, Vy = f₂, Vz = f₃, T = −f₄, Mz = −f₆, My = f₅
+#       end:   P = f₇,  Vy = −f₈, Vz = −f₉, T = f₁₀, Mz = f₁₂, My = −f₁₁
 #     for every release type and every member-load type;
 #   - eccentric released members (Q16): the samples are member-end forces
 #     f_m = K_l·Te·R·u_e (+ q), with `element.forces = Teᵀ·f_m`, the released member-end
@@ -51,8 +51,8 @@ end
 inverse of the sign map above."""
 function _rk_ends(F)
     n = length(F.P)
-    return [-F.P[1], F.Vy[1], F.Vz[1], -F.T[1], F.Mz[1], -F.My[1],
-            F.P[n], -F.Vy[n], -F.Vz[n], F.T[n], -F.Mz[n], F.My[n]]
+    return [-F.P[1], F.Vy[1], F.Vz[1], -F.T[1], F.My[1], -F.Mz[1],
+            F.P[n], -F.Vy[n], -F.Vz[n], F.T[n], -F.My[n], F.Mz[n]]
 end
 
 _rk_rel(a, b) = maximum(abs.(a .- b)) / maximum(abs.(b))
@@ -139,7 +139,7 @@ _rk_rel(a, b) = maximum(abs.(a .- b)) / maximum(abs.(b))
         ws = Asap._frame_scratch()
         F = Asap._internal_forces!(Asap._forces_out(4), beam, u_e, Asap.AbstractLoad[], xs, ws)
         f = (beam.R * beam.K * u_e) .* Asap.etype2DOF[typeof(beam)]
-        @test [-F.P[1], F.Vy[1], F.Vz[1], -F.T[1], F.Mz[1], -F.My[1]] ≈ f[1:6] rtol = 1e-12
+        @test [-F.P[1], F.Vy[1], F.Vz[1], -F.T[1], F.My[1], -F.Mz[1]] ≈ f[1:6] rtol = 1e-12
         D = Asap._deflections!(Asap._deflections_out(4), beam, u_e, Asap.AbstractLoad[], xs, ws)
         ul = beam.R * u_e
         @test [D.Dx[1], D.Dy[1], D.Dz[1], D.Dx[end], D.Dy[end], D.Dz[end]] ≈ ul[[1, 2, 3, 7, 8, 9]] rtol = 1e-12
@@ -244,7 +244,7 @@ _rk_rel(a, b) = maximum(abs.(a .- b)) / maximum(abs.(b))
         ld = m.loads[end]
         ep = Asap.ElementProps(beam); xs = collect(range(0, beam.length, 21))
         o = Asap._forces_out(21); d = Asap._deflections_out(21)
-        fa(ld, xs, o, ep) = Asap.accumulate_force!(ld, xs, o.P, o.My, o.Vy, o.Mz, o.Vz, o.T, ep)
+        fa(ld, xs, o, ep) = Asap.accumulate_force!(ld, xs, o.P, o.Mz, o.Vy, o.My, o.Vz, o.T, ep)
         da(ld, xs, d, ep) = Asap.accumulatedisp!(ld, xs, d.Dx, d.Dy, d.Dz, ep)
         allocs(g, args...) = (g(args...); @allocated g(args...))
         @test allocs(fa, ld, xs, o, ep) == 0

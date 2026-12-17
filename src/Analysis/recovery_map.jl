@@ -19,7 +19,7 @@ One demand row of a [`RecoveryMap`](@ref) (docs/solve_plan.md §2.4):
 | `:u` | node | 1–6 | nodal displacement, global axes (m, rad) |
 | `:reaction` | node | 1–6, a restrained DOF | the force the support applies to the structure, `(Gᵀ(S·u − F))[d]` (N, N·m), as `reactions!` |
 | `:spring_force` | spring | 1–6 | force the spring exerts on the structure, `−stiffness[k]·u` (N, N·m); 0 on a restrained DOF |
-| `:P, :Vy, :Vz, :T, :My, :Mz` | frame element | 0 | internal force at `x = ξ·L` (N, N·m; [`_internal_forces!`](@ref)) |
+| `:P, :Vy, :Vz, :T, :Mz, :My` | frame element | 0 | internal force at `x = ξ·L` (N, N·m; [`_internal_forces!`](@ref)) |
 | `:deflection` | frame element | 1–3 global X, Y, Z; 4–6 local x, y, z | member displacement at `x = ξ·L` (m; [`_deflections!`](@ref)) |
 | `:Nxx, :Nyy, :Nxy, :Mxx, :Myy, :Mxy, :Qxz, :Qyz` | ShellTri3 | 0 (the element's material frame) | centroid resultant (N/m, N·m/m; [`_shell_resultants!`](@ref)) |
 | `:cut` | a [`ShellCut`](@ref) (index in `recovery_map`'s `cuts`) | 1 force along ẑ, 2 moment about t, 3 moment about ν | free-body section read (N, N·m) |
@@ -221,7 +221,7 @@ struct RecoveryMap
     frames::Vector{_CutFrame}            # their frames, as built (audit S-6)
 end
 
-const _FORCE_ROWS = (:P, :Vy, :Vz, :T, :My, :Mz)
+const _FORCE_ROWS = (:P, :Vy, :Vz, :T, :Mz, :My)
 const _SHELL_ROWS = (:Nxx, :Nyy, :Nxy, :Mxx, :Myy, :Mxy, :Qxz, :Qyz)
 
 """
@@ -701,14 +701,14 @@ function _deflection_entry(D, k::Int, Rm::AbstractMatrix)
     return dx * Rm[1, k] + dy * Rm[2, k] + dz * Rm[3, k]
 end
 
-"""The `q` entry (`:P`, `:Vy`, `:Vz`, `:T`, `:My`, `:Mz`) of a one-station force output."""
+"""The `q` entry (`:P`, `:Vy`, `:Vz`, `:T`, `:Mz`, `:My`) of a one-station force output."""
 function _force_entry(F, q::Symbol)
     q === :P && return F.P[1]
     q === :Vy && return F.Vy[1]
     q === :Vz && return F.Vz[1]
     q === :T && return F.T[1]
-    q === :My && return F.My[1]
-    return F.Mz[1]
+    q === :Mz && return F.Mz[1]
+    return F.My[1]
 end
 
 """
@@ -931,7 +931,7 @@ function _partial_context(model::Model, f::StiffnessFactor, rm::RecoveryMap, bas
         Td = typeof(_tangent_number(0.0, 0.0))
         sc = (ws = (a = zeros(Td, 12), b = zeros(Td, 12), Te = zeros(12, 12)), Ku = zeros(Td, 12),
               xs = zeros(Td, 1), fo = (P = zeros(Td, 1), Vy = zeros(Td, 1), Vz = zeros(Td, 1),
-                                       T = zeros(Td, 1), My = zeros(Td, 1), Mz = zeros(Td, 1)),
+                                       T = zeros(Td, 1), Mz = zeros(Td, 1), My = zeros(Td, 1)),
               dout = (Dx = zeros(Td, 1), Dy = zeros(Td, 1), Dz = zeros(Td, 1)))
         member = (by_el = by_el, buf = _FrameKBuffers(Td), sc = sc)
     end

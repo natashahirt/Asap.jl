@@ -82,7 +82,7 @@ function _a_demands(m, b)
         push!(rows, RecoveryRow(:u, i, k, 0.0))
         m.nodes[i].dof[k] || push!(rows, RecoveryRow(:reaction, i, k, 0.0))
     end
-    for el in b.frames, ξ in (0.0, 0.5, 1.0), q in (:P, :Vy, :Vz, :T, :My, :Mz)
+    for el in b.frames, ξ in (0.0, 0.5, 1.0), q in (:P, :Vy, :Vz, :T, :Mz, :My)
         push!(rows, RecoveryRow(q, pos(m.frame_elements, el), 0, ξ))
     end
     for sh in b.shells, q in (:Nxx, :Nyy, :Nxy, :Mxx, :Myy, :Mxy, :Qxz, :Qyz)

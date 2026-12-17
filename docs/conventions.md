@@ -142,30 +142,30 @@ state (the K_G of the state; `K_G,e` has no axial row, so `forces[1]` is the sam
 stay in the undeformed member axes: the shears carry the P·Δ/L share, and the end forces
 meeting at a node balance its load (and reaction) to the P-Δ residual.
 
-### 3.6 Internal forces (`P, Vy, Vz, T, My, Mz` at a station x from the start node)
+### 3.6 Internal forces (`P, Vy, Vz, T, Mz, My` at a station x from the start node)
 
 Set by the one kernel `_internal_forces_Ku!` (`force_analysis/recovery.jl:116-147`). With f̃ the start-end
 forces on the element (local; on the offset line for an eccentric member, `force_analysis/recovery.jl:85-88`):
 
-    P = −f̃₁,  Vy = f̃₂,  Vz = f̃₃,  T = −f̃₄,  My = Vy·x − f̃₆,  Mz = Vz·x + f̃₅
+    P = −f̃₁,  Vy = f̃₂,  Vz = f̃₃,  T = −f̃₄,  Mz = Vy·x − f̃₆,  My = Vz·x + f̃₅
 
 (`force_analysis/recovery.jl:90, 128-141`), plus each member load's field (`accumulate_force!`,
 `load_contributions.jl:174-200`). From the free body of `[0, x]`:
 
 - `P` > 0 is tension.
 - `T` is the right-hand torque about +x acting on the +x face.
-- `My` is the moment in the **x–y plane** (vector along local z) and `Mz` in the **x–z
+- `Mz` is the moment in the **x–y plane** (vector along local z) and `My` in the **x–z
   plane** (vector along local y). Both are **positive with tension on the negative face**:
-  `My` > 0 puts the −y fibres in tension, `Mz` > 0 the −z fibres. With local y = +Z (a beam
-  along +X or ±Y at Ψ = π/2) `My` is sagging-positive. See C-1, C-3.
-- `dMy/dx = Vy`, `dMz/dx = Vz` (`My = Vy·x − f̃₆`, and `VLine` = −∫w with `MLine` its
+  `Mz` > 0 puts the −y fibres in tension, `My` > 0 the −z fibres. With local y = +Z (a beam
+  along +X or ±Y at Ψ = π/2) `Mz` is sagging-positive. See C-1, C-3.
+- `dMz/dx = Vy`, `dMy/dx = Vz` (`Mz = Vy·x − f̃₆`, and `VLine` = −∫w with `MLine` its
   integral, `force_functions.jl`). So `Vy` > 0 is the shear acting along −y on the +x face.
-- Recovery rows `:P … :Mz` use the same kernel (`recovery_map.jl:22`). End forces are the
+- Recovery rows `:P … :My` use the same kernel (`recovery_map.jl:22`). End forces are the
   rows at ξ = 0 and 1.
 - Second order (A-469): with `K_G,e` in f̃ as above, the moments add the P-δ moment of the
-  free body about its deformed section, `My += N·(Dy(x) − Dy(0))`, `Mz += N·(Dz(x) − Dz(0))`
+  free body about its deformed section, `Mz += N·(Dy(x) − Dy(0))`, `My += N·(Dz(x) − Dz(0))`
   (`Dy`, `Dz` the member deflection, `_deflections!`), so both ends equal the end forces
-  and `dMy/dx = Vy + N·Dy′`. `ElementInternalForces(element, model)` does this on a
+  and `dMz/dx = Vy + N·Dy′`. `ElementInternalForces(element, model)` does this on a
   `solve_pdelta!` state, recovery rows on a factor whose K_G is
   `assemble_geometric_stiffness(model)`. `ElementInternalForces(element, model, loads)`
   (a load subset, node fields) is second-order there too and accepts only the solved loads
@@ -278,7 +278,7 @@ an error.
 
 | Id | Finding | Where | Silent? |
 |---|---|---|---|
-| C-1 | **Frame moment names disagree with the kernel.** `ElementInternalForces` documents `My` as "Bending moment about local Y" and `Mz` as "about local Z", but the kernel builds `My` from `Vy` and f̃₆ (the x–y plane, vector along local z) and `Mz` from `Vz` and f̃₅ (vector along local y). The section names follow strength, not axes: `Ix` (strong) is the inertia about local z, used for u_y, and is the one `My` deflects with (`displacements.jl:78`). **Fixed (step 3 area B): the field docs name the plane and the moment vector, sign and dM/dx.** | `force_analysis/recovery.jl:15-18` vs `force_analysis/recovery.jl:90, 139-140`; `section.jl:12-13` vs `K.jl:346, 358-360` | no, if a caller reads the kernel; yes for a caller who trusts the docstring |
+| C-1 | **Frame moment names disagree with the kernel.** `ElementInternalForces` documents `My` as "Bending moment about local Y" and `Mz` as "about local Z", but the kernel builds `My` from `Vy` and f̃₆ (the x–y plane, vector along local z) and `Mz` from `Vz` and f̃₅ (vector along local y). The section names follow strength, not axes: `Ix` (strong) is the inertia about local z, used for u_y, and is the one `My` deflects with (`displacements.jl:78`). **Fixed (step 3 area B): the field docs name the plane and the moment vector, sign and dM/dx. Since A-710 the names follow the moment vector: `Mz` is the x–y-plane moment (vector along z, with `Vy`, `Iz`), `My` the x–z-plane one; the names in this row are those before A-710.** | `force_analysis/recovery.jl:15-18` vs `force_analysis/recovery.jl:90, 139-140`; `section.jl:12-13` vs `K.jl:346, 358-360` | no, if a caller reads the kernel; yes for a caller who trusts the docstring |
 | C-2 | **Local axes jump at the Y-aligned branch.** Off the branch, a horizontal member has y = sign(x_X)·Z; on it (within 1e-6 of ±Y), y = +Z. A member 1e-5 rad off +Y towards −X has y = −Z, the same member 1e-7 rad off has y = +Z. Global results are unchanged; every local-frame output (signs of `Vy`, `My`, `Vz`, `Mz`, the meaning of `e_f2`, `e_f3`) flips. Production bar 3 (invariance under rotation) fails for local outputs. **Fixed (step 3 area B, U-5): one rule, no ±Y branch; horizontal members have y = +Z in every direction.** | `utilities.jl:68-84`, `R.jl:15, 30-46` | yes, for a caller reading local results of a member near ±Y |
 | C-3 | **Frames and shells use opposite moment signs.** Frame `My`/`Mz` > 0 puts the negative local face in tension; shell `Mxx` > 0 the +z face. With y = +Z for a beam and ẑ = +Z for a slab, a beam's sagging moment is positive and a slab's sagging moment is negative. | `force_analysis/recovery.jl:139-140`; `shell_forces/types.jl:80-81`, `shell.jl:376-389` | no, each is documented; a trap for any read that combines a beam and a slab (0037 strip / T-beam reads) |
 | C-4 | Shell docstrings name moment axes without sign: `Mxx` "about local Y axis" (true: its vector on the +x face is +y), `Myy` "about local X axis" (its vector on the +y face is −x). **Fixed (step 4 area C): each field's docstring gives its integral (∫z·σ dz), the face in tension and the moment vector; `test_shell_resultant_signs.jl` pins Mxx, Myy, Mxy against Kirchhoff fields, the cantilever-strip test pins Q.** | `shell_forces/types.jl:71-72` | no |

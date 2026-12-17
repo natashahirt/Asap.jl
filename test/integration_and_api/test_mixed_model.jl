@@ -836,19 +836,19 @@ end
         w_val = -10000.0  # N/m (already includes sign)
         
         # Using ASAP convention: local Y = global Z for horizontal beam
-        # So My corresponds to vertical bending
+        # So Mz corresponds to vertical bending
         
         # At start (x≈0): shear should be ~wL
         @test abs(IF.Vy[1]) > 1000  # Significant shear
         
         # Moment at start should be ~wL²/2 = 10000 * 16 / 2 = 80000 Nm
-        @test abs(IF.My[1]) > 10000  # Significant moment
+        @test abs(IF.Mz[1]) > 10000  # Significant moment
         
         # At end (x=L): shear and moment should be ~0
         @test abs(IF.Vy[end]) < abs(IF.Vy[1]) * 0.1
-        @test abs(IF.My[end]) < abs(IF.My[1]) * 0.1
+        @test abs(IF.Mz[end]) < abs(IF.Mz[1]) * 0.1
         
-        @info "ElementInternalForces test" Vy_start=IF.Vy[1] Vy_end=IF.Vy[end] My_start=IF.My[1] My_end=IF.My[end]
+        @info "ElementInternalForces test" Vy_start=IF.Vy[1] Vy_end=IF.Vy[end] Mz_start=IF.Mz[1] Mz_end=IF.Mz[end]
         
         # Now compare displacements:
         # unodal only uses nodal values (interpolated)
@@ -1143,14 +1143,14 @@ end
         IF_beam1_trib = Asap.ElementInternalForces(beam1_t, model_trib; resolution=5)
         
         # Midspan moments should be similar
-        My_mid_shell = IF_beam1_shell.My[3]  # Middle point
-        My_mid_trib = IF_beam1_trib.My[3]
+        Mz_mid_shell = IF_beam1_shell.Mz[3]  # Middle point
+        Mz_mid_trib = IF_beam1_trib.Mz[3]
         
-        @info "Beam midspan moments" My_mid_shell My_mid_trib ratio=My_mid_trib/My_mid_shell
+        @info "Beam midspan moments" Mz_mid_shell Mz_mid_trib ratio=Mz_mid_trib/Mz_mid_shell
         
         # Both should have sagging moment (positive or negative depending on convention)
-        @test abs(My_mid_shell) > 0
-        @test abs(My_mid_trib) > 0
+        @test abs(Mz_mid_shell) > 0
+        @test abs(Mz_mid_trib) > 0
         
         # ===== VERIFY THIS IS A REAL PHYSICAL EFFECT =====
         # The slab in the shell FEM model has significant flexural stiffness:
@@ -1203,7 +1203,7 @@ end
         a_r = expected_max_width
         M_ss = w_pk * (3Lx^2 - 4a_r^2) / 24
         M_end = w_pk * Lx^2 * (1 - 2(a_r / Lx)^2 + (a_r / Lx)^3) / 12
-        @test M_ss - M_end < abs(My_mid_trib) < M_ss
+        @test M_ss - M_end < abs(Mz_mid_trib) < M_ss
     end
     
     @testset "Equilibrium check: reactions balance applied load" begin
