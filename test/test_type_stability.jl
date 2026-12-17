@@ -113,7 +113,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 4 to 3."),
     # A-8 piece 3: the recovery map. Rows reach the frame elements of a `Model` through
     # its abstract element vector, and basis columns are vectors of abstract loads.
-    "recovery_map(Model)"            => (10, 0, "Once per call: the record-check barrier " *
+    "recovery_map(Model)"            => (9, 0, "Once per call: the record-check barrier " *
         "`_frame_record_mismatch` (src/Model/analysis/linear_solve.jl) and the `_exclude_shells` " *
         "barrier (`_factored_S`, reaction rows). Once per basis load, as load_matrix: " *
         "`_check_basis_load`, the two `populate_load!` dispatches of `_basis_rhs!` (reaction " *
@@ -124,7 +124,8 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "function barriers (2); all in src/Analysis/recovery_map.jl." *
         " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 12 to 7." *
         " G-1 (area F): once per AreaLoad per cut row, the `_cut_area_load` barrier over `AreaLoad.shells::Vector{<:ShellElement}` (as `_accumulate_shell_pressure!`). 7 to 8." *
-        " Audit S-1 (16 Dec 2026): once per call on a factor with K_G and cut rows, the attribution check's `assemble_geometric_stiffness`, whose per-frame-element `geometric_stiffness` and `_add_element_Kg!` dispatch over `Element[]` (src/Nonlinear/geometric_stiffness.jl:240). 8 to 10."),
+        " Audit S-1 (16 Dec 2026): once per call on a factor with K_G and cut rows, the attribution check's `assemble_geometric_stiffness`, whose per-frame-element `geometric_stiffness` and `_add_element_Kg!` dispatch over `Element[]` (src/Nonlinear/geometric_stiffness.jl:240). 8 to 10." *
+        " A-708 (17 Dec 2026): the assembly pushes each element matrix with the element's `globalID::Vector{Int64}` (`_push_element_Kg!`, no dispatch), so only the frame kernel `_frame_Kg_state!` dispatches per element. 10 to 9."),
     # A-14: eigenvalue and P-Δ sensitivities. Shared with displacement_tangent: the seed
     # context over the abstract element vector (`_sens_elements`, `_SensContext`,
     # src/Model/analysis/sensitivity.jl:220-225,602; 5 findings), once per call. Every other
@@ -136,7 +137,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "(src/Model/analysis/eigen_sensitivity.jl, `_modal_terms`), once per touched element." *
         " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 7 to 6."),
     "modal_cluster_tangent"          => (6, 0, "As modal_tangent (same `_modal_terms`)."),
-    "buckling_tangent"               => (22, 0, "The 16 of displacement_tangent (it calls it " *
+    "buckling_tangent"               => (21, 0, "The 16 of displacement_tangent (it calls it " *
         "for du: load-record check, seed context, `_foreach_rhs` dispatch, `_touched_loads` " *
         "messages, `_frame_record_mismatch`); `_check_frames_only` error message (1); the Kg " *
         "assembly barriers `geometric_stiffness`/`_add_element_Kg!` over the abstract element " *
@@ -146,7 +147,8 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "2, once per element)." *
         " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 25 to 23." *
         " A-50 (9 Dec 2026): +1, a `Vector{<:AbstractLoad}` read, since the loads field went back to abstract in the c7d8a70 merge." *
-        " A-144 (15 Dec 2026): `_throw_*` error-only helpers are no longer counted; the stale-load message `_throw_stale_load` (2) goes."),
+        " A-144 (15 Dec 2026): `_throw_*` error-only helpers are no longer counted; the stale-load message `_throw_stale_load` (2) goes." *
+        " A-708 (17 Dec 2026): the assembly pushes each element matrix with `globalID::Vector{Int64}` (`_push_element_Kg!`) and no longer dispatches on it per element. 22 to 21."),
     "pdelta_tangent"                 => (19, 0, "The load-record check (4), the seed context (5), " *
         "`_foreach_rhs` dispatch (3) and `_touched_loads` messages (2), as displacement_tangent; " *
         "`_check_frames_only` error message (1); `_dQ_by_element` (1) and `_LoadIndex` (1); the " *

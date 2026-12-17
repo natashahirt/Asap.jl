@@ -1,0 +1,39 @@
+# Named result changes between 692755d (stage/b6b) and review/a469 (A-469: second-order member
+# forces use (K_e + K_G,e)·u_e and the P-δ moment), 17 Dec 2026: snapshot run base 692755d, head
+# 82fa1d0. 33 mismatches, 0 missing keys; rtol 1e-12: 10 within their rule, 23 beyond. Only the
+# P-Δ blocks move; every linear, buckling, modal, shell and derivative leaf is bitwise unchanged,
+# and so are the P-Δ displacements (the iterates solve with the same K_G sequence).
+#
+# Within rtol (10, by rel, ≤ 5e-15): portal/pdelta and mixed/pdelta reactions and node reaction
+# fields. The reactions now use the K_G of the final state, K_G(N(u)), instead of the K_G the last
+# solve used, K_G(N_prev) (user decision 16 Dec 2026); at the snapshot's converged tol these differ
+# at round-off.
+#
+# Beyond rtol by A-469 design (23): the element end forces of every P-Δ frame member gain
+# R·K_G,e·u_e: the P·Δ/L share of the shears and the matching end moments (up to 1.5e-3 of
+# max|forces|; entries that were ≈ 0, such as the shear of a released beam, change by more
+# in relative terms). Axial and torsion entries are unchanged (K_G,e has none).
+mixed/pdelta/frames/1/forces
+mixed/pdelta/frames/2/forces
+mixed/pdelta/frames/3/forces
+mixed/pdelta/frames/4/forces
+mixed/pdelta/frames/5/forces
+mixed/pdelta/frames/6/forces
+portal/pdelta/frames/1/forces
+portal/pdelta/frames/10/forces
+portal/pdelta/frames/11/forces
+portal/pdelta/frames/12/forces
+portal/pdelta/frames/13/forces
+portal/pdelta/frames/14/forces
+portal/pdelta/frames/15/forces
+portal/pdelta/frames/16/forces
+portal/pdelta/frames/17/forces
+portal/pdelta/frames/2/forces
+portal/pdelta/frames/3/forces
+portal/pdelta/frames/4/forces
+portal/pdelta/frames/5/forces
+portal/pdelta/frames/6/forces
+portal/pdelta/frames/7/forces
+portal/pdelta/frames/8/forces
+portal/pdelta/frames/9/forces
+4953

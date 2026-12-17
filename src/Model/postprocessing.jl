@@ -102,12 +102,35 @@ function post_process_elements!(model::Model)
     end
 end
 
+"""
+    _add_geometric_end_force!(forces, R, gid, u, u_e, g, Kg_e)
+
+The second-order part of one frame element's end forces (register A-469):
+`forces += R·K_G,e·u_e` (the element's `forces`, `R` and `globalID`; passed as fields, so the
+call does not dispatch on the element), after [`post_process_elements!`](@ref), with `Kg_e` the
+element's global `K_G,e` from the axial force `−forces[1]` that kernel just wrote for this
+`u` (the K_G of the state; user decision 16 Dec 2026). Called from
+[`_assemble_geometric_stiffness`](@ref) with the matrix it assembles, so each `K_G,e` is
+built once (A-708). The forces are then `R·((K + K_G,e)·u_e + Q)`, the forces of the
+matrix solved, in the undeformed member axes: the shears carry the P·Δ/L share, and the
+end forces of the members meeting at a node balance its load to the P-Δ residual.
+`K_G,e` has no axial row, so `forces[1]` is unchanged. `u_e`, `g` are 12-vector buffers.
+"""
+function _add_geometric_end_force!(forces::Vector{Float64}, R::Matrix{Float64}, gid::Vector{Int64},
+                                   u::Vector{Float64}, u_e::Vector{Float64}, g::Vector{Float64},
+                                   Kg_e::Matrix{Float64})
+    @inbounds for i in 1:12; u_e[i] = u[gid[i]]; end
+    mul!(g, Kg_e, u_e)
+    mul!(forces, R, g, 1.0, 1.0)
+    return nothing
+end
+
 # =============================================================================
 # Main Post-Processing Entry Point
 # =============================================================================
 
 """
-    post_process!(model::Model; targets::Symbol = :all)
+    post_process!(model::Model; targets::Symbol = :all, G = nothing)
 
 Post process a model after solving for displacements using `solve!(model)`.
 
@@ -117,17 +140,17 @@ Post process a model after solving for displacements using `solve!(model)`.
 - `:nodes`    — reactions + node result fields only
 - `:none`     — skip all post-processing
 
-`G` (the rigid-link reduction) and `geometric_stiffness` (`K_G`) are the operators
-the displacement was solved with; they enter the reactions only (see
-[`reactions!`](@ref)).
+`G` is the rigid-link reduction the displacement was solved with; it enters the
+reactions only (see [`reactions!`](@ref)). A second-order state is post-processed by
+`solve_pdelta!` itself (`_post_process_pdelta!`), with the K_G of the state in the
+reactions and the element forces (register A-469).
 """
-function post_process!(model::Model; targets::Symbol = :all,
-                       G = nothing, geometric_stiffness = nothing)
+function post_process!(model::Model; targets::Symbol = :all, G = nothing)
     if targets ∈ (:all, :nodes)
-        if G === nothing && geometric_stiffness === nothing
+        if G === nothing
             reactions!(model)
         else
-            reactions!(model; G = G, geometric_stiffness = geometric_stiffness)
+            reactions!(model; G = G)
         end
         post_process_nodes!(model)
         model._reactions_from = :linear

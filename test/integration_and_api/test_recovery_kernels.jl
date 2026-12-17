@@ -109,7 +109,7 @@ _rk_rel(a, b) = maximum(abs.(a .- b)) / maximum(abs.(b))
         Kl = copy(Asap._frame_local_K!(ws, typeof(beam).parameters[1], beam.length,
                                        Asap._frame_section_props(beam)...))
         f_el = (Kl * Te * beam.R * u_e) .* Asap.etype2DOF[typeof(beam)]
-        F0 = ElementInternalForces(beam, Asap.AbstractLoad[]; resolution = 7)
+        F0 = ElementInternalForces(beam, m, Asap.AbstractLoad[]; resolution = 7)
         @test _rk_rel(_rk_ends(F0), f_el) < 1e-11
         # Deflection ends are the member ends on the offset line.
         D = ElementDisplacements(beam, m; resolution = 5)

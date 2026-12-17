@@ -251,6 +251,9 @@ N(x, y, z, f = :free) = Node([x * u"m", y * u"m", z * u"m"], f)
 # the direct constructor for κ ≠ 5/6). The records read a shell through `_shell_t`,
 # `_shell_m` (ρt) and `_shell_A11` (t·E/(1−ν²), bitwise the section's A[1,1]).
 const _SECTION_API = isdefined(Asap, :ShellSection) && hasfield(Asap.ShellSection, :As)
+# A-707 replaced `ElementForceAndDisplacement(element, loads)` with `(element, model, loads)`
+# (the same node-field forces on a linear state); the base side keeps the old call.
+const _EFD_MODEL = hasmethod(ElementForceAndDisplacement, Tuple{Asap.AbstractElement, Asap.Model, Vector{Asap.AbstractLoad}})
 function _shell(nodes, t, E, ν; ρ, κ = nothing, kw...)
     if !_SECTION_API
         κ === nothing && return ShellTri3(nodes, t * u"m", E * u"Pa", ν; ρ = ρ, kw...)
@@ -529,7 +532,9 @@ function snap_frame!(R)
         e = sub!(ef, string(i))
         harvest!(e, "internal", ElementInternalForces(el, m; resolution = 11))
         harvest!(e, "disp", ElementDisplacements(el, m; resolution = 11))
-        harvest!(e, "force_disp", ElementForceAndDisplacement(el, eloads[el.elementID]; resolution = 9))
+        harvest!(e, "force_disp", _EFD_MODEL ?
+            ElementForceAndDisplacement(el, m, eloads[el.elementID]; resolution = 9) :
+            ElementForceAndDisplacement(el, eloads[el.elementID]; resolution = 9))
     end
     harvest!(d, "internal_forces_model", ElementInternalForces(m, 0.5))
     harvest!(d, "displacements_model", displacements(m, 0.5))

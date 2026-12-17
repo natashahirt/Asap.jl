@@ -53,7 +53,7 @@ mutable struct Model{F<:FrameElement, S<:ShellElement}
     _load_record::Vector{UInt64}  # Every load's inputs at the last assembly (`_record_loads!`)
     _load_generation::Int         # Bumped at each load assembly
     _u_generation::Int            # The load generation `u` was solved with
-    _reactions_from::Symbol       # What wrote `reactions`: :linear, :pdelta or :none (`check_equilibrium`)
+    _reactions_from::Symbol       # What wrote the results: :linear, :pdelta (second-order: reactions, end and station forces with K_G; A-469) or :none
 
     function Model(
         nodes::Vector{Node},

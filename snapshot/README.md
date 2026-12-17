@@ -96,6 +96,9 @@ the reordered operation named in the commit.
   A-705/A-706 (16 Dec 2026, against a1ac250): a coupled section's drilling penalty is weighted from
   D* = D − B·A⁻¹·B and tied at the section centroid; only the composite model moves (2 new leaves, 4e-4 on results):
   `named_changes_a1ac250_to_a706.txt`.
+  A-469 (17 Dec 2026, against 692755d): P-Δ member end forces include R·K_G,e·u_e (the matrix
+  solved) and the reactions use the final state's K_G; 23 P-Δ frame-force leaves beyond, 10 reaction
+  leaves within rtol, displacements and all other blocks bitwise: `named_changes_692755d_to_a469.txt`.
 - `LEAF_COUNTS` is the exact number of leaves expected in each top-level block;
   `compare.jl` requires it on both sides and names the block that differs (a dropped
   block, however small, fails). Regenerate it only when coverage changes on purpose.

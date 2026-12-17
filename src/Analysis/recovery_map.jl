@@ -247,13 +247,16 @@ factor `f` (docs/solve_plan.md §2.4):
 
 On a factor with a geometric stiffness the rows use the matrix it solved: `S + K_G` in
 the reaction rows (`r = (S + K_G)u − p`, from the factor's copy of `K_G`), and
-`w·(K_e + K_G,e)` in the cut rows, `K_G,e = geometric_stiffness(e, model)`. A cut row
-needs the factor's `K_G` to be `assemble_geometric_stiffness(model)` at the model's
-current state (compared exactly): a scaled, lumped or hand-built `K_G`, or one from
-another solved state, has no share per element, so a cut through it is not defined and
-is refused. To recover cuts with `K_G`, factor with `geometric_stiffness =
-assemble_geometric_stiffness(model)` at the state you recover. Reaction rows take any
-`K_G`.
+`w·(K_e + K_G,e)` in the cut rows, `K_G,e = geometric_stiffness(e, model)`, and the
+second-order kernel in the member force rows (`(K_e + K_G,e)·u_e` end forces and the
+P-δ moment along the member, `K_G,e` from the element's stored axial force;
+[`_internal_forces!`](@ref), register A-469). A cut or member force row needs the
+factor's `K_G` to be `assemble_geometric_stiffness(model)` at the model's current state
+(compared exactly): a scaled, lumped or hand-built `K_G`, or one from another solved
+state, has no share per element, so the row is not defined and is refused. To recover
+them with `K_G`, factor with `geometric_stiffness = assemble_geometric_stiffness(model)`
+at the state you recover. Reaction, displacement, deflection, spring and shell rows take
+any `K_G`.
 
 With `exclude_shells` the reaction rows use `S` without the shell stiffness, the matrix
 the factor solved, and shell and cut rows are 0: shells not in the solved stiffness carry
@@ -263,7 +266,7 @@ Throws `ArgumentError`, naming the row or load: `f` not usable with `model` (as
 `load_matrix`), a condensation's internal factor, a basis load not of `model`, an unknown
 quantity, a target, `k` or `ξ` out of range, a reaction row on an unrestrained DOF, a
 member row on an element that is not an `Element` or has axial offsets, a shell row on an
-element that is not a `ShellTri3`, `:cut` rows on
+element that is not a `ShellTri3`, `:cut` or member force rows on
 a factor whose `K_G` is not `assemble_geometric_stiffness(model)` (above), and a cut
 whose side has an off-cut node on one of the factor's rigid links.
 """
@@ -282,7 +285,8 @@ function recovery_map(model::Model, f::StiffnessFactor,
     cutfr = map(c -> _cut_frame(model, c), cuts)      # (ẑ, t, ν, …) of each cut, checked
     isempty(f.links) || _check_cut_links(model, cuts, cutfr, f.links)
     kg = f.has_geometric && !f.exclude_shells && any(row -> row.quantity === :cut, rows)
-    kg && _check_kg_attributable(model, f)
+    kgm = f.has_geometric && any(row -> row.quantity in _FORCE_ROWS, rows)
+    (kg || kgm) && _check_kg_attributable(model, f)
     nr = length(rows)
     I = Int[]; J = Int[]; V = Float64[]
     C = zeros(nr, length(basis))
@@ -308,10 +312,10 @@ function recovery_map(model::Model, f::StiffnessFactor,
             f.exclude_shells || _cut_coefficients!(I, J, V, r, row.k, model, cuts[row.target], cutfr[row.target], kg)
         else
             el = model.frame_elements[row.target]
-            _member_coefficients!(I, J, V, r, row, el, sc)
+            _member_coefficients!(I, J, V, r, row, el, sc, kgm)
         end
     end
-    _load_terms!(C, model, f, rows, basis, sc)
+    _load_terms!(C, model, f, rows, basis, sc, kgm)
     f.exclude_shells || _cut_load_terms!(C, model, rows, basis, cuts, cutfr)
     Rfull = sparse(I, J, V, nr, model.nDOFs)
     G = f.G
@@ -420,19 +424,20 @@ _factored_S(model::Model, f::StiffnessFactor) = f.exclude_shells ?
     first(_exclude_shells(model.S, model.frame_elements, model.shell_elements, _NO_DOFS)) : model.S
 
 """
-    _member_coefficients!(I, J, V, r, row, el, sc)
+    _member_coefficients!(I, J, V, r, row, el, sc, kg)
 
 R coefficients of member row `r`: the kernel on each unit vector `e_k` of `el`'s 12
-DOFs with no loads, pushed at `el.globalID[k]` (exact zeros are not stored).
+DOFs with no loads, pushed at `el.globalID[k]` (exact zeros are not stored); `kg`, its
+second-order form ([`_member_row`](@ref)).
 """
 function _member_coefficients!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64}, r::Int,
-                               row::RecoveryRow, el::Element, sc)
+                               row::RecoveryRow, el::Element, sc, kg::Bool)
     gid = el.globalID
     e = sc.e
     for k in 1:12
         fill!(e, 0.0)
         e[k] = 1.0
-        c = _member_row(row, el, e, (), sc)
+        c = _member_row(row, el, e, (), sc, kg)
         c == 0.0 || (push!(I, r); push!(J, gid[k]); push!(V, c))
     end
     return nothing
@@ -556,8 +561,8 @@ function _cut_element_rows!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64}, 
     return nothing
 end
 
-"""The `:cut` rows of a factor with a geometric stiffness need each side element's
-`K_G,e`, which exist only when the factor's K_G is [`assemble_geometric_stiffness`](@ref)
+"""The `:cut` and member force rows of a factor with a geometric stiffness need each
+element's `K_G,e`, which exist only when the factor's K_G is [`assemble_geometric_stiffness`](@ref)
 of the model's current state. Re-assembly from one state is deterministic, so the copy
 the factor holds must equal it exactly; otherwise `ArgumentError`."""
 function _check_kg_attributable(model::Model, f::StiffnessFactor)
@@ -565,7 +570,7 @@ function _check_kg_attributable(model::Model, f::StiffnessFactor)
         "recovery_map: the factor's geometric stiffness K_G is not " *
         "assemble_geometric_stiffness(model) at the model's current state (it is scaled, " *
         "lumped, built by hand, or from another solved state), so it has no share per " *
-        "side element and a :cut row through it is not defined. Factor with " *
+        "element and a :cut or member force row through it is not defined. Factor with " *
         "geometric_stiffness = assemble_geometric_stiffness(model) at the state you recover."))
     return nothing
 end
@@ -642,19 +647,25 @@ function _shell_row_weights(q::Symbol, el::ShellTri3, x̂, ẑ)
 end
 
 """
-    _member_row(row, el, u_e, loads, sc) -> Float64
+    _member_row(row, el, u_e, loads, sc, kg = false) -> Float64
 
 The value of member row `row` at `x = row.ξ · L` (written to `sc.xs[1]`): the
 `row.quantity` entry of [`_internal_forces!`](@ref), or for `:deflection` the
 `_deflections!` entry, local
 (`k` 4–6) or rotated to global by the element's local axes (`k` 1–3), as
-`ElementDisplacements` does.
+`ElementDisplacements` does. `kg` (a factor with an attributable K_G): a force row is the
+second-order kernel with the element's axial force `−el.forces[1]`, the N its share of
+the factor's K_G was built from (register A-469); linear in `u_e` and the loads at that
+fixed N, so R and C still superpose.
 """
-function _member_row(row::RecoveryRow, el::Element, u_e::AbstractVector{Float64}, loads, sc)
+function _member_row(row::RecoveryRow, el::Element, u_e::AbstractVector{Float64}, loads, sc,
+                     kg::Bool = false)
     sc.xs[1] = row.ξ * el.length
     q = row.quantity
     q === :deflection &&
         return _deflection_entry(_deflections!(sc.dout, el, u_e, loads, sc.xs, sc.ws), row.k, el.R)
+    kg && return _force_entry(_internal_forces!(sc.fo, el, u_e, loads, sc.xs, sc.ws,
+                                                -el.forces[1], sc.dout), q)
     return _force_entry(_internal_forces!(sc.fo, el, u_e, loads, sc.xs, sc.ws), q)
 end
 
@@ -680,7 +691,7 @@ function _force_entry(F, q::Symbol)
 end
 
 """
-    _load_terms!(C, model, f, rows, basis, sc) -> C
+    _load_terms!(C, model, f, rows, basis, sc, kg) -> C
 
 C of [`recovery_map`](@ref), column by column: the reaction rows from the projected
 right-hand side `Gᵀ (p_j − pf_j)` (`_basis_rhs!`, as `load_matrix`), the member rows from
@@ -689,7 +700,7 @@ the kernel with `u = 0` and the column's member loads on the row's element, in l
 """
 function _load_terms!(C::Matrix{Float64}, model::Model, f::StiffnessFactor,
                       rows::AbstractVector{RecoveryRow},
-                      basis::AbstractVector{<:AbstractVector{<:AbstractLoad}}, sc)
+                      basis::AbstractVector{<:AbstractVector{<:AbstractLoad}}, sc, kg::Bool)
     nel = length(model.frame_elements)
     by_el = [AbstractLoad[] for _ in 1:nel]
     p = Vector{Float64}(undef, model.nDOFs)
@@ -709,7 +720,7 @@ function _load_terms!(C::Matrix{Float64}, model::Model, f::StiffnessFactor,
                 el_loads = by_el[row.target]
                 isempty(el_loads) && continue
                 el = model.frame_elements[row.target]       # function barrier: _member_row
-                C[r, j] = _member_row(row, el, sc.zero_u, el_loads, sc)
+                C[r, j] = _member_row(row, el, sc.zero_u, el_loads, sc, kg)
             end
         end
         for load in loads

@@ -694,7 +694,10 @@ end
         Ug = solve(fg, load_matrix(m, fg, [m.loads]))
         @test demands!(zeros(1, 1), recovery_map(m, fg, rr, [m.loads]), fg, Ug) ==
               demands!(zeros(1, 1), recovery_map(m, f, rr, [m.loads]), f, solve(f, load_matrix(m, f, [m.loads])))
-        @test recovery_map(m, fg, [RecoveryRow(:Vy, 3, 0, 0.5)], [m.loads]) isa RecoveryMap
+        # A member force row needs each element's share of K_G (A-469, as a :cut row, S-1):
+        # this K_G is not assemble_geometric_stiffness(m), so the row is refused;
+        # test_pdelta_member_forces.jl checks the rows on an attributable K_G.
+        @test_throws ArgumentError recovery_map(m, fg, [RecoveryRow(:Vy, 3, 0, 0.5)], [m.loads])
         # Stale map or factor, sizes.
         rm = recovery_map(m, f, [RecoveryRow(:u, 2, 1, 0.0)], [m.loads])
         U = solve(f, load_matrix(m, f, [m.loads]))
