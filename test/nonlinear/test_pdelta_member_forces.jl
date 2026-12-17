@@ -33,6 +33,7 @@ force of the state, `N(u)`; the P-δ term along the member). Before A-469 the fo
 using Test
 using Asap
 using LinearAlgebra
+using SparseArrays: spzeros, nnz, nonzeros, rowvals
 
 """Σ over frame elements of their global end forces `Rᵀ·forces` scattered to the DOFs."""
 function _a469_gather(model)
@@ -93,7 +94,7 @@ end
         Asap.post_process_elements!(m)
         g1 = _a469_gather(m)
         @test norm(g1[free] - m.P[free]) >= 1e-3 * scale
-        Asap._add_geometric_end_forces!(m)
+        @test Asap._assemble_geometric_stiffness(m, true) == Kg     # the same K_G it adds from
         @test _a469_gather(m) == g
     end
 
@@ -238,6 +239,39 @@ end
                                     range(0, e2.length, 7), Asap._frame_scratch())
         @test H.My == o2.My && H.Mz == o2.Mz && H.Vy == o2.Vy
         @test H.My != ElementInternalForces(e2, m2; resolution = 7).My   # the line load is left out
+    end
+
+    @testset "3c. one-pass K_G assembly = the entry-by-entry insertion (A-708)" begin
+        # The insertion assembly the code used before A-708: the oracle.
+        function insertion(n, contributions)
+            K = spzeros(n, n)
+            for (gid, Ke) in contributions, i in eachindex(gid), j in eachindex(gid)
+                K[gid[i], gid[j]] += Ke[i, j]
+            end
+            return K
+        end
+        same(A, B) = A == B && A.colptr == B.colptr && rowvals(A) == rowvals(B) &&
+                     all(k -> isequal(nonzeros(A)[k], nonzeros(B)[k]), eachindex(nonzeros(A)))
+        # Synthetic: all-zero entries (dropped), signed zeros, exact cancellation (kept), repeats.
+        gidA, gidB, gidC = [1, 2, 3], [2, 3, 4], [3, 4, 5]
+        KA = [0.0 -0.0 1.5; 0.0 2.0 -1.0; 1.5 -1.0 0.0]
+        KB = [-2.0 1.0 0.0; 1.0 0.0 -0.0; 0.0 -0.0 0.0]
+        KC = [-0.0 0.0 0.0; 0.0 3.0 1e-300; 0.0 1e-300 -0.0]
+        contrib = [(gidA, KA), (gidB, KB), (gidC, KC), (gidA, -KA)]
+        I, J, V = Asap._kg_contributions(0)
+        for (gid, Ke) in contrib; Asap._push_element_Kg!(I, J, V, gid, Ke); end
+        @test same(Asap._sparse_from_contributions(I, J, V, 5), insertion(5, contrib))
+        @test nnz(insertion(5, contrib)) > count(!iszero, nonzeros(insertion(5, contrib)))  # cancellations kept
+        # Models: a P-Δ state (released, eccentric, member load) and an unsolved one (N = 0).
+        m, els = _a469_frame()
+        solve_pdelta!(m; tol = 1e-13, max_iter = 100)
+        @test same(assemble_geometric_stiffness(m),
+                   insertion(m.nDOFs, [(el.globalID, geometric_stiffness(el)) for el in els]))
+        m0, els0 = _a469_frame()
+        process!(m0)
+        @test same(assemble_geometric_stiffness(m0),
+                   insertion(m0.nDOFs, [(el.globalID, geometric_stiffness(el)) for el in els0]))
+        @test nnz(assemble_geometric_stiffness(m0)) == 0
     end
 
     @testset "4. linear states and factors: the first-order kernel" begin

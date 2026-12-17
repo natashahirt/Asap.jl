@@ -186,7 +186,7 @@ end
 
 Write the second-order results of `model.u` and return `Kg`, the K_G of this state
 (`assemble_geometric_stiffness` from the axial forces N(u)): element forces
-`R·((K + K_G,e)·u_e + Q)` (`post_process_elements!`, `_add_geometric_end_forces!`), reactions
+`R·((K + K_G,e)·u_e + Q)` (`post_process_elements!`, `_assemble_geometric_stiffness`), reactions
 `(S + K_G)·u − F` and the node fields, all with that one K_G (user decision 16 Dec 2026,
 register A-469), so the member end forces at each node balance its load and reaction to
 the P-Δ residual `‖(S + K_G(N(u)))u − F‖`. `model._reactions_from = :pdelta` marks the
@@ -195,8 +195,7 @@ refuses it.
 """
 function _post_process_pdelta!(model::Model)
     post_process_elements!(model)
-    _add_geometric_end_forces!(model)
-    Kg = assemble_geometric_stiffness(model)
+    Kg = _assemble_geometric_stiffness(model, true)   # adds R·K_G,e·u_e to the end forces
     reactions!(model; geometric_stiffness = Kg)
     post_process_nodes!(model)
     model._reactions_from = :pdelta

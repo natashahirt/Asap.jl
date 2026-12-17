@@ -103,37 +103,25 @@ function post_process_elements!(model::Model)
 end
 
 """
-    _add_geometric_end_forces!(model)
+    _add_geometric_end_force!(forces, R, gid, u, u_e, g, Kg_e)
 
-The second-order part of the end forces (register A-469): `element.forces += R·K_G,e·u_e`
-for every frame element, after [`post_process_elements!`](@ref), with
-`K_G,e = geometric_stiffness(element)` from the axial force `−forces[1]` that kernel just
-wrote for this `u` (the K_G of the state, as `assemble_geometric_stiffness` builds it;
-user decision 16 Dec 2026). The forces are then `R·((K + K_G,e)·u_e + Q)`, the forces of
-the matrix solved, in the undeformed member axes: the shears carry the P·Δ/L share, and
-the end forces of the members meeting at a node balance its load to the P-Δ residual.
-`K_G,e` has no axial row, so `forces[1]`, and with it the next K_G, is unchanged. Its
-own loop, so the linear kernel reaches no geometric stiffness; the buffers are made once,
-so the loop allocates nothing per element (A-708).
+The second-order part of one frame element's end forces (register A-469):
+`forces += R·K_G,e·u_e` (the element's `forces`, `R` and `globalID`; passed as fields, so the
+call does not dispatch on the element), after [`post_process_elements!`](@ref), with `Kg_e` the
+element's global `K_G,e` from the axial force `−forces[1]` that kernel just wrote for this
+`u` (the K_G of the state; user decision 16 Dec 2026). Called from
+[`_assemble_geometric_stiffness`](@ref) with the matrix it assembles, so each `K_G,e` is
+built once (A-708). The forces are then `R·((K + K_G,e)·u_e + Q)`, the forces of the
+matrix solved, in the undeformed member axes: the shears carry the P·Δ/L share, and the
+end forces of the members meeting at a node balance its load to the P-Δ residual.
+`K_G,e` has no axial row, so `forces[1]` is unchanged. `u_e`, `g` are 12-vector buffers.
 """
-function _add_geometric_end_forces!(model::Model)
-    u_e = Vector{Float64}(undef, 12)
-    g = Vector{Float64}(undef, 12)
-    Kg = Matrix{Float64}(undef, 12, 12)
-    ws = _kg_scratch()
-    for element in model.frame_elements
-        _add_geometric_end_force!(element, model.u, u_e, g, Kg, ws)
-    end
-    return model
-end
-
-"""One element of [`_add_geometric_end_forces!`](@ref) (function barrier)."""
-function _add_geometric_end_force!(element::FrameElement, u::Vector{Float64}, u_e::Vector{Float64},
-                                   g::Vector{Float64}, Kg::Matrix{Float64}, ws)
-    idx = element.globalID
-    @inbounds for i in 1:12; u_e[i] = u[idx[i]]; end
-    mul!(g, _frame_Kg_state!(Kg, element, ws), u_e)      # reads forces[1] = −N(u)
-    mul!(element.forces, element.R, g, 1.0, 1.0)
+function _add_geometric_end_force!(forces::Vector{Float64}, R::Matrix{Float64}, gid::Vector{Int64},
+                                   u::Vector{Float64}, u_e::Vector{Float64}, g::Vector{Float64},
+                                   Kg_e::Matrix{Float64})
+    @inbounds for i in 1:12; u_e[i] = u[gid[i]]; end
+    mul!(g, Kg_e, u_e)
+    mul!(forces, R, g, 1.0, 1.0)
     return nothing
 end
 
