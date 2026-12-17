@@ -36,7 +36,7 @@ function _bt_portal(p = _BT_P0)
     process!(m)
     basis = [loads, loads[1:2], loads[3:end]]
     rows = RecoveryRow[]
-    for t in 1:3, ξ in (0.0, 0.3, 0.5, 1.0), q in (:P, :Vy, :Vz, :T, :My, :Mz)
+    for t in 1:3, ξ in (0.0, 0.3, 0.5, 1.0), q in (:P, :Vy, :Vz, :T, :Mz, :My)
         push!(rows, RecoveryRow(q, t, 0, ξ))
     end
     append!(rows, [RecoveryRow(:u, 2, k, 0.0) for k in 1:6])
@@ -183,7 +183,7 @@ const _BT_NAMES = (:A_beam, :E_beam, :Iz_col, :Iy_col, :w_z, :p_trib, :F_x, :P_y
         pb = [pm.loads]
         pf = factor_stiffness(pm)
         pU = solve(pf, load_matrix(pm, pf, pb))
-        prows = [RecoveryRow(:My, 1, 0, 0.0), RecoveryRow(:Mz, 1, 0, 0.0)]
+        prows = [RecoveryRow(:Mz, 1, 0, 0.0), RecoveryRow(:My, 1, 0, 0.0)]
         prm = recovery_map(pm, pf, prows, pb)
         pD = demands!(zeros(2, 1), prm, pf, pU)
         r = argmax(abs.(pD[:, 1]))

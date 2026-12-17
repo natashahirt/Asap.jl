@@ -78,7 +78,7 @@ x–z). The slots hold the fixed-end moments as `_fem_linear_segment!` writes th
 end
 
 """
-    _add_shear_field!(xvals, My, Vy, Mz, Vz, R, mA, mB, wy, wz, L, Φ)
+    _add_shear_field!(xvals, Mz, Vy, My, Vz, R, mA, mB, wy, wz, L, Φ)
 
 Add to the fields of a line or point load (whose closed forms in `force_functions.jl` are
 Bernoulli–Euler) the change that shear deformation makes on a Timoshenko member: the
@@ -87,14 +87,14 @@ simple-span part is statics and does not change; the end moments do
 between them and the shear by their constant slope. `mA`, `mB`: the fixed-fixed end
 moment magnitudes per unit load; `wy`, `wz` the load in the form of `_to_local_flip_yz`.
 """
-@inline function _add_shear_field!(xvals, My, Vy, Mz, Vz, ::Type{R}, mA, mB, wy, wz, L, Φ) where {R}
+@inline function _add_shear_field!(xvals, Mz, Vy, My, Vz, ::Type{R}, mA, mB, wy, wz, L, Φ) where {R}
     eAy, eBy, eAz, eBz = _field_end_moments(R, mA, mB, L, Φ)
     bAy, bBy, bAz, bBz = _field_end_moments(R, mA, mB, L, (zero(Φ[1]), zero(Φ[2])))
     dAy, dBy, dAz, dBz = eAy - bAy, eBy - bBy, eAz - bAz, eBz - bBz
     @inbounds for (j, x) in enumerate(xvals)
-        My[j] -= wy * (dAy * (1 - x / L) + dBy * x / L)
+        Mz[j] -= wy * (dAy * (1 - x / L) + dBy * x / L)
         Vy[j] += wy * (dAy - dBy) / L
-        Mz[j] -= wz * (dAz * (1 - x / L) + dBz * x / L)
+        My[j] -= wz * (dAz * (1 - x / L) + dBz * x / L)
         Vz[j] += wz * (dAz - dBz) / L
     end
     return nothing
@@ -117,9 +117,9 @@ including the torque `T`.
 function accumulate_force!(load::TributaryLoad{R},
     xvals::AbstractVector,
     P::AbstractVector,
-    My::AbstractVector,
-    Vy::AbstractVector,
     Mz::AbstractVector,
+    Vy::AbstractVector,
+    My::AbstractVector,
     Vz::AbstractVector,
     T::AbstractVector,
     ep::ElementProps,
@@ -146,12 +146,12 @@ function accumulate_force!(load::TributaryLoad{R},
         M0 = Ra * x - Fm
         V0 = Ra - F
         P[j]  += ux * (Ra - F)
-        My[j] += uy * (M0 - (eAy * (1 - x / L) + eBy * x / L))
+        Mz[j] += uy * (M0 - (eAy * (1 - x / L) + eBy * x / L))
         Vy[j] += uy * (V0 + Vendy)
-        Mz[j] += uz * (M0 - (eAz * (1 - x / L) + eBz * x / L))
+        My[j] += uz * (M0 - (eAz * (1 - x / L) + eBz * x / L))
         Vz[j] += uz * (V0 + Vendz)
     end
-    isempty(mag.moment_positions) || _accumulate_couple!(load, xvals, My, Vy, Mz, Vz, T, ep, mag)
+    isempty(mag.moment_positions) || _accumulate_couple!(load, xvals, Mz, Vy, My, Vz, T, ep, mag)
     return nothing
 end
 
@@ -186,7 +186,7 @@ function _couple_ends(::Type{R}, R3, mpos, ms, p, L, Φ, z) where {R}
 end
 
 """
-    _accumulate_couple!(load::TributaryLoad, xvals, My, Vy, Mz, Vz, T, ep, mag)
+    _accumulate_couple!(load::TributaryLoad, xvals, Mz, Vy, My, Vz, T, ep, mag)
 
 Add the internal forces of the load's distributed moment (`mag.moments .* mag.pressure`
 at `mag.moment_positions`, [`_load_magnitude`](@ref)) (`_fem_couple!`, whose
@@ -199,10 +199,10 @@ derivation this follows) at the stations `xvals`.
   is `F(x) = ∫₀ˣ g = ∓m(x⁻)` (it integrates m′), so `V_eq − m = Ra + Vend`: a couple
   carries no transverse force, so the shear is constant along the member.
 
-Signs as the force part: the code's `Vy`, `My` (`Vz`, `Mz`) are −1 × the field of a
+Signs as the force part: the code's `Vy`, `Mz` (`Vz`, `My`) are −1 × the field of a
 unit load along local +y (+z), so a load `Δ` along +y adds `−Δ ×` its field.
 """
-function _accumulate_couple!(load::TributaryLoad{R}, xvals, My, Vy, Mz, Vz, T, ep::ElementProps,
+function _accumulate_couple!(load::TributaryLoad{R}, xvals, Mz, Vy, My, Vz, T, ep::ElementProps,
                              mag) where {R}
     L, R3 = ep.L, ep.Rv
     mpos, ms, p = mag.moment_positions, mag.moments, mag.pressure
@@ -223,8 +223,8 @@ function _accumulate_couple!(load::TributaryLoad{R}, xvals, My, Vy, Mz, Vz, T, e
             Fmz += φ * Δz * arm
             b - a < 1e-12 || (Tx += _segment_partial_integrals(a, b, ta, tb, x)[1])
         end
-        My[j] -= Ray * x - Fmy - (eAy * (1 - x / L) + eBy * x / L)
-        Mz[j] -= Raz * x - Fmz - (eAz * (1 - x / L) + eBz * x / L)
+        Mz[j] -= Ray * x - Fmy - (eAy * (1 - x / L) + eBy * x / L)
+        My[j] -= Raz * x - Fmz - (eAz * (1 - x / L) + eBz * x / L)
         Vy[j] -= Vy0
         Vz[j] -= Vz0
         T[j] += TA′ - Tx
@@ -245,9 +245,9 @@ the load's `value` by default) to the current element: the closed forms of
 function accumulate_force!(load::LineLoad{R},
     xvals::AbstractVector,
     P::AbstractVector,
-    My::AbstractVector,
-    Vy::AbstractVector,
     Mz::AbstractVector,
+    Vy::AbstractVector,
+    My::AbstractVector,
     Vz::AbstractVector,
     T::AbstractVector,
     ep::ElementProps,
@@ -264,15 +264,15 @@ function accumulate_force!(load::LineLoad{R},
 
     @inbounds for (j, x) in enumerate(xvals)
         P[j]  += PLine(wx, L, x)
-        My[j] += MLine(el, wy, L, x)
+        Mz[j] += MLine(el, wy, L, x)
         Vy[j] += VLine(el, wy, L, x)
-        Mz[j] += MLine(el, wz, L, x)
+        My[j] += MLine(el, wz, L, x)
         Vz[j] += VLine(el, wz, L, x)
     end
     Φ = _shear_params(ep)
     if !(iszero(Φ[1]) && iszero(Φ[2]))
         _, _, MA, MB = _fem_linear_partial(L, zero(L), L, one(L), one(L))
-        _add_shear_field!(xvals, My, Vy, Mz, Vz, R, -MA, MB, wy, wz, L, Φ)
+        _add_shear_field!(xvals, Mz, Vy, My, Vz, R, -MA, MB, wy, wz, L, Φ)
     end
     return nothing
 end
@@ -290,9 +290,9 @@ load's `value` by default) at its `position` to the current element: the closed 
 function accumulate_force!(load::PointLoad{R},
     xvals::AbstractVector,
     P::AbstractVector,
-    My::AbstractVector,
-    Vy::AbstractVector,
     Mz::AbstractVector,
+    Vy::AbstractVector,
+    My::AbstractVector,
     Vz::AbstractVector,
     T::AbstractVector,
     ep::ElementProps,
@@ -310,15 +310,15 @@ function accumulate_force!(load::PointLoad{R},
 
     @inbounds for (j, x) in enumerate(xvals)
         P[j]  += PPoint(px, L, x, frac)
-        My[j] += MPoint(el, py, L, x, frac)
+        Mz[j] += MPoint(el, py, L, x, frac)
         Vy[j] += VPoint(el, py, L, x, frac)
-        Mz[j] += MPoint(el, pz, L, x, frac)
+        My[j] += MPoint(el, pz, L, x, frac)
         Vz[j] += VPoint(el, pz, L, x, frac)
     end
     Φ = _shear_params(ep)
     if !(iszero(Φ[1]) && iszero(Φ[2]))
         _, _, MA, MB = _unit_point_fem(L, frac * L)
-        _add_shear_field!(xvals, My, Vy, Mz, Vz, R, -MA, MB, py, pz, L, Φ)
+        _add_shear_field!(xvals, Mz, Vy, My, Vz, R, -MA, MB, py, pz, L, Φ)
     end
     return nothing
 end

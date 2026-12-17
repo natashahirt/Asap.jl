@@ -65,11 +65,11 @@ end
 
 """End forces of `el` (local, at the nodes) read from its station kernel at x = 0 and
 x = L: the sign map of `_internal_forces_Ku!` (P = −f₁, Vy = f₂, Vz = f₃, T = −f₄,
-My = −f₆, Mz = f₅ at the start; P = f₇, Vy = −f₈, Vz = −f₉, T = f₁₀, My = f₁₂, Mz = −f₁₁
+Mz = −f₆, My = f₅ at the start; P = f₇, Vy = −f₈, Vz = −f₉, T = f₁₀, Mz = f₁₂, My = −f₁₁
 at the end)."""
 function _a469_ends_from_stations(F)
-    return [-F.P[1], F.Vy[1], F.Vz[1], -F.T[1], F.Mz[1], -F.My[1],
-             F.P[end], -F.Vy[end], -F.Vz[end], F.T[end], -F.Mz[end], F.My[end]]
+    return [-F.P[1], F.Vy[1], F.Vz[1], -F.T[1], F.My[1], -F.Mz[1],
+             F.P[end], -F.Vy[end], -F.Vz[end], F.T[end], -F.My[end], F.Mz[end]]
 end
 
 @testset "A-469: second-order member forces" begin
@@ -147,10 +147,10 @@ end
                     F = ElementInternalForces(el, m; resolution = 9)
                     z0 = el.nodeStart.position[3]
                     # The column's local y is global X (Element axis rule), so the sway
-                    # bends the local x–y plane: My, with the sign of M(z) (−y fibres,
-                    # the windward face, in tension); Mz is zero.
-                    @test maximum(abs, F.Mz) <= 1e-10 * Mz_exact(P, 0.0)
-                    e = max(e, maximum(abs.(F.My .- Mz_exact.(P, z0 .+ F.x))) / Mz_exact(P, 0.0))
+                    # bends the local x–y plane: Mz, with the sign of M(z) (−y fibres,
+                    # the windward face, in tension); My is zero.
+                    @test maximum(abs, F.My) <= 1e-10 * Mz_exact(P, 0.0)
+                    e = max(e, maximum(abs.(F.Mz .- Mz_exact.(P, z0 .+ F.x))) / Mz_exact(P, 0.0))
                 end
                 push!(serr, e)
             end
@@ -183,7 +183,7 @@ end
         f = factor_stiffness(m; geometric_stiffness = Kg)
         basis = [m.loads]
         ξs = (0.0, 0.3, 0.5, 1.0)
-        qs = (:P, :Vy, :Vz, :T, :My, :Mz)
+        qs = (:P, :Vy, :Vz, :T, :Mz, :My)
         plain = [i for i in eachindex(els) if !Asap.has_eccentricity(els[i])]
         rows = [RecoveryRow(q, i, 0, ξ) for i in plain for ξ in ξs for q in qs]
         rm = recovery_map(m, f, rows, basis)
@@ -214,14 +214,14 @@ end
         @test !isempty(solved)
         F = ElementInternalForces(el, m; resolution = 7)
         G = ElementInternalForces(el, m, reverse(solved); resolution = 7)
-        @test G.My == F.My && G.Mz == F.Mz && G.Vy == F.Vy && G.Vz == F.Vz && G.P == F.P
+        @test G.Mz == F.Mz && G.My == F.My && G.Vy == F.Vy && G.Vz == F.Vz && G.P == F.P
         @test maximum(abs, _a469_ends_from_stations(G) .- el.forces) <= 1e-11 * maximum(abs, el.forces)
         # The first-order kernel misses the stored (second-order) end forces.
         o = Asap._internal_forces!(Asap._forces_out(7), el, m.u[el.globalID], solved,
                                    range(0, el.length, 7), Asap._frame_scratch())
-        @test maximum(abs, G.My .- o.My) > 1e-6 * maximum(abs, o.My)
+        @test maximum(abs, G.Mz .- o.Mz) > 1e-6 * maximum(abs, o.Mz)
         FD = Asap.ElementForceAndDisplacement(el, m, solved; resolution = 7)
-        @test FD.forces.My == F.My
+        @test FD.forces.Mz == F.Mz
         # Any other subset is refused, naming the element; so is a load the element lacks.
         err = try ElementInternalForces(el, m, Asap.AbstractLoad[]); nothing catch e; e end
         @test err isa ArgumentError && occursin("element $(el.elementID)", err.msg) &&
@@ -237,8 +237,8 @@ end
         H = ElementInternalForces(e2, m2, Asap.AbstractLoad[]; resolution = 7)
         o2 = Asap._internal_forces!(Asap._forces_out(7), e2, m2.u[e2.globalID], Asap.AbstractLoad[],
                                     range(0, e2.length, 7), Asap._frame_scratch())
-        @test H.My == o2.My && H.Mz == o2.Mz && H.Vy == o2.Vy
-        @test H.My != ElementInternalForces(e2, m2; resolution = 7).My   # the line load is left out
+        @test H.Mz == o2.Mz && H.My == o2.My && H.Vy == o2.Vy
+        @test H.Mz != ElementInternalForces(e2, m2; resolution = 7).Mz   # the line load is left out
     end
 
     @testset "3c. one-pass K_G assembly = the entry-by-entry insertion (A-708)" begin
@@ -283,13 +283,13 @@ end
             F = ElementInternalForces(el, m; resolution = 5)
             o = Asap._internal_forces!(Asap._forces_out(5), el, ue, Asap.get_elemental_loads(m)[el.elementID],
                                        range(0, el.length, 5), Asap._frame_scratch())
-            @test F.My == o.My && F.Mz == o.Mz && F.Vy == o.Vy
+            @test F.Mz == o.Mz && F.My == o.My && F.Vy == o.Vy
         end
         f = factor_stiffness(m)
-        rows = [RecoveryRow(:My, 3, 0, 0.5)]
+        rows = [RecoveryRow(:Mz, 3, 0, 0.5)]
         rm = recovery_map(m, f, rows, [m.loads])
         U = solve(f, load_matrix(m, f, [m.loads]))
         D = zeros(1, 1); demands!(D, rm, f, U)
-        @test isapprox(D[1, 1], ElementInternalForces(els[3], m; resolution = 3).My[2]; rtol = 1e-12)
+        @test isapprox(D[1, 1], ElementInternalForces(els[3], m; resolution = 3).Mz[2]; rtol = 1e-12)
     end
 end

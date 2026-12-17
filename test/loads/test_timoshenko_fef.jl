@@ -216,8 +216,8 @@ end
         m = Model([a, b, c, d], els, loads); solve!(m)
         F = ElementInternalForces(beam, m; resolution = 7)
         n = length(F.P)
-        ends = [-F.P[1], F.Vy[1], F.Vz[1], -F.T[1], F.Mz[1], -F.My[1],
-                F.P[n], -F.Vy[n], -F.Vz[n], F.T[n], -F.Mz[n], F.My[n]]
+        ends = [-F.P[1], F.Vy[1], F.Vz[1], -F.T[1], F.My[1], -F.Mz[1],
+                F.P[n], -F.Vy[n], -F.Vz[n], F.T[n], -F.My[n], F.Mz[n]]
         @test _tf_rel(ends, beam.forces) < 1e-11
     end
 
@@ -230,7 +230,7 @@ end
         ld = kind === :line ? LineLoad(beam, _TF_W) : PointLoad(beam, _TF_A, _TF_P)
         solve!(Model([a, b], Asap.FrameElement[beam], Asap.AbstractLoad[ld]))
         ep = Asap.ElementProps(beam); xs = collect(range(0, beam.length, 21)); o = Asap._forces_out(21)
-        fa(ld, xs, o, ep) = Asap.accumulate_force!(ld, xs, o.P, o.My, o.Vy, o.Mz, o.Vz, o.T, ep)
+        fa(ld, xs, o, ep) = Asap.accumulate_force!(ld, xs, o.P, o.Mz, o.Vy, o.My, o.Vz, o.T, ep)
         fa(ld, xs, o, ep)
         @test (@allocated fa(ld, xs, o, ep)) == 0
     end

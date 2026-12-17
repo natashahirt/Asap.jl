@@ -64,7 +64,7 @@ spring."""
 function _rm_rows(m)
     rows = RecoveryRow[]
     for t in eachindex(m.frame_elements), ξ in _RM_XI
-        for q in (:P, :Vy, :Vz, :T, :My, :Mz)
+        for q in (:P, :Vy, :Vz, :T, :Mz, :My)
             push!(rows, RecoveryRow(q, t, 0, ξ))
         end
         for k in 1:6
@@ -136,14 +136,14 @@ function _rm_err(rows, D, ref)
     end
     forcescale = Dict{Int, Float64}()
     for (i, r) in enumerate(rows)
-        r.quantity in (:P, :Vy, :Vz, :T, :My, :Mz) || continue
+        r.quantity in (:P, :Vy, :Vz, :T, :Mz, :My) || continue
         forcescale[r.target] = max(get(forcescale, r.target, 0.0), abs(ref[i]))
     end
     worst = 0.0; worst_rel = 0.0
     for ((q, t, _), idx) in groups
         Δ = maximum(abs.(D[idx] .- ref[idx]))
         s = maximum(abs.(ref[idx]))
-        floor = q in (:P, :Vy, :Vz, :T, :My, :Mz) ? 16eps() * forcescale[t] : 16eps() * s
+        floor = q in (:P, :Vy, :Vz, :T, :Mz, :My) ? 16eps() * forcescale[t] : 16eps() * s
         worst = max(worst, Δ / max(1e-12 * s, floor, floatmin()))
         s > floor && (worst_rel = max(worst_rel, Δ / s))
     end
@@ -221,8 +221,8 @@ end
         Mrow(q, ξ) = D[findfirst(r -> r.quantity === q && r.target == 3 && r.ξ == ξ, rows), 1]
         ξr = rel === :freefixed ? 0.0 : 1.0
         sc = maximum(abs, beam.forces)
-        @test abs(Mrow(:My, ξr)) <= 1e-12 * sc
         @test abs(Mrow(:Mz, ξr)) <= 1e-12 * sc
+        @test abs(Mrow(:My, ξr)) <= 1e-12 * sc
     end
 
     @testset "axial offsets throw (C-9)" begin
@@ -235,7 +235,7 @@ end
         @test recovery_map(m, f, [RecoveryRow(:u, 2, 3, 0.0)], [m.loads]) isa RecoveryMap
         # Set on the field after the factor: the factor-state check refuses every row.
         el.eccentricity = (0.1, 0.0, 0.0, 0.0)
-        for (q, k) in ((:My, 0), (:deflection, 3), (:u, 3))
+        for (q, k) in ((:Mz, 0), (:deflection, 3), (:u, 3))
             @test_throws ArgumentError recovery_map(m, f, [RecoveryRow(q, q === :u ? 2 : 1, k, 0.5)], [m.loads])
         end
     end
@@ -246,8 +246,8 @@ end
         el = Element(a, b, _RM_EQ)
         m = Model([a, b], Asap.FrameElement[el], AbstractLoad[LineLoad(el, [0.0, 0.0, -w])])
         process!(m)
-        rows = [RecoveryRow(:My, 1, 0, 0.0), RecoveryRow(:My, 1, 0, 0.5), RecoveryRow(:My, 1, 0, 1.0),
-                RecoveryRow(:Mz, 1, 0, 0.5), RecoveryRow(:reaction, 1, 3, 0.0), RecoveryRow(:reaction, 2, 3, 0.0)]
+        rows = [RecoveryRow(:Mz, 1, 0, 0.0), RecoveryRow(:Mz, 1, 0, 0.5), RecoveryRow(:Mz, 1, 0, 1.0),
+                RecoveryRow(:My, 1, 0, 0.5), RecoveryRow(:reaction, 1, 3, 0.0), RecoveryRow(:reaction, 2, 3, 0.0)]
         _, rm, U, DD, _ = _rm_demands(m, rows)
         D = DD[:, 1]
         @test abs(D[1]) ≈ w * L^2 / 12 rtol = 1e-12
@@ -267,7 +267,7 @@ end
         el = Element(a, b, _RM_EQ)
         m = Model([a, b], Asap.FrameElement[el], AbstractLoad[LineLoad(el, [0.0, 0.0, -w])])
         process!(m)
-        rows = [RecoveryRow(:My, 1, 0, 0.0), RecoveryRow(:My, 1, 0, 1.0), RecoveryRow(:reaction, 1, 3, 0.0),
+        rows = [RecoveryRow(:Mz, 1, 0, 0.0), RecoveryRow(:Mz, 1, 0, 1.0), RecoveryRow(:reaction, 1, 3, 0.0),
                 RecoveryRow(:reaction, 2, 3, 0.0), RecoveryRow(:Vy, 1, 0, 0.0)]
         D = _rm_demands(m, rows)[4][:, 1]
         @test abs(D[1]) ≈ w * L^2 / 8 rtol = 1e-12
@@ -283,7 +283,7 @@ end
         el = Element(a, b, _RM_EQ)
         m = Model([a, b], Asap.FrameElement[el], AbstractLoad[NodeForce(b, [0.0, 0.0, -P])])
         process!(m)
-        rows = [RecoveryRow(:My, 1, 0, 0.0), RecoveryRow(:deflection, 1, 3, 1.0),
+        rows = [RecoveryRow(:Mz, 1, 0, 0.0), RecoveryRow(:deflection, 1, 3, 1.0),
                 RecoveryRow(:deflection, 1, 3, 0.5), RecoveryRow(:u, 2, 3, 0.0), RecoveryRow(:reaction, 1, 5, 0.0)]
         D = _rm_demands(m, rows)[4][:, 1]
         @test abs(D[1]) ≈ P * L rtol = 1e-12
@@ -343,7 +343,7 @@ end
         @test err <= 1.0
         @test X[:, 1] ≈ m.u rtol = 1e-12
         # The column's base moment from statics: 1000 N over 3 m.
-        Mb = [D[findfirst(r -> r.quantity === q && r.ξ == 0.0, rows), 1] for q in (:My, :Mz)]
+        Mb = [D[findfirst(r -> r.quantity === q && r.ξ == 0.0, rows), 1] for q in (:Mz, :My)]
         @test maximum(abs, Mb) ≈ 3000.0 rtol = 1e-12
         @test minimum(abs, Mb) <= 1e-9
         fixed = [base.globalID[k] for k in 1:6]
@@ -469,11 +469,11 @@ end
                 L, w = Ls[b], ws[j][b]
                 @test isapprox(abs(row(:Vy, b, 0, 0.0)), w * L / 2; rtol = 1e-12, atol = 1e-12sc)
                 @test isapprox(abs(row(:Vy, b, 0, 1.0)), w * L / 2; rtol = 1e-12, atol = 1e-12sc)
-                @test isapprox(abs(row(:My, b, 0, 0.5)), w * L^2 / 8; rtol = 1e-12, atol = 1e-12sc)
+                @test isapprox(abs(row(:Mz, b, 0, 0.5)), w * L^2 / 8; rtol = 1e-12, atol = 1e-12sc)
                 for ξ in (0.0, 1.0)
-                    @test abs(row(:My, b, 0, ξ)) <= 1e-12 * sc
+                    @test abs(row(:Mz, b, 0, ξ)) <= 1e-12 * sc
                 end
-                for q in (:Vz, :Mz, :T), ξ in (0.0, 0.5, 1.0)
+                for q in (:Vz, :My, :T), ξ in (0.0, 0.5, 1.0)
                     @test abs(row(q, b, 0, ξ)) <= 1e-12 * sc
                 end
             end
@@ -527,11 +527,11 @@ end
         for (b, L, w) in ((1, 6.0, 4p * sy), (2, 8.0, 3p * sx), (3, 6.0, 4p * sy), (4, 8.0, 3p * sx))
             @test isapprox(abs(row(:Vy, b, 0, 0.0)), w * L / 2; rtol = 1e-12, atol = 1e-12sc)
             @test isapprox(abs(row(:Vy, b, 0, 1.0)), w * L / 2; rtol = 1e-12, atol = 1e-12sc)
-            @test isapprox(abs(row(:My, b, 0, 0.5)), w * L^2 / 8; rtol = 1e-12, atol = 1e-12sc)
+            @test isapprox(abs(row(:Mz, b, 0, 0.5)), w * L^2 / 8; rtol = 1e-12, atol = 1e-12sc)
             for ξ in (0.0, 1.0)
-                @test abs(row(:My, b, 0, ξ)) <= 1e-12 * sc
+                @test abs(row(:Mz, b, 0, ξ)) <= 1e-12 * sc
             end
-            for q in (:Vz, :Mz, :T), ξ in (0.0, 0.5, 1.0)
+            for q in (:Vz, :My, :T), ξ in (0.0, 0.5, 1.0)
                 @test abs(row(q, b, 0, ξ)) <= 1e-12 * sc
             end
         end
@@ -593,11 +593,11 @@ end
         for (b, L, w) in ((1, 6.0, 972p / 323), (2, 8.0, 480p / 323), (3, 6.0, 972p / 323))
             @test isapprox(abs(row(:Vy, b, 0, 0.0)), w * L / 2; rtol = 1e-12, atol = 1e-12sc)
             @test isapprox(abs(row(:Vy, b, 0, 1.0)), w * L / 2; rtol = 1e-12, atol = 1e-12sc)
-            @test isapprox(abs(row(:My, b, 0, 0.5)), w * L^2 / 8; rtol = 1e-12, atol = 1e-12sc)
+            @test isapprox(abs(row(:Mz, b, 0, 0.5)), w * L^2 / 8; rtol = 1e-12, atol = 1e-12sc)
             for ξ in (0.0, 1.0)
-                @test abs(row(:My, b, 0, ξ)) <= 1e-12 * sc
+                @test abs(row(:Mz, b, 0, ξ)) <= 1e-12 * sc
             end
-            for q in (:Vz, :Mz), ξ in (0.0, 0.5, 1.0)
+            for q in (:Vz, :My), ξ in (0.0, 0.5, 1.0)
                 @test abs(row(q, b, 0, ξ)) <= 1e-12 * sc
             end
             if b == 2
@@ -677,8 +677,8 @@ end
         f = factor_stiffness(m)
         bad = [RecoveryRow(:Q, 1, 0, 0.0), RecoveryRow(:u, 99, 1, 0.0), RecoveryRow(:u, 2, 7, 0.0),
                RecoveryRow(:u, 2, 1, 0.5), RecoveryRow(:reaction, 2, 1, 0.0),
-               RecoveryRow(:spring_force, 2, 1, 0.0), RecoveryRow(:My, 4, 0, 0.5),
-               RecoveryRow(:My, 3, 1, 0.5), RecoveryRow(:My, 3, 0, 1.5), RecoveryRow(:deflection, 3, 0, 0.5),
+               RecoveryRow(:spring_force, 2, 1, 0.0), RecoveryRow(:Mz, 4, 0, 0.5),
+               RecoveryRow(:Mz, 3, 1, 0.5), RecoveryRow(:Mz, 3, 0, 1.5), RecoveryRow(:deflection, 3, 0, 0.5),
                RecoveryRow(:Mxx, 1, 0, 0.0)]
         for row in bad
             @test_throws ArgumentError recovery_map(m, f, [row], [m.loads])

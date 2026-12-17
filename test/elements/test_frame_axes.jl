@@ -154,7 +154,7 @@ _fa_close(a, b; rtol = 1e-9) = norm(a .- b) <= rtol * max(norm(a), norm(b))
             @test _fa_close(e0.forces, e1.forces)                       # local end forces
             f0 = ElementInternalForces(e0, m0; resolution = 9)
             f1 = ElementInternalForces(e1, m1; resolution = 9)
-            for q in (:P, :Vy, :Vz, :T, :My, :Mz)
+            for q in (:P, :Vy, :Vz, :T, :Mz, :My)
                 @test _fa_close(getfield(f0, q), getfield(f1, q); rtol = 1e-8) ||
                       maximum(abs, getfield(f0, q)) < 1e-6 * maximum(abs, e0.forces)
             end

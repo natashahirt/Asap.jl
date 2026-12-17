@@ -12,13 +12,13 @@ Internal force results for a frame element (beam/column).
 - `resolution::Integer` - Number of sampling points
 - `x::Vector{Float64}` - Position along element [m]
 - `P::Vector{Float64}` - Axial force [N], positive in tension
-- `My::Vector{Float64}` - Bending moment in the local **x–y plane** (moment vector along
+- `Mz::Vector{Float64}` - Bending moment in the local **x–y plane** (moment vector along
   local **z**; the plane of `Vy` and of `Iz`) [N·m], positive with the
-  −y fibres in tension; `dMy/dx = Vy`
+  −y fibres in tension; `dMz/dx = Vy`
 - `Vy::Vector{Float64}` - Shear force along local y [N]
-- `Mz::Vector{Float64}` - Bending moment in the local **x–z plane** (moment vector along
+- `My::Vector{Float64}` - Bending moment in the local **x–z plane** (moment vector along
   local **y**; the plane of `Vz` and of `Iy`) [N·m], positive with the −z fibres in
-  tension; `dMz/dx = Vz`
+  tension; `dMy/dx = Vz`
 - `Vz::Vector{Float64}` - Shear force along local z [N]
 - `T::Vector{Float64}` - Torsion about the local x axis [N·m] (see [`_internal_forces!`](@ref))
 """
@@ -27,9 +27,9 @@ struct ElementInternalForces
     resolution::Integer
     x::Vector{Float64}
     P::Vector{Float64}
-    My::Vector{Float64}
-    Vy::Vector{Float64}
     Mz::Vector{Float64}
+    Vy::Vector{Float64}
+    My::Vector{Float64}
     Vz::Vector{Float64}
     T::Vector{Float64}
 end
@@ -50,11 +50,11 @@ _frame_scratch() = (a = zeros(12), b = zeros(12), Te = zeros(12, 12))
 """
     _forces_out(n) -> NamedTuple
 
-Output vectors `(P, Vy, Vz, T, My, Mz)` of length `n` for [`_internal_forces!`](@ref).
+Output vectors `(P, Vy, Vz, T, Mz, My)` of length `n` for [`_internal_forces!`](@ref).
 """
 _forces_out(n::Integer) = (P = Vector{Float64}(undef, n), Vy = Vector{Float64}(undef, n),
                            Vz = Vector{Float64}(undef, n), T = Vector{Float64}(undef, n),
-                           My = Vector{Float64}(undef, n), Mz = Vector{Float64}(undef, n))
+                           Mz = Vector{Float64}(undef, n), My = Vector{Float64}(undef, n))
 
 """
     _member_Te!(ws, element, quantity) -> Union{Nothing, Matrix{Float64}}
@@ -74,7 +74,7 @@ end
     _internal_forces!(out, element, u_e, loads, xs, ws) -> out
 
 The one sampled-force kernel. Writes the internal forces of `element` at the stations
-`xs` (m from the start node) into `out = (P, Vy, Vz, T, My, Mz)` (N, N·m), for the
+`xs` (m from the start node) into `out = (P, Vy, Vz, T, Mz, My)` (N, N·m), for the
 global element displacement vector `u_e` (the 12 entries of `u` at `element.globalID`;
 m, rad) and the member loads `loads` on the element. Reads no node or model field;
 `ws` is the caller's [`_frame_scratch`](@ref).
@@ -84,7 +84,7 @@ eccentric element: `R·K·u_e = Teᵀ·K_l·Te·R·u_e` is the force at the node
 `f̃ = K_l·Te·R·u_e` is the force at the member ends on the offset line; `Te` is unit
 upper triangular, so the solve is exact). With the start-end sign map
 
-    P = −f̃₁,  Vy = f̃₂,  Vz = f̃₃,  T = −f̃₄,  My = Vy·x − f̃₆,  Mz = Vz·x + f̃₅,
+    P = −f̃₁,  Vy = f̃₂,  Vz = f̃₃,  T = −f̃₄,  Mz = Vy·x − f̃₆,  My = Vz·x + f̃₅,
 
 then each load's field from `accumulate_force!`. The end-force part of the torsion is
 zero by construction for `FixedFree`, `FreeFixed` and `FreeFree`, whose local K has
@@ -106,14 +106,14 @@ the end forces of the matrix solved, `f̃` from `(K + K_G,e(N))·u_e`
 (`K_G,e = geometric_stiffness(element, N)`, undeformed member axes), and the moments
 of the free body `[0, x]` about its deformed section,
 
-    My(x) += N·(Dy(x) − Dy(0)),    Mz(x) += N·(Dz(x) − Dz(0)),
+    Mz(x) += N·(Dy(x) − Dy(0)),    My(x) += N·(Dz(x) − Dz(0)),
 
 `Dy`, `Dz` the member's local deflection ([`_deflections!`](@ref) into `dout`, member
 loads included; on an eccentric member the offset line). From `x = 0` to `x = L` the
 added moment is `N·(v₂ − v₁)`, which is `uᵀK_G,e ρ` for the rigid rotation `ρ`, so the
 moments at both ends equal the end forces. P, T, Vy and Vz are unchanged in form
 (`K_G,e` has no axial or torsion row; the shears stay transverse to the undeformed axis,
-so `dMy/dx = Vy + N·Dy′`).
+so `dMz/dx = Vy + N·Dy′`).
 """
 function _internal_forces!(out, element::Element, u_e::AbstractVector{Float64},
                            loads, xs::AbstractVector{Float64}, ws, N::Float64, dout)
@@ -123,8 +123,8 @@ function _internal_forces!(out, element::Element, u_e::AbstractVector{Float64},
     _deflections!(dout, element, u_e, loads, xs, ws)
     v1, w1 = ws.a[2], ws.a[3]           # the member line's end-1 transverse displacement
     @inbounds for j in eachindex(xs)
-        out.My[j] += N * (dout.Dy[j] - v1)
-        out.Mz[j] += N * (dout.Dz[j] - w1)
+        out.Mz[j] += N * (dout.Dy[j] - v1)
+        out.My[j] += N * (dout.Dz[j] - w1)
     end
     return out
 end
@@ -158,19 +158,19 @@ function _internal_forces_Ku!(out, element::Element, Ku::AbstractVector,
     Vystart =  f[2]
     Vzstart =  f[3]
     Tstart  = -f[4]
-    Mystart =  f[6]
-    Mzstart = -f[5]
+    Mzstart =  f[6]
+    Mystart = -f[5]
     @inbounds for (j, x) in enumerate(xs)
         out.P[j]  = Pstart
         out.Vy[j] = Vystart
         out.Vz[j] = Vzstart
         out.T[j]  = Tstart
-        out.My[j] = Vystart * x - Mystart
-        out.Mz[j] = Vzstart * x - Mzstart
+        out.Mz[j] = Vystart * x - Mzstart
+        out.My[j] = Vzstart * x - Mystart
     end
 
     for load in loads
-        accumulate_force!(load, xs, out.P, out.My, out.Vy, out.Mz, out.Vz, out.T, ep, magof)
+        accumulate_force!(load, xs, out.P, out.Mz, out.Vy, out.My, out.Vz, out.T, ep, magof)
     end
     return out
 end
@@ -187,7 +187,7 @@ function _element_internal_forces(element::Element, u_e::AbstractVector{Float64}
     o = _forces_out(resolution); ws = _frame_scratch()
     N === nothing ? _internal_forces!(o, element, u_e, loads, xs, ws) :
                     _internal_forces!(o, element, u_e, loads, xs, ws, N, _deflections_out(resolution))
-    return ElementInternalForces(element, resolution, collect(xs), o.P, o.My, o.Vy, o.Mz, o.Vz, o.T)
+    return ElementInternalForces(element, resolution, collect(xs), o.P, o.Mz, o.Vy, o.My, o.Vz, o.T)
 end
 
 """

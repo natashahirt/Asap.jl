@@ -1,7 +1,7 @@
 using Asap, Test, LinearAlgebra
 
 # Area F, plan claim "every recovery row equals the free-body cut of the full solve":
-# member force rows (:P … :Mz) against a cut of the whole frame, with no member kernel.
+# member force rows (:P … :My) against a cut of the whole frame, with no member kernel.
 # Fixture: `_rm_frame` of test_recovery_map.jl (included first in runtests.jl) (two fixed-base columns a–b, d–c and a
 # rolled, inclined beam b–c with a spring at c), every release and member-load type.
 #
@@ -13,7 +13,7 @@ using Asap, Test, LinearAlgebra
 # With G the resultant force and Mo the moment about the station, in the cut member's
 # local axes (local = el.R[1:3, 1:3] · global), the rows are (the start-end map of
 # `_internal_forces!` extended to the whole part):
-#     P = −G_x,  Vy = G_y,  Vz = G_z,  T = −Mo_x,  My = −Mo_z,  Mz = Mo_y.
+#     P = −G_x,  Vy = G_y,  Vz = G_z,  T = −Mo_x,  Mz = −Mo_z,  My = Mo_y.
 # Member loads are integrated exactly: intensities are piecewise linear, so a moment arm
 # times an intensity is quadratic on each piece and Simpson's rule is exact.
 # Tolerance: 1e-9 of the largest term on the part (as the :cut rows, 0037 §4).
@@ -75,7 +75,7 @@ function _fb_member_load(load, x::Float64, P)
     return F, M
 end
 
-"""Rows (P, Vy, Vz, T, My, Mz) of frame element `t` at `ξ`, from the free-body cut, and
+"""Rows (P, Vy, Vz, T, Mz, My) of frame element `t` at `ξ`, from the free-body cut, and
 the largest term on the part (the tolerance scale)."""
 function _fb_rows(m, t, ξ)
     el = m.frame_elements[t]
@@ -126,7 +126,7 @@ end
     @testset "$rel, $kind" for rel in _RM_RELEASES, kind in _RM_LOADS
         m = _rm_frame(rel, kind)
         rows = RecoveryRow[]
-        for t in eachindex(m.frame_elements), ξ in _RM_XI, q in (:P, :Vy, :Vz, :T, :My, :Mz)
+        for t in eachindex(m.frame_elements), ξ in _RM_XI, q in (:P, :Vy, :Vz, :T, :Mz, :My)
             push!(rows, RecoveryRow(q, t, 0, ξ))
         end
         f = factor_stiffness(m)

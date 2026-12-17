@@ -13,7 +13,7 @@ let
     process!(m)
     f = factor_stiffness(m)
     U = solve(f, load_matrix(m, f, [m.loads]))
-    rows = RecoveryRow[RecoveryRow(q, 1, 0, 0.5) for q in (:P, :Vy, :Vz, :T, :My, :Mz)]
+    rows = RecoveryRow[RecoveryRow(q, 1, 0, 0.5) for q in (:P, :Vy, :Vz, :T, :Mz, :My)]
     push!(rows, RecoveryRow(:u, 2, 3, 0.0), RecoveryRow(:reaction, 1, 3, 0.0))
     demands!(zeros(length(rows), 1), recovery_map(m, f, rows, [m.loads]), f, U)
     update!(m; values_only = true); refactor!(f, m)

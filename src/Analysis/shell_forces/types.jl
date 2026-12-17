@@ -61,7 +61,7 @@ projected onto the element plane, z the element normal on the `reference_normal`
 (default +Z), y = z × x. The values do not depend on the node order or on which edge is
 first, and neighbouring elements of a plane share axes. z runs from the reference surface
 towards the +z face. On a floor with the defaults (x = X, y = Y, z = +Z) shell moments
-are **hogging-positive**, the opposite of a beam's `My` with local y = +Z (C-3, kept by
+are **hogging-positive**, the opposite of a beam's `Mz` with local y = +Z (C-3, kept by
 U-6). An element whose frame is undefined (its normal within 1° of perpendicular to
 `reference_normal`, or the axis within 1° of its normal: a wall with the defaults, say)
 refuses, naming the keyword to pass.

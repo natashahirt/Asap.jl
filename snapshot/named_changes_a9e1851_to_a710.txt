@@ -1,0 +1,78 @@
+# Named leaf renames between a9e1851 (Asap main, keyword inputs merged) and review/a710-moment-names
+# (A-710, decision deci-bbf5b704, 17 Dec 2026): the recovered frame moments are named by axis.
+# `Mz` is now the x–y-plane moment (vector along local z, with Vy and Iz), the leaf that was `My`;
+# `My` is the x–z-plane moment, the leaf that was `Mz`. Values, signs and conventions unchanged.
+# The snapshot names leaves by field name (ElementInternalForces via fieldnames), so in each
+# record below the two leaves My and Mz exchange names: 66 records, 132 leaves.
+# Compared as: snapshot/run.sh a9e1851 --rtol=1e-12 with KEEP=1 gives 132 mismatches (exactly the
+# My/Mz leaves of these 66 records, nothing else). Exchanging "My" and "Mz" in every head record
+# that holds both plus "Vy" (scratch mapsnap.jl; the 66 records it remaps are the same set) and
+# running compare.jl base vs mapped head: 4953 leaves, 0 mismatches, bitwise (no rtol) and at
+# rtol 1e-12. compare.jl's GUARD and TOLERANCES list both names, so neither needs a change.
+# Records (each: leaf My <- old Mz, leaf Mz <- old My):
+frame/element_results/1/force_disp/forces
+frame/element_results/1/internal
+frame/element_results/10/force_disp/forces
+frame/element_results/10/internal
+frame/element_results/11/force_disp/forces
+frame/element_results/11/internal
+frame/element_results/12/force_disp/forces
+frame/element_results/12/internal
+frame/element_results/13/force_disp/forces
+frame/element_results/13/internal
+frame/element_results/14/force_disp/forces
+frame/element_results/14/internal
+frame/element_results/15/force_disp/forces
+frame/element_results/15/internal
+frame/element_results/16/force_disp/forces
+frame/element_results/16/internal
+frame/element_results/17/force_disp/forces
+frame/element_results/17/internal
+frame/element_results/18/force_disp/forces
+frame/element_results/18/internal
+frame/element_results/19/force_disp/forces
+frame/element_results/19/internal
+frame/element_results/2/force_disp/forces
+frame/element_results/2/internal
+frame/element_results/20/force_disp/forces
+frame/element_results/20/internal
+frame/element_results/3/force_disp/forces
+frame/element_results/3/internal
+frame/element_results/4/force_disp/forces
+frame/element_results/4/internal
+frame/element_results/5/force_disp/forces
+frame/element_results/5/internal
+frame/element_results/6/force_disp/forces
+frame/element_results/6/internal
+frame/element_results/7/force_disp/forces
+frame/element_results/7/internal
+frame/element_results/8/force_disp/forces
+frame/element_results/8/internal
+frame/element_results/9/force_disp/forces
+frame/element_results/9/internal
+frame/internal_forces_model/1
+frame/internal_forces_model/10
+frame/internal_forces_model/11
+frame/internal_forces_model/12
+frame/internal_forces_model/13
+frame/internal_forces_model/14
+frame/internal_forces_model/15
+frame/internal_forces_model/16
+frame/internal_forces_model/17
+frame/internal_forces_model/18
+frame/internal_forces_model/19
+frame/internal_forces_model/2
+frame/internal_forces_model/20
+frame/internal_forces_model/3
+frame/internal_forces_model/4
+frame/internal_forces_model/5
+frame/internal_forces_model/6
+frame/internal_forces_model/7
+frame/internal_forces_model/8
+frame/internal_forces_model/9
+mixed/frame_forces/1
+mixed/frame_forces/2
+mixed/frame_forces/3
+mixed/frame_forces/4
+mixed/frame_forces/5
+mixed/frame_forces/6

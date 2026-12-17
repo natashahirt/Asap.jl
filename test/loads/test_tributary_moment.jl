@@ -27,7 +27,7 @@ function _tm_fields(model, el, xs)
     u_e = model.u[el.globalID]
     F = Asap._internal_forces!(Asap._forces_out(length(xs)), el, u_e, loads, xs, Asap._frame_scratch())
     D = Asap._deflections!(Asap._deflections_out(length(xs)), el, u_e, loads, xs, Asap._frame_scratch())
-    return (P = F.P, Vy = F.Vy, Vz = F.Vz, T = F.T, My = F.My, Mz = F.Mz, Dy = D.Dy, Dz = D.Dz)
+    return (P = F.P, Vy = F.Vy, Vz = F.Vz, T = F.T, Mz = F.Mz, My = F.My, Dy = D.Dy, Dz = D.Dz)
 end
 
 # ∫ m over [xa, xb] (m from the member start) of the profile, exact: m is linear on each
@@ -63,7 +63,7 @@ end
         # Reactions on the nodes (global Mx = local x here): −T_A at the start, −T_B at the end.
         @test m.reactions[n1.globalID[4]] ≈ -TA atol = 1e-9 * t * L
         @test m.reactions[n2.globalID[4]] ≈ -(t * L - TA) atol = 1e-9 * t * L
-        for k in (:P, :Vy, :Vz, :My, :Mz)
+        for k in (:P, :Vy, :Vz, :Mz, :My)
             @test maximum(abs, getproperty(f, k)) <= 1e-9 * t * L
         end
     end
@@ -122,8 +122,8 @@ end
         f = _tm_fields(m, el, xs)
         # The force on the member at its start is −m0 along local y (= Z): Vy = f̃₂.
         @test f.Vy ≈ fill(-m0, 9)
-        @test maximum(abs, f.My) <= 1e-9 * m0 * L
         @test maximum(abs, f.Mz) <= 1e-9 * m0 * L
+        @test maximum(abs, f.My) <= 1e-9 * m0 * L
         @test maximum(abs, f.Vz) <= 1e-9 * m0
         @test maximum(abs, f.Dy) <= 1e-12 && maximum(abs, f.Dz) <= 1e-12
     end
@@ -187,7 +187,7 @@ end
         xs = [(i - 0.5) * h for i in idx]
         f1 = _tm_fields(m1, el, xs)
         f2 = [_tm_fields(m2, els[i], [h / 2]) for i in idx]
-        for k in (:Vy, :Vz, :T, :My, :Mz)
+        for k in (:Vy, :Vz, :T, :Mz, :My)
             v1, v2 = getproperty(f1, k), [getproperty(f, k)[1] for f in f2]
             @test v1 ≈ v2 atol = 2e-5 * mscale * Lm
         end
