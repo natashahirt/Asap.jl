@@ -20,6 +20,7 @@ include("test_helpers.jl")
     @testset "Elements" begin
         include("elements/test_beam_features.jl")
         include("elements/test_spring.jl")
+        include("elements/test_section_axes.jl")          # B6: Iz with Ay, Iy with Az
         include("element_stiffness/test_released_stiffness.jl")
         include("elements/test_frame_axes.jl")                  # U-5: the one axis rule
         include("element_stiffness/test_torsion_releases.jl")   # A-52(g)
