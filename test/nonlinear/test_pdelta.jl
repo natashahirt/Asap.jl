@@ -24,15 +24,15 @@ using LinearAlgebra: norm
         G = 77e9u"Pa"
         
         # Column section
-        col_section = Section(
-            0.015u"m^2", E, G,
-            3e-4u"m^4", 1e-4u"m^4", 5e-6u"m^4", 7850.0u"kg/m^3"
+        col_section = Section(;
+            A = 0.015, E = ustrip(u"Pa", E), G = ustrip(u"Pa", G),
+            Iz = 3e-4, Iy = 1e-4, J = 5e-6, ρ = 7850.0
         )
         
         # Beam section (larger)
-        beam_section = Section(
-            0.02u"m^2", E, G,
-            5e-4u"m^4", 2e-4u"m^4", 8e-6u"m^4", 7850.0u"kg/m^3"
+        beam_section = Section(;
+            A = 0.02, E = ustrip(u"Pa", E), G = ustrip(u"Pa", G),
+            Iz = 5e-4, Iy = 2e-4, J = 8e-6, ρ = 7850.0
         )
         
         # Nodes: 2 stories, single bay
@@ -50,13 +50,13 @@ using LinearAlgebra: norm
         
         elements = [
             # Columns
-            Element(nodes[1], nodes[3], col_section, :col_L1_left),
-            Element(nodes[2], nodes[4], col_section, :col_L1_right),
-            Element(nodes[3], nodes[5], col_section, :col_L2_left),
-            Element(nodes[4], nodes[6], col_section, :col_L2_right),
+            Element(nodes[1], nodes[3], col_section; id = :col_L1_left),
+            Element(nodes[2], nodes[4], col_section; id = :col_L1_right),
+            Element(nodes[3], nodes[5], col_section; id = :col_L2_left),
+            Element(nodes[4], nodes[6], col_section; id = :col_L2_right),
             # Beams
-            Element(nodes[3], nodes[4], beam_section, :beam_L1),
-            Element(nodes[5], nodes[6], beam_section, :beam_L2),
+            Element(nodes[3], nodes[4], beam_section; id = :beam_L1),
+            Element(nodes[5], nodes[6], beam_section; id = :beam_L2),
         ]
         
         # Gravity + lateral loads
@@ -111,9 +111,9 @@ using LinearAlgebra: norm
         G = 77e9u"Pa"
         
         # Moderately slender section
-        section = Section(
-            0.01u"m^2", E, G,
-            1e-4u"m^4", 1e-4u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3"
+        section = Section(;
+            A = 0.01, E = ustrip(u"Pa", E), G = ustrip(u"Pa", G),
+            Iz = 1e-4, Iy = 1e-4, J = 1e-5, ρ = 7850.0
         )
         
         nodes = [
@@ -149,8 +149,8 @@ using LinearAlgebra: norm
     
     @testset "Amplification: lateral + gravity cantilever" begin
         L = 3.0u"m"
-        section = Section(0.01u"m^2", 200e9u"Pa", 77e9u"Pa", 
-                         1e-4u"m^4", 1e-4u"m^4", 1e-4u"m^4", 7850.0u"kg/m^3")
+        section = Section(; A = 0.01, E = 200e9, G = 77e9, 
+                         Iz = 1e-4, Iy = 1e-4, J = 1e-4, ρ = 7850.0)
         
         nodes = [
             Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed),
@@ -175,7 +175,7 @@ using LinearAlgebra: norm
     # moved by Δx: M_y = V·L + P·Δx, so the base reaction is −(V·L + P·Δx). The
     # first-order reaction −V·L leaves out P·Δx (~6 % here).
     @testset "Reactions include K_G (frame and unified model)" begin
-        sec = Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1e-5, 7850.0)
+        sec = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 1e-4, J = 1e-5, ρ = 7850.0)
         L = 4.0; P = 200e3; V = 5e3
         for M in (Model,)
             n = [Node([0.0, 0.0, 0.0], :fixed), Node([0.0, 0.0, L / 2], :free),
@@ -207,7 +207,7 @@ using LinearAlgebra: norm
     # Symbolic reuse across iterations is not observable from outside solve_pdelta!
     # since the analysis log was deleted (review step 3 A, D3; register line).
     @testset "T2 P-Δ on the factor (A-8 1d)" begin
-        sec = Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1e-5, 7850.0)      # SI: m², Pa, Pa, m⁴, m⁴, m⁴
+        sec = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 1e-4, J = 1e-5, ρ = 7850.0)      # SI: m², Pa, Pa, m⁴, m⁴, m⁴
         n = [Node([0.0, 0.0, 0.0], :fixed), Node([6.0, 0.0, 0.0], :fixed),
              Node([0.0, 0.0, 3.5], :free), Node([6.0, 0.0, 3.5], :free),
              Node([0.0, 0.0, 7.0], :free), Node([6.0, 0.0, 7.0], :free)]   # m
@@ -247,7 +247,7 @@ using LinearAlgebra: norm
     @testset "non-finite state throws (A-8 1d)" begin
         # A NaN load is refused where loads are assembled (populate_loads!), and a
         # non-finite S + K_G by the factor (Register A-80h), before anything is written.
-        sec = Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1e-5, 7850.0)
+        sec = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 1e-4, J = 1e-5, ρ = 7850.0)
         n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([0.0, 0.0, 4.0], :free)
         pm = Model([n1, n2], Element[Element(n1, n2, sec)],
                    Asap.AbstractLoad[NodeForce(n2, [1.0e3, 0.0, -1.0e4]), NodeForce(n2, [0.0, NaN, 0.0])])
@@ -259,7 +259,7 @@ using LinearAlgebra: norm
     # (amplification 1.95, 0.47, 0.22 at P/Pcr = 1.5, 3, 5). Now the Cholesky-only factor
     # throws AsapAnalysisError(:indefinite) naming the DOF of the first bad pivot.
     @testset "S + K_G not positive definite throws (critic B1, A-82)" begin
-        sec = Section(0.01, 200e9, 77e9, 1e-5, 1e-5, 1e-6, 7850.0)        # SI
+        sec = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-5, Iy = 1e-5, J = 1e-6, ρ = 7850.0)        # SI
         E = 200e9; I = 1e-5; L = 4.0                               # Pa, m⁴, m
         Pcr = π^2 * E * I / (4 * L^2)                              # fixed-free Euler load, N
         function cantilever(P; ne = 4)
@@ -288,7 +288,7 @@ using LinearAlgebra: norm
         # A portal whose first-order state is below its critical load but whose
         # second-order axial forces (overturning adds compression to the leeward column)
         # are not: S + K_G is positive definite at iteration 1, indefinite at 2.
-        bsec = Section(0.02, 200e9, 77e9, 1e-3, 1e-3, 1e-5, 7850.0)
+        bsec = Section(; A = 0.02, E = 200e9, G = 77e9, Iz = 1e-3, Iy = 1e-3, J = 1e-5, ρ = 7850.0)
         function portal(P, H; ne = 4)
             nodes = Node[]; els = Element[]; tops = Node[]
             for x in (0.0, 1.0)
@@ -320,11 +320,11 @@ using LinearAlgebra: norm
         L, kx, ky, H = 3.0, 1.0e5, 2.0e5, 1.0e3                       # m, N/m, N/m, N
         Pcr = kx * L                                                    # N
         function bar(P)
-            n1 = Node([0.0, 0.0, 0.0], :fixed, :base)
-            n2 = Node([0.0, 0.0, L], [true, true, true, false, false, false], :top)
-            el = Element(n1, n2, Section(0.01, 200e9, 77e9, 1e-5, 1e-5, 1e-6, 7850.0); release = :freefree)
+            n1 = Node([0.0, 0.0, 0.0], :fixed; id = :base)
+            n2 = Node([0.0, 0.0, L], [true, true, true, false, false, false]; id = :top)
+            el = Element(n1, n2, Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-5, Iy = 1e-5, J = 1e-6, ρ = 7850.0); release = :freefree)
             m = Model([n1, n2], Element[el], Asap.AbstractLoad[NodeForce(n2, [H, 0.0, -P])])
-            add_springs!(m, [Spring(n2, [kx, ky, 0.0, 0.0, 0.0, 0.0])])
+            add_springs!(m, [Spring(n2; kx = kx, ky = ky)])
             return m
         end
         for α in (0.5, 0.9, 0.99)

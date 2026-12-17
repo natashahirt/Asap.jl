@@ -86,7 +86,7 @@ frame axis rule (conventions §3.1; review U-5), with h = ‖x × Z‖:
 Then ȳ = unit(z̄ × x), and the roll Ψ turns (ȳ, z̄) about x:
 ŷ = cos Ψ·ȳ + sin Ψ·z̄, ẑ = −sin Ψ·ȳ + cos Ψ·z̄. At the default Ψ = π/2, ŷ = z̄: every
 non-vertical member has ŷ up in its vertical plane and ẑ = x̂ × ŷ horizontal, so its
-strong axis (`Ix`, bending in x–y) is vertical, in any plan direction; a column has
+`Iz` plane (bending in x–y) is vertical, in any plan direction; a column has
 ŷ = +X, ẑ = x̂ × X (+Y for a column along +Z, −Y along −Z).
 """
 function _lcs_unit(xvec, Ψ, who = nothing)

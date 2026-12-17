@@ -18,8 +18,8 @@ using Asap, Test, LinearAlgebra, SparseArrays
 #     demands!; tasks give bitwise the serial result; column j of R·U + C does not depend
 #     on the number of basis columns.
 
-const _RM_SEC = Section(0.01, 200e9, 77e9, 1e-4, 2e-4, 1.5e-4, 7850.0)   # m², Pa, Pa, m⁴, m⁴, m⁴, kg/m³
-const _RM_EQ = Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 1.5e-4, 7850.0)           # Ix = Iy: closed forms
+const _RM_SEC = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 2e-4, J = 1.5e-4, ρ = 7850.0)   # m², Pa, Pa, m⁴, m⁴, m⁴, kg/m³
+const _RM_EQ = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 1e-4, J = 1.5e-4, ρ = 7850.0)           # Iz = Iy: closed forms
 const _RM_RELEASES = (:fixedfixed, :freefixed, :fixedfree, :freefree, :joist)
 const _RM_LOADS = (:none, :line, :point, :tributary, :tributary_moment)
 const _RM_XI = (0.0, 0.37, 0.5, 1.0)        # 0.37: the point load's position
@@ -53,7 +53,7 @@ function _rm_frame(rel, kind; ecc = nothing)
                                    moment_positions = [0.1, 0.4, 0.4, 0.9], moments = ms))
     end
     m = Model([a, b, c, d], els, loads)
-    add_springs!(m, [Spring(c, [4e6, 3e6, 5e6, 1e5, 2e5, 3e5])])
+    add_springs!(m, [Spring(c; kx = 4e6, ky = 3e6, kz = 5e6, krx = 1e5, kry = 2e5, krz = 3e5)])
     solve!(m)
     return m
 end
@@ -278,7 +278,7 @@ end
     end
 
     @testset "closed form: cantilever with an end point load (AISC Table 3-23, case 22)" begin
-        L = 3.0; P = 5.0e3; E = _RM_EQ.E; I = _RM_EQ.Ix
+        L = 3.0; P = 5.0e3; E = _RM_EQ.E; I = _RM_EQ.Iz
         a = Node([0.0, 0.0, 0.0], :fixed); b = Node([L, 0.0, 0.0], :free)
         el = Element(a, b, _RM_EQ)
         m = Model([a, b], Asap.FrameElement[el], AbstractLoad[NodeForce(b, [0.0, 0.0, -P])])
@@ -324,7 +324,7 @@ end
         # (1000, 0, −1000) N at T and (0, 0, −2000) N at the slave W. Hand statics about the
         # base: R = (−1000, 0, 3000); M = −Σ r×F, r_T = (0.5, 0, 3): r×F = (0, 3500, 0);
         # r_W = (0.5, 0, 0): r×F = (0, 1000, 0); M = (0, −4500, 0).
-        sec = Section(0.01, 200e9, 77e9, 1e-5, 1e-5, 2e-5, 7850.0)
+        sec = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-5, Iy = 1e-5, J = 2e-5, ρ = 7850.0)
         base = Node([0.0, 0.0, 0.0], :fixed); W = Node([0.5, 0.0, 0.0], :free)
         T = Node([0.5, 0.0, 3.0], :free)
         col = Element(W, T, sec)

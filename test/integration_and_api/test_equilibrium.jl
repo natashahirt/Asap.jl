@@ -21,8 +21,8 @@ struct _NoResultantLoad <: Asap.AbstractLoad
 end
 
 @testset "Equilibrium check (A-11)" begin
-    # Section in SI: A, E, G, Ix, Iy, J, ρ.
-    sec = Section(1.0e-2, 200e9, 80e9, 1.0e-4, 2.0e-4, 1.0e-5, 7850.0)
+    # Section in SI: A, E, G, Iz, Iy, J, ρ.
+    sec = Section(; A = 1.0e-2, E = 200e9, G = 80e9, Iz = 1.0e-4, Iy = 2.0e-4, J = 1.0e-5, ρ = 7850.0)
 
     # An inclined, three-dimensional frame placed at `o`. Every element load type, and
     # every release type.
@@ -107,7 +107,7 @@ end
         model = Model([n1, n2], Element[Element(n1, n2, sec)],
                       Asap.AbstractLoad[NodeForce(n2, [1.0e3, -2.0e3, -3.0e4]),
                                         NodeMoment(n2, [0.0, 0.0, 4.0e3])])
-        add_springs!(model, Spring(n2, [1.0e6, 2.0e6, 5.0e5, 1.0e5, 1.0e5, 1.0e5]))
+        add_springs!(model, Spring(n2; kx = 1.0e6, ky = 2.0e6, kz = 5.0e5, krx = 1.0e5, kry = 1.0e5, krz = 1.0e5))
         solve!(model)
         @test (check_equilibrium(model); true)
         # The springs carry a real part of the load: without them the sums do not balance.
@@ -303,7 +303,7 @@ end
 # The pure path (A-11 for the A-8 solve the engine calls): check_equilibrium(model, f, U,
 # basis), one balance per basis column, nothing read from model.reactions/u/loads.
 @testset "Equilibrium check on the pure path (A-11)" begin
-    sec = Section(1.0e-2, 200e9, 80e9, 1.0e-4, 2.0e-4, 1.0e-5, 7850.0)
+    sec = Section(; A = 1.0e-2, E = 200e9, G = 80e9, Iz = 1.0e-4, Iy = 2.0e-4, J = 1.0e-5, ρ = 7850.0)
     """A 3-D portal: every element load type, a load on a support node, a spring."""
     function portal()
         n1 = Node([0.0, 0.0, 0.0], :fixed)
@@ -321,7 +321,7 @@ end
                                   TributaryLoad(els[2], [0.0, 0.4, 1.0], [0.0, 1.2, 0.3],
                                                 2.0e3, (1.0, 0.5, -0.2))]
         m = Model([n1, n2, n3, n4], els, loads)
-        add_springs!(m, [Spring(n3, [4e6, 3e6, 5e6, 1e5, 2e5, 3e5])])
+        add_springs!(m, [Spring(n3; kx = 4e6, ky = 3e6, kz = 5e6, krx = 1e5, kry = 2e5, krz = 3e5)])
         process!(m)
         return m
     end

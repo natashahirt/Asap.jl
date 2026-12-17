@@ -106,7 +106,7 @@ function local_mass_consistent!(M::AbstractMatrix, A, I1, I2, I3, ρ, L)
     M[12, 12] = c1 * (L^2/105)
     
     # Rotary inertia: ρ·I·∫N'ᵢN'ⱼ dx over the cubic-Hermite slopes, with I the bending
-    # inertia of the same plane as the stiffness block (K.jl: I3 = Ix with v/θz,
+    # inertia of the same plane as the stiffness block (K.jl: I3 = Iz with v/θz,
     # I2 = Iy with w/θy). Derived from the shape functions; plane consistency with K.jl.
     c2 = ρ / L
     M[2, 2] += c2 * (6/5 * I3)
@@ -250,8 +250,8 @@ function local_mass(element::Element; type::MassMatrixType = MASS_CONSISTENT)
     sec = element.section
     A = sec.A
     I1 = sec.J   # Polar/torsional
-    I2 = sec.Iy  # Weak axis
-    I3 = sec.Ix  # Strong axis
+    I2 = sec.Iy  # about local y (x–z plane)
+    I3 = sec.Iz  # about local z (x–y plane)
     ρ = sec.ρ
     L = element.length
     
@@ -263,7 +263,7 @@ end
 
 The local 12×12 frame mass of formulation `type` written into `M` (any number type):
 the one dispatch over `MassMatrixType` for frames, used by `local_mass` and by the mass
-derivative (register A-14). I1 = J, I2 = Iy, I3 = Ix.
+derivative (register A-14). I1 = J, I2 = Iy, I3 = Iz.
 """
 function _frame_local_mass!(M::AbstractMatrix, type::MassMatrixType, A, I1, I2, I3, ρ, L)
     if type == MASS_CONSISTENT
@@ -277,7 +277,7 @@ function _frame_local_mass!(M::AbstractMatrix, type::MassMatrixType, A, I1, I2, 
 end
 
 """
-    _frame_M_global(element::Element, xs, xe, A, Ix, Iy, J, type, ρ = element.section.ρ) -> Matrix
+    _frame_M_global(element::Element, xs, xe, A, Iz, Iy, J, type, ρ = element.section.ρ) -> Matrix
 
 Global 12×12 mass of `element` from its end positions `xs`, `xe` (m) and section
 properties (SI), generic in the number type: the steps of `global_mass` (`_frame_geometry`
@@ -286,10 +286,10 @@ for L and R, as `lcs!`/`R!`/`length!` store them, `_frame_local_mass!`,
 Dual inputs give dM/dp.
 """
 function _frame_M_global(element::Element, xs::AbstractVector, xe::AbstractVector,
-                         A, Ix, Iy, J, type::MassMatrixType, ρ = element.section.ρ)
+                         A, Iz, Iy, J, type::MassMatrixType, ρ = element.section.ρ)
     L, _, Λ = _frame_geometry(xs, xe, element.Ψ)
-    T = float(promote_type(typeof(L), eltype(Λ), typeof(A), typeof(Ix), typeof(Iy), typeof(J), typeof(ρ)))
-    M = _frame_local_mass!(zeros(T, 12, 12), type, A, J, Iy, Ix, ρ, L)
+    T = float(promote_type(typeof(L), eltype(Λ), typeof(A), typeof(Iz), typeof(Iy), typeof(J), typeof(ρ)))
+    M = _frame_local_mass!(zeros(T, 12, 12), type, A, J, Iy, Iz, ρ, L)
     return _member_line_congruence(element, M, _fill_R12!(zeros(T, 12, 12), Λ), "mass")
 end
 

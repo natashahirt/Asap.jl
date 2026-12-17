@@ -130,7 +130,7 @@ end
 
 dM_e/dp of an element's global mass (formulation `type`), from one dual evaluation of the
 generic mass kernel (`_frame_M_global`, `_shell_M_global`) at its dual end positions,
-section and density (frames: A, Ix, Iy, J, ρ; shells: the section's m, I and S). E, G, Ay, Az do not
+section and density (frames: A, Iz, Iy, J, ρ; shells: the section's m, I and S). E, G, Ay, Az do not
 enter the mass; a `Spring` has none.
 """
 function _dM_element(el::Element, idx::_SeedIndex, type::MassMatrixType)
@@ -205,7 +205,7 @@ type is used): entry (a, j) is
 
 per unit of p_j. (dω/dp = (dλ/dp)/(2ω).) dK/dp and dM/dp are summed over the elements
 seed j touches, each from one dual evaluation of its stiffness and mass kernels. Seeds:
-node coordinates (K and M), frame E, G, Ay, Az (K), A, Ix, Iy, J (K and M) and ρ (M),
+node coordinates (K and M), frame E, G, Ay, Az (K), A, Iz, Iy, J (K and M) and ρ (M),
 shell section A, B, D, As (K) and m, I (M), spring stiffness (K). Requires
 `using ForwardDiff`.
 

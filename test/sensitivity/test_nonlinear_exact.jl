@@ -21,8 +21,8 @@ What Asap provides (src/Nonlinear)
 
 Models. A column along global Z, restrained to one plane. With Asap's default
 roll angle Ψ = π/2 a member along Z has local y = −X and local z = −Y, so
-plane :x (ux, uz, θy free) bends about Ix and plane :y (uy, uz, θx free) bends
-about Iy; Ix ≠ Iy so a plane mix-up shows. Plane :y exercises the w/θy block
+plane :x (ux, uz, θy free) bends about Iz and plane :y (uy, uz, θx free) bends
+about Iy; Iz ≠ Iy so a plane mix-up shows. Plane :y exercises the w/θy block
 of Kg, plane :x the v/θz block.
 
 Closed forms (ENGINEERING JUDGMENT: classical results re-derived here)
@@ -73,8 +73,8 @@ const _NX_IY = 4.0e-5
 const _NX_J = 1.0e-4
 const _NX_RTOL = 1e-9
 
-_nx_section(; E = _NX_E, Ix = _NX_IX, Iy = _NX_IY) =
-    Section(_NX_A * u"m^2", E * u"Pa", _NX_G * u"Pa", Ix * u"m^4", Iy * u"m^4", _NX_J * u"m^4", 7850.0u"kg/m^3")
+_nx_section(; E = _NX_E, Iz = _NX_IX, Iy = _NX_IY) =
+    Section(; A = _NX_A, E = E, G = _NX_G, Iz = Iz, Iy = Iy, J = _NX_J, ρ = 7850.0)
 
 """Column along Z, `n` elements, length L, in plane :x or :y. `bc` ∈ (:pp, :free,
 :pinned, :fixed) is the top condition; the base is clamped except for :pp (pinned).
@@ -152,17 +152,17 @@ end
             solve_buckling!(_nx_column(n, L, :free; sec, P = P_ref)[1]; n = 1).load_factors[1]
         λ0 = λ()
         @test abs(λ(sec = _nx_section(E = 3_NX_E)) / (3λ0) - 1) < _NX_RTOL
-        @test abs(λ(sec = _nx_section(Ix = 2_NX_IX)) / (2λ0) - 1) < _NX_RTOL
+        @test abs(λ(sec = _nx_section(Iz = 2_NX_IX)) / (2λ0) - 1) < _NX_RTOL
         @test abs(λ(L = 2L) / (λ0 / 4) - 1) < _NX_RTOL
     end
 
-    # A square column (Ix = Iy) buckles in two planes at the same load: each λ is a double
+    # A square column (Iz = Iy) buckles in two planes at the same load: each λ is a double
     # eigenvalue. The non-symmetric eigen(K⁻¹(−Kg)) returned the second pair as a complex
     # conjugate pair whose real parts are the same vector, so modes 3 and 4 came out
     # identical and one mode was lost (snapshot `degenerate`, base 7d8b573). Every mode
     # must be an eigenvector, and the modes must be independent.
     @testset "double eigenvalues give independent modes" begin
-        sq = Section(0.01, 200e9, 80e9, 1.2e-5, 1.2e-5, 2e-5, 7850.0)
+        sq = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1.2e-5, Iy = 1.2e-5, J = 2e-5, ρ = 7850.0)
         nodes = [Node([0.0, 0.0, 0.0], :fixed); [Node([0.0, 0.0, z], :free) for z in (1.5, 3.0, 4.5)]]
         els = [Element(nodes[i], nodes[i + 1], sq) for i in 1:3]
         m = Model(nodes, els, Asap.AbstractLoad[NodeForce(nodes[4], [0.0, 0.0, -1.0e5])])
@@ -289,8 +289,8 @@ end
         # the vertical translation, which passed the old 1e-12 guard and gave
         # amplification = 0.54 (noise over noise). Must be NaN.
         E = 200e9u"Pa"; G = 77e9u"Pa"
-        col = Section(1.0u"m^2", E, G, 3e-4u"m^4", 1e-4u"m^4", 5e-6u"m^4", 7850.0u"kg/m^3")
-        bm = Section(0.02u"m^2", E, G, 5e-4u"m^4", 2e-4u"m^4", 8e-6u"m^4", 7850.0u"kg/m^3")
+        col = Section(; A = 1.0, E = ustrip(u"Pa", E), G = ustrip(u"Pa", G), Iz = 3e-4, Iy = 1e-4, J = 5e-6, ρ = 7850.0)
+        bm = Section(; A = 0.02, E = ustrip(u"Pa", E), G = ustrip(u"Pa", G), Iz = 5e-4, Iy = 2e-4, J = 8e-6, ρ = 7850.0)
         ns, nb, nsub, P = 30, 2, 10, 200e3
         nodes = Node[]; els = Element[]; loads = NodeForce[]
         top = Dict{NTuple{3, Int}, Node}()
@@ -322,8 +322,8 @@ end
 # -----------------------------------------------------------------------------
 
 """Portal in XZ (columns along Z at x = 0, W; beam at z = h), `n` elements per
-member, free DOFs ux, uz, θy, bases clamped. Columns bend about Ix (local y = −X)
-and the beam about Ix (local y = Z)."""
+member, free DOFs ux, uz, θy, bases clamped. Columns bend about Iz (local y = −X)
+and the beam about Iz (local y = Z)."""
 function _nx_portal(n, loads; W = 6.0, h = 4.0)
     inpl = [true, false, true, false, true, false]
     pt(x, z) = [x * u"m", 0.0u"m", z * u"m"]
@@ -332,7 +332,7 @@ function _nx_portal(n, loads; W = 6.0, h = 4.0)
     beam_int = [Node(pt(i * W / n, h), copy(inpl)) for i in 1:n-1]
     nodes = vcat(left, right, beam_int)
     beam = vcat(left[end], beam_int, right[end])
-    sc = _nx_section(); sb = _nx_section(Ix = 2.0e-4, Iy = 5.0e-5)
+    sc = _nx_section(); sb = _nx_section(Iz = 2.0e-4, Iy = 5.0e-5)
     els = vcat([Element(left[i], left[i+1], sc) for i in 1:n],
                [Element(right[i], right[i+1], sc) for i in 1:n],
                [Element(beam[i], beam[i+1], sb) for i in 1:n])

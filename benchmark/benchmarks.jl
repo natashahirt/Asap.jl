@@ -20,7 +20,7 @@ BLAS.set_num_threads(1)
 """3D moment frame: (nx+1)(ny+1)(nz+1) nodes, base fixed; 4 m × 5 m bays, 3.5 m storeys.
 `frame_grid(12, 12, 8)` has 3848 elements and 8112 free DOFs."""
 function frame_grid(nx, ny, nz; ρ = 7850.0u"kg/m^3", lateral = 1e3u"N", gravity = -1e4u"N")
-    sec = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-4u"m^4", 5e-5u"m^4", 2e-5u"m^4", ρ)
+    sec = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 5e-5, J = 2e-5, ρ = ustrip(u"kg/m^3", ρ))
     nodes = Node[]
     grid = Array{Node, 3}(undef, nx + 1, ny + 1, nz + 1)
     for k in 0:nz, j in 0:ny, i in 0:nx
@@ -89,7 +89,7 @@ end
 
 """One processed, inclined element per release type (inclined so `R` is a full rotation)."""
 function release_elements()
-    sec = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-4u"m^4", 5e-5u"m^4", 2e-5u"m^4", 7850.0u"kg/m^3")
+    sec = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 5e-5, J = 2e-5, ρ = 7850.0)
     out = Pair{Symbol, Element}[]
     for rel in (:fixedfixed, :fixedfree, :freefixed, :freefree, :joist)
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
@@ -199,7 +199,7 @@ let
     SUITE["mesh"]["Shell(U-8 floor, strips + region sizes)"] = @benchmarkable Shell($corners, $msec; edge_support_type = :pinned, $skw...)
 
     # ---- strip_split, one axis (A-47 3b-1): a 6 × 8 m bay and a concave 10-gon ------
-    bsec = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-4u"m^4", 5e-5u"m^4", 2e-5u"m^4", 7850.0u"kg/m^3")
+    bsec = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 5e-5, J = 2e-5, ρ = 7850.0)
     function cell(xy)
         ns = [Node([x * u"m", y * u"m", 3.0u"m"], :free) for (x, y) in xy]
         return [Element(ns[i], ns[mod1(i + 1, length(ns))], bsec) for i in eachindex(ns)]
@@ -264,7 +264,7 @@ let
     tseeds = ParameterSeed[ParameterSeed(frames = [e => (; E = 1.0) for e in st]) for st in stories]
     roof = [n for n in fm.nodes if n.position[3] ≈ 28.0]
     push!(tseeds, ParameterSeed(nodes = [n => (1.0, 0.0, 0.0) for n in roof]))   # m
-    push!(tseeds, ParameterSeed(frames = [e => (; Ix = 1.0, Iy = 1.0) for e in els[1:100]]))
+    push!(tseeds, ParameterSeed(frames = [e => (; Iz = 1.0, Iy = 1.0) for e in els[1:100]]))
     @assert length(tseeds) == 10
     pick = randperm(rng, length(els))[1:1000]
     aseeds = ParameterSeed[ParameterSeed(frames = [els[i] => (; A = 1.0)]) for i in pick]

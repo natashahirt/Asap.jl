@@ -30,8 +30,8 @@ using Random
 
 const _TF_L = 2.4
 const _TF_E, _TF_G = 200e9, 80e9
-# A, E, G, Ix, Iy, J, ρ; Ay, Az: Φy = 12E·Ix/(G·Ay·L²), Φz = 12E·Iy/(G·Az·L²)
-_tf_section(Ay, Az) = Section(0.012, _TF_E, _TF_G, 8e-5, 3e-5, 2e-6, 7850.0; Ay = Ay, Az = Az)
+# A, E, G, Iz, Iy, J, ρ; Ay, Az: Φy = 12E·Iz/(G·Ay·L²), Φz = 12E·Iy/(G·Az·L²)
+_tf_section(Ay, Az) = Section(; A = 0.012, E = _TF_E, G = _TF_G, Iz = 8e-5, Iy = 3e-5, J = 2e-6, ρ = 7850.0, Ay = Ay, Az = Az)
 const _TF_SEC = _tf_section(0.001, 0.00025)
 const _TF_RELEASES = (:fixedfixed, :fixedfree, :freefixed, :freefree, :joist,
                       :fixedfree_torsion, :freefixed_torsion)
@@ -241,9 +241,9 @@ end
     # relative step 1e-3; tolerance ENGINEERING JUDGMENT as test_load_sensitivities.jl:
     # rtol 1e-6, convergence check 1e-7).
     @testset "Load derivatives: section seeds on a Timoshenko member ($rel)" for rel in (:fixedfree, :fixedfixed)
-        props0 = (E = _TF_E, G = _TF_G, Ix = 8e-5, Iy = 3e-5, Ay = 0.001, Az = 0.00025)
+        props0 = (E = _TF_E, G = _TF_G, Iz = 8e-5, Iy = 3e-5, Ay = 0.001, Az = 0.00025)
         function build(pr)
-            sec = Section(0.012, pr.E, pr.G, pr.Ix, pr.Iy, 2e-6, 7850.0; Ay = pr.Ay, Az = pr.Az)
+            sec = Section(; A = 0.012, E = pr.E, G = pr.G, Iz = pr.Iz, Iy = pr.Iy, J = 2e-6, ρ = 7850.0, Ay = pr.Ay, Az = pr.Az)
             a = Node([0.0, 0.0, 0.0], :fixed); b = Node([0.0, 0.0, 3.0], :free)
             c = Node([_TF_L, 0.4, 3.2], :fixed)
             col = Element(a, b, _tf_section(Inf, Inf))
@@ -258,8 +258,8 @@ end
         # A-101 (area F): the same check on a Bernoulli–Euler member (Ay = Az = Inf), whose
         # fixed-end forces do not depend on the section.
         be = merge(props0, (Ay = Inf, Az = Inf))
-        for (pr0, key) in [[(props0, k) for k in (:E, :G, :Ix, :Iy, :Ay, :Az)];
-                           [(be, k) for k in (:E, :G, :Ix, :Iy)]]
+        for (pr0, key) in [[(props0, k) for k in (:E, :G, :Iz, :Iy, :Ay, :Az)];
+                           [(be, k) for k in (:E, :G, :Iz, :Iy)]]
             m, beam = build(pr0)
             du = displacement_tangent(m, factor_stiffness(m), m.u, [ParameterSeed(frames = [beam => NamedTuple{(key,)}((1.0,))])])[:, 1]
             p0 = pr0[key]

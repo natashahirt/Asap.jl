@@ -34,9 +34,9 @@ Element properties read by `accumulate_force!` / `accumulatedisp!`, computed onc
 element, all in number type `T` (`Float64` on the production path; dual numbers when the
 demand tangent evaluates a member row at dual geometry and section, `demand_tangent`):
 the 3×3 direction-cosine block `Rv`, the length `L` (m), and the section's `E`, `G`
-(Pa), `A` (m²), `Ix`, `Iy` (m⁴), `Ay`, `Az` (m², `Inf` for Bernoulli–Euler): the
-deflection kernels read `E`, `A` (axial span term), `Ix`, `Iy`; the shear parameters
-([`_shear_params`](@ref)) `E`, `G`, `Ix`, `Iy`, `Ay`, `Az`.
+(Pa), `A` (m²), `Iz`, `Iy` (m⁴), `Ay`, `Az` (m², `Inf` for Bernoulli–Euler): the
+deflection kernels read `E`, `A` (axial span term), `Iz`, `Iy`; the shear parameters
+([`_shear_params`](@ref)) `E`, `G`, `Iz`, `Iy`, `Ay`, `Az`.
 """
 struct ElementProps{T <: Real, M <: AbstractMatrix{T}}
     Rv::M
@@ -44,14 +44,14 @@ struct ElementProps{T <: Real, M <: AbstractMatrix{T}}
     E::T
     G::T
     A::T
-    Ix::T   # I of the x–y plane (local y displacements), with Ay
+    Iz::T   # I of the x–y plane (local y displacements), with Ay
     Iy::T   # I of the x–z plane (local z displacements), with Az
     Ay::T
     Az::T
 end
 
 """Shear parameters `(Φy, Φz)` of the member ([`_shear_params`](@ref)), at `ep.L`."""
-_shear_params(ep::ElementProps) = _shear_params(ep.E, ep.G, ep.Ix, ep.Iy, ep.Ay, ep.Az, ep.L)
+_shear_params(ep::ElementProps) = _shear_params(ep.E, ep.G, ep.Iz, ep.Iy, ep.Ay, ep.Az, ep.L)
 
 """Element properties of `element` from its processed geometry and section."""
 @inline function ElementProps(element::AbstractElement)
@@ -61,7 +61,7 @@ _shear_params(ep::ElementProps) = _shear_params(ep.E, ep.G, ep.Ix, ep.Iy, ep.Ay,
         element.section.E,
         element.section.G,
         element.section.A,
-        element.section.Ix,
+        element.section.Iz,
         element.section.Iy,
         element.section.Ay,
         element.section.Az,

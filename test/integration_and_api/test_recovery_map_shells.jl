@@ -23,7 +23,7 @@ using Asap, Test, LinearAlgebra, SparseArrays
 #     from 16 tasks equal the serial ones bitwise. Thread-count independence of the
 #     shell rows is in the A-12 script (test_thread_determinism.jl).
 
-const _RS_SEC = Section(0.02, 200e9, 77e9, 2e-4, 3e-4, 2.5e-4, 7850.0)   # m², Pa, Pa, m⁴, m⁴, m⁴, kg/m³
+const _RS_SEC = Section(; A = 0.02, E = 200e9, G = 77e9, Iz = 2e-4, Iy = 3e-4, J = 2.5e-4, ρ = 7850.0)   # m², Pa, Pa, m⁴, m⁴, m⁴, kg/m³
 const _RS_Q = (:Nxx, :Nyy, :Nxy, :Mxx, :Myy, :Mxy, :Qxz, :Qyz)
 
 """A 6 m × 4 m floor (6 × 4 grid, two triangles per bay) on a gentle slope (z = 3 +
@@ -60,7 +60,7 @@ function _rs_floor()
                          NodeForce(grid[3, 3], [1.5e3, -2e3, -8e3]), NodeForce(grid[6, 4], [-1e3, 500.0, -3e3]),
                          NodeMoment(grid[5, 2], [400.0, -300.0, 150.0]), NodeForce(lm, [2e3, 1e3, 0.0])]
     m = Model(nodes, frames, shells, loads)
-    add_springs!(m, [Spring(grid[5, 3], [0.0, 0.0, 2e7, 0.0, 0.0, 0.0])])
+    add_springs!(m, [Spring(grid[5, 3]; kz = 2e7)])
     links = [RigidLink(lm, grid[3, 4])]
     return m, links, cells
 end

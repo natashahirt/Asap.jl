@@ -25,10 +25,10 @@ model is given them in the permuted orders, so position `i` of a permuted vector
 """
 function _a_frame(; perm_nodes = nothing, perm_frames = nothing, perm_shells = nothing,
                   perm_loads = nothing)
-    sec = Section(0.02, 200e9, 77e9, 3e-4, 2e-4, 1e-4, 7850.0)
+    sec = Section(; A = 0.02, E = 200e9, G = 77e9, Iz = 3e-4, Iy = 2e-4, J = 1e-4, ρ = 7850.0)
     nx, ny, h = 3, 2, 3.0
-    top = [Node([4.0i, 3.5j, h], :free, Symbol("t", i, "_", j)) for i in 0:nx, j in 0:ny]
-    base = [Node([4.0i, 3.5j, 0.0], :fixed, Symbol("b", i, "_", j)) for i in 0:nx, j in 0:ny]
+    top = [Node([4.0i, 3.5j, h], :free; id = Symbol("t", i, "_", j)) for i in 0:nx, j in 0:ny]
+    base = [Node([4.0i, 3.5j, 0.0], :fixed; id = Symbol("b", i, "_", j)) for i in 0:nx, j in 0:ny]
     els = Element[]
     for i in 0:nx, j in 0:ny
         push!(els, Element(base[i + 1, j + 1], top[i + 1, j + 1], sec))
@@ -39,7 +39,7 @@ function _a_frame(; perm_nodes = nothing, perm_frames = nothing, perm_shells = n
     for i in 1:nx, j in 1:ny
         a, b, c, d = top[i, j], top[i + 1, j], top[i + 1, j + 1], top[i, j + 1]
         if (i, j) == (2, 1)
-            o = Node([4.0i - 2.0, 3.5j - 1.75, h], :free, :centre)
+            o = Node([4.0i - 2.0, 3.5j - 1.75, h], :free; id = :centre)
             for (p, q) in ((a, b), (b, c), (c, d), (d, a))
                 push!(shells, ShellTri3((p, q, o), ShellSection(; t = 0.18, E = 30e9, ν = 0.2, ρ = 0.0)))
             end
@@ -62,7 +62,7 @@ function _a_frame(; perm_nodes = nothing, perm_frames = nothing, perm_shells = n
     pick(v, p) = p === nothing ? copy(v) : v[p]
     m = Model(pick(nodes, perm_nodes), pick(els, perm_frames), pick(shells, perm_shells),
               pick(loads, perm_loads))
-    add_springs!(m, [Spring(top[end, end], [1e7, 1e7, 1e7, 1e5, 1e5, 1e5])])
+    add_springs!(m, [Spring(top[end, end]; kx = 1e7, ky = 1e7, kz = 1e7, krx = 1e5, kry = 1e5, krz = 1e5)])
     process!(m)
     return m, b
 end
@@ -137,7 +137,7 @@ function _a_plate(n)
               ShellTri3((a, c, d), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)))
     end
     m = Model(vec(grid), sh, Asap.AbstractLoad[NodeForce(grid[n ÷ 2, n ÷ 2], [1e2, 0.0, -1e3])])
-    add_springs!(m, [Spring(grid[n ÷ 2 + 1, n + 1], [0.0, 0.0, 1e6, 0.0, 0.0, 0.0])])
+    add_springs!(m, [Spring(grid[n ÷ 2 + 1, n + 1]; kz = 1e6)])
     process!(m)
     return m
 end
@@ -160,16 +160,16 @@ end
 
 @testset "Area A: model and solve claims" begin
     @testset "Node input errors name the node (I-4)" begin
-        @test_throws DimensionMismatch Node([0.0, 0.0], :fixed, :n7)
-        @test_throws DimensionMismatch Node([0.0, 0.0, 0.0], Bool[true, true], :n7)
-        @test_throws ArgumentError Node([0.0, NaN, 0.0], :free, :n7)
-        @test_throws ArgumentError Node([Inf, 0.0, 0.0], Bool[true, true, true, true, true, true], :n7)
-        @test_throws ArgumentError Node([0.0, 0.0, 0.0], :fixd, :n7)
-        @test occursin(":n7", _a_msg(() -> Node([0.0, 0.0], :fixed, :n7)))
-        @test occursin(":n7", _a_msg(() -> Node([0.0, NaN, 0.0], :free, :n7)))
-        m = _a_msg(() -> Node([0.0, 0.0, 0.0], :fixd, :n7))
+        @test_throws DimensionMismatch Node([0.0, 0.0], :fixed; id = :n7)
+        @test_throws DimensionMismatch Node([0.0, 0.0, 0.0], Bool[true, true]; id = :n7)
+        @test_throws ArgumentError Node([0.0, NaN, 0.0], :free; id = :n7)
+        @test_throws ArgumentError Node([Inf, 0.0, 0.0], Bool[true, true, true, true, true, true]; id = :n7)
+        @test_throws ArgumentError Node([0.0, 0.0, 0.0], :fixd; id = :n7)
+        @test occursin(":n7", _a_msg(() -> Node([0.0, 0.0], :fixed; id = :n7)))
+        @test occursin(":n7", _a_msg(() -> Node([0.0, NaN, 0.0], :free; id = :n7)))
+        m = _a_msg(() -> Node([0.0, 0.0, 0.0], :fixd; id = :n7))
         @test occursin(":n7", m) && occursin(":fixd", m) && occursin("pinned", m)
-        n = Node([1.0, 2.0, 3.0], :pinned, :n8)
+        n = Node([1.0, 2.0, 3.0], :pinned; id = :n8)
         @test_throws ArgumentError fixnode!(n, :fixd)
         @test n.dof == [false, false, false, true, true, true]     # unchanged by the throw
         fixnode!(n, :free)
@@ -240,7 +240,7 @@ end
             f = factor_stiffness(m)
             @test !_a_issuper(f.factor)
             el = m.frame_elements[5]; s = el.section
-            el.section = Section(s.A, 1.3 * s.E, s.G, s.Ix, 0.7 * s.Iy, s.J, s.ρ)
+            el.section = Section(; A = s.A, E = 1.3 * s.E, G = s.G, Iz = s.Iz, Iy = 0.7 * s.Iy, J = s.J, ρ = s.ρ)
             update!(m; values_only = true)
             r = _a_refactor_matches(f, m)
             @test r.inplace && r.same
@@ -308,9 +308,9 @@ end
 
         # A rigid link that ties only the translations of a node no element touches: its
         # three rotations are free and unrestrained.
-        a = Node([0.0, 0.0, 0.0], :fixed, :a); b = Node([3.0, 0.0, 0.0], :free, :b)
-        c = Node([3.0, 0.0, 1.0], :free, :lonely)
-        sec = Section(0.01, 200e9, 77e9, 1e-4, 2e-4, 1.5e-4, 7850.0)
+        a = Node([0.0, 0.0, 0.0], :fixed; id = :a); b = Node([3.0, 0.0, 0.0], :free; id = :b)
+        c = Node([3.0, 0.0, 1.0], :free; id = :lonely)
+        sec = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 2e-4, J = 1.5e-4, ρ = 7850.0)
         m = Model([a, b, c], Element[Element(a, b, sec)], Asap.AbstractLoad[NodeForce(b, [0.0, 0.0, -1e3])])
         process!(m)
         link = RigidLink(b, c; release = (false, false, false, true, true, true))
@@ -321,8 +321,8 @@ end
         # exclude_shells: the slab stiffens a frame that is a mechanism without it
         # (a beam pinned at both ends rolls about its own axis). With the slab removed
         # the factor names that roll.
-        n1 = Node([0.0, 0.0, 0.0], :pinned, :p1); n2 = Node([4.0, 0.0, 0.0], :pinned, :p2)
-        n3 = Node([4.0, 3.0, 0.0], :pinned, :p3); n4 = Node([0.0, 3.0, 0.0], :pinned, :p4)
+        n1 = Node([0.0, 0.0, 0.0], :pinned; id = :p1); n2 = Node([4.0, 0.0, 0.0], :pinned; id = :p2)
+        n3 = Node([4.0, 3.0, 0.0], :pinned; id = :p3); n4 = Node([0.0, 3.0, 0.0], :pinned; id = :p4)
         beam = Element(n1, n2, sec)
         slab = ShellTri3[ShellTri3((n1, n2, n3), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)),
                          ShellTri3((n1, n3, n4), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0))]
@@ -338,16 +338,16 @@ end
     # come out as NaN demands. CHOLMOD reports success on NaN pivots, so the factor checks K.
     @testset "a non-finite stiffness or load throws, naming where it is" begin
         msg(f) = try; f(); ""; catch e; e isa ArgumentError ? sprint(showerror, e) : "not an ArgumentError"; end
-        good = Section(0.01, 200e9, 77e9, 1e-4, 2e-4, 1.5e-4, 7850.0)
+        good = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 2e-4, J = 1.5e-4, ρ = 7850.0)
         function cant(sec; loads = nothing)
-            a = Node([0.0, 0.0, 0.0], :fixed, :a); b = Node([3.0, 0.0, 0.0], :free, :tip)
+            a = Node([0.0, 0.0, 0.0], :fixed; id = :a); b = Node([3.0, 0.0, 0.0], :free; id = :tip)
             el = Element(a, b, sec)
             ld = loads === nothing ? Asap.AbstractLoad[NodeForce(b, [0.0, 0.0, -1e3])] : loads(b, el)
             return Model([a, b], Element[el], ld)
         end
         # stiffness: a NaN section is refused where it is built (A-34, user decision 15 Dec
         # 2026); a NaN geometric stiffness on a sound S is refused by the factor
-        @test occursin("Section: Ix = NaN", msg(() -> Section(0.01, 200e9, 77e9, NaN, 2e-4, 1.5e-4, 7850.0)))
+        @test occursin("Section: Iz = NaN", msg(() -> Section(; A = 0.01, E = 200e9, G = 77e9, Iz = NaN, Iy = 2e-4, J = 1.5e-4, ρ = 7850.0)))
         m = cant(good); process!(m)
         kg = spzeros(m.nDOFs, m.nDOFs); kg[m.nodes[2].globalID[3], m.nodes[2].globalID[3]] = NaN
         @test occursin(r"non-finite entry \(NaN\) at global DOF \d+ \(node 2, id :tip\)",

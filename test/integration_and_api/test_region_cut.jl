@@ -252,7 +252,7 @@ end
         base = Node([3.0, 2.0, -3.0], :fixed)
         shells = Shell(corners, _RC_SEC; edge_support_type = :pinned, target_edge_length = 0.5,
                        interior_nodes = [col], regions)
-        colsec = Section(0.09, 30e9, 12.5e9, 6.75e-4, 6.75e-4, 1.1e-3, 0.0)   # 0.3 m square
+        colsec = Section(; A = 0.09, E = 30e9, G = 12.5e9, Iz = 6.75e-4, Iy = 6.75e-4, J = 1.1e-3, ρ = 0.0)   # 0.3 m square
         m = Model([base], [Element(base, col, colsec)], shells, AbstractLoad[])
         process!(m)
         @test m.shell_elements[1].elementID == 2
@@ -387,7 +387,7 @@ end
             base = Node([3.0, 2.0, -3.0], :fixed)
             shells = Shell(corners, _RC_SEC; edge_support_type = :pinned, target_edge_length = 0.5,
                            interior_nodes = [col], regions)
-            colsec = Section(0.09, 30e9, 12.5e9, 6.75e-4, 6.75e-4, 1.1e-3, 0.0)   # 0.3 m square
+            colsec = Section(; A = 0.09, E = 30e9, G = 12.5e9, Iz = 6.75e-4, Iy = 6.75e-4, J = 1.1e-3, ρ = 0.0)   # 0.3 m square
             column = Element(base, col, colsec; release = :fixedfree)
             mf = Model([base], [column], shells, AbstractLoad[AreaLoad(shells, 2e5)])
             process!(mf)
@@ -436,7 +436,7 @@ end
         mf = Model(Node[], fshells, AbstractLoad[])
         process!(mf)
         kθ = 4 * 30e9 * (a^4 / 12) / 3.5
-        add_springs!(mf, [Spring(fcol, [0.0, 0.0, 0.0, kθ, kθ, 0.0])])
+        add_springs!(mf, [Spring(fcol; krx = kθ, kry = kθ)])
         links = footprint_links(fshells, fcol, fp)
         ftri = region_triangles(fshells, fregions)
         O = (c[1], c[2], 0.0)

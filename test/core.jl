@@ -16,8 +16,8 @@
     E = 70.0u"kN/m^2"  # 70 kN/m² = 70 kPa
     A = 4e3 / 1e6 * u"m^2"  # 0.004 m²
 
-    # G, Ix, Iy, J are dummies: both ends released, node rotations fixed
-    sec = Section(A, E, 1.0u"Pa", 1.0u"m^4", 1.0u"m^4", 1.0u"m^4", 7850.0u"kg/m^3")
+    # G, Iz, Iy, J are dummies: both ends released, node rotations fixed
+    sec = Section(; A = ustrip(u"m^2", A), E = ustrip(u"Pa", E), G = 1.0, Iz = 1.0, Iy = 1.0, J = 1.0, ρ = 7850.0)
 
     bar(a, b) = Element(a, b, sec; release = :freefree)
     e1 = bar(nodes[[1,3]]...)
@@ -64,7 +64,7 @@
     A = 11.8u"inch^2"
     I = 310.0u"inch^4"
 
-    sec = Section(A, E, 1.0u"Pa", I, I, 1.0u"inch^4", 7850.0u"kg/m^3")  # G is dummy, J is dummy
+    sec = Section(; A = ustrip(u"m^2", A), E = ustrip(u"Pa", E), G = 1.0, Iz = ustrip(u"m^4", I), Iy = ustrip(u"m^4", I), J = ustrip(u"m^4", 1.0u"inch^4"), ρ = 7850.0)  # G is dummy, J is dummy
 
     e1 = Element(nodes[[1,2]]..., sec)
     e1.Ψ = 0.
@@ -114,7 +114,7 @@
 
     E = 10e6u"psi"
     A = 8.4u"inch^2"
-    sec = Section(A, E, 1.0u"Pa", 1.0u"m^4", 1.0u"m^4", 1.0u"m^4", 7850.0u"kg/m^3")
+    sec = Section(; A = ustrip(u"m^2", A), E = ustrip(u"Pa", E), G = 1.0, Iz = 1.0, Iy = 1.0, J = 1.0, ρ = 7850.0)
 
     n1 = Node([-6.0u"ft", 0.0u"inch", 8.0u"ft"], :fixed)
     n2 = Node([12.0u"ft", 0.0u"inch", 8.0u"ft"], :fixed)
@@ -179,7 +179,7 @@
     Iy = 236.0u"inch^4"
     J = 15.1u"inch^4"
 
-    sec = Section(A, E, G, Iz, Iy, J, 7850.0u"kg/m^3")
+    sec = Section(; A = ustrip(u"m^2", A), E = ustrip(u"Pa", E), G = ustrip(u"Pa", G), Iz = ustrip(u"m^4", Iz), Iy = ustrip(u"m^4", Iy), J = ustrip(u"m^4", J), ρ = 7850.0)
 
     e1 = Element(nodes[[2,1]]..., sec)
     e1.Ψ = 0.
@@ -257,7 +257,7 @@
 
     nodes = [n1, n2]
 
-    sec = Section(1.0u"inch^2", E, 1.0u"psi", Is, Is, 1.0u"inch^4", 7850.0u"kg/m^3")
+    sec = Section(; A = ustrip(u"m^2", 1.0u"inch^2"), E = ustrip(u"Pa", E), G = ustrip(u"Pa", 1.0u"psi"), Iz = ustrip(u"m^4", Is), Iy = ustrip(u"m^4", Is), J = ustrip(u"m^4", 1.0u"inch^4"), ρ = 7850.0)
 
     e = Element(nodes[[1,2]]..., sec)
     elements = [e]
@@ -302,25 +302,23 @@
     ]
     
     @test norm(d_textbook .- d_converted) <= tol
-    @testset "Section and Material refuse bad properties, naming the field (A-34)" begin
+    @testset "Section refuses bad properties, naming the field (A-34)" begin
         msg(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : "not an ArgumentError" end
-        good = (A = 0.01, E = 200e9, G = 80e9, Ix = 8e-5, Iy = 3e-5, J = 2e-6, ρ = 7850.0)
-        sec(; kw...) = (p = merge(good, kw); Section(p.A, p.E, p.G, p.Ix, p.Iy, p.J, p.ρ))
-        for (f, bad) in ((:E, 0.0), (:E, -1.0), (:G, 0.0), (:A, -1e-3), (:Ix, -1.0),
+        good = (A = 0.01, E = 200e9, G = 80e9, Iz = 8e-5, Iy = 3e-5, J = 2e-6, ρ = 7850.0)
+        sec(; kw...) = Section(; merge(good, kw)...)
+        for (f, bad) in ((:E, 0.0), (:E, -1.0), (:G, 0.0), (:A, -1e-3), (:Iz, -1.0),
                          (:Iy, NaN), (:J, Inf), (:ρ, -1.0), (:E, NaN))
             m = msg(() -> sec(; NamedTuple{(f,)}((bad,))...))
             @test occursin("Section: $f = ", m)
         end
         # an exact zero area, inertia and density: legacy's inert placeholder (user, 15 Dec 2026)
-        @test sec(A = 0.0, Ix = 0.0, Iy = 0.0, J = 0.0, ρ = 0.0).A == 0.0
-        @test occursin("Ay = ", msg(() -> Section(good..., Ay = 0.0, Az = 1e-3)))
-        @test occursin("Az = ", msg(() -> Section(good..., Ay = 1e-3, Az = NaN)))
-        @test occursin("Ay = ", msg(() -> Section(good..., Ay = -Inf, Az = 1e-3)))
-        @test is_timoshenko(Section(good..., Ay = 1e-3, Az = 1e-3))
-        @test occursin("Material: E = ", msg(() -> Asap.Material(-2e11, 8e10, 7850.0, 0.3)))
-        @test occursin("Material: G = ", msg(() -> Asap.Material(2e11, NaN, 7850.0, 0.3)))
-        @test occursin("Material: ρ = ", msg(() -> Asap.Material(2e11, 8e10, -1.0, 0.3)))
-        @test occursin("Material: ν = ", msg(() -> Asap.Material(2e11, 8e10, 7850.0, 0.5)))
-        @test Asap.Material(2e11, 8e10, 0.0, 0.0).ρ == 0.0
+        @test sec(A = 0.0, Iz = 0.0, Iy = 0.0, J = 0.0, ρ = 0.0).A == 0.0
+        @test occursin("Ay = ", msg(() -> Section(; good..., Ay = 0.0, Az = 1e-3)))
+        @test occursin("Az = ", msg(() -> Section(; good..., Ay = 1e-3, Az = NaN)))
+        @test occursin("Ay = ", msg(() -> Section(; good..., Ay = -Inf, Az = 1e-3)))
+        @test is_timoshenko(Section(; good..., Ay = 1e-3, Az = 1e-3))
+        # keyword-only: the old positional form is gone, and a missing property is named
+        @test_throws MethodError Section(0.01, 200e9, 80e9, 8e-5, 3e-5, 2e-6, 7850.0)
+        @test_throws UndefKeywordError Section(; A = 0.01, E = 200e9, G = 80e9, Iy = 3e-5, J = 2e-6, ρ = 7850.0)
     end
 end

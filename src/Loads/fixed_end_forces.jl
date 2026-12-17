@@ -121,23 +121,23 @@ q_local(load::LineLoad) = _q_local_udl(load.element.length, load.element.LCS,
                                        load.value)
 
 """
-    _shear_params(E, G, Ix, Iy, Ay, Az, L) -> (Φy, Φz)
+    _shear_params(E, G, Iz, Iy, Ay, Az, L) -> (Φy, Φz)
     _shear_params(element) -> (Φy, Φz)
 
 Timoshenko shear parameters Φ = 12EI/(G·As·L²) of a frame member, one per bending plane,
 as the stiffness uses them (`natural_stiffness_timoshenko!`): `Φy` for the x–y plane (local
-y displacements and θz; Ix and Ay), `Φz` for the x–z plane (local z displacements and θy;
+y displacements and θz; Iz and Ay), `Φz` for the x–z plane (local z displacements and θy;
 Iy and Az). Zero for a Bernoulli–Euler section (`Ay = Az = Inf`; `Section` refuses one of
 them finite, conventions C-10). Generic in the number type, so a derivative with respect
 to any input flows through.
 """
-@inline function _shear_params(E, G, Ix, Iy, Ay, Az, L)
-    Φy = 12 * E * Ix / (G * Ay * L^2)
+@inline function _shear_params(E, G, Iz, Iy, Ay, Az, L)
+    Φy = 12 * E * Iz / (G * Ay * L^2)
     Φz = 12 * E * Iy / (G * Az * L^2)
     return isfinite(Ay) ? (Φy, Φz) : (zero(Φy), zero(Φz))
 end
 _shear_params(el::Element) =
-    (s = el.section; _shear_params(s.E, s.G, s.Ix, s.Iy, s.Ay, s.Az, el.length))
+    (s = el.section; _shear_params(s.E, s.G, s.Iz, s.Iy, s.Ay, s.Az, el.length))
 
 """
     _q_release(release, q, L, Φ, C)

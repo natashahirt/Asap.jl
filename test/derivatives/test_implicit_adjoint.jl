@@ -9,7 +9,7 @@ form and finite differences in test_implicit_tangent.jl.)
 
 Model: a mixed frame + shell `Model` (four columns, a perimeter beam ring with
 Timoshenko beams, a 2×2-quad ShellTri3 slab with a raised centre node) with eight
-parameters of different kinds: column E and G, one beam's Ix, the beams' Ay, slab
+parameters of different kinds: column E and G, one beam's Iz, the beams' Ay, slab
 thickness and E, the slab centre's height, and one corner's y (moves a column top,
 two beams and the slab). That column rakes 0.01 rad at p0 (corner y 0.53 over a base at
 0.5), outside the frame axes' near-vertical band (conventions §3.1, U-5): from a plumb
@@ -81,12 +81,12 @@ function _aj_model(p)
     corners = [top[1, 1], top[3, 1], top[3, 3], top[1, 3]]
     base = [Node([c.position[1], ys[k in (1, 2) ? 1 : 3], 0.0], :fixed)
             for (k, c) in enumerate(corners)]
-    colsec = Section(0.02u"m^2", Ecol * u"Pa", Gcol * u"Pa", 1e-4u"m^4", 6e-5u"m^4", 2e-5u"m^4", 7850.0u"kg/m^3")
-    beamsec(Ix) = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", Ix * u"m^4", 3e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3";
-                          Ay = Ayb * u"m^2", Az = 0.003u"m^2")
-    cols = [Element(base[k], corners[k], colsec, :column) for k in 1:4]
+    colsec = Section(; A = 0.02, E = Ecol, G = Gcol, Iz = 1e-4, Iy = 6e-5, J = 2e-5, ρ = 7850.0)
+    beamsec(Iz) = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = Iz, Iy = 3e-5, J = 1e-5, ρ = 7850.0,
+                          Ay = Ayb, Az = 0.003)
+    cols = [Element(base[k], corners[k], colsec; id = :column) for k in 1:4]
     ring = [top[1, 1], top[2, 1], top[3, 1], top[3, 2], top[3, 3], top[2, 3], top[1, 3], top[1, 2], top[1, 1]]
-    beams = [Element(ring[k], ring[k + 1], beamsec(k == 1 ? Ixb1 : 8e-5), :beam) for k in 1:8]
+    beams = [Element(ring[k], ring[k + 1], beamsec(k == 1 ? Ixb1 : 8e-5); id = :beam) for k in 1:8]
     shells = ShellTri3[]
     for i in 1:2, j in 1:2
         a, b, c, d = top[i, j], top[i + 1, j], top[i + 1, j + 1], top[i, j + 1]
@@ -106,7 +106,7 @@ end
 
 function _aj_seeds(h)
     return [ParameterSeed(frames = [c => (; E = 1.0) for c in h.cols]),
-            ParameterSeed(frames = [h.beams[1] => (; Ix = 1.0)]),
+            ParameterSeed(frames = [h.beams[1] => (; Iz = 1.0)]),
             ParameterSeed(shells = [s => iso_seed(s.section; dt = 1.0) for s in h.shells]),
             ParameterSeed(nodes = [h.top[2, 2] => (0.0, 0.0, 1.0)]),
             ParameterSeed(nodes = [h.top[3, 1] => (0.0, 1.0, 0.0)]),

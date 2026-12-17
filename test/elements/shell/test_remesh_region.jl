@@ -203,7 +203,7 @@ end
         solve!(model)
         @test sum(s.area for s in model.shell_elements) ≈ 16.0 rtol = 1e-12
 
-        copies = IdDict(nd => Node([nd.position...], Vector{Bool}(nd.dof), nd.id) for nd in model.nodes)
+        copies = IdDict(nd => Node([nd.position...], Vector{Bool}(nd.dof); id = nd.id) for nd in model.nodes)
         fresh_shells = [ShellTri3(Tuple(copies[nd] for nd in s.nodes), s.section; id = s.id) for s in model.shell_elements]
         fresh = Model([copies[nd] for nd in model.nodes], fresh_shells,
                       Asap.AbstractLoad[AreaLoad(fresh_shells, q)])

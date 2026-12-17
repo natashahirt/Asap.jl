@@ -88,9 +88,9 @@ using Unitful
         n4 = Asap.Node([0.0u"m", 4.0u"m", 0.0u"m"], :pinned)
         
         # Column section
-        col_sec = Asap.Section(
-            0.01u"m^2", 200e9u"Pa", 80e9u"Pa",
-            0.001u"m^4", 0.001u"m^4", 0.002u"m^4", 7850u"kg/m^3"
+        col_sec = Asap.Section(;
+            A = 0.01, E = 200e9, G = 80e9,
+            Iz = 0.001, Iy = 0.001, J = 0.002, ρ = 7850
         )
         column = Asap.Element(col_base, col_top, col_sec)
         

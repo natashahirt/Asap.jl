@@ -30,11 +30,11 @@ _sx_rel(a, b) = norm(a - b) / norm(b)
 const _SX_E = 200e9     # Pa
 const _SX_G = 77e9      # Pa
 const _SX_A = 1.0e-2    # m²
-const _SX_I = 1.0e-4    # m⁴ (Ix = Iy, so the bending axis does not matter)
+const _SX_I = 1.0e-4    # m⁴ (Iz = Iy, so the bending axis does not matter)
 const _SX_J = 2.0e-4    # m⁴
 
 _sx_section(; E = _SX_E, G = _SX_G) =
-    Section(_SX_A * u"m^2", E * u"Pa", G * u"Pa", _SX_I * u"m^4", _SX_I * u"m^4", _SX_J * u"m^4", 7850.0u"kg/m^3")
+    Section(; A = _SX_A, E = E, G = G, Iz = _SX_I, Iy = _SX_I, J = _SX_J, ρ = 7850.0)
 
 _sx_node(x, y, z, fix) = Node([x * u"m", y * u"m", z * u"m"], fix)
 
@@ -112,7 +112,7 @@ function _sx_propped(k; L = 6.0, n = 4, P = -50e3)
     sec = _sx_section()
     els = [Element(nodes[i], nodes[i + 1], sec) for i in 1:n]
     model = Model(nodes, els, AbstractLoad[NodeForce(nodes[n ÷ 2 + 1], [0.0, 0.0, P] .* u"N")])
-    k === nothing || add_springs!(model, Spring(nodes[end], [0.0u"N/m", 0.0u"N/m", k * u"N/m"]))
+    k === nothing || add_springs!(model, Spring(nodes[end]; kz = k))
     solve!(model)
     assert_equilibrium(model)
     return copy(model.u)

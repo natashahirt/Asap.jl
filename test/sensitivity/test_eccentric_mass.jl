@@ -35,9 +35,9 @@ Oracles (none restates Rᵀ Teᵀ M_l Te R):
     θ̇_i = ω, the quadratic form must equal the rigid-body kinetic energy of the bar on the
     offset line:
         [m I, −m[c]×; m[c]×, J_c + m(|c|² I − c cᵀ)],  c = centroid − O,
-        J_c = R₃ᵀ diag(ρ L J, ρ L Iy + m L²/12, ρ L Ix + m L²/12) R₃
-    (local y bending uses Ix with θz, local z bending Iy with θy: K.jl, I3 = Ix, I2 = Iy;
-    Asap's torsional mass uses the section's J, so J = Ix + Iy is used to make it the
+        J_c = R₃ᵀ diag(ρ L J, ρ L Iy + m L²/12, ρ L Iz + m L²/12) R₃
+    (local y bending uses Iz with θz, local z bending Iy with θy: K.jl, I3 = Iz, I2 = Iy;
+    Asap's torsional mass uses the section's J, so J = Iz + Iy is used to make it the
     polar inertia of the section). ENGINEERING JUDGMENT: derived here from the kinetic
     energy of a rigid body; no published page.
 
@@ -52,7 +52,7 @@ using Asap
 using LinearAlgebra
 
 const _EM_ρ = 7850.0                                              # kg/m³
-const _EM_SEC = Section(0.01, 200e9, 77e9, 1e-4, 6e-5, 1.6e-4, _EM_ρ)  # SI; J = Ix + Iy
+const _EM_SEC = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 6e-5, J = 1.6e-4, ρ = _EM_ρ)  # SI; J = Iz + Iy
 const _EM_L = 4.0                     # m, column height
 const _EM_NE = 3                      # elements along the column
 const _EM_ECC = (0.0, 0.0, 0.3, -0.2) # m: transverse offsets (local y, local z)
@@ -158,7 +158,7 @@ end
         mh = _EM_ρ * _EM_SEC.A * L / 2                       # kg, point mass per end
         R3 = el.R[1:3, 1:3]
         Jrot = R3' * Diagonal([_EM_ρ * _EM_SEC.J * L / 2, _EM_ρ * _EM_SEC.Iy * L / 2,
-                                _EM_ρ * _EM_SEC.Ix * L / 2]) * R3
+                                _EM_ρ * _EM_SEC.Iz * L / 2]) * R3
         Mnode = [mh * I(3) -mh * _em_skew(e); mh * _em_skew(e) mh * (dot(e, e) * I(3) - e * e') + Jrot]
         Mg = global_mass(el; type = MASS_LUMPED)
         @test norm(Mg[1:6, 1:6] - Mnode) <= 1e-13 * norm(Mnode)
@@ -188,11 +188,11 @@ end
             if type == MASS_CONSISTENT       # continuous bar: centroid + J_c
                 c = (xs .+ xe) ./ 2
                 Jc = R3' * Diagonal([_EM_ρ * L * sec.J, _EM_ρ * L * sec.Iy + mt * L^2 / 12,
-                                      _EM_ρ * L * sec.Ix + mt * L^2 / 12]) * R3
+                                      _EM_ρ * L * sec.Iz + mt * L^2 / 12]) * R3
                 Jo = Jc + mt * (dot(c, c) * I(3) - c * c')
             else                             # two point masses + section rotary inertia
                 c = (xs .+ xe) ./ 2
-                Jo = R3' * Diagonal([_EM_ρ * L * sec.J, _EM_ρ * L * sec.Iy, _EM_ρ * L * sec.Ix]) * R3 +
+                Jo = R3' * Diagonal([_EM_ρ * L * sec.J, _EM_ρ * L * sec.Iy, _EM_ρ * L * sec.Iz]) * R3 +
                      sum(mt / 2 * (dot(r, r) * I(3) - r * r') for r in (xs, xe))
             end
             Mrb = [mt * I(3) -mt * _em_skew(c); mt * _em_skew(c) Jo]

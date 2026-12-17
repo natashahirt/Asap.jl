@@ -14,7 +14,7 @@ using Asap, Test, LinearAlgebra
 #   - the recovery map against the element-force recovery on the full solve, T included;
 #   - geometric stiffness: no torsion terms, so buckling and P-Δ equal `:fixedfree`'s.
 
-const _TR_SEC = Section(0.01, 200e9, 77e9, 1e-4, 2e-4, 1.5e-4, 7850.0)   # m², Pa, Pa, m⁴, m⁴, m⁴, kg/m³
+const _TR_SEC = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 2e-4, J = 1.5e-4, ρ = 7850.0)   # m², Pa, Pa, m⁴, m⁴, m⁴, kg/m³
 const _TR_AXIS = normalize([-0.371, 0.929, 0.0])                        # the A-52(d) skewed beam
 const _TR_L = 8.0                                                        # m, four 2 m children
 
@@ -39,7 +39,7 @@ function _tr_forces(m, ξs)
 end
 
 @testset "One-end releases that keep torsion (A-52(g))" begin
-    E, G, A, Ix, Iy, J = _TR_SEC.E, _TR_SEC.G, _TR_SEC.A, _TR_SEC.Ix, _TR_SEC.Iy, _TR_SEC.J
+    E, G, A, Iz, Iy, J = _TR_SEC.E, _TR_SEC.G, _TR_SEC.A, _TR_SEC.Iz, _TR_SEC.Iy, _TR_SEC.J
     ℓ = _TR_L / 4
     k = G * J / ℓ                      # St. Venant torsion stiffness of one child, N·m/rad
 
@@ -54,9 +54,9 @@ end
     @testset "local K: $(nameof(R)) = $(nameof(B)) except ±GJ/L at (4,4), (4,10), (10,4), (10,10)" for (R, B) in
             ((Asap.FreeFixedTorsion, FreeFixed), (Asap.FixedFreeTorsion, FixedFree))
         for L in (0.3, 2.0, 7.5)
-            Kr = Asap._frame_local_K(R, L, E, G, A, Ix, Iy, J, Inf, Inf)
-            Kb = Asap._frame_local_K(B, L, E, G, A, Ix, Iy, J, Inf, Inf)
-            Kj = Asap._frame_local_K(Asap.Joist, L, E, G, A, Ix, Iy, J, Inf, Inf)
+            Kr = Asap._frame_local_K(R, L, E, G, A, Iz, Iy, J, Inf, Inf)
+            Kb = Asap._frame_local_K(B, L, E, G, A, Iz, Iy, J, Inf, Inf)
+            Kj = Asap._frame_local_K(Asap.Joist, L, E, G, A, Iz, Iy, J, Inf, Inf)
             tors = ((4, 4), (4, 10), (10, 4), (10, 10))
             @test all(Kr[i, j] == Kb[i, j] for i in 1:12, j in 1:12 if (i, j) ∉ tors)
             @test all(Kb[i, j] == 0.0 for (i, j) in tors)

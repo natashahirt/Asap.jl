@@ -56,8 +56,8 @@ function _ps_portal(; Ic = 8e-5, Ib = 2e-4, Ixc = 3e-5, Ixb = 3e-5, Ac = 0.01, H
          Node([0.0u"m", 0.0u"m", H * u"m"], :free), Node([(W / 2)u"m", 0.0u"m", (H + rise) * u"m"], :free),
          Node([W * u"m", 0.0u"m", H * u"m"], :free), Node([W * u"m", 0.0u"m", (H / 2)u"m"], :free),
          Node([W * u"m", 0.0u"m", 0.0u"m"], :fixed)]
-    secc = Section(Ac * u"m^2", 200e9u"Pa", 80e9u"Pa", Ixc * u"m^4", Ic * u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
-    secb = Section(0.012u"m^2", 200e9u"Pa", 80e9u"Pa", Ixb * u"m^4", Ib * u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3")
+    secc = Section(; A = Ac, E = 200e9, G = 80e9, Iz = Ixc, Iy = Ic, J = 1e-5, ρ = 7850.0)
+    secb = Section(; A = 0.012, E = 200e9, G = 80e9, Iz = Ixb, Iy = Ib, J = 1e-5, ρ = 7850.0)
     els = [Element(n[1], n[2], secc), Element(n[2], n[3], secc), Element(n[3], n[4], secb),
            Element(n[4], n[5], secb), Element(n[6], n[5], secc), Element(n[7], n[6], secc)]
     loads = Asap.AbstractLoad[NodeForce(n[3], [Hx * u"N", 0.0u"N", -P * u"N"]),
@@ -104,8 +104,8 @@ _ps_u(; kw...) = (m = _ps_portal(; kw...)[1]; m.u[m.freeDOFs])
         model, els, n, loads = _ps_portal()
         # In-plane inertias (A-145: the out-of-plane Iy has du/dp ≈ 1e-17·u/I, round-off,
         # so an FD check on it compares noise with noise).
-        seeds = [ParameterSeed(frames = [els[k] => (; Ix = 1.0) for k in _PS_COLS]),
-                 ParameterSeed(frames = [els[k] => (; Ix = 1.0) for k in (3, 4)]),
+        seeds = [ParameterSeed(frames = [els[k] => (; Iz = 1.0) for k in _PS_COLS]),
+                 ParameterSeed(frames = [els[k] => (; Iz = 1.0) for k in (3, 4)]),
                  ParameterSeed(frames = [els[k] => (; A = 1.0) for k in _PS_COLS]),
                  ParameterSeed(nodes = [n[2] => (0.0, 0.0, 0.5), n[3] => (0.0, 0.0, 1.0), n[4] => (0.0, 0.0, 1.0),
                                         n[5] => (0.0, 0.0, 1.0), n[6] => (0.0, 0.0, 0.5)]),
@@ -175,7 +175,7 @@ _ps_u(; kw...) = (m = _ps_portal(; kw...)[1]; m.u[m.freeDOFs])
             push!(shells, ShellTri3((a, b, c), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)))
             push!(shells, ShellTri3((a, c, d), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)))
         end
-        beam = Element(grid[1, 1], grid[3, 1], Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 3e-5u"m^4", 8e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3"))
+        beam = Element(grid[1, 1], grid[3, 1], Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 3e-5, Iy = 8e-5, J = 1e-5, ρ = 7850.0))
         mixed = Model(collect(vec(grid)), [beam], shells,
                       Asap.AbstractLoad[NodeForce(grid[3, 2], [-1e3u"N", 0.0u"N", -1e3u"N"])])
         solve_pdelta!(mixed; tol = 1e-12)
@@ -188,7 +188,7 @@ end
 # of ∂J/∂u on fixed DOFs must be ignored), and the Richardson difference of J = wᵀu_free.
 @testset "P-Δ adjoint (area F)" begin
     for (kw, seedf) in (((;), (els, n, loads) -> [
-                            ParameterSeed(frames = [els[k] => (; Ix = 1.0) for k in _PS_COLS]),
+                            ParameterSeed(frames = [els[k] => (; Iz = 1.0) for k in _PS_COLS]),
                             ParameterSeed(frames = [els[k] => (; A = 1.0) for k in _PS_COLS]),
                             ParameterSeed(nodes = [n[4] => (0.5, 0.0, 0.0), n[5] => (1.0, 0.0, 0.0),
                                                    n[6] => (1.0, 0.0, 0.0), n[7] => (1.0, 0.0, 0.0)]),

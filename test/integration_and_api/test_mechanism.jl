@@ -8,7 +8,7 @@
 
 using LinearAlgebra, SparseArrays
 
-const _MECH_SEC = Section(0.01, 200e9, 77e9, 1e-4, 2e-4, 1.5e-4, 7850.0)   # m², Pa, Pa, m⁴, m⁴, m⁴
+const _MECH_SEC = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 2e-4, J = 1.5e-4, ρ = 7850.0)   # m², Pa, Pa, m⁴, m⁴, m⁴
 
 """Three nodes on the x axis, two members: `:nosupport` (no support at all),
 `:pinchain` (pinned ends, members released at both ends), `:onepin` (one pinned
@@ -132,7 +132,7 @@ end
 
     @testset "a negative stiffness is :indefinite, not a mechanism" begin
         m = _mech_model(:ok)
-        add_springs!(m, [Spring(m.nodes[3], [-1e12, 0.0, 0.0, 0.0, 0.0, 0.0])])
+        add_springs!(m, [Spring(m.nodes[3]; kx = -1e12)])
         e = _mech_err(() -> factor_stiffness(m))
         @test e isa AsapAnalysisError && e.kind === :indefinite
     end
@@ -214,7 +214,7 @@ end
         # process! (§9.2), naming the triangle.
         n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([4.0, 0.0, 0.0], :free)
         n3 = Node([4.0, 2.0, 0.0], :free);  n4 = Node([6.0, 1.0, 0.0], :free)
-        beam = Element(n1, n2, Section(0.02, 200e9, 80e9, 5e-4, 5e-4, 1e-3, 7850.0))
+        beam = Element(n1, n2, Section(; A = 0.02, E = 200e9, G = 80e9, Iz = 5e-4, Iy = 5e-4, J = 1e-3, ρ = 7850.0))
         m = Model([n1, n2, n3, n4], [beam], [ShellTri3((n2, n3, n4), ShellSection(; t = 0.1, E = 30e9, ν = 0.2, ρ = 0.0))],
                   AbstractLoad[NodeForce(n4, [0.0, 0.0, -1e4])])
         e = _mech_err(() -> process!(m))

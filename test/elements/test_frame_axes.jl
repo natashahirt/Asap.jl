@@ -18,7 +18,7 @@ y(Ψ) rotated by θ is y(Ψ + θ), a −Z column's is y(Ψ − θ)) rotates ever
 leaves every local result unchanged, for members in every direction rule 1 covers: along
 ±X, ±Y, skew, sloped in the X–Z and Y–Z planes, just beyond the band, eccentric, released,
 under every member load type. Rotating by an arbitrary 3D rotation with roll-symmetric
-sections (Ix = Iy, no offsets) rotates the global results. Translation changes nothing.
+sections (Iz = Iy, no offsets) rotates the global results. Translation changes nothing.
 Before U-5 the ±X, Y–Z and band-side checks fail: a member along −X had y = −Z, a rafter
 along Y had its strong axis flat, a member 1e-7 rad off Y took another branch, and a
 column's y flipped with its direction (−X along +Z, +X along −Z).
@@ -42,8 +42,8 @@ end
 
 _fa_Rz(θ) = [cos(θ) -sin(θ) 0.0; sin(θ) cos(θ) 0.0; 0.0 0.0 1.0]
 
-const _FA_SEC = Section(0.012, 200e9, 80e9, 8e-5, 3e-5, 2e-6, 7850.0)      # Ix ≠ Iy
-const _FA_SYM = Section(0.012, 200e9, 80e9, 5e-5, 5e-5, 2e-6, 7850.0)      # Ix = Iy
+const _FA_SEC = Section(; A = 0.012, E = 200e9, G = 80e9, Iz = 8e-5, Iy = 3e-5, J = 2e-6, ρ = 7850.0)      # Iz ≠ Iy
+const _FA_SYM = Section(; A = 0.012, E = 200e9, G = 80e9, Iz = 5e-5, Iy = 5e-5, J = 2e-6, ρ = 7850.0)      # Iz = Iy
 
 """A 3D frame with members in every direction rule 1 covers, built at positions `P(p)`
 with global vectors `V(v)` (a rotation and/or a translation of the reference frame), and
@@ -124,7 +124,7 @@ _fa_close(a, b; rtol = 1e-9) = norm(a .- b) <= rtol * max(norm(a), norm(b))
             L = 3.0
             a = Node([0.0, 0.0, 0.0], :fixed)
             b = Node([L * h * dir[1], L * h * dir[2], L * sqrt(1 - h^2)], :free)
-            el = Element(a, b, sec, :near_vertical)
+            el = Element(a, b, sec; id = :near_vertical)
             m = Model([a, b], [el], Asap.AbstractLoad[NodeForce(b, [1.0e3, 1.0e3, -1.0e3])])
             if ok
                 process!(m)

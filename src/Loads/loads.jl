@@ -9,8 +9,8 @@ abstract type NodeLoad <: AbstractLoad end
 abstract type ElementLoad{R} <: AbstractLoad end
 
 """
-    NodeForce(node::Node, value::AbstractVector{<:Real}, id = :force)
-    NodeForce(nodes, index, value, id = :force)
+    NodeForce(node::Node, value::AbstractVector{<:Real}; id = :force)
+    NodeForce(nodes, index, value; id = :force)
 
 A force vector [Fx, Fy, Fz] (N) in the global coordinate system applied to a node.
 """
@@ -20,17 +20,17 @@ mutable struct NodeForce <: NodeLoad
     loadID::Int64
     id::Symbol
     
-    function NodeForce(node::Node, value::AbstractVector{<:Real}, id::Symbol = :force)
+    function NodeForce(node::Node, value::AbstractVector{<:Real}; id::Symbol = :force)
         @assert length(value) == 3 "load vector must be in R³ (GCS)"
         return new(node, Float64.(value), 0, id)
     end
 end
 
-NodeForce(nodes::Vector{Node}, index::Integer, value::AbstractVector, id::Symbol = :force) =
-    NodeForce(nodes[index], value, id)
+NodeForce(nodes::Vector{Node}, index::Integer, value::AbstractVector; id::Symbol = :force) =
+    NodeForce(nodes[index], value; id)
 
 """
-    NodeMoment(node::Node, value::AbstractVector{<:Real}, id = :moment)
+    NodeMoment(node::Node, value::AbstractVector{<:Real}; id = :moment)
 
 A moment vector [Mx, My, Mz] (N·m) in the global coordinate system applied to a node with rotational DOFs.
 """
@@ -40,14 +40,14 @@ mutable struct NodeMoment <: NodeLoad
     loadID::Int64
     id::Symbol
     
-    function NodeMoment(node::Node, value::AbstractVector{<:Real}, id::Symbol = :moment)
+    function NodeMoment(node::Node, value::AbstractVector{<:Real}; id::Symbol = :moment)
         @assert length(value) == 3 "Moment vector must be in R³ (GCS)"
         return new(node, Float64.(value), 0, id)
     end
 end
 
 """
-    LineLoad(element::FrameElement, value::AbstractVector{<:Real}, id = :lineload)
+    LineLoad(element::FrameElement, value::AbstractVector{<:Real}; id = :lineload)
 
 A distributed line load [wx, wy, wz] (N/m) applied along an element in the global coordinate system.
 """
@@ -57,7 +57,7 @@ mutable struct LineLoad{R<:Release} <: ElementLoad{R}
     loadID::Int64
     id::Symbol
 
-    function LineLoad(element::FrameElement{R}, value::AbstractVector{<:Real}, id::Symbol = :lineload) where R
+    function LineLoad(element::FrameElement{R}, value::AbstractVector{<:Real}; id::Symbol = :lineload) where R
         @assert length(value) == 3 "load vector must be in R³ (GCS)"
         return new{R}(element, Float64.(value), 0, id)
     end
@@ -65,7 +65,7 @@ end
 
 
 """
-    PointLoad(element::FrameElement, position::Float64, value::AbstractVector{<:Real}, id = :pointload)
+    PointLoad(element::FrameElement, position::Float64, value::AbstractVector{<:Real}; id = :pointload)
 
 A point load [Px, Py, Pz] (N) applied in the global coordinate system at a distance `position` × `element.length` from the starting node.
 `position` is dimensionless (fraction 0-1).
@@ -77,7 +77,7 @@ mutable struct PointLoad{R<:Release} <: ElementLoad{R}
     loadID::Int64
     id::Symbol
 
-    function PointLoad(element::FrameElement{R}, position::Float64, value::AbstractVector{<:Real}, id::Symbol = :pointload) where R
+    function PointLoad(element::FrameElement{R}, position::Float64, value::AbstractVector{<:Real}; id::Symbol = :pointload) where R
         @assert 0 < position < 1 "position must be ∈ ]0, 1["
         @assert length(value) == 3 "load vector must be in R³ (GCS)"
         return new{R}(element, position, Float64.(value), 0, id)
@@ -85,8 +85,8 @@ mutable struct PointLoad{R<:Release} <: ElementLoad{R}
 end
 
 """
-    TributaryLoad(element, positions, widths, pressure, direction = (0, 0, -1), id = :tributaryload;
-                  moment_positions = Float64[], moments = NTuple{3,Float64}[])
+    TributaryLoad(element, positions, widths, pressure, direction = (0, 0, -1);
+                  id = :tributaryload, moment_positions = Float64[], moments = NTuple{3,Float64}[])
 
 A piecewise-linear distributed load from a tributary polygon.
 
@@ -141,8 +141,8 @@ mutable struct TributaryLoad{R<:Release} <: ElementLoad{R}
         positions::Vector{Float64},
         widths::AbstractVector{<:Real},
         pressure::Real,
-        direction::NTuple{3, Float64} = (0.0, 0.0, -1.0),
-        id::Symbol = :tributaryload;
+        direction::NTuple{3, Float64} = (0.0, 0.0, -1.0);
+        id::Symbol = :tributaryload,
         moment_positions::Vector{Float64} = _NO_MOMENT_POSITIONS,
         moments::Vector{NTuple{3, Float64}} = _NO_MOMENTS
     ) where R

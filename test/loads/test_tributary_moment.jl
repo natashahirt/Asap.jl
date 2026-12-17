@@ -16,7 +16,7 @@ using Unitful
 #     end forces, internal forces (at element midpoints) and deflections converge to
 #     the kernel's.
 
-const _TM_SEC = Section(0.01, 200e9, 77e9, 1e-4, 2e-4, 1.5e-4, 7850.0)
+const _TM_SEC = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 2e-4, J = 1.5e-4, ρ = 7850.0)
 const _TM_L = 10.0
 
 _tm_load(el, mpos, ms; p = 1000.0) =
@@ -82,7 +82,7 @@ end
 
     @testset "torque on a free-free member throws" begin
         n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([3.0, 4.0, 0.0], :fixed)
-        el = Element(n1, n2, _TM_SEC, :skewbeam; release = :freefree)
+        el = Element(n1, n2, _TM_SEC; id = :skewbeam, release = :freefree)
         err = try
             _tm_load(el, [0.0, 1.0], [(1.0, 0.0, 0.0), (1.0, 0.0, 0.0)]); nothing
         catch e

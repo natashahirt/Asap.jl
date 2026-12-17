@@ -98,7 +98,7 @@ function _change_block(model::Model, ch::ElementChange{<:Element})
     any(l -> l isa ElementLoad && l.element === el, model.loads) && _change_error(el,
         "carries a member load, whose fixed-end forces change with the release; rebuild " *
         "the model and refactor! for a release change of a loaded member.")
-    t = Element(ns, ne, el.section, el.id; release = new, eccentricity = el.eccentricity)
+    t = Element(ns, ne, el.section; id = el.id, release = new, eccentricity = el.eccentricity)
     t.Ψ = el.Ψ
     return g, _frame_K_at_nodes(t, el.section) .- el.K
 end
@@ -115,7 +115,7 @@ end
 
 _frame_K_at_nodes(el::Element, s::Section) =
     _frame_K_global(el, collect(el.nodeStart.position), collect(el.nodeEnd.position),
-                    s.E, s.G, s.A, s.Ix, s.Iy, s.J, s.Ay, s.Az)
+                    s.E, s.G, s.A, s.Iz, s.Iy, s.J, s.Ay, s.Az)
 
 """
     changed_solve(f::StiffnessFactor, model, changes, F_new) -> Vector{Float64}

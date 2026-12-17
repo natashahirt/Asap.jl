@@ -7,12 +7,12 @@
 Create a Node with the specified fixity.
 """
 function _create_node_with_fixity(pos, fixity::Symbol, id::Symbol)
-    return Node(pos, fixity, id)
+    return Node(pos, fixity; id)
 end
 
 function _create_node_with_fixity(pos, fixity::Vector{Bool}, id::Symbol)
     @assert length(fixity) == 6 "Custom fixity must be a 6-element Bool vector"
-    node = Node(pos, :free, id)
+    node = Node(pos, :free; id)
     node.dof .= fixity
     return node
 end

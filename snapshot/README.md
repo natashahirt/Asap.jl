@@ -408,13 +408,15 @@ arguments that already take plain numbers get plain SI numbers (`increment`,
 with Unitful quantities, i.e. the methods `AsapUnitfulExt` must provide:
 
 - `Node` (m, ft);
-- `Section` (positional A, E, G, Ix, Iy, J, ρ and keywords `Ay`, `Az`; SI and inch,
-  psi, lb/ft³);
+- `Section` (keywords A, E, G, Iz, Iy, J, ρ, `Ay`, `Az` in SI since B6, 17 Dec 2026,
+  US values converted at the call site; through `_section` a base ref before B6 gets the
+  positional call with the same numbers);
 - `Element` keyword `eccentricity` (a 4-tuple of lengths);
 - `ShellTri3` (thickness, E; m/Pa and inch/psi), `ShellSection` (thickness, E,
   keyword ρ; SI and inch/psi/lb/ft³),
   `ShellPatch(cx, cy, c1, c2, section)` (m and ft);
-- `Spring` (scalar, 3-vector, 6-vector with N·m/rad, keywords kx…krz; SI and lbf/ft);
+- `Spring` (keywords kx…krz in SI since B6, US values converted at the call site;
+  `_spring` gives a base ref before B6 the 6-vector with the same numbers);
 - loads: `NodeForce` (N, kN, lbf), `NodeMoment` (N·m, kN·m, lbf·ft), `LineLoad` (N/m,
   kN/m, lbf/ft), `PointLoad` (N, kN, lbf), `TributaryLoad`
   (widths m/ft, pressure Pa/lbf/ft²), `AreaLoad` (pressure and 3-vector; Pa, kPa,

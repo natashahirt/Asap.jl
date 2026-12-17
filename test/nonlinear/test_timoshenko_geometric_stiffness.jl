@@ -15,7 +15,7 @@ functions of the elastic stiffness (the Engesser form). Checked here:
   P_cr = P_e / (1 + P_e/(G·As)) for pinned, cantilever and fixed-fixed columns, both
   bending planes, with and without released end members;
 - the derivatives: the dual kernel `_frame_Kg_global` against BigFloat central
-  differences for every input (ends, N, E, G, Ix, Iy, Ay, Az) and release, and
+  differences for every input (ends, N, E, G, Iz, Iy, Ay, Az) and release, and
   `buckling_tangent`, `pdelta_tangent`, `pdelta_adjoint` against Richardson-extrapolated
   differences of the full analyses, for section and geometry seeds on Timoshenko members.
 
@@ -85,11 +85,11 @@ const _TG_PLANES = ((2, 6, 8, 12, 1.0), (3, 5, 9, 11, -1.0))   # (v1, θ1, v2, �
     @testset "one end released ($R): = fixed-fixed form condensed with the Timoshenko elastic map" for
             R in (Asap.FixedFree, Asap.FreeFixed, Asap.FixedFreeTorsion, Asap.FreeFixedTorsion)
         L, N = 3.7, -2.3e4
-        Ix, Iy, Ay, Az = 3e-4, 1e-4, 2e-3, 1.5e-3
-        Φ = Asap._shear_params(_TG_E, _TG_G, Ix, Iy, Ay, Az, L)
+        Iz, Iy, Ay, Az = 3e-4, 1e-4, 2e-3, 1.5e-3
+        Φ = Asap._shear_params(_TG_E, _TG_G, Iz, Iy, Ay, Az, L)
         @test Φ[1] > 0.1 && Φ[2] > 0.05
         K = local_geometric_stiffness(R, L, N, Φ)
-        Kff = Asap._frame_local_K(Asap.FixedFixed, L, _TG_E, _TG_G, 0.01, Ix, Iy, 1e-6, Ay, Az)
+        Kff = Asap._frame_local_K(Asap.FixedFixed, L, _TG_E, _TG_G, 0.01, Iz, Iy, 1e-6, Ay, Az)
         c = collect(Asap._released_dofs(R)); r = setdiff(1:12, c)
         T = zeros(12, length(r)); T[r, :] = Matrix(1.0I, length(r), length(r))
         T[c, :] = -(Kff[c, c] \ Kff[c, r])
@@ -115,14 +115,14 @@ const _TG_PLANES = ((2, 6, 8, 12, 1.0), (3, 5, 9, 11, -1.0))   # (v1, θ1, v2, �
         end
     end
 
-    # Column along z, n elements, buckling in one plane: `plane` :v (local y = +X; Ix, Ay;
+    # Column along z, n elements, buckling in one plane: `plane` :v (local y = +X; Iz, Ay;
     # sway in X, rotation about Y) or :w (local z = +Y; Iy, Az; sway in Y, rotation about
     # X), U-5; the other plane's sway and rotation and the twist are held at every node.
     # Ends: :pinned (both ends' translations held but the top's z), :cantilever (base
     # clamped, top free) or :fixed (both clamped, top free in z). `released`: pinned ends by
     # releasing the end members' outer bending rotations instead of freeing the nodes'.
-    function _tg_column(ends, n, plane; L = 3.0, Ix = 2e-5, Iy = 1.2e-5, Ay = 3e-4, Az = 2e-4, released = false)
-        sec = Section(0.02, _TG_E, _TG_G, Ix, Iy, 1e-5, 7850.0; Ay = Ay, Az = Az)
+    function _tg_column(ends, n, plane; L = 3.0, Iz = 2e-5, Iy = 1.2e-5, Ay = 3e-4, Az = 2e-4, released = false)
+        sec = Section(; A = 0.02, E = _TG_E, G = _TG_G, Iz = Iz, Iy = Iy, J = 1e-5, ρ = 7850.0, Ay = Ay, Az = Az)
         t, r = plane === :v ? (1, 5) : (2, 4)          # the plane's sway and rotation (global)
         function dofs(trans, rot, z)
             f = fill(false, 6)
@@ -155,7 +155,7 @@ const _TG_PLANES = ((2, 6, 8, 12, 1.0), (3, 5, 9, 11, -1.0))   # (v1, θ1, v2, �
             λn[n] = minimum(solve_buckling!(m; n = 2).load_factors)
         end
         k = ends === :pinned ? 1.0 : ends === :cantilever ? 2.0 : 0.5         # effective length factor
-        I, As = plane === :v ? (sec.Ix, sec.Ay) : (sec.Iy, sec.Az)
+        I, As = plane === :v ? (sec.Iz, sec.Ay) : (sec.Iy, sec.Az)
         Pe = π^2 * _TG_E * I / (k * L)^2
         hand = Pe / (1 + Pe / (_TG_G * As)) / 1.0e5
         @test Pe / (_TG_G * As) > 0.03                                        # shear matters
@@ -175,14 +175,14 @@ const _TG_PLANES = ((2, 6, 8, 12, 1.0), (3, 5, 9, 11, -1.0))   # (v1, θ1, v2, �
     @testset "kernel: dual _frame_Kg_global = BigFloat FD, every input ($R)" for
             R in (:fixedfixed, :fixedfree, :freefixed, :joist)
         a = Node([0.0, 0.0, 0.0], :fixed); b = Node([3.0, 1.0, 2.0], :free)
-        el = Element(a, b, Section(0.01, _TG_E, _TG_G, 3e-5, 8e-5, 1e-5, 7850.0; Ay = 2e-3, Az = 3e-3); release = R)
+        el = Element(a, b, Section(; A = 0.01, E = _TG_E, G = _TG_G, Iz = 3e-5, Iy = 8e-5, J = 1e-5, ρ = 7850.0, Ay = 2e-3, Az = 3e-3); release = R)
         Model([a, b], [el], [NodeForce(b, [0.0, 0.0, -1.0])]) |> process!
         xs = Asap._node_position_m(a); xe = Asap._node_position_m(b)
         pr = Asap._frame_section_props(el)
         N0 = -1234.5
         @test Asap._frame_Kg_global(el, xs, xe, N0, pr...) == geometric_stiffness(el, N0)
         dx = (0.3, -0.2, 0.5); dN = 10.0
-        dpr = (3e9, -2e9, 1e-3, 2e-6, -3e-6, 1e-6, 4e-4, -5e-4)            # E, G, A, Ix, Iy, J, Ay, Az
+        dpr = (3e9, -2e9, 1e-3, 2e-6, -3e-6, 1e-6, 4e-4, -5e-4)            # E, G, A, Iz, Iy, J, Ay, Az
         setprecision(BigFloat, 256) do
             hb = big"1e-30"
             Fb(s) = Asap._frame_Kg_global(el, BigFloat.(collect(xs)), BigFloat.(collect(xe)) .+ s .* BigFloat.(collect(dx)),
@@ -208,8 +208,8 @@ const _TG_PLANES = ((2, 6, 8, 12, 1.0), (3, 5, 9, 11, -1.0))   # (v1, θ1, v2, �
         n = [Node([0.0, 0.0, 0.0], :fixed), Node([0.0, 0.0, H / 2], :free), Node([0.0, 0.0, H], :free),
              Node([W / 2, 0.0, H], :free), Node([W, 0.0, H], :free), Node([W, 0.0, H / 2], :free),
              Node([W, 0.0, 0.0], :fixed)]
-        secc = Section(0.01, _TG_E, Gc, Ic, 3e-5, 1e-5, 7850.0; Ay = Ay, Az = Ay)
-        secb = Section(0.012, _TG_E, _TG_G, 3e-5, 2e-4, 1e-5, 7850.0; Ay = 3e-3, Az = 2.5e-3)
+        secc = Section(; A = 0.01, E = _TG_E, G = Gc, Iz = Ic, Iy = 3e-5, J = 1e-5, ρ = 7850.0, Ay = Ay, Az = Ay)
+        secb = Section(; A = 0.012, E = _TG_E, G = _TG_G, Iz = 3e-5, Iy = 2e-4, J = 1e-5, ρ = 7850.0, Ay = 3e-3, Az = 2.5e-3)
         els = [Element(n[1], n[2], secc), Element(n[2], n[3], secc), Element(n[3], n[4], secb),
                Element(n[4], n[5], secb; release = :fixedfree), Element(n[6], n[5], secc), Element(n[7], n[6], secc)]
         loads = Asap.AbstractLoad[NodeForce(n[3], [2e4, 0.0, -8e5]), NodeForce(n[5], [0.0, 0.0, -8e5]),
@@ -228,7 +228,7 @@ const _TG_PLANES = ((2, 6, 8, 12, 1.0), (3, 5, 9, 11, -1.0))   # (v1, θ1, v2, �
         return r2, isapprox(r1, r2; rtol = 1e-6)
     end
     _tg_seeds(els, n) = [ParameterSeed(frames = [els[k] => (; Ay = 1.0, Az = 1.0) for k in _tg_cols]),
-                         ParameterSeed(frames = [els[k] => (; Ix = 1.0) for k in _tg_cols]),   # in plane (U-5)
+                         ParameterSeed(frames = [els[k] => (; Iz = 1.0) for k in _tg_cols]),   # in plane (U-5)
                          ParameterSeed(frames = [els[k] => (; G = 1.0) for k in _tg_cols]),
                          ParameterSeed(nodes = [n[2] => (0.0, 0.0, 0.5), n[3] => (0.0, 0.0, 1.0), n[4] => (0.0, 0.0, 1.0),
                                                 n[5] => (0.0, 0.0, 1.0), n[6] => (0.0, 0.0, 0.5)])]

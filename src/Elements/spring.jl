@@ -12,7 +12,7 @@ Based on FinEtools grounded spring formulations.
 =#
 
 """
-    Spring(node, k, id=:spring)
+    Spring(node; kx = 0, ky = 0, kz = 0, krx = 0, kry = 0, krz = 0, id = :spring)
 
 Create a grounded spring element attached to a node.
 
@@ -24,31 +24,28 @@ equilibrium check all read it, so an edit takes effect at the next `update!` or
 
 # Arguments
 - `node::Node`: Node to attach spring to
-- `k`: Stiffness - either a single value (applied to all translational DOFs),
-       a 3-element vector [kx, ky, kz], or a 6-element vector [kx, ky, kz, krx, kry, krz]
+
+# Keyword Arguments (plain SI numbers; each defaults to 0, a free DOF)
+- `kx`, `ky`, `kz`: translational stiffnesses along global X, Y, Z [N/m]
+- `krx`, `kry`, `krz`: rotational stiffnesses about global X, Y, Z [N·m/rad]
 - `id::Symbol`: Optional identifier (default: `:spring`)
 
-# Order of `k`
-`[kx, ky, kz]` in N/m, then `[krx, kry, krz]` in N·m/rad.
+Keywords take SI numbers only: a caller holding `Unitful` quantities converts each one
+with a named unit, e.g. `kz = ustrip(u"N/m", k)`.
 
 # Examples
 ```julia
-# Uniform translational spring (pinned on elastic support)
-spring = Spring(node, 1e6)
+# Pinned on an elastic support, the same stiffness in every translation
+spring = Spring(node; kx = 1e6, ky = 1e6, kz = 1e6)
 
-# Different stiffness per translational DOF
-spring = Spring(node, [1e5, 1e5, 5e5])
+# Vertical spring only
+spring = Spring(node; kz = 5e5)
 
-# Full 6-DOF spring with rotational stiffness
-spring = Spring(node, [1e5, 1e5, 5e5, 0.0, 0.0, 1e6])
-
-# With Unitful loaded (Quantities only in the positional forms)
-spring = Spring(node, [100u"kN/m", 100u"kN/m", 500u"kN/m"])
+# Translational springs and a rotational spring about Z
+spring = Spring(node; kx = 1e5, ky = 1e5, kz = 5e5, krz = 1e6)
 ```
 
 # Notes
-- Stiffness values are plain numbers in SI (N/m for translation, N*m/rad for rotation);
-  `Unitful` quantities are converted to these once (`AsapUnitfulExt`)
 - Zero stiffness means that DOF is free (no spring contribution)
 - Combine with node fixity: a fixed DOF with a spring is still fixed
 - Springs add to the stiffness matrix; they don't replace boundary conditions
@@ -60,29 +57,11 @@ mutable struct Spring <: AbstractElement
     globalID::Vector{Int64}             # Element global DOFs (6 for frame node)
     id::Symbol                          # Identifier
 
-    # The one constructor for a stiffness vector: 3 (translational) or 6 values in SI.
-    # (A separate `Vector{Float64}` inner method would be more specific than this one and
-    # catch a plain 3-vector before it is padded.)
-    function Spring(node::Node, k::AbstractVector{<:Real}, id::Symbol = :spring)
-        if length(k) == 3
-            stiff = Float64[k[1], k[2], k[3], 0.0, 0.0, 0.0]
-        elseif length(k) == 6
-            stiff = Vector{Float64}(k)
-        else
-            error("Stiffness vector must be length 3 or 6, got $(length(k))")
-        end
+    function Spring(node::Node; kx::Real = 0.0, ky::Real = 0.0, kz::Real = 0.0,
+                    krx::Real = 0.0, kry::Real = 0.0, krz::Real = 0.0, id::Symbol = :spring)
+        stiff = Float64[kx, ky, kz, krx, kry, krz]
         new(node, stiff, 0, Vector{Int64}(undef, 6), id)
     end
-end
-
-# =============================================================================
-# Dimensionless constructors (assumes SI units)
-# =============================================================================
-
-function Spring(node::Node, k::Real, id::Symbol=:spring)
-    k_f = Float64(k)
-    stiff = [k_f, k_f, k_f, 0.0, 0.0, 0.0]
-    Spring(node, stiff, id)
 end
 
 

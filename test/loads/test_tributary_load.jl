@@ -13,7 +13,7 @@ using Unitful
     A = 0.01u"m^2"
     I = 1e-4u"m^4"
     J = 1e-4u"m^4"
-    sec = Section(A, E, G, I, I, J, 7850.0u"kg/m^3")
+    sec = Section(; A = ustrip(u"m^2", A), E = ustrip(u"Pa", E), G = ustrip(u"Pa", G), Iz = ustrip(u"m^4", I), Iy = ustrip(u"m^4", I), J = ustrip(u"m^4", J), ρ = 7850.0)
 
     e = Element(n1, n2, sec)
     elements = [e]

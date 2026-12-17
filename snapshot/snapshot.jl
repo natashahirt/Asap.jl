@@ -234,12 +234,24 @@ end
 # Sections and helpers
 # =============================================================================
 
-const SEC = Section(0.012u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4", 7850.0u"kg/m^3")
-const SECT = Section(0.012u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4", 7850.0u"kg/m^3";
-                     Ay = 0.006u"m^2", Az = 0.004u"m^2")
-const SECUS = Section(11.8u"inch^2", 29e6u"psi", 11.2e6u"psi", 310.0u"inch^4", 44.1u"inch^4", 1.2u"inch^4",
-                      490.0u"lb/ft^3")
-const COLSEC = Section(0.02u"m^2", 210e9u"Pa", 81e9u"Pa", 2e-4u"m^4", 1.2e-4u"m^4", 5e-6u"m^4", 7850.0u"kg/m^3")
+# Keyword inputs (B6, 17 Dec 2026): `Section(; A, E, G, Iz, Iy, J, ρ)`, `Spring(node; kx,
+# …, krz)` and the frame seed key `:Iz` (named `:Ix` before: the same inertia, about local
+# z). A base ref before it takes the positional forms; `_section`, `_spring` and
+# `_frame_keys` make the same call there with the same SI numbers.
+const _KW_API = hasfield(Asap.Section, :Iz)
+_section(; A, E, G, Iz, Iy, J, ρ, kw...) =
+    _KW_API ? Section(; A, E, G, Iz, Iy, J, ρ, kw...) : Section(A, E, G, Iz, Iy, J, ρ; kw...)
+_spring(node; kw...) = _KW_API ? Spring(node; kw...) :
+    Spring(node, [Float64(get(kw, k, 0.0)) for k in (:kx, :ky, :kz, :krx, :kry, :krz)])
+_frame_keys(nt) = _KW_API || !haskey(nt, :Iz) ? nt :
+    NamedTuple{map(k -> k === :Iz ? :Ix : k, keys(nt))}(values(nt))
+
+const SEC = _section(; A = 0.012, E = 200e9, G = 80e9, Iz = 8e-5, Iy = 3e-5, J = 2e-6, ρ = 7850.0)
+const SECT = _section(; A = 0.012, E = 200e9, G = 80e9, Iz = 8e-5, Iy = 3e-5, J = 2e-6, ρ = 7850.0,
+                     Ay = 0.006, Az = 0.004)
+const SECUS = _section(; A = ustrip(u"m^2", 11.8u"inch^2"), E = ustrip(u"Pa", 29e6u"psi"), G = ustrip(u"Pa", 11.2e6u"psi"), Iz = ustrip(u"m^4", 310.0u"inch^4"), Iy = ustrip(u"m^4", 44.1u"inch^4"), J = ustrip(u"m^4", 1.2u"inch^4"),
+                      ρ = ustrip(u"kg/m^3", 490.0u"lb/ft^3"))
+const COLSEC = _section(; A = 0.02, E = 210e9, G = 81e9, Iz = 2e-4, Iy = 1.2e-4, J = 5e-6, ρ = 7850.0)
 
 N(x, y, z, f = :free) = Node([x * u"m", y * u"m", z * u"m"], f)
 
@@ -384,16 +396,16 @@ function portal_model(; base_fix = (:fixed, :fixed, :pinned, :fixed))
     push!(loads, NodeMoment(grid[2, 3], [0.0, 1.0, 0.5]u"kN*m"))
     return Model(nodes, els, loads), grid
 end
-TrussSectionLike() = Section(0.002u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-7u"m^4", 1e-7u"m^4", 1e-8u"m^4", 7850.0u"kg/m^3")
+TrussSectionLike() = _section(; A = 0.002, E = 200e9, G = 80e9, Iz = 1e-7, Iy = 1e-7, J = 1e-8, ρ = 7850.0)
 
 """Portal on grounded springs: every Spring constructor, with and without rotations."""
 function springs_model()
     m, grid = portal_model(base_fix = (:pinned, :pinned, :pinned, :pinned))
-    sp = [Spring(grid[1, 1], 5e7u"N/m"),
-          Spring(grid[2, 1], [4e7u"N/m", 6e7u"N/m", 8e7u"N/m"]),
-          Spring(grid[3, 1], [3e7u"N/m", 3.5e7u"N/m", 9e7u"N/m", 0.0u"N*m/rad", 0.0u"N*m/rad", 2e6u"N*m/rad"]),
-          Spring(grid[4, 1], [2e5u"kN/m", 2e5u"kN/m", 7e5u"kN/m", 1e3u"kN*m/rad", 2e3u"kN*m/rad", 3e3u"kN*m/rad"]),
-          Spring(grid[2, 3], [0.0u"N/m", 1.5e6u"lbf/ft", 0.0u"N/m"])]
+    sp = [_spring(grid[1, 1]; kx = 5e7, ky = 5e7, kz = 5e7),
+          _spring(grid[2, 1]; kx = 4e7, ky = 6e7, kz = 8e7),
+          _spring(grid[3, 1]; kx = 3e7, ky = 3.5e7, kz = 9e7, krz = 2e6),
+          _spring(grid[4, 1]; kx = ustrip(u"N/m", 2e5u"kN/m"), ky = ustrip(u"N/m", 2e5u"kN/m"), kz = ustrip(u"N/m", 7e5u"kN/m"), krx = ustrip(u"N*m/rad", 1e3u"kN*m/rad"), kry = ustrip(u"N*m/rad", 2e3u"kN*m/rad"), krz = ustrip(u"N*m/rad", 3e3u"kN*m/rad")),
+          _spring(grid[2, 3]; ky = ustrip(u"N/m", 1.5e6u"lbf/ft"))]
     # Pinned bases still allow rotation; release the translations held by springs 1 and 3.
     grid[1, 1].dof .= [true, true, true, true, true, true]
     grid[3, 1].dof .= [true, true, true, true, true, true]
@@ -781,10 +793,10 @@ _adjoint(m, dJ, seeds) = isdefined(Asap, :factor_stiffness) &&
 
 function _seed(; nodes = (), frames = (), shells = (), loads = (), factor = 0.0)
     isdefined(Asap, :_si_number) &&
-        return ParameterSeed(; nodes = nodes, frames = frames, shells = [p.first => _shell_seed(p.first, p.second) for p in shells],
+        return ParameterSeed(; nodes = nodes, frames = [p.first => _frame_keys(p.second) for p in frames], shells = [p.first => _shell_seed(p.first, p.second) for p in shells],
                              loads = loads, factor = factor)
     return ParameterSeed(; nodes = [p.first => _seed_q(p.second, u"m") for p in nodes],
-                         frames = [p.first => _seed_nt(p.second, _SEED_FRAME_U) for p in frames],
+                         frames = [p.first => _seed_nt(_frame_keys(p.second), _SEED_FRAME_U) for p in frames],
                          shells = [p.first => _seed_nt(p.second, _SEED_SHELL_U) for p in shells],
                          loads = [p.first => _seed_q(p.second, _seed_load_u(p.first)) for p in loads],
                          factor = factor)
@@ -877,10 +889,10 @@ function snap_sensitivity!(R)
     els = m.frame_elements
     L = m.loads
     seeds = ParameterSeed[   # plain SI numbers; US values name their unit
-        _seed(frames = [els[1] => (; E = 1.0, G = 0.5, A = 1.0, Ix = 1.0,
+        _seed(frames = [els[1] => (; E = 1.0, G = 0.5, A = 1.0, Iz = 1.0,
                                           Iy = 0.3, J = 2.0, Ay = 0.1, Az = 0.2)]),
         _seed(frames = [els[k] => (; A = 1.0) for k in (2, 4, 7, 12, 14)]),
-        _seed(frames = [els[k] => (; Ix = 1.0, Iy = 1.0) for k in (3, 5, 16)]),
+        _seed(frames = [els[k] => (; Iz = 1.0, Iy = 1.0) for k in (3, 5, 16)]),
         _seed(nodes = [m.nodes[3] => (1.0, 0.0, 0.0),
                                m.nodes[9] => (0.0, 0.2, -0.4)]),
         _seed(nodes = [m.nodes[12] => (0.1, 0.1, 1.0)]),
@@ -890,7 +902,7 @@ function snap_sensitivity!(R)
         _seed(loads = [L[4] => 1.0, L[8] => 2.0]),
         _seed(loads = [L[end - 3] => [1.0, 0.0, 0.0], L[end - 2] => [0.0, 1.0, 0.0]]),
         # non-SI seeds: every frame key in US units, node moves in inches, US load magnitudes
-        _seed(frames = [els[1] => (; E = ustrip(u"Pa", 1.0u"psi"), G = ustrip(u"Pa", 0.5u"psi"), A = ustrip(u"m^2", 1.0u"inch^2"), Ix = ustrip(u"m^4", 1.0u"inch^4"),
+        _seed(frames = [els[1] => (; E = ustrip(u"Pa", 1.0u"psi"), G = ustrip(u"Pa", 0.5u"psi"), A = ustrip(u"m^2", 1.0u"inch^2"), Iz = ustrip(u"m^4", 1.0u"inch^4"),
                                           Iy = ustrip(u"m^4", 2.0u"inch^4"), J = ustrip(u"m^4", 0.5u"inch^4"), Ay = ustrip(u"m^2", 1.0u"inch^2"), Az = ustrip(u"m^2", 1.0u"ft^2"))]),
         _seed(nodes = [m.nodes[3] => (ustrip(u"m", 1.0u"inch"), ustrip(u"m", 0.0u"inch"), ustrip(u"m", 2.0u"inch")), m.nodes[11] => (ustrip(u"m", 0.0u"ft"), ustrip(u"m", 1.0u"ft"), ustrip(u"m", 0.0u"ft"))]),
         _seed(loads = [L[1] => ustrip.(u"N/m", [0.0, 1.0, 0.0]u"lbf/ft"), L[2] => _gw(L[2].element, ustrip(u"m/s^2", 1.0u"ft/s^2")), L[3] => ustrip.(u"N", [1.0, 0.0, 0.0]u"lbf"),
@@ -1016,7 +1028,7 @@ pairs (sway in X and in Y), so any basis of each pair is valid and a rounding ch
 rotate it. Without this block no snapshot result has a cluster for the rule to act on."""
 function snap_degenerate!(R)
     d = sub!(R, "degenerate")
-    sq = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1.2e-5u"m^4", 1.2e-5u"m^4", 2e-5u"m^4", 7850.0u"kg/m^3")
+    sq = _section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1.2e-5, Iy = 1.2e-5, J = 2e-5, ρ = 7850.0)
     nodes = [N(0.0, 0.0, 0.0, :fixed); [N(0.0, 0.0, z) for z in (1.5, 3.0, 4.5)]]
     els = [Element(nodes[i], nodes[i + 1], sq) for i in 1:3]
     m = Model(nodes, els, Asap.AbstractLoad[NodeForce(nodes[4], [0.0, 0.0, -1.0e5]u"N")])

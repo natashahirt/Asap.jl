@@ -61,8 +61,8 @@ end
 #   nA(0,0)—e1(+X)—nB(4,0)—e2(−X, from nC)—nC(9,0)
 #   nB—e3(+Y)—nD(4,5)—e4(−Y, from nE)—nE(4,11);  nD—e5(skew)—nF(9,8,3.5)
 # ---------------------------------------------------------------------------------------
-const _GM_SEC = Section(0.012, 200e9, 77e9, 1.1e-4, 2.3e-4, 1.6e-4, 7850.0)
-const _GM_COL = Section(0.02, 200e9, 77e9, 3e-4, 3e-4, 2e-4, 7850.0)
+const _GM_SEC = Section(; A = 0.012, E = 200e9, G = 77e9, Iz = 1.1e-4, Iy = 2.3e-4, J = 1.6e-4, ρ = 7850.0)
+const _GM_COL = Section(; A = 0.02, E = 200e9, G = 77e9, Iz = 3e-4, Iy = 3e-4, J = 2e-4, ρ = 7850.0)
 
 function _gm_plan(t = 0.0, moves = Dict{Int, NTuple{3, Float64}}())
     xyz = [(0.0, 0.0, 3.0), (4.0, 0.0, 3.0), (9.0, 0.0, 3.0), (4.0, 5.0, 3.0), (4.0, 11.0, 3.0),
@@ -170,9 +170,9 @@ end
         rm = recovery_map(m, f, rows, basis)
         e1, trib = m.frame_elements[1], m.loads[4]
         parts = [ParameterSeed(nodes = [m.nodes[3] => (1.0, 0.0, 0.0)]),
-                 ParameterSeed(frames = [e1 => (; A = 1e-3, Ix = 1e-5)]),
+                 ParameterSeed(frames = [e1 => (; A = 1e-3, Iz = 1e-5)]),
                  ParameterSeed(loads = [trib => 100.0])]
-        both = [ParameterSeed(nodes = [m.nodes[3] => (1.0, 0.0, 0.0)], frames = [e1 => (; A = 1e-3, Ix = 1e-5)],
+        both = [ParameterSeed(nodes = [m.nodes[3] => (1.0, 0.0, 0.0)], frames = [e1 => (; A = 1e-3, Iz = 1e-5)],
                               loads = [trib => 100.0])]
         dD = demand_tangent(m, f, rm, U, displacement_tangent(m, f, U, basis, parts), basis, parts)
         dB = demand_tangent(m, f, rm, U, displacement_tangent(m, f, U, basis, both), basis, both)
@@ -255,7 +255,7 @@ end
         e1, e2, e5 = m.frame_elements[[1, 2, 5]]
         L = m.loads
         seeds = [ParameterSeed(frames = [e1 => (; A = 1.0), e5 => (; E = 1e9, Iy = 1e-5)]),
-                 ParameterSeed(frames = [e2 => (; Ix = 1e-5, J = 1e-5, A = 1e-3)]),
+                 ParameterSeed(frames = [e2 => (; Iz = 1e-5, J = 1e-5, A = 1e-3)]),
                  ParameterSeed(loads = [L[2] => [10.0, -5.0, 20.0], L[3] => [3.0, 1.0, -2.0],
                                         L[4] => 50.0, L[7] => 30.0])]
         dU = zeros(length(f.dofs), length(basis), length(seeds))        # isolate the partial
@@ -412,9 +412,9 @@ end
     L = m.loads
     moves = Dict(3 => (0.3, -0.2, 0.1), 4 => (0.0, 0.5, 0.0))
     seeds = [ParameterSeed(nodes = [m.nodes[k] => v for (k, v) in moves]),
-             ParameterSeed(frames = [e1 => (; A = 1e-3, Ix = 1e-5), e5 => (; E = 1e9, Iy = 1e-5)]),
+             ParameterSeed(frames = [e1 => (; A = 1e-3, Iz = 1e-5), e5 => (; E = 1e9, Iy = 1e-5)]),
              ParameterSeed(loads = [L[2] => [10.0, -5.0, 20.0], L[4] => 50.0, L[7] => 30.0]),
-             ParameterSeed(frames = [e2 => (; Ix = 1e-5, J = 1e-5)]),
+             ParameterSeed(frames = [e2 => (; Iz = 1e-5, J = 1e-5)]),
              ParameterSeed(frames = [m.frame_elements[6] => (; A = 1e-3, Iy = 1e-5)])]   # support 7's column
     W = reshape(sin.(1:length(rows) * length(basis)) .* 1e-3, length(rows), length(basis))
     nf = count(r -> r.quantity in Asap._FORCE_ROWS, rows)
@@ -443,14 +443,14 @@ end
 # Section seeds on `:deflection` rows (area F, derivatives_plan §4.3 item 3): central
 # differences of a rebuilt portal whose beam section moves by t·d, Bernoulli–Euler and
 # Timoshenko (the shear sag, `_add_shear_sag!`), fixed and released, every load type.
-const _GS_D = (; E = 2e9, G = 1e9, A = 1e-3, Ix = 1e-5, Iy = 2e-5, J = 1e-5, Ay = 1e-3, Az = 2e-3)
+const _GS_D = (; E = 2e9, G = 1e9, A = 1e-3, Iz = 1e-5, Iy = 2e-5, J = 1e-5, Ay = 1e-3, Az = 2e-3)
 
 function _gs_model(t = 0.0; timo = false, release = :fixedfixed)
     n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([0.0, 0.0, 3.0], :free)
     n3 = Node([5.0, 1.5, 3.2], :free);  n4 = Node([5.0, 1.5, 0.0], :fixed)
     d = _GS_D
-    sec = Section(0.012 + t * d.A, 200e9 + t * d.E, 77e9 + t * d.G, 1.1e-4 + t * d.Ix,
-                  2.3e-4 + t * d.Iy, 1.6e-4 + t * d.J, 7850.0;
+    sec = Section(; A = 0.012 + t * d.A, E = 200e9 + t * d.E, G = 77e9 + t * d.G, Iz = 1.1e-4 + t * d.Iz,
+                  Iy = 2.3e-4 + t * d.Iy, J = 1.6e-4 + t * d.J, ρ = 7850.0,
                   Ay = timo ? 0.006 + t * d.Ay : Inf, Az = timo ? 0.005 + t * d.Az : Inf)   # Inf + t·d = Inf
     c1, c2 = Element(n1, n2, _GM_COL), Element(n4, n3, _GM_COL)
     beam = Element(n2, n3, sec; release)

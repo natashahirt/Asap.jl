@@ -8,7 +8,7 @@ using SparseArrays
 # factor's own checks, refactor! and the model-path writer `solve!`). Plain SI
 # throughout: m, N, Pa.
 
-const _SF_SEC = Section(1.0e-2, 200e9, 77e9, 1.0e-4, 5.0e-5, 2.0e-5, 7850.0)
+const _SF_SEC = Section(; A = 1.0e-2, E = 200e9, G = 77e9, Iz = 1.0e-4, Iy = 5.0e-5, J = 2.0e-5, ρ = 7850.0)
 
 """Two-element cantilever along x, tip load −1 kN in z; processed."""
 function _sf_cantilever()
@@ -86,7 +86,7 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
         n3.position = (6.5, 0.0, 0.0)
         update!(m; geometry = true);                 @test bumped!()   # _assemble_S!
         update!(m);                                  @test bumped!()   # create_S!
-        add_springs!(m, Spring(n3, [0.0, 0.0, 1.0e5]))                # stored DOFs: same pattern
+        add_springs!(m, Spring(n3; kz = 1.0e5))                # stored DOFs: same pattern
         @test bumped!()
         update!(m; loads_only = true);               @test !bumped!()  # S untouched
         n2.dof = Bool[false, true, true, true, true, true]
@@ -99,7 +99,7 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
         lone.dof = Bool[false, false, true, false, false, false]
         process!(m);                                 @test bumped!()
         nnz0 = nnz(m.S)
-        add_springs!(m, Spring(lone, [0.0, 0.0, 1.0e5]))
+        add_springs!(m, Spring(lone; kz = 1.0e5))
         @test nnz(m.S) > nnz0
         @test bumped!()
     end
@@ -109,7 +109,7 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
         f = factor_stiffness(m)
         el = m.frame_elements[2]
         s = el.section
-        el.section = Section(s.A, 2 * s.E, s.G, s.Ix, s.Iy, s.J, s.ρ)
+        el.section = Section(; A = s.A, E = 2 * s.E, G = s.G, Iz = s.Iz, Iy = s.Iy, J = s.J, ρ = s.ρ)
         update!(m; values_only = true)
         @test f.generation != m._stiffness_generation
         @test first(factor_events(() -> refactor!(f, m), () -> f)) == [:refactor]
@@ -169,7 +169,7 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
 
         # a spring's stiffness edited in place (Register A-41(g)): S holds it only after
         # update!/process!, so a factor recorded before the edit refuses every use
-        sp = Spring(n3, [0.0, 0.0, 1.0e5])
+        sp = Spring(n3; kz = 1.0e5)
         add_springs!(m, sp)
         solve!(m)
         f = m._factor
@@ -185,7 +185,7 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
         refactor!(f, m)
         u = full_displacements(f, solve(f, load_matrix(m, f, basis)))[:, 1]
         ref = _sf_cantilever()
-        add_springs!(ref, Spring(ref.nodes[3], [0.0, 0.0, 2.0e5]))
+        add_springs!(ref, Spring(ref.nodes[3]; kz = 2.0e5))
         solve!(ref)
         @test u ≈ ref.u rtol = 1e-12
     end
@@ -394,7 +394,7 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
     @testset "geometry checks and record writers do not allocate" begin
         allocs(g, args...) = (g(args...); @allocated g(args...))
         mf = _sf_cantilever()
-        add_springs!(mf, Spring(mf.nodes[3], [0.0, 0.0, 1.0e5]))
+        add_springs!(mf, Spring(mf.nodes[3]; kz = 1.0e5))
         process!(mf)
         ff = factor_stiffness(mf)
         @test allocs(Asap._check_geometry, mf) == 0

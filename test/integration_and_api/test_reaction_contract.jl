@@ -5,9 +5,9 @@ using Unitful
 function _restrained_frame_model(model_type)
     n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
     n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
-    section = Section(
-        0.01u"m^2", 200.0u"GPa", 80.0u"GPa",
-        1.0e-4u"m^4", 1.0e-4u"m^4", 1.0e-5u"m^4", 7850.0u"kg/m^3",
+    section = Section(;
+        A = 0.01, E = ustrip(u"Pa", 200.0u"GPa"), G = ustrip(u"Pa", 80.0u"GPa"),
+        Iz = 1.0e-4, Iy = 1.0e-4, J = 1.0e-5, ρ = 7850.0,
     )
     element = Element(n1, n2, section)
     load = NodeForce(n1, [10.0u"N", -20.0u"N", 30.0u"N"])

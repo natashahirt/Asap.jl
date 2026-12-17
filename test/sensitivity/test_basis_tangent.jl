@@ -12,12 +12,12 @@ using Test, Asap, LinearAlgebra, ForwardDiff, Random
 # A 3-D portal with every member load type, a load on a support and a spring. Parameters
 # by name, so a finite difference rebuilds the model at p ± h.
 # ---------------------------------------------------------------------------------------
-const _BT_P0 = (A_beam = 0.01, E_beam = 200e9, Ix_col = 1e-4, Iy_col = 2e-4,
+const _BT_P0 = (A_beam = 0.01, E_beam = 200e9, Iz_col = 1e-4, Iy_col = 2e-4,
                 w_z = -2.0e3, p_trib = 2.0e3, F_x = 3.0e3, P_y = 1.5e3, k_z = 5e6, k_rx = 1e5)
 
 function _bt_portal(p = _BT_P0)
-    col = Section(0.01, 200e9, 77e9, p.Ix_col, p.Iy_col, 1.5e-4, 7850.0)
-    bm = Section(p.A_beam, p.E_beam, 77e9, 1e-4, 2e-4, 1.5e-4, 7850.0)
+    col = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = p.Iz_col, Iy = p.Iy_col, J = 1.5e-4, ρ = 7850.0)
+    bm = Section(; A = p.A_beam, E = p.E_beam, G = 77e9, Iz = 1e-4, Iy = 2e-4, J = 1.5e-4, ρ = 7850.0)
     n1 = Node([0.0, 0.0, 0.0], :fixed)
     n2 = Node([0.0, 0.0, 3.0], :free)
     n3 = Node([4.0, 1.0, 3.5], :free)
@@ -32,7 +32,7 @@ function _bt_portal(p = _BT_P0)
         TributaryLoad(beam, [0.0, 0.4, 1.0], [0.5, 1.2, 0.3], p.p_trib, (0.2, 0.3, -1.0)),
         PointLoad(c2, 0.3, [1.0e3, p.P_y, -4.0e3])]
     m = Model([n1, n2, n3, n4], Asap.FrameElement[c1, beam, c2], loads)
-    add_springs!(m, [Spring(n3, [4e6, 3e6, p.k_z, p.k_rx, 2e5, 3e5])])
+    add_springs!(m, [Spring(n3; kx = 4e6, ky = 3e6, kz = p.k_z, krx = p.k_rx, kry = 2e5, krz = 3e5)])
     process!(m)
     basis = [loads, loads[1:2], loads[3:end]]
     rows = RecoveryRow[]
@@ -60,7 +60,7 @@ function _bt_seed(m, name)
     L = m.loads
     name === :A_beam && return ParameterSeed(frames = [beam => (; A = 1.0)])
     name === :E_beam && return ParameterSeed(frames = [beam => (; E = 1.0)])
-    name === :Ix_col && return ParameterSeed(frames = [c1 => (; Ix = 1.0), c2 => (; Ix = 1.0)])
+    name === :Iz_col && return ParameterSeed(frames = [c1 => (; Iz = 1.0), c2 => (; Iz = 1.0)])
     name === :Iy_col && return ParameterSeed(frames = [c1 => (; Iy = 1.0), c2 => (; Iy = 1.0)])
     name === :w_z && return ParameterSeed(loads = [L[3] => [0.0, 0.0, 1.0]])
     name === :p_trib && return ParameterSeed(loads = [L[4] => 1.0])
@@ -71,7 +71,7 @@ function _bt_seed(m, name)
     error("unknown parameter $name")
 end
 
-const _BT_NAMES = (:A_beam, :E_beam, :Ix_col, :Iy_col, :w_z, :p_trib, :F_x, :P_y, :k_z, :k_rx)
+const _BT_NAMES = (:A_beam, :E_beam, :Iz_col, :Iy_col, :w_z, :p_trib, :F_x, :P_y, :k_z, :k_rx)
 
 @testset "A-9 G2: basis displacement and demand tangents" begin
     m, basis, rows = _bt_portal()
@@ -142,8 +142,8 @@ const _BT_NAMES = (:A_beam, :E_beam, :Ix_col, :Iy_col, :w_z, :p_trib, :F_x, :P_y
         # of beam 1 is P₁ = P·k₁/(k₁+k₂); each of its supports carries P₁/2, and
         # dP₁/dI₁ = P·(48E/L₁³)·k₂/(k₁+k₂)².
         E, L1, L2, I1, I2, P = 200e9, 6.0, 4.0, 3e-5, 1e-5, 1.0e4
-        s1 = Section(0.01, E, 77e9, I1, I1, 2e-5, 7850.0)
-        s2 = Section(0.01, E, 77e9, I2, I2, 2e-5, 7850.0)
+        s1 = Section(; A = 0.01, E = E, G = 77e9, Iz = I1, Iy = I1, J = 2e-5, ρ = 7850.0)
+        s2 = Section(; A = 0.01, E = E, G = 77e9, Iz = I2, Iy = I2, J = 2e-5, ρ = 7850.0)
         c = Node([0.0, 0.0, 0.0], :free)
         e1 = Node([-L1 / 2, 0.0, 0.0], :pinned); e2 = Node([L1 / 2, 0.0, 0.0], :pinned)
         e3 = Node([0.0, -L2 / 2, 0.0], :pinned); e4 = Node([0.0, L2 / 2, 0.0], :pinned)
@@ -161,7 +161,7 @@ const _BT_NAMES = (:A_beam, :E_beam, :Ix_col, :Iy_col, :w_z, :p_trib, :F_x, :P_y
         k1, k2 = 48E * I1 / L1^3, 48E * I2 / L2^3
         @test xD[1, 1] ≈ P * k1 / (k1 + k2) / 2 rtol = 1e-10      # hand value
         @test xD[2, 1] ≈ -P / (k1 + k2) rtol = 1e-10
-        xs = [ParameterSeed(frames = [b1a => (; Ix = 1.0, Iy = 1.0), b1b => (; Ix = 1.0, Iy = 1.0)])]
+        xs = [ParameterSeed(frames = [b1a => (; Iz = 1.0, Iy = 1.0), b1b => (; Iz = 1.0, Iy = 1.0)])]
         xdU = displacement_tangent(xm, xf, xU, xb, xs)
         xdD = demand_tangent(xm, xf, xrm, xU, xdU, xb, xs)
         dk1 = 48E / L1^3
@@ -176,7 +176,7 @@ const _BT_NAMES = (:A_beam, :E_beam, :Ix_col, :Iy_col, :w_z, :p_trib, :F_x, :P_y
         # So dM/dI = 0 and dM/dw = L²/8 (magnitudes).
         L, w = 5.0, 3.0e3
         a = Node([0.0, 0.0, 0.0], :fixed); b = Node([L, 0.0, 0.0], :pinned)
-        el = Element(a, b, Section(0.01, 200e9, 77e9, 1e-4, 1e-4, 2e-4, 7850.0))
+        el = Element(a, b, Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 1e-4, J = 2e-4, ρ = 7850.0))
         ll = LineLoad(el, [0.0, 0.0, -w])
         pm = Model([a, b], Asap.FrameElement[el], Asap.AbstractLoad[ll])
         process!(pm)
@@ -188,7 +188,7 @@ const _BT_NAMES = (:A_beam, :E_beam, :Ix_col, :Iy_col, :w_z, :p_trib, :F_x, :P_y
         pD = demands!(zeros(2, 1), prm, pf, pU)
         r = argmax(abs.(pD[:, 1]))
         @test abs(pD[r, 1]) ≈ w * L^2 / 8 rtol = 1e-10
-        ps = [ParameterSeed(frames = [el => (; Ix = 1.0, Iy = 1.0)]),
+        ps = [ParameterSeed(frames = [el => (; Iz = 1.0, Iy = 1.0)]),
               ParameterSeed(loads = [ll => [0.0, 0.0, -1.0]])]             # d/dw
         pdU = displacement_tangent(pm, pf, pU, pb, ps)
         pdD = demand_tangent(pm, pf, prm, pU, pdU, pb, ps)
@@ -210,7 +210,7 @@ const _BT_NAMES = (:A_beam, :E_beam, :Ix_col, :Iy_col, :w_z, :p_trib, :F_x, :P_y
         m2, b2, r2 = _bt_portal()
         f2 = factor_stiffness(m2)
         rm2 = recovery_map(m2, f2, r2, b2)
-        m2.frame_elements[2].section = Section(0.02, 200e9, 77e9, 1e-4, 2e-4, 1.5e-4, 7850.0)
+        m2.frame_elements[2].section = Section(; A = 0.02, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 2e-4, J = 1.5e-4, ρ = 7850.0)
         update!(m2)
         refactor!(f2, m2)
         U2 = solve(f2, load_matrix(m2, f2, b2))

@@ -100,18 +100,18 @@ Natural stiffness matrix for Bernoulli-Euler (shear-rigid) beam.
 - `E`: Young's modulus [Pa]
 - `G`: Shear modulus [Pa]  
 - `A`: Cross-sectional area [m²]
-- `I2`: Weak axis moment of inertia [m⁴]
-- `I3`: Strong axis moment of inertia [m⁴]
+- `I2`: Moment of inertia about local y (x1–x3 plane, `Section.Iy`) [m⁴]
+- `I3`: Moment of inertia about local z (x1–x2 plane, `Section.Iz`) [m⁴]
 - `J`: Torsional constant [m⁴]
 - `L`: Element length [m]
 """
 function natural_stiffness_bernoulli!(DN::AbstractMatrix, E, G, A, I2, I3, J, L)
     fill!(DN, zero(eltype(DN)))
     DN[1, 1] = E * A / L        # Axial
-    DN[2, 2] = E * I3 / L       # Symmetric bending (strong)
-    DN[3, 3] = 3 * E * I3 / L   # Anti-symmetric bending (strong)
-    DN[4, 4] = E * I2 / L       # Symmetric bending (weak)
-    DN[5, 5] = 3 * E * I2 / L   # Anti-symmetric bending (weak)
+    DN[2, 2] = E * I3 / L       # Symmetric bending (x1-x2)
+    DN[3, 3] = 3 * E * I3 / L   # Anti-symmetric bending (x1-x2)
+    DN[4, 4] = E * I2 / L       # Symmetric bending (x1-x3)
+    DN[5, 5] = 3 * E * I2 / L   # Anti-symmetric bending (x1-x3)
     DN[6, 6] = G * J / L        # Torsion
     return DN
 end
@@ -128,8 +128,8 @@ The shear correction modifies the anti-symmetric bending stiffnesses.
 - `E`: Young's modulus [Pa]
 - `G`: Shear modulus [Pa]
 - `A`: Cross-sectional area [m²]  
-- `I2`: Weak axis moment of inertia [m⁴]
-- `I3`: Strong axis moment of inertia [m⁴]
+- `I2`: Moment of inertia about local y (x1–x3 plane, `Section.Iy`) [m⁴]
+- `I3`: Moment of inertia about local z (x1–x2 plane, `Section.Iz`) [m⁴]
 - `J`: Torsional constant [m⁴]
 - `Ay`: Shear area in y-direction [m²]
 - `Az`: Shear area in z-direction [m²]
@@ -139,16 +139,16 @@ function natural_stiffness_timoshenko!(DN::AbstractMatrix, E, G, A, I2, I3, J, A
     fill!(DN, zero(eltype(DN)))
     
     DN[1, 1] = E * A / L        # Axial
-    DN[2, 2] = E * I3 / L       # Symmetric bending (strong)
-    DN[4, 4] = E * I2 / L       # Symmetric bending (weak)
+    DN[2, 2] = E * I3 / L       # Symmetric bending (x1-x2)
+    DN[4, 4] = E * I2 / L       # Symmetric bending (x1-x3)
     DN[6, 6] = G * J / L        # Torsion
     
     # Shear-corrected anti-symmetric bending
     Phi3 = 12 * E * I3 / (G * Ay * L^2)
     Phi2 = 12 * E * I2 / (G * Az * L^2)
     
-    DN[3, 3] = 3 * E * I3 / L / (1 + Phi3)  # Anti-sym (strong)
-    DN[5, 5] = 3 * E * I2 / L / (1 + Phi2)  # Anti-sym (weak)
+    DN[3, 3] = 3 * E * I3 / L / (1 + Phi3)  # Anti-sym (x1-x2)
+    DN[5, 5] = 3 * E * I2 / L / (1 + Phi2)  # Anti-sym (x1-x3)
     
     return DN
 end
@@ -350,7 +350,7 @@ _released_dofs(::Type{Joist})     = (5, 6, 11, 12)
 # =============================================================================
 
 """
-    _frame_local_K!(ws, release, L, E, G, A, Ix, Iy, J, Ay, Az) -> ws.K_local
+    _frame_local_K!(ws, release, L, E, G, A, Iz, Iy, J, Ay, Az) -> ws.K_local
 
 The local 12×12 stiffness of a frame member with end-release type `release`, written
 into `ws.K_local`, from its length `L` and section properties in SI (the order of
@@ -359,7 +359,7 @@ into `ws.K_local`, from its length `L` and section properties in SI (the order o
 derivatives), so the production path and the derivative path run the same code.
 
 - `FixedFixed`: natural deformation formulation, `K = aNᵀ DN aN`, Bernoulli–Euler or
-  Timoshenko from `Ay`, `Az` (`natural_stiffness!`). I2 = Iy (weak), I3 = Ix (strong).
+  Timoshenko from `Ay`, `Az` (`natural_stiffness!`). I2 = Iy (about local y), I3 = Iz (about local z).
 - Released types: the fixed-fixed matrix (Bernoulli–Euler or Timoshenko from `Ay`,
   `Az`, as for `FixedFixed`), symmetrised as `0.5(K + Kᵀ)`, with the released bending
   rotations condensed out exactly (`_condense_released_dofs!`, the Schur complement;
@@ -375,17 +375,17 @@ derivatives), so the production path and the derivative path run the same code.
   torsion released (J = 0): only the axial EA/L survives. `:joist`: both ends,
   torsion retained (real G, J): axial EA/L and St. Venant GJ/L survive.
 """
-function _frame_local_K!(ws::_KWorkspace, ::Type{FixedFixed}, L, E, G, A, Ix, Iy, J, Ay, Az)
-    return local_stiffness_natural!(ws.K_local, E, G, A, Iy, Ix, J, Ay, Az, L,
+function _frame_local_K!(ws::_KWorkspace, ::Type{FixedFixed}, L, E, G, A, Iz, Iy, J, Ay, Az)
+    return local_stiffness_natural!(ws.K_local, E, G, A, Iy, Iz, J, Ay, Az, L,
                                     ws.aN, ws.DN, ws.temp6x12)
 end
 
-function _frame_local_K!(ws::_KWorkspace, ::Type{R}, L, E, G, A, Ix, Iy, J, Ay, Az) where {R<:Release}
+function _frame_local_K!(ws::_KWorkspace, ::Type{R}, L, E, G, A, Iz, Iy, J, Ay, Az) where {R<:Release}
     # Torsion is released member-wide except for `_TorsionKept` (see docstring), by
     # J = 0 alone: G also sets the Timoshenko shear parameter.
     Jr = R <: _TorsionKept ? J : zero(J)
     K = ws.K_local
-    local_stiffness_natural!(K, E, G, A, Iy, Ix, Jr, Ay, Az, L, ws.aN, ws.DN, ws.temp6x12)
+    local_stiffness_natural!(K, E, G, A, Iy, Iz, Jr, Ay, Az, L, ws.aN, ws.DN, ws.temp6x12)
     @inbounds for j in 1:12, i in 1:(j - 1)            # symmetrise: 0.5(K + Kᵀ), in place
         K[i, j] = K[j, i] = 0.5 * (K[i, j] + K[j, i])
     end
@@ -411,11 +411,11 @@ function _frame_K_to_global!(K::AbstractMatrix, ws::_KWorkspace, Rm::AbstractMat
     return mul!(K, transpose(Rm), ws.temp12x12)
 end
 
-"""Section properties of a frame element in SI, in the order (E, G, A, Ix, Iy, J, Ay, Az),
+"""Section properties of a frame element in SI, in the order (E, G, A, Iz, Iy, J, Ay, Az),
 as a concrete `NTuple{8, Float64}` (the `Section` fields are `Float64` in SI)."""
 function _frame_section_props(element::Element)
     s = element.section
-    return (s.E, s.G, s.A, s.Ix, s.Iy, s.J, s.Ay, s.Az)
+    return (s.E, s.G, s.A, s.Iz, s.Iy, s.J, s.Ay, s.Az)
 end
 
 """
@@ -453,21 +453,21 @@ local_K(element::Element{R}) where {R} =
     _frame_local_K(R, element.length, _frame_section_props(element)...)
 
 """
-    _frame_local_K(release, L, E, G, A, Ix, Iy, J, Ay, Az) -> Matrix
+    _frame_local_K(release, L, E, G, A, Iz, Iy, J, Ay, Az) -> Matrix
 
 `_frame_local_K!` in a fresh workspace of the promoted input type (plain numbers,
 duals or BigFloat), returned as a new matrix.
 """
-function _frame_local_K(::Type{R}, L, E, G, A, Ix, Iy, J, Ay, Az) where {R}
+function _frame_local_K(::Type{R}, L, E, G, A, Iz, Iy, J, Ay, Az) where {R}
     # The eight properties are named, not splatted: Julia does not specialise a
     # pass-through `props...`, which made this a dynamic call (40 allocations).
-    T = float(promote_type(typeof(L), typeof(E), typeof(G), typeof(A), typeof(Ix),
+    T = float(promote_type(typeof(L), typeof(E), typeof(G), typeof(A), typeof(Iz),
                            typeof(Iy), typeof(J), typeof(Ay), typeof(Az)))
-    return _frame_local_K!(_KWorkspace(T), R, L, E, G, A, Ix, Iy, J, Ay, Az)
+    return _frame_local_K!(_KWorkspace(T), R, L, E, G, A, Iz, Iy, J, Ay, Az)
 end
 
 """
-    _frame_K_global(element::Element, xs, xe, E, G, A, Ix, Iy, J, Ay, Az) -> Matrix
+    _frame_K_global(element::Element, xs, xe, E, G, A, Iz, Iy, J, Ay, Az) -> Matrix
 
 Global 12×12 stiffness of `element` from its end-node positions `xs`, `xe` (metres,
 3-vectors) and section properties (SI), generic in the number type: dual-number
@@ -478,11 +478,11 @@ type and eccentricity are taken from `element`. The steps are the production one
 many elements in one number type passes one `_FrameKBuffers` to `_frame_K_global!`.
 """
 function _frame_K_global(element::Element, xs::AbstractVector, xe::AbstractVector,
-                         E, G, A, Ix, Iy, J, Ay, Az)
+                         E, G, A, Iz, Iy, J, Ay, Az)
     # Named, not splatted (see `_frame_local_K`).
     T = float(promote_type(eltype(xs), eltype(xe), typeof(E), typeof(G), typeof(A),
-                           typeof(Ix), typeof(Iy), typeof(J), typeof(Ay), typeof(Az)))
-    return copy(_frame_K_global!(_FrameKBuffers(T), element, xs, xe, E, G, A, Ix, Iy, J, Ay, Az))
+                           typeof(Iz), typeof(Iy), typeof(J), typeof(Ay), typeof(Az)))
+    return copy(_frame_K_global!(_FrameKBuffers(T), element, xs, xe, E, G, A, Iz, Iy, J, Ay, Az))
 end
 
 """Reusable buffers of `_frame_K_global!` in number type `T`: the kernel workspace, the
@@ -496,15 +496,15 @@ end
 _FrameKBuffers(::Type{T}) where {T} = _FrameKBuffers{T}(_KWorkspace(T), zeros(T, 12, 12), zeros(T, 12, 12))
 
 """
-    _frame_K_global!(buf::_FrameKBuffers, element, xs, xe, E, G, A, Ix, Iy, J, Ay, Az) -> buf.K
+    _frame_K_global!(buf::_FrameKBuffers, element, xs, xe, E, G, A, Iz, Iy, J, Ay, Az) -> buf.K
 
 `_frame_K_global` written into `buf.K`, which the next call overwrites. Every buffer is
 fully rewritten per call (the production assembly reuses its thread-local workspace the
 same way), so results do not depend on the previous element.
 """
 function _frame_K_global!(buf::_FrameKBuffers, element::Element{R}, xs::AbstractVector,
-                          xe::AbstractVector, E, G, A, Ix, Iy, J, Ay, Az) where {R}
+                          xe::AbstractVector, E, G, A, Iz, Iy, J, Ay, Az) where {R}
     L, _, Λ = _frame_geometry(xs, xe, element.Ψ)
-    _frame_local_K!(buf.ws, R, L, E, G, A, Ix, Iy, J, Ay, Az)
+    _frame_local_K!(buf.ws, R, L, E, G, A, Iz, Iy, J, Ay, Az)
     return _frame_K_to_global!(buf.K, buf.ws, _fill_R12!(buf.Rm, Λ), element)
 end

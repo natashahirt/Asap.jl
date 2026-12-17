@@ -11,7 +11,7 @@ using Asap, LinearAlgebra, SparseArrays
 LinearAlgebra.BLAS.set_num_threads(parse(Int, ARGS[1]))
 # A 6 × 5 grid of beams on columns, a triangle pair in every bay (threaded shell paths),
 # member loads of every kind, a spring.
-sec = Section(0.02, 200e9, 77e9, 3e-4, 2e-4, 1e-4, 7850.0)
+sec = Section(; A = 0.02, E = 200e9, G = 77e9, Iz = 3e-4, Iy = 2e-4, J = 1e-4, ρ = 7850.0)
 nx, ny, h = 6, 5, 3.0
 top = [Node([4.0i, 3.5j, h], :free) for i in 0:nx, j in 0:ny]
 base = [Node([4.0i, 3.5j, 0.0], :fixed) for i in 0:nx, j in 0:ny]
@@ -35,7 +35,7 @@ for (k, el) in enumerate(els)
 end
 push!(loads, NodeForce(top[3, 3], [2e4, -1e4, 0.0]))
 m = Model(vec(vcat(top, base)), els, shells, loads)
-add_springs!(m, [Spring(top[end, end], [1e7, 1e7, 1e7, 1e5, 1e5, 1e5])])
+add_springs!(m, [Spring(top[end, end]; kx = 1e7, ky = 1e7, kz = 1e7, krx = 1e5, kry = 1e5, krz = 1e5)])
 process!(m)
 basis = [loads, loads[1:2:end], loads[2:2:end]]
 f = factor_stiffness(m)
@@ -62,7 +62,7 @@ write(io, m.S.nzval, solve(f, load_matrix(m, f, basis)))
 s7 = shells[7].section   # t × 1.1, the isotropic scaling of each field
 shells[7].section = ShellSection(; A = 1.1 .* s7.A, B = s7.B, D = 1.1^3 .* s7.D, As = 1.1 .* s7.As,
                                   m = 1.1 * s7.m, S = s7.S, I = 1.1^3 * s7.I, t = 1.1 * s7.t)
-els[4].section = Section(0.03, 200e9, 77e9, 4e-4, 2e-4, 1e-4, 7850.0)
+els[4].section = Section(; A = 0.03, E = 200e9, G = 77e9, Iz = 4e-4, Iy = 2e-4, J = 1e-4, ρ = 7850.0)
 update!(m; values_only = true)
 refactor!(f, m)
 write(io, m.S.nzval, solve(f, load_matrix(m, f, basis)))
@@ -95,7 +95,7 @@ end
         # A small frame (the T4 fixture shape): 16 different right-hand sides.
         a = Node([0.0, 0.0, 0.0], :fixed); b = Node([0.0, 0.0, 3.0], :free)
         c = Node([4.0, 1.0, 3.5], :free);  d = Node([4.0, 1.0, 0.0], :fixed)
-        s = Section(0.01, 200e9, 77e9, 1e-4, 2e-4, 1.5e-4, 7850.0)
+        s = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 2e-4, J = 1.5e-4, ρ = 7850.0)
         m = Model([a, b, c, d], Asap.FrameElement[Element(a, b, s), Element(d, c, s), Element(b, c, s)],
                   Asap.AbstractLoad[NodeForce(b, [1e3, 0.0, 0.0])])
         process!(m)

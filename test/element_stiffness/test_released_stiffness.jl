@@ -18,7 +18,7 @@ References for the known-answer values:
 Local DOF ordering (node i then node j):
   1: u_x,i  2: u_y,i  3: u_z,i  4: θx,i  5: θy,i  6: θz,i
   7: u_x,j  8: u_y,j  9: u_z,j 10: θx,j 11: θy,j 12: θz,j
-Plane assignment (per natural formulation): I3 = Ix ↔ (u_y, θz);  I2 = Iy ↔ (u_z, θy).
+Plane assignment (per natural formulation): I3 = Iz ↔ (u_y, θz);  I2 = Iy ↔ (u_z, θy).
 =#
 
 using Test
@@ -43,27 +43,27 @@ using LinearAlgebra
     end
 
     # Independent fixed-fixed assembly for cross-checks, matching the Asap
-    # convention I3 = Ix, I2 = Iy (Bernoulli-Euler: Ay = Az = Inf).
-    function full_ff(E, A, L, G, Ix, Iy, J)
+    # convention I3 = Iz, I2 = Iy (Bernoulli-Euler: Ay = Az = Inf).
+    function full_ff(E, A, L, G, Iz, Iy, J)
         K = zeros(12, 12)
         aN = zeros(6, 12)
         DN = zeros(6, 6)
-        Asap.local_stiffness_natural!(K, E, G, A, Iy, Ix, J, Inf, Inf, L, aN, DN, zeros(6, 12))
+        Asap.local_stiffness_natural!(K, E, G, A, Iy, Iz, J, Inf, Inf, L, aN, DN, zeros(6, 12))
         return 0.5 * (K + K')
     end
 
     zero_rows_cols(K, dofs) = all(iszero, K[dofs, :]) && all(iszero, K[:, dofs])
 
-    # (name, E, A, L, G, Ix, Iy, J): a unit case for clean known answers and a
-    # realistic steel case with Ix ≠ Iy to catch bending-plane swaps.
+    # (name, E, A, L, G, Iz, Iy, J): a unit case for clean known answers and a
+    # realistic steel case with Iz ≠ Iy to catch bending-plane swaps.
     cases = [
         ("unit",      1.0,   1.0,  1.0, 1.0, 1.0,   1.0,   1.0),
         ("steel W",   200e9, 0.01, 3.5, 77e9, 1.0e-4, 5.0e-5, 1.0e-5),
     ]
 
-    for (name, E, A, L, G, Ix, Iy, J) in cases
-        # The kernel takes (L, E, G, A, Ix, Iy, J, Ay, Az); Bernoulli–Euler here.
-        kloc(R; G = G, J = J) = Asap._frame_local_K(R, L, E, G, A, Ix, Iy, J, Inf, Inf)
+    for (name, E, A, L, G, Iz, Iy, J) in cases
+        # The kernel takes (L, E, G, A, Iz, Iy, J, Ay, Az); Bernoulli–Euler here.
+        kloc(R; G = G, J = J) = Asap._frame_local_K(R, L, E, G, A, Iz, Iy, J, Inf, Inf)
         EA = E * A / L
         GJ = G * J / L
 
@@ -76,20 +76,20 @@ using LinearAlgebra
             @test K[1, 7]  ≈ -EA
             @test K[4, 4]  ≈ GJ
             @test K[4, 10] ≈ -GJ
-            # Strong plane (I3 = Ix): u_y (2,8) and θz (6,12).
-            @test K[2, 2]  ≈ 12 * E * Ix / L^3
-            @test K[6, 6]  ≈ 4  * E * Ix / L
-            @test K[6, 12] ≈ 2  * E * Ix / L
-            @test abs(K[2, 6]) ≈ 6 * E * Ix / L^2
+            # Strong plane (I3 = Iz): u_y (2,8) and θz (6,12).
+            @test K[2, 2]  ≈ 12 * E * Iz / L^3
+            @test K[6, 6]  ≈ 4  * E * Iz / L
+            @test K[6, 12] ≈ 2  * E * Iz / L
+            @test abs(K[2, 6]) ≈ 6 * E * Iz / L^2
             # Weak plane (I2 = Iy): u_z (3,9) and θy (5,11).
             @test K[3, 3]  ≈ 12 * E * Iy / L^3
             @test K[5, 5]  ≈ 4  * E * Iy / L
             @test abs(K[3, 5]) ≈ 6 * E * Iy / L^2
             # Free-free element: 6 rigid-body modes ⇒ 6 zero eigenvalues.
             ev = sort(eigvals(Symmetric(K)))
-            @test count(x -> abs(x) < 1e-6 * (EA + GJ + E*Ix/L^3 + 1), ev) == 6
+            @test count(x -> abs(x) < 1e-6 * (EA + GJ + E*Iz/L^3 + 1), ev) == 6
             @test all(ev .>= -1e-6 * (EA + 1))          # positive semidefinite
-            @test K ≈ full_ff(E, A, L, G, Ix, Iy, J)     # matches natural form
+            @test K ≈ full_ff(E, A, L, G, Iz, Iy, J)     # matches natural form
         end
 
         @testset "joist [$name]" begin
@@ -107,7 +107,7 @@ using LinearAlgebra
             # Independent check: condensing the 4 bending rotations from the
             # full fixed-fixed matrix collapses bending to zero, leaving
             # axial + torsion — must equal the closed-form k_joist.
-            Kc = condense(full_ff(E, A, L, G, Ix, Iy, J), [5, 6, 11, 12])
+            Kc = condense(full_ff(E, A, L, G, Iz, Iy, J), [5, 6, 11, 12])
             @test K ≈ Kc
         end
 
@@ -136,15 +136,15 @@ using LinearAlgebra
             @test zero_rows_cols(K, [4, 10, 11, 12])
             # Fixed-pinned (propped cantilever), Kassimali 5e Table 8.2:
             # transverse 3EI/L^3, rotational at fixed end 3EI/L.
-            @test K[2, 2] ≈ 3 * E * Ix / L^3               # u_y strong plane
-            @test K[8, 8] ≈ 3 * E * Ix / L^3
-            @test K[2, 8] ≈ -3 * E * Ix / L^3
-            @test K[6, 6] ≈ 3 * E * Ix / L                 # θz at fixed end i
+            @test K[2, 2] ≈ 3 * E * Iz / L^3               # u_y strong plane
+            @test K[8, 8] ≈ 3 * E * Iz / L^3
+            @test K[2, 8] ≈ -3 * E * Iz / L^3
+            @test K[6, 6] ≈ 3 * E * Iz / L                 # θz at fixed end i
             @test K[3, 3] ≈ 3 * E * Iy / L^3               # u_z weak plane
             @test K[5, 5] ≈ 3 * E * Iy / L                 # θy at fixed end i
             # Independent check: condense the full end-j rotation set {10,11,12}
             # (with real G, J) — torsion condenses to zero either way.
-            Kc = condense(full_ff(E, A, L, G, Ix, Iy, J), [10, 11, 12])
+            Kc = condense(full_ff(E, A, L, G, Iz, Iy, J), [10, 11, 12])
             @test K ≈ Kc
         end
 
@@ -158,12 +158,12 @@ using LinearAlgebra
             @test zero_rows_cols(K, [4, 5, 6, 10])
             # Pinned-fixed (mirror of fixed-free): rotational stiffness now at
             # the fixed end j.
-            @test K[2, 2]   ≈ 3 * E * Ix / L^3
-            @test K[8, 8]   ≈ 3 * E * Ix / L^3
-            @test K[12, 12] ≈ 3 * E * Ix / L               # θz at fixed end j
+            @test K[2, 2]   ≈ 3 * E * Iz / L^3
+            @test K[8, 8]   ≈ 3 * E * Iz / L^3
+            @test K[12, 12] ≈ 3 * E * Iz / L               # θz at fixed end j
             @test K[3, 3]   ≈ 3 * E * Iy / L^3
             @test K[11, 11] ≈ 3 * E * Iy / L               # θy at fixed end j
-            Kc = condense(full_ff(E, A, L, G, Ix, Iy, J), [4, 5, 6])
+            Kc = condense(full_ff(E, A, L, G, Iz, Iy, J), [4, 5, 6])
             @test K ≈ Kc
         end
 
@@ -184,8 +184,8 @@ using LinearAlgebra
     # =========================================================================
     @testset "local_K dispatch for all release types" begin
         E = 200e9u"Pa"; G = 77e9u"Pa"
-        A = 0.01u"m^2"; Ix = 1e-4u"m^4"; Iy = 5e-5u"m^4"; J = 1e-5u"m^4"
-        section = Section(A, E, G, Ix, Iy, J, 7850.0u"kg/m^3")
+        A = 0.01u"m^2"; Iz = 1e-4u"m^4"; Iy = 5e-5u"m^4"; J = 1e-5u"m^4"
+        section = Section(; A = ustrip(u"m^2", A), E = ustrip(u"Pa", E), G = ustrip(u"Pa", G), Iz = ustrip(u"m^4", Iz), Iy = ustrip(u"m^4", Iy), J = ustrip(u"m^4", J), ρ = 7850.0)
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         n2 = Node([3.5u"m", 0.0u"m", 0.0u"m"], :free)
 
@@ -212,8 +212,8 @@ using LinearAlgebra
     # One kernel for frame stiffness and rotation (Asap A-4)
     # =========================================================================
     @testset "one frame stiffness/rotation path" begin
-        sec = Section(0.012u"m^2", 200e9u"Pa", 80e9u"Pa", 8e-5u"m^4", 3e-5u"m^4", 2e-6u"m^4", 7850.0u"kg/m^3";
-                      Ay = 0.006u"m^2", Az = 0.004u"m^2")
+        sec = Section(; A = 0.012, E = 200e9, G = 80e9, Iz = 8e-5, Iy = 3e-5, J = 2e-6, ρ = 7850.0,
+                      Ay = 0.006, Az = 0.004)
         n1 = Node([0.3u"m", -0.2u"m", 0.1u"m"], :free)
         n2 = Node([2.1u"m", 1.4u"m", 3.0u"m"], :free)
         for rel in (:fixedfixed, :fixedfree, :freefixed, :freefree, :joist),
@@ -258,25 +258,25 @@ using LinearAlgebra
         # (1) the cantilever tip stiffness by virtual work (ENGINEERING JUDGMENT, hand
         #     calculation): δ = ∫M m/EI dx + ∫V v/(G As) dx = PL³/(3EI) + PL/(G As), so
         #     k_tip = 1/(L³/(3EI) + L/(G As)). A fixed–free member restrained at its
-        #     fixed end is that cantilever: K[8,8] (x–y plane, Ix, Ay), K[9,9] (x–z, Iy, Az);
+        #     fixed end is that cantilever: K[8,8] (x–y plane, Iz, Ay), K[9,9] (x–z, Iy, Az);
         #     a free–fixed member at its start: K[2,2], K[3,3].
         # (2) the closed form (hand condensation of the Przemieniecki Timoshenko matrix):
         #     each propped plane is the Bernoulli–Euler propped matrix divided by
         #     1 + Φ/4, Φ = 12EI/(G As L²); axial and torsion unchanged.
         # (3) the Schur complement, by a dense solve, of the fixed-fixed Timoshenko kernel.
         L, E, G, A = 2.4, 200e9, 80e9, 0.012
-        Ix, Iy, J, Ay, Az = 8e-5, 3e-5, 2e-6, 0.006, 0.004
-        Φy = 12E * Ix / (G * Ay * L^2); Φz = 12E * Iy / (G * Az * L^2)
+        Iz, Iy, J, Ay, Az = 8e-5, 3e-5, 2e-6, 0.006, 0.004
+        Φy = 12E * Iz / (G * Ay * L^2); Φz = 12E * Iy / (G * Az * L^2)
         kt(I, As) = 1 / (L^3 / (3E * I) + L / (G * As))
         xy = [2, 6, 8, 12]; xz = [3, 5, 9, 11]
         for R in (Asap.FixedFree, Asap.FreeFixed, Asap.FixedFreeTorsion, Asap.FreeFixedTorsion)
-            Kt = Asap._frame_local_K(R, L, E, G, A, Ix, Iy, J, Ay, Az)
-            Kb = Asap._frame_local_K(R, L, E, G, A, Ix, Iy, J, Inf, Inf)
+            Kt = Asap._frame_local_K(R, L, E, G, A, Iz, Iy, J, Ay, Az)
+            Kb = Asap._frame_local_K(R, L, E, G, A, Iz, Iy, J, Inf, Inf)
             if R <: Asap._FixedFreeBending
-                @test Kt[8, 8] ≈ kt(Ix, Ay) rtol = 1e-13
+                @test Kt[8, 8] ≈ kt(Iz, Ay) rtol = 1e-13
                 @test Kt[9, 9] ≈ kt(Iy, Az) rtol = 1e-13
             else
-                @test Kt[2, 2] ≈ kt(Ix, Ay) rtol = 1e-13
+                @test Kt[2, 2] ≈ kt(Iz, Ay) rtol = 1e-13
                 @test Kt[3, 3] ≈ kt(Iy, Az) rtol = 1e-13
             end
             @test Kt[xy, xy] ≈ Kb[xy, xy] ./ (1 + Φy / 4) rtol = 1e-13
@@ -286,7 +286,7 @@ using LinearAlgebra
             @test Kt[:, rest] == Kb[:, rest]
             # (3): only the torsion-kept variants have the fixed-fixed torsion
             if R <: Asap._TorsionKept
-                Kf = Asap._frame_local_K(Asap.FixedFixed, L, E, G, A, Ix, Iy, J, Ay, Az)
+                Kf = Asap._frame_local_K(Asap.FixedFixed, L, E, G, A, Iz, Iy, J, Ay, Az)
                 Kf = 0.5 .* (Kf .+ Kf')
                 r = collect(Asap._released_dofs(R)); k = setdiff(1:12, r)
                 S = Kf[k, k] .- Kf[k, r] * (Kf[r, r] \ Kf[r, k])
@@ -296,8 +296,8 @@ using LinearAlgebra
         end
         # Both ends released: the bending is a mechanism either way (nothing left to scale)
         for R in (Asap.FreeFree, Asap.Joist)
-            Kt = Asap._frame_local_K(R, L, E, G, A, Ix, Iy, J, Ay, Az)
-            Kb = Asap._frame_local_K(R, L, E, G, A, Ix, Iy, J, Inf, Inf)
+            Kt = Asap._frame_local_K(R, L, E, G, A, Iz, Iy, J, Ay, Az)
+            Kb = Asap._frame_local_K(R, L, E, G, A, Iz, Iy, J, Inf, Inf)
             @test Kt ≈ Kb atol = 1e-9 * maximum(abs, Kb)
         end
         # Fixed-fixed Timoshenko kernel against an oracle that does not read it: per plane, the
@@ -306,8 +306,8 @@ using LinearAlgebra
         # (− in x–z, where θy = −dw/dx), inverted, and carried to both ends by statics:
         # K = Bᵀ F⁻¹ B, B the end-2 motion relative to the rigid motion of end 1. Hence also
         # statics closure: K annihilates the six rigid-body motions.
-        Kf = Asap._frame_local_K(Asap.FixedFixed, L, E, G, A, Ix, Iy, J, Ay, Az)
-        for (idx, I, As, s) in ((xy, Ix, Ay, 1.0), (xz, Iy, Az, -1.0))
+        Kf = Asap._frame_local_K(Asap.FixedFixed, L, E, G, A, Iz, Iy, J, Ay, Az)
+        for (idx, I, As, s) in ((xy, Iz, Ay, 1.0), (xz, Iy, Az, -1.0))
             F = [L^3 / (3E * I) + L / (G * As)  s * L^2 / (2E * I); s * L^2 / (2E * I)  L / (E * I)]
             B = [-1.0 -s * L 1.0 0.0; 0.0 -1.0 0.0 1.0]
             @test Kf[idx, idx] ≈ B' * (F \ B) rtol = 1e-12
@@ -319,7 +319,7 @@ using LinearAlgebra
         rb[8, 6] = L; rb[9, 5] = -L                      # θz: v = θ x; θy: w = −θ x
         @test maximum(abs, Kf * rb) < 1e-12 * maximum(abs, Kf)
         # A released member with shear areas in a model: the allocation gate holds
-        sec = Section(A, E, G, Ix, Iy, J, 7850.0; Ay = Ay, Az = Az)
+        sec = Section(; A = A, E = E, G = G, Iz = Iz, Iy = Iy, J = J, ρ = 7850.0, Ay = Ay, Az = Az)
         for rel in (:fixedfree, :freefixed, :fixedfree_torsion, :freefixed_torsion, :freefree, :joist)
             el = Element(Node([0.0, 0.0, 0.0], :free), Node([L, 0.0, 0.0], :free), sec; release = rel)
             Asap.lcs!(el, el.Ψ); Asap.R!(el); Asap.length!(el); Asap.global_K!(el)

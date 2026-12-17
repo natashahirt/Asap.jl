@@ -120,7 +120,7 @@ _ft_fd(f, p; rel = _FT_FD_STEP) = (h = rel * abs(p); (f(p + h) .- f(p - h)) ./ (
         other = _ft_floor()[2]
         @test_throws ArgumentError condense_floor_tangent(fc, shells, [ParameterSeed(shells = [other[1] => iso_seed(other[1].section; dE = 1.0, E = 30e9)])])
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :free); n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
-        el = Element(n1, n2, Section(0.01u"m^2", 2e11u"Pa", 8e10u"Pa", 1e-5u"m^4", 1e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3"))
+        el = Element(n1, n2, Section(; A = 0.01, E = 2e11, G = 8e10, Iz = 1e-5, Iy = 1e-5, J = 1e-5, ρ = 7850.0))
         @test_throws ArgumentError condense_floor_tangent(fc, shells, [ParameterSeed(frames = [el => (; E = 1.0)])])
         # `fc` no longer matches the elements (geometry changed after condensing).
         grid[2, 2].position = (grid[2, 2].position[1], 1.1, grid[2, 2].position[3])  # m

@@ -241,7 +241,7 @@ end
         # ~1e-9·λmax, and the bending modes, ≥ 2e-5·λmax at these sizes, note §1.1).
         X = [0.0 0.0 0.0; 0.5 0.0 0.0; 0.2 0.45 0.0]
         t, E, ν = 0.2, 3e10, 0.2
-        sec = Asap.Section(0.01, 2e11, 8e10, 1e-5, 1e-5, 2e-5, 7850.0)
+        sec = Asap.Section(; A = 0.01, E = 2e11, G = 8e10, Iz = 1e-5, Iy = 1e-5, J = 2e-5, ρ = 7850.0)
         tri(n) = Asap.ShellTri3((n[1], n[2], n[3]), ShellSection(; t = t, E = E, ν = ν, ρ = 0.0))
         nodes3(fix) = [Asap.Node(X[i, :], fix[i]) for i in 1:3]
 
@@ -293,7 +293,7 @@ end
             # restrained on two translational axes holds the stub transversely.
             function sprung(k)
                 m = stub(1)
-                push!(m.springs, Asap.Spring(m.nodes[4], k))
+                push!(m.springs, Asap.Spring(m.nodes[4]; kx = k[1], ky = k[2], kz = k[3]))
                 return m
             end
             @test _p2_process_error(sprung([0.0, 1e6, 0.0])) isa ArgumentError
@@ -318,7 +318,7 @@ end
             # update! gave θx₂ = 13.59 rad (2.0e-5 rad with the spring) without a word.
             n = nodes3((:fixed, :free, :free))
             m = Model(n, Asap.Element[], [tri(n)], [NodeMoment(n[2], [100.0, 0.0, 0.0])])
-            push!(m.springs, Asap.Spring(n[3], [0.0, 0.0, 0.0, 1e9, 1e9, 1e9]))
+            push!(m.springs, Asap.Spring(n[3]; krx = 1e9, kry = 1e9, krz = 1e9))
             process!(m)
             empty!(m.springs)
             @test_throws ArgumentError update!(m)
@@ -374,7 +374,7 @@ end
                 n = [Asap.Node(Y[i, :], i == 1 ? :fixed : :free) for i in 1:3]
                 spring || (n[3].dof[3 .+ rot] .= false)
                 m = Model(n, Asap.Element[], [tri(n)], [NodeMoment(n[2], [100.0, 0.0, 0.0])])
-                spring && push!(m.springs, Asap.Spring(n[3], [0.0, 0.0, 0.0, (k in rot ? 1e6 : 0.0 for k in 1:3)...]))
+                spring && push!(m.springs, Asap.Spring(n[3]; krx = 1 in rot ? 1e6 : 0.0, kry = 2 in rot ? 1e6 : 0.0, krz = 3 in rot ? 1e6 : 0.0))
                 return _p2_process_error(m)
             end
             for spring in (false, true)

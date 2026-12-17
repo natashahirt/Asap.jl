@@ -7,15 +7,15 @@ using ForwardDiff
 using Random
 using Unitful
 
-const _SS_SEC = Section(0.01u"m^2", 200e9u"Pa", 80e9u"Pa", 1e-4u"m^4", 5e-5u"m^4", 2e-5u"m^4", 7850.0u"kg/m^3")
+const _SS_SEC = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 5e-5, J = 2e-5, ρ = 7850.0)
 
 """Nodes at the outline vertices (elevation `z`, m) and one beam per edge; beams in
 `flip` run from the edge's end to its start."""
 function _ss_cell(xy; z = 3.0, flip = Int[])
     ns = [Node([x * u"m", y * u"m", z * u"m"], :free) for (x, y) in xy]
     m = length(xy)
-    beams = [i in flip ? Element(ns[mod1(i + 1, m)], ns[i], _SS_SEC, Symbol(:e, i)) :
-                         Element(ns[i], ns[mod1(i + 1, m)], _SS_SEC, Symbol(:e, i)) for i in 1:m]
+    beams = [i in flip ? Element(ns[mod1(i + 1, m)], ns[i], _SS_SEC; id = Symbol(:e, i)) :
+                         Element(ns[i], ns[mod1(i + 1, m)], _SS_SEC; id = Symbol(:e, i)) for i in 1:m]
     return ns, beams
 end
 
@@ -140,12 +140,12 @@ const _SS_AXES = [(1.0, 0.0), (0.0, 1.0), (1.0, 0.6), (-0.3, 1.0)]
                          "beam :e2 (elementID 0) runs (6.0, 0.0) → (6.0, 8.0), which is not edge 1")
         moved = [(0.0, 0.0), (6.0, 0.0), (6.0, 8.0), (0.001, 8.0)]
         @test _ss_throws(ss(moved, beams, [(1.0, 0.0)], cont, p), "beam :e3")
-        short = [Element(beams[1].nodeStart, Node([3.0, 0.0, 3.0] .* u"m", :free), _SS_SEC, :half);
+        short = [Element(beams[1].nodeStart, Node([3.0, 0.0, 3.0] .* u"m", :free), _SS_SEC; id = :half);
                  beams[2:4]]
         @test _ss_throws(ss(rect, short, [(1.0, 0.0)], cont, p), "beam :half")
         # not horizontal
         tilted = copy(beams)
-        tilted[3] = Element(beams[3].nodeStart, Node([0.0, 8.0, 3.1] .* u"m", :free), _SS_SEC, :up)
+        tilted[3] = Element(beams[3].nodeStart, Node([0.0, 8.0, 3.1] .* u"m", :free), _SS_SEC; id = :up)
         @test _ss_throws(ss(rect, tilted, [(1.0, 0.0)], cont, p), "the cell is not horizontal: beam :up")
     end
 end
@@ -971,7 +971,7 @@ const _SS_OVERHANG = [
         types = [:discontinuous, :free, :free, :free]
         ns = [Node([0.0, 0.0, 0.0], [false, false, false, false, true, true]),
               Node([L, 0.0, 0.0], [false, false, false, false, true, true])]
-        beam = Element(ns[1], ns[2], _SS_SEC, :pinned)
+        beam = Element(ns[1], ns[2], _SS_SEC; id = :pinned)
         ax = [(c, h) ./ hypot(c, h)]
         loads = strip_split(xy, Union{Nothing, Asap.FrameElement}[beam, nothing, nothing, nothing], ax, types, p).loads
         @test length(loads) == 1
@@ -993,7 +993,7 @@ const _SS_OVERHANG = [
     @testset "a :freefree beam rooting a cantilever throws, naming it" begin
         types = [:discontinuous, :discontinuous, :discontinuous, :free]
         ns, full = _ss_cell(rect)
-        beams = Union{Nothing, Asap.FrameElement}[full[1], Element(ns[2], ns[3], _SS_SEC, :ff; release = :freefree), full[3], nothing]
+        beams = Union{Nothing, Asap.FrameElement}[full[1], Element(ns[2], ns[3], _SS_SEC; id = :ff, release = :freefree), full[3], nothing]
         @test _ss_throws(() -> strip_split(rect, beams, [(1.0, 0.0)], types, p),
                          "beam :ff (elementID 0) on edge 2 of the cell")
         @test _ss_throws(() -> strip_split(rect, beams, [(1.0, 0.0)], types, p), "is :freefree")
@@ -1464,7 +1464,7 @@ const _SS_ZONES = [
         # to rounding here, the profiles being constant).
         tops = [Node([x, y, 3.0], :free) for (x, y) in ((0.0, 6.0), (6.0, 6.0), (6.0, 0.0))]
         bases = [Node([n.position[1], n.position[2], 0.0], :fixed) for n in tops]
-        b5, b6 = Element(tops[1], tops[2], _SS_SEC, :b5), Element(tops[2], tops[3], _SS_SEC, :b6)
+        b5, b6 = Element(tops[1], tops[2], _SS_SEC; id = :b5), Element(tops[2], tops[3], _SS_SEC; id = :b6)
         beams = Union{Nothing, Asap.FrameElement}[nothing, nothing, nothing, nothing, b5, b6]
         sp = strip_split(_SS_CORNER, beams, _SS_X, _SS_CORNER_TYPES, p)
         col = AbstractLoad[sp.loads; sp.node_loads]
@@ -1500,7 +1500,7 @@ end
     function corner_model(p; parts = :all)
         tops = [Node([x, y, 3.0], :free) for (x, y) in ((0.0, 6.0), (6.0, 6.0), (6.0, 0.0))]
         bases = [Node([n.position[1], n.position[2], 0.0], :fixed) for n in tops]
-        b5, b6 = Element(tops[1], tops[2], _SS_SEC, :b5), Element(tops[2], tops[3], _SS_SEC, :b6)
+        b5, b6 = Element(tops[1], tops[2], _SS_SEC; id = :b5), Element(tops[2], tops[3], _SS_SEC; id = :b6)
         beams = Union{Nothing, Asap.FrameElement}[nothing, nothing, nothing, nothing, b5, b6]
         local spl = strip_split(_SS_CORNER, beams, _SS_X, _SS_CORNER_TYPES, p)
         local cl = parts === :all ? AbstractLoad[spl.loads; spl.node_loads] : AbstractLoad[spl.node_loads...]
@@ -1598,7 +1598,7 @@ end
     bases = [Node([x, y, 0.0], :fixed) for (x, y) in xy]
     # Beams pinned at both ends in bending (torsion kept): each is a simple span, so its
     # end reactions are the lever rule of its own load.
-    beams = [Element(tops[i], tops[mod1(i + 1, m)], _SS_SEC, Symbol(:b, i); release = :joist) for i in 1:m]
+    beams = [Element(tops[i], tops[mod1(i + 1, m)], _SS_SEC; id = Symbol(:b, i), release = :joist) for i in 1:m]
     sp = strip_split(xy, beams, axes, types, p)
     @test isempty(sp.node_loads)                       # no free edge: no unsupported zone
     @test length(sp.loads) == m
@@ -1607,7 +1607,7 @@ end
         @test first(l.positions) == 0.0 && last(l.positions) == 1.0
         @test all(0.0 .<= l.positions .<= 1.0) && issorted(l.positions)   # on its own span
     end
-    cols = [Element(bases[i], tops[i], _SS_SEC, Symbol(:c, i)) for i in 1:m]
+    cols = [Element(bases[i], tops[i], _SS_SEC; id = Symbol(:c, i)) for i in 1:m]
     model = Model([tops; bases], Asap.FrameElement[beams; cols], AbstractLoad[sp.loads; sp.node_loads])
     solve!(model)
     assert_equilibrium(model)

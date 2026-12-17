@@ -40,17 +40,17 @@ const _ReleaseDict = Dict(
 )
 
 """
-    Element(nodeStart, nodeEnd, section, id=:element; release=:fixedfixed, eccentricity=nothing)
+    Element(nodeStart, nodeEnd, section; id = :element, release = :fixedfixed, eccentricity = nothing)
 
-Create a frame element with an optional `id` tag.
+Create a frame element.
 
 # Arguments
 - `nodeStart::Node`: Start node
 - `nodeEnd::Node`: End node  
 - `section::Section`: Cross-section properties
-- `id::Symbol`: Optional identifier (default: `:element`)
 
 # Keyword Arguments
+- `id::Symbol`: Optional identifier (default: `:element`)
 - `release::Symbol`: End release condition (default: `:fixedfixed`)
 - `eccentricity::Union{Nothing, NTuple{4}}`: Optional eccentric connection offsets, in m
   (`Unitful` lengths are converted once through `AsapUnitfulExt`)
@@ -95,7 +95,7 @@ mutable struct Element{R<:Release} <: FrameElement{R}
     id::Symbol                          # Optional identifier
     eccentricity::NTuple{4, Float64}    # (e_start_f1, e_end_f1, e_f2, e_f3) in meters
 
-    function Element(nodeStart::Node, nodeEnd::Node, section::Section, id = :element; 
+    function Element(nodeStart::Node, nodeEnd::Node, section::Section; id::Symbol = :element,
                      release = :fixedfixed, eccentricity = nothing)
 
         @assert in(release, keys(_ReleaseDict)) "Release not recognized; choose from: :fixedfixed, :freefixed, :fixedfree, :freefree, :joist, :fixedfree_torsion, :freefixed_torsion"
