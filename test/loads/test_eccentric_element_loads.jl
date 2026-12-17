@@ -465,7 +465,7 @@ end
 
     @testset "axial offsets set after the solve throw, naming the element" begin
         a = _el_node([0.0, 0, 0], :fixed); b = _el_node([4.0, 0, 0])
-        el = Element(a, b, _EL_SEC, :axially_offset; eccentricity = (0.0, 0.0, 0.0, 0.2))
+        el = Element(a, b, _EL_SEC; id = :axially_offset, eccentricity = (0.0, 0.0, 0.0, 0.2))
         m = Model([a, b], [el], Asap.AbstractLoad[LineLoad(el, [0.0, 0.0, -1.0e3])]); solve!(m)
         el.eccentricity = (0.1, 0.0, 0.0, 0.2)
         err = try

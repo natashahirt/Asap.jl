@@ -30,7 +30,7 @@ using LinearAlgebra
         sp6 = Spring(n; kx = 1.0, ky = 2.0, kz = 3.0, krx = 4.0, kry = 5.0, krz = 6.0, id = :six)
         @test sp6.stiffness == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] && sp6.id === :six
         # keyword-only: the positional (mixed-unit) stiffness vector is gone
-        @test_throws MethodError Spring(n; kx = 1.0, ky = 2.0, kz = 3.0)
+        @test_throws MethodError Spring(n, [1.0, 2.0, 3.0])
 
         # Six components with rotation (formerly the keyword constructor)
         s3 = Spring(n; kx = 500.0, kz = 1000.0, krz = 50.0)
