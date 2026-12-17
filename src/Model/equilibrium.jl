@@ -91,19 +91,31 @@ function _eq_load!(acc::_EqSum, load::NodeMoment)
                (load.value[1], load.value[2], load.value[3]))
 end
 
-"""The end points (m) of the member an element load acts on, from its node positions."""
+"""
+The end points (m) of the member line an element load acts on. On an eccentric element
+that is the offset line: the beam `Te` ties to the nodes, at `node + r` with
+r = e_f2·ŷ + e_f3·ẑ in the local axes `el.LCS` (`eccentricity_transformation!`:
+u_beam = u_node + θ × r), the line the assembly loads (`F = Rᵀ Teᵀ q`, `_offset_q`;
+register A-41(d), proposal 0051). Both ends move by the same r, so the line keeps the
+node-to-node length `q` integrates over. Axial offsets throw (`_throw_axial_offset`,
+conventions C-9).
+"""
 function _eq_member_ends(load::ElementLoad)
     el = load.element
     el isa Element || throw(ArgumentError(
         "check_equilibrium: $(nameof(typeof(load))) :$(load.id) acts on a " *
         "$(nameof(typeof(el))); only loads on a processed `Element` have a defined line " *
         "of action."))
-    has_eccentricity(el) && throw(ArgumentError(
-        "check_equilibrium: $(nameof(typeof(load))) :$(load.id) acts on eccentric element " *
-        ":$(el.id) (elementID $(el.elementID), eccentricity $(el.eccentricity) m). Whether " *
-        "the load acts on the node-to-node line or on the offset member axis is not " *
-        "defined, so its moment cannot be checked exactly."))
-    return el.nodeStart.position, el.nodeEnd.position
+    a, b = el.nodeStart.position, el.nodeEnd.position
+    x0 = (a[1], a[2], a[3])
+    x1 = (b[1], b[2], b[3])
+    has_eccentricity(el) || return x0, x1
+    e = el.eccentricity
+    (e[1] == 0 && e[2] == 0) || _throw_axial_offset(el.id, el.elementID, e,
+        "check_equilibrium: $(nameof(typeof(load))) :$(load.id)")
+    y, z = el.LCS[2], el.LCS[3]
+    r = (e[3] * y[1] + e[4] * z[1], e[3] * y[2] + e[4] * z[2], e[3] * y[3] + e[4] * z[3])
+    return _add3(x0, r), _add3(x1, r)
 end
 
 """
@@ -243,7 +255,9 @@ force_scale, moment_scale, rtol)` (m, N, N·m) when it holds; throws an
   exact integrals ∫q ds and ∫s q ds of its piecewise-linear intensity widths × pressure,
   along `direction`, and its distributed moment ∫ moments × pressure as a couple); `AreaLoad` (pressure × true triangle
   area from the node positions, along `direction`, at each triangle's centroid). Member
-  geometry is the node-to-node line.
+  geometry is the node-to-node line, and on an eccentric element the offset line
+  `node + r`, r = e_f2·ŷ + e_f3·ẑ (local axes), where the assembly applies the load
+  (`F = Rᵀ Teᵀ q`; Register A-41(d), proposal 0051).
 - **Support reactions**: `model.reactions` at every node, forces at the node position
   and the rotational entries as couples (6-DOF nodes), as written by the last linear
   solve's post-processing. Reactions and `u` from a solve older than the current loads
@@ -259,8 +273,8 @@ force_scale, moment_scale, rtol)` (m, N, N·m) when it holds; throws an
 Refused with an `ArgumentError` (never skipped): an unprocessed model; reactions not
 written by a linear solve (`model._reactions_from`, set by `post_process!` and by the
 P-Δ solve: after a P-Δ solve, or a solve with `postprocess` other than `:all` or
-`:nodes`); any load type not listed above; an element load on an
-eccentric element (Register A-41(d)) or on anything but an `Element`.
+`:nodes`); any load type not listed above; an element load on anything but an
+`Element`, or on an element with axial offsets (e_start_f1, e_end_f1; conventions C-9).
 
 A P-Δ solve's reactions include the geometric-stiffness term K_G·u (Register A-41(f),
 fixed by A-40): they balance the loads in the deformed configuration, up to the
