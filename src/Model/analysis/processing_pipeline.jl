@@ -42,7 +42,7 @@ _rotation_ends(::Element{<:_FreeFixedBending}) = (false, true)
 _rotation_ends(::Element{<:Union{FreeFree, Joist}}) = (false, false)
 
 """Index of `nd` in `nodes`, or 0 if it is not in the model."""
-@inline _model_index(nodes::Vector{Node}, nd::Node) =
+@inline _model_index(nodes::AbstractVector{Node}, nd::Node) =
     (i = nd.nodeID; (1 <= i <= length(nodes) && nodes[i] === nd) ? i : 0)
 
 """
@@ -99,7 +99,7 @@ naming the first failing element (index, id, its three node indices and ids).
 function _check_shell_attachment(model::Model,
                                  shells::AbstractVector{<:ShellElement},
                                  frames::AbstractVector{<:FrameElement},
-                                 springs::Vector{Spring})
+                                 springs::AbstractVector{Spring})
     any(_bends, shells) || return nothing
     nodes = model.nodes
     n = length(nodes)
@@ -194,8 +194,8 @@ struct _FrameWalk
     stack::Vector{Int}
 end
 
-function _FrameWalk(nodes::Vector{Node}, frames::AbstractVector{<:FrameElement},
-                    springs::Vector{Spring})
+function _FrameWalk(nodes::AbstractVector{Node}, frames::AbstractVector{<:FrameElement},
+                    springs::AbstractVector{Spring})
     n = length(nodes)
     deg = zeros(Int, n + 1)
     for el in frames
@@ -246,7 +246,7 @@ function _frame_reaches_anchor(w::_FrameWalk, s::Int, tri::NTuple{3, Int}, nshel
     return false
 end
 
-@noinline function _throw_single_node(el::ShellElement, e::Int, nodes::Vector{Node},
+@noinline function _throw_single_node(el::ShellElement, e::Int, nodes::AbstractVector{Node},
                                       h::NTuple{3, Bool})
     ids = map(nd -> nd.nodeID, el.nodes)
     holding = [ids[k] for k in 1:3 if h[k]]

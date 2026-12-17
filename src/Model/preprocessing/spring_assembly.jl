@@ -14,12 +14,12 @@ function populate_globalID!(spring::Spring)
 end
 
 """
-    make_ids!(springs::Vector{Spring})
+    make_ids!(springs::AbstractVector{Spring})
 
 Number `springs` 1, 2, … in order. Called on the whole of `model.springs`, so
 every stored spring has a unique `elementID`.
 """
-function make_ids!(springs::Vector{Spring})
+function make_ids!(springs::AbstractVector{Spring})
     for (i, spring) in enumerate(springs)
         spring.elementID = i
     end
@@ -69,7 +69,7 @@ function _assemble_model_springs!(model::Model)
 end
 
 """
-    add_springs!(model::Model, springs::Vector{Spring})
+    add_springs!(model::Model, springs::AbstractVector{Spring})
 
 Add grounded springs to a model. Springs add diagonal stiffness terms at their
 attached nodes' DOFs.
@@ -99,7 +99,7 @@ add_springs!(model, springs)
 solve!(model)
 ```
 """
-function add_springs!(model::Model, springs::Vector{Spring})
+function add_springs!(model::Model, springs::AbstractVector{Spring})
     # A stored spring is already in S: process! and update! put it back.
     seen = Base.IdSet{Spring}(model.springs)
     new = Spring[]

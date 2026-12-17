@@ -137,4 +137,71 @@ end
     @test sp.stiffness === (0.0, 0.0, 2e6, 0.0, 0.0, 0.0)
 end
 
+@testset "containers: copy on entry, every mutation marked, entries owned" begin
+    sec = _E1_SEC
+    n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([4.0, 0.0, 0.0], :free)
+    el = Element(n1, n2, sec)
+    nodes = [n1, n2]; els = [el]; loads = Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, -1.0])]
+    m = Model(nodes, els, loads)
+    log = m._log
+    # copy on entry: the caller's vectors are not the model's
+    push!(loads, NodeForce(n2, [1.0, 0.0, 0.0])); push!(nodes, Node([8.0, 0.0, 0.0], :free))
+    @test length(m.loads) == 1 && length(m.nodes) == 2
+    @test Asap._pending(log) == (0, 0, 0, 0, 0)
+    @test all(x -> getfield(x, :_log) === log, (n1, n2, el, m.loads[1]))
+    # each mutating method marks the container's level, once per call
+    pend(k) = Asap._pending(log)[k]
+    for (f!, k) in ((v -> push!(v, NodeForce(n2, [0.0, 1.0, 0.0])), 1),
+                    (v -> pushfirst!(v, NodeForce(n2, [0.0, 1.0, 0.0])), 1),
+                    (v -> append!(v, [NodeForce(n2, [0.0, 1.0, 0.0]), NodeForce(n2, [0.0, 1.0, 0.0])]), 1),
+                    (v -> insert!(v, 2, NodeForce(n2, [0.0, 1.0, 0.0])), 1),
+                    (v -> (v[1] = NodeForce(n2, [0.0, 2.0, 0.0])), 1),
+                    (v -> deleteat!(v, 1), 1), (pop!, 1), (popfirst!, 1),
+                    (v -> splice!(v, 1), 1), (v -> resize!(v, 1), 1), (empty!, 1))
+        before = pend(k)
+        f!(m.loads)
+        @test pend(k) == before + 1
+    end
+    @test_throws ArgumentError resize!(m.loads, 5)
+    # an object entering through a container is owned, and so is the element a load names
+    l = LineLoad(el, [0.0, 0.0, -1.0])
+    el2 = Element(n1, n2, sec)
+    l2 = LineLoad(el2, [0.0, 0.0, -1.0])
+    push!(m.loads, l, l2)
+    @test getfield(l, :_log) === log && getfield(el2, :_log) === log
+    before = pend(1)
+    l.value = (0.0, 0.0, -2.0)
+    @test pend(1) == before + 1
+    # container levels: springs 2, nodes and elements 5; assignment marks too
+    b = Asap._pending(log)
+    push!(m.springs, Spring(n2; kz = 1e6))
+    @test Asap._pending(log)[2] == b[2] + 1
+    push!(m.frame_elements, Element(n1, n2, sec))
+    @test Asap._pending(log)[5] == b[5] + 1
+    m.loads = [NodeForce(n2, [0.0, 0.0, -1.0])]
+    @test m.loads isa Asap.ModelVector && Asap._pending(log)[1] == b[1] + 1
+    raw = [n1, n2]
+    m.nodes = raw
+    @test m.nodes !== raw && Asap._pending(log)[5] == b[5] + 2
+    @test_throws ErrorException (m.frame_elements = Element[])      # const field
+end
+
+@testset "move and mark: a model taking another model's object marks the other" begin
+    n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([4.0, 0.0, 0.0], :free)
+    el = Element(n1, n2, _E1_SEC)
+    a = Model([n1, n2], [el], Asap.AbstractLoad[])
+    @test Asap._pending(a._log) == (0, 0, 0, 0, 0)
+    b = Model([n1, n2], [el], Asap.AbstractLoad[])
+    @test getfield(n1, :_log) === b._log
+    @test Asap._pending(a._log)[5] == 3                 # n1, n2, el taken
+    @test a._log.first[5].field === :_taken
+    # an edit now reaches b only
+    n2.position = (4.0, 1.0, 0.0)
+    @test Asap._pending(b._log)[3] == 1 && Asap._pending(a._log)[3] == 0
+    # deepcopy copies the log once: the copy's objects report to the copy's log
+    c = deepcopy(b)
+    @test getfield(c.nodes[1], :_log) === c._log && c._log !== b._log
+    @test Asap._pending(c._log) == Asap._pending(b._log)
+end
+
 end   # 0060 edit log

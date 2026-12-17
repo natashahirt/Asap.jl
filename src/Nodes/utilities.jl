@@ -1,9 +1,9 @@
 
-function Base.getindex(nodes::Vector{Node}, i::Symbol)
+function Base.getindex(nodes::AbstractVector{Node}, i::Symbol)
     return [node for node in nodes if node.id == i]
 end
 
-function Base.findall(nodes::Vector{Node}, i::Symbol)
+function Base.findall(nodes::AbstractVector{Node}, i::Symbol)
     return findall([node.id == i for node in nodes])
 end
 

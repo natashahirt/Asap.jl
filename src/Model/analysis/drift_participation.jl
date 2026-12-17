@@ -125,7 +125,7 @@ end
 # Function barrier over the model's frame-element vector: the loop is compiled for its
 # element type when the caller holds the model abstractly (one dynamic call per
 # participation, not one per element).
-function _participation!(c::Matrix{Float64}, ids::Vector{Int64}, els::Vector{E},
+function _participation!(c::Matrix{Float64}, ids::Vector{Int64}, els::AbstractVector{E},
                          u::AbstractVector, uv::Matrix{Float64}) where {E}
     nk = size(c, 2)
     @inbounds for (i, el) in enumerate(els)

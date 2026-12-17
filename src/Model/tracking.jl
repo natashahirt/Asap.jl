@@ -116,3 +116,143 @@ function _normalise(x::TributaryLoad, ::Val{:moments}, v)
     return ms
 end
 _normalise(x::AreaLoad, ::Val{:direction}, v) = _unit_direction(v, "AreaLoad")
+
+# =============================================================================
+# ModelVector: a model's tracked container (0060 §2.3, decision 4: copy on entry)
+# =============================================================================
+
+"""
+    ModelVector{T} <: AbstractVector{T}
+
+A model's container (`model.nodes`, `frame_elements`, `shell_elements`, `loads`,
+`springs`). It holds its own copy of the vector it was built from (the caller's vector is
+not aliased), and every mutating method (`setindex!`, `push!`, `pushfirst!`, `append!`,
+`insert!`, `deleteat!`, `pop!`, `popfirst!`, `empty!`, `resize!`, `splice!`) records an
+edit at the container's level in the model's edit log, and makes the model's log the log
+of each object that enters. Indexing and iteration forward to the wrapped `Vector`.
+"""
+struct ModelVector{T} <: AbstractVector{T}
+    data::Vector{T}
+    log::EditLog
+    level::Int
+    name::Symbol
+    function ModelVector{T}(v::AbstractVector, log::EditLog, level::Int, name::Symbol) where {T}
+        mv = new{T}(Vector{T}(v), log, level, name)        # copy on entry
+        for x in mv.data
+            _own_entry!(log, x)
+        end
+        return mv
+    end
+end
+ModelVector(v::AbstractVector{T}, log::EditLog, level::Int, name::Symbol) where {T} =
+    ModelVector{T}(v, log, level, name)
+
+Base.size(v::ModelVector) = size(v.data)
+Base.IndexStyle(::Type{<:ModelVector}) = IndexLinear()
+Base.@propagate_inbounds Base.getindex(v::ModelVector, i::Int) = v.data[i]
+@inline Base.iterate(v::ModelVector, s...) = iterate(v.data, s...)
+Base.parent(v::ModelVector) = v.data
+
+"""The container edit: one edit at the container's level, noted as the container."""
+@inline _mark_container!(v::ModelVector) =
+    _mark!(v.log, v.level, v, v.name)
+_note_id(v::ModelVector) = v.name
+
+function Base.setindex!(v::ModelVector, x, i::Int)
+    y = convert(eltype(v), x)
+    _own_entry!(v.log, y)
+    v.data[i] = y
+    _mark_container!(v)
+    return v
+end
+function Base.push!(v::ModelVector, xs...)
+    for x in xs
+        y = convert(eltype(v), x)
+        _own_entry!(v.log, y)
+        push!(v.data, y)
+    end
+    _mark_container!(v)
+    return v
+end
+function Base.pushfirst!(v::ModelVector, xs...)
+    for x in reverse(xs)
+        y = convert(eltype(v), x)
+        _own_entry!(v.log, y)
+        pushfirst!(v.data, y)
+    end
+    _mark_container!(v)
+    return v
+end
+function Base.append!(v::ModelVector, xs)
+    n = length(v.data)
+    append!(v.data, xs)
+    for i in n+1:length(v.data)
+        _own_entry!(v.log, v.data[i])
+    end
+    _mark_container!(v)
+    return v
+end
+function Base.insert!(v::ModelVector, i::Integer, x)
+    y = convert(eltype(v), x)
+    _own_entry!(v.log, y)
+    insert!(v.data, i, y)
+    _mark_container!(v)
+    return v
+end
+function Base.deleteat!(v::ModelVector, i)
+    deleteat!(v.data, i)
+    _mark_container!(v)
+    return v
+end
+function Base.pop!(v::ModelVector)
+    x = pop!(v.data)
+    _mark_container!(v)
+    return x
+end
+function Base.popfirst!(v::ModelVector)
+    x = popfirst!(v.data)
+    _mark_container!(v)
+    return x
+end
+function Base.empty!(v::ModelVector)
+    empty!(v.data)
+    _mark_container!(v)
+    return v
+end
+function Base.resize!(v::ModelVector, n::Integer)
+    n > length(v.data) && throw(ArgumentError(
+        "resize!: a model container ($(v.name)) cannot grow by resize! (the new entries " *
+        "would be undefined); push! the objects instead."))
+    resize!(v.data, n)
+    _mark_container!(v)
+    return v
+end
+function Base.splice!(v::ModelVector, i, ins = Base._default_splice)
+    x = splice!(v.data, i, ins)
+    for y in v.data
+        _own_entry!(v.log, y)
+    end
+    _mark_container!(v)
+    return x
+end
+
+"""
+    _own_entry!(log, x)
+
+Own an object entering a model container (0060 §2.5): the object, and the element or
+shells a load references. Objects of untracked types (a user's own load type) carry no log.
+"""
+_own_entry!(log::EditLog, x) = nothing
+_own_entry!(log::EditLog, x::_Tracked) = (_own!(log, x); nothing)
+function _own_entry!(log::EditLog, x::Union{LineLoad, PointLoad, TributaryLoad})
+    _own!(log, x)
+    _own!(log, x.element)
+    return nothing
+end
+function _own_entry!(log::EditLog, x::AreaLoad)
+    _own!(log, x)
+    for s in parent(x.shells)
+        _own!(log, s)
+    end
+    return nothing
+end

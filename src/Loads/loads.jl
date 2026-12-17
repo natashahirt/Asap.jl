@@ -284,7 +284,7 @@ mutable struct AreaLoad <: AbstractLoad
     _log::Union{Nothing, EditLog}    # the edit log of the model that owns it (0060)
 
     function AreaLoad(
-        shells::Vector{S},
+        shells::AbstractVector{S},
         pressure::Real;
         direction::NTuple{3, Float64} = (0.0, 0.0, -1.0),
         id::Symbol = :areaload
@@ -326,7 +326,7 @@ AreaLoad(shells, magnitude; direction=Tuple(direction))
 ```
 """
 function AreaLoad(
-    shells::Vector{S},
+    shells::AbstractVector{S},
     load_vector::AbstractVector{<:Real};
     id::Symbol = :areaload
 ) where S <: ShellElement

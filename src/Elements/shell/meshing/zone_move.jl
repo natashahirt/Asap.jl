@@ -56,7 +56,7 @@ loop, or the zone's nodes are not level (z within 1 mm, as [`Shell`](@ref)): the
 plan, so a sloped zone or the zones of several floors in one `shells` would move off their
 plane.
 """
-function zone_map(shells::Vector{ShellTri3}, centre, loops::Vector{Vector{NTuple{2, Float64}}}; id::Symbol)
+function zone_map(shells::AbstractVector{ShellTri3}, centre, loops::Vector{Vector{NTuple{2, Float64}}}; id::Symbol)
     name = "zone_map: zone $id"
     length(centre) == 2 && all(isfinite, centre) || throw(ArgumentError("$name: centre $centre is not a finite plan point"))
     c = (Float64(centre[1]), Float64(centre[2]))
@@ -181,7 +181,7 @@ Column resize, in order (A-190 convention, `footprint_links` on B2 Gate A1): thi
 new `factor_stiffness(model; links = new_links)`. `refactor!` and `changed_solve` keep a
 factor's stored links, so neither is used after a re-link.
 """
-function move_zones!(model, shells::Vector{ShellTri3}, regions::Vector{ShellRegion},
+function move_zones!(model, shells::AbstractVector{ShellTri3}, regions::Vector{ShellRegion},
                      moves::AbstractVector{<:Pair{ZoneMap}}; min_angle::Real = deg2rad(20))
     ids = [z.id for (z, _) in moves]
     allunique(ids) || throw(ArgumentError("move_zones!: a zone is moved twice: $ids"))

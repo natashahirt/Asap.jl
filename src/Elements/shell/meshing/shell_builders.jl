@@ -570,7 +570,7 @@ shells = Shell(corners, section; edge_support_type = :pinned)
 model = Model(get_nodes(shells), shells, loads)
 ```
 """
-function get_nodes(shells::Vector{ShellTri3})
+function get_nodes(shells::AbstractVector{ShellTri3})
     seen = Set{UInt64}()
     nodes = Node[]
     
@@ -587,7 +587,7 @@ function get_nodes(shells::Vector{ShellTri3})
     return nodes
 end
 
-function get_nodes(elements::Vector{<:AbstractElement})
+function get_nodes(elements::AbstractVector{<:AbstractElement})
     seen = Set{UInt64}()
     nodes = Node[]
     

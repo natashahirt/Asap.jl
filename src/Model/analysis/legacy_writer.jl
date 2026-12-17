@@ -105,11 +105,11 @@ function solve!(model::Model, links::AbstractVector{RigidLink};
 end
 
 """
-    solve!(model, L::Vector{<:AbstractLoad})
+    solve!(model, L::AbstractVector{<:AbstractLoad})
 
 Replace the model's loads with `L`, `process!` and solve (legacy writer, register L-3).
 """
-function solve!(model::Model, L::Vector{<:AbstractLoad})
+function solve!(model::Model, L::AbstractVector{<:AbstractLoad})
     model.loads = L
     process!(model)          # also resets the slot and the elemental-load cache
     solve!(model)
@@ -152,14 +152,14 @@ end
 # =============================================================================
 
 """
-    solve(model, L::Vector{<:AbstractLoad}) -> Vector{Float64}
+    solve(model, L::AbstractVector{<:AbstractLoad}) -> Vector{Float64}
 
 The full displacement vector (m, rad; zero on fixed DOFs) of a `Model`
 under the load set `L`, on the model's factor (`_writer_factor!`). Does not
 write `model.u`. Legacy adapter (register L-3) over [`load_matrix`](@ref),
 `solve(f, F)` and [`full_displacements`](@ref).
 """
-function solve(model::Model, L::Vector{<:AbstractLoad})
+function solve(model::Model, L::AbstractVector{<:AbstractLoad})
     model.processed || process!(model)
     f = _writer_factor!(model, _NO_LINKS)
     F = load_matrix(model, f, [L])
@@ -167,12 +167,12 @@ function solve(model::Model, L::Vector{<:AbstractLoad})
 end
 
 """
-    solve(model, cases::Vector{<:Vector{<:AbstractLoad}}) -> Vector{Vector{Float64}}
+    solve(model, cases::AbstractVector{<:AbstractVector{<:AbstractLoad}}) -> Vector{Vector{Float64}}
 
 One full displacement vector per load case, from one factor and one multi-right-hand-side
 back-substitution. Legacy adapter (register L-3); see `solve(model, L)`.
 """
-solve(model::Model, cases::Vector{<:Vector{<:AbstractLoad}}) =
+solve(model::Model, cases::AbstractVector{<:AbstractVector{<:AbstractLoad}}) =
     _adapter_solve(model, cases, _NO_LINKS, nothing, false, nothing)
 
 """
@@ -200,7 +200,7 @@ the rigid-link reduced system `(Gᵀ (S [− S_shell] [+ K_G]) G)[dofs, dofs]` (
 
 Legacy adapter (register L-3).
 """
-function solve(model::Model, cases::Vector{<:Vector{<:AbstractLoad}},
+function solve(model::Model, cases::AbstractVector{<:AbstractVector{<:AbstractLoad}},
                links::AbstractVector{RigidLink};
                geometric_stiffness::Union{Nothing, AbstractMatrix} = nothing,
                exclude_shells::Bool = false,

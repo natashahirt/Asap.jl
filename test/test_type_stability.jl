@@ -78,7 +78,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "goes through the per-element barrier `_coo_fill!` (src/Model/preprocessing/stiffness_assembly.jl)." *
         " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 33 to 17." *
         " A-144 (15 Dec 2026): +1, the load-record check (barrier over Vector{<:AbstractLoad}, A-50 design), `_check_loads_assembled` in `_free_load` (A-41(h)); `_throw_*` error-only helpers are no longer counted."),
-    "displacement_tangent"           => (16, 0, "A-3 load records: one dispatch per load in the " *
+    "displacement_tangent"           => (15, 0, "0060 piece 2: one fewer in `_check_load_record` (ModelVector loads). A-3 load records: one dispatch per load in the " *
         "staleness check (by design, per load not per DOF). Loads and elements gathered into abstract " *
         "vectors (src/Model/analysis/sensitivity.jl:592,636-649), `_elem_nodes` and " *
         "`_dK_u_element` on `AbstractElement` (sensitivity.jl:219-224,608,613). Per touched element, " *
@@ -90,14 +90,14 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "record check at every point of use is the user decision of 5 Dec 2026." *
         " A-50 (9 Dec 2026): +1, a `Vector{<:AbstractLoad}` read, since the loads field went back to abstract in the c7d8a70 merge." *
         " A-144 (15 Dec 2026): `_throw_*` error-only helpers are no longer counted; the stale-load message `_throw_stale_load` (2) goes."),
-    "displacement_adjoint"           => (16, 0, "As displacement_tangent (A-8 piece 1a: 6 " *
+    "displacement_adjoint"           => (15, 0, "As displacement_tangent (A-8 piece 1a: 6 " *
         "abstract-factorisation findings gone, the back-substitution included; A-8 piece 1c: " *
         "+1, the record-check barrier `_frame_record_mismatch`, once per call)." *
         " A-50 (9 Dec 2026): +1, a `Vector{<:AbstractLoad}` read, since the loads field went back to abstract in the c7d8a70 merge." *
         " A-144 (15 Dec 2026): `_throw_*` error-only helpers are no longer counted; the stale-load message `_throw_stale_load` (2) goes."),
     # A-8 piece 1c: the factor's consumers on an explicit factor. A-50 step 1: the
     # drift_participation and linear_response findings (2, 2, 1) are gone.
-    "solve_condensed"                => (3, 0, "The record-check barrier `_frame_record_mismatch` " *
+    "solve_condensed"                => (4, 0, "0060 piece 2: +1, `getindex` on the abstractly typed `ModelVector{F}` in `_frame_record_mismatch` (deleted with the record in piece 4). The record-check barrier `_frame_record_mismatch` " *
         "on the internal factor, once per call; and the case right-hand side `_basis_rhs!` " *
         "(src/Model/analysis/linear_solve.jl), one " *
         "`populate_load!` dispatch per load over the abstract load vector (by design, as " *
@@ -137,7 +137,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "(src/Model/analysis/eigen_sensitivity.jl, `_modal_terms`), once per touched element." *
         " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 7 to 6."),
     "modal_cluster_tangent"          => (6, 0, "As modal_tangent (same `_modal_terms`)."),
-    "buckling_tangent"               => (21, 0, "The 16 of displacement_tangent (it calls it " *
+    "buckling_tangent"               => (20, 0, "The 15 of displacement_tangent (it calls it " *
         "for du: load-record check, seed context, `_foreach_rhs` dispatch, `_touched_loads` " *
         "messages, `_frame_record_mismatch`); `_check_frames_only` error message (1); the Kg " *
         "assembly barriers `geometric_stiffness`/`_add_element_Kg!` over the abstract element " *
@@ -149,7 +149,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         " A-50 (9 Dec 2026): +1, a `Vector{<:AbstractLoad}` read, since the loads field went back to abstract in the c7d8a70 merge." *
         " A-144 (15 Dec 2026): `_throw_*` error-only helpers are no longer counted; the stale-load message `_throw_stale_load` (2) goes." *
         " A-708 (17 Dec 2026): the assembly pushes each element matrix with `globalID::Vector{Int64}` (`_push_element_Kg!`) and no longer dispatches on it per element. 22 to 21."),
-    "pdelta_tangent"                 => (19, 0, "The load-record check (4), the seed context (5), " *
+    "pdelta_tangent"                 => (18, 0, "The load-record check (3; 0060 piece 2), the seed context (5), " *
         "`_foreach_rhs` dispatch (3) and `_touched_loads` messages (2), as displacement_tangent; " *
         "`_check_frames_only` error message (1); `_dQ_by_element` (1) and `_LoadIndex` (1); the " *
         "per-element barriers `_pdelta_element!` (Jacobian assembly) and `_pdelta_dKg_rhs!` " *

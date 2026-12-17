@@ -668,8 +668,8 @@ const _NO_ECCENTRICITIES = NTuple{4, Float64}[]
 """`S` without the shell stiffness, and the DOFs only a shell touches that are not tied
 slaves (held), as `solve(model, cases, links; exclude_shells = true)` builds them; one
 function barrier over a Model's element vectors."""
-function _exclude_shells(S::SparseMatrixCSC{Float64, Int}, frames::Vector{F},
-                         shells::Vector{Sh}, dependent::Vector{Int}) where {F, Sh}
+function _exclude_shells(S::SparseMatrixCSC{Float64, Int}, frames::AbstractVector{F},
+                         shells::AbstractVector{Sh}, dependent::Vector{Int}) where {F, Sh}
     isempty(shells) || (S = S - assemble_stiffness(shells, size(S, 1)))
     return S, setdiff(_shell_only_dofs(frames, shells), dependent)
 end
@@ -723,7 +723,7 @@ end
 # type when the caller holds the model abstractly (`Model` without parameters). Returns
 # `nothing`, so nothing is boxed across the call.
 function _fill_frame_record!(secs::Vector{Section}, eccs::Vector{NTuple{4, Float64}},
-                             elements::Vector{E}) where {E}
+                             elements::AbstractVector{E}) where {E}
     for i in eachindex(elements, secs, eccs)
         el = elements[i]
         el isa Element || _not_an_element(i)
@@ -810,7 +810,7 @@ _frame_record_mismatch(f::StiffnessFactor, model::Model) =
     _frame_record_mismatch(f.sections, f.eccentricities, model.frame_elements)
 # Function barrier over the frame-element field, as `_fill_frame_record!`.
 function _frame_record_mismatch(secs::Vector{Section}, eccs::Vector{NTuple{4, Float64}},
-                                elements::Vector{E}) where {E}
+                                elements::AbstractVector{E}) where {E}
     length(elements) == length(secs) || return "StiffnessFactor: the model has " *
         "$(length(elements)) frame elements, the factor recorded $(length(secs)): " *
         "re-process the model."
@@ -892,7 +892,7 @@ function _check_geometry(model::Model, who::String = "StiffnessFactor")
     return nothing
 end
 
-function _check_element_geometry(elements::Vector{E}, what::String, who::String) where {E}
+function _check_element_geometry(elements::AbstractVector{E}, what::String, who::String) where {E}
     for (i, el) in enumerate(elements)
         _geometry_matches(el) || throw(ArgumentError(
             "$who: $what $i (id :$(el.id)) has stored geometry (length, local " *

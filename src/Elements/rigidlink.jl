@@ -149,7 +149,7 @@ end
 """Degrees of freedom that belong to a shell node and to no frame element."""
 _shell_only_dofs(model::Model) = _shell_only_dofs(model.frame_elements, model.shell_elements)
 
-function _shell_only_dofs(frames::Vector{F}, shells::Vector{Sh}) where {F, Sh}
+function _shell_only_dofs(frames::AbstractVector{F}, shells::AbstractVector{Sh}) where {F, Sh}
     frame_ids = Set{UInt}()
     for el in frames
         push!(frame_ids, objectid(el.nodeStart), objectid(el.nodeEnd))
@@ -412,7 +412,7 @@ with `model` (`_check_factor_use`: another model, a deepcopy, or a record mismat
 as a moved node or a section assigned without `update!`). Legacy lateral path (register L-7); API unchanged.
 """
 function solve_condensed(cond::RigidLinkCondensation, model::Model,
-                         cases::Vector{<:Vector{<:AbstractLoad}};
+                         cases::AbstractVector{<:AbstractVector{<:AbstractLoad}};
                          geometric_stiffness::Union{Nothing, AbstractMatrix} = nothing)
     cond.generation == model._stiffness_generation || throw(ArgumentError(
         "solve_condensed: the condensation is stale: the model's stiffness or DOF set " *

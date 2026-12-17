@@ -10,12 +10,16 @@
 A structural model of frame elements (beams, columns) and shell elements (slabs,
 walls); either list may be empty. Every form returns a `Model`.
 
-The element and load vectors are stored as given (not copied). The element vectors'
-element types are the type parameters `F` and `S`, so the loops over them are concretely
-typed when the vectors are; both fields are `const` (`push!` works, assignment throws).
-`loads` is `Vector{<:AbstractLoad}`: assigning `model.loads = v` stores `v` itself, of
-any load type. A frame-only model carries an empty `ShellTri3[]`, a shell-only model an
-empty `Element{FixedFixed}[]`.
+The model copies the vectors it is given into its own containers, `ModelVector`s
+(proposal 0060, decision 4): later edits of the caller's vectors do not reach the model.
+Edit the model through its containers (`push!(model.loads, l)`, `model.loads = v`),
+which the model's edit log (`model._log`) records along with every input-field write of
+the objects it owns. The element containers' element types are the type parameters `F`
+and `S`, so the loops over them are concretely typed when the vectors are; both fields
+are `const` (`push!` works, assignment throws). `loads` keeps the element type of the
+vector given; assigning `model.loads = v` copies `v`, of any load type. A frame-only
+model carries an empty `ShellTri3[]`, a shell-only model an empty
+`Element{FixedFixed}[]`.
 
 # Examples
 ```julia
@@ -25,10 +29,10 @@ model = Model(nodes, slabs, loads)          # shells only
 ```
 """
 mutable struct Model{F<:FrameElement, S<:ShellElement}
-    nodes::Vector{Node}
-    const frame_elements::Vector{F}
-    const shell_elements::Vector{S}
-    loads::Vector{<:AbstractLoad}
+    nodes::ModelVector{Node}
+    const frame_elements::ModelVector{F}
+    const shell_elements::ModelVector{S}
+    loads::ModelVector{<:AbstractLoad}
     nNodes::Int64
     nFrameElements::Int64
     nShellElements::Int64
@@ -48,30 +52,32 @@ mutable struct Model{F<:FrameElement, S<:ShellElement}
     _elemental_loads::Union{Nothing, Vector{Vector{AbstractLoad}}}  # L-4 writer state: lazy per-element load index
     _scatter::Union{Nothing, _ScatterMap}  # Cached nzval positions for in-place S updates
     _stiffness_generation::Int  # Bumped by every write of S or of the DOF set (StiffnessFactor validity)
-    springs::Vector{Spring}      # Model-owned grounded springs, reassembled after every process!
+    springs::ModelVector{Spring}  # Model-owned grounded springs, reassembled after every process!
     _spring_k::Vector{Float64}    # Every spring's `stiffness` when S was last assembled (`_spring_record!`); a check only, assembly reads `stiffness`
     _load_record::Vector{UInt64}  # Every load's inputs at the last assembly (`_record_loads!`)
     _load_generation::Int         # Bumped at each load assembly
     _u_generation::Int            # The load generation `u` was solved with
     _reactions_from::Symbol       # What wrote the results: :linear, :pdelta (second-order: reactions, end and station forces with K_G; A-469) or :none
+    const _log::EditLog           # The edit log of every input of the model (proposal 0060)
 
     function Model(
-        nodes::Vector{Node},
-        frame_elements::Vector{F},
-        shell_elements::Vector{S},
-        loads::Vector{<:AbstractLoad}
+        nodes::AbstractVector{Node},
+        frame_elements::AbstractVector{F},
+        shell_elements::AbstractVector{S},
+        loads::AbstractVector{<:AbstractLoad}
     ) where {F<:FrameElement, S<:ShellElement}
 
         # Merge shell nodes into nodes list (shells may have interior mesh nodes)
         all_nodes = _merge_shell_nodes(nodes, shell_elements)
 
         nnodes = length(all_nodes)
+        log = EditLog()
 
         new{F, S}(
-            all_nodes,
-            frame_elements,
-            shell_elements,
-            loads,
+            ModelVector(all_nodes, log, _TOPOLOGY, :nodes),
+            ModelVector(frame_elements, log, _TOPOLOGY, :frame_elements),
+            ModelVector(shell_elements, log, _TOPOLOGY, :shell_elements),
+            ModelVector(loads, log, _LOADS, :loads),
             nnodes,
             length(frame_elements),
             length(shell_elements),
@@ -91,12 +97,13 @@ mutable struct Model{F<:FrameElement, S<:ShellElement}
             nothing,
             nothing,
             0,
-            Spring[],
+            ModelVector(Spring[], log, _VALUES, :springs),
             Float64[],
             UInt64[],
             0,
             -1,
-            :none
+            :none,
+            log
         )
     end
 end
@@ -107,7 +114,7 @@ end
 Merge shell element nodes into the nodes list, adding any interior mesh nodes
 that aren't already present. Uses object identity to avoid duplicates.
 """
-function _merge_shell_nodes(nodes::Vector{Node}, shell_elements::Vector{<:ShellElement})
+function _merge_shell_nodes(nodes::AbstractVector{Node}, shell_elements::AbstractVector{<:ShellElement})
     isempty(shell_elements) && return nodes
     
     # Track existing nodes by identity
@@ -128,11 +135,29 @@ function _merge_shell_nodes(nodes::Vector{Node}, shell_elements::Vector{<:ShellE
     return merged
 end
 
-Model(nodes::Vector{Node}, frame_elements::Vector{<:FrameElement},
-      loads::Vector{<:AbstractLoad}) = Model(nodes, frame_elements, ShellTri3[], loads)
+Model(nodes::AbstractVector{Node}, frame_elements::AbstractVector{<:FrameElement},
+      loads::AbstractVector{<:AbstractLoad}) = Model(nodes, frame_elements, ShellTri3[], loads)
 
-Model(nodes::Vector{Node}, shell_elements::Vector{<:ShellElement},
-      loads::Vector{<:AbstractLoad}) = Model(nodes, Element{FixedFixed}[], shell_elements, loads)
+Model(nodes::AbstractVector{Node}, shell_elements::AbstractVector{<:ShellElement},
+      loads::AbstractVector{<:AbstractLoad}) = Model(nodes, Element{FixedFixed}[], shell_elements, loads)
+
+# The container fields (0060 §2.2): an assignment copies the new vector into a new
+# `ModelVector` and records an edit at the container's level. Every other field is the
+# plain `setfield!` (`f` is a literal at each call site, so the branch folds).
+@inline function Base.setproperty!(m::Model, f::Symbol, v)
+    f === :nodes && return _assign_container!(m, f, v, _TOPOLOGY)
+    f === :loads && return _assign_container!(m, f, v, _LOADS)
+    f === :springs && return _assign_container!(m, f, v, _VALUES)
+    (f === :frame_elements || f === :shell_elements) && return setfield!(m, f, v)  # const: throws
+    return setfield!(m, f, convert(fieldtype(typeof(m), f), v))
+end
+
+function _assign_container!(m::Model, f::Symbol, v::AbstractVector, level::Int)
+    log = getfield(m, :_log)
+    setfield!(m, f, ModelVector(v, log, level, f))
+    _mark!(log, level, m, f)
+    return v
+end
 
 # =============================================================================
 # Helper functions for Model

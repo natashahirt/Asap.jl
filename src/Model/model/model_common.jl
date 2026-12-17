@@ -111,13 +111,13 @@ end
 # make_ids! - Assign sequential IDs to model components
 # =============================================================================
 
-function make_ids!(nodes::Vector{Node})
+function make_ids!(nodes::AbstractVector{Node})
     for (i, node) in enumerate(nodes)
         node.nodeID = i
     end
 end
 
-function make_ids!(loads::Vector{<:AbstractLoad})
+function make_ids!(loads::AbstractVector{<:AbstractLoad})
     for (i, load) in enumerate(loads)
         load.loadID = i
     end

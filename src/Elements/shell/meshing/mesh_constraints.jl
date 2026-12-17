@@ -673,7 +673,7 @@ the mesh is a level floor.
 A family tiles the *slab*: where the slab has a hole, the family's regions have it too
 (as a region hole), or assertion 3 fails.
 """
-function region_triangles(shells::Vector{ShellTri3}, regions::Vector{ShellRegion})
+function region_triangles(shells::AbstractVector{ShellTri3}, regions::Vector{ShellRegion})
     isempty(shells) && throw(ArgumentError("region_triangles: no shells"))
     xy(n) = (n.position[1], n.position[2])
     tol = _mesh_plan_tol(shells)
@@ -755,7 +755,7 @@ tol), so a footprint the mesh does not conform to is refused, never approximated
 is on the outline within the mesh's snap tolerance (`_GEOM_RTOL` × the mesh's plan
 diagonal, as [`region_triangles`](@ref)). Plan coordinates: the mesh is a level floor.
 """
-function footprint_links(shells::Vector{ShellTri3}, column::Node, outline::Vector{NTuple{2, Float64}};
+function footprint_links(shells::AbstractVector{ShellTri3}, column::Node, outline::Vector{NTuple{2, Float64}};
                          id::Symbol = :footprint)
     name = "footprint_links ($id at $(column.position) m)"
     isempty(shells) && throw(ArgumentError("$name: no shells"))

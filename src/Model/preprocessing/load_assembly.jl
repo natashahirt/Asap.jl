@@ -146,7 +146,7 @@ Add an area load's nodal forces. `shells` (the load's) is stored as
 `Vector{<:ShellElement}`; the barrier makes `area` and `nodes` concrete.
 """
 function _accumulate_shell_pressure!(
-    P::Vector{Float64}, load::AreaLoad, shells::Vector{S}, d1::Float64, d2::Float64, d3::Float64,
+    P::Vector{Float64}, load::AreaLoad, shells::AbstractVector{S}, d1::Float64, d2::Float64, d3::Float64,
 ) where {S}
     @inbounds for shell in shells
         fpn = _shell_pressure_per_node(load.pressure, shell.area, length(shell.nodes))

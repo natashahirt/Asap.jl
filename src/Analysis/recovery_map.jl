@@ -151,7 +151,7 @@ still apply: a chain whose region also borders other triangles off the chain is 
 there. A frame member or spring at an off-cut side node is not refused: the row is then the
 force on the side's shells alone and the caller adds that member's force ([`ShellCut`](@ref)).
 """
-function region_cut(model::Model, shells::Vector{ShellTri3}, regions::Vector{ShellRegion},
+function region_cut(model::Model, shells::AbstractVector{ShellTri3}, regions::Vector{ShellRegion},
                     tri::Dict{Symbol, Vector{Int}}, id::Symbol, edges::AbstractVector{<:Integer};
                     loop::Integer = 1, origin = nothing, axis = nothing)
     hits = findall(r -> r.id === id, regions)
@@ -684,7 +684,7 @@ end
 """`w·f_e` of the `AreaLoad` `load` summed over its shells on the cut's side, at their cut
 nodes. `shells` (the load's) is stored as `Vector{<:ShellElement}`; the barrier makes it
 concrete (as `_accumulate_shell_pressure!`)."""
-function _cut_area_load(load::AreaLoad, shells::Vector{S}, k::Int, model::Model,
+function _cut_area_load(load::AreaLoad, shells::AbstractVector{S}, k::Int, model::Model,
                         cut::ShellCut, fr) where {S}
     ne = length(model.shell_elements)
     s = 0.0
