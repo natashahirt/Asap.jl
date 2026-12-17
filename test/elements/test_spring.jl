@@ -630,7 +630,7 @@ end
     # the scatter map is dropped (spring_assembly) and the next in-place update takes the
     # indexed `S[i, j] +=` fallback. Oracle: S from a full process! of the same model
     # (COO assembly), and the solve on it.
-    sec = ShellSection(0.2, 30e9, 0.2; ρ = 0.0)
+    sec = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)
     corners = [Node([x, y, 0.0], :pinned) for (x, y) in ((0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0))]
     shells = Shell(corners, sec; target_edge_length = 1.0, edge_support_type = :pinned,
                    interior_nodes = [Node([2.0, 1.5, 0.0], :free)])
@@ -646,8 +646,9 @@ end
     add_springs!(m, [Spring(lone, [1e6, 1e6, 1e6, 1e5, 1e5, 1e5])])
     @test m._scatter === nothing                        # the fallback is what runs below
     col.section = Section(0.09, 45e9, 18.75e9, 6.75e-4, 6.75e-4, 1.1e-3, 0.0)
+    sec25 = ShellSection(; t = 0.2, E = 25e9, ν = 0.2, ρ = 0.0)
     for s in shells
-        s.E = 25e9
+        s.section = sec25
     end
     update!(m; values_only = true)
     S_fallback = copy(m.S)

@@ -4,9 +4,15 @@ Shell Buckling Analysis Tests
 
 Validation cases for shell geometric stiffness and buckling analysis.
 
-Reference values from classical plate theory:
-- Timoshenko & Gere, "Theory of Elastic Stability"
-- Cook et al., "Concepts and Applications of FEA" Ch. 14
+Reference values from classical plate theory (A-499):
+- Timoshenko & Gere, "Theory of Elastic Stability", 2nd ed. (1961), Art. 9.2 (simply
+  supported rectangular plate compressed in one direction) and Art. 9.3 (in two
+  directions). Not in the corpus; the closed forms are re-derived here. For a plate
+  simply supported on all edges, w = sin(mπx/a)·sin(nπy/b) satisfies the boundary
+  conditions and D∇⁴w + Nx·w,xx + Ny·w,yy = 0 (compression positive) exactly when
+      Nx·(m/a)² + Ny·(n/b)² = π²D·((m/a)² + (n/b)²)²,
+  so for a = b, m = n = 1: uniaxial (Ny = 0) Ncr = 4π²D/a² (k = 4) and equal biaxial
+  (Nx = Ny = N) Ncr = 2π²D/a²; other (m, n) give larger loads.
 
 Critical buckling load for simply supported rectangular plate:
     Ncr = k · π² · D / b²
@@ -63,8 +69,8 @@ function create_plate_mesh(a::Float64, b::Float64, nx::Int, ny::Int,
             n3 = (j+1) * (nx+1) + i + 1
             n4 = (j+1) * (nx+1) + i + 2
             
-            tri1 = Asap.ShellTri3((nodes[n1], nodes[n2], nodes[n4]), t*u"m", E*u"Pa", ν; ρ = 0.0)
-            tri2 = Asap.ShellTri3((nodes[n1], nodes[n4], nodes[n3]), t*u"m", E*u"Pa", ν; ρ = 0.0)
+            tri1 = Asap.ShellTri3((nodes[n1], nodes[n2], nodes[n4]), ShellSection(; t = t, E = E, ν = ν, ρ = 0.0))
+            tri2 = Asap.ShellTri3((nodes[n1], nodes[n4], nodes[n3]), ShellSection(; t = t, E = E, ν = ν, ρ = 0.0))
             push!(elements, tri1, tri2)
         end
     end
@@ -181,7 +187,7 @@ Test Suites
             node.globalID = collect((idx-1)*6+1 : idx*6)
         end
         
-        elem = Asap.ShellTri3((n1, n2, n3), t*u"m", E*u"Pa", ν; ρ = 0.0)
+        elem = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = t, E = E, ν = ν, ρ = 0.0))
         Asap.process!(elem)
         
         # Test with biaxial compression
@@ -232,7 +238,7 @@ Test Suites
             node.globalID = collect((idx-1)*6+1 : idx*6)
         end
         
-        elem = Asap.ShellTri3((n1, n2, n3), t*u"m", E*u"Pa", ν; ρ = 0.0)
+        elem = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = t, E = E, ν = ν, ρ = 0.0))
         Asap.process!(elem)
         
         σ1 = [-1000.0, -500.0, 100.0]
@@ -258,7 +264,7 @@ Test Suites
             node.globalID = collect((idx-1)*6+1 : idx*6)
         end
         
-        elem = Asap.ShellTri3((n1, n2, n3), t*u"m", E*u"Pa", ν; ρ = 0.0)
+        elem = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = t, E = E, ν = ν, ρ = 0.0))
         Asap.process!(elem)
         
         σ_comp = [-1000.0, -1000.0, 0.0]  # Compression
@@ -277,6 +283,42 @@ Test Suites
         @test all(eig_tens .> -tol)  # All eigenvalues ≥ 0 for tension
         @test count(eig_tens .> tol) >= 2  # At least 2 significant positive eigenvalues
     end
+end
+
+@testset "prescribed membrane forces are read in the material frame (A-497)" begin
+    # A tilted triangle with a material axis, listed both ways round. (a) The global Kg of
+    # a prescribed material-frame N is the same for both listings (node blocks permuted).
+    # (b) Round trip, exact: Kg from the solved state (element-axis kernel, no frame)
+    # equals Kg from that state read out in the material frame (ShellInternalForces) and
+    # prescribed back. (c) The frame matters: the same numbers in element axes differ.
+    P = ([0.1, -0.2, 0.3], [2.1, 0.2, 0.5], [0.9, 1.5, -0.4])
+    sec = ShellSection(; t = 0.01, E = 200e9, ν = 0.3, ρ = 0.0)
+    kw = (; material_axis = (0.6, 0.8, 0.1), reference_normal = (0.0, 0.0, 1.0))
+    function tri(order)
+        nd = [Asap.Node(P[i], i == 3 ? :free : :fixed) for i in order]   # a model needs supports
+        for (k, n) in enumerate(nd); n.globalID = collect((6k - 5):6k); end
+        el = Asap.ShellTri3(Tuple(nd), sec; kw...)
+        Asap.process!(el)
+        return el
+    end
+    N = [-1.3e3, 4.0e2, -7.0e2]
+    eA, eB = tri((1, 2, 3)), tri((1, 3, 2))
+    KA, KB = Asap.geometric_stiffness(eA, N), Asap.geometric_stiffness(eB, N)
+    perm = vcat(1:6, 13:18, 7:12)                 # B's node order (1, 3, 2) in A's blocks
+    @test norm(KB - KA[perm, perm]) <= 1e-12 * norm(KA)
+    # (b) a displacement state of A's one-element model
+    mdl = Model(collect(eA.nodes), [eA], Asap.AbstractLoad[])
+    Asap.process!(mdl)
+    u = zeros(mdl.nDOFs)
+    v = [1e-4, -2e-4, 3e-5, 1e-3, -2e-3, 5e-4, -3e-4, 1e-4, 2e-5, 2e-3, 1e-3, -1e-3, 2e-4, 3e-4, -1e-5, -1e-3, 5e-4, 2e-3]
+    for (k, nd) in enumerate(eA.nodes); u[nd.globalID] = v[(6k - 5):6k]; end
+    mdl.u = u
+    Ks = Asap.geometric_stiffness(eA, mdl)
+    s = ShellInternalForces(eA, u)
+    @test norm(Asap.geometric_stiffness(eA, [s.Nxx, s.Nyy, s.Nxy]) - Ks) <= 1e-12 * norm(Ks)
+    # (c) element-axis numbers taken as material-frame input give a different Kg
+    r = eA.Br * u[vcat((nd.globalID for nd in eA.nodes)...)]
+    @test norm(Asap.geometric_stiffness(eA, r[1:3]) - Ks) > 1e-2 * norm(Ks)
 end
 
 @testset "Simply Supported Plate Buckling - Prescribed Stress" begin
@@ -316,24 +358,18 @@ end
             # Solve buckling with prescribed stress
             result = Asap.solve_buckling!(model, σ_unit; n=4)
             
-            if result.n_modes > 0
-                λ = result.load_factors[1]
-                Ncr_computed = λ * abs(σ_unit[1])
-                accuracy = Ncr_computed / Ncr_analytical * 100
-                push!(results, accuracy)
-                @info "  Mesh $(n)×$(n): Ncr = $(round(Ncr_computed, sigdigits=4)), accuracy = $(round(accuracy, digits=1))%"
-            else
-                push!(results, 0.0)
-                @warn "  Mesh $(n)×$(n): No valid buckling modes found"
-            end
+            @test result.n_modes == 4
+            push!(results, result.load_factors[1] * abs(σ_unit[1]) / Ncr_analytical)
+            @info "  Mesh $(n)×$(n): Ncr / analytical = $(round(results[end], sigdigits=5))"
         end
-        
-        # At least the finest mesh should give reasonable results
-        @test length(results) > 0
-        if results[end] > 0
-            @test results[end] > 70.0  # Within 30% of analytical
-            @test results[end] < 140.0
-        end
+
+        # A-499. The prescribed Nx is along global X on every triangle (material frame,
+        # A-497), so the mesh converges to the closed form. Measured 16 Dec 2026: 1.111,
+        # 1.022, 1.0075 (4, 8, 12) and 1.0025 at 16, from above. Windows (ENGINEERING
+        # JUDGMENT, the element is not strictly conforming, so the 0.995 floor leaves
+        # room below): 12×12 within [0.995, 1.015]; the error falls monotonically.
+        @test 0.995 <= results[end] <= 1.015
+        @test abs(results[1] - 1) > abs(results[2] - 1) > abs(results[3] - 1)
     end
     
     @testset "Square Plate - Biaxial Compression" begin
@@ -361,18 +397,11 @@ end
         
         result = Asap.solve_buckling!(model, σ_unit; n=4)
         
-        if result.n_modes > 0
-            λ = result.load_factors[1]
-            Ncr_computed = λ * abs(σ_unit[1])  # Both components are equal
-            accuracy = Ncr_computed / Ncr_analytical * 100
-            @info "  Mesh $(n)×$(n): Ncr = $(round(Ncr_computed, sigdigits=4)), accuracy = $(round(accuracy, digits=1))%"
-            
-            @test accuracy > 70.0
-            @test accuracy < 140.0
-        else
-            @warn "  No valid buckling modes found"
-            @test false  # Fail the test
-        end
+        @test result.n_modes == 4
+        ratio = result.load_factors[1] * abs(σ_unit[1]) / Ncr_analytical  # both components equal
+        @info "  Mesh $(n)×$(n): Ncr / analytical = $(round(ratio, sigdigits=5))"
+        # A-499: measured 1.0221 at 8×8 (16 Dec 2026); window [0.995, 1.03]
+        @test 0.995 <= ratio <= 1.03
     end
     
     @testset "Biaxial vs Uniaxial Ratio" begin
@@ -405,22 +434,13 @@ end
         σ_bi = [-1.0, -1.0, 0.0]
         result_bi = Asap.solve_buckling!(model2, σ_bi; n=2)
         
-        if result_uni.n_modes > 0 && result_bi.n_modes > 0
-            λ_uni = result_uni.load_factors[1]
-            λ_bi = result_bi.load_factors[1]
-            
-            # For biaxial, the effective load is 2× (since both directions contribute)
-            # so the ratio of λ values should be around 2.0
-            ratio = λ_uni / λ_bi
-            
-            @info "Uniaxial λ = $(round(λ_uni, sigdigits=3)), Biaxial λ = $(round(λ_bi, sigdigits=3))"
-            @info "Ratio λ_uni/λ_bi = $(round(ratio, digits=2)) (expected ~2.0)"
-            
-            @test ratio > 1.5  # Should be around 2
-            @test ratio < 2.5
-        else
-            @warn "Could not compute ratio - missing modes"
-        end
+        @test result_uni.n_modes == 2 && result_bi.n_modes == 2
+        # Closed forms: 4π²D/a² over 2π²D/a² = 2 exactly. On one mesh the discretization
+        # error of the two (1, 1) modes nearly cancels: measured 1.9999976 at 8×8
+        # (16 Dec 2026); window |ratio − 2| ≤ 1e-4 (ENGINEERING JUDGMENT).
+        ratio = result_uni.load_factors[1] / result_bi.load_factors[1]
+        @info "Ratio λ_uni/λ_bi = $(round(ratio, sigdigits=8)) (closed form 2)"
+        @test abs(ratio - 2) <= 1e-4
     end
 end
 
@@ -441,7 +461,8 @@ end
     σ_unit = [-1.0, 0.0, 0.0]
     result = Asap.solve_buckling!(model, σ_unit; n=4)
     
-    if result.n_modes >= 1
+    @test result.n_modes == 4
+    begin
         # Mode shapes should be normalized
         for i in 1:result.n_modes
             mode = result.mode_shapes[:, i]
@@ -462,7 +483,8 @@ end
             abs(x - a/2) < center_tol && abs(y - a/2) < center_tol
         end, nodes)
         
-        if !isempty(center_nodes)
+        @test !isempty(center_nodes)
+        begin
             w_center_max = maximum(abs.(w_disps[center_nodes]))
             w_global_max = maximum(abs.(w_disps))
             
@@ -473,8 +495,6 @@ end
         
         @info "Found $(result.n_modes) buckling modes"
         @info "Load factors: $(round.(result.load_factors, sigdigits=4))"
-    else
-        @warn "No buckling modes found"
     end
 end
 

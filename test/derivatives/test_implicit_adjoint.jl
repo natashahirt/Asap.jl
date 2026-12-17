@@ -40,7 +40,16 @@ Tolerances (ENGINEERING JUDGMENT, not from a code):
       base     1.5e-9  1.0e-8  1.2e-8  3.4e-8  7.0e-8   (A-44 base ce4c259)
       branch   3.0e-9  6.8e-9  9.9e-9  6.1e-8  2.7e-7   (MITC3+ ShellTri3)
   The error falls as the step grows all the way to ×100, i.e. round-off dominates there
-  and truncation is still below it. The other seven columns stay at the shared step:
+  and truncation is still below it.
+- Exception, Ay of the beams (parameter 6): step h = 1e-2·p (`_AJ_FD_STEP_AY`). At the
+  shared step the pair is round-off limited too, close to the criterion on both trees:
+  measured ‖R(h) − R(h/2)‖/‖R‖ against the step (× 1e-3·p), 16 Dec 2026:
+      step ×   1       3       10      30      100
+      958e73b  7.7e-8  2.6e-8  1.0e-8  1.4e-7  1.8e-5
+      section  1.1e-7  7.2e-9  7.5e-9  1.4e-7  1.8e-5   (ShellSection: element K moves by
+                                                        an ulp, so the round-off floor shifts)
+  ×10 is the minimum on both (round-off below, truncation above). The other six columns
+  stay at the shared step:
   at ×10, parameter 4 (z_centre) is truncation-limited (pair 3.4e-5 base, 4.6e-5 branch).
 =#
 
@@ -56,6 +65,7 @@ const _AJ_FD_RTOL = 1e-6
 const _AJ_FD_CONV_RTOL = 1e-7
 const _AJ_FD_STEP = 1e-3
 const _AJ_FD_STEP_G = 1e-1   # parameter 7 only (round-off limited at 1e-3; see above)
+const _AJ_FD_STEP_AY = 1e-2  # parameter 6 only (round-off limited at 1e-3; see above)
 # (Ecol, Ix_beam1, t, z_centre, y_corner2, Ay_beams, Gcol, Eslab)
 const _AJ_P0 = (200e9, 8e-5, 0.15, 3.2, 0.53, 0.004, 80e9, 30e9)
 
@@ -80,8 +90,8 @@ function _aj_model(p)
     shells = ShellTri3[]
     for i in 1:2, j in 1:2
         a, b, c, d = top[i, j], top[i + 1, j], top[i + 1, j + 1], top[i, j + 1]
-        push!(shells, ShellTri3((a, b, c), t * u"m", Es * u"Pa", 0.2; ρ = 0.0))
-        push!(shells, ShellTri3((a, c, d), t * u"m", Es * u"Pa", 0.2; ρ = 0.0))
+        push!(shells, ShellTri3((a, b, c), ShellSection(; t = t, E = Es, ν = 0.2, ρ = 0.0)))
+        push!(shells, ShellTri3((a, c, d), ShellSection(; t = t, E = Es, ν = 0.2, ρ = 0.0)))
     end
     loads = Asap.AbstractLoad[
         NodeForce(top[2, 2], [0.0u"N", 0.0u"N", -2e4u"N"]),
@@ -97,12 +107,12 @@ end
 function _aj_seeds(h)
     return [ParameterSeed(frames = [c => (; E = 1.0) for c in h.cols]),
             ParameterSeed(frames = [h.beams[1] => (; Ix = 1.0)]),
-            ParameterSeed(shells = [s => (; thickness = 1.0) for s in h.shells]),
+            ParameterSeed(shells = [s => iso_seed(s.section; dt = 1.0) for s in h.shells]),
             ParameterSeed(nodes = [h.top[2, 2] => (0.0, 0.0, 1.0)]),
             ParameterSeed(nodes = [h.top[3, 1] => (0.0, 1.0, 0.0)]),
             ParameterSeed(frames = [b => (; Ay = 1.0) for b in h.beams]),
             ParameterSeed(frames = [c => (; G = 1.0) for c in h.cols]),
-            ParameterSeed(shells = [s => (; E = 1.0) for s in h.shells])]
+            ParameterSeed(shells = [s => iso_seed(s.section; dE = 1.0, E = _AJ_P0[8]) for s in h.shells])]
 end
 
 @testset "Adjoint sensitivities dJ/dp" begin
@@ -133,7 +143,7 @@ end
         D(j, h) = (u_at(j, _AJ_P0[j] + h) .- u_at(j, _AJ_P0[j] - h)) ./ (2h)
         R(j, h) = (4 .* D(j, h / 2) .- D(j, h)) ./ 3
         for j in 1:8
-            h = (j == 7 ? _AJ_FD_STEP_G : _AJ_FD_STEP) * abs(_AJ_P0[j])
+            h = (j == 7 ? _AJ_FD_STEP_G : j == 6 ? _AJ_FD_STEP_AY : _AJ_FD_STEP) * abs(_AJ_P0[j])
             r1 = R(j, h); r2 = R(j, h / 2)
             @test isapprox(r1, r2; rtol = _AJ_FD_CONV_RTOL)          # converged reference
             @test isapprox(du[:, j], r2; rtol = _AJ_FD_RTOL)

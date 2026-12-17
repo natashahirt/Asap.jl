@@ -81,6 +81,21 @@ the reordered operation named in the commit.
   `trib` gone; `MIN_LEAVES` 7934 → 5089 (margin 12 kept); the `trib/frame_forces`
   TOLERANCES rule goes with its block. The step4 `ShellPatch` polygons are plain vertex
   loops now, with the same values.
+  The stiffness-form `ShellSection` (16 Dec 2026, against 958e73b) deletes the ply
+  recovery and the composite element: 44 `ply_stresses` leaves go, the composite shells
+  gain the 24 `ShellTri3` keys, and every value change is round-off (element K within
+  5.4e-16, amplified by the solve's conditioning), listed with the measurement in
+  `named_changes_958e73b_to_shellsection.txt`; 4953 leaves, `MIN_LEAVES` 4941.
+  Material orientation (16 Dec 2026, against a1ac250): the composite laminate's ply
+  angles run from `material_axis` = X instead of each element's edge 1→2; 21 composite
+  leaves change by design, listed in `named_changes_a1ac250_to_orientation.txt`.
+  A-497 (16 Dec 2026, against a1ac250): shell resultant outputs are in each element's
+  material frame and prescribed membrane states are read in it; 291 shell and mixed
+  leaves change by design (frame invariants unchanged), listed in
+  `named_changes_a1ac250_to_a497.txt`.
+  A-705/A-706 (16 Dec 2026, against a1ac250): a coupled section's drilling penalty is weighted from
+  D* = D − B·A⁻¹·B and tied at the section centroid; only the composite model moves (2 new leaves, 4e-4 on results):
+  `named_changes_a1ac250_to_a706.txt`.
 - `LEAF_COUNTS` is the exact number of leaves expected in each top-level block;
   `compare.jl` requires it on both sides and names the block that differs (a dropped
   block, however small, fails). Regenerate it only when coverage changes on purpose.

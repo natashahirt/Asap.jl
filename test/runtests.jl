@@ -30,7 +30,9 @@ include("test_helpers.jl")
         include("elements/shell/test_shell_tri3.jl")
         include("elements/shell/test_mitc3plus_kernels.jl")
         include("elements/shell/test_shelltri3_mitc3plus.jl")
-        include("elements/shell/test_composite_shell.jl")
+        include("elements/shell/test_shell_section.jl")           # stiffness-form section (16 Dec 2026)
+        include("elements/shell/test_coverage.jl")                # exact triangle ∩ polygon / disc areas
+        include("elements/shell/test_material_orientation.jl")    # material_axis / reference_normal (16 Dec 2026)
         include("elements/shell/test_composite_mitc3plus.jl")
         include("elements/shell/test_shell_recovery_mitc3plus.jl")
         include("elements/shell/test_shell_resultant_signs.jl")      # C-4
@@ -115,6 +117,7 @@ include("test_helpers.jl")
         include("derivatives/test_load_kernels.jl")
         include("derivatives/test_load_sensitivities.jl")
         include("derivatives/test_floor_tangent.jl")
+        include("derivatives/test_shell_section_seed_fd.jl")    # t / E seeds + self-weight load seed vs FD
         include("derivatives/test_forwarddiff.jl")
         include("derivatives/test_eigen_sensitivities.jl")
         include("derivatives/test_pdelta_sensitivities.jl")

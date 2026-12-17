@@ -41,8 +41,8 @@ function _ft_floor(; Lx = 3.0, t = 0.2, α = 1.0, y22 = 1.0, z = 0.0, scaled = f
     shells = ShellTri3[]
     for i in 1:nx, j in 1:ny
         a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
-        push!(shells, ShellTri3((a, b, c), t * u"m", 30e9u"Pa", 0.2; membrane_only = true, ρ = 0.0))
-        push!(shells, ShellTri3((a, c, d), t * u"m", 30e9u"Pa", 0.2; membrane_only = true, ρ = 0.0))
+        push!(shells, ShellTri3((a, b, c), ShellSection(; t = t, E = 30e9, ν = 0.2, ρ = 0.0); membrane_only = true))
+        push!(shells, ShellTri3((a, c, d), ShellSection(; t = t, E = 30e9, ν = 0.2, ρ = 0.0); membrane_only = true))
     end
     retained = [grid[1, 1], grid[nx + 1, 1], grid[nx + 1, ny + 1], grid[1, ny + 1]]
     fc = scaled ? scaled_floor_stiffness(shells, retained, α) : condense_floor(shells, retained; factor = α)
@@ -54,7 +54,7 @@ _ft_fd(f, p; rel = _FT_FD_STEP) = (h = rel * abs(p); (f(p + h) .- f(p - h)) ./ (
 @testset "condense_floor derivative dS/dp" begin
     α0, t0 = 2.0, 0.2
     fc, shells, grid = _ft_floor(α = α0)
-    seeds = [ParameterSeed(shells = [s => (; thickness = 1.0) for s in shells]),       # t
+    seeds = [ParameterSeed(shells = [s => iso_seed(s.section; dt = 1.0) for s in shells]),       # t
              ParameterSeed(factor = 1.0),                                              # α
              ParameterSeed(nodes = [grid[i, j] => ((i - 1) / 3, 0.0, 0.0)
                                     for i in 1:4, j in 1:3]),                          # Lx
@@ -84,7 +84,7 @@ _ft_fd(f, p; rel = _FT_FD_STEP) = (h = rel * abs(p); (f(p + h) .- f(p - h)) ./ (
         αs = 0.35
         fcs, shs, gs = _ft_floor(α = αs, scaled = true)
         @test fcs.factor == αs && fcs.F_factor == 1.0                                  # really a scaled fc
-        sds = [ParameterSeed(shells = [s => (; thickness = 1.0) for s in shs]),
+        sds = [ParameterSeed(shells = [s => iso_seed(s.section; dt = 1.0) for s in shs]),
                ParameterSeed(factor = 1.0),
                ParameterSeed(nodes = [gs[i, j] => ((i - 1) / 3, 0.0, 0.0) for i in 1:4, j in 1:3]),
                ParameterSeed(nodes = [gs[2, 2] => (0.0, 1.0, 0.0)])]
@@ -92,7 +92,7 @@ _ft_fd(f, p; rel = _FT_FD_STEP) = (h = rel * abs(p); (f(p + h) .- f(p - h)) ./ (
         @test isapprox(dSs[1], fcs.S ./ t0; rtol = _FT_CF_RTOL)
         @test isapprox(dSs[2], _ft_floor(α = 1.0)[1].S; rtol = _FT_CF_RTOL)
         fcd, shd, gd = _ft_floor(α = αs)                                               # direct condensation at α
-        sdd = [ParameterSeed(shells = [s => (; thickness = 1.0) for s in shd]),
+        sdd = [ParameterSeed(shells = [s => iso_seed(s.section; dt = 1.0) for s in shd]),
                ParameterSeed(factor = 1.0),
                ParameterSeed(nodes = [gd[i, j] => ((i - 1) / 3, 0.0, 0.0) for i in 1:4, j in 1:3]),
                ParameterSeed(nodes = [gd[2, 2] => (0.0, 1.0, 0.0)])]
@@ -118,7 +118,7 @@ _ft_fd(f, p; rel = _FT_FD_STEP) = (h = rel * abs(p); (f(p + h) .- f(p - h)) ./ (
         @test condense_floor_tangent(fct, sht, [ParameterSeed(factor = 1.0)])[1] isa Matrix{Float64}
         # A seed on an element outside the floor; a frame seed.
         other = _ft_floor()[2]
-        @test_throws ArgumentError condense_floor_tangent(fc, shells, [ParameterSeed(shells = [other[1] => (; E = 1.0)])])
+        @test_throws ArgumentError condense_floor_tangent(fc, shells, [ParameterSeed(shells = [other[1] => iso_seed(other[1].section; dE = 1.0, E = 30e9)])])
         n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :free); n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
         el = Element(n1, n2, Section(0.01u"m^2", 2e11u"Pa", 8e10u"Pa", 1e-5u"m^4", 1e-5u"m^4", 1e-5u"m^4", 7850.0u"kg/m^3"))
         @test_throws ArgumentError condense_floor_tangent(fc, shells, [ParameterSeed(frames = [el => (; E = 1.0)])])
@@ -137,7 +137,7 @@ end
 @testset "condense_floor_adjoint" begin
     for scaled in (false, true)
         fc, shells, grid = _ft_floor(α = 0.35, scaled = scaled)
-        seeds = [ParameterSeed(shells = [s => (; thickness = 1.0, E = 1e9) for s in shells[1:5]]),
+        seeds = [ParameterSeed(shells = [s => iso_seed(s.section; dt = 1.0, dE = 1e9, E = 30e9) for s in shells[1:5]]),
                  ParameterSeed(factor = 1.0),
                  ParameterSeed(nodes = [grid[i, j] => ((i - 1) / 3, 0.0, 0.0) for i in 1:4, j in 1:3]),
                  ParameterSeed(nodes = [grid[2, 2] => (0.3, 1.0, 0.0)], factor = 0.5)]

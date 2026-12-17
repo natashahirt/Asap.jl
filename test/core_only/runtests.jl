@@ -33,7 +33,7 @@ _loaded(name) = any(k -> k.name == name, keys(Base.loaded_modules))
         @test n1.reaction[3] ≈ P rtol = 1e-12
     end
 
-    sec = ShellSection(0.2, 30e9, 0.2; ρ = 2400.0)
+    sec = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 2400.0)
 
     @testset "plain-coordinate shell mesh and solve" begin
         # Shell(corners, ...): a 6 × 4 m slab pinned on its corners, uniform pressure,
@@ -41,7 +41,7 @@ _loaded(name) = any(k -> k.name == name, keys(Base.loaded_modules))
         q = 5.0e3
         corners = (Node([0.0, 0.0, 0.0], :pinned), Node([6.0, 0.0, 0.0], :pinned),
                    Node([6.0, 4.0, 0.0], :pinned), Node([0.0, 4.0, 0.0], :pinned))
-        stiff = ShellSection(0.4, 30e9, 0.2; ρ = 2400.0, name = :stiff)
+        stiff = ShellSection(; t = 0.4, E = 30e9, ν = 0.2, ρ = 2400.0)
         patch = ShellPatch([(2.75, 1.75), (3.25, 1.75), (3.25, 2.25), (2.75, 2.25)], stiff; id = :col)
         @test patch.center == (3.0, 2.0)
         slab = Shell(corners, sec; edge_support_type = :pinned, target_edge_length = 0.5, interior_patches = [patch])
@@ -49,11 +49,11 @@ _loaded(name) = any(k -> k.name == name, keys(Base.loaded_modules))
         solve!(model)
         Rz = sum(n.reaction[3] for n in get_nodes(slab))
         @test Rz ≈ q * 24.0 rtol = 1e-9
-        @test any(s -> s.thickness == 0.4, slab)   # the patch section is used
+        @test any(s -> s.section.t == 0.4, slab)   # the patch section is used
     end
 
     @testset "ShellPatch centroid from plain vertices" begin
-        stiff = ShellSection(0.4, 30e9, 0.2; ρ = 0.0)
+        stiff = ShellSection(; t = 0.4, E = 30e9, ν = 0.2, ρ = 0.0)
         # trapezoid: rectangle 1 × 0.8 at (1.5, 1.4) plus a triangle of area 0.08 at
         # (6.2/3, 4.6/3); area 0.88, so the centroid is (4.096, 3.728) / 2.64
         trap = [(1.0, 1.0), (2.0, 1.0), (2.2, 1.8), (1.0, 1.8)]

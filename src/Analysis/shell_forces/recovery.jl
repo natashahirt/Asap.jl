@@ -2,9 +2,15 @@
     _shell_dofs!(u_e, elem, u_global) -> u_e
 
 The 18 global DOFs of `elem` (its nodes' `globalID`, node by node) gathered from
-`u_global` into `u_e`.
+`u_global` into `u_e`. Refuses, naming the element, when a node has no 6 DOF numbers inside
+`u_global` (an element whose nodes are not in the processed model that gave `u_global`,
+A-705): checked once per node before the unchecked gather.
 """
 @inline function _shell_dofs!(u_e::Vector{Float64}, elem::ShellElement, u_global::AbstractVector{Float64})
+    for node in elem.nodes
+        g = node.globalID
+        (length(g) == 6 && checkbounds(Bool, u_global, g)) || _throw_shell_dofs(elem, length(u_global))
+    end
     @inbounds for (i, node) in enumerate(elem.nodes)
         off = (i - 1) * 6
         for j in 1:6
@@ -14,19 +20,30 @@ The 18 global DOFs of `elem` (its nodes' `globalID`, node by node) gathered from
     return u_e
 end
 
+@noinline _throw_shell_dofs(elem, n) = throw(ArgumentError(
+    "$(nameof(typeof(elem))) (id :$(elem.id), nodes at $(join(_fmt_xyz.(elem.nodes), ", "))): " *
+    "its nodes have no DOF numbers inside the displacement vector (length $n). Recover " *
+    "resultants only for an element of the processed model that gave the displacements."))
+
 """
     _shell_resultants!(out, elem::ShellTri3, u_e) -> out
 
 The shell-resultant kernel: the centroid resultants of `elem`,
-`out = [Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz]` (N/m, N·m/m, N/m, local axes), for the
-18-vector `u_e` of the element's global DOFs (m, rad; [`_shell_dofs!`](@ref)):
-`out = elem.Br·u_e`. `Br` is built with the element's stiffness, from the same matrices
+`out = [Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz]` (N/m, N·m/m, N/m, the element's material
+frame, [`ShellInternalForces`](@ref)), for the 18-vector `u_e` of the element's global
+DOFs (m, rad; [`_shell_dofs!`](@ref)): `out = Tr·elem.Br·u_e`, `elem.Br` the element-axis
+map and Tr = `_resultant_rotation` of `_material_frame` (throws, naming the element, where
+the frame is undefined). `Br` is built with the element's stiffness, from the same matrices
 (`global_K!`, [`_shell_local_K`](@ref)), so the resultants belong to the stiffness the
 model was solved with; a section edited after the last `process!`/`update!` reaches
 neither. Linear in `u_e`, no load term.
 """
-_shell_resultants!(out::AbstractVector{Float64}, elem::ShellTri3, u_e::AbstractVector{Float64}) =
+function _shell_resultants!(out::AbstractVector{Float64}, elem::ShellTri3, u_e::AbstractVector{Float64})
     mul!(out, elem.Br, u_e)
+    c, s, σ = _material_frame(elem, _stored_axes(elem)...)
+    out .= _resultant_rotation(c, s, σ) * SVector{8, Float64}(out)
+    return out
+end
 
 """
     ShellInternalForces(elem::ShellTri3, u_global[, ws::ShellForcesWorkspace])
@@ -48,13 +65,13 @@ println("Mx = \$(sif.Mxx) N·m/m")
 function ShellInternalForces(elem::ShellTri3, u_global::Vector{Float64},
                              ws::ShellForcesWorkspace = ShellForcesWorkspace())
     r = _shell_resultants!(ws.r, elem, _shell_dofs!(ws.u_elem, elem, u_global))
-    return ShellInternalForces(elem, r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], nothing)
+    return ShellInternalForces(elem, r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8])
 end
 
 """
     bending_moments!(M, elem::ShellTri3, u_global[, ws::ShellForcesWorkspace]) -> M
 
-Bending moments `[Mxx, Myy, Mxy]` (N·m/m, local axes) at the centroid of `elem`,
+Bending moments `[Mxx, Myy, Mxy]` (N·m/m, material frame) at the centroid of `elem`,
 written into the 3-vector `M`: rows 4–6 of the shell-resultant kernel
 [`_shell_resultants!`](@ref). Pass a workspace to avoid allocating one per call.
 """
@@ -68,38 +85,18 @@ end
 """
     bending_moments(elem::ShellTri3, u_global::Vector{Float64}) -> Vector{Float64}
 
-Bending moments `[Mxx, Myy, Mxy]` in local coordinates ([`bending_moments!`](@ref)).
+Bending moments `[Mxx, Myy, Mxy]` in the material frame ([`bending_moments!`](@ref)).
 """
 bending_moments(elem::ShellTri3, u_global::Vector{Float64}) = bending_moments!(zeros(3), elem, u_global)
 
 """
-    ShellInternalForces(elem::CompositeShellTri3, u_global[, ws::ShellForcesWorkspace])
+    membrane_forces(elem::ShellTri3, u_global::Vector{Float64}) -> Vector{Float64}
 
-Centroid resultants of a laminate element (design note docs/mitc3plus_plan.md §4.3, §6):
-N = Aε₀ + Bκ, M = Bε₀ + Dκ (`laminate_stiffnesses`; ε₀ and κ the constant CST strains and
-corner curvature, the bubble dropping out at the barycentre), and Q = H·γ_c
-(`_condensed_shear!` on the MITC3+ kernel) with the laminate's D and H
-(`laminate_transverse_shear_stiffness`), as its stiffness uses them. Also the ply
-stresses at the middle of each ply (`ply_stresses`). N and M are about the laminate
-reference surface (`Laminate.offset`); H, and so Q, do not depend on the offset.
+Membrane forces `[Nxx, Nyy, Nxy]` (N/m, material frame) at the centroid of `elem`: rows 1–3
+of the shell-resultant kernel [`_shell_resultants!`](@ref), N = A·ε₀ + B·κ.
 """
-function ShellInternalForces(elem::CompositeShellTri3, u_global::Vector{Float64},
-                             ws::ShellForcesWorkspace = ShellForcesWorkspace())
-    mul!(ws.u_local, elem.R, _shell_dofs!(ws.u_elem, elem, u_global))
-    _compute_gradN_Ae!(ws.gradN_e, elem.ecoords_e)
-    mul!(ws.ε, _Bmmat!(ws.Bm, ws.gradN_e), ws.u_local)
-    mul!(ws.κ, _Bbmat!(ws.Bb, ws.gradN_e), ws.u_local)
-    A, B, D = laminate_stiffnesses(elem.laminate)
-    N = A * ws.ε + B * ws.κ
-    M = B * ws.ε + D * ws.κ
-    K = fill!(ws.K20, 0.0)
-    _add_mitc3plus_bending_shear!(K, ws.Bb, ws.DBb, ws.Bc, ws.DBc, ws.Bĉ, ws.gradN_e, elem.ecoords_e,
-                                  elem.area, D, laminate_transverse_shear_stiffness(elem.laminate),
-                                  MITC3PLUS_D)
-    Q = mul!(view(ws.r, 7:8), _condensed_shear!(ws.Q, K, ws.DBc), ws.u_local)
-    plies = [ply_stresses(elem, u_global, i; z_position = :middle) for i in eachindex(elem.laminate.plies)]
-    return ShellInternalForces(elem, N[1], N[2], N[3], M[1], M[2], M[3], Q[1], Q[2], plies)
-end
+membrane_forces(elem::ShellTri3, u_global::Vector{Float64}) =
+    _shell_resultants!(zeros(8), elem, _shell_dofs!(zeros(18), elem, u_global))[1:3]
 
 """
     ShellInternalForces(model::Model)

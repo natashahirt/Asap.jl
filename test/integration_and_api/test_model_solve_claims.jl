@@ -41,11 +41,11 @@ function _a_frame(; perm_nodes = nothing, perm_frames = nothing, perm_shells = n
         if (i, j) == (2, 1)
             o = Node([4.0i - 2.0, 3.5j - 1.75, h], :free, :centre)
             for (p, q) in ((a, b), (b, c), (c, d), (d, a))
-                push!(shells, ShellTri3((p, q, o), 0.18, 30e9, 0.2; ρ = 0.0))
+                push!(shells, ShellTri3((p, q, o), ShellSection(; t = 0.18, E = 30e9, ν = 0.2, ρ = 0.0)))
             end
         else
-            push!(shells, ShellTri3((a, b, c), 0.18, 30e9, 0.2; ρ = 0.0),
-                  ShellTri3((a, c, d), 0.18, 30e9, 0.2; ρ = 0.0))
+            push!(shells, ShellTri3((a, b, c), ShellSection(; t = 0.18, E = 30e9, ν = 0.2, ρ = 0.0)),
+                  ShellTri3((a, c, d), ShellSection(; t = 0.18, E = 30e9, ν = 0.2, ρ = 0.0)))
         end
     end
     loads = Asap.AbstractLoad[]
@@ -133,8 +133,8 @@ function _a_plate(n)
     sh = ShellTri3[]
     for i in 1:n, j in 1:n
         a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
-        push!(sh, ShellTri3((a, b, c), 0.2, 30e9, 0.2; ρ = 0.0),
-              ShellTri3((a, c, d), 0.2, 30e9, 0.2; ρ = 0.0))
+        push!(sh, ShellTri3((a, b, c), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)),
+              ShellTri3((a, c, d), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)))
     end
     m = Model(vec(grid), sh, Asap.AbstractLoad[NodeForce(grid[n ÷ 2, n ÷ 2], [1e2, 0.0, -1e3])])
     add_springs!(m, [Spring(grid[n ÷ 2 + 1, n + 1], [0.0, 0.0, 1e6, 0.0, 0.0, 0.0])])
@@ -324,8 +324,8 @@ end
         n1 = Node([0.0, 0.0, 0.0], :pinned, :p1); n2 = Node([4.0, 0.0, 0.0], :pinned, :p2)
         n3 = Node([4.0, 3.0, 0.0], :pinned, :p3); n4 = Node([0.0, 3.0, 0.0], :pinned, :p4)
         beam = Element(n1, n2, sec)
-        slab = ShellTri3[ShellTri3((n1, n2, n3), 0.2, 30e9, 0.2; ρ = 0.0),
-                         ShellTri3((n1, n3, n4), 0.2, 30e9, 0.2; ρ = 0.0)]
+        slab = ShellTri3[ShellTri3((n1, n2, n3), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)),
+                         ShellTri3((n1, n3, n4), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0))]
         m = Model([n1, n2, n3, n4], Element[beam], slab, Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, 0.0])])
         process!(m)
         @test issuccess(factor_stiffness(m).factor)

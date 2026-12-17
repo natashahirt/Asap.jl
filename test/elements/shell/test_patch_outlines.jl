@@ -22,8 +22,8 @@ _tri_area(s) = (p = [nd.position for nd in s.nodes];
 _tagged_area(shells, id) = sum((_tri_area(s) for s in shells if s.id == id); init = 0.0)
 
 @testset "Shell patch outlines are mesh edges" begin
-    sec = ShellSection(0.2u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
-    stiff = ShellSection(0.2u"m", 3000u"GPa", 0.2; ρ = 0.0u"kg/m^3")
+    sec = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)
+    stiff = ShellSection(; t = 0.2, E = 3000e9, ν = 0.2, ρ = 0.0)
     corners() = (Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned),
                  Node([6.1u"m", 0.0u"m", 0.0u"m"], :pinned),
                  Node([6.1u"m", 4.9u"m", 0.0u"m"], :pinned),

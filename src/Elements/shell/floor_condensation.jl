@@ -35,8 +35,7 @@ e2 = n × e1.
 
 The element membrane stiffness is the one `local_K` assembles for each element
 type — the constant-strain triangle K_m = A_e · B_mᵀ A B_m on the element-local
-(u, v) DOFs, with A = t·D_ps for `ShellTri3` and the laminate A matrix for
-`CompositeShellTri3` — rotated from the element frame into (e1, e2). Bending,
+(u, v) DOFs, with A the section's membrane stiffness (`ShellSection`) — rotated from the element frame into (e1, e2). Bending,
 transverse shear and the drilling penalty are NOT included: the out-of-plane
 DOFs are not condensed here, and the drilling penalty is a numerical
 stabilisation tied to the bending stiffness, not part of the membrane
@@ -48,7 +47,7 @@ K_m is linear in the membrane stiffness A, so if every element's A is scaled by
 the same factor α, S(α) = α·S(1) exactly (both K_bb and K_bi K_ii⁻¹ K_ib are
 homogeneous of degree one in α). `scaled_floor_stiffness` uses this. It is only
 offered when the floor is membrane–bending decoupled in every element
-(laminate coupling matrix B = 0; isotropic `ShellTri3` always is): for a coupled
+(section coupling matrix B = 0; an isotropic section always is): for a coupled
 laminate the in-plane response is not the membrane stiffness alone, so the
 scaled shortcut refuses. The per-factor path `condense_floor(...; factor = α)` still
 runs for such a floor but also ignores B, so it is an approximation there; see the
@@ -99,8 +98,8 @@ Fields
 - `e1`, `e2`, `normal`: the floor's in-plane basis and unit normal (global coordinates).
   A horizontal floor has `e1 = X`, `e2 = Y`, `normal = Z` exactly.
 - `factor::Float64`: membrane stiffness factor α the matrix was condensed at.
-- `decoupled::Bool`: every element has laminate coupling B = 0 (always true for
-  `ShellTri3`); required by [`scaled_floor_stiffness`](@ref).
+- `decoupled::Bool`: every element's section has coupling B = 0 (always true for an
+  isotropic section); required by [`scaled_floor_stiffness`](@ref).
 - `key::UInt`: content hash (see [`FloorCondensationCache`](@ref)).
 - `nodes::Vector{Node}`: every floor node, in local order (first appearance in element
   order). Full-floor vectors (loads, recovered displacements) have length `2·length(nodes)`
@@ -155,8 +154,7 @@ floor (never object identity):
 - node coordinates relative to the floor's first node (so floors that differ only by
   a rigid translation — identical storeys stacked in z — share an entry),
 - element connectivity (local node numbering by first appearance in element order),
-- element type and membrane / coupling stiffness (laminate A and B matrices; for
-  `ShellTri3`, A = t·D_ps(E, ν)),
+- element type and membrane / coupling stiffness (the section's A and B matrices),
 - the retained node set and its order,
 - the stiffness factor α and the tolerances.
 
@@ -187,24 +185,17 @@ Base.length(cache::FloorCondensationCache) = sum(length, values(cache.entries); 
 # -----------------------------------------------------------------------------
 
 _floor_supported(::ShellTri3) = true
-_floor_supported(::CompositeShellTri3) = true
 _floor_supported(::Any) = false
 
 _floor_type_code(::ShellTri3) = 1
-_floor_type_code(::CompositeShellTri3) = 2
 
 """Membrane stiffness A (3×3, element-local axes, N/m) and coupling B (N) of one element,
-exactly as `local_K` uses them."""
+exactly as `local_K` uses them (the section placed in the element axes,
+`_element_section`), and whether B is negligible (`FLOOR_COUPLING_RTOL`)."""
 function _floor_AB(elem::ShellTri3)
-    return _shell_membrane_A(elem.thickness, elem.E, elem.ν), zeros(3, 3), true
-end
-
-"""Membrane stiffness A = t·D_ps(E, ν) of an isotropic shell (N/m), generic in the number type."""
-_shell_membrane_A(t, E, ν) = t .* _plane_stress_D(E, ν)
-
-function _floor_AB(elem::CompositeShellTri3)
-    A, B, D = laminate_stiffnesses(elem.laminate)
-    decoupled = norm(B) <= FLOOR_COUPLING_RTOL * sqrt(norm(A) * norm(D))
+    (x, _, z), _, _ = _shell_axes(_shell_positions(elem)...)
+    A, B, D = _element_section(elem, x, z)
+    decoupled = iszero(B) || norm(B) <= FLOOR_COUPLING_RTOL * sqrt(norm(A) * norm(D))
     return A, B, decoupled
 end
 
@@ -213,8 +204,8 @@ function _floor_topology(elements::AbstractVector)
     isempty(elements) && throw(ArgumentError("condense_floor: the floor has no elements."))
     for (k, el) in enumerate(elements)
         _floor_supported(el) || throw(ArgumentError(
-            "condense_floor: element $k is a $(typeof(el)); only ShellTri3 and " *
-            "CompositeShellTri3 floor elements are supported (frames, springs and other " *
+            "condense_floor: element $k is a $(typeof(el)); only ShellTri3 " *
+            "floor elements are supported (frames, springs and other " *
             "elements must not be passed as part of a floor)."))
     end
     index = IdDict{Node, Int}()
@@ -249,8 +240,9 @@ _unit3(a) = (n = sqrt(_dot3(a, a)); (a[1]/n, a[2]/n, a[3]/n))
 
 The in-plane axes of a plane with unit normal `normal`: e1 = global X projected on the
 plane (global Y when |normal·X| ≥ 0.9), e2 = normal × e1. For normal = +Z exactly,
-e1 = X and e2 = Y exactly. The one rule for a floor's axes (`condense_floor`) and for
-shell rows in plan axes (`RecoveryRow` `k = 1`; docs/conventions.md §4.2, §7).
+e1 = X and e2 = Y exactly. The rule for a floor's axes in `condense_floor`
+(docs/conventions.md §7). Shell resultants do not use it: they are in each element's
+material frame (A-497, `_material_frame`).
 """
 function _plane_axes(normal)
     ref = abs(normal[1]) < 0.9 ? (1.0, 0.0, 0.0) : (0.0, 1.0, 0.0)
@@ -445,7 +437,7 @@ nodes by static condensation (Schur complement, see the file header):
 
     S = K_bb − K_bi K_ii⁻¹ K_ib
 
-`elements` are the floor's `ShellTri3` / `CompositeShellTri3` elements (nodes shared
+`elements` are the floor's `ShellTri3` elements (nodes shared
 by object identity); `retained` are the boundary nodes, each of which must belong to
 the floor. Only the two in-plane translations per node are included (see
 [`FloorCondensation`](@ref) for the DOF map); bending and out-of-plane DOFs are not
@@ -456,7 +448,7 @@ condensed. Elements need not be `process!`ed — geometry is read from node posi
 `factor = 1` condensation and [`scaled_floor_stiffness`](@ref).
 
 **Limitation — coupled (unsymmetric) laminates.** Only the membrane stiffness A enters;
-the membrane–bending coupling B of an unsymmetric `CompositeShellTri3` layup (e.g. a
+the membrane–bending coupling B of an unsymmetric ply-stack section (e.g. a
 concrete topping on timber) is ignored on every path. Such a floor still condenses on
 the per-factor path, but the result is then an approximation (the true in-plane
 stiffness lies between that of `A − B D⁻¹ B` and `A`), and `decoupled == false` flags
@@ -643,7 +635,7 @@ bounds α = 1.0 and α = 0.35).
 
 Exact because the membrane stiffness is linear in A and the Schur complement is then
 homogeneous of degree one in α. Requires every element to be membrane–bending
-decoupled (laminate B = 0; always true for `ShellTri3`); throws `ArgumentError` for a
+decoupled (section B = 0; always true for an isotropic section); throws `ArgumentError` for a
 coupled laminate — condense once per factor with `condense_floor(...; factor = α)`
 instead. `fc` must have been condensed at `factor = 1`. A single scalar α is the
 uniform-factor requirement; a non-uniform factor needs a fresh condensation.

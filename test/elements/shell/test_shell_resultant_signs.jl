@@ -22,7 +22,7 @@ using LinearAlgebra
     for (i, n) in enumerate(nodes)
         n.globalID = collect(6(i - 1) + 1:6i)
     end
-    el = ShellTri3(nodes, t, E, ν; κ = κs, ρ = 0.0)
+    el = ShellTri3(nodes, iso_section(; t = t, E = E, ν = ν, ρ = 0.0, κ = κs))
     process!(el)
     @test el.LCS[3] ≈ [0.0, 0.0, 1.0]     # ẑ = +Z: the fields below are in element axes
 

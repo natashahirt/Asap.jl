@@ -13,8 +13,8 @@ using LinearAlgebra
 using Random
 
 # Unsymmetric laminate [0 / 45 / −30] of test_composite_mitc3plus.jl: A, B, D, H full.
-_rc_ply(t, θ) = Ply("T300", 181e9, 10.3e9, 7.17e9, 0.28, t, θ; G13 = 7.17e9, G23 = 3.0e9, ρ = 0.0)
-const _RC_UNSYM = Laminate("0/45/-30", [_rc_ply(0.03, 0.0), _rc_ply(0.05, 45.0), _rc_ply(0.02, -30.0)])
+_rc_ply(t, θ) = (; t, E1 = 181e9, E2 = 10.3e9, G12 = 7.17e9, ν12 = 0.28, θ, ρ = 0.0, G13 = 7.17e9, G23 = 3.0e9)
+const _RC_UNSYM = ShellSection([_rc_ply(0.03, 0.0), _rc_ply(0.05, π / 4), _rc_ply(0.02, -π / 6)])
 
 # A general triangle, tilted out of the global xy plane so that R is not the identity (m).
 const _RC_X = [0.1 -0.2 0.3; 2.1 0.2 0.5; 0.9 1.5 -0.4]
@@ -28,14 +28,19 @@ function _rc_nodes(X)
     return nodes
 end
 
+# Both element builders put the section and output frame on the element's own axes
+# (`own_axes`), so the resultants these kernel tests read are in element axes (A-497: the
+# material frame; the rotation to it is tested in test_material_orientation.jl).
 function _rc_shell(X; t = 0.1, E = 3e10, ν = 0.2, κ = 5 / 6)
-    el = ShellTri3(_rc_nodes(X), t, E, ν; κ = κ, ρ = 0.0)
+    nodes = _rc_nodes(X)
+    el = ShellTri3(nodes, iso_section(; t = t, E = E, ν = ν, ρ = 0.0, κ = κ); own_axes(nodes)...)
     process!(el)
     return el
 end
 
 function _rc_composite(X, lam)
-    el = CompositeShellTri3(_rc_nodes(X), lam)
+    nodes = _rc_nodes(X)
+    el = ShellTri3(nodes, lam; own_axes(nodes)...)
     process!(el)
     el.globalID = collect(1:18)
     return el
@@ -67,31 +72,25 @@ end
 
 """Centroid resultants of `el` for the local DOFs `d` (u_e = Rᵀd, so R·u_e = d)."""
 _rc_recover(el::ShellTri3, d) = Asap._shell_resultants!(zeros(8), el, el.R' * d)
-function _rc_recover(el::CompositeShellTri3, d)
-    s = ShellInternalForces(el, el.R' * d)
-    return [s.Nxx, s.Nyy, s.Nxy, s.Mxx, s.Myy, s.Mxy, s.Qxz, s.Qyz]
-end
 
 @testset "Shell recovery on MITC3+ (A-44 piece 4)" begin
 
     # -------------------------------------------------------------------------
     # Q is the stiffness's element-mean shear (note §6): recovered Q = (1/A)∫H·γ dA of
     # the Eq. (17) field with the condensed bubble, to 1e-12 relative. κ = 0.8 for
-    # ShellTri3 (a recovery that used κ = 5/6 misses by 4 %); the unsymmetric laminate
-    # for CompositeShellTri3 (its H is full: a recovery with an isotropic shear modulus
-    # misses). The bubble must matter for the test to fail without it: checked.
+    # the isotropic section (a recovery that used κ = 5/6 misses by 4 %); the unsymmetric
+    # laminate (its H is full: a recovery with an isotropic shear modulus misses). The bubble must matter for the test to fail without it: checked.
     # -------------------------------------------------------------------------
     @testset "Q = element-mean shear of the stiffness: $name" for name in ("ShellTri3 κ = 0.8", "laminate")
         rng = Xoshiro(44)
         if name == "laminate"
             el = _rc_composite(_RC_X, _RC_UNSYM)
-            _, _, Db = laminate_stiffnesses(_RC_UNSYM)
-            H = laminate_transverse_shear_stiffness(_RC_UNSYM)
+            Db, H = Matrix(_RC_UNSYM.D), Matrix(_RC_UNSYM.As)
             @test abs(H[1, 2]) > 1e-2 * H[1, 1]          # full H: the test can see a wrong one
         else
             el = _rc_shell(_RC_X; κ = 0.8)
-            t, E, ν = el.thickness, el.E, el.ν
-            Db = t^3 / 12 * Asap._plane_stress_D(E, ν)
+            t, E, ν = 0.1, 3e10, 0.2                     # _rc_shell's defaults
+            Db = iso_matrices(t, E, ν).D
             H = 0.8 * E / (2 * (1 + ν)) * t * Matrix(1.0I, 2, 2)
         end
         for _ in 1:5
@@ -141,12 +140,11 @@ end
         rng = Xoshiro(45)
         el = name == "laminate" ? _rc_composite(_RC_X, _RC_UNSYM) : _rc_shell(_RC_X; κ = 0.8)
         if name == "laminate"
-            _, B, Db = laminate_stiffnesses(_RC_UNSYM)
-            H = laminate_transverse_shear_stiffness(_RC_UNSYM)
+            B, Db, H = Matrix(_RC_UNSYM.B), Matrix(_RC_UNSYM.D), Matrix(_RC_UNSYM.As)
         else
-            t, E, ν = el.thickness, el.E, el.ν
+            t, E, ν = 0.1, 3e10, 0.2                     # _rc_shell's defaults
             B = zeros(3, 3)
-            Db = t^3 / 12 * Asap._plane_stress_D(E, ν)
+            Db = iso_matrices(t, E, ν).D
             H = 0.8 * E / (2 * (1 + ν)) * t * Matrix(1.0I, 2, 2)
         end
         gradN = zeros(3, 2)
@@ -173,22 +171,21 @@ end
     end
 
     # -------------------------------------------------------------------------
-    # One isotropic ply ≡ ShellTri3 with the same E, ν, t and κ = 5/6 (derived in
+    # One isotropic ply ≡ the isotropic section with the same E, ν, t (derived in
     # test_composite_mitc3plus.jl: A = t·Dps, B = 0, D = (t³/12)·Dps, H = (5/6)Gt·I), so
-    # recovery must agree to rounding: 1e-12 relative per group (N, M, Q). The composite
-    # path no longer throws (A-20).
+    # recovery must agree to rounding: 1e-12 relative per group (N, M, Q).
     # -------------------------------------------------------------------------
     @testset "Isotropic laminate ≡ ShellTri3" begin
         E, ν, t = 3e10, 0.2, 0.1
         sh = _rc_shell(_RC_X; t = t, E = E, ν = ν, κ = 5 / 6)
-        co = _rc_composite(_RC_X, Laminate("iso", [isotropic_ply("c", E, ν, t; ρ = 0.0)]))
+        G = E / (2 * (1 + ν))
+        co = _rc_composite(_RC_X, ShellSection([(; t, E1 = E, E2 = E, G12 = G, ν12 = ν, θ = 0.0, ρ = 0.0)]))
         @test co.R == sh.R && co.ecoords_e == sh.ecoords_e
         rng = Xoshiro(46)
         for _ in 1:5
             u = randn(rng, 18) .* [1e-3, 1e-3, 1e-3, 1e-2, 1e-2, 1e-2, 1e-3, 1e-3, 1e-3, 1e-2, 1e-2, 1e-2, 1e-3, 1e-3, 1e-3, 1e-2, 1e-2, 1e-2]
             s = ShellInternalForces(sh, u)
             c = ShellInternalForces(co, u)
-            @test c.ply_stresses isa Vector{Vector{Float64}} && length(c.ply_stresses) == 1
             for f in ((:Nxx, :Nyy, :Nxy), (:Mxx, :Myy, :Mxy), (:Qxz, :Qyz))
                 a = [getfield(s, k) for k in f]
                 @test norm([getfield(c, k) for k in f] - a) <= 1e-12 * norm(a)
@@ -212,7 +209,7 @@ end
         X = [0.0 0.0; 10.0 0.0; 10.0 10.0; 0.0 10.0; 2.0 2.0; 8.0 3.0; 8.0 7.0; 4.0 7.0]
         tris = ((1, 2, 5), (2, 6, 5), (2, 3, 6), (3, 7, 6), (3, 8, 7),
                 (3, 4, 8), (4, 5, 8), (4, 1, 5), (5, 6, 8), (6, 7, 8))
-        A, B, D = laminate_stiffnesses(_RC_UNSYM)
+        A, B, D = _RC_UNSYM.A, _RC_UNSYM.B, _RC_UNSYM.D
         N, M = A * ε0s + B * κs, B * ε0s + D * κs
         d = zeros(48)
         for n in 1:8
@@ -229,10 +226,13 @@ end
             n.globalID = collect(6(i - 1) + 1:6i)
         end
         for tri in tris
-            el = CompositeShellTri3((nodes[tri[1]], nodes[tri[2]], nodes[tri[3]]), _RC_UNSYM)
+            el = ShellTri3((nodes[tri[1]], nodes[tri[2]], nodes[tri[3]]), _RC_UNSYM)
             el.ecoords_e .= X[collect(tri), :]
             el.area = Asap._tri_jacobian(el.ecoords_e)[5] / 2
             el.R .= Matrix(1.0I, 18, 18)
+            el.LCS .= [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]   # output frame = global = given
+            # Br for the coordinates as given (process! would take the edge-1→2 frame).
+            Asap._shell_local_K(el.ecoords_e, el.area, el.section, el.drilling_scale, false, el.Br)
             el.globalID = vcat((nodes[k].globalID for k in tri)...)
             s = ShellInternalForces(el, d)
             nN, nM = norm(N), norm(M)
@@ -247,8 +247,8 @@ end
     # width b = 0.2 m, t = 0.05 m, E = 200 GPa, ν = 0.3, clamped at x = 0, tip line load
     # of total P = 1 kN in −z (consistent: half at the two corner nodes); square cells
     # of two triangles (n1, n2, n4) and (n1, n4, n3), nx × ny = 20 × 4 and refined 40 × 8.
-    # Each element reports in its own axes (x̂ along its edge 1→2, the diagonal for the
-    # second triangle), so Q and M are rotated to global x before they are averaged.
+    # Every element reports in its material frame, global X, Y here (A-497), whatever its
+    # edge 1→2 (the diagonal for the second triangle), so Q and M average as they are.
     # Sign (statics of the free end, Q on the +x face in +z): Q·b = −P, dM/dx = Q.
     #
     # (a) ENGINEERING JUDGMENT (note §6 statics; not derived for centroid M): the width resultant of the recovered moments of two
@@ -274,8 +274,8 @@ end
             els = ShellTri3[]
             for j in 1:ny, i in 1:nx
                 n1, n2, n3, n4 = grid[i, j], grid[i+1, j], grid[i, j+1], grid[i+1, j+1]
-                push!(els, ShellTri3((n1, n2, n4), t, E, ν; κ = κ, ρ = 0.0))
-                push!(els, ShellTri3((n1, n4, n3), t, E, ν; κ = κ, ρ = 0.0))
+                push!(els, ShellTri3((n1, n2, n4), iso_section(; t = t, E = E, ν = ν, ρ = 0.0, κ = κ)))
+                push!(els, ShellTri3((n1, n4, n3), iso_section(; t = t, E = E, ν = ν, ρ = 0.0, κ = κ)))
             end
             loads = [NodeForce(grid[nx+1, j+1], [0.0, 0.0, -P / ny * ((j == 0 || j == ny) ? 0.5 : 1.0)]) for j in 0:ny]
             m = Model(vec(grid), els, loads)
@@ -291,9 +291,8 @@ end
             ws = ShellForcesWorkspace()
             for el in els
                 s = ShellInternalForces(el, m.u, ws)
-                R = [el.LCS[1][1] el.LCS[2][1]; el.LCS[1][2] el.LCS[2][2]]   # columns x̂, ŷ
-                Qg = R * [s.Qxz, s.Qyz]
-                Mg = R * [s.Mxx s.Mxy; s.Mxy s.Myy] * R'
+                Qg = [s.Qxz, s.Qyz]
+                Mg = [s.Mxx s.Mxy; s.Mxy s.Myy]
                 xc = sum(n.position[1] for n in el.nodes) / 3
                 i = floor(Int, xc / h) + 1
                 Mcol[i] += el.area * Mg[1, 1]; Qcol[i] += el.area * Qg[1]; Acol[i] += el.area
@@ -315,4 +314,23 @@ end
         end
         @test abs(ratio[2] - 1) <= abs(ratio[1] - 1) + 1e-10                     # (b)
     end
+
+    # -------------------------------------------------------------------------
+    # A-705: recovery refuses an element whose nodes have no DOF numbers inside the
+    # displacement vector (not in the processed model that gave it), naming the element,
+    # instead of an unchecked read; the check allocates nothing.
+    # -------------------------------------------------------------------------
+    @testset "recovery refuses an element outside the model (A-705)" begin
+        loose = ShellTri3(ntuple(i -> Node(_RC_X[i, :], :free), 3),
+                          iso_section(; t = 0.1, E = 3e10, ν = 0.2, ρ = 0.0); own_axes(ntuple(i -> Node(_RC_X[i, :], :free), 3))...)
+        process!(loose)
+        @test_throws "its nodes have no DOF numbers" ShellInternalForces(loose, zeros(18))
+        @test_throws "id :shell" bending_moments(loose, zeros(18))
+        el = _rc_shell(_RC_X)                                  # globalIDs 1:18
+        @test_throws "length 12" membrane_forces(el, zeros(12))
+        u = randn(Xoshiro(9), 18); ws = ShellForcesWorkspace(); M = zeros(3)
+        bending_moments!(M, el, u, ws)
+        @test (@allocated bending_moments!(M, el, u, ws)) == 0
+    end
+
 end

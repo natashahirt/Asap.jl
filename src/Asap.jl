@@ -30,21 +30,12 @@ include("threading.jl")
 
 include("Materials/material.jl")
 include("Sections/section.jl")
-include("Materials/layup.jl")
-# ShellMaterial is exported as a convenience type for shell elements.
+include("Sections/shell_section.jl")
 export Section
-export ShellMaterial
+export ShellSection
 # Section helpers
 export is_timoshenko
 export is_bernoulli_euler
-# Composite materials (core infrastructure only - define presets in your project)
-export Ply
-export Laminate
-export thickness
-export isotropic_ply
-export laminate_stiffnesses
-export laminate_transverse_shear_stiffness
-export laminate_inertias
 
 include("Nodes/nodes.jl")
 include("Nodes/utilities.jl")
@@ -55,7 +46,7 @@ include("Elements/elements.jl")
 include("Elements/K.jl")
 include("Elements/R.jl")
 include("Elements/shell/shell.jl")       # Full shell elements (membrane + bending)
-include("Elements/shell/composite.jl")   # Composite laminate shells
+include("Elements/shell/coverage.jl")     # Exact area of triangle ∩ polygon / disc
 include("Elements/shell/floor_condensation.jl")  # Floor in-plane superelement (static condensation)
 include("Elements/shell/meshing.jl")     # Shell meshing utilities
 include("Elements/spring.jl")            # Grounded spring elements
@@ -70,7 +61,6 @@ export FreeFree
 export has_eccentricity
 export ShellElement
 export ShellTri3
-export CompositeShellTri3
 # Floor diaphragm superelement (in-plane static condensation)
 export FloorCondensation
 export FloorCondensationCache
@@ -85,7 +75,6 @@ export spring_stiffness
 export translational_stiffness
 export rotational_stiffness
 # Shell creation
-export ShellSection
 export ShellPatch
 export ShellRegion
 export region_triangles
@@ -98,8 +87,8 @@ export ZoneMap, zone_map, move_zones!
 export get_nodes
 export stress
 export bending_moments, bending_moments!
+export material_axes
 export membrane_forces
-export ply_stresses
 export axial_force
 
 # DYNAMICS - Mass matrices for modal/dynamic analysis

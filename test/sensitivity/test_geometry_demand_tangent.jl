@@ -474,8 +474,8 @@ end
 end
 
 # Shell and `:cut` rows (area F, derivatives_plan §4.3 item 4): central differences of a
-# rebuilt indeterminate plate (fixed on x = 0 and y = 0), every shell quantity in element
-# and plan axes, both sides of a cut at x = 2, reactions; per-cell unit basis plus a
+# rebuilt indeterminate plate (fixed on x = 0 and y = 0), every shell quantity in the
+# material frame (A-497), both sides of a cut at x = 2, reactions; per-cell unit basis plus a
 # full-floor AreaLoad. Node `k` moves by t·moves[k]; elements in `thick` by t·(dt, dE);
 # the full-floor pressure by t·dp. Each row kind is checked at its own scale.
 const _GP_XS = [0.0, 0.7, 2.0, 3.1, 4.4, 5.2]
@@ -496,7 +496,7 @@ function _gp_plate(t = 0.0; moves = Dict{Int, NTuple{3, Float64}}(), thick = Int
         for tri in ((a, b, c), (a, c, d))
             k = length(sh) + 1
             th, E = k in thick ? (0.2 + t * dte[1], 30e9 + t * dte[2]) : (0.2, 30e9)
-            push!(sh, ShellTri3(tri, th, E, 0.2; ρ = 0.0))
+            push!(sh, ShellTri3(tri, ShellSection(; t = th, E = E, ν = 0.2, ρ = 0.0)))
         end
     end
     m = Model(vec(grid), sh, AbstractLoad[]); process!(m)
@@ -510,8 +510,8 @@ function _gp_plate(t = 0.0; moves = Dict{Int, NTuple{3, Float64}}(), thick = Int
     basis = cell_unit_basis(m, cells)
     push!(basis, AbstractLoad[AreaLoad(sh, 3.0e3 + t * dp)])
     rows = RecoveryRow[]
-    for e in (1, 14, 23, 37, 50), q in Asap._SHELL_ROWS, k in (0, 1)
-        push!(rows, RecoveryRow(q, e, k, 0.0))
+    for e in (1, 14, 23, 37, 50), q in Asap._SHELL_ROWS        # material frame (A-497)
+        push!(rows, RecoveryRow(q, e, 0, 0.0))
     end
     append!(rows, [RecoveryRow(:cut, c, k, 0.0) for c in 1:2 for k in 1:3])
     append!(rows, [RecoveryRow(:reaction, i, k, 0.0) for i in (2, 8, 13) for k in 1:6
@@ -538,7 +538,7 @@ end
         U = solve(f, load_matrix(m, f, basis))
         rm = recovery_map(m, f, rows, basis; cuts)
         nodes = [m.nodes[k] => v for (k, v) in get(kw, :moves, Dict{Int, NTuple{3, Float64}}())]
-        shs = [m.shell_elements[e] => (; thickness = kw.dte[1], E = kw.dte[2]) for e in get(kw, :thick, Int[])]
+        shs = [m.shell_elements[e] => iso_seed(m.shell_elements[e].section; dt = kw.dte[1], dE = kw.dte[2], E = 30e9) for e in get(kw, :thick, Int[])]
         lds = get(kw, :dp, 0.0) == 0.0 ? [] : [basis[end][1] => kw.dp]
         seeds = [ParameterSeed(nodes = nodes, shells = shs, loads = lds)]
         dU = displacement_tangent(m, f, U, basis, seeds)
@@ -550,8 +550,7 @@ end
         @test _gm_close(dU[:, :, 1], dU_fd, U)
         Dp, Dm = _gp_D(_GP_H; kw...), _gp_D(-_GP_H; kw...)
         fd = (Dp .- Dm) ./ 2_GP_H
-        for kind in (r -> r.quantity in Asap._SHELL_ROWS && r.k == 0, r -> r.quantity in Asap._SHELL_ROWS && r.k == 1,
-                     r -> r.quantity === :cut, r -> r.quantity === :reaction)
+        for kind in (r -> r.quantity in Asap._SHELL_ROWS, r -> r.quantity === :cut, r -> r.quantity === :reaction)
             sel = findall(kind, rows)
             @test maximum(abs, fd[sel, :]) > 1e-6 * maximum(abs, Dp[sel, :])
             @test _gm_close(dD[sel, :], fd[sel, :], Dp[sel, :])
@@ -622,7 +621,7 @@ _gm_compliance(m, f, basis, U) = vec(sum(load_matrix(m, f, basis) .* U; dims = 1
         m, basis, _, _ = _gp_plate(; kw...)
         f = factor_stiffness(m); U = solve(f, load_matrix(m, f, basis))
         nodes = [m.nodes[k] => v for (k, v) in get(kw, :moves, Dict{Int, NTuple{3, Float64}}())]
-        shs = [m.shell_elements[e] => (; thickness = kw.dte[1], E = kw.dte[2]) for e in get(kw, :thick, Int[])]
+        shs = [m.shell_elements[e] => iso_seed(m.shell_elements[e].section; dt = kw.dte[1], dE = kw.dte[2], E = 30e9) for e in get(kw, :thick, Int[])]
         lds = get(kw, :dp, 0.0) == 0.0 ? [] : [basis[end][1] => kw.dp]
         g = compliance_gradient(m, f, U, basis, [ParameterSeed(nodes = nodes, shells = shs, loads = lds)])
         # Five-point stencil, h = 1e-3 (O(h⁴)): on the out-of-plane move the central

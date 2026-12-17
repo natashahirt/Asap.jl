@@ -6,7 +6,7 @@ using Test
 using Asap
 using Unitful
 
-_flat_tri(nodes) = Asap.ShellTri3(nodes, 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0)
+_flat_tri(nodes) = Asap.ShellTri3(nodes, ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0))
 
 @testset "Degenerate shell triangles" begin
 
@@ -49,7 +49,7 @@ _flat_tri(nodes) = Asap.ShellTri3(nodes, 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0)
     end
 
     @testset "A collinear boundary point is not a shell" begin
-        section = Asap.ShellSection(0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0u"kg/m^3")
+        section = Asap.ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)
         pts = [(0.0, 0.0), (4.0, 0.0), (8.0, 0.0), (8.0, 4.0), (0.0, 4.0)]
         corners = Tuple(Asap.Node([pt[1] * u"m", pt[2] * u"m", 0.0u"m"], :free) for pt in pts)
         shells = Asap.Shell(corners, section; target_edge_length = 1.0,
@@ -102,7 +102,7 @@ _flat_tri(nodes) = Asap.ShellTri3(nodes, 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0)
         # are protected, so it throws. The weld keeps the node met first in element
         # order, so the error names either of the pair (area D: element order follows
         # the canonical point order of `_triangulate`).
-        sec = Asap.ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
+        sec = Asap.ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
         N(x, y, f = :free) = Asap.Node([x * u"m", y * u"m", 0.0u"m"], f)
         d, u = 1e-5, (-0.3, -1.0) ./ hypot(0.3, 1.0)
         @test_throws r"node at \((1\.5, 1\.5|1\.49999\d*, 1\.49999\d*), 0\.0\) is in no mesh triangle \(welded to the node 1\.0\d*e-5 m away at \((1\.5, 1\.5|1\.49999\d*, 1\.49999\d*), 0\.0\)" Asap.Shell(
@@ -119,7 +119,7 @@ _flat_tri(nodes) = Asap.ShellTri3(nodes, 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0)
         # point count and refinement is refused before it starts, refined or not
         # (every Delaunay mesh is Ruppert since user, 13 Dec 2026, area D Q3; before, the unrefined grid
         # meshed these gaps).
-        sec = Asap.ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 0.0u"kg/m^3")
+        sec = Asap.ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
         B = [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)]
         area(el) = (p = el.nodes[1].position; q = el.nodes[2].position; r = el.nodes[3].position;
                     abs((q[1] - p[1]) * (r[2] - p[2]) - (r[1] - p[1]) * (q[2] - p[2])) / 2)

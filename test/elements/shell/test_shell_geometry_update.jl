@@ -13,7 +13,7 @@ using Asap
 using LinearAlgebra
 
 @testset "update!(geometry = true) on a moved plate equals a fresh build" begin
-    sec = ShellSection(0.2, 30e9, 0.2; ρ = 2400.0)            # m, Pa, kg/m³
+    sec = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 2400.0)            # m, Pa, kg/m³
     q = 5e3                                                     # Pa
     corners = [Node([0.0, 0.0, 0.0], :pinned), Node([4.0, 0.0, 0.0], :pinned),
                Node([4.0, 3.0, 0.0], :pinned), Node([0.0, 3.0, 0.0], :pinned)]
@@ -37,8 +37,7 @@ using LinearAlgebra
 
     # A fresh build: new Nodes at the moved positions, the same triangles and order.
     copies = IdDict(nd => Node([nd.position...], Vector{Bool}(nd.dof), nd.id) for nd in nodes)
-    fresh_shells = [ShellTri3(Tuple(copies[nd] for nd in s.nodes), s.thickness, s.E, s.ν;
-                              ρ = s.ρ, id = s.id) for s in shells]
+    fresh_shells = [ShellTri3(Tuple(copies[nd] for nd in s.nodes), s.section; id = s.id) for s in shells]
     fresh = Model([copies[nd] for nd in nodes], fresh_shells,
                   Asap.AbstractLoad[AreaLoad(fresh_shells, q)])
     solve!(fresh)

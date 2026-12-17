@@ -5,6 +5,49 @@
 #       include("test_helpers.jl"); include("loads/test_area_load.jl")'
 
 """
+    iso_section(; t, E, ν, ρ, κ = 5/6) -> ShellSection
+
+Isotropic `ShellSection(; t, E, ν, ρ)` with the transverse shear correction `κ` in place
+of the constructor's 5/6: As = t·κ·G·I₂, G = E/(2(1 + ν)) (the Asap 0.6 `ShellTri3(...; κ)`
+arithmetic, so the matrices are bitwise those of 0.6), through the direct constructor.
+"""
+function iso_section(; t, E, ν, ρ, κ = 5 / 6)
+    s = ShellSection(; t = t, E = E, ν = ν, ρ = ρ)
+    κ == 5 / 6 && return s
+    kG = κ * (E / (2.0 * (1.0 + ν)))
+    return ShellSection(; A = s.A, B = s.B, D = s.D, As = [t*kG 0.0; 0.0 t*kG], m = s.m, S = s.S, I = s.I, t = s.t)
+end
+
+"""
+    iso_matrices(t, E, ν) -> NamedTuple
+
+The isotropic section matrices (A, B, D, As) as plain matrices, generic in the number
+type of `t` and `E` (duals, BigFloat): the `ShellSection(; t, E, ν, ρ)` formulas, for
+tests that differentiate a shell kernel with respect to t or E.
+"""
+function iso_matrices(t, E, ν)
+    c = E / (1 - ν^2)
+    Dps = [c c*ν 0; c*ν c 0; 0 0 c*(1-ν)/2]
+    kG = (5 / 6) * (E / (2 * (1 + ν)))
+    return (; A = t .* Dps, B = zero(Dps), D = (t^3 / 12) .* Dps, As = [t*kG 0; 0 t*kG])
+end
+
+"""
+    iso_seed(sec; dt = 0.0, dE = 0.0, E = NaN) -> NamedTuple
+
+The `ParameterSeed` `shells` value for d/dp of an isotropic section (`ShellSection(; t, E,
+ν, ρ)`, any shear correction) under dt/dp = `dt` and dE/dp = `dE` at fixed ν and ρ:
+A, As ∝ t·E, D ∝ t³·E, m ∝ t, I ∝ t³ (the constructor's formulas), so
+dA = A·(dt/t + dE/E), dD = D·(3dt/t + dE/E), dAs = As·(dt/t + dE/E), dm = m·dt/t,
+dI = 3I·dt/t, with t = `sec.t`; `E`, the section's modulus, is needed only for `dE`.
+"""
+function iso_seed(sec::ShellSection; dt = 0.0, dE = 0.0, E = NaN)
+    a, b = dt / sec.t, iszero(dE) ? 0.0 : dE / E
+    return (; A = Matrix(sec.A) .* (a + b), D = Matrix(sec.D) .* (3a + b), As = Matrix(sec.As) .* (a + b),
+            m = sec.m * a, I = 3 * sec.I * a)
+end
+
+"""
     assert_equilibrium(model)
 
 Register A-11: assert that a solved linear static `model` is in global equilibrium
@@ -49,4 +92,42 @@ function factor_events(action, getf)
             (f0 === nothing || f1 !== f0 || f1.factor !== F0) ? [:factor] :
             f1.generation == g0 ? Symbol[] : [:refactor]
     return kinds, v
+end
+
+"""
+    to_material_frame(el::ShellTri3, v) -> Vector (8)
+
+The test's own map of element-axis centroid resultants v = [N; M; Q] (element frame:
+`el.LCS`) to the material frame of A-497, built from the keywords with plain 3-D
+algebra and none of Asap's rotation code: z_m = σẑ with σ = sign(ẑ·reference_normal),
+x_m the unit projection of `material_axis` (global X if none) onto the plane, y_m =
+z_m × x_m. N is a tensor, N_m = Fᵀ(E N Eᵀ)F; M and Q flip with the side (moments and
+transverse shears are taken about / along z), M_m = σ Fᵀ(E M Eᵀ)F, Q_m = σ Fᵀ(E Q),
+E = [x̂ ŷ], F = [x_m y_m].
+"""
+function to_material_frame(el::ShellTri3, v)
+    x, y, z = el.LCS
+    σ = sign(dot(z, collect(el.reference_normal)))
+    a = all(iszero, el.material_axis) ? [1.0, 0.0, 0.0] : collect(el.material_axis)
+    zm = σ * z
+    xm = normalize(a - dot(a, zm) * zm)
+    ym = cross(zm, xm)
+    E, F = hcat(x, y), hcat(xm, ym)
+    N = F' * E * [v[1] v[3]; v[3] v[2]] * E' * F
+    M = σ * F' * E * [v[4] v[6]; v[6] v[5]] * E' * F
+    Q = σ * F' * E * [v[7], v[8]]
+    return [N[1, 1], N[2, 2], N[1, 2], M[1, 1], M[2, 2], M[1, 2], Q[1], Q[2]]
+end
+
+"""
+    own_axes(nodes) -> (; material_axis, reference_normal)
+
+`ShellTri3` keywords that put a section's axes on the element's own axes (x along edge
+1→2, z the node-order normal): the convention before `material_axis` (16 Dec 2026), for
+element-level tests that check the kernel against the section's matrices in element axes.
+"""
+function own_axes(nodes)
+    p = [collect(Float64, nd.position) for nd in nodes]
+    x = p[2] - p[1]
+    return (; material_axis = Tuple(x), reference_normal = Tuple(cross(x, p[3] - p[1])))
 end

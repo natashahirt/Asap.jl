@@ -185,18 +185,18 @@ end
     t0, E0 = 0.15, 30e9
     function shell_prod(X, t, E; membrane_only = false)
         nodes = Tuple(Node(collect(X[i, :]) .* u"m", :free) for i in 1:3)
-        el = ShellTri3(nodes, t * u"m", E * u"Pa", 0.2; membrane_only = membrane_only, ρ = 0.0)
+        el = ShellTri3(nodes, ShellSection(; t = t, E = E, ν = 0.2, ρ = 0.0); membrane_only = membrane_only)
         Asap.process!(el)
         return copy(el.K)
     end
     for mo in (false, true)
         @testset "shell ShellTri3, membrane_only = $mo" begin
             nodes = Tuple(Node(collect(X0[i, :]) .* u"m", :free) for i in 1:3)
-            el = ShellTri3(nodes, t0 * u"m", E0 * u"Pa", 0.2; membrane_only = mo, ρ = 0.0)
-            @test isapprox(Asap._shell_K_global(el, X0, t0, E0), shell_prod(X0, t0, E0; membrane_only = mo);
+            el = ShellTri3(nodes, ShellSection(; t = t0, E = E0, ν = 0.2, ρ = 0.0); membrane_only = mo)
+            @test isapprox(Asap._shell_K_global(el, X0, iso_matrices(t0, E0, 0.2)), shell_prod(X0, t0, E0; membrane_only = mo);
                            rtol = _EK_PRIMAL_RTOL)
-            ft(t) = Asap._shell_K_global(el, X0, t, E0)
-            fE(E) = Asap._shell_K_global(el, X0, t0, E)
+            ft(t) = Asap._shell_K_global(el, X0, iso_matrices(t, E0, 0.2))
+            fE(E) = Asap._shell_K_global(el, X0, iso_matrices(t0, E, 0.2))
             @test _ek_close(ForwardDiff.derivative(ft, t0), _ek_fd(ft, t0))
             @test _ek_close(ForwardDiff.derivative(fE, E0), _ek_fd(fE, E0))
             b = 1 + _EK_PRIMAL_BUMP
@@ -204,7 +204,7 @@ end
             @test isapprox(fE(E0 * b), shell_prod(X0, t0, E0 * b; membrane_only = mo); rtol = _EK_PRIMAL_RTOL)
             for i in 1:3, c in 1:3
                 Xp(p) = (X = Matrix{typeof(p)}(X0); X[i, c] = p; X)
-                fX(p) = Asap._shell_K_global(el, Xp(p), t0, E0)
+                fX(p) = Asap._shell_K_global(el, Xp(p), iso_matrices(t0, E0, 0.2))
                 @test _ek_close(ForwardDiff.derivative(fX, X0[i, c]), _ek_fd(fX, X0[i, c]))
                 p1 = X0[i, c] * (1 + _EK_PRIMAL_BUMP)
                 @test isapprox(fX(p1), shell_prod(Xp(p1), t0, E0; membrane_only = mo); rtol = _EK_PRIMAL_RTOL)
@@ -217,10 +217,10 @@ end
         # keep that derivative (it skips only entries that are zero with zero partials).
         Xr = [0.0 0.0 0.0; 1.0 0.0 0.0; 1.0 1.0 0.0]
         nodes = Tuple(Node(collect(Xr[i, :]) .* u"m", :free) for i in 1:3)
-        el = ShellTri3(nodes, t0 * u"m", E0 * u"Pa", 0.2; ρ = 0.0)
-        @test isapprox(Asap._shell_K_global(el, Xr, t0, E0), shell_prod(Xr, t0, E0); rtol = _EK_PRIMAL_RTOL)
+        el = ShellTri3(nodes, ShellSection(; t = t0, E = E0, ν = 0.2, ρ = 0.0))
+        @test isapprox(Asap._shell_K_global(el, Xr, iso_matrices(t0, E0, 0.2)), shell_prod(Xr, t0, E0); rtol = _EK_PRIMAL_RTOL)
         Xp(p) = (X = Matrix{typeof(p)}(Xr); X[3, 1] = p; X)
-        fX(p) = Asap._shell_K_global(el, Xp(p), t0, E0)
+        fX(p) = Asap._shell_K_global(el, Xp(p), iso_matrices(t0, E0, 0.2))
         @test _ek_close(ForwardDiff.derivative(fX, 1.0), _ek_fd(fX, 1.0))
         @test isapprox(fX(1.0 + _EK_PRIMAL_BUMP), shell_prod(Xp(1.0 + _EK_PRIMAL_BUMP), t0, E0); rtol = _EK_PRIMAL_RTOL)
     end
@@ -234,7 +234,7 @@ end
         α0 = 1.3
         function kf(rel, t, α)
             T = promote_type(eltype(rel), typeof(t), typeof(α))
-            A = Asap._shell_membrane_A(t, E0, 0.2)
+            A = iso_matrices(t, E0, 0.2).A
             return copy(Asap._floor_element_K!(Asap._FloorElemWS(T), rel, (1, 2, 3), A, α, e1, e2))
         end
         @test _ek_close(ForwardDiff.derivative(t -> kf(rel0, t, α0), t0), _ek_fd(t -> kf(rel0, t, α0), t0))

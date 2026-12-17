@@ -146,7 +146,7 @@ function rec_shell!(d, el)
         d[string(f)] = _f(getfield(el, f))
     end
     if el isa ShellTri3
-        d["thickness"] = _f(el.thickness); d["E"] = _f(el.E)
+        d["thickness"] = _f(_shell_t(el)); d["A11"] = _f(_shell_A11(el))
         d["centroid"] = _f(shell_centroid(el))
     end
     return d
@@ -242,11 +242,53 @@ const SECUS = Section(11.8u"inch^2", 29e6u"psi", 11.2e6u"psi", 310.0u"inch^4", 4
 const COLSEC = Section(0.02u"m^2", 210e9u"Pa", 81e9u"Pa", 2e-4u"m^4", 1.2e-4u"m^4", 5e-6u"m^4", 7850.0u"kg/m^3")
 
 N(x, y, z, f = :free) = Node([x * u"m", y * u"m", z * u"m"], f)
+
+# Shell API. From 16 Dec 2026 a ShellTri3 takes a stiffness-form `ShellSection` (fields
+# A, B, D, As, m, I, t); a base ref before it takes ShellTri3(nodes, t, E, ν; ρ, κ) and
+# Laminate/CompositeShellTri3. Inputs here are SI numbers; on the old API each base call
+# is made exactly as before (Quantities in, κ only where given), and the new section
+# carries bitwise the matrices 0.6 built from them (the isotropic constructor; As through
+# the direct constructor for κ ≠ 5/6). The records read a shell through `_shell_t`,
+# `_shell_m` (ρt) and `_shell_A11` (t·E/(1−ν²), bitwise the section's A[1,1]).
+const _SECTION_API = isdefined(Asap, :ShellSection) && hasfield(Asap.ShellSection, :As)
+function _shell(nodes, t, E, ν; ρ, κ = nothing, kw...)
+    if !_SECTION_API
+        κ === nothing && return ShellTri3(nodes, t * u"m", E * u"Pa", ν; ρ = ρ, kw...)
+        return ShellTri3(nodes, t * u"m", E * u"Pa", ν; ρ = ρ, κ = κ, kw...)
+    end
+    s = ShellSection(; t = t, E = E, ν = ν, ρ = ρ)
+    if κ !== nothing
+        kG = κ * (E / (2.0 * (1.0 + ν)))
+        s = ShellSection(; A = s.A, B = s.B, D = s.D, As = [t*kG 0.0; 0.0 t*kG], m = s.m, S = s.S, I = s.I, t = s.t)
+    end
+    return ShellTri3(nodes, s; kw...)
+end
+_shell_t(el) = _SECTION_API ? el.section.t : el.thickness
+_shell_m(el) = _SECTION_API ? el.section.m : el.ρ * el.thickness
+_shell_A11(el) = _SECTION_API ? el.section.A[1, 1] : el.thickness * (el.E / (1.0 - el.ν^2))
+"""The same shell, membrane-only and massless."""
+function _membrane_copy(e)
+    _SECTION_API || return ShellTri3(e.nodes, e.thickness * u"m", e.E * u"Pa", e.ν; membrane_only = true, ρ = 0.0)
+    s = e.section
+    return ShellTri3(e.nodes, ShellSection(; A = s.A, B = s.B, D = s.D, As = s.As, m = 0.0, S = 0.0, I = 0.0, t = s.t);
+                     membrane_only = true)
+end
+"""A shell seed given as d(thickness), d(E) of an isotropic shell: on the new API the
+tangents of its section fields at fixed ν, ρ (A, As ∝ tE, D ∝ t³E, m ∝ t, I ∝ t³)."""
+function _shell_seed(el, nt)
+    _SECTION_API || return nt
+    s = el.section
+    ν = s.A[1, 2] / s.A[1, 1]
+    E = s.A[1, 1] * (1.0 - ν^2) / s.t
+    a, b = get(nt, :thickness, 0.0) / s.t, get(nt, :E, 0.0) / E
+    return (; A = Matrix(s.A) .* (a + b), D = Matrix(s.D) .* (3a + b), As = Matrix(s.As) .* (a + b),
+            m = s.m * a, I = 3 * s.I * a)
+end
 # Self weight as plain loads (GravityLoad and SelfWeight were deleted in review step 2a):
 # a frame element's weight per length -(ρA)g, with `dg` a seed on g; a shell set's weight
 # per area (ρt)g, each set one thickness and density.
 _gw(el, dg = 9.81) = [0.0, 0.0, -((el.section.ρ * el.section.A) * dg)]
-_sw(shells, g = 9.80665) = AreaLoad(shells, ((shells[1].ρ * shells[1].thickness) * g) * u"Pa";
+_sw(shells, g = 9.80665) = AreaLoad(shells, (_shell_m(shells[1]) * g) * u"Pa";
                                     direction = (0.0, 0.0, -1.0), id = :selfweight)
 Nft(x, y, z, f = :free) = Node([x * u"ft", y * u"ft", z * u"ft"], f)
 
@@ -366,8 +408,8 @@ function shell_model()
     shells = ShellTri3[]
     for i in 1:nx, j in 1:ny
         a, b, c, d = g[i, j], g[i + 1, j], g[i + 1, j + 1], g[i, j + 1]
-        push!(shells, ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2; ρ = 2400.0))
-        push!(shells, ShellTri3((a, c, d), 0.18u"m", 28e9u"Pa", 0.22; ρ = 2400.0, drilling_scale = 0.5, κ = 0.8))
+        push!(shells, _shell((a, b, c), 0.2, 30e9, 0.2; ρ = 2400.0))
+        push!(shells, _shell((a, c, d), 0.18, 28e9, 0.22; ρ = 2400.0, drilling_scale = 0.5, κ = 0.8))
     end
     loads = Asap.AbstractLoad[AreaLoad(shells[1:12], 5e3u"Pa"), _sw(shells[1:2:end]),
                               AreaLoad(shells[13:end], [0.3, -0.2, -4.0]u"kPa"),
@@ -385,8 +427,8 @@ function membrane_model()
     shells = ShellTri3[]
     for i in 1:nx, j in 1:ny
         a, b, c, d = g[i, j], g[i + 1, j], g[i + 1, j + 1], g[i, j + 1]
-        push!(shells, ShellTri3((a, b, c), 0.25u"m", 30e9u"Pa", 0.2; membrane_only = true, ρ = 0.0))
-        push!(shells, ShellTri3((a, c, d), 0.25u"m", 30e9u"Pa", 0.2; membrane_only = true, ρ = 0.0))
+        push!(shells, _shell((a, b, c), 0.25, 30e9, 0.2; membrane_only = true, ρ = 0.0))
+        push!(shells, _shell((a, c, d), 0.25, 30e9, 0.2; membrane_only = true, ρ = 0.0))
     end
     loads = Asap.AbstractLoad[NodeForce(g[nx + 1, j], [50.0, -20.0 * j, 0.0]u"kN") for j in 1:(ny + 1)]
     return Model(vec(g), shells, loads)
@@ -402,8 +444,8 @@ function mixed_model()
     shells = ShellTri3[]
     for i in 1:2, j in 1:2
         a, b, c, d = g[i, j], g[i + 1, j], g[i + 1, j + 1], g[i, j + 1]
-        push!(shells, ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2; ρ = 2400.0))
-        push!(shells, ShellTri3((a, c, d), 0.18u"m", 30e9u"Pa", 0.2; ρ = 2400.0, drilling_scale = 0.5))
+        push!(shells, _shell((a, b, c), 0.2, 30e9, 0.2; ρ = 2400.0))
+        push!(shells, _shell((a, c, d), 0.18, 30e9, 0.2; ρ = 2400.0, drilling_scale = 0.5))
     end
     loads = Asap.AbstractLoad[AreaLoad(shells, 5e3u"Pa"), _sw(shells[1:2:end]),
                               LineLoad(bms[1], [0.0, 0.0, -2e3]u"N/m"),
@@ -415,18 +457,31 @@ function mixed_model()
     return Model([vec(g); bases], [cols; bms], shells, loads), (g, bases, cols, bms, shells, loads)
 end
 
-"""A-4 composite: CompositeShellTri3 with an unsymmetric laminate."""
+"""A-4 composite: an unsymmetric laminate (CompositeShellTri3 on the old API, a ply-stack
+ShellSection on ShellTri3 on the new; angles 0°, 90°, 45°)."""
 function composite_model()
     g = [N(x, y, 0.02x * y, x == 0.0 ? :fixed : :free) for x in 0.0:1.0:2.0, y in 0.0:1.0:2.0]
-    ply_0 = Asap.Ply("p0", 140e9, 10e9, 5e9, 0.3, 0.002, 0.0; ρ = 1600.0)
-    ply_90 = Asap.Ply("p90", 140e9, 10e9, 5e9, 0.3, 0.002, 90.0; ρ = 1600.0)
-    ply_45 = Asap.Ply("p45", 140e9, 10e9, 5e9, 0.3, 0.001, 45.0; ρ = 1600.0)
-    lam = Asap.Laminate("asym", [ply_0, ply_90, ply_45])
-    shells = Asap.CompositeShellTri3[]
+    if _SECTION_API
+        ply(t, θ) = (; t, E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3, θ = deg2rad(θ), ρ = 1600.0)
+        lam = ShellSection([ply(0.002, 0.0), ply(0.002, 90.0), ply(0.001, 45.0)])
+        # ply angles from global X (material_axis, 16 Dec 2026); before it, from each
+        # element's edge 1→2
+        el = hasfield(ShellTri3, :material_axis) ?
+             (nodes) -> ShellTri3(nodes, lam; material_axis = (1.0, 0.0, 0.0)) :
+             (nodes) -> ShellTri3(nodes, lam)
+    else
+        ply_0 = Asap.Ply("p0", 140e9, 10e9, 5e9, 0.3, 0.002, 0.0; ρ = 1600.0)
+        ply_90 = Asap.Ply("p90", 140e9, 10e9, 5e9, 0.3, 0.002, 90.0; ρ = 1600.0)
+        ply_45 = Asap.Ply("p45", 140e9, 10e9, 5e9, 0.3, 0.001, 45.0; ρ = 1600.0)
+        lam = Asap.Laminate("asym", [ply_0, ply_90, ply_45])
+        el = (nodes) -> Asap.CompositeShellTri3(nodes, lam)
+    end
+    shells = Any[]
     for i in 1:2, j in 1:2
         a, b, c, d = g[i, j], g[i + 1, j], g[i + 1, j + 1], g[i, j + 1]
-        push!(shells, Asap.CompositeShellTri3((a, b, c), lam)); push!(shells, Asap.CompositeShellTri3((a, c, d), lam))
+        push!(shells, el((a, b, c))); push!(shells, el((a, c, d)))
     end
+    shells = [s for s in shells]   # concrete element type
     loads = Asap.AbstractLoad[AreaLoad(shells, 1e3u"Pa"), NodeForce(g[3, 3], [0.0, 100.0, -200.0]u"N")]
     return Model(vec(g), shells, loads), lam
 end
@@ -438,8 +493,8 @@ function rec_mesh!(d, k, shells)
     s["positions"] = _f([n.position for n in nodes])
     s["dof"] = Bool[x for n in nodes for x in n.dof]
     s["area"] = _f([e.area for e in shells])
-    s["thickness"] = _f([e.thickness for e in shells])
-    s["E"] = _f([e.E for e in shells])
+    s["thickness"] = _f([_shell_t(e) for e in shells])
+    s["A11"] = _f([_shell_A11(e) for e in shells])
     return s
 end
 
@@ -608,8 +663,8 @@ function plate_buckling_model()
     shells = ShellTri3[]
     for i in 1:n, j in 1:n
         p, q, r, s = g[i, j], g[i + 1, j], g[i + 1, j + 1], g[i, j + 1]
-        push!(shells, ShellTri3((p, q, r), 0.01u"m", 70e9u"Pa", 0.3; ρ = 0.0))
-        push!(shells, ShellTri3((p, r, s), 0.01u"m", 70e9u"Pa", 0.3; ρ = 0.0))
+        push!(shells, _shell((p, q, r), 0.01, 70e9, 0.3; ρ = 0.0))
+        push!(shells, _shell((p, r, s), 0.01, 70e9, 0.3; ρ = 0.0))
     end
     P = 1.0e4
     loads = Asap.AbstractLoad[NodeForce(g[n + 1, j], [-(j == 1 || j == n + 1 ? P / 2 : P), 0.0, 0.0]u"N") for j in 1:(n + 1)]
@@ -621,25 +676,29 @@ function snap_composite!(R)
     m, lam = composite_model()
     solve!(m)
     rec_model!(sub!(d, "static"), m)
-    st = laminate_stiffnesses(lam)
-    harvest!(d, "laminate_stiffnesses", st)
-    harvest!(d, "laminate_shear", laminate_transverse_shear_stiffness(lam))
-    harvest!(d, "laminate_inertias", laminate_inertias(lam))
-    d["thickness"] = _f(thickness(lam))
-    # ShellInternalForces is not snapshotted for CompositeShellTri3: it reads
-    # laminate.A/B/D/h/E_eq/ν_eq, which Laminate does not have (FieldError).
+    if _SECTION_API
+        harvest!(d, "laminate_stiffnesses", (Matrix(lam.A), Matrix(lam.B), Matrix(lam.D)))
+        harvest!(d, "laminate_shear", Matrix(lam.As))
+        harvest!(d, "laminate_inertias", (lam.m, lam.I))
+        d["thickness"] = _f(lam.t)
+    else
+        harvest!(d, "laminate_stiffnesses", laminate_stiffnesses(lam))
+        harvest!(d, "laminate_shear", laminate_transverse_shear_stiffness(lam))
+        harvest!(d, "laminate_inertias", laminate_inertias(lam))
+        d["thickness"] = _f(thickness(lam))
+    end
+    # ShellInternalForces is not snapshotted here: on the old API it read
+    # laminate.A/B/D/h/E_eq/ν_eq, which Laminate does not have (FieldError). Ply stresses
+    # (`ply_stresses`) were removed with CompositeShellTri3 (16 Dec 2026).
     el = m.shell_elements[2]
     d["membrane_forces_el2"] = _f(membrane_forces(el, m.u))
     d["bending_moments_el2"] = _f(bending_moments(el, m.u))
-    for p in 1:3, z in (:top, :middle, :bottom)
-        harvest!(d, "ply_stresses_$(p)_$z", ply_stresses(el, m.u, p; z_position = z))
-    end
     rec_modal_types!(d, m, 4; types = SHELL_MASS_TYPES)
     for (name, t) in SHELL_MASS_TYPES
         d["local_mass_el1_$name"] = _f(local_mass(m.shell_elements[1]; type = t))
     end
-    # geometric_stiffness(::CompositeShellTri3, model) goes through the same broken
-    # ShellInternalForces; the prescribed-membrane kernel is snapshotted instead.
+    # geometric_stiffness(::CompositeShellTri3, model) went through the same broken
+    # ShellInternalForces on the old API; the prescribed-membrane kernel is snapshotted.
     d["local_Kg_el1"] = _f(local_geometric_stiffness(m.shell_elements[1], [-2.0e4, 1.0e4, 5.0e3]))
     return d
 end
@@ -717,7 +776,8 @@ _adjoint(m, dJ, seeds) = isdefined(Asap, :factor_stiffness) &&
 
 function _seed(; nodes = (), frames = (), shells = (), loads = (), factor = 0.0)
     isdefined(Asap, :_si_number) &&
-        return ParameterSeed(; nodes = nodes, frames = frames, shells = shells, loads = loads, factor = factor)
+        return ParameterSeed(; nodes = nodes, frames = frames, shells = [p.first => _shell_seed(p.first, p.second) for p in shells],
+                             loads = loads, factor = factor)
     return ParameterSeed(; nodes = [p.first => _seed_q(p.second, u"m") for p in nodes],
                          frames = [p.first => _seed_nt(p.second, _SEED_FRAME_U) for p in frames],
                          shells = [p.first => _seed_nt(p.second, _SEED_SHELL_U) for p in shells],
@@ -728,7 +788,8 @@ end
 """Shell meshing: Shell from corners (graded, interior node, hole); then solve one meshed plate."""
 function snap_meshing!(R)
     d = sub!(R, "meshing")
-    sec = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 2400u"kg/m^3", name = :c150)
+    sec = _SECTION_API ? ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 2400.0) :
+          ShellSection(0.15u"m", 30u"GPa", 0.2; ρ = 2400u"kg/m^3", name = :c150)
     rec_mesh(k, shells) = rec_mesh!(d, k, shells)
     corners() = (N(0.0, 0.0, 0.0, :fixed), N(6.0, 0.0, 0.0, :fixed), N(6.0, 4.0, 0.0, :fixed), N(0.0, 4.0, 0.0, :fixed))
     rec_mesh("corners_n4", Shell(corners(), 4, sec; edge_support_type = :pinned))
@@ -756,8 +817,8 @@ function snap_floor!(R)
     els = ShellTri3[]
     for i in 1:4, j in 1:3
         a, b, c, e = g[i, j], g[i + 1, j], g[i + 1, j + 1], g[i, j + 1]
-        push!(els, ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0))
-        push!(els, ShellTri3((a, c, e), 0.15u"m", 25e9u"Pa", 0.25; ρ = 0.0))
+        push!(els, _shell((a, b, c), 0.2, 30e9, 0.2; ρ = 0.0))
+        push!(els, _shell((a, c, e), 0.15, 25e9, 0.25; ρ = 0.0))
     end
     retained = [g[1, 1], g[5, 1], g[5, 4], g[1, 4], g[3, 2]]
     fc = condense_floor(els, retained)
@@ -784,7 +845,7 @@ function snap_floor!(R)
     d["recovered"] = _f(recover_floor_displacements(fc, ub; loads = f))
     d["recovered_nof"] = _f(recover_floor_displacements(fc, ub))
     # membrane-only floor (coupled vs decoupled path)
-    ms = ShellTri3[ShellTri3(e.nodes, e.thickness * u"m", e.E * u"Pa", e.ν; membrane_only = true, ρ = 0.0) for e in els]
+    ms = ShellTri3[_membrane_copy(e) for e in els]
     d["membrane_only_S"] = _f(condense_floor(ms, retained; factor = 0.8).S)
     # tangent: thickness, E, in-plane node moves, factor
     # Seeds are plain SI numbers (m, m², m⁴, Pa, N, N·m, N/m, m/s²); US values name their unit.
@@ -881,8 +942,10 @@ end
 computes them)."""
 function snap_step4!(R)
     d = sub!(R, "step4")
-    sec = ShellSection(0.2u"m", 30u"GPa", 0.2; ρ = 2400u"kg/m^3")
-    stiff = ShellSection(0.4u"m", 30u"GPa", 0.2; ρ = 2400u"kg/m^3", name = :stiff)
+    sec = _SECTION_API ? ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 2400.0) :
+          ShellSection(0.2u"m", 30u"GPa", 0.2; ρ = 2400u"kg/m^3")
+    stiff = _SECTION_API ? ShellSection(; t = 0.4, E = 30e9, ν = 0.2, ρ = 2400.0) :
+            ShellSection(0.4u"m", 30u"GPa", 0.2; ρ = 2400u"kg/m^3", name = :stiff)
     corners() = (N(0.0, 0.0, 0.0, :fixed), N(6.0, 0.0, 0.0, :fixed), N(6.0, 4.0, 0.0, :fixed), N(0.0, 4.0, 0.0, :fixed))
     # --- ShellPatch: polygon vertices (given in m and in ft, read in m) and Quantity methods
     loop_m(xy, unit) = [(ustrip(u"m", x * unit), ustrip(u"m", y * unit)) for (x, y) in xy]
@@ -902,7 +965,7 @@ function snap_step4!(R)
     # --- collapse_degenerate_shells!
     p = N(0.0, 0.0, 0.0); q = N(1e-5, 0.0, 0.0); r = N(8.0, 0.0, 0.0); s_ = N(0.0, 2.0, 0.0); t = N(2.0, 2.0, 0.0)
     far3 = N(24.0, 0.0, 0.0); up = N(0.0, 1.0, 0.0); over = N(1.0, 1.0, 0.0)
-    tri3(ns) = ShellTri3(ns, 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0)
+    tri3(ns) = _shell(ns, 0.2, 30e9, 0.2; ρ = 0.0)
     shs = ShellTri3[tri3((p, q, r)), tri3((q, s_, t)), tri3((p, r, far3)), tri3((p, up, over)), tri3((r, t, s_))]
     along = collect(1:length(shs))
     collapse_degenerate_shells!(shs; alongside = along)
@@ -914,19 +977,23 @@ function snap_step4!(R)
     shells = ShellTri3[]
     for i in 1:3, j in 1:2
         a, b_, c_, e = g[i, j], g[i + 1, j], g[i + 1, j + 1], g[i, j + 1]
-        push!(shells, ShellTri3((a, b_, c_), 8.0u"inch", 4.0e6u"psi", 0.2; ρ = 2400.0))
-        push!(shells, ShellTri3((a, c_, e), 7.5u"inch", 3.6e6u"psi", 0.2; ρ = 2400.0))
+        push!(shells, _shell((a, b_, c_), ustrip(u"m", 8.0u"inch"), ustrip(u"Pa", 4.0e6u"psi"), 0.2; ρ = 2400.0))
+        push!(shells, _shell((a, c_, e), ustrip(u"m", 7.5u"inch"), ustrip(u"Pa", 3.6e6u"psi"), 0.2; ρ = 2400.0))
     end
     usl = Asap.AbstractLoad[AreaLoad(shells, 100.0u"lbf/ft^2"), AreaLoad(shells[1:4], [0.0, 5.0, -50.0]u"lbf/ft^2"),
                             _sw(shells[1:2:end], ustrip(u"m/s^2", 32.174u"ft/s^2")), NodeForce(g[4, 3], [0.0, 0.0, -2000.0]u"lbf")]
     um = Model(vec(g), shells, usl)
     solve!(um)
     rec_model!(sub!(d, "us_shell_static"), um)
-    ussec = ShellSection(8.0u"inch", 4.0e6u"psi", 0.2; ρ = 150.0u"lb/ft^3")
+    ussec = _SECTION_API ?
+        ShellSection(; t = ustrip(u"m", 8.0u"inch"), E = ustrip(u"Pa", 4.0e6u"psi"), ν = 0.2, ρ = ustrip(u"kg/m^3", 150.0u"lb/ft^3")) :
+        ShellSection(8.0u"inch", 4.0e6u"psi", 0.2; ρ = 150.0u"lb/ft^3")
     usm = Shell((Nft(0.0, 0.0, 0.0, :fixed), Nft(20.0, 0.0, 0.0, :fixed), Nft(20.0, 12.0, 0.0, :fixed), Nft(0.0, 12.0, 0.0, :fixed)),
                 ussec; edge_support_type = :pinned, target_edge_length = 1.5)
     rec_mesh!(d, "us_section_mesh", usm)
-    d["us_section"] = _f([ussec.thickness, ussec.E, ussec.ν, ussec.ρ])
+    # thickness, t·E/(1−ν²) and ρt: bitwise the new section's t, A[1,1] and m
+    d["us_section"] = _f(_SECTION_API ? [ussec.t, ussec.A[1, 1], ussec.m] :
+                         [ussec.thickness, ussec.thickness * (ussec.E / (1.0 - ussec.ν^2)), ussec.ρ * ussec.thickness])
     # TributaryLoad widths in ft, pressure in lbf/ft²
     n1 = Nft(0.0, 0.0, 0.0, :fixed); n2 = Nft(20.0, 0.0, 0.0, :pinned)
     el = Element(n1, n2, SECUS)

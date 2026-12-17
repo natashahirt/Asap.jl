@@ -1,7 +1,7 @@
 #=
 Shell Internal Forces
 =====================
-Internal force recovery for shell elements (ShellTri3, CompositeShellTri3).
+Internal force recovery for shell elements (ShellTri3).
 
 Attribution: Shell element formulation based on FinEtoolsFlexStructures.jl
 by Petr Krysl (UC San Diego).
@@ -26,30 +26,11 @@ Scratch for the shell-resultant readers (`ShellInternalForces(elem, u, ws)`,
 never shared between tasks running at once.
 """
 struct ShellForcesWorkspace
-    u_elem::Vector{Float64}   # 18
-    u_local::Vector{Float64}  # 18
-    gradN_e::Matrix{Float64}  # 3×2
-    Bm::Matrix{Float64}       # 3×18
-    Bb::Matrix{Float64}       # 3×18
-    DBb::Matrix{Float64}      # 3×18
-    ε::Vector{Float64}        # 3
-    κ::Vector{Float64}        # 3
-    K20::Matrix{Float64}      # 20×20 MITC3+ bending and shear (laminate bubble)
-    Bc::Matrix{Float64}       # 2×20
-    DBc::Matrix{Float64}      # 2×20
-    Bĉ::Matrix{Float64}       # 1×20
-    Q::Matrix{Float64}        # 2×18 condensed shear map (laminate)
+    u_elem::Vector{Float64}   # 18 global DOFs of the element
     r::Vector{Float64}        # 8: Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz
 end
 
-function ShellForcesWorkspace()
-    ShellForcesWorkspace(
-        zeros(18), zeros(18),
-        zeros(3, 2), zeros(3, 18), zeros(3, 18), zeros(3, 18),
-        zeros(3), zeros(3),
-        zeros(20, 20), zeros(2, 20), zeros(2, 20), zeros(1, 20), zeros(2, 18), zeros(8),
-    )
-end
+ShellForcesWorkspace() = ShellForcesWorkspace(zeros(18), zeros(8))
 
 # ============================================================================
 # ShellInternalForces
@@ -72,15 +53,18 @@ Internal force resultants for a shell element evaluated at its centroid.
   on the +z face
 - `Qxz::Float64`, `Qyz::Float64` - Transverse shears ∫τxz dz, ∫τyz dz [N/m]: positive acts
   along +z on the +x (+y) face
-- `ply_stresses::Union{Nothing, Vector{Vector{Float64}}}` - Ply stresses [σ1, σ2, τ12]
-   in ply material coordinates for each ply (composites only, `nothing` for isotropic)
 
 # Sign convention (docs/conventions.md §4.2; pinned by test_shell_resultant_signs.jl)
-x, y, z are the element's own axes (x̂ along edge 1→2, ẑ the normal of the node winding),
-so resultants of neighbouring elements are in different in-plane axes. z runs from the
-reference surface towards the +z face. On a floor meshed counter-clockwise from +Z
-(ẑ = +Z), shell moments are **hogging-positive**, the opposite of a beam's `My` with
-local y = +Z (C-3, kept by U-6).
+x, y, z are the element's material frame (user decision 16 Dec 2026, register A-497;
+`_material_frame`): x the element's `material_axis` (global X when none is given)
+projected onto the element plane, z the element normal on the `reference_normal` side
+(default +Z), y = z × x. The values do not depend on the node order or on which edge is
+first, and neighbouring elements of a plane share axes. z runs from the reference surface
+towards the +z face. On a floor with the defaults (x = X, y = Y, z = +Z) shell moments
+are **hogging-positive**, the opposite of a beam's `My` with local y = +Z (C-3, kept by
+U-6). An element whose frame is undefined (its normal within 1° of perpendicular to
+`reference_normal`, or the axis within 1° of its normal: a wall with the defaults, say)
+refuses, naming the keyword to pass.
 """
 struct ShellInternalForces
     element::ShellElement
@@ -92,6 +76,5 @@ struct ShellInternalForces
     Mxy::Float64
     Qxz::Float64
     Qyz::Float64
-    ply_stresses::Union{Nothing, Vector{Vector{Float64}}}
 end
 

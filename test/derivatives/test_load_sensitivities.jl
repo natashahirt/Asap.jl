@@ -111,8 +111,8 @@ function _ls_strip(p)
     shells = ShellTri3[]
     for i in 1:3
         a, b, c, d = grid[i, 1], grid[i + 1, 1], grid[i + 1, 2], grid[i, 2]
-        push!(shells, ShellTri3((a, b, c), t * u"m", 30e9u"Pa", 0.2; ρ = 2400.0))
-        push!(shells, ShellTri3((a, c, d), t * u"m", 30e9u"Pa", 0.2; ρ = 2400.0))
+        push!(shells, ShellTri3((a, b, c), ShellSection(; t = t, E = 30e9, ν = 0.2, ρ = 2400.0)))
+        push!(shells, ShellTri3((a, c, d), ShellSection(; t = t, E = 30e9, ν = 0.2, ρ = 2400.0)))
     end
     area = AreaLoad(shells, pr * u"Pa")
     loads = Asap.AbstractLoad[area, NodeForce(grid[4, 2], [0.0, 0.0, -300.0]u"N")]
@@ -124,7 +124,7 @@ end
 
 function _ls_strip_seeds(h)
     g = h.grid
-    return [ParameterSeed(shells = [s => (; thickness = 1.0) for s in h.shells]),
+    return [ParameterSeed(shells = [s => iso_seed(s.section; dt = 1.0) for s in h.shells]),
             ParameterSeed(nodes = [g[i, j] => ((i - 1) / 3, 0.0, 0.0) for i in 2:4, j in 1:2]),
             ParameterSeed(nodes = [g[2, 2] => (0.0, 1.0, 0.0)]),
             ParameterSeed(nodes = [g[4, 1] => (0.0, 0.0, 1.0)]),
@@ -197,7 +197,7 @@ end
         ρ, g = 2400.0, Asap._STANDARD_GRAVITY
         function mixed(t1, t2)
             h = _ls_strip(_LS_SHELL_P0)
-            sh = [ShellTri3(s.nodes, t * u"m", 30e9u"Pa", 0.2; ρ = ρ)
+            sh = [ShellTri3(s.nodes, ShellSection(; t = t, E = 30e9, ν = 0.2, ρ = ρ))
                   for (s, t) in zip(h.shells, (t1, t1, t2, t2, t2, t2))]
             sw1 = AreaLoad(sh[1:2], ρ * t1 * g * u"Pa", id = :sw1)
             sw2 = AreaLoad(sh[3:6], ρ * t2 * g * u"Pa", id = :sw2)
@@ -208,9 +208,9 @@ end
         end
         p0 = (0.2, 0.3)
         h = mixed(p0...)
-        seeds = [ParameterSeed(shells = [s => (; thickness = 1.0) for s in h.sh1],
+        seeds = [ParameterSeed(shells = [s => iso_seed(s.section; dt = 1.0) for s in h.sh1],
                                loads = [h.sw1 => ρ * g]),
-                 ParameterSeed(shells = [s => (; thickness = 1.0) for s in h.sh2],
+                 ParameterSeed(shells = [s => iso_seed(s.section; dt = 1.0) for s in h.sh2],
                                loads = [h.sw2 => ρ * g])]
         _ls_check(h.model, seeds, (j, v) -> mixed(ntuple(i -> i == j ? v : p0[i], 2)...).model.u, p0)
     end
@@ -291,7 +291,7 @@ end
         s = _ls_strip(_LS_SHELL_P0)
         s.area.pressure = 5100.0
         err = try
-            displacement_adjoint(s.model, factor_stiffness(s.model), s.model.u, ones(s.model.nDOFs), [ParameterSeed(shells = [s.shells[1] => (; E = 1.0)])]); nothing
+            displacement_adjoint(s.model, factor_stiffness(s.model), s.model.u, ones(s.model.nDOFs), [ParameterSeed(shells = [s.shells[1] => iso_seed(s.shells[1].section; dE = 1.0, E = 30e9)])]); nothing
         catch e
             e
         end
@@ -335,7 +335,7 @@ end
         assert_equilibrium(ms)
         @test [sh.area for sh in s.shells[3:4]] == [sh.area for sh in s.shells[1:2]]
         al.shells = s.shells[3:4]
-        err = thrown(() -> displacement_tangent(ms, factor_stiffness(ms), ms.u, [ParameterSeed(shells = [s.shells[1] => (; E = 1.0)])]))
+        err = thrown(() -> displacement_tangent(ms, factor_stiffness(ms), ms.u, [ParameterSeed(shells = [s.shells[1] => iso_seed(s.shells[1].section; dE = 1.0, E = 30e9)])]))
         @test err isa ArgumentError && occursin("AreaLoad", err.msg)
         # (4) update!(loads_only = true) re-populates P but does not solve: u is from the
         # old loads, so the derivative must throw until solve!.
@@ -367,10 +367,10 @@ end
         s = _ls_strip(_LS_SHELL_P0)
         s.area.pressure = 5200.0
         update!(s.model; loads_only = true)
-        @test_throws ArgumentError displacement_tangent(s.model, factor_stiffness(s.model), s.model.u, [ParameterSeed(shells = [s.shells[1] => (; E = 1.0)])])
+        @test_throws ArgumentError displacement_tangent(s.model, factor_stiffness(s.model), s.model.u, [ParameterSeed(shells = [s.shells[1] => iso_seed(s.shells[1].section; dE = 1.0, E = 30e9)])])
         solve!(s.model)
         assert_equilibrium(s.model)
-        @test displacement_tangent(s.model, factor_stiffness(s.model), s.model.u, [ParameterSeed(shells = [s.shells[1] => (; E = 1.0)])]) isa Matrix{Float64}
+        @test displacement_tangent(s.model, factor_stiffness(s.model), s.model.u, [ParameterSeed(shells = [s.shells[1] => iso_seed(s.shells[1].section; dE = 1.0, E = 30e9)])]) isa Matrix{Float64}
     end
 
     @testset "only seeds that can move a load build the load index (A-150)" begin
@@ -440,7 +440,7 @@ end
         m2 = Model(s.model.nodes, s.shells, Asap.AbstractLoad[s.area])
         solve!(m2)
         assert_equilibrium(m2)
-        @test displacement_tangent(m2, factor_stiffness(m2), m2.u, [ParameterSeed(shells = [s.shells[1] => (; thickness = 1.0)])]) isa Matrix{Float64}
+        @test displacement_tangent(m2, factor_stiffness(m2), m2.u, [ParameterSeed(shells = [s.shells[1] => iso_seed(s.shells[1].section; dt = 1.0)])]) isa Matrix{Float64}
         # Magnitude seed on a zero-pressure tributary load.
         h0 = _ls_frame(_LS_FRAME_P0)
         h0.loads[3].pressure = 0.0

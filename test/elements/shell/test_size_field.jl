@@ -9,7 +9,7 @@ d the distance to the nearest target and A_far the far size of the region there.
 using Test
 using Asap
 
-const _SF_SEC = ShellSection(0.2, 30e9, 0.2; ρ = 0.0)
+const _SF_SEC = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)
 _sf_corners(L, W) = [Node([0.0, 0.0, 0.0], :pinned), Node([L, 0.0, 0.0], :pinned),
                      Node([L, W, 0.0], :pinned), Node([0.0, W, 0.0], :pinned)]
 _sf_centroid(s) = (sum(n.position[1] for n in s.nodes) / 3, sum(n.position[2] for n in s.nodes) / 3)

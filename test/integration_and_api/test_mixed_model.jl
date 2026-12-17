@@ -56,7 +56,7 @@ using Unitful
         n2 = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         n3 = Asap.Node([0.5u"m", 1.0u"m", 0.0u"m"], :free)
         
-        shell = Asap.ShellTri3((n1, n2, n3), 0.1u"m", 200e9u"Pa", 0.3; id=:test, ρ=7850.0)
+        shell = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = 0.1, E = 200e9, ν = 0.3, ρ = 7850.0); id = :test)
         load = Asap.NodeForce(n3, [0.0u"N", 0.0u"N", -1000.0u"N"])
         
         # Create Model with shell elements only
@@ -101,7 +101,7 @@ using Unitful
         beam = Asap.Element(n4, n2, beam_sec)
         
         # Shell triangle (n1, n2, n3) - in XZ plane with normal along +Y
-        shell = Asap.ShellTri3((n1, n2, n3), 0.1u"m", 200e9u"Pa", 0.3; id=:shell, ρ=7850.0)
+        shell = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = 0.1, E = 200e9, ν = 0.3, ρ = 7850.0); id = :shell)
         
         load = Asap.NodeForce(n3, [0.0u"N", 0.0u"N", -10000.0u"N"])
         
@@ -163,8 +163,7 @@ end
         
         # Only use one shell triangle: (n1, n2, n3) or (n1, n3, n4)
         # Use just (n2, n3, n4) to avoid overlapping with fixed nodes
-        shell = Asap.ShellTri3((n2, n3, n4), t_shell*u"m", 200e9u"Pa", 0.3; 
-                              id=:shell, ρ=ρ_shell)
+        shell = Asap.ShellTri3((n2, n3, n4), ShellSection(; t = t_shell, E = 200e9, ν = 0.3, ρ = ρ_shell); id = :shell)
         
         # Actual shell area = 0.5 * 2 * 1 = 1 m²
         actual_shell_area = 0.5 * 2.0 * 1.0
@@ -253,7 +252,7 @@ end
         s1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         s2 = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         s3 = Asap.Node([0.5u"m", 1.0u"m", 0.0u"m"], :free)
-        shell = Asap.ShellTri3((s1, s2, s3), 0.1u"m", 200e9u"Pa", 0.3; id=:test, ρ = 0.0)
+        shell = Asap.ShellTri3((s1, s2, s3), ShellSection(; t = 0.1, E = 200e9, ν = 0.3, ρ = 0.0); id = :test)
         
         shell_model = Model([s1, s2, s3], [shell], Asap.AbstractLoad[])
         Asap.make_ids!(shell_model)
@@ -274,7 +273,7 @@ end
         n2 = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)  # Pinned (stable edge)
         n3 = Asap.Node([0.5u"m", 1.0u"m", 0.0u"m"], :free)   # Tip - free to deflect
         
-        shell = Asap.ShellTri3((n1, n2, n3), 0.1u"m", 200e9u"Pa", 0.3; id=:plate, ρ=7850.0)
+        shell = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = 0.1, E = 200e9, ν = 0.3, ρ = 7850.0); id = :plate)
         
         # Apply 1000 Pa downward pressure
         pressure = 1000.0u"Pa"
@@ -328,7 +327,7 @@ end
         beam = Asap.Element(n2, n4, sec)
         
         # Shell triangle with base fixed
-        shell = Asap.ShellTri3((n1, n2, n3), 0.1u"m", 200e9u"Pa", 0.3; id=:plate, ρ=7850.0)
+        shell = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = 0.1, E = 200e9, ν = 0.3, ρ = 7850.0); id = :plate)
         
         # Surface load on shell
         surface_load = Asap.AreaLoad(shell, 1000.0u"Pa"; direction=(0.0, 0.0, -1.0))
@@ -367,8 +366,8 @@ end
         n4 = Asap.Node([1.0u"m", 1.0u"m", 0.0u"m"], :free)   # Corner - free to deflect
         
         # Two adjacent triangular shells forming a square
-        shell1 = Asap.ShellTri3((n1, n2, n4), 0.1u"m", 200e9u"Pa", 0.3; id=:shell1, ρ=7850.0)
-        shell2 = Asap.ShellTri3((n1, n4, n3), 0.1u"m", 200e9u"Pa", 0.3; id=:shell2, ρ=7850.0)
+        shell1 = Asap.ShellTri3((n1, n2, n4), ShellSection(; t = 0.1, E = 200e9, ν = 0.3, ρ = 7850.0); id = :shell1)
+        shell2 = Asap.ShellTri3((n1, n4, n3), ShellSection(; t = 0.1, E = 200e9, ν = 0.3, ρ = 7850.0); id = :shell2)
         
         # Different pressures on each
         load1 = Asap.AreaLoad(shell1, 1000.0u"Pa"; direction=(0.0, 0.0, -1.0))
@@ -455,12 +454,12 @@ function _edge_attached_cantilever(kind::Symbol)
     nC = Asap.Node([Lf + a / 2, c, 0.0], :free)
     sec = Asap.Section(0.01, E, G, I, I, J, 7850.0)
     beams = [Asap.Element(n1, nA, sec), Asap.Element(nA, nB, sec)]
-    shell = Asap.ShellTri3((nA, nB, nC), 0.5, 2e13, 0.3; id = :slab, ρ = 0.0)
+    shell = Asap.ShellTri3((nA, nB, nC), ShellSection(; t = 0.5, E = 2e13, ν = 0.3, ρ = 0.0); id = :slab)
     nodes, shells = [n1, nA, nB, nC], [shell]
     if kind === :panel
         nD = Asap.Node([Lf + a, c, 0.0], :free)
         push!(nodes, nD)
-        push!(shells, Asap.ShellTri3((nB, nD, nC), 0.5, 2e13, 0.3; id = :slab, ρ = 0.0))
+        push!(shells, Asap.ShellTri3((nB, nD, nC), ShellSection(; t = 0.5, E = 2e13, ν = 0.3, ρ = 0.0); id = :slab))
     end
     if kind === :point || kind === :panel
         loads = AbstractLoad[Asap.NodeForce(nC, [0.0, 0.0, -P])]
@@ -515,8 +514,8 @@ end
         # Shell in YZ plane at x=3
         # Two triangles (split at n5): a lone ShellTri3 has a spurious zero-energy mode
         # (Register A-41(c)) that strict mechanism detection refuses (A-10).
-        shells = [Asap.ShellTri3((n2, n4, n5), 0.05u"m", 200e9u"Pa", 0.3; id=:shell, ρ=7850.0),
-                  Asap.ShellTri3((n2, n5, n3), 0.05u"m", 200e9u"Pa", 0.3; id=:shell, ρ=7850.0)]
+        shells = [Asap.ShellTri3((n2, n4, n5), ShellSection(; t = 0.05, E = 200e9, ν = 0.3, ρ = 7850.0); id = :shell),
+                  Asap.ShellTri3((n2, n5, n3), ShellSection(; t = 0.05, E = 200e9, ν = 0.3, ρ = 7850.0); id = :shell)]
         
         # Apply load at shell tip (n3) - should transfer through n2 to beam
         P_applied = 10000.0  # N
@@ -572,8 +571,8 @@ end
         # Shell slab (triangular, shares n2 with beam)
         # Two triangles (split at n5): a lone ShellTri3 has a spurious zero-energy mode
         # (Register A-41(c)) that strict mechanism detection refuses (A-10).
-        shells = [Asap.ShellTri3((n2, n3, n5), 0.1u"m", 30e9u"Pa", 0.2; id=:slab, ρ=2400.0),
-                  Asap.ShellTri3((n2, n5, n4), 0.1u"m", 30e9u"Pa", 0.2; id=:slab, ρ=2400.0)]
+        shells = [Asap.ShellTri3((n2, n3, n5), ShellSection(; t = 0.1, E = 30e9, ν = 0.2, ρ = 2400.0); id = :slab),
+                  Asap.ShellTri3((n2, n5, n4), ShellSection(; t = 0.1, E = 30e9, ν = 0.2, ρ = 2400.0); id = :slab)]
         
         # Surface load on shell
         pressure = 5000.0  # Pa
@@ -621,7 +620,7 @@ end
         load = Asap.NodeForce(n3, [0.0u"N", 0.0u"N", -10000.0u"N"])
         
         # Case 1: Thin (flexible) shell
-        shell_thin = Asap.ShellTri3((n1, n2, n3), 0.001u"m", 200e9u"Pa", 0.3; id=:thin, ρ=7850.0)
+        shell_thin = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = 0.001, E = 200e9, ν = 0.3, ρ = 7850.0); id = :thin)
         model_thin = Model([n1, n2, n3], [beam], [shell_thin], [load])
         process!(model_thin)
         solve!(model_thin)
@@ -638,7 +637,7 @@ end
         load_thick = Asap.NodeForce(n3b, [0.0u"N", 0.0u"N", -10000.0u"N"])
         
         # Case 2: Thick (stiff) shell
-        shell_thick = Asap.ShellTri3((n1b, n2b, n3b), 0.1u"m", 200e9u"Pa", 0.3; id=:thick, ρ=7850.0)
+        shell_thick = Asap.ShellTri3((n1b, n2b, n3b), ShellSection(; t = 0.1, E = 200e9, ν = 0.3, ρ = 7850.0); id = :thick)
         model_thick = Model([n1b, n2b, n3b], [beam_thick], [shell_thick], [load_thick])
         process!(model_thick)
         solve!(model_thick)
@@ -676,8 +675,8 @@ end
         # Two triangles (split at n5): a lone ShellTri3 has a spurious zero-energy mode
         # (Register A-41(c)); with one triangle S_ff was singular and the solve broke
         # equilibrium. Strict mechanism detection (A-10) now refuses that model.
-        shells = [Asap.ShellTri3((n2, n3, n5), 0.1u"m", 30e9u"Pa", 0.2; id=:slab, ρ=2400.0),
-                  Asap.ShellTri3((n2, n5, n4), 0.1u"m", 30e9u"Pa", 0.2; id=:slab, ρ=2400.0)]
+        shells = [Asap.ShellTri3((n2, n3, n5), ShellSection(; t = 0.1, E = 30e9, ν = 0.2, ρ = 2400.0); id = :slab),
+                  Asap.ShellTri3((n2, n5, n4), ShellSection(; t = 0.1, E = 30e9, ν = 0.2, ρ = 2400.0); id = :slab)]
         
         # Point load at shell tip
         load = Asap.NodeForce(n4, [0.0u"N", 0.0u"N", -10000.0u"N"])
@@ -771,14 +770,14 @@ end
         # "Shell load transfers to cantilever beam": triangle (n2, n4, n3) in x = 3.
         n = [Asap.Node([0.0, 0.0, 0.0], :fixed), Asap.Node([3.0, 0.0, 0.0], :free),
              Asap.Node([3.0, 0.0, 1.0], :free), Asap.Node([3.0, 1.0, 0.0], :free)]
-        refused(n, Asap.ShellTri3((n[2], n[4], n[3]), 0.05, 200e9, 0.3; id = :shell, ρ = 0.0),
+        refused(n, Asap.ShellTri3((n[2], n[4], n[3]), ShellSection(; t = 0.05, E = 200e9, ν = 0.3, ρ = 0.0); id = :shell),
                 Asap.NodeForce(n[3], [0.0, 0.0, -1e4]), 1e-4)
         # "Slab on beam" (area load) and "Beam displacements along length" (point load):
         # triangle (n2, n3, n4).
         for kind in (:area, :point)
             n = [Asap.Node([0.0, 0.0, 0.0], :fixed), Asap.Node([4.0, 0.0, 0.0], :free),
                  Asap.Node([4.0, 2.0, 0.0], :free), Asap.Node([6.0, 1.0, 0.0], :free)]
-            tri = Asap.ShellTri3((n[2], n[3], n[4]), 0.1, 30e9, 0.2; id = :slab, ρ = 0.0)
+            tri = Asap.ShellTri3((n[2], n[3], n[4]), ShellSection(; t = 0.1, E = 30e9, ν = 0.2, ρ = 0.0); id = :slab)
             load = kind === :area ? Asap.AreaLoad([tri], 5000.0; direction = (0.0, 0.0, -1.0)) :
                                     Asap.NodeForce(n[4], [0.0, 0.0, -1e4])
             refused(n, tri, load, 5e-4)
@@ -973,14 +972,10 @@ end
         beam4 = Asap.Element(n4_top, n1_top, beam_sec, :beam)  # Left edge
         
         # Shell elements (4 triangles meeting at center)
-        shell1 = Asap.ShellTri3((n1_top, n2_top, n_center), slab_thickness*u"m", 
-                                E_concrete, ν_concrete; id=:slab, ρ=ρ_concrete)
-        shell2 = Asap.ShellTri3((n2_top, n3_top, n_center), slab_thickness*u"m", 
-                                E_concrete, ν_concrete; id=:slab, ρ=ρ_concrete)
-        shell3 = Asap.ShellTri3((n3_top, n4_top, n_center), slab_thickness*u"m", 
-                                E_concrete, ν_concrete; id=:slab, ρ=ρ_concrete)
-        shell4 = Asap.ShellTri3((n4_top, n1_top, n_center), slab_thickness*u"m", 
-                                E_concrete, ν_concrete; id=:slab, ρ=ρ_concrete)
+        shell1 = Asap.ShellTri3((n1_top, n2_top, n_center), ShellSection(; t = slab_thickness, E = ustrip(u"Pa", E_concrete), ν = ν_concrete, ρ = ρ_concrete); id = :slab)
+        shell2 = Asap.ShellTri3((n2_top, n3_top, n_center), ShellSection(; t = slab_thickness, E = ustrip(u"Pa", E_concrete), ν = ν_concrete, ρ = ρ_concrete); id = :slab)
+        shell3 = Asap.ShellTri3((n3_top, n4_top, n_center), ShellSection(; t = slab_thickness, E = ustrip(u"Pa", E_concrete), ν = ν_concrete, ρ = ρ_concrete); id = :slab)
+        shell4 = Asap.ShellTri3((n4_top, n1_top, n_center), ShellSection(; t = slab_thickness, E = ustrip(u"Pa", E_concrete), ν = ν_concrete, ρ = ρ_concrete); id = :slab)
         
         # Surface loads on each shell (downward)
         load1 = Asap.AreaLoad(shell1, pressure*u"Pa"; direction=(0.0, 0.0, -1.0))
@@ -1228,7 +1223,7 @@ end
         )
         beam = Asap.Element(n1, n2, beam_sec)
         
-        shell = Asap.ShellTri3((n1, n2, n3), 0.05u"m", 200e9u"Pa", 0.3; id=:test, ρ=7850.0)
+        shell = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = 0.05, E = 200e9, ν = 0.3, ρ = 7850.0); id = :test)
         
         # Surface load
         pressure = 2000.0  # Pa
@@ -1270,7 +1265,7 @@ end
         n2 = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)
         n3 = Asap.Node([0.5u"m", 1.0u"m", 0.0u"m"], :free)
         
-        shell = Asap.ShellTri3((n1, n2, n3), 0.1u"m", 200e9u"Pa", 0.3; id=:test, ρ=7850.0)
+        shell = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = 0.1, E = 200e9, ν = 0.3, ρ = 7850.0); id = :test)
         load = Asap.NodeForce(n3, [0.0u"N", 0.0u"N", -1000.0u"N"])
         
         # Use the shell-only Model constructor

@@ -22,7 +22,7 @@ using Asap
 using LinearAlgebra
 
 const _FP_E, _FP_NU = 30e9, 0.2
-const _FP_SLAB = ShellSection(0.2, _FP_E, _FP_NU; ρ = 0.0)
+const _FP_SLAB = ShellSection(; t = 0.2, E = _FP_E, ν = _FP_NU, ρ = 0.0)
 const _FP_C, _FP_L = 0.5, 3.5                                   # column side, storey height (m)
 const _FP_I = _FP_C^4 / 12
 const _FP_K = 4 * _FP_E * _FP_I / _FP_L                          # far end fixed (plan 2.5a)

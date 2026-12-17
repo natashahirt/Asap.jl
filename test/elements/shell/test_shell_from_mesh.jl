@@ -126,17 +126,11 @@ end
     end
     
     # Create shells directly
-    section = ShellSection(0.25u"m", 4.32e8u"Pa", 0.001; ρ = 0.0u"kg/m^3")
+    section = ShellSection(; t = 0.25, E = 4.32e8, ν = 0.001, ρ = 0.0)
     shells = ShellTri3[]
     
     for (i, j, k) in data.triangles
-        push!(shells, ShellTri3(
-            (nodes[i], nodes[j], nodes[k]),
-            section.thickness * u"m",
-            section.E * u"Pa",
-            section.ν;
-            ρ = section.ρ
-        ))
+        push!(shells, ShellTri3((nodes[i], nodes[j], nodes[k]), section))
     end
     
     # Load and solve (AreaLoad takes scalar pressure + direction)

@@ -41,7 +41,8 @@ end
 """Isotropic homogeneous plate: Dm = t·Dps, Db = t³/12·Dps, H = κGt·I."""
 function _mitc3p_K20_iso(ec, t, E, ν, κ, d)
     _, _, _, _, J = Asap._tri_jacobian(ec)
-    Dps = Asap._plane_stress_D(E, ν)
+    c = E / (1 - ν^2)
+    Dps = [c c*ν 0; c*ν c 0; 0 0 c*(1-ν)/2]   # plane stress
     G = E / (2 * (1 + ν))
     return _mitc3p_K20(ec, J / 2, t * Dps, t^3 / 12 * Dps, κ * G * t * Matrix(1.0I, 2, 2), d)
 end

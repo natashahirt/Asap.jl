@@ -41,14 +41,6 @@ function Asap.Section(mat::Asap.Material, A::Quantity, Ix::Quantity, Iy::Quantit
                         ustrip(u"m^4", J); Ay = ustrip(u"m^2", Ay), Az = ustrip(u"m^2", Az))
 end
 
-Asap.ShellSection(thickness::Quantity, E::Quantity, ν::Real;
-                  ρ::Quantity, name::Symbol = :section) =
-    Asap.ShellSection(ustrip(u"m", thickness), ustrip(u"Pa", E), ν;
-                      ρ = ustrip(u"kg/m^3", ρ), name = name)
-
-Asap.ShellSection(thickness::Quantity, material::Asap.ShellMaterial) =
-    Asap.ShellSection(ustrip(u"m", thickness), material)
-
 # -----------------------------------------------------------------------------
 # Nodes (A-7 step 2): position in m
 # -----------------------------------------------------------------------------
@@ -111,20 +103,6 @@ function Asap.Spring(node::Asap.Node, k::AbstractVector{<:Quantity}, id::Symbol 
     end
     return Asap.Spring(node, stiff, id)
 end
-
-# -----------------------------------------------------------------------------
-# Shells (A-7 step 3): thickness in m, modulus in Pa, density in kg/m³
-# -----------------------------------------------------------------------------
-
-Asap.ShellMaterial(E::Quantity, ν::Real; ρ::Quantity, name::Symbol = :material) =
-    Asap.ShellMaterial(ustrip(u"Pa", E), ν; ρ = ustrip(u"kg/m^3", ρ), name = name)
-
-Asap.ShellTri3(nodes::NTuple{3, Asap.Node}, thickness::Quantity, E::Quantity, ν::Real; kwargs...) =
-    Asap.ShellTri3(nodes, ustrip(u"m", thickness), ustrip(u"Pa", E), ν; kwargs...)
-
-Asap.ShellTri3(nodes::NTuple{3, Asap.Node}, thickness::Quantity,
-               material::Union{Asap.ShellMaterial, Asap.Material}; kwargs...) =
-    Asap.ShellTri3(nodes, ustrip(u"m", thickness), material; kwargs...)
 
 # -----------------------------------------------------------------------------
 # Shell meshing (A-7 step 4): coordinates and lengths in m

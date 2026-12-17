@@ -58,8 +58,8 @@ function _tg_strip(; t = 0.2, E = 30e9, Lx = 3.0, y2 = 1.0)
     shells = ShellTri3[]
     for i in 1:3
         a, b, c, d = grid[i, 1], grid[i + 1, 1], grid[i + 1, 2], grid[i, 2]
-        push!(shells, ShellTri3((a, b, c), t * u"m", E * u"Pa", 0.2; ρ = 0.0))
-        push!(shells, ShellTri3((a, c, d), t * u"m", E * u"Pa", 0.2; ρ = 0.0))
+        push!(shells, ShellTri3((a, b, c), ShellSection(; t = t, E = E, ν = 0.2, ρ = 0.0)))
+        push!(shells, ShellTri3((a, c, d), ShellSection(; t = t, E = E, ν = 0.2, ρ = 0.0)))
     end
     loads = Asap.AbstractLoad[NodeForce(grid[4, j], [0.0u"N", 0.0u"N", -500.0u"N"]) for j in 1:2]
     model = Model(vec(grid), shells, loads)
@@ -93,8 +93,8 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
     @testset "(b) shell strip: FD" begin
         model, grid, shells = _tg_strip()
         w = grid[4, 1].globalID[3]
-        seeds = [ParameterSeed(shells = [s => (; thickness = 1.0) for s in shells]),
-                 ParameterSeed(shells = [s => (; E = 1.0) for s in shells]),
+        seeds = [ParameterSeed(shells = [s => iso_seed(s.section; dt = 1.0) for s in shells]),
+                 ParameterSeed(shells = [s => iso_seed(s.section; dE = 1.0, E = 30e9) for s in shells]),
                  ParameterSeed(nodes = [grid[i, j] => ((i - 1) / 3, 0.0, 0.0) for i in 2:4, j in 1:2]),
                  ParameterSeed(nodes = [grid[2, 2] => (0.0, 1.0, 0.0)])]
         du = displacement_tangent(model, factor_stiffness(model), model.u, seeds)
@@ -189,7 +189,7 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         # Other units convert at the call site, naming the SI unit: 1 MPa = 1e6 Pa,
         # 1 mm = 1e-3 m (the result is linear in the seed).
         du = displacement_tangent(model, factor_stiffness(model), model.u, [ParameterSeed(frames = [el => (; E = 1.0)]),   # Pa
-                                          ParameterSeed(frames = [el => (; E = ustrip(u"Pa", 1.0u"MPa"))]),
+                                          ParameterSeed(frames = [el => (; E = 1.0e6)]),
                                           ParameterSeed(nodes = [tip => (1.0, 0.0, 0.0)]),   # m
                                           ParameterSeed(nodes = [tip => ustrip.(u"m", (1.0, 0.0, 0.0) .* u"mm")])])
         @test isapprox(du[:, 2], 1e6 .* du[:, 1]; rtol = 1e-12)

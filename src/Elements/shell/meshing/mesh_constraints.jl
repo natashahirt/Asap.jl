@@ -17,7 +17,7 @@ fall inside the polygon receive `section` instead of the main shell section.
 `vertices` is a `Vector{NTuple{2,Float64}}` in m, either orientation; `center` is
 its area centroid.
 ```julia
-stiff = ShellSection(0.5, 200e9, 0.3; ρ=7850.0)
+stiff = ShellSection(; t = 0.5, E = 200e9, ν = 0.3, ρ = 7850.0)
 patch = ShellPatch([(2.75, 2.75), (3.25, 2.75), (3.25, 3.25), (2.75, 3.25)], stiff)
 ```
 
@@ -620,10 +620,7 @@ function _apply_patches!(shells::Vector{ShellTri3}, patches::Vector{ShellPatch})
         k = findfirst(p -> _point_in_polygon(c, p.vertices), by_size)
         k === nothing && continue
         patch = by_size[k]
-        shell.thickness = patch.section.thickness
-        shell.E = patch.section.E
-        shell.ν = patch.section.ν
-        shell.ρ = patch.section.ρ
+        shell.section = patch.section
         shell.id = patch.id
     end
     return shells

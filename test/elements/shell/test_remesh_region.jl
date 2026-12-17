@@ -56,8 +56,8 @@ function _edge_length_on(shells, a, b)
 end
 
 @testset "remesh_region" begin
-    sec = ShellSection(0.2, 30e9, 0.2; ρ = 2400.0)
-    stiff = ShellSection(0.2, 3000e9, 0.2; ρ = 2400.0)
+    sec = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 2400.0)
+    stiff = ShellSection(; t = 0.2, E = 3000e9, ν = 0.2, ρ = 2400.0)
     up = (0.0, 0.0, 1.0)
     amin = deg2rad(20)   # the caller's threshold (user choice: 20°)
 
@@ -67,7 +67,7 @@ end
         @test all(==(1), _segment_uses(shells, chain))
         @test sum(_plan_area, shells) ≈ 4.0 rtol = 1e-12
         @test all(s -> shell_shape_ok(s, deg2rad(20); normal = up), shells)
-        @test all(s -> s.id == :shell && s.thickness == 0.2, shells)
+        @test all(s -> s.id == :shell && s.section.t == 0.2, shells)
 
         # Slanted chains put grid points next to the chain; the clearance drops them
         # (without it the smallest angle here is 1–8°).
@@ -134,7 +134,7 @@ end
             @test _edge_length_on(shells, line...) ≈ hypot(2.3, 0.2) rtol = 1e-12   # the line is mesh edges
             @test sum(_plan_area(s) for s in shells if s.id == :col) ≈ 0.43 * 0.37 rtol = 1e-12
             @test sum(_plan_area(s) for s in shells if s.id == :rot) ≈ 0.4 * 0.6 rtol = 1e-12
-            @test all(s -> s.E == (s.id == :shell ? 30e9 : 3000e9), shells)
+            @test all(s -> s.section == (s.id == :shell ? sec : stiff), shells)
         end
     end
 
@@ -204,8 +204,7 @@ end
         @test sum(s.area for s in model.shell_elements) ≈ 16.0 rtol = 1e-12
 
         copies = IdDict(nd => Node([nd.position...], Vector{Bool}(nd.dof), nd.id) for nd in model.nodes)
-        fresh_shells = [ShellTri3(Tuple(copies[nd] for nd in s.nodes), s.thickness, s.E, s.ν;
-                                  ρ = s.ρ, id = s.id) for s in model.shell_elements]
+        fresh_shells = [ShellTri3(Tuple(copies[nd] for nd in s.nodes), s.section; id = s.id) for s in model.shell_elements]
         fresh = Model([copies[nd] for nd in model.nodes], fresh_shells,
                       Asap.AbstractLoad[AreaLoad(fresh_shells, q)])
         solve!(fresh)

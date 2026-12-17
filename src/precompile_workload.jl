@@ -19,7 +19,7 @@ let
     update!(m; values_only = true); refactor!(f, m)
     n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([4.0, 0.0, 0.0], :fixed)
     n3 = Node([4.0, 3.0, 0.0], :fixed); n4 = Node([0.0, 3.0, 0.0], :fixed)
-    sh = Shell((n1, n2, n3, n4), ShellSection(0.2, 30e9, 0.2; ρ = 0.0); edge_support_type = :pinned, n = 4)
+    sh = Shell((n1, n2, n3, n4), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0); edge_support_type = :pinned, n = 4)
     ms = Model([n1, n2, n3, n4], sh, AbstractLoad[AreaLoad(sh, 1e3)])
     process!(ms)
     fs = factor_stiffness(ms)

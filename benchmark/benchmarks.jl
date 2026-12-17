@@ -45,8 +45,8 @@ interior Node and a 0.6 m stiff patch), meshed by `Shell` at 0.42 m, refined to 
 at the columns (Ruppert path). Returns the Shell arguments; the mesh is built per sample.
 """
 function u8_floor_inputs(; Lx = 48.0, Ly = 32.0, nx = 8, ny = 4)
-    sec = ShellSection(0.25, 30e9, 0.2; ρ = 2400.0)
-    stiff = ShellSection(0.25, 3e12, 0.2; ρ = 2400.0)
+    sec = ShellSection(; t = 0.25, E = 30e9, ν = 0.2, ρ = 2400.0)
+    stiff = ShellSection(; t = 0.25, E = 3e12, ν = 0.2, ρ = 2400.0)
     corners = [Node([x, y, 0.0], :pinned) for (x, y) in ((0.0, 0.0), (Lx, 0.0), (Lx, Ly), (0.0, Ly))]
     cols = [Node([i * Lx / nx, j * Ly / ny, 0.0], :free) for i in 1:(nx - 1), j in 1:(ny - 1)][:]
     filter!(n -> !(abs(n.position[1] - Lx / 2) < 4 && abs(n.position[2] - Ly / 2) < 3), cols)
@@ -64,8 +64,8 @@ function floor_mesh(n)
     shells = ShellTri3[]
     for i in 1:n, j in 1:n
         a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
-        push!(shells, ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2; membrane_only = true, ρ = 0.0))
-        push!(shells, ShellTri3((a, c, d), 0.2u"m", 30e9u"Pa", 0.2; membrane_only = true, ρ = 0.0))
+        push!(shells, ShellTri3((a, b, c), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0); membrane_only = true))
+        push!(shells, ShellTri3((a, c, d), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0); membrane_only = true))
     end
     step = n ÷ 4
     retained = [grid[i, j] for i in 1:step:(n + 1), j in 1:step:(n + 1)]
@@ -80,8 +80,8 @@ function shell_plate(n)
     shells = ShellTri3[]
     for i in 1:n, j in 1:n
         a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
-        push!(shells, ShellTri3((a, b, c), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0))
-        push!(shells, ShellTri3((a, c, d), 0.2u"m", 30e9u"Pa", 0.2; ρ = 0.0))
+        push!(shells, ShellTri3((a, b, c), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)))
+        push!(shells, ShellTri3((a, c, d), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)))
     end
     loads = Asap.AbstractLoad[NodeForce(grid[n ÷ 2, j], [0.0u"N", 0.0u"N", -1e3u"N"]) for j in 1:(n + 1)]
     return Model(vec(grid), shells, loads)

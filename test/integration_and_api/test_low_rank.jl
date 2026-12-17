@@ -229,7 +229,7 @@ _lr_err(e) = try e(); nothing catch x; x end
         # Shells excluded
         a, b, c = g[1, 1, 2], g[2, 1, 2], g[2, 2, 2]
         msh = Model(collect(vec(g)), Asap.FrameElement[Element(e.nodeStart, e.nodeEnd, _LR_SEC) for e in m.frame_elements],
-                    [ShellTri3((a, b, c), 0.18, 30e9, 0.2; ρ = 0.0)], m.loads[1:0])
+                    [ShellTri3((a, b, c), ShellSection(; t = 0.18, E = 30e9, ν = 0.2, ρ = 0.0))], m.loads[1:0])
         process!(msh)
         fx = factor_stiffness(msh; exclude_shells = true)
         @test occursin("exclude_shells", msg(_lr_err(() -> changed_solve(fx, msh, [ElementChange(msh.frame_elements[2], :removed)], zeros(length(fx.dofs))))))
