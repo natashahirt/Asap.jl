@@ -96,3 +96,22 @@ function condense4(K::AbstractMatrix, c::Int)
     K[c, :] .= 0; K[:, c] .= 0
     return K
 end
+
+"""The determinant of the clamped transfer block `[E₁₃ E₁₄; E₂₃ E₂₄]` of the plane system
+(the end values v(L), ψ(L) from V(0), M(0) with v(0) = ψ(0) = 0): zero exactly at the member's
+clamped buckling loads, independent of Appendix A.8."""
+function oracle_clamped_det(EI, S, N, L)
+    EI, N, L = big(EI), big(N), big(L)
+    P = -N
+    A = zeros(BigFloat, 4, 4)
+    if isinf(S)
+        A[1, 2] = 1; A[4, 3] = -1; A[4, 2] = -P
+    else
+        Sb = big(S)
+        A[1, 3] = 1 / (Sb - P); A[1, 2] = Sb / (Sb - P)
+        A[4, 3] = -1 - P / (Sb - P); A[4, 2] = -P * Sb / (Sb - P)
+    end
+    A[2, 4] = 1 / EI
+    E = _oracle_expm(A * L)
+    return E[1, 3] * E[2, 4] - E[1, 4] * E[2, 3]
+end

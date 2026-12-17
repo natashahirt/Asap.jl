@@ -38,6 +38,7 @@ using ForwardDiff
 using LinearAlgebra
 
 include("stability_oracle.jl")
+include("cubic_kg_oracle.jl")
 
 const _SF = Asap
 
@@ -94,7 +95,7 @@ function _sf_big_root(F, a, b)
     return (a + b) / 2
 end
 
-@testset "Exact beam-column element kernel (0062 piece 1)" begin
+@testset "Exact beam-column element kernel (0062 pieces 1–2)" begin
     setprecision(BigFloat, 256) do
 
     @testset "series coefficients (A&S 4.3.70)" begin
@@ -171,9 +172,62 @@ end
             K0 = _SF._local_ΔK!(fill(NaN, 12, 12), R, L, 0.0, EI, Φ, :t)
             @test all(x -> x === 0.0, K0)
             d = ForwardDiff.derivative(N -> _SF._local_ΔK!(zeros(typeof(N), 12, 12), R, L, N, EI, Φ, :t), 0.0)
-            Kg = Asap.local_geometric_stiffness(R, L, 1.0, Φ)
+            Kg = cubic_local_Kg(R, L, 1.0, Φ)
             @test maximum(abs, d - Kg) <= 1e-13 * maximum(abs, Kg)
         end
+    end
+
+    @testset "∂ΔK/∂N (analytic, deriv = true) vs the dual and the cubic K_G" begin
+        L = 3.0
+        for R in (FixedFixed, FixedFree, FreeFixed, _SF.FreeFree), Φ in ((0.0, 0.0), (0.381, 0.2), (2.0, 5.0))
+            EI = (2.0, 1.5)
+            Kd0 = _SF._local_ΔK!(zeros(12, 12), R, L, 0.0, EI, Φ, :t; deriv = true)
+            Kg = cubic_local_Kg(R, L, 1.0, Φ)
+            @test maximum(abs, Kd0 - Kg) <= 1e-13 * maximum(abs, Kg)
+            S = minimum(12 .* EI ./ (max.(Φ, 1e-300) .* L^2))
+            for N in filter(N -> N > -0.9S, [-0.9min(S, 8.0), -1.0, -0.05, 1e-6, 0.4, 3.0, 80.0])
+                Ka = _SF._local_ΔK!(zeros(12, 12), R, L, N, EI, Φ, :t; deriv = true)
+                Kf = ForwardDiff.derivative(n -> _SF._local_ΔK!(zeros(typeof(n), 12, 12), R, L, n, EI, Φ, :t), N)
+                @test maximum(abs, Ka - Kf) <= 1e-11 * maximum(abs, Kf)
+            end
+        end
+    end
+
+    @testset "J₀: the member's own buckling count vs the clamped determinant's sign changes" begin
+        L = 3.0
+        for Φv in (0.0, 0.4, 2.0)
+            EI = 2.0
+            S = _sf_S(EI, Φv, L)
+            NE = π^2 * EI / L^2
+            # up to t = 4.3π (z = t², P = 4EI z/(L²(1 + 4EI z/(L² S)))): four or five poles of
+            # each kind, resolved by the sweep (they accumulate only as P → S)
+            zmax = (4.3π)^2
+            Pmax = 4EI * zmax / (L^2 * (1 + 4EI * zmax / (L^2 * S)))
+            Ps = range(1e-3NE, Pmax; length = 4000)   # with shear D_a's pole sits just above mπ
+            crossed = 0; nbad = 0
+            dprev = oracle_clamped_det(EI, S, -Ps[1], L)
+            for P in Ps[2:end]
+                d = oracle_clamped_det(EI, S, -P, L)
+                crossed += sign(d) != sign(dprev)
+                dprev = d
+                # one plane at a time: the other plane stiff (its J₀ stays 0 below 0.995 S)
+                _SF._member_J0(FixedFixed, L, -P, (EI, 1e6), (Φv, 0.0)) == crossed || (nbad += 1)
+            end
+            @test nbad == 0
+            @test crossed >= 7                              # the sweep passes seven or more poles
+            # tension and N = 0: none
+            @test _SF._member_J0(FixedFixed, L, 50NE, (EI, EI), (Φv, Φv)) == 0
+            @test _SF._member_J0(FixedFixed, L, 0.0, (EI, EI), (Φv, Φv)) == 0
+        end
+        # released pivots (eq. (29)): a pin-ended member past its own Euler load, both planes;
+        # a propped member past tan x = x (P = 20.19 EI/L²)
+        EI = 2.0; NE = π^2 * EI / L^2
+        @test _SF._member_J0(_SF.FreeFree, L, -0.99NE, (EI, EI), (0.0, 0.0)) == 0
+        @test _SF._member_J0(_SF.FreeFree, L, -1.01NE, (EI, EI), (0.0, 0.0)) == 2
+        @test _SF._member_J0(_SF.Joist, L, -1.01NE, (EI, 4EI), (0.0, 0.0)) == 1
+        @test _SF._member_J0(FixedFree, L, -20.1EI / L^2, (EI, 9EI), (0.0, 0.0)) == 0
+        @test _SF._member_J0(FixedFree, L, -20.3EI / L^2, (EI, 9EI), (0.0, 0.0)) == 1
+        @test _SF._member_J0(FixedFixed, L, -20.3EI / L^2, (EI, 9EI), (0.0, 0.0)) == 0
     end
 
     @testset "T3: critical loads at one element" begin

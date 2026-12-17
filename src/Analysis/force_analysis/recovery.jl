@@ -196,12 +196,12 @@ end
 Internal force sampling for a frame element from a solved model (`model.u` and the
 model's member loads on the element). On a second-order state (`solve_pdelta!`,
 `model._reactions_from === :pdelta`) the forces are those of the matrix solved, with
-`K_G,e` from the element's axial force `−element.forces[1]` (the K_G of the state) and
+`ΔK_e` (0062) from the element's axial force ([`_element_axial_force`](@ref), the state's) and
 the P-δ moment along the member (register A-469; [`_internal_forces!`](@ref)).
 """
 function ElementInternalForces(element::AbstractElement, model::Model; resolution = 20)
     loads = get_elemental_loads(model)[element.elementID]
-    N = model._reactions_from === :pdelta ? -element.forces[1] : nothing
+    N = model._reactions_from === :pdelta ? _element_axial_force(element.forces) : nothing
     return _element_internal_forces(element, model.u[element.globalID], loads, resolution, N)
 end
 
@@ -221,7 +221,7 @@ function ElementInternalForces(element::AbstractElement, model::Model,
     u_e = _fill_uglobal!(Vector{Float64}(undef, 12), element)
     model._reactions_from === :pdelta || return _element_internal_forces(element, u_e, loads, resolution)
     _check_solved_loads(element, model, loads)
-    return _element_internal_forces(element, u_e, loads, resolution, -element.forces[1])
+    return _element_internal_forces(element, u_e, loads, resolution, _element_axial_force(element.forces))
 end
 
 """Refuse `loads` on a second-order state unless they are the loads solved on `element`

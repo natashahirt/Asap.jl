@@ -113,7 +113,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 4 to 3."),
     # A-8 piece 3: the recovery map. Rows reach the frame elements of a `Model` through
     # its abstract element vector, and basis columns are vectors of abstract loads.
-    "recovery_map(Model)"            => (9, 0, "Once per call: the record-check barrier " *
+    "recovery_map(Model)"            => (8, 0, "Once per call: the record-check barrier " *
         "`_frame_record_mismatch` (src/Model/analysis/linear_solve.jl) and the `_exclude_shells` " *
         "barrier (`_factored_S`, reaction rows). Once per basis load, as load_matrix: " *
         "`_check_basis_load`, the two `populate_load!` dispatches of `_basis_rhs!` (reaction " *
@@ -125,7 +125,8 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 12 to 7." *
         " G-1 (area F): once per AreaLoad per cut row, the `_cut_area_load` barrier over `AreaLoad.shells::Vector{<:ShellElement}` (as `_accumulate_shell_pressure!`). 7 to 8." *
         " Audit S-1 (16 Dec 2026): once per call on a factor with K_G and cut rows, the attribution check's `assemble_geometric_stiffness`, whose per-frame-element `geometric_stiffness` and `_add_element_Kg!` dispatch over `Element[]` (src/Nonlinear/geometric_stiffness.jl:240). 8 to 10." *
-        " A-708 (17 Dec 2026): the assembly pushes each element matrix with the element's `globalID::Vector{Int64}` (`_push_element_Kg!`, no dispatch), so only the frame kernel `_frame_Kg_state!` dispatches per element. 10 to 9."),
+        " A-708 (17 Dec 2026): the assembly pushes each element matrix with the element's `globalID::Vector{Int64}` (`_push_element_Kg!`, no dispatch), so only the frame kernel `_frame_Kg_state!` dispatches per element. 10 to 9." *
+        " 0062 piece 2 (Q5, 17 Dec 2026): `:cut` and member force rows are refused on every factor with K_G, so the attribution check and its assembly are deleted. 9 to 8."),
     # A-14: eigenvalue and P-Δ sensitivities. Shared with displacement_tangent: the seed
     # context over the abstract element vector (`_sens_elements`, `_SensContext`,
     # src/Model/analysis/sensitivity.jl:220-225,602; 5 findings), once per call. Every other

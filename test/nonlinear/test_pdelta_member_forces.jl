@@ -21,12 +21,14 @@ force of the state, `N(u)`; the P-δ term along the member). Before A-469 the fo
    (Timoshenko & Gere, Theory of Elastic Stability, §1.11, the same derivation)
        M(z) = H·sin(k(L − z)) / (k·cos kL),   M(0) = H·tan(kL)/k,
        Δ = H·(tan kL − kL)/(P·k).
-   The element's base end moment and its station moments converge to M(z) with elements
-   per member; with the real area A = 14.1 in² (W14×48) they are within the Commentary's
-   3 % of its bracketed (no-shear-deformation) M_base.
-3. Recovery: `ElementInternalForces` and recovery-map force rows (on a factor of
-   S + assemble_geometric_stiffness(model)) equal the stored end forces at both ends,
-   to round-off; a K_G with no element shares is refused.
+   The element's base end moment equals M(0) at every number of elements per member,
+   one included (the exact element, proposal 0062 §2.1; before 0062 the cubic K_G
+   converged to it as h⁴). The station moments converge to M(z) with elements per member
+   (the in-span field is 0062 piece 3). With the real area A = 14.1 in² (W14×48) they are
+   within the Commentary's 3 % of its bracketed (no-shear-deformation) M_base.
+3. Recovery: `ElementInternalForces` equals the stored end forces at both ends, to
+   round-off. Member force rows are refused on every factor with a geometric stiffness
+   (0062 Q5); displacement rows take any.
 4. Linear states and factors are unchanged (the first-order kernel, bitwise).
 =#
 
@@ -135,9 +137,9 @@ end
                 @test isapprox(base_moment(es), m.reactions[nd[1].globalID[5]]; rtol = 1e-10)
             end
             @info "A-469 Case 2, P = $Pk kips: relative error of the base end moment, n = 1, 2, 4, 8, 16" errs
-            @test all(diff(errs) .< 0)                            # converges with refinement
-            @test errs[end] < 1e-6
-            @test errs[end - 1] / errs[end] > 12                  # rate: about h⁴ (16 per halving)
+            # Exact at every n (0062 §2.1); measured ≤ 5.5e-13 (A = 1e6·A_W14 conditions
+            # the solve). Bound ENGINEERING JUDGMENT (the cubic K_G is not exact at n = 1).
+            @test all(errs .< 1e-11)
             # Stations: the P-δ moment along a coarse member converges to M(z).
             serr = Float64[]
             for n in (1, 2, 4, 8)
@@ -177,33 +179,20 @@ end
             s = maximum(abs, el.forces)
             @test norm(_a469_ends_from_stations(F) - el.forces) <= 1e-11 * s
         end
-        # Recovery rows on a factor of S + K_G(state): one more solve on that factor, and
-        # the rows equal ElementInternalForces of that displacement at every station.
+        # Member force rows on any factor with a geometric stiffness are refused (0062 Q5:
+        # the one second-order state is solve_pdelta!'s), the model's own assembly included;
+        # displacement rows take any.
         Kg = assemble_geometric_stiffness(m)
-        f = factor_stiffness(m; geometric_stiffness = Kg)
         basis = [m.loads]
-        ξs = (0.0, 0.3, 0.5, 1.0)
-        qs = (:P, :Vy, :Vz, :T, :Mz, :My)
         plain = [i for i in eachindex(els) if !Asap.has_eccentricity(els[i])]
-        rows = [RecoveryRow(q, i, 0, ξ) for i in plain for ξ in ξs for q in qs]
-        rm = recovery_map(m, f, rows, basis)
-        U = solve(f, load_matrix(m, f, basis))
-        D = zeros(length(rows), 1)
-        demands!(D, rm, f, U)
-        m.u = vec(full_displacements(f, U))                       # the state stays :pdelta, N stored
-        for (r, row) in enumerate(rows)
-            el = els[row.target]
-            o = Asap._forces_out(1); ws = Asap._frame_scratch()
-            Asap._internal_forces!(o, el, m.u[el.globalID], Asap.get_elemental_loads(m)[el.elementID],
-                                   [row.ξ * el.length], ws, -el.forces[1], Asap._deflections_out(1))
-            v = getfield(o, row.quantity)[1]
-            @test isapprox(D[r, 1], v; atol = 1e-9 * max(1.0, maximum(abs, el.forces)))
+        for G in (Kg, 0.5 * Kg)
+            f = factor_stiffness(m; geometric_stiffness = G)
+            for q in (:P, :Mz)
+                err = try recovery_map(m, f, [RecoveryRow(q, plain[1], 0, 0.5)], basis); nothing catch e; e end
+                @test err isa ArgumentError && occursin("Q5", err.msg)
+            end
+            @test recovery_map(m, f, [RecoveryRow(:u, 3, 1, 0.0)], basis) isa Asap.RecoveryMap
         end
-        # A K_G with no element shares is refused for member force rows (as for cuts).
-        f2 = factor_stiffness(m; geometric_stiffness = 0.5 * Kg)
-        @test_throws ArgumentError recovery_map(m, f2, rows[1:1], basis)
-        # Displacement rows take any K_G.
-        @test recovery_map(m, f2, [RecoveryRow(:u, 3, 1, 0.0)], basis) isa Asap.RecoveryMap
     end
 
     @testset "3b. a load subset (A-707): second-order with the solved loads, refused otherwise" begin

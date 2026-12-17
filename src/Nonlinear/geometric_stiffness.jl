@@ -1,28 +1,22 @@
 #=
-Geometric Stiffness for Frame Elements
-======================================
+Geometric Stiffness
+===================
 
-Computes the geometric stiffness matrix (Kg) that accounts for the destabilizing
-effect of axial loads on transverse stiffness.
+Frame elements: the exact stiffness change with axial force, ΔK_e(N) = K_e(N) − K_e(0), of
+the exact beam-column element (proposal 0062, `stability_functions.jl`): every consumer of
+the geometric stiffness (P-Δ factor, reactions, A-469 end forces, recovery) takes ΔK in
+place of the cubic K_G it had (A-95), with no change of form. The axial force of a member is
+the most compressive of its two end values (0062 Q2, user decision 17 Dec 2026). Buckling's
+starting pencil uses the first-order term N·∂ΔK/∂N|₀, which is the cubic K_G (0062 §2.3).
 
-Mathematical Background:
-- Linear stiffness K captures material behavior
-- Geometric stiffness Kg captures the P-Δ effect
-- Total tangent stiffness: Kt = K + Kg
-- Buckling: solve (K + λ·Kg)φ = 0
-
-For a beam element with axial force P:
-- Positive P (tension) increases transverse stiffness
-- Negative P (compression) decreases transverse stiffness
-- At critical load: det(K + Kg) = 0 → buckling
+Shell elements: the linear membrane K_G (σ form), unchanged.
 
 References:
-- McGuire, Gallagher, Ziemian "Matrix Structural Analysis" Ch. 9
-- Cook et al. "Concepts and Applications of FEA" Ch. 14
-- Przemieniecki "Theory of Matrix Structural Analysis"
+- Proposal 0062 (Appendix A, ENGINEERING JUDGMENT), Wittrick & Williams (1971)
+- Cook et al. "Concepts and Applications of FEA" Ch. 14 (shell K_G)
 =#
 
-using LinearAlgebra: norm
+using LinearAlgebra: norm, lmul!
 using SparseArrays: sparse, SparseMatrixCSC
 
 # =============================================================================
@@ -30,159 +24,69 @@ using SparseArrays: sparse, SparseMatrixCSC
 # =============================================================================
 
 """
-    local_geometric_stiffness(L, P, Φ) -> Matrix
+    local_geometric_stiffness(R, L, N, EI, Φ) -> Matrix
 
-The 12×12 local geometric stiffness of a fixed-fixed frame member of length `L` (m) under
-axial force `P` (N, tension positive), with Timoshenko shear parameters `Φ = (Φy, Φz)`
-([`_shear_params`](@ref): Φ = 12EI/(G·As·L²) per bending plane, `(0, 0)` for a
-Bernoulli–Euler section). Local DOFs `[u₁, v₁, w₁, θx₁, θy₁, θz₁, u₂, v₂, w₂, θx₂, θy₂, θz₂]`.
-Generic in the number type (dual numbers for the sensitivities, register A-14).
-
-Each bending plane is `P ∫₀ᴸ v′ᵀ v′ dx` over the shape functions of the elastic stiffness
-(the interdependent Timoshenko shapes of `_shape_sum`, `displacements.jl`; the cubic
-Hermite shapes at Φ = 0), with the axial force working on the total slope v′ (user
-decision A-95, 15 Dec 2026: the Engesser form; a refined mesh converges to
-P_E/(1 + P_E/(G·As))). On (v₁, θ₁, v₂, θ₂), θ = s·v′ (s = +1 for (v, θz), −1 for (w, θy)):
-
-    P/(L(1 + Φ)²) · [ a    sb   −a    sb
-                      sb   d    −sb   e
-                      −a   −sb   a    −sb
-                      sb   e    −sb   d ]
-
-a = 6/5 + 2Φ + Φ², b = L/10, d = L²(2/15 + Φ/6 + Φ²/12), e = −L²(1/30 + Φ/6 + Φ²/12).
-At Φ = 0 this is the consistent cubic form (Przemieniecki 1968; Cook et al.). ENGINEERING
-JUDGMENT: the Φ terms are the hand integral of the `_shape_sum` shapes, checked in the
-tests against Gauss quadrature of that integral; no table in the corpus gives them. There
-are no axial or torsion terms.
+The 12×12 local exact stiffness change with axial force, `ΔK(N) = K(N) − K(0)`, of a frame
+member with end release `R` (`FixedFixed`, …), length `L` (m) and axial force `N` (N, tension
+positive), with `EI = (E·Iz, E·Iy)` (N·m²) and Timoshenko parameters `Φ = (Φy, Φz)`
+([`_shear_params`](@ref); `(0, 0)` for Bernoulli–Euler). Local DOFs
+`[u₁, v₁, w₁, θx₁, θy₁, θz₁, u₂, v₂, w₂, θx₂, θy₂, θz₂]`. Exact for any N below the member's
+clamped buckling loads (proposal 0062 §2.2–§2.5, [`_local_ΔK!`](@ref); ENGINEERING
+JUDGMENT, 0062 Appendix A); its first-order term in N is the cubic consistent K_G (A-95).
+Generic in the number type. Throws `AsapAnalysisError(:indefinite)` when −N ≥ G·A_s.
 """
-function local_geometric_stiffness(L::Real, P::Real, Φ::Tuple{Real, Real})
-    T = float(promote_type(typeof(L), typeof(P), typeof(Φ[1]), typeof(Φ[2])))
-    return _local_Kg_ff!(Matrix{T}(undef, 12, 12), L, P, Φ)
+function local_geometric_stiffness(::Type{R}, L::Real, N::Real, EI::Tuple{Real, Real},
+                                   Φ::Tuple{Real, Real}) where {R<:Release}
+    T = float(promote_type(typeof(L), typeof(N), typeof.(EI)..., typeof.(Φ)...))
+    return _local_ΔK!(Matrix{T}(undef, 12, 12), R, L, N, EI, Φ, "(local_geometric_stiffness)")
 end
 
-"""The fixed-fixed local geometric stiffness written into `Kg` (12×12, any number type),
-the kernel of [`local_geometric_stiffness(L, P, Φ)`](@ref)."""
-function _local_Kg_ff!(Kg::AbstractMatrix, L::Real, P::Real, Φ::Tuple{Real, Real})
-    fill!(Kg, zero(eltype(Kg)))
-    # Plane DOFs (v1, θ1, v2, θ2), rotation sign s and Φ: x–y (2, 6, 8, 12), +1, Φy;
-    # x–z (3, 5, 9, 11), −1, Φz.
-    for (v1, θ1, v2, θ2, s, ϕ) in ((2, 6, 8, 12, 1, Φ[1]), (3, 5, 9, 11, -1, Φ[2]))
-        # Written so that Φ = 0 is bitwise the cubic form (P/L)·[6/5, L/10, 2L²/15, −L²/30].
-        c = P / L
-        den = (1 + ϕ)^2
-        a = (6 / 5 + 2ϕ + ϕ^2) / den * c
-        b = s * (L / 10 / den) * c
-        d = (2 * L^2 / 15 + L^2 * ϕ / 6 + L^2 * ϕ^2 / 12) / den * c
-        e = -(L^2 / 30 + L^2 * ϕ / 6 + L^2 * ϕ^2 / 12) / den * c
-        Kg[v1, v1] = Kg[v2, v2] = a
-        Kg[v1, v2] = Kg[v2, v1] = -a
-        Kg[v1, θ1] = Kg[θ1, v1] = Kg[v1, θ2] = Kg[θ2, v1] = b
-        Kg[v2, θ1] = Kg[θ1, v2] = Kg[v2, θ2] = Kg[θ2, v2] = -b
-        Kg[θ1, θ1] = Kg[θ2, θ2] = d
-        Kg[θ1, θ2] = Kg[θ2, θ1] = e
-    end
-    return Kg
-end
-
-"""
-    local_geometric_stiffness(R, L, P, Φ) -> Matrix
-
-12×12 local geometric stiffness of a frame member with end release `R`, consistent with
-its elastic stiffness for every section and release (register A-50, A-95): the
-fixed-fixed form [`local_geometric_stiffness(L, P, Φ)`](@ref) with each released bending
-rotation replaced by the member's own end rotation, the one that makes its elastic end
-moment zero (`release_end_rotations!`, `_frame_local_K!`):
-
-- one end released: θ_rel = s·c·(v₂ − v₁)/L − d·θ_other, c = 6/(4 + Φ), d = (2 − Φ)/(4 + Φ)
-  (3/2 and 1/2 for Bernoulli–Euler);
-- both ends released (`FreeFree`, `Joist`): θ₁ = θ₂ = s·(v₂ − v₁)/L; the shape is then the
-  straight chord for any Φ, and the form is the chord form `(P/L)[1 −1; −1 1]` on each
-  translation pair (Wilson & Habibullah 1987, Eq. 7, `wilson-habibullah-1987-pdelta`,
-  PDF p. 6).
-
-That is `Tᵀ K_G T`, `T` the identity with each released rotation's row replaced by its
-map. A released rotation gets no geometric stiffness (it is not a member DOF); torsion
-releases do not enter (no torsion terms).
-"""
-local_geometric_stiffness(::Type{R}, L::Real, P::Real, Φ::Tuple{Real, Real}) where {R<:Release} =
-    _local_Kg!(Matrix{float(promote_type(typeof(L), typeof(P), typeof(Φ[1]), typeof(Φ[2])))}(undef, 12, 12),
-               R, L, P, Φ, nothing)
-
-"""
-    _local_Kg!(Kg, R, L, P, Φ, ws) -> Kg
-
-[`local_geometric_stiffness(R, L, P, Φ)`](@ref) written into `Kg`: the one kernel of the
-release forms. `ws` holds the one-end-release buffers `Kff`, `T`, `t` (12×12, the type of
-`Kg`), or is `nothing` to allocate them (the allocating form and the dual numbers).
-"""
-_local_Kg!(Kg::AbstractMatrix, ::Type{FixedFixed}, L::Real, P::Real, Φ::Tuple{Real, Real}, ws) =
-    _local_Kg_ff!(Kg, L, P, Φ)
-
-# Both ends released: the congruence gives the chord form for any Φ (the shape is the
-# straight chord), written out so it is exact.
-function _local_Kg!(Kg::AbstractMatrix, ::Type{<:Union{FreeFree, Joist}}, L::Real, P::Real, Φ::Tuple{Real, Real}, ws)
-    fill!(Kg, zero(eltype(Kg)))
-    c = P / L
-    for (i, j) in ((2, 8), (3, 9))   # (v1, v2), (w1, w2)
-        Kg[i, i] = c
-        Kg[j, j] = c
-        Kg[i, j] = -c
-        Kg[j, i] = -c
-    end
-    return Kg
-end
-
-# One end released in bending: Tᵀ K_G T with the elastic zero-moment map, symmetrised
-# (as `_frame_local_K!` symmetrises the elastic form).
-function _local_Kg!(K::AbstractMatrix, ::Type{R}, L::Real, P::Real, Φ::Tuple{Real, Real}, ws) where {R<:Union{_FixedFreeBending, _FreeFixedBending}}
-    E = eltype(K)
-    Kff = _local_Kg_ff!(ws === nothing ? Matrix{E}(undef, 12, 12) : ws.Kff, L, P, Φ)
-    T = ws === nothing ? Matrix{E}(undef, 12, 12) : ws.T
-    copyto!(T, I)
-    for (v1, θ1, v2, θ2, s, ϕ) in ((2, 6, 8, 12, 1, Φ[1]), (3, 5, 9, 11, -1, Φ[2]))
-        θr, θo = R <: _FreeFixedBending ? (θ1, θ2) : (θ2, θ1)   # released, retained
-        c, d = 6 / (4 + ϕ), (2 - ϕ) / (4 + ϕ)
-        T[θr, θr] = 0
-        T[θr, v1] = -s * c / L
-        T[θr, v2] = s * c / L
-        T[θr, θo] = -d
-    end
-    t = ws === nothing ? Matrix{E}(undef, 12, 12) : ws.t
-    mul!(t, transpose(T), Kff)
-    mul!(K, t, T)
-    @inbounds for j in 1:12, i in 1:(j - 1)
-        K[i, j] = K[j, i] = (K[i, j] + K[j, i]) / 2
-    end
-    return K
-end
-
-"""Scratch of [`_frame_Kg_global!`](@ref): the local form, the one-end-release buffers and
-the congruence temporaries (12×12 each). One per loop; the kernel then allocates nothing.
+"""Scratch of [`_frame_Kg_global!`](@ref): the local form, the congruence temporaries and the
+eccentricity transform (12×12 each). One per loop; the kernel then allocates nothing.
 Mutable only so that passing it through the per-element dynamic dispatch (abstract
 `frame_elements`) does not box it on every call."""
 mutable struct _KgScratch
     const Kl::Matrix{Float64}
-    const Kff::Matrix{Float64}
-    const T::Matrix{Float64}
     const t::Matrix{Float64}
     const X::Matrix{Float64}
     const Te::Matrix{Float64}
 end
-_kg_scratch() = _KgScratch(zeros(12, 12), zeros(12, 12), zeros(12, 12), zeros(12, 12),
-                           zeros(12, 12), zeros(12, 12))
+_kg_scratch() = _KgScratch(zeros(12, 12), zeros(12, 12), zeros(12, 12), zeros(12, 12))
+
+"""The bending stiffnesses `(E·Iz, E·Iy)` of a frame element (N·m²), plane order of `_local_ΔK!`."""
+_frame_EI(el::Element) = (s = el.section; (s.E * s.Iz, s.E * s.Iy))
+
+"""How a frame element is named in an analysis error."""
+_kg_who(el::FrameElement) = (id = el.id, elementID = el.elementID)
 
 """
-    _frame_Kg_global!(out, element, P, ws) -> out
+    _element_axial_force(forces) -> N
 
-The global 12×12 geometric stiffness of a frame element under axial force `P` (N, tension
-positive) written into `out`, with the scratch `ws` ([`_kg_scratch`](@ref)), allocating
-nothing: the local form ([`_local_Kg!`](@ref), Timoshenko from the section's shear areas)
-and the congruence `Rᵀ Kl R`, `Rᵀ Teᵀ Kl Te R` on an eccentric element, in the operations of
+The axial force (N, tension positive) a frame element's geometric stiffness reads from its
+local end forces `forces` (end 1: `forces[1] = −N₁`; end 2: `forces[7] = N₂`): the most
+compressive end value, `min(N₁, N₂)` (0062 Q2, user decision 17 Dec 2026). Exact when no
+axial member load acts (N₁ = N₂); with one (a column's self-weight), conservative for the
+buckling factor (the stiffness is monotone in N, 0062 Appendix A.7) and independent of the
+node order.
+"""
+_element_axial_force(forces::AbstractVector) = min(-forces[1], forces[7])
+
+"""
+    _frame_Kg_global!(out, element, N, ws; deriv = false) -> out
+
+The global 12×12 exact stiffness change `ΔK_e(N)` of a frame element under axial force `N`
+(N, tension positive), or with `deriv = true` its derivative `∂ΔK_e/∂N`, written into `out`
+with the scratch `ws` ([`_kg_scratch`](@ref)), allocating nothing: the local form
+([`_local_ΔK!`](@ref), Timoshenko from the section's shear areas) and the congruence
+`Rᵀ Kl R`, `Rᵀ Teᵀ Kl Te R` on an eccentric element, in the operations of
 [`_member_line_global`](@ref) (Register A-46). The one kernel of `geometric_stiffness`,
-`assemble_geometric_stiffness` and the second-order end forces (register A-469, A-708).
+`assemble_geometric_stiffness`, the second-order end forces and the P-Δ Jacobian
+(register A-469, A-708).
 """
-function _frame_Kg_global!(out::Matrix{Float64}, element::FrameElement{R}, P::Float64, ws) where {R}
-    Kl = _local_Kg!(ws.Kl, R, element.length, P, _shear_params(element), ws)
+function _frame_Kg_global!(out::Matrix{Float64}, element::FrameElement{R}, N::Float64, ws;
+                           deriv::Bool = false) where {R}
+    Kl = _local_ΔK!(ws.Kl, R, element.length, N, _frame_EI(element), _shear_params(element),
+                    _kg_who(element); deriv = deriv)
     if element isa Element && has_eccentricity(element)
         Te = _offset_Te!(ws.Te, element, "geometric stiffness")
         mul!(ws.t, transpose(Te), Kl)
@@ -195,56 +99,41 @@ end
 """
     geometric_stiffness(element::Element) -> Matrix{Float64}
 
-Compute the 12×12 global geometric stiffness matrix for a frame element
-using its current internal axial force.
-
-# Returns
-- `Kg::Matrix{Float64}`: 12×12 geometric stiffness in global coordinates
-
-# Notes
-- Uses the axial force from the most recent solve
-- Call `solve!(model)` first to get the internal forces
-- The element's transformation matrix R is used for coordinate transformation; on an
-  eccentric element also its eccentricity transform Te, `Rᵀ Teᵀ Kg_local Te R`
-  (`_member_line_global`, Register A-46)
+The 12×12 global exact stiffness change with axial force, `ΔK_e(N) = K_e(N) − K_e(0)`
+(proposal 0062), of a frame element at the axial force of its stored end forces (the most
+compressive end, [`_element_axial_force`](@ref)); `solve!` or `solve_pdelta!` first. On an
+eccentric element `Rᵀ Teᵀ ΔK_local Te R` (`_member_line_global`, Register A-46).
 """
 geometric_stiffness(element::FrameElement) =
-    geometric_stiffness(element, -element.forces[1])   # forces[1]: −N at node 1, tension positive
+    geometric_stiffness(element, _element_axial_force(element.forces))
 
 """
-    geometric_stiffness(element::Element, P::Float64) -> Matrix{Float64}
+    geometric_stiffness(element::Element, N::Float64) -> Matrix{Float64}
 
-Compute the 12×12 global geometric stiffness matrix for a frame element
-using a specified axial force.
-
-# Arguments
-- `element::Element`: The frame element
-- `P::Float64`: Axial force in Newtons (positive = tension)
-
-On an eccentric element the transform is `Rᵀ Teᵀ Kg_local Te R` (`_member_line_global`).
+The 12×12 global exact stiffness change with axial force `ΔK_e(N)` of a frame element at
+the axial force `N` (N, tension positive): [`local_geometric_stiffness`](@ref) of its release,
+section and length, in global axes (`Rᵀ Teᵀ ΔK_local Te R` on an eccentric element).
 """
-geometric_stiffness(element::FrameElement, P::Float64) =
-    _frame_Kg_global!(Matrix{Float64}(undef, 12, 12), element, P, _kg_scratch())
+geometric_stiffness(element::FrameElement, N::Float64) =
+    _frame_Kg_global!(Matrix{Float64}(undef, 12, 12), element, N, _kg_scratch())
 
 """
-    _frame_Kg_global(element::Element, xs, xe, N, E, G, A, Iz, Iy, J, Ay, Az) -> Matrix
+    _frame_Kg_global(element::Element, xs, xe, N, E, G, A, Iz, Iy, J, Ay, Az; deriv = false) -> Matrix
 
-Global 12×12 geometric stiffness of `element` from its end positions `xs`, `xe` (m), axial
-force `N` (N, tension positive) and section properties (SI, the order of
-[`_frame_section_props`](@ref); E, G, Iz, Iy, Ay, Az set the shear parameters Φ, A-95),
-generic in the number type: the steps of `geometric_stiffness(element, N)`
-(`_frame_geometry` for L and R, as `lcs!`/`R!`/`length!` store them, `_shear_params` at
-that L, then `local_geometric_stiffness` and `_member_line_congruence`). Dual inputs give
-dKg/dp (register A-14).
+Global 12×12 `ΔK_e(N)` (with `deriv`, `∂ΔK_e/∂N`) of `element` from its end positions `xs`,
+`xe` (m), axial force `N` (N, tension positive) and section properties (SI, the order of
+[`_frame_section_props`](@ref)), generic in the number type: the steps of
+`geometric_stiffness(element, N)` (`_frame_geometry` for L and R, as `lcs!`/`R!`/`length!`
+store them, `_shear_params` at that L, then [`_local_ΔK!`](@ref) and
+`_member_line_congruence`). Dual inputs give the partials (register A-14).
 """
 function _frame_Kg_global(element::Element{R}, xs::AbstractVector, xe::AbstractVector, N,
-                          E, G, A, Iz, Iy, J, Ay, Az) where {R}
+                          E, G, A, Iz, Iy, J, Ay, Az; deriv::Bool = false) where {R}
     L, _, Λ = _frame_geometry(xs, xe, element.Ψ)
     Φ = _shear_params(E, G, Iz, Iy, Ay, Az, L)
-    Kl = local_geometric_stiffness(R, L, N, Φ)
-    # From L, N and Φ, not eltype(Kl): inferable when the release R is not (the K_G form
-    # depends on R, A-50), so the buffer is concretely typed.
-    T = promote_type(float(promote_type(typeof(L), typeof(N), typeof(Φ[1]))), eltype(Λ))
+    EI = (E * Iz, E * Iy)
+    T = promote_type(float(promote_type(typeof(L), typeof(N), typeof(Φ[1]), typeof(EI[1]))), eltype(Λ))
+    Kl = _local_ΔK!(zeros(T, 12, 12), R, L, N, EI, Φ, _kg_who(element); deriv = deriv)
     return _member_line_congruence(element, Kl, _fill_R12!(zeros(T, 12, 12), Λ), "geometric stiffness")
 end
 
@@ -255,8 +144,12 @@ end
 """
     assemble_geometric_stiffness(model::Model) -> SparseMatrixCSC
 
-Assemble the global geometric stiffness matrix from current internal forces: the frame
-elements from their axial forces, then the shell elements from their membrane forces.
+Assemble the global geometric stiffness from the current internal forces: each frame
+element's exact stiffness change `ΔK_e(N)` at its axial force ([`geometric_stiffness`](@ref),
+proposal 0062), then the shell elements' K_G from their membrane forces. Throws
+`AsapAnalysisError(:indefinite)` naming the element when a frame member is past one of its
+own buckling loads with its ends held (J₀ > 0, [`_member_J0`](@ref); `S + ΔK` may still
+factor there, 0062 §3) or −N ≥ G·A_s.
 
 # Prerequisites
 - Model must be processed (`process!(model)`)
@@ -275,14 +168,16 @@ Kg = assemble_geometric_stiffness(model)
 assemble_geometric_stiffness(model::Model) = _assemble_geometric_stiffness(model, false)
 
 """
-    _assemble_geometric_stiffness(model, end_forces) -> Kg
+    _assemble_geometric_stiffness(model, end_forces; first_order = false) -> Kg
 
 [`assemble_geometric_stiffness`](@ref); with `end_forces = true` it also adds each frame
-element's `R·K_G,e·u_e` to its end forces from the `K_G,e` it assembles
+element's `R·ΔK_e·u_e` to its end forces from the `ΔK_e` it assembles
 ([`_add_geometric_end_force!`](@ref); `_post_process_pdelta!`, register A-469), so the
-second-order state costs one `K_G,e` per element (A-708).
+second-order state costs one `ΔK_e` per element (A-708). With `first_order = true` the frame
+part is the first-order term `N·∂ΔK_e/∂N|₀` instead (the cubic K_G of A-95, 0062 §2.3; the
+buckling pencil), with no J₀ check.
 """
-function _assemble_geometric_stiffness(model::Model, end_forces::Bool)
+function _assemble_geometric_stiffness(model::Model, end_forces::Bool; first_order::Bool = false)
     !model.processed && error("Model must be processed. Call process!(model) first.")
 
     I, J, V = _kg_contributions(144 * length(model.frame_elements) + 324 * length(model.shell_elements))
@@ -291,7 +186,7 @@ function _assemble_geometric_stiffness(model::Model, end_forces::Bool)
     u_e = Vector{Float64}(undef, 12)
     g = Vector{Float64}(undef, 12)
     for element in model.frame_elements
-        _frame_Kg_state!(buf, element, ws)     # the only call that dispatches on the release
+        _frame_Kg_state!(buf, element, ws, first_order)   # the only call that dispatches on the release
         gid = element.globalID::Vector{Int64}
         end_forces && _add_geometric_end_force!(element.forces::Vector{Float64},
                                                 element.R::Matrix{Float64}, gid, model.u, u_e, g, buf)
@@ -303,10 +198,41 @@ function _assemble_geometric_stiffness(model::Model, end_forces::Bool)
     return sparse(I, J, V, model.nDOFs, model.nDOFs)
 end
 
-"""`geometric_stiffness(element)` into `buf` with the scratch `ws` (no allocation): the
-axial force of the stored state, `−forces[1]`."""
-_frame_Kg_state!(buf::Matrix{Float64}, element::FrameElement, ws) =
-    _frame_Kg_global!(buf, element, -element.forces[1], ws)
+"""`geometric_stiffness(element)` into `buf` with the scratch `ws` (no allocation), at the
+axial force of the stored state ([`_element_axial_force`](@ref)), after the member's own
+buckling count ([`_check_member_J0`](@ref)); with `first_order`, `N·∂ΔK_e/∂N|₀`."""
+function _frame_Kg_state!(buf::Matrix{Float64}, element::FrameElement{R}, ws, first_order::Bool) where {R}
+    N = _element_axial_force(element.forces)
+    first_order && return lmul!(N, _frame_Kg_global!(buf, element, 0.0, ws; deriv = true))
+    _check_member_J0(element, N)
+    return _frame_Kg_global!(buf, element, N, ws)
+end
+
+"""Throw `AsapAnalysisError(:indefinite)` naming the frame element when it is past one of its
+own buckling loads with its ends held at the axial force `N` (J₀ > 0, [`_member_J0`](@ref)).
+"""
+function _check_member_J0(element::Element{R}, N::Float64) where {R}
+    _engesser_ratio_ok(element, N)
+    J0 = _member_J0(R, element.length, N, _frame_EI(element), _shear_params(element))
+    J0 == 0 || _throw_member_J0(_kg_who(element), N, J0)
+    return nothing
+end
+_check_member_J0(::FrameElement, ::Float64) = nothing
+
+"""The Engesser range of both planes, checked before the count (it reads z)."""
+function _engesser_ratio_ok(element::Element, N::Float64)
+    EI, Φ = _frame_EI(element), _shear_params(element)
+    for p in 1:2
+        _engesser_ratio(EI[p], element.length, Φ[p], N) > 0 ||
+            _throw_engesser_range(_kg_who(element), N, EI[p], element.length, Φ[p])
+    end
+    return nothing
+end
+
+@noinline _throw_member_J0(who, N, J0) = throw(AsapAnalysisError(:indefinite,
+    "frame element $who: at the axial force N = $N N the member is past $J0 of its own " *
+    "buckling load(s) with its end DOFs held (Wittrick–Williams count J₀ = $J0, proposal " *
+    "0062 §3, §4.2): the state is past buckling, although S + ΔK may still factor.", (;)))
 
 """Empty coordinate lists `(I, J, V)` for `n` element-matrix entries."""
 _kg_contributions(n::Int) = (sizehint!(Int[], n), sizehint!(Int[], n), sizehint!(Float64[], n))

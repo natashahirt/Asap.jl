@@ -6,13 +6,15 @@ Design: docs/a14_derivatives.md. `solve_pdelta!` iterates to the state u that so
 
     r(u, p) = (S(p) + Kg(N(u, p), p)) u − F(p) = 0,
 
-with Kg = Σ_e L_eᵀ Kg_e L_e, Kg_e = N_e · K̂g_e(L_e, R_e) (linear in the axial force) and
-N_e = −[R_e (K_e u_e + Q_e)]₁ (`post_process_elements!`, tension positive). The implicit
-function theorem gives J du/dp = −∂r/∂p with the exact Jacobian
+with Kg = Σ_e L_eᵀ Kg_e L_e, Kg_e = ΔK_e(N_e) the exact stiffness change with axial force
+(proposal 0062 §2, `stability_functions.jl`) and N_e the most compressive end of
+−[R_e (K_e u_e + Q_e)]₁ and [R_e (K_e u_e + Q_e)]₇ (0062 Q2; tension positive). The two ends
+differ by a constant in u, so ∂N_e/∂u_e is the same for either. The implicit function
+theorem gives J du/dp = −∂r/∂p with the exact Jacobian
 
-    J = ∂r/∂u = S + Kg + Σ_e L_eᵀ (K̂g_e u_e)(∂N_e/∂u_e)ᵀ L_e,   ∂N_e/∂u_e = −(R_e K_e)[1, :]ᵀ,
+    J = ∂r/∂u = S + Kg + Σ_e L_eᵀ ((∂ΔK_e/∂N) u_e)(∂N_e/∂u_e)ᵀ L_e,   ∂N_e/∂u_e = −(R_e K_e)[1, :]ᵀ,
 
-the last term being ∂Kg/∂N · dN/du. It is one rank-one 12×12 block per element (same
+the last term being ∂Kg/∂N · dN/du (∂ΔK_e/∂N analytic, `_local_ΔK!(…; deriv = true)`). It is one rank-one 12×12 block per element (same
 sparsity as S) and makes J non-symmetric, so it is factored by LU (UMFPACK) on the free
 DOFs, once per call, with one multi-right-hand-side solve. The right-hand side is
 
@@ -58,7 +60,7 @@ function _pdelta_jacobian(model::Model, u::Vector{Float64})
 end
 
 """One frame element's part of `_pdelta_jacobian` (function barrier): its block
-Kg_e + (K̂g_e u_e)(∂N_e/∂u_e)ᵀ appended to the triplets, Kg_e u_e added to `res`. `Kg`, `Kh`
+ΔK_e + ((∂ΔK_e/∂N) u_e)(∂N_e/∂u_e)ᵀ appended to the triplets, Kg_e u_e added to `res`. `Kg`, `Kh`
 (12×12) and the scratch `ws` ([`_kg_scratch`](@ref)) are the loop's buffers for the two
 geometric stiffnesses (register A-709)."""
 function _pdelta_element!(rows::Vector{Int}, cols::Vector{Int}, vals::Vector{Float64},
@@ -66,11 +68,12 @@ function _pdelta_element!(rows::Vector{Int}, cols::Vector{Int}, vals::Vector{Flo
                           Kg::Matrix{Float64}, Kh::Matrix{Float64}, ws::_KgScratch)
     gid = el.globalID
     ue = u[gid]
-    RK1 = vec(el.R[1:1, :] * el.K)                   # (R K)[1, :]
-    N = -(dot(RK1, ue) + dot(view(el.R, 1, :), el.Q))
-    _frame_Kg_global!(Kg, el, N, ws)                 # geometric_stiffness(el, N)
-    g = _frame_Kg_global!(Kh, el, 1.0, ws) * ue      # K̂g u_e: Kg per unit N times u_e
-    B = Kg .- g * transpose(RK1)                     # Kg_e + (K̂g u_e)(∂N/∂u_e)ᵀ
+    RK1 = vec(el.R[1:1, :] * el.K)                   # (R K)[1, :]; (R K)[7, :] = −(R K)[1, :]
+    N = min(-(dot(RK1, ue) + dot(view(el.R, 1, :), el.Q)),   # most compressive end (0062 Q2)
+            dot(vec(el.R[7:7, :] * el.K), ue) + dot(view(el.R, 7, :), el.Q))
+    _frame_Kg_global!(Kg, el, N, ws)                 # ΔK_e(N), geometric_stiffness(el, N)
+    g = _frame_Kg_global!(Kh, el, N, ws; deriv = true) * ue   # (∂ΔK_e/∂N) u_e
+    B = Kg .- g * transpose(RK1)                     # ΔK_e + ((∂ΔK_e/∂N) u_e)(∂N/∂u_e)ᵀ
     res[gid] .+= Kg * ue
     for b in 1:12, a in 1:12
         push!(rows, gid[a]); push!(cols, gid[b]); push!(vals, B[a, b])

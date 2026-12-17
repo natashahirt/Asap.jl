@@ -135,7 +135,7 @@ _ek_rel(a, b) = norm(a - b) / norm(b)
         mA, _ = _ek_eccentric()
         solve!(mA)
         el = mA.frame_elements[end]
-        Kn = el.R' * local_geometric_stiffness(el.length, -el.forces[1], Asap._shear_params(el)) * el.R
+        Kn = el.R' * local_geometric_stiffness(FixedFixed, el.length, Asap._element_axial_force(el.forces), Asap._frame_EI(el), Asap._shear_params(el)) * el.R
         Km = geometric_stiffness(el)
         @test norm(Km - Kn) >= 1e-3 * norm(Kn)
     end
@@ -145,10 +145,10 @@ _ek_rel(a, b) = norm(a - b) / norm(b)
         solve!(m0)
         for el in m0.frame_elements
             @test !has_eccentricity(el)
-            Kl = local_geometric_stiffness(el.length, -el.forces[1], Asap._shear_params(el))
+            Kl = local_geometric_stiffness(FixedFixed, el.length, Asap._element_axial_force(el.forces), Asap._frame_EI(el), Asap._shear_params(el))
             @test geometric_stiffness(el) == el.R' * Kl * el.R
             @test geometric_stiffness(el, -1.5e5) ==
-                  el.R' * local_geometric_stiffness(el.length, -1.5e5, Asap._shear_params(el)) * el.R
+                  el.R' * local_geometric_stiffness(FixedFixed, el.length, -1.5e5, Asap._frame_EI(el), Asap._shear_params(el)) * el.R
         end
     end
 

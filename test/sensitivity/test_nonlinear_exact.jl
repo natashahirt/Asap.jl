@@ -14,10 +14,11 @@ What Asap provides (src/Nonlinear)
   (small-displacement) second-order analysis: N is computed from the linear
   local stiffness, so for a member whose axial force does not depend on the
   lateral load (the cantilever below) the second iteration repeats the first and
-  the method converges in exactly 2 iterations to (K + Kg(−P)) u = F. Its only
-  approximation is then the cubic interpolation inside Kg and K, so it converges
-  to the exact beam-column solution as O(h⁴) and is NOT exact on a single
-  element (error 3.5e-3 at P/Pe = 0.5, 5.6e-2 at 0.9 with one element).
+  the method converges in exactly 2 iterations to (K + Kg(−P)) u = F. Since proposal
+  0062 the frame Kg is the exact stiffness change ΔK(N) of the beam-column, so this is
+  the exact beam-column solution at any mesh, one element included (before 0062 the
+  cubic Kg converged to it as O(h⁴): error 3.5e-3 at P/Pe = 0.5, 5.6e-2 at 0.9 with one
+  element).
 
 Models. A column along global Z, restrained to one plane. With Asap's default
 roll angle Ψ = π/2 a member along Z has local y = −X and local z = −Y, so
@@ -171,7 +172,9 @@ end
         λ, Φ = res.load_factors, res.mode_shapes[m.freeDOFs, :]
         @test abs(λ[2] / λ[1] - 1) < 1e-12 && abs(λ[4] / λ[3] - 1) < 1e-12   # two double pairs
         K = m.S[m.freeDOFs, m.freeDOFs]
-        Kg = Asap.assemble_geometric_stiffness(m)[m.freeDOFs, m.freeDOFs]
+        # solve_buckling!'s pencil: the first-order term N·∂ΔK/∂N|₀ of the exact element (0062
+        # piece 2; piece 4 replaces it by the nonlinear root solve).
+        Kg = Asap._assemble_geometric_stiffness(m, false; first_order = true)[m.freeDOFs, m.freeDOFs]
         for i in 1:4
             @test norm((K + λ[i] * Kg) * Φ[:, i]) <= 1e-10 * norm(K * Φ[:, i])
         end
@@ -200,10 +203,10 @@ end
             end
             println("P-Δ r = P/Pe = $r (δ_exact/δ0 = $(round(δ_exact(P) / δ0, sigdigits = 6))), ",
                     "δ_FE/δ_exact − 1 for n = $meshes: ", join(map(x -> string(round(x, sigdigits = 4)), e), "  "))
-            @test all(e .< 0)
-            @test all(diff(abs.(e)) .< 0)
-            @test 3.7 <= log2(e[4] / e[5]) <= 4.3       # n = 8 → 16
-            @test abs(e[5]) < 1e-5                       # n = 16
+            # Exact at every n (0062 §2.1): measured |e| ≤ 2.3e-10 (r = 0.9, n = 32, where the
+            # amplification is 9.9); bound ENGINEERING JUDGMENT. Before 0062 the cubic K_G
+            # converged from below as h⁴ (3.5e-3 at r = 0.5, one element).
+            @test all(abs.(e) .< 1e-9)
         end
     end
 

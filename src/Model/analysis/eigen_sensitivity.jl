@@ -438,7 +438,8 @@ function _buckling_dKg_terms!(num::Vector{Float64}, el::Element, idx::_SeedIndex
     ue = [_tangent_number(u[g], du[g]) for g in gid]
     N = _dual_axial_force(el, idx, ue, dQe, buf)
     Xs, Xe = _frame_dual_ends(el, idx)
-    dKg = Matrix{Float64}(_tangent_part.(_frame_Kg_global(el, Xs, Xe, N, _frame_dual_props(el, idx)...)))
+    # the pencil's first-order K_G: N·∂ΔK/∂N|₀ (0062 §2.3), N and the section dual
+    dKg = Matrix{Float64}(_tangent_part.(N .* _frame_Kg_global(el, Xs, Xe, zero(N), _frame_dual_props(el, idx)...; deriv = true)))
     for (a, i) in enumerate(modes)
         φe = view(Φ, gid, i)
         num[a] += λ[i] * dot(φe, dKg, φe)
@@ -474,13 +475,16 @@ function _dual_axial_force(el::Element, idx::_SeedIndex, ue::AbstractVector,
                            dQe::Union{Nothing, Vector{Float64}}, buf::_FrameKBuffers)
     Kd = _dK_element(el, idx, buf)            # buf.K; buf.Rm holds this evaluation's R
     Qd = dQe === nothing ? el.Q : _tangent_number.(el.Q, dQe)
-    N = -dot(view(buf.Rm, 1, :), Kd * ue .+ Qd)
+    f = Kd * ue .+ Qd
+    N1, N2 = -dot(view(buf.Rm, 1, :), f), dot(view(buf.Rm, 7, :), f)
+    N = _tangent_value(N2) < _tangent_value(N1) ? N2 : N1   # most compressive end (0062 Q2)
     Nv = _tangent_value(N)
     uv = _plain_value.(ue)
     scale = norm(el.K) * norm(uv) + norm(el.Q)
-    abs(Nv + el.forces[1]) <= _SENS_PRIMAL_RTOL * scale || throw(ArgumentError(
+    Ns = _element_axial_force(el.forces)
+    abs(Nv - Ns) <= _SENS_PRIMAL_RTOL * scale || throw(ArgumentError(
         "sensitivity: the axial force of frame element (id :$(el.id)) from u ($(Nv) N) does " *
-        "not match its stored forces ($(-el.forces[1]) N): u is not the displacement the " *
+        "not match its stored forces ($(Ns) N): u is not the displacement the " *
         "element forces were post-processed from. Pass model.u of the solve."))
     return N
 end
@@ -546,7 +550,7 @@ function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, 
         _check_simple(λ, Int(i), r.n_modes, false, who, "buckling mode")
     end
     du = displacement_tangent(model, f, u, seeds)
-    Kg = assemble_geometric_stiffness(model)          # from the stored forces, checked below
+    Kg = _assemble_geometric_stiffness(model, false; first_order = true)   # solve_buckling!'s pencil
     fr = model.freeDOFs
     Kf = model.S[fr, fr]; Kgf = Kg[fr, fr]
     nK = opnorm(Kf, 1); nKg = opnorm(Kgf, 1)

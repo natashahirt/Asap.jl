@@ -205,11 +205,15 @@ function rec_modal!(d, r, m)
     _rec_system!(d["result"], Ks, Ms, free)
     return d
 end
+# The pencil solve_buckling! solves: from 0062 piece 2 the first-order term of the exact
+# element (assemble_geometric_stiffness is the exact ΔK(N)); before, the cubic K_G.
+_buckling_pencil(m) = hasmethod(Asap._assemble_geometric_stiffness, Tuple{Model, Bool}, (:first_order,)) ?
+    Asap._assemble_geometric_stiffness(m, false; first_order = true) : assemble_geometric_stiffness(m)
 function rec_buckling!(d, r, m; σ = nothing)
     harvest!(d, "result", r); d["result"]["mode_shapes"] = _signfix(r.mode_shapes)
     free = m.freeDOFs
     K = Matrix(m.S[free, free])
-    Kg = Matrix((σ === nothing ? assemble_geometric_stiffness(m) : assemble_geometric_stiffness(m, σ))[free, free])
+    Kg = Matrix((σ === nothing ? _buckling_pencil(m) : assemble_geometric_stiffness(m, σ))[free, free])
     Ks = Symmetric(0.5 * (K + K')); Kgs = Symmetric(0.5 * (Kg + Kg'))
     μ = sort(real.(eigvals(Ks \ Matrix(-Kgs))))
     _in_spectrum(μ, 1 ./ r.load_factors, "buckling")
@@ -582,9 +586,14 @@ function snap_portal!(R)
     d["geometric_stiffness_el"] = _f(geometric_stiffness(el))
     d["geometric_stiffness_el_P"] = _f(geometric_stiffness(el, -1.5e5))
     # Bernoulli–Euler (Φ = 0): A-95 made Φ an argument; the base tree has the 2-argument form.
-    d["local_geometric_stiffness"] = _f(hasmethod(local_geometric_stiffness, Tuple{Float64, Float64, Tuple{Float64, Float64}}) ?
-                                        local_geometric_stiffness(3.5, -2.0e5, (0.0, 0.0)) :
-                                        local_geometric_stiffness(3.5, -2.0e5))
+    # 0062 made it the exact ΔK(N), which reads EI (here the portal element's, both planes).
+    lgs_EI = (el.section.E * el.section.Iz, el.section.E * el.section.Iy)
+    d["local_geometric_stiffness"] = _f(
+        hasmethod(local_geometric_stiffness, Tuple{Type{Asap.FixedFixed}, Float64, Float64, Tuple{Float64, Float64}, Tuple{Float64, Float64}}) ?
+            local_geometric_stiffness(Asap.FixedFixed, 3.5, -2.0e5, lgs_EI, (0.0, 0.0)) :
+        hasmethod(local_geometric_stiffness, Tuple{Float64, Float64, Tuple{Float64, Float64}}) ?
+            local_geometric_stiffness(3.5, -2.0e5, (0.0, 0.0)) :
+            local_geometric_stiffness(3.5, -2.0e5))
     rec_modal_types!(d, m, 8)
     for (name, t) in MASS_TYPES
         md = sub!(sub!(d, "modal"), name)

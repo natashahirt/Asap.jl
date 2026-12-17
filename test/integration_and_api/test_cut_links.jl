@@ -166,16 +166,14 @@ end
 
 """Two cuts at x = a (right, left); rows, displacements, the solved matrix, the scale (the
 largest free-body term); checks both sides against their free bodies, and returns D."""
-function _cl_check(m, links, a, basis; oy = 0.0, opposite = true, kg = nothing, needs_term = true)
+function _cl_check(m, links, a, basis; oy = 0.0, opposite = true, needs_term = true)
     cuts = [_cl_cut(m, a, :right; oy), _cl_cut(m, a, :left; oy)]
-    f = kg === nothing ? factor_stiffness(m; links) : factor_stiffness(m; links, geometric_stiffness = kg)
+    f = factor_stiffness(m; links)
     D, X = _cl_demands(m, f, cuts, basis)
-    K = kg === nothing ? m.S : m.S + kg
+    K = m.S
     scale = maximum(maximum(abs, _cl_free_body(m, cuts[1], X[:, j], basis[j], K, links)) for j in eachindex(basis))
-    if kg === nothing                  # a K_G factor's moment rows differ by the membrane term
-        @test _cl_miss(m, cuts[1], 1, D, X, basis, K, links, scale) <= _CL_TOL
-        @test _cl_miss(m, cuts[2], 2, D, X, basis, K, links, scale) <= _CL_TOL
-    end
+    @test _cl_miss(m, cuts[1], 1, D, X, basis, K, links, scale) <= _CL_TOL
+    @test _cl_miss(m, cuts[2], 2, D, X, basis, K, links, scale) <= _CL_TOL
     opposite && @test maximum(abs, D[1:3, :] .+ D[4:6, :]) <= _CL_TOL * scale
     if needs_term                      # the link term is not negligible on some side
         rhs(j) = Asap._basis_rhs!(zeros(m.nDOFs), zeros(m.nDOFs), basis[j], zeros(12), nothing)
@@ -360,18 +358,9 @@ end
             end
         end
 
-        @testset "K6 a factor with a geometric stiffness" begin
-            # f_b reads S + K_G, the matrix solved. The factor refuses K_G terms on a tied
-            # slave, so K_G's share of f_b is 0 whenever a linked factor exists: here K_G is
-            # on a column off the slab. The rows equal those of the factor without K_G and
-            # close on the same free bodies.
-            m, shells, col, ends, links, inner, outer, basis, D, X, Kg = p3(:members; kg = true)
-            slaves = [l.nodeB.globalID[k] for l in links for k in 1:6]
-            @test iszero(Kg[slaves, :]) && !iszero(Kg)
-            _, _, _, _, _, _, _, _, D0, _, _ = p3(:members)
-            @test maximum(abs, D .- D0) <= _CL_TOL * maximum(abs, D0)
-            @test _cl_miss(m, outer, 2, D, X, basis, m.S + Kg, links, maximum(abs, D)) <= _CL_TOL
-            @test maximum(abs, D[1:3, :] .+ D[4:6, :]) <= _CL_TOL * maximum(abs, D)
+        @testset "K6 a factor with a geometric stiffness: cut rows refused (0062 Q5)" begin
+            # Linked or not, :cut rows on a factor with K_G are refused (proposal 0062 Q5).
+            @test_throws "0062 Q5" p3(:members; kg = true)
         end
     end
 

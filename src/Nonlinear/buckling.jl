@@ -163,7 +163,8 @@ end
 """
 function solve_buckling!(model::Model; n::Int = 6)
     _first_order_state!(model)  # processes the model first if needed
-    return _solve_buckling_eigen(model, assemble_geometric_stiffness(model), n)
+    # The pencil of the first-order geometric stiffness N·∂ΔK/∂N|₀ (the cubic K_G, 0062 §2.3).
+    return _solve_buckling_eigen(model, _assemble_geometric_stiffness(model, false; first_order = true), n)
 end
 
 """

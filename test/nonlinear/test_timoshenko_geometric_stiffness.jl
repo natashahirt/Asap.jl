@@ -5,7 +5,7 @@ Shear-consistent geometric stiffness of Timoshenko frame members (register A-95)
 User decision (15 Dec 2026): the axial force works on the total slope v′, over the shape
 functions of the elastic stiffness (the Engesser form). Checked here:
 
-- the closed form `local_geometric_stiffness(L, P, Φ)` against Gauss quadrature of
+- the cubic K_G (`cubic_local_Kg`, the oracle 0062 moved to test/) against Gauss quadrature of
   P ∫ v′ᵀ v′ dx over the `_shape_sum` shapes (exact: the integrand is a polynomial of
   degree 4), both planes, and its Φ = 0 reduction to the cubic form;
 - one end released: against the fixed-fixed form condensed with the map of the Timoshenko
@@ -39,6 +39,8 @@ using Asap
 using ForwardDiff
 using LinearAlgebra
 
+include("cubic_kg_oracle.jl")   # the cubic K_G of A-95 (0062 §7: an oracle in test/)
+
 const _TG_E, _TG_G = 200e9, 77e9
 
 """P ∫₀ᴸ N′ᵀN′ dx over the `_shape_sum` shapes on (v₁, θ₁, v₂, θ₂), by 5-point
@@ -61,7 +63,7 @@ const _TG_PLANES = ((2, 6, 8, 12, 1.0), (3, 5, 9, 11, -1.0))   # (v1, θ1, v2, �
 @testset "Timoshenko geometric stiffness (A-95)" begin
     @testset "closed form = quadrature over the elastic shape functions (Φ = $Φ)" for Φ in (0.0, 0.37, 2.4)
         L, P = 2.7, -4.1e4
-        K = local_geometric_stiffness(L, P, (Φ, 0.6Φ))
+        K = cubic_local_Kg(L, P, (Φ, 0.6Φ))
         for (k, (v1, θ1, v2, θ2, s)) in enumerate(_TG_PLANES)
             Kq = _tg_quad(L, P, k == 1 ? Φ : 0.6Φ)
             idx = (v1, θ1, v2, θ2); sg = (1.0, s, 1.0, s)
@@ -75,7 +77,7 @@ const _TG_PLANES = ((2, 6, 8, 12, 1.0), (3, 5, 9, 11, -1.0))   # (v1, θ1, v2, �
 
     @testset "Φ = 0: the cubic form (P/L)[6/5, L/10, 2L²/15, −L²/30]" begin
         L, P = 3.0, 1.0e5
-        K = local_geometric_stiffness(L, P, (0.0, 0.0))
+        K = cubic_local_Kg(L, P, (0.0, 0.0))
         # Bitwise the Bernoulli–Euler form as written before A-95 (coefficient × P/L).
         c = P / L
         @test K[2, 2] == 6.0 / 5.0 * c && K[2, 6] == L / 10.0 * c && K[6, 6] == 2.0 * L^2 / 15.0 * c
@@ -88,29 +90,29 @@ const _TG_PLANES = ((2, 6, 8, 12, 1.0), (3, 5, 9, 11, -1.0))   # (v1, θ1, v2, �
         Iz, Iy, Ay, Az = 3e-4, 1e-4, 2e-3, 1.5e-3
         Φ = Asap._shear_params(_TG_E, _TG_G, Iz, Iy, Ay, Az, L)
         @test Φ[1] > 0.1 && Φ[2] > 0.05
-        K = local_geometric_stiffness(R, L, N, Φ)
+        K = cubic_local_Kg(R, L, N, Φ)
         Kff = Asap._frame_local_K(Asap.FixedFixed, L, _TG_E, _TG_G, 0.01, Iz, Iy, 1e-6, Ay, Az)
         c = collect(Asap._released_dofs(R)); r = setdiff(1:12, c)
         T = zeros(12, length(r)); T[r, :] = Matrix(1.0I, length(r), length(r))
         T[c, :] = -(Kff[c, c] \ Kff[c, r])
-        Kc = T' * local_geometric_stiffness(L, N, Φ) * T
+        Kc = T' * cubic_local_Kg(L, N, Φ) * T
         @test isapprox(Kc, K[r, r]; rtol = 1e-10, atol = 1e-10 * abs(N))
         @test all(iszero, K[c, :]) && all(iszero, K[:, c])
         @test K == K'
         # Φ matters: the Bernoulli–Euler form differs by more than 1e-3.
-        @test norm(K - local_geometric_stiffness(R, L, N, (0.0, 0.0))) > 1e-3 * norm(K)
+        @test norm(K - cubic_local_Kg(R, L, N, (0.0, 0.0))) > 1e-3 * norm(K)
     end
 
     @testset "both ends released ($R): the chord form for any Φ" for R in (Asap.FreeFree, Asap.Joist)
         L, N = 2.5, -3.0e4
         for Φ in ((0.0, 0.0), (0.4, 1.3))
-            K = local_geometric_stiffness(R, L, N, Φ)
+            K = cubic_local_Kg(R, L, N, Φ)
             # The general map with θ₁ = θ₂ = s·(v₂ − v₁)/L, applied by hand.
             T = Matrix(1.0I, 12, 12)
             for (v1, θ1, v2, θ2, s) in _TG_PLANES, θ in (θ1, θ2)
                 T[θ, :] .= 0.0; T[θ, v1] = -s / L; T[θ, v2] = s / L
             end
-            @test isapprox(T' * local_geometric_stiffness(L, N, Φ) * T, K; rtol = 1e-12, atol = 1e-12 * abs(N / L))
+            @test isapprox(T' * cubic_local_Kg(L, N, Φ) * T, K; rtol = 1e-12, atol = 1e-12 * abs(N / L))
             @test K[2, 2] == K[8, 8] == K[3, 3] == K[9, 9] == N / L
         end
     end

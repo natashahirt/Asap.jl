@@ -13,7 +13,8 @@ graded Ruppert, column patch), built by `region_cut` from a region and edge ids:
   same chain as the hole of the region outside it;
 - R3 mutants: one side's rows against the other side's free body miss; dropping one
   side triangle is refused;
-- R4 refusals, each naming the region.
+- R4 refusals, each naming the region;
+- R5 a factor with a geometric stiffness: cut rows refused (0062 Q5).
 
 The free body: minus the loads on the side's triangles and the reactions at the side's
 off-cut nodes (forces and moments about O), as in `test_cut_rows.jl` C2.
@@ -71,9 +72,8 @@ function _rc_demands(m, cuts, basis)
     return demands!(zeros(length(rows), length(basis)), rm, f, U), restrained
 end
 
-"""Largest relative miss of cut `c`'s rows against its free body, over the basis; `term`
-(3 × columns) is added to the expected rows (the membrane term of a K_G factor)."""
-function _rc_closure(m, cut, c, D, restrained, basis; term = zeros(3, length(basis)))
+"""Largest relative miss of cut `c`'s rows against its free body, over the basis."""
+function _rc_closure(m, cut, c, D, restrained, basis)
     iscut = falses(length(m.nodes)); iscut[cut.nodes] .= true
     onside = falses(length(m.nodes))
     for e in cut.elements, nd in m.shell_elements[e].nodes
@@ -100,24 +100,13 @@ function _rc_closure(m, cut, c, D, restrained, basis; term = zeros(3, length(bas
                 M[k - 3] += v
             end
         end
-        expect = -[dot(F, ẑ), dot(M, t), dot(M, ν)] .+ term[:, j]
+        expect = -[dot(F, ẑ), dot(M, t), dot(M, ν)]
         got = D[3(c - 1) .+ (1:3), j]
         scale = max(maximum(abs, expect), maximum(abs, F) * 7.2)   # 7.2 m: the slab diagonal
         @test abs(got[1]) > 1e-3 * scale                            # not trivially zero
         worst = max(worst, maximum(abs, got .- expect) / scale)
     end
     return worst
-end
-
-"""On factor `f`: the cut rows of `cuts` and every reaction, every basis column, and the
-full displacements."""
-function _rc_factor_demands(m, f, cuts, basis)
-    restrained = [(i, k) for (i, n) in enumerate(m.nodes) for k in 1:6 if !n.dof[k]]
-    rows = vcat([RecoveryRow(:cut, c, k, 0.0) for c in eachindex(cuts) for k in 1:3],
-                [RecoveryRow(:reaction, i, k, 0.0) for (i, k) in restrained])
-    U = solve(f, load_matrix(m, f, basis))
-    rm = recovery_map(m, f, rows, basis; cuts)
-    return demands!(zeros(length(rows), length(basis)), rm, f, U), restrained, U, rows
 end
 
 """`r = K u − p` at every restrained DOF, from the matrix `K` and the loads' own
@@ -138,41 +127,6 @@ function _rc_reactions(m, K, Ufull, basis, restrained)
         end
         r = K * Ufull[:, j] - p
         out[:, j] = [r[m.nodes[i].globalID[k]] for (i, k) in restrained]
-    end
-    return out
-end
-
-"""The side's membrane term on a K_G factor, per row and basis column: `Σ_e ρ_kᵀ K_G,e u_e`
-over the side elements and all their nodes, `ρ_k` the rigid mode of row k (translation
-along ẑ; rotation about t or ν through O), from `geometric_stiffness(e, m)` at the model's
-state. `K_e ρ_k = 0`, and `K_G,e ρ_1 = 0`; a rigid rotation has slopes, so the moment rows'
-free body about the undeformed positions gains this term."""
-function _rc_kg_term(m, cut, Ufull)
-    O = collect(cut.origin); t = collect(cut.axis); ẑ = [0.0, 0.0, 1.0]; ν = cross(t, ẑ)
-    term = zeros(3, size(Ufull, 2))
-    for e in cut.elements
-        s = m.shell_elements[e]
-        Ge = geometric_stiffness(s, m)
-        ρ = [vcat((vcat(zeros(2), 1.0, zeros(3)) for nd in s.nodes)...),
-             vcat((vcat(cross(t, collect(nd.position) .- O), t) for nd in s.nodes)...),
-             vcat((vcat(cross(ν, collect(nd.position) .- O), ν) for nd in s.nodes)...)]
-        for j in axes(Ufull, 2), k in 1:3
-            term[k, j] += dot(ρ[k], Ge * Ufull[s.globalID, j])
-        end
-    end
-    return term
-end
-
-"""The forces and moments about cut `cut`'s O (rows k = 1, 2, 3) of the reactions `R`
-(rows `restrained`) at its cut nodes."""
-function _rc_cut_node_reactions(m, cut, R, restrained)
-    O = collect(cut.origin); t = collect(cut.axis); ẑ = [0.0, 0.0, 1.0]; ν = cross(t, ẑ)
-    out = zeros(3, size(R, 2))
-    for (r, (i, k)) in enumerate(restrained), j in axes(R, 2)
-        i in cut.nodes || continue
-        F = zeros(3); M = zeros(3)
-        k <= 3 ? (F[k] = R[r, j]; M .= cross(collect(m.nodes[i].position) .- O, F)) : (M[k - 3] = R[r, j])
-        out[:, j] .+= [dot(F, ẑ), dot(M, t), dot(M, ν)]
     end
     return out
 end
@@ -301,12 +255,12 @@ end
         @test_throws "is not in the model" region_cut(m2, shells, regions, tri, :L, [2])
     end
 
-    @testset "R5 a factor with a geometric stiffness (audit S-1)" begin
-        # A :cut row of a K_G factor is w·(K_e + K_G,e)·u_e: the free body of the matrix
-        # solved (2.6 % off on the prestress fixture with K_e alone). Reactions are
-        # (S + K_G)u − p, both checked against sums from the matrices.
+    @testset "R5 a factor with a geometric stiffness: cut rows refused (0062 Q5)" begin
+        # :cut rows on any factor with K_G are refused, the model's own assembly included
+        # (proposal 0062 Q5, user decision 17 Dec 2026; it replaced audit S-1's
+        # w·(K_e + K_G,e)·u_e rows). Reaction rows use the matrix solved, (S + K_G)u − p,
+        # checked against the matrices; the factor keeps a copy of K_G.
         regions = _rc_regions()
-        nc = 6                                                   # two cuts × three rows
         @testset "shell membrane prestress" begin
             m, shells = _rc_model((;), regions)
             pre = AbstractLoad[]
@@ -319,69 +273,27 @@ end
             solve!(mp)
             Kg = assemble_geometric_stiffness(mp)
             tri = region_triangles(shells, regions)
-            seam = region_cut(mp, shells, regions, tri, :L, [2])
-            seam_r = region_cut(mp, shells, regions, tri, :R, [4]; origin = seam.origin, axis = seam.axis)
-            cuts = [seam, seam_r]
+            cuts = [region_cut(mp, shells, regions, tri, :L, [2])]
             basis = _rc_basis(shells)
-            fg = factor_stiffness(mp; geometric_stiffness = Kg)
-            D, restrained, U, rows = _rc_factor_demands(mp, fg, cuts, basis)
-            Uf = full_displacements(fg, U)
-            Rind = _rc_reactions(mp, mp.S + Kg, Uf, basis, restrained)
-            @test maximum(abs, D[nc+1:end, :] .- Rind) <= _RC_TOL * maximum(abs, Rind)
-            Dind = vcat(D[1:nc, :], Rind)
-            tL = _rc_kg_term(mp, seam, Uf); tR = _rc_kg_term(mp, seam_r, Uf)
-            @test maximum(abs, tL[1, :]) <= 1e-9 * maximum(abs, D[1, :])     # K_G,e ρ_1 = 0
-            @test maximum(abs, tL[2:3, :]) > 1e-3 * maximum(abs, D[2:3, :])  # the moment rows need it
-            @test _rc_closure(mp, seam, 1, Dind, restrained, basis; term = tL) <= _RC_TOL
-            @test _rc_closure(mp, seam_r, 2, Dind, restrained, basis; term = tR) <= _RC_TOL
-            # The two sides, in one frame: each row pair sums to the reactions at the seam's
-            # nodes (the column and the two outline ends), from the matrices, node by node.
-            Rcut = _rc_cut_node_reactions(mp, seam, Rind, restrained)
-            @test maximum(abs, D[1:3, :] .+ D[4:6, :] .- Rcut) <= _RC_TOL * maximum(abs, D[1:6, :])
-            # K_G changes the answer, and the rows without K_G,e (the factor without K_G
-            # read on this solution) miss the free body: the term is needed.
-            f0 = factor_stiffness(mp)
-            U0 = solve(f0, load_matrix(mp, f0, basis))
-            @test maximum(abs, U .- U0) > 1e-3 * maximum(abs, U0)
-            D0 = demands!(zeros(nc, length(basis)), recovery_map(mp, f0, rows[1:nc], basis; cuts), f0, U)
-            @test _rc_closure(mp, seam, 1, vcat(D0, Rind), restrained, basis; term = tL) > 1e-3
-            # The factor keeps a copy: a caller changing its matrix afterwards changes nothing.
-            Kc = copy(Kg)
-            fc = factor_stiffness(mp; geometric_stiffness = Kc)
-            Kc .*= 2.0
-            @test _rc_factor_demands(mp, fc, cuts, basis)[1] == D
-            # A scaled K_G has no share per element: cut rows refused, reaction rows built
-            # with the matrix solved.
-            Kh = 0.5 .* Kg
-            fh = factor_stiffness(mp; geometric_stiffness = Kh)
-            @test_throws "is not assemble_geometric_stiffness(model)" recovery_map(mp, fh, rows[1:1], basis; cuts)
-            rrows = rows[nc+1:end]
-            Uh = solve(fh, load_matrix(mp, fh, basis))
-            Dh = demands!(zeros(length(rrows), length(basis)), recovery_map(mp, fh, rrows, basis), fh, Uh)
-            Rh = _rc_reactions(mp, mp.S + Kh, full_displacements(fh, Uh), basis, restrained)
-            @test maximum(abs, Dh .- Rh) <= _RC_TOL * maximum(abs, Rh)
-            # A K_G from another solved state: the model re-solved under 1.5× the prestress.
-            for l in mp.loads
-                l.value .*= 1.5
+            restrained = [(i, k) for (i, n) in enumerate(mp.nodes) for k in 1:6 if !n.dof[k]]
+            rrows = [RecoveryRow(:reaction, i, k, 0.0) for (i, k) in restrained]
+            for K in (Kg, 0.5 .* Kg)
+                f = factor_stiffness(mp; geometric_stiffness = K)
+                @test_throws "0062 Q5" recovery_map(mp, f, [RecoveryRow(:cut, 1, 1, 0.0)], basis; cuts)
+                U = solve(f, load_matrix(mp, f, basis))
+                D = demands!(zeros(length(rrows), length(basis)), recovery_map(mp, f, rrows, basis), f, U)
+                R = _rc_reactions(mp, mp.S + K, full_displacements(f, U), basis, restrained)
+                @test maximum(abs, D .- R) <= _RC_TOL * maximum(abs, R)
+                Kc = copy(K)
+                fc = factor_stiffness(mp; geometric_stiffness = Kc)
+                Kc .*= 2.0
+                @test demands!(zeros(length(rrows), length(basis)), recovery_map(mp, fc, rrows, basis), fc,
+                               solve(fc, load_matrix(mp, fc, basis))) == D
             end
-            update!(mp; loads_only = true)
-            solve!(mp)
-            @test_throws "is not assemble_geometric_stiffness(model)" recovery_map(mp, fg, rows[1:1], basis; cuts)
-            # Refactored at that state (the record rewritten in place: same pattern) it is
-            # built and closes again.
-            Kg2 = assemble_geometric_stiffness(mp)
-            rec = fg.Kg
-            fg2 = refactor!(fg, mp; geometric_stiffness = Kg2)
-            @test fg2.Kg === rec && fg2.Kg == Kg2
-            D2, _, U2, _ = _rc_factor_demands(mp, fg2, cuts, basis)
-            R2 = _rc_reactions(mp, mp.S + Kg2, full_displacements(fg2, U2), basis, restrained)
-            @test _rc_closure(mp, seam, 1, vcat(D2[1:nc, :], R2), restrained, basis;
-                              term = _rc_kg_term(mp, seam, full_displacements(fg2, U2))) <= _RC_TOL
         end
 
         @testset "frame P-Δ only" begin
-            # A column under the slab at (3, 2), pinned to it (so the plate's membrane stays
-            # exactly unstressed under gravity): K_G is the column's alone.
+            # A column under the slab at (3, 2), pinned to it: K_G is the column's alone.
             corners = [Node([p[1], p[2], 0.0], :pinned) for p in _RC_RECT]
             col = Node([3.0, 2.0, 0.0], :free)
             base = Node([3.0, 2.0, -3.0], :fixed)
@@ -392,30 +304,10 @@ end
             mf = Model([base], [column], shells, AbstractLoad[AreaLoad(shells, 2e5)])
             process!(mf)
             solve!(mf)
-            Kg = assemble_geometric_stiffness(mf)
-            @test all(s -> iszero(geometric_stiffness(s, mf)), shells)
-            @test norm(geometric_stiffness(column), Inf) > 1e5
+            fg = factor_stiffness(mf; geometric_stiffness = assemble_geometric_stiffness(mf))
             tri = region_triangles(shells, regions)
-            seam = region_cut(mf, shells, regions, tri, :L, [2])
-            seam_r = region_cut(mf, shells, regions, tri, :R, [4]; origin = seam.origin, axis = seam.axis)
-            cuts = [seam, seam_r]
-            @test findfirst(x -> x === col, mf.nodes) in seam.nodes                    # the column is on the seam
-            basis = [AbstractLoad[AreaLoad(shells, 5.0e3), NodeForce(col, [5e4, 2e4, 0.0])],
-                     AbstractLoad[AreaLoad(filter(s -> _rc_centroid(s)[1] > 4.0, shells), 2.0e3)]]
-            fg = factor_stiffness(mf; geometric_stiffness = Kg)
-            D, restrained, U, rows = _rc_factor_demands(mf, fg, cuts, basis)
-            Rind = _rc_reactions(mf, mf.S + Kg, full_displacements(fg, U), basis, restrained)
-            @test maximum(abs, D[nc+1:end, :] .- Rind) <= _RC_TOL * maximum(abs, Rind)
-            Dind = vcat(D[1:nc, :], Rind)
-            @test _rc_closure(mf, seam, 1, Dind, restrained, basis) <= _RC_TOL
-            @test _rc_closure(mf, seam_r, 2, Dind, restrained, basis) <= _RC_TOL
-            # P-Δ changes the solution (the slab braces the column top, so by 5e-6 of it,
-            # far above the solve's rounding); the side shells carry no K_G,e, so the rows
-            # equal the rows without it read on the same solution, exactly.
-            f0 = factor_stiffness(mf)
-            U0 = solve(f0, load_matrix(mf, f0, basis))
-            @test maximum(abs, U .- U0) > 1e-6 * maximum(abs, U0)
-            @test demands!(zeros(nc, length(basis)), recovery_map(mf, f0, rows[1:nc], basis; cuts), f0, U) == D[1:nc, :]
+            cuts = [region_cut(mf, shells, regions, tri, :L, [2])]
+            @test_throws "0062 Q5" recovery_map(mf, fg, [RecoveryRow(:cut, 1, 2, 0.0)], _rc_basis(shells); cuts)
         end
     end
 

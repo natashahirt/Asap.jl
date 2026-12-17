@@ -1,0 +1,159 @@
+# Named result changes between 219c82f (stage/b6i) and review/0062-stability-functions piece 2
+# (proposal 0062: the exact stability-function element wired into assemble_geometric_stiffness,
+# P-Δ, the A-469 end forces and reactions; Q2 most-compressive-end axial force; Q5), 17 Dec 2026.
+# snapshot run base 219c82f, head the piece-2 tree (rtol 1e-12): 4953 leaves, 123 mismatches,
+# 0 missing keys; 11 within their rule, 112 beyond. Every linear, modal, shell and derivative
+# leaf is bitwise unchanged (ΔK(0) = 0).
+#
+# Within rule (11): degenerate, portal and springs buckling (B_ff, spectrum, load_factors,
+# mode_shapes, critical_load_factor) and portal/Kg nzval/rowval. solve_buckling! keeps the
+# first-order pencil until piece 4, now N·∂ΔK/∂N|₀ of the exact element, which equals the cubic
+# K_G (T2, measured per element ≤ 4e-16): round-off only (portal λ₁ 29.893741292736163 →
+# …173).
+#
+# Beyond rtol by design (112):
+# - portal/Kg/colptr: 52 entries now stored at round-off (|v| ≤ 2.1e-15, max|K_G| = 1.6e5)
+#   that the cubic's congruence cancelled to exact zeros; S stores those entries already, so
+#   the factor's pattern and fill are unchanged.
+# - mixed/Kg/nzval and portal geometric_stiffness_el, geometric_stiffness_el_P,
+#   local_geometric_stiffness: assemble_geometric_stiffness, geometric_stiffness(el[, N]) and
+#   local_geometric_stiffness now return the exact increment ΔK(N) (0062 §7, "changed meaning,
+#   same names"), matching the BigFloat ODE oracle to ≤ 1.1 ulp (T1); before, the cubic
+#   first-order term (off by O((NL²/EI)²)). local_geometric_stiffness takes EI (the portal
+#   element's) and the release type.
+# - mixed/buckling/result/* (B_ff, spectrum, load_factors λ₁ 211.5955 → 211.5020, mode_shapes):
+#   the Q2 rule. Mixed element 5 carries an axial member load, so its ends differ
+#   (−f₁ = −377.5 N, f₇ = −477.1 N); the axial force is now the most compressive end
+#   (0062 Q2), not end 1. Every other element's pencil equals the cubic to ≤ 4e-16.
+# - portal/pdelta/*, mixed/pdelta/* (u, u_e, element forces and axial forces, node
+#   displacements and reactions, amplification: portal 1.0335045208 → 1.0335071498, mixed
+#   1.0024887854 → 1.0024900031): P-Δ solves with S + ΔK(N) instead of S + N·K̂_G, and mixed
+#   reads N by the Q2 rule. On frames with nodal loads the exact element at one element per
+#   member is the limit of the subdivided cubic models to ≤ 1.4e-9 (Richardson, T6/T8,
+#   test_pdelta_exact.jl) and matches McGuire Ex. 8.4 eqs. (e), (g) and the AISC C-C2.3 Case 2
+#   base moment to ≤ 1.2e-15 at n = 1. These two snapshot frames carry member loads, whose
+#   fixed-end forces stay first-order until piece 3 (Q(N)); their closeness to the closed form
+#   is checked there.
+degenerate/buckling/result/B_ff
+degenerate/buckling/result/spectrum
+mixed/Kg/nzval
+mixed/buckling/result/B_ff
+mixed/buckling/result/load_factors
+mixed/buckling/result/mode_shapes
+mixed/buckling/result/spectrum
+mixed/pdelta/frames/1/axial_force
+mixed/pdelta/frames/1/forces
+mixed/pdelta/frames/1/u_e
+mixed/pdelta/frames/2/axial_force
+mixed/pdelta/frames/2/forces
+mixed/pdelta/frames/2/u_e
+mixed/pdelta/frames/3/axial_force
+mixed/pdelta/frames/3/forces
+mixed/pdelta/frames/3/u_e
+mixed/pdelta/frames/4/axial_force
+mixed/pdelta/frames/4/forces
+mixed/pdelta/frames/4/u_e
+mixed/pdelta/frames/5/axial_force
+mixed/pdelta/frames/5/forces
+mixed/pdelta/frames/5/u_e
+mixed/pdelta/frames/6/axial_force
+mixed/pdelta/frames/6/forces
+mixed/pdelta/frames/6/u_e
+mixed/pdelta/nodes/1/displacement
+mixed/pdelta/nodes/10/reaction
+mixed/pdelta/nodes/11/reaction
+mixed/pdelta/nodes/12/reaction
+mixed/pdelta/nodes/13/reaction
+mixed/pdelta/nodes/2/displacement
+mixed/pdelta/nodes/3/displacement
+mixed/pdelta/nodes/4/displacement
+mixed/pdelta/nodes/5/displacement
+mixed/pdelta/nodes/6/displacement
+mixed/pdelta/nodes/7/displacement
+mixed/pdelta/nodes/8/displacement
+mixed/pdelta/nodes/9/displacement
+mixed/pdelta/reactions
+mixed/pdelta/u
+mixed/pdelta_result/amplification
+portal/Kg/colptr
+portal/Kg/nzval
+portal/Kg/rowval
+portal/buckling/result/B_ff
+portal/buckling/result/load_factors
+portal/buckling/result/mode_shapes
+portal/buckling/result/spectrum
+portal/critical_load_factor
+portal/geometric_stiffness_el
+portal/geometric_stiffness_el_P
+portal/local_geometric_stiffness
+portal/pdelta/frames/1/axial_force
+portal/pdelta/frames/1/forces
+portal/pdelta/frames/1/u_e
+portal/pdelta/frames/10/axial_force
+portal/pdelta/frames/10/forces
+portal/pdelta/frames/10/u_e
+portal/pdelta/frames/11/axial_force
+portal/pdelta/frames/11/forces
+portal/pdelta/frames/11/u_e
+portal/pdelta/frames/12/axial_force
+portal/pdelta/frames/12/forces
+portal/pdelta/frames/12/u_e
+portal/pdelta/frames/13/axial_force
+portal/pdelta/frames/13/forces
+portal/pdelta/frames/13/u_e
+portal/pdelta/frames/14/axial_force
+portal/pdelta/frames/14/forces
+portal/pdelta/frames/14/u_e
+portal/pdelta/frames/15/axial_force
+portal/pdelta/frames/15/forces
+portal/pdelta/frames/15/u_e
+portal/pdelta/frames/16/axial_force
+portal/pdelta/frames/16/forces
+portal/pdelta/frames/16/u_e
+portal/pdelta/frames/17/axial_force
+portal/pdelta/frames/17/forces
+portal/pdelta/frames/17/u_e
+portal/pdelta/frames/2/axial_force
+portal/pdelta/frames/2/forces
+portal/pdelta/frames/2/u_e
+portal/pdelta/frames/3/axial_force
+portal/pdelta/frames/3/forces
+portal/pdelta/frames/3/u_e
+portal/pdelta/frames/4/axial_force
+portal/pdelta/frames/4/forces
+portal/pdelta/frames/4/u_e
+portal/pdelta/frames/5/axial_force
+portal/pdelta/frames/5/forces
+portal/pdelta/frames/5/u_e
+portal/pdelta/frames/6/axial_force
+portal/pdelta/frames/6/forces
+portal/pdelta/frames/6/u_e
+portal/pdelta/frames/7/axial_force
+portal/pdelta/frames/7/forces
+portal/pdelta/frames/7/u_e
+portal/pdelta/frames/8/axial_force
+portal/pdelta/frames/8/forces
+portal/pdelta/frames/8/u_e
+portal/pdelta/frames/9/axial_force
+portal/pdelta/frames/9/forces
+portal/pdelta/frames/9/u_e
+portal/pdelta/nodes/1/reaction
+portal/pdelta/nodes/10/displacement
+portal/pdelta/nodes/11/displacement
+portal/pdelta/nodes/12/displacement
+portal/pdelta/nodes/2/reaction
+portal/pdelta/nodes/3/displacement
+portal/pdelta/nodes/3/reaction
+portal/pdelta/nodes/4/reaction
+portal/pdelta/nodes/5/displacement
+portal/pdelta/nodes/6/displacement
+portal/pdelta/nodes/7/displacement
+portal/pdelta/nodes/8/displacement
+portal/pdelta/nodes/9/displacement
+portal/pdelta/reactions
+portal/pdelta/u
+portal/pdelta_result/amplification
+springs/buckling/result/B_ff
+springs/buckling/result/load_factors
+springs/buckling/result/mode_shapes
+springs/buckling/result/spectrum

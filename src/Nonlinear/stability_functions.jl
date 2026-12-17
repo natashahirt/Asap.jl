@@ -49,6 +49,9 @@ const _STAB_G_COEFFS = let B = _bernoulli_numbers(36)
     ntuple(i -> (n = i + 1; Float64(big(-4)^n * B[2n + 1] / factorial(big(2n)))), 17)
 end
 
+"""The coefficients of g′(z) = Σ_{n≥3} (n − 2) cₙ z^{n−3} (the derivative of the g series)."""
+const _STAB_DG_COEFFS = ntuple(j -> j * _STAB_G_COEFFS[j + 1], 16)
+
 """Series branch of [`_stability_fhg`](@ref): |z| ≤ 1."""
 const _STAB_SERIES_RADIUS = 1.0
 
@@ -85,6 +88,27 @@ closed forms. The poles (z = (mπ)², the D_s poles of A.8) are not guarded here
     return f, h, g
 end
 
+"""
+    _stability_fhg_dz(z, f, h, g) -> (f′, h′, g′)
+
+The z-derivatives of [`_stability_fhg`](@ref), from its values: on the series branch from
+the differentiated series (`g′` by Horner, `h′ = −g − z g′`, `f′ = −h − z h′`); beyond it from
+`f′ = (f − f² − z)/(2z)` (d(t cot t)/dz with t = √z, the same for z < 0), `h′ = −(f′ + h)/z`,
+`g′ = −(h′ + g)/z`. f′(0) = −1/3, h′(0) = 1/45.
+"""
+@inline function _stability_fhg_dz(z, f, h, g)
+    if abs(z) <= _STAB_SERIES_RADIUS
+        g′ = evalpoly(z, _STAB_DG_COEFFS)
+        h′ = -g - z * g′
+        f′ = -h - z * h′
+    else
+        f′ = (f - f^2 - z) / (2z)
+        h′ = -(f′ + h) / z
+        g′ = -(h′ + g) / z
+    end
+    return f′, h′, g′
+end
+
 # -----------------------------------------------------------------------------
 # One bending plane
 # -----------------------------------------------------------------------------
@@ -118,16 +142,52 @@ end
 @inline _engesser_ratio(EI, L, Φ, N) = 1 + N * Φ * L^2 / (12 * EI)
 
 # -----------------------------------------------------------------------------
-# The 12×12 local increment ΔK(N)
+# The 12×12 local increment ΔK(N) and its N-derivative
 # -----------------------------------------------------------------------------
 
 """
-    _local_ΔK!(K, R, L, N, EI, Φ, who) -> K
+    _plane_increments(R, EI, L, Φ, N, deriv) -> (c_s, c_a, c_κ)
+
+The natural coefficients of one plane of [`_local_ΔK!`](@ref): for `FixedFixed` the
+increments `(ΔD_s, ΔD_a, 0)`, for one end released `(0, 0, Δκ)`; with `deriv = true` their
+N-derivatives instead (analytic, from [`_stability_fhg_dz`](@ref):
+`dD_s/dN = (EI/L) f′ z′`, `dD_a/dN = −(EI/L) h′ z′/(h + c)²`,
+`dκ/dN = (D_a² dD_s + D_s² dD_a)/(D_s + D_a)²`, `z′ = dz/dN = −L²/(4 EI (1 + N/S)²)`).
+"""
+@inline function _plane_increments(::Type{R}, EI, L, Φ, N, deriv::Bool) where {R<:Release}
+    c = Φ / 3
+    r = _engesser_ratio(EI, L, Φ, N)
+    z = -N * L^2 / (4 * EI * r)
+    f, h, g = _stability_fhg(z)
+    k = EI / L
+    hc = h + c
+    if deriv
+        f′, h′, _ = _stability_fhg_dz(z, f, h, g)
+        z′ = -L^2 / (4 * EI * r^2)
+        dDs = k * f′ * z′
+        dDa = -k * h′ * z′ / hc^2
+        R === FixedFixed && return (dDs, dDa, zero(dDs))
+        Ds, Da = k * f, k / hc
+        return (zero(dDs), zero(dDs), (Da^2 * dDs + Ds^2 * dDa) / (Ds + Da)^2)
+    end
+    ΔDs = -k * z * h
+    ΔDa = k * z * g / (hc * (1 / 3 + c))
+    R === FixedFixed && return (ΔDs, ΔDa, zero(ΔDs))
+    Ds, Da = k * f, k / hc
+    Ds0, Da0 = k, 3 * k / (1 + Φ)          # D_s, D_a at N = 0 (`natural_stiffness!`)
+    Δκ = (Ds * Ds0 * ΔDa + Da * Da0 * ΔDs) / ((Ds0 + Da0) * (Ds + Da))
+    return (zero(ΔDs), zero(ΔDs), Δκ)
+end
+
+"""
+    _local_ΔK!(K, R, L, N, EI, Φ, who; deriv = false) -> K
 
 The exact local stiffness change of a frame member with end release `R` under the axial
 force `N` (N, tension positive), `ΔK(N) = K(N) − K(0)`, written into the 12×12 `K` (any
-number type). `EI = (E·Iz, E·Iy)` and `Φ = (Φy, Φz)` per plane, x–y then x–z (Iz pairs with
-Ay and Φy; [`_shear_params`](@ref)). `who` names the element in the range error.
+number type); with `deriv = true` its derivative `∂K/∂N` at `N` instead (analytic, so the
+production paths need no dual numbers). `EI = (E·Iz, E·Iy)` and `Φ = (Φy, Φz)` per plane,
+x–y then x–z (Iz pairs with Ay and Φy; [`_shear_params`](@ref)). `who` names the element
+in the range error.
 
 Per plane, on (v₁, ψ₁, v₂, ψ₂) with ψ = s·θ (s = +1 for (v, θz), −1 for (w, θy)), with the
 natural deformations `a = ψ₁ − ψ₂`, `b = ψ₁ + ψ₂ − 2(v₂ − v₁)/L` (the rows of
@@ -145,36 +205,68 @@ Torsion and axial terms are zero (no N term). The range 1 + N/S > 0 is checked i
 past it the state is past every clamped buckling load of the member (A.8) and the kernel
 throws `AsapAnalysisError(:indefinite)` naming `who`. ENGINEERING JUDGMENT (0062 App. A).
 """
-function _local_ΔK!(K::AbstractMatrix, ::Type{R}, L, N, EI::Tuple, Φ::Tuple, who) where {R<:Release}
+function _local_ΔK!(K::AbstractMatrix, ::Type{R}, L, N, EI::Tuple, Φ::Tuple, who;
+                    deriv::Bool = false) where {R<:Release}
     fill!(K, zero(eltype(K)))
-    nL = N / L
+    nL = deriv ? one(N) / L : N / L
     for (v1, θ1, v2, θ2, s, p) in ((2, 6, 8, 12, 1, 1), (3, 5, 9, 11, -1, 2))
         EIp, Φp = EI[p], Φ[p]
         _engesser_ratio(EIp, L, Φp, N) > 0 || _throw_engesser_range(who, N, EIp, L, Φp)
         # chord form on (v1, v2): every release
         K[v1, v1] += nL; K[v2, v2] += nL; K[v1, v2] -= nL; K[v2, v1] -= nL
         R <: Union{FreeFree, Joist} && continue
-        Ds, Da, ΔDs, ΔDa, _ = _stability_plane(EIp, L, Φp, N)
+        cs, ca, cκ = _plane_increments(R, EIp, L, Φp, N, deriv)
         d = (v1, θ1, v2, θ2)
         sg = (1, s, 1, s)
         if R === FixedFixed
             a = (0, 1, 0, -1)
             b = (2 / L, 1, -2 / L, 1)
             @inbounds for j in 1:4, i in 1:4
-                K[d[i], d[j]] += sg[i] * sg[j] * (ΔDs * a[i] * a[j] + ΔDa * b[i] * b[j])
+                K[d[i], d[j]] += sg[i] * sg[j] * (cs * a[i] * a[j] + ca * b[i] * b[j])
             end
         else
-            k = EIp / L
-            Ds0, Da0 = k, 3 * k / (1 + Φp)          # D_s, D_a at N = 0 (`natural_stiffness!`)
-            Δκ = (Ds * Ds0 * ΔDa + Da * Da0 * ΔDs) / ((Ds0 + Da0) * (Ds + Da))
             # e on (v1, ψ1, v2, ψ2), zero at the released rotation
             e = R <: _FreeFixedBending ? (-2 / L, 0, 2 / L, -2) : (2 / L, 2, -2 / L, 0)
             @inbounds for j in 1:4, i in 1:4
-                K[d[i], d[j]] += sg[i] * sg[j] * Δκ * e[i] * e[j]
+                K[d[i], d[j]] += sg[i] * sg[j] * cκ * e[i] * e[j]
             end
         end
     end
     return K
+end
+
+"""
+    _member_J0(R, L, N, EI, Φ) -> Int
+
+The number of the member's own buckling loads below the axial force `N` with its retained
+end DOFs held (0062 §4.2; Wittrick & Williams 1971, eq. (19) p. 273 and, for the released
+rotations as the member's internal DOFs, eq. (29) p. 282): per plane in compression, with
+`t = √z`, `m = ⌊t/π⌋`, `c = Φ/3` (Appendix A.8, ENGINEERING JUDGMENT),
+
+    n_s = m,    n_a = 0 if m = 0, else m − 1 + [(−1)^m G(t) > 0],   G(t) = (1 + c t²) sin t − t cos t,
+
+plus the negative released pivots: `[D_s + D_a < 0]` for one end released, `[D_s < 0] +
+[D_a < 0]` for both. Zero in tension. A state with J₀ > 0 is past buckling even where
+`S + ΔK` factors (§3).
+"""
+function _member_J0(::Type{R}, L, N, EI::Tuple, Φ::Tuple) where {R<:Release}
+    J = 0
+    N < 0 || return J
+    for p in 1:2
+        EIp, Φp = EI[p], Φ[p]
+        c = Φp / 3
+        z = -N * L^2 / (4 * EIp * _engesser_ratio(EIp, L, Φp, N))
+        t = sqrt(z)
+        m = floor(Int, t / π)
+        if m > 0
+            G = (1 + c * t^2) * sin(t) - t * cos(t)
+            J += m + (m - 1) + ((iseven(m) ? G : -G) > 0)
+        end
+        R === FixedFixed && continue
+        Ds, Da = _stability_plane(EIp, L, Φp, N)
+        J += R <: Union{FreeFree, Joist} ? (Ds < 0) + (Da < 0) : (Ds + Da < 0)
+    end
+    return J
 end
 
 @noinline _throw_engesser_range(who, N, EI, L, Φ) = throw(AsapAnalysisError(:indefinite,
