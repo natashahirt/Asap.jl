@@ -419,11 +419,12 @@ end
         end
     end
 
-    @testset "R5 seam refusals (audit S-3)" begin
+    @testset "R5 a cut along a linked footprint (audit S-3; 0061 §5)" begin
         # S-3: a cut along a column footprint whose inside nodes are tied by footprint_links.
-        # On the column side the triangles move rigidly and the link forces are in no row
-        # (1.5 kN against about 61 kN before the refusal): refused, naming the cut. The slab
-        # side's off-cut nodes are not linked, and its row is still the free body.
+        # On the column side the triangles move rigidly; the link forces at the cut nodes
+        # are the row's link term (1.5 kN against about 61 kN without it, refused until
+        # 0061 §5). The two sides are equal and opposite; the free bodies are in
+        # test_cut_links.jl K5.
         c = (3.0, 3.0); a = 0.6
         fp = [(c[1] - a / 2, c[2] - a / 2), (c[1] + a / 2, c[2] - a / 2),
               (c[1] + a / 2, c[2] + a / 2), (c[1] - a / 2, c[2] + a / 2)]
@@ -444,10 +445,12 @@ end
         outer = region_cut(mf, fshells, fregions, ftri, :rest, 1:4; loop = 2, origin = O, axis = (1.0, 0.0, 0.0))
         fbasis = [AbstractLoad[AreaLoad(fshells, 5.0e3)]]
         fl = factor_stiffness(mf; links)
-        @test_throws "proposal 0061" recovery_map(mf, fl, [RecoveryRow(:cut, 1, 1, 0.0)], fbasis; cuts = [inner])
-        @test_throws "ShellCut 1: node" recovery_map(mf, fl, [RecoveryRow(:cut, 1, 1, 0.0)], fbasis; cuts = [inner])
-        @test recovery_map(mf, fl, [RecoveryRow(:cut, 1, 1, 0.0)], fbasis; cuts = [outer]) isa RecoveryMap
-        # Without links both sides are built (and agree, as in R2).
-        @test recovery_map(mf, factor_stiffness(mf), [RecoveryRow(:cut, 1, 1, 0.0)], fbasis; cuts = [inner]) isa RecoveryMap
+        rows = [RecoveryRow(:cut, j, k, 0.0) for j in 1:2 for k in 1:3]
+        for f in (fl, factor_stiffness(mf))                      # with and without links
+            U = solve(f, load_matrix(mf, f, fbasis))
+            D = demands!(zeros(6, 1), recovery_map(mf, f, rows, fbasis; cuts = [inner, outer]), f, U)
+            @test maximum(abs, D[1:3, :] .+ D[4:6, :]) <= _RC_TOL * maximum(abs, D)
+            @test abs(D[1, 1]) > 3.0e4                           # not the footprint's load share
+        end
     end
 end
