@@ -51,6 +51,12 @@ _inputs(::Type{<:TributaryLoad}) = (positions = _LOADS, widths = _LOADS, pressur
 _inputs(::Type{AreaLoad}) = (pressure = _LOADS, direction = _LOADS, shells = _REFUSED)
 _derived(::Type{<:AbstractLoad}) = (:loadID, :id, :_log)
 
+_note_id(x::_Tracked) = getfield(x, :id)::Symbol
+_note_index(x::Node) = getfield(x, :nodeID)::Int
+_note_index(x::Union{Element, ShellTri3, Spring, RigidLink}) = getfield(x, :elementID)::Int
+_note_index(x::Union{NodeForce, NodeMoment, LineLoad, PointLoad, TributaryLoad, AreaLoad}) =
+    getfield(x, :loadID)::Int
+
 """The level of field `f` of `x` (0: not an input). Folds to a constant for a literal `f`."""
 @inline _edit_level(x, f::Symbol) = _lookup(_inputs(typeof(x)), f)
 @inline _lookup(nt::NamedTuple, f::Symbol) = hasfield(typeof(nt), f) ? getfield(nt, f)::Int : 0

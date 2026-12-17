@@ -61,7 +61,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "the record-check barrier `_frame_record_mismatch` (src/Model/analysis/linear_solve.jl) " *
         "when the slot's factor is reused, once per call." *
         " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 4 to 1."),
-    "solve!(Model)"                  => (18, 0, "Abstract model fields reached from process!: the " *
+    "solve!(Model)"                  => (21, 0, "Abstract model fields reached from process!: the ownership loop over the abstract element and load vectors (`_own_all!`, 3; proposal 0060 §2.5, allocation-free), the " *
         "function barrier of the A-44 single-node-attachment check " *
         "(`_check_shell_attachment`, src/Model/analysis/processing_pipeline.jl; typed inside, own target), " *
         "abstract load vector (src/Model/preprocessing/load_assembly.jl; A-7 step 3 removed 2), " *

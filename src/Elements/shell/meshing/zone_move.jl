@@ -205,8 +205,13 @@ function move_zones!(model, shells::AbstractVector{ShellTri3}, regions::Vector{S
         end
     end
     saved = [[nd.position for nd in z.nodes] for (z, _) in moves]
-    restore() = for ((z, _), ps) in zip(moves, saved), (nd, p) in zip(z.nodes, ps)
-        nd.position = p
+    # Putting the nodes back is an edit too (0060 §2.4: an undo is an edit), so the
+    # restore ends with the update that covers it: the model reads as before the call.
+    function restore()
+        for ((z, _), ps) in zip(moves, saved), (nd, p) in zip(z.nodes, ps)
+            nd.position = p
+        end
+        update!(model; geometry = true)
     end
     for (z, new) in moves
         Vx = [z.centre[1]; [p[1] for l in new for p in l]]

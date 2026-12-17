@@ -94,13 +94,9 @@ end
     return nothing
 end
 
-_note_id(x) = hasfield(typeof(x), :id) ? getfield(x, :id) : :none
-function _note_index(x)
-    for f in (:nodeID, :elementID, :loadID)
-        hasfield(typeof(x), f) && return getfield(x, f)::Int
-    end
-    return 0
-end
+# The note's id and index; the tracked types' methods are in tracking.jl.
+_note_id(x) = :none
+_note_index(x) = 0
 
 """The pending edit counts of `log` (live count minus synced), levels 1–5."""
 _pending(log::EditLog) = map(-, _counts(log), log.synced)

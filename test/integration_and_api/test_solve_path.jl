@@ -332,10 +332,11 @@ end
         other, _ = fresh()
         @test throws(other, f)                           # another model's factor
 
-        # a node moved, then update!(; values_only): refactor! refuses (geometry check)
+        # a node moved, then update!(; values_only): since 0060 §2.4 the update refuses the
+        # move itself; load_matrix and refactor! refuse it too
         m, f = fresh()
         m.nodes[3].position = (7.0, 0.0, 0.0)
-        update!(m; values_only = true)
+        @test_throws ArgumentError update!(m; values_only = true)
         @test throws(m, f)
         @test_throws ArgumentError refactor!(f, m)
 
@@ -525,7 +526,10 @@ end
                    AbstractLoad[NodeForce(s3, [0.0, 0.0, -1e3])])
     process!(U)
     push!(U.shell_elements, ShellTri3((s2, s4, s3), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)))
-    @test_throws r"not in model.nodes" update!(U)
+    # 0060 §2.4: a container edit is a topology edit, so update! now refuses it before
+    # the attachment check (it used to reach the check); process! reaches the check.
+    @test_throws r"shell_elements.*process!\(model\)" update!(U)
+    @test_throws r"not in model.nodes" process!(U)
     # A spring on a node of another model (register A-51(a)): before, c's globalID from A
     # named B's same-index DOF and the spring stiffened it (tip uz -4.5e-3 -> -1.0e-6 m).
     # Every path that assembles springs reaches the check: add_springs! on a processed

@@ -179,6 +179,7 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
             @test err isa ArgumentError && occursin("moved", err.msg)
         end
         n3.position = x0
+        update!(m; geometry = true)    # 0060 §2.4: an undo is an edit (the record accepted it)
         # (6) a stale factor: the stiffness changed (generation) and the model was
         # re-solved; the old factor is refused, a fresh one works
         m.frame_elements[1].section = _fc_stiffer()

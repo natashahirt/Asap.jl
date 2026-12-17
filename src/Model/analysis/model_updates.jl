@@ -28,6 +28,13 @@ matrix after property or load changes.  Topology must be unchanged
   and keeps the symbolic factorization. Requires a model that has already
   been processed.
 
+Each mode covers the edits at its level and below (proposal 0060 §2.1: `loads_only` covers
+load edits; `values_only` also sections, eccentricities, shell section fields and springs;
+`geometry` also node positions and `Ψ`; the full update also `membrane_only`). An edit the
+mode does not cover is refused before anything is rebuilt, naming the edit and the call
+that covers it: node supports (`dof`), element ends, shell `nodes` and the node and
+element containers need [`process!`](@ref).
+
 Every option except `loads_only` rebuilds `S` from the elements, then adds the stored
 `model.springs` back, as `process!` does. To change which springs act, edit `model.springs` before the
 update (for example `empty!(model.springs)`, then `update!`, then
@@ -35,6 +42,8 @@ update (for example `empty!(model.springs)`, then `update!`, then
 """
 function update!(model::Model; values_only::Bool = false, loads_only::Bool = false,
                  geometry::Bool = false)
+    hi = loads_only ? _LOADS : geometry ? _GEOMETRY : values_only ? _VALUES : _FULL
+    _refuse_uncovered(model._log, hi, "update!")
     for element in model.frame_elements
         element isa Element && fill!(element.Q, 0.0)
     end
@@ -66,6 +75,7 @@ function update!(model::Model; values_only::Bool = false, loads_only::Bool = fal
     end
 
     model._elemental_loads = nothing
+    _sync!(model._log, hi)
     model.processed = true
 end
 

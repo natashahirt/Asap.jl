@@ -204,4 +204,96 @@ end
     @test Asap._pending(c._log) == Asap._pending(b._log)
 end
 
+# A cantilever, 4 m, tip load; a third node off the beam for E2.
+function _t3_model()
+    n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([4.0, 0.0, 0.0], :free)
+    n3 = Node([2.0, 0.0, 0.0], :free)
+    el = Element(n1, n2, _E1_SEC)
+    sp = Spring(n3; kx = 1e6, ky = 1e6, kz = 1e6, krx = 1e6, kry = 1e6, krz = 1e6)
+    a, b, c = Node([0.0, 2.0, 0.0], :fixed), Node([1.0, 2.0, 0.0], :fixed), Node([0.0, 3.0, 0.0], :fixed)
+    sh = ShellTri3((a, b, c), _SLAB)
+    l = NodeForce(n2, [0.0, 0.0, -1e3])
+    m = Model([n1, n2, n3], Asap.FrameElement[el], ShellTri3[sh], Asap.AbstractLoad[l])
+    add_springs!(m, sp)
+    process!(m)
+    return (; m, n1, n2, n3, el, sp, sh, l)
+end
+
+# One write per level (0060 §2.2 table): level => writes.
+_T3_WRITES = [
+    1 => [h -> (h.l.value = (0.0, 0.0, -2e3)), h -> push!(h.m.loads, NodeForce(h.n2, [1.0, 0.0, 0.0]))],
+    2 => [h -> (h.el.section = _E1_SEC2), h -> (h.el.eccentricity = (0.0, 0.0, 0.1, 0.0)),
+          h -> (h.sh.section = ShellSection(; t = 0.25, E = 30e9, ν = 0.2, ρ = 2400.0)),
+          h -> (h.sh.drilling_scale = 2.0), h -> (h.sh.material_axis = (0.0, 1.0, 0.0)),
+          h -> (h.sh.reference_normal = (0.0, 0.0, -1.0)),
+          h -> (h.sp.stiffness = (2e6, 1e6, 1e6, 1e6, 1e6, 1e6)), h -> empty!(h.m.springs)],
+    3 => [h -> (h.n2.position = (4.0, 0.5, 0.0)), h -> (h.el.Ψ = 0.3)],
+    4 => [h -> (h.sh.membrane_only = true)],
+    5 => [h -> (h.n2.dof = (false, false, false, true, true, true)),          # E1
+          h -> (h.el.nodeEnd = h.n3),                                          # E2
+          h -> (h.sh.nodes = (h.sh.nodes[2], h.sh.nodes[3], h.sh.nodes[1])),
+          h -> push!(h.m.nodes, Node([9.0, 0.0, 0.0], :free)),
+          h -> push!(h.m.frame_elements, Element(h.n1, h.n3, _E1_SEC))],
+]
+_T3_MODES = [1 => (; loads_only = true), 2 => (; values_only = true),
+                   3 => (; geometry = true), 4 => (;)]
+
+@testset "T3: update! refuses what it does not cover, covers the rest (E1, E2)" begin
+    for (lv, writes) in _T3_WRITES, (k, w!) in enumerate(writes)
+        for (mode, kw) in _T3_MODES
+            h = _t3_model()
+            w!(h)
+            if mode < lv
+                err = try update!(h.m; kw...); nothing catch e; e end
+                @test err isa ArgumentError && occursin("update!:", err.msg) &&
+                      occursin(Asap._COVERING_CALL[lv], err.msg)
+                @test Asap._pending(h.m._log)[lv] > 0            # nothing synced
+            else
+                update!(h.m; kw...)
+                @test Asap._pending(h.m._log) == (0, 0, 0, 0, 0)
+            end
+        end
+        h = _t3_model(); w!(h); process!(h.m)
+        @test Asap._pending(h.m._log) == (0, 0, 0, 0, 0)
+    end
+    # E1: a new support after update! used to be ignored (tip -0.0853 m); now refused,
+    # and process! gives the fixed tip.
+    h = _t3_model()
+    h.n2.dof = (false, false, false, false, false, false)
+    @test_throws ArgumentError update!(h.m)
+    process!(h.m); solve!(h.m)
+    @test h.m.u[h.n2.globalID[3]] == 0.0
+    # the message names the first edit: type, id, index and field
+    h = _t3_model()
+    h.n2.dof = (false, false, false, true, true, true); h.el.nodeEnd = h.n3
+    err = try update!(h.m; geometry = true); nothing catch e; e end
+    @test occursin("Node :node (index 2), field `dof`", err.msg) && occursin("2 edits pending", err.msg)
+end
+
+@testset "add_springs! refuses pending edits on a processed model and syncs nothing" begin
+    h = _t3_model()
+    h.el.section = _E1_SEC2
+    @test_throws ArgumentError add_springs!(h.m, Spring(h.n2; kz = 1e5))
+    update!(h.m; values_only = true)
+    b = Asap._counts(h.m._log)
+    sp = Spring(h.n2; kz = 1e5)
+    add_springs!(h.m, sp)
+    @test Asap._counts(h.m._log) == b && getfield(sp, :_log) === h.m._log
+    # unprocessed: the spring is only stored, and owned
+    n = Node([0.0, 0.0, 0.0], :free)
+    m = Model([n], Asap.FrameElement[], Asap.AbstractLoad[])
+    s2 = Spring(n; kz = 1.0)
+    add_springs!(m, s2)
+    @test length(m.springs) == 1 && getfield(s2, :_log) === m._log
+end
+
+@testset "process! takes back objects another model took" begin
+    h = _t3_model()
+    m2 = Model(h.m.nodes, h.m.frame_elements, Asap.AbstractLoad[])
+    @test Asap._pending(h.m._log)[5] > 0
+    @test_throws ArgumentError update!(h.m)
+    process!(h.m)
+    @test getfield(h.n1, :_log) === h.m._log && Asap._pending(m2._log)[5] > 0
+end
+
 end   # 0060 edit log

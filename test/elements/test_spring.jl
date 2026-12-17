@@ -161,6 +161,10 @@ using LinearAlgebra
     @testset "Model: add_springs! rebuilds every stored spring (A-41(g) path 2)" begin
         m, sp, x = a41g_bar(1.0e9)
         sp.stiffness = _with(sp.stiffness, 1, 3.0e9)                           # edited, then a new spring added
+        # 0060 §2.4: add_springs! refuses a pending edit on a processed model (it used to
+        # pick the edit up); after the update that covers it, it rebuilds every spring.
+        @test_throws ArgumentError add_springs!(m, Spring(m.nodes[2]; ky = 5.0e8))
+        update!(m; values_only = true)
         add_springs!(m, Spring(m.nodes[2]; ky = 5.0e8))   # y is restrained: no effect on u
         solve!(m)
         assert_equilibrium(m)

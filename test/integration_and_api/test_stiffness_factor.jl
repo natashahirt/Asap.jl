@@ -157,6 +157,7 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
         @test_throws ArgumentError refactor!(f, m)
         @test_throws ArgumentError solve!(m)
         n3.position = p
+        update!(m; geometry = true)    # 0060 §2.4: an undo is an edit (the record accepted it)
         solve!(m)
         assert_equilibrium(m)
 
@@ -236,7 +237,9 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
         f = m._factor
         g = f.generation
         m.nodes[3].position = (7.0, 0.0, 0.0)
-        update!(m; values_only = true)                   # recomputes K, not length/LCS
+        # 0060 §2.4: update!(; values_only), which recomputes K but not length/LCS, now
+        # refuses the move itself (it used to run and leave the factor to refuse)
+        @test_throws ArgumentError update!(m; values_only = true)
         @test_throws ArgumentError refactor!(f, m)
         @test_throws ArgumentError solve!(m)
         @test f.generation == g                          # not refactored
@@ -249,7 +252,7 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
         solve!(s)
         fs = s._factor
         grid[2, 2].position = (0.5, 0.5, 0.05)
-        update!(s; values_only = true)
+        @test_throws ArgumentError update!(s; values_only = true)     # 0060 §2.4, as above
         @test_throws ArgumentError refactor!(fs, s)
         @test_throws ArgumentError solve!(s)
         update!(s; geometry = true)

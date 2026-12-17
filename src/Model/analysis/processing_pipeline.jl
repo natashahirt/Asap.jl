@@ -7,8 +7,12 @@
 
 Process a model: add linkages between nodes and elements, determine DOF orders,
 generate the load vectors P, Pf, and assemble the global stiffness matrix, S.
+
+It covers every edit (proposal 0060 §2.4), and it takes back every object of the model's
+containers that another model has since taken (§2.5: that model is marked).
 """
 function process!(model::Model)
+    _own_all!(model)
     model.processed = false
     model.nNodes = length(model.nodes)
     model.nFrameElements = length(model.frame_elements)
@@ -23,7 +27,26 @@ function process!(model::Model)
 
     model._factor = nothing
     model._elemental_loads = nothing
+    _sync!(model._log, _TOPOLOGY)
     model.processed = true
+end
+
+"""Own every object of the model's containers (0060 §2.5)."""
+function _own_all!(model::Model)
+    log = model._log
+    _own_each!(log, parent(model.nodes))
+    _own_each!(log, parent(model.frame_elements))
+    _own_each!(log, parent(model.shell_elements))
+    _own_each!(log, parent(model.loads))
+    _own_each!(log, parent(model.springs))
+    return nothing
+end
+# Function barrier: one loop compiled per container's element type.
+function _own_each!(log::EditLog, xs::Vector)
+    for x in xs
+        _own_entry!(log, x)
+    end
+    return nothing
 end
 
 
