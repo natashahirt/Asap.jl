@@ -234,8 +234,8 @@ _ml_err(a, b, L) = maximum(abs, (a - b) .* [1, 1, 1, 1, 1 / L, 1 / L, 1, 1, 1, 1
             S = s == 1 ? Inf : G * Aw
             for (Pk, Mt, Δt) in case1[s]
                 P = Pk * kip
-                n = [Node([0.0, 0, 0], :pinned), Node([0.0, 0, L], :free)]
-                n[1].dof[6] = false; n[2].dof[1] = false; n[2].dof[2] = false
+                n = [Node([0.0, 0, 0], [false, false, false, true, true, false]),
+                     Node([0.0, 0, L], [false, false, true, true, true, true])]
                 el = Element(n[1], n[2], sec)
                 ll = LineLoad(el, [w, 0.0, 0.0])
                 m = Model(n, Element[el], Asap.AbstractLoad[ll, NodeForce(n[2], [0.0, 0.0, -P])])

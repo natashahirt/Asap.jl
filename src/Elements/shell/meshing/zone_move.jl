@@ -56,7 +56,7 @@ loop, or the zone's nodes are not level (z within 1 mm, as [`Shell`](@ref)): the
 plan, so a sloped zone or the zones of several floors in one `shells` would move off their
 plane.
 """
-function zone_map(shells::Vector{ShellTri3}, centre, loops::Vector{Vector{NTuple{2, Float64}}}; id::Symbol)
+function zone_map(shells::AbstractVector{ShellTri3}, centre, loops::Vector{Vector{NTuple{2, Float64}}}; id::Symbol)
     name = "zone_map: zone $id"
     length(centre) == 2 && all(isfinite, centre) || throw(ArgumentError("$name: centre $centre is not a finite plan point"))
     c = (Float64(centre[1]), Float64(centre[2]))
@@ -181,7 +181,7 @@ Column resize, in order (A-190 convention, `footprint_links` on B2 Gate A1): thi
 new `factor_stiffness(model; links = new_links)`. `refactor!` and `changed_solve` keep a
 factor's stored links, so neither is used after a re-link.
 """
-function move_zones!(model, shells::Vector{ShellTri3}, regions::Vector{ShellRegion},
+function move_zones!(model, shells::AbstractVector{ShellTri3}, regions::Vector{ShellRegion},
                      moves::AbstractVector{<:Pair{ZoneMap}}; min_angle::Real = deg2rad(20))
     ids = [z.id for (z, _) in moves]
     allunique(ids) || throw(ArgumentError("move_zones!: a zone is moved twice: $ids"))
@@ -205,8 +205,13 @@ function move_zones!(model, shells::Vector{ShellTri3}, regions::Vector{ShellRegi
         end
     end
     saved = [[nd.position for nd in z.nodes] for (z, _) in moves]
-    restore() = for ((z, _), ps) in zip(moves, saved), (nd, p) in zip(z.nodes, ps)
-        nd.position = p
+    # Putting the nodes back is an edit too (0060 §2.4: an undo is an edit), so the
+    # restore ends with the update that covers it: the model reads as before the call.
+    function restore()
+        for ((z, _), ps) in zip(moves, saved), (nd, p) in zip(z.nodes, ps)
+            nd.position = p
+        end
+        update!(model; geometry = true)
     end
     for (z, new) in moves
         Vx = [z.centre[1]; [p[1] for l in new for p in l]]

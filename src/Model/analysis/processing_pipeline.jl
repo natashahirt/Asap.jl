@@ -7,8 +7,12 @@
 
 Process a model: add linkages between nodes and elements, determine DOF orders,
 generate the load vectors P, Pf, and assemble the global stiffness matrix, S.
+
+It covers every edit (proposal 0060 §2.4), and it takes back every object of the model's
+containers that another model has since taken (§2.5: that model is marked).
 """
 function process!(model::Model)
+    _own_all!(model)
     model.processed = false
     model.nNodes = length(model.nodes)
     model.nFrameElements = length(model.frame_elements)
@@ -23,7 +27,26 @@ function process!(model::Model)
 
     model._factor = nothing
     model._elemental_loads = nothing
+    _sync!(model._log, _TOPOLOGY)
     model.processed = true
+end
+
+"""Own every object of the model's containers (0060 §2.5)."""
+function _own_all!(model::Model)
+    log = model._log
+    _own_each!(log, parent(model.nodes))
+    _own_each!(log, parent(model.frame_elements))
+    _own_each!(log, parent(model.shell_elements))
+    _own_each!(log, parent(model.loads))
+    _own_each!(log, parent(model.springs))
+    return nothing
+end
+# Function barrier: one loop compiled per container's element type.
+function _own_each!(log::EditLog, xs::Vector)
+    for x in xs
+        _own_entry!(log, x)
+    end
+    return nothing
 end
 
 
@@ -42,7 +65,7 @@ _rotation_ends(::Element{<:_FreeFixedBending}) = (false, true)
 _rotation_ends(::Element{<:Union{FreeFree, Joist}}) = (false, false)
 
 """Index of `nd` in `nodes`, or 0 if it is not in the model."""
-@inline _model_index(nodes::Vector{Node}, nd::Node) =
+@inline _model_index(nodes::AbstractVector{Node}, nd::Node) =
     (i = nd.nodeID; (1 <= i <= length(nodes) && nodes[i] === nd) ? i : 0)
 
 """
@@ -99,7 +122,7 @@ naming the first failing element (index, id, its three node indices and ids).
 function _check_shell_attachment(model::Model,
                                  shells::AbstractVector{<:ShellElement},
                                  frames::AbstractVector{<:FrameElement},
-                                 springs::Vector{Spring})
+                                 springs::AbstractVector{Spring})
     any(_bends, shells) || return nothing
     nodes = model.nodes
     n = length(nodes)
@@ -194,8 +217,8 @@ struct _FrameWalk
     stack::Vector{Int}
 end
 
-function _FrameWalk(nodes::Vector{Node}, frames::AbstractVector{<:FrameElement},
-                    springs::Vector{Spring})
+function _FrameWalk(nodes::AbstractVector{Node}, frames::AbstractVector{<:FrameElement},
+                    springs::AbstractVector{Spring})
     n = length(nodes)
     deg = zeros(Int, n + 1)
     for el in frames
@@ -246,7 +269,7 @@ function _frame_reaches_anchor(w::_FrameWalk, s::Int, tri::NTuple{3, Int}, nshel
     return false
 end
 
-@noinline function _throw_single_node(el::ShellElement, e::Int, nodes::Vector{Node},
+@noinline function _throw_single_node(el::ShellElement, e::Int, nodes::AbstractVector{Node},
                                       h::NTuple{3, Bool})
     ids = map(nd -> nd.nodeID, el.nodes)
     holding = [ids[k] for k in 1:3 if h[k]]

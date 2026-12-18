@@ -95,8 +95,7 @@ The up to `n` smallest positive load factors of the pencil `(S + λ Kg)φ = 0` o
 and their eigenvectors (free DOFs, columns), sorted.
 """
 function _buckling_pencil(model::Model, Kg::AbstractMatrix{Float64}, n_requested::Int)
-    _check_geometry(model, "solve_buckling!")     # S and K_G hold the stored geometry (A-38)
-    _check_springs_assembled(model)               # S holds the springs' stiffness (A-41(g))
+    _check_synced(model._log, _VALUES, "solve_buckling!")   # S and K_G hold the inputs (0060)
     free_dofs = model.freeDOFs
     n_free = length(free_dofs)
     n_free == 0 && error("No free DOFs - cannot perform buckling analysis")
@@ -229,6 +228,7 @@ Ncr_computed = result.load_factors[1] * 1.0
 """
 function solve_buckling!(model::Model, σ_uniform::Vector{Float64}; n::Int = 6)
     model.processed || process!(model)
+    _check_synced(model._log, _VALUES, "solve_buckling!")   # S and K_G hold the inputs (0060)
     return _solve_buckling_eigen(model, assemble_geometric_stiffness(model, σ_uniform), n)
 end
 
@@ -266,8 +266,7 @@ struct _BucklingProblem{M<:Model}
 end
 
 function _BucklingProblem(model::Model)
-    _check_geometry(model, "solve_buckling!")     # S and K_G hold the stored geometry (A-38)
-    _check_springs_assembled(model)               # S holds the springs' stiffness (A-41(g))
+    _check_solved(model, "solve_buckling!")   # S, K_G and N⁰ (element.forces) hold the inputs (0060 §2.7a)
     free = model.freeDOFs
     isempty(free) && error("No free DOFs - cannot perform buckling analysis")
     N0 = Float64[_element_axial_force(el.forces) for el in model.frame_elements]   # forces: concrete field

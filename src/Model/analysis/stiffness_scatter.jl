@@ -3,7 +3,7 @@
 # =============================================================================
 
 """Recompute every shell `global_K!` on a concretely typed element vector."""
-function _recompute_shell_K!(shells::Vector{Sh}) where {Sh}
+function _recompute_shell_K!(shells::AbstractVector{Sh}) where {Sh}
     Threads.@threads for i in eachindex(shells)
         global_K!(shells[i])
     end
@@ -42,10 +42,10 @@ function _update_S_values!(model::Model)
     return S
 end
 
-_coo_length(elements::Vector) = sum(e -> length(e.globalID)^2, elements; init = 0)
+_coo_length(elements::AbstractVector) = sum(e -> length(e.globalID)^2, elements; init = 0)
 
 function _scatter_values!(
-    nzval::Vector{Float64}, idx::Vector{Int}, p::Int, elements::Vector{E},
+    nzval::Vector{Float64}, idx::Vector{Int}, p::Int, elements::AbstractVector{E},
 ) where {E}
     @inbounds for element in elements
         K = element.K
@@ -58,7 +58,7 @@ function _scatter_values!(
     return p
 end
 
-function _scatter_values_indexed!(S::SparseMatrixCSC, elements::Vector{E}) where {E}
+function _scatter_values_indexed!(S::SparseMatrixCSC, elements::AbstractVector{E}) where {E}
     for element in elements
         idx = element.globalID
         K = element.K

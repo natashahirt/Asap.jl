@@ -207,10 +207,12 @@ end
     
 end
 
-@testset "Model stores the caller's load vector; element vectors are fixed (A-50 critic)" begin
-    # Assigning `model.loads` stores the caller's vector itself (no conversion copy), so a
-    # load pushed into it afterwards is in the model's next assembly. Cantilever tip under
-    # two 1000 N end loads: uz = 2 P L^3 / (3 E I) (Euler-Bernoulli, exact at the node).
+@testset "Model copies the caller's load vector; element vectors are fixed (A-50 critic; 0060 decision 4)" begin
+    # Assigning `model.loads` copies the caller's vector into the model's container
+    # (proposal 0060, decision 4: copy on entry; it used to store the vector itself), so a
+    # load pushed into the caller's vector afterwards is not in the model, and one pushed
+    # into `model.loads` is. Cantilever tip under 1000 N end loads: uz = n P L^3 / (3 E I)
+    # (Euler-Bernoulli, exact at the node).
     n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([3.0, 0.0, 0.0], :free)
     sec = Section(; A = 1e-2, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 1e-4, J = 1e-5, ρ = 7850.0)
     e = Element(n1, n2, sec)
@@ -218,8 +220,12 @@ end
     solve!(m)
     v = Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, -1000.0])]
     m.loads = v
-    @test m.loads === v
+    @test m.loads !== v && m.loads == v
     push!(v, NodeForce(n2, [0.0, 0.0, -1000.0]))
+    update!(m; loads_only = true)
+    solve!(m)
+    @test m.u[n2.globalID[3]] ≈ -1 * 1000.0 * 3.0^3 / (3 * 200e9 * 1e-4)
+    push!(m.loads, NodeForce(n2, [0.0, 0.0, -1000.0]))
     update!(m; loads_only = true)
     solve!(m)
     @test m.u[n2.globalID[3]] ≈ -2 * 1000.0 * 3.0^3 / (3 * 200e9 * 1e-4)

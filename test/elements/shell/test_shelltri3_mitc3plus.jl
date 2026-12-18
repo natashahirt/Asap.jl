@@ -169,9 +169,9 @@ end
         """Model with minimum supports: u, v, w at node 1; v, w at node 2; w at node 4."""
         function patch_model(loads_of)
             nodes = [Asap.Node([P[i, 1], P[i, 2], 0.0], :free) for i in 1:8]
-            nodes[1].dof[1:3] .= false
-            nodes[2].dof[2:3] .= false
-            nodes[4].dof[3] = false
+            nodes[1].dof = _with(nodes[1].dof, 1:3, false)
+            nodes[2].dof = _with(nodes[2].dof, 2:3, false)
+            nodes[4].dof = _with(nodes[4].dof, 3, false)
             shells = [Asap.ShellTri3((nodes[a], nodes[b], nodes[c]), ShellSection(; t = t, E = E, ν = ν, ρ = 0.0)) for (a, b, c) in tris]
             @test sum(s.area for s in shells) ≈ 100.0 rtol = 1e-14
             model = Model(nodes, shells, loads_of(nodes))
@@ -344,7 +344,7 @@ end
         @testset "edge shared with a membrane-only triangle only: throws" begin
             n = nodes3((:fixed, :free, :free))
             n4 = Asap.Node([0.7, 0.45, 0.0], [true, true, false, false, false, false])
-            n[2].dof[3:6] .= true
+            n[2].dof = _with(n[2].dof, 3:6, true)
             shells = [tri(n), Asap.ShellTri3((n[2], n4, n[3]), ShellSection(; t = t, E = E, ν = ν, ρ = 0.0); membrane_only = true)]
             err = _p2_process_error(Model([n; n4], shells, [NodeMoment(n[2], [100.0, 0.0, 0.0])]))
             @test err isa ArgumentError && occursin("shell element 1 (id :shell", err.msg)
@@ -372,7 +372,7 @@ end
             wall = X * R(π / 2, 1)'                                     # x–z plane, normal −y
             function err_with(Y, rot::Vector{Int}; spring = false)
                 n = [Asap.Node(Y[i, :], i == 1 ? :fixed : :free) for i in 1:3]
-                spring || (n[3].dof[3 .+ rot] .= false)
+                spring || (n[3].dof = _with(n[3].dof, 3 .+ rot, false))
                 m = Model(n, Asap.Element[], [tri(n)], [NodeMoment(n[2], [100.0, 0.0, 0.0])])
                 spring && push!(m.springs, Asap.Spring(n[3]; krx = 1 in rot ? 1e6 : 0.0, kry = 2 in rot ? 1e6 : 0.0, krz = 3 in rot ? 1e6 : 0.0))
                 return _p2_process_error(m)
@@ -393,7 +393,7 @@ end
             for α in (0.1, 0.5)
                 Y = X * R(α, 1)'
                 n = [Asap.Node(Y[i, :], i == 1 ? :fixed : :free) for i in 1:3]
-                n[3].dof[4:5] .= false
+                n[3].dof = _with(n[3].dof, 4:5, false)
                 m = Model(n, [tri(n)], [NodeMoment(n[2], [100.0, 0.0, 0.0])])
                 @test _p2_lambda_ratio(_p2_assemble_unchecked!(m)) > 1e-6
                 @test err_with(Y, [1, 2]) === nothing

@@ -240,8 +240,7 @@ end
         L = 3.0
         sec = Section(; A = 8e-3, E = 200e9, G = 77e9, Iz = 3e-5, Iy = 3e-5, J = 3e-6, ρ = 7850.0)
         function held(P)
-            n = [Node([0.0, 0.0, 0.0], :fixed), Node([0.0, 0.0, L], :fixed)]
-            n[2].dof[3] = true
+            n = [Node([0.0, 0.0, 0.0], :fixed), Node([0.0, 0.0, L], [false, false, true, false, false, false])]
             Model(n, Element[Element(n[1], n[2], sec; release = rel)], Asap.AbstractLoad[NodeForce(n[2], [0.0, 0.0, -P])])
         end
         @test solve_pdelta!(held(0.98 * Pc(L)); max_iter = 20, tol = 1e-12).converged

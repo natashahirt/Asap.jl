@@ -12,15 +12,11 @@ struct _ScatterMap
     idx::Vector{Int}
 end
 
-# A rigid link's record in a `StiffnessFactor`: (master, slave, release). Link nodes are
-# model nodes (`_check_link_nodes`), so their positions are in the factor's `positions`.
-const _LinkState = Tuple{Node, Node, NTuple{6, Bool}}
-
 """
     StiffnessFactor
 
-A factor of a model's stiffness on its solve DOFs, with an exact record of the state it
-was factored from (docs/solve_plan.md §2.1, §2.3). Built by [`factor_stiffness`](@ref)
+A factor of a model's stiffness on its solve DOFs, with the model's edit counts at
+factoring (proposal 0060 §2.8; docs/solve_plan.md §2.1, §2.3). Built by [`factor_stiffness`](@ref)
 and refreshed by [`refactor!`](@ref) (src/Model/analysis/linear_solve.jl); defined here,
 before `Model`, because the model's `_factor` slot holds one.
 
@@ -40,18 +36,15 @@ Fields:
 - `model`: the `Model` it was factored from (compared with `===`; a strong reference).
   Typed `Any`: `StiffnessFactor` is defined before `Model` (whose `_factor` slot holds
   one), and the reads assert what they use.
-- `positions`: every node position at factoring, an exact copy.
-- `spring_k`: `spring.stiffness` of every spring of the model, concatenated.
-- `sections`, `eccentricities`: every frame element's `section` and `eccentricity` at
-  factoring, in `model.frame_elements` order,
-  compared with `===` (both are isbits). Assigning either field changes the stiffness
-  without touching S; `update!` or `process!` reassembles and bumps the generation.
+- `edits`: the model's edit-log counts at factoring (levels 1–5). Its users refuse it
+  after an edit at levels 2–5 (anything that changes S, the DOF set or a link; load
+  edits never change S).
 - `generation`: the model's `_stiffness_generation` at factoring; `-1` on a `deepcopy`
   (below), which no model generation ever equals.
-- `free`: `model.freeDOFs` at factoring; `dofs`: the solve DOFs (free minus tied
-  slaves minus held shell-only DOFs), ascending.
-- `links`, `link_state`: the rigid links and, per link, (master, slave, release) at
-  factoring; `G` the master/slave map, `nothing` when
+- `dofs`: the solve DOFs (free minus tied slaves minus held shell-only DOFs),
+  ascending.
+- `links`: the rigid links (owned by the model's log from factoring on, so an edit of
+  one is a model edit); `G` the master/slave map, `nothing` when
   nothing is tied.
 - `hold`: DOFs held out of the solve DOFs besides the tied slaves and the held shell-only
   DOFs: the condensation masters of a [`build_condensation`](@ref) internal factor
@@ -67,15 +60,10 @@ Fields:
 mutable struct StiffnessFactor
     factor::SparseArrays.CHOLMOD.Factor{Float64, Int}
     model::Any
-    positions::Vector{NTuple{3, Float64}}
-    spring_k::Vector{Float64}
-    sections::Vector{Section}
-    eccentricities::Vector{NTuple{4, Float64}}
+    edits::NTuple{5, Int}
     generation::Int
-    free::Vector{Int}
     dofs::Vector{Int}
     links::Vector{RigidLink}
-    link_state::Vector{_LinkState}
     G::Union{Nothing, SparseMatrixCSC{Float64, Int}}
     hold::Vector{Int}
     exclude_shells::Bool
@@ -92,16 +80,13 @@ end
 # `full_displacements`, the drift-participation and linear-response core methods, the
 # sensitivities and `solve_condensed` refuse it, and `refactor!` (or the writer,
 # which refactors on a generation change) factors afresh instead of
-# refactoring the shared factor in place. The record is deep-copied with the model.
+# refactoring the shared factor in place. The model is deep-copied with it.
 function Base.deepcopy_internal(f::StiffnessFactor, d::IdDict)
     haskey(d, f) && return d[f]::StiffnessFactor
-    c = StiffnessFactor(f.factor, f.model, f.positions, f.spring_k, f.sections,
-                        f.eccentricities, -1, f.free,
-                        f.dofs, f.links, f.link_state, f.G, f.hold, f.exclude_shells,
-                        f.has_geometric, f.Kg, f.colptr, f.rowval)
+    c = StiffnessFactor(f.factor, f.model, f.edits, -1, f.dofs, f.links, f.G, f.hold,
+                        f.exclude_shells, f.has_geometric, f.Kg, f.colptr, f.rowval)
     d[f] = c
-    for name in (:model, :positions, :spring_k, :sections, :eccentricities, :free, :dofs, :links, :link_state, :G,
-                 :hold, :Kg, :colptr, :rowval)
+    for name in (:model, :dofs, :links, :G, :hold, :Kg, :colptr, :rowval)
         setfield!(c, name, Base.deepcopy_internal(getfield(f, name), d))
     end
     return c
@@ -111,13 +96,13 @@ end
 # make_ids! - Assign sequential IDs to model components
 # =============================================================================
 
-function make_ids!(nodes::Vector{Node})
+function make_ids!(nodes::AbstractVector{Node})
     for (i, node) in enumerate(nodes)
         node.nodeID = i
     end
 end
 
-function make_ids!(loads::Vector{<:AbstractLoad})
+function make_ids!(loads::AbstractVector{<:AbstractLoad})
     for (i, load) in enumerate(loads)
         load.loadID = i
     end

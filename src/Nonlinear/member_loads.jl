@@ -201,7 +201,7 @@ function _foreach_load_piece(f, load::TributaryLoad, L, R3, mag = _load_magnitud
 end
 
 """The number type of a load's data ([`_load_magnitude`](@ref)): dual in the sensitivities."""
-_mag_type(m::AbstractVector) = eltype(m)
+_mag_type(m::Union{AbstractVector, Tuple}) = eltype(m)   # values are tuples since 0060
 _mag_type(m::NamedTuple) = promote_type(typeof(m.pressure), eltype(m.positions), eltype(m.widths),
                                         eltype(m.moment_positions), eltype(eltype(m.moments)))
 

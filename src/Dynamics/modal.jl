@@ -67,6 +67,7 @@ end
 function assemble_mass_matrix!(M::Union{SparseMatrixCSC{Float64}, Matrix{Float64}},
                                model::Model;
                                type::MassMatrixType = MASS_CONSISTENT)
+    _check_synced(model._log, _VALUES, "assemble_mass_matrix")   # 0060 §2.7
     for element in model.frame_elements
         _add_element_mass!(M, element, type)
     end
@@ -139,8 +140,7 @@ function modal_analysis(model::Model; n_modes::Int = 6,
     if !model.processed
         error("Model must be processed before modal analysis. Call process!(model) first.")
     end
-    _check_springs_assembled(model)
-    _check_geometry(model, "modal_analysis")      # S and the mass hold the stored geometry (A-38)
+    _check_synced(model._log, _VALUES, "modal_analysis")   # S and the mass hold the inputs (0060)
     
     n_free = length(model.freeDOFs)
     
@@ -260,8 +260,8 @@ free and 314 kg in all, for a 0.3 m bottom member). Under a lumped (diagonal) ma
 `M_fr = 0`, and `total` equals the free mass exactly. Hand check (`test_eigen_sensitivities.jl`): a one-element lumped
 cantilever has `total = ρAL/2` along each axis.
 
-Throws `ArgumentError` when the shapes are not mass-orthonormal (a result from another
-model state) or `M_ff` is not positive definite.
+Throws `ArgumentError` when the shapes are not mass-orthonormal or not eigenpairs of the
+model as it is now (a result from another model state), or `M_ff` is not positive definite.
 """
 function modal_participation(model::Model, r::ModalResult)
     M, B, F = _participation_state(model, r, "modal_participation")
@@ -284,11 +284,17 @@ end
 Cholesky factor of `M_ff`."""
 function _participation_state(model::Model, r::ModalResult, who::String)
     model.processed || throw(ArgumentError("$who: process! the model and run modal_analysis first."))
+    _check_synced(model._log, _VALUES, who)   # the mass holds the inputs (0060 §2.7)
     size(r.mode_shapes) == (model.nDOFs, r.n_modes) || throw(DimensionMismatch(
         "$who: the result's mode shapes are $(size(r.mode_shapes)); the model has $(model.nDOFs) DOFs."))
     M = assemble_mass_matrix(model; type = r.mass_type)
     _check_m_orthonormal(r.mode_shapes, M, 1:r.n_modes, who)
     fr = model.freeDOFs
+    Kf = model.S[fr, fr]; Mf = M[fr, fr]           # a stiffness edit leaves M unchanged (0060 critic)
+    nK = opnorm(Kf, 1); nM = opnorm(Mf, 1)
+    for i in 1:r.n_modes
+        _check_eigenpair(Kf, Mf, nK, nM, r.omegas[i]^2, r.mode_shapes[fr, i], who, "mode", i)
+    end
     F = cholesky(Symmetric(Matrix(M[fr, fr])); check = false)
     issuccess(F) || throw(ArgumentError(
         "$who: the free-DOF mass M_ff is not positive definite (a DOF without mass)."))

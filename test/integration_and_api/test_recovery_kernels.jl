@@ -123,13 +123,8 @@ _rk_rel(a, b) = maximum(abs.(a .- b)) / maximum(abs.(b))
         a = Node([0.0, 0.0, 0.0], :fixed)
         b = Node([3.0, 0.0, 0.0], :free)
         @test_throws ArgumentError Element(a, b, _RK_SEC; eccentricity = (0.1, 0.0, 0.0, 0.0))
-        el = Element(a, b, _RK_SEC)                    # set on the field after the solve
-        m = Model([a, b], Asap.FrameElement[el], Asap.AbstractLoad[NodeForce(b, [0.0, 0.0, -1e3])])
-        solve!(m)
-        el.eccentricity = (0.1, 0.0, 0.0, 0.0)
-        @test_throws ArgumentError ElementInternalForces(el, m)
-        @test_throws ArgumentError ElementDisplacements(el, m)
-        @test_throws ArgumentError Asap.element_deflection_profile(el, m.u, Asap.AbstractLoad[])
+        el = Element(a, b, _RK_SEC)        # 0060: the assignment refuses it too
+        @test_throws ArgumentError (el.eccentricity = (0.1, 0.0, 0.0, 0.0))
     end
 
     @testset "Kernels read only u_e ($rel)" for rel in _RK_RELEASES

@@ -24,8 +24,8 @@
 The factor the model-path solves use, from the model's slot `model._factor` (L-4). The
 slot's factor is reused when it is of this model, of these links (the same objects, in
 order) and of the plain variant (no `K_G`, shells kept): at an unchanged stiffness
-generation after its record matches (`_check_factor_state` throws otherwise; nothing
-refactors on a record mismatch), and after a generation change through
+generation when no value-level edit came after it (`_check_factor_edits` throws
+otherwise; proposal 0060 §2.8), and after a generation change through
 [`refactor!`](@ref) (symbolic reuse when the pattern holds). Otherwise a fresh
 [`factor_stiffness`](@ref) replaces it.
 """
@@ -34,7 +34,7 @@ function _writer_factor!(model::Model, links::AbstractVector)
     if f !== nothing && f.model === model && !f.has_geometric && !f.exclude_shells &&
        _same_links(f.links, links)
         if f.generation == model._stiffness_generation
-            _check_factor_state(f, model)
+            _check_factor_edits(f, model, _LOADS, "solve!")
             return f
         end
         return refactor!(f, model)
@@ -89,7 +89,7 @@ function solve!(model::Model, links::AbstractVector{RigidLink};
     G = f.G
     G === nothing && return (_writer_solve!(model, f, postprocess); model)
 
-    _check_loads_assembled(model, "solve!")      # P/Pf hold the current loads (A-41(h))
+    _check_synced(model._log, _LOADS, "solve!")   # P/Pf hold the current loads (0060)
     F = model.P .- model.Pf
     Fc = transpose(G) * F
     dofs = f.dofs
@@ -105,11 +105,11 @@ function solve!(model::Model, links::AbstractVector{RigidLink};
 end
 
 """
-    solve!(model, L::Vector{<:AbstractLoad})
+    solve!(model, L::AbstractVector{<:AbstractLoad})
 
 Replace the model's loads with `L`, `process!` and solve (legacy writer, register L-3).
 """
-function solve!(model::Model, L::Vector{<:AbstractLoad})
+function solve!(model::Model, L::AbstractVector{<:AbstractLoad})
     model.loads = L
     process!(model)          # also resets the slot and the elemental-load cache
     solve!(model)
@@ -134,11 +134,11 @@ end
 
 The assembled load on the DOFs `idx`: `model.P[idx] - model.Pf[idx]` (N, N·m) element by
 element in one allocation (CHOLMOD needs a materialised vector). Throws `ArgumentError`
-naming the load when a load changed after P/Pf were assembled (`_check_loads_assembled`;
-register A-41(h)): P/Pf would hold the old loads.
+naming the edit when the model was edited after its last `update!`/`process!` (proposal
+0060 §2.7): P/Pf would hold the old loads.
 """
 function _free_load(model::Model, idx::AbstractVector{Int})
-    _check_loads_assembled(model, "solve")
+    _check_synced(model._log, _LOADS, "solve")
     P = model.P; Pf = model.Pf
     F = Vector{Float64}(undef, length(idx))
     for (k, i) in enumerate(idx)
@@ -152,14 +152,14 @@ end
 # =============================================================================
 
 """
-    solve(model, L::Vector{<:AbstractLoad}) -> Vector{Float64}
+    solve(model, L::AbstractVector{<:AbstractLoad}) -> Vector{Float64}
 
 The full displacement vector (m, rad; zero on fixed DOFs) of a `Model`
 under the load set `L`, on the model's factor (`_writer_factor!`). Does not
 write `model.u`. Legacy adapter (register L-3) over [`load_matrix`](@ref),
 `solve(f, F)` and [`full_displacements`](@ref).
 """
-function solve(model::Model, L::Vector{<:AbstractLoad})
+function solve(model::Model, L::AbstractVector{<:AbstractLoad})
     model.processed || process!(model)
     f = _writer_factor!(model, _NO_LINKS)
     F = load_matrix(model, f, [L])
@@ -167,12 +167,12 @@ function solve(model::Model, L::Vector{<:AbstractLoad})
 end
 
 """
-    solve(model, cases::Vector{<:Vector{<:AbstractLoad}}) -> Vector{Vector{Float64}}
+    solve(model, cases::AbstractVector{<:AbstractVector{<:AbstractLoad}}) -> Vector{Vector{Float64}}
 
 One full displacement vector per load case, from one factor and one multi-right-hand-side
 back-substitution. Legacy adapter (register L-3); see `solve(model, L)`.
 """
-solve(model::Model, cases::Vector{<:Vector{<:AbstractLoad}}) =
+solve(model::Model, cases::AbstractVector{<:AbstractVector{<:AbstractLoad}}) =
     _adapter_solve(model, cases, _NO_LINKS, nothing, false, nothing)
 
 """
@@ -194,13 +194,13 @@ the rigid-link reduced system `(Gᵀ (S [− S_shell] [+ K_G]) G)[dofs, dofs]` (
   this variant, else `ArgumentError`. With `geometric_stiffness` it is refactored on every
   call (`refactor!`, symbolic reuse when the pattern holds), since `K_G` is not part of
   the model's stiffness generation; without, it is reused at an unchanged generation
-  (its record checked) and refactored after a change.
+  (its edit snapshot checked) and refactored after a change.
 - Without `factor`: the plain variant uses the model's factor (`_writer_factor!`); the
   `K_G` and `exclude_shells` variants are factored afresh on every call.
 
 Legacy adapter (register L-3).
 """
-function solve(model::Model, cases::Vector{<:Vector{<:AbstractLoad}},
+function solve(model::Model, cases::AbstractVector{<:AbstractVector{<:AbstractLoad}},
                links::AbstractVector{RigidLink};
                geometric_stiffness::Union{Nothing, AbstractMatrix} = nothing,
                exclude_shells::Bool = false,
@@ -242,7 +242,7 @@ function _adapter_factor!(model::Model, links::AbstractVector,
         (factor.has_geometric ? "with" : "without") * " a geometric stiffness; this call " *
         "passes " * (Kg === nothing ? "none" : "one") * "."))
     # At an unchanged generation without K_G the factor is used as is; `load_matrix`
-    # checks its record (`_check_factor_use`) before anything is solved.
+    # checks its edit snapshot (`_check_factor_use`) before anything is solved.
     if Kg !== nothing || factor.generation != model._stiffness_generation
         refactor!(factor, model; geometric_stiffness = Kg)
     end

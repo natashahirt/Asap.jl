@@ -256,16 +256,16 @@ end
         for (gid, Ke) in contrib; Asap._push_element_Kg!(I, J, V, gid, Ke); end
         @test same(sparse(I, J, V, 5, 5), insertion(5, contrib))
         @test nnz(insertion(5, contrib)) > count(!iszero, nonzeros(insertion(5, contrib)))  # cancellations kept
-        # Models: a P-Δ state (released, eccentric, member load) and an unsolved one (N = 0).
+        # Models: a P-Δ state (released, eccentric, member load), and an unsolved one, whose
+        # K_G is refused: it has no solved forces (0060 §2.7a, critic fix 2; this replaces the
+        # N = 0 equality and nnz == 0 checks, which assembled K_G from never-solved forces).
         m, els = _a469_frame()
         solve_pdelta!(m; tol = 1e-13, max_iter = 100)
         @test same(assemble_geometric_stiffness(m),
                    insertion(m.nDOFs, [(el.globalID, geometric_stiffness(el)) for el in els]))
-        m0, els0 = _a469_frame()
+        m0, _ = _a469_frame()
         process!(m0)
-        @test same(assemble_geometric_stiffness(m0),
-                   insertion(m0.nDOFs, [(el.globalID, geometric_stiffness(el)) for el in els0]))
-        @test nnz(assemble_geometric_stiffness(m0)) == 0
+        @test_throws "solved state" assemble_geometric_stiffness(m0)
     end
 
     @testset "4. linear states and factors: the first-order kernel" begin

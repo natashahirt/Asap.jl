@@ -149,7 +149,7 @@ end
 """Degrees of freedom that belong to a shell node and to no frame element."""
 _shell_only_dofs(model::Model) = _shell_only_dofs(model.frame_elements, model.shell_elements)
 
-function _shell_only_dofs(frames::Vector{F}, shells::Vector{Sh}) where {F, Sh}
+function _shell_only_dofs(frames::AbstractVector{F}, shells::AbstractVector{Sh}) where {F, Sh}
     frame_ids = Set{UInt}()
     for el in frames
         push!(frame_ids, objectid(el.nodeStart), objectid(el.nodeEnd))
@@ -242,6 +242,8 @@ struct RigidLinkCondensation
     nDOFs::Int
     "The model's stiffness generation at build: `S_MM` and `K_MI` are of that stiffness."
     generation::Int
+    "The model's edit-log counts at build (proposal 0060 §2.8); levels 2–5 are compared at use."
+    edits::NTuple{5, Int}
 end
 
 """
@@ -263,7 +265,7 @@ system is condensed instead. The resulting object is passed to
 (the one Cholesky factorisation). `factor`, the `fact_II` of an earlier
 condensation of this model, these links (the same objects, in order), this
 `exclude_shells` and these masters, is reused instead: as is at an unchanged stiffness
-generation (its record checked), else refactored in place with [`refactor!`](@ref)
+generation (its edit snapshot checked), else refactored in place with [`refactor!`](@ref)
 (`cholesky!` on the stored symbolic analysis while the pattern holds). The caller holds
 it across wall-stage passes (same mesh, changed section values); a `factor` of anything
 else throws `ArgumentError`.
@@ -275,6 +277,11 @@ function build_condensation(model::Model, links::AbstractVector{RigidLink},
                             exclude_shells::Bool = false,
                             factor::Union{Nothing, StiffnessFactor} = nothing)
     model.processed || process!(model)
+    log = model._log
+    for l in links
+        _own!(log, l)                    # an edit of a link is a model edit (0060 §2.5)
+    end
+    _check_synced(log, _VALUES, "build_condensation")   # S holds the inputs (0060 §2.7)
 
     G, dependent = _build_rigidlink_reduction(model, links)
 
@@ -317,7 +324,7 @@ function build_condensation(model::Model, links::AbstractVector{RigidLink},
 
     return RigidLinkCondensation(G, retained_free, masters_full, mpos, ipos,
                                  fact_II, S_MM, K_MI, model.nDOFs,
-                                 model._stiffness_generation::Int)
+                                 model._stiffness_generation::Int, _counts(log))
 end
 
 """The internal-block factor of `build_condensation`: `factor` reused (checked, and
@@ -340,7 +347,7 @@ function _condensation_factor!(model::Model, links::AbstractVector{RigidLink},
         "factor of this condensation (another exclude_shells, a geometric stiffness, or " *
         "other masters)."))
     if factor.generation == model._stiffness_generation
-        _check_factor_state(factor, model)
+        _check_factor_edits(factor, model, _VALUES, "build_condensation")
         return factor
     end
     return refactor!(factor, model)
@@ -408,17 +415,20 @@ Throws `ArgumentError` when `cond` is stale: the model's stiffness or DOF set ch
 since `build_condensation` (`cond.generation`; `S_MM` and `K_MI` are of the old stiffness
 even when `cond.fact_II` has since been refactored in place by a later
 `build_condensation(…; factor = cond.fact_II)`), and when `cond.fact_II` is not usable
-with `model` (`_check_factor_use`: another model, a deepcopy, or a record mismatch such
-as a moved node or a section assigned without `update!`). Legacy lateral path (register L-7); API unchanged.
+with `model` (`_check_factor_use`: another model, a deepcopy, or a pending edit), and
+when the model was edited at the value level or above after the build (`cond.edits`;
+proposal 0060 §2.8). Legacy lateral path (register L-7); API unchanged.
 """
 function solve_condensed(cond::RigidLinkCondensation, model::Model,
-                         cases::Vector{<:Vector{<:AbstractLoad}};
+                         cases::AbstractVector{<:AbstractVector{<:AbstractLoad}};
                          geometric_stiffness::Union{Nothing, AbstractMatrix} = nothing)
     cond.generation == model._stiffness_generation || throw(ArgumentError(
         "solve_condensed: the condensation is stale: the model's stiffness or DOF set " *
         "changed since build_condensation (generation $(cond.generation) → " *
         "$(model._stiffness_generation)); rebuild it with build_condensation."))
     _check_factor_use(cond.fact_II, model, "solve_condensed")
+    _check_snapshot(model._log, cond.edits, _VALUES, "solve_condensed", "RigidLinkCondensation",
+                    "Rebuild it with build_condensation.")
     ncases = length(cases)
     nm = length(cond.mpos)
 

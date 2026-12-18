@@ -27,6 +27,7 @@ _si_number(x, what, unit) = throw(ArgumentError(
 
 include("tolerances.jl")
 include("threading.jl")
+include("Model/edit_log.jl")             # EditLog, _Frozen (proposal 0060)
 
 include("Sections/section.jl")
 include("Sections/shell_section.jl")
@@ -104,6 +105,7 @@ export global_mass!
 include("Loads/loads.jl")
 include("Loads/utilities.jl")
 include("Loads/fixed_end_forces.jl")
+include("Model/tracking.jl")             # the input-field table and setproperty! (0060)
 export AbstractLoad
 export NodeForce
 export NodeMoment

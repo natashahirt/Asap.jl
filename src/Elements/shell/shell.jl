@@ -168,22 +168,35 @@ mutable struct ShellTri3 <: ShellElement
     membrane_only::Bool         # In-plane stiffness only (no bending, shear, or drilling)
     material_axis::NTuple{3, Float64}     # global direction of the section's 1-axis; (0, 0, 0) = none
     reference_normal::NTuple{3, Float64}  # global direction of the section's +z side
+    _log::Union{Nothing, EditLog}         # the edit log of the model that owns it (0060)
 
     function ShellTri3(nodes::NTuple{3, Node}, section::ShellSection; id::Symbol = :shell,
                        drilling_scale::Real = 1.0, membrane_only::Bool = false,
                        material_axis = nothing, reference_normal = (0.0, 0.0, 1.0))
-        (isfinite(drilling_scale) && drilling_scale >= 0) || throw(ArgumentError(
-            "ShellTri3: drilling_scale = $drilling_scale must be finite and ≥ 0."))
-        axis = material_axis === nothing ? (0.0, 0.0, 0.0) : _direction3(material_axis, "material_axis")
+        ds = _shell_drilling_scale(drilling_scale)
+        axis = _shell_material_axis(material_axis)
         ref = _direction3(reference_normal, "reference_normal")
-        (membrane_only && !iszero(section.B)) && throw(ArgumentError(
-            "ShellTri3: membrane_only is refused for a section with coupling B ≠ 0 " *
-            "(its in-plane response is not A alone)."))
-        return new(nodes, section, Float64(drilling_scale), 0, Vector{Int64}(undef, 18),
+        _check_membrane_only(membrane_only, section)
+        return new(nodes, section, ds, 0, Vector{Int64}(undef, 18),
                    _compute_triangle_area(nodes), zeros(18, 18), zeros(8, 18), zeros(18, 18),
                    zeros(18, 18), [zeros(3), zeros(3), zeros(3)], zeros(3, 2), id, membrane_only,
-                   axis, ref)
+                   axis, ref, nothing)
     end
+end
+
+# The constructor's rules, applied also by assignment (`shell.drilling_scale = …`; 0060 §2.3).
+function _shell_drilling_scale(drilling_scale::Real)
+    (isfinite(drilling_scale) && drilling_scale >= 0) || throw(ArgumentError(
+        "ShellTri3: drilling_scale = $drilling_scale must be finite and ≥ 0."))
+    return Float64(drilling_scale)
+end
+_shell_material_axis(material_axis) =
+    material_axis === nothing ? (0.0, 0.0, 0.0) : _direction3(material_axis, "material_axis")
+function _check_membrane_only(membrane_only::Bool, section::ShellSection)
+    (membrane_only && !iszero(section.B)) && throw(ArgumentError(
+        "ShellTri3: membrane_only is refused for a section with coupling B ≠ 0 " *
+        "(its in-plane response is not A alone)."))
+    return nothing
 end
 
 """A direction keyword (3 finite plain numbers, not all zero) as an `NTuple{3, Float64}`."""

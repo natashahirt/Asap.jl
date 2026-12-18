@@ -32,12 +32,12 @@ function _fb_member_load(load, x::Float64, P)
     if load isa PointLoad
         s = load.position * L
         s <= x + 1e-12 * L || return F, M
-        F .+= load.value; M .+= cross(pos(s) .- P, load.value)
+        F .+= load.value; M .+= cross(pos(s) .- P, collect(load.value))
         return F, M
     end
     # Piecewise-linear force intensity q(s) and moment intensity m(s) (N/m, N·m/m).
     if load isa LineLoad
-        breaks = [0.0, L]; q = s -> load.value; mom = nothing
+        breaks = [0.0, L]; q = s -> collect(load.value); mom = nothing
     else
         bp = load.positions .* L
         w(s) = (k = clamp(searchsortedlast(bp, s), 1, length(bp) - 1);
@@ -108,9 +108,9 @@ function _fb_rows(m, t, ξ)
     end
     for l in m.loads
         if l isa NodeForce
-            l.node in side && add!(l.value, cross(collect(l.node.position) .- P, l.value))
+            l.node in side && add!(collect(l.value), cross(collect(l.node.position) .- P, collect(l.value)))
         elseif l isa NodeMoment
-            l.node in side && add!(zeros(3), l.value)
+            l.node in side && add!(zeros(3), collect(l.value))
         elseif l.element === el
             add!(_fb_member_load(l, x, P)...)
         elseif l.element.nodeStart in side

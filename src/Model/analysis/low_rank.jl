@@ -110,7 +110,7 @@ function _change_block(model::Model, ch::ElementChange{Spring})
     in_model = any(x -> x === s, model.springs)
     in_model == (ch.new === :removed) || _change_error(s, in_model ?
         "is in the model; :added is for a new spring." : "is not in the model to remove.")
-    return s.node.globalID, diagm(ch.new === :added ? s.stiffness : -s.stiffness)
+    return s.node.globalID, diagm(collect(ch.new === :added ? s.stiffness : .-s.stiffness))
 end
 
 _frame_K_at_nodes(el::Element, s::Section) =

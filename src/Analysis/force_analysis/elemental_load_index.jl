@@ -11,6 +11,7 @@ cached on the model (`model._elemental_loads`) and invalidated automatically by
 `process!`.
 """
 function get_elemental_loads(model::Model)
+    _check_synced(model._log, _LOADS, "get_elemental_loads")   # 0060 §2.7
     cache = model._elemental_loads
     cache !== nothing && return cache
     element_to_loads = [AbstractLoad[] for _ in 1:model.nFrameElements]
@@ -31,7 +32,7 @@ Build a per-element load map from an arbitrary load vector (no model required).
 Useful for post-processing displacement vectors from `solve(model, cases)` where
 each case has its own load set.
 """
-function get_elemental_loads(loads::Vector{<:AbstractLoad}, n_elements::Int)
+function get_elemental_loads(loads::AbstractVector{<:AbstractLoad}, n_elements::Int)
     element_to_loads = [AbstractLoad[] for _ in 1:n_elements]
     for load in loads
         hasproperty(load, :element) || continue

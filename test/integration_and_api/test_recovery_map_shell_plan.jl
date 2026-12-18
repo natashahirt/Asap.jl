@@ -27,7 +27,7 @@ function _pl_plate(; n = 8, L = 2.0, α = 0.0, β = 0.0, shift = e -> 0, flip = 
     edge(i, j) = i == 0 || j == 0 || i == n || j == n
     grid = [Node(pos(i, j), edge(i, j) ? [true, true, false, true, true, true] : :free) for i in 0:n, j in 0:n]
     fixnode!(nd) = (nd.dof = [false, false, false, true, true, false]; nd)
-    fixnode!(grid[1, 1]); grid[end, 1].dof[2] = false            # in-plane rigid motions
+    fixnode!(grid[1, 1]); grid[end, 1].dof = _with(grid[end, 1].dof, 2, false)            # in-plane rigid motions
     shells = ShellTri3[]
     tris = NTuple{3, Node}[]
     for i in 1:n, j in 1:n

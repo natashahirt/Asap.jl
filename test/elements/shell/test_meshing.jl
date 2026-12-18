@@ -28,7 +28,7 @@ using LinearAlgebra
         @test_throws "edge_support_type is required" Shell(c, 4, sec)
         # Given, the outline nodes take it.
         sh = Shell(c, sec; target_edge_length = 1.0, edge_support_type = :zfixed)
-        @test all(nd -> nd.dof == [true, true, false, true, true, true],
+        @test all(nd -> nd.dof == (true, true, false, true, true, true),
                   (nd for s in sh for nd in s.nodes if nd.position[2] == 0.0 && 0.0 < nd.position[1] < 4.0))
     end
 

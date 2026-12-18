@@ -215,14 +215,14 @@ end
         rm = recovery_map(m, f, rows, basis)
         U = solve(f, load_matrix(m, f, basis))
         D = demands!(zeros(length(rows), 4), rm, f, U)
-        # In place, without update!: K and Br keep the section the factor solved with, so
-        # a map built now is the same map.
+        # In place, without update!: refused (0060 §2.7; before, K and Br kept the old
+        # section and a map built now was the same map).
         for el in m.shell_elements
             s = el.section; k = 0.25 / s.t   # t = 0.25: the isotropic scaling of each field
             el.section = ShellSection(; A = k .* s.A, B = s.B, D = k^3 .* s.D, As = k .* s.As, m = k * s.m, S = s.S, I = k^3 * s.I, t = 0.25)
         end
-        @test recovery_map(m, f, rows, basis).R == rm.R
-        @test demands!(zeros(length(rows), 4), rm, f, U) == D
+        @test_throws ArgumentError recovery_map(m, f, rows, basis)
+        @test_throws ArgumentError demands!(zeros(length(rows), 4), rm, f, U)
         # update!: the old map and the old factor throw; rebuilt, the rows follow the new
         # section and match the per-element recovery of the new solve.
         update!(m; values_only = true)

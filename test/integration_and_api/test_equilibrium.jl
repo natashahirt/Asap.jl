@@ -111,7 +111,9 @@ end
         solve!(model)
         @test (check_equilibrium(model); true)
         # The springs carry a real part of the load: without them the sums do not balance.
-        empty!(model.springs)
+        # Injected past the edit log (the log would refuse the read first, 0060): this
+        # mutant tests the check's arithmetic.
+        empty!(parent(model.springs))
         @test_throws r"^AsapAnalysisError \(:equilibrium\)" check_equilibrium(model)
     end
 
@@ -221,17 +223,18 @@ end
         push!(model.loads, _NoResultantLoad(:mystery))
         @test_throws ArgumentError check_equilibrium(model)
 
-        # An element load on an element with axial offsets (set on the field after the
-        # solve; the constructor refuses them). Transverse offsets are checked on the
-        # offset line (A-41(d), proposal 0051): test/loads/test_eccentric_element_loads.jl.
+        # Axial offsets: refused by the constructor and, since 0060, by the assignment
+        # (it used to be accepted on the field and refused here). Transverse offsets are
+        # checked on the offset line (A-41(d), proposal 0051):
+        # test/loads/test_eccentric_element_loads.jl.
         n1 = Node([0.0, 0.0, 0.0], :fixed)
         n2 = Node([4.0, 0.0, 0.0], :fixed)
         el = Element(n1, n2, sec; eccentricity = (0.0, 0.0, 0.0, 0.3))
         model = Model([n1, n2], Element[el], Asap.AbstractLoad[LineLoad(el, [0.0, 0.0, -1.0e3])])
         solve!(model)
         @test (check_equilibrium(model); true)
-        el.eccentricity = (0.2, 0.0, 0.0, 0.3)
-        @test_throws ArgumentError check_equilibrium(model)
+        @test_throws ArgumentError (el.eccentricity = (0.2, 0.0, 0.0, 0.3))
+        @test el.eccentricity === (0.0, 0.0, 0.0, 0.3)
 
         # Reactions not written by a linear solve: P-Δ, and partial post-processing
         model, _, _ = frame_model()
@@ -259,6 +262,10 @@ end
         solve!(model)
         model.loads[1].value = [6.0e3, -1.0e3, -2.0e3]
         update!(model; loads_only = true)
+        # 0060 §2.7a: the solved state is refused before any sum is formed
+        @test_throws r"solved state" check_equilibrium(model)
+        # the check's own arithmetic still catches stale reactions (past the generation)
+        model._u_generation = model._load_generation
         @test_throws r"^AsapAnalysisError \(:equilibrium\)" check_equilibrium(model)
     end
 

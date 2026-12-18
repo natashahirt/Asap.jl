@@ -162,6 +162,8 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
             @test err isa ArgumentError && occursin("section", err.msg)
         end
         m.frame_elements[1].section = sec0
+        @test_throws ArgumentError drift_participation(m, f, m.u, v)   # an undo is an edit (0060 §2.4)
+        update!(m; values_only = true); refactor!(f, m)
         @test drift_participation(m, f, m.u, v) isa DriftParticipation
         # (4) an eccentricity assigned without update!
         m.frame_elements[1].eccentricity = (0.0, 0.0, 0.1, 0.0)
@@ -170,15 +172,17 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
             @test err isa ArgumentError && occursin("eccentricity", err.msg)
         end
         m.frame_elements[1].eccentricity = (0.0, 0.0, 0.0, 0.0)
+        update!(m; values_only = true); refactor!(f, m)                  # the undo is an edit
         # (5) a node moved without update!
         n3 = m.nodes[3]
         x0 = n3.position
         n3.position = (x0[1] + 0.01, x0[2], x0[3])
         for (name, use) in uses[1:3]
             err = try use(f); nothing catch e; e end
-            @test err isa ArgumentError && occursin("moved", err.msg)
+            @test err isa ArgumentError && occursin("field `position`", err.msg)   # 0060 §2.11
         end
         n3.position = x0
+        update!(m; geometry = true)    # 0060 §2.4: an undo is an edit (the record accepted it)
         # (6) a stale factor: the stiffness changed (generation) and the model was
         # re-solved; the old factor is refused, a fresh one works
         m.frame_elements[1].section = _fc_stiffer()

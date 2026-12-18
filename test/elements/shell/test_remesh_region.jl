@@ -198,12 +198,13 @@ end
         deleteat!(model.shell_elements, findall(incenter, model.shell_elements))
         append!(model.shell_elements, new)
         model.nodes = get_nodes(model.shell_elements)
-        model.loads[1].shells = model.shell_elements
+        old = model.loads[1]      # 0060: a load is moved by building a new one
+        model.loads[1] = AreaLoad(collect(model.shell_elements), old.pressure; direction = old.direction, id = old.id)
         process!(model)
         solve!(model)
         @test sum(s.area for s in model.shell_elements) ≈ 16.0 rtol = 1e-12
 
-        copies = IdDict(nd => Node([nd.position...], Vector{Bool}(nd.dof); id = nd.id) for nd in model.nodes)
+        copies = IdDict(nd => Node([nd.position...], collect(nd.dof); id = nd.id) for nd in model.nodes)
         fresh_shells = [ShellTri3(Tuple(copies[nd] for nd in s.nodes), s.section; id = s.id) for s in model.shell_elements]
         fresh = Model([copies[nd] for nd in model.nodes], fresh_shells,
                       Asap.AbstractLoad[AreaLoad(fresh_shells, q)])

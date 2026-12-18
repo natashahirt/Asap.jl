@@ -18,11 +18,11 @@ function process_elements!(model::Model)
 end
 
 """
-    process_elements!(elements::Vector{<:FrameElement})
+    process_elements!(elements::AbstractVector{<:FrameElement})
     
 Populate the transformation matrix and global elemental stiffness matrix of the elements in a vector of elements.
 """
-function process_elements!(elements::Vector{T}) where {T<:FrameElement}
+function process_elements!(elements::AbstractVector{T}) where {T<:FrameElement}
     for element in elements
         fill!(element.Q, 0.0)
         lcs!(element, element.Ψ)

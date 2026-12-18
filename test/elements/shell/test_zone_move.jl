@@ -156,6 +156,7 @@ _zm_area(s) = (p = s.nodes[1].position; q = s.nodes[2].position; r = s.nodes[3].
         nd.position = (p[1], p[2], 0.01)
         @test_throws "zone z: its nodes span z" zone_map(shells, _ZM_C, _zm_loops(0.5, 0.5); id = :z)
         nd.position = p
+        update!(m; geometry = true)                                    # the undo is an edit (0060)
         @test_throws "zone z: centre" zone_map(shells, (2.0, 2.0), _zm_loops(0.5, 0.5); id = :z)
         # An outline with a notch from the top edge: a ray from the centre leaves through
         # the notch and enters again.
@@ -205,7 +206,7 @@ end
     # cuts the footprint's triangles.
     @test_throws "crosses the outline" footprint_links(shells, col, _zm_rect(0.4, 0.4))
     # The same moved mesh assembled and factored from scratch, with the same links.
-    copies = [Node(collect(n.position), copy(n.dof)) for n in m.nodes]
+    copies = [Node(collect(n.position), n.dof) for n in m.nodes]
     at = IdDict(n => copies[i] for (i, n) in enumerate(m.nodes))
     sh2 = [ShellTri3((at[s.nodes[1]], at[s.nodes[2]], at[s.nodes[3]]), s.section) for s in shells]
     m2 = Model(copies, sh2, AbstractLoad[]); process!(m2)

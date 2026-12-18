@@ -10,8 +10,8 @@
 # with an exact record of the state it was factored from. A write of S or of the DOF
 # set bumps `model._stiffness_generation` (`_set_S!`, `_update_S_values!`,
 # `_assemble_model_springs!`, `_populate_DOFs_flat!`); a factor is used only at the
-# generation it was factored at, after the record matches, and is refactored only
-# after a generation change. Nothing refactors on a record mismatch: that throws.
+# generation it was factored at, with no edit since (its edit snapshot, 0060), and is
+# refactored only after a generation change. Nothing refactors on an edit: that throws.
 
 """
     factor_stiffness(model; links = RigidLink[], geometric_stiffness = nothing,
@@ -36,9 +36,11 @@ the DOFs whose pivots fail, and one that is not positive semidefinite throws kin
 2026): `S + K_G` is positive definite exactly below the first elastic buckling load, so a
 non-positive pivot, or one below `PIVOT_RTOL`, throws kind `:indefinite` naming the DOF
 and its node (the load is at or beyond the first elastic buckling load). Throws `ArgumentError` on an unprocessed
-model and, before anything is factored, on element geometry that differs from the nodes
-(`_check_geometry`: a node moved without `update!`/`process!`, or
-`update!(; values_only = true)` after a move, or an edited `Ψ`).
+model and, before anything is factored, when the model has an edit at the value level or
+above that no `update!`/`process!` has covered (proposal 0060 §2.7: S would not hold it).
+The factor stores the model's edit counts (`edits`); its users refuse it after a later
+edit at those levels (load edits never change S). The links given become the model's
+(§2.5), so an edit of one is an edit of the model.
 """
 factor_stiffness(model::Model; links::AbstractVector = _NO_LINKS,
                  geometric_stiffness::Union{Nothing, AbstractMatrix} = nothing,
@@ -63,17 +65,16 @@ function _factor_stiffness(model::Model; links::AbstractVector = _NO_LINKS,
         "factor_stiffness: the model is not processed; call process!(model) first."))
     ls = isempty(links) ? _NO_LINKS : RigidLink[l for l in links]
     hd = isempty(hold) ? _NO_DOFS : copy(hold)
-    _check_geometry(model)
-    _check_springs_assembled(model)
+    log = model._log
+    for l in ls
+        _own!(log, l)
+    end
+    _check_synced(log, _VALUES, "factor_stiffness")
     K, G, dofs = _solve_stiffness(model, ls, geometric_stiffness, exclude_shells, hd)
     fact = _factor_spd(K, model, dofs, geometric_stiffness !== nothing)
-    free = copy(model.freeDOFs)
-    secs, eccs = _frame_record!(_NO_SECTIONS, _NO_ECCENTRICITIES, model)
-    return StiffnessFactor(fact, model, _node_positions!(_NO_POSITIONS, model),
-                           _spring_record!(_NO_SPRING_K, model), secs, eccs,
-                           model._stiffness_generation,
-                           free, dofs === model.freeDOFs ? free : dofs,
-                           ls, _link_state!(_NO_LINK_STATE, ls), G, hd, exclude_shells,
+    return StiffnessFactor(fact, model, _counts(log), model._stiffness_generation,
+                           dofs === model.freeDOFs ? copy(dofs) : dofs,
+                           ls, G, hd, exclude_shells,
                            geometric_stiffness !== nothing, _kg_copy(nothing, geometric_stiffness),
                            K.data.colptr, K.data.rowval)
 end
@@ -101,12 +102,12 @@ refactored in place with `cholesky!(f.factor, K; check = false)`, reusing the sy
 analysis (the factor object is kept); otherwise it is factored afresh (a new factor
 object). Either way the factor is checked as in [`factor_stiffness`](@ref) (a mechanism
 or a `S + K_G` that is not positive definite throws). The
-record (generation, free DOFs, positions, springs, links, pattern) is then refreshed.
+generation, the edit counts (`edits`) and the pattern are then refreshed.
 
 Throws `ArgumentError` when `f` belongs to another model, when `geometric_stiffness`
-is given for a factor built without one or missing for a factor built with one, when
-the generation is unchanged but the record differs (nothing refactors on a record
-mismatch), and on stale element geometry (`_check_geometry`).
+is given for a factor built without one or missing for a factor built with one, and when
+the model has an edit at the value level or above that no `update!`/`process!` has
+covered (proposal 0060 §2.7).
 """
 refactor!(f::StiffnessFactor, model::Model;
           geometric_stiffness::Union{Nothing, AbstractMatrix} = nothing) =
@@ -116,8 +117,7 @@ refactor!(f::StiffnessFactor, model::Model;
     _refactor!(f, model, geometric_stiffness, reuse::Bool) -> f
 
 [`refactor!`](@ref) (`reuse = true`). With `reuse = false` it factors afresh (no
-symbolic reuse) and the record is not checked first, as a fresh
-[`factor_stiffness`](@ref) would do; the record arrays of `f` are refilled in place.
+symbolic reuse), as a fresh [`factor_stiffness`](@ref) would do.
 A factor with a `hold` (a condensation's internal factor) is refactored on the same
 held DOFs.
 """
@@ -134,15 +134,13 @@ function _refactor!(f::StiffnessFactor, model::Model,
     end
     model.processed || throw(ArgumentError(
         "refactor!: the model is not processed; call process!(model) first."))
-    reuse && f.generation == model._stiffness_generation && _check_factor_state(f, model)
-    _check_geometry(model)
-    _check_springs_assembled(model)
+    _check_synced(model._log, _VALUES, "refactor!")
     K, G, dofs = _solve_stiffness(model, f.links, geometric_stiffness, f.exclude_shells, f.hold)
     old = f.factor
     # A deepcopy (generation -1) shares its factor object with the original: never
     # refactor that in place.
     inplace = reuse && f.generation >= 0 && K.data.colptr == f.colptr && K.data.rowval == f.rowval
-    # Until `_record!` the factor is refused by every use, so a throw below leaves it
+    # Until `_record!` the factor is refused by every use (generation -1), so a throw below leaves it
     # refused (a K_G change does not bump the model's generation, so the old one would
     # still match) and the next refactor! starts afresh.
     f.generation = -1
@@ -174,8 +172,7 @@ assembled with the load kernels in load order (node loads into `p`, member loads
 
 Writes nothing but its output (no model field, no load cache, no thread-pool scratch).
 Throws `ArgumentError` when `f` is not usable with `model` (another model, a stiffness or
-DOF-set change since factoring, or a record mismatch: a moved node, an edited spring, a
-changed link; see `_check_factor_use`), and when a basis load is not of `model` (its
+DOF-set change since factoring, or an edit since factoring or one no `update!`/`process!` has covered (the edit log, 0060); see `_check_factor_use`), and when a basis load is not of `model` (its
 node, element or shells are not the model's own).
 """
 function load_matrix(model::Model, f::StiffnessFactor,
@@ -218,6 +215,7 @@ element of `model` (as `load_matrix`), and a shell listed twice, in one cell or 
 """
 function cell_unit_basis(model::Model,
                          cells::AbstractVector{<:AbstractVector{<:ShellElement}})
+    _check_synced(model._log, _VALUES, "cell_unit_basis")   # 0060 §2.7
     nel = model.nFrameElements + length(model.shell_elements)
     owner = zeros(Int, nel)                     # by elementID: the cell holding the shell
     basis = Vector{Vector{AreaLoad}}(undef, length(cells))
@@ -317,12 +315,19 @@ _is_listed(v::AbstractVector, x, i::Int) = 1 <= i <= length(v) && v[i] === x
 
 `f.factor \\ F`: the displacements on the solve DOFs `f.dofs` (m, rad), one column per
 column of `F` (from [`load_matrix`](@ref)), by one multi-right-hand-side
-back-substitution. Reads only `f.factor`; refuses a deepcopied factor (generation -1).
+back-substitution. Refuses a deepcopied factor (generation -1), a factor whose model
+changed its stiffness since factoring (`add_springs!`), and one whose model was edited at
+the value level or above since factoring (proposal 0060 §2.7).
 """
 function solve(f::StiffnessFactor, F::StridedVecOrMat{Float64})
     f.generation >= 0 || throw(ArgumentError(
         "solve: the StiffnessFactor holds no valid factor (a deepcopy, or a refactor! " *
         "that threw); refactor!(f, model) first."))
+    model = f.model::Model                      # `Any` field: assert the model type
+    _check_factor_edits(f, model, _VALUES, "solve")   # names the edit, so first
+    f.generation == (model._stiffness_generation::Int) || throw(ArgumentError(
+        "solve: the factor's model changed its stiffness or DOF set since factoring " *
+        "(add_springs!); refactor!(f, model) and solve again."))
     size(F, 1) == length(f.dofs) || throw(DimensionMismatch(
         "solve: F has $(size(F, 1)) rows; the factor has $(length(f.dofs)) solve DOFs."))
     return f.factor \ F
@@ -334,8 +339,9 @@ end
 The displacements on every DOF, `nDOFs × size(U, 2)` (m, rad): `U` (rows `f.dofs`) padded
 with zeros on the fixed (and held) DOFs, then mapped through the rigid-link map,
 `G · u`, when the factor ties slaves. Throws `ArgumentError` when the factor's model
-changed its stiffness or DOF set since factoring, and on a factor with a `hold` (a
-condensation's internal factor, whose held masters are not zero).
+changed its stiffness or DOF set since factoring, when the model has a pending edit or one
+at the value level or above since factoring (proposal 0060 §2.7), and on a factor with a
+`hold` (a condensation's internal factor, whose held masters are not zero).
 """
 function full_displacements(f::StiffnessFactor, U::StridedMatrix{Float64})
     _check_no_hold(f, "full_displacements")
@@ -343,6 +349,7 @@ function full_displacements(f::StiffnessFactor, U::StridedMatrix{Float64})
     f.generation == (model._stiffness_generation::Int) || throw(ArgumentError(
         "full_displacements: the factor's model changed its stiffness or DOF set since " *
         "factoring; refactor!(f, model) and solve again."))
+    _check_factor_edits(f, model, _LOADS, "full_displacements")
     size(U, 1) == length(f.dofs) || throw(DimensionMismatch(
         "full_displacements: U has $(size(U, 1)) rows; the factor has " *
         "$(length(f.dofs)) solve DOFs."))
@@ -356,8 +363,9 @@ end
     _check_factor_use(f, model, who)
 
 The use-time checks of the pure path (docs/solve_plan.md §2.3): `f` is of `model`, at the
-model's stiffness generation, and its record matches the model (`_check_factor_state`).
-Throws `ArgumentError` naming the mismatch; nothing refactors here.
+model's stiffness generation, the model has no edit that no `update!`/`process!` has
+covered, and none at the value level or above since `f` was factored (proposal 0060 §2.7,
+§2.8). Throws `ArgumentError` naming the mismatch or the edit; nothing refactors here.
 """
 function _check_factor_use(f::StiffnessFactor, model::Model, who::String)
     f.model === model || throw(ArgumentError(
@@ -365,7 +373,21 @@ function _check_factor_use(f::StiffnessFactor, model::Model, who::String)
     f.generation == model._stiffness_generation || throw(ArgumentError(
         "$who: the model's stiffness or DOF set changed since factoring (generation " *
         "$(f.generation) → $(model._stiffness_generation)); refactor!(f, model) first."))
-    _check_factor_state(f, model)
+    _check_factor_edits(f, model, _LOADS, who)
+    return nothing
+end
+
+"""
+    _check_factor_edits(f, model, lo, who)
+
+The model's log has no pending edit at levels `lo`–5, and none at levels 2–5 since `f`
+was factored (load edits never change S; 0060 §2.8).
+"""
+function _check_factor_edits(f::StiffnessFactor, model::Model, lo::Int, who::String)
+    log = model._log
+    _check_synced(log, lo, who)
+    _check_snapshot(log, f.edits, _VALUES, who, "StiffnessFactor",
+                    "Call refactor!(f, model) (or factor_stiffness) and solve again.")
     return nothing
 end
 
@@ -399,8 +421,8 @@ end
 The checks every consumer of a caller's factor (drift participation, linear response,
 the sensitivities; A-8 piece 1c) runs before using it: not a condensation's
 internal factor (`_check_no_hold`), then `_check_factor_use` (of `model`, at its stiffness
-generation, so a deepcopy (generation -1) or a stale factor is refused, and its record
-(free DOFs, node positions, springs, frame sections and eccentricities, links) matches).
+generation, so a deepcopy (generation -1) or a stale factor is refused, and no edit is
+pending or made since factoring (the edit log, 0060).
 """
 function _check_consumer_factor(f::StiffnessFactor, model::Model, who::String)
     _check_no_hold(f, who)
@@ -642,7 +664,7 @@ in the order `build_condensation` partitions the retained DOFs.
         S = S + Kg
     end
     if G === nothing
-        # Nothing tied or held: `model.freeDOFs` itself (the record copies it).
+        # Nothing tied or held: `model.freeDOFs` itself (`_factor_stiffness` copies it).
         dofs = isempty(held) && isempty(hold) ? model.freeDOFs :
                                                 setdiff(model.freeDOFs, held, hold)
         return Symmetric(S[dofs, dofs]), G, dofs
@@ -653,266 +675,36 @@ in the order `build_condensation` partitions the retained DOFs.
     return Symmetric(Sc[dofs, dofs]), G, dofs
 end
 
-# Shared empty records, read only: `_solve_stiffness` starts from `_NO_DOFS`; a factor
-# with no links holds `_NO_LINKS` and `_NO_LINK_STATE`, and with no springs
-# `_NO_SPRING_K`; the record writers fill a buffer in place only when it already has the
-# needed (non-zero) length, and allocate otherwise, so these are never written.
+# Shared empty vectors, read only: `_solve_stiffness` starts from `_NO_DOFS`; a factor
+# with no links holds `_NO_LINKS`.
 const _NO_DOFS = Int[]
 const _NO_LINKS = RigidLink[]
-const _NO_LINK_STATE = _LinkState[]
-const _NO_SPRING_K = Float64[]
-const _NO_POSITIONS = NTuple{3, Float64}[]
-const _NO_SECTIONS = Section[]
-const _NO_ECCENTRICITIES = NTuple{4, Float64}[]
 
 """`S` without the shell stiffness, and the DOFs only a shell touches that are not tied
 slaves (held), as `solve(model, cases, links; exclude_shells = true)` builds them; one
 function barrier over a Model's element vectors."""
-function _exclude_shells(S::SparseMatrixCSC{Float64, Int}, frames::Vector{F},
-                         shells::Vector{Sh}, dependent::Vector{Int}) where {F, Sh}
+function _exclude_shells(S::SparseMatrixCSC{Float64, Int}, frames::AbstractVector{F},
+                         shells::AbstractVector{Sh}, dependent::Vector{Int}) where {F, Sh}
     isempty(shells) || (S = S - assemble_stiffness(shells, size(S, 1)))
     return S, setdiff(_shell_only_dofs(frames, shells), dependent)
 end
 
-"""Refresh `f`'s record after a refactor (the pattern is set by the caller), refilling
-its arrays in place when their sizes still fit. `dofs === model.freeDOFs` (nothing tied
-or held) stores the copied free DOFs as the solve DOFs."""
+"""Refresh `f` after a refactor (the pattern is set by the caller): the generation, the
+model's edit counts (0060 §2.8), the solve DOFs and `G`. `dofs === model.freeDOFs`
+(nothing tied or held) stores a copy of the free DOFs as the solve DOFs, refilling the
+factor's own vector in place when its length still fits."""
 function _record!(f::StiffnessFactor, model::Model,
                   G::Union{Nothing, SparseMatrixCSC{Float64, Int}}, dofs::Vector{Int})
-    f.positions = _node_positions!(f.positions, model)
-    f.spring_k = _spring_record!(f.spring_k, model)
-    f.sections, f.eccentricities = _frame_record!(f.sections, f.eccentricities, model)
     f.generation = model._stiffness_generation
-    free = model.freeDOFs
-    if length(f.free) == length(free)
-        copyto!(f.free, free)
+    f.edits = _counts(model._log)
+    if dofs !== model.freeDOFs
+        f.dofs = dofs
+    elseif length(f.dofs) == length(dofs)
+        copyto!(f.dofs, dofs)                # the factor's own vector, refilled in place
     else
-        f.free = copy(free)
+        f.dofs = copy(dofs)
     end
-    f.dofs = dofs === free ? f.free : dofs
-    f.link_state = _link_state!(f.link_state, f.links)
     f.G = G
     return f
 end
 
-"""Every node position of the model, written into `buf` when it has the node count
-(a fresh vector otherwise)."""
-function _node_positions!(buf::Vector{NTuple{3, Float64}}, model::Model)
-    nodes = model.nodes
-    length(buf) == length(nodes) || (buf = Vector{NTuple{3, Float64}}(undef, length(nodes)))
-    for i in eachindex(nodes)
-        buf[i] = nodes[i].position
-    end
-    return buf
-end
-
-"""Every frame element's `section` and `eccentricity` (user decision, 5 Dec 2026: a
-section or eccentricity assigned without `update!` must throw), written into `secs` and
-`eccs` when they have the frame-element count (fresh vectors otherwise)."""
-function _frame_record!(secs::Vector{Section}, eccs::Vector{NTuple{4, Float64}},
-                        model::Model)
-    elements = model.frame_elements
-    n = length(elements)
-    length(secs) == n || (secs = Vector{Section}(undef, n))
-    length(eccs) == n || (eccs = Vector{NTuple{4, Float64}}(undef, n))
-    _fill_frame_record!(secs, eccs, elements)
-    return secs, eccs
-end
-
-# Function barrier over the frame-element vector: the loop is compiled for its element
-# type when the caller holds the model abstractly (`Model` without parameters). Returns
-# `nothing`, so nothing is boxed across the call.
-function _fill_frame_record!(secs::Vector{Section}, eccs::Vector{NTuple{4, Float64}},
-                             elements::Vector{E}) where {E}
-    for i in eachindex(elements, secs, eccs)
-        el = elements[i]
-        el isa Element || _not_an_element(i)
-        secs[i] = el.section
-        eccs[i] = el.eccentricity
-    end
-    return nothing
-end
-
-"""A processed model's frame elements are `Element`s; anything else throws, naming the
-position."""
-@noinline _not_an_element(i::Int) = throw(ArgumentError(
-    "StiffnessFactor: frame element $i is not an Element; process! the model first."))
-
-"""Per link (master, slave, release), written into
-`buf` when it has the link count (a fresh vector otherwise)."""
-function _link_state!(buf::Vector{_LinkState}, links::Vector{RigidLink})
-    length(buf) == length(links) || (buf = Vector{_LinkState}(undef, length(links)))
-    for (k, l) in enumerate(links)
-        buf[k] = (l.nodeA, l.nodeB, l.release)
-    end
-    return buf
-end
-
-"""`spring.stiffness` of every spring of the model, concatenated, written into `buf` when
-it has that length (a fresh vector otherwise)."""
-function _spring_record!(buf::Vector{Float64}, model::Model)
-    springs = model.springs
-    n = 0
-    for s in springs
-        n += length(s.stiffness)
-    end
-    length(buf) == n || (buf = Vector{Float64}(undef, n))
-    k = 0
-    for s in springs, x in s.stiffness
-        buf[k += 1] = x
-    end
-    return buf
-end
-
-"""
-    _check_factor_state(f, model)
-
-The use-time record check at an unchanged generation (docs/solve_plan.md §2.3): the
-free DOFs, every node position, every spring's `stiffness`,
-every frame element's `section` and `eccentricity` (`===`; user decision 5 Dec 2026),
-and every link's master, slave and release equal the record exactly (link nodes are
-model nodes, `_check_link_nodes`, so their positions are among the node positions).
-Throws `ArgumentError` naming the first mismatch (`_factor_state_mismatch`).
-"""
-function _check_factor_state(f::StiffnessFactor, model::Model)
-    msg = _factor_state_mismatch(f, model)
-    msg === nothing || throw(ArgumentError(msg))
-    return nothing
-end
-
-"""The first difference between `f`'s record and `model`, as a message, or `nothing`."""
-function _factor_state_mismatch(f::StiffnessFactor, model::Model)
-    f.free == model.freeDOFs || return "StiffnessFactor: the model's free DOFs differ " *
-        "from those factored (a fixity changed without process!/update!): re-process the model."
-    nodes = model.nodes
-    length(nodes) == length(f.positions) || return "StiffnessFactor: the model has " *
-        "$(length(nodes)) nodes, the factor recorded $(length(f.positions)): re-process the model."
-    for i in eachindex(nodes)
-        nodes[i].position == f.positions[i] || return "StiffnessFactor: node $i moved " *
-            "since factoring ($(f.positions[i]) → $(nodes[i].position)) without " *
-            "update!(model) or process!(model)."
-    end
-    msg = _spring_record_mismatch(f, model)
-    msg === nothing || return msg
-    msg = _frame_record_mismatch(f, model)
-    msg === nothing || return msg
-    for (k, l) in enumerate(f.links)
-        st = f.link_state[k]
-        (l.nodeA === st[1] && l.nodeB === st[2]) || return "StiffnessFactor: rigid link " *
-            "$k (id :$(l.id)) has a different master or slave node than when factored."
-        l.release == st[3] || return "StiffnessFactor: rigid link $k (id :$(l.id)) " *
-            "release changed since factoring ($(st[3]) → $(l.release))."
-    end
-    return nothing
-end
-
-_frame_record_mismatch(f::StiffnessFactor, model::Model) =
-    _frame_record_mismatch(f.sections, f.eccentricities, model.frame_elements)
-# Function barrier over the frame-element field, as `_fill_frame_record!`.
-function _frame_record_mismatch(secs::Vector{Section}, eccs::Vector{NTuple{4, Float64}},
-                                elements::Vector{E}) where {E}
-    length(elements) == length(secs) || return "StiffnessFactor: the model has " *
-        "$(length(elements)) frame elements, the factor recorded $(length(secs)): " *
-        "re-process the model."
-    for i in eachindex(elements, secs, eccs)
-        el = elements[i]
-        el isa Element || _not_an_element(i)
-        el.section === secs[i] || return "StiffnessFactor: frame element $i (id :$(el.id)) " *
-            "was given another section since factoring without update!(model) or " *
-            "process!(model), so S does not hold it."
-        el.eccentricity === eccs[i] || return "StiffnessFactor: frame element $i " *
-            "(id :$(el.id)) was given another eccentricity since factoring " *
-            "($(eccs[i]) → $(el.eccentricity)) without update!(model) or process!(model), " *
-            "so S does not hold it."
-    end
-    return nothing
-end
-
-_spring_record_mismatch(f::StiffnessFactor, model::Model) =
-    _spring_record_mismatch(f.spring_k, model, "factoring")
-
-"""The first spring whose `stiffness` differs from the record `rec` (a `_spring_record!`
-vector, written at `since`), or that is not at the DOFs it was assembled at, as a message
-naming the spring, or `nothing`. A spring assembled into S holds its node's `globalID`
-vector itself (`populate_globalID!`), so `s.globalID !== s.node.globalID` is a spring
-stored or given another node since, or a node renumbered since; the node must also be
-this model's (a spring assembled in another model; register A-51).
-Allocates only the message."""
-function _spring_record_mismatch(rec::Vector{Float64}, model::Model,
-                                 since::String)
-    k = 0
-    for (i, s) in enumerate(model.springs)
-        n = length(s.stiffness)
-        k + n <= length(rec) || return _springs_changed(since)
-        (s.globalID === s.node.globalID && _is_model_node(model, s.node)) || return "StiffnessFactor: spring $i " *
-            "(id :$(s.id)) is not the spring S holds at its node's DOFs (stored, given " *
-            "another node, or its node renumbered since $since) without update!(model) " *
-            "or process!(model)."
-        for j in 1:n
-            s.stiffness[j] == rec[k + j] || return "StiffnessFactor: spring $i (id :$(s.id)) " *
-                "stiffness[$j] (DOF $j of its node) changed since $since without " *
-                "update!(model) or process!(model), so S does not hold it."
-        end
-        k += n
-    end
-    return k == length(rec) ? nothing : _springs_changed(since)
-end
-
-_springs_changed(since::String) = "StiffnessFactor: the model's springs (their number " *
-    "or sizes) differ from those at $since: update!(model) after changing springs."
-
-"""Every stored spring's `stiffness` equals what S was last assembled with
-(`model._spring_k`); throws `ArgumentError` naming the spring and the DOF otherwise.
-Run before anything is factored from S (Register A-41(g))."""
-function _check_springs_assembled(model::Model)
-    msg = _spring_record_mismatch(model._spring_k, model, "S was assembled")
-    msg === nothing || throw(ArgumentError(msg))
-    return nothing
-end
-
-"""
-    _check_geometry(model)
-
-Every element's stored geometry equals what its nodes give now, exactly
-(docs/solve_plan.md §2.3): for frame elements `length(el) == el.length` and
-`_lcs_unit` of the unit chord against `el.LCS` (all three axes, so an edited `Ψ` is
-caught); for shells `_shell_axes` of the node positions against the stored `area`,
-`ecoords_e` and `LCS`. These are the functions `length!`, `lcs!` store, so a processed,
-unmoved element matches bitwise; all of them are allocation-free. Throws `ArgumentError` naming the element: a node
-moved without `update!`/`process!`, `update!(; values_only = true)` after a move
-(which skips `lcs!`/`length!`), an edited `Ψ`, or an element never processed. `who`
-starts the message. Run first by the factor paths, `modal_analysis` and the buckling
-eigen solve (register A-38); the sensitivities check each seeded element's stiffness
-against its current geometry instead. A move that keeps every length and axis (a rigid translation) leaves
-`S`, the mass and `K_G` unchanged, so only the factor record (positions) names it.
-"""
-function _check_geometry(model::Model, who::String = "StiffnessFactor")
-    _check_element_geometry(model.frame_elements, "frame element", who)
-    _check_element_geometry(model.shell_elements, "shell element", who)
-    return nothing
-end
-
-function _check_element_geometry(elements::Vector{E}, what::String, who::String) where {E}
-    for (i, el) in enumerate(elements)
-        _geometry_matches(el) || throw(ArgumentError(
-            "$who: $what $i (id :$(el.id)) has stored geometry (length, local " *
-            "axes or area) that differs from its nodes' positions: a node moved without " *
-            "update!(model) or process!(model), update!(model; values_only = true) after a " *
-            "move, Ψ edited without process!, or the element was never processed."))
-    end
-    return nothing
-end
-
-function _geometry_matches(el::Element)
-    x = _chord(el)
-    return norm(x) == el.length && _lcs_equal(_lcs_unit(_normalize3(x), el.Ψ), el.LCS)
-end
-
-function _geometry_matches(el::ShellElement)
-    axes, ec, area = _shell_axes(_shell_positions(el)...)
-    E = el.ecoords_e
-    return area == el.area && size(E) == (3, 2) &&
-           ec[1][1] == E[1, 1] && ec[1][2] == E[1, 2] && ec[2][1] == E[2, 1] &&
-           ec[2][2] == E[2, 2] && ec[3][1] == E[3, 1] && ec[3][2] == E[3, 2] &&
-           _lcs_equal(axes, el.LCS)
-end

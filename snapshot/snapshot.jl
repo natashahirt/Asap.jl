@@ -427,9 +427,9 @@ function springs_model()
           _spring(grid[4, 1]; kx = ustrip(u"N/m", 2e5u"kN/m"), ky = ustrip(u"N/m", 2e5u"kN/m"), kz = ustrip(u"N/m", 7e5u"kN/m"), krx = ustrip(u"N*m/rad", 1e3u"kN*m/rad"), kry = ustrip(u"N*m/rad", 2e3u"kN*m/rad"), krz = ustrip(u"N*m/rad", 3e3u"kN*m/rad")),
           _spring(grid[2, 3]; ky = ustrip(u"N/m", 1.5e6u"lbf/ft"))]
     # Pinned bases still allow rotation; release the translations held by springs 1 and 3.
-    grid[1, 1].dof .= [true, true, true, true, true, true]
-    grid[3, 1].dof .= [true, true, true, true, true, true]
-    grid[4, 1].dof .= [true, true, true, true, true, true]
+    grid[1, 1].dof = [true, true, true, true, true, true]
+    grid[3, 1].dof = [true, true, true, true, true, true]
+    grid[4, 1].dof = [true, true, true, true, true, true]
     return m, sp
 end
 
@@ -622,7 +622,7 @@ function snap_portal!(R)
     # every node's rotations restrained
     mr, gr = portal_model()
     for n in mr.nodes
-        n.dof[4:6] .= false
+        n.dof = [n.dof[1], n.dof[2], n.dof[3], false, false, false]
     end
     solve!(mr)
     rec_model!(sub!(sub!(d, "norot"), "static"), mr; elements = false)
@@ -701,7 +701,7 @@ function plate_buckling_model()
     g = [N(a * i / n, a * j / n, 0.0,
            (i == 0 && j == 0) ? :fixed : ((i == 0 || i == n || j == 0 || j == n) ? :zfixed : :free))
          for i in 0:n, j in 0:n]
-    g[1, n + 1].dof .= [false, true, false, true, true, true]
+    g[1, n + 1].dof = [false, true, false, true, true, true]
     shells = ShellTri3[]
     for i in 1:n, j in 1:n
         p, q, r, s = g[i, j], g[i + 1, j], g[i + 1, j + 1], g[i, j + 1]

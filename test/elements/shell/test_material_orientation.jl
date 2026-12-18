@@ -148,24 +148,24 @@ _rel(a, b) = norm(a - b) / norm(b)
             if load === :stretch          # Nx = F/b, membrane only
                 F = 1.0e5
                 for n in g
-                    n.dof[3:6] .= false
+                    n.dof = _with(n.dof, 3:6, false)
                 end
                 for j in 1:(ny + 1)
-                    g[1, j].dof[1] = false
+                    g[1, j].dof = _with(g[1, j].dof, 1, false)
                     push!(loads, NodeForce(g[end, j], [F / ny * ((j == 1 || j == ny + 1) ? 0.5 : 1.0), 0.0, 0.0]))
                 end
-                g[1, 1].dof[2] = false
+                g[1, 1].dof = _with(g[1, 1].dof, 2, false)
             else                          # Mx = M/b per unit width, constant
                 M = 2.0e2
                 for n in g
-                    n.dof[[1, 2, 6]] .= false
+                    n.dof = _with(n.dof, [1, 2, 6], false)
                 end
                 for j in 1:(ny + 1)
-                    g[1, j].dof[5] = false            # dw/dx = 0 at x = 0
+                    g[1, j].dof = _with(g[1, j].dof, 5, false)            # dw/dx = 0 at x = 0
                     push!(loads, NodeMoment(g[end, j], [0.0, M / ny * ((j == 1 || j == ny + 1) ? 0.5 : 1.0), 0.0]))
                 end
-                g[1, 1].dof[3:4] .= false             # w and dw/dy at (0, 0)
-                g[2, 1].dof[1] = false
+                g[1, 1].dof = _with(g[1, 1].dof, 3:4, false)             # w and dw/dy at (0, 0)
+                g[2, 1].dof = _with(g[2, 1].dof, 1, false)
             end
             m = Model(vec(g), shells, loads)
             solve!(m)

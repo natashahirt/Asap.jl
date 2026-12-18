@@ -73,7 +73,7 @@ end
 Assemble global stiffness matrix from a vector of elements.
 Works with any element type that has `globalID` and `K` fields.
 """
-function assemble_stiffness(elements::Vector, n_dof::Int)
+function assemble_stiffness(elements::AbstractVector, n_dof::Int)
     nnz_tot = sum(length(e.globalID)^2 for e in elements; init=0)::Int
     I = Vector{Int64}(undef, nnz_tot)
     J = Vector{Int64}(undef, nnz_tot)

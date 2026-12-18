@@ -598,8 +598,8 @@ end
             nl = strip_split(rect, beams, ax, types, p; holes = [hole]).node_loads
             @test length(nl) == 2 && nl[1] isa NodeForce && nl[2] isa NodeMoment
             @test nl[1].node === nl[2].node === beams[4].nodeEnd       # (0, 0)
-            @test isapprox(nl[1].value, [0.0, 0.0, -0.25p]; rtol = 1e-14)
-            @test isapprox(nl[2].value, 0.25p .* [-0.75, 5.25, 0.0]; rtol = 1e-14)
+            @test isapprox(collect(nl[1].value), [0.0, 0.0, -0.25p]; rtol = 1e-14)
+            @test isapprox(collect(nl[2].value), 0.25p .* [-0.75, 5.25, 0.0]; rtol = 1e-14)
         end
         # Without the hole every point has a cantilever along one axis or the other.
         sp = strip_split(rect, beams, _SS_X, types, p)
@@ -1311,8 +1311,8 @@ const _SS_ZONES = [
             @test length(sp.node_loads) == 2
             f, m = sp.node_loads
             @test f isa NodeForce && m isa NodeMoment && f.node === corner && m.node === corner
-            @test isapprox(f.value, [0.0, 0.0, -4p]; rtol = 1e-14)
-            @test isapprox(m.value, [-4p, 4p, 0.0]; rtol = 1e-14, atol = 1e-12 * p)
+            @test isapprox(collect(f.value), [0.0, 0.0, -4p]; rtol = 1e-14)
+            @test isapprox(collect(m.value), [-4p, 4p, 0.0]; rtol = 1e-14, atol = 1e-12 * p)
             for l in sp.loads
                 @test all(isapprox.(l.widths, 2.0; rtol = 1e-14))
             end
@@ -1342,8 +1342,8 @@ const _SS_ZONES = [
             f, m = strip_split(_SS_RING, beams, ax, _SS_CORNER_TYPES, p).node_loads
             @test f.node === m.node === beams[6].nodeStart
             @test f.node.position[1] == 4.0 && f.node.position[2] == 6.0
-            @test isapprox(f.value, [0.0, 0.0, -1.5p]; rtol = 1e-14)
-            @test isapprox(m.value, 1.5p .* [-0.5, 0.75, 0.0]; rtol = 1e-14)
+            @test isapprox(collect(f.value), [0.0, 0.0, -1.5p]; rtol = 1e-14)
+            @test isapprox(collect(m.value), 1.5p .* [-0.5, 0.75, 0.0]; rtol = 1e-14)
         end
         # One axis: the arm along the other axis is a strip free at both ends: still refused.
         for ax in ([(1.0, 0.0)], [(0.0, 1.0)])
@@ -1410,7 +1410,7 @@ const _SS_ZONES = [
         @test length(nlcw) == length(nl)
         key(l) = (l.node.position[1], l.node.position[2], l isa NodeForce)
         for (a, b) in zip(sort(nl; by = key), sort(nlcw; by = key))
-            @test a.node === b.node && isapprox(a.value, b.value; rtol = 1e-12, atol = 1e-12 * p * A * D)
+            @test a.node === b.node && isapprox(collect(a.value), collect(b.value); rtol = 1e-12, atol = 1e-12 * p * A * D)
         end
     end
 

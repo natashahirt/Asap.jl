@@ -125,7 +125,7 @@ end
 # Function barrier over the model's frame-element vector: the loop is compiled for its
 # element type when the caller holds the model abstractly (one dynamic call per
 # participation, not one per element).
-function _participation!(c::Matrix{Float64}, ids::Vector{Int64}, els::Vector{E},
+function _participation!(c::Matrix{Float64}, ids::Vector{Int64}, els::AbstractVector{E},
                          u::AbstractVector, uv::Matrix{Float64}) where {E}
     nk = size(c, 2)
     @inbounds for (i, el) in enumerate(els)
@@ -162,8 +162,7 @@ the real one was. `Σ c_e == δ` for a frame-only model; the shortfall is `nonfr
 core/shell, spring or geometric-stiffness share).
 
 Throws `ArgumentError` when `f` is not usable with `model` (another model, a stiffness or
-DOF-set change since factoring, a deepcopy, a record mismatch such as a moved node or a
-section assigned without `update!`, or a condensation's internal factor), and
+DOF-set change since factoring, a deepcopy, an edit since factoring or one no `update!`/`process!` has covered (the edit log, 0060), or a condensation's internal factor), and
 `DimensionMismatch` on sizes. `u` is not checked against `f`: it must be the solution on
 `f`, or the decomposition is of another state.
 """

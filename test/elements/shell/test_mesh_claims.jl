@@ -223,7 +223,7 @@ _mc_key(shells) = [([nd.position for nd in s.nodes], s.id, s.section) for s in s
             for n in mesh_nodes
                 n in caller && continue
                 outer = on_loop(xy(n), pts) && !any(h -> on_loop(xy(n), h), holes)
-                @test n.dof == (outer ? pinned : trues(6))
+                @test n.dof == (outer ? pinned : ntuple(_ -> true, 6))
             end
             @test sum(s -> s.area, shells) ≈ abs(Asap._polygon_area(pts)) - sum(h -> abs(Asap._polygon_area(h)), holes; init = 0.0) rtol = 1e-12
         end

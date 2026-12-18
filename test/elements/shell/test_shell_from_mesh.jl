@@ -121,7 +121,7 @@ end
         end
         
         node = Node(pos, :free)
-        node.dof .= dof
+        node.dof = dof
         push!(nodes, node)
     end
     

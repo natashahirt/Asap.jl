@@ -64,12 +64,12 @@
         @test n.position[1] ≈ 12.5 * ft rtol = rtol
         @test n.position[2] ≈ 30 * inch rtol = rtol
         @test n.position[3] == 4.0
-        @test n.dof == [true, true, false, true, true, true] && n.id == :a
+        @test n.dof == (true, true, false, true, true, true) && n.id == :a
         # integer inputs convert as exact Rationals and round once: 10 ft = 3.048 m,
         # 7 in = 0.1778 m exactly (the Float64 product 7 * 0.0254 is 1 ulp below)
         nd = Node([10u"ft", 7u"inch", 250u"mm"], [false, false, false, true, true, true])
         @test nd.position == (3.048, 0.1778, 0.25)
-        @test nd.dof == [false, false, false, true, true, true]
+        @test nd.dof == (false, false, false, true, true, true)
         # the plain-Real core constructor agrees with the SI Quantity one
         @test Node([3.81, 0.762, 4.0], :zfixed).position == Node([3.81u"m", 0.762u"m", 4.0u"m"], :zfixed).position
     end
@@ -83,23 +83,23 @@
 
     @testset "Loads, US units" begin
         f = NodeForce(n2, [2.0e3u"lbf", -3.0u"kN", 500.0u"lbf"])
-        @test f.value isa Vector{Float64}
+        @test f.value isa NTuple{3, Float64}
         @test f.value[1] ≈ 2 * kip rtol = rtol
         @test f.value[2] == -3000.0
         @test f.value[3] ≈ 500 * lbf rtol = rtol
-        @test NodeForce([n1, n2], 2, [1.0u"kN", 0.0u"N", 0.0u"N"]).value == [1000.0, 0.0, 0.0]
+        @test NodeForce([n1, n2], 2, [1.0u"kN", 0.0u"N", 0.0u"N"]).value == (1000.0, 0.0, 0.0)
         mo = NodeMoment(n2, [1.0e3u"lbf*ft", 0.0u"N*m", -2.0u"kN*m"])
         @test mo.value[1] ≈ kip * ft rtol = rtol
         @test mo.value[3] == -2000.0
         ll = LineLoad(el, [0.0u"N/m", 1.0e3u"lbf/ft", -2.0u"kN/m"])
-        @test ll.value isa Vector{Float64}
+        @test ll.value isa NTuple{3, Float64}
         @test ll.value[2] ≈ kip / ft rtol = rtol
         @test ll.value[3] == -2000.0
         pl = PointLoad(el, 0.25, [0.0u"N", 0.0u"N", -5.0e3u"lbf"])
         @test pl.value[3] ≈ -5 * kip rtol = rtol
         @test pl.position == 0.25
         t = TributaryLoad(el, [0.0, 1.0], [3.0u"ft", 4.5u"ft"], 50.0u"lbf/ft^2")
-        @test t.widths isa Vector{Float64} && t.pressure isa Float64
+        @test eltype(t.widths) === Float64 && t.pressure isa Float64
         @test t.widths[1] ≈ 3 * ft rtol = rtol
         @test t.widths[2] ≈ 4.5 * ft rtol = rtol
         @test t.pressure ≈ 50 * psf rtol = rtol
@@ -124,10 +124,10 @@
         @test e.eccentricity[3] ≈ ft rtol = rtol
         @test e.eccentricity[1] == 0.0 && e.eccentricity[2] == 0.0
         s = Spring(n2; kx = ustrip(u"N/m", 100.0e3u"lbf/ft"), ky = ustrip(u"N/m", 100.0e3u"lbf/ft"), kz = ustrip(u"N/m", 100.0e3u"lbf/ft"))
-        @test s.stiffness[1:3] ≈ fill(100 * kip / ft, 3) rtol = rtol
-        @test s.stiffness[4:6] == zeros(3)
+        @test collect(s.stiffness[1:3]) ≈ fill(100 * kip / ft, 3) rtol = rtol
+        @test s.stiffness[4:6] == (0.0, 0.0, 0.0)
         s6 = Spring(n2; kx = ustrip(u"N/m", 1.0u"kN/m"), ky = ustrip(u"N/m", 2.0u"kN/m"), kz = ustrip(u"N/m", 3.0u"kN/m"), krx = ustrip(u"N*m/rad", 50.0e3u"lbf*ft/rad"), krz = ustrip(u"N*m/rad", 1.0u"kN*m/rad"))
-        @test s6.stiffness[1:3] == [1000.0, 2000.0, 3000.0]
+        @test s6.stiffness[1:3] == (1000.0, 2000.0, 3000.0)
         @test s6.stiffness[4] ≈ 50 * kip * ft rtol = rtol
         @test s6.stiffness[6] == 1000.0
         sh = ShellTri3((n1, n2, n3), ShellSection(; t = ustrip(u"m", 6.0u"inch"), E = ustrip(u"Pa", 4.0e3u"psi"), ν = 0.2, ρ = 2400.0))
@@ -160,7 +160,7 @@
         @test_throws ArgumentError Element(n1, n2, el.section; eccentricity = (0.0, 0.0, 1.0u"m", 0.0))
         @test_throws ArgumentError Element(n1, n2, el.section; eccentricity = (0.0, 0.0, 1.0u"s", 0.0))
         @test_throws TypeError Spring(n2; kz = 1.0e6u"N/m")
-        @test Spring(n2; kz = 1.0e6).stiffness == [0.0, 0.0, 1.0e6, 0.0, 0.0, 0.0]
+        @test Spring(n2; kz = 1.0e6).stiffness == (0.0, 0.0, 1.0e6, 0.0, 0.0, 0.0)
         @test_throws ArgumentError ParameterSeed(frames = [el => (; E = 1.0u"Pa")])
         @test_throws ArgumentError ParameterSeed(frames = [el => (; E = 1.0u"m")])
         @test_throws ArgumentError ParameterSeed(nodes = [n2 => (1.0u"m", 0.0u"m", 0.0u"m")])
