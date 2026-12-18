@@ -866,8 +866,8 @@ _seeds_phi(dp::NTuple{9, Float64}) = any(k -> dp[k] != 0, (1, 2, 4, 5, 7, 8))
 
 The checks and contexts of a sensitivity call on the caller's factor `f` and solution
 `u` (docs/solve_plan.md §2.3, §2.6): the model is processed; `f` is a factor of the
-whole free-DOF stiffness (no rigid links, no geometric stiffness, shells kept, no
-`hold`; A-8 does not lift that); `u` has every DOF; the loads are those assembled and
+whole free-DOF stiffness (no rigid link that ties a DOF, no geometric stiffness, shells
+kept, no `hold`; derivatives through `model.links` are proposal 0061's pieces 3 and 4); `u` has every DOF; the loads are those assembled and
 `model.u` was solved from them (`_check_stored_loads`). `f` itself (model, generation,
 record) is checked by `_check_consumer_factor` just before its first back-substitution, after
 the per-element and per-load checks, so those name a stale element or load first. Returns
@@ -877,11 +877,12 @@ element. The load index is built only when a seed can move a load (`_may_touch_l
 function _sensitivity_state(model, f::StiffnessFactor, u::Vector{Float64}, seeds)
     _require_tangent_backend()
     model.processed || throw(ArgumentError("sensitivity: process! and solve! the model first."))
-    (isempty(f.links) && !f.has_geometric && !f.exclude_shells && isempty(f.hold)) ||
+    (f.G === nothing && !f.has_geometric && !f.exclude_shells && isempty(f.hold)) ||
         throw(ArgumentError(
             "sensitivity: the StiffnessFactor is not of the free-DOF stiffness alone (it " *
             "has rigid links, a geometric stiffness, the shells excluded, or held DOFs); " *
-            "the sensitivities support factor_stiffness(model) only. For a P-Δ state use " *
+            "the sensitivities support factor_stiffness(model) of a model whose links tie " *
+            "nothing (derivatives through model.links are proposal 0061 pieces 3-4). For a P-Δ state use " *
             "pdelta_tangent / pdelta_adjoint, and pdelta_demand_tangent / pdelta_demand_adjoint " *
             "for its demands (0062 §5.2)."))
     length(u) == model.nDOFs || throw(DimensionMismatch(
@@ -1008,11 +1009,12 @@ function _basis_sens_setup(model::Model, f::StiffnessFactor,
                            seeds::AbstractVector{ParameterSeed}, who::String)
     _require_tangent_backend()
     model.processed || throw(ArgumentError("$who: process! the model first."))
-    (isempty(f.links) && !f.has_geometric && !f.exclude_shells && isempty(f.hold)) ||
+    (f.G === nothing && !f.has_geometric && !f.exclude_shells && isempty(f.hold)) ||
         throw(ArgumentError(
             "$who: the StiffnessFactor is not of the free-DOF stiffness alone (it has " *
             "rigid links, a geometric stiffness, the shells excluded, or held DOFs); the " *
-            "sensitivities support factor_stiffness(model) only. For a P-Δ state use " *
+            "sensitivities support factor_stiffness(model) of a model whose links tie " *
+            "nothing (derivatives through model.links are proposal 0061 pieces 3-4). For a P-Δ state use " *
             "pdelta_tangent / pdelta_adjoint, and pdelta_demand_tangent / pdelta_demand_adjoint " *
             "for its demands (0062 §5.2)."))
     _check_consumer_factor(f, model, who)

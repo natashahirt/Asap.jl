@@ -14,15 +14,16 @@
 # refactored only after a generation change. Nothing refactors on an edit: that throws.
 
 """
-    factor_stiffness(model; links = RigidLink[], geometric_stiffness = nothing,
-                     exclude_shells = false) -> StiffnessFactor
+    factor_stiffness(model; geometric_stiffness = nothing, exclude_shells = false)
+        -> StiffnessFactor
 
 Factor the stiffness of a processed `model` on its solve DOFs and record the state it
 was factored from (docs/solve_plan.md §2.1, §2.3).
 
-- `links`: rigid links. Tied slave DOFs leave the solve DOFs and K is `Gᵀ S G` on the
-  rest (Bathe §4.4), as `solve!(model, links)` does; with nothing tied, `G` is
-  skipped and K is `S[free, free]`.
+The model's rigid links (`model.links`, proposal 0061) enter through its link reduction
+`model._T`: tied slave DOFs leave the solve DOFs and K is `Gᵀ S G` on the rest (Bathe
+§4.4); with nothing tied, K is `S[free, free]`. The factor keeps that `G` (`f.G`).
+
 - `geometric_stiffness`: an `nDOFs × nDOFs` signed `K_G` added to `S` (N/m, N·m/rad);
   it must have no term on a tied slave DOF. [`refactor!`](@ref) then needs a `K_G`
   every time.
@@ -37,19 +38,17 @@ the DOFs whose pivots fail, and one that is not positive semidefinite throws kin
 non-positive pivot, or one below `PIVOT_RTOL`, throws kind `:indefinite` naming the DOF
 and its node (the load is at or beyond the first elastic buckling load). Throws `ArgumentError` on an unprocessed
 model and, before anything is factored, when the model has an edit at the value level or
-above that no `update!`/`process!` has covered (proposal 0060 §2.7: S would not hold it).
-The factor stores the model's edit counts (`edits`); its users refuse it after a later
-edit at those levels (load edits never change S). The links given become the model's
-(§2.5), so an edit of one is an edit of the model.
+above that no `update!`/`process!` has covered (proposal 0060 §2.7: S would not hold it;
+a link edit is a value-level edit). The factor stores the model's edit counts (`edits`);
+its users refuse it after a later edit at those levels (load edits never change S).
 """
-factor_stiffness(model::Model; links::AbstractVector = _NO_LINKS,
-                 geometric_stiffness::Union{Nothing, AbstractMatrix} = nothing,
+factor_stiffness(model::Model; geometric_stiffness::Union{Nothing, AbstractMatrix} = nothing,
                  exclude_shells::Bool = false) =
-    _factor_stiffness(model; links = links, geometric_stiffness = geometric_stiffness,
+    _factor_stiffness(model; geometric_stiffness = geometric_stiffness,
                       exclude_shells = exclude_shells)
 
 """
-    _factor_stiffness(model; links, geometric_stiffness, exclude_shells, hold = Int[])
+    _factor_stiffness(model; geometric_stiffness, exclude_shells, hold = Int[])
         -> StiffnessFactor
 
 [`factor_stiffness`](@ref) with `hold`: DOFs also left out of the solve DOFs (after the
@@ -58,23 +57,19 @@ tied slaves and the held shell-only DOFs), recorded in `f.hold`. Only
 internal block `K_II` (docs/solve_plan.md §2.1, §2.5; S8). `hold` must be ascending free
 DOFs that are neither tied nor held; the caller checks that.
 """
-function _factor_stiffness(model::Model; links::AbstractVector = _NO_LINKS,
+function _factor_stiffness(model::Model;
                            geometric_stiffness::Union{Nothing, AbstractMatrix} = nothing,
                            exclude_shells::Bool = false, hold::Vector{Int} = _NO_DOFS)
     model.processed || throw(ArgumentError(
         "factor_stiffness: the model is not processed; call process!(model) first."))
-    ls = isempty(links) ? _NO_LINKS : RigidLink[l for l in links]
     hd = isempty(hold) ? _NO_DOFS : copy(hold)
     log = model._log
-    for l in ls
-        _own!(log, l)
-    end
     _check_synced(log, _VALUES, "factor_stiffness")
-    K, G, dofs = _solve_stiffness(model, ls, geometric_stiffness, exclude_shells, hd)
+    K, G, dofs = _solve_stiffness(model, geometric_stiffness, exclude_shells, hd)
     fact = _factor_spd(K, model, dofs, geometric_stiffness !== nothing)
     return StiffnessFactor(fact, model, _counts(log), model._stiffness_generation,
                            dofs === model.freeDOFs ? copy(dofs) : dofs,
-                           ls, G, hd, exclude_shells,
+                           G, hd, exclude_shells,
                            geometric_stiffness !== nothing, _kg_copy(nothing, geometric_stiffness),
                            K.data.colptr, K.data.rowval)
 end
@@ -96,8 +91,9 @@ end
 """
     refactor!(f::StiffnessFactor, model; geometric_stiffness = nothing) -> f
 
-Refactor `f` from the model's current stiffness: `G` is rebuilt from `f.links` and K as
-in [`factor_stiffness`](@ref). When K's sparsity pattern equals the stored one, it is
+Refactor `f` from the model's current stiffness: `G` is the model's link reduction now
+(`model._T`, rebuilt by the `update!` that covered a link edit) and K as in
+[`factor_stiffness`](@ref). When K's sparsity pattern equals the stored one, it is
 refactored in place with `cholesky!(f.factor, K; check = false)`, reusing the symbolic
 analysis (the factor object is kept); otherwise it is factored afresh (a new factor
 object). Either way the factor is checked as in [`factor_stiffness`](@ref) (a mechanism
@@ -135,7 +131,7 @@ function _refactor!(f::StiffnessFactor, model::Model,
     model.processed || throw(ArgumentError(
         "refactor!: the model is not processed; call process!(model) first."))
     _check_synced(model._log, _VALUES, "refactor!")
-    K, G, dofs = _solve_stiffness(model, f.links, geometric_stiffness, f.exclude_shells, f.hold)
+    K, G, dofs = _solve_stiffness(model, geometric_stiffness, f.exclude_shells, f.hold)
     old = f.factor
     # A deepcopy (generation -1) shares its factor object with the original: never
     # refactor that in place.
@@ -391,15 +387,6 @@ function _check_factor_edits(f::StiffnessFactor, model::Model, lo::Int, who::Str
     return nothing
 end
 
-"""Whether a factor's links `a` are the links `b`: the same objects, in order."""
-function _same_links(a::Vector{RigidLink}, b::AbstractVector)
-    length(a) == length(b) || return false
-    for i in eachindex(a, b)
-        a[i] === b[i] || return false
-    end
-    return true
-end
-
 """
     _check_no_hold(f, who)
 
@@ -626,24 +613,22 @@ function _print_dofs(io::IO, model::Model, gs, nodes, ks)
 end
 
 """
-    _solve_stiffness(model, links, geometric_stiffness, exclude_shells, hold) -> (K, G, dofs)
+    _solve_stiffness(model, geometric_stiffness, exclude_shells, hold) -> (K, G, dofs)
 
 The matrix a [`StiffnessFactor`](@ref) factors, with the same operations as the solves
-it serves: `Symmetric(S[free, free])` with nothing tied (the model-path solve),
-`Symmetric((Gᵀ S G)[dofs, dofs])` with ties (`solve!(model, links)`), the
-shell subtraction and `K_G` as in `solve(model, cases, links; …)`. `hold` (a
-condensation's masters) leaves the solve DOFs last, so `K` is the internal block `K_II`
-in the order `build_condensation` partitions the retained DOFs.
+it serves: `Symmetric(S[free, free])` with nothing tied (`model._T === nothing`),
+`Symmetric((Gᵀ S G)[dofs, dofs])` with the model's link reduction `G = model._T.G`
+(proposal 0061 §3.1), the shell subtraction and `K_G` as in `solve(model, cases; …)`.
+`hold` (a condensation's masters) leaves the solve DOFs last, so `K` is the internal
+block `K_II` in the order `build_condensation` partitions the retained DOFs; with an
+empty `hold`, `K` is the whole retained block that `build_condensation` splits.
 """
-@inline function _solve_stiffness(model::Model, links::Vector{RigidLink},
+@inline function _solve_stiffness(model::Model,
                           geometric_stiffness::Union{Nothing, AbstractMatrix},
                           exclude_shells::Bool, hold::Vector{Int})
-    G = nothing
-    dependent = _NO_DOFS
-    if !isempty(links)
-        G0, dependent = _build_rigidlink_reduction(model, links)
-        isempty(dependent) || (G = G0)
-    end
+    T = model._T
+    G = T === nothing ? nothing : T.G
+    dependent = T === nothing ? _NO_DOFS : T.dependent
     S = model.S
     held = _NO_DOFS
     if exclude_shells
@@ -675,13 +660,11 @@ in the order `build_condensation` partitions the retained DOFs.
     return Symmetric(Sc[dofs, dofs]), G, dofs
 end
 
-# Shared empty vectors, read only: `_solve_stiffness` starts from `_NO_DOFS`; a factor
-# with no links holds `_NO_LINKS`.
+# A shared empty vector, read only: `_solve_stiffness` starts from `_NO_DOFS`.
 const _NO_DOFS = Int[]
-const _NO_LINKS = RigidLink[]
 
 """`S` without the shell stiffness, and the DOFs only a shell touches that are not tied
-slaves (held), as `solve(model, cases, links; exclude_shells = true)` builds them; one
+slaves (held), as `solve(model, cases; exclude_shells = true)` builds them; one
 function barrier over a Model's element vectors."""
 function _exclude_shells(S::SparseMatrixCSC{Float64, Int}, frames::AbstractVector{F},
                          shells::AbstractVector{Sh}, dependent::Vector{Int}) where {F, Sh}

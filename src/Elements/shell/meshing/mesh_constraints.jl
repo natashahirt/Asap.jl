@@ -735,16 +735,17 @@ end
 The rigid column footprint (0002 D34 item 3; M2 plan A1): a fully rigid
 [`RigidLink`](@ref) from the column Node `column` (master) to every other node of
 `shells` inside or on the plan polygon `outline` (m), in the order the nodes first
-appear in `shells`. Pass them to `factor_stiffness(model; links)`; the column's stiffness
+appear in `shells`. Put them in the model, `append!(model.links, …)`, then
+`update!(model; values_only = true)` (proposal 0061); the column's stiffness
 is a grounded [`Spring`](@ref) on `column` (4EI/L from the columns above and below is the
 caller's).
 
 A column resize (A-190): after the footprint zone's nodes move to the new outline, call
-`footprint_links` again for the new outline, then `update!` the model and factor with the
-new links (`factor_stiffness(model; links)`). Order: zone move, re-link, `update!`.
-`refactor!` and `changed_solve` keep the factor's links; links from the first build leave
-the nodes the column grew over untied, a softer support and lower face moments, with no
-error. A change of the spring alone (the same outline) is a value change on the same
+`footprint_links` again for the new outline and replace the column's links in
+`model.links` with them, then `update!`. Order: zone move, re-link, `update!`. A factor
+from before the re-link refuses until `refactor!`, which reads the new links. What Asap
+cannot know: links from the first build left in place leave the nodes the column grew over
+untied, a softer support and lower face moments, with no error. A change of the spring alone (the same outline) is a value change on the same
 factor pattern (`update!(model; values_only = true)` then `refactor!`, or `changed_solve`).
 
 `outline` must be on mesh edges (a `ShellPatch` or `ShellRegion` outline given to

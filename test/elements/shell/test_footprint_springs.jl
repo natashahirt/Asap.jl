@@ -54,14 +54,15 @@ function _fp_model(; head = :spring, k = _FP_K)
     end
     spring = Spring(col; krx = k, kry = k)
     head === :spring && add_springs!(m, [spring])
-    process!(m)
     links = footprint_links(shells, col, _fp_outline())
+    append!(m.links, links)                 # the model owns its links (0061)
+    process!(m)
     return m, shells, col, links, spring, loads
 end
 
-"""Full displacements of one load case with the footprint links."""
+"""Full displacements of one load case (the model holds the footprint links)."""
 function _fp_solve(m, links, loads)
-    f = factor_stiffness(m; links)
+    f = factor_stiffness(m)
     basis = [loads]
     U = solve(f, load_matrix(m, f, basis))
     check_equilibrium(m, f, U, basis)
@@ -156,8 +157,8 @@ _fp_slab(m, X) = Dict((round(n.position[1]; digits = 9), round(n.position[2]; di
         # Grow c1 from 0.5 to 0.7 m. The mesh carries both outlines (the 0.5 m patch and
         # a 0.7 × 0.5 m region), standing in for the zone move (A-191), so the grown
         # outline is on mesh edges. After the move: re-link, then a new factor with the
-        # new links. `refactor!` keeps the factor's links; links kept from the first build
-        # leave the nodes the column grew over untied and soften the support.
+        # new links (the model's: replace them in `m.links`, then `update!`). Links kept from
+        # the first build leave the nodes the column grew over untied and soften the support.
         c1 = 0.7
         grown = [(_FP_COL[1] - c1 / 2, _FP_COL[2] - _FP_C / 2), (_FP_COL[1] + c1 / 2, _FP_COL[2] - _FP_C / 2),
                  (_FP_COL[1] + c1 / 2, _FP_COL[2] + _FP_C / 2), (_FP_COL[1] - c1 / 2, _FP_COL[2] + _FP_C / 2)]
@@ -185,7 +186,9 @@ _fp_slab(m, X) = Dict((round(n.position[1]; digits = 9), round(n.position[2]; di
         local m, shells, col, f
         m, shells, col, sp, mom = build([0.0, 0.0, 0.0, _FP_K, _FP_K, 0.0])
         old = footprint_links(shells, col, _fp_outline())
-        f = factor_stiffness(m; links = old)
+        append!(m.links, old)
+        update!(m; values_only = true)
+        f = factor_stiffness(m)
         # The resize: the spring takes the grown column's 4EI/L ...
         sp.stiffness = k2
         update!(m; values_only = true)
@@ -199,11 +202,15 @@ _fp_slab(m, X) = Dict((round(n.position[1]; digits = 9), round(n.position[2]; di
         @test Set(l.nodeB for l in new) == Set(n for n in get_nodes(shells) if n !== col && inside(n.position))
         @test issubset(Set(l.nodeB for l in old), Set(l.nodeB for l in new))
         @test length(new) > length(old)                                  # the column grew over nodes
-        fn = factor_stiffness(m; links = new)
+        empty!(m.links); append!(m.links, new)
+        update!(m; values_only = true)
+        fn = factor_stiffness(m)
         θ_new = head(m, fn, col, mom)
         # A fresh build at the grown size: the support stiffness M/θ matches.
         mf, shf, cf, _, momf = build(k2)
-        ff = factor_stiffness(mf; links = footprint_links(shf, cf, grown))
+        append!(mf.links, footprint_links(shf, cf, grown))
+        update!(mf; values_only = true)
+        ff = factor_stiffness(mf)
         θ_fresh = head(mf, ff, cf, momf)
         @test M[4:5] ./ θ_new ≈ M[4:5] ./ θ_fresh rtol = 1e-9
         # Mutant: the stale links are a softer support (larger head rotation).

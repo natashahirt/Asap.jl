@@ -109,8 +109,8 @@ _ek_rel(a, b) = norm(a - b) / norm(b)
         top = Node([0.0, 0.0, _EK_L], :free)
         elsC = Element[Element(nB[i], nB[i + 1], _EK_SEC) for i in 1:_EK_NE]
         mC = Model(vcat(nB, top), elsC, Asap.AbstractLoad[NodeForce(top, _EK_F)])
+        push!(mC.links, RigidLink(nB[end], top))
         process!(mC)
-        links = [RigidLink(nB[end], top)]
         function kg(m, els)
             K = zeros(m.nDOFs, m.nDOFs)
             for el in els
@@ -121,7 +121,7 @@ _ek_rel(a, b) = norm(a - b) / norm(b)
         end
         fA = factor_stiffness(mA; geometric_stiffness = kg(mA, mA.frame_elements))
         uA = full_displacements(fA, reshape(solve(fA, load_matrix(mA, fA, [mA.loads])), :, 1))[:, 1]
-        fC = factor_stiffness(mC; links = links, geometric_stiffness = kg(mC, mC.frame_elements))
+        fC = factor_stiffness(mC; geometric_stiffness = kg(mC, mC.frame_elements))
         uC = full_displacements(fC, reshape(solve(fC, load_matrix(mC, fC, [mC.loads])), :, 1))[:, 1]
         @test _ek_rel(uA[nA[end].globalID], uC[top.globalID]) <= 1e-9
         for k in 2:_EK_NE                            # interior nodes: u_N = u_B − θ × e

@@ -37,13 +37,14 @@
 #                                    back-substitution (per-story multi-λ sizing).
 #
 # Rigid-link (rigid-diaphragm) models are solved in the reduced master/slave
-# space: on a factor that ties slaves (`factor_stiffness(model; links)`), the virtual
-# load is mapped through Gᵀ, solved on the reduced factor, and the virtual field
-# recovered through G — the same condensation `solve!(model, links)` uses — so the
+# space: on a factor that ties slaves (`factor_stiffness(model)` of a model whose
+# `model.links` tie DOFs), the virtual load is mapped through Gᵀ, solved on the reduced
+# factor, and the virtual field recovered through G — the same condensation `solve!`
+# uses — so the
 # diaphragm-master story DOFs participate correctly.
 #
 # The core methods here take the factor (and the real displacement `u`) explicitly
-# (docs/solve_plan.md §5.1, A-8 piece 1c). The keyword forms `(model, …; links)`, which
+# (docs/solve_plan.md §5.1, A-8 piece 1c). The forms `(model, …)`, which
 # use the writer's factor slot and `model.u`, are legacy adapters in legacy_writer.jl
 # (register L-3).
 #
@@ -157,7 +158,7 @@ Decompose the displacement functional `δ = vᵀ u` into per-element participati
 is one back-substitution on the caller's factor `f` (no refactorization), and `u` (m,
 rad; all `nDOFs`) is the real displacement the caller solved on `f`
 (`full_displacements(f, solve(f, F))`). With a factor that ties slaves
-(`factor_stiffness(model; links)`) the virtual load is solved on the reduced system, as
+(the model's links tie DOFs) the virtual load is solved on the reduced system, as
 the real one was. `Σ c_e == δ` for a frame-only model; the shortfall is `nonframe` (the
 core/shell, spring or geometric-stiffness share).
 

@@ -141,6 +141,76 @@ _same_T(a, b) = (a === nothing && b === nothing) ||
         @test _same_T(m._T, _ml_fresh(m))
     end
 
+    @testset "piece 2: every reader of T refuses a link edit until update!" begin
+        # Each reader of the model's T (proposal 0061 §9 piece 2) after a link edit that
+        # no update! has covered: a T built for the old links must never be read.
+        m = _ml_model()
+        solve!(m; reprocess = false)
+        f = factor_stiffness(m)
+        rows = [RecoveryRow(:reaction, 1, 1, 0.0)]
+        readers = [
+            "factor_stiffness"   => () -> factor_stiffness(m),
+            "refactor!"          => () -> refactor!(f, m),
+            "solve!"             => () -> solve!(m; reprocess = false),
+            "solve (adapter)"    => () -> solve(m, [m.loads]),
+            "solve (factor)"     => () -> solve(f, zeros(length(f.dofs))),
+            "recovery_map"       => () -> recovery_map(m, f, rows, [m.loads]),
+            "build_condensation" => () -> build_condensation(m, m.nodes[2].globalID[1:2]),
+            "changed_solve"      => () -> changed_solve(f, m,
+                                       [ElementChange(m.frame_elements[1], zeros(12, 12))],
+                                       zeros(length(f.dofs))),
+            "reactions"          => () -> Asap.post_process!(m),
+            "drift_participation" => () -> drift_participation(m, m.nodes[2].globalID[1]),
+            "linear_response"    => () -> linear_response(m, m.P .- m.Pf),
+        ]
+        m.links[2].release = (true, true, true, false, false, false)
+        for (name, use) in readers
+            @testset "$name" begin
+                @test_throws ArgumentError use()
+            end
+        end
+        update!(m; values_only = true)
+        solve!(m; reprocess = false)
+        @test m._factor.G === m._T.G                     # the writer's factor reads the new T
+        # reactions read model._T: R = (Gᵀ (S u − (P − Pf)))[fixed] (Bathe §4.4)
+        G = m._T.G
+        r = transpose(G) * (m.S * m.u .- (m.P .- m.Pf))
+        fixed = setdiff(1:m.nDOFs, m.freeDOFs)
+        @test m.reactions[fixed] ≈ r[fixed] rtol = 1e-12 atol = 1e-9
+        # A supported master, where Gᵀ is not the identity on the fixed rows: base (fixed)
+        # tied to W 0.5 m away, column W–T 3 m; (1000, 0, −1000) N at T, (0, 0, −2000) N
+        # at W. Hand statics about the base: R = (−1000, 0, 3000) N, M = (0, −4500, 0) N·m.
+        base = Node([0.0, 0.0, 0.0], :fixed); W = Node([0.5, 0.0, 0.0], :free)
+        T = Node([0.5, 0.0, 3.0], :free)
+        ms = Model([base, W, T], Element[Element(W, T, _ML_SEC)],
+                   AbstractLoad[NodeForce(T, [1000.0, 0.0, -1000.0]), NodeForce(W, [0.0, 0.0, -2000.0])])
+        push!(ms.links, RigidLink(base, W))
+        solve!(ms)
+        @test base.reaction ≈ [-1000.0, 0.0, 3000.0, 0.0, -4500.0, 0.0] rtol = 1e-12 atol = 1e-9
+        r0 = ms.S * ms.u .- (ms.P .- ms.Pf)              # without Gᵀ: not the reaction
+        @test maximum(abs, r0[base.globalID] .- base.reaction) > 1.0
+    end
+
+    @testset "analyses that do not read links yet refuse a linked model (until piece 5)" begin
+        m = _ml_model()
+        for (name, use) in ["modal_analysis"       => () -> modal_analysis(m; n_modes = 2),
+                            "solve_buckling!"      => () -> solve_buckling!(m; n = 2),
+                            "solve_buckling!(σ)"   => () -> solve_buckling!(m, [-1.0, 0.0, 0.0]; n = 2),
+                            "critical_load_factor" => () -> critical_load_factor(m),
+                            "is_stable"            => () -> is_stable(m),
+                            "solve_pdelta!"        => () -> solve_pdelta!(m)]
+            @testset "$name" begin
+                err = try use(); nothing catch e; e end
+                @test err isa ArgumentError && occursin("0061 piece 5", err.msg)
+            end
+        end
+        # links that tie nothing are no links: the analysis runs
+        free = ntuple(_ -> true, 6)
+        m0 = _ml_model(; linkspec = ((2, 3, free),))
+        @test m0._T === nothing
+        @test modal_analysis(m0; n_modes = 2) isa Any
+    end
+
     @testset "links are model containers" begin
         m = _ml_model()
         @test m.links isa Asap.ModelVector{RigidLink}

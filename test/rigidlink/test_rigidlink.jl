@@ -4,7 +4,7 @@ Tests for the RigidLink kinematic-offset element
 
 RigidLink ties a slave node to a master node through a rigid body:
     u_B = u_A + θ_A × r_AB ,  θ_B = θ_A
-resolved by master/slave DOF reduction in `solve!(model, links)`
+resolved by master/slave DOF reduction on the model's links (`model.links`, `solve!(model)`)
 (Bathe, "Finite Element Procedures" §4.4; Cook et al. §6.3).
 
 Every case below is checked against a CLOSED-FORM analytical result. All beams
@@ -103,7 +103,8 @@ using SparseArrays: spzeros
 
         model = Model(nodes, elements, loads)
         links = [RigidLink(master, top1), RigidLink(master, top2)]
-        solve!(model, links)
+        link!(model, links)
+        solve!(model)
         assert_equilibrium(model)
 
         v_expected = H * h^3 / (3 * N * EI)      # = 10000*64/(3*2*2e7) = 5.3333e-3 m
@@ -149,7 +150,8 @@ using SparseArrays: spzeros
 
         model = Model(nodes, elements, loads)
         links = [RigidLink(C, W)]
-        solve!(model, links)
+        link!(model, links)
+        solve!(model)
         assert_equilibrium(model)
 
         M_base_expected = e * P                    # = 10 000 N·m
@@ -190,7 +192,8 @@ using SparseArrays: spzeros
 
         model = Model(nodes, elements, loads)
         links = [RigidLink(C, S)]
-        solve!(model, links)
+        link!(model, links)
+        solve!(model)
         assert_equilibrium(model)
 
         θ_expected  = M * h / EI                   # 0.003 rad
@@ -243,12 +246,13 @@ using SparseArrays: spzeros
             loads = [NodeMoment(S, [0.0u"N*m", M*u"N*m", 0.0u"N*m"])]
             model = Model(nodes, elements, loads)
             links = [RigidLink(C, S; release = release)]
+            append!(model.links, links)
             return model, links, baseA, C, S
         end
 
         # --- fully rigid ---
         m_r, l_r, baseA_r, C_r, S_r = two_column_model((false, false, false, false, false, false))
-        solve!(m_r, l_r)
+        solve!(m_r)
         assert_equilibrium(m_r)
         θC_rigid = m_r.u[C_r.globalID[5]]
         θS_rigid = m_r.u[S_r.globalID[5]]
@@ -260,7 +264,7 @@ using SparseArrays: spzeros
 
         # --- θ_y released ---
         m_x, l_x, baseA_x, C_x, S_x = two_column_model((false, false, false, false, true, false))
-        solve!(m_x, l_x)
+        solve!(m_x)
         assert_equilibrium(m_x)
         θC_rel = m_x.u[C_x.globalID[5]]
         θS_rel = m_x.u[S_x.globalID[5]]
@@ -311,11 +315,12 @@ using SparseArrays: spzeros
         elements = [Element(bases[i], tops[i], sec) for i in 1:4]
         model = Model(nodes, elements, AbstractLoad[])
         links = [RigidLink(master, t) for t in tops]
+        append!(model.links, links)
         process!(model)
 
         cases = [AbstractLoad[NodeForce(master, [H*u"N", 0.0u"N", 0.0u"N"])],
                  AbstractLoad[NodeMoment(master, [0.0u"N*m", 0.0u"N*m", Tz*u"N*m"])]]
-        u1 = solve(model, cases, links)
+        u1 = solve(model, cases)
 
         gx = master.globalID[1]
         gy = master.globalID[2]
@@ -326,7 +331,7 @@ using SparseArrays: spzeros
         Kg[gx, gx] = dx
         Kg[gy, gy] = dx
         Kg[gθ, gθ] = dθ
-        u2 = solve(model, cases, links; geometric_stiffness = Kg)
+        u2 = solve(model, cases; geometric_stiffness = Kg)
 
         Δ0 = u1[1][gx]
         θ_sway = abs(dx) * Δ0 / H
@@ -357,8 +362,8 @@ using SparseArrays: spzeros
         # Terms on a tied slave DOF are refused.
         Kbad = spzeros(model.nDOFs, model.nDOFs)
         Kbad[tops[1].globalID[1], tops[1].globalID[1]] = -1.0
-        @test_throws ArgumentError solve(model, cases, links; geometric_stiffness = Kbad)
-        @test_throws DimensionMismatch solve(model, cases, links;
+        @test_throws ArgumentError solve(model, cases; geometric_stiffness = Kbad)
+        @test_throws DimensionMismatch solve(model, cases;
                                              geometric_stiffness = spzeros(3, 3))
     end
 
@@ -381,15 +386,16 @@ end
                                    target_edge_length = 1.0, edge_support_type = :free) : ShellTri3[]
         nodes = with_slab ? unique([base; top; get_nodes(shells)]) : [base; top]
         m = Model(nodes, els, shells, Asap.AbstractLoad[NodeForce(top[1], [1.0e3, 0.0, 0.0])])
-        process!(m)
         links = [RigidLink(top[1], top[3])]                       # one tie across the plan
+        append!(m.links, links)
+        process!(m)
         masters = vcat([top[k].globalID[[1, 2, 6]] for k in (1, 2, 4)]...)
         return m, links, masters, top
     end
     key(m, top, d) = only((k, i) for k in 1:4, i in 1:6 if top[k].globalID[i] == d)
     function condensed(with_slab, exclude)
         m, links, masters, top = frame(with_slab)
-        c = build_condensation(m, links, masters; exclude_shells = exclude)
+        c = build_condensation(m, masters; exclude_shells = exclude)
         p = sortperm([key(m, top, d) for d in c.masters_full])
         return c.S_MM[p, p], m
     end

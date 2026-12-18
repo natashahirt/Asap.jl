@@ -272,14 +272,13 @@ end
         # factor factors (`_solve_stiffness`). The named DOFs number its nullity (one per
         # independent mechanism), removing them leaves it positive definite, and each is
         # reported with the node that owns it.
-        function check(m; links = RigidLink[], exclude_shells = false)
-            K, _, dofs = Asap._solve_stiffness(m, RigidLink[l for l in links], nothing,
-                                               exclude_shells, Int[])
+        function check(m; exclude_shells = false)
+            K, _, dofs = Asap._solve_stiffness(m, nothing, exclude_shells, Int[])
             A = Symmetric(Matrix(K))
             λ = eigvals(A)
             nullity = count(<(1e-10 * maximum(λ)), λ)
             e = try
-                factor_stiffness(m; links = links, exclude_shells = exclude_shells); nothing
+                factor_stiffness(m; exclude_shells = exclude_shells); nothing
             catch err
                 err
             end
@@ -313,10 +312,13 @@ end
         sec = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 2e-4, J = 1.5e-4, ρ = 7850.0)
         m = Model([a, b, c], Element[Element(a, b, sec)], Asap.AbstractLoad[NodeForce(b, [0.0, 0.0, -1e3])])
         process!(m)
-        link = RigidLink(b, c; release = (false, false, false, true, true, true))
-        e = check(m; links = [link])
+        push!(m.links, RigidLink(b, c; release = (false, false, false, true, true, true)))
+        update!(m; values_only = true)
+        e = check(m)
         @test sort(e.data.local_dofs) == [4, 5, 6] && all(==(3), e.data.nodes)
-        @test issuccess(factor_stiffness(m; links = [RigidLink(b, c)]).factor)   # tied fully: stable
+        m.links[1] = RigidLink(b, c)
+        update!(m; values_only = true)
+        @test issuccess(factor_stiffness(m).factor)   # tied fully: stable
 
         # exclude_shells: the slab stiffens a frame that is a mechanism without it
         # (a beam pinned at both ends rolls about its own axis). With the slab removed

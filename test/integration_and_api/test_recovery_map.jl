@@ -82,8 +82,8 @@ function _rm_rows(m)
 end
 
 """The pure path on the model's own loads: factor, map, U, D and the full displacement."""
-function _rm_demands(m, rows; links = RigidLink[], basis = [m.loads])
-    f = factor_stiffness(m; links = links)
+function _rm_demands(m, rows; basis = [m.loads])
+    f = factor_stiffness(m)
     rm = recovery_map(m, f, rows, basis)
     U = solve(f, load_matrix(m, f, basis))
     D = demands!(zeros(length(rows), length(basis)), rm, f, U)
@@ -327,10 +327,10 @@ end
         col = Element(W, T, sec)
         loads = AbstractLoad[NodeForce(T, [1000.0, 0.0, -1000.0]), NodeForce(W, [0.0, 0.0, -2000.0])]
         m = Model([base, W, T], [col], loads)
-        links = [RigidLink(base, W)]
-        solve!(m, links)
+        push!(m.links, RigidLink(base, W))
+        solve!(m)
         rows = _rm_rows(m)
-        f, rm, U, D, X = _rm_demands(m, rows; links = links)
+        f, rm, U, D, X = _rm_demands(m, rows)
         @test f.G !== nothing
         rD(i, k) = D[findfirst(r -> r.quantity === :reaction && r.target == i && r.k == k, rows), 1]
         @test isapprox([rD(1, k) for k in 1:6], [-1000.0, 0.0, 3000.0, 0.0, -4500.0, 0.0];
@@ -365,10 +365,10 @@ end
                              NodeForce(s2, [0.0, 1e3, -1e3])]
         m = Model([b1, b2, b3, s1, s2, mt], els, loads)
         rel = (false, false, true, true, true, false)       # tie x, y, θz only
-        links = [RigidLink(mt, s1; release = rel), RigidLink(mt, s2; release = rel)]
-        solve!(m, links)
+        append!(m.links, [RigidLink(mt, s1; release = rel), RigidLink(mt, s2; release = rel)])
+        solve!(m)
         rows = _rm_rows(m)
-        f, rm, U, D, X = _rm_demands(m, rows; links = links)
+        f, rm, U, D, X = _rm_demands(m, rows)
         @test f.G !== nothing
         ref = _rm_reference(m, rows, X[:, 1], m.loads, f.G)
         err, _ = _rm_err(rows, D[:, 1], ref)

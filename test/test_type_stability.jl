@@ -262,6 +262,10 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
     "process_elements!(Model)"    => (Asap.process_elements!, (FMT,)),
     "factor_stiffness(Model)"     => (factor_stiffness, (FMT,)),
     "_writer_factor!(Model)"      => (Asap._writer_factor!, (FMT,)),
+    # 0061: the model's link reduction T (built by process!/update!) and the reaction
+    # rows that read it
+    "_build_link_reduction(Model)" => (Asap._build_link_reduction, (FMT,)),
+    "reactions!(Model)"           => (Asap.reactions!, (FMT,)),
     "solve!(Model)"               => (solve!, (FMT,)),
     "load_matrix(Model)"          => (load_matrix, (FMT, StiffnessFactor, Vector{Vector{Asap.AbstractLoad}})),
     "solve(StiffnessFactor)"      => (solve, (StiffnessFactor, Matrix{Float64})),

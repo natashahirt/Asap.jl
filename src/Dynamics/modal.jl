@@ -141,6 +141,7 @@ function modal_analysis(model::Model; n_modes::Int = 6,
         error("Model must be processed before modal analysis. Call process!(model) first.")
     end
     _check_synced(model._log, _VALUES, "modal_analysis")   # S and the mass hold the inputs (0060)
+    _refuse_linked(model, "modal_analysis")
     
     n_free = length(model.freeDOFs)
     
@@ -285,6 +286,7 @@ Cholesky factor of `M_ff`."""
 function _participation_state(model::Model, r::ModalResult, who::String)
     model.processed || throw(ArgumentError("$who: process! the model and run modal_analysis first."))
     _check_synced(model._log, _VALUES, who)   # the mass holds the inputs (0060 §2.7)
+    _refuse_linked(model, who)
     size(r.mode_shapes) == (model.nDOFs, r.n_modes) || throw(DimensionMismatch(
         "$who: the result's mode shapes are $(size(r.mode_shapes)); the model has $(model.nDOFs) DOFs."))
     M = assemble_mass_matrix(model; type = r.mass_type)

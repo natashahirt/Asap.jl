@@ -772,28 +772,34 @@ function snap_rigidlink!(R)
     links[end] = RigidLink(masters[2], grid[4, 3]; release = (false, false, true, true, true, true))
     m2.loads = Asap.AbstractLoad[m2.loads; NodeForce(masters[1], [20.0, 5.0, 0.0]u"kN");
                                  NodeMoment(masters[2], [0.0, 0.0, 15.0]u"kN*m")]
-    solve!(m2, links)
+    # The model owns its links from Asap 0.8 (proposal 0061); a base before that takes them
+    # as an argument. Same algebra either way.
+    owns = hasfield(Model, :links)
+    owns && append!(m2.links, links)
+    owns ? solve!(m2) : solve!(m2, links)
     rec_model!(sub!(d, "static"), m2)
     d["T"] = _f(rigid_link_transformation(masters[1], grid[3, 2]))
     cases = [m2.loads[1:2:end], m2.loads[2:2:end]]
-    U = solve(m2, cases, links)
+    U = owns ? solve(m2, cases) : solve(m2, cases, links)
     d["solve_cases_links"] = _f(U isa AbstractMatrix ? U : reduce(hcat, U))
     Kg = spzeros(m2.nDOFs, m2.nDOFs)          # storey P-Δ terms on the masters only
     for (k, h) in ((1, 3.5), (2, 3.3)), c in 1:2
         gd = masters[k].globalID[c]
         Kg[gd, gd] = -(k == 1 ? 6.0e5 : 3.0e5) / h
     end
-    Ug = solve(m2, cases, links; geometric_stiffness = Kg)
+    Ug = owns ? solve(m2, cases; geometric_stiffness = Kg) :
+                solve(m2, cases, links; geometric_stiffness = Kg)
     d["solve_cases_links_Kg"] = _f(Ug isa AbstractMatrix ? Ug : reduce(hcat, Ug))
     mdofs = vcat([masters[k].globalID for k in 1:2]...)
-    cond = build_condensation(m2, links, mdofs)
+    cond = owns ? build_condensation(m2, mdofs) : build_condensation(m2, links, mdofs)
     Uc = solve_condensed(cond, m2, cases)
     d["solve_condensed"] = _f(Uc isa AbstractMatrix ? Uc : reduce(hcat, Uc))
     Ucg = solve_condensed(cond, m2, cases; geometric_stiffness = Kg)
     d["solve_condensed_Kg"] = _f(Ucg isa AbstractMatrix ? Ucg : reduce(hcat, Ucg))
-    harvest!(d, "drift_links", drift_participation(m2, masters[2], 1; links = links))
+    harvest!(d, "drift_links", owns ? drift_participation(m2, masters[2], 1) :
+                                      drift_participation(m2, masters[2], 1; links = links))
     f = zeros(m2.nDOFs); f[masters[2].globalID[2]] = 1.0e3
-    d["linear_response_links"] = _f(linear_response(m2, f; links = links))
+    d["linear_response_links"] = _f(owns ? linear_response(m2, f) : linear_response(m2, f; links = links))
     return d
 end
 

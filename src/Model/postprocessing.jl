@@ -10,12 +10,12 @@ using LinearAlgebra: mul!
 Write the support reactions into `out`: `(Gᵀ r)[d]` at every restrained DOF `d`, the
 other entries untouched. `r` is the full-space residual `(S + K_G) u − F`.
 
-`G` is the rigid-link reduction from `_build_rigidlink_reduction` (`u = G u_r`), or
+`G` is the model's rigid-link reduction (`model._T.G`, `u = G u_r`; proposal 0061), or
 `nothing` for no links (`G = I`). Why `Gᵀ`: the constrained equilibrium is
 `S u − F = r_s + Cᵀλ`, with `r_s` the support forces and `Cᵀλ` the link forces, and
 `C G = 0`, so `Gᵀ (S u − F) = Gᵀ r_s` (Bathe, "Finite Element Procedures" §4.4). A
-restrained DOF is never a tied slave (`_build_rigidlink_reduction` leaves a fixed
-slave DOF as a support), so its row of `G` is the identity and `(Gᵀ r_s)[d] = r_s[d]`.
+restrained DOF is never a tied slave (`_build_link_reduction` refuses a tied slave DOF
+that is a support), so its row of `G` is the identity and `(Gᵀ r_s)[d] = r_s[d]`.
 At a supported master the projection adds the force each tied slave carries, moved
 through the rigid offset; on a restrained row no link touches it is `r[d]` exactly.
 """
@@ -31,20 +31,20 @@ function _restrained_rows!(out::AbstractVector{Float64}, model::Model,
 end
 
 """
-    reactions!(model; G = nothing, geometric_stiffness = nothing)
+    reactions!(model; geometric_stiffness = nothing)
 
 Populate the support reactions in `model.reactions` (N, N·m) from `model.u`: at
 every restrained DOF `d`,
 
     reactions[d] = (Gᵀ ((S + K_G) u − (P − Pf)))[d],
 
-zero elsewhere; the force the support applies to the node. `G` is the rigid-link
-reduction the displacement was solved with (`solve!(model, links)` passes it); omit
-it for an unlinked solve. `geometric_stiffness` is the `K_G` the displacement was
+zero elsewhere; the force the support applies to the node. `G` is the model's rigid-link
+reduction (`model._T`, proposal 0061), the one every solve of the model uses; the
+identity when nothing is tied. `geometric_stiffness` is the `K_G` the displacement was
 solved with (`solve_pdelta!` passes it): the reactions then balance the loads in the
 deformed configuration. See `_restrained_rows!`.
 """
-function reactions!(model::Model; G = nothing, geometric_stiffness = nothing)
+function reactions!(model::Model; geometric_stiffness = nothing)
     if length(model.reactions) == model.nDOFs
         fill!(model.reactions, 0.0)
     else
@@ -54,7 +54,8 @@ function reactions!(model::Model; G = nothing, geometric_stiffness = nothing)
     geometric_stiffness === nothing || mul!(r, geometric_stiffness, model.u, 1.0, 1.0)
     # Same operation order as before A-40, so an unlinked first-order solve is bit-identical.
     r .= r .- model.P .+ model.Pf
-    _restrained_rows!(model.reactions, model, r, G)
+    T = model._T
+    _restrained_rows!(model.reactions, model, r, T === nothing ? nothing : T.G)
     return model.reactions
 end
 
@@ -130,7 +131,7 @@ end
 # =============================================================================
 
 """
-    post_process!(model::Model; targets::Symbol = :all, G = nothing)
+    post_process!(model::Model; targets::Symbol = :all)
 
 Post process a model after solving for displacements using `solve!(model)`.
 
@@ -140,19 +141,15 @@ Post process a model after solving for displacements using `solve!(model)`.
 - `:nodes`    — reactions + node result fields only
 - `:none`     — skip all post-processing
 
-`G` is the rigid-link reduction the displacement was solved with; it enters the
-reactions only (see [`reactions!`](@ref)). A second-order state is post-processed by
+The model's rigid links enter the reactions only (`Gᵀ`, see [`reactions!`](@ref)). A
+second-order state is post-processed by
 `solve_pdelta!` itself (`_post_process_pdelta!`), with the K_G of the state in the
 reactions and the element forces (register A-469).
 """
-function post_process!(model::Model; targets::Symbol = :all, G = nothing)
+function post_process!(model::Model; targets::Symbol = :all)
     _check_solved(model, "post_process!")
     if targets ∈ (:all, :nodes)
-        if G === nothing
-            reactions!(model)
-        else
-            reactions!(model; G = G)
-        end
+        reactions!(model)
         post_process_nodes!(model)
         model._reactions_from = :linear
     else

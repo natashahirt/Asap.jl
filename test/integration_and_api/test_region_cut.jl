@@ -336,7 +336,7 @@ end
         inner = region_cut(mf, fshells, fregions, ftri, :col, 1:4; origin = O, axis = (1.0, 0.0, 0.0))
         outer = region_cut(mf, fshells, fregions, ftri, :rest, 1:4; loop = 2, origin = O, axis = (1.0, 0.0, 0.0))
         fbasis = [AbstractLoad[AreaLoad(fshells, 5.0e3)]]
-        fl = factor_stiffness(mf; links)
+        fl = factor_stiffness(mf)
         rows = [RecoveryRow(:cut, j, k, 0.0) for j in 1:2 for k in 1:3]
         for f in (fl, factor_stiffness(mf))                      # with and without links
             U = solve(f, load_matrix(mf, f, fbasis))

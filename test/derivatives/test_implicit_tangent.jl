@@ -138,7 +138,7 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         solve!(model2; reprocess = true)
         @test_throws ArgumentError displacement_tangent(model2, f2, model2.u, s2)
         @test displacement_tangent(model2, factor_stiffness(model2), model2.u, s2) isa Matrix{Float64}
-        # u from a rigid-link solve (audit model S2, register A-41(b)): `solve!(m, links)`
+        # u from a rigid-link solve (audit model S2, register A-41(b)): `solve!(m)` of a linked model
         # overwrites m.u with the linked solution, which the linear tangent must refuse.
         # Before, it was accepted and differed from the correct tangent by ~20%.
         nl = [Node([0.0, 0.0, 0.0], :fixed), Node([0.0, 0.0, 3.0], :free),
@@ -150,7 +150,14 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         solve!(ml)
         sl = [ParameterSeed(frames = [ell[1] => (; E = 1.0)])]
         @test displacement_tangent(ml, factor_stiffness(ml), ml.u, sl) isa Matrix{Float64}
-        solve!(ml, [RigidLink(nl[2], nl[3])]; reprocess = false)
+        push!(ml.links, RigidLink(nl[2], nl[3]))
+        update!(ml; values_only = true)
+        solve!(ml; reprocess = false)
+        # (the factor of the linked model is refused first, by its G: 0061 pieces 3-4)
+        @test_throws r"rigid links" displacement_tangent(ml, factor_stiffness(ml), ml.u, sl)
+        # with the links removed, the linked u is still refused by its stamp (A-41(b))
+        empty!(ml.links)
+        update!(ml; values_only = true)
         @test_throws r"model.u was not solved from the current load assembly" displacement_tangent(ml, factor_stiffness(ml), ml.u, sl)
         solve!(ml)                                     # a linear solve is accepted again
         @test displacement_tangent(ml, factor_stiffness(ml), ml.u, sl) isa Matrix{Float64}

@@ -98,8 +98,9 @@ function _sp_linked()
     n3 = Node([0.5, 0.0, 3.0], :free)
     m = Model([n1, n2, n3], Element[Element(n1, n2, _SP_SEC)],
               AbstractLoad[NodeForce(n3, [1000.0, 0.0, -1000.0])])
+    push!(m.links, RigidLink(n2, n3))
     process!(m)
-    return m, [RigidLink(n2, n3)]
+    return m, collect(m.links)
 end
 
 """Two-element cantilever along x as a `Model`, tip load −1 kN in z; processed."""
@@ -151,7 +152,7 @@ end
         U = solve(f, load_matrix(m, f, [m.loads]))
         @test m.u[f.dofs] == vec(U)                   # same kernels, same order: bitwise
         ml, links = _sp_linked()
-        solve!(ml, links; reprocess = false)
+        solve!(ml)
         fl = ml._factor
         @test ml.u == vec(full_displacements(fl, solve(fl, load_matrix(ml, fl, [ml.loads]))))
     end
@@ -226,11 +227,11 @@ end
             @test us[j] == u
         end
 
-        # solve(model, cases, links; geometric_stiffness): `(Gᵀ (S + K_G) G)` reduction
+        # solve(model, cases; geometric_stiffness): `(Gᵀ (S + K_G) G)` reduction
         ml, links = _sp_linked()
         cl = [AbstractLoad[NodeForce(ml.nodes[3], [1000.0, 0.0, -1000.0])],
               AbstractLoad[NodeMoment(ml.nodes[2], [0.0, 500.0, 0.0])]]
-        G, dep = Asap._build_rigidlink_reduction(ml, links)
+        G, dep = (ml._T.G, ml._T.dependent)
         Kg = spzeros(ml.nDOFs, ml.nDOFs)
         d = ml.nodes[2].globalID[1]
         Kg[d, d] = -2.0e4
@@ -239,7 +240,7 @@ end
         fo = cholesky(Krr)
         Fr = reduce(hcat, [(transpose(G) * _sp_F(ml, c))[ret] for c in cl])
         Ur = fo \ Fr
-        ug = solve(ml, cl, links; geometric_stiffness = Kg)
+        ug = solve(ml, cl; geometric_stiffness = Kg)
         for j in 1:2
             ur = zeros(ml.nDOFs)
             ur[ret] = Ur[:, j]
@@ -268,7 +269,7 @@ end
         cases = _sp_basis(m, 3)
         Fo = reduce(hcat, [_sp_F(m, c)[free] for c in cases])
         Uo = cholesky(Ko) \ Fo
-        un = solve(m, cases, RigidLink[]; geometric_stiffness = Kg)
+        un = solve(m, cases; geometric_stiffness = Kg)
         for j in 1:3
             @test un[j][free] == Uo[:, j]
         end
@@ -342,7 +343,7 @@ end
 
         # rigid links: a changed release and a swapped master
         ml, links = _sp_linked()
-        fl = factor_stiffness(ml; links = links)
+        fl = factor_stiffness(ml)
         lb = [AbstractLoad[NodeForce(ml.nodes[3], [1.0, 0.0, 0.0])]]
         @test load_matrix(ml, fl, lb) isa Matrix{Float64}
         links[1].release = (false, false, false, false, false, true)
@@ -446,48 +447,46 @@ end
         cl = [AbstractLoad[NodeForce(ml.nodes[3], [1000.0, 0.0, -1000.0])]]
         Kg = spzeros(ml.nDOFs, ml.nDOFs)
         Kg[ml.nodes[2].globalID[1], ml.nodes[2].globalID[1]] = -2.0e4
-        ref = solve(ml, cl, links; geometric_stiffness = Kg)   # fresh factor every call
-        f = factor_stiffness(ml; links = links, geometric_stiffness = Kg)
+        ref = solve(ml, cl; geometric_stiffness = Kg)   # fresh factor every call
+        f = factor_stiffness(ml; geometric_stiffness = Kg)
         # with K_G: refactored on every call (K_G is not in the stiffness generation), in
         # place on the stored symbolic analysis (the same factor object); the call with
         # 2·K_G below equals a fresh factor, so the refactor did happen
         F0 = f.factor
-        @test solve(ml, cl, links; geometric_stiffness = Kg, factor = f) == ref
+        @test solve(ml, cl; geometric_stiffness = Kg, factor = f) == ref
         @test f.factor === F0
         Kg2 = 2 .* Kg
-        @test solve(ml, cl, links; geometric_stiffness = Kg2, factor = f) ==
-              solve(ml, cl, links; geometric_stiffness = Kg2)
+        @test solve(ml, cl; geometric_stiffness = Kg2, factor = f) ==
+              solve(ml, cl; geometric_stiffness = Kg2)
         @test f.factor === F0
-        # the wrong variant, links or model is refused
-        @test_throws ArgumentError solve(ml, cl, links; factor = f)            # K_G missing
-        @test_throws ArgumentError solve(ml, cl, [RigidLink(ml.nodes[2], ml.nodes[3])];
-                                         geometric_stiffness = Kg, factor = f)
-        @test_throws ArgumentError solve(ml, cl, links; geometric_stiffness = Kg,
+        # the wrong variant or model is refused
+        @test_throws ArgumentError solve(ml, cl; factor = f)            # K_G missing
+        @test_throws ArgumentError solve(ml, cl; geometric_stiffness = Kg,
                                          exclude_shells = true, factor = f)
         m2, links2 = _sp_linked()
-        @test_throws ArgumentError solve(m2, cl, links2; geometric_stiffness = Kg, factor = f)
+        @test_throws ArgumentError solve(m2, cl; geometric_stiffness = Kg, factor = f)
         # without K_G: reused at an unchanged generation, refactored after a change
-        fp = factor_stiffness(ml; links = links)
-        @test isempty(first(factor_events(() -> solve(ml, cl, links; factor = fp), () -> fp)))
-        @test solve(ml, cl, links; factor = fp) == solve(ml, cl, links)
+        fp = factor_stiffness(ml)
+        @test isempty(first(factor_events(() -> solve(ml, cl; factor = fp), () -> fp)))
+        @test solve(ml, cl; factor = fp) == solve(ml, cl)
         update!(ml; values_only = true)
-        @test first(factor_events(() -> solve(ml, cl, links; factor = fp), () -> fp)) == [:refactor]
+        @test first(factor_events(() -> solve(ml, cl; factor = fp), () -> fp)) == [:refactor]
         ml.nodes[3].position = (0.6, 0.0, 3.0)                 # moved without update!
-        @test_throws ArgumentError solve(ml, cl, links; factor = fp)
+        @test_throws ArgumentError solve(ml, cl; factor = fp)
     end
 
     @testset "the plain linked adapter uses the writer slot and never falls back silently" begin
         # Before 1b it reused the slot's factor only when the record matched and otherwise
         # factored afresh over the stale geometry (`_current_slot_cholesky`).
         ml, links = _sp_linked()
-        solve!(ml, links; reprocess = false)
+        solve!(ml)
         f = ml._factor
         cl = [ml.loads]
-        @test isempty(first(factor_events(() -> solve(ml, cl, links), () -> ml._factor)))
-        @test solve(ml, cl, links)[1] == ml.u
+        @test isempty(first(factor_events(() -> solve(ml, cl), () -> ml._factor)))
+        @test solve(ml, cl)[1] == ml.u
         @test ml._factor === f
         ml.nodes[3].position = (0.6, 0.0, 3.0)
-        @test_throws ArgumentError solve(ml, cl, links)
+        @test_throws ArgumentError solve(ml, cl)
     end
 
     @testset "a support under a tied slave DOF is refused (0061 §2.3, Q4)" begin
@@ -498,8 +497,9 @@ end
         m = Model([n1, n2, n3], Element[Element(n1, n2, _SP_SEC)],
                   AbstractLoad[NodeForce(n3, [1000.0, 0.0, 0.0])])
         process!(m)
-        links = [RigidLink(n2, n3)]
-        @test_throws r"RigidLink 1 .*uz \(global DOF \d+\) is a support" solve!(m, links; reprocess = false)
+        push!(m.links, RigidLink(n2, n3))
+        @test_throws r"RigidLink 1 .*uz \(global DOF \d+\) is a support" update!(m; values_only = true)
+        @test_throws ArgumentError solve!(m)                     # the edit stays pending
     end
 end
 

@@ -110,8 +110,9 @@ least two nodes that receive rotational stiffness from outside it:
   already hold, so the common path is one pass.
 
 Translational attachments (pins, truss ends) do not count at the triangle's own nodes:
-the twist mode has no translation. Rigid links are not part of the model at `process!`
-(they are given to `solve!`), so they are not counted.
+the twist mode has no translation. Rigid links (`model.links`) are not counted: the check
+ignores them, so it can only refuse more, never accept a mechanism the A-10 pivot test would
+not then catch (proposal 0061 §7).
 
 What the rule cannot see (left to A-10's pivot test or to the user): whether a frame path
 that does reach an anchor restrains every rotation axis (torsion about a path's own axis:

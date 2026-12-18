@@ -489,7 +489,8 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
             w(j) = (j == 1 || j == ny + 1 ? 0.5 : 1.0) / ny
             loads = Asap.AbstractLoad[NodeForce(g[end, j], w(j) .* [4e4, 0.0, -4e3]) for j in 1:(ny + 1)]
             mdl = Model(nodes, sh, loads)
-            link ? solve!(mdl, links) : solve!(mdl)
+            append!(mdl.links, links)
+            solve!(mdl)
             return reduce(vcat, [g[end, j].displacement for j in (1, ny + 1)])
         end
         gap = [(a = tip(n, false); b = tip(n, true); norm(a - b) / norm(b)) for n in (8, 16, 32)]

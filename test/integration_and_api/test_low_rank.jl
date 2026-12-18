@@ -67,6 +67,7 @@ function _lr_grid(nx, ny, nz; section = nothing, release = nothing, brace = fals
     end
     stub >= 0 && push!(loads, NodeForce(nodes[end], [2e2, 3e2, -5e3]; id = :grav))
     m = Model(nodes, els, loads)
+    append!(m.links, links)                 # the model owns its links (0061)
     spring && add_springs!(m, [Spring(top; _LR_K...)])
     stub > 0 && add_springs!(m, [Spring(nodes[end]; kx = stub, ky = stub, kz = stub, krx = stub, kry = stub, krz = stub)])
     process!(m)
@@ -76,8 +77,8 @@ end
 _lr_loads(m, which) = which === :all ? m.loads : filter(l -> l.id === which, m.loads)
 
 """Full displacements of `m` under `loads` from a fresh factor (the oracle) and the factor."""
-function _lr_fresh(m, loads; links = RigidLink[])
-    f = factor_stiffness(m; links = links)
+function _lr_fresh(m, loads)
+    f = factor_stiffness(m)
     return vec(full_displacements(f, solve(f, load_matrix(m, f, [loads])))), f
 end
 
@@ -85,7 +86,7 @@ end
 function _lr_cond(m, f)
     length(f.dofs) > 2000 &&
         return Asap._stiffness_norm_bound(f, m) * Asap._inv_norm1_estimate(f)
-    K, _, _ = Asap._solve_stiffness(m, f.links, nothing, false, Int[])
+    K, _, _ = Asap._solve_stiffness(m, nothing, false, Int[])
     return cond(Matrix(K))
 end
 
@@ -127,13 +128,13 @@ _lr_err(e) = try e(); nothing catch x; x end
 
     @testset "exact through the link map (mutation: missing link mapping)" begin
         m, _, links = _lr_grid(1, 1, 1; link = true)
-        f = factor_stiffness(m; links = links)
+        f = factor_stiffness(m)
         el = m.frame_elements[end]                    # the beam from the slave node
         for (changes, mods) in (([ElementChange(el, :removed)], (; drop = length(m.frame_elements))),
                                 ([ElementChange(el, _LR_SWAP)], (; section = (length(m.frame_elements), _LR_SWAP))))
             u = changed_solve(f, m, changes, load_matrix(m, f, [m.loads])[:, 1])
             mr, _, lr = _lr_grid(1, 1, 1; link = true, mods...)
-            ur, fr = _lr_fresh(mr, mr.loads; links = lr)
+            ur, fr = _lr_fresh(mr, mr.loads)
             @test norm(u - ur) / norm(ur) <= 100 * _lr_cond(mr, fr) * eps()
         end
     end
@@ -175,8 +176,8 @@ _lr_err(e) = try e(); nothing catch x; x end
             if dims == (4, 4, 3) && ks == 1e-2
                 # The case really is a suspect: the smallest eigenvalue of M (the generalized
                 # eigenvalue of K' against K, dense oracle) is below τ's floor √eps.
-                K = Matrix(Asap._solve_stiffness(m, RigidLink[], nothing, false, Int[])[1])
-                Kc = Matrix(Asap._solve_stiffness(mr, RigidLink[], nothing, false, Int[])[1])
+                K = Matrix(Asap._solve_stiffness(m, nothing, false, Int[])[1])
+                Kc = Matrix(Asap._solve_stiffness(mr, nothing, false, Int[])[1])
                 @test minimum(eigvals(Symmetric(Kc), Symmetric(K))) < sqrt(eps())
             end
         end
@@ -192,7 +193,7 @@ _lr_err(e) = try e(); nothing catch x; x end
     @testset "ranking equals central differences and the forward derivative" begin
         for (dims, links) in (((1, 1, 1), false), ((4, 4, 3), false), ((1, 1, 1), true))
             m, g, lk = _lr_grid(dims...; link = links)
-            f = factor_stiffness(m; links = lk)
+            f = factor_stiffness(m)
             F = load_matrix(m, f, [m.loads])
             u = vec(full_displacements(f, solve(f, F)))
             c = zeros(m.nDOFs); c[g[end, end, end].globalID[1]] = 1.0; c[g[1, 1, 2].globalID[3]] = -0.5

@@ -163,7 +163,8 @@ them from the column's c1 × c2 in its local axes, A-126). Then, once for all zo
 3. `region_triangles(shells, regions)` with `regions` at the new sizes (D220's four
    assertions; a topology change fails here);
 4. `update!(model; geometry = true)`: same connectivity, so the stiffness keeps its
-   sparsity pattern (a factor without links refactors on its symbolic analysis).
+   sparsity pattern (a factor refactors on its symbolic analysis while the link pattern
+   holds).
 
 Returns the classification of step 3, for [`region_cut`](@ref). If step 2 or 3 fails,
 every node is put back where it was (bitwise) and the call throws, naming the zone (step 2)
@@ -177,9 +178,9 @@ equal the build's, bitwise) or moves the footprint's centre (the mean of the fir
 vertices; register A-204), and when two moves name the same zone or share a node.
 
 Column resize, in order (A-190 convention, `footprint_links` on B2 Gate A1): this call
-(move and `update!`), then `footprint_links` again for the new footprint outline, then a
-new `factor_stiffness(model; links = new_links)`. `refactor!` and `changed_solve` keep a
-factor's stored links, so neither is used after a re-link.
+(move and `update!`), then `footprint_links` again for the new footprint outline, replacing
+the column's links in `model.links`, then `update!(model; values_only = true)` and
+`refactor!` (proposal 0061: a factor from before the re-link refuses until then).
 """
 function move_zones!(model, shells::AbstractVector{ShellTri3}, regions::Vector{ShellRegion},
                      moves::AbstractVector{<:Pair{ZoneMap}}; min_angle::Real = deg2rad(20))

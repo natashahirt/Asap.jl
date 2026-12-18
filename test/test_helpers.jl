@@ -140,3 +140,15 @@ function _with(t::Tuple, idx, v)
     vals = v isa Union{AbstractVector, Tuple} ? v : fill(v, length(ix))
     return ntuple(i -> (j = findfirst(==(i), ix); j === nothing ? t[i] : vals[j]), length(t))
 end
+
+"""
+    link!(model, links) -> model
+
+Put `links` in `model.links` and cover the edit (proposal 0061: the model owns its links):
+`update!(model; values_only = true)` on a processed model, `process!` otherwise.
+"""
+function link!(m, links)
+    append!(m.links, links)
+    m.processed ? update!(m; values_only = true) : process!(m)
+    return m
+end

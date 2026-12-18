@@ -84,7 +84,9 @@ function _el_explicit(nodes, elements, loads)
         target = l isa Asap.ElementLoad ? beams[findfirst(e -> e === l.element, elements)] : nothing
         push!(xloads, _el_reload(l, target))
     end
-    return Model(xnodes, beams, xloads), links, beams
+    xm = Model(xnodes, beams, xloads)
+    append!(xm.links, links)                # the model owns its links (0061)
+    return xm, links, beams
 end
 
 """Force and moment about the origin of a member load on the offset member line."""
@@ -149,7 +151,7 @@ function _el_check(nodes, elements, loads)
     m = Model(nodes, elements, copy(loads))
     solve!(m)
     xm, links, beams = _el_explicit(nodes, elements, loads)
-    solve!(xm, links)
+    solve!(xm)
 
     # Displacements of the original nodes
     ue = reduce(vcat, [m.u[n.globalID] for n in nodes])
@@ -367,7 +369,7 @@ end
 function _el_eq_oracle(nodes, elements, loads, supports)
     m = Model(nodes, elements, copy(loads)); solve!(m)
     rm = check_equilibrium(m)
-    xm, links, _ = _el_explicit(nodes, elements, loads); solve!(xm, links)
+    xm, links, _ = _el_explicit(nodes, elements, loads); solve!(xm)
     rx = check_equilibrium(xm)
     @test rx.rtol == rm.rtol
     o = rm.about

@@ -198,12 +198,12 @@ using LinearAlgebra: dot, norm
         c1 = Element(base1, top1, sec); c2 = Element(base2, top2, sec)
         model = Model([base1, base2, top1, top2, master], [c1, c2],
             [NodeForce(master, [1.0e4u"N", 0.0u"N", 0.0u"N"])])
-        links = [RigidLink(master, top1), RigidLink(master, top2)]
-        solve!(model, links)
+        append!(model.links, [RigidLink(master, top1), RigidLink(master, top2)])
+        solve!(model)
         assert_equilibrium(model)
 
         md = master.globalID[1]
-        dp = drift_participation(model, md; links = links)
+        dp = drift_participation(model, md)
         @test dp.δ ≈ model.u[md] rtol = 1e-9
         # The links store no strain energy ⇒ the two columns carry all of δ.
         @test sum(dp.c) ≈ dp.δ rtol = 1e-6
@@ -213,7 +213,7 @@ using LinearAlgebra: dot, norm
         @test all(c -> c > 0, dp.c)
 
         # linear_response on the reduced system reproduces the real displacement.
-        @test linear_response(model, model.P .- model.Pf; links = links) ≈ model.u rtol = 1e-7
+        @test linear_response(model, model.P .- model.Pf) ≈ model.u rtol = 1e-7
     end
 
     @testset "linear_response reproduces the real displacement" begin

@@ -62,6 +62,7 @@ function _rs_floor()
     m = Model(nodes, frames, shells, loads)
     add_springs!(m, [Spring(grid[5, 3]; kz = 2e7)])
     links = [RigidLink(lm, grid[3, 4])]
+    append!(m.links, links)                 # the model owns its links (0061)
     return m, links, cells
 end
 
@@ -123,11 +124,11 @@ end
 
     @testset "T2 shells: R·U + C against the per-element recovery and independent formulas" begin
         m, links, cells = _rs_floor()
-        solve!(m, links)
+        solve!(m)
         rows = _rs_rows(m)
         nsh = length(m.shell_elements)
         basis = Vector{AbstractLoad}[m.loads, cell_unit_basis(m, cells)...]
-        f = factor_stiffness(m; links = links)
+        f = factor_stiffness(m)
         @test f.G !== nothing
         rm = recovery_map(m, f, rows, basis)
         U = solve(f, load_matrix(m, f, basis))
@@ -211,7 +212,7 @@ end
         process!(m)
         rows = [RecoveryRow(q, t, 0, 0.0) for t in (1, 7, 20) for q in _RS_Q]
         basis = cell_unit_basis(m, cells)
-        f = factor_stiffness(m; links = links)
+        f = factor_stiffness(m)
         rm = recovery_map(m, f, rows, basis)
         U = solve(f, load_matrix(m, f, basis))
         D = demands!(zeros(length(rows), 4), rm, f, U)
@@ -246,7 +247,7 @@ end
         process!(m)
         rows = _rs_rows(m)
         basis = cell_unit_basis(m, cells)
-        f = factor_stiffness(m; links = links)
+        f = factor_stiffness(m)
         U = solve(f, load_matrix(m, f, basis))
         h0 = _rm_digest(m)
         rm = recovery_map(m, f, rows, basis)
@@ -264,7 +265,7 @@ end
     @testset "shell row checks" begin
         m, links, cells = _rs_floor()
         process!(m)
-        f = factor_stiffness(m; links = links)
+        f = factor_stiffness(m)
         nsh = length(m.shell_elements)
         for row in (RecoveryRow(:Mxx, 0, 0, 0.0), RecoveryRow(:Mxx, nsh + 1, 0, 0.0),
                     RecoveryRow(:Qxz, 1, 2, 0.0), RecoveryRow(:Mxx, 1, 1, 0.0),   # k = 1 deleted (A-497)

@@ -92,8 +92,8 @@ const _RD_CASES = Dict{Symbol, Tuple{Function, Function, Function}}(
         h -> (f = factor_stiffness(h.m); (; f, U = solve(f, load_matrix(h.m, f, h.basis)))),
         (h, c) -> full_displacements(c.f, c.U)),
     :build_condensation => (_rd_portal, h -> nothing,
-        (h, c) -> build_condensation(h.m, RigidLink[], [h.n.globalID[1]])),
-    :solve_condensed => (_rd_portal, h -> build_condensation(h.m, RigidLink[], [h.n.globalID[1]]),
+        (h, c) -> build_condensation(h.m, [h.n.globalID[1]])),
+    :solve_condensed => (_rd_portal, h -> build_condensation(h.m, [h.n.globalID[1]]),
         (h, cond) -> solve_condensed(cond, h.m, h.basis)),
     :cell_unit_basis => (_rd_slab, h -> nothing, (h, c) -> cell_unit_basis(h.m, [h.shells[1:2]])),
     # recovery
@@ -342,12 +342,12 @@ end
     @test_throws ArgumentError demands!(zeros(3, 1), rm, f, U)  # the generation check fires first
     # rigid-link condensation: refactoring its internal factor does not make it current
     h = _rd_portal()
-    cond = build_condensation(h.m, RigidLink[], [h.n.globalID[1]])
+    cond = build_condensation(h.m, [h.n.globalID[1]])
     h.el.section = h.el.section
     update!(h.m; values_only = true)
     @test_throws ArgumentError solve_condensed(cond, h.m, h.basis)
-    c2 = build_condensation(h.m, RigidLink[], [h.n.globalID[1]]; factor = cond.fact_II)
-    @test solve_condensed(c2, h.m, h.basis) == solve_condensed(build_condensation(h.m, RigidLink[], [h.n.globalID[1]]), h.m, h.basis)
+    c2 = build_condensation(h.m, [h.n.globalID[1]]; factor = cond.fact_II)
+    @test solve_condensed(c2, h.m, h.basis) == solve_condensed(build_condensation(h.m, [h.n.globalID[1]]), h.m, h.basis)
     # floor condensation
     p = _rd_plate()
     fc = condense_floor(p.shells, p.retained)
@@ -449,17 +449,19 @@ end
 
 @testset "adaptation 3: signed _u_generation (linked and P-Δ solves)" begin
     # a linked solve!: the solved-state readers accept it, the sensitivities refuse it
+    # (the factor of a linked model is refused first, by its G: 0061 pieces 3-4)
     h = _rd_portal()
-    lk = [RigidLink(h.m.nodes[2], h.m.nodes[3]; release = (false, true, true, true, true, true))]
-    solve!(h.m, lk)
+    push!(h.m.links, RigidLink(h.m.nodes[2], h.m.nodes[3]; release = (false, true, true, true, true, true)))
+    update!(h.m; values_only = true)
+    solve!(h.m)
     @test h.m._u_generation == -h.m._load_generation
-    @test (ElementInternalForces(h.el, h.m); Asap.post_process!(h.m; G = factor_stiffness(h.m; links = lk).G); true)
+    @test (ElementInternalForces(h.el, h.m); Asap.post_process!(h.m); true)
     f = factor_stiffness(h.m)
-    @test_throws "not solved from the current load assembly" displacement_tangent(h.m, f, h.m.u, _rd_seeds(h))
+    @test_throws "rigid links" displacement_tangent(h.m, f, h.m.u, _rd_seeds(h))
     h.load.value = h.load.value
     update!(h.m; loads_only = true)
     @test_throws "solved state" ElementInternalForces(h.el, h.m)
-    @test_throws "not solved from the current load assembly" displacement_tangent(h.m, f, h.m.u, _rd_seeds(h))
+    @test_throws "rigid links" displacement_tangent(h.m, f, h.m.u, _rd_seeds(h))
     # solve_pdelta!
     h = _rd_portal()
     solve_pdelta!(h.m; tol = 1e-10, max_iter = 100)

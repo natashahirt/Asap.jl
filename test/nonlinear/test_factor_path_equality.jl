@@ -11,7 +11,7 @@ analysis rebuilt on the writer path:
 - buckling: writer `solve!`, then the same exact root solve of K(λ)φ = 0 (0062 §4,
   `_exact_buckling`). Bitwise: the first-order state is the writer's operations in its order.
 - P-Δ: writer `solve!`, then per iteration the legacy adapter
-  `solve(model, [loads], links; geometric_stiffness = K_G)` (a fresh factor and a freshly
+  `solve(model, [loads]; geometric_stiffness = K_G)` (a fresh factor and a freshly
   assembled load each call) and the second-order post-processing (`_post_process_pdelta!`,
   the K_G of each state in reactions and element forces, A-469), with the same convergence
   test. Bitwise until 0062 piece 3 (measured on all three at review step 3): the factor path
@@ -39,11 +39,10 @@ is below `tol` (the loop of `solve_pdelta!`, without its factor)."""
 function _g6_writer_pdelta!(m; max_iter, tol)
     solve!(m)
     u_prev = copy(m.u)
-    links = Asap.RigidLink[]
     dPf = Asap._pdelta_load_shift!(m, false)
     for i in 1:max_iter
         Kg = assemble_geometric_stiffness(m)
-        u = solve(m, [m.loads], links; geometric_stiffness = Kg)[1]
+        u = solve(m, [m.loads]; geometric_stiffness = Kg)[1]
         # The member loads' change to Pf(N) (0062 §3): the adapter takes load cases only,
         # so it is a second solve on a fresh factor of the same S + K_G.
         fK = factor_stiffness(m; geometric_stiffness = Kg)

@@ -103,9 +103,8 @@ that is a support (release that DOF in the link, or remove the support: Q4, appr
 Dec 2026; it was a warning that dropped the tie); a slave DOF tied by two links; a chained
 link (a master DOF, with a nonzero coefficient, that is itself a tied slave).
 """
-_build_link_reduction(model::Model) = _link_reduction(model, model.links)
-
-function _link_reduction(model::Model, links::AbstractVector{RigidLink})
+function _build_link_reduction(model::Model)
+    links = model.links
     isempty(links) && return nothing
     _check_link_nodes(model, links)
     n = model.nDOFs
@@ -134,6 +133,7 @@ function _link_reduction(model::Model, links::AbstractVector{RigidLink})
     sizehint!(Is, n + 2ntied); sizehint!(Js, n + 2ntied); sizehint!(Vs, n + 2ntied)
     dependent = Vector{Int}(undef, 0)
     sizehint!(dependent, ntied)
+    Tk, kT = Matrix{Float64}(I, 6, 6), 0     # the transformation of link kT (a slave's DOFs are consecutive)
     for d in 1:n
         k = tie[d]
         if k == 0
@@ -143,11 +143,10 @@ function _link_reduction(model::Model, links::AbstractVector{RigidLink})
         push!(dependent, d)
         l = links[k]
         i = comp[d]
-        A = l.nodeA.position; B = l.nodeB.position
-        r = (B[1] - A[1], B[2] - A[2], B[3] - A[3])
+        k == kT || (Tk = rigid_link_transformation(l.nodeA, l.nodeB); kT = k)
         gA = l.nodeA.globalID
         for j in 1:6
-            c = _offset_coefficient(r, i, j)
+            c = Tk[i, j]
             c == 0.0 && continue
             m = gA[j]
             tie[m] == 0 || _throw_link(links, k, "its master's $(_DOF_NAMES[j]) (global " *
@@ -159,30 +158,23 @@ function _link_reduction(model::Model, links::AbstractVector{RigidLink})
     return _LinkReduction(sparse(Is, Js, Vs, n, n), dependent)
 end
 
-"""Entry `(i, j)` of `rigid_link_transformation` for the offset `r = x_B − x_A`, without
-the 6×6 matrix: 1 on the diagonal, the `θ_A × r` terms in rows 1–3, columns 4–6."""
-@inline function _offset_coefficient(r::NTuple{3, Float64}, i::Int, j::Int)
-    i == j && return 1.0
-    rx, ry, rz = r
-    i == 1 && return j == 5 ? rz : j == 6 ? -ry : 0.0
-    i == 2 && return j == 4 ? -rz : j == 6 ? rx : 0.0
-    i == 3 && return j == 4 ? ry : j == 5 ? -rx : 0.0
-    return 0.0
-end
-
 @noinline _throw_link(links, k::Int, what::String) = throw(ArgumentError(
     "RigidLink $k (id :$(links[k].id)): $what."))
 
 """
-    _build_rigidlink_reduction(model, links) -> (G, dependent)
+    _refuse_linked(model, who)
 
-[`_link_reduction`](@ref) for the `links` argument paths, with `G` the identity when
-nothing is tied.
+Interim guard (proposal 0061, merge A): modal, buckling and P-Δ analyses and their
+tangents do not read the model's links until 0061 piece 5 (merge C). A model whose links
+tie a DOF is refused, never analysed as the unlinked structure (audit S-2: silently
+another structure).
 """
-function _build_rigidlink_reduction(model::Model, links::AbstractVector{RigidLink})
-    r = _link_reduction(model, links)
-    r === nothing && return sparse(1:model.nDOFs, 1:model.nDOFs, 1.0, model.nDOFs, model.nDOFs), Int[]
-    return r.G, r.dependent
+@inline function _refuse_linked(model::Model, who::String)
+    model._T === nothing || throw(ArgumentError("$who: the model has rigid links that " *
+        "tie DOFs (model.links, $(length(model._T.dependent)) tied slave DOFs); this " *
+        "analysis does not read them yet (proposal 0061 piece 5) and would analyse the " *
+        "unlinked structure. Run it on a model without links."))
+    return nothing
 end
 
 """Degrees of freedom that belong to a shell node and to no frame element."""
@@ -237,7 +229,7 @@ end
 #
 # `K_II` (the large block) is factored ONCE per section state and reused across
 # every gravity key and load case, as a `StiffnessFactor` from
-# `_factor_stiffness(model; links, exclude_shells, hold = masters)` (docs/solve_plan.md
+# `_factor_stiffness(model; exclude_shells, hold = masters)` (docs/solve_plan.md
 # §2.5; Q8; register L-7); `S_MM` and the per-case `K_II⁻¹ f_I` are also
 # computed once. The per-key work is then a dense `|M|×|M|` solve plus one
 # back-substitution for recovery — independent of the full system size. The
@@ -249,7 +241,7 @@ end
 
 Precomputed exact static condensation of the rigid-link reduced lateral system
 onto a set of master DOFs (the rigid-diaphragm `u_x, u_y, θ_z` per floor). Built
-once for a fixed stiffness `S`, link set, and `exclude_shells` choice by
+once for a fixed stiffness `S`, the model's links, and `exclude_shells` choice by
 [`build_condensation`](@ref); reused across a gravity-key / load-case sweep by
 [`solve_condensed`](@ref).
 
@@ -264,7 +256,8 @@ Legacy lateral path (register L-7; deleted with legacy only after the re-check a
 docs/solve_plan.md Q8). See the module-level derivation above (Bathe §4.4; Guyan 1965).
 """
 struct RigidLinkCondensation
-    G::SparseMatrixCSC{Float64, Int}
+    "The model's link reduction at build (`model._T.G`); `nothing` when nothing is tied."
+    G::Union{Nothing, SparseMatrixCSC{Float64, Int}}
     retained_free::Vector{Int}
     "Full-space DOF indices of the condensation masters, in `retained_free` order."
     masters_full::Vector{Int}
@@ -286,11 +279,12 @@ struct RigidLinkCondensation
 end
 
 """
-    build_condensation(model, links, master_dofs; exclude_shells = false, factor = nothing)
+    build_condensation(model, master_dofs; exclude_shells = false, factor = nothing)
         -> RigidLinkCondensation
 
-Condense the rigid-link reduced elastic stiffness onto `master_dofs` (full-space
-DOF indices), factoring the internal block once for reuse across a lateral sweep.
+Condense the rigid-link reduced elastic stiffness of `model` (its links, `model.links`,
+proposal 0061) onto `master_dofs` (full-space DOF indices), factoring the internal block
+once for reuse across a lateral sweep.
 
 `master_dofs` must be free retained DOFs (not tied slaves, not supports, not
 shell-only DOFs held by `exclude_shells`) — typically the `u_x, u_y, θ_z` DOFs
@@ -300,39 +294,27 @@ stiffness is dropped and shell-only DOFs are held, so the frame-only reduced
 system is condensed instead. The resulting object is passed to
 [`solve_condensed`](@ref) with each gravity key's `K_G` and load cases.
 
-`K_II` is factored by `_factor_stiffness(model; links, exclude_shells, hold = masters)`
-(the one Cholesky factorisation). `factor`, the `fact_II` of an earlier
-condensation of this model, these links (the same objects, in order), this
-`exclude_shells` and these masters, is reused instead: as is at an unchanged stiffness
-generation (its edit snapshot checked), else refactored in place with [`refactor!`](@ref)
-(`cholesky!` on the stored symbolic analysis while the pattern holds). The caller holds
-it across wall-stage passes (same mesh, changed section values); a `factor` of anything
-else throws `ArgumentError`.
+The retained block `(Gᵀ S G)[retained_free, retained_free]` is the one
+[`factor_stiffness`](@ref) builds (`_solve_stiffness`, register S-7: one reduction, not
+two), and `K_II` is factored by `_factor_stiffness(model; exclude_shells, hold =
+masters)` (the one Cholesky factorisation). `factor`, the `fact_II` of an earlier
+condensation of this model, this `exclude_shells` and these masters, is reused instead:
+as is at an unchanged stiffness generation (its edit snapshot checked), else refactored
+in place with [`refactor!`](@ref) (`cholesky!` on the stored symbolic analysis while the
+pattern holds). The caller holds it across wall-stage passes (same mesh, changed section
+values); a `factor` of anything else throws `ArgumentError`.
 
 Legacy lateral path (register L-7).
 """
-function build_condensation(model::Model, links::AbstractVector{RigidLink},
-                            master_dofs::AbstractVector{<:Integer};
+function build_condensation(model::Model, master_dofs::AbstractVector{<:Integer};
                             exclude_shells::Bool = false,
                             factor::Union{Nothing, StiffnessFactor} = nothing)
     model.processed || process!(model)
     log = model._log
-    for l in links
-        _own!(log, l)                    # an edit of a link is a model edit (0060 §2.5)
-    end
-    _check_synced(log, _VALUES, "build_condensation")   # S holds the inputs (0060 §2.7)
+    _check_synced(log, _VALUES, "build_condensation")   # S and T hold the inputs (0060 §2.7)
 
-    G, dependent = _build_rigidlink_reduction(model, links)
-
-    S = model.S
-    if exclude_shells && !isempty(model.shell_elements)
-        S = S - assemble_stiffness(model.shell_elements, model.nDOFs)
-    end
-    held = exclude_shells ? setdiff(_shell_only_dofs(model), dependent) : Int[]
-
-    Gt = transpose(G)
-    Sc = Gt * S * G
-    retained_free = setdiff(model.freeDOFs, dependent, held)
+    K, G, dofs = _solve_stiffness(model, nothing, exclude_shells, _NO_DOFS)
+    retained_free = dofs === model.freeDOFs ? copy(dofs) : dofs
 
     # Partition retained_free into masters M and internal I, in retained_free
     # order so the master ordering is self-consistent with the K_G block lookup.
@@ -350,12 +332,12 @@ function build_condensation(model::Model, links::AbstractVector{RigidLink},
         "build_condensation: no master DOF falls in retained_free; nothing to condense onto."))
     masters_full = retained_free[mpos]
 
-    KrrS = Sc[retained_free, retained_free]
+    KrrS = K.data                                  # the whole block, both triangles
     K_MM = Matrix(KrrS[mpos, mpos])
     K_MI = KrrS[mpos, ipos]
     K_IM = KrrS[ipos, mpos]
 
-    fact_II = _condensation_factor!(model, links, exclude_shells, masters_full, factor)
+    fact_II = _condensation_factor!(model, exclude_shells, masters_full, factor)
     # W = K_II⁻¹ K_IM, an (|I|×|M|) dense matrix: |M| back-substitutions against
     # the internal factor (|M| is small — 3 DOFs per floor).
     W = solve(fact_II, Matrix(K_IM))
@@ -368,18 +350,13 @@ end
 
 """The internal-block factor of `build_condensation`: `factor` reused (checked, and
 refactored after a stiffness change) or a fresh `_factor_stiffness(…; hold = masters)`."""
-function _condensation_factor!(model::Model, links::AbstractVector{RigidLink},
-                               exclude_shells::Bool, masters::Vector{Int},
+function _condensation_factor!(model::Model, exclude_shells::Bool, masters::Vector{Int},
                                factor::Union{Nothing, StiffnessFactor})
-    factor === nothing && return _factor_stiffness(model; links = links,
-                                                   exclude_shells = exclude_shells,
+    factor === nothing && return _factor_stiffness(model; exclude_shells = exclude_shells,
                                                    hold = masters)
     factor.model === model || throw(ArgumentError(
         "build_condensation: the StiffnessFactor passed as `factor` was factored from " *
         "another model."))
-    _same_links(factor.links, links) || throw(ArgumentError(
-        "build_condensation: the StiffnessFactor passed as `factor` was factored with " *
-        "other rigid links (the same link objects, in order, are required)."))
     (factor.exclude_shells == exclude_shells && !factor.has_geometric &&
      factor.hold == masters) || throw(ArgumentError(
         "build_condensation: the StiffnessFactor passed as `factor` is not the internal " *
@@ -446,7 +423,7 @@ below [`PIVOT_RTOL`](@ref), throws an [`AsapAnalysisError`](@ref) of kind `:inde
 with K_G (the loads are at or beyond the first elastic buckling load; A-102) or
 `:mechanism` without, naming the master DOF and node. Each result is a full displacement vector
 (slaves included, `u = G u_retained`, in metres), identical to
-`solve(model, cases, links; geometric_stiffness=K_G, exclude_shells=...)` up to
+`solve(model, cases; geometric_stiffness=K_G, exclude_shells=...)` up to
 rounding. The internal factor and condensed loads are reused, so the only
 per-key cost is the dense `|M|×|M|` master solve plus internal recovery.
 
@@ -512,7 +489,7 @@ function solve_condensed(cond::RigidLinkCondensation, model::Model,
         u_ret[cond.ipos] = u_I
         u_full = zeros(cond.nDOFs)
         u_full[cond.retained_free] = u_ret
-        results[j] = Vector(cond.G * u_full)
+        results[j] = cond.G === nothing ? u_full : Vector(cond.G * u_full)
     end
     return results
 end

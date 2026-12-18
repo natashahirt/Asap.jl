@@ -460,7 +460,8 @@ with Unitful quantities, i.e. the methods `AsapUnitfulExt` must provide:
 - `mixed`: A-4 slab on columns (shells + frames, every load type): static, shell and
   frame forces, modal, mass, geometric stiffness, buckling, P-Δ.
 - `rigidlink`: storey masters with `RigidLink`s (one with released DOFs):
-  `solve!(m, links)`, `solve(m, cases, links)` with and without a master
+  `solve!(m, links)`, `solve(m, cases, links)` (since Asap 0.8.0 the links are
+  `m.links` and these are `solve!(m)`, `solve(m, cases)`) with and without a master
   geometric stiffness, `build_condensation` + `solve_condensed`,
   `rigid_link_transformation`, drift participation and linear response with links.
 - `meshing`: `Shell` from corners (n, graded, interior node with refinement, hole),

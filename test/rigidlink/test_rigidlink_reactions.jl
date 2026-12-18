@@ -42,7 +42,8 @@ _mom(p, f, o) = cross(collect(p .- o), collect(f))
         f = [P, 0.0, -P]
         model = Model([base, W, T], [Element(W, T, sec)], [NodeForce(T, f)])
         links = [RigidLink(base, W)]
-        solve!(model, links)
+        link!(model, links)
+        solve!(model)
 
         expected = [-P, 0.0, P, 0.0, -(L * P + e * P), 0.0]   # (−1000, 0, 1000, 0, −3500, 0)
         @test isapprox(model.reactions[base.globalID], expected; rtol = 1e-10, atol = 1e-8)
@@ -51,7 +52,7 @@ _mom(p, f, o) = cross(collect(p .- o), collect(f))
         assert_equilibrium(model)   # Σ reactions + Σ loads = 0 from the load definitions (A-11)
 
         # The reaction rows of the recovery map (A-8 piece 3) give the same rows.
-        f = factor_stiffness(model; links = links)
+        f = factor_stiffness(model)
         rm = recovery_map(model, f, [RecoveryRow(:reaction, base.nodeID, k, 0.0) for k in 1:6],
                           [model.loads])
         D = demands!(zeros(6, 1), rm, f, solve(f, load_matrix(model, f, [model.loads])))
@@ -81,7 +82,8 @@ _mom(p, f, o) = cross(collect(p .- o), collect(f))
             model = Model([Anode, W, Mn, T], [Element(W, Mn, sec), Element(Mn, T, sec)],
                                [NodeForce(Mn, [0.0, Q, -P])])
             links = [RigidLink(Anode, W; release = release)]
-            solve!(model, links)
+            link!(model, links)
+            solve!(model)
             return model, Anode, Mn, T
         end
         model, Anode, Mn, T = build((false, false, false, false, true, false))
@@ -109,7 +111,8 @@ _mom(p, f, o) = cross(collect(p .- o), collect(f))
         W = Node([e, 0.0, h], :free)
         model = Model([base, C, W], [Element(base, C, sec)], [NodeForce(W, [0.0, 0.0, -P])])
         links = [RigidLink(C, W)]
-        solve!(model, links)
+        link!(model, links)
+        solve!(model)
         assert_equilibrium(model)
         @test isapprox(model.reactions[base.globalID], [0.0, 0.0, P, 0.0, -e * P, 0.0];
                        rtol = 1e-9, atol = 1e-6)
@@ -141,7 +144,8 @@ _mom(p, f, o) = cross(collect(p .- o), collect(f))
                  NodeForce(A2, fA2), LineLoad(bm, [0.0, 0.0, -w])]
         model = Model([A1, A2, W1, W2, T1, T2], [c1, c2, bm], loads)
         links = [RigidLink(A1, W1), RigidLink(A2, W2)]
-        solve!(model, links)
+        link!(model, links)
+        solve!(model)
 
         assert_equilibrium(model)   # line load summed from its definition, not from Pf
 

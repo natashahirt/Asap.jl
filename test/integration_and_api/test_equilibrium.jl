@@ -278,10 +278,11 @@ end
         els = Element[Element(b, c, sec), Element(base, a, sec)]
         model = Model([a, b, c, base], els,
             Asap.AbstractLoad[NodeForce(b, [1.0e3, 2.0e3, -5.0e3]), LineLoad(els[1], [0.0, 0.0, -1.0e3])])
-        solve!(model, [RigidLink(a, b)])
+        push!(model.links, RigidLink(a, b))
+        solve!(model)
         @test (check_equilibrium(model); true)
 
-        # Master a support: the reactions written by `solve!(model, links)` include the force
+        # Master a support: the reactions written by `solve!(model)` of a linked model include the force
         # the link carries into the supported master, (Gᵀ(S·u − F)) at the fixed DOFs.
         # Found by this check (Register A-11, broken until then); fixed by A-40.
         a = Node([0.0, 0.0, 0.0], :fixed)
@@ -290,7 +291,8 @@ end
         els = Element[Element(b, c, sec)]
         model = Model([a, b, c], els,
             Asap.AbstractLoad[NodeForce(b, [1.0e3, 2.0e3, -5.0e3]), LineLoad(els[1], [0.0, 0.0, -1.0e3])])
-        solve!(model, [RigidLink(a, b)])
+        push!(model.links, RigidLink(a, b))
+        solve!(model)
         @test (check_equilibrium(model); true)
     end
 
@@ -370,9 +372,10 @@ end
         T = Node([0.5, 0.0, 3.0], :free)
         lm = Model([base, W, T], [Element(W, T, sec)],
                         Asap.AbstractLoad[NodeForce(T, [1000.0, 0.0, -1000.0])])
+        push!(lm.links, RigidLink(base, W))
         process!(lm)
-        links = [RigidLink(base, W)]
-        lf = factor_stiffness(lm; links = links)
+        lf = factor_stiffness(lm)
+        @test lf.G !== nothing
         b = [lm.loads]
         @test only(check_equilibrium(lm, lf, solve(lf, load_matrix(lm, lf, b)), b)).rtol == 1e-8
     end

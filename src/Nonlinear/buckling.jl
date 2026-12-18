@@ -42,6 +42,7 @@ factor slot (`model._factor` is not filled). Processes the model first if needed
 """
 function _first_order_state!(model::Model)
     model.processed || process!(model)
+    _refuse_linked(model, "solve_buckling!/critical_load_factor/solve_pdelta!")
     f = factor_stiffness(model)
     idx = model.freeDOFs
     F = _free_load(model, idx)
@@ -229,6 +230,7 @@ Ncr_computed = result.load_factors[1] * 1.0
 function solve_buckling!(model::Model, σ_uniform::Vector{Float64}; n::Int = 6)
     model.processed || process!(model)
     _check_synced(model._log, _VALUES, "solve_buckling!")   # S and K_G hold the inputs (0060)
+    _refuse_linked(model, "solve_buckling!")
     return _solve_buckling_eigen(model, assemble_geometric_stiffness(model, σ_uniform), n)
 end
 

@@ -61,7 +61,7 @@ element normal (every side element wound the same way), ν = t × ẑ.
 
 The row is the force and moment exerted on the side's body (its elements and the rigid
 links internal to it) by the rest of the structure, through the cut nodes and through the
-factor's rigid links (proposal 0061 §5.1, approved 16 Dec 2026):
+model's rigid links (`model.links`; proposal 0061 §5.1, approved 16 Dec 2026):
 `Σ_e Σ_{n ∈ cut ∩ e} (K_e u_e − f_e)_n + Σ_ℓ s_ℓ f_ℓ`, the first sum over the side elements
 e (`K_e + K_G,e` on a factor with a geometric stiffness, [`recovery_map`](@ref)), with forces
 taken about O: k = 1 the force along ẑ, k = 2 the moment about t through O, k = 3 the
@@ -80,7 +80,7 @@ caller adds them).
 
 The link term (audit S-3, made exact): for a link ℓ with master m and slave b, `f_ℓ` is the
 force and moment ℓ applies to b, `((S + K_G)u − F)_b` on ℓ's tied components (the ones it
-does not release and that are not supports; zero on the others), with `S + K_G` the matrix
+does not release; zero on the others), with `S + K_G` the matrix
 the factor solved and `F = P − Pf` the node loads and the equivalent nodal loads of
 element loads at b, taken about O with b's arm, and
 `s_ℓ = [b is an off-cut node of the side] − [m is an off-cut node of the side]` (a node of a
@@ -307,8 +307,9 @@ function recovery_map(model::Model, f::StiffnessFactor,
     cutfr = map(c -> _cut_frame(model, c), cuts)      # (ẑ, t, ν, …) of each cut, checked
     # Each cut's link terms (k, s_k) (0061 §5.1); none (and no allocation) without links
     # or shells.
-    cutlinks = (isempty(f.links) || f.exclude_shells) ? _NO_CUT_LINKS :
-        Vector{Tuple{Int, Int}}[_cut_link_terms(model, fr, f.links) for fr in cutfr]
+    # The links are the factor's: a link edit since factoring is refused above (0060).
+    cutlinks = (f.G === nothing || f.exclude_shells) ? _NO_CUT_LINKS :
+        Vector{Tuple{Int, Int}}[_cut_link_terms(model, fr, model.links) for fr in cutfr]
     f.has_geometric && _check_no_geometric_rows(rows)
     nr = length(rows)
     I = Int[]; J = Int[]; V = Float64[]
@@ -345,7 +346,7 @@ function recovery_map(model::Model, f::StiffnessFactor,
                 _cut_coefficients!(I, J, V, r, row.k, model, cuts[c], cutfr[c])
                 if !isempty(cutlinks) && !isempty(cutlinks[c])
                     Sl === nothing && (Sl = sparse(transpose(_link_force_S(model, f))))
-                    _cut_link_coefficients!(I, J, V, r, row.k, model, cuts[c], cutfr[c], f.links, cutlinks[c], Sl)
+                    _cut_link_coefficients!(I, J, V, r, row.k, model, cuts[c], cutfr[c], model.links, cutlinks[c], Sl)
                 end
             end
         else
@@ -354,7 +355,7 @@ function recovery_map(model::Model, f::StiffnessFactor,
         end
     end
     _load_terms!(C, model, f, rows, basis, sc)
-    f.exclude_shells || _cut_load_terms!(C, model, rows, basis, cuts, cutfr, f.links, cutlinks)
+    f.exclude_shells || _cut_load_terms!(C, model, rows, basis, cuts, cutfr, model.links, cutlinks)
     Rfull = sparse(I, J, V, nr, model.nDOFs)
     G = f.G
     R = G === nothing ? Rfull[:, f.dofs] : Rfull * G[:, f.dofs]
@@ -552,7 +553,7 @@ The links of a cut with a term in its rows (0061 §5.1): `(k, s)` for each link 
 `s = [slave off the cut in the side] − [master off the cut in the side] ≠ 0`, an off-cut
 node of the side being a node of a side element (frame `fr`) that is not a cut node.
 """
-function _cut_link_terms(model::Model, fr, links::Vector{RigidLink})
+function _cut_link_terms(model::Model, fr, links::AbstractVector{RigidLink})
     offcut = falses(length(model.nodes))
     for e in findall(fr.side), nd in model.shell_elements[e].nodes
         offcut[nd.nodeID] = !fr.iscut[nd.nodeID]
@@ -573,15 +574,15 @@ function _link_force_S(model::Model, f::StiffnessFactor)
     return Kg === nothing ? model.S : model.S + Kg
 end
 
-"""Whether link `l` ties its slave's component `i`: as `_build_rigidlink_reduction` builds
-`G`, a component it does not release and that is not a support."""
-_link_ties(model::Model, l::RigidLink, i::Int) = !l.release[i] && model.DOFs[l.nodeB.globalID[i]]
+"""Whether link `l` ties its slave's component `i`: as `_build_link_reduction` builds
+`G`, a component it does not release (a tied component is never a support: refused)."""
+_link_ties(l::RigidLink, i::Int) = !l.release[i]
 
 """R coefficients of the link terms of `:cut` row `r` (component `k`): `s·w(x_b)` on row
 `gid` of `S + K_G` for each tied component of each link term `(ℓ, s)` (0061 §5.3); `Sl` is
 `(S + K_G)ᵀ`, so its column is the row. Exact zeros are not stored."""
 function _cut_link_coefficients!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64}, r::Int,
-                                 k::Int, model::Model, cut::ShellCut, fr, links::Vector{RigidLink},
+                                 k::Int, model::Model, cut::ShellCut, fr, links::AbstractVector{RigidLink},
                                  terms::Vector{Tuple{Int, Int}}, Sl::SparseMatrixCSC{Float64, Int})
     rv = rowvals(Sl); nz = nonzeros(Sl)
     for (ℓ, s) in terms
@@ -589,7 +590,7 @@ function _cut_link_coefficients!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float
         b = l.nodeB
         wF, wM = _cut_weights(k, b.position, cut.origin, fr)
         for i in 1:6
-            _link_ties(model, l, i) || continue
+            _link_ties(l, i) || continue
             w = s * (i <= 3 ? wF[i] : wM[i - 3])
             w == 0.0 && continue
             for p in nzrange(Sl, b.globalID[i])
@@ -663,7 +664,7 @@ components at its slave b (0061 §5.3: node loads and the equivalent nodal loads
 element load at b, as `load_matrix` assembles them, before the link projection)."""
 function _cut_load_terms!(C::Matrix{Float64}, model::Model, rows::AbstractVector{RecoveryRow},
                           basis, cuts::AbstractVector{ShellCut}, cutfr,
-                          links::Vector{RigidLink}, cutlinks::Vector{Vector{Tuple{Int, Int}}})
+                          links::AbstractVector{RigidLink}, cutlinks::Vector{Vector{Tuple{Int, Int}}})
     any(row -> row.quantity === :cut, rows) || return C
     for (j, loads) in enumerate(basis), load in loads
         load isa AreaLoad || continue
@@ -686,7 +687,7 @@ function _cut_load_terms!(C::Matrix{Float64}, model::Model, rows::AbstractVector
                 b = l.nodeB
                 wF, wM = _cut_weights(row.k, b.position, cut.origin, fr)
                 for i in 1:6
-                    _link_ties(model, l, i) || continue
+                    _link_ties(l, i) || continue
                     C[r, j] -= s * (i <= 3 ? wF[i] : wM[i - 3]) * F[b.globalID[i]]
                 end
             end

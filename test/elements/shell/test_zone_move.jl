@@ -183,7 +183,9 @@ _zm_area(s) = (p = s.nodes[1].position; q = s.nodes[2].position; r = s.nodes[3].
 end
 
 @testset "resize, re-link, new factor: exact on the moved mesh (A-190 order)" begin
-    linked(m, links, shells) = (f = factor_stiffness(m; links = links);
+    # the model's links replaced by `links` (0061: a link edit, then update!)
+    linked(m, links, shells) = (empty!(m.links); append!(m.links, links);
+        update!(m; values_only = true); f = factor_stiffness(m);
         basis = [AbstractLoad[AreaLoad(shells, 5.0e3)]];
         (f, full_displacements(f, solve(f, load_matrix(m, f, basis)))))
     m, shells = _zm_model(0.4, 0.4)
@@ -197,8 +199,8 @@ end
     @test Set(objectid(l.nodeB) for l in new) == Set(objectid(l.nodeB) for l in old)
     _, u = linked(m, new, shells)
     solve_with(f) = full_displacements(f, solve(f, load_matrix(m, f, [AbstractLoad[AreaLoad(shells, 5.0e3)]])))
-    # The old factor and links, refactored after the move: the factor rebuilds the link
-    # map from the current positions, and the tied nodes are the same, so the answer is too.
+    # The old factor, refactored after the move: it reads the model's link map, rebuilt
+    # from the current positions, and the tied nodes are the same, so the answer is too.
     refactor!(f_old, m)
     @test maximum(abs, solve_with(f_old) .- u) <= 1e-12 * maximum(abs, u)
     # Mutant: re-linking with the first-build outline on the moved mesh (a footprint that

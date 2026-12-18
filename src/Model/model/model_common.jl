@@ -60,9 +60,9 @@ Fields:
   (below), which no model generation ever equals.
 - `dofs`: the solve DOFs (free minus tied slaves minus held shell-only DOFs),
   ascending.
-- `links`: the rigid links (owned by the model's log from factoring on, so an edit of
-  one is a model edit); `G` the master/slave map, `nothing` when
-  nothing is tied.
+- `G`: the model's link reduction at factoring (`model._T.G`, the master/slave map of
+  `model.links`; proposal 0061), `nothing` when nothing is tied. A link edit is a
+  value-level edit, so a factor is never used with links other than the ones it factored.
 - `hold`: DOFs held out of the solve DOFs besides the tied slaves and the held shell-only
   DOFs: the condensation masters of a [`build_condensation`](@ref) internal factor
   (`_factor_stiffness(…; hold)`, docs/solve_plan.md §2.1, S8); empty for every factor
@@ -80,7 +80,6 @@ mutable struct StiffnessFactor
     edits::NTuple{5, Int}
     generation::Int
     dofs::Vector{Int}
-    links::Vector{RigidLink}
     G::Union{Nothing, SparseMatrixCSC{Float64, Int}}
     hold::Vector{Int}
     exclude_shells::Bool
@@ -100,10 +99,10 @@ end
 # refactoring the shared factor in place. The model is deep-copied with it.
 function Base.deepcopy_internal(f::StiffnessFactor, d::IdDict)
     haskey(d, f) && return d[f]::StiffnessFactor
-    c = StiffnessFactor(f.factor, f.model, f.edits, -1, f.dofs, f.links, f.G, f.hold,
+    c = StiffnessFactor(f.factor, f.model, f.edits, -1, f.dofs, f.G, f.hold,
                         f.exclude_shells, f.has_geometric, f.Kg, f.colptr, f.rowval)
     d[f] = c
-    for name in (:model, :dofs, :links, :G, :hold, :Kg, :colptr, :rowval)
+    for name in (:model, :dofs, :G, :hold, :Kg, :colptr, :rowval)
         setfield!(c, name, Base.deepcopy_internal(getfield(f, name), d))
     end
     return c

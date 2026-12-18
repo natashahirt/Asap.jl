@@ -78,8 +78,10 @@ mutable struct StiffnessFactor
     rowval::Vector{Int}
 end
 
-factor_stiffness(model; links = RigidLink[], geometric_stiffness = nothing,
+factor_stiffness(model; geometric_stiffness = nothing,
                  exclude_shells = false) -> StiffnessFactor
+# Since proposal 0061 (Asap 0.8.0) the links are the model's (`model.links`, with the
+# reduction `model._T` built by `process!`/`update!`); no reader takes a `links` argument.
 refactor!(f::StiffnessFactor, model; geometric_stiffness = nothing) -> f
 ```
 
@@ -599,14 +601,16 @@ register, row **L-3**, with two conditions: (1) legacy is deleted from menegroth
 L-3 and saying new code (engine, MenegrothAnalysis, Asap tests written after A-8) must
 not call it. (`solve_pdelta!` and `solve_buckling!` left the writer with A-14.)
 
-It holds: `solve!(model[, links]; reprocess, postprocess)`, `solve!(model, L)`, the
-`solve(model, L | cases[, links]; …)` adapter, the drift/linear-response adapters,
-`_writer_factor!(model, links)` and the slot `model._factor::Union{Nothing,
-StiffnessFactor}` (L-4, below). L-4 allows writer
+It holds: `solve!(model; reprocess, postprocess)`, `solve!(model, L)`, the
+`solve(model, L | cases; …)` adapter, the drift/linear-response adapters,
+`_writer_factor!(model)` and the slot `model._factor::Union{Nothing,
+StiffnessFactor}` (L-4, below). Since proposal 0061 (Asap 0.8.0) every one of them reads
+the model's links (`model.links`, reduction `model._T`); none takes a `links` argument.
+L-4 allows writer
 functions to return the factor to their caller. The writer: `process!` if asked
-(today's `Q` reset, `linear_static.jl:13-17`; defaults `reprocess = false` without links,
-`true` with links, `rigidlink.jl:187`); `_writer_factor!` takes the slot and refactors it
-after a generation change (or factors fresh for other links); any other use-time mismatch
+(today's `Q` reset, `linear_static.jl:13-17`; `reprocess = false` by default, with or
+without links since 0061); `_writer_factor!` takes the slot and refactors it
+after a generation change (a link edit is one); any other use-time mismatch
 at an unchanged generation (moved node, edited spring, changed link) throws (§2.3); F from the model's
 assembled `P`/`Pf` exactly as today (`P[idx] − Pf[idx]`, `P[idx]` for shell and truss,
 `(Gᵀ (P .− Pf))[dofs]` with ties); `U = f.factor \ F` on a vector; `model.u` (padded,

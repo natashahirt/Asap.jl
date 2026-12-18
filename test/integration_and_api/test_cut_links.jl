@@ -167,8 +167,9 @@ end
 """Two cuts at x = a (right, left); rows, displacements, the solved matrix, the scale (the
 largest free-body term); checks both sides against their free bodies, and returns D."""
 function _cl_check(m, links, a, basis; oy = 0.0, opposite = true, needs_term = true)
+    link!(m, links)                         # the model owns its links (0061)
     cuts = [_cl_cut(m, a, :right; oy), _cl_cut(m, a, :left; oy)]
-    f = factor_stiffness(m; links)
+    f = factor_stiffness(m)
     D, X = _cl_demands(m, f, cuts, basis)
     K = m.S
     scale = maximum(maximum(abs, _cl_free_body(m, cuts[1], X[:, j], basis[j], K, links)) for j in eachindex(basis))
@@ -292,6 +293,7 @@ end
             kθ = 4 * 30e9 * (a^4 / 12) / 3.5
             column === :spring && add_springs!(m, [Spring(col; krx = kθ, kry = kθ)])
             links = footprint_links(shells, col, fp)
+            link!(m, links)
             tri = region_triangles(shells, regions)
             inner = region_cut(m, shells, regions, tri, :col, 1:4; origin = O, axis = (1.0, 0.0, 0.0))
             outer = region_cut(m, shells, regions, tri, :rest, 1:4; loop = 2, origin = O, axis = (1.0, 0.0, 0.0))
@@ -302,7 +304,7 @@ end
                 solve!(m)
                 Kg = assemble_geometric_stiffness(m)
             end
-            f = kg ? factor_stiffness(m; links, geometric_stiffness = Kg) : factor_stiffness(m; links)
+            f = kg ? factor_stiffness(m; geometric_stiffness = Kg) : factor_stiffness(m)
             D, X = _cl_demands(m, f, [inner, outer], basis)
             return m, shells, col, ends, links, inner, outer, basis, D, X, Kg
         end
@@ -366,8 +368,8 @@ end
 
     @testset "K7 exclude_shells: cut rows 0" begin
         m, sh, g = _cl_plate(xs, ys)
-        links = [RigidLink(g(3.0, 1.0), g(2.0, 1.0))]
-        fx = factor_stiffness(m; links, exclude_shells = true)
+        link!(m, [RigidLink(g(3.0, 1.0), g(2.0, 1.0))])
+        fx = factor_stiffness(m; exclude_shells = true)
         rm = recovery_map(m, fx, [RecoveryRow(:cut, 1, k, 0.0) for k in 1:3], basis_of(sh, g);
                           cuts = [_cl_cut(m, 2.0, :right)])
         @test iszero(rm.R) && iszero(rm.C)

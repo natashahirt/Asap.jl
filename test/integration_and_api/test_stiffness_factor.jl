@@ -29,9 +29,9 @@ function _sf_linked()
     n3 = Node([0.5, 0.0, 3.0], :free)
     m = Model([n1, n2, n3], [Element(n1, n2, _SF_SEC)],
                    AbstractLoad[NodeForce(n3, [1000.0, 0.0, -1000.0])])
-    links = [RigidLink(n2, n3)]
+    push!(m.links, RigidLink(n2, n3))
     process!(m)
-    return m, links
+    return m, collect(m.links)
 end
 
 """A 2 × 2-bay plate clamped on one edge, point load at the far corner; processed."""
@@ -186,34 +186,34 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
 
     @testset "rigid links: changed release, swapped or moved link node throws" begin
         m, links = _sf_linked()
-        solve!(m, links; reprocess = false)
+        solve!(m; reprocess = false)
         f = m._factor
-        @test f.links == links && f.G !== nothing
-        @test isempty(first(factor_events(() -> solve!(m, links; reprocess = false), () -> m._factor)))   # reused
+        @test f.G === m._T.G
+        @test isempty(first(factor_events(() -> solve!(m; reprocess = false), () -> m._factor)))   # reused
         link = links[1]
         link.release = (false, false, false, false, false, true)
-        @test_throws ArgumentError solve!(m, links; reprocess = false)
+        @test_throws ArgumentError solve!(m; reprocess = false)
         @test_throws ArgumentError refactor!(f, m)
         link.release = (false, false, false, false, false, false)
         master = link.nodeA
         link.nodeA = m.nodes[1]                          # another model node as master
-        @test_throws ArgumentError solve!(m, links; reprocess = false)
+        @test_throws ArgumentError solve!(m; reprocess = false)
         @test_throws ArgumentError refactor!(f, m)
         link.nodeA = master
         slave = link.nodeB
         slave.position = (0.6, 0.0, 3.0)
-        @test_throws ArgumentError solve!(m, links; reprocess = false)
+        @test_throws ArgumentError solve!(m; reprocess = false)
         slave.position = (0.5, 0.0, 3.0)
-        @test_throws ArgumentError solve!(m, links; reprocess = false)   # the undos are edits (0060)
+        @test_throws ArgumentError solve!(m; reprocess = false)   # the undos are edits (0060)
         update!(m; geometry = true)
-        solve!(m, links; reprocess = false)
+        solve!(m; reprocess = false)
         # A-40 hand value: base reaction (−1000, 0, 1000, 0, −3500, 0) N, N·m
         @test m.nodes[1].reaction ≈ [-1000.0, 0.0, 1000.0, 0.0, -3500.0, 0.0] atol = 1e-6
     end
 
-    @testset "the linked factor is the reduction solve!(model, links) uses" begin
+    @testset "the linked factor is the reduction solve!(model) uses" begin
         m, links = _sf_linked()
-        f = factor_stiffness(m; links = links)
+        f = factor_stiffness(m)
         G = f.G
         slave = links[1].nodeB.globalID
         @test isempty(intersect(f.dofs, slave))
@@ -221,7 +221,7 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
         Ur = f.factor \ (transpose(G) * (m.P .- m.Pf))[f.dofs]
         u = zeros(m.nDOFs)
         u[f.dofs] = Ur
-        solve!(m, links; reprocess = false)
+        solve!(m; reprocess = false)
         @test m.u == G * u                             # bitwise: the same operations
     end
 
@@ -297,9 +297,9 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
         @test thrown(() -> solve!(m)) isa ArgumentError
         @test thrown(() -> solve_pdelta!(m)) isa ArgumentError   # its first-order state
         ml, links = _sf_linked()                         # the linked writer reads P itself
-        solve!(ml, links; reprocess = false)
+        solve!(ml; reprocess = false)
         ml.loads[1].value = [2000.0, 0.0, -1000.0]
-        @test thrown(() -> solve!(ml, links; reprocess = false)) isa ArgumentError
+        @test thrown(() -> solve!(ml; reprocess = false)) isa ArgumentError
     end
 
     @testset "Ψ edited without process! throws" begin
@@ -329,31 +329,35 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
         Kgl = spzeros(ml.nDOFs, ml.nDOFs)
         s = links[1].nodeB.globalID[1]
         Kgl[s, s] = -1.0
-        @test_throws ArgumentError factor_stiffness(ml; links = links, geometric_stiffness = Kgl)
+        @test_throws ArgumentError factor_stiffness(ml; geometric_stiffness = Kgl)
     end
 
-    @testset "other links tying as many DOFs factor afresh" begin
+    @testset "other links tying as many DOFs: refactored on the new G" begin
         # Two columns; the loaded slave n3 is tied to the left top (links A) or to the
         # right top (links B): 6 tied DOFs either way, different responses.
-        function two_columns()
+        function two_columns(master)
             n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([0.0, 0.0, 3.0], :free)
             n3 = Node([0.5, 0.0, 3.0], :free)
             n4 = Node([1.0, 0.0, 0.0], :fixed); n5 = Node([1.0, 0.0, 3.0], :free)
-            m = Model([n1, n2, n3, n4, n5],
+            mc = Model([n1, n2, n3, n4, n5],
                            [Element(n1, n2, _SF_SEC), Element(n4, n5, _SF_SEC)],
                            AbstractLoad[NodeForce(n3, [1000.0, 0.0, -1000.0])])
-            process!(m)
-            return m
+            push!(mc.links, RigidLink(mc.nodes[master], n3))
+            process!(mc)
+            return mc
         end
-        m = two_columns()
-        linksA = [RigidLink(m.nodes[2], m.nodes[3])]
-        linksB = [RigidLink(m.nodes[5], m.nodes[3])]
-        solve!(m, linksA; reprocess = false)
+        m = two_columns(2)                                 # links A
+        solve!(m; reprocess = false)
         uA = copy(m.u)
-        @test first(factor_events(() -> solve!(m, linksB; reprocess = false), () -> m._factor)) == [:factor]
-        @test m._factor.links == linksB
-        fresh = two_columns()
-        solve!(fresh, [RigidLink(fresh.nodes[5], fresh.nodes[3])]; reprocess = false)
+        m.links[1] = RigidLink(m.nodes[5], m.nodes[3])     # links B
+        update!(m; values_only = true)
+        # n3 carries no stiffness, so K = (Gᵀ S G)[dofs, dofs] keeps its pattern: the link
+        # edit bumps the generation and the writer refactors with symbolic reuse, on the
+        # model's new G.
+        @test first(factor_events(() -> solve!(m; reprocess = false), () -> m._factor)) == [:refactor]
+        fresh = two_columns(5)
+        @test m._factor.G == fresh._T.G
+        solve!(fresh; reprocess = false)
         @test m.u == fresh.u                               # bitwise: the same operations
         @test m.u != uA
     end
@@ -373,7 +377,7 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
 
     @testset "link nodes outside the model are refused" begin
         # A node of another processed model (whose DOF numbers fall on this model's) and
-        # a node never processed: both would tie arbitrary DOFs; both throw at factor time.
+        # a node never processed: both would tie arbitrary DOFs; both throw when update! builds T.
         m, _ = _sf_linked()
         o1 = Node([5.0, 0.0, 0.0], :fixed)
         o2 = Node([5.0, 0.0, 3.0], :free)
@@ -382,11 +386,14 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
                            AbstractLoad[NodeForce(o3, [1.0, 0.0, 0.0])])
         process!(other)
         @test !any(n -> n === o2, m.nodes) && o2.globalID == m.nodes[2].globalID
-        @test_throws ArgumentError factor_stiffness(m; links = [RigidLink(o2, m.nodes[3])])
-        @test_throws ArgumentError solve!(m, [RigidLink(o2, m.nodes[3])]; reprocess = false)
         loose = Node([0.5, 0.0, 3.0], :free)
-        @test_throws ArgumentError factor_stiffness(m; links = [RigidLink(m.nodes[2], loose)])
-        @test_throws ArgumentError factor_stiffness(m; links = [RigidLink(loose, m.nodes[3])])
+        for bad in (RigidLink(o2, m.nodes[3]), RigidLink(m.nodes[2], loose),
+                    RigidLink(loose, m.nodes[3]))
+            m.links[1] = bad
+            @test_throws ArgumentError update!(m; values_only = true)   # at T's build
+            @test_throws ArgumentError factor_stiffness(m)              # the edit is pending
+            @test_throws ArgumentError solve!(m; reprocess = false)
+        end
     end
 
     @testset "the edit checks do not allocate (0060 §3)" begin
@@ -400,7 +407,7 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
         @test allocs(Asap._check_factor_use, ff, mf, "x") == 0
         @test allocs(Asap._check_solved, (solve!(mf); mf), "x") == 0
         ml, links = _sf_linked()
-        fl = factor_stiffness(ml; links = links)
+        fl = factor_stiffness(ml)
         @test allocs(Asap._check_factor_edits, fl, ml, 1, "x") == 0
         @test allocs(Asap._check_link_nodes, ml, links) == 0
     end
