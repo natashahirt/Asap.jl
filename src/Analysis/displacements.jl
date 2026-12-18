@@ -354,6 +354,7 @@ Local and global displacements of `element` from its nodes' `displacement` field
 the member loads `loads` ([`_deflections!`](@ref)).
 """
 function ElementDisplacements(element::AbstractElement, loads_for_elem::AbstractVector{<:AbstractLoad}; resolution = 20)
+    _check_owner_synced(element, "ElementDisplacements")
     return _element_displacements((element,), (loads_for_elem,), resolution, resolution)
 end
 
@@ -496,6 +497,7 @@ function element_deflection_profile(element::AbstractElement,
         "element_deflection_profile: resolution must be at least 2 (got $resolution)"))
     element.length > 0 || throw(ArgumentError(
         "element_deflection_profile: element $(element.elementID) has zero length"))
+    _check_owner_synced(element, "element_deflection_profile")
     for load in loads
         load.element === element || throw(ArgumentError(
             "element_deflection_profile: a load on element $(load.element.elementID) " *

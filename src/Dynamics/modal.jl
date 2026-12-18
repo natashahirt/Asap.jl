@@ -260,8 +260,8 @@ free and 314 kg in all, for a 0.3 m bottom member). Under a lumped (diagonal) ma
 `M_fr = 0`, and `total` equals the free mass exactly. Hand check (`test_eigen_sensitivities.jl`): a one-element lumped
 cantilever has `total = ρAL/2` along each axis.
 
-Throws `ArgumentError` when the shapes are not mass-orthonormal (a result from another
-model state) or `M_ff` is not positive definite.
+Throws `ArgumentError` when the shapes are not mass-orthonormal or not eigenpairs of the
+model as it is now (a result from another model state), or `M_ff` is not positive definite.
 """
 function modal_participation(model::Model, r::ModalResult)
     M, B, F = _participation_state(model, r, "modal_participation")
@@ -290,6 +290,11 @@ function _participation_state(model::Model, r::ModalResult, who::String)
     M = assemble_mass_matrix(model; type = r.mass_type)
     _check_m_orthonormal(r.mode_shapes, M, 1:r.n_modes, who)
     fr = model.freeDOFs
+    Kf = model.S[fr, fr]; Mf = M[fr, fr]           # a stiffness edit leaves M unchanged (0060 critic)
+    nK = opnorm(Kf, 1); nM = opnorm(Mf, 1)
+    for i in 1:r.n_modes
+        _check_eigenpair(Kf, Mf, nK, nM, r.omegas[i]^2, r.mode_shapes[fr, i], who, "mode", i)
+    end
     F = cholesky(Symmetric(Matrix(M[fr, fr])); check = false)
     issuccess(F) || throw(ArgumentError(
         "$who: the free-DOF mass M_ff is not positive definite (a DOF without mass)."))

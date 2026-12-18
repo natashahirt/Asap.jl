@@ -315,14 +315,19 @@ _is_listed(v::AbstractVector, x, i::Int) = 1 <= i <= length(v) && v[i] === x
 
 `f.factor \\ F`: the displacements on the solve DOFs `f.dofs` (m, rad), one column per
 column of `F` (from [`load_matrix`](@ref)), by one multi-right-hand-side
-back-substitution. Refuses a deepcopied factor (generation -1), and a factor whose model
-was edited at the value level or above since factoring (proposal 0060 §2.7).
+back-substitution. Refuses a deepcopied factor (generation -1), a factor whose model
+changed its stiffness since factoring (`add_springs!`), and one whose model was edited at
+the value level or above since factoring (proposal 0060 §2.7).
 """
 function solve(f::StiffnessFactor, F::StridedVecOrMat{Float64})
     f.generation >= 0 || throw(ArgumentError(
         "solve: the StiffnessFactor holds no valid factor (a deepcopy, or a refactor! " *
         "that threw); refactor!(f, model) first."))
-    _check_factor_edits(f, f.model::Model, _VALUES, "solve")
+    model = f.model::Model                      # `Any` field: assert the model type
+    _check_factor_edits(f, model, _VALUES, "solve")   # names the edit, so first
+    f.generation == (model._stiffness_generation::Int) || throw(ArgumentError(
+        "solve: the factor's model changed its stiffness or DOF set since factoring " *
+        "(add_springs!); refactor!(f, model) and solve again."))
     size(F, 1) == length(f.dofs) || throw(DimensionMismatch(
         "solve: F has $(size(F, 1)) rows; the factor has $(length(f.dofs)) solve DOFs."))
     return f.factor \ F

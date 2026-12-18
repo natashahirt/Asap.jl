@@ -823,7 +823,7 @@ Check that `model.u` was solved from the loads as they are now: no edit is pendi
 (proposal 0060 §2.7), and `model.u` was written by a linear solve of the current load
 generation. Otherwise, for example after `update!(model; loads_only = true)` without
 `solve!`, `u` belongs to older loads. Then every load must have a dF/dp
-(`_check_load_record`).
+(`_check_load_types`).
 """
 function _check_stored_loads(model)
     _check_synced(model._log, _LOADS, "sensitivity")
@@ -831,13 +831,12 @@ function _check_stored_loads(model)
         "sensitivity: model.u was not solved from the current load assembly (the loads " *
         "were re-populated, e.g. by update!(model; loads_only = true), or u came from " *
         "a non-linear or rigid-link solve). Call solve!(model) first."))
-    return _check_load_record(model)
+    return _check_load_types(model.loads)
 end
 
-"""Every load of the model has a dF/dp (a type the sensitivities implement); the
-staleness of the loads is the edit log's (0060)."""
-_check_load_record(model) = _check_load_types(model.loads)
-# Function barrier: `model.loads` has an abstract field type.
+"""Every load has a dF/dp (a type the sensitivities implement); the staleness of the
+loads is the edit log's (0060). A function barrier: `model.loads` has an abstract field
+type."""
 function _check_load_types(loads::AbstractVector)
     for (k, l) in enumerate(loads)
         l isa Union{NodeForce, NodeMoment, LineLoad, PointLoad, TributaryLoad, AreaLoad} ||

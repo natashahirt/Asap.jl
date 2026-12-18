@@ -48,7 +48,7 @@ update (for example `empty!(model.springs)`, then `update!`, then
 function update!(model::Model; values_only::Bool = false, loads_only::Bool = false,
                  geometry::Bool = false)
     hi = loads_only ? _LOADS : geometry ? _GEOMETRY : values_only ? _VALUES : _FULL
-    _refuse_uncovered(model._log, hi, "update!")
+    _check_synced(model._log, hi + 1, "update!")   # levels above hi are not covered (0060 §2.4)
     for element in model.frame_elements
         element isa Element && fill!(element.Q, 0.0)
     end

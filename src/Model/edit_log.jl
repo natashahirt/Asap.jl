@@ -163,17 +163,6 @@ end
         _describe(log.first[k]) * " was written after it was built. $fix"))
 end
 
-"""
-    _refuse_uncovered(log, hi, who)
-
-`update!` covers levels 1–`hi` only: throw naming the first pending edit at a level above
-`hi` and the call that covers it (0060 §2.4).
-"""
-@inline function _refuse_uncovered(log::EditLog, hi::Int, who::String)
-    hi < _TOPOLOGY && _check_synced(log, hi + 1, who)
-    return nothing
-end
-
 """Record that levels 1–`hi` of `log` are covered (after the update has finished)."""
 function _sync!(log::EditLog, hi::Int)
     c = _counts(log)
@@ -191,16 +180,9 @@ refuses until it is re-processed. Sharing is never silent.
 @inline function _own!(log::EditLog, x)
     old = getfield(x, :_log)
     old === log && return x
-    old === nothing || _mark_taken!(old, x)
+    old === nothing || _mark!(old, _TOPOLOGY, x, :_taken)
     setfield!(x, :_log, log)
     return x
-end
-
-@noinline function _mark_taken!(old::EditLog, x)
-    n = _bump!(old, _TOPOLOGY)
-    n == old.synced[_TOPOLOGY] + 1 && _note_first!(old, _TOPOLOGY,
-        _EditNote(nameof(typeof(x)), _note_id(x), _note_index(x), :_taken))
-    return nothing
 end
 
 """
@@ -227,8 +209,8 @@ const _READERS = (
     # eigen and second order
     modal_analysis = _VALUES, natural_frequencies = _VALUES, mode_shapes = _VALUES,
     modal_participation = _VALUES, assemble_mass_matrix = _VALUES,
-    assemble_mass_matrix! = _VALUES, assemble_geometric_stiffness = _VALUES,
-    geometric_stiffness = _VALUES, solve_buckling! = _LOADS, critical_load_factor = _LOADS,
+    assemble_mass_matrix! = _VALUES, assemble_geometric_stiffness = _LOADS,
+    geometric_stiffness = _LOADS, solve_buckling! = _LOADS, critical_load_factor = _LOADS,
     is_stable = _LOADS, solve_pdelta! = _LOADS,
     # tangents and adjoints
     displacement_tangent = _LOADS, displacement_adjoint = _LOADS, compliance_gradient = _LOADS,

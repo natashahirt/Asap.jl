@@ -313,6 +313,7 @@ end
     v = [1e-4, -2e-4, 3e-5, 1e-3, -2e-3, 5e-4, -3e-4, 1e-4, 2e-5, 2e-3, 1e-3, -1e-3, 2e-4, 3e-4, -1e-5, -1e-3, 5e-4, 2e-3]
     for (k, nd) in enumerate(eA.nodes); u[nd.globalID] = v[(6k - 5):6k]; end
     mdl.u = u
+    Asap._mark_u_solved!(mdl)   # this u is the state read (geometric_stiffness reads the solved state, 0060 §2.7a)
     Ks = Asap.geometric_stiffness(eA, mdl)
     s = ShellInternalForces(eA, u)
     @test norm(Asap.geometric_stiffness(eA, [s.Nxx, s.Nyy, s.Nxy]) - Ks) <= 1e-12 * norm(Ks)

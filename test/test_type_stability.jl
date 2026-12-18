@@ -63,7 +63,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "when the slot's factor is reused, once per call." *
         " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 4 to 1." *
         " 0060 piece 4 (17 Dec 2026): 1 to 0, the geometry check and the record check are deleted."),
-    "solve!(Model)"                  => (18, 0, "Abstract model fields reached from process!: the ownership loop over the abstract element and load vectors (`_own_all!`, 3; proposal 0060 §2.5, allocation-free), the " *
+    "solve!(Model)"                  => (16, 0, "0060 critic: 18→16, `_mark_taken!` folded into `_mark!`. Abstract model fields reached from process!: the ownership loop over the abstract element and load vectors (`_own_all!`, 3; proposal 0060 §2.5, allocation-free), the " *
         "function barrier of the A-44 single-node-attachment check " *
         "(`_check_shell_attachment`, src/Model/analysis/processing_pipeline.jl; typed inside, own target), " *
         "abstract load vector (src/Model/preprocessing/load_assembly.jl; A-7 step 3 removed 2), " *
@@ -119,7 +119,8 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 4 to 3."),
     # A-8 piece 3: the recovery map. Rows reach the frame elements of a `Model` through
     # its abstract element vector, and basis columns are vectors of abstract loads.
-    "recovery_map(Model)"            => (9, 0, "Once per call: the record-check barrier " *
+    "recovery_map(Model)"            => (10, 0, "Once per call: the record-check barrier " *
+        "Once per basis load: `_own!` of the abstract load (0060 §2.5, critic fix 1, 9→10). " *
         "`_frame_record_mismatch` (src/Model/analysis/linear_solve.jl) and the `_exclude_shells` " *
         "barrier (`_factored_S`, reaction rows). Once per basis load, as load_matrix: " *
         "`_check_basis_load`, the two `populate_load!` dispatches of `_basis_rhs!` (reaction " *

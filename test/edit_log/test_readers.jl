@@ -240,6 +240,41 @@ end
     end
 end
 
+# The methods T1 does not reach by name: the model-free readers of 0060 §2.7 (a caller's
+# `u` or loads) and the `condense_floor` build, which snapshots the counts (§2.8). They
+# take elements, not a model, so the T1 meta test does not classify them.
+_RD_MODEL_FREE = (
+    (:ElementInternalForces_loads, 1, _rd_portal, h -> solve!(h.m),
+     (h, c) -> ElementInternalForces(h.el, h.m, Asap.AbstractLoad[])),
+    (:ShellInternalForces_u, 1, _rd_slab, h -> solve!(h.m), (h, c) -> ShellInternalForces(h.sh, h.m.u)),
+    (:bending_moments!, 1, _rd_slab, h -> solve!(h.m), (h, c) -> bending_moments!(zeros(3), h.sh, h.m.u)),
+    (:condense_floor, 2, _rd_plate, h -> nothing, (h, c) -> condense_floor(h.shells, h.retained)),
+    (:ElementDisplacements_loads, 1, _rd_portal, h -> solve!(h.m),
+     (h, c) -> ElementDisplacements(h.el, Asap.AbstractLoad[])),
+    (:element_deflection_profile, 1, _rd_portal, h -> solve!(h.m),
+     (h, c) -> Asap.element_deflection_profile(h.el, h.m.u, Asap.AbstractLoad[])),
+    # the prescribed-membrane K_G reads no solved state: structure levels only
+    (:assemble_geometric_stiffness_σ, 2, _rd_slab, h -> nothing,
+     (h, c) -> assemble_geometric_stiffness(h.m, [-1000.0, 0.0, 0.0])))
+
+@testset "T1b: $(name) against a write at every level" for (name, lo, fixture, setup, read) in _RD_MODEL_FREE
+    for (lv, (w!, field)) in _rd_writes(fixture)
+        h = fixture()
+        c = setup(h)
+        w!(h)
+        err = try read(h, c); nothing catch e; e end
+        if lv >= lo
+            ok = err isa ArgumentError && occursin("field `$field`", err.msg) &&
+                 occursin(Asap._COVERING_CALL[lv], err.msg)
+            ok || @info "T1b $name, level $lv" err
+            @test ok
+        else
+            err === nothing || @info "T1b $name, level $lv" err
+            @test err === nothing
+        end
+    end
+end
+
 @testset "T1a: every input field marks its level, once" begin
     h = _rd_portal(); s = _rd_slab()
     sp = Spring(h.n; kz = 1e6); add_springs!(h.m, sp)
@@ -326,7 +361,8 @@ end
                       m -> ElementInternalForces(m.frame_elements[2], m),
                       m -> ElementDisplacements(m.frame_elements[2], m), m -> check_equilibrium(m),
                       m -> Asap.element_deflection_profiles(m, m.u, m.loads),
-                      m -> Asap.element_max_deflections(m, m.u, m.loads))
+                      m -> Asap.element_max_deflections(m, m.u, m.loads),
+                      m -> assemble_geometric_stiffness(m))   # K_G reads the element forces
     covering = (1 => (; loads_only = true), 2 => (; values_only = true), 3 => (; geometry = true), 5 => nothing)
     for (lv, (w!, _)) in _RD_FRAME_WRITES
         kw = Dict(covering)[lv]
@@ -351,6 +387,34 @@ end
     g = _rd_portal(); g.n.position = (0.0, 0.0, 3.5); process!(g.m); solve!(g.m)
     @test h.m.u == g.m.u
     @test ElementInternalForces(h.el, h.m).My == ElementInternalForces(g.el, g.m).My
+end
+
+@testset "critic fixes (17 Dec 2026)" begin
+    # A basis load outside model.loads is owned by the map: its edit is refused (0060 §2.5).
+    h = _rd_portal(); f = factor_stiffness(h.m)
+    q = NodeForce(h.n, [0.0, 0.0, -1e3]); basis = [Asap.AbstractLoad[q]]
+    rm = recovery_map(h.m, f, _rd_rows(), basis)
+    @test q._log === h.m._log
+    q.value = (0.0, 0.0, -2e3)
+    update!(h.m; loads_only = true)
+    U = solve(f, load_matrix(h.m, f, basis))
+    @test_throws r"RecoveryMap was built before an edit.*NodeForce.*field `value`" demands!(zeros(3, 1), rm, f, U)
+
+    # add_springs! rewrites S: the solved state and an older factor are stale until solve!.
+    h = _rd_portal(); solve!(h.m); f = factor_stiffness(h.m); F = load_matrix(h.m, f, h.basis)
+    add_springs!(h.m, Spring(h.n; kx = 1e6))
+    @test_throws "solved state" ElementInternalForces(h.el, h.m)
+    @test_throws "changed its stiffness" solve(f, F)
+    solve!(h.m)
+    g = _rd_portal(); add_springs!(g.m, Spring(g.n; kx = 1e6)); solve!(g.m)
+    @test h.m.u == g.m.u
+
+    # Modal participation of shapes from before a stiffness-only edit (M unchanged).
+    h = _rd_portal(); r = modal_analysis(h.m; n_modes = 2)
+    @test (modal_participation(h.m, r); true)
+    h.el.section = Section(; A = 0.01, E = 100e9, G = 40e9, Iz = 1e-4, Iy = 5e-5, J = 2e-5, ρ = 7850.0)
+    update!(h.m; values_only = true)
+    @test_throws "not an eigenpair" modal_participation(h.m, r)
 end
 
 @testset "adaptation 3: signed _u_generation (linked and P-Δ solves)" begin

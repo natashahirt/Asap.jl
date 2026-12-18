@@ -230,8 +230,8 @@ The affine demand map of [`recovery_map`](@ref): for basis column `j`,
 
 R and C hold stiffness, geometry and load values: rebuild after any size or geometry
 change, or any change to a basis load's value (docs/solve_plan.md §2.4, rebuild rule).
-Edits of the model's own objects are refused through `edits`; a basis load the model does
-not hold (a case load) is not tracked, and editing it after the build is the caller's.
+The map owns its basis loads (0060 §2.5), so an edit of one, as of any object of the
+model, is refused through `edits`.
 """
 struct RecoveryMap
     rows::Vector{RecoveryRow}
@@ -303,6 +303,9 @@ function recovery_map(model::Model, f::StiffnessFactor,
     _check_factor_use(f, model, "recovery_map")
     for (j, loads) in enumerate(basis), load in loads
         _check_basis_load(model, load, j, "recovery_map")
+    end
+    for loads in basis, load in loads
+        _own!(model._log, load)                # C holds it: its edits are model edits (0060 §2.5)
     end
     for (r, row) in enumerate(rows)
         _check_row(model, f, row, r, length(cuts))

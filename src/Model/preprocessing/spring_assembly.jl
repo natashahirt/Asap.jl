@@ -75,7 +75,9 @@ added once and stays. Only springs not already stored (by `===`) are stored;
 adding a stored spring again does nothing. On a processed model the spring part
 of `S` is then rebuilt in full from the elements' `K` and every stored spring's
 current `stiffness`; it throws, naming the edit, if the processed model has an edit no
-`update!` has covered yet (proposal 0060 §2.4). Before `process!` the springs are only stored. To remove springs or change the set, edit
+`update!` has covered yet (proposal 0060 §2.4). The solved state (`model.u`, forces) and
+every factor built before it are then stale until `solve!` and `refactor!`. Before
+`process!` the springs are only stored. To remove springs or change the set, edit
 `model.springs` and call `update!` (or `process!`):
 
 ```julia
@@ -120,6 +122,7 @@ function add_springs!(model::Model, springs::AbstractVector{Spring})
     make_ids!(model.springs)
     model.processed || return model
     _update_S_values!(model)                      # the elements, then every stored spring
+    model._u_generation = typemin(Int)            # u is of the old S: solve! again (0060 §2.7a)
     return model
 end
 
