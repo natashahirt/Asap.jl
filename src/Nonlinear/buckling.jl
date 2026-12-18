@@ -396,7 +396,9 @@ end
 Relative offset of the count check on a polished root (0062 §4.2): the count resolves a root
 only to its own rounding, ε‖K‖ against an eigenvalue moving at φᵀK′φ, which on frames with
 ‖K‖ dominated by the axial EA/L is a few τ (measured 2–4e-12 on one cantilever element,
-1e-11 on a portal) while Newton converges to the closed form to 1e-16. ENGINEERING JUDGMENT.
+1e-11 on a portal) while Newton converges to the closed form to 1e-16. ENGINEERING JUDGMENT;
+proposal 0062 §4.2 amended to 1e-10 (user, 18 Dec 2026, register A-724): two roots closer
+than this are one double root.
 """
 const _BUCKLING_TAU_CHECK = 1e-10
 

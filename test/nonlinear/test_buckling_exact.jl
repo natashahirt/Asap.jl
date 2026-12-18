@@ -27,7 +27,8 @@ models, K(λ) = S + Σ_e ΔK_e(λN⁰_e). References:
   (cantilever: −1.9e-10 against the O(h⁴) trend's +5e-10, ‖K‖ dominated by EA/h).
 - T7 (root counting): J(λ) against Sylvester counts of the 64-element cubic model between
   roots; a member root with K(λ) positive definite past it; a double root with two
-  independent modes; two roots 2e-6 apart separated.
+  independent modes; two roots 2e-6 apart separated; two roots 2e-11 apart (below the
+  τc = 1e-10 resolution, A-724) one double root whose modes span both.
 =#
 
 using Test
@@ -313,6 +314,33 @@ end
         ref(I) = π^2 * _BX_E * I / (4 * 9.0 * _BX_P)
         @test r.load_factors ≈ [ref(sec.Iy), ref(sec.Iz)] rtol = 1e-10
         @test r.load_factors[2] / r.load_factors[1] - 1 > 1e-6
+    end
+
+    @testset "T7: two roots 2e-11 apart (below the 1e-10 resolution) are one double root" begin
+        # A-724, user 18 Dec 2026 ("Accept 1e-10"): roots closer than the certification
+        # resolution τc = 1e-10 are reported as one double root whose two modes span both.
+        ref(I) = π^2 * _BX_E * I / (4 * 9.0 * _BX_P)
+        sec = _bx_sec(Iz = 1.5e-5 * (1 + 2e-11), Iy = 1.5e-5)
+        m = _bx_column(:cantilever, sec)
+        r = solve_buckling!(m; n = 2)
+        @test r.n_modes == 2
+        @test r.load_factors[1] == r.load_factors[2]                      # one root, twice
+        @test r.load_factors ≈ [ref(sec.Iy), ref(sec.Iz)] rtol = 1e-10
+        Φ = r.mode_shapes[m.freeDOFs, :]
+        @test rank(Φ; rtol = 1e-8) == 2
+        prob = Asap._BucklingProblem(m)
+        for i in 1:2
+            @test norm(Asap._buckling_K(prob, r.load_factors[i]) * Φ[:, i]) <= 1e-10 * norm(prob.S * Φ[:, i])
+        end
+        # The pair spans both single modes: the two separated modes of the 2e-6 model (the
+        # same DOFs, sway in each plane) lie in span(Φ).
+        ms = _bx_column(:cantilever, _bx_sec(Iz = 1.5e-5 * (1 + 2e-6), Iy = 1.5e-5))
+        Ψ = solve_buckling!(ms; n = 2).mode_shapes[ms.freeDOFs, :]
+        Q = Matrix(qr(Φ).Q)[:, 1:2]
+        for j in 1:2
+            ψ = Ψ[:, j] / norm(Ψ[:, j])
+            @test norm(ψ - Q * (Q' * ψ)) <= 1e-6
+        end
     end
 end
 
