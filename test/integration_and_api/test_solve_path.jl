@@ -490,7 +490,7 @@ end
         @test_throws ArgumentError solve(ml, cl, links)
     end
 
-    @testset "a support under a slave DOF warns once per factor build" begin
+    @testset "a support under a tied slave DOF is refused (0061 §2.3, Q4)" begin
         n1 = Node([0.0, 0.0, 0.0], :fixed)
         n2 = Node([0.0, 0.0, 3.0], :free)
         n3 = Node([0.5, 0.0, 3.0], :free)
@@ -499,11 +499,7 @@ end
                   AbstractLoad[NodeForce(n3, [1000.0, 0.0, 0.0])])
         process!(m)
         links = [RigidLink(n2, n3)]
-        warn = (:warn, r"slave DOF \d+ is a support")
-        @test_logs warn solve!(m, links; reprocess = false)      # factored: one warning
-        @test_logs solve!(m, links; reprocess = false)           # reused: none
-        update!(m; values_only = true)
-        @test_logs warn solve!(m, links; reprocess = false)      # refactored: one warning
+        @test_throws r"RigidLink 1 .*uz \(global DOF \d+\) is a support" solve!(m, links; reprocess = false)
     end
 end
 

@@ -85,65 +85,104 @@ function _check_link_nodes(model::Model, links::AbstractVector{RigidLink})
 end
 
 """
-    _build_rigidlink_reduction(model, links) -> (G, dependent)
+    _build_link_reduction(model) -> Union{Nothing, _LinkReduction}
 
-Build the master/slave reduction transformation `G` (nDOFs × nDOFs) and the list
-of `dependent` (slave-constrained) global DOF indices.
+The model's rigid-link reduction `model._T` (proposal 0061 §2.1–§2.3), from
+`model.links`, the DOF numbering and the supports: `nothing` when no link ties a DOF
+(every reader then takes its unlinked branch). Run by `process!` and by every `update!`
+except `loads_only`, after the DOF numbering.
 
-`G` maps the reduced (retained-DOF) displacement vector into the full DOF space:
-`u_full = G · u_retained`. It is the identity on retained DOFs; each dependent
-(tied slave) DOF row holds the master-DOF combination from
-`rigid_link_transformation`, so `u_slave = T · u_master` is enforced exactly.
+`G` (`nDOFs × nDOFs`) maps the retained displacements into the full DOF space,
+`u = G u`: the identity on retained DOFs; each tied slave DOF's row holds the
+master-DOF combination of `rigid_link_transformation`, so `u_slave = T u_master` holds
+exactly (Bathe §4.4; Cook §6.3). Zero offsets are not stored.
+
+Validation (§2.3), each an `ArgumentError` naming the link (its index in `model.links`
+and id): a node that is not a node of the model (`_check_link_nodes`); a tied slave DOF
+that is a support (release that DOF in the link, or remove the support: Q4, approved 16
+Dec 2026; it was a warning that dropped the tie); a slave DOF tied by two links; a chained
+link (a master DOF, with a nonzero coefficient, that is itself a tied slave).
 """
-function _build_rigidlink_reduction(model::Model, links::AbstractVector{RigidLink})
+_build_link_reduction(model::Model) = _link_reduction(model, model.links)
+
+function _link_reduction(model::Model, links::AbstractVector{RigidLink})
+    isempty(links) && return nothing
     _check_link_nodes(model, links)
     n = model.nDOFs
-
-    # combos[d] = list of (master_dof, coefficient) for each dependent (tied) slave DOF d
-    combos = Dict{Int, Vector{Tuple{Int, Float64}}}()
-    dependent = Int[]
-
-    for link in links
-        T = rigid_link_transformation(link.nodeA, link.nodeB)
-        gA = link.nodeA.globalID
-        gB = link.nodeB.globalID
+    tie = zeros(Int, n)                  # tie[d]: the link tying slave DOF d (0: retained)
+    comp = zeros(Int, n)                 # comp[d]: the slave component (1–6) d is
+    ntied = 0
+    for (k, l) in enumerate(links)
+        gB = l.nodeB.globalID
         for i in 1:6
-            link.release[i] && continue          # released: slave DOF stays independent
+            l.release[i] && continue     # released: the slave DOF stays independent
             d = gB[i]
-            if !model.DOFs[d]
-                @warn "RigidLink: slave DOF $d is a support (fixed); leaving it as a support and skipping the rigid tie for that DOF."
-                continue
-            end
-            haskey(combos, d) && error("RigidLink: slave DOF $d is constrained by more than one link (overconstrained).")
-            entries = Tuple{Int, Float64}[]
-            for j in 1:6
-                c = T[i, j]
-                c == 0.0 && continue
-                push!(entries, (gA[j], c))
-            end
-            combos[d] = entries
-            push!(dependent, d)
+            model.DOFs[d] || _throw_link(links, k, "its slave's $(_DOF_NAMES[i]) (global " *
+                "DOF $d) is a support. A tied slave DOF cannot be a support: release that " *
+                "DOF in the link (release[$i] = true) or remove the support")
+            tie[d] == 0 || _throw_link(links, k, "its slave's $(_DOF_NAMES[i]) (global DOF " *
+                "$d) is already tied by RigidLink $(tie[d]) (id :$(links[tie[d]].id)); a " *
+                "slave DOF is tied by one link (release it in one of them)")
+            tie[d] = k
+            comp[d] = i
+            ntied += 1
         end
     end
-
-    depset = Set(dependent)
-
-    # Assemble G in COO form: identity on retained rows, master-combination on dependent rows.
-    Is = Int[]; Js = Int[]; Vs = Float64[]
-    for k in 1:n
-        if haskey(combos, k)
-            for (m, c) in combos[k]
-                # Masters must themselves be retained; chained links are not supported.
-                m in depset && error("RigidLink: chained links are not supported (master DOF $m is itself a tied slave).")
-                push!(Is, k); push!(Js, m); push!(Vs, c)
-            end
-        else
-            push!(Is, k); push!(Js, k); push!(Vs, 1.0)
+    ntied == 0 && return nothing
+    # COO in row order: identity on retained rows, the master combination on tied rows.
+    Is = Vector{Int}(undef, 0); Js = Vector{Int}(undef, 0); Vs = Vector{Float64}(undef, 0)
+    sizehint!(Is, n + 2ntied); sizehint!(Js, n + 2ntied); sizehint!(Vs, n + 2ntied)
+    dependent = Vector{Int}(undef, 0)
+    sizehint!(dependent, ntied)
+    for d in 1:n
+        k = tie[d]
+        if k == 0
+            push!(Is, d); push!(Js, d); push!(Vs, 1.0)
+            continue
+        end
+        push!(dependent, d)
+        l = links[k]
+        i = comp[d]
+        A = l.nodeA.position; B = l.nodeB.position
+        r = (B[1] - A[1], B[2] - A[2], B[3] - A[3])
+        gA = l.nodeA.globalID
+        for j in 1:6
+            c = _offset_coefficient(r, i, j)
+            c == 0.0 && continue
+            m = gA[j]
+            tie[m] == 0 || _throw_link(links, k, "its master's $(_DOF_NAMES[j]) (global " *
+                "DOF $m) is a slave DOF tied by RigidLink $(tie[m]) (id " *
+                ":$(links[tie[m]].id)); chained links are not supported")
+            push!(Is, d); push!(Js, m); push!(Vs, c)
         end
     end
+    return _LinkReduction(sparse(Is, Js, Vs, n, n), dependent)
+end
 
-    G = sparse(Is, Js, Vs, n, n)
-    return G, dependent
+"""Entry `(i, j)` of `rigid_link_transformation` for the offset `r = x_B − x_A`, without
+the 6×6 matrix: 1 on the diagonal, the `θ_A × r` terms in rows 1–3, columns 4–6."""
+@inline function _offset_coefficient(r::NTuple{3, Float64}, i::Int, j::Int)
+    i == j && return 1.0
+    rx, ry, rz = r
+    i == 1 && return j == 5 ? rz : j == 6 ? -ry : 0.0
+    i == 2 && return j == 4 ? -rz : j == 6 ? rx : 0.0
+    i == 3 && return j == 4 ? ry : j == 5 ? -rx : 0.0
+    return 0.0
+end
+
+@noinline _throw_link(links, k::Int, what::String) = throw(ArgumentError(
+    "RigidLink $k (id :$(links[k].id)): $what."))
+
+"""
+    _build_rigidlink_reduction(model, links) -> (G, dependent)
+
+[`_link_reduction`](@ref) for the `links` argument paths, with `G` the identity when
+nothing is tied.
+"""
+function _build_rigidlink_reduction(model::Model, links::AbstractVector{RigidLink})
+    r = _link_reduction(model, links)
+    r === nothing && return sparse(1:model.nDOFs, 1:model.nDOFs, 1.0, model.nDOFs, model.nDOFs), Int[]
+    return r.G, r.dependent
 end
 
 """Degrees of freedom that belong to a shell node and to no frame element."""

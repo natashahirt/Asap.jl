@@ -29,6 +29,7 @@ include("test_helpers.jl")
         include("element_stiffness/test_torsion_releases.jl")   # A-52(g)
         include("rigidlink/test_rigidlink.jl")
         include("rigidlink/test_rigidlink_reactions.jl")
+        include("rigidlink/test_model_links.jl")         # 0061 piece 1: model.links, model._T
         
         # Shell elements
         include("elements/shell/test_shell_tri3.jl")

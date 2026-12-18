@@ -41,7 +41,8 @@ needs its covering call like any other. After any `update!`/`process!` the solve
 recovery map or condensation built before the edit refuses until it is rebuilt.
 
 Every option except `loads_only` rebuilds `S` from the elements, then adds the stored
-`model.springs` back, as `process!` does. To change which springs act, edit `model.springs` before the
+`model.springs` back, as `process!` does, and rebuilds the rigid-link reduction
+`model._T` from `model.links` (proposal 0061 §2.2; a link edit is a value-level edit). To change which springs act, edit `model.springs` before the
 update (for example `empty!(model.springs)`, then `update!`, then
 [`add_springs!`](@ref) with the new set).
 """
@@ -78,6 +79,9 @@ function update!(model::Model; values_only::Bool = false, loads_only::Bool = fal
         create_S!(model)
         model._factor = nothing
     end
+    # The links, their nodes' positions and the supports they meet (0061 §2.2): rebuilt by
+    # every mode but `loads_only`, after S (whose write bumped the stiffness generation).
+    loads_only || (model._T = _build_link_reduction(model))
 
     model._elemental_loads = nothing
     _sync!(model._log, hi)

@@ -21,6 +21,11 @@ vector given; assigning `model.loads = v` copies `v`, of any load type. A frame-
 model carries an empty `ShellTri3[]`, a shell-only model an empty
 `Element{FixedFixed}[]`.
 
+Rigid links (proposal 0061 §2.1) go in `model.links`, empty at construction, by its
+container methods only (`push!`, `append!`, `deleteat!`, `empty!`; the field is `const`):
+`append!(model.links, footprint_links(…))`, then `update!(model; values_only = true)` (or
+any stronger mode) or `process!`, which build the model's link reduction `model._T`.
+
 # Examples
 ```julia
 model = Model(nodes, beams, slabs, loads)   # frames and shells
@@ -57,6 +62,8 @@ mutable struct Model{F<:FrameElement, S<:ShellElement}
     _u_generation::Int            # The load generation `u` was solved with: +g linear, −g other (_mark_u_unsolved!)
     _reactions_from::Symbol       # What wrote the results: :linear, :pdelta (second-order: reactions, end and station forces with K_G; A-469) or :none
     const _log::EditLog           # The edit log of every input of the model (proposal 0060)
+    const links::ModelVector{RigidLink}  # Model-owned rigid links (proposal 0061 §2.1); edits are level 2
+    _T::Union{Nothing, _LinkReduction}   # Derived from `links` by process!/update! (not loads_only); nothing when nothing is tied
 
     function Model(
         nodes::AbstractVector{Node},
@@ -99,7 +106,9 @@ mutable struct Model{F<:FrameElement, S<:ShellElement}
             0,
             typemin(Int),
             :none,
-            log
+            log,
+            ModelVector(RigidLink[], log, _VALUES, :links),
+            nothing
         )
     end
 end
@@ -144,7 +153,8 @@ Model(nodes::AbstractVector{Node}, shell_elements::AbstractVector{<:ShellElement
     f === :nodes && return _assign_container!(m, f, v, _TOPOLOGY)
     f === :loads && return _assign_container!(m, f, v, _LOADS)
     f === :springs && return _assign_container!(m, f, v, _VALUES)
-    (f === :frame_elements || f === :shell_elements) && return setfield!(m, f, v)  # const: throws
+    (f === :frame_elements || f === :shell_elements || f === :links) &&
+        return setfield!(m, f, v)                                                 # const: throws
     return setfield!(m, f, convert(fieldtype(typeof(m), f), v))
 end
 

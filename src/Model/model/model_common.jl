@@ -13,6 +13,23 @@ struct _ScatterMap
 end
 
 """
+    _LinkReduction
+
+The model's rigid-link reduction (proposal 0061 §2.1), `model._T`: derived state built
+from `model.links` by `process!` and every `update!` except `loads_only`
+(`_build_link_reduction`, rigidlink.jl), `nothing` when no link ties a DOF.
+
+- `G`: `nDOFs × nDOFs`, `u = G u` (the identity on retained DOFs; each tied slave DOF's
+  row holds its master combination, Bathe §4.4). A factor's solve DOFs `d` give
+  `T = G[:, d]`.
+- `dependent`: the tied slave DOFs, ascending.
+"""
+struct _LinkReduction
+    G::SparseMatrixCSC{Float64, Int}
+    dependent::Vector{Int}
+end
+
+"""
     StiffnessFactor
 
 A factor of a model's stiffness on its solve DOFs, with the model's edit counts at

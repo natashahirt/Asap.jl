@@ -24,6 +24,7 @@ function process!(model::Model)
     populate_DOF_indices!(model)
     populate_loads!(model)
     create_S!(model)
+    model._T = _build_link_reduction(model)       # after the DOF numbering (0061 §2.2)
 
     model._factor = nothing
     model._elemental_loads = nothing
@@ -39,6 +40,7 @@ function _own_all!(model::Model)
     _own_each!(log, parent(model.shell_elements))
     _own_each!(log, parent(model.loads))
     _own_each!(log, parent(model.springs))
+    _own_each!(log, parent(model.links))
     return nothing
 end
 # Function barrier: one loop compiled per container's element type.
