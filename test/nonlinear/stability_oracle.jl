@@ -115,3 +115,74 @@ function oracle_clamped_det(EI, S, N, L)
     E = _oracle_expm(A * L)
     return E[1, 3] * E[2, 4] - E[1, 4] * E[2, 3]
 end
+
+"""
+    oracle_plane_loads(EI, S, N, L, pieces; d = zeros(4), stations = ()) -> (Q, v)
+
+The fixed-fixed fixed-end forces `Q` (as [`oracle_plane`](@ref)'s) under piecewise loads, and the
+deflection `v` at `stations` of the member with end data `d` = (v₁, ψ₁, v₂, ψ₂) under the same
+loads, BigFloat. `pieces`: tuples `(kind, xa, xb, wa, wb)`, `kind = 0` a point force `wa` at `xa`
+(along +v), `1` a transverse force and `2` a couple (sense of ψ) linear from `wa` at `xa` to `wb`
+at `xb`. The member is cut at every breakpoint and station; on each interval the load is
+q₀ + q₁x, m₀ + m₁x (x from the start), carried by the augmented state y = (v, ψ, V, M, 1, x),
+x′ = 1, and the interval's map is its matrix exponential; a point force is the jump V ← V − F
+(applied on leaving its cut, so a station on a point force sees the value before it: v is
+continuous there).
+"""
+function oracle_plane_loads(EI, S, N, L, pieces; d = zeros(4), stations = ())
+    EI, N, L = big(EI), big(N), big(L)
+    P = -N
+    xs = sort(unique(vcat(big(0), L, [big(p[2]) for p in pieces], [big(p[3]) for p in pieces],
+                          [big(x) for x in stations])))
+    function intensity(kind, x0, x1)     # (c₀, c₁) of the pieces of `kind` covering [x0, x1]
+        c0 = c1 = big(0)
+        for (k, xa, xb, wa, wb) in pieces
+            k == kind || continue
+            (big(xa) <= x0 && x1 <= big(xb)) || continue
+            s = (big(wb) - big(wa)) / (big(xb) - big(xa))
+            c1 += s; c0 += big(wa) - s * big(xa)
+        end
+        return c0, c1
+    end
+    T = Matrix{BigFloat}(I, 6, 6)
+    Ts = Dict{BigFloat, Matrix{BigFloat}}()      # the map from 0 to each cut, before its jumps
+    for i in 1:length(xs)
+        x = xs[i]
+        Ts[x] = copy(T)
+        for (k, xa, xb, wa, _) in pieces          # point forces at this cut
+            k == 0 && big(xa) == x || continue
+            Jm = Matrix{BigFloat}(I, 6, 6); Jm[3, 5] = -big(wa)
+            T = Jm * T
+        end
+        i == length(xs) && break
+        x1 = xs[i + 1]
+        q0, q1 = intensity(1, x, x1)
+        m0, m1 = intensity(2, x, x1)
+        A = zeros(BigFloat, 6, 6)
+        if isinf(S)
+            A[1, 2] = 1; A[4, 3] = -1; A[4, 2] = -P
+        else
+            Sb = big(S)
+            A[1, 3] = 1 / (Sb - P); A[1, 2] = Sb / (Sb - P)
+            A[4, 3] = -1 - P / (Sb - P); A[4, 2] = -P * Sb / (Sb - P)
+        end
+        A[2, 4] = 1 / EI
+        A[3, 5] = -q0; A[3, 6] = -q1
+        A[4, 5] = -m0; A[4, 6] = -m1
+        A[6, 5] = 1
+        T = _oracle_expm(A * (x1 - x)) * T
+    end
+    function start_state(d)                      # V0, M0 from v(L) = d₃, ψ(L) = d₄
+        d = big.(d)
+        VM = [T[1, 3] T[1, 4]; T[2, 3] T[2, 4]] \
+             [d[3] - T[1, 1] * d[1] - T[1, 2] * d[2] - T[1, 5],
+              d[4] - T[2, 1] * d[1] - T[2, 2] * d[2] - T[2, 5]]
+        return [d[1], d[2], VM[1], VM[2], big(1), big(0)]
+    end
+    y0 = start_state(zeros(4))
+    yL = T * y0
+    Q = [-y0[3], -y0[4], yL[3], yL[4]]
+    yd = start_state(d)
+    v = [(Ts[big(x)] * yd)[1] for x in stations]
+    return Q, v
+end

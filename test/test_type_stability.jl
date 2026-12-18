@@ -150,13 +150,14 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         " A-50 (9 Dec 2026): +1, a `Vector{<:AbstractLoad}` read, since the loads field went back to abstract in the c7d8a70 merge." *
         " A-144 (15 Dec 2026): `_throw_*` error-only helpers are no longer counted; the stale-load message `_throw_stale_load` (2) goes." *
         " A-708 (17 Dec 2026): the assembly pushes each element matrix with `globalID::Vector{Int64}` (`_push_element_Kg!`) and no longer dispatches on it per element. 22 to 21."),
-    "pdelta_tangent"                 => (19, 0, "The load-record check (4), the seed context (5), " *
+    "pdelta_tangent"                 => (23, 0, "The load-record check (4), the seed context (5), " *
         "`_foreach_rhs` dispatch (3) and `_touched_loads` messages (2), as displacement_tangent; " *
         "`_check_frames_only` error message (1); `_dQ_by_element` (1) and `_LoadIndex` (1); the " *
         "per-element barriers `_pdelta_element!` (Jacobian assembly) and `_pdelta_dKg_rhs!` " *
         "(src/Model/analysis/pdelta_sensitivity.jl, 2, once per element)." *
         " A-50 (9 Dec 2026): +1, a `Vector{<:AbstractLoad}` read, since the loads field went back to abstract in the c7d8a70 merge." *
-        " A-144 (15 Dec 2026): `_throw_*` error-only helpers are no longer counted; the stale-load message `_throw_stale_load` (2) goes."),
+        " A-144 (15 Dec 2026): `_throw_*` error-only helpers are no longer counted; the stale-load message `_throw_stale_load` (2) goes." *
+        " 0062 piece 3 (17 Dec 2026): +4, `get_elemental_loads` (the per-element load map of the member loads' Q(N), once per call; its build loop reads `hasproperty` and `elementID` on an `AbstractLoad`)."),
 )
 
 # -----------------------------------------------------------------------------

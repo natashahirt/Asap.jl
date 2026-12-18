@@ -10,7 +10,8 @@ force of the state, `N(u)`; the P-δ term along the member). Before A-469 the fo
 
 1. Nodal equilibrium (3D, two storeys, a released beam, an eccentric column, a member
    load): after `solve_pdelta!` the end forces of the members meeting at each free node
-   sum to its applied load, and at each support to load + reaction, to the P-Δ residual.
+   sum to its applied load, and at each support to load + reaction, to the P-Δ residual
+   (load P − Pf(N), the member load's fixed-end forces at the state's N, 0062 §3).
    The first-order end forces miss by the P-Δ shears.
 2. Closed form. A fixed-base cantilever of height L, axial compression P and lateral tip
    load H (AISC 360-22 Commentary C2, Fig. C-C2.3, benchmark Case 2, `aisc-360-22`
@@ -23,8 +24,8 @@ force of the state, `N(u)`; the P-δ term along the member). Before A-469 the fo
        Δ = H·(tan kL − kL)/(P·k).
    The element's base end moment equals M(0) at every number of elements per member,
    one included (the exact element, proposal 0062 §2.1; before 0062 the cubic K_G
-   converged to it as h⁴). The station moments converge to M(z) with elements per member
-   (the in-span field is 0062 piece 3). With the real area A = 14.1 in² (W14×48) they are
+   converged to it as h⁴). The station moments equal M(z) at every number of elements,
+   one included (the exact in-span field, 0062 §2.7, piece 3). With the real area A = 14.1 in² (W14×48) they are
    within the Commentary's 3 % of its bracketed (no-shear-deformation) M_base.
 3. Recovery: `ElementInternalForces` equals the stored end forces at both ends, to
    round-off. Member force rows are refused on every factor with a geometric stiffness
@@ -83,10 +84,12 @@ end
         free = m.freeDOFs
         fixed = setdiff(1:m.nDOFs, free)
         scale = maximum(abs, m.P)
-        # The P-Δ residual of the state, the accuracy equilibrium can have (P − Pf: the
-        # member load's fixed-end forces are in Q).
+        # The P-Δ residual of the state, the accuracy equilibrium can have (P − Pf(N): the
+        # member load's fixed-end forces at the state's N are in Q, 0062 §3; dPf the change
+        # from the first-order Pf, `_pdelta_load_shift!` without touching the end forces).
         Kg = assemble_geometric_stiffness(m)
-        resid = norm(((m.S + Kg) * m.u)[free] - (m.P - m.Pf)[free])
+        dPf = Asap._pdelta_load_shift!(m, false)
+        resid = norm(((m.S + Kg) * m.u)[free] - (m.P - m.Pf - dPf)[free])
         @test resid <= 1e-12 * norm(m.P)
         # Free nodes: Σ member end forces = applied nodal load.
         @test norm(g[free] - m.P[free]) <= 1e-10 * scale
@@ -97,6 +100,7 @@ end
         g1 = _a469_gather(m)
         @test norm(g1[free] - m.P[free]) >= 1e-3 * scale
         @test Asap._assemble_geometric_stiffness(m, true) == Kg     # the same K_G it adds from
+        @test Asap._pdelta_load_shift!(m, true) == dPf              # and the same Q(N) shift
         @test _a469_gather(m) == g
     end
 
@@ -140,7 +144,9 @@ end
             # Exact at every n (0062 §2.1); measured ≤ 5.5e-13 (A = 1e6·A_W14 conditions
             # the solve). Bound ENGINEERING JUDGMENT (the cubic K_G is not exact at n = 1).
             @test all(errs .< 1e-11)
-            # Stations: the P-δ moment along a coarse member converges to M(z).
+            # Stations: the P-δ moment along the member is M(z) at every n, one element
+            # included (the exact in-span field, 0062 §2.7; before 0062 it converged from
+            # the cubic field). Bound ENGINEERING JUDGMENT, measured below.
             serr = Float64[]
             for n in (1, 2, 4, 8)
                 m, es, nd = cantilever(n, P, Arigid)
@@ -157,8 +163,7 @@ end
                 push!(serr, e)
             end
             @info "A-469 Case 2, P = $Pk kips: largest station-moment error / M(0), n = 1, 2, 4, 8" serr
-            @test all(diff(serr) .< 0)
-            @test serr[end] < 1e-4
+            @test all(serr .< 1e-10)
             # The tip sway converges to Δ (the displacement solve, unchanged by A-469).
             m, es, nd = cantilever(16, P, Arigid)
             @test isapprox(m.u[nd[end].globalID[1]], Δ_exact(P); rtol = 1e-6)

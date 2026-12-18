@@ -102,14 +102,15 @@ end
 
 The second-order form of the kernel (register A-469; user decision 16 Dec 2026), for a
 state solved with the geometric stiffness of the axial force `N` (N, tension positive):
-the end forces of the matrix solved, `f̃` from `(K + K_G,e(N))·u_e`
-(`K_G,e = geometric_stiffness(element, N)`, undeformed member axes), and the moments
-of the free body `[0, x]` about its deformed section,
+the end forces of the matrix solved, `f̃` from `(K + K_G,e(N))·u_e + Q_e(N)`
+(`K_G,e = geometric_stiffness(element, N)`, undeformed member axes; the member loads'
+fixed-end forces at N, [`_load_q_shift!`](@ref), 0062 §2.6), and the moments of the free
+body `[0, x]` about its deformed section,
 
     Mz(x) += N·(Dy(x) − Dy(0)),    My(x) += N·(Dz(x) − Dz(0)),
 
-`Dy`, `Dz` the member's local deflection ([`_deflections!`](@ref) into `dout`, member
-loads included; on an eccentric member the offset line). From `x = 0` to `x = L` the
+`Dy`, `Dz` the member's exact local deflection at N ([`_deflections_exact!`](@ref) into
+`dout`, member loads included; on an eccentric member the offset line; 0062 §2.7). From `x = 0` to `x = L` the
 added moment is `N·(v₂ − v₁)`, which is `uᵀK_G,e ρ` for the rigid rotation `ρ`, so the
 moments at both ends equal the end forces. P, T, Vy and Vz are unchanged in form
 (`K_G,e` has no axial or torsion row; the shears stay transverse to the undeformed axis,
@@ -119,8 +120,9 @@ function _internal_forces!(out, element::Element, u_e::AbstractVector{Float64},
                            loads, xs::AbstractVector{Float64}, ws, N::Float64, dout)
     mul!(ws.a, element.K, u_e)
     mul!(ws.a, geometric_stiffness(element, N), u_e, 1.0, 1.0)
+    ws.a .+= _load_q_shift!(ws.b, element, loads, N)
     _internal_forces_Ku!(out, element, ws.a, loads, xs, ws)
-    _deflections!(dout, element, u_e, loads, xs, ws)
+    _deflections_exact!(dout, element, u_e, loads, xs, ws, N)
     v1, w1 = ws.a[2], ws.a[3]           # the member line's end-1 transverse displacement
     @inbounds for j in eachindex(xs)
         out.Mz[j] += N * (dout.Dy[j] - v1)

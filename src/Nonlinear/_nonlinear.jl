@@ -24,6 +24,9 @@ include("stability_functions.jl")
 # Geometric stiffness assembly
 include("geometric_stiffness.jl")
 
+# Exact fixed-end forces and in-span field at N (proposal 0062 §2.6, §2.7)
+include("member_loads.jl")
+
 # Solvers
 include("buckling.jl")
 include("pdelta.jl")

@@ -9,7 +9,10 @@ R·((K + K_G,e)u_e + Q)). The subdivided models converge to the exact element (0
 A-95's subdivision study): displacements and member end forces to 1e-6 of the n = 64 model;
 the Richardson value of n = 32, 64 (h⁴, factor 16) to 1e-7. Frames: a 3D portal with
 Timoshenko columns, one-end releases (torsion dropped and kept), a joist brace; and a
-3×3-bay, 4-storey frame. Nodal loads only (member loads are piece 3).
+3×3-bay, 4-storey frame; and (piece 3) the portal with member loads (beam gravity, column
+wind, point loads), against the same subdivided models with the loads split onto their
+elements (the cubic models carry the first-order fixed-end forces, the exact element
+Q(N) of §2.6).
 
 Tension tie: a cantilever in tension with a lateral tip load at one element against McGuire,
 Gallagher & Ziemian, Matrix Structural Analysis 2nd ed., Ex. 8.4 case 3, Δ = αL[1 −
@@ -72,10 +75,12 @@ function _pe_cubic_pdelta!(m; tol = 1e-10, max_iter = 200)
 end
 
 """A frame from `xyz` (node coordinates), `fix` (support symbol per node) and `members`
-(a, b, section, release symbol), each member split into `n` elements. The original nodes
-come first, in order. Returns the model, the original nodes and, per member, its first and
+(a, b, section, release symbol), each member split into `n` elements, and the member loads
+`mloads`: `(member, :line, w)` a `LineLoad` w (global, N/m) on every element of the member,
+`(member, :point, s, P)` a `PointLoad` P (N) at the fraction `s` of the member, on the element
+that holds it. The original nodes come first, in order. Returns the model, the original nodes and, per member, its first and
 last element."""
-function _pe_frame(xyz, fix, members, loads, n)
+function _pe_frame(xyz, fix, members, loads, n, mloads = ())
     nodes = Node[Node(collect(p), s) for (p, s) in zip(xyz, fix)]
     els = Element[]
     ends = Tuple{Int, Int}[]
@@ -93,6 +98,16 @@ function _pe_frame(xyz, fix, members, loads, n)
         push!(ends, (i0, length(els)))
     end
     ld = Asap.AbstractLoad[NodeForce(nodes[i], f) for (i, f) in loads]
+    for (k, kind, args...) in mloads
+        i0, i1 = ends[k]
+        if kind === :line
+            append!(ld, [LineLoad(els[i], args[1]) for i in i0:i1])
+        else
+            s = args[1] * n
+            j = min(floor(Int, s), n - 1)
+            push!(ld, PointLoad(els[i0 + j], s - j, args[2]))
+        end
+    end
     return Model(nodes, els, ld), ends
 end
 
@@ -123,6 +138,20 @@ function _pe_portal(col = _PE_COL)
     return xyz, fix, members, loads
 end
 
+"""The portal with member loads (0062 piece 3): gravity line loads on the beams (the
+released ones included), wind on two columns (a line load and a point load at 0.3 of the
+height), a point load on a beam at 0.3 of its span."""
+function _pe_portal_loaded(col = _PE_COL)
+    xyz, fix, members, loads = _pe_portal(col)
+    for i in eachindex(loads)
+        loads[i] = (loads[i][1], [loads[i][2][1], loads[i][2][2], -3e5])          # N
+    end
+    mloads = Any[(k, :line, [0.0, 0.0, -2e4]) for k in 9:16]                       # N/m
+    push!(mloads, (1, :line, [1.5e3, 0.0, 0.0]), (6, :point, 0.3, [4e3, -2e3, 0.0]),
+          (9, :point, 0.3, [0.0, 0.0, -3e4]))
+    return xyz, fix, members, loads, mloads
+end
+
 function _pe_tower()                                                   # 3 × 3 bays, 4 storeys
     xyz = [(4.0x, 5.0y, 3.2z) for z in 0:4 for y in 0:3 for x in 0:3]
     fix = [k <= 16 ? :fixed : :free for k in eachindex(xyz)]
@@ -145,17 +174,18 @@ end
 original nodes and member end forces (first element's start, last element's end)."""
 function _pe_compare(spec, ns)
     xyz, fix, mem, ld = spec
-    m1, _ = _pe_frame(xyz, fix, mem, ld, 1)
+    ml = length(spec) > 4 ? spec[5] : ()
+    m1, _ = _pe_frame(xyz, fix, mem, ld, 1, ml)
     @test solve_pdelta!(m1; max_iter = 200, tol = 1e-13).converged
     fr = m1.freeDOFs
-    F = m1.P[fr] .- m1.Pf[fr]
+    F = m1.P[fr] .- m1.Pf[fr] .- Asap._pdelta_load_shift!(m1, false)[fr]   # P − Pf(N) (0062 §3)
     @test norm(((m1.S + assemble_geometric_stiffness(m1)) * m1.u)[fr] - F) <= 1e-8 * norm(F)
     g = reduce(vcat, [m1.nodes[i].globalID for i in eachindex(xyz)])
     u1 = m1.u[g]
     f1 = [copy(el.forces) for el in m1.frame_elements]
     U, Fm = Dict{Int, Vector{Float64}}(), Dict{Int, Vector{Vector{Float64}}}()
     for n in ns
-        mn, en = _pe_frame(xyz, fix, mem, ld, n)
+        mn, en = _pe_frame(xyz, fix, mem, ld, n, ml)
         un, fn = _pe_cubic_pdelta!(mn)
         U[n] = un[reduce(vcat, [mn.nodes[i].globalID for i in eachindex(xyz)])]
         Fm[n] = [vcat(fn[a][1:6], fn[b][7:12]) for (a, b) in en]
@@ -173,7 +203,9 @@ end
     # at that order: portal 1.4e-9, tower 4.4e-9 (forces), Bernoulli 1.8e-10.
     @testset "$name" for (name, spec, p, ns) in (("portal, Timoshenko columns, releases, joist brace", _pe_portal(), 2, (16, 32, 64)),
                                                 ("portal, Bernoulli–Euler columns", _pe_portal(_PE_COL_BE), 4, (16, 32)),
-                                                ("3×3 bays, 4 storeys", _pe_tower(), 2, (16, 32, 64)))
+                                                ("3×3 bays, 4 storeys", _pe_tower(), 2, (16, 32, 64)),
+                                                ("portal with member loads, Timoshenko (piece 3)", _pe_portal_loaded(), 2, (16, 32, 64)),
+                                                ("portal with member loads, Bernoulli–Euler (piece 3)", _pe_portal_loaded(_PE_COL_BE), 4, (16, 32)))
         u1, f1, U, Fm, uerr, ferr, lat = _pe_compare(spec, ns)
         a, b = ns[end - 1], ns[end]
         q = 2.0^p
@@ -183,7 +215,10 @@ end
         end
         @test uerr((q * U[b] - U[a]) / (q - 1)) <= 1e-8               # T6: Richardson limit
         @test ferr([(q * Fm[b][k] - Fm[a][k]) / (q - 1) for k in eachindex(f1)]) <= 1e-8
-        @test lat(U[ns[1]]) < lat(U[ns[2]]) < lat(u1)                 # from below (stiffer models)
+        # From below (stiffer models, the same load). With member loads the cubic models'
+        # load changes with n too (first-order fixed-end forces per sub-element), so the
+        # argument does not hold; measured: the loaded portals converge from above.
+        length(spec) > 4 || @test lat(U[ns[1]]) < lat(U[ns[2]]) < lat(u1)
     end
 
     @testset "tension tie: McGuire Ex. 8.4 case 3, eq. (g), one element" begin

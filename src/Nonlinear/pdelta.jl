@@ -60,7 +60,10 @@ Step 3 runs on one [`StiffnessFactor`](@ref) of `S + K_G` on the free DOFs, held
 call (not the model's writer slot): `factor_stiffness(model; geometric_stiffness = Kg)`
 at the first iteration, then `refactor!(f, model; geometric_stiffness = Kg)` with each
 new `Kg` (symbolic reuse while the sparsity pattern holds; docs/solve_plan.md §5.1, Q7).
-The load is the assembled `P − Pf` on the free DOFs, constant through the iterations.
+The load is `P − Pf(N)` on the free DOFs: the member loads' fixed-end forces at the axial
+forces of the previous state (0062 §2.6, §3; `Pf` at the first-order state, then
+`Pf + dPf` from [`_pdelta_load_shift!`](@ref)), so each iterate solves
+`(S + ΔK(N(u_{i−1})))u_i = P − Pf(N(u_{i−1}))`.
 
 # Example
 ```julia
@@ -109,7 +112,7 @@ function solve_pdelta!(model::Model;
     u_first = copy(model.u)
     u_prev = copy(model.u)
     
-    # Get load vector (constant through iterations)
+    # First-order load P − Pf; each iterate subtracts dPf, the change of Pf to Pf(N)
     F = _free_load(model, idx)
     
     converged = false
@@ -118,6 +121,7 @@ function solve_pdelta!(model::Model;
     # Geometric stiffness from the first-order internal forces, and the one factor of
     # S + K_G on the free DOFs (no links, shells kept: `f.dofs == model.freeDOFs`).
     Kg = assemble_geometric_stiffness(model)
+    dPf = _pdelta_load_shift!(model, false)
     f = factor_stiffness(model; geometric_stiffness = Kg)
     
     for i in 1:max_iter
@@ -126,8 +130,8 @@ function solve_pdelta!(model::Model;
         # From the second iteration: the K_G of the last state, refactored
         i > 1 && refactor!(f, model; geometric_stiffness = Kg)
         
-        # Solve (S + K_G) u = F on the factor
-        U = solve(f, F)
+        # Solve (S + K_G) u = F − dPf on the factor
+        U = solve(f, F .- dPf[idx])
         
         # Update model displacement vector
         model.u = zeros(model.nDOFs)
@@ -139,7 +143,7 @@ function solve_pdelta!(model::Model;
         # Reactions and element forces with the K_G of this state, which is also the
         # next iteration's (A-40, Register A-41(f), A-469). A throw in the next refactor!
         # leaves this state written whole.
-        Kg = _post_process_pdelta!(model)
+        Kg, dPf = _post_process_pdelta!(model)
         
         # Check convergence
         du = model.u - u_prev
@@ -182,24 +186,29 @@ end
 # =============================================================================
 
 """
-    _post_process_pdelta!(model) -> Kg
+    _post_process_pdelta!(model) -> (Kg, dPf)
 
-Write the second-order results of `model.u` and return `Kg`, the K_G of this state
-(`assemble_geometric_stiffness` from the axial forces N(u)): element forces
-`R·((K + K_G,e)·u_e + Q)` (`post_process_elements!`, `_assemble_geometric_stiffness`), reactions
-`(S + K_G)·u − F` and the node fields, all with that one K_G (user decision 16 Dec 2026,
-register A-469), so the member end forces at each node balance its load and reaction to
-the P-Δ residual `‖(S + K_G(N(u)))u − F‖`. `model._reactions_from = :pdelta` marks the
+Write the second-order results of `model.u` and return `Kg`, the ΔK of this state
+(`assemble_geometric_stiffness` from the axial forces N(u)), and `dPf`, the change of the
+fixed-end force vector to `Pf(N(u))` ([`_pdelta_load_shift!`](@ref), 0062 §2.6): element
+forces `R·((K + ΔK_e)·u_e + Q_e(N))` (`post_process_elements!`,
+`_assemble_geometric_stiffness`, `_pdelta_load_shift!`), reactions
+`(S + ΔK)·u − (P − Pf − dPf)` and the node fields, all with that one state (user decision
+16 Dec 2026, register A-469), so the member end forces at each node balance its load and
+reaction to the P-Δ residual `‖(S + ΔK(N(u)))u − (P − Pf(N(u)))‖`. `model._reactions_from = :pdelta` marks the
 state: [`ElementInternalForces`](@ref) then recovers with K_G, and `check_equilibrium`
 refuses it.
 """
 function _post_process_pdelta!(model::Model)
     post_process_elements!(model)
     Kg = _assemble_geometric_stiffness(model, true)   # adds R·K_G,e·u_e to the end forces
+    dPf = _pdelta_load_shift!(model, true)             # adds R·(Q_e(N) − Q_e) to them
     reactions!(model; geometric_stiffness = Kg)
+    fx = model.fixedDOFs
+    model.reactions[fx] .+= dPf[fx]                    # r = (S + ΔK)u − P + Pf + dPf
     post_process_nodes!(model)
     model._reactions_from = :pdelta
-    return Kg
+    return Kg, dPf
 end
 
 """

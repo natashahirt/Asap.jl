@@ -1,0 +1,118 @@
+# Named result changes between review/0062-stability-functions piece 2 (1c1ecf5) and piece 3
+# (proposal 0062 §2.6, §2.7, §3: member loads' fixed-end forces at N, Q(N), in the P-Δ
+# iteration, end forces and reactions; the exact in-span field), 17 Dec 2026.
+# snapshot run base 1c1ecf5, head the piece-3 tree (rtol 1e-12): 4953 leaves, 101 mismatches,
+# 0 missing keys; 0 within their rule, 101 beyond, all by design.
+#
+# Only P-Δ leaves of the two snapshot models with member loads (portal: beam LineLoads;
+# mixed: an axial member load on element 5 and beam loads) change. Every linear, modal,
+# buckling, K_G, shell, derivative and springs leaf is bitwise unchanged: Q(N) enters only
+# the P-Δ load P − Pf(N), and Pf(N) = Pf at N = 0.
+# Largest: portal/pdelta/u 1.8e-4 of max|u|, portal/pdelta/reactions 2.5e-5 of max|r|,
+# portal amplification 1.19e-5 relative; mixed/pdelta/u 1.2e-7, mixed amplification 3.0e-8.
+# Direction checked against the exact solution: the n = 64 subdivided cubic models of the
+# loaded portal (test_pdelta_exact.jl, T8 with member loads) agree with piece 3 to 1e-6 and
+# their Richardson limit to 1e-8.
+#
+# leaf  max|Δ|/max|x|
+mixed/pdelta/frames/1/axial_force  2.0542267503087324e-9
+mixed/pdelta/frames/1/forces  4.322261807084887e-8
+mixed/pdelta/frames/1/u_e  1.4720922471983612e-7
+mixed/pdelta/frames/2/axial_force  1.7812938236627125e-9
+mixed/pdelta/frames/2/forces  2.5637586974236793e-8
+mixed/pdelta/frames/2/u_e  8.891852607301745e-8
+mixed/pdelta/frames/3/axial_force  2.34662916283122e-9
+mixed/pdelta/frames/3/forces  9.445899055641445e-9
+mixed/pdelta/frames/3/u_e  3.394166668075704e-8
+mixed/pdelta/frames/4/axial_force  1.7603898751681788e-9
+mixed/pdelta/frames/4/forces  3.888601523199046e-9
+mixed/pdelta/frames/4/u_e  7.539832490138955e-8
+mixed/pdelta/frames/5/axial_force  3.633354426584225e-7
+mixed/pdelta/frames/5/forces  3.558984317031767e-7
+mixed/pdelta/frames/5/u_e  1.377153610410439e-7
+mixed/pdelta/frames/6/axial_force  3.8401836979046267e-7
+mixed/pdelta/frames/6/forces  1.0192635925529645e-6
+mixed/pdelta/frames/6/u_e  1.377153610410439e-7
+mixed/pdelta/nodes/1/displacement  1.4720922471983612e-7
+mixed/pdelta/nodes/10/reaction  1.7515021374462048e-8
+mixed/pdelta/nodes/11/reaction  1.647519677606757e-8
+mixed/pdelta/nodes/12/reaction  5.500153168385938e-9
+mixed/pdelta/nodes/13/reaction  3.5162376580723492e-9
+mixed/pdelta/nodes/2/displacement  1.377153610410439e-7
+mixed/pdelta/nodes/3/displacement  8.891852607301745e-8
+mixed/pdelta/nodes/4/displacement  8.937372401028091e-8
+mixed/pdelta/nodes/5/displacement  5.73385152107491e-8
+mixed/pdelta/nodes/6/displacement  8.740436854799876e-8
+mixed/pdelta/nodes/7/displacement  7.539832490138955e-8
+mixed/pdelta/nodes/8/displacement  2.808284117773794e-8
+mixed/pdelta/nodes/9/displacement  3.394166668075704e-8
+mixed/pdelta/reactions  1.7515021374462048e-8
+mixed/pdelta/u  1.1887236415135521e-7
+mixed/pdelta_result/amplification  3.034812109693413e-8
+portal/pdelta/frames/1/axial_force  1.2396823778149832e-6
+portal/pdelta/frames/1/forces  4.068987267792584e-5
+portal/pdelta/frames/1/u_e  0.00010674297715989844
+portal/pdelta/frames/10/axial_force  9.385964082720803e-6
+portal/pdelta/frames/10/forces  0.00018141611754897676
+portal/pdelta/frames/10/u_e  0.00023522610575916052
+portal/pdelta/frames/11/axial_force  0.0006261320100680268
+portal/pdelta/frames/11/forces  0.0005626080019185274
+portal/pdelta/frames/11/u_e  0.00030099278583387094
+portal/pdelta/frames/12/axial_force  0.0005974715656718629
+portal/pdelta/frames/12/forces  0.00017609318752890253
+portal/pdelta/frames/12/u_e  0.0006492820698838935
+portal/pdelta/frames/13/axial_force  0.0005907262987019513
+portal/pdelta/frames/13/forces  0.0007228102606915118
+portal/pdelta/frames/13/u_e  0.00018533274371226367
+portal/pdelta/frames/14/axial_force  0.00013760449119674023
+portal/pdelta/frames/14/forces  3.086661472082995e-5
+portal/pdelta/frames/14/u_e  0.00018427392558699365
+portal/pdelta/frames/15/axial_force  0.00028052031342836966
+portal/pdelta/frames/15/forces  0.0005807623764316549
+portal/pdelta/frames/15/u_e  0.00016541404050075784
+portal/pdelta/frames/16/axial_force  0.0001945190596141908
+portal/pdelta/frames/16/forces  0.0002767813456710071
+portal/pdelta/frames/16/u_e  0.00021487875312705882
+portal/pdelta/frames/17/axial_force  4.3518367035636905e-6
+portal/pdelta/frames/17/forces  4.3518367035636905e-6
+portal/pdelta/frames/17/u_e  3.5043844519501575e-5
+portal/pdelta/frames/2/axial_force  2.904983073442438e-6
+portal/pdelta/frames/2/forces  1.4960723911094053e-5
+portal/pdelta/frames/2/u_e  3.5043844519501575e-5
+portal/pdelta/frames/3/axial_force  4.5483289219783366e-7
+portal/pdelta/frames/3/forces  6.761523369725203e-5
+portal/pdelta/frames/3/u_e  0.00023522610575916052
+portal/pdelta/frames/4/axial_force  2.547855724209086e-6
+portal/pdelta/frames/4/forces  0.00010484876411090944
+portal/pdelta/frames/4/u_e  0.0006589103369414341
+portal/pdelta/frames/5/axial_force  9.966460117917198e-7
+portal/pdelta/frames/5/forces  0.0005672216267078977
+portal/pdelta/frames/5/u_e  0.00021487875312705882
+portal/pdelta/frames/6/axial_force  1.0822731668296417e-6
+portal/pdelta/frames/6/forces  0.0004803128286790726
+portal/pdelta/frames/6/u_e  0.00018533274371226367
+portal/pdelta/frames/7/axial_force  7.686455090489897e-8
+portal/pdelta/frames/7/forces  0.0001883704637005942
+portal/pdelta/frames/7/u_e  0.00016541404050075784
+portal/pdelta/frames/8/axial_force  3.6175481537236046e-7
+portal/pdelta/frames/8/forces  0.00032413148437041456
+portal/pdelta/frames/8/u_e  0.0005877460221262066
+portal/pdelta/frames/9/axial_force  0.0010562865832250653
+portal/pdelta/frames/9/forces  0.0004565660893223153
+portal/pdelta/frames/9/u_e  4.9891252705586167e-5
+portal/pdelta/nodes/1/reaction  2.21592471815197e-5
+portal/pdelta/nodes/10/displacement  0.00018533274371226367
+portal/pdelta/nodes/11/displacement  0.00016541404050075784
+portal/pdelta/nodes/12/displacement  0.0005877460221262066
+portal/pdelta/nodes/2/reaction  6.1667848854101995e-6
+portal/pdelta/nodes/3/displacement  0.0008462399963962611
+portal/pdelta/nodes/3/reaction  2.3224590336964167e-5
+portal/pdelta/nodes/4/reaction  3.80470115384857e-5
+portal/pdelta/nodes/5/displacement  0.00010674297715989844
+portal/pdelta/nodes/6/displacement  3.5043844519501575e-5
+portal/pdelta/nodes/7/displacement  0.00023522610575916052
+portal/pdelta/nodes/8/displacement  0.0006589103369414341
+portal/pdelta/nodes/9/displacement  0.00021487875312705882
+portal/pdelta/reactions  2.4712396854556422e-5
+portal/pdelta/u  0.00018427392558699365
+portal/pdelta_result/amplification  1.185077386854062e-5
