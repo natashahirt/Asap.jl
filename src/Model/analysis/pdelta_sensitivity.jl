@@ -45,12 +45,13 @@ which the error message asks for."""
 const _PDELTA_RESIDUAL_RTOL = 1e-8
 
 """
-    _pdelta_jacobian(model::Model, u) -> (J, r, F)
+    _pdelta_jacobian(model::Model, u) -> (J, r, F, Jn)
 
 On the free DOFs: the exact Jacobian J of the P-Δ residual at u (see the file header),
 the residual r = (S + Kg(N(u)))u − F and the load F = P − Pf(N(u)) (the member loads'
-fixed-end forces at each element's N, 0062 §2.6). N is computed from u, not read from the
-stored forces.
+fixed-end forces at each element's N, 0062 §2.6); `Jn` the same Jacobian over all DOFs (its
+restrained rows are the reactions' ∂/∂u). N is computed from u, not read from the stored
+forces.
 """
 function _pdelta_jacobian(model::Model, u::Vector{Float64})
     n = model.nDOFs
@@ -63,9 +64,9 @@ function _pdelta_jacobian(model::Model, u::Vector{Float64})
         _pdelta_element!(rows, cols, vals, res, dPf, el, u, Kg, Kh, ws, eloads[el.elementID], dq)
     end
     fr = model.freeDOFs
-    J = (model.S + sparse(rows, cols, vals, n, n))[fr, fr]
+    Jn = model.S + sparse(rows, cols, vals, n, n)
     F = model.P[fr] .- model.Pf[fr] .- dPf[fr]
-    return J, res[fr] .- F, F
+    return Jn[fr, fr], res[fr] .- F, F, Jn
 end
 
 """One frame element's part of `_pdelta_jacobian` (function barrier): its block
@@ -181,7 +182,8 @@ function pdelta_adjoint(model::Model, u::Vector{Float64}, dJdu::AbstractVector{<
 end
 
 """The checks of `pdelta_tangent` and `pdelta_adjoint`, the exact Jacobian `J` on the free
-DOFs, and the sensitivity state `(ctx, lidx, buf)` their right-hand sides need."""
+DOFs, and the sensitivity state `(ctx, lidx, buf)` their right-hand sides need (with the
+elements' loads `eloads` and the full Jacobian `Jn`)."""
 function _pdelta_setup(model::Model, u::Vector{Float64}, seeds::AbstractVector{ParameterSeed},
                        who::String)
     _require_tangent_backend()
@@ -191,7 +193,7 @@ function _pdelta_setup(model::Model, u::Vector{Float64}, seeds::AbstractVector{P
         "$who: u has length $(length(u)); the model has $(model.nDOFs) DOFs."))
     _check_load_record(model)
     _check_springs_assembled(model)                   # the Jacobian reads S
-    J, res, F = _pdelta_jacobian(model, u)
+    J, res, F, Jn = _pdelta_jacobian(model, u)
     ρ = norm(res) / norm(F)
     ρ <= _PDELTA_RESIDUAL_RTOL || throw(ArgumentError(
         "$who: u is not a converged P-Δ state of the model as it is now: relative " *
@@ -200,7 +202,7 @@ function _pdelta_setup(model::Model, u::Vector{Float64}, seeds::AbstractVector{P
     ctx = _SensContext(model.nodes, _sens_elements(model))
     lidx = any(_may_touch_loads, seeds) ? _LoadIndex(model.loads) : nothing
     buf = _FrameKBuffers(typeof(_tangent_number(0.0, 0.0)))
-    return J, (ctx = ctx, lidx = lidx, buf = buf, eloads = get_elemental_loads(model))
+    return J, (ctx = ctx, lidx = lidx, buf = buf, eloads = get_elemental_loads(model), Jn = Jn)
 end
 
 """The P-Δ right-hand side of seed `s`, `dF/dp − (dS/dp) u − ∂_p(Kg) u − ∂_p(Pf(N) − Pf)` over all DOFs,
@@ -223,4 +225,221 @@ function _pdelta_rhs!(r::AbstractVector{Float64}, model::Model, st, s::Parameter
         _pdelta_dKg_rhs!(r, el, idx, u, get(dQ, el, nothing), buf, st.eloads[el.elementID])
     end
     return r
+end
+
+# -----------------------------------------------------------------------------
+# Second-order demands (0062 §5.2, register A-468)
+# -----------------------------------------------------------------------------
+
+"""The `RecoveryRow` quantities defined on a P-Δ state: node, spring and frame-member rows
+(the P-Δ derivatives are frames-only)."""
+const _PDELTA_ROWS = (:u, :reaction, :spring_force, _FORCE_ROWS..., :deflection)
+
+"""The row checks of the P-Δ demand derivatives: `recovery_map`'s ([`_check_row`](@ref)) on
+the model's free DOFs, after refusing shell and `:cut` rows."""
+function _check_pdelta_rows(model::Model, rows::AbstractVector{RecoveryRow}, who::String)
+    for (r, row) in enumerate(rows)
+        row.quantity in _PDELTA_ROWS || throw(ArgumentError(
+            "$who: row $r (:$(row.quantity)): only node, spring and frame-member rows are " *
+            "defined on a P-Δ state (frames only, 0062 §5.2)."))
+        _check_row(model, model.freeDOFs, row, r, 0, who)
+    end
+    return nothing
+end
+
+"""Frame element `el` at the dual geometry and section of seed `idx` for
+[`_pdelta_member_row`](@ref): [`_dual_member`](@ref)'s `K`, `Rm`, `ep`, and the dual end
+positions and section the second-order terms read."""
+function _pdelta_row_element(el::Element, idx::_SeedIndex, buf::_FrameKBuffers)
+    gm = _dual_member(el, idx, buf)
+    Xs, Xe = _frame_dual_ends(el, idx)
+    return (K = gm.K, Rm = gm.Rm, ep = gm.ep, Xs = Xs, Xe = Xe, P = _frame_dual_props(el, idx))
+end
+
+"""
+    _pdelta_member_row(row, el, g, u_e, loads, idx, dQe, buf, sc) -> value
+
+Member row `row` of `el` on a P-Δ state, generic in the number type: the second-order kernel
+of [`_internal_forces!`](@ref) (its `N, dout` form, A-469: end forces from
+`(K + ΔK_e(N))u_e + Q_e(N)`, moments of the deformed free body) or, for `:deflection`,
+[`_deflections_exact!`](@ref), at the axial force N of `u_e` (`_dual_axial_force`, the most
+compressive end; `dQe` its Q_e's tangent). `g` is the element at the seed's dual geometry and
+section ([`_pdelta_row_element`](@ref)), `u_e` plain or dual, each load at its dual data. With
+no seed and plain `u_e` it is the value `_internal_forces!` reports on the state.
+"""
+function _pdelta_member_row(row::RecoveryRow, el::Element, g, u_e::AbstractVector, loads,
+                            idx::_SeedIndex, dQe::Union{Nothing, Vector{Float64}},
+                            buf::_FrameKBuffers, sc)
+    N = _dual_axial_force(el, idx, u_e, dQe, buf)
+    magof(l) = _dual_magnitude(l, get(idx.loads, l, _ZERO_LOAD_SEED), idx)
+    sc.xs[1] = row.ξ * g.ep.L
+    q = row.quantity
+    q === :deflection && return _deflection_entry(
+        _deflections_exact!(sc.dout, el, u_e, loads, sc.xs, sc.ws, N, g.Rm, g.ep, magof), row.k, g.Rm)
+    Ku = g.K * u_e .+ _frame_Kg_global(el, g.Xs, g.Xe, N, g.P...) * u_e
+    for load in loads                                # + Q_e(N) − Q_e (0062 §2.6)
+        load isa ElementLoad && (Ku .+= _exact_q_shift_global(load, g.Xs, g.Xe, magof(load), g.P, N))
+    end
+    M = _force_entry(_internal_forces_Ku!(sc.fo, el, Ku, loads, sc.xs, sc.ws, g.Rm, g.ep, magof), q)
+    (q === :Mz || q === :My) || return M
+    D = _deflections_exact!(sc.dout, el, u_e, loads, sc.xs, sc.ws, N, g.Rm, g.ep, magof)
+    return q === :Mz ? M + N * (D.Dy[1] - sc.ws.a[2]) : M + N * (D.Dz[1] - sc.ws.a[3])
+end
+
+"""Whether seed `idx` moves member `el`'s row at fixed u: a node of `el`, its section, or one
+of its loads (`dQ` the seed's fixed-end-force changes by element)."""
+_pdelta_row_touched(el::Element, idx::_SeedIndex, loads, dQ) =
+    haskey(idx.frames, el) || _seed_of(idx, el.nodeStart) != _ZERO3 ||
+    _seed_of(idx, el.nodeEnd) != _ZERO3 || haskey(dQ, el) || any(l -> haskey(idx.loads, l), loads)
+
+"""
+    pdelta_demand_tangent(model::Model, rows::AbstractVector{RecoveryRow},
+                          seeds::AbstractVector{ParameterSeed}) -> Matrix{Float64}
+
+Tangent of the demands of the converged P-Δ state `model.u` of a frame-only `Model` (after
+`solve_pdelta!(model; tol)` with a tight `tol`): entry (r, j) is dD_r/dp_j, D_r the value
+of row `rows[r]` (a [`RecoveryRow`](@ref): `:u`, `:reaction`, `:spring_force`, member force
+and `:deflection` rows) on that state (0062 §5.2, A-468):
+
+- `:u`: u[d]; `:spring_force`: −k u at the spring's DOF;
+- `:reaction`: ((S + ΔK(N))u − (P − Pf(N)))[d], as `solve_pdelta!` writes the reactions;
+- member force rows: the second-order kernel of `_internal_forces!` (end forces from
+  `(K + ΔK_e(N))u_e + Q_e(N)` and the moments of the deformed free body, A-469);
+  `:deflection` rows: the exact field `_deflections_exact!` (0062 §2.7); N the element's
+  axial force from u.
+
+`dD/dp = ∂D/∂p|_u + D_u du/dp`, with du/dp from the exact Jacobian as [`pdelta_tangent`](@ref)
+(one LU, all seeds), and each member row evaluated once in dual numbers with u_e + (du_e/dp)ε,
+the element's geometry, section and loads dual in the seed and N dual through both (the
+production kernels, generic). A reaction row is the residual's restrained row: `Jn[d, :]·du/dp
+− rhs[d]`. Seeds as `pdelta_tangent`. Throws `ArgumentError` for the errors of
+`pdelta_tangent`, the row errors of `recovery_map`, and shell or `:cut` rows. Requires
+`using ForwardDiff`.
+"""
+function pdelta_demand_tangent(model::Model, rows::AbstractVector{RecoveryRow},
+                               seeds::AbstractVector{ParameterSeed})
+    who = "pdelta_demand_tangent"
+    u = model.u
+    J, st = _pdelta_setup(model, u, seeds, who)
+    _check_pdelta_rows(model, rows, who)
+    n, ns = model.nDOFs, length(seeds)
+    rhs = zeros(n, ns)
+    for (j, s) in enumerate(seeds)
+        _pdelta_rhs!(view(rhs, :, j), model, st, s, u)
+    end
+    fr = model.freeDOFs
+    du = zeros(n, ns)
+    du[fr, :] = lu(J) \ rhs[fr, :]
+    Jdu = st.Jn * du
+    sc = _dual_row_scratch(typeof(_tangent_number(0.0, 0.0)))
+    dD = zeros(length(rows), ns)
+    for (j, s) in enumerate(seeds)
+        idx = _SeedIndex(s)
+        dQ = _dQ_by_element(st.lidx, s, idx)
+        elems = IdDict{Element, Any}()               # each element at the seed's dual data
+        for (r, row) in enumerate(rows)
+            q = row.quantity
+            if q === :u || q === :reaction
+                d = model.nodes[row.target].globalID[row.k]
+                dD[r, j] = q === :u ? du[d, j] : Jdu[d, j] - rhs[d, j]
+            elseif q === :spring_force
+                sp = model.springs[row.target]
+                d = sp.globalID[row.k]
+                dk = get(idx.springs, sp, nothing)
+                dD[r, j] = -sp.stiffness[row.k] * du[d, j] - (dk === nothing ? 0.0 : dk[row.k] * u[d])
+            else
+                el = model.frame_elements[row.target]::Element
+                gid = el.globalID
+                g = get!(() -> _pdelta_row_element(el, idx, st.buf), elems, el)
+                ue = [_tangent_number(u[gid[a]], du[gid[a], j]) for a in 1:12]
+                dD[r, j] = _tangent_part(_pdelta_member_row(row, el, g, ue, st.eloads[el.elementID],
+                                                            idx, get(dQ, el, nothing), st.buf, sc))
+            end
+        end
+    end
+    return dD
+end
+
+"""
+    pdelta_demand_adjoint(model::Model, rows::AbstractVector{RecoveryRow},
+                          W::AbstractVector{<:Real}, seeds::AbstractVector{ParameterSeed})
+        -> Vector{Float64}
+
+Adjoint of [`pdelta_demand_tangent`](@ref): entry j is `Σ_r W[r] dD_r/dp_j`, the derivative
+of the scalar `Σ W ⊙ D` for every seed (0062 §5.2): one transposed solve on the LU of the
+exact Jacobian, `Jᵀλ = D_uᵀW` (free DOFs), and per seed
+
+    Σ_r W[r] ∂D_r/∂p|_u + λᵀ(−∂r/∂p),
+
+the second term each seed's P-Δ right-hand side (`_pdelta_rhs!`, as `pdelta_adjoint`). D_u of a
+member row is 12 dual evaluations of its kernel (one per DOF of the element, N dual through
+u_e); of a reaction row, the restrained row of the full Jacobian; its ∂_p is −rhs[d]. Same
+seeds, requirements and errors as the tangent; `DimensionMismatch` when `W` is not of length
+`length(rows)`. Requires `using ForwardDiff`.
+"""
+function pdelta_demand_adjoint(model::Model, rows::AbstractVector{RecoveryRow},
+                               W::AbstractVector{<:Real}, seeds::AbstractVector{ParameterSeed})
+    who = "pdelta_demand_adjoint"
+    length(W) == length(rows) || throw(DimensionMismatch(
+        "$who: W has length $(length(W)); there are $(length(rows)) rows."))
+    u = model.u
+    J, st = _pdelta_setup(model, u, seeds, who)
+    _check_pdelta_rows(model, rows, who)
+    n = model.nDOFs
+    gu, wres = zeros(n), zeros(n)                    # D_uᵀW; W of the reaction rows at their DOFs
+    sc = _dual_row_scratch(typeof(_tangent_number(0.0, 0.0)))
+    idx0 = _SeedIndex(ParameterSeed())
+    for (r, row) in enumerate(rows)
+        w = Float64(W[r])
+        w == 0 && continue
+        q = row.quantity
+        if q === :u || q === :reaction
+            d = model.nodes[row.target].globalID[row.k]
+            q === :u ? (gu[d] += w) : (wres[d] += w)
+        elseif q === :spring_force
+            sp = model.springs[row.target]
+            gu[sp.globalID[row.k]] -= w * sp.stiffness[row.k]
+        else
+            el = model.frame_elements[row.target]::Element
+            gid = el.globalID
+            g = _pdelta_row_element(el, idx0, st.buf)
+            for i in 1:12
+                ue = [_tangent_number(u[gid[a]], a == i ? 1.0 : 0.0) for a in 1:12]
+                gu[gid[i]] += w * _tangent_part(_pdelta_member_row(row, el, g, ue,
+                    st.eloads[el.elementID], idx0, nothing, st.buf, sc))
+            end
+        end
+    end
+    gu .+= transpose(st.Jn) * wres                   # the reaction rows' D_u
+    fr = model.freeDOFs
+    λ = zeros(n)
+    λ[fr] = transpose(lu(J)) \ gu[fr]
+    λ .-= wres                                       # the reaction rows' ∂_p: −rhs[d]
+    out = zeros(length(seeds))
+    rr = zeros(n)
+    for (j, s) in enumerate(seeds)
+        fill!(rr, 0.0)
+        _pdelta_rhs!(rr, model, st, s, u)
+        out[j] = dot(λ, rr)
+        idx = _SeedIndex(s)
+        dQ = _dQ_by_element(st.lidx, s, idx)
+        elems = IdDict{Element, Any}()
+        for (r, row) in enumerate(rows)              # Σ W ∂D/∂p at fixed u
+            w = Float64(W[r])
+            (w == 0 || row.quantity in (:u, :reaction)) && continue
+            if row.quantity === :spring_force
+                sp = model.springs[row.target]
+                dk = get(idx.springs, sp, nothing)
+                dk === nothing || (out[j] -= w * dk[row.k] * u[sp.globalID[row.k]])
+                continue
+            end
+            el = model.frame_elements[row.target]::Element
+            loads = st.eloads[el.elementID]
+            _pdelta_row_touched(el, idx, loads, dQ) || continue
+            g = get!(() -> _pdelta_row_element(el, idx, st.buf), elems, el)
+            out[j] += w * _tangent_part(_pdelta_member_row(row, el, g, view(u, el.globalID), loads,
+                                                           idx, get(dQ, el, nothing), st.buf, sc))
+        end
+    end
+    return out
 end

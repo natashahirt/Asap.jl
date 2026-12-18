@@ -250,23 +250,54 @@ plus the negative released pivots: `[D_s + D_a < 0]` for one end released, `[D_s
 `S + ΔK` factors (§3).
 """
 function _member_J0(::Type{R}, L, N, EI::Tuple, Φ::Tuple) where {R<:Release}
-    J = 0
-    N < 0 || return J
-    for p in 1:2
+    (a, b) = _member_J0_parts(R, L, N, EI, Φ)
+    return sum(a) + sum(b)
+end
+
+"""
+    _member_J0_parts(R, L, N, EI, Φ) -> ((n_s, n_a, n₁, n₂), (…))
+
+The terms of [`_member_J0`](@ref), per plane: `n_s`, `n_a` and the released pivots, `n₁ =
+[D_s + D_a < 0]`, `n₂ = 0` for one end released, `n₁ = [D_s < 0]`, `n₂ = [D_a < 0]` for both.
+All zero in tension. A member root is where one term rises and the total with it
+([`_member_root_h`](@ref)); a term can also step at a pole of a pivot, with another stepping
+back at the same N (the total does not move there).
+"""
+function _member_J0_parts(::Type{R}, L, N, EI::Tuple, Φ::Tuple) where {R<:Release}
+    N < 0 || return ((0, 0, 0, 0), (0, 0, 0, 0))
+    return ntuple(Val(2)) do p
         EIp, Φp = EI[p], Φ[p]
         c = Φp / 3
         z = -N * L^2 / (4 * EIp * _engesser_ratio(EIp, L, Φp, N))
         t = sqrt(z)
         m = floor(Int, t / π)
+        ns, na = 0, 0
         if m > 0
             G = (1 + c * t^2) * sin(t) - t * cos(t)
-            J += m + (m - 1) + ((iseven(m) ? G : -G) > 0)
+            ns, na = m, (m - 1) + Int((iseven(m) ? G : -G) > 0)
         end
-        R === FixedFixed && continue
+        R === FixedFixed && return (ns, na, 0, 0)
         Ds, Da = _stability_plane(EIp, L, Φp, N)
-        J += R <: Union{FreeFree, Joist} ? (Ds < 0) + (Da < 0) : (Ds + Da < 0)
+        R <: Union{FreeFree, Joist} ? (ns, na, Int(Ds < 0), Int(Da < 0)) : (ns, na, Int(Ds + Da < 0), 0)
     end
-    return J
+end
+
+"""
+    _member_root_h(R, L, N, EI, Φ, p, term, m) -> h
+
+The scalar condition h(N) = 0 of a member root (0062 §5.3) for term `term` of plane `p` of
+[`_member_J0_parts`](@ref), generic in the number type (its derivatives by dual numbers):
+`term` 1 `t − mπ` (`t = √z`), 2 `G(t)`, 3 `D_s + D_a` (one end released) or `D_s` (both),
+4 `D_a`. ENGINEERING JUDGMENT: these are the functions whose sign the count reads (A.8).
+"""
+function _member_root_h(::Type{R}, L, N, EI::Tuple, Φ::Tuple, p::Int, term::Int, m::Int) where {R<:Release}
+    EIp, Φp = EI[p], Φ[p]
+    t = sqrt(-N * L^2 / (4 * EIp * _engesser_ratio(EIp, L, Φp, N)))
+    term == 1 && return t - m * π
+    term == 2 && return (1 + Φp / 3 * t^2) * sin(t) - t * cos(t)
+    Ds, Da = _stability_plane(EIp, L, Φp, N)
+    term == 3 && return R <: Union{FreeFree, Joist} ? Ds : Ds + Da
+    return Da
 end
 
 @noinline _throw_engesser_range(who, N, EI, L, Φ) = throw(AsapAnalysisError(:indefinite,

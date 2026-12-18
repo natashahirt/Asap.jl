@@ -441,17 +441,21 @@ axial `Dx` as the first-order kernel (it does not depend on N); `Dy`, `Dz` the e
 released end rotations are those of zero moment under K(N) and the loads; the deflection at a
 station `0 < x < L` is the displacement of a node at `x` of the member split there into two
 exact elements, condensed from the end values. `ws.a` holds the member-line end displacements,
-as after `_deflections!`.
+as after `_deflections!`. Generic in the number type, as `_deflections!`: the P-Δ demand
+derivatives ([`pdelta_demand_tangent`](@ref)) pass `u_e`, `N`, the rotation `Rm`, the
+properties `ep` and `magof` (each load's data) in dual numbers.
 """
-function _deflections_exact!(out, element::Element{R}, u_e::AbstractVector{Float64}, loads,
-                             xs::AbstractVector, ws, N::Float64) where {R}
-    _deflections!(out, element, u_e, loads, xs, ws)
+function _deflections_exact!(out, element::Element{R}, u_e::AbstractVector, loads,
+                             xs::AbstractVector, ws, N, Rm::AbstractMatrix = element.R,
+                             ep = ElementProps(element), magof = _load_magnitude) where {R}
+    _deflections!(out, element, u_e, loads, xs, ws, Rm, ep, magof)
     ul = ws.a
-    L = element.length
-    R3 = view(element.R, 1:3, 1:3)
-    EI, Φ = _frame_EI(element), _shear_params(element)
+    L = ep.L
+    R3 = view(Rm, 1:3, 1:3)
+    EI, Φ = (ep.E * ep.Iz, ep.E * ep.Iy), _shear_params(ep)
+    mags = map(magof, loads)
     pl, D = _member_planes(EI, Φ, L, L, N)
-    Q = _window_Q(pl, loads, L, R3, 0.0, L, true)
+    Q = _window_Q(pl, loads, L, R3, zero(L), L, true, mags)
     d = ntuple(2) do p
         iv1, iψ1, iv2, iψ2, s = p == 1 ? (2, 6, 8, 12, 1.0) : (3, 5, 9, 11, -1.0)
         _released_rotations(R, Q[p], D[p]..., N, L, (ul[iv1], s * ul[iψ1], ul[iv2], s * ul[iψ2]))
@@ -462,7 +466,7 @@ function _deflections_exact!(out, element::Element{R}, u_e::AbstractVector{Float
         elseif x >= L
             out.Dy[j], out.Dz[j] = d[1][3], d[2][3]
         else
-            out.Dy[j], out.Dz[j] = _split_deflection(EI, Φ, L, N, loads, R3, x, d)
+            out.Dy[j], out.Dz[j] = _split_deflection(EI, Φ, L, N, loads, R3, x, d, mags)
         end
     end
     return out
@@ -471,12 +475,12 @@ end
 """The deflections `(v, w)` at `x` (0 < x < L): the node at `x` of the member split into
 `[0, x]` and `[x, L]`, from the end data `d` (ψ-form, per plane) and the loads, by the 2×2
 condensation per plane (K_L,end + K_R,start)·d_x = −(K_L,end-start d_start + K_R,start-end d_end
-+ Q_L,end + Q_R,start)."""
-function _split_deflection(EI, Φ, L, N, loads, R3, x, d)
++ Q_L,end + Q_R,start); `mags` the loads' data (`_window_Q`)."""
+function _split_deflection(EI, Φ, L, N, loads, R3, x, d, mags)
     plL, DL = _member_planes(EI, Φ, L, x, N)
     plR, DR = _member_planes(EI, Φ, L, L - x, N)
-    QL = _window_Q(plL, loads, L, R3, 0.0, x, true)
-    QR = _window_Q(plR, loads, L, R3, x, L, false)
+    QL = _window_Q(plL, loads, L, R3, zero(x), x, true, mags)
+    QR = _window_Q(plR, loads, L, R3, x, L, false, mags)
     return ntuple(2) do p
         KL(i, j) = _plane_K(DL[p]..., N, x, i, j)
         KR(i, j) = _plane_K(DR[p]..., N, L - x, i, j)

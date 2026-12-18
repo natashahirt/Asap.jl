@@ -124,6 +124,7 @@ include("test_helpers.jl")
         include("derivatives/test_forwarddiff.jl")
         include("derivatives/test_eigen_sensitivities.jl")
         include("derivatives/test_pdelta_sensitivities.jl")
+        include("derivatives/test_stability_function_derivatives.jl")
     end
 
     # =========================================================================

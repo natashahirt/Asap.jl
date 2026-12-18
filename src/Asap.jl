@@ -193,12 +193,11 @@ export is_stable
 # After Dynamics and Nonlinear: they take ModalResult / BucklingResult and the mass and
 # geometric stiffness kernels.
 include("Model/analysis/eigen_sensitivity.jl")
-include("Model/analysis/pdelta_sensitivity.jl")
 export modal_tangent
 export modal_cluster_tangent
 export mode_shape_tangent, modal_participation_tangent
 export buckling_tangent
-export pdelta_tangent, pdelta_adjoint
+export pdelta_tangent, pdelta_adjoint, pdelta_demand_tangent, pdelta_demand_adjoint
 
 # ANALYSIS - Internal forces and displacements
 include("Analysis/translations.jl")
@@ -208,6 +207,7 @@ include("Analysis/displacements.jl")
 include("Analysis/force_displacement.jl")
 include("Analysis/shell_forces.jl")
 include("Analysis/recovery_map.jl")      # D = R·U + C (A-8 piece 3)
+include("Model/analysis/pdelta_sensitivity.jl")   # after recovery_map: its demand rows (0062 §5.2)
 export RecoveryRow, RecoveryMap, ShellCut, region_cut, recovery_map, demands!, demand_tangent, demand_adjoint
 export etype2DOF
 export ElementInternalForces, ElementForceAndDisplacement, ElementProps

@@ -292,7 +292,7 @@ function recovery_map(model::Model, f::StiffnessFactor,
         _check_basis_load(model, load, j, "recovery_map")
     end
     for (r, row) in enumerate(rows)
-        _check_row(model, f, row, r, length(cuts))
+        _check_row(model, f.free, row, r, length(cuts))
     end
     cutfr = map(c -> _cut_frame(model, c), cuts)      # (ẑ, t, ν, …) of each cut, checked
     # Each cut's link terms (k, s_k) (0061 §5.1); none (and no allocation) without links
@@ -381,15 +381,16 @@ function demands!(D::StridedMatrix{Float64}, m::RecoveryMap, f::StiffnessFactor,
 end
 
 """
-    _check_row(model, f, row, r)
+    _check_row(model, free, row, r, ncuts = 0, who = "recovery_map")
 
-The row checks of [`recovery_map`](@ref) (docs/solve_plan.md §2.1). Throws
-`ArgumentError` naming row `r`.
+The row checks of [`recovery_map`](@ref) (docs/solve_plan.md §2.1), `free` the free DOFs
+(sorted). Throws `ArgumentError` naming `who` and row `r`.
 """
-function _check_row(model::Model, f::StiffnessFactor, row::RecoveryRow, r::Int, ncuts::Int = 0)
+function _check_row(model::Model, free::AbstractVector{<:Integer}, row::RecoveryRow, r::Int,
+                    ncuts::Int = 0, who::String = "recovery_map")
     q = row.quantity; t = row.target; k = row.k; ξ = row.ξ
     bad(msg) = throw(ArgumentError(
-        "recovery_map: row $r (:$q, target $t, k $k, ξ $ξ): $msg"))
+        "$who: row $r (:$q, target $t, k $k, ξ $ξ): $msg"))
     if q === :u || q === :reaction || q === :spring_force
         ξ == 0.0 || bad("ξ must be 0.0 for a node or spring row.")
         if q === :spring_force
@@ -402,7 +403,7 @@ function _check_row(model::Model, f::StiffnessFactor, row::RecoveryRow, r::Int, 
         1 <= t <= n || bad("node index outside 1:$n.")
         gid = model.nodes[t].globalID
         1 <= k <= length(gid) || bad("k must be in 1:$(length(gid)).")
-        q === :reaction && insorted(gid[k], f.free) && bad(
+        q === :reaction && insorted(gid[k], free) && bad(
             "DOF $(gid[k]) is not restrained; a reaction row needs a fixed DOF.")
         return nothing
     elseif q in _FORCE_ROWS || q === :deflection
@@ -626,7 +627,8 @@ function _check_no_geometric_rows(rows::AbstractVector{RecoveryRow})
             "recovery_map: row $r ($(row.quantity)) on a factor with a geometric stiffness: " *
             ":cut and member force rows are not defined through a caller's K_G (proposal 0062 " *
             "Q5). Read second-order member forces from solve_pdelta!'s state " *
-            "(ElementInternalForces(element, model), element.forces)."))
+            "(ElementInternalForces(element, model), element.forces), and their derivatives " *
+            "with pdelta_demand_tangent / pdelta_demand_adjoint."))
     end
     return nothing
 end
@@ -996,11 +998,7 @@ function _partial_context(model::Model, f::StiffnessFactor, rm::RecoveryMap, bas
             load isa ElementLoad && push!(by_el[b][load.element.elementID::Int], load)
         end
         Td = typeof(_tangent_number(0.0, 0.0))
-        sc = (ws = (a = zeros(Td, 12), b = zeros(Td, 12), Te = zeros(12, 12)), Ku = zeros(Td, 12),
-              xs = zeros(Td, 1), fo = (P = zeros(Td, 1), Vy = zeros(Td, 1), Vz = zeros(Td, 1),
-                                       T = zeros(Td, 1), Mz = zeros(Td, 1), My = zeros(Td, 1)),
-              dout = (Dx = zeros(Td, 1), Dy = zeros(Td, 1), Dz = zeros(Td, 1)))
-        member = (by_el = by_el, buf = _FrameKBuffers(Td), sc = sc)
+        member = (by_el = by_el, buf = _FrameKBuffers(Td), sc = _dual_row_scratch(Td))
     end
     cut = nothing
     if !f.exclude_shells && any(row -> row.quantity === :cut, rm.rows)
@@ -1015,6 +1013,14 @@ function _partial_context(model::Model, f::StiffnessFactor, rm::RecoveryMap, bas
     end
     return (nb = nb, member = member, cut = cut, shells = !f.exclude_shells)
 end
+
+"""The one-station scratch of a member row evaluated in the dual number type `Td`
+(`_dual_member_row`, `_pdelta_member_row`)."""
+_dual_row_scratch(::Type{Td}) where {Td} =
+    (ws = (a = zeros(Td, 12), b = zeros(Td, 12), Te = zeros(12, 12)), Ku = zeros(Td, 12),
+     xs = zeros(Td, 1), fo = (P = zeros(Td, 1), Vy = zeros(Td, 1), Vz = zeros(Td, 1),
+                              T = zeros(Td, 1), Mz = zeros(Td, 1), My = zeros(Td, 1)),
+     dout = (Dx = zeros(Td, 1), Dy = zeros(Td, 1), Dz = zeros(Td, 1)))
 
 """
     _foreach_member_partial(fn, model, rm, X, pc, s)

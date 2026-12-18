@@ -23,7 +23,7 @@ Generic in the number type, as [`_internal_forces_Ku!`](@ref): `demand_tangent` 
 the rotation `Rm`, the properties `ep` and `magof` (each load's data, the form of
 [`_load_magnitude`](@ref)) in dual numbers, with `u_e` fixed; `out`, `ws.a` are then dual.
 """
-function _deflections!(out, element::Element, u_e::AbstractVector{Float64},
+function _deflections!(out, element::Element, u_e::AbstractVector,
                        loads, xs::AbstractVector, ws, Rm::AbstractMatrix = element.R,
                        ep::ElementProps = ElementProps(element), magof = _load_magnitude)
     ul = mul!(ws.a, Rm, u_e)

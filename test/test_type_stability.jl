@@ -138,7 +138,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "(src/Model/analysis/eigen_sensitivity.jl, `_modal_terms`), once per touched element." *
         " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 7 to 6."),
     "modal_cluster_tangent"          => (6, 0, "As modal_tangent (same `_modal_terms`)."),
-    "buckling_tangent"               => (23, 0, "The 16 of displacement_tangent (it calls it " *
+    "buckling_tangent"               => (27, 0, "The 16 of displacement_tangent (it calls it " *
         "for du: load-record check, seed context, `_foreach_rhs` dispatch, `_touched_loads` " *
         "messages, `_frame_record_mismatch`); `_check_frames_only` error message (1); the Kg " *
         "assembly barriers `geometric_stiffness`/`_add_element_Kg!` over the abstract element " *
@@ -150,7 +150,8 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         " A-50 (9 Dec 2026): +1, a `Vector{<:AbstractLoad}` read, since the loads field went back to abstract in the c7d8a70 merge." *
         " 0062 piece 4 (17 Dec 2026): K(λ) of the exact root solve replaces the pencil's K_G; the barrier `_frame_Kg_state!` becomes `_push_buckling_Ke!` (src/Nonlinear/buckling.jl, once per element), and `_BucklingProblem` adds `_engesser_limit` (λ_max, once per element) and `_geometry_matches` (its stored-geometry check, A-38). 21 to 23." *
         " A-144 (15 Dec 2026): `_throw_*` error-only helpers are no longer counted; the stale-load message `_throw_stale_load` (2) goes." *
-        " A-708 (17 Dec 2026): the assembly pushes each element matrix with `globalID::Vector{Int64}` (`_push_element_Kg!`) and no longer dispatches on it per element. 22 to 21."),
+        " A-708 (17 Dec 2026): the assembly pushes each element matrix with `globalID::Vector{Int64}` (`_push_element_Kg!`) and no longer dispatches on it per element. 22 to 21." *
+        " 0062 piece 5 (17 Dec 2026), 23 to 27, the count now: `displacement_adjoint` for the response through N⁰, one per mode, in place of displacement_tangent (16: its load-record check, seed context, `_foreach_basis_rhs` dispatch and messages, the call and its argument vector, src/Model/analysis/sensitivity.jl:1118); `_dQ_by_element` (`_dF_load`, 1) and `_LoadIndex` (1); the per-element barriers `_buckling_dK_terms!`, `_buckling_dKg_terms!` and `_nodal_root_du!` (3); for member roots `_member_root_term`, `_axial_force_du` and `_member_root_explicit` (3, once per root or touched element); `_BucklingProblem`'s `_engesser_limit`, `_push_buckling_Ke!` and `_geometry_matches` (3)."),
     "pdelta_tangent"                 => (23, 0, "The load-record check (4), the seed context (5), " *
         "`_foreach_rhs` dispatch (3) and `_touched_loads` messages (2), as displacement_tangent; " *
         "`_check_frames_only` error message (1); `_dQ_by_element` (1) and `_LoadIndex` (1); the " *
@@ -159,6 +160,17 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         " A-50 (9 Dec 2026): +1, a `Vector{<:AbstractLoad}` read, since the loads field went back to abstract in the c7d8a70 merge." *
         " A-144 (15 Dec 2026): `_throw_*` error-only helpers are no longer counted; the stale-load message `_throw_stale_load` (2) goes." *
         " 0062 piece 3 (17 Dec 2026): +4, `get_elemental_loads` (the per-element load map of the member loads' Q(N), once per call; its build loop reads `hasproperty` and `elementID` on an `AbstractLoad`)."),
+    "pdelta_demand_tangent"          => (27, 0, "0062 piece 5 (17 Dec 2026). The setup and right-hand " *
+        "sides of pdelta_tangent (22: the load-record check, the seed context, `_foreach_rhs` " *
+        "dispatch and messages, `_dQ_by_element`, `_LoadIndex`, `_pdelta_element!`, " *
+        "`get_elemental_loads`), with `_fem_linear_partial` in a load partial (1); `_pdelta_rhs!` on " *
+        "the setup's state, whose `lidx` field is `Union{Nothing, _LoadIndex}` (1); per member row, " *
+        "the element cache `get!` on an `IdDict{Element, Any}` and `_pdelta_member_row` (2, as " *
+        "`_foreach_member_partial`) and `_fill_R12!` in `_dual_member` (1)."),
+    "pdelta_demand_adjoint"          => (31, 0, "0062 piece 5 (17 Dec 2026). As pdelta_demand_tangent " *
+        "(22 shared, `_fem_linear_partial` twice, `_fill_R12!`, `_pdelta_rhs!`, the cache `get!` and " *
+        "`_pdelta_member_row`: 27), plus the D_u pass's `_pdelta_row_element` and " *
+        "`_pdelta_member_row` (2) and `_pdelta_row_touched` (1)."),
 )
 
 # -----------------------------------------------------------------------------
@@ -209,6 +221,8 @@ const FMR = modal_analysis(FM; n_modes = 3)
 # A-14 fixtures: the portal under gravity (a converged P-Δ state; a buckling result).
 const PDM = let m = _portal(P = 1e5, solve = false); solve_pdelta!(m; tol = 1e-12, max_iter = 100); m end
 const PDSEEDS = [ParameterSeed(frames = [PDM.frame_elements[1] => (; Iy = 1.0)])]
+const PDROWS = [RecoveryRow(:Mz, 1, 0, 0.5), RecoveryRow(:deflection, 1, 2, 0.5), RecoveryRow(:u, 2, 1, 0.0),
+                RecoveryRow(:reaction, 1, 1, 0.0)]
 const BKM = _portal(P = 1e5, solve = false)
 const BKSEEDS = [ParameterSeed(frames = [BKM.frame_elements[1] => (; Iy = 1.0)])]
 const BKR = solve_buckling!(BKM; n = 3)
@@ -257,6 +271,8 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
     "modal_cluster_tangent"       => (modal_cluster_tangent, (FMT, ModalResult, UnitRange{Int}, Vector{ParameterSeed})),
     "buckling_tangent"            => (buckling_tangent, (FMT, StiffnessFactor, Vector{Float64}, BucklingResult, Vector{Int}, Vector{ParameterSeed})),
     "pdelta_tangent"              => (pdelta_tangent, (FMT, Vector{Float64}, Vector{ParameterSeed})),
+    "pdelta_demand_tangent"       => (pdelta_demand_tangent, (FMT, Vector{RecoveryRow}, Vector{ParameterSeed})),
+    "pdelta_demand_adjoint"       => (pdelta_demand_adjoint, (FMT, Vector{RecoveryRow}, Vector{Float64}, Vector{ParameterSeed})),
     # generic (number-type) kernels at Float64
     ["_frame_K_global($(nameof(T)))" => (Asap._frame_K_global,
         (typeof(ELS[T]), Vector{Float64}, Vector{Float64}, ntuple(_ -> Float64, 8)...)) for (T, _) in RELEASES]...,
@@ -338,6 +354,8 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
         @inferred modal_tangent(FM, FMR, [1], SEEDS)
         @inferred modal_cluster_tangent(FM, FMR, 1:1, SEEDS)
         @inferred pdelta_tangent(PDM, PDM.u, PDSEEDS)
+        @inferred pdelta_demand_tangent(PDM, PDROWS, PDSEEDS)
+        @inferred pdelta_demand_adjoint(PDM, PDROWS, ones(length(PDROWS)), PDSEEDS)
         @inferred buckling_tangent(BKM, factor_stiffness(BKM), BKM.u, BKR, [1], BKSEEDS)
     end
 end

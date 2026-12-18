@@ -911,7 +911,9 @@ function _sensitivity_state(model, f::StiffnessFactor, u::Vector{Float64}, seeds
         throw(ArgumentError(
             "sensitivity: the StiffnessFactor is not of the free-DOF stiffness alone (it " *
             "has rigid links, a geometric stiffness, the shells excluded, or held DOFs); " *
-            "the sensitivities support factor_stiffness(model) only."))
+            "the sensitivities support factor_stiffness(model) only. For a P-Δ state use " *
+            "pdelta_tangent / pdelta_adjoint, and pdelta_demand_tangent / pdelta_demand_adjoint " *
+            "for its demands (0062 §5.2)."))
     length(u) == model.nDOFs || throw(DimensionMismatch(
         "sensitivity: u has length $(length(u)); the model has $(model.nDOFs) DOFs."))
     _check_stored_loads(model)
@@ -1041,7 +1043,9 @@ function _basis_sens_setup(model::Model, f::StiffnessFactor,
         throw(ArgumentError(
             "$who: the StiffnessFactor is not of the free-DOF stiffness alone (it has " *
             "rigid links, a geometric stiffness, the shells excluded, or held DOFs); the " *
-            "sensitivities support factor_stiffness(model) only."))
+            "sensitivities support factor_stiffness(model) only. For a P-Δ state use " *
+            "pdelta_tangent / pdelta_adjoint, and pdelta_demand_tangent / pdelta_demand_adjoint " *
+            "for its demands (0062 §5.2)."))
     _check_consumer_factor(f, model, who)
     nb = length(basis)
     size(U) == (length(f.dofs), nb) || throw(DimensionMismatch(
