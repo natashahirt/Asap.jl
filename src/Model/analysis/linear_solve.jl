@@ -10,8 +10,8 @@
 # with an exact record of the state it was factored from. A write of S or of the DOF
 # set bumps `model._stiffness_generation` (`_set_S!`, `_update_S_values!`,
 # `_assemble_model_springs!`, `_populate_DOFs_flat!`); a factor is used only at the
-# generation it was factored at, after the record matches, and is refactored only
-# after a generation change. Nothing refactors on a record mismatch: that throws.
+# generation it was factored at, with no edit since (its edit snapshot, 0060), and is
+# refactored only after a generation change. Nothing refactors on an edit: that throws.
 
 """
     factor_stiffness(model; links = RigidLink[], geometric_stiffness = nothing,
@@ -172,8 +172,7 @@ assembled with the load kernels in load order (node loads into `p`, member loads
 
 Writes nothing but its output (no model field, no load cache, no thread-pool scratch).
 Throws `ArgumentError` when `f` is not usable with `model` (another model, a stiffness or
-DOF-set change since factoring, or a record mismatch: a moved node, an edited spring, a
-changed link; see `_check_factor_use`), and when a basis load is not of `model` (its
+DOF-set change since factoring, or an edit since factoring or one no `update!`/`process!` has covered (the edit log, 0060); see `_check_factor_use`), and when a basis load is not of `model` (its
 node, element or shells are not the model's own).
 """
 function load_matrix(model::Model, f::StiffnessFactor,
@@ -417,8 +416,8 @@ end
 The checks every consumer of a caller's factor (drift participation, linear response,
 the sensitivities; A-8 piece 1c) runs before using it: not a condensation's
 internal factor (`_check_no_hold`), then `_check_factor_use` (of `model`, at its stiffness
-generation, so a deepcopy (generation -1) or a stale factor is refused, and its record
-(free DOFs, node positions, springs, frame sections and eccentricities, links) matches).
+generation, so a deepcopy (generation -1) or a stale factor is refused, and no edit is
+pending or made since factoring (the edit log, 0060).
 """
 function _check_consumer_factor(f::StiffnessFactor, model::Model, who::String)
     _check_no_hold(f, who)
@@ -660,7 +659,7 @@ in the order `build_condensation` partitions the retained DOFs.
         S = S + Kg
     end
     if G === nothing
-        # Nothing tied or held: `model.freeDOFs` itself (the record copies it).
+        # Nothing tied or held: `model.freeDOFs` itself (`_factor_stiffness` copies it).
         dofs = isempty(held) && isempty(hold) ? model.freeDOFs :
                                                 setdiff(model.freeDOFs, held, hold)
         return Symmetric(S[dofs, dofs]), G, dofs

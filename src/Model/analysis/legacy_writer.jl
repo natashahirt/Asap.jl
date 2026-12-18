@@ -194,7 +194,7 @@ the rigid-link reduced system `(Gᵀ (S [− S_shell] [+ K_G]) G)[dofs, dofs]` (
   this variant, else `ArgumentError`. With `geometric_stiffness` it is refactored on every
   call (`refactor!`, symbolic reuse when the pattern holds), since `K_G` is not part of
   the model's stiffness generation; without, it is reused at an unchanged generation
-  (its record checked) and refactored after a change.
+  (its edit snapshot checked) and refactored after a change.
 - Without `factor`: the plain variant uses the model's factor (`_writer_factor!`); the
   `K_G` and `exclude_shells` variants are factored afresh on every call.
 
@@ -242,7 +242,7 @@ function _adapter_factor!(model::Model, links::AbstractVector,
         (factor.has_geometric ? "with" : "without") * " a geometric stiffness; this call " *
         "passes " * (Kg === nothing ? "none" : "one") * "."))
     # At an unchanged generation without K_G the factor is used as is; `load_matrix`
-    # checks its record (`_check_factor_use`) before anything is solved.
+    # checks its edit snapshot (`_check_factor_use`) before anything is solved.
     if Kg !== nothing || factor.generation != model._stiffness_generation
         refactor!(factor, model; geometric_stiffness = Kg)
     end

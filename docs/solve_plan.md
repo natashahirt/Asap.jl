@@ -163,6 +163,24 @@ quantities, out-of-range targets, `ξ` outside [0, 1] and unsupported element ty
 > ladder. Every factor is Cholesky only; with a geometric stiffness a non-positive pivot
 > throws `AsapAnalysisError(:indefinite)` naming the DOF, and `StiffnessFactor` has no
 > `kind` field.
+>
+> Superseded in part (proposal 0060, edit tracking, approved 15 Dec 2026; Asap 0.7.0):
+> the records below are deleted: the factor's `positions`, `spring_k`, `sections`,
+> `eccentricities`, `link_state` and `free`, the geometry check `_check_geometry`, the load
+> record and its replay, `model._spring_k`, `model._load_record` and the checked entry
+> point `_model_path_state`. Each model has one edit log (`model._log`) counting the input
+> writes at five levels (loads, values, geometry, full, topology). Inputs are written only
+> by whole-field assignment (tuples and `_Frozen` vectors refuse in-place writes) and
+> through the model's `ModelVector` containers, which copy the caller's vector on entry.
+> `update!`/`process!` sync the levels they cover and refuse the rest, naming the edit.
+> Every reader checks the log at its level (`_READERS`, src/Model/edit_log.jl), so an
+> uncovered edit throws before any read; `StiffnessFactor`, `RecoveryMap`,
+> `RigidLinkCondensation` and `FloorCondensation` keep a snapshot `edits` of the counts and
+> refuse once the log moves past it. Readers of the solved state also require
+> `|model._u_generation| == model._load_generation` (`_check_solved`; negative after a
+> linked or P-Δ solve, which the sensitivities refuse). The generation checks, the refactor
+> and the ladder text below otherwise stand. Direct field reads (`node.displacement`,
+> `model.u`) are still not intercepted.
 
 - **Generation, bumped at the writers** (B3). `model._stiffness_generation::Int` is new
   and is incremented unconditionally inside every function that writes `S` or the DOF

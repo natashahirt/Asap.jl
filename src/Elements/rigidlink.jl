@@ -265,7 +265,7 @@ system is condensed instead. The resulting object is passed to
 (the one Cholesky factorisation). `factor`, the `fact_II` of an earlier
 condensation of this model, these links (the same objects, in order), this
 `exclude_shells` and these masters, is reused instead: as is at an unchanged stiffness
-generation (its record checked), else refactored in place with [`refactor!`](@ref)
+generation (its edit snapshot checked), else refactored in place with [`refactor!`](@ref)
 (`cholesky!` on the stored symbolic analysis while the pattern holds). The caller holds
 it across wall-stage passes (same mesh, changed section values); a `factor` of anything
 else throws `ArgumentError`.

@@ -35,6 +35,11 @@ mode does not cover is refused before anything is rebuilt, naming the edit and t
 that covers it: node supports (`dof`), element ends, shell `nodes` and the node and
 element containers need [`process!`](@ref).
 
+Every write counts, including one that restores an earlier value: an undo is an edit and
+needs its covering call like any other. After any `update!`/`process!` the solved state
+(`model.u`, reactions, element forces) is stale until the next `solve!`, and a factor,
+recovery map or condensation built before the edit refuses until it is rebuilt.
+
 Every option except `loads_only` rebuilds `S` from the elements, then adds the stored
 `model.springs` back, as `process!` does. To change which springs act, edit `model.springs` before the
 update (for example `empty!(model.springs)`, then `update!`, then

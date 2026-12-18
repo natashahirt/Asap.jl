@@ -823,8 +823,7 @@ Check that `model.u` was solved from the loads as they are now: no edit is pendi
 (proposal 0060 §2.7), and `model.u` was written by a linear solve of the current load
 generation. Otherwise, for example after `update!(model; loads_only = true)` without
 `solve!`, `u` belongs to older loads. Then every load must have a dF/dp
-(`_check_load_record`). Node positions moved without re-processing are caught by the
-per-load dual checks (`_check_primal_load`) as well as by the log.
+(`_check_load_record`).
 """
 function _check_stored_loads(model)
     _check_synced(model._log, _LOADS, "sensitivity")
@@ -920,8 +919,7 @@ elements. It also throws when the stored state does not match the current model:
 - a load changed after `model.P` / `model.Pf` were assembled, or `model.u` was not solved
   from the current load assembly (`_check_stored_loads`, on every call);
 - `f` is not usable with `model` (`_check_consumer_factor`: another model, a stiffness or
-  DOF-set change since factoring, a deepcopy, or a record mismatch such as a moved node
-  or a section assigned without `update!`), or is not of the free-DOF stiffness alone.
+  DOF-set change since factoring, a deepcopy, or an edit since factoring or one no `update!`/`process!` has covered (the edit log, 0060)), or is not of the free-DOF stiffness alone.
 """
 function displacement_tangent(model::Model, f::StiffnessFactor,
                               u::Vector{Float64}, seeds::AbstractVector{ParameterSeed})

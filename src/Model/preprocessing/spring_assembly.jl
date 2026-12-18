@@ -6,8 +6,7 @@
     populate_globalID!(spring::Spring)
 
 Set the global DOF indices for a spring element based on its attached node: the
-spring holds its node's `globalID` vector itself (`===`), which the spring record checks
-read to see that a stored spring is still the one S was assembled with at its node.
+spring holds its node's `globalID` vector itself (`===`).
 """
 function populate_globalID!(spring::Spring)
     spring.globalID = spring.node.globalID
