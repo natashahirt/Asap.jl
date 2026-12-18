@@ -74,7 +74,6 @@ portal/modal/*/frequencies_api                      eigval as=freq spectrum=resu
 */buckling/result/load_factors                      eigval as=loadfactor spectrum=spectrum
 shell/*/result/spectrum                             eigval as=mu spectrum=spectrum
 shell/*/result/load_factors                         eigval as=loadfactor spectrum=spectrum
-portal/critical_load_factor                         eigval as=loadfactor spectrum=/portal/buckling/result/spectrum
 
 # Mode shapes: clusters of eigenvalues closer than `gap` (relative, recorded units) are
 # compared by the subspace they span, lone modes by their own direction. Each lone mode

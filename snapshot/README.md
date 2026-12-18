@@ -105,6 +105,12 @@ the reordered operation named in the commit.
 - `MIN_LEAVES` is the overall floor (5089; 5101 leaves after review step 2b). The margin
   of 12 is smaller than every block except `sensitivity` and `tributary`, which
   `LEAF_COUNTS` covers.
+- 0062 piece 4 (17 Dec 2026): each buckling record gains a `members` leaf (`degenerate`,
+  `mixed`, `portal`, `springs` +1, `shell` +2; 4953 → 4959 leaves, `MIN_LEAVES` 4941 → 4947,
+  margin 12 kept). `portal/critical_load_factor` loses its `eigval` exemption: it is now the
+  exact first root's own solve (`_exact_first_root`), equal to `solve_buckling!`'s λ₁ to
+  ~4e-14 but not bitwise that record's leading entry, so the binding check (92ba867) cannot
+  hold; it is compared at the run's rtol like any deterministic leaf.
 
 No snapshot file is committed: `Serialization` output is not stable across Julia
 versions, so the reference is regenerated from `BASE_REF` on every run.
