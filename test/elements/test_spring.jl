@@ -115,7 +115,9 @@ using LinearAlgebra
         sp.stiffness = _with(sp.stiffness, 1, 3.0e9)                           # S still holds 1e9
         @test_throws ArgumentError solve!(m)
         @test_throws ArgumentError factor_stiffness(m)
-        sp.stiffness = _with(sp.stiffness, 1, 1.0e9)                           # back to what S holds: accepted
+        sp.stiffness = _with(sp.stiffness, 1, 1.0e9)                           # back to what S holds: an undo is an edit (0060)
+        @test_throws ArgumentError solve!(m)
+        update!(m; values_only = true)
         solve!(m)
         @test m.u[x] ≈ 1000.0 / 2.0e9 rtol = 1e-12
         sp.stiffness = _with(sp.stiffness, 1, 3.0e9)

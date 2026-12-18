@@ -243,6 +243,18 @@ function Base.splice!(v::ModelVector, i, ins = Base._default_splice)
 end
 
 """
+    _check_owner_synced(x, who)
+
+A model-free reader of `x` (a shell or element given with a caller's `u`): when a model
+owns `x`, that model has no pending edit (0060 §2.7). An unowned `x` is not checked.
+"""
+@inline function _check_owner_synced(x, who::String)
+    log = getfield(x, :_log)
+    log === nothing || _check_synced(log, _LOADS, who)
+    return nothing
+end
+
+"""
     _own_entry!(log, x)
 
 Own an object entering a model container (0060 §2.5): the object, and the element or

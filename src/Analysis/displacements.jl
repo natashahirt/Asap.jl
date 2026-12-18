@@ -342,6 +342,7 @@ end
 Get the local/global displacements of an element
 """
 function ElementDisplacements(element::AbstractElement, model::Model; resolution = 20)
+    _check_solved(model, "ElementDisplacements")
     element_loads = get_elemental_loads(model)
     return ElementDisplacements(element, element_loads[element.elementID]; resolution=resolution)
 end
@@ -412,6 +413,7 @@ Get the displacements of all elements in a model.
 - `increment` - Distance between sampling points, a plain number in m (SI; convert a `Unitful` length at the call site, naming the unit)
 """
 function displacements(model::Model, increment::Real)
+    _check_solved(model, "displacements")
     inc_m = Float64(increment)
     elements = model.frame_elements
 
@@ -533,6 +535,7 @@ loads and shell-element loads carry no member load and are skipped. A load on a 
 """
 function frame_loads_by_element(model::Model,
                                 loads::AbstractVector{<:AbstractLoad})
+    _check_synced(model._log, _LOADS, "frame_loads_by_element")
     elements = model.frame_elements
     index = IdDict{Any, Int}()
     for (i, el) in enumerate(elements)
@@ -565,6 +568,7 @@ function element_deflection_profiles(model::Model,
                                      u::AbstractVector{<:Real},
                                      loads::AbstractVector{<:AbstractLoad};
                                      resolution::Int = 20)
+    _check_solved(model, "element_deflection_profiles")
     length(u) == model.nDOFs || throw(DimensionMismatch(
         "element_deflection_profiles: u has length $(length(u)), the model has " *
         "$(model.nDOFs) DOFs"))

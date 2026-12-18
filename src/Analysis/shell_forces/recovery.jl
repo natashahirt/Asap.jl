@@ -64,6 +64,7 @@ println("Mx = \$(sif.Mxx) N·m/m")
 """
 function ShellInternalForces(elem::ShellTri3, u_global::Vector{Float64},
                              ws::ShellForcesWorkspace = ShellForcesWorkspace())
+    _check_owner_synced(elem, "ShellInternalForces")
     r = _shell_resultants!(ws.r, elem, _shell_dofs!(ws.u_elem, elem, u_global))
     return ShellInternalForces(elem, r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8])
 end
@@ -77,6 +78,7 @@ written into the 3-vector `M`: rows 4–6 of the shell-resultant kernel
 """
 function bending_moments!(M::AbstractVector{Float64}, elem::ShellTri3,
                           u_global::Vector{Float64}, ws::ShellForcesWorkspace = ShellForcesWorkspace())
+    _check_owner_synced(elem, "bending_moments")
     r = _shell_resultants!(ws.r, elem, _shell_dofs!(ws.u_elem, elem, u_global))
     M[1] = r[4]; M[2] = r[5]; M[3] = r[6]
     return M
@@ -107,6 +109,7 @@ Compute internal forces for all shell elements in a model.
 Vector of `ShellInternalForces`, one per shell element.
 """
 function ShellInternalForces(model::Model)
+    _check_solved(model, "ShellInternalForces")
     ws = ShellForcesWorkspace()
     [ShellInternalForces(elem, model.u, ws) for elem in model.shell_elements]
 end

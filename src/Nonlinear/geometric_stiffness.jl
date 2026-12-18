@@ -283,6 +283,7 @@ element's `R·K_G,e·u_e` to its end forces from the `K_G,e` it assembles
 second-order state costs one `K_G,e` per element (A-708).
 """
 function _assemble_geometric_stiffness(model::Model, end_forces::Bool)
+    _check_synced(model._log, _VALUES, "assemble_geometric_stiffness")   # 0060 §2.7
     !model.processed && error("Model must be processed. Call process!(model) first.")
 
     I, J, V = _kg_contributions(144 * length(model.frame_elements) + 324 * length(model.shell_elements))
@@ -446,6 +447,7 @@ using its current membrane forces from a solved model.
 - `Kg_global::Matrix{Float64}`: 18×18 geometric stiffness in global coordinates
 """
 function geometric_stiffness(elem::ShellTri3, model::Model)
+    _check_synced(model._log, _VALUES, "geometric_stiffness")   # 0060 §2.7
     # Membrane forces of the solved model in element axes: the element-axis kernel elem.Br,
     # so no material frame is needed (a wall without keywords buckles too).
     r = elem.Br * _shell_dofs!(zeros(18), elem, model.u)
@@ -500,6 +502,7 @@ Kg = assemble_geometric_stiffness(model, [-1000.0, 0.0, 0.0])
 """
 function assemble_geometric_stiffness(model::Model, σ_uniform::Vector{Float64})
     !model.processed && error("Model must be processed. Call process!(model) first.")
+    _check_synced(model._log, _VALUES, "assemble_geometric_stiffness")   # 0060 §2.7
     isempty(model.frame_elements) || throw(ArgumentError(
         "assemble_geometric_stiffness(model, σ_uniform): the model has " *
         "$(length(model.frame_elements)) frame elements; a prescribed membrane state " *

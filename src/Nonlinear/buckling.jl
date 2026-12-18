@@ -52,8 +52,7 @@ Internal helper: solve the buckling eigenvalue problem of `model.S` and `Kg` on 
 DOFs for up to `n_requested` modes. Returns a `BucklingResult`.
 """
 function _solve_buckling_eigen(model::Model, Kg::AbstractMatrix{Float64}, n_requested::Int)
-    _check_geometry(model, "solve_buckling!")     # S and K_G hold the stored geometry (A-38)
-    _check_springs_assembled(model)               # S holds the springs' stiffness (A-41(g))
+    _check_synced(model._log, _VALUES, "solve_buckling!")   # S and K_G hold the inputs (0060)
     free_dofs = model.freeDOFs
     n_dofs = model.nDOFs
     n_free = length(free_dofs)
@@ -205,6 +204,7 @@ Ncr_computed = result.load_factors[1] * 1.0
 """
 function solve_buckling!(model::Model, σ_uniform::Vector{Float64}; n::Int = 6)
     model.processed || process!(model)
+    _check_synced(model._log, _VALUES, "solve_buckling!")   # S and K_G hold the inputs (0060)
     return _solve_buckling_eigen(model, assemble_geometric_stiffness(model, σ_uniform), n)
 end
 

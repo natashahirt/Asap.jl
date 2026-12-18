@@ -194,8 +194,10 @@ end
     populate_loads!(model::Model)
 
 Generate the nodal force vectors `model.P` (external) and `model.Pf` (fixed-end) and
-record the loads' inputs (`_record_loads!`). A non-finite entry throws `ArgumentError`
-naming the load (`_throw_nonfinite_load`).
+start a new load generation (`model._load_generation`): every `update!` mode and
+`process!` call this, so a solution written before belongs to an older generation and its
+readers refuse it (proposal 0060 §2.7a). A non-finite entry throws `ArgumentError` naming
+the load (`_throw_nonfinite_load`).
 """
 function populate_loads!(model::Model)
     fill!(model.P, 0.0)
@@ -206,7 +208,8 @@ function populate_loads!(model::Model)
     end
     (all(isfinite, model.P) && all(isfinite, model.Pf)) ||
         _throw_nonfinite_load(model.loads, length(model.P), "populate_loads!")
-    _record_loads!(model)
+    model._load_generation += 1
+    return nothing
 end
 
 """
@@ -230,134 +233,31 @@ refused where loads are assembled.
     throw(ArgumentError("$who: the assembled loads are not finite (their sum overflows)."))
 end
 
-# =============================================================================
-# Load records (staleness check for the sensitivities)
-# =============================================================================
-
-#=
-`populate_loads!` records, per load and in load order, every input its assembled
-nodal forces depend on, apart from node positions:
-- a type tag;
-- the `objectid` of each object it references (node, element, each shell);
-- the raw bits of each Float64 input, in SI: magnitude, position, widths, breakpoints,
-  direction, the element's length and eccentricity, and for AreaLoad each shell's area.
-The record is one flat `Vector{UInt64}`. The sensitivities replay the same emission
-in check mode and compare it entry by entry (`_check_stored_loads`). That comparison
-is exact: no hashing, no sums, and NaN and −0.0 compare as their bits. It needs one
-dynamic dispatch per load and allocates nothing.
-Recording also bumps `model._load_generation`, and the linear solves copy that to
-`model._u_generation` when they write `model.u`. A populate with no solve after it
-then shows up as `u` belonging to older loads.
-Node positions are not recorded. A node moved without re-processing is caught by the
-per-load dual check (`_check_primal_load`).
-=#
-
-# Record (`record = true`: append) or check (compare with `buf` from `pos` on) mode.
-mutable struct _FPCursor
-    buf::Vector{UInt64}
-    pos::Int
-    k::Int            # current load
-    bad::Int          # first load whose record differs (0 = none)
-    unsupported::Int  # first load of a type without a record (0 = none)
-    record::Bool
-end
-@inline function _fp!(c::_FPCursor, x::UInt64)
-    if c.record
-        push!(c.buf, x)
-    else
-        c.pos += 1
-        (c.bad == 0 && (c.pos > length(c.buf) || @inbounds(c.buf[c.pos]) != x)) && (c.bad = c.k)
-    end
-    return nothing
-end
-@inline _fp!(c::_FPCursor, x::Float64) = _fp!(c, reinterpret(UInt64, x))
-@inline _fp!(c::_FPCursor, x::Int) = _fp!(c, x % UInt64)
-@inline _fp_id!(c::_FPCursor, x) = _fp!(c, UInt64(objectid(x)))
-@inline _fp_dir!(c::_FPCursor, d::NTuple{3, Float64}) = (_fp!(c, d[1]); _fp!(c, d[2]); _fp!(c, d[3]))
-
-function _fp_load!(c::_FPCursor, l::Union{NodeForce, NodeMoment})
-    _fp!(c, l isa NodeForce ? 1 : 2); _fp_id!(c, l.node)
-    v = l.value
-    _fp!(c, length(v))
-    for x in v
-        _fp!(c, x)
-    end
-end
-# Function barrier: a load's `element` field is abstract, so the inline Float64 `length`
-# is read here, after dispatch on the concrete element type, and is not boxed.
-@noinline function _fp_elem!(c::_FPCursor, el)
-    _fp_id!(c, el); _fp!(c, el.length::Float64)
-    el isa Element && foreach(x -> _fp!(c, x), el.eccentricity)   # Teᵀ q (`_offset_q`)
-    return nothing
-end
-function _fp_load!(c::_FPCursor, l::LineLoad)
-    _fp!(c, 3); _fp_elem!(c, l.element)
-    v = l.value
-    _fp!(c, length(v))
-    for x in v
-        _fp!(c, x)
-    end
-end
-function _fp_load!(c::_FPCursor, l::PointLoad)
-    _fp!(c, 4); _fp_elem!(c, l.element); _fp!(c, l.position)
-    v = l.value
-    _fp!(c, length(v))
-    for x in v
-        _fp!(c, x)
-    end
-end
-function _fp_load!(c::_FPCursor, l::TributaryLoad)
-    _fp!(c, 6); _fp_elem!(c, l.element); _fp!(c, l.pressure); _fp_dir!(c, l.direction)
-    w = l.widths; x = l.positions
-    _fp!(c, length(w)); _fp!(c, length(x))
-    for v in w; _fp!(c, v); end
-    for v in x; _fp!(c, v); end
-    _fp!(c, length(l.moment_positions))
-    for v in l.moment_positions; _fp!(c, v); end
-    for m in l.moments; _fp_dir!(c, m); end
-end
-function _fp_load!(c::_FPCursor, l::AreaLoad)
-    _fp!(c, 7); _fp!(c, l.pressure); _fp_dir!(c, l.direction)
-    _fp_shells!(c, l.shells)
-end
-function _fp_shells!(c::_FPCursor, shells::AbstractVector)
-    _fp!(c, length(shells))
-    for sh in shells
-        _fp_id!(c, sh); _fp!(c, sh.area::Float64)
-    end
-end
-function _fp_load!(c::_FPCursor, ::AbstractLoad)      # no record: the check refuses it
-    _fp!(c, 0)
-    c.unsupported == 0 && (c.unsupported = c.k)
-end
-function _fp_step!(c::_FPCursor, load)
-    c.k += 1
-    _fp_load!(c, load)
-    return nothing
-end
-
-"""Record every load's inputs (see "Load records" above) after the loads are assembled,
-and start a new load generation."""
-function _record_loads!(model)
-    buf = model._load_record
-    empty!(buf)
-    _fp_foreach!(_FPCursor(buf, 0, 0, 0, 0, true), model.loads)
-    model._load_generation += 1
-    return buf
-end
-
 """The solution `model.u` now belongs to the loads of the current generation."""
 _mark_u_solved!(model::Model) = (model._u_generation = model._load_generation; nothing)
 
-"""`model.u` was written by a solve that is not the linear one of the current loads (P-Δ):
-the linear sensitivities must refuse it (register A-14)."""
-_mark_u_unsolved!(model::Model) = (model._u_generation = -1; nothing)
+"""`model.u` was written by a solve that is not the linear one of the current loads (P-Δ,
+a rigid-link solve): the linear sensitivities must refuse it (register A-14), while the
+other readers of the solved state accept it until the next load generation."""
+# Sign convention (0060 build adaptation 3): `_u_generation` is +g after the linear solve
+# of generation g and −g after any other solve of it; `_u_current` compares the absolute
+# value, the sensitivities the signed one. The constructor's `typemin(Int)` matches none.
+_mark_u_unsolved!(model::Model) = (model._u_generation = -model._load_generation; nothing)
 
-# Function barrier: `model.loads` has an abstract field type, so its iteration is made
-# concrete here.
-function _fp_foreach!(c::_FPCursor, loads::AbstractVector)
-    for load in loads
-        _fp_step!(c, load)
-    end
-    return c
+"""Whether `model.u` was solved (by any solve) from the current load generation."""
+_u_current(model::Model) = abs(model._u_generation) == model._load_generation
+
+"""
+    _check_solved(model, who)
+
+The one check of every reader of the solved state (`model.u`, `reactions`, element
+`forces`, node `displacement`; proposal 0060 §2.7a): no edit pending, and `model.u`
+solved from the current load generation. Throws `ArgumentError` naming `who` otherwise.
+"""
+function _check_solved(model::Model, who::String)
+    _check_synced(model._log, _LOADS, who)
+    _u_current(model) || throw(ArgumentError(
+        "$who: the solved state (model.u, reactions, element forces) is from before the " *
+        "last update!/process! (or the model was never solved). Call solve!(model) first."))
+    return nothing
 end

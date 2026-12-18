@@ -114,12 +114,6 @@ end
 """The stored form of local axes, `[x̂, ŷ, ẑ]` as vectors (`element.LCS`)."""
 _lcs_vectors(axes) = [collect(axes[1]), collect(axes[2]), collect(axes[3])]
 
-"""`true` when the local axes `axes` (three 3-tuples) equal the stored `LCS` exactly."""
-_lcs_equal(axes, LCS::Vector{Vector{Float64}}) =
-    length(LCS) == 3 && _axis_equal(axes[1], LCS[1]) && _axis_equal(axes[2], LCS[2]) &&
-    _axis_equal(axes[3], LCS[3])
-_axis_equal(a, v::AbstractVector) = length(v) == 3 && a[1] == v[1] && a[2] == v[2] && a[3] == v[3]
-
 """
     lcs!(element::AbstractElement, Ψ::Float64)
 

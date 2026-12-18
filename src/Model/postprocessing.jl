@@ -146,6 +146,7 @@ reactions only (see [`reactions!`](@ref)). A second-order state is post-processe
 reactions and the element forces (register A-469).
 """
 function post_process!(model::Model; targets::Symbol = :all, G = nothing)
+    _check_solved(model, "post_process!")
     if targets ∈ (:all, :nodes)
         if G === nothing
             reactions!(model)

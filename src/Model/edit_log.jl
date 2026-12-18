@@ -127,8 +127,8 @@ end
 
 @noinline function _throw_pending(log::EditLog, lo::Int, who::String)
     p = _pending(log)
-    hi = findlast(k -> k >= lo && p[k] != 0, 1:5)
-    k = findfirst(k -> k >= lo && p[k] != 0, 1:5)
+    hi = findlast(k -> k >= lo && p[k] != 0, 1:5)::Int     # called only with an edit pending
+    k = findfirst(k -> k >= lo && p[k] != 0, 1:5)::Int
     n = sum(p[j] for j in lo:5)
     throw(ArgumentError("$who: the model was edited after its last update!/process!: " *
         _describe(log.first[k]) * " ($n edit$(n == 1 ? "" : "s") pending at the " *
@@ -158,7 +158,7 @@ end
                                    what::String, fix::String)
     _check_synced(log, lo, who)       # a pending edit is reported as such
     c = _counts(log)
-    k = findfirst(k -> k >= lo && c[k] != edits[k], 1:5)
+    k = findfirst(k -> k >= lo && c[k] != edits[k], 1:5)::Int   # called only on a mismatch
     throw(ArgumentError("$who: the $what was built before an edit: " *
         _describe(log.first[k]) * " was written after it was built. $fix"))
 end
@@ -202,6 +202,52 @@ end
         _EditNote(nameof(typeof(x)), _note_id(x), _note_index(x), :_taken))
     return nothing
 end
+
+"""
+The readers of a model's state (proposal 0060 §2.7) and the lowest level each checks: a
+reader refuses an edit at that level or above made after the last `update!`/`process!`
+(or after the derived object it is given was built). `_LOADS` is "all", `_VALUES`
+"structure". test/edit_log/test_edit_log.jl runs every entry against a write at every
+level (T1), and fails on an exported function taking a `Model`, a factor, a map or a
+condensation that is in neither this list nor `_NON_READERS`.
+"""
+const _READERS = (
+    # solves and the factor
+    solve! = _LOADS, solve = _VALUES, factor_stiffness = _VALUES, refactor! = _VALUES,
+    load_matrix = _LOADS, full_displacements = _LOADS, solve_condensed = _LOADS,
+    build_condensation = _VALUES, cell_unit_basis = _VALUES,
+    # recovery
+    recovery_map = _LOADS, demands! = _LOADS, region_cut = _GEOMETRY,
+    # the solved state (0060 §2.7a)
+    post_process! = _LOADS, displacements = _LOADS, ElementInternalForces = _LOADS,
+    ElementDisplacements = _LOADS, ElementForceAndDisplacement = _LOADS,
+    ShellInternalForces = _LOADS, check_equilibrium = _LOADS,
+    element_deflection_profiles = _LOADS, element_max_deflections = _LOADS,
+    frame_loads_by_element = _LOADS, get_elemental_loads = _LOADS,
+    # eigen and second order
+    modal_analysis = _VALUES, natural_frequencies = _VALUES, mode_shapes = _VALUES,
+    modal_participation = _VALUES, assemble_mass_matrix = _VALUES,
+    assemble_mass_matrix! = _VALUES, assemble_geometric_stiffness = _VALUES,
+    geometric_stiffness = _VALUES, solve_buckling! = _LOADS, critical_load_factor = _LOADS,
+    is_stable = _LOADS, solve_pdelta! = _LOADS,
+    # tangents and adjoints
+    displacement_tangent = _LOADS, displacement_adjoint = _LOADS, compliance_gradient = _LOADS,
+    demand_tangent = _LOADS, demand_adjoint = _LOADS, modal_tangent = _LOADS,
+    modal_cluster_tangent = _LOADS, mode_shape_tangent = _LOADS,
+    modal_participation_tangent = _LOADS, buckling_tangent = _LOADS, pdelta_tangent = _LOADS,
+    pdelta_adjoint = _LOADS, changed_solve = _LOADS, change_ranking = _LOADS,
+    drift_participation = _LOADS, linear_response = _LOADS,
+    # the floor condensation (its snapshot)
+    recover_floor_displacements = _VALUES, condense_floor_load = _VALUES,
+    scaled_floor_stiffness = _VALUES, condense_floor_tangent = _VALUES,
+    condense_floor_adjoint = _VALUES)
+
+"""Exported functions that take a `Model` or a derived object but read no state an edit
+can make stale: the updates themselves, counts and labels, index lookups, and the
+`RigidLinkCondensation` field constructor (`build_condensation` is its reader)."""
+const _NON_READERS = (:process!, :update!, :add_springs!, :all_elements, :has_frame_elements,
+                      :has_shell_elements, :is_mixed, :n_elements, :floor_dof_index,
+                      :floor_node_dof, :RigidLinkCondensation)
 
 # =============================================================================
 # _Frozen: a read-only vector for variable-length input fields (0060 §2.3)

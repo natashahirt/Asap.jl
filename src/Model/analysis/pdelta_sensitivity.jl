@@ -166,7 +166,7 @@ function _pdelta_setup(model::Model, u::Vector{Float64}, seeds::AbstractVector{P
     length(u) == model.nDOFs || throw(DimensionMismatch(
         "$who: u has length $(length(u)); the model has $(model.nDOFs) DOFs."))
     _check_load_record(model)
-    _check_springs_assembled(model)                   # the Jacobian reads S
+    _check_synced(model._log, _LOADS, who)            # the Jacobian reads S (0060)
     J, res, F = _pdelta_jacobian(model, u)
     ρ = norm(res) / norm(F)
     ρ <= _PDELTA_RESIDUAL_RTOL || throw(ArgumentError(

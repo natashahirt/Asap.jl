@@ -156,6 +156,7 @@ _zm_area(s) = (p = s.nodes[1].position; q = s.nodes[2].position; r = s.nodes[3].
         nd.position = (p[1], p[2], 0.01)
         @test_throws "zone z: its nodes span z" zone_map(shells, _ZM_C, _zm_loops(0.5, 0.5); id = :z)
         nd.position = p
+        update!(m; geometry = true)                                    # the undo is an edit (0060)
         @test_throws "zone z: centre" zone_map(shells, (2.0, 2.0), _zm_loops(0.5, 0.5); id = :z)
         # An outline with a notch from the top edge: a ray from the centre leaves through
         # the notch and enters again.

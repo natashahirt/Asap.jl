@@ -24,8 +24,8 @@
 The factor the model-path solves use, from the model's slot `model._factor` (L-4). The
 slot's factor is reused when it is of this model, of these links (the same objects, in
 order) and of the plain variant (no `K_G`, shells kept): at an unchanged stiffness
-generation after its record matches (`_check_factor_state` throws otherwise; nothing
-refactors on a record mismatch), and after a generation change through
+generation when no value-level edit came after it (`_check_factor_edits` throws
+otherwise; proposal 0060 §2.8), and after a generation change through
 [`refactor!`](@ref) (symbolic reuse when the pattern holds). Otherwise a fresh
 [`factor_stiffness`](@ref) replaces it.
 """
@@ -34,7 +34,7 @@ function _writer_factor!(model::Model, links::AbstractVector)
     if f !== nothing && f.model === model && !f.has_geometric && !f.exclude_shells &&
        _same_links(f.links, links)
         if f.generation == model._stiffness_generation
-            _check_factor_state(f, model)
+            _check_factor_edits(f, model, _LOADS, "solve!")
             return f
         end
         return refactor!(f, model)
@@ -89,7 +89,7 @@ function solve!(model::Model, links::AbstractVector{RigidLink};
     G = f.G
     G === nothing && return (_writer_solve!(model, f, postprocess); model)
 
-    _check_loads_assembled(model, "solve!")      # P/Pf hold the current loads (A-41(h))
+    _check_synced(model._log, _LOADS, "solve!")   # P/Pf hold the current loads (0060)
     F = model.P .- model.Pf
     Fc = transpose(G) * F
     dofs = f.dofs
@@ -134,11 +134,11 @@ end
 
 The assembled load on the DOFs `idx`: `model.P[idx] - model.Pf[idx]` (N, N·m) element by
 element in one allocation (CHOLMOD needs a materialised vector). Throws `ArgumentError`
-naming the load when a load changed after P/Pf were assembled (`_check_loads_assembled`;
-register A-41(h)): P/Pf would hold the old loads.
+naming the edit when the model was edited after its last `update!`/`process!` (proposal
+0060 §2.7): P/Pf would hold the old loads.
 """
 function _free_load(model::Model, idx::AbstractVector{Int})
-    _check_loads_assembled(model, "solve")
+    _check_synced(model._log, _LOADS, "solve")
     P = model.P; Pf = model.Pf
     F = Vector{Float64}(undef, length(idx))
     for (k, i) in enumerate(idx)

@@ -379,6 +379,7 @@ function _el_eq_oracle(nodes, elements, loads, supports)
         ra = m.reactions[n.globalID]; rb = xm.reactions[n.globalID]
         @test norm(ra .- rb, Inf) <= 1e-9 * max(norm(rb, Inf), fg)
     end
+    process!(m); solve!(m)      # the oracle took m's nodes and elements (0060 §2.5): take them back
     return m
 end
 
@@ -390,14 +391,16 @@ function _el_eq_mutant(m, el)
         l isa Asap.ElementLoad && l.element === el && (Fel .+= _el_check_resultant([l], (0.0, 0.0, 0.0))[1])
     end
     @test norm(cross(r, Fel)) > 1e-3 * norm(Fel) * norm(r)        # the case can fail
+    # Injected past the edit log (raw field write): the log would refuse the read first
+    # (0060), and this mutant tests the check's arithmetic, not the log.
     ecc = el.eccentricity
-    el.eccentricity = (0.0, 0.0, 0.0, 0.0)
+    setfield!(el, :eccentricity, (0.0, 0.0, 0.0, 0.0))
     err = try
         check_equilibrium(m); nothing
     catch ex
         ex
     end
-    el.eccentricity = ecc
+    setfield!(el, :eccentricity, ecc)
     @test err isa AsapAnalysisError && err.kind === :equilibrium
     if err isa AsapAnalysisError
         @test norm(collect(err.data.force_residual)) <= 1e-8 * err.data.force_scale

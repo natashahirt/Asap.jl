@@ -253,10 +253,10 @@ end
         m = Model([n1, n2], [el], Asap.AbstractLoad[ll, ll, nf, nf])
         solve!(m)
         assert_equilibrium(m)
-        m1 = Model([n1, n2], [el], Asap.AbstractLoad[nf, nf]); solve!(m1); assert_equilibrium(m1)    # NodeForce part alone
         du = displacement_tangent(m, factor_stiffness(m), m.u, [ParameterSeed(loads = [ll => (0.0, 0.0, 1.0)]),
                                       ParameterSeed(loads = [nf => (1.0, 0.0, 0.0)])])
-        solve!(m)
+        m1 = Model([n1, n2], [el], Asap.AbstractLoad[nf, nf]); solve!(m1); assert_equilibrium(m1)    # NodeForce part alone
+        solve!(m; reprocess = true)          # m1 took m's nodes and element (0060 §2.5): take them back
         assert_equilibrium(m)
         @test isapprox(du[:, 1], (m.u .- m1.u) ./ -1e3; rtol = 1e-12)
         @test isapprox(du[:, 2], m1.u ./ 500.0; rtol = 1e-12)
@@ -275,7 +275,7 @@ end
         catch e
             e
         end
-        @test err isa ArgumentError && occursin("LineLoad", err.msg) && occursin("current", err.msg)
+        @test err isa ArgumentError && occursin("field `position`", err.msg)   # the log refuses first (0060)
         # (2) A load value changed after solve!, under a stiffness-only seed.
         h = _ls_frame(_LS_FRAME_P0)
         h.loads[1].value = [0.0, 200.0, -1600.0]
@@ -284,7 +284,7 @@ end
         catch e
             e
         end
-        @test err isa ArgumentError && occursin("model.Pf", err.msg)
+        @test err isa ArgumentError && occursin("LineLoad", err.msg) && occursin("field `value`", err.msg)
         # (3) A nodal force and a shell pressure changed after solve!.
         h = _ls_frame(_LS_FRAME_P0)
         h.loads[4].value = [900.0, 0.0, 0.0]
@@ -296,7 +296,7 @@ end
         catch e
             e
         end
-        @test err isa ArgumentError && occursin("model.P", err.msg)
+        @test err isa ArgumentError && occursin("AreaLoad", err.msg) && occursin("field `pressure`", err.msg)
     end
 
     @testset "stale models: exact load records and the solved generation" begin

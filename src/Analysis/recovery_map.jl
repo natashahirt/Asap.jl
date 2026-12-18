@@ -154,6 +154,7 @@ force on the side's shells alone and the caller adds that member's force ([`Shel
 function region_cut(model::Model, shells::AbstractVector{ShellTri3}, regions::Vector{ShellRegion},
                     tri::Dict{Symbol, Vector{Int}}, id::Symbol, edges::AbstractVector{<:Integer};
                     loop::Integer = 1, origin = nothing, axis = nothing)
+    _check_synced(model._log, _GEOMETRY, "region_cut")   # 0060 §2.7
     hits = findall(r -> r.id === id, regions)
     isempty(hits) && throw(ArgumentError("region_cut: region $id is not in `regions`"))
     length(hits) == 1 || throw(ArgumentError(
@@ -221,11 +222,16 @@ The affine demand map of [`recovery_map`](@ref): for basis column `j`,
   supports);
 - `dofs`: the factor's solve DOFs (rows of `U`);
 - `generation`: the factor's stiffness generation at build;
+- `edits`: the model's edit-log counts at build (levels 1–5, proposal 0060 §2.8); its
+  readers refuse it after any later edit of the model, a load edit included (C holds
+  loads);
 - `cuts`: the [`ShellCut`](@ref)s of its `:cut` rows (their derivative re-reads them);
 - `frames`: each cut's checked frame (`_cut_frame`), built once with the map.
 
 R and C hold stiffness, geometry and load values: rebuild after any size or geometry
 change, or any change to a basis load's value (docs/solve_plan.md §2.4, rebuild rule).
+Edits of the model's own objects are refused through `edits`; a basis load the model does
+not hold (a case load) is not tracked, and editing it after the build is the caller's.
 """
 struct RecoveryMap
     rows::Vector{RecoveryRow}
@@ -233,6 +239,7 @@ struct RecoveryMap
     C::Matrix{Float64}
     dofs::Vector{Int}
     generation::Int
+    edits::NTuple{5, Int}
     cuts::Vector{ShellCut}               # the `cuts` the map was built with (`:cut` rows)
     frames::Vector{_CutFrame}            # their frames, as built (audit S-6)
 end
@@ -356,7 +363,8 @@ function recovery_map(model::Model, f::StiffnessFactor,
     Rfull = sparse(I, J, V, nr, model.nDOFs)
     G = f.G
     R = G === nothing ? Rfull[:, f.dofs] : Rfull * G[:, f.dofs]
-    return RecoveryMap(collect(rows), R, C, copy(f.dofs), f.generation, collect(cuts), cutfr)
+    return RecoveryMap(collect(rows), R, C, copy(f.dofs), f.generation, _counts(model._log),
+                       collect(cuts), cutfr)
 end
 
 """
@@ -364,9 +372,10 @@ end
 
 `D = m.R·U + m.C` (`length(m.rows) × nb`), for the displacements `U` on the solve DOFs
 (`solve(f, load_matrix(model, f, basis))` for the basis `m` was built with). Throws
-`ArgumentError` when `f`'s model changed its stiffness or DOF set since factoring, or
-`m` was built at another stiffness state or on other solve DOFs (rebuild it); and
-`DimensionMismatch` on sizes.
+`ArgumentError` when `f`'s model changed its stiffness or DOF set since factoring, when
+the model was edited after `m` was built (any level) or after `f` was factored (levels
+2–5; proposal 0060 §2.7), or `m` was built at another stiffness state or on other solve
+DOFs (rebuild it); and `DimensionMismatch` on sizes.
 """
 function demands!(D::StridedMatrix{Float64}, m::RecoveryMap, f::StiffnessFactor,
                   U::StridedMatrix{Float64})
@@ -377,6 +386,7 @@ function demands!(D::StridedMatrix{Float64}, m::RecoveryMap, f::StiffnessFactor,
     (m.generation == f.generation && m.dofs == f.dofs) || throw(ArgumentError(
         "demands!: the recovery map was built at another stiffness state or on other " *
         "solve DOFs than the factor; rebuild it with recovery_map."))
+    _check_map_edits(m, f, model, "demands!")
     size(U, 1) == length(m.dofs) || throw(DimensionMismatch(
         "demands!: U has $(size(U, 1)) rows; the map has $(length(m.dofs)) solve DOFs."))
     size(U, 2) == size(m.C, 2) || throw(DimensionMismatch(
@@ -386,6 +396,16 @@ function demands!(D::StridedMatrix{Float64}, m::RecoveryMap, f::StiffnessFactor,
     mul!(D, m.R, U)
     D .+= m.C
     return D
+end
+
+"""The map's snapshot at every level and the factor's at levels 2–5 equal the live
+counts of the model's log (0060 §2.8); throws naming the edit otherwise."""
+@inline function _check_map_edits(m::RecoveryMap, f::StiffnessFactor, model::Model, who::String)
+    log = model._log
+    _check_snapshot(log, m.edits, _LOADS, who, "RecoveryMap", "Rebuild it with recovery_map.")
+    _check_snapshot(log, f.edits, _VALUES, who, "StiffnessFactor",
+                    "Call refactor!(f, model), rebuild the recovery map and solve again.")
+    return nothing
 end
 
 """
@@ -410,7 +430,7 @@ function _check_row(model::Model, f::StiffnessFactor, row::RecoveryRow, r::Int, 
         1 <= t <= n || bad("node index outside 1:$n.")
         gid = model.nodes[t].globalID
         1 <= k <= length(gid) || bad("k must be in 1:$(length(gid)).")
-        q === :reaction && insorted(gid[k], f.free) && bad(
+        q === :reaction && insorted(gid[k], model.freeDOFs) && bad(
             "DOF $(gid[k]) is not restrained; a reaction row needs a fixed DOF.")
         return nothing
     elseif q in _FORCE_ROWS || q === :deflection
@@ -965,6 +985,7 @@ function _check_demand_sens(f::StiffnessFactor, rm::RecoveryMap, nb::Int, who::S
     (rm.generation == f.generation && rm.dofs == f.dofs) || throw(ArgumentError(
         "$who: the recovery map was built at another stiffness state or on other solve " *
         "DOFs than the factor; rebuild it with recovery_map."))
+    _check_map_edits(rm, f, f.model::Model, who)
     size(rm.C, 2) == nb || throw(DimensionMismatch(
         "$who: the map's basis has $(size(rm.C, 2)) columns; basis has $nb."))
     return nothing

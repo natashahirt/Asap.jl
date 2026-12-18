@@ -111,7 +111,9 @@ end
         solve!(model)
         @test (check_equilibrium(model); true)
         # The springs carry a real part of the load: without them the sums do not balance.
-        empty!(model.springs)
+        # Injected past the edit log (the log would refuse the read first, 0060): this
+        # mutant tests the check's arithmetic.
+        empty!(parent(model.springs))
         @test_throws r"^AsapAnalysisError \(:equilibrium\)" check_equilibrium(model)
     end
 
@@ -260,6 +262,10 @@ end
         solve!(model)
         model.loads[1].value = [6.0e3, -1.0e3, -2.0e3]
         update!(model; loads_only = true)
+        # 0060 §2.7a: the solved state is refused before any sum is formed
+        @test_throws r"solved state" check_equilibrium(model)
+        # the check's own arithmetic still catches stale reactions (past the generation)
+        model._u_generation = model._load_generation
         @test_throws r"^AsapAnalysisError \(:equilibrium\)" check_equilibrium(model)
     end
 

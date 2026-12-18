@@ -53,10 +53,8 @@ mutable struct Model{F<:FrameElement, S<:ShellElement}
     _scatter::Union{Nothing, _ScatterMap}  # Cached nzval positions for in-place S updates
     _stiffness_generation::Int  # Bumped by every write of S or of the DOF set (StiffnessFactor validity)
     springs::ModelVector{Spring}  # Model-owned grounded springs, reassembled after every process!
-    _spring_k::Vector{Float64}    # Every spring's `stiffness` when S was last assembled (`_spring_record!`); a check only, assembly reads `stiffness`
-    _load_record::Vector{UInt64}  # Every load's inputs at the last assembly (`_record_loads!`)
-    _load_generation::Int         # Bumped at each load assembly
-    _u_generation::Int            # The load generation `u` was solved with
+    _load_generation::Int         # Bumped at each load assembly (populate_loads!)
+    _u_generation::Int            # The load generation `u` was solved with: +g linear, −g other (_mark_u_unsolved!)
     _reactions_from::Symbol       # What wrote the results: :linear, :pdelta (second-order: reactions, end and station forces with K_G; A-469) or :none
     const _log::EditLog           # The edit log of every input of the model (proposal 0060)
 
@@ -98,10 +96,8 @@ mutable struct Model{F<:FrameElement, S<:ShellElement}
             nothing,
             0,
             ModelVector(Spring[], log, _VALUES, :springs),
-            Float64[],
-            UInt64[],
             0,
-            -1,
+            typemin(Int),
             :none,
             log
         )

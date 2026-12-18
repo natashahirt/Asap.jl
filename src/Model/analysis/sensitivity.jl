@@ -435,7 +435,8 @@ function _check_primal_K(Kd, Kstored, what)
     norm(Kv .- Kstored) <= _SENS_PRIMAL_RTOL * norm(Kstored) || throw(ArgumentError(
         "sensitivity: the stored stiffness of $what does not match its current geometry " *
         "and properties (relative difference $(norm(Kv .- Kstored) / norm(Kstored))). " *
-        "Re-process and re-solve the model after changing it."))
+        "The derivative kernel and the stored primal disagree; edits are refused " *
+        "earlier, by the edit log (0060 §2.9)."))
     return nothing
 end
 
@@ -601,7 +602,8 @@ function _check_primal_load(gd, prod, what)
     norm(gv .- prod) <= _SENS_PRIMAL_RTOL * norm(prod) || throw(ArgumentError(
         "sensitivity: the nodal forces of $what do not match its element's current " *
         "geometry and section (relative difference $(norm(gv .- prod) / norm(prod))). " *
-        "Re-process and re-solve the model after changing it."))
+        "The derivative kernel and the stored primal disagree; edits are refused " *
+        "earlier, by the edit log (0060 §2.9)."))
     return nothing
 end
 
@@ -817,19 +819,15 @@ function _foreach_rhs(f, ctx::_SensContext, lidx::Union{_LoadIndex, Nothing}, s:
 end
 
 """
-Check that `model.u` was solved from the loads as they are now. Two checks:
-- The record `populate_loads!` made of every load's inputs is replayed against the
-  current loads, entry by entry. Any difference throws, naming the load. `solve!`
-  reuses the stored P/Pf, so a load changed without re-populating leaves `model.u`
-  belonging to the old loads.
-- `model.u` must have been written by a linear solve after the last load assembly
-  (the load generation). Otherwise, for example after `update!(model; loads_only =
-  true)` without `solve!`, `u` belongs to older loads.
-Both checks are scalar comparisons with no allocation. Node positions are not
-recorded; the per-load dual checks (`_check_primal_load`) catch a node moved without
-re-processing.
+Check that `model.u` was solved from the loads as they are now: no edit is pending
+(proposal 0060 §2.7), and `model.u` was written by a linear solve of the current load
+generation. Otherwise, for example after `update!(model; loads_only = true)` without
+`solve!`, `u` belongs to older loads. Then every load must have a dF/dp
+(`_check_load_record`). Node positions moved without re-processing are caught by the
+per-load dual checks (`_check_primal_load`) as well as by the log.
 """
 function _check_stored_loads(model)
+    _check_synced(model._log, _LOADS, "sensitivity")
     model._u_generation == model._load_generation || throw(ArgumentError(
         "sensitivity: model.u was not solved from the current load assembly (the loads " *
         "were re-populated, e.g. by update!(model; loads_only = true), or u came from " *
@@ -837,43 +835,17 @@ function _check_stored_loads(model)
     return _check_load_record(model)
 end
 
-"""The record half of `_check_stored_loads`: the loads now are the loads assembled into
-`model.P` / `model.Pf` (no generation check; `pdelta_tangent` checks its own state by the
-residual of the P-Δ equation)."""
-function _check_load_record(model)
-    c = _check_loads_assembled(model, "sensitivity")
-    c.unsupported == 0 || throw(ArgumentError(
-        "sensitivity: load $(c.unsupported) is a $(nameof(typeof(model.loads[c.unsupported]))), " *
-        "whose dF/dp is not implemented."))
+"""Every load of the model has a dF/dp (a type the sensitivities implement); the
+staleness of the loads is the edit log's (0060)."""
+_check_load_record(model) = _check_load_types(model.loads)
+# Function barrier: `model.loads` has an abstract field type.
+function _check_load_types(loads::AbstractVector)
+    for (k, l) in enumerate(loads)
+        l isa Union{NodeForce, NodeMoment, LineLoad, PointLoad, TributaryLoad, AreaLoad} ||
+            throw(ArgumentError("sensitivity: load $k is a $(nameof(typeof(l))), whose " *
+                                "dF/dp is not implemented."))
+    end
     return nothing
-end
-
-"""
-    _check_loads_assembled(model, who)
-
-The record replay (returns its cursor; `_check_load_record` adds the dF/dp support
-check): the loads now
-are the loads assembled into `model.P` / `model.Pf`, else `ArgumentError` naming the first
-load that changed. Run by every reader of the stored P/Pf (`_free_load`), so a load edited
-without `update!`/`process!` throws instead of solving the old loads (register A-41(h)).
-"""
-function _check_loads_assembled(model, who::String)
-    c = _fp_foreach!(_FPCursor(model._load_record, 0, 0, 0, 0, false), model.loads)
-    c.bad == 0 && c.pos == length(model._load_record) || _throw_stale_load(model, c.bad, who)
-    return c
-end
-
-@noinline function _throw_stale_load(model, k, who::String)
-    k == 0 && throw(ArgumentError(
-        "$who: model.loads differs from the loads assembled into model.P / model.Pf " *
-        "(a load was added or removed): re-process and re-solve the model."))
-    load = model.loads[k]
-    throw(ArgumentError(
-        "$who: load $k (a $(nameof(typeof(load))), id :$(load.id)) changed after " *
-        "model.P / model.Pf were assembled (its value, position, direction or element, its " *
-        "element's length or eccentricity, or its shells or their areas; or the model was " *
-        "deepcopied): update!(model; " *
-        "loads_only = true) or re-process, then re-solve the model."))
 end
 
 """Whether a seed can move any load: a load magnitude, a node, or the section of a
@@ -1298,6 +1270,7 @@ end
 the scratch the per-seed `dK` needs."""
 function _floor_sens_setup(fc::FloorCondensation, elements::AbstractVector, who::String)
     _require_tangent_backend()
+    _check_floor_edits(fc, who)
     nodes, _, conn, coords = _floor_topology(elements)
     (length(nodes) == length(fc.nodes) && all(a === b for (a, b) in zip(nodes, fc.nodes))) ||
         throw(ArgumentError("$who: `elements` are not the floor `fc` was condensed from."))

@@ -108,6 +108,9 @@ Fields
 - `F`, `K_ib`, `F_factor`: Cholesky factor of `K_ii` and the coupling block `K_ib`, both
   assembled at stiffness factor `F_factor`, kept for [`recover_floor_displacements`](@ref)
   and [`condense_floor_load`](@ref). `F === nothing` when every node is retained.
+- `log`, `edits`: the edit log of the model owning the floor's elements and its counts at
+  condensation (proposal 0060 §2.8); its readers refuse it after an edit at the value
+  level or above. Unowned elements (`log === nothing`) are not tracked.
 
 Use [`floor_dof_index`](@ref) to find the row of a (node, axis) pair.
 """
@@ -127,6 +130,8 @@ struct FloorCondensation
     F::Union{Nothing, Factorization{Float64}}
     K_ib::SparseMatrixCSC{Float64, Int}
     F_factor::Float64
+    log::Union{Nothing, EditLog}
+    edits::NTuple{5, Int}
 end
 
 """Cached content of one condensed floor. The signature vectors are compared in full
@@ -480,6 +485,7 @@ function condense_floor(elements::AbstractVector, retained::AbstractVector{<:Nod
 
     nodes, index, conn, coords = _floor_topology(elements)
     nn = length(nodes)
+    log, edits = _floor_log(elements)     # after the element-type check
 
     isempty(retained) && throw(ArgumentError(
         "condense_floor: the retained node set is empty; nothing to condense onto."))
@@ -521,7 +527,7 @@ function condense_floor(elements::AbstractVector, retained::AbstractVector{<:Nod
                 if isequal(e.fsig, fsig) && e.isig == isig
                     cache.hits += 1
                     return _floor_result(e.S, retained, e.e1, e.e2, e.normal, α, e.decoupled, key,
-                                         nodes, e.bdofs, e.idofs, e.F, e.K_ib)
+                                         nodes, e.bdofs, e.idofs, e.F, e.K_ib, log, edits)
                 end
             end
         end
@@ -587,19 +593,45 @@ function condense_floor(elements::AbstractVector, retained::AbstractVector{<:Nod
               _FloorCacheEntry(fsig, isig, S, e1, e2, normal, decoupled, bdofs, idofs, F, K_ib))
     end
     return _floor_result(S, retained, e1, e2, normal, α, decoupled, key,
-                         nodes, bdofs, idofs, F, K_ib)
+                         nodes, bdofs, idofs, F, K_ib, log, edits)
+end
+
+"""The one edit log of the floor's elements and its counts (0060 §2.8): every element is
+owned by the same model, which has no pending edit at the value level or above, or none
+is owned (`nothing`). Throws `ArgumentError` naming the element otherwise."""
+function _floor_log(elements::AbstractVector)
+    isempty(elements) && return nothing, (0, 0, 0, 0, 0)
+    log = getfield(first(elements), :_log)
+    for (k, el) in enumerate(elements)
+        getfield(el, :_log) === log || throw(ArgumentError(
+            "condense_floor: element $k (id :$(el.id)) belongs to " *
+            (log === nothing ? "a model while element 1 belongs to none" :
+             "another model than element 1, or to none") *
+            "; condense the elements of one model (or of none)."))
+    end
+    log === nothing && return nothing, (0, 0, 0, 0, 0)
+    _check_synced(log, _VALUES, "condense_floor")
+    return log, _counts(log)
+end
+
+"""The floor's elements were not edited at the value level or above since `fc` was
+condensed (0060 §2.8)."""
+function _check_floor_edits(fc::FloorCondensation, who::String)
+    fc.log === nothing || _check_snapshot(fc.log, fc.edits, _VALUES, who, "FloorCondensation",
+                                          "Condense the floor again (condense_floor).")
+    return nothing
 end
 
 # The cached F and K_ib were assembled at the same factor α as S (α is in the key).
 function _floor_result(S, retained, e1, e2, normal, α, decoupled, key,
-                       nodes, bdofs, idofs, F, K_ib)
+                       nodes, bdofs, idofs, F, K_ib, log, edits)
     nb = length(retained)
     dofs = Vector{Tuple{Int, Int}}(undef, 2nb)
     for k in 1:nb
         dofs[2k - 1] = (k, 1); dofs[2k] = (k, 2)
     end
     return FloorCondensation(S, collect(Node, retained), dofs, e1, e2, normal, α, decoupled, key,
-                             collect(Node, nodes), bdofs, idofs, F, K_ib, α)
+                             collect(Node, nodes), bdofs, idofs, F, K_ib, α, log, edits)
 end
 
 """Reject a numerically singular K_ii: a Cholesky pivot dᵢ² below `pivot_rtol`·K_ii[p,p]
@@ -647,6 +679,7 @@ function scaled_floor_stiffness(fc::FloorCondensation, α::Real)
     a = Float64(α)
     (isfinite(a) && a > 0) || throw(ArgumentError(
         "scaled_floor_stiffness: factor must be finite and positive; got $α."))
+    _check_floor_edits(fc, "scaled_floor_stiffness")
     fc.decoupled || throw(ArgumentError(
         "scaled_floor_stiffness: the floor has membrane–bending coupling (laminate " *
         "B ≠ 0, e.g. an unsymmetric or offset layup), so S(α) = α·S(1) is not a valid " *
@@ -664,7 +697,8 @@ function scaled_floor_stiffness(elements::AbstractVector, retained::AbstractVect
     S = scaled_floor_stiffness(fc, α)
     return FloorCondensation(S, fc.retained, fc.dofs, fc.e1, fc.e2, fc.normal,
                              Float64(α), fc.decoupled, fc.key,
-                             fc.nodes, fc.bdofs, fc.idofs, fc.F, fc.K_ib, fc.F_factor)
+                             fc.nodes, fc.bdofs, fc.idofs, fc.F, fc.K_ib, fc.F_factor,
+                             fc.log, fc.edits)
 end
 
 # -----------------------------------------------------------------------------
@@ -717,6 +751,7 @@ so that `fc.S * u_b = f_b*` is exact when loads also act on interior nodes (e.g.
 distributed diaphragm force lumped to the mesh). Rows follow `fc.dofs`.
 """
 function condense_floor_load(fc::FloorCondensation, f::AbstractVector)
+    _check_floor_edits(fc, "condense_floor_load")
     _check_full_floor_vector(fc, f, "condense_floor_load")
     fb = Vector{Float64}(f[fc.bdofs])
     if fc.F !== nothing
@@ -747,6 +782,7 @@ re-assembly.
 """
 function recover_floor_displacements(fc::FloorCondensation, u_b::AbstractVector;
                                      loads::Union{Nothing, AbstractVector} = nothing)
+    _check_floor_edits(fc, "recover_floor_displacements")
     nb2 = 2 * length(fc.retained)
     length(u_b) == nb2 || throw(ArgumentError(
         "recover_floor_displacements: u_b has length $(length(u_b)); expected " *

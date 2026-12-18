@@ -11,6 +11,7 @@ cached on the model (`model._elemental_loads`) and invalidated automatically by
 `process!`.
 """
 function get_elemental_loads(model::Model)
+    _check_synced(model._log, _LOADS, "get_elemental_loads")   # 0060 §2.7
     cache = model._elemental_loads
     cache !== nothing && return cache
     element_to_loads = [AbstractLoad[] for _ in 1:model.nFrameElements]

@@ -200,6 +200,7 @@ model's member loads on the element). On a second-order state (`solve_pdelta!`,
 the P-δ moment along the member (register A-469; [`_internal_forces!`](@ref)).
 """
 function ElementInternalForces(element::AbstractElement, model::Model; resolution = 20)
+    _check_solved(model, "ElementInternalForces")
     loads = get_elemental_loads(model)[element.elementID]
     N = model._reactions_from === :pdelta ? -element.forces[1] : nothing
     return _element_internal_forces(element, model.u[element.globalID], loads, resolution, N)
@@ -218,6 +219,7 @@ solved loads: second-order results do not superpose, and the axial force that bu
 """
 function ElementInternalForces(element::AbstractElement, model::Model,
                                loads::AbstractVector{<:AbstractLoad}; resolution = 20)
+    _check_solved(model, "ElementInternalForces")
     u_e = _fill_uglobal!(Vector{Float64}(undef, 12), element)
     model._reactions_from === :pdelta || return _element_internal_forces(element, u_e, loads, resolution)
     _check_solved_loads(element, model, loads)

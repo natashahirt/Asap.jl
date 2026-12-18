@@ -14,6 +14,7 @@ include("test_helpers.jl")
     # Core functionality
     include("core.jl")
     include("edit_log/test_edit_log.jl")      # proposal 0060: edit tracking
+    include("edit_log/test_readers.jl")       # proposal 0060: readers and derived objects
     
     # =========================================================================
     # Elements

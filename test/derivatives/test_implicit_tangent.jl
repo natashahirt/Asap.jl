@@ -126,7 +126,7 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         tip.position = (3.3, tip.position[2], tip.position[3])  # m
         @test_throws ArgumentError displacement_tangent(model, f, model.u, s)
         tip.position = (3.0, tip.position[2], tip.position[3])
-        @test displacement_tangent(model, f, model.u, s) isa Matrix{Float64}
+        @test_throws ArgumentError displacement_tangent(model, f, model.u, s)   # an undo is an edit (0060)
         # A factor from before a stiffness change (re-processed and re-solved since): the
         # sensitivities never factor, and refuse a stale factor. (Before A-8 piece 1c this
         # case dropped the factor the model held; the sensitivities take the factor

@@ -27,9 +27,7 @@ end
 
 """
 Add every stored spring into `model.S` (each spring's `stiffness` on the diagonal at
-its node's DOFs), record the stiffnesses added in `model._spring_k` (a check only:
-`factor_stiffness` and `refactor!` refuse a spring edited since, Register A-41(g)) and
-bump the stiffness generation. Called right after the element part of S is assembled.
+its node's DOFs) and bump the stiffness generation. Called right after the element part of S is assembled.
 
 A spring sits on its node's own DOFs, which elements already store, so the
 sparsity pattern usually holds, and the next solve refactors numerically, reusing
@@ -38,8 +36,7 @@ stored entry changes the pattern: the scatter map is dropped and the next solve
 factors afresh. A spring object stored twice (`===`, pushed into `model.springs`
 directly) throws, naming it: it would be assembled twice (O(n²) over the springs).
 A spring whose node is not in `model.nodes` throws, naming it, before anything is
-recorded or added: its node's `globalID` would name DOFs of another model (register
-A-51(a)), and the record left from the last assembly makes the next solve refuse.
+added: its node's `globalID` would name DOFs of another model (register A-51(a)).
 """
 function _assemble_model_springs!(model::Model)
     springs = model.springs
@@ -51,7 +48,6 @@ function _assemble_model_springs!(model::Model)
     for spring in springs
         _check_element_nodes(model, spring, (spring.node,))   # A-51(a)
     end
-    model._spring_k = _spring_record!(model._spring_k, model)
     isempty(springs) && return model
     make_ids!(springs)
     S = model.S
@@ -112,7 +108,12 @@ function add_springs!(model::Model, springs::AbstractVector{Spring})
     isempty(new) && return model
     # It writes S's spring part from the elements' stored K, so a processed model must have
     # no pending edit; it marks nothing and syncs nothing (0060 §2.4).
-    model.processed && _check_synced(model._log, _LOADS, "add_springs!")
+    if model.processed
+        _check_synced(model._log, _LOADS, "add_springs!")
+        for spring in new          # before anything is stored: a refused spring is not kept
+            _check_element_nodes(model, spring, (spring.node,))   # A-51(a)
+        end
+    end
     for spring in new
         _own_entry!(model._log, spring)
     end

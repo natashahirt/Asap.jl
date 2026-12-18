@@ -319,7 +319,7 @@ end
         @test throws(m, f)
         @test_throws ArgumentError solve!(m)             # the writer too
         m.nodes[3].position = p
-        @test !throws(m, f)
+        @test throws(m, f)                               # an undo is an edit (0060 §2.4)
 
         m, f = fresh()
         sp = Spring(m.nodes[3]; kz = 1.0e5)
@@ -372,7 +372,7 @@ end
             @test_throws ArgumentError refactor!(f, m)
             # the message names the element and the field
             msg = try load_matrix(m, f, [m.loads]); "" catch e; e.msg end
-            @test occursin("frame element 2", msg) && occursin(what, msg)
+            @test occursin("Element :element (index 2), field `$what`", msg)      # 0060 §2.11
             # after update!/process! the results are bitwise a fresh model's
             r = _sp_cantilever()
             edit!(r.frame_elements[2])
@@ -385,17 +385,16 @@ end
             @test m.u == r.u
             refactor!(f, m)
             @test solve(f, load_matrix(m, f, [m.loads])) == solve(fr, load_matrix(r, fr, [r.loads]))
-            @test f.sections[2] === m.frame_elements[2].section &&
-                  f.eccentricities[2] === m.frame_elements[2].eccentricity
+            @test f.edits == Asap._counts(m._log)
         end
-        # Unchanged assignments (same bits) are not a change.
+        # Unchanged assignments (same bits) are edits too (0060 §2.4: an undo is an edit).
         m = _sp_cantilever()
         f = factor_stiffness(m)
         el = m.frame_elements[1]
         el.section = Section(; A = el.section.A, E = el.section.E, G = el.section.G, Iz = el.section.Iz,
                              Iy = el.section.Iy, J = el.section.J, ρ = el.section.ρ)
         el.eccentricity = (0.0, 0.0, 0.0, 0.0)
-        @test load_matrix(m, f, [m.loads]) isa Matrix{Float64}
+        @test_throws ArgumentError load_matrix(m, f, [m.loads])
     end
 
     @testset "full_displacements and solve check their inputs" begin
@@ -547,25 +546,28 @@ end
         @test_throws r"not in model.nodes" process!(B)
         B = mk(); add_springs!(B, Spring(b; kz = 1e9))                         # own node: accepted
         @test length(B.springs) == 1
-        # A caught refusal leaves the foreign spring stored: the next solve refuses too
-        # (before, the record already held it and solve! returned the no-spring answer).
+        # A refused spring is not stored (0060: add_springs! checks the nodes before storing,
+        # since the spring record that made the next solve refuse is gone): the solve is
+        # the no-spring answer, as the model holds no spring.
         B = mk()
         @test_throws r"not in model.nodes" add_springs!(B, Spring(c; kz = 1e9))
-        @test_throws ArgumentError solve!(B)
+        @test isempty(B.springs)
+        solve!(B)
+        @test B.u == (B2 = mk(); solve!(B2); B2.u)
         # A stored spring given another node, or replaced by an equal-stiffness spring at
         # another node, after assembly: S still holds the old one, so solve! refuses.
         B = mk(); add_springs!(B, Spring(b; kz = 1e9)); solve!(B)
         B.springs[1].node = c
-        @test_throws r"not the spring S holds" solve!(B)
+        @test_throws r"Spring :spring .*field `node`" solve!(B)              # 0060 §2.11
         B = mk(); add_springs!(B, Spring(b; kz = 1e9)); solve!(B)
         B.springs[1] = Spring(a; kz = 1e9)
-        @test_throws r"not the spring S holds" solve!(B)
+        @test_throws r"ModelVector :springs" solve!(B)
         B = mk(); add_springs!(B, Spring(b; kz = 1e9)); solve!(B)
         xa, xb = Node([0.0, 0, 0], :fixed), Node([4.0, 0, 0], :free)                  # another model's assembled spring
         X = M([xa, xb], [Element(xa, xb, _SP_SEC)], AbstractLoad[NodeForce(xb, [0.0, 0.0, -1e4])])
         process!(X); add_springs!(X, Spring(xb; kz = 1e9))
         B.springs[1] = X.springs[1]
-        @test_throws r"not the spring S holds" solve!(B)
+        @test_throws r"ModelVector :springs" solve!(B)
         B = mk(); add_springs!(B, Spring(b; kz = 1e9)); solve!(B)
         B.springs[1] = Spring(a; kz = 1e9)
         update!(B); solve!(B)                                                         # reassembled: accepted
