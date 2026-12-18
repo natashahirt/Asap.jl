@@ -762,7 +762,10 @@ function _shell_local_K(ecoords_e::AbstractMatrix, Ae, s, drilling_scale,
     # Membrane, coupling, bending and shear on [u v w θx θy θz]×3 + bubble (upper triangle).
     K20 = zeros(T, 20, 20)
     _add_btdb!(K20, B, Ae, C, DB)
-    Br === nothing || (Br[1:3, :] .= DB)            # DB = A·Bm
+    if Br !== nothing
+        Br[1:3, :] .= DB                            # DB = A·Bm
+        Br[4:6, :] .= 0     # rows 4:6 are added to below: never keep an earlier assembly's
+    end
     Bm = coupled ? copy(B) : B                      # Bm is overwritten by Bb below
     Db = copyto!(C, s.D)                            # A is not needed after the membrane
     H = copyto!(Matrix{T}(undef, 2, 2), s.As)

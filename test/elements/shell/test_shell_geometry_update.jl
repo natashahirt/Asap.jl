@@ -54,3 +54,32 @@ using LinearAlgebra
     @test model._factor === factor
     @test norm(model.u - fresh.u) <= 1e-10 * norm(fresh.u)
 end
+
+@testset "a repeat assembly rewrites the shell resultant map Br, never adds to it" begin
+    # Regression (found in 0061 merge A): `_shell_local_K` added the bending rows 4:6 of
+    # the stored map Br to the previous assembly's for an uncoupled section, so every
+    # update! after process! multiplied shell bending moments (2×, 3×, …) while u, S and
+    # the reactions stayed right. A coupled section (offset) assigns those rows.
+    ply = (; t = 0.2, E1 = 30e9, E2 = 30e9, G12 = 30e9 / 2.4, ν12 = 0.2, θ = 0.0, ρ = 2400.0)
+    for (name, sec) in ("uncoupled" => ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 2400.0),
+                        "coupled (offset)" => ShellSection([ply]; offset = 0.15))
+        @testset "$name" begin
+            corners = [Node([0.0, 0.0, 0.0], :pinned), Node([4.0, 0.0, 0.0], :pinned),
+                       Node([4.0, 3.0, 0.0], :pinned), Node([0.0, 3.0, 0.0], :pinned)]
+            shells = Shell(corners, sec; edge_support_type = :pinned, target_edge_length = 0.5)
+            model = Model(get_nodes(shells), shells, Asap.AbstractLoad[AreaLoad(shells, 5e3)])
+            solve!(model)
+            Br0 = [copy(s.Br) for s in model.shell_elements]
+            M0 = [bending_moments(s, model.u) for s in model.shell_elements]
+            @test maximum(norm, M0) > 1.0                       # the plate bends
+            for cover! in (m -> update!(m; values_only = true), m -> update!(m; geometry = true),
+                           m -> update!(m), m -> process!(m))
+                cover!(model)
+                solve!(model)
+                @test all(s.Br == b for (s, b) in zip(model.shell_elements, Br0))
+                @test all(bending_moments(s, model.u) ≈ m0
+                          for (s, m0) in zip(model.shell_elements, M0))
+            end
+        end
+    end
+end
