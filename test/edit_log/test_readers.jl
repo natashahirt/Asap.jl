@@ -364,9 +364,9 @@ end
     solved_readers = (m -> Asap.post_process!(m), m -> displacements(m, 1.0),
                       m -> ElementInternalForces(m.frame_elements[2], m),
                       m -> ElementDisplacements(m.frame_elements[2], m), m -> check_equilibrium(m),
-                      m -> Asap.element_deflection_profiles(m, m.u, m.loads),
-                      m -> Asap.element_max_deflections(m, m.u, m.loads),
                       m -> assemble_geometric_stiffness(m))   # K_G reads the element forces
+    # element_deflection_profiles and element_max_deflections take the caller's u and are
+    # not solved-state readers (user, 18 Dec 2026): see the test below.
     covering = (1 => (; loads_only = true), 2 => (; values_only = true), 3 => (; geometry = true), 5 => nothing)
     for (lv, (w!, _)) in _RD_FRAME_WRITES
         kw = Dict(covering)[lv]
@@ -391,6 +391,32 @@ end
     g = _rd_portal(); g.n.position = (0.0, 0.0, 3.5); process!(g.m); solve!(g.m)
     @test h.m.u == g.m.u
     @test ElementInternalForces(h.el, h.m).My == ElementInternalForces(g.el, g.m).My
+end
+
+@testset "deflection profiles take the caller's u (user, 18 Dec 2026)" begin
+    # A u from solve(f, F) on a model never solve!d is accepted and gives the profiles of
+    # the same u after solve!.
+    h = _rd_portal()
+    f = factor_stiffness(h.m)
+    u = full_displacements(f, solve(f, load_matrix(h.m, f, [Asap.AbstractLoad[h.m.loads...]])))[:, 1]
+    p0 = Asap.element_deflection_profiles(h.m, u, h.m.loads)
+    d0 = Asap.element_max_deflections(h.m, u, h.m.loads)
+    solve!(h.m)
+    @test maximum(abs, u .- h.m.u) <= 1e-12 * maximum(abs, h.m.u)
+    p1 = Asap.element_deflection_profiles(h.m, h.m.u, h.m.loads)
+    @test all(maximum(abs, a .- b) <= 1e-12 * maximum(abs, b) + 1e-300 for (a, b) in zip(p0, p1))
+    @test any(b -> maximum(abs, b) > 0, p1)
+    @test keys(d0) == keys(Asap.element_max_deflections(h.m, h.m.u, h.m.loads))
+    # A structural edit after u was sized, not followed by update!, is refused at every level.
+    for (lv, (w!, field)) in _RD_FRAME_WRITES
+        g = _rd_portal(); fg = factor_stiffness(g.m)
+        ug = full_displacements(fg, solve(fg, load_matrix(g.m, fg, [Asap.AbstractLoad[g.m.loads...]])))[:, 1]
+        w!(g)
+        @test_throws "field `$field`" Asap.element_deflection_profiles(g.m, ug, g.m.loads)
+        @test_throws "field `$field`" Asap.element_max_deflections(g.m, ug, g.m.loads)
+    end
+    # The no-u readers still need a solved model.
+    @test_throws "solved state" displacements(_rd_portal().m, 1.0)
 end
 
 @testset "critic fixes (17 Dec 2026)" begin

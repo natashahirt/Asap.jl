@@ -565,12 +565,16 @@ end
 [`element_deflection_profile`](@ref) for every frame element, in model order,
 for the displacement vector `u` of one load case and that case's `loads`.
 Profiles of separate cases on the same stiffness add station by station.
+
+`u` is the caller's: the model need not have been `solve!`d (a `u` from `solve(f, F)`
+is accepted). Any edit of the model not followed by `update!`/`process!` is refused, and
+`u` must have `model.nDOFs` entries (proposal 0060 §2.7a, amended: user, 18 Dec 2026).
 """
 function element_deflection_profiles(model::Model,
                                      u::AbstractVector{<:Real},
                                      loads::AbstractVector{<:AbstractLoad};
                                      resolution::Int = 20)
-    _check_solved(model, "element_deflection_profiles")
+    _check_synced(model._log, _LOADS, "element_deflection_profiles")   # u is the caller's (0060 §2.7a, amended 18 Dec 2026)
     length(u) == model.nDOFs || throw(DimensionMismatch(
         "element_deflection_profiles: u has length $(length(u)), the model has " *
         "$(model.nDOFs) DOFs"))
