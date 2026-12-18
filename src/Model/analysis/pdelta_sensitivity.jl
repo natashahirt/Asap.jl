@@ -82,14 +82,14 @@ function _pdelta_element!(rows::Vector{Int}, cols::Vector{Int}, vals::Vector{Flo
     gid = el.globalID
     ue = u[gid]
     RK1 = vec(el.R[1:1, :] * el.K)                   # (R K)[1, :]; (R K)[7, :] = −(R K)[1, :]
-    N = min(-(dot(RK1, ue) + dot(view(el.R, 1, :), el.Q)),   # most compressive end (0062 Q2)
-            dot(vec(el.R[7:7, :] * el.K), ue) + dot(view(el.R, 7, :), el.Q))
+    d1 = dot(RK1, ue)
+    N = min(-(d1 + dot(view(el.R, 1, :), el.Q)), -d1 + dot(view(el.R, 7, :), el.Q))   # most compressive end (0062 Q2)
     _frame_Kg_global!(Kg, el, N, ws)                 # ΔK_e(N), geometric_stiffness(el, N)
     g = _frame_Kg_global!(Kh, el, N, ws; deriv = true) * ue   # (∂ΔK_e/∂N) u_e
     isempty(loads) || (g .+= _load_q_shift_dN(el, loads, N))   # + ∂Q_e/∂N (0062 §3)
     B = Kg .- g * transpose(RK1)                     # ΔK_e + ((∂ΔK_e/∂N) u_e + ∂Q_e/∂N)(∂N/∂u_e)ᵀ
-    res[gid] .+= Kg * ue
-    dPf[gid] .+= _load_q_shift!(dq, el, loads, N)
+    @views res[gid] .+= Kg * ue
+    @views dPf[gid] .+= _load_q_shift!(dq, el, loads, N)
     for b in 1:12, a in 1:12
         push!(rows, gid[a]); push!(cols, gid[b]); push!(vals, B[a, b])
     end

@@ -255,6 +255,14 @@ struct _BucklingProblem{M<:Model}
     S::SparseMatrixCSC{Float64, Int}
     Kgs::SparseMatrixCSC{Float64, Int}
     λmax::Float64
+    # K(λ)'s fixed sparsity pattern on the free DOFs (S ∪ the frame blocks ∪ K_G,shell), the
+    # values of S and K_G,shell on it, and each frame entry's slot (column e: entry (i, j) of
+    # element e at 12(j − 1) + i; 0 restrained)
+    colptr::Vector{Int}
+    rowval::Vector{Int}
+    Snz::Vector{Float64}
+    Kgnz::Vector{Float64}
+    slot::Matrix{Int}
 end
 
 function _BucklingProblem(model::Model)
@@ -274,7 +282,36 @@ function _BucklingProblem(model::Model)
     end
     S = model.S[free, free]
     _factor_spd(Symmetric(S), model, free, false)  # J(0) = 0: K(0) = S positive definite, else localised
-    return _BucklingProblem(model, N0, free, S, Kgs, λmax)
+    colptr, rowval, Snz, Kgnz, slot = _buckling_pattern(model, free, S, Kgs)
+    return _BucklingProblem(model, N0, free, S, Kgs, λmax, colptr, rowval, Snz, Kgnz, slot)
+end
+
+"""K(λ)'s pattern on the free DOFs and the slots of `_BucklingProblem` (see its fields)."""
+function _buckling_pattern(model::Model, free::Vector{Int}, S::SparseMatrixCSC{Float64, Int},
+                           Kgs::SparseMatrixCSC{Float64, Int})
+    nf = length(free)
+    fpos = zeros(Int, model.nDOFs)
+    fpos[free] = 1:nf
+    els = model.frame_elements
+    I, J = Int[], Int[]
+    for el in els, j in 1:12, i in 1:12
+        p, q = fpos[el.globalID[i]], fpos[el.globalID[j]]
+        p > 0 && q > 0 && (push!(I, p); push!(J, q))
+    end
+    Si, Sj, _ = findnz(S)
+    Gi, Gj, _ = findnz(Kgs)
+    P = sparse(vcat(I, Si, Gi), vcat(J, Sj, Gj), zeros(length(I) + length(Si) + length(Gi)), nf, nf)
+    at(p, q) = P.colptr[q] - 1 + searchsortedfirst(view(P.rowval, P.colptr[q]:P.colptr[q + 1] - 1), p)
+    Snz, Kgnz = zeros(nnz(P)), zeros(nnz(P))
+    for (A, out) in ((S, Snz), (Kgs, Kgnz)), q in 1:nf, k in nzrange(A, q)
+        out[at(A.rowval[k], q)] = A.nzval[k]
+    end
+    slot = zeros(Int, 144, length(els))
+    for (e, el) in enumerate(els), j in 1:12, i in 1:12
+        p, q = fpos[el.globalID[i]], fpos[el.globalID[j]]
+        p > 0 && q > 0 && (slot[12(j - 1) + i, e] = at(p, q))
+    end
+    return P.colptr, P.rowval, Snz, Kgnz, slot
 end
 
 """The load factor at which the element's axial force `λN⁰` reaches its shear stiffness
@@ -309,24 +346,27 @@ K(λ) = S + Σ_e ΔK_e(λN⁰_e) + λ K_G,shell on the free DOFs; with `deriv`, 
 Σ_e (∂ΔK_e/∂N)(λN⁰_e) N⁰_e + K_G,shell (0062 §4.3).
 """
 function _buckling_K(prob::_BucklingProblem, λ::Float64; deriv::Bool = false)
-    m = prob.model
-    I, J, V = _kg_contributions(144 * length(m.frame_elements))
+    nz = zeros(length(prob.Snz))                     # Σ_e ΔK_e, in element order, on the pattern
     buf = Matrix{Float64}(undef, 12, 12)
     ws = _kg_scratch()
-    for (e, el) in enumerate(m.frame_elements)
-        _push_buckling_Ke!(I, J, V, buf, el, λ, prob.N0[e], ws, deriv)
+    for (e, el) in enumerate(prob.model.frame_elements)
+        _add_buckling_Ke!(nz, buf, el, λ, prob.N0[e], ws, view(prob.slot, :, e), deriv)
     end
-    ΔK = sparse(I, J, V, m.nDOFs, m.nDOFs)[prob.free, prob.free]
-    return deriv ? ΔK + prob.Kgs : prob.S + ΔK + λ * prob.Kgs
+    vals = deriv ? nz .+ prob.Kgnz : prob.Snz .+ nz .+ λ .* prob.Kgnz
+    n = length(prob.free)
+    return SparseMatrixCSC(n, n, prob.colptr, prob.rowval, vals)
 end
 
-"""ΔK_e(λN⁰) (or, with `deriv`, N⁰·∂ΔK_e/∂N at λN⁰) of one element pushed onto the coordinate
-lists (function barrier over the abstract frame vector, positional so no keyword call is
-dispatched)."""
-function _push_buckling_Ke!(I, J, V, buf::Matrix{Float64}, el::Element, λ::Float64, N0::Float64, ws, deriv::Bool)
+"""ΔK_e(λN⁰) (or, with `deriv`, N⁰·∂ΔK_e/∂N at λN⁰) of one element added into the pattern's
+values `nz` at its slots (function barrier over the abstract frame vector, positional so no
+keyword call is dispatched)."""
+function _add_buckling_Ke!(nz::Vector{Float64}, buf::Matrix{Float64}, el::Element, λ::Float64,
+                           N0::Float64, ws, slot::AbstractVector{Int}, deriv::Bool)
     _frame_Kg_global!(buf, el, λ * N0, ws; deriv = deriv)
     deriv && lmul!(N0, buf)
-    _push_element_Kg!(I, J, V, el.globalID, buf)
+    @inbounds for k in 1:144
+        slot[k] == 0 || buf[k] == 0 || (nz[slot[k]] += buf[k])
+    end
     return nothing
 end
 
@@ -412,12 +452,23 @@ function _first_J0_jump(prob::_BucklingProblem, a::Float64, b::Float64)
     return isfinite(p) ? p : nothing
 end
 
-"""The `elementID` of each frame element whose own count rises on `(a, b]`, once per unit of
-rise (the member roots a jump of J there can hold: two planes of one member give two)."""
+"""The `elementID` of each frame element whose own count rises on `(a, b]` with no pole of
+its stiffness on the free DOFs there, once per unit of rise: the member roots a jump of J
+there can hold (two planes of one member give two). A jump of J₀ whose clamped mode has end
+forces on free DOFs is a pole of K(λ) (s{K} falls by one, J does not move; Wittrick &
+Williams 1971 p. 273), not a root: it is told apart by the free-DOF block of ΔK_e(λN⁰), which
+grows as 1/d at a distance d below a pole and stays bounded otherwise, read at d = 1e-5 and
+1e-7 of λ (a ratio near 100 against near 1; ENGINEERING JUDGMENT, cut at 10)."""
 function _J0_movers(prob::_BucklingProblem, a::Float64, b::Float64)
     out = Int[]
+    buf = Matrix{Float64}(undef, 12, 12); ws = _kg_scratch()
     for (e, el) in enumerate(prob.model.frame_elements)
-        d = _element_J0(el, b * prob.N0[e]) - _element_J0(el, a * prob.N0[e])
+        N0 = prob.N0[e]
+        d = _element_J0(el, b * N0) - _element_J0(el, a * N0)
+        d > 0 || continue
+        free_norm(λ) = (_frame_Kg_global!(buf, el, λ * N0, ws);
+                        sqrt(sum(abs2(buf[k]) for k in 1:144 if prob.slot[k, e] != 0; init = 0.0)))
+        free_norm(a * (1 - 1e-7)) > 10 * free_norm(a * (1 - 1e-5)) && continue
         for _ in 1:d
             push!(out, el.elementID)
         end
@@ -463,11 +514,13 @@ end
 
 """The lowest root in `[a, b]`, K(λ) analytic there: Newton steps on the eigenvalue of K
 nearest zero, kept only inside the bracket (else bisection), each followed by the count that
-replaces `a` or `b`; a step below τλ is closed by counts at λ(1 ± τ/4). The root is the last
+replaces `a` or `b`. A Newton step below τλ is closed by the counts at λ(1 ∓ τc)
+(`_BUCKLING_TAU_CHECK`, the count's resolution, as `_root_in` checks): when they bracket the
+step the loop ends, else they narrow the bracket and bisection goes on. The root is the last
 Newton iterate inside the final bracket, else its midpoint, with multiplicity J(b) − J(a)
-there (0062 §4.3; a cluster narrower than τλ is one root of that multiplicity); it is
-recorded and the final bracket `(a, b, J(b))` returned. Throws when 200 steps do not bring
-the bracket below τ·b."""
+there (0062 §4.3; a cluster narrower than the final bracket, τc·λ after a Newton close, τ·λ
+after bisection, is one root of that multiplicity); it is recorded and the final bracket
+`(a, b, J(b))` returned. Throws when 200 steps neither close it nor bring it below τ·b."""
 function _newton_root!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb::Int)
     τ = _BUCKLING_TAU
     k = Ja + 1
@@ -475,37 +528,52 @@ function _newton_root!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb:
     v = k <= size(st.Vhat, 2) ? st.Vhat[:, k] : ones(length(st.prob.free))
     v ./= norm(v)
     xbest = NaN
+    closed = false
     for _ in 1:200
         J, F, K = _buckling_count(st.prob, x)
         J > Ja ? (b = x; Jb = J) : (a = x)
-        xn = _buckling_newton(st.prob, x, F, K, v)
-        a <= xn <= b ? (xbest = xn) : (xn = (a + b) / 2)
+        xr = _buckling_newton(st.prob, x, F, K, v)
+        a <= xr <= b && (xbest = xr)
         b - a <= τ * b && break
-        a < xn < b || (xn = (a + b) / 2)
-        if abs(xn - x) <= τ * xn / 2
-            for y in (xn * (1 - τ / 4), xn * (1 + τ / 4))
-                a < y < b || continue
-                Jy = _buckling_count(st.prob, y)[1]
-                Jy > Ja ? (b = y; Jb = Jy) : (a = y)
+        if abs(xr - x) <= τ * abs(xr) / 2
+            # Newton at its rounding floor: close by the counts at xr(1 ∓ τc), the count's own
+            # resolution (`_BUCKLING_TAU_CHECK`); bisecting below it follows count rounding
+            tc = _BUCKLING_TAU_CHECK
+            lo, hi = xr * (1 - tc), xr * (1 + tc)
+            Jlo = a < lo < b ? _buckling_count(st.prob, lo)[1] : (lo <= a ? Ja : Jb)
+            Jhi = a < hi < b ? _buckling_count(st.prob, hi)[1] : (hi >= b ? Jb : Ja)
+            if Jlo == Ja && Jhi > Ja                    # the lowest root(s) lie in (lo, hi]
+                a, b, Jb = max(a, lo), min(b, hi), Jhi
+                closed = true
+                break
             end
+            Jlo > Ja ? (b = min(b, lo); Jb = Jlo) : (a = max(a, lo))
+            Jhi > Ja ? (b = min(b, hi); Jb = min(Jb, Jhi)) : (a = max(a, hi))
             b - a <= τ * b && break
             xn = (a + b) / 2
+        else
+            xn = a < xr < b ? xr : (a + b) / 2
         end
         x = xn
     end
-    b - a <= τ * b || error(
+    closed || b - a <= τ * b || error(
         "solve_buckling!: buckling root $k not isolated to a relative width $τ in 200 steps " *
         "(bracket [$a, $b]).")
     dense(λ) = (c = _buckling_count(st.prob, λ); (c[2], c[3]))
     λr = _root_in(st.prob, a, Ja, b, Jb, xbest, v, dense, λ -> _buckling_count(st.prob, λ)[1])
-    _record_root!(st, a, Ja, b, Jb, λr)
+    _record_root!(st, a, Ja, b, Jb, λr, v)
     return a, b, Jb
 end
 
 """Record the root(s) in the converged bracket `[a, b]` at `λ`: multiplicity `Jb − Ja`; as many
 of them as members whose own count jumps there are those members' own modes (zero nodal
-part, the member named, §4.2); the rest are the eigenvectors of K(λ) with the smallest |μ|."""
-function _record_root!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb::Int, λ::Float64)
+part, the member named, §4.2); the rest are the eigenvectors of K(λ) with the smallest |μ|.
+One such vector, with a Newton vector `v` given, is converged from `v` by three steps of inverse
+iteration on the factor of K(λ) at the root (the eigenvalue nearest zero, |μ₁| at rounding
+against |μ₂| ≥ the bracket's separation from the next root), in place of the dense
+eigendecomposition; a cluster, or a non-finite iterate, takes the eigendecomposition."""
+function _record_root!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb::Int, λ::Float64,
+                       v::Union{Nothing, Vector{Float64}} = nothing)
     mult = Jb - Ja
     movers = _J0_movers(st.prob, a, b)
     nm = min(mult, length(movers))
@@ -515,12 +583,31 @@ function _record_root!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb:
         push!(st.λ, λ); push!(st.modes, zeros(nfree)); push!(st.members, movers[i])
     end
     mult - nm > 0 || return nothing
+    if mult - nm == 1 && v !== nothing && _found(st) < st.n
+        φ = _inverse_iterate(_buckling_count(st.prob, λ)[2], copy(v))
+        if φ !== nothing
+            push!(st.λ, λ); push!(st.modes, φ); push!(st.members, 0)
+            return nothing
+        end
+    end
     E = eigen(Symmetric(Matrix(_buckling_K(st.prob, λ))))
     for i in sortperm(abs.(E.values))[1:(mult - nm)]
         _found(st) >= st.n && return nothing
         push!(st.λ, λ); push!(st.modes, E.vectors[:, i]); push!(st.members, 0)
     end
     return nothing
+end
+
+"""Three steps of inverse iteration on the factor `F` from `v` (unit vectors); `nothing` when an
+iterate is not finite."""
+function _inverse_iterate(F, v::Vector{Float64})
+    v ./= norm(v)
+    for _ in 1:3
+        w = F \ v
+        all(isfinite, w) || return nothing
+        v .= w ./ norm(w)
+    end
+    return v
 end
 
 """
@@ -594,11 +681,13 @@ function _exact_buckling(model::Model, n::Int)
 end
 
 """Whether J(λ) = 0 (0062 §4.2, sparse backend): J₀(λ) = 0 and the sparse Cholesky factor of
-K(λ) succeeds; with the factor and K(λ) when it does."""
-function _buckling_spd(prob::_BucklingProblem, λ::Float64)
+K(λ) succeeds; with the factor and K(λ) when it does. `F0`, a factor on K(λ)'s fixed pattern
+(that of K(0)), is copied and refactored numerically: its ordering and symbolic analysis are
+reused."""
+function _buckling_spd(prob::_BucklingProblem, λ::Float64, F0)
     _buckling_J0(prob, λ) == 0 || return false, nothing, nothing
     K = _buckling_K(prob, λ)
-    F = cholesky(Symmetric(K); check = false)
+    F = cholesky!(copy(F0), Symmetric(K); check = false)
     return issuccess(F) ? (true, F, K) : (false, nothing, nothing)
 end
 
@@ -607,14 +696,19 @@ end
 
 The smallest root of K(λ)φ = 0 by the sparse backend (0062 §4.2, Q4): J(λ) = 0 exactly when
 J₀(λ) = 0 and the sparse Cholesky factor of K(λ) succeeds; Newton from below by inverse
-iteration on that factor; the upper bound from a pencil Rayleigh quotient (power iteration on
+iteration on that factor; a step the count rejects is polished on the LU factor and returned
+when the counts certify it (J = 0 at λ(1 − τc), 1 at λ(1 + τc), `_BUCKLING_TAU_CHECK`), else
+followed by bisection; a step at Newton's rounding floor is closed by the count at λ(1 + τc);
+the upper bound from a pencil Rayleigh quotient (power iteration on
 the factor of S) or the first member count jump. Inf (with the warning) when nothing is
 compressed or no root lies below `λmax`.
 """
 function _exact_first_root(model::Model)
     τ = _BUCKLING_TAU
     prob = _BucklingProblem(model)
-    _, F, K = _buckling_spd(prob, 0.0)           # succeeds: S was checked positive definite
+    K = _buckling_K(prob, 0.0)
+    F = cholesky(Symmetric(K))                   # succeeds: S was checked positive definite
+    F0 = F                                       # the pattern's ordering and analysis, reused
     # pencil Rayleigh quotients from a few power steps on S⁻¹(−K′(0)): an upper bound (A.7)
     Kp0 = _buckling_K(prob, 0.0; deriv = true)
     v = ones(length(prob.free))
@@ -626,7 +720,7 @@ function _exact_first_root(model::Model)
         den = -dot(v, Kp0 * v)
         den > 0 && (λhat = [dot(v, K * v) / den])
     end
-    up = _buckling_upper(prob, λhat, 1, λ -> _buckling_spd(prob, λ)[1] ? 0 : 1)
+    up = _buckling_upper(prob, λhat, 1, λ -> _buckling_spd(prob, λ, F0)[1] ? 0 : 1)
     if up === nothing || up[2] < 1
         @warn "No valid buckling modes found"
         return Inf
@@ -635,27 +729,49 @@ function _exact_first_root(model::Model)
     p = _first_J0_jump(prob, a, b)
     p === nothing || (b = min(b, p * (1 + τ / 4)))
     x, xbest = a, NaN
+    closed, rejected = false, false
+    sparse_lu(λ) = (Kλ = _buckling_K(prob, λ); (lu(Kλ), Kλ))
+    tc = _BUCKLING_TAU_CHECK
     for _ in 1:400
-        xn = _buckling_newton(prob, x, F, K, v)  # from the last point below the root
-        a <= xn <= b && (xbest = xn)
+        # Newton from the last point below the root; after a rejected step, bisection (the same
+        # factor would predict the same point again)
+        xr = rejected ? NaN : _buckling_newton(prob, x, F, K, v)
+        a <= xr <= b && (xbest = xr)
         b - a <= τ * b && break
-        a < xn < b || (xn = (a + b) / 2)
-        if abs(xn - x) <= τ * xn / 2
-            y = xn * (1 + τ / 4)
-            a < y < b && (_buckling_spd(prob, y)[1] ? (a = y) : (b = y))
+        if abs(xr - x) <= τ * abs(xr) / 2
+            # Newton at its rounding floor: close by the count at xr(1 + τc), the count's own
+            # resolution (`_BUCKLING_TAU_CHECK`), as the dense path
+            hi = xr * (1 + _BUCKLING_TAU_CHECK)
+            hi < b || (closed = true; break)
+            ok, Fn, Kn = _buckling_spd(prob, hi, F0)
+            ok || (b = hi; closed = true; break)
+            a, x, F, K = hi, hi, Fn, Kn
+            continue
         end
-        ok, Fn, Kn = _buckling_spd(prob, xn)
+        xn = a < xr < b ? xr : (a + b) / 2
+        ok, Fn, Kn = _buckling_spd(prob, xn, F0)
         if ok
             a, x, F, K = xn, xn, Fn, Kn
         else
             b = xn
+            # a rejected Newton step lands just past the root (from below on a concave μ(λ)):
+            # polish from it on the LU factor and certify as `_root_in` does, J = 0 at
+            # xc(1 − τc) and J = 1 at xc(1 + τc); else bisection goes on
+            if xn == xr
+                xc = _polish(prob, xn, copy(v), sparse_lu)
+                if isfinite(xc) && a < xc * (1 - tc) && xc < b
+                    _buckling_spd(prob, xc * (1 - tc), F0)[1] &&
+                        (xc * (1 + tc) >= b || !_buckling_spd(prob, xc * (1 + tc), F0)[1]) &&
+                        return xc
+                end
+            end
         end
+        rejected = !ok
     end
-    b - a <= τ * b || error(
+    closed || b - a <= τ * b || error(
         "critical_load_factor: the first buckling root was not isolated to a relative width $τ " *
         "in 400 steps (bracket [$a, $b]).")
-    sparse_lu(λ) = (Kλ = _buckling_K(prob, λ); (lu(Kλ), Kλ))
-    return _root_in(prob, a, 0, b, 1, xbest, v, sparse_lu, λ -> _buckling_spd(prob, λ)[1] ? 0 : 1)
+    return _root_in(prob, a, 0, b, 1, xbest, v, sparse_lu, λ -> _buckling_spd(prob, λ, F0)[1] ? 0 : 1)
 end
 
 # =============================================================================

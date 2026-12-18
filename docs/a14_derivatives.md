@@ -9,6 +9,28 @@ seed's p, as for `displacement_tangent`. Errors are `ArgumentError` (or
 `DimensionMismatch` for lengths), each naming the element, load or modes; no new
 exception type (A-13 renames later).
 
+> **17 Dec 2026, proposal 0062 (the exact stability-function element).** The frame K_G below
+> is now the exact increment ΔK_e(N) = K_e(N) − K_e(0) (`stability_functions.jl`), nonlinear in
+> N, with N the most compressive end force (0062 Q2) and member loads at Q_e(N) (P − Pf(N)).
+> What changes here:
+> - **P-Δ:** r(u, p) = (S + ΔK(N(u, p), p))u − (F − Pf(N)); J = S + ΔK + Σₑ Lₑᵀ((∂ΔKₑ/∂N)uₑ +
+>   ∂Qₑ/∂N)(∂Nₑ/∂uₑ)ᵀLₑ (`_pdelta_jacobian`). On a member with no axial member load both ends
+>   carry the same N, so the min of Q2 has a kink there; a seed that brings an axial load
+>   component onto such a member (a node seed that tilts it) has a one-sided derivative, and
+>   the tangent returns one side (register line).
+> - **Second-order demands (A-468):** `pdelta_demand_tangent(model, rows, seeds)` and
+>   `pdelta_demand_adjoint(model, rows, W, seeds)` on `solve_pdelta!`'s state (`model.u`):
+>   `:u`, `:reaction`, `:spring_force`, member force rows and `:deflection`, by the
+>   second-order kernels of `_internal_forces!` and `_deflections_exact!` with N dual through
+>   u. The adjoint solves Jᵀλ = D_uᵀW once. A factor with a caller's K_G still refuses `:cut`
+>   and member force rows (0062 Q5).
+> - **Buckling:** the roots of K(λ) = S + Σₑ ΔKₑ(λN⁰ₑ) (Wittrick–Williams counts, Newton), and
+>   dλ/dp = −φᵀ(dS + Σₑ dΔKₑ(λN⁰ₑ))φ / φᵀK′(λ)φ, K′ = Σₑ N⁰ₑ ∂ΔKₑ/∂N (0062 §5.3), in place of
+>   the pencil formula below. The response through N⁰ is one `displacement_adjoint` per mode
+>   (g = Σₑ wₑ(∂N⁰ₑ/∂uₑ)ᵀ). A member root (a single member's own mode, `members[i] ≠ 0`) has
+>   dλ = (dN_c − λ dN⁰ₑ)/N⁰ₑ, dN_c from the member's scalar condition h(N) = 0; a member root
+>   that is not one simple condition (two within 1e-8, or a pole) throws.
+
 ## API
 
 ```julia

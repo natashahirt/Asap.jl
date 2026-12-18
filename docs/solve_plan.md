@@ -567,6 +567,12 @@ lateral, L-7; `fact_II` becomes a `StiffnessFactor`), `condense_floor`'s factor 
 | `load_envelopes` | deleted | 3 |
 | `condense_floor` | unchanged | — |
 
+> 17 Dec 2026, proposal 0062: `solve_pdelta!` keeps this factor-and-refactor shape; the
+> `K_G` it passes is the exact increment ΔK(N) and its right-hand side is P − Pf(N) (member
+> loads at Q(N)). Its reactions and end forces read the same ΔK (A-469). A factor built with
+> a caller's `K_G` refuses `:cut` and member force rows (0062 Q5); second-order demands and
+> their derivatives come from the P-Δ state (`pdelta_demand_tangent` / `_adjoint`).
+
 ### 5.2 The thin writer and its deletion (register L-3, L-4)
 
 Asap is a submodule of menegroth (`external/Asap`), so the trigger is stated in the

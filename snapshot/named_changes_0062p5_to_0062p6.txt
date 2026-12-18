@@ -1,0 +1,30 @@
+# Named result changes between review/0062-stability-functions piece 5 (78908ba) and piece 6
+# (speed: K(λ) assembled into a fixed sparse pattern, a Newton close at the rounding floor
+# certified by counts at λ(1 ∓ τc), modes by inverse iteration on the count's factor, the
+# sparse first-root path reusing one symbolic Cholesky), 17 Dec 2026.
+# snapshot run base 78908ba, head the piece-6 tree (rtol 1e-12): 4959 leaves, 9 mismatches,
+# 0 missing keys; 5 within their rule (4 eigval, 1 rel), 4 beyond, all rounding.
+#
+# Only frame buckling leaves change, at rounding: load factors by ≤ 4.5e-13 relative (each
+# within the eigval rule); critical_load_factor by 1.9e-14 (rel rule). Mode shapes: every
+# subspace angle sinθ ≤ 3.1e-12 (degenerate's double root 1-2 as a cluster, 9e-14); the 4
+# "beyond" verdicts come only from compare.jl's new-side residual, which is taken against
+# the linear pencil (K_ff, B_ff) and does not hold for exact roots of K(λ)φ = 0 (as at
+# piece 4). snapshot.jl checks each recorded mode by ‖K(λ)φ‖ ≤ 1e-8‖Sφ‖ instead; it passed.
+# degenerate's mode_shapes max|Δ| = 1.68 is a rotation inside the double root (Iz = Iy).
+# Every linear, modal, P-Δ, K_G, shell-buckling and derivative leaf is bitwise unchanged.
+# T14 (whole build, base 219c82f → piece-6 tree, rtol 1e-12): 4953 leaves, 125 mismatches
+# + 6 missing keys (`members`); every mismatch is a frame second-order leaf (K_G, buckling,
+# P-Δ, geometric_stiffness calls) named in the 0062 p2/p3/p4/p6 files; the other 4828 leaves,
+# every linear one among them, are bitwise identical.
+#
+# leaf  max|Δ|/max|x|
+degenerate/buckling/result/load_factors  6.243145658390848e-16
+degenerate/buckling/result/mode_shapes  1.681771221257132
+mixed/buckling/result/load_factors  2.6324262476784694e-13
+mixed/buckling/result/mode_shapes  2.6691010512891467e-12
+portal/buckling/result/load_factors  5.599174460590925e-15
+portal/buckling/result/mode_shapes  1.1225465001984958e-12
+portal/critical_load_factor  1.8688449426266754e-14
+springs/buckling/result/load_factors  4.110779299116778e-15
+springs/buckling/result/mode_shapes  6.541989172603735e-13

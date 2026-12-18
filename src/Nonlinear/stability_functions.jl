@@ -89,12 +89,12 @@ closed forms. The poles (z = (mπ)², the D_s poles of A.8) are not guarded here
 end
 
 """
-    _stability_fhg_dz(z, f, h, g) -> (f′, h′, g′)
+    _stability_fhg_dz(z, f, h, g) -> (f′, h′)
 
 The z-derivatives of [`_stability_fhg`](@ref), from its values: on the series branch from
 the differentiated series (`g′` by Horner, `h′ = −g − z g′`, `f′ = −h − z h′`); beyond it from
-`f′ = (f − f² − z)/(2z)` (d(t cot t)/dz with t = √z, the same for z < 0), `h′ = −(f′ + h)/z`,
-`g′ = −(h′ + g)/z`. f′(0) = −1/3, h′(0) = 1/45.
+`f′ = (f − f² − z)/(2z)` (d(t cot t)/dz with t = √z, the same for z < 0), `h′ = −(f′ + h)/z`.
+f′(0) = −1/3, h′(0) = 1/45.
 """
 @inline function _stability_fhg_dz(z, f, h, g)
     if abs(z) <= _STAB_SERIES_RADIUS
@@ -104,9 +104,8 @@ the differentiated series (`g′` by Horner, `h′ = −g − z g′`, `f′ = �
     else
         f′ = (f - f^2 - z) / (2z)
         h′ = -(f′ + h) / z
-        g′ = -(h′ + g) / z
     end
-    return f′, h′, g′
+    return f′, h′
 end
 
 # -----------------------------------------------------------------------------
@@ -162,7 +161,7 @@ N-derivatives instead (analytic, from [`_stability_fhg_dz`](@ref):
     k = EI / L
     hc = h + c
     if deriv
-        f′, h′, _ = _stability_fhg_dz(z, f, h, g)
+        f′, h′ = _stability_fhg_dz(z, f, h, g)
         z′ = -L^2 / (4 * EI * r^2)
         dDs = k * f′ * z′
         dDa = -k * h′ * z′ / hc^2
@@ -220,13 +219,13 @@ function _local_ΔK!(K::AbstractMatrix, ::Type{R}, L, N, EI::Tuple, Φ::Tuple, w
         sg = (1, s, 1, s)
         if R === FixedFixed
             a = (0, 1, 0, -1)
-            b = (2 / L, 1, -2 / L, 1)
+            b = (2 / L, one(L), -2 / L, one(L))      # one number type: no Union per index
             @inbounds for j in 1:4, i in 1:4
                 K[d[i], d[j]] += sg[i] * sg[j] * (cs * a[i] * a[j] + ca * b[i] * b[j])
             end
         else
             # e on (v1, ψ1, v2, ψ2), zero at the released rotation
-            e = R <: _FreeFixedBending ? (-2 / L, 0, 2 / L, -2) : (2 / L, 2, -2 / L, 0)
+            e = R <: _FreeFixedBending ? (-2 / L, zero(L), 2 / L, -2 * one(L)) : (2 / L, 2 * one(L), -2 / L, zero(L))
             @inbounds for j in 1:4, i in 1:4
                 K[d[i], d[j]] += sg[i] * sg[j] * cκ * e[i] * e[j]
             end

@@ -217,7 +217,6 @@ function _check_member_J0(element::Element{R}, N::Float64) where {R}
     J0 == 0 || _throw_member_J0(_kg_who(element), N, J0)
     return nothing
 end
-_check_member_J0(::FrameElement, ::Float64) = nothing
 
 """The Engesser range of both planes, checked before the count (it reads z)."""
 function _engesser_ratio_ok(element::Element, N::Float64)

@@ -2,6 +2,8 @@
 
 > 8 Dec 2026 (register A-50, `lean/truss`): the truss groups are deleted (user decision): `TrussSection`, `TrussNode`, `TrussElement`, truss mass, `TrussModel`, truss `K_G`/buckling, every `::Truss*` method in shared files, and the then one-member `AbstractNode` and `AbstractCrossSection`. The legacy drawing fallback went in the same piece. Pin-jointed bars are frame `Element`s with both ends released.
 
+> 17 Dec 2026 (proposal 0062, branch `review/0062-stability-functions`): frame `K_G` is the exact increment ΔK(N) of the stability-function element (`Nonlinear/stability_functions.jl`, new; the cubic K_G is a test oracle only); exact member-load terms Q(N) and the in-span field (`Nonlinear/member_loads.jl`, new); buckling solves the nonlinear eigenproblem K(λ)φ = 0 by Wittrick–Williams counts with a dense n-root path and a sparse first-root path (`buckling.jl`, rewritten frame part); new `pdelta_demand_tangent`/`_adjoint` (`pdelta_sensitivity.jl`); `buckling_tangent` differentiates the exact roots, member roots included (`eigen_sensitivity.jl`). Lines below predate it.
+
 # Asap inventory: what the engine needs against what the code holds
 
 Read-only inventory, 6 Dec 2026. Asap at `integration/phase0` 6901646 (`src/` 118 files,

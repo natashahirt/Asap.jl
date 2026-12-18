@@ -315,3 +315,105 @@ end
         @test r.load_factors[2] / r.load_factors[1] - 1 > 1e-6
     end
 end
+
+@testset "Exact buckling: search and assembly (0062 piece 6)" begin
+    @testset "a Newton start on the second root still returns the first" begin
+        # Iz = 2 Iy: the two cantilever roots are λ₂ = 2λ₁, simple. The search seeded with
+        # λ₂ and its mode converges Newton there; the counts at λ₂(1 ∓ τc) show a root below,
+        # so the bracket moves down and λ₁ is returned (0062 §4.3, piece 6 close).
+        sec = _bx_sec(Iz = 2.4e-5, Iy = 1.2e-5)
+        m = _bx_column(:cantilever, sec)
+        r = solve_buckling!(m; n = 2)
+        ref = π^2 * _BX_E * 1.2e-5 / (4 * 9.0 * _BX_P)
+        @test r.load_factors ≈ [ref, 2ref] rtol = 1e-10
+        prob = Asap._BucklingProblem(m)
+        b = 1.5 * r.load_factors[2]
+        Jb = Asap._buckling_count(prob, b)[1]
+        @test Jb == 2
+        st = Asap._BucklingSearch(prob, 1, [r.load_factors[2]], reshape(r.mode_shapes[m.freeDOFs, 2], :, 1),
+                                  Float64[], Vector{Float64}[], Int[])
+        Asap._isolate!(st, 0.0, 0, b, Jb)
+        @test st.λ ≈ [ref] rtol = 1e-10
+    end
+
+    @testset "frames and shells together: each root of K(λ) assembled from the public kernels" begin
+        # A wall panel (shells, x–z plane) between two edge columns (frames), base fixed, top
+        # loaded down. Oracle: K(λ) = S + Σ_frames ΔK_e(λN⁰_e) + λ Σ_shells K_G,e, each element
+        # matrix from `geometric_stiffness` and scattered by its globalID, independently of
+        # the solver's fixed-pattern assembly.
+        nx, nz, w, h = 2, 3, 2.0, 3.0
+        node(i, k) = nodes[k * (nx + 1) + i + 1]
+        nodes = [Node([i * w / nx, 0.0, k * h / nz] .* u"m", k == 0 ? :fixed : :free) for k in 0:nz for i in 0:nx]
+        csec = Section(; A = 4e-3, E = 200e9, G = 80e9, Iz = 6e-6, Iy = 3e-6, J = 1e-6, ρ = 0.0)
+        frames = Element[]
+        for k in 0:nz-1, i in (0, nx)
+            push!(frames, Element(node(i, k), node(i, k + 1), csec))
+        end
+        shells = ShellTri3[]
+        for k in 0:nz-1, i in 0:nx-1
+            a, b, c, d = node(i, k), node(i + 1, k), node(i + 1, k + 1), node(i, k + 1)
+            push!(shells, ShellTri3((a, b, c), ShellSection(; t = 0.012, E = 30e9, ν = 0.2, ρ = 0.0)))
+            push!(shells, ShellTri3((a, c, d), ShellSection(; t = 0.012, E = 30e9, ν = 0.2, ρ = 0.0)))
+        end
+        loads = AbstractLoad[NodeForce(node(i, nz), [0.0, 0.0, -1e4] .* u"N") for i in 0:nx]
+        m = Model(nodes, frames, shells, loads)
+        r = solve_buckling!(m; n = 3)
+        fr = m.freeDOFs
+        N0 = [Asap._element_axial_force(el.forces) for el in m.frame_elements]
+        Kgs = zeros(m.nDOFs, m.nDOFs)
+        for sh in m.shell_elements
+            Kgs[sh.globalID, sh.globalID] .+= geometric_stiffness(sh, m)
+        end
+        function Kλ(λ)
+            K = Matrix(m.S)
+            for (e, el) in enumerate(m.frame_elements)
+                K[el.globalID, el.globalID] .+= geometric_stiffness(el, λ * N0[e])
+            end
+            return (K .+ λ .* Kgs)[fr, fr]
+        end
+        @test any(<(0), N0) && any(!iszero, Kgs)          # both parts carry load
+        for i in 1:r.n_modes
+            r.members[i] == 0 || continue
+            φ = r.mode_shapes[fr, i]
+            @test norm(Kλ(r.load_factors[i]) * φ) <= 1e-8 * norm(Matrix(m.S)[fr, fr] * φ)
+        end
+        @test critical_load_factor(m) ≈ r.load_factors[1] rtol = 1e-9
+    end
+
+    @testset "a member's pole and another member's root at one λ: the root's member is named" begin
+        # Critic D1 (0062 review, 17 Dec 2026). A 6 m fixed-fixed column (base fixed, top held
+        # in translation, rotations free) has its clamped pole at t = π, N = 4π²EI/36, the
+        # Euler load π²EI/9 of an identical 3 m pin-ended brace: J₀ rises in both, J by one.
+        # The root is the brace's (Euler, closed form); dλ/dIz is λ/Iz on the brace, 0 on the
+        # column, whose pole is not a root.
+        F, T = false, true
+        s = _bx_sec(Iz = 2e-5, Iy = 1.2e-5)
+        c0 = Node([0.0, 0.0, 0.0], fill(F, 6)); c1 = Node([0.0, 0.0, 6.0], [F, F, T, T, T, F])
+        b0 = Node([5.0, 0.0, 0.0], fill(F, 6)); b1 = Node([5.0, 0.0, 3.0], [F, F, T, F, F, F])
+        m = Model([c0, c1, b0, b1], [Element(c0, c1, s), Element(b0, b1, s; release = :freefree)],
+                  [NodeForce(c1, [0.0, 0.0, -_BX_P]), NodeForce(b1, [0.0, 0.0, -_BX_P])])
+        r = solve_buckling!(m; n = 9)
+        λe = π^2 * _BX_E * 2e-5 / (9 * _BX_P)
+        i = findfirst(x -> abs(x / λe - 1) < 1e-9, r.load_factors)
+        @test i !== nothing
+        @test r.members[i] == m.frame_elements[2].elementID
+        @test all(r.members[j] != m.frame_elements[1].elementID for j in 1:r.n_modes)
+        seeds = [ParameterSeed(frames = [m.frame_elements[2] => (; Iz = 1.0)]),
+                 ParameterSeed(frames = [m.frame_elements[1] => (; Iz = 1.0)])]
+        d = buckling_tangent(m, factor_stiffness(m), m.u, r, [i], seeds)
+        @test d[1] ≈ λe / 2e-5 rtol = 1e-8
+        @test abs(d[2]) <= 1e-8 * λe / 2e-5
+    end
+
+    @testset "a clamped mode with end forces only on restrained DOFs is a member root" begin
+        # A 3 m fixed-fixed column, top free only axially: the clamped mode's end forces
+        # (shears, moments) all sit on supports, so K(λ) on the one free DOF has no pole and
+        # the clamped load 4π²EI_y/L² is a root of the structure, the member named.
+        F, T = false, true
+        a = Node([0.0, 0.0, 0.0], fill(F, 6)); b = Node([0.0, 0.0, 3.0], [F, F, T, F, F, F])
+        m = Model([a, b], [Element(a, b, _bx_sec())], [NodeForce(b, [0.0, 0.0, -_BX_P])])
+        r = solve_buckling!(m; n = 1)
+        @test r.load_factors[1] ≈ 4π^2 * _BX_E * 1.2e-5 / (9 * _BX_P) rtol = 1e-10
+        @test r.members[1] == m.frame_elements[1].elementID
+    end
+end
