@@ -152,3 +152,45 @@ function link!(m, links)
     m.processed ? update!(m; values_only = true) : process!(m)
     return m
 end
+
+# ---- Published-reference rows (proposal 0023 amendment D164b) --------------------------
+
+"""One published-reference check: the fields of [`reference_check`](@ref) and its result."""
+const ReferenceRow = @NamedTuple{source::String, reference::String, label::String, kind::Symbol,
+                                 expected::Float64, value::Float64, unit::String,
+                                 rtol::Float64, atol::Float64, judgment::Bool, pass::Bool}
+
+"""The rows recorded by `reference_check` in this run; `runtests.jl` empties it first.
+Not locked: calls are single-task."""
+const REFERENCE_ROWS = ReferenceRow[]
+
+"""
+    reference_check(; source, reference, label, kind, expected, value, unit,
+                      rtol = 0, atol = 0, judgment = false) -> Bool
+
+A comparison of an Asap result with a published source (0023 D164b), called as
+`@test reference_check(...)`. `source` is a corpus `source_id`; `reference` the example,
+equation or table with its page (`"Ex. 1, PDF p. 39"`); `label` one scalar; `kind` is
+`:value` (a number printed in the source) or `:formula` (an equation in the source,
+evaluated by the test); `expected` the number in the printed unit named by `unit`, and
+`value` Asap's result converted to that unit. Throws on an empty `source`, `reference`
+or `label`, on tolerances not both ≥ 0 with one > 0, on any other `kind`, and on a
+repeated (source, reference, label). Appends one row to `REFERENCE_ROWS` and returns
+`isapprox(value, expected; rtol, atol)`.
+"""
+function reference_check(; source, reference, label, kind, expected, value, unit,
+                         rtol = 0, atol = 0, judgment = false)
+    (isempty(source) || isempty(reference) || isempty(label)) &&
+        throw(ArgumentError("reference_check: empty source, reference or label ($(repr(source)), $(repr(reference)), $(repr(label)))"))
+    (rtol >= 0 && atol >= 0 && (rtol > 0 || atol > 0)) ||
+        throw(ArgumentError("reference_check: tolerances must be ≥ 0 with one > 0 (rtol = $rtol, atol = $atol) for $(repr(label))"))
+    kind in (:value, :formula) ||
+        throw(ArgumentError("reference_check: kind must be :value or :formula, got $(repr(kind)) for $(repr(label))"))
+    any(r -> r.source == source && r.reference == reference && r.label == label, REFERENCE_ROWS) &&
+        throw(ArgumentError("reference_check: duplicate key ($(repr(source)), $(repr(reference)), $(repr(label)))"))
+    pass = isapprox(value, expected; rtol = rtol, atol = atol)
+    push!(REFERENCE_ROWS, (; source = String(source), reference = String(reference), label = String(label),
+                           kind, expected = Float64(expected), value = Float64(value), unit = String(unit),
+                           rtol = Float64(rtol), atol = Float64(atol), judgment = Bool(judgment), pass))
+    return pass
+end

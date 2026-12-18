@@ -120,25 +120,31 @@ const _SLAB = (t = 0.1, E = 3e10, ν = 0.2, κ = 5 / 6)
     # The paper's element: 15 corner DOFs + (θx₄, θy₄), uncondensed, paper basis θ₄.
     # -------------------------------------------------------------------------
     @testset "[2014] Table 3 eigenvalues (PDF p. 5)" begin
-        table3 = Dict(
-            1 / 6      => [6.6685e-07, 8.1273e-07, 2.4921e-06, 8.3211e-06, 1.4128e-05, 3.6928e+01,
-                           4.6707e+02, 8.3813e+02, 1.1760e+03, 1.3440e+03, 3.0019e+03],
-            1 / 10     => [6.6685e-07, 8.1273e-07, 2.4921e-06, 8.3211e-06, 1.4128e-05, 1.3302e+01,
-                           4.6681e+02, 8.3813e+02, 1.1760e+03, 1.3440e+03, 3.0019e+03],
-            1 / 100    => [6.6685e-07, 8.1272e-07, 2.4921e-06, 8.3211e-06, 1.4128e-05, 1.3306e-01,
-                           4.6667e+02, 8.3813e+02, 1.1760e+03, 1.3440e+03, 3.0019e+03],
-            1 / 10_000 => [6.6685e-07, 7.9621e-07, 2.4921e-06, 8.3107e-06, 1.3599e-05, 1.4128e-05,
-                           4.6667e+02, 8.3813e+02, 1.1760e+03, 1.3440e+03, 3.0019e+03],
+        table3 = (                 # (d as printed, d, the printed modes 7–17)
+            ("1/6", 1 / 6, [6.6685e-07, 8.1273e-07, 2.4921e-06, 8.3211e-06, 1.4128e-05, 3.6928e+01,
+                             4.6707e+02, 8.3813e+02, 1.1760e+03, 1.3440e+03, 3.0019e+03]),
+            ("1/10", 1 / 10, [6.6685e-07, 8.1273e-07, 2.4921e-06, 8.3211e-06, 1.4128e-05, 1.3302e+01,
+                             4.6681e+02, 8.3813e+02, 1.1760e+03, 1.3440e+03, 3.0019e+03]),
+            ("1/100", 1 / 100, [6.6685e-07, 8.1272e-07, 2.4921e-06, 8.3211e-06, 1.4128e-05, 1.3306e-01,
+                             4.6667e+02, 8.3813e+02, 1.1760e+03, 1.3440e+03, 3.0019e+03]),
+            ("1/10,000", 1 / 10_000, [6.6685e-07, 7.9621e-07, 2.4921e-06, 8.3107e-06, 1.3599e-05, 1.4128e-05,
+                             4.6667e+02, 8.3813e+02, 1.1760e+03, 1.3440e+03, 3.0019e+03]),
         )
         Tp = _paper_T()
-        for (d, printed) in table3
+        for (dname, d, printed) in table3
             Kp = Tp' * _mitc3p_K20_iso(_EC_FIG4A, 1e-4, 1.7472e7, 0.3, 1.0, d) * Tp
             λ = eigvals(Symmetric(Kp[_NOZ17, _NOZ17]))
             @test maximum(abs, λ[1:6]) <= 1e-12 * λ[end]
             # Within half a unit of the printed fifth digit (+0.1 % for Float64 eigenvalue
-            # error near a rounding boundary, critic of piece 1).
+            # error near a rounding boundary, critic of piece 1). One row per mode (0023 D164b).
             unit = exp10.(floor.(log10.(printed)) .- 4)
-            @test all(abs.(λ[7:17] .- printed) .<= 0.5 .* unit .* (1 + 1e-3))
+            for (k, mode) in enumerate(7:17)
+                @test reference_check(; source = "lee-lee-bathe-2014-mitc3plus", reference = "Table 3, PDF p. 5",
+                                      label = "d = $dname, eigenvalue $mode", kind = :value,
+                                      expected = printed[k], value = λ[mode],
+                                      unit = "paper's consistent units (E = 1.7472e7)",
+                                      rtol = 0, atol = 0.5 * unit[k] * (1 + 1e-3))
+            end
         end
         # The paper's d is the production constant.
         @test Asap.MITC3PLUS_D == 1 / 10_000

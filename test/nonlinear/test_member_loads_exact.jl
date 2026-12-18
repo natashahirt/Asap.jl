@@ -37,6 +37,7 @@ reactions balance the nodal and member loads (statics).
 using Test
 using Asap
 using LinearAlgebra
+using Unitful
 
 setprecision(BigFloat, 256) do
 include(joinpath(@__DIR__, "stability_oracle.jl"))
@@ -230,6 +231,13 @@ _ml_err(a, b, L) = maximum(abs, (a - b) .* [1, 1, 1, 1, 1 / L, 1 / L, 1, 1, 1, 1
                  ((0, 235, 0.202), (150, 270, 0.230), (300, 316, 0.269), (450, 380, 0.322)))
         case2 = (((0, 336, 0.901), (100, 469, 1.33), (150, 598, 1.75), (200, 848, 2.56)),
                  ((0, 336, 0.907), (100, 470, 1.34), (150, 601, 1.77), (200, 856, 2.60)))
+        # One ledger row per printed value (0023 D164b); the with-shear values are ENGINEERING
+        # JUDGMENT (the Commentary's shear form is not stated, see the header).
+        aisc(fig, case, s, Pk, what, expected, value, unit, rtol) =
+            reference_check(; source = "aisc-360-16", reference = "Fig. $fig, PDF p. 347",
+                            label = "$case, P = $Pk kips, $(s == 1 ? "no shear (bracketed)" : "with shear"): $what",
+                            kind = :value, expected = expected, value = value, unit = unit, rtol = rtol,
+                            judgment = s == 2)
         for (s, sec) in enumerate(sections)
             S = s == 1 ? Inf : G * Aw
             for (Pk, Mt, Δt) in case1[s]
@@ -246,8 +254,8 @@ _ml_err(a, b, L) = maximum(abs, (a - b) .* [1, 1, 1, 1, 1 / L, 1 / L, 1, 1, 1, 1
                 Asap._deflections_exact!(out, el, m.u[el.globalID], [ll], [0.0, L / 2, L],
                                          Asap._frame_scratch(), Asap._element_axial_force(el.forces))
                 Δ = max(abs(out.Dy[2]), abs(out.Dz[2]))
-                @test Mmid / (kip * inch) ≈ Mt rtol = 0.03
-                @test Δ / inch ≈ Δt rtol = 0.05
+                @test aisc("C-C2.2", "Case 1", s, Pk, "M_mid", Mt, ustrip(u"lbf*inch", Mmid * u"N*m") / 1000, "kip*inch", 0.03)
+                @test aisc("C-C2.2", "Case 1", s, Pk, "Δ_mid", Δt, ustrip(u"inch", Δ * u"m"), "inch", 0.05)
                 # The ODE: simply supported (both end moments zero), mid-span v; M = wL²/8 + PΔ
                 K, _ = oracle_plane(E * I, S, -P, L)
                 pcs = [(1, 0.0, L, w, w)]
@@ -266,8 +274,8 @@ _ml_err(a, b, L) = maximum(abs, (a - b) .* [1, 1, 1, 1, 1 / L, 1 / L, 1, 1, 1, 1
                 Pk == 0 ? solve!(m) : @test(solve_pdelta!(m; max_iter = 100, tol = 1e-13).converged)
                 Mb = maximum(abs, el.forces[[5, 6]])
                 Δ = abs(m.u[n[2].globalID[1]])
-                @test Mb / (kip * inch) ≈ Mt rtol = 0.03
-                @test Δ / inch ≈ Δt rtol = 0.05
+                @test aisc("C-C2.3", "Case 2", s, Pk, "M_base", Mt, ustrip(u"lbf*inch", Mb * u"N*m") / 1000, "kip*inch", 0.03)
+                @test aisc("C-C2.3", "Case 2", s, Pk, "Δ_tip", Δt, ustrip(u"inch", Δ * u"m"), "inch", 0.05)
                 # The ODE: base clamped, tip free under H (the plane's 2×2 tip block)
                 K, _ = oracle_plane(E * I, S, -P, L)
                 tip = K[3:4, 3:4] \ [big(H), big(0)]

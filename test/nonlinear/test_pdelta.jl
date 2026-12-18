@@ -331,7 +331,11 @@ using LinearAlgebra: norm
         for α in (0.5, 0.9, 0.99)
             r = solve_pdelta!(bar(α * Pcr); max_iter = 20, tol = 1e-12)
             @test r.converged
-            @test isapprox(r.amplification, 1 / (1 - α); rtol = 1e-9)
+            # the amplifier follows from Eq. 7's K_G by the hand calculation above (judgment)
+            @test reference_check(; source = "wilson-habibullah-1987-pdelta", reference = "Eq. 7, PDF p. 6",
+                                  label = "pin-ended bar on a spring, P = $α P_cr: amplification 1/(1 − P/P_cr)",
+                                  kind = :formula, expected = 1 / (1 - α), value = r.amplification,
+                                  unit = "1", rtol = 1e-9, judgment = true)
         end
         for α in (1.01, 2.0)
             e = try; solve_pdelta!(bar(α * Pcr)); nothing; catch err; err; end

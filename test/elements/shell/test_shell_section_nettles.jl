@@ -13,7 +13,9 @@
 # the stiffer 0° ply at positive z), so the Asap list is [+45, 0].
 #
 # Printing precision. Each published value carries its last printed digit `res` (in the
-# book's units); a comparison passes when |Asap − published| ≤ res/2 + RTOL_NU21·|published|.
+# book's units); a comparison passes when |Asap − published| ≤ res/2 + RTOL_NU21·|published|,
+# written for `reference_check` (0023 D164b) as atol = res/2 + RTOL_NU21·|published|, rtol = 0,
+# one row per printed matrix entry, in the printed unit.
 # RTOL_NU21 is not a loosened tolerance: the book gives E1, E2, ν12 AND ν21 = 0.02, but
 # E2·ν12/E1 = 0.019505 (ν21 is printed rounded). Nettles' Q (E1.1) is built with ν21 = 0.02;
 # Asap, taking E1, E2, ν12, derives ν21 = 0.019505. That shifts Q11, Q22, Q12 by 1.1e-4,
@@ -29,14 +31,11 @@ using Unitful
 
 const _NT_RTOL_NU21 = 3e-4
 
+const _NT_SRC = "research-nettles-1994-nasa-rp-1351"
+
 # ---- unit conversion, once, with named units ----------------------------------------
 _nt_Pa(x_psi) = ustrip(u"Pa", x_psi * u"psi")
 _nt_m(x_in) = ustrip(u"m", x_in * u"inch")
-_nt_Npm(x_lbf_per_in) = ustrip(u"N/m", x_lbf_per_in * u"lbf/inch")       # A, N resultants
-_nt_N(x_lbf) = ustrip(u"N", x_lbf * u"lbf")                              # B
-_nt_Nm(x_inlbf) = ustrip(u"N*m", x_inlbf * u"lbf*inch")                  # D, D*
-_nt_mPerN(x_inperlbf) = ustrip(u"m/N", x_inperlbf * u"inch/lbf")         # A*  (1e-6 in/lb)
-_nt_perN(x) = ustrip(u"1/N", x * u"1/lbf")                               # (unused unit helper kept out)
 
 # AS4/3501-6 (Nettles Ex. 1, PDF p. 39; repeated Ex. 7, PDF p. 71): E1, E2, G12 in psi.
 const _NT_E1, _NT_E2, _NT_G12, _NT_ν12, _NT_t = 20_010_000.0, 1_301_000.0, 1_001_000.0, 0.3, 0.005
@@ -44,11 +43,25 @@ const _NT_E1, _NT_E2, _NT_G12, _NT_ν12, _NT_t = 20_010_000.0, 1_301_000.0, 1_00
 _nt_ply(θdeg) = (; t = _nt_m(_NT_t), E1 = _nt_Pa(_NT_E1), E2 = _nt_Pa(_NT_E2),
                  G12 = _nt_Pa(_NT_G12), ν12 = _NT_ν12, θ = deg2rad(θdeg), ρ = 0.0)
 
-"""Check every entry of `got` against `pub` (both in the same unit) with print resolution
-`res` and the ν21 allowance; returns the largest |got − pub|/(res/2 + rtol·|pub|) so a
-report can show how much margin there is (≤ 1 passes)."""
-function _nt_ratio(got, pub, res; rtol = _NT_RTOL_NU21)
-    return maximum(abs.(got .- pub) ./ (res / 2 .+ rtol .* abs.(pub)))
+"""The bound on |Asap − published| for a value printed to `res` (book units): res/2 plus
+the ν21 allowance `rtol`·|published|."""
+_nt_atol(pub, res; rtol = _NT_RTOL_NU21) = res / 2 + rtol * abs(pub)
+
+"""Matrix entry labels in Nettles' indices (1, 2, 6)."""
+const _NT_IJ = ("1", "2", "6")
+
+"""One `reference_check` row per entry of the printed 3×3 matrix `pub` (book unit `unit`;
+`res` a number or a matrix of last printed digits) against `got`, Asap's SI matrix converted
+with `si` → `bu` (named units); `name` the matrix symbol, `tag` anything that tells calls
+on the same printed matrix apart."""
+function _nt_check(got, pub, res, si, bu, unit, reference, name; tag = "", rtol = _NT_RTOL_NU21)
+    for i in 1:3, j in 1:3
+        r = res isa AbstractMatrix ? res[i, j] : res
+        @test reference_check(; source = _NT_SRC, reference = reference,
+                              label = "$name$(_NT_IJ[i])$(_NT_IJ[j])$tag", kind = :value,
+                              expected = pub[i, j], value = ustrip(bu, got[i, j] * si), unit = unit,
+                              rtol = 0, atol = _nt_atol(pub[i, j], r; rtol = rtol))
+    end
 end
 
 # Symmetric 3×3 from the six printed entries (11 12 22 16 26 66).
@@ -68,15 +81,18 @@ _nt_sym(a11, a12, a22, a16, a26, a66) = [a11 a12 a16; a12 a22 a26; a16 a26 a66]
         #     6,557,237 (truncated, not rounded), so the window is ±1 psi (res = 2 psi).
         m, n = cosd(45), sind(45)
         Qb45 = Asap._rotate_plane_stiffness(Matrix(_nt_Pa.(Q_pub)), m, n)
-        @test _nt_ratio(Qb45, _nt_Pa.(Qb45_pub), _nt_Pa(2.0); rtol = 0.0) <= 1.0
+        _nt_check(Qb45, Qb45_pub, 2.0, u"Pa", u"psi", "psi", "Ex. 1 E1.3, PDF p. 40", "Q̄";
+                  tag = " (+45°, rotated from the printed Q)", rtol = 0.0)
         Qb0 = Asap._rotate_plane_stiffness(Matrix(_nt_Pa.(Q_pub)), 1.0, 0.0)
-        @test _nt_ratio(Qb0, _nt_Pa.(Qb0_pub), _nt_Pa(2.0); rtol = 0.0) <= 1.0
+        _nt_check(Qb0, Qb0_pub, 2.0, u"Pa", u"psi", "psi", "Ex. 1 E1.2, PDF p. 40", "Q̄";
+                  tag = " (0°, rotated from the printed Q)", rtol = 0.0)
 
         # (b) The constructor's own Q̄ from E1, E2, G12, ν12 (ν21 derived, see header).
-        for (θ, pub) in ((0.0, Qb0_pub), (45.0, Qb45_pub))
+        for (θ, pub, eq) in ((0.0, Qb0_pub, "E1.2"), (45.0, Qb45_pub, "E1.3"))
             p = Asap._check_ply(_nt_ply(θ), 1)
             Qb = Asap._ply_Qbar(p)
-            @test _nt_ratio(Qb, _nt_Pa.(pub), _nt_Pa(1.0)) <= 1.0
+            _nt_check(Qb, pub, 1.0, u"Pa", u"psi", "psi", "Ex. 1 $eq, PDF p. 40", "Q̄";
+                      tag = " ($(Int(θ))°, ShellSection ply from E1, E2, G12, ν12)")
         end
         # Angle convention: +45° gives positive Q̄16 = Q̄26 (E1.3); −45° flips only those.
         p45 = Asap._check_ply(_nt_ply(45.0), 1); pm45 = Asap._check_ply(_nt_ply(-45.0), 1)
@@ -87,22 +103,23 @@ _nt_sym(a11, a12, a22, a16, a26, a66) = [a11 a12 a16; a12 a22 a26; a16 a26 a66]
     @testset "Ex. 1 (PDF p. 41): A of the [0/+45]s laminate, E1.4" begin
         s = ShellSection([_nt_ply(0.0), _nt_ply(45.0), _nt_ply(45.0), _nt_ply(0.0)])
         A_pub = _nt_sym(266_880, 49_479, 78_661, 47_055, 47_055, 61_646)   # lb/in
-        @test _nt_ratio(Matrix(s.A), _nt_Npm.(A_pub), _nt_Npm(1.0)) <= 1.0
+        _nt_check(Matrix(s.A), A_pub, 1.0, u"N/m", u"lbf/inch", "lbf/inch", "Ex. 1 E1.4, PDF p. 41", "A")
         @test all(abs.(s.B) .<= 1e-9 * maximum(abs.(s.A)))                  # symmetric: B = 0
         @test s.t ≈ _nt_m(0.02)
     end
 
-    @testset "Ex. 3 (PDF pp. 54-56): D and A⁻¹ of [0/+45]s, E3.2" begin
+    @testset "Ex. 3 (PDF pp. 54-57): D and A⁻¹ of [0/+45]s, E3.2, E3.3" begin
         s = ShellSection([_nt_ply(0.0), _nt_ply(45.0), _nt_ply(45.0), _nt_ply(0.0)])
-        # D printed p. 54-56 (in-lb): D11 12.3, D12 0.609, D22 1.31, D16 0.392, D26 0.392, D66 1.014.
+        # D entries computed pp. 54-56, the matrix printed in E3.3, PDF p. 57 (in-lb): D11 12.3,
+        # D12 0.609, D22 1.31, D16 0.392, D26 0.392, D66 1.014.
         D_pub = _nt_sym(12.3, 0.609, 1.31, 0.392, 0.392, 1.014)
         res = [0.1 0.001 0.01; 0.001 0.01 0.001; 0.001 0.001 0.001]         # last printed digit
-        @test maximum(abs.(Matrix(s.D) .- _nt_Nm.(D_pub)) ./ (_nt_Nm.(res) ./ 2 .+ _NT_RTOL_NU21 .* abs.(_nt_Nm.(D_pub)))) <= 1.0
+        _nt_check(Matrix(s.D), D_pub, res, u"N*m", u"lbf*inch", "lbf*inch", "Ex. 3 E3.3, PDF p. 57", "D")
         # A' = A⁻¹ printed p. 56 (E3.2), ×1e-6 in/lb: 4.41 −1.4 −2.3 / 23.8 −17.1 / 31.05.
         Ainv_pub = _nt_sym(4.41, -1.4, 23.8, -2.3, -17.1, 31.05) .* 1e-6
         res_inv = [0.01 0.1 0.1; 0.1 0.1 0.1; 0.1 0.1 0.01] .* 1e-6
         Ainv = inv(Matrix(s.A))
-        @test maximum(abs.(Ainv .- _nt_mPerN.(Ainv_pub)) ./ (_nt_mPerN.(res_inv) ./ 2 .+ _NT_RTOL_NU21 .* abs.(_nt_mPerN.(Ainv_pub)))) <= 1.0
+        _nt_check(Ainv, Ainv_pub, res_inv, u"m/N", u"inch/lbf", "inch/lbf", "Ex. 3 E3.2, PDF p. 56", "A′")
     end
 
     @testset "Ex. 2 / Ex. 7 (PDF pp. 46-47, 71-73): unsymmetric (0/+45)T, ABD" begin
@@ -110,15 +127,15 @@ _nt_sym(a11, a12, a22, a16, a26, a66) = [a11 a12 a16; a12 a22 a26; a16 a26 a66]
         s = ShellSection([_nt_ply(45.0), _nt_ply(0.0)])
         # E7.1, PDF p. 72, lb/in (integers).
         A_pub = _nt_sym(133_440, 24_739, 39_330, 23_527, 23_527, 30_823)
-        @test _nt_ratio(Matrix(s.A), _nt_Npm.(A_pub), _nt_Npm(1.0)) <= 1.0
+        _nt_check(Matrix(s.A), A_pub, 1.0, u"N/m", u"lbf/inch", "lbf/inch", "Ex. 7 E7.1, PDF p. 72", "A")
         # E7.2, PDF p. 72 (= E2.1, p. 46), lb (integers): 170, −52, −66, −59, −59, −52.
         B_pub = _nt_sym(170, -52, -66, -59, -59, -52)
-        @test _nt_ratio(Matrix(s.B), _nt_N.(B_pub), _nt_N(1.0)) <= 1.0
+        _nt_check(Matrix(s.B), B_pub, 1.0, u"N", u"lbf", "lbf", "Ex. 7 E7.2, PDF p. 72", "B")
         # E7.3, PDF pp. 72-73 (= E2.2, p. 47), in-lb: D11 1.11 (E2.2 gives 1.112), D12 0.206,
         # D22 0.328, D16 0.196, D26 0.196, D66 0.257. Use the 4-digit D11 of E2.2.
         D_pub = _nt_sym(1.112, 0.206, 0.328, 0.196, 0.196, 0.257)
         res = [0.001 0.001 0.001; 0.001 0.001 0.001; 0.001 0.001 0.001]
-        @test maximum(abs.(Matrix(s.D) .- _nt_Nm.(D_pub)) ./ (_nt_Nm.(res) ./ 2 .+ _NT_RTOL_NU21 .* abs.(_nt_Nm.(D_pub)))) <= 1.0
+        _nt_check(Matrix(s.D), D_pub, res, u"N*m", u"lbf*inch", "lbf*inch", "Ex. 2 E2.2, PDF p. 47", "D")
 
         # Not compared: the partially inverted A*, B*, C*, D* of E7.3 (PDF p. 73; Eq. 51, p. 30).
         # They are differences of nearly equal numbers (D* = D − B A⁻¹ B: 1.11 → 0.58) and amplify
@@ -130,8 +147,11 @@ _nt_sym(a11, a12, a22, a16, a26, a66) = [a11 a12 a16; a12 a22 a26; a16 a26 a66]
         A_pub = _nt_sym(266_880, 49_479, 78_661, 47_055, 47_055, 61_646)
         D_pub = _nt_sym(12.3, 0.609, 1.31, 0.392, 0.392, 1.014)
         res = [0.1 0.001 0.01; 0.001 0.01 0.001; 0.001 0.001 0.001]
-        okA(s) = _nt_ratio(Matrix(s.A), _nt_Npm.(A_pub), _nt_Npm(1.0)) <= 1.0
-        okD(s) = maximum(abs.(Matrix(s.D) .- _nt_Nm.(D_pub)) ./ (_nt_Nm.(res) ./ 2 .+ _NT_RTOL_NU21 .* abs.(_nt_Nm.(D_pub)))) <= 1.0
+        # the bound of `_nt_check`, without recording rows
+        okA(s) = all(isapprox(ustrip(u"lbf/inch", s.A[i, j] * u"N/m"), A_pub[i, j]; rtol = 0,
+                              atol = _nt_atol(A_pub[i, j], 1.0)) for i in 1:3, j in 1:3)
+        okD(s) = all(isapprox(ustrip(u"lbf*inch", s.D[i, j] * u"N*m"), D_pub[i, j]; rtol = 0,
+                              atol = _nt_atol(D_pub[i, j], res[i, j])) for i in 1:3, j in 1:3)
         good = [_nt_ply(0.0), _nt_ply(45.0), _nt_ply(45.0), _nt_ply(0.0)]
         @test okA(ShellSection(good)) && okD(ShellSection(good))
         # sign of one ply angle (the two +45 plies become +45, −45): A16, A26, D16, D26 fail
@@ -190,10 +210,17 @@ end
         s = ShellSection([mkp(h/4, 0.0, Gf13, Gf23), mkp(h/2, 0.0, Gc13, Gc23), mkp(h/4, 0.0, Gf13, Gf23)])
         A55 = Gc13 * 55h / 96 + Gf13 * 25h / 96
         A44 = Gc23 * 55h / 96 + Gf23 * 25h / 96
-        @test s.As ≈ [A55 0.0; 0.0 A44] rtol = 1e-13 atol = 1e-6
+        # One row per entry (0023 D164b), each with the matrix comparison's rtol and atol.
+        vs(label, expected, value; rtol = 1e-13, atol = 0) =
+            reference_check(; source = "textbook-vinson-sierakowski-composites-2e", reference = "Eq. 2.71, PDF p. 90",
+                            label = label, kind = :formula, expected = expected, value = value, unit = "N/m",
+                            rtol = rtol, atol = atol)
+        for ((i, j), ex) in (((1, 1), A55), ((1, 2), 0.0), ((2, 1), 0.0), ((2, 2), A44))
+            @test vs("three layers h/4, h/2, h/4 at 0°: As[$i,$j]", ex, s.As[i, j]; atol = 1e-6)
+        end
         # the same stack with the faces at 90° (m = 0, n = 1): Q̄55 = G23, Q̄44 = G13, Q̄45 = 0
         s90 = ShellSection([mkp(h/4, π/2, Gf13, Gf23), mkp(h/2, 0.0, Gc13, Gc23), mkp(h/4, π/2, Gf13, Gf23)])
-        @test s90.As[1, 1] ≈ Gc13 * 55h / 96 + Gf23 * 25h / 96 rtol = 1e-13
-        @test s90.As[2, 2] ≈ Gc23 * 55h / 96 + Gf13 * 25h / 96 rtol = 1e-13
+        @test vs("three layers, faces at 90°: A55", Gc13 * 55h / 96 + Gf23 * 25h / 96, s90.As[1, 1])
+        @test vs("three layers, faces at 90°: A44", Gc23 * 55h / 96 + Gf13 * 25h / 96, s90.As[2, 2])
     end
 end

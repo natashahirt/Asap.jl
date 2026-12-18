@@ -6,7 +6,7 @@ Exact buckling: K(λ)φ = 0 of the stability-function element (proposal 0062 §4
 models, K(λ) = S + Σ_e ΔK_e(λN⁰_e). References:
 
 - T3 (critical loads, one element per member, both planes): Euler π²EI/(KL)², McGuire,
-  Gallagher & Ziemian 2e (`McGuire-Gallagher-Ziemian-Matrix-Structural-Analysis-2e`),
+  Gallagher & Ziemian 2e (`textbook-mcguire-gallagher-ziemian-matrix-structural-analysis-2e`),
   Ex. 8.3 eq. (c) (pinned), book p. 224 (PDF 234), and Ex. 8.4 eq. (a) (cantilever),
   p. 225 (PDF 235); AISC 360-16 Table C-A-7.1 (`aisc-360-16`, PDF p. 626) theoretical
   K = 0.5 (fixed-fixed between supports, a member root) and 0.7 (propped by a release:
@@ -34,8 +34,11 @@ models, K(λ) = S + Σ_e ΔK_e(λN⁰_e). References:
 using Test
 using Asap
 using LinearAlgebra
+using Unitful
 
 include("cubic_kg_oracle.jl")
+
+const _BX_MCGUIRE = "textbook-mcguire-gallagher-ziemian-matrix-structural-analysis-2e"
 
 const _BX_E = 200e9        # Pa
 const _BX_G = 77e9         # Pa
@@ -133,13 +136,22 @@ end
                     ref = sort([hand(I, As) for (I, As) in planes]) ./ _BX_P
                     # both planes' roots are found, the first is the lowest (with shear the
                     # weak plane's antisymmetric clamped root can fall between them)
-                    @test r.load_factors[1] ≈ ref[1] rtol = 1e-10
+                    # McGuire's closed forms (Bernoulli–Euler pinned and cantilever) are ledger
+                    # rows (0023 D164b); Engesser, K = 0.5 and the propped root stay plain tests
+                    eq = shear ? nothing : case === :cantilever ? "Ex. 8.4 eq. (a), PDF p. 235" :
+                         case in (:pinned, :brace) ? "Ex. 8.3 eq. (c), PDF p. 234" : nothing
+                    root_check(label, v) = eq === nothing ? isapprox(v, ref[1]; rtol = 1e-10) :
+                        reference_check(; source = _BX_MCGUIRE, reference = eq,
+                                        label = "$case column, L = 3 m, one element: $label",
+                                        kind = :formula, expected = ref[1], value = v,
+                                        unit = "load factor (P_ref = 100 kN)", rtol = 1e-10)
+                    @test root_check("first root, solve_buckling!", r.load_factors[1])
                     @test all(y -> minimum(abs.(r.load_factors ./ y .- 1)) <= 1e-10, ref)
                     # a member root has zero nodal mode and names its member (0062 §4.2, Q4)
                     @test r.members == fill(member ? 1 : 0, r.n_modes)
                     @test all(iszero, r.mode_shapes) == member
                     # the sparse first-root path (critical_load_factor, 0062 Q4)
-                    @test critical_load_factor(_bx_column(case, sec; L = L)) ≈ ref[1] rtol = 1e-10
+                    @test root_check("first root, critical_load_factor", critical_load_factor(_bx_column(case, sec; L = L)))
                     if case === :propped && !shear   # the table's theoretical K = 0.7, to its rounding
                         @test abs(ref[1] * _BX_P / (π^2 * _BX_E * sec.Iy / (0.7L)^2) - 1) <= 0.003
                     end
@@ -182,7 +194,10 @@ end
                            [(1, 2, col, 1, :fixedfixed), (2, 3, col, 1, :fixedfixed),
                             (2, 4, bm, 1, :fixedfixed), (3, 5, bm, 1, :fixedfixed)], [(3, 0.0, -P)])
         λc = _bx_cubic_λ(mk(), 1)[1]
-        @test abs(λc * P - 6630e3) <= 5e3                    # the book's rounding
+        # the book's rounding; the row's value is the test's cubic oracle on Asap's S
+        @test reference_check(; source = _BX_MCGUIRE, reference = "Ex. 9.5, PDF p. 261",
+                              label = "λP_ref, cubic K_G, one element per member", kind = :value,
+                              expected = 6630, value = ustrip(u"kN", λc * P * u"N"), unit = "kN", atol = 5)
         λx = solve_buckling!(mk(); n = 1).load_factors[1]
         @test λx <= λc * (1 + 1e-12)                         # Ritz (0062 A.7)
         @test λx > 0.95λc
@@ -198,7 +213,9 @@ end
                             (3, 4, gird, 1, :fixedfixed), (5, 4, colw, 2, :fixedfixed)],
                            [(2, 6kip, 0.0), (3, 0.0, -60kip), (4, 0.0, -120kip)])
         λc = _bx_cubic_λ(mk(), 1)[1]
-        @test abs(λc - 2.20) <= 0.005
+        @test reference_check(; source = _BX_MCGUIRE, reference = "Ex. 9.6, PDF p. 262",
+                              label = "λ, cubic K_G, columns two elements", kind = :value,
+                              expected = 2.20, value = λc, unit = "load factor", atol = 0.005)
         λx = solve_buckling!(mk(); n = 1).load_factors[1]
         @test λx <= λc * (1 + 1e-12)
         @test λx > 0.95λc
@@ -217,12 +234,18 @@ end
         end
         for (braced, book) in ((true, 215.7), (false, 53.5))
             λc = _bx_cubic_λ(mk(braced), 1)[1]
-            @test abs(λc * P / kip - book) <= 0.05
+            bl = braced ? "braced" : "unbraced"
+            @test reference_check(; source = _BX_MCGUIRE, reference = "Ex. 9.8, PDF p. 264",
+                                  label = "P_cre $bl, cubic K_G, column four elements", kind = :value,
+                                  expected = book, value = ustrip(u"lbf", λc * P * u"N") / 1000, unit = "kip", atol = 0.05)
             λx = solve_buckling!(mk(braced); n = 1).load_factors[1]
             @test λx <= λc * (1 + 1e-12)
             # the exact element is Euler's π²EI/L² (two half-waves, L = 156 in) or π²EI/(2L)²
             Lh = braced ? 156inch : 312inch
-            @test λx * P ≈ π^2 * E * 18.2inch^4 / Lh^2 rtol = 1e-10
+            @test reference_check(; source = _BX_MCGUIRE, reference = "Ex. 8.3 eq. (c), PDF p. 234",
+                                  label = "Ex. 9.8 column $bl, exact element: π²EI/L², L = $(braced ? 156 : 312) in",
+                                  kind = :formula, expected = π^2 * E * 18.2inch^4 / Lh^2, value = λx * P,
+                                  unit = "N", rtol = 1e-10)
         end
     end
 
