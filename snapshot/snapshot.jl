@@ -216,7 +216,14 @@ function rec_buckling!(d, r, m; σ = nothing)
     Kg = Matrix((σ === nothing ? _buckling_pencil(m) : assemble_geometric_stiffness(m, σ))[free, free])
     Ks = Symmetric(0.5 * (K + K')); Kgs = Symmetric(0.5 * (Kg + Kg'))
     μ = sort(real.(eigvals(Ks \ Matrix(-Kgs))))
-    _in_spectrum(μ, 1 ./ r.load_factors, "buckling")
+    # From 0062 piece 4 a frame model's roots are those of the exact K(λ)φ = 0, not of the
+    # pencil (its starting estimates, recorded as the spectrum, the problem's scale): each
+    # root is checked by its residual instead (a member root, zero nodal mode, has none).
+    if σ === nothing && !isempty(m.frame_elements) && isdefined(Asap, :_exact_buckling)
+        _exact_roots(m, r)
+    else
+        _in_spectrum(μ, 1 ./ r.load_factors, "buckling")
+    end
     d["result"]["spectrum"] = μ
     _rec_system!(d["result"], Ks, Kgs, free)
     return d
@@ -226,6 +233,15 @@ Kg_ff for buckling, unnegated) and `free_dofs`, dense, so compare.jl can check e
 side's mode shapes against that side's own problem (residual rule in TOLERANCES)."""
 function _rec_system!(d, K, B, free)
     d["K_ff"] = Matrix{Float64}(K); d["B_ff"] = Matrix{Float64}(B); d["free_dofs"] = copy(free)
+end
+function _exact_roots(m, r)
+    prob = Asap._BucklingProblem(m)
+    for i in 1:r.n_modes
+        φ = r.mode_shapes[m.freeDOFs, i]
+        all(iszero, φ) && continue
+        norm(Asap._buckling_K(prob, r.load_factors[i]) * φ) <= 1e-8 * norm(prob.S * φ) ||
+            error("buckling: recorded root $(r.load_factors[i]) is not a root of K(λ)φ = 0")
+    end
 end
 function _in_spectrum(s, v, what)
     for x in v

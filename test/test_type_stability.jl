@@ -138,7 +138,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "(src/Model/analysis/eigen_sensitivity.jl, `_modal_terms`), once per touched element." *
         " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 7 to 6."),
     "modal_cluster_tangent"          => (6, 0, "As modal_tangent (same `_modal_terms`)."),
-    "buckling_tangent"               => (21, 0, "The 16 of displacement_tangent (it calls it " *
+    "buckling_tangent"               => (23, 0, "The 16 of displacement_tangent (it calls it " *
         "for du: load-record check, seed context, `_foreach_rhs` dispatch, `_touched_loads` " *
         "messages, `_frame_record_mismatch`); `_check_frames_only` error message (1); the Kg " *
         "assembly barriers `geometric_stiffness`/`_add_element_Kg!` over the abstract element " *
@@ -148,6 +148,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "2, once per element)." *
         " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 25 to 23." *
         " A-50 (9 Dec 2026): +1, a `Vector{<:AbstractLoad}` read, since the loads field went back to abstract in the c7d8a70 merge." *
+        " 0062 piece 4 (17 Dec 2026): K(λ) of the exact root solve replaces the pencil's K_G; the barrier `_frame_Kg_state!` becomes `_push_buckling_Ke!` (src/Nonlinear/buckling.jl, once per element), and `_BucklingProblem` adds `_engesser_limit` (λ_max, once per element) and `_geometry_matches` (its stored-geometry check, A-38). 21 to 23." *
         " A-144 (15 Dec 2026): `_throw_*` error-only helpers are no longer counted; the stale-load message `_throw_stale_load` (2) goes." *
         " A-708 (17 Dec 2026): the assembly pushes each element matrix with `globalID::Vector{Int64}` (`_push_element_Kg!`) and no longer dispatches on it per element. 22 to 21."),
     "pdelta_tangent"                 => (23, 0, "The load-record check (4), the seed context (5), " *

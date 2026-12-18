@@ -11,9 +11,11 @@ functions of the elastic stiffness (the Engesser form). Checked here:
 - one end released: against the fixed-fixed form condensed with the map of the Timoshenko
   ELASTIC stiffness (`_frame_local_K`, Schur complement), an independent route; both ends
   released: the chord form, for any Φ;
-- mesh convergence of the buckling load of a column to Engesser's
-  P_cr = P_e / (1 + P_e/(G·As)) for pinned, cantilever and fixed-fixed columns, both
-  bending planes, with and without released end members;
+- the buckling load of a column equals Engesser's P_cr = P_e / (1 + P_e/(G·As)) at every
+  mesh (1, 2, 8 elements) for pinned, cantilever and fixed-fixed columns, both bending
+  planes, with and without released end members: `solve_buckling!` solves the exact
+  element's K(λ)φ = 0 (proposal 0062 §4; before 0062 the cubic pencil converged to it from
+  above at O(h²));
 - the derivatives: the dual kernel `_frame_Kg_global` against BigFloat central
   differences for every input (ends, N, E, G, Iz, Iy, Ay, Az) and release, and
   `buckling_tangent`, `pdelta_tangent`, `pdelta_adjoint` against Richardson-extrapolated
@@ -29,8 +31,7 @@ Theory of Elastic Stability, 2nd ed., §2.8, give this result; it is not yet in 
 (only a scan of Timoshenko & Goodier was added), so the page is not cited.
 
 Tolerances (ENGINEERING JUDGMENT): closed form vs quadrature and condensation 1e-12
-relative (round-off); mesh: Richardson of n = 16, 32 elements (32, 64 clamped; O(h²) error,
-extrapolated O(h⁴)) within 1e-6 of the closed form; FD as test_eigen_sensitivities.jl (kernel 1e-12 vs
+relative (round-off); buckling: 1e-10 of the closed form at every mesh (0062 §9 T3); FD as test_eigen_sensitivities.jl (kernel 1e-12 vs
 BigFloat; full analyses 1e-5 after Richardson converged to 1e-6).
 =#
 
@@ -144,34 +145,27 @@ const _TG_PLANES = ((2, 6, 8, 12, 1.0), (3, 5, 9, 11, -1.0))   # (v1, θ1, v2, �
         return m, sec
     end
 
-    @testset "column buckling converges to Engesser: $ends, plane $plane$(rl ? ", released ends" : "")" for
+    @testset "column buckling = Engesser at every mesh: $ends, plane $plane$(rl ? ", released ends" : "")" for
             (ends, rl) in ((:pinned, false), (:pinned, true), (:cantilever, false), (:fixed, false)), plane in (:v, :w)
         L = 3.0
-        # The clamped mode is half as long: one mesh step finer for the same O(h⁴) remainder
-        # (Richardson error 1.5e-6 at 16/32, 9.7e-8 at 32/64, falling 16× per halving).
-        n1, n2, n3 = ends === :fixed ? (16, 32, 64) : (8, 16, 32)
-        λn = Dict{Int, Float64}()
-        local sec
-        for n in (n1, n2, n3)
-            m, sec = _tg_column(ends, n, plane; L = L, released = rl)
-            λn[n] = minimum(solve_buckling!(m; n = 2).load_factors)
-        end
         k = ends === :pinned ? 1.0 : ends === :cantilever ? 2.0 : 0.5         # effective length factor
-        I, As = plane === :v ? (sec.Iz, sec.Ay) : (sec.Iy, sec.Az)
-        Pe = π^2 * _TG_E * I / (k * L)^2
-        hand = Pe / (1 + Pe / (_TG_G * As)) / 1.0e5
-        @test Pe / (_TG_G * As) > 0.03                                        # shear matters
-        R2 = (4 * λn[n2] - λn[n1]) / 3
-        R3 = (4 * λn[n3] - λn[n2]) / 3
-        @test isapprox(R3, hand; rtol = 1e-6)
-        @test abs(R3 - hand) < abs(R2 - hand)
-        # The raw sequence converges at O(h²) from above (Rayleigh–Ritz), so the closed form
-        # is its limit, not a coincidence of the extrapolation.
-        e2, e3 = λn[n2] - hand, λn[n3] - hand
-        @test e2 > 0 && e3 > 0
-        @test 3.5 < e2 / e3 < 4.5
-        # The shear correction is resolved: the Bernoulli–Euler P_e is off by far more.
-        @test abs(Pe / 1.0e5 - R3) > 1e3 * abs(R3 - hand)
+        for n in (1, 2, 8)
+            (rl && n == 1) && continue                     # released ends need two end members
+            m, sec = _tg_column(ends, n, plane; L = L, released = rl)
+            I, As = plane === :v ? (sec.Iz, sec.Ay) : (sec.Iy, sec.Az)
+            Pe = π^2 * _TG_E * I / (k * L)^2
+            hand = Pe / (1 + Pe / (_TG_G * As)) / 1.0e5
+            @test Pe / (_TG_G * As) > 0.03                                    # shear matters
+            # The exact element (0062 §9 T3, Engesser where the transverse force is zero
+            # along the member): the closed form at any mesh, to 1e-10. It is one of the
+            # roots, not always the lowest: an element also buckles between its nodes in the
+            # plane held at them (a member root, 0062 §4.2), lower for the clamped single
+            # element in plane :v (4π²E·Iy < 4π²E·Iz).
+            λs = solve_buckling!(m; n = 4).load_factors
+            @test minimum(abs.(λs ./ hand .- 1)) <= 1e-10
+            # The shear correction is resolved: the Bernoulli–Euler P_e is off by far more.
+            @test abs(Pe / 1.0e5 / hand - 1) > 1e-2
+        end
     end
 
     @testset "kernel: dual _frame_Kg_global = BigFloat FD, every input ($R)" for

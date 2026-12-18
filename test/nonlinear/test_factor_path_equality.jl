@@ -8,9 +8,8 @@ touches the writer (`solve!`, `model._factor`). This file checks, on the frame m
 snapshot runs P-Δ and buckling on (portal, springs, mixed), that each equals the same
 analysis rebuilt on the writer path:
 
-- buckling: writer `solve!`, then the same pencil (the first-order term N·∂ΔK/∂N|₀ of
-  the exact element, 0062 piece 2, until piece 4's nonlinear root solve) and the same eigen
-  solve. Bitwise: the first-order state is the writer's operations in its order.
+- buckling: writer `solve!`, then the same exact root solve of K(λ)φ = 0 (0062 §4,
+  `_exact_buckling`). Bitwise: the first-order state is the writer's operations in its order.
 - P-Δ: writer `solve!`, then per iteration the legacy adapter
   `solve(model, [loads], links; geometric_stiffness = K_G)` (a fresh factor and a freshly
   assembled load each call) and the second-order post-processing (`_post_process_pdelta!`,
@@ -72,7 +71,7 @@ end
             mf = build(); mw = build()
             bf = solve_buckling!(mf; n = 4)
             solve!(mw)
-            bw = Asap._solve_buckling_eigen(mw, Asap._assemble_geometric_stiffness(mw, false; first_order = true), 4)
+            bw = Asap._exact_buckling(mw, 4)            # the exact root solve (0062 §4)
             @test bf.load_factors == bw.load_factors
             @test bf.mode_shapes == bw.mode_shapes
             @test mf.u == mw.u

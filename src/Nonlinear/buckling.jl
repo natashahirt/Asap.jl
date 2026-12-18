@@ -1,8 +1,18 @@
 #=
-Linear Buckling Analysis
-========================
+Buckling Analysis
+=================
 
-Solves the eigenvalue problem: (K + λ·Kg)φ = 0
+Frame models (proposal 0062 §4): the n smallest load factors λ > 0 with
+
+    K(λ) φ = 0,     K(λ) = S + Σ_frames ΔK_e(λ N⁰_e) + λ K_G,shell,
+
+N⁰_e the axial forces of the first-order state, ΔK_e the exact stiffness change of the
+stability-function element (`stability_functions.jl`). K is transcendental in λ: roots are
+isolated by the Wittrick–Williams count J(λ) = J₀(λ) + s{K(λ)} (Wittrick & Williams 1971,
+eq. (19) p. 273; 0062 §4.2) and polished by a bracketed Newton step (§4.3); the starting
+estimates are the linear pencil (K + λ K′(0))φ = 0, today's first-order K_G, whose roots
+bound the exact ones from above (Ritz, 0062 A.7). A model without frame elements has
+K(λ) = S + λ K_G exactly, so the pencil is its exact problem and is solved alone.
 
 The eigenvalues λ are the buckling load factors - multipliers on the current
 load level at which the structure becomes unstable.
@@ -17,7 +27,8 @@ References:
 - AISC 360-16 Appendix 7 (Direct Analysis Method)
 =#
 
-using LinearAlgebra: eigen, Symmetric, dot
+using LinearAlgebra: eigen, Symmetric, dot, norm, bunchkaufman, inertia, cholesky, issuccess, lu
+using SparseArrays: nnz
 
 """
     _first_order_state!(model)
@@ -49,13 +60,44 @@ end
 
 """
 Internal helper: solve the buckling eigenvalue problem of `model.S` and `Kg` on the free
-DOFs for up to `n_requested` modes. Returns a `BucklingResult`.
+DOFs for up to `n_requested` modes (the linear pencil: exact when K is linear in λ, the
+starting estimates of the exact frame solve otherwise). Returns a `BucklingResult`.
 """
 function _solve_buckling_eigen(model::Model, Kg::AbstractMatrix{Float64}, n_requested::Int)
+    eigvals, eigvecs = _buckling_pencil(model, Kg, n_requested)
+    if isempty(eigvals)
+        @warn "No valid buckling modes found"
+        return BucklingResult(Float64[], zeros(model.nDOFs, 0), 0, Int[])
+    end
+    n = length(eigvals)
+    mode_shapes_full = zeros(model.nDOFs, n)
+    mode_shapes_full[model.freeDOFs, :] = eigvecs
+    _normalize_modes!(mode_shapes_full)
+    return BucklingResult(eigvals, mode_shapes_full, n, zeros(Int, n))
+end
+
+"""Normalize each column to unit maximum displacement (a zero column, a member's own mode,
+stays zero)."""
+function _normalize_modes!(Φ::Matrix{Float64})
+    for i in axes(Φ, 2)
+        max_val = mapreduce(abs, max, @view Φ[:, i])
+        if max_val > 1e-10
+            Φ[:, i] ./= max_val
+        end
+    end
+    return Φ
+end
+
+"""
+    _buckling_pencil(model, Kg, n) -> (λ, Φ_free)
+
+The up to `n` smallest positive load factors of the pencil `(S + λ Kg)φ = 0` on the free DOFs
+and their eigenvectors (free DOFs, columns), sorted.
+"""
+function _buckling_pencil(model::Model, Kg::AbstractMatrix{Float64}, n_requested::Int)
     _check_geometry(model, "solve_buckling!")     # S and K_G hold the stored geometry (A-38)
     _check_springs_assembled(model)               # S holds the springs' stiffness (A-41(g))
     free_dofs = model.freeDOFs
-    n_dofs = model.nDOFs
     n_free = length(free_dofs)
     n_free == 0 && error("No free DOFs - cannot perform buckling analysis")
     n_requested = min(n_requested, n_free)
@@ -90,33 +132,12 @@ function _solve_buckling_eigen(model::Model, Kg::AbstractMatrix{Float64}, n_requ
         end
     end
     
-    if isempty(valid_eigvals)
-        @warn "No valid buckling modes found"
-        return BucklingResult(Float64[], zeros(n_dofs, 0), 0)
-    end
+    isempty(valid_eigvals) && return Float64[], zeros(n_free, 0)
     
     # Sort by buckling factor (lowest first = most critical)
     perm = sortperm(valid_eigvals)
-    eigvals = valid_eigvals[perm]
-    eigvecs_sorted = hcat(valid_vecs[perm]...)
-    
-    n = min(n_requested, length(eigvals))
-    eigvals = eigvals[1:n]
-    eigvecs = eigvecs_sorted[:, 1:n]
-    
-    # Expand mode shapes to full DOF vector
-    mode_shapes_full = zeros(n_dofs, n)
-    mode_shapes_full[free_dofs, :] = eigvecs
-    
-    # Normalize mode shapes (unit max displacement)
-    for i in 1:n
-        max_val = mapreduce(abs, max, @view mode_shapes_full[:, i])
-        if max_val > 1e-10
-            mode_shapes_full[:, i] ./= max_val
-        end
-    end
-    
-    return BucklingResult(eigvals, mode_shapes_full, n)
+    n = min(n_requested, length(valid_eigvals))
+    return valid_eigvals[perm][1:n], reduce(hcat, valid_vecs[perm][1:n])
 end
 
 # =============================================================================
@@ -163,8 +184,10 @@ end
 """
 function solve_buckling!(model::Model; n::Int = 6)
     _first_order_state!(model)  # processes the model first if needed
-    # The pencil of the first-order geometric stiffness N·∂ΔK/∂N|₀ (the cubic K_G, 0062 §2.3).
-    return _solve_buckling_eigen(model, _assemble_geometric_stiffness(model, false; first_order = true), n)
+    # Without frame elements K(λ) = S + λK_G exactly: the pencil is the problem (0062 §4).
+    isempty(model.frame_elements) &&
+        return _solve_buckling_eigen(model, _assemble_geometric_stiffness(model, false; first_order = true), n)
+    return _exact_buckling(model, n)
 end
 
 """
@@ -210,6 +233,432 @@ function solve_buckling!(model::Model, σ_uniform::Vector{Float64}; n::Int = 6)
 end
 
 # =============================================================================
+# Exact frame buckling: K(λ)φ = 0 (proposal 0062 §4)
+# =============================================================================
+
+"""Relative width of a converged root's bracket, and the relative step off a root or a pole
+for a count (0062 §4.2, §4.3; ENGINEERING JUDGMENT, fixed by T3 and T7)."""
+const _BUCKLING_TAU = 1e-12
+
+
+"""
+The reference state of the exact buckling solve (0062 §4.1): the model after its
+first-order state, each frame element's axial force `N0` (the most compressive end,
+[`_element_axial_force`](@ref)), the free DOFs, `S` and the shells' K_G on the free DOFs (`Kgs`, linear in λ), and
+`λmax = min S_e/|N⁰_e|` over the compressed shear-flexible planes (Inf without one; no
+count exists at or past it, §4.2 item 3).
+"""
+struct _BucklingProblem{M<:Model}
+    model::M
+    N0::Vector{Float64}
+    free::Vector{Int}
+    S::SparseMatrixCSC{Float64, Int}
+    Kgs::SparseMatrixCSC{Float64, Int}
+    λmax::Float64
+end
+
+function _BucklingProblem(model::Model)
+    _check_geometry(model, "solve_buckling!")     # S and K_G hold the stored geometry (A-38)
+    _check_springs_assembled(model)               # S holds the springs' stiffness (A-41(g))
+    free = model.freeDOFs
+    isempty(free) && error("No free DOFs - cannot perform buckling analysis")
+    N0 = Float64[_element_axial_force(el.forces) for el in model.frame_elements]   # forces: concrete field
+    I, J, V = _kg_contributions(324 * length(model.shell_elements))
+    for elem in model.shell_elements
+        _push_element_Kg!(I, J, V, elem.globalID, geometric_stiffness(elem, model))
+    end
+    Kgs = sparse(I, J, V, model.nDOFs, model.nDOFs)[free, free]
+    λmax = Inf
+    for (e, el) in enumerate(model.frame_elements)
+        λmax = min(λmax, _engesser_limit(el, N0[e])::Float64)
+    end
+    S = model.S[free, free]
+    _factor_spd(Symmetric(S), model, free, false)  # J(0) = 0: K(0) = S positive definite, else localised
+    return _BucklingProblem(model, N0, free, S, Kgs, λmax)
+end
+
+"""The load factor at which the element's axial force `λN⁰` reaches its shear stiffness
+`S = 12EI/(ΦL²)` in a plane (1 + λN⁰/S = 0, §4.2 item 3); Inf in tension or without shear."""
+function _engesser_limit(el::Element, N0::Float64)
+    N0 < 0 || return Inf
+    EI, Φ = _frame_EI(el), _shear_params(el)
+    λ = Inf
+    for p in 1:2
+        Φ[p] > 0 && (λ = min(λ, 12 * EI[p] / (Φ[p] * el.length^2) / -N0))
+    end
+    return λ
+end
+
+"""The member's own count J₀ at the axial force `N` ([`_member_J0`](@ref))."""
+_element_J0(el::Element{R}, N::Float64) where {R} =
+    _member_J0(R, el.length, N, _frame_EI(el), _shear_params(el))
+
+"""J₀(λ) = Σ_e J₀,e(λN⁰_e) (0062 §4.2)."""
+function _buckling_J0(prob::_BucklingProblem, λ::Float64)
+    J = 0
+    for (e, el) in enumerate(prob.model.frame_elements)
+        J += _element_J0(el, λ * prob.N0[e])
+    end
+    return J
+end
+
+"""
+    _buckling_K(prob, λ; deriv = false) -> SparseMatrixCSC
+
+K(λ) = S + Σ_e ΔK_e(λN⁰_e) + λ K_G,shell on the free DOFs; with `deriv`, K′(λ) =
+Σ_e (∂ΔK_e/∂N)(λN⁰_e) N⁰_e + K_G,shell (0062 §4.3).
+"""
+function _buckling_K(prob::_BucklingProblem, λ::Float64; deriv::Bool = false)
+    m = prob.model
+    I, J, V = _kg_contributions(144 * length(m.frame_elements))
+    buf = Matrix{Float64}(undef, 12, 12)
+    ws = _kg_scratch()
+    for (e, el) in enumerate(m.frame_elements)
+        _push_buckling_Ke!(I, J, V, buf, el, λ, prob.N0[e], ws, deriv)
+    end
+    ΔK = sparse(I, J, V, m.nDOFs, m.nDOFs)[prob.free, prob.free]
+    return deriv ? ΔK + prob.Kgs : prob.S + ΔK + λ * prob.Kgs
+end
+
+"""ΔK_e(λN⁰) (or, with `deriv`, N⁰·∂ΔK_e/∂N at λN⁰) of one element pushed onto the coordinate
+lists (function barrier over the abstract frame vector, positional so no keyword call is
+dispatched)."""
+function _push_buckling_Ke!(I, J, V, buf::Matrix{Float64}, el::Element, λ::Float64, N0::Float64, ws, deriv::Bool)
+    _frame_Kg_global!(buf, el, λ * N0, ws; deriv = deriv)
+    deriv && lmul!(N0, buf)
+    _push_element_Kg!(I, J, V, el.globalID, buf)
+    return nothing
+end
+
+"""Dense K(λ) (symmetrised), its Bunch–Kaufman factor and the count J(λ) = J₀(λ) + s{K(λ)}
+(s the number of negative eigenvalues, the inertia of D; 0062 §4.2)."""
+function _buckling_count(prob::_BucklingProblem, λ::Float64)
+    K = Matrix(_buckling_K(prob, λ))
+    K = Symmetric(0.5 .* (K .+ K'))
+    F = bunchkaufman(K; check = false)
+    return _buckling_J0(prob, λ) + inertia(F)[2], F, K
+end
+
+"""One Newton step on the eigenvalue of K(λ) nearest zero (0062 §4.3): three steps of inverse
+iteration from `v` on the factor `F` of K(λ) (`v` is updated), μ = vᵀKv,
+`λ − μ/(vᵀK′(λ)v)`. NaN when the step is not defined (singular factor, zero denominator)."""
+function _buckling_newton(prob::_BucklingProblem, λ::Float64, F, K, v::Vector{Float64})
+    for _ in 1:3
+        w = F \ v
+        all(isfinite, w) || return NaN
+        v .= w ./ norm(w)
+    end
+    d = dot(v, _buckling_K(prob, λ; deriv = true) * v)
+    d == 0 && return NaN
+    return λ - dot(v, K * v) / d
+end
+
+"""
+Relative offset of the count check on a polished root (0062 §4.2): the count resolves a root
+only to its own rounding, ε‖K‖ against an eigenvalue moving at φᵀK′φ, which on frames with
+‖K‖ dominated by the axial EA/L is a few τ (measured 2–4e-12 on one cantilever element,
+1e-11 on a portal) while Newton converges to the closed form to 1e-16. ENGINEERING JUDGMENT.
+"""
+const _BUCKLING_TAU_CHECK = 1e-10
+
+"""
+    _polish(prob, x, v, factor) -> Float64
+
+Newton steps on the eigenvalue of K(λ) nearest zero from `x` (vector `v`, updated) until a
+step is below τλ (at most 8): by quadratic convergence that iterate is at the rounding floor
+of the step itself (measured 1e-16 to 1e-13 of λ). `factor(λ) -> (F, K)` is the factor of
+K(λ) to solve with; NaN when it does not converge.
+"""
+function _polish(prob::_BucklingProblem, x::Float64, v::Vector{Float64}, factor)
+    for _ in 1:8
+        F, K = factor(x)
+        xn = _buckling_newton(prob, x, F, K, v)
+        isfinite(xn) || return NaN
+        abs(xn - x) <= _BUCKLING_TAU * abs(xn) && return xn
+        x = xn
+    end
+    return NaN
+end
+
+"""The root returned for the converged bracket `[a, b]` (0062 §4.3): the Newton fixed point
+`xc` polished from `x0` when the count check at xc(1 ∓ `_BUCKLING_TAU_CHECK`) gives `Ja` and
+`Jb` (`count(λ)` the count), else `x0` if inside the bracket, else the midpoint."""
+function _root_in(prob::_BucklingProblem, a::Float64, Ja::Int, b::Float64, Jb::Int, x0::Float64,
+                  v::Vector{Float64}, factor, count)
+    xs = a <= x0 <= b ? x0 : (a + b) / 2
+    xc = _polish(prob, xs, v, factor)
+    t = _BUCKLING_TAU_CHECK
+    isfinite(xc) && count(xc * (1 - t)) == Ja && count(xc * (1 + t)) == Jb && return xc
+    return xs
+end
+
+"""For each frame element whose count changes on `(a, b]`, the first point of change found
+by bisection on that element's own J₀ (cheap, no factorization) to a width τ·b/8; the smallest
+such point, or `nothing`. A jump is a member's clamped pole (J₀ up, s down, J unchanged) or a
+member root (J up, K nonsingular; §4.2)."""
+function _first_J0_jump(prob::_BucklingProblem, a::Float64, b::Float64)
+    p = Inf
+    for (e, el) in enumerate(prob.model.frame_elements)
+        N0 = prob.N0[e]
+        Ja = _element_J0(el, a * N0)
+        _element_J0(el, b * N0) == Ja && continue
+        lo, hi = a, b
+        while hi - lo > _BUCKLING_TAU / 8 * hi
+            mid = (lo + hi) / 2
+            _element_J0(el, mid * N0) == Ja ? (lo = mid) : (hi = mid)
+        end
+        p = min(p, hi)
+    end
+    return isfinite(p) ? p : nothing
+end
+
+"""The `elementID` of each frame element whose own count rises on `(a, b]`, once per unit of
+rise (the member roots a jump of J there can hold: two planes of one member give two)."""
+function _J0_movers(prob::_BucklingProblem, a::Float64, b::Float64)
+    out = Int[]
+    for (e, el) in enumerate(prob.model.frame_elements)
+        d = _element_J0(el, b * prob.N0[e]) - _element_J0(el, a * prob.N0[e])
+        for _ in 1:d
+            push!(out, el.elementID)
+        end
+    end
+    return out
+end
+
+"""The roots found so far, and what the search needs: `n` wanted, the pencil's estimates and
+vectors (free DOFs) as starting points."""
+mutable struct _BucklingSearch{P<:_BucklingProblem}
+    prob::P
+    n::Int
+    λhat::Vector{Float64}
+    Vhat::Matrix{Float64}
+    λ::Vector{Float64}
+    modes::Vector{Vector{Float64}}          # free DOFs; zero for a member's own mode
+    members::Vector{Int}
+end
+
+_found(st::_BucklingSearch) = length(st.λ)
+
+"""
+Find the roots in the bracket `[a, b]`, `J(a) = Ja < J(b) = Jb`, left to right until `n` are
+recorded (0062 §4.3). A member's own count jump inside is isolated first (a member root or a
+pole); with none, K(λ) is analytic on the bracket and its lowest root (or cluster narrower
+than τ·b) is converged by [`_newton_root!`](@ref), and the rest of the bracket searched.
+"""
+function _isolate!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb::Int)
+    (_found(st) >= st.n || Jb <= Ja) && return nothing
+    τ = _BUCKLING_TAU
+    p = b - a <= τ * b ? nothing : _first_J0_jump(st.prob, a, b)
+    if p !== nothing
+        pl, pr = max(a, p * (1 - τ / 4)), min(b, p * (1 + τ / 4))
+        Jl = pl == a ? Ja : _buckling_count(st.prob, pl)[1]
+        Jr = pr == b ? Jb : _buckling_count(st.prob, pr)[1]
+        _isolate!(st, a, Ja, pl, Jl)
+        Jr > Jl && _record_root!(st, pl, Jl, pr, Jr, p)
+        return _isolate!(st, pr, Jr, b, Jb)
+    end
+    a1, b1, J1 = _newton_root!(st, a, Ja, b, Jb)
+    return _isolate!(st, b1, J1, b, Jb)
+end
+
+"""The lowest root in `[a, b]`, K(λ) analytic there: Newton steps on the eigenvalue of K
+nearest zero, kept only inside the bracket (else bisection), each followed by the count that
+replaces `a` or `b`; a step below τλ is closed by counts at λ(1 ± τ/4). The root is the last
+Newton iterate inside the final bracket, else its midpoint, with multiplicity J(b) − J(a)
+there (0062 §4.3; a cluster narrower than τλ is one root of that multiplicity); it is
+recorded and the final bracket `(a, b, J(b))` returned. Throws when 200 steps do not bring
+the bracket below τ·b."""
+function _newton_root!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb::Int)
+    τ = _BUCKLING_TAU
+    k = Ja + 1
+    x = k <= length(st.λhat) && a < st.λhat[k] < b ? st.λhat[k] : (a + b) / 2
+    v = k <= size(st.Vhat, 2) ? st.Vhat[:, k] : ones(length(st.prob.free))
+    v ./= norm(v)
+    xbest = NaN
+    for _ in 1:200
+        J, F, K = _buckling_count(st.prob, x)
+        J > Ja ? (b = x; Jb = J) : (a = x)
+        xn = _buckling_newton(st.prob, x, F, K, v)
+        a <= xn <= b ? (xbest = xn) : (xn = (a + b) / 2)
+        b - a <= τ * b && break
+        a < xn < b || (xn = (a + b) / 2)
+        if abs(xn - x) <= τ * xn / 2
+            for y in (xn * (1 - τ / 4), xn * (1 + τ / 4))
+                a < y < b || continue
+                Jy = _buckling_count(st.prob, y)[1]
+                Jy > Ja ? (b = y; Jb = Jy) : (a = y)
+            end
+            b - a <= τ * b && break
+            xn = (a + b) / 2
+        end
+        x = xn
+    end
+    b - a <= τ * b || error(
+        "solve_buckling!: buckling root $k not isolated to a relative width $τ in 200 steps " *
+        "(bracket [$a, $b]).")
+    dense(λ) = (c = _buckling_count(st.prob, λ); (c[2], c[3]))
+    λr = _root_in(st.prob, a, Ja, b, Jb, xbest, v, dense, λ -> _buckling_count(st.prob, λ)[1])
+    _record_root!(st, a, Ja, b, Jb, λr)
+    return a, b, Jb
+end
+
+"""Record the root(s) in the converged bracket `[a, b]` at `λ`: multiplicity `Jb − Ja`; as many
+of them as members whose own count jumps there are those members' own modes (zero nodal
+part, the member named, §4.2); the rest are the eigenvectors of K(λ) with the smallest |μ|."""
+function _record_root!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb::Int, λ::Float64)
+    mult = Jb - Ja
+    movers = _J0_movers(st.prob, a, b)
+    nm = min(mult, length(movers))
+    nfree = length(st.prob.free)
+    for i in 1:nm
+        _found(st) >= st.n && return nothing
+        push!(st.λ, λ); push!(st.modes, zeros(nfree)); push!(st.members, movers[i])
+    end
+    mult - nm > 0 || return nothing
+    E = eigen(Symmetric(Matrix(_buckling_K(st.prob, λ))))
+    for i in sortperm(abs.(E.values))[1:(mult - nm)]
+        _found(st) >= st.n && return nothing
+        push!(st.λ, λ); push!(st.modes, E.vectors[:, i]); push!(st.members, 0)
+    end
+    return nothing
+end
+
+"""
+    _buckling_upper(prob, λhat, n, count) -> (λhi, Jhi) or nothing
+
+A load factor below `λmax` with at least `n` roots under it, `J(λhi) = Jhi ≥ n`
+(`count(λ)` the count): the smaller of the pencil's n-th estimate (a Ritz bound, 0062 A.7) and
+the point where Σ J₀ reaches n (J ≥ J₀), each checked by the count; else the count just below
+`λmax` (fewer than n roots there). `nothing` when nothing is compressed (no positive root).
+"""
+function _buckling_upper(prob::_BucklingProblem, λhat::Vector{Float64}, n::Int, count)
+    τ = _BUCKLING_TAU
+    (any(<(0), prob.N0) || nnz(prob.Kgs) > 0) || return nothing
+    cap = isfinite(prob.λmax) ? prob.λmax * (1 - 1e-9) : Inf
+    cands = Float64[]
+    length(λhat) >= n && λhat[n] * (1 + τ) < cap && push!(cands, λhat[n] * (1 + τ))
+    if any(<(0), prob.N0)                        # Σ J₀ ≥ n: doubling, then bisection on J₀
+        b = isempty(λhat) ? 1.0 : λhat[1]
+        for _ in 1:2000
+            (b >= cap || _buckling_J0(prob, b) >= n) && break
+            b = isfinite(cap) ? min(2b, (b + cap) / 2) : 2b
+        end
+        if b < cap && _buckling_J0(prob, b) >= n
+            lo = 0.0
+            while b - lo > τ * b
+                mid = (lo + b) / 2
+                _buckling_J0(prob, mid) >= n ? (b = mid) : (lo = mid)
+            end
+            push!(cands, b * (1 + τ))
+        end
+    end
+    for λ in sort!(cands)
+        J = count(λ)
+        J >= n && return λ, J
+    end
+    isfinite(cap) && return cap, count(cap)
+    b = isempty(λhat) ? 1.0 : λhat[end]          # no estimate and no member count: double on J
+    for _ in 1:200
+        J = count(b)
+        J >= n && return b, J
+        b *= 2
+    end
+    error(
+        "solve_buckling!: no load factor with $n buckling roots below it was found (the " *
+        "pencil gave $(length(λhat)) estimates and no member reaches its own buckling load).")
+end
+
+"""
+    _exact_buckling(model, n) -> BucklingResult
+
+The n smallest roots of K(λ)φ = 0 of a model whose first-order state is written (0062 §4):
+dense counts and modes. Fewer when fewer lie below `λmax`; none (with the warning) when
+nothing is compressed.
+"""
+function _exact_buckling(model::Model, n::Int)
+    prob = _BucklingProblem(model)
+    λhat, Vhat = _buckling_pencil(model, _assemble_geometric_stiffness(model, false; first_order = true), n)
+    up = _buckling_upper(prob, λhat, n, λ -> _buckling_count(prob, λ)[1])
+    st = _BucklingSearch(prob, n, λhat, Vhat, Float64[], Vector{Float64}[], Int[])
+    up === nothing || _isolate!(st, 0.0, 0, up[1], up[2])
+    if _found(st) == 0
+        @warn "No valid buckling modes found"
+        return BucklingResult(Float64[], zeros(model.nDOFs, 0), 0, Int[])
+    end
+    k = _found(st)
+    Φ = zeros(model.nDOFs, k)
+    for i in 1:k
+        Φ[prob.free, i] = st.modes[i]
+    end
+    return BucklingResult(st.λ, _normalize_modes!(Φ), k, st.members)
+end
+
+"""Whether J(λ) = 0 (0062 §4.2, sparse backend): J₀(λ) = 0 and the sparse Cholesky factor of
+K(λ) succeeds; with the factor and K(λ) when it does."""
+function _buckling_spd(prob::_BucklingProblem, λ::Float64)
+    _buckling_J0(prob, λ) == 0 || return false, nothing, nothing
+    K = _buckling_K(prob, λ)
+    F = cholesky(Symmetric(K); check = false)
+    return issuccess(F) ? (true, F, K) : (false, nothing, nothing)
+end
+
+"""
+    _exact_first_root(model) -> Float64
+
+The smallest root of K(λ)φ = 0 by the sparse backend (0062 §4.2, Q4): J(λ) = 0 exactly when
+J₀(λ) = 0 and the sparse Cholesky factor of K(λ) succeeds; Newton from below by inverse
+iteration on that factor; the upper bound from a pencil Rayleigh quotient (power iteration on
+the factor of S) or the first member count jump. Inf (with the warning) when nothing is
+compressed or no root lies below `λmax`.
+"""
+function _exact_first_root(model::Model)
+    τ = _BUCKLING_TAU
+    prob = _BucklingProblem(model)
+    _, F, K = _buckling_spd(prob, 0.0)           # succeeds: S was checked positive definite
+    # pencil Rayleigh quotients from a few power steps on S⁻¹(−K′(0)): an upper bound (A.7)
+    Kp0 = _buckling_K(prob, 0.0; deriv = true)
+    v = ones(length(prob.free))
+    λhat = Float64[]
+    for _ in 1:8
+        w = F \ (-(Kp0 * v))
+        all(isfinite, w) && norm(w) > 0 || break
+        v = w ./ norm(w)
+        den = -dot(v, Kp0 * v)
+        den > 0 && (λhat = [dot(v, K * v) / den])
+    end
+    up = _buckling_upper(prob, λhat, 1, λ -> _buckling_spd(prob, λ)[1] ? 0 : 1)
+    if up === nothing || up[2] < 1
+        @warn "No valid buckling modes found"
+        return Inf
+    end
+    a, b = 0.0, up[1]
+    p = _first_J0_jump(prob, a, b)
+    p === nothing || (b = min(b, p * (1 + τ / 4)))
+    x, xbest = a, NaN
+    for _ in 1:400
+        xn = _buckling_newton(prob, x, F, K, v)  # from the last point below the root
+        a <= xn <= b && (xbest = xn)
+        b - a <= τ * b && break
+        a < xn < b || (xn = (a + b) / 2)
+        if abs(xn - x) <= τ * xn / 2
+            y = xn * (1 + τ / 4)
+            a < y < b && (_buckling_spd(prob, y)[1] ? (a = y) : (b = y))
+        end
+        ok, Fn, Kn = _buckling_spd(prob, xn)
+        if ok
+            a, x, F, K = xn, xn, Fn, Kn
+        else
+            b = xn
+        end
+    end
+    b - a <= τ * b || error(
+        "critical_load_factor: the first buckling root was not isolated to a relative width $τ " *
+        "in 400 steps (bracket [$a, $b]).")
+    sparse_lu(λ) = (Kλ = _buckling_K(prob, λ); (lu(Kλ), Kλ))
+    return _root_in(prob, a, 0, b, 1, xbest, v, sparse_lu, λ -> _buckling_spd(prob, λ)[1] ? 0 : 1)
+end
+
+# =============================================================================
 # Utility Functions
 # =============================================================================
 
@@ -223,8 +672,12 @@ first-order (linear) state, as `solve_buckling!` writes them. A P-Δ state from
 `solve_pdelta!` is replaced; read it before calling this.
 """
 function critical_load_factor(model::Model)
-    result = solve_buckling!(model; n=1)
-    return result.n_modes > 0 ? result.load_factors[1] : Inf
+    _first_order_state!(model)  # processes the model first if needed
+    if isempty(model.frame_elements)
+        result = _solve_buckling_eigen(model, _assemble_geometric_stiffness(model, false; first_order = true), 1)
+        return result.n_modes > 0 ? result.load_factors[1] : Inf
+    end
+    return _exact_first_root(model)
 end
 
 """

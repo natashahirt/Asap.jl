@@ -9,15 +9,15 @@ Modes, K φ = λ M φ with φᵀ M φ = 1 (λ = ω²):
 
     dλ/dp = φᵀ (dK − λ dM) φ
 
-Linear buckling, (K + λ Kg) φ = 0 as `solve_buckling!` forms it (eig(K⁻¹(−Kg)) = 1/λ,
-Kg from N = −forces[1], tension positive); premultiplying the derivative by φᵀ (K, Kg
-symmetric) gives, for any normalisation of φ,
+Buckling, K(λ) φ = (K + Σ_e ΔK_e(λN⁰_e)) φ = 0 as `solve_buckling!` solves it (proposal
+0062 §4, N⁰ the first-order axial forces, tension positive); premultiplying the derivative
+by φᵀ (K(λ) symmetric) gives, for a simple root and any normalisation of φ (0062 §5.3),
 
-    dλ/dp = −φᵀ (dK + λ dKg) φ / (φᵀ Kg φ)
+    dλ/dp = −φᵀ (dK + Σ_e d[ΔK_e(λN⁰_e)]) φ / (φᵀ K′(λ) φ)
 
-where dKg includes the change of every element's axial force N = −[R (K_e u_e + Q_e)]₁
-with p: through L, R and K_e directly, through Q_e (load seeds), and through u
-(du/dp = `displacement_tangent`, the one tangent solve).
+where d[ΔK_e(λN⁰_e)] includes the change of every element's axial force N⁰ (the most
+compressive end of −[R (K_e u_e + Q_e)]) with p: through L, R and K_e directly, through
+Q_e (load seeds), and through u (du/dp = `displacement_tangent`, the one tangent solve).
 
 Mode shapes (`mode_shape_tangent`, area F), Nelson's method: with dλ as above,
 
@@ -428,8 +428,9 @@ function _buckling_dK_terms!(num::Vector{Float64}, el::AbstractElement, idx::_Se
     return nothing
 end
 
-"""λᵢ φᵢᵀ dKg_e φᵢ of one frame element added to `num`, with N dual through R, K_e, Q_e
-(`dQe`) and u_e + du_e·ε (function barrier)."""
+"""φᵢᵀ d[ΔK_e(λᵢN⁰_e)]/dp φᵢ of one frame element added to `num` (0062 §5.3): the exact
+stiffness change at λᵢ times the dual axial force N⁰, N⁰ dual through R, K_e, Q_e (`dQe`)
+and u_e + du_e·ε, the section and geometry dual (function barrier)."""
 function _buckling_dKg_terms!(num::Vector{Float64}, el::Element, idx::_SeedIndex,
                               buf::_FrameKBuffers, u::Vector{Float64}, du::AbstractVector{Float64},
                               dQe::Union{Nothing, Vector{Float64}}, Φ::Matrix{Float64},
@@ -438,11 +439,11 @@ function _buckling_dKg_terms!(num::Vector{Float64}, el::Element, idx::_SeedIndex
     ue = [_tangent_number(u[g], du[g]) for g in gid]
     N = _dual_axial_force(el, idx, ue, dQe, buf)
     Xs, Xe = _frame_dual_ends(el, idx)
-    # the pencil's first-order K_G: N·∂ΔK/∂N|₀ (0062 §2.3), N and the section dual
-    dKg = Matrix{Float64}(_tangent_part.(N .* _frame_Kg_global(el, Xs, Xe, zero(N), _frame_dual_props(el, idx)...; deriv = true)))
+    P = _frame_dual_props(el, idx)
     for (a, i) in enumerate(modes)
+        dΔK = Matrix{Float64}(_tangent_part.(_frame_Kg_global(el, Xs, Xe, λ[i] * N, P...)))
         φe = view(Φ, gid, i)
-        num[a] += λ[i] * dot(φe, dKg, φe)
+        num[a] += dot(φe, dΔK, φe)
     end
     return nothing
 end
@@ -519,19 +520,22 @@ Derivatives dλᵢ/dp_j of the buckling load factors λᵢ = `r.load_factors[mod
 frame-only `Model`, for `r = solve_buckling!(model)`, `u = model.u` (the linear solution
 that run left) and `f = factor_stiffness(model)`: entry (a, j) is
 
-    dλ/dp_j = −φᵀ (dK/dp_j + λ dKg/dp_j) φ / (φᵀ Kg φ),
+    dλ/dp_j = −φᵀ (dK/dp_j + Σ_e d[ΔK_e(λN⁰_e)]/dp_j) φ / (φᵀ K′(λ) φ),
 
-per unit of p_j, for (K + λ Kg) φ = 0 as `solve_buckling!` forms it (independent of the
-normalisation of φ). dKg/dp sums, over every frame element, one dual evaluation of its
-geometric stiffness at dual L, R and axial force N = −[R (K_e u_e + Q_e)]₁, with
+per unit of p_j, for K(λ)φ = (K + Σ_e ΔK_e(λN⁰_e))φ = 0 as `solve_buckling!` solves it,
+K′(λ) = Σ_e (∂ΔK_e/∂N)(λN⁰_e) N⁰_e (proposal 0062 §5.3; independent of the normalisation
+of φ). d[ΔK_e(λN⁰_e)]/dp sums, over every frame element, one dual evaluation of its exact
+stiffness change at λ times the dual axial force N⁰ (the most compressive end of
+−[R (K_e u_e + Q_e)]), dual L, R and section, with
 u + (du/dp)·ε from `displacement_tangent(model, f, u, seeds)` (its checks and errors
 apply) and Q_e moved by the element loads the seed moves. Seeds: node coordinates, frame
 section properties and load magnitudes (as `displacement_tangent`). Requires
 `using ForwardDiff`.
 
 Throws an `ArgumentError` for a mode in a cluster of nearly repeated load factors or the
-last mode of `r` (request one more), a result that is not an eigenpair of the model now
-(backward error > `_EIG_RESULT_RTOL`), element forces not post-processed from `u`, a
+last mode of `r` (request one more), a member root (`r.members[i] ≠ 0`: its derivative
+comes from the member's scalar condition, not implemented), a result that is not a root of
+the model now (backward error of K(λ)φ = 0 > `_EIG_RESULT_RTOL`), element forces not post-processed from `u`, a
 model with shell elements or non-`Element` frames, and every error of
 `displacement_tangent`.
 """
@@ -549,17 +553,22 @@ function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, 
     for i in modes
         _check_simple(λ, Int(i), r.n_modes, false, who, "buckling mode")
     end
+    for i in modes
+        r.members[i] == 0 || throw(ArgumentError(
+            "$who: buckling mode $i is a member root of frame element $(r.members[i]) (0062 " *
+            "§4.2); its derivative (from the member's scalar condition) is not implemented."))
+    end
     du = displacement_tangent(model, f, u, seeds)
-    Kg = _assemble_geometric_stiffness(model, false; first_order = true)   # solve_buckling!'s pencil
+    prob = _BucklingProblem(model)                          # solve_buckling!'s K(λ)
     fr = model.freeDOFs
-    Kf = model.S[fr, fr]; Kgf = Kg[fr, fr]
-    nK = opnorm(Kf, 1); nKg = opnorm(Kgf, 1)
     Φ = r.mode_shapes
     den = zeros(length(modes))
     for (a, i) in enumerate(modes)
-        _check_eigenpair(Kf, -Kgf, nK, nKg, λ[i], Φ[fr, i], who, "buckling mode", Int(i))
-        den[a] = dot(view(Φ, fr, i), Kgf, view(Φ, fr, i))
-        den[a] != 0 || throw(ArgumentError("$who: buckling mode $i has φᵀKgφ = 0."))
+        Kλ = _buckling_K(prob, λ[i]); Kp = _buckling_K(prob, λ[i]; deriv = true)
+        # the root as the pair (0, φ) of the linearisation K(λ) − δK′(λ) at δ = 0
+        _check_eigenpair(Kλ, Kp, opnorm(Kλ, 1), opnorm(Kp, 1), 0.0, Φ[fr, i], who, "buckling mode", Int(i))
+        den[a] = dot(view(Φ, fr, i), Kp, view(Φ, fr, i))
+        den[a] != 0 || throw(ArgumentError("$who: buckling mode $i has φᵀK′(λ)φ = 0."))
     end
     ctx = _SensContext(model.nodes, _sens_elements(model))
     lidx = any(_may_touch_loads, seeds) ? _LoadIndex(model.loads) : nothing
@@ -573,7 +582,7 @@ function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, 
             _buckling_dK_terms!(num, ctx.elems[k], idx, buf, Φ, modes)
         end
         dQ = _dQ_by_element(lidx, s, idx)
-        for el in model.frame_elements                       # λ φᵀ dKg φ, every element (N moves with u)
+        for el in model.frame_elements                       # φᵀ dΔK(λN⁰) φ, every element (N⁰ moves with u)
             _buckling_dKg_terms!(num, el, idx, buf, u, view(du, :, j), get(dQ, el, nothing), Φ, λ, modes)
         end
         for a in eachindex(modes)

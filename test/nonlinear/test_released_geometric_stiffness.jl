@@ -14,7 +14,10 @@ lateral restraint a tie gives.
 
 Oracles are hand values:
 - braced bar: a pin-pin column of length L, top held laterally by a pin-pin bar of axial
-  stiffness k = E A_h / L_h, buckles in the sway mode at P_cr = k L, so λ = k L / P;
+  stiffness k = E A_h / L_h, has a sway root at P_cr = k L, so λ = k L / P; and, as the
+  exact element sees it (proposal 0062 §4.2), member roots at the column's own Euler loads
+  m²π²EI/L² (McGuire, Gallagher & Ziemian 2e, Ex. 8.3 eq. (c), book p. 224, PDF 234) with
+  zero nodal mode, below the sway root here; the chord form missed them;
 - hanger: a beam pinned at both ends hangs at mid-span from a vertical pin-pin rod of
   length L_r in tension N; a lateral force H at mid-span meets the beam's lateral stiffness
   48 E I_weak / L_b³ and the rod's N / L_r, so one (S + K_G) solve gives
@@ -27,12 +30,15 @@ oracles are
   quadrature here (independent of the closed form in the source);
 - the cubic form condensed with the map the elastic released stiffness implies,
   u_c = −K_cc⁻¹ K_cr u_r from Asap's fixed-fixed K (consistency with the elastic K);
-- one element with only θ₁ free buckles at the Rayleigh quotient of that shape,
-  P = (3EI/L) / (L/5) = 15 EI/L² (the cubic form gave 22.5 EI/L²);
-- a fixed–pinned column (hinge by release at the top) converges from above to the exact
+- one element with only θ₁ free (base rotation free, top hinged by the release, top held
+  laterally) is a pin-ended column: the exact element gives Euler's π²EI/L² (McGuire Ex.
+  8.3 eq. (c)); the propped-cantilever shape's Rayleigh quotient was 15 EI/L² and the
+  cubic form 22.5 EI/L²;
+- a fixed–pinned column (hinge by release at the top) buckles at the exact
   P_cr = x² EI/L², x = 4.4934094579 the first positive root of tan x = x (hand: the
   column equation v⁗ + k² v″ = 0, k² = P/EI, with v(0) = v′(0) = v(L) = v″(L) = 0
-  gives tan kL = kL).
+  gives tan kL = kL), at every mesh (the exact element; the cubic pencil converged to it
+  from above as h⁴).
 =#
 
 using Test
@@ -78,10 +84,20 @@ include("cubic_kg_oracle.jl")   # the cubic K_G of A-95 (0062 §7: an oracle in 
         end
     end
 
-    @testset "braced bar buckles at λ = k L / P" begin
+    @testset "braced bar: sway root at λ = k L / P, member roots at the column's Euler loads" begin
         m, λ_hand = _rg_braced()
-        b = solve_buckling!(m; n = 1)
-        @test isapprox(b.load_factors[1], λ_hand; rtol = 1e-10)
+        L, EI, P = 3.0, _RG_E * 1e-6, 1.0e5
+        λe = π^2 * EI / (L^2 * P)                   # ≈ 2.19 ≪ λ_hand = 600
+        # m²λe for m = 1…16 in both planes (Iz = Iy) lie below λ_hand: 32 member roots first
+        b = solve_buckling!(m; n = 34)
+        @test b.load_factors[1:2] ≈ [λe, λe] rtol = 1e-10
+        @test b.members[1:2] == [1, 1]              # the column, nodal mode zero
+        @test all(iszero, b.mode_shapes[:, 1:2])
+        below = b.load_factors .< λ_hand * (1 - 1e-9)
+        @test count(below) == 32 && all(==(1), b.members[below])
+        @test b.load_factors[below] ≈ [m^2 * λe for m in 1:16 for _ in 1:2] rtol = 1e-10
+        k = findfirst(==(0), b.members)              # the first nodal root: the sway
+        @test k == 33 && isapprox(b.load_factors[k], λ_hand; rtol = 1e-10)
     end
 
     @testset "hanger: one (S + K_G) solve gives H / (48 E I / L_b³ + N / L_r)" begin
@@ -155,16 +171,16 @@ end
 
     E, I_, A = 200e9, 2e-6, 0.01
     sec = Section(; A = A, E = E, G = 80e9, Iz = I_, Iy = I_, J = 1e-6, ρ = 7850.0)
-    @testset "one element, θ₁ only: λ = 15 EI / (L² P) (the cubic form gave 22.5)" begin
+    @testset "one element, θ₁ only: λ = π² EI / (L² P) (the cubic form gave 22.5 EI/(L² P))" begin
         H, P = 4.0, 1.0e5
         a = Node([0.0, 0.0, 0.0], [false, false, false, false, true, false])   # θ_Y free
         b = Node([0.0, 0.0, H], [false, false, true, false, false, false])     # u_Z free
         m = Model([a, b], [Element(a, b, sec; release = :fixedfree)], [NodeForce(b, [0.0, 0.0, -P])])
         λ = solve_buckling!(m; n = 1).load_factors[1]
-        @test isapprox(λ, 15 * E * I_ / (H^2 * P); rtol = 1e-9)
+        @test isapprox(λ, π^2 * E * I_ / (H^2 * P); rtol = 1e-10)
     end
 
-    @testset "fixed–pinned column (hinge by release): converges from above to x² EI/L²" begin
+    @testset "fixed–pinned column (hinge by release): x² EI/L² at every mesh" begin
         H, P = 4.0, 1.0e5
         x = 4.493409457909064                       # first positive root of tan x = x
         @test abs(tan(x) - x) < 1e-9
@@ -179,11 +195,6 @@ end
             m = Model(nodes, els, [NodeForce(nodes[end], [0.0, 0.0, -P])])
             push!(errs, solve_buckling!(m; n = 1).load_factors[1] * P / Pcr - 1)
         end
-
-        @test all(>(0), errs)                       # Rayleigh–Ritz: from above
-        @test issorted(errs; rev = true)
-        @test errs[end] < 1e-5
-        # rate: the cubic consistent element converges as h⁴ in the load
-        @test all(r -> 12 < r < 20, errs[1:end-1] ./ errs[2:end])
+        @test all(e -> abs(e) <= 1e-10, errs)       # exact at every mesh (0062 §9 T3)
     end
 end

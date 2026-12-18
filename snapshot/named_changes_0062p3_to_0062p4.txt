@@ -1,0 +1,33 @@
+# Named result changes between review/0062-stability-functions piece 3 (51dd4bf) and piece 4
+# (proposal 0062 §4: buckling solves the exact K(λ)φ = 0 of the stability-function element by
+# Wittrick–Williams counts and a bracketed Newton; critical_load_factor takes the sparse
+# first-root path), 17 Dec 2026.
+# snapshot run base 51dd4bf, head the piece-4 tree (rtol 1e-12): 4953 leaves, 9 mismatches,
+# 6 missing keys (the new BucklingResult field `members` in portal, mixed, springs,
+# degenerate, shell/buckling_stress, shell/buckling_uniform; all zeros: no member roots);
+# 0 within their rule, 9 beyond, all by design.
+#
+# Only the frame buckling leaves change (load factors, mode shapes, critical_load_factor);
+# the shell-only plate buckling (no frame element: K(λ) = S + λK_G exactly, the pencil is
+# the problem) is bitwise unchanged, and so is every linear, modal, P-Δ, K_G and derivative
+# leaf. Direction checked (Ritz, 0062 A.7): every root is at or below the cubic pencil's
+# root of the same index at 219c82f and at 51dd4bf, on all four models:
+#   portal     [29.894 42.626 83.145 94.705 100.44 106.36] → [29.846 42.242 76.226 85.672 91.478 101.52]
+#   mixed      [211.50 318.26 409.29 1988.7]               → [208.90 312.86 402.34 682.57]
+#   springs    [19.167 32.219 61.492 83.482]               → [19.147 32.071 60.672 74.325]
+#   degenerate [2.9246 2.9246 26.517 26.517]               → [2.9243 2.9243 26.319 26.319]
+# (one element per member: the cubic misses the higher modes most; mixed root 4 −66 %).
+# portal/critical_load_factor (sparse path) equals the dense λ₁ to 4e-14.
+# Each recorded root is checked in snapshot.jl by its residual ‖K(λ)φ‖ ≤ 1e-8‖Sφ‖; the
+# recorded `spectrum` stays the pencil's (the starting estimates, the problem's scale).
+#
+# leaf  max|Δ|/max|x|
+degenerate/buckling/result/load_factors  0.007466164444197923
+degenerate/buckling/result/mode_shapes  1.2333937736759264
+mixed/buckling/result/load_factors  0.6567818332570232
+mixed/buckling/result/mode_shapes  1.8972833499998982
+portal/buckling/result/load_factors  0.08493068640913934
+portal/buckling/result/mode_shapes  1.7744654394628419
+portal/critical_load_factor  0.0015959841310215815
+springs/buckling/result/load_factors  0.10968641687498923
+springs/buckling/result/mode_shapes  1.7549228113186208

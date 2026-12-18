@@ -141,10 +141,10 @@ end
             end
             println("Buckling $bc plane $plane, P_FE/P_cr − 1 for n = $meshes: ",
                     join(map(x -> string(round(x, sigdigits = 4)), e), "  "))
-            @test all(e .> 0)
-            @test all(diff(e) .< 0)
-            @test 3.7 <= log2(e[3] / e[4]) <= 4.3
-            @test e[end] < 1e-5
+            # Exact at every n (0062 §4, §9 T3): measured |e| ≤ 1.3e-10 (n = 32, where ‖K‖ is
+            # dominated by EA/h and the roots are polished at the rounding of K(λ)); bound
+            # ENGINEERING JUDGMENT. Before 0062 the cubic pencil converged from above as h⁴.
+            @test all(abs.(e) .< 1e-9)
         end
     end
 
@@ -171,12 +171,11 @@ end
         res = solve_buckling!(m; n = 4)
         λ, Φ = res.load_factors, res.mode_shapes[m.freeDOFs, :]
         @test abs(λ[2] / λ[1] - 1) < 1e-12 && abs(λ[4] / λ[3] - 1) < 1e-12   # two double pairs
-        K = m.S[m.freeDOFs, m.freeDOFs]
-        # solve_buckling!'s pencil: the first-order term N·∂ΔK/∂N|₀ of the exact element (0062
-        # piece 2; piece 4 replaces it by the nonlinear root solve).
-        Kg = Asap._assemble_geometric_stiffness(m, false; first_order = true)[m.freeDOFs, m.freeDOFs]
+        # solve_buckling!'s problem: K(λ)φ = 0 of the exact element (0062 §4)
+        prob = Asap._BucklingProblem(m)
         for i in 1:4
-            @test norm((K + λ[i] * Kg) * Φ[:, i]) <= 1e-10 * norm(K * Φ[:, i])
+            Kλ = Asap._buckling_K(prob, λ[i])
+            @test norm(Kλ * Φ[:, i]) <= 1e-10 * norm(prob.S * Φ[:, i])
         end
         @test rank(Φ; rtol = 1e-8) == 4
     end

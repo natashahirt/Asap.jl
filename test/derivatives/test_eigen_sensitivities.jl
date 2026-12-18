@@ -364,13 +364,18 @@ end
                 (p -> _es_portal(Hx = p)[1], 2e4))
         modes = 1:3
         d = buckling_tangent(model, f, model.u, r, modes, seeds)
+        # The beam's I moves λ by ~1e-6 to 1e-4 per relative unit: at the default step the
+        # change is ~1e-8 of λ, against the exact root solve's rounding floor of ~1e-13 of λ
+        # (0062 §4.3, `_polish`; the linear pencil's eigensolver reached ~1e-15), so it takes
+        # a 10× step (the Richardson remainder, O(h⁴), stays ≪ the FD tolerance).
+        steps = (_ES_FD_STEP, 10 * _ES_FD_STEP, _ES_FD_STEP, _ES_FD_STEP, _ES_FD_STEP)
         for (j, (mk, p0)) in enumerate(refs)
-            ref, conv = _es_fd(p -> solve_buckling!(mk(p); n = 4).load_factors[modes], p0)
+            ref, conv = _es_fd(p -> solve_buckling!(mk(p); n = 4).load_factors[modes], p0; step = steps[j])
             @test conv
             @test isapprox(d[:, j], ref; rtol = _ES_FD_RTOL)
         end
         # Independent of the normalisation of φ.
-        r2 = BucklingResult(r.load_factors, -3.0 .* r.mode_shapes, r.n_modes)
+        r2 = BucklingResult(r.load_factors, -3.0 .* r.mode_shapes, r.n_modes, r.members)
         @test isapprox(buckling_tangent(model, f, model.u, r2, modes, seeds), d; rtol = 1e-12)
         # A column LineLoad along the member axis: the seed moves N through the fixed-end
         # forces Q as well as through u (the vertical beam load w has no axial Q).

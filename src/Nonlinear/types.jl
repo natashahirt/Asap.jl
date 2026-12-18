@@ -14,6 +14,10 @@ Result container for linear buckling analysis.
 - `load_factors::Vector{Float64}`: Critical load multipliers (λ)
 - `mode_shapes::Matrix{Float64}`: Buckling mode shapes (columns are modes)
 - `n_modes::Int`: Number of modes computed
+- `members::Vector{Int}`: for each mode, the `elementID` of the frame element whose own
+  buckling load it is (a member root, proposal 0062 §4.2: K(λ) stays nonsingular, the
+  member's internal mode has zero nodal displacement, so that column of `mode_shapes` is
+  zero); 0 for a mode with nodal displacement
 
 # Interpretation
 - `load_factors[1]` is the lowest buckling load multiplier
@@ -31,6 +35,7 @@ struct BucklingResult
     load_factors::Vector{Float64}    # Critical load multipliers
     mode_shapes::Matrix{Float64}     # Buckling modes (columns)
     n_modes::Int                     # Number of modes computed
+    members::Vector{Int}             # elementID of a member root's member, else 0
 end
 
 """
