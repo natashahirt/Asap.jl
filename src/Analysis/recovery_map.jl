@@ -226,7 +226,11 @@ The affine demand map of [`recovery_map`](@ref): for basis column `j`,
   readers refuse it after any later edit of the model, a load edit included (C holds
   loads);
 - `cuts`: the [`ShellCut`](@ref)s of its `:cut` rows (their derivative re-reads them);
-- `frames`: each cut's checked frame (`_cut_frame`), built once with the map.
+- `frames`: each cut's checked frame (`_cut_frame`), built once with the map;
+- `dep`, `Rdep`: the factor's tied slave DOFs and the rows on them before the link
+  reduction (`R = Rfull·T`, `Rdep = Rfull[:, dep]`; empty without links): a seed that
+  moves a link's slave relative to its master changes `u` there by `δ = dT u_r` beyond
+  `T du_r` (0061 §4.2).
 
 R and C hold stiffness, geometry and load values: rebuild after any size or geometry
 change, or any change to a basis load's value (docs/solve_plan.md §2.4, rebuild rule).
@@ -242,6 +246,8 @@ struct RecoveryMap
     edits::NTuple{5, Int}
     cuts::Vector{ShellCut}               # the `cuts` the map was built with (`:cut` rows)
     frames::Vector{_CutFrame}            # their frames, as built (audit S-6)
+    dep::Vector{Int}                     # tied slave DOFs (0061 §4.2)
+    Rdep::SparseMatrixCSC{Float64, Int}  # the rows on them before the reduction
 end
 
 const _FORCE_ROWS = (:P, :Vy, :Vz, :T, :Mz, :My)
@@ -359,8 +365,9 @@ function recovery_map(model::Model, f::StiffnessFactor,
     Rfull = sparse(I, J, V, nr, model.nDOFs)
     G = f.G
     R = G === nothing ? Rfull[:, f.dofs] : Rfull * G[:, f.dofs]
+    dep = G === nothing ? Int[] : copy(model._T.dependent)
     return RecoveryMap(collect(rows), R, C, copy(f.dofs), f.generation, _counts(model._log),
-                       collect(cuts), cutfr)
+                       collect(cuts), cutfr, dep, Rfull[:, dep])
 end
 
 """
@@ -882,8 +889,10 @@ displacements) is:
   and load at b, both sides of the cut), and the arm's change `s·(a × dx_b)·f_b` of a moment
   row when the seed moves b (O and the cut frame held).
 
-With rigid links (`model.links`, proposal 0061 §4.1) `dU` is on the reduced system and the
-reaction partial is `−(Gᵀ rhs)[d]`.
+With rigid links (`model.links`, proposal 0061 §4) `dU` is on the reduced system and the
+reaction partial is `−(Gᵀ rhs)[d]`; a seed that moves a link's slave relative to its master
+adds `Rdep·δ` to every row (`δ = dT u_r`, the change of the slaves' displacements beyond
+`T dU`) and `(dTᵀc)[d]` to the reaction rows (`c` the link forces; §4.2).
 
 Throws `ArgumentError` for: a node seed along the normal of a `:cut` row's side (the cut frame is held), a shear-area seed on a Bernoulli–Euler member, a profile seed that opens a
 zero-length segment, a magnitude seed on a zero-pressure `TributaryLoad`, a map not
@@ -900,14 +909,23 @@ function demand_tangent(model::Model, f::StiffnessFactor, rm::RecoveryMap,
     size(dU) == (length(f.dofs), nb, ns) || throw(DimensionMismatch(
         "$who: dU is $(size(dU)); expected $((length(f.dofs), nb, ns))."))
     # Checks of U, the factor, the basis and the seeds; the reaction partials.
-    rhs = _basis_tangent_rhs(model, f, U, basis, seeds, who)
-    X = full_displacements(f, U)
+    rhs, X, lt = _basis_tangent_rhs(model, f, U, basis, seeds, who)
     dD = Array{Float64}(undef, nr, nb, ns)
     for j in 1:ns
         mul!(view(dD, :, :, j), rm.R, view(dU, :, :, j))
+        moves = _moves(lt, j)
+        isempty(moves) && continue                   # a seed that moves a link (0061 §4.2):
+        δ = _link_delta!(zeros(model.nDOFs, nb), model, moves, X)
+        mul!(view(dD, :, :, j), rm.Rdep, δ[rm.dep, :], 1.0, 1.0)      # + Rdep δ
+        γ = _link_dGt!(zeros(model.nDOFs, nb), model, moves, lt.force, 1.0)
+        for (r, row) in enumerate(rm.rows)           # + (dTᵀc)[d] on reaction rows
+            row.quantity === :reaction &&
+                (@views dD[r, :, j] .+= γ[model.nodes[row.target].globalID[row.k], :])
+        end
     end
     pc = _partial_context(model, f, rm, basis)
-    lk = _cut_link_context(model, f, rm, X, basis, seeds)
+    lk = _cut_link_entries(model, f, rm)
+    force = lt === nothing ? nothing : lt.force
     for (j, s) in enumerate(seeds)
         _foreach_member_partial(model, rm, X, pc, s) do r, b, v
             dD[r, b, j] += v
@@ -918,7 +936,7 @@ function demand_tangent(model::Model, f::StiffnessFactor, rm::RecoveryMap,
         _foreach_spring_partial(model, rm, X, s) do r, b, v
             dD[r, b, j] += v
         end
-        _foreach_cut_link_arm(model, rm, lk, s) do r, b, v
+        _foreach_cut_link_arm(model, rm, lk, force, s) do r, b, v
             dD[r, b, j] += v
         end
     end
@@ -946,7 +964,10 @@ with the same terms read the other way (one function per term, shared with the t
   `_foreach_spring_partial`, `_foreach_cut_link_arm`), weighted by `W[r, b]`;
 - the link terms of `:cut` rows: `−s·w` times the unprojected right side at the slave, so
   `W[r, b]·s·w` is subtracted from the adjoint weight at the slave's DOF, after the
-  expansion `λ = Tλ_r` (0061 §5.4).
+  expansion `λ = Tλ_r` (0061 §5.4);
+- a seed that moves a link's slave relative to its master (0061 §4.2): `Rdepᵀ W` is the
+  weight on `δ` (`μ` of `_basis_adjoint`), and the reaction rows' `dTᵀc` term enters
+  through `Λ' = λ_r − W_reaction`.
 
 So one call costs one back-substitution plus one pass over each seed's terms, whatever
 the number of rows. Same seeds, requirements and errors as `demand_tangent`;
@@ -968,16 +989,21 @@ function demand_adjoint(model::Model, f::StiffnessFactor, rm::RecoveryMap,
         row.quantity === :reaction || continue
         @views Wres[model.nodes[row.target].globalID[row.k], :] .+= Wf[r, :]
     end
-    X = full_displacements(f, U)
-    lk = _cut_link_context(model, f, rm, X, basis, seeds)
+    lk = _cut_link_entries(model, f, rm)
     Wlink = nothing                                  # W of the cut link terms at the slaves' DOFs
-    if !isempty(lk.entries)
+    if !isempty(lk)
         Wlink = zeros(model.nDOFs, nb)
         _foreach_cut_link_coef(model, rm, lk) do r, d, w
             @views Wlink[d, :] .+= w .* Wf[r, :]
         end
     end
-    g = _basis_adjoint(model, f, U, basis, Matrix(transpose(rm.R) * Wf), Wres, Wlink, seeds, who)
+    μ = nothing                                      # W on the slaves' displacements (Rdep)
+    if !isempty(rm.dep)
+        μ = zeros(model.nDOFs, nb)
+        μ[rm.dep, :] = transpose(rm.Rdep) * Wf
+    end
+    g, X, lt = _basis_adjoint(model, f, U, basis, Matrix(transpose(rm.R) * Wf), Wres, Wlink, μ, seeds, who)
+    force = lt === nothing ? nothing : lt.force
     pc = _partial_context(model, f, rm, basis)
     for (j, s) in enumerate(seeds)
         _foreach_member_partial(model, rm, X, pc, s) do r, b, v
@@ -989,7 +1015,7 @@ function demand_adjoint(model::Model, f::StiffnessFactor, rm::RecoveryMap,
         _foreach_spring_partial(model, rm, X, s) do r, b, v
             g[j] += Wf[r, b] * v
         end
-        _foreach_cut_link_arm(model, rm, lk, s) do r, b, v
+        _foreach_cut_link_arm(model, rm, lk, force, s) do r, b, v
             g[j] += Wf[r, b] * v
         end
     end
@@ -1131,19 +1157,15 @@ function _add_reaction_partials!(dD, model, f::StiffnessFactor, rm::RecoveryMap,
 end
 
 """
-    _cut_link_context(model, f, rm, X, basis, seeds) -> (entries, force)
+    _cut_link_entries(model, f, rm) -> Vector{NTuple{4, Int}}
 
-The link terms of `rm`'s `:cut` rows (0061 §5.1) for their derivative: `entries`, a
-`(r, k, ℓ, s)` per link term of row `r` (component `k`), empty without links or on an
-`exclude_shells` factor (whose cut rows are 0); and `force(d, b)`, the link force
-`(S u − F)[d]` at slave DOF `d` for basis column `b` (`S` the factor's matrix, no `K_G`: the
-sensitivities refuse one), built only when a seed moves a slave of a moment row's term
-(the arm's change reads it), else `nothing`.
+The link terms of `rm`'s `:cut` rows (0061 §5.1) for their derivative: a `(r, k, ℓ, s)` per
+link term of row `r` (component `k`), empty without links (an `exclude_shells` factor, whose
+cut rows are 0, is refused by the sensitivities).
 """
-function _cut_link_context(model::Model, f::StiffnessFactor, rm::RecoveryMap, X::Matrix{Float64},
-                           basis, seeds)
+function _cut_link_entries(model::Model, f::StiffnessFactor, rm::RecoveryMap)
     entries = NTuple{4, Int}[]
-    (f.G === nothing || f.exclude_shells) && return (entries = entries, force = nothing)
+    f.G === nothing && return entries
     terms = Dict{Int, Vector{Tuple{Int, Int}}}()
     for (r, row) in enumerate(rm.rows)
         row.quantity === :cut || continue
@@ -1152,25 +1174,14 @@ function _cut_link_context(model::Model, f::StiffnessFactor, rm::RecoveryMap, X:
             push!(entries, (r, row.k, ℓ, s))
         end
     end
-    moved = any(s -> any(((r, k, ℓ, _),) -> k != 1 &&
-                    any(((n, dx),) -> n === model.links[ℓ].nodeB && dx != _ZERO3, s.nodes), entries), seeds)
-    moved || return (entries = entries, force = nothing)
-    p = Vector{Float64}(undef, model.nDOFs); pf = similar(p); buf = Vector{Float64}(undef, 12)
-    F = zeros(model.nDOFs, length(basis))           # p_b − pf_b, full DOFs
-    for (b, loads) in enumerate(basis)
-        F[:, b] = _basis_rhs!(p, pf, loads, buf, nothing)
-    end
-    S = _link_force_S(model, f)
-    rv = rowvals(S); nz = nonzeros(S)
-    force(d, b) = (v = -F[d, b]; for q in nzrange(S, d); v += nz[q] * X[rv[q], b]; end; v)  # S symmetric: column d is row d
-    return (entries = entries, force = force)
+    return entries
 end
 
-"""`fn(r, d, w)` for each tied component of each link term of `lk`: `w = s·w(x_b)`, the
+"""`fn(r, d, w)` for each tied component of each link term in `lk`: `w = s·w(x_b)`, the
 coefficient of `:cut` row `r` on the link force at the slave DOF `d` (as
 `_cut_link_coefficients!`)."""
 function _foreach_cut_link_coef(fn, model::Model, rm::RecoveryMap, lk)
-    for (r, k, ℓ, s) in lk.entries
+    for (r, k, ℓ, s) in lk
         l = model.links[ℓ]
         b = l.nodeB
         c = rm.rows[r].target
@@ -1186,11 +1197,12 @@ end
 
 """`fn(r, b, v)`: the arm's change of each link term of a `:cut` moment row (k = 2, 3) when
 seed `s` moves the slave b, `v = s·(a × dx_b)·f_b` over b's tied translations (`a` = t or ν;
-0061 §5.4: `a·((x_b − O) × f)`, O and the cut frame held)."""
-function _foreach_cut_link_arm(fn, model::Model, rm::RecoveryMap, lk, s::ParameterSeed)
-    (lk.force === nothing || isempty(s.nodes)) && return nothing
+0061 §5.4: `a·((x_b − O) × f)`, O and the cut frame held). `force` is the link force
+(`_link_terms`: built whenever a seed moves a linked node)."""
+function _foreach_cut_link_arm(fn, model::Model, rm::RecoveryMap, lk, force, s::ParameterSeed)
+    (isempty(lk) || isempty(s.nodes)) && return nothing
     idx = _SeedIndex(s)
-    for (r, k, ℓ, sg) in lk.entries
+    for (r, k, ℓ, sg) in lk
         k == 1 && continue
         l = model.links[ℓ]
         dx = _seed_of(idx, l.nodeB)
@@ -1201,7 +1213,7 @@ function _foreach_cut_link_arm(fn, model::Model, rm::RecoveryMap, lk, s::Paramet
         for b in axes(rm.C, 2)
             v = 0.0
             for i in 1:3
-                _link_ties(l, i) && (v += da[i] * lk.force(gB[i], b))
+                _link_ties(l, i) && (v += da[i] * force(gB[i], b))
             end
             fn(r, b, sg * v)
         end
