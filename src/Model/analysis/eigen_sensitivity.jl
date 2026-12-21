@@ -192,7 +192,7 @@ function _check_m_orthonormal(Φ::AbstractMatrix{Float64}, M, modes, who::String
     return nothing
 end
 
-_modal_complete(model, r::ModalResult) = r.n_modes == length(model.freeDOFs)
+_modal_complete(model, r::ModalResult) = r.n_modes == length(_eigen_reduction(model).dofs)   # every mode of the reduced problem (0061)
 
 """
     modal_tangent(model, r::ModalResult, modes::AbstractVector{<:Integer},
@@ -235,8 +235,8 @@ function modal_tangent(model::Model, r::ModalResult,
     return _modal_terms(model, r, λ, M, red, modes, seeds, who)
 end
 
-"""`(K − λᵢM)φᵢ` over all DOFs for i = `modes` (one column each): zero on the solve DOFs, the
-mode's link forces at tied slave DOFs (0061 §4.2). `nothing` without links."""
+"""`(K − λᵢM)φᵢ` over all DOFs for i = `modes` (one column each): `Tᵀ` of it is zero; read at
+the tied slave DOFs, the mode's link forces (0061 §4.2). `nothing` without links."""
 _modal_link_forces(model, red, Φ, M, λ, modes) = red.G === nothing ? nothing :
     model.S * Φ[:, modes] .- (M * Φ[:, modes]) .* transpose(λ[modes])
 

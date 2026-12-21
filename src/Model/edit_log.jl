@@ -220,8 +220,8 @@ const _READERS = (
     pdelta_adjoint = _LOADS, pdelta_demand_tangent = _LOADS, pdelta_demand_adjoint = _LOADS,
     changed_solve = _LOADS, change_ranking = _LOADS,
     drift_participation = _LOADS, linear_response = _LOADS,
-    # the floor condensation (its snapshot)
-    recover_floor_displacements = _VALUES, condense_floor_load = _VALUES,
+    # the floor condensation: through its model (0061 §3.3), and its snapshot
+    condense_floor = _VALUES, recover_floor_displacements = _VALUES, condense_floor_load = _VALUES,
     scaled_floor_stiffness = _VALUES, condense_floor_tangent = _VALUES,
     condense_floor_adjoint = _VALUES)
 

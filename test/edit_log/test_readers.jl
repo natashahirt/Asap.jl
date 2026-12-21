@@ -179,16 +179,17 @@ const _RD_CASES = Dict{Symbol, Tuple{Function, Function, Function}}(
         (h, f) -> drift_participation(h.m, f, h.m.u, Float64.(1:h.m.nDOFs .== h.n.globalID[1]))),
     :linear_response => (_rd_portal, h -> factor_stiffness(h.m),
         (h, f) -> linear_response(h.m, f, h.m.P .- h.m.Pf)),
-    # the floor condensation
-    :recover_floor_displacements => (_rd_plate, h -> condense_floor(h.shells, h.retained),
+    # the floor condensation (through its model, 0061 §3.3)
+    :condense_floor => (_rd_plate, h -> nothing, (h, c) -> condense_floor(h.m, h.retained)),
+    :recover_floor_displacements => (_rd_plate, h -> condense_floor(h.m, h.retained),
         (h, fc) -> recover_floor_displacements(fc, zeros(2 * length(h.retained)))),
-    :condense_floor_load => (_rd_plate, h -> condense_floor(h.shells, h.retained),
+    :condense_floor_load => (_rd_plate, h -> condense_floor(h.m, h.retained),
         (h, fc) -> condense_floor_load(fc, zeros(2 * length(fc.nodes)))),
-    :scaled_floor_stiffness => (_rd_plate, h -> condense_floor(h.shells, h.retained),
+    :scaled_floor_stiffness => (_rd_plate, h -> condense_floor(h.m, h.retained),
         (h, fc) -> scaled_floor_stiffness(fc, 2.0)),
-    :condense_floor_tangent => (_rd_plate, h -> condense_floor(h.shells, h.retained),
+    :condense_floor_tangent => (_rd_plate, h -> condense_floor(h.m, h.retained),
         (h, fc) -> condense_floor_tangent(fc, h.shells, [ParameterSeed(nodes = [h.grid[3, 3] => (1.0, 0.0, 0.0)])])),
-    :condense_floor_adjoint => (_rd_plate, h -> condense_floor(h.shells, h.retained),
+    :condense_floor_adjoint => (_rd_plate, h -> condense_floor(h.m, h.retained),
         (h, fc) -> condense_floor_adjoint(fc, h.shells, ones(size(fc.S)),
                                           [ParameterSeed(nodes = [h.grid[3, 3] => (1.0, 0.0, 0.0)])])),
 )
@@ -252,7 +253,6 @@ _RD_MODEL_FREE = (
      (h, c) -> ElementInternalForces(h.el, h.m, Asap.AbstractLoad[])),
     (:ShellInternalForces_u, 1, _rd_slab, h -> solve!(h.m), (h, c) -> ShellInternalForces(h.sh, h.m.u)),
     (:bending_moments!, 1, _rd_slab, h -> solve!(h.m), (h, c) -> bending_moments!(zeros(3), h.sh, h.m.u)),
-    (:condense_floor, 2, _rd_plate, h -> nothing, (h, c) -> condense_floor(h.shells, h.retained)),
     (:ElementDisplacements_loads, 1, _rd_portal, h -> solve!(h.m),
      (h, c) -> ElementDisplacements(h.el, Asap.AbstractLoad[])),
     (:element_deflection_profile, 1, _rd_portal, h -> solve!(h.m),
@@ -350,14 +350,16 @@ end
     @test solve_condensed(c2, h.m, h.basis) == solve_condensed(build_condensation(h.m, [h.n.globalID[1]]), h.m, h.basis)
     # floor condensation
     p = _rd_plate()
-    fc = condense_floor(p.shells, p.retained)
+    fc = condense_floor(p.m, p.retained)
     p.n.position = (p.n.position[1] + 0.01, p.n.position[2], 0.0)
     update!(p.m; geometry = true)
     @test_throws r"FloorCondensation was built before an edit.*field `position`" scaled_floor_stiffness(fc, 2.0)
     q = _rd_plate(); q.n.position = p.n.position; process!(q.m)
-    @test condense_floor(p.shells, p.retained).S == condense_floor(q.shells, q.retained).S
+    @test condense_floor(p.m, p.retained).S == condense_floor(q.m, q.retained).S
     # a floor of two models, or of a model and none, is refused naming the element
-    @test_throws r"element 2 .* belongs to" condense_floor([p.shells[1], q.shells[2]], p.retained[1:1])
+    @test_throws r"element 2 .* belongs to" Asap._condense_floor([p.shells[1], q.shells[2]], p.retained[1:1])
+    # the public element form refuses a model's elements: its links are the model's (0061 §3.3)
+    @test_throws "condense_floor(model, retained)" condense_floor(p.shells, p.retained)
 end
 
 @testset "T4a: covered edits make the solved state stale until solve!" begin

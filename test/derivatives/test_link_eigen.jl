@@ -154,6 +154,33 @@ end
         @test _le_miss(pts, e -> e.mass, dp.mass[:, :, 1], vm, 6.0) < _LS_FD_RTOL
     end
 
+    # All modes of a linked model: the last mode has no gap above it to check, which the
+    # reduced count (not the free count) must recognise (critic, merge C). Two masses on
+    # columns, the second column's top tied to the first's: 6 reduced DOFs.
+    @testset "every mode of a linked model" begin
+        function tiny(E)
+            sec = Section(; A = 0.01, E = E, G = 80e9, Iz = 8e-5, Iy = 6e-5, J = 1e-5, ρ = 7850.0)
+            b1 = Node([0.0, 0.0, 0.0], :fixed); b2 = Node([1.0, 0.0, 0.0], :fixed)
+            t1 = Node([0.0, 0.0, 3.0], :free); t2 = Node([1.0, 0.0, 3.0], :free)
+            e = [Element(b1, t1, sec), Element(b2, t2, sec)]
+            m = Model([b1, b2, t1, t2], e, AbstractLoad[NodeForce(t1, [1.0, 0.0, 0.0])])
+            process!(m)
+            push!(m.links, RigidLink(t1, t2)); update!(m; values_only = true)
+            return m, e
+        end
+        m, e = tiny(200e9)
+        n = length(Asap._eigen_reduction(m).dofs)
+        @test n == 6
+        r = modal_analysis(m; n_modes = n)
+        s = ParameterSeed(frames = [el => (; E = 1.0) for el in e])
+        d = modal_tangent(m, r, [n], [s])                     # refused before as incomplete
+        @test d[1] * 200e9 > 1e-3 * r.omegas[n]^2                # E moves the last mode
+        hs = 200e9 .* (1e-3, 1e-4, 1e-5)
+        fd = [(modal_analysis(tiny(200e9 + h)[1]; n_modes = n).omegas[n]^2 -
+               modal_analysis(tiny(200e9 - h)[1]; n_modes = n).omegas[n]^2) / (2h) for h in hs]
+        @test minimum(abs.(fd .- d[1])) <= _LS_FD_RTOL * abs(d[1])
+    end
+
     @testset "D6 cluster: a repeated pair on the square layout" begin
         h = _ls_model(:spring; edges = :all, jack = true)
         m = h.m

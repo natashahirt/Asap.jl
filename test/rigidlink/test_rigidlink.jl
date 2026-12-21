@@ -359,10 +359,16 @@ using SparseArrays: spzeros
         end
         @test isapprox(abs(Vbase), H + W * u[gx] / h; rtol = 1e-9)
 
-        # Terms on a tied slave DOF are refused.
-        Kbad = spzeros(model.nDOFs, model.nDOFs)
-        Kbad[tops[1].globalID[1], tops[1].globalID[1]] = -1.0
-        @test_throws ArgumentError solve(model, cases; geometric_stiffness = Kbad)
+        # A term on a tied slave DOF is reduced with S, Tᵀ(S + K_G)T (proposal 0061 §3.2;
+        # refused before 0061 piece 5): the factored matrix is that reduction.
+        Kslv = spzeros(model.nDOFs, model.nDOFs)
+        Kslv[tops[1].globalID[1], tops[1].globalID[1]] = -1.0
+        fs = factor_stiffness(model; geometric_stiffness = Kslv)
+        G = model._T.G
+        Kr = Symmetric(Matrix((transpose(G) * (model.S + Kslv) * G)[fs.dofs, fs.dofs]))
+        b = [sin(1.7k) for k in eachindex(fs.dofs)]
+        @test fs.factor \ b ≈ Kr \ b rtol = 1e-10
+        @test !isapprox(fs.factor \ b, factor_stiffness(model).factor \ b; rtol = 1e-12)   # the term enters
         @test_throws DimensionMismatch solve(model, cases;
                                              geometric_stiffness = spzeros(3, 3))
     end

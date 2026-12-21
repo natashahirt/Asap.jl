@@ -25,7 +25,7 @@ The model's rigid links (`model.links`, proposal 0061) enter through its link re
 §4.4); with nothing tied, K is `S[free, free]`. The factor keeps that `G` (`f.G`).
 
 - `geometric_stiffness`: an `nDOFs × nDOFs` signed `K_G` added to `S` (N/m, N·m/rad);
-  it must have no term on a tied slave DOF. [`refactor!`](@ref) then needs a `K_G`
+  reduced with S, `Tᵀ(S + K_G)T` (0061 §3.2). [`refactor!`](@ref) then needs a `K_G`
   every time.
 - `exclude_shells` (`Model` only): the shell stiffness is removed and the DOFs that
   only a shell touches are held (not solve DOFs).

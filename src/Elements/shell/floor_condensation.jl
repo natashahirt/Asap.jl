@@ -469,9 +469,20 @@ element is degenerate, the floor is not planar (`planar_rtol`), `retained` is em
 repeats a node, or names a node not in the floor, `factor` is not finite and
 positive, or the interior block `K_ii` is singular (a part of the floor not held by
 at least two retained nodes, or any other in-plane mechanism; the message names the
-offending node).
+offending node), or if the elements belong to a `Model`: an owned floor may carry rigid
+links, which this form cannot see, so it is condensed through its model,
+`condense_floor(model, retained)` (proposal 0061 §3.3), which refuses a floor a link touches.
 """
-function condense_floor(elements::AbstractVector, retained::AbstractVector{<:Node};
+function condense_floor(elements::AbstractVector, retained::AbstractVector{<:Node}; kw...)
+    isempty(elements) || !(first(elements) isa ShellTri3) || getfield(first(elements), :_log) === nothing ||
+        throw(ArgumentError("condense_floor: the elements belong to a Model, whose rigid links " *
+            "this form cannot see; condense the floor with condense_floor(model, retained) " *
+            "(proposal 0061 §3.3)."))
+    return _condense_floor(elements, retained; kw...)
+end
+
+"""The condensation itself (`condense_floor`), on elements of one model or of none."""
+function _condense_floor(elements::AbstractVector, retained::AbstractVector{<:Node};
                         factor::Real = 1.0,
                         cache::Union{Nothing, FloorCondensationCache} = nothing,
                         planar_rtol::Real = FLOOR_PLANAR_RTOL,

@@ -329,7 +329,13 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
         Kgl = spzeros(ml.nDOFs, ml.nDOFs)
         s = links[1].nodeB.globalID[1]
         Kgl[s, s] = -1.0
-        @test_throws ArgumentError factor_stiffness(ml; geometric_stiffness = Kgl)
+        # reduced with S, Tᵀ(S + K_G)T (proposal 0061 §3.2; refused before 0061 piece 5)
+        fl = factor_stiffness(ml; geometric_stiffness = Kgl)
+        G = ml._T.G
+        Kr = Symmetric(Matrix((transpose(G) * (ml.S + Kgl) * G)[fl.dofs, fl.dofs]))
+        b = [sin(1.7k) for k in eachindex(fl.dofs)]
+        @test fl.factor \ b ≈ Kr \ b rtol = 1e-10
+        @test !isapprox(fl.factor \ b, factor_stiffness(ml).factor \ b; rtol = 1e-12)
     end
 
     @testset "other links tying as many DOFs: refactored on the new G" begin

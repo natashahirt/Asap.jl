@@ -165,8 +165,8 @@ from one factor and one multi-right-hand-side back-substitution, on
 `model.u` and does not post-process.
 
 - `geometric_stiffness`: a signed `nDOFs × nDOFs` `K_G` added to `S` (a story in
-  compression passes a negative `K_G`; Wilson & Habibullah 1987, Eq. 2); no term on a
-  tied slave DOF.
+  compression passes a negative `K_G`; Wilson & Habibullah 1987, Eq. 2), reduced with S
+  through the links (0061 §3.2).
 - `exclude_shells`: the shell stiffness is removed and the DOFs only a shell touches are
   held; diaphragm slaves stay tied; the numbering does not change.
 - `factor`: a [`StiffnessFactor`](@ref) the caller holds for this variant (built by

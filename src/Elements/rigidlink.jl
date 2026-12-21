@@ -189,7 +189,8 @@ it refuses, naming the link, when any of `model.links` touches a floor node (pro
 §3.3, Q3). A footprint is rigid in plane too, and condensing the shells without their links
 would give a softer diaphragm, silently. Interim guard: the in-plane reduction (the master's
 θ_z retained) is scheduled for M3 (register A-480). Without links touching the floor it is
-`condense_floor(model.shell_elements, retained; kw...)`.
+the condensation of `model.shell_elements`; the element form refuses a model's elements, so
+this is how an owned floor is condensed.
 """
 function condense_floor(model::Model, retained::AbstractVector{<:Node}; kw...)
     shells = model.shell_elements
@@ -206,7 +207,7 @@ function condense_floor(model::Model, retained::AbstractVector{<:Node}; kw...)
                 "register A-480) and would condense a softer floor. Condense a floor no link touches."))
         end
     end
-    return condense_floor(shells, retained; kw...)
+    return _condense_floor(shells, retained; kw...)
 end
 
 """Degrees of freedom that belong to a shell node and to no frame element."""

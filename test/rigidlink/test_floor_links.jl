@@ -15,8 +15,8 @@ Fixture: the linked p2 plate of link_fixtures.jl (8 footprint links, all touchin
     h = _ls_model(:spring)
     m = h.m
     edge(nd) = any(p -> abs(p) < 1e-9 || abs(p - 6.0) < 1e-9, nd.position[1:2])
-    floor = unique(nd for sh in m.shell_elements for nd in sh.nodes)
-    retained = [nd for nd in floor if edge(nd)]
+    retained_of(mm) = [nd for nd in unique(nd for sh in mm.shell_elements for nd in sh.nodes) if edge(nd)]
+    retained = retained_of(m)
 
     @testset "a linked floor is refused, naming the link" begin
         err = try condense_floor(m, retained); nothing catch e; e end
@@ -31,9 +31,16 @@ Fixture: the linked p2 plate of link_fixtures.jl (8 footprint links, all touchin
     @testset "an unlinked floor equals the element form bitwise" begin
         empty!(m.links); update!(m; values_only = true)
         fm = condense_floor(m, retained)
-        fe = condense_floor(m.shell_elements, retained)
+        fe = Asap._condense_floor(m.shell_elements, retained)
         @test fm.S == fe.S && fm.dofs == fe.dofs
         # and with keywords passed through
-        @test condense_floor(m, retained; factor = 0.5).S == condense_floor(m.shell_elements, retained; factor = 0.5).S
+        @test condense_floor(m, retained; factor = 0.5).S == Asap._condense_floor(m.shell_elements, retained; factor = 0.5).S
+    end
+
+    @testset "the element form refuses a model's elements (critic, merge C)" begin
+        # with the links back, the element form would condense a softer floor silently
+        h2 = _ls_model(:spring)
+        @test_throws "condense_floor(model, retained)" condense_floor(h2.m.shell_elements, retained_of(h2.m))
+        @test_throws "condense_floor(model, retained)" scaled_floor_stiffness(h2.m.shell_elements, retained_of(h2.m), 0.5)
     end
 end
