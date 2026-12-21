@@ -160,25 +160,25 @@ _dM_element(el::AbstractElement, ::_SeedIndex, ::MassMatrixType) = throw(Argumen
 # Modes
 # -----------------------------------------------------------------------------
 
-"""Checks of a modal derivative call; returns λ = ω² and the assembled mass."""
+"""Checks of a modal derivative call; returns λ = ω², the assembled mass and the reduction
+the modes were solved on (`_eigen_reduction`, through the model's links, 0061 §3.1)."""
 function _modal_state(model, r::ModalResult, modes, who::String)
     _require_tangent_backend()
     model.processed || throw(ArgumentError("$who: process! the model and run modal_analysis first."))
     _check_synced(model._log, _LOADS, who)            # Kf below is read from S (0060)
-    _refuse_linked(model, who)
     size(r.mode_shapes) == (model.nDOFs, r.n_modes) || throw(DimensionMismatch(
         "$who: the result's mode shapes are $(size(r.mode_shapes)); the model has " *
         "$(model.nDOFs) DOFs and the result $(r.n_modes) modes."))
     _check_mode_indices(modes, r.n_modes, who, "mode")
     λ = r.omegas .^ 2
     M = assemble_mass_matrix(model; type = r.mass_type)
-    fr = model.freeDOFs
-    Kf = model.S[fr, fr]; Mf = M[fr, fr]
+    red = _eigen_reduction(model)
+    Kf = _reduce_pencil(red, model.S); Mf = _reduce_pencil(red, M)
     nK = opnorm(Kf, 1); nM = opnorm(Mf, 1)
     for i in modes
-        _check_eigenpair(Kf, Mf, nK, nM, λ[i], r.mode_shapes[fr, i], who, "mode", i)
+        _check_eigenpair(Kf, Mf, nK, nM, λ[i], r.mode_shapes[red.dofs, i], who, "mode", i)
     end
-    return λ, M
+    return λ, M, red
 end
 
 """Throw unless the modes `modes` are M-orthonormal (|φᵢᵀMφⱼ − δᵢⱼ| ≤ `_EIG_RESULT_RTOL`)."""
@@ -205,7 +205,10 @@ type is used): entry (a, j) is
     dλ/dp_j = φᵀ (dK/dp_j − λ dM/dp_j) φ,      φ = r.mode_shapes[:, modes[a]],
 
 per unit of p_j. (dω/dp = (dλ/dp)/(2ω).) dK/dp and dM/dp are summed over the elements
-seed j touches, each from one dual evaluation of its stiffness and mass kernels. Seeds:
+seed j touches, each from one dual evaluation of its stiffness and mass kernels. With rigid
+links (proposal 0061 §4.2) a node seed that moves a link's slave relative to its master adds
+`2δᵀ(K − λM)φ`, `δ = dT φ_r` (`θ_A × dr` on the slave's tied translations; `(K − λM)φ` is
+the mode's link force there). Seeds:
 node coordinates (K and M), frame E, G, Ay, Az (K), A, Iz, Iy, J (K and M) and ρ (M),
 shell section A, B, D, As (K) and m, I (M), spring stiffness (K). Requires
 `using ForwardDiff`.
@@ -223,27 +226,38 @@ Throws an `ArgumentError` for:
 function modal_tangent(model::Model, r::ModalResult,
                        modes::AbstractVector{<:Integer}, seeds::AbstractVector{ParameterSeed})
     who = "modal_tangent"
-    λ, M = _modal_state(model, r, modes, who)
+    λ, M, red = _modal_state(model, r, modes, who)
     complete = _modal_complete(model, r)
     for i in modes
         _check_simple(λ, Int(i), r.n_modes, complete, who, "mode")
     end
     _check_m_orthonormal(r.mode_shapes, M, modes, who)
-    return _modal_terms(model, r, λ, modes, seeds, who)
+    return _modal_terms(model, r, λ, M, red, modes, seeds, who)
 end
 
+"""`(K − λᵢM)φᵢ` over all DOFs for i = `modes` (one column each): zero on the solve DOFs, the
+mode's link forces at tied slave DOFs (0061 §4.2). `nothing` without links."""
+_modal_link_forces(model, red, Φ, M, λ, modes) = red.G === nothing ? nothing :
+    model.S * Φ[:, modes] .- (M * Φ[:, modes]) .* transpose(λ[modes])
+
 """Entry (a, j): φᵢᵀ (dK/dp_j − λᵢ dM/dp_j) φᵢ for i = modes[a], each mode with its own
-λᵢ, over the elements seed j touches (after the caller's checks)."""
-function _modal_terms(model, r::ModalResult, λ::Vector{Float64}, modes, seeds, who::String)
+λᵢ, over the elements seed j touches (after the caller's checks), plus `2δᵢᵀ(K − λᵢM)φᵢ`
+for a seed that moves a link (0061 §4.2; the trace of the cluster matrix's Δ terms)."""
+function _modal_terms(model, r::ModalResult, λ::Vector{Float64}, M, red, modes, seeds, who::String)
     Φ = r.mode_shapes
     ctx = _SensContext(model.nodes, _sens_elements(model))
     buf = _FrameKBuffers(typeof(_tangent_number(0.0, 0.0)))
     out = zeros(length(modes), length(seeds))
+    RΦ = _modal_link_forces(model, red, Φ, M, λ, modes)
     for (j, s) in enumerate(seeds)
         _check_modal_seed(s, who)
         idx = _SeedIndex(s)
         for k in _touched_elements(ctx, s, "model")
             _modal_element_terms!(out, j, ctx.elems[k], idx, buf, r.mass_type, Φ, λ, modes)
+        end
+        moves = _link_moves(model, red.G, s)
+        for (a, i) in enumerate(modes)
+            isempty(moves) || (out[a, j] += 2 * _link_dot(model, moves, Φ, i, d -> RΦ[d, a]))
         end
     end
     return out
@@ -274,7 +288,8 @@ Derivative of the sum of the eigenvalues λᵢ = ωᵢ² (rad²/s²) of the mode
 
 with Φ the M-orthonormal shapes of the modes and Λ = diag(λᵢ), each mode with its own λᵢ
 (user decision, 6 Dec 2026; for an exactly repeated cluster λᵢ = λ̄ and this is
-tr(Φᵀ(dK − λ̄ dM)Φ)). The sum over a whole cluster is differentiable where the individual
+tr(Φᵀ(dK − λ̄ dM)Φ)); with rigid links and a seed that moves a link, the trace of the
+cluster matrix `Φᵀ(dK − λdM)Φ + Δᵀ(K − λM)Φ + Φᵀ(K − λM)Δ`, `Δ = dT Φ_r` (0061 §4.2). The sum over a whole cluster is differentiable where the individual
 eigenvalues are not (they coincide or cross), and it does not depend on which orthonormal
 basis of the cluster the eigensolver returned. `modes` must be a union of whole clusters:
 its first and last modes must be separated from their outer neighbours by more than
@@ -286,7 +301,7 @@ function modal_cluster_tangent(model::Model, r::ModalResult,
                                modes::UnitRange{Int}, seeds::AbstractVector{ParameterSeed})
     who = "modal_cluster_tangent"
     isempty(modes) && throw(ArgumentError("$who: the mode range is empty."))
-    λ, M = _modal_state(model, r, modes, who)
+    λ, M, red = _modal_state(model, r, modes, who)
     complete = _modal_complete(model, r)
     lo = first(_eig_cluster(λ, first(modes), r.n_modes, complete, who, "mode"))
     hi = last(_eig_cluster(λ, last(modes), r.n_modes, complete, who, "mode"))
@@ -295,7 +310,7 @@ function modal_cluster_tangent(model::Model, r::ModalResult,
         "repeated eigenvalues (the cluster spans modes $(lo)–$(hi); a cluster is a relative gap " *
         "≤ $(_EIG_CLUSTER_RTOL)). Give whole clusters."))
     _check_m_orthonormal(r.mode_shapes, M, modes, who)
-    return vec(sum(_modal_terms(model, r, λ, modes, seeds, who); dims = 1))
+    return vec(sum(_modal_terms(model, r, λ, M, red, modes, seeds, who); dims = 1))
 end
 
 """
@@ -307,24 +322,29 @@ length(modes) × length(seeds)` (zero on restrained DOFs), by Nelson's method (s
 file header): each mode's `K − λM` with its largest-|φ| row and column removed is
 factored once and reused for every seed; per seed, `dK·φ`, `dM·φ` and dλ come from one
 pass over the elements it touches. The derivative keeps the sign of `r`'s φ and its mass
-normalisation (2φᵀM dφ + φᵀ dM φ = 0). Seeds, requirements and errors as
+normalisation (2φᵀM dφ + φᵀ dM φ = 0). With rigid links (proposal 0061 §4.2) Nelson's system
+is the reduced one, `(K_r − λM_r) v_r = −Tᵀ(dK − λdM)φ − Tᵀ(K − λM)δ − dTᵀ(K − λM)φ + dλ TᵀMφ`
+(`δ = dT φ_r`, nonzero for a seed that moves a link's slave relative to its master, and
+then dλ gains `2δᵀ(K − λM)φ`), the normalisation `2φ_rᵀM_r dφ_r = −(φᵀdMφ + 2δᵀMφ)`, and
+`dφ = T dφ_r + δ`. Seeds, requirements and errors as
 [`modal_tangent`](@ref) (simple modes only; not the last mode of an incomplete result).
 """
 function mode_shape_tangent(model::Model, r::ModalResult,
                             modes::AbstractVector{<:Integer}, seeds::AbstractVector{ParameterSeed})
     who = "mode_shape_tangent"
-    λ, M = _modal_state(model, r, modes, who)
+    λ, M, red = _modal_state(model, r, modes, who)
     complete = _modal_complete(model, r)
     for i in modes
         _check_simple(λ, Int(i), r.n_modes, complete, who, "mode")
     end
     _check_m_orthonormal(r.mode_shapes, M, modes, who)
     Φ = r.mode_shapes
-    fr = model.freeDOFs
-    Kf = model.S[fr, fr]; Mf = M[fr, fr]
+    fr = red.dofs                                   # the reduced DOFs (0061 §3.1)
+    Kf = _reduce_pencil(red, model.S); Mf = _reduce_pencil(red, M)
     nm, ns = length(modes), length(seeds)
     MΦ = M * Φ[:, modes]
-    # Per mode: k = argmax |φ| on the free DOFs, and the factor of (K − λM) without it.
+    RΦ = _modal_link_forces(model, red, Φ, M, λ, modes)
+    # Per mode: k = argmax |φ_r| on the reduced DOFs, and the factor of (K_r − λM_r) without it.
     ks = Int[argmax(abs.(view(Φ, fr, i))) for i in modes]
     keeps = [deleteat!(collect(1:length(fr)), k) for k in ks]
     Fs = [lu((Kf .- λ[i] .* Mf)[keeps[a], keeps[a]]) for (a, i) in enumerate(modes)]
@@ -339,14 +359,28 @@ function mode_shape_tangent(model::Model, r::ModalResult,
         for k in _touched_elements(ctx, s, "model")
             _modal_element_products!(dKΦ, dMΦ, ctx.elems[k], idx, buf, r.mass_type, Φ, modes)
         end
+        moves = _link_moves(model, red.G, s)
         for (a, i) in enumerate(modes)
             φ = view(Φ, :, i)
             dλ = dot(φ, view(dKΦ, :, a)) - λ[i] * dot(φ, view(dMΦ, :, a))
-            rhs = (λ[i] .* view(dMΦ, fr, a)) .- view(dKΦ, fr, a) .+ dλ .* view(MΦ, fr, a)
-            v = zeros(model.nDOFs)
-            v[fr[keeps[a]]] = Fs[a] \ rhs[keeps[a]]
-            c = -dot(view(MΦ, :, a), v) - 0.5 * dot(φ, view(dMΦ, :, a))
+            if isempty(moves)
+                rhs = (λ[i] .* view(dMΦ, :, a)) .- view(dKΦ, :, a) .+ dλ .* view(MΦ, :, a)
+                δ = nothing; φdMφ = dot(φ, view(dMΦ, :, a))
+            else                                    # a seed that moves a link (0061 §4.2)
+                δ = vec(_link_delta!(zeros(model.nDOFs, 1), model, moves, Φ[:, i:i]))
+                dλ += 2 * dot(δ, view(RΦ, :, a))
+                rhs = (λ[i] .* view(dMΦ, :, a)) .- view(dKΦ, :, a) .+ dλ .* view(MΦ, :, a) .-
+                      (model.S * δ .- λ[i] .* (M * δ))                       # − (K − λM)δ
+                _link_dGt!(reshape(rhs, :, 1), model, moves, (d, _) -> RΦ[d, a], -1.0)   # − dTᵀ(K − λM)φ
+                φdMφ = dot(φ, view(dMΦ, :, a)) + 2 * dot(δ, view(MΦ, :, a))
+            end
+            rr = vec(_reduce(red, reshape(rhs, :, 1)))
+            vr = zeros(length(fr))
+            vr[keeps[a]] = Fs[a] \ rr[keeps[a]]
+            v = vec(_expand(red, reshape(vr, :, 1), model.nDOFs))      # T v_r
+            c = -dot(view(MΦ, :, a), v) - 0.5 * φdMφ
             @views out[:, a, j] .= v .+ c .* φ
+            δ === nothing || (@views out[:, a, j] .+= δ)
         end
     end
     return out
@@ -362,17 +396,18 @@ Derivatives of [`modal_participation`](@ref): `gamma[a, c, j] = dΓᵢ/dp_j` and
     dΓᵢ = dφᵢᵀ B + φᵢᵀ dM r,     d total = 2 yᵀ (dM r)_f − yᵀ dM_ff y,   y = M_ff⁻¹ B_f,
 
 dφᵢ from [`mode_shape_tangent`](@ref) (whose checks and seeds apply) and `dM r`, `yᵀdM y`
-from one pass over the elements each seed touches. dΓ keeps the sign of `r`'s φ.
+from one pass over the elements each seed touches. dΓ keeps the sign of `r`'s φ. With rigid
+links (proposal 0061) `y = T M_r⁻¹ TᵀB` and a seed that moves a link adds `2 δ_yᵀ(B − M y)`,
+`δ_y = dT y_r` (the derivative of `TᵀB` and of `M_r`).
 """
 function modal_participation_tangent(model::Model, r::ModalResult,
                                      modes::AbstractVector{<:Integer}, seeds::AbstractVector{ParameterSeed})
     who = "modal_participation_tangent"
     dΦ = mode_shape_tangent(model, r, modes, seeds)
-    _, B, F = _participation_state(model, r, who)
-    fr = model.freeDOFs
+    M, B, F, red = _participation_state(model, r, who)
     Rg = _ground_influence(model)
-    Y = zeros(model.nDOFs, 3)
-    Y[fr, :] = F \ B[fr, :]
+    Y = _expand(red, F \ _reduce(red, B), model.nDOFs)       # y = T M_r⁻¹ Tᵀ B
+    Bres = red.G === nothing ? nothing : B .- M * Y        # B − M y: zero on the reduced DOFs
     Γ = transpose(r.mode_shapes[:, modes]) * B
     nm, ns = length(modes), length(seeds)
     dΓ = zeros(nm, 3, ns); dtot = zeros(3, ns)
@@ -389,8 +424,10 @@ function modal_participation_tangent(model::Model, r::ModalResult,
                 @views dtot[c, j] -= dot(Y[gid, c], dM, Y[gid, c])
             end
         end
+        moves = _link_moves(model, red.G, s)
         for c in 1:3
             dtot[c, j] += 2 * dot(view(Y, :, c), view(dMR, :, c))
+            isempty(moves) || (dtot[c, j] += 2 * _link_dot(model, moves, Y, c, d -> Bres[d, c]))
             for (a, i) in enumerate(modes)
                 dΓ[a, c, j] = dot(view(dΦ, :, a, j), view(B, :, c)) + dot(view(r.mode_shapes, :, i), view(dMR, :, c))
             end
@@ -522,7 +559,6 @@ end
 """Buckling and P-Δ derivatives: frame `Element`s only (the shell geometric stiffness has
 no generic kernel)."""
 function _check_frames_only(model::Model, who::String)
-    _refuse_linked(model, who)
     isempty(model.shell_elements) || throw(ArgumentError(
         "$who: the model has shell elements. The shell geometric stiffness (from membrane " *
         "resultants, ShellInternalForces) has no generic kernel, so its derivative is not " *
@@ -598,6 +634,11 @@ K(λ)φ = (K + Σ_e ΔK_e(λN⁰_e))φ = 0 as `solve_buckling!` solves it (propo
 - a member root of element e (`r.members[i] = e`): from its scalar condition h(λN⁰_e) = 0
   ([`_member_root_term`](@ref)), `dλ/dp = (dN_c/dp − λ dN⁰_e/dp)/N⁰_e`, dN_c/dp = −∂_p h/∂_N h.
 
+With rigid links (proposal 0061 §4.2) K(λ) is reduced by T, φ = Tφ_r and φᵀK′φ = φ_rᵀK′_rφ_r;
+a node seed that moves a link's slave relative to its master adds `2δᵀK(λ)φ` to a nodal
+root's numerator, `δ = dT φ_r` (`K(λ)φ` the mode's link force at the tied slave DOFs), and
+du/dp of the first-order state comes through the linked adjoint (`displacement_adjoint`).
+
 dN⁰_e/dp = ∂N⁰_e/∂p|_u + (∂N⁰_e/∂u)·du/dp. The first is one dual evaluation per element the
 seed touches (dual L, R, section and Q_e, `_buckling_dKg_terms!`); the second is contracted,
 per mode, to one adjoint solve `K η = g` on `f`, g = Σ_e w_e (∂N⁰_e/∂u_e)ᵀ (w_e = λφ_eᵀ(∂ΔK_e/∂N)φ_e
@@ -627,7 +668,7 @@ function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, 
         _check_simple(λ, Int(i), r.n_modes, false, who, "buckling mode")
     end
     prob = _BucklingProblem(model)                          # solve_buckling!'s K(λ)
-    fr = model.freeDOFs
+    fr = prob.dofs                                          # the reduced DOFs (0061 §3.1)
     Φ = r.mode_shapes
     els = model.frame_elements
     nm = length(modes)
@@ -636,6 +677,7 @@ function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, 
     hN = zeros(nm)
     g = zeros(model.nDOFs, nm)       # Σ_e w_e (∂N⁰_e/∂u_e)ᵀ: dλ/du⁰
     Kh, ws = Matrix{Float64}(undef, 12, 12), _kg_scratch()
+    RΦ = prob.G === nothing ? nothing : zeros(model.nDOFs, nm)   # K(λ)φ: the link forces (0061 §4.2)
     for (a, i) in enumerate(modes)
         e = r.members[i]
         if e != 0                                           # member root (0062 §4.2)
@@ -650,6 +692,7 @@ function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, 
         _check_eigenpair(Kλ, Kp, opnorm(Kλ, 1), opnorm(Kp, 1), 0.0, Φ[fr, i], who, "buckling mode", Int(i))
         den[a] = dot(view(Φ, fr, i), Kp, view(Φ, fr, i))
         den[a] != 0 || throw(ArgumentError("$who: buckling mode $i has φᵀK′(λ)φ = 0."))
+        RΦ === nothing || (RΦ[prob.free, a] = _buckling_K_free(prob, λ[i]) * Φ[prob.free, i])
         for (k, el) in enumerate(els)
             _nodal_root_du!(view(g, :, a), el, λ[i], prob.N0[k], view(Φ, :, i), den[a], Kh, ws)
         end
@@ -678,7 +721,9 @@ function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, 
             el isa Element || continue
             _buckling_dKg_terms!(num, el, idx, buf, u, get(dQ, el, nothing), Φ, λ, nmodes)
         end
+        moves = _link_moves(model, prob.G, s)
         for (b, a) in enumerate(nodal)
+            isempty(moves) || (num[b] += 2 * _link_dot(model, moves, Φ, modes[a], d -> RΦ[d, a]))
             out[a, j] -= num[b] / den[a]
         end
         for (a, i) in enumerate(modes)                        # member roots, at fixed u

@@ -86,8 +86,9 @@ refactor!(f::StiffnessFactor, model; geometric_stiffness = nothing) -> f
 ```
 
 `factor_stiffness` throws `ArgumentError` on an unprocessed model (no silent
-`process!`; S6). It is today's rigid-link reduction generalised (`rigidlink.jl:316-350`,
-including the check that `K_G` has no terms on a tied slave, `:338-348`):
+`process!`; S6). It is today's rigid-link reduction generalised (`rigidlink.jl:316-350`;
+the check that `K_G` has no terms on a tied slave, `:338-348`, went with proposal 0061 §3.2:
+`TᵀK_G T` maps those terms onto the masters exactly under the linear constraint):
 `K = (Gᵀ (S [− S_shell] [+ K_G]) G)[dofs, dofs]`, with `G` skipped when nothing is tied.
 The internal `_factor_stiffness(…; hold)` gives the condensation's `K_II` (same DOFs and
 order as `ipos`, `rigidlink.jl:530-531`); only `build_condensation` calls it, and the
@@ -430,7 +431,11 @@ core per check (0008 D68). `moments!`/`shears!` (`envelopes.jl:106-127`) stay.
 
 Links enter only through `G` held in the factor: K is `(Gᵀ S G)[dofs, dofs]`, F is
 `(Gᵀ f)[dofs]`, slave displacements are `G·u`, R rows are composed with `G[:, dofs]`,
-reactions use `Gᵀ` (as `reactions!` after A-40). No separate rigid-link solve. The `K_G` and frame-only
+reactions use `Gᵀ` (as `reactions!` after A-40). No separate rigid-link solve. Modal,
+buckling and P-Δ read the same `G` (proposal 0061 §3.1, piece 5): `(TᵀST, TᵀMT)`,
+`(TᵀST, TᵀK_G T)` and the exact `T_fᵀK(λ)T_f`, `Tᵀ(S + K_G)T` per P-Δ iteration, with
+`φ = Tφ_r`, `u = T u_r`; their omission of the link's own second-order term
+`½(f rᵀ + r fᵀ) − (f·r)I` is measured in the 0061 merge C report (Q2). The `K_G` and frame-only
 variants are inputs to `factor_stiffness`, so `RigidLinkFactorCache` becomes "the caller
 holds one `StiffnessFactor` per variant". The condensation keeps its Schur algorithm and
 takes `K_II` from `_factor_stiffness(…; hold = masters)`; `RigidLinkCondensationCache`

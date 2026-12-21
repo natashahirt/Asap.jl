@@ -128,6 +128,11 @@ Throws `ArgumentError` when an element's stored geometry differs from its nodes 
 moved without `update!`/`process!`; register A-38): `S` and the mass would describe the
 old geometry.
 
+With rigid links in `model.links` (proposal 0061 §3.1) the pencil is the reduced
+`(TᵀST, TᵀMT)` on the free DOFs that are not tied slaves (`_eigen_reduction`) and each mode
+is `φ = Tφ_r`, so a slave moves with its master; `φᵀMφ = φ_rᵀ(TᵀMT)φ_r`. `n_modes` is then
+bounded by the number of those DOFs.
+
 # Example
 ```julia
 process!(model)
@@ -141,9 +146,9 @@ function modal_analysis(model::Model; n_modes::Int = 6,
         error("Model must be processed before modal analysis. Call process!(model) first.")
     end
     _check_synced(model._log, _VALUES, "modal_analysis")   # S and the mass hold the inputs (0060)
-    _refuse_linked(model, "modal_analysis")
+    red = _eigen_reduction(model)                            # through the links (0061 §3.1)
     
-    n_free = length(model.freeDOFs)
+    n_free = length(red.dofs)
     
     if n_free == 0
         error("No free DOFs in model - cannot perform modal analysis")
@@ -151,17 +156,14 @@ function modal_analysis(model::Model; n_modes::Int = 6,
     
     # F-2: never return fewer modes than asked.
     1 <= n_modes <= n_free || throw(ArgumentError(
-        "modal_analysis: n_modes = $n_modes, but the model has $n_free free DOFs; ask for " *
+        "modal_analysis: n_modes = $n_modes, but the model has $n_free free DOFs (not tied by a link); ask for " *
         "1 to $n_free modes."))
     
-    # Extract reduced stiffness matrix (free DOFs only)
-    K_full = Matrix(model.S)
-    K_ff = K_full[model.freeDOFs, model.freeDOFs]
-    
-    # Assemble and reduce mass matrix
+    # Reduced stiffness and mass (free DOFs, through the links)
+    K_ff = Matrix(_reduce_pencil(red, model.S))
     M_full = zeros(model.nDOFs, model.nDOFs)
     assemble_mass_matrix!(M_full, model; type=mass_type)
-    M_ff = M_full[model.freeDOFs, model.freeDOFs]
+    M_ff = _reduce_pencil(red, M_full)
     
     # Solve generalized eigenvalue problem: K*φ = ω²*M*φ
     # Make matrices symmetric (numerical symmetry)
@@ -188,9 +190,7 @@ function modal_analysis(model::Model; n_modes::Int = 6,
     periods = 1.0 ./ frequencies           # Periods [s]
     
     # Extract mode shapes and expand to full DOF vector
-    mode_shapes_reduced = eigvecs[:, mode_idx]
-    mode_shapes_full = zeros(model.nDOFs, n_modes)
-    mode_shapes_full[model.freeDOFs, :] = mode_shapes_reduced
+    mode_shapes_full = _expand(red, eigvecs[:, mode_idx], model.nDOFs)   # φ = T φ_r
     
     # Normalize mode shapes (mass normalization: φᵀMφ = 1)
     for i in 1:n_modes
@@ -245,7 +245,8 @@ translation along global X, Y and Z: `gamma[i, c] = Γᵢ = φᵢᵀ M r_c`, `ma
 (kg; φ mass-normalised, as `modal_analysis` returns it), and `total[c]`, the sum of
 `mass[:, c]` over every mode of the model, computed directly as
 `(M_f· r_c)ᵀ M_ff⁻¹ (M_f· r_c)` (the 90 % participation of ASCE 7-22 §12.9.1 is measured
-against it). `M` is the mass of `r.mass_type`; `r_c` is 1 at the c-th translational DOF
+against it). With rigid links (proposal 0061 §3.1) `M_ff` is the reduced `TᵀMT` and
+`M_f· r_c` is `Tᵀ M r_c` on the DOFs `modal_analysis` solved on. `M` is the mass of `r.mass_type`; `r_c` is 1 at the c-th translational DOF
 of every node, restrained ones included (the exact rigid-body ground translation), so
 `Γ = φ_fᵀ (M_ff r_f + M_fr r_r)` counts the mass coupled to the supports.
 
@@ -265,10 +266,11 @@ Throws `ArgumentError` when the shapes are not mass-orthonormal or not eigenpair
 model as it is now (a result from another model state), or `M_ff` is not positive definite.
 """
 function modal_participation(model::Model, r::ModalResult)
-    M, B, F = _participation_state(model, r, "modal_participation")
-    fr = model.freeDOFs
+    M, B, F, red = _participation_state(model, r, "modal_participation")
+    fr = model.freeDOFs                             # φ is zero on the supports
     Γ = transpose(r.mode_shapes[fr, :]) * B[fr, :]
-    total = vec(sum(B[fr, :] .* (F \ B[fr, :]); dims = 1))
+    Br = _reduce(red, B)
+    total = vec(sum(Br .* (F \ Br); dims = 1))
     return (; gamma = Γ, mass = Γ .^ 2, total = total)
 end
 
@@ -281,24 +283,23 @@ function _ground_influence(model::Model)
     return Rg
 end
 
-"""Checks of a participation call; returns the mass, `B = M·r` (nDOFs × 3) and the
-Cholesky factor of `M_ff`."""
+"""Checks of a participation call; returns the mass, `B = M·r` (nDOFs × 3), the
+Cholesky factor of the reduced `M_ff` and the reduction (`_eigen_reduction`)."""
 function _participation_state(model::Model, r::ModalResult, who::String)
     model.processed || throw(ArgumentError("$who: process! the model and run modal_analysis first."))
     _check_synced(model._log, _VALUES, who)   # the mass holds the inputs (0060 §2.7)
-    _refuse_linked(model, who)
     size(r.mode_shapes) == (model.nDOFs, r.n_modes) || throw(DimensionMismatch(
         "$who: the result's mode shapes are $(size(r.mode_shapes)); the model has $(model.nDOFs) DOFs."))
     M = assemble_mass_matrix(model; type = r.mass_type)
     _check_m_orthonormal(r.mode_shapes, M, 1:r.n_modes, who)
-    fr = model.freeDOFs
-    Kf = model.S[fr, fr]; Mf = M[fr, fr]           # a stiffness edit leaves M unchanged (0060 critic)
+    red = _eigen_reduction(model)                   # through the links (0061 §3.1)
+    Kf = _reduce_pencil(red, model.S); Mf = _reduce_pencil(red, M)   # a stiffness edit leaves M unchanged (0060 critic)
     nK = opnorm(Kf, 1); nM = opnorm(Mf, 1)
     for i in 1:r.n_modes
-        _check_eigenpair(Kf, Mf, nK, nM, r.omegas[i]^2, r.mode_shapes[fr, i], who, "mode", i)
+        _check_eigenpair(Kf, Mf, nK, nM, r.omegas[i]^2, r.mode_shapes[red.dofs, i], who, "mode", i)
     end
-    F = cholesky(Symmetric(Matrix(M[fr, fr])); check = false)
+    F = cholesky(Symmetric(Matrix(Mf)); check = false)
     issuccess(F) || throw(ArgumentError(
         "$who: the free-DOF mass M_ff is not positive definite (a DOF without mass)."))
-    return M, M * _ground_influence(model), F
+    return M, M * _ground_influence(model), F, red
 end

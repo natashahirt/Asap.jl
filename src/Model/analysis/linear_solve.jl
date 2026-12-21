@@ -637,16 +637,7 @@ empty `hold`, `K` is the whole retained block that `build_condensation` splits.
     if geometric_stiffness !== nothing
         size(geometric_stiffness) == size(S) || throw(DimensionMismatch(
             "geometric_stiffness is $(size(geometric_stiffness)); the model has $(size(S))."))
-        Kg = sparse(geometric_stiffness)
-        depset = Set(dependent)
-        rows = rowvals(Kg)
-        vals = nonzeros(Kg)
-        for k in eachindex(rows)
-            (vals[k] != 0 && rows[k] in depset) && throw(ArgumentError(
-                "geometric_stiffness has terms on tied slave DOF $(rows[k]). " *
-                "Put story terms on the master."))
-        end
-        S = S + Kg
+        S = S + sparse(geometric_stiffness)    # reduced with S below: TᵀK_G T (0061 §3.2)
     end
     if G === nothing
         # Nothing tied or held: `model.freeDOFs` itself (`_factor_stiffness` copies it).

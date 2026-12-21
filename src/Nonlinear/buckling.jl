@@ -35,15 +35,26 @@ using SparseArrays: nnz
 
 The first-order (linear) state that `solve_buckling!` and `solve_pdelta!` start from, on
 the pure path (docs/solve_plan.md §5.2; register A-14): factor S on the free DOFs
-(`factor_stiffness`, no links, shells kept), solve U = S⁻¹(P − Pf) by `solve(f, F)`, and
+(`factor_stiffness`, shells kept), solve U = S⁻¹(P − Pf) by `solve(f, F)`, and
 write `model.u` (m, rad), `model.compliance` and the post-processed element forces and
 reactions, the operations of the writer's `solve!` in its order without the writer's
-factor slot (`model._factor` is not filled). Processes the model first if needed.
+factor slot (`model._factor` is not filled). Through the model's rigid links (proposal
+0061 §3.1) the load is `(Gᵀ(P − Pf))[dofs]` and `u = G u_r`. Processes the model first if
+needed.
 """
 function _first_order_state!(model::Model)
     model.processed || process!(model)
-    _refuse_linked(model, "solve_buckling!/critical_load_factor/solve_pdelta!")
     f = factor_stiffness(model)
+    if f.G !== nothing
+        _check_synced(model._log, _LOADS, "solve")
+        F = (transpose(f.G) * (model.P .- model.Pf))[f.dofs]
+        U = solve(f, F)
+        model.compliance = dot(U, F)
+        model.u = vec(_expand(f, reshape(U, :, 1), model.nDOFs))
+        _mark_u_solved!(model)
+        post_process!(model)
+        return nothing
+    end
     idx = model.freeDOFs
     F = _free_load(model, idx)
     U = solve(f, F)
@@ -62,7 +73,8 @@ end
 """
 Internal helper: solve the buckling eigenvalue problem of `model.S` and `Kg` on the free
 DOFs for up to `n_requested` modes (the linear pencil: exact when K is linear in λ, the
-starting estimates of the exact frame solve otherwise). Returns a `BucklingResult`.
+starting estimates of the exact frame solve otherwise), through the model's rigid links
+(`TᵀST`, `TᵀKgT`, `φ = Tφ_r`; proposal 0061 §3.1). Returns a `BucklingResult`.
 """
 function _solve_buckling_eigen(model::Model, Kg::AbstractMatrix{Float64}, n_requested::Int)
     eigvals, eigvecs = _buckling_pencil(model, Kg, n_requested)
@@ -71,8 +83,7 @@ function _solve_buckling_eigen(model::Model, Kg::AbstractMatrix{Float64}, n_requ
         return BucklingResult(Float64[], zeros(model.nDOFs, 0), 0, Int[])
     end
     n = length(eigvals)
-    mode_shapes_full = zeros(model.nDOFs, n)
-    mode_shapes_full[model.freeDOFs, :] = eigvecs
+    mode_shapes_full = _expand(_eigen_reduction(model), eigvecs, model.nDOFs)
     _normalize_modes!(mode_shapes_full)
     return BucklingResult(eigvals, mode_shapes_full, n, zeros(Int, n))
 end
@@ -93,16 +104,18 @@ end
     _buckling_pencil(model, Kg, n) -> (λ, Φ_free)
 
 The up to `n` smallest positive load factors of the pencil `(S + λ Kg)φ = 0` on the free DOFs
-and their eigenvectors (free DOFs, columns), sorted.
+and their eigenvectors (free DOFs, columns), sorted. Through the model's rigid links the
+pencil is `(TᵀST, TᵀKgT)` on the DOFs no link ties (`_eigen_reduction`, 0061 §3.1) and the
+vectors are on those DOFs.
 """
 function _buckling_pencil(model::Model, Kg::AbstractMatrix{Float64}, n_requested::Int)
     _check_synced(model._log, _VALUES, "solve_buckling!")   # S and K_G hold the inputs (0060)
-    free_dofs = model.freeDOFs
-    n_free = length(free_dofs)
+    red = _eigen_reduction(model)
+    n_free = length(red.dofs)
     n_free == 0 && error("No free DOFs - cannot perform buckling analysis")
     n_requested = min(n_requested, n_free)
-    K_ff = Matrix(model.S[free_dofs, free_dofs])
-    Kg_ff = Matrix(Kg[free_dofs, free_dofs])
+    K_ff = Matrix(_reduce_pencil(red, model.S))
+    Kg_ff = Matrix(_reduce_pencil(red, Kg))
     
     # Make symmetric (handle numerical asymmetry)
     K_sym = Symmetric(0.5 * (K_ff + K_ff'))
@@ -230,7 +243,6 @@ Ncr_computed = result.load_factors[1] * 1.0
 function solve_buckling!(model::Model, σ_uniform::Vector{Float64}; n::Int = 6)
     model.processed || process!(model)
     _check_synced(model._log, _VALUES, "solve_buckling!")   # S and K_G hold the inputs (0060)
-    _refuse_linked(model, "solve_buckling!")
     return _solve_buckling_eigen(model, assemble_geometric_stiffness(model, σ_uniform), n)
 end
 
@@ -248,12 +260,19 @@ The reference state of the exact buckling solve (0062 §4.1): the model after it
 first-order state, each frame element's axial force `N0` (the most compressive end,
 [`_element_axial_force`](@ref)), the free DOFs, `S` and the shells' K_G on the free DOFs (`Kgs`, linear in λ), and
 `λmax = min S_e/|N⁰_e|` over the compressed shear-flexible planes (Inf without one; no
-count exists at or past it, §4.2 item 3).
+count exists at or past it, §4.2 item 3). With rigid links (proposal 0061 §3.1) K(λ) is
+reduced to `T_fᵀ K(λ) T_f`, `T_f = G[free, dofs]` (`T`; `nothing` without links), on the
+DOFs no link ties (`dofs`; the free DOFs without links), and the count, the factors and the
+modes are on those: `J₀` counts each member clamped at its nodes, which the constraint keeps
+(Wittrick & Williams 1971 p. 273: the count holds for the reduced stiffness).
 """
 struct _BucklingProblem{M<:Model}
     model::M
     N0::Vector{Float64}
     free::Vector{Int}
+    dofs::Vector{Int}
+    G::Union{Nothing, SparseMatrixCSC{Float64, Int}}
+    T::Union{Nothing, SparseMatrixCSC{Float64, Int}}
     S::SparseMatrixCSC{Float64, Int}
     Kgs::SparseMatrixCSC{Float64, Int}
     λmax::Float64
@@ -282,10 +301,19 @@ function _BucklingProblem(model::Model)
         λmax = min(λmax, _engesser_limit(el, N0[e])::Float64)
     end
     S = model.S[free, free]
-    _factor_spd(Symmetric(S), model, free, false)  # J(0) = 0: K(0) = S positive definite, else localised
+    red = _eigen_reduction(model)
+    T = red.G === nothing ? nothing : red.G[free, red.dofs]
+    # J(0) = 0: K(0) = S positive definite, else localised
+    _factor_spd(Symmetric(T === nothing ? S : _link_reduce(T, S)), model, red.dofs, false)
     colptr, rowval, Snz, Kgnz, slot = _buckling_pattern(model, free, S, Kgs)
-    return _BucklingProblem(model, N0, free, S, Kgs, λmax, colptr, rowval, Snz, Kgnz, slot)
+    return _BucklingProblem(model, N0, free, red.dofs, red.G, T, S, Kgs, λmax, colptr, rowval, Snz, Kgnz, slot)
 end
+
+"""`T_fᵀ A T_f` (0061 §3.1): `A` on the free DOFs reduced by the links' map."""
+_link_reduce(T::SparseMatrixCSC{Float64, Int}, A::SparseMatrixCSC{Float64, Int}) = transpose(T) * A * T
+
+"""The number of unknowns of the buckling problem: the DOFs no link ties."""
+_nred(prob::_BucklingProblem) = length(prob.dofs)
 
 """K(λ)'s pattern on the free DOFs and the slots of `_BucklingProblem` (see its fields)."""
 function _buckling_pattern(model::Model, free::Vector{Int}, S::SparseMatrixCSC{Float64, Int},
@@ -344,9 +372,16 @@ end
     _buckling_K(prob, λ; deriv = false) -> SparseMatrixCSC
 
 K(λ) = S + Σ_e ΔK_e(λN⁰_e) + λ K_G,shell on the free DOFs; with `deriv`, K′(λ) =
-Σ_e (∂ΔK_e/∂N)(λN⁰_e) N⁰_e + K_G,shell (0062 §4.3).
+Σ_e (∂ΔK_e/∂N)(λN⁰_e) N⁰_e + K_G,shell (0062 §4.3). Reduced by the links, `T_fᵀ K T_f`
+(0061 §3.1), when the model has any.
 """
 function _buckling_K(prob::_BucklingProblem, λ::Float64; deriv::Bool = false)
+    K = _buckling_K_free(prob, λ; deriv = deriv)
+    return prob.T === nothing ? K : _link_reduce(prob.T, K)
+end
+
+"""K(λ) (or K′(λ)) on the free DOFs before the links' reduction (`_buckling_K`)."""
+function _buckling_K_free(prob::_BucklingProblem, λ::Float64; deriv::Bool = false)
     nz = zeros(length(prob.Snz))                     # Σ_e ΔK_e, in element order, on the pattern
     buf = Matrix{Float64}(undef, 12, 12)
     ws = _kg_scratch()
@@ -461,7 +496,9 @@ there can hold (two planes of one member give two). A jump of J₀ whose clamped
 forces on free DOFs is a pole of K(λ) (s{K} falls by one, J does not move; Wittrick &
 Williams 1971 p. 273), not a root: it is told apart by the free-DOF block of ΔK_e(λN⁰), which
 grows as 1/d at a distance d below a pole and stays bounded otherwise, read at d = 1e-5 and
-1e-7 of λ (a ratio near 100 against near 1; ENGINEERING JUDGMENT, cut at 10)."""
+1e-7 of λ (a ratio near 100 against near 1; ENGINEERING JUDGMENT, cut at 10). With rigid
+links the block is the reduced one, `T_eᵀ ΔK_e T_e` (`T_e` the element's rows of `T_f`;
+0061 §3.1): a clamped mode whose end forces the links carry to a support is no pole."""
 function _J0_movers(prob::_BucklingProblem, a::Float64, b::Float64)
     out = Int[]
     buf = Matrix{Float64}(undef, 12, 12); ws = _kg_scratch()
@@ -469,14 +506,30 @@ function _J0_movers(prob::_BucklingProblem, a::Float64, b::Float64)
         N0 = prob.N0[e]
         d = _element_J0(el, b * N0) - _element_J0(el, a * N0)
         d > 0 || continue
+        Te = prob.T === nothing ? nothing : _element_T(prob, el)
         free_norm(λ) = (_frame_Kg_global!(buf, el, λ * N0, ws);
-                        sqrt(sum(abs2(buf[k]) for k in 1:144 if prob.slot[k, e] != 0; init = 0.0)))
+                        Te === nothing ?
+                            sqrt(sum(abs2(buf[k]) for k in 1:144 if prob.slot[k, e] != 0; init = 0.0)) :
+                            norm(transpose(Te) * buf * Te))
         free_norm(a * (1 - 1e-7)) > 10 * free_norm(a * (1 - 1e-5)) && continue
         for _ in 1:d
             push!(out, el.elementID)
         end
     end
     return out
+end
+
+"""`T_e`, 12 × k: the rows of `T_f` at frame element `el`'s DOFs (zero on a restrained DOF),
+on the k reduced DOFs they touch (0061 §3.1)."""
+function _element_T(prob::_BucklingProblem, el)
+    fpos = zeros(Int, prob.model.nDOFs)
+    fpos[prob.free] = 1:length(prob.free)
+    rows = [fpos[g] for g in el.globalID]
+    Tr = prob.T[[p for p in rows if p > 0], :]
+    cols = unique!(sort!(rowvals(sparse(transpose(Tr)))))
+    Te = zeros(12, length(cols))
+    Te[rows .> 0, :] = Matrix(Tr[:, cols])
+    return Te
 end
 
 """The roots found so far, and what the search needs: `n` wanted, the pencil's estimates and
@@ -528,7 +581,7 @@ function _newton_root!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb:
     τ = _BUCKLING_TAU
     k = Ja + 1
     x = k <= length(st.λhat) && a < st.λhat[k] < b ? st.λhat[k] : (a + b) / 2
-    v = k <= size(st.Vhat, 2) ? st.Vhat[:, k] : ones(length(st.prob.free))
+    v = k <= size(st.Vhat, 2) ? st.Vhat[:, k] : ones(_nred(st.prob))
     v ./= norm(v)
     xbest = NaN
     closed = false
@@ -580,7 +633,7 @@ function _record_root!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb:
     mult = Jb - Ja
     movers = _J0_movers(st.prob, a, b)
     nm = min(mult, length(movers))
-    nfree = length(st.prob.free)
+    nfree = _nred(st.prob)
     for i in 1:nm
         _found(st) >= st.n && return nothing
         push!(st.λ, λ); push!(st.modes, zeros(nfree)); push!(st.members, movers[i])
@@ -676,10 +729,7 @@ function _exact_buckling(model::Model, n::Int)
         return BucklingResult(Float64[], zeros(model.nDOFs, 0), 0, Int[])
     end
     k = _found(st)
-    Φ = zeros(model.nDOFs, k)
-    for i in 1:k
-        Φ[prob.free, i] = st.modes[i]
-    end
+    Φ = _expand(prob, reduce(hcat, st.modes), model.nDOFs)       # φ = Tφ_r (0061 §3.1)
     return BucklingResult(st.λ, _normalize_modes!(Φ), k, st.members)
 end
 
@@ -714,7 +764,7 @@ function _exact_first_root(model::Model)
     F0 = F                                       # the pattern's ordering and analysis, reused
     # pencil Rayleigh quotients from a few power steps on S⁻¹(−K′(0)): an upper bound (A.7)
     Kp0 = _buckling_K(prob, 0.0; deriv = true)
-    v = ones(length(prob.free))
+    v = ones(_nred(prob))
     λhat = Float64[]
     for _ in 1:8
         w = F \ (-(Kp0 * v))

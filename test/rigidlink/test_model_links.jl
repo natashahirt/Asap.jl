@@ -191,17 +191,19 @@ _same_T(a, b) = (a === nothing && b === nothing) ||
         @test maximum(abs, r0[base.globalID] .- base.reaction) > 1.0
     end
 
-    @testset "analyses that do not read links yet refuse a linked model (until piece 5)" begin
+    # 0061 piece 5 (A-729): the interim refusal is gone; modal, buckling and P-Δ run through T
+    # (their exactness against the Lagrange oracle: test_link_eigen.jl, test_link_stability.jl).
+    @testset "modal, buckling and P-Δ read the links (piece 5)" begin
         m = _ml_model()
         for (name, use) in ["modal_analysis"       => () -> modal_analysis(m; n_modes = 2),
                             "solve_buckling!"      => () -> solve_buckling!(m; n = 2),
-                            "solve_buckling!(σ)"   => () -> solve_buckling!(m, [-1.0, 0.0, 0.0]; n = 2),
                             "critical_load_factor" => () -> critical_load_factor(m),
                             "is_stable"            => () -> is_stable(m),
                             "solve_pdelta!"        => () -> solve_pdelta!(m)]
             @testset "$name" begin
-                err = try use(); nothing catch e; e end
-                @test err isa ArgumentError && occursin("0061 piece 5", err.msg)
+                @test (use(); true)
+                # the state written is the linked one: tied slaves follow their master
+                name == "modal_analysis" || @test m.u[m._T.dependent] ≈ (m._T.G * m.u)[m._T.dependent]
             end
         end
         # links that tie nothing are no links: the analysis runs

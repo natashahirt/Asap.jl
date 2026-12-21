@@ -162,20 +162,21 @@ end
     "RigidLink $k (id :$(links[k].id)): $what."))
 
 """
-    _refuse_linked(model, who)
+    _eigen_reduction(model) -> (G, dofs)
 
-Interim guard (proposal 0061, merge A): modal, buckling and P-Δ analyses and their
-tangents do not read the model's links until 0061 piece 5 (merge C). A model whose links
-tie a DOF is refused, never analysed as the unlinked structure (audit S-2: silently
-another structure).
+The reduction the eigen analyses solve on (proposal 0061 §3.1): `dofs`, the free DOFs that
+are not tied slaves, and `G`, the model's link map (`nothing` without links), so a reduced
+matrix is `(Gᵀ A G)[dofs, dofs]` (`_reduce_pencil`) and a reduced vector `x_r` expands to
+`G x` with `x[dofs] = x_r` (`_expand`). Exact: the columns of `T = G[:, dofs]` span the null
+space of the link constraints (§3.2), and `φᵀMφ = φ_rᵀM_rφ_r`.
 """
-@inline function _refuse_linked(model::Model, who::String)
-    model._T === nothing || throw(ArgumentError("$who: the model has rigid links that " *
-        "tie DOFs (model.links, $(length(model._T.dependent)) tied slave DOFs); this " *
-        "analysis does not read them yet (proposal 0061 piece 5) and would analyse the " *
-        "unlinked structure. Run it on a model without links."))
-    return nothing
-end
+_eigen_reduction(model::Model) = model._T === nothing ? (G = nothing, dofs = model.freeDOFs) :
+    (G = model._T.G, dofs = setdiff(model.freeDOFs, model._T.dependent))
+
+"""`(Gᵀ A G)[dofs, dofs]` of a reduction `red` (`_eigen_reduction`, or a factor); `A[dofs, dofs]`
+without links."""
+_reduce_pencil(red, A::AbstractMatrix) = red.G === nothing ? A[red.dofs, red.dofs] :
+    (transpose(red.G) * A * red.G)[red.dofs, red.dofs]
 
 """Degrees of freedom that belong to a shell node and to no frame element."""
 _shell_only_dofs(model::Model) = _shell_only_dofs(model.frame_elements, model.shell_elements)

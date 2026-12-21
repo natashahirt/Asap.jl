@@ -28,6 +28,14 @@ DOFs, once per call, with one multi-right-hand-side solve. The right-hand side i
 the first part from `_foreach_rhs` (dF/dp with the first-order Pf), the second one dual
 evaluation per element whose L, R, K_e or Q_e the seed moves, at fixed u (N_e dual, so the
 change of N with p is in both terms; `_exact_q_shift_global`).
+
+Through the model's rigid links (proposal 0061 §4.1, §4.2): `J_r = (GᵀJG)[d, d]`,
+`J_r du_r = Tᵀ(−∂r/∂p) − dTᵀr − TᵀJδ`, `du = T du_r + δ` (`δ = dT u_r`, nonzero for a node seed
+that moves a link's slave relative to its master; `r` the full residual, the link forces at
+the tied slave rows), and the converged test reads `‖(Gᵀr)[d]‖` (the full residual is the
+link forces there, not small). The adjoint: `J_rᵀλ_r = (Gᵀg)[d]`, `λ = Tλ_r`, and
+`dJ/dp = λᵀ(−∂r/∂p) − c_λᵀδ − rᵀ dT λ_r`, `c_λ = Jᵀλ − g`. A reaction row is
+`(Gᵀr)[d]` (`reactions!`), whose derivative adds `(dGᵀr)[d]`.
 =#
 
 using LinearAlgebra: dot, norm, lu
@@ -50,8 +58,8 @@ const _PDELTA_RESIDUAL_RTOL = 1e-8
 On the free DOFs: the exact Jacobian J of the P-Δ residual at u (see the file header),
 the residual r = (S + Kg(N(u)))u − F and the load F = P − Pf(N(u)) (the member loads'
 fixed-end forces at each element's N, 0062 §2.6); `Jn` the same Jacobian over all DOFs (its
-restrained rows are the reactions' ∂/∂u). N is computed from u, not read from the stored
-forces.
+restrained rows are the reactions' ∂/∂u), and the residual and load over all DOFs (`rn`,
+`Fn`). N is computed from u, not read from the stored forces.
 """
 function _pdelta_jacobian(model::Model, u::Vector{Float64})
     n = model.nDOFs
@@ -65,8 +73,9 @@ function _pdelta_jacobian(model::Model, u::Vector{Float64})
     end
     fr = model.freeDOFs
     Jn = model.S + sparse(rows, cols, vals, n, n)
-    F = model.P[fr] .- model.Pf[fr] .- dPf[fr]
-    return Jn[fr, fr], res[fr] .- F, F, Jn
+    Fn = model.P .- model.Pf .- dPf
+    F = Fn[fr]
+    return Jn[fr, fr], res[fr] .- F, F, Jn, res .- Fn, Fn
 end
 
 """One frame element's part of `_pdelta_jacobian` (function barrier): its block
@@ -143,10 +152,55 @@ function pdelta_tangent(model::Model, u::Vector{Float64}, seeds::AbstractVector{
     for (j, s) in enumerate(seeds)
         _pdelta_rhs!(view(rhs, :, j), model, st, s, u)
     end
-    fr = model.freeDOFs
+    return _pdelta_du(model, J, st, rhs, seeds, u)
+end
+
+"""du/dp of every seed from the right sides `rhs` (−∂r/∂p, all DOFs) on the LU of `J`:
+on the free DOFs without links; through T with them (0061 §4.2, see the file header)."""
+function _pdelta_du(model::Model, J, st, rhs::Matrix{Float64}, seeds, u::Vector{Float64})
+    red = st.red
     du = zeros(model.nDOFs, length(seeds))
-    du[fr, :] = lu(J) \ rhs[fr, :]
-    return du
+    if red.G === nothing
+        fr = model.freeDOFs
+        du[fr, :] = lu(J) \ rhs[fr, :]
+        return du
+    end
+    δ = zeros(model.nDOFs, length(seeds))
+    γ = zeros(model.nDOFs, length(seeds))                 # dTᵀ r at the masters' rotations
+    U = reshape(u, :, 1)
+    for (j, s) in enumerate(seeds)
+        moves = _link_moves(model, red.G, s)
+        isempty(moves) && continue
+        _link_delta!(view(δ, :, j:j), model, moves, U)
+        _link_dGt!(view(γ, :, j:j), model, moves, (d, _) -> st.r[d], 1.0)
+    end
+    P = _reduce(red, rhs .- st.Jn * δ) .- γ[red.dofs, :]
+    return _expand(red, lu(J) \ P, model.nDOFs) .+ δ
+end
+
+"""`λ` of an adjoint (all DOFs) from `g` (∂J/∂u, all DOFs): `Jᵀλ = g` on the free DOFs, or
+`J_rᵀλ_r = (Gᵀg)[d]`, `λ = Tλ_r` through the links (0061 §4.1)."""
+function _pdelta_lambda(model::Model, J, st, g::Vector{Float64})
+    red = st.red
+    if red.G === nothing
+        fr = model.freeDOFs
+        λ = zeros(model.nDOFs)
+        λ[fr] = transpose(lu(J)) \ g[fr]
+        return λ
+    end
+    return vec(_expand(red, transpose(lu(J)) \ _reduce(red, reshape(g, :, 1)), model.nDOFs))
+end
+
+"""The dT terms of a P-Δ adjoint for seed `s` (0061 §4.2): `−c_λᵀδ − rᵀ dT x`, `δ = dT u`,
+`c_λ = Jᵀλ − h` (`cλ`, all DOFs) and `x` the vector whose master rotations dT reads (`λ`,
+less a reaction row's weights at a fixed master)."""
+function _pdelta_link_adjoint(model::Model, st, s::ParameterSeed, u::Vector{Float64},
+                              cλ::Vector{Float64}, x::Vector{Float64})
+    st.red.G === nothing && return 0.0
+    moves = _link_moves(model, st.red.G, s)
+    isempty(moves) && return 0.0
+    return -_link_dot(model, moves, reshape(u, :, 1), 1, d -> cλ[d]) -
+           _link_dot(model, moves, reshape(x, :, 1), 1, d -> st.r[d])
 end
 
 """
@@ -168,15 +222,15 @@ function pdelta_adjoint(model::Model, u::Vector{Float64}, dJdu::AbstractVector{<
     length(dJdu) == model.nDOFs || throw(DimensionMismatch(
         "pdelta_adjoint: dJdu has length $(length(dJdu)); the model has $(model.nDOFs) DOFs."))
     J, st = _pdelta_setup(model, u, seeds, "pdelta_adjoint")
-    fr = model.freeDOFs
-    λ = zeros(model.nDOFs)
-    λ[fr] = transpose(lu(J)) \ Vector{Float64}(dJdu[fr])
+    g = Vector{Float64}(dJdu)
+    λ = _pdelta_lambda(model, J, st, g)
+    cλ = st.red.G === nothing ? λ : transpose(st.Jn) * λ .- g     # read only with links
     r = zeros(model.nDOFs)
     out = zeros(length(seeds))
     for (j, s) in enumerate(seeds)
         fill!(r, 0.0)
         _pdelta_rhs!(r, model, st, s, u)
-        out[j] = dot(λ, r)
+        out[j] = dot(λ, r) + _pdelta_link_adjoint(model, st, s, u, cλ, λ)
     end
     return out
 end
@@ -193,16 +247,23 @@ function _pdelta_setup(model::Model, u::Vector{Float64}, seeds::AbstractVector{P
         "$who: u has length $(length(u)); the model has $(model.nDOFs) DOFs."))
     _check_load_types(model.loads)
     _check_synced(model._log, _LOADS, who)            # the Jacobian reads S (0060)
-    J, res, F, Jn = _pdelta_jacobian(model, u)
+    J, res, F, Jn, rn, Fn = _pdelta_jacobian(model, u)
+    red = _eigen_reduction(model)                      # the links' reduction (0061 §3.1)
+    if red.G !== nothing                               # J_r = (GᵀJG)[d, d]; ‖Tᵀr‖ (0061 §4.1)
+        J = (transpose(red.G) * Jn * red.G)[red.dofs, red.dofs]
+        res = (transpose(red.G) * rn)[red.dofs]; F = (transpose(red.G) * Fn)[red.dofs]
+    end
     ρ = norm(res) / norm(F)
     ρ <= _PDELTA_RESIDUAL_RTOL || throw(ArgumentError(
         "$who: u is not a converged P-Δ state of the model as it is now: relative " *
-        "residual ‖(S + Kg(N(u)))u − F‖/‖F‖ = $ρ > $(_PDELTA_RESIDUAL_RTOL). Rerun " *
+        "residual ‖(S + Kg(N(u)))u − F‖/‖F‖ = $ρ > $(_PDELTA_RESIDUAL_RTOL) (through the " *
+        "links' Tᵀ when the model has any). Rerun " *
         "solve_pdelta! with a smaller tol (e.g. tol = 1e-10) and pass its model.u."))
     ctx = _SensContext(model.nodes, _sens_elements(model))
     lidx = any(_may_touch_loads, seeds) ? _LoadIndex(model.loads) : nothing
     buf = _FrameKBuffers(typeof(_tangent_number(0.0, 0.0)))
-    return J, (ctx = ctx, lidx = lidx, buf = buf, eloads = get_elemental_loads(model), Jn = Jn)
+    return J, (ctx = ctx, lidx = lidx, buf = buf, eloads = get_elemental_loads(model), Jn = Jn,
+               red = red, r = rn)
 end
 
 """The P-Δ right-hand side of seed `s`, `dF/dp − (dS/dp) u − ∂_p(Kg) u − ∂_p(Pf(N) − Pf)` over all DOFs,
@@ -327,10 +388,16 @@ function pdelta_demand_tangent(model::Model, rows::AbstractVector{RecoveryRow},
     for (j, s) in enumerate(seeds)
         _pdelta_rhs!(view(rhs, :, j), model, st, s, u)
     end
-    fr = model.freeDOFs
-    du = zeros(n, ns)
-    du[fr, :] = lu(J) \ rhs[fr, :]
+    du = _pdelta_du(model, J, st, rhs, seeds, u)
     Jdu = st.Jn * du
+    G = st.red.G
+    if G !== nothing                                 # reaction rows (Gᵀr)[d] (0061 §4.2)
+        Jdu = transpose(G) * (Jdu .- rhs) .+ rhs     # Jdu[d] − rhs[d] below = (Gᵀ dr)[d]
+        for (j, s) in enumerate(seeds)               # + (dGᵀ r)[d]
+            moves = _link_moves(model, G, s)
+            isempty(moves) || _link_dGt!(view(Jdu, :, j:j), model, moves, (d, _) -> st.r[d], 1.0)
+        end
+    end
     sc = _dual_row_scratch(typeof(_tangent_number(0.0, 0.0)))
     dD = zeros(length(rows), ns)
     for (j, s) in enumerate(seeds)
@@ -410,17 +477,19 @@ function pdelta_demand_adjoint(model::Model, rows::AbstractVector{RecoveryRow},
             end
         end
     end
-    gu .+= transpose(st.Jn) * wres                   # the reaction rows' D_u
-    fr = model.freeDOFs
-    λ = zeros(n)
-    λ[fr] = transpose(lu(J)) \ gu[fr]
-    λ .-= wres                                       # the reaction rows' ∂_p: −rhs[d]
+    G = st.red.G
+    wfull = G === nothing ? wres : G * wres          # a reaction row is (Gᵀr)[d] (0061)
+    gu .+= transpose(st.Jn) * wfull                  # the reaction rows' D_u
+    λ = _pdelta_lambda(model, J, st, gu)
+    cλ = G === nothing ? λ : transpose(st.Jn) * λ .- gu   # read only with links
+    xλ = λ .- wres                                   # dT reads λ_r and, at a fixed master, dGᵀ wres
+    λ .-= wfull                                      # the reaction rows' ∂_p: −(Gᵀ rhs)[d]
     out = zeros(length(seeds))
     rr = zeros(n)
     for (j, s) in enumerate(seeds)
         fill!(rr, 0.0)
         _pdelta_rhs!(rr, model, st, s, u)
-        out[j] = dot(λ, rr)
+        out[j] = dot(λ, rr) + _pdelta_link_adjoint(model, st, s, u, cλ, xλ)
         idx = _SeedIndex(s)
         dQ = _dQ_by_element(st.lidx, s, idx)
         elems = IdDict{Element, Any}()

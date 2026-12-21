@@ -1,0 +1,225 @@
+#=
+Buckling and P-Δ through the model's rigid links (proposal 0061 §3.1, §3.2, §4.2; piece 5)
+======================================================================================
+
+The fixture (0061 §3.2): a two-storey 3-D frame, columns at x = 0 and x = 6 m fixed at their
+bases, beams framing into slave nodes 0.3 m inside the column lines (eccentric links:
+master the column node, slave the beam end; the link at the right end of the first beam
+releases θ_y, θ_z, a hinge), and a brace from a slave 0.3 m off the fixed right base (a
+link whose master is a support) to the left column at the first floor. Loads: gravity
+on the beam ends (the links carry it), lateral at the left column, a line load on the
+brace (its fixed-end forces move with N: Pf(N), 0062 §2.6). Plain SI (m, N, Pa).
+
+L1 (§3.2), against a Lagrange oracle that is independent of G's code: C written from the
+link equations directly (`_le_constraints`, link_fixtures.jl), `Z = nullspace(C[:, free])`.
+- Buckling: the first root of `ZᵀK(λ)Z`, K(λ) the exact stability-function stiffness on
+  the free DOFs before any reduction (`_buckling_K_free`), by bisection on its smallest
+  eigenvalue (with no member count below it, J₀ = 0), equals `solve_buckling!`'s λ₁ and
+  `critical_load_factor` to 1e-9 relative; each nodal mode satisfies `Cφ = 0` and
+  `ZᵀK(λ)φ = 0` to 1e-9 of ‖K‖‖φ‖. The shell form: `solve_buckling!(m, σ)` on the linked p2
+  plate equals the pencil `(ZᵀSZ, ZᵀK_GZ)`.
+- P-Δ: the converged state satisfies the constrained equations, `Cu = 0` and
+  `Zᵀr(u) = 0` (r the full residual `(S + K_G(N(u)))u − (P − Pf(N(u)))`), to 1e-9 relative,
+  which by Lagrange's condition (`r = Cᵀμ`) is the constrained solution; the full residual
+  at the tied slaves is not small (the link forces), so the reduction is what makes it zero.
+- The drop-one-link mutant (the oracle built without one link) is run in the mutation
+  table of the build report.
+
+D7 (§4.4): `buckling_tangent`, `pdelta_tangent`, `pdelta_adjoint`, `pdelta_demand_tangent`
+and `pdelta_demand_adjoint` against central differences of the whole pipeline (rebuild,
+re-link, solve), steps 1e-4, 1e-5, 1e-6 of the scale, best within 1e-6 of the largest
+entry (rows that are zero, or at noise, on this state, such as a beam's moment at its
+hinge: `_le_miss`, the rows grouped by unit for their scale); adjoint against tangent to
+1e-10. Seeds: the columns' Iz and Iy together (dT = 0); the beam-end slaves
+moved along x (dT ≠ 0, masters free); the brace slave moved along x (dT ≠ 0 at a fixed
+master: δ = 0, the reaction rows' `dGᵀr` alone).
+=#
+
+@isdefined(_ls_model) || include(joinpath(@__DIR__, "link_fixtures.jl"))   # shared: included once per run
+
+const _LT_SEC_C = (A = 1.2e-2, Iz = 9.0e-5, Iy = 1.1e-4, J = 2.0e-6)
+const _LT_SEC_B = (A = 8.0e-3, Iz = 6.0e-5, Iy = 1.4e-4, J = 1.5e-6)
+const _LT_SEC_D = (A = 2.5e-3, Iz = 2.0e-6, Iy = 2.0e-6, J = 4.0e-7)
+_lt_section(p; dI = 0.0) = Section(; A = p.A, E = 200e9, G = 77e9, Iz = p.Iz + dI, Iy = p.Iy + dI, J = p.J, ρ = 0.0)
+
+"""The linked two-storey frame. `dI`: added to the columns' Iz and Iy; `dxb`, `dxs`: the beam-end slaves'
+and the brace slave's x offsets; `links = false` builds the same members with no links
+(for the "links matter" check); `drop` omits that link."""
+function _lt_model(; dI = 0.0, dxb = 0.0, dxs = 0.0, P = 4.0e5, H = 2.0e4, w = -3.0e3,
+                   links = true, drop = 0)
+    e = 0.3
+    A0 = Node([0.0, 0.0, 0.0], :fixed); A1 = Node([0.0, 0.0, 3.5], :free); A2 = Node([0.0, 0.0, 7.0], :free)
+    B0 = Node([6.0, 0.0, 0.0], :fixed); B1 = Node([6.0, 0.0, 3.5], :free); B2 = Node([6.0, 0.0, 7.0], :free)
+    a1 = Node([e - dxb, 0.0, 3.5], :free); b1 = Node([6.0 - e + dxb, 0.0, 3.5], :free)
+    a2 = Node([e - dxb, 0.0, 7.0], :free); b2 = Node([6.0 - e + dxb, 0.0, 7.0], :free)
+    s = Node([6.0 - e + dxs, 0.0, e], :free)
+    nodes = [A0, A1, A2, B0, B1, B2, a1, b1, a2, b2, s]
+    sc = _lt_section(_LT_SEC_C; dI = dI)
+    els = Element[Element(A0, A1, sc), Element(A1, A2, sc), Element(B0, B1, sc), Element(B1, B2, sc),
+                  Element(a1, b1, _lt_section(_LT_SEC_B)), Element(a2, b2, _lt_section(_LT_SEC_B)),
+                  Element(s, A1, _lt_section(_LT_SEC_D))]
+    loads = AbstractLoad[NodeForce(a1, [0.0, 0.0, -P]), NodeForce(b1, [0.0, 0.0, -P]),
+                         NodeForce(a2, [0.0, 0.0, -P]), NodeForce(b2, [0.0, 0.0, -P]),
+                         NodeForce(A1, [H, 0.0, 0.0]), NodeForce(A2, [0.5H, 0.3H, 0.0]),
+                         LineLoad(els[7], [0.0, 0.0, w])]
+    m = Model(nodes, els, loads)
+    hinge = (false, false, false, false, true, true)
+    spec = [(A1, a1, ntuple(_ -> false, 6)), (B1, b1, hinge), (A2, a2, ntuple(_ -> false, 6)),
+            (B2, b2, ntuple(_ -> false, 6)), (B0, s, ntuple(_ -> false, 6))]
+    if links
+        for (k, (ma, sl, rel)) in enumerate(spec)
+            k == drop || push!(m.links, RigidLink(ma, sl; release = rel))
+        end
+    else                                         # no links: the beam ends and the brace slave
+        for (ma, sl, _) in spec                  # on stub members instead (a different structure)
+            push!(m.frame_elements, Element(ma, sl, sc))
+        end
+    end
+    process!(m)
+    return (m = m, els = els, nodes = nodes, loads = loads)
+end
+
+"""The oracle's first root of `ZᵀK(λ)Z` near `λ0` (bisection on its smallest eigenvalue
+over [0.98λ0, 1.02λ0]), K(λ) on the free DOFs before any link reduction."""
+function _lt_oracle_root(m, λ0, Z)
+    prob = Asap._BucklingProblem(m)
+    μ(λ) = eigmin(Symmetric(Matrix(Z' * Matrix(Asap._buckling_K_free(prob, λ)) * Z)))
+    a, b = 0.98λ0, 1.02λ0
+    @assert Asap._buckling_J0(prob, b) == 0 && μ(a) > 0 && μ(b) < 0
+    for _ in 1:60
+        c = (a + b) / 2
+        μ(c) > 0 ? (a = c) : (b = c)
+    end
+    return (a + b) / 2, prob
+end
+
+"""What a D7 FD reads from a rebuilt frame: λ₁, λ₂ and the P-Δ state's u and demands."""
+function _lt_eval(h, rows)
+    m = h.m
+    λ = solve_buckling!(m; n = 3).load_factors[1:2]
+    solve_pdelta!(m; tol = 1e-13, max_iter = 200)
+    return (λ = λ, u = copy(m.u), D = _lt_rows(m, rows))
+end
+
+"""Production values of `rows` on the model's P-Δ state: `u`, the reactions, and the
+second-order member kernels (as `_sd_rows` of test_stability_function_derivatives.jl)."""
+function _lt_rows(m, rows)
+    eloads = get_elemental_loads(m)
+    out = zeros(length(rows))
+    for (r, row) in enumerate(rows)
+        q = row.quantity
+        if q === :u || q === :reaction
+            d = m.nodes[row.target].globalID[row.k]
+            out[r] = q === :u ? m.u[d] : m.reactions[d]
+            continue
+        end
+        el = m.frame_elements[row.target]
+        ue, ld = m.u[el.globalID], eloads[el.elementID]
+        N = Asap._element_axial_force(el.forces)
+        xs, ws, dout = [row.ξ * el.length], Asap._frame_scratch(), Asap._deflections_out(1)
+        out[r] = Asap._force_entry(Asap._internal_forces!(Asap._forces_out(1), el, ue, ld, xs, ws, N, dout), q)
+    end
+    return out
+end
+
+const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), RecoveryRow(:u, 11, 1, 0.0),
+                  RecoveryRow(:reaction, 4, 1, 0.0), RecoveryRow(:reaction, 4, 5, 0.0),
+                  RecoveryRow(:reaction, 4, 6, 0.0), RecoveryRow(:reaction, 1, 3, 0.0),
+                  RecoveryRow(:Mz, 5, 0, 0.0), RecoveryRow(:My, 5, 0, 1.0), RecoveryRow(:My, 2, 0, 0.0),
+                  RecoveryRow(:Mz, 7, 0, 0.5)]
+
+@testset "0061 piece 5: buckling and P-Δ through the links" begin
+    @testset "L1: frame buckling against the Lagrange oracle" begin
+        h = _lt_model()
+        m = h.m
+        r = solve_buckling!(m; n = 3)
+        fr = m.freeDOFs
+        C = _le_constraints(m)
+        Z = nullspace(Matrix(C[:, fr]))
+        λo, prob = _lt_oracle_root(m, r.load_factors[1], Z)
+        @test abs(r.load_factors[1] / λo - 1) < 1e-9
+        @test abs(critical_load_factor(m) / λo - 1) < 1e-9
+        for i in 1:r.n_modes
+            r.members[i] == 0 || continue
+            φ = r.mode_shapes[:, i]
+            K = Matrix(Asap._buckling_K_free(prob, r.load_factors[i]))
+            @test maximum(abs, C * φ) <= 1e-9 * maximum(abs, φ)
+            @test norm(Z' * (K * φ[fr])) <= 1e-9 * opnorm(K, 1) * norm(φ)
+        end
+        # the links matter: the frame with stub members instead buckles elsewhere
+        @test abs(solve_buckling!(_lt_model(; links = false).m; n = 1).load_factors[1] / λo - 1) > 1e-3
+    end
+
+    @testset "L1: shell buckling (σ form) against the oracle pencil" begin
+        h = _ls_model(:spring; edges = :all)
+        m = h.m
+        σ = [-1.0e5, -0.3e5, 0.2e5]
+        r = solve_buckling!(m, σ; n = 3)
+        fr = m.freeDOFs
+        Z = nullspace(Matrix(_le_constraints(m)[:, fr]))
+        Kg = Matrix(assemble_geometric_stiffness(m, σ))[fr, fr]
+        μ = eigen(Symmetric(-Z' * Kg * Z), Symmetric(Z' * Matrix(m.S)[fr, fr] * Z)).values
+        λo = sort(1 ./ μ[μ .> 1e-10 * maximum(μ)])[1:3]
+        @test isapprox(r.load_factors, λo; rtol = 1e-9)
+        @test maximum(abs, _le_constraints(m) * r.mode_shapes) <= 1e-9 * maximum(abs, r.mode_shapes)
+    end
+
+    @testset "L1: P-Δ against the constrained equations" begin
+        h = _lt_model()
+        m = h.m
+        res = solve_pdelta!(m; tol = 1e-13, max_iter = 200)
+        @test res.converged
+        C = _le_constraints(m)
+        Z = nullspace(Matrix(C[:, m.freeDOFs]))
+        _, _, _, _, rn, Fn = Asap._pdelta_jacobian(m, m.u)
+        fr = m.freeDOFs
+        @test maximum(abs, C * m.u) <= 1e-12 * maximum(abs, m.u)
+        @test norm(Z' * rn[fr]) <= 1e-9 * norm(Z' * Fn[fr])
+        @test norm(rn[m._T.dependent]) > 1e-3 * norm(Fn[fr])       # the link forces: not small
+        # the reactions are the residual through Gᵀ at the supports
+        @test isapprox(m.reactions[m.fixedDOFs], (transpose(m._T.G) * rn)[m.fixedDOFs];
+                       rtol = 1e-10, atol = 1e-10 * maximum(abs, Fn))
+        # amplification above 1: the second-order state differs from the first-order one
+        u2 = copy(m.u); solve!(m)
+        @test norm(u2 .- m.u) > 1e-3 * norm(m.u)
+    end
+
+    @testset "D7: buckling and P-Δ tangents vs FD" begin
+        h = _lt_model()
+        m = h.m
+        r = solve_buckling!(m; n = 3)
+        @test all(==(0), r.members[1:2])                              # nodal roots
+        f = factor_stiffness(m)
+        P = [("column Iz and Iy (dT = 0)", ParameterSeed(frames = [h.els[k] => (; Iz = 1.0, Iy = 1.0) for k in 1:4]),
+              :dI, 0.0, _LT_SEC_C.Iz),
+             ("beam-end slaves moved (dT ≠ 0)",
+              ParameterSeed(nodes = [h.nodes[7] => (-1.0, 0.0, 0.0), h.nodes[8] => (1.0, 0.0, 0.0),
+                                     h.nodes[9] => (-1.0, 0.0, 0.0), h.nodes[10] => (1.0, 0.0, 0.0)]),
+              :dxb, 0.0, 6.0),
+             ("brace slave moved, master a support (dT ≠ 0, δ = 0)",
+              ParameterSeed(nodes = [h.nodes[11] => (1.0, 0.0, 0.0)]), :dxs, 0.0, 6.0)]
+        seeds = [p[2] for p in P]
+        dλ = buckling_tangent(m, f, m.u, r, [1, 2], seeds)
+        solve_pdelta!(m; tol = 1e-13, max_iter = 200)
+        du = pdelta_tangent(m, m.u, seeds)
+        dD = pdelta_demand_tangent(m, _LT_ROWS, seeds)
+        D0 = _lt_rows(m, _LT_ROWS)
+        unit(row) = row.quantity === :u ? 1 : (row.quantity === :reaction && row.k <= 3) ? 2 : 3
+        vs = [maximum(abs(D0[i]) for i in eachindex(_LT_ROWS) if unit(_LT_ROWS[i]) == unit(row)) for row in _LT_ROWS]
+        @test maximum(abs, dD) > 0 && all(j -> maximum(abs, du[:, j]) > 0, eachindex(P))   # every seed moves the state
+        # adjoint against tangent (0061 §4.4: 1e-10)
+        g = [sin(0.7k) for k in 1:m.nDOFs]; g[m.fixedDOFs] .= 0
+        @test isapprox(pdelta_adjoint(m, m.u, g, seeds), transpose(du) * g; rtol = 1e-10)
+        W = [cos(0.9k) for k in eachindex(_LT_ROWS)]
+        @test isapprox(pdelta_demand_adjoint(m, _LT_ROWS, W, seeds), transpose(dD) * W; rtol = 1e-10)
+        @testset "$(P[j][1])" for j in eachindex(P)
+            _, _, sym, v, sc = P[j]
+            pts = _ls_fd_points(x -> _lt_eval(_lt_model(; (sym => x,)...), _LT_ROWS), v, sc)
+            @test _ls_pts_miss(pts, e -> e.λ, dλ[:, j]) < _LS_FD_RTOL
+            @test _ls_pts_miss(pts, e -> e.u, du[:, j]) < _LS_FD_RTOL
+            for k in eachindex(_LT_ROWS)                              # row by row
+                @test _le_miss(pts, e -> e.D[k:k], dD[k:k, j], vs[k], sc) < _LS_FD_RTOL
+            end
+        end
+    end
+end

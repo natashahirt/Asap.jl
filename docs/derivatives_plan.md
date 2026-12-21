@@ -342,7 +342,7 @@ TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membra
 | density ρ (frame, shell) | parameter | modal outputs | done (area F, item 8): key `ρ` on `frames` and `shells` seeds, through the generic mass kernels (`_frame_M_global`, `_shell_M_global` take ρ); static derivatives are exactly 0 (tested) |
 | superimposed mass | parameter | modal outputs | no new input: the engine raises the shell density (ρ + SDL/(g·t)), so it is the ρ seed (Q3, decided). Counted once: in Asap ρ enters the mass only and makes no gravity load, so the raised density is the SDL's *mass* and the static SDL stays an `AreaLoad` (applying it as a load does not count it twice); the engine must not add the same SDL mass again by any other route (a second density raise or nodal masses) |
 | partial-fixity release stiffness | parameter | — | n/a: Asap releases are on or off (`FixedFixed` … `Joist`); no semi-rigid connection exists; Q4 |
-| rigid-link offsets | parameter | lateral path | the model owns its links (0061); every static sensitivity goes through T (0061 §4.1: `Tᵀ` on the right side, `λ = Tλ_r`, the cut link term's partial), seeds that move a link's slave relative to its master add the dT terms (§4.2: `δ = dT u_r`, `−TᵀKδ − dTᵀc`, `R_dep δ`, the adjoint's `−c_λᵀδ − cᵀδ_λ`, compliance `−2δᵀc`), dT formed from the offset's derivative, never T's sparsity; modal, buckling, P-Δ refuse linked models until piece 5 |
+| rigid-link offsets | parameter | lateral path | the model owns its links (0061); every static sensitivity goes through T (0061 §4.1: `Tᵀ` on the right side, `λ = Tλ_r`, the cut link term's partial), seeds that move a link's slave relative to its master add the dT terms (§4.2: `δ = dT u_r`, `−TᵀKδ − dTᵀc`, `R_dep δ`, the adjoint's `−c_λᵀδ − cᵀδ_λ`, compliance `−2δᵀc`), dT formed from the offset's derivative, never T's sparsity; modal (eigenvalue, cluster, shape, participation), buckling and P-Δ (tangent, adjoint, demand rows) through T with their dT terms (0061 §4.2, piece 5: `2δᵀ(K − λM)φ`, the reduced Nelson system, `2δᵀK(λ)φ`, `J_r du_r = Tᵀ(−∂r/∂p) − dTᵀr − TᵀJδ`, reaction rows `(Gᵀr)[d]` with `dGᵀr`) |
 | HVPs (forward over adjoint) | second order | compliance, drift, deflection | not built: needs nested duals through every dual entry point; design and cost in §5.4 (decision D-b) |
 
 ### 4.3 Gaps in the order they would be filled (step b), each against central differences
@@ -394,7 +394,7 @@ element-level terms, read in two directions:
 | P-Δ u | `pdelta_tangent` | `pdelta_adjoint` |
 | strip_split loads | `strip_split_tangent` | not needed (few vertices, many loads) |
 
-Refused, loudly: rigid links in modal, buckling and P-Δ (until 0061 piece 5), clustered eigenvalues (only sums,
+Refused, loudly: clustered eigenvalues (only sums,
 `modal_cluster_tangent`), tilted-floor coordinate seeds, seeds along a `:cut` side's
 normal, topology changes (mesh, profile segments opening or closing, member releases).
 

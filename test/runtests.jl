@@ -130,6 +130,8 @@ empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
         include("derivatives/test_forwarddiff.jl")
         include("derivatives/test_eigen_sensitivities.jl")
         include("derivatives/test_link_sensitivities.jl")      # 0061 §4: derivatives through the links
+        include("derivatives/test_link_eigen.jl")              # 0061 piece 5: modal through T (L1, D6)
+        include("derivatives/test_link_stability.jl")          # 0061 piece 5: buckling and P-Δ through T (L1, D7)
         include("dynamics/test_modal_participation.jl")   # B6.low-rank-public: closed form and hand values
         include("derivatives/test_pdelta_sensitivities.jl")
         include("derivatives/test_stability_function_derivatives.jl")

@@ -60,6 +60,8 @@ Step 3 runs on one [`StiffnessFactor`](@ref) of `S + K_G` on the free DOFs, held
 call (not the model's writer slot): `factor_stiffness(model; geometric_stiffness = Kg)`
 at the first iteration, then `refactor!(f, model; geometric_stiffness = Kg)` with each
 new `Kg` (symbolic reuse while the sparsity pattern holds; docs/solve_plan.md §5.1, Q7).
+Through the model's rigid links (proposal 0061 §3.1) the factor is of `Tᵀ(S + K_G)T`, the
+load `Tᵀ(P − Pf − dPf)` and the iterate `u = T u_r`; K_G and N come from the full `u`.
 The load is `P − Pf(N)` on the free DOFs: the member loads' fixed-end forces at the axial
 forces of the previous state (0062 §2.6, §3; `Pf` at the first-order state, then
 `Pf + dPf` from [`_pdelta_load_shift!`](@ref)), so each iterate solves
@@ -119,10 +121,12 @@ function solve_pdelta!(model::Model;
     iter = 0
 
     # Geometric stiffness from the first-order internal forces, and the one factor of
-    # S + K_G on the free DOFs (no links, shells kept: `f.dofs == model.freeDOFs`).
+    # S + K_G on the free DOFs (shells kept; through the model's links, Tᵀ(S + K_G)T).
     Kg = assemble_geometric_stiffness(model)
     dPf = _pdelta_load_shift!(model, false)
     f = factor_stiffness(model; geometric_stiffness = Kg)
+    G = f.G                                   # the links' map (0061 §3.1), nothing without
+    Ffull = G === nothing ? nothing : model.P .- model.Pf
     
     for i in 1:max_iter
         iter = i
@@ -130,12 +134,14 @@ function solve_pdelta!(model::Model;
         # From the second iteration: the K_G of the last state, refactored
         i > 1 && refactor!(f, model; geometric_stiffness = Kg)
         
-        # Solve (S + K_G) u = F − dPf on the factor
-        U = solve(f, F .- dPf[idx])
-        
-        # Update model displacement vector
-        model.u = zeros(model.nDOFs)
-        model.u[idx] = U
+        # Solve (S + K_G) u = F − dPf on the factor (through T with links: u = T u_r)
+        if G === nothing
+            U = solve(f, F .- dPf[idx])
+            model.u = zeros(model.nDOFs)
+            model.u[idx] = U
+        else
+            model.u = vec(_expand(f, reshape(solve(f, (transpose(G) * (Ffull .- dPf))[f.dofs]), :, 1), model.nDOFs))
+        end
         # u is now the second-order solution: the linear sensitivities (displacement_tangent
         # and those built on it) must refuse it (register A-14).
         _mark_u_unsolved!(model)
@@ -205,7 +211,8 @@ function _post_process_pdelta!(model::Model)
     dPf = _pdelta_load_shift!(model, true)             # adds R·(Q_e(N) − Q_e) to them
     reactions!(model; geometric_stiffness = Kg)
     fx = model.fixedDOFs
-    model.reactions[fx] .+= dPf[fx]                    # r = (S + ΔK)u − P + Pf + dPf
+    T = model._T                                       # r = Gᵀ((S + ΔK)u − P + Pf + dPf) (0061)
+    model.reactions[fx] .+= T === nothing ? dPf[fx] : (transpose(T.G) * dPf)[fx]
     post_process_nodes!(model)
     model._reactions_from = :pdelta
     return Kg, dPf

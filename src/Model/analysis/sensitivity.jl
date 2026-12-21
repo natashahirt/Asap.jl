@@ -878,12 +878,12 @@ end
     _reduce(f, x) -> Matrix{Float64}
 
 `Tᵀ x` on the solve DOFs, `x` over all `nDOFs` (one column per right side): `(Gᵀ x)[f.dofs]`
-with the factor's link reduction `G` (`T = G[:, f.dofs]`, proposal 0061 §3.1), or
+with the link reduction `G` of `f` (a factor, or an eigen reduction `_eigen_reduction`) (`T = G[:, f.dofs]`, proposal 0061 §3.1), or
 `x[f.dofs]` when nothing is tied. The right side of the reduced system `K_r du_r = Tᵀ(dF −
 dK u)` (0061 §4.1): T is constant for every seed that moves no link node relative to its
 master.
 """
-function _reduce(f::StiffnessFactor, x::AbstractMatrix{Float64})
+function _reduce(f, x::AbstractMatrix{Float64})
     G = f.G                      # a local, so the branch narrows it (JET)
     return G === nothing ? x[f.dofs, :] : (transpose(G) * x)[f.dofs, :]
 end
@@ -894,7 +894,7 @@ end
 `T xr` over all `nDOFs`, `xr` on the solve DOFs (zero on supports): `u = T u_r`
 (`G·xr` placed at `f.dofs`; 0061 §3.1).
 """
-function _expand(f::StiffnessFactor, xr::AbstractMatrix{Float64}, n::Int)
+function _expand(f, xr::AbstractMatrix{Float64}, n::Int)
     x = zeros(n, size(xr, 2))
     x[f.dofs, :] = xr
     G = f.G
@@ -904,7 +904,7 @@ end
 const _NO_MOVES = Tuple{Int, NTuple{3, Float64}}[]   # read only: never mutated
 
 """
-    _link_moves(model, f, s) -> Vector{Tuple{Int, NTuple{3, Float64}}}
+    _link_moves(model, G, s) -> Vector{Tuple{Int, NTuple{3, Float64}}}
 
 The links seed `s` moves (0061 §4.2): `(ℓ, dr)` for each link ℓ of `model.links` with a
 tied translation and `dr = dx_B − dx_A ≠ 0`, the seed's partials of its slave B and
@@ -916,8 +916,7 @@ as retained DOFs; a moved link whose master rotation is itself tied (a chain the
 accepts only at a zero offset) is refused. Empty without links. The derivative is of the
 model at its current links (a seed does not change the tied set).
 """
-function _link_moves(model::Model, f::StiffnessFactor, s::ParameterSeed)
-    G = f.G
+function _link_moves(model::Model, G, s::ParameterSeed)
     (G === nothing || isempty(s.nodes)) && return _NO_MOVES
     idx = _SeedIndex(s)
     mv = Tuple{Int, NTuple{3, Float64}}[]
@@ -953,6 +952,21 @@ function _link_delta!(δ::AbstractMatrix{Float64}, model::Model, moves, x::Abstr
         end
     end
     return δ
+end
+
+"""`(dT x[:, c])ᵀ y` over a seed's moved links (0061 §4.2): `(θ_A × dr)·y_B` on each link's
+tied slave translations, `y(d)` read at those DOFs only."""
+function _link_dot(model::Model, moves, x::AbstractMatrix{Float64}, c::Int, y)
+    v = 0.0
+    for (k, dr) in moves
+        l = model.links[k]
+        gB = l.nodeB.globalID
+        w = _link_dtx(x, l.nodeA.globalID, c, dr)
+        for i in 1:3
+            l.release[i] || (v += w[i] * y(gB[i]))
+        end
+    end
+    return v
 end
 
 """`γ[:, c] += sg · dTᵀ y[:, c]` (0061 §4.2), `y(d, c)` read at the moved links' tied slave
@@ -997,8 +1011,9 @@ What the link terms of a sensitivity call read: `moves[j]` (`_link_moves`) per s
 a link: the dT terms and the cut link arm read it). `nothing` on an unlinked factor.
 """
 function _link_terms(model::Model, f::StiffnessFactor, X::AbstractMatrix{Float64}, Fcols, seeds)
-    f.G === nothing && return nothing
-    moves = [_link_moves(model, f, s) for s in seeds]
+    G = f.G
+    G === nothing && return nothing
+    moves = [_link_moves(model, G, s) for s in seeds]
     all(s -> isempty(s.nodes), seeds) && return (moves = moves, force = nothing)
     linked = Base.IdSet{Node}()
     for l in model.links
