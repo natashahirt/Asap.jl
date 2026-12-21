@@ -891,10 +891,11 @@ function snap_meshing!(R)
     return d
 end
 
-"""The floor `condense_floor` takes: its model since 0061 merge C (A-768 deleted the element
-form), the elements before."""
-_floor_of(els) = hasmethod(condense_floor, Tuple{Model, Vector{Node}}) ?
-    Model(unique(n for e in els for n in e.nodes), els, AbstractLoad[]) : els
+"""The floor `condense_floor` takes: the elements while the element form exists, its model
+since 0061 merge C deleted it (A-768; a base between pieces 6 and 6b has both forms but
+`scaled_floor_stiffness` on elements only)."""
+_floor_of(els) = hasmethod(condense_floor, Tuple{Vector{ShellTri3}, Vector{Node}}) ? els :
+    Model(unique(n for e in els for n in e.nodes), els, AbstractLoad[])
 
 """Floor condensation: factors, cache, scaled stiffness, load condensation and recovery,
 membrane-only floor, and condense_floor_tangent."""

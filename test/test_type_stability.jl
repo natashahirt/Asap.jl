@@ -145,7 +145,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "(src/Model/analysis/eigen_sensitivity.jl, `_modal_terms`), once per touched element." *
         " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 7 to 6."),
     "modal_cluster_tangent"          => (6, 0, "As modal_tangent (same `_modal_terms`)."),
-    "buckling_tangent"               => (24, 0, "The 16 of displacement_tangent (it calls it " *
+    "buckling_tangent"               => (27, 0, "The 16 of displacement_tangent (it calls it " *
         "for du: load-record check, seed context, `_foreach_rhs` dispatch, `_touched_loads` " *
         "messages, `_frame_record_mismatch`); `_check_frames_only` error message (1); the Kg " *
         "assembly barriers `geometric_stiffness`/`_add_element_Kg!` over the abstract element " *
@@ -159,7 +159,8 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         " A-144 (15 Dec 2026): `_throw_*` error-only helpers are no longer counted; the stale-load message `_throw_stale_load` (2) goes." *
         " A-708 (17 Dec 2026): the assembly pushes each element matrix with `globalID::Vector{Int64}` (`_push_element_Kg!`) and no longer dispatches on it per element. 22 to 21." *
         " 0062 piece 5 (17 Dec 2026), 23 to 27, the count now: `displacement_adjoint` for the response through N⁰, one per mode, in place of displacement_tangent (16: its load-record check, seed context, `_foreach_basis_rhs` dispatch and messages, the call and its argument vector, src/Model/analysis/sensitivity.jl:1118); `_dQ_by_element` (`_dF_load`, 1) and `_LoadIndex` (1); the per-element barriers `_buckling_dK_terms!`, `_buckling_dKg_terms!` and `_nodal_root_du!` (3); for member roots `_member_root_term`, `_axial_force_du` and `_member_root_explicit` (3, once per root or touched element); `_BucklingProblem`'s `_engesser_limit`, the per-element barrier of K(λ) (`_push_buckling_Ke!`, since 0062 piece 6 `_add_buckling_Ke!` onto the fixed pattern) and `_geometry_matches` (3)." *
-        " 0060 piece 4 (17 Dec 2026): 20 to 19, as displacement_tangent. Merge of 0060 into 0062 (18 Dec 2026), 27 to 24: displacement_adjoint's load-record check and `_frame_record_mismatch` go with 0060's records (−2, as displacement_adjoint 16 to 14); `_BucklingProblem`'s stored-geometry barrier (named `_geometry_matches` above, the `_check_geometry` scan) goes with 0060's scan, replaced by the log check `_check_solved` (−1)."),
+        " 0060 piece 4 (17 Dec 2026): 20 to 19, as displacement_tangent. Merge of 0060 into 0062 (18 Dec 2026), 27 to 24: displacement_adjoint's load-record check and `_frame_record_mismatch` go with 0060's records (−2, as displacement_adjoint 16 to 14); `_BucklingProblem`'s stored-geometry barrier (named `_geometry_matches` above, the `_check_geometry` scan) goes with 0060's scan, replaced by the log check `_check_solved` (−1)." *
+        " 0061 Q2 (A-765, 21 Dec 2026): the links' own term reads each seed's dF/dp − dS/dp u through `_foreach_rhs` (`_link_kg_mode_terms!`, eigen_sensitivity.jl): its per-element `_dK_u_element` barrier, the callback and `_dF_load` per touched load, 3, once per element or load. 24 to 27."),
     "pdelta_tangent"                 => (21, 0, "The load-record check (3; 0060 piece 2), the seed context (5), " *
         "`_foreach_rhs` dispatch (3) and `_touched_loads` messages (2), as displacement_tangent; " *
         "`_check_frames_only` error message (1); `_dQ_by_element` (1) and `_LoadIndex` (1); the " *
@@ -273,7 +274,7 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
     "full_displacements"          => (full_displacements, (StiffnessFactor, Matrix{Float64})),
     "recovery_map(Model)"         => (recovery_map, (FMT, StiffnessFactor, Vector{RecoveryRow}, Vector{Vector{Asap.AbstractLoad}})),
     "demands!"                    => (demands!, (Matrix{Float64}, RecoveryMap, StiffnessFactor, Matrix{Float64})),
-    "condense_floor"              => (condense_floor, (Vector{ShellTri3}, Vector{Node})),
+    "condense_floor"              => (condense_floor, (typeof(FMODEL), Vector{Node})),
     "displacement_tangent"        => (displacement_tangent, (FMT, StiffnessFactor, Vector{Float64}, Vector{ParameterSeed})),
     "displacement_adjoint"        => (displacement_adjoint, (FMT, StiffnessFactor, Vector{Float64}, Vector{Float64}, Vector{ParameterSeed})),
     "drift_participation(f, v)"   => (drift_participation, (FMT, StiffnessFactor, Vector{Float64}, Vector{Float64})),
