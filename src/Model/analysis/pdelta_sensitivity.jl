@@ -29,6 +29,11 @@ the first part from `_foreach_rhs` (dF/dp with the first-order Pf), the second o
 evaluation per element whose L, R, K_e or Q_e the seed moves, at fixed u (N_e dual, so the
 change of N with p is in both terms; `_exact_q_shift_global`).
 
+With rigid links the residual adds the links' own term H(c)u (0061 Q2, register A-765;
+`_link_kg`), c the residual without it, whose link forces at the tied slaves move with u
+and p: J adds `H + ∂(Hu)/∂c · ∂c/∂u` (`_link_kg_state`), −∂r/∂p adds `−∂_p(Hu)` at fixed u
+(`_link_kg_rhs!`, the slave's move relative to its master included).
+
 Through the model's rigid links (proposal 0061 §4.1, §4.2): `J_r = (GᵀJG)[d, d]`,
 `J_r du_r = Tᵀ(−∂r/∂p) − dTᵀr − TᵀJδ`, `du = T du_r + δ` (`δ = dT u_r`, nonzero for a node seed
 that moves a link's slave relative to its master; `r` the full residual, the link forces at
@@ -74,6 +79,10 @@ function _pdelta_jacobian(model::Model, u::Vector{Float64})
     fr = model.freeDOFs
     Jn = model.S + sparse(rows, cols, vals, n, n)
     Fn = model.P .- model.Pf .- dPf
+    if model._T !== nothing                          # the links' own term (0061 Q2, A-765)
+        Hu, Jn = _link_kg_state(model, u, res .- Fn, Jn)
+        res .+= Hu
+    end
     F = Fn[fr]
     return Jn[fr, fr], res[fr] .- F, F, Jn, res .- Fn, Fn
 end
@@ -290,6 +299,7 @@ function _pdelta_rhs!(r::AbstractVector{Float64}, model::Model, st, s::Parameter
         el = ctx.elems[k]::Element
         _pdelta_dKg_rhs!(r, el, idx, u, get(dQ, el, nothing), buf, st.eloads[el.elementID])
     end
+    st.red.G === nothing || _link_kg_rhs!(r, model, st.r, u, idx)   # last: reads r at the slaves
     return r
 end
 

@@ -25,6 +25,15 @@ link equations directly (`_le_constraints`, link_fixtures.jl), `Z = nullspace(C[
 - The drop-one-link mutant (the oracle built without one link) is run in the mutation
   table of the build report.
 
+Q2 (register A-765, user decision 21 Dec 2026): the links' own second-order term H =
+½(f rᵀ + r fᵀ) − (f·r)I at each master's rotations (`_link_kg`), f the link force at the
+slave. Its matrix against a central-difference Hessian of f·(R(θ) − I)r (R the Rodrigues
+rotation, written here); λ_cr against the q2 probe of the 0061 merge C report (an
+independent script: H assembled by hand into the stability-function K(λ), root of ZᵀK(λ)Z,
+printed to 10 digits), on the D7 frame and two load variants; the P-Δ term's u-Jacobian
+(`_link_kg_state`) and its seed term (`_link_kg_rhs!`, an offset move) against central
+differences of H(c)u. The tangents below carry it (D7 FD through the whole pipeline).
+
 D7 (§4.4): `buckling_tangent`, `pdelta_tangent`, `pdelta_adjoint`, `pdelta_demand_tangent`
 and `pdelta_demand_adjoint` against central differences of the whole pipeline (rebuild,
 re-link, solve), steps 1e-3 to 1e-6 of the scale (`_LS_STEPS`: §4.4's three and 1e-3), best within 1e-6 of the largest
@@ -221,5 +230,53 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
                 @test _le_miss(pts, e -> e.D[k:k], dD[k:k, j], vs[k], sc) < _LS_FD_RTOL
             end
         end
+    end
+
+    @testset "Q2: the links' own second-order term (A-765)" begin
+        # H against the Hessian of the exact constraint's multiplier term at θ = 0
+        rod(θ) = (t = norm(θ); t == 0 ? Matrix(1.0I, 3, 3) :
+                  (k = θ / t; K = [0 -k[3] k[2]; k[3] 0 -k[1]; -k[2] k[1] 0]; I + sin(t) * K + (1 - cos(t)) * K^2))
+        h = _lt_model()
+        m = h.m
+        solve!(m)
+        c = m.S * m.u .- (m.P .- m.Pf)
+        H = Asap._link_kg(m, c)
+        ε = 1e-4
+        E3 = Matrix(1.0I, 3, 3)
+        for l in m.links
+            f = [l.release[i] ? 0.0 : c[l.nodeB.globalID[i]] for i in 1:3]
+            r = collect(l.nodeB.position .- l.nodeA.position)
+            e(θ) = dot(f, (rod(θ) - I) * r)
+            Hfd = [(e(ε * (E3[:, a] + E3[:, b])) - e(ε * (E3[:, a] - E3[:, b])) - e(ε * (E3[:, b] - E3[:, a])) +
+                    e(-ε * (E3[:, a] + E3[:, b]))) / (4ε^2) for a in 1:3, b in 1:3]
+            g = l.nodeA.globalID[4:6]
+            @test norm(f) > 0 && isapprox(Matrix(H[g, g]), Hfd; rtol = 1e-6, atol = 1e-6 * norm(f) * norm(r))
+        end
+        # λ_cr against the q2 probe (0061 merge C report, 21 Dec 2026)
+        for (kw, λp) in (((), 2.190671594), ((; H = 2.0e5), 0.9081973494), ((; H = 0.0), 2.234056841))
+            mm = _lt_model(; kw...).m
+            @test abs(solve_buckling!(mm; n = 2).load_factors[1] / λp - 1) < 1e-9
+            @test abs(critical_load_factor(mm) / λp - 1) < 1e-9
+        end
+        # the P-Δ term's Jacobian in u and its offset term, against central differences
+        u0 = m.u .+ 1e-3 .* [sin(0.3k) for k in 1:m.nDOFs]
+        F = m.P .- m.Pf
+        Hu(u) = Asap._link_kg_state(m, u, m.S * u .- F, m.S)[1]
+        _, Jn = Asap._link_kg_state(m, u0, m.S * u0 .- F, m.S)
+        δ = 1e-6 * maximum(abs, u0)
+        Jfd = reduce(hcat, [(Hu(u0 .+ δ .* (1:m.nDOFs .== k)) .- Hu(u0 .- δ .* (1:m.nDOFs .== k))) ./ 2δ
+                            for k in 1:m.nDOFs])
+        @test norm(Jfd) > 0 && isapprox(Matrix(Jn - m.S), Jfd; rtol = 1e-7)
+        l = m.links[1]
+        s = ParameterSeed(nodes = [l.nodeB => (0.3, -0.2, 0.5)])
+        v = [cos(1.1k) for k in 1:m.nDOFs] .* maximum(abs, F)     # −∂_p c at the slaves (rhs on entry)
+        v[[d for ll in m.links for d in ll.nodeA.globalID[4:6]]] .= 0
+        rhs = Asap._link_kg_rhs!(copy(v), m, m.S * u0 .- F, u0, Asap._SeedIndex(s)) .- v
+        p0 = l.nodeB.position
+        Hp(t) = (l.nodeB.position = p0 .+ t .* (0.3, -0.2, 0.5);
+                 Asap._link_kg_state(m, u0, m.S * u0 .- F .- t .* v, m.S)[1])
+        dfd = (Hp(1e-6) .- Hp(-1e-6)) ./ 2e-6
+        l.nodeB.position = p0
+        @test norm(dfd) > 0 && isapprox(rhs, -dfd; rtol = 1e-7)
     end
 end

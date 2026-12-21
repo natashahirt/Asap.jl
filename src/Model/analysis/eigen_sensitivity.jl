@@ -619,6 +619,50 @@ function _dQ_by_element(lidx::Union{_LoadIndex, Nothing}, s::ParameterSeed, idx:
     return d
 end
 
+"""The links' own term of each buckling mode (0061 Q2, register A-765; `_link_kg`): with
+φ_θ the mode at a master's rotations and f, r its link's force and offset, `φᵀH(f)φ =
+Σ f·w`, w = (φ_θ·r)φ_θ − |φ_θ|² r, and ∂(φᵀHφ)/∂r = v = (φ_θ·f)φ_θ − |φ_θ|² f (released
+components of f zero). `ew[:, a]` holds w at the tied slave rows of mode `modes[a]`, so
+`φᵀH(dc)φ = ew·dc`; `v[a]` one 3-tuple per link. f is c = S u − (P − Pf) of the first-order
+state `u`."""
+function _link_kg_modes(model::Model, u::Vector{Float64}, Φ::AbstractMatrix{Float64},
+                        modes::AbstractVector{<:Integer})
+    c = model.S * u .- (model.P .- model.Pf)
+    ew = zeros(model.nDOFs, length(modes))
+    v = [NTuple{3, Float64}[] for _ in modes]
+    for (a, i) in enumerate(modes), l in model.links
+        f, r = _link_fr(l, c)
+        gA, gB = l.nodeA.globalID, l.nodeB.globalID
+        φ = ntuple(k -> Φ[gA[3 + k], i], 3)
+        φr, φf, φφ = _dot3(φ, r), _dot3(φ, f), _dot3(φ, φ)
+        for k in 1:3
+            l.release[k] || (ew[gB[k], a] += φr * φ[k] - φφ * r[k])
+        end
+        push!(v[a], ntuple(k -> φf * φ[k] - φφ * f[k], 3))
+    end
+    return (ew = ew, v = v)
+end
+
+"""Add `λ φᵀ ∂_p H φ` at fixed u of seed `s` to the nodal roots' numerators `num`: the link
+forces' explicit change `∂_p c = −(dF/dp − dS/dp u)` (`_foreach_rhs`) through `ew`, and the
+offsets' change dr (the slave's seed less its master's) through `v` (`_link_kg_modes`)."""
+function _link_kg_mode_terms!(num::Vector{Float64}, model::Model, lk, ctx, lidx, s::ParameterSeed,
+                              idx::_SeedIndex, u::Vector{Float64}, buf, λ, modes, nodal)
+    rhs = zeros(model.nDOFs)
+    _foreach_rhs(ctx, lidx, s, u, buf) do gid, v, _
+        @views rhs[gid] .+= v
+    end
+    for (b, a) in enumerate(nodal)
+        t = -dot(rhs, view(lk.ew, :, a))
+        for (k, l) in enumerate(model.links)
+            sB, sA = _seed_of(idx, l.nodeB), _seed_of(idx, l.nodeA)
+            t += sum(lk.v[a][k][j] * (sB[j] - sA[j]) for j in 1:3)
+        end
+        num[b] += λ[modes[a]] * t
+    end
+    return num
+end
+
 """
     buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, r::BucklingResult,
                      modes::AbstractVector{<:Integer}, seeds::AbstractVector{ParameterSeed})
@@ -635,6 +679,9 @@ K(λ)φ = (K + Σ_e ΔK_e(λN⁰_e))φ = 0 as `solve_buckling!` solves it (propo
   ([`_member_root_term`](@ref)), `dλ/dp = (dN_c/dp − λ dN⁰_e/dp)/N⁰_e`, dN_c/dp = −∂_p h/∂_N h.
 
 With rigid links (proposal 0061 §4.2) K(λ) is reduced by T, φ = Tφ_r and φᵀK′φ = φ_rᵀK′_rφ_r;
+K(λ) holds the links' own term λH(c⁰) (0061 Q2, A-765), whose link forces c⁰ move with p and
+with u⁰ (`_link_kg_modes`: the u⁰ part joins g, the explicit part and the offsets' move the
+numerator);
 a node seed that moves a link's slave relative to its master adds `2δᵀK(λ)φ` to a nodal
 root's numerator, `δ = dT φ_r` (`K(λ)φ` the mode's link force at the tied slave DOFs), and
 du/dp of the first-order state comes through the linked adjoint (`displacement_adjoint`).
@@ -678,6 +725,7 @@ function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, 
     g = zeros(model.nDOFs, nm)       # Σ_e w_e (∂N⁰_e/∂u_e)ᵀ: dλ/du⁰
     Kh, ws = Matrix{Float64}(undef, 12, 12), _kg_scratch()
     RΦ = prob.G === nothing ? nothing : zeros(model.nDOFs, nm)   # K(λ)φ: the link forces (0061 §4.2)
+    lk = prob.G === nothing ? nothing : _link_kg_modes(model, u, Φ, modes)   # the links' own term (A-765)
     for (a, i) in enumerate(modes)
         e = r.members[i]
         if e != 0                                           # member root (0062 §4.2)
@@ -696,6 +744,7 @@ function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, 
         for (k, el) in enumerate(els)
             _nodal_root_du!(view(g, :, a), el, λ[i], prob.N0[k], view(Φ, :, i), den[a], Kh, ws)
         end
+        lk === nothing || (g[:, a] .-= (λ[i] / den[a]) .* (model.S * view(lk.ew, :, a)))   # λφᵀH(S du)φ
     end
     out = zeros(nm, length(seeds))
     for a in 1:nm                                          # the response term, by adjoint
@@ -722,6 +771,7 @@ function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, 
             _buckling_dKg_terms!(num, el, idx, buf, u, get(dQ, el, nothing), Φ, λ, nmodes)
         end
         moves = _link_moves(model, prob.G, s)
+        lk === nothing || _link_kg_mode_terms!(num, model, lk, ctx, lidx, s, idx, u, buf, λ, modes, nodal)
         for (b, a) in enumerate(nodal)
             (isempty(moves) || RΦ === nothing) || (num[b] += 2 * _link_dot(model, moves, Φ, modes[a], d -> RΦ[d, a]))
             out[a, j] -= num[b] / den[a]

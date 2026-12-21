@@ -61,7 +61,8 @@ call (not the model's writer slot): `factor_stiffness(model; geometric_stiffness
 at the first iteration, then `refactor!(f, model; geometric_stiffness = Kg)` with each
 new `Kg` (symbolic reuse while the sparsity pattern holds; docs/solve_plan.md §5.1, Q7).
 Through the model's rigid links (proposal 0061 §3.1) the factor is of `Tᵀ(S + K_G)T`, the
-load `Tᵀ(P − Pf − dPf)` and the iterate `u = T u_r`; K_G and N come from the full `u`.
+load `Tᵀ(P − Pf − dPf)` and the iterate `u = T u_r`; K_G and N come from the full `u`, and
+K_G includes the links' own term at the state's link forces (`_link_kg`, 0061 Q2).
 The load is `P − Pf(N)` on the free DOFs: the member loads' fixed-end forces at the axial
 forces of the previous state (0062 §2.6, §3; `Pf` at the first-order state, then
 `Pf + dPf` from [`_pdelta_load_shift!`](@ref)), so each iterate solves
@@ -124,6 +125,7 @@ function solve_pdelta!(model::Model;
     # S + K_G on the free DOFs (shells kept; through the model's links, Tᵀ(S + K_G)T).
     Kg = assemble_geometric_stiffness(model)
     dPf = _pdelta_load_shift!(model, false)
+    Kg = _with_link_kg(model, Kg, dPf)        # the links' own term at this state's link forces
     f = factor_stiffness(model; geometric_stiffness = Kg)
     G = f.G                                   # the links' map (0061 §3.1), nothing without
     Ffull = G === nothing ? nothing : model.P .- model.Pf
@@ -191,11 +193,19 @@ end
 # Utility Functions
 # =============================================================================
 
+"""`Kg + H`, H the links' own geometric stiffness ([`_link_kg`](@ref), proposal 0061 Q2,
+register A-765) at the link forces of the state: the residual `(S + Kg)u − (P − Pf − dPf)`
+at the tied slave rows, with the state's own `Kg` and `dPf` (A-469). `Kg` without links."""
+function _with_link_kg(model::Model, Kg::SparseMatrixCSC{Float64, Int}, dPf::Vector{Float64})
+    model._T === nothing && return Kg
+    return Kg + _link_kg(model, (model.S + Kg) * model.u .- (model.P .- model.Pf .- dPf))::SparseMatrixCSC{Float64, Int}
+end
+
 """
     _post_process_pdelta!(model) -> (Kg, dPf)
 
 Write the second-order results of `model.u` and return `Kg`, the ΔK of this state
-(`assemble_geometric_stiffness` from the axial forces N(u)), and `dPf`, the change of the
+(`assemble_geometric_stiffness` from the axial forces N(u)) and, through rigid links, the links' own term at its link forces (`_with_link_kg`), and `dPf`, the change of the
 fixed-end force vector to `Pf(N(u))` ([`_pdelta_load_shift!`](@ref), 0062 §2.6): element
 forces `R·((K + ΔK_e)·u_e + Q_e(N))` (`post_process_elements!`,
 `_assemble_geometric_stiffness`, `_pdelta_load_shift!`), reactions
@@ -209,6 +219,7 @@ function _post_process_pdelta!(model::Model)
     post_process_elements!(model)
     Kg = _assemble_geometric_stiffness(model, true)   # adds R·K_G,e·u_e to the end forces
     dPf = _pdelta_load_shift!(model, true)             # adds R·(Q_e(N) − Q_e) to them
+    Kg = _with_link_kg(model, Kg, dPf)                 # the links' own term (0061 Q2, A-765)
     reactions!(model; geometric_stiffness = Kg)
     fx = model.fixedDOFs
     T = model._T                                       # r = Gᵀ((S + ΔK)u − P + Pf + dPf) (0061)

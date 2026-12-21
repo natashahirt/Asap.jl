@@ -182,6 +182,104 @@ function _reduce_pencil(red, A::AbstractMatrix)
 end
 
 """
+    _link_kg(model, c) -> Union{Nothing, SparseMatrixCSC{Float64, Int}}
+
+The links' own geometric stiffness (proposal 0061 §3.2, "the limit of the claim"; Q2, user
+decision 21 Dec 2026, register A-765). The linear constraint `u_B = u_A + θ_A × r` omits the
+second-order part of a rigid offset, `u_B = u_A + (R(θ_A) − I) r`. With the link force f at
+the slave, the multiplier term of the constrained energy is `f·(R(θ_A) − I) r` (μ = −f at
+stationarity), whose Hessian in θ_A at θ_A = 0 is, on the master's three rotations,
+
+    H = ½ (f rᵀ + r fᵀ) − (f·r) I,     r = x_B − x_A,
+
+added to `TᵀK_G T` wherever K_G comes from a solved state (load-driven buckling, P-Δ; not the
+prescribed-stress σ form, whose state carries no link force). f is `c` at the slave's tied
+translations, `c = K u − F` (§4 notation: the forces the links apply, the full residual at
+the tied slave rows), and zero on a released one. Checked against a central-difference
+Hessian of `f·(R(θ) − I) r`, R the Rodrigues rotation (test_link_stability.jl). `nothing`
+when no link ties a DOF.
+"""
+function _link_kg(model::Model, c::AbstractVector{Float64})
+    model._T === nothing && return nothing
+    Is = Int[]; Js = Int[]; Vs = Float64[]
+    for l in model.links
+        f, r = _link_fr(l, c)
+        gA = l.nodeA.globalID
+        fr = _dot3(f, r)
+        for b in 1:3, a in 1:3
+            v = 0.5 * (f[a] * r[b] + r[a] * f[b]) - (a == b ? fr : 0.0)
+            v == 0 || (push!(Is, gA[3 + a]); push!(Js, gA[3 + b]); push!(Vs, v))
+        end
+    end
+    return sparse(Is, Js, Vs, model.nDOFs, model.nDOFs)
+end
+
+"""
+    _link_kg_state(model, u, c, Jn) -> (Hu, Jn′)
+
+The links' own term in a P-Δ state u ([`_link_kg`](@ref), 0061 Q2, A-765): `Hu = H(c)u`
+(over all DOFs, nonzero at the masters' rotations) and the Jacobian `Jn′ = Jn + H(c) +
+∂(H(c)u)/∂c · Jn`, with `c` the residual without the term (`c = (S + K_G)u − F`; its link
+forces at the tied slave rows) and `Jn` its Jacobian ∂c/∂u. Per link, with θ the master's
+rotations, H(f)θ = ½(f (r·θ) + r (f·θ)) − (f·r) θ, so ∂(Hθ)/∂f = ½(r·θ) I + ½ r θᵀ − θ rᵀ
+on the tied components.
+"""
+function _link_kg_state(model::Model, u::AbstractVector{Float64}, c::AbstractVector{Float64},
+                        Jn::SparseMatrixCSC{Float64, Int})
+    n = model.nDOFs
+    Hu = zeros(n)
+    Is = Int[]; Js = Int[]; Vs = Float64[]
+    for l in model.links
+        f, r = _link_fr(l, c)
+        gA, gB = l.nodeA.globalID, l.nodeB.globalID
+        θ = ntuple(a -> u[gA[3 + a]], 3)
+        rθ, fθ, fr = _dot3(r, θ), _dot3(f, θ), _dot3(f, r)
+        for a in 1:3
+            Hu[gA[3 + a]] += 0.5 * (f[a] * rθ + r[a] * fθ) - fr * θ[a]
+            for i in 1:3
+                l.release[i] && continue
+                v = (a == i ? 0.5 * rθ : 0.0) + 0.5 * r[a] * θ[i] - θ[a] * r[i]
+                v == 0 || (push!(Is, gA[3 + a]); push!(Js, gB[i]); push!(Vs, v))
+            end
+        end
+    end
+    M = sparse(Is, Js, Vs, n, n)
+    return Hu, Jn + _link_kg(model, c) + M * Jn
+end
+
+"""Add the links' own term to a P-Δ right-hand side `rhs = −∂_p c` at fixed u (0061 Q2,
+A-765): `−∂_p(H(c)θ) = −(∂(Hθ)/∂f ∂_p f + ∂(Hθ)/∂r dr)` at each master's rotations, with
+`∂_p f = −rhs` at the tied slave rows (so `rhs` must be complete there), `c` the state's
+residual and `dr` the seed's move of the slave less its master's (`idx`).
+∂(Hθ)/∂r = ½ f θᵀ + ½ (f·θ) I − θ fᵀ."""
+function _link_kg_rhs!(rhs::AbstractVector{Float64}, model::Model, c::AbstractVector{Float64},
+                       u::AbstractVector{Float64}, idx::_SeedIndex)
+    for l in model.links
+        f, r = _link_fr(l, c)
+        gA, gB = l.nodeA.globalID, l.nodeB.globalID
+        θ = ntuple(a -> u[gA[3 + a]], 3)
+        rθ, fθ = _dot3(r, θ), _dot3(f, θ)
+        sB, sA = _seed_of(idx, l.nodeB), _seed_of(idx, l.nodeA)
+        dr = ntuple(i -> sB[i] - sA[i], 3)
+        for a in 1:3, i in 1:3
+            Mai = l.release[i] ? 0.0 : (a == i ? 0.5 * rθ : 0.0) + 0.5 * r[a] * θ[i] - θ[a] * r[i]
+            Dai = 0.5 * f[a] * θ[i] + (a == i ? 0.5 * fθ : 0.0) - θ[a] * f[i]
+            rhs[gA[3 + a]] += Mai * rhs[gB[i]] - Dai * dr[i]
+        end
+    end
+    return rhs
+end
+
+"""The link force f of link `l` at its slave from `c` (`c = K u − F`, zero on a released
+translation) and its offset `r = x_B − x_A`."""
+@inline function _link_fr(l::RigidLink, c::AbstractVector{<:Real})
+    gB = l.nodeB.globalID
+    f = ntuple(i -> l.release[i] ? zero(eltype(c)) : c[gB[i]], 3)
+    r = ntuple(i -> l.nodeB.position[i] - l.nodeA.position[i], 3)
+    return f, r
+end
+
+"""
     condense_floor(model, retained; factor = 1.0, cache = nothing,
                    planar_rtol = FLOOR_PLANAR_RTOL, pivot_rtol = PIVOT_RTOL)
         -> FloorCondensation

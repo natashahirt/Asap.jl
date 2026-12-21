@@ -4,10 +4,11 @@ Buckling Analysis
 
 Frame models (proposal 0062 §4): the n smallest load factors λ > 0 with
 
-    K(λ) φ = 0,     K(λ) = S + Σ_frames ΔK_e(λ N⁰_e) + λ K_G,shell,
+    K(λ) φ = 0,     K(λ) = S + Σ_frames ΔK_e(λ N⁰_e) + λ K_G,shell + λ H_links,
 
 N⁰_e the axial forces of the first-order state, ΔK_e the exact stiffness change of the
-stability-function element (`stability_functions.jl`). K is transcendental in λ: roots are
+stability-function element (`stability_functions.jl`), H_links the rigid links' own term at
+the first-order link forces (`_link_kg`, proposal 0061 Q2), all reduced through the links. K is transcendental in λ: roots are
 isolated by the Wittrick–Williams count J(λ) = J₀(λ) + s{K(λ)} (Wittrick & Williams 1971,
 eq. (19) p. 273; 0062 §4.2) and polished by a bracketed Newton step (§4.3); the starting
 estimates are the linear pencil (K + λ K′(0))φ = 0, today's first-order K_G, whose roots
@@ -65,6 +66,21 @@ function _first_order_state!(model::Model)
     post_process!(model)
     return nothing
 end
+
+"""The K_G of the buckling pencils (the linear term in λ): the frames' first-order
+`N·∂ΔK_e/∂N|₀` and the shells' K_G of the first-order state, and the links' own term at its
+link forces ([`_first_order_link_kg`](@ref))."""
+function _first_order_kg(model::Model)
+    Kg = _assemble_geometric_stiffness(model, false; first_order = true)
+    H = _first_order_link_kg(model)
+    return H === nothing ? Kg : Kg + H
+end
+
+"""The links' own geometric stiffness ([`_link_kg`](@ref), 0061 Q2, A-765) at the link
+forces of the first-order state, `c = S u − (P − Pf)`: at load factor λ they are λc, so the
+term is linear in λ, with K_G."""
+_first_order_link_kg(model::Model) =
+    model._T === nothing ? nothing : _link_kg(model, model.S * model.u .- (model.P .- model.Pf))
 
 # =============================================================================
 # Core Eigenvalue Solve
@@ -199,7 +215,7 @@ function solve_buckling!(model::Model; n::Int = 6)
     _first_order_state!(model)  # processes the model first if needed
     # Without frame elements K(λ) = S + λK_G exactly: the pencil is the problem (0062 §4).
     isempty(model.frame_elements) &&
-        return _solve_buckling_eigen(model, _assemble_geometric_stiffness(model, false; first_order = true), n)
+        return _solve_buckling_eigen(model, _first_order_kg(model), n)
     return _exact_buckling(model, n)
 end
 
@@ -295,7 +311,9 @@ function _BucklingProblem(model::Model)
     for elem in model.shell_elements
         _push_element_Kg!(I, J, V, elem.globalID, geometric_stiffness(elem, model))
     end
-    Kgs = sparse(I, J, V, model.nDOFs, model.nDOFs)[free, free]
+    Kgs = sparse(I, J, V, model.nDOFs, model.nDOFs)
+    H = _first_order_link_kg(model)                  # the links' own term (0061 Q2, A-765)
+    Kgs = (H === nothing ? Kgs : Kgs + H)[free, free]
     λmax = Inf
     for (e, el) in enumerate(model.frame_elements)
         λmax = min(λmax, _engesser_limit(el, N0[e])::Float64)
@@ -721,7 +739,7 @@ nothing is compressed.
 """
 function _exact_buckling(model::Model, n::Int)
     prob = _BucklingProblem(model)
-    λhat, Vhat = _buckling_pencil(model, _assemble_geometric_stiffness(model, false; first_order = true), n)
+    λhat, Vhat = _buckling_pencil(model, _first_order_kg(model), n)
     up = _buckling_upper(prob, λhat, n, λ -> _buckling_count(prob, λ)[1])
     st = _BucklingSearch(prob, n, λhat, Vhat, Float64[], Vector{Float64}[], Int[])
     up === nothing || _isolate!(st, 0.0, 0, up[1], up[2])
@@ -844,7 +862,7 @@ first-order (linear) state, as `solve_buckling!` writes them. A P-Δ state from
 function critical_load_factor(model::Model)
     _first_order_state!(model)  # processes the model first if needed
     if isempty(model.frame_elements)
-        result = _solve_buckling_eigen(model, _assemble_geometric_stiffness(model, false; first_order = true), 1)
+        result = _solve_buckling_eigen(model, _first_order_kg(model), 1)
         return result.n_modes > 0 ? result.load_factors[1] : Inf
     end
     return _exact_first_root(model)
