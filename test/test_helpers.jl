@@ -194,3 +194,30 @@ function reference_check(; source, reference, label, kind, expected, value, unit
                            rtol = Float64(rtol), atol = Float64(atol), judgment = Bool(judgment), pass))
     return pass
 end
+
+# ---- Angle-ply sections for element tests (register A-750 / A-753) ---------------------
+
+"""
+    _angle_ply_section(plies; offset = 0.0) -> ShellSection
+
+A ply-stack section whose plies may be at any angle, for tests of the shell element, the
+material axis and the laminate sums. `ShellSection(plies)` refuses angles other than 0/90
+(interim guard, register A-753), because its layered transverse shear stiffness (A-750) is
+built for 0/90 plies only. A, B, D, m, S, I are Asap's own sums (`Asap._ply_sums`); `As` is
+the pre-A-750 parabolic weight Σ (5/4)·Q̄tsₖ·[(zₖ − zₖ₋₁) − (4/3)(zₖ³ − zₖ₋₁³)/h²] (z from the
+mid-plane), operation for operation the 0.8.0 constructor, so these tests keep their
+numbers. That As is a positive-definite test input only, not a laminate's shear stiffness.
+"""
+function _angle_ply_section(plies; offset = 0.0)
+    s = Asap._ply_sums(plies, offset)
+    h = s.t
+    As = zero(Asap.SMatrix{2, 2, Float64, 4})
+    zm = -h / 2
+    for p in s.plies
+        mb, mt = zm, zm + p.t
+        As += (5.0 / 4.0) .* Asap._ply_Qts_bar(p) .* ((mt - mb) - (4.0 / 3.0) * (mt^3 - mb^3) / h^2)
+        zm = mt
+    end
+    return ShellSection(; A = s.A, B = s.B, D = s.D, As = (As + transpose(As)) / 2,
+                        m = s.m, S = s.S, I = s.I, t = h)
+end

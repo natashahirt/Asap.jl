@@ -105,21 +105,27 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
 
     # -------------------------------------------------------------------------
     # One isotropic ply ≡ the isotropic section (derived: A = Qt, B = 0, D = Qt³/12,
-    # As = (5/4)G(t − (4/3)(t³/4)/t²) = (5/6)Gt, m = ρt, I = ρt³/12; Q of an isotropic
-    # ply with G12 = E/(2(1+ν)) is Dps). Round-off window 1e-15 relative.
+    # m = ρt, I = ρt³/12; Q of an isotropic ply with G12 = E/(2(1+ν)) is Dps). The layered
+    # shear of one ply is (5/6)Gt (`_layered_shear`: D̃ = Qt³/12, ∫s²du = Q²t⁵/120, so
+    # D̃²/(∫s²/G) = (5/6)Gt), at θ = 0 and π/2 (other angles are refused, A-753, and their
+    # A, B, D, m, I are checked through the laminate sums). Round-off window 1e-15 relative.
     # -------------------------------------------------------------------------
     @testset "one isotropic ply ≡ isotropic section" begin
         t, E, ν, ρ = 0.2, 30e9, 0.2, 2400.0
         s = ShellSection(; t, E, ν, ρ)
         for θ in (0.0, π / 6, -π / 3)
-            p = ShellSection([(; t, E1 = E, E2 = E, G12 = E / (2 * (1 + ν)), ν12 = ν, θ, ρ)])
-            for f in (:A, :D, :As)
+            p = _angle_ply_section([(; t, E1 = E, E2 = E, G12 = E / (2 * (1 + ν)), ν12 = ν, θ, ρ)])
+            for f in (:A, :D)
                 @test norm(getfield(p, f) - getfield(s, f)) <= 1e-15 * norm(getfield(s, f))
             end
             @test norm(p.B) <= 1e-15 * norm(s.A) * t
             @test p.m ≈ s.m rtol = 1e-15
             @test p.I ≈ s.I rtol = 1e-15
             @test p.t == t
+        end
+        for θ in (0.0, π / 2)
+            p = ShellSection([(; t, E1 = E, E2 = E, G12 = E / (2 * (1 + ν)), ν12 = ν, θ, ρ)])
+            @test norm(p.As - s.As) <= 1e-15 * norm(s.As)
         end
     end
 
@@ -134,7 +140,7 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
     @testset "Q̄: strain energy is frame-independent" begin
         for θ in (0.0, π / 2, π / 4, π / 6, -π / 6, 1.0)
             ply = (; t = 1.0, θ, ρ = 0.0, _SS_CF...)
-            Qb = ShellSection([ply]).A                   # one ply of t = 1: A = Q̄
+            Qb = _angle_ply_section([ply]).A                   # one ply of t = 1: A = Q̄
             Q = _ss_Q(ply)
             c, s = cos(θ), sin(θ)
             Rm = [c -s; s c]                             # columns e1, e2
@@ -163,7 +169,7 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
     # A ply of t = 1 m has A = Q̄. Window 1e-13 relative (the 15 digits written above).
     # -------------------------------------------------------------------------
     @testset "Q̄ at θ = 30°: the four-term expansions, numerically" begin
-        Qb = ShellSection([(; t = 1.0, θ = π / 6, ρ = 0.0, _SS_CF...)]).A
+        Qb = _angle_ply_section([(; t = 1.0, θ = π / 6, ρ = 0.0, _SS_CF...)]).A
         ref = 1e9 .* [84.7708483105679 26.4441049604601 41.8521874233641;
                       26.4441049604601 19.3502875629044 14.8036801139357;
                       41.8521874233641 14.8036801139357 28.4246944644141]
@@ -199,10 +205,10 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
     # -------------------------------------------------------------------------
     @testset "symmetric stack B = 0; balanced ±θ A16 = A26 = 0" begin
         ply(t, θ) = (; t, θ, ρ = 0.0, _SS_CF...)
-        sym = ShellSection([ply(0.001, π / 6), ply(0.002, -π / 4), ply(0.001, π / 2),
+        sym = _angle_ply_section([ply(0.001, π / 6), ply(0.002, -π / 4), ply(0.001, π / 2),
                             ply(0.002, -π / 4), ply(0.001, π / 6)])
         @test norm(sym.B) <= 1e-14 * norm(sym.A) * sym.t
-        bal = ShellSection([ply(0.002, π / 5), ply(0.002, -π / 5)])
+        bal = _angle_ply_section([ply(0.002, π / 5), ply(0.002, -π / 5)])
         @test abs(bal.A[1, 3]) <= 1e-14 * norm(bal.A) && abs(bal.A[2, 3]) <= 1e-14 * norm(bal.A)
         @test norm(bal.B) > 1e-3 * norm(bal.A) * bal.t      # antisymmetric: B16, B26 ≠ 0
     end
@@ -214,25 +220,27 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
     # z = z₀ − e. Then (each ∫ over the thickness of Q̄ or ρ):
     #   A = ∫Q̄ dz = A₀;   B = ∫Q̄ (z₀ − e) dz = B₀ − e·A₀;
     #   D = ∫Q̄ (z₀ − e)² dz = D₀ − 2e·B₀ + e²·A₀;   m = m₀;   I = I₀ − 2e·S₁ + e²·m₀,
-    # S₁ = ∫ρ z₀ dz (zero for densities symmetric about the mid-plane). As is unchanged (its
-    # parabolic weight is about the mid-plane). A symmetric stack (B₀ = 0) offset by e > 0
+    # S₁ = ∫ρ z₀ dz (zero for densities symmetric about the mid-plane). As is unchanged: the
+    # layered shear (A-750) is computed about the mid-plane and its neutral axis moves with
+    # the material, so `==` on a 0/90 stack (angle plies are refused there, A-753). A symmetric stack (B₀ = 0) offset by e > 0
     # has B = −e·A₀: the reference surface above the mid-plane, so stretching it with no
     # curvature leaves most of the material below it. Window 1e-12 relative.
     # -------------------------------------------------------------------------
     @testset "offset: parallel-axis shift" begin
         plies = [(; t = 0.002, θ = 0.0, ρ = 1600.0, _SS_CF...), (; t = 0.003, θ = π / 3, ρ = 1500.0, _SS_CF...),
                  (; t = 0.001, θ = -π / 4, ρ = 1700.0, _SS_CF...)]
-        s0 = ShellSection(plies)
+        s0 = _angle_ply_section(plies)
+        plies90 = [(; p..., θ = θ) for (p, θ) in zip(plies, (0.0, π / 2, 0.0))]   # unsymmetric 0/90
         h = s0.t
         S1 = sum(p.ρ * ((z + p.t)^2 - z^2) / 2 for (p, z) in zip(plies, cumsum([-h / 2; [q.t for q in plies[1:end-1]]])))
         for e in (1e-3, -2.5e-3, 0.01)
-            s = ShellSection(plies; offset = e)
+            s = _angle_ply_section(plies; offset = e)
             @test norm(s.A - s0.A) <= 1e-12 * norm(s0.A)
             @test norm(s.B - (s0.B - e * s0.A)) <= 1e-12 * norm(s0.A) * h
             @test norm(s.D - (s0.D - 2e * s0.B + e^2 * s0.A)) <= 1e-12 * norm(s0.A) * h^2
-            @test s.As == s0.As
             @test s.m ≈ s0.m rtol = 1e-14
             @test s.I ≈ s0.I - 2e * S1 + e^2 * s0.m rtol = 1e-12
+            @test ShellSection(plies90; offset = e).As == ShellSection(plies90).As
         end
     end
 
@@ -245,20 +253,20 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
     # -------------------------------------------------------------------------
     @testset "m = Σρt, S = Σρ∫z dz, I = Σρ∫z² dz (hand)" begin
         cf = (; E1 = 1.4e11, E2 = 1.0e10, G12 = 5.0e9, ν12 = 0.3, G13 = 4.0e9, G23 = 3.0e9)
-        s = ShellSection([(; t = 0.002, θ = 0.0, ρ = 1600.0, cf...), (; t = 0.002, θ = π / 2, ρ = 1500.0, cf...),
+        s = _angle_ply_section([(; t = 0.002, θ = 0.0, ρ = 1600.0, cf...), (; t = 0.002, θ = π / 2, ρ = 1500.0, cf...),
                           (; t = 0.001, θ = π / 4, ρ = 1700.0, cf...)])
         @test s.m ≈ 7.9 rtol = 1e-14
         @test s.I ≈ (1600 * 1.55e-8 + 1500 * 3.5e-9 + 1700 * 1.225e-8) / 3 rtol = 1e-14
         @test s.I ≈ 1.6958333333333333e-5 rtol = 1e-14
         @test s.S ≈ 1.0e-4 rtol = 1e-12
-        # Proof 2 anchor: this stack through Asap 0.6 `laminate_stiffnesses` /
-        # `laminate_transverse_shear_stiffness` at 958e73b (captured, 17 digits). 0.6 did not
-        # symmetrise; the new sums do, so the window is round-off, 1e-14 relative.
+        # Proof 2 anchor: this stack through Asap 0.6 `laminate_stiffnesses` at 958e73b
+        # (captured, 17 digits). 0.6 did not symmetrise; the new sums do, so the window is
+        # round-off, 1e-14 relative. The 0.6 As anchor is dropped (A-750): 0.6's parabolic
+        # shear weight is the defect A-750 replaced, and the 45° ply is refused (A-753).
         A06 = [3.461933860531992e8 4.632997843278218e7 3.271028037383178e7; 4.632997843278218e7 3.461933860531992e8 3.271028037383178e7; 3.2710280373831786e7 3.2710280373831786e7 5.6232925952552125e7]
         B06 = [-324148.09489575843 62465.85190510427 65420.56074766357; 62465.85190510427 199216.39108554996 65420.56074766355; 65420.560747663585 65420.56074766356 62465.85190510425]
         D06 = [920.4526120297152 158.98664030673382 133.56697819314647; 158.98664030673382 397.0881260484064 133.5669781931464; 133.5669781931465 133.5669781931464 179.6177809729212]
-        As06 = [1.4183333333333334e7 216666.66666666674; 216666.6666666668 1.4983333333333334e7]
-        for (M, R) in ((s.A, A06), (s.B, B06), (s.D, D06), (s.As, As06))
+        for (M, R) in ((s.A, A06), (s.B, B06), (s.D, D06))
             @test norm(M - R) <= 1e-14 * norm(R)
         end
         # Lumped element mass, in element axes.
@@ -276,15 +284,15 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
     end
 
     @testset "0.6 anchor: Kaw-type stack with offset" begin
-        # [0/30/−45], 5 mm plies, offset 1 mm, through 0.6 at 958e73b (captured).
+        # [0/30/−45], 5 mm plies, offset 1 mm, through 0.6 at 958e73b (captured). A, B, D
+        # only: the As anchor is dropped as above (A-750, A-753).
         cf = (; E1 = 1.81e11, E2 = 1.03e10, G12 = 7.17e9, ν12 = 0.28, G13 = 6.0e9, G23 = 5.0e9, ρ = 1600.0)
-        s = ShellSection([(; t = 0.005, θ = 0.0, cf...), (; t = 0.005, θ = deg2rad(30.0), cf...),
+        s = _angle_ply_section([(; t = 0.005, θ = 0.0, cf...), (; t = 0.005, θ = deg2rad(30.0), cf...),
                           (; t = 0.005, θ = deg2rad(-45.0), cf...)]; offset = 0.001)
         A06 = [1.739240863236912e9 3.883864106648623e8 5.663373085380718e7; 3.883864106648624e8 4.5325351237743104e8 -1.1406360954371348e8; 5.663373085380736e7 -1.1406360954371345e8 4.524825439996163e8]
         B06 = [-4.868074668953999e6 597135.1436197557 -1.1282898565700415e6; 597135.1436197557 704537.1847704183 -957592.5161725204; -1.1282898565700413e6 -957592.5161725204 533039.0102850016]
         D06 = [41428.942622267044 4878.320540157947 -3040.3477070161302; 4878.320540157947 7457.443437062411 -3566.664506575151; -3040.347707016129 -3566.664506575151 6144.219173519339]
-        As06 = [7.1875e7 985724.5947216926; 985724.5947216926 6.562499999999999e7]
-        for (M, R) in ((s.A, A06), (s.B, B06), (s.D, D06), (s.As, As06))
+        for (M, R) in ((s.A, A06), (s.B, B06), (s.D, D06))
             @test norm(M - R) <= 1e-14 * norm(R)
         end
     end
@@ -344,7 +352,7 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
         for (i, n) in enumerate(nodes)
             n.nodeID = i; n.globalID = collect(6(i - 1) + 1:6i)
         end
-        sec = ShellSection([(; t = 0.0005, θ = 0.0, ρ = 1600.0, _SS_CF...), (; t = 0.0005, θ = π / 4, ρ = 1600.0, _SS_CF...)])
+        sec = _angle_ply_section([(; t = 0.0005, θ = 0.0, ρ = 1600.0, _SS_CF...), (; t = 0.0005, θ = π / 4, ρ = 1600.0, _SS_CF...)])
         @test !iszero(sec.B)
         el = ShellTri3(nodes, sec; material_axis = (1.0, 0.0, 0.0)); process!(el)
         @test el.K == el.K'
@@ -367,7 +375,7 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
     @testset "first mass moment S: hand, rigid-link oracle, symmetric bitwise, seed vs FD" begin
         ply = (; t = 0.2, E1 = 30e9, E2 = 12e9, G12 = 5e9, ν12 = 0.25, θ = 0.3, ρ = 2400.0)
         e = 0.15
-        so, s0 = ShellSection([ply]; offset = e), ShellSection([ply])
+        so, s0 = _angle_ply_section([ply]; offset = e), _angle_ply_section([ply])
         # Hand: the reference surface e above the mid-plane puts the mass e below it.
         @test so.S ≈ -s0.m * e rtol = 1e-14
         @test so.I ≈ s0.I + s0.m * e^2 rtol = 1e-14
@@ -406,7 +414,7 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
         # A stack symmetric about the reference surface: S = 0 exactly, and the mass is the
         # 0.6 one bitwise: m·A/3, I·A/3 (lumped), (A/12)·[2 1 1; 1 2 1; 1 1 2]·m, ·I.
         cf = (; E1 = 1.4e11, E2 = 1.0e10, G12 = 5.0e9, ν12 = 0.3, ρ = 1600.0)
-        ss = ShellSection([(; t = 0.00137, θ = deg2rad(a), cf...) for a in (0, 45, -45, 90, -45, 45, 0)])
+        ss = _angle_ply_section([(; t = 0.00137, θ = deg2rad(a), cf...) for a in (0, 45, -45, 90, -45, 45, 0)])
         @test ss.S === 0.0
         el = ShellTri3(Tuple(Node(X[i, :], :free) for i in 1:3), ss; material_axis = (1.0, 0.0, 0.0)); process!(el)
         A = el.area
@@ -427,7 +435,7 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
         # rebuilt model's first eigenvalues; without dS the match breaks.
         function plate(off)
             g = [Node([0.5 * (i - 1), 0.4 * (j - 1), 0.0], i == 1 ? :fixed : :free) for i in 1:5, j in 1:4]
-            sec = ShellSection([ply]; offset = off)
+            sec = _angle_ply_section([ply]; offset = off)
             shs = ShellTri3[]
             for i in 1:4, j in 1:3
                 a, b, c, dd = g[i, j], g[i + 1, j], g[i + 1, j + 1], g[i, j + 1]

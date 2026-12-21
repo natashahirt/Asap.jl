@@ -14,7 +14,7 @@ using Random
 
 # Unsymmetric laminate [0 / 45 / −30] of test_composite_mitc3plus.jl: A, B, D, H full.
 _rc_ply(t, θ) = (; t, E1 = 181e9, E2 = 10.3e9, G12 = 7.17e9, ν12 = 0.28, θ, ρ = 0.0, G13 = 7.17e9, G23 = 3.0e9)
-const _RC_UNSYM = ShellSection([_rc_ply(0.03, 0.0), _rc_ply(0.05, π / 4), _rc_ply(0.02, -π / 6)])
+const _RC_UNSYM = _angle_ply_section([_rc_ply(0.03, 0.0), _rc_ply(0.05, π / 4), _rc_ply(0.02, -π / 6)])
 
 # A general triangle, tilted out of the global xy plane so that R is not the identity (m).
 const _RC_X = [0.1 -0.2 0.3; 2.1 0.2 0.5; 0.9 1.5 -0.4]

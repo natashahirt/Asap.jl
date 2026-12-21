@@ -498,7 +498,23 @@ function composite_model()
     g = [N(x, y, 0.02x * y, x == 0.0 ? :fixed : :free) for x in 0.0:1.0:2.0, y in 0.0:1.0:2.0]
     if _SECTION_API
         ply(t, θ) = (; t, E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3, θ = deg2rad(θ), ρ = 1600.0)
-        lam = ShellSection([ply(0.002, 0.0), ply(0.002, 90.0), ply(0.001, 45.0)])
+        plies = [ply(0.002, 0.0), ply(0.002, 90.0), ply(0.001, 45.0)]
+        # From A-750/A-753 ShellSection(plies) refuses the 45° ply (its layered shear is for
+        # 0/90 plies). The leaf keeps its section: the laminate sums with the pre-A-750
+        # parabolic As (as the 0.8.0 constructor, operation for operation), through the
+        # direct constructor. Before, the ply-stack constructor computes the same.
+        lam = if isdefined(Asap, :_ply_sums)
+            s = Asap._ply_sums(plies, 0.0)
+            As = zero(Asap.SMatrix{2, 2, Float64, 4}); zm = -s.t / 2
+            for p in s.plies
+                mb, mt = zm, zm + p.t
+                As += (5.0 / 4.0) .* Asap._ply_Qts_bar(p) .* ((mt - mb) - (4.0 / 3.0) * (mt^3 - mb^3) / s.t^2)
+                zm = mt
+            end
+            ShellSection(; A = s.A, B = s.B, D = s.D, As = (As + transpose(As)) / 2, m = s.m, S = s.S, I = s.I, t = s.t)
+        else
+            ShellSection(plies)
+        end
         # ply angles from global X (material_axis, 16 Dec 2026); before it, from each
         # element's edge 1→2
         el = hasfield(ShellTri3, :material_axis) ?

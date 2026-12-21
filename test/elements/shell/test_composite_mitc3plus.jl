@@ -30,7 +30,8 @@ using Unitful
 const _CM_PLY = (E1 = 181e9, E2 = 10.3e9, G12 = 7.17e9, ν12 = 0.28, G13 = 7.17e9, G23 = 3.0e9)
 _cm_ply(t, θ) = (; t, θ, ρ = 0.0, _CM_PLY...)    # θ in rad
 const _CM_PLIES = [_cm_ply(0.03, 0.0), _cm_ply(0.05, π / 4), _cm_ply(0.02, -π / 6)]
-const _CM_UNSYM = ShellSection(_CM_PLIES)
+const _CM_UNSYM = _angle_ply_section(_CM_PLIES)   # angle plies: As of the test helper (A-753)
+const _CM_P090 = [_cm_ply(0.03, 0.0), _cm_ply(0.05, π / 2), _cm_ply(0.02, 0.0)]
 
 const _CM_GENERAL = [0.0 0.0; 2.0 0.3; 0.7 1.6]   # m
 const _CM_FIG4A   = [0.0 0.0; 1.0 0.0; 0.0 1.0]   # [2014] Fig. 4(a), L = 1 (PDF p. 3)
@@ -241,15 +242,17 @@ end
 
     # -------------------------------------------------------------------------
     # Laminate transverse shear H (the section's As, critic A1, A2).
-    # One ply of thickness t on z ∈ [−t/2, t/2]: (5/4)(t − (4/3)(t³/4)/t²) = (5/6)t, so
-    # H = (5/6)·t·Q̄ts (derived). A ply at angle θ (fibre at θ from x, the sense of the
-    # in-plane Q̄) must give γᵀHγ = (5/6)·t·G13 for unit shear along the fibre (m, n),
-    # (5/6)·t·G23 across it (−n, m), and no cross term. Exact up to rounding: 1e-14.
+    # A ply at angle θ (fibre at θ from x, the sense of the in-plane Q̄): its shear
+    # stiffness in element axes Q̄ts must give γᵀQ̄tsγ = G13 for unit shear along the fibre
+    # (m, n), G23 across it (−n, m), and no cross term, at every θ. One ply of thickness t
+    # (θ = 0 or π/2; other angles are refused by the ply-stack constructor, A-753) has the
+    # layered shear H = (5/6)·t·Q̄ts (`_layered_shear`, derived there). Exact up to rounding: 1e-14.
     # -------------------------------------------------------------------------
     @testset "Transverse shear H: ply angle" begin
         t = 0.1
         for θ in (0.0, π / 2, π / 4, π / 6, -π / 6)
-            H = ShellSection([_cm_ply(t, θ)]).As
+            H = (5 / 6) * t * Asap._ply_Qts_bar(Asap._check_ply(_cm_ply(t, θ), 1))
+            θ in (0.0, π / 2) && @test norm(ShellSection([_cm_ply(t, θ)]).As - H) <= 1e-14 * norm(H)
             f, c = [cos(θ), sin(θ)], [-sin(θ), cos(θ)]
             @test abs(f' * H * f - 5 / 6 * t * _CM_PLY.G13) <= 1e-14 * t * _CM_PLY.G13
             @test abs(c' * H * c - 5 / 6 * t * _CM_PLY.G23) <= 1e-14 * t * _CM_PLY.G13
@@ -265,8 +268,8 @@ end
         for off in (0.0, 0.2t, 0.5t, t)
             Hi = ShellSection([(; t, E1 = E, E2 = E, G12 = G, ν12 = ν, θ = 0.0, ρ = 0.0)]; offset = off).As
             @test norm(Hi - 5 / 6 * G * t * I) <= 1e-14 * G * t
-            Hu = ShellSection(_CM_PLIES; offset = off * _CM_UNSYM.t / t).As
-            @test norm(Hu - _CM_UNSYM.As) <= 1e-12 * norm(Hu)
+            Hu = ShellSection(_CM_P090; offset = off * _CM_UNSYM.t / t).As   # unsymmetric 0/90
+            @test Hu == ShellSection(_CM_P090).As
         end
     end
 end

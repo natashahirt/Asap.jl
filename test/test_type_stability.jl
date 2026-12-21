@@ -244,7 +244,7 @@ const RETAINED = [FGRID[1, 1], FGRID[5, 1], FGRID[1, 5], FGRID[5, 5], FGRID[3, 3
 const S1 = PSHELLS[1]
 const X1 = [S1.nodes[a].position[c] for a in 1:3, c in 1:3]
 # An unsymmetric ply stack (B ≠ 0): the coupling branch of the shell kernel.
-const PLY_SEC = ShellSection([(; t = 0.002, E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3, θ = 0.0, ρ = 1600.0),
+const PLY_SEC = _angle_ply_section([(; t = 0.002, E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3, θ = 0.0, ρ = 1600.0),
                               (; t = 0.001, E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3, θ = π / 4, ρ = 1600.0)])
 
 # The model fixtures' concrete types: `Model` is parametric in its element and load

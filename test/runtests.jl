@@ -38,7 +38,7 @@ empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
         include("elements/shell/test_mitc3plus_kernels.jl")
         include("elements/shell/test_shelltri3_mitc3plus.jl")
         include("elements/shell/test_shell_section.jl")           # stiffness-form section (16 Dec 2026)
-        include("elements/shell/test_shell_section_nettles.jl")   # A-494: ply stack vs Nettles RP-1351, Vinson shear weight
+        include("elements/shell/test_shell_section_nettles.jl")   # A-494: ply stack vs Nettles RP-1351; A-750 layered shear
         include("elements/shell/test_coverage.jl")                # exact triangle ∩ polygon / disc areas
         include("elements/shell/test_material_orientation.jl")    # material_axis / reference_normal (16 Dec 2026)
         include("elements/shell/test_composite_mitc3plus.jl")

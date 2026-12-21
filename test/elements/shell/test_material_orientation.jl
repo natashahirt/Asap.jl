@@ -30,7 +30,7 @@ const _MO_PLIES = [
     (; t = 0.004, E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3, θ = π / 6, ρ = 1600.0, G13 = 5e9, G23 = 3.5e9),
     (; t = 0.004, E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3, θ = -π / 3, ρ = 1600.0, G13 = 5e9, G23 = 3.5e9),
     (; t = 0.006, E1 = 40e9, E2 = 8e9, G12 = 4e9, ν12 = 0.25, θ = 0.0, ρ = 1900.0)]
-const _MO_SEC = ShellSection(_MO_PLIES; offset = 0.001)       # unsymmetric: A₁₆, B ≠ 0
+const _MO_SEC = _angle_ply_section(_MO_PLIES; offset = 0.001)       # unsymmetric: A₁₆, B ≠ 0
 
 _mo_rot(axis, ang) = (k = normalize(collect(Float64, axis));
     K = [0 -k[3] k[2]; k[3] 0 -k[1]; -k[2] k[1] 0]; I(3) + sin(ang) * K + (1 - cos(ang)) * K * K)
@@ -207,7 +207,7 @@ _rel(a, b) = norm(a - b) / norm(b)
         # φ = 30°: a 0° ply with its axis 30° from x̂ is the ply at θ = 30° with the axis on
         # x̂, whose Q̄ test_shell_section checks against hand values
         p0 = (; t = 0.01, E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3, θ = 0.0, ρ = 0.0)
-        s0, s30 = ShellSection([p0]), ShellSection([merge(p0, (; θ = π / 6))])
+        s0, s30 = ShellSection([p0]), _angle_ply_section([merge(p0, (; θ = π / 6))])
         e30 = ShellTri3((Node([0.0, 0.0, 0.0], :free), Node([1.0, 0.0, 0.0], :free), Node([0.0, 1.0, 0.0], :free)),
                         s0; material_axis = (cos(π / 6), sin(π / 6), 0.0))
         Asap.lcs!(e30)
@@ -218,7 +218,7 @@ _rel(a, b) = norm(a - b) / norm(b)
     end
 
     @testset "(v) node order reversed on every triangle" begin
-        alt = ShellSection([merge(p, (; θ = p.θ + 0.4)) for p in _MO_PLIES]; offset = -0.002)
+        alt = _angle_ply_section([merge(p, (; θ = p.θ + 0.4)) for p in _MO_PLIES]; offset = -0.002)
         mA, gA, shA = _mo_plate(_MO_SEC)
         mB, gB, shB = _mo_plate(_MO_SEC; reverse = true)
         @test any(el -> el.LCS[3][3] < 0, shB) && all(el -> el.LCS[3][3] > 0, shA)

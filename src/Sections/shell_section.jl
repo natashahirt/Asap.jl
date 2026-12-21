@@ -48,8 +48,8 @@ refused): convert at the call site, e.g. `t = ustrip(u"m", h)`.
 Dps = E/(1−ν²)·[1 ν 0; ν 1 0; 0 0 (1−ν)/2], A = t·Dps, B = 0, D = (t³/12)·Dps,
 As = (5/6)·G·t·I₂ with G = E/(2(1+ν)), m = ρt, S = 0, I = ρt³/12. The shear correction 5/6 is
 the one `ShellTri3` has always used for a homogeneous plate (the default `κ = 5/6` of
-Asap 0.6), so isotropic results are unchanged; it is also what the ply-stack shear
-weighting gives for one homogeneous ply. For another shear correction, build the
+Asap 0.6), so isotropic results are unchanged; it is also what the ply-stack layered shear
+stiffness gives for one homogeneous ply. For another shear correction, build the
 matrices and use the direct constructor. ν must be in (−1, 0.5).
 
 **Ply stack** `ShellSection(plies; offset = 0.0)`: `plies` is a vector (or tuple) of
@@ -61,9 +61,15 @@ z = −h/2 − offset at the bottom. Classical laminate theory, integrated once:
 A, B, D = Σₖ Q̄ₖ·(zₖ − zₖ₋₁, (zₖ² − zₖ₋₁²)/2, (zₖ³ − zₖ₋₁³)/3), m = Σ ρₖ(zₖ − zₖ₋₁),
 S = Σ ρₖ(zₖ² − zₖ₋₁²)/2 (taken as 0 when |S| ≤ 1e-12·Σ|ρₖ(zₖ² − zₖ₋₁²)/2|, the round-off of
 its own sum: a stack symmetric about the reference surface has S = 0 exactly, so its
-mass is the isotropic-section one bitwise), I = Σ ρₖ(zₖ³ − zₖ₋₁³)/3, and As = Σₖ (5/4)·Q̄tsₖ·[(zₖ − zₖ₋₁) − (4/3)(zₖ³ − zₖ₋₁³)/h²]
-with z from the **mid-plane** for As (the parabolic shear weight does not move with the
-reference surface). See `_ply_Qbar`, `_ply_Qts_bar`.
+mass is the isotropic-section one bitwise), I = Σ ρₖ(zₖ³ − zₖ₋₁³)/3. As is the energy-consistent transverse shear stiffness of the
+bonded layers, (∫τ dz)²/∫τ²/G dz in each bending direction, with τ the Jourawski shear stress
+of the stack in cylindrical bending (register A-750, user decision 18 Dec 2026; derivation
+and assumptions in [`_layered_shear`](@ref)): one homogeneous ply gives (5/6)·G·t, a CLT
+layup gets the compliance of its soft cross layers in rolling shear, and As does not depend
+on `offset`. It assumes full bond between plies (no interlayer slip). Every ply must be at
+θ = 0 or π/2 (mod π/2): other angles are refused with an `ArgumentError` (interim guard,
+register A-753); build such a section with the direct constructor. See `_ply_Qbar`,
+`_ply_Qts_bar`.
 
 **Direct** `ShellSection(; A, B, D, As, m, S, I, t)`: the matrices as given (any 3×3 / 2×2
 real matrices, stored as `SMatrix`). `S` is required (0 for a section whose mass centre
@@ -158,15 +164,28 @@ end
 const _PLY_KEYS = (:t, :E1, :E2, :G12, :ν12, :θ, :ρ, :G13, :G23)
 
 function ShellSection(plies::Union{AbstractVector, Tuple}; offset::Real = 0.0)
+    s = _ply_sums(plies, offset)
+    return ShellSection(; A = s.A, B = s.B, D = s.D, As = _layered_shear(s.plies, s.t),
+                        m = s.m, S = s.S, I = s.I, t = s.t)
+end
+
+"""
+    _ply_sums(plies, offset) -> (; plies, A, B, D, m, S, I, t)
+
+The classical-laminate sums of a ply stack (see [`ShellSection`](@ref)): A, B, D (symmetrised),
+m, S, I, the total thickness `t` and the checked plies. Every ply angle is accepted; the
+transverse shear stiffness is not formed here ([`_layered_shear`](@ref) does that, for 0/90
+plies only). Tests and the snapshot build angle-ply sections from these sums with the direct
+constructor and an As of their own.
+"""
+function _ply_sums(plies::Union{AbstractVector, Tuple}, offset::Real)
     isempty(plies) && throw(ArgumentError("ShellSection: the ply stack is empty."))
     isfinite(offset) || throw(ArgumentError("ShellSection: offset = $offset must be finite (m)."))
     ps = map(_check_ply, collect(plies), 1:length(plies))
     h = sum(p.t for p in ps)
     A = B = D = zero(SMatrix{3, 3, Float64, 9})
-    As = zero(SMatrix{2, 2, Float64, 4})
     m = S = Sabs = I = 0.0
-    z = -h / 2 - offset            # reference-surface z (A, B, D, m, S, I)
-    zm = -h / 2                    # mid-plane z (As)
+    z = -h / 2 - offset            # reference-surface z
     for p in ps
         zb, zt = z, z + p.t
         Qb = _ply_Qbar(p)
@@ -177,15 +196,79 @@ function ShellSection(plies::Union{AbstractVector, Tuple}; offset::Real = 0.0)
         S += p.ρ * (zt^2 - zb^2) / 2
         Sabs += abs(p.ρ * (zt^2 - zb^2) / 2)
         I += p.ρ * (zt^3 - zb^3) / 3
-        mb, mt = zm, zm + p.t
-        As += (5.0 / 4.0) .* _ply_Qts_bar(p) .* ((mt - mb) - (4.0 / 3.0) * (mt^3 - mb^3) / h^2)
-        z, zm = zt, mt
+        z = zt
     end
     # Q̄ is symmetric in exact arithmetic; T \ (Q T̄) leaves round-off in the off-diagonal
     # pairs, so the sums are symmetrised (the mean of each pair) before the exact check.
     sym(M) = (M + transpose(M)) / 2
     abs(S) <= 1e-12 * Sabs && (S = 0.0)    # round-off of a symmetric stack's sum
-    return ShellSection(; A = sym(A), B = sym(B), D = sym(D), As = sym(As), m = m, S = S, I = I, t = h)
+    return (; plies = ps, A = sym(A), B = sym(B), D = sym(D), m, S, I, t = h)
+end
+
+"""
+    _layered_shear(plies, h) -> SMatrix{2,2}
+
+Transverse shear stiffness As of a stack of 0/90 plies (register A-750, method decided by
+the user 18 Dec 2026), from the shear-stress distribution of the bonded layers in each
+bending direction. ENGINEERING JUDGMENT: derived here from equilibrium; no source in the
+corpus states it (the sources wanted are listed in the register row of the angle guard).
+
+Direction x (y is the same with Q̄22, Q̄ts22). Cylindrical bending (∂/∂y = 0, εyy = κyy = 0),
+plies perfectly bonded, Nx constant along x. A ply's stress is σxx = Q̄11(ε₀ + zκ) (Q̄16 = 0
+for 0/90 plies), so Nx = A11ε₀ + B11κ and Mx = B11ε₀ + D11κ over the stack. Nx′ = 0 gives
+ε₀′ = −(B11/A11)κ′; the neutral axis is z̄ = B11/A11. Equilibrium ∂σxx/∂x + ∂τxz/∂z = 0
+with τxz = 0 on the bottom face gives Jourawski's
+  τxz(z) = −κ′ ∫ Q̄11(ζ)(ζ − z̄) dζ  (from the bottom face to z),
+and Qx = ∫τxz dz = −κ′(D11 − B11²/A11) = −κ′D̃ (τxz = 0 on the top face since Nx′ = 0). The
+energy-consistent stiffness equates Qx²/(2·As11) to the complementary energy ∫τxz²/(2Gxz) dz:
+  As11 = (∫τxz dz)² / ∫τxz²/Gxz dz = D̃² / Σₖ ∫ sₖ(u)²/Gₖ du,
+sₖ(u) = cₖ + Q̄11ₖu²/2 on ply k (u = z − z̄ from uₖ₋₁ to uₖ), cₖ = s(uₖ₋₁) − Q̄11ₖuₖ₋₁²/2
+carried from ply to ply (s = 0 at the bottom), so
+  ∫ sₖ² du = cₖ²(uₖ − uₖ₋₁) + cₖQ̄11ₖ(uₖ³ − uₖ₋₁³)/3 + Q̄11ₖ²(uₖ⁵ − uₖ₋₁⁵)/20.
+Gxz is the ply's Q̄ts11 ([`_ply_Qts_bar`](@ref)): G13 for a 0° ply, G23 (rolling shear in a
+CLT cross layer) for a 90° ply. As12 = 0: the two directions do not couple for 0/90 plies.
+z is measured from the mid-plane; z̄ moves with it, so As does not depend on the reference
+offset. One homogeneous ply gives As = (5/6)·G·h exactly, and a stack of identical plies
+gives the As of one ply of their total thickness (both tested).
+
+Assumptions: full bond (no interlayer slip: mechanically jointed layers, such as nailed or
+screwed panels, are not covered), cylindrical bending in each direction, linear elastic plies.
+Plies at another angle are refused (an interim guard, register A-753: As12 of coupled
+directions needs a source).
+"""
+function _layered_shear(ps, h::Float64)
+    for (k, p) in pairs(ps)
+        abs(sin(2 * p.θ)) <= 1e-12 || throw(ArgumentError(
+            "ShellSection: ply $k θ = $(p.θ) rad is not 0 or π/2 (mod π/2). The layered transverse " *
+            "shear stiffness (register A-750) is built for plies whose material axes are the " *
+            "section axes; a stack with other angles is refused (interim guard, register A-753). " *
+            "Give its As with ShellSection(; A, B, D, As, m, S, I, t)."))
+    end
+    As = ntuple(2) do d
+        A = B = D = 0.0
+        z = -h / 2
+        for p in ps
+            Q = _ply_Qbar(p)[d, d]
+            zb, zt = z, z + p.t
+            A += Q * (zt - zb)
+            B += Q * (zt^2 - zb^2) / 2
+            D += Q * (zt^3 - zb^3) / 3
+            z = zt
+        end
+        zbar = B / A
+        C = s = 0.0
+        z = -h / 2
+        for p in ps
+            Q, G = _ply_Qbar(p)[d, d], _ply_Qts_bar(p)[d, d]
+            ub, ut = z - zbar, z + p.t - zbar
+            c = s - Q * ub^2 / 2
+            C += (c^2 * (ut - ub) + c * Q * (ut^3 - ub^3) / 3 + Q^2 * (ut^5 - ub^5) / 20) / G
+            s = c + Q * ut^2 / 2
+            z += p.t
+        end
+        (D - B * zbar)^2 / C
+    end
+    return @SMatrix [As[1] 0.0; 0.0 As[2]]
 end
 
 """Check ply `k` (a named tuple, keys `_PLY_KEYS`, G13 and G23 optional) and return it
@@ -258,10 +341,8 @@ end
 Transverse shear stiffness of ply `p` in element axes, Tᵀ·diag(G13, G23)·T with
 T = [m n; −n m]: (γxz, γyz) is an in-plane vector, so γ₁₃ = m·γxz + n·γyz,
 γ₂₃ = −n·γxz + m·γyz, and equal energy gives Tᵀ Qts T (derivation from Asap 0.6
-`layup.jl`, unchanged). The parabolic weight applied to it in the stack sum is
-ENGINEERING JUDGMENT, source unverified (FinEtoolsFlexStructures attributes it to
-Vinson & Sierakowski, 2008, not in the corpus); for one homogeneous ply it gives
-(5/6)·G·t, the isotropic shear correction.
+`layup.jl`, unchanged). [`_layered_shear`](@ref) reads its diagonal (G13 or G23 for a
+0/90 ply).
 """
 _ply_Qts_bar(p) = _rotate_shear_stiffness((@SMatrix [p.G13 0.0; 0.0 p.G23]), cos(p.θ), sin(p.θ))
 

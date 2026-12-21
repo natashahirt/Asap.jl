@@ -7,6 +7,7 @@
 # written before the runs.
 
 include(joinpath(@__DIR__, "mitc3plus_problems.jl"))
+include(joinpath(@__DIR__, "..", "..", "test_helpers.jl"))   # _angle_ply_section (A-753)
 using Printf
 
 const TS = (1e-2, 1e-3, 1e-4)
@@ -345,8 +346,8 @@ println("|Δw(1e-3)|/|Δw(1e-2)| = ", f3(abs(dw[1e-3]) / abs(dw[1e-2])))
 println("\n### Unsymmetric laminate (clamped (a), ShellTri3 with a ply-stack ShellSection, u v θz free inside)\n")
 const PLY = (E1 = 181e9, E2 = 10.3e9, G12 = 7.17e9, ν12 = 0.28, G13 = 7.17e9, G23 = 3.0e9)
 ply(t, θ) = (; t, θ, ρ = 0.0, PLY...)   # θ in rad
-unsym = ShellSection([ply(0.03, 0.0), ply(0.05, π / 4), ply(0.02, -π / 6)])
-flip = ShellSection([ply(0.02, -π / 6), ply(0.05, π / 4), ply(0.03, 0.0)])
+unsym = _angle_ply_section([ply(0.03, 0.0), ply(0.05, π / 4), ply(0.02, -π / 6)])
+flip = _angle_ply_section([ply(0.02, -π / 6), ply(0.05, π / 4), ply(0.03, 0.0)])
 sym = ShellSection([ply(0.025, 0.0), ply(0.025, π / 2), ply(0.025, π / 2), ply(0.025, 0.0)])
 function lam_run(lam, N)
     m = clamped_mesh(N)

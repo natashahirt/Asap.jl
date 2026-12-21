@@ -196,8 +196,8 @@ include("mitc3plus_problems.jl")
         ply(t, θ) = (; t, θ, ρ = 0.0, P...)   # θ in rad
         run(lam) = p5_solve(clamped_mesh(16), 0.1; bc = clamped_bc, fix_inplane = false,
                             laminate = lam, q = 1e3)[1]
-        uu = run(ShellSection([ply(0.03, 0.0), ply(0.05, π / 4), ply(0.02, -π / 6)]))
-        uf = run(ShellSection([ply(0.02, -π / 6), ply(0.05, π / 4), ply(0.03, 0.0)]))
+        uu = run(_angle_ply_section([ply(0.03, 0.0), ply(0.05, π / 4), ply(0.02, -π / 6)]))
+        uf = run(_angle_ply_section([ply(0.02, -π / 6), ply(0.05, π / 4), ply(0.03, 0.0)]))
         us = run(ShellSection([ply(0.025, 0.0), ply(0.025, π / 2), ply(0.025, π / 2), ply(0.025, 0.0)]))
         W = 3:6:length(uu); U = sort([1:6:length(uu); 2:6:length(uu)])
         @test maximum(abs.(uu[W] - uf[W])) <= 1e-10 * maximum(abs.(uu[W]))
