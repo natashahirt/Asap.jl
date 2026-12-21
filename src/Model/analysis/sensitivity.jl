@@ -883,8 +883,10 @@ with the factor's link reduction `G` (`T = G[:, f.dofs]`, proposal 0061 §3.1), 
 dK u)` (0061 §4.1): T is constant for every seed that moves no link node relative to its
 master.
 """
-_reduce(f::StiffnessFactor, x::AbstractMatrix{Float64}) =
-    f.G === nothing ? x[f.dofs, :] : (transpose(f.G) * x)[f.dofs, :]
+function _reduce(f::StiffnessFactor, x::AbstractMatrix{Float64})
+    G = f.G                      # a local, so the branch narrows it (JET)
+    return G === nothing ? x[f.dofs, :] : (transpose(G) * x)[f.dofs, :]
+end
 
 """
     _expand(f, xr) -> Matrix{Float64}
@@ -895,7 +897,8 @@ _reduce(f::StiffnessFactor, x::AbstractMatrix{Float64}) =
 function _expand(f::StiffnessFactor, xr::AbstractMatrix{Float64}, n::Int)
     x = zeros(n, size(xr, 2))
     x[f.dofs, :] = xr
-    return f.G === nothing ? x : Matrix(f.G * x)
+    G = f.G
+    return G === nothing ? x : Matrix(G * x)
 end
 
 const _NO_MOVES = Tuple{Int, NTuple{3, Float64}}[]   # read only: never mutated
@@ -914,7 +917,8 @@ accepts only at a zero offset) is refused. Empty without links. The derivative i
 model at its current links (a seed does not change the tied set).
 """
 function _link_moves(model::Model, f::StiffnessFactor, s::ParameterSeed)
-    (f.G === nothing || isempty(s.nodes)) && return _NO_MOVES
+    G = f.G
+    (G === nothing || isempty(s.nodes)) && return _NO_MOVES
     idx = _SeedIndex(s)
     mv = Tuple{Int, NTuple{3, Float64}}[]
     for (k, l) in enumerate(model.links)
@@ -922,7 +926,7 @@ function _link_moves(model::Model, f::StiffnessFactor, s::ParameterSeed)
         a = _seed_of(idx, l.nodeA); b = _seed_of(idx, l.nodeB)
         a == b && continue
         gA = l.nodeA.globalID
-        all(j -> f.G[gA[3 + j], gA[3 + j]] == 1.0, 1:3) || throw(ArgumentError(
+        all(j -> G[gA[3 + j], gA[3 + j]] == 1.0, 1:3) || throw(ArgumentError(
             "sensitivity: a node seed moves RigidLink $k (id :$(l.id))'s slave relative to " *
             "its master, whose rotation is tied by another link (a chained link at a zero " *
             "offset); its dT is not formed (proposal 0061 §4.2)."))
@@ -1016,9 +1020,12 @@ sensitivities refuse a K_G or excluded shells). Then `du = T du_r + δ`.
 """
 function _reduce_moved(f::StiffnessFactor, model::Model, rhs::AbstractMatrix{Float64}, moves,
                        X::AbstractMatrix{Float64}, force)
-    isempty(moves) && return _reduce(f, rhs), nothing
+    G = f.G
+    (isempty(moves) || G === nothing) && return _reduce(f, rhs), nothing
+    # a seed that moves a link moves a linked node, so `_link_terms` built the force
+    force === nothing && throw(ArgumentError("sensitivity: internal: a moved link without its link forces"))
     δ = _link_delta!(zeros(model.nDOFs, size(rhs, 2)), model, moves, X)
-    P = transpose(f.G) * (rhs .- model.S * δ)
+    P = transpose(G) * (rhs .- model.S * δ)
     _link_dGt!(P, model, moves, force, -1.0)
     return P[f.dofs, :], δ
 end
@@ -1331,11 +1338,12 @@ function _basis_adjoint(model::Model, f::StiffnessFactor, U::StridedMatrix{Float
     Λr = zeros(model.nDOFs, length(basis))           # λ_r placed, zero on fixed DOFs
     Λr[f.dofs, :] = solve(f, Matrix{Float64}(dJdU))
     Λ1 = Wres === nothing ? Λr : Λr .- Wres          # Λ'
-    Λ = f.G === nothing ? Λ1 : Matrix(f.G * Λ1)      # λ = T λ_r (0061 §4.1)
+    G = f.G
+    Λ = G === nothing ? Λ1 : Matrix(G * Λ1)          # λ = T λ_r (0061 §4.1)
     Wfull === nothing || (Λ .-= Wfull)
     cλ = nothing                                     # (d, b) -> (K T λ_r − μ)[d, b]
-    if lt !== nothing && any(!isempty, lt.moves)
-        cλ = _link_force(model.S, Matrix(f.G * Λr), μ === nothing ? zeros(model.nDOFs, length(basis)) : μ)
+    if G !== nothing && lt !== nothing && any(!isempty, lt.moves)
+        cλ = _link_force(model.S, Matrix(G * Λr), μ === nothing ? zeros(model.nDOFs, length(basis)) : μ)
     end
     out = zeros(length(seeds))
     for (j, s) in enumerate(seeds)

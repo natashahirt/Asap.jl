@@ -21,8 +21,17 @@ Loads: the slab's self-weight `AreaLoad` (p = −ρ g t), the members' self-weig
 
 Oracle: central finite differences of the whole pipeline (rebuild the model at p ± h with
 its self-weight loads rebuilt, re-link, factor, solve, recover), relative steps 1e-4, 1e-5,
-1e-6 of the parameter; pass when the best step agrees to 1e-6 of the column's largest entry
-(0061 §4.4). Adjoint against tangent (same solves): 1e-10 relative. Tolerances ENGINEERING
+1e-6 of the parameter (0061 §4.4) and 1e-3; pass when the best step agrees to 1e-6 of the
+column's largest entry (0061 §4.4). The step 1e-3 is added for the row-by-row check, which
+judges a row against its own largest entry, stricter than §4.4: a row whose derivative is
+small against its value has a round-off floor `≈ ε·|D_r|/(h·|dD_r|)` above 1e-6 at the §4.4
+steps. Measured (gate 20261221-101649, `:members`, footprint moved in x, the cut's x-force
+rows: |D_r| = 1.1e5 N, |dD_r| = 25 N/m, step scale 0.3 m): the miss falls as h² (2.2e-5 at
+h = 3e-3 m, 2.0e-6 at 9e-4, 1.0e-7 at 3e-4) and then rises as 1/h (1.5e-7 at 9e-5, 6.3e-7 at
+3e-5, 2.6e-6 at 9e-6): round-off, not a missing term, and 1.04e-6 at the best §4.4 step on
+the gate's EPYC. At 1e-3 (h = 3e-4 m) it is 1.0e-7. A missing term misses at every step
+(no h² descent), so the larger step does not hide one; the D3 negative check still fails by
+more than 1e-3. Adjoint against tangent (same solves): 1e-10 relative. Tolerances ENGINEERING
 JUDGMENT (0061 §4.4).
 
 - D1 static tangent, dT = 0 (thickness with self-weight, spring, live pressure, a rigid
@@ -51,7 +60,7 @@ using Asap, Test, LinearAlgebra, ForwardDiff
 const _LS_G = 9.80665
 const _LS_RHO = 2400.0
 const _LS_E = 30e9
-const _LS_STEPS = (1e-4, 1e-5, 1e-6)
+const _LS_STEPS = (1e-3, 1e-4, 1e-5, 1e-6)   # 1e-3 beyond §4.4: the row round-off floor (header)
 const _LS_FD_RTOL = 1e-6
 const _LS_ADJ_RTOL = 1e-10
 const _LS_C = (3.0, 3.0)                     # the column
