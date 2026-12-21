@@ -356,10 +356,10 @@ end
     @test_throws r"FloorCondensation was built before an edit.*field `position`" scaled_floor_stiffness(fc, 2.0)
     q = _rd_plate(); q.n.position = p.n.position; process!(q.m)
     @test condense_floor(p.m, p.retained).S == condense_floor(q.m, q.retained).S
-    # a floor of two models, or of a model and none, is refused naming the element
-    @test_throws r"element 2 .* belongs to" Asap._condense_floor([p.shells[1], q.shells[2]], p.retained[1:1])
-    # the public element form refuses a model's elements: its links are the model's (0061 §3.3)
-    @test_throws "condense_floor(model, retained)" condense_floor(p.shells, p.retained)
+    # a floor is condensed through its model only: the element form is gone (A-768), so a
+    # floor of two models, or of a model and none, cannot be asked for
+    @test !hasmethod(condense_floor, Tuple{Vector{ShellTri3}, Vector{Node}})
+    @test !hasmethod(scaled_floor_stiffness, Tuple{Vector{ShellTri3}, Vector{Node}, Float64})
 end
 
 @testset "T4a: covered edits make the solved state stale until solve!" begin

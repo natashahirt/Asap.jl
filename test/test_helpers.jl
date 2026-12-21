@@ -142,6 +142,14 @@ function _with(t::Tuple, idx, v)
 end
 
 """
+    floor_model(shells) -> Model
+
+A model of the floor `shells` alone (their nodes, in order of first appearance; no loads),
+for `condense_floor(model, retained)`: a floor is condensed through its model (A-768).
+"""
+floor_model(shells) = Model(unique(n for s in shells for n in s.nodes), shells, Asap.AbstractLoad[])
+
+"""
     link!(model, links) -> model
 
 Put `links` in `model.links` and cover the edit (proposal 0061: the model owns its links):

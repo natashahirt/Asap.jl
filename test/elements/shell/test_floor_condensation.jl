@@ -102,7 +102,7 @@ const _FC_TOL = 1e-9
         fixed = [grid[1, 1], grid[1, 5]]
         loads = Dict(grid[7, 1] => (2.0e5, 1.0e5), grid[7, 5] => (2.0e5, -3.0e4),
                      grid[3, 3] => (-5.0e4, 8.0e4), grid[4, 5] => (0.0, 1.0e5))
-        fc = condense_floor(full, retained)
+        fc = condense_floor(floor_model(full), retained)
         @test size(fc.S) == (14, 14)
         @test fc.S == fc.S'
         @test fc.e1 == (1.0, 0.0, 0.0) && fc.e2 == (0.0, 1.0, 0.0) && fc.normal == (0.0, 0.0, 1.0)
@@ -124,14 +124,18 @@ const _FC_TOL = 1e-9
         α = 0.35
         grid = _fc_grid_nodes(5, 4, 7.0, 5.0)
         retained = [grid[1, 1], grid[6, 1], grid[6, 5], grid[1, 5], grid[3, 3]]
-        S1 = condense_floor(_fc_shells(grid), retained)
-        Sα_direct = condense_floor(_fc_shells(grid; E = α * _FC_E), retained).S
+        # A model takes its nodes from the last one built on them (an edit of that one, so its
+        # FloorCondensation's readers refuse): read S1 before the next floor_model.
+        S1 = condense_floor(floor_model(_fc_shells(grid)), retained)
         Sα_scaled = scaled_floor_stiffness(S1, α)
-        Sα_factor = condense_floor(_fc_shells(grid), retained; factor = α).S
+        @test_throws "finite and positive" scaled_floor_stiffness(S1, 0.0)
+        @test_throws "finite and positive" scaled_floor_stiffness(S1, NaN)
+        Sα_direct = condense_floor(floor_model(_fc_shells(grid; E = α * _FC_E)), retained).S
+        Sα_factor = condense_floor(floor_model(_fc_shells(grid)), retained; factor = α).S
         @test norm(Sα_direct - Sα_scaled) <= 1e-12 * norm(Sα_scaled)
         @test norm(Sα_factor - Sα_scaled) <= 1e-12 * norm(Sα_scaled)
         # Convenience form returns the same matrix.
-        @test scaled_floor_stiffness(_fc_shells(grid), retained, α).S ≈ Sα_scaled rtol = 1e-14
+        @test scaled_floor_stiffness(floor_model(_fc_shells(grid)), retained, α).S ≈ Sα_scaled rtol = 1e-14
 
         fixed = [grid[1, 1], grid[1, 5]]
         loads = Dict(grid[6, 1] => (1.0e5, 0.0), grid[6, 5] => (1.0e5, 5.0e4), grid[3, 3] => (0.0, -4.0e4))
@@ -139,9 +143,7 @@ const _FC_TOL = 1e-9
         uf = _fc_full_solve(_fc_shells(grid; E = α * _FC_E, membrane_only = true), fixed, loads)
         @test _fc_compare(uc, uf, retained) < _FC_TOL
         # Scaling a factor-α condensation again is refused (it is not S(1)).
-        @test_throws ArgumentError scaled_floor_stiffness(condense_floor(_fc_shells(grid), retained; factor = α), 2.0)
-        @test_throws ArgumentError scaled_floor_stiffness(S1, 0.0)
-        @test_throws ArgumentError scaled_floor_stiffness(S1, NaN)
+        @test_throws "factor = 1" scaled_floor_stiffness(condense_floor(floor_model(_fc_shells(grid)), retained; factor = α), 2.0)
     end
 
     @testset "Interior displacement recovery" begin
@@ -173,12 +175,8 @@ const _FC_TOL = 1e-9
             return Dict(n => (u[2j - 1], u[2j]) for (j, n) in enumerate(fc.nodes))
         end
 
-        fc = condense_floor(_fc_shells(grid), retained)
-        uf = _fc_full_solve(_fc_shells(grid; membrane_only = true), fixed, loads)
-        err = _fc_compare(solve_and_recover(fc, fc.S, fixed, loads), uf, fc.nodes)
-        @test err < _FC_TOL
-        @info "recovered (all nodes, interior loads) vs full membrane solve" err
-
+        fc = condense_floor(floor_model(_fc_shells(grid)), retained)
+        uc = solve_and_recover(fc, fc.S, fixed, loads)
         # Without the interior-load terms the answer is wrong (guards against the
         # recovery silently ignoring `loads`).
         f = zeros(2 * length(fc.nodes))
@@ -186,6 +184,10 @@ const _FC_TOL = 1e-9
             f[floor_node_dof(fc, n, 1)] = F[1]; f[floor_node_dof(fc, n, 2)] = F[2]
         end
         @test norm(condense_floor_load(fc, f) - f[fc.bdofs]) > 1e-3 * norm(f)
+        uf = _fc_full_solve(_fc_shells(grid; membrane_only = true), fixed, loads)   # after fc's readers
+        err = _fc_compare(uc, uf, fc.nodes)
+        @test err < _FC_TOL
+        @info "recovered (all nodes, interior loads) vs full membrane solve" err
 
         # Scaled path (α·S(1), factor kept at 1) with interior loads matches a full
         # solve at α·E: the recovery must apply the α_F/α load factor.
@@ -193,7 +195,7 @@ const _FC_TOL = 1e-9
         # Recovery through a scaled FloorCondensation (second form). Recovery must use
         # the FloorCondensation whose S was solved: a bare α·S(1) matrix recovered
         # through the factor-1 `fc` would apply the interior loads at the wrong stiffness.
-        fcα = scaled_floor_stiffness(_fc_shells(grid), retained, α)
+        fcα = scaled_floor_stiffness(floor_model(_fc_shells(grid)), retained, α)
         @test fcα.factor == α && fcα.F_factor == 1.0
         uα2 = solve_and_recover(fcα, fcα.S, fixed, loads)
         ufα = _fc_full_solve(_fc_shells(grid; E = α * _FC_E, membrane_only = true), fixed, loads)
@@ -201,10 +203,10 @@ const _FC_TOL = 1e-9
 
         # A cache hit from a translated storey binds recovery to the caller's own nodes.
         cache = FloorCondensationCache()
-        condense_floor(_fc_shells(grid), retained; cache)
+        condense_floor(floor_model(_fc_shells(grid)), retained; cache)
         grid2 = _fc_grid_nodes(6, 4, 8.0, 6.0; z = 3.5, jitter = (i, j) -> (0.07 * sin(i + 2j), 0.05 * cos(3i - j)))
         ret2 = [grid2[1, 1], grid2[7, 1], grid2[7, 5], grid2[1, 5], grid2[4, 1], grid2[4, 5], grid2[3, 3]]
-        fc2 = condense_floor(_fc_shells(grid2), ret2; cache)
+        fc2 = condense_floor(floor_model(_fc_shells(grid2)), ret2; cache)
         @test cache.hits == 1
         @test all(n -> n.position[3] == 3.5, fc2.nodes)  # m
         loads2 = Dict(grid2[i, j] => F for ((i, j), F) in
@@ -215,7 +217,7 @@ const _FC_TOL = 1e-9
               _FC_TOL * maximum(abs(v[a]) for v in values(uf), a in 1:2)
 
         # Every node retained: no interior block; recovery just returns u_b.
-        fcall = condense_floor(_fc_shells(grid), fc.nodes)
+        fcall = condense_floor(floor_model(_fc_shells(grid)), fc.nodes)
         @test fcall.F === nothing && isempty(fcall.idofs)
         ub = randn(2 * length(fc.nodes))
         @test recover_floor_displacements(fcall, ub) == ub
@@ -252,23 +254,23 @@ const _FC_TOL = 1e-9
         p0 = (; t = 0.05, E1 = 181e9, E2 = 10.3e9, G12 = 7.17e9, ν12 = 0.28, θ = 0.0, ρ = 0.0)
         p90 = (; p0..., θ = π / 2)
         unsym = comp_shells(ShellSection([p0, p90]))
-        fc_u = condense_floor(unsym, retained)
+        fc_u = condense_floor(floor_model(unsym), retained)
         @test !fc_u.decoupled
         @test_throws ArgumentError scaled_floor_stiffness(fc_u, 0.35)
-        @test_throws ArgumentError scaled_floor_stiffness(unsym, retained, 0.35)
-        fc_u35 = condense_floor(unsym, retained; factor = 0.35)
+        @test_throws ArgumentError scaled_floor_stiffness(floor_model(unsym), retained, 0.35)
+        fc_u35 = condense_floor(floor_model(unsym), retained; factor = 0.35)
         @test fc_u35.S == fc_u35.S'
         @test all(isfinite, fc_u35.S)
         @test count(<(1e-9 * maximum(eigvals(Symmetric(fc_u35.S)))), eigvals(Symmetric(fc_u35.S))) == 3
 
         sym = comp_shells(ShellSection([p0, p90, p90, p0]))
-        @test condense_floor(sym, retained).decoupled
+        @test condense_floor(floor_model(sym), retained).decoupled
 
         Giso = _FC_E / (2 * (1 + _FC_NU))
         iso = comp_shells(ShellSection([(; t = _FC_T, E1 = _FC_E, E2 = _FC_E, G12 = Giso, ν12 = _FC_NU, θ = 0.0, ρ = 0.0)]))
-        fc_iso = condense_floor(iso, retained)
+        fc_iso = condense_floor(floor_model(iso), retained)
         @test fc_iso.decoupled
-        @test fc_iso.S ≈ condense_floor(_fc_shells(grid), retained).S rtol = 1e-12
+        @test fc_iso.S ≈ condense_floor(floor_model(_fc_shells(grid)), retained).S rtol = 1e-12
     end
 
     @testset "Cache: content-keyed hits and misses" begin
@@ -283,42 +285,42 @@ const _FC_TOL = 1e-9
         ret(g) = [g[1, 1], g[5, 1], g[5, 4], g[1, 4]]
 
         g1, s1 = mk()
-        fc1 = condense_floor(s1, ret(g1); cache)
+        fc1 = condense_floor(floor_model(s1), ret(g1); cache)
         @test (cache.hits, cache.misses) == (0, 1)
 
         g2, s2 = mk()
-        fc2 = condense_floor(s2, ret(g2); cache)
+        fc2 = condense_floor(floor_model(s2), ret(g2); cache)
         @test (cache.hits, cache.misses) == (1, 1)
         @test fc2.S === fc1.S                        # shared S(1)
         @test all(fc2.retained .=== ret(g2))         # bound to the caller's nodes
 
         g3, s3 = mk(z = 3.5)
-        fc3 = condense_floor(s3, ret(g3); cache)
+        fc3 = condense_floor(floor_model(s3), ret(g3); cache)
         @test cache.hits == 2 && fc3.S === fc1.S
 
         gt, st = mk(t = 0.25)
-        condense_floor(st, ret(gt); cache)
+        condense_floor(floor_model(st), ret(gt); cache)
         @test cache.misses == 2
 
         gc, sc = mk(jit = (i, j) -> (i == 2 && j == 2) ? (0.05, 0.0) : (0.0, 0.0))
-        fcc = condense_floor(sc, ret(gc); cache)
+        fcc = condense_floor(floor_model(sc), ret(gc); cache)
         @test cache.misses == 3 && fcc.S != fc1.S
 
         g5, s5 = mk()
-        condense_floor(s5, [g5[1, 1], g5[5, 1], g5[5, 4]]; cache)   # different retained set
+        condense_floor(floor_model(s5), [g5[1, 1], g5[5, 1], g5[5, 4]]; cache)   # different retained set
         @test cache.misses == 4
-        condense_floor(s5, [g5[5, 1], g5[1, 1], g5[5, 4], g5[1, 4]]; cache)   # different order
+        condense_floor(floor_model(s5), [g5[5, 1], g5[1, 1], g5[5, 4], g5[1, 4]]; cache)   # different order
         @test cache.misses == 5
 
         # Mutate an interior node of floor 1 after caching: the key is recomputed
         # from current content, so this misses and gives a different S.
         g1[3, 2].position = (g1[3, 2].position[1] + 0.1, g1[3, 2].position[2], g1[3, 2].position[3])  # m
-        fcm = condense_floor(s1, ret(g1); cache)
+        fcm = condense_floor(floor_model(s1), ret(g1); cache)
         @test cache.misses == 6 && fcm.S != fc1.S
-        @test fcm.S ≈ condense_floor(s1, ret(g1)).S rtol = 0   # same as uncached
+        @test fcm.S ≈ condense_floor(floor_model(s1), ret(g1)).S rtol = 0   # same as uncached
 
         # Changing only the factor misses (factor is part of the key).
-        condense_floor(s2, ret(g2); cache, factor = 0.35)
+        condense_floor(floor_model(s2), ret(g2); cache, factor = 0.35)
         @test cache.misses == 7
         Asap.clear!(cache)
         @test length(cache) == 0
@@ -331,27 +333,27 @@ const _FC_TOL = 1e-9
 
         # Retained node not in the floor.
         stray = Asap.Node([10.0u"m", 0.0u"m", 0.0u"m"], :free)
-        err = try condense_floor(shells, [grid[1, 1], stray]); nothing catch e; e end
+        err = try condense_floor(floor_model(shells), [grid[1, 1], stray]); nothing catch e; e end
         @test err isa ArgumentError && occursin("not a node of any floor element", err.msg)
 
         # Empty retained set.
-        err = try condense_floor(shells, Asap.Node[]); nothing catch e; e end
+        err = try condense_floor(floor_model(shells), Asap.Node[]); nothing catch e; e end
         @test err isa ArgumentError && occursin("empty", err.msg)
 
         # Duplicate retained node.
-        @test_throws ArgumentError condense_floor(shells, [grid[1, 1], grid[1, 1]])
+        @test_throws ArgumentError condense_floor(floor_model(shells), [grid[1, 1], grid[1, 1]])
 
         # Empty floor.
-        @test_throws ArgumentError condense_floor(Asap.ShellTri3[], ret)
+        @test_throws ArgumentError condense_floor(floor_model(Asap.ShellTri3[]), ret)
 
         # Singular interior: one retained node → in-plane rotation about it is free.
-        err = try condense_floor(shells, [grid[1, 1]]); nothing catch e; e end
+        err = try condense_floor(floor_model(shells), [grid[1, 1]]); nothing catch e; e end
         @test err isa ArgumentError && occursin("singular", err.msg) && occursin("rotate", err.msg)
 
         # Singular interior: a disconnected island with no retained node.
         island = _fc_grid_nodes(1, 1, 1.0, 1.0; z = 0.0)
         for n in island; n.position = (n.position[1] + 20.0, n.position[2], n.position[3]); end  # m
-        err = try condense_floor(vcat(shells, _fc_shells(island)), ret); nothing catch e; e end
+        err = try condense_floor(floor_model(vcat(shells, _fc_shells(island))), ret); nothing catch e; e end
         @test err isa ArgumentError && occursin("singular", err.msg) && occursin("no retained node", err.msg)
 
         # Singular interior: a hinge. A second square shares ONE corner node with
@@ -365,10 +367,10 @@ const _FC_TOL = 1e-9
         hinged = vcat(_fc_shells(sq),
                       [Asap.ShellTri3((sq[2, 2], n2, n3), ShellSection(; t = _FC_T, E = _FC_E, ν = _FC_NU, ρ = 0.0)),
                        Asap.ShellTri3((sq[2, 2], n3, n4), ShellSection(; t = _FC_T, E = _FC_E, ν = _FC_NU, ρ = 0.0))])
-        err = try condense_floor(hinged, [sq[1, 1], sq[2, 1]]); nothing catch e; e end
+        err = try condense_floor(floor_model(hinged), [sq[1, 1], sq[2, 1]]); nothing catch e; e end
         @test err isa ArgumentError && occursin("singular", err.msg) && occursin("mechanism", err.msg)
         # ...and is fine once the second square is held at a second node.
-        @test condense_floor(hinged, [sq[1, 1], sq[2, 1], n3]) isa FloorCondensation
+        @test condense_floor(floor_model(hinged), [sq[1, 1], sq[2, 1], n3]) isa FloorCondensation
 
         # The same hinge rotated in plane. Depending on round-off, CHOLMOD either
         # fails outright or "succeeds" with a round-off-level pivot (e.g. at 0.1 rad);
@@ -377,7 +379,7 @@ const _FC_TOL = 1e-9
             R(x, y) = Asap.Node([(cos(θ)x - sin(θ)y) * u"m", (sin(θ)x + cos(θ)y) * u"m", 0.0u"m"], :free)
             a, b, c, d, e, f, g = R(0, 0), R(1, 0), R(1, 1), R(0, 1), R(2, 1), R(2, 2), R(1, 2)
             mk3(p, q, r) = Asap.ShellTri3((p, q, r), ShellSection(; t = _FC_T, E = _FC_E, ν = _FC_NU, ρ = 0.0))
-            err = try condense_floor([mk3(a, b, c), mk3(a, c, d), mk3(c, e, f), mk3(c, f, g)], [a, b]); nothing catch ex; ex end
+            err = try condense_floor(floor_model([mk3(a, b, c), mk3(a, c, d), mk3(c, e, f), mk3(c, f, g)]), [a, b]); nothing catch ex; ex end
             @test err isa ArgumentError && occursin("singular", err.msg)
         end
 
@@ -387,40 +389,43 @@ const _FC_TOL = 1e-9
         Kn = sparse([1.0 1.0; 1.0 1.0 + 1e-14])
         Fn = cholesky(Symmetric(Kn); check = false)
         @test issuccess(Fn)
-        @test_throws ArgumentError Asap._check_floor_pivots(Fn, Kn, [1, 2], [sq[1, 1]], Asap.PIVOT_RTOL)
+        @test_throws ArgumentError Asap._check_floor_pivots(Fn, Kn, [1, 2], [(sq[1, 1], 1), (sq[1, 1], 2)], Asap.PIVOT_RTOL)
         Kw = sparse([2.0 1.0; 1.0 2.0])
-        @test Asap._check_floor_pivots(cholesky(Symmetric(Kw)), Kw, [1, 2], [sq[1, 1]], Asap.PIVOT_RTOL) === nothing
+        @test Asap._check_floor_pivots(cholesky(Symmetric(Kw)), Kw, [1, 2], [(sq[1, 1], 1), (sq[1, 1], 2)], Asap.PIVOT_RTOL) === nothing
 
-        # Unsupported element type mixed into the floor.
+        # A frame element in the model is not part of the floor: the floor is the model's
+        # shells (A-768: the element form, which refused a beam passed as a floor element,
+        # is gone).
+        S_shells = condense_floor(floor_model(shells), ret).S
         sec = Section(; A = 1.0e-2, E = ustrip(u"Pa", 200.0u"GPa"), G = ustrip(u"Pa", 80.0u"GPa"), Iz = 1e-4, Iy = 1e-4, J = 1e-5, ρ = 7850.0)
         beam = Element(grid[1, 1], grid[4, 1], sec)
-        err = try condense_floor(Any[shells..., beam], ret); nothing catch e; e end
-        @test err isa ArgumentError && occursin("only ShellTri3", err.msg)
+        mb = Model(unique(n for s in shells for n in s.nodes), [beam], shells, Asap.AbstractLoad[])
+        @test condense_floor(mb, ret).S == S_shells
 
         # Non-planar floor: one interior node lifted 1 cm (limit 1e-6·diag ≈ 4 µm).
         gnp = _fc_grid_nodes(3, 2, 3.0, 2.0)
         gnp[2, 2].position = (gnp[2, 2].position[1], gnp[2, 2].position[2], 0.01)  # m
-        err = try condense_floor(_fc_shells(gnp), [gnp[1, 1], gnp[4, 1], gnp[4, 3]]); nothing catch e; e end
+        err = try condense_floor(floor_model(_fc_shells(gnp)), [gnp[1, 1], gnp[4, 1], gnp[4, 3]]); nothing catch e; e end
         @test err isa ArgumentError && occursin("not planar", err.msg)
 
         # Within tolerance is accepted (1 nm lift).
         gok = _fc_grid_nodes(3, 2, 3.0, 2.0)
         gok[2, 2].position = (gok[2, 2].position[1], gok[2, 2].position[2], 1e-9)  # m
-        @test condense_floor(_fc_shells(gok), [gok[1, 1], gok[4, 1], gok[4, 3]]) isa FloorCondensation
+        @test condense_floor(floor_model(_fc_shells(gok)), [gok[1, 1], gok[4, 1], gok[4, 3]]) isa FloorCondensation
 
         # Degenerate (zero-area) element.
         a = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
         b = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
         c = Asap.Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)
-        err = try condense_floor([Asap.ShellTri3((a, b, c), ShellSection(; t = _FC_T, E = _FC_E, ν = _FC_NU, ρ = 0.0))], [a, c]); nothing catch e; e end
+        err = try condense_floor(floor_model([Asap.ShellTri3((a, b, c), ShellSection(; t = _FC_T, E = _FC_E, ν = _FC_NU, ρ = 0.0))]), [a, c]); nothing catch e; e end
         @test err isa ArgumentError && occursin("degenerate", err.msg)
 
         # Bad factor.
-        @test_throws ArgumentError condense_floor(shells, ret; factor = -1.0)
-        @test_throws ArgumentError condense_floor(shells, ret; factor = Inf)
+        @test_throws ArgumentError condense_floor(floor_model(shells), ret; factor = -1.0)
+        @test_throws ArgumentError condense_floor(floor_model(shells), ret; factor = Inf)
 
         # floor_dof_index on a non-retained node / bad axis.
-        fc = condense_floor(shells, ret)
+        fc = condense_floor(floor_model(shells), ret)
         @test_throws ArgumentError floor_dof_index(fc, grid[2, 2], 1)
         @test_throws ArgumentError floor_dof_index(fc, grid[1, 1], 3)
     end
@@ -433,13 +438,13 @@ const _FC_TOL = 1e-9
             n2 = Asap.Node([1.3u"m", 0.2u"m", 0.0u"m"], :free)
             n3 = Asap.Node([0.4u"m", 0.9u"m", 0.0u"m"], :free)
             el = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = _FC_T, E = _FC_E, ν = _FC_NU, ρ = 0.0))
-            fc = condense_floor([el], [n1, n2, n3])
+            fc = condense_floor(floor_model([el]), [n1, n2, n3])
             mem = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = _FC_T, E = _FC_E, ν = _FC_NU, ρ = 0.0); membrane_only = true)
             Asap.process!(mem)
             uv = [1, 2, 7, 8, 13, 14]
             @test fc.S ≈ mem.K[uv, uv] rtol = 1e-12
             @test rank(fc.S; rtol = 1e-10) == 3
-            fc2 = condense_floor([el], [n1, n2])
+            fc2 = condense_floor(floor_model([el]), [n1, n2])
             @test size(fc2.S) == (4, 4)
             @test rank(fc2.S; rtol = 1e-10) == 1   # 4 DOFs − 3 rigid modes
         end
@@ -451,7 +456,7 @@ const _FC_TOL = 1e-9
             shells = _fc_shells(grid)
             mem = _fc_shells(grid; membrane_only = true)
             nodes = vec(grid)
-            fc = condense_floor(shells, nodes)
+            fc = condense_floor(floor_model(shells), nodes)
             pos = IdDict(n => k for (k, n) in enumerate(nodes))
             K = zeros(2length(nodes), 2length(nodes))
             for m in mem
@@ -475,7 +480,7 @@ const _FC_TOL = 1e-9
             fixed = [grid[1, 1], grid[1, 7]]
             loads = Dict(grid[7, 1] => (1.0e5, 2.0e4), grid[7, 7] => (1.0e5, -2.0e4),
                          grid[3, 3] => (0.0, 5.0e4), grid[5, 5] => (3.0e4, 0.0))
-            fc = condense_floor(shells, retained)
+            fc = condense_floor(floor_model(shells), retained)
             err = _fc_compare(_fc_condensed_solve(fc.S, fc, fixed, loads), _fc_full_solve(mem, fixed, loads), retained)
             @test err < _FC_TOL
         end
@@ -491,7 +496,7 @@ const _FC_TOL = 1e-9
             fixed = [grid[1, 1], grid[8, 1]]
             loads = Dict(grid[8, 6] => (1.0e5, 1.0e5), grid[1, 6] => (1.0e5, -1.0e5),
                          grid[4, 3] => (-2.0e4, 3.0e4), grid[6, 4] => (5.0e4, 0.0))
-            fc = condense_floor(shells, retained)
+            fc = condense_floor(floor_model(shells), retained)
             err = _fc_compare(_fc_condensed_solve(fc.S, fc, fixed, loads), _fc_full_solve(mem, fixed, loads), retained)
             @test err < _FC_TOL
         end
@@ -508,8 +513,8 @@ const _FC_TOL = 1e-9
             end
             rh = [gh[1, 1], gh[5, 1], gh[5, 4], gh[1, 4]]
             rt = [gt[1, 1], gt[5, 1], gt[5, 4], gt[1, 4]]
-            fh = condense_floor(_fc_shells(gh), rh)
-            ft = condense_floor(_fc_shells(gt), rt)
+            fh = condense_floor(floor_model(_fc_shells(gh)), rh)
+            ft = condense_floor(floor_model(_fc_shells(gt)), rt)
             @test collect(ft.normal) ≈ [0.0, -sin(θ), cos(θ)] atol = 1e-12
             @test collect(ft.e1) ≈ [1.0, 0.0, 0.0] atol = 1e-12
             @test collect(ft.e2) ≈ [0.0, cos(θ), sin(θ)] atol = 1e-12

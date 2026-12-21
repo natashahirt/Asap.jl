@@ -26,7 +26,7 @@ container methods only (`push!`, `append!`, `deleteat!`, `empty!`; the field is 
 `append!(model.links, footprint_links(…))`, then `update!(model; values_only = true)` (or
 any stronger mode) or `process!`, which build the model's link reduction `model._T`.
 Every analysis reads it (statics, reactions, recovery, modal, buckling and P-Δ, and their
-derivatives); `condense_floor(model, …)` refuses a floor a link touches (0061 §3.3).
+derivatives, and the floor condensation `condense_floor(model, …)`, 0061 §3.3).
 
 # Examples
 ```julia

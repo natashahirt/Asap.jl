@@ -1446,8 +1446,8 @@ end
     condense_floor_tangent(fc::FloorCondensation, elements, seeds::AbstractVector{ParameterSeed})
         -> Vector{Matrix{Float64}}
 
-dS/dp_j of a floor condensation `fc`, from `condense_floor(elements, retained; factor = α)`
-or `scaled_floor_stiffness(elements, retained, α)`. With W = K_ii⁻¹ K_ib and K_ii
+dS/dp_j of a floor condensation `fc`, from `condense_floor(model, retained; factor = α)`
+or `scaled_floor_stiffness(model, retained, α)`; `elements` are its `model.shell_elements`. With W = K_ii⁻¹ K_ib and K_ii
 symmetric,
 
     dS/dp = dK_bb − dK_ibᵀ W − Wᵀ dK_ib + Wᵀ dK_ii W  =  Zᵀ dK Z,    Z = [I; −W]
@@ -1464,9 +1464,14 @@ homogeneous of degree one in α and dS/dα = S(1); a condensation held at factor
 and scaled to α (`scaled_floor_stiffness`, decoupled floors only) has
 S = (α/α_F)·S(α_F), and its derivative is that ratio times the derivative at α_F.
 
+On a floor with rigid links (`fc.T`, `condense_floor(model, …)`), dS = (TZ)ᵀ dK (TZ): T
+does not depend on section or factor seeds; coordinate seeds, which can move it, throw
+(register A-770).
+
 Requires `using ForwardDiff`. Throws if `fc` is not the condensation of `elements` at
 their current data (checked by recomputing S from `fc.F`), for frame seeds, for
-and for coordinate seeds on a tilted floor or out of plane.
+coordinate seeds on a floor with links, and for coordinate seeds on a tilted floor or out
+of plane.
 """
 function condense_floor_tangent(fc::FloorCondensation, elements::AbstractVector,
                                 seeds::AbstractVector{ParameterSeed})
@@ -1540,12 +1545,14 @@ function _floor_sens_setup(fc::FloorCondensation, elements::AbstractVector, who:
     nb = length(bd)
     n = 2 * length(nodes)
 
-    # Z = [I; −W] over all floor DOFs, W = K_ii⁻¹ K_ib from the held factor.
-    Z = zeros(n, nb)
+    # Z = [I; −W] over the reduced coordinates, W = K_ii⁻¹ K_ib from the held factor, then
+    # carried to the floor DOFs by the link map (q = T z; dT = 0 for the seeds taken here).
+    Zr = zeros(fc.T === nothing ? n : size(fc.T, 2), nb)
     for (p, g) in enumerate(bd)
-        Z[g, p] = 1.0
+        Zr[g, p] = 1.0
     end
-    isempty(id) || (Z[id, :] .= .-(fc.F \ Matrix(fc.K_ib)))
+    isempty(id) || (Zr[id, :] .= .-(fc.F \ Matrix(fc.K_ib)))
+    Z = fc.T === nothing ? Zr : fc.T * Zr
 
     # S at α_F from the elements now, checked against fc (whole floor, once per call).
     As = Matrix{Float64}[_floor_AB(el)[1] for el in elements]
@@ -1560,7 +1567,7 @@ function _floor_sens_setup(fc::FloorCondensation, elements::AbstractVector, who:
     return (nodes = nodes, conn = conn, rel = rel, αF = αF, r = r, e1 = e1, e2 = e2, Z = Z,
             S1 = S_now ./ αF,          # dS/dα
             ctx = _SensContext(nodes, AbstractElement[elements...]),
-            horizontal = fc.normal == (0.0, 0.0, 1.0), ws = _FloorElemWS(T),
+            horizontal = fc.normal == (0.0, 0.0, 1.0), linked = fc.T !== nothing, ws = _FloorElemWS(T),
             loc = zeros(Int, n))       # floor DOF → row in the touched block (0 = none)
 end
 
@@ -1573,6 +1580,9 @@ function _floor_seed_dK(st, elements::AbstractVector, s::ParameterSeed, who::Str
     idx = _SeedIndex(s)
     for (nd, dx) in s.nodes
         dx == _ZERO3 && continue
+        st.linked && throw(ArgumentError(
+            "$who: coordinate seeds on a floor with rigid links are not built (a move of a " *
+            "link node moves the link map, dT ≠ 0; register A-770). Section and factor seeds are."))
         st.horizontal || throw(ArgumentError(
             "$who: coordinate seeds are supported on horizontal floors " *
             "only (a tilted floor's in-plane axes move with its nodes)."))

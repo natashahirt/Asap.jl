@@ -427,7 +427,7 @@ end
             xs = collect(range(0.0, 3.0; length = 4)); ys = collect(range(0.0, 2.0; length = 3))
             nodes, shells, grid, _ = _sx_unionjack(xs, ys; t, E = 30e9, ν = 0.2)
             retained = unique(vcat(grid[1, :], grid[end, :], grid[:, 1], grid[:, end]))
-            return condense_floor(shells, retained).S
+            return condense_floor(floor_model(shells), retained).S
         end
         α = 1.35
         S1 = S_of(0.2)

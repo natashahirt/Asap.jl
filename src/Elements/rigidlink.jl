@@ -182,32 +182,73 @@ function _reduce_pencil(red, A::AbstractMatrix)
 end
 
 """
-    condense_floor(model::Model, retained; kw...) -> FloorCondensation
+    condense_floor(model, retained; factor = 1.0, cache = nothing,
+                   planar_rtol = FLOOR_PLANAR_RTOL, pivot_rtol = PIVOT_RTOL)
+        -> FloorCondensation
 
-The floor condensation of `model.shell_elements` (keywords as above), through the model:
-it refuses, naming the link, when any of `model.links` touches a floor node (proposal 0061
-§3.3, Q3). A footprint is rigid in plane too, and condensing the shells without their links
-would give a softer diaphragm, silently. Interim guard: the in-plane reduction (the master's
-θ_z retained) is scheduled for M3 (register A-480). Without links touching the floor it is
-the condensation of `model.shell_elements`; the element form refuses a model's elements, so
-this is how an owned floor is condensed.
+Condense the in-plane (membrane) stiffness of the floor `model.shell_elements` onto its
+`retained` nodes by static condensation (Schur complement, see the header of
+`floor_condensation.jl`):
+
+    S = K_bb − K_bi K_ii⁻¹ K_ib
+
+`model.shell_elements` are the floor's `ShellTri3` elements (nodes shared by object
+identity); `retained` are the boundary nodes. Only the two in-plane translations per node
+are included (see [`FloorCondensation`](@ref) for the DOF map); bending and out-of-plane DOFs
+are not condensed. Geometry is read from node positions; without links the model need not
+be `process!`ed.
+
+**Rigid links** (proposal 0061 §3.3, register A-480). A link of `model.links` whose slave is
+a floor node ties the slave's in-plane translations to its master: the condensation runs on
+the reduced coordinates `q = T z` of `_floor_link_map`, `S = Zᵀ(TᵀK T)Z` on the retained z,
+exact under the link constraint (the same Ritz projection onto its null space as §3.2). A
+retained master gets its rotation about the floor normal as a third row (`dofs` axis 3), and
+about `e1`, `e2` (axes 4, 5) when it lies off the floor plane; a master need not be a floor
+node, and need not be retained (it is then condensed with the interior). A tied slave
+cannot be retained (it has no in-plane DOF of its own: retain the master). The model must
+be `process!`ed with its links (their validation, §2.3, runs there). Links whose slave is
+not a floor node do not touch the floor's in-plane stiffness.
+
+`factor = α` scales every element's membrane stiffness A by α *before* condensation
+(the per-factor path). For a decoupled floor (`decoupled == true`), prefer one
+`factor = 1` condensation and [`scaled_floor_stiffness`](@ref).
+
+**Limitation — coupled (unsymmetric) laminates.** Only the membrane stiffness A enters;
+the membrane–bending coupling B of an unsymmetric ply-stack section (e.g. a
+concrete topping on timber) is ignored on every path. Such a floor still condenses on
+the per-factor path, but the result is then an approximation (the true in-plane
+stiffness lies between that of `A − B D⁻¹ B` and `A`), and `decoupled == false` flags
+it. Callers must check `decoupled` and must not use the result as exact. Options to
+remove the limitation are recorded in menegroth `engine/docs/proposals/0002-floor-family.md`,
+open item Q-m.
+
+`cache`, a [`FloorCondensationCache`](@ref), reuses a previous condensation of a floor
+with identical content (see its docstring for what the key covers; with links, the link
+map is part of the key).
+
+Throws `ArgumentError` if: the model has no shells, an element is degenerate, the floor is
+not planar (`planar_rtol`), `retained` is empty, repeats a node, or names a node that is
+neither a floor node nor a master of a link tied to the floor, a retained node is a tied
+slave, `factor` is not finite and positive, the model has links and is not processed or
+was edited since (at the value level or above), a link on a tilted floor ties some but not
+all translations on an in-plane axis, or the interior block `K_ii` is singular (a part of
+the floor not held by at least two retained nodes, or any other in-plane mechanism; the
+message names the offending node).
 """
 function condense_floor(model::Model, retained::AbstractVector{<:Node}; kw...)
-    shells = model.shell_elements
-    if !isempty(model.links)
-        floor = IdDict{Node, Nothing}()
-        for sh in shells, nd in sh.nodes
-            floor[nd] = nothing
-        end
-        for (k, l) in enumerate(model.links)
-            (haskey(floor, l.nodeA) || haskey(floor, l.nodeB)) && throw(ArgumentError(
-                "condense_floor: RigidLink $k (id :$(l.id)) touches a floor node (master at " *
-                "$(_fmt_xyz(l.nodeA)), slave at $(_fmt_xyz(l.nodeB))). The condensation does " *
-                "not read links yet (proposal 0061 §3.3; in-plane reduction scheduled for M3, " *
-                "register A-480) and would condense a softer floor. Condense a floor no link touches."))
-        end
-    end
-    return _condense_floor(shells, retained; kw...)
+    isempty(model.links) || model.processed || throw(ArgumentError(
+        "condense_floor: the model has rigid links and is not processed; process!(model) " *
+        "first (it validates the links, proposal 0061 §2.3)."))
+    return _condense_floor(model.shell_elements, retained, model.links, model._log; kw...)
+end
+
+function scaled_floor_stiffness(model::Model, retained::AbstractVector{<:Node}, α::Real; kwargs...)
+    fc = condense_floor(model, retained; factor = 1.0, kwargs...)
+    S = scaled_floor_stiffness(fc, α)
+    return FloorCondensation(S, fc.retained, fc.dofs, fc.e1, fc.e2, fc.normal,
+                             Float64(α), fc.decoupled, fc.key,
+                             fc.nodes, fc.bdofs, fc.idofs, fc.T, fc.F, fc.K_ib, fc.F_factor,
+                             fc.log, fc.edits)
 end
 
 """Degrees of freedom that belong to a shell node and to no frame element."""

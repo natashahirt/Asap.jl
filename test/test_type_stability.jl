@@ -241,6 +241,7 @@ const SM = let m = Model(vec(PGRID), PSHELLS, Asap.AbstractLoad[NodeForce(PGRID[
 end
 const FGRID, FSHELLS = _plate(4; membrane_only = true)
 const RETAINED = [FGRID[1, 1], FGRID[5, 1], FGRID[1, 5], FGRID[5, 5], FGRID[3, 3]]
+const FMODEL = Model(unique(n for s in FSHELLS for n in s.nodes), FSHELLS, Asap.AbstractLoad[])
 const S1 = PSHELLS[1]
 const X1 = [S1.nodes[a].position[c] for a in 1:3, c in 1:3]
 # An unsymmetric ply stack (B ≠ 0): the coupling branch of the shell kernel.
@@ -356,7 +357,7 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
             Matrix(1.0I, 2, 2), Asap.MITC3PLUS_D)
         @inferred Asap._condense_bubble!(zeros(18, 18), Matrix(1.0I, 20, 20))
         @inferred Asap.global_K!(S1)
-        @inferred condense_floor(FSHELLS, RETAINED)
+        @inferred condense_floor(FMODEL, RETAINED)
         @inferred displacement_tangent(FM, FMF, FM.u, SEEDS)
         @inferred displacement_adjoint(FM, FMF, FM.u, DJDU, SEEDS)
         @inferred drift_participation(FM, FMF, FM.u, DJDU)

@@ -45,7 +45,7 @@ function _ft_floor(; Lx = 3.0, t = 0.2, α = 1.0, y22 = 1.0, z = 0.0, scaled = f
         push!(shells, ShellTri3((a, c, d), ShellSection(; t = t, E = 30e9, ν = 0.2, ρ = 0.0); membrane_only = true))
     end
     retained = [grid[1, 1], grid[nx + 1, 1], grid[nx + 1, ny + 1], grid[1, ny + 1]]
-    fc = scaled ? scaled_floor_stiffness(shells, retained, α) : condense_floor(shells, retained; factor = α)
+    fc = scaled ? scaled_floor_stiffness(floor_model(shells), retained, α) : condense_floor(floor_model(shells), retained; factor = α)
     return fc, shells, grid
 end
 

@@ -133,7 +133,7 @@ _relerr(a, b) = norm(a .- b) / norm(b)
                 a, b, c, d = g[i, j], g[i + 1, j], g[i + 1, j + 1], g[i, j + 1]
                 push!(sh, ShellTri3((a, b, c), s; membrane_only = true), ShellTri3((a, c, d), s; membrane_only = true))
             end
-            return condense_floor(sh, [g[1, 1], g[4, 1], g[4, 3], g[1, 3]]; factor = 1.0), sh
+            return condense_floor(floor_model(sh), [g[1, 1], g[4, 1], g[4, 3], g[1, 3]]; factor = 1.0), sh
         end
         fc, sh = floor(t0)
         dS = condense_floor_tangent(fc, sh, [ParameterSeed(shells = [s => iso_seed(s.section; dt = 1.0) for s in sh]),

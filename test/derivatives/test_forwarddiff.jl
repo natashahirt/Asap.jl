@@ -74,7 +74,7 @@ function _floor_S33(; Lx = 3.0, t = 0.2, α = 1.0)
         push!(shells, Asap.ShellTri3((a, c, d), ShellSection(; t = t, E = 30e9, ν = 0.2, ρ = 0.0); membrane_only = true))
     end
     retained = [grid[1, 1], grid[nx + 1, 1], grid[nx + 1, ny + 1], grid[1, ny + 1]]
-    return condense_floor(shells, retained; factor = α).S[3, 3]
+    return condense_floor(floor_model(shells), retained; factor = α).S[3, 3]
 end
 
 @testset "ForwardDiff duals: generic kernels, model route pinned" begin

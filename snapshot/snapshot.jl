@@ -891,6 +891,11 @@ function snap_meshing!(R)
     return d
 end
 
+"""The floor `condense_floor` takes: its model since 0061 merge C (A-768 deleted the element
+form), the elements before."""
+_floor_of(els) = hasmethod(condense_floor, Tuple{Model, Vector{Node}}) ?
+    Model(unique(n for e in els for n in e.nodes), els, AbstractLoad[]) : els
+
 """Floor condensation: factors, cache, scaled stiffness, load condensation and recovery,
 membrane-only floor, and condense_floor_tangent."""
 function snap_floor!(R)
@@ -904,11 +909,12 @@ function snap_floor!(R)
         push!(els, _shell((a, c, e), 0.15, 25e9, 0.25; ρ = 0.0))
     end
     retained = [g[1, 1], g[5, 1], g[5, 4], g[1, 4], g[3, 2]]
-    fc = condense_floor(els, retained)
-    fc2 = condense_floor(els, retained; factor = 0.35)
+    fm = _floor_of(els)
+    fc = condense_floor(fm, retained)
+    fc2 = condense_floor(fm, retained; factor = 0.35)
     cache = FloorCondensationCache()
-    fc3 = condense_floor(els, retained; factor = 0.35, cache = cache)
-    fc4 = condense_floor(els, retained; factor = 0.35, cache = cache)
+    fc3 = condense_floor(fm, retained; factor = 0.35, cache = cache)
+    fc4 = condense_floor(fm, retained; factor = 0.35, cache = cache)
     for (k, x) in (("f1", fc), ("f035", fc2), ("cache_miss", fc3), ("cache_hit", fc4))
         s = sub!(d, k)
         s["S"] = _f(x.S); s["e1"] = _f(x.e1); s["e2"] = _f(x.e2); s["normal"] = _f(x.normal)
@@ -917,7 +923,7 @@ function snap_floor!(R)
     end
     sf = scaled_floor_stiffness(fc, 0.5)
     d["scaled_fc"] = _f(sf isa AbstractMatrix ? sf : sf.S)
-    se = scaled_floor_stiffness(els, retained, 0.5)
+    se = scaled_floor_stiffness(fm, retained, 0.5)
     d["scaled_els"] = _f(se isa AbstractMatrix ? se : se.S)
     d["floor_dof_index"] = Int[floor_dof_index(fc, retained[2], 1), floor_dof_index(fc, retained[5], 2)]
     nall = 2 * length(fc.nodes)
@@ -927,9 +933,6 @@ function snap_floor!(R)
     ub = [cos(0.3k) * 1e-4 for k in 1:length(fb)]
     d["recovered"] = _f(recover_floor_displacements(fc, ub; loads = f))
     d["recovered_nof"] = _f(recover_floor_displacements(fc, ub))
-    # membrane-only floor (coupled vs decoupled path)
-    ms = ShellTri3[_membrane_copy(e) for e in els]
-    d["membrane_only_S"] = _f(condense_floor(ms, retained; factor = 0.8).S)
     # tangent: thickness, E, in-plane node moves, factor
     # Seeds are plain SI numbers (m, m², m⁴, Pa, N, N·m, N/m, m/s²); US values name their unit.
     s1 = _seed(shells = [els[3] => (; thickness = 1.0), els[8] => (; E = 1.0)])
@@ -942,6 +945,9 @@ function snap_floor!(R)
     end
     tg2 = condense_floor_tangent(fc, els, [s1, s3])
     d["tangent_f1_1"] = _f(tg2[1]); d["tangent_f1_2"] = _f(tg2[2])
+    # membrane-only floor (coupled vs decoupled path); last: its model takes the nodes
+    ms = ShellTri3[_membrane_copy(e) for e in els]
+    d["membrane_only_S"] = _f(condense_floor(_floor_of(ms), retained; factor = 0.8).S)
     return d
 end
 

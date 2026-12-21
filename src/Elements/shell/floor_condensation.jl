@@ -90,11 +90,13 @@ Condensed in-plane stiffness of one floor on its retained nodes, from
 [`condense_floor`](@ref).
 
 Fields
-- `S::Matrix{Float64}`: condensed stiffness, size `2nb × 2nb` [N/m]. Symmetric.
+- `S::Matrix{Float64}`: condensed stiffness on the retained DOFs [N/m, N, N·m/rad]. Symmetric.
 - `retained::Vector{Node}`: retained nodes, in the order given by the caller.
-- `dofs::Vector{Tuple{Int,Int}}`: `dofs[r] = (k, a)` — row/column `r` of `S` is the
-  translation of `retained[k]` along in-plane axis `a` (1 → `e1`, 2 → `e2`). Rows are
-  `2k-1 => (k, 1)`, `2k => (k, 2)`.
+- `dofs::Vector{Tuple{Int,Int}}`: `dofs[r] = (k, a)` — row/column `r` of `S` is DOF `a` of
+  `retained[k]`: its translation along in-plane axis `a` (1 → `e1`, 2 → `e2`), or, for a
+  master of a rigid link tied to the floor, its rotation about the normal (`a = 3`) or about
+  `e1`, `e2` (`a = 4, 5`, a master off the floor plane only). In node order, axes ascending;
+  without links, rows `2k-1 => (k, 1)`, `2k => (k, 2)`.
 - `e1`, `e2`, `normal`: the floor's in-plane basis and unit normal (global coordinates).
   A horizontal floor has `e1 = X`, `e2 = Y`, `normal = Z` exactly.
 - `factor::Float64`: membrane stiffness factor α the matrix was condensed at.
@@ -104,13 +106,14 @@ Fields
 - `nodes::Vector{Node}`: every floor node, in local order (first appearance in element
   order). Full-floor vectors (loads, recovered displacements) have length `2·length(nodes)`
   with entries `2j-1` (e1) and `2j` (e2) for `nodes[j]`; see [`floor_node_dof`](@ref).
-- `bdofs`, `idofs`: retained and interior positions in a full-floor vector.
+- `bdofs`, `idofs`: retained and interior positions in the reduced coordinates z.
+- `T`: the map `q = T z` from the reduced coordinates to a full-floor vector q
+  (`_floor_link_map`); `nothing` when no link ties the floor, and then z = q.
 - `F`, `K_ib`, `F_factor`: Cholesky factor of `K_ii` and the coupling block `K_ib`, both
   assembled at stiffness factor `F_factor`, kept for [`recover_floor_displacements`](@ref)
   and [`condense_floor_load`](@ref). `F === nothing` when every node is retained.
-- `log`, `edits`: the edit log of the model owning the floor's elements and its counts at
-  condensation (proposal 0060 §2.8); its readers refuse it after an edit at the value
-  level or above. Unowned elements (`log === nothing`) are not tracked.
+- `log`, `edits`: the edit log of the floor's model and its counts at condensation (proposal
+  0060 §2.8); its readers refuse it after an edit at the value level or above.
 
 Use [`floor_dof_index`](@ref) to find the row of a (node, axis) pair.
 """
@@ -127,10 +130,11 @@ struct FloorCondensation
     nodes::Vector{Node}
     bdofs::Vector{Int}
     idofs::Vector{Int}
+    T::Union{Nothing, SparseMatrixCSC{Float64, Int}}
     F::Union{Nothing, Factorization{Float64}}
     K_ib::SparseMatrixCSC{Float64, Int}
     F_factor::Float64
-    log::Union{Nothing, EditLog}
+    log::EditLog
     edits::NTuple{5, Int}
 end
 
@@ -146,6 +150,7 @@ struct _FloorCacheEntry
     decoupled::Bool
     bdofs::Vector{Int}
     idofs::Vector{Int}
+    T::Union{Nothing, SparseMatrixCSC{Float64, Int}}
     F::Union{Nothing, Factorization{Float64}}
     K_ib::SparseMatrixCSC{Float64, Int}
 end
@@ -189,9 +194,6 @@ Base.length(cache::FloorCondensationCache) = sum(length, values(cache.entries); 
 # Topology, geometry and per-element constitutive data
 # -----------------------------------------------------------------------------
 
-_floor_supported(::ShellTri3) = true
-_floor_supported(::Any) = false
-
 _floor_type_code(::ShellTri3) = 1
 
 """Membrane stiffness A (3×3, element-local axes, N/m) and coupling B (N) of one element,
@@ -207,12 +209,6 @@ end
 """Local node numbering, connectivity and coordinates (metres, 3×n) of a floor."""
 function _floor_topology(elements::AbstractVector)
     isempty(elements) && throw(ArgumentError("condense_floor: the floor has no elements."))
-    for (k, el) in enumerate(elements)
-        _floor_supported(el) || throw(ArgumentError(
-            "condense_floor: element $k is a $(typeof(el)); only ShellTri3 " *
-            "floor elements are supported (frames, springs and other " *
-            "elements must not be passed as part of a floor)."))
-    end
     index = IdDict{Node, Int}()
     nodes = Node[]
     conn = Vector{NTuple{3, Int}}(undef, length(elements))
@@ -257,12 +253,12 @@ function _plane_axes(normal)
 end
 
 """
-    _floor_plane(rel, conn, planar_rtol) -> (e1, e2, normal)
+    _floor_plane(rel, conn, planar_rtol) -> (e1, e2, normal, tol)
 
 Fit and check the floor plane from node coordinates `rel` (relative to the first
 node). Throws `ArgumentError` if any node is off the plane by more than
 `planar_rtol`·(bounding-box diagonal) or any element normal deviates from the floor
-normal by |sin θ| > `planar_rtol`.
+normal by |sin θ| > `planar_rtol`. `tol` is that distance limit [m].
 """
 function _floor_plane(rel::Matrix{Float64}, conn, planar_rtol::Float64)
     n = size(rel, 2)
@@ -314,7 +310,7 @@ function _floor_plane(rel::Matrix{Float64}, conn, planar_rtol::Float64)
             "condense_floor: the floor is not planar. Element $k is tilted from the " *
             "floor plane by sin θ = $(sinθ) > planar_rtol = $(planar_rtol)."))
     end
-    return e1, e2, normal
+    return e1, e2, normal, tol
 end
 
 """Workspace for the per-element membrane stiffness, in number type `T` (Float64 for
@@ -414,16 +410,20 @@ function _assemble_floor_membrane(rel::Matrix{Float64}, conn::Vector{NTuple{3, I
     return sparse(I, J, V, n, n)
 end
 
-"""Union-find components of the element graph; returns the component id of each node."""
-function _floor_components(nnodes::Int, conn)
-    parent = collect(1:nnodes)
+"""Union-find components of the element graph joined by the `pairs` (slave, master) of the
+floor's links (a master off the floor is entry `nnodes + m`); the component id of each entry."""
+function _floor_components(nnodes::Int, conn, pairs)
+    parent = collect(1:max(nnodes, maximum(last, pairs; init = 0)))
     find(x) = (while parent[x] != x; parent[x] = parent[parent[x]]; x = parent[x]; end; x)
     for (a, b, c) in conn
         ra = find(a)
         rb = find(b); rb != ra && (parent[rb] = ra)
         rc = find(c); rc != ra && (parent[rc] = ra)
     end
-    return [find(j) for j in 1:nnodes]
+    for (a, b) in pairs
+        ra = find(a); rb = find(b); rb != ra && (parent[rb] = ra)
+    end
+    return [find(j) for j in eachindex(parent)]
 end
 
 _fmt_xyz(nd::Node) = "(" * join((string(round(p; sigdigits = 6)) for p in nd.position), ", ") * ") m"
@@ -433,60 +433,19 @@ _fmt_xyz(nd::Node) = "(" * join((string(round(p; sigdigits = 6)) for p in nd.pos
 # -----------------------------------------------------------------------------
 
 """
-    condense_floor(elements, retained; factor = 1.0, cache = nothing,
-                   planar_rtol = FLOOR_PLANAR_RTOL, pivot_rtol = PIVOT_RTOL)
-        -> FloorCondensation
+    _condense_floor(elements, retained, links, log; factor, cache, planar_rtol, pivot_rtol)
 
-Condense the in-plane (membrane) stiffness of one planar floor onto its `retained`
-nodes by static condensation (Schur complement, see the file header):
-
-    S = K_bb − K_bi K_ii⁻¹ K_ib
-
-`elements` are the floor's `ShellTri3` elements (nodes shared
-by object identity); `retained` are the boundary nodes, each of which must belong to
-the floor. Only the two in-plane translations per node are included (see
-[`FloorCondensation`](@ref) for the DOF map); bending and out-of-plane DOFs are not
-condensed. Elements need not be `process!`ed — geometry is read from node positions.
-
-`factor = α` scales every element's membrane stiffness A by α *before* condensation
-(the per-factor path). For a decoupled floor (`decoupled == true`), prefer one
-`factor = 1` condensation and [`scaled_floor_stiffness`](@ref).
-
-**Limitation — coupled (unsymmetric) laminates.** Only the membrane stiffness A enters;
-the membrane–bending coupling B of an unsymmetric ply-stack section (e.g. a
-concrete topping on timber) is ignored on every path. Such a floor still condenses on
-the per-factor path, but the result is then an approximation (the true in-plane
-stiffness lies between that of `A − B D⁻¹ B` and `A`), and `decoupled == false` flags
-it. Callers must check `decoupled` and must not use the result as exact. Options to
-remove the limitation are recorded in menegroth `engine/docs/proposals/0002-floor-family.md`,
-open item Q-m.
-
-`cache`, a [`FloorCondensationCache`](@ref), reuses a previous condensation of a floor
-with identical content (see its docstring for what the key covers).
-
-Throws `ArgumentError` if: the floor is empty, an element type is unsupported, an
-element is degenerate, the floor is not planar (`planar_rtol`), `retained` is empty,
-repeats a node, or names a node not in the floor, `factor` is not finite and
-positive, or the interior block `K_ii` is singular (a part of the floor not held by
-at least two retained nodes, or any other in-plane mechanism; the message names the
-offending node), or if the elements belong to a `Model`: an owned floor may carry rigid
-links, which this form cannot see, so it is condensed through its model,
-`condense_floor(model, retained)` (proposal 0061 §3.3), which refuses a floor a link touches.
+The condensation behind [`condense_floor`](@ref) (its public form takes the model): the
+membrane stiffness of `elements` (the model's shells) on the floor's reduced coordinates z
+(`_floor_link_map`: the free in-plane DOFs, and what `links` ties to them), condensed onto
+the DOFs of `retained`. `log` is the model's edit log, checked here and kept in the result.
 """
-function condense_floor(elements::AbstractVector, retained::AbstractVector{<:Node}; kw...)
-    isempty(elements) || !(first(elements) isa ShellTri3) || getfield(first(elements), :_log) === nothing ||
-        throw(ArgumentError("condense_floor: the elements belong to a Model, whose rigid links " *
-            "this form cannot see; condense the floor with condense_floor(model, retained) " *
-            "(proposal 0061 §3.3)."))
-    return _condense_floor(elements, retained; kw...)
-end
-
-"""The condensation itself (`condense_floor`), on elements of one model or of none."""
-function _condense_floor(elements::AbstractVector, retained::AbstractVector{<:Node};
-                        factor::Real = 1.0,
-                        cache::Union{Nothing, FloorCondensationCache} = nothing,
-                        planar_rtol::Real = FLOOR_PLANAR_RTOL,
-                        pivot_rtol::Real = PIVOT_RTOL)
+function _condense_floor(elements::AbstractVector, retained::AbstractVector{<:Node},
+                         links::AbstractVector{RigidLink}, log::EditLog;
+                         factor::Real = 1.0,
+                         cache::Union{Nothing, FloorCondensationCache} = nothing,
+                         planar_rtol::Real = FLOOR_PLANAR_RTOL,
+                         pivot_rtol::Real = PIVOT_RTOL)
     α = Float64(factor)
     (isfinite(α) && α > 0) || throw(ArgumentError(
         "condense_floor: factor must be finite and positive; got $factor."))
@@ -496,23 +455,18 @@ function _condense_floor(elements::AbstractVector, retained::AbstractVector{<:No
 
     nodes, index, conn, coords = _floor_topology(elements)
     nn = length(nodes)
-    log, edits = _floor_log(elements)     # after the element-type check
+    _check_synced(log, _VALUES, "condense_floor")
+    edits = _counts(log)
 
     isempty(retained) && throw(ArgumentError(
         "condense_floor: the retained node set is empty; nothing to condense onto."))
-    bloc = Vector{Int}(undef, length(retained))
-    for (k, nd) in enumerate(retained)
-        j = get(index, nd, 0)
-        j == 0 && throw(ArgumentError(
-            "condense_floor: retained node $k at $(_fmt_xyz(nd)) is not a node of any " *
-            "floor element (nodes are matched by object identity)."))
-        bloc[k] = j
-    end
-    allunique(bloc) || throw(ArgumentError(
-        "condense_floor: the retained node set lists the same node more than once."))
 
     # Coordinates relative to the first node: translation-invariant content.
     rel = coords .- coords[:, 1]
+
+    # The plane is needed before the key only when a link ties a floor node in plane.
+    plane = _floor_ties_any(links, index) ? _floor_plane(rel, conn, prt) : nothing
+    lk = _floor_link_map(links, index, nodes, retained, plane)
 
     ABs = map(_floor_AB, elements)
     As = Matrix{Float64}[ab[1] for ab in ABs]
@@ -528,7 +482,11 @@ function _condense_floor(elements::AbstractVector, retained::AbstractVector{<:No
     for (k, tri) in enumerate(conn)
         push!(isig, _floor_type_code(elements[k]), tri...)
     end
-    append!(isig, bloc)
+    append!(isig, lk.bdofs)
+    if lk.T !== nothing          # the link map: its pattern and coefficients
+        push!(isig, size(lk.T, 2)); append!(isig, lk.T.colptr); append!(isig, lk.T.rowval)
+        append!(fsig, lk.T.nzval)
+    end
     key = hash(isig, hash(fsig))
 
     if cache !== nothing
@@ -537,8 +495,9 @@ function _condense_floor(elements::AbstractVector, retained::AbstractVector{<:No
             for e in bucket
                 if isequal(e.fsig, fsig) && e.isig == isig
                     cache.hits += 1
-                    return _floor_result(e.S, retained, e.e1, e.e2, e.normal, α, e.decoupled, key,
-                                         nodes, e.bdofs, e.idofs, e.F, e.K_ib, log, edits)
+                    return FloorCondensation(e.S, collect(Node, retained), lk.dofs, e.e1, e.e2,
+                        e.normal, α, e.decoupled, key, collect(Node, nodes), e.bdofs, e.idofs,
+                        e.T, e.F, e.K_ib, α, log, edits)
                 end
             end
         end
@@ -546,16 +505,18 @@ function _condense_floor(elements::AbstractVector, retained::AbstractVector{<:No
     end
 
     # ---- geometry, assembly ------------------------------------------------
-    e1, e2, normal = _floor_plane(rel, conn, prt)
-    K = _assemble_floor_membrane(rel, conn, As, α, e1, e2)
+    e1, e2, normal, _ = plane === nothing ? _floor_plane(rel, conn, prt) : plane
+    Kq = _assemble_floor_membrane(rel, conn, As, α, e1, e2)
+    T = lk.T
+    K = T === nothing ? Kq : transpose(T) * Kq * T
 
     # ---- topological mechanism check --------------------------------------
-    comp = _floor_components(nn, conn)
+    comp = _floor_components(nn, conn, lk.pairs)
     nret = Dict{Int, Int}()
-    for j in bloc
-        nret[comp[j]] = get(nret, comp[j], 0) + 1
+    for j in 1:nn
+        lk.anchored[j] && (nret[comp[j]] = get(nret, comp[j], 0) + 1)
     end
-    for r in unique(comp)
+    for r in unique(view(comp, 1:nn))
         nr = get(nret, r, 0)
         if nr < 2
             ne_r = count(tri -> comp[tri[1]] == r, conn)
@@ -565,16 +526,15 @@ function _condense_floor(elements::AbstractVector, retained::AbstractVector{<:No
                 "of the floor ($ne_r elements, containing the node at $(_fmt_xyz(nd))) " *
                 (nr == 0 ? "has no retained node, so it is free to translate and rotate in plane." :
                            "has only one retained node, so it is free to rotate in plane about it.") *
-                " Each connected part needs at least two retained nodes."))
+                " Each connected part needs at least two retained nodes" *
+                (T === nothing ? "." : " (a slave rigidly linked to a retained master counts).")))
         end
     end
 
     # ---- partition and condense -------------------------------------------
-    bdofs = Vector{Int}(undef, 2 * length(bloc))
-    for (k, j) in enumerate(bloc)
-        bdofs[2k - 1] = 2j - 1; bdofs[2k] = 2j
-    end
-    isret = falses(2nn); isret[bdofs] .= true
+    bdofs = lk.bdofs
+    nz = size(K, 1)
+    isret = falses(nz); isret[bdofs] .= true
     idofs = findall(!, isret)
 
     K_bb = Matrix(K[bdofs, bdofs])
@@ -590,7 +550,7 @@ function _condense_floor(elements::AbstractVector, retained::AbstractVector{<:No
             "condense_floor: the interior block K_ii is singular or not positive " *
             "definite (Cholesky failed) — the floor has an in-plane mechanism not held " *
             "by the retained nodes."))
-        _check_floor_pivots(F, K_ii, idofs, nodes, pvt)
+        _check_floor_pivots(F, K_ii, idofs, lk.owner, pvt)
         W = F \ Matrix(K_ib)                    # K_ii⁻¹ K_ib (|i|×|b| back-substitutions)
         S = K_bb - transpose(K_ib) * W
     end
@@ -601,53 +561,197 @@ function _condense_floor(elements::AbstractVector, retained::AbstractVector{<:No
 
     if cache !== nothing
         push!(get!(() -> _FloorCacheEntry[], cache.entries, key),
-              _FloorCacheEntry(fsig, isig, S, e1, e2, normal, decoupled, bdofs, idofs, F, K_ib))
+              _FloorCacheEntry(fsig, isig, S, e1, e2, normal, decoupled, bdofs, idofs, T, F, K_ib))
     end
-    return _floor_result(S, retained, e1, e2, normal, α, decoupled, key,
-                         nodes, bdofs, idofs, F, K_ib, log, edits)
+    return FloorCondensation(S, collect(Node, retained), lk.dofs, e1, e2, normal, α, decoupled,
+                             key, collect(Node, nodes), bdofs, idofs, T, F, K_ib, α, log, edits)
 end
 
-"""The one edit log of the floor's elements and its counts (0060 §2.8): every element is
-owned by the same model, which has no pending edit at the value level or above, or none
-is owned (`nothing`). Throws `ArgumentError` naming the element otherwise."""
-function _floor_log(elements::AbstractVector)
-    isempty(elements) && return nothing, (0, 0, 0, 0, 0)
-    log = getfield(first(elements), :_log)
-    for (k, el) in enumerate(elements)
-        getfield(el, :_log) === log || throw(ArgumentError(
-            "condense_floor: element $k (id :$(el.id)) belongs to " *
-            (log === nothing ? "a model while element 1 belongs to none" :
-             "another model than element 1, or to none") *
-            "; condense the elements of one model (or of none)."))
+"""Whether any link ties a floor node (its slave is a floor node, with a translation tied)."""
+_floor_ties_any(links, index) =
+    any(l -> haskey(index, l.nodeB) && !all(l.release[i] for i in 1:3), links)
+
+"""
+    _floor_link_map(links, index, nodes, retained, plane)
+        -> (T, bdofs, dofs, owner, anchored, pairs)
+
+The floor's reduced coordinates z and the map `q = T z` from them to the in-plane DOFs q of
+the floor nodes (q: `2j-1` along e1, `2j` along e2 of node j), from the model's rigid links
+(proposal 0061 §3.3, register A-480). A link whose slave B is a floor node ties B's in-plane
+translation along e_a to its master A (the link equation of `rigid_link_transformation`,
+Bathe §4.4; Cook §6.3, projected on e_a):
+
+    q_B,a = e_a·u_A + e_a·(θ_A × r),   r = x_B − x_A,
+    e_a·(θ_A × r) = θ_n n·(r × e_a) + θ_1 e1·(r × e_a) + θ_2 e2·(r × e_a),
+
+with θ_A written in the floor frame (θ_n about the normal, θ_1, θ_2 about e1, e2). On a
+level floor this is `u_B = u_A − θ_n r_y`, `v_B = v_A + θ_n r_x`. The θ_1, θ_2 terms are
+∓(r·n) and enter only for a retained master off the floor plane by more than its planarity
+tolerance (`plane[4]`); within it the master is in the plane, as the floor's own nodes are.
+r·n is the same for every slave of a master (the slaves are in the plane), so these terms
+only move the master's in-plane translation by r·n (n × θ): a master that is not retained
+is condensed with them set to zero, exactly (the energy sees only the sum, so keeping them
+would add a zero-energy direction to K_ii); a retained master keeps them as rows of S,
+which is then singular along that sum, as the floor's in-plane stiffness is.
+
+z holds every floor DOF that is not tied, in q order, then each master's extra DOFs in link
+order: its in-plane translations when it is not a floor node, and its rotations θ_n (axis 3),
+θ_1 (axis 4), θ_2 (axis 5) that a tied row uses. Without a tie, z = q and `T === nothing`.
+A tie along e_a needs every global translation with a component on e_a tied, or every one
+released (always so on a level floor, where e1 = X, e2 = Y); a mix throws, naming the link.
+
+Retained node k contributes its axes 1, 2 and, when it is a master of the floor, the axes of
+its rotations: `dofs[r] = (k, axis)`, `bdofs[r]` its position in z. A retained node tied in
+plane is a dependent DOF and throws (retain its master); a retained node that is neither a
+floor node nor a master of the floor throws. `owner[z] = (node, axis)` names z's DOF;
+`anchored[j]` marks floor node j retained or tied to a retained master, and `pairs` the
+(slave, master) unions for the mechanism check.
+"""
+function _floor_link_map(links::AbstractVector{RigidLink}, index::IdDict{Node, Int},
+                         nodes::Vector{Node}, retained::AbstractVector{<:Node}, plane)
+    nn = length(nodes); nq = 2nn
+    tq = zeros(Int, nq)                              # tq[g]: the link tying floor DOF g (0: free)
+    coef = fill((0.0, 0.0, 0.0), nq)                 # (θ_n, θ_1, θ_2) coefficients of tied DOF g
+    midx = IdDict{Node, Int}(); mnode = Node[]; muse = falses(5, 0)
+    isret = IdDict{Node, Nothing}(nd => nothing for nd in retained)
+    if plane !== nothing
+        e1, e2, normal, tol = plane
+        for (k, l) in enumerate(links)
+            jB = get(index, l.nodeB, 0)
+            jB == 0 && continue
+            Tl = rigid_link_transformation(l.nodeA, l.nodeB)
+            rn = (l.nodeB.position[1] - l.nodeA.position[1]) * normal[1] +
+                 (l.nodeB.position[2] - l.nodeA.position[2]) * normal[2] +
+                 (l.nodeB.position[3] - l.nodeA.position[3]) * normal[3]
+            for (a, ea) in ((1, e1), (2, e2))
+                nrel = count(i -> ea[i] != 0 && l.release[i], 1:3)
+                ncmp = count(i -> ea[i] != 0, 1:3)
+                nrel == ncmp && continue             # released along e_a: B's own DOF
+                nrel == 0 || throw(ArgumentError(
+                    "condense_floor: RigidLink $k (id :$(l.id)) releases some but not all " *
+                    "of the global translations on the floor axis e$a = $ea of its slave at " *
+                    "$(_fmt_xyz(l.nodeB)); the in-plane tie is then not one equation along " *
+                    "e$a. Tie or release every component on a tilted floor."))
+                # w = e_a·(θ × r) as a θ coefficient vector: the master-rotation block of the
+                # link's translation rows, Tl[1:3, 4:6]ᵀ e_a.
+                w = (Tl[1, 4] * ea[1] + Tl[2, 4] * ea[2] + Tl[3, 4] * ea[3],
+                     Tl[1, 5] * ea[1] + Tl[2, 5] * ea[2] + Tl[3, 5] * ea[3],
+                     Tl[1, 6] * ea[1] + Tl[2, 6] * ea[2] + Tl[3, 6] * ea[3])
+                cn = _dot3(w, normal)
+                c1, c2 = (abs(rn) <= tol || !haskey(isret, l.nodeA)) ? (0.0, 0.0) :
+                         (_dot3(w, e1), _dot3(w, e2))
+                g = 2jB - 2 + a
+                tq[g] = k                            # one link per slave DOF (process! refuses two)
+                coef[g] = (cn, c1, c2)
+                m = get(midx, l.nodeA, 0)
+                if m == 0
+                    push!(mnode, l.nodeA); m = midx[l.nodeA] = length(mnode)
+                    muse = hcat(muse, falses(5))
+                end
+                muse[a, m] = true
+                cn != 0 && (muse[3, m] = true)
+                c1 != 0 && (muse[4, m] = true)
+                c2 != 0 && (muse[5, m] = true)
+            end
+        end
     end
-    log === nothing && return nothing, (0, 0, 0, 0, 0)
-    _check_synced(log, _VALUES, "condense_floor")
-    return log, _counts(log)
+    nm = length(mnode)
+
+    # z numbering: the free floor DOFs in q order, then the masters' extra DOFs.
+    zq = zeros(Int, nq); nz = 0
+    owner = Tuple{Node, Int}[]
+    for g in 1:nq
+        tq[g] == 0 || continue
+        nz += 1; zq[g] = nz
+        push!(owner, (nodes[(g + 1) ÷ 2], isodd(g) ? 1 : 2))
+    end
+    mz = zeros(Int, 5, nm)
+    for m in 1:nm
+        jA = get(index, mnode[m], 0)
+        for ax in 1:5
+            if ax <= 2 && jA > 0
+                mz[ax, m] = zq[2jA - 2 + ax]         # a floor master: its own floor DOF (never tied: process! refuses a chain)
+            elseif muse[ax, m]
+                nz += 1; mz[ax, m] = nz
+                push!(owner, (mnode[m], ax))
+            end
+        end
+    end
+
+    T = nothing
+    pairs = Tuple{Int, Int}[]
+    if nm > 0
+        Is = Int[]; Js = Int[]; Vs = Float64[]
+        for g in 1:nq
+            k = tq[g]
+            if k == 0
+                push!(Is, g); push!(Js, zq[g]); push!(Vs, 1.0)
+                continue
+            end
+            m = midx[links[k].nodeA]
+            a = isodd(g) ? 1 : 2
+            push!(Is, g); push!(Js, mz[a, m]); push!(Vs, 1.0)
+            for (ax, c) in zip(3:5, coef[g])
+                c == 0 || (push!(Is, g); push!(Js, mz[ax, m]); push!(Vs, c))
+            end
+            push!(pairs, ((g + 1) ÷ 2, nn + m))
+        end
+        T = sparse(Is, Js, Vs, nq, nz)
+    end
+
+    # Retained DOFs.
+    bdofs = Int[]; dofs = Tuple{Int, Int}[]
+    isretm = falses(nm)
+    for (k, nd) in enumerate(retained)
+        j = get(index, nd, 0); m = get(midx, nd, 0)
+        (j == 0 && m == 0) && throw(ArgumentError(
+            "condense_floor: retained node $k at $(_fmt_xyz(nd)) is not a node of any " *
+            "floor element (nodes are matched by object identity)" *
+            (nm == 0 ? "." : ", nor the master of a link tied to the floor.")))
+        m > 0 && (isretm[m] = true)
+        for ax in 1:5
+            z = 0
+            if ax <= 2 && j > 0
+                g = 2j - 2 + ax
+                tq[g] == 0 || throw(ArgumentError(
+                    "condense_floor: retained node $k at $(_fmt_xyz(nd)) is the slave of " *
+                    "RigidLink $(tq[g]) (id :$(links[tq[g]].id)) along e$ax: its in-plane " *
+                    "translation follows the master's and is not a DOF of its own. Retain " *
+                    "the master (at $(_fmt_xyz(links[tq[g]].nodeA)))."))
+                z = zq[g]
+            elseif m > 0
+                z = mz[ax, m]
+            end
+            z == 0 && continue
+            push!(bdofs, z); push!(dofs, (k, ax))
+        end
+    end
+    allunique(bdofs) || throw(ArgumentError(
+        "condense_floor: the retained node set lists the same node more than once."))
+
+    anchored = falses(nn)
+    for nd in retained
+        j = get(index, nd, 0)
+        j > 0 && (anchored[j] = true)
+    end
+    for g in 1:nq
+        k = tq[g]
+        k == 0 || !isretm[midx[links[k].nodeA]] || (anchored[(g + 1) ÷ 2] = true)
+    end
+    return (; T, bdofs, dofs, owner, anchored, pairs)
 end
 
-"""The floor's elements were not edited at the value level or above since `fc` was
-condensed (0060 §2.8)."""
+"""The floor's edits since `fc` was condensed (0060 §2.8): none at the value level or above."""
 function _check_floor_edits(fc::FloorCondensation, who::String)
-    fc.log === nothing || _check_snapshot(fc.log, fc.edits, _VALUES, who, "FloorCondensation",
-                                          "Condense the floor again (condense_floor).")
+    _check_snapshot(fc.log, fc.edits, _VALUES, who, "FloorCondensation",
+                    "Condense the floor again (condense_floor).")
     return nothing
 end
 
-# The cached F and K_ib were assembled at the same factor α as S (α is in the key).
-function _floor_result(S, retained, e1, e2, normal, α, decoupled, key,
-                       nodes, bdofs, idofs, F, K_ib, log, edits)
-    nb = length(retained)
-    dofs = Vector{Tuple{Int, Int}}(undef, 2nb)
-    for k in 1:nb
-        dofs[2k - 1] = (k, 1); dofs[2k] = (k, 2)
-    end
-    return FloorCondensation(S, collect(Node, retained), dofs, e1, e2, normal, α, decoupled, key,
-                             collect(Node, nodes), bdofs, idofs, F, K_ib, α, log, edits)
-end
-
 """Reject a numerically singular K_ii: a Cholesky pivot dᵢ² below `pivot_rtol`·K_ii[p,p]
-means DOF p is (nearly) unrestrained given the DOFs eliminated before it."""
-function _check_floor_pivots(F, K_ii, idofs, nodes, pivot_rtol)
+means DOF p is (nearly) unrestrained given the DOFs eliminated before it. `owner[z]` is the
+(node, axis) of reduced DOF z (`_floor_link_map`)."""
+function _check_floor_pivots(F, K_ii, idofs, owner, pivot_rtol)
     d = diag(F)          # diagonal of the Cholesky factor L, in permuted order
     p = F.p
     worst = Inf; wj = 0
@@ -657,11 +761,12 @@ function _check_floor_pivots(F, K_ii, idofs, nodes, pivot_rtol)
         r < worst && (worst = r; wj = j)
     end
     if worst < pivot_rtol
-        g = idofs[p[wj]]
-        nd = nodes[(g + 1) ÷ 2]
+        nd, ax = owner[idofs[p[wj]]]
+        what = ax <= 2 ? "e$ax translation" :
+               ("rotation about the floor normal", "rotation about e1", "rotation about e2")[ax - 2]
         throw(ArgumentError(
             "condense_floor: the interior block K_ii is singular (in-plane mechanism). " *
-            "The pivot of the e$(isodd(g) ? 1 : 2) translation at the node at " *
+            "The pivot of the $what at the node at " *
             "$(_fmt_xyz(nd)) is $(worst) of its diagonal (limit pivot_rtol = $(pivot_rtol)). " *
             "Check for hinged or disconnected regions and add retained nodes."))
     end
@@ -670,14 +775,14 @@ end
 
 """
     scaled_floor_stiffness(fc::FloorCondensation, α) -> Matrix{Float64}
-    scaled_floor_stiffness(elements, retained, α; cache = nothing, kwargs...) -> FloorCondensation
+    scaled_floor_stiffness(model, retained, α; cache = nothing, kwargs...) -> FloorCondensation
 
 Exact scaling path: return α·S(1), the condensed in-plane stiffness for a membrane
 stiffness scaled uniformly by α over the whole floor (e.g. the semirigid-diaphragm
 bounds α = 1.0 and α = 0.35).
 
 Exact because the membrane stiffness is linear in A and the Schur complement is then
-homogeneous of degree one in α. Requires every element to be membrane–bending
+homogeneous of degree one in α (a link map `T` does not depend on α). Requires every element to be membrane–bending
 decoupled (section B = 0; always true for an isotropic section); throws `ArgumentError` for a
 coupled laminate — condense once per factor with `condense_floor(...; factor = α)`
 instead. `fc` must have been condensed at `factor = 1`. A single scalar α is the
@@ -702,16 +807,6 @@ function scaled_floor_stiffness(fc::FloorCondensation, α::Real)
     return a .* fc.S
 end
 
-function scaled_floor_stiffness(elements::AbstractVector, retained::AbstractVector{<:Node},
-                                α::Real; kwargs...)
-    fc = condense_floor(elements, retained; factor = 1.0, kwargs...)
-    S = scaled_floor_stiffness(fc, α)
-    return FloorCondensation(S, fc.retained, fc.dofs, fc.e1, fc.e2, fc.normal,
-                             Float64(α), fc.decoupled, fc.key,
-                             fc.nodes, fc.bdofs, fc.idofs, fc.F, fc.K_ib, fc.F_factor,
-                             fc.log, fc.edits)
-end
-
 # -----------------------------------------------------------------------------
 # Interior loads and displacement recovery
 # -----------------------------------------------------------------------------
@@ -721,6 +816,8 @@ end
 # give (same block elimination as the header; McGuire, Gallagher & Ziemian §7.4):
 #     S u_b = f_b − K_bi K_ii⁻¹ f_i                 (condensed load)
 #     u_i   = K_ii⁻¹ (f_i − K_ib u_b)               (recovery)
+# in the reduced coordinates z; a full-floor load q-vector f enters as Tᵀf and the floor's
+# displacements are q = T z (`_floor_link_map`; z = q without links).
 # The stored blocks are at factor α_F (F_factor); the floor is at factor α. Every
 # block is linear in the membrane stiffness, so K(α) = (α/α_F)·K(α_F) and
 #     K_bi(α) K_ii(α)⁻¹ = K_bi(α_F) K_ii(α_F)⁻¹      (the ratio cancels)
@@ -759,14 +856,17 @@ Equivalent retained-node load for in-plane nodal loads `f` [N] on the whole floo
     f_b* = f_b − K_bi K_ii⁻¹ f_i
 
 so that `fc.S * u_b = f_b*` is exact when loads also act on interior nodes (e.g. a
-distributed diaphragm force lumped to the mesh). Rows follow `fc.dofs`.
+distributed diaphragm force lumped to the mesh). Rows follow `fc.dofs`. On a floor with
+rigid links the load is first carried to the reduced coordinates, `Tᵀf` (a force on a tied
+slave reaches its master as the force and its moment about the master).
 """
 function condense_floor_load(fc::FloorCondensation, f::AbstractVector)
     _check_floor_edits(fc, "condense_floor_load")
     _check_full_floor_vector(fc, f, "condense_floor_load")
-    fb = Vector{Float64}(f[fc.bdofs])
+    fz = fc.T === nothing ? f : transpose(fc.T) * Vector{Float64}(f)
+    fb = Vector{Float64}(fz[fc.bdofs])
     if fc.F !== nothing
-        fi = Vector{Float64}(f[fc.idofs])
+        fi = Vector{Float64}(fz[fc.idofs])
         fb .-= transpose(fc.K_ib) * (fc.F \ fi)
     end
     return fb
@@ -779,7 +879,7 @@ end
 In-plane displacements [m] of every floor node from the retained-node displacements
 `u_b` (rows as `fc.dofs`, e.g. from a lateral solve using `fc.S`):
 
-    u_i = K_ii⁻¹ (f_i − K_ib u_b)
+    u_i = K_ii⁻¹ (f_i − K_ib u_b),   then q = T u   (floors with rigid links)
 
 `loads`, if given, is the full-floor in-plane load vector [N] the retained solve used
 (through [`condense_floor_load`](@ref)); only its interior entries enter here.
@@ -794,34 +894,42 @@ re-assembly.
 function recover_floor_displacements(fc::FloorCondensation, u_b::AbstractVector;
                                      loads::Union{Nothing, AbstractVector} = nothing)
     _check_floor_edits(fc, "recover_floor_displacements")
-    nb2 = 2 * length(fc.retained)
-    length(u_b) == nb2 || throw(ArgumentError(
+    nb = length(fc.dofs)
+    length(u_b) == nb || throw(ArgumentError(
         "recover_floor_displacements: u_b has length $(length(u_b)); expected " *
-        "2·(number of retained nodes) = $nb2 (rows as `fc.dofs`)."))
+        "$nb, one per retained DOF (rows as `fc.dofs`)."))
     all(isfinite, u_b) || throw(ArgumentError(
         "recover_floor_displacements: u_b has non-finite entries."))
     loads === nothing || _check_full_floor_vector(fc, loads, "recover_floor_displacements")
 
-    u = zeros(2 * length(fc.nodes))
+    T = fc.T
+    u = zeros(T === nothing ? 2 * length(fc.nodes) : size(T, 2))
     u[fc.bdofs] .= u_b
-    fc.F === nothing && return u
-    rhs = -(fc.K_ib * Vector{Float64}(u_b))
-    if loads !== nothing
-        rhs .+= (fc.F_factor / fc.factor) .* Vector{Float64}(loads[fc.idofs])
+    if fc.F !== nothing
+        rhs = -(fc.K_ib * Vector{Float64}(u_b))
+        if loads !== nothing
+            fz = T === nothing ? loads : transpose(T) * Vector{Float64}(loads)
+            rhs .+= (fc.F_factor / fc.factor) .* Vector{Float64}(fz[fc.idofs])
+        end
+        u[fc.idofs] .= fc.F \ rhs
     end
-    u[fc.idofs] .= fc.F \ rhs
-    return u
+    return T === nothing ? u : T * u
 end
 
 """
     floor_dof_index(fc::FloorCondensation, node::Node, axis::Integer) -> Int
 
-Row/column of `fc.S` for the translation of retained `node` along in-plane axis
-`axis` (1 → `fc.e1`, 2 → `fc.e2`). Throws `ArgumentError` if `node` is not retained.
+Row/column of `fc.S` for DOF `axis` of retained `node`: its translation along in-plane axis
+1 → `fc.e1`, 2 → `fc.e2`, or a link master's rotation about the normal (3), `e1` (4) or
+`e2` (5) (see [`FloorCondensation`](@ref)). Throws `ArgumentError` if `node` is not retained
+or has no such DOF.
 """
 function floor_dof_index(fc::FloorCondensation, node::Node, axis::Integer)
-    axis in (1, 2) || throw(ArgumentError("floor_dof_index: axis must be 1 or 2; got $axis."))
+    axis in 1:5 || throw(ArgumentError("floor_dof_index: axis must be 1 to 5; got $axis."))
     k = findfirst(n -> n === node, fc.retained)
     k === nothing && throw(ArgumentError("floor_dof_index: node is not a retained node of this floor."))
-    return 2k - 2 + axis
+    r = findfirst(==((k, Int(axis))), fc.dofs)
+    r === nothing && throw(ArgumentError("floor_dof_index: the retained node has no DOF $axis " *
+        "(axes 3–5 are the rotations of a master of a link tied to the floor)."))
+    return r
 end

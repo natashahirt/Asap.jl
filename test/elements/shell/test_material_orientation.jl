@@ -296,16 +296,16 @@ _rel(a, b) = norm(a - b) / norm(b)
         # floor: axis Y on the 0° ply = axis X on the 90° ply, and reversing the node order
         # of every triangle leaves S unchanged
         ret = corners
-        fcY = condense_floor(sh, ret; factor = 1.0)
+        fcY = condense_floor(floor_model(sh), ret; factor = 1.0)
         for el in sh
             el.section = ShellSection([merge(s0, (; θ = π / 2))]); el.material_axis = (1.0, 0.0, 0.0)
         end
-        @test _rel(condense_floor(sh, ret; factor = 1.0).S, fcY.S) < 1e-11
+        @test _rel(condense_floor(floor_model(sh), ret; factor = 1.0).S, fcY.S) < 1e-11
         for el in sh
             el.section = ortho; el.material_axis = (0.0, 1.0, 0.0)
         end
         rv = [ShellTri3((el.nodes[1], el.nodes[3], el.nodes[2]), ortho; material_axis = (0.0, 1.0, 0.0)) for el in sh]
-        @test _rel(condense_floor(rv, ret; factor = 1.0).S, fcY.S) < 1e-11
+        @test _rel(condense_floor(floor_model(rv), ret; factor = 1.0).S, fcY.S) < 1e-11
         # coordinate tangent of an anisotropic floor (the element axes move) vs FD
         function flr(dx)
             g = [Node([0.7 * (i - 1) + ((i, j) == (2, 2) ? dx : 0.0), 0.6 * (j - 1), 0.0], :free) for i in 1:4, j in 1:3]
@@ -316,7 +316,7 @@ _rel(a, b) = norm(a - b) / norm(b)
                       ShellTri3((a, c, d), ortho; material_axis = (1.0, 0.6, 0.0), membrane_only = true))
             end
             foreach(process!, els)
-            return condense_floor(els, [g[1, 1], g[4, 1], g[4, 3], g[1, 3]]; factor = 1.0), els, g
+            return condense_floor(floor_model(els), [g[1, 1], g[4, 1], g[4, 3], g[1, 3]]; factor = 1.0), els, g
         end
         h = 1e-6
         Sp, Sm = flr(h)[1].S, flr(-h)[1].S

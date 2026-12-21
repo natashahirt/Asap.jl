@@ -180,8 +180,9 @@ let
 
     # ---- floor condensation (4608 triangles, 25 retained nodes) -----------------
     shells, retained = floor_mesh(48)
+    fmodel = Model(unique(n for s in shells for n in s.nodes), shells, Asap.AbstractLoad[])
     SUITE["floor"] = BenchmarkGroup()
-    SUITE["floor"]["condense_floor"] = @benchmarkable condense_floor($shells, $retained)
+    SUITE["floor"]["condense_floor"] = @benchmarkable condense_floor($fmodel, $retained)
 
     # ---- mesh (U-8 floor, about 32,000 ShellTri3) -----------------------------
     corners, msec, mkw = u8_floor_inputs()
