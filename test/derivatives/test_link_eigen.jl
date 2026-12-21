@@ -14,7 +14,7 @@ exact formulations in Float64). The p2 plate with a spring (`:spring`) and with 
 columns (`:members`; the frame sections carry no mass).
 
 D6 (§4.4): modal tangents against central differences of the whole pipeline (rebuild,
-re-link, `modal_analysis`), steps 1e-4, 1e-5, 1e-6 of the scale, best within 1e-6 of the
+re-link, `modal_analysis`), steps 1e-3 to 1e-6 of the scale (`_LS_STEPS`: §4.4's three and 1e-3), best within 1e-6 of the
 column's largest entry: λ₁, λ₃ (`modal_tangent`), their shapes (`mode_shape_tangent`,
 signs aligned to the base), the participation factors and totals
 (`modal_participation_tangent`), for slab thickness, slab density, and the D4 node seeds
@@ -23,8 +23,8 @@ pinned on all edges with a union-jack mesh has the square's symmetry, so its mod
 are an exactly repeated pair: `modal_cluster_tangent` of the pair against FD of λ₁ + λ₂.
 
 Two FD details (ENGINEERING JUDGMENT, measured on this fixture): the dense eigensolver
-leaves ~1e-11 relative noise on λ, so a node seed's scale is the span (6 m: steps 6e-4 to
-6e-6 m; the slave scaling likewise, its largest move 0.3·√2 m per unit, scale 10; its steps 1e-3 to 1e-5), where
+leaves ~1e-11 relative noise on λ, so a node seed's scale is the span (6 m: steps 6e-3 to
+6e-6 m; the slave scaling likewise, its largest move 0.3·√2 m per unit, scale 10; its steps 1e-2 to 1e-5), where
 the best step's truncation is below the 1e-6 rule (dλ₁ of the master move: FD −3014.75699
 at 1e-3 m against −3014.75703 analytic). And on the spring layout, modes 1 and 3 are
 antisymmetric under the plate's 180° symmetry, so their Γ (and λ under the master move)

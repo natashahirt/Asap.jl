@@ -170,13 +170,16 @@ matrix is `(Gᵀ A G)[dofs, dofs]` (`_reduce_pencil`) and a reduced vector `x_r`
 `G x` with `x[dofs] = x_r` (`_expand`). Exact: the columns of `T = G[:, dofs]` span the null
 space of the link constraints (§3.2), and `φᵀMφ = φ_rᵀM_rφ_r`.
 """
-_eigen_reduction(model::Model) = model._T === nothing ? (G = nothing, dofs = model.freeDOFs) :
-    (G = model._T.G, dofs = setdiff(model.freeDOFs, model._T.dependent))
+const _EigenReduction = NamedTuple{(:G, :dofs), Tuple{Union{Nothing, SparseMatrixCSC{Float64, Int}}, Vector{Int}}}
+_eigen_reduction(model::Model) = model._T === nothing ? _EigenReduction((nothing, model.freeDOFs)) :
+    _EigenReduction((model._T.G, setdiff(model.freeDOFs, model._T.dependent)))
 
 """`(Gᵀ A G)[dofs, dofs]` of a reduction `red` (`_eigen_reduction`, or a factor); `A[dofs, dofs]`
 without links."""
-_reduce_pencil(red, A::AbstractMatrix) = red.G === nothing ? A[red.dofs, red.dofs] :
-    (transpose(red.G) * A * red.G)[red.dofs, red.dofs]
+function _reduce_pencil(red, A::AbstractMatrix)
+    G = red.G                    # a local, so the branch narrows it (JET)
+    return G === nothing ? A[red.dofs, red.dofs] : (transpose(G) * A * G)[red.dofs, red.dofs]
+end
 
 """
     condense_floor(model::Model, retained; kw...) -> FloorCondensation

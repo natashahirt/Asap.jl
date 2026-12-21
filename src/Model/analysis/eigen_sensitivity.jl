@@ -257,7 +257,7 @@ function _modal_terms(model, r::ModalResult, λ::Vector{Float64}, M, red, modes,
         end
         moves = _link_moves(model, red.G, s)
         for (a, i) in enumerate(modes)
-            isempty(moves) || (out[a, j] += 2 * _link_dot(model, moves, Φ, i, d -> RΦ[d, a]))
+            (isempty(moves) || RΦ === nothing) || (out[a, j] += 2 * _link_dot(model, moves, Φ, i, d -> RΦ[d, a]))
         end
     end
     return out
@@ -363,7 +363,7 @@ function mode_shape_tangent(model::Model, r::ModalResult,
         for (a, i) in enumerate(modes)
             φ = view(Φ, :, i)
             dλ = dot(φ, view(dKΦ, :, a)) - λ[i] * dot(φ, view(dMΦ, :, a))
-            if isempty(moves)
+            if isempty(moves) || RΦ === nothing
                 rhs = (λ[i] .* view(dMΦ, :, a)) .- view(dKΦ, :, a) .+ dλ .* view(MΦ, :, a)
                 δ = nothing; φdMφ = dot(φ, view(dMΦ, :, a))
             else                                    # a seed that moves a link (0061 §4.2)
@@ -427,7 +427,7 @@ function modal_participation_tangent(model::Model, r::ModalResult,
         moves = _link_moves(model, red.G, s)
         for c in 1:3
             dtot[c, j] += 2 * dot(view(Y, :, c), view(dMR, :, c))
-            isempty(moves) || (dtot[c, j] += 2 * _link_dot(model, moves, Y, c, d -> Bres[d, c]))
+            (isempty(moves) || Bres === nothing) || (dtot[c, j] += 2 * _link_dot(model, moves, Y, c, d -> Bres[d, c]))
             for (a, i) in enumerate(modes)
                 dΓ[a, c, j] = dot(view(dΦ, :, a, j), view(B, :, c)) + dot(view(r.mode_shapes, :, i), view(dMR, :, c))
             end
@@ -723,7 +723,7 @@ function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, 
         end
         moves = _link_moves(model, prob.G, s)
         for (b, a) in enumerate(nodal)
-            isempty(moves) || (num[b] += 2 * _link_dot(model, moves, Φ, modes[a], d -> RΦ[d, a]))
+            (isempty(moves) || RΦ === nothing) || (num[b] += 2 * _link_dot(model, moves, Φ, modes[a], d -> RΦ[d, a]))
             out[a, j] -= num[b] / den[a]
         end
         for (a, i) in enumerate(modes)                        # member roots, at fixed u

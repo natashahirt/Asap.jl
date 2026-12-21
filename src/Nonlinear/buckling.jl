@@ -302,7 +302,8 @@ function _BucklingProblem(model::Model)
     end
     S = model.S[free, free]
     red = _eigen_reduction(model)
-    T = red.G === nothing ? nothing : red.G[free, red.dofs]
+    G = red.G
+    T = G === nothing ? nothing : G[free, red.dofs]
     # J(0) = 0: K(0) = S positive definite, else localised
     _factor_spd(Symmetric(T === nothing ? S : _link_reduce(T, S)), model, red.dofs, false)
     colptr, rowval, Snz, Kgnz, slot = _buckling_pattern(model, free, S, Kgs)

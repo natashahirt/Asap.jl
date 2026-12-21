@@ -249,9 +249,10 @@ function _pdelta_setup(model::Model, u::Vector{Float64}, seeds::AbstractVector{P
     _check_synced(model._log, _LOADS, who)            # the Jacobian reads S (0060)
     J, res, F, Jn, rn, Fn = _pdelta_jacobian(model, u)
     red = _eigen_reduction(model)                      # the links' reduction (0061 §3.1)
-    if red.G !== nothing                               # J_r = (GᵀJG)[d, d]; ‖Tᵀr‖ (0061 §4.1)
-        J = (transpose(red.G) * Jn * red.G)[red.dofs, red.dofs]
-        res = (transpose(red.G) * rn)[red.dofs]; F = (transpose(red.G) * Fn)[red.dofs]
+    G = red.G
+    if G !== nothing                                   # J_r = (GᵀJG)[d, d]; ‖Tᵀr‖ (0061 §4.1)
+        J = (transpose(G) * Jn * G)[red.dofs, red.dofs]
+        res = (transpose(G) * rn)[red.dofs]; F = (transpose(G) * Fn)[red.dofs]
     end
     ρ = norm(res) / norm(F)
     ρ <= _PDELTA_RESIDUAL_RTOL || throw(ArgumentError(
@@ -262,8 +263,12 @@ function _pdelta_setup(model::Model, u::Vector{Float64}, seeds::AbstractVector{P
     ctx = _SensContext(model.nodes, _sens_elements(model))
     lidx = any(_may_touch_loads, seeds) ? _LoadIndex(model.loads) : nothing
     buf = _FrameKBuffers(typeof(_tangent_number(0.0, 0.0)))
-    return J, (ctx = ctx, lidx = lidx, buf = buf, eloads = get_elemental_loads(model), Jn = Jn,
-               red = red, r = rn)
+    eloads = get_elemental_loads(model)
+    # A concrete NamedTuple (`lidx` a Union field), so the callers' st.* calls dispatch statically.
+    st = NamedTuple{(:ctx, :lidx, :buf, :eloads, :Jn, :red, :r),
+                    Tuple{typeof(ctx), Union{Nothing, _LoadIndex}, typeof(buf), typeof(eloads),
+                          typeof(Jn), typeof(red), typeof(rn)}}((ctx, lidx, buf, eloads, Jn, red, rn))
+    return J, st
 end
 
 """The P-Δ right-hand side of seed `s`, `dF/dp − (dS/dp) u − ∂_p(Kg) u − ∂_p(Pf(N) − Pf)` over all DOFs,

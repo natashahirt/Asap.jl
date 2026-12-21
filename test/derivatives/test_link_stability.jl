@@ -27,7 +27,7 @@ link equations directly (`_le_constraints`, link_fixtures.jl), `Z = nullspace(C[
 
 D7 (§4.4): `buckling_tangent`, `pdelta_tangent`, `pdelta_adjoint`, `pdelta_demand_tangent`
 and `pdelta_demand_adjoint` against central differences of the whole pipeline (rebuild,
-re-link, solve), steps 1e-4, 1e-5, 1e-6 of the scale, best within 1e-6 of the largest
+re-link, solve), steps 1e-3 to 1e-6 of the scale (`_LS_STEPS`: §4.4's three and 1e-3), best within 1e-6 of the largest
 entry (rows that are zero, or at noise, on this state, such as a beam's moment at its
 hinge: `_le_miss`, the rows grouped by unit for their scale); adjoint against tangent to
 1e-10. Seeds: the columns' Iz and Iy together (dT = 0); the beam-end slaves
