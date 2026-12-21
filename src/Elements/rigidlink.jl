@@ -178,6 +178,34 @@ without links."""
 _reduce_pencil(red, A::AbstractMatrix) = red.G === nothing ? A[red.dofs, red.dofs] :
     (transpose(red.G) * A * red.G)[red.dofs, red.dofs]
 
+"""
+    condense_floor(model::Model, retained; kw...) -> FloorCondensation
+
+The floor condensation of `model.shell_elements` (keywords as above), through the model:
+it refuses, naming the link, when any of `model.links` touches a floor node (proposal 0061
+§3.3, Q3). A footprint is rigid in plane too, and condensing the shells without their links
+would give a softer diaphragm, silently. Interim guard: the in-plane reduction (the master's
+θ_z retained) is scheduled for M3 (register A-480). Without links touching the floor it is
+`condense_floor(model.shell_elements, retained; kw...)`.
+"""
+function condense_floor(model::Model, retained::AbstractVector{<:Node}; kw...)
+    shells = model.shell_elements
+    if !isempty(model.links)
+        floor = IdDict{Node, Nothing}()
+        for sh in shells, nd in sh.nodes
+            floor[nd] = nothing
+        end
+        for (k, l) in enumerate(model.links)
+            (haskey(floor, l.nodeA) || haskey(floor, l.nodeB)) && throw(ArgumentError(
+                "condense_floor: RigidLink $k (id :$(l.id)) touches a floor node (master at " *
+                "$(_fmt_xyz(l.nodeA)), slave at $(_fmt_xyz(l.nodeB))). The condensation does " *
+                "not read links yet (proposal 0061 §3.3; in-plane reduction scheduled for M3, " *
+                "register A-480) and would condense a softer floor. Condense a floor no link touches."))
+        end
+    end
+    return condense_floor(shells, retained; kw...)
+end
+
 """Degrees of freedom that belong to a shell node and to no frame element."""
 _shell_only_dofs(model::Model) = _shell_only_dofs(model.frame_elements, model.shell_elements)
 
