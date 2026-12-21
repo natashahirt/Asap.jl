@@ -302,7 +302,7 @@ end
             Kg = nothing
             if kg
                 solve!(m)
-                Kg = assemble_geometric_stiffness(m)
+                Kg = assemble_geometric_stiffness(m; state = :first_order)   # links (A-765)
             end
             f = kg ? factor_stiffness(m; geometric_stiffness = Kg) : factor_stiffness(m)
             D, X = _cl_demands(m, f, [inner, outer], basis)

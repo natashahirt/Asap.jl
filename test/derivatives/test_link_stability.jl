@@ -25,14 +25,21 @@ link equations directly (`_le_constraints`, link_fixtures.jl), `Z = nullspace(C[
 - The drop-one-link mutant (the oracle built without one link) is run in the mutation
   table of the build report.
 
-Q2 (register A-765, user decision 21 Dec 2026): the links' own second-order term H =
-½(f rᵀ + r fᵀ) − (f·r)I at each master's rotations (`_link_kg`), f the link force at the
-slave. Its matrix against a central-difference Hessian of f·(R(θ) − I)r (R the Rodrigues
-rotation, written here); λ_cr against the q2 probe of the 0061 merge C report (an
-independent script: H assembled by hand into the stability-function K(λ), root of ZᵀK(λ)Z,
-printed to 10 digits), on the D7 frame and two load variants; the P-Δ term's u-Jacobian
-(`_link_kg_state`) and its seed term (`_link_kg_rhs!`, an offset move) against central
-differences of H(c)u. The tangents below carry it (D7 FD through the whole pipeline).
+Q2 (register A-765, user decisions 21 Dec 2026): the links' own second-order term, kept as
+the part of the axial link force, H = −(f·r)(I − r̂r̂ᵀ) at each master's rotations (`_link_kg`),
+f the link force at the slave. Oracle: the same offsets modelled as very stiff frame members
+(`stubE`), whose K_G is Asap's N-only ΔK_e(N). Over E = 2e11, 2e12 the stub frame converges
+to the link frame as 1/E (λ₁ 4.5e-5 and 4.6e-6 relative; roundoff takes over near 2e13),
+and the Richardson limit (10 x(2e12) − x(2e11))/9 must match the links closer than the
+stiffest stub does (a quarter of its error), for λ₁ and for the P-Δ displacements. The full
+Hessian ½(f rᵀ + r fᵀ) − (f·r)I is not the oracle (the earlier q2 probe's 2.19067 is
+dropped): its part of f across r has no matching member term, Asap's frame K_G being N-only,
+and it buckles 11.6 % above the stiff-member frame (the mutant that restores it is red here).
+Also: H against a central-difference Hessian of f_a·(R(θ) − I)r, f_a = (f·r̂)r̂ (R the Rodrigues
+rotation, written here); the P-Δ term's u-Jacobian (`_link_kg_state`) and seed term
+(`_link_kg_rhs!`) against central differences of H(c)u; `assemble_geometric_stiffness(model;
+state)` on a linked model (required keyword: `:pdelta` is the K_G of `solve_pdelta!`'s fixed
+point, `:first_order` the buckling path's). The tangents below carry H (D7 FD).
 
 D7 (§4.4): `buckling_tangent`, `pdelta_tangent`, `pdelta_adjoint`, `pdelta_demand_tangent`
 and `pdelta_demand_adjoint` against central differences of the whole pipeline (rebuild,
@@ -53,9 +60,10 @@ _lt_section(p; dI = 0.0) = Section(; A = p.A, E = 200e9, G = 77e9, Iz = p.Iz + d
 
 """The linked two-storey frame. `dI`: added to the columns' Iz and Iy; `dxb`, `dxs`: the beam-end slaves'
 and the brace slave's x offsets; `links = false` builds the same members with no links
-(for the "links matter" check); `drop` omits that link."""
+(for the "links matter" check), or with `stubE` on very stiff stubs of that modulus (the
+links' own-term oracle); `hinge = false` makes the B1 link fully rigid; `drop` omits that link."""
 function _lt_model(; dI = 0.0, dxb = 0.0, dxs = 0.0, P = 4.0e5, H = 2.0e4, w = -3.0e3,
-                   links = true, drop = 0)
+                   links = true, drop = 0, hinge = true, stubE = nothing)
     e = 0.3
     A0 = Node([0.0, 0.0, 0.0], :fixed); A1 = Node([0.0, 0.0, 3.5], :free); A2 = Node([0.0, 0.0, 7.0], :free)
     B0 = Node([6.0, 0.0, 0.0], :fixed); B1 = Node([6.0, 0.0, 3.5], :free); B2 = Node([6.0, 0.0, 7.0], :free)
@@ -72,16 +80,18 @@ function _lt_model(; dI = 0.0, dxb = 0.0, dxs = 0.0, P = 4.0e5, H = 2.0e4, w = -
                          NodeForce(A1, [H, 0.0, 0.0]), NodeForce(A2, [0.5H, 0.3H, 0.0]),
                          LineLoad(els[7], [0.0, 0.0, w])]
     m = Model(nodes, els, loads)
-    hinge = (false, false, false, false, true, true)
-    spec = [(A1, a1, ntuple(_ -> false, 6)), (B1, b1, hinge), (A2, a2, ntuple(_ -> false, 6)),
+    rel = hinge ? (false, false, false, false, true, true) : ntuple(_ -> false, 6)
+    spec = [(A1, a1, ntuple(_ -> false, 6)), (B1, b1, rel), (A2, a2, ntuple(_ -> false, 6)),
             (B2, b2, ntuple(_ -> false, 6)), (B0, s, ntuple(_ -> false, 6))]
     if links
         for (k, (ma, sl, rel)) in enumerate(spec)
             k == drop || push!(m.links, RigidLink(ma, sl; release = rel))
         end
     else                                         # no links: the beam ends and the brace slave
-        for (ma, sl, _) in spec                  # on stub members instead (a different structure)
-            push!(m.frame_elements, Element(ma, sl, sc))
+        st = stubE === nothing ? sc :            # on stub members instead (a different structure),
+            Section(; A = 0.1, E = stubE, G = 0.4stubE, Iz = 1e-2, Iy = 1e-2, J = 1e-2, ρ = 0.0)
+        for (ma, sl, _) in spec                  # or, with `stubE`, very stiff ones (the Q2 oracle)
+            push!(m.frame_elements, Element(ma, sl, st))
         end
     end
     process!(m)
@@ -233,7 +243,32 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
     end
 
     @testset "Q2: the links' own second-order term (A-765)" begin
-        # H against the Hessian of the exact constraint's multiplier term at θ = 0
+        # the stiff-stub oracle: the links are the E → ∞ limit of very stiff members
+        λl = solve_buckling!(_lt_model(; hinge = false).m; n = 2).load_factors[1]
+        λs = [solve_buckling!(_lt_model(; links = false, stubE = E).m; n = 2).load_factors[1] for E in (2e11, 2e12)]
+        @test 8 < (λs[1] - λl) / (λs[2] - λl) < 12                   # converging as 1/E
+        λ∞ = (10λs[2] - λs[1]) / 9
+        @test abs(λ∞ - λl) < abs(λs[2] - λl) / 4
+        ml = _lt_model(; hinge = false).m
+        solve_pdelta!(ml; tol = 1e-13, max_iter = 200)
+        k = [d for n in ml.nodes[1:6] for d in n.globalID]           # the nodes both frames share
+        us = map((2e11, 2e12)) do E
+            ms = _lt_model(; links = false, stubE = E).m
+            solve_pdelta!(ms; tol = 1e-13, max_iter = 200)
+            ms.u[k]
+        end
+        @test 8 < norm(us[1] - ml.u[k]) / norm(us[2] - ml.u[k]) < 12
+        @test norm((10us[2] - us[1]) / 9 - ml.u[k]) < norm(us[2] - ml.u[k]) / 4
+        # H matters: without it the links miss the stub limit by far more than the sweep
+        @eval Asap _first_order_link_kg(m::Model) = nothing
+        λ0 = try solve_buckling!(_lt_model(; hinge = false).m; n = 2).load_factors[1] finally
+            @eval Asap _first_order_link_kg(m::Model) =
+                m._T === nothing ? nothing : _link_kg(m, m.S * m.u .- (m.P .- m.Pf))
+        end
+        @test abs(λ0 / λ∞ - 1) > 100 * abs(λs[2] / λ∞ - 1)
+        @test solve_buckling!(_lt_model(; hinge = false).m; n = 2).load_factors[1] == λl   # restored
+
+        # H against the Hessian of the axial link force's work at θ = 0
         rod(θ) = (t = norm(θ); t == 0 ? Matrix(1.0I, 3, 3) :
                   (k = θ / t; K = [0 -k[3] k[2]; k[3] 0 -k[1]; -k[2] k[1] 0]; I + sin(t) * K + (1 - cos(t)) * K^2))
         h = _lt_model()
@@ -246,19 +281,15 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         for l in m.links
             f = [l.release[i] ? 0.0 : c[l.nodeB.globalID[i]] for i in 1:3]
             r = collect(l.nodeB.position .- l.nodeA.position)
-            e(θ) = dot(f, (rod(θ) - I) * r)
+            fa = dot(f, r) / dot(r, r) .* r
+            e(θ) = dot(fa, (rod(θ) - I) * r)
             Hfd = [(e(ε * (E3[:, a] + E3[:, b])) - e(ε * (E3[:, a] - E3[:, b])) - e(ε * (E3[:, b] - E3[:, a])) +
                     e(-ε * (E3[:, a] + E3[:, b]))) / (4ε^2) for a in 1:3, b in 1:3]
             g = l.nodeA.globalID[4:6]
-            @test norm(f) > 0 && isapprox(Matrix(H[g, g]), Hfd; rtol = 1e-6, atol = 1e-6 * norm(f) * norm(r))
+            @test norm(fa) > 0 && isapprox(Matrix(H[g, g]), Hfd;   # one link per master here
+                                           rtol = 1e-6, atol = 1e-6 * norm(fa) * norm(r))
         end
-        # λ_cr against the q2 probe (0061 merge C report, 21 Dec 2026)
-        for (kw, λp) in (((), 2.190671594), ((; H = 2.0e5), 0.9081973494), ((; H = 0.0), 2.234056841))
-            mm = _lt_model(; kw...).m
-            @test abs(solve_buckling!(mm; n = 2).load_factors[1] / λp - 1) < 1e-9
-            @test abs(critical_load_factor(mm) / λp - 1) < 1e-9
-        end
-        # the P-Δ term's Jacobian in u and its offset term, against central differences
+        # the P-Δ term's Jacobian in u and its seed term, against central differences
         u0 = m.u .+ 1e-3 .* [sin(0.3k) for k in 1:m.nDOFs]
         F = m.P .- m.Pf
         Hu(u) = Asap._link_kg_state(m, u, m.S * u .- F, m.S)[1]
@@ -267,7 +298,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         Jfd = reduce(hcat, [(Hu(u0 .+ δ .* (1:m.nDOFs .== k)) .- Hu(u0 .- δ .* (1:m.nDOFs .== k))) ./ 2δ
                             for k in 1:m.nDOFs])
         @test norm(Jfd) > 0 && isapprox(Matrix(Jn - m.S), Jfd; rtol = 1e-7)
-        l = m.links[1]
+        l = m.links[5]                                   # the brace link: r with a vertical part
         s = ParameterSeed(nodes = [l.nodeB => (0.3, -0.2, 0.5)])
         v = [cos(1.1k) for k in 1:m.nDOFs] .* maximum(abs, F)     # −∂_p c at the slaves (rhs on entry)
         v[[d for ll in m.links for d in ll.nodeA.globalID[4:6]]] .= 0
@@ -278,5 +309,28 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         dfd = (Hp(1e-6) .- Hp(-1e-6)) ./ 2e-6
         l.nodeB.position = p0
         @test norm(dfd) > 0 && isapprox(rhs, -dfd; rtol = 1e-7)
+    end
+
+    @testset "Q2: assemble_geometric_stiffness(model; state) on a linked model (A-765)" begin
+        m = _lt_model().m
+        solve!(m)
+        @test_throws "pass `state = :first_order`" assemble_geometric_stiffness(m)
+        @test_throws "must be :first_order or :pdelta" assemble_geometric_stiffness(m; state = :linear)
+        K0 = Asap._assemble_geometric_stiffness(m, false)
+        H1 = Asap._first_order_link_kg(m)                                  # the buckling path's term
+        @test nnz(dropzeros(H1)) > 0 && assemble_geometric_stiffness(m; state = :first_order) == K0 + H1
+        # :pdelta at the converged state: one solve with this K_G reproduces u (its fixed point)
+        solve_pdelta!(m; tol = 1e-13, max_iter = 200)
+        Kg = assemble_geometric_stiffness(m; state = :pdelta)
+        G, d = m._T.G, setdiff(m.freeDOFs, m._T.dependent)
+        Fp = m.P .- m.Pf .- Asap._pdelta_load_shift!(m, false)
+        rr = (transpose(G) * ((m.S + Kg) * m.u .- Fp))[d]
+        @test norm(rr) <= 1e-10 * norm((transpose(G) * Fp)[d])
+        Kn = Asap._assemble_geometric_stiffness(m, false)                    # H is what closes it
+        @test norm((transpose(G) * ((m.S + Kn) * m.u .- Fp))[d]) > 1e3 * norm(rr)
+        # unlinked: unchanged, state ignored
+        mu = _lt_model(; links = false).m
+        solve!(mu)
+        @test assemble_geometric_stiffness(mu) == assemble_geometric_stiffness(mu; state = :pdelta)
     end
 end

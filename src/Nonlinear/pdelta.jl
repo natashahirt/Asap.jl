@@ -123,7 +123,7 @@ function solve_pdelta!(model::Model;
 
     # Geometric stiffness from the first-order internal forces, and the one factor of
     # S + K_G on the free DOFs (shells kept; through the model's links, Tᵀ(S + K_G)T).
-    Kg = assemble_geometric_stiffness(model)
+    Kg = _assemble_geometric_stiffness(model, false)
     dPf = _pdelta_load_shift!(model, false)
     Kg = _with_link_kg(model, Kg, dPf)        # the links' own term at this state's link forces
     f = factor_stiffness(model; geometric_stiffness = Kg)

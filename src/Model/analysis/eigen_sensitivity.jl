@@ -620,11 +620,11 @@ function _dQ_by_element(lidx::Union{_LoadIndex, Nothing}, s::ParameterSeed, idx:
 end
 
 """The links' own term of each buckling mode (0061 Q2, register A-765; `_link_kg`): with
-φ_θ the mode at a master's rotations and f, r its link's force and offset, `φᵀH(f)φ =
-Σ f·w`, w = (φ_θ·r)φ_θ − |φ_θ|² r, and ∂(φᵀHφ)/∂r = v = (φ_θ·f)φ_θ − |φ_θ|² f (released
-components of f zero). `ew[:, a]` holds w at the tied slave rows of mode `modes[a]`, so
-`φᵀH(dc)φ = ew·dc`; `v[a]` one 3-tuple per link. f is c = S u − (P − Pf) of the first-order
-state `u`."""
+φ the mode at a master's rotations, f, r its link's force and offset, ρ = r·r and
+q = |(I − r̂r̂ᵀ)φ|² = φ·φ − (r·φ)²/ρ, `φᵀH(f)φ = −(f·r) q = Σ f·w`, w = −q r, and
+∂(φᵀHφ)/∂r = v = −q f + (f·r)(2(r·φ)φ/ρ − 2(r·φ)² r/ρ²) (released components of f zero).
+`ew[:, a]` holds w at the tied slave rows of mode `modes[a]`, so `φᵀH(dc)φ = ew·dc`; `v[a]`
+one 3-tuple per link. f is c = S u − (P − Pf) of the first-order state `u`."""
 function _link_kg_modes(model::Model, u::Vector{Float64}, Φ::AbstractMatrix{Float64},
                         modes::AbstractVector{<:Integer})
     c = model.S * u .- (model.P .- model.Pf)
@@ -634,11 +634,12 @@ function _link_kg_modes(model::Model, u::Vector{Float64}, Φ::AbstractMatrix{Flo
         f, r = _link_fr(l, c)
         gA, gB = l.nodeA.globalID, l.nodeB.globalID
         φ = ntuple(k -> Φ[gA[3 + k], i], 3)
-        φr, φf, φφ = _dot3(φ, r), _dot3(φ, f), _dot3(φ, φ)
+        ρ, rφ, fr = _dot3(r, r), _dot3(r, φ), _dot3(f, r)
+        q = _dot3(φ, φ) - rφ^2 / ρ
         for k in 1:3
-            l.release[k] || (ew[gB[k], a] += φr * φ[k] - φφ * r[k])
+            l.release[k] || (ew[gB[k], a] -= q * r[k])
         end
-        push!(v[a], ntuple(k -> φf * φ[k] - φφ * f[k], 3))
+        push!(v[a], ntuple(k -> -q * f[k] + fr * (2 * rφ * φ[k] / ρ - 2 * rφ^2 * r[k] / ρ^2), 3))
     end
     return (ew = ew, v = v)
 end

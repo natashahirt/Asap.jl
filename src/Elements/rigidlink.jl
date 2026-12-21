@@ -185,33 +185,43 @@ end
     _link_kg(model, c) -> Union{Nothing, SparseMatrixCSC{Float64, Int}}
 
 The links' own geometric stiffness (proposal 0061 §3.2, "the limit of the claim"; Q2, user
-decision 21 Dec 2026, register A-765). The linear constraint `u_B = u_A + θ_A × r` omits the
+decisions 21 Dec 2026, register A-765). The linear constraint `u_B = u_A + θ_A × r` omits the
 second-order part of a rigid offset, `u_B = u_A + (R(θ_A) − I) r`. With the link force f at
-the slave, the multiplier term of the constrained energy is `f·(R(θ_A) − I) r` (μ = −f at
-stationarity), whose Hessian in θ_A at θ_A = 0 is, on the master's three rotations,
+the slave the term of the constrained energy is `f·(R(θ_A) − I) r`; of its Hessian in θ_A,
+½(f rᵀ + r fᵀ) − (f·r) I, Asap keeps the part of the axial component `(f·r̂) r̂`,
 
-    H = ½ (f rᵀ + r fᵀ) − (f·r) I,     r = x_B − x_A,
+    H = −(f·r) (I − r̂ r̂ᵀ),     r = x_B − x_A,
 
-added to `TᵀK_G T` wherever K_G comes from a solved state (load-driven buckling, P-Δ; not the
-prescribed-stress σ form, whose state carries no link force). f is `c` at the slave's tied
-translations, `c = K u − F` (§4 notation: the forces the links apply, the full residual at
-the tied slave rows), and zero on a released one. Checked against a central-difference
-Hessian of `f·(R(θ) − I) r`, R the Rodrigues rotation (test_link_stability.jl). `nothing`
-when no link ties a DOF.
+on the master's three rotations: the term a very stiff frame member on the same offset gives
+(its ΔK_e(N) with N = −f·r̂), so a link and a stiff member agree. The part of f across r is
+left out because Asap's frame K_G is N-only and has no matching end-moment term (user, D1:
+the full Hessian buckles 11.6 % above the stiff-member model on the D7 frame).
+H is added to `TᵀK_G T` wherever K_G comes from a solved state (load-driven buckling, P-Δ,
+`assemble_geometric_stiffness(model; state)`), not in the prescribed-stress σ form. f is `c`
+at the slave's tied translations, `c = K u − F` (§4 notation: the forces the links apply,
+the full residual at the tied slave rows), and zero on a released one. Checked against the
+stiff-member frame (test_link_stability.jl). `nothing` when no link ties a DOF.
 """
 function _link_kg(model::Model, c::AbstractVector{Float64})
     model._T === nothing && return nothing
     Is = Int[]; Js = Int[]; Vs = Float64[]
     for l in model.links
-        f, r = _link_fr(l, c)
-        gA = l.nodeA.globalID
-        fr = _dot3(f, r)
-        for b in 1:3, a in 1:3
-            v = 0.5 * (f[a] * r[b] + r[a] * f[b]) - (a == b ? fr : 0.0)
-            v == 0 || (push!(Is, gA[3 + a]); push!(Js, gA[3 + b]); push!(Vs, v))
-        end
+        _push_link_kg!(Is, Js, Vs, l, c)
     end
     return sparse(Is, Js, Vs, model.nDOFs, model.nDOFs)
+end
+
+"""Append link `l`'s H = −(f·r)(I − r̂r̂ᵀ) at its master's rotations to the triplets."""
+function _push_link_kg!(Is::Vector{Int}, Js::Vector{Int}, Vs::Vector{Float64}, l::RigidLink,
+                        c::AbstractVector{Float64})
+    f, r = _link_fr(l, c)
+    gA = l.nodeA.globalID
+    fr, ρ = _dot3(f, r), _dot3(r, r)
+    for b in 1:3, a in 1:3
+        v = -fr * ((a == b ? 1.0 : 0.0) - r[a] * r[b] / ρ)
+        v == 0 || (push!(Is, gA[3 + a]); push!(Js, gA[3 + b]); push!(Vs, v))
+    end
+    return nothing
 end
 
 """
@@ -221,49 +231,57 @@ The links' own term in a P-Δ state u ([`_link_kg`](@ref), 0061 Q2, A-765): `Hu 
 (over all DOFs, nonzero at the masters' rotations) and the Jacobian `Jn′ = Jn + H(c) +
 ∂(H(c)u)/∂c · Jn`, with `c` the residual without the term (`c = (S + K_G)u − F`; its link
 forces at the tied slave rows) and `Jn` its Jacobian ∂c/∂u. Per link, with θ the master's
-rotations, H(f)θ = ½(f (r·θ) + r (f·θ)) − (f·r) θ, so ∂(Hθ)/∂f = ½(r·θ) I + ½ r θᵀ − θ rᵀ
-on the tied components.
+rotations and P = I − r̂r̂ᵀ, Hθ = −(f·r) Pθ, so ∂(Hθ)/∂f = −(Pθ) rᵀ on the tied components.
 """
 function _link_kg_state(model::Model, u::AbstractVector{Float64}, c::AbstractVector{Float64},
                         Jn::SparseMatrixCSC{Float64, Int})
     n = model.nDOFs
     Hu = zeros(n)
-    Is = Int[]; Js = Int[]; Vs = Float64[]
+    Is = Int[]; Js = Int[]; Vs = Float64[]               # H
+    Im = Int[]; Jm = Int[]; Vm = Float64[]               # ∂(Hu)/∂c
     for l in model.links
+        _push_link_kg!(Is, Js, Vs, l, c)
         f, r = _link_fr(l, c)
         gA, gB = l.nodeA.globalID, l.nodeB.globalID
-        θ = ntuple(a -> u[gA[3 + a]], 3)
-        rθ, fθ, fr = _dot3(r, θ), _dot3(f, θ), _dot3(f, r)
+        Pθ = _link_Pθ(r, ntuple(a -> u[gA[3 + a]], 3))
+        fr = _dot3(f, r)
         for a in 1:3
-            Hu[gA[3 + a]] += 0.5 * (f[a] * rθ + r[a] * fθ) - fr * θ[a]
+            Hu[gA[3 + a]] -= fr * Pθ[a]
             for i in 1:3
                 l.release[i] && continue
-                v = (a == i ? 0.5 * rθ : 0.0) + 0.5 * r[a] * θ[i] - θ[a] * r[i]
-                v == 0 || (push!(Is, gA[3 + a]); push!(Js, gB[i]); push!(Vs, v))
+                v = -Pθ[a] * r[i]
+                v == 0 || (push!(Im, gA[3 + a]); push!(Jm, gB[i]); push!(Vm, v))
             end
         end
     end
-    M = sparse(Is, Js, Vs, n, n)
-    return Hu, Jn + _link_kg(model, c) + M * Jn
+    return Hu, Jn + sparse(Is, Js, Vs, n, n) + sparse(Im, Jm, Vm, n, n) * Jn
+end
+
+"""(I − r̂r̂ᵀ) θ."""
+@inline function _link_Pθ(r::NTuple{3, Float64}, θ::NTuple{3, Float64})
+    k = _dot3(r, θ) / _dot3(r, r)
+    return ntuple(a -> θ[a] - k * r[a], 3)
 end
 
 """Add the links' own term to a P-Δ right-hand side `rhs = −∂_p c` at fixed u (0061 Q2,
 A-765): `−∂_p(H(c)θ) = −(∂(Hθ)/∂f ∂_p f + ∂(Hθ)/∂r dr)` at each master's rotations, with
 `∂_p f = −rhs` at the tied slave rows (so `rhs` must be complete there), `c` the state's
-residual and `dr` the seed's move of the slave less its master's (`idx`).
-∂(Hθ)/∂r = ½ f θᵀ + ½ (f·θ) I − θ fᵀ."""
+residual and `dr` the seed's move of the slave less its master's (`idx`). With Hθ =
+−(f·r)Pθ, ρ = r·r: ∂(Hθ)/∂f = −(Pθ) rᵀ, ∂(Hθ)/∂r = −(Pθ) fᵀ + (f·r)((r·θ)/ρ I + r θᵀ/ρ −
+2(r·θ) r rᵀ/ρ²)."""
 function _link_kg_rhs!(rhs::AbstractVector{Float64}, model::Model, c::AbstractVector{Float64},
                        u::AbstractVector{Float64}, idx::_SeedIndex)
     for l in model.links
         f, r = _link_fr(l, c)
         gA, gB = l.nodeA.globalID, l.nodeB.globalID
         θ = ntuple(a -> u[gA[3 + a]], 3)
-        rθ, fθ = _dot3(r, θ), _dot3(f, θ)
+        Pθ = _link_Pθ(r, θ)
+        fr, rθ, ρ = _dot3(f, r), _dot3(r, θ), _dot3(r, r)
         sB, sA = _seed_of(idx, l.nodeB), _seed_of(idx, l.nodeA)
         dr = ntuple(i -> sB[i] - sA[i], 3)
         for a in 1:3, i in 1:3
-            Mai = l.release[i] ? 0.0 : (a == i ? 0.5 * rθ : 0.0) + 0.5 * r[a] * θ[i] - θ[a] * r[i]
-            Dai = 0.5 * f[a] * θ[i] + (a == i ? 0.5 * fθ : 0.0) - θ[a] * f[i]
+            Mai = l.release[i] ? 0.0 : -Pθ[a] * r[i]
+            Dai = -Pθ[a] * f[i] + fr * ((a == i ? rθ / ρ : 0.0) + r[a] * θ[i] / ρ - 2 * rθ * r[a] * r[i] / ρ^2)
             rhs[gA[3 + a]] += Mai * rhs[gB[i]] - Dai * dr[i]
         end
     end

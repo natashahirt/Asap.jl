@@ -142,7 +142,7 @@ end
 # =============================================================================
 
 """
-    assemble_geometric_stiffness(model::Model) -> SparseMatrixCSC
+    assemble_geometric_stiffness(model::Model; state = nothing) -> SparseMatrixCSC
 
 Assemble the global geometric stiffness from the current internal forces: each frame
 element's exact stiffness change `ΔK_e(N)` at its axial force ([`geometric_stiffness`](@ref),
@@ -150,6 +150,14 @@ proposal 0062), then the shell elements' K_G from their membrane forces. Throws
 `AsapAnalysisError(:indefinite)` naming the element when a frame member is past one of its
 own buckling loads with its ends held (J₀ > 0, [`_member_J0`](@ref); `S + ΔK` may still
 factor there, 0062 §3) or −N ≥ G·A_s.
+
+A model with rigid links also gets the links' own term at their link forces ([`_link_kg`](@ref),
+proposal 0061 Q2, register A-765), and those depend on which state `model.u` is, so `state`
+is required then (an `ArgumentError` without it; user decision 21 Dec 2026):
+- `:first_order`: a linear solve's state, `c = S u − (P − Pf)` (as `solve_buckling!`);
+- `:pdelta`: a `solve_pdelta!` state, `c = (S + K_G)u − (P − Pf − dPf)`, dPf the member
+  loads' fixed-end-force shift at N(u) (as `solve_pdelta!` builds its next iterate).
+Without links `state` is ignored (any valid value).
 
 # Prerequisites
 - Model must be processed (`process!(model)`)
@@ -165,7 +173,18 @@ solve!(model)  # Get internal forces first
 Kg = assemble_geometric_stiffness(model)
 ```
 """
-assemble_geometric_stiffness(model::Model) = _assemble_geometric_stiffness(model, false)
+function assemble_geometric_stiffness(model::Model; state::Union{Nothing, Symbol} = nothing)
+    (state === nothing || state === :first_order || state === :pdelta) || throw(ArgumentError(
+        "assemble_geometric_stiffness: state = :$state; it must be :first_order or :pdelta."))
+    Kg = _assemble_geometric_stiffness(model, false)
+    model._T === nothing && return Kg
+    state === nothing && throw(ArgumentError(
+        "assemble_geometric_stiffness: the model has rigid links, whose own geometric stiffness " *
+        "depends on the state's link forces; pass `state = :first_order` (a linear solve) or " *
+        "`state = :pdelta` (a solve_pdelta! state) (proposal 0061 Q2, register A-765)."))
+    state === :pdelta && return _with_link_kg(model, Kg, _pdelta_load_shift!(model, false))
+    return Kg + _first_order_link_kg(model)::SparseMatrixCSC{Float64, Int}
+end
 
 """
     _assemble_geometric_stiffness(model, end_forces; first_order = false) -> Kg
