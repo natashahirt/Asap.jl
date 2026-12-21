@@ -168,11 +168,12 @@ Create a rigid kinematic link tying slave `nodeB` to master `nodeA`.
   translation and y/z rotation, free about the global x axis.
 
 # Notes
-- The slave node must be a regular `Node` present in the model's node list; its
-  fixities are ignored on any tied DOF (the tie governs), and a warning is
-  emitted if a tied slave DOF is also a support.
+- The slave node must be a regular `Node` present in the model's node list. A tied
+  slave DOF that is also a support is refused (release that DOF in the link, or
+  remove the support; proposal 0061 Q4).
 - Chained links (a master node that is itself another link's slave) are not
   supported and raise an error.
+- Links belong to the model (`model.links`); every analysis reads them (proposal 0061).
 """
 mutable struct RigidLink <: AbstractElement
     nodeA::Node                     # master

@@ -1,0 +1,6 @@
+# 0061 merge C (piece 5): snapshot run against fd81860 (review/0061-b), 21 Dec 2026.
+# 4959 common leaves bitwise identical; 0 mismatches. Two keys new in the head, absent
+# in the ref by design (the base refused modal and buckling on a linked model):
+rigidlink/modal_links      linked modal (4 modes) on the two-storey diaphragm portal
+rigidlink/buckling_links   linked buckling (3 modes), same model
+# 18 leaves together; rigidlink 263 -> 281, total 4959 -> 4977.

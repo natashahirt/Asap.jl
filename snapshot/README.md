@@ -111,6 +111,13 @@ the reordered operation named in the commit.
   exact first root's own solve (`_exact_first_root`), equal to `solve_buckling!`'s λ₁ to
   ~4e-14 but not bitwise that record's leading entry, so the binding check (92ba867) cannot
   hold; it is compared at the run's rtol like any deterministic leaf.
+- 0061 piece 5 (21 Dec 2026): modal analysis and buckling read the model's links, so the
+  `rigidlink` block gains a linked modal and a linked buckling case (`rigidlink/modal_links`,
+  `rigidlink/buckling_links`; `rec_modal!`/`rec_buckling!` record the reduced pencil
+  `(TᵀKT, TᵀBT)` on the DOFs no link ties). A base before it refused a linked model, so the
+  keys are new (`named_changes_fd81860_to_0061c.txt`): `rigidlink` 263 → 281, 4959 → 4977
+  leaves, `MIN_LEAVES` 4947 → 4965, margin 12 kept. Against fd81860 every common leaf is
+  bitwise identical (4959).
 
 No snapshot file is committed: `Serialization` output is not stable across Julia
 versions, so the reference is regenerated from `BASE_REF` on every run.

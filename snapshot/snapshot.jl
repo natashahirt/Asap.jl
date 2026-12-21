@@ -191,13 +191,18 @@ symmetrised, dense `eigvals`). Buckling: μ = 1/λ_buckling, the eigenvalues of
 A = K_ff \\ (−Kg_ff) that `_solve_buckling_eigen` takes (model.S and
 `assemble_geometric_stiffness(m[, σ])`), real parts. Each recorded eigenvalue must appear
 in the spectrum (1e-6 relative), else the snapshot stops: the spectrum must be the
-solver's problem, not a neighbour of it."""
+solver's problem, not a neighbour of it. A model whose links tie DOFs (proposal 0061
+piece 5) records the reduced problem, `(TᵀKT, TᵀBT)` on the DOFs no link ties (`_linked`)."""
 function rec_modal!(d, r, m)
     harvest!(d, "result", r); d["result"]["mode_shapes"] = _signfix(r.mode_shapes)
     free = m.freeDOFs
     K = Matrix(m.S)[free, free]
     Mf = zeros(m.nDOFs, m.nDOFs); assemble_mass_matrix!(Mf, m; type = r.mass_type)
     M = Mf[free, free]
+    if _linked(m)
+        red = Asap._eigen_reduction(m); free = red.dofs
+        K = Matrix(Asap._reduce_pencil(red, m.S)); M = Matrix(Asap._reduce_pencil(red, sparse(Mf)))
+    end
     Ks = Symmetric(0.5 * (K + K')); Ms = Symmetric(0.5 * (M + M'))
     s = sort(eigvals(Ks, Ms))
     _in_spectrum(s, r.omegas .^ 2, "modal")
@@ -209,11 +214,18 @@ end
 # element (assemble_geometric_stiffness is the exact ΔK(N)); before, the cubic K_G.
 _buckling_pencil(m) = hasmethod(Asap._assemble_geometric_stiffness, Tuple{Model, Bool}, (:first_order,)) ?
     Asap._assemble_geometric_stiffness(m, false; first_order = true) : assemble_geometric_stiffness(m)
+"""Whether `m`'s links tie DOFs on a base whose modal and buckling read them (0061 piece 5)."""
+_linked(m) = hasfield(Model, :_T) && isdefined(Asap, :_eigen_reduction) && m._T !== nothing
 function rec_buckling!(d, r, m; σ = nothing)
     harvest!(d, "result", r); d["result"]["mode_shapes"] = _signfix(r.mode_shapes)
     free = m.freeDOFs
+    Kgfull = σ === nothing ? _buckling_pencil(m) : assemble_geometric_stiffness(m, σ)
     K = Matrix(m.S[free, free])
-    Kg = Matrix((σ === nothing ? _buckling_pencil(m) : assemble_geometric_stiffness(m, σ))[free, free])
+    Kg = Matrix(Kgfull[free, free])
+    if _linked(m)
+        red = Asap._eigen_reduction(m); free = red.dofs
+        K = Matrix(Asap._reduce_pencil(red, m.S)); Kg = Matrix(Asap._reduce_pencil(red, sparse(Kgfull)))
+    end
     Ks = Symmetric(0.5 * (K + K')); Kgs = Symmetric(0.5 * (Kg + Kg'))
     μ = sort(real.(eigvals(Ks \ Matrix(-Kgs))))
     # From 0062 piece 4 a frame model's roots are those of the exact K(λ)φ = 0, not of the
@@ -236,10 +248,11 @@ function _rec_system!(d, K, B, free)
 end
 function _exact_roots(m, r)
     prob = Asap._BucklingProblem(m)
+    dofs = _linked(m) ? prob.dofs : m.freeDOFs           # the reduced DOFs with links (0061)
     for i in 1:r.n_modes
-        φ = r.mode_shapes[m.freeDOFs, i]
+        φ = r.mode_shapes[dofs, i]
         all(iszero, φ) && continue
-        norm(Asap._buckling_K(prob, r.load_factors[i]) * φ) <= 1e-8 * norm(prob.S * φ) ||
+        norm(Asap._buckling_K(prob, r.load_factors[i]) * φ) <= 1e-8 * norm(Asap._buckling_K(prob, 0.0) * φ) ||
             error("buckling: recorded root $(r.load_factors[i]) is not a root of K(λ)φ = 0")
     end
 end
@@ -816,6 +829,12 @@ function snap_rigidlink!(R)
                                       drift_participation(m2, masters[2], 1; links = links))
     f = zeros(m2.nDOFs); f[masters[2].globalID[2]] = 1.0e3
     d["linear_response_links"] = _f(owns ? linear_response(m2, f) : linear_response(m2, f; links = links))
+    # Modal and buckling through the links (proposal 0061 piece 5); a base before it refused
+    # a linked model, so these keys exist only from piece 5 (named in its commit).
+    if _linked(m2)
+        rec_modal!(sub!(d, "modal_links"), modal_analysis(m2; n_modes = 4), m2)
+        rec_buckling!(sub!(d, "buckling_links"), solve_buckling!(m2; n = 3), m2)
+    end
     return d
 end
 
