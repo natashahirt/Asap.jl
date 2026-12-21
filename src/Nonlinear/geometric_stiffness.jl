@@ -154,9 +154,10 @@ factor there, 0062 §3) or −N ≥ G·A_s.
 A model with rigid links also gets the links' own term at their link forces ([`_link_kg`](@ref),
 proposal 0061 Q2, register A-765), and those depend on which state `model.u` is, so `state`
 is required then (an `ArgumentError` without it; user decision 21 Dec 2026):
-- `:first_order`: a linear solve's state, `c = S u − (P − Pf)` (as `solve_buckling!`);
+- `:first_order`: a linear solve's state, `c = S u − (P − Pf)` (the link term as `solve_buckling!`'s);
 - `:pdelta`: a `solve_pdelta!` state, `c = (S + K_G)u − (P − Pf − dPf)`, dPf the member
   loads' fixed-end-force shift at N(u) (as `solve_pdelta!` builds its next iterate).
+It must be the state the model holds (`model._reactions_from`), else an `ArgumentError`.
 Without links `state` is ignored (any valid value).
 
 # Prerequisites
@@ -182,6 +183,12 @@ function assemble_geometric_stiffness(model::Model; state::Union{Nothing, Symbol
         "assemble_geometric_stiffness: the model has rigid links, whose own geometric stiffness " *
         "depends on the state's link forces; pass `state = :first_order` (a linear solve) or " *
         "`state = :pdelta` (a solve_pdelta! state) (proposal 0061 Q2, register A-765)."))
+    held = model._reactions_from === :linear ? :first_order : model._reactions_from
+    state === held || throw(ArgumentError(
+        "assemble_geometric_stiffness: state = :$state, but the model holds " *
+        (held === :pdelta ? "a solve_pdelta! state (:pdelta)" : held === :first_order ?
+         "a linear solve's state (:first_order)" : "no solved state") *
+        "; the links' forces would be those of another state (register A-765)."))
     state === :pdelta && return _with_link_kg(model, Kg, _pdelta_load_shift!(model, false))
     return Kg + _first_order_link_kg(model)::SparseMatrixCSC{Float64, Int}
 end

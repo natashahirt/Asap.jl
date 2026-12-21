@@ -346,9 +346,46 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         @test norm(rr) <= 1e-10 * norm((transpose(G) * Fp)[d])
         Kn = Asap._assemble_geometric_stiffness(m, false)                    # H is what closes it
         @test norm((transpose(G) * ((m.S + Kn) * m.u .- Fp))[d]) > 1e3 * norm(rr)
+        # the state must be the one the model holds (critic, 21 Dec 2026)
+        @test_throws "holds a solve_pdelta! state" assemble_geometric_stiffness(m; state = :first_order)
+        solve!(m)
+        @test_throws "holds a linear solve's state" assemble_geometric_stiffness(m; state = :pdelta)
         # unlinked: unchanged, state ignored
         mu = _lt_model(; links = false).m
         solve!(mu)
         @test assemble_geometric_stiffness(mu) == assemble_geometric_stiffness(mu; state = :pdelta)
+    end
+
+    @testset "Q2: a zero-length link (A-765, A-771)" begin
+        # Two columns and a beam; the beam's left end S is tied to the column top C it
+        # coincides with (r = 0: H = 0, critic 21 Dec 2026: it was NaN). Oracle: the same frame
+        # with the beam framing into C directly.
+        sec = Section(; A = 1e-2, E = 200e9, G = 77e9, Iz = 8e-5, Iy = 8e-5, J = 1e-6, ρ = 0.0)
+        function frame(linked)
+            a0 = Node([0.0, 0.0, 0.0], :fixed); b0 = Node([0.5, 0.0, 0.0], :fixed)
+            C = Node([0.0, 0.0, 3.0], :free); T = Node([0.5, 0.0, 3.0], :free)
+            S = linked ? Node([0.0, 0.0, 3.0], :free) : C
+            els = Element[Element(a0, C, sec), Element(b0, T, sec), Element(S, T, sec)]
+            loads = AbstractLoad[NodeForce(S, [1e3, 0.0, -2e5]), NodeForce(T, [0.0, 0.0, -2e5])]
+            m = Model(linked ? [a0, b0, C, S, T] : [a0, b0, C, T], els, loads)
+            linked && push!(m.links, RigidLink(C, S))
+            process!(m)
+            return m, els, S
+        end
+        (ml, elsl, S), (mm, _, _) = frame(true), frame(false)
+        solve!(ml)
+        @test all(isfinite, nonzeros(assemble_geometric_stiffness(ml; state = :first_order)))
+        rl, rm = solve_buckling!(ml; n = 2), solve_buckling!(mm; n = 2)
+        @test isapprox(rl.load_factors, rm.load_factors; rtol = 1e-10)
+        solve_pdelta!(ml; tol = 1e-13, max_iter = 200); solve_pdelta!(mm; tol = 1e-13, max_iter = 200)
+        @test isapprox(ml.u[ml.nodes[3].globalID], mm.u[mm.nodes[3].globalID]; rtol = 1e-9)
+        # the tangents: a section seed runs; a seed moving S off C is refused (H has no
+        # derivative at r = 0)
+        sec_seed = ParameterSeed(frames = [elsl[1] => (; Iz = 1.0)])
+        @test all(isfinite, pdelta_tangent(ml, ml.u, [sec_seed]))
+        @test_throws "A-771" pdelta_tangent(ml, ml.u, [ParameterSeed(nodes = [S => (1.0, 0.0, 0.0)])])
+        r = solve_buckling!(ml; n = 2)
+        @test_throws "A-771" buckling_tangent(ml, factor_stiffness(ml), ml.u, r, [1],
+                                              [ParameterSeed(nodes = [S => (1.0, 0.0, 0.0)])])
     end
 end

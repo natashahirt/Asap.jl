@@ -206,17 +206,19 @@ function _link_kg(model::Model, c::AbstractVector{Float64})
     model._T === nothing && return nothing
     Is = Int[]; Js = Int[]; Vs = Float64[]
     for l in model.links
-        _push_link_kg!(Is, Js, Vs, l, c)
+        f, r = _link_fr(l, c)
+        _push_link_kg!(Is, Js, Vs, l, f, r)
     end
     return sparse(Is, Js, Vs, model.nDOFs, model.nDOFs)
 end
 
-"""Append link `l`'s H = −(f·r)(I − r̂r̂ᵀ) at its master's rotations to the triplets."""
+"""Append link `l`'s H = −(f·r)(I − r̂r̂ᵀ) at its master's rotations to the triplets (f, r
+from [`_link_fr`](@ref)); nothing for a zero-length link (H = 0: f·r = 0, r̂ undefined)."""
 function _push_link_kg!(Is::Vector{Int}, Js::Vector{Int}, Vs::Vector{Float64}, l::RigidLink,
-                        c::AbstractVector{Float64})
-    f, r = _link_fr(l, c)
+                        f::NTuple{3, Float64}, r::NTuple{3, Float64})
     gA = l.nodeA.globalID
     fr, ρ = _dot3(f, r), _dot3(r, r)
+    ρ == 0 && return nothing
     for b in 1:3, a in 1:3
         v = -fr * ((a == b ? 1.0 : 0.0) - r[a] * r[b] / ρ)
         v == 0 || (push!(Is, gA[3 + a]); push!(Js, gA[3 + b]); push!(Vs, v))
@@ -240,8 +242,9 @@ function _link_kg_state(model::Model, u::AbstractVector{Float64}, c::AbstractVec
     Is = Int[]; Js = Int[]; Vs = Float64[]               # H
     Im = Int[]; Jm = Int[]; Vm = Float64[]               # ∂(Hu)/∂c
     for l in model.links
-        _push_link_kg!(Is, Js, Vs, l, c)
         f, r = _link_fr(l, c)
+        _dot3(r, r) == 0 && continue                       # a zero-length link: H = 0
+        _push_link_kg!(Is, Js, Vs, l, f, r)
         gA, gB = l.nodeA.globalID, l.nodeB.globalID
         Pθ = _link_Pθ(r, ntuple(a -> u[gA[3 + a]], 3))
         fr = _dot3(f, r)
@@ -266,19 +269,21 @@ end
 """Add the links' own term to a P-Δ right-hand side `rhs = −∂_p c` at fixed u (0061 Q2,
 A-765): `−∂_p(H(c)θ) = −(∂(Hθ)/∂f ∂_p f + ∂(Hθ)/∂r dr)` at each master's rotations, with
 `∂_p f = −rhs` at the tied slave rows (so `rhs` must be complete there), `c` the state's
-residual and `dr` the seed's move of the slave less its master's (`idx`). With Hθ =
+residual and `dr` the seed's move of the slave less its master's (`idx`). A seed that moves
+a zero-length link's slave off its master is refused: H(r) = −(f·r)(I − r̂r̂ᵀ) is not
+differentiable at r = 0 (its change along d, −(f·d)(I − d̂d̂ᵀ), is not linear in d). With Hθ =
 −(f·r)Pθ, ρ = r·r: ∂(Hθ)/∂f = −(Pθ) rᵀ, ∂(Hθ)/∂r = −(Pθ) fᵀ + (f·r)((r·θ)/ρ I + r θᵀ/ρ −
 2(r·θ) r rᵀ/ρ²)."""
 function _link_kg_rhs!(rhs::AbstractVector{Float64}, model::Model, c::AbstractVector{Float64},
                        u::AbstractVector{Float64}, idx::_SeedIndex)
-    for l in model.links
+    for (k, l) in enumerate(model.links)
         f, r = _link_fr(l, c)
+        dr = _link_dr(model, k, l, idx)
+        _dot3(r, r) == 0 && continue                       # H = 0, and dr = 0 (_link_dr)
         gA, gB = l.nodeA.globalID, l.nodeB.globalID
         θ = ntuple(a -> u[gA[3 + a]], 3)
         Pθ = _link_Pθ(r, θ)
         fr, rθ, ρ = _dot3(f, r), _dot3(r, θ), _dot3(r, r)
-        sB, sA = _seed_of(idx, l.nodeB), _seed_of(idx, l.nodeA)
-        dr = ntuple(i -> sB[i] - sA[i], 3)
         for a in 1:3, i in 1:3
             Mai = l.release[i] ? 0.0 : -Pθ[a] * r[i]
             Dai = -Pθ[a] * f[i] + fr * ((a == i ? rθ / ρ : 0.0) + r[a] * θ[i] / ρ - 2 * rθ * r[a] * r[i] / ρ^2)
@@ -286,6 +291,20 @@ function _link_kg_rhs!(rhs::AbstractVector{Float64}, model::Model, c::AbstractVe
         end
     end
     return rhs
+end
+
+"""The seed's move of link `l`'s slave less its master's (link `k` of `model`); refuses a
+nonzero move of a zero-length link (its own geometric stiffness has no derivative there,
+register A-771)."""
+function _link_dr(model::Model, k::Int, l::RigidLink, idx::_SeedIndex)
+    sB, sA = _seed_of(idx, l.nodeB), _seed_of(idx, l.nodeA)
+    dr = ntuple(i -> sB[i] - sA[i], 3)
+    (dr == (0.0, 0.0, 0.0) || l.nodeB.position != l.nodeA.position) || throw(ArgumentError(
+        "a seed moves the slave of RigidLink $k (zero length: its nodes coincide) off its " *
+        "master: the link's own geometric stiffness −(f·r)(I − r̂r̂ᵀ) is not differentiable at " *
+        "r = 0, so the buckling and P-Δ derivatives are not defined there (register A-771). " *
+        "Seed both nodes together, or give the link a length."))
+    return dr
 end
 
 """The link force f of link `l` at its slave from `c` (`c = K u − F`, zero on a released

@@ -635,6 +635,7 @@ function _link_kg_modes(model::Model, u::Vector{Float64}, Φ::AbstractMatrix{Flo
         gA, gB = l.nodeA.globalID, l.nodeB.globalID
         φ = ntuple(k -> Φ[gA[3 + k], i], 3)
         ρ, rφ, fr = _dot3(r, r), _dot3(r, φ), _dot3(f, r)
+        ρ == 0 && (push!(v[a], (0.0, 0.0, 0.0)); continue)   # a zero-length link: H = 0
         q = _dot3(φ, φ) - rφ^2 / ρ
         for k in 1:3
             l.release[k] || (ew[gB[k], a] -= q * r[k])
@@ -656,8 +657,8 @@ function _link_kg_mode_terms!(num::Vector{Float64}, model::Model, lk, ctx, lidx,
     for (b, a) in enumerate(nodal)
         t = -dot(rhs, view(lk.ew, :, a))
         for (k, l) in enumerate(model.links)
-            sB, sA = _seed_of(idx, l.nodeB), _seed_of(idx, l.nodeA)
-            t += sum(lk.v[a][k][j] * (sB[j] - sA[j]) for j in 1:3)
+            dr = _link_dr(model, k, l, idx)                # refuses a zero-length link's move
+            t += sum(lk.v[a][k][j] * dr[j] for j in 1:3)
         end
         num[b] += λ[modes[a]] * t
     end

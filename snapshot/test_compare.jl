@@ -30,7 +30,9 @@ include(joinpath(@__DIR__, "compare.jl"))
     @test v(head(), head(), [["blk", "new"]]) == 1          # listed, ref has it: not an addition
     r = ref(); r["blk"]["old"] = [1.0, nextfloat(2.0)]         # common leaves stay bitwise
     @test v(r, head(), [["blk", "new"]]) == 1
-    @test v(ref(), head(), [["blk", "new"]]; floor = 6) == 1        # the floor (ref's less the listed)
+    # the floor: ref's is MIN_LEAVES less the listed leaves (the pass above, floor 5 > ref's 3,
+    # needs that); a head below MIN_LEAVES fails (ref is then below its lowered floor too)
+    @test v(ref(), head(), [["blk", "new"]]; floor = 6) == 1
     @test v(ref(), head(), [["blk", "new", "a"]]) == 1      # ref's count less only what is listed
     # the file: matched by a leading part of the full sha, comments skipped
     mktempdir() do d
