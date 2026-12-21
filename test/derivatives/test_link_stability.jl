@@ -47,7 +47,8 @@ re-link, solve), steps 1e-3 to 1e-6 of the scale (`_LS_STEPS`: §4.4's three and
 entry (rows that are zero, or at noise, on this state, such as a beam's moment at its
 hinge: `_le_miss`, the rows grouped by unit for their scale); adjoint against tangent to
 1e-10. Seeds: the columns' Iz and Iy together (dT = 0); the beam-end slaves
-moved along x (dT ≠ 0, masters free); the brace slave moved along x (dT ≠ 0 at a fixed
+moved along x (dT ≠ 0, masters free); the left beam-end slaves
+moved along y, across their links (dT ≠ 0, the offsets turn: H's ∂/∂r); the brace slave moved along x (dT ≠ 0 at a fixed
 master: δ = 0, the reaction rows' `dGᵀr` alone).
 =#
 
@@ -59,16 +60,16 @@ const _LT_SEC_D = (A = 2.5e-3, Iz = 2.0e-6, Iy = 2.0e-6, J = 4.0e-7)
 _lt_section(p; dI = 0.0) = Section(; A = p.A, E = 200e9, G = 77e9, Iz = p.Iz + dI, Iy = p.Iy + dI, J = p.J, ρ = 0.0)
 
 """The linked two-storey frame. `dI`: added to the columns' Iz and Iy; `dxb`, `dxs`: the beam-end slaves'
-and the brace slave's x offsets; `links = false` builds the same members with no links
+and the brace slave's x offsets; `dyb`: the left beam-end slaves' y offset; `links = false` builds the same members with no links
 (for the "links matter" check), or with `stubE` on very stiff stubs of that modulus (the
 links' own-term oracle); `hinge = false` makes the B1 link fully rigid; `drop` omits that link."""
-function _lt_model(; dI = 0.0, dxb = 0.0, dxs = 0.0, P = 4.0e5, H = 2.0e4, w = -3.0e3,
+function _lt_model(; dI = 0.0, dxb = 0.0, dyb = 0.0, dxs = 0.0, P = 4.0e5, H = 2.0e4, w = -3.0e3,
                    links = true, drop = 0, hinge = true, stubE = nothing)
     e = 0.3
     A0 = Node([0.0, 0.0, 0.0], :fixed); A1 = Node([0.0, 0.0, 3.5], :free); A2 = Node([0.0, 0.0, 7.0], :free)
     B0 = Node([6.0, 0.0, 0.0], :fixed); B1 = Node([6.0, 0.0, 3.5], :free); B2 = Node([6.0, 0.0, 7.0], :free)
-    a1 = Node([e - dxb, 0.0, 3.5], :free); b1 = Node([6.0 - e + dxb, 0.0, 3.5], :free)
-    a2 = Node([e - dxb, 0.0, 7.0], :free); b2 = Node([6.0 - e + dxb, 0.0, 7.0], :free)
+    a1 = Node([e - dxb, dyb, 3.5], :free); b1 = Node([6.0 - e + dxb, 0.0, 3.5], :free)
+    a2 = Node([e - dxb, dyb, 7.0], :free); b2 = Node([6.0 - e + dxb, 0.0, 7.0], :free)
     s = Node([6.0 - e + dxs, 0.0, e], :free)
     nodes = [A0, A1, A2, B0, B1, B2, a1, b1, a2, b2, s]
     sc = _lt_section(_LT_SEC_C; dI = dI)
@@ -215,6 +216,9 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
               ParameterSeed(nodes = [h.nodes[7] => (-1.0, 0.0, 0.0), h.nodes[8] => (1.0, 0.0, 0.0),
                                      h.nodes[9] => (-1.0, 0.0, 0.0), h.nodes[10] => (1.0, 0.0, 0.0)]),
               :dxb, 0.0, 6.0),
+             ("left beam-end slaves moved across their links (dT ≠ 0, the offset turns: H's ∂/∂r)",
+              ParameterSeed(nodes = [h.nodes[7] => (0.0, 1.0, 0.0), h.nodes[9] => (0.0, 1.0, 0.0)]),
+              :dyb, 0.0, 6.0),
              ("brace slave moved, master a support (dT ≠ 0, δ = 0)",
               ParameterSeed(nodes = [h.nodes[11] => (1.0, 0.0, 0.0)]), :dxs, 0.0, 6.0)]
         seeds = [p[2] for p in P]
@@ -309,6 +313,20 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         dfd = (Hp(1e-6) .- Hp(-1e-6)) ./ 2e-6
         l.nodeB.position = p0
         @test norm(dfd) > 0 && isapprox(rhs, -dfd; rtol = 1e-7)
+        # buckling_tangent's mode terms: φᵀHφ's derivative in c (ew) and in each offset (v),
+        # with a generic φ (a buckling mode of this frame turns its masters nearly ⊥ r)
+        Φ = reshape([sin(0.7k) + 0.3 for k in 1:m.nDOFs], :, 1)
+        lk = Asap._link_kg_modes(m, m.u, Φ, [1])
+        qH(cc) = (Hc = Asap._link_kg(m, cc); dot(Φ[:, 1], Hc * Φ[:, 1]))
+        w = [cos(0.4k) for k in 1:m.nDOFs]
+        @test isapprox(dot(lk.ew[:, 1], w), (qH(c .+ 1e2 .* w) - qH(c .- 1e2 .* w)) / 2e2; rtol = 1e-8)   # linear in c: a large step is exact
+        for (k, l) in enumerate(m.links)
+            p0 = l.nodeB.position
+            dr = (0.2, -0.7, 0.4)
+            qr(t) = (l.nodeB.position = p0 .+ t .* dr; x = qH(c); l.nodeB.position = p0; x)
+            @test isapprox(sum(lk.v[1][k] .* dr), (qr(1e-6) - qr(-1e-6)) / 2e-6;
+                           rtol = 1e-6, atol = 1e-9 * abs(qH(c)))
+        end
     end
 
     @testset "Q2: assemble_geometric_stiffness(model; state) on a linked model (A-765)" begin
