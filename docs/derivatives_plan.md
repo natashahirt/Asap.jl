@@ -342,7 +342,7 @@ TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membra
 | density ρ (frame, shell) | parameter | modal outputs | done (area F, item 8): key `ρ` on `frames` and `shells` seeds, through the generic mass kernels (`_frame_M_global`, `_shell_M_global` take ρ); static derivatives are exactly 0 (tested) |
 | superimposed mass | parameter | modal outputs | no new input: the engine raises the shell density (ρ + SDL/(g·t)), so it is the ρ seed (Q3, decided). Counted once: in Asap ρ enters the mass only and makes no gravity load, so the raised density is the SDL's *mass* and the static SDL stays an `AreaLoad` (applying it as a load does not count it twice); the engine must not add the same SDL mass again by any other route (a second density raise or nodal masses) |
 | partial-fixity release stiffness | parameter | — | n/a: Asap releases are on or off (`FixedFixed` … `Joist`); no semi-rigid connection exists; Q4 |
-| rigid-link offsets | parameter | lateral path | every sensitivity refuses a factor with links; links are legacy L-7; waits for D-2 (Q5, decided) |
+| rigid-link offsets | parameter | lateral path | the model owns its links (0061); every static sensitivity goes through T (0061 §4.1: `Tᵀ` on the right side, `λ = Tλ_r`, the cut link term's partial), seeds that move a link's slave relative to its master are 0061 piece 4; modal, buckling, P-Δ refuse linked models until piece 5 |
 | HVPs (forward over adjoint) | second order | compliance, drift, deflection | not built: needs nested duals through every dual entry point; design and cost in §5.4 (decision D-b) |
 
 ### 4.3 Gaps in the order they would be filled (step b), each against central differences

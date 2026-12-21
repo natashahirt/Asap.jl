@@ -448,20 +448,20 @@ end
 end
 
 @testset "adaptation 3: signed _u_generation (linked and P-Δ solves)" begin
-    # a linked solve!: the solved-state readers accept it, the sensitivities refuse it
-    # (the factor of a linked model is refused first, by its G: 0061 pieces 3-4)
+    # a linked solve! is a linear solve (0061 §2.4): the solved-state readers and the
+    # sensitivities accept it; after a load edit both refuse it
     h = _rd_portal()
     push!(h.m.links, RigidLink(h.m.nodes[2], h.m.nodes[3]; release = (false, true, true, true, true, true)))
     update!(h.m; values_only = true)
     solve!(h.m)
-    @test h.m._u_generation == -h.m._load_generation
+    @test h.m._u_generation == h.m._load_generation
     @test (ElementInternalForces(h.el, h.m); Asap.post_process!(h.m); true)
     f = factor_stiffness(h.m)
-    @test_throws "rigid links" displacement_tangent(h.m, f, h.m.u, _rd_seeds(h))
+    @test displacement_tangent(h.m, f, h.m.u, _rd_seeds(h)) isa Matrix{Float64}
     h.load.value = h.load.value
     update!(h.m; loads_only = true)
     @test_throws "solved state" ElementInternalForces(h.el, h.m)
-    @test_throws "rigid links" displacement_tangent(h.m, f, h.m.u, _rd_seeds(h))
+    @test_throws "not solved from the current load assembly" displacement_tangent(h.m, f, h.m.u, _rd_seeds(h))
     # solve_pdelta!
     h = _rd_portal()
     solve_pdelta!(h.m; tol = 1e-10, max_iter = 100)

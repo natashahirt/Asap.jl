@@ -111,9 +111,7 @@ function _writer_solve_linked!(model::Model, f::StiffnessFactor,
     u = zeros(model.nDOFs)
     u[dofs] = Ur
     model.u = G * u                 # u_slave = T · u_master
-    # The sensitivities refuse a linked factor until 0061 piece 3; `u` stays marked
-    # unsolved for them meanwhile (A-41(b)).
-    _mark_u_unsolved!(model)
+    _mark_u_solved!(model)
     model.compliance = dot(Ur, Fr)
     post_process!(model; targets = postprocess)
     return model

@@ -232,8 +232,9 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
             @test_throws ArgumentError displacement_adjoint(m, g, m.u, ones(m.nDOFs), seeds)
         end
         @test_throws DimensionMismatch displacement_tangent(m, factor_stiffness(m), m.u[1:end-1], seeds)
-        # A factor of a model whose links tie DOFs is refused (derivatives through
-        # model.links are proposal 0061 pieces 3-4); a link that ties nothing is not.
+        # A link that ties nothing leaves the factor unlinked; one that ties DOFs gives a
+        # linked factor, which the sensitivities differentiate through (0061 §4.1; the
+        # exactness tests are in test_link_sensitivities.jl).
         push!(m.links, RigidLink(m.nodes[2], m.nodes[3]; release = ntuple(_ -> true, 6)))
         update!(m; values_only = true)
         @test m._T === nothing
@@ -243,10 +244,14 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
         update!(m; values_only = true)
         g = factor_stiffness(m)
         @test g.G !== nothing
-        err = try displacement_tangent(m, g, m.u, seeds); nothing catch e; e end
-        @test err isa ArgumentError && occursin("rigid links", err.msg)
-        # the adjoint names the linked solve's u first (a linked solve! marks u unsolved)
-        @test_throws ArgumentError displacement_adjoint(m, g, m.u, ones(m.nDOFs), seeds)
+        solve!(m)
+        # the linked beam (element 2, nodes 2–3) moves rigidly: its E has no effect
+        @test maximum(abs, displacement_tangent(m, g, m.u, seeds)) <= 1e-12 * maximum(abs, du)
+        s1 = [ParameterSeed(frames = [m.frame_elements[1] => (; E = 1.0)])]
+        dul = displacement_tangent(m, g, m.u, s1)
+        @test maximum(abs, dul) > 0
+        w = collect(1.0:m.nDOFs)                                     # J = wᵀu, every DOF (tied ones included)
+        @test displacement_adjoint(m, g, m.u, w, s1) ≈ vec(w' * dul) rtol = 1e-10
     end
 
     @testset "condensation: K_II from the factor with hold = masters" begin

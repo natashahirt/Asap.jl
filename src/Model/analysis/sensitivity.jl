@@ -830,7 +830,7 @@ function _check_stored_loads(model)
     model._u_generation == model._load_generation || throw(ArgumentError(
         "sensitivity: model.u was not solved from the current load assembly (the loads " *
         "were re-populated, e.g. by update!(model; loads_only = true), or u came from " *
-        "a non-linear or rigid-link solve). Call solve!(model) first."))
+        "a non-linear solve). Call solve!(model) first."))
     return _check_load_types(model.loads)
 end
 
@@ -861,13 +861,72 @@ allocates per seed entry (A-150 testset)."""
 _timoshenko(el::Element) = isfinite(el.section.Ay)
 _seeds_phi(dp::NTuple{9, Float64}) = any(k -> dp[k] != 0, (1, 2, 4, 5, 7, 8))
 
+"""The factor the sensitivities differentiate: `factor_stiffness(model)`, the model's
+stiffness on its solve DOFs, through the model's links (`f.G`) when they tie DOFs. A
+geometric stiffness, excluded shells and held DOFs are refused."""
+function _check_sens_factor(f::StiffnessFactor, who::String)
+    (!f.has_geometric && !f.exclude_shells && isempty(f.hold)) || throw(ArgumentError(
+        "$who: the StiffnessFactor is not of the model's stiffness alone (it has a " *
+        "geometric stiffness, the shells excluded, or held DOFs); the sensitivities " *
+        "support factor_stiffness(model). For a P-Δ state use pdelta_tangent / " *
+        "pdelta_adjoint, and pdelta_demand_tangent / pdelta_demand_adjoint for its " *
+        "demands (0062 §5.2)."))
+    return nothing
+end
+
+"""
+    _reduce(f, x) -> Matrix{Float64}
+
+`Tᵀ x` on the solve DOFs, `x` over all `nDOFs` (one column per right side): `(Gᵀ x)[f.dofs]`
+with the factor's link reduction `G` (`T = G[:, f.dofs]`, proposal 0061 §3.1), or
+`x[f.dofs]` when nothing is tied. The right side of the reduced system `K_r du_r = Tᵀ(dF −
+dK u)` (0061 §4.1): T is constant for every seed that moves no link node relative to its
+master.
+"""
+_reduce(f::StiffnessFactor, x::AbstractMatrix{Float64}) =
+    f.G === nothing ? x[f.dofs, :] : (transpose(f.G) * x)[f.dofs, :]
+
+"""
+    _expand(f, xr) -> Matrix{Float64}
+
+`T xr` over all `nDOFs`, `xr` on the solve DOFs (zero on supports): `u = T u_r`
+(`G·xr` placed at `f.dofs`; 0061 §3.1).
+"""
+function _expand(f::StiffnessFactor, xr::AbstractMatrix{Float64}, n::Int)
+    x = zeros(n, size(xr, 2))
+    x[f.dofs, :] = xr
+    return f.G === nothing ? x : Matrix(f.G * x)
+end
+
+"""
+Interim guard (0061 piece 3): a node seed that moves a link's slave relative to its master
+changes T (0061 §4.2); its terms are piece 4. Seeds that move both ends equally, or
+nodes no link touches, leave T unchanged.
+"""
+function _check_link_seeds(model::Model, f::StiffnessFactor, seeds, who::String)
+    f.G === nothing && return nothing
+    links = model.links
+    for s in seeds
+        isempty(s.nodes) && continue
+        idx = _SeedIndex(s)
+        for (k, l) in enumerate(links)
+            any(i -> !l.release[i], 1:3) || continue
+            _seed_of(idx, l.nodeB) == _seed_of(idx, l.nodeA) || throw(ArgumentError(
+                "$who: a node seed moves RigidLink $k (id :$(l.id))'s slave relative to its " *
+                "master, which changes the link reduction T (proposal 0061 §4.2, piece 4)."))
+        end
+    end
+    return nothing
+end
+
 """
     _sensitivity_state(model, f, u, seeds) -> (ctx, lidx, buf)
 
 The checks and contexts of a sensitivity call on the caller's factor `f` and solution
 `u` (docs/solve_plan.md §2.3, §2.6): the model is processed; `f` is a factor of the
-whole free-DOF stiffness (no rigid link that ties a DOF, no geometric stiffness, shells
-kept, no `hold`; derivatives through `model.links` are proposal 0061's pieces 3 and 4); `u` has every DOF; the loads are those assembled and
+model's stiffness on its solve DOFs (`factor_stiffness(model)`: through the model's rigid
+links when they tie DOFs, proposal 0061 §4; no geometric stiffness, shells kept, no
+`hold`); `u` has every DOF; the loads are those assembled and
 `model.u` was solved from them (`_check_stored_loads`). `f` itself (model, generation,
 record) is checked by `_check_consumer_factor` just before its first back-substitution, after
 the per-element and per-load checks, so those name a stale element or load first. Returns
@@ -877,17 +936,11 @@ element. The load index is built only when a seed can move a load (`_may_touch_l
 function _sensitivity_state(model, f::StiffnessFactor, u::Vector{Float64}, seeds)
     _require_tangent_backend()
     model.processed || throw(ArgumentError("sensitivity: process! and solve! the model first."))
-    (f.G === nothing && !f.has_geometric && !f.exclude_shells && isempty(f.hold)) ||
-        throw(ArgumentError(
-            "sensitivity: the StiffnessFactor is not of the free-DOF stiffness alone (it " *
-            "has rigid links, a geometric stiffness, the shells excluded, or held DOFs); " *
-            "the sensitivities support factor_stiffness(model) of a model whose links tie " *
-            "nothing (derivatives through model.links are proposal 0061 pieces 3-4). For a P-Δ state use " *
-            "pdelta_tangent / pdelta_adjoint, and pdelta_demand_tangent / pdelta_demand_adjoint " *
-            "for its demands (0062 §5.2)."))
+    _check_sens_factor(f, "sensitivity")
     length(u) == model.nDOFs || throw(DimensionMismatch(
         "sensitivity: u has length $(length(u)); the model has $(model.nDOFs) DOFs."))
     _check_stored_loads(model)
+    _check_link_seeds(model, f, seeds, "sensitivity")
     lidx = any(_may_touch_loads, seeds) ? _LoadIndex(model.loads) : nothing
     # One dual frame-kernel buffer set per call, reused for every element (serial loop).
     buf = _FrameKBuffers(typeof(_tangent_number(0.0, 0.0)))
@@ -904,10 +957,13 @@ du/dp_j over all `nDOFs` (zero on fixed DOFs), from
     K du/dp_j = dF/dp_j − (dK/dp_j) u,
 
 with F = P − Pf over `model.loads` (nodal loads and the fixed-end forces of element
-loads).
+loads). With rigid links in `model.links` (proposal 0061 §4.1) K is the reduced
+`K_r = TᵀKT` of the factor: `K_r du_r = Tᵀ(dF/dp_j − (dK/dp_j) u)` and `du = T du_r`, exact
+for every seed that leaves T unchanged (a node seed moving a link's slave relative to its
+master is refused until 0061 piece 4).
 
 The result is the derivative at the solved state the caller passes: `f` a factor of the
-free-DOF stiffness (`factor_stiffness(model)`, no links, no `K_G`, shells kept) and `u`
+model's stiffness (`factor_stiffness(model)`, through its links; no `K_G`, shells kept) and `u`
 (m, rad; all `nDOFs`) the solution on it of the assembled loads, `model.u` after
 `solve!(model)` (one multi-RHS back-substitution on `f`; no new factorisation). Only the
 elements a seed touches are checked for stale stiffness, so after any change to the
@@ -933,10 +989,7 @@ function displacement_tangent(model::Model, f::StiffnessFactor,
         end
     end
     _check_consumer_factor(f, model, "displacement_tangent")
-    dofs = f.dofs
-    du = zeros(model.nDOFs, length(seeds))
-    du[dofs, :] = solve(f, rhs[dofs, :])
-    return du
+    return _expand(f, solve(f, _reduce(f, rhs)), model.nDOFs)     # du = T K_r⁻¹ Tᵀ rhs
 end
 
 """
@@ -947,7 +1000,9 @@ Tangent-mode sensitivities of the pure-path displacements (0010 §3.3, Register 
 `dU[:, b, j]` is dU[:, b]/dp_j on the solve DOFs `f.dofs`, `length(f.dofs) × nb × ns`,
 for `U = solve(f, load_matrix(model, f, basis))`, from
 
-    K dU[:, b]/dp_j = (dF_b/dp_j − (dK/dp_j) u_b)[dofs],
+    K dU[:, b]/dp_j = Tᵀ(dF_b/dp_j − (dK/dp_j) u_b),
+
+(`Tᵀ x = x[dofs]` without links; with links `K = TᵀKT`, 0061 §4.1),
 
 with `u_b = full_displacements(f, U)[:, b]` and F_b = P − Pf over basis column `b`'s
 loads (not `model.loads`: nothing is read from `model.u` or the load assembly). One dual
@@ -962,10 +1017,9 @@ function displacement_tangent(model::Model, f::StiffnessFactor,
                               basis::AbstractVector{<:AbstractVector{<:AbstractLoad}},
                               seeds::AbstractVector{ParameterSeed})
     rhs = _basis_tangent_rhs(model, f, U, basis, seeds, "displacement_tangent")
-    dofs = f.dofs
-    dU = Array{Float64}(undef, length(dofs), length(basis), length(seeds))
+    dU = Array{Float64}(undef, length(f.dofs), length(basis), length(seeds))
     for j in eachindex(seeds)
-        dU[:, :, j] = solve(f, rhs[dofs, :, j])
+        dU[:, :, j] = solve(f, _reduce(f, view(rhs, :, :, j)))   # K_r dU = Tᵀ rhs (0061 §4.1)
     end
     return dU
 end
@@ -1009,14 +1063,7 @@ function _basis_sens_setup(model::Model, f::StiffnessFactor,
                            seeds::AbstractVector{ParameterSeed}, who::String)
     _require_tangent_backend()
     model.processed || throw(ArgumentError("$who: process! the model first."))
-    (f.G === nothing && !f.has_geometric && !f.exclude_shells && isempty(f.hold)) ||
-        throw(ArgumentError(
-            "$who: the StiffnessFactor is not of the free-DOF stiffness alone (it has " *
-            "rigid links, a geometric stiffness, the shells excluded, or held DOFs); the " *
-            "sensitivities support factor_stiffness(model) of a model whose links tie " *
-            "nothing (derivatives through model.links are proposal 0061 pieces 3-4). For a P-Δ state use " *
-            "pdelta_tangent / pdelta_adjoint, and pdelta_demand_tangent / pdelta_demand_adjoint " *
-            "for its demands (0062 §5.2)."))
+    _check_sens_factor(f, who)
     _check_consumer_factor(f, model, who)
     nb = length(basis)
     size(U) == (length(f.dofs), nb) || throw(DimensionMismatch(
@@ -1029,6 +1076,7 @@ function _basis_sens_setup(model::Model, f::StiffnessFactor,
         any(lidx -> haskey(lidx.pos, ld), lidxs) || throw(ArgumentError(
             "ParameterSeed: a seeded $(nameof(typeof(ld))) is not a load of any basis column."))
     end
+    _check_link_seeds(model, f, seeds, who)
     X = full_displacements(f, U)
     ctx = _SensContext(model.nodes, _sens_elements(model))
     buf = _FrameKBuffers(typeof(_tangent_number(0.0, 0.0)))
@@ -1071,7 +1119,8 @@ entry j is the part of dJ/dp_j that flows through u,
 
     K λ = ∂J/∂u,      dJ/dp_j = λᵀ (dF/dp_j − (dK/dp_j) u),
 
-with F = P − Pf over `model.loads`. `dJdu` is ∂J/∂u over all `nDOFs`; its fixed-DOF
+with F = P − Pf over `model.loads` (with links: `K_r λ_r = Tᵀ ∂J/∂u`, `λ = T λ_r`; 0061
+§4.1). `dJdu` is ∂J/∂u over all `nDOFs`; its fixed-DOF
 entries do not matter (u is fixed there). An explicit dependence of J on p (∂J/∂p) is not
 included: add it. Same `f`, `u`, requirements and errors as
 [`displacement_tangent`](@ref). It is the basis method below on the one column
@@ -1089,9 +1138,9 @@ function displacement_adjoint(model::Model, f::StiffnessFactor,
         "sensitivity: u has length $(length(u)); the model has $(model.nDOFs) DOFs."))
     model.processed || throw(ArgumentError("sensitivity: process! and solve! the model first."))
     _check_stored_loads(model)
-    dofs = f.dofs
-    return displacement_adjoint(model, f, reshape(u[dofs], :, 1), [model.loads],
-                                reshape(Vector{Float64}(dJdu[dofs]), :, 1), seeds)
+    # u_r = u[dofs] (G is the identity on retained DOFs); ∂J/∂u_r = Tᵀ ∂J/∂u (0061 §4.1).
+    return displacement_adjoint(model, f, reshape(u[f.dofs], :, 1), [model.loads],
+                                _reduce(f, reshape(Vector{Float64}(dJdu), :, 1)), seeds)
 end
 
 """
@@ -1106,7 +1155,8 @@ Adjoint-mode sensitivities of a scalar J of the pure-path displacements
     K λ_b = ∂J/∂u_b,      dJ/dp_j = Σ_b λ_bᵀ (dF_b/dp_j − (dK/dp_j) u_b),
 
 `u_b = full_displacements(f, U)[:, b]`, F_b = P − Pf over basis column `b`'s loads.
-One multi-RHS back-substitution on `f` gives every λ_b; each seed's right-hand sides are
+With rigid links K is `K_r = TᵀKT` and `λ_b = T K_r⁻¹ ∂J/∂U[:, b]` (0061 §4.1); `J` is a
+function of `U`, the retained DOFs. One multi-RHS back-substitution on `f` gives every λ_b; each seed's right-hand sides are
 then accumulated term by term against λ (`_foreach_basis_rhs`, the terms of the basis
 `displacement_tangent`), with no `nDOFs × nb × ns` array. So one call serves one scalar
 output for every seed (for example one recovered force against a magnitude seed on each
@@ -1119,26 +1169,30 @@ the size of `U`.
 function displacement_adjoint(model::Model, f::StiffnessFactor, U::StridedMatrix{Float64},
                               basis::AbstractVector{<:AbstractVector{<:AbstractLoad}},
                               dJdU::AbstractMatrix{<:Real}, seeds::AbstractVector{ParameterSeed})
-    return _basis_adjoint(model, f, U, basis, dJdU, nothing, seeds, "displacement_adjoint")
+    return _basis_adjoint(model, f, U, basis, dJdU, nothing, nothing, seeds, "displacement_adjoint")
 end
 
 """
-    _basis_adjoint(model, f, U, basis, dJdU, Wfull, seeds, who) -> Vector{Float64}
+    _basis_adjoint(model, f, U, basis, dJdU, Wres, Wfull, seeds, who) -> Vector{Float64}
 
-The body of the basis `displacement_adjoint`: `Λ = [K⁻¹ dJdU]` on the solve DOFs (zero on
-fixed DOFs), minus `Wfull` (an `nDOFs × nb` weight on the seed right-hand sides, the
-reaction rows of `demand_adjoint`; `nothing` for none), contracted with each seed's
-terms (`_foreach_basis_rhs`).
+The body of the basis `displacement_adjoint`: `Λ = T([K_r⁻¹ dJdU] − Wres) − Wfull`
+(`K_r⁻¹ dJdU` on the solve DOFs, zero on fixed DOFs; `T` the expansion, 0061 §4.1) contracted
+with each seed's full right-hand sides (`_foreach_basis_rhs`). `Wres` (`nDOFs × nb`) weighs
+the projected right sides `Tᵀ rhs`: the reaction rows of `demand_adjoint`, at restrained
+DOFs, so `T` maps them as it maps `λ`. `Wfull` weighs the unprojected right sides: the
+link terms of `:cut` rows (0061 §5.4). `nothing` for none.
 """
 function _basis_adjoint(model::Model, f::StiffnessFactor, U::StridedMatrix{Float64},
                         basis, dJdU::AbstractMatrix{<:Real},
-                        Wfull::Union{Nothing, Matrix{Float64}},
+                        Wres::Union{Nothing, Matrix{Float64}}, Wfull::Union{Nothing, Matrix{Float64}},
                         seeds::AbstractVector{ParameterSeed}, who::String)
     X, ctx, lidxs, buf = _basis_sens_setup(model, f, U, basis, seeds, who)
     size(dJdU) == size(U) || throw(DimensionMismatch(
         "$who: dJdU is $(size(dJdU)); expected $(size(U)) (the size of U)."))
     Λ = zeros(model.nDOFs, length(basis))            # zero on fixed DOFs
     Λ[f.dofs, :] = solve(f, Matrix{Float64}(dJdU))
+    Wres === nothing || (Λ .-= Wres)
+    f.G === nothing || (Λ = Matrix(f.G * Λ))         # λ = T λ_r (0061 §4.1)
     Wfull === nothing || (Λ .-= Wfull)
     out = zeros(length(seeds))
     for (j, s) in enumerate(seeds)

@@ -139,8 +139,9 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         @test_throws ArgumentError displacement_tangent(model2, f2, model2.u, s2)
         @test displacement_tangent(model2, factor_stiffness(model2), model2.u, s2) isa Matrix{Float64}
         # u from a rigid-link solve (audit model S2, register A-41(b)): `solve!(m)` of a linked model
-        # overwrites m.u with the linked solution, which the linear tangent must refuse.
-        # Before, it was accepted and differed from the correct tangent by ~20%.
+        # overwrites m.u with the linked solution. Before 0061 it was accepted by an unlinked
+        # tangent and differed from the correct one by ~20%; since 0061 §2.4, §4 the factor
+        # carries the model's links and the tangent goes through them (test_link_sensitivities.jl).
         nl = [Node([0.0, 0.0, 0.0], :fixed), Node([0.0, 0.0, 3.0], :free),
               Node([4.0, 0.0, 3.0], :free), Node([4.0, 0.0, 0.0], :fixed)]
         secl = Section(; A = 1.0e-2, E = 200e9, G = 77e9, Iz = 1.0e-4, Iy = 5.0e-5, J = 2.0e-5, ρ = 7850.0)
@@ -153,9 +154,12 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         push!(ml.links, RigidLink(nl[2], nl[3]))
         update!(ml; values_only = true)
         solve!(ml; reprocess = false)
-        # (the factor of the linked model is refused first, by its G: 0061 pieces 3-4)
-        @test_throws r"rigid links" displacement_tangent(ml, factor_stiffness(ml), ml.u, sl)
-        # with the links removed, the linked u is still refused by its stamp (A-41(b))
+        @test ml._u_generation == ml._load_generation          # a linked solve is a linear solve (0061 §2.4)
+        fl = factor_stiffness(ml)
+        @test fl.G !== nothing
+        dul = displacement_tangent(ml, fl, ml.u, sl)
+        @test dul[nl[3].globalID[1], 1] ≈ dul[nl[2].globalID[1], 1] rtol = 1e-12   # u_x tied (θ × r has no x part: r ∥ x)
+        # with the links removed, the linked u is refused by its stamp (the update re-assembles the loads)
         empty!(ml.links)
         update!(ml; values_only = true)
         @test_throws r"model.u was not solved from the current load assembly" displacement_tangent(ml, factor_stiffness(ml), ml.u, sl)
