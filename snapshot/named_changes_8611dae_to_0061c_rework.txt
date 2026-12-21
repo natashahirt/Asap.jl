@@ -1,0 +1,13 @@
+# Named result changes between review/0061-c 8611dae (0061 merge C as first gated) and the
+# rework (A-480 piece 6b, A-765 the links' own second-order term, A-768), 21 Dec 2026.
+# snapshot run base 8611dae, head 440415b (bitwise): 4977 leaves, 2 mismatches, 0 missing.
+#
+# Only the linked buckling case changes: K(λ) gains the links' own term λH, H = −(f·r)(I − r̂r̂ᵀ)
+# at each master's rotations (user decisions D1, 21 Dec 2026; oracle: the same offsets as very
+# stiff members, test_link_stability.jl Q2). Load factors 94.0405, 166.5374, 219.2854 →
+# 90.8164, 166.2880, 217.2863 (−3.43 %, −0.15 %, −0.91 %); the modes follow. Every floor leaf
+# (condense_floor through the model form after A-768) and every other leaf is bitwise unchanged.
+#
+# leaf  max|Δ|/max|x|
+rigidlink/buckling_links/result/load_factors  0.01470249911172382
+rigidlink/buckling_links/result/mode_shapes  0.10078210032818569
