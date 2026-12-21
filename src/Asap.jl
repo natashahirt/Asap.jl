@@ -172,6 +172,7 @@ export condense_floor_tangent, condense_floor_adjoint
 include("Dynamics/modal.jl")
 export ModalResult
 export modal_analysis
+export modal_participation
 export natural_frequencies
 export mode_shapes
 export assemble_mass_matrix

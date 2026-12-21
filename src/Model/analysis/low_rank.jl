@@ -93,11 +93,6 @@ function _change_block(model::Model, ch::ElementChange{<:Element})
     new === :added && return g, _frame_K_at_nodes(el, el.section)
     new === :removed && return g, -el.K         # el.K: what S holds (the factor record checks it)
     new isa Section && return g, _frame_K_at_nodes(el, new) .- el.K
-    # A member load's fixed-end forces depend on the release (`_q_release`), and F_new
-    # cannot hold the re-released ones: refuse rather than solve with the old ones.
-    any(l -> l isa ElementLoad && l.element === el, model.loads) && _change_error(el,
-        "carries a member load, whose fixed-end forces change with the release; rebuild " *
-        "the model and refactor! for a release change of a loaded member.")
     t = Element(ns, ne, el.section; id = el.id, release = new, eccentricity = el.eccentricity)
     t.Ψ = el.Ψ
     return g, _frame_K_at_nodes(t, el.section) .- el.K
@@ -118,14 +113,24 @@ _frame_K_at_nodes(el::Element, s::Section) =
                     s.E, s.G, s.A, s.Iz, s.Iy, s.J, s.Ay, s.Az)
 
 """
-    changed_solve(f::StiffnessFactor, model, changes, F_new) -> Vector{Float64}
+    changed_solve(model, f::StiffnessFactor, changes, loads) -> Vector{Float64}
 
 The exact linear static displacements on every DOF (m, rad) of `model` with `changes`
-(a vector of [`ElementChange`](@ref)) applied, under `F_new` (on the solve DOFs, as
-[`load_matrix`](@ref) gives it, N and N·m; the caller's: loads dropped, moved or added
-with the change are the caller's to put in), from the held factor `f` of the unchanged
-stiffness by the Woodbury identity: no factorization unless a mechanism is suspected.
-The model is not changed; recover any output on the changed model.
+(a vector of [`ElementChange`](@ref)) applied, under `loads` (one load case: a vector of
+loads of `model`, as one [`load_matrix`](@ref) basis column; loads dropped, moved or added
+with the change are the caller's to put in or leave out), from the held factor `f` of
+the unchanged stiffness by the Woodbury identity: no factorization unless a mechanism is
+suspected. The model is not changed; recover any output on the changed model.
+
+`loads` is the member-load basis, and it is checked (surface audit DS-2): the fixed-end
+forces of a member load depend on its member's release and shear parameter
+(`_q_release`), which the update does not move in the right-hand side. An element load on
+an element that a change removes, or whose release or section (through its shear
+parameter Φ) changes the load's fixed-end forces, is refused (`ArgumentError` naming the
+element): leave a removed member's loads out; rebuild and `refactor!` for the others.
+A change given as an explicit ΔK is a stiffness change only: the member's loads keep the
+model's fixed-end forces. A load on an element of a candidate (`:added`) is not a load of
+`model` and is refused by `load_matrix`.
 
 Throws `AsapAnalysisError(:mechanism)` naming the DOF and node when the change leaves a
 mechanism, and `:indefinite` when it leaves a negative stiffness (the smallest eigenvalue
@@ -136,17 +141,12 @@ not confirm is solved with that factor), and
 above) exceeds $(_CHANGE_RESIDUAL_TOL). Refuses (`ArgumentError`) the factors
 `_check_consumer_factor` refuses, and factors with a geometric stiffness or excluded
 shells; throws `ArgumentError` when an element or spring appears in two changes (combine
-them into one ΔK) and for a release change of a member that carries a member load in
-`model.loads`. Member loads in the caller's basis (behind `F_new`) are not seen: the caller
-must not change the release of a member it loads there (its fixed-end forces would be the
-old release's).
+them into one ΔK).
 """
-function changed_solve(f::StiffnessFactor, model::Model,
-                       changes::AbstractVector{<:ElementChange}, F_new::AbstractVector{<:Real})
+function changed_solve(model::Model, f::StiffnessFactor,
+                       changes::AbstractVector{<:ElementChange},
+                       loads::AbstractVector{<:AbstractLoad})
     _check_change_factor(f, model, "changed_solve")
-    n = length(f.dofs)
-    length(F_new) == n || throw(DimensionMismatch(
-        "changed_solve: F_new has length $(length(F_new)); the factor has $n solve DOFs."))
     isempty(changes) && throw(ArgumentError("changed_solve: no changes; use solve(f, F)."))
     seen = IdDict{Any, Nothing}()
     for ch in changes
@@ -154,10 +154,11 @@ function changed_solve(f::StiffnessFactor, model::Model,
             "give one change per element (one ΔK, or rebuild for compound changes).")
         seen[ch.element] = nothing
     end
+    _check_change_loads(changes, loads)
+    F = load_matrix(model, f, [loads])[:, 1]
     blocks = [_change_block(model, ch) for ch in changes]
     U = _change_basis(f, model, first.(blocks))
     D = cat(last.(blocks)...; dims = (1, 2))
-    F = Vector{Float64}(F_new)
     Z = solve(f, hcat(Matrix(U), F))            # [W  K⁻¹F'], one multi-RHS back-substitution
     W = Z[:, 1:end-1]
     u0 = Z[:, end]
@@ -174,7 +175,7 @@ function changed_solve(f::StiffnessFactor, model::Model,
     # The residual by products only: S·(G·u) then Gᵀ, plus U ΔK Uᵀ u.
     x = zeros(model.nDOFs)
     x[f.dofs] = u
-    G = f.G
+    G = f.G                                     # model._T.G: a link edit refuses the factor
     y = G === nothing ? model.S * x : transpose(G) * (model.S * (G * x))
     r = y[f.dofs] .+ U * (D * (transpose(U) * u)) .- F
     kn = knorm + opnorm(U, Inf) * opnorm(D, Inf) * opnorm(U, 1)
@@ -188,7 +189,7 @@ function changed_solve(f::StiffnessFactor, model::Model,
 end
 
 """
-    change_ranking(f::StiffnessFactor, model, u, c, changes) -> Vector{Float64}
+    change_ranking(model, f::StiffnessFactor, u, c, changes) -> Vector{Float64}
 
 First-order effects dy/ds = −λᵀ ΔK u of each change on the output y = cᵀu (one per
 change, units of y), for the stiffness K + sΔK at s = 0: `u` the full displacements
@@ -196,9 +197,11 @@ change, units of y), for the stiffness K + sΔK at s = 0: `u` the full displacem
 λ = K⁻¹c one back-substitution (Haftka & Gürdal §7.2). For ΔK = −K_e (a removal) it is
 the first-order estimate of the removal's Δy, smaller than the exact one by about
 1/(1 − μ); it ranks candidates and is not a result: the effect of a change is
-[`changed_solve`](@ref)'s. Refuses the factors [`changed_solve`](@ref) refuses.
+[`changed_solve`](@ref)'s. The loads are held fixed: a change that moves a member load's
+fixed-end forces (a release or section change of a loaded member) is not seen here.
+Refuses the factors [`changed_solve`](@ref) refuses.
 """
-function change_ranking(f::StiffnessFactor, model::Model, u::AbstractVector{<:Real},
+function change_ranking(model::Model, f::StiffnessFactor, u::AbstractVector{<:Real},
                         c::AbstractVector{<:Real}, changes::AbstractVector{<:ElementChange})
     _check_change_factor(f, model, "change_ranking")
     (length(u) == model.nDOFs && length(c) == model.nDOFs) || throw(DimensionMismatch(
@@ -214,6 +217,35 @@ function change_ranking(f::StiffnessFactor, model::Model, u::AbstractVector{<:Re
     end
     return out
 end
+
+"""DS-2: refuse an element load that a change leaves with other fixed-end forces than the
+ones in the model's `loads` basis: its element removed, or its release or section changed
+so that `q(load)` differs (compared with the load's own forces, to 1e-12 of their size).
+A UDL on a fixed-fixed member under a section swap is unchanged and passes."""
+function _check_change_loads(changes::AbstractVector{<:ElementChange},
+                             loads::AbstractVector{<:AbstractLoad})
+    for ch in changes
+        el = ch.element
+        (el isa Element && ch.new !== nothing && ch.new !== :added) || continue
+        for l in loads
+            (l isa ElementLoad && l.element === el) || continue
+            what = "carries a member load ($(nameof(typeof(l))) :$(l.id))"
+            ch.new === :removed && _change_error(el, "$what and is removed; leave the " *
+                "loads of a removed member out of `loads`.")
+            Φ = ch.new isa Section ?
+                _shear_params(ch.new.E, ch.new.G, ch.new.Iz, ch.new.Iy, ch.new.Ay, ch.new.Az,
+                              el.length) : _shear_params(el)
+            R = ch.new isa Section ? _load_release(l) : _ReleaseDict[ch.new]
+            qn = collect(_q_release(R, q_local(l), el.length, Φ, _couple_total(l)))
+            qo = q(l)
+            maximum(abs, qn .- qo) <= 1e-12 * max(maximum(abs, qo), maximum(abs, qn)) ||
+                _change_error(el, "$what whose fixed-end forces change with this change " *
+                    "(release or shear parameter); rebuild the model and refactor!.")
+        end
+    end
+    return nothing
+end
+_load_release(::ElementLoad{R}) where {R} = R
 
 function _check_change_factor(f::StiffnessFactor, model::Model, who::String)
     _check_consumer_factor(f, model, who)

@@ -136,7 +136,7 @@ _fp_slab(m, X) = Dict((round(n.position[1]; digits = 9), round(n.position[2]; di
         k2 = 7.5 * _FP_K
         # changed_solve (0039) on the factor at k: the spring's ΔK.
         ΔK = zeros(6, 6); ΔK[4, 4] = ΔK[5, 5] = k2 - _FP_K
-        Xc = changed_solve(f1, mm, [ElementChange(sp, ΔK)], F)
+        Xc = changed_solve(mm, f1, [ElementChange(sp, ΔK)], ldm)
         # The spring edited, the stiffness updated in place, refactored.
         sp.stiffness = _with(sp.stiffness, 4:5, k2)
         update!(mm; values_only = true)

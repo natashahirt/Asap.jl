@@ -129,6 +129,7 @@ empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
         include("derivatives/test_shell_section_seed_fd.jl")    # t / E seeds + self-weight load seed vs FD
         include("derivatives/test_forwarddiff.jl")
         include("derivatives/test_eigen_sensitivities.jl")
+        include("dynamics/test_modal_participation.jl")   # B6.low-rank-public: closed form and hand values
         include("derivatives/test_pdelta_sensitivities.jl")
         include("derivatives/test_stability_function_derivatives.jl")
     end
