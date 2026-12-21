@@ -12,6 +12,7 @@ empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
     # =========================================================================
     include("units/test_unitful_ext.jl")
     include("test_no_bare_ustrip.jl")
+    include("../snapshot/test_compare.jl")   # the snapshot gate's listed-additions rule
     include("test_reference_check.jl")       # 0023 D164b: the published-reference rows
     # Core functionality
     include("core.jl")

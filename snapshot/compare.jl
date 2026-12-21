@@ -1,6 +1,6 @@
 # Compare two snapshots from snapshot.jl bit for bit, then judge each mismatch by its rule.
 #
-#   julia snapshot/compare.jl ref.jls new.jls [--rtol=1e-12]
+#   julia snapshot/compare.jl ref.jls new.jls [--rtol=1e-12] [--base=<full sha of ref>]
 #
 # Leaves are compared with `isequal`, which distinguishes +0.0 from -0.0 and treats
 # NaN as equal to NaN. Every mismatch is printed with its path, size, the number of
@@ -8,6 +8,15 @@
 # to the array's largest finite |entry|) and max_i |Δᵢ|/|refᵢ| (per entry; Inf where
 # refᵢ = 0 and Δᵢ ≠ 0, or where one side is NaN/Inf). Keys present on one side only
 # are printed as MISSING.
+#
+# Listed additions only (user, 21 Dec 2026): with `--base=<sha>` (run.sh passes the base's
+# full sha), `ADDED_<prefix>` next to this script, `<prefix>` a leading part (≥ 7 hex) of that
+# sha, lists one key path per line (`block/key[/…]`, `#` comments) that the head adds. A listed
+# key may be missing in ref, and only a listed one; its leaves leave the ref side's block
+# count (LEAF_COUNTS less them) and floor (MIN_LEAVES less them); the head is held to
+# LEAF_COUNTS and MIN_LEAVES as they stand. A listed key the head does not produce, or that
+# ref already has (not an addition), is an error, so the list can neither go stale nor hide
+# a typo. Comparison over the common leaves is unchanged.
 #
 # Without --rtol the gate is bitwise: any mismatch fails. With --rtol, each mismatch
 # is judged by the rule `TOLERANCES` (next to this script) assigns to its path and is
@@ -40,16 +49,64 @@
 using Serialization, SparseArrays, LinearAlgebra
 
 function parse_args(args)
-    files = String[]; rtol = nothing
+    files = String[]; rtol = nothing; base = nothing
     for a in args
         if startswith(a, "--rtol=")
             rtol = parse(Float64, a[8:end])
+        elseif startswith(a, "--base=")
+            base = a[8:end]
         else
             push!(files, a)
         end
     end
-    length(files) == 2 || error("usage: julia compare.jl ref.jls new.jls [--rtol=1e-12]")
-    return files[1], files[2], rtol
+    length(files) == 2 || error("usage: julia compare.jl ref.jls new.jls [--rtol=1e-12] [--base=<sha>]")
+    return files[1], files[2], rtol, base
+end
+
+# =============================================================================
+# ADDED_<base>: the keys the head adds (listed additions only)
+# =============================================================================
+
+"""The key paths of the `ADDED_<prefix>` file in `dir` whose prefix (≥ 7 hex) begins the
+full sha `base`; none without `base` or a matching file. Two matching files are an error."""
+function load_added(dir::String, base::Union{Nothing, String})
+    base === nothing && return Vector{String}[]
+    hits = filter(f -> (m = match(r"^ADDED_([0-9a-f]{7,40})$", f); m !== nothing && startswith(base, m[1])),
+                  readdir(dir))
+    length(hits) <= 1 || error("more than one ADDED file matches base $base: $(join(hits, ", "))")
+    isempty(hits) && return Vector{String}[]
+    paths = Vector{String}[]
+    for ln in eachline(joinpath(dir, only(hits)))
+        ln = strip(ln); (isempty(ln) || startswith(ln, "#")) && continue
+        push!(paths, String.(split(ln, "/"; keepempty = false)))
+    end
+    return paths
+end
+
+"""The value at key path `p` of a nested Dict snapshot, or `nothing` when absent."""
+function at_path(x, p::Vector{String})
+    for k in p
+        (x isa AbstractDict && haskey(x, k)) || return nothing
+        x = x[k]
+    end
+    return x
+end
+
+"""Check the listed additions against ref `a` and head `b`: errors for a key the head lacks
+or ref has; the leaves each block of ref is short by (the listed keys' leaves in the head)."""
+function check_added(a, b, added::Vector{Vector{String}})
+    errs = String[]; less = Dict{String, Int}()
+    for p in added
+        path = join(p, "/")
+        if at_path(b, p) === nothing
+            push!(errs, "ADDED $path: the head has no such key (stale or mistyped entry)")
+        elseif at_path(a, p) !== nothing
+            push!(errs, "ADDED $path: ref has it, so it is not an addition")
+        else
+            less[p[1]] = get(less, p[1], 0) + nleaves(at_path(b, p))
+        end
+    end
+    return errs, less
 end
 
 # =============================================================================
@@ -571,16 +628,21 @@ function leaf!(t::Tally, segs, x, y, rtol, rules, ref, new, errs)
     end
 end
 
-function walk!(t::Tally, segs, x, y, rtol, rules, ref, new, errs)
+function walk!(t::Tally, segs, x, y, rtol, rules, ref, new, errs, added = Set{String}())
     if x isa AbstractDict && y isa AbstractDict
         for k in sort!(collect(union(keys(x), keys(y))))
             s = [segs; string(k)]
             if !haskey(y, k)
                 t.missing += 1; println("MISSING in new: $(join(s, "/"))")
             elseif !haskey(x, k)
-                t.missing += 1; println("MISSING in ref: $(join(s, "/"))")
+                path = join(s, "/")
+                if path in added
+                    println("ADDED in new (listed): $path, $(nleaves(y[k])) leaves")
+                else
+                    t.missing += 1; println("MISSING in ref: $path")
+                end
             else
-                walk!(t, s, x[k], y[k], rtol, rules, ref, new, errs)
+                walk!(t, s, x[k], y[k], rtol, rules, ref, new, errs, added)
             end
         end
     elseif x isa AbstractDict || y isa AbstractDict
@@ -594,30 +656,42 @@ end
 nleaves(x) = x isa AbstractDict ? sum(nleaves, values(x); init = 0) : 1
 
 function main(args)
-    fa, fb, rtol = parse_args(args)
+    fa, fb, rtol, base = parse_args(args)
     a = deserialize(fa); b = deserialize(fb)
     floor = parse(Int, strip(read(joinpath(@__DIR__, "MIN_LEAVES"), String)))
-    na, nb = nleaves(a), nleaves(b)
-    println("leaves: ref $na, new $nb (floor $floor from MIN_LEAVES)")
-    low = na < floor || nb < floor
-    low && println("TOO FEW LEAVES: a snapshot is below the floor in MIN_LEAVES")
-    # exact per-block counts
     expected = Dict{String, Int}()
     for ln in eachline(joinpath(@__DIR__, "LEAF_COUNTS"))
         ln = strip(ln); (isempty(ln) || startswith(ln, "#")) && continue
         k, v = split(ln); expected[k] = parse(Int, v)
     end
+    rules, errs = parse_tolerances(joinpath(@__DIR__, "TOLERANCES"))
+    return judge(a, b, rtol, load_added(@__DIR__, base), expected, floor, rules, errs)
+end
+
+"""The verdict on ref `a` and head `b` (printed; 0 pass, 1 fail): `added` the listed
+additions, `expected` LEAF_COUNTS, `floor` MIN_LEAVES, `rules` and `errs` from TOLERANCES."""
+function judge(a, b, rtol, added::Vector{Vector{String}}, expected::Dict{String, Int}, floor::Int,
+               rules, errs::Vector{String})
+    aerrs, less = check_added(a, b, added)
+    foreach(e -> println("ERROR $e"), aerrs)
+    nless = sum(values(less); init = 0)
+    na, nb = nleaves(a), nleaves(b)
+    println("leaves: ref $na, new $nb (floor $floor from MIN_LEAVES" *
+            (nless == 0 ? ")" : "; ref $(floor - nless), less $nless listed in ADDED)"))
+    low = na < floor - nless || nb < floor
+    low && println("TOO FEW LEAVES: a snapshot is below the floor in MIN_LEAVES")
+    # exact per-block counts (ref: less the listed additions)
     for (side, snap) in (("ref", a), ("new", b)), k in sort!(collect(union(keys(expected), keys(snap))))
         n = haskey(snap, k) ? nleaves(snap[k]) : 0
-        e = get(expected, k, 0)
+        e = get(expected, k, 0) - (side == "ref" ? get(less, k, 0) : 0)
         if n != e
             low = true
-            println("BLOCK COUNT $side/$k: $n leaves, LEAF_COUNTS expects $e")
+            println("BLOCK COUNT $side/$k: $n leaves, LEAF_COUNTS expects $e" *
+                    (side == "ref" && haskey(less, k) ? " (less $(less[k]) listed in ADDED)" : ""))
         end
     end
-    rules, errs = parse_tolerances(joinpath(@__DIR__, "TOLERANCES"))
     t = Tally(0, 0, 0, 0, Dict{String, Int}())
-    walk!(t, String[], a, b, rtol, rules, a, b, errs)
+    walk!(t, String[], a, b, rtol, rules, a, b, errs, Set(join(p, "/") for p in added))
     for r in rules
         r.hits[] == 0 && push!(errs, "line $(r.line): pattern $(join(r.pattern, "/")) matches no leaf (stale rule)")
     end
@@ -632,9 +706,9 @@ function main(args)
                 isempty(w) ? "" : " ($w)", ", $(t.beyond) BEYOND")
         ok = t.beyond == 0
     end
-    pass = ok && t.missing == 0 && !low && isempty(errs)
+    pass = ok && t.missing == 0 && !low && isempty(errs) && isempty(aerrs)
     println("VERDICT ", pass ? (t.mismatched == 0 ? "PASS (identical)" : "PASS (every mismatch within its rule)") : "FAIL")
     return pass ? 0 : 1
 end
 
-exit(main(ARGS))
+if abspath(PROGRAM_FILE) == @__FILE__; exit(main(ARGS)); end   # not when included (test_compare.jl)

@@ -69,7 +69,7 @@ grep -qxF "loaded Asap from $REPO" "$TMP/head.log" ||
   { echo "FAILED: the head snapshot did not load Asap from $REPO"; exit 2; }
 
 set +e
-"$JULIA" "$HERE/compare.jl" "$TMP/base.jls" "$TMP/head.jls" "${RTOL[@]+"${RTOL[@]}"}"
+"$JULIA" "$HERE/compare.jl" "$TMP/base.jls" "$TMP/head.jls" --base="$BASE_SHA" "${RTOL[@]+"${RTOL[@]}"}"
 status=$?
 set -e
 exit $status

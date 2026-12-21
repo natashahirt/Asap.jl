@@ -102,6 +102,17 @@ the reordered operation named in the commit.
 - `LEAF_COUNTS` is the exact number of leaves expected in each top-level block;
   `compare.jl` requires it on both sides and names the block that differs (a dropped
   block, however small, fails). Regenerate it only when coverage changes on purpose.
+- **Listed additions only** (user, 21 Dec 2026). A head that adds keys a base cannot
+  produce lists them in `ADDED_<base>`, named for the base the gate compares against (a
+  leading part, ≥ 7 hex, of its sha; `run.sh` passes the full sha to `compare.jl` as
+  `--base=`). One key path per line (`block/key`), `#` comments. Only a listed key may be
+  missing in ref (printed `ADDED in new (listed)`); the ref side's block counts and floor
+  are `LEAF_COUNTS` and `MIN_LEAVES` less the listed keys' leaves, and the head is held to
+  them as they stand. A listed key the head does not produce, or that ref already has, is an
+  `ERROR` (the list can neither go stale nor hide a typo). Comparison over the common leaves
+  is unchanged (bitwise without `--rtol`). The file is part of the change that adds the keys;
+  once the base has them it no longer matches the gate's base and can be deleted. Tests:
+  `test_compare.jl` (in Asap's test suite).
 - `MIN_LEAVES` is the overall floor (5089; 5101 leaves after review step 2b). The margin
   of 12 is smaller than every block except `sensitivity` and `tributary`, which
   `LEAF_COUNTS` covers.
@@ -117,7 +128,8 @@ the reordered operation named in the commit.
   `(TᵀKT, TᵀBT)` on the DOFs no link ties). A base before it refused a linked model, so the
   keys are new (`named_changes_fd81860_to_0061c.txt`): `rigidlink` 263 → 281, 4959 → 4977
   leaves, `MIN_LEAVES` 4947 → 4965, margin 12 kept. Against fd81860 every common leaf is
-  bitwise identical (4959).
+  bitwise identical (4959). Against 75c2580 (Asap main, merge B) the two keys are listed in
+  `ADDED_75c2580`.
 
 No snapshot file is committed: `Serialization` output is not stable across Julia
 versions, so the reference is regenerated from `BASE_REF` on every run.
@@ -136,7 +148,7 @@ working tree.
 By hand:
 
     julia -t 4 --project=<env> snapshot/snapshot.jl out.jls
-    julia snapshot/compare.jl ref.jls new.jls [--rtol=1e-12]
+    julia snapshot/compare.jl ref.jls new.jls [--rtol=1e-12] [--base=<full sha of ref>]
 
 ## Reading the output
 
@@ -162,7 +174,7 @@ max|Δ| = 0.
 Exit status: without `--rtol` the gate is bitwise (any mismatch is exit 1). With
 `--rtol`, exit 0 when every mismatch is within its rule; a within-rule change must
 still be explained in the step's commit (which operation was reordered). Always exit
-1 on a missing key, a leaf count below the floor or off `LEAF_COUNTS`, or a
+1 on a missing key not listed in `ADDED_<base>`, an `ADDED` error, a leaf count below the floor or off `LEAF_COUNTS`, or a
 `TOLERANCES` error.
 
 ## Tolerance rules (`TOLERANCES`, user rule of 3 Dec 2026)
