@@ -195,10 +195,21 @@ end
               ParameterSeed(nodes = [l.nodeB => (l.nodeB.position[1] - _LS_C[1], l.nodeB.position[2] - _LS_C[2], 0.0)
                                      for l in h.links]), :sfp, 0.0, 10.0)]
         d = modal_cluster_tangent(m, r, 1:2, [p[2] for p in P])
+        # Reference: two-level Richardson R₂(h) = (16R(h/2) − R(h))/15, R(h) = (4D(h/2) − D(h))/3,
+        # of central differences D of λ₁ + λ₂, at h = 1e-2·scale (truncation O(h⁶)). The plain
+        # central differences at the _LS_STEPS sat on a ~1e-7 round-off floor of the rebuilt
+        # model for the slave scaling (its O(h²) term is 1.6e2·r², so no step clears both by
+        # 10×) and missed by 1.9e-6 on the Linux cluster (gate 20261221-150150). Measured
+        # locally at this step: miss 2.4e-9 (slaves), 2.6e-11 (thickness); R₂(h) and R₂(h/2)
+        # agree to 1e-8 (21 Dec 2026). The analytic tangent is unchanged.
         for (j, (_, _, sym, v, sc)) in enumerate(P)
-            pts = _ls_fd_points(x -> (ev = modal_analysis(_le_rebuild(:spring, sym, x; edges = :all, jack = true).m;
-                                                          n_modes = 4).omegas .^ 2; [ev[1] + ev[2]]), v, sc)
-            @test _ls_pts_miss(pts, identity, [d[j]]) < _LS_FD_RTOL
+            F(x) = (ev = modal_analysis(_le_rebuild(:spring, sym, x; edges = :all, jack = true).m;
+                                        n_modes = 4).omegas .^ 2; ev[1] + ev[2])
+            Ds = [(F(v + hk) - F(v - hk)) / (2hk) for hk in 1e-2 * sc ./ (1, 2, 4, 8)]   # D(h/2ᵏ)
+            Rs = [(4Ds[k + 1] - Ds[k]) / 3 for k in 1:3]
+            ref2, ref = [(16Rs[k + 1] - Rs[k]) / 15 for k in 1:2]                  # R₂(h), R₂(h/2)
+            @test abs(ref - ref2) < _LS_FD_RTOL * abs(ref)           # the reference has converged
+            @test abs(d[j] - ref) < _LS_FD_RTOL * abs(ref)
         end
     end
 end
