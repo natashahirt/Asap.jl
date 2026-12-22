@@ -3,7 +3,7 @@
 # ============================================================================
 
 """
-    Shell(corners, section; edge_support_type, n=4, target_edge_length=nothing, id=:shell, ...)
+    Shell(corners, section; edge_support_type, n = nothing, target_edge_length = nothing, id = :shell, ...)
     Shell(corners, n, section; edge_support_type, ...)
 
 Create triangular shell elements from any polygon with support conditions.
@@ -13,14 +13,16 @@ Create triangular shell elements from any polygon with support conditions.
   Every triangle is counter-clockwise seen from +Z (shell normal +Z); the mesher throws,
   naming the triangle, if one is not (register C-6).
 - `section`: `ShellSection` defining thickness and material properties
-- `n`: Subdivision level (default: 4). Higher = finer mesh. Ignored when `target_edge_length` is set.
+- `n`: Subdivision level. Higher = finer mesh. In the keyword form, `n` and
+  `target_edge_length` are exclusive: give one (both throw an `ArgumentError`); with
+  neither the mesh is sized by `target_edge_length = 0.25`. In the positional form `n` is
+  used only when `target_edge_length` is `nothing` (its default there).
 
 # Keyword Arguments — mesh sizing
-- `target_edge_length`: Target element size in m (default: `0.25`). Overrides `n` when provided.
-  For rectangular panels with no features and no refinement, uses the structured mesh
-  (45°); otherwise Ruppert refinement with a 30° minimum angle, uniform at this size or
-  graded to `refinement_edge_length` (area D Q3).
-  Set to `nothing` to fall back to legacy `n`-based meshing.
+- `target_edge_length`: Target element size in m. Keyword form: `0.25` when neither it
+  nor `n` is given; giving both throws. For rectangular panels with no features and no
+  refinement, uses the structured mesh (45°); otherwise Ruppert refinement with a 30°
+  minimum angle, uniform at this size or graded to `refinement_edge_length` (area D Q3).
 - `mesh_density_warn_shortest_side_m`: Optional. When set (meters), mesh-density warnings use this as the
   reference shortest side instead of the polygon bounding-box `min(Lx, Ly)`. Use for one shell covering
   many structural cells so warnings reflect per-cell `n`, not divisions across the full outline.
@@ -355,11 +357,12 @@ function Shell(
     end
 end
 
-# Keyword-n version (default target_edge_length = 0.25 m)
+# Keyword form: `n` or `target_edge_length`, not both (0067 critic, 22 Dec 2026: `n` was
+# ignored under a 0.25 m default); neither gives target_edge_length = 0.25 m.
 function Shell(
     corners::Union{NTuple{N, Node}, Vector{Node}},
     section::ShellSection;
-    n::Int = 4,
+    n::Union{Int, Nothing} = nothing,
     id::Symbol = :shell,
     interior_nodes::Vector{Node} = Node[],
     interior_patches::Vector{ShellPatch} = ShellPatch[],
@@ -368,7 +371,7 @@ function Shell(
     holes::Vector = [],
     edge_support_type::Union{Symbol, Vector{Bool}, Nothing} = nothing,
     interior_support_type::Union{Symbol, Vector{Bool}} = :free,
-    target_edge_length::Union{Real, Nothing} = 0.25,
+    target_edge_length::Union{Real, Nothing} = nothing,
     refinement_edge_length::Union{Real, Nothing} = nothing,
     refinement_radius::Union{Real, Nothing} = nothing,
     refinement_targets::Union{Symbol, AbstractVector} = :auto,
@@ -377,6 +380,14 @@ function Shell(
     material_axis = nothing,
     reference_normal = (0.0, 0.0, 1.0),
 ) where N
+    (n === nothing || target_edge_length === nothing) || throw(ArgumentError(
+        "Shell: n = $n and target_edge_length = $target_edge_length are both given; pass one " *
+        "(n: subdivision level; target_edge_length: element size in m). With neither the mesh " *
+        "is sized at target_edge_length = 0.25 m."))
+    if n === nothing
+        n = 4                                              # unused: the size governs
+        target_edge_length === nothing && (target_edge_length = 0.25)
+    end
     return Shell(corners, n, section; 
         id=id, 
         interior_nodes=interior_nodes,

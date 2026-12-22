@@ -53,7 +53,7 @@ _flat_tri(nodes) = Asap.ShellTri3(nodes, ShellSection(; t = 0.2, E = 30e9, ν = 
         pts = [(0.0, 0.0), (4.0, 0.0), (8.0, 0.0), (8.0, 4.0), (0.0, 4.0)]
         corners = Tuple(Asap.Node([pt[1] * u"m", pt[2] * u"m", 0.0u"m"], :free) for pt in pts)
         shells = Asap.Shell(corners, section; target_edge_length = 1.0,
-                            edge_support_type = :free, n = 2)
+                            edge_support_type = :free)   # n = 2 was ignored (0067); now exclusive
         @test !isempty(shells)
         @test all(el -> el.area > 1e-8, shells)
         @test all(el -> length(unique(objectid, el.nodes)) == 3, shells)
