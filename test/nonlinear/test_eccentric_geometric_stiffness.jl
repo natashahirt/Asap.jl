@@ -82,7 +82,6 @@ _ek_rel(a, b) = norm(a - b) / norm(b)
         mB, nB = _ek_explicit(_ek_offset(mA))
         rA = solve_pdelta!(mA; max_iter = 50, tol = 1e-13)
         rB = solve_pdelta!(mB; max_iter = 50, tol = 1e-13)
-        @test rA.converged && rB.converged
         @test rA.iterations == rB.iterations
         uA = vcat((mA.u[nd.globalID] for nd in nA)...)
         uB = _ek_to_node_line(mB.u, nB, _ek_offset(mA))

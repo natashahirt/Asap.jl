@@ -122,6 +122,10 @@ the reordered operation named in the commit.
   exact first root's own solve (`_exact_first_root`), equal to `solve_buckling!`'s λ₁ to
   ~4e-14 but not bitwise that record's leading entry, so the binding check (92ba867) cannot
   hold; it is compared at the run's rtol like any deterministic leaf.
+- `solve_pdelta!` non-convergence throws (22 Dec 2026, 0067 critic): `PDeltaResult` loses
+  `converged`, and `snapshot.jl` records `pdelta_result` as `iterations` and `amplification`
+  on both trees (`_pdelta_rec`), so the always-true `converged` leaf goes from `portal` and
+  `mixed` (740 → 739, 585 → 584; 4977 → 4975 leaves, `MIN_LEAVES` 4965 → 4963, margin 12 kept).
 - 0061 piece 5 (21 Dec 2026): modal analysis and buckling read the model's links, so the
   `rigidlink` block gains a linked modal and a linked buckling case (`rigidlink/modal_links`,
   `rigidlink/buckling_links`; `rec_modal!`/`rec_buckling!` record the reduced pencil

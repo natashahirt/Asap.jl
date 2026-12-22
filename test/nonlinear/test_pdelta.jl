@@ -87,7 +87,6 @@ using LinearAlgebra: norm
         result = solve_pdelta!(model; max_iter=10, tol=1e-4, verbose=false)
         u_pdelta = maximum(abs.(model.u))
         
-        @test result.converged
         @test result.iterations <= 10
         @test result.amplification > 1.0  # P-delta should amplify
         @test result.amplification < 2.0  # But not by too much for stable frame
@@ -139,11 +138,9 @@ using LinearAlgebra: norm
         result = solve_pdelta!(model; max_iter=10, tol=1e-3)
         
         # Should converge with amplification > 1 (P-delta effect)
-        @test result.converged
         @test result.amplification >= 1.0
         
         println("Column P-delta:")
-        println("  Converged: $(result.converged)")
         println("  Amplification: $(round(result.amplification, digits=3))")
     end
     
@@ -183,7 +180,6 @@ using LinearAlgebra: norm
             m = M(n, [Element(n[1], n[2], sec), Element(n[2], n[3], sec)],
                   [NodeForce(n[3], [V, 0.0, -P])])
             res = solve_pdelta!(m; max_iter = 50, tol = 1e-12)
-            @test res.converged
             dx = m.u[n[3].globalID[1]]
             @test dx > 0
             r = m.reactions[n[1].globalID]
@@ -218,7 +214,6 @@ using LinearAlgebra: norm
                                   LineLoad(els[3], [0.0, 0.0, -10e3])]                       # N, N/m
         m = Model(n, els, loads)
         res = solve_pdelta!(m; max_iter = 50, tol = 1e-13)
-        @test res.converged
         @test res.iterations >= 3                        # K_G changes between iterations
         free = m.freeDOFs
         fixed = setdiff(1:m.nDOFs, free)
@@ -238,7 +233,7 @@ using LinearAlgebra: norm
         nc = [Node([0.0, 0.0, L * i / 4], i == 0 ? :fixed : :free) for i in 0:4]
         mc = Model(nc, Element[Element(nc[i], nc[i + 1], sec) for i in 1:4],
                    Asap.AbstractLoad[NodeForce(nc[5], [H, 0.0, -P])])
-        @test solve_pdelta!(mc; max_iter = 50, tol = 1e-13).converged
+        solve_pdelta!(mc; max_iter = 50, tol = 1e-13)
         Δtop = mc.u[nc[5].globalID[1]]
         @test Δtop > 0
         @test isapprox(-mc.reactions[nc[1].globalID[5]], H * L + P * Δtop; rtol = 1e-12)
@@ -282,7 +277,6 @@ using LinearAlgebra: norm
         # amplifier: the exact value is 1.4 % below it.
         α = 0.95
         r = solve_pdelta!(cantilever(α * Pcr); max_iter = 30, tol = 1e-12)
-        @test r.converged
         u = (π / 2) * sqrt(α)
         @test isapprox(r.amplification, 3 * (tan(u) - u) / u^3; rtol = 1e-3)
         @test isapprox(r.amplification, 1 / (1 - α); rtol = 2e-2)
@@ -306,7 +300,7 @@ using LinearAlgebra: norm
         @test factor_stiffness(pm; geometric_stiffness = assemble_geometric_stiffness(pm)) isa Asap.StiffnessFactor
         @test occursin("at or beyond the first elastic buckling load",
                        errmsg(() -> solve_pdelta!(portal(0.98λ, 0.098λ); max_iter = 50, tol = 1e-10)))
-        @test solve_pdelta!(portal(0.98λ, 0.0098λ); max_iter = 50, tol = 1e-10).converged
+        solve_pdelta!(portal(0.98λ, 0.0098λ); max_iter = 50, tol = 1e-10)
     end
 
     # A-82 (user decision 12 Dec 2026): just below P_cr the Cholesky-only factor solves and
@@ -330,7 +324,6 @@ using LinearAlgebra: norm
         end
         for α in (0.5, 0.9, 0.99)
             r = solve_pdelta!(bar(α * Pcr); max_iter = 20, tol = 1e-12)
-            @test r.converged
             # the amplifier follows from Eq. 7's K_G by the hand calculation above (judgment)
             @test reference_check(; source = "wilson-habibullah-1987-pdelta", reference = "Eq. 7, PDF p. 6",
                                   label = "pin-ended bar on a spring, P = $α P_cr: amplification 1/(1 − P/P_cr)",
@@ -350,5 +343,46 @@ using LinearAlgebra: norm
         m = bar(1.01Pcr); process!(m); solve!(m)
         Kg = assemble_geometric_stiffness(m)
         @test_throws AsapAnalysisError factor_stiffness(m; geometric_stiffness = Kg)
+    end
+    # Non-convergence stops (0067 critic, 22 Dec 2026): `solve_pdelta!` throws
+    # AsapAnalysisError(:nonconvergence) naming the reason, the iteration and the last
+    # relative change, and puts the model back in its first-order state (it used to warn, or
+    # say nothing, and return `converged = false` with the unconverged iterate written).
+    @testset "non-convergence throws and restores the first-order state" begin
+        L, kx, ky, H = 3.0, 1.0e5, 2.0e5, 1.0e3                       # the A-82 bar above
+        function bar2(P)
+            n1 = Node([0.0, 0.0, 0.0], :fixed; id = :base)
+            n2 = Node([0.0, 0.0, L], [true, true, true, false, false, false]; id = :top)
+            el = Element(n1, n2, Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-5, Iy = 1e-5, J = 1e-6, ρ = 7850.0); release = :freefree)
+            m = Model([n1, n2], Element[el], Asap.AbstractLoad[NodeForce(n2, [H, 0.0, -P])])
+            add_springs!(m, [Spring(n2; kx = kx, ky = ky)])
+            return m
+        end
+        catch_err(f) = try; f(); nothing; catch err; err; end
+        function first_order_state_kept(m, P)
+            ref = bar2(P); solve!(ref)
+            @test m.u == ref.u                                   # bitwise the linear solve
+            @test m.reactions == ref.reactions
+            @test m._reactions_from === :linear
+            @test [e.forces for e in m.frame_elements] == [e.forces for e in ref.frame_elements]
+        end
+        # diverged: P = 0.995 P_cr amplifies the sway 200× (> the 100× divergence bound)
+        m = bar2(0.995 * kx * L)
+        e = catch_err(() -> solve_pdelta!(m; max_iter = 20, tol = 1e-12))
+        @test e isa AsapAnalysisError && e.kind === :nonconvergence
+        @test e.data.reason === :diverged && e.data.iterations == 1 && e.data.max_iter == 20
+        @test occursin("diverged", sprint(showerror, e)) && occursin("iteration 1", sprint(showerror, e))
+        first_order_state_kept(m, 0.995 * kx * L)
+        # max_iter: a converging case stopped after one iteration at a tight tol
+        m = bar2(0.5 * kx * L)
+        e = catch_err(() -> solve_pdelta!(m; max_iter = 1, tol = 1e-12))
+        @test e isa AsapAnalysisError && e.kind === :nonconvergence
+        @test e.data.reason === :max_iter && e.data.iterations == 1 && e.data.rel_change > 1e-12
+        @test occursin("max_iter = 1", sprint(showerror, e))
+        first_order_state_kept(m, 0.5 * kx * L)
+        # the same case converges with room, and returns iterations and amplification only
+        r = solve_pdelta!(bar2(0.5 * kx * L); max_iter = 20, tol = 1e-12)
+        @test fieldnames(PDeltaResult) == (:iterations, :amplification)
+        @test r.iterations >= 2 && isapprox(r.amplification, 2.0; rtol = 1e-9)
     end
 end

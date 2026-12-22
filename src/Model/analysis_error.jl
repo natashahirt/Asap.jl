@@ -7,7 +7,7 @@
 # MenegrothAnalysis maps to a `CoreError` kind.
 
 """The kinds of [`AsapAnalysisError`](@ref)."""
-const ANALYSIS_ERROR_KINDS = (:mechanism, :indefinite, :equilibrium)
+const ANALYSIS_ERROR_KINDS = (:mechanism, :indefinite, :equilibrium, :nonconvergence)
 
 """
     AsapAnalysisError(kind, message, data)
@@ -25,6 +25,11 @@ An analysis failure (Register A-13). `kind` is one of [`ANALYSIS_ERROR_KINDS`](@
 - `:equilibrium`: [`check_equilibrium`](@ref) found reactions and loads out of balance.
   `data` is `(balance, model_type, about, force_residual, moment_residual, force_scale,
   moment_scale, rtol)` (`balance` `:global`; m, N, N·m).
+- `:nonconvergence`: an iterative analysis stopped without converging ([`solve_pdelta!`](@ref):
+  the iterate diverged, or `max_iter` iterations passed without the relative change falling
+  below `tol`). `data` is `(reason, iterations, rel_change, max_iter, tol)`, `reason`
+  `:diverged` or `:max_iter`, `rel_change` the last ‖Δu‖/‖u‖. The model is left in the
+  first-order state the call started from (`_reactions_from = :linear`).
 
 `message` is the full explanation shown by `showerror`.
 """
