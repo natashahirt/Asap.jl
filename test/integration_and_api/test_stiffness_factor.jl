@@ -8,14 +8,14 @@ using SparseArrays
 # factor's own checks, refactor! and the model-path writer `solve!`). Plain SI
 # throughout: m, N, Pa.
 
-const _SF_SEC = Section(; A = 1.0e-2, E = 200e9, G = 77e9, Iz = 1.0e-4, Iy = 5.0e-5, J = 2.0e-5, ρ = 7850.0)
+const _STF_SEC = Section(; A = 1.0e-2, E = 200e9, G = 77e9, Iz = 1.0e-4, Iy = 5.0e-5, J = 2.0e-5, ρ = 7850.0)
 
 """Two-element cantilever along x, tip load −1 kN in z; processed."""
 function _sf_cantilever()
     n1 = Node([0.0, 0.0, 0.0], :fixed)
     n2 = Node([3.0, 0.0, 0.0], :free)
     n3 = Node([6.0, 0.0, 0.0], :free)
-    m = Model([n1, n2, n3], [Element(n1, n2, _SF_SEC), Element(n2, n3, _SF_SEC)],
+    m = Model([n1, n2, n3], [Element(n1, n2, _STF_SEC), Element(n2, n3, _STF_SEC)],
                    AbstractLoad[NodeForce(n3, [0.0, 0.0, -1000.0])])
     process!(m)
     return m
@@ -27,7 +27,7 @@ function _sf_linked()
     n1 = Node([0.0, 0.0, 0.0], :fixed)
     n2 = Node([0.0, 0.0, 3.0], :free)
     n3 = Node([0.5, 0.0, 3.0], :free)
-    m = Model([n1, n2, n3], [Element(n1, n2, _SF_SEC)],
+    m = Model([n1, n2, n3], [Element(n1, n2, _STF_SEC)],
                    AbstractLoad[NodeForce(n3, [1000.0, 0.0, -1000.0])])
     push!(m.links, RigidLink(n2, n3))
     process!(m)
@@ -71,7 +71,7 @@ _sf_rhs(m) = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
     @testset "an unprocessed model is refused" begin
         n1 = Node([0.0, 0.0, 0.0], :fixed)
         n2 = Node([3.0, 0.0, 0.0], :free)
-        m = Model([n1, n2], [Element(n1, n2, _SF_SEC)],
+        m = Model([n1, n2], [Element(n1, n2, _STF_SEC)],
                        AbstractLoad[NodeForce(n2, [0.0, 0.0, -1.0])])
         @test_throws ArgumentError factor_stiffness(m)
     end
@@ -346,7 +346,7 @@ _sf_rhs(m) = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
             n3 = Node([0.5, 0.0, 3.0], :free)
             n4 = Node([1.0, 0.0, 0.0], :fixed); n5 = Node([1.0, 0.0, 3.0], :free)
             mc = Model([n1, n2, n3, n4, n5],
-                           [Element(n1, n2, _SF_SEC), Element(n4, n5, _SF_SEC)],
+                           [Element(n1, n2, _STF_SEC), Element(n4, n5, _STF_SEC)],
                            AbstractLoad[NodeForce(n3, [1000.0, 0.0, -1000.0])])
             push!(mc.links, RigidLink(mc.nodes[master], n3))
             process!(mc)
@@ -388,7 +388,7 @@ _sf_rhs(m) = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
         o1 = Node([5.0, 0.0, 0.0], :fixed)
         o2 = Node([5.0, 0.0, 3.0], :free)
         o3 = Node([5.0, 0.0, 6.0], :free)
-        other = Model([o1, o2, o3], [Element(o1, o2, _SF_SEC), Element(o2, o3, _SF_SEC)],
+        other = Model([o1, o2, o3], [Element(o1, o2, _STF_SEC), Element(o2, o3, _STF_SEC)],
                            AbstractLoad[NodeForce(o3, [1.0, 0.0, 0.0])])
         process!(other)
         @test !any(n -> n === o2, m.nodes) && o2.globalID == m.nodes[2].globalID

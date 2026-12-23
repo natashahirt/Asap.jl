@@ -30,7 +30,7 @@ using Asap
 using LinearAlgebra
 using SparseArrays: sparse
 
-include(joinpath(@__DIR__, "cubic_kg_oracle.jl"))
+@isdefined(cubic_local_Kg) || include(joinpath(@__DIR__, "cubic_kg_oracle.jl"))
 
 _pe_release(::Asap.Element{R}) where {R} = R
 

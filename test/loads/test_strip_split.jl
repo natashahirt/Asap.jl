@@ -55,7 +55,7 @@ function _ss_area_moments(xy)
 end
 
 """True when `f()` throws an `ArgumentError` whose message contains `pat`."""
-_ss_throws(f, pat) = try
+_sps_throws(f, pat) = try
     f()
     false
 catch e
@@ -115,38 +115,38 @@ const _SS_AXES = [(1.0, 0.0), (0.0, 1.0), (1.0, 0.6), (-0.3, 1.0)]
         _, beams = _ss_cell(rect)
         cont = fill(:continuous, 4)
         ss(xy, bs, ax, ty, pr) = () -> strip_split(xy, bs, ax, ty, pr)
-        @test _ss_throws(ss(rect, beams, [(1.0, 0.0)], [:continuous, :free, :continuous, :continuous], p),
+        @test _sps_throws(ss(rect, beams, [(1.0, 0.0)], [:continuous, :free, :continuous, :continuous], p),
                          "edge 2 is :free but has beam :e2")
-        @test _ss_throws(ss(rect, beams, [(1.0, 0.0)], [:continuous, :fixed, :continuous, :continuous], p),
+        @test _sps_throws(ss(rect, beams, [(1.0, 0.0)], [:continuous, :fixed, :continuous, :continuous], p),
                          "edge 2 has edge type :fixed")
-        @test _ss_throws(ss(rect, beams[1:3], [(1.0, 0.0)], cont, p), "4 edges but 3 beams")
-        @test _ss_throws(ss(rect, beams, [(1.0, 0.0)], cont[1:3], p), "3 edge types")
-        @test _ss_throws(ss(rect[1:2], beams[1:2], [(1.0, 0.0)], cont[1:2], p), "has 2 vertices")
-        @test _ss_throws(ss(rect, beams, [(0.0, 0.0)], cont, p), "not a finite nonzero direction")
-        @test _ss_throws(ss(rect, beams, [(NaN, 1.0)], cont, p), "not a finite nonzero direction")
-        @test _ss_throws(ss(rect, beams, [(1.0, 0.0)], cont, Inf), "pressure Inf Pa is not finite")
+        @test _sps_throws(ss(rect, beams[1:3], [(1.0, 0.0)], cont, p), "4 edges but 3 beams")
+        @test _sps_throws(ss(rect, beams, [(1.0, 0.0)], cont[1:3], p), "3 edge types")
+        @test _sps_throws(ss(rect[1:2], beams[1:2], [(1.0, 0.0)], cont[1:2], p), "has 2 vertices")
+        @test _sps_throws(ss(rect, beams, [(0.0, 0.0)], cont, p), "not a finite nonzero direction")
+        @test _sps_throws(ss(rect, beams, [(NaN, 1.0)], cont, p), "not a finite nonzero direction")
+        @test _sps_throws(ss(rect, beams, [(1.0, 0.0)], cont, Inf), "pressure Inf Pa is not finite")
         # degenerate outlines
         bow = [(0.0, 0.0), (6.0, 8.0), (6.0, 0.0), (0.0, 4.0)]
-        @test _ss_throws(ss(bow, _ss_cell(bow)[2], [(1.0, 0.0)], cont, p), "self-intersecting")
+        @test _sps_throws(ss(bow, _ss_cell(bow)[2], [(1.0, 0.0)], cont, p), "self-intersecting")
         flat = [(0.0, 0.0), (3.0, 0.0), (6.0, 0.0), (2.0, 0.0)]
-        @test _ss_throws(ss(flat, _ss_cell(flat)[2], [(1.0, 0.0)], cont, p), "zero area")
+        @test _sps_throws(ss(flat, _ss_cell(flat)[2], [(1.0, 0.0)], cont, p), "zero area")
         rep = [(0.0, 0.0), (6.0, 0.0), (6.0, 0.0), (6.0, 8.0), (0.0, 8.0)]
-        @test _ss_throws(ss(rep, _ss_cell(rep)[2], [(1.0, 0.0)], fill(:continuous, 5), p),
+        @test _sps_throws(ss(rep, _ss_cell(rep)[2], [(1.0, 0.0)], fill(:continuous, 5), p),
                          "edge 2 ((6.0, 0.0) → (6.0, 0.0)) is no longer than the tolerance")
-        @test _ss_throws(ss([(0.0, 0.0), (Inf, 0.0), (6.0, 8.0)], beams[1:3], [(1.0, 0.0)], cont[1:3], p),
+        @test _sps_throws(ss([(0.0, 0.0), (Inf, 0.0), (6.0, 8.0)], beams[1:3], [(1.0, 0.0)], cont[1:3], p),
                          "non-finite")
         # beams off their edges
-        @test _ss_throws(ss(rect, beams[[2, 1, 3, 4]], [(1.0, 0.0)], cont, p),
+        @test _sps_throws(ss(rect, beams[[2, 1, 3, 4]], [(1.0, 0.0)], cont, p),
                          "beam :e2 (elementID 0) runs (6.0, 0.0) → (6.0, 8.0), which is not edge 1")
         moved = [(0.0, 0.0), (6.0, 0.0), (6.0, 8.0), (0.001, 8.0)]
-        @test _ss_throws(ss(moved, beams, [(1.0, 0.0)], cont, p), "beam :e3")
+        @test _sps_throws(ss(moved, beams, [(1.0, 0.0)], cont, p), "beam :e3")
         short = [Element(beams[1].nodeStart, Node(ustrip.(u"m", [3.0, 0.0, 3.0] .* u"m"), :free), _SS_SEC; id = :half);
                  beams[2:4]]
-        @test _ss_throws(ss(rect, short, [(1.0, 0.0)], cont, p), "beam :half")
+        @test _sps_throws(ss(rect, short, [(1.0, 0.0)], cont, p), "beam :half")
         # not horizontal
         tilted = copy(beams)
         tilted[3] = Element(beams[3].nodeStart, Node(ustrip.(u"m", [0.0, 8.0, 3.1] .* u"m"), :free), _SS_SEC; id = :up)
-        @test _ss_throws(ss(rect, tilted, [(1.0, 0.0)], cont, p), "the cell is not horizontal: beam :up")
+        @test _sps_throws(ss(rect, tilted, [(1.0, 0.0)], cont, p), "the cell is not horizontal: beam :up")
     end
 end
 
@@ -436,13 +436,13 @@ const _SS_X, _SS_Y = [(1.0, 0.0), (0.0, 1.0)], [(0.0, 1.0), (1.0, 0.0)]
         _, beams = _ss_cell(rect)
         cont = fill(:continuous, 4)
         ss(ax, ty) = () -> strip_split(rect, beams, ax, ty, p)
-        @test _ss_throws(ss([(1.0, 0.0), (0.1, 1.0)], cont), "are not perpendicular")
-        @test _ss_throws(ss([(1.0, 0.0), (1e-9, 1.0)], cont), "are not perpendicular")
-        @test _ss_throws(ss([(1.0, 0.0), (1.0, 0.0)], cont), "are not perpendicular")
-        @test _ss_throws(ss(NTuple{2, Float64}[], cont), "0 axes given")
-        @test _ss_throws(ss([(1.0, 0.0), (0.0, 1.0), (1.0, 1.0)], cont), "3 axes given")
-        @test _ss_throws(ss([(1.0, 0.0), (0.0, NaN)], cont), "not a finite nonzero direction")
-        @test _ss_throws(ss([(1.0, 0.0), (0.0, 1.0)], [:continuous, :free, :continuous, :continuous]),
+        @test _sps_throws(ss([(1.0, 0.0), (0.1, 1.0)], cont), "are not perpendicular")
+        @test _sps_throws(ss([(1.0, 0.0), (1e-9, 1.0)], cont), "are not perpendicular")
+        @test _sps_throws(ss([(1.0, 0.0), (1.0, 0.0)], cont), "are not perpendicular")
+        @test _sps_throws(ss(NTuple{2, Float64}[], cont), "0 axes given")
+        @test _sps_throws(ss([(1.0, 0.0), (0.0, 1.0), (1.0, 1.0)], cont), "3 axes given")
+        @test _sps_throws(ss([(1.0, 0.0), (0.0, NaN)], cont), "not a finite nonzero direction")
+        @test _sps_throws(ss([(1.0, 0.0), (0.0, 1.0)], [:continuous, :free, :continuous, :continuous]),
                          "edge 2 is :free but has beam :e2")
     end
 end
@@ -532,9 +532,9 @@ end
             @test length(loads) == 2
             @test all(l -> l.positions == [0.0, 1.0] && l.widths == [4.0, 4.0], loads)
         end
-        @test _ss_throws(() -> strip_split(rect, beams, [(1.0, 0.0)], types, p),
+        @test _sps_throws(() -> strip_split(rect, beams, [(1.0, 0.0)], types, p),
                          "(its middle line from (0.0, 4.0) to (6.0, 4.0) m) runs between two edges that are not supports")
-        @test _ss_throws(() -> strip_split(rect, beams, [(1.0, 0.0)], types, p),
+        @test _sps_throws(() -> strip_split(rect, beams, [(1.0, 0.0)], types, p),
                          "cell outline (counterclockwise): [(0.0, 0.0), (6.0, 0.0), (6.0, 8.0), (0.0, 8.0)]")
     end
 
@@ -611,23 +611,23 @@ end
         beams = _ss_free_cell(rect, types)
         _, full = _ss_cell(rect)
         ss(bs, ty; holes = Vector{NTuple{2, Float64}}[]) = () -> strip_split(rect, bs, _SS_X, ty, p; holes = holes)
-        @test _ss_throws(ss(full, types), "edge 4 is :free but has beam :e4 (elementID 0)")
-        @test _ss_throws(ss(beams, fill(:continuous, 4)), "edge 4 is :continuous but has no beam (nothing)")
-        @test _ss_throws(ss(fill(nothing, 4), fill(:free, 4)), "every edge is :free; the cell has no beam")
+        @test _sps_throws(ss(full, types), "edge 4 is :free but has beam :e4 (elementID 0)")
+        @test _sps_throws(ss(beams, fill(:continuous, 4)), "edge 4 is :continuous but has no beam (nothing)")
+        @test _sps_throws(ss(fill(nothing, 4), fill(:free, 4)), "every edge is :free; the cell has no beam")
         sq(x0, y0, a) = [(x0, y0), (x0 + a, y0), (x0 + a, y0 + a), (x0, y0 + a)]
-        @test _ss_throws(ss(beams, types; holes = [sq(7.0, 1.0, 1.0)]), "hole 1 is not inside the cell outline")
-        @test _ss_throws(ss(beams, types; holes = [sq(5.5, 1.0, 1.0)]), "hole 1 crosses or comes within")
-        @test _ss_throws(ss(beams, types; holes = [sq(6.0, 1.0, 1.0)]), "hole 1 crosses or comes within")   # touches
-        @test _ss_throws(ss(beams, types; holes = [sq(5.0, 1.0, 1.0 - 1e-7)]), "hole 1 crosses or comes within")
-        @test _ss_throws(ss(beams, types; holes = [sq(1.0, 1.0, 1.0), sq(1.5, 1.5, 1.0)]),
+        @test _sps_throws(ss(beams, types; holes = [sq(7.0, 1.0, 1.0)]), "hole 1 is not inside the cell outline")
+        @test _sps_throws(ss(beams, types; holes = [sq(5.5, 1.0, 1.0)]), "hole 1 crosses or comes within")
+        @test _sps_throws(ss(beams, types; holes = [sq(6.0, 1.0, 1.0)]), "hole 1 crosses or comes within")   # touches
+        @test _sps_throws(ss(beams, types; holes = [sq(5.0, 1.0, 1.0 - 1e-7)]), "hole 1 crosses or comes within")
+        @test _sps_throws(ss(beams, types; holes = [sq(1.0, 1.0, 1.0), sq(1.5, 1.5, 1.0)]),
                          "holes 1 and 2 cross or come within")
-        @test _ss_throws(ss(beams, types; holes = [sq(1.0, 1.0, 3.0), sq(2.0, 2.0, 1.0)]),
+        @test _sps_throws(ss(beams, types; holes = [sq(1.0, 1.0, 3.0), sq(2.0, 2.0, 1.0)]),
                          "holes 1 and 2 overlap (one lies inside the other)")
-        @test _ss_throws(ss(beams, types; holes = [sq(2.0, 2.0, 1.0), sq(1.0, 1.0, 3.0)]),
+        @test _sps_throws(ss(beams, types; holes = [sq(2.0, 2.0, 1.0), sq(1.0, 1.0, 3.0)]),
                          "holes 1 and 2 overlap (one lies inside the other)")
-        @test _ss_throws(ss(beams, types; holes = [[(1.0, 1.0), (2.0, 2.0), (2.0, 1.0), (1.0, 1.5)]]),
+        @test _sps_throws(ss(beams, types; holes = [[(1.0, 1.0), (2.0, 2.0), (2.0, 1.0), (1.0, 1.5)]]),
                          "strip_split: hole 1 is self-intersecting")
-        @test _ss_throws(ss(beams, types; holes = [[(1.0, 1.0), (2.0, 1.0), (2.0, 1.0), (1.0, 2.0)]]),
+        @test _sps_throws(ss(beams, types; holes = [[(1.0, 1.0), (2.0, 1.0), (2.0, 1.0), (1.0, 2.0)]]),
                          "edge 2 of hole 1 is no longer than the tolerance")
         # A hole 1e-5 m from the outline is more than the tolerance (1e-5 m) away: taken.
         @test length(strip_split(rect, beams, _SS_X, types, p; holes = [sq(5.0, 1.0, 1.0 - 2e-5)]).loads) == 3
@@ -647,7 +647,7 @@ end
                 g(q) = (cosd(θ) * q[1] - sind(θ) * q[2] + tx, sind(θ) * q[1] + cosd(θ) * q[2] + ty)
                 holes = [g.(sq(3.0, 3.0, 2.0)), g.(sq(5.0 + d, 3.0, 2.0))]
                 xy = g.(bay)
-                refused += _ss_throws(() -> strip_split(xy, _ss_cell(xy)[2], [g((1.0, 0.0)) .- (tx, ty)],
+                refused += _sps_throws(() -> strip_split(xy, _ss_cell(xy)[2], [g((1.0, 0.0)) .- (tx, ty)],
                                                         fill(:discontinuous, 4), p; holes = holes),
                                       "holes 1 and 2 cross")
             end
@@ -994,9 +994,9 @@ const _SS_OVERHANG = [
         types = [:discontinuous, :discontinuous, :discontinuous, :free]
         ns, full = _ss_cell(rect)
         beams = Union{Nothing, Asap.FrameElement}[full[1], Element(ns[2], ns[3], _SS_SEC; id = :ff, release = :freefree), full[3], nothing]
-        @test _ss_throws(() -> strip_split(rect, beams, [(1.0, 0.0)], types, p),
+        @test _sps_throws(() -> strip_split(rect, beams, [(1.0, 0.0)], types, p),
                          "beam :ff (elementID 0) on edge 2 of the cell")
-        @test _ss_throws(() -> strip_split(rect, beams, [(1.0, 0.0)], types, p), "is :freefree")
+        @test _sps_throws(() -> strip_split(rect, beams, [(1.0, 0.0)], types, p), "is :freefree")
         # On a :continuous root it gets no moment: allowed.
         @test length(strip_split(rect, beams, [(1.0, 0.0)], [:discontinuous, :continuous, :discontinuous, :free], p).loads) == 3
     end
@@ -1008,18 +1008,18 @@ const _SS_OVERHANG = [
         xy = [(-1.5, 0.0), (0.0, 0.0), (6.0, 0.0), (7.5, 0.0), (7.5, 2.0), (-1.5, 2.0)]
         types = [:free, :discontinuous, :free, :free, :free, :free]
         beams = _ss_free_cell(xy, types)
-        @test _ss_throws(() -> strip_split(xy, beams, [(0.0, 1.0)], types, p), "runs between two edges that are not supports")
+        @test _sps_throws(() -> strip_split(xy, beams, [(0.0, 1.0)], types, p), "runs between two edges that are not supports")
         # The curved overhang along a tilted axis: strips near the beam's left end run
         # from the arc back to the arc.
         arc = [(0.0, 0.0); _SS_ARC[1:12]]
         arc_types = [:discontinuous; fill(:free, 12)]
-        @test _ss_throws(() -> strip_split(arc, _ss_free_cell(arc, arc_types), [(cosd(20), sind(20))], arc_types, p),
+        @test _sps_throws(() -> strip_split(arc, _ss_free_cell(arc, arc_types), [(cosd(20), sind(20))], arc_types, p),
                          "runs between two edges that are not supports")
         # A hole in an overhang: the slab between the hole and the free edge has no support.
         sk = [(0.0, 0.0), (8.0, 0.0), (9.5, 3.0), (1.5, 3.0)]
         sk_types = [:discontinuous, :free, :free, :free]
         hole = [(3.0, 0.4), (4.5, 0.4), (4.5, 1.2), (3.0, 1.2)]
-        @test _ss_throws(() -> strip_split(sk, _ss_free_cell(sk, sk_types), [(0.0, 1.0)], sk_types, p; holes = [hole]),
+        @test _sps_throws(() -> strip_split(sk, _ss_free_cell(sk, sk_types), [(0.0, 1.0)], sk_types, p; holes = [hole]),
                          "runs between two edges that are not supports")
     end
 
@@ -1347,7 +1347,7 @@ const _SS_ZONES = [
         end
         # One axis: the arm along the other axis is a strip free at both ends: still refused.
         for ax in ([(1.0, 0.0)], [(0.0, 1.0)])
-            @test _ss_throws(() -> strip_split(_SS_RING, beams, ax, _SS_CORNER_TYPES, p),
+            @test _sps_throws(() -> strip_split(_SS_RING, beams, ax, _SS_CORNER_TYPES, p),
                              "runs between two edges that are not supports")
         end
         # U ring around the two top corners of a 6 × 4 building, 1 m deep: zones [6, 7] ×

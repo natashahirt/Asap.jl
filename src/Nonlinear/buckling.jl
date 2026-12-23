@@ -274,7 +274,7 @@ const _BUCKLING_TAU = 1e-12
 """
 The reference state of the exact buckling solve (0062 §4.1): the model after its
 first-order state, each frame element's axial force `N0` (the most compressive end,
-[`_element_axial_force`](@ref)), the free DOFs, `S` and the shells' K_G on the free DOFs (`Kgs`, linear in λ), and
+[`_element_axial_force`](@ref)), the free DOFs, the shells' K_G on the free DOFs (`Kgs`, linear in λ), and
 `λmax = min S_e/|N⁰_e|` over the compressed shear-flexible planes (Inf without one; no
 count exists at or past it, §4.2 item 3). With rigid links (proposal 0061 §3.1) K(λ) is
 reduced to `T_fᵀ K(λ) T_f`, `T_f = G[free, dofs]` (`T`; `nothing` without links), on the
@@ -289,7 +289,6 @@ struct _BucklingProblem{M<:Model}
     dofs::Vector{Int}
     G::Union{Nothing, SparseMatrixCSC{Float64, Int}}
     T::Union{Nothing, SparseMatrixCSC{Float64, Int}}
-    S::SparseMatrixCSC{Float64, Int}
     Kgs::SparseMatrixCSC{Float64, Int}
     λmax::Float64
     # K(λ)'s fixed sparsity pattern on the free DOFs (S ∪ the frame blocks ∪ K_G,shell), the
@@ -323,7 +322,7 @@ function _BucklingProblem(model::Model)
     # J(0) = 0: K(0) = S positive definite, else localised
     _factor_spd(Symmetric(T === nothing ? S : _link_reduce(T, S)), model, red.dofs, false)
     colptr, rowval, Snz, Kgnz, slot = _buckling_pattern(model, free, S, Kgs)
-    return _BucklingProblem(model, N0, free, red.dofs, red.G, T, S, Kgs, λmax, colptr, rowval, Snz, Kgnz, slot)
+    return _BucklingProblem(model, N0, free, red.dofs, red.G, T, Kgs, λmax, colptr, rowval, Snz, Kgnz, slot)
 end
 
 """`T_fᵀ A T_f` (0061 §3.1): `A` on the free DOFs reduced by the links' map."""

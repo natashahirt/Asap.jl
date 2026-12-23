@@ -17,13 +17,13 @@ using Unitful
 #   - a varying TributaryLoad on flexible columns against the same beam cut
 #     into 64 elements, each with a uniform LineLoad at the local mean.
 
-const _TR_SEC = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 2e-4, J = 1e-4, ρ = 7850.0)
+const _TRF_SEC = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 2e-4, J = 1e-4, ρ = 7850.0)
 const _TR_COL = Section(; A = 0.02, E = 200e9, G = 77e9, Iz = 5e-5, Iy = 5e-5, J = 5e-5, ρ = 7850.0)
 const _TR_W = 1000.0
-const _TR_L = 10.0
+const _TRF_L = 10.0
 const _TR_RELEASES = (:fixedfixed, :freefixed, :fixedfree, :freefree, :joist)
 
-_tr_el(n1, n2, rel) = Element(n1, n2, _TR_SEC; release = rel)
+_tr_el(n1, n2, rel) = Element(n1, n2, _TRF_SEC; release = rel)
 
 function _tr_fields(model, el; resolution = 9)
     loads = get(Asap.get_elemental_loads(model), el.elementID, Asap.AbstractLoad[])
@@ -42,14 +42,14 @@ _tr_rel_err(a, b) = maximum(abs.(a .- b)) / max(maximum(abs.(b)), 1e-9)
             z0 = where === :columns ? 3.0 : 0.0
             fix = where === :fixed_supports ? :fixed : :free
             n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", z0 * u"m"]), fix)
-            n2 = Node(ustrip.(u"m", [_TR_L * u"m", 0.0u"m", z1 * u"m"]), fix)
+            n2 = Node(ustrip.(u"m", [_TRF_L * u"m", 0.0u"m", z1 * u"m"]), fix)
             nodes = [n1, n2]
             els = Asap.FrameElement[]
             el = _tr_el(n1, n2, rel)
             push!(els, el)
             if where !== :fixed_supports
                 g1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", (z0 - 3.0) * u"m"]), :fixed)
-                g2 = Node(ustrip.(u"m", [_TR_L * u"m", 0.0u"m", (z1 - 3.0) * u"m"]), :fixed)
+                g2 = Node(ustrip.(u"m", [_TRF_L * u"m", 0.0u"m", (z1 - 3.0) * u"m"]), :fixed)
                 append!(nodes, [g1, g2])
                 append!(els, [Element(g1, n1, _TR_COL), Element(g2, n2, _TR_COL)])
             end
@@ -65,7 +65,7 @@ _tr_rel_err(a, b) = maximum(abs.(a .- b)) / max(maximum(abs.(b)), 1e-9)
         end
         line = build(:line)
         trib = build(:trib)
-        @test trib.m.reactions ≈ line.m.reactions atol = 1e-6 * _TR_W * _TR_L^2
+        @test trib.m.reactions ≈ line.m.reactions atol = 1e-6 * _TR_W * _TRF_L^2
         fl = _tr_fields(line.m, line.el)
         ft = _tr_fields(trib.m, trib.el)
         for k in (:P, :Mz, :Vy, :My, :Vz, :D)
@@ -75,7 +75,7 @@ _tr_rel_err(a, b) = maximum(abs.(a .- b)) / max(maximum(abs.(b)), 1e-9)
 
     @testset "varying load on fixed supports ($rel, $shape)" for rel in _TR_RELEASES,
             (shape, c0, c1) in (("triangle", 0.0, 1.0), ("trapezoid", 0.5, 1.5))
-        L = _TR_L
+        L = _TRF_L
         n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
         n2 = Node(ustrip.(u"m", [L * u"m", 0.0u"m", 0.0u"m"]), :fixed)
         el = _tr_el(n1, n2, rel)
@@ -118,7 +118,7 @@ _tr_rel_err(a, b) = maximum(abs.(a .- b)) / max(maximum(abs.(b)), 1e-9)
     @testset "varying load on columns matches a 64-element LineLoad beam ($rel, $shape)" for rel in (:fixedfixed, :freefixed, :fixedfree),
             (shape, positions, widths) in (("triangle", [0.0, 1.0], [0.0, 1.0]),
                                            ("four-piece", [0.0, 0.2, 0.55, 1.0], [0.3, 1.2, 0.8, 0.0]))
-        L = _TR_L
+        L = _TRF_L
         wfun(s) = _TR_W * (let i = clamp(searchsortedlast(positions, s), 1, length(positions) - 1)
             widths[i] + (widths[i + 1] - widths[i]) * (s - positions[i]) / (positions[i + 1] - positions[i])
         end)
@@ -172,7 +172,7 @@ _tr_rel_err(a, b) = maximum(abs.(a .- b)) / max(maximum(abs.(b)), 1e-9)
         k1(v1, s1, v2, s2) = -6(v2 - v1) / L^2 + (2s1 + 4s2) / L
         for (rel, zero_start, zero_end) in ((:freefixed, true, false), (:fixedfree, false, true),
                                             (:freefree, true, true), (:joist, true, true))
-            el = Element(n1, n2, _TR_SEC; release = rel)
+            el = Element(n1, n2, _TRF_SEC; release = rel)
             ul = zeros(12)
             ul[2], ul[6], ul[8], ul[12] = v1, θ1, v2, θ2
             ul[3], ul[5], ul[9], ul[11] = v1, -θ1, v2, -θ2

@@ -91,12 +91,12 @@ const _EC_GENERAL = [0.0 0.0; 2.0 0.3; 0.7 1.6]   # m
 const _EC_FIG4A   = [0.0 0.0; 1.0 0.0; 0.0 1.0]   # [2014] Fig. 4(a), L = 1 (PDF p. 3)
 const _EC_OBTUSE  = [0.0 0.0; 2.0 0.0; 1.6 0.4]   # obtuse at node 3
 const _EC_NEEDLE  = [0.0 0.0; 1.0 0.0; 0.5 0.01]  # aspect ratio ≈ 100
-const _SLAB = (t = 0.1, E = 3e10, ν = 0.2, κ = 5 / 6)
+const _MK_SLAB = (t = 0.1, E = 3e10, ν = 0.2, κ = 5 / 6)
 
 @testset "MITC3+ kernels (A-44 piece 1)" begin
 
     @testset "θz rows and columns are zero (no drilling in the kernel)" begin
-        K = _mitc3p_K20_iso(_EC_GENERAL, _SLAB.t, _SLAB.E, _SLAB.ν, _SLAB.κ, Asap.MITC3PLUS_D)
+        K = _mitc3p_K20_iso(_EC_GENERAL, _MK_SLAB.t, _MK_SLAB.E, _MK_SLAB.ν, _MK_SLAB.κ, Asap.MITC3PLUS_D)
         for k in (6, 12, 18)
             @test all(iszero, K[k, :])
             @test all(iszero, K[:, k])
@@ -106,7 +106,7 @@ const _SLAB = (t = 0.1, E = 3e10, ν = 0.2, κ = 5 / 6)
     # Critic F1 (piece 1): the kernels fill the upper triangle only, so the condensation
     # must read only the upper triangle; reading the lower one skipped it silently.
     @testset "condensation reads the upper triangle only" begin
-        K = _mitc3p_K20_iso(_EC_GENERAL, _SLAB.t, _SLAB.E, _SLAB.ν, _SLAB.κ, Asap.MITC3PLUS_D)
+        K = _mitc3p_K20_iso(_EC_GENERAL, _MK_SLAB.t, _MK_SLAB.E, _MK_SLAB.ν, _MK_SLAB.κ, Asap.MITC3PLUS_D)
         Kc_full = Asap._condense_bubble!(zeros(18, 18), K)
         Kc_upper = Asap._condense_bubble!(zeros(18, 18), triu(K))
         @test Kc_upper == Kc_full
@@ -164,7 +164,7 @@ const _SLAB = (t = 0.1, E = 3e10, ν = 0.2, κ = 5 / 6)
     # -------------------------------------------------------------------------
     @testset "Zero-energy modes: $name" for (name, ec) in
             (("general", _EC_GENERAL), ("Fig. 4(a)", _EC_FIG4A), ("obtuse", _EC_OBTUSE))
-        p = _SLAB
+        p = _MK_SLAB
         cond15(K20) = _condensed(K20)[_NOZ15, _NOZ15]
         unc17(K20) = K20[_NOZ17, _NOZ17]
         K20 = _mitc3p_K20_iso(ec, p.t, p.E, p.ν, p.κ, Asap.MITC3PLUS_D)
@@ -185,7 +185,7 @@ const _SLAB = (t = 0.1, E = 3e10, ν = 0.2, κ = 5 / 6)
     # 1e-12 threshold it is a finding (A-43(a)). Only the zero energy of the rigid modes
     # is asserted.
     @testset "Needle triangle (reported)" begin
-        p = _SLAB
+        p = _MK_SLAB
         K20 = _mitc3p_K20_iso(_EC_NEEDLE, p.t, p.E, p.ν, p.κ, Asap.MITC3PLUS_D)
         nz, res, kr, λ = _zero_modes(_condensed(K20)[_NOZ15, _NOZ15], _EC_NEEDLE, 0)
         println("MITC3+ needle triangle (0,0),(1,0),(0.5,0.01), t = 0.1, condensed: λ7/λmax = ",
@@ -199,7 +199,7 @@ const _SLAB = (t = 0.1, E = 3e10, ν = 0.2, κ = 5 / 6)
     # only permutes the corner blocks.
     # -------------------------------------------------------------------------
     @testset "Isotropy: cyclic renumbering" begin
-        p = _SLAB
+        p = _MK_SLAB
         ec = _EC_GENERAL
         Kref = _condensed(_mitc3p_K20_iso(ec, p.t, p.E, p.ν, p.κ, Asap.MITC3PLUS_D))[_NOZ15, _NOZ15]
         perms = ([1, 2, 3], [2, 3, 1], [3, 1, 2])
@@ -275,7 +275,7 @@ const _SLAB = (t = 0.1, E = 3e10, ν = 0.2, κ = 5 / 6)
     end
 
     @testset "Condensed K identical in paper and hierarchical bases" begin
-        p = _SLAB
+        p = _MK_SLAB
         for ec in (_EC_GENERAL, _EC_OBTUSE)
             Kh = _mitc3p_K20_iso(ec, p.t, p.E, p.ν, p.κ, Asap.MITC3PLUS_D)
             Tp = _paper_T()

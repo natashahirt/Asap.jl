@@ -237,10 +237,10 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         @testset "$(P[j][1])" for j in eachindex(P)
             _, _, sym, v, sc = P[j]
             pts = _ls_fd_points(x -> _lt_eval(_lt_model(; (sym => x,)...), _LT_ROWS), v, sc)
-            @test _ls_pts_miss(pts, e -> e.λ, dλ[:, j]) < _LS_FD_RTOL
-            @test _ls_pts_miss(pts, e -> e.u, du[:, j]) < _LS_FD_RTOL
+            @test _ls_pts_miss(pts, e -> e.λ, dλ[:, j]) < _LF_FD_RTOL
+            @test _ls_pts_miss(pts, e -> e.u, du[:, j]) < _LF_FD_RTOL
             for k in eachindex(_LT_ROWS)                              # row by row
-                @test _le_miss(pts, e -> e.D[k:k], dD[k:k, j], vs[k], sc) < _LS_FD_RTOL
+                @test _le_miss(pts, e -> e.D[k:k], dD[k:k, j], vs[k], sc) < _LF_FD_RTOL
             end
         end
     end
@@ -262,14 +262,18 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         end
         @test 8 < norm(us[1] - ml.u[k]) / norm(us[2] - ml.u[k]) < 12
         @test norm((10us[2] - us[1]) / 9 - ml.u[k]) < norm(us[2] - ml.u[k]) / 4
-        # H matters: without it the links miss the stub limit by far more than the sweep
-        @eval Asap _first_order_link_kg(m::Model) = nothing
-        λ0 = try solve_buckling!(_lt_model(; hinge = false).m; n = 2).load_factors[1] finally
-            @eval Asap _first_order_link_kg(m::Model) =
-                m._T === nothing ? nothing : _link_kg(m, m.S * m.u .- (m._P .- m._Pf))
-        end
-        @test abs(λ0 / λ∞ - 1) > 100 * abs(λs[2] / λ∞ - 1)
-        @test solve_buckling!(_lt_model(; hinge = false).m; n = 2).load_factors[1] == λl   # restored
+        # H matters: without it the links miss the stub limit by far more than the sweep.
+        # The pencil (S, K_G) on the link reduction, with and without H, solved densely here
+        # (A-776: no @eval patch of Asap's own method)
+        mh = _lt_model(; hinge = false).m
+        solve!(mh)
+        red = Asap._eigen_reduction(mh)
+        Kg = Asap._assemble_geometric_stiffness(mh, false; first_order = true)
+        λmin(B) = minimum(filter(x -> isfinite(x) && x > 0, real.(eigvals(
+            Matrix(Asap._reduce_pencil(red, mh.S)), -Matrix(Asap._reduce_pencil(red, B))))))
+        λH, λ0 = λmin(Kg + Asap._first_order_link_kg(mh)), λmin(Kg)
+        @test abs(λH / λl - 1) < 1e-2        # the cubic-K_G pencil solve_buckling! refines (measured 1.7e-3)
+        @test abs(λ0 / λH - 1) > 100 * abs(λs[2] / λ∞ - 1)
 
         # H against the Hessian of the axial link force's work at θ = 0
         rod(θ) = (t = norm(θ); t == 0 ? Matrix(1.0I, 3, 3) :

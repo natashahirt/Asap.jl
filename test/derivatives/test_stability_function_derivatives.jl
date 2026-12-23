@@ -43,7 +43,7 @@ using LinearAlgebra
 using Random
 
 setprecision(BigFloat, 256) do
-include(joinpath(@__DIR__, "..", "nonlinear", "stability_oracle.jl"))
+@isdefined(oracle_plane) || include(joinpath(@__DIR__, "..", "nonlinear", "stability_oracle.jl"))
 end
 
 const _SD_STEPS = (1e-4, 1e-5, 1e-6)

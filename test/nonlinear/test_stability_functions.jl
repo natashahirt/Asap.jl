@@ -37,8 +37,8 @@ using Asap
 using ForwardDiff
 using LinearAlgebra
 
-include("stability_oracle.jl")
-include("cubic_kg_oracle.jl")
+@isdefined(oracle_plane) || include(joinpath(@__DIR__, "stability_oracle.jl"))
+@isdefined(cubic_local_Kg) || include(joinpath(@__DIR__, "cubic_kg_oracle.jl"))
 
 const _SF = Asap
 

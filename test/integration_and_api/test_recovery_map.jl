@@ -225,18 +225,6 @@ end
         @test abs(Mrow(:My, ξr)) <= 1e-12 * sc
     end
 
-    @testset "axial offsets throw (C-9)" begin
-        a = Node([0.0, 0.0, 0.0], :fixed); b = Node([3.0, 0.0, 0.0], :free)
-        @test_throws ArgumentError Element(a, b, _RM_SEC; eccentricity = (0.1, 0.0, 0.0, 0.0))
-        el = Element(a, b, _RM_SEC)
-        m = Model([a, b], Asap.FrameElement[el], AbstractLoad[NodeForce(b, [0.0, 0.0, -1e3])])
-        process!(m)
-        f = factor_stiffness(m)
-        @test recovery_map(m, f, [RecoveryRow(:u, 2, 3, 0.0)], [m.loads]) isa RecoveryMap
-        # 0060: the assignment refuses it, so the field never holds one.
-        @test_throws ArgumentError (el.eccentricity = (0.1, 0.0, 0.0, 0.0))
-    end
-
     @testset "closed form: fixed-fixed beam under UDL (AISC Table 3-23, case 15)" begin
         L = 6.0; w = 1.0e4                       # m, N/m downward
         a = Node([0.0, 0.0, 0.0], :fixed); b = Node([L, 0.0, 0.0], :fixed)

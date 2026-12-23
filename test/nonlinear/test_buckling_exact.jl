@@ -36,7 +36,7 @@ using Asap
 using LinearAlgebra
 using Unitful
 
-include("cubic_kg_oracle.jl")
+@isdefined(cubic_local_Kg) || include(joinpath(@__DIR__, "cubic_kg_oracle.jl"))
 
 const _BX_MCGUIRE = "textbook-mcguire-gallagher-ziemian-matrix-structural-analysis-2e"
 
@@ -327,7 +327,7 @@ end
         @test rank(Φ; rtol = 1e-8) == 2
         prob = Asap._BucklingProblem(m)
         for i in 1:2
-            @test norm(Asap._buckling_K(prob, r.load_factors[i]) * Φ[:, i]) <= 1e-10 * norm(prob.S * Φ[:, i])
+            @test norm(Asap._buckling_K(prob, r.load_factors[i]) * Φ[:, i]) <= 1e-10 * norm(prob.model.S[prob.free, prob.free] * Φ[:, i])
         end
     end
 
@@ -353,7 +353,7 @@ end
         @test rank(Φ; rtol = 1e-8) == 2
         prob = Asap._BucklingProblem(m)
         for i in 1:2
-            @test norm(Asap._buckling_K(prob, r.load_factors[i]) * Φ[:, i]) <= 1e-10 * norm(prob.S * Φ[:, i])
+            @test norm(Asap._buckling_K(prob, r.load_factors[i]) * Φ[:, i]) <= 1e-10 * norm(prob.model.S[prob.free, prob.free] * Φ[:, i])
         end
         # The pair spans both single modes: the two separated modes of the 2e-6 model (the
         # same DOFs, sway in each plane) lie in span(Φ).

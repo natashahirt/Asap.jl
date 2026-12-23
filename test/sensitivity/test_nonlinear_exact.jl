@@ -175,7 +175,7 @@ end
         prob = Asap._BucklingProblem(m)
         for i in 1:4
             Kλ = Asap._buckling_K(prob, λ[i])
-            @test norm(Kλ * Φ[:, i]) <= 1e-10 * norm(prob.S * Φ[:, i])
+            @test norm(Kλ * Φ[:, i]) <= 1e-10 * norm(prob.model.S[prob.free, prob.free] * Φ[:, i])
         end
         @test rank(Φ; rtol = 1e-8) == 4
     end

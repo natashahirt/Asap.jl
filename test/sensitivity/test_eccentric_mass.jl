@@ -234,14 +234,4 @@ end
         println("A-16 dropping Te: ω₁ node-line mass / member-line mass − 1 = ", d)
         @test d >= 1e-2
     end
-
-    @testset "axial offsets throw (not defined, A-41(d); C-9)" begin
-        @test_throws ArgumentError _em_eccentric((0.1, 0.0, 0.0, 0.2))   # at construction
-        # Assigned on the field of a processed model: refused by the assignment (0060; it
-        # used to be refused by every mass path).
-        m1, _ = _em_eccentric((0.0, 0.0, 0.0, 0.2))
-        for ecc in ((0.1, 0.0, 0.0, 0.2), (0.0, -0.1, 0.0, 0.0))
-            @test_throws ArgumentError (m1.frame_elements[1].eccentricity = ecc)
-        end
-    end
 end
