@@ -239,8 +239,8 @@ end
                        interior_constrained_lines = [[(4.0, 0.0), (4.0, 6.0)]])
         @test all(all(nd.dof) for nd in get_nodes(shells) if !any(nd === c for c in corners))
 
-        # interior support lines were removed: a fixity for them throws, not ignored
-        @test_throws ArgumentError Shell(corners, sec_si; edge_support_type = :pinned, interior_support_type = :pinned)
+        # interior support lines were removed (A-50), and the keyword with them (audit C-16)
+        @test_throws MethodError Shell(corners, sec_si; edge_support_type = :pinned, interior_support_type = :pinned)
     end
 
     @testset "Backward compatibility — empty lines" begin

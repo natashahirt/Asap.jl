@@ -75,8 +75,6 @@ the call site naming the unit (`ustrip(u"m", h)`).
 - `edge_support_type`: fixity of the outline nodes (a support type below). **Required**,
   no default (register A-268): omitting it throws an `ArgumentError`, so a slab edge is
   never pinned by accident.
-- `interior_support_type`: accepted only as `:free` (its default); interior support
-  lines were removed (A-50) and anything else throws.
 
 # Support Types
 - `:pinned` - x, y, z translations fixed, rotations free (simply-supported)
@@ -115,7 +113,6 @@ function Shell(
     interior_constrained_lines::Vector{Vector{NTuple{2, Float64}}} = Vector{NTuple{2, Float64}}[],
     holes::Vector = [],
     edge_support_type::Union{Symbol, Vector{Bool}, Nothing} = nothing,
-    interior_support_type::Union{Symbol, Vector{Bool}} = :free,
     target_edge_length::Union{Real, Nothing} = nothing,
     refinement_edge_length::Union{Real, Nothing} = nothing,
     refinement_radius::Union{Real, Nothing} = nothing,
@@ -130,14 +127,11 @@ function Shell(
     # ===========================================================================
     # Input Validation
     # ===========================================================================
-    @assert nc >= 3 "Shell requires at least 3 corner nodes, got $nc"
+    nc >= 3 || throw(ArgumentError("Shell requires at least 3 corner nodes, got $nc."))
     edge_support_type === nothing && throw(ArgumentError(
         "Shell: edge_support_type is required (no default, register A-268): pass the outline " *
         "fixity, e.g. edge_support_type = :pinned, :fixed, :zfixed, :free or a Vector{Bool}."))
     _check_mesh_size(n, target_edge_length)
-    interior_support_type === :free || throw(ArgumentError(
-        "interior_support_type = $interior_support_type has no effect: interior support lines were removed (A-50). " *
-        "Mesh a wall line with interior_constrained_lines and set the supports on the nodes that land on it."))
     
     # Extract corner positions for validation
     boundary_pts = [(node.position[1], node.position[2]) 
@@ -250,7 +244,7 @@ function Shell(
         ys = _uniform_spacing(ymin, ymax, h_far)
 
         return _set_orientation!(_create_shells_from_structured(
-            xs, ys, corners, boundary_pts, interior_nodes, section, id,
+            xs, ys, corners, boundary_pts, section, id,
             edge_support_type), material_axis, reference_normal)
     else
         # ── Delaunay mesh: Ruppert refinement from a minimal seed ──
@@ -369,7 +363,6 @@ function Shell(
     interior_constrained_lines::Vector{Vector{NTuple{2, Float64}}} = Vector{NTuple{2, Float64}}[],
     holes::Vector = [],
     edge_support_type::Union{Symbol, Vector{Bool}, Nothing} = nothing,
-    interior_support_type::Union{Symbol, Vector{Bool}} = :free,
     target_edge_length::Union{Real, Nothing} = nothing,
     refinement_edge_length::Union{Real, Nothing} = nothing,
     refinement_radius::Union{Real, Nothing} = nothing,
@@ -388,7 +381,6 @@ function Shell(
         interior_constrained_lines=interior_constrained_lines,
         holes=holes,
         edge_support_type=edge_support_type,
-        interior_support_type=interior_support_type,
         target_edge_length=target_edge_length,
         refinement_edge_length=refinement_edge_length,
         refinement_radius=refinement_radius,
@@ -627,4 +619,24 @@ function get_nodes(elements::AbstractVector{<:AbstractElement})
     end
     
     return nodes
+end
+
+"""
+    _collect_refinement_targets(interior_nodes, patches) -> Vector{Vector{NTuple{2,Float64}}}
+
+`refinement_targets = :auto`: the interior nodes (column connection points) and the
+patch centroids (column footprints), as one-point polylines (m), duplicates dropped.
+Constrained lines are not targets (user, 15 Dec 2026, B2 Gate A1: a line is refined only
+when listed, so a beam line is fine at its ends and coarse at mid-span, 0033 D206), and
+boundary conditions are not considered: refinement and fixity are orthogonal.
+"""
+function _collect_refinement_targets(interior_nodes::Vector{Node}, patches::Vector)
+    pts = Tuple{Float64, Float64}[]
+    for node in interior_nodes
+        push!(pts, (node.position[1], node.position[2]))
+    end
+    for patch in patches
+        push!(pts, patch.center)
+    end
+    return [[p] for p in unique(pts)]
 end

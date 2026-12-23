@@ -606,8 +606,8 @@ end
 # ============================================================================
 
 """
-    _create_shells_from_structured(xs, ys, corners, boundary_pts, interior_nodes,
-                                    section, id, edge_support_type)
+    _create_shells_from_structured(xs, ys, corners, boundary_pts, section, id,
+                                    edge_support_type)
 
 Build ShellTri3 elements from a structured rectangular grid via `_t3blockx`.
 Maps grid nodes to Asap `Node`s with appropriate fixities.
@@ -617,7 +617,6 @@ function _create_shells_from_structured(
     ys::Vector{Float64},
     corners,
     boundary_pts::Vector{Tuple{Float64, Float64}},
-    interior_nodes::Vector{Node},
     section::ShellSection,
     id::Symbol,
     edge_support_type::Union{Symbol, Vector{Bool}}
@@ -627,9 +626,10 @@ function _create_shells_from_structured(
     
     z_val = _level_z(corners)
     
-    # Grid points within tol of a corner (first) or an interior node take that Node.
+    # Grid points within tol of a corner take that Node (the structured path has no
+    # interior nodes, `Shell`).
     tol = 1e-6
-    own = vcat(Node[nd for nd in corners], interior_nodes)
+    own = Node[nd for nd in corners]
     grid = _merge_grid([(nd.position[1], nd.position[2]) for nd in own], tol)
 
     node_array = Vector{Node}(undef, length(mesh_pts))

@@ -1,6 +1,5 @@
 include("meshing/delaunay_mesh.jl")
 include("meshing/structured_mesh.jl")
-include("meshing/mesh_types.jl")
 include("meshing/mesh_constraints.jl")
 include("meshing/shell_builders.jl")
 include("meshing/mesh_refinement.jl")
