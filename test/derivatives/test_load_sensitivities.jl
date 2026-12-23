@@ -194,7 +194,7 @@ end
         # one AreaLoad of ρ·t·g per thickness (Asap has no self-weight load since step 2a
         # D-3), so a thickness seed carries d(pressure)/dt = ρ·g on that group's load.
         # FD rebuilds stiffness and self-weight at the perturbed thickness.
-        ρ, g = 2400.0, Asap._STANDARD_GRAVITY
+        ρ, g = 2400.0, 9.80665            # m/s², standard gravity
         function mixed(t1, t2)
             h = _ls_strip(_LS_SHELL_P0)
             sh = [ShellTri3(s.nodes, ShellSection(; t = t, E = 30e9, ν = 0.2, ρ = ρ))

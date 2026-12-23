@@ -11,8 +11,8 @@ changes this document in the same commit.
 - Every number inside Asap is a plain `Float64` in SI: m, N, Pa, kg, s, rad; moments N·m,
   stiffnesses N/m and N·m/rad (`Asap.jl:8-16`). Keyword arguments and seeds take SI numbers
   and refuse Quantities (`_si_number`, `Asap.jl:20-28`).
-- Global axes X, Y, Z, right-handed. Gravity acts along −Z with g = 9.80665 m/s²
-  (`_STANDARD_GRAVITY`, `Asap.jl:18`).
+- Global axes X, Y, Z, right-handed. Gravity acts along −Z; Asap holds no value of g
+  (a caller's gravity loads carry it, in N or Pa).
   Nothing in the solver assumes Z is up except the gravity loads and the default load
   directions below.
 

@@ -11,9 +11,6 @@ using LinearAlgebra, SparseArrays
 # caller holding them converts each one at the call site with a named unit
 # (`ustrip(u"m", x)`); the Quantity extension was deleted (0067 D17).
 
-"""Standard gravity in m/s² (SI), a plain `Float64`: the one value of g in Asap."""
-const _STANDARD_GRAVITY = 9.80665
-
 """
     _si_number(x, what, unit) -> Float64
 
