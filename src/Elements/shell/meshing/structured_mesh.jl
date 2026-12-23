@@ -3,26 +3,6 @@
 # ============================================================================
 
 """
-    _t3block(Lx, Ly, nx, ny) -> (points, connectivity)
-
-Generate a structured triangular mesh of a rectangle [0,Lx] × [0,Ly].
-
-Returns `(points, conn)` where:
-- `points::Vector{Tuple{Float64,Float64}}` — node coordinates
-- `conn::Vector{NTuple{3,Int}}` — triangle connectivity (1-indexed)
-
-Each rectangular cell is split into 2 triangles (lower-left diagonal).
-Produces `(nx+1)*(ny+1)` nodes and `2*nx*ny` triangles.
-
-Adapted from FinEtools.jl `T3block` by Petr Krysl (MIT License).
-"""
-function _t3block(Lx::Float64, Ly::Float64, nx::Int, ny::Int)
-    xs = range(0.0, Lx, length=nx+1)
-    ys = range(0.0, Ly, length=ny+1)
-    return _t3blockx(collect(xs), collect(ys))
-end
-
-"""
     _t3blockx(xs, ys) -> (points, connectivity)
 
 Generate a structured triangular mesh from explicit coordinate arrays.

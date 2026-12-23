@@ -43,7 +43,8 @@ struct ShellPatch
         section::ShellSection;
         id::Symbol = :patch
     )
-        @assert length(vertices) >= 3 "ShellPatch requires at least 3 vertices"
+        length(vertices) >= 3 || throw(ArgumentError(
+            "ShellPatch requires at least 3 vertices; got $(length(vertices))."))
         return new(vertices, center, section, id)
     end
 end

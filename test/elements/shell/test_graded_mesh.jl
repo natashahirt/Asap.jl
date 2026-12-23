@@ -17,8 +17,8 @@ using Random
 
 @testset "Structured Mesh Generation" begin
     
-    @testset "_t3block uniform" begin
-        pts, conn = Asap._t3block(4.0, 3.0, 4, 3)
+    @testset "_t3blockx uniform" begin
+        pts, conn = Asap._t3blockx(collect(range(0.0, 4.0, length = 5)), collect(range(0.0, 3.0, length = 4)))
         @test length(pts) == 5 * 4  # (4+1)*(3+1)
         @test length(conn) == 2 * 4 * 3  # 2 tri per cell
         
