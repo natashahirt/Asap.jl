@@ -98,7 +98,7 @@ function local_mass_consistent!(M::AbstractMatrix, A, I1, I2, I3, ρ, L)
     M[12, 12] += c2 * (2*L^2/15 * I3)
     
     # Complete lower triangle (symmetric matrix)
-    _complete_symmetric!(M)
+    _complete_lt!(M)
     
     return M
 end
@@ -140,7 +140,7 @@ function local_mass_consistent_no_rotation!(M::AbstractMatrix, A, I1, I2, I3, ρ
     M[11, 11] = c1 * (L^2/105)
     M[12, 12] = c1 * (L^2/105)
     
-    _complete_symmetric!(M)
+    _complete_lt!(M)
     
     return M
 end
@@ -174,19 +174,6 @@ function local_mass_lumped!(M::AbstractMatrix, A, I1, I2, I3, ρ, L)
     M[11, 11] = HLI2
     M[12, 12] = HLI3
     
-    return M
-end
-
-"""
-Complete lower triangle of symmetric matrix (in-place).
-"""
-function _complete_symmetric!(M::AbstractMatrix)
-    n = size(M, 1)
-    for i in 2:n
-        for j in 1:i-1
-            M[i, j] = M[j, i]
-        end
-    end
     return M
 end
 
