@@ -42,7 +42,8 @@ end
 
 """
     strip_split_tangent(split, outline, doutline, beams, axes, edge_types;
-                        holes = [], dholes = [], nodes = ()) -> Vector{Pair{AbstractLoad, Any}}
+                        holes = [], dholes = [], nodes = (), end_moments = nothing,
+                        dend_moments = nothing, envelope = false) -> Vector{Pair{AbstractLoad, Any}}
 
 The `loads` entries of a [`ParameterSeed`](@ref) for one direction of the cell's geometry
 (A-9 G5c): the derivative of `split`, built by `strip_split(outline, beams, axes,
@@ -82,6 +83,13 @@ axis (within the split's length tolerance, its band-line merge, [`strip_split`](
 such as one that turns an edge along an axis or moves one grid node of an orthogonal grid, changes that topology: the derivative is one-sided there, and this
 throws an `ArgumentError` naming the vertices (and the edge).
 
+End moments (0092 MT1): `end_moments` and `envelope` as `split` was built with them, and
+`dend_moments` their derivative in the same layout, `(dt, dm)` per station (`nothing`:
+held). The crossings of the envelope state move with the geometry and the moments and are
+carried; where the half and corrected shares tie (at a break or along a stretch) and the
+seed moves them apart, the envelope's derivative is one-sided and this throws, naming the
+cell. A tie the seed keeps passes.
+
 Needs ForwardDiff loaded (the dual numbers of `AsapForwardDiffExt`).
 """
 function strip_split_tangent(split::TributarySplit, outline::Vector{NTuple{2, Float64}},
@@ -90,7 +98,10 @@ function strip_split_tangent(split::TributarySplit, outline::Vector{NTuple{2, Fl
                              axes::Vector{NTuple{2, Float64}}, edge_types::AbstractVector{Symbol};
                              holes::Vector{Vector{NTuple{2, Float64}}} = Vector{NTuple{2, Float64}}[],
                              dholes::Vector{Vector{NTuple{2, Float64}}} = Vector{NTuple{2, Float64}}[],
-                             nodes = ())
+                             nodes = (),
+                             end_moments::Union{Nothing, Vector{Vector{NTuple{2, Float64}}}} = nothing,
+                             dend_moments::Union{Nothing, Vector{Vector{NTuple{2, Float64}}}} = nothing,
+                             envelope::Bool = false)
     _require_tangent_backend()
     m = length(outline)
     length(doutline) == m || throw(ArgumentError(
@@ -164,19 +175,33 @@ function strip_split_tangent(split::TributarySplit, outline::Vector{NTuple{2, Fl
     end
     D = typeof(_split_number(0.0, 0.0))
     dual(p, d) = (_split_number(p[1], d[1]), _split_number(p[2], d[2]))
+    dems = nothing
+    if end_moments !== nothing
+        dend = dend_moments === nothing ? [fill((0.0, 0.0), length(st)) for st in end_moments] : dend_moments
+        (length(dend) == length(end_moments) && all(k -> length(dend[k]) == length(end_moments[k]), eachindex(end_moments))) ||
+            throw(ArgumentError("strip_split_tangent: dend_moments must have one (dt, dm) per station, " *
+                                "edge by edge, as end_moments."))
+        all(d -> all(isfinite, d), Iterators.flatten(dend)) ||
+            throw(ArgumentError("strip_split_tangent: dend_moments must be finite."))
+        dems = [dual.(st, dst) for (st, dst) in zip(end_moments, dend)]
+    else
+        dend_moments === nothing || throw(ArgumentError(
+            "strip_split_tangent: dend_moments given without end_moments."))
+    end
     profiles = Tuple{FrameElement, Vector{D}, Vector{D}, Vector{D}, Vector{NTuple{3, D}}}[]
     zones = Tuple{Node, Vector{D}, Vector{D}}[]
     _strip_split(dual.(outline, doutline), beams, axes, edge_types, split.loads[1].pressure,
                  Vector{NTuple{2, D}}[dual.(h, dh) for (h, dh) in zip(holes, dholes)],
                  n -> dual((n.position[1], n.position[2]), dnode(n)),
-                 (i, α, w, μ, M) -> push!(profiles, (beams[i], α, w, μ, M)), (n, F, C) -> push!(zones, (n, F, C)))
+                 (i, α, w, μ, M) -> push!(profiles, (beams[i], α, w, μ, M)), (n, F, C) -> push!(zones, (n, F, C));
+                 end_moments = dems, envelope)
     # The dual run's values are `split`'s, bit for bit.
     val(x::AbstractVector) = Float64[_tangent_value(y) for y in x]
     val(x::Tuple) = map(_tangent_value, x)
     part(x::AbstractVector) = Float64[_tangent_part(y) for y in x]
     part(x::Tuple) = map(_tangent_part, x)
     mismatch() = throw(ArgumentError("strip_split_tangent: the split was not built by " *
-        "strip_split from this outline, these beams, axes, edge types and holes (its loads " *
+        "strip_split from this outline, these beams, axes, edge types, holes and end moments (its loads " *
         "differ from the dual run's values)."))
     (length(profiles) == length(split.loads) && 2 * length(zones) == length(split.node_loads)) || mismatch()
     seeds = Pair{AbstractLoad, Any}[]
@@ -195,7 +220,8 @@ function strip_split_tangent(split::TributarySplit, outline::Vector{NTuple{2, Fl
 end
 
 """
-    strip_split(outline, beams, axes, edge_types, pressure; holes = []) -> TributarySplit
+    strip_split(outline, beams, axes, edge_types, pressure; holes = [],
+                end_moments = nothing, envelope = false) -> TributarySplit
 
 The slab pressure on one cell, split onto the beams along its edges by strips parallel
 to one axis (one-way) or two perpendicular axes (two-way, fixity-weighted
@@ -268,6 +294,33 @@ split, and a pressure seed on the cell's loads must seed them too (value / press
 A beam laid from the edge's end to its start gets the profiles in its own direction
 (A-26). Interior beams are not taken: the caller splits cells at beams.
 
+End moments (one axis; 0092 MT1). Without `end_moments` (`nothing`, the default) the split
+is the half state above, unchanged. With them each strip supported at both ends takes, at
+end i, `L/2 + (mᵢ − mⱼ)/L` per unit strip width at unit pressure (the corrected state:
+the statics of the span with hogging end moments, aisc-scm-14th Table 3-23 case 12, PDF
+p. 407: fixed–pinned 5/8 and 3/8), or with `envelope = true` the larger of that and `L/2`
+(the envelope state, the user's rule of 21 Dec 2026); a cantilever strip still goes wholly
+to its root. A corrected share can be negative (a short span beside a long one on a
+fastened deck): the load is then upward there (a negative width).
+- `end_moments::Vector{Vector{NTuple{2,Float64}}}`: per edge, in the caller's edge order
+  and winding (entry `i` is the edge from `outline[i]` to `outline[i + 1]`, as `beams[i]`;
+  remapped with the edges when the outline is clockwise), a station list `(t, m)`: `t`
+  from 0 at `outline[i]` to 1, non-decreasing, a `t` repeated once a jump (left value,
+  then right value); `m` the support moment per unit strip width (measured across the
+  axis) at unit pressure, hogging positive (negative, sagging, at a support with net
+  uplift): N·m/m per Pa, m² in SI. Linear between stations. Zero on every edge that is not
+  `:continuous`. [`strip_line_moments`](@ref) builds them; a caller with Quantities
+  converts with a named unit.
+- `envelope::Bool`: the envelope state; needs `end_moments`.
+The profile breaks at every projected vertex, every station of the strip's two edges and
+(envelope) every point where the half and corrected shares cross, then refines as the
+two-axis widths (`_refine_profile`, `1e-4 ×` its peak). Its balance check expects the area
+(corrected) or the area plus the surplus `∫ |mᵢ − mⱼ|/L` over the strips, computed in closed
+form from the end moments (envelope). Throws an `ArgumentError` for `end_moments` with two
+axes (naming the cell; an interim refusal), `envelope` without `end_moments`, a station
+list that breaks the rules above (naming the edge), and a supported strip that shrinks to
+nothing where its end moments differ (`Δm/L` unbounded there; naming the cell).
+
 Throws an `ArgumentError` naming the edge, beam, hole, strip or point for: lengths that
 do not match, an unknown edge type, a beam on a free edge or none on another edge,
 other than one or two axes, an axis that is not a finite nonzero direction, two axes
@@ -291,11 +344,14 @@ function strip_split(outline::Vector{NTuple{2, Float64}},
                      beams::AbstractVector{<:Union{Nothing, FrameElement}},
                      axes::Vector{NTuple{2, Float64}}, edge_types::AbstractVector{Symbol},
                      pressure::Float64;
-                     holes::Vector{Vector{NTuple{2, Float64}}} = Vector{NTuple{2, Float64}}[])
+                     holes::Vector{Vector{NTuple{2, Float64}}} = Vector{NTuple{2, Float64}}[],
+                     end_moments::Union{Nothing, Vector{Vector{NTuple{2, Float64}}}} = nothing,
+                     envelope::Bool = false)
     loads, node_loads = TributaryLoad[], NodeLoad[]
     _strip_split(outline, beams, axes, edge_types, pressure, holes, n -> (n.position[1], n.position[2]),
                  (i, α, w, μ, M) -> push!(loads, TributaryLoad(beams[i], α, w, pressure; moment_positions = μ, moments = M)),
-                 (n, F, C) -> push!(node_loads, NodeForce(n, F; id = :tributary_zone), NodeMoment(n, C; id = :tributary_zone)))
+                 (n, F, C) -> push!(node_loads, NodeForce(n, F; id = :tributary_zone), NodeMoment(n, C; id = :tributary_zone));
+                 end_moments, envelope)
     return TributarySplit(loads, node_loads)
 end
 
@@ -314,7 +370,7 @@ function _strip_split(outline::Vector{NTuple{2, T}},
                       beams::AbstractVector{<:Union{Nothing, FrameElement}},
                       axes::Vector{NTuple{2, Float64}}, edge_types::AbstractVector{Symbol},
                       pressure::Float64, holes::Vector{Vector{NTuple{2, T}}}, node_xy,
-                      beam_load!, zone_load!) where {T <: Real}
+                      beam_load!, zone_load!; end_moments = nothing, envelope::Bool = false) where {T <: Real}
     m = length(outline)
     m >= 3 || throw(ArgumentError("strip_split: the cell outline has $m vertices; a cell needs at least 3."))
     (length(beams) == m && length(edge_types) == m) || throw(ArgumentError(
@@ -342,6 +398,10 @@ function _strip_split(outline::Vector{NTuple{2, T}},
             "strip_split: the axes $(axes[1]) and $(axes[2]) are not perpendicular."))
     end
     isfinite(pressure) || throw(ArgumentError("strip_split: the pressure $pressure Pa is not finite."))
+    envelope && end_moments === nothing && throw(ArgumentError(
+        "strip_split: envelope = true needs end_moments (the envelope is of the half and the " *
+        "moment-corrected shares)."))
+    end_moments === nothing || _check_end_moments(end_moments, edge_types, na, outline)
     # Validation on the values (the outline itself when T is Float64).
     plain(loop) = T === Float64 ? loop : [(_plain_value(p[1]), _plain_value(p[2])) for p in loop]
     voutline, vholes = plain(outline), T === Float64 ? holes : map(plain, holes)
@@ -409,10 +469,17 @@ function _strip_split(outline::Vector{NTuple{2, T}},
     # beam their root moment; the band overlay finds them for one axis too.
     rooted = (!isempty(holes) || :free in types) && :discontinuous in types
     total = bound = zero(T)
-    if na == 1
+    if na == 1 && end_moments === nothing
         profs = _one_way_profiles(loop, holes, [axes[1][1], axes[1][2]],
                                   [t === :free ? 0.0 : 1.0 for t in types])
         rooted && ((segs, bands) = _grashof_frames(loop, holes, u, ltol))
+    elseif end_moments !== nothing           # one axis (`_check_end_moments`)
+        # Moment-corrected shares (0092 MT1): end moments in loop order, each station list
+        # run backward with its edge on a clockwise outline (t → 1 − t; a jump keeps its
+        # left and right values in the new direction).
+        segs, bands = _grashof_frames(loop, holes, u, ltol)
+        ems = [cw ? reverse!([(1 - t, μ) for (t, μ) in end_moments[caller(j)]]) : end_moments[j] for j in 1:m]
+        surplus = _moment_sweep(segs, bands, types, ems, ltol, voutline)
     else
         segs, bands = _grashof_frames(loop, holes, u, ltol)
         # Unsupported zones, each whole to its nearest beam-end node (the note at
@@ -437,8 +504,11 @@ function _strip_split(outline::Vector{NTuple{2, T}},
         b === nothing && continue
         j = caller(i)
         Lb = hypot(loop[mod1(j + 1, m)][1] - loop[j][1], loop[mod1(j + 1, m)][2] - loop[j][2])
-        if na == 1
+        if na == 1 && end_moments === nothing
             α, w = profs[j][1], max.(profs[j][2], 0.0)
+        elseif end_moments !== nothing
+            α, w, tol = _moment_profile(segs, bands, types, ems, j, envelope, ltol, voutline)
+            bound += Lb * tol
         else
             ivs, sinθ = _grashof_pieces(segs, bands, types, j, 2, ltol)
             α, w, tol = _grashof_profile(segs, ivs, sinθ, j, ltol)
@@ -466,14 +536,264 @@ function _strip_split(outline::Vector{NTuple{2, T}},
         beam_load!(i, α, w, μ, M)
     end
     # The profiles carry the cell's net area (less its unsupported zones) to within their
-    # interpolation tolerance (two axes) or exactly up to rounding (one axis: the one-way
-    # partition's balance tolerance).
+    # interpolation tolerance (two axes, and one axis with end moments) or exactly up to
+    # rounding (one axis: the one-way partition's balance tolerance). The corrected state
+    # conserves the load (each strip's shares sum to p·L); the envelope state carries the
+    # area plus the surplus, computed independently of the profiles from the end moments
+    # in closed form (`_moment_sweep`, 0092 MT1 balance check).
     area = abs(_polygon_area(voutline)) - sum(h -> abs(_polygon_area(h)), vholes; init = 0.0) -
            (na == 2 ? _plain_value(zone_area) : 0.0)
-    na == 1 && (bound = 1e-6 * max(area, 1.0))
-    abs(total - area) <= bound + 1e-12 * area || throw(ArgumentError(
-        "strip_split: the beam loads sum to $total m² of floor on a cell of $area m²."))
+    na == 1 && end_moments === nothing && (bound = 1e-6 * max(area, 1.0))
+    expected = envelope ? area + surplus : area
+    abs(total - expected) <= bound + 1e-12 * expected || throw(ArgumentError(
+        "strip_split: the beam loads sum to $total m² of floor on a cell of $area m²" *
+        (envelope ? " whose envelope surplus is $surplus m² (expected $expected m²)." : ".")))
     return nothing
+end
+
+# =============================================================================
+# One axis with end moments: moment-corrected shares (0092 MT1)
+# =============================================================================
+#
+# A strip supported at both ends, length L, under uniform p, with hogging end moments
+# Mᵢ, Mⱼ (positive hogging) takes at end i, by the statics of the span (moment
+# equilibrium about end j), Vᵢ = p·L/2 + (Mᵢ − Mⱼ)/L: aisc-scm-14th Table 3-23 case 12,
+# PDF p. 407, gives the fixed–pinned check (Mⱼ = 0, Mᵢ = pL²/8: Vᵢ = 5pL/8, Vⱼ = 3pL/8).
+# Per unit strip width, at unit pressure, the moments are m (m²) and the share is
+# L/2 + (mᵢ − mⱼ)/L (m), onto the edge × |sin θ| as every one-way share. The envelope state
+# takes max(L/2, that) per strip end (the user, 21 Dec 2026, deci-6aaf8f34). A cantilever
+# (the other end free or a hole) goes wholly to its root in every state.
+
+"""Throw unless `end_moments` is a valid station list per edge (`strip_split`'s
+`end_moments`): one per edge, each at least two `(t, m)` stations, `t` from 0 to 1,
+non-decreasing with any `t` repeated at most once (a jump), all finite, `m` zero on every
+edge that is not `:continuous`, and one axis."""
+function _check_end_moments(end_moments, edge_types, na::Int, outline)
+    v = _plain_value
+    na == 1 || throw(ArgumentError("strip_split: end_moments with two axes on the cell " *
+        "$([(v(p[1]), v(p[2])) for p in outline]): a two-axis strip carries a varying share, " *
+        "so the uniform-load line solve is not its statics (0092 MT1, an interim refusal)."))
+    length(end_moments) == length(edge_types) || throw(ArgumentError(
+        "strip_split: $(length(end_moments)) end_moments entries for $(length(edge_types)) edges; give one station list per edge."))
+    for (i, st) in enumerate(end_moments)
+        n = length(st)
+        (n >= 2 && v(st[1][1]) == 0.0 && v(st[n][1]) == 1.0) || throw(ArgumentError(
+            "strip_split: end_moments of edge $i must have at least two stations, from t = 0 to t = 1."))
+        all(x -> isfinite(v(x[1])) && isfinite(v(x[2])), st) || throw(ArgumentError(
+            "strip_split: end_moments of edge $i are not finite."))
+        for k in 1:(n - 1)
+            v(st[k + 1][1]) >= v(st[k][1]) || throw(ArgumentError(
+                "strip_split: end_moments of edge $i: t decreases at station $(k + 1)."))
+            k + 2 <= n && v(st[k + 2][1]) == v(st[k][1]) && throw(ArgumentError(
+                "strip_split: end_moments of edge $i: t = $(v(st[k][1])) appears three times; a jump is one repeat."))
+        end
+        edge_types[i] === :continuous || all(x -> v(x[2]) == 0.0, st) || throw(ArgumentError(
+            "strip_split: edge $i is :$(edge_types[i]) but its end_moments are not zero; only a " *
+            ":continuous edge carries a support moment."))
+    end
+    return nothing
+end
+
+"""The moment `m` of the station list `st` (`(t, m)`, `t` non-decreasing, a repeat a jump)
+at `α` ∈ [0, 1], on the station segment that holds `hint` (an interior point of the
+caller's interval, so a jump at `α` gives the value on the interval's side), linear
+between its stations."""
+function _station_m(st, α, hint = α)
+    n = length(st)
+    k = clamp(searchsortedlast(st, (hint, zero(hint)); by = first), 1, n - 1)
+    (t0, m0), (t1, m1) = st[k], st[k + 1]
+    t1 > t0 || return m1
+    return m0 + (α - t0) / (t1 - t0) * (m1 - m0)
+end
+
+"""Derivative part of a split number (0 for a Float64)."""
+_part0(x::Float64) = 0.0
+_part0(x) = _tangent_part(x)
+
+"""The frame-1 `t` of the point at `α` along segment `i`, and back."""
+_seg_t_at(segs, i, α) = ((P, Q, _) = segs[1][i]; P[2] + α * (Q[2] - P[2]))
+_seg_α_at(segs, i, t) = ((P, Q, _) = segs[1][i]; (t - P[2]) / (Q[2] - P[2]))
+
+"""
+    _moment_sweep(segs, bands, types, ems, ltol, outline) -> surplus (m²)
+
+One sweep over every one-axis strip of the cell (frame 1 of [`_grashof_frames`](@ref),
+`ems` the end moments per loop edge): refuses a strip free at both ends (as the one-way
+partition), refuses a supported strip that shrinks to nothing (length ≤ `ltol`) at a point
+where its end moments differ (`Δm/L` is unbounded there: a tapered cell's tip next to a
+continuous edge; an interim refusal, 0092 MT1), and returns the envelope state's surplus
+over the area, `∫ |mᵢ − mⱼ|/L dt` over the supported strips (one end gains
+`max(0, (mᵢ − mⱼ)/L)` per unit width, the other none). Exact: between the strip band
+lines and the stations of both end edges, `Δm` and `L` are affine in `t`, so each piece
+(split at the root of `Δm`) is `∫ (a + b·x)/(c + d·x) dx` in closed form (`_affine_ratio_integral`).
+On values; independent of the profiles it checks.
+"""
+function _moment_sweep(segs, bands, types, ems, ltol::Float64, outline)
+    v = _plain_value
+    ty(i) = _grashof_type(types, segs[1][i][3])
+    mscale = maximum(abs(v(μ)) for st in ems for (_, μ) in st; init = 0.0)
+    s_at(i, t) = v(_seg_s_at_t(segs[1][i], t))
+    surplus = 0.0
+    tb = bands[1]
+    for b in 1:(length(tb) - 1)
+        t0, t1 = v(tb[b]), v(tb[b + 1])
+        for (iL, iR) in _strip_stretches(segs[1], (tb[b] + tb[b + 1]) / 2)
+            fL, fR = ty(iL) === :free, ty(iR) === :free
+            fL && fR && throw(ArgumentError("strip_split: the one-way strip between t = " *
+                "$t0 and $t1 m (along the axis normal) runs between two edges that are not " *
+                "supports (an opening, or an edge with no beam), so nothing carries it; cell $outline."))
+            (fL || fR) && continue
+            eL, eR = segs[1][iL][3], segs[1][iR][3]
+            cuts = [t0, t1]
+            for (i, e) in ((iL, eL), (iR, eR)), (t, _) in ems[e]
+                τ = v(_seg_t_at(segs, i, v(t)))
+                t0 < τ < t1 && push!(cuts, τ)
+            end
+            sort!(unique!(cuts))
+            # Δm at t on the station segments holding tm (one-sided at a jump).
+            Δ(t, tm) = v(_station_m(ems[eL], _seg_α_at(segs, iL, t), _seg_α_at(segs, iL, tm))) -
+                       v(_station_m(ems[eR], _seg_α_at(segs, iR, t), _seg_α_at(segs, iR, tm)))
+            L(t) = s_at(iR, t) - s_at(iL, t)
+            for k in 1:(length(cuts) - 1)
+                ta, tz = cuts[k], cuts[k + 1]
+                h = tz - ta
+                h > 0 || continue
+                tm = (ta + tz) / 2
+                Da, Dz = Δ(ta, tm), Δ(tz, tm)
+                La, Lz = L(ta), L(tz)
+                for (Lx, Dx, tx) in ((La, Da, ta), (Lz, Dz, tz))
+                    Lx <= ltol && abs(Dx) > 1e-12 * mscale && throw(ArgumentError(
+                        "strip_split: the one-way strip at t = $tx m (along the axis normal) shrinks " *
+                        "to nothing between edges $eL and $eR of the cell $outline, whose end moments " *
+                        "differ there ($Dx m²): its moment-corrected share Δm/L is unbounded. Not " *
+                        "supported (0092 MT1, interim): split the cell or make the edge types agree."))
+                end
+                surplus += _abs_ratio_integral(Da, Dz, La, Lz, h, 1e-12 * mscale)
+            end
+        end
+    end
+    return surplus
+end
+
+"""`∫₀ʰ |Δ(x)|/L(x) dx` for `Δ`, `L` affine from `(Da, La)` at 0 to `(Dz, Lz)` at `h`
+(`L ≥ 0`), split at the root of `Δ`; a `|Δ| ≤ tie` end counts as zero."""
+function _abs_ratio_integral(Da, Dz, La, Lz, h, tie)
+    abs(Da) <= tie && (Da = 0.0)
+    abs(Dz) <= tie && (Dz = 0.0)
+    (Da == 0 && Dz == 0) && return 0.0
+    if Da * Dz < 0
+        r = Da / (Da - Dz)
+        Lr = La + r * (Lz - La)
+        return _abs_ratio_integral(Da, 0.0, La, Lr, r * h, tie) + _abs_ratio_integral(0.0, Dz, Lr, Lz, (1 - r) * h, tie)
+    end
+    sgn = (Da + Dz) > 0 ? 1.0 : -1.0
+    return sgn * _affine_ratio_integral(Da, (Dz - Da) / h, La, (Lz - La) / h, h)
+end
+
+"""
+`∫₀ʰ (a + b x)/(c + d x) dx` (`c + d x > 0` inside): `(b/d)·h + ((a d − b c)/d²)·ln(1 + d h/c)`
+in closed form. Where `d h` is small against `c` the two terms cancel, so there (|d h| ≤
+1e-2 c) five-point Gauss–Legendre is used instead, exact to degree 9 in the series of the
+integrand (relative error below 1e-20). An end where `c + d x = 0` has `a + b x = 0` there
+(refused otherwise, `_moment_sweep`): the integrand is then the constant `b/d`.
+"""
+function _affine_ratio_integral(a, b, c, d, h)
+    cz = c + d * h
+    (c <= 0 || cz <= 0) && return (b / d) * h          # Δ = b·(c + d x)/d: a vanishing end
+    if abs(d * h) <= 1e-2 * c
+        return h * sum(w * (a + b * h * τ) / (c + d * h * τ) for (τ, w) in zip(_GAUSS5_τ, _GAUSS5_W))
+    end
+    return (b / d) * h + ((a * d - b * c) / d^2) * log1p(d * h / c)
+end
+
+"""
+    _moment_profile(segs, bands, types, ems, e, envelope, ltol, outline) -> (α, w, tol)
+
+The one-axis width profile (m) of loop edge `e` with end moments `ems` (per loop edge):
+the corrected state (`envelope = false`), each strip end `L/2 + (m_e − m_far)/L`, or the
+envelope state, `max(L/2, that)`; a cantilever's root takes `L` in both. × |sin θ| onto
+the edge. Breaks: the edge's strip intervals (`_grashof_pieces`: every projected vertex of
+the cell), the stations of this edge and of each strip's far edge, and (envelope) every
+point where the half and the corrected shares cross (the root of `Δm`, affine between the
+other breaks, so exact). Then [`_refine_profile`](@ref) to `1e-4 ×` the sampled peak.
+
+In dual numbers (`strip_split_tangent`) the crossings move with the geometry and the
+stations. The envelope's max is not differentiable where the two shares tie at a break or
+along a stretch (|Δm| ≤ 1e-12 × the largest station moment) and the seed moves them apart
+(the derivative of `Δm` nonzero): there it throws, naming the cell. A tie the seed keeps
+(equal spans moved together) passes.
+"""
+function _moment_profile(segs, bands, types, ems, e::Int, envelope::Bool, ltol::Float64, outline)
+    v = _plain_value
+    ivs, sinθ = _grashof_pieces(segs, bands, types, e, 1, ltol)
+    T = eltype(sinθ)
+    s1 = sinθ[1]
+    s1 > 0 || return T[0.0, 1.0], T[0.0, 0.0], 0.0      # an edge along the axis takes nothing
+    tie = 1e-12 * maximum(abs(v(μ)) for st in ems for (_, μ) in st; init = 0.0)
+    far(P) = P.left ? P.iR : P.iL
+    # (L, Δm) of piece P's strip at α along edge e, on the station segments holding αm
+    # (an interior point of α's interval: one-sided at a jump).
+    function strip(P, α, αm)
+        τ = _seg_t_at(segs, e, α)
+        sL, sR = _piece_ends(segs, 1, P, τ)
+        L = sR - sL
+        P.whole && return L, zero(L)
+        f = far(P)
+        return L, _station_m(ems[e], α, αm) -
+                  _station_m(ems[f], _seg_α_at(segs, f, τ), _seg_α_at(segs, f, _seg_t_at(segs, e, αm)))
+    end
+    # Ps = (piece, a point inside the interval).
+    function width(Ps, α)
+        P = Ps[1]
+        L, Δ = strip(P, α, Ps[2])
+        P.whole && return s1 * L
+        h = L / 2
+        (L > 0 && (!envelope || (abs(v(Δ)) > tie && Δ > 0))) || return s1 * h
+        return s1 * (h + Δ / L)
+    end
+    nodes = Tuple{T, T, Tuple{_GrashofPiece{T}, T}}[]
+    for (a, b, Ps) in ivs
+        P = Ps[1]
+        if P.whole
+            push!(nodes, (a, b, (P, (a + b) / 2)))
+            continue
+        end
+        f = far(P)
+        cuts = T[a, b]
+        for (t, _) in ems[e]
+            a < t < b && push!(cuts, t)
+        end
+        for (t, _) in ems[f]
+            α = _seg_α_at(segs, e, _seg_t_at(segs, f, t))
+            a < α < b && push!(cuts, α)
+        end
+        sort!(unique!(cuts))
+        for k in 1:(length(cuts) - 1)
+            x, y = cuts[k], cuts[k + 1]
+            y > x || continue
+            xm = (x + y) / 2
+            if envelope
+                Dx, Dy = strip(P, x, xm)[2], strip(P, y, xm)[2]
+                for (z, D) in ((x, Dx), (y, Dy))
+                    abs(v(D)) <= tie && _part0(D) != 0 && throw(ArgumentError(
+                        "strip_split_tangent: on the cell $([(v(p[1]), v(p[2])) for p in outline]), edge " *
+                        "$e: the half and the moment-corrected shares tie at α = $(v(z)) along the edge " *
+                        "and the seed moves them apart; the envelope's derivative is one-sided there."))
+                end
+                if abs(v(Dx)) > tie && abs(v(Dy)) > tie && (Dx > 0) != (Dy > 0)
+                    # Δm is affine on (x, y): the shares cross at its root, which moves.
+                    c = x + Dx / (Dx - Dy) * (y - x)
+                    push!(nodes, (x, c, (P, xm)), (c, y, (P, xm)))
+                    continue
+                end
+            end
+            push!(nodes, (x, y, (P, xm)))
+        end
+    end
+    peak = maximum(abs(v(width(Ps, a + r * (b - a)))) for (a, b, Ps) in nodes for r in (0.0, 0.25, 0.5, 0.75, 1.0))
+    tol = 1e-4 * peak
+    α, w = _refine_profile(width, T, nodes, tol, _edge_lα(segs, e, ltol))
+    return α, w, tol
 end
 
 # =============================================================================
@@ -522,10 +842,16 @@ end
 # sends it to its ends as a simple span, by statics (the lever rule): R_A = p∫ s_k (L − ξ)/L dξ,
 # R_B = p∫ s_k ξ/L dξ (ξ from end A, L its length), so the beam loads keep the strip load's
 # total and its moment about any point, also where s_k varies along the strip (user,
-# 7 Dec 2026: "definitely statics over rules of thumb"). Fixity enters only through the
-# share (c above); the reactions are not fixity-weighted (5/8–3/8, fixed-end moments):
-# that would count fixity twice, and continuity effects come from the shell model. Which
-# load a strip carries remains the ENGINEERING JUDGMENT of the split; its reactions are statics.
+# 7 Dec 2026: "definitely statics over rules of thumb"). Which load a strip carries remains
+# the ENGINEERING JUDGMENT of the split; its reactions are statics.
+# The 7 Dec rule that no reaction is fixity-weighted is superseded by the user's decision
+# of 21 Dec 2026 (deci-6aaf8f34; proposal 0092 MT1): the strip-end rule is reopened,
+# one-way splits keep half and half for analysis (the half state, no `end_moments`), and
+# design reads take the envelope of the half share and the moment-corrected share
+# (`end_moments`, from `strip_line_moments`: V = p·L/2 + ΔM/L, fixed–pinned 5/8 and 3/8).
+# What the 7 Dec comment said stays true for two axes: there fixity already enters
+# between the axes (the c coefficients above), and end moments must not be counted again;
+# so `end_moments` with two axes is refused.
 function _grashof_c(a::Symbol, b::Symbol)
     a === :free && b === :free && return Inf
     (a === :free || b === :free) && return 1 / 8
@@ -805,7 +1131,7 @@ function _grashof_profile(segs, ivs, sinθ, e::Int, ltol::Float64)
                    if Ps[k] !== nothing; init = zero(eltype(sinθ)))
     peak = maximum(f(Ps, a + r * (b - a)) for (a, b, Ps) in ivs for r in (0.0, 0.25, 0.5, 0.75, 1.0))
     tol = 1e-4 * peak
-    α, w = @inline _refine_profile(f, eltype(sinθ), segs, ivs, tol, e, ltol)    # inlined: no boxed return
+    α, w = @inline _refine_profile(f, eltype(sinθ), ivs, tol, _edge_lα(segs, e, ltol))    # inlined: no boxed return
     return α, w, tol
 end
 
@@ -850,7 +1176,7 @@ function _cantilever_moment_profile(segs, ivs, sinθ, e::Int, dirs::NTuple{2, NT
     end
     peak = maximum(_pnorm(f(Ps, a + r * (b - a))) for (a, b, Ps) in ivs for r in (0.0, 0.25, 0.5, 0.75, 1.0))
     peak == 0 && return _NO_MOMENT_POSITIONS, _NO_MOMENTS
-    return _refine_profile(f, NTuple{3, T}, segs, ivs, 1e-4 * peak, e, ltol)
+    return _refine_profile(f, NTuple{3, T}, ivs, 1e-4 * peak, _edge_lα(segs, e, ltol))
 end
 
 """`t` (frame k) of the point at `α` along segment `e`."""
@@ -858,35 +1184,39 @@ _edge_t(segs, k, e, α) = ((P, Q, _) = segs[k][e]; P[2] + α * (Q[2] - P[2]))
 
 """Norm of a profile value (a width or a moment vector)."""
 _pnorm(x::Real) = abs(x)
-_pnorm(x::Tuple) = sqrt(sum(abs2, x))
+_pnorm(x::Union{Tuple, AbstractVector}) = sqrt(sum(abs2, x))
+
+"""`ltol` (m) as a fraction of segment `e`'s length: the shortest segment
+[`_refine_profile`](@ref) refines on that edge."""
+_edge_lα(segs, e, ltol) = ((P, Q, _) = segs[1][e]; ltol / hypot(Q[1] - P[1], Q[2] - P[2]))
 
 """
-    _refine_profile(f, V, segs, ivs, tol, e, ltol) -> (α, v)
+    _refine_profile(f, V, ivs, tol, lα) -> (α, v)
 
-Nodes of the piecewise-linear profile of `f(Ps, α)` (a width or a moment vector, of type
-`V`) on the elementary intervals `ivs` of `_grashof_pieces`: both ends of every interval
-(one node where the one-sided values agree), then bisection until the profile is within
-`tol/2` (in norm) of `f` at the quarter, mid and three-quarter points of every segment
-longer than `ltol` (m, the cell's length tolerance) along the edge. The quarter points are
+Nodes of the piecewise-linear profile of `f(Ps, α)` (a width, a moment vector, or the
+support moments of a strip line, of type `V`) on the elementary intervals
+`ivs = [(α0, α1, Ps)]` (those of `_grashof_pieces`, or any sorted, contiguous intervals
+of a parameter): both ends of every interval (one node where the one-sided values agree),
+then bisection until the profile is within `tol/2` (in norm) of `f` at the quarter, mid
+and three-quarter points of every segment longer than `lα` (`ltol`, the cell's length
+tolerance, as a fraction of the parameter's length, `_edge_lα`). The quarter points are
 the halves' midpoints, so a bisected segment passes its values on.
 
 A segment no longer than `ltol` is accepted as is, within `tol/2` or not: the split resolves
 nothing below `ltol` (A-47 3b-6). What that costs: the segment's end values are `f`'s, so its
 linear interpolant is a convex combination of them and its norm is at most `W`, the largest
-norm of `f` on the segment. A width is ≥ 0, so `f` and the interpolant both lie in `[0, W]`:
-they differ by at most `W` at every point, and the load the segment misplaces is at most
-`W·ℓ ≤ W·ltol` (`ℓ` its length), its moment about a point `o` at most `W·ltol·r` (`r` the
-largest distance from `o` to the segment). A moment vector can change sign: at most
-`2W·ltol`. `W` is the true largest value, which the samples can miss (the sampled peak is
+norm of `f` on the segment. A width of the half state is ≥ 0, so `f` and the interpolant
+both lie in `[0, W]`: they differ by at most `W` at every point, and the load the segment
+misplaces is at most `W·ℓ ≤ W·ltol` (`ℓ` its length), its moment about a point `o` at most
+`W·ltol·r` (`r` the largest distance from `o` to the segment). A moment vector, or a
+moment-corrected width (0092 MT1), can change sign: at most `2W·ltol`. `W` is the true largest value, which the samples can miss (the sampled peak is
 not a bound). Every other segment holds `tol/2` at its check points (a sampled check, not a
 proven bound between them). The recursion ends: a segment no longer than `ltol` is
 accepted and no edge is longer than the bounding-box diagonal, `≤ 10⁶·ltol`, so the depth
 is at most about 20.
 """
-function _refine_profile(f, ::Type{V}, segs, ivs, tol, e::Int, ltol::Float64) where {V}
+function _refine_profile(f, ::Type{V}, ivs, tol, lα) where {V}
     α, v = eltype(V)[], V[]          # eltype: the number type of a width or a moment vector
-    P, Q, _ = segs[1][e]
-    lα = ltol / hypot(Q[1] - P[1], Q[2] - P[2])     # ltol as a fraction of the edge
     # Recursion through the argument `r`: a closure that names itself is boxed.
     function refine!(r, Ps, a, fa, m, fm, b, fb)        # m = (a + b) / 2, fm = f(Ps, m)
         l, h = (a + m) / 2, (m + b) / 2
