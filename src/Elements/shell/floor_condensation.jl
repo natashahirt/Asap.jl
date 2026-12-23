@@ -105,7 +105,7 @@ Fields
 - `key::UInt`: content hash (see [`FloorCondensationCache`](@ref)).
 - `nodes::Vector{Node}`: every floor node, in local order (first appearance in element
   order). Full-floor vectors (loads, recovered displacements) have length `2·length(nodes)`
-  with entries `2j-1` (e1) and `2j` (e2) for `nodes[j]`; see [`floor_node_dof`](@ref).
+  with entries `2j-1` (e1) and `2j` (e2) for `nodes[j]`; see [`floor_load_index`](@ref).
 - `bdofs`, `idofs`: retained and interior positions in the reduced coordinates z.
 - `T`: the map `q = T z` from the reduced coordinates to a full-floor vector q
   (`_floor_link_map`); `nothing` when no link ties the floor, and then z = q.
@@ -828,16 +828,16 @@ end
 # FloorCondensation form, so α = α_F and the ratio is 1.0 on every path today.
 
 """
-    floor_node_dof(fc::FloorCondensation, node::Node, axis::Integer) -> Int
+    floor_load_index(fc::FloorCondensation, node::Node, axis::Integer) -> Int
 
 Position of the translation of floor `node` (any node, retained or interior) along
 in-plane axis `axis` (1 → `fc.e1`, 2 → `fc.e2`) in a full-floor vector of length
 `2·length(fc.nodes)`. Throws `ArgumentError` if `node` is not a floor node.
 """
-function floor_node_dof(fc::FloorCondensation, node::Node, axis::Integer)
-    axis in (1, 2) || throw(ArgumentError("floor_node_dof: axis must be 1 or 2; got $axis."))
+function floor_load_index(fc::FloorCondensation, node::Node, axis::Integer)
+    axis in (1, 2) || throw(ArgumentError("floor_load_index: axis must be 1 or 2; got $axis."))
     j = findfirst(n -> n === node, fc.nodes)
-    j === nothing && throw(ArgumentError("floor_node_dof: node is not a node of this floor."))
+    j === nothing && throw(ArgumentError("floor_load_index: node is not a node of this floor."))
     return 2j - 2 + axis
 end
 
@@ -845,7 +845,7 @@ function _check_full_floor_vector(fc::FloorCondensation, f::AbstractVector, who:
     n = 2 * length(fc.nodes)
     length(f) == n || throw(ArgumentError(
         "$who: the load vector has length $(length(f)); a full-floor vector has length " *
-        "2·(number of floor nodes) = $n (see `floor_node_dof`)."))
+        "2·(number of floor nodes) = $n (see `floor_load_index`)."))
     all(isfinite, f) || throw(ArgumentError("$who: the load vector has non-finite entries."))
     return nothing
 end
@@ -854,7 +854,7 @@ end
     condense_floor_load(fc::FloorCondensation, f::AbstractVector) -> Vector{Float64}
 
 Equivalent retained-node load for in-plane nodal loads `f` [N] on the whole floor
-(full-floor vector, see [`floor_node_dof`](@ref)):
+(full-floor vector, see [`floor_load_index`](@ref)):
 
     f_b* = f_b − K_bi K_ii⁻¹ f_i
 
@@ -890,7 +890,7 @@ In-plane displacements [m] of every floor node from the retained-node displaceme
 shortcut, pass the `FloorCondensation` returned by the second form of
 [`scaled_floor_stiffness`](@ref), not the factor-1 one (the interior loads act on the
 stiffness at `fc.factor`). Returns
-a full-floor vector (see [`floor_node_dof`](@ref)) with `u_b` copied into the retained
+a full-floor vector (see [`floor_load_index`](@ref)) with `u_b` copied into the retained
 positions. Uses the factorization kept from condensation: one back-substitution, no
 re-assembly.
 """

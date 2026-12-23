@@ -163,7 +163,7 @@ const _FC_TOL = 1e-9
         function solve_and_recover(fc, S, fixed, loads)
             f = zeros(2 * length(fc.nodes))
             for (n, F) in loads
-                f[floor_node_dof(fc, n, 1)] = F[1]; f[floor_node_dof(fc, n, 2)] = F[2]
+                f[floor_load_index(fc, n, 1)] = F[1]; f[floor_load_index(fc, n, 2)] = F[2]
             end
             fb = condense_floor_load(fc, f)
             nb = length(fc.retained)
@@ -181,7 +181,7 @@ const _FC_TOL = 1e-9
         # recovery silently ignoring `loads`).
         f = zeros(2 * length(fc.nodes))
         for (n, F) in loads
-            f[floor_node_dof(fc, n, 1)] = F[1]; f[floor_node_dof(fc, n, 2)] = F[2]
+            f[floor_load_index(fc, n, 1)] = F[1]; f[floor_load_index(fc, n, 2)] = F[2]
         end
         @test norm(condense_floor_load(fc, f) - f[fc.bdofs]) > 1e-3 * norm(f)
         uf = _fc_full_solve(_fc_shells(grid; membrane_only = true), fixed, loads)   # after fc's readers
@@ -229,8 +229,8 @@ const _FC_TOL = 1e-9
         @test_throws ArgumentError recover_floor_displacements(fc, zeros(nb2); loads = zeros(nb2))
         @test_throws ArgumentError condense_floor_load(fc, zeros(nb2))
         @test_throws ArgumentError condense_floor_load(fc, fill(Inf, nf))
-        @test_throws ArgumentError floor_node_dof(fc, grid2[1, 1], 1)
-        @test_throws ArgumentError floor_node_dof(fc, grid[1, 1], 3)
+        @test_throws ArgumentError floor_load_index(fc, grid2[1, 1], 1)
+        @test_throws ArgumentError floor_load_index(fc, grid[1, 1], 3)
     end
 
     @testset "Ply-stack sections: coupling detection" begin

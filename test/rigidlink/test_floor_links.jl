@@ -182,8 +182,8 @@ relS(a, b) = norm(a .- b) / norm(b)
         uA, vA, θ = ub[floor_dof_index(fc, h.A, 1)], ub[floor_dof_index(fc, h.A, 2)], ub[floor_dof_index(fc, h.A, 3)]
         for s in h.slaves
             r = s.position .- h.A.position
-            @test isapprox(q[floor_node_dof(fc, s, 1)], uA - θ * r[2]; rtol = 1e-12, atol = 1e-12 * norm(q))
-            @test isapprox(q[floor_node_dof(fc, s, 2)], vA + θ * r[1]; rtol = 1e-12, atol = 1e-12 * norm(q))
+            @test isapprox(q[floor_load_index(fc, s, 1)], uA - θ * r[2]; rtol = 1e-12, atol = 1e-12 * norm(q))
+            @test isapprox(q[floor_load_index(fc, s, 2)], vA + θ * r[1]; rtol = 1e-12, atol = 1e-12 * norm(q))
         end
         # equilibrium of the whole floor: Tᵀ(K q − f) is zero off the held rows
         nodes, _, conn, coords = Asap._floor_topology(h.shells)
