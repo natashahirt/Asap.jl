@@ -370,11 +370,16 @@ all translations on an in-plane axis, or the interior block `K_ii` is singular (
 the floor not held by at least two retained nodes, or any other in-plane mechanism; the
 message names the offending node).
 """
-function condense_floor(model::Model, retained::AbstractVector{<:Node}; kw...)
+function condense_floor(model::Model, retained::AbstractVector{<:Node};
+                        factor::Real = 1.0,
+                        cache::Union{Nothing, FloorCondensationCache} = nothing,
+                        planar_rtol::Real = FLOOR_PLANAR_RTOL,
+                        pivot_rtol::Real = PIVOT_RTOL)
     isempty(model.links) || model.processed || throw(ArgumentError(
         "condense_floor: the model has rigid links and is not processed; process!(model) " *
         "first (it validates the links, proposal 0061 §2.3)."))
-    return _condense_floor(model.shell_elements, retained, model.links, model._log; kw...)
+    return _condense_floor(model.shell_elements, retained, model.links, model._log;
+                           factor, cache, planar_rtol, pivot_rtol)
 end
 
 """Degrees of freedom that belong to a shell node and to no frame element."""

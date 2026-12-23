@@ -296,7 +296,11 @@ mutable struct AreaLoad <: AbstractLoad
 end
 
 # Convenience: single shell element (a pressure or a load vector)
-AreaLoad(shell::ShellElement, pressure; kwargs...) = AreaLoad([shell], pressure; kwargs...)
+AreaLoad(shell::ShellElement, pressure::Real;
+         direction::NTuple{3, Float64} = (0.0, 0.0, -1.0), id::Symbol = :areaload) =
+    AreaLoad([shell], pressure; direction, id)
+AreaLoad(shell::ShellElement, load_vector::AbstractVector{<:Real}; id::Symbol = :areaload) =
+    AreaLoad([shell], load_vector; id)
 
 """
     AreaLoad(shells, load_vector; ...)
