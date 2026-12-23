@@ -183,6 +183,9 @@ function rec_model!(d, m; elements = true)
     return d
 end
 
+"""The fields of a `ModalResult` read on every tree: since 0067 D-3 it stores `omegas` only
+(`frequencies`, `periods` and `n_modes` were derived from it), so those are not recorded."""
+_modal_rec(r) = (; omegas = r.omegas, mode_shapes = r.mode_shapes, mass_type = r.mass_type)
 """Record an eigen result plus `spectrum`: every eigenvalue of the full problem the solver
 works on, sorted, for the backward-error rules in TOLERANCES (scale max|spectrum|, gaps
 to every other eigenvalue). Modal: λ = ω² of K_ff φ = λ M_ff φ, built and solved as
@@ -194,7 +197,7 @@ in the spectrum (1e-6 relative), else the snapshot stops: the spectrum must be t
 solver's problem, not a neighbour of it. A model whose links tie DOFs (proposal 0061
 piece 5) records the reduced problem, `(TᵀKT, TᵀBT)` on the DOFs no link ties (`_linked`)."""
 function rec_modal!(d, r, m)
-    harvest!(d, "result", r); d["result"]["mode_shapes"] = _signfix(r.mode_shapes)
+    harvest!(d, "result", _modal_rec(r)); d["result"]["mode_shapes"] = _signfix(r.mode_shapes)
     free = m.freeDOFs
     K = Matrix(m.S)[free, free]
     Mf = zeros(m.nDOFs, m.nDOFs); assemble_mass_matrix!(Mf, m; type = r.mass_type)

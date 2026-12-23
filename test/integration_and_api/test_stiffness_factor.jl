@@ -267,7 +267,7 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
               occursin("Node :node (index 3), field `position`", err.msg)       # 0060 §2.11
         update!(m)                                       # the 7 m cantilever
         r1 = modal_analysis(m; n_modes = 2)
-        @test r1.frequencies[1] < r0.frequencies[1]      # longer: lower first frequency
+        @test r1.omegas[1] < r0.omegas[1]      # longer: lower first frequency
         s, grid = _sf_plate()
         grid[2, 2].position = (0.5, 0.5, 0.05)
         err = thrown(() -> solve_buckling!(s, [-1.0, 0.0, 0.0]; n = 1))

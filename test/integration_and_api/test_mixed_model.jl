@@ -194,10 +194,10 @@ end
         result = modal_analysis(model; n_modes=4, mass_type=Asap.MASS_LUMPED)
         
         @test result isa Asap.ModalResult
-        @test result.n_modes >= 1
-        @test all(result.frequencies .> 0)
+        @test length(result.omegas) >= 1
+        @test all((result.omegas ./ (2π)) .> 0)
         
-        @info "Mixed model modal" f1=result.frequencies[1]
+        @info "Mixed model modal" f1=(result.omegas ./ (2π))[1]
         
         # MASS_CONSISTENT_NO_ROTATION is for frames only: the shell throws
         # at mass assembly, before any eigensolve (A-21).
@@ -1282,7 +1282,7 @@ end
         
         # Modal analysis should still work
         result = modal_analysis(model; n_modes=3)
-        @test result.n_modes >= 1
+        @test length(result.omegas) >= 1
         @test_throws ArgumentError modal_analysis(model; n_modes=3, mass_type=Asap.MASS_CONSISTENT_NO_ROTATION)
     end
     
@@ -1310,7 +1310,7 @@ end
         
         # Modal analysis should still work
         result = modal_analysis(model; n_modes=3)
-        @test result.n_modes >= 1
+        @test length(result.omegas) >= 1
     end
     
 end

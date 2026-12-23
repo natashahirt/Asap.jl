@@ -302,7 +302,7 @@ end
     # distinct frequencies (else a mode need not be ±symmetric)
     @test minimum(diff(res.omegas)) / res.omegas[end] > 1e-3
     signs = Float64[]
-    for i in 1:res.n_modes
+    for i in 1:length(res.omegas)
         φ = res.mode_shapes[:, i]
         s = sign(dot(S * φ, φ))
         push!(signs, s)
@@ -322,7 +322,7 @@ end
     m = _dx_beam(4, 10.0, :cant)                   # 8 free DOFs (uz, θy at 4 nodes)
     @test_throws ArgumentError modal_analysis(m; n_modes = 9)
     @test_throws ArgumentError modal_analysis(m; n_modes = 0)
-    @test modal_analysis(m; n_modes = 8).n_modes == 8
+    @test length(modal_analysis(m; n_modes = 8).omegas) == 8
     # A free-free beam (uz, θy free at every node): two rigid-body modes, ω² = 0.
     nodes = [Node(ustrip.(u"m", [i * 2.5u"m", 0.0u"m", 0.0u"m"]), [false, false, true, false, true, false]) for i in 0:4]
     ff = Model(nodes, [Element(nodes[i], nodes[i+1], _dx_section()) for i in 1:4], NodeForce[])

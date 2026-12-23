@@ -66,7 +66,7 @@ using LinearAlgebra
             # After processing, it works
             process!(model)
             result = modal_analysis(model; n_modes=3)
-            @test length(result.frequencies) == 3
+            @test length(result.omegas) == 3
         end
         
         @testset "modal_analysis with different mass types" begin
@@ -87,11 +87,11 @@ using LinearAlgebra
             result_lumped = modal_analysis(model; n_modes=3, mass_type=MASS_LUMPED)
             
             # Both should give positive frequencies
-            @test all(result_consistent.frequencies .> 0)
-            @test all(result_lumped.frequencies .> 0)
+            @test all(result_consistent.omegas .> 0)
+            @test all(result_lumped.omegas .> 0)
             
             # Results should be similar but not identical
-            @test !isapprox(result_consistent.frequencies, result_lumped.frequencies)
+            @test !isapprox(result_consistent.omegas, result_lumped.omegas)
         end
         
         @testset "modal_analysis with a shell-only Model" begin
@@ -116,8 +116,8 @@ using LinearAlgebra
             process!(model)
             result = modal_analysis(model; n_modes=3)
             
-            @test length(result.frequencies) == 3
-            @test all(result.frequencies .> 0)
+            @test length(result.omegas) == 3
+            @test all(result.omegas .> 0)
         end
         
         @testset "modal_analysis with unified Model" begin
@@ -142,8 +142,8 @@ using LinearAlgebra
             process!(model)
             result = modal_analysis(model; n_modes=4)
             
-            @test length(result.frequencies) == 4
-            @test all(result.frequencies .> 0)
+            @test length(result.omegas) == 4
+            @test all(result.omegas .> 0)
         end
     end
     
@@ -162,14 +162,10 @@ using LinearAlgebra
         process!(model)
         result = modal_analysis(model; n_modes=3)
         
-        @test length(result.frequencies) == 3
-        @test length(result.periods) == 3
         @test length(result.omegas) == 3
         @test size(result.mode_shapes, 2) == 3
-        @test result.n_modes == 3
-        
-        # Relationship between quantities
-        @test result.omegas ≈ 2π .* result.frequencies
-        @test result.periods ≈ 1.0 ./ result.frequencies
+        # 0067 D-3: ω is the only stored spectrum; f = ω/2π and T = 2π/ω are derived
+        @test fieldnames(ModalResult) == (:omegas, :mode_shapes, :mass_type)
+        @test natural_frequencies(model; n_modes = 3) == result.omegas ./ (2π)
     end
 end

@@ -117,7 +117,7 @@ end
         nm = 8
         rA = modal_analysis(mA; n_modes = nm, mass_type = type)
         rB = modal_analysis(mB; n_modes = nm, mass_type = type)
-        @test rA.n_modes == rB.n_modes == nm
+        @test length(rA.omegas) == length(rB.omegas) == nm
         dω = _em_rel(rA.omegas, rB.omegas)
         println("A-16 (a) $M $type: ω rel. diff vs explicit offset model = ", dω,
                 "; ω₁..₃ = ", round.(rA.omegas[1:3]; sigdigits = 8))

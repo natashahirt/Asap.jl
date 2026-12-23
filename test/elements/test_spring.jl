@@ -145,7 +145,7 @@ using LinearAlgebra
         @test_throws ArgumentError solve_buckling!(m; n = 3)
         update!(m)
         ref, _ = column(5.0e6)
-        @test modal_analysis(m; n_modes = 3).frequencies == modal_analysis(ref; n_modes = 3).frequencies
+        @test modal_analysis(m; n_modes = 3).omegas == modal_analysis(ref; n_modes = 3).omegas
         @test solve_buckling!(m; n = 3).load_factors == solve_buckling!(ref; n = 3).load_factors
     end
 
