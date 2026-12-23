@@ -1638,3 +1638,22 @@ end
         @test isapprox(R[i][3], Ri + Ro; rtol = 1e-9)
     end
 end
+
+@testset "one-way split: each edge takes its own weight share (A-774)" begin
+    # 4 m × 2 m cell, strips along x between the right edge (2, weight 5) and the left
+    # edge (4, weight 3): the right edge carries 5/8 of the 4 m span, the left 3/8. Before
+    # the fix each edge received the other's share (right 1.5 m, left 2.5 m).
+    pts = [(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (0.0, 2.0)]
+    profs = Asap._one_way_profiles(pts, Vector{NTuple{2, Float64}}[], [1.0, 0.0], [0.0, 5.0, 0.0, 3.0])
+    @test profs[2][2] ≈ [2.5, 2.5] rtol = 1e-14
+    @test profs[4][2] ≈ [1.5, 1.5] rtol = 1e-14
+    @test all(iszero, profs[1][2]) && all(iszero, profs[3][2])
+    # equal weights stay half each; reversed weights reverse the shares
+    eq = Asap._one_way_profiles(pts, Vector{NTuple{2, Float64}}[], [1.0, 0.0], [0.0, 1.0, 0.0, 1.0])
+    @test eq[2][2] ≈ [2.0, 2.0] rtol = 1e-14
+    @test eq[4][2] ≈ [2.0, 2.0] rtol = 1e-14
+    rv = Asap._one_way_profiles(pts, Vector{NTuple{2, Float64}}[], [1.0, 0.0], [0.0, 3.0, 0.0, 5.0])
+    @test rv[2][2] ≈ [1.5, 1.5] rtol = 1e-14
+    @test rv[4][2] ≈ [2.5, 2.5] rtol = 1e-14
+end
+

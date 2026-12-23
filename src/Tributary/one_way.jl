@@ -175,10 +175,12 @@ _to_xy(s::Real, t::Real, u::NTuple{2,Float64}, n::NTuple{2,Float64}) =
 # Weighted Split
 # =============================================================================
 
-"""Compute weighted split point between sL and sR based on edge weights."""
+"""The split point between `sL` and `sR` that gives the edge at `sL` the share
+`wL/(wL + wR)` of the strip and the edge at `sR` the share `wR/(wL + wR)` (the strip from
+`sL` to the split is credited to the left edge)."""
 function _weighted_split(sL::Real, sR::Real, wL::Float64, wR::Float64)
     denom = wL + wR
     denom < 1e-12 && return (sL + sR) / 2
-    α = wR / denom
+    α = wL / denom
     return (1 - α) * sL + α * sR
 end
