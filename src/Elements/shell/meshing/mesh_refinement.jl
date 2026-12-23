@@ -4,20 +4,6 @@
 # ============================================================================
 
 """
-Create a Node with the specified fixity.
-"""
-function _create_node_with_fixity(pos, fixity::Symbol, id::Symbol)
-    return Node(pos, fixity; id)
-end
-
-function _create_node_with_fixity(pos, fixity::Vector{Bool}, id::Symbol)
-    @assert length(fixity) == 6 "Custom fixity must be a 6-element Bool vector"
-    node = Node(pos, :free; id)
-    node.dof = fixity
-    return node
-end
-
-"""
     _level_z(corners) -> Float64
 
 z of every generated node: the mean corner z. The mesher builds a flat surface, so
@@ -641,7 +627,7 @@ function _create_shells_from_structured(
             pos = [pt[1], pt[2], z_val]  # m
             is_edge = _is_on_boundary_edge(pt, boundary_pts, tol)
             fixity = is_edge ? edge_support_type : :free
-            node_array[i] = _create_node_with_fixity(pos, fixity, id)
+            node_array[i] = Node(pos, fixity; id)
         end
     end
     

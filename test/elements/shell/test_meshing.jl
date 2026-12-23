@@ -32,6 +32,26 @@ using LinearAlgebra
                   (nd for s in sh for nd in s.nodes if nd.position[2] == 0.0 && 0.0 < nd.position[1] < 4.0))
     end
 
+    @testset "edge_support_type mask: true = free, on exactly the outline nodes (A-789)" begin
+        sec = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
+        mask = [false, true, true, true, false, false]    # symmetry normal to x: no Symbol says this
+        on_edge(p) = min(abs(p[1]), abs(p[1] - 4.0), abs(p[2]), abs(p[2] - 3.0)) < 1e-9
+        # no interior node: the structured path; with one: the Delaunay path
+        for interior in (Node[], [Node([2.0, 1.5, 0.0], :free; id = :col)])
+            c = [Node([x, y, 0.0], :fixed; id = :corner) for (x, y) in ((0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0))]
+            sh = Shell(c, sec; target_edge_length = 0.5, edge_support_type = mask, interior_nodes = interior)
+            gen = [nd for nd in get_nodes(sh) if !any(k -> k === nd, c) && !any(k -> k === nd, interior)]
+            edge = filter(nd -> on_edge(nd.position), gen)
+            @test length(edge) >= 10
+            @test all(nd -> nd.dof == (false, true, true, true, false, false), edge)
+            @test all(nd -> all(nd.dof), filter(nd -> !on_edge(nd.position), gen))
+            @test all(nd -> nd.dof == ntuple(_ -> false, 6), c)      # corners keep their own fixity
+        end
+        c = [Node([x, y, 0.0], :free) for (x, y) in ((0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0))]
+        @test_throws DimensionMismatch Shell(c, sec; target_edge_length = 1.0,
+                                             edge_support_type = [false, true, true, true, false])
+    end
+
     @testset "Shell from corners" begin
         @testset "Default n=4" begin
             n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)

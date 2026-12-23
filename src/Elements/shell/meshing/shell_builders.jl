@@ -81,7 +81,11 @@ the call site naming the unit (`ustrip(u"m", h)`).
 - `:zfixed` - only z translation fixed (vertical support, free to slide)
 - `:fixed` - all 6 DOFs fixed (clamped)
 - `:free` - no constraints (for edges that aren't supported)
-- `Vector{Bool}` - custom DOF pattern [x, y, z, θx, θy, θz]
+- `Vector{Bool}` - a DOF mask [ux, uy, uz, θx, θy, θz] in `Node.dof`'s convention:
+  **`true` = free**, `false` = restrained (e.g. a symmetry edge normal to x:
+  `[false, true, true, true, false, false]`). Six entries, else `Node` throws. It
+  applies to the generated outline nodes; the corner `Node`s keep their own fixity
+  (register A-789).
 
 # Examples
 ```julia
@@ -331,7 +335,7 @@ function Shell(
             pt = tri_points[i]
             fixity = !_on_hole_edge(pt, hole_loops, tol) && _is_on_boundary_edge(pt, boundary_pts, tol) ?
                 edge_support_type : :free
-            node_map[i] = _create_node_with_fixity([pt[1], pt[2], z_val], fixity, id)
+            node_map[i] = Node([pt[1], pt[2], z_val], fixity; id)
         end
         
         # Protected from welding: the caller's Nodes and the hole loops' points
