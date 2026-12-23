@@ -53,7 +53,6 @@ mutable struct Model{F<:FrameElement, S<:ShellElement}
     u::Vector{Float64}
     reactions::Vector{Float64}
     compliance::Float64
-    _tol::Float64
     processed::Bool
     _factor::Union{Nothing, StiffnessFactor}  # L-4 writer slot (legacy_writer.jl): the factor the model-path solves use
     _elemental_loads::Union{Nothing, Vector{Vector{AbstractLoad}}}  # L-4 writer state: lazy per-element load index
@@ -98,7 +97,6 @@ mutable struct Model{F<:FrameElement, S<:ShellElement}
             zeros(6nnodes),
             zeros(6nnodes),
             0.0,
-            1e-6,
             false,
             nothing,
             nothing,

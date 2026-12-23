@@ -383,8 +383,6 @@ function condense_floor(model::Model, retained::AbstractVector{<:Node};
 end
 
 """Degrees of freedom that belong to a shell node and to no frame element."""
-_shell_only_dofs(model::Model) = _shell_only_dofs(model.frame_elements, model.shell_elements)
-
 function _shell_only_dofs(frames::AbstractVector{F}, shells::AbstractVector{Sh}) where {F, Sh}
     frame_ids = Set{UInt}()
     for el in frames

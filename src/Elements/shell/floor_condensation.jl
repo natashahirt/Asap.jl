@@ -102,7 +102,6 @@ Fields (underscored ones are internal and may change without notice, 0067 §5.5)
 - `factor::Float64`: membrane stiffness factor α the matrix was condensed at.
 - `decoupled::Bool`: every element's section has coupling B = 0 (always true for an
   isotropic section); required by [`scaled_floor_stiffness`](@ref).
-- `_key::UInt`: content hash (see [`FloorCondensationCache`](@ref)).
 - `nodes::Vector{Node}`: every floor node, in local order (first appearance in element
   order). Full-floor vectors (loads, recovered displacements) have length `2·length(nodes)`
   with entries `2j-1` (e1) and `2j` (e2) for `nodes[j]`; see [`floor_load_index`](@ref).
@@ -126,7 +125,6 @@ struct FloorCondensation
     normal::NTuple{3, Float64}
     factor::Float64
     decoupled::Bool
-    _key::UInt
     nodes::Vector{Node}
     _bdofs::Vector{Int}
     _idofs::Vector{Int}
@@ -496,7 +494,7 @@ function _condense_floor(elements::AbstractVector, retained::AbstractVector{<:No
                 if isequal(e.fsig, fsig) && e.isig == isig
                     cache.hits += 1
                     return FloorCondensation(e.S, collect(Node, retained), lk.dofs, e.e1, e.e2,
-                        e.normal, α, e.decoupled, key, collect(Node, nodes), e.bdofs, e.idofs,
+                        e.normal, α, e.decoupled, collect(Node, nodes), e.bdofs, e.idofs,
                         e.T, e.F, e.K_ib, α, log, edits)
                 end
             end
@@ -564,7 +562,7 @@ function _condense_floor(elements::AbstractVector, retained::AbstractVector{<:No
               _FloorCacheEntry(fsig, isig, S, e1, e2, normal, decoupled, bdofs, idofs, T, F, K_ib))
     end
     return FloorCondensation(S, collect(Node, retained), lk.dofs, e1, e2, normal, α, decoupled,
-                             key, collect(Node, nodes), bdofs, idofs, T, F, K_ib, α, log, edits)
+                             collect(Node, nodes), bdofs, idofs, T, F, K_ib, α, log, edits)
 end
 
 """Whether any link ties a floor node (its slave is a floor node, with a translation tied)."""
