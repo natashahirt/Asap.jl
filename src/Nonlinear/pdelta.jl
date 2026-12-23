@@ -121,7 +121,6 @@ function solve_pdelta!(model::Model;
     # First-order load P − Pf; each iterate subtracts dPf, the change of Pf to Pf(N)
     F = _free_load(model, idx)
     
-    converged = false
     iter = 0
     rel_change = NaN
 
@@ -168,8 +167,12 @@ function solve_pdelta!(model::Model;
         end
         
         if rel_change < tol
-            converged = true
-            break
+            amplification = _lateral_amplification(u_first, model.u, model.nNodes)
+            if verbose
+                println("Converged in $iter iterations")
+                println("Amplification factor: $(round(amplification, digits=4))")
+            end
+            return PDeltaResult(iter, amplification)
         end
         
         # Check for divergence
@@ -179,19 +182,11 @@ function solve_pdelta!(model::Model;
         u_prev = copy(model.u)
     end
     
-    converged || _throw_pdelta_nonconvergence(:max_iter, iter, rel_change, max_iter, tol)
+    _throw_pdelta_nonconvergence(:max_iter, iter, rel_change, max_iter, tol)
     catch err
         err isa InterruptException || _first_order_state!(model)
         rethrow()
     end
-    amplification = _lateral_amplification(u_first, model.u, model.nNodes)
-    
-    if verbose
-        println("Converged in $iter iterations")
-        println("Amplification factor: $(round(amplification, digits=4))")
-    end
-    
-    return PDeltaResult(iter, amplification)
 end
 
 """Throw `AsapAnalysisError(:nonconvergence)` for `solve_pdelta!` (whose `catch` first puts the
