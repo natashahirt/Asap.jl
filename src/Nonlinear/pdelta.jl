@@ -196,7 +196,7 @@ end
 
 """Throw `AsapAnalysisError(:nonconvergence)` for `solve_pdelta!` (whose `catch` first puts the
 model back in its first-order state)."""
-function _throw_pdelta_nonconvergence(reason::Symbol, iter::Int, rel_change::Float64,
+@noinline function _throw_pdelta_nonconvergence(reason::Symbol, iter::Int, rel_change::Float64,
                                       max_iter::Int, tol::Float64)
     why = reason === :diverged ?
         "the iterate diverged (‖u‖ above 100× the first-order ‖u‖) at iteration $iter" :
