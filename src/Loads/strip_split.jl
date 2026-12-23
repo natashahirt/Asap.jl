@@ -84,11 +84,17 @@ such as one that turns an edge along an axis or moves one grid node of an orthog
 throws an `ArgumentError` naming the vertices (and the edge).
 
 End moments (0092 MT1): `end_moments` and `envelope` as `split` was built with them, and
-`dend_moments` their derivative in the same layout, `(dt, dm)` per station (`nothing`:
-held). The crossings of the envelope state move with the geometry and the moments and are
-carried; where the half and corrected shares tie (at a break or along a stretch) and the
-seed moves them apart, the envelope's derivative is one-sided and this throws, naming the
-cell. A tie the seed keeps passes.
+`dend_moments` their derivative in the same layout, `(dt, dm)` per station
+([`strip_line_moments_tangent`](@ref) gives them for a geometry seed). `nothing` holds the
+moments, which is allowed only when the seed moves no geometry (`doutline`, `dholes` and
+the node seeds all zero); a geometry seed with `end_moments` and no `dend_moments` throws.
+The crossings of the envelope state move with the geometry and the moments and are
+carried. Where the half and corrected shares tie at a point (a break of the profile) the
+envelope takes each side's branch from the sign of `Δm` inside that side: this is the
+derivative in the seed's direction, exact, since a crossing that leaves the point bounds
+a sliver whose area is second order in the seed. Where they tie along a stretch (a finite
+length) and the seed moves them apart, the derivative is one-sided and this throws,
+naming the cell. A tie the seed keeps passes.
 
 Needs ForwardDiff loaded (the dual numbers of `AsapForwardDiffExt`).
 """
@@ -173,6 +179,10 @@ function strip_split_tangent(split::TributarySplit, outline::Vector{NTuple{2, Fl
                 "along this seed (an edge turns off the axis or a band line splits), so its derivative is one-sided."))
         end
     end
+    end_moments !== nothing && dend_moments === nothing && scale > 0 && throw(ArgumentError(
+        "strip_split_tangent: the seed moves the geometry but dend_moments is not given; the " *
+        "end moments move with the geometry (strip_line_moments_tangent gives their " *
+        "derivative). Pass zeros to hold them on purpose."))
     D = typeof(_split_number(0.0, 0.0))
     dual(p, d) = (_split_number(p[1], d[1]), _split_number(p[2], d[2]))
     dems = nothing
@@ -319,7 +329,8 @@ two-axis widths (`_refine_profile`, `1e-4 ×` its peak). Its balance check expec
 form from the end moments (envelope). Throws an `ArgumentError` for `end_moments` with two
 axes (naming the cell; an interim refusal), `envelope` without `end_moments`, a station
 list that breaks the rules above (naming the edge), and a supported strip that shrinks to
-nothing where its end moments differ (`Δm/L` unbounded there; naming the cell).
+nothing where its end moments differ (`Δm/L` unbounded there, naming the cell; end moments
+from [`strip_line_moments`](@ref) never do, its near-tip rule zeroes them).
 
 Throws an `ArgumentError` naming the edge, beam, hole, strip or point for: lengths that
 do not match, an unknown edge type, a beam on a free edge or none on another edge,
@@ -620,8 +631,9 @@ _seg_α_at(segs, i, t) = ((P, Q, _) = segs[1][i]; (t - P[2]) / (Q[2] - P[2]))
 One sweep over every one-axis strip of the cell (frame 1 of [`_grashof_frames`](@ref),
 `ems` the end moments per loop edge): refuses a strip free at both ends (as the one-way
 partition), refuses a supported strip that shrinks to nothing (length ≤ `ltol`) at a point
-where its end moments differ (`Δm/L` is unbounded there: a tapered cell's tip next to a
-continuous edge; an interim refusal, 0092 MT1), and returns the envelope state's surplus
+where its end moments differ (`Δm/L` is unbounded there; `strip_line_moments` never gives
+such moments: its near-tip rule zeroes them, so this refuses only end moments from
+elsewhere), and returns the envelope state's surplus
 over the area, `∫ |mᵢ − mⱼ|/L dt` over the supported strips (one end gains
 `max(0, (mᵢ − mⱼ)/L)` per unit width, the other none). Exact: between the strip band
 lines and the stations of both end edges, `Δm` and `L` are affine in `t`, so each piece
@@ -665,8 +677,9 @@ function _moment_sweep(segs, bands, types, ems, ltol::Float64, outline)
                     Lx <= ltol && abs(Dx) > 1e-12 * mscale && throw(ArgumentError(
                         "strip_split: the one-way strip at t = $tx m (along the axis normal) shrinks " *
                         "to nothing between edges $eL and $eR of the cell $outline, whose end moments " *
-                        "differ there ($Dx m²): its moment-corrected share Δm/L is unbounded. Not " *
-                        "supported (0092 MT1, interim): split the cell or make the edge types agree."))
+                        "differ there ($Dx m²): its moment-corrected share Δm/L is unbounded. These end " *
+                        "moments are not strip_line_moments' (its near-tip rule gives such a strip the " *
+                        "half split, zero end moments, 0092 MT1)."))
                 end
                 surplus += _abs_ratio_integral(Da, Dz, La, Lz, h, 1e-12 * mscale)
             end
@@ -742,20 +755,32 @@ function _moment_profile(segs, bands, types, ems, e::Int, envelope::Bool, ltol::
         return L, _station_m(ems[e], α, αm) -
                   _station_m(ems[f], _seg_α_at(segs, f, τ), _seg_α_at(segs, f, _seg_t_at(segs, e, αm)))
     end
-    # Ps = (piece, a point inside the interval).
+    # Ps = (piece, a point inside the station segment, the envelope's branch on the
+    # interval: corrected where Δm > 0 inside it). The branch is the interval's, not the
+    # point's: at a tie point each side takes its own (the seed's direction, B3).
     function width(Ps, α)
         P = Ps[1]
         L, Δ = strip(P, α, Ps[2])
         P.whole && return s1 * L
         h = L / 2
-        (L > 0 && (!envelope || (abs(v(Δ)) > tie && Δ > 0))) || return s1 * h
+        (L > 0 && (!envelope || Ps[3])) || return s1 * h
         return s1 * (h + Δ / L)
     end
-    nodes = Tuple{T, T, Tuple{_GrashofPiece{T}, T}}[]
+    nodes = Tuple{T, T, Tuple{_GrashofPiece{T}, T, Bool}}[]
+    # The envelope's branch on (x, y) ⊂ a station interval with hint xm (Δm affine there):
+    # refused where Δm ties along the whole interval and the seed moves it.
+    function branch(P, x, y, xm)
+        D = strip(P, (x + y) / 2, xm)[2]
+        abs(v(D)) <= tie && _part0(D) != 0 && throw(ArgumentError(
+            "strip_split_tangent: on the cell $([(v(p[1]), v(p[2])) for p in outline]), edge " *
+            "$e: the half and the moment-corrected shares tie on α ∈ ($(v(x)), $(v(y))) along the " *
+            "edge and the seed moves them apart; the envelope's derivative is one-sided there."))
+        return abs(v(D)) > tie && D > 0
+    end
     for (a, b, Ps) in ivs
-        P = Ps[1]
+        P = Ps[1]::_GrashofPiece{T}         # axis 1 crosses the edge (s1 > 0): a piece everywhere
         if P.whole
-            push!(nodes, (a, b, (P, (a + b) / 2)))
+            push!(nodes, (a, b, (P, (a + b) / 2, false)))
             continue
         end
         f = far(P)
@@ -768,26 +793,40 @@ function _moment_profile(segs, bands, types, ems, e::Int, envelope::Bool, ltol::
             a < α < b && push!(cuts, α)
         end
         sort!(unique!(cuts))
+        if envelope
+            # A tie at a break where Δm is continuous and changes branch (B3): the two sides
+            # share one node, whose derivative is taken from one side's formula. It is the
+            # crossing, value exactly z, moving at −dΔm/Δm′ with Δm′ the slope on the
+            # corrected side: then the half side's formula (which has no Δm) and the
+            # corrected side's give the node the same derivative, and each side's profile
+            # has its own branch's derivative. Where the crossing truly moves differs only
+            # in a sliver whose area is second order in the seed.
+            for i in 2:(length(cuts) - 1)
+                x, z, y = cuts[i - 1], cuts[i], cuts[i + 1]
+                Dl, Dr = strip(P, z, (x + z) / 2)[2], strip(P, z, (z + y) / 2)[2]
+                (abs(v(Dl)) <= tie && abs(v(Dr)) <= tie) || continue
+                bl, br = branch(P, x, z, (x + z) / 2), branch(P, z, y, (z + y) / 2)
+                bl == br && continue
+                zf = bl ? x : y
+                Dz = bl ? Dl : Dr
+                slope = (strip(P, zf, (z + zf) / 2)[2] - Dz) / (zf - z)
+                cuts[i] = z - (Dz - v(Dz)) / slope
+            end
+        end
         for k in 1:(length(cuts) - 1)
             x, y = cuts[k], cuts[k + 1]
             y > x || continue
             xm = (x + y) / 2
             if envelope
                 Dx, Dy = strip(P, x, xm)[2], strip(P, y, xm)[2]
-                for (z, D) in ((x, Dx), (y, Dy))
-                    abs(v(D)) <= tie && _part0(D) != 0 && throw(ArgumentError(
-                        "strip_split_tangent: on the cell $([(v(p[1]), v(p[2])) for p in outline]), edge " *
-                        "$e: the half and the moment-corrected shares tie at α = $(v(z)) along the edge " *
-                        "and the seed moves them apart; the envelope's derivative is one-sided there."))
-                end
                 if abs(v(Dx)) > tie && abs(v(Dy)) > tie && (Dx > 0) != (Dy > 0)
                     # Δm is affine on (x, y): the shares cross at its root, which moves.
                     c = x + Dx / (Dx - Dy) * (y - x)
-                    push!(nodes, (x, c, (P, xm)), (c, y, (P, xm)))
+                    push!(nodes, (x, c, (P, xm, branch(P, x, c, xm))), (c, y, (P, xm, branch(P, c, y, xm))))
                     continue
                 end
             end
-            push!(nodes, (x, y, (P, xm)))
+            push!(nodes, (x, y, (P, xm, envelope && branch(P, x, y, xm))))
         end
     end
     peak = maximum(abs(v(width(Ps, a + r * (b - a)))) for (a, b, Ps) in nodes for r in (0.0, 0.25, 0.5, 0.75, 1.0))

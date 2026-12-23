@@ -123,7 +123,8 @@ include("Tributary/one_way.jl")
 
 include("Loads/strip_split.jl")          # A-47 3b: cell pressure onto edge beams
 include("Tributary/strip_line.jl")       # 0092 MT1: strip-line support moments
-export TributarySplit, strip_split, strip_split_tangent, pressure_seed, strip_line_moments
+export TributarySplit, strip_split, strip_split_tangent, pressure_seed, strip_line_moments,
+       strip_line_moments_tangent
 
 include("Model/model.jl")
 # Model type (frames + shells)
