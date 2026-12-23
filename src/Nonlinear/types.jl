@@ -44,8 +44,8 @@ end
 Result container for P-delta analysis.
 
 # Fields
-- `converged::Bool`: Did the iteration converge?
-- `iterations::Int`: Number of iterations taken
+- `iterations::Int`: Number of iterations taken (to convergence: [`solve_pdelta!`](@ref)
+  throws `AsapAnalysisError(:nonconvergence)` otherwise)
 - `amplification::Float64`: largest lateral (global X, Y) nodal translation of the
   second-order solution over that of the first-order one. Vertical translation,
   axial shortening and rotations are excluded. `NaN` when the first-order run
@@ -58,14 +58,11 @@ storey and with its code clause (Register A-15).
 
 # Example
 ```julia
-result = solve_pdelta!(model; max_iter=10, tol=1e-3)
-if result.converged
-    println("Amplification factor: ", result.amplification)
-end
+result = solve_pdelta!(model; max_iter=10, tol=1e-3)   # throws if it does not converge
+println("Amplification factor: ", result.amplification)
 ```
 """
 struct PDeltaResult
-    converged::Bool
     iterations::Int
     amplification::Float64           # max lateral translation, 2nd / 1st order
 end

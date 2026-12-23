@@ -188,7 +188,6 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         h = _lt_model()
         m = h.m
         res = solve_pdelta!(m; tol = 1e-13, max_iter = 200)
-        @test res.converged
         C = _le_constraints(m)
         Z = nullspace(Matrix(C[:, m.freeDOFs]))
         _, _, _, _, rn, Fn = Asap._pdelta_jacobian(m, m.u)

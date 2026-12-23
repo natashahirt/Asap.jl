@@ -1133,7 +1133,8 @@ end
 
 """
     displacement_tangent(model, f::StiffnessFactor, U::StridedMatrix{Float64}, basis,
-                         seeds::AbstractVector{ParameterSeed}) -> Array{Float64, 3}
+                         seeds::AbstractVector{ParameterSeed};
+                         delta::Union{Nothing, Array{Float64, 3}} = nothing) -> Array{Float64, 3}
 
 Tangent-mode sensitivities of the pure-path displacements (0010 §3.3, Register A-9 G2):
 `dU[:, b, j]` is dU[:, b]/dp_j on the solve DOFs `f._dofs`, `length(f._dofs) × nb × ns`,
@@ -1152,16 +1153,30 @@ back-substitution on `f` per seed. Same seeds, factor requirements (the free-DOF
 stiffness alone) and per-element and per-load checks as the single-case method; a seeded
 load must be in some basis column. Throws `DimensionMismatch` on the size of `U`, and
 `ArgumentError` for what `load_matrix` refuses.
+
+`delta`, when given (`nDOFs × length(basis) × length(seeds)`, m and rad), is overwritten
+with δ = dT u_b (register A-758): nonzero only at the tied slave translations of the links
+a seed moves relative to their masters, zero otherwise. The full derivative of basis column
+`b` is then exact: `full_displacements(f, dU[:, :, j]) .+ delta[:, :, j]`. Without it the
+expansion `full_displacements(f, dU[:, :, j])` omits δ. `dU` is the same either way.
 """
 function displacement_tangent(model::Model, f::StiffnessFactor,
                               U::StridedMatrix{Float64},
                               basis::AbstractVector{<:AbstractVector{<:AbstractLoad}},
-                              seeds::AbstractVector{ParameterSeed})
+                              seeds::AbstractVector{ParameterSeed};
+                              delta::Union{Nothing, Array{Float64, 3}} = nothing)
+    delta === nothing || size(delta) == (model.nDOFs, length(basis), length(seeds)) ||
+        throw(DimensionMismatch("displacement_tangent: delta has size $(size(delta)); it must be " *
+                                "(nDOFs, length(basis), length(seeds)) = " *
+                                "$((model.nDOFs, length(basis), length(seeds)))."))
     rhs, X, lt = _basis_tangent_rhs(model, f, U, basis, seeds, "displacement_tangent")
+    delta === nothing || fill!(delta, 0.0)
     dU = Array{Float64}(undef, length(f._dofs), length(basis), length(seeds))
     for j in eachindex(seeds)                    # K_r dU = Tᵀ(rhs − Kδ) − dTᵀc (0061 §4)
-        dU[:, :, j] = solve(f, first(_reduce_moved(f, model, view(rhs, :, :, j), _moves(lt, j), X,
-                                                   lt === nothing ? nothing : lt.force)))
+        P, δ = _reduce_moved(f, model, view(rhs, :, :, j), _moves(lt, j), X,
+                             lt === nothing ? nothing : lt.force)
+        dU[:, :, j] = solve(f, P)
+        (delta === nothing || δ === nothing) || (delta[:, :, j] .= δ)    # du = T dU + δ
     end
     return dU
 end

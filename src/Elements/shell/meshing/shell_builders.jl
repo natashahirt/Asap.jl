@@ -3,8 +3,8 @@
 # ============================================================================
 
 """
-    Shell(corners, section; edge_support_type, n=4, target_edge_length=nothing, id=:shell, ...)
-    Shell(corners, n, section; edge_support_type, ...)
+    Shell(corners, section; edge_support_type, n = nothing, target_edge_length = nothing, id = :shell, ...)
+    Shell(corners, n, section; edge_support_type, target_edge_length = nothing, ...)
 
 Create triangular shell elements from any polygon with support conditions.
 
@@ -13,14 +13,15 @@ Create triangular shell elements from any polygon with support conditions.
   Every triangle is counter-clockwise seen from +Z (shell normal +Z); the mesher throws,
   naming the triangle, if one is not (register C-6).
 - `section`: `ShellSection` defining thickness and material properties
-- `n`: Subdivision level (default: 4). Higher = finer mesh. Ignored when `target_edge_length` is set.
+- `n`: Subdivision level. Higher = finer mesh. `n` and `target_edge_length` size the mesh
+  two ways and are exclusive in both forms: giving both throws an `ArgumentError` (0067).
+  Keyword form: with neither the mesh is sized by `target_edge_length = 0.25`. Positional
+  form: pass `n = nothing` to size by `target_edge_length`; neither throws.
 
 # Keyword Arguments — mesh sizing
-- `target_edge_length`: Target element size in m (default: `0.25`). Overrides `n` when provided.
-  For rectangular panels with no features and no refinement, uses the structured mesh
-  (45°); otherwise Ruppert refinement with a 30° minimum angle, uniform at this size or
-  graded to `refinement_edge_length` (area D Q3).
-  Set to `nothing` to fall back to legacy `n`-based meshing.
+- `target_edge_length`: Target element size in m (exclusive with `n`, above). For rectangular panels with no features and no
+  refinement, uses the structured mesh (45°); otherwise Ruppert refinement with a 30°
+  minimum angle, uniform at this size or graded to `refinement_edge_length` (area D Q3).
 - `mesh_density_warn_shortest_side_m`: Optional. When set (meters), mesh-density warnings use this as the
   reference shortest side instead of the polygon bounding-box `min(Lx, Ly)`. Use for one shell covering
   many structural cells so warnings reflect per-cell `n`, not divisions across the full outline.
@@ -105,7 +106,7 @@ shells = Shell((n1, n2, n3, n4), 6, section; edge_support_type = :pinned)
 """
 function Shell(
     corners::Union{NTuple{N, Node}, Vector{Node}},
-    n::Int,
+    n::Union{Int, Nothing},
     section::ShellSection;
     id::Symbol = :shell,
     interior_nodes::Vector{Node} = Node[],
@@ -133,6 +134,7 @@ function Shell(
     edge_support_type === nothing && throw(ArgumentError(
         "Shell: edge_support_type is required (no default, register A-268): pass the outline " *
         "fixity, e.g. edge_support_type = :pinned, :fixed, :zfixed, :free or a Vector{Bool}."))
+    _check_mesh_size(n, target_edge_length)
     interior_support_type === :free || throw(ArgumentError(
         "interior_support_type = $interior_support_type has no effect: interior support lines were removed (A-50). " *
         "Mesh a wall line with interior_constrained_lines and set the supports on the nodes that land on it."))
@@ -257,8 +259,7 @@ function Shell(
         # angles under 60° (Ruppert; Shewchuk 2002), and the area limit is uniform
         # (`far_h`) unless refinement targets ask for `h_near` near them (user,
         # 13 Dec 2026, area D Q3: the dense-grid path had no angle bound).
-        n >= 1 || throw(ArgumentError("Shell: n = $n; the subdivision level must be at least 1"))
-        far_h = h_far !== nothing ? h_far : max(Lx, Ly) / n
+        far_h = h_far !== nothing ? h_far : max(Lx, Ly) / (n::Int)
         # The far size at a plan point: far_h, or a region's size.
         far_size = p -> isempty(sized) ? far_h : _far_size(sized, far_h, p, tol_geom)
         interior_node_pts = Tuple{Float64, Float64}[(node.position[1], node.position[2])
@@ -355,11 +356,12 @@ function Shell(
     end
 end
 
-# Keyword-n version (default target_edge_length = 0.25 m)
+# Keyword form: `n` or `target_edge_length`, not both (0067 critic, 22 Dec 2026: `n` was
+# ignored under a 0.25 m default); neither gives target_edge_length = 0.25 m.
 function Shell(
     corners::Union{NTuple{N, Node}, Vector{Node}},
     section::ShellSection;
-    n::Int = 4,
+    n::Union{Int, Nothing} = nothing,
     id::Symbol = :shell,
     interior_nodes::Vector{Node} = Node[],
     interior_patches::Vector{ShellPatch} = ShellPatch[],
@@ -368,7 +370,7 @@ function Shell(
     holes::Vector = [],
     edge_support_type::Union{Symbol, Vector{Bool}, Nothing} = nothing,
     interior_support_type::Union{Symbol, Vector{Bool}} = :free,
-    target_edge_length::Union{Real, Nothing} = 0.25,
+    target_edge_length::Union{Real, Nothing} = nothing,
     refinement_edge_length::Union{Real, Nothing} = nothing,
     refinement_radius::Union{Real, Nothing} = nothing,
     refinement_targets::Union{Symbol, AbstractVector} = :auto,
@@ -377,6 +379,7 @@ function Shell(
     material_axis = nothing,
     reference_normal = (0.0, 0.0, 1.0),
 ) where N
+    n === nothing && target_edge_length === nothing && (target_edge_length = 0.25)   # both: throws below
     return Shell(corners, n, section; 
         id=id, 
         interior_nodes=interior_nodes,
@@ -395,6 +398,18 @@ function Shell(
         material_axis=material_axis,
         reference_normal=reference_normal,
     )
+end
+
+"""`n` (subdivision level, ≥ 1) or `target_edge_length` (m) sizes a `Shell` mesh: exactly one
+(0067 critic, 22 Dec 2026: the other was silently ignored)."""
+function _check_mesh_size(n, target_edge_length)
+    n === nothing || target_edge_length === nothing || throw(ArgumentError(
+        "Shell: n = $n and target_edge_length = $target_edge_length are both given; pass one " *
+        "(n: subdivision level; target_edge_length: element size in m)."))
+    n === nothing && target_edge_length === nothing && throw(ArgumentError(
+        "Shell: pass n (subdivision level) or target_edge_length (element size in m) to size the mesh."))
+    n === nothing || n >= 1 || throw(ArgumentError("Shell: n = $n; the subdivision level must be at least 1"))
+    return nothing
 end
 
 """Set `material_axis` and `reference_normal` (the `ShellTri3` keywords; the assignment

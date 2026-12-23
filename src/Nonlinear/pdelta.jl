@@ -46,8 +46,8 @@ Perform P-delta analysis with iterative geometric stiffness update.
 - `verbose::Bool`: Print iteration info (default: false)
 
 # Returns
-- `PDeltaResult`: Contains convergence info, iterations, amplification
-  (largest lateral translation, second order / first order; see `PDeltaResult`)
+- `PDeltaResult`: iterations and amplification (largest lateral translation, second order
+  / first order; see `PDeltaResult`). Returned only on convergence.
 
 # Algorithm
 1. Linear static analysis: K·u₁ = F
@@ -71,14 +71,9 @@ forces of the previous state (0062 §2.6, §3; `Pf` at the first-order state, th
 # Example
 ```julia
 model = Model(nodes, columns ∪ beams, gravity_loads ∪ lateral_loads)
-result = solve_pdelta!(model; max_iter=10, tol=0.001)
-
-if result.converged
-    println("Converged in ", result.iterations, " iterations")
-    println("Amplification factor: ", result.amplification)
-else
-    println("WARNING: Did not converge - structure may be unstable")
-end
+result = solve_pdelta!(model; max_iter=10, tol=0.001)   # throws if it does not converge
+println("Converged in ", result.iterations, " iterations")
+println("Amplification factor: ", result.amplification)
 ```
 
 # Notes
@@ -89,12 +84,20 @@ end
   moment along each member (A-469), so the end forces meeting at a node balance its load
   and reaction to the P-Δ residual. That K_G is the one the next iteration solves with,
   so the iterates are those of solving with the previous state's K_G
-- If diverging, check if structure is near buckling (solve_buckling!)
+- Throws `AsapAnalysisError` (kind `:nonconvergence`) when the iteration diverges (‖u‖ above
+  100× the first-order ‖u‖) or `max_iter` iterations pass with ‖Δu‖/‖u‖ ≥ `tol`, naming
+  which, the iteration count and the last relative change. The model is then put back in
+  the first-order state the call starts from (a linear solve: `u`, reactions, element and
+  node results, `_reactions_from = :linear`), so no reader takes an unconverged iterate.
+  A diverging iteration usually means the loads are near buckling (`critical_load_factor`).
 - Throws `AsapAnalysisError` (kind `:indefinite`, naming the DOF and node of the first
   non-positive pivot) when `S + K_G` is not positive definite at any iteration: the loads
   are at or beyond the first elastic buckling load, and no result is returned (A-82;
   the factor is Cholesky only). The margin to buckling is `critical_load_factor(model)`
   (λ₁ from the first-order K_G); Asap applies no code limit to it
+- Whatever throws once the iteration has started (`:indefinite`, `:nonconvergence`, a
+  non-finite state), the model is first put back in the first-order state the call starts
+  from, as for `:nonconvergence` above: no iterate is left written.
 """
 function solve_pdelta!(model::Model; 
                        max_iter::Int = 10, 
@@ -108,7 +111,7 @@ function solve_pdelta!(model::Model;
     n_free = length(idx)
     
     if n_free == 0
-        return PDeltaResult(true, 0, NaN)   # no free DOFs: no sway, ratio undefined
+        return PDeltaResult(0, NaN)   # no free DOFs: no sway, ratio undefined
     end
     
     # Store first-order displacement for amplification calculation
@@ -120,7 +123,11 @@ function solve_pdelta!(model::Model;
     
     converged = false
     iter = 0
+    rel_change = NaN
 
+    # Any throw from here on puts the model back in the first-order state above (0067):
+    # no iterate is left written for a reader to take.
+    try
     # Geometric stiffness from the first-order internal forces, and the one factor of
     # S + K_G on the free DOFs (shells kept; through the model's links, Tᵀ(S + K_G)T).
     Kg = _assemble_geometric_stiffness(model, false)
@@ -149,8 +156,7 @@ function solve_pdelta!(model::Model;
         _mark_u_unsolved!(model)
         
         # Reactions and element forces with the K_G of this state, which is also the
-        # next iteration's (A-40, Register A-41(f), A-469). A throw in the next refactor!
-        # leaves this state written whole.
+        # next iteration's (A-40, Register A-41(f), A-469).
         Kg, dPf = _post_process_pdelta!(model)
         
         # Check convergence
@@ -167,26 +173,38 @@ function solve_pdelta!(model::Model;
         end
         
         # Check for divergence
-        if norm(model.u) > 100 * norm(u_first) && norm(u_first) > 1e-10
-            @warn "P-delta iteration diverging - structure may be unstable"
-            break
-        end
+        norm(model.u) > 100 * norm(u_first) && norm(u_first) > 1e-10 &&
+            _throw_pdelta_nonconvergence(:diverged, iter, rel_change, max_iter, tol)
         
         u_prev = copy(model.u)
     end
     
+    converged || _throw_pdelta_nonconvergence(:max_iter, iter, rel_change, max_iter, tol)
+    catch err
+        err isa InterruptException || _first_order_state!(model)
+        rethrow()
+    end
     amplification = _lateral_amplification(u_first, model.u, model.nNodes)
     
     if verbose
-        if converged
-            println("Converged in $iter iterations")
-        else
-            println("Did not converge after $max_iter iterations")
-        end
+        println("Converged in $iter iterations")
         println("Amplification factor: $(round(amplification, digits=4))")
     end
     
-    return PDeltaResult(converged, iter, amplification)
+    return PDeltaResult(iter, amplification)
+end
+
+"""Throw `AsapAnalysisError(:nonconvergence)` for `solve_pdelta!` (whose `catch` first puts the
+model back in its first-order state)."""
+@noinline function _throw_pdelta_nonconvergence(reason::Symbol, iter::Int, rel_change::Float64,
+                                      max_iter::Int, tol::Float64)
+    why = reason === :diverged ?
+        "the iterate diverged (‖u‖ above 100× the first-order ‖u‖) at iteration $iter" :
+        "it did not converge in max_iter = $max_iter iterations"
+    throw(AsapAnalysisError(:nonconvergence,
+        "solve_pdelta!: $why; last relative change ‖Δu‖/‖u‖ = $rel_change (tol = $tol). " *
+        "The model is back in its first-order state. Near buckling? See critical_load_factor.",
+        (; reason, iterations = iter, rel_change, max_iter, tol)))
 end
 
 # =============================================================================

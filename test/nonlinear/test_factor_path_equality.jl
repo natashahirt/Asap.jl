@@ -79,7 +79,6 @@ end
         @testset "$name: P-Δ (to round-off)" begin
             mf = build(); mw = build()
             r = solve_pdelta!(mf; max_iter = 30, tol = 1e-10)
-            @test r.converged
             it = _g6_writer_pdelta!(mw; max_iter = 30, tol = 1e-10)
             @test it == r.iterations
             # One solve of F − dPf against the adapter's solve of F plus a second of −dPf
