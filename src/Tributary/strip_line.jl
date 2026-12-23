@@ -32,26 +32,32 @@ spans of lengths `L₁` and `L₂` with far moments `M₀`, `M₂`,
 `M = L²/8` at the middle of two (aisc-scm-14th Table 3-23 case 29, PDF p. 414) and `L²/10` at
 the interior supports of three (case 39, PDF p. 417).
 
-Stations: between the projected vertices of every panel in the frame the lines' make-up is
-fixed and each strip length is affine in `t`, so the moments are smooth there; the stations
-are the nodes of [`_refine_profile`](@ref) on each such interval (all of a line's moments
-at once, within `1e-4 ×` their sampled peak). Rectangular framing gives constant moments
+Stations: between the projected vertices of every panel joined to it through `:continuous`
+edges (its group) the lines' make-up is fixed and each strip length is affine in `t`, so the
+moments are smooth there; the stations are the nodes of [`_refine_profile`](@ref) on each such interval (all of a line's moments
+at once, `m/L` per strip within `1e-4 ×` the line's sampled peak share: the share
+`strip_split` makes of the interpolated moments). Rectangular framing gives constant moments
 between vertices, exact. At a vertex the moments can jump (the line's make-up changes):
 two stations at one `t`.
 
-Near tips (the user's decision of 22 Dec 2026): a strip supported at both ends that is
-shorter than `_STRIP_TIP_CUTOFF ×` the longest strip of its line (cantilevers counted) takes
-the half split: its end moments are zero in its own panel's lists (the line's other strips
-keep theirs, from the solve with every strip in it). Without this a strip shrinking to a
-tip beside a longer one carries `Δm/L → ∞` (its span clamps the neighbour, whose support
-moment stays finite, over a lever arm going to zero) and the uplift across the strips
-diverges like `ln(1/L)`. The switch is per strip on length, so a nearly triangular panel
-(a short edge, not a point) is caught too. Where the cutoff falls inside a band the
-moments jump there (two stations at one `t`), and the jump moves with the geometry.
+Near tips, the lever cap (the user's decision of 23 Dec 2026): the moments are the line
+solve's, but a supported strip's share divides `Δm` by `L_eff = max(L, k·L_adj)`, with
+`k = _STRIP_TIP_CUTOFF` and `L_adj` the longer of the strips adjacent to it across its two
+ends on the line at the same `t` (a cantilever counted; none at a `:discontinuous` end).
+The lists carry the moments as the share uses them: `m·L/L_eff` at both ends of a capped
+strip (unchanged where `L_eff = L`), so `strip_split`'s `L/2 + (mᵢ − mⱼ)/L` is
+`L/2 + (Mᵢ − Mⱼ)/L_eff` and each strip still carries `L`. Without the cap a strip shrinking
+to a tip beside a longer one carries `Δm/L → ∞` (its span holds the neighbour's finite
+support moment over a lever arm going to zero) and the uplift diverges like `ln(1/L)`.
+`L_eff` is continuous in the geometry; its kinks (where `L = k·L_adj`, or the two
+neighbours swap) are station breaks that move with the geometry. Cantilevers are not
+capped.
 
 ENGINEERING JUDGMENT (0092 MT1): a deck or one-way slab as prismatic strips of one EI on
 rigid, fastened supports; the moments are for full uniform load on every span; the
-cutoff `_STRIP_TIP_CUTOFF` (its value pending the user, register).
+lever cap's `k = _STRIP_TIP_CUTOFF` (0.2: below `r ≈ 0.21`–`0.26` the short span of two
+lifts off its far support by more than its own load, so it acts as a lever, not a span; the
+0092 piece 1 report, §8.2).
 
 Throws an `ArgumentError` naming the panel and edge for: a panel with two axes, a
 `:continuous` edge with any part of its length that has no coincident edge of a panel of
@@ -69,9 +75,9 @@ end
 """
     _STRIP_TIP_CUTOFF
 
-`k` of the near-tip rule (user, 22 Dec 2026): a strip supported at both ends and shorter
-than `k ×` the longest strip of its line takes the half split ([`strip_line_moments`](@ref)).
-ENGINEERING JUDGMENT; the value is proposed in the 0092 piece 1 report and awaits the user.
+`k` of the near-tip lever cap (user, 23 Dec 2026): a supported strip's share divides `Δm`
+by `max(L, k·L_adj)` ([`strip_line_moments`](@ref)). ENGINEERING JUDGMENT: 0.2, from the
+two-span lever criterion (0092 piece 1 report §8.2).
 """
 const _STRIP_TIP_CUTOFF = 0.2
 
@@ -87,15 +93,16 @@ for [`strip_split_tangent`](@ref)'s `dend_moments`.
 
 How: the line solve runs once in dual numbers, every comparison and every refinement
 decision taken on the values, so the stations are the same fractions of the same bands
-and the values equal `end_moments` bit for bit (checked; a mismatch throws). A cutoff
-jump (the near-tip rule) moves with the geometry and carries its `dt`. The derivative is
-exact for the stations Asap applies (as `strip_split_tangent`'s profiles).
+and the values equal `end_moments` bit for bit (checked; a mismatch throws). A kink of the
+lever cap moves with the geometry and carries its `dt`; at a tie at a single point the
+derivative is taken in the seed's direction. The derivative is exact for the stations Asap
+applies (as `strip_split_tangent`'s profiles).
 
 Throws an `ArgumentError` for a seed that tears the group (two panels' coincident vertices
-seeded differently), for a seed that separates two vertices of one axis class on one strip
-line (a band line splits: the derivative is one-sided), and where a strip's length ties
-the cutoff at a band line or along a band and the seed moves it across (one-sided: the
-jump would appear or vanish), naming the panel. Needs ForwardDiff loaded.
+seeded differently), for a seed that separates two vertices of one connected group of
+panels on one strip line (a band line splits: the derivative is one-sided), and where the
+lever cap ties along a finite length (`L = k·L_adj`, or two equal neighbours) and the seed
+moves the two branches apart (one-sided), naming the panel. Needs ForwardDiff loaded.
 """
 function strip_line_moments_tangent(end_moments::Vector{Vector{Vector{NTuple{2, Float64}}}},
                                     outlines::Vector{Vector{NTuple{2, Float64}}},
@@ -130,10 +137,12 @@ function strip_line_moments_tangent(end_moments::Vector{Vector{Vector{NTuple{2, 
             "but are seeded $dA and $dB; the seed would tear the group apart."))
     end
     reps, class = _strip_line_classes(axes, np)
-    for (c, u) in enumerate(reps)
+    group = _strip_line_groups(_strip_line_partners(outlines, edge_types, class, ltol))
+    for g in unique(group)                    # band lines split only their own group's lines (B1)
+        u = reps[class[findfirst(==(g), group)]]
         nrm = (-u[2], u[1])
         ts = sort!([(P[1] * nrm[1] + P[2] * nrm[2], dP[1] * nrm[1] + dP[2] * nrm[2], (p, k, j))
-                    for (p, k, j, P, dP) in pts if class[p] == c]; by = first)
+                    for (p, k, j, P, dP) in pts if group[p] == g]; by = first)
         for i in 1:(length(ts) - 1)
             ts[i + 1][1] - ts[i][1] <= ltol && abs(ts[i + 1][2] - ts[i][2]) > 1e-12 * scale && throw(ArgumentError(
                 "strip_line_moments_tangent: $(name(ts[i][3])) and $(name(ts[i + 1][3])) lie on one " *
@@ -207,10 +216,28 @@ function _strip_line_moments(outlines::Vector{Vector{NTuple{2, T}}}, axes, edge_
     ltol = _partition_length_tol(reduce(vcat, vout), 1e-6)
     reps, class = _strip_line_classes(axes, np)
     partners = _strip_line_partners(vout, edge_types, class, ltol)
-    for (c, u) in enumerate(reps)
-        _strip_line_class!(out, findall(==(c), class), u, outlines, edge_types, holes, partners, ltol)
+    group = _strip_line_groups(partners)
+    for g in unique(group)
+        ps = findall(==(g), group)
+        _strip_line_class!(out, ps, reps[class[ps[1]]], outlines, edge_types, holes, partners, ltol)
     end
     return out
+end
+
+"""The connected groups of panels (joined by `:continuous` partners, so of one axis class):
+a group id per panel. A group's strip lines and band lines are its own."""
+function _strip_line_groups(partners)
+    group = collect(eachindex(partners))
+    function root(p)
+        while group[p] != p
+            p = group[p]
+        end
+        return p
+    end
+    for p in eachindex(partners), es in partners[p], (q, _) in es
+        group[root(p)] = root(q)
+    end
+    return [root(p) for p in eachindex(partners)]
 end
 
 """Per panel and edge, the coincident `:continuous` edges `(q, j)` of panels in the same
@@ -256,7 +283,7 @@ function _strip_line_partners(outlines, edge_types, class, ltol)
     return partners
 end
 
-"""The stations of the panels `ps` of one axis class (unit axis `u`) into `out`."""
+"""The stations of the panels `ps` of one connected group (unit axis `u`) into `out`."""
 function _strip_line_class!(out, ps, u, outlines, edge_types, holes, partners, ltol)
     n = (-u[2], u[1])
     st(X) = (X[1] * u[1] + X[2] * u[2], X[1] * n[1] + X[2] * n[2])
@@ -314,14 +341,19 @@ function _strip_line_class!(out, ps, u, outlines, edge_types, holes, partners, l
             lengths(τ) = (t = tat(τ);
                           [max(zero(T), s_at(p, iR, t) - s_at(p, iL, t)) for (p, iL, iR) in line])
             free_ends = (ty(line[1][1], line[1][2]) === :free, ty(line[end][1], line[end][3]) === :free)
-            solve(τ) = _strip_line_solve(lengths(τ), free_ends)
-            peak = maximum(maximum(abs, solve(τ); init = zero(T)) for τ in (0.0, 0.25, 0.5, 0.75, 1.0))
-            for (τa, τb, short) in _strip_tip_pieces(lengths, free_ends, line, ltol)
-                f(_, τ) = (M = solve(τ);
-                           for r in eachindex(short)
-                               short[r] && (M[2r - 1] = zero(T); M[2r] = zero(T))
-                           end; M)
-                τs, Ms = _refine_profile(f, Vector{T}, [(τa, τb, nothing)], 1e-4 * peak, ltol / (t1 - t0))
+            f(_, τ) = (L = lengths(τ); _strip_lever_cap!(_strip_line_solve(L, free_ends), L, free_ends))
+            # Refined on m/L (each strip's moments over its length, ≥ ltol): the share
+            # strip_split makes of the interpolated moments, within 1e-4 × its sampled peak.
+            scale(_, τ) = (L = lengths(τ); T[max(L[(q + 1) ÷ 2], ltol) for q in 1:(2 * length(L))])
+            peak = zero(T)
+            for τ in (0.0, 0.25, 0.5, 0.75, 1.0)
+                Lτ, Mτ = lengths(τ), f(nothing, τ)
+                for r in eachindex(Lτ)
+                    peak = max(peak, Lτ[r] / 2 + abs(Mτ[2r - 1] - Mτ[2r]) / max(Lτ[r], ltol))
+                end
+            end
+            for (τa, τb) in _strip_lever_pieces(lengths, free_ends, line)
+                τs, Ms = _refine_profile(f, Vector{T}, [(τa, τb, nothing)], 1e-4 * peak, ltol / (t1 - t0), scale)
                 for (r, (p, iL, iR)) in enumerate(line), (side, i) in ((1, iL), (2, iR))
                     id = segs[p][i][3]
                     (id > 0 && edge_types[p][id] === :continuous) || continue
@@ -359,58 +391,103 @@ function _strip_line_class!(out, ps, u, outlines, edge_types, holes, partners, l
 end
 
 """
-The pieces `(τa, τb, short)` of a band (`τ` from 0 to 1 across it) on which the near-tip
-rule is fixed for the strips of one `line`: `short[r]` when strip `r` is supported at both
-ends and shorter than `_STRIP_TIP_CUTOFF ×` the longest strip of the line. In a band every
-strip length is affine in `τ`, so the rule changes only at a root of `L_r − k·L_j`
-(`f₀/(f₀ − f₁)` from its band-end values): those roots are the cuts, carrying the
-geometry's derivative in a dual run (the jump moves). Cuts between pieces with the same
-rule are dropped. In a dual run a tie `L_r = k·max L` at a band end (or along the band)
-that the seed moves throws, naming the panel: the jump would enter or leave the band, a
-one-sided derivative. A band end where every strip vanishes (a common tip) is exempt: the
-moments vanish there with the lengths, so no jump moves.
+`L_eff` of each strip of a line (lengths `L` in order, `free_ends` as `_strip_line_solve`):
+`(L_eff, which)` with `which` 0 for `L` itself, −1 or 1 for `k·L` of the neighbour before or
+after. Chosen on the values (the first of a tie within `1e-12 ×` the longest); in a dual run
+a tie takes the derivative of the branch with the larger one, the seed's direction, and
+keeps the value (so the values stay the Float64 run's bit for bit). Cantilevers and strips
+with no neighbour keep `L`.
 """
-function _strip_tip_pieces(lengths, free_ends, line, ltol)
+function _strip_lever(L, free_ends, r)
+    k = _STRIP_TIP_CUTOFF
+    v = _plain_value
+    n = length(L)
+    cand = ((L[r], 0),)
+    ((r == 1 && free_ends[1]) || (r == n && free_ends[2])) && return cand[1]
+    r > 1 && (cand = (cand..., (k * L[r - 1], -1)))
+    r < n && (cand = (cand..., (k * L[r + 1], 1)))
+    tie = 1e-12 * maximum(v, L)
+    best = cand[1]                    # by value, as the Float64 run (the first of a tie)
+    for c in cand[2:end]
+        v(c[1]) - v(best[1]) > tie && (best = c)
+    end
+    eltype(L) === Float64 && return best
+    dir = best                        # a tie's derivative: the seed's direction
+    for c in cand
+        abs(v(c[1]) - v(best[1])) <= tie && _part0(c[1]) > _part0(dir[1]) && (dir = c)
+    end
+    dir === best && return best
+    return (_split_number(_tangent_value(best[1]), _tangent_part(dir[1])), dir[2])
+end
+
+"""The line's end moments `m` (`_strip_line_solve`) as the shares use them: `m·L/L_eff` at
+both ends of each capped strip (`_strip_lever`), unchanged elsewhere."""
+function _strip_lever_cap!(m, L, free_ends)
+    for r in eachindex(L)
+        Le, w = _strip_lever(L, free_ends, r)
+        w == 0 && continue
+        m[2r - 1] *= L[r] / Le
+        m[2r] *= L[r] / Le
+    end
+    return m
+end
+
+"""
+The pieces `(τa, τb)` of a band (`τ` from 0 to 1 across it) on which every strip of `line`
+keeps one branch of its lever cap (`_strip_lever`). In a band the lengths are affine in `τ`,
+so a branch changes only at a root (`f₀/(f₀ − f₁)` from the band-end values) of `L_r − k·L_j`
+(`j` a neighbour) or of `L_{r−1} − L_{r+1}`, kept where the tied pair is the largest: those
+roots are the cuts, carrying the geometry's derivative in a dual run (the kink moves). In a
+dual run a tie along a whole piece whose branches the seed moves apart throws, naming the
+panel (the derivative is one-sided there).
+"""
+function _strip_lever_pieces(lengths, free_ends, line)
     k = _STRIP_TIP_CUTOFF
     v = _plain_value
     L0, L1 = lengths(0.0), lengths(1.0)
     T = eltype(L0)
     n = length(L0)
-    supported(r) = !((r == 1 && free_ends[1]) || (r == n && free_ends[2]))
-    function rule(τ)
-        L = [v(L0[r]) + τ * (v(L1[r]) - v(L0[r])) for r in 1:n]
-        Lm = maximum(L)
-        return Bool[supported(r) && L[r] < k * Lm for r in 1:n]
-    end
-    for (τ, L) in ((0.0, L0), (1.0, L1))
-        Lm = L[argmax(v.(L))]
-        v(Lm) > ltol || continue
-        for r in 1:n
-            g = L[r] - k * Lm
-            supported(r) && abs(v(g)) <= 1e-12 * v(Lm) && _part0(g) != 0 && throw(ArgumentError(
-                "strip_line_moments_tangent: on panel $(line[r][1]) a strip's length ties the near-tip " *
-                "cutoff ($k × the longest strip of its line) at the band end τ = $τ (t across the " *
-                "axis) and the seed moves it across; the derivative is one-sided there."))
-        end
-    end
+    lin(r, τ) = v(L0[r]) + τ * (v(L1[r]) - v(L0[r]))
     cuts = T[]
-    for r in 1:n, j in 1:n
-        (r != j && supported(r)) || continue
-        f0, f1 = L0[r] - k * L0[j], L1[r] - k * L1[j]
-        (v(f0) < 0 < v(f1) || v(f1) < 0 < v(f0)) && push!(cuts, f0 / (f0 - f1))
+    for r in 1:n
+        ((r == 1 && free_ends[1]) || (r == n && free_ends[2])) && continue
+        fs = Tuple{Int, Float64, Int, Float64}[]          # pairs (i, ci, j, cj): ci·L_i − cj·L_j
+        r > 1 && push!(fs, (r, 1.0, r - 1, k))
+        r < n && push!(fs, (r, 1.0, r + 1, k))
+        1 < r < n && push!(fs, (r - 1, k, r + 1, k))
+        for (i, ci, j, cj) in fs
+            f0, f1 = ci * L0[i] - cj * L0[j], ci * L1[i] - cj * L1[j]
+            tie = 1e-12 * max(maximum(v, L0), maximum(v, L1))   # a tie at a band end is no cut
+            (v(f0) < -tie && v(f1) > tie || v(f1) < -tie && v(f0) > tie) || continue
+            τc = f0 / (f0 - f1)
+            top = max(lin(r, v(τc)), r > 1 ? k * lin(r - 1, v(τc)) : 0.0, r < n ? k * lin(r + 1, v(τc)) : 0.0)
+            ci * lin(i, v(τc)) >= top * (1 - 1e-12) && push!(cuts, τc)
+        end
     end
     sort!(cuts; by = v)
     ends = [zero(T); cuts; one(T)]
-    pieces = Tuple{T, T, Vector{Bool}}[]
+    pieces = Tuple{T, T}[]
     for i in 1:(length(ends) - 1)
         a, b = ends[i], ends[i + 1]
         v(b) > v(a) || continue
-        c = rule((v(a) + v(b)) / 2)
-        if !isempty(pieces) && pieces[end][3] == c
-            pieces[end] = (pieces[end][1], b, c)
-        else
-            push!(pieces, (a, b, c))
+        if T !== Float64
+            L = lengths((v(a) + v(b)) / 2)
+            tie = 1e-12 * maximum(v, L)
+            for r in 1:n
+                ((r == 1 && free_ends[1]) || (r == n && free_ends[2])) && continue
+                Le, w = _strip_lever(L, free_ends, r)
+                others = w == 0 ? () : ((L[r], 0),)
+                r > 1 && w != -1 && (others = (others..., (k * L[r - 1], -1)))
+                r < n && w != 1 && (others = (others..., (k * L[r + 1], 1)))
+                for (c, _) in others
+                    abs(v(c) - v(Le)) <= tie && _part0(c) != _part0(Le) && throw(ArgumentError(
+                        "strip_line_moments_tangent: on panel $(line[r][1]) a strip's lever cap " *
+                        "(max(L, $k × the adjacent strip)) ties along τ ∈ ($(v(a)), $(v(b))) of a band " *
+                        "and the seed moves the branches apart; the derivative is one-sided there."))
+                end
+            end
         end
+        push!(pieces, (a, b))
     end
     return pieces
 end

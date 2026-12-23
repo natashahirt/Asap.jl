@@ -329,8 +329,9 @@ two-axis widths (`_refine_profile`, `1e-4 ×` its peak). Its balance check expec
 form from the end moments (envelope). Throws an `ArgumentError` for `end_moments` with two
 axes (naming the cell; an interim refusal), `envelope` without `end_moments`, a station
 list that breaks the rules above (naming the edge), and a supported strip that shrinks to
-nothing where its end moments differ (`Δm/L` unbounded there, naming the cell; end moments
-from [`strip_line_moments`](@ref) never do, its near-tip rule zeroes them).
+nothing (`L ≤ ltol`) where its end moments differ by more than `L ×` the largest station
+moment `/ ltol` (`Δm/L` unbounded there, naming the cell; end moments from
+[`strip_line_moments`](@ref) never do: its lever cap scales them by `L/L_eff`).
 
 Throws an `ArgumentError` naming the edge, beam, hole, strip or point for: lengths that
 do not match, an unknown edge type, a beam on a free edge or none on another edge,
@@ -631,10 +632,10 @@ _seg_α_at(segs, i, t) = ((P, Q, _) = segs[1][i]; (t - P[2]) / (Q[2] - P[2]))
 One sweep over every one-axis strip of the cell (frame 1 of [`_grashof_frames`](@ref),
 `ems` the end moments per loop edge): refuses a strip free at both ends (as the one-way
 partition), refuses a supported strip that shrinks to nothing (length ≤ `ltol`) at a point
-where its end moments differ (`Δm/L` is unbounded there; `strip_line_moments` never gives
-such moments: its near-tip rule zeroes them, so this refuses only end moments from
-elsewhere), and returns the envelope state's surplus
-over the area, `∫ |mᵢ − mⱼ|/L dt` over the supported strips (one end gains
+where its end moments differ by more than `L·mscale/ltol` (`mscale` the largest station
+moment; `Δm/L` is unbounded there; `strip_line_moments`' moments vanish with `L` near a tip,
+its lever cap scales them by `L/L_eff`, so this refuses only end moments from elsewhere),
+and returns the envelope state's surplus over the area, `∫ |mᵢ − mⱼ|/L dt` over the supported strips (one end gains
 `max(0, (mᵢ − mⱼ)/L)` per unit width, the other none). Exact: between the strip band
 lines and the stations of both end edges, `Δm` and `L` are affine in `t`, so each piece
 (split at the root of `Δm`) is `∫ (a + b·x)/(c + d·x) dx` in closed form (`_affine_ratio_integral`).
@@ -674,12 +675,12 @@ function _moment_sweep(segs, bands, types, ems, ltol::Float64, outline)
                 Da, Dz = Δ(ta, tm), Δ(tz, tm)
                 La, Lz = L(ta), L(tz)
                 for (Lx, Dx, tx) in ((La, Da, ta), (Lz, Dz, tz))
-                    Lx <= ltol && abs(Dx) > 1e-12 * mscale && throw(ArgumentError(
+                    Lx <= ltol && abs(Dx) > 1e-12 * mscale + Lx * mscale / ltol && throw(ArgumentError(
                         "strip_split: the one-way strip at t = $tx m (along the axis normal) shrinks " *
                         "to nothing between edges $eL and $eR of the cell $outline, whose end moments " *
                         "differ there ($Dx m²): its moment-corrected share Δm/L is unbounded. These end " *
-                        "moments are not strip_line_moments' (its near-tip rule gives such a strip the " *
-                        "half split, zero end moments, 0092 MT1)."))
+                        "moments are not strip_line_moments' (its lever cap scales a strip's end moments by " *
+                        "L/L_eff, 0092 MT1)."))
                 end
                 surplus += _abs_ratio_integral(Da, Dz, La, Lz, h, 1e-12 * mscale)
             end
@@ -1230,7 +1231,7 @@ _pnorm(x::Union{Tuple, AbstractVector}) = sqrt(sum(abs2, x))
 _edge_lα(segs, e, ltol) = ((P, Q, _) = segs[1][e]; ltol / hypot(Q[1] - P[1], Q[2] - P[2]))
 
 """
-    _refine_profile(f, V, ivs, tol, lα) -> (α, v)
+    _refine_profile(f, V, ivs, tol, lα[, scale]) -> (α, v)
 
 Nodes of the piecewise-linear profile of `f(Ps, α)` (a width, a moment vector, or the
 support moments of a strip line, of type `V`) on the elementary intervals
@@ -1239,7 +1240,10 @@ of a parameter): both ends of every interval (one node where the one-sided value
 then bisection until the profile is within `tol/2` (in norm) of `f` at the quarter, mid
 and three-quarter points of every segment longer than `lα` (`ltol`, the cell's length
 tolerance, as a fraction of the parameter's length, `_edge_lα`). The quarter points are
-the halves' midpoints, so a bisected segment passes its values on.
+the halves' midpoints, so a bisected segment passes its values on. With `scale(Ps, α)` (a
+vector like `f`'s) the deviation is measured componentwise divided by it: the strip line
+passes its strips' lengths, so the check is on `m/L`, the share `strip_split` makes of
+interpolated moments (near a tip `L → 0` would otherwise magnify an error in `m`).
 
 A segment no longer than `ltol` is accepted as is, within `tol/2` or not: the split resolves
 nothing below `ltol` (A-47 3b-6). What that costs: the segment's end values are `f`'s, so its
@@ -1254,14 +1258,15 @@ proven bound between them). The recursion ends: a segment no longer than `ltol` 
 accepted and no edge is longer than the bounding-box diagonal, `≤ 10⁶·ltol`, so the depth
 is at most about 20.
 """
-function _refine_profile(f, ::Type{V}, ivs, tol, lα) where {V}
+function _refine_profile(f, ::Type{V}, ivs, tol, lα, scale = nothing) where {V}
     α, v = eltype(V)[], V[]          # eltype: the number type of a width or a moment vector
+    dev(Ps, x, d) = scale === nothing ? _pnorm(d) : _pnorm(d ./ scale(Ps, x))
     # Recursion through the argument `r`: a closure that names itself is boxed.
     function refine!(r, Ps, a, fa, m, fm, b, fb)        # m = (a + b) / 2, fm = f(Ps, m)
         l, h = (a + m) / 2, (m + b) / 2
         fl, fh = f(Ps, l), f(Ps, h)
-        err = max(_pnorm(fl .- (3 .* fa .+ fb) ./ 4), _pnorm(fm .- (fa .+ fb) ./ 2),
-                  _pnorm(fh .- (fa .+ 3 .* fb) ./ 4))
+        err = max(dev(Ps, l, fl .- (3 .* fa .+ fb) ./ 4), dev(Ps, m, fm .- (fa .+ fb) ./ 2),
+                  dev(Ps, h, fh .- (fa .+ 3 .* fb) ./ 4))
         if err > tol / 2 && b - a > lα
             r(r, Ps, a, fa, l, fl, m, fm)
             r(r, Ps, m, fm, h, fh, b, fb)

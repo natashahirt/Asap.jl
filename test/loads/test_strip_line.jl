@@ -117,7 +117,9 @@ end
 """At height `y` (not through a vertex): the strips of every panel (x-crossings, even-odd
 over outline and holes), chained across `:continuous` edges by position, each line's
 support moments by a dense solve of the three-moment equation, and per strip its two end
-moments. Returns [(panel, xL, idL, xR, idR, mL, mR)] (id 0: a hole)."""
+moments, and its lever length `L_eff = max(L, k·L_adj)` (the lever cap, user 23 Dec 2026;
+`L_adj` the longer neighbour on the line, `L` for a cantilever). Returns
+[(panel, xL, idL, xR, idR, mL, mR, Leff)] (id 0: a hole)."""
 function _sl_ref_strips(outs, types, holes, y)
     S = []
     for p in eachindex(outs)
@@ -173,17 +175,14 @@ function _sl_ref_strips(outs, types, holes, y)
             end
         end
         M = A \ b
-        # Near-tip rule (user, 22 Dec 2026): a strip supported at both ends and shorter than
-        # k × the line's longest strip has no end moments of its own.
         k_tip = Asap._STRIP_TIP_CUTOFF
         for (r, k) in enumerate(line)
             p, xL, iL, xR, iR = S[k]
             mL = (r == 1 && fl) ? 0.0 : M[r]
             mR = (r == n && fr) ? 0.0 : M[r + 1]
-            if !((r == 1 && fl) || (r == n && fr)) && L[r] < k_tip * maximum(L)
-                mL = mR = 0.0
-            end
-            push!(out, (p, xL, iL, xR, iR, mL, mR))
+            Ladj = max(r > 1 ? L[r - 1] : 0.0, r < n ? L[r + 1] : 0.0)
+            Leff = ((r == 1 && fl) || (r == n && fr)) ? L[r] : max(L[r], k_tip * Ladj)
+            push!(out, (p, xL, iL, xR, iR, mL, mR, Leff))
         end
     end
     return out
@@ -195,14 +194,14 @@ function _sl_ref_width(outs, types, holes, p, e, X; state)
     o = outs[p]
     P, Q = o[e], o[mod1(e + 1, length(o))]
     sinθ = abs(Q[2] - P[2]) / hypot(Q[1] - P[1], Q[2] - P[2])
-    for (q, xL, iL, xR, iR, mL, mR) in _sl_ref_strips(outs, types, holes, X[2])
+    for (q, xL, iL, xR, iR, mL, mR, Leff) in _sl_ref_strips(outs, types, holes, X[2])
         q == p || continue
         L = xR - xL
         ty(id) = id == 0 ? :free : types[p][id]
         for (near, id, other, x, Δ) in ((true, iL, iR, xL, mL - mR), (false, iR, iL, xR, mR - mL))
             (id == e && abs(x - X[1]) < 1e-7) || continue
             ty(other) === :free && return sinθ * L
-            V = state === :half ? L / 2 : state === :corrected ? L / 2 + Δ / L : max(L / 2, L / 2 + Δ / L)
+            V = state === :half ? L / 2 : state === :corrected ? L / 2 + Δ / Leff : max(L / 2, L / 2 + Δ / Leff)
             return sinθ * V
         end
     end
@@ -320,30 +319,39 @@ end
             R, _, _ = _sl_row_reactions(spans)
             @test R ≈ _sl_beam(spans) rtol = 1e-10 atol = 1e-12
         end
-        # A line with strips below the near-tip cutoff: the solve itself still matches the
-        # frame with every strip in it; the split gives the short strips the half share and
-        # the others their corrected shares from the same moments.
+        # The lever cap (user, 23 Dec 2026): the moments are the full solve's; a supported
+        # strip's share divides Δm by L_eff = max(L, k·L_adj), L_adj its longer neighbour.
+        # Hand check, k = 0.2, spans 1 : 6 (discontinuous at both ends): M = (1 + 216)/(8·7)
+        # = 217/56 at the middle support (three-moment); the 1 m span's lever is 1.2 m: far end
+        # 1/2 − M/1.2, middle 1/2 + M/1.2 + 3 + M/6, far end of the 6 m span 3 − M/6.
+        @test Asap._STRIP_TIP_CUTOFF == 0.2
+        M = 217 / 56
+        @test Asap._strip_line_solve([1.0, 6.0], (false, false)) ≈ [0, M, M, 0] atol = 1e-14
+        @test _sl_beam([1.0, 6.0]) ≈ [0.5 - M, 3.5 + M + M / 6, 3 - M / 6] rtol = 1e-10    # exact: −3.375, 8.021, 2.354
+        R, per, _ = _sl_row_reactions([1.0, 6.0])
+        @test R ≈ [0.5 - M / 1.2, 0.5 + M / 1.2 + 3 + M / 6, 3 - M / 6] rtol = 1e-12
+        @test round.(R, digits = 3) == [-2.729, 7.375, 2.354]
+        @test per[1][1] + per[1][2] ≈ 1.0 rtol = 1e-14
+        @test per[2][1] + per[2][2] ≈ 6.0 rtol = 1e-14
+        # Capped only against the adjacent strip, not a long one further along (A1): 1.5 m
+        # beside 4 m (0.2 × 4 < 1.5) with an 8 m span three bays away stays exact.
+        R, _, _ = _sl_row_reactions([1.5, 4, 4, 4, 8])
+        @test R ≈ _sl_beam([1.5, 4, 4, 4, 8]) rtol = 1e-10
+        # A line with capped strips on both sides of a support: every share from the one
+        # solve (no zeroing, A2), each strip carrying L, the frame's moments unchanged.
         spans = [5.0, 0.5, 2.0, 7.0, 1.0, 1.0, 3.0, 0.2]
-        M = Asap._strip_line_solve(spans, (false, false))
-        Rs = zeros(9)
+        Ms = Asap._strip_line_solve(spans, (false, false))
+        _, per, em = _sl_row_reactions(spans)
         for r in 1:8
             L = spans[r]
-            Rs[r] += L / 2 + (M[2r - 1] - M[2r]) / L
-            Rs[r + 1] += L / 2 + (M[2r] - M[2r - 1]) / L
+            Le = max(L, 0.2 * max(r > 1 ? spans[r - 1] : 0.0, r < 8 ? spans[r + 1] : 0.0))
+            @test per[r][1] ≈ L / 2 + (Ms[2r - 1] - Ms[2r]) / Le rtol = 1e-12 atol = 1e-14
+            @test per[r][2] ≈ L / 2 + (Ms[2r] - Ms[2r - 1]) / Le rtol = 1e-12 atol = 1e-14
+            @test per[r][1] + per[r][2] ≈ L rtol = 1e-13
+            # The lists carry M·L/L_eff (the moments as the share uses them).
+            @test em[r][4][1][2] ≈ Ms[2r - 1] * L / Le rtol = 1e-14 atol = 1e-15
         end
-        @test Rs ≈ _sl_beam(spans) rtol = 1e-10 atol = 1e-12
-        _, per, _ = _sl_row_reactions(spans)
-        short = spans .< Asap._STRIP_TIP_CUTOFF * maximum(spans)
-        @test count(short) == 4                                  # 0.5, 1, 1, 0.2 beside 7 (k = 0.2)
-        for r in 1:8
-            L = spans[r]
-            if short[r]
-                @test all(per[r] .≈ (L / 2, L / 2))
-            else
-                @test per[r][1] ≈ L / 2 + (M[2r - 1] - M[2r]) / L rtol = 1e-12
-                @test per[r][2] ≈ L / 2 + (M[2r] - M[2r - 1]) / L rtol = 1e-12
-            end
-        end
+        @test count(r -> spans[r] < 0.2 * max(r > 1 ? spans[r - 1] : 0.0, r < 8 ? spans[r + 1] : 0.0), 1:8) == 3  # 0.5, 1 (beside 7) and 0.2
         # Values printed in 0092 §2 (exact three-moment line, in p·s; 3 decimals there).
         R, _, _ = _sl_row_reactions([1.0, 2.0]); @test R[2] ≈ 2.0625 rtol = 1e-14
         R, _, _ = _sl_row_reactions([1.0, 3.0]); @test round.(R, digits = 3) == [-0.375, 3.167, 1.208]
@@ -376,13 +384,13 @@ end
             @test la[2].widths[1] ≈ ref[2] rtol = 1e-10 atol = 1e-12
             @test lc[2].widths[1] == a                               # the root takes it all
         end
-        # A cantilever is never cut (the near-tip rule is for strips supported at both ends):
+        # A cantilever is never capped (the lever cap is for strips supported at both ends):
         # a = 0.5 beside 3 m keeps its root moment, in its own panel's list too.
         C = [(-0.5, 0.0), (0.0, 0.0), (0.0, 1.0), (-0.5, 1.0)]
         A = [(0.0, 0.0), (3.0, 0.0), (3.0, 1.0), (0.0, 1.0)]
         tC = [:discontinuous, :continuous, :discontinuous, :free]
         tA = [:discontinuous, :discontinuous, :discontinuous, :continuous]
-        @test 0.5 < Asap._STRIP_TIP_CUTOFF * 3.0 || Asap._STRIP_TIP_CUTOFF < 0.5 / 3
+        @test 0.5 < Asap._STRIP_TIP_CUTOFF * 3.0
         em = strip_line_moments([C, A], [_SL_X, _SL_X], [tC, tA])
         @test em[1][2] == [(0.0, 0.125), (1.0, 0.125)] && em[2][4] == [(0.0, 0.125), (1.0, 0.125)]
 
@@ -592,9 +600,10 @@ end
         bad = deepcopy(em[1]); bad[2] = [(0.0, 1.0), (0.6, 1.0), (0.4, 1.0), (1.0, 1.0)]
         @test _sl_throws(() -> strip_split(outs[1], bs, _SL_X, types[1], 1.0; end_moments = bad), "t decreases")
         @test _sl_throws(() -> strip_split(outs[1], bs, _SL_X, types[1], 1.0; end_moments = em[1][1:3]), "3 end_moments entries")
-        # A supported strip shrinking to nothing: strip_line_moments' near-tip rule gives it
-        # the half split (below); end moments that still differ there, from elsewhere, are
-        # refused.
+        # A supported strip shrinking to nothing: strip_line_moments' lever cap scales its
+        # moments by L/L_eff, so they vanish with L; moments that do so are taken even with a
+        # station within ltol of the tip (Δm/L bounded: here 1/2 m), and end moments that
+        # still differ at the tip, from elsewhere, are refused.
         tri = [(0.0, 0.0), (4.0, 0.0), (0.0, 4.0)]
         ttri = [:discontinuous, :continuous, :discontinuous]
         rect = [(4.0, 0.0), (8.0, 0.0), (8.0, 4.0), (0.0, 4.0)]
@@ -603,6 +612,10 @@ end
         @test _sl_split(tri, ttri, emt[1])[2] isa TributaryLoad
         hand = [[(0.0, 0.0), (1.0, 0.0)], [(0.0, 1.0), (1.0, 1.0)], [(0.0, 0.0), (1.0, 0.0)]]
         @test _sl_throws(() -> _sl_split(tri, ttri, hand), "Δm/L is unbounded")
+        lin = [[(0.0, 0.0), (1.0, 0.0)], [(0.0, 2.0), (1 - 1e-7, 2e-7), (1.0, 0.0)], [(0.0, 0.0), (1.0, 0.0)]]
+        ll = _sl_split(tri, ttri, lin)[2]
+        @test ll isa TributaryLoad
+        @test _sl_total(ll) ≈ 4 + 0.5 * 4 rtol = 1e-6                  # ∫ (L/2 + 1/2) dy
         # Negative widths are loads; non-finite ones are not.
         n1, n2 = Node([0.0, 0.0, 0.0], :fixed), Node([3.0, 0.0, 0.0], :fixed)
         e = Element(n1, n2, _SL_SEC)
@@ -611,41 +624,56 @@ end
         @test_throws AssertionError TributaryLoad(e, [0.0, 1.0], [NaN, 2.0], 1.0)
     end
 
-    @testset "near tips: the half split below the cutoff (user, 22 Dec 2026)" begin
+    @testset "near tips: the lever cap (user, 23 Dec 2026)" begin
         k = Asap._STRIP_TIP_CUTOFF
         no2 = [_SL_NOHOLE, _SL_NOHOLE]
         # A triangle beside a 4 m rectangle: the triangle's strip at height y has length
         # ε = 2 − y; its edge 3 runs down x = 4 from the tip, α = ε/2. The three-moment
         # support moment there is M(ε) = (4³ + ε³)/(8(4 + ε)), finite at the tip (the
-        # neighbour's fixed-pinned wL²/8 = 2), so Δm/L → ∞ without the rule.
+        # neighbour's fixed-pinned wL²/8 = 2), so Δm/L → ∞ without the cap. With it the
+        # triangle's strip uses L_eff = max(ε, 4k): its list carries M·ε/L_eff, the
+        # rectangle's (lever 4 > k·ε) carries M; the kink at ε = 4k is a station, no jump.
         R = [(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (0.0, 2.0)]
         T = [(4.0, 0.0), (6.0, 0.0), (4.0, 2.0)]
         tR = [:discontinuous, :continuous, :discontinuous, :discontinuous]
         tT = [:discontinuous, :discontinuous, :continuous]
+        Mε(ε) = (64 + ε^3) / (8 * (4 + ε))
         em = strip_line_moments([R, T], [_SL_X, _SL_X], [tR, tT])
         st = em[2][3]
-        j = findfirst(i -> st[i][1] == st[i + 1][1], 1:(length(st) - 1))
-        @test st[j][1] ≈ 2k rtol = 1e-14                          # ε = 4k: k × the 4 m strip
-        @test all(x -> x[2] == 0.0, st[1:j])                      # below it: no end moment
-        @test st[j + 1][2] ≈ (64 + (4k)^3) / (8 * (4 + 4k)) rtol = 1e-12
-        @test all(x -> x[2] > 0, em[1][2])                        # the rectangle keeps its own
+        @test allunique(first.(st)) && allunique(first.(em[1][2]))  # continuous: no jump
+        @test any(x -> x[1] ≈ 2k, st)                             # the kink is a station
+        @test all(((α, m),) -> isapprox(m, Mε(2α) * min(1, 2α / (4k)); rtol = 1e-11, atol = 1e-15), st)
+        @test all(((α, m),) -> isapprox(m, Mε(2 - 2α); rtol = 1e-12), em[1][2])
+        @test st[1] == (0.0, 0.0)                                 # the tip: L = 0
         for state in (:corrected, :envelope)
             err, peak = _sl_dense([R, T], [tR, tT], no2; state)
             @test err <= 1e-4 * peak
         end
-        # Nearly triangular (a short top edge δ, the critic's borderline case): strips of
-        # length → δ near the top take the half share, so the hypotenuse's least width is
-        # the same for δ = 1e-2 and 1e-4 (without the rule it grows like ln(1/δ)).
-        lo = map((1e-2, 1e-4)) do δ
+        # The uplift on the triangle's far beam (the hypotenuse) is finite: its total is
+        # ∫₀² (ε/2 − M(ε)/max(ε, 4k)) dε (the far share per unit height), here by Simpson on
+        # each side of the kink, and the split converges to it as the stations refine.
+        simpson(f, a, b, n) = (h = (b - a) / n; h / 3 * (f(a) + f(b) + sum((isodd(q) ? 4 : 2) * f(a + q * h) for q in 1:(n - 1))))
+        far(ε) = ε / 2 - Mε(ε) / max(ε, 4k)
+        exact = simpson(far, 0.0, 4k, 2000) + simpson(far, 4k, 2.0, 2000)
+        @test isfinite(exact) && exact < 0
+        tot = _sl_total(_sl_split(T, tT, em[2])[2])
+        @test tot ≈ exact rtol = 1e-4
+        # Nearly triangular (a short top edge δ, the critic's borderline case): as δ → 0 the
+        # hypotenuse's least width and total converge to the triangle's (O(δ)), where without
+        # the cap they grow like ln(1/δ).
+        lo = map((1e-2, 1e-3, 1e-4)) do δ
             Q = [(4.0, 0.0), (6.0, 0.0), (4.0 + δ, 2.0), (4.0, 2.0)]
             tQ = [:discontinuous, :discontinuous, :discontinuous, :continuous]
             emq = strip_line_moments([R, Q], [_SL_X, _SL_X], [tR, tQ])
             err, peak = _sl_dense([R, Q], [tR, tQ], no2; state = :corrected)
             @test err <= 1e-4 * peak
-            minimum(_sl_split(Q, tQ, emq[2])[2].widths)
+            ld = _sl_split(Q, tQ, emq[2])[2]
+            (minimum(ld.widths), _sl_total(ld))
         end
-        @test lo[1] < 0
-        @test lo[1] ≈ lo[2] rtol = 1e-2                          # differs by O(δ): the geometry
+        @test lo[1][1] < 0
+        dev = [abs(x[2] - tot) for x in lo]
+        @test dev[3] < dev[2] < dev[1] < 2e-2 && dev[3] < 2e-4      # O(δ)
+        @test lo[3][1] ≈ lo[2][1] rtol = 1e-2
         # The two-triangle diagonal bay (6 × 4, the diagonal beam :continuous): both tips.
         D1 = [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0)]
         D2 = [(0.0, 0.0), (6.0, 4.0), (0.0, 4.0)]
@@ -750,7 +778,7 @@ end
         tT = [:discontinuous, :discontinuous, :continuous]
         types = [tR, tT]
         # Seed: the shared edge leans (its top moves 0.2, its foot 0.1) and the triangle's
-        # far vertex moves 0.5, all along x (no band line moves): the cutoff jump moves.
+        # far vertex moves 0.5, all along x (no band line moves): the lever cap's kink moves.
         dR = [(0.0, 0.0), (0.1, 0.0), (0.2, 0.0), (0.0, 0.0)]
         dT = [(0.1, 0.0), (0.5, 0.0), (0.2, 0.0)]
         mv(o, d, h) = [(p[1] + h * q[1], p[2] + h * q[2]) for (p, q) in zip(o, d)]
@@ -759,18 +787,18 @@ end
         dem = strip_line_moments_tangent(em, [R, T], [dR, dT], [_SL_X, _SL_X], types)
         h = 1e-6
         ep, emn = lines(h), lines(-h)
-        njump = 0
         for p in 1:2, e in eachindex(em[p])
             @test length(ep[p][e]) == length(emn[p][e]) == length(em[p][e])     # same layout
-            for (q, ((tp, mp), (tm, mm), (dt, dm))) in enumerate(zip(ep[p][e], emn[p][e], dem[p][e]))
+            for ((tp, mp), (tm, mm), (dt, dm)) in zip(ep[p][e], emn[p][e], dem[p][e])
                 @test dt ≈ (tp - tm) / (2h) rtol = 1e-6 atol = 1e-8
                 @test dm ≈ (mp - mm) / (2h) rtol = 1e-6 atol = 1e-8
-                q > 1 && em[p][e][q][1] == em[p][e][q - 1][1] && abs(dt) > 1e-3 && (njump += 1)
             end
         end
-        @test njump == 1                                          # the cutoff jump moves
+        q = findfirst(x -> x[1] ≈ 2k, em[2][3])                  # the kink moves with the geometry
+        @test q !== nothing && abs(dem[2][3][q][1]) > 1e-3
         # The chain: strip_split_tangent with these dend_moments against the split of the
-        # moved geometry (beams moved with it).
+        # moved geometry (beams moved with it): widths either side of the kink (α ≈ 0.4 on
+        # the shared edge) and every load's integral.
         ns, bs = _sl_beams(T, tT)
         for env in (false, true)
             s0 = strip_split(T, bs, _SL_X, tT, 1.0; end_moments = em[2], envelope = env)
@@ -782,13 +810,34 @@ end
                 l isa TributaryLoad || continue
                 D(x, dx) = ForwardDiff.Dual(x, dx)
                 α = D.(l.positions, d.positions); w = D.(l.widths, d.widths)
+                at(s) = (i = clamp(searchsortedlast(ForwardDiff.value.(α), s), 1, length(α) - 1);
+                         w[i] + (w[i + 1] - w[i]) * (s - α[i]) / (α[i + 1] - α[i]))
+                for s in (0.2468, 0.3913, 0.4087, 0.6913)
+                    @test minimum(x -> abs(x - s), l.positions) > 1e-5   # off the nodes (FD at a kink)
+                    fd = (_sl_at(sp.loads[kl], s) - _sl_at(sm.loads[kl], s)) / (2h)
+                    @test ForwardDiff.partials(at(s), 1) ≈ fd rtol = 1e-6 atol = 1e-8
+                end
                 int = sum((w[q] + w[q + 1]) / 2 * (α[q + 1] - α[q]) for q in 1:(length(α) - 1))
                 fdint = (_sl_total(sp.loads[kl]) / _sl_len(sp.loads[kl]) - _sl_total(sm.loads[kl]) / _sl_len(sm.loads[kl])) / (2h)
                 @test ForwardDiff.partials(int, 1) ≈ fdint rtol = 1e-6 atol = 1e-8
             end
         end
+        # A tie at one point (a band end, L = k·L_adj there): the derivative is taken in the
+        # seed's direction, each direction against its own one-sided difference.
+        Z = [(4.0, 0.0), (4.0 + 4k, 0.0), (6.0, 2.0), (4.0, 2.0)]   # strip 4k + 0.6(2 − …) ≥ 4k
+        Rz = [(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (0.0, 2.0)]
+        tZ = [:discontinuous, :discontinuous, :discontinuous, :continuous]
+        for sgn in (1.0, -1.0)
+            dZ = [(0.0, 0.0), (sgn, 0.0), (0.0, 0.0), (0.0, 0.0)]
+            ez(h) = strip_line_moments([Rz, mv(Z, dZ, h)], [_SL_X, _SL_X], [tR, tZ])
+            e0 = ez(0.0)
+            dz = strip_line_moments_tangent(e0, [Rz, Z], [fill((0.0, 0.0), 4), dZ], [_SL_X, _SL_X], [tR, tZ])
+            hz = 1e-7
+            fd = (ez(hz)[2][4][end][2] - e0[2][4][end][2]) / hz
+            @test dz[2][4][end][2] ≈ fd rtol = 1e-5
+        end
         # Refusals: a geometry seed with end moments and no dend_moments; a seed tearing the
-        # group; a seed splitting a band line; a strip tying the cutoff along a band.
+        # group; a seed splitting a band line; the lever cap tying along a band.
         s0 = strip_split(T, bs, _SL_X, tT, 1.0; end_moments = em[2])
         @test _sl_throws(() -> strip_split_tangent(s0, T, dT, bs, _SL_X, tT; nodes = [ns[i] => (dT[i]..., 0.0) for i in 1:3],
                                                    end_moments = em[2]), "dend_moments is not given")
@@ -798,9 +847,30 @@ end
                                                           [_SL_X, _SL_X], types), "one-sided")
         outs, tys = _sl_row([4k, 4.0])
         emk = strip_line_moments(outs, [_SL_X, _SL_X], tys)
-        @test emk[1][2][1][2] > 0                                 # L = k·Lmax exactly: corrected
+        Mk = Asap._strip_line_solve([4k, 4.0], (false, false))[2]
+        @test emk[1][2][1][2] ≈ Mk rtol = 1e-14                    # L = k·L_adj along the band: either branch
         d2 = [fill((0.0, 0.0), 4), [(0.0, 0.0), (0.5, 0.0), (0.5, 0.0), (0.0, 0.0)]]
-        @test _sl_throws(() -> strip_line_moments_tangent(emk, outs, d2, [_SL_X, _SL_X], tys), "ties the near-tip cutoff")
+        @test _sl_throws(() -> strip_line_moments_tangent(emk, outs, d2, [_SL_X, _SL_X], tys), "ties along")
+    end
+
+    @testset "B1: band lines split only their own group (a separate panel's seed)" begin
+        # R and S continuous across x = 5; U far away, all :discontinuous (its own group).
+        # Raising U's top vertices (at the same y as R's and S's) moves no line of R or S.
+        Rb = [(0.0, 0.0), (5.0, 0.0), (5.0, 3.0), (0.0, 3.0)]
+        Sb = [(5.0, 0.0), (8.0, 0.0), (8.0, 3.0), (5.0, 3.0)]
+        Ub = [(20.0, 0.0), (24.0, 0.0), (24.0, 3.0), (20.0, 3.0)]
+        tb = [[:discontinuous, :continuous, :discontinuous, :discontinuous],
+              [:discontinuous, :discontinuous, :discontinuous, :continuous], fill(:discontinuous, 4)]
+        ax3 = [_SL_X, _SL_X, _SL_X]
+        emb = strip_line_moments([Rb, Sb, Ub], ax3, tb)
+        dU = [(0.0, 0.0), (0.0, 0.0), (0.0, 1.0), (0.0, 1.0)]
+        demb = strip_line_moments_tangent(emb, [Rb, Sb, Ub], [fill((0.0, 0.0), 4), fill((0.0, 0.0), 4), dU], ax3, tb)
+        @test all(x -> x == (0.0, 0.0), Iterators.flatten(Iterators.flatten(demb)))
+        # R and S's stations are their own: the same with U left out, or with U's top at
+        # another height (no band line of U's cuts R's or S's lines).
+        @test emb[1:2] == strip_line_moments([Rb, Sb], ax3[1:2], tb[1:2])
+        U2 = [(20.0, 0.0), (24.0, 0.0), (24.0, 2.0), (20.0, 2.0)]
+        @test strip_line_moments([Rb, Sb, U2], ax3, tb)[1:2] == emb[1:2]
     end
 
     @testset "upward shares in a solved model: equilibrium holds" begin
