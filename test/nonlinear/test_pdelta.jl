@@ -300,6 +300,14 @@ using LinearAlgebra: norm
         @test factor_stiffness(pm; geometric_stiffness = assemble_geometric_stiffness(pm)) isa Asap.StiffnessFactor
         @test occursin("at or beyond the first elastic buckling load",
                        errmsg(() -> solve_pdelta!(portal(0.98λ, 0.098λ); max_iter = 50, tol = 1e-10)))
+        # The throw comes after iterates were written (iteration 1's factor is definite, above):
+        # the model is put back in its first-order state, bitwise a fresh solve! (0067)
+        mi = portal(0.98λ, 0.098λ)
+        ei = try; solve_pdelta!(mi; max_iter = 50, tol = 1e-10); nothing; catch err; err; end
+        @test ei isa AsapAnalysisError && ei.kind === :indefinite
+        ref = portal(0.98λ, 0.098λ); solve!(ref)
+        @test mi.u == ref.u && mi.reactions == ref.reactions && mi._reactions_from === :linear
+        @test [x.forces for x in mi.frame_elements] == [x.forces for x in ref.frame_elements]
         solve_pdelta!(portal(0.98λ, 0.0098λ); max_iter = 50, tol = 1e-10)
     end
 

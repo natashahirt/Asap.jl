@@ -95,6 +95,9 @@ println("Amplification factor: ", result.amplification)
   are at or beyond the first elastic buckling load, and no result is returned (A-82;
   the factor is Cholesky only). The margin to buckling is `critical_load_factor(model)`
   (λ₁ from the first-order K_G); Asap applies no code limit to it
+- Whatever throws once the iteration has started (`:indefinite`, `:nonconvergence`, a
+  non-finite state), the model is first put back in the first-order state the call starts
+  from, as for `:nonconvergence` above: no iterate is left written.
 """
 function solve_pdelta!(model::Model; 
                        max_iter::Int = 10, 
@@ -122,6 +125,9 @@ function solve_pdelta!(model::Model;
     iter = 0
     rel_change = NaN
 
+    # Any throw from here on puts the model back in the first-order state above (0067):
+    # no iterate is left written for a reader to take.
+    try
     # Geometric stiffness from the first-order internal forces, and the one factor of
     # S + K_G on the free DOFs (shells kept; through the model's links, Tᵀ(S + K_G)T).
     Kg = _assemble_geometric_stiffness(model, false)
@@ -150,8 +156,7 @@ function solve_pdelta!(model::Model;
         _mark_u_unsolved!(model)
         
         # Reactions and element forces with the K_G of this state, which is also the
-        # next iteration's (A-40, Register A-41(f), A-469). A throw in the next refactor!
-        # leaves this state written whole.
+        # next iteration's (A-40, Register A-41(f), A-469).
         Kg, dPf = _post_process_pdelta!(model)
         
         # Check convergence
@@ -169,12 +174,16 @@ function solve_pdelta!(model::Model;
         
         # Check for divergence
         norm(model.u) > 100 * norm(u_first) && norm(u_first) > 1e-10 &&
-            _pdelta_nonconvergence!(model, :diverged, iter, rel_change, max_iter, tol)
+            _throw_pdelta_nonconvergence(:diverged, iter, rel_change, max_iter, tol)
         
         u_prev = copy(model.u)
     end
     
-    converged || _pdelta_nonconvergence!(model, :max_iter, iter, rel_change, max_iter, tol)
+    converged || _throw_pdelta_nonconvergence(:max_iter, iter, rel_change, max_iter, tol)
+    catch err
+        err isa InterruptException || _first_order_state!(model)
+        rethrow()
+    end
     amplification = _lateral_amplification(u_first, model.u, model.nNodes)
     
     if verbose
@@ -185,12 +194,10 @@ function solve_pdelta!(model::Model;
     return PDeltaResult(iter, amplification)
 end
 
-"""Put `model` back in the first-order state `solve_pdelta!` started from (a linear solve,
-`_reactions_from = :linear`) and throw `AsapAnalysisError(:nonconvergence)`: no unconverged
-iterate is left written for a reader to take."""
-function _pdelta_nonconvergence!(model::Model, reason::Symbol, iter::Int, rel_change::Float64,
-                                 max_iter::Int, tol::Float64)
-    _first_order_state!(model)
+"""Throw `AsapAnalysisError(:nonconvergence)` for `solve_pdelta!` (whose `catch` first puts the
+model back in its first-order state)."""
+function _throw_pdelta_nonconvergence(reason::Symbol, iter::Int, rel_change::Float64,
+                                      max_iter::Int, tol::Float64)
     why = reason === :diverged ?
         "the iterate diverged (‖u‖ above 100× the first-order ‖u‖) at iteration $iter" :
         "it did not converge in max_iter = $max_iter iterations"
