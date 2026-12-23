@@ -509,11 +509,6 @@ _shell_dual_coords(el::ShellElement, idx::_SeedIndex) =
     [_tangent_number(Float64(el.nodes[a].position[c]), _seed_of(idx, el.nodes[a])[c])
      for a in 1:3, c in 1:3]
 
-"""Element types without a generic kernel: touching one is an error."""
-_dK_element(el::AbstractElement, ::_SeedIndex, ::_FrameKBuffers) = throw(ArgumentError(
-    "sensitivity: the parameter moves a node of a $(typeof(el)) (id :$(el.id)); " *
-    "derivatives are implemented for Element and ShellTri3 only."))
-
 
 # -----------------------------------------------------------------------------
 # dF/dp per load
@@ -694,9 +689,6 @@ load's magnitude, each carrying its seed.
 """
 function _dF_load(f, load::ElementLoad, idx::_SeedIndex, dm)
     el = load.element
-    el isa Element || throw(ArgumentError(
-        "sensitivity: a $(nameof(typeof(load))) on a $(typeof(el)) (id :$(el.id)); " *
-        "load derivatives are implemented for loads on Element only."))
     (load isa TributaryLoad && dm[1] != 0 && load.pressure == 0) && throw(ArgumentError(
         "sensitivity: a magnitude seed on a TributaryLoad (element id :$(el.id)) whose " *
         "pressure is zero: its fixed-end forces skip zero-intensity segments, so the " *

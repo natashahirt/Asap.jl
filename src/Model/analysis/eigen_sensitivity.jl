@@ -152,10 +152,6 @@ end
 
 _dM_element(::Spring, ::_SeedIndex, ::MassMatrixType) = zeros(6, 6)
 
-_dM_element(el::AbstractElement, ::_SeedIndex, ::MassMatrixType) = throw(ArgumentError(
-    "modal sensitivity: the parameter moves a $(typeof(el)) (id :$(el.id)); mass " *
-    "derivatives are implemented for Element and ShellTri3 only."))
-
 # -----------------------------------------------------------------------------
 # Modes
 # -----------------------------------------------------------------------------
@@ -563,11 +559,6 @@ function _check_frames_only(model::Model, who::String)
         "$who: the model has shell elements. The shell geometric stiffness (from membrane " *
         "resultants, ShellInternalForces) has no generic kernel, so its derivative is not " *
         "implemented; frame-only models are supported."))
-    for el in model.frame_elements
-        el isa Element || throw(ArgumentError(
-            "$who: frame element (id :$(el.id)) is a $(nameof(typeof(el))); derivatives are " *
-            "implemented for Element only."))
-    end
     return nothing
 end
 
