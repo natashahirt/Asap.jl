@@ -134,8 +134,8 @@ const _FC_TOL = 1e-9
         Sα_factor = condense_floor(floor_model(_fc_shells(grid)), retained; factor = α).S
         @test norm(Sα_direct - Sα_scaled) <= 1e-12 * norm(Sα_scaled)
         @test norm(Sα_factor - Sα_scaled) <= 1e-12 * norm(Sα_scaled)
-        # Convenience form returns the same matrix.
-        @test scaled_floor_stiffness(floor_model(_fc_shells(grid)), retained, α).S ≈ Sα_scaled rtol = 1e-14
+        # The (model, retained, α) form is deleted (0067 D-1): only the matrix form remains.
+        @test !hasmethod(scaled_floor_stiffness, Tuple{Model, Vector{Node}, Float64})
 
         fixed = [grid[1, 1], grid[1, 5]]
         loads = Dict(grid[6, 1] => (1.0e5, 0.0), grid[6, 5] => (1.0e5, 5.0e4), grid[3, 3] => (0.0, -4.0e4))
@@ -189,14 +189,13 @@ const _FC_TOL = 1e-9
         @test err < _FC_TOL
         @info "recovered (all nodes, interior loads) vs full membrane solve" err
 
-        # Scaled path (α·S(1), factor kept at 1) with interior loads matches a full
-        # solve at α·E: the recovery must apply the α_F/α load factor.
+        # With interior loads, a solve at α·E is matched by the condensation at α.
         α = 0.35
-        # Recovery through a scaled FloorCondensation (second form). Recovery must use
-        # the FloorCondensation whose S was solved: a bare α·S(1) matrix recovered
+        # Recovery with interior loads at α goes through a condensation at α (0067 D-1:
+        # the scaled FloorCondensation form is deleted); a bare α·S(1) matrix recovered
         # through the factor-1 `fc` would apply the interior loads at the wrong stiffness.
-        fcα = scaled_floor_stiffness(floor_model(_fc_shells(grid)), retained, α)
-        @test fcα.factor == α && fcα.F_factor == 1.0
+        fcα = condense_floor(floor_model(_fc_shells(grid)), retained; factor = α)
+        @test fcα.factor == α
         uα2 = solve_and_recover(fcα, fcα.S, fixed, loads)
         ufα = _fc_full_solve(_fc_shells(grid; E = α * _FC_E, membrane_only = true), fixed, loads)
         @test _fc_compare(uα2, ufα, fc.nodes) < _FC_TOL
@@ -257,7 +256,6 @@ const _FC_TOL = 1e-9
         fc_u = condense_floor(floor_model(unsym), retained)
         @test !fc_u.decoupled
         @test_throws ArgumentError scaled_floor_stiffness(fc_u, 0.35)
-        @test_throws ArgumentError scaled_floor_stiffness(floor_model(unsym), retained, 0.35)
         fc_u35 = condense_floor(floor_model(unsym), retained; factor = 0.35)
         @test fc_u35.S == fc_u35.S'
         @test all(isfinite, fc_u35.S)

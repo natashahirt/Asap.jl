@@ -775,7 +775,6 @@ end
 
 """
     scaled_floor_stiffness(fc::FloorCondensation, α) -> Matrix{Float64}
-    scaled_floor_stiffness(model, retained, α; cache = nothing, kwargs...) -> FloorCondensation
 
 Exact scaling path: return α·S(1), the condensed in-plane stiffness for a membrane
 stiffness scaled uniformly by α over the whole floor (e.g. the semirigid-diaphragm
@@ -788,8 +787,11 @@ coupled laminate — condense once per factor with `condense_floor(...; factor =
 instead. `fc` must have been condensed at `factor = 1`. A single scalar α is the
 uniform-factor requirement; a non-uniform factor needs a fresh condensation.
 
-The second form condenses at α = 1 (through `cache` if given, so S(1) is computed
-once per distinct floor) and returns a `FloorCondensation` with `S = α·S(1)`.
+Only the matrix is scaled: `fc` still holds the interior blocks at factor 1. Recovery
+through `fc` of boundary displacements solved with α·S(1) is exact without interior
+loads (u_i = −K_ii⁻¹K_ib u_b does not depend on α), but [`recover_floor_displacements`](@ref)
+applies interior `loads` at factor 1. With interior loads, condense at α instead:
+`condense_floor(model, retained; factor = α)`.
 """
 function scaled_floor_stiffness(fc::FloorCondensation, α::Real)
     a = Float64(α)
@@ -822,7 +824,8 @@ end
 # block is linear in the membrane stiffness, so K(α) = (α/α_F)·K(α_F) and
 #     K_bi(α) K_ii(α)⁻¹ = K_bi(α_F) K_ii(α_F)⁻¹      (the ratio cancels)
 #     u_i = K_ii(α_F)⁻¹ ((α_F/α) f_i − K_ib(α_F) u_b).
-# α ≠ α_F only arises from `scaled_floor_stiffness`, which requires a decoupled floor.
+# Every FloorCondensation is built at its own factor since 0067 D-1 deleted the scaled
+# FloorCondensation form, so α = α_F and the ratio is 1.0 on every path today.
 
 """
     floor_node_dof(fc::FloorCondensation, node::Node, axis::Integer) -> Int

@@ -924,7 +924,7 @@ function snap_floor!(R)
     end
     sf = scaled_floor_stiffness(fc, 0.5)
     d["scaled_fc"] = _f(sf isa AbstractMatrix ? sf : sf.S)
-    se = scaled_floor_stiffness(fm, retained, 0.5)
+    se = scaled_floor_stiffness(condense_floor(fm, retained), 0.5)   # the (model, retained, α) form is deleted (0067 D-1); same numbers
     d["scaled_els"] = _f(se isa AbstractMatrix ? se : se.S)
     d["floor_dof_index"] = Int[floor_dof_index(fc, retained[2], 1), floor_dof_index(fc, retained[5], 2)]
     nall = 2 * length(fc.nodes)

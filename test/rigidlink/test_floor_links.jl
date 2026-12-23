@@ -198,7 +198,7 @@ relS(a, b) = norm(a .- b) / norm(b)
         h = _fl_floor()
         ret = vcat(h.edge, [h.A])
         fc = condense_floor(h.m, ret)
-        @test scaled_floor_stiffness(h.m, ret, 0.35).S ≈ 0.35 .* fc.S rtol = 1e-14
+        @test scaled_floor_stiffness(fc, 0.35) ≈ 0.35 .* fc.S rtol = 1e-14
         @test condense_floor(h.m, ret; factor = 0.35).S ≈ 0.35 .* fc.S rtol = 1e-12
         cache = FloorCondensationCache()
         f1 = condense_floor(h.m, ret; cache)

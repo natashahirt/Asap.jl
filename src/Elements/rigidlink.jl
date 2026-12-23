@@ -377,15 +377,6 @@ function condense_floor(model::Model, retained::AbstractVector{<:Node}; kw...)
     return _condense_floor(model.shell_elements, retained, model.links, model._log; kw...)
 end
 
-function scaled_floor_stiffness(model::Model, retained::AbstractVector{<:Node}, α::Real; kwargs...)
-    fc = condense_floor(model, retained; factor = 1.0, kwargs...)
-    S = scaled_floor_stiffness(fc, α)
-    return FloorCondensation(S, fc.retained, fc.dofs, fc.e1, fc.e2, fc.normal,
-                             Float64(α), fc.decoupled, fc.key,
-                             fc.nodes, fc.bdofs, fc.idofs, fc.T, fc.F, fc.K_ib, fc.F_factor,
-                             fc.log, fc.edits)
-end
-
 """Degrees of freedom that belong to a shell node and to no frame element."""
 _shell_only_dofs(model::Model) = _shell_only_dofs(model.frame_elements, model.shell_elements)
 
