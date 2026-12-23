@@ -157,20 +157,4 @@ end
         @test fl[7] ≈ -775 / 3 rtol = 1e-12
         @test fl[1] ≈ -(500 - 775 / 3) rtol = 1e-12
     end
-
-    @testset "ThetaLine_fixedfixed is the slope of DLine_fixedfixed" begin
-        w = 1.5e3; L = 6.0; E = 200e9; I = 3e-5
-        h = 1e-5
-        for x in (0.3, 1.0, 2.2, 3.7, 5.1)
-            fd = (Asap.DLine_fixedfixed(w, L, x + h, E, I) -
-                  Asap.DLine_fixedfixed(w, L, x - h, E, I)) / 2h
-            @test Asap.ThetaLine_fixedfixed(w, L, x, E, I) ≈ fd rtol = 1e-7
-        end
-        @test Asap.ThetaLine_fixedfixed(w, L, L / 2, E, I) == 0.0
-        @test Asap.ThetaLine_fixedfixed(w, L, 0.0, E, I) == 0.0
-        @test Asap.ThetaLine_fixedfixed(w, L, L, E, I) == 0.0
-        # Closed form at L/4: w x (L-x)(L-2x) / (12 E I).
-        @test Asap.ThetaLine_fixedfixed(w, L, L / 4, E, I) ≈
-              w * (L / 4) * (3L / 4) * (L / 2) / (12E * I) rtol = 1e-14
-    end
 end

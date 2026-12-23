@@ -141,7 +141,7 @@ function rec_frame!(d, el, u)
         d["ecc"] = _f(el.eccentricity)
         d["global_K"] = _f(Asap.global_K(el))
     end
-    d["axial_force"] = _f(axial_force(el))
+    d["axial_force"] = _f(el.forces[7])   # end j, as the deleted `axial_force` (audit A-2)
     return d
 end
 

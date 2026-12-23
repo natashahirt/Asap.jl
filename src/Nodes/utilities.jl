@@ -1,12 +1,3 @@
-
-function Base.getindex(nodes::AbstractVector{Node}, i::Symbol)
-    return [node for node in nodes if node.id == i]
-end
-
-function Base.findall(nodes::AbstractVector{Node}, i::Symbol)
-    return findall([node.id == i for node in nodes])
-end
-
 import Base: -
 -(node1::Node, node2::Node) = collect(node1.position .- node2.position)  # m
 

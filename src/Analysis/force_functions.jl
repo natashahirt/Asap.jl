@@ -98,23 +98,6 @@ end
 DLine(::Element{FixedFixed}, w, L, x, E, I) = DLine_fixedfixed(w, L, x, E, I)
 
 """
-    ThetaLine_fixedfixed(w, L, x, E, I)
-
-Fixed-fixed rotation at `x` given:
-- Distributed load `w`
-- Beam length `L`
-- Young's Modulus `E`
-- Moment of Inertia `I`
-"""
-function ThetaLine_fixedfixed(w, L, x, E, I)
-    @assert 0 ≤ x ≤ L
-
-    # d/dx of DLine_fixedfixed
-    w/12/E/I * x * (L - x) * (L - 2x)
-end
-
-
-"""
     MLine_freefixed(w, L, x)
 
 Free-fixed internal moment at `x` given distributed load `w` on beam of length `L`

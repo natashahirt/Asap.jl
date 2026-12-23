@@ -89,7 +89,6 @@ export stress
 export bending_moments, bending_moments!
 export material_axes
 export membrane_forces
-export axial_force
 
 # DYNAMICS - Mass matrices for modal/dynamic analysis
 include("Dynamics/mass.jl")
@@ -103,7 +102,6 @@ export global_mass!
 
 # LOADS - Basic load types
 include("Loads/loads.jl")
-include("Loads/utilities.jl")
 include("Loads/fixed_end_forces.jl")
 include("Model/tracking.jl")             # the input-field table and setproperty! (0060)
 export AbstractLoad

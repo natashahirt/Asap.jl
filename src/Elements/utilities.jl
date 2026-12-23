@@ -1,14 +1,12 @@
 """
-Extract all elements with a given ID
-elements = Vector{Element}()
-elements[:outerEdges]
+The nodes or elements with a given `id`: `nodes[:support]`, `elements[:outerEdges]`.
 """
-function Base.getindex(elements::AbstractVector{<:AbstractElement}, i::Symbol)
-    return [element for element in elements if element.id == i]
+function Base.getindex(items::AbstractVector{<:Union{Node, AbstractElement}}, i::Symbol)
+    return [x for x in items if x.id == i]
 end
 
-function Base.findall(elements::AbstractVector{<:AbstractElement}, i::Symbol)
-    return findall([element.id == i for element in elements])
+function Base.findall(items::AbstractVector{<:Union{Node, AbstractElement}}, i::Symbol)
+    return findall([x.id == i for x in items])
 end
 
 """Chord `nodeEnd.position − nodeStart.position` of an element (m), a 3-tuple."""
@@ -159,12 +157,3 @@ function _node_position_m(node)
     return collect(node.position)
 end
 
-
-"""
-    axial_force(element::Element)
-    
-Extract the axial force of an element
-"""
-function axial_force(element::Element)
-    element.forces[7]
-end
