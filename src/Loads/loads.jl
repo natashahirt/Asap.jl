@@ -375,5 +375,5 @@ function nodal_forces(load::AreaLoad)
 end
 
 
-# populate_load! for AreaLoad is defined in Model/preprocessing.jl
+# populate_load! for AreaLoad is defined in Model/preprocessing/load_assembly.jl
 # to avoid circular dependency (loads.jl is included before model.jl)

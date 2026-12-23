@@ -44,11 +44,17 @@ export fixnode!
 
 include("Elements/elements.jl")
 include("Elements/K.jl")
-include("Elements/R.jl")
 include("Elements/shell/shell.jl")       # Full shell elements (membrane + bending)
 include("Elements/shell/coverage.jl")     # Exact area of triangle ∩ polygon / disc
 include("Elements/shell/floor_condensation.jl")  # Floor in-plane superelement (static condensation)
-include("Elements/shell/meshing.jl")     # Shell meshing utilities
+# Shell meshing utilities
+include("Elements/shell/meshing/delaunay_mesh.jl")
+include("Elements/shell/meshing/structured_mesh.jl")
+include("Elements/shell/meshing/mesh_constraints.jl")
+include("Elements/shell/meshing/shell_builders.jl")
+include("Elements/shell/meshing/mesh_refinement.jl")
+include("Elements/shell/meshing/degenerate_shells.jl")
+include("Elements/shell/meshing/zone_move.jl")              # A-191: frozen ring map, column-zone move
 include("Elements/spring.jl")            # Grounded spring elements
 include("Elements/utilities.jl")
 export Element
@@ -122,7 +128,8 @@ include("Tributary/one_way.jl")
 include("Loads/strip_split.jl")          # A-47 3b: cell pressure onto edge beams
 export TributarySplit, strip_split, strip_split_tangent, pressure_seed
 
-include("Model/model.jl")
+include("Model/model/model_common.jl")
+include("Model/model/mixed_model.jl")
 # Model type (frames + shells)
 export Model
 # Model helpers
@@ -133,10 +140,22 @@ export all_elements
 export n_elements
 
 
-include("Model/preprocessing.jl")
+include("Model/preprocessing/dof_indexing.jl")
+include("Model/preprocessing/element_processing.jl")
+include("Model/preprocessing/load_assembly.jl")
+include("Model/preprocessing/scatter_map.jl")
+include("Model/preprocessing/stiffness_assembly.jl")
+include("Model/preprocessing/spring_assembly.jl")
 include("Model/postprocessing.jl")
 include("Model/analysis_error.jl")  # AsapAnalysisError (Register A-13)
-include("Model/analysis.jl")
+include("Model/analysis/processing_pipeline.jl")
+include("Model/analysis/linear_solve.jl")
+include("Model/analysis/legacy_writer.jl")
+include("Model/analysis/drift_participation.jl")
+include("Model/analysis/model_updates.jl")
+include("Model/analysis/stiffness_scatter.jl")
+include("Model/analysis/sensitivity.jl")
+include("Model/analysis/low_rank.jl")
 # RigidLink defines methods on Model and calls process!/post_process!,
 # so it must be included after the Model + analysis includes above.
 include("Elements/rigidlink.jl")         # Rigid kinematic-offset links (master/slave reduction)
@@ -203,10 +222,14 @@ export pdelta_tangent, pdelta_adjoint, pdelta_demand_tangent, pdelta_demand_adjo
 # ANALYSIS - Internal forces and displacements
 include("Analysis/translations.jl")
 include("Analysis/force_functions.jl")
-include("Analysis/force_analysis.jl")
+include("Analysis/force_analysis/types.jl")
+include("Analysis/force_analysis/load_contributions.jl")
+include("Analysis/force_analysis/recovery.jl")
+include("Analysis/force_analysis/elemental_load_index.jl")
 include("Analysis/displacements.jl")
 include("Analysis/force_displacement.jl")
-include("Analysis/shell_forces.jl")
+include("Analysis/shell_forces/types.jl")
+include("Analysis/shell_forces/recovery.jl")
 include("Analysis/recovery_map.jl")      # D = R·U + C (A-8 piece 3)
 include("Model/analysis/pdelta_sensitivity.jl")   # after recovery_map: its demand rows (0062 §5.2)
 export RecoveryRow, RecoveryMap, ShellCut, region_cut, recovery_map, demands!, demand_tangent, demand_adjoint

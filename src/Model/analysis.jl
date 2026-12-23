@@ -1,8 +1,0 @@
-include("analysis/processing_pipeline.jl")
-include("analysis/linear_solve.jl")
-include("analysis/legacy_writer.jl")
-include("analysis/drift_participation.jl")
-include("analysis/model_updates.jl")
-include("analysis/stiffness_scatter.jl")
-include("analysis/sensitivity.jl")
-include("analysis/low_rank.jl")
