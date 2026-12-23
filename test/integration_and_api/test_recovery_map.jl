@@ -331,11 +331,11 @@ end
         solve!(m)
         rows = _rm_rows(m)
         f, rm, U, D, X = _rm_demands(m, rows)
-        @test f.G !== nothing
+        @test f._G !== nothing
         rD(i, k) = D[findfirst(r -> r.quantity === :reaction && r.target == i && r.k == k, rows), 1]
         @test isapprox([rD(1, k) for k in 1:6], [-1000.0, 0.0, 3000.0, 0.0, -4500.0, 0.0];
                        rtol = 1e-12, atol = 1e-9)
-        ref = _rm_reference(m, rows, X[:, 1], m.loads, f.G)
+        ref = _rm_reference(m, rows, X[:, 1], m.loads, f._G)
         err, _ = _rm_err(rows, D[:, 1], ref)
         @test err <= 1.0
         @test X[:, 1] ≈ m.u rtol = 1e-12
@@ -369,8 +369,8 @@ end
         solve!(m)
         rows = _rm_rows(m)
         f, rm, U, D, X = _rm_demands(m, rows)
-        @test f.G !== nothing
-        ref = _rm_reference(m, rows, X[:, 1], m.loads, f.G)
+        @test f._G !== nothing
+        ref = _rm_reference(m, rows, X[:, 1], m.loads, f._G)
         err, _ = _rm_err(rows, D[:, 1], ref)
         @test err <= 1.0
         @test X[:, 1] ≈ m.u rtol = 1e-12

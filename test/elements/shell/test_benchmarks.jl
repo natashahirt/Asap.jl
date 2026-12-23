@@ -490,9 +490,9 @@ end
         θdiag = (4, 5, 10, 11, 16, 17)
         kpen_ratio = map(elements) do el
             S, t = el.section, el.section.t   # D = (t³/12)·Dps, As = t·κG·I
-            gradN = zeros(3, 2); Asap._compute_gradN_Ae!(gradN, el.ecoords_e)
+            gradN = zeros(3, 2); Asap._compute_gradN_Ae!(gradN, el._ecoords_e)
             Bb = zeros(3, 18); Asap._Bbmat!(Bb, gradN)
-            Bs = _dsg3_Bs(el.ecoords_e, el.area)
+            Bs = _dsg3_Bs(el._ecoords_e, el.area)
             Kold = el.area * (Bb' * S.D * Bb) +
                    (t^3 / (t^2 + 5 / 18 * 2 * el.area)) * el.area * (Bs' * (S.As ./ t) * Bs)
             Knew = Asap.local_K(el)

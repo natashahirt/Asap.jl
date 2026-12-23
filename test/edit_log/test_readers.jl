@@ -178,7 +178,7 @@ const _RD_CASES = Dict{Symbol, Tuple{Function, Function, Function}}(
     :drift_participation => (_rd_portal, h -> (solve!(h.m); factor_stiffness(h.m)),
         (h, f) -> drift_participation(h.m, f, h.m.u, Float64.(1:h.m.nDOFs .== h.n.globalID[1]))),
     :linear_response => (_rd_portal, h -> factor_stiffness(h.m),
-        (h, f) -> linear_response(h.m, f, h.m.P .- h.m.Pf)),
+        (h, f) -> linear_response(h.m, f, h.m._P .- h.m._Pf)),
     # the floor condensation (through its model, 0061 §3.3)
     :condense_floor => (_rd_plate, h -> nothing, (h, c) -> condense_floor(h.m, h.retained)),
     :recover_floor_displacements => (_rd_plate, h -> condense_floor(h.m, h.retained),

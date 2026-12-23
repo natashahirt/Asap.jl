@@ -260,8 +260,8 @@ using Random
             Fx = Fy = Fz = Mx = My = Mz = 0.0
             for i in 1:3
                 base = (i - 1) * 6
-                x = elem.ecoords_e[i, 1]
-                y = elem.ecoords_e[i, 2]
+                x = elem._ecoords_e[i, 1]
+                y = elem._ecoords_e[i, 2]
                 fx, fy, fz = f[base + 1], f[base + 2], f[base + 3]
                 Fx += fx
                 Fy += fy
@@ -278,8 +278,8 @@ using Random
         θ = 1.0e-3
         d = zeros(18)
         for i in 1:3
-            x = elem.ecoords_e[i, 1]
-            y = elem.ecoords_e[i, 2]
+            x = elem._ecoords_e[i, 1]
+            y = elem._ecoords_e[i, 2]
             base = (i - 1) * 6
             d[base + 1] = -θ * y
             d[base + 2] = θ * x

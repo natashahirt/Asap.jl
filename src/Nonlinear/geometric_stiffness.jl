@@ -351,7 +351,7 @@ function _local_Kg(elem::ShellTri3, Nxx, Nyy, Nxy)
     
     # Compute shape function gradients in local coordinates
     gradN_e = zeros(3, 2)
-    gradN_e, _ = _compute_gradN_Ae!(gradN_e, elem.ecoords_e)
+    gradN_e, _ = _compute_gradN_Ae!(gradN_e, elem._ecoords_e)
     
     # Build Bg matrix: relates nodal w displacements to [∂w/∂x; ∂w/∂y]
     # For CST-type element: w = Σ Ni * wi, so ∂w/∂x = Σ (∂Ni/∂x) * wi
@@ -399,9 +399,9 @@ using its current membrane forces from a solved model.
 """
 function geometric_stiffness(elem::ShellTri3, model::Model)
     _check_solved(model, "geometric_stiffness")   # reads model.u (0060 §2.7a)
-    # Membrane forces of the solved model in element axes: the element-axis kernel elem.Br,
+    # Membrane forces of the solved model in element axes: the element-axis kernel elem._Br,
     # so no material frame is needed (a wall without keywords buckles too).
-    r = elem.Br * _shell_dofs!(zeros(18), elem, model.u)
+    r = elem._Br * _shell_dofs!(zeros(18), elem, model.u)
     Kg_local = _local_Kg(elem, r[1], r[2], r[3])
     
     # Transform to global coordinates: Kg_global = R' · Kg_local · R

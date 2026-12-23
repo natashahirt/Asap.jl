@@ -78,7 +78,7 @@ function _pdelta_jacobian(model::Model, u::Vector{Float64})
     end
     fr = model.freeDOFs
     Jn = model.S + sparse(rows, cols, vals, n, n)
-    Fn = model.P .- model.Pf .- dPf
+    Fn = model._P .- model._Pf .- dPf
     if model._T !== nothing                          # the links' own term (0061 Q2, A-765)
         Hu, Jn = _link_kg_state(model, u, res .- Fn, Jn)
         res .+= Hu

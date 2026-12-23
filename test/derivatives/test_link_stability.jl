@@ -267,7 +267,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         @eval Asap _first_order_link_kg(m::Model) = nothing
         λ0 = try solve_buckling!(_lt_model(; hinge = false).m; n = 2).load_factors[1] finally
             @eval Asap _first_order_link_kg(m::Model) =
-                m._T === nothing ? nothing : _link_kg(m, m.S * m.u .- (m.P .- m.Pf))
+                m._T === nothing ? nothing : _link_kg(m, m.S * m.u .- (m._P .- m._Pf))
         end
         @test abs(λ0 / λ∞ - 1) > 100 * abs(λs[2] / λ∞ - 1)
         @test solve_buckling!(_lt_model(; hinge = false).m; n = 2).load_factors[1] == λl   # restored
@@ -278,7 +278,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         h = _lt_model()
         m = h.m
         solve!(m)
-        c = m.S * m.u .- (m.P .- m.Pf)
+        c = m.S * m.u .- (m._P .- m._Pf)
         H = Asap._link_kg(m, c)
         ε = 1e-4
         E3 = Matrix(1.0I, 3, 3)
@@ -295,7 +295,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         end
         # the P-Δ term's Jacobian in u and its seed term, against central differences
         u0 = m.u .+ 1e-3 .* [sin(0.3k) for k in 1:m.nDOFs]
-        F = m.P .- m.Pf
+        F = m._P .- m._Pf
         Hu(u) = Asap._link_kg_state(m, u, m.S * u .- F, m.S)[1]
         _, Jn = Asap._link_kg_state(m, u0, m.S * u0 .- F, m.S)
         δ = 1e-6 * maximum(abs, u0)
@@ -341,7 +341,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         solve_pdelta!(m; tol = 1e-13, max_iter = 200)
         Kg = assemble_geometric_stiffness(m; state = :pdelta)
         G, d = m._T.G, setdiff(m.freeDOFs, m._T.dependent)
-        Fp = m.P .- m.Pf .- Asap._pdelta_load_shift!(m, false)
+        Fp = m._P .- m._Pf .- Asap._pdelta_load_shift!(m, false)
         rr = (transpose(G) * ((m.S + Kg) * m.u .- Fp))[d]
         @test norm(rr) <= 1e-10 * norm((transpose(G) * Fp)[d])
         Kn = Asap._assemble_geometric_stiffness(m, false)                    # H is what closes it

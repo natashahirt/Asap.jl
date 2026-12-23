@@ -318,7 +318,7 @@ end
     s = ShellInternalForces(eA, u)
     @test norm(Asap.geometric_stiffness(eA, [s.Nxx, s.Nyy, s.Nxy]) - Ks) <= 1e-12 * norm(Ks)
     # (c) element-axis numbers taken as material-frame input give a different Kg
-    r = eA.Br * u[vcat((nd.globalID for nd in eA.nodes)...)]
+    r = eA._Br * u[vcat((nd.globalID for nd in eA.nodes)...)]
     @test norm(Asap.geometric_stiffness(eA, r[1:3]) - Ks) > 1e-2 * norm(Ks)
 end
 

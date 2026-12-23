@@ -95,7 +95,7 @@ end
         @test (check_equilibrium(model); true)
         model, nodes, _ = frame_model(o = far, loads_of = (n, e) -> drop(n))
         process!(model)
-        model.P[nodes[3].globalID[5]] = 0.0
+        model._P[nodes[3].globalID[5]] = 0.0
         solve!(model)
         @test_throws r"^AsapAnalysisError \(:equilibrium\)" check_equilibrium(model)
     end
@@ -130,23 +130,23 @@ end
         # A doubled nodal force at a free DOF
         model, nodes, _ = frame_model()
         @test_throws r"^AsapAnalysisError \(:equilibrium\)" solve_with_defect!(model,
-            m -> (m.P[nodes[2].globalID[1]] *= 2)) |> check_equilibrium
+            m -> (m._P[nodes[2].globalID[1]] *= 2)) |> check_equilibrium
 
         # A load at a support DOF assembled with the wrong sign (it goes straight into
         # the reaction, so only the definition-side sum can catch it)
         model, nodes, _ = frame_model()
         @test_throws r"^AsapAnalysisError \(:equilibrium\)" solve_with_defect!(model,
-            m -> (m.P[nodes[1].globalID[3]] *= -1)) |> check_equilibrium
+            m -> (m._P[nodes[1].globalID[3]] *= -1)) |> check_equilibrium
 
         # A member load whose fixed-end forces were assembled at half size
         model, _, els = frame_model()
         @test_throws r"^AsapAnalysisError \(:equilibrium\)" solve_with_defect!(model,
-            m -> (m.Pf[els[2].globalID] .*= 0.5)) |> check_equilibrium
+            m -> (m._Pf[els[2].globalID] .*= 0.5)) |> check_equilibrium
 
         # A small defect: one component of one load off by 0.1 %
         model, nodes, _ = frame_model()
         @test_throws r"^AsapAnalysisError \(:equilibrium\)" solve_with_defect!(model,
-            m -> (m.P[nodes[2].globalID[3]] *= 1.001)) |> check_equilibrium
+            m -> (m._P[nodes[2].globalID[3]] *= 1.001)) |> check_equilibrium
 
         # The same models pass when no defect is planted
         model, _, _ = frame_model()
@@ -166,14 +166,14 @@ end
         solve!(sm)
         @test (check_equilibrium(sm); true)
         sm = mk()
-        solve_with_defect!(sm, m -> (m.P[grid[2, 2].globalID[3]] *= 0.5))
+        solve_with_defect!(sm, m -> (m._P[grid[2, 2].globalID[3]] *= 0.5))
         @test_throws r"^AsapAnalysisError \(:equilibrium\)" check_equilibrium(sm)
     end
 
     @testset "Moments are checked: zero net force, nonzero net moment" begin
         # A NodeMoment dropped from the assembly: the forces still balance.
         model, nodes, _ = frame_model()
-        solve_with_defect!(model, m -> (m.P[nodes[3].globalID[4:6]] .= 0.0))
+        solve_with_defect!(model, m -> (m._P[nodes[3].globalID[4:6]] .= 0.0))
         err = try
             check_equilibrium(model); nothing
         catch e
@@ -197,8 +197,8 @@ end
         @test (check_equilibrium(good); true)
         bad = Model([n1, n2, n3, n4], els, couple())
         solve_with_defect!(bad, m -> begin
-            m.P[n2.globalID[3]] -= 5.0e3        # the +5 kN at n2 ...
-            m.P[n3.globalID[3]] += 5.0e3        # ... assembled at n3 instead
+            m._P[n2.globalID[3]] -= 5.0e3        # the +5 kN at n2 ...
+            m._P[n3.globalID[3]] += 5.0e3        # ... assembled at n3 instead
         end)
         err = try
             check_equilibrium(bad); nothing
@@ -298,7 +298,7 @@ end
 
     @testset "the :equilibrium AsapAnalysisError message names the residuals" begin
         model, nodes, _ = frame_model()
-        solve_with_defect!(model, m -> (m.P[nodes[2].globalID[1]] *= 2))
+        solve_with_defect!(model, m -> (m._P[nodes[2].globalID[1]] *= 2))
         msg = try
             check_equilibrium(model); ""
         catch e
@@ -375,7 +375,7 @@ end
         push!(lm.links, RigidLink(base, W))
         process!(lm)
         lf = factor_stiffness(lm)
-        @test lf.G !== nothing
+        @test lf._G !== nothing
         b = [lm.loads]
         @test only(check_equilibrium(lm, lf, solve(lf, load_matrix(lm, lf, b)), b)).rtol == 1e-8
     end

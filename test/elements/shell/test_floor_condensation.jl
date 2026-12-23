@@ -171,7 +171,7 @@ const _FC_TOL = 1e-9
             ub = zeros(2nb)
             ub[free] = cholesky(Symmetric(S[free, free])) \ fb[free]
             u = recover_floor_displacements(fc, ub; loads = f)
-            @test u[fc.bdofs] == ub
+            @test u[fc._bdofs] == ub
             return Dict(n => (u[2j - 1], u[2j]) for (j, n) in enumerate(fc.nodes))
         end
 
@@ -183,7 +183,7 @@ const _FC_TOL = 1e-9
         for (n, F) in loads
             f[floor_load_index(fc, n, 1)] = F[1]; f[floor_load_index(fc, n, 2)] = F[2]
         end
-        @test norm(condense_floor_load(fc, f) - f[fc.bdofs]) > 1e-3 * norm(f)
+        @test norm(condense_floor_load(fc, f) - f[fc._bdofs]) > 1e-3 * norm(f)
         uf = _fc_full_solve(_fc_shells(grid; membrane_only = true), fixed, loads)   # after fc's readers
         err = _fc_compare(uc, uf, fc.nodes)
         @test err < _FC_TOL
@@ -217,7 +217,7 @@ const _FC_TOL = 1e-9
 
         # Every node retained: no interior block; recovery just returns u_b.
         fcall = condense_floor(floor_model(_fc_shells(grid)), fc.nodes)
-        @test fcall.F === nothing && isempty(fcall.idofs)
+        @test fcall._F === nothing && isempty(fcall._idofs)
         ub = randn(2 * length(fc.nodes))
         @test recover_floor_displacements(fcall, ub) == ub
         @test condense_floor_load(fcall, ub) == ub

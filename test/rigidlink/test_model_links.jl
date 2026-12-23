@@ -110,13 +110,13 @@ _same_T(a, b) = (a === nothing && b === nothing) ||
                 # without the covering update the readers refuse
                 @test_throws ArgumentError factor_stiffness(m)
                 @test_throws ArgumentError solve!(m; reprocess = false)
-                @test_throws ArgumentError solve(f, zeros(length(f.dofs)))
+                @test_throws ArgumentError solve(f, zeros(length(f._dofs)))
                 cover!(m)
                 @test _same_T(m._T, _ml_fresh(m))         # equals a fresh build
                 @test !_same_T(m._T, T0)                   # and the edit changed it
                 @test m._stiffness_generation > g0
                 # a factor from before the edit refuses (A-190)
-                @test_throws ArgumentError solve(f, zeros(length(f.dofs)))
+                @test_throws ArgumentError solve(f, zeros(length(f._dofs)))
             end
         end
         # a value edit that does not touch the links rebuilds the same T
@@ -153,7 +153,7 @@ _same_T(a, b) = (a === nothing && b === nothing) ||
             "refactor!"          => () -> refactor!(f, m),
             "solve!"             => () -> solve!(m; reprocess = false),
             "solve (adapter)"    => () -> solve(m, [m.loads]),
-            "solve (factor)"     => () -> solve(f, zeros(length(f.dofs))),
+            "solve (factor)"     => () -> solve(f, zeros(length(f._dofs))),
             "recovery_map"       => () -> recovery_map(m, f, rows, [m.loads]),
             "build_condensation" => () -> build_condensation(m, m.nodes[2].globalID[1:2]),
             "changed_solve"      => () -> changed_solve(m, f,
@@ -161,7 +161,7 @@ _same_T(a, b) = (a === nothing && b === nothing) ||
                                        m.loads),
             "reactions"          => () -> Asap.post_process!(m),
             "drift_participation" => () -> drift_participation(m, m.nodes[2].globalID[1]),
-            "linear_response"    => () -> linear_response(m, m.P .- m.Pf),
+            "linear_response"    => () -> linear_response(m, m._P .- m._Pf),
         ]
         m.links[2].release = (true, true, true, false, false, false)
         for (name, use) in readers
@@ -171,10 +171,10 @@ _same_T(a, b) = (a === nothing && b === nothing) ||
         end
         update!(m; values_only = true)
         solve!(m; reprocess = false)
-        @test m._factor.G === m._T.G                     # the writer's factor reads the new T
+        @test m._factor._G === m._T.G                     # the writer's factor reads the new T
         # reactions read model._T: R = (Gᵀ (S u − (P − Pf)))[fixed] (Bathe §4.4)
         G = m._T.G
-        r = transpose(G) * (m.S * m.u .- (m.P .- m.Pf))
+        r = transpose(G) * (m.S * m.u .- (m._P .- m._Pf))
         fixed = setdiff(1:m.nDOFs, m.freeDOFs)
         @test m.reactions[fixed] ≈ r[fixed] rtol = 1e-12 atol = 1e-9
         # A supported master, where Gᵀ is not the identity on the fixed rows: base (fixed)
@@ -187,7 +187,7 @@ _same_T(a, b) = (a === nothing && b === nothing) ||
         push!(ms.links, RigidLink(base, W))
         solve!(ms)
         @test base.reaction ≈ [-1000.0, 0.0, 3000.0, 0.0, -4500.0, 0.0] rtol = 1e-12 atol = 1e-9
-        r0 = ms.S * ms.u .- (ms.P .- ms.Pf)              # without Gᵀ: not the reaction
+        r0 = ms.S * ms.u .- (ms._P .- ms._Pf)              # without Gᵀ: not the reaction
         @test maximum(abs, r0[base.globalID] .- base.reaction) > 1.0
     end
 

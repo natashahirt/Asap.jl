@@ -49,19 +49,19 @@ function _sf_plate()
     return m, grid
 end
 
-_sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
+_sf_rhs(m) = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
 
 
 @testset "StiffnessFactor (A-8 piece 1a)" begin
     @testset "the plain factor is the free-DOF stiffness solve!(model) uses" begin
         m = _sf_cantilever()
         f = factor_stiffness(m)
-        @test f.model === m
-        @test f.G === nothing
-        @test f.dofs == m.freeDOFs
-        @test f.generation == m._stiffness_generation
-        @test f.edits == Asap._counts(m._log)          # 0060 §2.8: the log's counts replace the record
-        U = f.factor \ _sf_rhs(m)
+        @test f._model === m
+        @test f._G === nothing
+        @test f._dofs == m.freeDOFs
+        @test f._generation == m._stiffness_generation
+        @test f._edits == Asap._counts(m._log)          # 0060 §2.8: the log's counts replace the record
+        U = f._factor \ _sf_rhs(m)
         solve!(m)
         assert_equilibrium(m)
         @test m.u[m.freeDOFs] == U                     # same matrix, same factorisation: bitwise
@@ -111,10 +111,10 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
         s = el.section
         el.section = Section(; A = s.A, E = 2 * s.E, G = s.G, Iz = s.Iz, Iy = s.Iy, J = s.J, ρ = s.ρ)
         update!(m; values_only = true)
-        @test f.generation != m._stiffness_generation
+        @test f._generation != m._stiffness_generation
         @test first(factor_events(() -> refactor!(f, m), () -> f)) == [:refactor]
-        @test f.generation == m._stiffness_generation
-        @test f.factor \ _sf_rhs(m) == factor_stiffness(m).factor \ _sf_rhs(m)   # bitwise
+        @test f._generation == m._stiffness_generation
+        @test f._factor \ _sf_rhs(m) == factor_stiffness(m)._factor \ _sf_rhs(m)   # bitwise
 
         # a fixity change: a new pattern, factored afresh
         n2, n3 = m.nodes[2], m.nodes[3]
@@ -124,8 +124,8 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
         process!(m)
         @test length(m.freeDOFs) == length(free0) - 2
         @test first(factor_events(() -> refactor!(f, m), () -> f)) == [:factor]
-        @test f.dofs == m.freeDOFs
-        @test f.factor \ _sf_rhs(m) == factor_stiffness(m).factor \ _sf_rhs(m)
+        @test f._dofs == m.freeDOFs
+        @test f._factor \ _sf_rhs(m) == factor_stiffness(m)._factor \ _sf_rhs(m)
     end
 
     @testset "the model path refactors only after a generation change" begin
@@ -188,7 +188,7 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
         m, links = _sf_linked()
         solve!(m; reprocess = false)
         f = m._factor
-        @test f.G === m._T.G
+        @test f._G === m._T.G
         @test isempty(first(factor_events(() -> solve!(m; reprocess = false), () -> m._factor)))   # reused
         link = links[1]
         link.release = (false, false, false, false, false, true)
@@ -214,13 +214,13 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
     @testset "the linked factor is the reduction solve!(model) uses" begin
         m, links = _sf_linked()
         f = factor_stiffness(m)
-        G = f.G
+        G = f._G
         slave = links[1].nodeB.globalID
-        @test isempty(intersect(f.dofs, slave))
-        @test f.dofs == setdiff(m.freeDOFs, slave)
-        Ur = f.factor \ (transpose(G) * (m.P .- m.Pf))[f.dofs]
+        @test isempty(intersect(f._dofs, slave))
+        @test f._dofs == setdiff(m.freeDOFs, slave)
+        Ur = f._factor \ (transpose(G) * (m._P .- m._Pf))[f._dofs]
         u = zeros(m.nDOFs)
-        u[f.dofs] = Ur
+        u[f._dofs] = Ur
         solve!(m; reprocess = false)
         @test m.u == G * u                             # bitwise: the same operations
     end
@@ -230,14 +230,14 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
         m = _sf_cantilever()
         solve!(m)
         f = m._factor
-        g = f.generation
+        g = f._generation
         m.nodes[3].position = (7.0, 0.0, 0.0)
         # 0060 §2.4: update!(; values_only), which recomputes K but not length/LCS, now
         # refuses the move itself (it used to run and leave the factor to refuse)
         @test_throws ArgumentError update!(m; values_only = true)
         @test_throws ArgumentError refactor!(f, m)
         @test_throws ArgumentError solve!(m)
-        @test f.generation == g                          # not refactored
+        @test f._generation == g                          # not refactored
         update!(m)                                       # full update: geometry recomputed
         solve!(m)
         assert_equilibrium(m)
@@ -323,7 +323,7 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
         @test_throws ArgumentError refactor!(fg, m)
         @test refactor!(fg, m; geometric_stiffness = Kg) === fg
         K = Symmetric((m.S + Kg)[m.freeDOFs, m.freeDOFs])
-        @test fg.factor \ _sf_rhs(m) ≈ K \ _sf_rhs(m) rtol = 1e-12
+        @test fg._factor \ _sf_rhs(m) ≈ K \ _sf_rhs(m) rtol = 1e-12
 
         ml, links = _sf_linked()
         Kgl = spzeros(ml.nDOFs, ml.nDOFs)
@@ -332,10 +332,10 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
         # reduced with S, Tᵀ(S + K_G)T (proposal 0061 §3.2; refused before 0061 piece 5)
         fl = factor_stiffness(ml; geometric_stiffness = Kgl)
         G = ml._T.G
-        Kr = Symmetric(Matrix((transpose(G) * (ml.S + Kgl) * G)[fl.dofs, fl.dofs]))
-        b = [sin(1.7k) for k in eachindex(fl.dofs)]
-        @test fl.factor \ b ≈ Kr \ b rtol = 1e-10
-        @test !isapprox(fl.factor \ b, factor_stiffness(ml).factor \ b; rtol = 1e-12)
+        Kr = Symmetric(Matrix((transpose(G) * (ml.S + Kgl) * G)[fl._dofs, fl._dofs]))
+        b = [sin(1.7k) for k in eachindex(fl._dofs)]
+        @test fl._factor \ b ≈ Kr \ b rtol = 1e-10
+        @test !isapprox(fl._factor \ b, factor_stiffness(ml)._factor \ b; rtol = 1e-12)
     end
 
     @testset "other links tying as many DOFs: refactored on the new G" begin
@@ -362,7 +362,7 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
         # model's new G.
         @test first(factor_events(() -> solve!(m; reprocess = false), () -> m._factor)) == [:refactor]
         fresh = two_columns(5)
-        @test m._factor.G == fresh._T.G
+        @test m._factor._G == fresh._T.G
         solve!(fresh; reprocess = false)
         @test m.u == fresh.u                               # bitwise: the same operations
         @test m.u != uA
@@ -378,7 +378,7 @@ _sf_rhs(m) = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
         @test first(factor_events(() -> solve!(m), () -> m._factor)) == [:refactor]
         @test isempty(first(factor_events(() -> solve!(m), () -> m._factor)))       # record matches: reused, no throw
         @test m._factor === f
-        @test f.edits == Asap._counts(m._log)
+        @test f._edits == Asap._counts(m._log)
     end
 
     @testset "link nodes outside the model are refused" begin

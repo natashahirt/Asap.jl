@@ -110,7 +110,7 @@ membrane, MITC3+ bending and shear, condensation, drilling. At d = `MITC3PLUS_D`
 equal production `local_K` (asserted by the test).
 """
 function p5_local_K_d(el::ShellTri3, d)
-    ec, Ae, S = el.ecoords_e, el.area, el.section
+    ec, Ae, S = el._ecoords_e, el.area, el.section
     iszero(S.B) || throw(ArgumentError("test kernel: uncoupled sections only"))
     gradN = zeros(3, 2); Asap._compute_gradN_Ae!(gradN, ec)
     Bm = zeros(3, 18); Asap._Bmmat!(Bm, gradN)

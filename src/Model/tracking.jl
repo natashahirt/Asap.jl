@@ -29,8 +29,8 @@ _derived(::Type{<:Element}) = (:elementID, :globalID, :length, :K, :Q, :R, :LCS,
 _inputs(::Type{ShellTri3}) = (section = _VALUES, drilling_scale = _VALUES,
                               material_axis = _VALUES, reference_normal = _VALUES,
                               membrane_only = _FULL, nodes = _TOPOLOGY)
-_derived(::Type{ShellTri3}) = (:elementID, :globalID, :area, :K, :Br, :M, :R, :LCS,
-                               :ecoords_e, :id, :_log)
+_derived(::Type{ShellTri3}) = (:elementID, :globalID, :area, :K, :_Br, :M, :R, :LCS,
+                               :_ecoords_e, :id, :_log)
 
 # `_update_S_values!` re-adds every spring at its node's `globalID`.
 _inputs(::Type{Spring}) = (node = _VALUES, stiffness = _VALUES)

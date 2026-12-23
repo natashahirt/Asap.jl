@@ -627,7 +627,7 @@ q = |(I − r̂r̂ᵀ)φ|² = φ·φ − (r·φ)²/ρ, `φᵀH(f)φ = −(f·r) 
 one 3-tuple per link. f is c = S u − (P − Pf) of the first-order state `u`."""
 function _link_kg_modes(model::Model, u::Vector{Float64}, Φ::AbstractMatrix{Float64},
                         modes::AbstractVector{<:Integer})
-    c = model.S * u .- (model.P .- model.Pf)
+    c = model.S * u .- (model._P .- model._Pf)
     ew = zeros(model.nDOFs, length(modes))
     v = [NTuple{3, Float64}[] for _ in modes]
     for (a, i) in enumerate(modes), l in model.links

@@ -31,8 +31,8 @@ model's (`model._T`, proposal 0061).
 """
 function _writer_factor!(model::Model)
     f = model._factor
-    if f !== nothing && f.model === model && !f.has_geometric && !f.exclude_shells
-        if f.generation == model._stiffness_generation
+    if f !== nothing && f._model === model && !f.has_geometric && !f._exclude_shells
+        if f._generation == model._stiffness_generation
             _check_factor_edits(f, model, _LOADS, "solve!")
             return f
         end
@@ -88,11 +88,11 @@ end
 the result is bitwise theirs: on the free DOFs with nothing tied, else `Gᵀ F`, the solve
 and `G u` (`_writer_solve_linked!`)."""
 function _writer_solve!(model::Model, f::StiffnessFactor, postprocess::Symbol)
-    G = f.G
+    G = f._G
     G === nothing || return _writer_solve_linked!(model, f, G, postprocess)
     idx = model.freeDOFs
     F = _free_load(model, idx)
-    U = f.factor \ F
+    U = f._factor \ F
     model.compliance = dot(U, F)
     if length(model.u) == model.nDOFs; fill!(model.u, 0.0) else model.u = zeros(model.nDOFs) end
     model.u[idx] = U
@@ -103,11 +103,11 @@ end
 function _writer_solve_linked!(model::Model, f::StiffnessFactor,
                                G::SparseMatrixCSC{Float64, Int}, postprocess::Symbol)
     _check_synced(model._log, _LOADS, "solve!")   # P/Pf hold the current loads (0060)
-    F = model.P .- model.Pf
+    F = model._P .- model._Pf
     Fc = transpose(G) * F
-    dofs = f.dofs
+    dofs = f._dofs
     Fr = Fc[dofs]
-    Ur = f.factor \ Fr
+    Ur = f._factor \ Fr
     u = zeros(model.nDOFs)
     u[dofs] = Ur
     model.u = G * u                 # u_slave = T · u_master
@@ -120,14 +120,14 @@ end
 """
     _free_load(model, idx) -> Vector{Float64}
 
-The assembled load on the DOFs `idx`: `model.P[idx] - model.Pf[idx]` (N, N·m) element by
+The assembled load on the DOFs `idx`: `model._P[idx] - model._Pf[idx]` (N, N·m) element by
 element in one allocation (CHOLMOD needs a materialised vector). Throws `ArgumentError`
 naming the edit when the model was edited after its last `update!`/`process!` (proposal
 0060 §2.7): P/Pf would hold the old loads.
 """
 function _free_load(model::Model, idx::AbstractVector{Int})
     _check_synced(model._log, _LOADS, "solve")
-    P = model.P; Pf = model.Pf
+    P = model._P; Pf = model._Pf
     F = Vector{Float64}(undef, length(idx))
     for (k, i) in enumerate(idx)
         F[k] = P[i] - Pf[i]
@@ -207,18 +207,18 @@ function _adapter_factor!(model::Model,
                                 exclude_shells = exclude_shells)
     end
     _check_no_hold(factor, "solve")
-    factor.model === model || throw(ArgumentError(
+    factor._model === model || throw(ArgumentError(
         "solve: the StiffnessFactor passed as `factor` was factored from another model."))
-    factor.exclude_shells == exclude_shells || throw(ArgumentError(
+    factor._exclude_shells == exclude_shells || throw(ArgumentError(
         "solve: the StiffnessFactor passed as `factor` has exclude_shells = " *
-        "$(factor.exclude_shells); this call has $exclude_shells."))
+        "$(factor._exclude_shells); this call has $exclude_shells."))
     factor.has_geometric == (Kg !== nothing) || throw(ArgumentError(
         "solve: the StiffnessFactor passed as `factor` was built " *
         (factor.has_geometric ? "with" : "without") * " a geometric stiffness; this call " *
         "passes " * (Kg === nothing ? "none" : "one") * "."))
     # At an unchanged generation without K_G the factor is used as is; `load_matrix`
     # checks its edit snapshot (`_check_factor_use`) before anything is solved.
-    if Kg !== nothing || factor.generation != model._stiffness_generation
+    if Kg !== nothing || factor._generation != model._stiffness_generation
         refactor!(factor, model; geometric_stiffness = Kg)
     end
     return factor
@@ -311,7 +311,7 @@ end
 
 [`linear_response`](@ref)`(model, f, p)` on the model's factor (the one `solve!(model)`
 left; one back-substitution, no refactorization at an unchanged stiffness). `model` must
-already be solved. Sanity check: `linear_response(model, model.P .- model.Pf) ≈
+already be solved. Sanity check: `linear_response(model, model._P .- model._Pf) ≈
 model.u`. Legacy adapter (register L-3).
 """
 function linear_response(model::Model, p::AbstractVector{<:Real})

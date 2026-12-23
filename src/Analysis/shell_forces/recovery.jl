@@ -31,7 +31,7 @@ end
 The shell-resultant kernel: the centroid resultants of `elem`,
 `out = [Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz]` (N/m, N·m/m, N/m, the element's material
 frame, [`ShellInternalForces`](@ref)), for the 18-vector `u_e` of the element's global
-DOFs (m, rad; [`_shell_dofs!`](@ref)): `out = Tr·elem.Br·u_e`, `elem.Br` the element-axis
+DOFs (m, rad; [`_shell_dofs!`](@ref)): `out = Tr·elem._Br·u_e`, `elem._Br` the element-axis
 map and Tr = `_resultant_rotation` of `_material_frame` (throws, naming the element, where
 the frame is undefined). `Br` is built with the element's stiffness, from the same matrices
 (`global_K!`, [`_shell_local_K`](@ref)), so the resultants belong to the stiffness the
@@ -39,7 +39,7 @@ model was solved with; a section edited after the last `process!`/`update!` reac
 neither. Linear in `u_e`, no load term.
 """
 function _shell_resultants!(out::AbstractVector{Float64}, elem::ShellTri3, u_e::AbstractVector{Float64})
-    mul!(out, elem.Br, u_e)
+    mul!(out, elem._Br, u_e)
     c, s, σ = _material_frame(elem, _stored_axes(elem)...)
     out .= _resultant_rotation(c, s, σ) * SVector{8, Float64}(out)
     return out

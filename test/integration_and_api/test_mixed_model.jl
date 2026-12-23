@@ -270,7 +270,7 @@ end
 @testset "AreaLoad Integration" begin
     
     @testset "AreaLoad in Model pipeline" begin
-        # Test that AreaLoad properly populates model.P
+        # Test that AreaLoad properly populates model._P
         # Shell lies in XY plane with two edges fixed for stability
         n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)  # Pinned
         n2 = Asap.Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :fixed)  # Pinned (stable edge)
@@ -294,7 +294,7 @@ end
         # Check that P vector contains the loads at correct DOFs
         # Z-direction is DOF 3 for each node (indices 3, 9, 15 for 6-DOF nodes)
         z_dofs = [n.globalID[3] for n in model.nodes]
-        actual_total_force = sum(model.P[z_dofs])
+        actual_total_force = sum(model._P[z_dofs])
         
         @test actual_total_force ≈ expected_total_force rtol=1e-10
         
@@ -302,7 +302,7 @@ end
         for node in model.nodes
             z_dof = node.globalID[3]
             expected_per_node = expected_total_force / 3
-            @test model.P[z_dof] ≈ expected_per_node rtol=1e-10
+            @test model._P[z_dof] ≈ expected_per_node rtol=1e-10
         end
         
         # Solve should work
@@ -345,11 +345,11 @@ end
         
         # Sum Z-forces on shell nodes
         shell_z_dofs = [n.globalID[3] for n in shell.nodes]
-        surface_force = sum(model.P[shell_z_dofs])
+        surface_force = sum(model._P[shell_z_dofs])
         @test surface_force ≈ expected_surface_force rtol=1e-10
         
         # Point load should also be in P
-        @test model.P[n4.globalID[3]] ≈ -5000.0 rtol=1e-10
+        @test model._P[n4.globalID[3]] ≈ -5000.0 rtol=1e-10
         
         solve!(model)
         assert_equilibrium(model)
@@ -382,18 +382,18 @@ end
         expected_total = -1000.0 * shell1.area - 2000.0 * shell2.area
         
         z_dofs = [n.globalID[3] for n in model.nodes]
-        actual_total = sum(model.P[z_dofs])
+        actual_total = sum(model._P[z_dofs])
         
         @test actual_total ≈ expected_total rtol=1e-10
         
         # n1 and n4 are shared by both shells
         # n1: 1/3 of shell1 + 1/3 of shell2
         expected_n1 = (-1000.0 * shell1.area + -2000.0 * shell2.area) / 3
-        @test model.P[n1.globalID[3]] ≈ expected_n1 rtol=1e-10
+        @test model._P[n1.globalID[3]] ≈ expected_n1 rtol=1e-10
         
         # n4 is also shared by both shells
         expected_n4 = (-1000.0 * shell1.area + -2000.0 * shell2.area) / 3
-        @test model.P[n4.globalID[3]] ≈ expected_n4 rtol=1e-10
+        @test model._P[n4.globalID[3]] ≈ expected_n4 rtol=1e-10
         
         solve!(model)
         assert_equilibrium(model)
@@ -1247,7 +1247,7 @@ end
             if node.dof[3] == false  # Fixed in Z
                 # Reaction = S*u - P at fixed DOFs
                 z_dof = node.globalID[3]
-                reaction_z += sum(model.S[z_dof, :] .* model.u) - model.P[z_dof]
+                reaction_z += sum(model.S[z_dof, :] .* model.u) - model._P[z_dof]
             end
         end
         

@@ -45,8 +45,8 @@ using LinearAlgebra
     @test [s.area for s in shells] ≈ [s.area for s in fresh_shells] rtol = 1e-12
     @test sum(s.area for s in shells) ≈ 12.0 rtol = 1e-12
     @test norm(model.S - fresh.S) <= 1e-12 * norm(fresh.S)
-    @test norm(model.P - fresh.P) <= 1e-12 * norm(fresh.P)
-    @test sum(model.P[3:6:end]) ≈ -q * 12.0 rtol = 1e-12        # AreaLoad total, N
+    @test norm(model._P - fresh._P) <= 1e-12 * norm(fresh._P)
+    @test sum(model._P[3:6:end]) ≈ -q * 12.0 rtol = 1e-12        # AreaLoad total, N
 
     # The symbolic factorization is kept: the next solve refactors numerically.
     kinds, _ = factor_events(() -> solve!(model), () -> model._factor)
@@ -69,14 +69,14 @@ end
             shells = Shell(corners, sec; edge_support_type = :pinned, target_edge_length = 0.5)
             model = Model(get_nodes(shells), shells, Asap.AbstractLoad[AreaLoad(shells, 5e3)])
             solve!(model)
-            Br0 = [copy(s.Br) for s in model.shell_elements]
+            Br0 = [copy(s._Br) for s in model.shell_elements]
             M0 = [bending_moments(s, model.u) for s in model.shell_elements]
             @test maximum(norm, M0) > 1.0                       # the plate bends
             for cover! in (m -> update!(m; values_only = true), m -> update!(m; geometry = true),
                            m -> update!(m), m -> process!(m))
                 cover!(model)
                 solve!(model)
-                @test all(s.Br == b for (s, b) in zip(model.shell_elements, Br0))
+                @test all(s._Br == b for (s, b) in zip(model.shell_elements, Br0))
                 @test all(bending_moments(s, model.u) ≈ m0
                           for (s, m0) in zip(model.shell_elements, M0))
             end

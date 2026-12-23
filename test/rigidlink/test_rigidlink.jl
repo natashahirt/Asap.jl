@@ -365,10 +365,10 @@ using SparseArrays: spzeros
         Kslv[tops[1].globalID[1], tops[1].globalID[1]] = -1.0
         fs = factor_stiffness(model; geometric_stiffness = Kslv)
         G = model._T.G
-        Kr = Symmetric(Matrix((transpose(G) * (model.S + Kslv) * G)[fs.dofs, fs.dofs]))
-        b = [sin(1.7k) for k in eachindex(fs.dofs)]
-        @test fs.factor \ b ≈ Kr \ b rtol = 1e-10
-        @test !isapprox(fs.factor \ b, factor_stiffness(model).factor \ b; rtol = 1e-12)   # the term enters
+        Kr = Symmetric(Matrix((transpose(G) * (model.S + Kslv) * G)[fs._dofs, fs._dofs]))
+        b = [sin(1.7k) for k in eachindex(fs._dofs)]
+        @test fs._factor \ b ≈ Kr \ b rtol = 1e-10
+        @test !isapprox(fs._factor \ b, factor_stiffness(model)._factor \ b; rtol = 1e-12)   # the term enters
         @test_throws DimensionMismatch solve(model, cases;
                                              geometric_stiffness = spzeros(3, 3))
     end

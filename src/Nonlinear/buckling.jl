@@ -46,12 +46,12 @@ needed.
 function _first_order_state!(model::Model)
     model.processed || process!(model)
     f = factor_stiffness(model)
-    if f.G !== nothing
+    if f._G !== nothing
         _check_synced(model._log, _LOADS, "solve")
-        F = (transpose(f.G) * (model.P .- model.Pf))[f.dofs]
+        F = (transpose(f._G) * (model._P .- model._Pf))[f._dofs]
         U = solve(f, F)
         model.compliance = dot(U, F)
-        model.u = vec(_expand(f, reshape(U, :, 1), model.nDOFs))
+        model.u = vec(_expand(_reduction(f), reshape(U, :, 1), model.nDOFs))
         _mark_u_solved!(model)
         post_process!(model)
         return nothing
@@ -80,7 +80,7 @@ end
 forces of the first-order state, `c = S u − (P − Pf)`: at load factor λ they are λc, so the
 term is linear in λ, with K_G."""
 _first_order_link_kg(model::Model) =
-    model._T === nothing ? nothing : _link_kg(model, model.S * model.u .- (model.P .- model.Pf))
+    model._T === nothing ? nothing : _link_kg(model, model.S * model.u .- (model._P .- model._Pf))
 
 # =============================================================================
 # Core Eigenvalue Solve

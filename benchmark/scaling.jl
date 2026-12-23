@@ -23,16 +23,16 @@ end
 """The smallest d²/K_pp over the pivots of the Cholesky factor `f` of K."""
 function _min_pivot_ratio(f, m)
     K, _, _ = Asap._solve_stiffness(m, nothing, false, Int[])
-    d = diag(f.factor)
-    p = f.factor.p
+    d = diag(f._factor)
+    p = f._factor.p
     return minimum(d[j]^2 / K.data[p[j], p[j]] for j in eachindex(d))
 end
 
 function scaling_row(family, size, m)
     process!(m)
     f = factor_stiffness(m)
-    n = length(f.dofs)
-    nnzL = nnz(sparse(f.factor.L))
+    n = length(f._dofs)
+    nnzL = nnz(sparse(f._factor.L))
     t_factor = _tmin(() -> factor_stiffness(m))
     a_factor = @allocated factor_stiffness(m)
     t_refactor = _tmin(() -> refactor!(f, m))     # the numeric refactor on the stored analysis

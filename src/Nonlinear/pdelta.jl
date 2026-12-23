@@ -127,8 +127,8 @@ function solve_pdelta!(model::Model;
     dPf = _pdelta_load_shift!(model, false)
     Kg = _with_link_kg(model, Kg, dPf)        # the links' own term at this state's link forces
     f = factor_stiffness(model; geometric_stiffness = Kg)
-    G = f.G                                   # the links' map (0061 §3.1), nothing without
-    Ffull = G === nothing ? nothing : model.P .- model.Pf
+    G = f._G                                   # the links' map (0061 §3.1), nothing without
+    Ffull = G === nothing ? nothing : model._P .- model._Pf
     
     for i in 1:max_iter
         iter = i
@@ -142,7 +142,7 @@ function solve_pdelta!(model::Model;
             model.u = zeros(model.nDOFs)
             model.u[idx] = U
         else
-            model.u = vec(_expand(f, reshape(solve(f, (transpose(G) * (Ffull .- dPf))[f.dofs]), :, 1), model.nDOFs))
+            model.u = vec(_expand(_reduction(f), reshape(solve(f, (transpose(G) * (Ffull .- dPf))[f._dofs]), :, 1), model.nDOFs))
         end
         # u is now the second-order solution: the linear sensitivities (displacement_tangent
         # and those built on it) must refuse it (register A-14).
@@ -198,7 +198,7 @@ register A-765) at the link forces of the state: the residual `(S + Kg)u − (P 
 at the tied slave rows, with the state's own `Kg` and `dPf` (A-469). `Kg` without links."""
 function _with_link_kg(model::Model, Kg::SparseMatrixCSC{Float64, Int}, dPf::Vector{Float64})
     model._T === nothing && return Kg
-    return Kg + _link_kg(model, (model.S + Kg) * model.u .- (model.P .- model.Pf .- dPf))::SparseMatrixCSC{Float64, Int}
+    return Kg + _link_kg(model, (model.S + Kg) * model.u .- (model._P .- model._Pf .- dPf))::SparseMatrixCSC{Float64, Int}
 end
 
 """

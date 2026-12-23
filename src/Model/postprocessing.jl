@@ -53,7 +53,7 @@ function reactions!(model::Model; geometric_stiffness = nothing)
     r = model.S * model.u
     geometric_stiffness === nothing || mul!(r, geometric_stiffness, model.u, 1.0, 1.0)
     # Same operation order as before A-40, so an unlinked first-order solve is bit-identical.
-    r .= r .- model.P .+ model.Pf
+    r .= r .- model._P .+ model._Pf
     T = model._T
     _restrained_rows!(model.reactions, model, r, T === nothing ? nothing : T.G)
     return model.reactions

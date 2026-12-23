@@ -11,7 +11,7 @@ for AreaLoad. For each load type and parameter:
 - dual derivative vs a central finite difference (FD) of the same kernel in BigFloat
   (256 bits, relative step 1e-20: truncation ~1e-40, round-off ~1e-57, so the reference
   is exact at Float64 resolution);
-- the kernel in Float64 vs the production assembly (`model.Pf` / `model.P` after
+- the kernel in Float64 vs the production assembly (`model._Pf` / `model._P` after
   `solve!`) at the design point and at the parameter changed to p·(1 + 1e-3), which
   ties the kernel's dependence on each parameter to the production path (the BigFloat
   reference runs the kernel itself, so it cannot see a parameter the kernel mishandles).
@@ -179,7 +179,7 @@ end
             sh = ShellTri3((nodes...,), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0))
             m = Model(nodes, [sh], Asap.AbstractLoad[AreaLoad([sh], ustrip(u"Pa", p * u"Pa"); direction = dir)])
             process!(m)
-            return m.P[nodes[2].globalID[1:3]]
+            return m._P[nodes[2].globalID[1:3]]
         end
         @test isapprox(F(X0, p0), prod(X0, p0); rtol = _LK_PRIMAL_RTOL)
         for a in 1:3, c in 1:3

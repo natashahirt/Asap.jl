@@ -143,7 +143,7 @@ end
 
 function rec_shell!(d, el)
     for f in (:area, :K, :M, :R, :LCS, :ecoords_e)
-        d[string(f)] = _f(getfield(el, f))
+        d[string(f)] = _f(_fld(el, f))
     end
     if el isa ShellTri3
         d["thickness"] = _f(_shell_t(el)); d["A11"] = _f(_shell_A11(el))
@@ -152,11 +152,14 @@ function rec_shell!(d, el)
     return d
 end
 
+"""Field `f` of `x`, or `_f` where 0067 §5.5 made it internal: one leaf name on every tree."""
+_fld(x, f::Symbol) = hasfield(typeof(x), f) ? getfield(x, f) : getfield(x, Symbol(:_, f))
+
 """Model state after an analysis: S, P, Pf, u, reactions, nodes, elements, springs."""
 function rec_model!(d, m; elements = true)
     d["S"] = _sp(m.S)
     for f in (:P, :Pf, :u, :reactions)
-        hasproperty(m, f) && (d[string(f)] = _f(getproperty(m, f)))
+        d[string(f)] = _f(_fld(m, f))
     end
     hasproperty(m, :compliance) && (d["compliance"] = _f(m.compliance))
     d["freeDOFs"] = copy(m.freeDOFs)
@@ -922,8 +925,8 @@ function snap_floor!(R)
     for (k, x) in (("f1", fc), ("f035", fc2), ("cache_miss", fc3), ("cache_hit", fc4))
         s = sub!(d, k)
         s["S"] = _f(x.S); s["e1"] = _f(x.e1); s["e2"] = _f(x.e2); s["normal"] = _f(x.normal)
-        s["factor"] = _f(x.factor); s["dofs"] = _f(x.dofs); s["K_ib"] = _sp(x.K_ib)
-        s["bdofs"] = copy(x.bdofs); s["idofs"] = copy(x.idofs)
+        s["factor"] = _f(x.factor); s["dofs"] = _f(x.dofs); s["K_ib"] = _sp(_fld(x, :K_ib))
+        s["bdofs"] = copy(_fld(x, :bdofs)); s["idofs"] = copy(_fld(x, :idofs))
     end
     sf = scaled_floor_stiffness(fc, 0.5)
     d["scaled_fc"] = _f(sf isa AbstractMatrix ? sf : sf.S)

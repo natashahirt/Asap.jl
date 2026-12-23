@@ -156,7 +156,7 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         solve!(ml; reprocess = false)
         @test ml._u_generation == ml._load_generation          # a linked solve is a linear solve (0061 §2.4)
         fl = factor_stiffness(ml)
-        @test fl.G !== nothing
+        @test fl._G !== nothing
         dul = displacement_tangent(ml, fl, ml.u, sl)
         @test dul[nl[3].globalID[1], 1] ≈ dul[nl[2].globalID[1], 1] rtol = 1e-12   # u_x tied (θ × r has no x part: r ∥ x)
         # with the links removed, the linked u is refused by its stamp (the update re-assembles the loads)

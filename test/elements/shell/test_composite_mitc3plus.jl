@@ -44,7 +44,7 @@ function _cm_elem(ec, lam)
     nodes = ntuple(i -> Node(ustrip.(u"m", [ec[i, 1] * u"m", ec[i, 2] * u"m", 0.0u"m"]), :free), 3)
     elem = ShellTri3(nodes, lam; material_axis = (1.0, 0.0, 0.0))
     elem.LCS .= [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
-    elem.ecoords_e .= ec
+    elem._ecoords_e .= ec
     elem.area = Asap._tri_jacobian(ec)[5] / 2
     return elem
 end

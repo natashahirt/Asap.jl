@@ -159,11 +159,11 @@ mutable struct ShellTri3 <: ShellElement
     globalID::Vector{Int64}     # 18 DOFs
     area::Float64               # [m²]
     K::Matrix{Float64}          # 18×18 global stiffness
-    Br::Matrix{Float64}         # 8×18 centroid resultants from the global u_e, built with K (global_K!)
+    _Br::Matrix{Float64}        # 8×18 centroid resultants from the global u_e, built with K (global_K!)
     M::Matrix{Float64}          # 18×18 lumped mass, global (diagonal unless section.S ≠ 0)
     R::Matrix{Float64}          # 18×18 transformation GCS→LCS
     LCS::Vector{Vector{Float64}}  # Local axes [x̂, ŷ, ẑ] in GCS
-    ecoords_e::Matrix{Float64}  # Node coords in element frame (3×2)
+    _ecoords_e::Matrix{Float64} # Node coords in element frame (3×2)
     id::Symbol
     membrane_only::Bool         # In-plane stiffness only (no bending, shear, or drilling)
     material_axis::NTuple{3, Float64}     # global direction of the section's 1-axis; (0, 0, 0) = none
@@ -681,7 +681,7 @@ The stiffness combines (design note docs/mitc3plus_plan.md §3.3, §4):
 
 Reads the section's A, B, D, As and the element's drilling_scale and membrane_only.
 """
-local_K(elem::ShellTri3) = _shell_local_K(elem.ecoords_e, elem.area,
+local_K(elem::ShellTri3) = _shell_local_K(elem._ecoords_e, elem.area,
                                           _element_section(elem, _stored_axes(elem)...),
                                           elem.drilling_scale, elem.membrane_only)
 
@@ -846,7 +846,7 @@ and section stiffnesses `s` in the section's own axes (a `ShellSection` or
 `_element_section`; generic in the number type. drilling_scale and membrane_only come from `elem`. Same functions as
 `lcs!` → `R!` → `global_K!`: `_shell_frame`, `_build_transformation!`, `_shell_local_K`,
 `_shell_K_to_global!`. Given an 8×18 `Br` (of the promoted type), also writes there the
-global centroid resultant map `Br_local·R`, as `global_K!` stores in `elem.Br`.
+global centroid resultant map `Br_local·R`, as `global_K!` stores in `elem._Br`.
 """
 function _shell_K_global(elem::ShellTri3, X::AbstractMatrix, s = elem.section, Br = nothing)
     E_G, ecoords_e, Ae = _shell_frame(X)
@@ -1108,7 +1108,7 @@ Compute local coordinate system and element geometry (`ShellTri3`).
 function lcs!(elem::ShellElement)
     (x, y, z), ec, elem.area = _shell_axes(_shell_positions(elem)...)
     for i in 1:3, j in 1:2
-        elem.ecoords_e[i, j] = ec[i][j]
+        elem._ecoords_e[i, j] = ec[i][j]
     end
     
     # Store LCS axes
@@ -1163,8 +1163,8 @@ always belong to the stiffness it solved with (register A-8 piece 4).
 """
 function global_K!(elem::ShellTri3)
     size(elem.K) == (18, 18) || (elem.K = zeros(18, 18))
-    Br, R = elem.Br, elem.R
-    Kl = _shell_local_K(elem.ecoords_e, elem.area, _element_section(elem, _stored_axes(elem)...),
+    Br, R = elem._Br, elem.R
+    Kl = _shell_local_K(elem._ecoords_e, elem.area, _element_section(elem, _stored_axes(elem)...),
                         elem.drilling_scale, elem.membrane_only, Br)
     _shell_K_to_global!(elem.K, Kl, R)
     # Br ← Br·R in place: R is block-diagonal with the same 3×3 rotation on all six DOF

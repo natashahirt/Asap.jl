@@ -85,12 +85,12 @@ geometric stiffness) shows as `[]`.
 """
 function factor_events(action, getf)
     f0 = getf()
-    F0, g0 = f0 === nothing ? (nothing, 0) : (f0.factor, f0.generation)
+    F0, g0 = f0 === nothing ? (nothing, 0) : (f0._factor, f0._generation)
     v = action()
     f1 = getf()
     kinds = f1 === nothing ? Symbol[] :
-            (f0 === nothing || f1 !== f0 || f1.factor !== F0) ? [:factor] :
-            f1.generation == g0 ? Symbol[] : [:refactor]
+            (f0 === nothing || f1 !== f0 || f1._factor !== F0) ? [:factor] :
+            f1._generation == g0 ? Symbol[] : [:refactor]
     return kinds, v
 end
 

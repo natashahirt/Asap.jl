@@ -61,7 +61,7 @@ end
 """The steps of `_shell_local_K` (membrane, MITC3+ bending and shear, condensation,
 drilling) with the tying distance `d` passed explicitly (test only, note Q12)."""
 function _p2_local_K_d(el, d)
-    ec, Ae, S = el.ecoords_e, el.area, el.section
+    ec, Ae, S = el._ecoords_e, el.area, el.section
     iszero(S.B) || throw(ArgumentError("test kernel: uncoupled sections only"))
     gradN = zeros(3, 2); Asap._compute_gradN_Ae!(gradN, ec)
     Bm = zeros(3, 18); Asap._Bmmat!(Bm, gradN)
@@ -127,7 +127,7 @@ end
         @test isapprox(K[6, 6], el.drilling_scale * sum(K[i, i] for i in dg) / 6; rtol = 1e-13)
         λ = eigvals(Symmetric(K))
         @test count(x -> abs(x) <= 1e-12 * λ[end], λ) == 6
-        Rb = _p2_rigid_basis(el.ecoords_e)
+        Rb = _p2_rigid_basis(el._ecoords_e)
         @test opnorm(K * Rb) <= 1e-12 * λ[end]
         K6 = _p2_local_K_d(el, 1 / 6)
         F = eigen(Symmetric(K6))

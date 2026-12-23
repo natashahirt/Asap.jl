@@ -85,7 +85,7 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
         X = [0.0 0.0 0.0; 1.3 0.2 0.1; 0.4 1.1 -0.2]
         el(sec) = (e = ShellTri3(Tuple(Node(X[i, :], :free) for i in 1:3), sec); process!(e); e)
         es, ed = el(s), el(d)
-        @test es.K == ed.K && es.M == ed.M && es.Br == ed.Br
+        @test es.K == ed.K && es.M == ed.M && es._Br == ed._Br
     end
 
     # -------------------------------------------------------------------------

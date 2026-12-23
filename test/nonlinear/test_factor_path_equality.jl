@@ -46,7 +46,7 @@ function _g6_writer_pdelta!(m; max_iter, tol)
         # The member loads' change to Pf(N) (0062 §3): the adapter takes load cases only,
         # so it is a second solve on a fresh factor of the same S + K_G.
         fK = factor_stiffness(m; geometric_stiffness = Kg)
-        u[fK.dofs] .-= solve(fK, dPf[fK.dofs])
+        u[fK._dofs] .-= solve(fK, dPf[fK._dofs])
         m.u = u
         _, dPf = Asap._post_process_pdelta!(m)
         norm(m.u - u_prev) / max(norm(m.u), 1e-10) < tol && return i

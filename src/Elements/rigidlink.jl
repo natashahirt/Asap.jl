@@ -554,15 +554,15 @@ function _condensation_factor!(model::Model, exclude_shells::Bool, masters::Vect
                                factor::Union{Nothing, StiffnessFactor})
     factor === nothing && return _factor_stiffness(model; exclude_shells = exclude_shells,
                                                    hold = masters)
-    factor.model === model || throw(ArgumentError(
+    factor._model === model || throw(ArgumentError(
         "build_condensation: the StiffnessFactor passed as `factor` was factored from " *
         "another model."))
-    (factor.exclude_shells == exclude_shells && !factor.has_geometric &&
-     factor.hold == masters) || throw(ArgumentError(
+    (factor._exclude_shells == exclude_shells && !factor.has_geometric &&
+     factor._hold == masters) || throw(ArgumentError(
         "build_condensation: the StiffnessFactor passed as `factor` is not the internal " *
         "factor of this condensation (another exclude_shells, a geometric stiffness, or " *
         "other masters)."))
-    if factor.generation == model._stiffness_generation
+    if factor._generation == model._stiffness_generation
         _check_factor_edits(factor, model, _VALUES, "build_condensation")
         return factor
     end

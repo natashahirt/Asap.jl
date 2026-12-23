@@ -126,7 +126,7 @@ end
             f = factor_stiffness(m)
             basis = _sp_basis(m, 12; members = members)
             F = load_matrix(m, f, basis)
-            @test size(F) == (length(f.dofs), 12)
+            @test size(F) == (length(f._dofs), 12)
             U = solve(f, F)
             for j in axes(F, 2)
                 @test _sp_primary(U[:, j], solve(f, F[:, j]))
@@ -135,8 +135,8 @@ end
             end
             X = full_displacements(f, U)
             @test size(X) == (m.nDOFs, 12)
-            @test X[f.dofs, :] == U
-            @test all(iszero, X[setdiff(1:m.nDOFs, f.dofs), :])
+            @test X[f._dofs, :] == U
+            @test all(iszero, X[setdiff(1:m.nDOFs, f._dofs), :])
         end
     end
 
@@ -150,7 +150,7 @@ end
         solve!(m)
         f = m._factor
         U = solve(f, load_matrix(m, f, [m.loads]))
-        @test m.u[f.dofs] == vec(U)                   # same kernels, same order: bitwise
+        @test m.u[f._dofs] == vec(U)                   # same kernels, same order: bitwise
         ml, links = _sp_linked()
         solve!(ml)
         fl = ml._factor
@@ -169,14 +169,14 @@ end
         process!(m)
         solve!(m)
         f0 = m._factor
-        fact0 = f0.factor
+        fact0 = f0._factor
         F0 = load_matrix(m, f0, [m.loads])
         U0 = solve(f0, F0)
         u0 = copy(m.u)
 
         c = deepcopy(m)
         fc = c._factor
-        @test fc.model === c && fc.generation == -1 && fc.factor === fact0
+        @test fc._model === c && fc._generation == -1 && fc._factor === fact0
         @test_throws ArgumentError solve(fc, F0)
         @test_throws ArgumentError load_matrix(c, fc, [c.loads])
         @test_throws ArgumentError full_displacements(fc, U0)
@@ -198,12 +198,12 @@ end
         @test c.u != u0
         solve!(m)
         @test m.u == u0
-        @test m._factor === f0 && f0.factor === fact0 && solve(f0, F0) == U0
+        @test m._factor === f0 && f0._factor === fact0 && solve(f0, F0) == U0
 
         # refactor! of a copy at an unchanged stiffness factors afresh
         c2 = deepcopy(m)
         @test first(factor_events(() -> refactor!(c2._factor, c2), () -> c2._factor)) == [:factor]
-        @test c2._factor.factor !== fact0
+        @test c2._factor._factor !== fact0
         @test solve(c2._factor, load_matrix(c2, c2._factor, [c2.loads])) == U0
         @test solve(f0, F0) == U0
     end
@@ -212,7 +212,7 @@ end
         # solve(model, L) and solve(model, cases): `fact \ (P − Pf)[free]` (`_sp_F`)
         m = _sp_frame(2, 2, 2; M = Model)
         cases = _sp_basis(m, 4)
-        fresh = factor_stiffness(m).factor
+        fresh = factor_stiffness(m)._factor
         free = m.freeDOFs
         u_old = zeros(m.nDOFs)
         u_old[free] = fresh \ _sp_F(m, cases[1])[free]
@@ -262,8 +262,8 @@ end
         free = m.freeDOFs
         Ko = Symmetric((transpose(Gi) * (m.S + sparse(Kg)) * Gi)[free, free])
         f = factor_stiffness(m; geometric_stiffness = Kg)
-        @test f.G === nothing && f.dofs == free
-        @test f.colptr == Ko.data.colptr && f.rowval == Ko.data.rowval
+        @test f._G === nothing && f._dofs == free
+        @test f._colptr == Ko.data.colptr && f._rowval == Ko.data.rowval
         Kn = Symmetric((m.S + sparse(Kg))[free, free])
         @test Kn.data.nzval == Ko.data.nzval
         cases = _sp_basis(m, 3)
@@ -386,7 +386,7 @@ end
             @test m.u == r.u
             refactor!(f, m)
             @test solve(f, load_matrix(m, f, [m.loads])) == solve(fr, load_matrix(r, fr, [r.loads]))
-            @test f.edits == Asap._counts(m._log)
+            @test f._edits == Asap._counts(m._log)
         end
         # Unchanged assignments (same bits) are edits too (0060 §2.4: an undo is an edit).
         m = _sp_cantilever()
@@ -402,8 +402,8 @@ end
         m = _sp_cantilever()
         f = factor_stiffness(m)
         U = solve(f, load_matrix(m, f, [m.loads]))
-        @test_throws DimensionMismatch solve(f, zeros(length(f.dofs) + 1, 1))
-        @test_throws DimensionMismatch full_displacements(f, zeros(length(f.dofs) - 1, 1))
+        @test_throws DimensionMismatch solve(f, zeros(length(f._dofs) + 1, 1))
+        @test_throws DimensionMismatch full_displacements(f, zeros(length(f._dofs) - 1, 1))
         update!(m; values_only = true)
         @test_throws ArgumentError full_displacements(f, U)
     end
@@ -452,13 +452,13 @@ end
         # with K_G: refactored on every call (K_G is not in the stiffness generation), in
         # place on the stored symbolic analysis (the same factor object); the call with
         # 2·K_G below equals a fresh factor, so the refactor did happen
-        F0 = f.factor
+        F0 = f._factor
         @test solve(ml, cl; geometric_stiffness = Kg, factor = f) == ref
-        @test f.factor === F0
+        @test f._factor === F0
         Kg2 = 2 .* Kg
         @test solve(ml, cl; geometric_stiffness = Kg2, factor = f) ==
               solve(ml, cl; geometric_stiffness = Kg2)
-        @test f.factor === F0
+        @test f._factor === F0
         # the wrong variant or model is refused
         @test_throws ArgumentError solve(ml, cl; factor = f)            # K_G missing
         @test_throws ArgumentError solve(ml, cl; geometric_stiffness = Kg,

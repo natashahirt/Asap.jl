@@ -161,8 +161,8 @@ relS(a, b) = norm(a .- b) / norm(b)
         ub[free] = Symmetric(fc.S[free, free]) \ fb[free]
         # Model edits after condensation: read the arrays, not through fc's checked readers
         q = fc.T * begin
-            z = zeros(size(fc.T, 2)); z[fc.bdofs] = ub
-            z[fc.idofs] = fc.F \ (fc.T' * fq)[fc.idofs] .- fc.F \ (fc.K_ib * ub); z
+            z = zeros(size(fc.T, 2)); z[fc._bdofs] = ub
+            z[fc._idofs] = fc._F \ (fc.T' * fq)[fc._idofs] .- fc._F \ (fc._K_ib * ub); z
         end
         qm = reduce(vcat, [[nd.displacement[1], nd.displacement[2]] for nd in fc.nodes])
         @test relS(q, qm) < _FL_RTOL
@@ -190,7 +190,7 @@ relS(a, b) = norm(a .- b) / norm(b)
         K = Asap._assemble_floor_membrane(coords .- coords[:, 1], conn,
                 Matrix{Float64}[Asap._floor_AB(s)[1] for s in h.shells], 1.0, fc.e1, fc.e2)
         rz = fc.T' * (K * q .- fq)
-        rz[fc.bdofs[held]] .= 0
+        rz[fc._bdofs[held]] .= 0
         @test norm(rz) < 1e-9 * norm(fc.T' * fq)
     end
 

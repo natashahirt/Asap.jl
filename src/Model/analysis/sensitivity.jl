@@ -862,10 +862,10 @@ _timoshenko(el::Element) = isfinite(el.section.Ay)
 _seeds_phi(dp::NTuple{9, Float64}) = any(k -> dp[k] != 0, (1, 2, 4, 5, 7, 8))
 
 """The factor the sensitivities differentiate: `factor_stiffness(model)`, the model's
-stiffness on its solve DOFs, through the model's links (`f.G`) when they tie DOFs. A
+stiffness on its solve DOFs, through the model's links (`f._G`) when they tie DOFs. A
 geometric stiffness, excluded shells and held DOFs are refused."""
 function _check_sens_factor(f::StiffnessFactor, who::String)
-    (!f.has_geometric && !f.exclude_shells && isempty(f.hold)) || throw(ArgumentError(
+    (!f.has_geometric && !f._exclude_shells && isempty(f._hold)) || throw(ArgumentError(
         "$who: the StiffnessFactor is not of the model's stiffness alone (it has a " *
         "geometric stiffness, the shells excluded, or held DOFs); the sensitivities " *
         "support factor_stiffness(model). For a P-Δ state use pdelta_tangent / " *
@@ -875,31 +875,34 @@ function _check_sens_factor(f::StiffnessFactor, who::String)
 end
 
 """
-    _reduce(f, x) -> Matrix{Float64}
+    _reduce(red, x) -> Matrix{Float64}
 
-`Tᵀ x` on the solve DOFs, `x` over all `nDOFs` (one column per right side): `(Gᵀ x)[f.dofs]`
-with the link reduction `G` of `f` (a factor, or an eigen reduction `_eigen_reduction`) (`T = G[:, f.dofs]`, proposal 0061 §3.1), or
-`x[f.dofs]` when nothing is tied. The right side of the reduced system `K_r du_r = Tᵀ(dF −
+`Tᵀ x` on the solve DOFs, `x` over all `nDOFs` (one column per right side): `(Gᵀ x)[red.dofs]`
+with the link reduction `red` (`_eigen_reduction`, or `_reduction(f)` of a factor) (`T = G[:, red.dofs]`, proposal 0061 §3.1), or
+`x[red.dofs]` when nothing is tied. The right side of the reduced system `K_r du_r = Tᵀ(dF −
 dK u)` (0061 §4.1): T is constant for every seed that moves no link node relative to its
 master.
 """
-function _reduce(f, x::AbstractMatrix{Float64})
-    G = f.G                      # a local, so the branch narrows it (JET)
-    return G === nothing ? x[f.dofs, :] : (transpose(G) * x)[f.dofs, :]
+function _reduce(red, x::AbstractMatrix{Float64})
+    G = red.G                      # a local, so the branch narrows it (JET)
+    return G === nothing ? x[red.dofs, :] : (transpose(G) * x)[red.dofs, :]
 end
 
 """
-    _expand(f, xr) -> Matrix{Float64}
+    _expand(red, xr) -> Matrix{Float64}
 
 `T xr` over all `nDOFs`, `xr` on the solve DOFs (zero on supports): `u = T u_r`
-(`G·xr` placed at `f.dofs`; 0061 §3.1).
+(`G·xr` placed at `red.dofs`; 0061 §3.1).
 """
-function _expand(f, xr::AbstractMatrix{Float64}, n::Int)
+function _expand(red, xr::AbstractMatrix{Float64}, n::Int)
     x = zeros(n, size(xr, 2))
-    x[f.dofs, :] = xr
-    G = f.G
+    x[red.dofs, :] = xr
+    G = red.G
     return G === nothing ? x : Matrix(G * x)
 end
+
+"""The link reduction `(G, dofs)` a factor solves on, in the form of `_eigen_reduction`."""
+_reduction(f::StiffnessFactor) = _EigenReduction((f._G, f._dofs))
 
 const _NO_MOVES = Tuple{Int, NTuple{3, Float64}}[]   # read only: never mutated
 
@@ -1011,7 +1014,7 @@ What the link terms of a sensitivity call read: `moves[j]` (`_link_moves`) per s
 a link: the dT terms and the cut link arm read it). `nothing` on an unlinked factor.
 """
 function _link_terms(model::Model, f::StiffnessFactor, X::AbstractMatrix{Float64}, Fcols, seeds)
-    G = f.G
+    G = f._G
     G === nothing && return nothing
     moves = [_link_moves(model, G, s) for s in seeds]
     all(s -> isempty(s.nodes), seeds) && return (moves = moves, force = nothing)
@@ -1035,14 +1038,14 @@ sensitivities refuse a K_G or excluded shells). Then `du = T du_r + δ`.
 """
 function _reduce_moved(f::StiffnessFactor, model::Model, rhs::AbstractMatrix{Float64}, moves,
                        X::AbstractMatrix{Float64}, force)
-    G = f.G
-    (isempty(moves) || G === nothing) && return _reduce(f, rhs), nothing
+    G = f._G
+    (isempty(moves) || G === nothing) && return _reduce(_reduction(f), rhs), nothing
     # a seed that moves a link moves a linked node, so `_link_terms` built the force
     force === nothing && throw(ArgumentError("sensitivity: internal: a moved link without its link forces"))
     δ = _link_delta!(zeros(model.nDOFs, size(rhs, 2)), model, moves, X)
     P = transpose(G) * (rhs .- model.S * δ)
     _link_dGt!(P, model, moves, force, -1.0)
-    return P[f.dofs, :], δ
+    return P[f._dofs, :], δ
 end
 
 """
@@ -1069,7 +1072,7 @@ function _sensitivity_state(model, f::StiffnessFactor, u::Vector{Float64}, seeds
     lidx = any(_may_touch_loads, seeds) ? _LoadIndex(model.loads) : nothing
     # One dual frame-kernel buffer set per call, reused for every element (serial loop).
     buf = _FrameKBuffers(typeof(_tangent_number(0.0, 0.0)))
-    lt = _link_terms(model, f, reshape(u, :, 1), () -> reshape(model.P .- model.Pf, :, 1), seeds)
+    lt = _link_terms(model, f, reshape(u, :, 1), () -> reshape(model._P .- model._Pf, :, 1), seeds)
     return _SensContext(model.nodes, _sens_elements(model)), lidx, buf, lt
 end
 
@@ -1101,7 +1104,7 @@ elements. It also throws when the stored state does not match the current model:
 - a seeded element's stored stiffness differs from its current geometry and properties;
 - a moved load's nodal forces, recomputed at the current node positions, differ from
   those assembled from its element's stored geometry;
-- a load changed after `model.P` / `model.Pf` were assembled, or `model.u` was not solved
+- a load changed after `model._P` / `model._Pf` were assembled, or `model.u` was not solved
   from the current load assembly (`_check_stored_loads`, on every call);
 - `f` is not usable with `model` (`_check_consumer_factor`: another model, a stiffness or
   DOF-set change since factoring, a deepcopy, or an edit since factoring or one no `update!`/`process!` has covered (the edit log, 0060)), or is not of the free-DOF stiffness alone.
@@ -1117,12 +1120,12 @@ function displacement_tangent(model::Model, f::StiffnessFactor,
     end
     _check_consumer_factor(f, model, "displacement_tangent")
     (lt === nothing || all(isempty, lt.moves)) &&
-        return _expand(f, solve(f, _reduce(f, rhs)), model.nDOFs)     # du = T K_r⁻¹ Tᵀ rhs
+        return _expand(_reduction(f), solve(f, _reduce(_reduction(f), rhs)), model.nDOFs)     # du = T K_r⁻¹ Tᵀ rhs
     du = zeros(model.nDOFs, length(seeds))
     x = reshape(u, :, 1)
     for j in eachindex(seeds)                       # du = T K_r⁻¹ (Tᵀ(rhs − Kδ) − dTᵀc) + δ (§4.2)
         P, δ = _reduce_moved(f, model, view(rhs, :, j:j), lt.moves[j], x, lt.force)
-        du[:, j] = _expand(f, solve(f, P), model.nDOFs)
+        du[:, j] = _expand(_reduction(f), solve(f, P), model.nDOFs)
         δ === nothing || (du[:, j] .+= view(δ, :, 1))
     end
     return du
@@ -1133,7 +1136,7 @@ end
                          seeds::AbstractVector{ParameterSeed}) -> Array{Float64, 3}
 
 Tangent-mode sensitivities of the pure-path displacements (0010 §3.3, Register A-9 G2):
-`dU[:, b, j]` is dU[:, b]/dp_j on the solve DOFs `f.dofs`, `length(f.dofs) × nb × ns`,
+`dU[:, b, j]` is dU[:, b]/dp_j on the solve DOFs `f._dofs`, `length(f._dofs) × nb × ns`,
 for `U = solve(f, load_matrix(model, f, basis))`, from
 
     K dU[:, b]/dp_j = Tᵀ(dF_b/dp_j − (dK/dp_j) u_b),
@@ -1155,7 +1158,7 @@ function displacement_tangent(model::Model, f::StiffnessFactor,
                               basis::AbstractVector{<:AbstractVector{<:AbstractLoad}},
                               seeds::AbstractVector{ParameterSeed})
     rhs, X, lt = _basis_tangent_rhs(model, f, U, basis, seeds, "displacement_tangent")
-    dU = Array{Float64}(undef, length(f.dofs), length(basis), length(seeds))
+    dU = Array{Float64}(undef, length(f._dofs), length(basis), length(seeds))
     for j in eachindex(seeds)                    # K_r dU = Tᵀ(rhs − Kδ) − dTᵀc (0061 §4)
         dU[:, :, j] = solve(f, first(_reduce_moved(f, model, view(rhs, :, :, j), _moves(lt, j), X,
                                                    lt === nothing ? nothing : lt.force)))
@@ -1207,8 +1210,8 @@ function _basis_sens_setup(model::Model, f::StiffnessFactor,
     _check_sens_factor(f, who)
     _check_consumer_factor(f, model, who)
     nb = length(basis)
-    size(U) == (length(f.dofs), nb) || throw(DimensionMismatch(
-        "$who: U is $(size(U)); expected $((length(f.dofs), nb)) (solve DOFs × basis columns)."))
+    size(U) == (length(f._dofs), nb) || throw(DimensionMismatch(
+        "$who: U is $(size(U)); expected $((length(f._dofs), nb)) (solve DOFs × basis columns)."))
     for (b, loads) in enumerate(basis), load in loads
         _check_basis_load(model, load, b, who)
     end
@@ -1293,8 +1296,8 @@ function displacement_adjoint(model::Model, f::StiffnessFactor,
     # u_r = u[dofs] (G is the identity on retained DOFs); ∂J/∂u_r = Tᵀ ∂J/∂u (0061 §4.1);
     # J reads the full u, so a moved link's δ enters through g (c_λ = Kλ − g, §4.2).
     g = reshape(Vector{Float64}(dJdu), :, 1)
-    return first(_basis_adjoint(model, f, reshape(u[f.dofs], :, 1), [model.loads], _reduce(f, g),
-                                nothing, nothing, f.G === nothing ? nothing : g, seeds,
+    return first(_basis_adjoint(model, f, reshape(u[f._dofs], :, 1), [model.loads], _reduce(_reduction(f), g),
+                                nothing, nothing, f._G === nothing ? nothing : g, seeds,
                                 "displacement_adjoint"))
 end
 
@@ -1351,9 +1354,9 @@ function _basis_adjoint(model::Model, f::StiffnessFactor, U::StridedMatrix{Float
     size(dJdU) == size(U) || throw(DimensionMismatch(
         "$who: dJdU is $(size(dJdU)); expected $(size(U)) (the size of U)."))
     Λr = zeros(model.nDOFs, length(basis))           # λ_r placed, zero on fixed DOFs
-    Λr[f.dofs, :] = solve(f, Matrix{Float64}(dJdU))
+    Λr[f._dofs, :] = solve(f, Matrix{Float64}(dJdU))
     Λ1 = Wres === nothing ? Λr : Λr .- Wres          # Λ'
-    G = f.G
+    G = f._G
     Λ = G === nothing ? Λ1 : Matrix(G * Λ1)          # λ = T λ_r (0061 §4.1)
     Wfull === nothing || (Λ .-= Wfull)
     cλ = nothing                                     # (d, b) -> (K T λ_r − μ)[d, b]
@@ -1453,7 +1456,7 @@ symmetric,
     dS/dp = dK_bb − dK_ibᵀ W − Wᵀ dK_ib + Wᵀ dK_ii W  =  Zᵀ dK Z,    Z = [I; −W]
 
 (differentiate S = K_bb − K_ibᵀ K_ii⁻¹ K_ib, using d(K_ii⁻¹) = −K_ii⁻¹ dK_ii K_ii⁻¹).
-W comes from the factor `fc.F` held by `fc` (|b| back-substitutions, no new
+W comes from the factor `fc._F` held by `fc` (|b| back-substitutions, no new
 factorisation); dK is assembled from dual evaluations of `_floor_element_K!` over the
 elements each seed touches, and only the rows of Z at their DOFs enter the product.
 
@@ -1469,7 +1472,7 @@ does not depend on section or factor seeds; coordinate seeds, which can move it,
 (register A-770).
 
 Requires `using ForwardDiff`. Throws if `fc` is not the condensation of `elements` at
-their current data (checked by recomputing S from `fc.F`), for frame seeds, for
+their current data (checked by recomputing S from `fc._F`), for frame seeds, for
 coordinate seeds on a floor with links, and for coordinate seeds on a tilted floor or out
 of plane.
 """
@@ -1536,12 +1539,12 @@ function _floor_sens_setup(fc::FloorCondensation, elements::AbstractVector, who:
     (length(nodes) == length(fc.nodes) && all(a === b for (a, b) in zip(nodes, fc.nodes))) ||
         throw(ArgumentError("$who: `elements` are not the floor `fc` was condensed from."))
     rel = coords .- coords[:, 1]       # the floor kernel uses coordinate differences only
-    αF = fc.F_factor
+    αF = fc._F_factor
     r = fc.factor / αF                 # S(fc) = r·S(α_F); r ≠ 1 only from scaled_floor_stiffness
     (r == 1 || fc.decoupled) || throw(ArgumentError(
         "$who: a scaled condensation of a coupled floor is not valid."))
     e1, e2 = fc.e1, fc.e2
-    bd, id = fc.bdofs, fc.idofs
+    bd, id = fc._bdofs, fc._idofs
     nb = length(bd)
     n = 2 * length(nodes)
 
@@ -1551,7 +1554,7 @@ function _floor_sens_setup(fc::FloorCondensation, elements::AbstractVector, who:
     for (p, g) in enumerate(bd)
         Zr[g, p] = 1.0
     end
-    isempty(id) || (Zr[id, :] .= .-(fc.F \ Matrix(fc.K_ib)))
+    isempty(id) || (Zr[id, :] .= .-(fc._F \ Matrix(fc._K_ib)))
     Z = fc.T === nothing ? Zr : fc.T * Zr
 
     # S at α_F from the elements now, checked against fc (whole floor, once per call).

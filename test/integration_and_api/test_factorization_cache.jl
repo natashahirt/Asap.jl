@@ -35,13 +35,13 @@ using Unitful
 
     @test model.S === initial_matrix
     @test model._factor === initial_factor
-    @test model._factor.generation != model._stiffness_generation  # stale: S written since
+    @test model._factor._generation != model._stiffness_generation  # stale: S written since
 
     kinds, _ = factor_events(() -> solve!(model), () -> model._factor)
     @test kinds == [:refactor]   # numeric refactor, symbolic analysis reused
     assert_equilibrium(model)
 
-    @test model._factor.generation == model._stiffness_generation
+    @test model._factor._generation == model._stiffness_generation
     @test model._factor === initial_factor
     @test model.u[n2.globalID[1]] ≈ initial_displacement / 2
 end
@@ -79,7 +79,7 @@ end
 
     @test model.S === matrix
     @test model._factor === factor
-    @test model._factor.generation != model._stiffness_generation  # stale: S written since
+    @test model._factor._generation != model._stiffness_generation  # stale: S written since
     kinds, _ = factor_events(() -> solve!(model), () -> model._factor)
     @test kinds == [:refactor]   # numeric refactor, symbolic analysis reused
     assert_equilibrium(model)
@@ -114,7 +114,7 @@ end
 
     @test model.S === matrix
     @test model._factor === factor
-    @test model._factor.generation != model._stiffness_generation  # stale: S written since
+    @test model._factor._generation != model._stiffness_generation  # stale: S written since
     kinds, _ = factor_events(() -> solve!(model), () -> model._factor)
     @test kinds == [:refactor]   # numeric refactor, symbolic analysis reused
     assert_equilibrium(model)

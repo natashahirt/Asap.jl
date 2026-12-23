@@ -260,9 +260,9 @@ end
         for l in lds
             ref .+= transpose(el.R) * (transpose(Te) * Asap.q(l))
         end
-        @test m.Pf[el.globalID] ≈ ref rtol = 1e-14
-        @test el.Q == m.Pf[el.globalID]
-        @test load_matrix(m, factor_stiffness(m), [lds])[:, 1] == (m.P .- m.Pf)[m.freeDOFs]
+        @test m._Pf[el.globalID] ≈ ref rtol = 1e-14
+        @test el.Q == m._Pf[el.globalID]
+        @test load_matrix(m, factor_stiffness(m), [lds])[:, 1] == (m._P .- m._Pf)[m.freeDOFs]
         u1 = solve(m, lds)
         @test u1 ≈ m.u rtol = 1e-12
         cases = [lds[1:2], lds[3:4]]
@@ -287,7 +287,7 @@ end
         for l in lds
             ref .+= transpose(el.R) * Asap.q(l)
         end
-        @test m.Pf[el.globalID] == ref
+        @test m._Pf[el.globalID] == ref
     end
 
     @testset "axial offsets throw, naming the element (C-9: one rule)" begin
