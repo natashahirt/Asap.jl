@@ -176,7 +176,7 @@ function _pe_compare(spec, ns)
     xyz, fix, mem, ld = spec
     ml = length(spec) > 4 ? spec[5] : ()
     m1, _ = _pe_frame(xyz, fix, mem, ld, 1, ml)
-    @test solve_pdelta!(m1; max_iter = 200, tol = 1e-13).converged
+    solve_pdelta!(m1; max_iter = 200, tol = 1e-13)
     fr = m1.freeDOFs
     F = m1.P[fr] .- m1.Pf[fr] .- Asap._pdelta_load_shift!(m1, false)[fr]   # P − Pf(N) (0062 §3)
     @test norm(((m1.S + assemble_geometric_stiffness(m1)) * m1.u)[fr] - F) <= 1e-8 * norm(F)
@@ -226,7 +226,7 @@ end
         sec = Section(; A = 8e-3, E = 200e9, G = 77e9, Iz = 3e-5, Iy = 3e-5, J = 3e-6, ρ = 7850.0)
         n = [Node([0.0, 0.0, 0.0], :fixed), Node([0.0, 0.0, L], :free)]
         m = Model(n, Element[Element(n[1], n[2], sec)], Asap.AbstractLoad[NodeForce(n[2], [H, 0.0, P])])
-        @test solve_pdelta!(m; max_iter = 50, tol = 1e-13).converged
+        solve_pdelta!(m; max_iter = 50, tol = 1e-13)
         k = sqrt(P / EI)
         @test m.u[n[2].globalID[1]] ≈ (H / P) * L * (1 - tanh(k * L) / (k * L)) rtol = 1e-10
         @test m.frame_elements[1].forces[7] ≈ P rtol = 1e-12           # N = +P, tension
@@ -243,7 +243,7 @@ end
             n = [Node([0.0, 0.0, 0.0], :fixed), Node([0.0, 0.0, L], [false, false, true, false, false, false])]
             Model(n, Element[Element(n[1], n[2], sec; release = rel)], Asap.AbstractLoad[NodeForce(n[2], [0.0, 0.0, -P])])
         end
-        @test solve_pdelta!(held(0.98 * Pc(L)); max_iter = 20, tol = 1e-12).converged
+        solve_pdelta!(held(0.98 * Pc(L)); max_iter = 20, tol = 1e-12)
         err = try solve_pdelta!(held(1.02 * Pc(L)); max_iter = 20); nothing catch e; e end
         @test err isa AsapAnalysisError && err.kind == :indefinite
         @test occursin("frame element", err.message) && occursin("elementID = 1", err.message)

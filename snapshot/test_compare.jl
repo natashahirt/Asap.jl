@@ -43,8 +43,10 @@ include(joinpath(@__DIR__, "compare.jl"))
         write(joinpath(d, "ADDED_75c2580ce"), "blk/new\n")
         @test_throws ErrorException load_added(d, "75c2580ce602de9712cab59df9b43e5384884a99")
     end
-    # the committed files parse, and the one for 75c2580 lists the 0061 piece 5 keys
-    @test load_added(@__DIR__, "75c2580ce602de9712cab59df9b43e5384884a99") ==
-          [["rigidlink", "modal_links"], ["rigidlink", "buckling_links"]]
+    # every committed ADDED file parses to at least one key path (ADDED_75c2580 was deleted
+    # when BASE_REF moved past 75c2580, A-767)
+    for fn in filter(startswith("ADDED_"), readdir(@__DIR__))
+        @test !isempty(load_added(@__DIR__, String(fn[7:end])))
+    end
 end
 end

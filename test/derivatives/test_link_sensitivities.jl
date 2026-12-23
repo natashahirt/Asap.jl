@@ -105,6 +105,36 @@ Plain SI: m, N, Pa, kg.
             dD = demand_tangent(m, f, rm, U, dU, h.basis, seeds)
             _ls_check_fd(column, h, f, U, rm, P, dU, du, dD, "D1/D3/D4/D8")
 
+            @testset "A-758 basis dU with δ: the full expansion" begin
+                # `delta` returns δ = dT u_b beside dU (register A-758): full_displacements(f, dU)
+                # + δ is the full derivative of each basis column. Oracle: two-level Richardson
+                # R₂ of full_displacements of the rebuilt model (as the D6 cluster test, h = 1e-2·
+                # scale), every DOF, relative to the column's largest entry.
+                δ = fill(NaN, m.nDOFs, length(h.basis), length(seeds))      # overwritten
+                @test displacement_tangent(m, f, U, h.basis, seeds; delta = δ) == dU  # dU unchanged
+                moves = [occursin("dT ≠ 0", p[1]) for p in P]
+                for j in eachindex(P)
+                    moves[j] || (@test all(iszero, δ[:, :, j]); continue)  # dT = 0: δ is zero
+                    _, _, sym, v, sc = P[j]
+                    function Xfull(x)
+                        hx = _ls_rebuild(column, sym, x; relz = h.relz)
+                        fx = factor_stiffness(hx.m)
+                        return full_displacements(fx, solve(fx, load_matrix(hx.m, fx, hx.basis)))
+                    end
+                    Ds = [(Xfull(v + hk) .- Xfull(v - hk)) ./ (2hk) for hk in 1e-2 * sc ./ (1, 2, 4, 8)]
+                    Rs = [(4 .* Ds[k + 1] .- Ds[k]) ./ 3 for k in 1:3]
+                    ref2, ref = [(16 .* Rs[k + 1] .- Rs[k]) ./ 15 for k in 1:2]
+                    s = maximum(abs, ref)
+                    @test maximum(abs, ref .- ref2) < _LS_FD_RTOL * s          # converged
+                    full = full_displacements(f, dU[:, :, j]) .+ δ[:, :, j]
+                    @test maximum(abs, full .- ref) < _LS_FD_RTOL * s
+                    # δ matters: without it the expansion misses at the slaves
+                    @test maximum(abs, full_displacements(f, dU[:, :, j]) .- ref) > 1e3 * _LS_FD_RTOL * s
+                end
+                @test_throws DimensionMismatch displacement_tangent(m, f, U, h.basis, seeds;
+                                                                     delta = zeros(m.nDOFs, 1, 1))
+            end
+
             @testset "D2 adjoint = tangent" begin
                 # single method, J = u at a slave DOF (a tied DOF: λ = T λ_r carries it)
                 gs = h.links[3].nodeB.globalID[3]

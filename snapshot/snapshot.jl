@@ -106,6 +106,10 @@ function harvest!(d::Dict, key::String, x)
     return d
 end
 
+"""The fields of a `PDeltaResult` read on every tree: `converged` went with
+`AsapAnalysisError(:nonconvergence)` (a returned result has converged), so it is not recorded."""
+_pdelta_rec(r) = (; iterations = r.iterations, amplification = r.amplification)
+
 # =============================================================================
 # Model-level recorders
 # =============================================================================
@@ -666,7 +670,7 @@ function snap_portal!(R)
     # P-Δ on fresh models (it mutates u, forces and reactions)
     mp, _ = portal_model()
     r = solve_pdelta!(mp; max_iter = 20, tol = 1e-10)
-    harvest!(d, "pdelta_result", r)
+    harvest!(d, "pdelta_result", _pdelta_rec(r))
     rec_model!(sub!(d, "pdelta"), mp)
     return d
 end
@@ -786,7 +790,7 @@ function snap_mixed!(R)
     d["Kg"] = _mat(assemble_geometric_stiffness(m))
     rec_buckling!(sub!(d, "buckling"), solve_buckling!(m; n = 4), m)
     mp, _ = mixed_model()
-    harvest!(d, "pdelta_result", solve_pdelta!(mp; max_iter = 15, tol = 1e-10))
+    harvest!(d, "pdelta_result", _pdelta_rec(solve_pdelta!(mp; max_iter = 15, tol = 1e-10)))
     rec_model!(sub!(d, "pdelta"), mp)
     return d
 end

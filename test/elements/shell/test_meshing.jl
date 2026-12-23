@@ -196,4 +196,26 @@ using LinearAlgebra
             @test_throws ArgumentError Shell(c, sec; edge_support_type = :pinned, target_edge_length = 0.5)
         end
     end
+    # The keyword form takes `n` or `target_edge_length`, not both (0067 critic, 22 Dec 2026:
+    # `n` was silently ignored under a 0.25 m default). Neither keeps the 0.25 m mesh.
+    @testset "keyword n or target_edge_length" begin
+        sec = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 2400)
+        rect() = (Node([0.0, 0.0, 0.0], :free), Node([4.0, 0.0, 0.0], :free),
+                  Node([4.0, 3.0, 0.0], :free), Node([0.0, 3.0, 0.0], :free))
+        pts(sh) = sort!(unique([nd.position for s in sh for nd in s.nodes]))
+        sub8 = Shell(rect(), 8, sec; edge_support_type = :pinned)              # positional n = 8
+        kw8 = Shell(rect(), sec; edge_support_type = :pinned, n = 8)
+        @test length(kw8) == length(sub8) && pts(kw8) == pts(sub8)              # n is used
+        h25 = Shell(rect(), nothing, sec; edge_support_type = :pinned, target_edge_length = 0.25)
+        @test length(kw8) != length(h25)                                        # not the 0.25 m mesh
+        none = Shell(rect(), sec; edge_support_type = :pinned)                  # neither: 0.25 m
+        @test length(none) == length(h25) && pts(none) == pts(h25)
+        h3 = Shell(rect(), sec; edge_support_type = :pinned, target_edge_length = 0.3)
+        @test pts(h3) == pts(Shell(rect(), nothing, sec; edge_support_type = :pinned, target_edge_length = 0.3))
+        @test_throws "both given" Shell(rect(), sec; edge_support_type = :pinned, n = 8, target_edge_length = 0.3)
+        # the positional form too (0067: n was ignored under a given size); neither throws there
+        @test_throws "both given" Shell(rect(), 8, sec; edge_support_type = :pinned, target_edge_length = 0.3)
+        @test_throws "to size the mesh" Shell(rect(), nothing, sec; edge_support_type = :pinned)
+        @test_throws "at least 1" Shell(rect(), 0, sec; edge_support_type = :pinned)
+    end
 end
