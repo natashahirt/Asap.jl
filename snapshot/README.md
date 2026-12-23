@@ -19,7 +19,8 @@ the reordered operation named in the commit.
   and mode shapes; every other path is primary (see "Tolerance rules").
 - `run.sh` snapshots the base ref and the working tree with the same `snapshot.jl`
   and compares them.
-- `BASE_REF` is the reference commit: 12bdf6a (`main` at the A-59 merge, 10 Dec 2026;
+- `BASE_REF` is the reference commit: f4e9d39 (Asap main at 0.12.0, 0061 merge C, 22 Dec
+  2026; register A-767). Before it: 2608780, and 12bdf6a (`main` at the A-59 merge, 10 Dec 2026;
   moved in piece 0 of the Asap production review, 11 Dec 2026). History: c914b3f → 9c63f2e (after the A-24..A-28 fixes, which changed
   `step4`/`trib` results on purpose) → 8502621 (end of A-7; absorbs 753 named,
   critic-approved changes: A-40 (edf12d8, 15 P-Δ reaction leaves) and A-41d (2070380,
@@ -132,8 +133,27 @@ the reordered operation named in the commit.
   `(TᵀKT, TᵀBT)` on the DOFs no link ties). A base before it refused a linked model, so the
   keys are new (`named_changes_fd81860_to_0061c.txt`): `rigidlink` 263 → 281, 4959 → 4977
   leaves, `MIN_LEAVES` 4947 → 4965, margin 12 kept. Against fd81860 every common leaf is
-  bitwise identical (4959). Against 75c2580 (Asap main, merge B) the two keys are listed in
-  `ADDED_75c2580`.
+  bitwise identical (4959). Against 75c2580 (Asap main, merge B) the two keys were listed in
+  `ADDED_75c2580`, deleted when `BASE_REF` moved past 75c2580 (below).
+- The move 2608780 → f4e9d39 (22 Dec 2026, A-767). `snapshot.jl` at f4e9d39 no longer runs at
+  2608780 (keyword `Section`/`Spring`, `Iz`: 8362a87; the model form of `condense_floor`:
+  a79bfca), so, as for 12bdf6a, no single comparison exists. The move absorbs the changes
+  each merge named against its own branch point between them, all in this folder:
+  review steps 2a and 2b (`named_changes_f18f54a_to_step2a.txt`, `…_to_step2b.txt`), A-50
+  (`named_changes_f9ad7ab_to_a50.txt`), U-5 and the Timoshenko members
+  (`named_changes_a50_to_u5.txt`, `named_changes_u5_to_timorel.txt`, `named_changes_a82_to_fef.txt`,
+  `named_changes_fef_to_defl.txt`), review areas B–F (`named_changes_f9ad7ab_to_areab.txt`,
+  `named_changes_fca7770_to_areac.txt`, `…_to_aread.txt`, `…_to_areae.txt`,
+  `named_changes_00769cc_to_areaf.txt`), B2 (`named_changes_7d8b573_to_b2.txt`,
+  `named_changes_7d8b573_to_b2stage.txt`), the shell section and its orientation, A-497 and
+  A-706 (`named_changes_958e73b_to_shellsection.txt`, `named_changes_a1ac250_to_orientation.txt`,
+  `named_changes_a1ac250_to_a497.txt`, `named_changes_a1ac250_to_a706.txt`), A-469 and A-710
+  (`named_changes_692755d_to_a469.txt`, `named_changes_a9e1851_to_a710.txt`), 0062 pieces 2–6
+  (`named_changes_219c82f_to_0062p2.txt`, `named_changes_0062p2_to_0062p3.txt`,
+  `named_changes_0062p3_to_0062p4.txt`, `named_changes_0062p5_to_0062p6.txt`) and 0061 merge C
+  (`named_changes_fd81860_to_0061c.txt`, `named_changes_8611dae_to_0061c_rework.txt`). Coverage
+  at f4e9d39: 4977 leaves (`LEAF_COUNTS`), `MIN_LEAVES` 4965. A run of f4e9d39's head against
+  `BASE_REF` with no explicit base is bitwise identical over all 4977 leaves.
 
 No snapshot file is committed: `Serialization` output is not stable across Julia
 versions, so the reference is regenerated from `BASE_REF` on every run.
