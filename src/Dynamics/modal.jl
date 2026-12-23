@@ -18,9 +18,6 @@ References:
 using LinearAlgebra: eigen, Symmetric, I
 using SparseArrays: sparse, SparseMatrixCSC
 
-export modal_analysis, natural_frequencies, mode_shapes, modal_participation
-export assemble_mass_matrix, assemble_mass_matrix!
-
 """
     _add_element_mass!(M, element, type)
 
