@@ -92,7 +92,7 @@ function _writer_solve!(model::Model, f::StiffnessFactor, postprocess::Symbol)
     G === nothing || return _writer_solve_linked!(model, f, G, postprocess)
     idx = model.freeDOFs
     F = _free_load(model, idx)
-    U = f._factor \ F
+    U = f._F \ F
     model.compliance = dot(U, F)
     if length(model.u) == model.nDOFs; fill!(model.u, 0.0) else model.u = zeros(model.nDOFs) end
     model.u[idx] = U
@@ -107,7 +107,7 @@ function _writer_solve_linked!(model::Model, f::StiffnessFactor,
     Fc = transpose(G) * F
     dofs = f._dofs
     Fr = Fc[dofs]
-    Ur = f._factor \ Fr
+    Ur = f._F \ Fr
     u = zeros(model.nDOFs)
     u[dofs] = Ur
     model.u = G * u                 # u_slave = T · u_master

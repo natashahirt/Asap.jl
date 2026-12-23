@@ -48,7 +48,7 @@ stiffness are more columns of one solve. Solves on one factor may run on many ta
 
 Fields (underscored ones are internal and may change without notice, 0067 §5.5):
 
-- `_factor`: the Cholesky factor (CHOLMOD), the only factorisation, with or without a
+- `_F`: the Cholesky factor (CHOLMOD), the only factorisation, with or without a
   geometric stiffness (A-10, A-82).
 - `_model`: the `Model` it was factored from (compared with `===`; a strong reference).
   Typed `Any`: `StiffnessFactor` is defined before `Model` (whose `_factor` slot holds
@@ -75,7 +75,7 @@ Fields (underscored ones are internal and may change without notice, 0067 §5.5)
 - `_colptr`, `_rowval`: the sparsity pattern of `K` (symbolic reuse only when it matches).
 """
 mutable struct StiffnessFactor
-    _factor::SparseArrays.CHOLMOD.Factor{Float64, Int}
+    _F::SparseArrays.CHOLMOD.Factor{Float64, Int}
     _model::Any
     _edits::NTuple{5, Int}
     _generation::Int
@@ -99,7 +99,7 @@ end
 # refactoring the shared factor in place. The model is deep-copied with it.
 function Base.deepcopy_internal(f::StiffnessFactor, d::IdDict)
     haskey(d, f) && return d[f]::StiffnessFactor
-    c = StiffnessFactor(f._factor, f._model, f._edits, -1, f._dofs, f._G, f._hold,
+    c = StiffnessFactor(f._F, f._model, f._edits, -1, f._dofs, f._G, f._hold,
                         f._exclude_shells, f.has_geometric, f._Kg, f._colptr, f._rowval)
     d[f] = c
     for name in (:_model, :_dofs, :_G, :_hold, :_Kg, :_colptr, :_rowval)

@@ -149,12 +149,12 @@ the stored factor object (the numeric refactor on the stored symbolic analysis; 
 fresh factor is a new one), and `same`, whether it equals a fresh `factor_stiffness`
 bitwise (the same permutation, the same L entries, the same solve of the model's loads)."""
 function _a_refactor_matches(f, m)
-    old = f._factor
+    old = f._F
     refactor!(f, m)
     g = factor_stiffness(m)
     F = load_matrix(m, f, [m.loads])
-    return (inplace = f._factor === old,
-            same = f._factor.p == g._factor.p && sparse(f._factor.L) == sparse(g._factor.L) &&
+    return (inplace = f._F === old,
+            same = f._F.p == g._F.p && sparse(f._F.L) == sparse(g._F.L) &&
                    solve(f, F) == solve(g, F))
 end
 
@@ -238,7 +238,7 @@ end
         try
             m, _ = _a_frame()
             f = factor_stiffness(m)
-            @test !_a_issuper(f._factor)
+            @test !_a_issuper(f._F)
             el = m.frame_elements[5]; s = el.section
             el.section = Section(; A = s.A, E = 1.3 * s.E, G = s.G, Iz = s.Iz, Iy = 0.7 * s.Iy, J = s.J, ρ = s.ρ)
             update!(m; values_only = true)
@@ -251,7 +251,7 @@ end
 
             p = _a_plate(12)
             f = factor_stiffness(p)
-            @test _a_issuper(f._factor)
+            @test _a_issuper(f._F)
             nd = p.nodes[6 * 13 + 7]                       # an interior node
             nd.position = nd.position .+ (0.01, -0.02, 0.003)
             update!(p; geometry = true)
@@ -318,7 +318,7 @@ end
         @test sort(e.data.local_dofs) == [4, 5, 6] && all(==(3), e.data.nodes)
         m.links[1] = RigidLink(b, c)
         update!(m; values_only = true)
-        @test issuccess(factor_stiffness(m)._factor)   # tied fully: stable
+        @test issuccess(factor_stiffness(m)._F)   # tied fully: stable
 
         # exclude_shells: the slab stiffens a frame that is a mechanism without it
         # (a beam pinned at both ends rolls about its own axis). With the slab removed
@@ -330,7 +330,7 @@ end
                          ShellTri3((n1, n3, n4), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0))]
         m = Model([n1, n2, n3, n4], Element[beam], slab, Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, 0.0])])
         process!(m)
-        @test issuccess(factor_stiffness(m)._factor)
+        @test issuccess(factor_stiffness(m)._F)
         e = check(m; exclude_shells = true)
         @test e.data.nodes ⊆ [1, 2] && all(==(4), e.data.local_dofs)   # rx at a beam end
     end

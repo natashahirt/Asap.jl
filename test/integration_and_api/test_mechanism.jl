@@ -48,7 +48,7 @@ end
     @testset "a stable model factors by Cholesky" begin
         m = _mech_model(:ok)
         f = factor_stiffness(m)
-        @test issuccess(f._factor)
+        @test issuccess(f._F)
     end
 
     @testset "$case names one DOF per mechanism, and they hold every one" for case in

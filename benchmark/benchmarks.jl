@@ -122,7 +122,7 @@ let
     # keeps its name for the baseline.
     ff = factor_stiffness(fm)
     g["factorize!"] = @benchmarkable Asap._refactor!($ff, $fm, nothing, false)
-    g["backsub"] = @benchmarkable f._factor \ $F setup = (f = factor_stiffness($fm))
+    g["backsub"] = @benchmarkable f._F \ $F setup = (f = factor_stiffness($fm))
     # A-8 piece 3: the recovery map on the model's loads, the start forces of every element
     # and every reaction (24102 rows): build R and C, then D = R·U + C. The factor is
     # built in `setup`, since other entries re-process `fm`.
@@ -160,7 +160,7 @@ let
     s["process!"] = @benchmarkable process!($sm)
     sf = factor_stiffness(sm)
     s["factorize!"] = @benchmarkable Asap._refactor!($sf, $sm, nothing, false)   # as frame
-    s["backsub"] = @benchmarkable f._factor \ $Fs setup = (f = factor_stiffness($sm))
+    s["backsub"] = @benchmarkable f._F \ $Fs setup = (f = factor_stiffness($sm))
     # A-8 pieces 4–5: shell rows of the recovery map on a floor of nova e6c6 size (the
     # e6c6 story-shell floors have 6423–16162 triangles): every resultant of every
     # shell (57,600 rows) over the per-cell unit basis of 36 cells (6 × 6 cells of

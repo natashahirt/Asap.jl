@@ -94,7 +94,7 @@ end
 Refactor `f` from the model's current stiffness: `G` is the model's link reduction now
 (`model._T`, rebuilt by the `update!` that covered a link edit) and K as in
 [`factor_stiffness`](@ref). When K's sparsity pattern equals the stored one, it is
-refactored in place with `cholesky!(f._factor, K; check = false)`, reusing the symbolic
+refactored in place with `cholesky!(f._F, K; check = false)`, reusing the symbolic
 analysis (the factor object is kept); otherwise it is factored afresh (a new factor
 object). Either way the factor is checked as in [`factor_stiffness`](@ref) (a mechanism
 or a `S + K_G` that is not positive definite throws). The
@@ -132,7 +132,7 @@ function _refactor!(f::StiffnessFactor, model::Model,
         "refactor!: the model is not processed; call process!(model) first."))
     _check_synced(model._log, _VALUES, "refactor!")
     K, G, dofs = _solve_stiffness(model, geometric_stiffness, f._exclude_shells, f._hold)
-    old = f._factor
+    old = f._F
     # A deepcopy (generation -1) shares its factor object with the original: never
     # refactor that in place.
     inplace = reuse && f._generation >= 0 && K.data.colptr == f._colptr && K.data.rowval == f._rowval
@@ -147,7 +147,7 @@ function _refactor!(f::StiffnessFactor, model::Model,
         _check_spd(old, K, model, dofs, f.has_geometric)
         return _record!(f, model, G, dofs)
     end
-    f._factor = _factor_spd(K, model, dofs, f.has_geometric)
+    f._F = _factor_spd(K, model, dofs, f.has_geometric)
     f._colptr = K.data.colptr
     f._rowval = K.data.rowval
     return _record!(f, model, G, dofs)
@@ -309,7 +309,7 @@ _is_listed(v::AbstractVector, x, i::Int) = 1 <= i <= length(v) && v[i] === x
 """
     solve(f::StiffnessFactor, F::StridedVecOrMat{Float64}) -> Vector or Matrix
 
-`f._factor \\ F`: the displacements on the solve DOFs `f._dofs` (m, rad), one column per
+`f._F \\ F`: the displacements on the solve DOFs `f._dofs` (m, rad), one column per
 column of `F` (from [`load_matrix`](@ref)), by one multi-right-hand-side
 back-substitution. Refuses a deepcopied factor (generation -1), a factor whose model
 changed its stiffness since factoring (`add_springs!`), and one whose model was edited at
@@ -326,7 +326,7 @@ function solve(f::StiffnessFactor, F::StridedVecOrMat{Float64})
         "(add_springs!); refactor!(f, model) and solve again."))
     size(F, 1) == length(f._dofs) || throw(DimensionMismatch(
         "solve: F has $(size(F, 1)) rows; the factor has $(length(f._dofs)) solve DOFs."))
-    return f._factor \ F
+    return f._F \ F
 end
 
 """

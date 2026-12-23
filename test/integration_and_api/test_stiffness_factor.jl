@@ -61,7 +61,7 @@ _sf_rhs(m) = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
         @test f._dofs == m.freeDOFs
         @test f._generation == m._stiffness_generation
         @test f._edits == Asap._counts(m._log)          # 0060 §2.8: the log's counts replace the record
-        U = f._factor \ _sf_rhs(m)
+        U = f._F \ _sf_rhs(m)
         solve!(m)
         assert_equilibrium(m)
         @test m.u[m.freeDOFs] == U                     # same matrix, same factorisation: bitwise
@@ -114,7 +114,7 @@ _sf_rhs(m) = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
         @test f._generation != m._stiffness_generation
         @test first(factor_events(() -> refactor!(f, m), () -> f)) == [:refactor]
         @test f._generation == m._stiffness_generation
-        @test f._factor \ _sf_rhs(m) == factor_stiffness(m)._factor \ _sf_rhs(m)   # bitwise
+        @test f._F \ _sf_rhs(m) == factor_stiffness(m)._F \ _sf_rhs(m)   # bitwise
 
         # a fixity change: a new pattern, factored afresh
         n2, n3 = m.nodes[2], m.nodes[3]
@@ -125,7 +125,7 @@ _sf_rhs(m) = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
         @test length(m.freeDOFs) == length(free0) - 2
         @test first(factor_events(() -> refactor!(f, m), () -> f)) == [:factor]
         @test f._dofs == m.freeDOFs
-        @test f._factor \ _sf_rhs(m) == factor_stiffness(m)._factor \ _sf_rhs(m)
+        @test f._F \ _sf_rhs(m) == factor_stiffness(m)._F \ _sf_rhs(m)
     end
 
     @testset "the model path refactors only after a generation change" begin
@@ -218,7 +218,7 @@ _sf_rhs(m) = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
         slave = links[1].nodeB.globalID
         @test isempty(intersect(f._dofs, slave))
         @test f._dofs == setdiff(m.freeDOFs, slave)
-        Ur = f._factor \ (transpose(G) * (m._P .- m._Pf))[f._dofs]
+        Ur = f._F \ (transpose(G) * (m._P .- m._Pf))[f._dofs]
         u = zeros(m.nDOFs)
         u[f._dofs] = Ur
         solve!(m; reprocess = false)
@@ -323,7 +323,7 @@ _sf_rhs(m) = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
         @test_throws ArgumentError refactor!(fg, m)
         @test refactor!(fg, m; geometric_stiffness = Kg) === fg
         K = Symmetric((m.S + Kg)[m.freeDOFs, m.freeDOFs])
-        @test fg._factor \ _sf_rhs(m) ≈ K \ _sf_rhs(m) rtol = 1e-12
+        @test fg._F \ _sf_rhs(m) ≈ K \ _sf_rhs(m) rtol = 1e-12
 
         ml, links = _sf_linked()
         Kgl = spzeros(ml.nDOFs, ml.nDOFs)
@@ -334,8 +334,8 @@ _sf_rhs(m) = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
         G = ml._T.G
         Kr = Symmetric(Matrix((transpose(G) * (ml.S + Kgl) * G)[fl._dofs, fl._dofs]))
         b = [sin(1.7k) for k in eachindex(fl._dofs)]
-        @test fl._factor \ b ≈ Kr \ b rtol = 1e-10
-        @test !isapprox(fl._factor \ b, factor_stiffness(ml)._factor \ b; rtol = 1e-12)
+        @test fl._F \ b ≈ Kr \ b rtol = 1e-10
+        @test !isapprox(fl._F \ b, factor_stiffness(ml)._F \ b; rtol = 1e-12)
     end
 
     @testset "other links tying as many DOFs: refactored on the new G" begin

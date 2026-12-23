@@ -169,14 +169,14 @@ end
         process!(m)
         solve!(m)
         f0 = m._factor
-        fact0 = f0._factor
+        fact0 = f0._F
         F0 = load_matrix(m, f0, [m.loads])
         U0 = solve(f0, F0)
         u0 = copy(m.u)
 
         c = deepcopy(m)
         fc = c._factor
-        @test fc._model === c && fc._generation == -1 && fc._factor === fact0
+        @test fc._model === c && fc._generation == -1 && fc._F === fact0
         @test_throws ArgumentError solve(fc, F0)
         @test_throws ArgumentError load_matrix(c, fc, [c.loads])
         @test_throws ArgumentError full_displacements(fc, U0)
@@ -190,7 +190,7 @@ end
         stiffer!(c)
         update!(c; values_only = true)
         solve!(c)
-        @test c._factor === fc && fc.factor !== fact0 && fc.generation >= 0
+        @test c._factor === fc && fc._F !== fact0 && fc._generation >= 0
         solve!(m)
         @test m.u == u0 == fresh_u(r -> nothing)
         solve!(c)
@@ -198,12 +198,12 @@ end
         @test c.u != u0
         solve!(m)
         @test m.u == u0
-        @test m._factor === f0 && f0._factor === fact0 && solve(f0, F0) == U0
+        @test m._factor === f0 && f0._F === fact0 && solve(f0, F0) == U0
 
         # refactor! of a copy at an unchanged stiffness factors afresh
         c2 = deepcopy(m)
         @test first(factor_events(() -> refactor!(c2._factor, c2), () -> c2._factor)) == [:factor]
-        @test c2._factor._factor !== fact0
+        @test c2._factor._F !== fact0
         @test solve(c2._factor, load_matrix(c2, c2._factor, [c2.loads])) == U0
         @test solve(f0, F0) == U0
     end
@@ -212,7 +212,7 @@ end
         # solve(model, L) and solve(model, cases): `fact \ (P − Pf)[free]` (`_sp_F`)
         m = _sp_frame(2, 2, 2; M = Model)
         cases = _sp_basis(m, 4)
-        fresh = factor_stiffness(m)._factor
+        fresh = factor_stiffness(m)._F
         free = m.freeDOFs
         u_old = zeros(m.nDOFs)
         u_old[free] = fresh \ _sp_F(m, cases[1])[free]
@@ -452,13 +452,13 @@ end
         # with K_G: refactored on every call (K_G is not in the stiffness generation), in
         # place on the stored symbolic analysis (the same factor object); the call with
         # 2·K_G below equals a fresh factor, so the refactor did happen
-        F0 = f._factor
+        F0 = f._F
         @test solve(ml, cl; geometric_stiffness = Kg, factor = f) == ref
-        @test f._factor === F0
+        @test f._F === F0
         Kg2 = 2 .* Kg
         @test solve(ml, cl; geometric_stiffness = Kg2, factor = f) ==
               solve(ml, cl; geometric_stiffness = Kg2)
-        @test f._factor === F0
+        @test f._F === F0
         # the wrong variant or model is refused
         @test_throws ArgumentError solve(ml, cl; factor = f)            # K_G missing
         @test_throws ArgumentError solve(ml, cl; geometric_stiffness = Kg,

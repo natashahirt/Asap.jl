@@ -70,7 +70,7 @@ function _lk_model(xs, xe, mag; kind, release = :fixedfixed, Ψ = 0.4)
 end
 
 """Production nodal-force vector of the load: what the assembly put in Pf."""
-_lk_prod(xs, xe, mag; kw...) = (r = _lk_model(xs, xe, mag; kw...); r[1].Pf[r[2].globalID])
+_lk_prod(xs, xe, mag; kw...) = (r = _lk_model(xs, xe, mag; kw...); r[1]._Pf[r[2].globalID])
 
 function _lk_check_element_load(mag0; kind, kw...)
     m, el, load = _lk_model(_LK_XS, _LK_XE, mag0; kind, kw...)
