@@ -60,8 +60,9 @@ end
 """The K_G of the buckling pencils (the linear term in λ): the frames' first-order
 `N·∂ΔK_e/∂N|₀` and the shells' K_G of the first-order state, and the links' own term at its
 link forces ([`_first_order_link_kg`](@ref))."""
-function _first_order_kg(model::Model, H = _first_order_link_kg(model))
+function _first_order_kg(model::Model)
     Kg = _assemble_geometric_stiffness(model, false; first_order = true)
+    H = _first_order_link_kg(model)
     return H === nothing ? Kg : Kg + H
 end
 
@@ -247,6 +248,7 @@ Ncr_computed = result.load_factors[1] * 1.0
 """
 function solve_buckling!(model::Model, σ_uniform::Vector{Float64}; n::Int = 6)
     model.processed || process!(model)
+    _check_synced(model._log, _VALUES, "solve_buckling!")   # S and K_G hold the inputs (0060)
     return _solve_buckling_eigen(model, assemble_geometric_stiffness(model, σ_uniform), n)
 end
 
@@ -289,7 +291,7 @@ struct _BucklingProblem{M<:Model}
     slot::Matrix{Int}
 end
 
-function _BucklingProblem(model::Model, H = _first_order_link_kg(model))
+function _BucklingProblem(model::Model)
     _check_solved(model, "solve_buckling!")   # S, K_G and N⁰ (element.forces) hold the inputs (0060 §2.7a)
     free = model.freeDOFs
     isempty(free) && error("No free DOFs - cannot perform buckling analysis")
@@ -297,6 +299,7 @@ function _BucklingProblem(model::Model, H = _first_order_link_kg(model))
     I, J, V = _kg_contributions(324 * length(model.shell_elements))
     _push_shells_Kg!(I, J, V, model.shell_elements, model)
     Kgs = sparse(I, J, V, model.nDOFs, model.nDOFs)
+    H = _first_order_link_kg(model)                  # the links' own term (0061 Q2, A-765)
     Kgs = (H === nothing ? Kgs : Kgs + H)[free, free]
     λmax = Inf
     for (e, el) in enumerate(model.frame_elements)
@@ -716,9 +719,8 @@ dense counts and modes. Fewer when fewer lie below `λmax`; none (with the warni
 nothing is compressed.
 """
 function _exact_buckling(model::Model, n::Int)
-    H = _first_order_link_kg(model)                 # the links' own term, built once (A-766)
-    prob = _BucklingProblem(model, H)
-    λhat, Vhat = _buckling_pencil(model, _first_order_kg(model, H), n)
+    prob = _BucklingProblem(model)
+    λhat, Vhat = _buckling_pencil(model, _first_order_kg(model), n)
     up = _buckling_upper(prob, λhat, n, λ -> _buckling_count(prob, λ)[1])
     st = _BucklingSearch(prob, n, λhat, Vhat, Float64[], Vector{Float64}[], Int[])
     up === nothing || _isolate!(st, 0.0, 0, up[1], up[2])
