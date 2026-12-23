@@ -951,7 +951,6 @@ Second-order effects from gravity loads acting through lateral displacements.
 result = solve_pdelta!(model; max_iter=10, tol=1e-3)
 
 # Access results
-result.converged      # Did iteration converge?
 result.iterations     # Number of iterations
 result.amplification  # max lateral (X, Y) translation, second order / first order (NaN if no sway)
 ```
