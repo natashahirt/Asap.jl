@@ -107,18 +107,16 @@ covered (proposal 0060 §2.7).
 """
 refactor!(f::StiffnessFactor, model::Model;
           geometric_stiffness::Union{Nothing, AbstractMatrix} = nothing) =
-    _refactor!(f, model, geometric_stiffness, true)
+    _refactor!(f, model, geometric_stiffness)
 
 """
-    _refactor!(f, model, geometric_stiffness, reuse::Bool) -> f
+    _refactor!(f, model, geometric_stiffness) -> f
 
-[`refactor!`](@ref) (`reuse = true`). With `reuse = false` it factors afresh (no
-symbolic reuse), as a fresh [`factor_stiffness`](@ref) would do.
-A factor with a `hold` (a condensation's internal factor) is refactored on the same
+[`refactor!`](@ref). A factor with a `hold` (a condensation's internal factor) is refactored on the same
 held DOFs.
 """
 function _refactor!(f::StiffnessFactor, model::Model,
-                    geometric_stiffness::Union{Nothing, AbstractMatrix}, reuse::Bool)
+                    geometric_stiffness::Union{Nothing, AbstractMatrix})
     f._model === model || throw(ArgumentError(
         "refactor!: the StiffnessFactor was factored from another model."))
     if f.has_geometric && geometric_stiffness === nothing
@@ -135,7 +133,7 @@ function _refactor!(f::StiffnessFactor, model::Model,
     old = f._F
     # A deepcopy (generation -1) shares its factor object with the original: never
     # refactor that in place.
-    inplace = reuse && f._generation >= 0 && K.data.colptr == f._colptr && K.data.rowval == f._rowval
+    inplace = f._generation >= 0 && K.data.colptr == f._colptr && K.data.rowval == f._rowval
     # Until `_record!` the factor is refused by every use (generation -1), so a throw below leaves it
     # refused (a K_G change does not bump the model's generation, so the old one would
     # still match) and the next refactor! starts afresh.
@@ -349,10 +347,7 @@ function full_displacements(f::StiffnessFactor, U::StridedMatrix{Float64})
     size(U, 1) == length(f._dofs) || throw(DimensionMismatch(
         "full_displacements: U has $(size(U, 1)) rows; the factor has " *
         "$(length(f._dofs)) solve DOFs."))
-    X = zeros(model.nDOFs::Int, size(U, 2))
-    X[f._dofs, :] = U
-    G = f._G
-    return G === nothing ? X : G * X
+    return _expand(_reduction(f), U, model.nDOFs::Int)
 end
 
 """

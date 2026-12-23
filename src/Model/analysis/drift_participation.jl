@@ -100,9 +100,7 @@ restricted to the solve DOFs, `V[f._dofs, :]`, or reduced through the rigid-link
 ([`full_displacements`](@ref); Bathe §4.4).
 """
 function _virtual_fields(f::StiffnessFactor, V::Matrix{Float64})
-    G = f._G
-    F = G === nothing ? V[f._dofs, :] : Matrix((transpose(G) * V)[f._dofs, :])
-    return full_displacements(f, solve(f, F))
+    return full_displacements(f, solve(f, _reduce(_reduction(f), V)))
 end
 
 """

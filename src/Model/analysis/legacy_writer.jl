@@ -80,8 +80,7 @@ Replace the model's loads with `L`, `process!` and solve (legacy writer, registe
 function solve!(model::Model, L::AbstractVector{<:AbstractLoad})
     model.loads = L
     process!(model)          # also resets the slot and the elemental-load cache
-    solve!(model)
-    post_process!(model)
+    return solve!(model)
 end
 
 """The solve on the slot's factor `f`, in the operation order of the pre-0061 writers, so
