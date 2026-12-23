@@ -159,6 +159,18 @@ function _eq_load!(acc::_EqSum, load::TributaryLoad)
     end
     d = load.direction
     _eq_member!(acc, x0, x1, _scale3(L * I0, d), _scale3(L * I1, d))
+    # A profile that changes sign (0092 MT1's upward shares) cancels in I0: its gross
+    # scale is ∫|q|, exact per segment (a segment through zero splits at its root).
+    if any(<(0.0), w) && any(>(0.0), w)
+        G = 0.0
+        @inbounds for i in 1:(length(s) - 1)
+            h, qa, qb = s[i + 1] - s[i], w[i] * p, w[i + 1] * p
+            G += qa * qb >= 0 ? h * abs(qa + qb) / 2 : h * (qa^2 + qb^2) / (2 * abs(qb - qa))
+        end
+        extra = L * (G - abs(I0))
+        acc.Fg += extra
+        acc.Rg += max(_norm3(_sub3(x0, acc.o)), _norm3(_sub3(x1, acc.o))) * extra
+    end
     # The distributed moment, a couple: ∫ m dx, exact for piecewise linear (trapezoids);
     # its gross scale Σ ∫ ‖m‖ is bounded by the trapezoids of ‖m‖.
     ms, sm = load.moments, load.moment_positions

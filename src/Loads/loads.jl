@@ -102,7 +102,8 @@ breakpoints. This enables exact fixed-end force computation without discretizati
 ## Arguments
 - `element::FrameElement`: The beam element
 - `positions::Vector{Float64}`: Breakpoint positions along beam, normalized [0, 1]
-- `widths::AbstractVector{<:Real}`: Tributary widths at each position (m)
+- `widths::AbstractVector{<:Real}`: Tributary widths at each position (m), finite; a
+  negative width loads the member against `direction` (an upward share, 0092 MT1)
 - `pressure::Real`: Load intensity (Pa)
 - `direction::NTuple{3, Float64}`: Unit load direction vector (default gravity: (0,0,-1))
 
@@ -177,7 +178,8 @@ function _trib_positions(positions::AbstractVector{<:Real}, nw::Int)
 end
 function _trib_widths(widths::AbstractVector{<:Real}, n::Int)
     @assert length(widths) == n "widths must have same length as positions"
-    @assert all(w -> w >= 0.0, widths) "widths must be non-negative"
+    # Negative widths are upward loads (0092 MT1 Q6(b): a fastened deck's corrected shares).
+    @assert all(isfinite, widths) "widths must be finite"
     return _Frozen{Float64}(widths, :TributaryLoad, :widths)
 end
 
