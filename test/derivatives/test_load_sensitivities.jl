@@ -66,7 +66,7 @@ const _LS_FRAME_P0 = (4.0, 0.012, 3.2, -1500.0, 2400.0, -3000.0, 800.0)
 
 function _ls_frame(p)
     S, A1, H, wz, q, Pz, Fx = p
-    N(x, y, z, f = :free) = Node([x * u"m", y * u"m", z * u"m"], f)
+    N(x, y, z, f = :free) = Node(ustrip.(u"m", [x * u"m", y * u"m", z * u"m"]), f)
     b1, b2, b3 = N(0.0, 0.0, 0.0, :fixed), N(S, 0.0, 0.0, :fixed), N(S, 2.5, 0.0, :fixed)
     t1, t2, t3 = N(0.0, 0.0, H), N(S, 0.0, H), N(S, 2.5, H)
     sec(A) = Section(; A = A, E = 200e9, G = 80e9, Iz = 8e-5, Iy = 3e-5, J = 2e-6, ρ = 7850.0)
@@ -75,10 +75,10 @@ function _ls_frame(p)
     beam1 = Element(t1, t2, sec(A1); id = :beam); beam1.Ψ = 0.3
     beam2 = Element(t2, t3, sec(0.01); id = :beam, release = :fixedfree)
     loads = Asap.AbstractLoad[
-        LineLoad(beam1, [0.0, 200.0, wz]u"N/m"),
-        PointLoad(beam1, 0.35, [0.0, 0.0, Pz]u"N"),
-        TributaryLoad(beam2, [0.0, 0.4, 1.0], [0.6, 1.4, 0.3]u"m", q * u"Pa"),
-        NodeForce(t1, [Fx, 0.0, 0.0]u"N"),
+        LineLoad(beam1, ustrip.(u"N/m", [0.0, 200.0, wz]u"N/m")),
+        PointLoad(beam1, 0.35, ustrip.(u"N", [0.0, 0.0, Pz]u"N")),
+        TributaryLoad(beam2, [0.0, 0.4, 1.0], ustrip.(u"m", [0.6, 1.4, 0.3]u"m"), ustrip(u"Pa", q * u"Pa")),
+        NodeForce(t1, ustrip.(u"N", [Fx, 0.0, 0.0]u"N")),
     ]
     model = Model([b1, b2, b3, t1, t2, t3], [cols; beam1; beam2], loads)
     solve!(model)
@@ -105,8 +105,8 @@ const _LS_SHELL_P0 = (0.2, 3.0, 1.0, 0.15, 5000.0)
 
 function _ls_strip(p)
     t, Lx, y2, z4, pr = p
-    grid = [Node([x * Lx / 3 * u"m", (x == 1.0 && y == 1.0 ? y2 : y) * u"m",
-                  (x == 3.0 && y == 0.0 ? z4 : 0.0) * u"m"], x == 0 ? :fixed : :free)
+    grid = [Node(ustrip.(u"m", [x * Lx / 3 * u"m", (x == 1.0 && y == 1.0 ? y2 : y) * u"m",
+                  (x == 3.0 && y == 0.0 ? z4 : 0.0) * u"m"]), x == 0 ? :fixed : :free)
             for x in 0.0:1.0:3.0, y in 0.0:1.0:1.0]
     shells = ShellTri3[]
     for i in 1:3
@@ -114,8 +114,8 @@ function _ls_strip(p)
         push!(shells, ShellTri3((a, b, c), ShellSection(; t = t, E = 30e9, ν = 0.2, ρ = 2400.0)))
         push!(shells, ShellTri3((a, c, d), ShellSection(; t = t, E = 30e9, ν = 0.2, ρ = 2400.0)))
     end
-    area = AreaLoad(shells, pr * u"Pa")
-    loads = Asap.AbstractLoad[area, NodeForce(grid[4, 2], [0.0, 0.0, -300.0]u"N")]
+    area = AreaLoad(shells, ustrip(u"Pa", pr * u"Pa"))
+    loads = Asap.AbstractLoad[area, NodeForce(grid[4, 2], ustrip.(u"N", [0.0, 0.0, -300.0]u"N"))]
     model = Model(vec(grid), shells, loads)
     solve!(model)
     assert_equilibrium(model)
@@ -164,12 +164,12 @@ end
 const _LS_E = 200e9
 
 function _ls_ss_beam(L, A, Iz; w)
-    n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], [false, false, false, false, true, true])
-    n2 = Node([L / 2 * u"m", 0.0u"m", 0.0u"m"], :free)
-    n3 = Node([L * u"m", 0.0u"m", 0.0u"m"], [true, false, false, true, true, true])
+    n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), [false, false, false, false, true, true])
+    n2 = Node(ustrip.(u"m", [L / 2 * u"m", 0.0u"m", 0.0u"m"]), :free)
+    n3 = Node(ustrip.(u"m", [L * u"m", 0.0u"m", 0.0u"m"]), [true, false, false, true, true, true])
     sec = Section(; A = A, E = _LS_E, G = 80e9, Iz = Iz, Iy = 2e-4, J = 1e-5, ρ = 7850.0)
     e1 = Element(n1, n2, sec); e2 = Element(n2, n3, sec)
-    loads = Asap.AbstractLoad[LineLoad(e1, [0.0, 0.0, -w]u"N/m"), LineLoad(e2, [0.0, 0.0, -w]u"N/m")]
+    loads = Asap.AbstractLoad[LineLoad(e1, ustrip.(u"N/m", [0.0, 0.0, -w]u"N/m")), LineLoad(e2, ustrip.(u"N/m", [0.0, 0.0, -w]u"N/m"))]
     model = Model([n1, n2, n3], [e1, e2], loads)
     solve!(model)
     assert_equilibrium(model)
@@ -199,9 +199,9 @@ end
             h = _ls_strip(_LS_SHELL_P0)
             sh = [ShellTri3(s.nodes, ShellSection(; t = t, E = 30e9, ν = 0.2, ρ = ρ))
                   for (s, t) in zip(h.shells, (t1, t1, t2, t2, t2, t2))]
-            sw1 = AreaLoad(sh[1:2], ρ * t1 * g * u"Pa", id = :sw1)
-            sw2 = AreaLoad(sh[3:6], ρ * t2 * g * u"Pa", id = :sw2)
-            m = Model(vec(h.grid), sh, Asap.AbstractLoad[sw1, sw2, AreaLoad(sh, 5000.0u"Pa")])
+            sw1 = AreaLoad(sh[1:2], ustrip(u"Pa", ρ * t1 * g * u"Pa"), id = :sw1)
+            sw2 = AreaLoad(sh[3:6], ustrip(u"Pa", ρ * t2 * g * u"Pa"), id = :sw2)
+            m = Model(vec(h.grid), sh, Asap.AbstractLoad[sw1, sw2, AreaLoad(sh, ustrip(u"Pa", 5000.0u"Pa"))])
             solve!(m)
             assert_equilibrium(m)
             return (; model = m, sh1 = sh[1:2], sh2 = sh[3:6], sw1, sw2)
@@ -247,9 +247,9 @@ end
 
     @testset "a load listed twice counts twice" begin
         # Linear in w with the load assembled twice: u = 2 w c, so du/dw = u/w.
-        n1 = Node([0.0, 0.0, 0.0]u"m", :fixed); n2 = Node([3.0, 0.0, 0.0]u"m", :free)
+        n1 = Node(ustrip.(u"m", [0.0, 0.0, 0.0]u"m"), :fixed); n2 = Node(ustrip.(u"m", [3.0, 0.0, 0.0]u"m"), :free)
         el = Element(n1, n2, Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-5, Iy = 2e-5, J = 1e-5, ρ = 7850.0))
-        ll = LineLoad(el, [0.0, 0.0, -1e3]u"N/m"); nf = NodeForce(n2, [500.0, 0.0, 0.0]u"N")
+        ll = LineLoad(el, ustrip.(u"N/m", [0.0, 0.0, -1e3]u"N/m")); nf = NodeForce(n2, ustrip.(u"N", [500.0, 0.0, 0.0]u"N"))
         m = Model([n1, n2], [el], Asap.AbstractLoad[ll, ll, nf, nf])
         solve!(m)
         assert_equilibrium(m)
@@ -303,12 +303,12 @@ end
         thrown(f) = try f(); nothing catch e; e end
         # Two columns of equal length under a beam; a LineLoad on column 1.
         function cols()
-            b1 = Node([0.0, 0.0, 0.0]u"m", :fixed); b2 = Node([4.0, 0.0, 0.0]u"m", :fixed)
-            t1 = Node([0.0, 0.0, 3.0]u"m", :free); t2 = Node([4.0, 0.0, 3.0]u"m", :free)
+            b1 = Node(ustrip.(u"m", [0.0, 0.0, 0.0]u"m"), :fixed); b2 = Node(ustrip.(u"m", [4.0, 0.0, 0.0]u"m"), :fixed)
+            t1 = Node(ustrip.(u"m", [0.0, 0.0, 3.0]u"m"), :free); t2 = Node(ustrip.(u"m", [4.0, 0.0, 3.0]u"m"), :free)
             sec = Section(; A = 0.012, E = 200e9, G = 80e9, Iz = 8e-5, Iy = 3e-5, J = 2e-6, ρ = 7850.0)
             c1 = Element(b1, t1, sec); c2 = Element(b2, t2, sec); bm = Element(t1, t2, sec)
-            ll = LineLoad(c1, [-5000.0, 0.0, 0.0]u"N/m")
-            m = Model([b1, b2, t1, t2], [c1, c2, bm], Asap.AbstractLoad[ll, NodeForce(t2, [0.0, 0.0, -1e3]u"N")])
+            ll = LineLoad(c1, ustrip.(u"N/m", [-5000.0, 0.0, 0.0]u"N/m"))
+            m = Model([b1, b2, t1, t2], [c1, c2, bm], Asap.AbstractLoad[ll, NodeForce(t2, ustrip.(u"N", [0.0, 0.0, -1e3]u"N"))])
             solve!(m)
             assert_equilibrium(m)
             return (; m, c1, c2, bm, ll)
@@ -331,7 +331,7 @@ end
         @test h.ll.element === h.c1
         # (3) AreaLoad shells replaced by shells of equal areas on other DOFs.
         s = _ls_strip(_LS_SHELL_P0)
-        al = AreaLoad(s.shells[1:2], 1000.0u"Pa")
+        al = AreaLoad(s.shells[1:2], ustrip(u"Pa", 1000.0u"Pa"))
         ms = Model(s.model.nodes, s.shells, Asap.AbstractLoad[al])
         solve!(ms)
         assert_equilibrium(ms)
@@ -417,16 +417,16 @@ end
         # CI). The earlier design re-assembled every load through `q(load)`. That
         # allocated about 2 kB per load (16 MB for 7,489 loads) and fails the first budget.
         nb = 300
-        nodes = [Node([4.0i, 0.0, 3.0]u"m", i == 0 ? :fixed : :free) for i in 0:nb]
+        nodes = [Node(ustrip.(u"m", [4.0i, 0.0, 3.0]u"m"), i == 0 ? :fixed : :free) for i in 0:nb]
         sec = Section(; A = 0.012, E = 200e9, G = 80e9, Iz = 8e-5, Iy = 3e-5, J = 2e-6, ρ = 7850.0)
         els = [Element(nodes[i], nodes[i + 1], sec) for i in 1:nb]
         loads = Asap.AbstractLoad[]
         for e in els
-            push!(loads, LineLoad(e, [0.0, 0.0, -5e3]u"N/m"),
-                  PointLoad(e, 0.4, [0.0, 0.0, -1e4]u"N"),
-                  TributaryLoad(e, [0.0, 0.5, 1.0], [0.6, 1.4, 0.3]u"m", 2e3u"Pa"))
+            push!(loads, LineLoad(e, ustrip.(u"N/m", [0.0, 0.0, -5e3]u"N/m")),
+                  PointLoad(e, 0.4, ustrip.(u"N", [0.0, 0.0, -1e4]u"N")),
+                  TributaryLoad(e, [0.0, 0.5, 1.0], ustrip.(u"m", [0.6, 1.4, 0.3]u"m"), ustrip(u"Pa", 2e3u"Pa")))
         end
-        push!(loads, NodeForce(nodes[end], [1e3, 0.0, 0.0]u"N"))
+        push!(loads, NodeForce(nodes[end], ustrip.(u"N", [1e3, 0.0, 0.0]u"N")))
         m = Model(nodes, els, loads)
         solve!(m)
         assert_equilibrium(m)
@@ -455,7 +455,7 @@ end
         @test err isa ArgumentError && occursin("TributaryLoad", err.msg)
         # A load that is not in the model; a Quantity seed (refused: seeds are plain SI,
         # A-7 step 3); wrong arity.
-        stray = LineLoad(h0.beam1, [0.0, 0.0, -1.0]u"N/m")
+        stray = LineLoad(h0.beam1, ustrip.(u"N/m", [0.0, 0.0, -1.0]u"N/m"))
         @test_throws ArgumentError displacement_tangent(h0.model, factor_stiffness(h0.model), h0.model.u, [ParameterSeed(loads = [stray => (0.0, 0.0, 1.0)])])
         @test_throws ArgumentError ParameterSeed(loads = [h0.loads[1] => (0.0, 0.0, 1.0) .* u"N"])   # a Quantity is refused
         @test_throws ArgumentError ParameterSeed(loads = [h0.loads[1] => 1.0u"N/m"])

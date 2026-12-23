@@ -31,7 +31,7 @@ function _fc_grid_nodes(nx, ny, Lx, Ly; z = 0.0, skew = 0.0, jitter = (i, j) -> 
     for i in 1:(nx + 1), j in 1:(ny + 1)
         x = (i - 1) * Lx / nx; y = (j - 1) * Ly / ny
         dx, dy = (i in (1, nx + 1) || j in (1, ny + 1)) ? (0.0, 0.0) : jitter(i, j)
-        grid[i, j] = Asap.Node([(x + dx + skew * y) * u"m", (y + dy) * u"m", z * u"m"], :free)
+        grid[i, j] = Asap.Node(ustrip.(u"m", [(x + dx + skew * y) * u"m", (y + dy) * u"m", z * u"m"]), :free)
     end
     return grid
 end
@@ -59,7 +59,7 @@ function _fc_full_solve(mem_shells, fixed, loads)
     for n in nodes
         n.dof = any(f -> f === n, fixed) ? fill(false, 6) : [true, true, false, false, false, false]
     end
-    ld = Asap.AbstractLoad[Asap.NodeForce(n, [f[1] * u"N", f[2] * u"N", 0.0u"N"]) for (n, f) in loads]
+    ld = Asap.AbstractLoad[Asap.NodeForce(n, ustrip.(u"N", [f[1] * u"N", f[2] * u"N", 0.0u"N"])) for (n, f) in loads]
     model = Model(nodes, mem_shells, ld)
     Asap.solve!(model)
     assert_equilibrium(model)
@@ -332,7 +332,7 @@ const _FC_TOL = 1e-9
         ret = [grid[1, 1], grid[4, 1], grid[4, 3]]
 
         # Retained node not in the floor.
-        stray = Asap.Node([10.0u"m", 0.0u"m", 0.0u"m"], :free)
+        stray = Asap.Node(ustrip.(u"m", [10.0u"m", 0.0u"m", 0.0u"m"]), :free)
         err = try condense_floor(floor_model(shells), [grid[1, 1], stray]); nothing catch e; e end
         @test err isa ArgumentError && occursin("not a node of any floor element", err.msg)
 
@@ -361,9 +361,9 @@ const _FC_TOL = 1e-9
         # the shared node — only the pivot test catches this mechanism.
         sq = _fc_grid_nodes(1, 1, 1.0, 1.0)
         hinge = [sq[1, 1], sq[2, 1], sq[2, 2], sq[1, 2]]
-        n2 = Asap.Node([2.0u"m", 1.0u"m", 0.0u"m"], :free)
-        n3 = Asap.Node([2.0u"m", 2.0u"m", 0.0u"m"], :free)
-        n4 = Asap.Node([1.0u"m", 2.0u"m", 0.0u"m"], :free)
+        n2 = Asap.Node(ustrip.(u"m", [2.0u"m", 1.0u"m", 0.0u"m"]), :free)
+        n3 = Asap.Node(ustrip.(u"m", [2.0u"m", 2.0u"m", 0.0u"m"]), :free)
+        n4 = Asap.Node(ustrip.(u"m", [1.0u"m", 2.0u"m", 0.0u"m"]), :free)
         hinged = vcat(_fc_shells(sq),
                       [Asap.ShellTri3((sq[2, 2], n2, n3), ShellSection(; t = _FC_T, E = _FC_E, ν = _FC_NU, ρ = 0.0)),
                        Asap.ShellTri3((sq[2, 2], n3, n4), ShellSection(; t = _FC_T, E = _FC_E, ν = _FC_NU, ρ = 0.0))])
@@ -376,7 +376,7 @@ const _FC_TOL = 1e-9
         # fails outright or "succeeds" with a round-off-level pivot (e.g. at 0.1 rad);
         # the pivot-ratio check must catch the latter. Every orientation must throw.
         for θ in (0.1, 0.37, 0.9, 1.3, 2.2)
-            R(x, y) = Asap.Node([(cos(θ)x - sin(θ)y) * u"m", (sin(θ)x + cos(θ)y) * u"m", 0.0u"m"], :free)
+            R(x, y) = Asap.Node(ustrip.(u"m", [(cos(θ)x - sin(θ)y) * u"m", (sin(θ)x + cos(θ)y) * u"m", 0.0u"m"]), :free)
             a, b, c, d, e, f, g = R(0, 0), R(1, 0), R(1, 1), R(0, 1), R(2, 1), R(2, 2), R(1, 2)
             mk3(p, q, r) = Asap.ShellTri3((p, q, r), ShellSection(; t = _FC_T, E = _FC_E, ν = _FC_NU, ρ = 0.0))
             err = try condense_floor(floor_model([mk3(a, b, c), mk3(a, c, d), mk3(c, e, f), mk3(c, f, g)]), [a, b]); nothing catch ex; ex end
@@ -414,9 +414,9 @@ const _FC_TOL = 1e-9
         @test condense_floor(floor_model(_fc_shells(gok)), [gok[1, 1], gok[4, 1], gok[4, 3]]) isa FloorCondensation
 
         # Degenerate (zero-area) element.
-        a = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        b = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
-        c = Asap.Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)
+        a = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        b = Asap.Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        c = Asap.Node(ustrip.(u"m", [2.0u"m", 0.0u"m", 0.0u"m"]), :free)
         err = try condense_floor(floor_model([Asap.ShellTri3((a, b, c), ShellSection(; t = _FC_T, E = _FC_E, ν = _FC_NU, ρ = 0.0))]), [a, c]); nothing catch e; e end
         @test err isa ArgumentError && occursin("degenerate", err.msg)
 
@@ -434,9 +434,9 @@ const _FC_TOL = 1e-9
         @testset "Single-element floor" begin
             # Retaining all 3 nodes gives S = K_m (6×6, rank 3); retaining 2 gives a
             # 4×4 S with the same 3 rigid modes (a CST with one free node).
-            n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-            n2 = Asap.Node([1.3u"m", 0.2u"m", 0.0u"m"], :free)
-            n3 = Asap.Node([0.4u"m", 0.9u"m", 0.0u"m"], :free)
+            n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
+            n2 = Asap.Node(ustrip.(u"m", [1.3u"m", 0.2u"m", 0.0u"m"]), :free)
+            n3 = Asap.Node(ustrip.(u"m", [0.4u"m", 0.9u"m", 0.0u"m"]), :free)
             el = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = _FC_T, E = _FC_E, ν = _FC_NU, ρ = 0.0))
             fc = condense_floor(floor_model([el]), [n1, n2, n3])
             mem = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = _FC_T, E = _FC_E, ν = _FC_NU, ρ = 0.0); membrane_only = true)

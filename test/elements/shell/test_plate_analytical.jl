@@ -59,7 +59,7 @@ function create_square_mesh(L::Float64, n::Int, E::Float64, ν::Float64, t::Floa
         for i in 0:n
             x = (i/n - 0.5) * L  # Center at origin
             y = (j/n - 0.5) * L
-            push!(nodes, Asap.Node([x*u"m", y*u"m", 0.0u"m"], :free))
+            push!(nodes, Asap.Node(ustrip.(u"m", [x*u"m", y*u"m", 0.0u"m"]), :free))
         end
     end
     
@@ -403,7 +403,7 @@ Test Suites
             for i in 0:nx
                 x = (i/nx - 0.5) * a
                 y = (j/ny - 0.5) * b
-                push!(nodes, Asap.Node([x*u"m", y*u"m", 0.0u"m"], :free))
+                push!(nodes, Asap.Node(ustrip.(u"m", [x*u"m", y*u"m", 0.0u"m"]), :free))
             end
         end
         

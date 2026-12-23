@@ -19,8 +19,8 @@ using Unitful
     
     @testset "Frame-only Model" begin
         # Create simple frame structure
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Asap.Node([3.0u"m", 0.0u"m", 0.0u"m"], :free)
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Asap.Node(ustrip.(u"m", [3.0u"m", 0.0u"m", 0.0u"m"]), :free)
         
         sec = Asap.Section(;
             A = 0.01, E = 200e9, G = 80e9,
@@ -28,7 +28,7 @@ using Unitful
         )
         
         beam = Asap.Element(n1, n2, sec)
-        load = Asap.NodeForce(n2, [0.0u"N", 0.0u"N", -1000.0u"N"])
+        load = Asap.NodeForce(n2, ustrip.(u"N", [0.0u"N", 0.0u"N", -1000.0u"N"]))
         
         # Create Model with frame elements only
         model = Model([n1, n2], [beam], [load])
@@ -51,12 +51,12 @@ using Unitful
     
     @testset "Shell-only Model" begin
         # Create simple shell structure
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n3 = Asap.Node([0.5u"m", 1.0u"m", 0.0u"m"], :free)
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Asap.Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n3 = Asap.Node(ustrip.(u"m", [0.5u"m", 1.0u"m", 0.0u"m"]), :free)
         
         shell = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = 0.1, E = 200e9, ν = 0.3, ρ = 7850.0); id = :test)
-        load = Asap.NodeForce(n3, [0.0u"N", 0.0u"N", -1000.0u"N"])
+        load = Asap.NodeForce(n3, ustrip.(u"N", [0.0u"N", 0.0u"N", -1000.0u"N"]))
         
         # Create Model with shell elements only
         model = Model([n1, n2, n3], [shell], [load])
@@ -87,10 +87,10 @@ using Unitful
         #
         #  Plus a beam from n4 (pinned) to n2
         
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Asap.Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)  # Shared node
-        n3 = Asap.Node([1.0u"m", 0.0u"m", 1.0u"m"], :free)  # Shell tip
-        n4 = Asap.Node([-1.0u"m", 0.0u"m", 0.0u"m"], :fixed) # Beam start
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Asap.Node(ustrip.(u"m", [2.0u"m", 0.0u"m", 0.0u"m"]), :free)  # Shared node
+        n3 = Asap.Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 1.0u"m"]), :free)  # Shell tip
+        n4 = Asap.Node(ustrip.(u"m", [-1.0u"m", 0.0u"m", 0.0u"m"]), :fixed) # Beam start
         
         # Beam from n4 to n2
         beam_sec = Asap.Section(;
@@ -102,7 +102,7 @@ using Unitful
         # Shell triangle (n1, n2, n3) - in XZ plane with normal along +Y
         shell = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = 0.1, E = 200e9, ν = 0.3, ρ = 7850.0); id = :shell)
         
-        load = Asap.NodeForce(n3, [0.0u"N", 0.0u"N", -10000.0u"N"])
+        load = Asap.NodeForce(n3, ustrip.(u"N", [0.0u"N", 0.0u"N", -10000.0u"N"]))
         
         # Create mixed model
         model = Model([n1, n2, n3, n4], [beam], [shell], [load])
@@ -138,10 +138,10 @@ end
         # Simple structure to test mass assembly: beam + shell sharing nodes
         # Horizontal beam in X direction, horizontal shell in XY plane
         
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)  # Fixed
-        n2 = Asap.Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)   # Shared: beam end + shell corner
-        n3 = Asap.Node([2.0u"m", 1.0u"m", 0.0u"m"], :free)   # Shell corner
-        n4 = Asap.Node([0.0u"m", 1.0u"m", 0.0u"m"], :fixed)  # Fixed shell corner
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)  # Fixed
+        n2 = Asap.Node(ustrip.(u"m", [2.0u"m", 0.0u"m", 0.0u"m"]), :free)   # Shared: beam end + shell corner
+        n3 = Asap.Node(ustrip.(u"m", [2.0u"m", 1.0u"m", 0.0u"m"]), :free)   # Shell corner
+        n4 = Asap.Node(ustrip.(u"m", [0.0u"m", 1.0u"m", 0.0u"m"]), :fixed)  # Fixed shell corner
         
         # Steel beam
         ρ_steel = 7850.0  # kg/m³
@@ -239,8 +239,8 @@ end
     
     @testset "make_ids! numbers frame-only and shell-only models" begin
         # frame-only
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Asap.Node([3.0u"m", 0.0u"m", 0.0u"m"], :free)
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Asap.Node(ustrip.(u"m", [3.0u"m", 0.0u"m", 0.0u"m"]), :free)
         sec = Asap.Section(; A = 0.01, E = 200e9, G = 80e9,
                           Iz = 0.001, Iy = 0.001, J = 0.002, ρ = 7850)
         beam = Asap.Element(n1, n2, sec)
@@ -252,9 +252,9 @@ end
         @test beam.elementID == 1
         
         # shell-only
-        s1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        s2 = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        s3 = Asap.Node([0.5u"m", 1.0u"m", 0.0u"m"], :free)
+        s1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        s2 = Asap.Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        s3 = Asap.Node(ustrip.(u"m", [0.5u"m", 1.0u"m", 0.0u"m"]), :free)
         shell = Asap.ShellTri3((s1, s2, s3), ShellSection(; t = 0.1, E = 200e9, ν = 0.3, ρ = 0.0); id = :test)
         
         shell_model = Model([s1, s2, s3], [shell], Asap.AbstractLoad[])
@@ -272,15 +272,15 @@ end
     @testset "AreaLoad in Model pipeline" begin
         # Test that AreaLoad properly populates model.P
         # Shell lies in XY plane with two edges fixed for stability
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)  # Pinned
-        n2 = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)  # Pinned (stable edge)
-        n3 = Asap.Node([0.5u"m", 1.0u"m", 0.0u"m"], :free)   # Tip - free to deflect
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)  # Pinned
+        n2 = Asap.Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :fixed)  # Pinned (stable edge)
+        n3 = Asap.Node(ustrip.(u"m", [0.5u"m", 1.0u"m", 0.0u"m"]), :free)   # Tip - free to deflect
         
         shell = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = 0.1, E = 200e9, ν = 0.3, ρ = 7850.0); id = :plate)
         
         # Apply 1000 Pa downward pressure
         pressure = 1000.0u"Pa"
-        load = Asap.AreaLoad(shell, pressure; direction=(0.0, 0.0, -1.0))
+        load = Asap.AreaLoad(shell, ustrip(u"Pa", pressure); direction=(0.0, 0.0, -1.0))
         
         # Create shell-only Model
         model = Model([n1, n2, n3], [shell], [load])
@@ -316,10 +316,10 @@ end
     @testset "AreaLoad in mixed Model" begin
         # Test AreaLoad works when there are also frame elements
         # Simple supported shell with a cantilever beam attached
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)  # Shell corner - fixed
-        n2 = Asap.Node([2.0u"m", 0.0u"m", 0.0u"m"], :fixed)  # Shell corner - fixed
-        n3 = Asap.Node([1.0u"m", 1.0u"m", 0.0u"m"], :free)   # Shell tip
-        n4 = Asap.Node([2.0u"m", -1.0u"m", 0.0u"m"], :free)  # Cantilever beam tip
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)  # Shell corner - fixed
+        n2 = Asap.Node(ustrip.(u"m", [2.0u"m", 0.0u"m", 0.0u"m"]), :fixed)  # Shell corner - fixed
+        n3 = Asap.Node(ustrip.(u"m", [1.0u"m", 1.0u"m", 0.0u"m"]), :free)   # Shell tip
+        n4 = Asap.Node(ustrip.(u"m", [2.0u"m", -1.0u"m", 0.0u"m"]), :free)  # Cantilever beam tip
         
         # Beam from fixed n2 to free n4 (cantilever)
         sec = Asap.Section(;
@@ -332,10 +332,10 @@ end
         shell = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = 0.1, E = 200e9, ν = 0.3, ρ = 7850.0); id = :plate)
         
         # Surface load on shell
-        surface_load = Asap.AreaLoad(shell, 1000.0u"Pa"; direction=(0.0, 0.0, -1.0))
+        surface_load = Asap.AreaLoad(shell, ustrip(u"Pa", 1000.0u"Pa"); direction=(0.0, 0.0, -1.0))
         
         # Point load at cantilever tip
-        point_load = Asap.NodeForce(n4, [0.0u"N", 0.0u"N", -5000.0u"N"])
+        point_load = Asap.NodeForce(n4, ustrip.(u"N", [0.0u"N", 0.0u"N", -5000.0u"N"]))
         
         model = Model([n1, n2, n3, n4], [beam], [shell], [surface_load, point_load])
         process!(model)
@@ -362,18 +362,18 @@ end
     @testset "Multiple AreaLoads" begin
         # Test multiple surface loads on different shells
         # Simple supported square slab made of two triangles
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)  # Corner - fixed
-        n2 = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)  # Corner - fixed
-        n3 = Asap.Node([0.0u"m", 1.0u"m", 0.0u"m"], :fixed)  # Corner - fixed
-        n4 = Asap.Node([1.0u"m", 1.0u"m", 0.0u"m"], :free)   # Corner - free to deflect
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)  # Corner - fixed
+        n2 = Asap.Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :fixed)  # Corner - fixed
+        n3 = Asap.Node(ustrip.(u"m", [0.0u"m", 1.0u"m", 0.0u"m"]), :fixed)  # Corner - fixed
+        n4 = Asap.Node(ustrip.(u"m", [1.0u"m", 1.0u"m", 0.0u"m"]), :free)   # Corner - free to deflect
         
         # Two adjacent triangular shells forming a square
         shell1 = Asap.ShellTri3((n1, n2, n4), ShellSection(; t = 0.1, E = 200e9, ν = 0.3, ρ = 7850.0); id = :shell1)
         shell2 = Asap.ShellTri3((n1, n4, n3), ShellSection(; t = 0.1, E = 200e9, ν = 0.3, ρ = 7850.0); id = :shell2)
         
         # Different pressures on each
-        load1 = Asap.AreaLoad(shell1, 1000.0u"Pa"; direction=(0.0, 0.0, -1.0))
-        load2 = Asap.AreaLoad(shell2, 2000.0u"Pa"; direction=(0.0, 0.0, -1.0))
+        load1 = Asap.AreaLoad(shell1, ustrip(u"Pa", 1000.0u"Pa"); direction=(0.0, 0.0, -1.0))
+        load2 = Asap.AreaLoad(shell2, ustrip(u"Pa", 2000.0u"Pa"); direction=(0.0, 0.0, -1.0))
         
         model = Model([n1, n2, n3, n4], Asap.FrameElement[], [shell1, shell2], [load1, load2])
         process!(model)
@@ -499,11 +499,11 @@ end
         #   n1 ══n2──n4   
         #  fixed  └─ beam end, shared by shell
         
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)  # Cantilever root
-        n2 = Asap.Node([3.0u"m", 0.0u"m", 0.0u"m"], :free)   # Beam tip / shell corner
-        n3 = Asap.Node([3.0u"m", 0.0u"m", 1.0u"m"], :free)   # Shell tip (above)
-        n4 = Asap.Node([3.0u"m", 1.0u"m", 0.0u"m"], :free)   # Shell corner
-        n5 = Asap.Node([3.0u"m", 0.5u"m", 0.5u"m"], :free)   # midpoint of n4–n3
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)  # Cantilever root
+        n2 = Asap.Node(ustrip.(u"m", [3.0u"m", 0.0u"m", 0.0u"m"]), :free)   # Beam tip / shell corner
+        n3 = Asap.Node(ustrip.(u"m", [3.0u"m", 0.0u"m", 1.0u"m"]), :free)   # Shell tip (above)
+        n4 = Asap.Node(ustrip.(u"m", [3.0u"m", 1.0u"m", 0.0u"m"]), :free)   # Shell corner
+        n5 = Asap.Node(ustrip.(u"m", [3.0u"m", 0.5u"m", 0.5u"m"]), :free)   # midpoint of n4–n3
         
         # Cantilever beam
         beam_sec = Asap.Section(;
@@ -521,7 +521,7 @@ end
         
         # Apply load at shell tip (n3) - should transfer through n2 to beam
         P_applied = 10000.0  # N
-        load = Asap.NodeForce(n3, [0.0u"N", 0.0u"N", -P_applied*u"N"])
+        load = Asap.NodeForce(n3, ustrip.(u"N", [0.0u"N", 0.0u"N", -P_applied*u"N"]))
         
         model = Model([n1, n2, n3, n4, n5], [beam], shells, [load])
         process!(model)
@@ -557,11 +557,11 @@ end
         #                        \  /
         #                         n4 (tip, free)
         
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)  # Cantilever root
-        n2 = Asap.Node([4.0u"m", 0.0u"m", 0.0u"m"], :free)   # Beam tip / shell edge
-        n3 = Asap.Node([4.0u"m", 2.0u"m", 0.0u"m"], :free)   # Shell edge
-        n4 = Asap.Node([6.0u"m", 1.0u"m", 0.0u"m"], :free)   # Shell tip (loaded)
-        n5 = Asap.Node([5.0u"m", 1.5u"m", 0.0u"m"], :free)   # midpoint of n3–n4
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)  # Cantilever root
+        n2 = Asap.Node(ustrip.(u"m", [4.0u"m", 0.0u"m", 0.0u"m"]), :free)   # Beam tip / shell edge
+        n3 = Asap.Node(ustrip.(u"m", [4.0u"m", 2.0u"m", 0.0u"m"]), :free)   # Shell edge
+        n4 = Asap.Node(ustrip.(u"m", [6.0u"m", 1.0u"m", 0.0u"m"]), :free)   # Shell tip (loaded)
+        n5 = Asap.Node(ustrip.(u"m", [5.0u"m", 1.5u"m", 0.0u"m"]), :free)   # midpoint of n3–n4
         
         # Strong beam
         beam_sec = Asap.Section(;
@@ -578,7 +578,7 @@ end
         
         # Surface load on shell
         pressure = 5000.0  # Pa
-        load = Asap.AreaLoad(shells, pressure*u"Pa"; direction=(0.0, 0.0, -1.0))
+        load = Asap.AreaLoad(shells, ustrip(u"Pa", pressure*u"Pa"); direction=(0.0, 0.0, -1.0))
         
         model = Model([n1, n2, n3, n4, n5], [beam], shells, [load])
         process!(model)
@@ -608,9 +608,9 @@ end
         # If shell has high stiffness, it will act more like a rigid slab
         # If shell has low stiffness, more load transfers directly to beam nodes
         
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Asap.Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n3 = Asap.Node([1.0u"m", 1.0u"m", 0.0u"m"], :free)
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Asap.Node(ustrip.(u"m", [2.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n3 = Asap.Node(ustrip.(u"m", [1.0u"m", 1.0u"m", 0.0u"m"]), :free)
         
         beam_sec = Asap.Section(;
             A = 0.01, E = 200e9, G = 80e9,
@@ -619,7 +619,7 @@ end
         beam = Asap.Element(n1, n2, beam_sec)
         
         # Apply load at n3 (shell tip)
-        load = Asap.NodeForce(n3, [0.0u"N", 0.0u"N", -10000.0u"N"])
+        load = Asap.NodeForce(n3, ustrip.(u"N", [0.0u"N", 0.0u"N", -10000.0u"N"]))
         
         # Case 1: Thin (flexible) shell
         shell_thin = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = 0.001, E = 200e9, ν = 0.3, ρ = 7850.0); id = :thin)
@@ -632,11 +632,11 @@ end
         forces_thin = copy(beam.forces)
         
         # Need to create new nodes for second model (they store state)
-        n1b = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2b = Asap.Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n3b = Asap.Node([1.0u"m", 1.0u"m", 0.0u"m"], :free)
+        n1b = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2b = Asap.Node(ustrip.(u"m", [2.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n3b = Asap.Node(ustrip.(u"m", [1.0u"m", 1.0u"m", 0.0u"m"]), :free)
         beam_thick = Asap.Element(n1b, n2b, beam_sec)
-        load_thick = Asap.NodeForce(n3b, [0.0u"N", 0.0u"N", -10000.0u"N"])
+        load_thick = Asap.NodeForce(n3b, ustrip.(u"N", [0.0u"N", 0.0u"N", -10000.0u"N"]))
         
         # Case 2: Thick (stiff) shell
         shell_thick = Asap.ShellTri3((n1b, n2b, n3b), ShellSection(; t = 0.1, E = 200e9, ν = 0.3, ρ = 7850.0); id = :thick)
@@ -662,11 +662,11 @@ end
         # Test that we can get displacements at intermediate points along the beam
         # when shell is attached
         
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)  # Cantilever root
-        n2 = Asap.Node([4.0u"m", 0.0u"m", 0.0u"m"], :free)   # Beam tip / shell corner
-        n3 = Asap.Node([4.0u"m", 2.0u"m", 0.0u"m"], :free)   # Shell corner
-        n4 = Asap.Node([6.0u"m", 1.0u"m", 0.0u"m"], :free)   # Shell tip
-        n5 = Asap.Node([5.0u"m", 1.5u"m", 0.0u"m"], :free)   # midpoint of n3–n4
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)  # Cantilever root
+        n2 = Asap.Node(ustrip.(u"m", [4.0u"m", 0.0u"m", 0.0u"m"]), :free)   # Beam tip / shell corner
+        n3 = Asap.Node(ustrip.(u"m", [4.0u"m", 2.0u"m", 0.0u"m"]), :free)   # Shell corner
+        n4 = Asap.Node(ustrip.(u"m", [6.0u"m", 1.0u"m", 0.0u"m"]), :free)   # Shell tip
+        n5 = Asap.Node(ustrip.(u"m", [5.0u"m", 1.5u"m", 0.0u"m"]), :free)   # midpoint of n3–n4
         
         beam_sec = Asap.Section(;
             A = 0.02, E = 200e9, G = 80e9,
@@ -681,7 +681,7 @@ end
                   Asap.ShellTri3((n2, n5, n4), ShellSection(; t = 0.1, E = 30e9, ν = 0.2, ρ = 2400.0); id = :slab)]
         
         # Point load at shell tip
-        load = Asap.NodeForce(n4, [0.0u"N", 0.0u"N", -10000.0u"N"])
+        load = Asap.NodeForce(n4, ustrip.(u"N", [0.0u"N", 0.0u"N", -10000.0u"N"]))
         
         model = Model([n1, n2, n3, n4, n5], [beam], shells, [load])
         process!(model)
@@ -810,8 +810,8 @@ end
         # and displacement field captures both nodal + load effects
         
         # Simple cantilever with a LineLoad for testing
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Asap.Node([4.0u"m", 0.0u"m", 0.0u"m"], :free)
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Asap.Node(ustrip.(u"m", [4.0u"m", 0.0u"m", 0.0u"m"]), :free)
         
         beam_sec = Asap.Section(;
             A = 0.02, E = 200e9, G = 80e9,
@@ -821,7 +821,7 @@ end
         
         # Uniform downward load
         w = -10000.0u"N/m"  # 10 kN/m downward
-        line_load = Asap.LineLoad(beam, [0.0u"N/m", 0.0u"N/m", w])
+        line_load = Asap.LineLoad(beam, ustrip.(u"N/m", [0.0u"N/m", 0.0u"N/m", w]))
         
         model = Model([n1, n2], [beam], [line_load])
         process!(model)
@@ -947,19 +947,19 @@ end
         # =========================================
         
         # Nodes - column bases (fixed)
-        n1_base = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2_base = Asap.Node([Lx*u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n3_base = Asap.Node([Lx*u"m", Ly*u"m", 0.0u"m"], :fixed)
-        n4_base = Asap.Node([0.0u"m", Ly*u"m", 0.0u"m"], :fixed)
+        n1_base = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2_base = Asap.Node(ustrip.(u"m", [Lx*u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n3_base = Asap.Node(ustrip.(u"m", [Lx*u"m", Ly*u"m", 0.0u"m"]), :fixed)
+        n4_base = Asap.Node(ustrip.(u"m", [0.0u"m", Ly*u"m", 0.0u"m"]), :fixed)
         
         # Nodes - column tops / beam corners (free)
-        n1_top = Asap.Node([0.0u"m", 0.0u"m", H*u"m"], :free)
-        n2_top = Asap.Node([Lx*u"m", 0.0u"m", H*u"m"], :free)
-        n3_top = Asap.Node([Lx*u"m", Ly*u"m", H*u"m"], :free)
-        n4_top = Asap.Node([0.0u"m", Ly*u"m", H*u"m"], :free)
+        n1_top = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", H*u"m"]), :free)
+        n2_top = Asap.Node(ustrip.(u"m", [Lx*u"m", 0.0u"m", H*u"m"]), :free)
+        n3_top = Asap.Node(ustrip.(u"m", [Lx*u"m", Ly*u"m", H*u"m"]), :free)
+        n4_top = Asap.Node(ustrip.(u"m", [0.0u"m", Ly*u"m", H*u"m"]), :free)
         
         # Center node for shell mesh (better triangulation)
-        n_center = Asap.Node([Lx/2*u"m", Ly/2*u"m", H*u"m"], :free)
+        n_center = Asap.Node(ustrip.(u"m", [Lx/2*u"m", Ly/2*u"m", H*u"m"]), :free)
         
         # Columns (id is positional, 4th argument)
         col1 = Asap.Element(n1_base, n1_top, col_sec; id = :col)
@@ -980,10 +980,10 @@ end
         shell4 = Asap.ShellTri3((n4_top, n1_top, n_center), ShellSection(; t = slab_thickness, E = ustrip(u"Pa", E_concrete), ν = ν_concrete, ρ = ρ_concrete); id = :slab)
         
         # Surface loads on each shell (downward)
-        load1 = Asap.AreaLoad(shell1, pressure*u"Pa"; direction=(0.0, 0.0, -1.0))
-        load2 = Asap.AreaLoad(shell2, pressure*u"Pa"; direction=(0.0, 0.0, -1.0))
-        load3 = Asap.AreaLoad(shell3, pressure*u"Pa"; direction=(0.0, 0.0, -1.0))
-        load4 = Asap.AreaLoad(shell4, pressure*u"Pa"; direction=(0.0, 0.0, -1.0))
+        load1 = Asap.AreaLoad(shell1, ustrip(u"Pa", pressure*u"Pa"); direction=(0.0, 0.0, -1.0))
+        load2 = Asap.AreaLoad(shell2, ustrip(u"Pa", pressure*u"Pa"); direction=(0.0, 0.0, -1.0))
+        load3 = Asap.AreaLoad(shell3, ustrip(u"Pa", pressure*u"Pa"); direction=(0.0, 0.0, -1.0))
+        load4 = Asap.AreaLoad(shell4, ustrip(u"Pa", pressure*u"Pa"); direction=(0.0, 0.0, -1.0))
         
         nodes_shell = [n1_base, n2_base, n3_base, n4_base, n1_top, n2_top, n3_top, n4_top, n_center]
         frame_elements = [col1, col2, col3, col4, beam1, beam2, beam3, beam4]
@@ -1002,15 +1002,15 @@ end
         # =========================================
         
         # Same nodes (without center node)
-        n1_base_t = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2_base_t = Asap.Node([Lx*u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n3_base_t = Asap.Node([Lx*u"m", Ly*u"m", 0.0u"m"], :fixed)
-        n4_base_t = Asap.Node([0.0u"m", Ly*u"m", 0.0u"m"], :fixed)
+        n1_base_t = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2_base_t = Asap.Node(ustrip.(u"m", [Lx*u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n3_base_t = Asap.Node(ustrip.(u"m", [Lx*u"m", Ly*u"m", 0.0u"m"]), :fixed)
+        n4_base_t = Asap.Node(ustrip.(u"m", [0.0u"m", Ly*u"m", 0.0u"m"]), :fixed)
         
-        n1_top_t = Asap.Node([0.0u"m", 0.0u"m", H*u"m"], :free)
-        n2_top_t = Asap.Node([Lx*u"m", 0.0u"m", H*u"m"], :free)
-        n3_top_t = Asap.Node([Lx*u"m", Ly*u"m", H*u"m"], :free)
-        n4_top_t = Asap.Node([0.0u"m", Ly*u"m", H*u"m"], :free)
+        n1_top_t = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", H*u"m"]), :free)
+        n2_top_t = Asap.Node(ustrip.(u"m", [Lx*u"m", 0.0u"m", H*u"m"]), :free)
+        n3_top_t = Asap.Node(ustrip.(u"m", [Lx*u"m", Ly*u"m", H*u"m"]), :free)
+        n4_top_t = Asap.Node(ustrip.(u"m", [0.0u"m", Ly*u"m", H*u"m"]), :free)
         
         # Same columns
         col1_t = Asap.Element(n1_base_t, n1_top_t, col_sec; id = :col)
@@ -1069,8 +1069,8 @@ end
             trib_load = Asap.TributaryLoad(
                 beam,
                 positions,
-                widths,
-                pressure * u"Pa",
+                ustrip.(u"m", widths),
+                ustrip(u"Pa", pressure * u"Pa"),
                 (0.0, 0.0, -1.0)  # Downward direction
             )
             push!(loads_trib, trib_load)
@@ -1215,9 +1215,9 @@ end
     @testset "Equilibrium check: reactions balance applied load" begin
         # Verify global equilibrium: sum of reactions = sum of applied loads
         
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Asap.Node([2.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n3 = Asap.Node([1.0u"m", 1.0u"m", 0.0u"m"], :free)
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Asap.Node(ustrip.(u"m", [2.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n3 = Asap.Node(ustrip.(u"m", [1.0u"m", 1.0u"m", 0.0u"m"]), :free)
         
         beam_sec = Asap.Section(;
             A = 0.01, E = 200e9, G = 80e9,
@@ -1229,7 +1229,7 @@ end
         
         # Surface load
         pressure = 2000.0  # Pa
-        load = Asap.AreaLoad(shell, pressure*u"Pa"; direction=(0.0, 0.0, -1.0))
+        load = Asap.AreaLoad(shell, ustrip(u"Pa", pressure*u"Pa"); direction=(0.0, 0.0, -1.0))
         
         model = Model([n1, n2, n3], [beam], [shell], [load])
         process!(model)
@@ -1263,12 +1263,12 @@ end
     
     @testset "Empty frame elements in Model" begin
         # Model with only shells (no frames)
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n3 = Asap.Node([0.5u"m", 1.0u"m", 0.0u"m"], :free)
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Asap.Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n3 = Asap.Node(ustrip.(u"m", [0.5u"m", 1.0u"m", 0.0u"m"]), :free)
         
         shell = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = 0.1, E = 200e9, ν = 0.3, ρ = 7850.0); id = :test)
-        load = Asap.NodeForce(n3, [0.0u"N", 0.0u"N", -1000.0u"N"])
+        load = Asap.NodeForce(n3, ustrip.(u"N", [0.0u"N", 0.0u"N", -1000.0u"N"]))
         
         # Use the shell-only Model constructor
         model = Model([n1, n2, n3], [shell], [load])
@@ -1288,15 +1288,15 @@ end
     
     @testset "Empty shell elements in Model" begin
         # Model with only frames (no shells)
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Asap.Node([3.0u"m", 0.0u"m", 0.0u"m"], :free)
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Asap.Node(ustrip.(u"m", [3.0u"m", 0.0u"m", 0.0u"m"]), :free)
         
         sec = Asap.Section(;
             A = 0.01, E = 200e9, G = 80e9,
             Iz = 0.001, Iy = 0.001, J = 0.002, ρ = 7850
         )
         beam = Asap.Element(n1, n2, sec)
-        load = Asap.NodeForce(n2, [0.0u"N", 0.0u"N", -1000.0u"N"])
+        load = Asap.NodeForce(n2, ustrip.(u"N", [0.0u"N", 0.0u"N", -1000.0u"N"]))
         
         # Use the frame-only Model constructor
         model = Model([n1, n2], [beam], [load])

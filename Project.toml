@@ -12,11 +12,9 @@ StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
 
 [weakdeps]
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
-Unitful = "1986cc42-f94f-5a68-af5c-568840ba703d"
 
 [extensions]
 AsapForwardDiffExt = "ForwardDiff"
-AsapUnitfulExt = "Unitful"
 
 [compat]
 DelaunayTriangulation = "1"

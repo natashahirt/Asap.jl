@@ -1,16 +1,16 @@
 using Asap
 using Test
 using LinearAlgebra
-using Unitful   # Quantity inputs: loads AsapUnitfulExt
+using Unitful   # call-site conversions with a named unit; Asap takes SI numbers only
 
 include("test_helpers.jl")
 empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
 
 @testset "Asap Tests" begin
     # =========================================================================
-    # Units boundary: the Unitful extension and the bare-ustrip guard
+    # Units boundary: SI inputs only (0067 D17), and the bare-ustrip guard
     # =========================================================================
-    include("units/test_unitful_ext.jl")
+    include("units/test_si_inputs.jl")
     include("test_no_bare_ustrip.jl")
     include("../snapshot/test_compare.jl")   # the snapshot gate's listed-additions rule
     include("test_reference_check.jl")       # 0023 D164b: the published-reference rows

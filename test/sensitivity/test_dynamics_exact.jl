@@ -83,7 +83,7 @@ function _dx_beam(n, L, bc; sec = _dx_section())
         elseif i == n && bc == :ss
             dofs = [false, false, false, false, true, false]
         end
-        push!(nodes, Node([i * L / n * u"m", 0.0u"m", 0.0u"m"], dofs))
+        push!(nodes, Node(ustrip.(u"m", [i * L / n * u"m", 0.0u"m", 0.0u"m"]), dofs))
     end
     els = [Element(nodes[i], nodes[i+1], sec) for i in 1:n]
     model = Model(nodes, els, NodeForce[])
@@ -265,9 +265,9 @@ function _dx_portal(n; W = 6.0, h = 4.0, loads = nodes -> NodeForce[],
                     sec_col = _dx_section(), sec_beam = _dx_section(Iz = 2.0e-4, Iy = 5.0e-5))
     inpl = [true, false, true, false, true, false]
     pt(x, z) = [x * u"m", 0.0u"m", z * u"m"]
-    left = [Node(pt(0.0, i * h / n), i == 0 ? fill(false, 6) : copy(inpl)) for i in 0:n]
-    right = [Node(pt(W, i * h / n), i == 0 ? fill(false, 6) : copy(inpl)) for i in 0:n]
-    beam_int = [Node(pt(i * W / n, h), copy(inpl)) for i in 1:n-1]
+    left = [Node(ustrip.(u"m", pt(0.0, i * h / n)), i == 0 ? fill(false, 6) : copy(inpl)) for i in 0:n]
+    right = [Node(ustrip.(u"m", pt(W, i * h / n)), i == 0 ? fill(false, 6) : copy(inpl)) for i in 0:n]
+    beam_int = [Node(ustrip.(u"m", pt(i * W / n, h)), copy(inpl)) for i in 1:n-1]
     nodes = vcat(left, right, beam_int)
     beam = vcat(left[end], beam_int, right[end])
     els = vcat([Element(left[i], left[i+1], sec_col) for i in 1:n],
@@ -324,7 +324,7 @@ end
     @test_throws ArgumentError modal_analysis(m; n_modes = 0)
     @test modal_analysis(m; n_modes = 8).n_modes == 8
     # A free-free beam (uz, θy free at every node): two rigid-body modes, ω² = 0.
-    nodes = [Node([i * 2.5u"m", 0.0u"m", 0.0u"m"], [false, false, true, false, true, false]) for i in 0:4]
+    nodes = [Node(ustrip.(u"m", [i * 2.5u"m", 0.0u"m", 0.0u"m"]), [false, false, true, false, true, false]) for i in 0:4]
     ff = Model(nodes, [Element(nodes[i], nodes[i+1], _dx_section()) for i in 1:4], NodeForce[])
     process!(ff)
     err = try modal_analysis(ff; n_modes = 3); nothing catch e; e end

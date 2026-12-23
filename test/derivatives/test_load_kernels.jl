@@ -56,14 +56,14 @@ const _LK_A = 0.012
 
 """A one-element model carrying one load of `kind`; returns (model, element, load)."""
 function _lk_model(xs, xe, mag; kind, release = :fixedfixed, Ψ = 0.4)
-    n1 = Node(collect(xs) .* u"m", :fixed)
-    n2 = Node(collect(xe) .* u"m", :fixed)
+    n1 = Node(ustrip.(u"m", collect(xs) .* u"m"), :fixed)
+    n2 = Node(ustrip.(u"m", collect(xe) .* u"m"), :fixed)
     sec = Section(; A = _LK_A, E = 200e9, G = 80e9, Iz = 8e-5, Iy = 3e-5, J = 2e-6, ρ = 7850.0)
     el = Element(n1, n2, sec; release = release)
     el.Ψ = Ψ
-    load = kind === :line ? LineLoad(el, collect(mag) .* u"N/m") :
-           kind === :point ? PointLoad(el, 0.3, collect(mag) .* u"N") :
-           TributaryLoad(el, [0.0, 0.25, 0.7, 1.0], [0.5, 1.5, 0.9, 0.2]u"m", mag * u"Pa", (0.2, -0.1, -1.0))
+    load = kind === :line ? LineLoad(el, ustrip.(u"N/m", collect(mag) .* u"N/m")) :
+           kind === :point ? PointLoad(el, 0.3, ustrip.(u"N", collect(mag) .* u"N")) :
+           TributaryLoad(el, [0.0, 0.25, 0.7, 1.0], ustrip.(u"m", [0.5, 1.5, 0.9, 0.2]u"m"), ustrip(u"Pa", mag * u"Pa"), (0.2, -0.1, -1.0))
     m = Model([n1, n2], [el], Asap.AbstractLoad[load])
     process!(m)
     return m, el, load
@@ -146,9 +146,9 @@ end
         #   only the case with that end at midspan sees it.
         L, E, Iy = 6.0, 200e9, 2e-4
         function ss(load)
-            n1 = Node([0.0, 0.0, 0.0]u"m", [false, false, false, false, true, true])
-            n2 = Node([L / 2, 0.0, 0.0]u"m", :free)
-            n3 = Node([L, 0.0, 0.0]u"m", [true, false, false, true, true, true])
+            n1 = Node(ustrip.(u"m", [0.0, 0.0, 0.0]u"m"), [false, false, false, false, true, true])
+            n2 = Node(ustrip.(u"m", [L / 2, 0.0, 0.0]u"m"), :free)
+            n3 = Node(ustrip.(u"m", [L, 0.0, 0.0]u"m"), [true, false, false, true, true, true])
             sec = Section(; A = 0.01, E = E, G = 80e9, Iz = 8e-5, Iy = Iy, J = 1e-5, ρ = 7850.0)
             e1 = Element(n1, n2, sec); e2 = Element(n2, n3, sec)
             m = Model([n1, n2, n3], [e1, e2], load(e1, e2))
@@ -157,13 +157,13 @@ end
             return m.u[n2.globalID[2]], abs(m.u[n1.globalID[6]])
         end
         w = 2000.0
-        uy, θ = ss((e1, e2) -> Asap.AbstractLoad[LineLoad(e1, [0.0, -w, 0.0]u"N/m"), LineLoad(e2, [0.0, -w, 0.0]u"N/m")])
+        uy, θ = ss((e1, e2) -> Asap.AbstractLoad[LineLoad(e1, ustrip.(u"N/m", [0.0, -w, 0.0]u"N/m")), LineLoad(e2, ustrip.(u"N/m", [0.0, -w, 0.0]u"N/m"))])
         @test isapprox(uy, -5 * w * L^4 / (384 * E * Iy); rtol = 1e-12)
         @test isapprox(θ, w * L^3 / (24 * E * Iy); rtol = 1e-12)
         P, ξ = 5000.0, 0.4
         for (onfirst, a) in ((true, ξ * L / 2), (false, L / 2 + ξ * L / 2))
             b = L - a; c = min(a, b)
-            uy, θ = ss((e1, e2) -> Asap.AbstractLoad[PointLoad(onfirst ? e1 : e2, ξ, [0.0, -P, 0.0]u"N")])
+            uy, θ = ss((e1, e2) -> Asap.AbstractLoad[PointLoad(onfirst ? e1 : e2, ξ, ustrip.(u"N", [0.0, -P, 0.0]u"N"))])
             @test isapprox(uy, -P * c * (3L^2 - 4c^2) / (48 * E * Iy); rtol = 1e-12)
             @test isapprox(θ, P * a * b * (L + b) / (6 * L * E * Iy); rtol = 1e-12)
         end
@@ -175,9 +175,9 @@ end
         dir = (0.0, 0.6, -0.8)
         F(X, p) = Asap._shell_pressure_node_force(X, p, dir)
         function prod(X, p)
-            nodes = [Node(collect(X[a, :]) .* u"m", :fixed) for a in 1:3]
+            nodes = [Node(ustrip.(u"m", collect(X[a, :]) .* u"m"), :fixed) for a in 1:3]
             sh = ShellTri3((nodes...,), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0))
-            m = Model(nodes, [sh], Asap.AbstractLoad[AreaLoad([sh], p * u"Pa"; direction = dir)])
+            m = Model(nodes, [sh], Asap.AbstractLoad[AreaLoad([sh], ustrip(u"Pa", p * u"Pa"); direction = dir)])
             process!(m)
             return m.P[nodes[2].globalID[1:3]]
         end

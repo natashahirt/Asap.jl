@@ -1,8 +1,9 @@
 """
 Define loads applied to structure/elements.
 
-Every load value is a plain `Float64` in SI (N, N·m, N/m, m, Pa, m/s²). The `Unitful`
-methods in `AsapUnitfulExt` accept quantities and convert them to these once.
+Every load value is a plain `Float64` in SI (N, N·m, N/m, m, Pa, m/s²). A caller
+holding `Unitful` quantities converts each one at the call site with a named unit
+(`ustrip.(u"N", f)`, `ustrip(u"Pa", p)`).
 """
 abstract type AbstractLoad end
 abstract type NodeLoad <: AbstractLoad end
@@ -272,7 +273,7 @@ Completes the load type progression: `PointLoad` → `LineLoad` → `AreaLoad`
 # Examples
 ```julia
 load = AreaLoad(shells, 5000.0)
-load = AreaLoad(shells, 5u"kPa")   # with Unitful loaded
+load = AreaLoad(shells, ustrip(u"Pa", 5u"kPa"))   # a Unitful pressure, converted at the call site
 ```
 """
 mutable struct AreaLoad <: AbstractLoad
@@ -314,8 +315,8 @@ load = AreaLoad(shells, [0.0, 0.0, -90.0])
 # 50 Pa at 45° in XZ plane
 load = AreaLoad(shells, [35.36, 0.0, -35.36])
 
-# With Unitful loaded
-load = AreaLoad(shells, [0, 0, -5]u"kPa")
+# A Unitful load vector, converted at the call site
+load = AreaLoad(shells, ustrip.(u"Pa", [0, 0, -5]u"kPa"))
 ```
 
 This is equivalent to:

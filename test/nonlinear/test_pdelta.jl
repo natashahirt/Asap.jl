@@ -38,14 +38,14 @@ using LinearAlgebra: norm
         # Nodes: 2 stories, single bay
         nodes = [
             # Ground level (fixed)
-            Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed),
-            Node([L_bay, 0.0u"m", 0.0u"m"], :fixed),
+            Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed),
+            Node(ustrip.(u"m", [L_bay, 0.0u"m", 0.0u"m"]), :fixed),
             # Level 1
-            Node([0.0u"m", 0.0u"m", H_story], :free),
-            Node([L_bay, 0.0u"m", H_story], :free),
+            Node(ustrip.(u"m", [0.0u"m", 0.0u"m", H_story]), :free),
+            Node(ustrip.(u"m", [L_bay, 0.0u"m", H_story]), :free),
             # Level 2 (roof)
-            Node([0.0u"m", 0.0u"m", 2*H_story], :free),
-            Node([L_bay, 0.0u"m", 2*H_story], :free),
+            Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 2*H_story]), :free),
+            Node(ustrip.(u"m", [L_bay, 0.0u"m", 2*H_story]), :free),
         ]
         
         elements = [
@@ -65,15 +65,15 @@ using LinearAlgebra: norm
         
         loads = [
             # Gravity at column tops
-            NodeForce(nodes[3], [0.0u"N", 0.0u"N", -P_gravity]),
-            NodeForce(nodes[4], [0.0u"N", 0.0u"N", -P_gravity]),
-            NodeForce(nodes[5], [0.0u"N", 0.0u"N", -P_gravity]),
-            NodeForce(nodes[6], [0.0u"N", 0.0u"N", -P_gravity]),
+            NodeForce(nodes[3], ustrip.(u"N", [0.0u"N", 0.0u"N", -P_gravity])),
+            NodeForce(nodes[4], ustrip.(u"N", [0.0u"N", 0.0u"N", -P_gravity])),
+            NodeForce(nodes[5], ustrip.(u"N", [0.0u"N", 0.0u"N", -P_gravity])),
+            NodeForce(nodes[6], ustrip.(u"N", [0.0u"N", 0.0u"N", -P_gravity])),
             # Lateral at floors
-            NodeForce(nodes[3], [V_lateral, 0.0u"N", 0.0u"N"]),
-            NodeForce(nodes[4], [V_lateral, 0.0u"N", 0.0u"N"]),
-            NodeForce(nodes[5], [V_lateral, 0.0u"N", 0.0u"N"]),
-            NodeForce(nodes[6], [V_lateral, 0.0u"N", 0.0u"N"]),
+            NodeForce(nodes[3], ustrip.(u"N", [V_lateral, 0.0u"N", 0.0u"N"])),
+            NodeForce(nodes[4], ustrip.(u"N", [V_lateral, 0.0u"N", 0.0u"N"])),
+            NodeForce(nodes[5], ustrip.(u"N", [V_lateral, 0.0u"N", 0.0u"N"])),
+            NodeForce(nodes[6], ustrip.(u"N", [V_lateral, 0.0u"N", 0.0u"N"])),
         ]
         
         model = Model(nodes, elements, loads)
@@ -117,9 +117,9 @@ using LinearAlgebra: norm
         )
         
         nodes = [
-            Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed),
-            Node([0.0u"m", 0.0u"m", L/2], :free),
-            Node([0.0u"m", 0.0u"m", L], :free)
+            Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed),
+            Node(ustrip.(u"m", [0.0u"m", 0.0u"m", L/2]), :free),
+            Node(ustrip.(u"m", [0.0u"m", 0.0u"m", L]), :free)
         ]
         
         elements = [
@@ -132,7 +132,7 @@ using LinearAlgebra: norm
         V = 5e3u"N"    # Lateral
         
         loads = [
-            NodeForce(nodes[3], [V, 0.0u"N", -P]),
+            NodeForce(nodes[3], ustrip.(u"N", [V, 0.0u"N", -P])),
         ]
         
         model = Model(nodes, elements, loads)
@@ -153,13 +153,13 @@ using LinearAlgebra: norm
                          Iz = 1e-4, Iy = 1e-4, J = 1e-4, ρ = 7850.0)
         
         nodes = [
-            Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed),
-            Node([0.0u"m", 0.0u"m", L], :free)
+            Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed),
+            Node(ustrip.(u"m", [0.0u"m", 0.0u"m", L]), :free)
         ]
         elements = [Element(nodes[1], nodes[2], section)]
         
         loads = [
-            NodeForce(nodes[2], [1e3u"N", 0.0u"N", -100e3u"N"])  # Lateral + gravity
+            NodeForce(nodes[2], ustrip.(u"N", [1e3u"N", 0.0u"N", -100e3u"N"]))  # Lateral + gravity
         ]
         
         model = Model(nodes, elements, loads)

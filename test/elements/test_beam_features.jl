@@ -34,7 +34,7 @@ using LinearAlgebra
         
         G = E / (2 * (1 + 0.3))  # Shear modulus (ν = 0.3)
         section = Section(; A = ustrip(u"m^2", A), E = ustrip(u"Pa", E), G = ustrip(u"Pa", G), Iz = ustrip(u"m^4", Iz), Iy = ustrip(u"m^4", Iy), J = ustrip(u"m^4", J), ρ = ustrip(u"kg/m^3", ρ))
-        nodes = [Node([i * L / n_elements, 0.0u"m", 0.0u"m"], 
+        nodes = [Node(ustrip.(u"m", [i * L / n_elements, 0.0u"m", 0.0u"m"]), 
                       i == 0 ? :fixed : :free) 
                  for i in 0:n_elements]
         elements = [Element(nodes[i], nodes[i+1], section) for i in 1:n_elements]
@@ -158,8 +158,8 @@ using LinearAlgebra
     end
     
     @testset "Eccentricity - Element Construction" begin
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Node([5.0u"m", 0.0u"m", 0.0u"m"], :free)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Node(ustrip.(u"m", [5.0u"m", 0.0u"m", 0.0u"m"]), :free)
         E = 200e9u"Pa"; G = E / 2.6
         section = Section(; A = 0.01, E = ustrip(u"Pa", E), G = ustrip(u"Pa", G), Iz = 1e-4, Iy = 5e-5, J = 1e-5, ρ = 7850.0)
         
@@ -283,9 +283,9 @@ end
     
     @testset "ShellTri3 Mass Matrix Basic Properties" begin
         # Create a simple triangle
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n2 = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n3 = Asap.Node([0.5u"m", 1.0u"m", 0.0u"m"], :free)
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n2 = Asap.Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n3 = Asap.Node(ustrip.(u"m", [0.5u"m", 1.0u"m", 0.0u"m"]), :free)
         
         for (idx, node) in enumerate([n1, n2, n3])
             node.nodeID = idx
@@ -347,7 +347,7 @@ end
             for i in 0:n
                 x = i * L / n
                 y = j * L / n
-                push!(nodes, Asap.Node([x*u"m", y*u"m", 0.0u"m"], :free))
+                push!(nodes, Asap.Node(ustrip.(u"m", [x*u"m", y*u"m", 0.0u"m"]), :free))
             end
         end
         

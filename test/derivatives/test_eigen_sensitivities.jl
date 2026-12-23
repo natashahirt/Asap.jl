@@ -54,10 +54,10 @@ end
 # Cantilever column along z, `n` elements, tip load −P z. Iz ≠ Iy separates the bending
 # pairs; Iz = Iy repeats them exactly.
 function _es_column(; Iz = 2e-5, Iy = 1e-5, n = 4, H = 4.0, P = 1e5, E = 200e9, A = 0.01)
-    nodes = [Node([0.0u"m", 0.0u"m", (H * i / n) * u"m"], i == 0 ? :fixed : :free) for i in 0:n]
+    nodes = [Node(ustrip.(u"m", [0.0u"m", 0.0u"m", (H * i / n) * u"m"]), i == 0 ? :fixed : :free) for i in 0:n]
     sec = Section(; A = A, E = E, G = 80e9, Iz = Iz, Iy = Iy, J = 1e-5, ρ = 7850.0)
     els = [Element(nodes[i], nodes[i + 1], sec) for i in 1:n]
-    model = Model(nodes, els, Asap.AbstractLoad[NodeForce(nodes[end], [0.0u"N", 0.0u"N", -P * u"N"])])
+    model = Model(nodes, els, Asap.AbstractLoad[NodeForce(nodes[end], ustrip.(u"N", [0.0u"N", 0.0u"N", -P * u"N"]))])
     process!(model)
     return model, els, nodes
 end
@@ -72,21 +72,21 @@ const _ES_TRIB_DW = [0.2, -0.3, 0.4, 0.1]
 
 function _es_portal(; Ic = 8e-5, Ab = 0.012, Ib = 2e-4, Jc = 1e-5, ρb = 7850.0, H = 4.0, W = 6.0, P = 8e5,
                     Hx = 2e4, w = -1e4, wc = nothing, rise = 0.0, trib = nothing)
-    n = [Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed), Node([0.0u"m", 0.0u"m", (H / 2)u"m"], :free),
-         Node([0.0u"m", 0.0u"m", H * u"m"], :free), Node([(W / 2)u"m", 0.0u"m", (H + rise) * u"m"], :free),
-         Node([W * u"m", 0.0u"m", H * u"m"], :free), Node([W * u"m", 0.0u"m", (H / 2)u"m"], :free),
-         Node([W * u"m", 0.0u"m", 0.0u"m"], :fixed)]
+    n = [Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed), Node(ustrip.(u"m", [0.0u"m", 0.0u"m", (H / 2)u"m"]), :free),
+         Node(ustrip.(u"m", [0.0u"m", 0.0u"m", H * u"m"]), :free), Node(ustrip.(u"m", [(W / 2)u"m", 0.0u"m", (H + rise) * u"m"]), :free),
+         Node(ustrip.(u"m", [W * u"m", 0.0u"m", H * u"m"]), :free), Node(ustrip.(u"m", [W * u"m", 0.0u"m", (H / 2)u"m"]), :free),
+         Node(ustrip.(u"m", [W * u"m", 0.0u"m", 0.0u"m"]), :fixed)]
     secc = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 3e-5, Iy = Ic, J = Jc, ρ = 7850.0)
     secb = Section(; A = Ab, E = 200e9, G = 80e9, Iz = 3e-5, Iy = Ib, J = 1e-5, ρ = ustrip(u"kg/m^3", ρb * u"kg/m^3"))
     els = [Element(n[1], n[2], secc), Element(n[2], n[3], secc), Element(n[3], n[4], secb),
            Element(n[4], n[5], secb), Element(n[6], n[5], secc), Element(n[7], n[6], secc)]
-    loads = Asap.AbstractLoad[NodeForce(n[3], [Hx * u"N", 0.0u"N", -P * u"N"]),
-                              NodeForce(n[5], [0.0u"N", 0.0u"N", -P * u"N"]),
-                              LineLoad(els[3], [0.0u"N/m", 0.0u"N/m", w * u"N/m"]),
-                              LineLoad(els[4], [0.0u"N/m", 0.0u"N/m", w * u"N/m"])]
+    loads = Asap.AbstractLoad[NodeForce(n[3], ustrip.(u"N", [Hx * u"N", 0.0u"N", -P * u"N"])),
+                              NodeForce(n[5], ustrip.(u"N", [0.0u"N", 0.0u"N", -P * u"N"])),
+                              LineLoad(els[3], ustrip.(u"N/m", [0.0u"N/m", 0.0u"N/m", w * u"N/m"])),
+                              LineLoad(els[4], ustrip.(u"N/m", [0.0u"N/m", 0.0u"N/m", w * u"N/m"]))]
     # Optional column LineLoad along the member axis (global z): its fixed-end forces
     # carry an axial part, so the seed reaches N through Q, not only through u.
-    wc === nothing || append!(loads, [LineLoad(els[k], [0.0u"N/m", 0.0u"N/m", wc * u"N/m"]) for k in (1, 2, 5, 6)])
+    wc === nothing || append!(loads, [LineLoad(els[k], ustrip.(u"N/m", [0.0u"N/m", 0.0u"N/m", wc * u"N/m"])) for k in (1, 2, 5, 6)])
     # Optional TributaryLoad on the first beam element, profile _ES_TRIB_* + (trib − 1)·d
     # (area F item 10: profile seeds; FD about trib = 1).
     trib === nothing || push!(loads, TributaryLoad(els[3], _ES_TRIB_POS .+ (trib - 1) .* _ES_TRIB_DPOS,
@@ -100,7 +100,7 @@ const _ES_BEAMS = [3, 4]
 
 # Clamped 3×1 m ShellTri3 strip (as test_implicit_tangent.jl), no loads.
 function _es_strip(; t = 0.2, Lx = 3.0, y2 = 1.0)
-    grid = [Node([x * Lx / 3 * u"m", (x == 1.0 && y == 1.0 ? y2 : y) * u"m", 0.0u"m"], x == 0 ? :fixed : :free)
+    grid = [Node(ustrip.(u"m", [x * Lx / 3 * u"m", (x == 1.0 && y == 1.0 ? y2 : y) * u"m", 0.0u"m"]), x == 0 ? :fixed : :free)
             for x in 0.0:1.0:3.0, y in 0.0:1.0:1.0]
     shells = ShellTri3[]
     for i in 1:3
@@ -131,10 +131,10 @@ end
     @testset "kernels: generic = production at Float64; dual = BigFloat FD" begin
         model, els, n, _ = _es_portal()
         # One inclined member with a transverse offset (eccentric congruence path).
-        a = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed); b = Node([3.0u"m", 1.0u"m", 2.0u"m"], :free)
+        a = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed); b = Node(ustrip.(u"m", [3.0u"m", 1.0u"m", 2.0u"m"]), :free)
         ecc = Element(a, b, Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 3e-5, Iy = 8e-5, J = 1e-5, ρ = 7850.0);
                       eccentricity = (0.0, 0.0, 0.05, -0.03))
-        Model([a, b], [ecc], [NodeForce(b, [0.0u"N", 0.0u"N", -1.0u"N"])]) |> process!
+        Model([a, b], [ecc], [NodeForce(b, ustrip.(u"N", [0.0u"N", 0.0u"N", -1.0u"N"]))]) |> process!
         for el in (els[1], els[3], ecc)
             xs = Asap._node_position_m(el.nodeStart); xe = Asap._node_position_m(el.nodeEnd)
             pr = Asap._frame_section_props(el)
@@ -420,7 +420,7 @@ end
         sm, grid, shells = _es_strip()
         a = grid[1, 1]; b = grid[4, 1]
         beam = Element(a, b, Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 3e-5, Iy = 8e-5, J = 1e-5, ρ = 7850.0))
-        mixed = Model(collect(vec(grid)), [beam], shells, Asap.AbstractLoad[NodeForce(b, [-1e3u"N", 0.0u"N", 0.0u"N"])])
+        mixed = Model(collect(vec(grid)), [beam], shells, Asap.AbstractLoad[NodeForce(b, ustrip.(u"N", [-1e3u"N", 0.0u"N", 0.0u"N"]))])
         rb = solve_buckling!(mixed; n = 3)
         @test_throws ArgumentError buckling_tangent(mixed, factor_stiffness(mixed), mixed.u, rb, [1],
                                                     [ParameterSeed(frames = [beam => (; Iy = 1.0)])])

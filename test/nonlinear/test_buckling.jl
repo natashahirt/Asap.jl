@@ -35,7 +35,7 @@ using LinearAlgebra: norm
         
         # Create cantilever column with 10 elements
         n_elem = 10
-        nodes = [Node([0.0u"m", 0.0u"m", i * L / n_elem], 
+        nodes = [Node(ustrip.(u"m", [0.0u"m", 0.0u"m", i * L / n_elem]), 
                       i == 0 ? :fixed : :free) 
                  for i in 0:n_elem]
         
@@ -44,7 +44,7 @@ using LinearAlgebra: norm
         
         # Apply unit axial load at top (compression in -Z)
         P_applied = 1e6u"N"  # 1 MN reference load
-        loads = [NodeForce(nodes[end], [0.0u"N", 0.0u"N", -P_applied])]
+        loads = [NodeForce(nodes[end], ustrip.(u"N", [0.0u"N", 0.0u"N", -P_applied]))]
         
         model = Model(nodes, elements, loads)
         result = solve_buckling!(model; n=4)
@@ -93,13 +93,13 @@ using LinearAlgebra: norm
             z = i * L / n_elem
             if i == 0
                 # Bottom: fixed
-                push!(nodes, Node([0.0u"m", 0.0u"m", z], :fixed))
+                push!(nodes, Node(ustrip.(u"m", [0.0u"m", 0.0u"m", z]), :fixed))
             elseif i == n_elem
                 # Top: pinned (xy fixed for stability, z free for load, rotations free)
-                push!(nodes, Node([0.0u"m", 0.0u"m", z], 
+                push!(nodes, Node(ustrip.(u"m", [0.0u"m", 0.0u"m", z]), 
                              [false, false, true, true, true, true]))
             else
-                push!(nodes, Node([0.0u"m", 0.0u"m", z], :free))
+                push!(nodes, Node(ustrip.(u"m", [0.0u"m", 0.0u"m", z]), :free))
             end
         end
         
@@ -108,7 +108,7 @@ using LinearAlgebra: norm
         
         # Apply compression load
         P_applied = 500e3u"N"  # 500 kN
-        loads = [NodeForce(nodes[end], [0.0u"N", 0.0u"N", -P_applied])]
+        loads = [NodeForce(nodes[end], ustrip.(u"N", [0.0u"N", 0.0u"N", -P_applied]))]
         
         model = Model(nodes, elements, loads)
         result = solve_buckling!(model; n=4)
@@ -139,14 +139,14 @@ using LinearAlgebra: norm
                          Iz = 1e-4, Iy = 1e-4, J = 1e-4, ρ = 7850.0)
         
         nodes = [
-            Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed),
-            Node([0.0u"m", 0.0u"m", L], :free)
+            Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed),
+            Node(ustrip.(u"m", [0.0u"m", 0.0u"m", L]), :free)
         ]
         
         elements = [Element(nodes[1], nodes[2], section)]
         
         # Very light load (should be very stable)
-        loads = [NodeForce(nodes[2], [0.0u"N", 0.0u"N", -1000.0u"N"])]
+        loads = [NodeForce(nodes[2], ustrip.(u"N", [0.0u"N", 0.0u"N", -1000.0u"N"]))]
         
         model = Model(nodes, elements, loads)
         

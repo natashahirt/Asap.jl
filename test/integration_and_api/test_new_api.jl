@@ -18,10 +18,10 @@ using LinearAlgebra
                     :steel => ShellSection(; t = 0.1, E = 200e9, ν = 0.3, ρ = 0.0)]
         results = Dict{Symbol, Float64}()
         for (name, sec) in sections
-            n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-            n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-            n3 = Node([0.5u"m", 0.5u"m", 0.0u"m"], :free)
-            model = Model([n1, n2, n3], [ShellTri3((n1, n2, n3), sec)], [NodeForce(n3, [0.0u"N", 0.0u"N", -1000.0u"N"])])
+            n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+            n2 = Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+            n3 = Node(ustrip.(u"m", [0.5u"m", 0.5u"m", 0.0u"m"]), :free)
+            model = Model([n1, n2, n3], [ShellTri3((n1, n2, n3), sec)], [NodeForce(n3, ustrip.(u"N", [0.0u"N", 0.0u"N", -1000.0u"N"]))])
             solve!(model)
             assert_equilibrium(model)
             results[name] = abs(n3.displacement[3])
@@ -37,9 +37,9 @@ using LinearAlgebra
         A = 0.01u"m^2"
         I = 8.33e-6u"m^4"
         
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Node([L/2, 0.0u"m", 0.0u"m"], :free)
-        n3 = Node([L, 0.0u"m", 0.0u"m"], :free)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Node(ustrip.(u"m", [L/2, 0.0u"m", 0.0u"m"]), :free)
+        n3 = Node(ustrip.(u"m", [L, 0.0u"m", 0.0u"m"]), :free)
         
         sec = Section(; A = ustrip(u"m^2", A), E = ustrip(u"Pa", E), G = ustrip(u"Pa", 77u"GPa"), Iz = ustrip(u"m^4", I), Iy = ustrip(u"m^4", I/2), J = 1e-6, ρ = ustrip(u"kg/m^3", ρ))
         
@@ -49,9 +49,9 @@ using LinearAlgebra
         e2.Ψ = 0.0
         
         @testset "modal_analysis requires processed model" begin
-            n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-            n2 = Node([L/2, 0.0u"m", 0.0u"m"], :free)
-            n3 = Node([L, 0.0u"m", 0.0u"m"], :free)
+            n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+            n2 = Node(ustrip.(u"m", [L/2, 0.0u"m", 0.0u"m"]), :free)
+            n3 = Node(ustrip.(u"m", [L, 0.0u"m", 0.0u"m"]), :free)
             
             e1 = Element(n1, n2, sec)
             e2 = Element(n2, n3, sec)
@@ -70,9 +70,9 @@ using LinearAlgebra
         end
         
         @testset "modal_analysis with different mass types" begin
-            n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-            n2 = Node([L/2, 0.0u"m", 0.0u"m"], :free)
-            n3 = Node([L, 0.0u"m", 0.0u"m"], :free)
+            n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+            n2 = Node(ustrip.(u"m", [L/2, 0.0u"m", 0.0u"m"]), :free)
+            n3 = Node(ustrip.(u"m", [L, 0.0u"m", 0.0u"m"]), :free)
             
             e1 = Element(n1, n2, sec)
             e2 = Element(n2, n3, sec)
@@ -96,11 +96,11 @@ using LinearAlgebra
         
         @testset "modal_analysis with a shell-only Model" begin
             # Simple shell structure
-            n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-            n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-            n3 = Node([1.0u"m", 1.0u"m", 0.0u"m"], :fixed)
-            n4 = Node([0.0u"m", 1.0u"m", 0.0u"m"], :fixed)
-            n5 = Node([0.5u"m", 0.5u"m", 0.0u"m"], :free)  # Interior node
+            n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+            n2 = Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+            n3 = Node(ustrip.(u"m", [1.0u"m", 1.0u"m", 0.0u"m"]), :fixed)
+            n4 = Node(ustrip.(u"m", [0.0u"m", 1.0u"m", 0.0u"m"]), :fixed)
+            n5 = Node(ustrip.(u"m", [0.5u"m", 0.5u"m", 0.0u"m"]), :free)  # Interior node
             
             ssec = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 2400.0)
             
@@ -122,10 +122,10 @@ using LinearAlgebra
         
         @testset "modal_analysis with unified Model" begin
             # Mixed frame + shell model
-            n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-            n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-            n3 = Node([2.0u"m", 0.0u"m", 2.0u"m"], :free)
-            n4 = Node([0.0u"m", 0.0u"m", 2.0u"m"], :free)
+            n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+            n2 = Node(ustrip.(u"m", [2.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+            n3 = Node(ustrip.(u"m", [2.0u"m", 0.0u"m", 2.0u"m"]), :free)
+            n4 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 2.0u"m"]), :free)
             
             # Frame columns
             sec = Section(; A = 0.01, E = ustrip(u"Pa", 200u"GPa"), G = ustrip(u"Pa", 77u"GPa"), Iz = 1e-5, Iy = 1e-5, J = 1e-6, ρ = 7850)
@@ -149,8 +149,8 @@ using LinearAlgebra
     
     @testset "ModalResult accessors" begin
         # Create simple model
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :free)
         
         sec = Section(; A = 0.01, E = ustrip(u"Pa", 200u"GPa"), G = ustrip(u"Pa", 77u"GPa"), Iz = 1e-5, Iy = 1e-5, J = 1e-6, ρ = 7850)
         elem = Element(n1, n2, sec)

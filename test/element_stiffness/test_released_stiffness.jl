@@ -186,8 +186,8 @@ using LinearAlgebra
         E = 200e9u"Pa"; G = 77e9u"Pa"
         A = 0.01u"m^2"; Iz = 1e-4u"m^4"; Iy = 5e-5u"m^4"; J = 1e-5u"m^4"
         section = Section(; A = ustrip(u"m^2", A), E = ustrip(u"Pa", E), G = ustrip(u"Pa", G), Iz = ustrip(u"m^4", Iz), Iy = ustrip(u"m^4", Iy), J = ustrip(u"m^4", J), ρ = 7850.0)
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Node([3.5u"m", 0.0u"m", 0.0u"m"], :free)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Node(ustrip.(u"m", [3.5u"m", 0.0u"m", 0.0u"m"]), :free)
 
         for rel in (:fixedfixed, :fixedfree, :freefixed, :freefree, :joist)
             elem = Element(n1, n2, section; release = rel)
@@ -214,8 +214,8 @@ using LinearAlgebra
     @testset "one frame stiffness/rotation path" begin
         sec = Section(; A = 0.012, E = 200e9, G = 80e9, Iz = 8e-5, Iy = 3e-5, J = 2e-6, ρ = 7850.0,
                       Ay = 0.006, Az = 0.004)
-        n1 = Node([0.3u"m", -0.2u"m", 0.1u"m"], :free)
-        n2 = Node([2.1u"m", 1.4u"m", 3.0u"m"], :free)
+        n1 = Node(ustrip.(u"m", [0.3u"m", -0.2u"m", 0.1u"m"]), :free)
+        n2 = Node(ustrip.(u"m", [2.1u"m", 1.4u"m", 3.0u"m"]), :free)
         for rel in (:fixedfixed, :fixedfree, :freefixed, :freefree, :joist),
             ecc in (nothing, (0.0, 0.0, 0.2, -0.1))   # m (axial offsets are refused, C-9)
             el = Element(n1, n2, sec; release = rel, eccentricity = ecc)
@@ -237,8 +237,8 @@ using LinearAlgebra
         # near vertical on both sides of the band edge, and general (conventions §3.1, U-5).
         for (dx, dy, dz) in ((3e-7, 3.0, 0.0), (1.5e-5, 3.0, 0.0), (0.4, -2.5, 1.1),
                              (2e-7, 0.0, 3.0), (0.0, 3.1e-3, 3.0), (-2.0, 0.0, -0.5))
-            a = Node([1.0u"m", 0.0u"m", 2.0u"m"], :free)
-            b = Node([(1.0 + dx) * u"m", dy * u"m", (2.0 + dz) * u"m"], :free)
+            a = Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 2.0u"m"]), :free)
+            b = Node(ustrip.(u"m", [(1.0 + dx) * u"m", dy * u"m", (2.0 + dz) * u"m"]), :free)
             el = Element(a, b, sec); el.Ψ = 0.3
             Asap.lcs!(el, el.Ψ); Asap.R!(el)
             Λ = Asap._frame_Λ(el.LCS[1], el.Ψ)

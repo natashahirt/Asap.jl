@@ -41,7 +41,7 @@ const _CM_MEM = [1, 2, 7, 8, 13, 14]                # u, v of the three corners
 """A ShellTri3 on section `lam` whose element-frame coordinates are `ec` (3×2, m) as given:
 element axes = global X, Y, Z, and the section's axes the same (material_axis X)."""
 function _cm_elem(ec, lam)
-    nodes = ntuple(i -> Node([ec[i, 1] * u"m", ec[i, 2] * u"m", 0.0u"m"], :free), 3)
+    nodes = ntuple(i -> Node(ustrip.(u"m", [ec[i, 1] * u"m", ec[i, 2] * u"m", 0.0u"m"]), :free), 3)
     elem = ShellTri3(nodes, lam; material_axis = (1.0, 0.0, 0.0))
     elem.LCS .= [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
     elem.ecoords_e .= ec

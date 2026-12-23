@@ -76,7 +76,7 @@ function _aj_model(p)
     for i in 1:3, j in 1:3
         y = (i, j) == (3, 1) ? yc2 : ys[j]
         z = (i, j) == (2, 2) ? zc : 3.0
-        top[i, j] = Node([xs[i] * u"m", y * u"m", z * u"m"], :free)
+        top[i, j] = Node(ustrip.(u"m", [xs[i] * u"m", y * u"m", z * u"m"]), :free)
     end
     corners = [top[1, 1], top[3, 1], top[3, 3], top[1, 3]]
     base = [Node([c.position[1], ys[k in (1, 2) ? 1 : 3], 0.0], :fixed)
@@ -94,9 +94,9 @@ function _aj_model(p)
         push!(shells, ShellTri3((a, c, d), ShellSection(; t = t, E = Es, ν = 0.2, ρ = 0.0)))
     end
     loads = Asap.AbstractLoad[
-        NodeForce(top[2, 2], [0.0u"N", 0.0u"N", -2e4u"N"]),
-        NodeForce(top[3, 3], [5e3u"N", 2e3u"N", 0.0u"N"]),
-        NodeMoment(top[1, 3], [0.0u"N*m", 1e3u"N*m", 0.0u"N*m"]),
+        NodeForce(top[2, 2], ustrip.(u"N", [0.0u"N", 0.0u"N", -2e4u"N"])),
+        NodeForce(top[3, 3], ustrip.(u"N", [5e3u"N", 2e3u"N", 0.0u"N"])),
+        NodeMoment(top[1, 3], ustrip.(u"N*m", [0.0u"N*m", 1e3u"N*m", 0.0u"N*m"])),
     ]
     model = Model(vcat(vec(top), base), vcat(cols, beams), shells, loads)
     solve!(model)

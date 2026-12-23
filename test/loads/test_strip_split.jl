@@ -12,7 +12,7 @@ const _SS_SEC = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 5e-5, J
 """Nodes at the outline vertices (elevation `z`, m) and one beam per edge; beams in
 `flip` run from the edge's end to its start."""
 function _ss_cell(xy; z = 3.0, flip = Int[])
-    ns = [Node([x * u"m", y * u"m", z * u"m"], :free) for (x, y) in xy]
+    ns = [Node(ustrip.(u"m", [x * u"m", y * u"m", z * u"m"]), :free) for (x, y) in xy]
     m = length(xy)
     beams = [i in flip ? Element(ns[mod1(i + 1, m)], ns[i], _SS_SEC; id = Symbol(:e, i)) :
                          Element(ns[i], ns[mod1(i + 1, m)], _SS_SEC; id = Symbol(:e, i)) for i in 1:m]
@@ -140,12 +140,12 @@ const _SS_AXES = [(1.0, 0.0), (0.0, 1.0), (1.0, 0.6), (-0.3, 1.0)]
                          "beam :e2 (elementID 0) runs (6.0, 0.0) → (6.0, 8.0), which is not edge 1")
         moved = [(0.0, 0.0), (6.0, 0.0), (6.0, 8.0), (0.001, 8.0)]
         @test _ss_throws(ss(moved, beams, [(1.0, 0.0)], cont, p), "beam :e3")
-        short = [Element(beams[1].nodeStart, Node([3.0, 0.0, 3.0] .* u"m", :free), _SS_SEC; id = :half);
+        short = [Element(beams[1].nodeStart, Node(ustrip.(u"m", [3.0, 0.0, 3.0] .* u"m"), :free), _SS_SEC; id = :half);
                  beams[2:4]]
         @test _ss_throws(ss(rect, short, [(1.0, 0.0)], cont, p), "beam :half")
         # not horizontal
         tilted = copy(beams)
-        tilted[3] = Element(beams[3].nodeStart, Node([0.0, 8.0, 3.1] .* u"m", :free), _SS_SEC; id = :up)
+        tilted[3] = Element(beams[3].nodeStart, Node(ustrip.(u"m", [0.0, 8.0, 3.1] .* u"m"), :free), _SS_SEC; id = :up)
         @test _ss_throws(ss(rect, tilted, [(1.0, 0.0)], cont, p), "the cell is not horizontal: beam :up")
     end
 end

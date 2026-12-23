@@ -34,9 +34,9 @@ using LinearAlgebra
 
     @testset "Shell from corners" begin
         @testset "Default n=4" begin
-            n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-            n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-            n3 = Node([1.0u"m", 2.0u"m", 0.0u"m"], :fixed)
+            n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+            n2 = Node(ustrip.(u"m", [2.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+            n3 = Node(ustrip.(u"m", [1.0u"m", 2.0u"m", 0.0u"m"]), :fixed)
             
             sec = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
             shells = Shell((n1, n2, n3), sec; edge_support_type = :pinned)  # Default n=4
@@ -46,10 +46,10 @@ using LinearAlgebra
         end
         
         @testset "Quad (auto-triangulated)" begin
-            n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-            n2 = Node([4.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-            n3 = Node([4.0u"m", 3.0u"m", 0.0u"m"], :fixed)
-            n4 = Node([0.0u"m", 3.0u"m", 0.0u"m"], :fixed)
+            n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+            n2 = Node(ustrip.(u"m", [4.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+            n3 = Node(ustrip.(u"m", [4.0u"m", 3.0u"m", 0.0u"m"]), :fixed)
+            n4 = Node(ustrip.(u"m", [0.0u"m", 3.0u"m", 0.0u"m"]), :fixed)
             
             sec = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 2400)
             shells = Shell((n1, n2, n3, n4), sec; edge_support_type = :pinned)
@@ -59,19 +59,19 @@ using LinearAlgebra
         end
         
         @testset "Custom refinement" begin
-            n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-            n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-            n3 = Node([1.0u"m", 1.0u"m", 0.0u"m"], :fixed)
-            n4 = Node([0.0u"m", 1.0u"m", 0.0u"m"], :fixed)
+            n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+            n2 = Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+            n3 = Node(ustrip.(u"m", [1.0u"m", 1.0u"m", 0.0u"m"]), :fixed)
+            n4 = Node(ustrip.(u"m", [0.0u"m", 1.0u"m", 0.0u"m"]), :fixed)
             
             sec = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
             
             shells_coarse = Shell((n1, n2, n3, n4), 2, sec; edge_support_type = :pinned)
             
-            n1b = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-            n2b = Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-            n3b = Node([1.0u"m", 1.0u"m", 0.0u"m"], :fixed)
-            n4b = Node([0.0u"m", 1.0u"m", 0.0u"m"], :fixed)
+            n1b = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+            n2b = Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+            n3b = Node(ustrip.(u"m", [1.0u"m", 1.0u"m", 0.0u"m"]), :fixed)
+            n4b = Node(ustrip.(u"m", [0.0u"m", 1.0u"m", 0.0u"m"]), :fixed)
             
             shells_fine = Shell((n1b, n2b, n3b, n4b), 6, sec; edge_support_type = :pinned)
             
@@ -79,9 +79,9 @@ using LinearAlgebra
         end
         
         @testset "Custom element id" begin
-            n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-            n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-            n3 = Node([1.0u"m", 1.0u"m", 0.0u"m"], :fixed)
+            n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+            n2 = Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+            n3 = Node(ustrip.(u"m", [1.0u"m", 1.0u"m", 0.0u"m"]), :fixed)
             
             sec = ShellSection(; t = 0.1, E = 30e9, ν = 0.2, ρ = 0.0)
             shells = Shell((n1, n2, n3), sec; edge_support_type = :pinned, id=:floor_slab)
@@ -91,10 +91,10 @@ using LinearAlgebra
     end
     
     @testset "get_nodes" begin
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n3 = Node([2.0u"m", 2.0u"m", 0.0u"m"], :fixed)
-        n4 = Node([0.0u"m", 2.0u"m", 0.0u"m"], :fixed)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Node(ustrip.(u"m", [2.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n3 = Node(ustrip.(u"m", [2.0u"m", 2.0u"m", 0.0u"m"]), :fixed)
+        n4 = Node(ustrip.(u"m", [0.0u"m", 2.0u"m", 0.0u"m"]), :fixed)
         
         sec = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
         shells = Shell((n1, n2, n3, n4), 3, sec; edge_support_type = :pinned)
@@ -115,16 +115,16 @@ using LinearAlgebra
     end
     
     @testset "Integration with a shell-only Model" begin
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n3 = Node([2.0u"m", 2.0u"m", 0.0u"m"], :fixed)
-        n4 = Node([0.0u"m", 2.0u"m", 0.0u"m"], :free)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Node(ustrip.(u"m", [2.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n3 = Node(ustrip.(u"m", [2.0u"m", 2.0u"m", 0.0u"m"]), :fixed)
+        n4 = Node(ustrip.(u"m", [0.0u"m", 2.0u"m", 0.0u"m"]), :free)
         
         sec = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 2400)
         shells = Shell((n1, n2, n3, n4), sec; edge_support_type = :pinned)
         
         all_nodes = get_nodes(shells)
-        loads = [AreaLoad(shells, 5.0u"kPa")]
+        loads = [AreaLoad(shells, ustrip(u"Pa", 5.0u"kPa"))]
         
         model = Model(all_nodes, shells, loads)
         solve!(model)
@@ -135,10 +135,10 @@ using LinearAlgebra
     end
     
     @testset "A hole is left out of the mesh" begin
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n2 = Node([10.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n3 = Node([10.0u"m", 6.0u"m", 0.0u"m"], :free)
-        n4 = Node([0.0u"m", 6.0u"m", 0.0u"m"], :free)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n2 = Node(ustrip.(u"m", [10.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n3 = Node(ustrip.(u"m", [10.0u"m", 6.0u"m", 0.0u"m"]), :free)
+        n4 = Node(ustrip.(u"m", [0.0u"m", 6.0u"m", 0.0u"m"]), :free)
         sec = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)
         hole = [(4.0, 2.0), (6.0, 2.0), (6.0, 4.0), (4.0, 4.0)]
         shells = Shell((n1, n2, n3, n4), sec; target_edge_length = 1.0,
@@ -152,7 +152,7 @@ using LinearAlgebra
         end
 
         # A node already on the hole edge is the mesh node, not a second point.
-        edge = Node([5.0u"m", 2.0u"m", 0.0u"m"], :free)
+        edge = Node(ustrip.(u"m", [5.0u"m", 2.0u"m", 0.0u"m"]), :free)
         shared = Shell((n1, n2, n3, n4), sec; target_edge_length = 1.0,
                        holes = [hole], interior_nodes = [edge], edge_support_type = :free)
         @test any(s -> edge in s.nodes, shared)

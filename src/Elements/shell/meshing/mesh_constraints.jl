@@ -21,10 +21,9 @@ stiff = ShellSection(; t = 0.5, E = 200e9, ν = 0.3, ρ = 7850.0)
 patch = ShellPatch([(2.75, 2.75), (3.25, 2.75), (3.25, 3.25), (2.75, 3.25)], stiff)
 ```
 
-# From center + dimensions (rectangular shorthand, in m; Unitful lengths via AsapUnitfulExt)
+# From center + dimensions (rectangular shorthand, plain numbers in m)
 ```julia
 patch = ShellPatch(3.0, 3.0, 0.5, 0.5, stiff)             # meters
-patch = ShellPatch(3.0u"m", 3.0u"m", 0.5u"m", 0.5u"m", stiff)  # with Unitful loaded
 ```
 
 # Use with Shell()

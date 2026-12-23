@@ -52,21 +52,21 @@ const _PS_TRIB_DW = [0.2, -0.3, 0.4, 0.1]
 # Ixc, Ixb: the in-plane inertias (the frame is in xz; Ic, Ib go to Iy, out of plane).
 function _ps_portal(; Ic = 8e-5, Ib = 2e-4, Ixc = 3e-5, Ixb = 3e-5, Ac = 0.01, H = 4.0, W = 6.0, P = 8e5, Hx = 2e4,
                     w = -1e4, wc = nothing, rise = 0.0, trib = nothing, tol = _PS_TOL, solve = true)
-    n = [Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed), Node([0.0u"m", 0.0u"m", (H / 2)u"m"], :free),
-         Node([0.0u"m", 0.0u"m", H * u"m"], :free), Node([(W / 2)u"m", 0.0u"m", (H + rise) * u"m"], :free),
-         Node([W * u"m", 0.0u"m", H * u"m"], :free), Node([W * u"m", 0.0u"m", (H / 2)u"m"], :free),
-         Node([W * u"m", 0.0u"m", 0.0u"m"], :fixed)]
+    n = [Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed), Node(ustrip.(u"m", [0.0u"m", 0.0u"m", (H / 2)u"m"]), :free),
+         Node(ustrip.(u"m", [0.0u"m", 0.0u"m", H * u"m"]), :free), Node(ustrip.(u"m", [(W / 2)u"m", 0.0u"m", (H + rise) * u"m"]), :free),
+         Node(ustrip.(u"m", [W * u"m", 0.0u"m", H * u"m"]), :free), Node(ustrip.(u"m", [W * u"m", 0.0u"m", (H / 2)u"m"]), :free),
+         Node(ustrip.(u"m", [W * u"m", 0.0u"m", 0.0u"m"]), :fixed)]
     secc = Section(; A = Ac, E = 200e9, G = 80e9, Iz = Ixc, Iy = Ic, J = 1e-5, ρ = 7850.0)
     secb = Section(; A = 0.012, E = 200e9, G = 80e9, Iz = Ixb, Iy = Ib, J = 1e-5, ρ = 7850.0)
     els = [Element(n[1], n[2], secc), Element(n[2], n[3], secc), Element(n[3], n[4], secb),
            Element(n[4], n[5], secb), Element(n[6], n[5], secc), Element(n[7], n[6], secc)]
-    loads = Asap.AbstractLoad[NodeForce(n[3], [Hx * u"N", 0.0u"N", -P * u"N"]),
-                              NodeForce(n[5], [0.0u"N", 0.0u"N", -P * u"N"]),
-                              LineLoad(els[3], [0.0u"N/m", 0.0u"N/m", w * u"N/m"]),
-                              LineLoad(els[4], [0.0u"N/m", 0.0u"N/m", w * u"N/m"])]
+    loads = Asap.AbstractLoad[NodeForce(n[3], ustrip.(u"N", [Hx * u"N", 0.0u"N", -P * u"N"])),
+                              NodeForce(n[5], ustrip.(u"N", [0.0u"N", 0.0u"N", -P * u"N"])),
+                              LineLoad(els[3], ustrip.(u"N/m", [0.0u"N/m", 0.0u"N/m", w * u"N/m"])),
+                              LineLoad(els[4], ustrip.(u"N/m", [0.0u"N/m", 0.0u"N/m", w * u"N/m"]))]
     # Optional column LineLoad along the member axis (global z): its fixed-end forces
     # carry an axial part, so the seed reaches N through Q, not only through u.
-    wc === nothing || append!(loads, [LineLoad(els[k], [0.0u"N/m", 0.0u"N/m", wc * u"N/m"]) for k in (1, 2, 5, 6)])
+    wc === nothing || append!(loads, [LineLoad(els[k], ustrip.(u"N/m", [0.0u"N/m", 0.0u"N/m", wc * u"N/m"])) for k in (1, 2, 5, 6)])
     # Optional TributaryLoad on the first beam element, profile _PS_TRIB_* + (trib − 1)·d
     # (area F item 10: profile seeds; FD about trib = 1).
     trib === nothing || push!(loads, TributaryLoad(els[3], _PS_TRIB_POS .+ (trib - 1) .* _PS_TRIB_DPOS,
@@ -168,7 +168,7 @@ _ps_u(; kw...) = (m = _ps_portal(; kw...)[1]; m.u[m.freeDOFs])
 
     @testset "unsupported models" begin
         # Shell elements: no generic shell geometric stiffness.
-        grid = [Node([x * u"m", y * u"m", 0.0u"m"], x == 0 ? :fixed : :free) for x in 0.0:1.0:2.0, y in 0.0:1.0:1.0]
+        grid = [Node(ustrip.(u"m", [x * u"m", y * u"m", 0.0u"m"]), x == 0 ? :fixed : :free) for x in 0.0:1.0:2.0, y in 0.0:1.0:1.0]
         shells = ShellTri3[]
         for i in 1:2
             a, b, c, d = grid[i, 1], grid[i + 1, 1], grid[i + 1, 2], grid[i, 2]
@@ -177,7 +177,7 @@ _ps_u(; kw...) = (m = _ps_portal(; kw...)[1]; m.u[m.freeDOFs])
         end
         beam = Element(grid[1, 1], grid[3, 1], Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 3e-5, Iy = 8e-5, J = 1e-5, ρ = 7850.0))
         mixed = Model(collect(vec(grid)), [beam], shells,
-                      Asap.AbstractLoad[NodeForce(grid[3, 2], [-1e3u"N", 0.0u"N", -1e3u"N"])])
+                      Asap.AbstractLoad[NodeForce(grid[3, 2], ustrip.(u"N", [-1e3u"N", 0.0u"N", -1e3u"N"]))])
         solve_pdelta!(mixed; tol = 1e-12)
         @test_throws ArgumentError pdelta_tangent(mixed, mixed.u, [ParameterSeed(frames = [beam => (; Iy = 1.0)])])
     end

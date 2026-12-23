@@ -38,11 +38,11 @@ const _TG_P = 1000.0     # N
 const _TG_IX = 1e-5      # m⁴, governs this bending plane (checked against the closed form)
 
 function _tg_cantilever(L, E)
-    n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-    n2 = Node([L * u"m", 0.0u"m", 0.0u"m"], :free)
+    n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+    n2 = Node(ustrip.(u"m", [L * u"m", 0.0u"m", 0.0u"m"]), :free)
     sec = Section(; A = 0.01, E = E, G = 80e9, Iz = _TG_IX, Iy = 2e-5, J = 1e-5, ρ = 7850.0)
     el = Element(n1, n2, sec)
-    model = Model([n1, n2], [el], [NodeForce(n2, [0.0u"N", 0.0u"N", -_TG_P * u"N"])])
+    model = Model([n1, n2], [el], [NodeForce(n2, ustrip.(u"N", [0.0u"N", 0.0u"N", -_TG_P * u"N"]))])
     solve!(model)
     assert_equilibrium(model)
     return model, n2, el
@@ -53,7 +53,7 @@ _tg_tip_uz(L, E) = (m = _tg_cantilever(L, E); m[1].u[m[2].globalID[3]])
 # (case (b) of test_forwarddiff.jl). `Lx` stretches the strip; `y2` moves one interior
 # node (an irregular geometry change).
 function _tg_strip(; t = 0.2, E = 30e9, Lx = 3.0, y2 = 1.0)
-    grid = [Node([x * Lx / 3 * u"m", (x == 1.0 && y == 1.0 ? y2 : y) * u"m", 0.0u"m"], x == 0 ? :fixed : :free)
+    grid = [Node(ustrip.(u"m", [x * Lx / 3 * u"m", (x == 1.0 && y == 1.0 ? y2 : y) * u"m", 0.0u"m"]), x == 0 ? :fixed : :free)
             for x in 0.0:1.0:3.0, y in 0.0:1.0:1.0]
     shells = ShellTri3[]
     for i in 1:3
@@ -61,7 +61,7 @@ function _tg_strip(; t = 0.2, E = 30e9, Lx = 3.0, y2 = 1.0)
         push!(shells, ShellTri3((a, b, c), ShellSection(; t = t, E = E, ν = 0.2, ρ = 0.0)))
         push!(shells, ShellTri3((a, c, d), ShellSection(; t = t, E = E, ν = 0.2, ρ = 0.0)))
     end
-    loads = Asap.AbstractLoad[NodeForce(grid[4, j], [0.0u"N", 0.0u"N", -500.0u"N"]) for j in 1:2]
+    loads = Asap.AbstractLoad[NodeForce(grid[4, j], ustrip.(u"N", [0.0u"N", 0.0u"N", -500.0u"N"])) for j in 1:2]
     model = Model(vec(grid), shells, loads)
     solve!(model)
     assert_equilibrium(model)
@@ -115,7 +115,7 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         f = factor_stiffness(model)                    # the factor of the solved state
         s = [ParameterSeed(frames = [el => (; E = 1.0)])]
         # A node that is not in the model.
-        stray = Node([9.0u"m", 0.0u"m", 0.0u"m"], :free)
+        stray = Node(ustrip.(u"m", [9.0u"m", 0.0u"m", 0.0u"m"]), :free)
         @test_throws ArgumentError displacement_tangent(model, factor_stiffness(model), model.u, [ParameterSeed(nodes = [stray => (1.0, 0.0, 0.0)])])
         # Unknown seed key; infinite property (Bernoulli Ay) seeded.
         @test_throws ArgumentError ParameterSeed(frames = [el => (; Eb = 1.0)])
@@ -167,18 +167,18 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         @test displacement_tangent(ml, factor_stiffness(ml), ml.u, sl) isa Matrix{Float64}
         # A LineLoad does not depend on E, and with Bernoulli members under a load that
         # only bends and stretches them, u ∝ 1/E: du/dE = −u/E.
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed); n2 = Node([3.0u"m", 0.0u"m", 0.0u"m"], :free)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed); n2 = Node(ustrip.(u"m", [3.0u"m", 0.0u"m", 0.0u"m"]), :free)
         el3 = Element(n1, n2, Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-5, Iy = 2e-5, J = 1e-5, ρ = 7850.0))
-        m3 = Model([n1, n2], [el3], Asap.AbstractLoad[LineLoad(el3, [0.0u"N/m", 0.0u"N/m", -1e3u"N/m"])])
+        m3 = Model([n1, n2], [el3], Asap.AbstractLoad[LineLoad(el3, ustrip.(u"N/m", [0.0u"N/m", 0.0u"N/m", -1e3u"N/m"]))])
         solve!(m3)
         assert_equilibrium(m3)
         @test isapprox(displacement_tangent(m3, factor_stiffness(m3), m3.u, [ParameterSeed(frames = [el3 => (; E = 1.0)])])[:, 1],
                        -m3.u ./ 200e9; rtol = 1e-10)
         # A member along global Y moved transversely: accepted since the axis rule has no
         # Y branch (U-5); the finite-difference check is in test_geometry_demand_tangent.jl.
-        n4 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed); n5 = Node([0.0u"m", 3.0u"m", 0.0u"m"], :free)
+        n4 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed); n5 = Node(ustrip.(u"m", [0.0u"m", 3.0u"m", 0.0u"m"]), :free)
         el4 = Element(n4, n5, Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-5, Iy = 2e-5, J = 1e-5, ρ = 7850.0))
-        m4 = Model([n4, n5], [el4], [NodeForce(n5, [0.0u"N", 0.0u"N", -1e3u"N"])])
+        m4 = Model([n4, n5], [el4], [NodeForce(n5, ustrip.(u"N", [0.0u"N", 0.0u"N", -1e3u"N"]))])
         solve!(m4)
         assert_equilibrium(m4)
         @test displacement_tangent(m4, factor_stiffness(m4), m4.u, [ParameterSeed(nodes = [n5 => (1.0, 0.0, 0.0)])]) isa Matrix{Float64}

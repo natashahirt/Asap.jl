@@ -24,7 +24,7 @@ function frame_grid(nx, ny, nz; ρ = 7850.0u"kg/m^3", lateral = 1e3u"N", gravity
     nodes = Node[]
     grid = Array{Node, 3}(undef, nx + 1, ny + 1, nz + 1)
     for k in 0:nz, j in 0:ny, i in 0:nx
-        n = Node([4.0i * u"m", 5.0j * u"m", 3.5k * u"m"], k == 0 ? :fixed : :free)
+        n = Node(ustrip.(u"m", [4.0i * u"m", 5.0j * u"m", 3.5k * u"m"]), k == 0 ? :fixed : :free)
         push!(nodes, n); grid[i + 1, j + 1, k + 1] = n
     end
     els = Element[]
@@ -33,7 +33,7 @@ function frame_grid(nx, ny, nz; ρ = 7850.0u"kg/m^3", lateral = 1e3u"N", gravity
         i < nx && push!(els, Element(grid[i + 1, j + 1, k + 1], grid[i + 2, j + 1, k + 1], sec))
         j < ny && push!(els, Element(grid[i + 1, j + 1, k + 1], grid[i + 1, j + 2, k + 1], sec))
     end
-    loads = Asap.AbstractLoad[NodeForce(grid[i, j, k], [lateral, 0.0u"N", gravity])
+    loads = Asap.AbstractLoad[NodeForce(grid[i, j, k], ustrip.(u"N", [lateral, 0.0u"N", gravity]))
                               for i in 1:(nx + 1), j in 1:(ny + 1), k in 2:(nz + 1)]
     return Model(nodes, els, vec(loads))
 end
@@ -60,7 +60,7 @@ end
 """Membrane-only floor plate, 0.25 m mesh, 2n² triangles; retained nodes on a 5 × 5 grid.
 `floor_mesh(48)` has 4608 triangles and 25 retained nodes."""
 function floor_mesh(n)
-    grid = [Node([(i - 1) * 0.25u"m", (j - 1) * 0.25u"m", 0.0u"m"], :free) for i in 1:(n + 1), j in 1:(n + 1)]
+    grid = [Node(ustrip.(u"m", [(i - 1) * 0.25u"m", (j - 1) * 0.25u"m", 0.0u"m"]), :free) for i in 1:(n + 1), j in 1:(n + 1)]
     shells = ShellTri3[]
     for i in 1:n, j in 1:n
         a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
@@ -75,7 +75,7 @@ end
 """Plate (membrane + bending), two opposite edges fixed, line load across the middle.
 `shell_plate(60)` has 7200 triangles."""
 function shell_plate(n)
-    grid = [Node([(i - 1) * 0.25u"m", (j - 1) * 0.25u"m", 0.0u"m"], (i == 1 || i == n + 1) ? :fixed : :free)
+    grid = [Node(ustrip.(u"m", [(i - 1) * 0.25u"m", (j - 1) * 0.25u"m", 0.0u"m"]), (i == 1 || i == n + 1) ? :fixed : :free)
             for i in 1:(n + 1), j in 1:(n + 1)]
     shells = ShellTri3[]
     for i in 1:n, j in 1:n
@@ -83,7 +83,7 @@ function shell_plate(n)
         push!(shells, ShellTri3((a, b, c), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)))
         push!(shells, ShellTri3((a, c, d), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)))
     end
-    loads = Asap.AbstractLoad[NodeForce(grid[n ÷ 2, j], [0.0u"N", 0.0u"N", -1e3u"N"]) for j in 1:(n + 1)]
+    loads = Asap.AbstractLoad[NodeForce(grid[n ÷ 2, j], ustrip.(u"N", [0.0u"N", 0.0u"N", -1e3u"N"])) for j in 1:(n + 1)]
     return Model(vec(grid), shells, loads)
 end
 
@@ -92,10 +92,10 @@ function release_elements()
     sec = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 5e-5, J = 2e-5, ρ = 7850.0)
     out = Pair{Symbol, Element}[]
     for rel in (:fixedfixed, :fixedfree, :freefixed, :freefree, :joist)
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Node([3.0u"m", 4.0u"m", 2.0u"m"], :free)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Node(ustrip.(u"m", [3.0u"m", 4.0u"m", 2.0u"m"]), :free)
         el = Element(n1, n2, sec; release = rel)
-        m = Model([n1, n2], Element[el], Asap.AbstractLoad[NodeForce(n2, [1.0u"N", 0.0u"N", 0.0u"N"])])
+        m = Model([n1, n2], Element[el], Asap.AbstractLoad[NodeForce(n2, ustrip.(u"N", [1.0u"N", 0.0u"N", 0.0u"N"]))])
         process!(m)
         push!(out, rel => el)
     end
@@ -202,7 +202,7 @@ let
     # ---- strip_split, one axis (A-47 3b-1): a 6 × 8 m bay and a concave 10-gon ------
     bsec = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 5e-5, J = 2e-5, ρ = 7850.0)
     function cell(xy)
-        ns = [Node([x * u"m", y * u"m", 3.0u"m"], :free) for (x, y) in xy]
+        ns = [Node(ustrip.(u"m", [x * u"m", y * u"m", 3.0u"m"]), :free) for (x, y) in xy]
         return [Element(ns[i], ns[mod1(i + 1, length(ns))], bsec) for i in eachindex(ns)]
     end
     SUITE["tributary"] = BenchmarkGroup()
@@ -235,7 +235,7 @@ let
     # two ways as the engine does, perimeter edges :discontinuous, the rest :continuous;
     # and its geometry tangent for a seed that stretches the floor along x ---------------
     let nb = 20
-        gn = [Node([4.0i * u"m", 5.0j * u"m", 3.0u"m"], :free) for i in 0:nb, j in 0:nb]
+        gn = [Node(ustrip.(u"m", [4.0i * u"m", 5.0j * u"m", 3.0u"m"]), :free) for i in 0:nb, j in 0:nb]
         hb = [Element(gn[i, j], gn[i + 1, j], bsec) for i in 1:nb, j in 1:(nb + 1)]
         vb = [Element(gn[i, j], gn[i, j + 1], bsec) for i in 1:(nb + 1), j in 1:nb]
         xy(n) = (n.position[1], n.position[2])

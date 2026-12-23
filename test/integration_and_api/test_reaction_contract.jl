@@ -3,14 +3,14 @@ using Test
 using Unitful
 
 function _restrained_frame_model(model_type)
-    n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-    n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
+    n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+    n2 = Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :free)
     section = Section(;
         A = 0.01, E = ustrip(u"Pa", 200.0u"GPa"), G = ustrip(u"Pa", 80.0u"GPa"),
         Iz = 1.0e-4, Iy = 1.0e-4, J = 1.0e-5, ρ = 7850.0,
     )
     element = Element(n1, n2, section)
-    load = NodeForce(n1, [10.0u"N", -20.0u"N", 30.0u"N"])
+    load = NodeForce(n1, ustrip.(u"N", [10.0u"N", -20.0u"N", 30.0u"N"]))
     return model_type([n1, n2], [element], [load]), n1
 end
 

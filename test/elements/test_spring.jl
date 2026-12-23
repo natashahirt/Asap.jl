@@ -15,7 +15,7 @@ using LinearAlgebra
     
     @testset "Spring Constructors" begin
         # Create a test node
-        n = Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
+        n = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
         
         # Single scalar stiffness (applies to all translational DOFs)
         s1 = Spring(n; kx = 1000.0, ky = 1000.0, kz = 1000.0)
@@ -49,7 +49,7 @@ using LinearAlgebra
     end
     
     @testset "Spring Accessors" begin
-        n = Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
+        n = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
         s = Spring(n; kx = 100.0, ky = 200.0, kz = 300.0, krx = 10.0, kry = 20.0, krz = 30.0)
         
         @test collect(spring_stiffness(s)) ≈ [100.0, 200.0, 300.0, 10.0, 20.0, 30.0]
@@ -58,8 +58,8 @@ using LinearAlgebra
     end
 
     @testset "Adding a spring invalidates the cached factorization" begin
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :xfree)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :xfree)
         section = Section(;
             A = 1.0e-2, E = ustrip(u"Pa", 100.0u"GPa"), G = ustrip(u"Pa", 40.0u"GPa"),
             Iz = 1.0e-4, Iy = 1.0e-4, J = 1.0e-5, ρ = 7850.0,
@@ -67,7 +67,7 @@ using LinearAlgebra
         model = Model(
             [n1, n2],
             [Element(n1, n2, section)],
-            [NodeForce(n2, [1000.0u"N", 0.0u"N", 0.0u"N"])],
+            [NodeForce(n2, ustrip.(u"N", [1000.0u"N", 0.0u"N", 0.0u"N"]))],
         )
 
         solve!(model)
@@ -229,8 +229,8 @@ using LinearAlgebra
         δ_analytical = P_N / k_total
         
         # Create Asap model
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Node([L, 0.0u"m", 0.0u"m"], :free)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Node(ustrip.(u"m", [L, 0.0u"m", 0.0u"m"]), :free)
         
         # Section: A doesn't matter for bending, use dummy values
         A = 100.0u"cm^2"
@@ -241,7 +241,7 @@ using LinearAlgebra
         elem = Element(n1, n2, sec)
         elem.Ψ = 0.0  # Planar
         
-        load = NodeForce(n2, [0.0u"N", -P, 0.0u"N"])
+        load = NodeForce(n2, ustrip.(u"N", [0.0u"N", -P, 0.0u"N"]))
         
         model = Model([n1, n2], [elem], [load])
         planarize_xy!(model)
@@ -286,8 +286,8 @@ using LinearAlgebra
         k_spring = k_spring_val * u"N/m"
         
         # Create model
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Node([L, 0.0u"m", 0.0u"m"], :free)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Node(ustrip.(u"m", [L, 0.0u"m", 0.0u"m"]), :free)
         
         A = 100.0u"cm^2"
         G = 4.0u"GPa"
@@ -297,7 +297,7 @@ using LinearAlgebra
         elem = Element(n1, n2, sec)
         elem.Ψ = 0.0
         
-        load = NodeForce(n2, [0.0u"N", -P, 0.0u"N"])
+        load = NodeForce(n2, ustrip.(u"N", [0.0u"N", -P, 0.0u"N"]))
         
         # Without spring
         model_no_spring = Model([n1, n2], [elem], [load])
@@ -307,11 +307,11 @@ using LinearAlgebra
         δ_no_spring = abs(n2.displacement[2])
         
         # With spring - reset displacements and create new model
-        n1_ws = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2_ws = Node([L, 0.0u"m", 0.0u"m"], :free)
+        n1_ws = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2_ws = Node(ustrip.(u"m", [L, 0.0u"m", 0.0u"m"]), :free)
         elem_ws = Element(n1_ws, n2_ws, sec)
         elem_ws.Ψ = 0.0
-        load_ws = NodeForce(n2_ws, [0.0u"N", -P, 0.0u"N"])
+        load_ws = NodeForce(n2_ws, ustrip.(u"N", [0.0u"N", -P, 0.0u"N"]))
         
         model_with_spring = Model([n1_ws, n2_ws], [elem_ws], [load_ws])
         planarize_xy!(model_with_spring)
@@ -364,8 +364,8 @@ using LinearAlgebra
         δ_expected = P_N / k_total
         
         # Create model
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Node([L, 0.0u"m", 0.0u"m"], :free)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Node(ustrip.(u"m", [L, 0.0u"m", 0.0u"m"]), :free)
         
         A = 100.0u"cm^2"
         G = 80.0u"GPa"
@@ -375,7 +375,7 @@ using LinearAlgebra
         elem = Element(n1, n2, sec)
         elem.Ψ = 0.0
         
-        load = NodeForce(n2, [0.0u"N", -P, 0.0u"N"])
+        load = NodeForce(n2, ustrip.(u"N", [0.0u"N", -P, 0.0u"N"]))
         
         model = Model([n1, n2], [elem], [load])
         planarize_xy!(model)
@@ -395,7 +395,7 @@ using LinearAlgebra
     end
     
     @testset "Unit Conversion" begin
-        n = Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
+        n = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
         
         # Test various unit inputs
         s1 = Spring(n; kx = ustrip(u"N/m", 1.0u"kN/m"), ky = ustrip(u"N/m", 1.0u"kN/m"), kz = ustrip(u"N/m", 1.0u"kN/m"))
@@ -434,8 +434,8 @@ using LinearAlgebra
         θ_analytical = M_Nm / k_total_rot
         
         # Create model
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Node([L, 0.0u"m", 0.0u"m"], :free)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Node(ustrip.(u"m", [L, 0.0u"m", 0.0u"m"]), :free)
         
         A = 100.0u"cm^2"
         G = 80.0u"GPa"
@@ -446,7 +446,7 @@ using LinearAlgebra
         elem.Ψ = 0.0
         
         # Apply moment about Z axis
-        load = NodeMoment(n2, [0.0u"N*m", 0.0u"N*m", M])
+        load = NodeMoment(n2, ustrip.(u"N*m", [0.0u"N*m", 0.0u"N*m", M]))
         
         model = Model([n1, n2], [elem], [load])
         planarize_xy!(model)
@@ -472,16 +472,16 @@ using LinearAlgebra
     # Two-element frame along x with springs at the middle and far nodes.
     # Nodes and springs are new on each call, so two calls share nothing.
     function stored_spring_frame(; with = (:mid, :tip))
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n3 = Node([4.0u"m", 0.0u"m", 0.0u"m"], :free)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Node(ustrip.(u"m", [2.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n3 = Node(ustrip.(u"m", [4.0u"m", 0.0u"m", 0.0u"m"]), :free)
         section = Section(;
             A = 1.0e-2, E = ustrip(u"Pa", 100.0u"GPa"), G = ustrip(u"Pa", 40.0u"GPa"),
             Iz = 1.0e-4, Iy = 1.0e-4, J = 1.0e-5, ρ = 7850.0,
         )
         e1 = Element(n1, n2, section)
         e2 = Element(n2, n3, section)
-        load = NodeForce(n3, [0.0u"N", 0.0u"N", -1000.0u"N"])
+        load = NodeForce(n3, ustrip.(u"N", [0.0u"N", 0.0u"N", -1000.0u"N"]))
         model = Model([n1, n2, n3], [e1, e2], [load])
         process!(model)
         springs = (
@@ -566,15 +566,15 @@ using LinearAlgebra
             #   E = 100 GPa: 3 * 100e9 * 1e-4 / 2^3 = 3.75e6 N/m
             #   E = 200 GPa: 7.5e6 N/m
             #   w = F / (3EI/L^3 + kz)
-            n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-            n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)
+            n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+            n2 = Node(ustrip.(u"m", [2.0u"m", 0.0u"m", 0.0u"m"]), :free)
             section = Section(;
                 A = 1.0e-2, E = ustrip(u"Pa", 100.0u"GPa"), G = ustrip(u"Pa", 40.0u"GPa"),
                 Iz = 1.0e-4, Iy = 1.0e-4, J = 1.0e-5, ρ = 7850.0,
             )
             element = Element(n1, n2, section)
             model = Model([n1, n2], [element],
-                      [NodeForce(n2, [0.0u"N", 0.0u"N", -1000.0u"N"])])
+                      [NodeForce(n2, ustrip.(u"N", [0.0u"N", 0.0u"N", -1000.0u"N"]))])
             process!(model)
             spring = Spring(n2; kz = 1.0e6)
             add_springs!(model, spring)
@@ -610,14 +610,14 @@ using LinearAlgebra
         add_springs!(f.model, [extra, f.springs.tip])
         @test ids(f.model) == [1, 2]
         # Springs added before process! are numbered too.
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Node(ustrip.(u"m", [2.0u"m", 0.0u"m", 0.0u"m"]), :free)
         section = Section(;
             A = 1.0e-2, E = ustrip(u"Pa", 100.0u"GPa"), G = ustrip(u"Pa", 40.0u"GPa"),
             Iz = 1.0e-4, Iy = 1.0e-4, J = 1.0e-5, ρ = 7850.0,
         )
         model = Model([n1, n2], [Element(n1, n2, section)],
-                  [NodeForce(n2, [0.0u"N", 0.0u"N", -1000.0u"N"])])
+                  [NodeForce(n2, ustrip.(u"N", [0.0u"N", 0.0u"N", -1000.0u"N"]))])
         add_springs!(model, Spring(n2; kz = 1.0e6))
         add_springs!(model, Spring(n2; ky = 1.0e6))
         @test ids(model) == [1, 2]

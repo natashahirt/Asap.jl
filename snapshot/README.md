@@ -430,7 +430,8 @@ Top-level keys (array counts in the table below and in `snapshot.jl`'s output).
 Quantities are used only where a constructor builds the model; query and meshing
 arguments that already take plain numbers get plain SI numbers (`increment`,
 `target_edge_length`, `refinement_*`). Constructors the snapshot calls
-with Unitful quantities, i.e. the methods `AsapUnitfulExt` must provide:
+with Unitful quantities (converted at the call site with a named unit since 0067 D17,
+which deleted `AsapUnitfulExt`):
 
 - `Node` (m, ft);
 - `Section` (keywords A, E, G, Iz, Iy, J, ρ, `Ay`, `Az` in SI since B6, 17 Dec 2026,

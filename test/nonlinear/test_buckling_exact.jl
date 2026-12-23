@@ -394,7 +394,7 @@ end
         # the solver's fixed-pattern assembly.
         nx, nz, w, h = 2, 3, 2.0, 3.0
         node(i, k) = nodes[k * (nx + 1) + i + 1]
-        nodes = [Node([i * w / nx, 0.0, k * h / nz] .* u"m", k == 0 ? :fixed : :free) for k in 0:nz for i in 0:nx]
+        nodes = [Node(ustrip.(u"m", [i * w / nx, 0.0, k * h / nz] .* u"m"), k == 0 ? :fixed : :free) for k in 0:nz for i in 0:nx]
         csec = Section(; A = 4e-3, E = 200e9, G = 80e9, Iz = 6e-6, Iy = 3e-6, J = 1e-6, ρ = 0.0)
         frames = Element[]
         for k in 0:nz-1, i in (0, nx)
@@ -406,7 +406,7 @@ end
             push!(shells, ShellTri3((a, b, c), ShellSection(; t = 0.012, E = 30e9, ν = 0.2, ρ = 0.0)))
             push!(shells, ShellTri3((a, c, d), ShellSection(; t = 0.012, E = 30e9, ν = 0.2, ρ = 0.0)))
         end
-        loads = AbstractLoad[NodeForce(node(i, nz), [0.0, 0.0, -1e4] .* u"N") for i in 0:nx]
+        loads = AbstractLoad[NodeForce(node(i, nz), ustrip.(u"N", [0.0, 0.0, -1e4] .* u"N")) for i in 0:nx]
         m = Model(nodes, frames, shells, loads)
         r = solve_buckling!(m; n = 3)
         fr = m.freeDOFs

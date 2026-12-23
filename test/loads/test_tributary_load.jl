@@ -4,8 +4,8 @@ using Unitful
 
 @testset "TributaryLoad" begin
     # Create a simple fixed-fixed beam (10m span)
-    n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-    n2 = Node([10.0u"m", 0.0u"m", 0.0u"m"], :fixed)
+    n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+    n2 = Node(ustrip.(u"m", [10.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
     nodes = [n1, n2]
 
     E = 200e9u"Pa"
@@ -25,7 +25,7 @@ using Unitful
     pressure = 1000.0u"Pa"
     direction = (0.0, 0.0, -1.0)
 
-    trib_load = TributaryLoad(e, positions, widths, pressure, direction)
+    trib_load = TributaryLoad(e, positions, ustrip.(u"m", widths), ustrip(u"Pa", pressure), direction)
     
     @test trib_load.positions == [0.0, 1.0]
     @test trib_load.widths == [1.0, 1.0]
@@ -54,14 +54,14 @@ using Unitful
     positions_tri = [0.0, 1.0]
     widths_tri = [0.0u"m", 2.0u"m"]  # 0 to 2m width
     
-    trib_tri = TributaryLoad(e, positions_tri, widths_tri, pressure, direction)
+    trib_tri = TributaryLoad(e, positions_tri, ustrip.(u"m", widths_tri), ustrip(u"Pa", pressure), direction)
     @test intensities(trib_tri) ≈ [0.0, 2000.0]
     
     # Test 3: Piecewise load with multiple segments
     positions_pw = [0.0, 0.25, 0.75, 1.0]
     widths_pw = [1.0u"m", 2.0u"m", 2.0u"m", 1.0u"m"]  # trapezoid-ish shape
     
-    trib_pw = TributaryLoad(e, positions_pw, widths_pw, pressure, direction)
+    trib_pw = TributaryLoad(e, positions_pw, ustrip.(u"m", widths_pw), ustrip(u"Pa", pressure), direction)
     @test length(trib_pw.positions) == 4
     @test intensities(trib_pw) ≈ [1000.0, 2000.0, 2000.0, 1000.0]
     
@@ -81,8 +81,8 @@ using Unitful
     println("\n--- Trapezoidal Slab Load Test (vs reference calculator) ---")
     
     # Fresh nodes and element for clean test
-    n1_trap = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-    n2_trap = Node([10.0u"m", 0.0u"m", 0.0u"m"], :fixed)
+    n1_trap = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+    n2_trap = Node(ustrip.(u"m", [10.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
     e_trap = Element(n1_trap, n2_trap, sec)
     
     # Trapezoidal load: 0 → 30 kN/m over [0, 0.2], constant 30 kN/m over [0.2, 0.6], 
@@ -92,7 +92,7 @@ using Unitful
     widths_trap = [0.0u"m", 1.0u"m", 1.0u"m", 0.0u"m"]
     pressure_trap = 30000.0u"Pa"  # 30 kPa
     
-    trib_trap = TributaryLoad(e_trap, positions_trap, widths_trap, pressure_trap, direction)
+    trib_trap = TributaryLoad(e_trap, positions_trap, ustrip.(u"m", widths_trap), ustrip(u"Pa", pressure_trap), direction)
     
     # Verify intensities: [0, 30000, 30000, 0] N/m = [0, 30, 30, 0] kN/m
     @test intensities(trib_trap) ≈ [0.0, 30000.0, 30000.0, 0.0]

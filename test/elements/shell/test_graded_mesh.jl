@@ -60,10 +60,10 @@ end
     sec = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
     
     @testset "Uniform structured mesh" begin
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n2 = Node([6.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n3 = Node([6.0u"m", 4.0u"m", 0.0u"m"], :pinned)
-        n4 = Node([0.0u"m", 4.0u"m", 0.0u"m"], :pinned)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n2 = Node(ustrip.(u"m", [6.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n3 = Node(ustrip.(u"m", [6.0u"m", 4.0u"m", 0.0u"m"]), :pinned)
+        n4 = Node(ustrip.(u"m", [0.0u"m", 4.0u"m", 0.0u"m"]), :pinned)
         
         shells = Shell((n1, n2, n3, n4), sec; edge_support_type = :pinned, target_edge_length=1.0)
         @test length(shells) > 0
@@ -78,17 +78,17 @@ end
     end
     
     @testset "Structured finer" begin
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n2 = Node([4.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n3 = Node([4.0u"m", 4.0u"m", 0.0u"m"], :pinned)
-        n4 = Node([0.0u"m", 4.0u"m", 0.0u"m"], :pinned)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n2 = Node(ustrip.(u"m", [4.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n3 = Node(ustrip.(u"m", [4.0u"m", 4.0u"m", 0.0u"m"]), :pinned)
+        n4 = Node(ustrip.(u"m", [0.0u"m", 4.0u"m", 0.0u"m"]), :pinned)
         
         shells_coarse = Shell((n1, n2, n3, n4), sec; edge_support_type = :pinned, target_edge_length=2.0)
         
-        n1b = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n2b = Node([4.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n3b = Node([4.0u"m", 4.0u"m", 0.0u"m"], :pinned)
-        n4b = Node([0.0u"m", 4.0u"m", 0.0u"m"], :pinned)
+        n1b = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n2b = Node(ustrip.(u"m", [4.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n3b = Node(ustrip.(u"m", [4.0u"m", 4.0u"m", 0.0u"m"]), :pinned)
+        n4b = Node(ustrip.(u"m", [0.0u"m", 4.0u"m", 0.0u"m"]), :pinned)
         
         shells_fine = Shell((n1b, n2b, n3b, n4b), sec; edge_support_type = :pinned, target_edge_length=0.5)
         
@@ -96,10 +96,10 @@ end
     end
     
     @testset "Non-rectangular falls back to Delaunay" begin
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n2 = Node([4.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n3 = Node([3.0u"m", 3.0u"m", 0.0u"m"], :pinned)
-        n4 = Node([1.0u"m", 4.0u"m", 0.0u"m"], :pinned)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n2 = Node(ustrip.(u"m", [4.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n3 = Node(ustrip.(u"m", [3.0u"m", 3.0u"m", 0.0u"m"]), :pinned)
+        n4 = Node(ustrip.(u"m", [1.0u"m", 4.0u"m", 0.0u"m"]), :pinned)
         
         shells = Shell((n1, n2, n3, n4), sec; edge_support_type = :pinned, target_edge_length=0.5)
         @test length(shells) > 0
@@ -113,11 +113,11 @@ end
     sec = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
     
     @testset "Rectangular + interior column" begin
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n2 = Node([6.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n3 = Node([6.0u"m", 6.0u"m", 0.0u"m"], :pinned)
-        n4 = Node([0.0u"m", 6.0u"m", 0.0u"m"], :pinned)
-        col = Node([3.0u"m", 3.0u"m", 0.0u"m"], :pinned)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n2 = Node(ustrip.(u"m", [6.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n3 = Node(ustrip.(u"m", [6.0u"m", 6.0u"m", 0.0u"m"]), :pinned)
+        n4 = Node(ustrip.(u"m", [0.0u"m", 6.0u"m", 0.0u"m"]), :pinned)
+        col = Node(ustrip.(u"m", [3.0u"m", 3.0u"m", 0.0u"m"]), :pinned)
         
         shells = Shell((n1, n2, n3, n4), sec;
             target_edge_length = 1.0,
@@ -132,12 +132,12 @@ end
     end
     
     @testset "Explicit refinement_targets" begin
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n2 = Node([6.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n3 = Node([6.0u"m", 6.0u"m", 0.0u"m"], :pinned)
-        n4 = Node([0.0u"m", 6.0u"m", 0.0u"m"], :pinned)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n2 = Node(ustrip.(u"m", [6.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n3 = Node(ustrip.(u"m", [6.0u"m", 6.0u"m", 0.0u"m"]), :pinned)
+        n4 = Node(ustrip.(u"m", [0.0u"m", 6.0u"m", 0.0u"m"]), :pinned)
         
-        target_pt = Node([2.0u"m", 2.0u"m", 0.0u"m"], :free)
+        target_pt = Node(ustrip.(u"m", [2.0u"m", 2.0u"m", 0.0u"m"]), :free)
         
         shells = Shell((n1, n2, n3, n4), sec; edge_support_type = :pinned,
             target_edge_length = 1.0,
@@ -148,22 +148,22 @@ end
     end
     
     @testset "Delaunay + refinement rings" begin
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n2 = Node([6.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n3 = Node([4.0u"m", 5.0u"m", 0.0u"m"], :pinned)
-        n4 = Node([1.0u"m", 5.0u"m", 0.0u"m"], :pinned)
-        col = Node([3.0u"m", 2.5u"m", 0.0u"m"], :pinned)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n2 = Node(ustrip.(u"m", [6.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n3 = Node(ustrip.(u"m", [4.0u"m", 5.0u"m", 0.0u"m"]), :pinned)
+        n4 = Node(ustrip.(u"m", [1.0u"m", 5.0u"m", 0.0u"m"]), :pinned)
+        col = Node(ustrip.(u"m", [3.0u"m", 2.5u"m", 0.0u"m"]), :pinned)
         
         shells_base = Shell((n1, n2, n3, n4), sec; target_edge_length=1.0,
             interior_nodes=[col], edge_support_type=:free)
         shells_refined = Shell(
-            (Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned),
-             Node([6.0u"m", 0.0u"m", 0.0u"m"], :pinned),
-             Node([4.0u"m", 5.0u"m", 0.0u"m"], :pinned),
-             Node([1.0u"m", 5.0u"m", 0.0u"m"], :pinned)),
+            (Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :pinned),
+             Node(ustrip.(u"m", [6.0u"m", 0.0u"m", 0.0u"m"]), :pinned),
+             Node(ustrip.(u"m", [4.0u"m", 5.0u"m", 0.0u"m"]), :pinned),
+             Node(ustrip.(u"m", [1.0u"m", 5.0u"m", 0.0u"m"]), :pinned)),
             sec;
             target_edge_length = 1.0,
-            interior_nodes = [Node([3.0u"m", 2.5u"m", 0.0u"m"], :pinned)],
+            interior_nodes = [Node(ustrip.(u"m", [3.0u"m", 2.5u"m", 0.0u"m"]), :pinned)],
             refinement_edge_length = 0.2,
             edge_support_type = :free
         )
@@ -176,10 +176,10 @@ end
     sec = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
     
     @testset "Supports are not targets; refinement with no target throws" begin
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n2 = Node([6.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n3 = Node([6.0u"m", 6.0u"m", 0.0u"m"], :pinned)
-        n4 = Node([0.0u"m", 6.0u"m", 0.0u"m"], :pinned)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n2 = Node(ustrip.(u"m", [6.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n3 = Node(ustrip.(u"m", [6.0u"m", 6.0u"m", 0.0u"m"]), :pinned)
+        n4 = Node(ustrip.(u"m", [0.0u"m", 6.0u"m", 0.0u"m"]), :pinned)
         
         # :auto takes interior nodes and patch centroids only (supports are not
         # targets, as the docstring says; this testset was named "Pinned corners
@@ -201,11 +201,11 @@ end
     end
     
     @testset "Free edges — no corner refinement" begin
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n2 = Node([6.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n3 = Node([6.0u"m", 6.0u"m", 0.0u"m"], :free)
-        n4 = Node([0.0u"m", 6.0u"m", 0.0u"m"], :free)
-        col = Node([3.0u"m", 3.0u"m", 0.0u"m"], :pinned)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n2 = Node(ustrip.(u"m", [6.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n3 = Node(ustrip.(u"m", [6.0u"m", 6.0u"m", 0.0u"m"]), :free)
+        n4 = Node(ustrip.(u"m", [0.0u"m", 6.0u"m", 0.0u"m"]), :free)
+        col = Node(ustrip.(u"m", [3.0u"m", 3.0u"m", 0.0u"m"]), :pinned)
         
         # Free edges + interior column → only refine around column
         shells = Shell((n1, n2, n3, n4), sec;
@@ -223,16 +223,16 @@ end
     sec = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
 
     @testset "Refinement near a column adds elements" begin
-        corners() = (Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned),
-                     Node([6.0u"m", 0.0u"m", 0.0u"m"], :pinned),
-                     Node([6.0u"m", 6.0u"m", 0.0u"m"], :pinned),
-                     Node([0.0u"m", 6.0u"m", 0.0u"m"], :pinned))
-        col1 = Node([3.0u"m", 3.0u"m", 0.0u"m"], :pinned)
+        corners() = (Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :pinned),
+                     Node(ustrip.(u"m", [6.0u"m", 0.0u"m", 0.0u"m"]), :pinned),
+                     Node(ustrip.(u"m", [6.0u"m", 6.0u"m", 0.0u"m"]), :pinned),
+                     Node(ustrip.(u"m", [0.0u"m", 6.0u"m", 0.0u"m"]), :pinned))
+        col1 = Node(ustrip.(u"m", [3.0u"m", 3.0u"m", 0.0u"m"]), :pinned)
         shells_no_ref = Shell(corners(), sec;
             target_edge_length = 0.5,
             interior_nodes = [col1],
             edge_support_type = :pinned)
-        col2 = Node([3.0u"m", 3.0u"m", 0.0u"m"], :pinned)
+        col2 = Node(ustrip.(u"m", [3.0u"m", 3.0u"m", 0.0u"m"]), :pinned)
         shells_ref = Shell(corners(), sec;
             target_edge_length = 0.5,
             interior_nodes = [col2],
@@ -254,14 +254,14 @@ end
         cx, cy = 7.0, 7.0
         corner_xs = cx .+ scale .* cos.(angles)
         corner_ys = cy .+ scale .* sin.(angles)
-        corners = tuple([Node([corner_xs[i]*u"m", corner_ys[i]*u"m", 0.0u"m"], :pinned)
+        corners = tuple([Node(ustrip.(u"m", [corner_xs[i]*u"m", corner_ys[i]*u"m", 0.0u"m"]), :pinned)
                          for i in 1:n_corners]...)
         # Random convex combinations of the corners are interior points.
         n_cols = rand(rng, 2:5)
         col_nodes = Node[]
         for _ in 1:n_cols
             w = rand(rng, n_corners); w ./= sum(w)
-            push!(col_nodes, Node([sum(w .* corner_xs)*u"m", sum(w .* corner_ys)*u"m", 0.0u"m"], :pinned))
+            push!(col_nodes, Node(ustrip.(u"m", [sum(w .* corner_xs)*u"m", sum(w .* corner_ys)*u"m", 0.0u"m"]), :pinned))
         end
         shells = Shell(corners, sec;
             target_edge_length = 1.0,

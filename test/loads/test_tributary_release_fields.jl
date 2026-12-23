@@ -41,23 +41,23 @@ _tr_rel_err(a, b) = maximum(abs.(a .- b)) / max(maximum(abs.(b)), 1e-9)
             z1 = where === :sloped ? 2.0 : (where === :columns ? 3.0 : 0.0)
             z0 = where === :columns ? 3.0 : 0.0
             fix = where === :fixed_supports ? :fixed : :free
-            n1 = Node([0.0u"m", 0.0u"m", z0 * u"m"], fix)
-            n2 = Node([_TR_L * u"m", 0.0u"m", z1 * u"m"], fix)
+            n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", z0 * u"m"]), fix)
+            n2 = Node(ustrip.(u"m", [_TR_L * u"m", 0.0u"m", z1 * u"m"]), fix)
             nodes = [n1, n2]
             els = Asap.FrameElement[]
             el = _tr_el(n1, n2, rel)
             push!(els, el)
             if where !== :fixed_supports
-                g1 = Node([0.0u"m", 0.0u"m", (z0 - 3.0) * u"m"], :fixed)
-                g2 = Node([_TR_L * u"m", 0.0u"m", (z1 - 3.0) * u"m"], :fixed)
+                g1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", (z0 - 3.0) * u"m"]), :fixed)
+                g2 = Node(ustrip.(u"m", [_TR_L * u"m", 0.0u"m", (z1 - 3.0) * u"m"]), :fixed)
                 append!(nodes, [g1, g2])
                 append!(els, [Element(g1, n1, _TR_COL), Element(g2, n2, _TR_COL)])
             end
             Lel = el.length
             # The same total load per unit element length in both models.
             ld = kind === :line ?
-                LineLoad(el, [0.0u"N/m", 0.0u"N/m", -_TR_W * u"N/m"]) :
-                TributaryLoad(el, [0.0, 1.0], [1.0u"m", 1.0u"m"], _TR_W * u"Pa", (0.0, 0.0, -1.0))
+                LineLoad(el, ustrip.(u"N/m", [0.0u"N/m", 0.0u"N/m", -_TR_W * u"N/m"])) :
+                TributaryLoad(el, [0.0, 1.0], ustrip.(u"m", [1.0u"m", 1.0u"m"]), ustrip(u"Pa", _TR_W * u"Pa"), (0.0, 0.0, -1.0))
             m = Model(nodes, els, [ld])
             solve!(m)
             assert_equilibrium(m)
@@ -76,10 +76,10 @@ _tr_rel_err(a, b) = maximum(abs.(a .- b)) / max(maximum(abs.(b)), 1e-9)
     @testset "varying load on fixed supports ($rel, $shape)" for rel in _TR_RELEASES,
             (shape, c0, c1) in (("triangle", 0.0, 1.0), ("trapezoid", 0.5, 1.5))
         L = _TR_L
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Node([L * u"m", 0.0u"m", 0.0u"m"], :fixed)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Node(ustrip.(u"m", [L * u"m", 0.0u"m", 0.0u"m"]), :fixed)
         el = _tr_el(n1, n2, rel)
-        ld = TributaryLoad(el, [0.0, 1.0], [c0 * u"m", (c0 + c1) * u"m"], _TR_W * u"Pa", (0.0, 0.0, -1.0))
+        ld = TributaryLoad(el, [0.0, 1.0], ustrip.(u"m", [c0 * u"m", (c0 + c1) * u"m"]), ustrip(u"Pa", _TR_W * u"Pa"), (0.0, 0.0, -1.0))
         m = Model([n1, n2], [el], [ld]); solve!(m); assert_equilibrium(m)
         f = _tr_fields(m, el)
         # Closed form for w(x) = W (c0 + c1 x/L).
@@ -123,10 +123,10 @@ _tr_rel_err(a, b) = maximum(abs.(a .- b)) / max(maximum(abs.(b)), 1e-9)
             widths[i] + (widths[i + 1] - widths[i]) * (s - positions[i]) / (positions[i + 1] - positions[i])
         end)
         function frame(n, trib)
-            top(x) = Node([x * u"m", 0.0u"m", 3.0u"m"], :free)
+            top(x) = Node(ustrip.(u"m", [x * u"m", 0.0u"m", 3.0u"m"]), :free)
             chain = [top(L * k / n) for k in 0:n]
-            gA = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-            gB = Node([L * u"m", 0.0u"m", 0.0u"m"], :fixed)
+            gA = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+            gB = Node(ustrip.(u"m", [L * u"m", 0.0u"m", 0.0u"m"]), :fixed)
             els = Asap.FrameElement[]; lds = Asap.AbstractLoad[]
             start_rel = rel in (:freefixed, :freefree, :joist)
             end_rel = rel in (:fixedfree, :freefree, :joist)
@@ -136,11 +136,11 @@ _tr_rel_err(a, b) = maximum(abs.(a .- b)) / max(maximum(abs.(b)), 1e-9)
                     k == n && end_rel ? :fixedfree : :fixedfixed
                 e = _tr_el(chain[k], chain[k + 1], r); push!(els, e)
                 if trib
-                    push!(lds, TributaryLoad(e, positions, widths .* u"m", _TR_W * u"Pa", (0.0, 0.0, -1.0)))
+                    push!(lds, TributaryLoad(e, positions, ustrip.(u"m", widths .* u"m"), ustrip(u"Pa", _TR_W * u"Pa"), (0.0, 0.0, -1.0)))
                 else
                     s0 = (k - 1) / n; s1 = k / n
                     wm = (wfun(s0) + 4wfun((s0 + s1) / 2) + wfun(s1)) / 6
-                    push!(lds, LineLoad(e, [0.0u"N/m", 0.0u"N/m", -wm * u"N/m"]))
+                    push!(lds, LineLoad(e, ustrip.(u"N/m", [0.0u"N/m", 0.0u"N/m", -wm * u"N/m"])))
                 end
             end
             append!(els, [Element(gA, chain[1], _TR_COL), Element(gB, chain[end], _TR_COL)])
@@ -163,8 +163,8 @@ _tr_rel_err(a, b) = maximum(abs.(a .- b)) / max(maximum(abs.(b)), 1e-9)
     end
 
     @testset "release_end_rotations! gives zero curvature at a released end" begin
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n2 = Node([4.0u"m", 0.0u"m", 0.0u"m"], :free)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n2 = Node(ustrip.(u"m", [4.0u"m", 0.0u"m", 0.0u"m"]), :free)
         L = 4.0
         v1, v2, θ1, θ2 = 0.002, -0.003, 0.0011, -0.0007
         # Hermite curvature at ξ = 0 and ξ = 1 for (v1, s1, v2, s2).

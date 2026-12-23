@@ -45,8 +45,8 @@ using SparseArrays: spzeros
     # =========================================================================
     @testset "Kinematic transformation matrix" begin
         # Master at origin, slave offset r_AB = (2, 3, 4).
-        nA = Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        nB = Node([2.0u"m", 3.0u"m", 4.0u"m"], :free)
+        nA = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        nB = Node(ustrip.(u"m", [2.0u"m", 3.0u"m", 4.0u"m"]), :free)
         T = rigid_link_transformation(nA, nB)
 
         # Rotation rows are identity: θ_B = θ_A
@@ -91,15 +91,15 @@ using SparseArrays: spzeros
         b   = 1.5                      # column half-spacing along y [m]
         N   = 2
 
-        base1 = Node([0.0u"m",  b*u"m", 0.0u"m"], :fixed)
-        base2 = Node([0.0u"m", -b*u"m", 0.0u"m"], :fixed)
-        top1  = Node([0.0u"m",  b*u"m", h*u"m"], :free)
-        top2  = Node([0.0u"m", -b*u"m", h*u"m"], :free)
-        master = Node([0.0u"m", 0.0u"m", h*u"m"], :free)
+        base1 = Node(ustrip.(u"m", [0.0u"m",  b*u"m", 0.0u"m"]), :fixed)
+        base2 = Node(ustrip.(u"m", [0.0u"m", -b*u"m", 0.0u"m"]), :fixed)
+        top1  = Node(ustrip.(u"m", [0.0u"m",  b*u"m", h*u"m"]), :free)
+        top2  = Node(ustrip.(u"m", [0.0u"m", -b*u"m", h*u"m"]), :free)
+        master = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", h*u"m"]), :free)
 
         nodes = [base1, base2, top1, top2, master]
         elements = [Element(base1, top1, sec), Element(base2, top2, sec)]
-        loads = [NodeForce(master, [H*u"N", 0.0u"N", 0.0u"N"])]
+        loads = [NodeForce(master, ustrip.(u"N", [H*u"N", 0.0u"N", 0.0u"N"]))]
 
         model = Model(nodes, elements, loads)
         links = [RigidLink(master, top1), RigidLink(master, top2)]
@@ -140,13 +140,13 @@ using SparseArrays: spzeros
         P = 20_000.0                   # N (magnitude of vertical force)
         e = 0.5                        # eccentricity in x [m]
 
-        base = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        C    = Node([0.0u"m", 0.0u"m", h*u"m"], :free)        # master (column top)
-        W    = Node([e*u"m", 0.0u"m", h*u"m"], :free)          # slave (working point)
+        base = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        C    = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", h*u"m"]), :free)        # master (column top)
+        W    = Node(ustrip.(u"m", [e*u"m", 0.0u"m", h*u"m"]), :free)          # slave (working point)
 
         nodes = [base, C, W]
         elements = [Element(base, C, sec)]
-        loads = [NodeForce(W, [0.0u"N", 0.0u"N", -P*u"N"])]
+        loads = [NodeForce(W, ustrip.(u"N", [0.0u"N", 0.0u"N", -P*u"N"]))]
 
         model = Model(nodes, elements, loads)
         links = [RigidLink(C, W)]
@@ -182,13 +182,13 @@ using SparseArrays: spzeros
         M = 15_000.0                   # N·m
         a = 1.0                        # vertical offset of slave above master [m]
 
-        base = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        C    = Node([0.0u"m", 0.0u"m", h*u"m"], :free)          # master
-        S    = Node([0.0u"m", 0.0u"m", (h+a)*u"m"], :free)      # slave (above)
+        base = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        C    = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", h*u"m"]), :free)          # master
+        S    = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", (h+a)*u"m"]), :free)      # slave (above)
 
         nodes = [base, C, S]
         elements = [Element(base, C, sec)]
-        loads = [NodeMoment(S, [0.0u"N*m", M*u"N*m", 0.0u"N*m"])]
+        loads = [NodeMoment(S, ustrip.(u"N*m", [0.0u"N*m", M*u"N*m", 0.0u"N*m"]))]
 
         model = Model(nodes, elements, loads)
         links = [RigidLink(C, S)]
@@ -237,13 +237,13 @@ using SparseArrays: spzeros
         M = 15_000.0                   # N·m
 
         function two_column_model(release)
-            baseA = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-            baseB = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-            C     = Node([0.0u"m", 0.0u"m", h*u"m"], :free)     # master (col A top)
-            S     = Node([0.0u"m", 0.0u"m", h*u"m"], :free)     # slave  (col B top)
+            baseA = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+            baseB = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+            C     = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", h*u"m"]), :free)     # master (col A top)
+            S     = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", h*u"m"]), :free)     # slave  (col B top)
             nodes = [baseA, baseB, C, S]
             elements = [Element(baseA, C, sec), Element(baseB, S, sec)]
-            loads = [NodeMoment(S, [0.0u"N*m", M*u"N*m", 0.0u"N*m"])]
+            loads = [NodeMoment(S, ustrip.(u"N*m", [0.0u"N*m", M*u"N*m", 0.0u"N*m"]))]
             model = Model(nodes, elements, loads)
             links = [RigidLink(C, S; release = release)]
             append!(model.links, links)
@@ -308,9 +308,9 @@ using SparseArrays: spzeros
         Tz = 20_000.0                   # N·m
 
         corners = [(b, b), (-b, b), (-b, -b), (b, -b)]
-        bases = [Node([x*u"m", y*u"m", 0.0u"m"], :fixed) for (x, y) in corners]
-        tops = [Node([x*u"m", y*u"m", h*u"m"], :free) for (x, y) in corners]
-        master = Node([0.0u"m", 0.0u"m", h*u"m"], :free)
+        bases = [Node(ustrip.(u"m", [x*u"m", y*u"m", 0.0u"m"]), :fixed) for (x, y) in corners]
+        tops = [Node(ustrip.(u"m", [x*u"m", y*u"m", h*u"m"]), :free) for (x, y) in corners]
+        master = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", h*u"m"]), :free)
         nodes = vcat(bases, tops, [master])
         elements = [Element(bases[i], tops[i], sec) for i in 1:4]
         model = Model(nodes, elements, AbstractLoad[])
@@ -318,8 +318,8 @@ using SparseArrays: spzeros
         append!(model.links, links)
         process!(model)
 
-        cases = [AbstractLoad[NodeForce(master, [H*u"N", 0.0u"N", 0.0u"N"])],
-                 AbstractLoad[NodeMoment(master, [0.0u"N*m", 0.0u"N*m", Tz*u"N*m"])]]
+        cases = [AbstractLoad[NodeForce(master, ustrip.(u"N", [H*u"N", 0.0u"N", 0.0u"N"]))],
+                 AbstractLoad[NodeMoment(master, ustrip.(u"N*m", [0.0u"N*m", 0.0u"N*m", Tz*u"N*m"]))]]
         u1 = solve(model, cases)
 
         gx = master.globalID[1]

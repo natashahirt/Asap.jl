@@ -11,7 +11,7 @@ using Unitful
 
 const _AX_SEC = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 1e-4, J = 1e-4, ρ = 7850.0)
 
-_ax_node(x, fix) = Node([x * u"m", 0.0u"m", 0.0u"m"], fix)
+_ax_node(x, fix) = Node(ustrip.(u"m", [x * u"m", 0.0u"m", 0.0u"m"]), fix)
 
 """Axial force at station `x` (m) of a solved element, by internal-force recovery."""
 function _axial_at(el, model, x)
@@ -31,7 +31,7 @@ end
         P = 100e3
         n1 = _ax_node(0.0, :fixed); n2 = _ax_node(L / 2, :free); n3 = _ax_node(L, :fixed)
         e1 = Element(n1, n2, _AX_SEC); e2 = Element(n2, n3, _AX_SEC)
-        ld = PointLoad(e1, 0.25, [P, 0.0, 0.0] .* u"N")
+        ld = PointLoad(e1, 0.25, ustrip.(u"N", [P, 0.0, 0.0] .* u"N"))
         model = Model([n1, n2, n3], [e1, e2], AbstractLoad[ld])
         solve!(model)
         assert_equilibrium(model)
@@ -52,7 +52,7 @@ end
         L = 4.0; P = 100e3
         n1 = _ax_node(0.0, :fixed); n2 = _ax_node(L, :fixed)
         e = Element(n1, n2, _AX_SEC)
-        model = Model([n1, n2], [e], AbstractLoad[PointLoad(e, 0.25, [P, 0.0, 0.0] .* u"N")])
+        model = Model([n1, n2], [e], AbstractLoad[PointLoad(e, 0.25, ustrip.(u"N", [P, 0.0, 0.0] .* u"N"))])
         solve!(model)
         assert_equilibrium(model)
         @test _axial_at(e, model, 0.5) ≈ 0.75P rtol = 1e-9
@@ -68,7 +68,7 @@ end
         L = 4.5; wmax = 20e3
         n1 = _ax_node(0.0, :fixed); n2 = _ax_node(L, :fixed)
         e = Element(n1, n2, _AX_SEC)
-        ld = TributaryLoad(e, [0.0, 1.0], [0.0u"m", 1.0u"m"], wmax * u"Pa", (1.0, 0.0, 0.0))
+        ld = TributaryLoad(e, [0.0, 1.0], ustrip.(u"m", [0.0u"m", 1.0u"m"]), ustrip(u"Pa", wmax * u"Pa"), (1.0, 0.0, 0.0))
         model = Model([n1, n2], [e], AbstractLoad[ld])
         solve!(model)
         assert_equilibrium(model)
@@ -84,7 +84,7 @@ end
         L = 9.0
         n1 = _ax_node(0.0, :fixed); n2 = _ax_node(L / 2, :free); n3 = _ax_node(L, :fixed)
         e1 = Element(n1, n2, _AX_SEC); e2 = Element(n2, n3, _AX_SEC)
-        ld = TributaryLoad(e1, [0.0, 1.0], [0.0u"m", 1.0u"m"], wmax * u"Pa", (1.0, 0.0, 0.0))
+        ld = TributaryLoad(e1, [0.0, 1.0], ustrip.(u"m", [0.0u"m", 1.0u"m"]), ustrip(u"Pa", wmax * u"Pa"), (1.0, 0.0, 0.0))
         model = Model([n1, n2, n3], [e1, e2], AbstractLoad[ld])
         solve!(model)
         assert_equilibrium(model)
@@ -124,7 +124,7 @@ end
         L = 5.0; w = 4e4
         n1 = _ax_node(0.0, :fixed); n2 = _ax_node(L, :fixed)
         e = Element(n1, n2, _AX_SEC)
-        m = Model([n1, n2], [e], AbstractLoad[LineLoad(e, [w, 0.0, 0.0] .* u"N/m")]); solve!(m)
+        m = Model([n1, n2], [e], AbstractLoad[LineLoad(e, ustrip.(u"N/m", [w, 0.0, 0.0] .* u"N/m"))]); solve!(m)
         ed = ElementDisplacements(e, m; resolution = 11)
         @test ed.ulocal[1, :] ≈ [w * x * (L - x) / (2EA) for x in ed.x] rtol = 1e-12
         @test ed.ulocal[1, 6] ≈ w * L^2 / (8EA) rtol = 1e-12
@@ -134,7 +134,7 @@ end
         L = 4.5; wmax = 20e3
         n1 = _ax_node(0.0, :fixed); n2 = _ax_node(L, :fixed)
         e = Element(n1, n2, _AX_SEC)
-        ld = TributaryLoad(e, [0.0, 1.0], [0.0u"m", 1.0u"m"], wmax * u"Pa", (1.0, 0.0, 0.0))
+        ld = TributaryLoad(e, [0.0, 1.0], ustrip.(u"m", [0.0u"m", 1.0u"m"]), ustrip(u"Pa", wmax * u"Pa"), (1.0, 0.0, 0.0))
         m = Model([n1, n2], [e], AbstractLoad[ld]); solve!(m)
         ed = ElementDisplacements(e, m; resolution = 11)
         @test ed.ulocal[1, 6] ≈ wmax * L^2 / (16EA) rtol = 1e-12

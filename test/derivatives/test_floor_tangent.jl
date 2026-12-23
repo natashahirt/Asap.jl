@@ -35,8 +35,8 @@ const _FT_CF_RTOL = 1e-10
 
 function _ft_floor(; Lx = 3.0, t = 0.2, α = 1.0, y22 = 1.0, z = 0.0, scaled = false)
     nx, ny = 3, 2
-    grid = [Node([(i - 1) * Lx / nx * u"m", ((i, j) == (2, 2) ? y22 : (j - 1) * 2.0 / ny) * u"m",
-                  (z * (i - 1) / nx) * u"m"], :free)
+    grid = [Node(ustrip.(u"m", [(i - 1) * Lx / nx * u"m", ((i, j) == (2, 2) ? y22 : (j - 1) * 2.0 / ny) * u"m",
+                  (z * (i - 1) / nx) * u"m"]), :free)
             for i in 1:(nx + 1), j in 1:(ny + 1)]
     shells = ShellTri3[]
     for i in 1:nx, j in 1:ny
@@ -119,7 +119,7 @@ _ft_fd(f, p; rel = _FT_FD_STEP) = (h = rel * abs(p); (f(p + h) .- f(p - h)) ./ (
         # A seed on an element outside the floor; a frame seed.
         other = _ft_floor()[2]
         @test_throws ArgumentError condense_floor_tangent(fc, shells, [ParameterSeed(shells = [other[1] => iso_seed(other[1].section; dE = 1.0, E = 30e9)])])
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :free); n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free); n2 = Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :free)
         el = Element(n1, n2, Section(; A = 0.01, E = 2e11, G = 8e10, Iz = 1e-5, Iy = 1e-5, J = 1e-5, ρ = 7850.0))
         @test_throws ArgumentError condense_floor_tangent(fc, shells, [ParameterSeed(frames = [el => (; E = 1.0)])])
         # `fc` no longer matches the elements (geometry changed after condensing).

@@ -189,18 +189,18 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
 const SEC = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 5e-5, J = 2e-5, ρ = 7850.0)
 
 function _one_element(rel)
-    n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-    n2 = Node([3.0u"m", 4.0u"m", 2.0u"m"], :free)
+    n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+    n2 = Node(ustrip.(u"m", [3.0u"m", 4.0u"m", 2.0u"m"]), :free)
     el = Element(n1, n2, SEC; release = rel)
-    process!(Model([n1, n2], Element[el], Asap.AbstractLoad[NodeForce(n2, [1.0u"N", 0.0u"N", 0.0u"N"])]))
+    process!(Model([n1, n2], Element[el], Asap.AbstractLoad[NodeForce(n2, ustrip.(u"N", [1.0u"N", 0.0u"N", 0.0u"N"]))]))
     return el
 end
 
 function _portal(; P = 1e3, solve = true)
-    ns = [Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed), Node([0.0u"m", 0.0u"m", 3.0u"m"], :free),
-          Node([4.0u"m", 0.0u"m", 3.0u"m"], :free), Node([4.0u"m", 0.0u"m", 0.0u"m"], :fixed)]
+    ns = [Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed), Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 3.0u"m"]), :free),
+          Node(ustrip.(u"m", [4.0u"m", 0.0u"m", 3.0u"m"]), :free), Node(ustrip.(u"m", [4.0u"m", 0.0u"m", 0.0u"m"]), :fixed)]
     els = Element[Element(ns[1], ns[2], SEC), Element(ns[2], ns[3], SEC), Element(ns[3], ns[4], SEC)]
-    m = Model(ns, els, Asap.AbstractLoad[NodeForce(ns[2], [1e3u"N", 0.0u"N", -P * u"N"])])
+    m = Model(ns, els, Asap.AbstractLoad[NodeForce(ns[2], ustrip.(u"N", [1e3u"N", 0.0u"N", -P * u"N"]))])
     solve || (process!(m); return m)
     solve!(m)
     assert_equilibrium(m)
@@ -208,7 +208,7 @@ function _portal(; P = 1e3, solve = true)
 end
 
 function _plate(n; membrane_only = false)
-    grid = [Node([(i - 1) * 0.25u"m", (j - 1) * 0.25u"m", 0.0u"m"], (i == 1 || i == n + 1) ? :fixed : :free)
+    grid = [Node(ustrip.(u"m", [(i - 1) * 0.25u"m", (j - 1) * 0.25u"m", 0.0u"m"]), (i == 1 || i == n + 1) ? :fixed : :free)
             for i in 1:(n + 1), j in 1:(n + 1)]
     sh = ShellTri3[]
     for i in 1:n, j in 1:n
@@ -237,7 +237,7 @@ const BKM = _portal(P = 1e5, solve = false)
 const BKSEEDS = [ParameterSeed(frames = [BKM.frame_elements[1] => (; Iy = 1.0)])]
 const BKR = solve_buckling!(BKM; n = 3)
 const PGRID, PSHELLS = _plate(4)
-const SM = let m = Model(vec(PGRID), PSHELLS, Asap.AbstractLoad[NodeForce(PGRID[3, 3], [0.0u"N", 0.0u"N", -1e3u"N"])])
+const SM = let m = Model(vec(PGRID), PSHELLS, Asap.AbstractLoad[NodeForce(PGRID[3, 3], ustrip.(u"N", [0.0u"N", 0.0u"N", -1e3u"N"]))])
     solve!(m); assert_equilibrium(m); m
 end
 const FGRID, FSHELLS = _plate(4; membrane_only = true)

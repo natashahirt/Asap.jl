@@ -80,7 +80,7 @@ end
             for i in 0:n
                 x = (i/n - 0.5) * L  # Center at origin
                 y = (j/n - 0.5) * L
-                push!(nodes, Asap.Node([x*u"m", y*u"m", 0.0u"m"], :free))
+                push!(nodes, Asap.Node(ustrip.(u"m", [x*u"m", y*u"m", 0.0u"m"]), :free))
             end
         end
         
@@ -223,7 +223,7 @@ end
             for i in 0:nx
                 x = i/nx * L
                 y = j/ny * b
-                push!(nodes, Asap.Node([x*u"m", y*u"m", 0.0u"m"], :free))
+                push!(nodes, Asap.Node(ustrip.(u"m", [x*u"m", y*u"m", 0.0u"m"]), :free))
             end
         end
         
@@ -310,10 +310,10 @@ end
         
         # Create 2×2 grid (4 triangles)
         nodes = [
-            Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free),
-            Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :free),
-            Asap.Node([1.0u"m", 1.0u"m", 0.0u"m"], :free),
-            Asap.Node([0.0u"m", 1.0u"m", 0.0u"m"], :free),
+            Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free),
+            Asap.Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :free),
+            Asap.Node(ustrip.(u"m", [1.0u"m", 1.0u"m", 0.0u"m"]), :free),
+            Asap.Node(ustrip.(u"m", [0.0u"m", 1.0u"m", 0.0u"m"]), :free),
         ]
         
         for (i, n) in enumerate(nodes)
@@ -366,9 +366,9 @@ end
         # Apply constant curvature, check that bending moments are recovered correctly
         
         nodes = [
-            Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free),
-            Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :free),
-            Asap.Node([0.5u"m", 0.866u"m", 0.0u"m"], :free),  # Equilateral
+            Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free),
+            Asap.Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :free),
+            Asap.Node(ustrip.(u"m", [0.5u"m", 0.866u"m", 0.0u"m"]), :free),  # Equilateral
         ]
         
         for (i, n) in enumerate(nodes)
@@ -447,7 +447,7 @@ end
                 y_orig = j / n * height  # Original rectangular grid y
                 # FinEtools transformation: y = y_orig + (x/width)*(height - y_orig/height*(height-free_height))
                 y = y_orig + (x/width) * (height - y_orig/height * (height - free_height))
-                push!(nodes, Asap.Node([x*u"m", y*u"m", 0.0u"m"], :free))
+                push!(nodes, Asap.Node(ustrip.(u"m", [x*u"m", y*u"m", 0.0u"m"]), :free))
             end
         end
         
@@ -617,7 +617,7 @@ end
             for i in 0:n
                 x = (i/n - 0.5) * L
                 y = (j/n - 0.5) * L
-                push!(nodes, Asap.Node([x*u"m", y*u"m", 0.0u"m"], :free))
+                push!(nodes, Asap.Node(ustrip.(u"m", [x*u"m", y*u"m", 0.0u"m"]), :free))
             end
         end
         

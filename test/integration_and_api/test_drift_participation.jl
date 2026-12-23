@@ -17,13 +17,13 @@ using LinearAlgebra: dot, norm
         A = 1.0e-2
         E = 200.0e9
         P = 1000.0
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Node([L * 1.0u"m", 0.0u"m", 0.0u"m"], :xfree)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Node(ustrip.(u"m", [L * 1.0u"m", 0.0u"m", 0.0u"m"]), :xfree)
         sec = Section(; A = A, E = E, G = 80.0e9,
                       Iz = 1.0e-5, Iy = 1.0e-5, J = 1.0e-6, ρ = 7850.0)
         el = Element(n1, n2, sec)
         model = Model([n1, n2], [el],
-                           [NodeForce(n2, [P * 1.0u"N", 0.0u"N", 0.0u"N"])])
+                           [NodeForce(n2, ustrip.(u"N", [P * 1.0u"N", 0.0u"N", 0.0u"N"]))])
         solve!(model)
         assert_equilibrium(model)
 
@@ -51,13 +51,13 @@ using LinearAlgebra: dot, norm
         P = 500.0
         sec = Section(; A = A, E = E, G = 80.0e9,
                       Iz = I, Iy = I, J = 1.0e-6, ρ = 7850.0)
-        nodes = [Node([x * 1.0u"m", 0.0u"m", 0.0u"m"],
+        nodes = [Node(ustrip.(u"m", [x * 1.0u"m", 0.0u"m", 0.0u"m"]),
                       x == 0.0 ? :fixed : :free)
                  for x in range(0.0, Ltot; length = nseg + 1)]
         els = [Element(nodes[i], nodes[i + 1], sec) for i in 1:nseg]
         tip = nodes[end]
         model = Model(nodes, els,
-                           [NodeForce(tip, [0.0u"N", 0.0u"N", -P * 1.0u"N"])])
+                           [NodeForce(tip, ustrip.(u"N", [0.0u"N", 0.0u"N", -P * 1.0u"N"]))])
         solve!(model)
         assert_equilibrium(model)
 
@@ -86,15 +86,15 @@ using LinearAlgebra: dot, norm
                       Iz = 8.0e-5, Iy = 8.0e-5, J = 1.0e-6, ρ = 7850.0)
         beam = Section(; A = 1.2e-2, E = E, G = 80.0e9,
                        Iz = 1.5e-4, Iy = 1.5e-4, J = 1.0e-6, ρ = 7850.0)
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)     # base, column 1
-        n2 = Node([0.0u"m", 0.0u"m", H * 1.0u"m"], :free)  # top, column 1
-        n3 = Node([W * 1.0u"m", 0.0u"m", H * 1.0u"m"], :free)
-        n4 = Node([W * 1.0u"m", 0.0u"m", 0.0u"m"], :fixed) # base, column 2
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)     # base, column 1
+        n2 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", H * 1.0u"m"]), :free)  # top, column 1
+        n3 = Node(ustrip.(u"m", [W * 1.0u"m", 0.0u"m", H * 1.0u"m"]), :free)
+        n4 = Node(ustrip.(u"m", [W * 1.0u"m", 0.0u"m", 0.0u"m"]), :fixed) # base, column 2
         c1 = Element(n1, n2, col)                          # columns bend in X–Z
         c2 = Element(n4, n3, col)
         gb = Element(n2, n3, beam)                         # girder
         model = Model([n1, n2, n3, n4], [c1, c2, gb],
-                           [NodeForce(n2, [P * 1.0u"N", 0.0u"N", 0.0u"N"])])
+                           [NodeForce(n2, ustrip.(u"N", [P * 1.0u"N", 0.0u"N", 0.0u"N"]))])
         solve!(model)
         assert_equilibrium(model)
 
@@ -112,13 +112,13 @@ using LinearAlgebra: dot, norm
     end
 
     @testset "virtual solve reuses the cached factorization" begin
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Node([3.0u"m", 0.0u"m", 0.0u"m"], :free)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Node(ustrip.(u"m", [3.0u"m", 0.0u"m", 0.0u"m"]), :free)
         sec = Section(; A = 1.0e-2, E = 200.0e9, G = 80.0e9,
                       Iz = 5.0e-5, Iy = 5.0e-5, J = 1.0e-6, ρ = 7850.0)
         el = Element(n1, n2, sec)
         model = Model([n1, n2], [el],
-                           [NodeForce(n2, [0.0u"N", 0.0u"N", -1000.0u"N"])])
+                           [NodeForce(n2, ustrip.(u"N", [0.0u"N", 0.0u"N", -1000.0u"N"]))])
         solve!(model)
         assert_equilibrium(model)
 
@@ -141,13 +141,13 @@ using LinearAlgebra: dot, norm
         h = 3.0; E = 200.0e9; I = 8.0e-5; A = 1.0e-2
         sec = Section(; A = A, E = E, G = 80.0e9,
                       Iz = I, Iy = I, J = 1.0e-6, ρ = 7850.0)
-        base = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        mid  = Node([0.0u"m", 0.0u"m", h * 1.0u"m"], :free)
-        top  = Node([0.0u"m", 0.0u"m", 2h * 1.0u"m"], :free)
+        base = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        mid  = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", h * 1.0u"m"]), :free)
+        top  = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 2h * 1.0u"m"]), :free)
         e1 = Element(base, mid, sec); e2 = Element(mid, top, sec)
         model = Model([base, mid, top], [e1, e2],
-            [NodeForce(mid, [5.0e3u"N", 0.0u"N", 0.0u"N"]),
-             NodeForce(top, [5.0e3u"N", 0.0u"N", 0.0u"N"])])
+            [NodeForce(mid, ustrip.(u"N", [5.0e3u"N", 0.0u"N", 0.0u"N"])),
+             NodeForce(top, ustrip.(u"N", [5.0e3u"N", 0.0u"N", 0.0u"N"]))])
         solve!(model)
         assert_equilibrium(model)
         return model, mid, top
@@ -190,14 +190,14 @@ using LinearAlgebra: dot, norm
         h = 4.0; E = 200.0e9; I = 8.0e-5; A = 1.0e-2; b = 1.5
         sec = Section(; A = A, E = E, G = 80.0e9,
                       Iz = I, Iy = I, J = 1.0e-6, ρ = 7850.0)
-        base1 = Node([0.0u"m",  b * 1.0u"m", 0.0u"m"], :fixed)
-        base2 = Node([0.0u"m", -b * 1.0u"m", 0.0u"m"], :fixed)
-        top1  = Node([0.0u"m",  b * 1.0u"m", h * 1.0u"m"], :free)
-        top2  = Node([0.0u"m", -b * 1.0u"m", h * 1.0u"m"], :free)
-        master = Node([0.0u"m", 0.0u"m", h * 1.0u"m"], :free)
+        base1 = Node(ustrip.(u"m", [0.0u"m",  b * 1.0u"m", 0.0u"m"]), :fixed)
+        base2 = Node(ustrip.(u"m", [0.0u"m", -b * 1.0u"m", 0.0u"m"]), :fixed)
+        top1  = Node(ustrip.(u"m", [0.0u"m",  b * 1.0u"m", h * 1.0u"m"]), :free)
+        top2  = Node(ustrip.(u"m", [0.0u"m", -b * 1.0u"m", h * 1.0u"m"]), :free)
+        master = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", h * 1.0u"m"]), :free)
         c1 = Element(base1, top1, sec); c2 = Element(base2, top2, sec)
         model = Model([base1, base2, top1, top2, master], [c1, c2],
-            [NodeForce(master, [1.0e4u"N", 0.0u"N", 0.0u"N"])])
+            [NodeForce(master, ustrip.(u"N", [1.0e4u"N", 0.0u"N", 0.0u"N"]))])
         append!(model.links, [RigidLink(master, top1), RigidLink(master, top2)])
         solve!(model)
         assert_equilibrium(model)
@@ -228,13 +228,13 @@ using LinearAlgebra: dot, norm
             h = 3.0; E = 200.0e9; I = 8.0e-5; A = 1.0e-2
             s(Iz) = Section(; A = A, E = E, G = 80.0e9,
                             Iz = Iz, Iy = Iz, J = 1.0e-6, ρ = 7850.0)
-            base = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-            mid  = Node([0.0u"m", 0.0u"m", h * 1.0u"m"], :free)
-            top  = Node([0.0u"m", 0.0u"m", 2h * 1.0u"m"], :free)
+            base = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+            mid  = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", h * 1.0u"m"]), :free)
+            top  = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 2h * 1.0u"m"]), :free)
             e1 = Element(base, mid, s(I1)); e2 = Element(mid, top, s(I))
             m = Model([base, mid, top], [e1, e2],
-                [NodeForce(mid, [5.0e3u"N", 0.0u"N", 0.0u"N"]),
-                 NodeForce(top, [5.0e3u"N", 0.0u"N", 0.0u"N"])])
+                [NodeForce(mid, ustrip.(u"N", [5.0e3u"N", 0.0u"N", 0.0u"N"])),
+                 NodeForce(top, ustrip.(u"N", [5.0e3u"N", 0.0u"N", 0.0u"N"]))])
             solve!(m); assert_equilibrium(m); m
         end
         I0 = 8.0e-5; ε = 1.0e-3
