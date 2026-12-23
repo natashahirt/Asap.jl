@@ -107,19 +107,15 @@ function solve_pdelta!(model::Model;
     # Initial linear solve (pure path; processes the model if needed)
     _first_order_state!(model)
     
-    idx = model.freeDOFs
-    n_free = length(idx)
-    
-    if n_free == 0
-        return PDeltaResult(0, NaN)   # no free DOFs: no sway, ratio undefined
-    end
+    isempty(model.freeDOFs) && return PDeltaResult(0, NaN)   # no free DOFs: no sway, ratio undefined
     
     # Store first-order displacement for amplification calculation
     u_first = copy(model.u)
     u_prev = copy(model.u)
     
-    # First-order load P − Pf; each iterate subtracts dPf, the change of Pf to Pf(N)
-    F = _free_load(model, idx)
+    # First-order load P − Pf (synced: `_first_order_state!`); each iterate subtracts dPf,
+    # the change of Pf to Pf(N)
+    F = model._P .- model._Pf
     
     iter = 0
     rel_change = NaN
@@ -133,8 +129,7 @@ function solve_pdelta!(model::Model;
     dPf = _pdelta_load_shift!(model, false)
     Kg = _with_link_kg(model, Kg, dPf)        # the links' own term at this state's link forces
     f = factor_stiffness(model; geometric_stiffness = Kg)
-    G = f._G                                   # the links' map (0061 §3.1), nothing without
-    Ffull = G === nothing ? nothing : model._P .- model._Pf
+    red = _reduction(f)                        # through the links' map (0061 §3.1), if any
     
     for i in 1:max_iter
         iter = i
@@ -143,13 +138,8 @@ function solve_pdelta!(model::Model;
         i > 1 && refactor!(f, model; geometric_stiffness = Kg)
         
         # Solve (S + K_G) u = F − dPf on the factor (through T with links: u = T u_r)
-        if G === nothing
-            U = solve(f, F .- dPf[idx])
-            model.u = zeros(model.nDOFs)
-            model.u[idx] = U
-        else
-            model.u = vec(_expand(_reduction(f), reshape(solve(f, (transpose(G) * (Ffull .- dPf))[f._dofs]), :, 1), model.nDOFs))
-        end
+        U = solve(f, vec(_reduce(red, reshape(F .- dPf, :, 1))))
+        model.u = vec(_expand(red, reshape(U, :, 1), model.nDOFs))
         # u is now the second-order solution: the linear sensitivities (displacement_tangent
         # and those built on it) must refuse it (register A-14).
         _mark_u_unsolved!(model)
