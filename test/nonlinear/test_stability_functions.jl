@@ -266,7 +266,7 @@ end
             Pcr = _sf_root(P -> Kof(P)[4, 4], 0.8Pprop, 1.1Pprop)
             @test Pcr ≈ Pprop rtol = 1e-10
             # and the released element (FixedFree) has its pivot there: its rotation block is zero
-            Ds, Da = _SF._stability_plane(EI, L, Φv, -Pprop)[1:2]
+            Ds, Da = _SF._stability_plane(EI, L, Φv, -Pprop)
             @test abs(Ds + Da) <= 1e-9 * abs(Ds)
             if Φv == 0   # the table's theoretical K = 0.7, to its rounding
                 @test abs(Pprop / Pe(0.7) - 1) <= 0.003

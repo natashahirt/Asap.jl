@@ -308,9 +308,7 @@ function _BucklingProblem(model::Model)
     isempty(free) && error("No free DOFs - cannot perform buckling analysis")
     N0 = Float64[_element_axial_force(el.forces) for el in model.frame_elements]   # forces: concrete field
     I, J, V = _kg_contributions(324 * length(model.shell_elements))
-    for elem in model.shell_elements
-        _push_element_Kg!(I, J, V, elem.globalID, geometric_stiffness(elem, model))
-    end
+    _push_shells_Kg!(I, J, V, model.shell_elements, model)
     Kgs = sparse(I, J, V, model.nDOFs, model.nDOFs)
     H = _first_order_link_kg(model)                  # the links' own term (0061 Q2, A-765)
     Kgs = (H === nothing ? Kgs : Kgs + H)[free, free]

@@ -87,7 +87,7 @@ function _frame_Kg_global!(out::Matrix{Float64}, element::FrameElement{R}, N::Fl
                            deriv::Bool = false) where {R}
     Kl = _local_ΔK!(ws.Kl, R, element.length, N, _frame_EI(element), _shear_params(element),
                     _kg_who(element); deriv = deriv)
-    if element isa Element && has_eccentricity(element)
+    if has_eccentricity(element)
         Te = _offset_Te!(ws.Te, element, "geometric stiffness")
         mul!(ws.t, transpose(Te), Kl)
         Kl = mul!(ws.X, ws.t, Te)
@@ -205,7 +205,7 @@ buckling pencil), with no J₀ check.
 """
 function _assemble_geometric_stiffness(model::Model, end_forces::Bool; first_order::Bool = false)
     _check_solved(model, "assemble_geometric_stiffness")   # reads element.forces (0060 §2.7a)
-    !model.processed && error("Model must be processed. Call process!(model) first.")
+    model.processed || throw(ArgumentError("Model must be processed. Call process!(model) first."))
 
     I, J, V = _kg_contributions(144 * length(model.frame_elements) + 324 * length(model.shell_elements))
     buf = Matrix{Float64}(undef, 12, 12)
@@ -219,28 +219,26 @@ function _assemble_geometric_stiffness(model::Model, end_forces::Bool; first_ord
                                                 element.R::Matrix{Float64}, gid, model.u, u_e, g, buf)
         _push_element_Kg!(I, J, V, gid, buf)
     end
-    for elem in model.shell_elements
-        _push_element_Kg!(I, J, V, elem.globalID, geometric_stiffness(elem, model))
-    end
+    _push_shells_Kg!(I, J, V, model.shell_elements, model)
     return sparse(I, J, V, model.nDOFs, model.nDOFs)
 end
 
 """`geometric_stiffness(element)` into `buf` with the scratch `ws` (no allocation), at the
 axial force of the stored state ([`_element_axial_force`](@ref)), after the member's own
-buckling count ([`_check_member_J0`](@ref)); with `first_order`, `N·∂ΔK_e/∂N|₀`."""
+buckling count ([`_check_element_J0`](@ref)); with `first_order`, `N·∂ΔK_e/∂N|₀`."""
 function _frame_Kg_state!(buf::Matrix{Float64}, element::FrameElement{R}, ws, first_order::Bool) where {R}
     N = _element_axial_force(element.forces)
     first_order && return lmul!(N, _frame_Kg_global!(buf, element, 0.0, ws; deriv = true))
-    _check_member_J0(element, N)
+    _check_element_J0(element, N)
     return _frame_Kg_global!(buf, element, N, ws)
 end
 
 """Throw `AsapAnalysisError(:indefinite)` naming the frame element when it is past one of its
 own buckling loads with its ends held at the axial force `N` (J₀ > 0, [`_member_J0`](@ref)).
 """
-function _check_member_J0(element::Element{R}, N::Float64) where {R}
+function _check_element_J0(element::Element, N::Float64)
     _engesser_ratio_ok(element, N)
-    J0 = _member_J0(R, element.length, N, _frame_EI(element), _shear_params(element))
+    J0 = _element_J0(element, N)
     J0 == 0 || _throw_member_J0(_kg_who(element), N, J0)
     return nothing
 end
@@ -262,6 +260,15 @@ end
 
 """Empty coordinate lists `(I, J, V)` for `n` element-matrix entries."""
 _kg_contributions(n::Int) = (sizehint!(Int[], n), sizehint!(Int[], n), sizehint!(Float64[], n))
+
+"""Each shell's `geometric_stiffness(elem, state)` (`state`: the solved model, or a prescribed
+membrane state σ) pushed into the triplets."""
+function _push_shells_Kg!(I, J, V, shells, state)
+    for elem in shells
+        _push_element_Kg!(I, J, V, elem.globalID, geometric_stiffness(elem, state))
+    end
+    return nothing
+end
 
 """
     _push_element_Kg!(I, J, V, gid, Kg_elem)
@@ -452,7 +459,7 @@ Kg = assemble_geometric_stiffness(model, [-1000.0, 0.0, 0.0])
 ```
 """
 function assemble_geometric_stiffness(model::Model, σ_uniform::Vector{Float64})
-    !model.processed && error("Model must be processed. Call process!(model) first.")
+    model.processed || throw(ArgumentError("Model must be processed. Call process!(model) first."))
     _check_synced(model._log, _VALUES, "assemble_geometric_stiffness")   # 0060 §2.7
     isempty(model.frame_elements) || throw(ArgumentError(
         "assemble_geometric_stiffness(model, σ_uniform): the model has " *
@@ -460,8 +467,6 @@ function assemble_geometric_stiffness(model::Model, σ_uniform::Vector{Float64})
         "applies to shell-only models."))
 
     I, J, V = _kg_contributions(324 * length(model.shell_elements))
-    for elem in model.shell_elements
-        _push_element_Kg!(I, J, V, elem.globalID, geometric_stiffness(elem, σ_uniform))
-    end
+    _push_shells_Kg!(I, J, V, model.shell_elements, σ_uniform)
     return sparse(I, J, V, model.nDOFs, model.nDOFs)
 end

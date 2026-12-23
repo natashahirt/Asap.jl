@@ -113,18 +113,18 @@ end
 # -----------------------------------------------------------------------------
 
 """
-    _stability_plane(EI, L, Φ, N) -> (D_s, D_a, ΔD_s, ΔD_a, z)
+    _stability_plane(EI, L, Φ, N) -> (D_s, D_a)
 
 The natural bending stiffnesses of one plane of a member of length `L` (m), bending
 stiffness `EI` (N·m²) and Timoshenko parameter `Φ = 12EI/(S L²)` (0 for Bernoulli–Euler,
-[`_shear_params`](@ref)) under the axial force `N` (N, tension positive), and their
-increments over N = 0 (0062 §2.2; Appendix A.4–A.5):
+[`_shear_params`](@ref)) under the axial force `N` (N, tension positive) (0062 §2.2;
+Appendix A.4–A.5):
 
     z = −N L²/(4 EI (1 + N/S)),   c = Φ/3,   N/S = N Φ L²/(12 EI)
-    D_s = (EI/L) f                ΔD_s = −(EI/L) z h
-    D_a = (EI/L)/(h + c)          ΔD_a = (EI/L) z g / ((h + c)(1/3 + c))
+    D_s = (EI/L) f,   D_a = (EI/L)/(h + c)
 
-At N = 0 the increments are zero exactly. ENGINEERING JUDGMENT (0062 Appendix A, P1–P3).
+Their increments over N = 0 are [`_plane_increments`](@ref)'s. ENGINEERING JUDGMENT (0062
+Appendix A, P1–P3).
 The caller checks the Engesser range 1 + N/S > 0 first ([`_engesser_ratio`](@ref)).
 """
 @inline function _stability_plane(EI, L, Φ, N)
@@ -133,8 +133,7 @@ The caller checks the Engesser range 1 + N/S > 0 first ([`_engesser_ratio`](@ref
     z = -N * L^2 / (4 * EI * r)
     f, h, g = _stability_fhg(z)
     k = EI / L
-    hc = h + c
-    return (k * f, k / hc, -k * z * h, k * z * g / (hc * (1 / 3 + c)), z)
+    return (k * f, k / (h + c))
 end
 
 """`1 + N/S` of one plane, `N/S = N Φ L²/(12 EI)` (exactly 1 for Bernoulli–Euler, Φ = 0)."""
