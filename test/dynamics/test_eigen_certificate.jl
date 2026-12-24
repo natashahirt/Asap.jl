@@ -72,6 +72,44 @@ function _ec_pencil_mu(m, Kg)
     return sort(eigvals(Symmetric((G + G') / 2), Symmetric((K + K') / 2)))
 end
 
+"""The number of negative eigenvalues of the symmetric `A`, exactly: LDLᵀ without pivoting in
+256-bit arithmetic (throws on an exact zero pivot). An oracle that shares no rounding with
+the solvers."""
+function _ec_exact_neg(A::AbstractMatrix{Float64})
+    setprecision(BigFloat, 256) do
+        X = BigFloat.(Matrix(A)); n = size(X, 1); neg = 0
+        for k in 1:n
+            d = X[k, k]
+            iszero(d) && error("exact zero pivot")
+            d < 0 && (neg += 1)
+            for j in (k + 1):n
+                f = X[j, k] / d
+                iszero(f) && continue
+                @inbounds for i in j:n
+                    X[i, j] -= f * X[i, k]
+                end
+            end
+        end
+        neg
+    end
+end
+
+"""The pencil count's two oracles at `bound`: the Float64 Bunch–Kaufman inertia and the exact
+inertia of `K + bound·Kg` on the free DOFs."""
+function _ec_pencil_inertia(m, Kg, bound)
+    f = m.freeDOFs
+    A = Matrix(m.S)[f, f] .+ bound .* Matrix(Kg)[f, f]
+    A = (A .+ A') ./ 2
+    return inertia(bunchkaufman(Symmetric(A)))[2], _ec_exact_neg(A)
+end
+
+"""The exact frame solve's count J(bound) = J₀ + s{K(bound)}, s exactly (256-bit)."""
+function _ec_frame_count_exact(m, bound)
+    prob = Asap._BucklingProblem(m)
+    K = Matrix(Asap._buckling_K(prob, bound))
+    return Asap._buckling_J0(prob, bound) + _ec_exact_neg((K .+ K') ./ 2)
+end
+
 @testset "Eigen certificate: bound and count (0066 §2.7)" begin
 
     @testset "modes: count is the eigenvalues below bound" begin
@@ -118,6 +156,7 @@ end
         @test r.count == count(<(r.bound), λ)
         @test r.count >= length(r.load_factors) == 2
         @test r.bound > r.load_factors[end]
+        @test (r.count, r.count) == _ec_pencil_inertia(m, assemble_geometric_stiffness(m, σ), r.bound)
     end
 
     @testset "pencil buckling (σ): fewer factors than asked" begin
@@ -134,6 +173,20 @@ end
         @test r.count == length(r.load_factors)
         @test isapprox(r.bound, 1 / μcut; rtol = 1e-8)              # the cutoff; two dense solves of one matrix
         @test r.count == count(x -> 0 < x < r.bound, 1 ./ filter(>(0), μ))
+        @test (r.count, r.count) == _ec_pencil_inertia(m, assemble_geometric_stiffness(m, σ), r.bound)
+    end
+
+    @testset "pencil buckling (σ): a plate in tension, count from the inertia" begin
+        # Critic of piece 0 (24 Dec 2026): in tension the dense solve returns round-off factors
+        # (1e16 and up, register A-782; their removal is piece 1, T6a). The count must be the
+        # true one, 0, not the number returned: count < length(load_factors) exposes them.
+        for σ in ([1e5, 1e5, 0.0], [1e5, 0.0, 0.0]), n in (1, 2, 4, 8)
+            m = _ec_plate(4)
+            r = solve_buckling!(m, σ; n = n)
+            isfinite(r.bound) || continue                          # (Inf, 0): nothing returned
+            @test (r.count, r.count) == _ec_pencil_inertia(m, assemble_geometric_stiffness(m, σ), r.bound)
+            @test r.count == 0
+        end
     end
 
     @testset "pencil buckling (σ): no positive factor gives (Inf, 0)" begin
@@ -157,6 +210,7 @@ end
         @test r6.load_factors[end] >= r.bound                       # r6 reaches past the bound
         @test r.count == count(<(r.bound), r6.load_factors)
         @test r.count == 2
+        @test r.count == _ec_frame_count_exact(m, r.bound)              # the exact inertia
     end
 
     @testset "exact frame solve: a double root is counted whole" begin
@@ -166,6 +220,7 @@ end
         @test abs(r4.load_factors[2] - r4.load_factors[1]) <= 1e-10 * r4.load_factors[1]
         @test r.count == 2
         @test r.count == count(<(r.bound), r4.load_factors)
+        @test r.count == _ec_frame_count_exact(m, r.bound)
     end
 
     @testset "exact frame solve: nothing compressed gives (Inf, 0)" begin

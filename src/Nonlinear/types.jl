@@ -19,16 +19,19 @@ Result container for linear buckling analysis.
   zero); 0 for a mode with nodal displacement
 - `bound::Float64`: the certified bound on the load factor, possibly `Inf` (proposal 0066
   §2.7)
-- `count::Int`: the number of buckling load factors in (0, `bound`) (tension never counts);
-  at least `length(load_factors)`, and equal to it when fewer factors than asked lie below
-  `bound`
+- `count::Int`: the number of buckling load factors in (0, `bound`) (tension never counts),
+  from an inertia (Sylvester's law), not from the factors returned
 
-`count` factors lie in (0, `bound`) and the result holds the lowest `length(load_factors)` of
-them, so none below `bound` is missing when `count == length(load_factors)`. The number of modes
-is `length(load_factors)` (0067 D-6: the stored `n_modes` was dropped). When the asked number was found, `bound`
-lies above the last factor: `λ_j(1 + 2·_EIG_CLUSTER_RTOL)` with `λ_j` the top of the last
+`count` factors lie in (0, `bound`). When `count == length(load_factors)` the result holds all
+of them, none below `bound` missing; `count > length(load_factors)` means more lie below
+`bound` than were returned (a cut cluster); `count < length(load_factors)` means some factors
+returned are not factors of the problem (the round-off factors, 1e16 and up, the dense pencil
+returns for a model in tension, register A-782, removed by proposal 0066 piece 1). The number of
+modes is `length(load_factors)` (0067 D-6: the stored `n_modes` was dropped). When the asked
+number was found, `bound` lies above the last factor: `λ_j(1 + 2·_EIG_CLUSTER_RTOL)` with `λ_j` the top of the last
 factor's cluster for the pencil (shell-only and σ buckling), `λ_n(1 + 2·_EIG_CLUSTER_RTOL)`
-for the exact frame solve; when fewer were found it is the search's limit (the pencil's
+for the exact frame solve (no gap is guaranteed there: `bound` may lie as little as about
+1e-12 above λ_n); when fewer were found it is the search's limit (the pencil's
 cutoff `1/μ_cut`, the frame solve's cap below `λmax`); `(Inf, 0)` when no factor exists.
 
 # Interpretation

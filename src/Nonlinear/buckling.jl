@@ -110,10 +110,13 @@ end
     _buckling_pencil(model, Kg, n) -> (λ, Φ_free, bound, count)
 
 The up to `n` smallest positive load factors of the pencil `(S + λ Kg)φ = 0` on the free DOFs
-and their eigenvectors (free DOFs, columns), sorted, with their certificate
-([`_eig_certificate`](@ref), proposal 0066 §2.7): `count` load factors of the pencil lie in
-(0, `bound`). The factors kept are those below `1/μ_cut` (the cutoff below), so `bound` is at
-most that, `Inf` when no μ is positive. Through the model's rigid links the
+and their eigenvectors (free DOFs, columns), sorted, with their certificate (proposal 0066
+§2.7): `count` load factors of the pencil lie in (0, `bound`). `bound` comes from the factors
+found ([`_eig_certificate`](@ref)): above the last one's cluster, or the cutoff `1/μ_cut`
+(below) when fewer were found, `Inf` when no μ is positive. A finite `bound`'s `count` is the
+inertia of `K + bound·Kg` (the number of its negative eigenvalues, Bunch–Kaufman), not the
+number of factors found: the round-off factors of a model in tension (1e16 and up, register
+A-782) are then counted as what they are, so `count < length(load_factors)` exposes them. Through the model's rigid links the
 pencil is `(TᵀST, TᵀKgT)` on the DOFs no link ties (`_eigen_reduction`, 0061 §3.1) and the
 vectors are on those DOFs.
 """
@@ -157,13 +160,23 @@ function _buckling_pencil(model::Model, Kg::AbstractMatrix{Float64}, n_requested
     # Every factor of the pencil below 1/μ_cut is in valid_eigvals (a μ in (0, μ_cut] is a
     # factor ≥ 1/μ_cut), so the certificate is read from them (0066 §2.7).
     λtop = μ_cut > 0 ? 1.0 / μ_cut : Inf
-    isempty(valid_eigvals) && return Float64[], zeros(n_free, 0), λtop, 0
+    isempty(valid_eigvals) && return Float64[], zeros(n_free, 0), λtop, _pencil_count(K_sym, Kg_sym, λtop)
     
     # Sort by buckling factor (lowest first = most critical)
     perm = sortperm(valid_eigvals)
     n = min(n_requested, length(valid_eigvals))
     bound, cnt = _eig_certificate(valid_eigvals[perm], n, λtop)
-    return valid_eigvals[perm][1:n], reduce(hcat, valid_vecs[perm][1:n]), bound, cnt
+    return valid_eigvals[perm][1:n], reduce(hcat, valid_vecs[perm][1:n]), bound, _pencil_count(K_sym, Kg_sym, bound, cnt)
+end
+
+"""The count of the pencil's load factors in (0, `bound`): the number of negative eigenvalues
+of `K + bound·Kg` (Sylvester; K positive definite), from its Bunch–Kaufman factor (0066 §2.7).
+`Inf` gives `cnt` (every factor was found). Zero pivots count as non-negative, as in the
+exact frame solve's count (`_buckling_count`): they occur where `bound·Kg` swamps K in
+rounding (a model in tension, `bound` ≥ 1e16)."""
+function _pencil_count(K::Symmetric{Float64}, Kg::Symmetric{Float64}, bound::Float64, cnt::Int = 0)
+    isfinite(bound) || return cnt
+    return inertia(bunchkaufman(Symmetric(K .+ bound .* Kg); check = false))[2]
 end
 
 # =============================================================================
