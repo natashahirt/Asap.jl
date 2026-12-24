@@ -268,6 +268,12 @@ end
 for a count (0062 §4.2, §4.3; ENGINEERING JUDGMENT, fixed by T3 and T7)."""
 const _BUCKLING_TAU = 1e-12
 
+"""The step limit of the exact search's loops, which their `:nonconvergence` errors report
+(`steps`): Newton or bisection steps isolating a root (`_newton_root!`), doublings of the
+upper bound (`_buckling_upper`), and twice it for `critical_load_factor`'s first root, whose
+steps refactor without a count (ENGINEERING JUDGMENT; no fixture reaches the limit)."""
+const _BUCKLING_MAX_STEPS = 200
+
 
 """
 The reference state of the exact buckling solve (0062 §4.1): the model after its
@@ -584,7 +590,8 @@ step the loop ends, else they narrow the bracket and bisection goes on. The root
 Newton iterate inside the final bracket, else its midpoint, with multiplicity J(b) − J(a)
 there (0062 §4.3; a cluster narrower than the final bracket, τc·λ after a Newton close, τ·λ
 after bisection, is one root of that multiplicity); it is recorded and the final bracket
-`(a, b, J(b))` returned. Throws when 200 steps neither close it nor bring it below τ·b."""
+`(a, b, J(b))` returned. Throws when `_BUCKLING_MAX_STEPS` steps neither close it nor bring
+it below τ·b."""
 function _newton_root!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb::Int)
     τ = _BUCKLING_TAU
     k = Ja + 1
@@ -593,7 +600,7 @@ function _newton_root!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb:
     v ./= norm(v)
     xbest = NaN
     closed = false
-    for _ in 1:200
+    for _ in 1:_BUCKLING_MAX_STEPS
         J, F, K = _buckling_count(st.prob, x)
         J > Ja ? (b = x; Jb = J) : (a = x)
         xr = _buckling_newton(st.prob, x, F, K, v)
@@ -621,8 +628,9 @@ function _newton_root!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb:
         x = xn
     end
     closed || b - a <= τ * b || throw(AsapAnalysisError(:nonconvergence,
-        "solve_buckling!: buckling root $k not isolated to a relative width $τ in 200 steps " *
-        "(bracket [$a, $b]).", (reason = :not_isolated, bracket = (a, b), steps = 200)))
+        "solve_buckling!: buckling root $k not isolated to a relative width $τ in " *
+        "$_BUCKLING_MAX_STEPS steps (bracket [$a, $b]).",
+        (reason = :not_isolated, bracket = (a, b), steps = _BUCKLING_MAX_STEPS)))
     dense(λ) = (c = _buckling_count(st.prob, λ); (c[2], c[3]))
     λr = _root_in(st.prob, a, Ja, b, Jb, xbest, v, dense, λ -> _buckling_count(st.prob, λ)[1])
     _record_root!(st, a, Ja, b, Jb, λr, v)
@@ -710,7 +718,7 @@ function _buckling_upper(prob::_BucklingProblem, λhat::Vector{Float64}, n::Int,
     end
     isfinite(cap) && return cap, count(cap)
     b = isempty(λhat) ? 1.0 : λhat[end]          # no estimate and no member count: double on J
-    for _ in 1:200
+    for _ in 1:_BUCKLING_MAX_STEPS
         J = count(b)
         J >= n && return b, J
         b *= 2
@@ -718,7 +726,7 @@ function _buckling_upper(prob::_BucklingProblem, λhat::Vector{Float64}, n::Int,
     throw(AsapAnalysisError(:nonconvergence,
         "solve_buckling!: no load factor with $n buckling roots below it was found (the " *
         "pencil gave $(length(λhat)) estimates and no member reaches its own buckling load).",
-        (reason = :no_bracket, bracket = nothing, steps = 200)))
+        (reason = :no_bracket, bracket = nothing, steps = _BUCKLING_MAX_STEPS)))
 end
 
 """
@@ -795,7 +803,7 @@ function _exact_first_root(model::Model)
     closed, rejected = false, false
     sparse_lu(λ) = (Kλ = _buckling_K(prob, λ); (lu(Kλ), Kλ))
     tc = _BUCKLING_TAU_CHECK
-    for _ in 1:400
+    for _ in 1:(2 * _BUCKLING_MAX_STEPS)
         # Newton from the last point below the root; after a rejected step, bisection (the same
         # factor would predict the same point again)
         xr = rejected ? NaN : _buckling_newton(prob, x, F, K, v)
@@ -833,7 +841,8 @@ function _exact_first_root(model::Model)
     end
     closed || b - a <= τ * b || throw(AsapAnalysisError(:nonconvergence,
         "critical_load_factor: the first buckling root was not isolated to a relative width $τ " *
-        "in 400 steps (bracket [$a, $b]).", (reason = :not_isolated, bracket = (a, b), steps = 400)))
+        "in $(2 * _BUCKLING_MAX_STEPS) steps (bracket [$a, $b]).",
+        (reason = :not_isolated, bracket = (a, b), steps = 2 * _BUCKLING_MAX_STEPS)))
     return _root_in(prob, a, 0, b, 1, xbest, v, sparse_lu, λ -> _buckling_spd(prob, λ, F0)[1] ? 0 : 1)
 end
 
