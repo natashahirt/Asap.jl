@@ -439,8 +439,23 @@ const _FD_ALT = Dict{Tuple, Any}(
 """snapshot/surface.jl, read (not regenerated)."""
 _fd_surface() = Base.include(Module(), joinpath(pkgdir(Asap), "snapshot", "surface.jl"))
 
+"""`s` split at its top-level commas (not those inside parentheses or braces)."""
+function _fd_split(s::AbstractString)
+    parts, depth, cur = String[], 0, IOBuffer()
+    for c in s
+        c in ('(', '{') && (depth += 1); c in (')', '}') && (depth -= 1)
+        if c == ',' && depth == 0
+            push!(parts, String(take!(cur)))
+        else
+            print(cur, c)
+        end
+    end
+    r = String(take!(cur)); isempty(strip(r)) || push!(parts, r)
+    return parts
+end
+
 """The form `name(argument names)` and the keyword names of a method as surface.jl prints
-it: `name(a::A, b::B{X, Y}; k1, k2) where {…}`."""
+it: `name(a::A, b::B{X, Y}; k1::K, k2) where {…}`."""
 function _fd_form(name::String, m::String)
     i0 = nextind(m, findfirst('(', m))
     depth, i, stop = 0, i0, 0
@@ -455,19 +470,9 @@ function _fd_form(name::String, m::String)
     end
     inner = m[i0:prevind(m, stop)]
     pos, kws = occursin("; ", inner) ? split(inner, "; "; limit = 2) : (inner, "")
-    parts, depth, cur = String[], 0, IOBuffer()
-    for c in pos
-        c in ('(', '{') && (depth += 1); c in (')', '}') && (depth -= 1)
-        if c == ',' && depth == 0
-            push!(parts, String(take!(cur)))
-        else
-            print(cur, c)
-        end
-    end
-    s = String(take!(cur)); isempty(strip(s)) || push!(parts, s)
-    argnames = [strip(first(split(p, "::"))) for p in parts]
-    return string(name, "(", join(argnames, ", "), ")"),
-           Set(Symbol(strip(k)) for k in split(kws, ",") if !isempty(strip(k)))
+    argname(p) = strip(first(split(p, "::")))
+    return string(name, "(", join(argname.(_fd_split(pos)), ", "), ")"),
+           Set(Symbol(argname(k)) for k in _fd_split(kws))
 end
 
 _fd_without(base::NamedTuple, k::Symbol) = NamedTuple{Tuple(n for n in keys(base) if n !== k)}(base)

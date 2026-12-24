@@ -2,7 +2,7 @@
 # The frozen public surface of Asap (proposal 0067 §5.1): the export list, every exported
 # type's parameters and supertype, the public fields (name and type) of every exported
 # struct type, every method of every exported function or type (positional argument names
-# and types, keyword names), and the value of every exported constant. Written to
+# and types, keyword names and types), and the value of every exported constant. Written to
 # snapshot/surface.jl; checked by test/test_frozen_surface.jl. Asap's own copy of the
 # mechanism of MenegrothRoot's scripts/snapshot_surface.jl (which loads MenegrothRoot and
 # records its surface), with 0067's additions (types, field types, methods, constants, the
@@ -37,7 +37,8 @@ function check_method_module(name::Symbol, m::Method)
     return nothing
 end
 
-"""`Name{T<:B, …} <: Super` for an exported type (its parameters and supertype)."""
+"""`struct Name{T<:B, …} <: Super` for an exported type: its kind (abstract, primitive,
+mutable or immutable struct), parameters and supertype."""
 function type_string(obj::Type)
     T = Base.unwrap_unionall(obj)
     T isa DataType || return string("= ", _str(obj))           # an exported alias of a Union
@@ -45,7 +46,9 @@ function type_string(obj::Type)
         string(p.name, p.lb === Union{} ? "" : string(">:", _str(p.lb)),
                p.ub === Any ? "" : string("<:", _str(p.ub))) : _str(p)
     ps = isempty(T.parameters) ? "" : string("{", join(map(tvs, T.parameters), ", "), "}")
-    return string(nameof(T), ps, " <: ", _str(supertype(T)))
+    kind = isabstracttype(T) ? "abstract type " : isprimitivetype(T) ? "primitive type " :
+           ismutabletype(T) ? "mutable struct " : "struct "
+    return string(kind, nameof(T), ps, " <: ", _str(supertype(T)))
 end
 
 _unwrap(obj) = obj isa UnionAll ? Base.unwrap_unionall(obj) : obj
@@ -69,21 +72,44 @@ function _decls(m::Method)
     return tv, [Base.argtype_decl(env, argnames[i], sig, i, m.nargs, m.isva) for i in 2:m.nargs]
 end
 
-"""`name(a::A, b::B; k1, k2) where {T}` for method `m` of the exported `name`. Keywords
-sorted (their order is not part of a call). A method generated for an omitted positional
-default forwards its keywords as `kwargs...`; it takes the keywords of the method it was
-generated from (same file and line, more positional arguments). Any other `...` keyword
-is an error: reflection cannot see the names behind it (0067 §5.1)."""
+_decl_string((a, t)) = isempty(t) ? string(a) : string(a, "::", t)
+
+"""The keywords of `m` as `k::T` (bare `k` when untyped; 0067 §1 item 3 freezes their
+types): the leading positional arguments of its keyword-body method, which
+`Base.bodyfunction` finds, or for an inner constructor the closure its code calls."""
+function _kw_decls(m::Method)
+    kws = Base.kwarg_decl(m)
+    isempty(kws) && return String[]
+    f = Base.bodyfunction(m)
+    if f === nothing
+        q = [st.value for st in Base.uncompressed_ast(m).code if st isa QuoteNode && st.value isa Function]
+        length(q) == 1 || error("snapshot_surface: no keyword body found for $(m.sig) ($(m.file):$(m.line)).")
+        f = only(q)
+    end
+    body = only(o for o in methods(f) if o.nargs == m.nargs + length(kws) + 1)
+    _, decls = _decls(body)
+    first.(decls[1:length(kws)]) == string.(kws) ||
+        error("snapshot_surface: the keyword body of $(m.sig) does not lead with its keywords.")
+    return _decl_string.(decls[1:length(kws)])
+end
+
+"""`name(a::A, b::B; k1::K1, k2) where {T}` for method `m` of the exported `name`.
+Keywords sorted (their order is not part of a call). A method generated for an omitted
+positional default forwards its keywords as `kwargs...`; it takes the keywords of the
+method it was generated from (same file and line, more positional arguments). Any other
+`...` keyword is an error: reflection cannot see the names behind it (0067 §5.1)."""
 function method_string(name::Symbol, m::Method, all::Vector{Method})
     tv, decls = _decls(m)
-    args = join([isempty(t) ? string(a) : string(a, "::", t) for (a, t) in decls], ", ")
+    args = join(_decl_string.(decls), ", ")
     kws = string.(Base.kwarg_decl(m))
     if any(k -> endswith(k, "..."), kws)
         full = [o for o in all if o !== m && o.file === m.file && o.line == m.line &&
                 o.nargs > m.nargs && !any(k -> endswith(string(k), "..."), Base.kwarg_decl(o))]
         isempty(full) && error("snapshot_surface: $name has a method with a varargs keyword " *
             "($(m.sig), $(m.file):$(m.line)); spell its keywords (0067 §5.1).")
-        kws = string.(Base.kwarg_decl(first(full)))
+        kws = _kw_decls(first(full))
+    else
+        kws = _kw_decls(m)
     end
     s = string(name, "(", args, isempty(kws) ? "" : "; " * join(sort!(kws), ", "), ")")
     return isempty(tv) ? s : string(s, " where {", join(_str.(tv), ", "), "}")
