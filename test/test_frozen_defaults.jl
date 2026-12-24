@@ -145,6 +145,13 @@ function _fd_strip()
     return xy, beams, [(0.0, 1.0)], types, ns
 end
 
+"""Two panels along x sharing a continuous edge, for `strip_line_moments`: outlines, axes,
+edge types (the end moments are 2.625 m² per Pa at the shared edge)."""
+_fd_panels() = ([[(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)], [(4.0, 0.0), (9.0, 0.0), (9.0, 3.0), (4.0, 3.0)]],
+                [[(1.0, 0.0)], [(1.0, 0.0)]],
+                [[:discontinuous, :continuous, :discontinuous, :discontinuous],
+                 [:discontinuous, :discontinuous, :discontinuous, :continuous]])
+
 """The portal's first-order state, its factor, a one-column basis and its solve."""
 function _fd_solved()
     m = _fd_portal()
@@ -200,7 +207,7 @@ const _FD_FIX = Dict{String, Tuple{NamedTuple, Function}}(
         kw -> _fd_obs(_fd_try(() -> Shell(_fd_corners(), _FD_SHSEC; kw...)))),
     "strip_split(outline, beams, axes, edge_types, pressure)" => ((;), kw -> begin
         xy, beams, ax, types, _ = _fd_strip()
-        _fd_obs(strip_split(xy, beams, ax, types, 4.0e3; kw...))
+        _fd_obs(_fd_try(() -> strip_split(xy, beams, ax, types, 4.0e3; kw...)))
     end),
     # Every vertex is a beam end, so a moving outline needs its node seeds: `nodes = :seeded`
     # stands for them (the nodes are built in the call); without them the call throws.
@@ -210,6 +217,13 @@ const _FD_FIX = Dict{String, Tuple{NamedTuple, Function}}(
         get(kw, :nodes, ()) === :seeded && (kw = merge(kw, (nodes = [n => (d..., 0.0) for (n, d) in zip(ns, dxy)],)))
         split = strip_split(xy, beams, ax, types, 4.0e3)
         _fd_obs(_fd_try(() -> strip_split_tangent(split, xy, dxy, beams, ax, types; kw...)))
+    end),
+    "strip_line_moments(outlines, axes, edge_types)" => ((;), kw -> _fd_obs(_fd_try(() -> strip_line_moments(_fd_panels()...; kw...)))),
+    "strip_line_moments_tangent(end_moments, outlines, doutlines, axes, edge_types)" => ((;), kw -> begin
+        outs, ax, types = _fd_panels()
+        em = strip_line_moments(outs, ax, types)
+        dout = [fill((0.0, 0.0), 4), [(0.0, 0.0), (1.0, 0.0), (1.0, 0.0), (0.0, 0.0)]]   # the far edge moves
+        _fd_obs(_fd_try(() -> strip_line_moments_tangent(em, outs, dout, ax, types; kw...)))
     end),
     # Model, solve, recovery
     "update!(model)" => ((;), kw -> begin
@@ -306,6 +320,10 @@ _fd_alts(alts...; with = (;)) = _FDAlts(collect(Any, alts), with)
 
 const _FD_HALVES = [ShellRegion([(0.0, 0.0), (0.65, 0.0), (0.65, 1.0), (0.0, 1.0)]; id = :L, family = :h),
                     ShellRegion([(0.65, 0.0), (1.3, 0.0), (1.3, 1.0), (0.65, 1.0)]; id = :R, family = :h)]
+# End moments on the strip fixture's first edge (m² per Pa per station), and a hole in the
+# first of the two panels
+const _FD_EM = [[(0.0, 2.0), (1.0, 2.0)], [(0.0, 0.0), (1.0, 0.0)], [(0.0, 0.0), (1.0, 0.0)], [(0.0, 0.0), (1.0, 0.0)]]
+const _FD_HOLE1 = [[[(1.0, 1.0), (2.0, 1.0), (2.0, 2.0)]], Vector{NTuple{2, Float64}}[]]
 _fd_refine() = (refinement_edge_length = 0.1, interior_nodes = () -> [Node([0.6, 0.5, 0.0], :free)])
 const _FD_TRI = _fd_tri()
 const _FD_ALT = Dict{Tuple, Any}(
@@ -402,9 +420,18 @@ const _FD_ALT = Dict{Tuple, Any}(
     ("Shell(corners, section)", :material_axis) => (0.0, 1.0, 0.0),
     ("Shell(corners, section)", :reference_normal) => (0.0, 0.0, -1.0),
     ("strip_split(outline, beams, axes, edge_types, pressure)", :holes) => [[(1.0, 1.0), (2.0, 1.0), (2.0, 2.0)]],
+    ("strip_split(outline, beams, axes, edge_types, pressure)", :end_moments) => _FD_EM,
+    ("strip_split(outline, beams, axes, edge_types, pressure)", :envelope) => true,     # without end_moments: throws
     ("strip_split_tangent(split, outline, doutline, beams, axes, edge_types)", :holes) => [[(1.0, 1.0), (2.0, 1.0), (2.0, 2.0)]],
     ("strip_split_tangent(split, outline, doutline, beams, axes, edge_types)", :dholes) => [[(0.0, 0.0), (0.0, 0.0), (0.0, 0.0)]],
     ("strip_split_tangent(split, outline, doutline, beams, axes, edge_types)", :nodes) => :seeded,
+    ("strip_split_tangent(split, outline, doutline, beams, axes, edge_types)", :end_moments) => _FD_EM,      # not the split's: throws
+    ("strip_split_tangent(split, outline, doutline, beams, axes, edge_types)", :dend_moments) => _FD_EM,
+    ("strip_split_tangent(split, outline, doutline, beams, axes, edge_types)", :envelope) => true,           # without end_moments: throws
+    ("strip_line_moments(outlines, axes, edge_types)", :holes) => _FD_HOLE1,
+    ("strip_line_moments_tangent(end_moments, outlines, doutlines, axes, edge_types)", :holes) => _FD_HOLE1,  # no dholes: throws
+    ("strip_line_moments_tangent(end_moments, outlines, doutlines, axes, edge_types)", :dholes) =>
+        [[[(0.0, 0.0), (0.0, 0.0), (0.0, 0.0)]], Vector{NTuple{2, Float64}}[]],                          # no holes: throws
     ("update!(model)", :values_only) => true,
     ("update!(model)", :loads_only) => true,
     ("update!(model)", :geometry) => true,

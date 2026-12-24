@@ -62,6 +62,7 @@ include("Tributary/polygon_utils.jl")
 include("Tributary/one_way.jl")
 
 include("Loads/strip_split.jl")          # A-47 3b: cell pressure onto edge beams
+include("Tributary/strip_line.jl")       # 0092 MT1: strip-line support moments
 
 include("Model/model/model_common.jl")
 include("Model/model/mixed_model.jl")
@@ -122,7 +123,8 @@ export RigidLink, ShellElement, ShellTri3
 export Shell, ShellPatch, ShellRegion, region_triangles
 # Loads and tributary
 export AbstractLoad, ElementLoad, NodeForce, NodeMoment, LineLoad, PointLoad, TributaryLoad, AreaLoad
-export TributarySplit, strip_split, strip_split_tangent, pressure_seed
+export TributarySplit, strip_split, strip_split_tangent, pressure_seed, strip_line_moments,
+       strip_line_moments_tangent
 # Model
 export Model, process!, update!, check_equilibrium, AsapAnalysisError, ANALYSIS_ERROR_KINDS
 # Solve

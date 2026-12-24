@@ -210,8 +210,11 @@ function rec_model!(d, m; elements = true)
 end
 
 """The fields of a `ModalResult` read on every tree: since 0067 D-3 it stores `omegas` only
-(`frequencies`, `periods` and `n_modes` were derived from it), so those are not recorded."""
-_modal_rec(r) = (; omegas = r.omegas, mode_shapes = r.mode_shapes, mass_type = r.mass_type)
+(`frequencies`, `periods` and `n_modes` were derived from it), so those are not recorded.
+The certificate `bound`, `count` (0066 §2.7) is recorded where the tree has it."""
+_modal_rec(r) = hasfield(typeof(r), :bound) ?
+    (; omegas = r.omegas, mode_shapes = r.mode_shapes, mass_type = r.mass_type, bound = r.bound, count = r.count) :
+    (; omegas = r.omegas, mode_shapes = r.mode_shapes, mass_type = r.mass_type)
 """Record an eigen result plus `spectrum`: every eigenvalue of the full problem the solver
 works on, sorted, for the backward-error rules in TOLERANCES (scale max|spectrum|, gaps
 to every other eigenvalue). Modal: λ = ω² of K_ff φ = λ M_ff φ, built and solved as
@@ -241,12 +244,16 @@ function rec_modal!(d, r, m)
 end
 # The pencil solve_buckling! solves: from 0062 piece 2 the first-order term of the exact
 # element (assemble_geometric_stiffness is the exact ΔK(N)); before, the cubic K_G.
-_buckling_pencil(m) = hasmethod(Asap._assemble_geometric_stiffness, Tuple{Model, Bool}, (:first_order,)) ?
+# A-775: the solver's own pencil where it exists (`_first_order_kg`, which adds the links' H
+# on a linked model), else the first-order term, else the cubic K_G.
+_buckling_pencil(m) = isdefined(Asap, :_first_order_kg) ? Asap._first_order_kg(m) :
+    hasmethod(Asap._assemble_geometric_stiffness, Tuple{Model, Bool}, (:first_order,)) ?
     Asap._assemble_geometric_stiffness(m, false; first_order = true) : assemble_geometric_stiffness(m)
 """Whether `m`'s links tie DOFs on a base whose modal and buckling read them (0061 piece 5)."""
 _linked(m) = hasfield(Model, :_T) && isdefined(Asap, :_eigen_reduction) && m._T !== nothing
 function rec_buckling!(d, r, m; σ = nothing)
     harvest!(d, "result", r); d["result"]["mode_shapes"] = _signfix(r.mode_shapes)
+    delete!(d["result"], "n_modes")      # 0067 D-6: dropped, = length(load_factors); not recorded on any tree
     free = m.freeDOFs
     Kgfull = σ === nothing ? _buckling_pencil(m) : assemble_geometric_stiffness(m, σ)
     K = Matrix(m.S[free, free])
@@ -278,7 +285,7 @@ end
 function _exact_roots(m, r)
     prob = Asap._BucklingProblem(m)
     dofs = _linked(m) ? prob.dofs : m.freeDOFs           # the reduced DOFs with links (0061)
-    for i in 1:r.n_modes
+    for i in eachindex(r.load_factors)
         φ = r.mode_shapes[dofs, i]
         all(iszero, φ) && continue
         norm(Asap._buckling_K(prob, r.load_factors[i]) * φ) <= 1e-8 * norm(Asap._buckling_K(prob, 0.0) * φ) ||

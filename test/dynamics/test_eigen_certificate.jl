@@ -1,0 +1,233 @@
+#=
+The eigen certificate: `bound` and `count` on ModalResult and BucklingResult (proposal 0066
+§2.7, §8), filled by today's dense solves.
+
+`count` is the number of eigenvalues of the problem below `bound` (ω² in [0, bound) for
+modes, load factors in (0, bound) for buckling) and the result holds the lowest of them. The
+oracle here is not the code under test: every count is checked against the whole spectrum,
+computed here by a separate dense solve of the same matrices (modes and the pencil), or for
+the exact frame solve against the roots of a larger solve of the same model.
+=#
+
+using Test
+using Asap
+using LinearAlgebra
+
+const _EC_RTOL = 1e-6            # Asap._EIG_CLUSTER_RTOL, the gap the bound keeps
+
+"""Cantilever column along z, `n` elements, fixed at the base, `P` (N, + = compression) on
+top. SI numbers throughout."""
+function _ec_column(; Iz = 2e-5, Iy = 1e-5, n = 4, H = 4.0, P = 1e5)
+    nodes = [Node([0.0, 0.0, H * i / n], i == 0 ? :fixed : :free) for i in 0:n]
+    sec = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = Iz, Iy = Iy, J = 1e-5, ρ = 7850.0)
+    els = [Element(nodes[i], nodes[i + 1], sec) for i in 1:n]
+    m = Model(nodes, els, Asap.AbstractLoad[NodeForce(nodes[end], [0.0, 0.0, -P])])
+    process!(m)
+    return m
+end
+
+"""Pinned column (one element), lateral DOFs and twist held at the base, lateral DOFs held at
+the top, `P` (N, + = compression) on top: Euler roots in both planes."""
+function _ec_pinned(; Iz = 2e-5, Iy = 1.2e-5, P = 1e5, L = 3.0)
+    F, T = false, true
+    a = Node([0.0, 0.0, 0.0], [F, F, F, T, T, F]); b = Node([0.0, 0.0, L], [F, F, T, T, T, F])
+    sec = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = Iz, Iy = Iy, J = 1e-5, ρ = 0.0)
+    return Model([a, b], [Element(a, b, sec)], Asap.AbstractLoad[NodeForce(b, [0.0, 0.0, -P])])
+end
+
+"""Simply supported square plate, `n × n` cells of two ShellTri3, side 1 m, t = 10 mm, with
+`loads(nodes)` applied (none by default)."""
+function _ec_plate(n; loads = nodes -> Asap.AbstractLoad[])
+    nodes = Node[]
+    for j in 0:n, i in 0:n
+        x, y = i / n, j / n
+        edge = i == 0 || i == n || j == 0 || j == n
+        dof = (!(i == 0 && j == 0), !((i == 0 || i == n) && j == 0), !edge, true, true, true)
+        push!(nodes, Node([x, y, 0.0], collect(dof)))
+    end
+    sec = ShellSection(; t = 0.01, E = 200e9, ν = 0.3, ρ = 7850.0)
+    id(i, j) = j * (n + 1) + i + 1
+    els = ShellTri3[]
+    for j in 0:n-1, i in 0:n-1
+        push!(els, ShellTri3((nodes[id(i, j)], nodes[id(i + 1, j)], nodes[id(i + 1, j + 1)]), sec))
+        push!(els, ShellTri3((nodes[id(i, j)], nodes[id(i + 1, j + 1)], nodes[id(i, j + 1)]), sec))
+    end
+    m = Model(nodes, els, loads(nodes))
+    process!(m)
+    return m
+end
+
+"""Every ω² of the model's free-DOF pencil, ascending (an independent dense solve)."""
+function _ec_modal_spectrum(m, mass_type)
+    f = m.freeDOFs
+    K = Matrix(m.S)[f, f]
+    M = zeros(m.nDOFs, m.nDOFs); assemble_mass_matrix!(M, m; type = mass_type); M = M[f, f]
+    return sort(eigvals(Symmetric((K + K') / 2), Symmetric((M + M') / 2)))
+end
+
+"""Every μ = 1/λ of the free-DOF buckling pencil (−K_G)φ = μKφ, ascending."""
+function _ec_pencil_mu(m, Kg)
+    f = m.freeDOFs
+    K = Matrix(m.S)[f, f]; G = -Matrix(Kg)[f, f]
+    return sort(eigvals(Symmetric((G + G') / 2), Symmetric((K + K') / 2)))
+end
+
+"""The number of negative eigenvalues of the symmetric `A`, exactly: LDLᵀ without pivoting in
+256-bit arithmetic (throws on an exact zero pivot). An oracle that shares no rounding with
+the solvers."""
+function _ec_exact_neg(A::AbstractMatrix{Float64})
+    setprecision(BigFloat, 256) do
+        X = BigFloat.(Matrix(A)); n = size(X, 1); neg = 0
+        for k in 1:n
+            d = X[k, k]
+            iszero(d) && error("exact zero pivot")
+            d < 0 && (neg += 1)
+            for j in (k + 1):n
+                f = X[j, k] / d
+                iszero(f) && continue
+                @inbounds for i in j:n
+                    X[i, j] -= f * X[i, k]
+                end
+            end
+        end
+        neg
+    end
+end
+
+"""The pencil count's two oracles at `bound`: the Float64 Bunch–Kaufman inertia and the exact
+inertia of `K + bound·Kg` on the free DOFs."""
+function _ec_pencil_inertia(m, Kg, bound)
+    f = m.freeDOFs
+    A = Matrix(m.S)[f, f] .+ bound .* Matrix(Kg)[f, f]
+    A = (A .+ A') ./ 2
+    return inertia(bunchkaufman(Symmetric(A)))[2], _ec_exact_neg(A)
+end
+
+"""The exact frame solve's count J(bound) = J₀ + s{K(bound)}, s exactly (256-bit)."""
+function _ec_frame_count_exact(m, bound)
+    prob = Asap._BucklingProblem(m)
+    K = Matrix(Asap._buckling_K(prob, bound))
+    return Asap._buckling_J0(prob, bound) + _ec_exact_neg((K .+ K') ./ 2)
+end
+
+@testset "Eigen certificate: bound and count (0066 §2.7)" begin
+
+    @testset "modes: count is the eigenvalues below bound" begin
+        for mt in (MASS_CONSISTENT, MASS_LUMPED)
+            m = _ec_column()
+            r = modal_analysis(m; n_modes = 3, mass_type = mt)
+            s = _ec_modal_spectrum(m, mt)
+            @test isfinite(r.bound)
+            @test r.count == count(<(r.bound), s)
+            @test r.count >= length(r.omegas)
+            @test s[r.count] < r.bound < s[r.count + 1]
+            @test r.bound > r.omegas[end]^2 * (1 + _EC_RTOL)         # past the last mode by the gap
+        end
+    end
+
+    @testset "modes: a double mode is counted whole" begin
+        # Iz = Iy: the two sway planes give exact doubles; asking for one mode certifies both.
+        m = _ec_column(; Iz = 1.5e-5, Iy = 1.5e-5)
+        s = _ec_modal_spectrum(m, MASS_CONSISTENT)
+        @test abs(s[2] - s[1]) <= 1e-10 * s[1]                       # the fixture is a double
+        r = modal_analysis(m; n_modes = 1)
+        @test r.count == 2
+        @test s[2] < r.bound < s[3]
+        # a simple last mode: the count equals the modes returned
+        rr = modal_analysis(_ec_column(); n_modes = 1)
+        @test rr.count == 1
+    end
+
+    @testset "modes: every mode asked gives bound Inf" begin
+        m = _ec_column(; n = 2)
+        nf = length(m.freeDOFs)
+        r = modal_analysis(m; n_modes = nf)
+        @test r.bound == Inf
+        @test r.count == nf
+    end
+
+    @testset "pencil buckling (σ): count is the factors in (0, bound)" begin
+        m = _ec_plate(4)
+        σ = [-1e5, 0.0, 0.0]                                        # N/m, near Ncr ≈ 7e5
+        r = solve_buckling!(m, σ; n = 2)
+        μ = _ec_pencil_mu(m, assemble_geometric_stiffness(m, σ))
+        λ = sort(1 ./ filter(>(0), μ))
+        @test isfinite(r.bound)
+        @test r.count == count(<(r.bound), λ)
+        @test r.count >= length(r.load_factors) == 2
+        @test r.bound > r.load_factors[end]
+        @test (r.count, r.count) == _ec_pencil_inertia(m, assemble_geometric_stiffness(m, σ), r.bound)
+    end
+
+    @testset "pencil buckling (σ): fewer factors than asked" begin
+        # Pure shear: μ comes in ± pairs, so about half the DOFs have a positive factor. At a
+        # load near the critical one (μ of order 1) the round-off μ ≈ 1e-17 lie far below the
+        # cutoff 1e-10·max μ, so both dense solves keep the same factors.
+        m = _ec_plate(3)
+        σ = [0.0, 0.0, 1e5]
+        nf = length(m.freeDOFs)
+        r = solve_buckling!(m, σ; n = nf)
+        μ = _ec_pencil_mu(m, assemble_geometric_stiffness(m, σ))
+        μcut = 1e-10 * maximum(μ)
+        @test length(r.load_factors) < nf
+        @test r.count == length(r.load_factors)
+        @test isapprox(r.bound, 1 / μcut; rtol = 1e-8)              # the cutoff; two dense solves of one matrix
+        @test r.count == count(x -> 0 < x < r.bound, 1 ./ filter(>(0), μ))
+        @test (r.count, r.count) == _ec_pencil_inertia(m, assemble_geometric_stiffness(m, σ), r.bound)
+    end
+
+    @testset "pencil buckling (σ): a plate in tension, count from the inertia" begin
+        # Critic of piece 0 (24 Dec 2026): in tension the dense solve returns round-off factors
+        # (1e16 and up, register A-782; their removal is piece 1, T6a). The count must be the
+        # true one, 0, not the number returned: count < length(load_factors) exposes them.
+        for σ in ([1e5, 1e5, 0.0], [1e5, 0.0, 0.0]), n in (1, 2, 4, 8)
+            m = _ec_plate(4)
+            r = solve_buckling!(m, σ; n = n)
+            isfinite(r.bound) || continue                          # (Inf, 0): nothing returned
+            @test (r.count, r.count) == _ec_pencil_inertia(m, assemble_geometric_stiffness(m, σ), r.bound)
+            @test r.count == 0
+        end
+    end
+
+    @testset "pencil buckling (σ): no positive factor gives (Inf, 0)" begin
+        m = _ec_plate(3)
+        r = @test_logs (:warn, r"No valid buckling modes") solve_buckling!(m, [0.0, 0.0, 0.0]; n = 2)
+        @test length(r.load_factors) == 0
+        @test r.bound == Inf
+        @test r.count == 0
+        # shell-only, transverse load only: no membrane force, K_G = 0, no factor (0067 D-6:
+        # critical_load_factor reads isempty(load_factors), not the dropped n_modes)
+        mp = _ec_plate(3; loads = nodes -> Asap.AbstractLoad[NodeForce(nodes[6], [0.0, 0.0, -1e3])])
+        @test (@test_logs (:warn, r"No valid buckling modes") critical_load_factor(mp)) == Inf
+    end
+
+    @testset "exact frame solve: count against a larger solve" begin
+        m = _ec_pinned()
+        r = solve_buckling!(m; n = 2)
+        r6 = solve_buckling!(_ec_pinned(); n = 6)
+        @test isfinite(r.bound)
+        @test r.load_factors[end] < r.bound <= r.load_factors[end] * (1 + 2 * _EC_RTOL)   # at most λ_n(1 + 2·rtol)
+        @test r6.load_factors[end] >= r.bound                       # r6 reaches past the bound
+        @test r.count == count(<(r.bound), r6.load_factors)
+        @test r.count == 2
+        @test r.count == _ec_frame_count_exact(m, r.bound)              # the exact inertia
+    end
+
+    @testset "exact frame solve: a double root is counted whole" begin
+        m = _ec_pinned(; Iz = 1.5e-5, Iy = 1.5e-5)
+        r = solve_buckling!(m; n = 1)
+        r4 = solve_buckling!(_ec_pinned(; Iz = 1.5e-5, Iy = 1.5e-5); n = 4)
+        @test abs(r4.load_factors[2] - r4.load_factors[1]) <= 1e-10 * r4.load_factors[1]
+        @test r.count == 2
+        @test r.count == count(<(r.bound), r4.load_factors)
+        @test r.count == _ec_frame_count_exact(m, r.bound)
+    end
+
+    @testset "exact frame solve: nothing compressed gives (Inf, 0)" begin
+        m = _ec_pinned(; P = -1e5)                                  # tension
+        r = @test_logs (:warn, r"No valid buckling modes") solve_buckling!(m; n = 2)
+        @test length(r.load_factors) == 0
+        @test r.bound == Inf
+        @test r.count == 0
+    end
+end

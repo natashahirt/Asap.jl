@@ -364,7 +364,7 @@ end
         res = solve_buckling!(model; n = 4)
         S = _nx_mirror(model, nodes)
         @test minimum(diff(res.load_factors)) / res.load_factors[1] > 1e-3
-        for i in 1:res.n_modes
+        for i in 1:length(res.load_factors)
             φ = res.mode_shapes[:, i]
             s = sign(dot(S * φ, φ))
             @test norm(S * φ - s * φ) / norm(φ) < 1e-8   # eigenvectors of a non-symmetric eig; ~cond·eps

@@ -61,7 +61,7 @@ using LinearAlgebra: norm
         λ_computed = result.load_factors[1]
         
         # Check within 5% (mesh refinement affects accuracy)
-        @test result.n_modes >= 1
+        @test length(result.load_factors) >= 1
         @test isapprox(λ_computed, λ_expected, rtol=0.05)
         
         println("Cantilever buckling:")
@@ -124,7 +124,7 @@ using LinearAlgebra: norm
         λ_expected = P_cr_euler / ustrip(u"N", P_applied)
         λ_computed = result.load_factors[1]
         
-        @test result.n_modes >= 1
+        @test length(result.load_factors) >= 1
         # Relax tolerance since K=0.7 is approximate
         @test isapprox(λ_computed, λ_expected, rtol=0.10)
         

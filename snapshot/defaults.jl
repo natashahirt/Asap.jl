@@ -129,9 +129,22 @@
         ("Shell(corners, section)", :material_axis, nothing, :keyword),
         ("Shell(corners, section)", :reference_normal, (0.0, 0.0, 1.0), :keyword),
         ("strip_split(outline, beams, axes, edge_types, pressure)", :holes, Vector{NTuple{2, Float64}}[], :keyword),
+        ("strip_split(outline, beams, axes, edge_types, pressure)", :end_moments, nothing, :keyword),
+        ("strip_split(outline, beams, axes, edge_types, pressure)", :envelope, false, :keyword),
         ("strip_split_tangent(split, outline, doutline, beams, axes, edge_types)", :holes, Vector{NTuple{2, Float64}}[], :keyword),
         ("strip_split_tangent(split, outline, doutline, beams, axes, edge_types)", :dholes, Vector{NTuple{2, Float64}}[], :keyword),
         ("strip_split_tangent(split, outline, doutline, beams, axes, edge_types)", :nodes, (), :keyword),
+        ("strip_split_tangent(split, outline, doutline, beams, axes, edge_types)", :end_moments, nothing, :keyword),
+        ("strip_split_tangent(split, outline, doutline, beams, axes, edge_types)", :dend_moments, nothing, :keyword),
+        ("strip_split_tangent(split, outline, doutline, beams, axes, edge_types)", :envelope, false, :keyword),
+        # One empty hole list per panel, a default computed from `outlines`: its value on the
+        # fixture's two panels (0092 piece 1, Asap 0.16.0).
+        ("strip_line_moments(outlines, axes, edge_types)", :holes,
+         [Vector{NTuple{2, Float64}}[], Vector{NTuple{2, Float64}}[]], :keyword),
+        ("strip_line_moments_tangent(end_moments, outlines, doutlines, axes, edge_types)", :holes,
+         [Vector{NTuple{2, Float64}}[], Vector{NTuple{2, Float64}}[]], :keyword),
+        ("strip_line_moments_tangent(end_moments, outlines, doutlines, axes, edge_types)", :dholes,
+         [Vector{NTuple{2, Float64}}[], Vector{NTuple{2, Float64}}[]], :keyword),
         # Model, solve, recovery
         ("update!(model)", :values_only, false, :keyword),
         ("update!(model)", :loads_only, false, :keyword),
