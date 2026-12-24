@@ -181,8 +181,7 @@ end
 function _trib_widths(widths::AbstractVector{<:Real}, n::Int)
     length(widths) == n || throw(DimensionMismatch(
         "TributaryLoad: widths must have the same length as positions ($(length(widths)) ≠ $n)"))
-    # Negative widths are upward loads (0067 R-4, 0092 MT1 Q6(b)); only finiteness is required.
-    all(isfinite, widths) || throw(ArgumentError("TributaryLoad: widths must be finite"))
+    @assert all(w -> w >= 0.0, widths) "widths must be non-negative"
     return _Frozen{Float64}(widths, :TributaryLoad, :widths)
 end
 

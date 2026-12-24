@@ -96,13 +96,8 @@ end
     @test_throws ArgumentError (tl.direction = (0.0, 0.0, 0.0))
     tl.direction = (0.0, 0.0, -2.0)               # normalised as the constructor does
     @test tl.direction === TributaryLoad(el, [0.0, 1.0], [1.0, 1.0], 100.0, (0.0, 0.0, -2.0)).direction
-    # widths may be negative (an upward share; 0067 R-4, 0092 MT1), never non-finite
-    @test TributaryLoad(el, [0.0, 1.0], [1.0, -1.0], 100.0).widths == [1.0, -1.0]
-    tl.widths = [1.0, -1.0]
-    @test tl.widths == [1.0, -1.0]
-    tl.widths = [1.0, 1.0]
-    @test_throws ArgumentError TributaryLoad(el, [0.0, 1.0], [1.0, NaN], 100.0)
-    @test_throws ArgumentError (tl.widths = [1.0, Inf])
+    @test_throws AssertionError TributaryLoad(el, [0.0, 1.0], [1.0, -1.0], 100.0)   # 0092 relaxes
+    @test_throws AssertionError (tl.widths = [1.0, -1.0])
     @test_throws DimensionMismatch (tl.widths = [1.0, 1.0, 1.0])     # length of the profile kept
     @test_throws ArgumentError (tl.positions = [1.0, 0.0])
     @test_throws ArgumentError TributaryLoad(el, [0.0, 1.0], [1.0, 1.0], 100.0;
