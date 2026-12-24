@@ -32,7 +32,7 @@ using LinearAlgebra: eigen, Symmetric, dot, norm, bunchkaufman, inertia, cholesk
 using SparseArrays: nnz
 
 """
-    _first_order_state!(model)
+    _first_order_state!(model, who)
 
 The first-order (linear) state that `solve_buckling!` and `solve_pdelta!` start from, on
 the pure path (docs/solve_plan.md §5.2; register A-14): factor S on the free DOFs
@@ -41,12 +41,12 @@ write `model.u` (m, rad), `model.compliance` and the post-processed element forc
 reactions, the operations of the writer's `solve!` in its order without the writer's
 factor slot (`model._factor` is not filled). Through the model's rigid links (proposal
 0061 §3.1) the load is `(Gᵀ(P − Pf))[dofs]` and `u = G u_r`. Processes the model first if
-needed.
+needed. `who` names the public caller in its refusals (the stale-edit message).
 """
-function _first_order_state!(model::Model)
+function _first_order_state!(model::Model, who::String)
     model.processed || process!(model)
     f = factor_stiffness(model)
-    _check_synced(model._log, _LOADS, "solve")
+    _check_synced(model._log, _LOADS, who)
     red = _reduction(f)
     F = vec(_reduce(red, reshape(model._P .- model._Pf, :, 1)))
     U = solve(f, F)
@@ -202,7 +202,7 @@ end
 - For accuracy, use sufficient mesh refinement in slender members
 """
 function solve_buckling!(model::Model; n::Int = 6)
-    _first_order_state!(model)  # processes the model first if needed
+    _first_order_state!(model, "solve_buckling!")  # processes the model first if needed
     # Without frame elements K(λ) = S + λK_G exactly: the pencil is the problem (0062 §4).
     isempty(model.frame_elements) &&
         return _solve_buckling_eigen(model, _first_order_kg(model), n)
@@ -842,7 +842,7 @@ first-order (linear) state, as `solve_buckling!` writes them. A P-Δ state from
 `solve_pdelta!` is replaced; read it before calling this.
 """
 function critical_load_factor(model::Model)
-    _first_order_state!(model)  # processes the model first if needed
+    _first_order_state!(model, "critical_load_factor")  # processes the model first if needed
     if isempty(model.frame_elements)
         result = _solve_buckling_eigen(model, _first_order_kg(model), 1)
         return result.n_modes > 0 ? result.load_factors[1] : Inf

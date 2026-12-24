@@ -245,6 +245,17 @@ end
     end
 end
 
+@testset "T1c: the first-order-state readers name themselves in the stale-load refusal (0067 P1)" begin
+    for name in (:solve_buckling!, :critical_load_factor, :solve_pdelta!)
+        fixture, setup, read = _RD_CASES[name]
+        h = fixture(); c = setup(h)
+        ld = h.m.loads[1]
+        ld.value = 2 .* collect(ld.value)          # a load edit, no update!
+        err = try read(h, c); nothing catch e; e end
+        @test err isa ArgumentError && startswith(err.msg, "$name: ")
+    end
+end
+
 # The methods T1 does not reach by name: the model-free readers of 0060 §2.7 (a caller's
 # `u` or loads) and the `condense_floor` build, which snapshots the counts (§2.8). They
 # take elements, not a model, so the T1 meta test does not classify them.

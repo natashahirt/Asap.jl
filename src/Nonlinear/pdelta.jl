@@ -105,7 +105,7 @@ function solve_pdelta!(model::Model;
                        verbose::Bool = false)
     
     # Initial linear solve (pure path; processes the model if needed)
-    _first_order_state!(model)
+    _first_order_state!(model, "solve_pdelta!")
     
     isempty(model.freeDOFs) && return PDeltaResult(0, NaN)   # no free DOFs: no sway, ratio undefined
     
@@ -174,7 +174,7 @@ function solve_pdelta!(model::Model;
     
     _throw_pdelta_nonconvergence(:max_iter, iter, rel_change, max_iter, tol)
     catch err
-        err isa InterruptException || _first_order_state!(model)
+        err isa InterruptException || _first_order_state!(model, "solve_pdelta!")
         rethrow()
     end
 end
