@@ -29,7 +29,7 @@ This is an extended fork of the [original Asap.jl](https://github.com/keithjlee/
 - **Strip split** - A slab cell's pressure onto its edge beams, one-way or two-way (`strip_split`)
 - **Area loads** - Unified surface pressure API for shells
 - **Shell queries** - Spatial queries and region integration for design strips
-- **Plain SI core** - Every value is a `Float64` in SI units and every geometric input is plain coordinates; Unitful and Meshes.jl inputs convert once through optional extensions (see [Units](#units))
+- **Plain SI core** - Every value is a `Float64` in SI units and every geometric input is plain coordinates; a caller holding Unitful quantities converts each at the call site with a named unit (see [Units](#units))
 
 ### Installation
 
@@ -70,7 +70,7 @@ steel_beam = Section(; A = 7.6e-3, E = 200e9, G = 77e9,   # W310×33
                      J = 2.0e-7, ρ = 7850.0)
 
 # Shell material
-slab_material = ShellMaterial(30u"GPa", 0.2; ρ=2400u"kg/m^3", name=:concrete)
+slab_material = (E = 30e9, ν = 0.2, ρ = 2400.0)    # name the material once, splat it
 
 # =============================================================================
 # Geometry: 2×2 bays, 6m × 6m each, 2 stories @ 3.5m
@@ -139,7 +139,7 @@ end
 # =============================================================================
 
 # Define shell section (thickness + material)
-slab_section = ShellSection(0.15u"m", slab_material)
+slab_section = ShellSection(; t = 0.15, slab_material...)
 
 shell_elements = ShellTri3[]
 
@@ -220,17 +220,11 @@ println("Base reaction at corner: ", nodes[1].reaction)
 
 Asap's structs and results hold plain `Float64` values in SI units (m, N, Pa, kg, s, rad).
 Geometric inputs are plain coordinates: points as `NTuple{2,Float64}` or
-`NTuple{3,Float64}` in m, triangles as index triples. Neither Unitful nor Meshes.jl is a
-dependency of the core; both are weak dependencies, and `using Asap` alone loads neither.
+`NTuple{3,Float64}` in m, triangles as index triples. Unitful is not a dependency of the
+core, and `using Asap` alone loads neither it nor Meshes.jl.
 
 - Asap takes no `Unitful` quantities (the Quantity extension was deleted, 0067 D17): a
   caller holding them converts each one at the call site with a named unit.
-- When Meshes is loaded (which loads Unitful too), the `AsapMeshesExt` extension adds
-  methods that take Meshes inputs (`Point`s, `Ring`, `Polygon`/`Ngon`, `SimpleMesh`),
-  read their coordinates in m (any length unit), and call the plain-coordinate method.
-  The results are those of the plain call. Tributary, span and convexity inputs are read
-  in plan (x, y; any z is dropped); a 2D `SimpleMesh` lies at z = 0.
-
 Keyword arguments and seed values take plain SI numbers only. Asap defines no units of
 its own: US units such as `kip` and `ksi` are not part of Asap.
 
@@ -315,24 +309,6 @@ w310 = Section(; A = 4.18e-3,   # m²
 # With quantities, convert each at the call site: A = ustrip(u"m^2", 4.18e-3u"m^2")
 ```
 
-### `ShellMaterial` (Shell Elements)
-
-Material definition for shells. Iteration-friendly for parametric studies.
-
-```julia
-# Create materials inline
-concrete = ShellMaterial(30u"GPa", 0.2; ρ=2400u"kg/m^3", name=:concrete)
-steel = ShellMaterial(200u"GPa", 0.3; ρ=7850u"kg/m^3", name=:steel)
-aluminum = ShellMaterial(70u"GPa", 0.33; ρ=2700u"kg/m^3", name=:aluminum)
-
-# Easy iteration
-for mat in [concrete, steel, aluminum]
-    shells = [ShellTri3(nodes, 0.15u"m", mat) for nodes in mesh]
-    model = Model(all_nodes, shells, loads)
-    solve!(model)
-end
-```
-
 ### Composite Materials
 
 For laminated shells, define plies and stacking sequences:
@@ -376,11 +352,8 @@ faceted; each node has 6 DOF, with a drilling penalty on θz. A triangle that is
 stiffness at two of its nodes: `process!` refuses one that hangs from a single node.
 
 ```julia
-# With explicit properties
-shell = ShellTri3((n1, n2, n3), 0.2u"m", 30u"GPa", 0.2; ρ=2400.0)
-
-# With ShellMaterial (preferred for iteration)
-shell = ShellTri3((n1, n2, n3), 0.2u"m", concrete_material)
+section = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 2400.0)
+shell = ShellTri3((n1, n2, n3), section)
 ```
 
 ### `CompositeShellTri3`
@@ -397,15 +370,11 @@ Combines thickness with material properties. Use this instead of passing thickne
 
 ```julia
 # Direct specification
-section = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3", name=:concrete)
+section = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 2400.0)
 
-# From ShellMaterial
-concrete = ShellMaterial(30u"GPa", 0.2; ρ=2400u"kg/m^3")
-section = ShellSection(0.15u"m", concrete)
-
-# Or create sections directly
-section_150mm = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
-section_200mm = ShellSection(0.20u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
+# A second thickness of the same material
+section_150mm = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 2400.0)
+section_200mm = ShellSection(; t = 0.20, E = 30e9, ν = 0.2, ρ = 2400.0)
 ```
 
 ### `Shell()` - Create Shell Elements
@@ -413,7 +382,7 @@ section_200mm = ShellSection(0.20u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
 Automatically triangulate any polygon into `ShellTri3` elements. Works with triangles, quads, or any convex/concave polygon.
 
 ```julia
-section = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
+section = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 2400.0)
 
 # Default refinement (n=4)
 shells = Shell((n1, n2, n3, n4), section; edge_support_type = :pinned)
@@ -467,21 +436,13 @@ The patch polygon becomes constrained edges in the triangulation, ensuring eleme
 
 ```julia
 # Define a thicker section for the drop panel
-drop_section = ShellSection(0.30u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
+drop_section = ShellSection(; t = 0.30, E = 30e9, ν = 0.2, ρ = 2400.0)
 
 # From center + dimensions (rectangular shorthand)
 patch = ShellPatch(3.0, 3.0, 1.0, 1.0, drop_section)
 
 # From polygon vertices in m (any simple polygon); the center is its area centroid
 patch = ShellPatch([(2.5, 2.5), (3.5, 2.5), (3.5, 3.5), (2.5, 3.5)], drop_section)
-
-# From a Meshes.jl polygon (loads AsapMeshesExt; read in m, then the method above)
-using Meshes
-patch = ShellPatch(
-    Quadrangle(Point(2.5, 2.5), Point(3.5, 2.5),
-               Point(3.5, 3.5), Point(2.5, 3.5)),
-    drop_section
-)
 
 # Use with Shell() via interior_patches keyword
 shells = Shell(corners, slab_section; edge_support_type = :pinned, interior_patches=[patch])
@@ -509,11 +470,10 @@ For shells with custom geometry (vaults, domes, imported meshes), Asap provides 
 | Input Format | Function Signature |
 |--------------|-------------------|
 | Raw points + triangles | `Shell(points, triangles, section, supports)` |
-| Meshes.jl SimpleMesh (with Meshes loaded) | `Shell(mesh, section, supports)` |
 
 Both share the same support options and produce the same shell elements.
 
-### 1. Raw Points + Triangles (Most Flexible)
+### Raw Points + Triangles
 
 Create shells from any point/connectivity data—from files, procedural generation, etc.
 
@@ -529,7 +489,7 @@ points = [
 # Define triangle connectivity (1-based indices)
 triangles = [(1, 2, 3), (2, 4, 3)]
 
-section = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
+section = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 2400.0)
 
 # Create shells with automatic support detection
 shells = Shell(points, triangles, section)           # pins all at z≈0
@@ -547,29 +507,6 @@ shells = Shell(points, triangles, section, :none)    # all free
 - `Vector{NTuple{3,Int}}` - tuples: `[(1,2,3), (2,4,3), ...]`
 - `Vector{Vector{Int}}` - vectors: `[[1,2,3], [2,4,3], ...]`
 
-### 2. Meshes.jl SimpleMesh
-
-For integration with the Julia geometry ecosystem (GeoIO, MeshIO, etc.). This method
-is in the `AsapMeshesExt` extension, which loads with Meshes: it reads the vertices in m
-(a 2D mesh lies at z = 0) and the triangles as index triples, then calls
-`Shell(points, triangles, section, supports)`. Every mesh element must be a triangle.
-
-```julia
-using Meshes   # loads AsapMeshesExt
-
-# Create mesh from points + connectivity
-pts = [Point(0.0, 0.0, 0.0), Point(1.0, 0.0, 0.0), ...]
-conn = [connect((1, 2, 3)), connect((2, 4, 3)), ...]
-mesh = SimpleMesh(pts, conn)
-
-# Or load from file via GeoIO
-# mesh = GeoIO.load("model.msh")
-
-shells = Shell(mesh, section)              # auto-pin at z≈0
-shells = Shell(mesh, section, :xz_plane)   # pin at y≈0
-shells = Shell(mesh, section, indices)     # explicit support indices
-```
-
 ### Support Options
 
 All mesh-based `Shell()` functions accept a `supports` argument:
@@ -585,7 +522,7 @@ All mesh-based `Shell()` functions accept a `supports` argument:
 **Tolerance:** Use `tol` keyword to adjust plane detection (default: 0.01 meters)
 
 ```julia
-shells = Shell(mesh, section, :xy_plane; tol=0.001)  # tighter tolerance
+shells = Shell(points, triangles, section, :xy_plane; tol=0.001)  # tighter tolerance
 ```
 
 ### Manual Boundary Condition Application
@@ -660,7 +597,7 @@ for j in 1:n, i in 1:n
 end
 
 # Create shells with all nodes free initially
-section = ShellSection(0.25u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
+section = ShellSection(; t = 0.25, E = 30e9, ν = 0.2, ρ = 2400.0)
 shells = Shell(points, triangles, section, :none)
 nodes = get_nodes(shells)
 
@@ -815,7 +752,7 @@ Shell elements inherently provide **diaphragm action** through their membrane (i
 ```julia
 # Concrete slab at floor level (E=30GPa, t=150mm)
 # Provides very stiff diaphragm through membrane action
-section = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
+section = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 2400.0)
 floor_shells = Shell((col1, col2, col3, col4), section; edge_support_type = :pinned)
 
 # Share nodes with columns → automatic load transfer
@@ -1145,7 +1082,7 @@ The docstring gives the rules, the tolerances and every refusal;
 
 **Shell Buckling**: The shell geometric stiffness implementation follows classical plate theory (Cook et al., Przemieniecki). The [FEniCSx-Shells](https://github.com/FEniCS-Shells/fenicsx-shells) nonlinear Naghdi demo was a helpful reference for understanding shell strain measures.
 
-**Dependencies**: This package builds on [DelaunayTriangulation.jl](https://github.com/DanielVandH/DelaunayTriangulation.jl). [Meshes.jl](https://github.com/JuliaGeometry/Meshes.jl) is an optional (weak) dependency that activates the `AsapMeshesExt` extension; [ForwardDiff.jl](https://github.com/JuliaDiff/ForwardDiff.jl) activates `AsapForwardDiffExt`.
+**Dependencies**: This package builds on [DelaunayTriangulation.jl](https://github.com/DanielVandH/DelaunayTriangulation.jl). [ForwardDiff.jl](https://github.com/JuliaDiff/ForwardDiff.jl) activates `AsapForwardDiffExt`.
 
 ---
 

@@ -33,9 +33,9 @@ const _FL_E = 30e9
 const _FL_RTOL = 1e-9
 
 function _fl_floor(; master = :floor, release = ntuple(_ -> false, 6), relk = 0,
-                   membrane_only = false, t = 0.2, tilt = 0.0)
+                   membrane_only = false, t = 0.2, tilt = 0.0, rot = 0.0)
     n = 9; h = 6.0 / (n - 1)
-    grid = [Node([(i - 1) * h, (j - 1) * h, tilt * (i - 1) * h], :free) for i in 1:n, j in 1:n]
+    grid = [Node([(i - 1) * h * cos(rot), (j - 1) * h, tilt * (i - 1) * h + (i - 1) * h * sin(rot)], :free) for i in 1:n, j in 1:n]
     sec() = ShellSection(; t = t, E = _FL_E, ν = 0.2, ρ = 0.0)
     shells = ShellTri3[]
     for i in 1:(n - 1), j in 1:(n - 1)
@@ -68,8 +68,12 @@ function _fl_oracle(fc, links, shells)
     rows = Vector{Vector{Pair{Int, Float64}}}()
     for l in links
         haskey(idx, l.nodeB) || continue
-        r = l.nodeB.position .- l.nodeA.position
-        # (θ × r)_x = θy rz − θz ry,  (θ × r)_y = θz rx − θx rz   (θ: c = 4, 5, 6)
+        r0 = l.nodeB.position .- l.nodeA.position
+        # the offset and rotations in the floor's basis (e1, e2, normal): on a tilted floor the
+        # in-plane equations are the e1, e2 components, θ = (θ_e1, θ_e2, θ_n) = c 4, 5, 6 (A-777)
+        r = [dot(fc.e1, r0), dot(fc.e2, r0), dot(fc.normal, r0)]
+        r[abs.(r) .<= 1e-12 * norm(r0)] .= 0.0          # round-off in r_n would add a variable and a gauge row
+        # (θ × r)_1 = θ2 r3 − θ3 r2,  (θ × r)_2 = θ3 r1 − θ1 r3
         cross = ((5 => r[3], 6 => -r[2]), (6 => r[1], 4 => -r[3]))
         for i in 1:2
             l.release[i] && continue
@@ -120,6 +124,22 @@ relS(a, b) = norm(a .- b) / norm(b)
         @test relS(fci.S, _fl_oracle(fci, h.links, h.shells)) < _FL_RTOL
         # the links stiffen the floor: dropping one moves S far beyond the tolerance
         @test relS(fci.S, _fl_oracle(fci, h.links[2:end], h.shells)) > 1e-4
+    end
+
+    @testset "tilted floor: the in-plane projection against the oracle (A-777)" for master in (:floor, :beside, :above)
+        h = _fl_floor(; master, tilt = 0.5)                  # slope 0.5: e1 = (1, 0, 0.5)/√1.25
+        fc = condense_floor(h.m, vcat(h.edge, [h.A]))
+        @test fc.e1[3] > 0.4 && fc.normal[3] < 0.95          # a tilted basis, not horizontal
+        @test relS(fc.S, _fl_oracle(fc, h.links, h.shells)) < _FL_RTOL
+    end
+
+    @testset "a floor turned about y is the flat floor: S is the same (congruence, A-777)" begin
+        h0 = _fl_floor(); fc0 = condense_floor(h0.m, vcat(h0.edge, [h0.A]))
+        S0 = copy(fc0.S)                                       # before the next model takes the nodes
+        h1 = _fl_floor(; rot = 0.4)
+        fc1 = condense_floor(h1.m, vcat(h1.edge, [h1.A]))
+        @test fc1.e1[3] > 0.3
+        @test relS(fc1.S, S0) < _FL_RTOL
     end
 
     @testset "a released in-plane translation is the slave's own DOF" begin

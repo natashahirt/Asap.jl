@@ -96,8 +96,10 @@ end
     @test_throws ArgumentError (tl.direction = (0.0, 0.0, 0.0))
     tl.direction = (0.0, 0.0, -2.0)               # normalised as the constructor does
     @test tl.direction === TributaryLoad(el, [0.0, 1.0], [1.0, 1.0], 100.0, (0.0, 0.0, -2.0)).direction
-    @test_throws AssertionError TributaryLoad(el, [0.0, 1.0], [1.0, -1.0], 100.0)
-    @test_throws AssertionError (tl.widths = [1.0, -1.0])
+    # Widths must be finite; a negative width is an upward share (0092 MT1 Q6(b), Asap
+    # coordinator 22 Dec 2026, 0092 §11 answer 2), so the rule is tested with NaN and Inf.
+    @test_throws AssertionError TributaryLoad(el, [0.0, 1.0], [1.0, NaN], 100.0)
+    @test_throws AssertionError (tl.widths = [1.0, Inf])
     @test_throws AssertionError (tl.widths = [1.0, 1.0, 1.0])     # length of the profile kept
     @test_throws AssertionError (tl.positions = [1.0, 0.0])
     @test_throws ArgumentError TributaryLoad(el, [0.0, 1.0], [1.0, 1.0], 100.0;

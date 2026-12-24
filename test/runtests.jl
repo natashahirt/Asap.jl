@@ -88,6 +88,7 @@ empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
         include("loads/test_strip_split.jl")
         include("loads/test_strip_split_tangent.jl")
         include("loads/test_strip_split_claims.jl")      # area E: hand L with a hole, P6 invariance
+        include("loads/test_strip_line.jl")              # 0092 MT1: strip lines, moment-corrected shares
         include("loads/test_axial_element_loads.jl")
         include("loads/test_eccentric_element_loads.jl")
         include("loads/test_vertical_deflection.jl")
