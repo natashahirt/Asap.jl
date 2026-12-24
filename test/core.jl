@@ -1,4 +1,5 @@
 
+using Asap: is_timoshenko, solve!   # internal (0067: not exported)
 @testset "Asap.jl" begin
     #tol
     tol = 0.1

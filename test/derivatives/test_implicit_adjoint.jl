@@ -55,6 +55,7 @@ Tolerances (ENGINEERING JUDGMENT, not from a code):
 
 using Test
 using Asap
+using Asap: solve!   # internal (0067: not exported)
 using ForwardDiff
 using LinearAlgebra
 using Random

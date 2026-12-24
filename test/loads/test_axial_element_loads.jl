@@ -1,4 +1,5 @@
 using Asap
+using Asap: ElementDisplacements, ElementInternalForces, solve!   # internal (0067: not exported)
 using LinearAlgebra
 using Test
 using Unitful

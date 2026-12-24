@@ -357,10 +357,6 @@ it. Callers must check `decoupled` and must not use the result as exact. Options
 remove the limitation are recorded in menegroth `engine/docs/proposals/0002-floor-family.md`,
 open item Q-m.
 
-`cache`, a [`FloorCondensationCache`](@ref), reuses a previous condensation of a floor
-with identical content (see its docstring for what the key covers; with links, the link
-map is part of the key).
-
 Throws `ArgumentError` if: the model has no shells, an element is degenerate, the floor is
 not planar (`planar_rtol`), `retained` is empty, repeats a node, or names a node that is
 neither a floor node nor a master of a link tied to the floor, a retained node is a tied
@@ -370,11 +366,17 @@ all translations on an in-plane axis, or the interior block `K_ii` is singular (
 the floor not held by at least two retained nodes, or any other in-plane mechanism; the
 message names the offending node).
 """
-function condense_floor(model::Model, retained::AbstractVector{<:Node};
-                        factor::Real = 1.0,
-                        cache::Union{Nothing, FloorCondensationCache} = nothing,
-                        planar_rtol::Real = FLOOR_PLANAR_RTOL,
-                        pivot_rtol::Real = PIVOT_RTOL)
+condense_floor(model::Model, retained::AbstractVector{<:Node}; factor::Real = 1.0,
+               planar_rtol::Real = FLOOR_PLANAR_RTOL, pivot_rtol::Real = PIVOT_RTOL) =
+    _condense_floor(model, retained; factor, cache = nothing, planar_rtol, pivot_rtol)
+
+"""[`condense_floor`](@ref) with an internal `cache`, a [`FloorCondensationCache`](@ref),
+which reuses a previous condensation of a floor with identical content (see its docstring
+for what the key covers; with links, the link map is part of the key). Not public (0067
+§7 item 2: the cache has no named consumer)."""
+function _condense_floor(model::Model, retained::AbstractVector{<:Node};
+                         factor::Real, cache::Union{Nothing, FloorCondensationCache},
+                         planar_rtol::Real, pivot_rtol::Real)
     isempty(model.links) || model.processed || throw(ArgumentError(
         "condense_floor: the model has rigid links and is not processed; process!(model) " *
         "first (it validates the links, proposal 0061 §2.3)."))

@@ -1,4 +1,5 @@
 using Asap
+using Asap: etype2DOF, solve!   # internal (0067: not exported)
 using Test
 using Unitful
 

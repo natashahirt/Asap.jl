@@ -11,6 +11,7 @@ src untouched), including a defect with zero net force and a nonzero net moment.
 
 using Test
 using Asap
+using Asap: solve!   # internal (0067: not exported)
 using LinearAlgebra, SparseArrays
 
 _norm(t) = norm(collect(t))

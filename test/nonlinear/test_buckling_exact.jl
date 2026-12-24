@@ -33,6 +33,7 @@ models, K(λ) = S + Σ_e ΔK_e(λN⁰_e). References:
 
 using Test
 using Asap
+using Asap: critical_load_factor, geometric_stiffness, has_eccentricity, solve!   # internal (0067: not exported)
 using LinearAlgebra
 using Unitful
 

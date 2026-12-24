@@ -14,6 +14,7 @@ section (d = 0.3 m) and the zone outline (1.6 m square, fixed). Graded mesh.
 
 using Test
 using Asap
+using Asap: compliance_gradient, footprint_links, move_zones!, zone_map   # internal (0067: not exported)
 using LinearAlgebra
 using ForwardDiff   # element duals for compliance_gradient
 

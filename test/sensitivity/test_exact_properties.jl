@@ -16,6 +16,7 @@ commit message that added this file).
 
 using Test
 using Asap
+using Asap: solve!   # internal (0067: not exported)
 using LinearAlgebra
 using Unitful
 

@@ -6,6 +6,7 @@
 # uses `RNG_SEED`. Run through `compare.jl` (see README.md), never in GitHub CI.
 
 using Asap, BenchmarkTools, ForwardDiff, LinearAlgebra, Random, SparseArrays, Unitful
+using Asap: solve!   # internal (0067: not exported)
 
 const RNG_SEED = 20261203
 

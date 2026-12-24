@@ -7,6 +7,7 @@ Validation cases for P-delta iteration.
 
 using Test
 using Asap
+using Asap: solve!   # internal (0067: not exported)
 using Unitful
 using LinearAlgebra: norm
 

@@ -49,6 +49,8 @@ do (A-46, A-41(d)); the stiffness still accepts them.
 
 using Test
 using Asap
+using Asap: MASS_CONSISTENT_NO_ROTATION, assemble_mass_matrix, global_mass, global_mass!,
+    has_eccentricity, local_mass   # internal (0067: not exported)
 using LinearAlgebra
 
 const _EM_ρ = 7850.0                                              # kg/m³

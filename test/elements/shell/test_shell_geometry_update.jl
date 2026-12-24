@@ -10,6 +10,7 @@ the symbolic factorization (the next solve is a `:refactor`, not a `:factor`).
 
 using Test
 using Asap
+using Asap: bending_moments, get_nodes, solve!   # internal (0067: not exported)
 using LinearAlgebra
 
 @testset "update!(geometry = true) on a moved plate equals a fresh build" begin

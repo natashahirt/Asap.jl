@@ -31,6 +31,7 @@ For square plate under biaxial compression (Nx = Ny = N):
 
 using Test
 using Asap
+using Asap: ShellInternalForces   # internal (0067: not exported)
 using LinearAlgebra
 using Unitful
 

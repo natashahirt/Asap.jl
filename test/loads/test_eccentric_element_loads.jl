@@ -26,6 +26,7 @@ A-40. Statics are checked on the eccentric models only.
 
 using Test
 using Asap
+using Asap: FixedFixed, FixedFree, FreeFixed, FreeFree, has_eccentricity, solve!   # internal (0067: not exported)
 using LinearAlgebra
 using ForwardDiff
 

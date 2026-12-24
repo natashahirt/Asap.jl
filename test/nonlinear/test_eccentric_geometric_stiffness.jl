@@ -27,6 +27,7 @@ checked against the rigid-link kinematics (rigidlink.jl), not only against hand 
 
 using Test
 using Asap
+using Asap: FixedFixed, geometric_stiffness, has_eccentricity, local_geometric_stiffness, solve!   # internal (0067: not exported)
 using LinearAlgebra
 
 const _EK_SEC = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 6e-5, J = 1e-5, ρ = 7850.0)   # SI: m², Pa, Pa, m⁴, m⁴, m⁴

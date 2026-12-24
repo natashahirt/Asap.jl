@@ -3,6 +3,7 @@
 # A non-atomic increment would lose counts only under a race, so this test does not
 # reliably catch that mutant (0060 §5, T7): the counters are `@atomic` by construction.
 using Asap, Test
+using Asap: solve!   # internal (0067: not exported)
 
 const _TH_SEC1 = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 5e-5, J = 2e-5, ρ = 7850.0)
 const _TH_SEC2 = Section(; A = 0.012, E = 200e9, G = 80e9, Iz = 1.3e-4, Iy = 6e-5, J = 2.5e-5, ρ = 7850.0)

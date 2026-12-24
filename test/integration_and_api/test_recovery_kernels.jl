@@ -1,4 +1,7 @@
 using Asap, Test, LinearAlgebra
+using Asap: solve!   # internal (0067: not exported)
+using Asap: ElementDisplacements, ElementInternalForces, ShellForcesWorkspace,
+    ShellInternalForces, bending_moments, bending_moments!   # internal (0067: not exported)
 
 # A-8 piece 2: the one sampled-force kernel (`_internal_forces!`, with torsion), the one
 # member-deflection kernel (`_deflections!`) and the one shell-resultant kernel

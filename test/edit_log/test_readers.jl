@@ -3,6 +3,13 @@
 # level), T4 (derived objects), T4a (stale solutions), T6 (ownership and copies), T8
 # (seeds leave the log alone), and the build-adaptation tests (17 Dec 2026).
 using Asap, Test, LinearAlgebra, ForwardDiff
+using Asap: solve!   # internal (0067: not exported)
+using Asap: ElementDisplacements, ElementForceAndDisplacement, ElementInternalForces,
+    ShellInternalForces, assemble_mass_matrix, assemble_mass_matrix!, bending_moments!,
+    build_condensation, compliance_gradient, condense_floor_adjoint, critical_load_factor,
+    demand_adjoint, displacements, drift_participation, geometric_stiffness,
+    get_elemental_loads, is_stable, linear_response, mode_shapes, natural_frequencies,
+    solve_condensed   # internal (0067: not exported)
 
 const _RD_SEC = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 5e-5, J = 2e-5, ρ = 7850.0)
 const _RD_SLAB = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 2400.0)

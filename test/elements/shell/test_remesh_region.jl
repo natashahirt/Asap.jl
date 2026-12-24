@@ -12,6 +12,7 @@ zone spliced into a solved plate solves as a fresh model of the same triangles.
 
 using Test
 using Asap
+using Asap: get_nodes, remesh_region, shell_shape_ok, solve!   # internal (0067: not exported)
 using LinearAlgebra
 
 _plan_area(s) = (p = [nd.position for nd in s.nodes];

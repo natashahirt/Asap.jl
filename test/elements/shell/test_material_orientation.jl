@@ -25,6 +25,7 @@ closed forms (ENGINEERING JUDGMENT for the tolerances):
 =#
 
 using Test, Asap, LinearAlgebra, ForwardDiff
+using Asap: ShellInternalForces, solve!   # internal (0067: not exported)
 
 const _MO_PLIES = [
     (; t = 0.004, E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3, θ = π / 6, ρ = 1600.0, G13 = 5e9, G23 = 3.5e9),

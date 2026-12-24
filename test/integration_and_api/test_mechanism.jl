@@ -6,6 +6,7 @@
 # independent mechanism). (2) Restraining exactly the named DOFs leaves a positive
 # definite K (every mechanism is held by one of them).
 
+using Asap: get_nodes, solve!   # internal (0067: not exported)
 using LinearAlgebra, SparseArrays
 
 const _MECH_SEC = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 2e-4, J = 1.5e-4, ρ = 7850.0)   # m², Pa, Pa, m⁴, m⁴, m⁴

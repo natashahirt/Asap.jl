@@ -17,6 +17,7 @@ segment survives as an edge.
 
 using Test
 using Asap
+using Asap: get_nodes, solve!   # internal (0067: not exported)
 using Unitful
 using LinearAlgebra
 

@@ -22,6 +22,7 @@ off-cut nodes (forces and moments about O), as in `test_cut_rows.jl` C2.
 
 using Test
 using Asap
+using Asap: footprint_links, solve!   # internal (0067: not exported)
 using LinearAlgebra
 
 const _RC_TOL = 1e-9

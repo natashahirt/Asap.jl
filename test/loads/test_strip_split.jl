@@ -3,6 +3,7 @@
 
 using Test
 using Asap
+using Asap: solve!   # internal (0067: not exported)
 using ForwardDiff
 using Random
 using Unitful

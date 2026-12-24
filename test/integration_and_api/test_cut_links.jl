@@ -26,6 +26,7 @@ Tolerance 1e-9 of the largest term (0037 §4). Plain SI: m, N, Pa.
 =#
 
 using Asap, Test, LinearAlgebra
+using Asap: footprint_links, solve!   # internal (0067: not exported)
 
 const _CL_TOL = 1e-9
 const _CL_SEC = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)

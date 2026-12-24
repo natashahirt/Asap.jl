@@ -18,6 +18,10 @@
 # name is counted.
 
 using Asap, JET, Test, Unitful, LinearAlgebra, SparseArrays
+using Asap: solve!   # internal (0067: not exported)
+using Asap: FixedFixed, FixedFree, FreeFixed, FreeFree, RigidLinkCondensation,
+    ShellForcesWorkspace, ShellInternalForces, drift_participation, linear_response,
+    solve_condensed   # internal (0067: not exported)
 using StaticArrays: SMatrix
 using ForwardDiff   # loads AsapForwardDiffExt (displacement_tangent / _adjoint)
 include("test_helpers.jl")   # assert_equilibrium (Register A-11)

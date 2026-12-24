@@ -14,6 +14,16 @@
 # positive. Asap's own normalisation (mass or unit-max) is kept; only the sign is
 # fixed, which removes LAPACK's arbitrary sign without reordering anything.
 using Asap, Unitful, LinearAlgebra, SparseArrays, Serialization
+using Asap: solve!   # internal (0067: not exported)
+using Asap: ElementDisplacements, ElementForceAndDisplacement, ElementInternalForces,
+    FloorCondensationCache, MASS_CONSISTENT_NO_ROTATION, ShellInternalForces,
+    assemble_mass_matrix, assemble_mass_matrix!, bending_moments, build_condensation,
+    collapse_degenerate_shells!, critical_load_factor, displacements, drift_participation,
+    element_max_deflections, geometric_stiffness, get_elemental_loads, get_nodes,
+    global_mass, intensities, is_stable, linear_response, local_geometric_stiffness,
+    local_mass, membrane_forces, mode_shapes, natural_frequencies, nodal_forces,
+    rigid_link_transformation, rotational_stiffness, solve_condensed, spring_stiffness,
+    stress, translational_stiffness   # internal (0067: not exported)
 using ForwardDiff          # loads AsapForwardDiffExt: displacement_tangent/_adjoint
 
 # =============================================================================
@@ -924,8 +934,13 @@ function snap_floor!(R)
     fc = condense_floor(fm, retained)
     fc2 = condense_floor(fm, retained; factor = 0.35)
     cache = FloorCondensationCache()
-    fc3 = condense_floor(fm, retained; factor = 0.35, cache = cache)
-    fc4 = condense_floor(fm, retained; factor = 0.35, cache = cache)
+    # the cache keyword is internal since 0067 P3 (`_condense_floor(model, …)`)
+    cached(c) = hasmethod(Asap._condense_floor, Tuple{Model, Vector{Asap.Node}}) ?
+        Asap._condense_floor(fm, retained; factor = 0.35, cache = c, planar_rtol = Asap.FLOOR_PLANAR_RTOL,
+                             pivot_rtol = Asap.PIVOT_RTOL) :
+        condense_floor(fm, retained; factor = 0.35, cache = c)
+    fc3 = cached(cache)
+    fc4 = cached(cache)
     for (k, x) in (("f1", fc), ("f035", fc2), ("cache_miss", fc3), ("cache_hit", fc4))
         s = sub!(d, k)
         s["S"] = _f(x.S); s["e1"] = _f(x.e1); s["e2"] = _f(x.e2); s["normal"] = _f(x.normal)

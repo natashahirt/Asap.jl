@@ -7,6 +7,7 @@
 
 using Test
 using Asap
+using Asap: get_nodes, solve!   # internal (0067: not exported)
 
 _loaded(name) = any(k -> k.name == name, keys(Base.loaded_modules))
 

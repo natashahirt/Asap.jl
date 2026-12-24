@@ -30,6 +30,7 @@ Tolerances (ENGINEERING JUDGMENT, not from a code), as test_element_kernels.jl:
 
 using Test
 using Asap
+using Asap: solve!   # internal (0067: not exported)
 using ForwardDiff
 using LinearAlgebra
 using Unitful

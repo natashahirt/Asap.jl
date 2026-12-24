@@ -28,6 +28,7 @@ centre node is then a slave too).
 =#
 
 using Test, Asap, LinearAlgebra, SparseArrays
+using Asap: condense_floor_adjoint, FloorCondensationCache, solve!   # internal (0067: not exported)
 
 const _FL_E = 30e9
 const _FL_RTOL = 1e-9
@@ -201,11 +202,11 @@ relS(a, b) = norm(a .- b) / norm(b)
         @test scaled_floor_stiffness(fc, 0.35) ≈ 0.35 .* fc.S rtol = 1e-14
         @test condense_floor(h.m, ret; factor = 0.35).S ≈ 0.35 .* fc.S rtol = 1e-12
         cache = FloorCondensationCache()
-        f1 = condense_floor(h.m, ret; cache)
-        @test condense_floor(h.m, ret; cache).S === f1.S && cache.hits == 1
+        f1 = _cf_cached(h.m, ret, cache)
+        @test _cf_cached(h.m, ret, cache).S === f1.S && cache.hits == 1
         # the same floor without its links is another entry
         h0 = _fl_floor(); empty!(h0.m.links); update!(h0.m; values_only = true)
-        f0 = condense_floor(h0.m, h0.edge; cache)
+        f0 = _cf_cached(h0.m, h0.edge, cache)
         @test cache.misses == 2 && f0.T === nothing && relS(f0.S, condense_floor(h.m, h.edge).S) > 1e-4
     end
 

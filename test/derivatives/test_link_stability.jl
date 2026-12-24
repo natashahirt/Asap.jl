@@ -52,6 +52,7 @@ moved along y, across their links (dT ≠ 0, the offsets turn: H's ∂/∂r); th
 master: δ = 0, the reaction rows' `dGᵀr` alone).
 =#
 
+using Asap: critical_load_factor, get_elemental_loads, solve!   # internal (0067: not exported)
 @isdefined(_ls_model) || include(joinpath(@__DIR__, "link_fixtures.jl"))   # shared: included once per run
 
 const _LT_SEC_C = (A = 1.2e-2, Iz = 9.0e-5, Iy = 1.1e-4, J = 2.0e-6)

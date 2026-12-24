@@ -1,4 +1,5 @@
 using Asap, Test, LinearAlgebra, SparseArrays
+using Asap: ShellInternalForces, solve!   # internal (0067: not exported)
 
 # A-8 piece 4: ShellTri3 rows of the recovery map (docs/solve_plan.md §2.4, Q6; §6 T2,
 # T3). Shell rows are row q of the element's resultant map `Br`, which `global_K!` builds

@@ -26,6 +26,7 @@ column's y flipped with its direction (−X along +Z, +X along −Z).
 
 using Test
 using Asap
+using Asap: ElementInternalForces, solve!   # internal (0067: not exported)
 using LinearAlgebra
 
 """The rule, by hand: local axes (x, y, z) of unit `x` at roll `Ψ`."""

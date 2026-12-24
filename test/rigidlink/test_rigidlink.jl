@@ -21,6 +21,7 @@ Common cantilever relations used throughout (fixed base, height h, bending EI):
 
 using Test
 using Asap
+using Asap: build_condensation, get_nodes, rigid_link_transformation, solve!   # internal (0067: not exported)
 using Unitful
 using LinearAlgebra
 using SparseArrays: spzeros

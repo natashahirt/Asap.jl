@@ -24,6 +24,7 @@ moments, so a wrong or missing term fails by many orders of magnitude.
 
 using Test
 using Asap
+using Asap: ElementDisplacements, ElementInternalForces, solve!   # internal (0067: not exported)
 using ForwardDiff
 using LinearAlgebra
 using Random

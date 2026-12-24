@@ -8,6 +8,7 @@ Validates against analytical solutions and FinEtools reference behavior.
 
 using Test
 using Asap
+using Asap: get_nodes, rotational_stiffness, solve!, spring_stiffness, translational_stiffness   # internal (0067: not exported)
 using Unitful
 using LinearAlgebra
 

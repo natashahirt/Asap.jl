@@ -43,6 +43,7 @@ oracles are
 
 using Test
 using Asap
+using Asap: solve!   # internal (0067: not exported)
 using LinearAlgebra
 
 const _RG_E = 200e9   # Pa

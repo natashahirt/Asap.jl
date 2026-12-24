@@ -1,4 +1,5 @@
 using Asap, Test, LinearAlgebra, SparseArrays
+using Asap: get_elemental_loads, solve!   # internal (0067: not exported)
 
 # A-8 piece 3: the recovery map D = R·U + C (docs/solve_plan.md §2.4; tests T2, T3, T4).
 # Plain SI throughout: m, N, Pa, N·m. Oracles:

@@ -38,6 +38,7 @@ Tolerances (0062 §5.4; ENGINEERING JUDGMENT):
 
 using Test
 using Asap
+using Asap: FixedFixed, get_elemental_loads   # internal (0067: not exported)
 using ForwardDiff
 using LinearAlgebra
 using Random

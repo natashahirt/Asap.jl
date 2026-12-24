@@ -27,6 +27,7 @@ deletion changes no P-Δ or buckling result.
 
 using Test
 using Asap
+using Asap: solve!   # internal (0067: not exported)
 using LinearAlgebra
 
 module _G6Snap

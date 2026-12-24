@@ -37,6 +37,7 @@ BigFloat; full analyses 1e-5 after Richardson converged to 1e-6).
 
 using Test
 using Asap
+using Asap: geometric_stiffness   # internal (0067: not exported)
 using ForwardDiff
 using LinearAlgebra
 

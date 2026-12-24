@@ -36,6 +36,7 @@ reactions balance the nodal and member loads (statics).
 
 using Test
 using Asap
+using Asap: ElementInternalForces, solve!   # internal (0067: not exported)
 using LinearAlgebra
 using Unitful
 

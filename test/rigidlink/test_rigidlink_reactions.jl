@@ -19,6 +19,7 @@ definitions, never from `S` or `F`. Global equilibrium is A-11's `assert_equilib
 
 using Test
 using Asap
+using Asap: solve!   # internal (0067: not exported)
 using LinearAlgebra
 
 # Moment about `o` of a force `f` acting at `p`.

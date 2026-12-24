@@ -9,6 +9,7 @@
 
 using Test
 using Asap
+using Asap: global_mass, local_mass, MASS_CONSISTENT_NO_ROTATION, rigid_link_transformation, solve!   # internal (0067: not exported)
 using LinearAlgebra
 using Unitful
 using ForwardDiff

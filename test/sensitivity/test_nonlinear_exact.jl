@@ -63,6 +63,7 @@ Tolerances (stated before the runs)
 
 using Test
 using Asap
+using Asap: solve!   # internal (0067: not exported)
 using LinearAlgebra
 using Unitful
 

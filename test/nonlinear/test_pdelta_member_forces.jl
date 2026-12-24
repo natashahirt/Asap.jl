@@ -35,6 +35,7 @@ force of the state, `N(u)`; the P-δ term along the member). Before A-469 the fo
 
 using Test
 using Asap
+using Asap: ElementInternalForces, geometric_stiffness, solve!   # internal (0067: not exported)
 using LinearAlgebra
 using SparseArrays: sparse, spzeros, nnz, nonzeros, rowvals
 

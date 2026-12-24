@@ -149,6 +149,10 @@ for `condense_floor(model, retained)`: a floor is condensed through its model (A
 """
 floor_model(shells) = Model(unique(n for s in shells for n in s.nodes), shells, Asap.AbstractLoad[])
 
+"""`condense_floor` with the internal content cache (0067 P3: `cache` is not a public keyword)."""
+_cf_cached(m, retained, cache; factor = 1.0) = Asap._condense_floor(m, retained; factor, cache,
+    planar_rtol = Asap.FLOOR_PLANAR_RTOL, pivot_rtol = Asap.PIVOT_RTOL)
+
 """
     link!(model, links) -> model
 

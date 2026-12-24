@@ -11,6 +11,9 @@ Tests for the unified Model architecture:
 
 using Test
 using Asap
+using Asap: solve!   # internal (0067: not exported)
+using Asap: all_elements, assemble_mass_matrix, has_frame_elements, has_shell_elements,
+    intensities, is_mixed, n_elements   # internal (0067: not exported)
 using LinearAlgebra
 using SparseArrays
 using Unitful

@@ -12,6 +12,7 @@ Reference values verified against:
 
 using Test
 using Asap
+using Asap: critical_load_factor, is_stable   # internal (0067: not exported)
 using Unitful
 using LinearAlgebra: norm
 

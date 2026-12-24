@@ -1,4 +1,5 @@
 using Asap
+using Asap: drift_participation, linear_response, solve!   # internal (0067: not exported)
 using Test
 using LinearAlgebra
 using SparseArrays

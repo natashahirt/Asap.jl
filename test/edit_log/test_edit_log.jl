@@ -1,6 +1,7 @@
 # Proposal 0060: edit tracking, one edit log per model. Tests T1–T8 of §5 (T9 mutation
 # checks are run by hand at build and listed in the merge report; T10 is the gates).
 using Asap, Test, LinearAlgebra
+using Asap: solve!   # internal (0067: not exported)
 
 # Concrete instances of the tracked types (the union holds UnionAlls for the parametric
 # ones): a new tracked type, or a new field on one, is checked automatically.

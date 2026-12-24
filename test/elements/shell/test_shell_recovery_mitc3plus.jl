@@ -9,6 +9,9 @@
 
 using Test
 using Asap
+using Asap: solve!   # internal (0067: not exported)
+using Asap: ShellForcesWorkspace, ShellInternalForces, bending_moments, bending_moments!,
+    membrane_forces   # internal (0067: not exported)
 using LinearAlgebra
 using Random
 

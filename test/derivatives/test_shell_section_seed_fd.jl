@@ -26,6 +26,7 @@ match, so the tests can fail.
 =#
 
 using Test, Asap, ForwardDiff, LinearAlgebra
+using Asap: solve!   # internal (0067: not exported)
 
 const _SF_G = 9.80665
 const _SF_RHO = 2400.0

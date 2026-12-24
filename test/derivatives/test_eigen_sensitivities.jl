@@ -31,6 +31,9 @@ Tolerances (ENGINEERING JUDGMENT, not from a code):
 
 using Test
 using Asap
+using Asap: solve!   # internal (0067: not exported)
+using Asap: MASS_CONSISTENT_NO_ROTATION, assemble_mass_matrix, geometric_stiffness,
+    global_mass   # internal (0067: not exported)
 using ForwardDiff
 using LinearAlgebra
 using Unitful

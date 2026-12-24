@@ -34,6 +34,7 @@ step; `_le_miss`), the rest by the 1e-6 rule.
 Plain SI.
 =#
 
+using Asap: assemble_mass_matrix   # internal (0067: not exported)
 @isdefined(_ls_model) || include(joinpath(@__DIR__, "link_fixtures.jl"))   # shared: included once per run
 
 """The oracle: frequencies² and M-normalised shapes (full DOFs) of `(ZᵀKZ, ZᵀMZ)`, `Z`, the

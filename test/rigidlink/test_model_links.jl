@@ -16,6 +16,9 @@ The model owns its rigid links (proposal 0061 ยง2, piece 1; tests L3 and L4 of ย
 
 using Test
 using Asap
+using Asap: solve!   # internal (0067: not exported)
+using Asap: build_condensation, critical_load_factor, drift_participation, is_stable,
+    linear_response, rigid_link_transformation   # internal (0067: not exported)
 using LinearAlgebra
 using SparseArrays
 

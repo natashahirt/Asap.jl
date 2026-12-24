@@ -7,6 +7,7 @@
 # cantilever under UDL; (3) the single-case `displacement_tangent` on a one-column basis.
 
 using Test, Asap, LinearAlgebra, ForwardDiff, Random
+using Asap: demand_adjoint, solve!   # internal (0067: not exported)
 
 # ---------------------------------------------------------------------------------------
 # A 3-D portal with every member load type, a load on a support and a spring. Parameters

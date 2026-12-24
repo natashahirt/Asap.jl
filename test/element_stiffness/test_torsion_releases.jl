@@ -1,4 +1,5 @@
 using Asap, Test, LinearAlgebra
+using Asap: FixedFree, FreeFixed, get_elemental_loads, solve!   # internal (0067: not exported)
 
 # Register A-52(g): `:freefixed_torsion` / `:fixedfree_torsion`, one end released in bending
 # (as `:freefixed` / `:fixedfree`) with St. Venant torsion GJ/L kept member-wide (as `:joist`

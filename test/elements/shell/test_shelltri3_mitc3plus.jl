@@ -9,6 +9,7 @@
 
 using Test
 using Asap
+using Asap: ShellInternalForces, solve!   # internal (0067: not exported)
 using LinearAlgebra
 
 # Element-frame triangles of the piece-1 tests (m).

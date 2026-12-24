@@ -55,6 +55,7 @@ JUDGMENT (0061 §4.4).
 Plain SI: m, N, Pa, kg.
 =#
 
+using Asap: compliance_gradient, demand_adjoint, solve!   # internal (0067: not exported)
 @isdefined(_ls_model) || include(joinpath(@__DIR__, "link_fixtures.jl"))   # shared: included once per run
 
 @testset "0061 §4: derivatives through the links" begin

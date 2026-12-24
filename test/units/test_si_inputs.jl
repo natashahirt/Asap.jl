@@ -8,6 +8,7 @@
 # arguments, TypeError/ArgumentError for keywords and seeds); call-site conversions
 # are checked against hand SI values from the exact definitions below.
 
+using Asap: ElementInternalForces   # internal (0067: not exported)
 @testset "SI inputs only" begin
     @test Base.get_extension(Asap, :AsapUnitfulExt) === nothing   # deleted (D17), even with Unitful loaded
 

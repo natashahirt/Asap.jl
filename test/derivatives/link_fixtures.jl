@@ -6,6 +6,7 @@ Plain SI: m, N, Pa, kg.
 =#
 
 using Asap, Test, LinearAlgebra, ForwardDiff
+using Asap: compliance_gradient, solve!   # internal (0067: not exported)
 
 const _LS_G = 9.80665
 const _LS_RHO = 2400.0

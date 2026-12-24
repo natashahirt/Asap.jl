@@ -1,4 +1,5 @@
 using Asap
+using Asap: solve!   # internal (0067: not exported)
 using Test
 using LinearAlgebra
 using SparseArrays

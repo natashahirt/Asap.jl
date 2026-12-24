@@ -8,6 +8,7 @@ These tests verify both new and old approaches work correctly.
 
 using Test
 using Asap
+using Asap: natural_frequencies, solve!   # internal (0067: not exported)
 using Unitful
 using LinearAlgebra
 

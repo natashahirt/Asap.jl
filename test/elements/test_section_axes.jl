@@ -13,6 +13,7 @@
 # shear areas (shear term ×2, here ~3 % of δ) moves the answer far beyond the tolerance.
 # =============================================================================
 
+using Asap: ElementInternalForces, solve!   # internal (0067: not exported)
 @testset "Section axes: Iz with Ay (x–y plane), Iy with Az (x–z plane)" begin
     E, G = 200e9, 77e9
     Iz, Iy = 8e-5, 2e-5
