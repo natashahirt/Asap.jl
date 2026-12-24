@@ -226,11 +226,12 @@ const _READERS = (
     condense_floor_adjoint = _VALUES)
 
 """Exported functions that take a `Model` or a derived object but read no state an edit
-can make stale: the updates themselves, counts and labels, index lookups, and the
-`RigidLinkCondensation` field constructor (`build_condensation` is its reader)."""
+can make stale: the updates themselves, counts and labels, index lookups, and the field
+constructors `RigidLinkCondensation` (`build_condensation` is its reader) and `StiffnessFactor`
+(`factor_stiffness` is its reader)."""
 const _NON_READERS = (:process!, :update!, :add_springs!, :all_elements, :has_frame_elements,
                       :has_shell_elements, :is_mixed, :n_elements, :floor_dof_index,
-                      :floor_load_index, :RigidLinkCondensation)
+                      :floor_load_index, :RigidLinkCondensation, :StiffnessFactor)
 
 # =============================================================================
 # _Frozen: a read-only vector for variable-length input fields (0060 §2.3)
