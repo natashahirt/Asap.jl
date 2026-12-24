@@ -68,7 +68,7 @@ function create_scordelis_lo_mesh(n::Int)
             z = R * (cos(θ) - 1)  # z=0 at apex (θ=0)
             
             # All nodes start as :free, we'll constrain in BCs
-            node = Asap.Node([x*u"m", y*u"m", z*u"m"], :free)
+            node = Asap.Node(ustrip.(u"m", [x*u"m", y*u"m", z*u"m"]), :free)
             push!(nodes, node)
             node_grid[i+1, j+1] = node
         end

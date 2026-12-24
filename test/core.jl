@@ -6,10 +6,10 @@
     # in kips, ft. Pin-jointed bars are frame elements with both ends released; node
     # rotations are fixed (a released bar gives them no stiffness).
 
-    n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-    n2 = Node([10.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-    n3 = Node([0.0u"m", 8.0u"m", 0.0u"m"], :yfree)
-    n4 = Node([6.0u"m", 8.0u"m", 0.0u"m"], [true, true, true, false, false, false])
+    n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+    n2 = Node(ustrip.(u"m", [10.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+    n3 = Node(ustrip.(u"m", [0.0u"m", 8.0u"m", 0.0u"m"]), :yfree)
+    n4 = Node(ustrip.(u"m", [6.0u"m", 8.0u"m", 0.0u"m"]), [true, true, true, false, false, false])
 
     nodes = [n1, n2, n3, n4]
 
@@ -28,8 +28,8 @@
 
     elements = [e1,e2,e3,e4,e5]
 
-    l1 = NodeForce(n3, [0.0u"N", -400.0u"N", 0.0u"N"])
-    l2 = NodeForce(n4, [800.0u"N", -400.0u"N", 0.0u"N"])
+    l1 = NodeForce(n3, ustrip.(u"N", [0.0u"N", -400.0u"N", 0.0u"N"]))
+    l2 = NodeForce(n4, ustrip.(u"N", [800.0u"N", -400.0u"N", 0.0u"N"]))
 
     loads = [l1, l2]
 
@@ -55,9 +55,9 @@
     #2D frame test: Example 6.6
     # in kips, in
 
-    n1 = Node([0.0u"inch", 0.0u"inch", 0.0u"inch"], :fixed)
-    n2 = Node([10.0u"ft", 20.0u"ft", 0.0u"inch"], :free)
-    n3 = Node([30.0u"ft", 20.0u"ft", 0.0u"inch"], :fixed)
+    n1 = Node(ustrip.(u"m", [0.0u"inch", 0.0u"inch", 0.0u"inch"]), :fixed)
+    n2 = Node(ustrip.(u"m", [10.0u"ft", 20.0u"ft", 0.0u"inch"]), :free)
+    n3 = Node(ustrip.(u"m", [30.0u"ft", 20.0u"ft", 0.0u"inch"]), :fixed)
     nodes = [n1, n2, n3]
 
     E = 29e6u"psi"  # 29,000 ksi
@@ -73,9 +73,9 @@
 
     elements = [e1, e2]
 
-    l1 = PointLoad(e1, 0.5, [0.0u"lbf", -90.0e3u"lbf", 0.0u"lbf"])
-    l2 = NodeMoment(n2, [0.0u"lbf*inch", 0.0u"lbf*inch", -125.0e3u"lbf*ft"])
-    l3 = LineLoad(e2, [0.0u"lbf/inch", -1.5e3u"lbf/ft", 0.0u"lbf/inch"])
+    l1 = PointLoad(e1, 0.5, ustrip.(u"N", [0.0u"lbf", -90.0e3u"lbf", 0.0u"lbf"]))
+    l2 = NodeMoment(n2, ustrip.(u"N*m", [0.0u"lbf*inch", 0.0u"lbf*inch", -125.0e3u"lbf*ft"]))
+    l3 = LineLoad(e2, ustrip.(u"N/m", [0.0u"lbf/inch", -1.5e3u"lbf/ft", 0.0u"lbf/inch"]))
 
     loads = [l1, l2, l3]
 
@@ -116,11 +116,11 @@
     A = 8.4u"inch^2"
     sec = Section(; A = ustrip(u"m^2", A), E = ustrip(u"Pa", E), G = 1.0, Iz = 1.0, Iy = 1.0, J = 1.0, ρ = 7850.0)
 
-    n1 = Node([-6.0u"ft", 0.0u"inch", 8.0u"ft"], :fixed)
-    n2 = Node([12.0u"ft", 0.0u"inch", 8.0u"ft"], :fixed)
-    n3 = Node([6.0u"ft", 0.0u"inch", -8.0u"ft"], :fixed)
-    n4 = Node([-12.0u"ft", 0.0u"inch", -8.0u"ft"], :fixed)
-    n5 = Node([0.0u"inch", 24.0u"ft", 0.0u"inch"], [true, true, true, false, false, false])
+    n1 = Node(ustrip.(u"m", [-6.0u"ft", 0.0u"inch", 8.0u"ft"]), :fixed)
+    n2 = Node(ustrip.(u"m", [12.0u"ft", 0.0u"inch", 8.0u"ft"]), :fixed)
+    n3 = Node(ustrip.(u"m", [6.0u"ft", 0.0u"inch", -8.0u"ft"]), :fixed)
+    n4 = Node(ustrip.(u"m", [-12.0u"ft", 0.0u"inch", -8.0u"ft"]), :fixed)
+    n5 = Node(ustrip.(u"m", [0.0u"inch", 24.0u"ft", 0.0u"inch"]), [true, true, true, false, false, false])
 
     nodes = [n1, n2, n3, n4, n5]
 
@@ -131,7 +131,7 @@
 
     elements = [e1, e2, e3, e4]
 
-    l1 = NodeForce(n5, [0.0u"lbf", -100.0e3u"lbf", -50.0e3u"lbf"])
+    l1 = NodeForce(n5, ustrip.(u"N", [0.0u"lbf", -100.0e3u"lbf", -50.0e3u"lbf"]))
     loads = [l1]
 
     model = Model(nodes, elements, loads)
@@ -165,10 +165,10 @@
     # 3D frame test: Example 8.4
     # in kips, inches
 
-    n1 = Node([0.0u"inch", 0.0u"inch", 0.0u"inch"], :free)
-    n2 = Node([-240.0u"inch", 0.0u"inch", 0.0u"inch"], :fixed)
-    n3 = Node([0.0u"inch", -240.0u"inch", 0.0u"inch"], :fixed)
-    n4 = Node([0.0u"inch", 0.0u"inch", -240.0u"inch"], :fixed)
+    n1 = Node(ustrip.(u"m", [0.0u"inch", 0.0u"inch", 0.0u"inch"]), :free)
+    n2 = Node(ustrip.(u"m", [-240.0u"inch", 0.0u"inch", 0.0u"inch"]), :fixed)
+    n3 = Node(ustrip.(u"m", [0.0u"inch", -240.0u"inch", 0.0u"inch"]), :fixed)
+    n4 = Node(ustrip.(u"m", [0.0u"inch", 0.0u"inch", -240.0u"inch"]), :fixed)
 
     nodes = [n1, n2, n3, n4]
 
@@ -190,8 +190,8 @@
 
     elements = [e1, e2, e3]
 
-    l1 = LineLoad(e1, [0.0u"lbf/inch", -3.0e3u"lbf/ft", 0.0u"lbf/inch"])
-    l2 = NodeMoment(n1, [-150.0e3u"lbf*ft", 0.0u"lbf*ft", 150.0e3u"lbf*ft"])
+    l1 = LineLoad(e1, ustrip.(u"N/m", [0.0u"lbf/inch", -3.0e3u"lbf/ft", 0.0u"lbf/inch"]))
+    l2 = NodeMoment(n1, ustrip.(u"N*m", [-150.0e3u"lbf*ft", 0.0u"lbf*ft", 150.0e3u"lbf*ft"]))
 
     loads = [l1, l2]
 
@@ -252,8 +252,8 @@
     E=30e6u"psi"
     Is=57.1u"inch^4"
 
-    n1 = Node([0.0u"inch", 0.0u"inch", 0.0u"inch"], :fixed)
-    n2 = Node([L, 0.0u"inch", 0.0u"inch"], :free)
+    n1 = Node(ustrip.(u"m", [0.0u"inch", 0.0u"inch", 0.0u"inch"]), :fixed)
+    n2 = Node(ustrip.(u"m", [L, 0.0u"inch", 0.0u"inch"]), :free)
 
     nodes = [n1, n2]
 
@@ -262,7 +262,7 @@
     e = Element(nodes[[1,2]]..., sec)
     elements = [e]
 
-    p = NodeForce(n2, [0.0u"lbf", -P, 0.0u"lbf"])
+    p = NodeForce(n2, ustrip.(u"N", [0.0u"lbf", -P, 0.0u"lbf"]))
     loads = [p]
 
     model = Model(nodes, elements, loads)
@@ -283,7 +283,7 @@
     @test norm(d_textbook .- d_converted) <= tol
 
     #Ex2
-    p = PointLoad(e, 0.5, [0.0u"lbf", -P, 0.0u"lbf"])
+    p = PointLoad(e, 0.5, ustrip.(u"N", [0.0u"lbf", -P, 0.0u"lbf"]))
     loads = [p]
     
     model = Model(nodes, elements, loads)

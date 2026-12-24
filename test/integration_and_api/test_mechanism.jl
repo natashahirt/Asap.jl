@@ -48,7 +48,7 @@ end
     @testset "a stable model factors by Cholesky" begin
         m = _mech_model(:ok)
         f = factor_stiffness(m)
-        @test issuccess(f.factor)
+        @test issuccess(f._F)
     end
 
     @testset "$case names one DOF per mechanism, and they hold every one" for case in
@@ -120,7 +120,7 @@ end
         @test e.data.nodes == [1]
         # The in-place refactor overwrote the factor with the mechanism's numbers: a
         # caller that catches the throw must not solve on it (critic, 7 Dec 2026).
-        @test_throws ArgumentError solve(f, ones(length(f.dofs), 1))
+        @test_throws ArgumentError solve(f, ones(length(f._dofs), 1))
         # Moved back, the next refactor! starts afresh and solves the stable model.
         m.nodes[3].position = (2cos(π / 4 + 0.5), 2sin(π / 4 + 0.5), 0.0)
         update!(m)
@@ -199,7 +199,7 @@ end
     @testset "with a zero geometric stiffness: the same Cholesky factor (A-82)" begin
         m = _mech_model(:ok)
         f = factor_stiffness(m; geometric_stiffness = spzeros(m.nDOFs, m.nDOFs))
-        F = m.P[m.freeDOFs] - m.Pf[m.freeDOFs]
+        F = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
         @test solve(f, F) ≈ solve(factor_stiffness(m), F) rtol = 1e-12   # stored zeros only reorder
     end
 

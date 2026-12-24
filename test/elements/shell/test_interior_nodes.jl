@@ -14,13 +14,13 @@ using Unitful
     
     @testset "Basic interior node embedding" begin
         # Create a 4m × 4m shell with an interior column node at (2m, 2m)
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n2 = Asap.Node([4.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n3 = Asap.Node([4.0u"m", 4.0u"m", 0.0u"m"], :pinned)
-        n4 = Asap.Node([0.0u"m", 4.0u"m", 0.0u"m"], :pinned)
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n2 = Asap.Node(ustrip.(u"m", [4.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n3 = Asap.Node(ustrip.(u"m", [4.0u"m", 4.0u"m", 0.0u"m"]), :pinned)
+        n4 = Asap.Node(ustrip.(u"m", [0.0u"m", 4.0u"m", 0.0u"m"]), :pinned)
         
         # Interior column top node - this is the key: we want THIS node in the mesh
-        interior_col_top = Asap.Node([2.0u"m", 2.0u"m", 0.0u"m"], :free)
+        interior_col_top = Asap.Node(ustrip.(u"m", [2.0u"m", 2.0u"m", 0.0u"m"]), :free)
         
         sec = Asap.ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
         
@@ -49,14 +49,14 @@ using Unitful
     
     @testset "Multiple interior nodes" begin
         # 6m × 6m shell with 2 interior column nodes
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n2 = Asap.Node([6.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n3 = Asap.Node([6.0u"m", 6.0u"m", 0.0u"m"], :pinned)
-        n4 = Asap.Node([0.0u"m", 6.0u"m", 0.0u"m"], :pinned)
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n2 = Asap.Node(ustrip.(u"m", [6.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n3 = Asap.Node(ustrip.(u"m", [6.0u"m", 6.0u"m", 0.0u"m"]), :pinned)
+        n4 = Asap.Node(ustrip.(u"m", [0.0u"m", 6.0u"m", 0.0u"m"]), :pinned)
         
         # Two interior nodes
-        col_top_1 = Asap.Node([2.0u"m", 3.0u"m", 0.0u"m"], :free)
-        col_top_2 = Asap.Node([4.0u"m", 3.0u"m", 0.0u"m"], :free)
+        col_top_1 = Asap.Node(ustrip.(u"m", [2.0u"m", 3.0u"m", 0.0u"m"]), :free)
+        col_top_2 = Asap.Node(ustrip.(u"m", [4.0u"m", 3.0u"m", 0.0u"m"]), :free)
         
         sec = Asap.ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
         
@@ -78,14 +78,14 @@ using Unitful
         # This tests true structural connectivity: column shares node with shell
         
         # Column base (fixed) and top (shared with shell)
-        col_base = Asap.Node([2.0u"m", 2.0u"m", -3.0u"m"], :fixed)
-        col_top = Asap.Node([2.0u"m", 2.0u"m", 0.0u"m"], :free)  # Shared!
+        col_base = Asap.Node(ustrip.(u"m", [2.0u"m", 2.0u"m", -3.0u"m"]), :fixed)
+        col_top = Asap.Node(ustrip.(u"m", [2.0u"m", 2.0u"m", 0.0u"m"]), :free)  # Shared!
         
         # Shell corners (pinned at edges)
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n2 = Asap.Node([4.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n3 = Asap.Node([4.0u"m", 4.0u"m", 0.0u"m"], :pinned)
-        n4 = Asap.Node([0.0u"m", 4.0u"m", 0.0u"m"], :pinned)
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n2 = Asap.Node(ustrip.(u"m", [4.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n3 = Asap.Node(ustrip.(u"m", [4.0u"m", 4.0u"m", 0.0u"m"]), :pinned)
+        n4 = Asap.Node(ustrip.(u"m", [0.0u"m", 4.0u"m", 0.0u"m"]), :pinned)
         
         # Column section
         col_sec = Asap.Section(;
@@ -103,7 +103,7 @@ using Unitful
         
         # Load on shell (downward pressure)
         pressure = 5000.0u"Pa"
-        area_load = Asap.AreaLoad(shells, pressure; direction=(0.0, 0.0, -1.0))
+        area_load = Asap.AreaLoad(shells, ustrip(u"Pa", pressure); direction=(0.0, 0.0, -1.0))
         
         # Create mixed model with shared node
         all_nodes = unique([col_base, col_top, n1, n2, n3, n4, Asap.get_nodes(shells)...])
@@ -130,27 +130,27 @@ using Unitful
         # there used to be left out of the mesh silently, so it was not connected
         # to the shell (the docstring promises the interior Nodes themselves are
         # used). Now it throws; passing the same Node twice is fine.
-        corners() = (Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned),
-                     Asap.Node([4.0u"m", 0.0u"m", 0.0u"m"], :pinned),
-                     Asap.Node([4.0u"m", 4.0u"m", 0.0u"m"], :pinned),
-                     Asap.Node([0.0u"m", 4.0u"m", 0.0u"m"], :pinned))
+        corners() = (Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :pinned),
+                     Asap.Node(ustrip.(u"m", [4.0u"m", 0.0u"m", 0.0u"m"]), :pinned),
+                     Asap.Node(ustrip.(u"m", [4.0u"m", 4.0u"m", 0.0u"m"]), :pinned),
+                     Asap.Node(ustrip.(u"m", [0.0u"m", 4.0u"m", 0.0u"m"]), :pinned))
         sec = Asap.ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
         for kw in ((;), (; refinement_edge_length = 0.5))
             c = corners()
-            dup = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)      # on corner c[1]
+            dup = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)      # on corner c[1]
             @test_throws r"nodes closer than 1e-6 m share a mesh point" Asap.Shell(
                 c, sec; edge_support_type = :pinned, interior_nodes = [dup], kw...)
             c = corners()
             @test c[1] in Asap.get_nodes(Asap.Shell(c, sec; edge_support_type = :pinned, interior_nodes = [c[1]], kw...))
-            a = Asap.Node([2.0u"m", 2.0u"m", 0.0u"m"], :free)
-            b = Asap.Node([(2.0 + 9e-7)u"m", 2.0u"m", 0.0u"m"], :free)
+            a = Asap.Node(ustrip.(u"m", [2.0u"m", 2.0u"m", 0.0u"m"]), :free)
+            b = Asap.Node(ustrip.(u"m", [(2.0 + 9e-7)u"m", 2.0u"m", 0.0u"m"]), :free)
             @test_throws r"is [89]\.\d+e-7 m from the node at" Asap.Shell(
                 corners(), sec; edge_support_type = :pinned, interior_nodes = [a, b], kw...)
             # Ruppert refinement (every Delaunay mesh since user, 13 Dec 2026, area D Q3) makes a
             # sliver between two interior points this close (and at 1e-5 m); its
             # corners are welded, and that Node used to be lost silently.
             for d in (1.1e-6, 1e-5)
-                b = Asap.Node([(2.0 + d)u"m", 2.0u"m", 0.0u"m"], :free)
+                b = Asap.Node(ustrip.(u"m", [(2.0 + d)u"m", 2.0u"m", 0.0u"m"]), :free)
                 @test_throws r"is in no mesh triangle" Asap.Shell(
                     corners(), sec; edge_support_type = :pinned, interior_nodes = [a, b], kw...)
             end
@@ -162,7 +162,7 @@ using Unitful
         # interior Node 1.13e-4 m from it).
         for (kw, inner) in (((;), (5.0, 2.0)), ((;), (2.0, 2.0)),
                             ((; refinement_edge_length = 0.5), (8e-5, 8e-5)))
-            nd = Asap.Node([inner[1] * u"m", inner[2] * u"m", 0.0u"m"], :free)
+            nd = Asap.Node(ustrip.(u"m", [inner[1] * u"m", inner[2] * u"m", 0.0u"m"]), :free)
             h = inner == (2.0, 2.0) ? (; holes = [[(1.5, 1.5), (2.5, 1.5), (2.5, 2.5), (1.5, 2.5)]]) : (;)
             @test_throws r"is in no mesh triangle" Asap.Shell(corners(), sec; edge_support_type = :pinned,
                 interior_nodes = [nd], kw..., h...)
@@ -177,7 +177,7 @@ using Unitful
         # It is now a boundary vertex at its own coordinates.
         L, W = 4.0, 3.0
         sec = Asap.ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
-        corners() = Tuple(Asap.Node([x * u"m", y * u"m", 0.0u"m"], :pinned)
+        corners() = Tuple(Asap.Node(ustrip.(u"m", [x * u"m", y * u"m", 0.0u"m"]), :pinned)
                           for (x, y) in ((0.0, 0.0), (L, 0.0), (L, W), (0.0, W)))
         builders = (
             (z = (x, y) -> 0.0,
@@ -200,7 +200,7 @@ using Unitful
         # 1e-12 m² covers rounding in summing a few hundred triangle areas of order 4 m.
         area_ok(shells, ℓδ) = abs(plan_area(shells) - L * W) <= ℓδ / 2 + 1e-12
         function check(b, kw, pts)   # pts: (x, y, ℓ·|δ|) per Node
-            nds = [Asap.Node([x * u"m", y * u"m", b.z(x, y) * u"m"], :free) for (x, y, _) in pts]
+            nds = [Asap.Node(ustrip.(u"m", [x * u"m", y * u"m", b.z(x, y) * u"m"]), :free) for (x, y, _) in pts]
             shells = b.mesh(corners(), nds; kw...)
             ns = Asap.get_nodes(shells)
             @test all(nd -> any(m -> m === nd, ns), nds)
@@ -219,16 +219,16 @@ using Unitful
             # One Node on each of two edges (y = 0 and x = L).
             check(b, kw, [(2.0, -1e-9, L * 1e-9), (L + 5e-7, 1.5, W * 5e-7)])
             # Beyond the 1e-6 m tolerance the Node is outside the slab: it throws.
-            nd = Asap.Node([2.0u"m", -2e-6u"m", b.z(2.0, -2e-6) * u"m"], :free)
+            nd = Asap.Node(ustrip.(u"m", [2.0u"m", -2e-6u"m", b.z(2.0, -2e-6) * u"m"]), :free)
             @test_throws r"is in no mesh triangle" b.mesh(corners(), [nd]; kw...)
         end
         # A Node on an edge of a 5 m × 3 m outline at 0.8 m: it is a vertex of the
         # edge and no triangle is a sliver. (The count of edge points, 9 on the
         # deleted grid path, is Ruppert's choice now: user, 13 Dec 2026, area D Q3.)
-        vc() = Tuple(Asap.Node([x * u"m", y * u"m", 0.0u"m"], :pinned)
+        vc() = Tuple(Asap.Node(ustrip.(u"m", [x * u"m", y * u"m", 0.0u"m"]), :pinned)
                      for (x, y) in ((0.0, 0.0), (5.0, 0.0), (5.0, 3.0), (0.0, 3.0)))
         for b in builders, δ in (0.0, -1e-9, 1e-9)
-            nd = Asap.Node([(5.0 + δ) * u"m", 1.5u"m", 0.0u"m"], :free)
+            nd = Asap.Node(ustrip.(u"m", [(5.0 + δ) * u"m", 1.5u"m", 0.0u"m"]), :free)
             shells = b.mesh(vc(), [nd]; target_edge_length = 0.8)
             @test any(m -> m === nd, Asap.get_nodes(shells))
             @test minimum(quality, shells) > 0.1
@@ -237,11 +237,11 @@ using Unitful
         # pinned 1e-9 m outside the edge y = 0. Under uniform pressure the reactions
         # sum to the load on the meshed area, and the column carries part of it.
         for kw in ((;), (; refinement_edge_length = 0.3))
-            col = Asap.Node([2.0u"m", -1e-9u"m", 0.0u"m"], :pinned)
+            col = Asap.Node(ustrip.(u"m", [2.0u"m", -1e-9u"m", 0.0u"m"]), :pinned)
             c = corners()
             shells = Asap.Shell(c, sec; interior_nodes = [col], edge_support_type = :free, kw...)
             p = 5000.0   # Pa
-            load = Asap.AreaLoad(shells, p * u"Pa"; direction = (0.0, 0.0, -1.0))
+            load = Asap.AreaLoad(shells, ustrip(u"Pa", p * u"Pa"); direction = (0.0, 0.0, -1.0))
             model = Asap.Model(Asap.get_nodes(shells), shells, Asap.AbstractLoad[load])
             Asap.solve!(model)
             Rz = sum(nd.reaction[3] for nd in model.nodes)
@@ -257,7 +257,7 @@ using Unitful
         # vault grew zero-area fins. Now p1 + t·(p2 − p1) (exact on an axis-aligned
         # edge) and the outer curve runs through every point on its edges.
         sec = Asap.ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
-        mk(b) = [Asap.Node([x * u"m", y * u"m", 0.0u"m"], :pinned) for (x, y) in b]
+        mk(b) = [Asap.Node(ustrip.(u"m", [x * u"m", y * u"m", 0.0u"m"]), :pinned) for (x, y) in b]
         on_edge(nd, b) = Asap._is_on_boundary_edge((nd.position[1], nd.position[2]), b, 1e-6)
         function quality3d(el)   # 4√3·A / Σ edge², in 3D
             p, q, r = (collect(nd.position) for nd in el.nodes)
@@ -277,12 +277,12 @@ using Unitful
                        ([(0.0, 0.0), (8.0, 0.0), (10.0, 6.0), (2.0, 6.0)], 0.4),
                        ([(0.0, 0.0), (7.0, 0.4), (6.3, 5.0), (0.9, 5.3)], 0.5))
             xs, ys = extrema(p[1] for p in b), extrema(p[2] for p in b)
-            mid = Asap.Node([sum(p[1] for p in b) / 4 * u"m", sum(p[2] for p in b) / 4 * u"m", 0.0u"m"], :free)
+            mid = Asap.Node(ustrip.(u"m", [sum(p[1] for p in b) / 4 * u"m", sum(p[2] for p in b) / 4 * u"m", 0.0u"m"]), :free)
             shells = Asap.Shell(mk(b), sec; interior_nodes = [mid], target_edge_length = h,
                                 edge_support_type = :pinned)
             ns = Asap.get_nodes(shells)
             @test count(nd -> on_edge(nd, b), ns) == count(nd -> !nd.dof[3], ns) > 4
-            m = Asap.Model(ns, shells, Asap.AbstractLoad[Asap.AreaLoad(shells, 5000.0u"Pa"; direction = (0.0, 0.0, -1.0))])
+            m = Asap.Model(ns, shells, Asap.AbstractLoad[Asap.AreaLoad(shells, ustrip(u"Pa", 5000.0u"Pa"); direction = (0.0, 0.0, -1.0))])
             Asap.solve!(m)
             @test sum(nd.reaction[3] for nd in m.nodes) ≈ 5000.0 * sum(el.area for el in shells) rtol = 1e-9
             # Rectangular plans (checked on the deleted VaultShell, the same 2-D mesh): no fin.
@@ -296,7 +296,7 @@ using Unitful
             c = mk([(0.0, 0.0), (2.0, 0.0), (2.0, 3.06), (0.0, 3.06)])
             vs = Asap.Shell(c, sec; target_edge_length = h, edge_support_type = :free)
             @test minimum(quality3d, vs) > 0.1
-            m = Asap.Model(Asap.get_nodes(vs), vs, Asap.AbstractLoad[Asap.AreaLoad(vs, 5000.0u"Pa"; direction = (0.0, 0.0, -1.0))])
+            m = Asap.Model(Asap.get_nodes(vs), vs, Asap.AbstractLoad[Asap.AreaLoad(vs, ustrip(u"Pa", 5000.0u"Pa"); direction = (0.0, 0.0, -1.0))])
             Asap.solve!(m)
             R = [nd.reaction[3] for nd in c]
             @test R[1] ≈ R[3] rtol = 1e-9
@@ -311,7 +311,7 @@ using Unitful
         # BoundsError with refinement). It goes on the nearer edge only; the mesh
         # area moves by at most the kink triangle, under ℓ·1e-6/2 ≤ 2e-6 m².
         sec = Asap.ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
-        mk(b) = [Asap.Node([x * u"m", y * u"m", 0.0u"m"], :pinned) for (x, y) in b]
+        mk(b) = [Asap.Node(ustrip.(u"m", [x * u"m", y * u"m", 0.0u"m"]), :pinned) for (x, y) in b]
         area(b) = abs(sum(b[i][1] * b[mod1(i + 1, end)][2] - b[mod1(i + 1, end)][1] * b[i][2] for i in eachindex(b))) / 2
         θ = deg2rad(10.0)
         acute = [(0.0, 0.0), (4.0, 0.0), (4cos(θ), 4sin(θ))]
@@ -320,12 +320,12 @@ using Unitful
         # cannot grade into an input angle under 60° with a Node 1e-3 m or closer to
         # its apex; it throws, naming the Node (as the refined path did at fca7770).
         for d in (2e-6, 4e-6, 1e-5, 1e-3)
-            nd = Asap.Node([d * cos(θ / 2) * u"m", d * sin(θ / 2) * u"m", 0.0u"m"], :free)
+            nd = Asap.Node(ustrip.(u"m", [d * cos(θ / 2) * u"m", d * sin(θ / 2) * u"m", 0.0u"m"]), :free)
             @test_throws r"is in no mesh triangle" Asap.Shell(mk(acute), sec; edge_support_type = :pinned, interior_nodes = [nd], target_edge_length = 0.5)
         end
         cases = Any[(L, (2.0 + 0.9e-6, 2.0 + 0.9e-6), kw) for kw in ((;), (; refinement_edge_length = 0.2))]
         for (b, p, kw) in cases
-            nd = Asap.Node([p[1] * u"m", p[2] * u"m", 0.0u"m"], :free)
+            nd = Asap.Node(ustrip.(u"m", [p[1] * u"m", p[2] * u"m", 0.0u"m"]), :free)
             shells = Asap.Shell(mk(b), sec; edge_support_type = :pinned, interior_nodes = [nd], target_edge_length = 0.5, kw...)
             @test any(m -> m === nd, Asap.get_nodes(shells))
             @test abs(sum(el.area for el in shells) - area(b)) <= 2e-6

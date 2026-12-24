@@ -78,7 +78,7 @@ function _pdelta_jacobian(model::Model, u::Vector{Float64})
     end
     fr = model.freeDOFs
     Jn = model.S + sparse(rows, cols, vals, n, n)
-    Fn = model.P .- model.Pf .- dPf
+    Fn = model._P .- model._Pf .- dPf
     if model._T !== nothing                          # the links' own term (0061 Q2, A-765)
         Hu, Jn = _link_kg_state(model, u, res .- Fn, Jn)
         res .+= Hu
@@ -168,12 +168,7 @@ end
 on the free DOFs without links; through T with them (0061 §4.2, see the file header)."""
 function _pdelta_du(model::Model, J, st, rhs::Matrix{Float64}, seeds, u::Vector{Float64})
     red = st.red
-    du = zeros(model.nDOFs, length(seeds))
-    if red.G === nothing
-        fr = model.freeDOFs
-        du[fr, :] = lu(J) \ rhs[fr, :]
-        return du
-    end
+    red.G === nothing && return _expand(red, lu(J) \ _reduce(red, rhs), model.nDOFs)
     δ = zeros(model.nDOFs, length(seeds))
     γ = zeros(model.nDOFs, length(seeds))                 # dTᵀ r at the masters' rotations
     U = reshape(u, :, 1)
@@ -191,12 +186,6 @@ end
 `J_rᵀλ_r = (Gᵀg)[d]`, `λ = Tλ_r` through the links (0061 §4.1)."""
 function _pdelta_lambda(model::Model, J, st, g::Vector{Float64})
     red = st.red
-    if red.G === nothing
-        fr = model.freeDOFs
-        λ = zeros(model.nDOFs)
-        λ[fr] = transpose(lu(J)) \ g[fr]
-        return λ
-    end
     return vec(_expand(red, transpose(lu(J)) \ _reduce(red, reshape(g, :, 1)), model.nDOFs))
 end
 

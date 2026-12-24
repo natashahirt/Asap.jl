@@ -125,11 +125,11 @@ Plain SI: m, N, Pa, kg.
                     Rs = [(4 .* Ds[k + 1] .- Ds[k]) ./ 3 for k in 1:3]
                     ref2, ref = [(16 .* Rs[k + 1] .- Rs[k]) ./ 15 for k in 1:2]
                     s = maximum(abs, ref)
-                    @test maximum(abs, ref .- ref2) < _LS_FD_RTOL * s          # converged
+                    @test maximum(abs, ref .- ref2) < _LF_FD_RTOL * s          # converged
                     full = full_displacements(f, dU[:, :, j]) .+ δ[:, :, j]
-                    @test maximum(abs, full .- ref) < _LS_FD_RTOL * s
+                    @test maximum(abs, full .- ref) < _LF_FD_RTOL * s
                     # δ matters: without it the expansion misses at the slaves
-                    @test maximum(abs, full_displacements(f, dU[:, :, j]) .- ref) > 1e3 * _LS_FD_RTOL * s
+                    @test maximum(abs, full_displacements(f, dU[:, :, j]) .- ref) > 1e3 * _LF_FD_RTOL * s
                 end
                 @test_throws DimensionMismatch displacement_tangent(m, f, U, h.basis, seeds;
                                                                      delta = zeros(m.nDOFs, 1, 1))
@@ -163,15 +163,15 @@ Plain SI: m, N, Pa, kg.
                 # the slaves' tied translations move: δ ≠ 0 at a slave in x, y
                 @test maximum(abs, duz[[l.nodeB.globalID[1] for l in h.links], 1]) > 0
                 pts = _ls_fd_points(x -> _ls_eval(_ls_rebuild(column, :dcolz, x); cuts = false), 0.0, 0.3)
-                @test _ls_pts_miss(pts, e -> e.u, duz[:, 1]) < _LS_FD_RTOL
-                @test _ls_pts_miss(pts, e -> e.U, dUz[:, :, 1]) < _LS_FD_RTOL
+                @test _ls_pts_miss(pts, e -> e.u, duz[:, 1]) < _LF_FD_RTOL
+                @test _ls_pts_miss(pts, e -> e.U, dUz[:, :, 1]) < _LF_FD_RTOL
                 # rows: odd ones against FD, even ones (zero by symmetry) zero both ways
                 Dsc = maximum(abs, ev0.D) / 0.3
                 nodd = 0
                 for r in axes(dDz, 1)
                     if maximum(abs, dDz[r, :, 1]) > 1e-12 * Dsc
                         nodd += 1
-                        @test _ls_pts_miss(pts, e -> e.D[r, :], dDz[r, :, 1]) < _LS_FD_RTOL
+                        @test _ls_pts_miss(pts, e -> e.D[r, :], dDz[r, :, 1]) < _LF_FD_RTOL
                     else
                         @test all(((hs, Fp, Fm),) -> maximum(abs, (Fp.D[r, :] .- Fm.D[r, :]) ./ 2hs) <= 1e-9 * Dsc, pts)
                     end

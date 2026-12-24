@@ -127,6 +127,14 @@ the reordered operation named in the commit.
   `converged`, and `snapshot.jl` records `pdelta_result` as `iterations` and `amplification`
   on both trees (`_pdelta_rec`), so the always-true `converged` leaf goes from `portal` and
   `mixed` (740 → 739, 585 → 584; 4977 → 4975 leaves, `MIN_LEAVES` 4965 → 4963, margin 12 kept).
+- `ModalResult` stores `omegas` only (22 Dec 2026, 0067 D-3): `snapshot.jl` records a modal
+  result as `omegas`, `mode_shapes` and `mass_type` on both trees (`_modal_rec`), so the
+  derived `frequencies`, `periods` and `n_modes` leaves go from every modal record, with
+  their TOLERANCES lines; `frequencies_api` is now bound to ω/2π of its record's `omegas`
+  (`BOUND_AS`). LEAF_COUNTS: `composite` 157 → 151, `degenerate` 18 → 15, `frame` 1121 → 1112,
+  `mixed` 584 → 578, `portal` 739 → 715, `rigidlink` 281 → 278, `shell` 1002 → 996, `springs`
+  283 → 280; 4975 → 4915 leaves, `MIN_LEAVES` 4963 → 4903, margin 12 kept. Every remaining
+  leaf is bitwise identical.
 - 0061 piece 5 (21 Dec 2026): modal analysis and buckling read the model's links, so the
   `rigidlink` block gains a linked modal and a linked buckling case (`rigidlink/modal_links`,
   `rigidlink/buckling_links`; `rec_modal!`/`rec_buckling!` record the reduced pencil
@@ -263,12 +271,11 @@ to O(rtol²)):
 |---|---|---|
 | `spectrum` (modal λ / buckling μ) | s | \|Δs\| ≤ rtol·S |
 | `omegas` | ω = √λ | \|Δω\| ≤ rtol·S / (2ω) |
-| `frequencies`, `frequencies_api` | f = √λ / 2π | \|Δf\| ≤ rtol·S / (8π² f) |
-| `periods` | T = 2π / √λ | \|ΔT\| ≤ rtol·S·π / ω³, ω = 2π/T |
+| `frequencies_api` | f = √λ / 2π | \|Δf\| ≤ rtol·S / (8π² f) |
 | `load_factors`, `critical_load_factor` | λ_b = 1/μ | \|Δλ_b\| ≤ rtol·S·λ_b² |
 
 **Cap (user rule; 1e-9 is ENGINEERING JUDGMENT).** The recorded results (`omegas`,
-`frequencies`, `frequencies_api`, `periods`, `load_factors`, `critical_load_factor`)
+`frequencies_api`, `load_factors`, `critical_load_factor`)
 must also satisfy \|Δqᵢ\|/\|qᵢ\| ≤ 1e-9 per entry, in their recorded units; a mismatch
 passes only if both the backward-error bound and the cap hold. 1e-9 is about 100× the
 largest 1-ulp eigenvalue change measured (1.19e-11, frame lumped modal ω/f/T under the
@@ -308,7 +315,7 @@ governs less often. A 1e-8 relative change in frame consistent ω₁ (critic P1)
 its backward-error bound (measure 4.0e-13) but FAILs the cap (1.0e-8).
 
 **Options are derived and checked, not trusted.** `as` follows from the leaf name
-(`omegas` → omega; `frequencies`, `frequencies_api` → freq; `periods` → period;
+(`omegas` → omega; `frequencies_api` → freq;
 `load_factors`, `critical_load_factor` → loadfactor; `spectrum` → lambda when its record
 holds `omegas`, mu when it holds `load_factors`; for `subspace`, from the `eig=` leaf).
 An explicit `as=` that disagrees is an error. `spectrum=` must resolve to a leaf named
@@ -318,8 +325,9 @@ leaf of such a record and `system=` to such a record. For `subspace`, `eig=`,
 `spectrum=` and `system=` must name one record, and `norm=` must be mass for modal
 shapes and max for buckling shapes. A leaf that itself lives in a system record must use
 that record. Only three leaves sit outside one, and each is bound to the record that
-produced it: on the reference, `frequencies_api` must equal the leading entries of the
-named record's `frequencies`, `critical_load_factor` its `load_factors[1]`, and
+produced it: on the reference, `frequencies_api` must equal ω/2π of the leading entries of
+the named record's `omegas` (what `natural_frequencies` returns, 0067 D-3),
+`critical_load_factor` its `load_factors[1]`, and
 `mode_shapes_api/consistent` the leading columns of its `mode_shapes`, exactly
 (`isequal`). Any other leaf outside a system record is refused. So a rule can no
 longer measure an API result against another model's spectrum (a looser S).
@@ -398,7 +406,7 @@ change there stops the snapshot with an error; it does not pass silently).
 **Guards.** A pattern's segments are literal keys or `*` (one segment); the last is a
 literal leaf name or names joined by `|` (one rule per name). Each rule governs only
 its own leaf names (`nonframe`; `axial_force`; `P|Vy|Vz|My|Mz|T`;
-`omegas|frequencies|periods|frequencies_api|load_factors|critical_load_factor|spectrum`;
+`omegas|frequencies_api|load_factors|critical_load_factor|spectrum`;
 `mode_shapes|consistent`) and only where the parent record has the rule's sibling
 keys (drift: δ, c, element_ids; axial_force: forces, K, R, LCS; internal forces: x,
 resolution), so a pattern cannot reach K, u, reactions, end forces or the model's P.
@@ -418,7 +426,7 @@ matches, mismatched or not. Planted bad lines, each rejected (`TOLERANCES ERROR`
 | `portal/critical_load_factor eigval as=loadfactor spectrum=/portal/modal/consistent/result/spectrum` | not a buckling record, but as=loadfactor |
 | `*/buckling/result/mode_shapes subspace … norm=mass` | buckling shapes are unit-max (norm=max) |
 | `portal/critical_load_factor eigval spectrum=/shell/buckling_uniform/result/spectrum` (critic X_crit) | not the leading entry of that record's `load_factors`: not the record that produced it |
-| `portal/modal/*/frequencies_api eigval spectrum=/composite/modal/consistent/result/spectrum` (critic X_fapi) | not the leading entries of that record's `frequencies` (3 leaves) |
+| `portal/modal/*/frequencies_api eigval spectrum=/composite/modal/consistent/result/spectrum` (critic X_fapi) | not ω/2π of the leading entries of that record's `omegas` (3 leaves) |
 | `portal/mode_shapes_api/consistent` with eig=, spectrum= and system= all redirected to `/portal/modal/lumped/result` | not the leading columns of that record's `mode_shapes` |
 
 Each of the last three was also run against the critic's planted snapshot for it
@@ -454,7 +462,8 @@ Top-level keys (array counts in the table below and in `snapshot.jl`'s output).
 Quantities are used only where a constructor builds the model; query and meshing
 arguments that already take plain numbers get plain SI numbers (`increment`,
 `target_edge_length`, `refinement_*`). Constructors the snapshot calls
-with Unitful quantities, i.e. the methods `AsapUnitfulExt` must provide:
+with Unitful quantities (converted at the call site with a named unit since 0067 D17,
+which deleted `AsapUnitfulExt`):
 
 - `Node` (m, ft);
 - `Section` (keywords A, E, G, Iz, Iy, J, ρ, `Ay`, `Az` in SI since B6, 17 Dec 2026,

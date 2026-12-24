@@ -45,13 +45,13 @@ function _vd_beam(L, w; dir = (1.0, 0.0, 0.0), release = :freefree, supports = :
     else
         (_vd_pin(dir), _vd_pin(dir))
     end
-    n1 = Node(p1, fix[1])
-    n2 = Node(p2, fix[2])
+    n1 = Node(ustrip.(u"m", p1), fix[1])
+    n2 = Node(ustrip.(u"m", p2), fix[2])
     el = Element(n1, n2, _VD_SEC; release = release)
     roll === nothing || (el.Ψ = roll)
     ld = load === :line ?
-        LineLoad(el, [0.0u"N/m", 0.0u"N/m", -w * u"N/m"]) :
-        TributaryLoad(el, [0.0, 1.0], [1.0u"m", 1.0u"m"], w * u"Pa", (0.0, 0.0, -1.0))
+        LineLoad(el, ustrip.(u"N/m", [0.0u"N/m", 0.0u"N/m", -w * u"N/m"])) :
+        TributaryLoad(el, [0.0, 1.0], ustrip.(u"m", [1.0u"m", 1.0u"m"]), ustrip(u"Pa", w * u"Pa"), (0.0, 0.0, -1.0))
     loads = Asap.AbstractLoad[ld]
     model = Model([n1, n2], Asap.FrameElement[el], loads)
     solve!(model)

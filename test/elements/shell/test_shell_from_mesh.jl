@@ -120,7 +120,7 @@ end
             dof[[1, 5, 6]] .= false  # fix x, θy, θz
         end
         
-        node = Node(pos, :free)
+        node = Node(ustrip.(u"m", pos), :free)
         node.dof = dof
         push!(nodes, node)
     end
@@ -134,7 +134,7 @@ end
     end
     
     # Load and solve (AreaLoad takes scalar pressure + direction)
-    loads = [AreaLoad(shells, 90.0u"Pa"; direction=(0.0, 0.0, -1.0))]
+    loads = [AreaLoad(shells, ustrip(u"Pa", 90.0u"Pa"); direction=(0.0, 0.0, -1.0))]
     model = Model(nodes, shells, loads)
     solve!(model)
     assert_equilibrium(model)

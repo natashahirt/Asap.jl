@@ -78,10 +78,10 @@ end
     @testset "Rectangular slab — one interior support line" begin
         # 6m x 4m slab. A bent (non-axis-aligned) polyline so we exercise two
         # consecutive segments and avoid accidental grid-line coincidence.
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n2 = Node([6.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n3 = Node([6.0u"m", 4.0u"m", 0.0u"m"], :pinned)
-        n4 = Node([0.0u"m", 4.0u"m", 0.0u"m"], :pinned)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n2 = Node(ustrip.(u"m", [6.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n3 = Node(ustrip.(u"m", [6.0u"m", 4.0u"m", 0.0u"m"]), :pinned)
+        n4 = Node(ustrip.(u"m", [0.0u"m", 4.0u"m", 0.0u"m"]), :pinned)
 
         line = [(1.0, 1.0), (3.0, 2.5), (5.0, 1.0)]  # NTuple{2,Float64} polyline
 
@@ -106,12 +106,12 @@ end
     @testset "L-shaped slab — multiple support lines" begin
         # Concave L: x∈[0,6],y∈[0,3] plus x∈[0,3],y∈[3,6].
         c = [
-            Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned),
-            Node([6.0u"m", 0.0u"m", 0.0u"m"], :pinned),
-            Node([6.0u"m", 3.0u"m", 0.0u"m"], :pinned),
-            Node([3.0u"m", 3.0u"m", 0.0u"m"], :pinned),
-            Node([3.0u"m", 6.0u"m", 0.0u"m"], :pinned),
-            Node([0.0u"m", 6.0u"m", 0.0u"m"], :pinned),
+            Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :pinned),
+            Node(ustrip.(u"m", [6.0u"m", 0.0u"m", 0.0u"m"]), :pinned),
+            Node(ustrip.(u"m", [6.0u"m", 3.0u"m", 0.0u"m"]), :pinned),
+            Node(ustrip.(u"m", [3.0u"m", 3.0u"m", 0.0u"m"]), :pinned),
+            Node(ustrip.(u"m", [3.0u"m", 6.0u"m", 0.0u"m"]), :pinned),
+            Node(ustrip.(u"m", [0.0u"m", 6.0u"m", 0.0u"m"]), :pinned),
         ]
 
         line_a = [(1.0, 1.0), (3.0, 1.5), (5.0, 1.0)]  # in the wide bottom leg
@@ -139,10 +139,10 @@ end
         # constrained line running horizontally through the patch interior.
         # The patch vertices sit at y = 1.7 / 2.3, so none is collinear with the
         # y = 2.0 line — the constrained edge must survive and the mesh must build.
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n2 = Node([6.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n3 = Node([6.0u"m", 4.0u"m", 0.0u"m"], :pinned)
-        n4 = Node([0.0u"m", 4.0u"m", 0.0u"m"], :pinned)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n2 = Node(ustrip.(u"m", [6.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n3 = Node(ustrip.(u"m", [6.0u"m", 4.0u"m", 0.0u"m"]), :pinned)
+        n4 = Node(ustrip.(u"m", [0.0u"m", 4.0u"m", 0.0u"m"]), :pinned)
 
         stiff = ShellSection(; t = 0.5, E = 200e9, ν = 0.3, ρ = 0.0)
         patch = ShellPatch(3.0, 2.0, 0.6, 0.6, stiff; id = :col_patch)
@@ -239,16 +239,16 @@ end
                        interior_constrained_lines = [[(4.0, 0.0), (4.0, 6.0)]])
         @test all(all(nd.dof) for nd in get_nodes(shells) if !any(nd === c for c in corners))
 
-        # interior support lines were removed: a fixity for them throws, not ignored
-        @test_throws ArgumentError Shell(corners, sec_si; edge_support_type = :pinned, interior_support_type = :pinned)
+        # interior support lines were removed (A-50), and the keyword with them (audit C-16)
+        @test_throws MethodError Shell(corners, sec_si; edge_support_type = :pinned, interior_support_type = :pinned)
     end
 
     @testset "Backward compatibility — empty lines" begin
         # With no constrained lines the result must match the pre-existing path.
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n2 = Node([6.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        n3 = Node([6.0u"m", 4.0u"m", 0.0u"m"], :pinned)
-        n4 = Node([0.0u"m", 4.0u"m", 0.0u"m"], :pinned)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n2 = Node(ustrip.(u"m", [6.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        n3 = Node(ustrip.(u"m", [6.0u"m", 4.0u"m", 0.0u"m"]), :pinned)
+        n4 = Node(ustrip.(u"m", [0.0u"m", 4.0u"m", 0.0u"m"]), :pinned)
 
         shells_default = Shell((n1, n2, n3, n4), sec; edge_support_type = :pinned, target_edge_length = 1.0)
         shells_empty = Shell((n1, n2, n3, n4), sec; edge_support_type = :pinned,

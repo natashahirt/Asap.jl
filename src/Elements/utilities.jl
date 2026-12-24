@@ -1,14 +1,12 @@
 """
-Extract all elements with a given ID
-elements = Vector{Element}()
-elements[:outerEdges]
+The nodes or elements with a given `id`: `nodes[:support]`, `elements[:outerEdges]`.
 """
-function Base.getindex(elements::AbstractVector{<:AbstractElement}, i::Symbol)
-    return [element for element in elements if element.id == i]
+function Base.getindex(items::AbstractVector{<:Union{Node, AbstractElement}}, i::Symbol)
+    return [x for x in items if x.id == i]
 end
 
-function Base.findall(elements::AbstractVector{<:AbstractElement}, i::Symbol)
-    return findall([element.id == i for element in elements])
+function Base.findall(items::AbstractVector{<:Union{Node, AbstractElement}}, i::Symbol)
+    return findall([x.id == i for x in items])
 end
 
 """Chord `nodeEnd.position − nodeStart.position` of an element (m), a 3-tuple."""
@@ -159,12 +157,43 @@ function _node_position_m(node)
     return collect(node.position)
 end
 
+"""
+    _frame_Λ(x, Ψ, who = nothing) -> NTuple{9}
+
+Direction-cosine matrix Λ (3×3, row-major tuple) of a frame member with unit local x
+vector `x` and roll angle `Ψ`: the 3×3 block of `R!`, whose rows are the local axes
+`_lcs_unit(x, Ψ, who)` (one rule, conventions §3.1), so `R`'s rows equal `element.LCS`
+bitwise. Generic in the number type of `x`. Throws for a member in the near-vertical band
+(`_lcs_unit`).
+"""
+_frame_Λ(x, Ψ, who = nothing) = _axes_Λ(_lcs_unit(x, Ψ, who))
+
+"""Direction cosines Λ (row-major 9-tuple) whose rows are the local axes `axes`
+(three 3-vectors or 3-tuples)."""
+@inline _axes_Λ(a) = (a[1][1], a[1][2], a[1][3], a[2][1], a[2][2], a[2][3], a[3][1], a[3][2], a[3][3])
 
 """
-    axial_force(element::Element)
-    
-Extract the axial force of an element
+    _fill_R12!(Rm, Λ) -> Rm
+
+Write the direction cosines `Λ` (row-major 9-tuple) into the four 3×3 diagonal
+blocks of the 12×12 frame rotation `Rm`; the off-diagonal blocks are not touched
+(they are zero in every `Rm` this is called on).
 """
-function axial_force(element::Element)
-    element.forces[7]
+@inline function _fill_R12!(Rm::AbstractMatrix, Λ::NTuple{9})
+    @inbounds for blk in (0, 3, 6, 9)
+        for i in 1:3, j in 1:3
+            Rm[blk + i, blk + j] = Λ[3(i - 1) + j]
+        end
+    end
+    return Rm
 end
+
+"""
+    R!(element::Element)
+
+Store the 12×12 rotation of a frame element: its 3×3 blocks are the local axes
+`element.LCS` (rows), so `R` equals the stored axes bitwise. Call it after `lcs!`
+(`process!` does), which sets the axes from the chord and roll `Ψ` and refuses a member
+in the near-vertical band; `R!` reads them and recomputes nothing.
+"""
+R!(element::Element) = _fill_R12!(element.R, _axes_Λ(element.LCS))

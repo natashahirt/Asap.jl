@@ -223,8 +223,8 @@ Geometric inputs are plain coordinates: points as `NTuple{2,Float64}` or
 `NTuple{3,Float64}` in m, triangles as index triples. Neither Unitful nor Meshes.jl is a
 dependency of the core; both are weak dependencies, and `using Asap` alone loads neither.
 
-- When Unitful is loaded, the `AsapUnitfulExt` extension adds positional constructor
-  methods that take `Unitful` quantities and convert each one to SI once, at the boundary.
+- Asap takes no `Unitful` quantities (the Quantity extension was deleted, 0067 D17): a
+  caller holding them converts each one at the call site with a named unit.
 - When Meshes is loaded (which loads Unitful too), the `AsapMeshesExt` extension adds
   methods that take Meshes inputs (`Point`s, `Ring`, `Polygon`/`Ngon`, `SimpleMesh`),
   read their coordinates in m (any length unit), and call the plain-coordinate method.
@@ -236,11 +236,11 @@ its own: US units such as `kip` and `ksi` are not part of Asap.
 
 ```julia
 using Asap
-using Unitful   # loads AsapUnitfulExt
+using Unitful
 
-# Any Unitful length, force, ... converts to SI once
-node = Node([10.0u"ft", 20.0u"ft", 0.0u"inch"], :fixed)
-load = NodeForce(node, [0.0u"lbf", -50.0e3u"lbf", 0.0u"lbf"])
+# Convert each Unitful input at the call site, naming the SI unit
+node = Node(ustrip.(u"m", [10.0u"ft", 20.0u"ft", 0.0u"inch"]), :fixed)
+load = NodeForce(node, ustrip.(u"N", [0.0u"lbf", -50.0e3u"lbf", 0.0u"lbf"]))
 
 # Results are Float64 SI (m, rad; N, N·m); attach the SI unit, then convert
 d_mm = uconvert(u"mm", node.displacement[2] * u"m")
@@ -261,15 +261,15 @@ For frame and shell models: 3 translations + 3 rotations.
 
 ```julia
 # Explicit DOFs: [Tx, Ty, Tz, Rx, Ry, Rz]
-node = Node([0.0u"m", 0.0u"m", 0.0u"m"], [false, false, false, true, true, true])
+node = Node([0.0, 0.0, 0.0], [false, false, false, true, true, true])
 
 # Using fixity symbols
-node = Node([0.0u"m", 5.0u"m", 0.0u"m"], :fixed)   # All DOFs restrained
-node = Node([0.0u"m", 5.0u"m", 0.0u"m"], :pinned)  # Translations fixed, rotations free
-node = Node([0.0u"m", 5.0u"m", 0.0u"m"], :free)    # All DOFs free
+node = Node([0.0, 5.0, 0.0], :fixed)   # All DOFs restrained
+node = Node([0.0, 5.0, 0.0], :pinned)  # Translations fixed, rotations free
+node = Node([0.0, 5.0, 0.0], :free)    # All DOFs free
 
 # With identifier (for filtering)
-node = Node([0.0u"m", 5.0u"m", 0.0u"m"], :free; id = :floor_node)
+node = Node([0.0, 5.0, 0.0], :free; id = :floor_node)
 ```
 
 Available fixity symbols: `:fixed`, `:free`, `:pinned`, `:xfixed`, `:yfixed`, `:zfixed`, `:xfree`, `:yfree`, `:zfree`
@@ -446,7 +446,7 @@ shells = Shell((n1, n2, n3, n4), sec;
 for nd in get_nodes(shells)
     abs(nd.position[1] - 4.0) < 1e-9 && (nd.dof[1:3] .= false)   # pinned on the wall
 end
-model = Model(get_nodes(shells), shells, [AreaLoad(shells, 5u"kPa")])
+model = Model(get_nodes(shells), shells, [AreaLoad(shells, 5000.0)])
 solve!(model)
 ```
 
@@ -470,7 +470,7 @@ The patch polygon becomes constrained edges in the triangulation, ensuring eleme
 drop_section = ShellSection(0.30u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
 
 # From center + dimensions (rectangular shorthand)
-patch = ShellPatch(3.0u"m", 3.0u"m", 1.0u"m", 1.0u"m", drop_section)
+patch = ShellPatch(3.0, 3.0, 1.0, 1.0, drop_section)
 
 # From polygon vertices in m (any simple polygon); the center is its area centroid
 patch = ShellPatch([(2.5, 2.5), (3.5, 2.5), (3.5, 3.5), (2.5, 3.5)], drop_section)
@@ -492,8 +492,8 @@ Multiple patches per slab are supported:
 ```julia
 # Drop panels at multiple column locations
 patches = [
-    ShellPatch(3.0u"m", 3.0u"m", 1.0u"m", 1.0u"m", drop_section),
-    ShellPatch(9.0u"m", 3.0u"m", 1.0u"m", 1.0u"m", drop_section),
+    ShellPatch(3.0, 3.0, 1.0, 1.0, drop_section),
+    ShellPatch(9.0, 3.0, 1.0, 1.0, drop_section),
 ]
 shells = Shell(corners, slab_section; edge_support_type = :pinned, interior_patches=patches)
 ```
@@ -685,7 +685,7 @@ for node in nodes
 end
 
 # Load and solve
-load = AreaLoad(shells, [0, 0, -90]u"Pa")  # Vector form!
+load = AreaLoad(shells, [0.0, 0.0, -90.0])  # Vector form!
 model = Model(nodes, shells, [load])
 solve!(model)
 ```
@@ -694,14 +694,14 @@ solve!(model)
 
 # Loads
 
-Load values are plain numbers in SI (N, N·m, N/m, Pa, m/s²); with Unitful loaded, the positional forms also take quantities, converted once.
+Load values are plain numbers in SI (N, N·m, N/m, Pa, m/s²); convert a `Unitful` quantity at the call site with a named unit.
 
 ## `NodeForce`
 
 Point force at a node.
 
 ```julia
-load = NodeForce(node, [0.0u"kN", 0.0u"kN", -50.0u"kN"])
+load = NodeForce(node, [0.0, 0.0, -50.0e3])
 ```
 
 ## `NodeMoment`
@@ -709,7 +709,7 @@ load = NodeForce(node, [0.0u"kN", 0.0u"kN", -50.0u"kN"])
 Point moment at a node.
 
 ```julia
-load = NodeMoment(node, [0.0u"kN*m", 100.0u"kN*m", 0.0u"kN*m"])
+load = NodeMoment(node, [0.0, 100.0e3, 0.0])
 ```
 
 ## `LineLoad`
@@ -717,7 +717,7 @@ load = NodeMoment(node, [0.0u"kN*m", 100.0u"kN*m", 0.0u"kN*m"])
 Distributed load along a frame element.
 
 ```julia
-load = LineLoad(element, [0.0u"kN/m", 0.0u"kN/m", -10.0u"kN/m"])
+load = LineLoad(element, [0.0, 0.0, -10.0e3])
 ```
 
 ## `PointLoad`
@@ -725,7 +725,7 @@ load = LineLoad(element, [0.0u"kN/m", 0.0u"kN/m", -10.0u"kN/m"])
 Concentrated load at a position along an element.
 
 ```julia
-load = PointLoad(element, 0.5, [0.0u"kN", -20.0u"kN", 0.0u"kN"])  # At midspan
+load = PointLoad(element, 0.5, [0.0, -20.0e3, 0.0])  # At midspan
 ```
 
 ## `AreaLoad`
@@ -736,13 +736,13 @@ Surface pressure on shell elements. The unified API for floor/slab loading.
 
 ```julia
 # FEM approach: forces at shell nodes (default)
-load = AreaLoad(shells, 5.0u"kPa")
+load = AreaLoad(shells, 5000.0)
 
 # Custom load direction (default is -Z gravity)
-load = AreaLoad(shells, 5.0u"kPa"; direction=(0.0, 0.0, -1.0))
+load = AreaLoad(shells, 5000.0; direction=(0.0, 0.0, -1.0))
 
 # Horizontal wind pressure
-load = AreaLoad(shells, 1.2u"kPa"; direction=(1.0, 0.0, 0.0))
+load = AreaLoad(shells, 1200.0; direction=(1.0, 0.0, 0.0))
 ```
 
 ### Vector Form (Intuitive)
@@ -751,16 +751,16 @@ Specify load as a 3D vector `[px, py, pz]` combining magnitude and direction:
 
 ```julia
 # 90 Pa downward (gravity)
-load = AreaLoad(shells, [0, 0, -90]u"Pa")
+load = AreaLoad(shells, [0.0, 0.0, -90.0])
 
 # 50 Pa at 45° in XZ plane
-load = AreaLoad(shells, [35.36, 0, -35.36]u"Pa")
+load = AreaLoad(shells, [35.36, 0.0, -35.36])
 
 # Horizontal wind + vertical gravity combined
-load = AreaLoad(shells, [500, 0, -2500]u"Pa")
+load = AreaLoad(shells, [500.0, 0.0, -2500.0])
 
 # Using N/m² (same as Pa)
-load = AreaLoad(shells, [0, 0, -5000]u"N/m^2")
+load = AreaLoad(shells, [0.0, 0.0, -5000.0])
 ```
 
 The vector is decomposed internally: magnitude = `norm([px,py,pz])`, direction = normalized vector.
@@ -773,8 +773,8 @@ Piecewise-linear distributed load from tributary geometry. Defines a load intens
 # Positions in [0, 1] along element, widths at each position
 load = TributaryLoad(element, 
     [0.0, 0.25, 0.5, 0.75, 1.0],      # positions (normalized)
-    [0.0, 1.5, 2.0, 1.5, 0.0]u"m",    # tributary widths
-    5.0u"kPa"                           # pressure
+    [0.0, 1.5, 2.0, 1.5, 0.0],       # tributary widths (m)
+    5000.0                              # pressure (Pa)
 )
 
 # Custom direction (default is gravity: (0,0,-1))
@@ -927,11 +927,11 @@ is_stable(model)             # λ₁ > 1.0?
 ```julia
 # Cantilever column under axial load
 nodes = [
-    Node([0u"m", 0u"m", 0u"m"], :fixed),
-    Node([0u"m", 0u"m", 5u"m"], :free)
+    Node([0.0, 0.0, 0.0], :fixed),
+    Node([0.0, 0.0, 5.0], :free)
 ]
 column = Element(nodes[1], nodes[2], section)
-load = NodeForce(nodes[2], [0u"N", 0u"N", -500u"kN"])
+load = NodeForce(nodes[2], [0.0, 0.0, -500.0e3])
 
 model = Model(nodes, [column], [load])
 result = solve_buckling!(model)
@@ -951,7 +951,6 @@ Second-order effects from gravity loads acting through lateral displacements.
 result = solve_pdelta!(model; max_iter=10, tol=1e-3)
 
 # Access results
-result.converged      # Did iteration converge?
 result.iterations     # Number of iterations
 result.amplification  # max lateral (X, Y) translation, second order / first order (NaN if no sway)
 ```
@@ -1145,7 +1144,7 @@ The docstring gives the rules, the tolerances and every refusal;
 
 **Shell Buckling**: The shell geometric stiffness implementation follows classical plate theory (Cook et al., Przemieniecki). The [FEniCSx-Shells](https://github.com/FEniCS-Shells/fenicsx-shells) nonlinear Naghdi demo was a helpful reference for understanding shell strain measures.
 
-**Dependencies**: This package builds on [DelaunayTriangulation.jl](https://github.com/DanielVandH/DelaunayTriangulation.jl). [Unitful.jl](https://github.com/PainterQubits/Unitful.jl) and [Meshes.jl](https://github.com/JuliaGeometry/Meshes.jl) are optional (weak) dependencies that activate the `AsapUnitfulExt` and `AsapMeshesExt` extensions; [ForwardDiff.jl](https://github.com/JuliaDiff/ForwardDiff.jl) activates `AsapForwardDiffExt`.
+**Dependencies**: This package builds on [DelaunayTriangulation.jl](https://github.com/DanielVandH/DelaunayTriangulation.jl). [Meshes.jl](https://github.com/JuliaGeometry/Meshes.jl) is an optional (weak) dependency that activates the `AsapMeshesExt` extension; [ForwardDiff.jl](https://github.com/JuliaDiff/ForwardDiff.jl) activates `AsapForwardDiffExt`.
 
 ---
 

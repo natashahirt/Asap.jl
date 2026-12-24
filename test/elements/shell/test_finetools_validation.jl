@@ -159,7 +159,7 @@ function create_plate_mesh(L::Float64, n::Int, E::Float64, ν::Float64, t::Float
         for i in 0:n
             x = (i/n - 0.5) * L
             y = (j/n - 0.5) * L
-            push!(nodes, Asap.Node([x*u"m", y*u"m", 0.0u"m"], :free))
+            push!(nodes, Asap.Node(ustrip.(u"m", [x*u"m", y*u"m", 0.0u"m"]), :free))
         end
     end
     

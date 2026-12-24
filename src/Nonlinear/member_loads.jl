@@ -311,8 +311,7 @@ and their `(D_s, D_a)`."""
 @inline function _member_planes(EI, Φ, L, ℓ, N)
     s = (L / ℓ)^2
     pl = (_load_plane(EI[1], ℓ, Φ[1] * s, N), _load_plane(EI[2], ℓ, Φ[2] * s, N))
-    D = (_stability_plane(EI[1], ℓ, Φ[1] * s, N), _stability_plane(EI[2], ℓ, Φ[2] * s, N))
-    return pl, ((D[1][1], D[1][2]), (D[2][1], D[2][2]))
+    return pl, (_stability_plane(EI[1], ℓ, Φ[1] * s, N), _stability_plane(EI[2], ℓ, Φ[2] * s, N))
 end
 
 """
@@ -381,7 +380,6 @@ function _pdelta_load_shift!(model::Model, end_forces::Bool)
     eloads = get_elemental_loads(model)
     dq = Vector{Float64}(undef, 12)
     for element in model.frame_elements
-        element isa Element || continue
         loads = eloads[element.elementID]
         isempty(loads) && continue
         _load_q_shift!(dq, element, loads, _element_axial_force(element.forces))

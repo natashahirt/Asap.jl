@@ -98,7 +98,7 @@ function _rs_independent(m, Ds, u)
     errs = zeros(3, nsh)
     for (t, el) in enumerate(m.shell_elements)
         d = el.R * u[el.globalID]
-        g = zeros(3, 2); Asap._compute_gradN_Ae!(g, el.ecoords_e)
+        g = zeros(3, 2); Asap._compute_gradN_Ae!(g, el._ecoords_e)
         Bm = zeros(3, 18); Asap._Bmmat!(Bm, g)
         Bb = zeros(3, 18); Asap._Bbmat!(Bb, g)
         S = Asap._element_section(el, Asap._stored_axes(el)...)   # the section in element axes
@@ -107,8 +107,8 @@ function _rs_independent(m, Ds, u)
         Kl = el.R * el.K * el.R'                    # R orthogonal: the stored local K
         δx, δy = zeros(18), zeros(18)
         for i in 1:3
-            δx[6(i - 1) + 3] = el.ecoords_e[i, 1]
-            δy[6(i - 1) + 3] = el.ecoords_e[i, 2]
+            δx[6(i - 1) + 3] = el._ecoords_e[i, 1]
+            δy[6(i - 1) + 3] = el._ecoords_e[i, 2]
         end
         AQ = [δx' * Kl * d, δy' * Kl * d]
         # these are element axes; the rows are in the material frame (A-497)
@@ -129,7 +129,7 @@ end
         nsh = length(m.shell_elements)
         basis = Vector{AbstractLoad}[m.loads, cell_unit_basis(m, cells)...]
         f = factor_stiffness(m)
-        @test f.G !== nothing
+        @test f._G !== nothing
         rm = recovery_map(m, f, rows, basis)
         U = solve(f, load_matrix(m, f, basis))
         D = demands!(zeros(length(rows), length(basis)), rm, f, U)
@@ -175,14 +175,14 @@ end
         end
         mo = ShellTri3(n, ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0); membrane_only = true); process!(mo)
         full = ShellTri3(n, ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)); process!(full)
-        @test iszero(mo.Br[4:8, :])
-        @test mo.Br[1:3, :] ≈ full.Br[1:3, :] rtol = 1e-14
+        @test iszero(mo._Br[4:8, :])
+        @test mo._Br[1:3, :] ≈ full._Br[1:3, :] rtol = 1e-14
         u = collect(range(-1e-3, 2e-3; length = 18))
         s = ShellInternalForces(mo, u)
         @test (s.Mxx, s.Myy, s.Mxy, s.Qxz, s.Qyz) == (0.0, 0.0, 0.0, 0.0, 0.0)
         # Before piece 4 the kernel returned the full shell's M for this element; it is
         # not small here, so the change is a real one.
-        @test norm(full.Br[4:6, :] * u) > 1.0
+        @test norm(full._Br[4:6, :] * u) > 1.0
     end
 
     @testset "exclude_shells factor: shell rows are 0" begin

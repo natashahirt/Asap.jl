@@ -7,12 +7,9 @@ using LinearAlgebra, SparseArrays
 # =============================================================================
 # Every value in Asap is a plain Float64 in SI units (m, N, Pa, kg, s, rad), and every
 # geometric input is plain coordinates: points as `NTuple{2,Float64}`/`NTuple{3,Float64}`
-# in m, triangles as index triples. Unitful is not a dependency of the core; it is a
-# weak dependency, used only at the input boundary: `AsapUnitfulExt` (loads with
-# Unitful) converts Quantity inputs to SI once.
-
-"""Standard gravity in m/s² (SI), a plain `Float64`: the one value of g in Asap."""
-const _STANDARD_GRAVITY = 9.80665
+# in m, triangles as index triples. Asap takes no `Unitful` quantities: a
+# caller holding them converts each one at the call site with a named unit
+# (`ustrip(u"m", x)`); the Quantity extension was deleted (0067 D17).
 
 """
     _si_number(x, what, unit) -> Float64
@@ -44,11 +41,17 @@ export fixnode!
 
 include("Elements/elements.jl")
 include("Elements/K.jl")
-include("Elements/R.jl")
 include("Elements/shell/shell.jl")       # Full shell elements (membrane + bending)
 include("Elements/shell/coverage.jl")     # Exact area of triangle ∩ polygon / disc
 include("Elements/shell/floor_condensation.jl")  # Floor in-plane superelement (static condensation)
-include("Elements/shell/meshing.jl")     # Shell meshing utilities
+# Shell meshing utilities
+include("Elements/shell/meshing/delaunay_mesh.jl")
+include("Elements/shell/meshing/structured_mesh.jl")
+include("Elements/shell/meshing/mesh_constraints.jl")
+include("Elements/shell/meshing/shell_builders.jl")
+include("Elements/shell/meshing/mesh_refinement.jl")
+include("Elements/shell/meshing/degenerate_shells.jl")
+include("Elements/shell/meshing/zone_move.jl")              # A-191: frozen ring map, column-zone move
 include("Elements/spring.jl")            # Grounded spring elements
 include("Elements/utilities.jl")
 export Element
@@ -67,7 +70,7 @@ export FloorCondensationCache
 export condense_floor
 export scaled_floor_stiffness
 export floor_dof_index
-export floor_node_dof
+export floor_load_index
 export condense_floor_load
 export recover_floor_displacements
 export Spring
@@ -89,7 +92,6 @@ export stress
 export bending_moments, bending_moments!
 export material_axes
 export membrane_forces
-export axial_force
 
 # DYNAMICS - Mass matrices for modal/dynamic analysis
 include("Dynamics/mass.jl")
@@ -103,7 +105,6 @@ export global_mass!
 
 # LOADS - Basic load types
 include("Loads/loads.jl")
-include("Loads/utilities.jl")
 include("Loads/fixed_end_forces.jl")
 include("Model/tracking.jl")             # the input-field table and setproperty! (0060)
 export AbstractLoad
@@ -126,7 +127,8 @@ include("Tributary/strip_line.jl")       # 0092 MT1: strip-line support moments
 export TributarySplit, strip_split, strip_split_tangent, pressure_seed, strip_line_moments,
        strip_line_moments_tangent
 
-include("Model/model.jl")
+include("Model/model/model_common.jl")
+include("Model/model/mixed_model.jl")
 # Model type (frames + shells)
 export Model
 # Model helpers
@@ -137,10 +139,22 @@ export all_elements
 export n_elements
 
 
-include("Model/preprocessing.jl")
+include("Model/preprocessing/dof_indexing.jl")
+include("Model/preprocessing/element_processing.jl")
+include("Model/preprocessing/load_assembly.jl")
+include("Model/preprocessing/scatter_map.jl")
+include("Model/preprocessing/stiffness_assembly.jl")
+include("Model/preprocessing/spring_assembly.jl")
 include("Model/postprocessing.jl")
 include("Model/analysis_error.jl")  # AsapAnalysisError (Register A-13)
-include("Model/analysis.jl")
+include("Model/analysis/processing_pipeline.jl")
+include("Model/analysis/linear_solve.jl")
+include("Model/analysis/legacy_writer.jl")
+include("Model/analysis/drift_participation.jl")
+include("Model/analysis/model_updates.jl")
+include("Model/analysis/stiffness_scatter.jl")
+include("Model/analysis/sensitivity.jl")
+include("Model/analysis/low_rank.jl")
 # RigidLink defines methods on Model and calls process!/post_process!,
 # so it must be included after the Model + analysis includes above.
 include("Elements/rigidlink.jl")         # Rigid kinematic-offset links (master/slave reduction)
@@ -207,10 +221,14 @@ export pdelta_tangent, pdelta_adjoint, pdelta_demand_tangent, pdelta_demand_adjo
 # ANALYSIS - Internal forces and displacements
 include("Analysis/translations.jl")
 include("Analysis/force_functions.jl")
-include("Analysis/force_analysis.jl")
+include("Analysis/force_analysis/types.jl")
+include("Analysis/force_analysis/load_contributions.jl")
+include("Analysis/force_analysis/recovery.jl")
+include("Analysis/force_analysis/elemental_load_index.jl")
 include("Analysis/displacements.jl")
 include("Analysis/force_displacement.jl")
-include("Analysis/shell_forces.jl")
+include("Analysis/shell_forces/types.jl")
+include("Analysis/shell_forces/recovery.jl")
 include("Analysis/recovery_map.jl")      # D = R·U + C (A-8 piece 3)
 include("Model/analysis/pdelta_sensitivity.jl")   # after recovery_map: its demand rows (0062 §5.2)
 export RecoveryRow, RecoveryMap, ShellCut, region_cut, recovery_map, demands!, demand_tangent, demand_adjoint

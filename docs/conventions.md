@@ -11,8 +11,8 @@ changes this document in the same commit.
 - Every number inside Asap is a plain `Float64` in SI: m, N, Pa, kg, s, rad; moments N·m,
   stiffnesses N/m and N·m/rad (`Asap.jl:8-16`). Keyword arguments and seeds take SI numbers
   and refuse Quantities (`_si_number`, `Asap.jl:20-28`).
-- Global axes X, Y, Z, right-handed. Gravity acts along −Z with g = 9.80665 m/s²
-  (`_STANDARD_GRAVITY`, `Asap.jl:18`).
+- Global axes X, Y, Z, right-handed. Gravity acts along −Z; Asap holds no value of g
+  (a caller's gravity loads carry it, in N or Pa).
   Nothing in the solver assumes Z is up except the gravity loads and the default load
   directions below.
 
@@ -49,7 +49,7 @@ changes this document in the same commit.
 - Local x runs from `nodeStart` to `nodeEnd` (`_chord`, `utilities.jl:15`;
   `lcs!`, `utilities.jl:101-102`).
 - Roll Ψ defaults to π/2 (`elements.jl`). One rule for every frame member (`_lcs_unit`,
-  `utilities.jl`; `_frame_Λ`, `R.jl`, takes its rows from it, so `R`'s rows equal
+  `utilities.jl`; `_frame_Λ`, also in `utilities.jl`, takes its rows from it, so `R`'s rows equal
   `element.LCS` bitwise). Review U-5, signed off by the user 12 Dec 2026. With
   h = ‖x × Z‖ (the sine of the angle from vertical):
   1. **h ≥ `FRAME_VERTICAL_BAND` = 1e-3**: z̄ = unit(Z − (x·Z)x), the upward direction in
@@ -82,7 +82,7 @@ horizontal member along −X had y = −Z, the local
   signs flipped across the ±Y branch (C-2), and a member sloping in the Y–Z plane had its
   strong axis horizontal (C-11).
 - The 12×12 rotation `R` holds Λ (rows x, y, z in global components) on its four diagonal
-  blocks (`_fill_R12!`, `R.jl:56-63`), so `u_local = R·u_global`.
+  blocks (`_fill_R12!`, `Elements/utilities.jl`), so `u_local = R·u_global`.
 
 ### 3.2 Section properties and bending planes
 

@@ -46,22 +46,12 @@ needed.
 function _first_order_state!(model::Model)
     model.processed || process!(model)
     f = factor_stiffness(model)
-    if f.G !== nothing
-        _check_synced(model._log, _LOADS, "solve")
-        F = (transpose(f.G) * (model.P .- model.Pf))[f.dofs]
-        U = solve(f, F)
-        model.compliance = dot(U, F)
-        model.u = vec(_expand(f, reshape(U, :, 1), model.nDOFs))
-        _mark_u_solved!(model)
-        post_process!(model)
-        return nothing
-    end
-    idx = model.freeDOFs
-    F = _free_load(model, idx)
+    _check_synced(model._log, _LOADS, "solve")
+    red = _reduction(f)
+    F = vec(_reduce(red, reshape(model._P .- model._Pf, :, 1)))
     U = solve(f, F)
     model.compliance = dot(U, F)
-    if length(model.u) == model.nDOFs; fill!(model.u, 0.0) else model.u = zeros(model.nDOFs) end
-    model.u[idx] = U
+    model.u = vec(_expand(red, reshape(U, :, 1), model.nDOFs))
     _mark_u_solved!(model)
     post_process!(model)
     return nothing
@@ -80,7 +70,7 @@ end
 forces of the first-order state, `c = S u − (P − Pf)`: at load factor λ they are λc, so the
 term is linear in λ, with K_G."""
 _first_order_link_kg(model::Model) =
-    model._T === nothing ? nothing : _link_kg(model, model.S * model.u .- (model.P .- model.Pf))
+    model._T === nothing ? nothing : _link_kg(model, model.S * model.u .- (model._P .- model._Pf))
 
 # =============================================================================
 # Core Eigenvalue Solve
@@ -274,7 +264,7 @@ const _BUCKLING_TAU = 1e-12
 """
 The reference state of the exact buckling solve (0062 §4.1): the model after its
 first-order state, each frame element's axial force `N0` (the most compressive end,
-[`_element_axial_force`](@ref)), the free DOFs, `S` and the shells' K_G on the free DOFs (`Kgs`, linear in λ), and
+[`_element_axial_force`](@ref)), the free DOFs, the shells' K_G on the free DOFs (`Kgs`, linear in λ), and
 `λmax = min S_e/|N⁰_e|` over the compressed shear-flexible planes (Inf without one; no
 count exists at or past it, §4.2 item 3). With rigid links (proposal 0061 §3.1) K(λ) is
 reduced to `T_fᵀ K(λ) T_f`, `T_f = G[free, dofs]` (`T`; `nothing` without links), on the
@@ -289,7 +279,6 @@ struct _BucklingProblem{M<:Model}
     dofs::Vector{Int}
     G::Union{Nothing, SparseMatrixCSC{Float64, Int}}
     T::Union{Nothing, SparseMatrixCSC{Float64, Int}}
-    S::SparseMatrixCSC{Float64, Int}
     Kgs::SparseMatrixCSC{Float64, Int}
     λmax::Float64
     # K(λ)'s fixed sparsity pattern on the free DOFs (S ∪ the frame blocks ∪ K_G,shell), the
@@ -308,9 +297,7 @@ function _BucklingProblem(model::Model)
     isempty(free) && error("No free DOFs - cannot perform buckling analysis")
     N0 = Float64[_element_axial_force(el.forces) for el in model.frame_elements]   # forces: concrete field
     I, J, V = _kg_contributions(324 * length(model.shell_elements))
-    for elem in model.shell_elements
-        _push_element_Kg!(I, J, V, elem.globalID, geometric_stiffness(elem, model))
-    end
+    _push_shells_Kg!(I, J, V, model.shell_elements, model)
     Kgs = sparse(I, J, V, model.nDOFs, model.nDOFs)
     H = _first_order_link_kg(model)                  # the links' own term (0061 Q2, A-765)
     Kgs = (H === nothing ? Kgs : Kgs + H)[free, free]
@@ -325,14 +312,11 @@ function _BucklingProblem(model::Model)
     # J(0) = 0: K(0) = S positive definite, else localised
     _factor_spd(Symmetric(T === nothing ? S : _link_reduce(T, S)), model, red.dofs, false)
     colptr, rowval, Snz, Kgnz, slot = _buckling_pattern(model, free, S, Kgs)
-    return _BucklingProblem(model, N0, free, red.dofs, red.G, T, S, Kgs, λmax, colptr, rowval, Snz, Kgnz, slot)
+    return _BucklingProblem(model, N0, free, red.dofs, red.G, T, Kgs, λmax, colptr, rowval, Snz, Kgnz, slot)
 end
 
 """`T_fᵀ A T_f` (0061 §3.1): `A` on the free DOFs reduced by the links' map."""
 _link_reduce(T::SparseMatrixCSC{Float64, Int}, A::SparseMatrixCSC{Float64, Int}) = transpose(T) * A * T
-
-"""The number of unknowns of the buckling problem: the DOFs no link ties."""
-_nred(prob::_BucklingProblem) = length(prob.dofs)
 
 """K(λ)'s pattern on the free DOFs and the slots of `_BucklingProblem` (see its fields)."""
 function _buckling_pattern(model::Model, free::Vector{Int}, S::SparseMatrixCSC{Float64, Int},
@@ -438,11 +422,7 @@ end
 iteration from `v` on the factor `F` of K(λ) (`v` is updated), μ = vᵀKv,
 `λ − μ/(vᵀK′(λ)v)`. NaN when the step is not defined (singular factor, zero denominator)."""
 function _buckling_newton(prob::_BucklingProblem, λ::Float64, F, K, v::Vector{Float64})
-    for _ in 1:3
-        w = F \ v
-        all(isfinite, w) || return NaN
-        v .= w ./ norm(w)
-    end
+    _inverse_iterate(F, v) === nothing && return NaN
     d = dot(v, _buckling_K(prob, λ; deriv = true) * v)
     d == 0 && return NaN
     return λ - dot(v, K * v) / d
@@ -600,7 +580,7 @@ function _newton_root!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb:
     τ = _BUCKLING_TAU
     k = Ja + 1
     x = k <= length(st.λhat) && a < st.λhat[k] < b ? st.λhat[k] : (a + b) / 2
-    v = k <= size(st.Vhat, 2) ? st.Vhat[:, k] : ones(_nred(st.prob))
+    v = k <= size(st.Vhat, 2) ? st.Vhat[:, k] : ones(length(st.prob.dofs))
     v ./= norm(v)
     xbest = NaN
     closed = false
@@ -652,14 +632,16 @@ function _record_root!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb:
     mult = Jb - Ja
     movers = _J0_movers(st.prob, a, b)
     nm = min(mult, length(movers))
-    nfree = _nred(st.prob)
+    nfree = length(st.prob.dofs)
     for i in 1:nm
         _found(st) >= st.n && return nothing
         push!(st.λ, λ); push!(st.modes, zeros(nfree)); push!(st.members, movers[i])
     end
     mult - nm > 0 || return nothing
     if mult - nm == 1 && v !== nothing && _found(st) < st.n
-        φ = _inverse_iterate(_buckling_count(st.prob, λ)[2], copy(v))
+        φ = copy(v)
+        φ ./= norm(φ)
+        φ = _inverse_iterate(_buckling_count(st.prob, λ)[2], φ)
         if φ !== nothing
             push!(st.λ, λ); push!(st.modes, φ); push!(st.members, 0)
             return nothing
@@ -673,10 +655,9 @@ function _record_root!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb:
     return nothing
 end
 
-"""Three steps of inverse iteration on the factor `F` from `v` (unit vectors); `nothing` when an
-iterate is not finite."""
+"""Three steps of inverse iteration on the factor `F` from `v` (`v` is updated to unit
+iterates); `nothing` when an iterate is not finite."""
 function _inverse_iterate(F, v::Vector{Float64})
-    v ./= norm(v)
     for _ in 1:3
         w = F \ v
         all(isfinite, w) || return nothing
@@ -783,7 +764,7 @@ function _exact_first_root(model::Model)
     F0 = F                                       # the pattern's ordering and analysis, reused
     # pencil Rayleigh quotients from a few power steps on S⁻¹(−K′(0)): an upper bound (A.7)
     Kp0 = _buckling_K(prob, 0.0; deriv = true)
-    v = ones(_nred(prob))
+    v = ones(length(prob.dofs))
     λhat = Float64[]
     for _ in 1:8
         w = F \ (-(Kp0 * v))
@@ -853,7 +834,8 @@ end
 """
     critical_load_factor(model) -> Float64
 
-The first (most critical) buckling load factor, from [`solve_buckling!`](@ref)`(model; n = 1)`.
+The first (most critical) buckling load factor: the root [`solve_buckling!`](@ref)`(model; n = 1)`
+returns, found alone (`_exact_first_root`; the pencil without frame elements).
 
 Overwrites the model's solution: `model.u`, the reactions and the element forces become the
 first-order (linear) state, as `solve_buckling!` writes them. A P-Δ state from

@@ -135,7 +135,7 @@ const GUARD = Dict(
     :endterms => (("forces",), ("forces", "axial_force", "K", "R", "LCS", "u_e")),
     :normwise => (("P", "Vy", "Vz", "My", "Mz", "T"), ("x", "resolution")),
     :subspace => (("mode_shapes", "consistent"), ()),
-    :eigval   => (("omegas", "frequencies", "periods", "frequencies_api", "load_factors",
+    :eigval   => (("omegas", "frequencies_api", "load_factors",
                    "critical_load_factor", "spectrum"), ()),
 )
 
@@ -146,7 +146,6 @@ const EIG_AS = Dict(
     "mu"         => q -> 1.0,                         # s itself (buckling spectrum)
     "omega"      => q -> 1 / (2q),                    # ω = √λ
     "freq"       => q -> 1 / (8π^2 * q),              # f = √λ / 2π
-    "period"     => q -> π / (2π / q)^3,              # T = 2π/√λ: |dT/dλ| = π/ω³
     "loadfactor" => q -> q^2,                         # λ_b = 1/μ: |dλ_b/dμ| = λ_b²
 )
 # subspace `as=`: recorded eigenvalue → solver units
@@ -247,19 +246,20 @@ parent_of(root, segs) = resolve(root, segs, ".")   # the leaf's parent record
 #   subspace, eig=, spectrum= and system= must all name one record, and norm= is mass for
 #   modal and max for buckling shapes.
 const SYSKEYS = ("K_ff", "B_ff", "free_dofs")
-const AS_OF_NAME = Dict("omegas" => "omega", "frequencies" => "freq", "frequencies_api" => "freq",
-                        "periods" => "period", "load_factors" => "loadfactor",
+const AS_OF_NAME = Dict("omegas" => "omega", "frequencies_api" => "freq", "load_factors" => "loadfactor",
                         "critical_load_factor" => "loadfactor")
 issystem(x) = x isa AbstractDict && all(k -> haskey(x, k), SYSKEYS)
 # The leaves that live outside a system record and so name one: each must equal, on the
-# reference, the leading entries (columns) of the named record's own result.
-const BOUND = Dict("frequencies_api" => "frequencies", "critical_load_factor" => "load_factors",
+# reference, the leading entries (columns) of the named record's own result, through
+# BOUND_AS (`natural_frequencies` is ω/2π of the record's `omegas`: 0067 D-3).
+const BOUND = Dict("frequencies_api" => "omegas", "critical_load_factor" => "load_factors",
                    "consistent" => "mode_shapes")
+const BOUND_AS = Dict("frequencies_api" => w -> w ./ (2π))
 bound_to(v::AbstractVector, w::AbstractVector) = length(v) <= length(w) && isequal(v, w[1:length(v)])
 bound_to(v::AbstractMatrix, w::AbstractMatrix) = size(v, 1) == size(w, 1) && size(v, 2) <= size(w, 2) &&
                                                  isequal(v, w[:, 1:size(v, 2)])
 bound_to(v, w) = false
-modal_as(as) = as in ("omega", "freq", "period", "lambda")
+modal_as(as) = as in ("omega", "freq", "lambda")
 _isvec(x) = x isa AbstractVector{<:Real}
 
 """The `as` a leaf named `name` (parent record `par`) must use, or nothing."""
@@ -284,8 +284,8 @@ function eig_options(r, root, segs, errs)
         rec = getpath(root, sp[1:end-1]); name = last(segs); leaf = par isa AbstractDict ? get(par, name, nothing) : nothing
         if !haskey(BOUND, name)
             push!(errs, "$L: a $name leaf outside a system record may not point to another record (only $(join(sort!(collect(keys(BOUND))), ", ")))")
-        elseif !(rec isa AbstractDict && haskey(rec, BOUND[name]) && bound_to(leaf, rec[BOUND[name]]))
-            push!(errs, "$L: its values are not the leading entries of $(join(sp[1:end-1], "/"))/$(BOUND[name]) (reference): not the record that produced it")
+        elseif !(rec isa AbstractDict && haskey(rec, BOUND[name]) && bound_to(leaf, get(BOUND_AS, name, identity)(rec[BOUND[name]])))
+            push!(errs, "$L: its values are not the leading entries of $(join(sp[1:end-1], "/"))/$(BOUND[name])$(haskey(BOUND_AS, name) ? " / 2π" : "") (reference): not the record that produced it")
         end
     end
     if r.kind == :eigval
@@ -355,8 +355,8 @@ function eigval_measure(x, y, S, as)
     return m
 end
 
-"""eigval cap (user rule): every entry of a recorded eigen result (omegas, frequencies,
-frequencies_api, periods, load_factors, critical_load_factor) must also satisfy
+"""eigval cap (user rule): every entry of a recorded eigen result (omegas,
+frequencies_api, load_factors, critical_load_factor) must also satisfy
 |Δqᵢ|/|qᵢ| ≤ EIG_CAP in its recorded units. EIG_CAP = 1e-9 is ENGINEERING JUDGMENT:
 about 100× the largest 1-ulp eigenvalue change measured (1.2e-11). A change above it, a
 reordering included, must be investigated and named, never waved through. `spectrum`

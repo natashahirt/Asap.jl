@@ -174,10 +174,10 @@ function changed_solve(model::Model, f::StiffnessFactor,
                    u0 - W * ((I + D * B) \ (D * (transpose(U) * u0)))
     # The residual by products only: S·(G·u) then Gᵀ, plus U ΔK Uᵀ u.
     x = zeros(model.nDOFs)
-    x[f.dofs] = u
-    G = f.G                                     # model._T.G: a link edit refuses the factor
+    x[f._dofs] = u
+    G = f._G                                     # model._T.G: a link edit refuses the factor
     y = G === nothing ? model.S * x : transpose(G) * (model.S * (G * x))
-    r = y[f.dofs] .+ U * (D * (transpose(U) * u)) .- F
+    r = y[f._dofs] .+ U * (D * (transpose(U) * u)) .- F
     kn = knorm + opnorm(U, Inf) * opnorm(D, Inf) * opnorm(U, 1)
     η = norm(r, Inf) / (kn * norm(u, Inf) + norm(F, Inf))
     η <= _CHANGE_RESIDUAL_TOL || throw(AsapAnalysisError(:equilibrium,
@@ -207,9 +207,9 @@ function change_ranking(model::Model, f::StiffnessFactor, u::AbstractVector{<:Re
     (length(u) == model.nDOFs && length(c) == model.nDOFs) || throw(DimensionMismatch(
         "change_ranking: u and c must have the model's $(model.nDOFs) DOFs; they have " *
         "$(length(u)) and $(length(c))."))
-    G = f.G
+    G = f._G
     cr = G === nothing ? Vector{Float64}(c) : transpose(G) * Vector{Float64}(c)
-    λ = vec(full_displacements(f, reshape(solve(f, cr[f.dofs]), :, 1)))
+    λ = vec(full_displacements(f, reshape(solve(f, cr[f._dofs]), :, 1)))
     out = zeros(length(changes))
     for (k, ch) in enumerate(changes)
         g, ΔK = _change_block(model, ch)
@@ -252,19 +252,19 @@ function _check_change_factor(f::StiffnessFactor, model::Model, who::String)
     f.has_geometric && throw(ArgumentError("$who: the factor includes a geometric " *
         "stiffness K_G, which a member change does not update (a removed member's K_G would " *
         "stay); use factor_stiffness(model) without one."))
-    f.exclude_shells && throw(ArgumentError("$who: the factor excludes the shells " *
+    f._exclude_shells && throw(ArgumentError("$who: the factor excludes the shells " *
         "(exclude_shells = true), which the residual check does not apply; use a factor " *
         "of the whole stiffness."))
     return nothing
 end
 
 """U (sparse, solve DOFs × Σ block sizes): column j of block e is row g_e[j] of the link
-map `f.G` on the solve DOFs, or the unit vector of g_e[j] when nothing is tied (a zero
+map `f._G` on the solve DOFs, or the unit vector of g_e[j] when nothing is tied (a zero
 column on a fixed DOF)."""
 function _change_basis(f::StiffnessFactor, model::Model, gs::Vector{Vector{Int}})
     pos = zeros(Int, model.nDOFs)
-    pos[f.dofs] = 1:length(f.dofs)
-    Gt = f.G === nothing ? nothing : sparse(transpose(f.G))      # column d of Gt = row d of G
+    pos[f._dofs] = 1:length(f._dofs)
+    Gt = f._G === nothing ? nothing : sparse(transpose(f._G))      # column d of Gt = row d of G
     Is, Js, Vs = Int[], Int[], Float64[]
     col = 0
     for g in gs, d in g
@@ -278,19 +278,19 @@ function _change_basis(f::StiffnessFactor, model::Model, gs::Vector{Vector{Int}}
             end
         end
     end
-    return sparse(Is, Js, Vs, length(f.dofs), col)
+    return sparse(Is, Js, Vs, length(f._dofs), col)
 end
 
 """An upper bound of ‖K‖∞ = ‖K‖₁ (K symmetric) on the solve DOFs, ‖Gᵀ‖∞‖S‖∞‖G‖∞ (‖S‖∞
 alone when nothing is tied)."""
 _stiffness_norm_bound(f::StiffnessFactor, model::Model) = opnorm(model.S, Inf) *
-    (f.G === nothing ? 1.0 : opnorm(f.G, 1) * opnorm(f.G, Inf))
+    (f._G === nothing ? 1.0 : opnorm(f._G, 1) * opnorm(f._G, Inf))
 
 """Hager's estimate of ‖K⁻¹‖₁ (Hager, SIAM J. Sci. Stat. Comput. 5 (1984) 311–316; the
 LAPACK xLACON iteration), by back-substitutions on the held factor; K is symmetric, so
 the transposed solves are solves."""
 function _inv_norm1_estimate(f::StiffnessFactor)
-    n = length(f.dofs)
+    n = length(f._dofs)
     x = fill(1.0 / n, n)
     est = 0.0
     for k in 1:5

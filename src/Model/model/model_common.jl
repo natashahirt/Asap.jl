@@ -46,47 +46,47 @@ on one model `update!` → `refactor!` → solve run in sequence; load cases at 
 stiffness are more columns of one solve. Solves on one factor may run on many tasks
 (they only read `factor`); `refactor!` may not run while any task solves on `f`.
 
-Fields:
+Fields (underscored ones are internal and may change without notice, 0067 §5.5):
 
-- `factor`: the Cholesky factor (CHOLMOD), the only factorisation, with or without a
+- `_F`: the Cholesky factor (CHOLMOD), the only factorisation, with or without a
   geometric stiffness (A-10, A-82).
-- `model`: the `Model` it was factored from (compared with `===`; a strong reference).
+- `_model`: the `Model` it was factored from (compared with `===`; a strong reference).
   Typed `Any`: `StiffnessFactor` is defined before `Model` (whose `_factor` slot holds
   one), and the reads assert what they use.
-- `edits`: the model's edit-log counts at factoring (levels 1–5). Its users refuse it
+- `_edits`: the model's edit-log counts at factoring (levels 1–5). Its users refuse it
   after an edit at levels 2–5 (anything that changes S, the DOF set or a link; load
   edits never change S).
-- `generation`: the model's `_stiffness_generation` at factoring; `-1` on a `deepcopy`
+- `_generation`: the model's `_stiffness_generation` at factoring; `-1` on a `deepcopy`
   (below), which no model generation ever equals.
-- `dofs`: the solve DOFs (free minus tied slaves minus held shell-only DOFs),
+- `_dofs`: the solve DOFs (free minus tied slaves minus held shell-only DOFs),
   ascending.
-- `G`: the model's link reduction at factoring (`model._T.G`, the master/slave map of
+- `_G`: the model's link reduction at factoring (`model._T.G`, the master/slave map of
   `model.links`; proposal 0061), `nothing` when nothing is tied. A link edit is a
   value-level edit, so a factor is never used with links other than the ones it factored.
-- `hold`: DOFs held out of the solve DOFs besides the tied slaves and the held shell-only
+- `_hold`: DOFs held out of the solve DOFs besides the tied slaves and the held shell-only
   DOFs: the condensation masters of a [`build_condensation`](@ref) internal factor
   (`_factor_stiffness(…; hold)`, docs/solve_plan.md §2.1, S8); empty for every factor
   `factor_stiffness` builds. The demand path (`load_matrix`, `full_displacements`) and the
   factor's other consumers refuse a factor with a non-empty `hold`.
-- `exclude_shells`, `has_geometric`: the variant factored (shell stiffness removed;
-  a caller's geometric stiffness added); `Kg` a copy of that geometric stiffness
+- `_exclude_shells`, `has_geometric`: the variant factored (shell stiffness removed;
+  a caller's geometric stiffness added); `_Kg` a copy of that geometric stiffness
   (`nothing` without one), so the reaction and cut rows of `recovery_map` use the matrix
   that was solved, whatever the caller does to theirs afterwards.
-- `colptr`, `rowval`: the sparsity pattern of `K` (symbolic reuse only when it matches).
+- `_colptr`, `_rowval`: the sparsity pattern of `K` (symbolic reuse only when it matches).
 """
 mutable struct StiffnessFactor
-    factor::SparseArrays.CHOLMOD.Factor{Float64, Int}
-    model::Any
-    edits::NTuple{5, Int}
-    generation::Int
-    dofs::Vector{Int}
-    G::Union{Nothing, SparseMatrixCSC{Float64, Int}}
-    hold::Vector{Int}
-    exclude_shells::Bool
+    _F::SparseArrays.CHOLMOD.Factor{Float64, Int}
+    _model::Any
+    _edits::NTuple{5, Int}
+    _generation::Int
+    _dofs::Vector{Int}
+    _G::Union{Nothing, SparseMatrixCSC{Float64, Int}}
+    _hold::Vector{Int}
+    _exclude_shells::Bool
     has_geometric::Bool
-    Kg::Union{Nothing, SparseMatrixCSC{Float64, Int}}
-    colptr::Vector{Int}
-    rowval::Vector{Int}
+    _Kg::Union{Nothing, SparseMatrixCSC{Float64, Int}}
+    _colptr::Vector{Int}
+    _rowval::Vector{Int}
 end
 
 # A deepcopy must not share the CHOLMOD C memory: `deepcopy` of a CHOLMOD
@@ -99,10 +99,10 @@ end
 # refactoring the shared factor in place. The model is deep-copied with it.
 function Base.deepcopy_internal(f::StiffnessFactor, d::IdDict)
     haskey(d, f) && return d[f]::StiffnessFactor
-    c = StiffnessFactor(f.factor, f.model, f.edits, -1, f.dofs, f.G, f.hold,
-                        f.exclude_shells, f.has_geometric, f.Kg, f.colptr, f.rowval)
+    c = StiffnessFactor(f._F, f._model, f._edits, -1, f._dofs, f._G, f._hold,
+                        f._exclude_shells, f.has_geometric, f._Kg, f._colptr, f._rowval)
     d[f] = c
-    for name in (:model, :dofs, :G, :hold, :Kg, :colptr, :rowval)
+    for name in (:_model, :_dofs, :_G, :_hold, :_Kg, :_colptr, :_rowval)
         setfield!(c, name, Base.deepcopy_internal(getfield(f, name), d))
     end
     return c

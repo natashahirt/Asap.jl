@@ -95,14 +95,12 @@ end
 
 Displacement fields (full `nDOFs × k`, m or rad per unit load) for the load columns of
 `V` (full `nDOFs × k`) on the factor `f`, by one multi-RHS back-substitution: the columns
-restricted to the solve DOFs, `V[f.dofs, :]`, or reduced through the rigid-link map,
-`(Gᵀ V)[f.dofs, :]`, when `f` ties slaves; then padded and mapped back through `G`
+restricted to the solve DOFs, `V[f._dofs, :]`, or reduced through the rigid-link map,
+`(Gᵀ V)[f._dofs, :]`, when `f` ties slaves; then padded and mapped back through `G`
 ([`full_displacements`](@ref); Bathe §4.4).
 """
 function _virtual_fields(f::StiffnessFactor, V::Matrix{Float64})
-    G = f.G
-    F = G === nothing ? V[f.dofs, :] : Matrix((transpose(G) * V)[f.dofs, :])
-    return full_displacements(f, solve(f, F))
+    return full_displacements(f, solve(f, _reduce(_reduction(f), V)))
 end
 
 """

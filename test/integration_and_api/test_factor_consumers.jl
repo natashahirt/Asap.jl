@@ -78,7 +78,7 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
         d1 = drift_participation(m, f, m.u, V[:, 1])
         @test d1.c == drift_participation(m, V[:, 1]).c
         @test sum(d1.c) ≈ d1.δ rtol = 1e-9                   # frame only: Σ c = δ
-        p = m.P .- m.Pf
+        p = m._P .- m._Pf
         @test linear_response(m, f, p) == linear_response(m, p)
         @test linear_response(m, f, p) ≈ m.u rtol = 1e-12
 
@@ -87,7 +87,7 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
         mb, links, masters = _fc_building()
         solve!(mb; reprocess = false)
         fl = factor_stiffness(mb)
-        @test fl.G !== nothing
+        @test fl._G !== nothing
         md = masters[2].globalID[1]
         v = zeros(mb.nDOFs); v[md] = 1.0
         al = drift_participation(mb, v)
@@ -95,7 +95,7 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
         @test cl.δ == al.δ && cl.c == al.c && cl.nonframe == al.nonframe
         @test cl.δ ≈ mb.u[md] rtol = 1e-12
         @test sum(cl.c) ≈ cl.δ rtol = 1e-9                 # links store no energy
-        pl = mb.P .- mb.Pf
+        pl = mb._P .- mb._Pf
         @test linear_response(mb, fl, pl) == linear_response(mb, pl)
         @test linear_response(mb, fl, pl) ≈ mb.u rtol = 1e-10
 
@@ -131,7 +131,7 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
         f = factor_stiffness(m)
         v = zeros(m.nDOFs); v[m.nodes[2].globalID[1]] = 1.0
         V = reshape(copy(v), :, 1)
-        p = m.P .- m.Pf
+        p = m._P .- m._Pf
         seeds = [ParameterSeed(frames = [m.frame_elements[2] => (; E = 1.0)])]
         uses = (
             "drift(v)" => g -> drift_participation(m, g, m.u, v),
@@ -145,7 +145,7 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
         end
         # (1) a deepcopy (generation -1) is never used numerically
         c = deepcopy(f)
-        @test c.generation == -1
+        @test c._generation == -1
         for (name, use) in uses
             @test_throws ArgumentError use(c)
         end
@@ -212,7 +212,7 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
                   occursin("internal factor", err.msg)
         end
         @test_throws ArgumentError load_matrix(mb, fII, [mb.loads])
-        @test_throws ArgumentError full_displacements(fII, zeros(length(fII.dofs), 1))
+        @test_throws ArgumentError full_displacements(fII, zeros(length(fII._dofs), 1))
         err = try solve(mb, [mb.loads]; factor = fII); nothing catch e; e end
         @test err isa ArgumentError && startswith(err.msg, "solve:") &&
               occursin("internal factor", err.msg)    # the adapter's own refusal
@@ -243,7 +243,7 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
         m.links[1] = RigidLink(m.nodes[2], m.nodes[3])
         update!(m; values_only = true)
         g = factor_stiffness(m)
-        @test g.G !== nothing
+        @test g._G !== nothing
         solve!(m)
         # the linked beam (element 2, nodes 2–3) moves rigidly: its E has no effect
         @test maximum(abs, displacement_tangent(m, g, m.u, seeds)) <= 1e-12 * maximum(abs, du)
@@ -264,9 +264,9 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
         end
         cond = build_condensation(mb, mdofs)
         fII = cond.fact_II
-        @test fII isa StiffnessFactor && fII.hold == cond.masters_full
-        @test fII.dofs == cond.retained_free[cond.ipos]
-        @test fII.G === mb._T.G && fII.model === mb && !fII.has_geometric
+        @test fII isa StiffnessFactor && fII._hold == cond.masters_full
+        @test fII._dofs == cond.retained_free[cond.ipos]
+        @test fII._G === mb._T.G && fII._model === mb && !fII.has_geometric
 
         # K_II is the internal block of (Gᵀ S G)[retained, retained], exactly: a solve on
         # the factor equals one on a Cholesky of the block formed as before 1c, bitwise.
@@ -343,7 +343,7 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
         # A stale condensation (critic B1): `cond` was built before the section change;
         # its fact_II (shared with cond3) has since been refactored in place, so it passes
         # the factor checks, but cond.S_MM and cond.K_MI are of the old stiffness.
-        @test fII.generation == mb._stiffness_generation && cond.fact_II === fII
+        @test fII._generation == mb._stiffness_generation && cond.fact_II === fII
         err = try solve_condensed(cond, mb, cases); nothing catch e; e end
         @test err isa ArgumentError && occursin("stale", err.msg)
 

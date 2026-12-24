@@ -22,7 +22,7 @@ was factored from (docs/solve_plan.md §2.1, §2.3).
 
 The model's rigid links (`model.links`, proposal 0061) enter through its link reduction
 `model._T`: tied slave DOFs leave the solve DOFs and K is `Gᵀ S G` on the rest (Bathe
-§4.4); with nothing tied, K is `S[free, free]`. The factor keeps that `G` (`f.G`).
+§4.4); with nothing tied, K is `S[free, free]`. The factor keeps that `G` (`f._G`).
 
 - `geometric_stiffness`: an `nDOFs × nDOFs` signed `K_G` added to `S` (N/m, N·m/rad);
   reduced with S, `Tᵀ(S + K_G)T` (0061 §3.2). [`refactor!`](@ref) then needs a `K_G`
@@ -52,7 +52,7 @@ factor_stiffness(model::Model; geometric_stiffness::Union{Nothing, AbstractMatri
         -> StiffnessFactor
 
 [`factor_stiffness`](@ref) with `hold`: DOFs also left out of the solve DOFs (after the
-tied slaves and the held shell-only DOFs), recorded in `f.hold`. Only
+tied slaves and the held shell-only DOFs), recorded in `f._hold`. Only
 [`build_condensation`](@ref) passes a non-empty `hold` (its masters), to factor the
 internal block `K_II` (docs/solve_plan.md §2.1, §2.5; S8). `hold` must be ascending free
 DOFs that are neither tied nor held; the caller checks that.
@@ -94,7 +94,7 @@ end
 Refactor `f` from the model's current stiffness: `G` is the model's link reduction now
 (`model._T`, rebuilt by the `update!` that covered a link edit) and K as in
 [`factor_stiffness`](@ref). When K's sparsity pattern equals the stored one, it is
-refactored in place with `cholesky!(f.factor, K; check = false)`, reusing the symbolic
+refactored in place with `cholesky!(f._F, K; check = false)`, reusing the symbolic
 analysis (the factor object is kept); otherwise it is factored afresh (a new factor
 object). Either way the factor is checked as in [`factor_stiffness`](@ref) (a mechanism
 or a `S + K_G` that is not positive definite throws). The
@@ -107,19 +107,17 @@ covered (proposal 0060 §2.7).
 """
 refactor!(f::StiffnessFactor, model::Model;
           geometric_stiffness::Union{Nothing, AbstractMatrix} = nothing) =
-    _refactor!(f, model, geometric_stiffness, true)
+    _refactor!(f, model, geometric_stiffness)
 
 """
-    _refactor!(f, model, geometric_stiffness, reuse::Bool) -> f
+    _refactor!(f, model, geometric_stiffness) -> f
 
-[`refactor!`](@ref) (`reuse = true`). With `reuse = false` it factors afresh (no
-symbolic reuse), as a fresh [`factor_stiffness`](@ref) would do.
-A factor with a `hold` (a condensation's internal factor) is refactored on the same
+[`refactor!`](@ref). A factor with a `hold` (a condensation's internal factor) is refactored on the same
 held DOFs.
 """
 function _refactor!(f::StiffnessFactor, model::Model,
-                    geometric_stiffness::Union{Nothing, AbstractMatrix}, reuse::Bool)
-    f.model === model || throw(ArgumentError(
+                    geometric_stiffness::Union{Nothing, AbstractMatrix})
+    f._model === model || throw(ArgumentError(
         "refactor!: the StiffnessFactor was factored from another model."))
     if f.has_geometric && geometric_stiffness === nothing
         throw(ArgumentError("refactor!: the factor includes a geometric stiffness; " *
@@ -131,25 +129,25 @@ function _refactor!(f::StiffnessFactor, model::Model,
     model.processed || throw(ArgumentError(
         "refactor!: the model is not processed; call process!(model) first."))
     _check_synced(model._log, _VALUES, "refactor!")
-    K, G, dofs = _solve_stiffness(model, geometric_stiffness, f.exclude_shells, f.hold)
-    old = f.factor
+    K, G, dofs = _solve_stiffness(model, geometric_stiffness, f._exclude_shells, f._hold)
+    old = f._F
     # A deepcopy (generation -1) shares its factor object with the original: never
     # refactor that in place.
-    inplace = reuse && f.generation >= 0 && K.data.colptr == f.colptr && K.data.rowval == f.rowval
+    inplace = f._generation >= 0 && K.data.colptr == f._colptr && K.data.rowval == f._rowval
     # Until `_record!` the factor is refused by every use (generation -1), so a throw below leaves it
     # refused (a K_G change does not bump the model's generation, so the old one would
     # still match) and the next refactor! starts afresh.
-    f.generation = -1
-    f.Kg = _kg_copy(f.Kg, geometric_stiffness)
+    f._generation = -1
+    f._Kg = _kg_copy(f._Kg, geometric_stiffness)
     if inplace
         # Same pattern: numeric refactor on the stored symbolic analysis.
         cholesky!(old, K; check = false)
         _check_spd(old, K, model, dofs, f.has_geometric)
         return _record!(f, model, G, dofs)
     end
-    f.factor = _factor_spd(K, model, dofs, f.has_geometric)
-    f.colptr = K.data.colptr
-    f.rowval = K.data.rowval
+    f._F = _factor_spd(K, model, dofs, f.has_geometric)
+    f._colptr = K.data.colptr
+    f._rowval = K.data.rowval
     return _record!(f, model, G, dofs)
 end
 
@@ -160,11 +158,11 @@ end
 """
     load_matrix(model, f::StiffnessFactor, basis) -> Matrix{Float64}
 
-The right-hand sides on the solve DOFs, `length(f.dofs) × length(basis)` (N, N·m): for
+The right-hand sides on the solve DOFs, `length(f._dofs) × length(basis)` (N, N·m): for
 each basis column `j` (a vector of loads of `model`), the full-length `p_j − pf_j` is
 assembled with the load kernels in load order (node loads into `p`, member loads'
-`Rᵀ Teᵀ q` into `pf`) and restricted, `F[:, j] = (p_j − pf_j)[f.dofs]`, or
-`(Gᵀ (p_j − pf_j))[f.dofs]` when the factor ties slaves (`G = f.G`).
+`Rᵀ Teᵀ q` into `pf`) and restricted, `F[:, j] = (p_j − pf_j)[f._dofs]`, or
+`(Gᵀ (p_j − pf_j))[f._dofs]` when the factor ties slaves (`G = f._G`).
 
 Writes nothing but its output (no model field, no load cache, no thread-pool scratch).
 Throws `ArgumentError` when `f` is not usable with `model` (another model, a stiffness or
@@ -178,13 +176,13 @@ function load_matrix(model::Model, f::StiffnessFactor,
     for (j, loads) in enumerate(basis), load in loads
         _check_basis_load(model, load, j, "load_matrix")
     end
-    dofs = f.dofs
+    dofs = f._dofs
     F = Matrix{Float64}(undef, length(dofs), length(basis))
     p = Vector{Float64}(undef, model.nDOFs)
     pf = Vector{Float64}(undef, model.nDOFs)
     buf = Vector{Float64}(undef, 12)            # member-load scratch, this call's own
     for (j, loads) in enumerate(basis)
-        c = _basis_rhs!(p, pf, loads, buf, f.G)
+        c = _basis_rhs!(p, pf, loads, buf, f._G)
         @inbounds for (k, d) in enumerate(dofs)
             F[k, j] = c[d]
         end
@@ -309,30 +307,30 @@ _is_listed(v::AbstractVector, x, i::Int) = 1 <= i <= length(v) && v[i] === x
 """
     solve(f::StiffnessFactor, F::StridedVecOrMat{Float64}) -> Vector or Matrix
 
-`f.factor \\ F`: the displacements on the solve DOFs `f.dofs` (m, rad), one column per
+`f._F \\ F`: the displacements on the solve DOFs `f._dofs` (m, rad), one column per
 column of `F` (from [`load_matrix`](@ref)), by one multi-right-hand-side
 back-substitution. Refuses a deepcopied factor (generation -1), a factor whose model
 changed its stiffness since factoring (`add_springs!`), and one whose model was edited at
 the value level or above since factoring (proposal 0060 §2.7).
 """
 function solve(f::StiffnessFactor, F::StridedVecOrMat{Float64})
-    f.generation >= 0 || throw(ArgumentError(
+    f._generation >= 0 || throw(ArgumentError(
         "solve: the StiffnessFactor holds no valid factor (a deepcopy, or a refactor! " *
         "that threw); refactor!(f, model) first."))
-    model = f.model::Model                      # `Any` field: assert the model type
+    model = f._model::Model                      # `Any` field: assert the model type
     _check_factor_edits(f, model, _VALUES, "solve")   # names the edit, so first
-    f.generation == (model._stiffness_generation::Int) || throw(ArgumentError(
+    f._generation == (model._stiffness_generation::Int) || throw(ArgumentError(
         "solve: the factor's model changed its stiffness or DOF set since factoring " *
         "(add_springs!); refactor!(f, model) and solve again."))
-    size(F, 1) == length(f.dofs) || throw(DimensionMismatch(
-        "solve: F has $(size(F, 1)) rows; the factor has $(length(f.dofs)) solve DOFs."))
-    return f.factor \ F
+    size(F, 1) == length(f._dofs) || throw(DimensionMismatch(
+        "solve: F has $(size(F, 1)) rows; the factor has $(length(f._dofs)) solve DOFs."))
+    return f._F \ F
 end
 
 """
     full_displacements(f::StiffnessFactor, U::StridedMatrix{Float64}) -> Matrix{Float64}
 
-The displacements on every DOF, `nDOFs × size(U, 2)` (m, rad): `U` (rows `f.dofs`) padded
+The displacements on every DOF, `nDOFs × size(U, 2)` (m, rad): `U` (rows `f._dofs`) padded
 with zeros on the fixed (and held) DOFs, then mapped through the rigid-link map,
 `G · u`, when the factor ties slaves. Throws `ArgumentError` when the factor's model
 changed its stiffness or DOF set since factoring, when the model has a pending edit or one
@@ -341,18 +339,15 @@ at the value level or above since factoring (proposal 0060 §2.7), and on a fact
 """
 function full_displacements(f::StiffnessFactor, U::StridedMatrix{Float64})
     _check_no_hold(f, "full_displacements")
-    model = f.model::Model                      # `Any` field: assert the model type
-    f.generation == (model._stiffness_generation::Int) || throw(ArgumentError(
+    model = f._model::Model                      # `Any` field: assert the model type
+    f._generation == (model._stiffness_generation::Int) || throw(ArgumentError(
         "full_displacements: the factor's model changed its stiffness or DOF set since " *
         "factoring; refactor!(f, model) and solve again."))
     _check_factor_edits(f, model, _LOADS, "full_displacements")
-    size(U, 1) == length(f.dofs) || throw(DimensionMismatch(
+    size(U, 1) == length(f._dofs) || throw(DimensionMismatch(
         "full_displacements: U has $(size(U, 1)) rows; the factor has " *
-        "$(length(f.dofs)) solve DOFs."))
-    X = zeros(model.nDOFs::Int, size(U, 2))
-    X[f.dofs, :] = U
-    G = f.G
-    return G === nothing ? X : G * X
+        "$(length(f._dofs)) solve DOFs."))
+    return _expand(_reduction(f), U, model.nDOFs::Int)
 end
 
 """
@@ -364,11 +359,11 @@ covered, and none at the value level or above since `f` was factored (proposal 0
 §2.8). Throws `ArgumentError` naming the mismatch or the edit; nothing refactors here.
 """
 function _check_factor_use(f::StiffnessFactor, model::Model, who::String)
-    f.model === model || throw(ArgumentError(
+    f._model === model || throw(ArgumentError(
         "$who: the StiffnessFactor was factored from another model."))
-    f.generation == model._stiffness_generation || throw(ArgumentError(
+    f._generation == model._stiffness_generation || throw(ArgumentError(
         "$who: the model's stiffness or DOF set changed since factoring (generation " *
-        "$(f.generation) → $(model._stiffness_generation)); refactor!(f, model) first."))
+        "$(f._generation) → $(model._stiffness_generation)); refactor!(f, model) first."))
     _check_factor_edits(f, model, _LOADS, who)
     return nothing
 end
@@ -382,7 +377,7 @@ was factored (load edits never change S; 0060 §2.8).
 function _check_factor_edits(f::StiffnessFactor, model::Model, lo::Int, who::String)
     log = model._log
     _check_synced(log, lo, who)
-    _check_snapshot(log, f.edits, _VALUES, who, "StiffnessFactor",
+    _check_snapshot(log, f._edits, _VALUES, who, "StiffnessFactor",
                     "Call refactor!(f, model) (or factor_stiffness) and solve again.")
     return nothing
 end
@@ -395,9 +390,9 @@ The demand path and the factor's consumers refuse a factor with a non-empty `hol
 DOFs leave out the condensation masters, which are not supports.
 """
 function _check_no_hold(f::StiffnessFactor, who::String)
-    isempty(f.hold) || throw(ArgumentError(
+    isempty(f._hold) || throw(ArgumentError(
         "$who: the StiffnessFactor is a condensation's internal factor (it holds " *
-        "$(length(f.hold)) master DOFs out of its solve DOFs); use solve_condensed, or " *
+        "$(length(f._hold)) master DOFs out of its solve DOFs); use solve_condensed, or " *
         "factor_stiffness(model; …) for a factor of the whole system."))
     return nothing
 end
@@ -669,16 +664,16 @@ model's edit counts (0060 §2.8), the solve DOFs and `G`. `dofs === model.freeDO
 factor's own vector in place when its length still fits."""
 function _record!(f::StiffnessFactor, model::Model,
                   G::Union{Nothing, SparseMatrixCSC{Float64, Int}}, dofs::Vector{Int})
-    f.generation = model._stiffness_generation
-    f.edits = _counts(model._log)
+    f._generation = model._stiffness_generation
+    f._edits = _counts(model._log)
     if dofs !== model.freeDOFs
-        f.dofs = dofs
-    elseif length(f.dofs) == length(dofs)
-        copyto!(f.dofs, dofs)                # the factor's own vector, refilled in place
+        f._dofs = dofs
+    elseif length(f._dofs) == length(dofs)
+        copyto!(f._dofs, dofs)                # the factor's own vector, refilled in place
     else
-        f.dofs = copy(dofs)
+        f._dofs = copy(dofs)
     end
-    f.G = G
+    f._G = G
     return f
 end
 

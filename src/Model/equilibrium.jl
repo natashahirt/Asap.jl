@@ -382,15 +382,15 @@ function check_equilibrium(model::Model, f::StiffnessFactor,
     who = "check_equilibrium"
     _check_no_hold(f, who)
     _check_factor_use(f, model, who)
-    f.exclude_shells && throw(ArgumentError(
+    f._exclude_shells && throw(ArgumentError(
         "check_equilibrium: the factor excludes the shells; the DOFs only a shell touches are " *
         "held out of the solve, so they act as supports this check does not list."))
     f.has_geometric && throw(ArgumentError(
         "check_equilibrium: the factor includes a geometric stiffness K_G; its solution " *
         "balances the loads in the deformed configuration, and this check takes moments " *
         "about the undeformed positions."))
-    size(U) == (length(f.dofs), length(basis)) || throw(DimensionMismatch(
-        "check_equilibrium: U is $(size(U)); expected $((length(f.dofs), length(basis))) " *
+    size(U) == (length(f._dofs), length(basis)) || throw(DimensionMismatch(
+        "check_equilibrium: U is $(size(U)); expected $((length(f._dofs), length(basis))) " *
         "(solve DOFs × basis columns)."))
     for (j, loads) in enumerate(basis), load in loads
         _check_basis_load(model, load, j, who)
@@ -400,7 +400,7 @@ function check_equilibrium(model::Model, f::StiffnessFactor,
         "check_equilibrium: the $(nameof(typeof(model)))'s nodes all coincide; no length scale."))
     X = full_displacements(f, U)
     St = _reaction_rows(model, f)               # Gᵀ S
-    G = f.G
+    G = f._G
     n = model.nDOFs
     p = Vector{Float64}(undef, n)
     pf = Vector{Float64}(undef, n)

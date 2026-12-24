@@ -51,7 +51,7 @@ function _pl_plate(; n = 8, L = 2.0, α = 0.0, β = 0.0, shift = e -> 0, flip = 
     rm = recovery_map(m, f, rows, basis)
     D = reshape(demands!(zeros(8length(shells), 1), rm, f, U), 8, :)
     X = full_displacements(f, U)[:, 1]
-    El = reduce(hcat, [el.Br * X[el.globalID] for el in shells])
+    El = reduce(hcat, [el._Br * X[el.globalID] for el in shells])
     @test_throws "k must be 0" recovery_map(m, f, [RecoveryRow(:Mxx, 1, 1, 0.0)], basis)
     return m, D, El
 end

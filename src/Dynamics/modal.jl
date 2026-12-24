@@ -18,9 +18,6 @@ References:
 using LinearAlgebra: eigen, Symmetric, I
 using SparseArrays: sparse, SparseMatrixCSC
 
-export modal_analysis, natural_frequencies, mode_shapes, modal_participation
-export assemble_mass_matrix, assemble_mass_matrix!
-
 """
     _add_element_mass!(M, element, type)
 
@@ -87,19 +84,17 @@ end
 Result container for modal analysis.
 
 # Fields
-- `frequencies::Vector{Float64}`: Natural frequencies [Hz]
-- `omegas::Vector{Float64}`: Angular frequencies [rad/s]
-- `periods::Vector{Float64}`: Periods [s]
-- `mode_shapes::Matrix{Float64}`: Mode shape vectors (columns)
-- `n_modes::Int`: Number of computed modes
+- `omegas::Vector{Float64}`: Angular frequencies ω [rad/s], ascending; one per mode
+- `mode_shapes::Matrix{Float64}`: Mass-normalised mode shapes (columns), `nDOFs × length(omegas)`
 - `mass_type::MassMatrixType`: Mass formulation used
+
+Frequencies and periods are not stored (0067 D-3): f = ω/2π in Hz (`omegas ./ (2π)`, what
+[`natural_frequencies`](@ref) returns) and T = 1/f in s; the number of modes is
+`length(omegas)`.
 """
 struct ModalResult
-    frequencies::Vector{Float64}   # Natural frequencies [Hz]
     omegas::Vector{Float64}        # Angular frequencies [rad/s]
-    periods::Vector{Float64}       # Periods [s]
     mode_shapes::Matrix{Float64}   # Mode shapes (each column is a mode)
-    n_modes::Int                   # Number of modes computed
     mass_type::MassMatrixType      # Mass formulation used
 end
 
@@ -118,7 +113,7 @@ Perform eigenvalue analysis to find natural frequencies and mode shapes.
 - `mass_type::MassMatrixType`: Mass matrix formulation
 
 # Returns
-- `ModalResult`: Container with frequencies, mode shapes, etc.
+- `ModalResult`: the angular frequencies, the mode shapes and the mass formulation
 
 Throws `ArgumentError` unless `1 ≤ n_modes ≤` the number of free DOFs, and an
 [`AsapAnalysisError`](@ref) of kind `:mechanism` when any of the first `n_modes`
@@ -137,7 +132,7 @@ bounded by the number of those DOFs.
 ```julia
 process!(model)
 result = modal_analysis(model; n_modes=10)
-println("First natural frequency: \$(result.frequencies[1]) Hz")
+println("First natural frequency: \$(result.omegas[1] / 2π) Hz")
 ```
 """
 function modal_analysis(model::Model; n_modes::Int = 6,
@@ -186,8 +181,6 @@ function modal_analysis(model::Model; n_modes::Int = 6,
     
     omega_sq = eigvals[mode_idx]
     omegas = sqrt.(omega_sq)               # Angular frequencies [rad/s]
-    frequencies = omegas ./ (2π)           # Natural frequencies [Hz]
-    periods = 1.0 ./ frequencies           # Periods [s]
     
     # Extract mode shapes and expand to full DOF vector
     mode_shapes_full = _expand(red, eigvecs[:, mode_idx], model.nDOFs)   # φ = T φ_r
@@ -202,7 +195,7 @@ function modal_analysis(model::Model; n_modes::Int = 6,
         mode_shapes_full[:, i] ./= mass_norm
     end
     
-    return ModalResult(frequencies, omegas, periods, mode_shapes_full, n_modes, mass_type)
+    return ModalResult(omegas, mode_shapes_full, mass_type)
 end
 
 # =============================================================================
@@ -218,7 +211,7 @@ function natural_frequencies(model::Model;
                             n_modes::Int = 6,
                             mass_type::MassMatrixType = MASS_CONSISTENT)
     result = modal_analysis(model; n_modes=n_modes, mass_type=mass_type)
-    return result.frequencies
+    return result.omegas ./ (2π)
 end
 
 """
@@ -288,14 +281,14 @@ Cholesky factor of the reduced `M_ff` and the reduction (`_eigen_reduction`)."""
 function _participation_state(model::Model, r::ModalResult, who::String)
     model.processed || throw(ArgumentError("$who: process! the model and run modal_analysis first."))
     _check_synced(model._log, _VALUES, who)   # the mass holds the inputs (0060 §2.7)
-    size(r.mode_shapes) == (model.nDOFs, r.n_modes) || throw(DimensionMismatch(
+    size(r.mode_shapes) == (model.nDOFs, length(r.omegas)) || throw(DimensionMismatch(
         "$who: the result's mode shapes are $(size(r.mode_shapes)); the model has $(model.nDOFs) DOFs."))
     M = assemble_mass_matrix(model; type = r.mass_type)
-    _check_m_orthonormal(r.mode_shapes, M, 1:r.n_modes, who)
+    _check_m_orthonormal(r.mode_shapes, M, 1:length(r.omegas), who)
     red = _eigen_reduction(model)                   # through the links (0061 §3.1)
     Kf = _reduce_pencil(red, model.S); Mf = _reduce_pencil(red, M)   # a stiffness edit leaves M unchanged (0060 critic)
     nK = opnorm(Kf, 1); nM = opnorm(Mf, 1)
-    for i in 1:r.n_modes
+    for i in 1:length(r.omegas)
         _check_eigenpair(Kf, Mf, nK, nM, r.omegas[i]^2, r.mode_shapes[red.dofs, i], who, "mode", i)
     end
     F = cholesky(Symmetric(Matrix(Mf)); check = false)

@@ -84,7 +84,7 @@ end
 
 """cond(K) of the factor `f`: dense 2-norm below 2000 solve DOFs, else Hager × ‖K‖∞ bound."""
 function _lr_cond(m, f)
-    length(f.dofs) > 2000 &&
+    length(f._dofs) > 2000 &&
         return Asap._stiffness_norm_bound(f, m) * Asap._inv_norm1_estimate(f)
     K, _, _ = Asap._solve_stiffness(m, nothing, false, Int[])
     return cond(Matrix(K))

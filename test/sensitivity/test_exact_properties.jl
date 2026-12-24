@@ -36,7 +36,7 @@ const _SX_J = 2.0e-4    # m⁴
 _sx_section(; E = _SX_E, G = _SX_G) =
     Section(; A = _SX_A, E = E, G = G, Iz = _SX_I, Iy = _SX_I, J = _SX_J, ρ = 7850.0)
 
-_sx_node(x, y, z, fix) = Node([x * u"m", y * u"m", z * u"m"], fix)
+_sx_node(x, y, z, fix) = Node(ustrip.(u"m", [x * u"m", y * u"m", z * u"m"]), fix)
 
 """Irregular one-storey space frame: 4 fixed bases, 4 top nodes (one out of level),
 4 columns, 4 beams, one wall brace and one roof diagonal. `load_sets` is a list of
@@ -62,19 +62,19 @@ end
 # Two load sets that share node 5, so an assembly that overwrites instead of
 # accumulating nodal loads breaks superposition.
 _sx_F1(nodes, els, c) = AbstractLoad[
-    NodeForce(nodes[5], c .* [10e3, -5e3, -20e3] .* u"N"),
-    LineLoad(els[5], c .* [0.0, 0.0, -4e3] .* u"N/m")]
+    NodeForce(nodes[5], ustrip.(u"N", c .* [10e3, -5e3, -20e3] .* u"N")),
+    LineLoad(els[5], ustrip.(u"N/m", c .* [0.0, 0.0, -4e3] .* u"N/m"))]
 _sx_F2(nodes, els, c) = AbstractLoad[
-    NodeForce(nodes[5], c .* [-3e3, 8e3, -6e3] .* u"N"),
-    NodeMoment(nodes[7], c .* [2e3, 0.0, 1e3] .* u"N*m"),
-    NodeForce(nodes[8], c .* [0.0, 7e3, -9e3] .* u"N")]
+    NodeForce(nodes[5], ustrip.(u"N", c .* [-3e3, 8e3, -6e3] .* u"N")),
+    NodeMoment(nodes[7], ustrip.(u"N*m", c .* [2e3, 0.0, 1e3] .* u"N*m")),
+    NodeForce(nodes[8], ustrip.(u"N", c .* [0.0, 7e3, -9e3] .* u"N"))]
 
 """Cantilever along x, fixed at x = 0, `n` equal elements, tip force `P` (N, 3-vector)."""
 function _sx_cantilever(L, n, P; E = _SX_E, G = _SX_G)
     nodes = [_sx_node(L * (i - 1) / n, 0.0, 0.0, i == 1 ? :fixed : :free) for i in 1:(n + 1)]
     sec = _sx_section(; E, G)
     els = [Element(nodes[i], nodes[i + 1], sec) for i in 1:n]
-    model = Model(nodes, els, AbstractLoad[NodeForce(nodes[end], P .* u"N")])
+    model = Model(nodes, els, AbstractLoad[NodeForce(nodes[end], ustrip.(u"N", P .* u"N"))])
     solve!(model)
     assert_equilibrium(model)
     return copy(model.u), nodes[end].globalID
@@ -90,12 +90,12 @@ function _sx_portal()
     sec = _sx_section()
     els = vcat([Element(top[i], top[i + 1], sec) for i in 1:(length(xs) - 1)],
                [Element(base[1], top[1], sec), Element(base[2], top[4], sec), Element(base[3], top[7], sec)])
-    loads = AbstractLoad[NodeForce(top[2], [0.0, 0.0, -30e3] .* u"N"),
-                         NodeForce(top[6], [0.0, 0.0, -30e3] .* u"N"),
-                         NodeForce(top[3], [0.0, 0.0, -12e3] .* u"N"),
-                         NodeForce(top[5], [0.0, 0.0, -12e3] .* u"N"),
-                         LineLoad(els[1], [0.0, 0.0, -5e3] .* u"N/m"),
-                         LineLoad(els[6], [0.0, 0.0, -5e3] .* u"N/m")]
+    loads = AbstractLoad[NodeForce(top[2], ustrip.(u"N", [0.0, 0.0, -30e3] .* u"N")),
+                         NodeForce(top[6], ustrip.(u"N", [0.0, 0.0, -30e3] .* u"N")),
+                         NodeForce(top[3], ustrip.(u"N", [0.0, 0.0, -12e3] .* u"N")),
+                         NodeForce(top[5], ustrip.(u"N", [0.0, 0.0, -12e3] .* u"N")),
+                         LineLoad(els[1], ustrip.(u"N/m", [0.0, 0.0, -5e3] .* u"N/m")),
+                         LineLoad(els[6], ustrip.(u"N/m", [0.0, 0.0, -5e3] .* u"N/m"))]
     model = Model(vcat(top, base), els, loads)
     solve!(model)
     assert_equilibrium(model)
@@ -107,11 +107,11 @@ tip z-DOF is fixed (`k === nothing`) or carried by a grounded spring k (N/m)."""
 function _sx_propped(k; L = 6.0, n = 4, P = -50e3)
     tipdof = k === nothing ? [true, true, false, true, true, true] : fill(true, 6)
     nodes = [i == 1 ? _sx_node(0.0, 0.0, 0.0, :fixed) :
-             Node([L * (i - 1) / n * u"m", 0.0u"m", 0.0u"m"], i == n + 1 ? tipdof : fill(true, 6))
+             Node(ustrip.(u"m", [L * (i - 1) / n * u"m", 0.0u"m", 0.0u"m"]), i == n + 1 ? tipdof : fill(true, 6))
              for i in 1:(n + 1)]
     sec = _sx_section()
     els = [Element(nodes[i], nodes[i + 1], sec) for i in 1:n]
-    model = Model(nodes, els, AbstractLoad[NodeForce(nodes[n ÷ 2 + 1], [0.0, 0.0, P] .* u"N")])
+    model = Model(nodes, els, AbstractLoad[NodeForce(nodes[n ÷ 2 + 1], ustrip.(u"N", [0.0, 0.0, P] .* u"N"))])
     k === nothing || add_springs!(model, Spring(nodes[end]; kz = k))
     solve!(model)
     assert_equilibrium(model)
@@ -129,7 +129,7 @@ grid). `cshift(i, j)` moves cell (i, j)'s centre node, for distorted meshes
 (nodes, shells, corner grid, centre nodes)."""
 function _sx_unionjack(xs, ys; t, E, ν, zf = (x, y) -> 0.0, dofs = (x, y) -> fill(true, 6),
                        cshift = (i, j) -> (0.0, 0.0))
-    mk(x, y) = Node([x * u"m", y * u"m", zf(x, y) * u"m"], dofs(x, y))
+    mk(x, y) = Node(ustrip.(u"m", [x * u"m", y * u"m", zf(x, y) * u"m"]), dofs(x, y))
     nx, ny = length(xs) - 1, length(ys) - 1
     grid = [mk(xs[i], ys[j]) for i in 1:(nx + 1), j in 1:(ny + 1)]
     cen = [mk((xs[i] + xs[i + 1]) / 2 + cshift(i, j)[1], (ys[j] + ys[j + 1]) / 2 + cshift(i, j)[2])
@@ -155,7 +155,7 @@ function _sx_pressure_loads(shells, q)
     for s in shells, n in s.nodes
         acc[n] = get(acc, n, 0.0) + q * s.area / 3
     end
-    return AbstractLoad[NodeForce(n, [0.0, 0.0, -f] .* u"N") for (n, f) in acc]
+    return AbstractLoad[NodeForce(n, ustrip.(u"N", [0.0, 0.0, -f] .* u"N")) for (n, f) in acc]
 end
 
 function _sx_shell_solve(nodes, shells, loads)
@@ -209,10 +209,10 @@ end
         function solve_with(c1, c2)
             nodes, shells, grid, _ = build()
             loads = AbstractLoad[]
-            c1 == 0 || append!(loads, AbstractLoad[NodeForce(grid[3, 4], c1 .* [1e3, 0.0, -8e3] .* u"N"),
-                                                   NodeForce(grid[5, 4], c1 .* [0.0, 2e3, -3e3] .* u"N")])
-            c2 == 0 || append!(loads, AbstractLoad[NodeForce(grid[3, 4], c2 .* [0.0, -4e3, 5e3] .* u"N"),
-                                                   NodeMoment(grid[1, 3], c2 .* [500.0, -200.0, 0.0] .* u"N*m")])
+            c1 == 0 || append!(loads, AbstractLoad[NodeForce(grid[3, 4], ustrip.(u"N", c1 .* [1e3, 0.0, -8e3] .* u"N")),
+                                                   NodeForce(grid[5, 4], ustrip.(u"N", c1 .* [0.0, 2e3, -3e3] .* u"N"))])
+            c2 == 0 || append!(loads, AbstractLoad[NodeForce(grid[3, 4], ustrip.(u"N", c2 .* [0.0, -4e3, 5e3] .* u"N")),
+                                                   NodeMoment(grid[1, 3], ustrip.(u"N*m", c2 .* [500.0, -200.0, 0.0] .* u"N*m"))])
             return copy(_sx_shell_solve(nodes, shells, loads).u)
         end
         u1, u2, u12 = solve_with(1.0, 0), solve_with(0, 1.0), solve_with(1.0, 1.0)
@@ -258,8 +258,8 @@ end
             nodes, shells, grid, _ = _sx_unionjack([0.0, 0.5, 1.0, 1.5, 2.0], [0.0, 0.5, 1.0, 1.5];
                 t = 0.05, E = E, ν = 0.2, zf = (x, y) -> 0.3 * abs(x - 1.0),
                 dofs = (x, y) -> y == 0.0 ? fill(false, 6) : fill(true, 6))
-            loads = AbstractLoad[NodeForce(grid[2, 4], [2e3, 1e3, -8e3] .* u"N"),
-                                 NodeMoment(grid[4, 3], [300.0, 0.0, 150.0] .* u"N*m")]
+            loads = AbstractLoad[NodeForce(grid[2, 4], ustrip.(u"N", [2e3, 1e3, -8e3] .* u"N")),
+                                 NodeMoment(grid[4, 3], ustrip.(u"N*m", [300.0, 0.0, 150.0] .* u"N*m"))]
             return copy(_sx_shell_solve(nodes, shells, loads).u)
         end
         α = 0.42
@@ -296,7 +296,7 @@ end
             nodes, shells, grid, _ = _sx_unionjack(xs, ys; t, E, ν, dofs, cshift = shift)
             # Consistent nodal moments of a uniform edge moment: m·h/2 per segment end.
             h = ys[2] - ys[1]
-            loads = AbstractLoad[NodeMoment(grid[end, j], [0.0, m * h * ((j in (1, length(ys))) ? 0.5 : 1.0), 0.0] .* u"N*m")
+            loads = AbstractLoad[NodeMoment(grid[end, j], ustrip.(u"N*m", [0.0, m * h * ((j in (1, length(ys))) ? 0.5 : 1.0), 0.0] .* u"N*m"))
                                  for j in eachindex(ys)]
             model = _sx_shell_solve(nodes, shells, loads)
             return copy(model.u), grid[end, 2].globalID[3]
@@ -332,7 +332,7 @@ end
             nodes, shells, grid, cen = _sx_ss_plate(6, a; t, E, ν)
             loads = _sx_pressure_loads(shells, 5e3)
             c = grid[4, 4]   # centre node
-            push!(loads, NodeForce(c, [0.0, 0.0, -20e3] .* u"N"))
+            push!(loads, NodeForce(c, ustrip.(u"N", [0.0, 0.0, -20e3] .* u"N")))
             model = _sx_shell_solve(nodes, shells, loads)
             u = model.u
             pos = Dict(_sx_key(_sx_xy(n)...) => n for n in nodes)

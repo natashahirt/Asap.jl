@@ -40,7 +40,7 @@ using Asap
 using ForwardDiff
 using LinearAlgebra
 
-include("cubic_kg_oracle.jl")   # the cubic K_G of A-95 (0062 §7: an oracle in test/)
+@isdefined(cubic_local_Kg) || include(joinpath(@__DIR__, "cubic_kg_oracle.jl"))   # the cubic K_G of A-95 (0062 §7: an oracle in test/)
 
 const _TG_E, _TG_G = 200e9, 77e9
 

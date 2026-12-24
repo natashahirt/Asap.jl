@@ -7,8 +7,8 @@ using Unitful
 @testset "Factorization cache invalidation" begin
     # A values-only stiffness mutation must leave the factor stale and refactor it
     # before the next solve, without rebuilding the sparsity pattern.
-    n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-    n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :xfree)
+    n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+    n2 = Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :xfree)
     section = Section(;
         A = 1.0e-2, E = ustrip(u"Pa", 100.0u"GPa"), G = ustrip(u"Pa", 40.0u"GPa"),
         Iz = 1.0e-4, Iy = 1.0e-4, J = 1.0e-5, ρ = 7850.0,
@@ -17,7 +17,7 @@ using Unitful
     model = Model(
         [n1, n2],
         [element],
-        [NodeForce(n2, [1000.0u"N", 0.0u"N", 0.0u"N"])],
+        [NodeForce(n2, ustrip.(u"N", [1000.0u"N", 0.0u"N", 0.0u"N"]))],
     )
 
     solve!(model)
@@ -35,13 +35,13 @@ using Unitful
 
     @test model.S === initial_matrix
     @test model._factor === initial_factor
-    @test model._factor.generation != model._stiffness_generation  # stale: S written since
+    @test model._factor._generation != model._stiffness_generation  # stale: S written since
 
     kinds, _ = factor_events(() -> solve!(model), () -> model._factor)
     @test kinds == [:refactor]   # numeric refactor, symbolic analysis reused
     assert_equilibrium(model)
 
-    @test model._factor.generation == model._stiffness_generation
+    @test model._factor._generation == model._stiffness_generation
     @test model._factor === initial_factor
     @test model.u[n2.globalID[1]] ≈ initial_displacement / 2
 end
@@ -50,15 +50,15 @@ end
     # Swapping the spring set (empty!, values-only update, add_springs!) on
     # the same DOFs must refactor in place, not from scratch.
     function cantilever(k; E = 100.0u"GPa")
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Node(ustrip.(u"m", [2.0u"m", 0.0u"m", 0.0u"m"]), :free)
         section = Section(;
             A = 1.0e-2, E = ustrip(u"Pa", E), G = ustrip(u"Pa", 40.0u"GPa"),
             Iz = 1.0e-4, Iy = 1.0e-4, J = 1.0e-5, ρ = 7850.0,
         )
         element = Element(n1, n2, section)
         model = Model([n1, n2], [element],
-                           [NodeForce(n2, [0.0u"N", 0.0u"N", -1000.0u"N"])])
+                           [NodeForce(n2, ustrip.(u"N", [0.0u"N", 0.0u"N", -1000.0u"N"]))])
         process!(model)
         add_springs!(model, [Spring(n2; kz = ustrip(u"N/m", k))])
         return model, element, n2
@@ -79,7 +79,7 @@ end
 
     @test model.S === matrix
     @test model._factor === factor
-    @test model._factor.generation != model._stiffness_generation  # stale: S written since
+    @test model._factor._generation != model._stiffness_generation  # stale: S written since
     kinds, _ = factor_events(() -> solve!(model), () -> model._factor)
     @test kinds == [:refactor]   # numeric refactor, symbolic analysis reused
     assert_equilibrium(model)
@@ -94,15 +94,15 @@ end
 @testset "A moved node keeps the symbolic factorization" begin
     # Cantilever along x, tip load downward. Doubling the length scales the
     # tip deflection by 8, and the sparsity pattern does not change.
-    n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-    n2 = Node([2.0u"m", 0.0u"m", 0.0u"m"], :free)
+    n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+    n2 = Node(ustrip.(u"m", [2.0u"m", 0.0u"m", 0.0u"m"]), :free)
     section = Section(;
         A = 1.0e-2, E = ustrip(u"Pa", 100.0u"GPa"), G = ustrip(u"Pa", 40.0u"GPa"),
         Iz = 1.0e-4, Iy = 1.0e-4, J = 1.0e-5, ρ = 7850.0,
     )
     element = Element(n1, n2, section)
     model = Model([n1, n2], [element],
-                       [NodeForce(n2, [0.0u"N", 0.0u"N", -1000.0u"N"])])
+                       [NodeForce(n2, ustrip.(u"N", [0.0u"N", 0.0u"N", -1000.0u"N"]))])
     solve!(model)
     assert_equilibrium(model)
     short = model.u[n2.globalID[3]]
@@ -114,17 +114,17 @@ end
 
     @test model.S === matrix
     @test model._factor === factor
-    @test model._factor.generation != model._stiffness_generation  # stale: S written since
+    @test model._factor._generation != model._stiffness_generation  # stale: S written since
     kinds, _ = factor_events(() -> solve!(model), () -> model._factor)
     @test kinds == [:refactor]   # numeric refactor, symbolic analysis reused
     assert_equilibrium(model)
     @test model._factor === factor
     @test abs(model.u[n2.globalID[3]]) > abs(short) * 2
 
-    n1b = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-    n2b = Node([4.0u"m", 0.0u"m", 0.0u"m"], :free)
+    n1b = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+    n2b = Node(ustrip.(u"m", [4.0u"m", 0.0u"m", 0.0u"m"]), :free)
     fresh = Model([n1b, n2b], [Element(n1b, n2b, section)],
-                       [NodeForce(n2b, [0.0u"N", 0.0u"N", -1000.0u"N"])])
+                       [NodeForce(n2b, ustrip.(u"N", [0.0u"N", 0.0u"N", -1000.0u"N"]))])
     solve!(fresh)
     assert_equilibrium(fresh)
     @test model.u ≈ fresh.u rtol = 1e-8

@@ -123,11 +123,11 @@ end
         @testset "$(P[j][1])" for j in eachindex(P)
             _, _, sym, v, sc = P[j]
             pts = _ls_fd_points(x -> _le_eval(_le_rebuild(column, sym, x), modes, Φ0), v, sc)
-            @test _le_miss(pts, e -> e.λ, dλ[:, j], vλ, sc) < _LS_FD_RTOL
-            @test _le_miss(pts, e -> e.Φ, dΦ[:, :, j], vΦ, sc) < _LS_FD_RTOL
-            @test _le_miss(pts, e -> e.Γ, dp.gamma[:, :, j], sqrt(vm), sc) < _LS_FD_RTOL
-            @test _le_miss(pts, e -> e.mass, dp.mass[:, :, j], vm, sc) < _LS_FD_RTOL
-            @test _le_miss(pts, e -> e.total, dp.total[:, j], vm, sc) < _LS_FD_RTOL
+            @test _le_miss(pts, e -> e.λ, dλ[:, j], vλ, sc) < _LF_FD_RTOL
+            @test _le_miss(pts, e -> e.Φ, dΦ[:, :, j], vΦ, sc) < _LF_FD_RTOL
+            @test _le_miss(pts, e -> e.Γ, dp.gamma[:, :, j], sqrt(vm), sc) < _LF_FD_RTOL
+            @test _le_miss(pts, e -> e.mass, dp.mass[:, :, j], vm, sc) < _LF_FD_RTOL
+            @test _le_miss(pts, e -> e.total, dp.total[:, j], vm, sc) < _LF_FD_RTOL
             # a dT ≠ 0 seed moves something by more than noise (the test can see its terms)
             j >= 3 && @test maximum(abs, dλ[:, j]) + maximum(abs, dp.gamma[:, :, j]) > 1e-3
         end
@@ -149,9 +149,9 @@ end
         Φ0 = r.mode_shapes[:, modes]
         vm = maximum(modal_participation(m, r).total)
         pts = _ls_fd_points(x -> _le_eval(_le_rebuild(:spring, :dcolxy, x), modes, Φ0), base, 6.0)
-        @test _le_miss(pts, e -> e.Γ, dp.gamma[:, :, 1], sqrt(vm), 6.0) < _LS_FD_RTOL
-        @test _le_miss(pts, e -> e.total, dp.total[:, 1], vm, 6.0) < _LS_FD_RTOL
-        @test _le_miss(pts, e -> e.mass, dp.mass[:, :, 1], vm, 6.0) < _LS_FD_RTOL
+        @test _le_miss(pts, e -> e.Γ, dp.gamma[:, :, 1], sqrt(vm), 6.0) < _LF_FD_RTOL
+        @test _le_miss(pts, e -> e.total, dp.total[:, 1], vm, 6.0) < _LF_FD_RTOL
+        @test _le_miss(pts, e -> e.mass, dp.mass[:, :, 1], vm, 6.0) < _LF_FD_RTOL
     end
 
     # All modes of a linked model: the last mode has no gap above it to check, which the
@@ -178,7 +178,7 @@ end
         hs = 200e9 .* (1e-3, 1e-4, 1e-5)
         fd = [(modal_analysis(tiny(200e9 + h)[1]; n_modes = n).omegas[n]^2 -
                modal_analysis(tiny(200e9 - h)[1]; n_modes = n).omegas[n]^2) / (2h) for h in hs]
-        @test minimum(abs.(fd .- d[1])) <= _LS_FD_RTOL * abs(d[1])
+        @test minimum(abs.(fd .- d[1])) <= _LF_FD_RTOL * abs(d[1])
     end
 
     @testset "D6 cluster: a repeated pair on the square layout" begin
@@ -208,8 +208,8 @@ end
             Ds = [(F(v + hk) - F(v - hk)) / (2hk) for hk in 1e-2 * sc ./ (1, 2, 4, 8)]   # D(h/2ᵏ)
             Rs = [(4Ds[k + 1] - Ds[k]) / 3 for k in 1:3]
             ref2, ref = [(16Rs[k + 1] - Rs[k]) / 15 for k in 1:2]                  # R₂(h), R₂(h/2)
-            @test abs(ref - ref2) < _LS_FD_RTOL * abs(ref)           # the reference has converged
-            @test abs(d[j] - ref) < _LS_FD_RTOL * abs(ref)
+            @test abs(ref - ref2) < _LF_FD_RTOL * abs(ref)           # the reference has converged
+            @test abs(d[j] - ref) < _LF_FD_RTOL * abs(ref)
         end
     end
 end

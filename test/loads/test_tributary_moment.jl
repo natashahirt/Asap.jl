@@ -203,7 +203,7 @@ end
     el = Element(n1, n2, _TM_SEC)
     mpos, ms = [0.2, 0.9], [(1.5, -0.5, 0.25), (0.5, 2.0, -1.0)]
     si = TributaryLoad(el, [0.0, 1.0], [1.0, 2.0], 3000.0; moment_positions = mpos, moments = ms)
-    uq = TributaryLoad(el, [0.0, 1.0], [1.0u"m", 2.0u"m"], 3000.0u"Pa"; moment_positions = mpos, moments = ms)
+    uq = TributaryLoad(el, [0.0, 1.0], ustrip.(u"m", [1.0u"m", 2.0u"m"]), ustrip(u"Pa", 3000.0u"Pa"); moment_positions = mpos, moments = ms)
     @test uq.moments == ms && uq.moment_positions == mpos
     m = Model([n1, n2], [el], AbstractLoad[si]); solve!(m)    # processes the element
     @test all(isfinite, Asap.q(si)) && Asap.q(uq) == Asap.q(si)

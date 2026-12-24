@@ -36,11 +36,11 @@ const _FR_P = 1000.0     # N
 const _FR_IX = 1e-5      # m⁴ (governs z-bending, see closed-form check below)
 
 function _frame_tip_uz(L, E)
-    n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-    n2 = Node([L * u"m", 0.0u"m", 0.0u"m"], :free)
+    n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+    n2 = Node(ustrip.(u"m", [L * u"m", 0.0u"m", 0.0u"m"]), :free)
     sec = Section(; A = 0.01, E = E, G = 80e9, Iz = _FR_IX, Iy = 2e-5, J = 1e-5, ρ = 7850.0)
     el = Element(n1, n2, sec)
-    loads = [NodeForce(n2, [0.0u"N", 0.0u"N", -_FR_P * u"N"])]
+    loads = [NodeForce(n2, ustrip.(u"N", [0.0u"N", 0.0u"N", -_FR_P * u"N"]))]
     model = Model([n1, n2], [el], loads)
     solve!(model)
     assert_equilibrium(model)
@@ -48,7 +48,7 @@ function _frame_tip_uz(L, E)
 end
 
 function _shell_tip_w(t; E = 30e9)
-    grid = [Node([x * u"m", y * u"m", 0.0u"m"], x == 0 ? :fixed : :free)
+    grid = [Node(ustrip.(u"m", [x * u"m", y * u"m", 0.0u"m"]), x == 0 ? :fixed : :free)
             for x in 0.0:1.0:3.0, y in 0.0:1.0:1.0]
     shells = Asap.ShellTri3[]
     for i in 1:3
@@ -56,7 +56,7 @@ function _shell_tip_w(t; E = 30e9)
         push!(shells, Asap.ShellTri3((a, b, c), ShellSection(; t = t, E = E, ν = 0.2, ρ = 0.0)))
         push!(shells, Asap.ShellTri3((a, c, d), ShellSection(; t = t, E = E, ν = 0.2, ρ = 0.0)))
     end
-    loads = Asap.AbstractLoad[NodeForce(grid[4, j], [0.0u"N", 0.0u"N", -500.0u"N"]) for j in 1:2]
+    loads = Asap.AbstractLoad[NodeForce(grid[4, j], ustrip.(u"N", [0.0u"N", 0.0u"N", -500.0u"N"])) for j in 1:2]
     model = Model(vec(grid), shells, loads)
     solve!(model)
     assert_equilibrium(model)
@@ -65,7 +65,7 @@ end
 
 function _floor_S33(; Lx = 3.0, t = 0.2, α = 1.0)
     nx, ny = 3, 2
-    grid = [Node([(i - 1) * Lx / nx * u"m", (j - 1) * 2.0 / ny * u"m", 0.0u"m"], :free)
+    grid = [Node(ustrip.(u"m", [(i - 1) * Lx / nx * u"m", (j - 1) * 2.0 / ny * u"m", 0.0u"m"]), :free)
             for i in 1:(nx + 1), j in 1:(ny + 1)]
     shells = Asap.ShellTri3[]
     for i in 1:nx, j in 1:ny

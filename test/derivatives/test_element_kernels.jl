@@ -64,8 +64,8 @@ function _ek_frame_element(xs, xe, props; release = :fixedfixed, ecc = nothing, 
     E, G, A, Iz, Iy, J, Ay, Az = props
     sec = Section(; A = A, E = E, G = G, Iz = Iz, Iy = Iy, J = J, ρ = 7850.0,
                   Ay = Ay, Az = Az)
-    n1 = Node(collect(xs) .* u"m", :free)
-    n2 = Node(collect(xe) .* u"m", :free)
+    n1 = Node(ustrip.(u"m", collect(xs) .* u"m"), :free)
+    n2 = Node(ustrip.(u"m", collect(xe) .* u"m"), :free)
     el = Element(n1, n2, sec; release = release, eccentricity = ecc)
     el.Ψ = Ψ
     return el
@@ -184,14 +184,14 @@ end
     X0 = [0.1 0.2 0.3; 1.3 0.1 0.5; 0.4 1.2 0.9]      # tilted triangle, rows = nodes
     t0, E0 = 0.15, 30e9
     function shell_prod(X, t, E; membrane_only = false)
-        nodes = Tuple(Node(collect(X[i, :]) .* u"m", :free) for i in 1:3)
+        nodes = Tuple(Node(ustrip.(u"m", collect(X[i, :]) .* u"m"), :free) for i in 1:3)
         el = ShellTri3(nodes, ShellSection(; t = t, E = E, ν = 0.2, ρ = 0.0); membrane_only = membrane_only)
         Asap.process!(el)
         return copy(el.K)
     end
     for mo in (false, true)
         @testset "shell ShellTri3, membrane_only = $mo" begin
-            nodes = Tuple(Node(collect(X0[i, :]) .* u"m", :free) for i in 1:3)
+            nodes = Tuple(Node(ustrip.(u"m", collect(X0[i, :]) .* u"m"), :free) for i in 1:3)
             el = ShellTri3(nodes, ShellSection(; t = t0, E = E0, ν = 0.2, ρ = 0.0); membrane_only = mo)
             @test isapprox(Asap._shell_K_global(el, X0, iso_matrices(t0, E0, 0.2)), shell_prod(X0, t0, E0; membrane_only = mo);
                            rtol = _EK_PRIMAL_RTOL)
@@ -216,7 +216,7 @@ end
         # while its derivative with respect to x3 is not: the drilling penalty must
         # keep that derivative (it skips only entries that are zero with zero partials).
         Xr = [0.0 0.0 0.0; 1.0 0.0 0.0; 1.0 1.0 0.0]
-        nodes = Tuple(Node(collect(Xr[i, :]) .* u"m", :free) for i in 1:3)
+        nodes = Tuple(Node(ustrip.(u"m", collect(Xr[i, :]) .* u"m"), :free) for i in 1:3)
         el = ShellTri3(nodes, ShellSection(; t = t0, E = E0, ν = 0.2, ρ = 0.0))
         @test isapprox(Asap._shell_K_global(el, Xr, iso_matrices(t0, E0, 0.2)), shell_prod(Xr, t0, E0); rtol = _EK_PRIMAL_RTOL)
         Xp(p) = (X = Matrix{typeof(p)}(Xr); X[3, 1] = p; X)

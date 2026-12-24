@@ -141,13 +141,13 @@ function rec_frame!(d, el, u)
         d["ecc"] = _f(el.eccentricity)
         d["global_K"] = _f(Asap.global_K(el))
     end
-    d["axial_force"] = _f(axial_force(el))
+    d["axial_force"] = _f(el.forces[7])   # end j, as the deleted `axial_force` (audit A-2)
     return d
 end
 
 function rec_shell!(d, el)
     for f in (:area, :K, :M, :R, :LCS, :ecoords_e)
-        d[string(f)] = _f(getfield(el, f))
+        d[string(f)] = _f(_fld(el, f))
     end
     if el isa ShellTri3
         d["thickness"] = _f(_shell_t(el)); d["A11"] = _f(_shell_A11(el))
@@ -156,11 +156,14 @@ function rec_shell!(d, el)
     return d
 end
 
+"""Field `f` of `x`, or `_f` where 0067 §5.5 made it internal: one leaf name on every tree."""
+_fld(x, f::Symbol) = hasfield(typeof(x), f) ? getfield(x, f) : getfield(x, Symbol(:_, f))
+
 """Model state after an analysis: S, P, Pf, u, reactions, nodes, elements, springs."""
 function rec_model!(d, m; elements = true)
     d["S"] = _sp(m.S)
     for f in (:P, :Pf, :u, :reactions)
-        hasproperty(m, f) && (d[string(f)] = _f(getproperty(m, f)))
+        d[string(f)] = _f(_fld(m, f))
     end
     hasproperty(m, :compliance) && (d["compliance"] = _f(m.compliance))
     d["freeDOFs"] = copy(m.freeDOFs)
@@ -187,6 +190,9 @@ function rec_model!(d, m; elements = true)
     return d
 end
 
+"""The fields of a `ModalResult` read on every tree: since 0067 D-3 it stores `omegas` only
+(`frequencies`, `periods` and `n_modes` were derived from it), so those are not recorded."""
+_modal_rec(r) = (; omegas = r.omegas, mode_shapes = r.mode_shapes, mass_type = r.mass_type)
 """Record an eigen result plus `spectrum`: every eigenvalue of the full problem the solver
 works on, sorted, for the backward-error rules in TOLERANCES (scale max|spectrum|, gaps
 to every other eigenvalue). Modal: λ = ω² of K_ff φ = λ M_ff φ, built and solved as
@@ -198,7 +204,7 @@ in the spectrum (1e-6 relative), else the snapshot stops: the spectrum must be t
 solver's problem, not a neighbour of it. A model whose links tie DOFs (proposal 0061
 piece 5) records the reduced problem, `(TᵀKT, TᵀBT)` on the DOFs no link ties (`_linked`)."""
 function rec_modal!(d, r, m)
-    harvest!(d, "result", r); d["result"]["mode_shapes"] = _signfix(r.mode_shapes)
+    harvest!(d, "result", _modal_rec(r)); d["result"]["mode_shapes"] = _signfix(r.mode_shapes)
     free = m.freeDOFs
     K = Matrix(m.S)[free, free]
     Mf = zeros(m.nDOFs, m.nDOFs); assemble_mass_matrix!(Mf, m; type = r.mass_type)
@@ -290,7 +296,7 @@ const SECUS = _section(; A = ustrip(u"m^2", 11.8u"inch^2"), E = ustrip(u"Pa", 29
                       ρ = ustrip(u"kg/m^3", 490.0u"lb/ft^3"))
 const COLSEC = _section(; A = 0.02, E = 210e9, G = 81e9, Iz = 2e-4, Iy = 1.2e-4, J = 5e-6, ρ = 7850.0)
 
-N(x, y, z, f = :free) = Node([x * u"m", y * u"m", z * u"m"], f)
+N(x, y, z, f = :free) = Node(ustrip.(u"m", [x * u"m", y * u"m", z * u"m"]), f)
 
 # Shell API. From 16 Dec 2026 a ShellTri3 takes a stiffness-form `ShellSection` (fields
 # A, B, D, As, m, I, t); a base ref before it takes ShellTri3(nodes, t, E, ν; ρ, κ) and
@@ -340,9 +346,9 @@ end
 # a frame element's weight per length -(ρA)g, with `dg` a seed on g; a shell set's weight
 # per area (ρt)g, each set one thickness and density.
 _gw(el, dg = 9.81) = [0.0, 0.0, -((el.section.ρ * el.section.A) * dg)]
-_sw(shells, g = 9.80665) = AreaLoad(shells, (_shell_m(shells[1]) * g) * u"Pa";
+_sw(shells, g = 9.80665) = AreaLoad(shells, ustrip(u"Pa", (_shell_m(shells[1]) * g) * u"Pa");
                                     direction = (0.0, 0.0, -1.0), id = :selfweight)
-Nft(x, y, z, f = :free) = Node([x * u"ft", y * u"ft", z * u"ft"], f)
+Nft(x, y, z, f = :free) = Node(ustrip.(u"m", [x * u"ft", y * u"ft", z * u"ft"]), f)
 
 # =============================================================================
 # Models
@@ -382,17 +388,17 @@ function frame_model()
         el = Element(base, n, SECT); el.Ψ = 0.2; push!(els, el)
     end
     for (k, el) in enumerate(els)
-        push!(loads, LineLoad(el, [100.0 * k, -50.0, -1e3]u"N/m"))
-        push!(loads, LineLoad(el, _gw(el) * u"N/m"))
-        push!(loads, PointLoad(el, 0.3, [10.0, 20.0 * k, -500.0]u"N"))
-        push!(loads, TributaryLoad(el, [0.0, 0.4, 1.0], [0.5, 1.5, 0.7]u"m", 2.4e3u"Pa", (0.1, 0.0, -1.0)))
+        push!(loads, LineLoad(el, ustrip.(u"N/m", [100.0 * k, -50.0, -1e3]u"N/m")))
+        push!(loads, LineLoad(el, ustrip.(u"N/m", _gw(el) * u"N/m")))
+        push!(loads, PointLoad(el, 0.3, ustrip.(u"N", [10.0, 20.0 * k, -500.0]u"N")))
+        push!(loads, TributaryLoad(el, [0.0, 0.4, 1.0], ustrip.(u"m", [0.5, 1.5, 0.7]u"m"), ustrip(u"Pa", 2.4e3u"Pa"), (0.1, 0.0, -1.0)))
     end
-    push!(loads, LineLoad(eF, [0.0, 100.0, -200.0]u"lbf/ft"))
-    push!(loads, PointLoad(eF, 0.6, [1000.0, 0.0, -2000.0]u"lbf"))
-    push!(loads, NodeForce(nodes[3], [1.0, 2.0, 3.0]u"kN"))
-    push!(loads, NodeMoment(nodes[4], [1.0, -2.0, 0.5]u"kN*m"))
-    push!(loads, NodeForce(nF2, [500.0, -200.0, 1000.0]u"lbf"))
-    push!(loads, NodeMoment(nF1, [0.0, 3000.0, -1000.0]u"lbf*ft"))
+    push!(loads, LineLoad(eF, ustrip.(u"N/m", [0.0, 100.0, -200.0]u"lbf/ft")))
+    push!(loads, PointLoad(eF, 0.6, ustrip.(u"N", [1000.0, 0.0, -2000.0]u"lbf")))
+    push!(loads, NodeForce(nodes[3], ustrip.(u"N", [1.0, 2.0, 3.0]u"kN")))
+    push!(loads, NodeMoment(nodes[4], ustrip.(u"N*m", [1.0, -2.0, 0.5]u"kN*m")))
+    push!(loads, NodeForce(nF2, ustrip.(u"N", [500.0, -200.0, 1000.0]u"lbf")))
+    push!(loads, NodeMoment(nF1, ustrip.(u"N*m", [0.0, 3000.0, -1000.0]u"lbf*ft")))
     return Model(nodes, els, loads)
 end
 
@@ -423,14 +429,14 @@ function portal_model(; base_fix = (:fixed, :fixed, :pinned, :fixed))
     push!(els, br)
     loads = Asap.AbstractLoad[]
     for b in beams
-        push!(loads, LineLoad(b, [0.0, 0.0, -12.0]u"kN/m"))
-        push!(loads, LineLoad(b, _gw(b) * u"N/m"))
+        push!(loads, LineLoad(b, ustrip.(u"N/m", [0.0, 0.0, -12.0]u"kN/m")))
+        push!(loads, LineLoad(b, ustrip.(u"N/m", _gw(b) * u"N/m")))
     end
     for j in 2:3
-        push!(loads, NodeForce(grid[1, j], [8.0 * j, 2.0, 0.0]u"kN"))
-        push!(loads, NodeForce(grid[3, j], [0.0, -3.0 * j, -40.0]u"kN"))
+        push!(loads, NodeForce(grid[1, j], ustrip.(u"N", [8.0 * j, 2.0, 0.0]u"kN")))
+        push!(loads, NodeForce(grid[3, j], ustrip.(u"N", [0.0, -3.0 * j, -40.0]u"kN")))
     end
-    push!(loads, NodeMoment(grid[2, 3], [0.0, 1.0, 0.5]u"kN*m"))
+    push!(loads, NodeMoment(grid[2, 3], ustrip.(u"N*m", [0.0, 1.0, 0.5]u"kN*m")))
     return Model(nodes, els, loads), grid
 end
 TrussSectionLike() = _section(; A = 0.002, E = 200e9, G = 80e9, Iz = 1e-7, Iy = 1e-7, J = 1e-8, ρ = 7850.0)
@@ -463,17 +469,17 @@ function shell_model()
         push!(shells, _shell((a, b, c), 0.2, 30e9, 0.2; ρ = 2400.0))
         push!(shells, _shell((a, c, d), 0.18, 28e9, 0.22; ρ = 2400.0, drilling_scale = 0.5, κ = 0.8))
     end
-    loads = Asap.AbstractLoad[AreaLoad(shells[1:12], 5e3u"Pa"), _sw(shells[1:2:end]),
-                              AreaLoad(shells[13:end], [0.3, -0.2, -4.0]u"kPa"),
-                              NodeForce(g[3, 3], [1.0, 0.0, -10.0]u"kN"),
-                              NodeMoment(g[4, 2], [0.5, -0.3, 0.1]u"kN*m")]
+    loads = Asap.AbstractLoad[AreaLoad(shells[1:12], ustrip(u"Pa", 5e3u"Pa")), _sw(shells[1:2:end]),
+                              AreaLoad(shells[13:end], ustrip.(u"Pa", [0.3, -0.2, -4.0]u"kPa")),
+                              NodeForce(g[3, 3], ustrip.(u"N", [1.0, 0.0, -10.0]u"kN")),
+                              NodeMoment(g[4, 2], ustrip.(u"N*m", [0.5, -0.3, 0.1]u"kN*m"))]
     return Model(vec(g), shells, loads), g
 end
 
 """Membrane-only ShellTri3 panel: out-of-plane and rotational DOFs fixed, in-plane loads."""
 function membrane_model()
     nx, ny = 3, 2
-    g = [Node([x * 1.5u"m", y * 1.2u"m" + 0.1x * u"m", 0.0u"m"],
+    g = [Node(ustrip.(u"m", [x * 1.5u"m", y * 1.2u"m" + 0.1x * u"m", 0.0u"m"]),
               x == 0 ? [false, false, false, false, false, false] : [true, true, false, false, false, false])
          for x in 0:nx, y in 0:ny]
     shells = ShellTri3[]
@@ -482,7 +488,7 @@ function membrane_model()
         push!(shells, _shell((a, b, c), 0.25, 30e9, 0.2; membrane_only = true, ρ = 0.0))
         push!(shells, _shell((a, c, d), 0.25, 30e9, 0.2; membrane_only = true, ρ = 0.0))
     end
-    loads = Asap.AbstractLoad[NodeForce(g[nx + 1, j], [50.0, -20.0 * j, 0.0]u"kN") for j in 1:(ny + 1)]
+    loads = Asap.AbstractLoad[NodeForce(g[nx + 1, j], ustrip.(u"N", [50.0, -20.0 * j, 0.0]u"kN")) for j in 1:(ny + 1)]
     return Model(vec(g), shells, loads)
 end
 
@@ -499,13 +505,13 @@ function mixed_model()
         push!(shells, _shell((a, b, c), 0.2, 30e9, 0.2; ρ = 2400.0))
         push!(shells, _shell((a, c, d), 0.18, 30e9, 0.2; ρ = 2400.0, drilling_scale = 0.5))
     end
-    loads = Asap.AbstractLoad[AreaLoad(shells, 5e3u"Pa"), _sw(shells[1:2:end]),
-                              LineLoad(bms[1], [0.0, 0.0, -2e3]u"N/m"),
-                              LineLoad(bms[2], _gw(bms[2]) * u"N/m"),
-                              PointLoad(bms[1], 0.4, [0.0, 1e3, -3e3]u"N"),
-                              TributaryLoad(bms[2], [0.0, 0.5, 1.0], [0.3, 0.9, 0.3]u"m", 3e3u"Pa", (0.0, 0.0, -1.0)),
-                              NodeForce(g[2, 2], [2e3, 0.0, -1e4]u"N"),
-                              NodeMoment(g[3, 2], [0.0, 500.0, 0.0]u"N*m")]
+    loads = Asap.AbstractLoad[AreaLoad(shells, ustrip(u"Pa", 5e3u"Pa")), _sw(shells[1:2:end]),
+                              LineLoad(bms[1], ustrip.(u"N/m", [0.0, 0.0, -2e3]u"N/m")),
+                              LineLoad(bms[2], ustrip.(u"N/m", _gw(bms[2]) * u"N/m")),
+                              PointLoad(bms[1], 0.4, ustrip.(u"N", [0.0, 1e3, -3e3]u"N")),
+                              TributaryLoad(bms[2], [0.0, 0.5, 1.0], ustrip.(u"m", [0.3, 0.9, 0.3]u"m"), ustrip(u"Pa", 3e3u"Pa"), (0.0, 0.0, -1.0)),
+                              NodeForce(g[2, 2], ustrip.(u"N", [2e3, 0.0, -1e4]u"N")),
+                              NodeMoment(g[3, 2], ustrip.(u"N*m", [0.0, 500.0, 0.0]u"N*m"))]
     return Model([vec(g); bases], [cols; bms], shells, loads), (g, bases, cols, bms, shells, loads)
 end
 
@@ -550,7 +556,7 @@ function composite_model()
         push!(shells, el((a, b, c))); push!(shells, el((a, c, d)))
     end
     shells = [s for s in shells]   # concrete element type
-    loads = Asap.AbstractLoad[AreaLoad(shells, 1e3u"Pa"), NodeForce(g[3, 3], [0.0, 100.0, -200.0]u"N")]
+    loads = Asap.AbstractLoad[AreaLoad(shells, ustrip(u"Pa", 1e3u"Pa")), NodeForce(g[3, 3], ustrip.(u"N", [0.0, 100.0, -200.0]u"N"))]
     return Model(vec(g), shells, loads), lam
 end
 
@@ -742,7 +748,7 @@ function plate_buckling_model()
         push!(shells, _shell((p, r, s), 0.01, 70e9, 0.3; ρ = 0.0))
     end
     P = 1.0e4
-    loads = Asap.AbstractLoad[NodeForce(g[n + 1, j], [-(j == 1 || j == n + 1 ? P / 2 : P), 0.0, 0.0]u"N") for j in 1:(n + 1)]
+    loads = Asap.AbstractLoad[NodeForce(g[n + 1, j], ustrip.(u"N", [-(j == 1 || j == n + 1 ? P / 2 : P), 0.0, 0.0]u"N")) for j in 1:(n + 1)]
     return Model(vec(g), shells, loads)
 end
 
@@ -803,8 +809,8 @@ function snap_rigidlink!(R)
     m2 = Model([m.nodes; masters], m.frame_elements, m.loads)
     links = [RigidLink(masters[j - 1], grid[i, j]) for j in 2:3 for i in 1:4]
     links[end] = RigidLink(masters[2], grid[4, 3]; release = (false, false, true, true, true, true))
-    m2.loads = Asap.AbstractLoad[m2.loads; NodeForce(masters[1], [20.0, 5.0, 0.0]u"kN");
-                                 NodeMoment(masters[2], [0.0, 0.0, 15.0]u"kN*m")]
+    m2.loads = Asap.AbstractLoad[m2.loads; NodeForce(masters[1], ustrip.(u"N", [20.0, 5.0, 0.0]u"kN"));
+                                 NodeMoment(masters[2], ustrip.(u"N*m", [0.0, 0.0, 15.0]u"kN*m"))]
     # The model owns its links from Asap 0.8 (proposal 0061); a base before that takes them
     # as an argument. Same algebra either way.
     owns = hasfield(Model, :links)
@@ -889,7 +895,7 @@ function snap_meshing!(R)
     # solve a meshed plate
     shells = Shell(corners(), sec; edge_support_type = :pinned, target_edge_length = 1.0)
     nodes = get_nodes(shells)
-    m = Model(nodes, shells, Asap.AbstractLoad[AreaLoad(shells, 3e3u"Pa"), _sw(shells)])
+    m = Model(nodes, shells, Asap.AbstractLoad[AreaLoad(shells, ustrip(u"Pa", 3e3u"Pa")), _sw(shells)])
     solve!(m)
     rec_model!(sub!(d, "graded_static"), m; elements = false)
     return d
@@ -905,7 +911,7 @@ _floor_of(els) = hasmethod(condense_floor, Tuple{Vector{ShellTri3}, Vector{Node}
 membrane-only floor, and condense_floor_tangent."""
 function snap_floor!(R)
     d = sub!(R, "floor")
-    Nf(x, y) = Node([x * u"m", y * u"m", 3.0u"m"], :free)
+    Nf(x, y) = Node(ustrip.(u"m", [x * u"m", y * u"m", 3.0u"m"]), :free)
     g = [Nf(x + 0.13 * y^2, y + 0.07x) for x in 0.0:1.0:4.0, y in 0.0:1.0:3.0]
     els = ShellTri3[]
     for i in 1:4, j in 1:3
@@ -923,12 +929,12 @@ function snap_floor!(R)
     for (k, x) in (("f1", fc), ("f035", fc2), ("cache_miss", fc3), ("cache_hit", fc4))
         s = sub!(d, k)
         s["S"] = _f(x.S); s["e1"] = _f(x.e1); s["e2"] = _f(x.e2); s["normal"] = _f(x.normal)
-        s["factor"] = _f(x.factor); s["dofs"] = _f(x.dofs); s["K_ib"] = _sp(x.K_ib)
-        s["bdofs"] = copy(x.bdofs); s["idofs"] = copy(x.idofs)
+        s["factor"] = _f(x.factor); s["dofs"] = _f(x.dofs); s["K_ib"] = _sp(_fld(x, :K_ib))
+        s["bdofs"] = copy(_fld(x, :bdofs)); s["idofs"] = copy(_fld(x, :idofs))
     end
     sf = scaled_floor_stiffness(fc, 0.5)
     d["scaled_fc"] = _f(sf isa AbstractMatrix ? sf : sf.S)
-    se = scaled_floor_stiffness(fm, retained, 0.5)
+    se = scaled_floor_stiffness(condense_floor(fm, retained), 0.5)   # the (model, retained, α) form is deleted (0067 D-1); same numbers
     d["scaled_els"] = _f(se isa AbstractMatrix ? se : se.S)
     d["floor_dof_index"] = Int[floor_dof_index(fc, retained[2], 1), floor_dof_index(fc, retained[5], 2)]
     nall = 2 * length(fc.nodes)
@@ -1046,14 +1052,14 @@ function snap_step4!(R)
     ngon = loop_m([(1.0, 1.0), (2.0, 1.0), (2.2, 1.8), (1.0, 1.8)], u"m")
     ngon_ft = loop_m([(13.0, 4.0), (16.0, 4.0), (16.0, 7.0), (13.0, 7.0)], u"ft")
     patches = [ShellPatch(ngon, stiff; id = :ngon), ShellPatch(ngon_ft, stiff; id = :ngon_ft),
-               ShellPatch(4.6u"m", 2.9u"m", 0.6u"m", 0.5u"m", stiff; id = :q),
-               ShellPatch(3.0u"ft", 10.0u"ft", 2.0u"ft", 2.0u"ft", stiff; id = :q_ft)]
+               ShellPatch(ustrip(u"m", 4.6u"m"), ustrip(u"m", 2.9u"m"), ustrip(u"m", 0.6u"m"), ustrip(u"m", 0.5u"m"), stiff; id = :q),
+               ShellPatch(ustrip(u"m", 3.0u"ft"), ustrip(u"m", 10.0u"ft"), ustrip(u"m", 2.0u"ft"), ustrip(u"m", 2.0u"ft"), stiff; id = :q_ft)]
     for (i, p) in enumerate(patches)
         d["patch_$(i)_vertices"] = _f(p.vertices); d["patch_$(i)_center"] = _f(p.center)
     end
     ps = Shell(corners(), sec; edge_support_type = :pinned, target_edge_length = 0.8, interior_patches = patches[[1, 3]])
     rec_mesh!(d, "patched_mesh", ps)
-    pm = Model(get_nodes(ps), ps, Asap.AbstractLoad[AreaLoad(ps, 4e3u"Pa")])
+    pm = Model(get_nodes(ps), ps, Asap.AbstractLoad[AreaLoad(ps, ustrip(u"Pa", 4e3u"Pa"))])
     solve!(pm)
     rec_model!(sub!(d, "patched_static"), pm; elements = false)
     # --- collapse_degenerate_shells!
@@ -1074,8 +1080,8 @@ function snap_step4!(R)
         push!(shells, _shell((a, b_, c_), ustrip(u"m", 8.0u"inch"), ustrip(u"Pa", 4.0e6u"psi"), 0.2; ρ = 2400.0))
         push!(shells, _shell((a, c_, e), ustrip(u"m", 7.5u"inch"), ustrip(u"Pa", 3.6e6u"psi"), 0.2; ρ = 2400.0))
     end
-    usl = Asap.AbstractLoad[AreaLoad(shells, 100.0u"lbf/ft^2"), AreaLoad(shells[1:4], [0.0, 5.0, -50.0]u"lbf/ft^2"),
-                            _sw(shells[1:2:end], ustrip(u"m/s^2", 32.174u"ft/s^2")), NodeForce(g[4, 3], [0.0, 0.0, -2000.0]u"lbf")]
+    usl = Asap.AbstractLoad[AreaLoad(shells, ustrip(u"Pa", 100.0u"lbf/ft^2")), AreaLoad(shells[1:4], ustrip.(u"Pa", [0.0, 5.0, -50.0]u"lbf/ft^2")),
+                            _sw(shells[1:2:end], ustrip(u"m/s^2", 32.174u"ft/s^2")), NodeForce(g[4, 3], ustrip.(u"N", [0.0, 0.0, -2000.0]u"lbf"))]
     um = Model(vec(g), shells, usl)
     solve!(um)
     rec_model!(sub!(d, "us_shell_static"), um)
@@ -1091,7 +1097,7 @@ function snap_step4!(R)
     # TributaryLoad widths in ft, pressure in lbf/ft²
     n1 = Nft(0.0, 0.0, 0.0, :fixed); n2 = Nft(20.0, 0.0, 0.0, :pinned)
     el = Element(n1, n2, SECUS)
-    tlu = TributaryLoad(el, [0.0, 0.3, 0.7, 1.0], [2.0, 6.0, 6.0, 2.0]u"ft", 80.0u"lbf/ft^2", (0.0, 0.0, -1.0))
+    tlu = TributaryLoad(el, [0.0, 0.3, 0.7, 1.0], ustrip.(u"m", [2.0, 6.0, 6.0, 2.0]u"ft"), ustrip(u"Pa", 80.0u"lbf/ft^2"), (0.0, 0.0, -1.0))
     tm = Model([n1, n2], [el], Asap.AbstractLoad[tlu])
     solve!(tm)
     rec_model!(sub!(d, "us_tributary_load"), tm)
@@ -1108,7 +1114,7 @@ function snap_degenerate!(R)
     sq = _section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1.2e-5, Iy = 1.2e-5, J = 2e-5, ρ = 7850.0)
     nodes = [N(0.0, 0.0, 0.0, :fixed); [N(0.0, 0.0, z) for z in (1.5, 3.0, 4.5)]]
     els = [Element(nodes[i], nodes[i + 1], sq) for i in 1:3]
-    m = Model(nodes, els, Asap.AbstractLoad[NodeForce(nodes[4], [0.0, 0.0, -1.0e5]u"N")])
+    m = Model(nodes, els, Asap.AbstractLoad[NodeForce(nodes[4], ustrip.(u"N", [0.0, 0.0, -1.0e5]u"N"))])
     solve!(m)
     rec_modal!(sub!(d, "modal"), modal_analysis(m; n_modes = 4, mass_type = MASS_CONSISTENT), m)
     rec_buckling!(sub!(d, "buckling"), solve_buckling!(m; n = 4), m)

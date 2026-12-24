@@ -11,11 +11,11 @@ _flat_tri(nodes) = Asap.ShellTri3(nodes, ShellSection(; t = 0.2, E = 30e9, ν = 
 @testset "Degenerate shell triangles" begin
 
     @testset "Corners spread along an edge are not welded" begin
-        far1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        far2 = Asap.Node([8.0u"m", 0.0u"m", 0.0u"m"], :free)
-        far3 = Asap.Node([24.0u"m", 0.0u"m", 0.0u"m"], :free)
-        up = Asap.Node([0.0u"m", 1.0u"m", 0.0u"m"], :free)
-        over = Asap.Node([1.0u"m", 1.0u"m", 0.0u"m"], :free)
+        far1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        far2 = Asap.Node(ustrip.(u"m", [8.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        far3 = Asap.Node(ustrip.(u"m", [24.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        up = Asap.Node(ustrip.(u"m", [0.0u"m", 1.0u"m", 0.0u"m"]), :free)
+        over = Asap.Node(ustrip.(u"m", [1.0u"m", 1.0u"m", 0.0u"m"]), :free)
         flat = _flat_tri((far1, far2, far3))
         kept = _flat_tri((far1, up, over))
         @test flat.area < 1e-8
@@ -31,11 +31,11 @@ _flat_tri(nodes) = Asap.ShellTri3(nodes, ShellSection(; t = 0.2, E = 30e9, ν = 
     @testset "Two corners on the same point become one node" begin
         # q is 0.01 mm from p, on the line to r. The flat triangle welds q
         # onto p, and the triangle that used q follows.
-        p = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        q = Asap.Node([1e-5u"m", 0.0u"m", 0.0u"m"], :free)
-        r = Asap.Node([8.0u"m", 0.0u"m", 0.0u"m"], :free)
-        s = Asap.Node([0.0u"m", 2.0u"m", 0.0u"m"], :free)
-        t = Asap.Node([2.0u"m", 2.0u"m", 0.0u"m"], :free)
+        p = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        q = Asap.Node(ustrip.(u"m", [1e-5u"m", 0.0u"m", 0.0u"m"]), :free)
+        r = Asap.Node(ustrip.(u"m", [8.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        s = Asap.Node(ustrip.(u"m", [0.0u"m", 2.0u"m", 0.0u"m"]), :free)
+        t = Asap.Node(ustrip.(u"m", [2.0u"m", 2.0u"m", 0.0u"m"]), :free)
         flat = _flat_tri((p, q, r))
         uses_q = _flat_tri((q, s, t))
         @test flat.area < 1e-8
@@ -51,7 +51,7 @@ _flat_tri(nodes) = Asap.ShellTri3(nodes, ShellSection(; t = 0.2, E = 30e9, ν = 
     @testset "A collinear boundary point is not a shell" begin
         section = Asap.ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)
         pts = [(0.0, 0.0), (4.0, 0.0), (8.0, 0.0), (8.0, 4.0), (0.0, 4.0)]
-        corners = Tuple(Asap.Node([pt[1] * u"m", pt[2] * u"m", 0.0u"m"], :free) for pt in pts)
+        corners = Tuple(Asap.Node(ustrip.(u"m", [pt[1] * u"m", pt[2] * u"m", 0.0u"m"]), :free) for pt in pts)
         shells = Asap.Shell(corners, section; target_edge_length = 1.0,
                             edge_support_type = :free)   # n = 2 was ignored (0067); now exclusive
         @test !isempty(shells)
@@ -60,9 +60,9 @@ _flat_tri(nodes) = Asap.ShellTri3(nodes, ShellSection(; t = 0.2, E = 30e9, ν = 
     end
 
     @testset "alongside must name every shell" begin
-        p = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        q = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
-        r = Asap.Node([0.0u"m", 1.0u"m", 0.0u"m"], :free)
+        p = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        q = Asap.Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        r = Asap.Node(ustrip.(u"m", [0.0u"m", 1.0u"m", 0.0u"m"]), :free)
         shells = Asap.ShellTri3[_flat_tri((p, q, r))]
         @test_throws ArgumentError Asap.collapse_degenerate_shells!(shells; alongside = Int[])
     end
@@ -70,11 +70,11 @@ _flat_tri(nodes) = Asap.ShellTri3(nodes, ShellSection(; t = 0.2, E = 30e9, ν = 
     @testset "A support or protected node is never welded or dropped away" begin
         # The welds and drops are decided first; a support (any fixed dof) or a
         # protected node they would remove throws before anything changes.
-        p = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        q = Asap.Node([1e-5u"m", 0.0u"m", 0.0u"m"], :pinned)
-        r = Asap.Node([8.0u"m", 0.0u"m", 0.0u"m"], :free)
-        s = Asap.Node([0.0u"m", 2.0u"m", 0.0u"m"], :free)
-        t = Asap.Node([2.0u"m", 2.0u"m", 0.0u"m"], :free)
+        p = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        q = Asap.Node(ustrip.(u"m", [1e-5u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        r = Asap.Node(ustrip.(u"m", [8.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        s = Asap.Node(ustrip.(u"m", [0.0u"m", 2.0u"m", 0.0u"m"]), :free)
+        t = Asap.Node(ustrip.(u"m", [2.0u"m", 2.0u"m", 0.0u"m"]), :free)
         shells = Asap.ShellTri3[_flat_tri((p, q, r)), _flat_tri((q, s, t))]
         @test_throws r"node at \(1\.0e-5, 0\.0, 0\.0\) is in no mesh triangle \(welded to the node 1\.0e-5 m away" Asap.collapse_degenerate_shells!(shells)
         @test length(shells) == 2 && shells[2].nodes === (q, s, t)
@@ -84,11 +84,11 @@ _flat_tri(nodes) = Asap.ShellTri3(nodes, ShellSection(; t = 0.2, E = 30e9, ν = 
         @test length(shells) == 2 && shells[2].nodes === (q, s, t)
 
         # A support only on a flat triangle along an edge would be left in no triangle.
-        far1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        far2 = Asap.Node([8.0u"m", 0.0u"m", 0.0u"m"], :pinned)
-        far3 = Asap.Node([24.0u"m", 0.0u"m", 0.0u"m"], :free)
-        up = Asap.Node([0.0u"m", 1.0u"m", 0.0u"m"], :free)
-        over = Asap.Node([1.0u"m", 1.0u"m", 0.0u"m"], :free)
+        far1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        far2 = Asap.Node(ustrip.(u"m", [8.0u"m", 0.0u"m", 0.0u"m"]), :pinned)
+        far3 = Asap.Node(ustrip.(u"m", [24.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        up = Asap.Node(ustrip.(u"m", [0.0u"m", 1.0u"m", 0.0u"m"]), :free)
+        over = Asap.Node(ustrip.(u"m", [1.0u"m", 1.0u"m", 0.0u"m"]), :free)
         shells = Asap.ShellTri3[_flat_tri((far1, far2, far3)), _flat_tri((far1, up, over))]
         loops = ([(0.0, 0.0), (24.0, 0.0), (24.0, 1.0), (0.0, 1.0)], Vector{Tuple{Float64,Float64}}[])
         @test_throws r"node at \(8\.0, 0\.0, 0\.0\) is in no mesh triangle \(every triangle on it has no area\); nearest: outer edge 1 at 0\.0 m" Asap.collapse_degenerate_shells!(shells; loops)
@@ -103,7 +103,7 @@ _flat_tri(nodes) = Asap.ShellTri3(nodes, ShellSection(; t = 0.2, E = 30e9, ν = 
         # order, so the error names either of the pair (area D: element order follows
         # the canonical point order of `_triangulate`).
         sec = Asap.ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 0.0)
-        N(x, y, f = :free) = Asap.Node([x * u"m", y * u"m", 0.0u"m"], f)
+        N(x, y, f = :free) = Asap.Node(ustrip.(u"m", [x * u"m", y * u"m", 0.0u"m"]), f)
         d, u = 1e-5, (-0.3, -1.0) ./ hypot(0.3, 1.0)
         @test_throws r"node at \((1\.5, 1\.5|1\.49999\d*, 1\.49999\d*), 0\.0\) is in no mesh triangle \(welded to the node 1\.0\d*e-5 m away at \((1\.5, 1\.5|1\.49999\d*, 1\.49999\d*), 0\.0\)" Asap.Shell(
             [N(0.0, 0.0, :pinned), N(4.0, 0.0, :pinned), N(4.0, 4.0, :pinned), N(0.0, 4.0, :pinned)], sec; edge_support_type = :pinned,
@@ -124,8 +124,8 @@ _flat_tri(nodes) = Asap.ShellTri3(nodes, ShellSection(; t = 0.2, E = 30e9, ν = 
         area(el) = (p = el.nodes[1].position; q = el.nodes[2].position; r = el.nodes[3].position;
                     abs((q[1] - p[1]) * (r[2] - p[2]) - (r[1] - p[1]) * (q[2] - p[2])) / 2)
         slab(δ, inner; kw...) = Asap.Shell(
-            [Asap.Node([x * u"m", y * u"m", 0.0u"m"], :pinned) for (x, y) in B], sec; edge_support_type = :pinned,
-            interior_nodes = [Asap.Node([inner[1] * u"m", inner[2] * u"m", 0.0u"m"], :free)],
+            [Asap.Node(ustrip.(u"m", [x * u"m", y * u"m", 0.0u"m"]), :pinned) for (x, y) in B], sec; edge_support_type = :pinned,
+            interior_nodes = [Asap.Node(ustrip.(u"m", [inner[1] * u"m", inner[2] * u"m", 0.0u"m"]), :free)],
             holes = [[(2.0, δ), (3.5, δ), (3.5, 1.1), (2.0, 1.1)]], target_edge_length = 0.5, kw...)
         refined = (; refinement_edge_length = 0.2, refinement_radius = 1.0)
         message(f) = try f(); "" catch e; sprint(showerror, e) end

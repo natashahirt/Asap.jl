@@ -152,10 +152,6 @@ end
 
 _dM_element(::Spring, ::_SeedIndex, ::MassMatrixType) = zeros(6, 6)
 
-_dM_element(el::AbstractElement, ::_SeedIndex, ::MassMatrixType) = throw(ArgumentError(
-    "modal sensitivity: the parameter moves a $(typeof(el)) (id :$(el.id)); mass " *
-    "derivatives are implemented for Element and ShellTri3 only."))
-
 # -----------------------------------------------------------------------------
 # Modes
 # -----------------------------------------------------------------------------
@@ -166,10 +162,10 @@ function _modal_state(model, r::ModalResult, modes, who::String)
     _require_tangent_backend()
     model.processed || throw(ArgumentError("$who: process! the model and run modal_analysis first."))
     _check_synced(model._log, _LOADS, who)            # Kf below is read from S (0060)
-    size(r.mode_shapes) == (model.nDOFs, r.n_modes) || throw(DimensionMismatch(
+    size(r.mode_shapes) == (model.nDOFs, length(r.omegas)) || throw(DimensionMismatch(
         "$who: the result's mode shapes are $(size(r.mode_shapes)); the model has " *
-        "$(model.nDOFs) DOFs and the result $(r.n_modes) modes."))
-    _check_mode_indices(modes, r.n_modes, who, "mode")
+        "$(model.nDOFs) DOFs and the result $(length(r.omegas)) modes."))
+    _check_mode_indices(modes, length(r.omegas), who, "mode")
     λ = r.omegas .^ 2
     M = assemble_mass_matrix(model; type = r.mass_type)
     red = _eigen_reduction(model)
@@ -192,7 +188,7 @@ function _check_m_orthonormal(Φ::AbstractMatrix{Float64}, M, modes, who::String
     return nothing
 end
 
-_modal_complete(model, r::ModalResult) = r.n_modes == length(_eigen_reduction(model).dofs)   # every mode of the reduced problem (0061)
+_modal_complete(model, r::ModalResult) = length(r.omegas) == length(_eigen_reduction(model).dofs)   # every mode of the reduced problem (0061)
 
 """
     modal_tangent(model, r::ModalResult, modes::AbstractVector{<:Integer},
@@ -229,7 +225,7 @@ function modal_tangent(model::Model, r::ModalResult,
     λ, M, red = _modal_state(model, r, modes, who)
     complete = _modal_complete(model, r)
     for i in modes
-        _check_simple(λ, Int(i), r.n_modes, complete, who, "mode")
+        _check_simple(λ, Int(i), length(r.omegas), complete, who, "mode")
     end
     _check_m_orthonormal(r.mode_shapes, M, modes, who)
     return _modal_terms(model, r, λ, M, red, modes, seeds, who)
@@ -303,8 +299,8 @@ function modal_cluster_tangent(model::Model, r::ModalResult,
     isempty(modes) && throw(ArgumentError("$who: the mode range is empty."))
     λ, M, red = _modal_state(model, r, modes, who)
     complete = _modal_complete(model, r)
-    lo = first(_eig_cluster(λ, first(modes), r.n_modes, complete, who, "mode"))
-    hi = last(_eig_cluster(λ, last(modes), r.n_modes, complete, who, "mode"))
+    lo = first(_eig_cluster(λ, first(modes), length(r.omegas), complete, who, "mode"))
+    hi = last(_eig_cluster(λ, last(modes), length(r.omegas), complete, who, "mode"))
     (lo == first(modes) && hi == last(modes)) || throw(ArgumentError(
         "$who: modes $(first(modes))–$(last(modes)) split a cluster of repeated or nearly " *
         "repeated eigenvalues (the cluster spans modes $(lo)–$(hi); a cluster is a relative gap " *
@@ -335,7 +331,7 @@ function mode_shape_tangent(model::Model, r::ModalResult,
     λ, M, red = _modal_state(model, r, modes, who)
     complete = _modal_complete(model, r)
     for i in modes
-        _check_simple(λ, Int(i), r.n_modes, complete, who, "mode")
+        _check_simple(λ, Int(i), length(r.omegas), complete, who, "mode")
     end
     _check_m_orthonormal(r.mode_shapes, M, modes, who)
     Φ = r.mode_shapes
@@ -563,11 +559,6 @@ function _check_frames_only(model::Model, who::String)
         "$who: the model has shell elements. The shell geometric stiffness (from membrane " *
         "resultants, ShellInternalForces) has no generic kernel, so its derivative is not " *
         "implemented; frame-only models are supported."))
-    for el in model.frame_elements
-        el isa Element || throw(ArgumentError(
-            "$who: frame element (id :$(el.id)) is a $(nameof(typeof(el))); derivatives are " *
-            "implemented for Element only."))
-    end
     return nothing
 end
 
@@ -627,7 +618,7 @@ q = |(I − r̂r̂ᵀ)φ|² = φ·φ − (r·φ)²/ρ, `φᵀH(f)φ = −(f·r) 
 one 3-tuple per link. f is c = S u − (P − Pf) of the first-order state `u`."""
 function _link_kg_modes(model::Model, u::Vector{Float64}, Φ::AbstractMatrix{Float64},
                         modes::AbstractVector{<:Integer})
-    c = model.S * u .- (model.P .- model.Pf)
+    c = model.S * u .- (model._P .- model._Pf)
     ew = zeros(model.nDOFs, length(modes))
     v = [NTuple{3, Float64}[] for _ in modes]
     for (a, i) in enumerate(modes), l in model.links

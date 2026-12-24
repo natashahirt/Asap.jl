@@ -53,7 +53,7 @@ Create a frame element.
 - `id::Symbol`: Optional identifier (default: `:element`)
 - `release::Symbol`: End release condition (default: `:fixedfixed`)
 - `eccentricity::Union{Nothing, NTuple{4}}`: Optional eccentric connection offsets, in m
-  (`Unitful` lengths are converted once through `AsapUnitfulExt`)
+  (plain SI numbers; a `Unitful` length is refused, so convert it at the call site)
   - `(e_start_axial, e_end_axial, e_transverse_y, e_transverse_z)`
   - The axial offsets must be zero: an `ArgumentError` is thrown otherwise, here and on
     every path that uses the offsets if the field is set later (`_offset_Te!`;

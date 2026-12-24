@@ -40,7 +40,7 @@ using LinearAlgebra
 using Unitful
 
 setprecision(BigFloat, 256) do
-include(joinpath(@__DIR__, "stability_oracle.jl"))
+@isdefined(oracle_plane) || include(joinpath(@__DIR__, "stability_oracle.jl"))
 end
 
 _ml_release(::Asap.ElementLoad{R}) where {R} = R

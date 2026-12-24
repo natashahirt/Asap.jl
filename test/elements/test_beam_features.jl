@@ -34,7 +34,7 @@ using LinearAlgebra
         
         G = E / (2 * (1 + 0.3))  # Shear modulus (ν = 0.3)
         section = Section(; A = ustrip(u"m^2", A), E = ustrip(u"Pa", E), G = ustrip(u"Pa", G), Iz = ustrip(u"m^4", Iz), Iy = ustrip(u"m^4", Iy), J = ustrip(u"m^4", J), ρ = ustrip(u"kg/m^3", ρ))
-        nodes = [Node([i * L / n_elements, 0.0u"m", 0.0u"m"], 
+        nodes = [Node(ustrip.(u"m", [i * L / n_elements, 0.0u"m", 0.0u"m"]), 
                       i == 0 ? :fixed : :free) 
                  for i in 0:n_elements]
         elements = [Element(nodes[i], nodes[i+1], section) for i in 1:n_elements]
@@ -64,13 +64,13 @@ using LinearAlgebra
         result = modal_analysis(model; n_modes = 5, mass_type = MASS_CONSISTENT)
         
         # TIGHT TOLERANCE: < 0.5% error expected
-        error1 = abs(result.frequencies[1] - f1_weak) / f1_weak * 100
-        error2 = abs(result.frequencies[2] - f2_strong) / f2_strong * 100
+        error1 = abs((result.omegas ./ (2π))[1] - f1_weak) / f1_weak * 100
+        error2 = abs((result.omegas ./ (2π))[2] - f2_strong) / f2_strong * 100
         
         @test error1 < 0.5  # Mode 1: weak axis bending
         @test error2 < 0.5  # Mode 2: strong axis bending
         
-        @info "Cantilever modal (tight)" f1_analytical=f1_weak f1_computed=result.frequencies[1] error1 f2_analytical=f2_strong f2_computed=result.frequencies[2] error2
+        @info "Cantilever modal (tight)" f1_analytical=f1_weak f1_computed=(result.omegas ./ (2π))[1] error1 f2_analytical=f2_strong f2_computed=(result.omegas ./ (2π))[2] error2
     end
     
     @testset "Modal Analysis - Higher Modes (Tight Tolerance)" begin
@@ -91,13 +91,13 @@ using LinearAlgebra
         result = modal_analysis(model; n_modes = 6, mass_type = MASS_CONSISTENT)
         
         # Modes 3 and 4 are second bending modes
-        error3 = abs(result.frequencies[3] - f3_weak) / f3_weak * 100
-        error4 = abs(result.frequencies[4] - f4_strong) / f4_strong * 100
+        error3 = abs((result.omegas ./ (2π))[3] - f3_weak) / f3_weak * 100
+        error4 = abs((result.omegas ./ (2π))[4] - f4_strong) / f4_strong * 100
         
         @test error3 < 0.5  # Second weak axis mode
         @test error4 < 0.5  # Second strong axis mode
         
-        @info "Higher modes (tight)" f3_analytical=f3_weak f3_computed=result.frequencies[3] error3 f4_analytical=f4_strong f4_computed=result.frequencies[4] error4
+        @info "Higher modes (tight)" f3_analytical=f3_weak f3_computed=(result.omegas ./ (2π))[3] error3 f4_analytical=f4_strong f4_computed=(result.omegas ./ (2π))[4] error4
     end
     
     @testset "Modal Analysis - Mass Type Comparison" begin
@@ -108,14 +108,14 @@ using LinearAlgebra
         result_lumped = modal_analysis(model; n_modes = 3, mass_type = MASS_LUMPED)
         
         # Both should give positive frequencies
-        @test all(result_consistent.frequencies .> 0)
-        @test all(result_lumped.frequencies .> 0)
+        @test all((result_consistent.omegas ./ (2π)) .> 0)
+        @test all((result_lumped.omegas ./ (2π)) .> 0)
         
         # Consistent and lumped should be within 5% of each other
-        ratio = result_consistent.frequencies[1] / result_lumped.frequencies[1]
+        ratio = (result_consistent.omegas ./ (2π))[1] / (result_lumped.omegas ./ (2π))[1]
         @test 0.95 < ratio < 1.05
         
-        @info "Mass type comparison" consistent=result_consistent.frequencies[1] lumped=result_lumped.frequencies[1] ratio
+        @info "Mass type comparison" consistent=(result_consistent.omegas ./ (2π))[1] lumped=(result_lumped.omegas ./ (2π))[1] ratio
     end
     
     @testset "Modal Analysis - Mode Shapes" begin
@@ -125,11 +125,11 @@ using LinearAlgebra
         
         # Correct dimensions
         @test size(result.mode_shapes, 1) == model.nDOFs
-        @test size(result.mode_shapes, 2) == result.n_modes
+        @test size(result.mode_shapes, 2) == length(result.omegas)
         
         # Fixed end has ZERO displacement (exact, not approximate)
         fixed_dofs = model.nodes[1].globalID
-        for mode in 1:result.n_modes
+        for mode in 1:length(result.omegas)
             for dof in fixed_dofs
                 @test abs(result.mode_shapes[dof, mode]) < 1e-12  # Tight: essentially zero
             end
@@ -145,21 +145,15 @@ using LinearAlgebra
         process!(model)
         result = modal_analysis(model; n_modes = 3, mass_type = MASS_LUMPED)
         
-        # Exact relationships: ω = 2πf, T = 1/f
-        for i in 1:result.n_modes
-            @test isapprox(result.omegas[i], 2π * result.frequencies[i], rtol=1e-12)
-            @test isapprox(result.periods[i], 1.0 / result.frequencies[i], rtol=1e-12)
-        end
-        
         # Frequencies must be sorted ascending
-        for i in 1:result.n_modes-1
-            @test result.frequencies[i] <= result.frequencies[i+1]
+        for i in 1:length(result.omegas)-1
+            @test (result.omegas ./ (2π))[i] <= (result.omegas ./ (2π))[i+1]
         end
     end
     
     @testset "Eccentricity - Element Construction" begin
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Node([5.0u"m", 0.0u"m", 0.0u"m"], :free)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Node(ustrip.(u"m", [5.0u"m", 0.0u"m", 0.0u"m"]), :free)
         E = 200e9u"Pa"; G = E / 2.6
         section = Section(; A = 0.01, E = ustrip(u"Pa", E), G = ustrip(u"Pa", G), Iz = 1e-4, Iy = 5e-5, J = 1e-5, ρ = 7850.0)
         
@@ -283,9 +277,9 @@ end
     
     @testset "ShellTri3 Mass Matrix Basic Properties" begin
         # Create a simple triangle
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n2 = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n3 = Asap.Node([0.5u"m", 1.0u"m", 0.0u"m"], :free)
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n2 = Asap.Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n3 = Asap.Node(ustrip.(u"m", [0.5u"m", 1.0u"m", 0.0u"m"]), :free)
         
         for (idx, node) in enumerate([n1, n2, n3])
             node.nodeID = idx
@@ -347,7 +341,7 @@ end
             for i in 0:n
                 x = i * L / n
                 y = j * L / n
-                push!(nodes, Asap.Node([x*u"m", y*u"m", 0.0u"m"], :free))
+                push!(nodes, Asap.Node(ustrip.(u"m", [x*u"m", y*u"m", 0.0u"m"]), :free))
             end
         end
         

@@ -161,8 +161,8 @@ relS(a, b) = norm(a .- b) / norm(b)
         ub[free] = Symmetric(fc.S[free, free]) \ fb[free]
         # Model edits after condensation: read the arrays, not through fc's checked readers
         q = fc.T * begin
-            z = zeros(size(fc.T, 2)); z[fc.bdofs] = ub
-            z[fc.idofs] = fc.F \ (fc.T' * fq)[fc.idofs] .- fc.F \ (fc.K_ib * ub); z
+            z = zeros(size(fc.T, 2)); z[fc._bdofs] = ub
+            z[fc._idofs] = fc._F \ (fc.T' * fq)[fc._idofs] .- fc._F \ (fc._K_ib * ub); z
         end
         qm = reduce(vcat, [[nd.displacement[1], nd.displacement[2]] for nd in fc.nodes])
         @test relS(q, qm) < _FL_RTOL
@@ -182,15 +182,15 @@ relS(a, b) = norm(a .- b) / norm(b)
         uA, vA, θ = ub[floor_dof_index(fc, h.A, 1)], ub[floor_dof_index(fc, h.A, 2)], ub[floor_dof_index(fc, h.A, 3)]
         for s in h.slaves
             r = s.position .- h.A.position
-            @test isapprox(q[floor_node_dof(fc, s, 1)], uA - θ * r[2]; rtol = 1e-12, atol = 1e-12 * norm(q))
-            @test isapprox(q[floor_node_dof(fc, s, 2)], vA + θ * r[1]; rtol = 1e-12, atol = 1e-12 * norm(q))
+            @test isapprox(q[floor_load_index(fc, s, 1)], uA - θ * r[2]; rtol = 1e-12, atol = 1e-12 * norm(q))
+            @test isapprox(q[floor_load_index(fc, s, 2)], vA + θ * r[1]; rtol = 1e-12, atol = 1e-12 * norm(q))
         end
         # equilibrium of the whole floor: Tᵀ(K q − f) is zero off the held rows
         nodes, _, conn, coords = Asap._floor_topology(h.shells)
         K = Asap._assemble_floor_membrane(coords .- coords[:, 1], conn,
                 Matrix{Float64}[Asap._floor_AB(s)[1] for s in h.shells], 1.0, fc.e1, fc.e2)
         rz = fc.T' * (K * q .- fq)
-        rz[fc.bdofs[held]] .= 0
+        rz[fc._bdofs[held]] .= 0
         @test norm(rz) < 1e-9 * norm(fc.T' * fq)
     end
 
@@ -198,7 +198,7 @@ relS(a, b) = norm(a .- b) / norm(b)
         h = _fl_floor()
         ret = vcat(h.edge, [h.A])
         fc = condense_floor(h.m, ret)
-        @test scaled_floor_stiffness(h.m, ret, 0.35).S ≈ 0.35 .* fc.S rtol = 1e-14
+        @test scaled_floor_stiffness(fc, 0.35) ≈ 0.35 .* fc.S rtol = 1e-14
         @test condense_floor(h.m, ret; factor = 0.35).S ≈ 0.35 .* fc.S rtol = 1e-12
         cache = FloorCondensationCache()
         f1 = condense_floor(h.m, ret; cache)

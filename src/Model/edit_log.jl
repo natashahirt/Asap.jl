@@ -230,7 +230,7 @@ can make stale: the updates themselves, counts and labels, index lookups, and th
 `RigidLinkCondensation` field constructor (`build_condensation` is its reader)."""
 const _NON_READERS = (:process!, :update!, :add_springs!, :all_elements, :has_frame_elements,
                       :has_shell_elements, :is_mixed, :n_elements, :floor_dof_index,
-                      :floor_node_dof, :RigidLinkCondensation)
+                      :floor_load_index, :RigidLinkCondensation)
 
 # =============================================================================
 # _Frozen: a read-only vector for variable-length input fields (0060 §2.3)

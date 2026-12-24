@@ -9,9 +9,9 @@ using Random
 
     @testset "Geometry & LCS" begin
         # Simple triangle in XY plane
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n2 = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n3 = Asap.Node([0.0u"m", 1.0u"m", 0.0u"m"], :free)
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n2 = Asap.Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n3 = Asap.Node(ustrip.(u"m", [0.0u"m", 1.0u"m", 0.0u"m"]), :free)
         
         elem = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = 0.1, E = 200e9, ν = 0.3, ρ = 0.0))
         Asap.lcs!(elem)
@@ -27,9 +27,9 @@ using Random
     end
     
     @testset "Stiffness Matrix Symmetry & Positive Semi-Definiteness" begin
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n2 = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n3 = Asap.Node([0.5u"m", 0.866u"m", 0.0u"m"], :free)  # equilateral
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n2 = Asap.Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n3 = Asap.Node(ustrip.(u"m", [0.5u"m", 0.866u"m", 0.0u"m"]), :free)  # equilateral
         
         elem = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = 0.1, E = 200e9, ν = 0.3, ρ = 0.0))
         Asap.process!(elem)
@@ -67,10 +67,10 @@ using Random
         #     │  1  \ │
         #   1 ●───────● 2
         
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n2 = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n3 = Asap.Node([1.0u"m", 1.0u"m", 0.0u"m"], :free)
-        n4 = Asap.Node([0.0u"m", 1.0u"m", 0.0u"m"], :free)
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n2 = Asap.Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n3 = Asap.Node(ustrip.(u"m", [1.0u"m", 1.0u"m", 0.0u"m"]), :free)
+        n4 = Asap.Node(ustrip.(u"m", [0.0u"m", 1.0u"m", 0.0u"m"]), :free)
         
         nodes = [n1, n2, n3, n4]
         
@@ -137,9 +137,9 @@ using Random
         #   0 ●───────● 1 ───────● 2
         
         # Simplified: just check that bending stiffness terms are present and reasonable
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n2 = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n3 = Asap.Node([0.5u"m", 0.866u"m", 0.0u"m"], :free)
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n2 = Asap.Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n3 = Asap.Node(ustrip.(u"m", [0.5u"m", 0.866u"m", 0.0u"m"]), :free)
         
         E = 200e9   # Pa (steel)
         ν = 0.3
@@ -170,9 +170,9 @@ using Random
     end
     
     @testset "Bending Moments Recovery" begin
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n2 = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n3 = Asap.Node([0.5u"m", 0.866u"m", 0.0u"m"], :free)
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n2 = Asap.Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n3 = Asap.Node(ustrip.(u"m", [0.5u"m", 0.866u"m", 0.0u"m"]), :free)
         
         for (i, node) in enumerate([n1, n2, n3])
             node.nodeID = i
@@ -210,9 +210,9 @@ using Random
     end
     
     @testset "AreaLoad Application" begin
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n2 = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n3 = Asap.Node([0.5u"m", 0.866u"m", 0.0u"m"], :free)
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n2 = Asap.Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n3 = Asap.Node(ustrip.(u"m", [0.5u"m", 0.866u"m", 0.0u"m"]), :free)
         
         for (i, node) in enumerate([n1, n2, n3])
             node.nodeID = i
@@ -224,7 +224,7 @@ using Random
         
         # Apply 1000 Pa pressure
         pressure = 1000.0u"Pa"
-        load = Asap.AreaLoad(elem, pressure; direction=(0.0, 0.0, -1.0))
+        load = Asap.AreaLoad(elem, ustrip(u"Pa", pressure); direction=(0.0, 0.0, -1.0))
         
         # Compute nodal forces
         nf = Asap.nodal_forces(load)
@@ -247,9 +247,9 @@ using Random
     @testset "Drilling penalty is self-equilibrated" begin
         # A triangle that is not in a coordinate plane, so the local frame is
         # not the global one. Equilibrium is checked in that local frame.
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n2 = Asap.Node([2.0u"m", 0.1u"m", 0.0u"m"], :free)
-        n3 = Asap.Node([0.3u"m", 1.4u"m", 0.2u"m"], :free)
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n2 = Asap.Node(ustrip.(u"m", [2.0u"m", 0.1u"m", 0.0u"m"]), :free)
+        n3 = Asap.Node(ustrip.(u"m", [0.3u"m", 1.4u"m", 0.2u"m"]), :free)
         elem = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = 0.3, E = 30e9, ν = 0.2, ρ = 0.0))
         Asap.process!(elem)
         K = Asap.local_K(elem)
@@ -260,8 +260,8 @@ using Random
             Fx = Fy = Fz = Mx = My = Mz = 0.0
             for i in 1:3
                 base = (i - 1) * 6
-                x = elem.ecoords_e[i, 1]
-                y = elem.ecoords_e[i, 2]
+                x = elem._ecoords_e[i, 1]
+                y = elem._ecoords_e[i, 2]
                 fx, fy, fz = f[base + 1], f[base + 2], f[base + 3]
                 Fx += fx
                 Fy += fy
@@ -278,8 +278,8 @@ using Random
         θ = 1.0e-3
         d = zeros(18)
         for i in 1:3
-            x = elem.ecoords_e[i, 1]
-            y = elem.ecoords_e[i, 2]
+            x = elem._ecoords_e[i, 1]
+            y = elem._ecoords_e[i, 2]
             base = (i - 1) * 6
             d[base + 1] = -θ * y
             d[base + 2] = θ * x
@@ -295,9 +295,9 @@ using Random
     end
 
     @testset "Membrane-only element keeps exactly the in-plane stiffness" begin
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n2 = Asap.Node([1.3u"m", 0.2u"m", 0.0u"m"], :free)
-        n3 = Asap.Node([0.4u"m", 0.9u"m", 0.0u"m"], :free)
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n2 = Asap.Node(ustrip.(u"m", [1.3u"m", 0.2u"m", 0.0u"m"]), :free)
+        n3 = Asap.Node(ustrip.(u"m", [0.4u"m", 0.9u"m", 0.0u"m"]), :free)
         full = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0))
         mem = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0); membrane_only = true)
         @test !full.membrane_only && mem.membrane_only
@@ -336,7 +336,7 @@ using Random
             for i in 1:(nx + 1), j in 1:(ny + 1)
                 dof = i == 1 ? [false, false, false, false, false, false] :
                                [true, true, false, false, false, false]
-                grid[i, j] = Asap.Node([xs[i] * u"m", ys[j] * u"m", 0.0u"m"], dof)
+                grid[i, j] = Asap.Node(ustrip.(u"m", [xs[i] * u"m", ys[j] * u"m", 0.0u"m"]), dof)
             end
             shells = Asap.ShellTri3[]
             for i in 1:nx, j in 1:ny
@@ -349,7 +349,7 @@ using Random
             # shares on a fine edge are enough for the end-load resultant.
             for j in 1:(ny + 1)
                 w = (j == 1 || j == ny + 1) ? 0.5 / ny : 1.0 / ny
-                push!(loads, Asap.NodeForce(grid[end, j], [0.0u"N", -P * w * u"N", 0.0u"N"]))
+                push!(loads, Asap.NodeForce(grid[end, j], ustrip.(u"N", [0.0u"N", -P * w * u"N", 0.0u"N"])))
             end
             model = Model(vec(grid), shells, loads)
             Asap.solve!(model)

@@ -71,7 +71,7 @@ function _rg_hanger(release)
     return m, mid, (; Lb, Lr, Iweak, H)
 end
 
-include("cubic_kg_oracle.jl")   # the cubic K_G of A-95 (0062 §7: an oracle in test/)
+@isdefined(cubic_local_Kg) || include(joinpath(@__DIR__, "cubic_kg_oracle.jl"))   # the cubic K_G of A-95 (0062 §7: an oracle in test/)
 
 @testset "Geometric stiffness of members released at both ends" begin
     @testset "local form: chord terms only" begin

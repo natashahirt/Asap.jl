@@ -140,9 +140,9 @@ _fp_slab(m, X) = Dict((round(n.position[1]; digits = 9), round(n.position[2]; di
         # The spring edited, the stiffness updated in place, refactored.
         sp.stiffness = _with(sp.stiffness, 4:5, k2)
         update!(mm; values_only = true)
-        obj = f1.factor
+        obj = f1._F
         refactor!(f1, mm)
-        @test f1.factor === obj                                         # numeric refactor only
+        @test f1._F === obj                                         # numeric refactor only
         U2 = solve(f1, load_matrix(mm, f1, [ldm]))
         check_equilibrium(mm, f1, U2, [ldm])
         X2 = vec(full_displacements(f1, U2))

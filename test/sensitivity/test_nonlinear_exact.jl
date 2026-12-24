@@ -94,11 +94,11 @@ function _nx_column(n, L, bc; plane = :x, sec = _nx_section(), P = 1.0e5, H = 0.
             bc in (:pp, :pinned, :fixed) && (dofs[lat] = false)
             bc == :fixed && (dofs[rot] = false)
         end
-        push!(nodes, Node([0.0u"m", 0.0u"m", i * L / n * u"m"], dofs))
+        push!(nodes, Node(ustrip.(u"m", [0.0u"m", 0.0u"m", i * L / n * u"m"]), dofs))
     end
     els = [Element(nodes[i], nodes[i+1], sec) for i in 1:n]
     f = zeros(3); f[lat] = H; f[3] = -P
-    model = Model(nodes, els, [NodeForce(nodes[end], f .* u"N")])
+    model = Model(nodes, els, [NodeForce(nodes[end], ustrip.(u"N", f .* u"N"))])
     return model, nodes[end]
 end
 
@@ -175,7 +175,7 @@ end
         prob = Asap._BucklingProblem(m)
         for i in 1:4
             Kλ = Asap._buckling_K(prob, λ[i])
-            @test norm(Kλ * Φ[:, i]) <= 1e-10 * norm(prob.S * Φ[:, i])
+            @test norm(Kλ * Φ[:, i]) <= 1e-10 * norm(prob.model.S[prob.free, prob.free] * Φ[:, i])
         end
         @test rank(Φ; rtol = 1e-8) == 4
     end
@@ -278,9 +278,9 @@ end
     end
 
     @testset "amplification is NaN for a model with no free DOFs" begin
-        a = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        b = Node([0.0u"m", 0.0u"m", 3.0u"m"], :fixed)
-        m = Model([a, b], [Element(a, b, _nx_section())], [NodeForce(b, [1.0e3, 0.0, -1.0e5] .* u"N")])
+        a = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        b = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 3.0u"m"]), :fixed)
+        m = Model([a, b], [Element(a, b, _nx_section())], [NodeForce(b, ustrip.(u"N", [1.0e3, 0.0, -1.0e5] .* u"N"))])
         @test isnan(solve_pdelta!(m).amplification)
     end
 
@@ -296,17 +296,17 @@ end
         nodes = Node[]; els = Element[]; loads = NodeForce[]
         top = Dict{NTuple{3, Int}, Node}()
         for i in 0:nb, j in 0:nb
-            n = Node([6.0i * u"m", 6.0j * u"m", 0.0u"m"], :fixed)
+            n = Node(ustrip.(u"m", [6.0i * u"m", 6.0j * u"m", 0.0u"m"]), :fixed)
             push!(nodes, n); top[(i, j, 0)] = n
         end
         for s in 1:ns, i in 0:nb, j in 0:nb
             prev = top[(i, j, s - 1)]
             for k in 1:nsub
-                n = Node([6.0i * u"m", 6.0j * u"m", (3.5(s - 1) + 3.5k / nsub) * u"m"], :free)
+                n = Node(ustrip.(u"m", [6.0i * u"m", 6.0j * u"m", (3.5(s - 1) + 3.5k / nsub) * u"m"]), :free)
                 push!(nodes, n); push!(els, Element(prev, n, col)); prev = n
             end
             top[(i, j, s)] = prev
-            push!(loads, NodeForce(prev, [0.0u"N", 0.0u"N", -P * u"N"]))
+            push!(loads, NodeForce(prev, ustrip.(u"N", [0.0u"N", 0.0u"N", -P * u"N"])))
         end
         for s in 1:ns, i in 0:nb, j in 0:nb
             i < nb && push!(els, Element(top[(i, j, s)], top[(i + 1, j, s)], bm))
@@ -327,9 +327,9 @@ and the beam about Iz (local y = Z)."""
 function _nx_portal(n, loads; W = 6.0, h = 4.0)
     inpl = [true, false, true, false, true, false]
     pt(x, z) = [x * u"m", 0.0u"m", z * u"m"]
-    left = [Node(pt(0.0, i * h / n), i == 0 ? fill(false, 6) : copy(inpl)) for i in 0:n]
-    right = [Node(pt(W, i * h / n), i == 0 ? fill(false, 6) : copy(inpl)) for i in 0:n]
-    beam_int = [Node(pt(i * W / n, h), copy(inpl)) for i in 1:n-1]
+    left = [Node(ustrip.(u"m", pt(0.0, i * h / n)), i == 0 ? fill(false, 6) : copy(inpl)) for i in 0:n]
+    right = [Node(ustrip.(u"m", pt(W, i * h / n)), i == 0 ? fill(false, 6) : copy(inpl)) for i in 0:n]
+    beam_int = [Node(ustrip.(u"m", pt(i * W / n, h)), copy(inpl)) for i in 1:n-1]
     nodes = vcat(left, right, beam_int)
     beam = vcat(left[end], beam_int, right[end])
     sc = _nx_section(); sb = _nx_section(Iz = 2.0e-4, Iy = 5.0e-5)
@@ -357,7 +357,7 @@ end
 
 @testset "Symmetric portal: sway buckling and P-Δ symmetry" begin
     P = 1.0e6
-    gravity(l, r) = [NodeForce(l, [0.0, 0.0, -P] .* u"N"), NodeForce(r, [0.0, 0.0, -P] .* u"N")]
+    gravity(l, r) = [NodeForce(l, ustrip.(u"N", [0.0, 0.0, -P] .* u"N")), NodeForce(r, ustrip.(u"N", [0.0, 0.0, -P] .* u"N"))]
 
     @testset "buckling modes are symmetric or antisymmetric; mode 1 sways" begin
         model, nodes, l, r = _nx_portal(4, gravity)
@@ -377,8 +377,8 @@ end
 
     @testset "P-Δ: H at the left corner mirrors −H at the right corner" begin
         H = 2.0e4
-        la(l, r) = vcat(gravity(l, r), NodeForce(l, [H, 0.0, 0.0] .* u"N"))
-        lb(l, r) = vcat(gravity(l, r), NodeForce(r, [-H, 0.0, 0.0] .* u"N"))
+        la(l, r) = vcat(gravity(l, r), NodeForce(l, ustrip.(u"N", [H, 0.0, 0.0] .* u"N")))
+        lb(l, r) = vcat(gravity(l, r), NodeForce(r, ustrip.(u"N", [-H, 0.0, 0.0] .* u"N")))
         ma, nodes, _, _ = _nx_portal(4, la)
         mb, _, _, _ = _nx_portal(4, lb)
         ra = solve_pdelta!(ma; max_iter = 50, tol = 1e-12)
@@ -387,7 +387,7 @@ end
         @test norm(mb.u - S * ma.u) / norm(ma.u) < _NX_RTOL
         # Linearity in H is NOT exact for the portal: the overturning moment
         # changes the column axial forces (±) and so Kg. Report its size only.
-        m2, _, _, _ = _nx_portal(4, (l, r) -> vcat(gravity(l, r), NodeForce(l, [2H, 0.0, 0.0] .* u"N")))
+        m2, _, _, _ = _nx_portal(4, (l, r) -> vcat(gravity(l, r), NodeForce(l, ustrip.(u"N", [2H, 0.0, 0.0] .* u"N"))))
         m0, _, _, _ = _nx_portal(4, gravity)
         solve_pdelta!(m2; max_iter = 50, tol = 1e-12)
         solve_pdelta!(m0; max_iter = 50, tol = 1e-12)

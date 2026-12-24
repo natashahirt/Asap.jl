@@ -1,6 +1,6 @@
 name = "Asap"
 uuid = "763a8c06-ba23-41fc-b385-b3b57b52403a"
-version = "0.13.0"
+version = "0.14.0"
 authors = ["Keith JL"]
 
 [deps]
@@ -12,11 +12,9 @@ StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
 
 [weakdeps]
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
-Unitful = "1986cc42-f94f-5a68-af5c-568840ba703d"
 
 [extensions]
 AsapForwardDiffExt = "ForwardDiff"
-AsapUnitfulExt = "Unitful"
 
 [compat]
 DelaunayTriangulation = "1"

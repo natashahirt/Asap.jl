@@ -2,8 +2,9 @@
     Node(position::AbstractVector{<:Real}, dofs; id::Symbol = :node)
     Node(position::AbstractVector{<:Real}, fixity::Symbol; id::Symbol = :node)
 
-Instantiate a 6 DOF node with given position (m) and fixities. `Unitful` length
-quantities are accepted through `AsapUnitfulExt`, which converts them to m once.
+Instantiate a 6 DOF node with given position (m, plain SI numbers) and fixities. A
+caller holding `Unitful` lengths converts them at the call site:
+`Node(ustrip.(u"m", xs), :free)`.
 
 # Arguments
 - `position`: Vector of 3 coordinates [x, y, z] in m

@@ -38,14 +38,14 @@ using LinearAlgebra: norm
         # Nodes: 2 stories, single bay
         nodes = [
             # Ground level (fixed)
-            Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed),
-            Node([L_bay, 0.0u"m", 0.0u"m"], :fixed),
+            Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed),
+            Node(ustrip.(u"m", [L_bay, 0.0u"m", 0.0u"m"]), :fixed),
             # Level 1
-            Node([0.0u"m", 0.0u"m", H_story], :free),
-            Node([L_bay, 0.0u"m", H_story], :free),
+            Node(ustrip.(u"m", [0.0u"m", 0.0u"m", H_story]), :free),
+            Node(ustrip.(u"m", [L_bay, 0.0u"m", H_story]), :free),
             # Level 2 (roof)
-            Node([0.0u"m", 0.0u"m", 2*H_story], :free),
-            Node([L_bay, 0.0u"m", 2*H_story], :free),
+            Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 2*H_story]), :free),
+            Node(ustrip.(u"m", [L_bay, 0.0u"m", 2*H_story]), :free),
         ]
         
         elements = [
@@ -65,15 +65,15 @@ using LinearAlgebra: norm
         
         loads = [
             # Gravity at column tops
-            NodeForce(nodes[3], [0.0u"N", 0.0u"N", -P_gravity]),
-            NodeForce(nodes[4], [0.0u"N", 0.0u"N", -P_gravity]),
-            NodeForce(nodes[5], [0.0u"N", 0.0u"N", -P_gravity]),
-            NodeForce(nodes[6], [0.0u"N", 0.0u"N", -P_gravity]),
+            NodeForce(nodes[3], ustrip.(u"N", [0.0u"N", 0.0u"N", -P_gravity])),
+            NodeForce(nodes[4], ustrip.(u"N", [0.0u"N", 0.0u"N", -P_gravity])),
+            NodeForce(nodes[5], ustrip.(u"N", [0.0u"N", 0.0u"N", -P_gravity])),
+            NodeForce(nodes[6], ustrip.(u"N", [0.0u"N", 0.0u"N", -P_gravity])),
             # Lateral at floors
-            NodeForce(nodes[3], [V_lateral, 0.0u"N", 0.0u"N"]),
-            NodeForce(nodes[4], [V_lateral, 0.0u"N", 0.0u"N"]),
-            NodeForce(nodes[5], [V_lateral, 0.0u"N", 0.0u"N"]),
-            NodeForce(nodes[6], [V_lateral, 0.0u"N", 0.0u"N"]),
+            NodeForce(nodes[3], ustrip.(u"N", [V_lateral, 0.0u"N", 0.0u"N"])),
+            NodeForce(nodes[4], ustrip.(u"N", [V_lateral, 0.0u"N", 0.0u"N"])),
+            NodeForce(nodes[5], ustrip.(u"N", [V_lateral, 0.0u"N", 0.0u"N"])),
+            NodeForce(nodes[6], ustrip.(u"N", [V_lateral, 0.0u"N", 0.0u"N"])),
         ]
         
         model = Model(nodes, elements, loads)
@@ -116,9 +116,9 @@ using LinearAlgebra: norm
         )
         
         nodes = [
-            Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed),
-            Node([0.0u"m", 0.0u"m", L/2], :free),
-            Node([0.0u"m", 0.0u"m", L], :free)
+            Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed),
+            Node(ustrip.(u"m", [0.0u"m", 0.0u"m", L/2]), :free),
+            Node(ustrip.(u"m", [0.0u"m", 0.0u"m", L]), :free)
         ]
         
         elements = [
@@ -131,7 +131,7 @@ using LinearAlgebra: norm
         V = 5e3u"N"    # Lateral
         
         loads = [
-            NodeForce(nodes[3], [V, 0.0u"N", -P]),
+            NodeForce(nodes[3], ustrip.(u"N", [V, 0.0u"N", -P])),
         ]
         
         model = Model(nodes, elements, loads)
@@ -150,13 +150,13 @@ using LinearAlgebra: norm
                          Iz = 1e-4, Iy = 1e-4, J = 1e-4, ρ = 7850.0)
         
         nodes = [
-            Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed),
-            Node([0.0u"m", 0.0u"m", L], :free)
+            Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed),
+            Node(ustrip.(u"m", [0.0u"m", 0.0u"m", L]), :free)
         ]
         elements = [Element(nodes[1], nodes[2], section)]
         
         loads = [
-            NodeForce(nodes[2], [1e3u"N", 0.0u"N", -100e3u"N"])  # Lateral + gravity
+            NodeForce(nodes[2], ustrip.(u"N", [1e3u"N", 0.0u"N", -100e3u"N"]))  # Lateral + gravity
         ]
         
         model = Model(nodes, elements, loads)
@@ -220,13 +220,13 @@ using LinearAlgebra: norm
         # (a) horizontal force balance, X and Y
         for c in (1, 2)
             Rsum = sum(m.reactions[d] for d in fixed if mod1(d, 6) == c)
-            Fsum = sum(m.P[d] for d in 1:m.nDOFs if mod1(d, 6) == c)
+            Fsum = sum(m._P[d] for d in 1:m.nDOFs if mod1(d, 6) == c)
             @test abs(Rsum + Fsum) <= 1e-12 * 20e3
         end
         # (c) equilibrium of S + K_G(u) on the free DOFs, the load P − Pf(N) (member
         # loads' fixed-end forces at the state's axial forces, 0062 §3)
         Kg = assemble_geometric_stiffness(m)
-        F = m.P[free] - m.Pf[free] - Asap._pdelta_load_shift!(m, false)[free]
+        F = m._P[free] - m._Pf[free] - Asap._pdelta_load_shift!(m, false)[free]
         @test norm(((m.S + Kg) * m.u)[free] - F) <= 1e-12 * norm(F)
         # (b) base moment of a four-element cantilever
         H = 5e3; P = 200e3; L = 4.0                       # N, N, m

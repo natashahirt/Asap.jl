@@ -107,21 +107,16 @@ function solve_pdelta!(model::Model;
     # Initial linear solve (pure path; processes the model if needed)
     _first_order_state!(model)
     
-    idx = model.freeDOFs
-    n_free = length(idx)
-    
-    if n_free == 0
-        return PDeltaResult(0, NaN)   # no free DOFs: no sway, ratio undefined
-    end
+    isempty(model.freeDOFs) && return PDeltaResult(0, NaN)   # no free DOFs: no sway, ratio undefined
     
     # Store first-order displacement for amplification calculation
     u_first = copy(model.u)
     u_prev = copy(model.u)
     
-    # First-order load P − Pf; each iterate subtracts dPf, the change of Pf to Pf(N)
-    F = _free_load(model, idx)
+    # First-order load P − Pf (synced: `_first_order_state!`); each iterate subtracts dPf,
+    # the change of Pf to Pf(N)
+    F = model._P .- model._Pf
     
-    converged = false
     iter = 0
     rel_change = NaN
 
@@ -134,8 +129,7 @@ function solve_pdelta!(model::Model;
     dPf = _pdelta_load_shift!(model, false)
     Kg = _with_link_kg(model, Kg, dPf)        # the links' own term at this state's link forces
     f = factor_stiffness(model; geometric_stiffness = Kg)
-    G = f.G                                   # the links' map (0061 §3.1), nothing without
-    Ffull = G === nothing ? nothing : model.P .- model.Pf
+    red = _reduction(f)                        # through the links' map (0061 §3.1), if any
     
     for i in 1:max_iter
         iter = i
@@ -144,13 +138,8 @@ function solve_pdelta!(model::Model;
         i > 1 && refactor!(f, model; geometric_stiffness = Kg)
         
         # Solve (S + K_G) u = F − dPf on the factor (through T with links: u = T u_r)
-        if G === nothing
-            U = solve(f, F .- dPf[idx])
-            model.u = zeros(model.nDOFs)
-            model.u[idx] = U
-        else
-            model.u = vec(_expand(f, reshape(solve(f, (transpose(G) * (Ffull .- dPf))[f.dofs]), :, 1), model.nDOFs))
-        end
+        U = solve(f, vec(_reduce(red, reshape(F .- dPf, :, 1))))
+        model.u = vec(_expand(red, reshape(U, :, 1), model.nDOFs))
         # u is now the second-order solution: the linear sensitivities (displacement_tangent
         # and those built on it) must refuse it (register A-14).
         _mark_u_unsolved!(model)
@@ -168,8 +157,12 @@ function solve_pdelta!(model::Model;
         end
         
         if rel_change < tol
-            converged = true
-            break
+            amplification = _lateral_amplification(u_first, model.u, model.nNodes)
+            if verbose
+                println("Converged in $iter iterations")
+                println("Amplification factor: $(round(amplification, digits=4))")
+            end
+            return PDeltaResult(iter, amplification)
         end
         
         # Check for divergence
@@ -179,19 +172,11 @@ function solve_pdelta!(model::Model;
         u_prev = copy(model.u)
     end
     
-    converged || _throw_pdelta_nonconvergence(:max_iter, iter, rel_change, max_iter, tol)
+    _throw_pdelta_nonconvergence(:max_iter, iter, rel_change, max_iter, tol)
     catch err
         err isa InterruptException || _first_order_state!(model)
         rethrow()
     end
-    amplification = _lateral_amplification(u_first, model.u, model.nNodes)
-    
-    if verbose
-        println("Converged in $iter iterations")
-        println("Amplification factor: $(round(amplification, digits=4))")
-    end
-    
-    return PDeltaResult(iter, amplification)
 end
 
 """Throw `AsapAnalysisError(:nonconvergence)` for `solve_pdelta!` (whose `catch` first puts the
@@ -216,7 +201,7 @@ register A-765) at the link forces of the state: the residual `(S + Kg)u − (P 
 at the tied slave rows, with the state's own `Kg` and `dPf` (A-469). `Kg` without links."""
 function _with_link_kg(model::Model, Kg::SparseMatrixCSC{Float64, Int}, dPf::Vector{Float64})
     model._T === nothing && return Kg
-    return Kg + _link_kg(model, (model.S + Kg) * model.u .- (model.P .- model.Pf .- dPf))::SparseMatrixCSC{Float64, Int}
+    return Kg + _link_kg(model, (model.S + Kg) * model.u .- (model._P .- model._Pf .- dPf))::SparseMatrixCSC{Float64, Int}
 end
 
 """

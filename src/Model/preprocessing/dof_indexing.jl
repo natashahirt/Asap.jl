@@ -28,8 +28,8 @@ function _populate_DOFs_flat!(model::Model)
 
     # `process!` is also the topology-change boundary. Keep all nodal state
     # vectors synchronized when normalization adds or removes nodes.
-    length(model.P) == total || (model.P = zeros(total))
-    length(model.Pf) == total || (model.Pf = zeros(total))
+    length(model._P) == total || (model._P = zeros(total))
+    length(model._Pf) == total || (model._Pf = zeros(total))
     length(model.u) == total || (model.u = zeros(total))
     length(model.reactions) == total || (model.reactions = zeros(total))
 end

@@ -24,10 +24,6 @@ References:
 
 using LinearAlgebra: mul!, Symmetric
 
-export MassMatrixType
-export MASS_CONSISTENT, MASS_CONSISTENT_NO_ROTATION, MASS_LUMPED
-export local_mass, global_mass, global_mass!
-
 # =============================================================================
 # Mass Matrix Type Enumeration
 # =============================================================================
@@ -74,37 +70,8 @@ Formulation from Dykstra's thesis, Eq. (3.38), (3.39).
 - `L`: Element length [m]
 """
 function local_mass_consistent!(M::AbstractMatrix, A, I1, I2, I3, ρ, L)
-    fill!(M, 0.0)
-    
-    # Translational and coupled terms
-    c1 = ρ * A * L
-    M[1, 1] = c1 * (1/3)
-    M[1, 7] = c1 * (1/6)
-    M[2, 2] = c1 * (13/35)
-    M[2, 6] = c1 * (11*L/210)
-    M[2, 8] = c1 * (9/70)
-    M[2, 12] = c1 * (-13*L/420)
-    M[3, 3] = c1 * (13/35)
-    M[3, 5] = c1 * (-11*L/210)
-    M[3, 9] = c1 * (9/70)
-    M[3, 11] = c1 * (13*L/420)
-    M[4, 4] = ρ * L * I1 / 3
-    M[4, 10] = ρ * L * I1 / 6
-    M[5, 5] = c1 * (L^2/105)
-    M[5, 9] = c1 * (-13*L/420)
-    M[5, 11] = c1 * (-L^2/140)
-    M[6, 6] = c1 * (L^2/105)
-    M[6, 8] = c1 * (13*L/420)
-    M[6, 12] = c1 * (-L^2/140)
-    M[7, 7] = c1 * (1/3)
-    M[8, 8] = c1 * (13/35)
-    M[8, 12] = c1 * (-11*L/210)
-    M[9, 9] = c1 * (13/35)
-    M[9, 11] = c1 * (11*L/210)
-    M[10, 10] = ρ * L * I1 / 3
-    M[11, 11] = c1 * (L^2/105)
-    M[12, 12] = c1 * (L^2/105)
-    
+    local_mass_consistent_no_rotation!(M, A, I1, I2, I3, ρ, L)   # translational and coupled terms
+
     # Rotary inertia: ρ·I·∫N'ᵢN'ⱼ dx over the cubic-Hermite slopes, with I the bending
     # inertia of the same plane as the stiffness block (K.jl: I3 = Iz with v/θz,
     # I2 = Iy with w/θy). Derived from the shape functions; plane consistency with K.jl.
@@ -131,7 +98,7 @@ function local_mass_consistent!(M::AbstractMatrix, A, I1, I2, I3, ρ, L)
     M[12, 12] += c2 * (2*L^2/15 * I3)
     
     # Complete lower triangle (symmetric matrix)
-    _complete_symmetric!(M)
+    _complete_lt!(M)
     
     return M
 end
@@ -173,7 +140,7 @@ function local_mass_consistent_no_rotation!(M::AbstractMatrix, A, I1, I2, I3, ρ
     M[11, 11] = c1 * (L^2/105)
     M[12, 12] = c1 * (L^2/105)
     
-    _complete_symmetric!(M)
+    _complete_lt!(M)
     
     return M
 end
@@ -207,19 +174,6 @@ function local_mass_lumped!(M::AbstractMatrix, A, I1, I2, I3, ρ, L)
     M[11, 11] = HLI2
     M[12, 12] = HLI3
     
-    return M
-end
-
-"""
-Complete lower triangle of symmetric matrix (in-place).
-"""
-function _complete_symmetric!(M::AbstractMatrix)
-    n = size(M, 1)
-    for i in 2:n
-        for j in 1:i-1
-            M[i, j] = M[j, i]
-        end
-    end
     return M
 end
 

@@ -10,9 +10,6 @@ retained. Checked against:
   dS/dt = S/t and dS/dα = S(α)/α = S(1) (S(1) from a separate condensation at α = 1);
 - central finite differences (FD) of `condense_floor(...).S` for t, α, the span Lx (all
   node x-coordinates) and an interior node's y;
-- a condensation from `scaled_floor_stiffness` (held at factor 1, scaled to α = 0.35):
-  the same closed forms and FD checks, and equality with the derivative of
-  `condense_floor(...; factor = 0.35)` (rtol 1e-10, both exact);
 - the error paths.
 
 Tolerances (ENGINEERING JUDGMENT, not from a code):
@@ -33,10 +30,10 @@ const _FT_FD_RTOL = 1e-6
 const _FT_FD_STEP = 1e-6
 const _FT_CF_RTOL = 1e-10
 
-function _ft_floor(; Lx = 3.0, t = 0.2, α = 1.0, y22 = 1.0, z = 0.0, scaled = false)
+function _ft_floor(; Lx = 3.0, t = 0.2, α = 1.0, y22 = 1.0, z = 0.0)
     nx, ny = 3, 2
-    grid = [Node([(i - 1) * Lx / nx * u"m", ((i, j) == (2, 2) ? y22 : (j - 1) * 2.0 / ny) * u"m",
-                  (z * (i - 1) / nx) * u"m"], :free)
+    grid = [Node(ustrip.(u"m", [(i - 1) * Lx / nx * u"m", ((i, j) == (2, 2) ? y22 : (j - 1) * 2.0 / ny) * u"m",
+                  (z * (i - 1) / nx) * u"m"]), :free)
             for i in 1:(nx + 1), j in 1:(ny + 1)]
     shells = ShellTri3[]
     for i in 1:nx, j in 1:ny
@@ -45,7 +42,7 @@ function _ft_floor(; Lx = 3.0, t = 0.2, α = 1.0, y22 = 1.0, z = 0.0, scaled = f
         push!(shells, ShellTri3((a, c, d), ShellSection(; t = t, E = 30e9, ν = 0.2, ρ = 0.0); membrane_only = true))
     end
     retained = [grid[1, 1], grid[nx + 1, 1], grid[nx + 1, ny + 1], grid[1, ny + 1]]
-    fc = scaled ? scaled_floor_stiffness(floor_model(shells), retained, α) : condense_floor(floor_model(shells), retained; factor = α)
+    fc = condense_floor(floor_model(shells), retained; factor = α)
     return fc, shells, grid
 end
 
@@ -80,35 +77,6 @@ _ft_fd(f, p; rel = _FT_FD_STEP) = (h = rel * abs(p); (f(p + h) .- f(p - h)) ./ (
         end
     end
 
-    @testset "scaled_floor_stiffness" begin
-        αs = 0.35
-        fcs, shs, gs = _ft_floor(α = αs, scaled = true)
-        @test fcs.factor == αs && fcs.F_factor == 1.0                                  # really a scaled fc
-        sds = [ParameterSeed(shells = [s => iso_seed(s.section; dt = 1.0) for s in shs]),
-               ParameterSeed(factor = 1.0),
-               ParameterSeed(nodes = [gs[i, j] => ((i - 1) / 3, 0.0, 0.0) for i in 1:4, j in 1:3]),
-               ParameterSeed(nodes = [gs[2, 2] => (0.0, 1.0, 0.0)])]
-        dSs = condense_floor_tangent(fcs, shs, sds)
-        @test isapprox(dSs[1], fcs.S ./ t0; rtol = _FT_CF_RTOL)
-        @test isapprox(dSs[2], _ft_floor(α = 1.0)[1].S; rtol = _FT_CF_RTOL)
-        fcd, shd, gd = _ft_floor(α = αs)                                               # direct condensation at α
-        sdd = [ParameterSeed(shells = [s => iso_seed(s.section; dt = 1.0) for s in shd]),
-               ParameterSeed(factor = 1.0),
-               ParameterSeed(nodes = [gd[i, j] => ((i - 1) / 3, 0.0, 0.0) for i in 1:4, j in 1:3]),
-               ParameterSeed(nodes = [gd[2, 2] => (0.0, 1.0, 0.0)])]
-        dSd = condense_floor_tangent(fcd, shd, sdd)
-        for j in 1:4
-            @test isapprox(dSs[j], dSd[j]; rtol = _FT_CF_RTOL)
-        end
-        for (j, (f, p0)) in ((2, (p -> _ft_floor(α = p, scaled = true)[1].S, αs)),
-                             (3, (p -> _ft_floor(α = αs, Lx = p, scaled = true)[1].S, 3.0)),
-                             (4, (p -> _ft_floor(α = αs, y22 = p, scaled = true)[1].S, 1.0)))
-            fd = _ft_fd(f, p0)
-            @test isapprox(fd, _ft_fd(f, p0; rel = _FT_FD_STEP / 2); rtol = _FT_FD_RTOL)
-            @test isapprox(dSs[j], fd; rtol = _FT_FD_RTOL)
-        end
-    end
-
     @testset "errors" begin
         # Out-of-plane move of a horizontal floor.
         @test_throws ArgumentError condense_floor_tangent(fc, shells, [ParameterSeed(nodes = [grid[2, 2] => (0.0, 0.0, 1.0)])])
@@ -119,7 +87,7 @@ _ft_fd(f, p; rel = _FT_FD_STEP) = (h = rel * abs(p); (f(p + h) .- f(p - h)) ./ (
         # A seed on an element outside the floor; a frame seed.
         other = _ft_floor()[2]
         @test_throws ArgumentError condense_floor_tangent(fc, shells, [ParameterSeed(shells = [other[1] => iso_seed(other[1].section; dE = 1.0, E = 30e9)])])
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :free); n2 = Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free); n2 = Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :free)
         el = Element(n1, n2, Section(; A = 0.01, E = 2e11, G = 8e10, Iz = 1e-5, Iy = 1e-5, J = 1e-5, ρ = 7850.0))
         @test_throws ArgumentError condense_floor_tangent(fc, shells, [ParameterSeed(frames = [el => (; E = 1.0)])])
         # `fc` no longer matches the elements (geometry changed after condensing).
@@ -133,10 +101,10 @@ end
 
 # condense_floor_adjoint (area F, derivatives_plan §4.3 item 7): ⟨W, dS/dp⟩ for every seed.
 # Oracles: the FD-checked tangent contracted with a non-symmetric W (1e-12 relative), on
-# the direct and the scaled condensation, and central differences of ⟨W, S⟩ for the Lx seed.
+# a condensation at α = 0.35, and central differences of ⟨W, S⟩ for the Lx seed.
 @testset "condense_floor_adjoint" begin
-    for scaled in (false, true)
-        fc, shells, grid = _ft_floor(α = 0.35, scaled = scaled)
+    let
+        fc, shells, grid = _ft_floor(α = 0.35)
         seeds = [ParameterSeed(shells = [s => iso_seed(s.section; dt = 1.0, dE = 1e9, E = 30e9) for s in shells[1:5]]),
                  ParameterSeed(factor = 1.0),
                  ParameterSeed(nodes = [grid[i, j] => ((i - 1) / 3, 0.0, 0.0) for i in 1:4, j in 1:3]),

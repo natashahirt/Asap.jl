@@ -52,7 +52,7 @@ function create_plate_mesh(a::Float64, b::Float64, nx::Int, ny::Int,
         for i in 0:nx
             x = i * a / nx
             y = j * b / ny
-            push!(nodes, Asap.Node([x*u"m", y*u"m", 0.0u"m"], :free))
+            push!(nodes, Asap.Node(ustrip.(u"m", [x*u"m", y*u"m", 0.0u"m"]), :free))
         end
     end
     
@@ -178,9 +178,9 @@ Test Suites
         ν = 0.3
         t = 0.01
         
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n2 = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n3 = Asap.Node([0.5u"m", 0.866u"m", 0.0u"m"], :free)
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n2 = Asap.Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n3 = Asap.Node(ustrip.(u"m", [0.5u"m", 0.866u"m", 0.0u"m"]), :free)
         
         for (idx, node) in enumerate([n1, n2, n3])
             node.nodeID = idx
@@ -229,9 +229,9 @@ Test Suites
         ν = 0.3
         t = 0.01
         
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n2 = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n3 = Asap.Node([0.5u"m", 0.866u"m", 0.0u"m"], :free)
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n2 = Asap.Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n3 = Asap.Node(ustrip.(u"m", [0.5u"m", 0.866u"m", 0.0u"m"]), :free)
         
         for (idx, node) in enumerate([n1, n2, n3])
             node.nodeID = idx
@@ -255,9 +255,9 @@ Test Suites
         ν = 0.3
         t = 0.01
         
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n2 = Asap.Node([1.0u"m", 0.0u"m", 0.0u"m"], :free)
-        n3 = Asap.Node([0.5u"m", 0.866u"m", 0.0u"m"], :free)
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n2 = Asap.Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :free)
+        n3 = Asap.Node(ustrip.(u"m", [0.5u"m", 0.866u"m", 0.0u"m"]), :free)
         
         for (idx, node) in enumerate([n1, n2, n3])
             node.nodeID = idx
@@ -318,7 +318,7 @@ end
     s = ShellInternalForces(eA, u)
     @test norm(Asap.geometric_stiffness(eA, [s.Nxx, s.Nyy, s.Nxy]) - Ks) <= 1e-12 * norm(Ks)
     # (c) element-axis numbers taken as material-frame input give a different Kg
-    r = eA.Br * u[vcat((nd.globalID for nd in eA.nodes)...)]
+    r = eA._Br * u[vcat((nd.globalID for nd in eA.nodes)...)]
     @test norm(Asap.geometric_stiffness(eA, r[1:3]) - Ks) > 1e-2 * norm(Ks)
 end
 

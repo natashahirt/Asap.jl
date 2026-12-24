@@ -231,7 +231,7 @@ _rel(a, b) = norm(a - b) / norm(b)
         # same numbers row for row, with no rotation by the reader
         @test _rel(DB, DA) < 1e-10
         # and they are the element-axis kernel rotated by the test's own formula
-        @test _rel(reduce(vcat, (to_material_frame(el, el.Br * mB.u[el.globalID]) for el in shB)), DB) < 1e-12
+        @test _rel(reduce(vcat, (to_material_frame(el, el._Br * mB.u[el.globalID]) for el in shB)), DB) < 1e-12
         @test _rel(dUB[:, 1, 1], dUA[:, 1, 1]) < 1e-10                 # section seed
         @test _rel(dDB[:, 1, 1], dDA[:, 1, 1]) < 1e-10
         @test _rel(dUB[:, 1, 2], dUA[:, 1, 2]) < 1e-10                 # node seed (frames move)

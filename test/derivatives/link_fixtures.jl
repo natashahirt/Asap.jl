@@ -9,16 +9,16 @@ using Asap, Test, LinearAlgebra, ForwardDiff
 
 const _LS_G = 9.80665
 const _LS_RHO = 2400.0
-const _LS_E = 30e9
+const _LF_E = 30e9
 const _LS_STEPS = (1e-3, 1e-4, 1e-5, 1e-6)   # 1e-3 beyond §4.4: the row round-off floor (test_link_sensitivities.jl header)
-const _LS_FD_RTOL = 1e-6
+const _LF_FD_RTOL = 1e-6
 const _LS_ADJ_RTOL = 1e-10
 const _LS_C = (3.0, 3.0)                     # the column
 const _LS_H = 0.3                            # grid spacing; footprint half-width 0.3
 
 _ls_sq(b) = (A = b^2, Iz = b^4 / 12, Iy = b^4 / 12, J = 0.1406 * b^4)
 _ls_dsq(b) = (A = 2b, Iz = b^3 / 3, Iy = b^3 / 3, J = 4 * 0.1406 * b^3)
-_ls_section(b) = (s = _ls_sq(b); Section(; A = s.A, E = _LS_E, G = 12.5e9, Iz = s.Iz, Iy = s.Iy, J = s.J, ρ = 0.0))
+_ls_section(b) = (s = _ls_sq(b); Section(; A = s.A, E = _LF_E, G = 12.5e9, Iz = s.Iz, Iy = s.Iy, J = s.J, ρ = 0.0))
 _ls_infoot(x, y) = abs(x - _LS_C[1]) <= _LS_H + 1e-9 && abs(y - _LS_C[2]) <= _LS_H + 1e-9
 _ls_iscol(x, y) = abs(x - _LS_C[1]) < 1e-9 && abs(y - _LS_C[2]) < 1e-9
 
@@ -35,7 +35,7 @@ through the column's quadrant (a union-jack mesh: with `edges = :all` the layout
 square's symmetry, so its modes come in exactly repeated pairs).
 Returns a named tuple with the model, its loads and the objects the seeds name.
 """
-function _ls_model(column::Symbol; t = 0.25, bc = 0.45, bb = 0.35, k = 4 * _LS_E * (0.45^4 / 12) / 3.5,
+function _ls_model(column::Symbol; t = 0.25, bc = 0.45, bb = 0.35, k = 4 * _LF_E * (0.45^4 / 12) / 3.5,
                    q = -4.0e3, dfp = (0.0, 0.0), sfp = 0.0, dcol = (0.0, 0.0, 0.0), relz = false,
                    rho = _LS_RHO, edges = :x, jack = false)
     xs = 0.0:_LS_H:6.0
@@ -59,7 +59,7 @@ function _ls_model(column::Symbol; t = 0.25, bc = 0.45, bb = 0.35, k = 4 * _LS_E
         iscol && (col = grid[i, j])
         infp && !iscol && push!(fp, grid[i, j])
     end
-    sec = ShellSection(; t = t, E = _LS_E, ν = 0.2, ρ = rho)
+    sec = ShellSection(; t = t, E = _LF_E, ν = 0.2, ρ = rho)
     shells = ShellTri3[]
     for i in 1:(n - 1), j in 1:(n - 1)
         a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
@@ -189,13 +189,13 @@ function _ls_check_fd(column, h, f, U, rm, P, dU, du, dD, tag; cuts = true)
     @testset "$tag vs FD: $(P[j][1])" for j in eachindex(P)
         _, _, sym, v, sc = P[j]
         pts = _ls_fd_points(x -> _ls_eval(_ls_rebuild(column, sym, x; relz = h.relz); cuts), v, sc)
-        @test _ls_pts_miss(pts, e -> e.u, du[:, j]) < _LS_FD_RTOL
-        @test _ls_pts_miss(pts, e -> e.U, dU[:, :, j]) < _LS_FD_RTOL
-        @test _ls_pts_miss(pts, e -> e.D, dD[:, :, j]) < _LS_FD_RTOL
-        @test _ls_pts_miss(pts, e -> e.c, dc[:, j]) < _LS_FD_RTOL
+        @test _ls_pts_miss(pts, e -> e.u, du[:, j]) < _LF_FD_RTOL
+        @test _ls_pts_miss(pts, e -> e.U, dU[:, :, j]) < _LF_FD_RTOL
+        @test _ls_pts_miss(pts, e -> e.D, dD[:, :, j]) < _LF_FD_RTOL
+        @test _ls_pts_miss(pts, e -> e.c, dc[:, j]) < _LF_FD_RTOL
         for r in axes(dD, 1)
             maximum(abs, dD[r, :, j]) > 1e-8 * maximum(abs, dD[:, :, j]) || continue
-            @test _ls_pts_miss(pts, e -> e.D[r, :], dD[r, :, j]) < _LS_FD_RTOL
+            @test _ls_pts_miss(pts, e -> e.D[r, :], dD[r, :, j]) < _LF_FD_RTOL
         end
     end
 end

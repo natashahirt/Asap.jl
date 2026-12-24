@@ -57,7 +57,7 @@ _mom(p, f, o) = cross(collect(p .- o), collect(f))
                           [model.loads])
         D = demands!(zeros(6, 1), rm, f, solve(f, load_matrix(model, f, [model.loads])))
         @test isapprox(D[:, 1], model.reactions[base.globalID]; rtol = 1e-12, atol = 1e-9)
-        @test_throws DimensionMismatch demands!(zeros(6, 1), rm, f, zeros(length(f.dofs) - 1, 1))
+        @test_throws DimensionMismatch demands!(zeros(6, 1), rm, f, zeros(length(f._dofs) - 1, 1))
     end
 
     # -------------------------------------------------------------------------
@@ -118,7 +118,7 @@ _mom(p, f, o) = cross(collect(p .- o), collect(f))
                        rtol = 1e-9, atol = 1e-6)
         # Bit-identical to the unreduced formula on a support row G does not touch.
         d = base.globalID
-        @test model.reactions[d] == (model.S * model.u .- model.P .+ model.Pf)[d]
+        @test model.reactions[d] == (model.S * model.u .- model._P .+ model._Pf)[d]
     end
 
     # -------------------------------------------------------------------------

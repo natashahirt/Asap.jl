@@ -82,22 +82,22 @@ end
         g = _a469_gather(m)
         free = m.freeDOFs
         fixed = setdiff(1:m.nDOFs, free)
-        scale = maximum(abs, m.P)
+        scale = maximum(abs, m._P)
         # The P-Δ residual of the state, the accuracy equilibrium can have (P − Pf(N): the
         # member load's fixed-end forces at the state's N are in Q, 0062 §3; dPf the change
         # from the first-order Pf, `_pdelta_load_shift!` without touching the end forces).
         Kg = assemble_geometric_stiffness(m)
         dPf = Asap._pdelta_load_shift!(m, false)
-        resid = norm(((m.S + Kg) * m.u)[free] - (m.P - m.Pf - dPf)[free])
-        @test resid <= 1e-12 * norm(m.P)
+        resid = norm(((m.S + Kg) * m.u)[free] - (m._P - m._Pf - dPf)[free])
+        @test resid <= 1e-12 * norm(m._P)
         # Free nodes: Σ member end forces = applied nodal load.
-        @test norm(g[free] - m.P[free]) <= 1e-10 * scale
+        @test norm(g[free] - m._P[free]) <= 1e-10 * scale
         # Supports: Σ member end forces = load + reaction (the force the support applies).
-        @test norm(g[fixed] - m.P[fixed] - m.reactions[fixed]) <= 1e-10 * scale
+        @test norm(g[fixed] - m._P[fixed] - m.reactions[fixed]) <= 1e-10 * scale
         # The first-order end forces miss by the P-Δ shears (the pre-A-469 forces).
         Asap.post_process_elements!(m)
         g1 = _a469_gather(m)
-        @test norm(g1[free] - m.P[free]) >= 1e-3 * scale
+        @test norm(g1[free] - m._P[free]) >= 1e-3 * scale
         @test Asap._assemble_geometric_stiffness(m, true) == Kg     # the same K_G it adds from
         @test Asap._pdelta_load_shift!(m, true) == dPf              # and the same Q(N) shift
         @test _a469_gather(m) == g

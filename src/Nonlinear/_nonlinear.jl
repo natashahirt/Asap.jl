@@ -5,7 +5,6 @@ Nonlinear Analysis Module for Asap.jl
 Provides geometric stiffness, linear buckling and P-delta analysis.
 
 Analysis Types:
-- solve_static!     : Linear static (alias for solve!)
 - solve_pdelta!     : P-delta iteration with geometric stiffness
 - solve_buckling!   : Linear buckling eigenvalue problem
 

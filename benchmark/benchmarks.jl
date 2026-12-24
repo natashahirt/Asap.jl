@@ -24,7 +24,7 @@ function frame_grid(nx, ny, nz; ρ = 7850.0u"kg/m^3", lateral = 1e3u"N", gravity
     nodes = Node[]
     grid = Array{Node, 3}(undef, nx + 1, ny + 1, nz + 1)
     for k in 0:nz, j in 0:ny, i in 0:nx
-        n = Node([4.0i * u"m", 5.0j * u"m", 3.5k * u"m"], k == 0 ? :fixed : :free)
+        n = Node(ustrip.(u"m", [4.0i * u"m", 5.0j * u"m", 3.5k * u"m"]), k == 0 ? :fixed : :free)
         push!(nodes, n); grid[i + 1, j + 1, k + 1] = n
     end
     els = Element[]
@@ -33,7 +33,7 @@ function frame_grid(nx, ny, nz; ρ = 7850.0u"kg/m^3", lateral = 1e3u"N", gravity
         i < nx && push!(els, Element(grid[i + 1, j + 1, k + 1], grid[i + 2, j + 1, k + 1], sec))
         j < ny && push!(els, Element(grid[i + 1, j + 1, k + 1], grid[i + 1, j + 2, k + 1], sec))
     end
-    loads = Asap.AbstractLoad[NodeForce(grid[i, j, k], [lateral, 0.0u"N", gravity])
+    loads = Asap.AbstractLoad[NodeForce(grid[i, j, k], ustrip.(u"N", [lateral, 0.0u"N", gravity]))
                               for i in 1:(nx + 1), j in 1:(ny + 1), k in 2:(nz + 1)]
     return Model(nodes, els, vec(loads))
 end
@@ -60,7 +60,7 @@ end
 """Membrane-only floor plate, 0.25 m mesh, 2n² triangles; retained nodes on a 5 × 5 grid.
 `floor_mesh(48)` has 4608 triangles and 25 retained nodes."""
 function floor_mesh(n)
-    grid = [Node([(i - 1) * 0.25u"m", (j - 1) * 0.25u"m", 0.0u"m"], :free) for i in 1:(n + 1), j in 1:(n + 1)]
+    grid = [Node(ustrip.(u"m", [(i - 1) * 0.25u"m", (j - 1) * 0.25u"m", 0.0u"m"]), :free) for i in 1:(n + 1), j in 1:(n + 1)]
     shells = ShellTri3[]
     for i in 1:n, j in 1:n
         a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
@@ -75,7 +75,7 @@ end
 """Plate (membrane + bending), two opposite edges fixed, line load across the middle.
 `shell_plate(60)` has 7200 triangles."""
 function shell_plate(n)
-    grid = [Node([(i - 1) * 0.25u"m", (j - 1) * 0.25u"m", 0.0u"m"], (i == 1 || i == n + 1) ? :fixed : :free)
+    grid = [Node(ustrip.(u"m", [(i - 1) * 0.25u"m", (j - 1) * 0.25u"m", 0.0u"m"]), (i == 1 || i == n + 1) ? :fixed : :free)
             for i in 1:(n + 1), j in 1:(n + 1)]
     shells = ShellTri3[]
     for i in 1:n, j in 1:n
@@ -83,7 +83,7 @@ function shell_plate(n)
         push!(shells, ShellTri3((a, b, c), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)))
         push!(shells, ShellTri3((a, c, d), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)))
     end
-    loads = Asap.AbstractLoad[NodeForce(grid[n ÷ 2, j], [0.0u"N", 0.0u"N", -1e3u"N"]) for j in 1:(n + 1)]
+    loads = Asap.AbstractLoad[NodeForce(grid[n ÷ 2, j], ustrip.(u"N", [0.0u"N", 0.0u"N", -1e3u"N"])) for j in 1:(n + 1)]
     return Model(vec(grid), shells, loads)
 end
 
@@ -92,10 +92,10 @@ function release_elements()
     sec = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 5e-5, J = 2e-5, ρ = 7850.0)
     out = Pair{Symbol, Element}[]
     for rel in (:fixedfixed, :fixedfree, :freefixed, :freefree, :joist)
-        n1 = Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Node([3.0u"m", 4.0u"m", 2.0u"m"], :free)
+        n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Node(ustrip.(u"m", [3.0u"m", 4.0u"m", 2.0u"m"]), :free)
         el = Element(n1, n2, sec; release = rel)
-        m = Model([n1, n2], Element[el], Asap.AbstractLoad[NodeForce(n2, [1.0u"N", 0.0u"N", 0.0u"N"])])
+        m = Model([n1, n2], Element[el], Asap.AbstractLoad[NodeForce(n2, ustrip.(u"N", [1.0u"N", 0.0u"N", 0.0u"N"]))])
         process!(m)
         push!(out, rel => el)
     end
@@ -112,7 +112,7 @@ let
     # ---- frame (3848 elements) ------------------------------------------------
     fm = frame_grid(12, 12, 8)
     solve!(fm)
-    F = fm.P[fm.freeDOFs] - fm.Pf[fm.freeDOFs]
+    F = fm._P[fm.freeDOFs] - fm._Pf[fm.freeDOFs]
     g = SUITE["frame"] = BenchmarkGroup()
     g["process!"] = @benchmarkable process!($fm)
     g["solve!(reprocess)"] = @benchmarkable solve!($fm; reprocess = true)
@@ -122,7 +122,7 @@ let
     # keeps its name for the baseline.
     ff = factor_stiffness(fm)
     g["factorize!"] = @benchmarkable Asap._refactor!($ff, $fm, nothing, false)
-    g["backsub"] = @benchmarkable f.factor \ $F setup = (f = factor_stiffness($fm))
+    g["backsub"] = @benchmarkable f._F \ $F setup = (f = factor_stiffness($fm))
     # A-8 piece 3: the recovery map on the model's loads, the start forces of every element
     # and every reaction (24102 rows): build R and C, then D = R·U + C. The factor is
     # built in `setup`, since other entries re-process `fm`.
@@ -155,12 +155,12 @@ let
     # ---- shell (7200 triangles) -------------------------------------------------
     sm = shell_plate(60)
     solve!(sm)
-    Fs = sm.P[sm.freeDOFs]
+    Fs = sm._P[sm.freeDOFs]
     s = SUITE["shell"] = BenchmarkGroup()
     s["process!"] = @benchmarkable process!($sm)
     sf = factor_stiffness(sm)
     s["factorize!"] = @benchmarkable Asap._refactor!($sf, $sm, nothing, false)   # as frame
-    s["backsub"] = @benchmarkable f.factor \ $Fs setup = (f = factor_stiffness($sm))
+    s["backsub"] = @benchmarkable f._F \ $Fs setup = (f = factor_stiffness($sm))
     # A-8 pieces 4–5: shell rows of the recovery map on a floor of nova e6c6 size (the
     # e6c6 story-shell floors have 6423–16162 triangles): every resultant of every
     # shell (57,600 rows) over the per-cell unit basis of 36 cells (6 × 6 cells of
@@ -202,7 +202,7 @@ let
     # ---- strip_split, one axis (A-47 3b-1): a 6 × 8 m bay and a concave 10-gon ------
     bsec = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 5e-5, J = 2e-5, ρ = 7850.0)
     function cell(xy)
-        ns = [Node([x * u"m", y * u"m", 3.0u"m"], :free) for (x, y) in xy]
+        ns = [Node(ustrip.(u"m", [x * u"m", y * u"m", 3.0u"m"]), :free) for (x, y) in xy]
         return [Element(ns[i], ns[mod1(i + 1, length(ns))], bsec) for i in eachindex(ns)]
     end
     SUITE["tributary"] = BenchmarkGroup()
@@ -235,7 +235,7 @@ let
     # two ways as the engine does, perimeter edges :discontinuous, the rest :continuous;
     # and its geometry tangent for a seed that stretches the floor along x ---------------
     let nb = 20
-        gn = [Node([4.0i * u"m", 5.0j * u"m", 3.0u"m"], :free) for i in 0:nb, j in 0:nb]
+        gn = [Node(ustrip.(u"m", [4.0i * u"m", 5.0j * u"m", 3.0u"m"]), :free) for i in 0:nb, j in 0:nb]
         hb = [Element(gn[i, j], gn[i + 1, j], bsec) for i in 1:nb, j in 1:(nb + 1)]
         vb = [Element(gn[i, j], gn[i, j + 1], bsec) for i in 1:(nb + 1), j in 1:nb]
         xy(n) = (n.position[1], n.position[2])

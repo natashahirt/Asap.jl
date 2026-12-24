@@ -96,17 +96,20 @@ struct ShellSection
     S::Float64                      # first mass moment per area, kg/m
     t::Float64                      # thickness, m
 
-    function ShellSection(; kw...)
-        ks = keys(kw)
+    function ShellSection(; t = nothing, E = nothing, ν = nothing, ρ = nothing,
+                          A = nothing, B = nothing, D = nothing, As = nothing,
+                          m = nothing, S = nothing, I = nothing)
+        given = (; t, E, ν, ρ, A, B, D, As, m, S, I)
+        ks = Tuple(k for k in keys(given) if given[k] !== nothing)
         if _same_keys(ks, (:t, :E, :ν, :ρ))
-            return _isotropic_section(kw[:t], kw[:E], kw[:ν], kw[:ρ])
+            return _isotropic_section(t, E, ν, ρ)
         elseif _same_keys(ks, (:A, :B, :D, :As, :m, :S, :I, :t))
-            A, B, D = _sec_matrix(3, kw[:A], "A"), _sec_matrix(3, kw[:B], "B"), _sec_matrix(3, kw[:D], "D")
-            As = _sec_matrix(2, kw[:As], "As")
-            m, I, t = _sec_scalar(kw[:m], "m", false), _sec_scalar(kw[:I], "I", false), _sec_scalar(kw[:t], "t", true)
-            (kw[:S] isa Real && isfinite(kw[:S])) || throw(ArgumentError(
-                "ShellSection: S = $(repr(kw[:S])) must be a finite plain number in SI (kg/m)."))
-            S = Float64(kw[:S])
+            A, B, D = _sec_matrix(3, A, "A"), _sec_matrix(3, B, "B"), _sec_matrix(3, D, "D")
+            As = _sec_matrix(2, As, "As")
+            m, I, t = _sec_scalar(m, "m", false), _sec_scalar(I, "I", false), _sec_scalar(t, "t", true)
+            (S isa Real && isfinite(S)) || throw(ArgumentError(
+                "ShellSection: S = $(repr(S)) must be a finite plain number in SI (kg/m)."))
+            S = Float64(S)
             S^2 <= m * I * (1 + 1e-12) || throw(ArgumentError(
                 "ShellSection: S² = $(S^2) exceeds m·I = $(m * I) (m = $m, S = $S, I = $I): no " *
                 "through-thickness density has these moments."))
@@ -118,7 +121,7 @@ struct ShellSection
             isposdef(Matrix(As)) || throw(ArgumentError("ShellSection: As = $As is not positive definite."))
             return new(A, B, D, As, m, I, S, t)
         end
-        throw(ArgumentError("ShellSection: keywords $(Tuple(ks)) match no constructor; give " *
+        throw(ArgumentError("ShellSection: keywords $ks match no constructor; give " *
             "(t, E, ν, ρ) for an isotropic section or (A, B, D, As, m, S, I, t) for the matrices " *
             "(a ply stack is positional: ShellSection(plies; offset))."))
     end

@@ -41,18 +41,18 @@ using LinearAlgebra
         # Column bases are fixed, slab-column connections are pinned (released)
         
         # Column base nodes (fixed)
-        nb1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        nb2 = Asap.Node([Lx*u"m", 0.0u"m", 0.0u"m"], :fixed)
-        nb3 = Asap.Node([Lx*u"m", Ly*u"m", 0.0u"m"], :fixed)
-        nb4 = Asap.Node([0.0u"m", Ly*u"m", 0.0u"m"], :fixed)
-        nbc = Asap.Node([Lx/2*u"m", Ly/2*u"m", 0.0u"m"], :fixed)
+        nb1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        nb2 = Asap.Node(ustrip.(u"m", [Lx*u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        nb3 = Asap.Node(ustrip.(u"m", [Lx*u"m", Ly*u"m", 0.0u"m"]), :fixed)
+        nb4 = Asap.Node(ustrip.(u"m", [0.0u"m", Ly*u"m", 0.0u"m"]), :fixed)
+        nbc = Asap.Node(ustrip.(u"m", [Lx/2*u"m", Ly/2*u"m", 0.0u"m"]), :fixed)
         
         # Slab nodes (free, supported by columns)
-        n1 = Asap.Node([0.0u"m", 0.0u"m", H*u"m"], :free)
-        n2 = Asap.Node([Lx*u"m", 0.0u"m", H*u"m"], :free)
-        n3 = Asap.Node([Lx*u"m", Ly*u"m", H*u"m"], :free)
-        n4 = Asap.Node([0.0u"m", Ly*u"m", H*u"m"], :free)
-        nc = Asap.Node([Lx/2*u"m", Ly/2*u"m", H*u"m"], :free)
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", H*u"m"]), :free)
+        n2 = Asap.Node(ustrip.(u"m", [Lx*u"m", 0.0u"m", H*u"m"]), :free)
+        n3 = Asap.Node(ustrip.(u"m", [Lx*u"m", Ly*u"m", H*u"m"]), :free)
+        n4 = Asap.Node(ustrip.(u"m", [0.0u"m", Ly*u"m", H*u"m"]), :free)
+        nc = Asap.Node(ustrip.(u"m", [Lx/2*u"m", Ly/2*u"m", H*u"m"]), :free)
         
         # Columns (moments released at both ends for pinned behavior)
         col1 = Asap.Element(nb1, n1, col_sec; id = :col, release=:freefree)
@@ -68,7 +68,7 @@ using LinearAlgebra
         shell4 = Asap.ShellTri3((n4, n1, nc), ShellSection(; t = t_slab, E = E_concrete, ν = ν_concrete, ρ = ρ_concrete); id = :slab)
         shells = [shell1, shell2, shell3, shell4]
         
-        load = Asap.AreaLoad(shells, pressure*u"Pa")
+        load = Asap.AreaLoad(shells, ustrip(u"Pa", pressure*u"Pa"))
         
         # Create mixed model (shells + columns)
         nodes = [nb1, nb2, nb3, nb4, nbc, n1, n2, n3, n4, nc]
@@ -92,14 +92,14 @@ using LinearAlgebra
     end
     
     @testset "AreaLoad single shell (backward compat)" begin
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Asap.Node([Lx*u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n3 = Asap.Node([Lx*u"m", Ly*u"m", 0.0u"m"], :fixed)
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Asap.Node(ustrip.(u"m", [Lx*u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n3 = Asap.Node(ustrip.(u"m", [Lx*u"m", Ly*u"m", 0.0u"m"]), :fixed)
         
         shell = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = t_slab, E = E_concrete, ν = ν_concrete, ρ = ρ_concrete); id = :slab)
         
         # Single shell (not vector)
-        load = Asap.AreaLoad(shell, pressure*u"Pa")
+        load = Asap.AreaLoad(shell, ustrip(u"Pa", pressure*u"Pa"))
         
         @test length(load.shells) == 1
         @test load.shells[1] === shell
@@ -108,14 +108,14 @@ using LinearAlgebra
     end
     
     @testset "AreaLoad backward compatibility" begin
-        n1 = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2 = Asap.Node([Lx*u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n3 = Asap.Node([Lx*u"m", Ly*u"m", 0.0u"m"], :fixed)
+        n1 = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2 = Asap.Node(ustrip.(u"m", [Lx*u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n3 = Asap.Node(ustrip.(u"m", [Lx*u"m", Ly*u"m", 0.0u"m"]), :fixed)
         
         shell = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = t_slab, E = E_concrete, ν = ν_concrete, ρ = ρ_concrete); id = :slab)
         
         # Old AreaLoad API should still work
-        load = Asap.AreaLoad(shell, pressure*u"Pa")
+        load = Asap.AreaLoad(shell, ustrip(u"Pa", pressure*u"Pa"))
         
         @test load isa Asap.AreaLoad
         
@@ -124,16 +124,16 @@ using LinearAlgebra
     
     @testset "Mixed Model with AreaLoad (FEM mode)" begin
         # Full mixed model: shells for stiffness + beams
-        n1_base = Asap.Node([0.0u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n2_base = Asap.Node([Lx*u"m", 0.0u"m", 0.0u"m"], :fixed)
-        n3_base = Asap.Node([Lx*u"m", Ly*u"m", 0.0u"m"], :fixed)
-        n4_base = Asap.Node([0.0u"m", Ly*u"m", 0.0u"m"], :fixed)
+        n1_base = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n2_base = Asap.Node(ustrip.(u"m", [Lx*u"m", 0.0u"m", 0.0u"m"]), :fixed)
+        n3_base = Asap.Node(ustrip.(u"m", [Lx*u"m", Ly*u"m", 0.0u"m"]), :fixed)
+        n4_base = Asap.Node(ustrip.(u"m", [0.0u"m", Ly*u"m", 0.0u"m"]), :fixed)
         
-        n1_top = Asap.Node([0.0u"m", 0.0u"m", H*u"m"], :free)
-        n2_top = Asap.Node([Lx*u"m", 0.0u"m", H*u"m"], :free)
-        n3_top = Asap.Node([Lx*u"m", Ly*u"m", H*u"m"], :free)
-        n4_top = Asap.Node([0.0u"m", Ly*u"m", H*u"m"], :free)
-        nc_top = Asap.Node([Lx/2*u"m", Ly/2*u"m", H*u"m"], :free)
+        n1_top = Asap.Node(ustrip.(u"m", [0.0u"m", 0.0u"m", H*u"m"]), :free)
+        n2_top = Asap.Node(ustrip.(u"m", [Lx*u"m", 0.0u"m", H*u"m"]), :free)
+        n3_top = Asap.Node(ustrip.(u"m", [Lx*u"m", Ly*u"m", H*u"m"]), :free)
+        n4_top = Asap.Node(ustrip.(u"m", [0.0u"m", Ly*u"m", H*u"m"]), :free)
+        nc_top = Asap.Node(ustrip.(u"m", [Lx/2*u"m", Ly/2*u"m", H*u"m"]), :free)
         
         col1 = Asap.Element(n1_base, n1_top, col_sec; id = :col)
         col2 = Asap.Element(n2_base, n2_top, col_sec; id = :col)
@@ -152,7 +152,7 @@ using LinearAlgebra
         shells = [shell1, shell2, shell3, shell4]
         
         # AreaLoad in FEM mode on mixed model
-        load = Asap.AreaLoad(shells, pressure*u"Pa")
+        load = Asap.AreaLoad(shells, ustrip(u"Pa", pressure*u"Pa"))
         
         nodes = [n1_base, n2_base, n3_base, n4_base, n1_top, n2_top, n3_top, n4_top, nc_top]
         frame_elements = [col1, col2, col3, col4, beam1, beam2, beam3, beam4]

@@ -5,12 +5,12 @@
 """
     populate_load!(model::Model, load::NodeForce)
 
-Populate the global load vector `model.P` with a nodal force.
+Populate the global load vector `model._P` with a nodal force.
 """
 function populate_load!(model::Model, load::NodeForce)
     gid = load.node.globalID
     @inbounds for i in 1:3
-        model.P[gid[i]] += load.value[i]
+        model._P[gid[i]] += load.value[i]
     end
 end
 
@@ -29,12 +29,12 @@ end
 """
     populate_load!(model, load::NodeMoment)
 
-Populate the global load vector `model.P` with a nodal moment.
+Populate the global load vector `model._P` with a nodal moment.
 """
 function populate_load!(model::Model, load::NodeMoment)
     gid = load.node.globalID
     @inbounds for i in 1:3
-        model.P[gid[i+3]] += load.value[i]
+        model._P[gid[i+3]] += load.value[i]
     end
 end
 
@@ -100,7 +100,7 @@ function populate_load!(model::Model, load::ElementLoad)
     buf = _element_load_nodal!(_thread_buffer(_POPULATE_LOAD_BUF), load)
     @inbounds for i in eachindex(idx)
         load.element.Q[i] += buf[i]
-        model.Pf[idx[i]] += buf[i]
+        model._Pf[idx[i]] += buf[i]
     end
 end
 
@@ -129,7 +129,7 @@ on the shell nodes.
 function populate_load!(model::Model, load::AreaLoad)
     # inline nodal forces — zero allocations
     d1, d2, d3 = load.direction
-    _accumulate_shell_pressure!(model.P, load, parent(load.shells), d1, d2, d3)
+    _accumulate_shell_pressure!(model._P, load, parent(load.shells), d1, d2, d3)
 end
 
 """
@@ -193,21 +193,21 @@ end
 """
     populate_loads!(model::Model)
 
-Generate the nodal force vectors `model.P` (external) and `model.Pf` (fixed-end) and
+Generate the nodal force vectors `model._P` (external) and `model._Pf` (fixed-end) and
 start a new load generation (`model._load_generation`): every `update!` mode and
 `process!` call this, so a solution written before belongs to an older generation and its
 readers refuse it (proposal 0060 §2.7a). A non-finite entry throws `ArgumentError` naming
 the load (`_throw_nonfinite_load`).
 """
 function populate_loads!(model::Model)
-    fill!(model.P, 0.0)
-    fill!(model.Pf, 0.0)
+    fill!(model._P, 0.0)
+    fill!(model._Pf, 0.0)
 
     for load in model.loads
         populate_load!(model, load)
     end
-    (all(isfinite, model.P) && all(isfinite, model.Pf)) ||
-        _throw_nonfinite_load(model.loads, length(model.P), "populate_loads!")
+    (all(isfinite, model._P) && all(isfinite, model._Pf)) ||
+        _throw_nonfinite_load(model.loads, length(model._P), "populate_loads!")
     model._load_generation += 1
     return nothing
 end

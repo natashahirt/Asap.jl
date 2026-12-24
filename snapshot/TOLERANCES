@@ -38,11 +38,10 @@ mixed/frame_forces/*/P|Vy|Vz|My|Mz                          normwise
 # solver works on, in its own units: modal s = λ = ω² (K φ = λ M φ), buckling s = μ =
 # 1/λ_b (eigenvalues of K⁻¹(−Kg)). S = max|spectrum| (reference). Rule:
 # |Δsᵢ| ≤ rtol·S, carried to the recorded quantity to first order:
-#   ω = √λ: |Δω| ≤ rtol·S/(2ω);  f = ω/2π: |Δf| ≤ rtol·S/(8π²f);  T = 2π/ω: |ΔT| ≤ rtol·S·π/ω³;
-#   λ_b = 1/μ: |Δλ_b| ≤ rtol·S·λ_b².
-# Cap (user, 3 Dec 2026): the recorded results (omegas, frequencies, frequencies_api,
-# periods, load_factors, critical_load_factor) must ALSO satisfy |Δqᵢ|/|qᵢ| ≤ 1e-9 per
-# entry, in recorded units; both must hold. 1e-9 is ENGINEERING JUDGMENT: about 100×
+#   ω = √λ: |Δω| ≤ rtol·S/(2ω);  f = ω/2π: |Δf| ≤ rtol·S/(8π²f);  λ_b = 1/μ: |Δλ_b| ≤ rtol·S·λ_b².
+# Cap (user, 3 Dec 2026): the recorded results (omegas, frequencies_api, load_factors,
+# critical_load_factor; a ModalResult holds no frequencies or periods since 0067 D-3) must
+# ALSO satisfy |Δqᵢ|/|qᵢ| ≤ 1e-9 per entry, in recorded units; both must hold. 1e-9 is ENGINEERING JUDGMENT: about 100×
 # the largest 1-ulp eigenvalue change measured (1.2e-11). A change above it, a mode
 # reordering included, must be investigated and named, never waved through.
 # `spectrum` is not capped (backward-error bound only): it is the solver's full problem,
@@ -51,24 +50,14 @@ mixed/frame_forces/*/P|Vy|Vz|My|Mz                          normwise
 # their recorded results.
 */modal/*/result/spectrum                           eigval as=lambda spectrum=spectrum
 */modal/*/result/omegas                             eigval as=omega spectrum=spectrum
-*/modal/*/result/frequencies                        eigval as=freq spectrum=spectrum
-*/modal/*/result/periods                            eigval as=period spectrum=spectrum
 portal/norot/modal/*/result/spectrum                eigval as=lambda spectrum=spectrum
 portal/norot/modal/*/result/omegas                  eigval as=omega spectrum=spectrum
-portal/norot/modal/*/result/frequencies             eigval as=freq spectrum=spectrum
-portal/norot/modal/*/result/periods                 eigval as=period spectrum=spectrum
 portal/modal_bang/result/spectrum                   eigval as=lambda spectrum=spectrum
 portal/modal_bang/result/omegas                     eigval as=omega spectrum=spectrum
-portal/modal_bang/result/frequencies                eigval as=freq spectrum=spectrum
-portal/modal_bang/result/periods                    eigval as=period spectrum=spectrum
 portal/modal_nonmut/result/spectrum                 eigval as=lambda spectrum=spectrum
 portal/modal_nonmut/result/omegas                   eigval as=omega spectrum=spectrum
-portal/modal_nonmut/result/frequencies              eigval as=freq spectrum=spectrum
-portal/modal_nonmut/result/periods                  eigval as=period spectrum=spectrum
 */modal/result/spectrum                             eigval as=lambda spectrum=spectrum
 */modal/result/omegas                               eigval as=omega spectrum=spectrum
-*/modal/result/frequencies                          eigval as=freq spectrum=spectrum
-*/modal/result/periods                              eigval as=period spectrum=spectrum
 portal/modal/*/frequencies_api                      eigval as=freq spectrum=result/spectrum
 */buckling/result/spectrum                          eigval as=mu spectrum=spectrum
 */buckling/result/load_factors                      eigval as=loadfactor spectrum=spectrum

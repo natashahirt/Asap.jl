@@ -52,7 +52,7 @@ b = −K_bb⁻¹K_bc·d (a dense solve on the completed matrix), and the mean of
 H·γ(r, s) of [2014] Eq. (17) over the element by the edge-midpoint rule, exact for the
 linear field. Also returns b."""
 function _rc_mean_Q(el, d, Db, H)
-    ec = el.ecoords_e
+    ec = el._ecoords_e
     gradN = zeros(3, 2)
     Asap._compute_gradN_Ae!(gradN, ec)
     K = zeros(20, 20)
@@ -118,8 +118,8 @@ _rc_recover(el::ShellTri3, d) = Asap._shell_resultants!(zeros(8), el, el.R' * d)
         K = Asap.local_K(el)
         δx, δy = zeros(18), zeros(18)
         for i in 1:3
-            δx[6(i - 1) + 3] = el.ecoords_e[i, 1]
-            δy[6(i - 1) + 3] = el.ecoords_e[i, 2]
+            δx[6(i - 1) + 3] = el._ecoords_e[i, 1]
+            δy[6(i - 1) + 3] = el._ecoords_e[i, 2]
         end
         for _ in 1:5
             d = randn(rng, 18)
@@ -148,7 +148,7 @@ _rc_recover(el::ShellTri3, d) = Asap._shell_resultants!(zeros(8), el, el.R' * d)
             H = 0.8 * E / (2 * (1 + ν)) * t * Matrix(1.0I, 2, 2)
         end
         gradN = zeros(3, 2)
-        Asap._compute_gradN_Ae!(gradN, el.ecoords_e)
+        Asap._compute_gradN_Ae!(gradN, el._ecoords_e)
         Bm, Bb = zeros(3, 18), zeros(3, 18)
         Asap._Bmmat!(Bm, gradN)
         Asap._Bbmat!(Bb, gradN)
@@ -180,7 +180,7 @@ _rc_recover(el::ShellTri3, d) = Asap._shell_resultants!(zeros(8), el, el.R' * d)
         sh = _rc_shell(_RC_X; t = t, E = E, ν = ν, κ = 5 / 6)
         G = E / (2 * (1 + ν))
         co = _rc_composite(_RC_X, ShellSection([(; t, E1 = E, E2 = E, G12 = G, ν12 = ν, θ = 0.0, ρ = 0.0)]))
-        @test co.R == sh.R && co.ecoords_e == sh.ecoords_e
+        @test co.R == sh.R && co._ecoords_e == sh._ecoords_e
         rng = Xoshiro(46)
         for _ in 1:5
             u = randn(rng, 18) .* [1e-3, 1e-3, 1e-3, 1e-2, 1e-2, 1e-2, 1e-3, 1e-3, 1e-3, 1e-2, 1e-2, 1e-2, 1e-3, 1e-3, 1e-3, 1e-2, 1e-2, 1e-2]
@@ -227,12 +227,12 @@ _rc_recover(el::ShellTri3, d) = Asap._shell_resultants!(zeros(8), el, el.R' * d)
         end
         for tri in tris
             el = ShellTri3((nodes[tri[1]], nodes[tri[2]], nodes[tri[3]]), _RC_UNSYM)
-            el.ecoords_e .= X[collect(tri), :]
-            el.area = Asap._tri_jacobian(el.ecoords_e)[5] / 2
+            el._ecoords_e .= X[collect(tri), :]
+            el.area = Asap._tri_jacobian(el._ecoords_e)[5] / 2
             el.R .= Matrix(1.0I, 18, 18)
             el.LCS .= [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]   # output frame = global = given
             # Br for the coordinates as given (process! would take the edge-1→2 frame).
-            Asap._shell_local_K(el.ecoords_e, el.area, el.section, el.drilling_scale, false, el.Br)
+            Asap._shell_local_K(el._ecoords_e, el.area, el.section, el.drilling_scale, false, el._Br)
             el.globalID = vcat((nodes[k].globalID for k in tri)...)
             s = ShellInternalForces(el, d)
             nN, nM = norm(N), norm(M)

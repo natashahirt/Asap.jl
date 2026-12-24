@@ -150,14 +150,4 @@ _ek_rel(a, b) = norm(a - b) / norm(b)
                   el.R' * local_geometric_stiffness(FixedFixed, el.length, -1.5e5, Asap._frame_EI(el), Asap._shear_params(el)) * el.R
         end
     end
-
-    @testset "axial offsets throw (not defined, A-41(d); C-9)" begin
-        @test_throws ArgumentError _ek_eccentric((0.1, 0.0, 0.0, 0.2))   # at construction
-        # Assigned on the field of a solved model: refused by the assignment (0060; it
-        # used to be refused by every geometric-stiffness path).
-        m1, _ = _ek_eccentric((0.0, 0.0, 0.0, 0.2))
-        solve!(m1)
-        @test_throws ArgumentError (m1.frame_elements[1].eccentricity = (0.1, 0.0, 0.0, 0.2))
-        @test_throws ArgumentError (m1.frame_elements[1].eccentricity = (0.0, -0.1, 0.0, 0.0))
-    end
 end

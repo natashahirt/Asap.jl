@@ -1,14 +1,15 @@
 # =============================================================================
-# AsapUnitfulExt: the Quantity constructors of nodes (A-7 step 2), loads (A-7 step 3)
-# and shell meshing (A-7 step 4). Keyword inputs (Section, ShellSection, Spring, seeds)
-# take SI numbers only: the call site converts with a named unit.
+# Units boundary (0067 D17, 22 Dec 2026): Asap takes plain SI numbers only. The
+# Unitful extension that converted positional Quantity arguments is deleted, so a
+# caller holding quantities converts each one at the call site with a named unit
+# (`ustrip(u"m", x)`, `ustrip.(u"N", xs)`), as keywords and seeds always required.
 # =============================================================================
-# Each Quantity method converts to SI Float64 once. US inputs are checked against
-# hand SI values from the exact definitions below; a wrong dimension and a mixed
-# Quantity/plain call must throw.
+# A Quantity passed anywhere is refused loudly (MethodError for positional
+# arguments, TypeError/ArgumentError for keywords and seeds); call-site conversions
+# are checked against hand SI values from the exact definitions below.
 
-@testset "AsapUnitfulExt" begin
-    @test Base.get_extension(Asap, :AsapUnitfulExt) !== nothing
+@testset "SI inputs only" begin
+    @test Base.get_extension(Asap, :AsapUnitfulExt) === nothing   # deleted (D17), even with Unitful loaded
 
     # Exact definitions (NIST SP 811 App. B): 1 in = 0.0254 m, 1 ft = 0.3048 m,
     # 1 lb = 0.45359237 kg, 1 lbf = 0.45359237 kg × 9.80665 m/s² = 4.4482216152605 N,
@@ -58,8 +59,8 @@
         @test_throws ArgumentError ShellSection(; t = 6.0u"inch", E = 4.0e3u"psi", ν = 0.2, ρ = 150.0u"lb/ft^3")
     end
 
-    @testset "Node: position in m" begin
-        n = Node([12.5u"ft", 30.0u"inch", 4.0u"m"], :zfixed; id = :a)
+    @testset "Node: position in m, converted at the call site" begin
+        n = Node(ustrip.(u"m", [12.5u"ft", 30.0u"inch", 4.0u"m"]), :zfixed; id = :a)
         @test n.position isa NTuple{3, Float64}
         @test n.position[1] ≈ 12.5 * ft rtol = rtol
         @test n.position[2] ≈ 30 * inch rtol = rtol
@@ -67,11 +68,9 @@
         @test n.dof == (true, true, false, true, true, true) && n.id == :a
         # integer inputs convert as exact Rationals and round once: 10 ft = 3.048 m,
         # 7 in = 0.1778 m exactly (the Float64 product 7 * 0.0254 is 1 ulp below)
-        nd = Node([10u"ft", 7u"inch", 250u"mm"], [false, false, false, true, true, true])
+        nd = Node(ustrip.(u"m", [10u"ft", 7u"inch", 250u"mm"]), [false, false, false, true, true, true])
         @test nd.position == (3.048, 0.1778, 0.25)
         @test nd.dof == (false, false, false, true, true, true)
-        # the plain-Real core constructor agrees with the SI Quantity one
-        @test Node([3.81, 0.762, 4.0], :zfixed).position == Node([3.81u"m", 0.762u"m", 4.0u"m"], :zfixed).position
     end
 
     # A-7 step 3 fixtures: a frame element and a shell, built from plain SI values.
@@ -81,40 +80,46 @@
     el = Element(n1, n2, Section(; A = 0.01, E = 2e11, G = 8e10, Iz = 1e-4, Iy = 1e-4, J = 2e-4, ρ = 7850.0))
     shell = ShellTri3((n1, n2, n3), ShellSection(; t = 0.2, E = 3e10, ν = 0.2, ρ = 2400.0))
 
-    @testset "Loads, US units" begin
-        f = NodeForce(n2, [2.0e3u"lbf", -3.0u"kN", 500.0u"lbf"])
+    @testset "Loads, US units converted at the call site" begin
+        f = NodeForce(n2, ustrip.(u"N", [2.0e3u"lbf", -3.0u"kN", 500.0u"lbf"]))
         @test f.value isa NTuple{3, Float64}
         @test f.value[1] ≈ 2 * kip rtol = rtol
         @test f.value[2] == -3000.0
         @test f.value[3] ≈ 500 * lbf rtol = rtol
-        @test NodeForce([n1, n2], 2, [1.0u"kN", 0.0u"N", 0.0u"N"]).value == (1000.0, 0.0, 0.0)
-        mo = NodeMoment(n2, [1.0e3u"lbf*ft", 0.0u"N*m", -2.0u"kN*m"])
+        mo = NodeMoment(n2, ustrip.(u"N*m", [1.0e3u"lbf*ft", 0.0u"N*m", -2.0u"kN*m"]))
         @test mo.value[1] ≈ kip * ft rtol = rtol
         @test mo.value[3] == -2000.0
-        ll = LineLoad(el, [0.0u"N/m", 1.0e3u"lbf/ft", -2.0u"kN/m"])
-        @test ll.value isa NTuple{3, Float64}
+        ll = LineLoad(el, ustrip.(u"N/m", [0.0u"N/m", 1.0e3u"lbf/ft", -2.0u"kN/m"]))
         @test ll.value[2] ≈ kip / ft rtol = rtol
         @test ll.value[3] == -2000.0
-        pl = PointLoad(el, 0.25, [0.0u"N", 0.0u"N", -5.0e3u"lbf"])
+        pl = PointLoad(el, 0.25, ustrip.(u"N", [0.0u"N", 0.0u"N", -5.0e3u"lbf"]))
         @test pl.value[3] ≈ -5 * kip rtol = rtol
-        @test pl.position == 0.25
-        t = TributaryLoad(el, [0.0, 1.0], [3.0u"ft", 4.5u"ft"], 50.0u"lbf/ft^2")
-        @test eltype(t.widths) === Float64 && t.pressure isa Float64
-        @test t.widths[1] ≈ 3 * ft rtol = rtol
+        t = TributaryLoad(el, [0.0, 1.0], ustrip.(u"m", [3.0u"ft", 4.5u"ft"]), ustrip(u"Pa", 50.0u"lbf/ft^2"))
         @test t.widths[2] ≈ 4.5 * ft rtol = rtol
         @test t.pressure ≈ 50 * psf rtol = rtol
-        @test t.direction == (0.0, 0.0, -1.0)
-        a = AreaLoad([shell], 100.0u"lbf/ft^2")
-        @test a.pressure isa Float64
-        @test a.pressure ≈ 100 * psf rtol = rtol
-        @test AreaLoad(shell, 2.5u"kPa").pressure == 2500.0
-        av = AreaLoad([shell], [0.0, 0.0, -100.0]u"lbf/ft^2")
+        @test AreaLoad([shell], ustrip(u"Pa", 100.0u"lbf/ft^2")).pressure ≈ 100 * psf rtol = rtol
+        av = AreaLoad([shell], ustrip.(u"Pa", [0.0, 0.0, -100.0]u"lbf/ft^2"))
         @test av.pressure ≈ 100 * psf rtol = rtol
         @test av.direction == (0.0, 0.0, -1.0)
-        # the plain-Real core constructors agree with the SI Quantity ones
-        @test LineLoad(el, [0.0, 0.0, -2000.0]).value == LineLoad(el, [0.0, 0.0, -2.0]u"kN/m").value
-        @test TributaryLoad(el, [0.0, 1.0], [1.5, 2.0], 5000.0).widths ==
-              TributaryLoad(el, [0.0, 1.0], [1.5u"m", 2.0u"m"], 5.0u"kPa").widths
+    end
+
+    @testset "positional Quantities are refused (D17)" begin
+        # No method takes a Quantity: each call fails loudly instead of converting.
+        @test_throws MethodError Node([1.0u"m", 2.0u"m", 0.0u"m"], :free)
+        @test_throws MethodError Node([1.0u"m", 2.0u"m", 0.0u"m"], [true, true, true, false, false, false])
+        @test_throws MethodError NodeForce(n2, [1.0u"kN", 0.0u"N", 0.0u"N"])
+        @test_throws MethodError NodeForce([n1, n2], 2, [1.0u"kN", 0.0u"N", 0.0u"N"])
+        @test_throws MethodError NodeMoment(n2, [1.0u"kN*m", 0.0u"N*m", 0.0u"N*m"])
+        @test_throws MethodError LineLoad(el, [0.0u"N/m", 0.0u"N/m", -1.0u"kN/m"])
+        @test_throws MethodError PointLoad(el, 0.5, [0.0u"N", 0.0u"N", -1.0u"kN"])
+        @test_throws MethodError TributaryLoad(el, [0.0, 1.0], [1.0u"m", 1.0u"m"], 5.0u"kPa")
+        @test_throws MethodError TributaryLoad(el, [0.0, 1.0], [1.0u"m", 1.0u"m"], 5000.0)
+        @test_throws MethodError TributaryLoad(el, [0.0, 1.0], [1.0, 1.0], 5.0u"kPa")
+        @test_throws MethodError AreaLoad([shell], 5.0u"kPa")
+        @test_throws MethodError AreaLoad([shell], [0.0, 0.0, -5.0]u"kPa")
+        @test_throws MethodError AreaLoad(shell, 2.5u"kPa")
+        sec = ShellSection(; t = 0.2, E = 3e10, ν = 0.2, ρ = 0.0)
+        @test_throws MethodError ShellPatch(1.0u"m", 1.0u"m", 1.0u"m", 1.0u"m", sec)
     end
 
     @testset "Element eccentricity (SI), Spring, ShellTri3" begin
@@ -171,51 +176,15 @@
                                        Ay = 3000.0u"mm^2", Az = 3000.0u"mm^2")
     end
 
-    @testset "wrong dimension throws" begin
-        @test_throws Unitful.DimensionError Node([1.0u"m", 2.0u"s", 0.0u"m"], :free)
-        # a plain number promoted into a Quantity vector is dimensionless, not a length
-        @test_throws Unitful.DimensionError Node([1.0u"ft", 2.0, 3.0], :free)
-        # A-7 step 3
-        @test_throws Unitful.DimensionError NodeForce(n2, [1.0u"m", 0.0u"m", 0.0u"m"])
-        @test_throws Unitful.DimensionError NodeMoment(n2, [1.0u"N", 0.0u"N", 0.0u"N"])
-        @test_throws Unitful.DimensionError LineLoad(el, [0.0u"N", 0.0u"N", 1.0u"N"])
-        @test_throws Unitful.DimensionError PointLoad(el, 0.5, [0.0u"N/m", 0.0u"N/m", 1.0u"N/m"])
-        @test_throws Unitful.DimensionError TributaryLoad(el, [0.0, 1.0], [1.0u"m", 1.0u"m"], 5.0u"kN/m")
-        @test_throws Unitful.DimensionError TributaryLoad(el, [0.0, 1.0], [1.0u"m^2", 1.0u"m^2"], 5.0u"kPa")
-        @test_throws Unitful.DimensionError AreaLoad([shell], 5.0u"kN/m")
-        @test_throws Unitful.DimensionError AreaLoad([shell], [0.0, 0.0, -5.0]u"kN")
-    end
-
-    @testset "mixed Quantity and plain arguments throw" begin
+    @testset "keywords: a Quantity mixed with plain numbers is refused" begin
         @test_throws ArgumentError ShellSection(; t = 0.15u"m", E = 30e9, ν = 0.2, ρ = 0.0)   # SI numbers only
-        @test_throws MethodError Node(Any[1.0u"m", 2.0, 3.0], :free)
-        # A-7 step 3
-        @test_throws MethodError NodeForce(n2, Any[1.0u"kN", 0.0, 0.0])
-        @test_throws MethodError LineLoad(el, Any[0.0, 0.0, -1.0u"kN/m"])
-        @test_throws MethodError TributaryLoad(el, [0.0, 1.0], [1.0u"m", 1.0u"m"], 5000.0)
-        @test_throws MethodError TributaryLoad(el, [0.0, 1.0], [1.0, 1.0], 5.0u"kPa")
-        @test_throws MethodError AreaLoad([shell], Any[0.0, 0.0, -5.0u"kPa"])
     end
 
-    @testset "shell meshing (A-7 step 4): positional lengths in m, keywords SI only" begin
+    @testset "shell meshing: keywords and increments take SI numbers only" begin
         sec = ShellSection(; t = 0.2, E = 3e10, ν = 0.2, ρ = 0.0)
-        # ShellPatch from center + dimensions
-        p = ShellPatch(10.0u"ft", 5.0u"ft", 18.0u"inch", 24.0u"inch", sec; id = :col)
-        q = ShellPatch(10 * ft, 5 * ft, 18 * inch, 24 * inch, sec; id = :col)
-        @test all(isapprox.(collect(Iterators.flatten(p.vertices)),
-                            collect(Iterators.flatten(q.vertices)); rtol = rtol))
-        @test p.center[1] ≈ 10 * ft rtol = rtol
-        @test p.center[2] ≈ 5 * ft rtol = rtol
-        @test p.vertices[3][1] - p.vertices[1][1] ≈ 18 * inch rtol = rtol
-        @test p.vertices[3][2] - p.vertices[1][2] ≈ 24 * inch rtol = rtol
-        @test p.id == :col
         corners() = (Node([0.0, 0.0, 0.0], :pinned), Node([6.0, 0.0, 0.0], :pinned),
                      Node([6.0, 4.0, 0.0], :pinned), Node([0.0, 4.0, 0.0], :pinned))
 
-        # wrong dimension throws
-        @test_throws Unitful.DimensionError ShellPatch(1u"m", 1u"m", 1u"m^2", 1u"m", sec)
-        # mixed Quantity and plain arguments throw
-        @test_throws MethodError ShellPatch(1u"m", 1.0, 1u"m", 1u"m", sec)
         # mesh-size keywords and sampling increments take SI numbers only: a Quantity is refused
         @test_throws TypeError Shell(collect(corners()), sec; edge_support_type = :pinned, target_edge_length = 0.5u"m")
         @test_throws TypeError Shell(collect(corners()), sec; edge_support_type = :pinned, target_edge_length = 0.5, refinement_edge_length = 0.1u"m")

@@ -4,20 +4,6 @@
 # ============================================================================
 
 """
-Create a Node with the specified fixity.
-"""
-function _create_node_with_fixity(pos, fixity::Symbol, id::Symbol)
-    return Node(pos, fixity; id)
-end
-
-function _create_node_with_fixity(pos, fixity::Vector{Bool}, id::Symbol)
-    @assert length(fixity) == 6 "Custom fixity must be a 6-element Bool vector"
-    node = Node(pos, :free; id)
-    node.dof = fixity
-    return node
-end
-
-"""
     _level_z(corners) -> Float64
 
 z of every generated node: the mean corner z. The mesher builds a flat surface, so
@@ -606,8 +592,8 @@ end
 # ============================================================================
 
 """
-    _create_shells_from_structured(xs, ys, corners, boundary_pts, interior_nodes,
-                                    section, id, edge_support_type)
+    _create_shells_from_structured(xs, ys, corners, boundary_pts, section, id,
+                                    edge_support_type)
 
 Build ShellTri3 elements from a structured rectangular grid via `_t3blockx`.
 Maps grid nodes to Asap `Node`s with appropriate fixities.
@@ -617,7 +603,6 @@ function _create_shells_from_structured(
     ys::Vector{Float64},
     corners,
     boundary_pts::Vector{Tuple{Float64, Float64}},
-    interior_nodes::Vector{Node},
     section::ShellSection,
     id::Symbol,
     edge_support_type::Union{Symbol, Vector{Bool}}
@@ -627,9 +612,10 @@ function _create_shells_from_structured(
     
     z_val = _level_z(corners)
     
-    # Grid points within tol of a corner (first) or an interior node take that Node.
+    # Grid points within tol of a corner take that Node (the structured path has no
+    # interior nodes, `Shell`).
     tol = 1e-6
-    own = vcat(Node[nd for nd in corners], interior_nodes)
+    own = Node[nd for nd in corners]
     grid = _merge_grid([(nd.position[1], nd.position[2]) for nd in own], tol)
 
     node_array = Vector{Node}(undef, length(mesh_pts))
@@ -641,7 +627,7 @@ function _create_shells_from_structured(
             pos = [pt[1], pt[2], z_val]  # m
             is_edge = _is_on_boundary_edge(pt, boundary_pts, tol)
             fixity = is_edge ? edge_support_type : :free
-            node_array[i] = _create_node_with_fixity(pos, fixity, id)
+            node_array[i] = Node(pos, fixity; id)
         end
     end
     

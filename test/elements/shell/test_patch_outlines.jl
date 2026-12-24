@@ -24,10 +24,10 @@ _tagged_area(shells, id) = sum((_tri_area(s) for s in shells if s.id == id); ini
 @testset "Shell patch outlines are mesh edges" begin
     sec = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)
     stiff = ShellSection(; t = 0.2, E = 3000e9, ν = 0.2, ρ = 0.0)
-    corners() = (Node([0.0u"m", 0.0u"m", 0.0u"m"], :pinned),
-                 Node([6.1u"m", 0.0u"m", 0.0u"m"], :pinned),
-                 Node([6.1u"m", 4.9u"m", 0.0u"m"], :pinned),
-                 Node([0.0u"m", 4.9u"m", 0.0u"m"], :pinned))
+    corners() = (Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :pinned),
+                 Node(ustrip.(u"m", [6.1u"m", 0.0u"m", 0.0u"m"]), :pinned),
+                 Node(ustrip.(u"m", [6.1u"m", 4.9u"m", 0.0u"m"]), :pinned),
+                 Node(ustrip.(u"m", [0.0u"m", 4.9u"m", 0.0u"m"]), :pinned))
     θ = 0.3
     rot = [(2.0 + cos(θ) * x - sin(θ) * y, 3.4 + sin(θ) * x + cos(θ) * y)
            for (x, y) in ((-0.22, -0.31), (0.22, -0.31), (0.22, 0.31), (-0.22, 0.31))]

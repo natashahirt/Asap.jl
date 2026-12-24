@@ -221,13 +221,13 @@ The affine demand map of [`recovery_map`](@ref): for basis column `j`,
 - `C`: `length(rows) × nb`, the load term (member-load fields and sag, applied loads at
   supports);
 - `dofs`: the factor's solve DOFs (rows of `U`);
-- `generation`: the factor's stiffness generation at build;
-- `edits`: the model's edit-log counts at build (levels 1–5, proposal 0060 §2.8); its
+- `_generation`: the factor's stiffness generation at build;
+- `_edits`: the model's edit-log counts at build (levels 1–5, proposal 0060 §2.8); its
   readers refuse it after any later edit of the model, a load edit included (C holds
   loads);
-- `cuts`: the [`ShellCut`](@ref)s of its `:cut` rows (their derivative re-reads them);
-- `frames`: each cut's checked frame (`_cut_frame`), built once with the map;
-- `dep`, `Rdep`: the factor's tied slave DOFs and the rows on them before the link
+- `_cuts`: the [`ShellCut`](@ref)s of its `:cut` rows (their derivative re-reads them);
+- `_frames`: each cut's checked frame (`_cut_frame`), built once with the map;
+- `_dep`, `_Rdep`: the factor's tied slave DOFs and the rows on them before the link
   reduction (`R = Rfull·T`, `Rdep = Rfull[:, dep]`; empty without links): a seed that
   moves a link's slave relative to its master changes `u` there by `δ = dT u_r` beyond
   `T du_r` (0061 §4.2).
@@ -235,19 +235,19 @@ The affine demand map of [`recovery_map`](@ref): for basis column `j`,
 R and C hold stiffness, geometry and load values: rebuild after any size or geometry
 change, or any change to a basis load's value (docs/solve_plan.md §2.4, rebuild rule).
 The map owns its basis loads (0060 §2.5), so an edit of one, as of any object of the
-model, is refused through `edits`.
+model, is refused through `_edits`. Underscored fields are internal (0067 §5.5).
 """
 struct RecoveryMap
     rows::Vector{RecoveryRow}
     R::SparseMatrixCSC{Float64, Int}
     C::Matrix{Float64}
     dofs::Vector{Int}
-    generation::Int
-    edits::NTuple{5, Int}
-    cuts::Vector{ShellCut}               # the `cuts` the map was built with (`:cut` rows)
-    frames::Vector{_CutFrame}            # their frames, as built (audit S-6)
-    dep::Vector{Int}                     # tied slave DOFs (0061 §4.2)
-    Rdep::SparseMatrixCSC{Float64, Int}  # the rows on them before the reduction
+    _generation::Int
+    _edits::NTuple{5, Int}
+    _cuts::Vector{ShellCut}               # the `cuts` the map was built with (`:cut` rows)
+    _frames::Vector{_CutFrame}            # their frames, as built (audit S-6)
+    _dep::Vector{Int}                     # tied slave DOFs (0061 §4.2)
+    _Rdep::SparseMatrixCSC{Float64, Int}  # the rows on them before the reduction
 end
 
 const _FORCE_ROWS = (:P, :Vy, :Vz, :T, :Mz, :My)
@@ -261,10 +261,10 @@ The recovery map of `rows` (a vector of [`RecoveryRow`](@ref)) for the load basi
 `basis` (one vector of loads of `model` per column, as [`load_matrix`](@ref)) on the
 factor `f` (docs/solve_plan.md §2.4):
 
-- R: row `r` is `Σₖ cₖ · Gs[gidₖ, :]`, `Gs = G[:, f.dofs]` (or the selection of
-  `f.dofs` with nothing tied), where `cₖ` is the row's kernel on the k-th unit vector of
+- R: row `r` is `Σₖ cₖ · Gs[gidₖ, :]`, `Gs = G[:, f._dofs]` (or the selection of
+  `f._dofs` with nothing tied), where `cₖ` is the row's kernel on the k-th unit vector of
   its DOFs with no loads: 1 for `:u`, `−stiffness[k]` for `:spring_force`, the row `d` of
-  `Gᵀ S` for `:reaction` (so `R[r, :] = (Gᵀ S G)[d, f.dofs]`),
+  `Gᵀ S` for `:reaction` (so `R[r, :] = (Gᵀ S G)[d, f._dofs]`),
   `_internal_forces!`/`_deflections!` on each of the element's 12 unit vectors, and for
   shell rows the row of the element's `Br` (its kernel on the 18 unit vectors).
 - C: for column `j`, the kernel with `u = 0` and column `j`'s loads: the member loads on
@@ -314,7 +314,7 @@ function recovery_map(model::Model, f::StiffnessFactor,
     # Each cut's link terms (k, s_k) (0061 §5.1); none (and no allocation) without links
     # or shells.
     # The links are the factor's: a link edit since factoring is refused above (0060).
-    cutlinks = (f.G === nothing || f.exclude_shells) ? _NO_CUT_LINKS :
+    cutlinks = (f._G === nothing || f._exclude_shells) ? _NO_CUT_LINKS :
         Vector{Tuple{Int, Int}}[_cut_link_terms(model, fr, model.links) for fr in cutfr]
     f.has_geometric && _check_no_geometric_rows(rows)
     nr = length(rows)
@@ -339,7 +339,7 @@ function recovery_map(model::Model, f::StiffnessFactor,
                 push!(I, r); push!(J, rv[p]); push!(V, nz[p])
             end
         elseif q in _SHELL_ROWS
-            if !f.exclude_shells
+            if !f._exclude_shells
                 sh = model.shell_elements[row.target]::ShellTri3
                 # once per element, not per row (a shell's rows are usually consecutive)
                 row.target == tr_e ||
@@ -347,7 +347,7 @@ function recovery_map(model::Model, f::StiffnessFactor,
                 _shell_coefficients!(I, J, V, r, sh, _shell_row_window(q, Tr)...)
             end
         elseif q === :cut
-            if !f.exclude_shells
+            if !f._exclude_shells
                 c = row.target
                 _cut_coefficients!(I, J, V, r, row.k, model, cuts[c], cutfr[c])
                 if !isempty(cutlinks) && !isempty(cutlinks[c])
@@ -361,12 +361,12 @@ function recovery_map(model::Model, f::StiffnessFactor,
         end
     end
     _load_terms!(C, model, f, rows, basis, sc)
-    f.exclude_shells || _cut_load_terms!(C, model, rows, basis, cuts, cutfr, model.links, cutlinks)
+    f._exclude_shells || _cut_load_terms!(C, model, rows, basis, cuts, cutfr, model.links, cutlinks)
     Rfull = sparse(I, J, V, nr, model.nDOFs)
-    G = f.G
-    R = G === nothing ? Rfull[:, f.dofs] : Rfull * G[:, f.dofs]
+    G = f._G
+    R = G === nothing ? Rfull[:, f._dofs] : Rfull * G[:, f._dofs]
     dep = G === nothing ? Int[] : copy(model._T.dependent)
-    return RecoveryMap(collect(rows), R, C, copy(f.dofs), f.generation, _counts(model._log),
+    return RecoveryMap(collect(rows), R, C, copy(f._dofs), f._generation, _counts(model._log),
                        collect(cuts), cutfr, dep, Rfull[:, dep])
 end
 
@@ -382,11 +382,11 @@ DOFs (rebuild it); and `DimensionMismatch` on sizes.
 """
 function demands!(D::StridedMatrix{Float64}, m::RecoveryMap, f::StiffnessFactor,
                   U::StridedMatrix{Float64})
-    model = f.model::Model                      # `Any` field: assert the model type
-    f.generation == (model._stiffness_generation::Int) || throw(ArgumentError(
+    model = f._model::Model                      # `Any` field: assert the model type
+    f._generation == (model._stiffness_generation::Int) || throw(ArgumentError(
         "demands!: the factor's model changed its stiffness or DOF set since factoring; " *
         "refactor!(f, model), rebuild the recovery map and solve again."))
-    (m.generation == f.generation && m.dofs == f.dofs) || throw(ArgumentError(
+    (m._generation == f._generation && m.dofs == f._dofs) || throw(ArgumentError(
         "demands!: the recovery map was built at another stiffness state or on other " *
         "solve DOFs than the factor; rebuild it with recovery_map."))
     _check_map_edits(m, f, model, "demands!")
@@ -405,8 +405,8 @@ end
 counts of the model's log (0060 §2.8); throws naming the edit otherwise."""
 @inline function _check_map_edits(m::RecoveryMap, f::StiffnessFactor, model::Model, who::String)
     log = model._log
-    _check_snapshot(log, m.edits, _LOADS, who, "RecoveryMap", "Rebuild it with recovery_map.")
-    _check_snapshot(log, f.edits, _VALUES, who, "StiffnessFactor",
+    _check_snapshot(log, m._edits, _LOADS, who, "RecoveryMap", "Rebuild it with recovery_map.")
+    _check_snapshot(log, f._edits, _VALUES, who, "StiffnessFactor",
                     "Call refactor!(f, model), rebuild the recovery map and solve again.")
     return nothing
 end
@@ -475,12 +475,12 @@ factor's copy of `K_G` when it has one: the matrix it solved), as a matrix whose
 the reaction coefficients over the full DOFs."""
 function _reaction_rows(model::Model, f::StiffnessFactor)
     S = _factored_S(model, f)
-    Kg = f.Kg
+    Kg = f._Kg
     Kg === nothing || (S = S + Kg)
-    G = f.G
+    G = f._G
     return G === nothing ? S : transpose(G) * S
 end
-_factored_S(model::Model, f::StiffnessFactor) = f.exclude_shells ?
+_factored_S(model::Model, f::StiffnessFactor) = f._exclude_shells ?
     first(_exclude_shells(model.S, model.frame_elements, model.shell_elements, _NO_DOFS)) : model.S
 
 """
@@ -577,7 +577,7 @@ end
 (`Gᵀ(S + K_G)G`): the force a link applies to its slave is `((S + K_G)u − F)_b`. Not
 called on an `exclude_shells` factor (its cut rows are 0)."""
 function _link_force_S(model::Model, f::StiffnessFactor)
-    Kg = f.Kg
+    Kg = f._Kg
     return Kg === nothing ? model.S : model.S + Kg
 end
 
@@ -726,13 +726,13 @@ end
 """
     _shell_coefficients!(I, J, V, r, el::ShellTri3, o, w1, w2, w3)
 
-R coefficients of shell row `r` in the material frame: `w·el.Br`, pushed at `el.globalID`
-(exact zeros are not stored), where row `r`'s weights are `w1, w2, w3` on `el.Br` rows
+R coefficients of shell row `r` in the material frame: `w·el._Br`, pushed at `el.globalID`
+(exact zeros are not stored), where row `r`'s weights are `w1, w2, w3` on `el._Br` rows
 `o + 1 … o + 3` ([`_shell_row_window`](@ref)).
 """
 function _shell_coefficients!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64}, r::Int,
                               el::ShellTri3, o::Int, w1::Float64, w2::Float64, w3::Float64)
-    Br = el.Br; g = el.globalID
+    Br = el._Br; g = el.globalID
     checkbounds(Br, 8, 18); checkbounds(g, 18)        # once; 0 ≤ o ≤ 5 (_shell_row_window)
     @inbounds for j in 1:18
         c = 0.0 + w1 * Br[o + 1, j] + w2 * Br[o + 2, j] + w3 * Br[o + 3, j]
@@ -744,11 +744,11 @@ end
 """
     _shell_row_window(q, Tr) -> (o, w1, w2, w3)
 
-The weights of quantity `q` on the element-axis resultants `el.Br` (rows `o + 1 … o + 3`),
+The weights of quantity `q` on the element-axis resultants `el._Br` (rows `o + 1 … o + 3`),
 from `Tr`, the element's `_resultant_rotation(_material_frame(el, _stored_axes(el)...)...)`
 (formed once per element in `recovery_map`; it throws there, naming the element, where the
 frame is undefined). Tr is block diagonal (N, M: 3×3; Q: 2×2), so row `q` is non-zero only
-in those three columns (for Q, column 6 is an exact zero): `w·el.Br` over them skips only
+in those three columns (for Q, column 6 is an exact zero): `w·el._Br` over them skips only
 exact-zero terms of the full row, bitwise.
 """
 function _shell_row_window(q::Symbol, Tr::SMatrix{8, 8, Float64})
@@ -760,7 +760,7 @@ end
 """
     _shell_row_weights(q, el, x̂, ẑ) -> NTuple{8}
 
-Weights on the element-axis resultants `[Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz]` (`el.Br`
+Weights on the element-axis resultants `[Nxx, Nyy, Nxy, Mxx, Myy, Mxy, Qxz, Qyz]` (`el._Br`
 rows) giving quantity `q` in the element's material frame: row `q` of
 `_resultant_rotation(_material_frame(el, x̂, ẑ)...)`, with the dual axes of `_dual_shell`
 (so coordinate tangents include the frame; the primal rows take the rotation once per
@@ -827,7 +827,7 @@ function _load_terms!(C::Matrix{Float64}, model::Model, f::StiffnessFactor,
     p = Vector{Float64}(undef, model.nDOFs)
     pf = Vector{Float64}(undef, model.nDOFs)
     buf = Vector{Float64}(undef, 12)
-    G = f.G
+    G = f._G
     for (j, loads) in enumerate(basis)
         c = _basis_rhs!(p, pf, loads, buf, G)
         for load in loads
@@ -906,8 +906,8 @@ function demand_tangent(model::Model, f::StiffnessFactor, rm::RecoveryMap,
     who = "demand_tangent"
     nb, ns, nr = length(basis), length(seeds), length(rm.rows)
     _check_demand_sens(f, rm, nb, who)
-    size(dU) == (length(f.dofs), nb, ns) || throw(DimensionMismatch(
-        "$who: dU is $(size(dU)); expected $((length(f.dofs), nb, ns))."))
+    size(dU) == (length(f._dofs), nb, ns) || throw(DimensionMismatch(
+        "$who: dU is $(size(dU)); expected $((length(f._dofs), nb, ns))."))
     # Checks of U, the factor, the basis and the seeds; the reaction partials.
     rhs, X, lt = _basis_tangent_rhs(model, f, U, basis, seeds, who)
     dD = Array{Float64}(undef, nr, nb, ns)
@@ -916,7 +916,7 @@ function demand_tangent(model::Model, f::StiffnessFactor, rm::RecoveryMap,
         moves = _moves(lt, j)
         isempty(moves) && continue                   # a seed that moves a link (0061 §4.2):
         δ = _link_delta!(zeros(model.nDOFs, nb), model, moves, X)
-        mul!(view(dD, :, :, j), rm.Rdep, δ[rm.dep, :], 1.0, 1.0)      # + Rdep δ
+        mul!(view(dD, :, :, j), rm._Rdep, δ[rm._dep, :], 1.0, 1.0)      # + Rdep δ
         γ = _link_dGt!(zeros(model.nDOFs, nb), model, moves, lt.force, 1.0)
         for (r, row) in enumerate(rm.rows)           # + (dTᵀc)[d] on reaction rows
             row.quantity === :reaction &&
@@ -998,9 +998,9 @@ function demand_adjoint(model::Model, f::StiffnessFactor, rm::RecoveryMap,
         end
     end
     μ = nothing                                      # W on the slaves' displacements (Rdep)
-    if !isempty(rm.dep)
+    if !isempty(rm._dep)
         μ = zeros(model.nDOFs, nb)
-        μ[rm.dep, :] = transpose(rm.Rdep) * Wf
+        μ[rm._dep, :] = transpose(rm._Rdep) * Wf
     end
     g, X, lt = _basis_adjoint(model, f, U, basis, Matrix(transpose(rm.R) * Wf), Wres, Wlink, μ, seeds, who)
     force = lt === nothing ? nothing : lt.force
@@ -1025,10 +1025,10 @@ end
 """Checks shared by `demand_tangent` and `demand_adjoint`: the map at `f`'s state and its
 basis width."""
 function _check_demand_sens(f::StiffnessFactor, rm::RecoveryMap, nb::Int, who::String)
-    (rm.generation == f.generation && rm.dofs == f.dofs) || throw(ArgumentError(
+    (rm._generation == f._generation && rm.dofs == f._dofs) || throw(ArgumentError(
         "$who: the recovery map was built at another stiffness state or on other solve " *
         "DOFs than the factor; rebuild it with recovery_map."))
-    _check_map_edits(rm, f, f.model::Model, who)
+    _check_map_edits(rm, f, f._model::Model, who)
     size(rm.C, 2) == nb || throw(DimensionMismatch(
         "$who: the map's basis has $(size(rm.C, 2)) columns; basis has $nb."))
     return nothing
@@ -1080,7 +1080,7 @@ function _partial_context(model::Model, f::StiffnessFactor, rm::RecoveryMap, bas
         member = (by_el = by_el, buf = _FrameKBuffers(Td), sc = _dual_row_scratch(Td))
     end
     cut = nothing
-    if !f.exclude_shells && any(row -> row.quantity === :cut, rm.rows)
+    if !f._exclude_shells && any(row -> row.quantity === :cut, rm.rows)
         areas = [IdDict{ShellTri3, Vector{AreaLoad}}() for _ in 1:nb]
         for (b, loads) in enumerate(basis), load in loads
             load isa AreaLoad || continue
@@ -1088,9 +1088,9 @@ function _partial_context(model::Model, f::StiffnessFactor, rm::RecoveryMap, bas
                 sh isa ShellTri3 && push!(get!(() -> AreaLoad[], areas[b], sh), load)
             end
         end
-        cut = (areas = areas, frames = rm.frames)
+        cut = (areas = areas, frames = rm._frames)
     end
-    return (nb = nb, member = member, cut = cut, shells = !f.exclude_shells)
+    return (nb = nb, member = member, cut = cut, shells = !f._exclude_shells)
 end
 
 """The one-station scratch of a member row evaluated in the dual number type `Td`
@@ -1140,7 +1140,7 @@ end
 nothing tied, `−rhs[d, b, j]`). Column `d` of `G` is the identity plus each slave tied to a
 supported master's DOF d (0061 §4.1)."""
 function _add_reaction_partials!(dD, model, f::StiffnessFactor, rm::RecoveryMap, rhs::Array{Float64, 3})
-    G = f.G
+    G = f._G
     for (r, row) in enumerate(rm.rows)
         row.quantity === :reaction || continue
         d = model.nodes[row.target].globalID[row.k]
@@ -1165,12 +1165,12 @@ cut rows are 0, is refused by the sensitivities).
 """
 function _cut_link_entries(model::Model, f::StiffnessFactor, rm::RecoveryMap)
     entries = NTuple{4, Int}[]
-    f.G === nothing && return entries
+    f._G === nothing && return entries
     terms = Dict{Int, Vector{Tuple{Int, Int}}}()
     for (r, row) in enumerate(rm.rows)
         row.quantity === :cut || continue
         c = row.target
-        for (ℓ, s) in get!(() -> _cut_link_terms(model, rm.frames[c], model.links), terms, c)
+        for (ℓ, s) in get!(() -> _cut_link_terms(model, rm._frames[c], model.links), terms, c)
             push!(entries, (r, row.k, ℓ, s))
         end
     end
@@ -1185,7 +1185,7 @@ function _foreach_cut_link_coef(fn, model::Model, rm::RecoveryMap, lk)
         l = model.links[ℓ]
         b = l.nodeB
         c = rm.rows[r].target
-        wF, wM = _cut_weights(k, b.position, rm.cuts[c].origin, rm.frames[c])
+        wF, wM = _cut_weights(k, b.position, rm._cuts[c].origin, rm._frames[c])
         for i in 1:6
             _link_ties(l, i) || continue
             w = s * (i <= 3 ? wF[i] : wM[i - 3])
@@ -1207,7 +1207,7 @@ function _foreach_cut_link_arm(fn, model::Model, rm::RecoveryMap, lk, force, s::
         l = model.links[ℓ]
         dx = _seed_of(idx, l.nodeB)
         dx == _ZERO3 && continue
-        fr = rm.frames[rm.rows[r].target]
+        fr = rm._frames[rm.rows[r].target]
         da = _cross3(k == 2 ? fr.t : fr.ν, dx)
         gB = l.nodeB.globalID
         for b in axes(rm.C, 2)
@@ -1287,7 +1287,7 @@ function _foreach_shell_partial(fn, model::Model, rm::RecoveryMap, X::Matrix{Flo
     areas, frames = pc.cut.areas, pc.cut.frames       # the map's, built once (A-148, S-6)
     for (r, row) in enumerate(rm.rows)
         row.quantity === :cut || continue
-        cut, fr = rm.cuts[row.target], frames[row.target]
+        cut, fr = rm._cuts[row.target], frames[row.target]
         for e in cut.elements
             el = shells[e]::ShellTri3
             moved = touched(el)
@@ -1337,7 +1337,7 @@ function _dual_shell(el::ShellTri3, idx::_SeedIndex)
     Br = zeros(eltype(s.A), 8, 18)
     K = _shell_K_global(el, X, s, Br)
     _check_primal_K(K, el.K, "shell element (id :$(el.id))")
-    _check_primal_K(Br, el.Br, "shell element (id :$(el.id)), resultant map")
+    _check_primal_K(Br, el._Br, "shell element (id :$(el.id)), resultant map")
     E_G, _, _ = _shell_frame(X)
     return (X = X, K = K, Br = Br, x̂ = (E_G[1, 1], E_G[2, 1], E_G[3, 1]),
             ẑ = (E_G[1, 3], E_G[2, 3], E_G[3, 3]))
