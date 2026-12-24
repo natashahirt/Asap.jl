@@ -148,6 +148,12 @@ the reordered operation named in the commit.
   `portal` 733 → 732, `rigidlink` 282 → 281, `shell` 1004 → 1002, `springs` 284 → 283;
   4969 → 4962 leaves, `MIN_LEAVES` 4957 → 4950, margin 12 kept. Every common leaf is bitwise
   identical against 40feb35.
+- The certified sparse eigen solve (24 Dec 2026, proposal 0066 piece 1,
+  `review/0066-sparse-eigen`): modal and pencil eigenpairs move at round-off, and the exact
+  frame solve's mode shapes with them (its starting estimates). 58 leaves, named in
+  `named_changes_40feb35_to_0066p1.txt` with their `--rtol=1e-12` verdicts (51 within; the
+  composite ω by 1.8e-9 and 2.7e-9 relative, where the sparse side matches a 256-bit Rayleigh
+  quotient to 5e-13 and the dense side did not). No leaf count changes.
 - 0061 piece 5 (21 Dec 2026): modal analysis and buckling read the model's links, so the
   `rigidlink` block gains a linked modal and a linked buckling case (`rigidlink/modal_links`,
   `rigidlink/buckling_links`; `rec_modal!`/`rec_buckling!` record the reduced pencil

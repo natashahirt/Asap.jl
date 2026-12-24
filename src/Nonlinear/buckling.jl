@@ -83,6 +83,10 @@ starting estimates of the exact frame solve otherwise), through the model's rigi
 (`TᵀST`, `TᵀKgT`, `φ = Tφ_r`; proposal 0061 §3.1). Returns a `BucklingResult`.
 """
 function _solve_buckling_eigen(model::Model, Kg::AbstractMatrix{Float64}, n_requested::Int)
+    n_free = length(_eigen_reduction(model).dofs)
+    1 <= n_requested <= n_free || throw(ArgumentError(
+        "solve_buckling!: n = $n_requested, but the model has $n_free free DOFs (not tied by a " *
+        "link); ask for 1 to $n_free."))
     eigvals, eigvecs, bound, cnt = _buckling_pencil(model, Kg, n_requested)
     if isempty(eigvals)
         @warn "No valid buckling modes found"
@@ -110,73 +114,37 @@ end
     _buckling_pencil(model, Kg, n) -> (λ, Φ_free, bound, count)
 
 The up to `n` smallest positive load factors of the pencil `(S + λ Kg)φ = 0` on the free DOFs
-and their eigenvectors (free DOFs, columns), sorted, with their certificate (proposal 0066
-§2.7): `count` load factors of the pencil lie in (0, `bound`). `bound` comes from the factors
-found ([`_eig_certificate`](@ref)): above the last one's cluster, or the cutoff `1/μ_cut`
-(below) when fewer were found, `Inf` when no μ is positive. A finite `bound`'s `count` is the
-inertia of `K + bound·Kg` (the number of its negative eigenvalues, Bunch–Kaufman), not the
-number of factors found: the round-off factors of a model in tension (1e16 and up, register
-A-782) are then counted as what they are, so `count < length(load_factors)` exposes them. Through the model's rigid links the
-pencil is `(TᵀST, TᵀKgT)` on the DOFs no link ties (`_eigen_reduction`, 0061 §3.1) and the
-vectors are on those DOFs.
+and their eigenvectors (free DOFs, columns, S-orthonormal), sorted, with their certificate:
+exactly `count` load factors lie in (0, `bound`). Through the model's rigid links the pencil is
+`(TᵀST, TᵀKgT)` on the DOFs no link ties (`_eigen_reduction`, 0061 §3.1) and the vectors are on
+those DOFs. `1 ≤ n ≤` those DOFs (the callers check it).
+
+The certified sparse solve (proposal 0066 §2.4): on the stiffness factor, C = L⁻¹(−Kg)L⁻ᵀ has
+μ = 1/λ, compression μ > 0 and tension μ < 0. A factor above λ_max = 1/μ_cut, μ_cut =
+1e-10·ρ (ρ the spectral radius of C, the largest tension or compression effect), is
+round-off, not buckling. The count of `S + λ_max Kg` (SSIDS) gives the number of factors below
+λ_max: none returns an empty result certified "no load factor in (0, λ_max)"; fewer than `n`
+returns those, with that bound. `Kg = 0` returns `(Inf, 0)`. A stiffness that is not
+positive definite throws at the factor (fail loudly).
 """
 function _buckling_pencil(model::Model, Kg::AbstractMatrix{Float64}, n_requested::Int)
     _check_synced(model._log, _VALUES, "solve_buckling!")   # S and K_G hold the inputs (0060)
     red = _eigen_reduction(model)
     n_free = length(red.dofs)
     n_free == 0 && error("No free DOFs - cannot perform buckling analysis")
-    n_requested = min(n_requested, n_free)
-    K_ff = Matrix(_reduce_pencil(red, model.S))
-    Kg_ff = Matrix(_reduce_pencil(red, Kg))
-    
-    # Make symmetric (handle numerical asymmetry)
-    K_sym = Symmetric(0.5 * (K_ff + K_ff'))
-    Kg_sym = Symmetric(0.5 * (Kg_ff + Kg_ff'))
-    
-    # Solve buckling eigenvalue problem: (K + λ·Kg)φ = 0, as the symmetric-definite pencil
-    # (−Kg)φ = μ·K·φ, μ = 1/λ (K positive definite on the free DOFs; real μ and φ). The
-    # non-symmetric form eigen(K⁻¹(−Kg)) left eigenvector residuals up to ~1e-7 relative
-    # (its eigenvectors are only K-orthogonal); this one is backward stable, ~1e-15. A K
-    # that is not positive definite throws (fail loudly).
-    eigresult = eigen(-Kg_sym, K_sym)
-    eigvals_raw = eigresult.values
-    eigvecs_raw = eigresult.vectors
-    
-    # Convert: λ_buckling = 1/eigenvalue (for positive eigenvalues). The cutoff is
-    # relative to the largest positive μ, so it does not depend on the size of the
-    # reference load (an absolute cutoff dropped every mode of a small reference load),
-    # and a large negative μ (a slender member in tension) cannot hide a compression mode.
-    μ_cut = 1e-10 * maximum(eigvals_raw; init = 0.0)
-    valid_eigvals = Float64[]
-    valid_vecs = Vector{Float64}[]
-    for i in eachindex(eigvals_raw)
-        μ = eigvals_raw[i]
-        if μ > μ_cut  # Positive eigenvalue → positive buckling factor
-            push!(valid_eigvals, 1.0 / μ)
-            push!(valid_vecs, eigvecs_raw[:, i])
-        end
-    end
-    
-    # Every factor of the pencil below 1/μ_cut is in valid_eigvals (a μ in (0, μ_cut] is a
-    # factor ≥ 1/μ_cut), so the certificate is read from them (0066 §2.7).
-    λtop = μ_cut > 0 ? 1.0 / μ_cut : Inf
-    isempty(valid_eigvals) && return Float64[], zeros(n_free, 0), λtop, _pencil_count(K_sym, Kg_sym, λtop)
-    
-    # Sort by buckling factor (lowest first = most critical)
-    perm = sortperm(valid_eigvals)
-    n = min(n_requested, length(valid_eigvals))
-    bound, cnt = _eig_certificate(valid_eigvals[perm], n, λtop)
-    return valid_eigvals[perm][1:n], reduce(hcat, valid_vecs[perm][1:n]), bound, _pencil_count(K_sym, Kg_sym, bound, cnt)
-end
-
-"""The count of the pencil's load factors in (0, `bound`): the number of negative eigenvalues
-of `K + bound·Kg` (Sylvester; K positive definite), from its Bunch–Kaufman factor (0066 §2.7).
-`Inf` gives `cnt` (every factor was found). Zero pivots count as non-negative, as in the
-exact frame solve's count (`_buckling_count`): they occur where `bound·Kg` swamps K in
-rounding (a model in tension, `bound` ≥ 1e16)."""
-function _pencil_count(K::Symmetric{Float64}, Kg::Symmetric{Float64}, bound::Float64, cnt::Int = 0)
-    isfinite(bound) || return cnt
-    return inertia(bunchkaufman(Symmetric(K .+ bound .* Kg); check = false))[2]
+    1 <= n_requested <= n_free || throw(ArgumentError(
+        "solve_buckling!: n = $n_requested, but the pencil has $n_free free DOFs (not tied by a " *
+        "link); ask for 1 to $n_free."))
+    f = factor_stiffness(model)
+    K_r = _reduce_pencil(red, model.S)
+    B = sparse(-_reduce_pencil(red, Kg))
+    none = (Float64[], zeros(n_free, 0))
+    ρ = _spectral_radius(f._F, B, "solve_buckling!")
+    ρ == 0 && return none..., Inf, 0                       # no geometric stiffness at all
+    λmax = 1 / (1e-10 * ρ)
+    νtop = _inertia_count(K_r .- λmax .* B, "solve_buckling!")
+    νtop == 0 && return none..., λmax, 0                   # nothing compressed below λ_max
+    return _certified_lowest(f._F, K_r, B, min(n_requested, νtop), λmax, νtop, "solve_buckling!")
 end
 
 # =============================================================================
@@ -745,7 +713,8 @@ compressed (no root at any λ).
 """
 function _exact_buckling(model::Model, n::Int)
     prob = _BucklingProblem(model)
-    λhat, Vhat, _, _ = _buckling_pencil(model, _first_order_kg(model), n)
+    # the pencil's factors are the starting estimates (a frame may have more roots than DOFs)
+    λhat, Vhat, _, _ = _buckling_pencil(model, _first_order_kg(model), min(n, length(prob.dofs)))
     up = _buckling_upper(prob, λhat, n, λ -> _buckling_count(prob, λ)[1])
     st = _BucklingSearch(prob, n, λhat, Vhat, Float64[], Vector{Float64}[], Int[])
     up === nothing || _isolate!(st, 0.0, 0, up[1], up[2])

@@ -23,6 +23,9 @@ concurrency:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+  # SPRAL SSIDS (the eigen solves' inertia count) needs both before Asap loads (0066 §9b N1)
+  OMP_CANCELLATION: "TRUE"
+  OMP_PROC_BIND: "TRUE"
 
 jobs:
   test:

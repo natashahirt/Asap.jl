@@ -188,7 +188,11 @@ function _check_m_orthonormal(Φ::AbstractMatrix{Float64}, M, modes, who::String
     return nothing
 end
 
-_modal_complete(model, r::ModalResult) = length(r.omegas) == length(_eigen_reduction(model).dofs)   # every mode of the reduced problem (0061)
+"""Whether the last mode's upper neighbour is known to be outside its cluster: the certificate
+counts no eigenvalue below `r.bound` beyond the modes returned, and `bound` lies more than
+`_EIG_CLUSTER_RTOL` above the last mode (0066 §5.1, §2.7; `bound = Inf` when every mode is in
+`r`)."""
+_modal_complete(r::ModalResult) = r.count == length(r.omegas)
 
 """
     modal_tangent(model, r::ModalResult, modes::AbstractVector{<:Integer},
@@ -211,8 +215,9 @@ shell section A, B, D, As (K) and m, I (M), spring stiffness (K). Requires
 
 Throws an `ArgumentError` for:
 - a mode in a cluster of repeated or nearly repeated eigenvalues (relative gap ≤
-  `_EIG_CLUSTER_RTOL`), naming the cluster; the last mode of `r` (its upper neighbour is
-  unknown: request one more mode), unless `r` holds every mode of the model;
+  `_EIG_CLUSTER_RTOL`), naming the cluster; the last mode of `r` when its certificate counts
+  more eigenvalues below `r.bound` than `r` holds (`r.count > length(r.omegas)`: its cluster
+  was cut, request more modes);
 - a result that is not an eigenpair of the model now (backward error >
   `_EIG_RESULT_RTOL`) or whose shapes are not mass-orthonormal; a touched element whose
   stored stiffness differs from its current geometry and properties;
@@ -223,7 +228,7 @@ function modal_tangent(model::Model, r::ModalResult,
                        modes::AbstractVector{<:Integer}, seeds::AbstractVector{ParameterSeed})
     who = "modal_tangent"
     λ, M, red = _modal_state(model, r, modes, who)
-    complete = _modal_complete(model, r)
+    complete = _modal_complete(r)
     for i in modes
         _check_simple(λ, Int(i), length(r.omegas), complete, who, "mode")
     end
@@ -289,8 +294,8 @@ cluster matrix `Φᵀ(dK − λdM)Φ + Δᵀ(K − λM)Φ + Φᵀ(K − λM)Δ`,
 eigenvalues are not (they coincide or cross), and it does not depend on which orthonormal
 basis of the cluster the eigensolver returned. `modes` must be a union of whole clusters:
 its first and last modes must be separated from their outer neighbours by more than
-`_EIG_CLUSTER_RTOL`, and it may not end on the last mode of `r` (unless `r` holds every
-mode). Inside, the modes may be repeated or distinct. Same inputs, seeds, checks and
+`_EIG_CLUSTER_RTOL`, and it may not end on the last mode of `r` when `r.count >
+length(r.omegas)` (a cut cluster). Inside, the modes may be repeated or distinct. Same inputs, seeds, checks and
 errors as [`modal_tangent`](@ref) otherwise.
 """
 function modal_cluster_tangent(model::Model, r::ModalResult,
@@ -298,7 +303,7 @@ function modal_cluster_tangent(model::Model, r::ModalResult,
     who = "modal_cluster_tangent"
     isempty(modes) && throw(ArgumentError("$who: the mode range is empty."))
     λ, M, red = _modal_state(model, r, modes, who)
-    complete = _modal_complete(model, r)
+    complete = _modal_complete(r)
     lo = first(_eig_cluster(λ, first(modes), length(r.omegas), complete, who, "mode"))
     hi = last(_eig_cluster(λ, last(modes), length(r.omegas), complete, who, "mode"))
     (lo == first(modes) && hi == last(modes)) || throw(ArgumentError(
@@ -329,7 +334,7 @@ function mode_shape_tangent(model::Model, r::ModalResult,
                             modes::AbstractVector{<:Integer}, seeds::AbstractVector{ParameterSeed})
     who = "mode_shape_tangent"
     λ, M, red = _modal_state(model, r, modes, who)
-    complete = _modal_complete(model, r)
+    complete = _modal_complete(r)
     for i in modes
         _check_simple(λ, Int(i), length(r.omegas), complete, who, "mode")
     end
@@ -401,6 +406,9 @@ function modal_participation_tangent(model::Model, r::ModalResult,
     who = "modal_participation_tangent"
     dΦ = mode_shape_tangent(model, r, modes, seeds)
     M, B, F, red = _participation_state(model, r, who)
+    isempty(F.massless) || throw(ArgumentError(
+        "$who: the model has massless DOFs (global $(red.dofs[F.massless])); the derivative of " *
+        "the all-modes total is not available for a singular mass (interim guard, 0066 §5.2)."))
     Rg = _ground_influence(model)
     Y = _expand(red, F \ _reduce(red, B), model.nDOFs)       # y = T M_r⁻¹ Tᵀ B
     Bres = red.G === nothing ? nothing : B .- M * Y        # B − M y: zero on the reduced DOFs

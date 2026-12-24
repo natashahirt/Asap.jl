@@ -1,3 +1,8 @@
+# 0066 §9b N1: SPRAL SSIDS (the inertia count) needs both OpenMP variables TRUE before Asap,
+# and with it SPRAL_jll's OpenMP runtime, loads; set here when unset (a value set otherwise is
+# kept, and the counts then fail loudly).
+get!(ENV, "OMP_CANCELLATION", "TRUE")
+get!(ENV, "OMP_PROC_BIND", "TRUE")
 using Asap
 using Test
 using LinearAlgebra
@@ -136,6 +141,7 @@ empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
         include("derivatives/test_link_stability.jl")          # 0061 piece 5: buckling and P-Δ through T (L1, D7)
         include("dynamics/test_modal_participation.jl")   # B6.low-rank-public: closed form and hand values
         include("dynamics/test_eigen_certificate.jl")     # 0066 §2.7: bound and count
+        include("dynamics/test_sparse_eigen.jl")          # 0066 piece 1: certified sparse solve, SSIDS count
         include("derivatives/test_pdelta_sensitivities.jl")
         include("derivatives/test_stability_function_derivatives.jl")
     end

@@ -1,0 +1,352 @@
+# =============================================================================
+# The certified sparse eigen solve (proposal 0066, approved 22 Dec 2026)
+# =============================================================================
+#
+# One routine for the modal pencil (K, M_r) and the linear buckling pencil (K, −K_G,r):
+# Krylov–Schur (ArnoldiMethod) on C = L⁻¹BL⁻ᵀ, K = PᵀLLᵀP the stiffness factor (shift-invert
+# at σ = 0, §1.1), Rayleigh–Ritz, checks on the pairs, and an inertia count of K − σB by
+# SPRAL's SSIDS (Sylvester's law of inertia, §2.2) that certifies no eigenvalue below the
+# returned bound is missing. The count's binding is the first half of this file.
+
+# -----------------------------------------------------------------------------
+# SPRAL SSIDS: the inertia count (§1.3)
+# -----------------------------------------------------------------------------
+
+# Mirrors of `struct spral_ssids_options` and `struct spral_ssids_inform` (spral_ssids.h of
+# SPRAL_jll 2025.9.18, field for field).
+struct _SsidsOptions
+    array_base::Cint
+    print_level::Cint
+    unit_diagnostics::Cint
+    unit_error::Cint
+    unit_warning::Cint
+    ordering::Cint
+    nemin::Cint
+    ignore_numa::Bool
+    use_gpu::Bool
+    min_gpu_work::Int64
+    max_load_inbalance::Cfloat
+    gpu_perf_coeff::Cfloat
+    scaling::Cint
+    small_subtree_threshold::Int64
+    cpu_block_size::Cint
+    action::Bool
+    pivot_method::Cint
+    small::Cdouble
+    u::Cdouble
+    unused::NTuple{80, UInt8}
+end
+
+struct _SsidsInform
+    flag::Cint
+    matrix_dup::Cint
+    matrix_missing_diag::Cint
+    matrix_outrange::Cint
+    matrix_rank::Cint
+    maxdepth::Cint
+    maxfront::Cint
+    num_delay::Cint
+    num_factor::Int64
+    num_flops::Int64
+    num_neg::Cint
+    num_sup::Cint
+    num_two::Cint
+    stat::Cint
+    cuda_error::Cint
+    cublas_error::Cint
+    maxsupernode::Cint
+    unused::NTuple{76, UInt8}
+end
+
+"""The SSIDS options, pinned (0066 §1.3) so that a SPRAL update cannot change them: 1-based
+CSC, no output, METIS ordering (`ordering = 1`), no scaling, threshold partial pivoting
+(`pivot_method = 2`, `u = 0.01`, `small = 1e-20`), and `action = false`: a singular matrix
+stops the factorization instead of continuing (its count is not an inertia). Every other
+field (block sizes, GPU, NUMA) is SPRAL's default and affects speed only."""
+function _ssids_options()
+    o = Ref{_SsidsOptions}()
+    ccall((:spral_ssids_default_options, SPRAL_jll.libspral), Cvoid, (Ref{_SsidsOptions},), o)
+    x = o[]
+    return _SsidsOptions(Cint(1), Cint(-1), x.unit_diagnostics, x.unit_error, x.unit_warning,
+        Cint(1), x.nemin, x.ignore_numa, false, x.min_gpu_work, x.max_load_inbalance,
+        x.gpu_perf_coeff, Cint(0), x.small_subtree_threshold, x.cpu_block_size, false,
+        Cint(2), 1e-20, 0.01, x.unused)
+end
+
+"""The OpenMP variables SSIDS needs (flag −53 without `OMP_CANCELLATION`, warning +50
+without `OMP_PROC_BIND`). Both must be `TRUE` before Asap loads (0066 §9b N1, user 24 Dec
+2026): the OpenMP runtime reads them when SPRAL_jll loads, before `__init__` runs, so setting
+them in-process has no effect."""
+const _SSIDS_OMP = ("OMP_CANCELLATION", "OMP_PROC_BIND")
+
+"""At load (`__init__`): forward the LP64 OpenBLAS (SSIDS calls `dgemm_` with 32-bit
+integers) to libblastrampoline beside Julia's ILP64 one, replacing nothing (`clear = false`).
+The OpenMP variables are not set here (`_SSIDS_OMP`)."""
+function _ssids_init!()
+    LinearAlgebra.BLAS.lbt_forward(OpenBLAS32_jll.libopenblas_path; clear = false)
+    return nothing
+end
+
+"""Throw unless SSIDS can run here: both OpenMP variables `TRUE` and an LP64 BLAS loaded in
+libblastrampoline (another package may have cleared it after load)."""
+function _ssids_check_environment(who::String)
+    for v in _SSIDS_OMP
+        uppercase(get(ENV, v, "")) == "TRUE" || error(
+            "$who: the inertia count (SPRAL SSIDS) needs the environment variable $v=TRUE " *
+            "before Julia loads Asap; it is $(repr(get(ENV, v, nothing))). Start Julia with " *
+            "both set, e.g. `OMP_CANCELLATION=TRUE OMP_PROC_BIND=TRUE julia`; setting them " *
+            "after `using Asap` has no effect (0066 §9b N1).")
+    end
+    any(l -> l.interface === :lp64, LinearAlgebra.BLAS.get_config().loaded_libs) || error(
+        "$who: no LP64 BLAS is loaded in libblastrampoline, which the inertia count (SPRAL " *
+        "SSIDS) needs; something cleared the one Asap forwards at load. Reload it with " *
+        "`LinearAlgebra.BLAS.lbt_forward(OpenBLAS32_jll.libopenblas_path; clear = false)`.")
+    return nothing
+end
+
+"""
+    _inertia_count(A, who) -> Int
+
+The number of negative eigenvalues of the symmetric sparse matrix `A` by SSIDS's
+threshold-pivoted LDLᵀ (1×1 and 2×2 pivots; backward stable, so it is the inertia of a
+matrix near `A`, 0066 §1.3). `A` is symmetrized here, `(A + Aᵀ)/2`, and only that
+symmetrization is used anywhere (its lower triangle goes to SSIDS). Throws on any
+nonzero SSIDS flag, warnings included, and unless the factor has full rank.
+"""
+function _inertia_count(A::SparseMatrixCSC{Float64, Int}, who::String)
+    n = size(A, 1)
+    size(A, 2) == n || throw(DimensionMismatch("$who: the inertia count needs a square matrix"))
+    _ssids_check_environment(who)
+    L = tril((A .+ transpose(A)) ./ 2)
+    ptr = Vector{Int64}(L.colptr); row = Vector{Cint}(L.rowval); val = L.nzval
+    opt = Ref(_ssids_options()); inf = Ref{_SsidsInform}()
+    akeep = Ref{Ptr{Cvoid}}(C_NULL); fkeep = Ref{Ptr{Cvoid}}(C_NULL)
+    try
+        ccall((:spral_ssids_analyse, SPRAL_jll.libspral), Cvoid,
+            (Bool, Cint, Ptr{Cint}, Ptr{Int64}, Ptr{Cint}, Ptr{Cdouble}, Ref{Ptr{Cvoid}},
+             Ref{_SsidsOptions}, Ref{_SsidsInform}),
+            false, Cint(n), C_NULL, ptr, row, val, akeep, opt, inf)
+        _ssids_flag(inf[], who, "analyse")
+        ccall((:spral_ssids_factor, SPRAL_jll.libspral), Cvoid,
+            (Bool, Ptr{Int64}, Ptr{Cint}, Ptr{Cdouble}, Ptr{Cdouble}, Ptr{Cvoid}, Ref{Ptr{Cvoid}},
+             Ref{_SsidsOptions}, Ref{_SsidsInform}),
+            false, ptr, row, val, C_NULL, akeep[], fkeep, opt, inf)
+        _ssids_flag(inf[], who, "factor")
+        inf[].matrix_rank == n || error(
+            "$who: the inertia count's factor has rank $(inf[].matrix_rank) < $n: the matrix " *
+            "is singular, so its count is not an inertia.")
+        return Int(inf[].num_neg)
+    finally
+        ccall((:spral_ssids_free, SPRAL_jll.libspral), Cint, (Ref{Ptr{Cvoid}}, Ref{Ptr{Cvoid}}),
+              akeep, fkeep)
+    end
+end
+
+@noinline function _ssids_flag(inf::_SsidsInform, who::String, phase::String)
+    inf.flag == 0 && return nothing
+    hint = inf.flag == -53 ? " (OMP_CANCELLATION was not TRUE when the OpenMP runtime loaded: start Julia with OMP_CANCELLATION=TRUE OMP_PROC_BIND=TRUE)" :
+           inf.flag == 50 ? " (OMP_PROC_BIND was not TRUE when the OpenMP runtime loaded: start Julia with OMP_CANCELLATION=TRUE OMP_PROC_BIND=TRUE)" : ""
+    error("$who: SPRAL SSIDS $phase returned flag $(inf.flag)$hint; the inertia count needs flag 0.")
+end
+
+# -----------------------------------------------------------------------------
+# The operator C = L⁻¹BL⁻ᵀ on the stiffness factor, and its deflation
+# -----------------------------------------------------------------------------
+
+"""`C x = L⁻¹ B L⁻ᵀ x` on the CHOLMOD factor `F` of K (`K = PᵀLLᵀP`): symmetric; its
+eigenvalues are μ = 1/λ of the pencil (K, B), its vectors y with φ = L⁻ᵀy (`F.UP \\ y`).
+`Q`, when given, deflates: `(I − QQᵀ) C (I − QQᵀ)`."""
+struct _ShiftInvert{TF}
+    F::TF
+    B::SparseMatrixCSC{Float64, Int}
+    Q::Matrix{Float64}
+end
+Base.size(op::_ShiftInvert) = (size(op.B, 1), size(op.B, 1))
+Base.size(op::_ShiftInvert, i::Int) = size(op.B, 1)
+Base.eltype(::_ShiftInvert) = Float64
+LinearAlgebra.issymmetric(::_ShiftInvert) = true
+_deflate(Q::Matrix{Float64}, x) = isempty(Q) ? x : x .- Q * (transpose(Q) * x)
+_apply(op::_ShiftInvert, x::AbstractVector{Float64}) =
+    _deflate(op.Q, op.F.PtL \ (op.B * (op.F.UP \ _deflate(op.Q, Vector{Float64}(x)))))
+LinearAlgebra.mul!(y::AbstractVector{Float64}, op::_ShiftInvert, x::AbstractVector{Float64}) =
+    (y .= _apply(op, x); y)
+
+"""An orthonormal basis of the wanted invariant subspace of `op` from Krylov–Schur, `nev`
+pairs of largest real part, start vector `v1`. Throws unless ArnoldiMethod converged."""
+function _krylov_basis(op::_ShiftInvert, nev::Int, v1::Vector{Float64}, who::String)
+    # subspace: ArnoldiMethod's default, min(max(20, 2nev), n) (`_eig_maxdim`)
+    dec, hist = partialschur(op; nev = nev, which = :LR, tol = _EIG_KRYLOV_TOL, v1 = v1)
+    hist.converged || throw(AsapAnalysisError(:nonconvergence,
+        "$who: the Krylov–Schur eigen solve did not converge ($(hist.nconverged) of $nev " *
+        "pairs after $(hist.mvproducts) operator products).",
+        (dofs = Int[], nodes = Int[], local_dofs = Int[])))
+    return Matrix{Float64}(dec.Q)
+end
+
+"""The Krylov–Schur tolerance on C, relative (0066 §8: fixed, no keyword; the checks on the
+pairs and the count decide acceptance, not this)."""
+const _EIG_KRYLOV_TOL = 1e-12
+"""The extra pairs computed beyond the k wanted (0066 §2.2), and the most pairs the gap
+search asks for before it throws naming the cluster."""
+const _EIG_EXTRA = 2
+const _EIG_MAX_EXTRA = 32
+"""ArnoldiMethod's subspace for `nev` pairs; the Krylov space is the whole space when it
+reaches n (§2.6)."""
+_eig_maxdim(nev::Int) = max(20, 2 * nev)
+
+# -----------------------------------------------------------------------------
+# The certified solve (§2.2)
+# -----------------------------------------------------------------------------
+
+"""
+    _certified_lowest(F, K, B, k, λtop, νtop, who) -> (λ, Φ, bound, count)
+
+The `k` lowest eigenvalues λ > 0 of the symmetric pencil `(K − λB)φ = 0` (K positive definite
+with CHOLMOD factor `F`; B symmetric, semi-definite for modes, indefinite for buckling) and
+their vectors (columns of `Φ`, K-orthonormal), with the certificate: exactly `count`
+eigenvalues lie in (0, `bound`) (Sylvester's law of inertia on `K − bound·B`, SSIDS).
+`λtop` is the largest λ of interest (`Inf` for modes; the buckling cutoff λ_max) and `νtop`
+the number of eigenvalues below it (for modes the rank r of the mass, its DOFs with mass; for
+buckling the count at λ_max), so that k ≤ νtop; Ritz values past the νtop-th are round-off
+and dropped. Proposal 0066 §2.2:
+
+1. Krylov–Schur on C for k + 2 pairs from the start vector of ones (deterministic); throws
+   unless converged. When the Krylov space would be the whole space (`maxdim ≥ n`) the basis
+   is the identity (§2.6): the same operator and checks.
+2. Rayleigh–Ritz on the basis, so the pairs are those of a symmetric problem; each λ the
+   Rayleigh quotient on the pencil (`_rayleigh_ritz`).
+3. Each pair's normwise backward error on the pencil ≤ `_EIG_RESULT_RTOL`, and the basis
+   orthonormal to the same.
+4. The gap: j = the first index ≥ k with λ_{j+1} ≥ λ_j(1 + 4·rtol) (rtol =
+   `_EIG_CLUSTER_RTOL`); bound σ_c = λ_j(1 + 2·rtol). Without a gap among the pairs found, 2
+   more are asked for, up to k + 32. When every eigenvalue below λtop is found (the whole
+   space, or νtop of them), the bound is λtop and the count νtop (for modes `Inf` and r).
+5. The count ν = inertia of `K − σ_c B`: ν = j certifies; ν > j restarts on the deflated
+   operator from (I − QQᵀ)·1, then (I − QQᵀ)·(1, …, n)/n, then a vector of
+   `MersenneTwister(66)` (a start the basis already holds, norm ≤ 1e-8 of the vector's, is
+   skipped), joining the bases; then throws. ν < j throws.
+"""
+function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixCSC{Float64, Int},
+                           k::Int, λtop::Float64, νtop::Int, who::String)
+    n = size(K, 1)
+    rt = _EIG_CLUSTER_RTOL
+    nK = opnorm(K, 1); nB = opnorm(B, 1)
+    full = _eig_maxdim(k + _EIG_EXTRA) >= n
+    op = _ShiftInvert(F, B, zeros(n, 0))
+    starts = (ones(n), collect(1.0:n) ./ n, randn(MersenneTwister(66), n))
+    nev = k + _EIG_EXTRA
+    Q = full ? Matrix{Float64}(I, n, n) : _krylov_basis(op, min(nev, n), ones(n), who)
+    restarts = 0
+    while true
+        λ, Y, Φ = _rayleigh_ritz(op, Q, λtop, K, B)
+        # The pencil has only νtop eigenvalues below λtop: any further Ritz value is round-off
+        # (a massless direction of a singular mass), not an eigenvalue.
+        length(λ) > νtop && ((λ, Y, Φ) = (λ[1:νtop], Y[:, 1:νtop], Φ[:, 1:νtop]))
+        complete = full || length(λ) >= νtop          # every eigenvalue below λtop is in λ
+        length(λ) >= k || complete || throw(AsapAnalysisError(:nonconvergence,
+            "$who: the eigen solve found $(length(λ)) of the $k eigenvalues asked below $λtop.",
+            (dofs = Int[], nodes = Int[], local_dofs = Int[])))
+        j = min(k, length(λ))
+        while j >= 1 && j < length(λ) && λ[j + 1] < λ[j] * (1 + 4 * rt)
+            j += 1
+        end
+        if j == length(λ) && !complete
+            nev - k < _EIG_MAX_EXTRA || throw(AsapAnalysisError(:nonconvergence,
+                "$who: eigenvalues $(k)–$(j) form a cluster with no relative gap of " *
+                "$(4rt) within $(_EIG_MAX_EXTRA) extra pairs (values $(λ[k:j])).",
+                (dofs = Int[], nodes = Int[], local_dofs = Int[])))
+            nev += _EIG_EXTRA
+            Q = _krylov_basis(op, min(nev, n), ones(n), who)
+            continue
+        end
+        _check_pairs(K, B, nK, nB, λ, Y, Φ, j, who)
+        if j == length(λ)                              # complete: everything below λtop
+            bound, ν = isfinite(λtop) ? (λtop, νtop) : (Inf, j)
+        else
+            bound = λ[j] * (1 + 2 * rt)
+            ν = bound >= λtop ? νtop : _inertia_count(K .- bound .* B, who)
+            bound = min(bound, λtop)
+        end
+        if ν == j
+            kk = min(k, j)
+            return λ[1:kk], Φ[:, 1:kk], bound, ν
+        end
+        ν < j && throw(AsapAnalysisError(:nonconvergence,
+            "$who: certified eigen solve: the inertia count found $ν eigenvalues below " *
+            "$bound, but $j pairs that pass the residual and orthonormality checks lie below " *
+            "it; the count or the factor is wrong (values $(λ[1:j])).",
+            (dofs = Int[], nodes = Int[], local_dofs = Int[])))
+        # Missed eigenvalues below bound: Krylov on (I − QQᵀ)C(I − QQᵀ), joined to the basis,
+        # from the next start vector that the basis does not already contain.
+        v1 = Float64[]
+        while restarts < length(starts) && isempty(v1)
+            restarts += 1
+            v = _deflate(Q, starts[restarts])
+            norm(v) > 1e-8 * norm(starts[restarts]) && (v1 = v)
+        end
+        isempty(v1) && throw(AsapAnalysisError(:nonconvergence,
+            "$who: certified eigen solve: the inertia count found $ν eigenvalues below " *
+            "$bound but the solve found $j after $restarts restarts on the deflated operator " *
+            "(values $(λ[1:j])).", (dofs = Int[], nodes = Int[], local_dofs = Int[])))
+        Qd = _krylov_basis(_ShiftInvert(F, B, Q), min(ν - j + _EIG_EXTRA, n - size(Q, 2)), v1, who)
+        Q = Matrix{Float64}(qr(hcat(Q, Qd)).Q)
+    end
+end
+
+"""Rayleigh–Ritz of `op` on the orthonormal basis `Q`: the eigenvalues λ = 1/μ of the pencil
+for the Ritz values μ > 1/λtop (μ > 0 for λtop = Inf), ascending, with their Ritz vectors
+(y coordinates, orthonormal columns) and φ = L⁻ᵀy. Each λ is the Rayleigh quotient φᵀKφ/φᵀBφ
+on the pencil itself, not 1/μ: 1/μ carries the error of C, relative ε·μ₁/μᵢ for a high mode,
+while the quotient's is ε·κᵢ (§3.1) plus the square of the vector's error."""
+function _rayleigh_ritz(op::_ShiftInvert, Q::Matrix{Float64}, λtop::Float64,
+                        K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixCSC{Float64, Int})
+    CQ = similar(Q)
+    for c in axes(Q, 2)
+        CQ[:, c] = _apply(op, view(Q, :, c))
+    end
+    H = transpose(Q) * CQ
+    E = eigen(Symmetric((H .+ transpose(H)) ./ 2))
+    μlow = isfinite(λtop) ? 1 / λtop : 0.0
+    keep = findall(>(μlow), E.values)
+    Y = Q * E.vectors[:, keep]
+    Φ = op.F.UP \ Y
+    λ = [dot(view(Φ, :, i), K, view(Φ, :, i)) / dot(view(Φ, :, i), B, view(Φ, :, i)) for i in axes(Φ, 2)]
+    p = sortperm(λ)
+    return λ[p], Y[:, p], Φ[:, p]
+end
+
+"""Throw unless each of the first `j` pairs has a normwise backward error on the pencil
+`(K − λB)φ` ≤ `_EIG_RESULT_RTOL` and the Ritz vectors are orthonormal to the same (0066
+§2.2 step 3): a ghost or wrong pair cannot stand in for a missed one in the count."""
+function _check_pairs(K, B, nK, nB, λ, Y, Φ, j::Int, who::String)
+    for i in 1:j
+        φ = view(Φ, :, i)
+        η = norm(K * φ .- λ[i] .* (B * φ)) / ((nK + abs(λ[i]) * nB) * norm(φ))
+        η <= _EIG_RESULT_RTOL || throw(AsapAnalysisError(:nonconvergence,
+            "$who: eigenpair $i (λ = $(λ[i])) has backward error $η > $(_EIG_RESULT_RTOL).",
+            (dofs = Int[], nodes = Int[], local_dofs = Int[])))
+    end
+    G = transpose(view(Y, :, 1:j)) * view(Y, :, 1:j)
+    maximum(abs, G - I; init = 0.0) <= _EIG_RESULT_RTOL || throw(AsapAnalysisError(:nonconvergence,
+        "$who: the Ritz vectors are not orthonormal (max |YᵀY − I| = $(maximum(abs, G - I)))).",
+        (dofs = Int[], nodes = Int[], local_dofs = Int[])))
+    return nothing
+end
+
+"""The spectral radius ρ = max|μ| of C = L⁻¹BL⁻ᵀ (0066 §2.4: the scale of the buckling
+cutoff): 0 when B is zero; Krylov–Schur for the largest |μ|, or the dense C when the Krylov
+space would be the whole space. Throws unless converged."""
+function _spectral_radius(F, B::SparseMatrixCSC{Float64, Int}, who::String)
+    all(iszero, nonzeros(B)) && return 0.0
+    n = size(B, 1)
+    op = _ShiftInvert(F, B, zeros(n, 0))
+    if _eig_maxdim(1) >= n
+        C = reduce(hcat, [_apply(op, Vector{Float64}(view(Matrix{Float64}(I, n, n), :, c))) for c in 1:n])
+        return maximum(abs, eigvals(Symmetric((C .+ transpose(C)) ./ 2)))
+    end
+    dec, hist = partialschur(op; nev = 1, which = :LM, tol = _EIG_KRYLOV_TOL, v1 = ones(n))
+    hist.converged || throw(AsapAnalysisError(:nonconvergence,
+        "$who: the Krylov–Schur estimate of the spectral radius did not converge.",
+        (dofs = Int[], nodes = Int[], local_dofs = Int[])))
+    return abs(dec.eigenvalues[1])
+end

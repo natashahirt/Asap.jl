@@ -1,0 +1,432 @@
+#=
+The certified sparse eigen solve (proposal 0066, piece 1): modes, the buckling pencil and the
+SSIDS inertia count. T-numbers are those of 0066 §3.3.
+
+Oracles, none of them the code under test:
+- a dense generalized eigensolve (LAPACK) of the same free-DOF matrices, written here (§3.1:
+  |Δλ|/λ ≤ c·ε·κᵢ with c = 10, ENGINEERING JUDGMENT from the probe's ten pairs);
+- the exact inertia of the assembled matrix in 512-bit arithmetic (§3.2 item 4), for counts;
+- for participation with a singular mass, the dense modes on the massive DOFs summed.
+=#
+
+using Test
+using Asap
+using LinearAlgebra
+using SparseArrays
+
+const _SE_C = 10.0               # 0066 §3.1, c = 10 (user decision, 22 Dec 2026)
+const _SE_RTOL = 1e-6            # Asap._EIG_CLUSTER_RTOL
+
+# ----------------------------------------------------------------------------- fixtures
+
+"""Simply supported square plate, `n × n` cells of two ShellTri3, side 1 m, t = 10 mm."""
+function _se_plate(n; ρ = 7850.0)
+    nodes = Node[]
+    for j in 0:n, i in 0:n
+        edge = i == 0 || i == n || j == 0 || j == n
+        dof = (!(i == 0 && j == 0), !((i == 0 || i == n) && j == 0), !edge, true, true, true)
+        push!(nodes, Node([i / n, j / n, 0.0], collect(dof)))
+    end
+    sec = ShellSection(; t = 0.01, E = 200e9, ν = 0.3, ρ = ρ)
+    id(i, j) = j * (n + 1) + i + 1
+    els = ShellTri3[]
+    for j in 0:n-1, i in 0:n-1
+        push!(els, ShellTri3((nodes[id(i, j)], nodes[id(i + 1, j)], nodes[id(i + 1, j + 1)]), sec))
+        push!(els, ShellTri3((nodes[id(i, j)], nodes[id(i + 1, j + 1)], nodes[id(i, j + 1)]), sec))
+    end
+    m = Model(nodes, els, Asap.AbstractLoad[])
+    process!(m)
+    return m
+end
+
+"""Two identical uncoupled plates, clamped on two edges (0066 §6.4, `twin_plates`): every
+eigenvalue is an exact double, one copy symmetric and one antisymmetric between the plates,
+so a Krylov space from the start vector of ones holds only the symmetric copies."""
+function _se_twin_plates(n)
+    nodes = Node[]; els = ShellTri3[]
+    sec = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 2400.0)
+    for off in (0.0, 100.0)
+        grid = [Node([(i - 1) * 0.25, off + (j - 1) * 0.25, 0.0], (i == 1 || i == n + 1) ? :fixed : :free)
+                for i in 1:(n + 1), j in 1:(n + 1)]
+        for i in 1:n, j in 1:n
+            a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
+            push!(els, ShellTri3((a, b, c), sec)); push!(els, ShellTri3((a, c, d), sec))
+        end
+        append!(nodes, vec(grid))
+    end
+    m = Model(nodes, els, Asap.AbstractLoad[])
+    process!(m)
+    return m
+end
+
+"""A frame of `nx × ny` bays and `nz` storeys (bay 5 m, storey 3.5 m), each member in `sub`
+elements, fixed at the base. Columns and beams of different sections. SI throughout."""
+function _se_frame(nx, ny, nz, sub)
+    col = Section(; A = 0.02, E = 200e9, G = 80e9, Iz = 2e-4, Iy = 1.2e-4, J = 5e-5, ρ = 7850.0)
+    bm = Section(; A = 0.012, E = 200e9, G = 80e9, Iz = 3e-4, Iy = 6e-5, J = 2e-5, ρ = 7850.0)
+    joints = Dict{NTuple{3, Int}, Node}()
+    nodes = Node[]
+    for k in 0:nz, j in 0:ny, i in 0:nx
+        nd = Node([5.0i, 5.0j, 3.5k], k == 0 ? :fixed : :free)
+        joints[(i, j, k)] = nd; push!(nodes, nd)
+    end
+    els = Element[]
+    function member(a, b, s)
+        prev = a
+        for q in 1:sub
+            nxt = q == sub ? b : Node(collect(a.position .+ (b.position .- a.position) .* (q / sub)), :free)
+            q < sub && push!(nodes, nxt)
+            push!(els, Element(prev, nxt, s)); prev = nxt
+        end
+    end
+    for k in 1:nz, j in 0:ny, i in 0:nx
+        member(joints[(i, j, k - 1)], joints[(i, j, k)], col)
+        i < nx && member(joints[(i, j, k)], joints[(i + 1, j, k)], bm)
+        j < ny && member(joints[(i, j, k)], joints[(i, j + 1, k)], bm)
+    end
+    m = Model(nodes, els, Asap.AbstractLoad[])
+    process!(m)
+    return m
+end
+
+"""Cantilever column along z, `n` elements, fixed at the base; the elements past `nmass`
+have ρ = 0, so the nodes they alone reach carry no mass (a singular mass, 0066 §5.2)."""
+function _se_column(; n = 6, Iz = 2e-5, Iy = 1e-5, nmass = n, P = 1e5)
+    nodes = [Node([0.0, 0.0, 4.0 * i / n], i == 0 ? :fixed : :free) for i in 0:n]
+    sec(ρ) = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = Iz, Iy = Iy, J = 1e-5, ρ = ρ)
+    els = [Element(nodes[i], nodes[i + 1], sec(i <= nmass ? 7850.0 : 0.0)) for i in 1:n]
+    m = Model(nodes, els, Asap.AbstractLoad[NodeForce(nodes[end], [0.0, 0.0, -P])])
+    process!(m)
+    return m
+end
+
+"""The portal of test_buckling_exact.jl (0062), `n` stability-function elements a member."""
+function _se_portal(n)
+    s(Iz, Iy) = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = Iz, Iy = Iy, J = 1e-5, ρ = 0.0)
+    sc = s(8e-5, 5e-5); sb = s(2e-4, 1e-4)
+    pts = [[0.0, 0.0, 0.0], [0.0, 0.0, 4.0], [6.0, 0.0, 4.0], [6.0, 0.0, 0.0]]
+    nodes = [Node(p, k in (1, 4) ? :fixed : :free) for (k, p) in enumerate(pts)]
+    els = Element[]
+    for (i, j, sec) in ((1, 2, sc), (2, 3, sb), (4, 3, sc))
+        prev = nodes[i]
+        for k in 1:n
+            nxt = k == n ? nodes[j] : Node(pts[i] .+ (pts[j] .- pts[i]) .* (k / n), :free)
+            k < n && push!(nodes, nxt)
+            push!(els, Element(prev, nxt, sec)); prev = nxt
+        end
+    end
+    return Model(nodes, els, [NodeForce(nodes[2], [2e4, 0.0, -1e6]), NodeForce(nodes[3], [0.0, 0.0, -1.5e6])])
+end
+
+# ----------------------------------------------------------------------------- dense oracle
+
+_se_sym(A) = Symmetric((Matrix(A) .+ transpose(Matrix(A))) ./ 2)
+
+"""Dense free-DOF modes: every ω², ascending, and M-orthonormal vectors (free DOFs)."""
+function _se_dense_modes(m, mt)
+    f = m.freeDOFs
+    K = _se_sym(m.S[f, f]); M = _se_sym(assemble_mass_matrix(m; type = mt)[f, f])
+    E = eigen(K, M)
+    return E.values, E.vectors, K, M
+end
+
+"""Dense buckling pencil: the positive load factors above the 1e-10·max|μ| cutoff, ascending,
+their vectors, and K and G = −K_G (free DOFs)."""
+function _se_dense_buckling(m, Kg)
+    f = m.freeDOFs
+    K = _se_sym(m.S[f, f]); G = _se_sym(-Kg[f, f])
+    E = eigen(G, K)
+    cut = 1e-10 * maximum(abs, E.values)
+    keep = findall(>(cut), E.values)
+    λ = 1 ./ E.values[keep]; p = sortperm(λ)
+    return λ[p], E.vectors[:, keep[p]], K, G
+end
+
+"""κᵢ of 0066 §3.1 for the pair (λ, φ) of the pencil (K, B)."""
+_se_kappa(K, B, λ, φ) = (opnorm(K, 1) + abs(λ) * opnorm(B, 1)) * dot(φ, φ) / (abs(λ) * abs(dot(φ, B, φ)))
+
+"""§3.1 against the dense pairs (λd, Φd): every eigenvalue, and every simple mode's angle in
+the `W` inner product."""
+function _se_check_against_dense(λs, Φs, λd, Φd, K, B, W)
+    ε = eps(Float64)
+    for i in eachindex(λs)
+        κ = _se_kappa(K, B, λd[i], Φd[:, i])
+        @test abs(λs[i] - λd[i]) / λd[i] <= _SE_C * ε * κ
+        gap = minimum(abs(λd[i] - λd[q]) for q in eachindex(λd) if q != i; init = Inf)
+        if gap > 1e-6 * λd[i]                                  # simple mode: its angle
+            a, b = Φs[:, i], Φd[:, i]
+            cosab = abs(dot(a, W, b)) / sqrt(dot(a, W, a) * dot(b, W, b))
+            @test cosab >= 1 - _SE_C * ε * κ * λd[i] / gap
+        end
+    end
+end
+
+"""The exact number of negative eigenvalues of the symmetric `A` (512-bit LDLᵀ without
+pivoting; throws on an exact zero pivot)."""
+function _se_exact_negcount(A::AbstractMatrix{Float64})
+    setprecision(BigFloat, 512) do
+        X = BigFloat.(Matrix(A)); n = size(X, 1); neg = 0
+        for k in 1:n
+            d = X[k, k]
+            iszero(d) && error("exact zero pivot")
+            d < 0 && (neg += 1)
+            for j in (k + 1):n
+                f = X[j, k] / d
+                iszero(f) && continue
+                @inbounds for i in j:n
+                    X[i, j] -= f * X[i, k]
+                end
+                X[j, k] = f
+            end
+        end
+        neg
+    end
+end
+
+"""Run `code` in a fresh Julia without the OpenMP variables; return its stderr."""
+function _se_subprocess_unset(code)
+    env = filter(kv -> !(first(kv) in ("OMP_CANCELLATION", "OMP_PROC_BIND")), collect(ENV))
+    err = IOBuffer()
+    run(pipeline(ignorestatus(setenv(`$(Base.julia_cmd()) --project=$(Base.active_project()) -e $code`, env));
+                 stderr = err, stdout = devnull))
+    return String(take!(err))
+end
+
+_se_subprocess(code; env...) =
+    success(pipeline(addenv(`$(Base.julia_cmd()) --project=$(Base.active_project()) -e $code`,
+                            Dict(string(k) => string(v) for (k, v) in env)...); stderr = devnull))
+
+# ----------------------------------------------------------------------------- tests
+
+@testset "Sparse certified eigen solve (0066)" begin
+
+    @testset "T1: modes, sparse against dense (plate and frame)" begin
+        for (m, k) in ((_se_plate(14), 8), (_se_frame(3, 3, 3, 2), 10))
+            for mt in (MASS_CONSISTENT, MASS_LUMPED)
+                r = modal_analysis(m; n_modes = k, mass_type = mt)
+                λd, Φd, K, M = _se_dense_modes(m, mt)
+                @test length(m.freeDOFs) > 1000
+                _se_check_against_dense(r.omegas .^ 2, r.mode_shapes[m.freeDOFs, :], λd, Φd, K, M, M)
+                @test r.count == count(<(r.bound), λd)            # the certificate, against all of λd
+                @test r.count >= k
+            end
+        end
+    end
+
+    @testset "T1: buckling pencil (σ), sparse against dense" begin
+        m = _se_plate(14)
+        Kg = assemble_geometric_stiffness(m, [-1e5, -4e4, 0.0])
+        r = solve_buckling!(m, [-1e5, -4e4, 0.0]; n = 5)
+        λd, Φd, K, G = _se_dense_buckling(m, Kg)
+        @test length(r.load_factors) == 5
+        _se_check_against_dense(r.load_factors, r.mode_shapes[m.freeDOFs, :], λd, Φd, K, G, K)
+        @test r.count == count(<(r.bound), λd)
+    end
+
+    @testset "T2: the count sees a missing mode" begin
+        # With mode 1 left out, pairs 2..k+1 have j = k below σ = λ_{k+1}(1 + 2·rtol); the count
+        # there is k + 1 = j + 1, which sends the solve to its restart (§2.2 step 5).
+        m = _se_plate(10)
+        λd, _, K, M = _se_dense_modes(m, MASS_CONSISTENT)
+        k = 5
+        σ = λd[k + 1] * (1 + 2 * _SE_RTOL)
+        @test λd[k + 2] > σ                                     # σ is past the cluster
+        @test Asap._inertia_count(sparse(K .- σ .* M), "T2") == k + 1
+    end
+
+    @testset "T3: identical uncoupled plates: the restart finds the missing copies" begin
+        m = _se_twin_plates(8)
+        r = modal_analysis(m; n_modes = 6)
+        λd, _, _, _ = _se_dense_modes(m, MASS_CONSISTENT)
+        @test all(i -> abs(λd[2i] - λd[2i - 1]) <= 1e-9 * λd[2i], 1:3)   # the fixture: doubles
+        @test isapprox(r.omegas .^ 2, λd[1:6]; rtol = 1e-10)
+        @test r.count == count(<(r.bound), λd)
+    end
+
+    @testset "T4: a cluster is not cut" begin
+        m = _se_column(; n = 20, Iz = 1.5e-5, Iy = 1.5e-5)
+        λd, _, _, _ = _se_dense_modes(m, MASS_CONSISTENT)
+        k = findfirst(i -> abs(λd[i + 1] - λd[i]) <= 1e-10 * λd[i] && i >= 5, 1:length(λd) - 1)
+        @test k !== nothing
+        r = modal_analysis(m; n_modes = k)                     # asks for the first of a double
+        @test length(r.omegas) == k
+        @test r.count >= k + 1
+        @test λd[k + 1] < r.bound
+        @test r.count == count(<(r.bound), λd)
+    end
+
+    @testset "T6a: the pencil in tension returns nothing, certified" begin
+        m = _se_plate(6)
+        r = @test_logs (:warn, r"No valid buckling modes") solve_buckling!(m, [1e5, 1e5, 0.0]; n = 3)
+        @test length(r.load_factors) == 0
+        @test r.count == 0
+        @test isfinite(r.bound) && r.bound > 1e8                 # λ_max = 1/(1e-10·ρ)
+        # shell-only plate, transverse load only: no membrane force, so K_G = 0
+        mp = _se_plate(6)
+        push!(mp.loads, NodeForce(mp.nodes[25], [0.0, 0.0, -1e3])); mp.processed = false
+        @test critical_load_factor(mp) == Inf
+        # a column in tension, through the pencil (the frame solve's starting estimates)
+        mc = _se_column(; P = -1e5)
+        Asap._first_order_state!(mc)
+        λc, Φc, bc, cc = Asap._buckling_pencil(mc, Asap._first_order_kg(mc), 2)
+        @test isempty(λc) && size(Φc, 2) == 0
+        @test cc == 0 && isfinite(bc)
+    end
+
+    @testset "T10: determinism" begin
+        m1 = _se_twin_plates(6); m2 = _se_twin_plates(6)
+        r1 = modal_analysis(m1; n_modes = 6); r2 = modal_analysis(m2; n_modes = 6)
+        @test r1.omegas == r2.omegas                             # bitwise, restart included
+        @test r1.mode_shapes == r2.mode_shapes
+        @test (r1.bound, r1.count) == (r2.bound, r2.count)
+        # counts at 1 and 4 OpenMP threads (subprocesses): the same
+        code = """
+            using Asap, SparseArrays, LinearAlgebra
+            A = sparse(SymTridiagonal(fill(2.0, 400), fill(-1.0, 399)))
+            c = [Asap._inertia_count(A - s * I, "T10") for s in (0.1, 1.0, 2.0, 3.9)]
+            c == [$(join([sum(x -> x < s, eigvals(SymTridiagonal(fill(2.0, 400), fill(-1.0, 399)))) for s in (0.1, 1.0, 2.0, 3.9)], ", "))] || exit(1)
+            """
+        for t in (1, 4)
+            @test _se_subprocess(code; OMP_NUM_THREADS = t, OMP_CANCELLATION = "TRUE", OMP_PROC_BIND = "TRUE")
+        end
+    end
+
+    @testset "T11: all modes, and a small model (n ≤ 20)" begin
+        m = _se_column(; n = 3)                                  # 18 free DOFs
+        nf = length(m.freeDOFs)
+        @test nf <= 20
+        λd, Φd, K, M = _se_dense_modes(m, MASS_CONSISTENT)
+        for k in (5, nf)
+            r = modal_analysis(m; n_modes = k)
+            _se_check_against_dense(r.omegas .^ 2, r.mode_shapes[m.freeDOFs, :], λd, Φd, K, M, M)
+        end
+        r = modal_analysis(m; n_modes = nf)
+        @test (r.bound, r.count) == (Inf, nf)
+    end
+
+    @testset "T13: count accuracy near roots, against the exact inertia" begin
+        # Offsets from the TRUE root (512-bit bisection on the exact count), not the solver's:
+        # user decision 24 Dec 2026 (0066 §9b N3). Measured in piece 1 (portal, 16 elements a
+        # member): SSIDS is exact at every offset ≥ 5.6e-12 and misses by one at some offsets
+        # ≤ 3.2e-12, in both orderings; no Float64 factorization resolves the inertia closer.
+        for nel in (4, 16)
+            m = _se_portal(nel)
+            r = solve_buckling!(m; n = 4)
+            prob = Asap._BucklingProblem(m)
+            nf = length(prob.dofs)
+            sway = vcat(nf, 1:nf-1)                              # an ordering that differs
+            Kof(λ) = Asap._buckling_K(prob, λ)
+            exact(λ) = Asap._buckling_J0(prob, λ) + _se_exact_negcount(_se_sym(Kof(λ)))
+            for λr in r.load_factors[1:3]
+                a, b = λr * (1 - 1e-7), λr * (1 + 1e-7)
+                ca = exact(a)
+                @test exact(b) == ca + 1                         # one simple root in the bracket
+                while b - a > 1e-14 * b
+                    c = (a + b) / 2
+                    exact(c) == ca ? (a = c) : (b = c)
+                end
+                root = (a + b) / 2
+                for t in (1e-11, 3e-11, 1e-10, 1e-9), λ in (root * (1 - t), root * (1 + t))
+                    K = Kof(λ); A = _se_sym(K)
+                    ex = _se_exact_negcount(A)
+                    @test Asap._inertia_count(sparse(K), "T13") == ex
+                    @test Asap._inertia_count(sparse(A[sway, sway]), "T13") == ex
+                end
+            end
+        end
+    end
+
+    @testset "the pencil has νtop eigenvalues: Ritz values past them are dropped" begin
+        # With νtop = 2 (the caller's count of eigenvalues below λtop), a whole-space solve of a
+        # pencil with more positive eigenvalues keeps two and reports them complete; the extra
+        # Ritz values stand for the round-off μ of a singular mass's massless directions.
+        K = sparse(Diagonal([1.0, 2.0, 3.0, 4.0, 5.0])); B = sparse(Diagonal(ones(5)))
+        F = cholesky(K)
+        λ, Φ, bound, cnt = Asap._certified_lowest(F, K, B, 2, Inf, 2, "νtop")
+        @test λ ≈ [1.0, 2.0]
+        @test (bound, cnt) == (Inf, 2)
+    end
+
+    @testset "T14: the checks on the pairs throw" begin
+        m = _se_plate(6)
+        f = m.freeDOFs
+        K = sparse(_se_sym(m.S[f, f])); B = sparse(_se_sym(assemble_mass_matrix(m)[f, f]))
+        E = eigen(Symmetric(Matrix(B)), Symmetric(Matrix(K)))      # μ = 1/λ, φᵀKφ = 1
+        p = sortperm(E.values; rev = true)[1:3]
+        λd, Φ = 1 ./ E.values[p], E.vectors[:, p]
+        Y = cholesky(Symmetric(Matrix(K))).U * Φ                    # y = Lᵀφ: orthonormal
+        nK, nB = opnorm(K, 1), opnorm(B, 1)
+        @test Asap._check_pairs(K, B, nK, nB, λd, Y, Φ, 3, "T14") === nothing
+        # a 1 % error in λ₂ (normwise backward error ≈ 2e-8 here; 0.1 % gives 2e-9 and passes)
+        @test_throws AsapAnalysisError Asap._check_pairs(K, B, nK, nB, λd .* [1, 1.01, 1], Y, Φ, 3, "T14")
+        Yr, Φr = copy(Y), copy(Φ); Yr[:, 2] = Y[:, 1]; Φr[:, 2] = Φ[:, 1]
+        @test_throws AsapAnalysisError Asap._check_pairs(K, B, nK, nB, λd[[1, 1, 3]], Yr, Φr, 3, "T14")
+    end
+
+    @testset "T15: singular lumped mass (massless DOFs)" begin
+        for mt in (MASS_LUMPED, MASS_CONSISTENT)
+            m = _se_column(; n = 6, nmass = 4)                    # the top two nodes carry no mass
+            nf = length(m.freeDOFs); r_mass = nf - 12
+            f = m.freeDOFs
+            K = _se_sym(m.S[f, f]); M = _se_sym(assemble_mass_matrix(m; type = mt)[f, f])
+            E = eigen(M, K)                                      # μ = 1/ω², μ = 0 massless
+            μ = E.values; keep = findall(>(1e-12 * maximum(μ)), μ)
+            @test length(keep) == r_mass                         # the fixture has rank r
+            λd = sort(1 ./ μ[keep])
+            r3 = modal_analysis(m; n_modes = 3, mass_type = mt)
+            @test isapprox(r3.omegas .^ 2, λd[1:3]; rtol = 1e-9)
+            @test r3.count == count(<(r3.bound), λd) && isfinite(r3.bound)
+            rr = modal_analysis(m; n_modes = r_mass, mass_type = mt)
+            @test (rr.bound, rr.count) == (Inf, r_mass)
+            @test isapprox(rr.omegas .^ 2, λd; rtol = 1e-8)
+            err = try
+                modal_analysis(m; n_modes = r_mass + 1, mass_type = mt); nothing
+            catch e
+                e
+            end
+            @test err isa ArgumentError && occursin("only $r_mass", err.msg)
+            # participation: total = sum over all r dense modes of Γ², Γ = φᵀ M r (φ M-normal)
+            p = modal_participation(m, rr)
+            Rg = zeros(m.nDOFs, 3)
+            for nd in m.nodes, c in 1:3
+                Rg[nd.globalID[c], c] = 1.0
+            end
+            Bf = (assemble_mass_matrix(m; type = mt) * Rg)[f, :]
+            Φ = E.vectors[:, keep]
+            Φ ./= sqrt.(sum(Φ .* (M * Φ); dims = 1))
+            total_dense = vec(sum((transpose(Φ) * Bf) .^ 2; dims = 1))
+            @test isapprox(p.total, total_dense; rtol = 1e-9)
+        end
+    end
+
+    @testset "T16: the SSIDS binding's contract" begin
+        @test_throws Exception Asap._inertia_count(sparse([1.0 1.0; 1.0 1.0]), "T16")   # singular
+        A = sparse([4.0 1.0 0.0; 3.0 -2.0 1.0; 0.0 1.0 5.0])
+        @test Asap._inertia_count(A, "T16") == Asap._inertia_count(sparse((A + A') / 2), "T16")
+        @test Asap._inertia_count(A, "T16") == count(<(0), eigvals(Symmetric(Matrix((A + A') / 2))))
+        # triangles that disagree in inertia: (A + Aᵀ)/2 = [1 .75; .75 1] has none negative, the
+        # lower triangle alone ([1 1.5; 1.5 1]) one
+        Au = sparse([1.0 0.0; 1.5 1.0])
+        @test Asap._inertia_count(Au, "T16") == 0
+        probe = "using Asap, SparseArrays; Asap._inertia_count(sparse([2.0 0.0; 0.0 -1.0]), \"T16\") == 1 || exit(2)"
+        @test _se_subprocess(probe; OMP_CANCELLATION = "TRUE", OMP_PROC_BIND = "TRUE")        # control
+        @test !_se_subprocess(probe; OMP_CANCELLATION = "FALSE", OMP_PROC_BIND = "TRUE")
+        @test !_se_subprocess(probe; OMP_CANCELLATION = "TRUE", OMP_PROC_BIND = "FALSE")
+        # started without them (N1, user 24 Dec 2026): the named refusal, saying how to start Julia
+        msg = _se_subprocess_unset("""
+            using Asap
+            a = Node([0.0, 0, 0], :fixed); b = Node([0.0, 0, 3.0], :free)
+            s = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 2e-5, Iy = 1e-5, J = 1e-5, ρ = 7850.0)
+            m = Model([a, b], [Element(a, b, s)], Asap.AbstractLoad[]); process!(m)
+            modal_analysis(m; n_modes = 2)
+            """)
+        @test occursin("needs the environment variable OMP_CANCELLATION=TRUE before Julia loads Asap", msg)
+        @test occursin("OMP_CANCELLATION=TRUE OMP_PROC_BIND=TRUE julia", msg)
+        # LP64 BLAS removed: keep only the ILP64 library in libblastrampoline
+        nolp64 = "using Asap, SparseArrays, LinearAlgebra; " *
+            "ilp = only(filter(l -> l.interface == :ilp64, BLAS.get_config().loaded_libs)); " *
+            "BLAS.lbt_forward(ilp.libname; clear = true); " *
+            "Asap._inertia_count(sparse([2.0 0.0; 0.0 -1.0]), \"T16\") == 1 || exit(2)"
+        @test !_se_subprocess(nolp64; OMP_CANCELLATION = "TRUE", OMP_PROC_BIND = "TRUE")
+    end
+end

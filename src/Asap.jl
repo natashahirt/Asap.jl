@@ -1,6 +1,9 @@
 module Asap
 
 using LinearAlgebra, SparseArrays
+using Random: MersenneTwister
+using ArnoldiMethod: partialschur      # Krylov–Schur, the sparse eigen solve (0066)
+import SPRAL_jll, OpenBLAS32_jll       # the inertia count (SSIDS) and its LP64 BLAS (0066 §1.3)
 
 # =============================================================================
 # SI NUMBERS
@@ -183,6 +186,7 @@ export displacement_adjoint, compliance_gradient
 export condense_floor_tangent, condense_floor_adjoint
 
 # DYNAMICS - Modal analysis (requires Model to be defined)
+include("Dynamics/sparse_eigen.jl")   # the certified sparse eigen solve (0066)
 include("Dynamics/modal.jl")
 export ModalResult
 export modal_analysis
@@ -248,6 +252,7 @@ end
 function __init__()
     # Per-thread scratch is sized here, not at precompile. See threading.jl.
     _init_thread_pools!()
+    _ssids_init!()   # OpenMP variables and the LP64 BLAS of the inertia count (0066 §1.3)
 end
 
 end

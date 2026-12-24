@@ -168,7 +168,7 @@ end
         nf = length(m.freeDOFs)
         r = solve_buckling!(m, σ; n = nf)
         μ = _ec_pencil_mu(m, assemble_geometric_stiffness(m, σ))
-        μcut = 1e-10 * maximum(μ)
+        μcut = 1e-10 * maximum(abs, μ)                              # 0066 §2.4: relative to the spectral radius
         @test length(r.load_factors) < nf
         @test r.count == length(r.load_factors)
         @test isapprox(r.bound, 1 / μcut; rtol = 1e-8)              # the cutoff; two dense solves of one matrix

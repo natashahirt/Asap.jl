@@ -249,7 +249,12 @@ end
         @test_throws ArgumentError modal_tangent(model, r, [2], sIx)
         @test_throws ArgumentError modal_cluster_tangent(model, r, 1:1, sIx)   # splits the cluster
         @test_throws ArgumentError modal_cluster_tangent(model, r, 2:3, sIx)
-        @test_throws ArgumentError modal_cluster_tangent(model, r, 5:6, sIx)   # ends on the last mode
+        # Ending on the last mode (0066 §5.1, §9b N4): the certificate shows the 5–6 double
+        # whole (count == 6), so the cluster sum is accepted, checked against FD.
+        @test r.count == 6
+        ref56, conv56 = _es_fd(p -> sum(_es_λ(_es_column(Iz = p, Iy = I0)[1], 6, MASS_CONSISTENT)[5:6]), I0)
+        @test conv56
+        @test isapprox(modal_cluster_tangent(model, r, 5:6, sIx)[1], ref56; rtol = _ES_FD_RTOL)
         dsum = modal_cluster_tangent(model, r, 1:2, sIx)
         ref, conv = _es_fd(p -> sum(_es_λ(_es_column(Iz = p, Iy = I0)[1], 6, MASS_CONSISTENT)[1:2]), I0)
         @test conv
@@ -309,7 +314,19 @@ end
         r = modal_analysis(model; n_modes = 6)
         s = [ParameterSeed(frames = [els[1] => (; E = 1.0)])]
         @test modal_tangent(model, r, [1, 2, 5], s) isa Matrix{Float64}
-        @test_throws ArgumentError modal_tangent(model, r, [6], s)          # last mode: neighbour unknown
+        # The last mode (0066 §5.1, §9b N4, user 24 Dec 2026): accepted when the certificate
+        # shows it simple (count == modes returned), checked against FD; refused when the
+        # certificate counts more below its bound (a cut cluster).
+        @test r.count == 6
+        ref6, conv6 = _es_fd(p -> _es_λ(_es_column(; E = p)[1], 6, MASS_CONSISTENT)[6], 200e9)
+        @test conv6
+        sE = [ParameterSeed(frames = [e => (; E = 1.0) for e in els])]   # E of every element, as the FD
+        @test isapprox(modal_tangent(model, r, [6], sE)[1], ref6; rtol = _ES_FD_RTOL)
+        mdbl, eldbl, _ = _es_column(; Iz = 1.5e-5, Iy = 1.5e-5)
+        rdbl = modal_analysis(mdbl; n_modes = 1)                         # modes 1–2 a double
+        @test rdbl.count == 2
+        @test_throws ArgumentError modal_tangent(mdbl, rdbl, [1], [ParameterSeed(frames = [eldbl[1] => (; E = 1.0)])])
+        @test_throws ArgumentError modal_cluster_tangent(mdbl, rdbl, 1:1, [ParameterSeed(frames = [eldbl[1] => (; E = 1.0)])])
         @test_throws ArgumentError modal_tangent(model, r, [7], s)          # not in the result
         @test_throws ArgumentError modal_tangent(model, r, [1, 1], s)
         @test_throws ArgumentError modal_tangent(model, r, [1],             # load seeds
