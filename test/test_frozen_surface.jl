@@ -23,6 +23,11 @@ include(joinpath(pkgdir(Asap), "snapshot", "snapshot_surface.jl"))
         @test isempty(d)
     end
 
+    @testset "every exported name has a docstring" begin
+        undocumented = [n for n in names(Asap) if n !== :Asap && !Base.Docs.hasdoc(Asap, n)]
+        @test isempty(undocumented)
+    end
+
     # The printer's refusals, on methods defined here
     @testset "the printer: keyword types, type kinds; outside methods and varargs keywords refused" begin
         mod = Module()

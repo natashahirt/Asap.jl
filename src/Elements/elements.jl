@@ -9,6 +9,14 @@ Eccentric connection support based on formulations from:
 =#
 
 abstract type AbstractElement end
+"""
+    FrameElement{R}
+
+The supertype of a frame element whose end releases are `R` (`FixedFixed`, `FixedFree`,
+`FreeFixed`, `FreeFree` or `Joist`, from `Element`'s `release` keyword). [`Element`](@ref)
+is the one concrete frame element; loads on a member ([`ElementLoad`](@ref)) and the
+strip loads' beams name it by this type.
+"""
 abstract type FrameElement{R} <: AbstractElement end
 
 # Element release type parameters

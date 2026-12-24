@@ -7,6 +7,13 @@ holding `Unitful` quantities converts each one at the call site with a named uni
 """
 abstract type AbstractLoad end
 abstract type NodeLoad <: AbstractLoad end
+"""
+    ElementLoad{R}
+
+The supertype of a load on a frame element with end-release type `R`: [`LineLoad`](@ref),
+[`PointLoad`](@ref) and [`TributaryLoad`](@ref). Its fixed-end forces enter the load
+assembly (`Pf`); a model's loads on a member are its loads of this type naming it.
+"""
 abstract type ElementLoad{R} <: AbstractLoad end
 
 """
@@ -92,6 +99,10 @@ function _point_position(position::Real)
     return Float64(position)
 end
 
+# The "no moment" profile: the default keywords (copied into the load like any profile).
+const _NO_MOMENT_POSITIONS = Float64[]
+const _NO_MOMENTS = NTuple{3, Float64}[]
+
 """
     TributaryLoad(element, positions, widths, pressure, direction = (0, 0, -1);
                   id = :tributaryload, moment_positions = Float64[], moments = NTuple{3,Float64}[])
@@ -131,10 +142,6 @@ an in-place write (`load.widths[1] = w`) throws. For a load of a model, the assi
 recorded in the model's edit log (proposal 0060); `update!(model; loads_only = true)`
 covers it. `element` is not assignable: build a new load to move it.
 """
-# The "no moment" profile: the default keywords (copied into the load like any profile).
-const _NO_MOMENT_POSITIONS = Float64[]
-const _NO_MOMENTS = NTuple{3, Float64}[]
-
 mutable struct TributaryLoad{R<:Release} <: ElementLoad{R}
     element::FrameElement
     positions::_Frozen{Float64}      # Breakpoints [0, s1, s2, ..., 1], normalized
