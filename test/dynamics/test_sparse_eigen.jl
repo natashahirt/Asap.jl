@@ -101,7 +101,7 @@ function _se_column(; n = 6, Iz = 2e-5, Iy = 1e-5, nmass = n, P = 1e5)
 end
 
 """The portal of test_buckling_exact.jl (0062), `n` stability-function elements a member."""
-function _se_portal(n)
+function _se_portal(n; H = 2e4)
     s(Iz, Iy) = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = Iz, Iy = Iy, J = 1e-5, ρ = 0.0)
     sc = s(8e-5, 5e-5); sb = s(2e-4, 1e-4)
     pts = [[0.0, 0.0, 0.0], [0.0, 0.0, 4.0], [6.0, 0.0, 4.0], [6.0, 0.0, 0.0]]
@@ -115,7 +115,7 @@ function _se_portal(n)
             push!(els, Element(prev, nxt, sec)); prev = nxt
         end
     end
-    return Model(nodes, els, [NodeForce(nodes[2], [2e4, 0.0, -1e6]), NodeForce(nodes[3], [0.0, 0.0, -1.5e6])])
+    return Model(nodes, els, [NodeForce(nodes[2], [H, 0.0, -1e6]), NodeForce(nodes[3], [0.0, 0.0, -1.5e6])])
 end
 
 # ----------------------------------------------------------------------------- dense oracle
@@ -181,6 +181,59 @@ function _se_exact_negcount(A::AbstractMatrix{Float64})
         end
         neg
     end
+end
+
+"""The exact count J(λ) = J₀(λ) + s{K(λ)} of the exact frame solve (512-bit inertia)."""
+_se_exact_J(prob, λ) = Asap._buckling_J0(prob, λ) + _se_exact_negcount(_se_sym(Asap._buckling_K(prob, λ)))
+
+"""The true root of K(λ) next to `λr` (a simple root within 1e-7): bisection on the exact count
+to 1e-14."""
+function _se_true_root(prob, λr)
+    a, b = λr * (1 - 1e-7), λr * (1 + 1e-7)
+    ca = _se_exact_J(prob, a)
+    _se_exact_J(prob, b) == ca + 1 || error("not one simple root next to $λr")
+    while b - a > 1e-14 * b
+        c = (a + b) / 2
+        _se_exact_J(prob, c) == ca ? (a = c) : (b = c)
+    end
+    return (a + b) / 2
+end
+
+"""A shell plate in uniform biaxial tension (edge rollers, consistent edge loads) and a
+separate frame tie in tension: frames and shells, nothing compressed (0066 T6b)."""
+function _se_mixed_tension(n; P = 1e4)
+    nodes = Node[]
+    for j in 0:n, i in 0:n
+        edge = i == 0 || i == n || j == 0 || j == n
+        push!(nodes, Node([i / n, j / n, 0.0], [i != 0, j != 0, !edge, true, true, true]))
+    end
+    sec = ShellSection(; t = 0.01, E = 200e9, ν = 0.3, ρ = 0.0)
+    id(i, j) = j * (n + 1) + i + 1
+    els = ShellTri3[]
+    for j in 0:n-1, i in 0:n-1
+        push!(els, ShellTri3((nodes[id(i, j)], nodes[id(i + 1, j)], nodes[id(i + 1, j + 1)]), sec))
+        push!(els, ShellTri3((nodes[id(i, j)], nodes[id(i + 1, j + 1)], nodes[id(i, j + 1)]), sec))
+    end
+    loads = Asap.AbstractLoad[]
+    for k in 0:n
+        w = (k == 0 || k == n) ? 0.5 : 1.0
+        push!(loads, NodeForce(nodes[id(n, k)], [w * P / n, 0.0, 0.0]))
+        push!(loads, NodeForce(nodes[id(k, n)], [0.0, w * P / n, 0.0]))
+    end
+    a = Node([2.0, 0.0, 0.0], :fixed); b = Node([2.0, 0.0, 1.0], :free); push!(nodes, a, b)
+    tie = Element(a, b, Section(; A = 1e-3, E = 200e9, G = 80e9, Iz = 1e-6, Iy = 1e-6, J = 1e-6, ρ = 0.0))
+    push!(loads, NodeForce(b, [0.0, 0.0, 1e4]))
+    return Model(nodes, [tie], els, loads)
+end
+
+"""Two shear-flexible columns under a beam, both compressed (0066 T7)."""
+function _se_twocol(; As = 1e-6)
+    s = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 8e-5, Iy = 5e-5, J = 1e-5, ρ = 0.0, Ay = As, Az = As)
+    bm = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 2e-4, Iy = 1e-4, J = 1e-5, ρ = 0.0)
+    n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([0.0, 0.0, 4.0], :free)
+    n3 = Node([6.0, 0.0, 0.0], :fixed); n4 = Node([6.0, 0.0, 4.0], :free)
+    return Model([n1, n2, n3, n4], [Element(n1, n2, s), Element(n3, n4, s), Element(n2, n4, bm)],
+                 [NodeForce(n2, [0.0, 0.0, -1e5]), NodeForce(n4, [0.0, 0.0, -1e5])])
 end
 
 """Run `code` in a fresh Julia without the OpenMP variables; return its stderr."""
@@ -316,16 +369,11 @@ _se_subprocess(code; env...) =
             nf = length(prob.dofs)
             sway = vcat(nf, 1:nf-1)                              # an ordering that differs
             Kof(λ) = Asap._buckling_K(prob, λ)
-            exact(λ) = Asap._buckling_J0(prob, λ) + _se_exact_negcount(_se_sym(Kof(λ)))
             for λr in r.load_factors[1:3]
-                a, b = λr * (1 - 1e-7), λr * (1 + 1e-7)
-                ca = exact(a)
-                @test exact(b) == ca + 1                         # one simple root in the bracket
-                while b - a > 1e-14 * b
-                    c = (a + b) / 2
-                    exact(c) == ca ? (a = c) : (b = c)
-                end
-                root = (a + b) / 2
+                root = _se_true_root(prob, λr)
+                # A-781 (piece 2): the exact solve's root is the true root to 1e-11 (the dense
+                # count left it 3.7e-12 to 3e-9 off)
+                @test abs(λr - root) <= 1e-11 * root
                 for t in (1e-11, 3e-11, 1e-10, 1e-9), λ in (root * (1 - t), root * (1 + t))
                     K = Kof(λ); A = _se_sym(K)
                     ex = _se_exact_negcount(A)
@@ -466,5 +514,76 @@ _se_subprocess(code; env...) =
             "BLAS.lbt_forward(ilp.libname; clear = true); " *
             "Asap._inertia_count(sparse([2.0 0.0; 0.0 -1.0]), \"T16\") == 1 || exit(2)"
         @test !_se_subprocess(nolp64; OMP_CANCELLATION = "TRUE", OMP_PROC_BIND = "TRUE")
+    end
+
+    @testset "piece 2, T9: exact frame roots agree across meshes (stability functions are exact)" begin
+        λ = [solve_buckling!(_se_portal(nel); n = 3).load_factors for nel in (1, 4, 16)]
+        for i in 1:3, a in 1:3, b in (a + 1):3
+            @test abs(λ[a][i] - λ[b][i]) <= 1e-11 * λ[a][i]
+        end
+    end
+
+    @testset "piece 2, T6b: the exact frame solve in tension" begin
+        # a frame column in tension: nothing compressed, empty and certified (Inf, 0)
+        mc = _se_column(; P = -1e5)
+        r = @test_logs (:warn, r"No valid buckling modes") solve_buckling!(mc; n = 3)
+        @test isempty(r.load_factors) && (r.bound, r.count) == (Inf, 0)
+        @test (@test_logs (:warn, r"No valid buckling modes") critical_load_factor(_se_column(; P = -1e5))) == Inf
+        # a frame with one column in tension and one in compression: the first root is the
+        # true root (512-bit bisection on the exact count) to 1e-11
+        mp = _se_portal(1; H = 1e7)
+        r = solve_buckling!(mp; n = 2)
+        prob = Asap._BucklingProblem(mp)
+        @test any(>(0), prob.N0) && any(<(0), prob.N0)
+        root = _se_true_root(prob, r.load_factors[1])
+        @test abs(r.load_factors[1] - root) <= 1e-11 * root
+        @test abs(critical_load_factor(_se_portal(1; H = 1e7)) - root) <= 1e-11 * root
+        # frames and shells, nothing compressed (A-783): no doubling to 2²⁰⁰ and no throw; the
+        # count at the pencil's cutoff is 0 (on d30711e critical_load_factor threw)
+        mm = _se_mixed_tension(4)
+        Asap._first_order_state!(mm); f = mm.freeDOFs
+        μ = eigvals(_se_sym(-Asap._first_order_kg(mm)[f, f]), _se_sym(mm.S[f, f]))
+        @test maximum(μ) <= 1e-15 * maximum(abs, μ)              # oracle: nothing compressed (round-off)
+        @test (@test_logs (:warn, r"No valid buckling modes") critical_load_factor(_se_mixed_tension(4))) == Inf
+        r = @test_logs (:warn, r"No valid buckling modes") solve_buckling!(_se_mixed_tension(4); n = 3)
+        @test isempty(r.load_factors) && r.count == 0
+        @test r.bound == Asap._buckling_cutoff(Asap._BucklingProblem(mm))   # not 2²⁰⁰
+    end
+
+    @testset "piece 2, T7: roots accumulate below the Engesser cap: n found, certified" begin
+        # Shear-flexible compressed members have infinitely many roots below their Engesser
+        # limit, so the exact solve finds n of them; the certificate's count is the exact count.
+        m = _se_twocol()
+        r = solve_buckling!(m; n = 6)
+        prob = Asap._BucklingProblem(m)
+        @test length(r.load_factors) == 6 && r.count == 6
+        @test r.load_factors[end] < r.bound <= r.load_factors[end] * (1 + 2 * _SE_RTOL)
+        @test r.bound < prob.λmax
+        @test _se_exact_J(prob, r.bound) == r.count
+    end
+
+    @testset "piece 2, D5 and N6: a root's vectors by Krylov on K(λ)⁻¹, singular or not" begin
+        # Singular K (an exact zero eigenvalue, the N6 case): shift-invert on K + σI, σ =
+        # τc‖K‖₁; the null vector, and the multiplicity certified. Whole-space (n ≤ 20) and
+        # Krylov (n = 60) paths.
+        for n in (8, 60)
+            T = spdiagm(0 => fill(4.0, n - 2), 1 => fill(-1.0, n - 3), -1 => fill(-1.0, n - 3))
+            K = blockdiag(sparse([3.0 3.0; 3.0 3.0]), T)
+            F = Asap._ssids_analyse(K, "N6")
+            @test Asap._ssids_factor!(F, K, true) == -1              # singular: no count
+            @test_throws r"rank|flag" Asap._ssids_factor!(F, K)
+            V = Asap._root_vectors(F, K, 1, true)
+            z = zeros(n); z[1:2] = [1, -1] ./ sqrt(2)
+            @test abs(abs(dot(V[:, 1], z)) - 1) <= 1e-12
+            # nonsingular double root: two eigenvalues ±1e-9, the next 2 away
+            D = spdiagm(0 => vcat([1e-9, -1e-9], fill(2.0, n - 2)))
+            Kd = dropzeros(D + spdiagm(1 => vcat(0.0, 0.0, fill(-0.5, n - 3)), -1 => vcat(0.0, 0.0, fill(-0.5, n - 3))))
+            Asap._ssids_factor!(F, Kd)
+            V2 = Asap._root_vectors(F, Kd, 2, false)
+            @test norm(V2[3:end, :]) <= 1e-12
+            @test isapprox(abs(det(V2[1:2, :])), 1; rtol = 1e-12)
+            # the multiplicity certificate: asking for one vector of the double root throws
+            @test_throws Asap.AsapAnalysisError Asap._root_vectors(F, Kd, 1, false)
+        end
     end
 end

@@ -204,11 +204,12 @@ end
     @testset "exact frame solve: count against a larger solve" begin
         m = _ec_pinned()
         r = solve_buckling!(m; n = 2)
-        r6 = solve_buckling!(_ec_pinned(); n = 6)
         @test isfinite(r.bound)
         @test r.load_factors[end] < r.bound <= r.load_factors[end] * (1 + 2 * _EC_RTOL)   # at most λ_n(1 + 2·rtol)
-        @test r6.load_factors[end] >= r.bound                       # r6 reaches past the bound
-        @test r.count == count(<(r.bound), r6.load_factors)
+        # The larger solve reaches root 3, 4π²EI_y/L², the single member's own clamped pole.
+        # Interim (user 24 Dec 2026, register A-797): refused by name until 0066 piece 2b; the
+        # count is checked against the exact inertia below. 2b restores r6.
+        @test_throws r"Interim guard" solve_buckling!(_ec_pinned(); n = 6)
         @test r.count == 2
         @test r.count == _ec_frame_count_exact(m, r.bound)              # the exact inertia
     end
@@ -216,7 +217,11 @@ end
     @testset "exact frame solve: a double root is counted whole" begin
         m = _ec_pinned(; Iz = 1.5e-5, Iy = 1.5e-5)
         r = solve_buckling!(m; n = 1)
-        r4 = solve_buckling!(_ec_pinned(; Iz = 1.5e-5, Iy = 1.5e-5); n = 4)
+        # n = 4 reaches root 3, 4π²EI/L², the member's own clamped pole. Interim (user 24 Dec
+        # 2026, register A-797): refused by name until 0066 piece 2b; the double root is
+        # checked at n = 2 (2b restores n = 4).
+        @test_throws r"Interim guard" solve_buckling!(_ec_pinned(; Iz = 1.5e-5, Iy = 1.5e-5); n = 4)
+        r4 = solve_buckling!(_ec_pinned(; Iz = 1.5e-5, Iy = 1.5e-5); n = 2)
         @test abs(r4.load_factors[2] - r4.load_factors[1]) <= 1e-10 * r4.load_factors[1]
         @test r.count == 2
         @test r.count == count(<(r.bound), r4.load_factors)

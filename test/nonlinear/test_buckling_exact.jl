@@ -132,7 +132,14 @@ end
                                          (:propped, prop, true))
                 @testset "$case, shear = $shear" begin
                     m = _bx_column(case, sec; L = L)
-                    r = solve_buckling!(m; n = 4)
+                    if case === :pinned
+                        # Root 3 (the sin 2πx/L mode, 4π²EI_y/L² with Engesser) is the member's
+                        # own clamped pole: d30711e returned it 1.1e-8 high. Interim (user 24 Dec
+                        # 2026, register A-797): refused by name until 0066 piece 2b subdivides
+                        # the member; the roots below it are checked at n = 2.
+                        @test_throws r"within a relative 1.0e-6 of the clamped buckling load .* of frame element 1.*Interim guard" solve_buckling!(_bx_column(case, sec; L = L); n = 4)
+                    end
+                    r = solve_buckling!(m; n = case === :pinned ? 2 : 4)
                     ref = sort([hand(I, As) for (I, As) in planes]) ./ _BX_P
                     # both planes' roots are found, the first is the lowest (with shear the
                     # weak plane's antisymmetric clamped root can fall between them)
@@ -296,12 +303,12 @@ end
     @testset "T7: J(λ) = Sylvester count of the 64-element cubic model between roots" begin
         for mk in (n -> portal(n), n -> portal(n; release = :pinned))
             m1 = mk(1); r = solve_buckling!(m1; n = 6)
-            prob = Asap._BucklingProblem(m1)
+            prob = Asap._BucklingProblem(m1); ldl = Asap._buckling_ldl(prob)
             m64 = mk(64); solve!(m64)
             λs = [0.5r.load_factors[1]; (r.load_factors[1:end-1] .+ r.load_factors[2:end]) ./ 2]
             for λ in λs
                 any(abs.(r.load_factors ./ λ .- 1) .< 1e-3) && continue   # away from roots
-                @test Asap._buckling_count(prob, λ)[1] == _bx_cubic_count(m64, λ)
+                @test Asap._buckling_count(prob, ldl, λ)[1] == _bx_cubic_count(m64, λ)
             end
         end
     end
@@ -379,10 +386,11 @@ end
         @test r.load_factors ≈ [ref, 2ref] rtol = 1e-10
         prob = Asap._BucklingProblem(m)
         b = 1.5 * r.load_factors[2]
-        Jb = Asap._buckling_count(prob, b)[1]
+        ldl = Asap._buckling_ldl(prob)
+        Jb = Asap._buckling_count(prob, ldl, b)[1]
         @test Jb == 2
         st = Asap._BucklingSearch(prob, 1, [r.load_factors[2]], reshape(r.mode_shapes[m.freeDOFs, 2], :, 1),
-                                  Float64[], Vector{Float64}[], Int[])
+                                  Float64[], Vector{Float64}[], Int[], ldl)
         Asap._isolate!(st, 0.0, 0, b, Jb)
         @test st.λ ≈ [ref] rtol = 1e-10
     end

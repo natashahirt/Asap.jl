@@ -105,40 +105,129 @@ function _ssids_check_environment(who::String)
 end
 
 """
+    _SsidsLDL
+
+SSIDS's analysis of a symmetric sparse pattern, done once (`_ssids_analyse`), and the factor
+of the latest matrix on it (`_ssids_factor!`, which returns the matrix's inertia count;
+`F \\ b` solves with that factor). The pattern is the lower triangle of the symmetrized
+pattern with the full diagonal; a matrix with an entry outside it is refused. One analysis
+reused at every λ of the exact frame solve (0066 §2.5; 0064 L8).
+"""
+mutable struct _SsidsLDL
+    n::Int
+    colptr::Vector{Int}                 # the lower-triangle pattern (CSC, 1-based)
+    rowval::Vector{Int}
+    ptr::Vector{Int64}                  # the same, as SSIDS takes it
+    row::Vector{Cint}
+    val::Vector{Float64}                # the latest matrix's values on the pattern
+    akeep::Base.RefValue{Ptr{Cvoid}}
+    fkeep::Base.RefValue{Ptr{Cvoid}}
+    opt::Base.RefValue{_SsidsOptions}
+    num_neg::Int                        # −1 until a factor succeeds
+    who::String
+end
+
+"""SSIDS's analysis (ordering, symbolic factor) of the pattern of `P + Pᵀ` with the full
+diagonal; freed by its finalizer or `_ssids_free!`."""
+function _ssids_analyse(P::SparseMatrixCSC{Float64, Int}, who::String)
+    n = size(P, 1)
+    size(P, 2) == n || throw(DimensionMismatch("$who: the inertia count needs a square matrix"))
+    _ssids_check_environment(who)
+    I, J, _ = findnz(P)
+    L = sparse(vcat(max.(I, J), 1:n), vcat(min.(I, J), 1:n), 1.0, n, n)
+    F = _SsidsLDL(n, L.colptr, L.rowval, Vector{Int64}(L.colptr), Vector{Cint}(L.rowval),
+                  zeros(nnz(L)), Ref{Ptr{Cvoid}}(C_NULL), Ref{Ptr{Cvoid}}(C_NULL),
+                  Ref(_ssids_options()), -1, who)
+    finalizer(_ssids_free!, F)
+    inf = Ref{_SsidsInform}()
+    ccall((:spral_ssids_analyse, SPRAL_jll.libspral), Cvoid,
+        (Bool, Cint, Ptr{Cint}, Ptr{Int64}, Ptr{Cint}, Ptr{Cdouble}, Ref{Ptr{Cvoid}},
+         Ref{_SsidsOptions}, Ref{_SsidsInform}),
+        false, Cint(n), C_NULL, F.ptr, F.row, C_NULL, F.akeep, F.opt, inf)
+    _ssids_flag(inf[], who, "analyse")
+    return F
+end
+
+function _ssids_free!(F::_SsidsLDL)
+    ccall((:spral_ssids_free, SPRAL_jll.libspral), Cint, (Ref{Ptr{Cvoid}}, Ref{Ptr{Cvoid}}),
+          F.akeep, F.fkeep)
+    F.akeep[] = C_NULL; F.fkeep[] = C_NULL; F.num_neg = -1      # safe to call twice
+    return nothing
+end
+
+"""SSIDS's flag for a singular matrix under `action = false` (SSIDS_ERROR_SINGULAR)."""
+const _SSIDS_SINGULAR = -5
+
+"""
+    _ssids_factor!(F, A, allow_singular = false) -> Int
+
+Factor the symmetric sparse matrix `A` on `F`'s analysed pattern by SSIDS's threshold-pivoted
+LDLᵀ (1×1 and 2×2 pivots; backward stable, so its count is the inertia of a matrix near `A`,
+0066 §1.3) and return the number of negative eigenvalues. `A` is symmetrized here,
+`(A + Aᵀ)/2`, and only that symmetrization is used anywhere (its lower triangle goes to
+SSIDS). Throws on an entry outside the pattern, on any nonzero SSIDS flag, warnings
+included, and unless the factor has full rank; with `allow_singular`, a singular `A`
+(SSIDS's flag `_SSIDS_SINGULAR`, or a rank below n) returns −1 instead, and `F` holds no
+factor (0066 §9b N6: the exact frame solve's singular K(λ) is a root).
+"""
+function _ssids_factor!(F::_SsidsLDL, A::SparseMatrixCSC{Float64, Int}, allow_singular::Bool = false)
+    size(A) == (F.n, F.n) || throw(DimensionMismatch(
+        "$(F.who): the matrix is $(size(A)); the analysed pattern is $(F.n) × $(F.n)."))
+    val = F.val
+    fill!(val, 0.0)
+    @inbounds for j in 1:F.n, k in nzrange(A, j)
+        i = A.rowval[k]
+        r, c = max(i, j), min(i, j)
+        lo, hi = F.colptr[c], F.colptr[c + 1] - 1
+        p = searchsortedfirst(view(F.rowval, lo:hi), r) + lo - 1
+        (p <= hi && F.rowval[p] == r) || error(
+            "$(F.who): entry ($i, $j) of the matrix lies outside the analysed pattern.")
+        val[p] += i == j ? A.nzval[k] : A.nzval[k] / 2
+    end
+    F.num_neg = -1
+    F.fkeep[] == C_NULL || ccall((:spral_ssids_free_fkeep, SPRAL_jll.libspral), Cint,
+                                 (Ref{Ptr{Cvoid}},), F.fkeep)
+    F.fkeep[] = C_NULL
+    inf = Ref{_SsidsInform}()
+    ccall((:spral_ssids_factor, SPRAL_jll.libspral), Cvoid,
+        (Bool, Ptr{Int64}, Ptr{Cint}, Ptr{Cdouble}, Ptr{Cdouble}, Ptr{Cvoid}, Ref{Ptr{Cvoid}},
+         Ref{_SsidsOptions}, Ref{_SsidsInform}),
+        false, F.ptr, F.row, val, C_NULL, F.akeep[], F.fkeep, F.opt, inf)
+    singular = inf[].flag == _SSIDS_SINGULAR || (inf[].flag == 0 && inf[].matrix_rank < F.n)
+    singular && allow_singular && return -1
+    _ssids_flag(inf[], F.who, "factor")
+    inf[].matrix_rank == F.n || error(
+        "$(F.who): the inertia count's factor has rank $(inf[].matrix_rank) < $(F.n): the " *
+        "matrix is singular, so its count is not an inertia.")
+    F.num_neg = Int(inf[].num_neg)
+    return F.num_neg
+end
+
+"""`F \\ b`: the solve with the latest factor on `F` (`_ssids_factor!`)."""
+function Base.:\(F::_SsidsLDL, b::AbstractVector{Float64})
+    F.num_neg >= 0 || error("$(F.who): no factor to solve with.")
+    length(b) == F.n || throw(DimensionMismatch("$(F.who): the right-hand side has $(length(b)) entries; the factor $(F.n)."))
+    x = Vector{Float64}(b)
+    inf = Ref{_SsidsInform}()
+    ccall((:spral_ssids_solve1, SPRAL_jll.libspral), Cvoid,
+        (Cint, Ptr{Cdouble}, Ptr{Cvoid}, Ptr{Cvoid}, Ref{_SsidsOptions}, Ref{_SsidsInform}),
+        Cint(0), x, F.akeep[], F.fkeep[], F.opt, inf)
+    _ssids_flag(inf[], F.who, "solve")
+    return x
+end
+
+"""
     _inertia_count(A, who) -> Int
 
-The number of negative eigenvalues of the symmetric sparse matrix `A` by SSIDS's
-threshold-pivoted LDLᵀ (1×1 and 2×2 pivots; backward stable, so it is the inertia of a
-matrix near `A`, 0066 §1.3). `A` is symmetrized here, `(A + Aᵀ)/2`, and only that
-symmetrization is used anywhere (its lower triangle goes to SSIDS). Throws on any
-nonzero SSIDS flag, warnings included, and unless the factor has full rank.
+The number of negative eigenvalues of the symmetric sparse matrix `A`: one SSIDS analysis
+and factor (`_ssids_factor!`), freed at once.
 """
 function _inertia_count(A::SparseMatrixCSC{Float64, Int}, who::String)
-    n = size(A, 1)
-    size(A, 2) == n || throw(DimensionMismatch("$who: the inertia count needs a square matrix"))
-    _ssids_check_environment(who)
-    L = tril((A .+ transpose(A)) ./ 2)
-    ptr = Vector{Int64}(L.colptr); row = Vector{Cint}(L.rowval); val = L.nzval
-    opt = Ref(_ssids_options()); inf = Ref{_SsidsInform}()
-    akeep = Ref{Ptr{Cvoid}}(C_NULL); fkeep = Ref{Ptr{Cvoid}}(C_NULL)
+    F = _ssids_analyse(A, who)
     try
-        ccall((:spral_ssids_analyse, SPRAL_jll.libspral), Cvoid,
-            (Bool, Cint, Ptr{Cint}, Ptr{Int64}, Ptr{Cint}, Ptr{Cdouble}, Ref{Ptr{Cvoid}},
-             Ref{_SsidsOptions}, Ref{_SsidsInform}),
-            false, Cint(n), C_NULL, ptr, row, val, akeep, opt, inf)
-        _ssids_flag(inf[], who, "analyse")
-        ccall((:spral_ssids_factor, SPRAL_jll.libspral), Cvoid,
-            (Bool, Ptr{Int64}, Ptr{Cint}, Ptr{Cdouble}, Ptr{Cdouble}, Ptr{Cvoid}, Ref{Ptr{Cvoid}},
-             Ref{_SsidsOptions}, Ref{_SsidsInform}),
-            false, ptr, row, val, C_NULL, akeep[], fkeep, opt, inf)
-        _ssids_flag(inf[], who, "factor")
-        inf[].matrix_rank == n || error(
-            "$who: the inertia count's factor has rank $(inf[].matrix_rank) < $n: the matrix " *
-            "is singular, so its count is not an inertia.")
-        return Int(inf[].num_neg)
+        return _ssids_factor!(F, A)
     finally
-        ccall((:spral_ssids_free, SPRAL_jll.libspral), Cint, (Ref{Ptr{Cvoid}}, Ref{Ptr{Cvoid}}),
-              akeep, fkeep)
+        _ssids_free!(F)
     end
 end
 

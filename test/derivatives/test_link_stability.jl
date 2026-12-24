@@ -222,6 +222,15 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
               ParameterSeed(nodes = [h.nodes[11] => (1.0, 0.0, 0.0)]), :dxs, 0.0, 6.0)]
         seeds = [p[2] for p in P]
         dλ = buckling_tangent(m, f, m.u, r, [1, 2], seeds)
+        # A-779: K(λ) comes from model.u's state and the link forces of `_link_kg_modes` from
+        # u; a u that moves only DOF 2 of the moved slaves passed every check and changed the
+        # tangent by ~790 % (24 Dec 2026). It throws; model.u gives the same tangent.
+        w = copy(m.u)
+        for nd in (h.nodes[7], h.nodes[9])
+            w[nd.globalID[2]] += 1e-4
+        end
+        @test_throws r"u is not model.u" buckling_tangent(m, f, w, r, [1, 2], seeds[3:3])
+        @test isapprox(buckling_tangent(m, f, copy(m.u), r, [1, 2], seeds[3:3]), dλ[:, 3:3]; rtol = 1e-12)
         solve_pdelta!(m; tol = 1e-13, max_iter = 200)
         du = pdelta_tangent(m, m.u, seeds)
         dD = pdelta_demand_tangent(m, _LT_ROWS, seeds)
