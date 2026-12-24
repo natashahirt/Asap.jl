@@ -62,3 +62,21 @@ end
 for n in (quick ? (10, 20) : (20, 40, 60, 90, 120, 160))
     scaling_row("shell", "$(n)x$(n)", shell_plate(n))
 end
+
+# The certified sparse eigen solve (0066 T12) as the frame grows: modal (10 modes), the exact
+# frame buckling solve (6 roots) and `critical_load_factor`, each the minimum of `REPS` runs
+# (s). The suite times the 8k-DOF frame against a budget (`eigen` group); these are curves.
+println()
+println(rpad("model", 6), lpad("size", 10), lpad("dofs", 8), lpad("modal s", 10),
+        lpad("buckle s", 10), lpad("clf s", 10))
+for (nx, nz) in (quick ? ((4, 4), (8, 4)) : ((8, 6), (12, 8), (16, 10), (24, 14)))
+    m = frame_grid(nx, nx, nz; lateral = 5e3u"N", gravity = -2e5u"N")
+    process!(m)
+    tm = _tmin(() -> modal_analysis(m; n_modes = 10))
+    tb = _tmin(() -> solve_buckling!(m; n = 6))
+    tc = _tmin(() -> critical_load_factor(m))
+    println(rpad("frame", 6), lpad("$(nx)x$(nx)x$(nz)", 10), lpad(length(m.freeDOFs), 8),
+            lpad(round(tm; sigdigits = 3), 10), lpad(round(tb; sigdigits = 3), 10),
+            lpad(round(tc; sigdigits = 3), 10))
+    flush(stdout)
+end

@@ -249,6 +249,30 @@ _se_subprocess(code; env...) =
     success(pipeline(addenv(`$(Base.julia_cmd()) --project=$(Base.active_project()) -e $code`,
                             Dict(string(k) => string(v) for (k, v) in env)...); stderr = devnull))
 
+# ----------------------------------------------------------------------------- links (T8)
+
+@isdefined(_ls_model) || include(joinpath(@__DIR__, "..", "derivatives", "link_fixtures.jl"))
+
+"""The 0062 portal (one element a member) with a master node at mid-span tied to both column
+tops by rigid links (0061 §3.1): a diaphragm on a frame, for the exact solve through T."""
+function _se_linked_portal()
+    m = _se_portal(1)
+    master = Node([3.0, 0.0, 4.0], :free)
+    push!(m.nodes, master)
+    append!(m.links, [RigidLink(master, m.nodes[2]), RigidLink(master, m.nodes[3])])
+    process!(m)
+    return m
+end
+
+"""The link oracle's pencil (0061 L1): `Z = nullspace(C)` on the free DOFs, C written from the
+link equations (`_le_constraints`), independent of G's code; `(ZᵀAZ, ZᵀBZ)` for the free-DOF
+matrices A, B, and Z."""
+function _se_link_pencil(m, A, B)
+    fr = m.freeDOFs
+    Z = nullspace(Matrix(_le_constraints(m)[:, fr]))
+    return _se_sym(Z' * Matrix(A)[fr, fr] * Z), _se_sym(Z' * Matrix(B)[fr, fr] * Z), Z
+end
+
 # ----------------------------------------------------------------------------- tests
 
 @testset "Sparse certified eigen solve (0066)" begin
@@ -514,6 +538,43 @@ _se_subprocess(code; env...) =
             "BLAS.lbt_forward(ilp.libname; clear = true); " *
             "Asap._inertia_count(sparse([2.0 0.0; 0.0 -1.0]), \"T16\") == 1 || exit(2)"
         @test !_se_subprocess(nolp64; OMP_CANCELLATION = "TRUE", OMP_PROC_BIND = "TRUE")
+    end
+
+    @testset "T8: through rigid links, sparse against the link oracle (0061)" begin
+        # modes: footprint links on a plate, with a spring or with frame members (0061 L1's
+        # fixtures), both mass types; §3.1 in the oracle's Z coordinates (Z orthonormal, so
+        # φ_z = Zᵀφ for φ in the constrained space)
+        for column in (:spring, :members), mt in (MASS_CONSISTENT, MASS_LUMPED)
+            m = _ls_model(column).m
+            r = modal_analysis(m; n_modes = 6, mass_type = mt)
+            K, M, Z = _se_link_pencil(m, m.S, assemble_mass_matrix(m; type = mt))
+            E = eigen(K, M)
+            Φz = Z' * r.mode_shapes[m.freeDOFs, :]
+            _se_check_against_dense(r.omegas .^ 2, Φz, E.values, E.vectors, K, M, M)
+            @test r.count == count(<(r.bound), E.values)
+        end
+        # buckling, σ form, all edges pinned
+        m = _ls_model(:spring; edges = :all).m
+        σ = [-1.0e5, -0.3e5, 0.2e5]
+        r = solve_buckling!(m, σ; n = 4)
+        K, G, Z = _se_link_pencil(m, m.S, -assemble_geometric_stiffness(m, σ))
+        E = eigen(G, K)
+        keep = findall(>(1e-10 * maximum(abs, E.values)), E.values)
+        λd = 1 ./ E.values[keep]; p = sortperm(λd)
+        _se_check_against_dense(r.load_factors, Z' * r.mode_shapes[m.freeDOFs, :], λd[p], E.vectors[:, keep[p]], K, G, K)
+        @test r.count == count(<(r.bound), λd)
+        # the exact frame solve through T: roots against the true root of the reduced K(λ)
+        # (the links' own K_G term against an independent oracle is test_link_stability's L1/Q2)
+        # (512-bit bisection on the exact count, as T13), and the certificate against it
+        m = _se_linked_portal()
+        r = solve_buckling!(m; n = 3)
+        prob = Asap._BucklingProblem(m)
+        @test prob.T !== nothing
+        for i in 1:3
+            @test abs(r.load_factors[i] - _se_true_root(prob, r.load_factors[i])) <= 1e-11 * r.load_factors[i]
+        end
+        @test r.count == _se_exact_J(prob, r.bound)
+        @test maximum(abs, _le_constraints(m) * r.mode_shapes) <= 1e-12 * maximum(abs, r.mode_shapes)
     end
 
     @testset "piece 2, T9: exact frame roots agree across meshes (stability functions are exact)" begin

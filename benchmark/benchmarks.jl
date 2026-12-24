@@ -287,7 +287,7 @@ let
         @benchmarkable change_ranking($fm, f, u, $dJdu, ch) setup = (solve!($fm; reprocess = true);
             f = factor_stiffness($fm); u = $fm.u; ch = [ElementChange(e, :removed) for e in $fm.frame_elements])
 
-    # ---- modal: first 10 modes of a 5×5×4 frame (864 free DOFs, dense eigen) ------
+    # ---- modal: first 10 modes of a 5×5×4 frame (864 free DOFs) ----------------------
     mm = frame_grid(5, 5, 4); process!(mm)
     SUITE["modal"] = BenchmarkGroup()
     SUITE["modal"]["modal_analysis(10)"] = @benchmarkable modal_analysis($mm; n_modes = 10)
@@ -318,6 +318,20 @@ let
     qm = frame_grid(3, 3, 4; lateral = 5e3u"N", gravity = -2e5u"N"); process!(qm)
     solve_pdelta!(qm; tol = 1e-10, max_iter = 100)
     SUITE["nonlinear"]["pdelta_tangent(5)"] = @benchmarkable pdelta_tangent($qm, $(qm.u), $(storey_seeds(qm, 4)))
+
+    # ---- 0066 T12: the certified sparse eigen solve at 10k and 50k DOFs ----------------
+    # frame_grid(12, 12, 8): 8112 free DOFs; frame_grid(24, 24, 14): 52 500; shell_plate(90):
+    # 48 594. The exact frame solve at 52 500 DOFs (about 40 s) is in scaling.jl, not here.
+    e = SUITE["eigen"] = BenchmarkGroup()
+    em = frame_grid(12, 12, 8); process!(em)
+    e["modal_analysis(10, 8k)"] = @benchmarkable modal_analysis($em; n_modes = 10)
+    eb = frame_grid(12, 12, 8; lateral = 5e3u"N", gravity = -2e5u"N"); process!(eb)
+    e["solve_buckling!(6, 8k)"] = @benchmarkable solve_buckling!($eb; n = 6)
+    e["critical_load_factor(8k)"] = @benchmarkable critical_load_factor($eb)
+    el = frame_grid(24, 24, 14); process!(el)
+    e["modal_analysis(10, 52k)"] = @benchmarkable modal_analysis($el; n_modes = 10)
+    ep = shell_plate(90); process!(ep)
+    e["solve_buckling!(σ, 6, 49k)"] = @benchmarkable solve_buckling!($ep, [-1e5, -4e4, 0.0]; n = 6)
 end
 
 """Tune and run `SUITE`; return `name => (; median_ns, min_ns, allocs, memory_bytes, samples)`
