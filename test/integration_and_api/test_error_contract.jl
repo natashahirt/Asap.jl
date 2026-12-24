@@ -32,6 +32,16 @@ using Asap
         @test Element(n1, n2, sec; release = :freefixed) isa Element
     end
 
+    @testset "R-2 (i): no free DOFs is bad input" begin
+        a, b, c = Node([0.0, 0.0, 0.0], :fixed), Node([1.0, 0.0, 0.0], :fixed), Node([0.0, 1.0, 0.0], :fixed)
+        frame() = (m = Model([a, b], [Element(a, b, sec)], AbstractLoad[NodeForce(b, [0.0, 0.0, -1.0])]);
+                   process!(m); m)
+        shell() = (m = Model([a, b, c], ShellTri3[ShellTri3((a, b, c), shsec)], AbstractLoad[]); process!(m); m)
+        @test_throws ArgumentError modal_analysis(frame())
+        @test_throws ArgumentError solve_buckling!(frame())
+        @test_throws ArgumentError solve_buckling!(shell(), [-1.0, 0.0, 0.0])
+    end
+
     @testset "R-9: solve_buckling! on a stiffness that is not positive definite" begin
         # a 2 × 2 plate held out of plane on its edges and nowhere in plane: the free
         # stiffness has the three in-plane rigid modes, so the pencil's K is singular

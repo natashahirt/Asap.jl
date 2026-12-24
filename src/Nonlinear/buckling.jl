@@ -118,7 +118,8 @@ function _buckling_pencil(model::Model, Kg::AbstractMatrix{Float64}, n_requested
     _check_synced(model._log, _VALUES, "solve_buckling!")   # S and K_G hold the inputs (0060)
     red = _eigen_reduction(model)
     n_free = length(red.dofs)
-    n_free == 0 && error("No free DOFs - cannot perform buckling analysis")
+    n_free == 0 && throw(ArgumentError("solve_buckling!: the model has no free DOFs (every DOF is " *
+                                       "fixed or tied); it cannot buckle."))   # 0067 R-2 (i)
     n_requested = min(n_requested, n_free)
     K_ff = Matrix(_reduce_pencil(red, model.S))
     Kg_ff = Matrix(_reduce_pencil(red, Kg))
@@ -301,7 +302,8 @@ end
 function _BucklingProblem(model::Model)
     _check_solved(model, "solve_buckling!")   # S, K_G and N⁰ (element.forces) hold the inputs (0060 §2.7a)
     free = model.freeDOFs
-    isempty(free) && error("No free DOFs - cannot perform buckling analysis")
+    isempty(free) && throw(ArgumentError("solve_buckling!: the model has no free DOFs (every DOF " *
+                                         "is fixed or tied); it cannot buckle."))   # 0067 R-2 (i)
     N0 = Float64[_element_axial_force(el.forces) for el in model.frame_elements]   # forces: concrete field
     I, J, V = _kg_contributions(324 * length(model.shell_elements))
     _push_shells_Kg!(I, J, V, model.shell_elements, model)

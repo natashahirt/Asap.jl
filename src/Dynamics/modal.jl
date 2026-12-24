@@ -146,7 +146,8 @@ function modal_analysis(model::Model; n_modes::Int = 6,
     n_free = length(red.dofs)
     
     if n_free == 0
-        error("No free DOFs in model - cannot perform modal analysis")
+        throw(ArgumentError("modal_analysis: the model has no free DOFs (every DOF is fixed or tied); " *
+                            "there are no modes."))   # 0067 R-2 (i): bad input
     end
     
     # F-2: never return fewer modes than asked.
