@@ -87,6 +87,15 @@ Result container for modal analysis.
 - `omegas::Vector{Float64}`: Angular frequencies ω [rad/s], ascending; one per mode
 - `mode_shapes::Matrix{Float64}`: Mass-normalised mode shapes (columns), `nDOFs × length(omegas)`
 - `mass_type::MassMatrixType`: Mass formulation used
+- `bound::Float64`: the certified bound on ω² [rad²/s²], possibly `Inf` (proposal 0066 §2.7)
+- `count::Int`: the number of eigenvalues ω² of the pencil in [0, `bound`); at least
+  `length(omegas)`
+
+`count` eigenvalues lie below `bound` and the result holds the lowest `length(omegas)` of
+them, so none below `bound` is missing when `count == length(omegas)`. `bound` sits above
+the cluster of the last mode (relative gap `_EIG_CLUSTER_RTOL`, `_eig_certificate`): when
+`count == length(omegas)` the last mode's upper neighbour is more than that gap away.
+`bound = Inf` when every mode of the pencil is in the result.
 
 Frequencies and periods are not stored (0067 D-3): f = ω/2π in Hz (`omegas ./ (2π)`, what
 [`natural_frequencies`](@ref) returns) and T = 1/f in s; the number of modes is
@@ -96,6 +105,28 @@ struct ModalResult
     omegas::Vector{Float64}        # Angular frequencies [rad/s]
     mode_shapes::Matrix{Float64}   # Mode shapes (each column is a mode)
     mass_type::MassMatrixType      # Mass formulation used
+    bound::Float64                 # certified bound on ω² [rad²/s²] (0066 §2.7)
+    count::Int                     # eigenvalues ω² in [0, bound)
+end
+
+"""
+    _eig_certificate(λ, k, λtop) -> (bound, count)
+
+The certificate of the `k` lowest of the ascending eigenvalues `λ` (proposal 0066 §2.2
+step 4, §2.7), `λ` holding every eigenvalue of the problem below `λtop`: `j` is the first
+index ≥ `k` with `λ[j+1] ≥ λ[j](1 + 4·_EIG_CLUSTER_RTOL)`, and `bound = λ[j](1 +
+2·_EIG_CLUSTER_RTOL)`, between `λ[j]` and `λ[j+1]`, `count = j` (exactly the eigenvalues
+below `bound`). When the cluster of `λ[k]` runs to the end of `λ` (or `k = length(λ)`),
+`(λtop, length(λ))`; so also for `k = 0` (nothing asked, or no eigenvalue).
+"""
+function _eig_certificate(λ::AbstractVector{Float64}, k::Int, λtop::Float64)
+    0 <= k <= length(λ) || throw(ArgumentError("_eig_certificate: k = $k outside 0:$(length(λ))"))
+    j = k
+    while j >= 1 && j < length(λ) && λ[j + 1] < λ[j] * (1 + 4 * _EIG_CLUSTER_RTOL)
+        j += 1
+    end
+    (j == 0 || j == length(λ)) && return λtop, length(λ)
+    return λ[j] * (1 + 2 * _EIG_CLUSTER_RTOL), j
 end
 
 # =============================================================================
@@ -113,7 +144,8 @@ Perform eigenvalue analysis to find natural frequencies and mode shapes.
 - `mass_type::MassMatrixType`: Mass matrix formulation
 
 # Returns
-- `ModalResult`: the angular frequencies, the mode shapes and the mass formulation
+- `ModalResult`: the angular frequencies, the mode shapes, the mass formulation and the
+  certificate (`bound`, `count`)
 
 Throws `ArgumentError` unless `1 ≤ n_modes ≤` the number of free DOFs, and an
 [`AsapAnalysisError`](@ref) of kind `:mechanism` when any of the first `n_modes`
@@ -195,7 +227,8 @@ function modal_analysis(model::Model; n_modes::Int = 6,
         mode_shapes_full[:, i] ./= mass_norm
     end
     
-    return ModalResult(omegas, mode_shapes_full, mass_type)
+    bound, cnt = _eig_certificate(eigvals, n_modes, Inf)   # every eigenvalue is known (dense)
+    return ModalResult(omegas, mode_shapes_full, mass_type, bound, cnt)
 end
 
 # =============================================================================

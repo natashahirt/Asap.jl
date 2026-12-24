@@ -135,6 +135,13 @@ the reordered operation named in the commit.
   `mixed` 584 → 578, `portal` 739 → 715, `rigidlink` 281 → 278, `shell` 1002 → 996, `springs`
   283 → 280; 4975 → 4915 leaves, `MIN_LEAVES` 4963 → 4903, margin 12 kept. Every remaining
   leaf is bitwise identical.
+- The eigen certificate (24 Dec 2026, proposal 0066 §2.7, `review/0066-fields`): `ModalResult`
+  and `BucklingResult` gain `bound` and `count`. `_modal_rec` records them where the tree has
+  them; `rec_buckling!` records every field. The 54 new keys (27 results × 2) are listed in
+  `ADDED_40feb35`. LEAF_COUNTS: `composite` 151 → 155, `degenerate` 15 → 19, `frame`
+  1112 → 1118, `mixed` 578 → 584, `portal` 715 → 733, `rigidlink` 278 → 282, `shell`
+  996 → 1004, `springs` 280 → 284; 4915 → 4969 leaves, `MIN_LEAVES` 4903 → 4957, margin 12
+  kept. Every common leaf is bitwise identical against 40feb35.
 - 0061 piece 5 (21 Dec 2026): modal analysis and buckling read the model's links, so the
   `rigidlink` block gains a linked modal and a linked buckling case (`rigidlink/modal_links`,
   `rigidlink/buckling_links`; `rec_modal!`/`rec_buckling!` record the reduced pencil

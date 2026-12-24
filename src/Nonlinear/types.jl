@@ -18,6 +18,17 @@ Result container for linear buckling analysis.
   buckling load it is (a member root, proposal 0062 §4.2: K(λ) stays nonsingular, the
   member's internal mode has zero nodal displacement, so that column of `mode_shapes` is
   zero); 0 for a mode with nodal displacement
+- `bound::Float64`: the certified bound on the load factor, possibly `Inf` (proposal 0066
+  §2.7)
+- `count::Int`: the number of buckling load factors in (0, `bound`) (tension never counts);
+  at least `n_modes`, and equal to it when fewer factors than asked lie below `bound`
+
+`count` factors lie in (0, `bound`) and the result holds the lowest `n_modes` of them, so none
+below `bound` is missing when `count == n_modes`. When the asked number was found, `bound`
+lies above the last factor: `λ_j(1 + 2·_EIG_CLUSTER_RTOL)` with `λ_j` the top of the last
+factor's cluster for the pencil (shell-only and σ buckling), `λ_n(1 + 2·_EIG_CLUSTER_RTOL)`
+for the exact frame solve; when fewer were found it is the search's limit (the pencil's
+cutoff `1/μ_cut`, the frame solve's cap below `λmax`); `(Inf, 0)` when no factor exists.
 
 # Interpretation
 - `load_factors[1]` is the lowest buckling load multiplier
@@ -36,6 +47,8 @@ struct BucklingResult
     mode_shapes::Matrix{Float64}     # Buckling modes (columns)
     n_modes::Int                     # Number of modes computed
     members::Vector{Int}             # elementID of a member root's member, else 0
+    bound::Float64                   # certified bound on the load factor (0066 §2.7)
+    count::Int                       # load factors in (0, bound)
 end
 
 """

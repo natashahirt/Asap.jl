@@ -191,8 +191,11 @@ function rec_model!(d, m; elements = true)
 end
 
 """The fields of a `ModalResult` read on every tree: since 0067 D-3 it stores `omegas` only
-(`frequencies`, `periods` and `n_modes` were derived from it), so those are not recorded."""
-_modal_rec(r) = (; omegas = r.omegas, mode_shapes = r.mode_shapes, mass_type = r.mass_type)
+(`frequencies`, `periods` and `n_modes` were derived from it), so those are not recorded.
+The certificate `bound`, `count` (0066 §2.7) is recorded where the tree has it."""
+_modal_rec(r) = hasfield(typeof(r), :bound) ?
+    (; omegas = r.omegas, mode_shapes = r.mode_shapes, mass_type = r.mass_type, bound = r.bound, count = r.count) :
+    (; omegas = r.omegas, mode_shapes = r.mode_shapes, mass_type = r.mass_type)
 """Record an eigen result plus `spectrum`: every eigenvalue of the full problem the solver
 works on, sorted, for the backward-error rules in TOLERANCES (scale max|spectrum|, gaps
 to every other eigenvalue). Modal: λ = ω² of K_ff φ = λ M_ff φ, built and solved as

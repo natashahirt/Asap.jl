@@ -165,7 +165,8 @@ using LinearAlgebra
         @test length(result.omegas) == 3
         @test size(result.mode_shapes, 2) == 3
         # 0067 D-3: ω is the only stored spectrum; f = ω/2π and T = 2π/ω are derived
-        @test fieldnames(ModalResult) == (:omegas, :mode_shapes, :mass_type)
+        # 0066 §2.7 (approved by the user 22 Dec 2026): the certificate bound, count joins it
+        @test fieldnames(ModalResult) == (:omegas, :mode_shapes, :mass_type, :bound, :count)
         @test natural_frequencies(model; n_modes = 3) == result.omegas ./ (2π)
     end
 end

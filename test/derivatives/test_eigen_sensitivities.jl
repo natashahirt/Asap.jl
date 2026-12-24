@@ -316,7 +316,7 @@ end
                                                   [ParameterSeed(loads = [model.loads[1] => (0.0, 0.0, 1.0)])])
         @test_throws ArgumentError modal_tangent(model, r, [1], [ParameterSeed(factor = 1.0)])
         # Normalisation: the formula needs φᵀMφ = 1; a rescaled result is refused.
-        r2 = ModalResult(r.omegas, 2 .* r.mode_shapes, r.mass_type)
+        r2 = ModalResult(r.omegas, 2 .* r.mode_shapes, r.mass_type, r.bound, r.count)
         @test_throws ArgumentError modal_tangent(model, r2, [1], s)
         # Stale result: the model changed after the analysis (a different section, re-processed).
         sec2 = Section(; A = 0.01, E = 210e9, G = 80e9, Iz = 2e-5, Iy = 1e-5, J = 1e-5, ρ = 7850.0)
@@ -327,7 +327,7 @@ end
         # shapes relabelled consistent) is not an eigenpair.
         model, els, _ = _es_column()
         rl = modal_analysis(model; n_modes = 6, mass_type = MASS_LUMPED)
-        r3 = ModalResult(rl.omegas, rl.mode_shapes, MASS_CONSISTENT)
+        r3 = ModalResult(rl.omegas, rl.mode_shapes, MASS_CONSISTENT, rl.bound, rl.count)
         @test_throws ArgumentError modal_tangent(model, r3, [1], s)
     end
 
@@ -375,7 +375,7 @@ end
             @test isapprox(d[:, j], ref; rtol = _ES_FD_RTOL)
         end
         # Independent of the normalisation of φ.
-        r2 = BucklingResult(r.load_factors, -3.0 .* r.mode_shapes, r.n_modes, r.members)
+        r2 = BucklingResult(r.load_factors, -3.0 .* r.mode_shapes, r.n_modes, r.members, r.bound, r.count)
         @test isapprox(buckling_tangent(model, f, model.u, r2, modes, seeds), d; rtol = 1e-12)
         # A column LineLoad along the member axis: the seed moves N through the fixed-end
         # forces Q as well as through u (the vertical beam load w has no axial Q).

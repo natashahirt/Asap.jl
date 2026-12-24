@@ -83,15 +83,15 @@ starting estimates of the exact frame solve otherwise), through the model's rigi
 (`TᵀST`, `TᵀKgT`, `φ = Tφ_r`; proposal 0061 §3.1). Returns a `BucklingResult`.
 """
 function _solve_buckling_eigen(model::Model, Kg::AbstractMatrix{Float64}, n_requested::Int)
-    eigvals, eigvecs = _buckling_pencil(model, Kg, n_requested)
+    eigvals, eigvecs, bound, cnt = _buckling_pencil(model, Kg, n_requested)
     if isempty(eigvals)
         @warn "No valid buckling modes found"
-        return BucklingResult(Float64[], zeros(model.nDOFs, 0), 0, Int[])
+        return BucklingResult(Float64[], zeros(model.nDOFs, 0), 0, Int[], bound, cnt)
     end
     n = length(eigvals)
     mode_shapes_full = _expand(_eigen_reduction(model), eigvecs, model.nDOFs)
     _normalize_modes!(mode_shapes_full)
-    return BucklingResult(eigvals, mode_shapes_full, n, zeros(Int, n))
+    return BucklingResult(eigvals, mode_shapes_full, n, zeros(Int, n), bound, cnt)
 end
 
 """Normalize each column to unit maximum displacement (a zero column, a member's own mode,
@@ -107,10 +107,13 @@ function _normalize_modes!(Φ::Matrix{Float64})
 end
 
 """
-    _buckling_pencil(model, Kg, n) -> (λ, Φ_free)
+    _buckling_pencil(model, Kg, n) -> (λ, Φ_free, bound, count)
 
 The up to `n` smallest positive load factors of the pencil `(S + λ Kg)φ = 0` on the free DOFs
-and their eigenvectors (free DOFs, columns), sorted. Through the model's rigid links the
+and their eigenvectors (free DOFs, columns), sorted, with their certificate
+([`_eig_certificate`](@ref), proposal 0066 §2.7): `count` load factors of the pencil lie in
+(0, `bound`). The factors kept are those below `1/μ_cut` (the cutoff below), so `bound` is at
+most that, `Inf` when no μ is positive. Through the model's rigid links the
 pencil is `(TᵀST, TᵀKgT)` on the DOFs no link ties (`_eigen_reduction`, 0061 §3.1) and the
 vectors are on those DOFs.
 """
@@ -151,12 +154,16 @@ function _buckling_pencil(model::Model, Kg::AbstractMatrix{Float64}, n_requested
         end
     end
     
-    isempty(valid_eigvals) && return Float64[], zeros(n_free, 0)
+    # Every factor of the pencil below 1/μ_cut is in valid_eigvals (a μ in (0, μ_cut] is a
+    # factor ≥ 1/μ_cut), so the certificate is read from them (0066 §2.7).
+    λtop = μ_cut > 0 ? 1.0 / μ_cut : Inf
+    isempty(valid_eigvals) && return Float64[], zeros(n_free, 0), λtop, 0
     
     # Sort by buckling factor (lowest first = most critical)
     perm = sortperm(valid_eigvals)
     n = min(n_requested, length(valid_eigvals))
-    return valid_eigvals[perm][1:n], reduce(hcat, valid_vecs[perm][1:n])
+    bound, cnt = _eig_certificate(valid_eigvals[perm], n, λtop)
+    return valid_eigvals[perm][1:n], reduce(hcat, valid_vecs[perm][1:n]), bound, cnt
 end
 
 # =============================================================================
@@ -717,20 +724,30 @@ end
 The n smallest roots of K(λ)φ = 0 of a model whose first-order state is written (0062 §4):
 dense counts and modes. Fewer when fewer lie below `λmax`; none (with the warning) when
 nothing is compressed.
+
+The certificate (proposal 0066 §2.7): `count` = J(`bound`), the roots in (0, `bound`).
+`bound = λ_n(1 + 2·_EIG_CLUSTER_RTOL)` when n roots were found, or the search's upper bound
+(the cap below `λmax`) when that is lower or fewer were found; `(Inf, 0)` when nothing is
+compressed (no root at any λ).
 """
 function _exact_buckling(model::Model, n::Int)
     prob = _BucklingProblem(model)
-    λhat, Vhat = _buckling_pencil(model, _first_order_kg(model), n)
+    λhat, Vhat, _, _ = _buckling_pencil(model, _first_order_kg(model), n)
     up = _buckling_upper(prob, λhat, n, λ -> _buckling_count(prob, λ)[1])
     st = _BucklingSearch(prob, n, λhat, Vhat, Float64[], Vector{Float64}[], Int[])
     up === nothing || _isolate!(st, 0.0, 0, up[1], up[2])
-    if _found(st) == 0
-        @warn "No valid buckling modes found"
-        return BucklingResult(Float64[], zeros(model.nDOFs, 0), 0, Int[])
-    end
     k = _found(st)
+    bound, cnt = up === nothing ? (Inf, 0) : up
+    if k == n && st.λ[k] * (1 + 2 * _EIG_CLUSTER_RTOL) < bound
+        bound = st.λ[k] * (1 + 2 * _EIG_CLUSTER_RTOL)
+        cnt = _buckling_count(prob, bound)[1]
+    end
+    if k == 0
+        @warn "No valid buckling modes found"
+        return BucklingResult(Float64[], zeros(model.nDOFs, 0), 0, Int[], bound, cnt)
+    end
     Φ = _expand(prob, reduce(hcat, st.modes), model.nDOFs)       # φ = Tφ_r (0061 §3.1)
-    return BucklingResult(st.λ, _normalize_modes!(Φ), k, st.members)
+    return BucklingResult(st.λ, _normalize_modes!(Φ), k, st.members, bound, cnt)
 end
 
 """Whether J(λ) = 0 (0062 §4.2, sparse backend): J₀(λ) = 0 and the sparse Cholesky factor of
