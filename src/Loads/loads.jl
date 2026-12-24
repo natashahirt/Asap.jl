@@ -83,11 +83,12 @@ end
 
 # The constructors' rules, applied also by assignment (`load.value = …`; 0060 §2.3).
 function _load_value3(value)
-    @assert length(value) == 3 "load vector must be in R³ (GCS)"
+    length(value) == 3 || throw(DimensionMismatch(
+        "load vector has length $(length(value)); it must be in R³ (GCS)"))
     return NTuple{3, Float64}(value)
 end
 function _point_position(position::Real)
-    @assert 0 < position < 1 "position must be ∈ ]0, 1["
+    0 < position < 1 || throw(ArgumentError("PointLoad: position must be ∈ ]0, 1[; got $position"))
     return Float64(position)
 end
 
@@ -170,15 +171,18 @@ end
 # new profile keeps its length: the positions and widths are checked against each other.
 function _trib_positions(positions::AbstractVector{<:Real}, nw::Int)
     n = length(positions)
-    @assert n >= 2 "positions must have at least 2 elements"
-    @assert nw == n "widths must have same length as positions"
-    @assert all(0.0 .<= positions .<= 1.0) "positions must be in [0, 1]"
-    @assert issorted(positions) "positions must be sorted"
+    n >= 2 || throw(ArgumentError("TributaryLoad: positions must have at least 2 elements; got $n"))
+    nw == n || throw(DimensionMismatch(
+        "TributaryLoad: widths must have the same length as positions ($nw ≠ $n)"))
+    all(0.0 .<= positions .<= 1.0) || throw(ArgumentError("TributaryLoad: positions must be in [0, 1]"))
+    issorted(positions) || throw(ArgumentError("TributaryLoad: positions must be sorted"))
     return _Frozen{Float64}(positions, :TributaryLoad, :positions)
 end
 function _trib_widths(widths::AbstractVector{<:Real}, n::Int)
-    @assert length(widths) == n "widths must have same length as positions"
-    @assert all(w -> w >= 0.0, widths) "widths must be non-negative"
+    length(widths) == n || throw(DimensionMismatch(
+        "TributaryLoad: widths must have the same length as positions ($(length(widths)) ≠ $n)"))
+    # Negative widths are upward loads (0067 R-4, 0092 MT1 Q6(b)); only finiteness is required.
+    all(isfinite, widths) || throw(ArgumentError("TributaryLoad: widths must be finite"))
     return _Frozen{Float64}(widths, :TributaryLoad, :widths)
 end
 
@@ -335,7 +339,8 @@ function AreaLoad(
     load_vector::AbstractVector{<:Real};
     id::Symbol = :areaload
 ) where S <: ShellElement
-    length(load_vector) == 3 || error("Load vector must have 3 components [px, py, pz]")
+    length(load_vector) == 3 || throw(DimensionMismatch(
+        "AreaLoad: the load vector has length $(length(load_vector)); it must have 3 components [px, py, pz]"))
     
     px, py, pz = load_vector[1], load_vector[2], load_vector[3]
     

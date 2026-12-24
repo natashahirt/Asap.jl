@@ -841,7 +841,7 @@ end
 
 function _check_full_floor_vector(fc::FloorCondensation, f::AbstractVector, who::String)
     n = 2 * length(fc.nodes)
-    length(f) == n || throw(ArgumentError(
+    length(f) == n || throw(DimensionMismatch(
         "$who: the load vector has length $(length(f)); a full-floor vector has length " *
         "2·(number of floor nodes) = $n (see `floor_load_index`)."))
     all(isfinite, f) || throw(ArgumentError("$who: the load vector has non-finite entries."))
@@ -896,7 +896,7 @@ function recover_floor_displacements(fc::FloorCondensation, u_b::AbstractVector;
                                      loads::Union{Nothing, AbstractVector} = nothing)
     _check_floor_edits(fc, "recover_floor_displacements")
     nb = length(fc.dofs)
-    length(u_b) == nb || throw(ArgumentError(
+    length(u_b) == nb || throw(DimensionMismatch(
         "recover_floor_displacements: u_b has length $(length(u_b)); expected " *
         "$nb, one per retained DOF (rows as `fc.dofs`)."))
     all(isfinite, u_b) || throw(ArgumentError(

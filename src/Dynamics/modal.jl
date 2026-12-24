@@ -138,7 +138,7 @@ println("First natural frequency: \$(result.omegas[1] / 2π) Hz")
 function modal_analysis(model::Model; n_modes::Int = 6,
                         mass_type::MassMatrixType = MASS_CONSISTENT)
     if !model.processed
-        error("Model must be processed before modal analysis. Call process!(model) first.")
+        throw(ArgumentError("modal_analysis: the model must be processed first; call process!(model)."))
     end
     _check_synced(model._log, _VALUES, "modal_analysis")   # S and the mass hold the inputs (0060)
     red = _eigen_reduction(model)                            # through the links (0061 §3.1)

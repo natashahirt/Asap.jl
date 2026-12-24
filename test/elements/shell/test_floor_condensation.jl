@@ -223,12 +223,16 @@ const _FC_TOL = 1e-9
         @test condense_floor_load(fcall, ub) == ub
 
         # Fail loud on wrong shapes, non-finite values and foreign nodes.
-        nb2 = 2 * length(retained); nf = 2 * length(fc.nodes)
-        @test_throws ArgumentError recover_floor_displacements(fc, zeros(nb2 + 1))
-        @test_throws ArgumentError recover_floor_displacements(fc, fill(NaN, nb2))
-        @test_throws ArgumentError recover_floor_displacements(fc, zeros(nb2); loads = zeros(nb2))
-        @test_throws ArgumentError condense_floor_load(fc, zeros(nb2))
-        @test_throws ArgumentError condense_floor_load(fc, fill(Inf, nf))
+        # A fresh condensation: `fc`'s model was edited by the reference solve above, so its
+        # readers would refuse on the edit log before reaching the shape checks (0067 R-8).
+        fcf = condense_floor(floor_model(_fc_shells(grid)), retained)
+        nb2 = 2 * length(retained); nf = 2 * length(fcf.nodes)
+        @test recover_floor_displacements(fcf, zeros(nb2); loads = zeros(nf)) == zeros(nf)
+        @test_throws DimensionMismatch recover_floor_displacements(fcf, zeros(nb2 + 1))   # 0067 R-8
+        @test_throws ArgumentError recover_floor_displacements(fcf, fill(NaN, nb2))
+        @test_throws DimensionMismatch recover_floor_displacements(fcf, zeros(nb2); loads = zeros(nb2))
+        @test_throws DimensionMismatch condense_floor_load(fcf, zeros(nb2))
+        @test_throws ArgumentError condense_floor_load(fcf, fill(Inf, nf))
         @test_throws ArgumentError floor_load_index(fc, grid2[1, 1], 1)
         @test_throws ArgumentError floor_load_index(fc, grid[1, 1], 3)
     end

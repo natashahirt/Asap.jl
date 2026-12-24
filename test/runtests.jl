@@ -98,6 +98,7 @@ empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
         include("integration_and_api/test_reaction_contract.jl")
         include("integration_and_api/test_equilibrium.jl")
         include("integration_and_api/test_mechanism.jl")             # A-10, A-13
+        include("integration_and_api/test_error_contract.jl")       # 0067 §6.3 (P2)
         include("integration_and_api/test_thread_determinism.jl")    # A-12
         include("integration_and_api/test_model_solve_claims.jl")    # review step 3 A
         include("integration_and_api/test_factorization_cache.jl")

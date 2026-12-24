@@ -99,7 +99,9 @@ mutable struct Element{R<:Release} <: FrameElement{R}
     function Element(nodeStart::Node, nodeEnd::Node, section::Section; id::Symbol = :element,
                      release = :fixedfixed, eccentricity = nothing)
 
-        @assert in(release, keys(_ReleaseDict)) "Release not recognized; choose from: :fixedfixed, :freefixed, :fixedfree, :freefree, :joist, :fixedfree_torsion, :freefixed_torsion"
+        in(release, keys(_ReleaseDict)) || throw(ArgumentError(
+            "Element: release $(repr(release)) not recognized; choose from: :fixedfixed, :freefixed, " *
+            ":fixedfree, :freefree, :joist, :fixedfree_torsion, :freefixed_torsion"))
 
         ecc = _element_eccentricity(eccentricity, id)
 

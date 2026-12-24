@@ -61,7 +61,7 @@ using LinearAlgebra
             model = Model([n1, n2, n3], [e1, e2], AbstractLoad[])
             planarize_xy!(model)
             
-            @test_throws ErrorException modal_analysis(model; n_modes=3)
+            @test_throws ArgumentError modal_analysis(model; n_modes=3)   # 0067 R-1
             
             # After processing, it works
             process!(model)

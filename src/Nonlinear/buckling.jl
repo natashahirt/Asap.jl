@@ -131,8 +131,15 @@ function _buckling_pencil(model::Model, Kg::AbstractMatrix{Float64}, n_requested
     # (−Kg)φ = μ·K·φ, μ = 1/λ (K positive definite on the free DOFs; real μ and φ). The
     # non-symmetric form eigen(K⁻¹(−Kg)) left eigenvector residuals up to ~1e-7 relative
     # (its eigenvectors are only K-orthogonal); this one is backward stable, ~1e-15. A K
-    # that is not positive definite throws (fail loudly).
-    eigresult = eigen(-Kg_sym, K_sym)
+    # that is not positive definite throws AsapAnalysisError :indefinite (fail loudly; 0067 R-9).
+    eigresult = try
+        eigen(-Kg_sym, K_sym)
+    catch err
+        err isa PosDefException || rethrow()
+        throw(AsapAnalysisError(:indefinite,
+            "solve_buckling!: the stiffness on the free DOFs is not positive definite, so the " *
+            "buckling pencil cannot be solved; factor_stiffness(model) names the DOFs.", (;)))
+    end
     eigvals_raw = eigresult.values
     eigvecs_raw = eigresult.vectors
     

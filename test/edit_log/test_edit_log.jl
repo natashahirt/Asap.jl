@@ -85,21 +85,26 @@ end
     el.eccentricity = (0, 0, 0.2, 0)
     @test el.eccentricity === (0.0, 0.0, 0.2, 0.0)
     # loads: values, directions, positions, profiles
-    @test_throws AssertionError LineLoad(el, [0.0, -1.0])
+    @test_throws DimensionMismatch LineLoad(el, [0.0, -1.0])                 # 0067 R-4
     ll = LineLoad(el, [0.0, 0.0, -1.0])
-    @test_throws AssertionError (ll.value = [0.0, -1.0])
-    @test_throws AssertionError PointLoad(el, 1.5, [0.0, 0.0, -1.0])
+    @test_throws DimensionMismatch (ll.value = [0.0, -1.0])
+    @test_throws ArgumentError PointLoad(el, 1.5, [0.0, 0.0, -1.0])
     pl = PointLoad(el, 0.5, [0.0, 0.0, -1.0])
-    @test_throws AssertionError (pl.position = 1.5)
+    @test_throws ArgumentError (pl.position = 1.5)
     tl = TributaryLoad(el, [0.0, 1.0], [1.0, 1.0], 100.0)
     @test_throws ArgumentError TributaryLoad(el, [0.0, 1.0], [1.0, 1.0], 100.0, (0.0, 0.0, 0.0))
     @test_throws ArgumentError (tl.direction = (0.0, 0.0, 0.0))
     tl.direction = (0.0, 0.0, -2.0)               # normalised as the constructor does
     @test tl.direction === TributaryLoad(el, [0.0, 1.0], [1.0, 1.0], 100.0, (0.0, 0.0, -2.0)).direction
-    @test_throws AssertionError TributaryLoad(el, [0.0, 1.0], [1.0, -1.0], 100.0)
-    @test_throws AssertionError (tl.widths = [1.0, -1.0])
-    @test_throws AssertionError (tl.widths = [1.0, 1.0, 1.0])     # length of the profile kept
-    @test_throws AssertionError (tl.positions = [1.0, 0.0])
+    # widths may be negative (an upward share; 0067 R-4, 0092 MT1), never non-finite
+    @test TributaryLoad(el, [0.0, 1.0], [1.0, -1.0], 100.0).widths == [1.0, -1.0]
+    tl.widths = [1.0, -1.0]
+    @test tl.widths == [1.0, -1.0]
+    tl.widths = [1.0, 1.0]
+    @test_throws ArgumentError TributaryLoad(el, [0.0, 1.0], [1.0, NaN], 100.0)
+    @test_throws ArgumentError (tl.widths = [1.0, Inf])
+    @test_throws DimensionMismatch (tl.widths = [1.0, 1.0, 1.0])     # length of the profile kept
+    @test_throws ArgumentError (tl.positions = [1.0, 0.0])
     @test_throws ArgumentError TributaryLoad(el, [0.0, 1.0], [1.0, 1.0], 100.0;
                                              moment_positions = [0.5], moments = [(0.0, 1.0, 0.0)])
     @test_throws ArgumentError (tl.moment_positions = [0.5])
