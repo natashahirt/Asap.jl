@@ -1,17 +1,20 @@
 #!/usr/bin/env julia
 # The engine check of the freeze policy (proposal 0067 §5.5, §7, piece P7): code outside Asap
 # uses only Asap's frozen surface. It parses every `.jl` file under the paths given and fails
-#   (1) on every `Asap.x` and every name in `using Asap: …` / `import Asap: …` that is not
-#       in `names(Asap)`;
+#   (1) on every `Asap.x`, `A.x` for an alias of Asap (`const A = Asap`, `import Asap as A`),
+#       and every name in `using Asap: …` / `import Asap: …` that is not in `names(Asap)`;
 #   (2) on every field read `v._f` whose name is a private field of a type defined in Asap
 #       (an underscore field: the snapshot, snapshot/surface.jl, records none).
-# Julia syntax does not carry the receiver's type, so (2) reads names: a name that is also a
-# field of a struct the scanned code defines, or a name of a named tuple it builds, is the
-# scanned code's own and is not flagged, and so is `M._f` with a capitalised receiver (a
-# module's or a type's name by convention: `SteelMember._G` is a constant). Not seen: a field read through `getfield` or a
-# computed `getproperty`, and a public (no underscore) field of a type Asap does not export
-# (a name check on those flags every same-named field of the engine's and other packages'
-# types). No exemption list (§7).
+# Julia syntax does not carry the receiver's type, so (2) reads names. Not flagged: a name
+# that is also a field of a struct, or a name of a named tuple, defined in the same package
+# (the files under the same nearest Project.toml) as the read; and `M._f` whose receiver `M`
+# is a module or type the scanned code declares (`module`, `struct`, `abstract type`), loads
+# (`using`/`import`) or aliases (`const M = Pkg`): its own constant. Not seen: a field read
+# through `getfield` or a computed `getproperty`, a module or type a package exports by a
+# plain `using` (its name is not in the code; `P._f` on it is flagged when `_f` is an Asap
+# private field), and a public (no underscore) field of a type Asap does not export (a name
+# check on those flags every same-named field of the engine's and other packages' types).
+# No exemption list (§7).
 #
 #   julia --project=<env with Asap> snapshot/check_engine_surface.jl <file or folder>...
 #
@@ -66,8 +69,66 @@ function own_names!(acc::Set{Symbol}, ex)
     return acc
 end
 
-"""(line, kind, name) of every use the check reads, from the parsed file `ex`."""
-function uses!(out::Vector, ex, line::Ref{Int})
+"""The modules and types the scanned code declares, loads or aliases (`mods`), and its
+aliases of Asap (`asap`): `module`, `struct`, `abstract type` and `primitive type` names,
+the names `using` and `import` bring in, and `const X = Y` (or `import Y as X`) for a known
+`Y`, to a fixed point."""
+function known_modules(parsed)
+    mods, asap, alias = Set{Symbol}([:Asap]), Set{Symbol}([:Asap]), Tuple{Symbol, Symbol}[]
+    _tail(x) = x isa Expr && x.head === :. ? x.args[end] : x
+    function walk(ex)
+        ex isa Expr || return
+        if ex.head === :module
+            push!(mods, ex.args[2])
+        elseif ex.head in (:struct, :abstract, :primitive)
+            T = ex.args[ex.head === :struct ? 2 : 1]
+            while T isa Expr; T = T.args[1]; end          # strip `{…}` and `<: …`
+            T isa Symbol && push!(mods, T)
+        elseif ex.head in (:using, :import)
+            for a in ex.args
+                if a isa Expr && a.head === :as
+                    push!(alias, (a.args[2], _tail(a.args[1])))
+                elseif a isa Expr && a.head === :(:)
+                    push!(mods, _tail(a.args[1]))
+                    foreach(b -> b isa Expr && b.head === :as ? push!(mods, b.args[2]) :
+                                 push!(mods, _tail(b)), a.args[2:end])
+                else
+                    push!(mods, _tail(a))
+                end
+            end
+        elseif ex.head === :const && ex.args[1] isa Expr && ex.args[1].head === :(=) &&
+               ex.args[1].args[1] isa Symbol && ex.args[1].args[2] isa Symbol
+            push!(alias, (ex.args[1].args[1], ex.args[1].args[2]))
+        end
+        foreach(walk, ex.args)
+    end
+    foreach(p -> walk(p[2]), parsed)
+    changed = true
+    while changed
+        changed = false
+        for (x, y) in alias
+            y in asap && !(x in asap) && (push!(asap, x); changed = true)
+            y in mods && !(x in mods) && (push!(mods, x); changed = true)
+        end
+    end
+    return mods, asap
+end
+
+"""The directory of the nearest Project.toml above `file` (its package), or "" if none."""
+function package_root(file::AbstractString)
+    d = dirname(abspath(file))
+    while true
+        isfile(joinpath(d, "Project.toml")) && return d
+        p = dirname(d)
+        p == d && return ""
+        d = p
+    end
+end
+
+"""(line, kind, name) of every use the check reads, from the parsed file `ex`: `:name` for
+a name read from Asap or an alias of it (`asap`), `:field` for a field read on any receiver
+but a module or type in `mods`."""
+function uses!(out::Vector, ex, line::Ref{Int}, mods::Set{Symbol}, asap::Set{Symbol})
     ex isa LineNumberNode && (line[] = ex.line; return out)
     ex isa Expr || return out
     if ex.head in (:using, :import)
@@ -85,13 +146,13 @@ function uses!(out::Vector, ex, line::Ref{Int})
     end
     if ex.head === :. && length(ex.args) == 2 && ex.args[2] isa QuoteNode
         f, v = ex.args[2].value, ex.args[1]
-        if v === :Asap
+        if v in asap
             push!(out, (line[], :name, f))
-        elseif !(v isa Symbol && isuppercase(first(string(v))))
+        elseif !(v in mods)
             push!(out, (line[], :field, f))
         end
     end
-    foreach(a -> uses!(out, a, line), ex.args)
+    foreach(a -> uses!(out, a, line, mods, asap), ex.args)
     return out
 end
 
@@ -100,13 +161,14 @@ function check(paths)
     private = filter(n -> startswith(string(n), "_"), asap_field_names())
     files = reduce(vcat, jl_files.(paths); init = String[])
     parsed = [(f, Meta.parseall(read(f, String); filename = f)) for f in files]
-    own = Set{Symbol}()
-    foreach(p -> own_names!(own, p[2]), parsed)
+    own = Dict{String, Set{Symbol}}()                 # per package
+    foreach(p -> own_names!(get!(own, package_root(p[1]), Set{Symbol}()), p[2]), parsed)
+    mods, asap = known_modules(parsed)
     bad = String[]
-    for (f, ex) in parsed, (line, kind, n) in uses!(Any[], ex, Ref(0))
+    for (f, ex) in parsed, (line, kind, n) in uses!(Any[], ex, Ref(0), mods, asap)
         if kind === :name && n ∉ exported
             push!(bad, "$f:$line: Asap.$n is not exported")
-        elseif kind === :field && n in private && n ∉ own
+        elseif kind === :field && n in private && n ∉ own[package_root(f)]
             push!(bad, "$f:$line: .$n is a private field of an Asap type")
         end
     end
