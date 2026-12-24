@@ -336,15 +336,53 @@ _se_subprocess(code; env...) =
         end
     end
 
-    @testset "the pencil has νtop eigenvalues: Ritz values past them are dropped" begin
-        # With νtop = 2 (the caller's count of eigenvalues below λtop), a whole-space solve of a
-        # pencil with more positive eigenvalues keeps two and reports them complete; the extra
-        # Ritz values stand for the round-off μ of a singular mass's massless directions.
+    @testset "νtop: the count below a finite λtop; ghosts of a singular mass dropped" begin
+        # Buckling: νtop is the count at λtop (an SSIDS count by the caller); Ritz values past
+        # the νtop-th are round-off at the cutoff and are dropped.
         K = sparse(Diagonal([1.0, 2.0, 3.0, 4.0, 5.0])); B = sparse(Diagonal(ones(5)))
         F = cholesky(K)
-        λ, Φ, bound, cnt = Asap._certified_lowest(F, K, B, 2, Inf, 2, "νtop")
+        λ, Φ, bound, cnt = Asap._certified_lowest(F, K, B, 2, 10.0, 2, "νtop")
         @test λ ≈ [1.0, 2.0]
-        @test (bound, cnt) == (Inf, 2)
+        @test (bound, cnt) == (10.0, 2)
+        # Modes: a rank-2 mass with no zero row (νtop = r = 5 counts zero rows only). The
+        # whole-space solve's three round-off Ritz values are dropped (critic A1), and the
+        # complete result is still counted before it is certified (Inf, 2).
+        v1 = [1.0, 0.5, 0.0, 0.3, 0.2]; v2 = [0.0, 1.0, 0.7, 0.0, 0.4]
+        Bs = sparse(v1 * v1' .+ v2 * v2')
+        @test isempty(Asap._massless_dofs(Bs))
+        λs, _, bs, cs = Asap._certified_lowest(F, K, Bs, 2, Inf, 5, "νtop")
+        λd = sort(1 ./ filter(>(1e-12), eigvals(Symmetric(Matrix(Bs)), Symmetric(Matrix(K)))))
+        @test length(λd) == 2 && isapprox(λs, λd; rtol = 1e-12)
+        @test (bs, cs) == (Inf, 2)
+    end
+
+    @testset "critic A1: a singular mass without a zero row never returns a ghost (p7)" begin
+        # 60 DOFs, ten unit masses with two of them tied (a massless direction u_a − u_b, no
+        # zero row): 9 finite eigenvalues, νtop = r_mass = 10. On 9aaefa4, k = 10 returned
+        # λ₁₀ ≈ 7.9e31 certified (Inf, 10).
+        n = 60
+        K = sparse(SymTridiagonal(fill(4.0, n), fill(-1.0, n - 1)))
+        mv = zeros(n); idx = 3:6:57; mv[idx] .= 1.0
+        v = zeros(n); v[idx[1]] = 1; v[idx[2]] = -1
+        B = sparse(Diagonal(mv)) - 0.5 * sparse(v * v')
+        @test rank(Matrix(B)) == 9 && n - length(Asap._massless_dofs(B)) == 10   # r_mass = 10 > rank
+        F = cholesky(K)
+        λd = sort(1 ./ filter(>(1e-12), eigvals(Symmetric(Matrix(B)), Symmetric(Matrix(K)))))
+        @test length(λd) == 9
+        @test_throws AsapAnalysisError Asap._certified_lowest(F, K, B, 10, Inf, 10, "p7")
+        λ, Φ, bnd, cnt = Asap._certified_lowest(F, K, B, 8, Inf, 10, "p7")
+        @test isapprox(λ, λd[1:8]; rtol = 1e-10) && cnt == 8 && isfinite(bnd)
+        # the Rayleigh–Ritz step drops the round-off Ritz values: every λ kept is finite
+        op = Asap._ShiftInvert(F, B, zeros(n, 0))
+        Q = Asap._krylov_basis(op, 12, ones(n), "p7")
+        λr, _, _ = Asap._rayleigh_ritz(op, Q, Inf, K, B)
+        @test length(λr) <= 9 && all(x -> 0 < x < 1e3 * λd[end], λr)
+    end
+
+    @testset "critic B2: a nearly singular massive block throws in the participation solve" begin
+        @test_throws r"nearly singular" Asap._MassSolve(sparse(Diagonal([1.0, 2.0, 1e-20])), zeros(3, 1), "B2")
+        @test Asap._MassSolve(sparse(Diagonal([1.0, 2.0, 0.0])), zeros(3, 1), "B2").massless == [3]
+        @test Asap._MassSolve(sparse(Diagonal([1.0, 2.0, 1e-6])), zeros(3, 1), "B2") isa Asap._MassSolve
     end
 
     @testset "T14: the checks on the pairs throw" begin
@@ -400,7 +438,7 @@ _se_subprocess(code; env...) =
     end
 
     @testset "T16: the SSIDS binding's contract" begin
-        @test_throws Exception Asap._inertia_count(sparse([1.0 1.0; 1.0 1.0]), "T16")   # singular
+        @test_throws r"flag -5|rank" Asap._inertia_count(sparse([1.0 1.0; 1.0 1.0]), "T16")   # singular
         A = sparse([4.0 1.0 0.0; 3.0 -2.0 1.0; 0.0 1.0 5.0])
         @test Asap._inertia_count(A, "T16") == Asap._inertia_count(sparse((A + A') / 2), "T16")
         @test Asap._inertia_count(A, "T16") == count(<(0), eigvals(Symmetric(Matrix((A + A') / 2))))

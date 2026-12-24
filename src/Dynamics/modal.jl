@@ -323,8 +323,8 @@ end
 singular part is its massless DOFs (exactly-zero rows; 0066 §5.2): zero there, the sparse
 Cholesky solve on the rest. `X` must be zero on the massless rows, as `B_r = TᵀMr` is (a zero
 diagonal entry of the PSD `TᵀMT` makes its row of `TᵀM` zero), so `XᵀC = XᵀM_r⁺X`: the
-all-modes total. Throws when the massive block is not positive definite (an interim guard,
-0066 §5.2), naming the DOFs it holds.
+all-modes total. Throws when the massive block is not positive definite or its Cholesky
+pivot ratio is below ε/`_EIG_RESULT_RTOL` (interim guards, 0066 §5.2; critic B2).
 """
 struct _MassSolve{TF}
     massless::Vector{Int}
@@ -341,6 +341,15 @@ function _MassSolve(Mf::SparseMatrixCSC{Float64, Int}, Br::AbstractMatrix{Float6
     issuccess(F) || throw(ArgumentError(
         "$who: the reduced mass on its $(length(keep)) DOFs with mass is not positive " *
         "definite (only exactly massless DOFs are supported, 0066 §5.2)."))
+    # a factor that succeeds with a tiny pivot gives an inaccurate total with no error
+    # (critic B2): the pivot ratio bounds the accuracy, about ε/ratio, by the result rtol
+    d = diag(sparse(F.L)) .^ 2
+    ratio = minimum(d; init = Inf) / maximum(d; init = 0.0)
+    ratio >= eps() / _EIG_RESULT_RTOL || throw(ArgumentError(
+        "$who: the reduced mass on its DOFs with mass is nearly singular (Cholesky pivot " *
+        "ratio $ratio < ε/$(_EIG_RESULT_RTOL)): the all-modes participation total would be " *
+        "inaccurate. Only exactly massless DOFs are supported (0066 §5.2); give the nearly " *
+        "massless DOFs zero mass or a real mass."))
     return _MassSolve(massless, keep, F)
 end
 function Base.:\(s::_MassSolve, X::AbstractMatrix{Float64})

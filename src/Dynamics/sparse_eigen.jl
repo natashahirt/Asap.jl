@@ -211,7 +211,8 @@ buckling the count at λ_max), so that k ≤ νtop; Ritz values past the νtop-t
 and dropped. Proposal 0066 §2.2:
 
 1. Krylov–Schur on C for k + 2 pairs from the start vector of ones (deterministic); throws
-   unless converged. When the Krylov space would be the whole space (`maxdim ≥ n`) the basis
+   unless converged. Ritz values μ ≤ `_EIG_GHOST`·max|μ| are round-off, not eigenvalues,
+   and dropped (`_rayleigh_ritz`). When the Krylov space would be the whole space (`maxdim ≥ n`) the basis
    is the identity (§2.6): the same operator and checks.
 2. Rayleigh–Ritz on the basis, so the pairs are those of a symmetric problem; each λ the
    Rayleigh quotient on the pencil (`_rayleigh_ritz`).
@@ -219,8 +220,10 @@ and dropped. Proposal 0066 §2.2:
    orthonormal to the same.
 4. The gap: j = the first index ≥ k with λ_{j+1} ≥ λ_j(1 + 4·rtol) (rtol =
    `_EIG_CLUSTER_RTOL`); bound σ_c = λ_j(1 + 2·rtol). Without a gap among the pairs found, 2
-   more are asked for, up to k + 32. When every eigenvalue below λtop is found (the whole
-   space, or νtop of them), the bound is λtop and the count νtop (for modes `Inf` and r).
+   more are asked for, up to k + 32, extending the basis from a start it does not hold.
+   When every eigenvalue below λtop is found (the whole space, or νtop of them), the bound
+   is λtop and the count νtop; for modes (λtop = `Inf`) the count at λ_j(1 + 2·rtol) must
+   still be j (νtop = r counts exactly-zero mass rows only), and then the bound is `Inf`.
 5. The count ν = inertia of `K − σ_c B`: ν = j certifies; ν > j restarts on the deflated
    operator from (I − QQᵀ)·1, then (I − QQᵀ)·(1, …, n)/n, then a vector of
    `MersenneTwister(66)` (a start the basis already holds, norm ≤ 1e-8 of the vector's, is
@@ -242,7 +245,7 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
         # The pencil has only νtop eigenvalues below λtop: any further Ritz value is round-off
         # (a massless direction of a singular mass), not an eigenvalue.
         length(λ) > νtop && ((λ, Y, Φ) = (λ[1:νtop], Y[:, 1:νtop], Φ[:, 1:νtop]))
-        complete = full || length(λ) >= νtop          # every eigenvalue below λtop is in λ
+        complete = full || size(Q, 2) >= n || length(λ) >= νtop   # every eigenvalue below λtop is in λ
         length(λ) >= k || complete || throw(AsapAnalysisError(:nonconvergence,
             "$who: the eigen solve found $(length(λ)) of the $k eigenvalues asked below $λtop.",
             (dofs = Int[], nodes = Int[], local_dofs = Int[])))
@@ -256,12 +259,23 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
                 "$(4rt) within $(_EIG_MAX_EXTRA) extra pairs (values $(λ[k:j])).",
                 (dofs = Int[], nodes = Int[], local_dofs = Int[])))
             nev += _EIG_EXTRA
-            Q = _krylov_basis(op, min(nev, n), ones(n), who)
+            # extend the basis (restart vectors kept) from a start it does not hold
+            v1 = _fresh_start(Q, starts)
+            isempty(v1) && throw(AsapAnalysisError(:nonconvergence,
+                "$who: eigenvalues $(k)–$(j) form a cluster with no relative gap of $(4rt) and " *
+                "no start vector extends the basis (values $(λ[k:j])).",
+                (dofs = Int[], nodes = Int[], local_dofs = Int[])))
+            Qd = _krylov_basis(_ShiftInvert(F, B, Q), min(_EIG_EXTRA, n - size(Q, 2)), v1, who)
+            Q = Matrix{Float64}(qr(hcat(Q, Qd)).Q)
             continue
         end
         _check_pairs(K, B, nK, nB, λ, Y, Φ, j, who)
-        if j == length(λ)                              # complete: everything below λtop
-            bound, ν = isfinite(λtop) ? (λtop, νtop) : (Inf, j)
+        if j == length(λ) && isfinite(λtop)            # complete: everything below λtop
+            bound, ν = λtop, νtop
+        elseif j == length(λ)                          # complete, λtop = Inf: still counted
+            bound = λ[j] * (1 + 2 * rt)
+            ν = _inertia_count(K .- bound .* B, who)
+            ν == j && (bound = Inf)
         else
             bound = λ[j] * (1 + 2 * rt)
             ν = bound >= λtop ? νtop : _inertia_count(K .- bound .* B, who)
@@ -293,8 +307,25 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
     end
 end
 
+"""The first of `starts` that the orthonormal basis `Q` does not already hold (its deflated
+part above 1e-8 of its norm), deflated; empty when none does."""
+function _fresh_start(Q::Matrix{Float64}, starts)
+    for s in starts
+        v = _deflate(Q, s)
+        norm(v) > 1e-8 * norm(s) && return v
+    end
+    return Float64[]
+end
+
+"""Ritz values μ of C at or below `_EIG_GHOST`·max|μ| are round-off of C (whose eigenvalues
+carry an absolute error of order ε‖C‖ = ε·max|μ|), not eigenvalues: a massless direction's
+μ ≈ 1e-32 would otherwise be λ ≈ 1e31, or negative (critic A1 on piece 1). 16ε, the
+per-entry floor of the snapshot rules; ENGINEERING JUDGMENT, the count certifies what is kept."""
+const _EIG_GHOST = 16 * eps()
+
 """Rayleigh–Ritz of `op` on the orthonormal basis `Q`: the eigenvalues λ = 1/μ of the pencil
-for the Ritz values μ > 1/λtop (μ > 0 for λtop = Inf), ascending, with their Ritz vectors
+for the Ritz values μ > 1/λtop and μ > `_EIG_GHOST`·max|μ| (`_EIG_GHOST` only for λtop = Inf
+in effect), ascending, with their Ritz vectors
 (y coordinates, orthonormal columns) and φ = L⁻ᵀy. Each λ is the Rayleigh quotient φᵀKφ/φᵀBφ
 on the pencil itself, not 1/μ: 1/μ carries the error of C, relative ε·μ₁/μᵢ for a high mode,
 while the quotient's is ε·κᵢ (§3.1) plus the square of the vector's error."""
@@ -306,7 +337,7 @@ function _rayleigh_ritz(op::_ShiftInvert, Q::Matrix{Float64}, λtop::Float64,
     end
     H = transpose(Q) * CQ
     E = eigen(Symmetric((H .+ transpose(H)) ./ 2))
-    μlow = isfinite(λtop) ? 1 / λtop : 0.0
+    μlow = max(isfinite(λtop) ? 1 / λtop : 0.0, _EIG_GHOST * maximum(abs, E.values; init = 0.0))
     keep = findall(>(μlow), E.values)
     Y = Q * E.vectors[:, keep]
     Φ = op.F.UP \ Y
@@ -341,7 +372,8 @@ function _spectral_radius(F, B::SparseMatrixCSC{Float64, Int}, who::String)
     n = size(B, 1)
     op = _ShiftInvert(F, B, zeros(n, 0))
     if _eig_maxdim(1) >= n
-        C = reduce(hcat, [_apply(op, Vector{Float64}(view(Matrix{Float64}(I, n, n), :, c))) for c in 1:n])
+        Id = Matrix{Float64}(I, n, n)
+        C = reduce(hcat, [_apply(op, view(Id, :, c)) for c in 1:n])
         return maximum(abs, eigvals(Symmetric((C .+ transpose(C)) ./ 2)))
     end
     dec, hist = partialschur(op; nev = 1, which = :LM, tol = _EIG_KRYLOV_TOL, v1 = ones(n))
