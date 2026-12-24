@@ -33,7 +33,7 @@ models, K(λ) = S + Σ_e ΔK_e(λN⁰_e). References:
 
 using Test
 using Asap
-using Asap: critical_load_factor, geometric_stiffness, has_eccentricity, solve!   # internal (0067: not exported)
+using Asap: critical_load_factor, geometric_stiffness, has_eccentricity   # internal (0067: not exported)
 using LinearAlgebra
 using Unitful
 
@@ -65,7 +65,7 @@ end
 
 """The `k` smallest positive roots of the cubic pencil (S + λK_G)φ = 0 (after `solve!`)."""
 function _bx_cubic_λ(m, k)
-    solve!(m)
+    Asap._first_order_state!(m, "test")
     f = m.freeDOFs
     S = Matrix(m.S[f, f]); G = -_bx_cubic_Kg(m)[f, f]
     μ = eigvals(Symmetric((G + G') / 2), Symmetric((S + S') / 2))
@@ -298,7 +298,7 @@ end
         for mk in (n -> portal(n), n -> portal(n; release = :pinned))
             m1 = mk(1); r = solve_buckling!(m1; n = 6)
             prob = Asap._BucklingProblem(m1)
-            m64 = mk(64); solve!(m64)
+            m64 = mk(64); Asap._first_order_state!(m64, "test")
             λs = [0.5r.load_factors[1]; (r.load_factors[1:end-1] .+ r.load_factors[2:end]) ./ 2]
             for λ in λs
                 any(abs.(r.load_factors ./ λ .- 1) .< 1e-3) && continue   # away from roots

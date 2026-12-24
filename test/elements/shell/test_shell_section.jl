@@ -9,7 +9,7 @@
 
 using Test
 using Asap
-using Asap: global_mass, local_mass, MASS_CONSISTENT_NO_ROTATION, rigid_link_transformation, solve!   # internal (0067: not exported)
+using Asap: global_mass, local_mass, MASS_CONSISTENT_NO_ROTATION, rigid_link_transformation   # internal (0067: not exported)
 using LinearAlgebra
 using Unitful
 using ForwardDiff
@@ -444,7 +444,7 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
                       ShellTri3((a, c, dd), sec; material_axis = (1.0, 0.0, 0.0)))
             end
             mdl = Model(vec(g), shs, Asap.AbstractLoad[NodeForce(g[end, end], [0.0, 0.0, -1.0])])
-            solve!(mdl)
+            Asap._first_order_state!(mdl, "test")
             return mdl, shs
         end
         m, sh = plate(e)
@@ -499,7 +499,7 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
             loads = Asap.AbstractLoad[NodeForce(g[end, j], w(j) .* [4e4, 0.0, -4e3]) for j in 1:(ny + 1)]
             mdl = Model(nodes, sh, loads)
             append!(mdl.links, links)
-            solve!(mdl)
+            Asap._first_order_state!(mdl, "test")
             return reduce(vcat, [g[end, j].displacement for j in (1, ny + 1)])
         end
         gap = [(a = tip(n, false); b = tip(n, true); norm(a - b) / norm(b)) for n in (8, 16, 32)]

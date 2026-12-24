@@ -81,7 +81,7 @@ using LinearAlgebra
         nc.dof = _with(nc.dof, 1:2, false)
         n4.dof = _with(n4.dof, 2, false)
         Asap.process!(model)
-        Asap.solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         
         # Check total reaction at column bases equals total load
@@ -165,7 +165,7 @@ using LinearAlgebra
         @test Asap.is_mixed(model)
         
         Asap.process!(model)
-        Asap.solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         
         # Check equilibrium

@@ -6,7 +6,7 @@
 # independent mechanism). (2) Restraining exactly the named DOFs leaves a positive
 # definite K (every mechanism is held by one of them).
 
-using Asap: get_nodes, solve!   # internal (0067: not exported)
+using Asap: get_nodes   # internal (0067: not exported)
 using LinearAlgebra, SparseArrays
 
 const _MECH_SEC = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 2e-4, J = 1.5e-4, ρ = 7850.0)   # m², Pa, Pa, m⁴, m⁴, m⁴
@@ -229,7 +229,7 @@ end
                        target_edge_length = 0.3, edge_support_type = :pinned)
         @test minimum(s.area for s in shells) > 1e-3
         m = Model(get_nodes(shells), shells, [AreaLoad(shells, 5000.0; direction = (0.0, 0.0, -1.0))])
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         @test sum(n.reaction[3] for n in m.nodes) ≈ 5000.0 * sum(s.area for s in shells) rtol = 1e-9
     end
 

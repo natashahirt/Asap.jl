@@ -4,7 +4,7 @@ Tests for the RigidLink kinematic-offset element
 
 RigidLink ties a slave node to a master node through a rigid body:
     u_B = u_A + θ_A × r_AB ,  θ_B = θ_A
-resolved by master/slave DOF reduction on the model's links (`model.links`, `solve!(model)`)
+resolved by master/slave DOF reduction on the model's links (`model.links`)
 (Bathe, "Finite Element Procedures" §4.4; Cook et al. §6.3).
 
 Every case below is checked against a CLOSED-FORM analytical result. All beams
@@ -21,7 +21,7 @@ Common cantilever relations used throughout (fixed base, height h, bending EI):
 
 using Test
 using Asap
-using Asap: build_condensation, get_nodes, rigid_link_transformation, solve!   # internal (0067: not exported)
+using Asap: build_condensation, get_nodes, rigid_link_transformation   # internal (0067: not exported)
 using Unitful
 using LinearAlgebra
 using SparseArrays: spzeros
@@ -105,7 +105,7 @@ using SparseArrays: spzeros
         model = Model(nodes, elements, loads)
         links = [RigidLink(master, top1), RigidLink(master, top2)]
         link!(model, links)
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
 
         v_expected = H * h^3 / (3 * N * EI)      # = 10000*64/(3*2*2e7) = 5.3333e-3 m
@@ -152,7 +152,7 @@ using SparseArrays: spzeros
         model = Model(nodes, elements, loads)
         links = [RigidLink(C, W)]
         link!(model, links)
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
 
         M_base_expected = e * P                    # = 10 000 N·m
@@ -194,7 +194,7 @@ using SparseArrays: spzeros
         model = Model(nodes, elements, loads)
         links = [RigidLink(C, S)]
         link!(model, links)
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
 
         θ_expected  = M * h / EI                   # 0.003 rad
@@ -253,7 +253,7 @@ using SparseArrays: spzeros
 
         # --- fully rigid ---
         m_r, l_r, baseA_r, C_r, S_r = two_column_model((false, false, false, false, false, false))
-        solve!(m_r)
+        Asap._first_order_state!(m_r, "test")
         assert_equilibrium(m_r)
         θC_rigid = m_r.u[C_r.globalID[5]]
         θS_rigid = m_r.u[S_r.globalID[5]]
@@ -265,7 +265,7 @@ using SparseArrays: spzeros
 
         # --- θ_y released ---
         m_x, l_x, baseA_x, C_x, S_x = two_column_model((false, false, false, false, true, false))
-        solve!(m_x)
+        Asap._first_order_state!(m_x, "test")
         assert_equilibrium(m_x)
         θC_rel = m_x.u[C_x.globalID[5]]
         θS_rel = m_x.u[S_x.globalID[5]]
@@ -321,7 +321,7 @@ using SparseArrays: spzeros
 
         cases = [AbstractLoad[NodeForce(master, ustrip.(u"N", [H*u"N", 0.0u"N", 0.0u"N"]))],
                  AbstractLoad[NodeMoment(master, ustrip.(u"N*m", [0.0u"N*m", 0.0u"N*m", Tz*u"N*m"]))]]
-        u1 = solve(model, cases)
+        u1 = case_displacements(model, cases)
 
         gx = master.globalID[1]
         gy = master.globalID[2]
@@ -332,7 +332,7 @@ using SparseArrays: spzeros
         Kg[gx, gx] = dx
         Kg[gy, gy] = dx
         Kg[gθ, gθ] = dθ
-        u2 = solve(model, cases; geometric_stiffness = Kg)
+        u2 = case_displacements(model, cases; geometric_stiffness = Kg)
 
         Δ0 = u1[1][gx]
         θ_sway = abs(dx) * Δ0 / H
@@ -370,8 +370,7 @@ using SparseArrays: spzeros
         b = [sin(1.7k) for k in eachindex(fs._dofs)]
         @test fs._F \ b ≈ Kr \ b rtol = 1e-10
         @test !isapprox(fs._F \ b, factor_stiffness(model)._F \ b; rtol = 1e-12)   # the term enters
-        @test_throws DimensionMismatch solve(model, cases;
-                                             geometric_stiffness = spzeros(3, 3))
+        @test_throws DimensionMismatch factor_stiffness(model; geometric_stiffness = spzeros(3, 3))
     end
 
 end

@@ -26,7 +26,7 @@ A-40. Statics are checked on the eccentric models only.
 
 using Test
 using Asap
-using Asap: FixedFixed, FixedFree, FreeFixed, FreeFree, has_eccentricity, solve!   # internal (0067: not exported)
+using Asap: FixedFixed, FixedFree, FreeFixed, FreeFree, has_eccentricity   # internal (0067: not exported)
 using LinearAlgebra
 using ForwardDiff
 
@@ -150,9 +150,9 @@ end
 statics. Returns the eccentric model."""
 function _el_check(nodes, elements, loads)
     m = Model(nodes, elements, copy(loads))
-    solve!(m)
+    Asap._first_order_state!(m, "test")
     xm, links, beams = _el_explicit(nodes, elements, loads)
-    solve!(xm)
+    Asap._first_order_state!(xm, "test")
 
     # Displacements of the original nodes
     ue = reduce(vcat, [m.u[n.globalID] for n in nodes])
@@ -247,15 +247,15 @@ end
         _el_check([b1, b2, t1, t2], [c1, c2, bm], Asap.AbstractLoad[mk(bm)])
     end
 
-    @testset "every assembly path ($M): Pf, element.Q, load_matrix, solve(model, cases)" for M in (Model,)
+    @testset "every assembly path ($M): Pf, element.Q, load_matrix, the case solve" for M in (Model,)
         # The populate_load! methods (model::Model, Pf::Vector via load_matrix) give the same Rᵀ Teᵀ q; element.Q (read by
-        # post_process_elements!) holds it; the multi-case solve matches solve!.
+        # post_process_elements!) holds it; the multi-case solve matches the first-order state.
         a = _el_node([0.0, 0, 0], :fixed); b = _el_node([3.0, 1.0, 2.0])
         el = Element(a, b, _EL_SEC; eccentricity = (0.0, 0.0, 0.3, -0.2)); el.Ψ = 0.4
         lds = Asap.AbstractLoad[LineLoad(el, [300.0, -200.0, -1.5e3]), LineLoad(el, [0.0, 0.0, -el.section.ρ * el.section.A * 9.81]),
                                 PointLoad(el, 0.7, [1.0e3, 2.0e3, -3.0e3]),
                                 TributaryLoad(el, [0.0, 0.5, 1.0], [1.0, 2.0, 0.5], 1.0e3, (0.0, 1.0, -1.0))]
-        m = M([a, b], [el], copy(lds)); solve!(m)
+        m = M([a, b], [el], copy(lds)); Asap._first_order_state!(m, "test")
         Te = Asap.eccentricity_transformation!(zeros(12, 12), el.eccentricity...)
         ref = zeros(12)
         for l in lds
@@ -264,16 +264,16 @@ end
         @test m._Pf[el.globalID] ≈ ref rtol = 1e-14
         @test el.Q == m._Pf[el.globalID]
         @test load_matrix(m, factor_stiffness(m), [lds])[:, 1] == (m._P .- m._Pf)[m.freeDOFs]
-        u1 = solve(m, lds)
+        u1 = only(case_displacements(m, [lds]))
         @test u1 ≈ m.u rtol = 1e-12
         cases = [lds[1:2], lds[3:4]]
-        us = solve(m, cases)
+        us = case_displacements(m, cases)
         @test us[1] .+ us[2] ≈ m.u rtol = 1e-12
-        @test us[1] ≈ solve(m, lds[1:2]) rtol = 1e-12
+        @test us[1] ≈ only(case_displacements(m, [lds[1:2]])) rtol = 1e-12
         # The critic's case through this model type: support torque |w L e| = 2000 N·m.
         c = _el_node([0.0, 0, 0], :fixed); d = _el_node([4.0, 0, 0])
         ec = Element(c, d, _EL_SEC; eccentricity = (0.0, 0.0, 0.0, 0.5))
-        mc = M([c, d], [ec], Asap.AbstractLoad[LineLoad(ec, [0.0, 0.0, -1.0e3])]); solve!(mc)
+        mc = M([c, d], [ec], Asap.AbstractLoad[LineLoad(ec, [0.0, 0.0, -1.0e3])]); Asap._first_order_state!(mc, "test")
         @test abs(mc.reactions[c.globalID[4]]) ≈ 2000.0 rtol = _EL_RTOL
     end
 
@@ -322,7 +322,7 @@ end
                    Element(t1, t2, _EL_SEC; eccentricity = (0.0, 0.0, 0.4, -0.2))]
             ld = LineLoad(els[3], [300.0, wy, -1.0e3])
             m = Model([b1, b2, t1, t2], els, Asap.AbstractLoad[ld, LineLoad(els[3], [0.0, 0.0, -els[3].section.ρ * els[3].section.A * 9.81])])
-            solve!(m)
+            Asap._first_order_state!(m, "test")
             return m, ld, b2, t2
         end
         m, ld, b2, t2 = build(2.0e3, 6.0)
@@ -368,9 +368,9 @@ end
 
 """Offset model and its explicit oracle, both solved and checked; returns the offset model."""
 function _el_eq_oracle(nodes, elements, loads, supports)
-    m = Model(nodes, elements, copy(loads)); solve!(m)
+    m = Model(nodes, elements, copy(loads)); Asap._first_order_state!(m, "test")
     rm = check_equilibrium(m)
-    xm, links, _ = _el_explicit(nodes, elements, loads); solve!(xm)
+    xm, links, _ = _el_explicit(nodes, elements, loads); Asap._first_order_state!(xm, "test")
     rx = check_equilibrium(xm)
     @test rx.rtol == rm.rtol
     o = rm.about
@@ -382,7 +382,7 @@ function _el_eq_oracle(nodes, elements, loads, supports)
         ra = m.reactions[n.globalID]; rb = xm.reactions[n.globalID]
         @test norm(ra .- rb, Inf) <= 1e-9 * max(norm(rb, Inf), fg)
     end
-    process!(m); solve!(m)      # the oracle took m's nodes and elements (0060 §2.5): take them back
+    process!(m); Asap._first_order_state!(m, "test")      # the oracle took m's nodes and elements (0060 §2.5): take them back
     return m
 end
 
@@ -468,7 +468,7 @@ end
     @testset "axial offsets set after the solve throw, naming the element" begin
         a = _el_node([0.0, 0, 0], :fixed); b = _el_node([4.0, 0, 0])
         el = Element(a, b, _EL_SEC; id = :axially_offset, eccentricity = (0.0, 0.0, 0.0, 0.2))
-        m = Model([a, b], [el], Asap.AbstractLoad[LineLoad(el, [0.0, 0.0, -1.0e3])]); solve!(m)
+        m = Model([a, b], [el], Asap.AbstractLoad[LineLoad(el, [0.0, 0.0, -1.0e3])]); Asap._first_order_state!(m, "test")
         err = try                 # 0060: refused at the assignment, not at the check
             el.eccentricity = (0.1, 0.0, 0.0, 0.2); nothing
         catch ex

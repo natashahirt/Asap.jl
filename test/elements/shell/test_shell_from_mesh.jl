@@ -9,7 +9,6 @@ free-edge deflection.
 
 using Test
 using Asap
-using Asap: solve!   # internal (0067: not exported)
 using Unitful
 using LinearAlgebra
 
@@ -137,7 +136,7 @@ end
     # Load and solve (AreaLoad takes scalar pressure + direction)
     loads = [AreaLoad(shells, ustrip(u"Pa", 90.0u"Pa"); direction=(0.0, 0.0, -1.0))]
     model = Model(nodes, shells, loads)
-    solve!(model)
+    Asap._first_order_state!(model, "test")
     assert_equilibrium(model)
     
     # Get result - find free edge node by position

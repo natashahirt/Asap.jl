@@ -19,7 +19,6 @@ definitions, never from `S` or `F`. Global equilibrium is A-11's `assert_equilib
 
 using Test
 using Asap
-using Asap: solve!   # internal (0067: not exported)
 using LinearAlgebra
 
 # Moment about `o` of a force `f` acting at `p`.
@@ -44,7 +43,7 @@ _mom(p, f, o) = cross(collect(p .- o), collect(f))
         model = Model([base, W, T], [Element(W, T, sec)], [NodeForce(T, f)])
         links = [RigidLink(base, W)]
         link!(model, links)
-        solve!(model)
+        Asap._first_order_state!(model, "test")
 
         expected = [-P, 0.0, P, 0.0, -(L * P + e * P), 0.0]   # (−1000, 0, 1000, 0, −3500, 0)
         @test isapprox(model.reactions[base.globalID], expected; rtol = 1e-10, atol = 1e-8)
@@ -84,7 +83,7 @@ _mom(p, f, o) = cross(collect(p .- o), collect(f))
                                [NodeForce(Mn, [0.0, Q, -P])])
             links = [RigidLink(Anode, W; release = release)]
             link!(model, links)
-            solve!(model)
+            Asap._first_order_state!(model, "test")
             return model, Anode, Mn, T
         end
         model, Anode, Mn, T = build((false, false, false, false, true, false))
@@ -113,7 +112,7 @@ _mom(p, f, o) = cross(collect(p .- o), collect(f))
         model = Model([base, C, W], [Element(base, C, sec)], [NodeForce(W, [0.0, 0.0, -P])])
         links = [RigidLink(C, W)]
         link!(model, links)
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         @test isapprox(model.reactions[base.globalID], [0.0, 0.0, P, 0.0, -e * P, 0.0];
                        rtol = 1e-9, atol = 1e-6)
@@ -146,7 +145,7 @@ _mom(p, f, o) = cross(collect(p .- o), collect(f))
         model = Model([A1, A2, W1, W2, T1, T2], [c1, c2, bm], loads)
         links = [RigidLink(A1, W1), RigidLink(A2, W2)]
         link!(model, links)
-        solve!(model)
+        Asap._first_order_state!(model, "test")
 
         assert_equilibrium(model)   # line load summed from its definition, not from Pf
 

@@ -62,7 +62,7 @@ function _fc_full_solve(mem_shells, fixed, loads)
     end
     ld = Asap.AbstractLoad[Asap.NodeForce(n, ustrip.(u"N", [f[1] * u"N", f[2] * u"N", 0.0u"N"])) for (n, f) in loads]
     model = Model(nodes, mem_shells, ld)
-    Asap.solve!(model)
+    Asap._first_order_state!(model, "test")
     assert_equilibrium(model)
     return Dict(n => (n.displacement[1], n.displacement[2]) for n in nodes)
 end

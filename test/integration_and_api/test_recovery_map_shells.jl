@@ -1,5 +1,5 @@
 using Asap, Test, LinearAlgebra, SparseArrays
-using Asap: ShellInternalForces, solve!   # internal (0067: not exported)
+using Asap: ShellInternalForces   # internal (0067: not exported)
 
 # A-8 piece 4: ShellTri3 rows of the recovery map (docs/solve_plan.md §2.4, Q6; §6 T2,
 # T3). Shell rows are row q of the element's resultant map `Br`, which `global_K!` builds
@@ -125,7 +125,7 @@ end
 
     @testset "T2 shells: R·U + C against the per-element recovery and independent formulas" begin
         m, links, cells = _rs_floor()
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         rows = _rs_rows(m)
         nsh = length(m.shell_elements)
         basis = Vector{AbstractLoad}[m.loads, cell_unit_basis(m, cells)...]

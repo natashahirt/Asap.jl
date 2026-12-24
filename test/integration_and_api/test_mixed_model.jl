@@ -11,7 +11,6 @@ Tests for the unified Model architecture:
 
 using Test
 using Asap
-using Asap: solve!   # internal (0067: not exported)
 using Asap: all_elements, assemble_mass_matrix, has_frame_elements, has_shell_elements,
     intensities, is_mixed, n_elements   # internal (0067: not exported)
 using LinearAlgebra
@@ -47,7 +46,7 @@ using Unitful
         process!(model)
         @test model.processed == true
         
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         @test model.u[n2.globalID[3]] < 0  # Negative z displacement (downward)
     end
@@ -75,7 +74,7 @@ using Unitful
         process!(model)
         @test model.processed == true
         
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         @test model.u[n3.globalID[3]] < 0  # Negative z displacement
     end
@@ -126,7 +125,7 @@ using Unitful
         process!(model)
         @test model.processed == true
         
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         
         # n3 should deflect down (negative z) due to load
@@ -220,17 +219,17 @@ end
     sec = Section(; A = 1e-2, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 1e-4, J = 1e-5, ρ = 7850.0)
     e = Element(n1, n2, sec)
     m = Model([n1, n2], [e], [NodeForce(n2, [0.0, 0.0, -1000.0])])
-    solve!(m)
+    Asap._first_order_state!(m, "test")
     v = Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, -1000.0])]
     m.loads = v
     @test m.loads !== v && m.loads == v
     push!(v, NodeForce(n2, [0.0, 0.0, -1000.0]))
     update!(m; loads_only = true)
-    solve!(m)
+    Asap._first_order_state!(m, "test")
     @test m.u[n2.globalID[3]] ≈ -1 * 1000.0 * 3.0^3 / (3 * 200e9 * 1e-4)
     push!(m.loads, NodeForce(n2, [0.0, 0.0, -1000.0]))
     update!(m; loads_only = true)
-    solve!(m)
+    Asap._first_order_state!(m, "test")
     @test m.u[n2.globalID[3]] ≈ -2 * 1000.0 * 3.0^3 / (3 * 200e9 * 1e-4)
 
     # The element vectors are `const` fields: assigning one fails loudly (`push!` works).
@@ -309,7 +308,7 @@ end
         end
         
         # Solve should work
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         
         # Free node should deflect down
@@ -354,7 +353,7 @@ end
         # Point load should also be in P
         @test model._P[n4.globalID[3]] ≈ -5000.0 rtol=1e-10
         
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         
         # Free nodes should deflect down
@@ -398,7 +397,7 @@ end
         expected_n4 = (-1000.0 * shell1.area + -2000.0 * shell2.area) / 3
         @test model._P[n4.globalID[3]] ≈ expected_n4 rtol=1e-10
         
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         @test model.u[n4.globalID[3]] < 0  # Free corner deflects down
     end
@@ -480,7 +479,7 @@ function _edge_attached_cantilever(kind::Symbol)
         throw(ArgumentError("kind must be :point, :area or :panel, got :$kind"))
     end
     model = Model(nodes, beams, shells, loads)
-    solve!(model)
+    Asap._first_order_state!(model, "test")
     M = P * (xR - Lf)
     wA = P * Lf^3 / (3E * I) + M * Lf^2 / (2E * I)
     θA = P * Lf^2 / (2E * I) + M * Lf / (E * I)
@@ -528,7 +527,7 @@ end
         
         model = Model([n1, n2, n3, n4, n5], [beam], shells, [load])
         process!(model)
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         Asap.post_process!(model)
         
@@ -585,7 +584,7 @@ end
         
         model = Model([n1, n2, n3, n4, n5], [beam], shells, [load])
         process!(model)
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         Asap.post_process!(model)
         
@@ -628,7 +627,7 @@ end
         shell_thin = Asap.ShellTri3((n1, n2, n3), ShellSection(; t = 0.001, E = 200e9, ν = 0.3, ρ = 7850.0); id = :thin)
         model_thin = Model([n1, n2, n3], [beam], [shell_thin], [load])
         process!(model_thin)
-        solve!(model_thin)
+        Asap._first_order_state!(model_thin, "test")
         assert_equilibrium(model_thin)
         Asap.post_process!(model_thin)
         u_thin = model_thin.u[n3.globalID[3]]
@@ -645,7 +644,7 @@ end
         shell_thick = Asap.ShellTri3((n1b, n2b, n3b), ShellSection(; t = 0.1, E = 200e9, ν = 0.3, ρ = 7850.0); id = :thick)
         model_thick = Model([n1b, n2b, n3b], [beam_thick], [shell_thick], [load_thick])
         process!(model_thick)
-        solve!(model_thick)
+        Asap._first_order_state!(model_thick, "test")
         assert_equilibrium(model_thick)
         Asap.post_process!(model_thick)
         u_thick = model_thick.u[n3b.globalID[3]]
@@ -688,7 +687,7 @@ end
         
         model = Model([n1, n2, n3, n4, n5], [beam], shells, [load])
         process!(model)
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         check_equilibrium(model)
         Asap.post_process!(model)
         
@@ -828,7 +827,7 @@ end
         
         model = Model([n1, n2], [beam], [line_load])
         process!(model)
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         Asap.post_process!(model)
         
@@ -995,7 +994,7 @@ end
         
         model_shell = Model(nodes_shell, frame_elements, shell_elements, loads_shell)
         process!(model_shell)
-        solve!(model_shell)
+        Asap._first_order_state!(model_shell, "test")
         assert_equilibrium(model_shell)
         Asap.post_process!(model_shell)
         Asap.reactions!(model_shell)
@@ -1094,7 +1093,7 @@ end
         
         model_trib = Model(nodes_trib, frame_elements_t, loads_trib)
         process!(model_trib)
-        solve!(model_trib)
+        Asap._first_order_state!(model_trib, "test")
         assert_equilibrium(model_trib)
         Asap.post_process!(model_trib)
         Asap.reactions!(model_trib)
@@ -1236,7 +1235,7 @@ end
         
         model = Model([n1, n2, n3], [beam], [shell], [load])
         process!(model)
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         Asap.post_process!(model)
         
@@ -1280,7 +1279,7 @@ end
         @test !isempty(model.shell_elements)
         
         process!(model)
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         
         # Modal analysis should still work
@@ -1308,7 +1307,7 @@ end
         @test isempty(model.shell_elements)
         
         process!(model)
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         
         # Modal analysis should still work

@@ -1,5 +1,5 @@
 using Asap, Test, LinearAlgebra
-using Asap: FixedFree, FreeFixed, get_elemental_loads, solve!   # internal (0067: not exported)
+using Asap: FixedFree, FreeFixed, get_elemental_loads   # internal (0067: not exported)
 
 # Register A-52(g): `:freefixed_torsion` / `:fixedfree_torsion`, one end released in bending
 # (as `:freefixed` / `:fixedfree`) with St. Venant torsion GJ/L kept member-wide (as `:joist`
@@ -89,7 +89,7 @@ end
         nodes, els = _tr_beam(_TR_AXIS, rels)
         T0 = 1.5e3                                                  # N·m
         m = Model(nodes, els, AbstractLoad[NodeMoment(nodes[3], T0 .* _TR_AXIS)])
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         θ = [dot(n.displacement[4:6], _TR_AXIS) for n in nodes]   # twist, rad
         θhand = first ? [0.0, T0 / k, 2T0 / k, 2T0 / k, 0.0] : [0.0, 2T0 / k, 2T0 / k, T0 / k, 0.0]
         @test θ ≈ θhand rtol = 1e-12
@@ -117,7 +117,7 @@ end
     @testset "the same beam with :freefixed / :fixedfree ends is a twist mechanism" begin
         nodes, els = _tr_beam(_TR_AXIS, [:freefixed, :fixedfixed, :fixedfixed, :fixedfree])
         m = Model(nodes, els, AbstractLoad[NodeForce(nodes[3], [0.0, 0.0, -1e4])])
-        e = try solve!(m); nothing catch err; err end
+        e = try Asap._first_order_state!(m, "test"); nothing catch err; err end
         @test e isa AsapAnalysisError && e.kind === :mechanism
     end
 
@@ -126,11 +126,11 @@ end
                                          NodeForce(nodes[3], [0.0, 0.0, -2e4]),
                                          PointLoad(els[1], 0.3, [0.0, 0.0, -5e3])]
         ns, es = _tr_beam(_TR_AXIS, [:freefixed_torsion, :fixedfixed, :fixedfixed, :fixedfree])
-        m = Model(ns, es, loads(es, ns)); solve!(m)
+        m = Model(ns, es, loads(es, ns)); Asap._first_order_state!(m, "test")
         # Reference: along global x, rx fixed at the interior (axis-aligned twist DOF).
         nr, er = _tr_beam([1.0, 0.0, 0.0], [:freefixed, :fixedfixed, :fixedfixed, :fixedfree];
                           interior = [true, true, true, false, true, true])
-        mr = Model(nr, er, loads(er, nr)); solve!(mr)
+        mr = Model(nr, er, loads(er, nr)); Asap._first_order_state!(mr, "test")
         uz = [n.displacement[3] for n in ns]
         uzr = [n.displacement[3] for n in nr]
         @test uz ≈ uzr rtol = 1e-10
@@ -162,7 +162,7 @@ end
                                          moments = [mvec, mvec]),
                            [LineLoad(el, [300.0, -200.0, -4e3]) for el in es]...,
                            PointLoad(es[1], 0.4, [0.0, 0.0, -6e3])]
-        m = Model(ns, es, lds); solve!(m)
+        m = Model(ns, es, lds); Asap._first_order_state!(m, "test")
         ξs = [0.0, 0.25, 0.5, 1.0]
         rows = [RecoveryRow(q, e, 0, ξ) for e in 1:4 for ξ in ξs for q in (:P, :Vy, :Vz, :T, :Mz, :My)]
         f = factor_stiffness(m)

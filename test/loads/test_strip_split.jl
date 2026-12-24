@@ -3,7 +3,6 @@
 
 using Test
 using Asap
-using Asap: solve!   # internal (0067: not exported)
 using ForwardDiff
 using Random
 using Unitful
@@ -978,7 +977,7 @@ const _SS_OVERHANG = [
         @test length(loads) == 1
         @test all(isapprox.(loads[1].widths, h; rtol = 1e-14))
         @test all(m -> isapprox(collect(m), [-h^2 / 2, h * c / 2, 0.0]; rtol = 1e-14), loads[1].moments)
-        model = Model(ns, [beam], loads); solve!(model)
+        model = Model(ns, [beam], loads); Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         # Statics (hand): ΣFz: R1 + R2 = pLh. ΣM_y about node 1: the load's moment
         # pLh(L + c)/2 (centroid x = (L + c)/2) − L·R2 = 0. ΣM_x: −pLh²/2 + T1 + T2 = 0, the
@@ -1471,7 +1470,7 @@ const _SS_ZONES = [
         col = AbstractLoad[sp.loads; sp.node_loads]
         els = Asap.FrameElement[b5; b6; [Element(bases[i], tops[i], _SS_SEC) for i in 1:3]]
         model = Model([tops; bases], els, col)
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         A, Sx, Sy = _ss_area_moments(_SS_CORNER)
         R = [model.reactions[n.globalID] for n in bases]
@@ -1507,7 +1506,7 @@ end
         local cl = parts === :all ? AbstractLoad[spl.loads; spl.node_loads] : AbstractLoad[spl.node_loads...]
         els = Asap.FrameElement[b5; b6; [Element(bases[i], tops[i], _SS_SEC) for i in 1:3]]
         local mdl = Model([tops; bases], els, cl)
-        solve!(mdl)
+        Asap._first_order_state!(mdl, "test")
         return mdl, spl, cl
     end
     model, sp, col = corner_model(p)
@@ -1610,7 +1609,7 @@ end
     end
     cols = [Element(bases[i], tops[i], _SS_SEC; id = Symbol(:c, i)) for i in 1:m]
     model = Model([tops; bases], Asap.FrameElement[beams; cols], AbstractLoad[sp.loads; sp.node_loads])
-    solve!(model)
+    Asap._first_order_state!(model, "test")
     assert_equilibrium(model)
     A, Sx, Sy = _ss_area_moments(xy)
     R = [model.reactions[n.globalID] for n in bases]

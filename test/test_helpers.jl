@@ -95,6 +95,20 @@ function factor_events(action, getf)
 end
 
 """
+    case_displacements(model, cases; kw...) -> Vector{Vector{Float64}}
+
+The full displacements (m, rad) of each load case on a fresh factor (`kw`: its variant,
+`geometric_stiffness`, `exclude_shells`), by the pure path: `factor_stiffness`,
+`load_matrix`, `solve(f, F)`, `full_displacements`. The operations of the
+`solve(model, cases; …)` adapter that 0067 D14 deleted.
+"""
+function case_displacements(model, cases; kw...)
+    f = factor_stiffness(model; kw...)
+    X = full_displacements(f, solve(f, load_matrix(model, f, cases)))
+    return [X[:, j] for j in axes(X, 2)]
+end
+
+"""
     to_material_frame(el::ShellTri3, v) -> Vector (8)
 
 The test's own map of element-axis centroid resultants v = [N; M; Q] (element frame:

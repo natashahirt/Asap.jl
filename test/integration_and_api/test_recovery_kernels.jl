@@ -1,5 +1,4 @@
 using Asap, Test, LinearAlgebra
-using Asap: solve!   # internal (0067: not exported)
 using Asap: ElementDisplacements, ElementInternalForces, ShellForcesWorkspace,
     ShellInternalForces, bending_moments, bending_moments!   # internal (0067: not exported)
 
@@ -46,7 +45,7 @@ function _rk_frame(rel, kind; ecc = nothing)
     kind === :tributary && push!(loads, TributaryLoad(beam, [0.0, 0.3, 1.0], [0.5, 1.2, 0.8],
                                                       2000.0, (0.2, 0.3, -1.0)))
     m = Model([a, b, c, d], els, loads)
-    solve!(m)
+    Asap._first_order_state!(m, "test")
     return m, beam
 end
 
@@ -86,7 +85,7 @@ _rk_rel(a, b) = maximum(abs.(a .- b)) / maximum(abs.(b))
         b = Node([2.5, 0.0, 0.0], :free)
         el = Element(a, b, _RK_SEC)
         m = Model([a, b], Asap.FrameElement[el], Asap.AbstractLoad[NodeMoment(b, [M0, 0.0, 0.0])])
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         F = ElementInternalForces(el, m; resolution = 5)
         @test F.T ≈ fill(M0, 5) rtol = 1e-12
         @test el.forces[4] ≈ -M0 rtol = 1e-12
@@ -176,7 +175,7 @@ _rk_rel(a, b) = maximum(abs.(a .- b)) / maximum(abs.(b))
         end
         loads = [NodeForce(nd, [200.0, -100.0, -5e3]) for nd in grid if nd.position[1] == 1.0]
         m = Model(vec(grid), shells, loads)
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         ws = ShellForcesWorkspace()
         M = zeros(3)
         for el in shells
@@ -218,7 +217,7 @@ _rk_rel(a, b) = maximum(abs.(a .- b)) / maximum(abs.(b))
         loads = [NodeMoment(grid[nx+1, j+1], [0.0, M0 / b * (b / ny) * ((j == 0 || j == ny) ? 0.5 : 1.0), 0.0])
                  for j in 0:ny]
         m = Model(vec(grid), shells, loads)
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         # The ShellTri3 centroid values scatter a few per cent about the uniform state
         # (measured: 0.5-4 %), so the check is on the area-weighted mean of the larger
         # principal magnitude, to 1 % (ENGINEERING JUDGMENT: discretisation, not rounding).

@@ -1,5 +1,4 @@
 using Asap
-using Asap: solve!   # internal (0067: not exported)
 using Test
 using Unitful
 
@@ -55,7 +54,7 @@ function _vd_beam(L, w; dir = (1.0, 0.0, 0.0), release = :freefree, supports = :
         TributaryLoad(el, [0.0, 1.0], ustrip.(u"m", [1.0u"m", 1.0u"m"]), ustrip(u"Pa", w * u"Pa"), (0.0, 0.0, -1.0))
     loads = Asap.AbstractLoad[ld]
     model = Model([n1, n2], Asap.FrameElement[el], loads)
-    solve!(model)
+    Asap._first_order_state!(model, "test")
     assert_equilibrium(model)
     return model, el, loads
 end
@@ -128,7 +127,7 @@ _vd_flex(el) = el.LCS[2][3]^2 / _VD_IX + el.LCS[3][3]^2 / _VD_IY
         Px, wy = 3.0e3, -5.0e3
         line = LineLoad(el, [0.0, wy, 0.0])
         model = Model([n1, n2], Asap.FrameElement[el], Asap.AbstractLoad[NodeForce(n2, [Px, 0.0, 0.0]), line])
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         @test Asap.deflection_axis_local(el) === nothing
         prof = Asap.element_deflection_profile(el, model.u, Asap.AbstractLoad[line]; resolution = 9)
         zs = range(0.0, Lc, 9)

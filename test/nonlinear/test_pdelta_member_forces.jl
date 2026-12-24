@@ -35,7 +35,7 @@ force of the state, `N(u)`; the P-δ term along the member). Before A-469 the fo
 
 using Test
 using Asap
-using Asap: ElementInternalForces, geometric_stiffness, solve!   # internal (0067: not exported)
+using Asap: ElementInternalForces, geometric_stiffness   # internal (0067: not exported)
 using LinearAlgebra
 using SparseArrays: sparse, spzeros, nnz, nonzeros, rowvals
 
@@ -226,7 +226,7 @@ end
         @test_throws ArgumentError Asap.ElementForceAndDisplacement(el, m, Asap.AbstractLoad[])
         # Linear state: a subset is accepted and is the first-order kernel on it.
         m2, els2 = _a469_frame()
-        solve!(m2)
+        Asap._first_order_state!(m2, "test")
         e2 = els2[3]
         H = ElementInternalForces(e2, m2, Asap.AbstractLoad[]; resolution = 7)
         o2 = Asap._internal_forces!(Asap._forces_out(7), e2, m2.u[e2.globalID], Asap.AbstractLoad[],
@@ -270,7 +270,7 @@ end
 
     @testset "4. linear states and factors: the first-order kernel" begin
         m, els = _a469_frame()
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         for el in els
             ue = m.u[el.globalID]
             @test el.forces == el.R * (el.K * ue .+ el.Q)

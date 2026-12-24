@@ -1,5 +1,5 @@
 using Asap
-using Asap: intensities, solve!   # internal (0067: not exported)
+using Asap: intensities   # internal (0067: not exported)
 using Test
 using Unitful
 
@@ -35,7 +35,7 @@ using Unitful
     # Solve with TributaryLoad
     model = Model(nodes, elements, [trib_load])
     planarize_xy!(model)
-    solve!(model)
+    Asap._first_order_state!(model, "test")
     assert_equilibrium(model)
     
     # For uniform load w=1000 N/m on L=10m fixed-fixed beam:
@@ -100,7 +100,7 @@ using Unitful
     
     model_trap = Model([n1_trap, n2_trap], [e_trap], [trib_trap])
     planarize_xy!(model_trap)
-    solve!(model_trap)
+    Asap._first_order_state!(model_trap, "test")
     assert_equilibrium(model_trap)
     
     # Extract reactions (planarized 2D: Fy, Mz at each node)

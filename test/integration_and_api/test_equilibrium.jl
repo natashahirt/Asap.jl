@@ -11,7 +11,6 @@ src untouched), including a defect with zero net force and a nonzero net moment.
 
 using Test
 using Asap
-using Asap: solve!   # internal (0067: not exported)
 using LinearAlgebra, SparseArrays
 
 _norm(t) = norm(collect(t))
@@ -54,7 +53,7 @@ end
 
     @testset "Correct models pass" begin
         model, _, _ = frame_model()
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         r = check_equilibrium(model)
         @test r.rtol == 1e-8
         @test norm(collect(r.force_residual)) <= 1e-8 * r.force_scale
@@ -76,7 +75,7 @@ end
         sm = Model(vec(grid), shells,
             Asap.AbstractLoad[AreaLoad(shells, [1.0e3, -2.0e3, -5.0e3]),
                               NodeForce(grid[3, 2], [0.0, 0.0, -1.0e4])])
-        solve!(sm)
+        Asap._first_order_state!(sm, "test")
         @test (check_equilibrium(sm); true)
     end
 
@@ -86,18 +85,18 @@ end
         # a moment scale of ~1e6 m × the loads).
         far = (1.0e6, 1.0e6, 0.0)
         model, _, _ = frame_model(o = far)
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         r = check_equilibrium(model)
         @test all(abs.(r.about .- (far[1] + 2.5, far[2] + 3.0, 2.25)) .< 1e-6)
         drop = n -> Asap.AbstractLoad[NodeForce(n[2], [3.0e3, -1.0e3, -2.0e3]),
                                       NodeMoment(n[3], [0.0, 1.0e3, 0.0])]
         model, nodes, _ = frame_model(o = far, loads_of = (n, e) -> drop(n))
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         @test (check_equilibrium(model); true)
         model, nodes, _ = frame_model(o = far, loads_of = (n, e) -> drop(n))
         process!(model)
         model._P[nodes[3].globalID[5]] = 0.0
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         @test_throws r"^AsapAnalysisError \(:equilibrium\)" check_equilibrium(model)
     end
 
@@ -109,7 +108,7 @@ end
                       Asap.AbstractLoad[NodeForce(n2, [1.0e3, -2.0e3, -3.0e4]),
                                         NodeMoment(n2, [0.0, 0.0, 4.0e3])])
         add_springs!(model, Spring(n2; kx = 1.0e6, ky = 2.0e6, kz = 5.0e5, krx = 1.0e5, kry = 1.0e5, krz = 1.0e5))
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         @test (check_equilibrium(model); true)
         # The springs carry a real part of the load: without them the sums do not balance.
         # Injected past the edit log (the log would refuse the read first, 0060): this
@@ -123,7 +122,7 @@ end
     function solve_with_defect!(model, defect!)
         process!(model)
         defect!(model)
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         return model
     end
 
@@ -164,7 +163,7 @@ end
         end
         mk() = Model(vec(grid), shells, Asap.AbstractLoad[AreaLoad(shells, 4.0e3)])
         sm = mk()
-        solve!(sm)
+        Asap._first_order_state!(sm, "test")
         @test (check_equilibrium(sm); true)
         sm = mk()
         solve_with_defect!(sm, m -> (m._P[grid[2, 2].globalID[3]] *= 0.5))
@@ -194,7 +193,7 @@ end
         couple() = Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, 5.0e3]),
                                      NodeForce(n3, [0.0, 0.0, -5.0e3])]
         good = Model([n1, n2, n3, n4], els, couple())
-        solve!(good)
+        Asap._first_order_state!(good, "test")
         @test (check_equilibrium(good); true)
         bad = Model([n1, n2, n3, n4], els, couple())
         solve_with_defect!(bad, m -> begin
@@ -220,7 +219,7 @@ end
 
         # A load type without a resultant definition
         model, _, _ = frame_model()
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         push!(model.loads, _NoResultantLoad(:mystery))
         @test_throws ArgumentError check_equilibrium(model)
 
@@ -232,7 +231,7 @@ end
         n2 = Node([4.0, 0.0, 0.0], :fixed)
         el = Element(n1, n2, sec; eccentricity = (0.0, 0.0, 0.0, 0.3))
         model = Model([n1, n2], Element[el], Asap.AbstractLoad[LineLoad(el, [0.0, 0.0, -1.0e3])])
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         @test (check_equilibrium(model); true)
         @test_throws ArgumentError (el.eccentricity = (0.2, 0.0, 0.0, 0.3))
         @test el.eccentricity === (0.0, 0.0, 0.0, 0.3)
@@ -250,9 +249,9 @@ end
         @test_throws Exception solve_pdelta!(pm)
         @test_throws ArgumentError check_equilibrium(pm)
         model, _, _ = frame_model()
-        solve!(model; postprocess = :elements)
+        Asap._first_order_state!(model, "test"); Asap.post_process!(model; targets = :elements)
         @test_throws ArgumentError check_equilibrium(model)
-        solve!(model)                                   # a full solve makes it checkable
+        Asap._first_order_state!(model, "test")                                   # a full solve makes it checkable
         @test (check_equilibrium(model); true)
     end
 
@@ -260,7 +259,7 @@ end
         # A load changed and re-assembled after the solve: the reactions belong to the old
         # loads, so the sums do not balance.
         model, _, _ = frame_model()
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         model.loads[1].value = [6.0e3, -1.0e3, -2.0e3]
         update!(model; loads_only = true)
         # 0060 §2.7a: the solved state is refused before any sum is formed
@@ -280,7 +279,7 @@ end
         model = Model([a, b, c, base], els,
             Asap.AbstractLoad[NodeForce(b, [1.0e3, 2.0e3, -5.0e3]), LineLoad(els[1], [0.0, 0.0, -1.0e3])])
         push!(model.links, RigidLink(a, b))
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         @test (check_equilibrium(model); true)
 
         # Master a support: the reactions written by `solve!(model)` of a linked model include the force
@@ -293,7 +292,7 @@ end
         model = Model([a, b, c], els,
             Asap.AbstractLoad[NodeForce(b, [1.0e3, 2.0e3, -5.0e3]), LineLoad(els[1], [0.0, 0.0, -1.0e3])])
         push!(model.links, RigidLink(a, b))
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         @test (check_equilibrium(model); true)
     end
 
@@ -346,7 +345,7 @@ end
     @test all(_norm(r.force_residual) <= 1e-8 * r.force_scale for r in res)
 
     # Agrees with the model path on the same loads (independent reactions: reactions!).
-    solve!(m)
+    Asap._first_order_state!(m, "test")
     mp = check_equilibrium(m)
     @test _norm(res[1].force_residual .- mp.force_residual) <= 1e-8 * mp.force_scale
     @test res[1].force_scale ≈ mp.force_scale rtol = 1e-12

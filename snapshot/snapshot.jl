@@ -14,7 +14,6 @@
 # positive. Asap's own normalisation (mass or unit-max) is kept; only the sign is
 # fixed, which removes LAPACK's arbitrary sign without reordering anything.
 using Asap, Unitful, LinearAlgebra, SparseArrays, Serialization
-using Asap: solve!   # internal (0067: not exported)
 using Asap: ElementDisplacements, ElementForceAndDisplacement, ElementInternalForces,
     FloorCondensationCache, MASS_CONSISTENT_NO_ROTATION, ShellInternalForces,
     assemble_mass_matrix, assemble_mass_matrix!, bending_moments, build_condensation,
@@ -25,6 +24,16 @@ using Asap: ElementDisplacements, ElementForceAndDisplacement, ElementInternalFo
     rigid_link_transformation, rotational_stiffness, solve_condensed, spring_stiffness,
     stress, translational_stiffness   # internal (0067: not exported)
 using ForwardDiff          # loads AsapForwardDiffExt: displacement_tangent/_adjoint
+
+# The first-order state and the multi-case solve on the pure path (0067 D14 deleted the
+# writer `solve!` and the model-path `solve`, `drift_participation`, `linear_response`).
+# `_first_order_state!` takes the caller's name from 0067 P1; before, the model alone.
+_snap_state!(m) = hasmethod(Asap._first_order_state!, Tuple{Model, String}) ?
+    Asap._first_order_state!(m, "snapshot") : Asap._first_order_state!(m)
+_snap_solve(m, cases; kw...) =
+    (f = factor_stiffness(m; kw...); X = full_displacements(f, solve(f, load_matrix(m, f, cases)));
+     [X[:, j] for j in axes(X, 2)])
+_snap_unit(m, dof) = (v = zeros(m.nDOFs); v[dof] = 1.0; v)
 
 # =============================================================================
 # Normalisation
@@ -604,7 +613,7 @@ end
 function snap_frame!(R)
     d = sub!(R, "frame")
     m = frame_model()
-    solve!(m)
+    _snap_state!(m)
     rec_model!(sub!(d, "static"), m)
     # per-element internal forces and displacements
     ef = sub!(d, "element_results")
@@ -625,18 +634,20 @@ function snap_frame!(R)
     # multi-case solves
     L = m.loads
     cases = [L[1:4:end], L[2:4:end], L[3:4:end], L[4:4:end], L[end-5:end]]
-    d["solve_one_case"] = _f(solve(m, cases[1]))
-    U = solve(m, cases)
+    d["solve_one_case"] = _f(_snap_solve(m, [cases[1]])[1])
+    U = _snap_solve(m, cases)
     d["solve_cases"] = _f(U isa AbstractMatrix ? U : reduce(hcat, U))
     # cached-factor responses
     f = zeros(m.nDOFs); f[m.freeDOFs[1:3:end]] .= 1.0e3
-    d["linear_response"] = _f(linear_response(m, f))
+    fs = factor_stiffness(m)
+    d["linear_response"] = _f(linear_response(m, fs, f))
     n = m.nodes[3]
-    harvest!(d, "drift_dof", drift_participation(m, n.globalID[1]))
-    harvest!(d, "drift_pair", drift_participation(m, m.nodes[6].globalID[2], m.nodes[1].globalID[2]))
-    harvest!(d, "drift_node", drift_participation(m, m.nodes[8], 3))
+    harvest!(d, "drift_dof", drift_participation(m, fs, m.u, _snap_unit(m, n.globalID[1])))
+    vp = _snap_unit(m, m.nodes[6].globalID[2]); vp[m.nodes[1].globalID[2]] -= 1.0
+    harvest!(d, "drift_pair", drift_participation(m, fs, m.u, vp))
+    harvest!(d, "drift_node", drift_participation(m, fs, m.u, _snap_unit(m, m.nodes[8].globalID[3])))
     V = zeros(m.nDOFs, 3); V[m.freeDOFs[2], 1] = 1; V[m.freeDOFs[7], 2] = 1; V[m.freeDOFs[11], 3] = -1
-    harvest!(d, "drift_batched", drift_participation(m, V))
+    harvest!(d, "drift_batched", drift_participation(m, fs, m.u, V))
     rec_modal_types!(d, m, 6)
     return d
 end
@@ -644,7 +655,7 @@ end
 function snap_portal!(R)
     d = sub!(R, "portal")
     m, _ = portal_model()
-    solve!(m)
+    _snap_state!(m)
     rec_model!(sub!(d, "static"), m)
     d["Kg"] = _mat(assemble_geometric_stiffness(m))
     el = m.frame_elements[1]
@@ -673,7 +684,7 @@ function snap_portal!(R)
     for n in mr.nodes
         n.dof = [n.dof[1], n.dof[2], n.dof[3], false, false, false]
     end
-    solve!(mr)
+    _snap_state!(mr)
     rec_model!(sub!(sub!(d, "norot"), "static"), mr; elements = false)
     rec_modal_types!(sub!(d, "norot"), mr, 6)
     rec_modal!(sub!(d, "modal_bang"), modal_analysis(m; n_modes = 5), m)
@@ -698,7 +709,7 @@ function snap_springs!(R)
     add_springs!(m, sp[1:3])
     add_springs!(m, sp[4])
     add_springs!(m, sp[5:5])
-    solve!(m)
+    _snap_state!(m)
     rec_model!(sub!(d, "static"), m)
     for (i, s) in enumerate(sp)
         d["spring_stiffness_$i"] = _f(spring_stiffness(s))
@@ -713,7 +724,7 @@ end
 function snap_shell!(R)
     d = sub!(R, "shell")
     m, g = shell_model()
-    solve!(m)
+    _snap_state!(m)
     rec_model!(sub!(d, "static"), m)
     harvest!(d, "internal_forces", ShellInternalForces(m))
     harvest!(d, "area_load_nodal_forces", nodal_forces(m.loads[1]))
@@ -738,7 +749,7 @@ function snap_shell!(R)
     d["Kg_el1_model"] = _f(geometric_stiffness(mb.shell_elements[1], mb))
     # membrane only
     mm = membrane_model()
-    solve!(mm)
+    _snap_state!(mm)
     rec_model!(sub!(d, "membrane_only"), mm)
     harvest!(d, "membrane_only_forces", ShellInternalForces(mm))
     return d
@@ -765,7 +776,7 @@ end
 function snap_composite!(R)
     d = sub!(R, "composite")
     m, lam = composite_model()
-    solve!(m)
+    _snap_state!(m)
     rec_model!(sub!(d, "static"), m)
     if _SECTION_API
         harvest!(d, "laminate_stiffnesses", (Matrix(lam.A), Matrix(lam.B), Matrix(lam.D)))
@@ -797,7 +808,7 @@ end
 function snap_mixed!(R)
     d = sub!(R, "mixed")
     m, _ = mixed_model()
-    solve!(m)
+    _snap_state!(m)
     rec_model!(sub!(d, "static"), m)
     harvest!(d, "shell_forces", ShellInternalForces(m))
     harvest!(d, "frame_forces", ElementInternalForces(m, 0.25))
@@ -821,23 +832,23 @@ function snap_rigidlink!(R)
     links[end] = RigidLink(masters[2], grid[4, 3]; release = (false, false, true, true, true, true))
     m2.loads = Asap.AbstractLoad[m2.loads; NodeForce(masters[1], ustrip.(u"N", [20.0, 5.0, 0.0]u"kN"));
                                  NodeMoment(masters[2], ustrip.(u"N*m", [0.0, 0.0, 15.0]u"kN*m"))]
-    # The model owns its links from Asap 0.8 (proposal 0061); a base before that takes them
-    # as an argument. Same algebra either way.
+    # The model owns its links from Asap 0.8 (proposal 0061); a base before that took them
+    # as an argument, through the writer that D14 deleted, so it is no longer supported.
     owns = hasfield(Model, :links)
-    owns && append!(m2.links, links)
-    owns ? solve!(m2) : solve!(m2, links)
+    owns || error("snapshot: a base before Asap 0.8 (links held by the model) is not supported")
+    append!(m2.links, links)
+    _snap_state!(m2)
     rec_model!(sub!(d, "static"), m2)
     d["T"] = _f(rigid_link_transformation(masters[1], grid[3, 2]))
     cases = [m2.loads[1:2:end], m2.loads[2:2:end]]
-    U = owns ? solve(m2, cases) : solve(m2, cases, links)
+    U = _snap_solve(m2, cases)
     d["solve_cases_links"] = _f(U isa AbstractMatrix ? U : reduce(hcat, U))
     Kg = spzeros(m2.nDOFs, m2.nDOFs)          # storey P-Δ terms on the masters only
     for (k, h) in ((1, 3.5), (2, 3.3)), c in 1:2
         gd = masters[k].globalID[c]
         Kg[gd, gd] = -(k == 1 ? 6.0e5 : 3.0e5) / h
     end
-    Ug = owns ? solve(m2, cases; geometric_stiffness = Kg) :
-                solve(m2, cases, links; geometric_stiffness = Kg)
+    Ug = _snap_solve(m2, cases; geometric_stiffness = Kg)
     d["solve_cases_links_Kg"] = _f(Ug isa AbstractMatrix ? Ug : reduce(hcat, Ug))
     mdofs = vcat([masters[k].globalID for k in 1:2]...)
     cond = owns ? build_condensation(m2, mdofs) : build_condensation(m2, links, mdofs)
@@ -845,10 +856,10 @@ function snap_rigidlink!(R)
     d["solve_condensed"] = _f(Uc isa AbstractMatrix ? Uc : reduce(hcat, Uc))
     Ucg = solve_condensed(cond, m2, cases; geometric_stiffness = Kg)
     d["solve_condensed_Kg"] = _f(Ucg isa AbstractMatrix ? Ucg : reduce(hcat, Ucg))
-    harvest!(d, "drift_links", owns ? drift_participation(m2, masters[2], 1) :
-                                      drift_participation(m2, masters[2], 1; links = links))
+    f2 = factor_stiffness(m2)
+    harvest!(d, "drift_links", drift_participation(m2, f2, m2.u, _snap_unit(m2, masters[2].globalID[1])))
     f = zeros(m2.nDOFs); f[masters[2].globalID[2]] = 1.0e3
-    d["linear_response_links"] = _f(owns ? linear_response(m2, f) : linear_response(m2, f; links = links))
+    d["linear_response_links"] = _f(linear_response(m2, f2, f))
     # Modal and buckling through the links (proposal 0061 piece 5); a base before it refused
     # a linked model, so these keys exist only from piece 5 (named in its commit).
     if _linked(m2)
@@ -906,7 +917,7 @@ function snap_meshing!(R)
     shells = Shell(corners(), sec; edge_support_type = :pinned, target_edge_length = 1.0)
     nodes = get_nodes(shells)
     m = Model(nodes, shells, Asap.AbstractLoad[AreaLoad(shells, ustrip(u"Pa", 3e3u"Pa")), _sw(shells)])
-    solve!(m)
+    _snap_state!(m)
     rec_model!(sub!(d, "graded_static"), m; elements = false)
     return d
 end
@@ -983,7 +994,7 @@ function snap_sensitivity!(R)
     d = sub!(R, "sensitivity")
     # (1) frame model: section seeds (all 8 keys), node seeds, every frame load type
     m = frame_model()
-    solve!(m)
+    _snap_state!(m)
     els = m.frame_elements
     L = m.loads
     seeds = ParameterSeed[   # plain SI numbers; US values name their unit
@@ -1011,7 +1022,7 @@ function snap_sensitivity!(R)
     d["frame_adjoint"] = _f(_adjoint(m, dJ, seeds))
     # (2) mixed model: shell thickness/E, frame, node and load seeds
     mm, (g, bases, cols, bms, shells, loads) = mixed_model()
-    solve!(mm)
+    _snap_state!(mm)
     seeds2 = ParameterSeed[   # plain SI numbers
         _seed(shells = [shells[4] => (; thickness = 1.0), shells[1] => (; E = 1.0)]),
         _seed(shells = [s => (; thickness = 1.0) for s in shells[1:2:end]]),
@@ -1027,7 +1038,7 @@ function snap_sensitivity!(R)
     d["mixed_adjoint"] = _f(_adjoint(mm, dJ2, seeds2))
     # (3) shell model
     sm, sg = shell_model()
-    solve!(sm)
+    _snap_state!(sm)
     seeds3 = ParameterSeed[   # plain SI numbers; US values name their unit
         _seed(shells = [sm.shell_elements[k] => (; thickness = 1.0, E = 1.0) for k in (2, 10, 18)]),
         _seed(shells = [sm.shell_elements[k] => (; thickness = 0.5) for k in 1:2:length(sm.shell_elements)]),
@@ -1075,7 +1086,7 @@ function snap_step4!(R)
     ps = Shell(corners(), sec; edge_support_type = :pinned, target_edge_length = 0.8, interior_patches = patches[[1, 3]])
     rec_mesh!(d, "patched_mesh", ps)
     pm = Model(get_nodes(ps), ps, Asap.AbstractLoad[AreaLoad(ps, ustrip(u"Pa", 4e3u"Pa"))])
-    solve!(pm)
+    _snap_state!(pm)
     rec_model!(sub!(d, "patched_static"), pm; elements = false)
     # --- collapse_degenerate_shells!
     p = N(0.0, 0.0, 0.0); q = N(1e-5, 0.0, 0.0); r = N(8.0, 0.0, 0.0); s_ = N(0.0, 2.0, 0.0); t = N(2.0, 2.0, 0.0)
@@ -1098,7 +1109,7 @@ function snap_step4!(R)
     usl = Asap.AbstractLoad[AreaLoad(shells, ustrip(u"Pa", 100.0u"lbf/ft^2")), AreaLoad(shells[1:4], ustrip.(u"Pa", [0.0, 5.0, -50.0]u"lbf/ft^2")),
                             _sw(shells[1:2:end], ustrip(u"m/s^2", 32.174u"ft/s^2")), NodeForce(g[4, 3], ustrip.(u"N", [0.0, 0.0, -2000.0]u"lbf"))]
     um = Model(vec(g), shells, usl)
-    solve!(um)
+    _snap_state!(um)
     rec_model!(sub!(d, "us_shell_static"), um)
     ussec = _SECTION_API ?
         ShellSection(; t = ustrip(u"m", 8.0u"inch"), E = ustrip(u"Pa", 4.0e6u"psi"), ν = 0.2, ρ = ustrip(u"kg/m^3", 150.0u"lb/ft^3")) :
@@ -1114,7 +1125,7 @@ function snap_step4!(R)
     el = Element(n1, n2, SECUS)
     tlu = TributaryLoad(el, [0.0, 0.3, 0.7, 1.0], ustrip.(u"m", [2.0, 6.0, 6.0, 2.0]u"ft"), ustrip(u"Pa", 80.0u"lbf/ft^2"), (0.0, 0.0, -1.0))
     tm = Model([n1, n2], [el], Asap.AbstractLoad[tlu])
-    solve!(tm)
+    _snap_state!(tm)
     rec_model!(sub!(d, "us_tributary_load"), tm)
     d["us_tributary_intensities"] = _f(intensities(tlu))
     return d
@@ -1130,7 +1141,7 @@ function snap_degenerate!(R)
     nodes = [N(0.0, 0.0, 0.0, :fixed); [N(0.0, 0.0, z) for z in (1.5, 3.0, 4.5)]]
     els = [Element(nodes[i], nodes[i + 1], sq) for i in 1:3]
     m = Model(nodes, els, Asap.AbstractLoad[NodeForce(nodes[4], ustrip.(u"N", [0.0, 0.0, -1.0e5]u"N"))])
-    solve!(m)
+    _snap_state!(m)
     rec_modal!(sub!(d, "modal"), modal_analysis(m; n_modes = 4, mass_type = MASS_CONSISTENT), m)
     rec_buckling!(sub!(d, "buckling"), solve_buckling!(m; n = 4), m)
     return d

@@ -23,7 +23,6 @@ Tolerances (ENGINEERING JUDGMENT, not from a code):
 
 using Test
 using Asap
-using Asap: solve!   # internal (0067: not exported)
 using ForwardDiff
 using LinearAlgebra
 using Unitful
@@ -44,7 +43,7 @@ function _tg_cantilever(L, E)
     sec = Section(; A = 0.01, E = E, G = 80e9, Iz = _TG_IX, Iy = 2e-5, J = 1e-5, ρ = 7850.0)
     el = Element(n1, n2, sec)
     model = Model([n1, n2], [el], [NodeForce(n2, ustrip.(u"N", [0.0u"N", 0.0u"N", -_TG_P * u"N"]))])
-    solve!(model)
+    Asap._first_order_state!(model, "test")
     assert_equilibrium(model)
     return model, n2, el
 end
@@ -64,7 +63,7 @@ function _tg_strip(; t = 0.2, E = 30e9, Lx = 3.0, y2 = 1.0)
     end
     loads = Asap.AbstractLoad[NodeForce(grid[4, j], ustrip.(u"N", [0.0u"N", 0.0u"N", -500.0u"N"])) for j in 1:2]
     model = Model(vec(grid), shells, loads)
-    solve!(model)
+    Asap._first_order_state!(model, "test")
     assert_equilibrium(model)
     return model, grid, shells
 end
@@ -136,7 +135,7 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         model2, _, el2 = _tg_cantilever(3.0, 200e9)
         s2 = [ParameterSeed(frames = [el2 => (; E = 1.0)])]
         f2 = factor_stiffness(model2)
-        solve!(model2; reprocess = true)
+        (process!(model2); Asap._first_order_state!(model2, "test"))
         @test_throws ArgumentError displacement_tangent(model2, f2, model2.u, s2)
         @test displacement_tangent(model2, factor_stiffness(model2), model2.u, s2) isa Matrix{Float64}
         # u from a rigid-link solve (audit model S2, register A-41(b)): `solve!(m)` of a linked model
@@ -149,12 +148,12 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         ell = Element[Element(nl[1], nl[2], secl), Element(nl[2], nl[3], secl), Element(nl[3], nl[4], secl)]
         ml = Model(nl, ell, Asap.AbstractLoad[NodeForce(nl[2], [1.0e4, 0.0, 0.0]),
                                               LineLoad(ell[2], [0.0, 0.0, -2.0e3])])
-        solve!(ml)
+        Asap._first_order_state!(ml, "test")
         sl = [ParameterSeed(frames = [ell[1] => (; E = 1.0)])]
         @test displacement_tangent(ml, factor_stiffness(ml), ml.u, sl) isa Matrix{Float64}
         push!(ml.links, RigidLink(nl[2], nl[3]))
         update!(ml; values_only = true)
-        solve!(ml; reprocess = false)
+        Asap._first_order_state!(ml, "test")
         @test ml._u_generation == ml._load_generation          # a linked solve is a linear solve (0061 §2.4)
         fl = factor_stiffness(ml)
         @test fl._G !== nothing
@@ -164,14 +163,14 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         empty!(ml.links)
         update!(ml; values_only = true)
         @test_throws r"model.u was not solved from the current load assembly" displacement_tangent(ml, factor_stiffness(ml), ml.u, sl)
-        solve!(ml)                                     # a linear solve is accepted again
+        Asap._first_order_state!(ml, "test")                                     # a linear solve is accepted again
         @test displacement_tangent(ml, factor_stiffness(ml), ml.u, sl) isa Matrix{Float64}
         # A LineLoad does not depend on E, and with Bernoulli members under a load that
         # only bends and stretches them, u ∝ 1/E: du/dE = −u/E.
         n1 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed); n2 = Node(ustrip.(u"m", [3.0u"m", 0.0u"m", 0.0u"m"]), :free)
         el3 = Element(n1, n2, Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-5, Iy = 2e-5, J = 1e-5, ρ = 7850.0))
         m3 = Model([n1, n2], [el3], Asap.AbstractLoad[LineLoad(el3, ustrip.(u"N/m", [0.0u"N/m", 0.0u"N/m", -1e3u"N/m"]))])
-        solve!(m3)
+        Asap._first_order_state!(m3, "test")
         assert_equilibrium(m3)
         @test isapprox(displacement_tangent(m3, factor_stiffness(m3), m3.u, [ParameterSeed(frames = [el3 => (; E = 1.0)])])[:, 1],
                        -m3.u ./ 200e9; rtol = 1e-10)
@@ -180,7 +179,7 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         n4 = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed); n5 = Node(ustrip.(u"m", [0.0u"m", 3.0u"m", 0.0u"m"]), :free)
         el4 = Element(n4, n5, Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-5, Iy = 2e-5, J = 1e-5, ρ = 7850.0))
         m4 = Model([n4, n5], [el4], [NodeForce(n5, ustrip.(u"N", [0.0u"N", 0.0u"N", -1e3u"N"]))])
-        solve!(m4)
+        Asap._first_order_state!(m4, "test")
         assert_equilibrium(m4)
         @test displacement_tangent(m4, factor_stiffness(m4), m4.u, [ParameterSeed(nodes = [n5 => (1.0, 0.0, 0.0)])]) isa Matrix{Float64}
         @test displacement_tangent(m4, factor_stiffness(m4), m4.u, [ParameterSeed(nodes = [n5 => (0.0, 1.0, 0.0)])]) isa Matrix{Float64}

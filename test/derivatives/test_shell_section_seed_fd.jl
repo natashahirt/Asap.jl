@@ -26,7 +26,6 @@ match, so the tests can fail.
 =#
 
 using Test, Asap, ForwardDiff, LinearAlgebra
-using Asap: solve!   # internal (0067: not exported)
 
 const _SF_G = 9.80665
 const _SF_RHO = 2400.0
@@ -46,7 +45,7 @@ function _sf_model(; t = 0.25, E = 30e9)
     sw = AreaLoad(shells, -_SF_RHO * _SF_G * t)            # self-weight, the caller's load
     loads = Asap.AbstractLoad[sw, NodeForce(g[end, end], [4.0e3, 1.0e3, 0.0])]
     m = Model(vec(g), shells, loads)
-    solve!(m)
+    Asap._first_order_state!(m, "test")
     return m, shells, sw
 end
 

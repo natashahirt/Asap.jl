@@ -9,7 +9,7 @@
 
 using Test
 using Asap
-using Asap: ShellInternalForces, solve!   # internal (0067: not exported)
+using Asap: ShellInternalForces   # internal (0067: not exported)
 using LinearAlgebra
 
 # Element-frame triangles of the piece-1 tests (m).
@@ -176,7 +176,7 @@ end
             shells = [Asap.ShellTri3((nodes[a], nodes[b], nodes[c]), ShellSection(; t = t, E = E, ν = ν, ρ = 0.0)) for (a, b, c) in tris]
             @test sum(s.area for s in shells) ≈ 100.0 rtol = 1e-14
             model = Model(nodes, shells, loads_of(nodes))
-            solve!(model)
+            Asap._first_order_state!(model, "test")
             return model, shells
         end
 
@@ -270,7 +270,7 @@ end
             @test _p2_lambda_ratio(_p2_assemble_unchecked!(build(:fixedfixed))) > 1e-6
             m = build(:fixedfixed)
             @test _p2_process_error(m) === nothing
-            solve!(m)
+            Asap._first_order_state!(m, "test")
             @test all(isfinite, m.u)
             # A column released at the shell end gives no rotational stiffness there.
             @test _p2_process_error(build(:fixedfree)) isa ArgumentError
@@ -310,7 +310,7 @@ end
             @test _p2_lambda_ratio(_p2_assemble_unchecked!(column())) > 1e-6
             m = column()
             @test _p2_process_error(m) === nothing
-            solve!(m)
+            Asap._first_order_state!(m, "test")
             @test all(isfinite, m.u)
         end
 
@@ -418,7 +418,7 @@ end
             n = nodes3((:fixed, :free, :fixed))
             Mx = 100.0
             m = Model(n, [tri(n)], [NodeMoment(n[2], [Mx, 0.0, 0.0])])
-            solve!(m)
+            Asap._first_order_state!(m, "test")
             A = 0.5 * 0.5 * 0.45
             h = 0.5 * 0.45 / hypot(0.2, 0.45)
             D = E * t^3 / (12 * (1 - ν^2))

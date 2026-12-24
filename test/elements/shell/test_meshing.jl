@@ -7,7 +7,7 @@ Tests for ShellSection, Shell(), and get_nodes().
 
 using Test
 using Asap
-using Asap: get_nodes, solve!   # internal (0067: not exported)
+using Asap: get_nodes   # internal (0067: not exported)
 using Unitful
 using LinearAlgebra
 
@@ -148,7 +148,7 @@ using LinearAlgebra
         loads = [AreaLoad(shells, ustrip(u"Pa", 5.0u"kPa"))]
         
         model = Model(all_nodes, shells, loads)
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         
         # The free corner should deflect

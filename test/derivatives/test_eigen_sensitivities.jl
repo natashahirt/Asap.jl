@@ -31,7 +31,6 @@ Tolerances (ENGINEERING JUDGMENT, not from a code):
 
 using Test
 using Asap
-using Asap: solve!   # internal (0067: not exported)
 using Asap: MASS_CONSISTENT_NO_ROTATION, assemble_mass_matrix, geometric_stiffness,
     global_mass   # internal (0067: not exported)
 using ForwardDiff
@@ -417,7 +416,7 @@ end
         @test_throws ArgumentError buckling_tangent(model, f, 1.01 .* model.u, r, [1], s)
         # Stale result: a section changed and the model re-processed and re-solved.
         els[2].section = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 2e-5, Iy = 1.2e-5, J = 1e-5, ρ = 7850.0)
-        solve!(model; reprocess = true)
+        (process!(model); Asap._first_order_state!(model, "test"))
         @test_throws ArgumentError buckling_tangent(model, factor_stiffness(model), model.u, r, [1], s)
         # Shell elements: the shell geometric stiffness has no generic kernel.
         sm, grid, shells = _es_strip()

@@ -1,7 +1,6 @@
 # Proposal 0060: edit tracking, one edit log per model. Tests T1–T8 of §5 (T9 mutation
 # checks are run by hand at build and listed in the merge report; T10 is the gates).
 using Asap, Test, LinearAlgebra
-using Asap: solve!   # internal (0067: not exported)
 
 # Concrete instances of the tracked types (the union holds UnionAlls for the parametric
 # ones): a new tracked type, or a new field on one, is checked automatically.
@@ -262,7 +261,7 @@ _T3_MODES = [1 => (; loads_only = true), 2 => (; values_only = true),
     h = _t3_model()
     h.n2.dof = (false, false, false, false, false, false)
     @test_throws ArgumentError update!(h.m)
-    process!(h.m); solve!(h.m)
+    process!(h.m); Asap._first_order_state!(h.m, "test")
     @test h.m.u[h.n2.globalID[3]] == 0.0
     # the message names the first edit: type, id, index and field
     h = _t3_model()

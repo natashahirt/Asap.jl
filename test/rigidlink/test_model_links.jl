@@ -16,7 +16,6 @@ The model owns its rigid links (proposal 0061 §2, piece 1; tests L3 and L4 of �
 
 using Test
 using Asap
-using Asap: solve!   # internal (0067: not exported)
 using Asap: build_condensation, critical_load_factor, drift_participation, is_stable,
     linear_response, rigid_link_transformation   # internal (0067: not exported)
 using LinearAlgebra
@@ -112,7 +111,7 @@ _same_T(a, b) = (a === nothing && b === nothing) ||
                 edit!(m)
                 # without the covering update the readers refuse
                 @test_throws ArgumentError factor_stiffness(m)
-                @test_throws ArgumentError solve!(m; reprocess = false)
+                @test_throws ArgumentError Asap._first_order_state!(m, "test")
                 @test_throws ArgumentError solve(f, zeros(length(f._dofs)))
                 cover!(m)
                 @test _same_T(m._T, _ml_fresh(m))         # equals a fresh build
@@ -148,14 +147,13 @@ _same_T(a, b) = (a === nothing && b === nothing) ||
         # Each reader of the model's T (proposal 0061 §9 piece 2) after a link edit that
         # no update! has covered: a T built for the old links must never be read.
         m = _ml_model()
-        solve!(m; reprocess = false)
+        Asap._first_order_state!(m, "test")
         f = factor_stiffness(m)
         rows = [RecoveryRow(:reaction, 1, 1, 0.0)]
         readers = [
             "factor_stiffness"   => () -> factor_stiffness(m),
             "refactor!"          => () -> refactor!(f, m),
-            "solve!"             => () -> solve!(m; reprocess = false),
-            "solve (adapter)"    => () -> solve(m, [m.loads]),
+            "first-order state"  => () -> Asap._first_order_state!(m, "test"),
             "solve (factor)"     => () -> solve(f, zeros(length(f._dofs))),
             "recovery_map"       => () -> recovery_map(m, f, rows, [m.loads]),
             "build_condensation" => () -> build_condensation(m, m.nodes[2].globalID[1:2]),
@@ -163,8 +161,8 @@ _same_T(a, b) = (a === nothing && b === nothing) ||
                                        [ElementChange(m.frame_elements[1], zeros(12, 12))],
                                        m.loads),
             "reactions"          => () -> Asap.post_process!(m),
-            "drift_participation" => () -> drift_participation(m, m.nodes[2].globalID[1]),
-            "linear_response"    => () -> linear_response(m, m._P .- m._Pf),
+            "drift_participation" => () -> drift_participation(m, f, m.u, m._P .- m._Pf),
+            "linear_response"    => () -> linear_response(m, f, m._P .- m._Pf),
         ]
         m.links[2].release = (true, true, true, false, false, false)
         for (name, use) in readers
@@ -173,8 +171,8 @@ _same_T(a, b) = (a === nothing && b === nothing) ||
             end
         end
         update!(m; values_only = true)
-        solve!(m; reprocess = false)
-        @test m._factor._G === m._T.G                     # the writer's factor reads the new T
+        Asap._first_order_state!(m, "test")
+        @test factor_stiffness(m)._G === m._T.G           # a new factor reads the new T
         # reactions read model._T: R = (Gᵀ (S u − (P − Pf)))[fixed] (Bathe §4.4)
         G = m._T.G
         r = transpose(G) * (m.S * m.u .- (m._P .- m._Pf))
@@ -188,7 +186,7 @@ _same_T(a, b) = (a === nothing && b === nothing) ||
         ms = Model([base, W, T], Element[Element(W, T, _ML_SEC)],
                    AbstractLoad[NodeForce(T, [1000.0, 0.0, -1000.0]), NodeForce(W, [0.0, 0.0, -2000.0])])
         push!(ms.links, RigidLink(base, W))
-        solve!(ms)
+        Asap._first_order_state!(ms, "test")
         @test base.reaction ≈ [-1000.0, 0.0, 3000.0, 0.0, -4500.0, 0.0] rtol = 1e-12 atol = 1e-9
         r0 = ms.S * ms.u .- (ms._P .- ms._Pf)              # without Gᵀ: not the reaction
         @test maximum(abs, r0[base.globalID] .- base.reaction) > 1.0

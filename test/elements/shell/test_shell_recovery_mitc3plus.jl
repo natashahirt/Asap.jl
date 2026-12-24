@@ -9,7 +9,6 @@
 
 using Test
 using Asap
-using Asap: solve!   # internal (0067: not exported)
 using Asap: ShellForcesWorkspace, ShellInternalForces, bending_moments, bending_moments!,
     membrane_forces   # internal (0067: not exported)
 using LinearAlgebra
@@ -282,7 +281,7 @@ _rc_recover(el::ShellTri3, d) = Asap._shell_resultants!(zeros(8), el, el.R' * d)
             end
             loads = [NodeForce(grid[nx+1, j+1], [0.0, 0.0, -P / ny * ((j == 0 || j == ny) ? 0.5 : 1.0)]) for j in 0:ny]
             m = Model(vec(grid), els, loads)
-            solve!(m)
+            Asap._first_order_state!(m, "test")
             return m, els
         end
         ratio = Float64[]

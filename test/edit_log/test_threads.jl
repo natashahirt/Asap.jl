@@ -3,7 +3,6 @@
 # A non-atomic increment would lose counts only under a race, so this test does not
 # reliably catch that mutant (0060 §5, T7): the counters are `@atomic` by construction.
 using Asap, Test
-using Asap: solve!   # internal (0067: not exported)
 
 const _TH_SEC1 = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 5e-5, J = 2e-5, ρ = 7850.0)
 const _TH_SEC2 = Section(; A = 0.012, E = 200e9, G = 80e9, Iz = 1.3e-4, Iy = 6e-5, J = 2.5e-5, ρ = 7850.0)
@@ -20,7 +19,7 @@ end
 @testset "T7: writes from many tasks are all counted; readers pass after update!" begin
     n, reps = 400, 25
     m = _th_chain(n, _TH_SEC1)
-    solve!(m)
+    Asap._first_order_state!(m, "test")
     log = m._log
     before = Asap._counts(log)
     Threads.@threads for i in 1:n
@@ -33,11 +32,11 @@ end
     @test after[2] - before[2] == n * reps                      # every write counted, none lost
     @test after[[1, 3, 4, 5]] == before[[1, 3, 4, 5]]           # no other level moved
     @test log.first[2].field === :section                       # the first edit is noted
-    @test_throws "field `section`" solve!(m)                    # pending: readers refuse
+    @test_throws "field `section`" Asap._first_order_state!(m, "test")                    # pending: readers refuse
     update!(m; values_only = true)
     @test Asap._pending(log) == (0, 0, 0, 0, 0)
-    solve!(m)
+    Asap._first_order_state!(m, "test")
     fresh = _th_chain(n, _TH_SEC2)
-    solve!(fresh)
+    Asap._first_order_state!(fresh, "test")
     @test m.u == fresh.u                                        # exactly a fresh build
 end

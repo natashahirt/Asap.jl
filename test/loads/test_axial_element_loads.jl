@@ -1,5 +1,5 @@
 using Asap
-using Asap: ElementDisplacements, ElementInternalForces, solve!   # internal (0067: not exported)
+using Asap: ElementDisplacements, ElementInternalForces   # internal (0067: not exported)
 using LinearAlgebra
 using Test
 using Unitful
@@ -34,7 +34,7 @@ end
         e1 = Element(n1, n2, _AX_SEC); e2 = Element(n2, n3, _AX_SEC)
         ld = PointLoad(e1, 0.25, ustrip.(u"N", [P, 0.0, 0.0] .* u"N"))
         model = Model([n1, n2, n3], [e1, e2], AbstractLoad[ld])
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
 
         @test _axial_at(e2, model, 0.0) ≈ -P / 8 rtol = 1e-9
@@ -54,7 +54,7 @@ end
         n1 = _ax_node(0.0, :fixed); n2 = _ax_node(L, :fixed)
         e = Element(n1, n2, _AX_SEC)
         model = Model([n1, n2], [e], AbstractLoad[PointLoad(e, 0.25, ustrip.(u"N", [P, 0.0, 0.0] .* u"N"))])
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         @test _axial_at(e, model, 0.5) ≈ 0.75P rtol = 1e-9
         @test _axial_at(e, model, 3.0) ≈ -0.25P rtol = 1e-9
@@ -71,7 +71,7 @@ end
         e = Element(n1, n2, _AX_SEC)
         ld = TributaryLoad(e, [0.0, 1.0], ustrip.(u"m", [0.0u"m", 1.0u"m"]), ustrip(u"Pa", wmax * u"Pa"), (1.0, 0.0, 0.0))
         model = Model([n1, n2], [e], AbstractLoad[ld])
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         @test _axial_at(e, model, 0.0) ≈ 15e3 rtol = 1e-9
         @test _axial_at(e, model, L) ≈ -30e3 rtol = 1e-9
@@ -87,7 +87,7 @@ end
         e1 = Element(n1, n2, _AX_SEC); e2 = Element(n2, n3, _AX_SEC)
         ld = TributaryLoad(e1, [0.0, 1.0], ustrip.(u"m", [0.0u"m", 1.0u"m"]), ustrip(u"Pa", wmax * u"Pa"), (1.0, 0.0, 0.0))
         model = Model([n1, n2, n3], [e1, e2], AbstractLoad[ld])
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         @test _axial_at(e2, model, 0.0) ≈ -15e3 rtol = 1e-9
         @test _axial_at(e1, model, 0.0) ≈ 30e3 rtol = 1e-9
@@ -108,10 +108,10 @@ end
         X2 = X1 + [0.0, 3.0, 0.0]
         n1 = Node(X0, :fixed); n2 = Node(X1, :free); n3 = Node(X2, :fixed)
         e = Element(n1, n2, sec); e2 = Element(n2, n3, sec)
-        m = Model([n1, n2, n3], [e, e2], AbstractLoad[PointLoad(e, a, Pv)]); solve!(m)
+        m = Model([n1, n2, n3], [e, e2], AbstractLoad[PointLoad(e, a, Pv)]); Asap._first_order_state!(m, "test")
         s1 = Node(X0, :fixed); sm = Node(X0 + a * Lm * d, :free); s2 = Node(X1, :free); s3 = Node(X2, :fixed)
         ms = Model([s1, sm, s2, s3], [Element(s1, sm, sec), Element(sm, s2, sec), Element(s2, s3, sec)],
-                   AbstractLoad[NodeForce(sm, Pv)]); solve!(ms)
+                   AbstractLoad[NodeForce(sm, Pv)]); Asap._first_order_state!(ms, "test")
         ul = e.R[1:3, 1:3] * sm.displacement[1:3]
         D = Asap._deflections!(Asap._deflections_out(1), e, Asap._fill_uglobal!(zeros(12), e),
                                m.loads, [a * Lm], Asap._frame_scratch())
@@ -125,7 +125,7 @@ end
         L = 5.0; w = 4e4
         n1 = _ax_node(0.0, :fixed); n2 = _ax_node(L, :fixed)
         e = Element(n1, n2, _AX_SEC)
-        m = Model([n1, n2], [e], AbstractLoad[LineLoad(e, ustrip.(u"N/m", [w, 0.0, 0.0] .* u"N/m"))]); solve!(m)
+        m = Model([n1, n2], [e], AbstractLoad[LineLoad(e, ustrip.(u"N/m", [w, 0.0, 0.0] .* u"N/m"))]); Asap._first_order_state!(m, "test")
         ed = ElementDisplacements(e, m; resolution = 11)
         @test ed.ulocal[1, :] ≈ [w * x * (L - x) / (2EA) for x in ed.x] rtol = 1e-12
         @test ed.ulocal[1, 6] ≈ w * L^2 / (8EA) rtol = 1e-12
@@ -136,7 +136,7 @@ end
         n1 = _ax_node(0.0, :fixed); n2 = _ax_node(L, :fixed)
         e = Element(n1, n2, _AX_SEC)
         ld = TributaryLoad(e, [0.0, 1.0], ustrip.(u"m", [0.0u"m", 1.0u"m"]), ustrip(u"Pa", wmax * u"Pa"), (1.0, 0.0, 0.0))
-        m = Model([n1, n2], [e], AbstractLoad[ld]); solve!(m)
+        m = Model([n1, n2], [e], AbstractLoad[ld]); Asap._first_order_state!(m, "test")
         ed = ElementDisplacements(e, m; resolution = 11)
         @test ed.ulocal[1, 6] ≈ wmax * L^2 / (16EA) rtol = 1e-12
         @test ed.ulocal[1, 1] == 0.0 && abs(ed.ulocal[1, end]) < 1e-18

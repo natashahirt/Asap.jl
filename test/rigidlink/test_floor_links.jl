@@ -28,7 +28,7 @@ centre node is then a slave too).
 =#
 
 using Test, Asap, LinearAlgebra, SparseArrays
-using Asap: condense_floor_adjoint, FloorCondensationCache, solve!   # internal (0067: not exported)
+using Asap: condense_floor_adjoint, FloorCondensationCache   # internal (0067: not exported)
 
 const _FL_E = 30e9
 const _FL_RTOL = 1e-9
@@ -153,7 +153,7 @@ relS(a, b) = norm(a .- b) / norm(b)
         loads = AbstractLoad[NodeForce(nd, [fq[2j - 1], fq[2j], 0.0]) for (j, nd) in enumerate(fc.nodes)]
         push!(loads, NodeMoment(h.A, [0.0, 0.0, Mz]))
         append!(h.m.loads, loads)
-        process!(h.m); solve!(h.m)
+        process!(h.m); Asap._first_order_state!(h.m, "test")
         # the same through the condensation (pins: rows of edge 1, and y of edge 2)
         fixed = [floor_dof_index(fc, h.edge[1], 1), floor_dof_index(fc, h.edge[1], 2),
                  floor_dof_index(fc, h.edge[2], 2)]

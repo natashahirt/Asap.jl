@@ -52,7 +52,7 @@ moved along y, across their links (dT ≠ 0, the offsets turn: H's ∂/∂r); th
 master: δ = 0, the reaction rows' `dGᵀr` alone).
 =#
 
-using Asap: critical_load_factor, get_elemental_loads, solve!   # internal (0067: not exported)
+using Asap: critical_load_factor, get_elemental_loads   # internal (0067: not exported)
 @isdefined(_ls_model) || include(joinpath(@__DIR__, "link_fixtures.jl"))   # shared: included once per run
 
 const _LT_SEC_C = (A = 1.2e-2, Iz = 9.0e-5, Iy = 1.1e-4, J = 2.0e-6)
@@ -200,7 +200,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         @test isapprox(m.reactions[m.fixedDOFs], (transpose(m._T.G) * rn)[m.fixedDOFs];
                        rtol = 1e-10, atol = 1e-10 * maximum(abs, Fn))
         # amplification above 1: the second-order state differs from the first-order one
-        u2 = copy(m.u); solve!(m)
+        u2 = copy(m.u); Asap._first_order_state!(m, "test")
         @test norm(u2 .- m.u) > 1e-3 * norm(m.u)
     end
 
@@ -267,7 +267,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         # The pencil (S, K_G) on the link reduction, with and without H, solved densely here
         # (A-776: no @eval patch of Asap's own method)
         mh = _lt_model(; hinge = false).m
-        solve!(mh)
+        Asap._first_order_state!(mh, "test")
         red = Asap._eigen_reduction(mh)
         Kg = Asap._assemble_geometric_stiffness(mh, false; first_order = true)
         λmin(B) = minimum(filter(x -> isfinite(x) && x > 0, real.(eigvals(
@@ -281,7 +281,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
                   (k = θ / t; K = [0 -k[3] k[2]; k[3] 0 -k[1]; -k[2] k[1] 0]; I + sin(t) * K + (1 - cos(t)) * K^2))
         h = _lt_model()
         m = h.m
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         c = m.S * m.u .- (m._P .- m._Pf)
         H = Asap._link_kg(m, c)
         ε = 1e-4
@@ -335,7 +335,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
 
     @testset "Q2: assemble_geometric_stiffness(model; state) on a linked model (A-765)" begin
         m = _lt_model().m
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         @test_throws "pass `state = :first_order`" assemble_geometric_stiffness(m)
         @test_throws "must be :first_order or :pdelta" assemble_geometric_stiffness(m; state = :linear)
         K0 = Asap._assemble_geometric_stiffness(m, false)
@@ -352,11 +352,11 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         @test norm((transpose(G) * ((m.S + Kn) * m.u .- Fp))[d]) > 1e3 * norm(rr)
         # the state must be the one the model holds (critic, 21 Dec 2026)
         @test_throws "holds a solve_pdelta! state" assemble_geometric_stiffness(m; state = :first_order)
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         @test_throws "holds a linear solve's state" assemble_geometric_stiffness(m; state = :pdelta)
         # unlinked: unchanged, state ignored
         mu = _lt_model(; links = false).m
-        solve!(mu)
+        Asap._first_order_state!(mu, "test")
         @test assemble_geometric_stiffness(mu) == assemble_geometric_stiffness(mu; state = :pdelta)
     end
 
@@ -377,7 +377,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
             return m, els, S
         end
         (ml, elsl, S), (mm, _, _) = frame(true), frame(false)
-        solve!(ml)
+        Asap._first_order_state!(ml, "test")
         @test all(isfinite, nonzeros(assemble_geometric_stiffness(ml; state = :first_order)))
         rl, rm = solve_buckling!(ml; n = 2), solve_buckling!(mm; n = 2)
         @test isapprox(rl.load_factors, rm.load_factors; rtol = 1e-10)

@@ -8,7 +8,7 @@ These tests verify both new and old approaches work correctly.
 
 using Test
 using Asap
-using Asap: natural_frequencies, solve!   # internal (0067: not exported)
+using Asap: natural_frequencies   # internal (0067: not exported)
 using Unitful
 using LinearAlgebra
 
@@ -23,7 +23,7 @@ using LinearAlgebra
             n2 = Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
             n3 = Node(ustrip.(u"m", [0.5u"m", 0.5u"m", 0.0u"m"]), :free)
             model = Model([n1, n2, n3], [ShellTri3((n1, n2, n3), sec)], [NodeForce(n3, ustrip.(u"N", [0.0u"N", 0.0u"N", -1000.0u"N"]))])
-            solve!(model)
+            Asap._first_order_state!(model, "test")
             assert_equilibrium(model)
             results[name] = abs(n3.displacement[3])
         end

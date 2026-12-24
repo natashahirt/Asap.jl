@@ -13,7 +13,7 @@
 # shear areas (shear term ×2, here ~3 % of δ) moves the answer far beyond the tolerance.
 # =============================================================================
 
-using Asap: ElementInternalForces, solve!   # internal (0067: not exported)
+using Asap: ElementInternalForces   # internal (0067: not exported)
 @testset "Section axes: Iz with Ay (x–y plane), Iy with Az (x–z plane)" begin
     E, G = 200e9, 77e9
     Iz, Iy = 8e-5, 2e-5
@@ -83,7 +83,7 @@ end
         nodes = [Node([L * i / n, 0.0, 0.0], i == 0 ? :fixed : :free) for i in 0:n]
         els = [Element(nodes[i], nodes[i + 1], sec) for i in 1:n]
         m = Model(nodes, els, AbstractLoad[NodeForce(nodes[end], Fglobal)])
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         return m, nodes, els
     end
     # section rotation of `node` about the element's local axis k (2 = y, 3 = z)

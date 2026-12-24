@@ -6,7 +6,6 @@
 # uses `RNG_SEED`. Run through `compare.jl` (see README.md), never in GitHub CI.
 
 using Asap, BenchmarkTools, ForwardDiff, LinearAlgebra, Random, SparseArrays, Unitful
-using Asap: solve!   # internal (0067: not exported)
 
 const RNG_SEED = 20261203
 
@@ -112,11 +111,12 @@ const SUITE = BenchmarkGroup()
 let
     # ---- frame (3848 elements) ------------------------------------------------
     fm = frame_grid(12, 12, 8)
-    solve!(fm)
+    Asap._first_order_state!(fm, "bench")
     F = fm._P[fm.freeDOFs] - fm._Pf[fm.freeDOFs]
     g = SUITE["frame"] = BenchmarkGroup()
     g["process!"] = @benchmarkable process!($fm)
-    g["solve!(reprocess)"] = @benchmarkable solve!($fm; reprocess = true)
+    # since D14 the first-order state; the key is kept for baseline.json
+    g["solve!(reprocess)"] = @benchmarkable (process!($fm); Asap._first_order_state!($fm, "bench"))
     # The operation the deleted `factorize!` timed (A-8 piece 1c): refill an existing
     # factor of the free-DOF stiffness afresh, a full Cholesky with no symbolic reuse
     # (`_refactor!(f, model, nothing, false)`, as `factorize!` did on its slot). The key
@@ -155,7 +155,7 @@ let
 
     # ---- shell (7200 triangles) -------------------------------------------------
     sm = shell_plate(60)
-    solve!(sm)
+    Asap._first_order_state!(sm, "bench")
     Fs = sm._P[sm.freeDOFs]
     s = SUITE["shell"] = BenchmarkGroup()
     s["process!"] = @benchmarkable process!($sm)
@@ -273,19 +273,19 @@ let
     dJdu = randn(rng, fm.nDOFs)
     d = SUITE["derivatives"] = BenchmarkGroup()
     d["displacement_tangent(10)"] =
-        @benchmarkable displacement_tangent($fm, f, u, $tseeds) setup = (solve!($fm; reprocess = true);
+        @benchmarkable displacement_tangent($fm, f, u, $tseeds) setup = (process!($fm); Asap._first_order_state!($fm, "bench");
                                                                      f = factor_stiffness($fm); u = $fm.u)
     d["displacement_adjoint(1000)"] =
-        @benchmarkable displacement_adjoint($fm, f, u, $dJdu, $aseeds) setup = (solve!($fm; reprocess = true);
+        @benchmarkable displacement_adjoint($fm, f, u, $dJdu, $aseeds) setup = (process!($fm); Asap._first_order_state!($fm, "bench");
                                                                             f = factor_stiffness($fm); u = $fm.u)
 
     # ---- low-rank member changes on the solved frame (proposal 0039) -------------
     lr = SUITE["lowrank"] = BenchmarkGroup()
     lr["changed_solve(1 removal)"] =
-        @benchmarkable changed_solve($fm, f, ch, $fm.loads) setup = (solve!($fm; reprocess = true);
+        @benchmarkable changed_solve($fm, f, ch, $fm.loads) setup = (process!($fm); Asap._first_order_state!($fm, "bench");
             f = factor_stiffness($fm); ch = [ElementChange($fm.frame_elements[2], :removed)])
     lr["change_ranking(3848 removals)"] =
-        @benchmarkable change_ranking($fm, f, u, $dJdu, ch) setup = (solve!($fm; reprocess = true);
+        @benchmarkable change_ranking($fm, f, u, $dJdu, ch) setup = (process!($fm); Asap._first_order_state!($fm, "bench");
             f = factor_stiffness($fm); u = $fm.u; ch = [ElementChange(e, :removed) for e in $fm.frame_elements])
 
     # ---- modal: first 10 modes of a 5×5×4 frame (864 free DOFs, dense eigen) ------

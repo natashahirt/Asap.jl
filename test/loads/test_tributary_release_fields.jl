@@ -1,5 +1,5 @@
 using Asap
-using Asap: etype2DOF, solve!   # internal (0067: not exported)
+using Asap: etype2DOF   # internal (0067: not exported)
 using Test
 using Unitful
 
@@ -60,7 +60,7 @@ _tr_rel_err(a, b) = maximum(abs.(a .- b)) / max(maximum(abs.(b)), 1e-9)
                 LineLoad(el, ustrip.(u"N/m", [0.0u"N/m", 0.0u"N/m", -_TR_W * u"N/m"])) :
                 TributaryLoad(el, [0.0, 1.0], ustrip.(u"m", [1.0u"m", 1.0u"m"]), ustrip(u"Pa", _TR_W * u"Pa"), (0.0, 0.0, -1.0))
             m = Model(nodes, els, [ld])
-            solve!(m)
+            Asap._first_order_state!(m, "test")
             assert_equilibrium(m)
             return (m = m, el = el, L = Lel)
         end
@@ -81,7 +81,7 @@ _tr_rel_err(a, b) = maximum(abs.(a .- b)) / max(maximum(abs.(b)), 1e-9)
         n2 = Node(ustrip.(u"m", [L * u"m", 0.0u"m", 0.0u"m"]), :fixed)
         el = _tr_el(n1, n2, rel)
         ld = TributaryLoad(el, [0.0, 1.0], ustrip.(u"m", [c0 * u"m", (c0 + c1) * u"m"]), ustrip(u"Pa", _TR_W * u"Pa"), (0.0, 0.0, -1.0))
-        m = Model([n1, n2], [el], [ld]); solve!(m); assert_equilibrium(m)
+        m = Model([n1, n2], [el], [ld]); Asap._first_order_state!(m, "test"); assert_equilibrium(m)
         f = _tr_fields(m, el)
         # Closed form for w(x) = W (c0 + c1 x/L).
         W = _TR_W
@@ -145,7 +145,7 @@ _tr_rel_err(a, b) = maximum(abs.(a .- b)) / max(maximum(abs.(b)), 1e-9)
                 end
             end
             append!(els, [Element(gA, chain[1], _TR_COL), Element(gB, chain[end], _TR_COL)])
-            m = Model([chain; gA; gB], els, lds); solve!(m); assert_equilibrium(m)
+            m = Model([chain; gA; gB], els, lds); Asap._first_order_state!(m, "test"); assert_equilibrium(m)
             return (m = m, els = els, chain = chain)
         end
         t = frame(1, true)

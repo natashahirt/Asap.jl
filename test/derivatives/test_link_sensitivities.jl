@@ -55,7 +55,7 @@ JUDGMENT (0061 §4.4).
 Plain SI: m, N, Pa, kg.
 =#
 
-using Asap: compliance_gradient, demand_adjoint, solve!   # internal (0067: not exported)
+using Asap: compliance_gradient, demand_adjoint   # internal (0067: not exported)
 @isdefined(_ls_model) || include(joinpath(@__DIR__, "link_fixtures.jl"))   # shared: included once per run
 
 @testset "0061 §4: derivatives through the links" begin
@@ -254,7 +254,7 @@ using Asap: compliance_gradient, demand_adjoint, solve!   # internal (0067: not 
         process!(m)
         link!(m, [RigidLink(P, A; release = (true, true, true, false, false, false)),
                   RigidLink(A, S; release = (false, false, false, true, true, true))])
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         f = factor_stiffness(m)
         @test_throws "chained link at a zero offset" displacement_tangent(m, f, m.u,
                                                                            [ParameterSeed(nodes = [S => (0.0, 1.0, 0.0)])])

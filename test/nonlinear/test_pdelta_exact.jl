@@ -27,7 +27,6 @@ below each, P-Δ converges.
 
 using Test
 using Asap
-using Asap: solve!   # internal (0067: not exported)
 using LinearAlgebra
 using SparseArrays: sparse
 
@@ -56,7 +55,7 @@ end
 """The fixed-point P-Δ of `solve_pdelta!` with the cubic K_G; returns u and the A-469 end
 forces of every element."""
 function _pe_cubic_pdelta!(m; tol = 1e-10, max_iter = 200)
-    solve!(m)
+    Asap._first_order_state!(m, "test")
     fr = m.freeDOFs
     F = m._P[fr] .- m._Pf[fr]
     uprev = copy(m.u)
@@ -248,6 +247,6 @@ end
         err = try solve_pdelta!(held(1.02 * Pc(L)); max_iter = 20); nothing catch e; e end
         @test err isa AsapAnalysisError && err.kind == :indefinite
         @test occursin("frame element", err.message) && occursin("elementID = 1", err.message)
-        @test_throws AsapAnalysisError assemble_geometric_stiffness(begin m = held(1.02 * Pc(L)); solve!(m); m end)
+        @test_throws AsapAnalysisError assemble_geometric_stiffness(begin m = held(1.02 * Pc(L)); Asap._first_order_state!(m, "test"); m end)
     end
 end

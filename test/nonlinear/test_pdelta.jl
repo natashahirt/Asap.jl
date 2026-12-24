@@ -7,7 +7,6 @@ Validation cases for P-delta iteration.
 
 using Test
 using Asap
-using Asap: solve!   # internal (0067: not exported)
 using Unitful
 using LinearAlgebra: norm
 
@@ -80,7 +79,7 @@ using LinearAlgebra: norm
         model = Model(nodes, elements, loads)
         
         # First-order analysis
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         u_first_order = maximum(abs.(model.u))
         
@@ -297,7 +296,7 @@ using LinearAlgebra: norm
         end
         λ = solve_buckling!(portal(1e3, 0.0); n = 1).load_factors[1] * 1e3   # critical P per column, N
         pm = portal(0.98λ, 0.098λ)                       # iteration 1's factor: first-order K_G
-        solve!(pm)
+        Asap._first_order_state!(pm, "test")
         @test factor_stiffness(pm; geometric_stiffness = assemble_geometric_stiffness(pm)) isa Asap.StiffnessFactor
         @test occursin("at or beyond the first elastic buckling load",
                        errmsg(() -> solve_pdelta!(portal(0.98λ, 0.098λ); max_iter = 50, tol = 1e-10)))
@@ -306,7 +305,7 @@ using LinearAlgebra: norm
         mi = portal(0.98λ, 0.098λ)
         ei = try; solve_pdelta!(mi; max_iter = 50, tol = 1e-10); nothing; catch err; err; end
         @test ei isa AsapAnalysisError && ei.kind === :indefinite
-        ref = portal(0.98λ, 0.098λ); solve!(ref)
+        ref = portal(0.98λ, 0.098λ); Asap._first_order_state!(ref, "test")
         @test mi.u == ref.u && mi.reactions == ref.reactions && mi._reactions_from === :linear
         @test [x.forces for x in mi.frame_elements] == [x.forces for x in ref.frame_elements]
         solve_pdelta!(portal(0.98λ, 0.0098λ); max_iter = 50, tol = 1e-10)
@@ -349,7 +348,7 @@ using LinearAlgebra: norm
         e = try; solve_pdelta!(bar(Pcr)); nothing; catch err; err; end
         @test e isa AsapAnalysisError && e.kind === :indefinite
         # The same refusal on the direct factor path, which had the LDLᵀ/LU fallbacks
-        m = bar(1.01Pcr); process!(m); solve!(m)
+        m = bar(1.01Pcr); process!(m); Asap._first_order_state!(m, "test")
         Kg = assemble_geometric_stiffness(m)
         @test_throws AsapAnalysisError factor_stiffness(m; geometric_stiffness = Kg)
     end
@@ -369,7 +368,7 @@ using LinearAlgebra: norm
         end
         catch_err(f) = try; f(); nothing; catch err; err; end
         function first_order_state_kept(m, P)
-            ref = bar2(P); solve!(ref)
+            ref = bar2(P); Asap._first_order_state!(ref, "test")
             @test m.u == ref.u                                   # bitwise the linear solve
             @test m.reactions == ref.reactions
             @test m._reactions_from === :linear

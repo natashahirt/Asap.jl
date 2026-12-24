@@ -6,7 +6,7 @@ Plain SI: m, N, Pa, kg.
 =#
 
 using Asap, Test, LinearAlgebra, ForwardDiff
-using Asap: compliance_gradient, solve!   # internal (0067: not exported)
+using Asap: compliance_gradient   # internal (0067: not exported)
 
 const _LS_G = 9.80665
 const _LS_RHO = 2400.0
@@ -102,7 +102,7 @@ function _ls_model(column::Symbol; t = 0.25, bc = 0.45, bb = 0.35, k = 4 * _LF_E
                                           ntuple(_ -> false, 6)) for (k, nd) in enumerate(fp)]
     @assert length(links) == 8
     link!(m, links)
-    solve!(m)
+    Asap._first_order_state!(m, "test")
     fp = vcat(fp, [col])
     return (column = column, relz = relz, m = m, shells = shells, col = col, sw = sw, live = live, cols = cols, beams = beams,
             mloads = mloads, spring = spring, links = links, fp = fp, ends = ends,

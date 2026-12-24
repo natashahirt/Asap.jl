@@ -1,5 +1,5 @@
 using Asap, Test, LinearAlgebra, SparseArrays
-using Asap: get_elemental_loads, solve!   # internal (0067: not exported)
+using Asap: get_elemental_loads   # internal (0067: not exported)
 
 # A-8 piece 3: the recovery map D = R·U + C (docs/solve_plan.md §2.4; tests T2, T3, T4).
 # Plain SI throughout: m, N, Pa, N·m. Oracles:
@@ -55,7 +55,7 @@ function _rm_frame(rel, kind; ecc = nothing)
     end
     m = Model([a, b, c, d], els, loads)
     add_springs!(m, [Spring(c; kx = 4e6, ky = 3e6, kz = 5e6, krx = 1e5, kry = 2e5, krz = 3e5)])
-    solve!(m)
+    Asap._first_order_state!(m, "test")
     return m
 end
 
@@ -300,7 +300,7 @@ end
         rows = [RecoveryRow(:spring_force, 1, k, 0.0) for k in 1:6]
         _, _, _, D, X = _rm_demands(m, rows)
         @test D[:, 1] == .-s.stiffness .* X[s.globalID, 1]
-        solve!(m)                                        # equilibrium reads `stiffness` too
+        Asap._first_order_state!(m, "test")                                        # equilibrium reads `stiffness` too
         assert_equilibrium(m)
         @test X[:, 1] ≈ m.u rtol = 1e-12
     end
@@ -317,7 +317,7 @@ end
         loads = AbstractLoad[NodeForce(T, [1000.0, 0.0, -1000.0]), NodeForce(W, [0.0, 0.0, -2000.0])]
         m = Model([base, W, T], [col], loads)
         push!(m.links, RigidLink(base, W))
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         rows = _rm_rows(m)
         f, rm, U, D, X = _rm_demands(m, rows)
         @test f._G !== nothing
@@ -355,7 +355,7 @@ end
         m = Model([b1, b2, b3, s1, s2, mt], els, loads)
         rel = (false, false, true, true, true, false)       # tie x, y, θz only
         append!(m.links, [RigidLink(mt, s1; release = rel), RigidLink(mt, s2; release = rel)])
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         rows = _rm_rows(m)
         f, rm, U, D, X = _rm_demands(m, rows)
         @test f._G !== nothing
@@ -379,7 +379,7 @@ end
         n3 = Node([2.0, 1.5, 0.2], :free); n4 = Node([0.0, 1.5, 0.0], :pinned)
         sh = [ShellTri3((n1, n2, n3), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)), ShellTri3((n1, n3, n4), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0))]
         m = Model([n1, n2, n3, n4], sh, [NodeForce(n3, [1e3, 2e3, -5e3])])
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         rows = _rm_rows(m)
         f, rm, U, D, X = _rm_demands(m, rows)
         ref = _rm_reference(m, rows, X[:, 1], m.loads, nothing)
@@ -438,7 +438,7 @@ end
             els = Asap.FrameElement[beams; [Element(bases[i], tops[i], _RM_SEC) for i in 1:4]]
             splits = [strip_split(xy, beams, [axes[k]], fill(:discontinuous, 4), ps[k]) for k in 1:2]
             m = Model([tops; bases], els, AbstractLoad[splits[j].loads...])
-            solve!(m)
+            Asap._first_order_state!(m, "test")
             return m, [s.loads for s in splits]
         end
         Ls = (6.0, 8.0, 6.0, 8.0)                               # beam lengths
@@ -503,7 +503,7 @@ end
         els = Asap.FrameElement[beams; [Element(bases[i], tops[i], _RM_SEC) for i in 1:4]]
         split = strip_split(xy, beams, [(1.0, 0.0), (0.0, 1.0)], fill(:discontinuous, 4), p)
         m = Model([tops; bases], els, AbstractLoad[split.loads...])
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         rows = _rm_rows(m)
         f, rm, U, D, X = _rm_demands(m, rows; basis = [split.loads])
         row(q, t, k, ξ) = D[findfirst(r -> r.quantity === q && r.target == t && r.k == k &&
@@ -562,7 +562,7 @@ end
         split = strip_split(xy, [beams; nothing], [(1.0, 0.0), (0.0, 1.0)], types, p)
         @test length(split.loads) == 3
         m = Model([tops; bases], els, AbstractLoad[split.loads...])
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         rows = _rm_rows(m)
         f, rm, U, D, X = _rm_demands(m, rows; basis = [split.loads])
         row(q, t, k, ξ) = D[findfirst(r -> r.quantity === q && r.target == t && r.k == k &&

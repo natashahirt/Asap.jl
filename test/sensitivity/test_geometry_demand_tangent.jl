@@ -15,7 +15,7 @@
 # positions, m widths, m² moments, Pa pressure scaled by 1e3).
 
 using Test, Asap, LinearAlgebra, ForwardDiff
-using Asap: compliance_gradient, demand_adjoint, solve!   # internal (0067: not exported)
+using Asap: compliance_gradient, demand_adjoint   # internal (0067: not exported)
 
 const _GM_H = 1e-6
 
@@ -661,7 +661,7 @@ end
     @test minimum(abs, ref) > 0
     @test close(demand_adjoint(m, f, rm, U, WD, basis, seeds), ref)
     # Single-case adjoint on the full load set.
-    solve!(m)
+    Asap._first_order_state!(m, "test")
     fs = factor_stiffness(m)
     du = displacement_tangent(m, fs, m.u, seeds)
     w = sin.(1:m.nDOFs)
