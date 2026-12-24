@@ -16,6 +16,7 @@ empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
     include("test_reference_check.jl")       # 0023 D164b: the published-reference rows
     include("test_frozen_surface.jl")        # 0067 P5: the frozen public surface (snapshot/surface.jl)
     include("test_frozen_defaults.jl")       # 0067 P6: every keyword and positional default (snapshot/defaults.jl)
+    include("test_engine_surface.jl")        # 0067 P7: the engine check (snapshot/check_engine_surface.jl)
     # Core functionality
     include("core.jl")
     include("edit_log/test_edit_log.jl")      # proposal 0060: edit tracking
