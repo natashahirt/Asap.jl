@@ -45,8 +45,8 @@ needed. `who` names the public caller in its refusals (the stale-edit message).
 """
 function _first_order_state!(model::Model, who::String)
     model.processed || process!(model)
+    _check_synced(model._log, _LOADS, who)     # before the factor, so its refusal names `who`
     f = factor_stiffness(model)
-    _check_synced(model._log, _LOADS, who)
     red = _reduction(f)
     F = vec(_reduce(red, reshape(model._P .- model._Pf, :, 1)))
     U = solve(f, F)

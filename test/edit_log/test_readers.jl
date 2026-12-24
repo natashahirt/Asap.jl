@@ -250,14 +250,17 @@ end
     end
 end
 
-@testset "T1c: the first-order-state readers name themselves in the stale-load refusal (0067 P1)" begin
+@testset "T1c: the first-order-state readers name themselves in the stale-edit refusal (0067 P1)" begin
     for name in (:solve_buckling!, :critical_load_factor, :solve_pdelta!)
         fixture, setup, read = _RD_CASES[name]
-        h = fixture(); c = setup(h)
-        ld = h.m.loads[1]
-        ld.value = 2 .* collect(ld.value)          # a load edit, no update!
-        err = try read(h, c); nothing catch e; e end
-        @test err isa ArgumentError && startswith(err.msg, "$name: ")
+        for (lv, (w!, field)) in _rd_writes(fixture)   # a write at every level, no update!
+            h = fixture(); c = setup(h)
+            w!(h)
+            err = try read(h, c); nothing catch e; e end
+            ok = err isa ArgumentError && startswith(err.msg, "$name: ")
+            ok || @info "T1c $name, level $lv" err
+            @test ok
+        end
     end
 end
 
