@@ -793,6 +793,34 @@ end
         @test dem[3][3][q][1] ≈ -0.04 rtol = 1e-12
         _sl_chain_check(outs[3], types[3], fill((0.0, 0.0), 3), em[3], dem[3], ep[3], emn[3], h,
                         (0.12345, 0.2385, 0.2415, 0.5432, 0.7585, 0.7615))   # either side of both kinks
+        # A kink far below the longest strip (round-4 critic): on a band whose lengths go
+        # affinely from L0 to L1, strip 1 vanishes at τ = 1 and meets k⁴·L₅ at
+        # τk = (L0₁ − k⁴L0₅)/(L0₁ + k⁴(L1₅ − L0₅)) ≈ 0.99981, a value 2e-4 × the longest
+        # strip. A keep-test relative to the largest lost it to the cancellation in L at the
+        # tip (L_eff then not affine on that piece, the tangent blind to the kink's motion).
+        L0 = [4.63543293830379, 0.08274079396944209, 0.0, 0.22728178985580103, 3.005890555336965, 5.291358790402857]
+        L1 = [0.0, 0.0, 0.0, 0.0, 0.5519919110172096, 0.7347723220128196]
+        band(A, B) = τ -> (τ == 1 ? copy(B) : A .+ τ .* (B .- A))
+        six = [(r, 0, 0) for r in 1:6]
+        k = 0.2
+        τk = (L0[1] - k^4 * L0[5]) / (L0[1] + k^4 * (L1[5] - L0[5]))
+        pcs = Asap._strip_lever_pieces(band(L0, L1), (false, false), six)
+        @test any(((a, b),) -> abs(a - τk) < 1e-12 || abs(b - τk) < 1e-12, pcs)
+        Leff(L, r) = maximum(j -> 0.2^abs(r - j) * L[j], 1:6)               # the closed form, here
+        lf = band(L0, L1)
+        @test all(abs(Leff(lf((a + b) / 2), r) - (Leff(lf(a), r) + Leff(lf(b), r)) / 2) <= 1e-12 * maximum(L0)
+                  for (a, b) in pcs, r in 1:6)                               # affine on every piece
+        # Its motion: L0₁ seeded (+1); by hand dτk/dL0₁ = k⁴L1₅/(L0₁ + k⁴(L1₅ − L0₅))², and
+        # the cut's τ against central differences of the returned cuts.
+        dL = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        pd = Asap._strip_lever_pieces(band(Asap._split_number.(L0, dL), Asap._split_number.(L1, 0.0)), (false, false), six)
+        cut = only(b for (_, b) in pd if abs(Asap._plain_value(b) - τk) < 1e-12)
+        hk = 1e-5
+        near(ps) = only(b for (_, b) in ps if abs(b - τk) < 1e-6)
+        fdk = (near(Asap._strip_lever_pieces(band(L0 .+ hk .* dL, L1), (false, false), six)) -
+               near(Asap._strip_lever_pieces(band(L0 .- hk .* dL, L1), (false, false), six))) / (2hk)
+        @test Asap._part0(cut) ≈ k^4 * L1[5] / (L0[1] + k^4 * (L1[5] - L0[5]))^2 rtol = 1e-10
+        @test Asap._part0(cut) ≈ fdk rtol = 1e-5
     end
 
     @testset "B2: band ends exactly at t1 (hexagon pair)" begin

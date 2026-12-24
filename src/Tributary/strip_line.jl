@@ -447,7 +447,8 @@ The pieces `(τa, τb)` of a band (`τ` from 0 to 1 across it) on which every st
 keeps one branch of its chained lever cap (`_strip_lever`: `max_j k^|r − j|·L_j`). In a band
 the lengths are affine in `τ`, so a branch changes only at a root (`f₀/(f₀ − f₁)` from the
 band-end values) of `k^|r − i|·L_i − k^|r − j|·L_j`, kept where the tied pair is the largest:
-those roots are the cuts (one per `τ`, within `1e-12`), carrying the geometry's derivative
+those roots are the cuts (kept against the largest within the root test's absolute tie;
+coinciding cuts give empty pieces, skipped), carrying the geometry's derivative
 in a dual run (the kink moves). In a dual run a tie along a whole piece whose branches the
 seed moves apart throws, naming the panel (the derivative is one-sided there).
 """
@@ -469,15 +470,11 @@ function _strip_lever_pieces(lengths, free_ends, line)
             f0, f1 = ci * L0[i] - cj * L0[j], ci * L1[i] - cj * L1[j]
             (v(f0) < -tie && v(f1) > tie || v(f1) < -tie && v(f0) > tie) || continue
             τc = f0 / (f0 - f1)
-            ci * lin(i, v(τc)) >= top(v(τc)) * (1 - 1e-12) && push!(cuts, τc)
+            ci * lin(i, v(τc)) >= top(v(τc)) - tie && push!(cuts, τc)   # absolute: lin cancels at a tip
         end
     end
     sort!(cuts; by = v)
-    ends = [zero(T)]
-    for c in cuts                     # one kink can be several strips' (the same tie)
-        v(c) - v(ends[end]) > 1e-12 && 1 - v(c) > 1e-12 && push!(ends, c)
-    end
-    push!(ends, one(T))
+    ends = [zero(T); cuts; one(T)]
     pieces = Tuple{T, T}[]
     for i in 1:(length(ends) - 1)
         a, b = ends[i], ends[i + 1]
