@@ -28,7 +28,7 @@ References:
 - AISC 360-16 Appendix 7 (Direct Analysis Method)
 =#
 
-using LinearAlgebra: eigen, Symmetric, dot, norm, cholesky, issuccess, lu
+using LinearAlgebra: eigen, Symmetric, dot, norm, cholesky
 using SparseArrays: nnz
 
 """
@@ -603,9 +603,8 @@ function _buckling_J(prob::_BucklingProblem, F::_SsidsLDL, λ::Float64)
 end
 
 """One Newton step on the eigenvalue of A(λ) nearest zero (0062 §4.3): three steps of inverse
-iteration from `v` on the factor `F` of A = A(λ) (`v` is updated), μ = vᵀAv,
-`λ − μ/(vᵀA′(λ)v)`, `dA(λ)` giving A′(λ): K(λ) on the Cholesky path, B(λ) on SSIDS's
-(0066 §9c.3, smooth across a pole of K). `λ` itself when `F` is `nothing` (A(λ) singular: λ is
+iteration from `v` on SSIDS's factor `F` of A = B(λ) (`v` is updated; 0066 §9c.3, smooth
+across a pole of K), μ = vᵀAv, `λ − μ/(vᵀA′(λ)v)`, `dA(λ)` giving A′(λ). `λ` itself when `F` is `nothing` (A(λ) singular: λ is
 a root, 0066 §9b N6); NaN when the step is not defined (non-finite iterate, zero
 denominator)."""
 function _buckling_newton(λ::Float64, F, K, dA, v::Vector{Float64})
@@ -1099,104 +1098,6 @@ function _exact_buckling(model::Model, n::Int)
     return BucklingResult(st.λ, _normalize_modes!(Φ), st.members, bound, cnt)
 end
 
-"""Whether J(λ) = 0 (0062 §4.2, sparse backend): J₀(λ) = 0 and the sparse Cholesky factor of
-K(λ) succeeds; with the factor and K(λ) when it does. `F0`, a factor on K(λ)'s fixed pattern
-(that of K(0)), is copied and refactored numerically: its ordering and symbolic analysis are
-reused."""
-function _buckling_spd(prob::_BucklingProblem, λ::Float64, F0)
-    _buckling_J0(prob, λ) == 0 || return false, nothing, nothing
-    K = _buckling_K(prob, λ)
-    F = cholesky!(copy(F0), Symmetric(K); check = false)
-    return issuccess(F) ? (true, F, K) : (false, nothing, nothing)
-end
-
-"""
-    _exact_first_root(model) -> Float64
-
-The smallest root of K(λ)φ = 0 by the sparse backend (0062 §4.2, Q4): J(λ) = 0 exactly when
-J₀(λ) = 0 and the sparse Cholesky factor of K(λ) succeeds; Newton from below by inverse
-iteration on that factor; a step the count rejects is polished on the LU factor and returned
-when the counts certify it (J = 0 at λ(1 − τc), 1 at λ(1 + τc), `_BUCKLING_TAU_CHECK`), else
-followed by bisection; a step at Newton's rounding floor is closed by the count at λ(1 + τc);
-the upper bound from a pencil Rayleigh quotient (power iteration on
-the factor of S) or the first member count jump. Inf (with the warning) when nothing is
-compressed or no root lies below `λmax`.
-"""
-function _exact_first_root(model::Model)
-    τ = _BUCKLING_TAU
-    prob = _BucklingProblem(model)
-    K = _buckling_K(prob, 0.0)
-    F = cholesky(Symmetric(K))                   # succeeds: S was checked positive definite
-    F0 = F                                       # the pattern's ordering and analysis, reused
-    # pencil Rayleigh quotients from a few power steps on S⁻¹(−K′(0)): an upper bound (A.7)
-    Kp0 = _buckling_K(prob, 0.0; deriv = true)
-    v = ones(length(prob.dofs))
-    λhat = Float64[]
-    for _ in 1:8
-        w = F \ (-(Kp0 * v))
-        all(isfinite, w) && norm(w) > 0 || break
-        v = w ./ norm(w)
-        den = -dot(v, Kp0 * v)
-        den > 0 && (λhat = [dot(v, K * v) / den])
-    end
-    up = _buckling_upper(prob, λhat, 1, λ -> _buckling_spd(prob, λ, F0)[1] ? 0 : 1)
-    if up === nothing || up[2] < 1
-        @warn "No valid buckling modes found"
-        return Inf
-    end
-    a, b = 0.0, up[1]
-    p = _first_J0_jump(prob, a, b)
-    if p !== nothing
-        b = min(b, p * (1 + τ / 4))
-    end
-    x, xbest = a, NaN
-    closed, rejected = false, false
-    # a singular K(λ) is a root to working precision, as on SSIDS (no factor: §9b N6)
-    sparse_lu(λ) = (Kλ = _buckling_K(prob, λ); Fl = lu(Kλ; check = false); (issuccess(Fl) ? Fl : nothing, Kλ))
-    dK(λ) = _buckling_K(prob, λ; deriv = true)
-    tc = _BUCKLING_TAU_CHECK
-    for _ in 1:400
-        # Newton from the last point below the root; after a rejected step, bisection (the same
-        # factor would predict the same point again)
-        xr = rejected ? NaN : _buckling_newton(x, F, K, dK, v)
-        a <= xr <= b && (xbest = xr)
-        b - a <= τ * b && break
-        if abs(xr - x) <= τ * abs(xr) / 2
-            # Newton at its rounding floor: close by the count at xr(1 + τc), the count's own
-            # resolution (`_BUCKLING_TAU_CHECK`), as the dense path
-            hi = xr * (1 + _BUCKLING_TAU_CHECK)
-            hi < b || (closed = true; break)
-            ok, Fn, Kn = _buckling_spd(prob, hi, F0)
-            ok || (b = hi; closed = true; break)
-            a, x, F, K = hi, hi, Fn, Kn
-            continue
-        end
-        xn = a < xr < b ? xr : (a + b) / 2
-        ok, Fn, Kn = _buckling_spd(prob, xn, F0)
-        if ok
-            a, x, F, K = xn, xn, Fn, Kn
-        else
-            b = xn
-            # a rejected Newton step lands just past the root (from below on a concave μ(λ)):
-            # polish from it on the LU factor and certify as `_root_in` does, J = 0 at
-            # xc(1 − τc) and J = 1 at xc(1 + τc); else bisection goes on
-            if xn == xr
-                xc = _polish(xn, copy(v), sparse_lu, dK)
-                if isfinite(xc) && a < xc * (1 - tc) && xc < b
-                    _buckling_spd(prob, xc * (1 - tc), F0)[1] &&
-                        (xc * (1 + tc) >= b || !_buckling_spd(prob, xc * (1 + tc), F0)[1]) &&
-                        return xc
-                end
-            end
-        end
-        rejected = !ok
-    end
-    closed || b - a <= τ * b || error(
-        "critical_load_factor: the first buckling root was not isolated to a relative width $τ " *
-        "in 400 steps (bracket [$a, $b]).")
-    return _root_in(a, 0, b, 1, xbest, v, sparse_lu, dK, λ -> _buckling_spd(prob, λ, F0)[1] ? 0 : 1)
-end
-
 # =============================================================================
 # Utility Functions
 # =============================================================================
@@ -1205,7 +1106,9 @@ end
     critical_load_factor(model) -> Float64
 
 The first (most critical) buckling load factor: the root [`solve_buckling!`](@ref)`(model; n = 1)`
-returns, found alone (`_exact_first_root`; the pencil without frame elements).
+returns, by the same search on the same SSIDS factor and count (0066 §9c.4; the pencil without
+frame elements). `Inf` (with the warning) when nothing is compressed or no root lies below
+`λmax`.
 
 Overwrites the model's solution: `model.u`, the reactions and the element forces become the
 first-order (linear) state, as `solve_buckling!` writes them. A P-Δ state from
@@ -1217,7 +1120,8 @@ function critical_load_factor(model::Model)
         result = _solve_buckling_eigen(model, _first_order_kg(model), 1)
         return isempty(result.load_factors) ? Inf : result.load_factors[1]
     end
-    return _exact_first_root(model)
+    r = _exact_buckling(model, 1)
+    return isempty(r.load_factors) ? Inf : r.load_factors[1]
 end
 
 """

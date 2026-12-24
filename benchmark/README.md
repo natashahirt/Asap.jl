@@ -176,3 +176,8 @@ gate machine's baseline is re-recorded with them:
 
 The exact frame solve at 52 500 DOFs (about 37 s for 6 roots, 38 s for `critical_load_factor`)
 is a curve in `scaling.jl`, not a gated entry: one sample per run would hold the suite.
+
+SSIDS (the sparse indefinite LDLᵀ behind every eigen and exact buckling count) runs on OpenMP
+threads, which `-t 1` and the one BLAS thread do not limit; set `OMP_NUM_THREADS` to pin it.
+Its numbers are not comparable with CHOLMOD's single-thread ones, and a gate machine with a
+different core count gives different times.
