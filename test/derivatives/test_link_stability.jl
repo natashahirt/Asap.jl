@@ -62,7 +62,9 @@ _lt_section(p; dI = 0.0) = Section(; A = p.A, E = 200e9, G = 77e9, Iz = p.Iz + d
 """The linked two-storey frame. `dI`: added to the columns' Iz and Iy; `dxb`, `dxs`: the beam-end slaves'
 and the brace slave's x offsets; `dyb`: the left beam-end slaves' y offset; `links = false` builds the same members with no links
 (for the "links matter" check), or with `stubE` on very stiff stubs of that modulus (the
-links' own-term oracle); `hinge = false` makes the B1 link fully rigid; `drop` omits that link."""
+links' own-term oracle); `hinge = false` makes the B1 link fully rigid; `drop` omits that link. With
+`links = false` and `stubE`, `hinge = true` makes the B1 stub release its bending rotations at the slave
+end (`:fixedfree_torsion`), the E → ∞ limit of the hinged link."""
 function _lt_model(; dI = 0.0, dxb = 0.0, dyb = 0.0, dxs = 0.0, P = 4.0e5, H = 2.0e4, w = -3.0e3,
                    links = true, drop = 0, hinge = true, stubE = nothing)
     e = 0.3
@@ -91,8 +93,8 @@ function _lt_model(; dI = 0.0, dxb = 0.0, dyb = 0.0, dxs = 0.0, P = 4.0e5, H = 2
     else                                         # no links: the beam ends and the brace slave
         st = stubE === nothing ? sc :            # on stub members instead (a different structure),
             Section(; A = 0.1, E = stubE, G = 0.4stubE, Iz = 1e-2, Iy = 1e-2, J = 1e-2, ρ = 0.0)
-        for (ma, sl, _) in spec                  # or, with `stubE`, very stiff ones (the Q2 oracle)
-            push!(m.frame_elements, Element(ma, sl, st))
+        for (ma, sl, rl) in spec                 # or, with `stubE`, very stiff ones (the Q2 oracle)
+            push!(m.frame_elements, Element(ma, sl, st; release = stubE !== nothing && any(rl) ? :fixedfree_torsion : :fixedfixed))
         end
     end
     process!(m)
@@ -248,7 +250,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
     @testset "Q2: the links' own second-order term (A-765)" begin
         # the stiff-stub oracle: the links are the E → ∞ limit of very stiff members
         λl = solve_buckling!(_lt_model(; hinge = false).m; n = 2).load_factors[1]
-        λs = [solve_buckling!(_lt_model(; links = false, stubE = E).m; n = 2).load_factors[1] for E in (2e11, 2e12)]
+        λs = [solve_buckling!(_lt_model(; links = false, stubE = E, hinge = false).m; n = 2).load_factors[1] for E in (2e11, 2e12)]
         @test 8 < (λs[1] - λl) / (λs[2] - λl) < 12                   # converging as 1/E
         λ∞ = (10λs[2] - λs[1]) / 9
         @test abs(λ∞ - λl) < abs(λs[2] - λl) / 4
@@ -256,7 +258,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         solve_pdelta!(ml; tol = 1e-13, max_iter = 200)
         k = [d for n in ml.nodes[1:6] for d in n.globalID]           # the nodes both frames share
         us = map((2e11, 2e12)) do E
-            ms = _lt_model(; links = false, stubE = E).m
+            ms = _lt_model(; links = false, stubE = E, hinge = false).m
             solve_pdelta!(ms; tol = 1e-13, max_iter = 200)
             ms.u[k]
         end
@@ -332,6 +334,28 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         end
     end
 
+    @testset "Q2: a hinged link (rotations released) against the stiff-stub oracle (A-777)" begin
+        # the B1 link releases θy, θz; its stubs release the bending rotations at the slave end
+        λl = solve_buckling!(_lt_model().m; n = 2).load_factors[1]
+        λr = solve_buckling!(_lt_model(; hinge = false).m; n = 2).load_factors[1]
+        λs = [solve_buckling!(_lt_model(; links = false, stubE = E).m; n = 2).load_factors[1] for E in (2e11, 2e12)]
+        @test 8 < (λs[1] - λl) / (λs[2] - λl) < 12                   # converging as 1/E
+        λ∞ = (10λs[2] - λs[1]) / 9
+        @test abs(λ∞ - λl) < abs(λs[2] - λl) / 4
+        @test abs(λl / λr - 1) > 100 * abs(λs[2] / λ∞ - 1)           # the hinge matters beyond the oracle's own error
+        # the P-Δ state's displacements, on the nodes both frames share
+        ml = _lt_model().m
+        solve_pdelta!(ml; tol = 1e-13, max_iter = 200)
+        k = [d for n in ml.nodes[1:6] for d in n.globalID]
+        us = map((2e11, 2e12)) do E
+            ms = _lt_model(; links = false, stubE = E).m
+            solve_pdelta!(ms; tol = 1e-13, max_iter = 200)
+            ms.u[k]
+        end
+        @test 8 < norm(us[1] - ml.u[k]) / norm(us[2] - ml.u[k]) < 12
+        @test norm((10us[2] - us[1]) / 9 - ml.u[k]) < norm(us[2] - ml.u[k]) / 4
+    end
+
     @testset "Q2: assemble_geometric_stiffness(model; state) on a linked model (A-765)" begin
         m = _lt_model().m
         solve!(m)
@@ -353,6 +377,10 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         @test_throws "holds a solve_pdelta! state" assemble_geometric_stiffness(m; state = :first_order)
         solve!(m)
         @test_throws "holds a linear solve's state" assemble_geometric_stiffness(m; state = :pdelta)
+        # A-778: after an elements-only post-process a linear solve exists; the message must not say there is none
+        Asap.post_process!(m; targets = :elements)
+        @test_throws "reactions were not written" assemble_geometric_stiffness(m; state = :first_order)
+        @test_throws "reactions were not written" assemble_geometric_stiffness(m; state = :pdelta)
         # unlinked: unchanged, state ignored
         mu = _lt_model(; links = false).m
         solve!(mu)

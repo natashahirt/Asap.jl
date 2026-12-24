@@ -108,8 +108,8 @@ Fields (underscored ones are internal and may change without notice, 0067 §5.5)
 - `_bdofs`, `_idofs`: retained and interior positions in the reduced coordinates z.
 - `T`: the map `q = T z` from the reduced coordinates to a full-floor vector q
   (`_floor_link_map`); `nothing` when no link ties the floor, and then z = q.
-- `_F`, `_K_ib`, `_F_factor`: Cholesky factor of `K_ii` and the coupling block `K_ib`, both
-  assembled at stiffness factor `_F_factor`, kept for [`recover_floor_displacements`](@ref)
+- `_F`, `_K_ib`: Cholesky factor of `K_ii` and the coupling block `K_ib`, both
+  assembled at stiffness factor `factor`, kept for [`recover_floor_displacements`](@ref)
   and [`condense_floor_load`](@ref). `_F === nothing` when every node is retained.
 - `_log`, `_edits`: the edit log of the floor's model and its counts at condensation (proposal
   0060 §2.8); its readers refuse it after an edit at the value level or above.
@@ -131,7 +131,6 @@ struct FloorCondensation
     T::Union{Nothing, SparseMatrixCSC{Float64, Int}}
     _F::Union{Nothing, Factorization{Float64}}
     _K_ib::SparseMatrixCSC{Float64, Int}
-    _F_factor::Float64
     _log::EditLog
     _edits::NTuple{5, Int}
 end
@@ -495,7 +494,7 @@ function _condense_floor(elements::AbstractVector, retained::AbstractVector{<:No
                     cache.hits += 1
                     return FloorCondensation(e.S, collect(Node, retained), lk.dofs, e.e1, e.e2,
                         e.normal, α, e.decoupled, collect(Node, nodes), e.bdofs, e.idofs,
-                        e.T, e.F, e.K_ib, α, log, edits)
+                        e.T, e.F, e.K_ib, log, edits)
                 end
             end
         end
@@ -562,7 +561,7 @@ function _condense_floor(elements::AbstractVector, retained::AbstractVector{<:No
               _FloorCacheEntry(fsig, isig, S, e1, e2, normal, decoupled, bdofs, idofs, T, F, K_ib))
     end
     return FloorCondensation(S, collect(Node, retained), lk.dofs, e1, e2, normal, α, decoupled,
-                             collect(Node, nodes), bdofs, idofs, T, F, K_ib, α, log, edits)
+                             collect(Node, nodes), bdofs, idofs, T, F, K_ib, log, edits)
 end
 
 """Whether any link ties a floor node (its slave is a floor node, with a translation tied)."""
@@ -818,12 +817,7 @@ end
 #     u_i   = K_ii⁻¹ (f_i − K_ib u_b)               (recovery)
 # in the reduced coordinates z; a full-floor load q-vector f enters as Tᵀf and the floor's
 # displacements are q = T z (`_floor_link_map`; z = q without links).
-# The stored blocks are at factor α_F (F_factor); the floor is at factor α. Every
-# block is linear in the membrane stiffness, so K(α) = (α/α_F)·K(α_F) and
-#     K_bi(α) K_ii(α)⁻¹ = K_bi(α_F) K_ii(α_F)⁻¹      (the ratio cancels)
-#     u_i = K_ii(α_F)⁻¹ ((α_F/α) f_i − K_ib(α_F) u_b).
-# Every FloorCondensation is built at its own factor since 0067 D-1 deleted the scaled
-# FloorCondensation form, so α = α_F and the ratio is 1.0 on every path today.
+# The stored blocks are at `fc.factor`; u_i = K_ii⁻¹ (f_i − K_ib u_b).
 
 """
     floor_load_index(fc::FloorCondensation, node::Node, axis::Integer) -> Int
@@ -884,10 +878,8 @@ In-plane displacements [m] of every floor node from the retained-node displaceme
 
 `loads`, if given, is the full-floor in-plane load vector [N] the retained solve used
 (through [`condense_floor_load`](@ref)); only its interior entries enter here.
-`fc` must be the condensation whose `S` the retained solve used: for the scaled
-shortcut, pass the `FloorCondensation` returned by the second form of
-[`scaled_floor_stiffness`](@ref), not the factor-1 one (the interior loads act on the
-stiffness at `fc.factor`). Returns
+`fc` must be the condensation whose `S` the retained solve used (the interior loads act on
+the stiffness at `fc.factor`). Returns
 a full-floor vector (see [`floor_load_index`](@ref)) with `u_b` copied into the retained
 positions. Uses the factorization kept from condensation: one back-substitution, no
 re-assembly.
@@ -910,7 +902,7 @@ function recover_floor_displacements(fc::FloorCondensation, u_b::AbstractVector;
         rhs = -(fc._K_ib * Vector{Float64}(u_b))
         if loads !== nothing
             fz = T === nothing ? loads : transpose(T) * Vector{Float64}(loads)
-            rhs .+= (fc._F_factor / fc.factor) .* Vector{Float64}(fz[fc._idofs])
+            rhs .+= Vector{Float64}(fz[fc._idofs])
         end
         u[fc._idofs] .= fc._F \ rhs
     end

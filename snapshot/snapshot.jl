@@ -225,7 +225,10 @@ function rec_modal!(d, r, m)
 end
 # The pencil solve_buckling! solves: from 0062 piece 2 the first-order term of the exact
 # element (assemble_geometric_stiffness is the exact ΔK(N)); before, the cubic K_G.
-_buckling_pencil(m) = hasmethod(Asap._assemble_geometric_stiffness, Tuple{Model, Bool}, (:first_order,)) ?
+# A-775: the solver's own pencil where it exists (`_first_order_kg`, which adds the links' H
+# on a linked model), else the first-order term, else the cubic K_G.
+_buckling_pencil(m) = isdefined(Asap, :_first_order_kg) ? Asap._first_order_kg(m) :
+    hasmethod(Asap._assemble_geometric_stiffness, Tuple{Model, Bool}, (:first_order,)) ?
     Asap._assemble_geometric_stiffness(m, false; first_order = true) : assemble_geometric_stiffness(m)
 """Whether `m`'s links tie DOFs on a base whose modal and buckling read them (0061 piece 5)."""
 _linked(m) = hasfield(Model, :_T) && isdefined(Asap, :_eigen_reduction) && m._T !== nothing
