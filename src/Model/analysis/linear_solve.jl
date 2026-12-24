@@ -317,7 +317,7 @@ function solve(f::StiffnessFactor, F::StridedVecOrMat{Float64})
     f._generation >= 0 || throw(ArgumentError(
         "solve: the StiffnessFactor holds no valid factor (a deepcopy, or a refactor! " *
         "that threw); refactor!(f, model) first."))
-    model = f._model::Model                      # `Any` field: assert the model type
+    model = f._model
     _check_factor_edits(f, model, _VALUES, "solve")   # names the edit, so first
     f._generation == (model._stiffness_generation::Int) || throw(ArgumentError(
         "solve: the factor's model changed its stiffness or DOF set since factoring " *
@@ -339,7 +339,7 @@ at the value level or above since factoring (proposal 0060 §2.7), and on a fact
 """
 function full_displacements(f::StiffnessFactor, U::StridedMatrix{Float64})
     _check_no_hold(f, "full_displacements")
-    model = f._model::Model                      # `Any` field: assert the model type
+    model = f._model
     f._generation == (model._stiffness_generation::Int) || throw(ArgumentError(
         "full_displacements: the factor's model changed its stiffness or DOF set since " *
         "factoring; refactor!(f, model) and solve again."))

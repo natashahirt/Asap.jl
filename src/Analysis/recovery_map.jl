@@ -382,7 +382,7 @@ DOFs (rebuild it); and `DimensionMismatch` on sizes.
 """
 function demands!(D::StridedMatrix{Float64}, m::RecoveryMap, f::StiffnessFactor,
                   U::StridedMatrix{Float64})
-    model = f._model::Model                      # `Any` field: assert the model type
+    model = f._model
     f._generation == (model._stiffness_generation::Int) || throw(ArgumentError(
         "demands!: the factor's model changed its stiffness or DOF set since factoring; " *
         "refactor!(f, model), rebuild the recovery map and solve again."))
@@ -1028,7 +1028,7 @@ function _check_demand_sens(f::StiffnessFactor, rm::RecoveryMap, nb::Int, who::S
     (rm._generation == f._generation && rm.dofs == f._dofs) || throw(ArgumentError(
         "$who: the recovery map was built at another stiffness state or on other solve " *
         "DOFs than the factor; rebuild it with recovery_map."))
-    _check_map_edits(rm, f, f._model::Model, who)
+    _check_map_edits(rm, f, f._model, who)
     size(rm.C, 2) == nb || throw(DimensionMismatch(
         "$who: the map's basis has $(size(rm.C, 2)) columns; basis has $nb."))
     return nothing
