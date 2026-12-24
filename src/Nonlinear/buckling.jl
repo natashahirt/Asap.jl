@@ -620,9 +620,9 @@ function _newton_root!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb:
         end
         x = xn
     end
-    closed || b - a <= τ * b || error(
+    closed || b - a <= τ * b || throw(AsapAnalysisError(:nonconvergence,
         "solve_buckling!: buckling root $k not isolated to a relative width $τ in 200 steps " *
-        "(bracket [$a, $b]).")
+        "(bracket [$a, $b]).", (reason = :not_isolated, bracket = (a, b), steps = 200)))
     dense(λ) = (c = _buckling_count(st.prob, λ); (c[2], c[3]))
     λr = _root_in(st.prob, a, Ja, b, Jb, xbest, v, dense, λ -> _buckling_count(st.prob, λ)[1])
     _record_root!(st, a, Ja, b, Jb, λr, v)
@@ -715,9 +715,10 @@ function _buckling_upper(prob::_BucklingProblem, λhat::Vector{Float64}, n::Int,
         J >= n && return b, J
         b *= 2
     end
-    error(
+    throw(AsapAnalysisError(:nonconvergence,
         "solve_buckling!: no load factor with $n buckling roots below it was found (the " *
-        "pencil gave $(length(λhat)) estimates and no member reaches its own buckling load).")
+        "pencil gave $(length(λhat)) estimates and no member reaches its own buckling load).",
+        (reason = :no_bracket, bracket = nothing, steps = 200)))
 end
 
 """
@@ -830,9 +831,9 @@ function _exact_first_root(model::Model)
         end
         rejected = !ok
     end
-    closed || b - a <= τ * b || error(
+    closed || b - a <= τ * b || throw(AsapAnalysisError(:nonconvergence,
         "critical_load_factor: the first buckling root was not isolated to a relative width $τ " *
-        "in 400 steps (bracket [$a, $b]).")
+        "in 400 steps (bracket [$a, $b]).", (reason = :not_isolated, bracket = (a, b), steps = 400)))
     return _root_in(prob, a, 0, b, 1, xbest, v, sparse_lu, λ -> _buckling_spd(prob, λ, F0)[1] ? 0 : 1)
 end
 

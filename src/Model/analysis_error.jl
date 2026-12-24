@@ -21,15 +21,21 @@ An analysis failure (Register A-13). `kind` is one of [`ANALYSIS_ERROR_KINDS`](@
 - `:indefinite`: that stiffness is not positive semidefinite (a negative stiffness, so
   not a mechanism); or, for a factor with a geometric stiffness, `S + K_G` is not
   positive definite to `PIVOT_RTOL` (the loads are at or above an elastic critical load,
-  Register A-80b). `data` is `(;)`.
+  Register A-80b); or, in [`solve_buckling!`](@ref)'s pencil, the stiffness on the free
+  DOFs is not positive definite (0067 R-9). `data` is `(;)`.
 - `:equilibrium`: [`check_equilibrium`](@ref) found reactions and loads out of balance.
   `data` is `(balance, model_type, about, force_residual, moment_residual, force_scale,
   moment_scale, rtol)` (`balance` `:global`; m, N, N·m).
-- `:nonconvergence`: an iterative analysis stopped without converging ([`solve_pdelta!`](@ref):
-  the iterate diverged, or `max_iter` iterations passed without the relative change falling
-  below `tol`). `data` is `(reason, iterations, rel_change, max_iter, tol)`, `reason`
-  `:diverged` or `:max_iter`, `rel_change` the last ‖Δu‖/‖u‖. The model is left in the
-  first-order state the call started from (`_reactions_from = :linear`).
+- `:nonconvergence`: an iterative analysis stopped without converging. From
+  [`solve_pdelta!`](@ref) (the iterate diverged, or `max_iter` iterations passed without the
+  relative change falling below `tol`): `data` is `(reason, iterations, rel_change,
+  max_iter, tol)`, `reason` `:diverged` or `:max_iter`, `rel_change` the last ‖Δu‖/‖u‖; the
+  model is left in the first-order state the call started from (`_reactions_from =
+  :linear`). From the exact frame buckling search of [`solve_buckling!`](@ref) and
+  `critical_load_factor` (0067 R-2): `data` is `(reason, bracket, steps)`, `reason`
+  `:not_isolated` (a root's bracket `(a, b)` did not narrow to the relative width in
+  `steps` steps) or `:no_bracket` (no load factor with the requested number of roots below
+  it was found in `steps` doublings; `bracket` is `nothing`).
 
 `message` is the full explanation shown by `showerror`.
 """
