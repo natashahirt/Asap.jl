@@ -1558,7 +1558,7 @@ function _floor_sens_setup(fc::FloorCondensation, elements::AbstractVector, who:
     isempty(id) || (Zr[id, :] .= .-(fc._F \ Matrix(fc._K_ib)))
     Z = fc.T === nothing ? Zr : fc.T * Zr
 
-    # S at α_F from the elements now, checked against fc (whole floor, once per call).
+    # S at α from the elements now, checked against fc (whole floor, once per call).
     As = Matrix{Float64}[_floor_AB(el)[1] for el in elements]
     K = _assemble_floor_membrane(rel, conn, As, α, e1, e2)
     S_now = transpose(Z) * (K * Z)
@@ -1575,7 +1575,7 @@ function _floor_sens_setup(fc::FloorCondensation, elements::AbstractVector, who:
             loc = zeros(Int, n))       # floor DOF → row in the touched block (0 = none)
 end
 
-"""The DOFs seed `s` touches and the dense block of `dK/dp` on them, at α_F (α held)."""
+"""The DOFs seed `s` touches and the dense block of `dK/dp` on them, at α (α held)."""
 function _floor_seed_dK(st, elements::AbstractVector, s::ParameterSeed, who::String)
     nodes, conn, rel, loc = st.nodes, st.conn, st.rel, st.loc
     isempty(s.frames) || throw(ArgumentError("$who: frame seeds do not apply to a floor."))

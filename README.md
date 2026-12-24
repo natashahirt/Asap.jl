@@ -221,7 +221,7 @@ println("Base reaction at corner: ", nodes[1].reaction)
 Asap's structs and results hold plain `Float64` values in SI units (m, N, Pa, kg, s, rad).
 Geometric inputs are plain coordinates: points as `NTuple{2,Float64}` or
 `NTuple{3,Float64}` in m, triangles as index triples. Unitful is not a dependency of the
-core, and `using Asap` alone loads neither it nor any geometry package.
+core, and `using Asap` alone loads neither it nor Meshes.jl.
 
 - Asap takes no `Unitful` quantities (the Quantity extension was deleted, 0067 D17): a
   caller holding them converts each one at the call site with a named unit.
