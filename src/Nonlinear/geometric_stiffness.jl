@@ -187,7 +187,9 @@ function assemble_geometric_stiffness(model::Model; state::Union{Nothing, Symbol
     state === held || throw(ArgumentError(
         "assemble_geometric_stiffness: state = :$state, but the model holds " *
         (held === :pdelta ? "a solve_pdelta! state (:pdelta)" : held === :first_order ?
-         "a linear solve's state (:first_order)" : "no solved state") *
+         "a linear solve's state (:first_order)" : held === :none ?
+         "a state whose reactions were not written (a solve with `postprocess = :elements` or `:none`), which cannot be told from a P-Δ state" :
+         "no solved state") *
         "; the links' forces would be those of another state (register A-765)."))
     state === :pdelta && return _with_link_kg(model, Kg, _pdelta_load_shift!(model, false))
     return Kg + _first_order_link_kg(model)::SparseMatrixCSC{Float64, Int}

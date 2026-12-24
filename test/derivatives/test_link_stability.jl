@@ -353,6 +353,10 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         @test_throws "holds a solve_pdelta! state" assemble_geometric_stiffness(m; state = :first_order)
         solve!(m)
         @test_throws "holds a linear solve's state" assemble_geometric_stiffness(m; state = :pdelta)
+        # A-778: after an elements-only post-process a linear solve exists; the message must not say there is none
+        Asap.post_process!(m; targets = :elements)
+        @test_throws "reactions were not written" assemble_geometric_stiffness(m; state = :first_order)
+        @test_throws "reactions were not written" assemble_geometric_stiffness(m; state = :pdelta)
         # unlinked: unchanged, state ignored
         mu = _lt_model(; links = false).m
         solve!(mu)
