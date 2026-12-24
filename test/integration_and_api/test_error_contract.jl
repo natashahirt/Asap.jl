@@ -14,6 +14,11 @@ using Asap
     sec = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-5, Iy = 1e-5, J = 2e-5, ρ = 0.0)
     shsec = ShellSection(; t = 0.01, E = 200e9, ν = 0.3, ρ = 0.0)
 
+    @testset "the analysis-error kinds and the abstract types the engine reads are exported (P4)" begin
+        @test ANALYSIS_ERROR_KINDS == (:mechanism, :indefinite, :equilibrium, :nonconvergence)
+        @test all(n -> n in names(Asap), (:ANALYSIS_ERROR_KINDS, :FrameElement, :ElementLoad))
+    end
+
     @testset "R-3: AreaLoad load vector size; zero-length element" begin
         a, b, c = Node([0.0, 0.0, 0.0], :fixed), Node([1.0, 0.0, 0.0], :fixed), Node([0.0, 1.0, 0.0], :fixed)
         sh = ShellTri3((a, b, c), shsec)

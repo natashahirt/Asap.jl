@@ -117,15 +117,15 @@ include("Model/analysis/pdelta_sensitivity.jl")   # after recovery_map: its dema
 # use it (test/test_frozen_surface.jl, snapshot/surface.jl).
 # =============================================================================
 # Inputs: sections, nodes, elements
-export Section, ShellSection, Node, fixnode!, Element, element_release, Spring, add_springs!
+export Section, ShellSection, Node, fixnode!, FrameElement, Element, element_release, Spring, add_springs!
 export RigidLink, ShellElement, ShellTri3
 # Meshing
 export Shell, ShellPatch, ShellRegion, region_triangles
 # Loads and tributary
-export AbstractLoad, NodeForce, NodeMoment, LineLoad, PointLoad, TributaryLoad, AreaLoad
+export AbstractLoad, ElementLoad, NodeForce, NodeMoment, LineLoad, PointLoad, TributaryLoad, AreaLoad
 export TributarySplit, strip_split, strip_split_tangent, pressure_seed
 # Model
-export Model, process!, update!, check_equilibrium, AsapAnalysisError
+export Model, process!, update!, check_equilibrium, AsapAnalysisError, ANALYSIS_ERROR_KINDS
 # Solve
 export StiffnessFactor, factor_stiffness, refactor!, load_matrix, solve, cell_unit_basis
 export full_displacements, changed_solve, change_ranking, ElementChange
