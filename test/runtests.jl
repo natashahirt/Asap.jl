@@ -107,7 +107,7 @@ empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
         include("integration_and_api/test_factorization_cache.jl")
         include("integration_and_api/test_stiffness_factor.jl")
         include("integration_and_api/test_solve_path.jl")
-        include("integration_and_api/test_writer_allow_list.jl")
+        include("integration_and_api/test_writer_deleted.jl")
         include("integration_and_api/test_drift_participation.jl")
         include("integration_and_api/test_factor_consumers.jl")
         include("integration_and_api/test_recovery_kernels.jl")
