@@ -14,6 +14,7 @@
 using Test
 using Asap
 using LinearAlgebra
+using SparseArrays
 using ForwardDiff   # strip_split_tangent needs the extension
 
 const _FD = include(joinpath(pkgdir(Asap), "snapshot", "defaults.jl"))
@@ -95,9 +96,12 @@ function _fd_plate(; load = false)
     return m
 end
 
-"""The 2 × 2 floor and its retained corners and mid-edges, for `condense_floor`."""
-function _fd_floor()
-    g = [Node([x, y, 0.0], :free) for x in 0.0:2.0:4.0, y in 0.0:2.0:4.0]
+"""The 2 × 2 floor and its retained corners and mid-edges, for `condense_floor`; `h` lifts
+the middle node out of plane: condense_floor accepts it for planar_rtol ≥ 0.70711·h/m (the
+governing tilt or offset, bisected on 24 Dec 2026). At h = 1.1 µm that is 7.8e-7, at
+1.8 µm 1.27e-6: one each side of the default 1e-6."""
+function _fd_floor(; h = 0.0)
+    g = [Node([x, y, x == y == 2.0 ? h : 0.0], :free) for x in 0.0:2.0:4.0, y in 0.0:2.0:4.0]
     shells = ShellTri3[]
     for i in 1:2, j in 1:2
         a, b, c, d = g[i, j], g[i + 1, j], g[i + 1, j + 1], g[i, j + 1]
@@ -105,6 +109,24 @@ function _fd_floor()
     end
     m = Model(unique(n for s in shells for n in s.nodes), shells, AbstractLoad[])
     return m, [g[1, 1], g[3, 1], g[3, 3], g[1, 3], g[2, 1]]
+end
+
+"""A 3 × 3 floor of 1 m squares held at its corners, the middle square `E` times stiffer
+than the rest (1 GPa): its rigid-body motion is a near-mechanism of K_ii whose worst
+Cholesky pivot ratio is 2.2557e9/E (bisected on 24 Dec 2026). At E = 1.7e19 that is
+1.33e-10, at 3.0e19 7.5e-11: one each side of the default pivot_rtol 1e-10."""
+function _fd_floor_core(E)
+    g = [Node([x, y, 0.0], :free) for x in 0.0:1.0:3.0, y in 0.0:1.0:3.0]
+    soft = ShellSection(; t = 0.01, E = 1.0e9, ν = 0.3, ρ = 7850.0)
+    stiff = ShellSection(; t = 0.01, E, ν = 0.3, ρ = 7850.0)
+    shells = ShellTri3[]
+    for i in 1:3, j in 1:3
+        a, b, c, d = g[i, j], g[i + 1, j], g[i + 1, j + 1], g[i, j + 1]
+        sec = (i, j) == (2, 2) ? stiff : soft
+        push!(shells, ShellTri3((a, b, c), sec), ShellTri3((a, c, d), sec))
+    end
+    m = Model(unique(n for s in shells for n in s.nodes), shells, AbstractLoad[])
+    return m, [g[1, 1], g[4, 1], g[4, 4], g[1, 4]]
 end
 
 # 1.3 m × 1.0 m: the mesher rounds the edge length, and on this plate the effective
@@ -180,11 +202,14 @@ const _FD_FIX = Dict{String, Tuple{NamedTuple, Function}}(
         xy, beams, ax, types, _ = _fd_strip()
         _fd_obs(strip_split(xy, beams, ax, types, 4.0e3; kw...))
     end),
-    "strip_split_tangent(split, outline, doutline, beams, axes, edge_types)" => ((;), kw -> begin
+    # Every vertex is a beam end, so a moving outline needs its node seeds: `nodes = :seeded`
+    # stands for them (the nodes are built in the call); without them the call throws.
+    "strip_split_tangent(split, outline, doutline, beams, axes, edge_types)" => ((nodes = :seeded,), kw -> begin
         xy, beams, ax, types, ns = _fd_strip()
+        dxy = [(0.0, 0.0), (0.1, 0.0), (0.1, 0.2), (0.0, 0.2)]
+        get(kw, :nodes, ()) === :seeded && (kw = merge(kw, (nodes = [n => (d..., 0.0) for (n, d) in zip(ns, dxy)],)))
         split = strip_split(xy, beams, ax, types, 4.0e3)
-        _fd_obs(_fd_try(() -> strip_split_tangent(split, xy, [(0.0, 0.0), (0.1, 0.0), (0.1, 0.2), (0.0, 0.2)],
-                                                  beams, ax, types; kw...)))
+        _fd_obs(_fd_try(() -> strip_split_tangent(split, xy, dxy, beams, ax, types; kw...)))
     end),
     # Model, solve, recovery
     "update!(model)" => ((;), kw -> begin
@@ -213,14 +238,13 @@ const _FD_FIX = Dict{String, Tuple{NamedTuple, Function}}(
         f = factor_stiffness(m)
         m.frame_elements[1].section = Section(; A = 0.02, E = 200e9, G = 80e9, Iz = 4e-5, Iy = 2e-5, J = 6e-5, ρ = 7850.0)
         update!(m; values_only = true)
-        refactor!(f, m; kw...)
-        _fd_obs((f.has_geometric, solve(f, load_matrix(m, f, [AbstractLoad[m.loads...]]))))
+        r = _fd_try(() -> refactor!(f, m; kw...))
+        _fd_obs(r isa Exception ? r : (f.has_geometric, solve(f, load_matrix(m, f, [AbstractLoad[m.loads...]]))))
     end),
     "recovery_map(model, f, rows, basis)" => ((;), kw -> begin
         m, f, basis, _ = _fd_solved()
         rows = [RecoveryRow(:My, 1, 0, 0.5), RecoveryRow(:reaction, 1, 1, 0.0)]
-        rm = recovery_map(m, f, rows, basis; kw...)
-        _fd_obs((rm.R, rm.C))
+        _fd_obs(_fd_try(() -> (rm = recovery_map(m, f, rows, basis; kw...); (rm.R, rm.C))))
     end),
     "region_cut(model, shells, regions, tri, id, edges)" => ((;), kw -> begin
         sec = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)
@@ -232,10 +256,10 @@ const _FD_FIX = Dict{String, Tuple{NamedTuple, Function}}(
         _fd_obs(_fd_try(() -> region_cut(m, shells, regions, region_triangles(shells, regions), :L, [2]; kw...)))
     end),
     # Floor condensation
-    "condense_floor(model, retained)" => ((;), kw -> begin
-        m, ret = _fd_floor()
-        _fd_obs(_fd_try(() -> condense_floor(m, ret; kw...).S))
-    end),
+    "condense_floor(model, retained)" => ((;), kw -> _fd_obs(map(
+        mr -> _fd_try(() -> condense_floor(mr...; kw...).S),
+        (_fd_floor(), _fd_floor(; h = 1.1e-6), _fd_floor(; h = 1.8e-6),
+         _fd_floor_core(1.7e19), _fd_floor_core(3.0e19))))),
     "recover_floor_displacements(fc, u_b)" => ((;), kw -> begin
         m, ret = _fd_floor()
         fc = condense_floor(m, ret)
@@ -268,7 +292,22 @@ const _FD_FIX = Dict{String, Tuple{NamedTuple, Function}}(
 
 # A value other than the default for each row, which the fixture must tell apart from it:
 # the test below requires it, so every row can fail when its default changes to this.
+# `:no_alt` only where no default could change a result; the reason is on the row's line.
 const _FD_SQ = [(0.2, 0.2), (0.4, 0.2), (0.4, 0.4), (0.2, 0.4)]
+
+"""A keyword row's alternatives when one is not enough or the keyword is read only in a
+context: each of `alts` must be told apart from the default, and `with` is passed in every
+call of the row (a function value is called for a fresh input)."""
+struct _FDAlts
+    alts::Vector{Any}
+    with::NamedTuple
+end
+_fd_alts(alts...; with = (;)) = _FDAlts(collect(Any, alts), with)
+
+const _FD_HALVES = [ShellRegion([(0.0, 0.0), (0.65, 0.0), (0.65, 1.0), (0.0, 1.0)]; id = :L, family = :h),
+                    ShellRegion([(0.65, 0.0), (1.3, 0.0), (1.3, 1.0), (0.65, 1.0)]; id = :R, family = :h)]
+_fd_refine() = (refinement_edge_length = 0.1, interior_nodes = () -> [Node([0.6, 0.5, 0.0], :free)])
+const _FD_TRI = _fd_tri()
 const _FD_ALT = Dict{Tuple, Any}(
     ("AreaLoad(shells, pressure)", :direction) => (0.0, 0.0, 1.0),
     ("AreaLoad(shells, pressure)", :id) => :other,
@@ -323,9 +362,9 @@ const _FD_ALT = Dict{Tuple, Any}(
     ("Spring(node)", :id) => :other,
     ("ParameterSeed()", :nodes) => [_FD_EL.nodeEnd => (1.0, 0.0, 0.0)],
     ("ParameterSeed()", :frames) => [_FD_EL => (; A = 1.0)],
-    ("ParameterSeed()", :shells) => :none,
-    ("ParameterSeed()", :springs) => :none,
-    ("ParameterSeed()", :loads) => :none,
+    ("ParameterSeed()", :shells) => [_FD_TRI => (; m = 1.0)],
+    ("ParameterSeed()", :springs) => [Spring(Node([0.0, 0.0, 0.0], :free); kz = 1.0e6) => (0.0, 0.0, 1.0)],
+    ("ParameterSeed()", :loads) => [NodeForce(Node([0.0, 0.0, 0.0], :free), [1.0, 2.0, 3.0]) => [1.0, 0.0, 0.0]],
     ("ParameterSeed()", :factor) => 0.25,
     ("ShellPatch(vertices, center, section)", :id) => :other,
     ("ShellPatch(vertices, section)", :id) => :other,
@@ -333,17 +372,17 @@ const _FD_ALT = Dict{Tuple, Any}(
     ("ShellRegion(vertices)", :holes) => [[(0.4, 0.1), (0.6, 0.1), (0.6, 0.3)]],
     ("Shell(corners, n, section)", :id) => :other,
     ("Shell(corners, n, section)", :interior_nodes) => [Node([0.3, 0.3, 0.0], :free)],
-    ("Shell(corners, n, section)", :interior_patches) => :none,
-    ("Shell(corners, n, section)", :regions) => :none,
-    ("Shell(corners, n, section)", :interior_constrained_lines) => :none,
-    ("Shell(corners, n, section)", :holes) => :none,
+    ("Shell(corners, n, section)", :interior_patches) => [ShellPatch(_FD_SQ, _FD_SHSEC)],
+    ("Shell(corners, n, section)", :regions) => [ShellRegion(_FD_SQ; id = :r, family = :f)],
+    ("Shell(corners, n, section)", :interior_constrained_lines) => [[(0.0, 0.5), (1.0, 0.5)]],
+    ("Shell(corners, n, section)", :holes) => [_FD_SQ],
     ("Shell(corners, n, section)", :edge_support_type) => :fixed,
-    ("Shell(corners, n, section)", :target_edge_length) => :none,
-    ("Shell(corners, n, section)", :refinement_edge_length) => :none,
-    ("Shell(corners, n, section)", :refinement_radius) => :none,
-    ("Shell(corners, n, section)", :refinement_targets) => :none,
-    ("Shell(corners, n, section)", :region_edge_length) => :none,
-    ("Shell(corners, n, section)", :mesh_density_warn_shortest_side_m) => :none,
+    ("Shell(corners, n, section)", :target_edge_length) => 0.3,                                # with `n`: throws
+    ("Shell(corners, n, section)", :refinement_edge_length) => 0.1,                            # no target: throws
+    ("Shell(corners, n, section)", :refinement_radius) => _fd_alts(0.2; with = _fd_refine()),
+    ("Shell(corners, n, section)", :refinement_targets) => _fd_alts(:none; with = _fd_refine()),
+    ("Shell(corners, n, section)", :region_edge_length) => _fd_alts([:L => 0.1]; with = (regions = _FD_HALVES,)),
+    ("Shell(corners, n, section)", :mesh_density_warn_shortest_side_m) => :no_alt,   # read only by the mesh-density @warn: no result
     ("Shell(corners, n, section)", :material_axis) => (0.0, 1.0, 0.0),
     ("Shell(corners, n, section)", :reference_normal) => (0.0, 0.0, -1.0),
     ("Shell(corners, section)", :n) => 3,
@@ -354,35 +393,35 @@ const _FD_ALT = Dict{Tuple, Any}(
     ("Shell(corners, section)", :interior_constrained_lines) => [[(0.0, 0.5), (1.0, 0.5)]],
     ("Shell(corners, section)", :holes) => [_FD_SQ],
     ("Shell(corners, section)", :edge_support_type) => :fixed,
-    ("Shell(corners, section)", :target_edge_length) => :none,
-    ("Shell(corners, section)", :refinement_edge_length) => :none,
-    ("Shell(corners, section)", :refinement_radius) => :none,
-    ("Shell(corners, section)", :refinement_targets) => :none,
-    ("Shell(corners, section)", :region_edge_length) => :none,
-    ("Shell(corners, section)", :mesh_density_warn_shortest_side_m) => :none,
+    ("Shell(corners, section)", :target_edge_length) => 0.3,                                # with `n`: throws
+    ("Shell(corners, section)", :refinement_edge_length) => 0.1,                            # no target: throws
+    ("Shell(corners, section)", :refinement_radius) => _fd_alts(0.2; with = _fd_refine()),
+    ("Shell(corners, section)", :refinement_targets) => _fd_alts(:none; with = _fd_refine()),
+    ("Shell(corners, section)", :region_edge_length) => _fd_alts([:L => 0.1]; with = (regions = _FD_HALVES,)),
+    ("Shell(corners, section)", :mesh_density_warn_shortest_side_m) => :no_alt,   # read only by the mesh-density @warn: no result
     ("Shell(corners, section)", :material_axis) => (0.0, 1.0, 0.0),
     ("Shell(corners, section)", :reference_normal) => (0.0, 0.0, -1.0),
     ("strip_split(outline, beams, axes, edge_types, pressure)", :holes) => [[(1.0, 1.0), (2.0, 1.0), (2.0, 2.0)]],
-    ("strip_split_tangent(split, outline, doutline, beams, axes, edge_types)", :holes) => :none,
-    ("strip_split_tangent(split, outline, doutline, beams, axes, edge_types)", :dholes) => :none,
-    ("strip_split_tangent(split, outline, doutline, beams, axes, edge_types)", :nodes) => :none,
+    ("strip_split_tangent(split, outline, doutline, beams, axes, edge_types)", :holes) => [[(1.0, 1.0), (2.0, 1.0), (2.0, 2.0)]],
+    ("strip_split_tangent(split, outline, doutline, beams, axes, edge_types)", :dholes) => [[(0.0, 0.0), (0.0, 0.0), (0.0, 0.0)]],
+    ("strip_split_tangent(split, outline, doutline, beams, axes, edge_types)", :nodes) => :seeded,
     ("update!(model)", :values_only) => true,
     ("update!(model)", :loads_only) => true,
     ("update!(model)", :geometry) => true,
     ("check_equilibrium(model)", :rtol) => 1e-6,
     ("check_equilibrium(model, f, U, basis)", :rtol) => 1e-6,
-    ("factor_stiffness(model)", :geometric_stiffness) => :none,
+    ("factor_stiffness(model)", :geometric_stiffness) => spdiagm(fill(1.0e3, 150)),   # the plate: 150 DOFs
     ("factor_stiffness(model)", :exclude_shells) => true,
-    ("refactor!(f, model)", :geometric_stiffness) => :none,
-    ("recovery_map(model, f, rows, basis)", :cuts) => :none,
-    ("region_cut(model, shells, regions, tri, id, edges)", :loop) => :none,
+    ("refactor!(f, model)", :geometric_stiffness) => spdiagm(fill(1.0e3, 60)),         # the portal: 60 DOFs
+    ("recovery_map(model, f, rows, basis)", :cuts) => [ShellCut([1, 2], Int[], (0.0, 0.0, 0.0), (0.0, 1.0, 0.0))],
+    ("region_cut(model, shells, regions, tri, id, edges)", :loop) => 2,
     ("region_cut(model, shells, regions, tri, id, edges)", :origin) => (0.0, 0.0, 0.0),
     ("region_cut(model, shells, regions, tri, id, edges)", :axis) => (0.0, 1.0, 0.0),
     ("condense_floor(model, retained)", :factor) => 0.5,
-    ("condense_floor(model, retained)", :planar_rtol) => :none,
-    ("condense_floor(model, retained)", :pivot_rtol) => :none,
-    ("recover_floor_displacements(fc, u_b)", :loads) => :none,
-    ("displacement_tangent(model, f, U, basis, seeds)", :delta) => :none,
+    ("condense_floor(model, retained)", :planar_rtol) => _fd_alts(1.5e-6, 0.67e-6),   # the lifted floors
+    ("condense_floor(model, retained)", :pivot_rtol) => _fd_alts(1.5e-10, 0.67e-10),  # the stiff-core floors
+    ("recover_floor_displacements(fc, u_b)", :loads) => fill(1.0e3, 18),          # 9 nodes × 2
+    ("displacement_tangent(model, f, U, basis, seeds)", :delta) => :no_alt,   # an output buffer: dU does not read it, and no constant array fits every call
     ("modal_analysis(model)", :n_modes) => 4,
     ("modal_analysis(model)", :mass_type) => Asap.MASS_LUMPED,
     ("assemble_geometric_stiffness(model)", :state) => :pdelta,
@@ -447,9 +486,14 @@ _fd_without(base::NamedTuple, k::Symbol) = NamedTuple{Tuple(n for n in keys(base
         base, call = _FD_FIX[form]
         b = _fd_without(base, k)
         if kind === :keyword
-            @test isequal(call(b), call(merge(b, NamedTuple{(k,)}((v,)))))
             alt = _FD_ALT[(form, k)]
-            alt === :none || @test !isequal(call(merge(b, NamedTuple{(k,)}((v,)))), call(merge(b, NamedTuple{(k,)}((alt,)))))
+            ctx = alt isa _FDAlts ? alt : _fd_alts(alt)
+            kwith() = merge(b, map(x -> x isa Function ? x() : x, ctx.with))   # fresh inputs per call
+            kgiven(x) = call(merge(kwith(), NamedTuple{(k,)}((x,))))
+            @test isequal(call(kwith()), kgiven(v))
+            for a in ctx.alts
+                a === :no_alt || @test !isequal(kgiven(v), kgiven(a))
+            end
         elseif kind === :effective        # the sentinel's substitute, in the row's context
             ctx = r[5]
             for o in ctx.omit; b = _fd_without(b, o); end
