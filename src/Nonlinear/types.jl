@@ -13,7 +13,6 @@ Result container for linear buckling analysis.
 # Fields
 - `load_factors::Vector{Float64}`: Critical load multipliers (λ)
 - `mode_shapes::Matrix{Float64}`: Buckling mode shapes (columns are modes)
-- `n_modes::Int`: Number of modes computed
 - `members::Vector{Int}`: for each mode, the `elementID` of the frame element whose own
   buckling load it is (a member root, proposal 0062 §4.2: K(λ) stays nonsingular, the
   member's internal mode has zero nodal displacement, so that column of `mode_shapes` is
@@ -21,10 +20,12 @@ Result container for linear buckling analysis.
 - `bound::Float64`: the certified bound on the load factor, possibly `Inf` (proposal 0066
   §2.7)
 - `count::Int`: the number of buckling load factors in (0, `bound`) (tension never counts);
-  at least `n_modes`, and equal to it when fewer factors than asked lie below `bound`
+  at least `length(load_factors)`, and equal to it when fewer factors than asked lie below
+  `bound`
 
-`count` factors lie in (0, `bound`) and the result holds the lowest `n_modes` of them, so none
-below `bound` is missing when `count == n_modes`. When the asked number was found, `bound`
+`count` factors lie in (0, `bound`) and the result holds the lowest `length(load_factors)` of
+them, so none below `bound` is missing when `count == length(load_factors)`. The number of modes
+is `length(load_factors)` (0067 D-6: the stored `n_modes` was dropped). When the asked number was found, `bound`
 lies above the last factor: `λ_j(1 + 2·_EIG_CLUSTER_RTOL)` with `λ_j` the top of the last
 factor's cluster for the pencil (shell-only and σ buckling), `λ_n(1 + 2·_EIG_CLUSTER_RTOL)`
 for the exact frame solve; when fewer were found it is the search's limit (the pencil's
@@ -45,7 +46,6 @@ println("Structure is ", result.load_factors[1] > 1.0 ? "stable" : "UNSTABLE")
 struct BucklingResult
     load_factors::Vector{Float64}    # Critical load multipliers
     mode_shapes::Matrix{Float64}     # Buckling modes (columns)
-    n_modes::Int                     # Number of modes computed
     members::Vector{Int}             # elementID of a member root's member, else 0
     bound::Float64                   # certified bound on the load factor (0066 §2.7)
     count::Int                       # load factors in (0, bound)

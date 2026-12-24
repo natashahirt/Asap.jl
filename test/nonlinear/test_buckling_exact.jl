@@ -148,7 +148,7 @@ end
                     @test root_check("first root, solve_buckling!", r.load_factors[1])
                     @test all(y -> minimum(abs.(r.load_factors ./ y .- 1)) <= 1e-10, ref)
                     # a member root has zero nodal mode and names its member (0062 §4.2, Q4)
-                    @test r.members == fill(member ? 1 : 0, r.n_modes)
+                    @test r.members == fill(member ? 1 : 0, length(r.load_factors))
                     @test all(iszero, r.mode_shapes) == member
                     # the sparse first-root path (critical_load_factor, 0062 Q4)
                     @test root_check("first root, critical_load_factor", critical_load_factor(_bx_column(case, sec; L = L)))
@@ -346,7 +346,7 @@ end
         sec = _bx_sec(Iz = 1.5e-5 * (1 + 2e-11), Iy = 1.5e-5)
         m = _bx_column(:cantilever, sec)
         r = solve_buckling!(m; n = 2)
-        @test r.n_modes == 2
+        @test length(r.load_factors) == 2
         @test r.load_factors[1] == r.load_factors[2]                      # one root, twice
         @test r.load_factors ≈ [ref(sec.Iy), ref(sec.Iz)] rtol = 1e-10
         Φ = r.mode_shapes[m.freeDOFs, :]
@@ -423,7 +423,7 @@ end
             return (K .+ λ .* Kgs)[fr, fr]
         end
         @test any(<(0), N0) && any(!iszero, Kgs)          # both parts carry load
-        for i in 1:r.n_modes
+        for i in 1:length(r.load_factors)
             r.members[i] == 0 || continue
             φ = r.mode_shapes[fr, i]
             @test norm(Kλ(r.load_factors[i]) * φ) <= 1e-8 * norm(Matrix(m.S)[fr, fr] * φ)
@@ -448,7 +448,7 @@ end
         i = findfirst(x -> abs(x / λe - 1) < 1e-9, r.load_factors)
         @test i !== nothing
         @test r.members[i] == m.frame_elements[2].elementID
-        @test all(r.members[j] != m.frame_elements[1].elementID for j in 1:r.n_modes)
+        @test all(r.members[j] != m.frame_elements[1].elementID for j in 1:length(r.load_factors))
         seeds = [ParameterSeed(frames = [m.frame_elements[2] => (; Iz = 1.0)]),
                  ParameterSeed(frames = [m.frame_elements[1] => (; Iz = 1.0)])]
         d = buckling_tangent(m, factor_stiffness(m), m.u, r, [i], seeds)

@@ -95,7 +95,7 @@ _ek_rel(a, b) = norm(a - b) / norm(b)
         mB, _ = _ek_explicit(_ek_offset(mA))
         bA = solve_buckling!(mA; n = 4)
         bB = solve_buckling!(mB; n = 4)
-        @test bA.n_modes == bB.n_modes >= 2
+        @test length(bA.load_factors) == length(bB.load_factors) >= 2
         @test _ek_rel(bA.load_factors, bB.load_factors) <= 1e-9
     end
 

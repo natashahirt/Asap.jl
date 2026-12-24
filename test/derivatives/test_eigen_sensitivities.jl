@@ -375,7 +375,7 @@ end
             @test isapprox(d[:, j], ref; rtol = _ES_FD_RTOL)
         end
         # Independent of the normalisation of φ.
-        r2 = BucklingResult(r.load_factors, -3.0 .* r.mode_shapes, r.n_modes, r.members, r.bound, r.count)
+        r2 = BucklingResult(r.load_factors, -3.0 .* r.mode_shapes, r.members, r.bound, r.count)
         @test isapprox(buckling_tangent(model, f, model.u, r2, modes, seeds), d; rtol = 1e-12)
         # A column LineLoad along the member axis: the seed moves N through the fixed-end
         # forces Q as well as through u (the vertical beam load w has no axial Q).

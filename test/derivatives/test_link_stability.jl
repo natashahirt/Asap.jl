@@ -159,7 +159,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         λo, prob = _lt_oracle_root(m, r.load_factors[1], Z)
         @test abs(r.load_factors[1] / λo - 1) < 1e-9
         @test abs(critical_load_factor(m) / λo - 1) < 1e-9
-        for i in 1:r.n_modes
+        for i in 1:length(r.load_factors)
             r.members[i] == 0 || continue
             φ = r.mode_shapes[:, i]
             K = Matrix(Asap._buckling_K_free(prob, r.load_factors[i]))

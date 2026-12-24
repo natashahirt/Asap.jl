@@ -910,7 +910,8 @@ result = solve_buckling!(model; n=4)
 # Access results
 result.load_factors  # Critical load multipliers [λ₁, λ₂, ...]
 result.mode_shapes   # Buckling mode shapes
-result.n_modes       # Number of modes computed
+result.bound, result.count  # certificate: `count` load factors lie in (0, bound)
+length(result.load_factors)  # number of modes computed
 
 # Interpretation
 # λ > 1.0 → Structure is stable under current loads

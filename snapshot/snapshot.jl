@@ -231,6 +231,7 @@ _buckling_pencil(m) = hasmethod(Asap._assemble_geometric_stiffness, Tuple{Model,
 _linked(m) = hasfield(Model, :_T) && isdefined(Asap, :_eigen_reduction) && m._T !== nothing
 function rec_buckling!(d, r, m; σ = nothing)
     harvest!(d, "result", r); d["result"]["mode_shapes"] = _signfix(r.mode_shapes)
+    delete!(d["result"], "n_modes")      # 0067 D-6: dropped, = length(load_factors); not recorded on any tree
     free = m.freeDOFs
     Kgfull = σ === nothing ? _buckling_pencil(m) : assemble_geometric_stiffness(m, σ)
     K = Matrix(m.S[free, free])
@@ -262,7 +263,7 @@ end
 function _exact_roots(m, r)
     prob = Asap._BucklingProblem(m)
     dofs = _linked(m) ? prob.dofs : m.freeDOFs           # the reduced DOFs with links (0061)
-    for i in 1:r.n_modes
+    for i in eachindex(r.load_factors)
         φ = r.mode_shapes[dofs, i]
         all(iszero, φ) && continue
         norm(Asap._buckling_K(prob, r.load_factors[i]) * φ) <= 1e-8 * norm(Asap._buckling_K(prob, 0.0) * φ) ||

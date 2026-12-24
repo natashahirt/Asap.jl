@@ -86,12 +86,12 @@ function _solve_buckling_eigen(model::Model, Kg::AbstractMatrix{Float64}, n_requ
     eigvals, eigvecs, bound, cnt = _buckling_pencil(model, Kg, n_requested)
     if isempty(eigvals)
         @warn "No valid buckling modes found"
-        return BucklingResult(Float64[], zeros(model.nDOFs, 0), 0, Int[], bound, cnt)
+        return BucklingResult(Float64[], zeros(model.nDOFs, 0), Int[], bound, cnt)
     end
     n = length(eigvals)
     mode_shapes_full = _expand(_eigen_reduction(model), eigvecs, model.nDOFs)
     _normalize_modes!(mode_shapes_full)
-    return BucklingResult(eigvals, mode_shapes_full, n, zeros(Int, n), bound, cnt)
+    return BucklingResult(eigvals, mode_shapes_full, zeros(Int, n), bound, cnt)
 end
 
 """Normalize each column to unit maximum displacement (a zero column, a member's own mode,
@@ -744,10 +744,10 @@ function _exact_buckling(model::Model, n::Int)
     end
     if k == 0
         @warn "No valid buckling modes found"
-        return BucklingResult(Float64[], zeros(model.nDOFs, 0), 0, Int[], bound, cnt)
+        return BucklingResult(Float64[], zeros(model.nDOFs, 0), Int[], bound, cnt)
     end
     Φ = _expand(prob, reduce(hcat, st.modes), model.nDOFs)       # φ = Tφ_r (0061 §3.1)
-    return BucklingResult(st.λ, _normalize_modes!(Φ), k, st.members, bound, cnt)
+    return BucklingResult(st.λ, _normalize_modes!(Φ), st.members, bound, cnt)
 end
 
 """Whether J(λ) = 0 (0062 §4.2, sparse backend): J₀(λ) = 0 and the sparse Cholesky factor of
@@ -862,7 +862,7 @@ function critical_load_factor(model::Model)
     _first_order_state!(model)  # processes the model first if needed
     if isempty(model.frame_elements)
         result = _solve_buckling_eigen(model, _first_order_kg(model), 1)
-        return result.n_modes > 0 ? result.load_factors[1] : Inf
+        return isempty(result.load_factors) ? Inf : result.load_factors[1]
     end
     return _exact_first_root(model)
 end

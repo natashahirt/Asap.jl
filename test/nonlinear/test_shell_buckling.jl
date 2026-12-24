@@ -359,7 +359,7 @@ end
             # Solve buckling with prescribed stress
             result = Asap.solve_buckling!(model, σ_unit; n=4)
             
-            @test result.n_modes == 4
+            @test length(result.load_factors) == 4
             push!(results, result.load_factors[1] * abs(σ_unit[1]) / Ncr_analytical)
             @info "  Mesh $(n)×$(n): Ncr / analytical = $(round(results[end], sigdigits=5))"
         end
@@ -398,7 +398,7 @@ end
         
         result = Asap.solve_buckling!(model, σ_unit; n=4)
         
-        @test result.n_modes == 4
+        @test length(result.load_factors) == 4
         ratio = result.load_factors[1] * abs(σ_unit[1]) / Ncr_analytical  # both components equal
         @info "  Mesh $(n)×$(n): Ncr / analytical = $(round(ratio, sigdigits=5))"
         # A-499: measured 1.0221 at 8×8 (16 Dec 2026); window [0.995, 1.03]
@@ -435,7 +435,7 @@ end
         σ_bi = [-1.0, -1.0, 0.0]
         result_bi = Asap.solve_buckling!(model2, σ_bi; n=2)
         
-        @test result_uni.n_modes == 2 && result_bi.n_modes == 2
+        @test length(result_uni.load_factors) == 2 && length(result_bi.load_factors) == 2
         # Closed forms: 4π²D/a² over 2π²D/a² = 2 exactly. On one mesh the discretization
         # error of the two (1, 1) modes nearly cancels: measured 1.9999976 at 8×8
         # (16 Dec 2026); window |ratio − 2| ≤ 1e-4 (ENGINEERING JUDGMENT).
@@ -462,10 +462,10 @@ end
     σ_unit = [-1.0, 0.0, 0.0]
     result = Asap.solve_buckling!(model, σ_unit; n=4)
     
-    @test result.n_modes == 4
+    @test length(result.load_factors) == 4
     begin
         # Mode shapes should be normalized
-        for i in 1:result.n_modes
+        for i in 1:length(result.load_factors)
             mode = result.mode_shapes[:, i]
             @test isapprox(maximum(abs.(mode)), 1.0, rtol=0.01)
         end
@@ -494,7 +494,7 @@ end
             @info "Mode 1: max center deflection / max global = $(round(w_center_max/w_global_max, digits=2))"
         end
         
-        @info "Found $(result.n_modes) buckling modes"
+        @info "Found $(length(result.load_factors)) buckling modes"
         @info "Load factors: $(round.(result.load_factors, sigdigits=4))"
     end
 end

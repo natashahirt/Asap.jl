@@ -699,13 +699,14 @@ function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, 
     _require_tangent_backend()
     model.processed || throw(ArgumentError("$who: process! the model and run solve_buckling! first."))
     _check_frames_only(model, who)
-    size(r.mode_shapes) == (model.nDOFs, r.n_modes) || throw(DimensionMismatch(
+    nm = length(r.load_factors)
+    size(r.mode_shapes) == (model.nDOFs, nm) || throw(DimensionMismatch(
         "$who: the result's mode shapes are $(size(r.mode_shapes)); the model has " *
-        "$(model.nDOFs) DOFs and the result $(r.n_modes) modes."))
-    _check_mode_indices(modes, r.n_modes, who, "buckling mode")
+        "$(model.nDOFs) DOFs and the result $nm modes."))
+    _check_mode_indices(modes, nm, who, "buckling mode")
     λ = r.load_factors
     for i in modes
-        _check_simple(λ, Int(i), r.n_modes, false, who, "buckling mode")
+        _check_simple(λ, Int(i), nm, false, who, "buckling mode")
     end
     prob = _BucklingProblem(model)                          # solve_buckling!'s K(λ)
     fr = prob.dofs                                          # the reduced DOFs (0061 §3.1)

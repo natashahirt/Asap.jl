@@ -35,8 +35,9 @@ function _ec_pinned(; Iz = 2e-5, Iy = 1.2e-5, P = 1e5, L = 3.0)
     return Model([a, b], [Element(a, b, sec)], Asap.AbstractLoad[NodeForce(b, [0.0, 0.0, -P])])
 end
 
-"""Simply supported square plate, `n × n` cells of two ShellTri3, side 1 m, t = 10 mm."""
-function _ec_plate(n)
+"""Simply supported square plate, `n × n` cells of two ShellTri3, side 1 m, t = 10 mm, with
+`loads(nodes)` applied (none by default)."""
+function _ec_plate(n; loads = nodes -> Asap.AbstractLoad[])
     nodes = Node[]
     for j in 0:n, i in 0:n
         x, y = i / n, j / n
@@ -51,7 +52,7 @@ function _ec_plate(n)
         push!(els, ShellTri3((nodes[id(i, j)], nodes[id(i + 1, j)], nodes[id(i + 1, j + 1)]), sec))
         push!(els, ShellTri3((nodes[id(i, j)], nodes[id(i + 1, j + 1)], nodes[id(i, j + 1)]), sec))
     end
-    m = Model(nodes, els, Asap.AbstractLoad[])
+    m = Model(nodes, els, loads(nodes))
     process!(m)
     return m
 end
@@ -115,7 +116,7 @@ end
         λ = sort(1 ./ filter(>(0), μ))
         @test isfinite(r.bound)
         @test r.count == count(<(r.bound), λ)
-        @test r.count >= r.n_modes == 2
+        @test r.count >= length(r.load_factors) == 2
         @test r.bound > r.load_factors[end]
     end
 
@@ -129,8 +130,8 @@ end
         r = solve_buckling!(m, σ; n = nf)
         μ = _ec_pencil_mu(m, assemble_geometric_stiffness(m, σ))
         μcut = 1e-10 * maximum(μ)
-        @test r.n_modes < nf
-        @test r.count == r.n_modes
+        @test length(r.load_factors) < nf
+        @test r.count == length(r.load_factors)
         @test isapprox(r.bound, 1 / μcut; rtol = 1e-8)              # the cutoff; two dense solves of one matrix
         @test r.count == count(x -> 0 < x < r.bound, 1 ./ filter(>(0), μ))
     end
@@ -138,9 +139,13 @@ end
     @testset "pencil buckling (σ): no positive factor gives (Inf, 0)" begin
         m = _ec_plate(3)
         r = @test_logs (:warn, r"No valid buckling modes") solve_buckling!(m, [0.0, 0.0, 0.0]; n = 2)
-        @test r.n_modes == 0
+        @test length(r.load_factors) == 0
         @test r.bound == Inf
         @test r.count == 0
+        # shell-only, transverse load only: no membrane force, K_G = 0, no factor (0067 D-6:
+        # critical_load_factor reads isempty(load_factors), not the dropped n_modes)
+        mp = _ec_plate(3; loads = nodes -> Asap.AbstractLoad[NodeForce(nodes[6], [0.0, 0.0, -1e3])])
+        @test (@test_logs (:warn, r"No valid buckling modes") critical_load_factor(mp)) == Inf
     end
 
     @testset "exact frame solve: count against a larger solve" begin
@@ -166,7 +171,7 @@ end
     @testset "exact frame solve: nothing compressed gives (Inf, 0)" begin
         m = _ec_pinned(; P = -1e5)                                  # tension
         r = @test_logs (:warn, r"No valid buckling modes") solve_buckling!(m; n = 2)
-        @test r.n_modes == 0
+        @test length(r.load_factors) == 0
         @test r.bound == Inf
         @test r.count == 0
     end

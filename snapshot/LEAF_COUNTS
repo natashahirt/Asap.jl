@@ -1,15 +1,15 @@
 # Expected leaves per top-level block of snapshot.jl (exact; compare.jl checks both sides).
 # Regenerate when the snapshot's coverage changes on purpose, and say why in the commit.
 composite 155
-degenerate 19
+degenerate 18
 floor 61
 frame 1118
 meshing 170
-mixed 584
-portal 733
-rigidlink 282
+mixed 583
+portal 732
+rigidlink 281
 sensitivity 6
-shell 1004
-springs 284
+shell 1002
+springs 283
 step4 552
 tributary 1
