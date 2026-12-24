@@ -162,15 +162,14 @@ Without links `state` is ignored (any valid value).
 
 # Prerequisites
 - Model must be processed (`process!(model)`)
-- Static analysis must be run (`solve!(model)`) to compute internal forces
+- The model must hold a solved state (element forces), as `state` above
 
 # Returns
 - `Kg::SparseMatrixCSC{Float64}`: Global geometric stiffness matrix
 
 # Example
 ```julia
-model = Model(nodes, elements, loads)
-solve!(model)  # Get internal forces first
+# `model` holds a solved state (element forces)
 Kg = assemble_geometric_stiffness(model)
 ```
 """

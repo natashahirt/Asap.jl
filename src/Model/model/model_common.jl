@@ -35,7 +35,7 @@ end
 A factor of a model's stiffness on its solve DOFs, with the model's edit counts at
 factoring (proposal 0060 §2.8; docs/solve_plan.md §2.1, §2.3). Built by [`factor_stiffness`](@ref)
 and refreshed by [`refactor!`](@ref) (src/Model/analysis/linear_solve.jl); defined here,
-before `Model`, because the model's `_factor` slot holds one.
+before `Model` (the model held one in its writer slot until 0067 D14).
 
 The factored matrix is `K = (Gᵀ (S [− S_shell] [+ K_G]) G)[dofs, dofs]`, with `G` the
 rigid-link master/slave map, or `S[dofs, dofs]` when nothing is tied.
@@ -51,8 +51,8 @@ Fields (underscored ones are internal and may change without notice, 0067 §5.5)
 - `_F`: the Cholesky factor (CHOLMOD), the only factorisation, with or without a
   geometric stiffness (A-10, A-82).
 - `_model`: the `Model` it was factored from (compared with `===`; a strong reference).
-  Typed `Any`: `StiffnessFactor` is defined before `Model` (whose `_factor` slot holds
-  one), and the reads assert what they use.
+  Typed `Any`: `StiffnessFactor` is defined before `Model`, and the reads assert what
+  they use.
 - `_edits`: the model's edit-log counts at factoring (levels 1–5). Its users refuse it
   after an edit at levels 2–5 (anything that changes S, the DOF set or a link; load
   edits never change S).

@@ -56,9 +56,10 @@ solved model. Pass a workspace to avoid allocating one per call.
 ```julia
 model = Model(nodes, [], shells, [load])
 process!(model)
-solve!(model)
+f = factor_stiffness(model)
+u = full_displacements(f, solve(f, load_matrix(model, f, [model.loads])))[:, 1]
 
-sif = ShellInternalForces(shells[1], model.u)
+sif = ShellInternalForces(shells[1], u)
 println("Mx = \$(sif.Mxx) N·m/m")
 ```
 """

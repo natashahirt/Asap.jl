@@ -195,7 +195,7 @@ condensation that is in neither this list nor `_NON_READERS`.
 """
 const _READERS = (
     # solves and the factor
-    solve! = _LOADS, solve = _VALUES, factor_stiffness = _VALUES, refactor! = _VALUES,
+    solve = _VALUES, factor_stiffness = _VALUES, refactor! = _VALUES,
     load_matrix = _LOADS, full_displacements = _LOADS, solve_condensed = _LOADS,
     build_condensation = _VALUES, cell_unit_basis = _VALUES,
     # recovery

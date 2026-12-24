@@ -814,7 +814,7 @@ end
 Check that `model.u` was solved from the loads as they are now: no edit is pending
 (proposal 0060 §2.7), and `model.u` was written by a linear solve of the current load
 generation. Otherwise, for example after `update!(model; loads_only = true)` without
-`solve!`, `u` belongs to older loads. Then every load must have a dF/dp
+a new solve, `u` belongs to older loads. Then every load must have a dF/dp
 (`_check_load_types`).
 """
 function _check_stored_loads(model)
@@ -822,7 +822,7 @@ function _check_stored_loads(model)
     model._u_generation == model._load_generation || throw(ArgumentError(
         "sensitivity: model.u was not solved from the current load assembly (the loads " *
         "were re-populated, e.g. by update!(model; loads_only = true), or u came from " *
-        "a non-linear solve). Call solve!(model) first."))
+        "a non-linear solve)."))
     return _check_load_types(model.loads)
 end
 
@@ -1056,7 +1056,7 @@ element, and the link terms (`_link_terms`). The load index is built only when a
 """
 function _sensitivity_state(model, f::StiffnessFactor, u::Vector{Float64}, seeds)
     _require_tangent_backend()
-    model.processed || throw(ArgumentError("sensitivity: process! and solve! the model first."))
+    model.processed || throw(ArgumentError("sensitivity: process! the model first."))
     _check_sens_factor(f, "sensitivity")
     length(u) == model.nDOFs || throw(DimensionMismatch(
         "sensitivity: u has length $(length(u)); the model has $(model.nDOFs) DOFs."))
@@ -1086,8 +1086,9 @@ offset's own derivative). The derivative is of the model at its current links.
 
 The result is the derivative at the solved state the caller passes: `f` a factor of the
 model's stiffness (`factor_stiffness(model)`, through its links; no `K_G`, shells kept) and `u`
-(m, rad; all `nDOFs`) the solution on it of the assembled loads, `model.u` after
-`solve!(model)` (one multi-RHS back-substitution on `f`; no new factorisation). Only the
+(m, rad; all `nDOFs`) the solution on it of the assembled loads, as
+`full_displacements(f, solve(f, load_matrix(model, f, [model.loads])))` (one multi-RHS
+back-substitution on `f`; no new factorisation). Only the
 elements a seed touches are checked for stale stiffness, so after any change to the
 model, re-process, re-solve and refactor before calling this. Requires `using
 ForwardDiff`. Throws for the unsupported load cases listed in `_dF_load` (each names the
@@ -1298,7 +1299,7 @@ function displacement_adjoint(model::Model, f::StiffnessFactor,
         "displacement_adjoint: dJdu has length $(length(dJdu)); the model has $(model.nDOFs) DOFs."))
     length(u) == model.nDOFs || throw(DimensionMismatch(
         "sensitivity: u has length $(length(u)); the model has $(model.nDOFs) DOFs."))
-    model.processed || throw(ArgumentError("sensitivity: process! and solve! the model first."))
+    model.processed || throw(ArgumentError("sensitivity: process! the model first."))
     _check_stored_loads(model)
     # u_r = u[dofs] (G is the identity on retained DOFs); ∂J/∂u_r = Tᵀ ∂J/∂u (0061 §4.1);
     # J reads the full u, so a moved link's δ enters through g (c_λ = Kλ − g, §4.2).

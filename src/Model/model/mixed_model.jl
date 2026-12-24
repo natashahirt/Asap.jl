@@ -54,8 +54,7 @@ mutable struct Model{F<:FrameElement, S<:ShellElement}
     reactions::Vector{Float64}
     compliance::Float64
     processed::Bool
-    _factor::Union{Nothing, StiffnessFactor}  # L-4 writer slot (legacy_writer.jl): the factor the model-path solves use
-    _elemental_loads::Union{Nothing, Vector{Vector{AbstractLoad}}}  # L-4 writer state: lazy per-element load index
+    _elemental_loads::Union{Nothing, Vector{Vector{AbstractLoad}}}  # Lazy per-element load index (get_elemental_loads); reset by process! and update!
     _scatter::Union{Nothing, _ScatterMap}  # Cached nzval positions for in-place S updates
     _stiffness_generation::Int  # Bumped by every write of S or of the DOF set (StiffnessFactor validity)
     springs::ModelVector{Spring}  # Model-owned grounded springs, reassembled after every process!
@@ -98,7 +97,6 @@ mutable struct Model{F<:FrameElement, S<:ShellElement}
             zeros(6nnodes),
             0.0,
             false,
-            nothing,
             nothing,
             nothing,
             0,

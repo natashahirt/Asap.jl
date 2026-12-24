@@ -133,7 +133,7 @@ end
 """
     post_process!(model::Model; targets::Symbol = :all)
 
-Post process a model after solving for displacements using `solve!(model)`.
+Post process a model from its displacements `model.u`.
 
 # Target Symbols
 - `:all`      — reactions + node result fields + element forces (default)

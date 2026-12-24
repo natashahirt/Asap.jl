@@ -37,7 +37,7 @@ element containers need [`process!`](@ref).
 
 Every write counts, including one that restores an earlier value: an undo is an edit and
 needs its covering call like any other. After any `update!`/`process!` the solved state
-(`model.u`, reactions, element forces) is stale until the next `solve!`, and a factor,
+(`model.u`, reactions, element forces) is stale until the next solve, and a factor,
 recovery map or condensation built before the edit refuses until it is rebuilt.
 
 Every option except `loads_only` rebuilds `S` from the elements, then adds the stored
@@ -77,7 +77,6 @@ function update!(model::Model; values_only::Bool = false, loads_only::Bool = fal
         process_elements!(model)
         populate_loads!(model)
         create_S!(model)
-        model._factor = nothing
     end
     # The links, their nodes' positions and the supports they meet (0061 §2.2): rebuilt by
     # every mode but `loads_only`, after S (whose write bumped the stiffness generation).

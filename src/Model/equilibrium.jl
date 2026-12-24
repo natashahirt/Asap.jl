@@ -244,7 +244,7 @@ Check global static equilibrium of a model after a linear static solve: Σ react
 Σ applied loads = 0, as three forces and three moments about `about`, the centre of the
 bounding box of the model's nodes. Returns `(about, force_residual, moment_residual,
 force_scale, moment_scale, rtol)` (m, N, N·m) when it holds; throws an
-`:equilibrium` [`AsapAnalysisError`](@ref) when it does not. It is not called by `solve!`.
+`:equilibrium` [`AsapAnalysisError`](@ref) when it does not. No analysis calls it.
 
 # What is summed
 - **Applied loads**, each from its own definition and the current node positions, never

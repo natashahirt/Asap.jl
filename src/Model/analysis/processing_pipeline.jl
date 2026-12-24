@@ -26,7 +26,6 @@ function process!(model::Model)
     create_S!(model)
     model._T = _build_link_reduction(model)       # after the DOF numbering (0061 §2.2)
 
-    model._factor = nothing
     model._elemental_loads = nothing
     _sync!(model._log, _TOPOLOGY)
     model.processed = true

@@ -3,7 +3,7 @@
 # =============================================================================
 #
 # `StiffnessFactor` (the type is in src/Model/model/model_common.jl, before the model
-# types, whose `_factor` slot holds one) is a factor of
+# types) is a factor of
 #
 #     K = (Gᵀ (S [− S_shell] [+ K_G]) G)[dofs, dofs]
 #

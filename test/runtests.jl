@@ -153,7 +153,6 @@ empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
         include("nonlinear/test_stability_functions.jl")   # 0062 piece 1: exact element kernel
         include("nonlinear/test_pdelta_exact.jl")          # 0062 pieces 2–3: exact element in P-Δ
         include("nonlinear/test_member_loads_exact.jl")    # 0062 piece 3: Q(N), in-span field
-        include("nonlinear/test_factor_path_equality.jl")      # G-6, goes with D14
         include("nonlinear/test_pdelta_member_forces.jl")    # A-469
         include("nonlinear/test_shell_buckling.jl")
     end

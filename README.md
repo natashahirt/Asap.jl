@@ -29,7 +29,7 @@ This is an extended fork of the [original Asap.jl](https://github.com/keithjlee/
 - **Strip split** - A slab cell's pressure onto its edge beams, one-way or two-way (`strip_split`)
 - **Area loads** - Unified surface pressure API for shells
 - **Shell queries** - Spatial queries and region integration for design strips
-- **Plain SI core** - Every value is a `Float64` in SI units and every geometric input is plain coordinates; Unitful and Meshes.jl inputs convert once through optional extensions (see [Units](#units))
+- **Plain SI core** - Every value is a `Float64` in SI units and every geometric input is plain coordinates; Meshes.jl inputs convert once through an optional extension, and Unitful quantities are converted by the caller (see [Units](#units))
 
 ### Installation
 
@@ -54,7 +54,6 @@ Here's a complete example: a 2-story, 2×2 bay building with concrete columns, s
 
 ```julia
 using Asap
-using Unitful
 
 # =============================================================================
 # Materials
@@ -69,15 +68,15 @@ steel_beam = Section(; A = 7.6e-3, E = 200e9, G = 77e9,   # W310×33
                      Iy = 1.4e-5,    # about local y
                      J = 2.0e-7, ρ = 7850.0)
 
-# Shell material
-slab_material = ShellMaterial(30u"GPa", 0.2; ρ=2400u"kg/m^3", name=:concrete)
+# Shell section: thickness (m), E (Pa), ν, ρ (kg/m³)
+slab_section = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 2400.0)
 
 # =============================================================================
 # Geometry: 2×2 bays, 6m × 6m each, 2 stories @ 3.5m
 # =============================================================================
 
-Lx, Ly = 6.0u"m", 6.0u"m"    # Bay dimensions
-H = 3.5u"m"                   # Story height
+Lx, Ly = 6.0, 6.0    # Bay dimensions, m
+H = 3.5              # Story height, m
 nx, ny = 3, 3                 # 3×3 grid of columns
 
 # Create column nodes (ground level fixed, upper levels free)
@@ -138,9 +137,6 @@ end
 # Shell Floor Slabs
 # =============================================================================
 
-# Define shell section (thickness + material)
-slab_section = ShellSection(0.15u"m", slab_material)
-
 shell_elements = ShellTri3[]
 
 for k in 1:2  # Each floor level
@@ -184,7 +180,7 @@ end
 # =============================================================================
 
 # Floor live load as area load
-floor_pressure = 2.5u"kPa"
+floor_pressure = 2.5e3   # Pa
 loads = AbstractLoad[]
 
 for shell in shell_elements
@@ -198,20 +194,27 @@ end
 # Create unified model (frames + shells)
 model = Model(nodes, elements, shell_elements, loads)
 
-# Solve static analysis
-solve!(model)
-
-# Add foundation springs and re-solve
+# Process, add the foundation springs, then factor the stiffness once
 process!(model)
 add_springs!(model, springs)
-solve!(model)
+f = factor_stiffness(model)
+
+# Static analysis: one column per load case (here the model's own loads)
+F = load_matrix(model, f, [model.loads])
+U = solve(f, F)                      # displacements on the solve DOFs
+X = full_displacements(f, U)         # nDOFs × ncases, m and rad
+u = X[:, 1]
+
+# Demands through a recovery map: global Z reaction (N) at node 1
+rows = [RecoveryRow(:reaction, 1, 3, 0.0)]
+D = demands!(zeros(length(rows), 1), recovery_map(model, f, rows, [model.loads]), f, U)
 
 # Modal analysis
 modal_result = modal_analysis(model; n_modes=10)
 
 # Access results
 println("\\nFirst 3 natural frequencies: ", round.(modal_result.frequencies[1:3], digits=2), " Hz")
-println("Base reaction at corner: ", nodes[1].reaction)
+println("Base Z reaction at corner: ", D[1, 1], " N")
 ```
 
 ---
@@ -242,9 +245,9 @@ using Unitful
 node = Node(ustrip.(u"m", [10.0u"ft", 20.0u"ft", 0.0u"inch"]), :fixed)
 load = NodeForce(node, ustrip.(u"N", [0.0u"lbf", -50.0e3u"lbf", 0.0u"lbf"]))
 
-# Results are Float64 SI (m, rad; N, N·m); attach the SI unit, then convert
-d_mm = uconvert(u"mm", node.displacement[2] * u"m")
-R_lbf = uconvert(u"lbf", node.reaction[2] * u"N")
+# Results are Float64 SI (m, rad; N, N·m); attach the SI unit, then convert.
+# `u` is a displacement vector from the solve (see Analysis); i is the DOF index
+d_mm = uconvert(u"mm", u[i] * u"m")
 ```
 
 ---
@@ -291,7 +294,7 @@ spring = Spring(node; kz = 5e5, krz = 1e6)
 # Add springs after processing
 process!(model)
 add_springs!(model, springs)
-solve!(model)
+f = factor_stiffness(model)   # factor after the springs are in
 ```
 
 ## Sections & Materials
@@ -312,24 +315,24 @@ w310 = Section(; A = 4.18e-3,   # m²
                  Iy = 1.4e-5,   # m⁴, about local y (bending in local x–z, paired with Az)
                  J = 2.0e-7,    # m⁴
                  ρ = 7850.0)    # kg/m³ (required)
-# With quantities, convert each at the call site: A = ustrip(u"m^2", 4.18e-3u"m^2")
 ```
 
-### `ShellMaterial` (Shell Elements)
+### `ShellSection` for iteration (Shell Elements)
 
-Material definition for shells. Iteration-friendly for parametric studies.
+A shell material is carried by its `ShellSection` (`t`, `E`, `ν`, `ρ`; see [`ShellSection`](#shellsection)). Build one per material for parametric studies:
 
 ```julia
-# Create materials inline
-concrete = ShellMaterial(30u"GPa", 0.2; ρ=2400u"kg/m^3", name=:concrete)
-steel = ShellMaterial(200u"GPa", 0.3; ρ=7850u"kg/m^3", name=:steel)
-aluminum = ShellMaterial(70u"GPa", 0.33; ρ=2700u"kg/m^3", name=:aluminum)
+concrete  = (E = 30e9,  ν = 0.2,  ρ = 2400.0)
+steel     = (E = 200e9, ν = 0.3,  ρ = 7850.0)
+aluminum  = (E = 70e9,  ν = 0.33, ρ = 2700.0)
 
-# Easy iteration
 for mat in [concrete, steel, aluminum]
-    shells = [ShellTri3(nodes, 0.15u"m", mat) for nodes in mesh]
+    sec = ShellSection(; t = 0.15, mat...)
+    shells = [ShellTri3(tri_nodes, sec) for tri_nodes in mesh]
     model = Model(all_nodes, shells, loads)
-    solve!(model)
+    process!(model)
+    f = factor_stiffness(model)
+    U = solve(f, load_matrix(model, f, [model.loads]))
 end
 ```
 
@@ -376,11 +379,8 @@ faceted; each node has 6 DOF, with a drilling penalty on θz. A triangle that is
 stiffness at two of its nodes: `process!` refuses one that hangs from a single node.
 
 ```julia
-# With explicit properties
-shell = ShellTri3((n1, n2, n3), 0.2u"m", 30u"GPa", 0.2; ρ=2400.0)
-
-# With ShellMaterial (preferred for iteration)
-shell = ShellTri3((n1, n2, n3), 0.2u"m", concrete_material)
+section = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 2400.0)
+shell = ShellTri3((n1, n2, n3), section)
 ```
 
 ### `CompositeShellTri3`
@@ -396,16 +396,12 @@ shell = CompositeShellTri3((n1, n2, n3), laminate; id=:wing_skin)
 Combines thickness with material properties. Use this instead of passing thickness and material separately - it's cleaner and lets you bring your own material definitions.
 
 ```julia
-# Direct specification
-section = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3", name=:concrete)
+# Isotropic: t (m), E (Pa), ν, ρ (kg/m³)
+section = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 2400.0)
 
-# From ShellMaterial
-concrete = ShellMaterial(30u"GPa", 0.2; ρ=2400u"kg/m^3")
-section = ShellSection(0.15u"m", concrete)
-
-# Or create sections directly
-section_150mm = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
-section_200mm = ShellSection(0.20u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
+# Sections of different thickness
+section_150mm = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 2400.0)
+section_200mm = ShellSection(; t = 0.20, E = 30e9, ν = 0.2, ρ = 2400.0)
 ```
 
 ### `Shell()` - Create Shell Elements
@@ -413,7 +409,7 @@ section_200mm = ShellSection(0.20u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
 Automatically triangulate any polygon into `ShellTri3` elements. Works with triangles, quads, or any convex/concave polygon.
 
 ```julia
-section = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
+section = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 2400.0)
 
 # Default refinement (n=4)
 shells = Shell((n1, n2, n3, n4), section; edge_support_type = :pinned)
@@ -447,7 +443,10 @@ for nd in get_nodes(shells)
     abs(nd.position[1] - 4.0) < 1e-9 && (nd.dof[1:3] .= false)   # pinned on the wall
 end
 model = Model(get_nodes(shells), shells, [AreaLoad(shells, 5000.0)])
-solve!(model)
+process!(model)
+f = factor_stiffness(model)
+U = solve(f, load_matrix(model, f, [model.loads]))
+u = full_displacements(f, U)[:, 1]
 ```
 
 **Edge support types** (`edge_support_type`, required: no default, register A-268):
@@ -467,7 +466,7 @@ The patch polygon becomes constrained edges in the triangulation, ensuring eleme
 
 ```julia
 # Define a thicker section for the drop panel
-drop_section = ShellSection(0.30u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
+drop_section = ShellSection(; t = 0.30, E = 30e9, ν = 0.2, ρ = 2400.0)
 
 # From center + dimensions (rectangular shorthand)
 patch = ShellPatch(3.0, 3.0, 1.0, 1.0, drop_section)
@@ -518,7 +517,7 @@ Both share the same support options and produce the same shell elements.
 Create shells from any point/connectivity data—from files, procedural generation, etc.
 
 ```julia
-# Define vertex coordinates (unitless = meters, or use Unitful)
+# Define vertex coordinates (plain Float64, metres)
 points = [
     (0.0, 0.0, 0.0),   # vertex 1
     (1.0, 0.0, 0.0),   # vertex 2
@@ -529,7 +528,7 @@ points = [
 # Define triangle connectivity (1-based indices)
 triangles = [(1, 2, 3), (2, 4, 3)]
 
-section = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
+section = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 2400.0)
 
 # Create shells with automatic support detection
 shells = Shell(points, triangles, section)           # pins all at z≈0
@@ -541,7 +540,7 @@ shells = Shell(points, triangles, section, :none)    # all free
 - `Vector{NTuple{3,T}}` - tuples: `[(0,0,0), (1,0,0), ...]`
 - `Vector{Vector{T}}` - vectors: `[[0,0,0], [1,0,0], ...]`
 - `Matrix{T}` - N×3 matrix: `[0 0 0; 1 0 0; ...]`
-- Coordinates can be `Float64` (meters) or `Quantity` (any length unit)
+- Coordinates are plain `Float64` in metres (Meshes inputs are read in any length unit through the Meshes extension)
 
 **Supported triangle formats:**
 - `Vector{NTuple{3,Int}}` - tuples: `[(1,2,3), (2,4,3), ...]`
@@ -618,7 +617,10 @@ for node in nodes
 end
 
 model = Model(nodes, shells, loads)
-solve!(model)
+process!(model)
+f = factor_stiffness(model)
+U = solve(f, load_matrix(model, f, [model.loads]))
+u = full_displacements(f, U)[:, 1]
 ```
 
 **DOF mapping:** `[x, y, z, θx, θy, θz]` where `false` = fixed, `true` = free
@@ -660,15 +662,15 @@ for j in 1:n, i in 1:n
 end
 
 # Create shells with all nodes free initially
-section = ShellSection(0.25u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
+section = ShellSection(; t = 0.25, E = 30e9, ν = 0.2, ρ = 2400.0)
 shells = Shell(points, triangles, section, :none)
 nodes = get_nodes(shells)
 
 # Apply Scordelis-Lo benchmark BCs
 tol = R/n/100
 for node in nodes
-    x = ustrip(u"m", node.position[1])
-    y = ustrip(u"m", node.position[2])
+    x = node.position[1]   # m
+    y = node.position[2]   # m
     
     # Rigid diaphragm at y=0
     if abs(y) < tol
@@ -687,7 +689,10 @@ end
 # Load and solve
 load = AreaLoad(shells, [0.0, 0.0, -90.0])  # Vector form!
 model = Model(nodes, shells, [load])
-solve!(model)
+process!(model)
+f = factor_stiffness(model)
+U = solve(f, load_matrix(model, f, [model.loads]))
+u = full_displacements(f, U)[:, 1]
 ```
 
 ---
@@ -813,9 +818,9 @@ Shell elements inherently provide **diaphragm action** through their membrane (i
 **You don't need to add explicit diaphragm constraints**—the shell membrane stiffness handles it naturally through FEA.
 
 ```julia
-# Concrete slab at floor level (E=30GPa, t=150mm)
+# Concrete slab at floor level (E = 30 GPa, t = 150 mm)
 # Provides very stiff diaphragm through membrane action
-section = ShellSection(0.15u"m", 30u"GPa", 0.2; ρ=2400u"kg/m^3")
+section = ShellSection(; t = 0.15, E = 30e9, ν = 0.2, ρ = 2400.0)
 floor_shells = Shell((col1, col2, col3, col4), section; edge_support_type = :pinned)
 
 # Share nodes with columns → automatic load transfer
@@ -828,56 +833,29 @@ model = Model(all_nodes, columns, floor_shells, lateral_loads)
 
 ## Static Analysis
 
-```julia
-solve!(model)
-
-# Access results
-node.displacement  # [Tx, Ty, Tz, Rx, Ry, Rz], Float64 in m and rad
-node.reaction      # [Fx, Fy, Fz, Mx, My, Mz], Float64 in N and N·m
-element.forces     # Local end forces
-
-# Re-solve with new loads (mutating — replaces model loads)
-solve!(model, new_loads)
-
-# After modifying geometry
-solve!(model; reprocess=true)
-```
-
-### Non-Mutating Solve
-
-Return a displacement vector without modifying the model. Reuses the cached
-stiffness factorization, so repeated calls are cheap (back-substitution only).
+The linear solve is pure: it never writes results into the nodes or elements. Factor the stiffness once, put each load case in a column, and solve them all together.
 
 ```julia
-u = solve(model, loads)   # Returns Vector{Float64}, model unchanged
+process!(model)
+f = factor_stiffness(model)                       # optional kw: geometric_stiffness, exclude_shells
+F = load_matrix(model, f, [model.loads])          # basis: a vector of load cases (each a Vector of loads)
+U = solve(f, F)                                   # displacements on the solve DOFs, one column per case
+X = full_displacements(f, U)                      # nDOFs × ncases, m and rad
+u = X[:, 1]
+
+# Demands (reactions, member forces, displacements) through a recovery map
+rows = [RecoveryRow(:reaction, 1, 3, 0.0),        # (quantity, target index, k, ξ): node 1, global Z reaction (N)
+        RecoveryRow(:Mz, 2, 0, 0.5),              # frame element 2, Mz at midspan (N·m)
+        RecoveryRow(:u, 3, 1, 0.0)]               # node 3, global X displacement (m)
+D = demands!(zeros(length(rows), 1), recovery_map(model, f, rows, [model.loads]), f, U)
 ```
 
-### Multi-Case Solve
-
-Solve multiple load cases against the same stiffness matrix. Uses a single
-factorization and a multi-RHS LAPACK solve for maximum efficiency. Ideal for
-pattern loading, load combination envelopes, or parametric studies.
+Several load cases (pattern loading, combinations, parametric studies) share the one factorization: pass one load vector per case, `load_matrix(model, f, [dead, dead_plus_live, dead_plus_wind])`, and read case `c` from column `c` of `U`, `X` and `D`. After an edit that keeps the topology, refresh with
 
 ```julia
-cases = [dead_loads, dead_plus_live, dead_plus_wind]
-u_cases = solve(model, cases)   # Returns Vector{Vector{Float64}}
-
-# Post-process each case independently (no model mutation)
-for (u, loads) in zip(u_cases, cases)
-    el_loads = get_elemental_loads(loads, model.nFrameElements)
-    for element in model.frame_elements
-        forces = ElementInternalForces(
-            element, u[element.globalID],
-            el_loads[element.elementID], 0.1,
-            etype2DOF[typeof(element)]
-        )
-        # ... envelope logic ...
-    end
-end
+update!(model; values_only = true)
+refactor!(f, model)    # reuses the symbolic factorization
 ```
-
-Dispatch is automatic — pass a `Vector{<:AbstractLoad}` for a single case,
-or a `Vector{<:Vector{<:AbstractLoad}}` for multiple cases.
 
 ## Modal Analysis
 
