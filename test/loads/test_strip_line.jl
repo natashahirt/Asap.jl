@@ -117,8 +117,9 @@ end
 """At height `y` (not through a vertex): the strips of every panel (x-crossings, even-odd
 over outline and holes), chained across `:continuous` edges by position, each line's
 support moments by a dense solve of the three-moment equation, and per strip its two end
-moments, and its lever length `L_eff = max(L, k·L_adj)` (the lever cap, user 23 Dec 2026;
-`L_adj` the longer neighbour on the line, `L` for a cantilever). Returns
+moments, and its lever length `L_eff` (the chained lever cap, user 24 Dec 2026:
+`max(L, k·max(L_eff of its neighbours))`, `L` for a cantilever; iterated here to its fixed
+point, k = 0.2 written out). Returns
 [(panel, xL, idL, xR, idR, mL, mR, Leff)] (id 0: a hole)."""
 function _sl_ref_strips(outs, types, holes, y)
     S = []
@@ -175,14 +176,22 @@ function _sl_ref_strips(outs, types, holes, y)
             end
         end
         M = A \ b
-        k_tip = Asap._STRIP_TIP_CUTOFF
+        # The chained lever cap by its definition, iterated to its fixed point:
+        # E_r = max(L_r, k·max(E of r's neighbours)), a cantilever keeping L.
+        k_tip = 0.2
+        cant(r) = (r == 1 && fl) || (r == n && fr)
+        E = copy(L)
+        while true
+            E2 = [cant(r) ? L[r] : max(L[r], k_tip * max(r > 1 ? E[r - 1] : 0.0, r < n ? E[r + 1] : 0.0))
+                  for r in 1:n]
+            E2 == E && break
+            E = E2
+        end
         for (r, k) in enumerate(line)
             p, xL, iL, xR, iR = S[k]
             mL = (r == 1 && fl) ? 0.0 : M[r]
             mR = (r == n && fr) ? 0.0 : M[r + 1]
-            Ladj = max(r > 1 ? L[r - 1] : 0.0, r < n ? L[r + 1] : 0.0)
-            Leff = ((r == 1 && fl) || (r == n && fr)) ? L[r] : max(L[r], k_tip * Ladj)
-            push!(out, (p, xL, iL, xR, iR, mL, mR, Leff))
+            push!(out, (p, xL, iL, xR, iR, mL, mR, E[r]))
         end
     end
     return out
@@ -237,6 +246,37 @@ function _sl_dense(outs, types, holes; state, rot = 0.0)
         end
     end
     return err, peak
+end
+
+"""The chain for panel P (types tP, vertex seed dP): strip_split_tangent with the end
+moments em and their tangent dem against the split of the geometry moved by ±h (end
+moments ep, emn, beams moved with it), both states: widths at the samples (asserted off
+the nodes, so no central difference straddles a kink) and every load's integral."""
+function _sl_chain_check(P, tP, dP, em, dem, ep, emn, h, samples)
+    mv(o, d, h) = [(p[1] + h * q[1], p[2] + h * q[2]) for (p, q) in zip(o, d)]
+    ns, bs = _sl_beams(P, tP)
+    for env in (false, true)
+        s0 = strip_split(P, bs, _SL_X, tP, 1.0; end_moments = em, envelope = env)
+        sd = strip_split_tangent(s0, P, dP, bs, _SL_X, tP; nodes = [ns[i] => (dP[i]..., 0.0) for i in eachindex(P)],
+                                 end_moments = em, dend_moments = dem, envelope = env)
+        sp = (Pp = mv(P, dP, h); strip_split(Pp, _sl_beams(Pp, tP)[2], _SL_X, tP, 1.0; end_moments = ep, envelope = env))
+        sm = (Pm = mv(P, dP, -h); strip_split(Pm, _sl_beams(Pm, tP)[2], _SL_X, tP, 1.0; end_moments = emn, envelope = env))
+        for (kl, (l, d)) in enumerate(sd)
+            l isa TributaryLoad || continue
+            D(x, dx) = ForwardDiff.Dual(x, dx)
+            α = D.(l.positions, d.positions); w = D.(l.widths, d.widths)
+            at(s) = (i = clamp(searchsortedlast(ForwardDiff.value.(α), s), 1, length(α) - 1);
+                     w[i] + (w[i + 1] - w[i]) * (s - α[i]) / (α[i + 1] - α[i]))
+            for s in samples
+                @test minimum(x -> abs(x - s), l.positions) > 1e-5   # off the nodes (FD at a kink)
+                fd = (_sl_at(sp.loads[kl], s) - _sl_at(sm.loads[kl], s)) / (2h)
+                @test ForwardDiff.partials(at(s), 1) ≈ fd rtol = 1e-6 atol = 1e-8
+            end
+            int = sum((w[q] + w[q + 1]) / 2 * (α[q + 1] - α[q]) for q in 1:(length(α) - 1))
+            fdint = (_sl_total(sp.loads[kl]) / _sl_len(sp.loads[kl]) - _sl_total(sm.loads[kl]) / _sl_len(sm.loads[kl])) / (2h)
+            @test ForwardDiff.partials(int, 1) ≈ fdint rtol = 1e-6 atol = 1e-8
+        end
+    end
 end
 
 @testset "0092 MT1: strip lines and moment-corrected shares" begin
@@ -319,12 +359,13 @@ end
             R, _, _ = _sl_row_reactions(spans)
             @test R ≈ _sl_beam(spans) rtol = 1e-10 atol = 1e-12
         end
-        # The lever cap (user, 23 Dec 2026): the moments are the full solve's; a supported
-        # strip's share divides Δm by L_eff = max(L, k·L_adj), L_adj its longer neighbour.
+        # The lever cap (user, 23 and 24 Dec 2026): the moments are the full solve's; a
+        # supported strip's share divides Δm by L_eff = max(L, k·max(L_eff of its
+        # neighbours)) (on two spans: k × the other span).
         # Hand check, k = 0.2, spans 1 : 6 (discontinuous at both ends): M = (1 + 216)/(8·7)
         # = 217/56 at the middle support (three-moment); the 1 m span's lever is 1.2 m: far end
         # 1/2 − M/1.2, middle 1/2 + M/1.2 + 3 + M/6, far end of the 6 m span 3 − M/6.
-        @test Asap._STRIP_TIP_CUTOFF == 0.2
+        @test Asap._STRIP_LEVER_K == 0.2
         M = 217 / 56
         @test Asap._strip_line_solve([1.0, 6.0], (false, false)) ≈ [0, M, M, 0] atol = 1e-14
         @test _sl_beam([1.0, 6.0]) ≈ [0.5 - M, 3.5 + M + M / 6, 3 - M / 6] rtol = 1e-10    # exact: −3.375, 8.021, 2.354
@@ -344,7 +385,7 @@ end
         _, per, em = _sl_row_reactions(spans)
         for r in 1:8
             L = spans[r]
-            Le = max(L, 0.2 * max(r > 1 ? spans[r - 1] : 0.0, r < 8 ? spans[r + 1] : 0.0))
+            Le = maximum(j -> 0.2^abs(r - j) * spans[j], 1:8)       # chained (here = one step)
             @test per[r][1] ≈ L / 2 + (Ms[2r - 1] - Ms[2r]) / Le rtol = 1e-12 atol = 1e-14
             @test per[r][2] ≈ L / 2 + (Ms[2r] - Ms[2r - 1]) / Le rtol = 1e-12 atol = 1e-14
             @test per[r][1] + per[r][2] ≈ L rtol = 1e-13
@@ -390,7 +431,7 @@ end
         A = [(0.0, 0.0), (3.0, 0.0), (3.0, 1.0), (0.0, 1.0)]
         tC = [:discontinuous, :continuous, :discontinuous, :free]
         tA = [:discontinuous, :discontinuous, :discontinuous, :continuous]
-        @test 0.5 < Asap._STRIP_TIP_CUTOFF * 3.0
+        @test 0.5 < Asap._STRIP_LEVER_K * 3.0
         em = strip_line_moments([C, A], [_SL_X, _SL_X], [tC, tA])
         @test em[1][2] == [(0.0, 0.125), (1.0, 0.125)] && em[2][4] == [(0.0, 0.125), (1.0, 0.125)]
 
@@ -625,7 +666,7 @@ end
     end
 
     @testset "near tips: the lever cap (user, 23 Dec 2026)" begin
-        k = Asap._STRIP_TIP_CUTOFF
+        k = Asap._STRIP_LEVER_K
         no2 = [_SL_NOHOLE, _SL_NOHOLE]
         # A triangle beside a 4 m rectangle: the triangle's strip at height y has length
         # ε = 2 − y; its edge 3 runs down x = 4 from the tip, α = ε/2. The three-moment
@@ -683,6 +724,75 @@ end
             err, peak = _sl_dense([D1, D2], [t1, t2], no2; state)
             @test err <= 1e-4 * peak
         end
+    end
+
+    @testset "the chained lever cap (user, 24 Dec 2026): a tip beside a tip" begin
+        # The critic's fan (round 3): A = [0, 6] × [0, h]; triangles B and C share the vertex
+        # (6, 0); C's far edge :discontinuous. At height y = s·h the line is 6, s, s: B's and
+        # C's strips vanish together, so the unchained cap (L_adj = s) left C's Δm/L ~ 1/s
+        # (C's area 0.5h, far beam +14.39 at h = 1; strip_split refused h = 10). Chained:
+        # L_eff,B = max(s, k·6) = 1.2, L_eff,C = max(s, k·1.2) = 0.24 (k = 0.2), for s ≤ 1.
+        fan(h) = ([[(0.0, 0.0), (6.0, 0.0), (6.0, h), (0.0, h)], [(6.0, 0.0), (7.0, h), (6.0, h)],
+                   [(6.0, 0.0), (8.0, h), (7.0, h)]],
+                  [[:discontinuous, :continuous, :discontinuous, :discontinuous],
+                   [:continuous, :discontinuous, :continuous], [:discontinuous, :discontinuous, :continuous]])
+        no3 = [_SL_NOHOLE, _SL_NOHOLE, _SL_NOHOLE]
+        # The far share per unit height at s: s/2 − M₂(s)/max(s, 0.24), M₂ the B|C support
+        # moment of the line 6, s, s (three-moment, ends 0, by hand):
+        # M₂ = ((216 + s³)/4 − (6 + s)s²)/(−48 − 7s) (−9/8 at the tip, finite).
+        M2(s) = ((216 + s^3) / 4 - (6 + s) * s^2) / (-48 - 7s)
+        @test Asap._strip_line_solve([6.0, 0.5, 0.5], (false, false))[4] ≈ M2(0.5) rtol = 1e-13
+        simpson(f, a, b, n) = (d = (b - a) / n; d / 3 * (f(a) + f(b) + sum((isodd(q) ? 4 : 2) * f(a + q * d) for q in 1:(n - 1))))
+        far(s) = s / 2 - M2(s) / max(s, 0.24)
+        perh = simpson(far, 0.0, 0.24, 2000) + simpson(far, 0.24, 1.0, 2000)   # 2.786 per unit h
+        @test 2.78 < perh < 2.79
+        tots = map((0.1, 1.0, 10.0)) do h
+            outs, types = fan(h)
+            em = strip_line_moments(outs, fill(_SL_X, 3), types)
+            # C's list on B|C (edge 3, α from (7, h): s = 1 − α) carries M·s/L_eff with
+            # L_eff from the reference (its own fixed point), = max(s, 0.24); the kink at
+            # s = 0.24 is a station.
+            st = em[3][3]
+            @test any(x -> x[1] ≈ 0.76, st)
+            ref(α) = only(x for x in _sl_ref_strips(outs, types, no3, h * (1 - α)) if x[1] == 3)
+            inner = [(α, m) for (α, m) in st if 0 < α < 1]
+            @test all(((α, _),) -> isapprox(ref(α)[8], max(1 - α, 0.24); rtol = 1e-12), inner)
+            @test all(((α, m),) -> isapprox(m, ref(α)[6] * (1 - α) / ref(α)[8]; rtol = 1e-10, atol = 1e-14), inner)
+            for state in (:corrected, :envelope)
+                err, peak = _sl_dense(outs, types, no3; state)
+                @test err <= 1e-4 * peak
+            end
+            ld = _sl_split(outs[3], types[3], em[3])
+            tot = _sl_total(ld[1])                               # C's far beam
+            @test tot ≈ perh * h rtol = 1e-4                     # 3efa4f8: 12.1 per h at h = 0.1, 14.4 at 1
+            @test tot + _sl_total(ld[3]) ≈ _sl_area(outs[3]) rtol = 1e-4   # the profiles: within 1e-4 × peak
+            tot
+        end
+        @test tots[1] / 0.1 ≈ tots[2] rtol = 1e-6               # scaled in y only: ∝ h
+        @test tots[3] / 10 ≈ tots[2] rtol = 1e-6
+        # The chained kink moves: A's left side moves out (L_A grows by 1 per unit), so the
+        # kink s* = k²·L_A sits at α* = 1 − k²·L_A on C's edge 3: dα*/dθ = −k² = −0.04. The
+        # stations against central differences, then the chain through strip_split_tangent.
+        outs, types = fan(1.0)
+        dA = [(-1.0, 0.0), (0.0, 0.0), (0.0, 0.0), (-1.0, 0.0)]
+        zs = [fill((0.0, 0.0), 3), fill((0.0, 0.0), 3)]
+        mvA(h) = [[(p[1] + h * q[1], p[2] + h * q[2]) for (p, q) in zip(outs[1], dA)], outs[2], outs[3]]
+        lines(h) = strip_line_moments(mvA(h), fill(_SL_X, 3), types)
+        em = lines(0.0)
+        dem = strip_line_moments_tangent(em, outs, [dA, zs...], fill(_SL_X, 3), types)
+        h = 1e-6
+        ep, emn = lines(h), lines(-h)
+        for p in 1:3, e in eachindex(em[p])
+            @test length(ep[p][e]) == length(emn[p][e]) == length(em[p][e])
+            for ((tp, mp), (tm, mm), (dt, dm)) in zip(ep[p][e], emn[p][e], dem[p][e])
+                @test dt ≈ (tp - tm) / (2h) rtol = 1e-6 atol = 1e-8
+                @test dm ≈ (mp - mm) / (2h) rtol = 1e-6 atol = 1e-8
+            end
+        end
+        q = findfirst(x -> x[1] ≈ 0.76, em[3][3])
+        @test dem[3][3][q][1] ≈ -0.04 rtol = 1e-12
+        _sl_chain_check(outs[3], types[3], fill((0.0, 0.0), 3), em[3], dem[3], ep[3], emn[3], h,
+                        (0.12345, 0.2385, 0.2415, 0.5432, 0.7585, 0.7615))   # either side of both kinks
     end
 
     @testset "B2: band ends exactly at t1 (hexagon pair)" begin
@@ -771,7 +881,7 @@ end
     end
 
     @testset "C2: strip_line_moments_tangent; the chain against finite differences" begin
-        k = Asap._STRIP_TIP_CUTOFF
+        k = Asap._STRIP_LEVER_K
         R = [(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (0.0, 2.0)]
         T = [(4.0, 0.0), (6.0, 0.0), (4.0, 2.0)]
         tR = [:discontinuous, :continuous, :discontinuous, :discontinuous]
@@ -799,30 +909,8 @@ end
         # The chain: strip_split_tangent with these dend_moments against the split of the
         # moved geometry (beams moved with it): widths either side of the kink (α ≈ 0.4 on
         # the shared edge) and every load's integral.
-        ns, bs = _sl_beams(T, tT)
-        for env in (false, true)
-            s0 = strip_split(T, bs, _SL_X, tT, 1.0; end_moments = em[2], envelope = env)
-            sd = strip_split_tangent(s0, T, dT, bs, _SL_X, tT; nodes = [ns[i] => (dT[i]..., 0.0) for i in 1:3],
-                                     end_moments = em[2], dend_moments = dem[2], envelope = env)
-            sp = (Tp = mv(T, dT, h); strip_split(Tp, _sl_beams(Tp, tT)[2], _SL_X, tT, 1.0; end_moments = ep[2], envelope = env))
-            sm = (Tm = mv(T, dT, -h); strip_split(Tm, _sl_beams(Tm, tT)[2], _SL_X, tT, 1.0; end_moments = emn[2], envelope = env))
-            for (kl, (l, d)) in enumerate(sd)
-                l isa TributaryLoad || continue
-                D(x, dx) = ForwardDiff.Dual(x, dx)
-                α = D.(l.positions, d.positions); w = D.(l.widths, d.widths)
-                at(s) = (i = clamp(searchsortedlast(ForwardDiff.value.(α), s), 1, length(α) - 1);
-                         w[i] + (w[i + 1] - w[i]) * (s - α[i]) / (α[i + 1] - α[i]))
-                for s in (0.2468, 0.3913, 0.4087, 0.6913)
-                    @test minimum(x -> abs(x - s), l.positions) > 1e-5   # off the nodes (FD at a kink)
-                    fd = (_sl_at(sp.loads[kl], s) - _sl_at(sm.loads[kl], s)) / (2h)
-                    @test ForwardDiff.partials(at(s), 1) ≈ fd rtol = 1e-6 atol = 1e-8
-                end
-                int = sum((w[q] + w[q + 1]) / 2 * (α[q + 1] - α[q]) for q in 1:(length(α) - 1))
-                fdint = (_sl_total(sp.loads[kl]) / _sl_len(sp.loads[kl]) - _sl_total(sm.loads[kl]) / _sl_len(sm.loads[kl])) / (2h)
-                @test ForwardDiff.partials(int, 1) ≈ fdint rtol = 1e-6 atol = 1e-8
-            end
-        end
-        # A tie at one point (a band end, L = k·L_adj there): the derivative is taken in the
+        _sl_chain_check(T, tT, dT, em[2], dem[2], ep[2], emn[2], h, (0.2468, 0.3913, 0.4087, 0.6913))
+        # A tie at one point (a band end, L = k × the neighbour there): the derivative is taken in the
         # seed's direction, each direction against its own one-sided difference.
         Z = [(4.0, 0.0), (4.0 + 4k, 0.0), (6.0, 2.0), (4.0, 2.0)]   # strip 4k + 0.6(2 − …) ≥ 4k
         Rz = [(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (0.0, 2.0)]
@@ -838,6 +926,7 @@ end
         end
         # Refusals: a geometry seed with end moments and no dend_moments; a seed tearing the
         # group; a seed splitting a band line; the lever cap tying along a band.
+        ns, bs = _sl_beams(T, tT)
         s0 = strip_split(T, bs, _SL_X, tT, 1.0; end_moments = em[2])
         @test _sl_throws(() -> strip_split_tangent(s0, T, dT, bs, _SL_X, tT; nodes = [ns[i] => (dT[i]..., 0.0) for i in 1:3],
                                                    end_moments = em[2]), "dend_moments is not given")
@@ -848,7 +937,7 @@ end
         outs, tys = _sl_row([4k, 4.0])
         emk = strip_line_moments(outs, [_SL_X, _SL_X], tys)
         Mk = Asap._strip_line_solve([4k, 4.0], (false, false))[2]
-        @test emk[1][2][1][2] ≈ Mk rtol = 1e-14                    # L = k·L_adj along the band: either branch
+        @test emk[1][2][1][2] ≈ Mk rtol = 1e-14                    # L = k × the neighbour along the band: either branch
         d2 = [fill((0.0, 0.0), 4), [(0.0, 0.0), (0.5, 0.0), (0.5, 0.0), (0.0, 0.0)]]
         @test _sl_throws(() -> strip_line_moments_tangent(emk, outs, d2, [_SL_X, _SL_X], tys), "ties along")
     end
@@ -907,6 +996,11 @@ end
         solve!(m1)
         r = check_equilibrium(m1)
         @test r.force_scale ≈ norm(a1.reaction[1:3]) + norm(a2.reaction[1:3]) + 1.5e3 rtol = 1e-12
+        # Widths 1, −1, 1: net force and moment 0, so the reactions vanish too; without the
+        # ∫|q| scale the check's limit is 1e-8 × rounding and it fails (0092 round 4, §10).
+        m2 = Model([a1, a2], [e], AbstractLoad[TributaryLoad(e, [0.0, 0.5, 1.0], [1.0, -1.0, 1.0], 1.0e3)])
+        solve!(m2)
+        @test check_equilibrium(m2).force_scale >= 1.5e3
 
         # pressure_seed takes any split, whatever its state: the split's loads are linear in
         # the pressure in every state, so `dp` per load is the exact derivative (a corrected

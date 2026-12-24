@@ -316,11 +316,13 @@ fastened deck): the load is then upward there (a negative width).
   and winding (entry `i` is the edge from `outline[i]` to `outline[i + 1]`, as `beams[i]`;
   remapped with the edges when the outline is clockwise), a station list `(t, m)`: `t`
   from 0 at `outline[i]` to 1, non-decreasing, a `t` repeated once a jump (left value,
-  then right value); `m` the support moment per unit strip width (measured across the
-  axis) at unit pressure, hogging positive (negative, sagging, at a support with net
-  uplift): N·m/m per Pa, m² in SI. Linear between stations. Zero on every edge that is not
-  `:continuous`. [`strip_line_moments`](@ref) builds them; a caller with Quantities
-  converts with a named unit.
+  then right value); `m` the strip-end moment the share uses, per unit strip width
+  (measured across the axis) at unit pressure, hogging positive (negative, sagging, at a
+  support with net uplift): N·m/m per Pa, m² in SI; the strip's end takes `L/2 + Δm/L`.
+  Linear between stations. Zero on every edge that is not `:continuous`.
+  [`strip_line_moments`](@ref) builds them as share-equivalent moments (the support moment
+  × `L/L_eff` where its lever cap acts: not support moments there); a caller with
+  Quantities converts with a named unit.
 - `envelope::Bool`: the envelope state; needs `end_moments`.
 The profile breaks at every projected vertex, every station of the strip's two edges and
 (envelope) every point where the half and corrected shares cross, then refines as the
@@ -330,8 +332,11 @@ form from the end moments (envelope). Throws an `ArgumentError` for `end_moments
 axes (naming the cell; an interim refusal), `envelope` without `end_moments`, a station
 list that breaks the rules above (naming the edge), and a supported strip that shrinks to
 nothing (`L ≤ ltol`) where its end moments differ by more than `L ×` the largest station
-moment `/ ltol` (`Δm/L` unbounded there, naming the cell; end moments from
-[`strip_line_moments`](@ref) never do: its lever cap scales them by `L/L_eff`).
+moment `/ ltol` (`Δm/L` unbounded there, naming the cell). End moments from
+[`strip_line_moments`](@ref) are share-equivalent, `ΔM·L/L_eff`, and vanish with `L` at a
+tip: its chained lever cap keeps `L_eff ≥ k^d ×` the nearest strip of finite length on the
+line (`d` strips away), so they pass this check in every case tested, the round-3 critic's
+fan included.
 
 Throws an `ArgumentError` naming the edge, beam, hole, strip or point for: lengths that
 do not match, an unknown edge type, a beam on a free edge or none on another edge,
@@ -633,8 +638,9 @@ One sweep over every one-axis strip of the cell (frame 1 of [`_grashof_frames`](
 `ems` the end moments per loop edge): refuses a strip free at both ends (as the one-way
 partition), refuses a supported strip that shrinks to nothing (length ≤ `ltol`) at a point
 where its end moments differ by more than `L·mscale/ltol` (`mscale` the largest station
-moment; `Δm/L` is unbounded there; `strip_line_moments`' moments vanish with `L` near a tip,
-its lever cap scales them by `L/L_eff`, so this refuses only end moments from elsewhere),
+moment; `Δm/L` is unbounded there; `strip_line_moments`' share-equivalent moments
+`ΔM·L/L_eff` vanish with `L` near a tip, its chained lever cap keeping `L_eff` away from
+zero, so they pass in every case tested),
 and returns the envelope state's surplus over the area, `∫ |mᵢ − mⱼ|/L dt` over the supported strips (one end gains
 `max(0, (mᵢ − mⱼ)/L)` per unit width, the other none). Exact: between the strip band
 lines and the stations of both end edges, `Δm` and `L` are affine in `t`, so each piece
@@ -678,9 +684,9 @@ function _moment_sweep(segs, bands, types, ems, ltol::Float64, outline)
                     Lx <= ltol && abs(Dx) > 1e-12 * mscale + Lx * mscale / ltol && throw(ArgumentError(
                         "strip_split: the one-way strip at t = $tx m (along the axis normal) shrinks " *
                         "to nothing between edges $eL and $eR of the cell $outline, whose end moments " *
-                        "differ there ($Dx m²): its moment-corrected share Δm/L is unbounded. These end " *
-                        "moments are not strip_line_moments' (its lever cap scales a strip's end moments by " *
-                        "L/L_eff, 0092 MT1)."))
+                        "differ there ($Dx m²): its moment-corrected share Δm/L is unbounded. End moments " *
+                        "must vanish with L at a tip, as strip_line_moments' share-equivalent ΔM·L/L_eff do " *
+                        "(its chained lever cap, 0092 MT1)."))
                 end
                 surplus += _abs_ratio_integral(Da, Dz, La, Lz, h, 1e-12 * mscale)
             end

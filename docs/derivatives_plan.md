@@ -268,7 +268,7 @@ TributaryLoad profile (breakpoints, widths, moment profile); **α** floor membra
 | buckling λᵢ (`buckling_tangent`) | case | F/A⁵ ES | F/A ES | n/a (frames only, throws on shells) | F/A ES | F/A ES (item 10) | n/a |
 | P-Δ u (`pdelta_tangent`, `pdelta_adjoint`) | case | F PS; A PS | F PS; A PS | n/a (frames only) | F PS; A PS | F PS; A PS (item 10) | n/a |
 | strip_split loads (`strip_split_tangent`) | — | F SST (cell geometry); A not needed⁶ | n/a | n/a | n/a | n/a | n/a |
-| strip-line end moments (`strip_line_moments_tangent`, 0092 MT1; into `strip_split_tangent`'s `dend_moments`) | — | F `test_strip_line.jl` C2 (panel geometry, the moving lever-cap kink); A not needed⁶ | n/a | n/a | n/a | n/a | n/a |
+| strip-line end moments (`strip_line_moments_tangent`, 0092 MT1; into `strip_split_tangent`'s `dend_moments`) | — | F `test_strip_line.jl` C2 and the fan (panel geometry, the moving lever-cap kinks, chained ones included); A not needed⁶ | n/a | n/a | n/a | n/a | n/a |
 
 1. Through `demand_tangent`'s `:u` rows (basis), equal to the case path on one column (BT
    "agrees with the single-case method").
