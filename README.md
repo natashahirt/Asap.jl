@@ -154,8 +154,10 @@ for k in 1:2  # Each floor level
             )
             level_id = k == 1 ? :floor1 : :floor2
             
-            # Shell() auto-triangulates any polygon!
-            append!(shell_elements, Shell(corners, slab_section; edge_support_type = :pinned, id=level_id))
+            # Shell() auto-triangulates any polygon; 1 m triangles keep the model small enough
+            # for the dense modal analysis below (the 0.25 m default gives ~30k DOFs)
+            append!(shell_elements, Shell(corners, slab_section; target_edge_length = 1.0,
+                                          edge_support_type = :pinned, id=level_id))
         end
     end
 end
