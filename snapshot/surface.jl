@@ -162,7 +162,7 @@
         "StiffnessFactor" => ["has_geometric::Bool"],
         "TributaryLoad" => ["element::FrameElement", "positions::_Frozen{Float64}", "widths::_Frozen{Float64}", "pressure::Float64", "direction::Tuple{Float64, Float64, Float64}", "moment_positions::_Frozen{Float64}", "moments::_Frozen{Tuple{Float64, Float64, Float64}}", "loadID::Int64", "id::Symbol"],
         "TributarySplit" => ["loads::Vector{TributaryLoad}", "node_loads::Vector{NodeLoad}"],
-        "ZoneMap" => ["id::Symbol", "centre::Tuple{Float64, Float64}", "loops::Vector{Vector{Tuple{Float64, Float64}}}", "nodes::Vector{Node}", "W::SparseMatrixCSC{Float64, Int64}", "shells::Vector{ShellTri3}"],
+        "ZoneMap" => ["id::Symbol", "centre::Tuple{Float64, Float64}", "loops::Vector{Vector{Tuple{Float64, Float64}}}", "nodes::Vector{Node}", "W::SparseMatrixCSC{Float64, Int64}"],
     ),
     methods = Dict{String, Vector{String}}(
         "AreaLoad" => ["AreaLoad(shell::ShellElement, load_vector::AbstractVector{<:Real}; id::Symbol)", "AreaLoad(shell::ShellElement, pressure::Real; direction::Tuple{Float64, Float64, Float64}, id::Symbol)", "AreaLoad(shells::AbstractVector{S}, load_vector::AbstractVector{<:Real}; id::Symbol) where {S<:ShellElement}", "AreaLoad(shells::AbstractVector{S}, pressure::Real; direction::Tuple{Float64, Float64, Float64}, id::Symbol) where {S<:ShellElement}"],
@@ -195,7 +195,7 @@
         "StiffnessFactor" => ["StiffnessFactor(_F, _model, _edits, _generation, _dofs, _G, _hold, _exclude_shells, has_geometric, _Kg, _colptr, _rowval)", "StiffnessFactor(_F::SparseArrays.CHOLMOD.Factor{Float64, Int64}, _model::Model, _edits::NTuple{5, Int64}, _generation::Int64, _dofs::Vector{Int64}, _G::Union{Nothing, SparseMatrixCSC{Float64, Int64}}, _hold::Vector{Int64}, _exclude_shells::Bool, has_geometric::Bool, _Kg::Union{Nothing, SparseMatrixCSC{Float64, Int64}}, _colptr::Vector{Int64}, _rowval::Vector{Int64})"],
         "TributaryLoad" => ["TributaryLoad(element::FrameElement{R}, positions::Vector{Float64}, widths::AbstractVector{<:Real}, pressure::Real, direction::Tuple{Float64, Float64, Float64}; id::Symbol, moment_positions::Vector{Float64}, moments::Vector{Tuple{Float64, Float64, Float64}}) where {R}", "TributaryLoad(element::FrameElement{R}, positions::Vector{Float64}, widths::AbstractVector{<:Real}, pressure::Real; id::Symbol, moment_positions::Vector{Float64}, moments::Vector{Tuple{Float64, Float64, Float64}}) where {R}"],
         "TributarySplit" => ["TributarySplit(loads, node_loads)", "TributarySplit(loads::Vector{TributaryLoad}, node_loads::Vector{NodeLoad})"],
-        "ZoneMap" => ["ZoneMap(id, centre, loops, nodes, W, shells)", "ZoneMap(id::Symbol, centre::Tuple{Float64, Float64}, loops::Vector{Vector{Tuple{Float64, Float64}}}, nodes::Vector{Node}, W::SparseMatrixCSC{Float64, Int64}, shells::Vector{ShellTri3})"],
+        "ZoneMap" => ["ZoneMap(id, centre, loops, nodes, W, _shells)", "ZoneMap(id::Symbol, centre::Tuple{Float64, Float64}, loops::Vector{Vector{Tuple{Float64, Float64}}}, nodes::Vector{Node}, W::SparseMatrixCSC{Float64, Int64}, _shells::Vector{ShellTri3})"],
         "add_springs!" => ["add_springs!(model::Model, spring::Spring)", "add_springs!(model::Model, springs::AbstractVector{Spring})"],
         "assemble_geometric_stiffness" => ["assemble_geometric_stiffness(model::Model, σ_uniform::Vector{Float64})", "assemble_geometric_stiffness(model::Model; state::Union{Nothing, Symbol})"],
         "assemble_mass_matrix" => ["assemble_mass_matrix(model::Model; type::MassMatrixType)"],

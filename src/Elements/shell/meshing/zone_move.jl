@@ -16,11 +16,13 @@ so a move is linear in the loop vertices: `X = W V`, and `dX/dp = W dV/dp` exact
 - `loops` (m, plan): the control loops at build, innermost first (the footprint, then any
   loop between, such as a d/2 section), the last the zone's outline, which never moves.
 - `nodes`: the zone nodes the map places: every node of the zone's triangles strictly
-  inside the outline. Nodes on the outline are not listed and never move.
+  inside the outline, in the order of `W`'s rows (a node seed through a move is
+  `nodes[i] => W[i, :] · dV/dp`). Nodes on the outline are not listed and never move.
 - `W`: `length(nodes) × (1 + Σ length(loops))`, at most four entries per row, each row
   summing to 1. Column 1 is the centre; then the loops' vertices in order.
-- `shells`: the triangles with a node in `nodes` (the triangles a move changes, checked
-  by [`move_zones!`](@ref)).
+
+The fields are read-only: the map is frozen at build, and a changed field (a vector
+edited in place) would place the nodes by a map that is no longer the build's.
 """
 struct ZoneMap
     id::Symbol
@@ -28,7 +30,7 @@ struct ZoneMap
     loops::Vector{Vector{NTuple{2, Float64}}}
     nodes::Vector{Node}
     W::SparseMatrixCSC{Float64, Int}
-    shells::Vector{ShellTri3}
+    _shells::Vector{ShellTri3}   # the triangles with a node in `nodes`, checked by move_zones!
 end
 
 """
@@ -241,7 +243,7 @@ function move_zones!(model::Model, shells::AbstractVector{ShellTri3}, regions::V
         end
     end
     for (z, _) in moves
-        bad = [s for s in z.shells if !shell_shape_ok(s, min_angle)]
+        bad = [s for s in z._shells if !shell_shape_ok(s, min_angle)]
         if !isempty(bad)
             where_ = [nd.position for nd in argmin(_shell_min_angle, bad).nodes]
             restore()
