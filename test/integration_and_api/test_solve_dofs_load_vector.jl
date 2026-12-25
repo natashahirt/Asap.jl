@@ -10,7 +10,8 @@ using Asap, Test, LinearAlgebra
         els = Element[Element(n[1], n[2], sec), Element(n[2], n[3], sec), Element(n[3], n[4], sec)]
         loads = AbstractLoad[NodeForce(n[2], [4e3, 0.0, -1e3]),                            # N
                              LineLoad(els[2], [0.0, 0.0, -2e3]),                           # N/m: pf ≠ 0
-                             NodeForce(n[1], [0.0, 0.0, -5e2])]                            # on a support
+                             NodeForce(n[1], [0.0, 0.0, -5e2]),                            # on a support
+                             LineLoad(els[2], [0.0, 1.5e3, 0.0])]                          # N/m, lateral
         fm = Model(n, els, loads)
         if link
             t = Node([5.0, 0.0, 3.5], :free); push!(fm.nodes, t)
@@ -29,13 +30,26 @@ using Asap, Test, LinearAlgebra
         @test issubset(d, m._freeDOFs) && allunique(d)
         p = load_vector(m)
         @test length(p) == m.nDOFs
-        @test p == m._P .- m._Pf                       # the production assembly, independent of the kernels
-        # a UDL w on a member of length L: −pf holds wL/2 at each end (N), its own oracle
+        @test p == m._P .- m._Pf                       # consistency with the stored assembly (not an oracle)
+        # a UDL w on a member of length L, the independent oracle: −pf holds wL/2 at each end (N)
+        # and the fixed-end moments ±wL²/12 (N·m) at the rotations about y. Sign by virtual work:
+        # a rotation +θy at the left end moves the member by −θ·x(1 − x/L)² in z, which the load
+        # w_z = −2e3 N/m does work +2e3·L²/12 on, so θy gets +wL²/12 at node 2 and −wL²/12 at node 3.
         ll = load_vector(m; loads = m.loads[2:2])
         n2, n3 = m.nodes[2], m.nodes[3]
         @test ll[n2.globalID[3]] ≈ -2e3 * 5.0 / 2 rtol = 1e-14
         @test ll[n3.globalID[3]] ≈ -2e3 * 5.0 / 2 rtol = 1e-14
         @test ll[n2.globalID[1]] == 0.0 && ll[n2.globalID[2]] == 0.0
+        @test ll[n2.globalID[5]] ≈ 2e3 * 5.0^2 / 12 rtol = 1e-14
+        @test ll[n3.globalID[5]] ≈ -2e3 * 5.0^2 / 12 rtol = 1e-14
+        @test maximum(abs, ll[[n2.globalID[4], n2.globalID[6], n3.globalID[4], n3.globalID[6]]]) <= 1e-14 * 2e3 * 5.0^2 / 12
+        # the lateral UDL w_y = 1.5e3 N/m reaches the kernel's other bending plane: a rotation +θz
+        # at the left end moves the member by +θ·x(1 − x/L)² in y, so θz gets +w_y L²/12 at node 2
+        # and −w_y L²/12 at node 3, and each end +w_y L/2 in y
+        ly = load_vector(m; loads = m.loads[4:4])
+        @test ly[n2.globalID[6]] ≈ 1.5e3 * 5.0^2 / 12 rtol = 1e-14
+        @test ly[n3.globalID[6]] ≈ -1.5e3 * 5.0^2 / 12 rtol = 1e-14
+        @test ly[[n2.globalID[2], n3.globalID[2]]] ≈ fill(1.5e3 * 5.0 / 2, 2) rtol = 1e-14
         if !link                                       # F = (p − pf)[dofs]
             @test F[:, 1] == p[d]
             @test F[:, 2] == load_vector(m; loads = m.loads[2:2])[d]
