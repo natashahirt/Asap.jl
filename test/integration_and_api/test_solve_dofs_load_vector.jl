@@ -29,6 +29,13 @@ using Asap, Test, LinearAlgebra
         @test issubset(d, m._freeDOFs) && allunique(d)
         p = load_vector(m)
         @test length(p) == m.nDOFs
+        @test p == m._P .- m._Pf                       # the production assembly, independent of the kernels
+        # a UDL w on a member of length L: −pf holds wL/2 at each end (N), its own oracle
+        ll = load_vector(m; loads = m.loads[2:2])
+        n2, n3 = m.nodes[2], m.nodes[3]
+        @test ll[n2.globalID[3]] ≈ -2e3 * 5.0 / 2 rtol = 1e-14
+        @test ll[n3.globalID[3]] ≈ -2e3 * 5.0 / 2 rtol = 1e-14
+        @test ll[n2.globalID[1]] == 0.0 && ll[n2.globalID[2]] == 0.0
         if !link                                       # F = (p − pf)[dofs]
             @test F[:, 1] == p[d]
             @test F[:, 2] == load_vector(m; loads = m.loads[2:2])[d]
