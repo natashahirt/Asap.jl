@@ -187,7 +187,7 @@ function rec_model!(d, m; elements = true)
     # 0067 U-h underscored `compliance`; read whichever the tree has (drop with the C4 shim)
     hasproperty(m, :_compliance) ? (d["compliance"] = _f(m._compliance)) :
         hasproperty(m, :compliance) && (d["compliance"] = _f(getproperty(m, :compliance)))
-    d["freeDOFs"] = copy(m._freeDOFs)
+    d["freeDOFs"] = copy(_fld(m, :freeDOFs))
     nd = sub!(d, "nodes")
     for (i, n) in enumerate(m.nodes)
         rec_node!(sub!(nd, string(i)), n)
@@ -229,7 +229,7 @@ solver's problem, not a neighbour of it. A model whose links tie DOFs (proposal 
 piece 5) records the reduced problem, `(TᵀKT, TᵀBT)` on the DOFs no link ties (`_linked`)."""
 function rec_modal!(d, r, m)
     harvest!(d, "result", _modal_rec(r)); d["result"]["mode_shapes"] = _signfix(r.mode_shapes)
-    free = m._freeDOFs
+    free = _fld(m, :freeDOFs)
     K = Matrix(m.S)[free, free]
     Mf = zeros(m.nDOFs, m.nDOFs); assemble_mass_matrix!(Mf, m; type = r.mass_type)
     M = Mf[free, free]
@@ -256,7 +256,7 @@ _linked(m) = hasfield(Model, :_T) && isdefined(Asap, :_eigen_reduction) && m._T 
 function rec_buckling!(d, r, m; σ = nothing)
     harvest!(d, "result", r); d["result"]["mode_shapes"] = _signfix(r.mode_shapes)
     delete!(d["result"], "n_modes")      # 0067 D-6: dropped, = length(load_factors); not recorded on any tree
-    free = m._freeDOFs
+    free = _fld(m, :freeDOFs)
     Kgfull = σ === nothing ? _buckling_pencil(m) : assemble_geometric_stiffness(m, σ)
     K = Matrix(m.S[free, free])
     Kg = Matrix(Kgfull[free, free])
@@ -286,7 +286,7 @@ function _rec_system!(d, K, B, free)
 end
 function _exact_roots(m, r)
     prob = Asap._BucklingProblem(m)
-    dofs = _linked(m) ? prob.dofs : m._freeDOFs           # the reduced DOFs with links (0061)
+    dofs = _linked(m) ? prob.dofs : _fld(m, :freeDOFs)           # the reduced DOFs with links (0061)
     for i in eachindex(r.load_factors)
         φ = r.mode_shapes[dofs, i]
         all(iszero, φ) && continue
@@ -647,7 +647,7 @@ function snap_frame!(R)
     U = _snap_solve(m, cases)
     d["solve_cases"] = _f(U isa AbstractMatrix ? U : reduce(hcat, U))
     # cached-factor responses
-    f = zeros(m.nDOFs); f[m._freeDOFs[1:3:end]] .= 1.0e3
+    f = zeros(m.nDOFs); f[_fld(m, :freeDOFs)[1:3:end]] .= 1.0e3
     fs = factor_stiffness(m)
     d["linear_response"] = _f(linear_response(m, fs, f))
     n = m.nodes[3]
@@ -655,7 +655,7 @@ function snap_frame!(R)
     vp = _snap_unit(m, m.nodes[6].globalID[2]); vp[m.nodes[1].globalID[2]] -= 1.0
     harvest!(d, "drift_pair", drift_participation(m, fs, m.u, vp))
     harvest!(d, "drift_node", drift_participation(m, fs, m.u, _snap_unit(m, m.nodes[8].globalID[3])))
-    V = zeros(m.nDOFs, 3); V[m._freeDOFs[2], 1] = 1; V[m._freeDOFs[7], 2] = 1; V[m._freeDOFs[11], 3] = -1
+    V = zeros(m.nDOFs, 3); V[_fld(m, :freeDOFs)[2], 1] = 1; V[_fld(m, :freeDOFs)[7], 2] = 1; V[_fld(m, :freeDOFs)[11], 3] = -1
     harvest!(d, "drift_batched", drift_participation(m, fs, m.u, V))
     rec_modal_types!(d, m, 6)
     return d
