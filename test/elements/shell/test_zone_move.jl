@@ -147,7 +147,9 @@ _zm_area(s) = (p = s.nodes[1].position; q = s.nodes[2].position; r = s.nodes[3].
         mu, su = _zm_model(c1, c2; processed = false)
         zu = zone_map(su, _ZM_C, _zm_loops(c1, c2); id = :c7)
         now = [n.position for n in zu.nodes]
-        @test_throws r"^move_zones!: the model was never processed" move_zones!(mu, su, _zm_regions(0.5, 0.5), [zu => _zm_loops(0.5, 0.5)])
+        # the shown error is "ArgumentError: move_zones!: …", so no ^ anchor: the type and the message apart
+        @test_throws ArgumentError move_zones!(mu, su, _zm_regions(0.5, 0.5), [zu => _zm_loops(0.5, 0.5)])
+        @test_throws r"move_zones!: the model was never processed" move_zones!(mu, su, _zm_regions(0.5, 0.5), [zu => _zm_loops(0.5, 0.5)])
         @test all(i -> zu.nodes[i].position === now[i], eachindex(zu.nodes))
     end
 
