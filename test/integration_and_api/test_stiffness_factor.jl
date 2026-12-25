@@ -49,7 +49,7 @@ function _sf_plate()
     return m, grid
 end
 
-_sf_rhs(m) = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
+_sf_rhs(m) = m._P[m._freeDOFs] - m._Pf[m._freeDOFs]
 
 
 @testset "StiffnessFactor (A-8 piece 1a)" begin
@@ -58,13 +58,13 @@ _sf_rhs(m) = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
         f = factor_stiffness(m)
         @test f._model === m
         @test f._G === nothing
-        @test f._dofs == m.freeDOFs
+        @test f._dofs == m._freeDOFs
         @test f._generation == m._stiffness_generation
         @test f._edits == Asap._counts(m._log)          # 0060 §2.8: the log's counts replace the record
         U = f._F \ _sf_rhs(m)
         Asap._first_order_state!(m, "test")
         assert_equilibrium(m)
-        @test m.u[m.freeDOFs] == U                     # same matrix, same factorisation: bitwise
+        @test m.u[m._freeDOFs] == U                     # same matrix, same factorisation: bitwise
     end
 
     @testset "an unprocessed model is refused" begin
@@ -119,11 +119,11 @@ _sf_rhs(m) = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
         n2, n3 = m.nodes[2], m.nodes[3]
         n2.dof = Bool[false, true, true, true, true, true]
         n3.dof = Bool[false, true, true, true, true, true]
-        free0 = copy(m.freeDOFs)
+        free0 = copy(m._freeDOFs)
         process!(m)
-        @test length(m.freeDOFs) == length(free0) - 2
+        @test length(m._freeDOFs) == length(free0) - 2
         @test first(factor_events(() -> refactor!(f, m), () -> f)) == [:factor]
-        @test f._dofs == m.freeDOFs
+        @test f._dofs == m._freeDOFs
         @test f._F \ _sf_rhs(m) == factor_stiffness(m)._F \ _sf_rhs(m)
     end
 
@@ -201,7 +201,7 @@ _sf_rhs(m) = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
         G = f._G
         slave = links[1].nodeB.globalID
         @test isempty(intersect(f._dofs, slave))
-        @test f._dofs == setdiff(m.freeDOFs, slave)
+        @test f._dofs == setdiff(m._freeDOFs, slave)
         Ur = f._F \ (transpose(G) * (m._P .- m._Pf))[f._dofs]
         u = zeros(m.nDOFs)
         u[f._dofs] = Ur
@@ -306,7 +306,7 @@ _sf_rhs(m) = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
         @test fg.has_geometric
         @test_throws ArgumentError refactor!(fg, m)
         @test refactor!(fg, m; geometric_stiffness = Kg) === fg
-        K = Symmetric((m.S + Kg)[m.freeDOFs, m.freeDOFs])
+        K = Symmetric((m.S + Kg)[m._freeDOFs, m._freeDOFs])
         @test fg._F \ _sf_rhs(m) ≈ K \ _sf_rhs(m) rtol = 1e-12
 
         ml, links = _sf_linked()

@@ -43,17 +43,17 @@ mutable struct Model{F<:FrameElement, S<:ShellElement}
     nNodes::Int64
     nFrameElements::Int64
     nShellElements::Int64
-    DOFs::Vector{Bool}
+    _DOFs::Vector{Bool}
     nDOFs::Int64
-    freeDOFs::Vector{Int64}
-    fixedDOFs::Vector{Int64}
+    _freeDOFs::Vector{Int64}
+    _fixedDOFs::Vector{Int64}
     S::SparseMatrixCSC{Float64,Int64}
     _P::Vector{Float64}
     _Pf::Vector{Float64}
     u::Vector{Float64}
     reactions::Vector{Float64}
-    compliance::Float64
-    processed::Bool
+    _compliance::Float64
+    _processed::Bool
     _elemental_loads::Union{Nothing, Vector{Vector{AbstractLoad}}}  # Lazy per-element load index (get_elemental_loads); reset by process! and update!
     _scatter::Union{Nothing, _ScatterMap}  # Cached nzval positions for in-place S updates
     _stiffness_generation::Int  # Bumped by every write of S or of the DOF set (StiffnessFactor validity)

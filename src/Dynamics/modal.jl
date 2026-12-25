@@ -169,7 +169,7 @@ println("First natural frequency: \$(result.omegas[1] / 2π) Hz")
 """
 function modal_analysis(model::Model; n_modes::Int = 6,
                         mass_type::MassMatrixType = MASS_CONSISTENT)
-    if !model.processed
+    if !model._processed
         throw(ArgumentError("modal_analysis: the model must be processed first; call process!(model)."))
     end
     _check_synced(model._log, _VALUES, "modal_analysis")   # S and the mass hold the inputs (0060)
@@ -309,7 +309,7 @@ model as it is now (a result from another model state), or `M_ff` is not positiv
 """
 function modal_participation(model::Model, r::ModalResult)
     M, B, F, red = _participation_state(model, r, "modal_participation")
-    fr = model.freeDOFs                             # φ is zero on the supports
+    fr = model._freeDOFs                             # φ is zero on the supports
     Γ = transpose(r.mode_shapes[fr, :]) * B[fr, :]
     Br = _reduce(red, B)
     total = vec(sum(Br .* (F \ Br); dims = 1))
@@ -328,7 +328,7 @@ end
 """Checks of a participation call; returns the mass, `B = M·r` (nDOFs × 3), the
 Cholesky factor of the reduced `M_ff` and the reduction (`_eigen_reduction`)."""
 function _participation_state(model::Model, r::ModalResult, who::String)
-    model.processed || throw(ArgumentError("$who: process! the model and run modal_analysis first."))
+    model._processed || throw(ArgumentError("$who: process! the model and run modal_analysis first."))
     _check_synced(model._log, _VALUES, who)   # the mass holds the inputs (0060 §2.7)
     size(r.mode_shapes) == (model.nDOFs, length(r.omegas)) || throw(DimensionMismatch(
         "$who: the result's mode shapes are $(size(r.mode_shapes)); the model has $(model.nDOFs) DOFs."))

@@ -41,7 +41,7 @@ using Unitful
     # For uniform load w=1000 N/m on L=10m fixed-fixed beam:
     # Each vertical reaction = wL/2 = 5000 N
     # Fixed-end moment = wL²/12 = 8333.33 N*m
-    reactions = model.reactions[model.fixedDOFs]
+    reactions = model.reactions[model._fixedDOFs]
     nonzero_reactions = reactions[reactions .!= 0]
     
     # Check vertical reactions (should be ~5000 N each)
@@ -106,7 +106,7 @@ using Unitful
     # Extract reactions (planarized 2D: Fy, Mz at each node)
     # In Asap's convention for planarized model with load in -Z → -Y:
     # fixedDOFs order: [Fy1, Mz1, Fy2, Mz2]
-    reactions_trap = model_trap.reactions[model_trap.fixedDOFs]
+    reactions_trap = model_trap.reactions[model_trap._fixedDOFs]
     nonzero_trap = reactions_trap[reactions_trap .!= 0]
     
     println("Trapezoidal load intensities: ", intensities(trib_trap), " N/m")

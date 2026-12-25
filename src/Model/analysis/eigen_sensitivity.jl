@@ -160,7 +160,7 @@ _dM_element(::Spring, ::_SeedIndex, ::MassMatrixType) = zeros(6, 6)
 the modes were solved on (`_eigen_reduction`, through the model's links, 0061 §3.1)."""
 function _modal_state(model, r::ModalResult, modes, who::String)
     _require_tangent_backend()
-    model.processed || throw(ArgumentError("$who: process! the model and run modal_analysis first."))
+    model._processed || throw(ArgumentError("$who: process! the model and run modal_analysis first."))
     _check_synced(model._log, _LOADS, who)            # Kf below is read from S (0060)
     size(r.mode_shapes) == (model.nDOFs, length(r.omegas)) || throw(DimensionMismatch(
         "$who: the result's mode shapes are $(size(r.mode_shapes)); the model has " *
@@ -697,7 +697,7 @@ function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, 
                           modes::AbstractVector{<:Integer}, seeds::AbstractVector{ParameterSeed})
     who = "buckling_tangent"
     _require_tangent_backend()
-    model.processed || throw(ArgumentError("$who: process! the model and run solve_buckling! first."))
+    model._processed || throw(ArgumentError("$who: process! the model and run solve_buckling! first."))
     _check_frames_only(model, who)
     nm = length(r.load_factors)
     size(r.mode_shapes) == (model.nDOFs, nm) || throw(DimensionMismatch(

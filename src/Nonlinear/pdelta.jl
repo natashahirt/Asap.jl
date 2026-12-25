@@ -107,7 +107,7 @@ function solve_pdelta!(model::Model;
     # Initial linear solve (pure path; processes the model if needed)
     _first_order_state!(model, "solve_pdelta!")
     
-    isempty(model.freeDOFs) && return PDeltaResult(0, NaN)   # no free DOFs: no sway, ratio undefined
+    isempty(model._freeDOFs) && return PDeltaResult(0, NaN)   # no free DOFs: no sway, ratio undefined
     
     # Store first-order displacement for amplification calculation
     u_first = copy(model.u)
@@ -224,7 +224,7 @@ function _post_process_pdelta!(model::Model)
     dPf = _pdelta_load_shift!(model, true)             # adds R·(Q_e(N) − Q_e) to them
     Kg = _with_link_kg(model, Kg, dPf)                 # the links' own term (0061 Q2, A-765)
     reactions!(model; geometric_stiffness = Kg)
-    fx = model.fixedDOFs
+    fx = model._fixedDOFs
     T = model._T                                       # r = Gᵀ((S + ΔK)u − P + Pf + dPf) (0061)
     model.reactions[fx] .+= T === nothing ? dPf[fx] : (transpose(T.G) * dPf)[fx]
     post_process_nodes!(model)

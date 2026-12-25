@@ -169,7 +169,7 @@ end
         m = Model(nodes, els, Asap.AbstractLoad[NodeForce(nodes[4], [0.0, 0.0, -1.0e5])])
         Asap._first_order_state!(m, "test")
         res = solve_buckling!(m; n = 4)
-        λ, Φ = res.load_factors, res.mode_shapes[m.freeDOFs, :]
+        λ, Φ = res.load_factors, res.mode_shapes[m._freeDOFs, :]
         @test abs(λ[2] / λ[1] - 1) < 1e-12 && abs(λ[4] / λ[3] - 1) < 1e-12   # two double pairs
         # solve_buckling!'s problem: K(λ)φ = 0 of the exact element (0062 §4)
         prob = Asap._BucklingProblem(m)

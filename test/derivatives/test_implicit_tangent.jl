@@ -87,7 +87,7 @@ _tg_strip_w(; kw...) = (m = _tg_strip(; kw...); m[1].u[m[2][4, 1].globalID[3]])
         @test isapprox(dδdL, _tg_fd(L -> _tg_tip_uz(L, E0), L0); rtol = _TG_FD_RTOL)
         @test isapprox(dδdE, _tg_fd(E -> _tg_tip_uz(L0, E), E0); rtol = _TG_FD_RTOL)
         # The fixed DOFs do not move.
-        @test all(iszero, du[model.fixedDOFs, :])
+        @test all(iszero, du[model._fixedDOFs, :])
     end
 
     @testset "(b) shell strip: FD" begin

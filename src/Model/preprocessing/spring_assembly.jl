@@ -109,7 +109,7 @@ function add_springs!(model::Model, springs::AbstractVector{Spring})
     isempty(new) && return model
     # It writes S's spring part from the elements' stored K, so a processed model must have
     # no pending edit; it marks nothing and syncs nothing (0060 §2.4).
-    if model.processed
+    if model._processed
         _check_synced(model._log, _LOADS, "add_springs!")
         for spring in new          # before anything is stored: a refused spring is not kept
             _check_element_nodes(model, spring, (spring.node,))   # A-51(a)
@@ -120,7 +120,7 @@ function add_springs!(model::Model, springs::AbstractVector{Spring})
     end
     append!(parent(model.springs), new)
     make_ids!(model.springs)
-    model.processed || return model
+    model._processed || return model
     _update_S_values!(model)                      # the elements, then every stored spring
     model._u_generation = typemin(Int)            # u is of the old S: solve again (0060 §2.7a)
     return model

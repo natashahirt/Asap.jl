@@ -205,7 +205,7 @@ buckling pencil), with no J₀ check.
 """
 function _assemble_geometric_stiffness(model::Model, end_forces::Bool; first_order::Bool = false)
     _check_solved(model, "assemble_geometric_stiffness")   # reads element.forces (0060 §2.7a)
-    model.processed || throw(ArgumentError("Model must be processed. Call process!(model) first."))
+    model._processed || throw(ArgumentError("Model must be processed. Call process!(model) first."))
 
     I, J, V = _kg_contributions(144 * length(model.frame_elements) + 324 * length(model.shell_elements))
     buf = Matrix{Float64}(undef, 12, 12)
@@ -459,7 +459,7 @@ Kg = assemble_geometric_stiffness(model, [-1000.0, 0.0, 0.0])
 ```
 """
 function assemble_geometric_stiffness(model::Model, σ_uniform::Vector{Float64})
-    model.processed || throw(ArgumentError("Model must be processed. Call process!(model) first."))
+    model._processed || throw(ArgumentError("Model must be processed. Call process!(model) first."))
     _check_synced(model._log, _VALUES, "assemble_geometric_stiffness")   # 0060 §2.7
     isempty(model.frame_elements) || throw(ArgumentError(
         "assemble_geometric_stiffness(model, σ_uniform): the model has " *

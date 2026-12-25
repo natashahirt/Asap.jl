@@ -59,7 +59,7 @@ end
 
 """Every ω² of the model's free-DOF pencil, ascending (an independent dense solve)."""
 function _ec_modal_spectrum(m, mass_type)
-    f = m.freeDOFs
+    f = m._freeDOFs
     K = Matrix(m.S)[f, f]
     M = zeros(m.nDOFs, m.nDOFs); assemble_mass_matrix!(M, m; type = mass_type); M = M[f, f]
     return sort(eigvals(Symmetric((K + K') / 2), Symmetric((M + M') / 2)))
@@ -67,7 +67,7 @@ end
 
 """Every μ = 1/λ of the free-DOF buckling pencil (−K_G)φ = μKφ, ascending."""
 function _ec_pencil_mu(m, Kg)
-    f = m.freeDOFs
+    f = m._freeDOFs
     K = Matrix(m.S)[f, f]; G = -Matrix(Kg)[f, f]
     return sort(eigvals(Symmetric((G + G') / 2), Symmetric((K + K') / 2)))
 end
@@ -97,7 +97,7 @@ end
 """The pencil count's two oracles at `bound`: the Float64 Bunch–Kaufman inertia and the exact
 inertia of `K + bound·Kg` on the free DOFs."""
 function _ec_pencil_inertia(m, Kg, bound)
-    f = m.freeDOFs
+    f = m._freeDOFs
     A = Matrix(m.S)[f, f] .+ bound .* Matrix(Kg)[f, f]
     A = (A .+ A') ./ 2
     return inertia(bunchkaufman(Symmetric(A)))[2], _ec_exact_neg(A)
@@ -140,7 +140,7 @@ end
 
     @testset "modes: every mode asked gives bound Inf" begin
         m = _ec_column(; n = 2)
-        nf = length(m.freeDOFs)
+        nf = length(m._freeDOFs)
         r = modal_analysis(m; n_modes = nf)
         @test r.bound == Inf
         @test r.count == nf
@@ -165,7 +165,7 @@ end
         # cutoff 1e-10·max μ, so both dense solves keep the same factors.
         m = _ec_plate(3)
         σ = [0.0, 0.0, 1e5]
-        nf = length(m.freeDOFs)
+        nf = length(m._freeDOFs)
         r = solve_buckling!(m, σ; n = nf)
         μ = _ec_pencil_mu(m, assemble_geometric_stiffness(m, σ))
         μcut = 1e-10 * maximum(μ)

@@ -564,7 +564,7 @@ end
 # free mass, measured 305 vs 300 kg; below the 314 kg structure); derivatives
 # against Richardson differences of the full analysis (sign-aligned Γ).
 _es_free_part(model, r) = begin
-    M = assemble_mass_matrix(model; type = r.mass_type); fr = model.freeDOFs
+    M = assemble_mass_matrix(model; type = r.mass_type); fr = model._freeDOFs
     Rg = zeros(model.nDOFs, 3)
     for n in model.nodes, c in 1:3; Rg[n.globalID[c], c] = 1.0; end
     Mf = Matrix(M[fr, fr]); Rf = Rg[fr, :]
@@ -593,7 +593,7 @@ end
     end
     @testset "lumped: equals the free-DOF definition; all modes = direct total" begin
         model = _es_bottom_column()
-        nf = length(model.freeDOFs)
+        nf = length(model._freeDOFs)
         r = modal_analysis(model; n_modes = nf, mass_type = MASS_LUMPED)
         p = modal_participation(model, r)
         Γb, freemass = _es_free_part(model, r)
@@ -603,7 +603,7 @@ end
     end
     @testset "consistent: all modes = direct total; the support coupling is nonzero" begin
         model = _es_bottom_column()
-        nf = length(model.freeDOFs)
+        nf = length(model._freeDOFs)
         r = modal_analysis(model; n_modes = nf, mass_type = MASS_CONSISTENT)
         p = modal_participation(model, r)
         Γb, freemass = _es_free_part(model, r)

@@ -34,14 +34,14 @@ _mech_err(f) = try f(); nothing catch e; e end
 """Null-space dimension of the dense free-DOF stiffness, by its eigenvalues (relative
 1e-10 of the largest, the PIVOT_RTOL scale)."""
 function _nullity(m)
-    K = Symmetric(Matrix(m.S[m.freeDOFs, m.freeDOFs]))
+    K = Symmetric(Matrix(m.S[m._freeDOFs, m._freeDOFs]))
     λ = eigvals(K)
     return count(<(1e-10 * maximum(λ)), λ)
 end
 
 """K restricted to the free DOFs minus `named` is positive definite."""
 function _held_by(m, named)
-    keep = setdiff(m.freeDOFs, named)
+    keep = setdiff(m._freeDOFs, named)
     return isposdef(Symmetric(Matrix(m.S[keep, keep])))
 end
 
@@ -91,7 +91,7 @@ end
 
     @testset "a near-singular K that Cholesky accepts is still a mechanism" begin
         m = _vee(1e-7)
-        K = Symmetric(m.S[m.freeDOFs, m.freeDOFs])
+        K = Symmetric(m.S[m._freeDOFs, m._freeDOFs])
         F = cholesky(K; check = false)
         @test issuccess(F)                          # the fixture reaches the pivot test
         @test !isempty(Asap._small_pivots(F, K))
@@ -164,7 +164,7 @@ end
         # to ε·λ: S − (1 − ε)λ φφᵀ (φ its unit eigenvector), near-singular in one mode.
         # Cholesky succeeds at ε = 1e-11 (checked), so only PIVOT_RTOL refuses it (smallest
         # d²/K_pp 1.7e-12, measured); at ε = 1e-6 it is 1.7e-7 and the factor is accepted.
-        fr = m.freeDOFs
+        fr = m._freeDOFs
         ev = eigen(Symmetric(Matrix(m.S[fr, fr])))
         λ, φ = ev.values[1], ev.vectors[:, 1]
         function kgd(ε)
@@ -200,7 +200,7 @@ end
     @testset "with a zero geometric stiffness: the same Cholesky factor (A-82)" begin
         m = _mech_model(:ok)
         f = factor_stiffness(m; geometric_stiffness = spzeros(m.nDOFs, m.nDOFs))
-        F = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
+        F = m._P[m._freeDOFs] - m._Pf[m._freeDOFs]
         @test solve(f, F) ≈ solve(factor_stiffness(m), F) rtol = 1e-12   # stored zeros only reorder
     end
 

@@ -60,7 +60,7 @@ DOFs that are neither tied nor held; the caller checks that.
 function _factor_stiffness(model::Model;
                            geometric_stiffness::Union{Nothing, AbstractMatrix} = nothing,
                            exclude_shells::Bool = false, hold::Vector{Int} = _NO_DOFS)
-    model.processed || throw(ArgumentError(
+    model._processed || throw(ArgumentError(
         "factor_stiffness: the model is not processed; call process!(model) first."))
     hd = isempty(hold) ? _NO_DOFS : copy(hold)
     log = model._log
@@ -68,7 +68,7 @@ function _factor_stiffness(model::Model;
     K, G, dofs = _solve_stiffness(model, geometric_stiffness, exclude_shells, hd)
     fact = _factor_spd(K, model, dofs, geometric_stiffness !== nothing)
     return StiffnessFactor(fact, model, _counts(log), model._stiffness_generation,
-                           dofs === model.freeDOFs ? copy(dofs) : dofs,
+                           dofs === model._freeDOFs ? copy(dofs) : dofs,
                            G, hd, exclude_shells,
                            geometric_stiffness !== nothing, _kg_copy(nothing, geometric_stiffness),
                            K.data.colptr, K.data.rowval)
@@ -126,7 +126,7 @@ function _refactor!(f::StiffnessFactor, model::Model,
         throw(ArgumentError("refactor!: the factor was built without a geometric stiffness; " *
                             "build one with factor_stiffness(model; geometric_stiffness = …)."))
     end
-    model.processed || throw(ArgumentError(
+    model._processed || throw(ArgumentError(
         "refactor!: the model is not processed; call process!(model) first."))
     _check_synced(model._log, _VALUES, "refactor!")
     K, G, dofs = _solve_stiffness(model, geometric_stiffness, f._exclude_shells, f._hold)
@@ -635,14 +635,14 @@ empty `hold`, `K` is the whole retained block that `build_condensation` splits.
         S = S + sparse(geometric_stiffness)    # reduced with S below: TᵀK_G T (0061 §3.2)
     end
     if G === nothing
-        # Nothing tied or held: `model.freeDOFs` itself (`_factor_stiffness` copies it).
-        dofs = isempty(held) && isempty(hold) ? model.freeDOFs :
-                                                setdiff(model.freeDOFs, held, hold)
+        # Nothing tied or held: `model._freeDOFs` itself (`_factor_stiffness` copies it).
+        dofs = isempty(held) && isempty(hold) ? model._freeDOFs :
+                                                setdiff(model._freeDOFs, held, hold)
         return Symmetric(S[dofs, dofs]), G, dofs
     end
     Sc = transpose(G) * S * G
-    dofs = isempty(held) && isempty(hold) ? setdiff(model.freeDOFs, dependent) :
-                                            setdiff(model.freeDOFs, dependent, held, hold)
+    dofs = isempty(held) && isempty(hold) ? setdiff(model._freeDOFs, dependent) :
+                                            setdiff(model._freeDOFs, dependent, held, hold)
     return Symmetric(Sc[dofs, dofs]), G, dofs
 end
 
@@ -659,14 +659,14 @@ function _exclude_shells(S::SparseMatrixCSC{Float64, Int}, frames::AbstractVecto
 end
 
 """Refresh `f` after a refactor (the pattern is set by the caller): the generation, the
-model's edit counts (0060 §2.8), the solve DOFs and `G`. `dofs === model.freeDOFs`
+model's edit counts (0060 §2.8), the solve DOFs and `G`. `dofs === model._freeDOFs`
 (nothing tied or held) stores a copy of the free DOFs as the solve DOFs, refilling the
 factor's own vector in place when its length still fits."""
 function _record!(f::StiffnessFactor, model::Model,
                   G::Union{Nothing, SparseMatrixCSC{Float64, Int}}, dofs::Vector{Int})
     f._generation = model._stiffness_generation
     f._edits = _counts(model._log)
-    if dofs !== model.freeDOFs
+    if dofs !== model._freeDOFs
         f._dofs = dofs
     elseif length(f._dofs) == length(dofs)
         copyto!(f._dofs, dofs)                # the factor's own vector, refilled in place

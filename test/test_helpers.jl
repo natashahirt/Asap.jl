@@ -175,7 +175,7 @@ Put `links` in `model.links` and cover the edit (proposal 0061: the model owns i
 """
 function link!(m, links)
     append!(m.links, links)
-    m.processed ? update!(m; values_only = true) : process!(m)
+    m._processed ? update!(m; values_only = true) : process!(m)
     return m
 end
 

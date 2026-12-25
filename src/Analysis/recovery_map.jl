@@ -308,7 +308,7 @@ function recovery_map(model::Model, f::StiffnessFactor,
         _own!(model._log, load)                # C holds it: its edits are model edits (0060 §2.5)
     end
     for (r, row) in enumerate(rows)
-        _check_row(model, model.freeDOFs, row, r, length(cuts))
+        _check_row(model, model._freeDOFs, row, r, length(cuts))
     end
     cutfr = map(c -> _cut_frame(model, c), cuts)      # (ẑ, t, ν, …) of each cut, checked
     # Each cut's link terms (k, s_k) (0061 §5.1); none (and no allocation) without links

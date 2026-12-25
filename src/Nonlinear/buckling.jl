@@ -37,20 +37,20 @@ using SparseArrays: nnz
 The first-order (linear) state that `solve_buckling!` and `solve_pdelta!` start from, on
 the pure path (docs/solve_plan.md §5.2; register A-14): factor S on the free DOFs
 (`factor_stiffness`, shells kept), solve U = S⁻¹(P − Pf) by `solve(f, F)`, and
-write `model.u` (m, rad), `model.compliance` and the post-processed element forces and
+write `model.u` (m, rad), `model._compliance` and the post-processed element forces and
 reactions: the operations of the legacy writer's `solve!` (deleted, 0067 D14) in its
 order. The factor is not kept. Through the model's rigid links (proposal
 0061 §3.1) the load is `(Gᵀ(P − Pf))[dofs]` and `u = G u_r`. Processes the model first if
 needed. `who` names the public caller in its refusals (the stale-edit message).
 """
 function _first_order_state!(model::Model, who::String)
-    model.processed || process!(model)
+    model._processed || process!(model)
     _check_synced(model._log, _LOADS, who)     # before the factor, so its refusal names `who`
     f = factor_stiffness(model)
     red = _reduction(f)
     F = vec(_reduce(red, reshape(model._P .- model._Pf, :, 1)))
     U = solve(f, F)
-    model.compliance = dot(U, F)
+    model._compliance = dot(U, F)
     model.u = vec(_expand(red, reshape(U, :, 1), model.nDOFs))
     _mark_u_solved!(model)
     post_process!(model)
@@ -275,7 +275,7 @@ Ncr_computed = result.load_factors[1] * 1.0
 ```
 """
 function solve_buckling!(model::Model, σ_uniform::Vector{Float64}; n::Int = 6)
-    model.processed || process!(model)
+    model._processed || process!(model)
     _check_synced(model._log, _VALUES, "solve_buckling!")   # S and K_G hold the inputs (0060)
     return _solve_buckling_eigen(model, assemble_geometric_stiffness(model, σ_uniform), n)
 end
@@ -327,7 +327,7 @@ end
 
 function _BucklingProblem(model::Model)
     _check_solved(model, "solve_buckling!")   # S, K_G and N⁰ (element.forces) hold the inputs (0060 §2.7a)
-    free = model.freeDOFs
+    free = model._freeDOFs
     isempty(free) && throw(ArgumentError("solve_buckling!: the model has no free DOFs (every DOF " *
                                          "is fixed or tied); it cannot buckle."))   # 0067 R-2 (i)
     N0 = Float64[_element_axial_force(el.forces) for el in model.frame_elements]   # forces: concrete field

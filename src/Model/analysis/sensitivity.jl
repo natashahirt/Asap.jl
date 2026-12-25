@@ -1056,7 +1056,7 @@ element, and the link terms (`_link_terms`). The load index is built only when a
 """
 function _sensitivity_state(model, f::StiffnessFactor, u::Vector{Float64}, seeds)
     _require_tangent_backend()
-    model.processed || throw(ArgumentError("sensitivity: process! the model first."))
+    model._processed || throw(ArgumentError("sensitivity: process! the model first."))
     _check_sens_factor(f, "sensitivity")
     length(u) == model.nDOFs || throw(DimensionMismatch(
         "sensitivity: u has length $(length(u)); the model has $(model.nDOFs) DOFs."))
@@ -1214,7 +1214,7 @@ function _basis_sens_setup(model::Model, f::StiffnessFactor,
                            basis::AbstractVector{<:AbstractVector{<:AbstractLoad}},
                            seeds::AbstractVector{ParameterSeed}, who::String)
     _require_tangent_backend()
-    model.processed || throw(ArgumentError("$who: process! the model first."))
+    model._processed || throw(ArgumentError("$who: process! the model first."))
     _check_sens_factor(f, who)
     _check_consumer_factor(f, model, who)
     nb = length(basis)
@@ -1299,7 +1299,7 @@ function displacement_adjoint(model::Model, f::StiffnessFactor,
         "displacement_adjoint: dJdu has length $(length(dJdu)); the model has $(model.nDOFs) DOFs."))
     length(u) == model.nDOFs || throw(DimensionMismatch(
         "sensitivity: u has length $(length(u)); the model has $(model.nDOFs) DOFs."))
-    model.processed || throw(ArgumentError("sensitivity: process! the model first."))
+    model._processed || throw(ArgumentError("sensitivity: process! the model first."))
     _check_stored_loads(model)
     # u_r = u[dofs] (G is the identity on retained DOFs); ∂J/∂u_r = Tᵀ ∂J/∂u (0061 §4.1);
     # J reads the full u, so a moved link's δ enters through g (c_λ = Kλ − g, §4.2).

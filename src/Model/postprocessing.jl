@@ -21,7 +21,7 @@ through the rigid offset; on a restrained row no link touches it is `r[d]` exact
 """
 function _restrained_rows!(out::AbstractVector{Float64}, model::Model,
                            r::AbstractVector{Float64}, G)
-    fixed = model.fixedDOFs
+    fixed = model._fixedDOFs
     if G === nothing
         out[fixed] = r[fixed]
     else

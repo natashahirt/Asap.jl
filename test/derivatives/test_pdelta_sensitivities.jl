@@ -78,14 +78,14 @@ function _ps_portal(; Ic = 8e-5, Ib = 2e-4, Ixc = 3e-5, Ixb = 3e-5, Ac = 0.01, H
 end
 const _PS_COLS = [1, 2, 5, 6]
 
-_ps_u(; kw...) = (m = _ps_portal(; kw...)[1]; m.u[m.freeDOFs])
+_ps_u(; kw...) = (m = _ps_portal(; kw...)[1]; m.u[m._freeDOFs])
 
 @testset "P-Δ sensitivities (A-14)" begin
     @testset "Jacobian: exact J vs FD of the residual" begin
         model, _, _, _ = _ps_portal()
         J, res, F = Asap._pdelta_jacobian(model, model.u)
         @test norm(res) / norm(F) <= 1e-14                      # the state is converged
-        fr = model.freeDOFs
+        fr = model._freeDOFs
         Jfd = zeros(length(fr), length(fr))
         for (c, i) in enumerate(fr)
             h = 1e-6 * max(abs(model.u[i]), 1e-6)
@@ -118,8 +118,8 @@ _ps_u(; kw...) = (m = _ps_portal(; kw...)[1]; m.u[m.freeDOFs])
                 (p -> _ps_u(H = p), 4.0), (p -> _ps_u(W = p), 6.0), (p -> _ps_u(w = p), -1e4),
                 (p -> _ps_u(P = p), 8e5), (p -> _ps_u(Hx = p), 2e4))
         du = pdelta_tangent(model, model.u, seeds)
-        fr = model.freeDOFs
-        @test all(iszero, du[model.fixedDOFs, :])
+        fr = model._freeDOFs
+        @test all(iszero, du[model._fixedDOFs, :])
         for (j, (f, p0)) in enumerate(refs)
             ref, conv = _ps_fd(f, p0)
             @test conv
@@ -133,7 +133,7 @@ _ps_u(; kw...) = (m = _ps_portal(; kw...)[1]; m.u[m.freeDOFs])
         duc = pdelta_tangent(mc, mc.u, [ParameterSeed(loads = [lc[k] => (0.0, 0.0, 1.0) for k in 5:8])])
         ref, conv = _ps_fd(p -> _ps_u(wc = p), -5e4)
         @test conv
-        @test _ps_maxrel(duc[mc.freeDOFs, 1], ref) <= _PS_FD_RTOL
+        @test _ps_maxrel(duc[mc._freeDOFs, 1], ref) <= _PS_FD_RTOL
         # Gable rise (node 4 up): tilts both beam elements, which carry shear and moment, so
         # the seed moves N through dR·(K u + Q) as well as through K and u (the H and W
         # seeds move nodes along the members' axes only).
@@ -141,7 +141,7 @@ _ps_u(; kw...) = (m = _ps_portal(; kw...)[1]; m.u[m.freeDOFs])
         dug = pdelta_tangent(mg, mg.u, [ParameterSeed(nodes = [ng[4] => (0.0, 0.0, 1.0)])])
         ref, conv = _ps_fd(p -> _ps_u(rise = p), 0.3)
         @test conv
-        @test _ps_maxrel(dug[mg.freeDOFs, 1], ref) <= _PS_FD_RTOL
+        @test _ps_maxrel(dug[mg._freeDOFs, 1], ref) <= _PS_FD_RTOL
     end
 
     @testset "converged state required; linear tangents refuse the P-Δ u" begin
@@ -200,13 +200,13 @@ end
         w = sin.(1:model.nDOFs)                      # nonzero on fixed DOFs too
         du = pdelta_tangent(model, model.u, seeds)
         g = pdelta_adjoint(model, model.u, w, seeds)
-        ref = [dot(w[model.freeDOFs], du[model.freeDOFs, j]) for j in eachindex(seeds)]
+        ref = [dot(w[model._freeDOFs], du[model._freeDOFs, j]) for j in eachindex(seeds)]
         @test minimum(abs, ref) > 0
         @test g ≈ ref rtol = 1e-10
     end
     model, els, n, loads = _ps_portal()
-    w = cos.(1:length(model.freeDOFs))
-    wf = zeros(model.nDOFs); wf[model.freeDOFs] = w
+    w = cos.(1:length(model._freeDOFs))
+    wf = zeros(model.nDOFs); wf[model._freeDOFs] = w
     # Seeds that move the in-plane state (the column Iy here is the out-of-plane inertia).
     g = pdelta_adjoint(model, model.u, wf, [ParameterSeed(frames = [els[k] => (; A = 1.0) for k in _PS_COLS]),
                                             ParameterSeed(loads = [loads[1] => (1.0, 0.0, 0.0)])])
@@ -227,7 +227,7 @@ end
     du = pdelta_tangent(model, model.u, s)
     ref, conv = _ps_fd(p -> _ps_u(trib = p), 1.0)
     @test conv
-    @test _ps_maxrel(du[model.freeDOFs, 1], ref) <= _PS_FD_RTOL
+    @test _ps_maxrel(du[model._freeDOFs, 1], ref) <= _PS_FD_RTOL
     w = cos.(1:model.nDOFs)
     @test pdelta_adjoint(model, model.u, w, s)[1] ≈ dot(w, du[:, 1]) rtol = 1e-10
 end

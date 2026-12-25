@@ -215,7 +215,7 @@ using LinearAlgebra: norm
         m = Model(n, els, loads)
         res = solve_pdelta!(m; max_iter = 50, tol = 1e-13)
         @test res.iterations >= 3                        # K_G changes between iterations
-        free = m.freeDOFs
+        free = m._freeDOFs
         fixed = setdiff(1:m.nDOFs, free)
         # (a) horizontal force balance, X and Y
         for c in (1, 2)

@@ -81,7 +81,7 @@ end
         m, els = _a469_frame()
         res = solve_pdelta!(m; max_iter = 50, tol = 1e-13)
         g = _a469_gather(m)
-        free = m.freeDOFs
+        free = m._freeDOFs
         fixed = setdiff(1:m.nDOFs, free)
         scale = maximum(abs, m._P)
         # The P-Δ residual of the state, the accuracy equilibrium can have (P − Pf(N): the

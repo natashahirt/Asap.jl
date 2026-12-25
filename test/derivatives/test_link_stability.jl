@@ -156,7 +156,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         h = _lt_model()
         m = h.m
         r = solve_buckling!(m; n = 3)
-        fr = m.freeDOFs
+        fr = m._freeDOFs
         C = _le_constraints(m)
         Z = nullspace(Matrix(C[:, fr]))
         λo, prob = _lt_oracle_root(m, r.load_factors[1], Z)
@@ -178,7 +178,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         m = h.m
         σ = [-1.0e5, -0.3e5, 0.2e5]
         r = solve_buckling!(m, σ; n = 3)
-        fr = m.freeDOFs
+        fr = m._freeDOFs
         Z = nullspace(Matrix(_le_constraints(m)[:, fr]))
         Kg = Matrix(assemble_geometric_stiffness(m, σ))[fr, fr]
         μ = eigen(Symmetric(-Z' * Kg * Z), Symmetric(Z' * Matrix(m.S)[fr, fr] * Z)).values
@@ -192,14 +192,14 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         m = h.m
         res = solve_pdelta!(m; tol = 1e-13, max_iter = 200)
         C = _le_constraints(m)
-        Z = nullspace(Matrix(C[:, m.freeDOFs]))
+        Z = nullspace(Matrix(C[:, m._freeDOFs]))
         _, _, _, _, rn, Fn = Asap._pdelta_jacobian(m, m.u)
-        fr = m.freeDOFs
+        fr = m._freeDOFs
         @test maximum(abs, C * m.u) <= 1e-12 * maximum(abs, m.u)
         @test norm(Z' * rn[fr]) <= 1e-9 * norm(Z' * Fn[fr])
         @test norm(rn[m._T.dependent]) > 1e-3 * norm(Fn[fr])       # the link forces: not small
         # the reactions are the residual through Gᵀ at the supports
-        @test isapprox(m.reactions[m.fixedDOFs], (transpose(m._T.G) * rn)[m.fixedDOFs];
+        @test isapprox(m.reactions[m._fixedDOFs], (transpose(m._T.G) * rn)[m._fixedDOFs];
                        rtol = 1e-10, atol = 1e-10 * maximum(abs, Fn))
         # amplification above 1: the second-order state differs from the first-order one
         u2 = copy(m.u); Asap._first_order_state!(m, "test")
@@ -233,7 +233,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         vs = [maximum(abs(D0[i]) for i in eachindex(_LT_ROWS) if unit(_LT_ROWS[i]) == unit(row)) for row in _LT_ROWS]
         @test maximum(abs, dD) > 0 && all(j -> maximum(abs, du[:, j]) > 0, eachindex(P))   # every seed moves the state
         # adjoint against tangent (0061 §4.4: 1e-10)
-        g = [sin(0.7k) for k in 1:m.nDOFs]; g[m.fixedDOFs] .= 0
+        g = [sin(0.7k) for k in 1:m.nDOFs]; g[m._fixedDOFs] .= 0
         @test isapprox(pdelta_adjoint(m, m.u, g, seeds), transpose(du) * g; rtol = 1e-10)
         W = [cos(0.9k) for k in eachindex(_LT_ROWS)]
         @test isapprox(pdelta_demand_adjoint(m, _LT_ROWS, W, seeds), transpose(dD) * W; rtol = 1e-10)
@@ -368,7 +368,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         # :pdelta at the converged state: one solve with this K_G reproduces u (its fixed point)
         solve_pdelta!(m; tol = 1e-13, max_iter = 200)
         Kg = assemble_geometric_stiffness(m; state = :pdelta)
-        G, d = m._T.G, setdiff(m.freeDOFs, m._T.dependent)
+        G, d = m._T.G, setdiff(m._freeDOFs, m._T.dependent)
         Fp = m._P .- m._Pf .- Asap._pdelta_load_shift!(m, false)
         rr = (transpose(G) * ((m.S + Kg) * m.u .- Fp))[d]
         @test norm(rr) <= 1e-10 * norm((transpose(G) * Fp)[d])

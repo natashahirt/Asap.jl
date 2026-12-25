@@ -176,7 +176,7 @@ _same_T(a, b) = (a === nothing && b === nothing) ||
         # reactions read model._T: R = (Gᵀ (S u − (P − Pf)))[fixed] (Bathe §4.4)
         G = m._T.G
         r = transpose(G) * (m.S * m.u .- (m._P .- m._Pf))
-        fixed = setdiff(1:m.nDOFs, m.freeDOFs)
+        fixed = setdiff(1:m.nDOFs, m._freeDOFs)
         @test m.reactions[fixed] ≈ r[fixed] rtol = 1e-12 atol = 1e-9
         # A supported master, where Gᵀ is not the identity on the fixed rows: base (fixed)
         # tied to W 0.5 m away, column W–T 3 m; (1000, 0, −1000) N at T, (0, 0, −2000) N
@@ -240,7 +240,7 @@ _same_T(a, b) = (a === nothing && b === nothing) ||
         m.nodes[4].dof = Bool[true, true, false, true, true, true]       # uz of n4 a support
         push!(m.links, RigidLink(m.nodes[2], m.nodes[4]; id = :onsupport))
         @test_throws r"RigidLink 1 \(id :onsupport\).*uz \(global DOF \d+\) is a support" process!(m)
-        @test !m.processed
+        @test !m._processed
         # releasing that DOF in the link is the fix
         m.links[1].release = (false, false, true, false, false, false)
         process!(m)

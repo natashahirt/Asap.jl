@@ -116,7 +116,7 @@ function _build_link_reduction(model::Model)
         for i in 1:6
             l.release[i] && continue     # released: the slave DOF stays independent
             d = gB[i]
-            model.DOFs[d] || _throw_link(links, k, "its slave's $(_DOF_NAMES[i]) (global " *
+            model._DOFs[d] || _throw_link(links, k, "its slave's $(_DOF_NAMES[i]) (global " *
                 "DOF $d) is a support. A tied slave DOF cannot be a support: release that " *
                 "DOF in the link (release[$i] = true) or remove the support")
             tie[d] == 0 || _throw_link(links, k, "its slave's $(_DOF_NAMES[i]) (global DOF " *
@@ -171,8 +171,8 @@ matrix is `(Gᵀ A G)[dofs, dofs]` (`_reduce_pencil`) and a reduced vector `x_r`
 space of the link constraints (§3.2), and `φᵀMφ = φ_rᵀM_rφ_r`.
 """
 const _EigenReduction = NamedTuple{(:G, :dofs), Tuple{Union{Nothing, SparseMatrixCSC{Float64, Int}}, Vector{Int}}}
-_eigen_reduction(model::Model) = model._T === nothing ? _EigenReduction((nothing, model.freeDOFs)) :
-    _EigenReduction((model._T.G, setdiff(model.freeDOFs, model._T.dependent)))
+_eigen_reduction(model::Model) = model._T === nothing ? _EigenReduction((nothing, model._freeDOFs)) :
+    _EigenReduction((model._T.G, setdiff(model._freeDOFs, model._T.dependent)))
 
 """`(Gᵀ A G)[dofs, dofs]` of a reduction `red` (`_eigen_reduction`, or a factor); `A[dofs, dofs]`
 without links."""
@@ -377,7 +377,7 @@ for what the key covers; with links, the link map is part of the key). Not publi
 function _condense_floor(model::Model, retained::AbstractVector{<:Node};
                          factor::Real, cache::Union{Nothing, FloorCondensationCache},
                          planar_rtol::Real, pivot_rtol::Real)
-    isempty(model.links) || model.processed || throw(ArgumentError(
+    isempty(model.links) || model._processed || throw(ArgumentError(
         "condense_floor: the model has rigid links and is not processed; process!(model) " *
         "first (it validates the links, proposal 0061 §2.3)."))
     return _condense_floor(model.shell_elements, retained, model.links, model._log;
@@ -514,12 +514,12 @@ Legacy lateral path (register L-7).
 function build_condensation(model::Model, master_dofs::AbstractVector{<:Integer};
                             exclude_shells::Bool = false,
                             factor::Union{Nothing, StiffnessFactor} = nothing)
-    model.processed || process!(model)
+    model._processed || process!(model)
     log = model._log
     _check_synced(log, _VALUES, "build_condensation")   # S and T hold the inputs (0060 §2.7)
 
     K, G, dofs = _solve_stiffness(model, nothing, exclude_shells, _NO_DOFS)
-    retained_free = dofs === model.freeDOFs ? copy(dofs) : dofs
+    retained_free = dofs === model._freeDOFs ? copy(dofs) : dofs
 
     # Partition retained_free into masters M and internal I, in retained_free
     # order so the master ordering is self-consistent with the K_G block lookup.

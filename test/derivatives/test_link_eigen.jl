@@ -40,7 +40,7 @@ using Asap: assemble_mass_matrix   # internal (0067: not exported)
 """The oracle: frequencies² and M-normalised shapes (full DOFs) of `(ZᵀKZ, ZᵀMZ)`, `Z`, the
 free DOFs, and the all-modes participation total."""
 function _le_oracle(m; type = MASS_CONSISTENT)
-    fr = m.freeDOFs
+    fr = m._freeDOFs
     Z = nullspace(Matrix(_le_constraints(m)[:, fr]))
     K = Matrix(m.S)[fr, fr]
     M = Matrix(assemble_mass_matrix(m; type))

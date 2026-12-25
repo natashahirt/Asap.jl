@@ -56,7 +56,7 @@ end
 forces of every element."""
 function _pe_cubic_pdelta!(m; tol = 1e-10, max_iter = 200)
     Asap._first_order_state!(m, "test")
-    fr = m.freeDOFs
+    fr = m._freeDOFs
     F = m._P[fr] .- m._Pf[fr]
     uprev = copy(m.u)
     for _ in 1:max_iter
@@ -177,7 +177,7 @@ function _pe_compare(spec, ns)
     ml = length(spec) > 4 ? spec[5] : ()
     m1, _ = _pe_frame(xyz, fix, mem, ld, 1, ml)
     solve_pdelta!(m1; max_iter = 200, tol = 1e-13)
-    fr = m1.freeDOFs
+    fr = m1._freeDOFs
     F = m1._P[fr] .- m1._Pf[fr] .- Asap._pdelta_load_shift!(m1, false)[fr]   # P − Pf(N) (0062 §3)
     @test norm(((m1.S + assemble_geometric_stiffness(m1)) * m1.u)[fr] - F) <= 1e-8 * norm(F)
     g = reduce(vcat, [m1.nodes[i].globalID for i in eachindex(xyz)])

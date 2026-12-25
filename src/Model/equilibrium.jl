@@ -313,7 +313,7 @@ reactions roughly double the gross sums, so a relative defect δ in one of N equ
 is caught only when δ > 2N · rtol (about δ > 2 % for N = 10⁶).
 """
 function check_equilibrium(model::Model; rtol::Float64 = 1e-8)
-    model.processed || throw(ArgumentError(
+    model._processed || throw(ArgumentError(
         "check_equilibrium: the $(nameof(typeof(model))) is not processed or solved."))
     _check_solved(model, "check_equilibrium")
     kind = model._reactions_from
@@ -412,7 +412,7 @@ function check_equilibrium(model::Model, f::StiffnessFactor,
         Fj = _basis_rhs!(p, pf, loads, buf, G)  # Gᵀ (p_j − pf_j)
         mul!(r, St, x)
         r .-= Fj
-        for d in model.freeDOFs                       # reactions only at restrained DOFs
+        for d in model._freeDOFs                       # reactions only at restrained DOFs
             r[d] = 0.0
         end
         acc = _EqSum(o, rtol)

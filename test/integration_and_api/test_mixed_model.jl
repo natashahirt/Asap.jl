@@ -44,7 +44,7 @@ using Unitful
         
         # Should be able to process and solve
         process!(model)
-        @test model.processed == true
+        @test model._processed == true
         
         Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
@@ -72,7 +72,7 @@ using Unitful
         
         # Should be able to process and solve
         process!(model)
-        @test model.processed == true
+        @test model._processed == true
         
         Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
@@ -123,7 +123,7 @@ using Unitful
         
         # Process and solve
         process!(model)
-        @test model.processed == true
+        @test model._processed == true
         
         Asap._first_order_state!(model, "test")
         assert_equilibrium(model)

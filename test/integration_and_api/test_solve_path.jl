@@ -189,7 +189,7 @@ end
         @test_throws ArgumentError load_matrix(c, fc, [c.loads])
         @test_throws ArgumentError full_displacements(fc, U0)
         # A-8 piece 1c: the factor's consumers refuse the copy too.
-        v = zeros(c.nDOFs); v[c.freeDOFs[1]] = 1.0
+        v = zeros(c.nDOFs); v[c._freeDOFs[1]] = 1.0
         @test_throws ArgumentError drift_participation(c, fc, c.u, v)
         @test_throws ArgumentError drift_participation(c, fc, c.u, reshape(v, :, 1))
         @test_throws ArgumentError linear_response(c, fc, v)
@@ -222,7 +222,7 @@ end
         m = _sp_frame(2, 2, 2; M = Model)
         cases = _sp_basis(m, 4)
         fresh = factor_stiffness(m)._F
-        free = m.freeDOFs
+        free = m._freeDOFs
         u_old = zeros(m.nDOFs)
         u_old[free] = fresh \ _sp_F(m, cases[1])[free]
         f1 = factor_stiffness(m)                       # one case: a vector right-hand side
@@ -245,7 +245,7 @@ end
         Kg = spzeros(ml.nDOFs, ml.nDOFs)
         d = ml.nodes[2].globalID[1]
         Kg[d, d] = -2.0e4
-        ret = setdiff(ml.freeDOFs, dep)
+        ret = setdiff(ml._freeDOFs, dep)
         Krr = Symmetric((transpose(G) * (ml.S + Kg) * G)[ret, ret])
         fo = cholesky(Krr)
         Fr = reduce(hcat, [(transpose(G) * _sp_F(ml, c))[ret] for c in cl])
@@ -269,7 +269,7 @@ end
         end
         Kg[m.nodes[end].globalID[2], m.nodes[end].globalID[2]] = 0.0   # an explicit stored zero
         Gi = sparse(1.0I, m.nDOFs, m.nDOFs)
-        free = m.freeDOFs
+        free = m._freeDOFs
         Ko = Symmetric((transpose(Gi) * (m.S + sparse(Kg)) * Gi)[free, free])
         f = factor_stiffness(m; geometric_stiffness = Kg)
         @test f._G === nothing && f._dofs == free

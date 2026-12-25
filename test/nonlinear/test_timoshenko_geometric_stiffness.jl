@@ -247,7 +247,7 @@ const _TG_PLANES = ((2, 6, 8, 12, 1.0), (3, 5, 9, 11, -1.0))   # (v1, Î¸1, v2, Î
         model, els, n = _tg_portal(; pdelta = true)
         seeds = _tg_seeds(els, n)
         du = pdelta_tangent(model, model.u, seeds)
-        fr = model.freeDOFs
+        fr = model._freeDOFs
         for (j, (kw, p0)) in enumerate(_tg_refs)
             ref, conv = _tg_fd(p -> (m = _tg_portal(; pdelta = true, kw(p)...)[1]; m.u[fr]), p0)
             @test conv

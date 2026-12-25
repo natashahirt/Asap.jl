@@ -195,7 +195,7 @@ end
         rng = Random.Xoshiro(20261211)
         nn, nf = length(b0.nodes), length(b0.frames)
         ns, nl = length(b0.shells), length(b0.loads)
-        κ = cond(Matrix(m0.S[m0.freeDOFs, m0.freeDOFs]))
+        κ = cond(Matrix(m0.S[m0._freeDOFs, m0._freeDOFs]))
         @test κ < 1e7                                   # the fixture is well conditioned
         for (what, kw) in (
                 ("nodes", (perm_nodes = randperm(rng, nn),)),

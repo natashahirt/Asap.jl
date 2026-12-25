@@ -97,7 +97,7 @@ function _sd_portal(; dE = 0.0, dIz = 0.0, dIy = 0.0, dAy = 0.0, dA = 0.0, rise 
     solve_pdelta!(model; tol = _SD_TOL, max_iter = 100)
     for _ in 1:3                                     # Newton on the exact Jacobian
         J, r = Asap._pdelta_jacobian(model, model.u)
-        model.u[model.freeDOFs] .-= J \ r
+        model.u[model._freeDOFs] .-= J \ r
     end
     Asap._post_process_pdelta!(model)
     return model, els, n, loads

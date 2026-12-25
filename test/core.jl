@@ -85,7 +85,7 @@ using Asap: is_timoshenko   # internal (0067: not exported)
     Asap._first_order_state!(model, "test")
     assert_equilibrium(model)
 
-    reactions_si = model.reactions[model.fixedDOFs]
+    reactions_si = model.reactions[model._fixedDOFs]
     reactions_si = reactions_si[reactions_si .!= 0]
 
     reactions_textbook = [30.371,  # kip

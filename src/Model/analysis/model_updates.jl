@@ -13,7 +13,7 @@ matrix after property or load changes.  Topology must be unchanged
 - `values_only=false` (default): full property update — recomputes element
   geometry (LCS, R, length), stiffness K, loads P, and reassembles S from
   COO triplets.  Drops the symbolic factorization.  It does not renumber DOFs
-  (`element.globalID`, `model.freeDOFs` keep their values): when supports,
+  (`element.globalID`, `model._freeDOFs` keep their values): when supports,
   connectivity or the DOF set changed, call `process!` instead.
 
 - `values_only=true`: lightweight update — only recomputes element K
@@ -84,7 +84,7 @@ function update!(model::Model; values_only::Bool = false, loads_only::Bool = fal
 
     model._elemental_loads = nothing
     _sync!(model._log, hi)
-    model.processed = true
+    model._processed = true
 end
 
 

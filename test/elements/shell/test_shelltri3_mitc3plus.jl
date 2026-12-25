@@ -90,7 +90,7 @@ end
 the free-DOF λmax, which on the three-pin fixture, rotations only, is a much smaller
 scale.)"""
 function _p2_lambda_ratio(model)
-    λ = eigvals(Symmetric(Matrix(model.S[model.freeDOFs, model.freeDOFs])))
+    λ = eigvals(Symmetric(Matrix(model.S[model._freeDOFs, model._freeDOFs])))
     return λ[1] / eigmax(Symmetric(Matrix(model.S)))
 end
 

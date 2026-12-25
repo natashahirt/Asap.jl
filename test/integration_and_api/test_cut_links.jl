@@ -159,7 +159,7 @@ function _cl_link_term(m, cut, x, rhs, K, links)
         s = Int(offcut[l.nodeB.nodeID]) - Int(offcut[l.nodeA.nodeID])
         s == 0 && continue
         gid = l.nodeB.globalID
-        f = [(l.release[k] || !m.DOFs[gid[k]]) ? 0.0 : r[gid[k]] for k in 1:6]
+        f = [(l.release[k] || !m._DOFs[gid[k]]) ? 0.0 : r[gid[k]] for k in 1:6]
         out .+= s .* _cl_about(cut, l.nodeB.position, f[1:3], f[4:6])
     end
     return out
