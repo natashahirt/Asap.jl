@@ -369,7 +369,7 @@ end
         dU1 = displacement_tangent(m, f, U, basis, s1); dU2 = displacement_tangent(m, f, U, basis, s2)
         @test dU1 == dU2
         @test demand_tangent(m, f, rm, U, dU1, basis, s1) == demand_tangent(m, f, rm, U, dU2, basis, s2)
-        @test isempty(s2[1].profiles)
+        @test isempty(s2[1]._profiles)
         # And the scalar seed is the pressure derivative (central difference in p).
         dD = demand_tangent(m, f, rm, U, dU1, basis, s1)
         dp = (pressure = 7.0, positions = zeros(5), widths = zeros(5), moment_positions = zeros(3),

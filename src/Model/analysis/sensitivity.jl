@@ -174,7 +174,7 @@ struct ParameterSeed
     shells::Vector{Tuple{ShellTri3, _ShellSeed}}
     springs::Vector{Tuple{Spring, NTuple{6, Float64}}}
     loads::Vector{Tuple{AbstractLoad, NTuple{3, Float64}}}   # scalar magnitudes in slot 1
-    profiles::Vector{Tuple{TributaryLoad, _TribProfileSeed}} # profile part of a TributaryLoad seed
+    _profiles::Vector{Tuple{TributaryLoad, _TribProfileSeed}} # profile part of a TributaryLoad seed (internal, 0067 U-b)
     factor::Float64
 end
 
@@ -346,8 +346,8 @@ _SeedIndex(s::ParameterSeed) = _SeedIndex(
     IdDict{ShellTri3, _ShellSeed}(x[1] => x[2] for x in s.shells),
     IdDict{Spring, NTuple{6, Float64}}(x[1] => x[2] for x in s.springs),
     IdDict{AbstractLoad, NTuple{3, Float64}}(x[1] => x[2] for x in s.loads),
-    isempty(s.profiles) ? _NO_PROFILE_SEEDS :
-        IdDict{TributaryLoad, _TribProfileSeed}(x[1] => x[2] for x in s.profiles))
+    isempty(s._profiles) ? _NO_PROFILE_SEEDS :
+        IdDict{TributaryLoad, _TribProfileSeed}(x[1] => x[2] for x in s._profiles))
 
 const _ZERO3 = (0.0, 0.0, 0.0)
 _seed_of(idx::_SeedIndex, n::Node) = get(idx.nodes, n, _ZERO3)
