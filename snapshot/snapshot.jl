@@ -1181,6 +1181,13 @@ end
 
 function main(out)
     println("loaded Asap from ", dirname(dirname(pathof(Asap))))
+    # A-752: what this process compiled and ran with, one line per fact (run.sh copies "env " lines).
+    println("env asap_pkgorigin ", get(Base.pkgorigins, Base.PkgId(Asap), nothing))
+    println("env asap_cache ", Base.locate_package(Base.PkgId(Asap)), " -> ",
+            something(Base.find_all_in_cache_path(Base.PkgId(Asap)), []))
+    println("env cpu ", Sys.CPU_NAME, "  JULIA_CPU_TARGET=", get(ENV, "JULIA_CPU_TARGET", ""),
+            "  julia ", VERSION, "  threads ", Threads.nthreads())
+    println("env blas ", BLAS.get_config())
     R = snap()
     serialize(out, R)
     tot = 0; toto = 0
