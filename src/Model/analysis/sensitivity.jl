@@ -171,14 +171,18 @@ floor passed later is an error, never a silent zero.
 struct ParameterSeed
     nodes::Vector{Tuple{Node, NTuple{3, Float64}}}
     frames::Vector{Tuple{Element, NTuple{9, Float64}}}
-    shells::Vector{Tuple{ShellTri3, _ShellSeed}}
+    _shells::Vector{Tuple{ShellTri3, _ShellSeed}}             # internal seed type: the keyword form is the input
     springs::Vector{Tuple{Spring, NTuple{6, Float64}}}
     loads::Vector{Tuple{AbstractLoad, NTuple{3, Float64}}}   # scalar magnitudes in slot 1
     _profiles::Vector{Tuple{TributaryLoad, _TribProfileSeed}} # profile part of a TributaryLoad seed (internal, 0067 U-b)
     factor::Float64
+    # the keyword form is the only constructor: no positional one takes the internal types
+    ParameterSeed(; nodes = (), frames = (), shells = (), springs = (), loads = (), factor = 0.0) =
+        new(_seed_fields(nodes, frames, shells, springs, loads, factor)...)
 end
 
-function ParameterSeed(; nodes = (), frames = (), shells = (), springs = (), loads = (), factor = 0.0)
+# The fields of `ParameterSeed(; …)`, checked (its docstring).
+function _seed_fields(nodes, frames, shells, springs, loads, factor)
     ns = Tuple{Node, NTuple{3, Float64}}[]
     for pr in nodes
         v = pr.second
@@ -225,14 +229,13 @@ function ParameterSeed(; nodes = (), frames = (), shells = (), springs = (), loa
     allunique(objectid(first(x)) for x in ss) || throw(ArgumentError("ParameterSeed: a shell element is listed more than once."))
     allunique(objectid(first(x)) for x in ks) || throw(ArgumentError("ParameterSeed: a spring is listed more than once."))
     allunique(objectid(first(x)) for x in ls) || throw(ArgumentError("ParameterSeed: a load is listed more than once."))
-    seed = ParameterSeed(ns, fs, ss, ks, ls, ps, Float64(factor))
-    all(isfinite, (seed.factor, (v for x in ns for v in x[2])..., (v for x in fs for v in x[2])...,
+    all(isfinite, (Float64(factor), (v for x in ns for v in x[2])..., (v for x in fs for v in x[2])...,
                    (v for x in ss for v in _seed_values(x[2]))..., (v for x in ks for v in x[2])...,
                    (v for x in ls for v in x[2])...)) &&
         all(x -> all(isfinite, x[2].positions) && all(isfinite, x[2].widths) &&
                  all(isfinite, x[2].moment_positions) && all(m -> all(isfinite, m), x[2].moments), ps) ||
         throw(ArgumentError("ParameterSeed: seeds must be finite."))
-    return seed
+    return ns, fs, ss, ks, ls, ps, Float64(factor)
 end
 
 const _TRIB_SEED_KEYS = (:pressure, :positions, :widths, :moment_positions, :moments)
@@ -343,7 +346,7 @@ end
 _SeedIndex(s::ParameterSeed) = _SeedIndex(
     IdDict{Node, NTuple{3, Float64}}(x[1] => x[2] for x in s.nodes),
     IdDict{Element, NTuple{9, Float64}}(x[1] => x[2] for x in s.frames),
-    IdDict{ShellTri3, _ShellSeed}(x[1] => x[2] for x in s.shells),
+    IdDict{ShellTri3, _ShellSeed}(x[1] => x[2] for x in s._shells),
     IdDict{Spring, NTuple{6, Float64}}(x[1] => x[2] for x in s.springs),
     IdDict{AbstractLoad, NTuple{3, Float64}}(x[1] => x[2] for x in s.loads),
     isempty(s._profiles) ? _NO_PROFILE_SEEDS :
@@ -398,7 +401,7 @@ function _touched_elements(ctx::_SensContext, s::ParameterSeed, where_)
         haskey(ctx.elem_pos, e) || throw(ArgumentError(
             "ParameterSeed: a seeded frame element (id :$(e.id)) is not in the $where_."))
     end
-    for (e, _) in s.shells
+    for (e, _) in s._shells
         haskey(ctx.elem_pos, e) || throw(ArgumentError(
             "ParameterSeed: a seeded shell element (id :$(e.id)) is not in the $where_."))
     end
@@ -413,7 +416,7 @@ function _touched_elements(ctx::_SensContext, s::ParameterSeed, where_)
     for (e, _) in s.frames
         push!(ks, ctx.elem_pos[e])
     end
-    for (e, _) in s.shells
+    for (e, _) in s._shells
         push!(ks, ctx.elem_pos[e])
     end
     for (e, _) in s.springs

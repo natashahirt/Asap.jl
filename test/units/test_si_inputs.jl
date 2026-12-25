@@ -171,7 +171,7 @@ using Asap: ElementInternalForces   # internal (0067: not exported)
         @test ps.frames[1][2][3] ≈ inch^2 rtol = rtol
         @test ps.frames[1][2][4] ≈ inch^4 rtol = rtol
         # Shell seeds are tangents of the section fields (16 Dec 2026): dm = ρ·dt.
-        @test ps.shells[1][2].m ≈ 2400.0 * 1e-3 rtol = 1e-14
+        @test ps._shells[1][2].m ≈ 2400.0 * 1e-3 rtol = 1e-14
         @test ps.loads[1][2][3] ≈ kip / ft rtol = rtol
     end
 

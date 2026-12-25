@@ -214,7 +214,10 @@ const _FD_FIX = Dict{String, Tuple{NamedTuple, Function}}(
     "Spring(node)" => ((kx = 1.0e6, ky = 2.0e6, kz = 3.0e6, krx = 4.0e5, kry = 5.0e5, krz = 6.0e5),
         kw -> _fd_obs(_fd_try(() -> Spring(Node([0.0, 0.0, 0.0], :free); kw...)))),
     "ParameterSeed()" => ((factor = 0.5, frames = [_FD_EL => (; E = 1.0)]),
-        kw -> _fd_obs(_fd_try(() -> ParameterSeed(; kw...)))),
+        # the shell and profile seeds are internal fields (`_shells`, `_profiles`), which
+        # `_fd_obs` skips: observe them by name
+        kw -> (s = _fd_try(() -> ParameterSeed(; kw...));
+               s isa Exception ? _fd_obs(s) : (_fd_obs(s), _fd_obs(s._shells), _fd_obs(s._profiles)))),
     # Meshing: the patch or region, or the mesh
     "ShellPatch(vertices, center, section)" => ((;), kw -> _fd_obs(ShellPatch([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)],
         (0.5, 0.5), _FD_SHSEC; kw...))),
