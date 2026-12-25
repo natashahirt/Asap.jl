@@ -314,7 +314,7 @@ let
     bm = frame_grid(3, 3, 4; lateral = 5e3u"N", gravity = -2e5u"N"); process!(bm)
     br = solve_buckling!(bm; n = 6)                       # λ₁ = 7.86, λ₂ = 10.43
     bf = factor_stiffness(bm)
-    SUITE["nonlinear"]["buckling_tangent(1, 5)"] = @benchmarkable buckling_tangent($bm, $bf, $(bm.u), $br, [1],
+    SUITE["nonlinear"]["buckling_tangent(1, 5)"] = @benchmarkable buckling_tangent($bm, $bf, $br, [1],
                                                                                  $(storey_seeds(bm, 4)))
     qm = frame_grid(3, 3, 4; lateral = 5e3u"N", gravity = -2e5u"N"); process!(qm)
     solve_pdelta!(qm; tol = 1e-10, max_iter = 100)

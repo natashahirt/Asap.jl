@@ -284,7 +284,7 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
     # A-14: eigenvalue and P-Δ sensitivities
     "modal_tangent"               => (modal_tangent, (FMT, ModalResult, Vector{Int}, Vector{ParameterSeed})),
     "modal_cluster_tangent"       => (modal_cluster_tangent, (FMT, ModalResult, UnitRange{Int}, Vector{ParameterSeed})),
-    "buckling_tangent"            => (buckling_tangent, (FMT, StiffnessFactor, Vector{Float64}, BucklingResult, Vector{Int}, Vector{ParameterSeed})),
+    "buckling_tangent"            => (buckling_tangent, (FMT, StiffnessFactor, BucklingResult, Vector{Int}, Vector{ParameterSeed})),
     "pdelta_tangent"              => (pdelta_tangent, (FMT, Vector{Float64}, Vector{ParameterSeed})),
     "pdelta_demand_tangent"       => (pdelta_demand_tangent, (FMT, Vector{RecoveryRow}, Vector{ParameterSeed})),
     "pdelta_demand_adjoint"       => (pdelta_demand_adjoint, (FMT, Vector{RecoveryRow}, Vector{Float64}, Vector{ParameterSeed})),
@@ -371,6 +371,6 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
         @inferred pdelta_tangent(PDM, PDM.u, PDSEEDS)
         @inferred pdelta_demand_tangent(PDM, PDROWS, PDSEEDS)
         @inferred pdelta_demand_adjoint(PDM, PDROWS, ones(length(PDROWS)), PDSEEDS)
-        @inferred buckling_tangent(BKM, factor_stiffness(BKM), BKM.u, BKR, [1], BKSEEDS)
+        @inferred buckling_tangent(BKM, factor_stiffness(BKM), BKR, [1], BKSEEDS)
     end
 end

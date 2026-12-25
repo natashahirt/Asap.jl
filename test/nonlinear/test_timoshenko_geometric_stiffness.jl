@@ -235,7 +235,7 @@ const _TG_PLANES = ((2, 6, 8, 12, 1.0), (3, 5, 9, 11, -1.0))   # (v1, Î¸1, v2, Î
         model, els, n = _tg_portal()
         r = solve_buckling!(model; n = 4)
         modes = 1:3
-        d = buckling_tangent(model, factor_stiffness(model), model.u, r, modes, _tg_seeds(els, n))
+        d = buckling_tangent(model, factor_stiffness(model), r, modes, _tg_seeds(els, n))
         for (j, (kw, p0)) in enumerate(_tg_refs)
             ref, conv = _tg_fd(p -> solve_buckling!(_tg_portal(; kw(p)...)[1]; n = 4).load_factors[modes], p0)
             @test conv

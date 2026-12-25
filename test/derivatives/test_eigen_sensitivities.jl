@@ -340,11 +340,11 @@ end
         f = factor_stiffness(model)
         # Weak axis (Iy) governs mode 1. N = −P in every element whatever I (determinate),
         # and the mode is pure bending, so λ ∝ Iy: dλ/dIy = λ/Iy, i.e. dP_cr/dI = P_cr/I.
-        d = buckling_tangent(model, f, model.u, r, [1], [ParameterSeed(frames = [e => (; Iy = 1.0) for e in els])])
+        d = buckling_tangent(model, f, r, [1], [ParameterSeed(frames = [e => (; Iy = 1.0) for e in els])])
         @test isapprox(d[1, 1], r.load_factors[1] / Iy; rtol = _ES_CF_RTOL)
         # Load scale s (the tip load P → s·P, seed dP/ds = P): λ ∝ 1/s, dλ/ds = −λ at s = 1.
         # This term reaches λ only through dKg (N through du/dp).
-        d = buckling_tangent(model, f, model.u, r, [1, 2],
+        d = buckling_tangent(model, f, r, [1, 2],
                              [ParameterSeed(loads = [model.loads[1] => (0.0, 0.0, -1e5)])])
         @test isapprox(d[:, 1], -r.load_factors[1:2]; rtol = _ES_CF_RTOL)
     end
@@ -365,7 +365,7 @@ end
                 (p -> _es_portal(H = p)[1], 4.0), (p -> _es_portal(w = p)[1], -1e4),
                 (p -> _es_portal(Hx = p)[1], 2e4))
         modes = 1:3
-        d = buckling_tangent(model, f, model.u, r, modes, seeds)
+        d = buckling_tangent(model, f, r, modes, seeds)
         # The beam's I moves λ by ~1e-6 to 1e-4 per relative unit: at the default step the
         # change is ~1e-8 of λ, against the exact root solve's rounding floor of ~1e-13 of λ
         # (0062 §4.3, `_polish`; the linear pencil's eigensolver reached ~1e-15), so it takes
@@ -378,12 +378,12 @@ end
         end
         # Independent of the normalisation of φ.
         r2 = BucklingResult(r.load_factors, -3.0 .* r.mode_shapes, r.members, r.bound, r.count)
-        @test isapprox(buckling_tangent(model, f, model.u, r2, modes, seeds), d; rtol = 1e-12)
+        @test isapprox(buckling_tangent(model, f, r2, modes, seeds), d; rtol = 1e-12)
         # A column LineLoad along the member axis: the seed moves N through the fixed-end
         # forces Q as well as through u (the vertical beam load w has no axial Q).
         mc, _, _, lc = _es_portal(wc = -5e4)
         rc = solve_buckling!(mc; n = 4)
-        dc = buckling_tangent(mc, factor_stiffness(mc), mc.u, rc, modes,
+        dc = buckling_tangent(mc, factor_stiffness(mc), rc, modes,
                               [ParameterSeed(loads = [lc[k] => (0.0, 0.0, 1.0) for k in 5:8])])
         ref, conv = _es_fd(p -> solve_buckling!(_es_portal(wc = p)[1]; n = 4).load_factors[modes], -5e4)
         @test conv
@@ -393,7 +393,7 @@ end
         # seeds move nodes along the members' axes only).
         mg, _, ng, _ = _es_portal(rise = 0.3)
         rg = solve_buckling!(mg; n = 4)
-        dg = buckling_tangent(mg, factor_stiffness(mg), mg.u, rg, modes,
+        dg = buckling_tangent(mg, factor_stiffness(mg), rg, modes,
                               [ParameterSeed(nodes = [ng[4] => (0.0, 0.0, 1.0)])])
         ref, conv = _es_fd(p -> solve_buckling!(_es_portal(rise = p)[1]; n = 4).load_factors[modes], 0.3)
         @test conv
@@ -405,26 +405,24 @@ end
         r = solve_buckling!(model; n = 4)
         f = factor_stiffness(model)
         s = [ParameterSeed(frames = [els[1] => (; Iy = 1.0)])]
-        @test_throws ArgumentError buckling_tangent(model, f, model.u, r, [1], s)
+        @test_throws ArgumentError buckling_tangent(model, f, r, [1], s)
         model, els, nodes = _es_column()
         r = solve_buckling!(model; n = 3)
         f = factor_stiffness(model)
         s = [ParameterSeed(frames = [els[1] => (; Iy = 1.0)])]
-        @test buckling_tangent(model, f, model.u, r, [1, 2], s) isa Matrix{Float64}
-        @test_throws ArgumentError buckling_tangent(model, f, model.u, r, [3], s)   # last mode
-        # u not the one the element forces come from.
-        @test_throws ArgumentError buckling_tangent(model, f, 1.01 .* model.u, r, [1], s)
+        @test buckling_tangent(model, f, r, [1, 2], s) isa Matrix{Float64}
+        @test_throws ArgumentError buckling_tangent(model, f, r, [3], s)   # last mode
         # Stale result: a section changed and the model re-processed and re-solved.
         els[2].section = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 2e-5, Iy = 1.2e-5, J = 1e-5, ρ = 7850.0)
         (process!(model); Asap._first_order_state!(model, "test"))
-        @test_throws ArgumentError buckling_tangent(model, factor_stiffness(model), model.u, r, [1], s)
+        @test_throws ArgumentError buckling_tangent(model, factor_stiffness(model), r, [1], s)
         # Shell elements: the shell geometric stiffness has no generic kernel.
         sm, grid, shells = _es_strip()
         a = grid[1, 1]; b = grid[4, 1]
         beam = Element(a, b, Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 3e-5, Iy = 8e-5, J = 1e-5, ρ = 7850.0))
         mixed = Model(collect(vec(grid)), [beam], shells, Asap.AbstractLoad[NodeForce(b, ustrip.(u"N", [-1e3u"N", 0.0u"N", 0.0u"N"]))])
         rb = solve_buckling!(mixed; n = 3)
-        @test_throws ArgumentError buckling_tangent(mixed, factor_stiffness(mixed), mixed.u, rb, [1],
+        @test_throws ArgumentError buckling_tangent(mixed, factor_stiffness(mixed), rb, [1],
                                                     [ParameterSeed(frames = [beam => (; Iy = 1.0)])])
     end
 end
@@ -549,7 +547,7 @@ end
     r = solve_buckling!(model; n = 4)
     f = factor_stiffness(model)
     seeds = [ParameterSeed(loads = [loads[end] => (; positions = _ES_TRIB_DPOS, widths = _ES_TRIB_DW)])]
-    d = buckling_tangent(model, f, model.u, r, 1:3, seeds)
+    d = buckling_tangent(model, f, r, 1:3, seeds)
     ref, conv = _es_fd(p -> solve_buckling!(_es_portal(trib = p)[1]; n = 4).load_factors[1:3], 1.0)
     @test conv
     @test maximum(abs, ref) > 0

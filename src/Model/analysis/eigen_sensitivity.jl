@@ -657,13 +657,14 @@ function _link_kg_mode_terms!(num::Vector{Float64}, model::Model, lk, ctx, lidx,
 end
 
 """
-    buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, r::BucklingResult,
+    buckling_tangent(model::Model, f::StiffnessFactor, r::BucklingResult,
                      modes::AbstractVector{<:Integer}, seeds::AbstractVector{ParameterSeed})
         -> Matrix{Float64}
 
 Derivatives dλᵢ/dp_j of the buckling load factors λᵢ = `r.load_factors[modes[a]]` of a
-frame-only `Model`, for `r = solve_buckling!(model)`, `u = model.u` (the linear solution
-that run left) and `f = factor_stiffness(model)`: entry (a, j), per unit of p_j, for
+frame-only `Model`, for `r = solve_buckling!(model)` and `f = factor_stiffness(model)`, at the
+first-order state that run wrote (`model.u` and the element forces, its outputs; 0067 U-j:
+no `u` argument, since any other u would give a wrong tangent): entry (a, j), per unit of p_j, for
 K(λ)φ = (K + Σ_e ΔK_e(λN⁰_e))φ = 0 as `solve_buckling!` solves it (proposal 0062 §5.3):
 
 - a nodal root: `dλ/dp = −φᵀ(dK/dp + Σ_e d[ΔK_e(λN⁰_e)]/dp)φ / (φᵀK′(λ)φ)`,
@@ -690,12 +691,13 @@ section properties and load magnitudes (as `displacement_tangent`). Requires
 Throws an `ArgumentError` for a mode in a cluster of nearly repeated load factors or the
 last mode of `r` (request one more), a nodal root that is not a root of the model now
 (backward error of K(λ)φ = 0 > `_EIG_RESULT_RTOL`), a member root that is not one simple
-condition of its member, element forces not post-processed from `u`, a model with shell
+condition of its member, element forces not post-processed from `model.u`, a model with shell
 elements or non-`Element` frames, and every error of `displacement_adjoint`.
 """
-function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, r::BucklingResult,
+function buckling_tangent(model::Model, f::StiffnessFactor, r::BucklingResult,
                           modes::AbstractVector{<:Integer}, seeds::AbstractVector{ParameterSeed})
     who = "buckling_tangent"
+    u = model.u                                             # solve_buckling!'s first-order state
     _require_tangent_backend()
     model._processed || throw(ArgumentError("$who: process! the model and run solve_buckling! first."))
     _check_frames_only(model, who)

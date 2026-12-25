@@ -195,7 +195,7 @@
         "add_springs!" => ["add_springs!(model::Model, spring::Spring)", "add_springs!(model::Model, springs::AbstractVector{Spring})"],
         "assemble_geometric_stiffness" => ["assemble_geometric_stiffness(model::Model, σ_uniform::Vector{Float64})", "assemble_geometric_stiffness(model::Model; state::Union{Nothing, Symbol})"],
         "assemble_mass_matrix" => ["assemble_mass_matrix(model::Model; type::MassMatrixType)"],
-        "buckling_tangent" => ["buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, r::BucklingResult, modes::AbstractVector{<:Integer}, seeds::AbstractVector{ParameterSeed})"],
+        "buckling_tangent" => ["buckling_tangent(model::Model, f::StiffnessFactor, r::BucklingResult, modes::AbstractVector{<:Integer}, seeds::AbstractVector{ParameterSeed})"],
         "cell_unit_basis" => ["cell_unit_basis(model::Model, cells::AbstractVector{<:AbstractVector{<:ShellElement}})"],
         "change_ranking" => ["change_ranking(model::Model, f::StiffnessFactor, u::AbstractVector{<:Real}, c::AbstractVector{<:Real}, changes::AbstractVector{<:ElementChange})"],
         "changed_solve" => ["changed_solve(model::Model, f::StiffnessFactor, changes::AbstractVector{<:ElementChange}, loads::AbstractVector{<:AbstractLoad})"],

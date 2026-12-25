@@ -166,7 +166,7 @@ const _RD_CASES = Dict{Symbol, Tuple{Function, Function, Function}}(
     :modal_participation_tangent => (_rd_portal, h -> modal_analysis(h.m; n_modes = 2),
         (h, r) -> modal_participation_tangent(h.m, r, 1:1, _rd_seeds(h))),
     :buckling_tangent => (_rd_portal, h -> (r = solve_buckling!(h.m; n = 2); (; r, f = factor_stiffness(h.m))),
-        (h, c) -> buckling_tangent(h.m, c.f, h.m.u, c.r, [1], _rd_seeds(h))),
+        (h, c) -> buckling_tangent(h.m, c.f, c.r, [1], _rd_seeds(h))),
     :pdelta_tangent => (_rd_portal, h -> solve_pdelta!(h.m; tol = 1e-12, max_iter = 100),
         (h, c) -> pdelta_tangent(h.m, h.m.u, _rd_seeds(h))),
     :pdelta_adjoint => (_rd_portal, h -> solve_pdelta!(h.m; tol = 1e-12, max_iter = 100),

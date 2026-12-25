@@ -312,7 +312,7 @@ end
              ParameterSeed(frames = [es[4] => (; A = 1.0)]),
              ParameterSeed(nodes = [nd[3] => (1.0, 0.0, 0.0), nd[4] => (1.0, 0.0, 0.0)]),
              ParameterSeed(loads = [m.loads[1] => (-1.0, 0.0, 0.0)])]
-        d = buckling_tangent(m, factor_stiffness(m), m.u, r, [1], s)
+        d = buckling_tangent(m, factor_stiffness(m), r, [1], s)
         λ1(; kw...) = (b = brace_frame(; kw...)[1]; [solve_buckling!(b; n = 3).load_factors[1]])
         fds = ((p -> λ1(dI = p - 2e-8), 2e-8), (p -> λ1(dIc = p - 3e-5), 3e-5), (p -> λ1(dAb = p - 4e-4), 4e-4),
                (p -> λ1(dx = p - 1.0), 1.0), (p -> λ1(H = p), 3e4))

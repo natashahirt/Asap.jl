@@ -38,8 +38,8 @@ modal_tangent(model, r::ModalResult, modes::AbstractVector{<:Integer},
               seeds::AbstractVector{ParameterSeed}) -> Matrix{Float64}   # length(modes) × length(seeds)
 modal_cluster_tangent(model, r::ModalResult, modes::UnitRange{Int},
                       seeds::AbstractVector{ParameterSeed}) -> Vector{Float64}
-buckling_tangent(model, f::StiffnessFactor, u::Vector{Float64}, r::BucklingResult,
-                 modes::AbstractVector{<:Integer}, seeds) -> Matrix{Float64}
+buckling_tangent(model, f::StiffnessFactor, r::BucklingResult,
+                 modes::AbstractVector{<:Integer}, seeds) -> Matrix{Float64}   # at model.u (0067 U-j)
 pdelta_tangent(model, u::Vector{Float64}, seeds) -> Matrix{Float64}      # nDOFs × length(seeds)
 ```
 

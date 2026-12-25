@@ -452,7 +452,7 @@ end
         @test all(r.members[j] != m.frame_elements[1].elementID for j in 1:length(r.load_factors))
         seeds = [ParameterSeed(frames = [m.frame_elements[2] => (; Iz = 1.0)]),
                  ParameterSeed(frames = [m.frame_elements[1] => (; Iz = 1.0)])]
-        d = buckling_tangent(m, factor_stiffness(m), m.u, r, [i], seeds)
+        d = buckling_tangent(m, factor_stiffness(m), r, [i], seeds)
         @test d[1] ≈ λe / 2e-5 rtol = 1e-8
         @test abs(d[2]) <= 1e-8 * λe / 2e-5
     end

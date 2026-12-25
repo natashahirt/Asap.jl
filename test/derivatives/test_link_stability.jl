@@ -224,7 +224,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
              ("brace slave moved, master a support (dT ≠ 0, δ = 0)",
               ParameterSeed(nodes = [h.nodes[11] => (1.0, 0.0, 0.0)]), :dxs, 0.0, 6.0)]
         seeds = [p[2] for p in P]
-        dλ = buckling_tangent(m, f, m.u, r, [1, 2], seeds)
+        dλ = buckling_tangent(m, f, r, [1, 2], seeds)
         solve_pdelta!(m; tol = 1e-13, max_iter = 200)
         du = pdelta_tangent(m, m.u, seeds)
         dD = pdelta_demand_tangent(m, _LT_ROWS, seeds)
@@ -417,7 +417,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         @test all(isfinite, pdelta_tangent(ml, ml.u, [sec_seed]))
         @test_throws "A-771" pdelta_tangent(ml, ml.u, [ParameterSeed(nodes = [S => (1.0, 0.0, 0.0)])])
         r = solve_buckling!(ml; n = 2)
-        @test_throws "A-771" buckling_tangent(ml, factor_stiffness(ml), ml.u, r, [1],
+        @test_throws "A-771" buckling_tangent(ml, factor_stiffness(ml), r, [1],
                                               [ParameterSeed(nodes = [S => (1.0, 0.0, 0.0)])])
     end
 end
