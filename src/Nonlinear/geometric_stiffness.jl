@@ -84,9 +84,10 @@ with the scratch `ws` ([`_kg_scratch`](@ref)), allocating nothing: the local for
 (register A-469, A-708).
 """
 function _frame_Kg_global!(out::Matrix{Float64}, element::FrameElement{R}, N::Float64, ws;
-                           deriv::Bool = false) where {R}
+                           deriv::Bool = false,
+                           border::NTuple{2, NTuple{2, Bool}} = ((false, false), (false, false))) where {R}
     Kl = _local_ΔK!(ws.Kl, R, element.length, N, _frame_EI(element), _shear_params(element),
-                    _kg_who(element); deriv = deriv)
+                    _kg_who(element); deriv = deriv, border = border)
     if has_eccentricity(element)
         Te = _offset_Te!(ws.Te, element, "geometric stiffness")
         mul!(ws.t, transpose(Te), Kl)
@@ -128,12 +129,13 @@ store them, `_shear_params` at that L, then [`_local_ΔK!`](@ref) and
 `_member_line_congruence`). Dual inputs give the partials (register A-14).
 """
 function _frame_Kg_global(element::Element{R}, xs::AbstractVector, xe::AbstractVector, N,
-                          E, G, A, Iz, Iy, J, Ay, Az; deriv::Bool = false) where {R}
+                          E, G, A, Iz, Iy, J, Ay, Az; deriv::Bool = false,
+                          border::NTuple{2, NTuple{2, Bool}} = ((false, false), (false, false))) where {R}
     L, _, Λ = _frame_geometry(xs, xe, element.Ψ)
     Φ = _shear_params(E, G, Iz, Iy, Ay, Az, L)
     EI = (E * Iz, E * Iy)
     T = promote_type(float(promote_type(typeof(L), typeof(N), typeof(Φ[1]), typeof(EI[1]))), eltype(Λ))
-    Kl = _local_ΔK!(zeros(T, 12, 12), R, L, N, EI, Φ, _kg_who(element); deriv = deriv)
+    Kl = _local_ΔK!(zeros(T, 12, 12), R, L, N, EI, Φ, _kg_who(element); deriv = deriv, border = border)
     return _member_line_congruence(element, Kl, _fill_R12!(zeros(T, 12, 12), Λ), "geometric stiffness")
 end
 

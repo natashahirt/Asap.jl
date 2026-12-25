@@ -132,14 +132,7 @@ end
                                          (:propped, prop, true))
                 @testset "$case, shear = $shear" begin
                     m = _bx_column(case, sec; L = L)
-                    if case === :pinned
-                        # Root 3 (the sin 2πx/L mode, 4π²EI_y/L² with Engesser) is the member's
-                        # own clamped pole: d30711e returned it 1.1e-8 high. Interim (user 24 Dec
-                        # 2026, register A-797): refused by name until 0066 piece 2b subdivides
-                        # the member; the roots below it are checked at n = 2.
-                        @test_throws r"within a relative 1.0e-6 of the clamped buckling load .* of frame element 1.*Interim guard" solve_buckling!(_bx_column(case, sec; L = L); n = 4)
-                    end
-                    r = solve_buckling!(m; n = case === :pinned ? 2 : 4)
+                    r = solve_buckling!(m; n = 4)
                     ref = sort([hand(I, As) for (I, As) in planes]) ./ _BX_P
                     # both planes' roots are found, the first is the lowest (with shear the
                     # weak plane's antisymmetric clamped root can fall between them)

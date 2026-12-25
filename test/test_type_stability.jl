@@ -145,7 +145,11 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "(src/Model/analysis/eigen_sensitivity.jl, `_modal_terms`), once per touched element." *
         " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 7 to 6."),
     "modal_cluster_tangent"          => (6, 0, "As modal_tangent (same `_modal_terms`)."),
-    "buckling_tangent"               => (27, 0, "The 16 of displacement_tangent (it calls it " *
+    "_buckling_B"                    => (2, 0, "0066 piece 2b (24 Dec 2026): B(λ), K(λ) bordered by the " *
+        "slots in A(λ) (src/Nonlinear/buckling.jl): the per-element barrier `_add_buckling_Ke!` onto " *
+        "the fixed pattern (as solve_buckling!) and the per-slot barrier `_slot_pivot` of " *
+        "`_border_state` over the abstract frame vector, 2, once per element or slot."),
+    "buckling_tangent"               => (30, 0, "The 16 of displacement_tangent (it calls it " *
         "for du: load-record check, seed context, `_foreach_rhs` dispatch, `_touched_loads` " *
         "messages, `_frame_record_mismatch`); `_check_frames_only` error message (1); the Kg " *
         "assembly barriers `geometric_stiffness`/`_add_element_Kg!` over the abstract element " *
@@ -160,7 +164,10 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         " A-708 (17 Dec 2026): the assembly pushes each element matrix with `globalID::Vector{Int64}` (`_push_element_Kg!`) and no longer dispatches on it per element. 22 to 21." *
         " 0062 piece 5 (17 Dec 2026), 23 to 27, the count now: `displacement_adjoint` for the response through N⁰, one per mode, in place of displacement_tangent (16: its load-record check, seed context, `_foreach_basis_rhs` dispatch and messages, the call and its argument vector, src/Model/analysis/sensitivity.jl:1118); `_dQ_by_element` (`_dF_load`, 1) and `_LoadIndex` (1); the per-element barriers `_buckling_dK_terms!`, `_buckling_dKg_terms!` and `_nodal_root_du!` (3); for member roots `_member_root_term`, `_axial_force_du` and `_member_root_explicit` (3, once per root or touched element); `_BucklingProblem`'s `_engesser_limit`, the per-element barrier of K(λ) (`_push_buckling_Ke!`, since 0062 piece 6 `_add_buckling_Ke!` onto the fixed pattern) and `_geometry_matches` (3)." *
         " 0060 piece 4 (17 Dec 2026): 20 to 19, as displacement_tangent. Merge of 0060 into 0062 (18 Dec 2026), 27 to 24: displacement_adjoint's load-record check and `_frame_record_mismatch` go with 0060's records (−2, as displacement_adjoint 16 to 14); `_BucklingProblem`'s stored-geometry barrier (named `_geometry_matches` above, the `_check_geometry` scan) goes with 0060's scan, replaced by the log check `_check_solved` (−1)." *
-        " 0061 Q2 (A-765, 21 Dec 2026): the links' own term reads each seed's dF/dp − dS/dp u through `_foreach_rhs` (`_link_kg_mode_terms!`, eigen_sensitivity.jl): its per-element `_dK_u_element` barrier, the callback and `_dF_load` per touched load, 3, once per element or load. 24 to 27."),
+        " 0061 Q2 (A-765, 21 Dec 2026): the links' own term reads each seed's dF/dp − dS/dp u through `_foreach_rhs` (`_link_kg_mode_terms!`, eigen_sensitivity.jl): its per-element `_dK_u_element` barrier, the callback and `_dF_load` per touched load, 3, once per element or load. 24 to 27." *
+        " 0066 piece 2b (24 Dec 2026), 27 to 30: the root's kind from the structure at λᵢ and B(λᵢ): " *
+        "`_BucklingBorder`'s `_border_vector` (once per compressed element), `_root_columns`'s " *
+        "`_element_rises` (once per element) and `_border_state`'s `_slot_pivot` (once per slot)."),
     "pdelta_tangent"                 => (21, 0, "The load-record check (3; 0060 piece 2), the seed context (5), " *
         "`_foreach_rhs` dispatch (3) and `_touched_loads` messages (2), as displacement_tangent; " *
         "`_check_frames_only` error message (1); `_dQ_by_element` (1) and `_LoadIndex` (1); the " *
@@ -236,6 +243,7 @@ const PDROWS = [RecoveryRow(:Mz, 1, 0, 0.5), RecoveryRow(:deflection, 1, 2, 0.5)
 const BKM = _portal(P = 1e5, solve = false)
 const BKSEEDS = [ParameterSeed(frames = [BKM.frame_elements[1] => (; Iy = 1.0)])]
 const BKR = solve_buckling!(BKM; n = 3)
+const BKPROB = Asap._BucklingProblem(BKM)    # 0066 §9c.3: B(λ), the bordered K(λ)
 const PGRID, PSHELLS = _plate(4)
 const SM = let m = Model(vec(PGRID), PSHELLS, Asap.AbstractLoad[NodeForce(PGRID[3, 3], ustrip.(u"N", [0.0u"N", 0.0u"N", -1e3u"N"]))])
     solve!(m); assert_equilibrium(m); m
@@ -284,6 +292,7 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
     # A-14: eigenvalue and P-Δ sensitivities
     "modal_tangent"               => (modal_tangent, (FMT, ModalResult, Vector{Int}, Vector{ParameterSeed})),
     "modal_cluster_tangent"       => (modal_cluster_tangent, (FMT, ModalResult, UnitRange{Int}, Vector{ParameterSeed})),
+    "_buckling_B"                 => (Asap._buckling_B, (typeof(BKPROB), Float64)),
     "buckling_tangent"            => (buckling_tangent, (FMT, StiffnessFactor, Vector{Float64}, BucklingResult, Vector{Int}, Vector{ParameterSeed})),
     "pdelta_tangent"              => (pdelta_tangent, (FMT, Vector{Float64}, Vector{ParameterSeed})),
     "pdelta_demand_tangent"       => (pdelta_demand_tangent, (FMT, Vector{RecoveryRow}, Vector{ParameterSeed})),

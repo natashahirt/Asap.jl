@@ -161,15 +161,7 @@ const _TG_PLANES = ((2, 6, 8, 12, 1.0), (3, 5, 9, 11, -1.0))   # (v1, θ1, v2, �
             # roots, not always the lowest: an element also buckles between its nodes in the
             # plane held at them (a member root, 0062 §4.2), lower for the clamped single
             # element in plane :v (4π²E·Iy < 4π²E·Iz).
-            # In these meshes a higher root lies on a member's clamped pole (pinned: the
-            # sin 2πx/L mode at the single member's pole, the halves' pole at two elements in
-            # plane w; fixed, two elements, plane w: 112.762178243630, 1.5e-14 from the halves'
-            # pole). Interim (user 24 Dec 2026, register A-797): refused by name until 0066
-            # piece 2b; the Engesser root, the lowest root in these cases, is checked at n = 1.
-            onpole = (ends, n, plane, rl) in ((:pinned, 1, :v, false), (:pinned, 1, :w, false),
-                                              (:pinned, 2, :w, false), (:fixed, 2, :w, false))
-            onpole && @test_throws r"Interim guard" solve_buckling!(_tg_column(ends, n, plane; L = L)[1]; n = 4)
-            λs = solve_buckling!(m; n = onpole ? 1 : 4).load_factors
+            λs = solve_buckling!(m; n = 4).load_factors
             @test minimum(abs.(λs ./ hand .- 1)) <= 1e-10
             # The shear correction is resolved: the Bernoulli–Euler P_e is off by far more.
             @test abs(Pe / 1.0e5 / hand - 1) > 1e-2

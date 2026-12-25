@@ -202,9 +202,16 @@ natural deformations `a = ψ₁ − ψ₂`, `b = ψ₁ + ψ₂ − 2(v₂ − v�
 Torsion and axial terms are zero (no N term). The range 1 + N/S > 0 is checked in each plane;
 past it the state is past every clamped buckling load of the member (A.8) and the kernel
 throws `AsapAnalysisError(:indefinite)` naming `who`. ENGINEERING JUDGMENT (0062 App. A).
+
+`border[p] = (b₁, b₂)` marks plane p's terms that the exact frame solve borders (0066 §9c.3):
+term 1 the `D_s a aᵀ` (FixedFixed) or `κ e eᵀ` (one end released) term, term 2 the
+`D_a b bᵀ` term. A marked term writes `−D⁰ v vᵀ` in place of its increment (`D_s⁰ = EI/L`,
+`D_a⁰ = 3(EI/L)/(1 + Φ)`, `κ⁰ = D_s⁰D_a⁰/(D_s⁰ + D_a⁰)`, the N = 0 term S carries), so that
+`S + ΔK` holds no part of it, and 0 with `deriv`.
 """
 function _local_ΔK!(K::AbstractMatrix, ::Type{R}, L, N, EI::Tuple, Φ::Tuple, who;
-                    deriv::Bool = false) where {R<:Release}
+                    deriv::Bool = false,
+                    border::NTuple{2, NTuple{2, Bool}} = ((false, false), (false, false))) where {R<:Release}
     fill!(K, zero(eltype(K)))
     nL = deriv ? one(N) / L : N / L
     for (v1, θ1, v2, θ2, s, p) in ((2, 6, 8, 12, 1, 1), (3, 5, 9, 11, -1, 2))
@@ -214,23 +221,43 @@ function _local_ΔK!(K::AbstractMatrix, ::Type{R}, L, N, EI::Tuple, Φ::Tuple, w
         K[v1, v1] += nL; K[v2, v2] += nL; K[v1, v2] -= nL; K[v2, v1] -= nL
         R <: Union{FreeFree, Joist} && continue
         cs, ca, cκ = _plane_increments(R, EIp, L, Φp, N, deriv)
+        if border[p][1] || border[p][2]
+            k = EIp / L
+            Ds0, Da0 = k, 3 * k / (1 + Φp)
+            R === FixedFixed && border[p][1] && (cs = deriv ? zero(cs) : -Ds0 + zero(cs))
+            R === FixedFixed && border[p][2] && (ca = deriv ? zero(ca) : -Da0 + zero(ca))
+            R === FixedFixed || border[p][1] && (cκ = deriv ? zero(cκ) : -Ds0 * Da0 / (Ds0 + Da0) + zero(cκ))
+        end
         d = (v1, θ1, v2, θ2)
         sg = (1, s, 1, s)
         if R === FixedFixed
-            a = (0, 1, 0, -1)
-            b = (2 / L, one(L), -2 / L, one(L))      # one number type: no Union per index
+            a, b = _plane_vector(R, L, 1), _plane_vector(R, L, 2)
             @inbounds for j in 1:4, i in 1:4
                 K[d[i], d[j]] += sg[i] * sg[j] * (cs * a[i] * a[j] + ca * b[i] * b[j])
             end
         else
-            # e on (v1, ψ1, v2, ψ2), zero at the released rotation
-            e = R <: _FreeFixedBending ? (-2 / L, zero(L), 2 / L, -2 * one(L)) : (2 / L, 2 * one(L), -2 / L, zero(L))
+            e = _plane_vector(R, L, 1)
             @inbounds for j in 1:4, i in 1:4
                 K[d[i], d[j]] += sg[i] * sg[j] * cκ * e[i] * e[j]
             end
         end
     end
     return K
+end
+
+"""
+    _plane_vector(R, L, term) -> NTuple{4}
+
+The natural vector of term `term` of one plane on (v₁, ψ₁, v₂, ψ₂) (0062 §2.2, A.3;
+[`_local_ΔK!`](@ref)): `FixedFixed` term 1 `a = ψ₁ − ψ₂`, term 2 `b = ψ₁ + ψ₂ − 2(v₂ − v₁)/L`;
+one end released, term 1 `e = a ± b` (zero at the released rotation: `b − a` for end 1
+released, `a + b` for end 2). One number type: no Union per index.
+"""
+@inline function _plane_vector(::Type{R}, L, term::Int) where {R<:Release}
+    if R === FixedFixed
+        return term == 1 ? (zero(L), one(L), zero(L), -one(L)) : (2 / L, one(L), -2 / L, one(L))
+    end
+    return R <: _FreeFixedBending ? (-2 / L, zero(L), 2 / L, -2 * one(L)) : (2 / L, 2 * one(L), -2 / L, zero(L))
 end
 
 """

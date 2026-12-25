@@ -153,6 +153,7 @@ empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
     @testset "Nonlinear Analysis" begin
         include("nonlinear/test_buckling.jl")
         include("nonlinear/test_buckling_exact.jl")
+        include("nonlinear/test_buckling_border.jl")       # 0066 piece 2b: roots on the poles of K(λ)
         include("nonlinear/test_pdelta.jl")
         include("nonlinear/test_eccentric_geometric_stiffness.jl")
         include("nonlinear/test_released_geometric_stiffness.jl")

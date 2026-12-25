@@ -252,6 +252,116 @@ end
 for a count (0062 §4.2, §4.3; ENGINEERING JUDGMENT, fixed by T3 and T7)."""
 const _BUCKLING_TAU = 1e-12
 
+"""
+The bordering threshold θ of the exact frame solve (0066 §9c.3; user decision 24 Dec 2026):
+a slot's term is bordered at λ when |D(λ)| ≥ θ·EI/L, i.e. |d| ≤ (EI/L)/θ, d = −(EI/L)²/D.
+ENGINEERING JUDGMENT: it picks which of two exact forms is factored and enters no root's
+value; the critic's 256-bit check found every θ from about 4 to 1e4 exact. θ ≥ 4 keeps small
+t, where D_s ≈ EI/L, D_a ≤ 3EI/L and κ ≤ 3EI/(4L), out of the border.
+"""
+const _BUCKLING_BORDER_THETA = 100.0
+
+"""
+The border slots of the exact frame solve (0066 §9c.3): one per term of each plane of a
+compressed frame element (N⁰ < 0) whose natural vector v survives on the reduced DOFs,
+‖T_fᵀ v_f‖ > `_BUCKLING_RANK_CUT`·‖v‖ (below that the column is rounding in R, a zero column) —
+term 1 `D_s a aᵀ` and term 2 `D_a b bᵀ` of a `FixedFixed` plane, term 1 `κ e eᵀ` of a plane
+with one end released ([`_plane_vector`](@ref)); none for both ends released (no K term).
+`V` holds each slot's v on the reduced DOFs (`T_fᵀ` of Rᵀ Teᵀ v on the free DOFs), `k` its
+EI/L, and `at[e][p][term]` the slot of element e's plane p term (0 none). The pattern is
+fixed per search; an inactive slot is decoupled (v = 0, d = +k).
+"""
+struct _BucklingBorder
+    elem::Vector{Int}
+    plane::Vector{Int}
+    term::Vector{Int}
+    k::Vector{Float64}
+    V::SparseMatrixCSC{Float64, Int}
+    Vf::SparseMatrixCSC{Float64, Int}           # the same on the free DOFs, before T_fᵀ
+    at::Vector{NTuple{2, NTuple{2, Int}}}
+end
+
+function _BucklingBorder(model::Model, N0::Vector{Float64}, free::Vector{Int},
+                         T::Union{Nothing, SparseMatrixCSC{Float64, Int}})
+    els = model.frame_elements
+    fpos = zeros(Int, model.nDOFs)
+    fpos[free] = 1:length(free)
+    elem, plane, term, k = Int[], Int[], Int[], Float64[]
+    Ir, Jr, Vr, If, Jf, Vfv = Int[], Int[], Float64[], Int[], Int[], Float64[]   # V, V_f by triplets
+    at = fill(((0, 0), (0, 0)), length(els))
+    for (e, el) in enumerate(els)
+        N0[e] < 0 || continue
+        s = [[0, 0], [0, 0]]
+        for p in 1:2, t in 1:2
+            v = _border_vector(el, p, t)
+            v === nothing && continue
+            vf = sparsevec([fpos[g] for (i, g) in enumerate(el.globalID) if fpos[g] > 0 && v[i] != 0],
+                           [v[i] for (i, g) in enumerate(el.globalID) if fpos[g] > 0 && v[i] != 0],
+                           length(free))
+            vr = dropzeros!(T === nothing ? vf : sparsevec(transpose(T) * vf))
+            norm(vr) > _BUCKLING_RANK_CUT * norm(v) || continue   # zero on the reduced DOFs: no pole of K
+            push!(elem, e); push!(plane, p); push!(term, t)
+            push!(k, _frame_EI(el)[p] / el.length)
+            j = length(elem)
+            append!(Ir, SparseArrays.nonzeroinds(vr)); append!(Vr, nonzeros(vr)); append!(Jr, fill(j, nnz(vr)))
+            append!(If, SparseArrays.nonzeroinds(vf)); append!(Vfv, nonzeros(vf)); append!(Jf, fill(j, nnz(vf)))
+            s[p][t] = j
+        end
+        at[e] = ((s[1][1], s[1][2]), (s[2][1], s[2][2]))
+    end
+    nr = T === nothing ? length(free) : size(T, 2)
+    V = sparse(Ir, Jr, Vr, nr, length(elem))
+    Vf = sparse(If, Jf, Vfv, length(free), length(elem))
+    return _BucklingBorder(elem, plane, term, k, V, Vf, at)
+end
+
+"""The global 12-vector `Rᵀ Teᵀ v` of term `t` of plane `p` of a frame element
+([`_plane_vector`](@ref) on (v₁, ψ₁, v₂, ψ₂), ψ = s·θ), at length `L` and rotation `Rm`
+(the element's own, or dual ones carrying a seed); `nothing` when the release has no such
+term (both ends released, or term 2 of a released plane)."""
+function _border_vector(el::FrameElement{R}, p::Int, t::Int, L = el.length, Rm = el.R) where {R}
+    (R <: Union{FreeFree, Joist} || (R !== FixedFixed && t == 2)) && return nothing
+    d, s = p == 1 ? ((2, 6, 8, 12), 1) : ((3, 5, 9, 11), -1)
+    w = _plane_vector(R, L, t)
+    v = zeros(typeof(w[1]), 12)
+    for i in 1:4
+        v[d[i]] = (i == 2 || i == 4 ? s : 1) * w[i]
+    end
+    if el isa Element && has_eccentricity(el)
+        v = transpose(_offset_Te!(Matrix{Float64}(undef, 12, 12), el, "geometric stiffness")) * v
+    end
+    return transpose(Rm) * v
+end
+
+"""
+    _border_d(el, p, t, N; deriv = false) -> d
+
+The border pivot of term `t` of plane `p` at the axial force `N` (0066 §9c.3), `d = −k²/D`
+with k = EI/L, from closed forms that stay finite at the term's pole: with q = 1/f
+(`tan t/t` beyond the series radius), `d = −k q` (D_s), `−k(h + c)` (D_a), `−k(q + h + c)`
+(κ, one end released: −k²(1/D_s + 1/D_a)). With `deriv` its derivative in N: `q′ = (1 + z q²
+− q)/(2z)` (beyond the series radius, from f′ of [`_stability_fhg_dz`](@ref); −f′/f² on it),
+times z′ = dz/dN.
+"""
+_border_d(el::FrameElement{R}, p::Int, t::Int, N::Float64, deriv::Bool) where {R} =
+    _border_d(R, _frame_EI(el)[p], el.length, _shear_params(el)[p], N, t, deriv)
+
+function _border_d(::Type{R}, EIp, L, Φp, N, t::Int, deriv::Bool) where {R<:Release}
+    k, c = EIp / L, Φp / 3
+    r = _engesser_ratio(EIp, L, Φp, N)
+    z = -N * L^2 / (4 * EIp * r)
+    f, h, g = _stability_fhg(z)
+    ser = z <= _STAB_SERIES_RADIUS
+    q = !ser ? (τ = sqrt(z); tan(τ) / τ) : 1 / f
+    ws, wa = R === FixedFixed ? (t == 1 ? (1, 0) : (0, 1)) : (1, 1)
+    deriv || return -k * (ws * q + wa * (h + c))
+    f′, h′ = _stability_fhg_dz(z, f, h, g)
+    q′ = !ser ? (1 + z * q^2 - q) / (2z) : -f′ / f^2
+    z′ = -L^2 / (4 * EIp * r^2)
+    return -k * (ws * q′ + wa * h′) * z′
+end
+
+
 
 """
 The reference state of the exact buckling solve (0062 §4.1): the model after its
@@ -281,6 +391,7 @@ struct _BucklingProblem{M<:Model}
     Snz::Vector{Float64}
     Kgnz::Vector{Float64}
     slot::Matrix{Int}
+    border::_BucklingBorder
 end
 
 function _BucklingProblem(model::Model)
@@ -304,7 +415,8 @@ function _BucklingProblem(model::Model)
     # J(0) = 0: K(0) = S positive definite, else localised
     _factor_spd(Symmetric(T === nothing ? S : _link_reduce(T, S)), model, red.dofs, false)
     colptr, rowval, Snz, Kgnz, slot = _buckling_pattern(model, free, S, Kgs)
-    return _BucklingProblem(model, N0, free, red.dofs, red.G, T, Kgs, λmax, colptr, rowval, Snz, Kgnz, slot)
+    bd = _BucklingBorder(model, N0, free, T)
+    return _BucklingProblem(model, N0, free, red.dofs, red.G, T, Kgs, λmax, colptr, rowval, Snz, Kgnz, slot, bd)
 end
 
 """`T_fᵀ A T_f` (0061 §3.1): `A` on the free DOFs reduced by the links' map."""
@@ -370,18 +482,25 @@ K(λ) = S + Σ_e ΔK_e(λN⁰_e) + λ K_G,shell on the free DOFs; with `deriv`, 
 Σ_e (∂ΔK_e/∂N)(λN⁰_e) N⁰_e + K_G,shell (0062 §4.3). Reduced by the links, `T_fᵀ K T_f`
 (0061 §3.1), when the model has any.
 """
-function _buckling_K(prob::_BucklingProblem, λ::Float64; deriv::Bool = false)
-    K = _buckling_K_free(prob, λ; deriv = deriv)
+function _buckling_K(prob::_BucklingProblem, λ::Float64; deriv::Bool = false,
+                     act::Union{Nothing, BitVector} = nothing)
+    K = _buckling_K_free(prob, λ; deriv = deriv, act = act)
     return prob.T === nothing ? K : _link_reduce(prob.T, K)
 end
 
-"""K(λ) (or K′(λ)) on the free DOFs before the links' reduction (`_buckling_K`)."""
-function _buckling_K_free(prob::_BucklingProblem, λ::Float64; deriv::Bool = false)
+"""K(λ) (or K′(λ)) on the free DOFs before the links' reduction (`_buckling_K`); with `act`
+(the border slots in A, [`_buckling_B`](@ref)) K_r, the bordered terms taken out."""
+function _buckling_K_free(prob::_BucklingProblem, λ::Float64; deriv::Bool = false,
+                          act::Union{Nothing, BitVector} = nothing)
     nz = zeros(length(prob.Snz))                     # Σ_e ΔK_e, in element order, on the pattern
     buf = Matrix{Float64}(undef, 12, 12)
     ws = _kg_scratch()
+    at = prob.border.at
+    on(i) = act !== nothing && i > 0 && act[i]
     for (e, el) in enumerate(prob.model.frame_elements)
-        _add_buckling_Ke!(nz, buf, el, λ, prob.N0[e], ws, view(prob.slot, :, e), deriv)
+        s = at[e]
+        mask = ((on(s[1][1]), on(s[1][2])), (on(s[2][1]), on(s[2][2])))
+        _add_buckling_Ke!(nz, buf, el, λ, prob.N0[e], ws, view(prob.slot, :, e), deriv, mask)
     end
     vals = deriv ? nz .+ prob.Kgnz : prob.Snz .+ nz .+ λ .* prob.Kgnz
     n = length(prob.free)
@@ -392,8 +511,9 @@ end
 values `nz` at its slots (function barrier over the abstract frame vector, positional so no
 keyword call is dispatched)."""
 function _add_buckling_Ke!(nz::Vector{Float64}, buf::Matrix{Float64}, el::Element, λ::Float64,
-                           N0::Float64, ws, slot::AbstractVector{Int}, deriv::Bool)
-    _frame_Kg_global!(buf, el, λ * N0, ws; deriv = deriv)
+                           N0::Float64, ws, slot::AbstractVector{Int}, deriv::Bool,
+                           border::NTuple{2, NTuple{2, Bool}})
+    _frame_Kg_global!(buf, el, λ * N0, ws; deriv = deriv, border = border)
     deriv && lmul!(N0, buf)
     @inbounds for k in 1:144
         slot[k] == 0 || buf[k] == 0 || (nz[slot[k]] += buf[k])
@@ -401,26 +521,79 @@ function _add_buckling_Ke!(nz::Vector{Float64}, buf::Matrix{Float64}, el::Elemen
     return nothing
 end
 
-"""SSIDS's analysis of K(λ)'s fixed pattern (on the DOFs no link ties), done once per
-search and reused at every λ (0066 §2.5)."""
+"""
+    _buckling_B(prob, λ; deriv = false) -> (B, nneg)
+
+The bordered matrix of the exact frame solve at λ (0066 §9c.3): the slots in A(λ), |d| ≤
+k/θ, each add one row and column,
+
+    B = [K_r   k V_A ]       K_r = K(λ) with the A terms taken out (`_local_ΔK!`'s `border`)
+        [k V_Aᵀ diag(d)],
+
+and an inactive slot the decoupled pivot +k. Its Schur complement on the pivots is K(λ), so
+s{K} = s{B} − #{A: d < 0} (Haynsworth 1968), `nneg` that number, computed from the same d.
+With `deriv`, B′(λ): K_r′ (the bordered terms constant), zero border, d′ = N⁰ dd/dN on A.
+Without slots, B = K(λ).
+"""
+function _buckling_B(prob::_BucklingProblem, λ::Float64; deriv::Bool = false)
+    bd = prob.border
+    m = length(bd.elem)
+    act, dv = _border_state(prob, λ, deriv)
+    K = _buckling_K(prob, λ; deriv = deriv, act = act)
+    m == 0 && return K, 0
+    nneg = deriv ? 0 : count(i -> act[i] && dv[i] < 0, 1:m)
+    W = deriv ? spzeros(size(bd.V)...) : bd.V * Diagonal([act[i] ? bd.k[i] : 0.0 for i in 1:m])
+    return [K W; transpose(W) spdiagm(0 => dv)]::SparseMatrixCSC{Float64, Int}, nneg
+end
+
+"""The border's state at λ (0066 §9c.3), the one place A(λ) is decided: `act[i]` when slot i's
+|d| ≤ k/θ, and the pivots of B(λ), d on A and +k off it; with `deriv` their λ-derivatives
+N⁰ dd/dN on A and 0 off it (on the same A)."""
+function _border_state(prob::_BucklingProblem, λ::Float64, deriv::Bool = false)
+    bd = prob.border
+    m = length(bd.elem)
+    act = falses(m)
+    dv = zeros(m)
+    for i in 1:m
+        e = bd.elem[i]
+        act[i], dv[i] = _slot_pivot(prob.model.frame_elements[e], bd.plane[i], bd.term[i],
+                                    prob.N0[e], λ, bd.k[i], deriv)
+    end
+    return act, dv
+end
+
+"""One slot's (active, pivot) for [`_border_state`](@ref) (function barrier)."""
+function _slot_pivot(el::Element, p::Int, t::Int, N0::Float64, λ::Float64, k::Float64, deriv::Bool)
+    d = _border_d(el, p, t, λ * N0, false)
+    on = abs(d) <= k / _BUCKLING_BORDER_THETA
+    return on, !on ? (deriv ? 0.0 : k) : deriv ? N0 * _border_d(el, p, t, λ * N0, true) : d
+end
+
+"""SSIDS's analysis of B(λ)'s fixed pattern (K(λ)'s on the DOFs no link ties, bordered by
+the slots, [`_buckling_B`](@ref)), done once per search and reused at every λ (0066 §2.5,
+§9c.3)."""
 function _buckling_ldl(prob::_BucklingProblem)
     n = length(prob.free)
     P = SparseMatrixCSC(n, n, prob.colptr, prob.rowval, ones(length(prob.rowval)))
-    return _ssids_analyse(prob.T === nothing ? P : _link_reduce(prob.T, P), "solve_buckling!")
+    P = prob.T === nothing ? P : _link_reduce(prob.T, P)
+    V = prob.border.V
+    m = size(V, 2)
+    W = SparseMatrixCSC(size(V)..., V.colptr, V.rowval, ones(nnz(V)))
+    return _ssids_analyse(m == 0 ? P : [P W; transpose(W) sparse(1.0I, m, m)], "solve_buckling!")
 end
 
-"""The count J(λ) = J₀(λ) + s{K(λ)} (s the number of negative eigenvalues of the sparse
-K(λ), SSIDS's inertia on the analysis `F`; 0062 §4.2, 0066 §2.5), the factor `F` now holding
-K(λ), and K(λ). J = −1 when K(λ) is singular (no count, `F` holds no factor): λ is then a
-root to working precision (0066 §9b N6)."""
+"""The count J(λ) = J₀(λ) + s{K(λ)} = J₀(λ) − #{A: d < 0} + s{B(λ)} (s the number of
+negative eigenvalues, SSIDS's inertia of the sparse B(λ) on the analysis `F`; 0062 §4.2,
+0066 §2.5, §9c.3), the factor `F` now holding B(λ), and B(λ). J = −1 when B(λ) is singular
+(no count, `F` holds no factor): λ is then a root to working precision (0066 §9b N6)."""
 function _buckling_count(prob::_BucklingProblem, F::_SsidsLDL, λ::Float64)
-    K = _buckling_K(prob, λ)
-    s = _ssids_factor!(F, K, true)
-    return (s < 0 ? -1 : _buckling_J0(prob, λ) + s), F, K
+    B, nneg = _buckling_B(prob, λ)
+    s = _ssids_factor!(F, B, true)
+    return (s < 0 ? -1 : _buckling_J0(prob, λ) - nneg + s), F, B
 end
 
 """The count J(λ) at a point the search does not expect to be a root (a bracket end, a
-check point): throws when K(λ) is singular there."""
+check point): throws when B(λ) is singular there."""
 function _buckling_J(prob::_BucklingProblem, F::_SsidsLDL, λ::Float64)
     J = _buckling_count(prob, F, λ)[1]
     J >= 0 || error(
@@ -429,14 +602,16 @@ function _buckling_J(prob::_BucklingProblem, F::_SsidsLDL, λ::Float64)
     return J
 end
 
-"""One Newton step on the eigenvalue of K(λ) nearest zero (0062 §4.3): three steps of inverse
-iteration from `v` on the factor `F` of K(λ) (`v` is updated), μ = vᵀKv,
-`λ − μ/(vᵀK′(λ)v)`. `λ` itself when `F` is `nothing` (K(λ) singular: λ is a root, 0066 §9b
-N6); NaN when the step is not defined (non-finite iterate, zero denominator)."""
-function _buckling_newton(prob::_BucklingProblem, λ::Float64, F, K, v::Vector{Float64})
+"""One Newton step on the eigenvalue of A(λ) nearest zero (0062 §4.3): three steps of inverse
+iteration from `v` on the factor `F` of A = A(λ) (`v` is updated), μ = vᵀAv,
+`λ − μ/(vᵀA′(λ)v)`, `dA(λ)` giving A′(λ): K(λ) on the Cholesky path, B(λ) on SSIDS's
+(0066 §9c.3, smooth across a pole of K). `λ` itself when `F` is `nothing` (A(λ) singular: λ is
+a root, 0066 §9b N6); NaN when the step is not defined (non-finite iterate, zero
+denominator)."""
+function _buckling_newton(λ::Float64, F, K, dA, v::Vector{Float64})
     F === nothing && return λ
     _inverse_iterate(F, v) === nothing && return NaN
-    d = dot(v, _buckling_K(prob, λ; deriv = true) * v)
+    d = dot(v, dA(λ) * v)
     d == 0 && return NaN
     return λ - dot(v, K * v) / d
 end
@@ -457,12 +632,13 @@ const _BUCKLING_TAU_CHECK = 1e-10
 Newton steps on the eigenvalue of K(λ) nearest zero from `x` (vector `v`, updated) until a
 step is below τλ (at most 8): by quadratic convergence that iterate is at the rounding floor
 of the step itself (measured 1e-16 to 1e-13 of λ). `factor(λ) -> (F, K)` is the factor of
-K(λ) to solve with; NaN when it does not converge.
+K(λ) (or B(λ)) to solve with, `dA` its derivative ([`_buckling_newton`](@ref)); NaN when it
+does not converge.
 """
-function _polish(prob::_BucklingProblem, x::Float64, v::Vector{Float64}, factor)
+function _polish(x::Float64, v::Vector{Float64}, factor, dA)
     for _ in 1:8
         F, K = factor(x)
-        xn = _buckling_newton(prob, x, F, K, v)
+        xn = _buckling_newton(x, F, K, dA, v)
         isfinite(xn) || return NaN
         abs(xn - x) <= _BUCKLING_TAU * abs(xn) && return xn
         x = xn
@@ -473,10 +649,10 @@ end
 """The root returned for the converged bracket `[a, b]` (0062 §4.3): the Newton fixed point
 `xc` polished from `x0` when the count check at xc(1 ∓ `_BUCKLING_TAU_CHECK`) gives `Ja` and
 `Jb` (`count(λ)` the count), else `x0` if inside the bracket, else the midpoint."""
-function _root_in(prob::_BucklingProblem, a::Float64, Ja::Int, b::Float64, Jb::Int, x0::Float64,
-                  v::Vector{Float64}, factor, count)
+function _root_in(a::Float64, Ja::Int, b::Float64, Jb::Int, x0::Float64,
+                  v::Vector{Float64}, factor, dA, count)
     xs = a <= x0 <= b ? x0 : (a + b) / 2
-    xc = _polish(prob, xs, v, factor)
+    xc = _polish(xs, v, factor, dA)
     t = _BUCKLING_TAU_CHECK
     isfinite(xc) && count(xc * (1 - t)) == Ja && count(xc * (1 + t)) == Jb && return xc
     return xs
@@ -500,93 +676,6 @@ function _first_J0_jump(prob::_BucklingProblem, a::Float64, b::Float64)
         p = min(p, hi)
     end
     return isfinite(p) ? p : nothing
-end
-
-"""Relative distance from a member's clamped pole within which a nodal root is refused
-(interim guard, user 24 Dec 2026, until 0066 piece 2b's subdivision): K(λ)'s pole entries grow
-as 1/|t| there while the nodal eigenvalue goes to zero, and no Float64 factorization resolves
-the count (measured on 0062 T3 pinned: counts wrong or singular for |t| ≲ 1e-8, right at
-≥ 1e-8). ENGINEERING JUDGMENT: 100× margin."""
-const _BUCKLING_POLE_GUARD = 1e-6
-
-"""
-    _pole_guard(prob, p, a, Ja, b, Jb, count)
-
-Throw the named interim error when a nodal root lies within `_BUCKLING_POLE_GUARD` of the
-clamped pole `p` of a member whose clamped mode has end forces on free DOFs (a pole of K(λ),
-not a member root: [`_J0_movers`](@ref)'s test): the count at p(1 ∓ δ) (inside `[a, b]`)
-rises by more than the members' own roots there. Interim until 0066 piece 2b (user 24 Dec
-2026); a nodal root on a pole (0062 T3 pinned, root 4π²EI/L²) is refused, never returned
-inexact (d30711e returned it 1.1e-8 high).
-"""
-function _pole_guard(prob::_BucklingProblem, p::Float64, a::Float64, Ja::Int, b::Float64, Jb::Int,
-                     count)
-    δ = _BUCKLING_POLE_GUARD
-    lo, hi = max(a, p * (1 - δ)), min(b, p * (1 + δ))
-    poles = Int[]
-    for (e, el) in enumerate(prob.model.frame_elements)
-        N0 = prob.N0[e]
-        _element_J0(el, hi * N0) > _element_J0(el, lo * N0) && push!(poles, el.elementID)
-    end
-    # the member roots at p, read on the τ-wide bracket at p (`_J0_movers`' ratio test reads
-    # 1e-7 and 1e-5 below its lower end, so that end must sit at the pole)
-    τ = _BUCKLING_TAU
-    movers = _J0_movers(prob, max(a, p * (1 - τ / 4)), min(b, p * (1 + τ / 4)))
-    for id in movers
-        i = findfirst(==(id), poles)
-        i === nothing || deleteat!(poles, i)
-    end
-    isempty(poles) && return nothing
-    Jlo = lo == a ? Ja : count(lo)
-    Jhi = hi == b ? Jb : count(hi)
-    Jhi - Jlo > length(movers) && throw(AsapAnalysisError(:nonconvergence,
-        "solve_buckling!: a buckling root lies within a relative $δ of the clamped buckling " *
-        "load λ = $p of frame element $(first(poles)) (a pole of K(λ) on free DOFs); the count " *
-        "cannot resolve a root this close to a pole. Interim guard (user 24 Dec 2026, register " *
-        "A-797) until 0066 piece 2b subdivides the member.", (; element = first(poles), pole = p)))
-    return nothing
-end
-
-"""The `elementID` of each frame element whose own count rises on `(a, b]` with no pole of
-its stiffness on the free DOFs there, once per unit of rise: the member roots a jump of J
-there can hold (two planes of one member give two). A jump of J₀ whose clamped mode has end
-forces on free DOFs is a pole of K(λ) (s{K} falls by one, J does not move; Wittrick &
-Williams 1971 p. 273), not a root: it is told apart by the free-DOF block of ΔK_e(λN⁰), which
-grows as 1/d at a distance d below a pole and stays bounded otherwise, read at d = 1e-5 and
-1e-7 of λ (a ratio near 100 against near 1; ENGINEERING JUDGMENT, cut at 10). With rigid
-links the block is the reduced one, `T_eᵀ ΔK_e T_e` (`T_e` the element's rows of `T_f`;
-0061 §3.1): a clamped mode whose end forces the links carry to a support is no pole."""
-function _J0_movers(prob::_BucklingProblem, a::Float64, b::Float64)
-    out = Int[]
-    buf = Matrix{Float64}(undef, 12, 12); ws = _kg_scratch()
-    for (e, el) in enumerate(prob.model.frame_elements)
-        N0 = prob.N0[e]
-        d = _element_J0(el, b * N0) - _element_J0(el, a * N0)
-        d > 0 || continue
-        Te = prob.T === nothing ? nothing : _element_T(prob, el)
-        free_norm(λ) = (_frame_Kg_global!(buf, el, λ * N0, ws);
-                        Te === nothing ?
-                            sqrt(sum(abs2(buf[k]) for k in 1:144 if prob.slot[k, e] != 0; init = 0.0)) :
-                            norm(transpose(Te) * buf * Te))
-        free_norm(a * (1 - 1e-7)) > 10 * free_norm(a * (1 - 1e-5)) && continue
-        for _ in 1:d
-            push!(out, el.elementID)
-        end
-    end
-    return out
-end
-
-"""`T_e`, 12 × k: the rows of `T_f` at frame element `el`'s DOFs (zero on a restrained DOF),
-on the k reduced DOFs they touch (0061 §3.1)."""
-function _element_T(prob::_BucklingProblem, el)
-    fpos = zeros(Int, prob.model.nDOFs)
-    fpos[prob.free] = 1:length(prob.free)
-    rows = [fpos[g] for g in el.globalID]
-    Tr = prob.T[[p for p in rows if p > 0], :]
-    cols = unique!(sort!(rowvals(sparse(transpose(Tr)))))
-    Te = zeros(12, length(cols))
-    Te[rows .> 0, :] = Matrix(Tr[:, cols])
-    return Te
 end
 
 """The roots found so far, and what the search needs: `n` wanted, the pencil's estimates and
@@ -615,12 +704,13 @@ function _isolate!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb::Int
     τ = _BUCKLING_TAU
     p = b - a <= τ * b ? nothing : _first_J0_jump(st.prob, a, b)
     if p !== nothing
-        _pole_guard(st.prob, p, a, Ja, b, Jb, λ -> _buckling_J(st.prob, st.ldl, λ))
-        pl, pr = max(a, p * (1 - τ / 4)), min(b, p * (1 + τ / 4))
+        # the jump's bracket at the count's resolution (A-724), its end counts on B (0066 §9c.3)
+        tc = _BUCKLING_TAU_CHECK
+        pl, pr = max(a, p * (1 - tc)), min(b, p * (1 + tc))
         Jl = pl == a ? Ja : _buckling_J(st.prob, st.ldl, pl)
         Jr = pr == b ? Jb : _buckling_J(st.prob, st.ldl, pr)
         _isolate!(st, a, Ja, pl, Jl)
-        Jr > Jl && _record_root!(st, pl, Jl, pr, Jr, p)
+        Jr > Jl && _record_jump_roots!(st, pl, Jl, pr, Jr, p)
         return _isolate!(st, pr, Jr, b, Jb)
     end
     a1, b1, J1 = _newton_root!(st, a, Ja, b, Jb)
@@ -641,15 +731,18 @@ function _newton_root!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb:
     b0, Jb0 = b, Jb                              # the bracket as given (no member jump inside)
     k = Ja + 1
     x = k <= length(st.λhat) && a < st.λhat[k] < b ? st.λhat[k] : (a + b) / 2
-    v = k <= size(st.Vhat, 2) ? st.Vhat[:, k] : ones(length(st.prob.dofs))
+    nr = length(st.prob.dofs)
+    v = zeros(nr + size(st.prob.border.V, 2))      # on B: the pencil's vector, zero border
+    v[1:nr] = k <= size(st.Vhat, 2) ? st.Vhat[:, k] : ones(nr)
     v ./= norm(v)
+    dB(λ) = _buckling_B(st.prob, λ; deriv = true)[1]
     xbest = NaN
     closed = false
     for _ in 1:200
         J, F, K = _buckling_count(st.prob, st.ldl, x)
         if J >= 0
             J > Ja ? (b = x; Jb = J) : (a = x)
-            xr = _buckling_newton(st.prob, x, F, K, v)
+            xr = _buckling_newton(x, F, K, dB, v)
         else
             xr = x       # K(x) singular: x is a root, closed by the counts below (0066 §9b N6)
         end
@@ -690,40 +783,136 @@ function _newton_root!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb:
         end
     end
     factor(λ) = (c = _buckling_count(st.prob, st.ldl, λ); (c[1] < 0 ? nothing : c[2], c[3]))
-    λr = _root_in(st.prob, a, Ja, b, Jb, xbest, v, factor, λ -> _buckling_J(st.prob, st.ldl, λ))
-    _record_root!(st, a, Ja, b, Jb, λr, v)
+    λr = _root_in(a, Ja, b, Jb, xbest, v, factor, dB, λ -> _buckling_J(st.prob, st.ldl, λ))
+    _push_nodal!(st, λr, Jb - Ja, v)
     return a, b, Jb
 end
 
-"""Record the root(s) in the converged bracket `[a, b]` at `λ`: multiplicity `Jb − Ja`; as many
-of them as members whose own count jumps there are those members' own modes (zero nodal
-part, the member named, §4.2); the rest are the eigenvectors of K(λ) with the smallest |μ|.
-One such vector, with a Newton vector `v` given, is converged from `v` by three steps of inverse
-iteration on the factor of K(λ) at the root (the eigenvalue nearest zero, |μ₁| at rounding
-against |μ₂| ≥ the bracket's separation from the next root); a cluster, a non-finite
-iterate, or a singular K(λ) takes [`_root_vectors`](@ref) (0066 §2.5, D5; §9b N6)."""
-function _record_root!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb::Int, λ::Float64,
-                       v::Union{Nothing, Vector{Float64}} = nothing)
-    mult = Jb - Ja
-    movers = _J0_movers(st.prob, a, b)
-    nm = min(mult, length(movers))
-    nfree = length(st.prob.dofs)
-    for i in 1:nm
-        _found(st) >= st.n && return nothing
-        push!(st.λ, λ); push!(st.modes, zeros(nfree)); push!(st.members, movers[i])
+"""
+Relative cut on the singular values of the member-root columns V_q (unit columns, 0066 §9c.3;
+user decision 24 Dec 2026): structural dependence gives σ at rounding, independent geometry
+σ = O(1). ENGINEERING JUDGMENT; geometry nearly but not structurally dependent moves a root
+between the member and nodal labels, not its value (register line, critic F5).
+"""
+const _BUCKLING_RANK_CUT = 1e-8
+
+"""
+    _member_roots(prob, lo, hi) -> Vector{Int}
+
+The member roots in `(lo, hi]` (0066 §9c.3), each by the `elementID` it is named after. Per
+element plane, each unit of net rise of its own count is one column of V_q: `FixedFixed` Δn_s
+→ a, Δn_a → b; one end released, the plane's total → e; both released, the total → a zero
+column (no K term). A column is the slot's v on the reduced DOFs, zero without a slot. Member
+roots = z + q_nz − rank(V_nz): each zero column is its member's own root; each null vector of
+the nonzero columns (unit, rank cut `_BUCKLING_RANK_CUT`·σ₁) is a combined root of the
+members whose v's cancel, named by the lowest `elementID` among them (user decision 24 Dec
+2026: "one of the members").
+"""
+function _member_roots(prob::_BucklingProblem, lo::Float64, hi::Float64)
+    els = prob.model.frame_elements
+    zero, slots = _root_columns(prob, lo, hi)
+    ids = [els[e].elementID for (e, _, _) in zero]
+    for y in _combined_roots(prob, slots)
+        push!(ids, minimum(els[prob.border.elem[slots[i]]].elementID for i in eachindex(y)
+                           if abs(y[i]) > _BUCKLING_RANK_CUT * maximum(abs, y)))
     end
-    mult - nm > 0 || return nothing
-    J, F, K = _buckling_count(st.prob, st.ldl, λ)
-    if J >= 0 && mult - nm == 1 && v !== nothing && _found(st) < st.n
-        φ = copy(v)
-        φ ./= norm(φ)
-        φ = _inverse_iterate(F, φ)
+    return ids
+end
+
+"""The columns of V_q on `(lo, hi]` ([`_member_roots`](@ref)): the zero columns, by (element,
+plane, term), and the nonzero ones, by slot (repeated per unit of rise)."""
+function _root_columns(prob::_BucklingProblem, lo::Float64, hi::Float64)
+    zero, slots = NTuple{3, Int}[], Int[]
+    for (e, el) in enumerate(prob.model.frame_elements)
+        for (p, t, Δ) in _element_rises(el, lo * prob.N0[e], hi * prob.N0[e])
+            Δ >= 0 || throw(AsapAnalysisError(:nonconvergence,
+                "solve_buckling!: frame element $(el.elementID)'s own count falls in plane $p " *
+                "on ($lo, $hi]; a member count does not fall (0062 §4.2).", (; element = el.elementID)))
+            s = prob.border.at[e][p][t]
+            for _ in 1:Δ
+                s == 0 ? push!(zero, (e, p, t)) : push!(slots, s)
+            end
+        end
+    end
+    return zero, slots
+end
+
+"""The combined member roots of the nonzero columns `slots` (0066 §9c.3): the null vectors y
+of [k_i v_i] (rank by SVD of the unit columns, cut `_BUCKLING_RANK_CUT`·σ₁), each scaled so
+that Σ y_i k_i v_i = 0 for the unscaled columns, as B's null vector (0, y) at the pole."""
+function _combined_roots(prob::_BucklingProblem, slots::Vector{Int})
+    isempty(slots) && return Vector{Float64}[]
+    bd = prob.border
+    nrm = [norm(view(bd.V, :, s)) for s in slots]
+    F = svd(reduce(hcat, [Vector(bd.V[:, s]) ./ nrm[i] for (i, s) in enumerate(slots)]))
+    r = count(>(_BUCKLING_RANK_CUT * F.S[1]), F.S)
+    return [F.V[:, j] ./ (nrm .* bd.k[slots]) for j in (r + 1):length(slots)]
+end
+
+"""The rises of a frame element's own count from axial force `Nlo` to `Nhi` as (plane, term,
+units) ([`_member_roots`](@ref)): term 1 n_s and term 2 n_a for `FixedFixed`, term 1 the plane's
+net total otherwise (its parts step in opposite directions at one N, 0066 §9c.3, critic F3).
+Function barrier over the abstract frame vector."""
+function _element_rises(el::Element{R}, Nlo::Float64, Nhi::Float64) where {R}
+    L, EI, Φ = el.length, _frame_EI(el), _shear_params(el)
+    a, b = _member_J0_parts(R, L, Nlo, EI, Φ), _member_J0_parts(R, L, Nhi, EI, Φ)
+    R === FixedFixed && return ((1, 1, b[1][1] - a[1][1]), (1, 2, b[1][2] - a[1][2]),
+                                (2, 1, b[2][1] - a[2][1]), (2, 2, b[2][2] - a[2][2]))
+    return ((1, 1, sum(b[1]) - sum(a[1])), (1, 2, 0), (2, 1, sum(b[2]) - sum(a[2])), (2, 2, 0))
+end
+
+"""
+Record the roots in the bracket `[pl, pr]` (width τc, A-724) around the member count jump `p`
+(0066 §9c.3): `Jr − Jl` of them. The member roots ([`_member_roots`](@ref)) are recorded at p
+with zero nodal mode; more of them than J rises by is a contradiction and throws. The rest
+are nodal: Newton on B(λ) from p, polished as `_polish` (p itself when that leaves the
+bracket), their vectors by [`_push_nodal!`](@ref). Roots are recorded in increasing order.
+"""
+function _record_jump_roots!(st::_BucklingSearch, pl::Float64, Jl::Int, pr::Float64, Jr::Int, p::Float64)
+    prob = st.prob
+    mult = Jr - Jl
+    ids = _member_roots(prob, pl, pr)
+    length(ids) <= mult || throw(AsapAnalysisError(:nonconvergence,
+        "solve_buckling!: $(length(ids)) member roots at λ = $p (elements $ids) but the count " *
+        "rises by $mult there (0066 §9c.3).", (; elements = ids, pole = p)))
+    nodal = mult - length(ids)
+    x, v = p, nothing
+    if nodal > 0
+        w = ones(length(prob.dofs) + size(prob.border.V, 2)); w ./= norm(w)
+        factor(λ) = (c = _buckling_count(prob, st.ldl, λ); (c[1] < 0 ? nothing : c[2], c[3]))
+        xc = _polish(p, w, factor, λ -> _buckling_B(prob, λ; deriv = true)[1])
+        isfinite(xc) && pl <= xc <= pr && ((x, v) = (xc, w))
+    end
+    nodal > 0 && x < p && _push_nodal!(st, x, nodal, v)
+    for id in ids
+        _found(st) >= st.n && return nothing
+        push!(st.λ, p); push!(st.modes, zeros(length(prob.dofs))); push!(st.members, id)
+    end
+    nodal > 0 && x >= p && _push_nodal!(st, x, nodal, v)
+    return nothing
+end
+
+"""
+Record `m` nodal roots at `λ` (0066 §2.5, D5; §9b N6; §9c.3): their vectors are eigenvectors
+of K(λ) for the eigenvalues nearest zero, on the reduced DOFs, through K⁻¹x = the u-part of
+B⁻¹[x; 0]. One root with a Newton vector `v` (on B) given: three steps of inverse iteration
+on K⁻¹ from v's u-part (|μ₁| at rounding against |μ₂| ≥ the bracket's separation from the
+next root); a cluster, a non-finite iterate, or a singular B(λ) takes
+[`_root_vectors`](@ref).
+"""
+function _push_nodal!(st::_BucklingSearch, λ::Float64, m::Int, v::Union{Nothing, Vector{Float64}})
+    _found(st) >= st.n && return nothing
+    nr = length(st.prob.dofs)
+    J, F, B = _buckling_count(st.prob, st.ldl, λ)
+    if J >= 0 && m == 1 && v !== nothing && norm(view(v, 1:nr)) > 0
+        φ = v[1:nr] ./ norm(view(v, 1:nr))
+        φ = _inverse_iterate(_SsidsInverse(F, nr), φ)
         if φ !== nothing
             push!(st.λ, λ); push!(st.modes, φ); push!(st.members, 0)
             return nothing
         end
     end
-    V = _root_vectors(F, K, mult - nm, J < 0)
+    V = _root_vectors(F, B, m, J < 0, nr)
     for i in axes(V, 2)
         _found(st) >= st.n && return nothing
         push!(st.λ, λ); push!(st.modes, V[:, i]); push!(st.members, 0)
@@ -731,19 +920,25 @@ function _record_root!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb:
     return nothing
 end
 
-"""`x ↦ K⁻¹x` on an SSIDS factor of the symmetric (indefinite) K."""
+"""`x ↦ K⁻¹x` on an SSIDS factor of the symmetric (indefinite) B = [K_r, kV; kVᵀ, diag(d)]
+whose Schur complement on its last `F.n − n` pivots is K (0066 §9c.3): the first `n` entries
+of B⁻¹[x; 0]. `n = F.n` without a border (B = K)."""
 struct _SsidsInverse
     F::_SsidsLDL
+    n::Int
 end
-Base.size(op::_SsidsInverse) = (op.F.n, op.F.n)
-Base.size(op::_SsidsInverse, ::Int) = op.F.n
+_SsidsInverse(F::_SsidsLDL) = _SsidsInverse(F, F.n)
+Base.size(op::_SsidsInverse) = (op.n, op.n)
+Base.size(op::_SsidsInverse, ::Int) = op.n
 Base.eltype(::_SsidsInverse) = Float64
 LinearAlgebra.issymmetric(::_SsidsInverse) = true
+Base.:\(op::_SsidsInverse, x::AbstractVector{Float64}) =
+    op.n == op.F.n ? op.F \ x : (op.F \ vcat(x, zeros(op.F.n - op.n)))[1:op.n]
 LinearAlgebra.mul!(y::AbstractVector{Float64}, op::_SsidsInverse, x::AbstractVector{Float64}) =
-    (y .= op.F \ x; y)
+    (y .= op \ x; y)
 
 """
-    _root_vectors(F, K, m, singular) -> Matrix{Float64}
+    _root_vectors(F, K, m, singular, n = F.n) -> Matrix{Float64}
 
 The `m` eigenvectors (columns, orthonormal) of the symmetric K = K(λ) at a root of multiplicity
 `m` whose eigenvalues μ lie nearest zero (0066 §2.5, D5), `F` its SSIDS analysis holding K's
@@ -755,14 +950,19 @@ certified by the count on the same analysis: exactly m eigenvalues of K in (−�
 ρ = √(max(|μ_m|, σ) |μ_{m+1}|) (σ = 0 without the shift), the inertia of K − ρI less that of
 K + ρI. `F` is left holding K + ρI. Throws unless the Krylov solve converged and the count
 is m.
+
+With a border (0066 §9c.3) `K` is B and `n` the size of its u-block: K⁻¹ is B⁻¹'s u-block
+([`_SsidsInverse`](@ref)), and every shift is on the u-block only, `B ± ρ diag(I, 0)`, whose
+Schur complement is K ± ρI: the [d < 0] pivots cancel in the certificate.
 """
-function _root_vectors(F::_SsidsLDL, K::SparseMatrixCSC{Float64, Int}, m::Int, singular::Bool)
+function _root_vectors(F::_SsidsLDL, K::SparseMatrixCSC{Float64, Int}, m::Int, singular::Bool,
+                       n::Int = F.n)
     who = "solve_buckling!"
-    n = F.n
+    Iu = spdiagm(F.n, F.n, 0 => [i <= n ? 1.0 : 0.0 for i in 1:F.n])
     σ = singular ? _BUCKLING_TAU_CHECK * opnorm(K, 1) : 0.0
-    singular && _ssids_factor!(F, K .+ σ .* sparse(1.0I, n, n))
+    singular && _ssids_factor!(F, K .+ σ .* Iu)
     nev = min(m + 1, n)
-    op = _SsidsInverse(F)
+    op = _SsidsInverse(F, n)
     if _eig_maxdim(nev) >= n
         Q = Matrix{Float64}(I, n, n)
     else
@@ -772,15 +972,19 @@ function _root_vectors(F::_SsidsLDL, K::SparseMatrixCSC{Float64, Int}, m::Int, s
             "($(hist.nconverged) of $nev pairs).", (dofs = Int[], nodes = Int[], local_dofs = Int[])))
         Q = Matrix{Float64}(dec.Q)
     end
-    CQ = reduce(hcat, [F \ view(Q, :, c) for c in axes(Q, 2)])
+    CQ = reduce(hcat, [op \ Q[:, c] for c in axes(Q, 2)])
     H = transpose(Q) * CQ
     E = eigen(Symmetric((H .+ transpose(H)) ./ 2))
     p = sortperm(abs.(E.values); rev = true)
     V = Q * E.vectors[:, p[1:m]]
     if nev > m
-        μm, μn = abs(1 / E.values[p[m]] - σ), abs(1 / E.values[p[m + 1]] - σ)
+        # θ = 1/μ of the next eigenvalue at its rounding floor (n·ε·|θ₁|): K's eigenvalue is
+        # beyond what K⁻¹ resolves (on a pole, 0066 §9c.3), at least 1/that; the count checks ρ
+        θ = E.values[p[m + 1]]
+        θn = copysign(max(abs(θ), size(H, 1) * eps() * abs(E.values[p[1]])), θ)
+        μm, μn = abs(1 / E.values[p[m]] - σ), abs(1 / θn - σ)
         ρ = sqrt(max(μm, σ) * μn)
-        Iρ = ρ .* sparse(1.0I, n, n)
+        Iρ = ρ .* Iu
         c = _ssids_factor!(F, K .- Iρ) - _ssids_factor!(F, K .+ Iρ)
         c == m || throw(AsapAnalysisError(:nonconvergence,
             "$who: a root of multiplicity $m (from the bracket's counts) has $c eigenvalues " *
@@ -799,20 +1003,6 @@ function _inverse_iterate(F, v::Vector{Float64})
         v .= w ./ norm(w)
     end
     return v
-end
-
-"""A count point at or above `λ` at least `_BUCKLING_POLE_GUARD` away from every member's
-clamped pole (each J₀ jump within it steps the point to 2δ above the jump), so an upper bound
-is never counted inside a pole's unresolved band (interim, with [`_pole_guard`](@ref)). Gives
-up after 64 steps (poles accumulating below an Engesser limit) and returns the last point."""
-function _off_pole(prob::_BucklingProblem, λ::Float64)
-    δ = _BUCKLING_POLE_GUARD
-    for _ in 1:64
-        p = _first_J0_jump(prob, λ * (1 - δ), λ * (1 + δ))
-        p === nothing && return λ
-        λ = max(λ, p) * (1 + 2δ)
-    end
-    return λ
 end
 
 """
@@ -847,8 +1037,7 @@ function _buckling_upper(prob::_BucklingProblem, λhat::Vector{Float64}, n::Int,
             push!(cands, b * (1 + τ))
         end
     end
-    for λ0 in sort!(cands)
-        λ = _off_pole(prob, λ0)
+    for λ in sort!(cands)
         λ < cap || continue
         J = count(λ)
         J >= n && return λ, J
@@ -858,7 +1047,6 @@ function _buckling_upper(prob::_BucklingProblem, λhat::Vector{Float64}, n::Int,
     isfinite(λc) || return nothing                # K′(0) = 0: no geometric stiffness at all
     b = isempty(λhat) ? 1.0 : λhat[end]          # no member count: double on J below λc
     while b < λc
-        b = _off_pole(prob, b)
         J = count(b)
         J >= n && return b, J
         b *= 2
@@ -960,16 +1148,17 @@ function _exact_first_root(model::Model)
     p = _first_J0_jump(prob, a, b)
     if p !== nothing
         b = min(b, p * (1 + τ / 4))
-        _pole_guard(prob, p, a, 0, b, 1, λ -> _buckling_spd(prob, λ, F0)[1] ? 0 : 1)
     end
     x, xbest = a, NaN
     closed, rejected = false, false
-    sparse_lu(λ) = (Kλ = _buckling_K(prob, λ); (lu(Kλ), Kλ))
+    # a singular K(λ) is a root to working precision, as on SSIDS (no factor: §9b N6)
+    sparse_lu(λ) = (Kλ = _buckling_K(prob, λ); Fl = lu(Kλ; check = false); (issuccess(Fl) ? Fl : nothing, Kλ))
+    dK(λ) = _buckling_K(prob, λ; deriv = true)
     tc = _BUCKLING_TAU_CHECK
     for _ in 1:400
         # Newton from the last point below the root; after a rejected step, bisection (the same
         # factor would predict the same point again)
-        xr = rejected ? NaN : _buckling_newton(prob, x, F, K, v)
+        xr = rejected ? NaN : _buckling_newton(x, F, K, dK, v)
         a <= xr <= b && (xbest = xr)
         b - a <= τ * b && break
         if abs(xr - x) <= τ * abs(xr) / 2
@@ -992,7 +1181,7 @@ function _exact_first_root(model::Model)
             # polish from it on the LU factor and certify as `_root_in` does, J = 0 at
             # xc(1 − τc) and J = 1 at xc(1 + τc); else bisection goes on
             if xn == xr
-                xc = _polish(prob, xn, copy(v), sparse_lu)
+                xc = _polish(xn, copy(v), sparse_lu, dK)
                 if isfinite(xc) && a < xc * (1 - tc) && xc < b
                     _buckling_spd(prob, xc * (1 - tc), F0)[1] &&
                         (xc * (1 + tc) >= b || !_buckling_spd(prob, xc * (1 + tc), F0)[1]) &&
@@ -1005,7 +1194,7 @@ function _exact_first_root(model::Model)
     closed || b - a <= τ * b || error(
         "critical_load_factor: the first buckling root was not isolated to a relative width $τ " *
         "in 400 steps (bracket [$a, $b]).")
-    return _root_in(prob, a, 0, b, 1, xbest, v, sparse_lu, λ -> _buckling_spd(prob, λ, F0)[1] ? 0 : 1)
+    return _root_in(a, 0, b, 1, xbest, v, sparse_lu, dK, λ -> _buckling_spd(prob, λ, F0)[1] ? 0 : 1)
 end
 
 # =============================================================================

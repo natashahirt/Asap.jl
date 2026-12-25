@@ -474,18 +474,34 @@ end
 exact stiffness change at λᵢ times the dual axial force N⁰, N⁰ dual through R, K_e and Q_e
 (`dQe`) at fixed u_e, the section and geometry dual (function barrier). The change of N⁰
 through u is the adjoint term of [`buckling_tangent`](@ref)."""
-function _buckling_dKg_terms!(num::Vector{Float64}, el::Element, idx::_SeedIndex,
+function _buckling_dKg_terms!(num::Vector{Float64}, el::Element{R}, idx::_SeedIndex,
                               buf::_FrameKBuffers, u::Vector{Float64},
                               dQe::Union{Nothing, Vector{Float64}}, Φ::Matrix{Float64},
-                              λ::Vector{Float64}, modes)
+                              λ::Vector{Float64}, modes, at::NTuple{2, NTuple{2, Int}},
+                              act::Vector{BitVector}, Y::Vector{Vector{Float64}}) where {R}
     gid = el.globalID
     N = _dual_axial_force(el, idx, view(u, gid), dQe, buf)
     Xs, Xe = _frame_dual_ends(el, idx)
     P = _frame_dual_props(el, idx)
+    E, G, _, Iz, Iy, _, Ay, Az = P
+    L, _, Λ = _frame_geometry(Xs, Xe, el.Ψ)
+    Rm = _fill_R12!(zeros(eltype(Λ), 12, 12), Λ)
+    Φs = _shear_params(E, G, Iz, Iy, Ay, Az, L)
+    EI = (E * Iz, E * Iy)
     for (a, i) in enumerate(modes)
-        dΔK = Matrix{Float64}(_tangent_part.(_frame_Kg_global(el, Xs, Xe, λ[i] * N, P...)))
+        on(s) = s > 0 && act[a][s]
+        mask = ((on(at[1][1]), on(at[1][2])), (on(at[2][1]), on(at[2][2])))
+        dΔK = Matrix{Float64}(_tangent_part.(_frame_Kg_global(el, Xs, Xe, λ[i] * N, P...; border = mask)))
         φe = view(Φ, gid, i)
         num[a] += dot(φe, dΔK, φe)
+        # the bordered terms (0066 §9c.5): 2y(d(kv))ᵀφ + y²·dd, k = EI/L, v and d dual
+        for p in 1:2, t in 1:2
+            on(at[p][t]) || continue
+            y = Y[a][at[p][t]]
+            v = _border_vector(el, p, t, L, Rm)
+            num[a] += _tangent_part(2 * y * (EI[p] / L) * dot(v, φe) +
+                                    y^2 * _border_d(R, EI[p], L, Φs[p], λ[i] * N, t, false))
+        end
     end
     return nothing
 end
@@ -504,18 +520,22 @@ const _MEMBER_ROOT_BRACKET = 1e-8
     _member_root_term(el, N, who, i) -> (p, term, m, h′)
 
 The scalar condition of a member root of frame element `el` at its axial force `N` (λN⁰, 0062
-§5.3): the one term of [`_member_J0_parts`](@ref) that rises across N(1 ∓ δ), δ =
+§5.3): the one term of [`_member_J0_parts`](@ref) that rises across N(1 ∓ δ), terms whose
+natural vector is free (`free[p][t]`, a border slot: a pole of K(λ), 0066 §9c.5) left out, δ =
 `_MEMBER_ROOT_BRACKET` (plane `p`, `term`, `m` the symmetric count above the root), and
 h′ = ∂h/∂N there ([`_member_root_h`](@ref)). Throws when no single term rises with no other
 falling, or when h(N) is not zero to δ (a pole of a pivot, not a root).
 """
-function _member_root_term(el::Element{R}, N::Float64, who::String, i::Int) where {R}
+function _member_root_term(el::Element{R}, N::Float64, who::String, i::Int,
+                           free::NTuple{2, NTuple{2, Bool}} = ((false, false), (false, false))) where {R}
     L, EI, Φ = el.length, _frame_EI(el), _shear_params(el)
     δ = _MEMBER_ROOT_BRACKET
     lo = _member_J0_parts(R, L, N * (1 - δ), EI, Φ)
     hi = _member_J0_parts(R, L, N * (1 + δ), EI, Φ)
-    rises = [(p, k) for p in 1:2 for k in 1:4 if hi[p][k] > lo[p][k]]
-    falls = any(hi[p][k] < lo[p][k] for p in 1:2 for k in 1:4)
+    # a part whose term has a free v is a pole of K(λ), not this root (0066 §9c.5)
+    isfree(p, k) = R === FixedFixed ? (k <= 2 && free[p][k]) : free[p][1]
+    rises = [(p, k) for p in 1:2 for k in 1:4 if hi[p][k] > lo[p][k] && !isfree(p, k)]
+    falls = any(hi[p][k] < lo[p][k] && !isfree(p, k) for p in 1:2 for k in 1:4)
     (length(rises) == 1 && !falls && hi[rises[1][1]][rises[1][2]] - lo[rises[1][1]][rises[1][2]] == 1) ||
         throw(ArgumentError("$who: buckling mode $i, a member root of frame element (id " *
             ":$(el.id)), is not one simple condition of the member at N = $N N (two of its " *
@@ -531,11 +551,19 @@ function _member_root_term(el::Element{R}, N::Float64, who::String, i::Int) wher
 end
 
 """A nodal root's weight on u⁰ from one frame element added to `g` (function barrier):
-`−(c/den)(∂N⁰_e/∂u_e)ᵀ`, c = λφ_eᵀ(∂ΔK_e/∂N)(λN⁰_e)φ_e, `den` = φᵀK′φ."""
+`−(c/den)(∂N⁰_e/∂u_e)ᵀ`, c = λ(φ_eᵀ(∂K_r,e/∂N)(λN⁰_e)φ_e + Σ y_i² ∂d_i/∂N), `den` = wᵀB′w (0066
+§9c.5: the element's slots `at`, those in A(λ) `act` bordered, with border vector `y`)."""
 function _nodal_root_du!(g::AbstractVector{Float64}, el::Element, λ::Float64, N0::Float64,
-                         φ::AbstractVector{Float64}, den::Float64, Kh::Matrix{Float64}, ws)
+                         φ::AbstractVector{Float64}, den::Float64, Kh::Matrix{Float64}, ws,
+                         at::NTuple{2, NTuple{2, Int}}, act::BitVector, y::Vector{Float64})
+    on(j) = j > 0 && act[j]
+    mask = ((on(at[1][1]), on(at[1][2])), (on(at[2][1]), on(at[2][2])))
     φe = view(φ, el.globalID)
-    c = λ * dot(φe, _frame_Kg_global!(Kh, el, λ * N0, ws; deriv = true), φe)
+    c = dot(φe, _frame_Kg_global!(Kh, el, λ * N0, ws; deriv = true, border = mask), φe)
+    for p in 1:2, t in 1:2
+        on(at[p][t]) && (c += y[at[p][t]]^2 * _border_d(el, p, t, λ * N0, true))
+    end
+    c *= λ
     @views g[el.globalID] .-= (c / den) .* _axial_force_du(el)
     return nothing
 end
@@ -558,6 +586,33 @@ function _member_root_dh(el::Element{R}, idx::_SeedIndex, N::Float64, t::NTuple{
     E, G, _, Iz, Iy, _, Ay, Az = _frame_dual_props(el, idx)
     h = _member_root_h(R, L, N, (E * Iz, E * Iy), _shear_params(E, G, Iz, Iy, Ay, Az, L), t[1], t[2], t[3])
     return _tangent_part(h)
+end
+
+"""
+    _border_y(B, u, who, i) -> y
+
+The border part of B(λ)'s null vector at a nodal root with u-part `u` (0066 §9c.5, critic F1):
+three steps of inverse iteration on SSIDS's factor of B from (u, 0), scaled so that its u-part
+is `u` in the least-squares sense. Not y = −k vᵀu/d, which loses all its digits where vᵀu and
+d are both at rounding (a root orthogonal to v on the pole). Throws when B(λ) is singular.
+"""
+function _border_y(B::SparseMatrixCSC{Float64, Int}, u::Vector{Float64}, who::String, i::Int)
+    nr = length(u)
+    F = _ssids_analyse(B, who)
+    try
+        _ssids_factor!(F, B, true) >= 0 || throw(ArgumentError(
+            "$who: buckling mode $i: B(λ) is singular to working precision; its border " *
+            "vector is not defined."))
+        w = [u; zeros(size(B, 1) - nr)]
+        for _ in 1:3
+            w = F \ w
+            w ./= norm(w)
+        end
+        wu = view(w, 1:nr)
+        return (dot(wu, u) / dot(wu, wu)) .* w[(nr + 1):end]
+    finally
+        _ssids_free!(F)
+    end
 end
 
 """Buckling and P-Δ derivatives: frame `Element`s only (the shell geometric stiffness has
@@ -733,23 +788,51 @@ function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, 
     Kh, ws = Matrix{Float64}(undef, 12, 12), _kg_scratch()
     RΦ = prob.G === nothing ? nothing : zeros(model.nDOFs, nm)   # K(λ)φ: the link forces (0061 §4.2)
     lk = prob.G === nothing ? nothing : _link_kg_modes(model, u, Φ, modes)   # the links' own term (A-765)
+    bd = prob.border
+    nb = length(bd.elem)
+    act = [falses(nb) for _ in 1:nm]          # A(λᵢ) (0066 §9c.3)
+    Y = [zeros(nb) for _ in 1:nm]             # the border part y of B(λᵢ)'s null vector w = (u, y)
+    hroot = zeros(Int, nm)                    # a member's own root: its element (h path)
+    tc = _BUCKLING_TAU_CHECK
     for (a, i) in enumerate(modes)
-        e = r.members[i]
-        if e != 0                                           # member root (0062 §4.2)
+        # the root's kind from the structure at λᵢ, never from r.members (0066 §9c.5, critic F2)
+        zero, slots = _root_columns(prob, λ[i] * (1 - tc), λ[i] * (1 + tc))
+        comb = _combined_roots(prob, slots)
+        length(zero) + length(comb) <= 1 || throw(ArgumentError(
+            "$who: buckling mode $i is $(length(zero) + length(comb)) member roots at one load " *
+            "factor (a multiple root); its derivative is not defined here."))
+        if length(zero) == 1                                # one member's own root (0062 §4.2)
+            e = zero[1][1]
+            hroot[a] = e
             den[a] = prob.N0[e]
-            pl, tm, m, hN[a] = _member_root_term(els[e]::Element, λ[i] * den[a], who, Int(i))
+            free = map(s -> map(>(0), s), bd.at[e])
+            pl, tm, m, hN[a] = _member_root_term(els[e]::Element, λ[i] * den[a], who, Int(i), free)
             terms[a] = (pl, tm, m)
             @views g[els[e].globalID, a] .-= (λ[i] / den[a]) .* _axial_force_du(els[e])
             continue
         end
-        Kλ = _buckling_K(prob, λ[i]); Kp = _buckling_K(prob, λ[i]; deriv = true)
-        # the root as the pair (0, φ) of the linearisation K(λ) − δK′(λ) at δ = 0
-        _check_eigenpair(Kλ, Kp, opnorm(Kλ, 1), opnorm(Kp, 1), 0.0, Φ[fr, i], who, "buckling mode", Int(i))
-        den[a] = dot(view(Φ, fr, i), Kp, view(Φ, fr, i))
-        den[a] != 0 || throw(ArgumentError("$who: buckling mode $i has φᵀK′(λ)φ = 0."))
-        RΦ === nothing || (RΦ[prob.free, a] = _buckling_K_free(prob, λ[i]) * Φ[prob.free, i])
+        # B(λ)'s simple root w = (u, y): a combined member root has u = 0 and y the null vector
+        # of [k v] (0066 §9c.3); a nodal root u = φ, y from B's null vector when A ≠ ∅
+        Bλ, _ = _buckling_B(prob, λ[i]); Bp, _ = _buckling_B(prob, λ[i]; deriv = true)
+        act[a] = _border_state(prob, λ[i])[1]
+        if length(comb) == 1
+            ur = zeros(length(fr))
+            for (j, s) in enumerate(slots)
+                Y[a][s] += comb[1][j]
+            end
+        else
+            ur = Φ[fr, i]
+            any(act[a]) && (Y[a] = _border_y(Bλ, ur, who, Int(i)))
+        end
+        w = [ur; Y[a]]
+        _check_eigenpair(Bλ, Bp, opnorm(Bλ, 1), opnorm(Bp, 1), 0.0, w, who, "buckling mode", Int(i))
+        den[a] = dot(w, Bp * w)
+        den[a] != 0 || throw(ArgumentError("$who: buckling mode $i has wᵀB′(λ)w = 0."))
+        φ = length(comb) == 1 ? zeros(model.nDOFs) : Φ[:, i]
+        RΦ === nothing || (RΦ[prob.free, a] = _buckling_K_free(prob, λ[i]; act = act[a]) * φ[prob.free] .+
+                                             bd.Vf * (bd.k .* Y[a]))
         for (k, el) in enumerate(els)
-            _nodal_root_du!(view(g, :, a), el, λ[i], prob.N0[k], view(Φ, :, i), den[a], Kh, ws)
+            _nodal_root_du!(view(g, :, a), el, λ[i], prob.N0[k], φ, den[a], Kh, ws, bd.at[k], act[a], Y[a])
         end
         lk === nothing || (g[:, a] .-= (λ[i] / den[a]) .* (model.S * view(lk.ew, :, a)))   # λφᵀH(S du)φ
     end
@@ -757,8 +840,8 @@ function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, 
     for a in 1:nm                                          # the response term, by adjoint
         out[a, :] .= displacement_adjoint(model, f, u, view(g, :, a), seeds)
     end
-    nodal = [a for (a, i) in enumerate(modes) if r.members[i] == 0]
-    nmodes = modes[nodal]
+    nodal = [a for a in 1:nm if hroot[a] == 0]
+    nmodes = modes[nodal]                          # with combined member roots (φ = 0)
     ctx = _SensContext(model.nodes, _sens_elements(model))
     lidx = any(_may_touch_loads, seeds) ? _LoadIndex(model.loads) : nothing
     buf = _FrameKBuffers(typeof(_tangent_number(0.0, 0.0)))
@@ -773,9 +856,10 @@ function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, 
         end
         for k in unique!(sort!(ks))
             el = ctx.elems[k]
-            _buckling_dK_terms!(num, el, idx, buf, Φ, nmodes)           # φᵀ dK φ
+            _buckling_dK_terms!(num, el, idx, buf, Φ, nmodes)            # φᵀ dK φ
             el isa Element || continue
-            _buckling_dKg_terms!(num, el, idx, buf, u, get(dQ, el, nothing), Φ, λ, nmodes)
+            _buckling_dKg_terms!(num, el, idx, buf, u, get(dQ, el, nothing), Φ, λ, nmodes,
+                                 bd.at[k], act[nodal], Y[nodal])
         end
         moves = _link_moves(model, prob.G, s)
         lk === nothing || _link_kg_mode_terms!(num, model, lk, ctx, lidx, s, idx, u, buf, λ, modes, nodal)
@@ -784,7 +868,7 @@ function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, 
             out[a, j] -= num[b] / den[a]
         end
         for (a, i) in enumerate(modes)                        # member roots, at fixed u
-            e = r.members[i]
+            e = hroot[a]
             e == 0 && continue
             el = els[e]::Element
             k = ctx.elem_pos[el]
