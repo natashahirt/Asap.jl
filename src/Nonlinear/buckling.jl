@@ -552,7 +552,7 @@ function _buckling_B(prob::_BucklingProblem, λ::Float64; deriv::Bool = false)
     K = _buckling_K(prob, λ; deriv = deriv, act = act)
     m == 0 && return K, 0
     nneg = deriv ? 0 : count(i -> act[i] && dv[i] < 0, 1:m)
-    prob.pat .|= act
+    deriv || (prob.pat .|= act)
     W = deriv ? spzeros(size(bd.V)...) : _border_W(bd.V, prob.pat, i -> act[i] ? bd.k[i] : 0.0)
     return [K W; transpose(W) spdiagm(0 => dv)]::SparseMatrixCSC{Float64, Int}, nneg
 end
@@ -617,10 +617,10 @@ a count depends on λ alone for any pattern ⊇ A(λ) (§9c.3), so every count a
 before stays valid; only the factor's pattern changes."""
 function _buckling_reanalyse!(F::_SsidsLDL, prob::_BucklingProblem)
     G = _buckling_ldl(prob)
-    _ssids_free!(F)
     F.colptr, F.rowval, F.ptr, F.row, F.val = G.colptr, G.rowval, G.ptr, G.row, G.val
-    F.akeep, F.fkeep = G.akeep, G.fkeep
-    G.akeep, G.fkeep = Ref{Ptr{Cvoid}}(C_NULL), Ref{Ptr{Cvoid}}(C_NULL)   # F owns them now
+    F.akeep, G.akeep = G.akeep, F.akeep
+    F.fkeep, G.fkeep = G.fkeep, F.fkeep
+    _ssids_free!(G)   # G now holds F's old analysis and factor
     return F
 end
 
