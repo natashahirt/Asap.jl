@@ -967,7 +967,7 @@ function _push_nodal!(st::_BucklingSearch, λ::Float64, m::Int, v::Union{Nothing
     J, F, B = _buckling_count(st.prob, st.ldl, λ)
     if J >= 0 && m == 1 && v !== nothing && norm(view(v, 1:nr)) > 0
         # K⁻¹ itself (unit S): the null vector of a simple root is metric-free, and K's own
-        # residual keeps the mode's digits through a short member (0104 seeds +925, +2002)
+        # residual keeps the mode's digits through a short member (0104 seeds 20261285783925, 20261285784002)
         φ = v[1:nr] ./ norm(view(v, 1:nr))
         φ = _inverse_iterate(_SsidsInverse(F, nr, ones(nr)), φ)
         if φ !== nothing
