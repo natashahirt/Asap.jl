@@ -252,6 +252,22 @@ relS(a, b) = norm(a .- b) / norm(b)
         g3 = unique(nd for s in m3.shell_elements for nd in s.nodes)
         push!(m3.links, RigidLink(g3[1], g3[2]))
         @test_throws "not processed" condense_floor(m3, g3[[1, 3, 5]])
+        # Break-it B2: a floor without links need not be processed until its first edit; the
+        # refusal then names process!, never update! (on a model never processed, B1)
+        g4 = [Node([2.0 * (i - 1), 2.0 * (j - 1), 0.0], :free) for i in 1:3, j in 1:3]
+        s4 = ShellTri3[]
+        for i in 1:2, j in 1:2
+            a, b, c, d = g4[i, j], g4[i + 1, j], g4[i + 1, j + 1], g4[i, j + 1]
+            push!(s4, ShellTri3((a, b, c), ShellSection(; t = 0.2, E = _FL_E, ν = 0.2, ρ = 0.0)),
+                      ShellTri3((a, c, d), ShellSection(; t = 0.2, E = _FL_E, ν = 0.2, ρ = 0.0)))
+        end
+        m4 = Model(vec(g4), s4, AbstractLoad[])
+        e4 = g4[[1, 3, 7, 9]]
+        @test condense_floor(m4, e4) isa FloorCondensation              # not processed, not edited
+        s4[1].section = ShellSection(; t = 0.25, E = _FL_E, ν = 0.2, ρ = 0.0)
+        msg4 = try condense_floor(m4, e4); "" catch err; sprint(showerror, err) end
+        @test occursin("never processed; call process!(model)", msg4)
+        @test !occursin("update!", msg4)
         # a tilted floor whose link releases some of the components on e1
         ht = _fl_floor(; tilt = 0.1, relk = 2, release = (true, false, false, false, false, false))
         @test_throws "releases some but not all" condense_floor(ht.m, ht.edge)

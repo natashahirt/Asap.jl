@@ -330,8 +330,9 @@ Condense the in-plane (membrane) stiffness of the floor `model.shell_elements` o
 `model.shell_elements` are the floor's `ShellTri3` elements (nodes shared by object
 identity); `retained` are the boundary nodes. Only the two in-plane translations per node
 are included (see [`FloorCondensation`](@ref) for the DOF map); bending and out-of-plane DOFs
-are not condensed. Geometry is read from node positions; without links the model need not
-be `process!`ed.
+are not condensed. Geometry is read from node positions; without links a model never
+`process!`ed can be condensed until its first edit, after which it must be `process!`ed
+(the refusal says so; `update!` refuses a model never processed).
 
 **Rigid links** (proposal 0061 §3.3, register A-480). A link of `model.links` whose slave is
 a floor node ties the slave's in-plane translations to its master: the condensation runs on
@@ -380,6 +381,10 @@ function _condense_floor(model::Model, retained::AbstractVector{<:Node};
     isempty(model.links) || model._processed || throw(ArgumentError(
         "condense_floor: the model has rigid links and is not processed; process!(model) " *
         "first (it validates the links, proposal 0061 §2.3)."))
+    # Break-it B2: edited and never processed, the covering call is process! (update! refuses it)
+    model._processed || all(iszero, _pending(model._log)) || throw(ArgumentError(
+        "condense_floor: the model was edited and never processed; call process!(model), " *
+        "then condense again."))
     return _condense_floor(model.shell_elements, retained, model.links, model._log;
                            factor, cache, planar_rtol, pivot_rtol)
 end

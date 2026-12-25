@@ -278,9 +278,9 @@ force_scale, moment_scale, rtol)` (m, N, N·m) when it holds; throws an
   on the structure is −k ⊙ u at its node (forces at the node position, rotational terms
   as couples), from `spring.stiffness` and `model.u`. A spring on a fixed DOF adds zero
   (u = 0 there; the fixed DOF's reaction already carries the load).
-- **Rigid links** are internal constraints: their forces are self-equilibrated and are
-  not summed. A link is not stored on the model, so a link force that does not reach
-  the reactions shows up as a residual.
+- **Rigid links** (`model.links`) are internal constraints: their forces are
+  self-equilibrated and are not summed, so a link force that does not reach the
+  reactions shows up as a residual.
 
 Refused with an `ArgumentError` (never skipped): an unprocessed model; reactions not
 written by a linear solve (`model._reactions_from`, set by `post_process!` and by the

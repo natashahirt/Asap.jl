@@ -25,8 +25,11 @@ matrix after property or load changes.  Topology must be unchanged
 
 - `geometry=true`: node positions moved, connectivity did not. Recomputes
   element geometry and K, scatters K into the existing sparsity pattern,
-  and keeps the symbolic factorization. Requires a model that has already
-  been processed.
+  and keeps the symbolic factorization.
+
+Every mode requires a model that has been `process!`ed at least once: a model never
+processed is refused with an `ArgumentError` naming `process!` (its DOF numbering, which
+every mode writes through, does not exist yet).
 
 Each mode covers the edits at its level and below (proposal 0060 §2.1: `loads_only` covers
 load edits; `values_only` also sections, eccentricities, shell section fields and springs;
@@ -48,6 +51,11 @@ update (for example `empty!(model.springs)`, then `update!`, then
 """
 function update!(model::Model; values_only::Bool = false, loads_only::Bool = false,
                  geometry::Bool = false)
+    # Break-it B1: every mode writes through the DOF numbering process! assigns (element ids,
+    # node DOFs, S's pattern); before it they are unassigned and the scatters run @inbounds.
+    model._processed || throw(ArgumentError(
+        "update!: the model was never processed; call process!(model) first (it numbers the " *
+        "DOFs every update! writes through)."))
     hi = loads_only ? _LOADS : geometry ? _GEOMETRY : values_only ? _VALUES : _FULL
     _check_synced(model._log, hi + 1, "update!")   # levels above hi are not covered (0060 §2.4)
     for element in model.frame_elements

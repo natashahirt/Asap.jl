@@ -50,7 +50,7 @@ into `M`, sparse or dense, and returns it). Elements are added in model order (f
 elements, then shell elements).
 
 # Arguments
-- `model`: Processed structural model
+- `model`: a processed model (a model never processed is refused with an `ArgumentError`)
 - `type::MassMatrixType`: Mass matrix formulation (default: `MASS_CONSISTENT`)
 
 # Returns
@@ -64,6 +64,9 @@ end
 function assemble_mass_matrix!(M::Union{SparseMatrixCSC{Float64}, Matrix{Float64}},
                                model::Model;
                                type::MassMatrixType = MASS_CONSISTENT)
+    # Break-it B1: the element ids are unassigned before process!, and the scatter writes through them
+    model._processed || throw(ArgumentError(
+        "assemble_mass_matrix!: the model was never processed; call process!(model) first."))
     _check_synced(model._log, _VALUES, "assemble_mass_matrix")   # 0060 §2.7
     for element in model.frame_elements
         _add_element_mass!(M, element, type)

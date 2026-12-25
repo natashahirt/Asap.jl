@@ -27,8 +27,12 @@ In-plane DOFs
 -------------
 The floor must be planar (checked, see `planar_rtol`). Each node carries two
 in-plane translations along an orthonormal in-plane basis (e1, e2) of the
-floor's plane. A horizontal floor (constant z) uses exactly e1 = global X,
-e2 = global Y, normal = global Z. A tilted planar floor uses the best-fit plane
+floor's plane. A horizontal floor uses exactly e1 = global X, e2 = global Y,
+normal = global Z; a floor counts as horizontal when its nodes' z range is at most
+`planar_rtol` × its bounding-box diagonal (default `FLOOR_PLANAR_RTOL` = 1e-6): such a
+floor is snapped to level, its tilt dropped. The slope that snaps is z range / extent across
+the slope, so a long floor tilted across its short side snaps at up to `planar_rtol` × (its
+diagonal / that width). A tilted planar floor uses the best-fit plane
 normal n (smallest principal axis of the node cloud), e1 = the projection of
 global X onto the plane (global Y if X is nearly normal to the plane), and
 e2 = n × e1.
