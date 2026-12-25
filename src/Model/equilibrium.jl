@@ -275,8 +275,7 @@ the solve DOFs (`solve(f, load_matrix(model, f, basis))`). Σ reactions + Σ app
 the model's nodes. Returns, per column, `(about, force_residual, moment_residual,
 force_scale, moment_scale, rtol)` (m, N, N·m) when it holds; throws an `:equilibrium`
 [`AsapAnalysisError`](@ref) when it does not (its `data.column` is `j`). Nothing is read
-from `model.reactions`, `model.u` or `model.loads`; no analysis calls it. (The form that
-read the model's stored state, `check_equilibrium(model)`, is deleted: 0067 U-a.)
+from `model.reactions`, `model.u` or `model.loads`; no analysis calls it.
 
 # What is summed
 - **Applied loads**, each from its own definition and the current node positions, never
