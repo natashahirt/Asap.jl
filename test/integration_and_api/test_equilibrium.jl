@@ -208,6 +208,75 @@ end
         @test el.eccentricity === (0.0, 0.0, 0.0, 0.3)
     end
 
+    @testset "A load at a support DOF: reaction −(P + Q), an independent statics oracle" begin
+        # Replaces the model form's planted "support load with the wrong sign" (0067 U-a: F
+        # holds the solve DOFs only, so it cannot be planted there). A cantilever loaded at
+        # its tip (P) and at its fixed node (Q): the support's z reaction is −(P + Q), from
+        # statics alone, and the recovery map's reaction (the kernel the check shares) must
+        # equal it; with the support load's sign wrong it would read −(P − Q).
+        n1 = Node([0.0, 0.0, 0.0], :fixed)
+        n2 = Node([4.0, 0.0, 0.0], :free)
+        P, Q = -3.0e3, -7.0e2                                          # N, z
+        model = Model([n1, n2], Element[Element(n1, n2, sec)],
+                      Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, P]), NodeForce(n1, [0.0, 0.0, Q])])
+        process!(model)
+        f = factor_stiffness(model)
+        basis = [AbstractLoad[model.loads...]]
+        U = solve(f, load_matrix(model, f, basis))
+        rows = [RecoveryRow(:reaction, 1, 3, 0.0), RecoveryRow(:reaction, 1, 5, 0.0)]
+        D = demands!(zeros(2, 1), recovery_map(model, f, rows, basis), f, U)
+        @test D[1, 1] ≈ -(P + Q) rtol = 1e-12
+        @test D[2, 1] ≈ P * 4.0 rtol = 1e-12                            # My = −(x × F)_y = x·F_z
+        @test (check_equilibrium(model, f, U, basis); true)
+    end
+
+    @testset "the state solve_buckling! and solve_pdelta! write is in equilibrium" begin
+        # A sway portal under heavy gravity and a lateral load, a load on a support node too.
+        function portal()
+            a = Node([0.0, 0.0, 0.0], :fixed); b = Node([0.0, 0.0, 4.0], :free)
+            c = Node([5.0, 0.0, 4.0], :free); d = Node([5.0, 0.0, 0.0], :fixed)
+            m = Model([a, b, c, d], Element[Element(a, b, sec), Element(b, c, sec), Element(c, d, sec)],
+                      Asap.AbstractLoad[NodeForce(b, [2.0e4, 0.0, -8.0e5]), NodeForce(c, [0.0, 0.0, -8.0e5]),
+                                        NodeForce(a, [1.0e3, 0.0, -2.0e3])])
+            process!(m)
+            return m
+        end
+        # Σ forces and Σ moments of reactions and loads (all NodeForces), about the node
+        # positions (+ u when `deformed`), and the gross force scale.
+        function balance(m; deformed)
+            F = zeros(3); M = zeros(3); W = 0.0
+            for n in m.nodes
+                g = n.globalID
+                x = collect(n.position) .+ (deformed ? m.u[g[1:3]] : zeros(3))
+                fn = m.reactions[g[1:3]]; W += norm(fn)
+                for l in m.loads
+                    l.node === n && (fn = fn .+ l.value; W += norm(l.value))
+                end
+                F .+= fn; M .+= cross(x, fn) .+ m.reactions[g[4:6]]
+            end
+            return F, M, W
+        end
+        # solve_buckling!: the first-order state, equal to the explicit solve, in equilibrium
+        m = portal()
+        solve_buckling!(m)
+        f = factor_stiffness(m); basis = [AbstractLoad[m.loads...]]
+        U = solve(f, load_matrix(m, f, basis))
+        @test m.u[solve_dofs(f)] ≈ U[:, 1] rtol = 1e-12
+        F, M, W = balance(m; deformed = false)
+        @test norm(F) <= 1e-12 * W && norm(M) <= 1e-12 * W * 5.0
+        @test (check_equilibrium(m, f, U, basis); true)
+        # solve_pdelta!: forces balance exactly; moments balance about the deformed positions
+        # to second order in the sway (the linearised P-Δ), not about the undeformed ones,
+        # where the residual is the P·Δ moment (≈ 7 kN·m here)
+        m = portal()
+        solve_pdelta!(m)
+        F, M0, W = balance(m; deformed = false)
+        _, Md, _ = balance(m; deformed = true)
+        @test norm(F) <= 1e-12 * W
+        @test norm(M0) > 1e3                                             # the P·Δ moment is real
+        @test norm(Md) <= 1e-2 * norm(M0)
+    end
+
     @testset "Rigid links: internal, self-equilibrated" begin
         # Master free (it sits on a column): the link forces are internal and balance.
         a = Node([0.0, 0.0, 0.0], :free)
