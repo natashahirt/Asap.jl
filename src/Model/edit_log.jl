@@ -208,7 +208,7 @@ const _READERS = (
     element_deflection_profiles = _LOADS, element_max_deflections = _LOADS,
     frame_loads_by_element = _LOADS, get_elemental_loads = _LOADS,
     # eigen and second order
-    modal_analysis = _VALUES, natural_frequencies = _VALUES, mode_shapes = _VALUES,
+    modal_analysis = _VALUES, natural_frequencies = _VALUES,
     modal_participation = _VALUES, assemble_mass_matrix = _VALUES,
     assemble_mass_matrix! = _VALUES, assemble_geometric_stiffness = _LOADS,
     geometric_stiffness = _LOADS, solve_buckling! = _LOADS, critical_load_factor = _LOADS,

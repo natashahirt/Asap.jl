@@ -7,7 +7,7 @@ using Asap: ElementDisplacements, ElementForceAndDisplacement, ElementInternalFo
     ShellInternalForces, assemble_mass_matrix, assemble_mass_matrix!, bending_moments!,
     build_condensation, compliance_gradient, condense_floor_adjoint, critical_load_factor,
     demand_adjoint, displacements, drift_participation, geometric_stiffness,
-    get_elemental_loads, is_stable, linear_response, mode_shapes, natural_frequencies,
+    get_elemental_loads, is_stable, linear_response, natural_frequencies,
     solve_condensed   # internal (0067: not exported)
 
 const _RD_SEC = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 5e-5, J = 2e-5, ρ = 7850.0)
@@ -131,7 +131,6 @@ const _RD_CASES = Dict{Symbol, Tuple{Function, Function, Function}}(
     # eigen and second order
     :modal_analysis => (_rd_portal, h -> nothing, (h, c) -> modal_analysis(h.m; n_modes = 2)),
     :natural_frequencies => (_rd_portal, h -> nothing, (h, c) -> natural_frequencies(h.m; n_modes = 2)),
-    :mode_shapes => (_rd_portal, h -> nothing, (h, c) -> mode_shapes(h.m; n_modes = 2)),
     :modal_participation => (_rd_portal, h -> modal_analysis(h.m; n_modes = 2),
         (h, r) -> modal_participation(h.m, r)),
     :assemble_mass_matrix => (_rd_portal, h -> nothing, (h, c) -> assemble_mass_matrix(h.m)),

@@ -271,18 +271,6 @@ function natural_frequencies(model::Model;
     return result.omegas ./ (2π)
 end
 
-"""
-    mode_shapes(model; n_modes=6, mass_type=MASS_CONSISTENT)
-
-Convenience function to get just the mode shape vectors.
-"""
-function mode_shapes(model::Model; 
-                    n_modes::Int = 6,
-                    mass_type::MassMatrixType = MASS_CONSISTENT)
-    result = modal_analysis(model; n_modes=n_modes, mass_type=mass_type)
-    return result.mode_shapes
-end
-
 # =============================================================================
 # Participation (area F, Q2; user decision 15 Dec 2026: exact rigid-body influence)
 # =============================================================================

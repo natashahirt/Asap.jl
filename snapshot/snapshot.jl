@@ -20,7 +20,7 @@ using Asap: ElementDisplacements, ElementForceAndDisplacement, ElementInternalFo
     collapse_degenerate_shells!, critical_load_factor, displacements, drift_participation,
     element_max_deflections, geometric_stiffness, get_elemental_loads, get_nodes,
     global_mass, intensities, is_stable, linear_response, local_geometric_stiffness,
-    local_mass, membrane_forces, mode_shapes, natural_frequencies, nodal_forces,
+    local_mass, membrane_forces, natural_frequencies, nodal_forces,
     rigid_link_transformation, rotational_stiffness, solve_condensed, spring_stiffness,
     stress, translational_stiffness   # internal (0067: not exported)
 using ForwardDiff          # loads AsapForwardDiffExt: displacement_tangent/_adjoint
@@ -687,7 +687,7 @@ function snap_portal!(R)
         md["frequencies_api"] = _f(natural_frequencies(m; n_modes = 4, mass_type = t))
     end
     md = sub!(d, "mode_shapes_api")
-    md["consistent"] = _signfix(mode_shapes(m; n_modes = 3))
+    md["consistent"] = _signfix(modal_analysis(m; n_modes = 3).mode_shapes)
     # every node's rotations restrained
     mr, gr = portal_model()
     for n in mr.nodes
