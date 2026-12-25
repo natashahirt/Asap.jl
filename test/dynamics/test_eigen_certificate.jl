@@ -232,10 +232,12 @@ end
     end
 
     # 0066 §2.2 (0067 U-e): with a singular mass the pencil has only r finite eigenvalues, r the
-    # rank of the reduced mass; n_modes > r is an ArgumentError naming r and the massless DOFs,
-    # before any solve. A cantilever of two members, the outer one massless (ρ = 0): the tip's
-    # six DOFs carry no mass in either formulation, so r = 6 (the middle node).
-    @testset "U-e: n_modes above the mass's rank is an ArgumentError" begin
+    # rank of the reduced mass, and the dense solver needs the mass positive definite: any
+    # massless free DOF is an ArgumentError naming r and the massless DOFs, before any solve,
+    # for n_modes on either side of r (critic, 25 Dec 2026: n_modes ≤ r threw PosDefException).
+    # A cantilever of two members, the outer one massless (ρ = 0): the tip's six DOFs carry
+    # no mass in either formulation, so r = 6 (the middle node).
+    @testset "U-e: a singular mass is an ArgumentError, n_modes on either side of its rank" begin
         sec(ρ) = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 1e-4, J = 2e-5, ρ = ρ)
         a = Node([0.0, 0.0, 0.0], :fixed); b = Node([2.0, 0.0, 0.0], :free); c = Node([4.0, 0.0, 0.0], :free)
         m = Model([a, b, c], [Element(a, b, sec(7850.0)), Element(b, c, sec(0.0))],
@@ -245,6 +247,16 @@ end
             @test_throws ArgumentError modal_analysis(m; n_modes = 7, mass_type = mt)
             @test_throws "rank 6" modal_analysis(m; n_modes = 7, mass_type = mt)
             @test_throws "massless DOFs [13, 14, 15, 16, 17, 18]" modal_analysis(m; n_modes = 12, mass_type = mt)
+            @test_throws "rank 6" modal_analysis(m; n_modes = 3, mass_type = mt)      # n_modes ≤ r too
+            @test_throws "Asap 1.1" natural_frequencies(m; n_modes = 1, mass_type = mt)
+        end
+        # the same cantilever with both members massive: no refusal, 12 modes
+        a2 = Node([0.0, 0.0, 0.0], :fixed); b2 = Node([2.0, 0.0, 0.0], :free); c2 = Node([4.0, 0.0, 0.0], :free)
+        m2 = Model([a2, b2, c2], [Element(a2, b2, sec(7850.0)), Element(b2, c2, sec(7850.0))],
+                   AbstractLoad[NodeForce(c2, [0.0, 0.0, -1.0])])
+        process!(m2)
+        for mt in (MASS_LUMPED, MASS_CONSISTENT)
+            @test length(modal_analysis(m2; n_modes = 12, mass_type = mt).omegas) == 12
         end
         # n_modes = 13 > the 12 free DOFs: F-2's refusal, which comes first
         @test_throws "12 free DOFs" modal_analysis(m; n_modes = 13)

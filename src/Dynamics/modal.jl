@@ -150,7 +150,10 @@ Perform eigenvalue analysis to find natural frequencies and mode shapes.
 - `ModalResult`: the angular frequencies, the mode shapes, the mass formulation and the
   certificate (`bound`, `count`)
 
-Throws `ArgumentError` unless `1 ≤ n_modes ≤` the number of free DOFs, and an
+Throws `ArgumentError` unless `1 ≤ n_modes ≤` the number of free DOFs, and when a free DOF
+(not tied by a link) carries no mass: the mass is singular, and the dense eigensolver needs
+it positive definite (the message names the mass's rank and the massless DOFs; the sparse
+solver of proposal 0066, Asap 1.1, lifts this). Throws an
 [`AsapAnalysisError`](@ref) of kind `:mechanism` when any of the first `n_modes`
 eigenvalues ω² is ≤ 1e-10 rad²/s² (a rigid-body mode or a negative stiffness) or a mode
 carries no mass. It never returns fewer or other modes than asked (register F-2).
@@ -196,19 +199,21 @@ function modal_analysis(model::Model; n_modes::Int = 6,
     assemble_mass_matrix!(M_full, model; type=mass_type)
     M_ff = _reduce_pencil(red, M_full)
     # 0066 §2.2 (0067 U-e): a singular mass gives the pencil only r finite eigenvalues, r the
-    # rank of M_ff; n_modes > r is invalid input, refused before the solve. The massless DOFs
+    # rank of M_ff, and the dense solver below (a Cholesky of M_ff) needs M_ff positive
+    # definite, so in 1.0 any massless free DOF is refused before the solve, whatever
+    # n_modes (critic, 25 Dec 2026: n_modes ≤ r threw PosDefException). The massless DOFs
     # are the exactly-zero rows of M_ff (PSD: a zero diagonal entry zeroes its row), and r is
     # the count of the rest when their block is positive definite (its Cholesky), else below it.
     massless = [i for i in 1:n_free if all(iszero, view(M_ff, :, i))]
     if !isempty(massless)
         massive = setdiff(1:n_free, massless)
         nm = length(massive)
-        if n_modes > nm
-            exact = isempty(massive) || issuccess(cholesky(Symmetric(M_ff[massive, massive]); check = false))
-            throw(ArgumentError("modal_analysis: n_modes = $n_modes, but the mass has " *
-                (exact ? "rank $nm" : "rank below $nm") * " on the $n_free free DOFs (not tied by a link), so the " *
-                "pencil has at most $nm finite eigenvalues (0066 §2.2); massless DOFs $(red.dofs[massless])."))
-        end
+        exact = isempty(massive) || issuccess(cholesky(Symmetric(M_ff[massive, massive]); check = false))
+        throw(ArgumentError("modal_analysis: the mass is singular: it has " *
+            (exact ? "rank $nm" : "rank below $nm") * " on the $n_free free DOFs (not tied by a link), so the " *
+            "pencil has at most $nm finite eigenvalues (0066 §2.2); massless DOFs $(red.dofs[massless]). " *
+            "The dense eigensolver needs a positive-definite mass: give those DOFs mass, fix them or tie them " *
+            "by a link. The sparse modal solver (proposal 0066, Asap 1.1) lifts this."))
     end
     
     # Solve generalized eigenvalue problem: K*φ = ω²*M*φ
