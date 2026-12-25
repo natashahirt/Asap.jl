@@ -1,0 +1,51 @@
+# Known open findings (proposal 0104 §2.6): failures the suite has reported and Asap has not
+# fixed yet. smoke.jl marks a listed (seed, check, quantity) @test_broken, so the smoke stays
+# green while the defect is open and turns red ("Unexpected Pass") the day the fix lands:
+# then delete the row. Nightly runs match failures to rows by `class` (check/quantity) and
+# `signature` prefix; an unmatched failure is new.
+
+[[open]]
+id = "F1-buckling-pole-as-root"
+found = "2026-12-25, Asap main 80c04c1 (0.16.0)"
+class = "T4/buckling_λ, T4/buckling_count"
+summary = """solve_buckling! returns a member's clamped pole (198.0213997 = 4π²EI/(L²|N⁰|) of member 8)
+as the 4th load factor once the seed-3 frame is scaled by similitude β ≥ 16; its own count is 3,
+fewer than the 4 factors returned. Shadow roots are the same at every β. Suspect: the pole/root
+test in _J0_movers (src/Nonlinear/buckling.jl) compares a Frobenius norm that mixes translational
+(∝β) and rotational (∝β³) stiffness, so it is not scale invariant. Broader than the pole: in the
+480-seed calibration set, plain-regime models at β = 4^k ≥ 16 return roots 1e-8 to 2.2e-6 too high
+(seeds … + 303, 372, 118 checked against the shadow on the scaled model), against A-724's 2e-10,
+while the unscaled roots agree with the shadow to 1e-14; 5 of 160 plain cases return a count
+that contradicts the factors. It also happens unscaled: seeds 1_000_003·20261225 + 29 and + 124
+(tension regime, monotone counts) return member 32's and member 6's clamped pole (57.8697, 136.3221,
+φ = 2π, equal to the pole to 1e-12) in place of the roots 57.2832 and 134.6166; the count has no
+jump at the returned values and the true roots are missing (≈1% unconservative)."""
+seeds = [3]
+checks = ["T4/buckling_λ", "T4/buckling_count"]
+
+[[open]]
+id = "F2-buckling-extreme-scale"
+found = "2026-12-25, Asap main 80c04c1 (0.16.0)"
+class = "shadow/buckling_λ, shadow/buckling_count, T1/T2/T4/T6 buckling_λ, T9/buckling_tangent"
+summary = """Seed 7 (extreme regime: lengths ×1e-6, E ×1e6, loads ×1e6): solve_buckling! returns
+[4.083e-10, 5.068e-10, 5.068e-10, 5.285e-10] with count 4; the shadow gives [2.8377e-10, 3.0208e-10,
+3.1823e-10, 4.2948e-10]. The unscaled model agrees with the shadow. Three roots missed, one returned
+twice. Probably the same absolute-scale defect class as F1."""
+seeds = [7]
+checks = ["T1/buckling_λ", "T2/buckling_λ", "T4/buckling_λ", "T6/buckling_λ", "shadow/buckling_λ",
+          "shadow/buckling_count", "T9/buckling_tangent"]
+
+[[open]]
+id = "F3-short-member-eigen"
+found = "2026-12-25, Asap main 80c04c1 (0.16.0)"
+class = "shadow/buckling_λ, shadow/buckling_count, shadow/modal_count, T*/buckling_λ, T9/buckling_tangent (degenerate regime)"
+summary = """A member split at 1e-6 of its length (an exact subdivision; factor_stiffness accepts it) makes
+solve_buckling! and modal_analysis return wrong eigenvalues under a certificate that claims them.
+Seed 1_000_003·20261225 + 58: first buckling factor 26898.43, unsplit model and shadow 2.5719253
+(unconservative ×1e4), count 4 claimed where the true count at the bound is 16. Seed … + 304:
+consistent-mass ω² misses 1467.81 and 8300.82, count 6 claimed, true 5 (LAPACK on the shadow's
+Float64 matrices agrees with the shadow to 1e-13). Lumped mass on the same models refuses as a
+mechanism (ω² < 0) though K is positive definite. In the 480-seed calibration set 20 of 54
+degenerate cases fail a buckling certificate and 13 a modal certificate."""
+seeds = []
+checks = []

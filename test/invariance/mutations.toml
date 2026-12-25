@@ -1,0 +1,70 @@
+# Seeded mutants (proposal 0104 §10): each row replaces `old` (exactly once) by `new` in a
+# scratch copy of src/, and names the check(s) expected to catch it. run_mutations.jl
+# measures the hit rate: a mutant is caught only if an expected check fails in ≥ 19 of 20
+# independent seed sets (0104 §10 item 2). The first rows replay the classes the critics
+# found on 22–24 Dec 2026 (§0); see README.md for the defects this frame-only suite cannot
+# replay.
+
+[[mutant]]
+id = "M1-false-certificate"
+replays = "defect 1 class: a certificate that undercounts (count from a bound past the next eigenvalue)"
+file = "src/Dynamics/modal.jl"
+old = "    return λ[j] * (1 + 2 * _EIG_CLUSTER_RTOL), j"
+new = "    return λ[j + 1] * (1 + 2 * _EIG_CLUSTER_RTOL), j"
+expected = ["shadow/modal_count"]
+
+[[mutant]]
+id = "M2-ghost-mode"
+replays = "defect 3 class: a returned mode with no partner (mode 1 returned twice)"
+file = "src/Dynamics/modal.jl"
+old = "    mode_idx = 1:n_modes"
+new = "    mode_idx = [1; 1:(n_modes - 1)]"
+expected = ["shadow/modal_ω2"]
+
+[[mutant]]
+id = "M4-dropped-adjoint"
+replays = "defect 5 class: a derivative right only at one state (the du⁰/dp term of buckling_tangent dropped; after the freeze removes the `u` argument this is the form the class can take)"
+file = "src/Model/analysis/eigen_sensitivity.jl"
+old = "        out[a, :] .= displacement_adjoint(model, f, u, view(g, :, a), seeds)"
+new = "        out[a, :] .= 0.0 .* displacement_adjoint(model, f, u, view(g, :, a), seeds)"
+expected = ["T9/buckling_tangent"]
+
+[[mutant]]
+id = "M5-root-one-everywhere"
+replays = "defect 6 class: root 1 returned for every root"
+file = "src/Nonlinear/buckling.jl"
+old = "    return BucklingResult(st.λ, _normalize_modes!(Φ), st.members, bound, cnt)"
+new = "    return BucklingResult(fill(st.λ[1], length(st.λ)), _normalize_modes!(Φ), st.members, bound, cnt)"
+expected = ["shadow/buckling_λ", "T1/buckling_λ"]
+
+[[mutant]]
+id = "M6-dropped-rotation"
+replays = "a dropped transformation in one element's global stiffness (element 1 left in local axes)"
+file = "src/Elements/K.jl"
+old = "    return _frame_K_to_global!(element.K, ws, element.R, element)\nend"
+new = "    element.elementID == 1 && return copyto!(element.K, ws.K_local)\n    return _frame_K_to_global!(element.K, ws, element.R, element)\nend"
+expected = ["T2/ut", "shadow/ut"]
+
+[[mutant]]
+id = "M7a-absolute-threshold"
+replays = "an absolute threshold 1e3 larger (modal mechanism ω² ≤ 1e-7 instead of 1e-10)"
+file = "src/Dynamics/modal.jl"
+old = "    nbad = count(λ -> !(λ > 1e-10), view(eigvals, 1:n_modes))"
+new = "    nbad = count(λ -> !(λ > 1e-7), view(eigvals, 1:n_modes))"
+expected = ["T4/refused", "original/refused"]
+
+[[mutant]]
+id = "M7b-pivot-threshold"
+replays = "a pivot threshold 1e3 larger (PIVOT_RTOL 1e-7 instead of 1e-10)"
+file = "src/Elements/shell/floor_condensation.jl"
+old = "const PIVOT_RTOL = 1e-10"
+new = "const PIVOT_RTOL = 1e-7"
+expected = ["original/refused", "T1/refused", "T4/refused"]
+
+[[mutant]]
+id = "M8-kg-sign"
+replays = "a flipped sign in a K_G term (the chord term N/L of the exact increment)"
+file = "src/Nonlinear/stability_functions.jl"
+old = "    nL = deriv ? one(N) / L : N / L"
+new = "    nL = deriv ? one(N) / L : -N / L"
+expected = ["shadow/buckling_λ"]

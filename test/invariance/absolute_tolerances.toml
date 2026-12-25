@@ -1,0 +1,32 @@
+# Documented absolute thresholds in Asap's src/ that T4/T5 (bitwise scaling) may cross
+# (proposal 0104 §2.3). A transformed model refused with a message matching `pattern`, or a
+# bitwise mismatch confined to `outputs`, is logged as allow-listed, not a finding. Any
+# other bitwise mismatch is a finding: the class of the hidden absolute threshold.
+# Each row names the constant, where it is documented, and the outputs it may touch, and a
+# `condition` the harness verifies on the shadow's matrices before it excuses a refusal
+# (tolerances.jl): a refusal whose documented condition does not hold is a finding, so a
+# threshold moved in src/ cannot hide behind its own row.
+
+[[threshold]]
+name = "modal mechanism: ω² ≤ 1e-10 rad²/s²"
+src = "src/Dynamics/modal.jl (modal_analysis, F-2)"
+docstring = "modal_analysis: throws AsapAnalysisError(:mechanism) when any of the first n_modes eigenvalues ω² is ≤ 1e-10 rad²/s²"
+outputs = ["modal_ω", "modal_count"]
+pattern = "eigenvalues ω² are ≤ 1e-10"
+condition = "min_omega2_le_1e-10"
+
+[[threshold]]
+name = "modal massless mode: φᵀMφ ≤ 1e-20"
+src = "src/Dynamics/modal.jl (modal_analysis, F-2)"
+docstring = "modal_analysis: throws AsapAnalysisError(:mechanism) when a mode carries no mass"
+outputs = ["modal_ω", "modal_count"]
+pattern = "carries no mass"
+condition = "never"   # frame Specs have ρ > 0 and a positive definite mass
+
+[[threshold]]
+name = "mechanism: Cholesky pivot d² < PIVOT_RTOL·K_pp, PIVOT_RTOL = 1e-10"
+src = "src/Elements/shell/floor_condensation.jl (PIVOT_RTOL), src/Model/analysis/linear_solve.jl (_check_spd)"
+docstring = "PIVOT_RTOL: a squared pivot below PIVOT_RTOL·(its diagonal entry) is treated as a mechanism"
+outputs = ["factor_stiffness refuses the model"]
+pattern = "a pivot below PIVOT_RTOL"
+condition = "scaled_min_eig_lt_1e-10"

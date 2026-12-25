@@ -17,3 +17,4 @@ scratch.jl*.stackdump
 /benchmark/Manifest.toml
 /test/typestability/Manifest.toml
 /test/core_only/Manifest.toml
+/test/invariance/Manifest.toml
