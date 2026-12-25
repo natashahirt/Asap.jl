@@ -256,9 +256,9 @@ end
                    AbstractLoad[NodeForce(c2, [0.0, 0.0, -1.0])])
         process!(m2)
         for mt in (MASS_LUMPED, MASS_CONSISTENT)
-            @test length(modal_analysis(m2; n_modes = 12, mass_type = mt).omegas) == 12
+            ω = modal_analysis(m2; n_modes = 12, mass_type = mt).omegas
+            @test length(ω) == 12 && issorted(ω) && all(>(0), ω)
         end
-        # n_modes = 13 > the 12 free DOFs: F-2's refusal, which comes first
         # singular with no massless DOF: a skewed cantilever with J ≈ 0 under the consistent mass
         # has every column nonzero, but no mass on the torsion about its axis to working precision
         # (the Cholesky threw PosDefException; critic, 25 Dec 2026)
@@ -267,6 +267,7 @@ end
         m3 = Model([a3, b3], [Element(a3, b3, sk)], AbstractLoad[NodeForce(b3, [0.0, 0.0, -1.0])])
         process!(m3)
         @test_throws r"no DOF is massless, but a combination" modal_analysis(m3; n_modes = 2, mass_type = MASS_CONSISTENT)
+        # n_modes = 13 > the 12 free DOFs: F-2's refusal, which comes first
         @test_throws "12 free DOFs" modal_analysis(m; n_modes = 13)
     end
 end
