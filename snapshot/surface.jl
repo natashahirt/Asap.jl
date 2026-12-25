@@ -203,7 +203,7 @@
         "cell_unit_basis" => ["cell_unit_basis(model::Model, cells::AbstractVector{<:AbstractVector{<:ShellElement}})"],
         "change_ranking" => ["change_ranking(model::Model, f::StiffnessFactor, u::AbstractVector{<:Real}, c::AbstractVector{<:Real}, changes::AbstractVector{<:ElementChange})"],
         "changed_solve" => ["changed_solve(model::Model, f::StiffnessFactor, changes::AbstractVector{<:ElementChange}, loads::AbstractVector{<:AbstractLoad})"],
-        "check_equilibrium" => ["check_equilibrium(model::Model, f::StiffnessFactor, U::StridedMatrix{Float64}, basis::AbstractVector{<:AbstractVector{<:AbstractLoad}}; rtol::Float64)", "check_equilibrium(model::Model; rtol::Float64)"],
+        "check_equilibrium" => ["check_equilibrium(model::Model, f::StiffnessFactor, U::StridedMatrix{Float64}, basis::AbstractVector{<:AbstractVector{<:AbstractLoad}}; rtol::Float64)"],
         "condense_floor" => ["condense_floor(model::Model, retained::AbstractVector{<:Node}; factor::Real, pivot_rtol::Real, planar_rtol::Real)"],
         "condense_floor_load" => ["condense_floor_load(fc::FloorCondensation, f::AbstractVector)"],
         "condense_floor_tangent" => ["condense_floor_tangent(fc::FloorCondensation, elements::AbstractVector, seeds::AbstractVector{ParameterSeed})"],

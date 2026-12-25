@@ -201,7 +201,7 @@ end
         # Equilibrium (A-11) with the reactions taken from the rows.
         m.reactions[fixed] = D[ri, 1]
         m.u = X[:, 1]
-        @test (check_equilibrium(m); true)
+        @test (equilibrium(m); true)
     end
 
     let w = argmax(x -> x[3], _RM_MEASURED), v = argmax(x -> x[4], _RM_MEASURED)
@@ -334,7 +334,7 @@ end
         @test minimum(abs, Mb) <= 1e-9
         fixed = [base.globalID[k] for k in 1:6]
         m.reactions[fixed] = [rD(1, k) for k in 1:6]
-        @test (check_equilibrium(m); true)
+        @test (equilibrium(m); true)
     end
 
     @testset "rigid links: a free master, slaves carrying loaded members" begin
@@ -369,7 +369,7 @@ end
         fixed = [m.nodes[r.target].globalID[r.k] for r in rows[ri]]
         @test maximum(abs.(D[ri, 1] .- m.reactions[fixed])) <= 1e-12 * maximum(abs, m.reactions)
         m.reactions[fixed] = D[ri, 1]
-        @test (check_equilibrium(m); true)
+        @test (equilibrium(m); true)
     end
 
     @testset "no frame elements (shell-only Model): :u and :reaction rows; member rows throw" begin
@@ -481,7 +481,7 @@ end
             # (a) equilibrium (A-11) with the reactions and displacements from column j.
             m.reactions[fixed] = D[ri, j]
             m.u = X[:, j]
-            @test (check_equilibrium(m); true)
+            @test (equilibrium(m); true)
         end
     end
 
@@ -536,7 +536,7 @@ end
         @test err <= 1.0
         m.reactions[fixed] = D[ri, 1]
         m.u = X[:, 1]
-        @test (check_equilibrium(m); true)
+        @test (equilibrium(m); true)
     end
 
     @testset "T2 slab with a free edge, two axes: three beams carry it (A-47 3b-4)" begin
@@ -613,7 +613,7 @@ end
         @test err <= 1.0
         m.reactions[fixed] = D[ri, 1]
         m.u = X[:, 1]
-        @test (check_equilibrium(m); true)
+        @test (equilibrium(m); true)
     end
 
     @testset "T3 superposition and combination" begin

@@ -240,6 +240,27 @@ using LinearAlgebra: norm
         @test P * Δtop > 1e-2 * H * L                     # the P-Δ term is not negligible
     end
 
+    @testset "assemble_geometric_stiffness reads a public solve's state only (0067 U-a)" begin
+        # a four-element cantilever, no links: the state must still be the one asked for
+        sec = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 1e-4, J = 1e-5, ρ = 7850.0)   # SI
+        function cant()
+            nc = [Node([0.0, 0.0, 1.0 * i], i == 0 ? :fixed : :free) for i in 0:4]   # m
+            return Model(nc, Element[Element(nc[i], nc[i + 1], sec) for i in 1:4],
+                         Asap.AbstractLoad[NodeForce(nc[5], [5e3, 0.0, -200e3])])     # N
+        end
+        m = cant(); process!(m)
+        @test_throws r"never solved" assemble_geometric_stiffness(m)                    # never solved
+        m = cant(); solve_buckling!(m; n = 1)
+        K1 = assemble_geometric_stiffness(m; state = :first_order)
+        @test K1 == assemble_geometric_stiffness(m) && count(!iszero, K1) > 0
+        @test_throws r"holds a linear solve's state" assemble_geometric_stiffness(m; state = :pdelta)
+        m.loads[1].value = [6e3, 0.0, -200e3]; update!(m; loads_only = true)            # edited since
+        @test_throws r"from before the last update!" assemble_geometric_stiffness(m; state = :first_order)
+        m = cant(); solve_pdelta!(m; max_iter = 50, tol = 1e-12)
+        @test_throws r"holds a solve_pdelta! state" assemble_geometric_stiffness(m; state = :first_order)
+        @test assemble_geometric_stiffness(m; state = :pdelta) == assemble_geometric_stiffness(m)
+    end
+
     @testset "non-finite state throws (A-8 1d)" begin
         # A NaN load is refused where loads are assembled (populate_loads!), and a
         # non-finite S + K_G by the factor (Register A-80h), before anything is written.

@@ -254,10 +254,6 @@ const _FD_FIX = Dict{String, Tuple{NamedTuple, Function}}(
         _fd_obs((r isa Exception ? r : nothing,
                  _fd_try(() -> (f = factor_stiffness(m); solve(f, load_matrix(m, f, [AbstractLoad[m.loads...]]))))))
     end),
-    "check_equilibrium(model)" => ((;), kw -> begin
-        m = _fd_portal(); Asap._first_order_state!(m, "test")
-        _fd_obs(_fd_try(() -> check_equilibrium(m; kw...)))
-    end),
     "check_equilibrium(model, f, U, basis)" => ((;), kw -> begin
         m, f, basis, U = _fd_solved()
         _fd_obs(_fd_try(() -> check_equilibrium(m, f, U, basis; kw...)))
@@ -463,7 +459,6 @@ const _FD_ALT = Dict{Tuple, Any}(
     ("update!(model)", :values_only) => true,
     ("update!(model)", :loads_only) => true,
     ("update!(model)", :geometry) => true,
-    ("check_equilibrium(model)", :rtol) => 1e-6,
     ("check_equilibrium(model, f, U, basis)", :rtol) => 1e-6,
     ("factor_stiffness(model)", :geometric_stiffness) => spdiagm(fill(1.0e3, 150)),   # the plate: 150 DOFs
     ("factor_stiffness(model)", :exclude_shells) => true,

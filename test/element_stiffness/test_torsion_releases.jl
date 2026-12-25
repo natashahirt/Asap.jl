@@ -111,7 +111,7 @@ end
         ro = first ? nodes[5] : nodes[1]
         @test rs.reaction[4:6] ≈ -T0 .* _TR_AXIS rtol = 1e-12
         @test norm(ro.reaction) <= 1e-10 * T0
-        @test (check_equilibrium(m); true)
+        @test (equilibrium(m); true)
     end
 
     @testset "the same beam with :freefixed / :fixedfree ends is a twist mechanism" begin
@@ -178,7 +178,7 @@ end
         θ = [dot(n.displacement[4:6], _TR_AXIS) for n in ns]
         @test θ ≈ [0.0, t * ℓ / 2 / k, t * ℓ / 2 / k, t * ℓ / 2 / k, 0.0] rtol = 1e-10
         @test ns[1].reaction[4:6] ⋅ _TR_AXIS ≈ -t * ℓ rtol = 1e-12
-        @test (check_equilibrium(m); true)
+        @test (equilibrium(m); true)
     end
 
     @testset "geometric stiffness: no torsion terms, buckling and P-Δ as :fixedfree" begin

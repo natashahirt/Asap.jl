@@ -50,12 +50,30 @@ end
 """
     assert_equilibrium(model)
 
-Register A-11: assert that a solved linear static `model` is in global equilibrium
-(Σ reactions + Σ applied loads = 0, forces and moments about the origin) at the
-default tolerance of [`check_equilibrium`](@ref). An imbalance or a model the check
-refuses is recorded as a test error carrying the residuals or the reason.
+Register A-11: assert that the linear static solve of a processed `model` under its own
+loads is in global equilibrium (Σ reactions + Σ applied loads = 0, forces and moments about
+the model's centre) at the default tolerance of [`check_equilibrium`](@ref), on a fresh
+factor (`factor_stiffness`, `solve`; the model-state form was deleted, 0067 U-a). An
+imbalance or a model the check refuses is recorded as a test error carrying the residuals
+or the reason.
 """
-assert_equilibrium(model) = @test (check_equilibrium(model); true)
+assert_equilibrium(model) = @test (equilibrium(model); true)
+
+"""
+    equilibrium(model; defect! = nothing, rtol = 1e-8) -> NamedTuple
+
+[`check_equilibrium`](@ref) of the linear static solve of `model` under its own loads (one
+basis column), on a fresh factor. `defect!(F, dofs)`, when given, alters the load column
+`F` on the solve DOFs `dofs` (`solve_dofs`) before the solve: a planted load-assembly
+defect, whose displacements the check compares with the loads' own definitions.
+"""
+function equilibrium(model; defect! = nothing, rtol = 1e-8)
+    f = factor_stiffness(model)
+    basis = [AbstractLoad[model.loads...]]
+    F = load_matrix(model, f, basis)
+    defect! === nothing || defect!(view(F, :, 1), solve_dofs(f))
+    return only(check_equilibrium(model, f, solve(f, F), basis; rtol))
+end
 
 """
     planarize_xy!(model)

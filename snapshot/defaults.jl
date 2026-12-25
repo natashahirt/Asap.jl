@@ -149,7 +149,6 @@
         ("update!(model)", :values_only, false, :keyword),
         ("update!(model)", :loads_only, false, :keyword),
         ("update!(model)", :geometry, false, :keyword),
-        ("check_equilibrium(model)", :rtol, 1e-8, :keyword),
         ("check_equilibrium(model, f, U, basis)", :rtol, 1e-8, :keyword),
         ("factor_stiffness(model)", :geometric_stiffness, nothing, :keyword),
         ("factor_stiffness(model)", :exclude_shells, false, :keyword),

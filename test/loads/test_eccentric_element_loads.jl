@@ -369,9 +369,9 @@ end
 """Offset model and its explicit oracle, both solved and checked; returns the offset model."""
 function _el_eq_oracle(nodes, elements, loads, supports)
     m = Model(nodes, elements, copy(loads)); Asap._first_order_state!(m, "test")
-    rm = check_equilibrium(m)
+    rm = equilibrium(m)
     xm, links, _ = _el_explicit(nodes, elements, loads); Asap._first_order_state!(xm, "test")
-    rx = check_equilibrium(xm)
+    rx = equilibrium(xm)
     @test rx.rtol == rm.rtol
     o = rm.about
     Fm, Mm, fg, mg = _el_check_resultant(m.loads, o)
@@ -386,7 +386,10 @@ function _el_eq_oracle(nodes, elements, loads, supports)
     return m
 end
 
-"""Mutation: zero the offset after the solve; the check must fail by −r × ΣF_el."""
+"""Mutation: zero the offset after the solve; the check must fail by −r × ΣF_el in the load
+sum, plus the change it makes to the reactions: the explicit check forms them as
+(S·x − F)[d] with F from the load kernels (0067 U-a), so a supported end of `el` takes
+(F_offset − F_zero)[d], its offset's end couples (forces at the node, rotations as couples)."""
 function _el_eq_mutant(m, el)
     r = _el_offset(el)
     Fel = zeros(3)
@@ -396,10 +399,15 @@ function _el_eq_mutant(m, el)
     @test norm(cross(r, Fel)) > 1e-3 * norm(Fel) * norm(r)        # the case can fail
     # Injected past the edit log (raw field write): the log would refuse the read first
     # (0060), and this mutant tests the check's arithmetic, not the log.
+    f = factor_stiffness(m)
+    basis = [AbstractLoad[m.loads...]]
+    U = solve(f, load_matrix(m, f, basis))                          # solved with the offset
+    Fe = load_vector(m)                                             # the kernels, with the offset
     ecc = el.eccentricity
     setfield!(el, :eccentricity, (0.0, 0.0, 0.0, 0.0))
+    dR = Fe .- load_vector(m)                                       # and without
     err = try
-        check_equilibrium(m); nothing
+        check_equilibrium(m, f, U, basis); nothing
     catch ex
         ex
     end
@@ -407,9 +415,16 @@ function _el_eq_mutant(m, el)
     @test err isa AsapAnalysisError && err.kind === :equilibrium
     if err isa AsapAnalysisError
         @test norm(collect(err.data.force_residual)) <= 1e-8 * err.data.force_scale
-        @test collect(err.data.moment_residual) ≈ -cross(r, Fel) rtol = 1e-6
+        o = collect(err.data.about)
+        dM = zeros(3)
+        for n in m.nodes, k in 1:6
+            n.dof[k] && continue                                    # a support DOF
+            v = dR[n.globalID[k]]
+            k <= 3 ? (dM .+= cross(collect(n.position) .- o, v .* (1:3 .== k))) : (dM[k - 3] += v)
+        end
+        @test collect(err.data.moment_residual) ≈ -cross(r, Fel) .+ dM rtol = 1e-6
     end
-    @test (check_equilibrium(m); true)                              # restored: passes
+    @test (check_equilibrium(m, f, U, basis); true)                 # restored: passes
 end
 
 @testset "A-41(d): check_equilibrium on eccentric elements" begin

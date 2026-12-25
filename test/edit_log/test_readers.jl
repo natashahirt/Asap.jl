@@ -120,7 +120,8 @@ const _RD_CASES = Dict{Symbol, Tuple{Function, Function, Function}}(
     :ElementForceAndDisplacement => (_rd_portal, h -> Asap._first_order_state!(h.m, "test"),
         (h, c) -> ElementForceAndDisplacement(h.el, h.m, get_elemental_loads(h.m)[h.el.elementID])),
     :ShellInternalForces => (_rd_slab, h -> Asap._first_order_state!(h.m, "test"), (h, c) -> ShellInternalForces(h.m)),
-    :check_equilibrium => (_rd_portal, h -> Asap._first_order_state!(h.m, "test"), (h, c) -> check_equilibrium(h.m)),
+    :check_equilibrium => (_rd_portal, h -> (f = factor_stiffness(h.m); (; f, U = solve(f, load_matrix(h.m, f, h.basis)))),
+        (h, c) -> check_equilibrium(h.m, c.f, c.U, h.basis)),
     :element_deflection_profiles => (_rd_portal, h -> Asap._first_order_state!(h.m, "test"),
         (h, c) -> Asap.element_deflection_profiles(h.m, h.m.u, h.m.loads)),
     :element_max_deflections => (_rd_portal, h -> Asap._first_order_state!(h.m, "test"),
@@ -386,7 +387,7 @@ end
 @testset "T4a: covered edits make the solved state stale until solve!" begin
     solved_readers = (m -> Asap.post_process!(m), m -> displacements(m, 1.0),
                       m -> ElementInternalForces(m.frame_elements[2], m),
-                      m -> ElementDisplacements(m.frame_elements[2], m), m -> check_equilibrium(m),
+                      m -> ElementDisplacements(m.frame_elements[2], m),
                       m -> assemble_geometric_stiffness(m))   # K_G reads the element forces
     # element_deflection_profiles and element_max_deflections take the caller's u and are
     # not solved-state readers (user, 18 Dec 2026): see the test below.

@@ -154,7 +154,7 @@ end
         for (r, row) in enumerate(rows)
             row.quantity === :reaction && (m.reactions[m.nodes[row.target].globalID[row.k]] = D[r, 1])
         end
-        @test (check_equilibrium(m); true)
+        @test (equilibrium(m); true)
         # T3: the weighted unit columns equal one solve under the combined pressures.
         w = [1.3, 0.7, 2.1, 0.4]
         comb = [AbstractLoad[AreaLoad(cells[c], w[c]) for c in 1:4]]

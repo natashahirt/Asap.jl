@@ -688,7 +688,7 @@ end
         model = Model([n1, n2, n3, n4, n5], [beam], shells, [load])
         process!(model)
         Asap._first_order_state!(model, "test")
-        check_equilibrium(model)
+        equilibrium(model)
         Asap.post_process!(model)
         
         # Statics (exact): the root reaction balances the load and its moment.
