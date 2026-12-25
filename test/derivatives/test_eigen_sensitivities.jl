@@ -438,6 +438,12 @@ end
         @test buckling_tangent(mp, factor_stiffness(mp), rp, [1], sp) isa Matrix{Float64}
         solve_pdelta!(mp)
         @test_throws r"holds a solve_pdelta! state" buckling_tangent(mp, factor_stiffness(mp), rp, [1], sp)
+        # a post_process! that wrote no reactions (targets = :elements) leaves _reactions_from = :none
+        mq, elq, _ = _es_column()
+        rq = solve_buckling!(mq; n = 3)
+        Asap.post_process!(mq; targets = :elements)
+        sq = [ParameterSeed(frames = [elq[1] => (; Iy = 1.0)])]
+        @test_throws r"its reactions were not written for model.u" buckling_tangent(mq, factor_stiffness(mq), rq, [1], sq)
         mp, elp, _ = _es_column()
         rp = solve_buckling!(mp; n = 3)
         mp.loads[1].value = 1.1 .* mp.loads[1].value; update!(mp; loads_only = true)
