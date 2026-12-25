@@ -614,7 +614,7 @@ _bb_rel(a, b) = abs(a - b) / abs(b)
             for λ in λs
                 push!(J, Asap._buckling_J(prob, F, λ))
                 push!(npat, count(prob.pat))
-                @test prob.npat[] == count(prob.pat)       # the analysis holds the pattern
+                @test F.n == length(prob.dofs) + count(prob.pat)   # the analysis holds the pattern
                 @test all(Asap._border_state(prob, λ)[1] .<= prob.pat)   # A(λ) ⊆ pattern
             end
             @test npat[1] == 0                             # no pole near: piece 3's K
@@ -626,6 +626,16 @@ _bb_rel(a, b) = abs(a - b) / abs(b)
             @test [Asap._buckling_J(prob, F, λ) for λ in λs] == J
             @test count(prob.pat) == npat[4] == length(prob.rows)
             @test size(Asap._buckling_B(prob, λs[4])[1], 1) == length(prob.dofs) + npat[4]   # a row per pattern slot
+            # a re-analysis leaves no factor: a solve before the next factor refuses (critic C)
+            G = Asap._buckling_ldl(Asap._BucklingProblem(m))
+            try
+                Asap._ssids_factor!(G, sparse(1.0I, G.n, G.n))
+                Asap._buckling_reanalyse!(G, prob)
+                @test G.n == length(prob.dofs) + count(prob.pat)
+                @test_throws r"no factor" G \ zeros(G.n)
+            finally
+                Asap._ssids_free!(G)
+            end
         finally
             Asap._ssids_free!(F)
         end
@@ -679,7 +689,7 @@ _bb_rel(a, b) = abs(a - b) / abs(b)
                 try
                     for λ in order
                         @test Asap._buckling_J(prob, F, λ) == full_J(prob, λ)
-                        @test prob.npat[] == length(prob.rows) == count(prob.pat)
+                        @test F.n - length(prob.dofs) == length(prob.rows) == count(prob.pat)
                     end
                     @test !isempty(prob.rows)                   # slots joined during the walk
                     unsorted |= !issorted(prob.rows)

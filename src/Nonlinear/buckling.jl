@@ -395,11 +395,10 @@ struct _BucklingProblem{M<:Model}
     border::_BucklingBorder
     # B(λ)'s pattern (0066 §9c.3): its border rows, the slots active at a count so far in the
     # order they joined (row r is slot rows[r]; grown by `_buckling_B`, never shrunk or
-    # reordered), the same set as a mask, and how many rows the search's SSIDS analysis holds
-    # (`_buckling_count` re-analyses when the pattern has grown)
+    # reordered), and the same set as a mask (`_buckling_count` re-analyses when the pattern
+    # has outgrown the search's SSIDS analysis)
     rows::Vector{Int}
     pat::BitVector
-    npat::Base.RefValue{Int}
     # the SSIDS scaling on the reduced DOFs (0066 §2.7 D5): 1/√ of the reference stiffness's
     # diagonal, T_fᵀ S T_f (positive definite, checked above)
     scale::Vector{Float64}
@@ -429,7 +428,7 @@ function _BucklingProblem(model::Model)
     colptr, rowval, Snz, Kgnz, slot = _buckling_pattern(model, free, S, Kgs)
     bd = _BucklingBorder(model, N0, free, T)
     return _BucklingProblem(model, N0, free, red.dofs, red.G, T, Kgs, λmax, colptr, rowval, Snz, Kgnz,
-                            slot, bd, Int[], falses(length(bd.elem)), Ref(0),
+                            slot, bd, Int[], falses(length(bd.elem)),
                             _stiffness_scale(Sr, "solve_buckling!"))
 end
 
@@ -615,13 +614,12 @@ end
 
 """SSIDS's analysis of B(λ)'s pattern (K(λ)'s on the DOFs no link ties, bordered by the
 pattern's slots `prob.rows`, [`_buckling_B`](@ref)), reused at every λ until the pattern grows
-(0066 §2.5, §9c.3); records the pattern's size in `prob.npat`."""
+(0066 §2.5, §9c.3): its size is `length(prob.dofs) + length(prob.rows)` at the analysis."""
 function _buckling_ldl(prob::_BucklingProblem)
     n = length(prob.free)
     P = SparseMatrixCSC(n, n, prob.colptr, prob.rowval, ones(length(prob.rowval)))
     P = prob.T === nothing ? P : _link_reduce(prob.T, P)
     m = length(prob.rows)
-    prob.npat[] = m
     m == 0 && return _ssids_analyse(P, "solve_buckling!", prob.scale)
     W = _border_W(prob.border.V, prob.rows, _ -> 1.0)
     return _ssids_analyse([P W; transpose(W) sparse(1.0I, m, m)], "solve_buckling!", _buckling_scale(prob))
@@ -639,6 +637,7 @@ function _buckling_reanalyse!(F::_SsidsLDL, prob::_BucklingProblem)
     G = _buckling_ldl(prob)
     F.n, F.colptr, F.rowval, F.ptr, F.row, F.val = G.n, G.colptr, G.rowval, G.ptr, G.row, G.val
     F.scale = G.scale
+    F.num_neg = -1    # no factor yet on the new analysis: `F \ b` refuses until one
     F.akeep, G.akeep = G.akeep, F.akeep
     F.fkeep, G.fkeep = G.fkeep, F.fkeep
     _ssids_free!(G)   # G now holds F's old analysis and factor
@@ -651,7 +650,7 @@ negative eigenvalues, SSIDS's inertia of the sparse B(λ) on the analysis `F`; 0
 (no count, `F` holds no factor): λ is then a root to working precision (0066 §9b N6)."""
 function _buckling_count(prob::_BucklingProblem, F::_SsidsLDL, λ::Float64)
     B, nneg = _buckling_B(prob, λ)
-    length(prob.rows) == prob.npat[] || _buckling_reanalyse!(F, prob)   # A(λ) left the pattern
+    length(prob.dofs) + length(prob.rows) == F.n || _buckling_reanalyse!(F, prob)   # A(λ) left the pattern
     s = _ssids_factor!(F, B, true)
     return (s < 0 ? -1 : _buckling_J0(prob, λ) - nneg + s), F, B
 end

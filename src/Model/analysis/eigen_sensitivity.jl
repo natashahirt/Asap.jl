@@ -831,6 +831,8 @@ function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, 
         Bλ, _ = _buckling_B(prob, λ[i]); Bp, _ = _buckling_B(prob, λ[i]; deriv = true)
         act[a] = _border_state(prob, λ[i])[1]
         if length(comb) == 1
+            all(s -> prob.pat[s], slots) || error(
+                "$who: buckling mode $i is a combined member root on a slot outside B's pattern (0066 §9c.3).")
             ur = zeros(length(fr))
             for (j, s) in enumerate(slots)
                 Y[a][s] += comb[1][j]
@@ -841,8 +843,6 @@ function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, 
             any(act[a]) && (Y[a][rows] = _border_y(Bλ, ur, who, Int(i), _buckling_scale(prob)) .* act[a][rows])   # y = 0 off A exactly
         end
         w = [ur; Y[a][prob.rows]]
-        count(!iszero, Y[a]) == count(!iszero, view(Y[a], prob.rows)) || error(
-            "$who: buckling mode $i has a border part on a slot outside B's pattern (0066 §9c.3).")
         _check_eigenpair(Bλ, Bp, opnorm(Bλ, 1), opnorm(Bp, 1), 0.0, w, who, "buckling mode", Int(i))
         den[a] = dot(w, Bp * w)
         den[a] != 0 || throw(ArgumentError("$who: buckling mode $i has wᵀB′(λ)w = 0."))
