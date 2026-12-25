@@ -595,4 +595,42 @@ _bb_rel(a, b) = abs(a - b) / abs(b)
         @test isapprox(d[1, 1], -2 * p2 / L2; rtol = 1e-9)          # d(4π²EI/L²)/dL
         @test isapprox(d[1, 2], p2 / _BB_E; rtol = 1e-9)            # d(4π²EI/L²)/dE
     end
+
+    # ------------------------------------------------------------ 2b-T10
+    @testset "2b-T10: B's pattern grows as slots activate, and earlier counts stay exact" begin
+        # Pinned column: plane Iy's and plane Iz's D_s poles (4π²EI/L², a root each) at two λ.
+        sec = _bb_sec()                                    # Iz = 2e-5, Iy = 1.2e-5
+        m = _bb_pinned(sec)
+        solve!(m)
+        Pe(I) = π^2 * _BB_E * I / _BB_L^2 / _BB_P
+        p1, p2 = 4 * Pe(sec.Iy), 4 * Pe(sec.Iz)           # p1 < p2
+        # the count of a pinned column: the Euler roots j²Pe strictly below λ, both planes
+        Jref(λ) = sum(floor(Int, sqrt(λ / Pe(I))) for I in (sec.Iy, sec.Iz))
+        prob = Asap._BucklingProblem(m)
+        F = Asap._buckling_ldl(prob)
+        try
+            λs = [p1 / 2, p1 * (1 - 1e-3), (p1 + p2) / 2, p2 * (1 - 1e-3)]
+            J, npat = Int[], Int[]
+            for λ in λs
+                push!(J, Asap._buckling_J(prob, F, λ))
+                push!(npat, count(prob.pat))
+                @test prob.npat[] == count(prob.pat)       # the analysis holds the pattern
+                @test all(Asap._border_state(prob, λ)[1] .<= prob.pat)   # A(λ) ⊆ pattern
+            end
+            @test npat[1] == 0                             # no pole near: piece 3's K
+            @test npat[2] > 0                              # plane Iy's slot joins mid-search
+            @test npat[3] == npat[2]
+            @test npat[4] > npat[3]                        # plane Iz's, at a second λ
+            @test J == Jref.(λs)
+            # the counts taken on smaller patterns are unchanged on the grown one (§9c.3)
+            @test [Asap._buckling_J(prob, F, λ) for λ in λs] == J
+            @test count(prob.pat) == npat[4]
+        finally
+            Asap._ssids_free!(F)
+        end
+        # mid-search: solve_buckling! through both poles, roots on them (as 2b-T1)
+        r = solve_buckling!(m; n = 4)
+        @test _bb_rel(r.load_factors[findfirst(x -> _bb_rel(x, p1) < 1e-6, r.load_factors)], p1) <= _BB_RTOL
+        @test _bb_rel(r.load_factors[findfirst(x -> _bb_rel(x, p2) < 1e-6, r.load_factors)], p2) <= _BB_RTOL
+    end
 end
