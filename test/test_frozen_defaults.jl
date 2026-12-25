@@ -311,6 +311,7 @@ const _FD_FIX = Dict{String, Tuple{NamedTuple, Function}}(
         _fd_obs((r.omegas, r.mode_shapes, r.mass_type))
     end),
     "assemble_mass_matrix(model)" => ((;), kw -> _fd_obs(Matrix(assemble_mass_matrix(_fd_portal(); kw...)))),
+    "natural_frequencies(model)" => ((;), kw -> _fd_obs(natural_frequencies(_fd_portal(); kw...))),
     "move_zones!(model, shells, regions, moves)" => ((;), kw -> begin
         m, shells, z = _fd_zone()
         a = 0.44                                     # the footprint and d/2 loop grow 10 %
@@ -478,6 +479,8 @@ const _FD_ALT = Dict{Tuple, Any}(
     ("modal_analysis(model)", :n_modes) => 4,
     ("modal_analysis(model)", :mass_type) => Asap.MASS_LUMPED,
     ("assemble_mass_matrix(model)", :type) => Asap.MASS_LUMPED,
+    ("natural_frequencies(model)", :n_modes) => 4,
+    ("natural_frequencies(model)", :mass_type) => Asap.MASS_LUMPED,
     ("move_zones!(model, shells, regions, moves)", :min_angle) => π / 3,   # refuses the move the default accepts
     ("assemble_geometric_stiffness(model)", :state) => :pdelta,
     ("solve_buckling!(model)", :n) => 3,

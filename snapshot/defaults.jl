@@ -169,6 +169,8 @@
         ("modal_analysis(model)", :n_modes, 6, :keyword),
         ("modal_analysis(model)", :mass_type, Asap.MASS_CONSISTENT, :keyword),
         ("assemble_mass_matrix(model)", :type, Asap.MASS_CONSISTENT, :keyword),
+        ("natural_frequencies(model)", :n_modes, 6, :keyword),
+        ("natural_frequencies(model)", :mass_type, Asap.MASS_CONSISTENT, :keyword),
         ("move_zones!(model, shells, regions, moves)", :min_angle, deg2rad(20), :keyword),
         ("assemble_geometric_stiffness(model)", :state, nothing, :keyword),
         ("solve_buckling!(model)", :n, 6, :keyword),
