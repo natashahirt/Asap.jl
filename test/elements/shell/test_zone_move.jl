@@ -64,6 +64,10 @@ _zm_area(s) = (p = s.nodes[1].position; q = s.nodes[2].position; r = s.nodes[3].
                ((q[1] - p[1]) * (r[2] - p[2]) - (q[2] - p[2]) * (r[1] - p[1])) / 2)
 
 @testset "Column-zone move (A-191)" begin
+    # 0067 U-c (user, 25 Dec 2026, option (a)): the mechanism D219 names is public; the
+    # global mass matrix is public too (one product, U-c). footprint_links stays internal.
+    @test all(n -> n in names(Asap), (:ZoneMap, :zone_map, :move_zones!, :assemble_mass_matrix))
+    @test !(:footprint_links in names(Asap))
     c1, c2 = 0.4, 0.4
     m, shells = _zm_model(c1, c2)
     zone = zone_map(shells, _ZM_C, _zm_loops(c1, c2); id = :c7)

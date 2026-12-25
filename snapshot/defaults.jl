@@ -168,6 +168,8 @@
         # Dynamics, second order
         ("modal_analysis(model)", :n_modes, 6, :keyword),
         ("modal_analysis(model)", :mass_type, Asap.MASS_CONSISTENT, :keyword),
+        ("assemble_mass_matrix(model)", :type, Asap.MASS_CONSISTENT, :keyword),
+        ("move_zones!(model, shells, regions, moves)", :min_angle, deg2rad(20), :keyword),
         ("assemble_geometric_stiffness(model)", :state, nothing, :keyword),
         ("solve_buckling!(model)", :n, 6, :keyword),
         ("solve_buckling!(model, σ_uniform)", :n, 6, :keyword),
@@ -179,5 +181,6 @@
         ("Section()", :A), ("Section()", :E), ("Section()", :G), ("Section()", :Iz),
         ("Section()", :Iy), ("Section()", :J), ("Section()", :ρ),
         ("ShellRegion(vertices)", :id), ("ShellRegion(vertices)", :family),
+        ("zone_map(shells, centre, loops)", :id),
     ],
 )

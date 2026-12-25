@@ -152,6 +152,26 @@ _fd_panels() = ([[(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)], [(4.0, 0.0), 
                 [[:discontinuous, :continuous, :discontinuous, :discontinuous],
                  [:discontinuous, :discontinuous, :discontinuous, :continuous]])
 
+# A column zone on a 6 m plate (test_zone_move's fixture, compact): loops around (3, 3)
+_fd_zone_rect(a) = [(3.0 - a / 2, 3.0 - a / 2), (3.0 + a / 2, 3.0 - a / 2), (3.0 + a / 2, 3.0 + a / 2), (3.0 - a / 2, 3.0 + a / 2)]
+_fd_zone_loops(a) = [_fd_zone_rect(a), _fd_zone_rect(a + 0.3), _fd_zone_rect(1.6)]
+function _fd_zone_regions(a)
+    l = _fd_zone_loops(a)
+    return [ShellRegion(l[1]; id = :col, family = :heads), ShellRegion(l[2]; id = :crit, family = :heads, holes = [l[1]]),
+            ShellRegion(l[3]; id = :zone, family = :heads, holes = [l[2]]),
+            ShellRegion([(0.0, 0.0), (6.0, 0.0), (6.0, 6.0), (0.0, 6.0)]; id = :rest, family = :heads, holes = [l[3]])]
+end
+function _fd_zone()
+    sec = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)
+    corners = [Node([x, y, 0.0], :pinned) for (x, y) in ((0.0, 0.0), (6.0, 0.0), (6.0, 6.0), (0.0, 6.0))]
+    col = Node([3.0, 3.0, 0.0], :fixed)
+    shells = Shell(corners, sec; edge_support_type = :pinned, target_edge_length = 0.5, refinement_edge_length = 0.1,
+                   interior_nodes = [col], regions = _fd_zone_regions(0.4))
+    m = Model(Node[], shells, AbstractLoad[])
+    process!(m)
+    return m, shells, zone_map(shells, (3.0, 3.0), _fd_zone_loops(0.4); id = :c)
+end
+
 """The portal's first-order state, its factor, a one-column basis and its solve."""
 function _fd_solved()
     m = _fd_portal()
@@ -289,6 +309,12 @@ const _FD_FIX = Dict{String, Tuple{NamedTuple, Function}}(
     "modal_analysis(model)" => ((;), kw -> begin
         r = modal_analysis(_fd_portal(); kw...)
         _fd_obs((r.omegas, r.mode_shapes, r.mass_type))
+    end),
+    "assemble_mass_matrix(model)" => ((;), kw -> _fd_obs(Matrix(assemble_mass_matrix(_fd_portal(); kw...)))),
+    "move_zones!(model, shells, regions, moves)" => ((;), kw -> begin
+        m, shells, z = _fd_zone()
+        a = 0.44                                     # the footprint and d/2 loop grow 10 %
+        _fd_obs(_fd_try(() -> move_zones!(m, shells, _fd_zone_regions(a), [z => _fd_zone_loops(a)]; kw...)))
     end),
     "assemble_geometric_stiffness(model)" => ((;), kw -> begin
         m = _fd_portal(; link = true); solve_pdelta!(m)              # `state` is read only with links
@@ -451,6 +477,8 @@ const _FD_ALT = Dict{Tuple, Any}(
     ("displacement_tangent(model, f, U, basis, seeds)", :delta) => :no_alt,   # an output buffer: dU does not read it, and no constant array fits every call
     ("modal_analysis(model)", :n_modes) => 4,
     ("modal_analysis(model)", :mass_type) => Asap.MASS_LUMPED,
+    ("assemble_mass_matrix(model)", :type) => Asap.MASS_LUMPED,
+    ("move_zones!(model, shells, regions, moves)", :min_angle) => π / 3,   # refuses the move the default accepts
     ("assemble_geometric_stiffness(model)", :state) => :pdelta,
     ("solve_buckling!(model)", :n) => 3,
     ("solve_buckling!(model, σ_uniform)", :n) => 3,

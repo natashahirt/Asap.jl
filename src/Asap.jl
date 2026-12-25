@@ -121,6 +121,8 @@ export Section, ShellSection, Node, fixnode!, FrameElement, Element, element_rel
 export RigidLink, ShellElement, ShellTri3
 # Meshing
 export Shell, ShellPatch, ShellRegion, region_triangles
+# Column-zone move (0037 D219, A-191; 0067 U-c, user 25 Dec 2026)
+export ZoneMap, zone_map, move_zones!
 # Loads and tributary
 export AbstractLoad, ElementLoad, NodeForce, NodeMoment, LineLoad, PointLoad, TributaryLoad, AreaLoad
 export TributarySplit, strip_split, strip_split_tangent, pressure_seed, strip_line_moments,
@@ -140,7 +142,7 @@ export floor_load_index, condense_floor_load, recover_floor_displacements
 export ParameterSeed, displacement_tangent, displacement_adjoint, demand_tangent
 export condense_floor_tangent, pdelta_demand_tangent, pdelta_demand_adjoint
 # Dynamics, second order
-export MassMatrixType, MASS_CONSISTENT, MASS_LUMPED, ModalResult, modal_analysis
+export MassMatrixType, MASS_CONSISTENT, MASS_LUMPED, ModalResult, modal_analysis, assemble_mass_matrix
 export modal_participation, modal_tangent, modal_cluster_tangent, mode_shape_tangent
 export modal_participation_tangent, BucklingResult, PDeltaResult
 export assemble_geometric_stiffness, solve_buckling!, solve_pdelta!, buckling_tangent
