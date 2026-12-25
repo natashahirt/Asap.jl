@@ -703,8 +703,10 @@ function buckling_tangent(model::Model, f::StiffnessFactor, r::BucklingResult,
     _require_tangent_backend()
     model._processed || throw(ArgumentError("$who: process! the model and run solve_buckling! first."))
     model._reactions_from === :linear || throw(ArgumentError(
-        "$who: the model holds a solve_pdelta! state, not the first-order state solve_buckling! " *
-        "writes; the tangent would be taken at the wrong u. Run solve_buckling!(model) again."))
+        "$who: the model's state is not the first-order state solve_buckling! writes (" *
+        (model._reactions_from === :pdelta ? "it holds a solve_pdelta! state" :
+         "its reactions were not written for model.u") *
+        "); the tangent would be taken at the wrong u. Run solve_buckling!(model) again."))
     _check_frames_only(model, who)
     nm = length(r.load_factors)
     size(r.mode_shapes) == (model.nDOFs, nm) || throw(DimensionMismatch(
