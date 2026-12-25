@@ -150,10 +150,10 @@ Perform eigenvalue analysis to find natural frequencies and mode shapes.
 - `ModalResult`: the angular frequencies, the mode shapes, the mass formulation and the
   certificate (`bound`, `count`)
 
-Throws `ArgumentError` unless `1 ≤ n_modes ≤` the number of free DOFs, and when a free DOF
-(not tied by a link) carries no mass: the mass is singular, and the dense eigensolver needs
-it positive definite (the message names the mass's rank and the massless DOFs; the sparse
-solver of proposal 0066, Asap 1.1, lifts this). Throws an
+Throws `ArgumentError` unless `1 ≤ n_modes ≤` the number of free DOFs, and when the mass is
+singular: a free DOF (not tied by a link) carries no mass, or a combination of them does
+(the dense eigensolver needs it positive definite; the message names the mass's rank and the
+massless DOFs where there are any; the sparse solver of proposal 0066, Asap 1.1, lifts this). Throws an
 [`AsapAnalysisError`](@ref) of kind `:mechanism` when any of the first `n_modes`
 eigenvalues ω² is ≤ 1e-10 rad²/s² (a rigid-body mode or a negative stiffness) or a mode
 carries no mass. It never returns fewer or other modes than asked (register F-2).
@@ -220,6 +220,13 @@ function modal_analysis(model::Model; n_modes::Int = 6,
     # Make matrices symmetric (numerical symmetry)
     K_sym = Symmetric(0.5 * (K_ff + K_ff'))
     M_sym = Symmetric(0.5 * (M_ff + M_ff'))
+    # A mass singular with no massless DOF (a combination carries no mass to working precision,
+    # e.g. a skewed member's torsion with J ≈ 0) fails the Cholesky eigen takes: refuse it by name.
+    issuccess(cholesky(M_sym; check = false)) || throw(ArgumentError("modal_analysis: the mass is " *
+        "singular on the $n_free free DOFs (not tied by a link): no DOF is massless, but a combination of " *
+        "them carries no mass to working precision (its Cholesky fails), for example rotation about a " *
+        "member's axis when J ≈ 0. The dense eigensolver needs a positive-definite mass. The sparse " *
+        "modal solver (proposal 0066, Asap 1.1) lifts this."))
     
     # Solve generalized eigenvalue problem
     eigvals, eigvecs = eigen(K_sym, M_sym)
