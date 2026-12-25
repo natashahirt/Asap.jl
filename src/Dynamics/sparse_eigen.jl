@@ -409,18 +409,18 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
             # cluster closes at j, and the count at λ_j(1 + 2·rtol) below certifies it or throws
             # (critic on df7397a: growth toward n × n on a chain with a 1e-12 tip mass).
             if length(λ) <= kept
-                closed = true
+                closed = true                  # the pairs on this Q stand: on to the count
+            else
+                kept = length(λ)
+                v1 = _fresh_start(Q, starts)
+                isempty(v1) && throw(AsapAnalysisError(:nonconvergence,
+                    "$who: eigenvalues $(k)–$(j) form a cluster with no relative gap of $(4rt) and " *
+                    "no start vector extends the basis (values $(λ[k:j])).",
+                    _eig_data(:cluster, j, -1, λ[j])))
+                Qd = _krylov_basis(_ShiftInvert(F, B, Q), min(max(_EIG_EXTRA, size(Q, 2)), n - size(Q, 2)), v1, who)
+                Q = Matrix{Float64}(qr(hcat(Q, Qd)).Q)
                 continue
             end
-            kept = length(λ)
-            v1 = _fresh_start(Q, starts)
-            isempty(v1) && throw(AsapAnalysisError(:nonconvergence,
-                "$who: eigenvalues $(k)–$(j) form a cluster with no relative gap of $(4rt) and " *
-                "no start vector extends the basis (values $(λ[k:j])).",
-                _eig_data(:cluster, j, -1, λ[j])))
-            Qd = _krylov_basis(_ShiftInvert(F, B, Q), min(max(_EIG_EXTRA, size(Q, 2)), n - size(Q, 2)), v1, who)
-            Q = Matrix{Float64}(qr(hcat(Q, Qd)).Q)
-            continue
         end
         _check_pairs(K, B, nK, nB, λ, Y, Φ, j, who)
         if j == length(λ) && complete && isfinite(λtop)   # complete: everything below λtop
