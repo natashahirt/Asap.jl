@@ -106,6 +106,7 @@ empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
         include("integration_and_api/test_thread_determinism.jl")    # A-12
         include("integration_and_api/test_model_solve_claims.jl")    # review step 3 A
         include("integration_and_api/test_factorization_cache.jl")
+        include("integration_and_api/test_solve_dofs_load_vector.jl")
         include("integration_and_api/test_stiffness_factor.jl")
         include("integration_and_api/test_solve_path.jl")
         include("integration_and_api/test_writer_deleted.jl")

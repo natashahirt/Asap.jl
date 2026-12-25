@@ -259,7 +259,7 @@ end
                  ParameterSeed(frames = [e2 => (; Iz = 1e-5, J = 1e-5, A = 1e-3)]),
                  ParameterSeed(loads = [L[2] => [10.0, -5.0, 20.0], L[3] => [3.0, 1.0, -2.0],
                                         L[4] => 50.0, L[7] => 30.0])]
-        dU = zeros(length(f._dofs), length(basis), length(seeds))        # isolate the partial
+        dU = zeros(length(solve_dofs(f)), length(basis), length(seeds))        # isolate the partial
         dD = demand_tangent(m, f, rm, U, dU, basis, seeds)
         for (j, s) in enumerate(seeds)
             ref = split_partial(m, rm, X, basis, s)
@@ -275,7 +275,7 @@ end
         U = solve(f, load_matrix(m, f, basis))
         rm = recovery_map(m, f, rows, basis)
         # A shear-area seed on a Bernoulli–Euler member (infinite Ay: no derivative).
-        dU0 = zeros(length(f._dofs), length(basis), 1)
+        dU0 = zeros(length(solve_dofs(f)), length(basis), 1)
         ty = [ParameterSeed(frames = [m.frame_elements[1] => (; Ay = 1e-3)])]
         @test_throws ArgumentError demand_tangent(m, f, rm, U, dU0, basis, ty)
         @test_throws ArgumentError demand_adjoint(m, f, rm, U, zero(rm.C), basis, ty)
@@ -571,7 +571,7 @@ end
         Dp, Dm = _gp_D(_GP_H; kw...)[sel, :], _gp_D(-_GP_H; kw...)[sel, :]
         @test _gm_close(dD, (Dp .- Dm) ./ 2_GP_H, Dp)
         rmc = recovery_map(m, f, rows, basis; cuts)
-        @test_throws ArgumentError demand_tangent(m, f, rmc, U, zeros(length(f._dofs), length(basis), 1), basis, seeds)
+        @test_throws ArgumentError demand_tangent(m, f, rmc, U, zeros(length(solve_dofs(f)), length(basis), 1), basis, seeds)
     end
 end
 

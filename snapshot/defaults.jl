@@ -163,6 +163,7 @@
         ("condense_floor(model, retained)", :planar_rtol, 1e-6, :keyword),
         ("condense_floor(model, retained)", :pivot_rtol, 1e-10, :keyword),
         ("recover_floor_displacements(fc, u_b)", :loads, nothing, :keyword),
+        ("load_vector(model)", :loads, nothing, :keyword),
         # Derivatives
         ("displacement_tangent(model, f, U, basis, seeds)", :delta, nothing, :keyword),
         # Dynamics, second order

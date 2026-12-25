@@ -263,7 +263,7 @@ end
         end
         @test m._Pf[el.globalID] ≈ ref rtol = 1e-14
         @test el.Q == m._Pf[el.globalID]
-        @test load_matrix(m, factor_stiffness(m), [lds])[:, 1] == (m._P .- m._Pf)[m._freeDOFs]
+        @test load_matrix(m, factor_stiffness(m), [lds])[:, 1] == (m._P .- m._Pf)[m._freeDOFs]   # the production assembly, not the kernel load_matrix shares
         u1 = only(case_displacements(m, [lds]))
         @test u1 ≈ m.u rtol = 1e-12
         cases = [lds[1:2], lds[3:4]]

@@ -113,6 +113,7 @@ end
         # two bars are within 1e-7 rad. Cholesky! succeeds; the pivot test must throw.
         m = _vee(0.5)
         f = factor_stiffness(m)
+        nf = length(solve_dofs(f))                         # sized while the factor is usable
         θ = 1e-7
         m.nodes[3].position = (2cos(π / 4 + θ), 2sin(π / 4 + θ), 0.0)
         update!(m)
@@ -121,7 +122,7 @@ end
         @test e.data.nodes == [1]
         # The in-place refactor overwrote the factor with the mechanism's numbers: a
         # caller that catches the throw must not solve on it (critic, 7 Dec 2026).
-        @test_throws ArgumentError solve(f, ones(length(f._dofs), 1))
+        @test_throws ArgumentError solve(f, ones(nf, 1))
         # Moved back, the next refactor! starts afresh and solves the stable model.
         m.nodes[3].position = (2cos(π / 4 + 0.5), 2sin(π / 4 + 0.5), 0.0)
         update!(m)
@@ -200,7 +201,7 @@ end
     @testset "with a zero geometric stiffness: the same Cholesky factor (A-82)" begin
         m = _mech_model(:ok)
         f = factor_stiffness(m; geometric_stiffness = spzeros(m.nDOFs, m.nDOFs))
-        F = m._P[m._freeDOFs] - m._Pf[m._freeDOFs]
+        F = load_vector(m)[m._freeDOFs]
         @test solve(f, F) ≈ solve(factor_stiffness(m), F) rtol = 1e-12   # stored zeros only reorder
     end
 

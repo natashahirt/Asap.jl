@@ -219,12 +219,12 @@ _lr(model, p) = linear_response(model, factor_stiffness(model), p)
         @test all(c -> c > 0, dp.c)
 
         # linear_response on the reduced system reproduces the real displacement.
-        @test _lr(model, model._P .- model._Pf) ≈ model.u rtol = 1e-7
+        @test _lr(model, load_vector(model)) ≈ model.u rtol = 1e-7
     end
 
     @testset "linear_response reproduces the real displacement" begin
         model, _, _ = _two_story_column()
-        @test _lr(model, model._P .- model._Pf) ≈ model.u rtol = 1e-9
+        @test _lr(model, load_vector(model)) ≈ model.u rtol = 1e-9
         @test_throws DimensionMismatch _lr(model, zeros(model.nDOFs + 1))
     end
 

@@ -197,6 +197,7 @@ const _READERS = (
     # solves and the factor
     solve = _VALUES, factor_stiffness = _VALUES, refactor! = _VALUES,
     load_matrix = _LOADS, full_displacements = _LOADS, solve_condensed = _LOADS,
+    solve_dofs = _VALUES, load_vector = _LOADS,
     build_condensation = _VALUES, cell_unit_basis = _VALUES,
     # recovery
     recovery_map = _LOADS, demands! = _LOADS, region_cut = _GEOMETRY,

@@ -226,7 +226,7 @@ using LinearAlgebra: norm
         # (c) equilibrium of S + K_G(u) on the free DOFs, the load P − Pf(N) (member
         # loads' fixed-end forces at the state's axial forces, 0062 §3)
         Kg = assemble_geometric_stiffness(m)
-        F = m._P[free] - m._Pf[free] - Asap._pdelta_load_shift!(m, false)[free]
+        F = load_vector(m)[free] - Asap._pdelta_load_shift!(m, false)[free]
         @test norm(((m.S + Kg) * m.u)[free] - F) <= 1e-12 * norm(F)
         # (b) base moment of a four-element cantilever
         H = 5e3; P = 200e3; L = 4.0                       # N, N, m

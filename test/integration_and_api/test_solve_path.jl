@@ -135,7 +135,7 @@ end
             f = factor_stiffness(m)
             basis = _sp_basis(m, 12; members = members)
             F = load_matrix(m, f, basis)
-            @test size(F) == (length(f._dofs), 12)
+            @test size(F) == (length(solve_dofs(f)), 12)
             U = solve(f, F)
             for j in axes(F, 2)
                 @test _sp_primary(U[:, j], solve(f, F[:, j]))
@@ -144,8 +144,8 @@ end
             end
             X = full_displacements(f, U)
             @test size(X) == (m.nDOFs, 12)
-            @test X[f._dofs, :] == U
-            @test all(iszero, X[setdiff(1:m.nDOFs, f._dofs), :])
+            @test X[solve_dofs(f), :] == U
+            @test all(iszero, X[setdiff(1:m.nDOFs, solve_dofs(f)), :])
         end
     end
 
@@ -159,7 +159,7 @@ end
         Asap._first_order_state!(m, "test")
         f = factor_stiffness(m)
         U = solve(f, load_matrix(m, f, [m.loads]))
-        @test m.u[f._dofs] == vec(U)                   # same kernels, same order: bitwise
+        @test m.u[solve_dofs(f)] == vec(U)                   # same kernels, same order: bitwise
         ml, links = _sp_linked()
         Asap._first_order_state!(ml, "test")
         fl = factor_stiffness(ml)
@@ -272,7 +272,7 @@ end
         free = m._freeDOFs
         Ko = Symmetric((transpose(Gi) * (m.S + sparse(Kg)) * Gi)[free, free])
         f = factor_stiffness(m; geometric_stiffness = Kg)
-        @test f._G === nothing && f._dofs == free
+        @test f._G === nothing && solve_dofs(f) == free
         @test f._colptr == Ko.data.colptr && f._rowval == Ko.data.rowval
         Kn = Symmetric((m.S + sparse(Kg))[free, free])
         @test Kn.data.nzval == Ko.data.nzval
@@ -412,8 +412,8 @@ end
         m = _sp_cantilever()
         f = factor_stiffness(m)
         U = solve(f, load_matrix(m, f, [m.loads]))
-        @test_throws DimensionMismatch solve(f, zeros(length(f._dofs) + 1, 1))
-        @test_throws DimensionMismatch full_displacements(f, zeros(length(f._dofs) - 1, 1))
+        @test_throws DimensionMismatch solve(f, zeros(length(solve_dofs(f)) + 1, 1))
+        @test_throws DimensionMismatch full_displacements(f, zeros(length(solve_dofs(f)) - 1, 1))
         update!(m; values_only = true)
         @test_throws ArgumentError full_displacements(f, U)
     end

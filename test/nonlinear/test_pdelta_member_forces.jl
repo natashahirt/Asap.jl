@@ -89,7 +89,7 @@ end
         # from the first-order Pf, `_pdelta_load_shift!` without touching the end forces).
         Kg = assemble_geometric_stiffness(m)
         dPf = Asap._pdelta_load_shift!(m, false)
-        resid = norm(((m.S + Kg) * m.u)[free] - (m._P - m._Pf - dPf)[free])
+        resid = norm(((m.S + Kg) * m.u)[free] - (load_vector(m) - dPf)[free])
         @test resid <= 1e-12 * norm(m._P)
         # Free nodes: Σ member end forces = applied nodal load.
         @test norm(g[free] - m._P[free]) <= 1e-10 * scale

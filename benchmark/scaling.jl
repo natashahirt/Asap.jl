@@ -31,7 +31,7 @@ end
 function scaling_row(family, size, m)
     process!(m)
     f = factor_stiffness(m)
-    n = length(f._dofs)
+    n = length(solve_dofs(f))
     nnzL = nnz(sparse(f._F.L))
     t_factor = _tmin(() -> factor_stiffness(m))
     a_factor = @allocated factor_stiffness(m)

@@ -366,8 +366,8 @@ using SparseArrays: spzeros
         Kslv[tops[1].globalID[1], tops[1].globalID[1]] = -1.0
         fs = factor_stiffness(model; geometric_stiffness = Kslv)
         G = model._T.G
-        Kr = Symmetric(Matrix((transpose(G) * (model.S + Kslv) * G)[fs._dofs, fs._dofs]))
-        b = [sin(1.7k) for k in eachindex(fs._dofs)]
+        Kr = Symmetric(Matrix((transpose(G) * (model.S + Kslv) * G)[solve_dofs(fs), solve_dofs(fs)]))
+        b = [sin(1.7k) for k in eachindex(solve_dofs(fs))]
         @test fs._F \ b ≈ Kr \ b rtol = 1e-10
         @test !isapprox(fs._F \ b, factor_stiffness(model)._F \ b; rtol = 1e-12)   # the term enters
         @test_throws DimensionMismatch factor_stiffness(model; geometric_stiffness = spzeros(3, 3))

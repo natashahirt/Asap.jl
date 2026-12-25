@@ -131,6 +131,7 @@ export TributarySplit, strip_split, strip_split_tangent, pressure_seed, strip_li
 export Model, process!, update!, check_equilibrium, AsapAnalysisError, ANALYSIS_ERROR_KINDS
 # Solve
 export StiffnessFactor, factor_stiffness, refactor!, load_matrix, solve, cell_unit_basis
+export solve_dofs, load_vector   # 0067 P10: the factor's DOF order and the full load vector
 export full_displacements, changed_solve, change_ranking, ElementChange
 # Recovery
 export RecoveryRow, RecoveryMap, recovery_map, demands!, ShellCut, region_cut, shell_centroid

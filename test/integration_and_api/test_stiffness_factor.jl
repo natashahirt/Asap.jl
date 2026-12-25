@@ -49,7 +49,7 @@ function _sf_plate()
     return m, grid
 end
 
-_sf_rhs(m) = m._P[m._freeDOFs] - m._Pf[m._freeDOFs]
+_sf_rhs(m) = load_vector(m)[m._freeDOFs]
 
 
 @testset "StiffnessFactor (A-8 piece 1a)" begin
@@ -58,7 +58,7 @@ _sf_rhs(m) = m._P[m._freeDOFs] - m._Pf[m._freeDOFs]
         f = factor_stiffness(m)
         @test f._model === m
         @test f._G === nothing
-        @test f._dofs == m._freeDOFs
+        @test solve_dofs(f) == m._freeDOFs
         @test f._generation == m._stiffness_generation
         @test f._edits == Asap._counts(m._log)          # 0060 §2.8: the log's counts replace the record
         U = f._F \ _sf_rhs(m)
@@ -123,7 +123,7 @@ _sf_rhs(m) = m._P[m._freeDOFs] - m._Pf[m._freeDOFs]
         process!(m)
         @test length(m._freeDOFs) == length(free0) - 2
         @test first(factor_events(() -> refactor!(f, m), () -> f)) == [:factor]
-        @test f._dofs == m._freeDOFs
+        @test solve_dofs(f) == m._freeDOFs
         @test f._F \ _sf_rhs(m) == factor_stiffness(m)._F \ _sf_rhs(m)
     end
 
@@ -200,11 +200,11 @@ _sf_rhs(m) = m._P[m._freeDOFs] - m._Pf[m._freeDOFs]
         f = factor_stiffness(m)
         G = f._G
         slave = links[1].nodeB.globalID
-        @test isempty(intersect(f._dofs, slave))
-        @test f._dofs == setdiff(m._freeDOFs, slave)
-        Ur = f._F \ (transpose(G) * (m._P .- m._Pf))[f._dofs]
+        @test isempty(intersect(solve_dofs(f), slave))
+        @test solve_dofs(f) == setdiff(m._freeDOFs, slave)
+        Ur = f._F \ (transpose(G) * (load_vector(m)))[solve_dofs(f)]
         u = zeros(m.nDOFs)
-        u[f._dofs] = Ur
+        u[solve_dofs(f)] = Ur
         Asap._first_order_state!(m, "test")
         @test m.u == G * u                             # bitwise: the same operations
     end
@@ -316,8 +316,8 @@ _sf_rhs(m) = m._P[m._freeDOFs] - m._Pf[m._freeDOFs]
         # reduced with S, Tᵀ(S + K_G)T (proposal 0061 §3.2; refused before 0061 piece 5)
         fl = factor_stiffness(ml; geometric_stiffness = Kgl)
         G = ml._T.G
-        Kr = Symmetric(Matrix((transpose(G) * (ml.S + Kgl) * G)[fl._dofs, fl._dofs]))
-        b = [sin(1.7k) for k in eachindex(fl._dofs)]
+        Kr = Symmetric(Matrix((transpose(G) * (ml.S + Kgl) * G)[solve_dofs(fl), solve_dofs(fl)]))
+        b = [sin(1.7k) for k in eachindex(solve_dofs(fl))]
         @test fl._F \ b ≈ Kr \ b rtol = 1e-10
         @test !isapprox(fl._F \ b, factor_stiffness(ml)._F \ b; rtol = 1e-12)
     end

@@ -80,7 +80,7 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
         @test c.c[:, 1] ≈ d1.c rtol = 1e-12
         @test d1.δ ≈ m.u[m.nodes[2].globalID[1]] rtol = 1e-12
         @test sum(d1.c) ≈ d1.δ rtol = 1e-9                   # frame only: Σ c = δ
-        p = m._P .- m._Pf
+        p = load_vector(m)
         @test linear_response(m, f, p) ≈ m.u rtol = 1e-12
 
         # Rigid diaphragm: the core on factor_stiffness(model) equals the adapter
@@ -94,7 +94,7 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
         cl = drift_participation(mb, fl, mb.u, v)
         @test cl.δ ≈ mb.u[md] rtol = 1e-12
         @test sum(cl.c) ≈ cl.δ rtol = 1e-9                 # links store no energy
-        pl = mb._P .- mb._Pf
+        pl = load_vector(mb)
         @test linear_response(mb, fl, pl) ≈ mb.u rtol = 1e-10
 
         # Size errors.
@@ -109,7 +109,7 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
         f = factor_stiffness(m)
         v = zeros(m.nDOFs); v[m.nodes[2].globalID[1]] = 1.0
         V = reshape(copy(v), :, 1)
-        p = m._P .- m._Pf
+        p = load_vector(m)
         seeds = [ParameterSeed(frames = [m.frame_elements[2] => (; E = 1.0)])]
         uses = (
             "drift(v)" => g -> drift_participation(m, g, m.u, v),
@@ -190,7 +190,7 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
                   occursin("internal factor", err.msg)
         end
         @test_throws ArgumentError load_matrix(mb, fII, [mb.loads])
-        @test_throws ArgumentError full_displacements(fII, zeros(length(fII._dofs), 1))
+        @test_throws ArgumentError full_displacements(fII, zeros(length(cond.ipos), 1))
     end
 
     @testset "sensitivities: only a factor of the free-DOF stiffness alone" begin
@@ -240,7 +240,7 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
         cond = build_condensation(mb, mdofs)
         fII = cond.fact_II
         @test fII isa StiffnessFactor && fII._hold == cond.masters_full
-        @test fII._dofs == cond.retained_free[cond.ipos]
+        @test solve_dofs(fII) == cond.retained_free[cond.ipos]
         @test fII._G === mb._T.G && fII._model === mb && !fII.has_geometric
 
         # K_II is the internal block of (Gᵀ S G)[retained, retained], exactly: a solve on

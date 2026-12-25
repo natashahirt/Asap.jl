@@ -112,7 +112,7 @@ let
     # ---- frame (3848 elements) ------------------------------------------------
     fm = frame_grid(12, 12, 8)
     Asap._first_order_state!(fm, "bench")
-    F = fm._P[fm._freeDOFs] - fm._Pf[fm._freeDOFs]
+    F = load_vector(fm)[fm._freeDOFs]
     g = SUITE["frame"] = BenchmarkGroup()
     g["process!"] = @benchmarkable process!($fm)
     # since D14 the first-order state; the key is kept for baseline.json
@@ -156,7 +156,7 @@ let
     # ---- shell (7200 triangles) -------------------------------------------------
     sm = shell_plate(60)
     Asap._first_order_state!(sm, "bench")
-    Fs = sm._P[sm._freeDOFs]
+    Fs = load_vector(sm)[sm._freeDOFs]
     s = SUITE["shell"] = BenchmarkGroup()
     s["process!"] = @benchmarkable process!($sm)
     sf = factor_stiffness(sm)

@@ -294,6 +294,7 @@ const _FD_FIX = Dict{String, Tuple{NamedTuple, Function}}(
         mr -> _fd_try(() -> condense_floor(mr...; kw...).S),
         (_fd_floor(), _fd_floor(; h = 1.1e-6), _fd_floor(; h = 1.8e-6),
          _fd_floor_core(1.7e19), _fd_floor_core(3.0e19))))),
+    "load_vector(model)" => ((;), kw -> (m = _fd_portal(); _fd_obs(load_vector(m; kw...)))),
     "recover_floor_displacements(fc, u_b)" => ((;), kw -> begin
         m, ret = _fd_floor()
         fc = condense_floor(m, ret)
@@ -475,6 +476,7 @@ const _FD_ALT = Dict{Tuple, Any}(
     ("condense_floor(model, retained)", :planar_rtol) => _fd_alts(1.5e-6, 0.67e-6),   # the lifted floors
     ("condense_floor(model, retained)", :pivot_rtol) => _fd_alts(1.5e-10, 0.67e-10),  # the stiff-core floors
     ("recover_floor_displacements(fc, u_b)", :loads) => fill(1.0e3, 18),          # 9 nodes × 2
+    ("load_vector(model)", :loads) => AbstractLoad[],                              # no loads: zero
     ("displacement_tangent(model, f, U, basis, seeds)", :delta) => :no_alt,   # an output buffer: dU does not read it, and no constant array fits every call
     ("modal_analysis(model)", :n_modes) => 4,
     ("modal_analysis(model)", :mass_type) => Asap.MASS_LUMPED,

@@ -191,6 +191,51 @@ function load_matrix(model::Model, f::StiffnessFactor,
 end
 
 """
+    solve_dofs(f::StiffnessFactor) -> Vector{Int}
+
+The factor's solve DOFs in its order (0067 P10): row `k` of [`load_matrix`](@ref)`(model, f, …)`,
+of [`solve`](@ref)`(f, …)` and of every array on the solve DOFs is the model's global DOF
+`solve_dofs(f)[k]` (its free DOFs, less those a rigid link ties and those `exclude_shells`
+holds). A copy. Throws `ArgumentError` as `solve` does when the factor is not usable (no
+valid factor, an edit since factoring or pending, a stiffness or DOF-set change).
+"""
+function solve_dofs(f::StiffnessFactor)
+    f._generation >= 0 || throw(ArgumentError(
+        "solve_dofs: the StiffnessFactor holds no valid factor (a deepcopy, or a refactor! " *
+        "that threw); refactor!(f, model) first."))
+    model = f._model
+    _check_factor_edits(f, model, _VALUES, "solve_dofs")
+    f._generation == (model._stiffness_generation::Int) || throw(ArgumentError(
+        "solve_dofs: the factor's model changed its stiffness or DOF set since factoring " *
+        "(add_springs!); refactor!(f, model) first."))
+    return copy(f._dofs)
+end
+
+"""
+    load_vector(model; loads = nothing) -> Vector{Float64}
+
+The applied load vector of `loads` (`nothing`: the model's own, `model.loads`) on all
+`model.nDOFs` global DOFs (N, N·m; 0067 P10):
+`p − pf` from the load kernels in load order (node loads into `p`, member loads'
+fixed-end forces `Rᵀ Teᵀ q` into `pf`), as one column of [`load_matrix`](@ref) before the
+rigid-link reduction `Gᵀ` and the restriction to [`solve_dofs`](@ref). Writes nothing but
+its output. Throws `ArgumentError` for a model never processed, any edit not covered by an
+`update!`/`process!` (the edit log, 0060), and a load not of `model`.
+"""
+function load_vector(model::Model; loads::Union{Nothing, AbstractVector{<:AbstractLoad}} = nothing)
+    model._processed || throw(ArgumentError(
+        "load_vector: the model was never processed; call process!(model) first."))
+    loads === nothing && (loads = model.loads)
+    _check_synced(model._log, _LOADS, "load_vector")
+    for load in loads
+        _check_basis_load(model, load, 1, "load_vector")
+    end
+    p = Vector{Float64}(undef, model.nDOFs)
+    pf = Vector{Float64}(undef, model.nDOFs)
+    return _basis_rhs!(p, pf, loads, Vector{Float64}(undef, 12), nothing)
+end
+
+"""
     cell_unit_basis(model, cells) -> Vector{Vector{AreaLoad}}
 
 The per-cell unit live-load basis (Register A-17): column `c` is
