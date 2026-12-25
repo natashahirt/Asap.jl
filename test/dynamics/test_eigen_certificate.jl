@@ -303,7 +303,8 @@ end
                    AbstractLoad[NodeForce(c2, [0.0, 0.0, -1.0])])
         process!(m2)
         for mt in (MASS_LUMPED, MASS_CONSISTENT)
-            @test length(modal_analysis(m2; n_modes = 12, mass_type = mt).omegas) == 12
+            ω = modal_analysis(m2; n_modes = 12, mass_type = mt).omegas
+            @test length(ω) == 12 && issorted(ω) && all(>(0), ω)
         end
         # n_modes = 13 > the 12 free DOFs: F-2's refusal, which comes first
         @test_throws "12 free DOFs" modal_analysis(m; n_modes = 13)
