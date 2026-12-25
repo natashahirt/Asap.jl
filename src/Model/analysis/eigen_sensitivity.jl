@@ -758,6 +758,19 @@ condition of its member, `u` other than `model.u`, element forces not post-proce
 it, a model with shell elements or non-`Element` frames, and every error of
 `displacement_adjoint`.
 
+**Accuracy limit: a short member** (0066 §2.7; the 0104 harness, register line). Through a
+member of length l in a frame of extent L, a nodal root's derivative carries a rounding error
+of order ε(L/l)²·λ/L for a coordinate of the member's end nodes, and ε(L/l)·λ/p for its own
+section or material property p; absolute, not relative to dλ/dp, which can be far smaller.
+Why (an order estimate, not a proven bound): the member's share of the numerator is its
+deformation energy times ∂/∂l of its stiffness (≈ 3/l for bending), and its deformation
+is the difference of two nodal displacements of size |φ| ≈ κL² (κ the mode's curvature), each
+held to ε|φ|. The cross term 2φᵀK_e δφ then gives ≈ 6ε|φ|·EIκ/l² for a coordinate and
+2ε|φ|·EIκ/(l E) for E, against a frame energy ≈ EIκ²L. Measured against the 192-bit shadow
+(T9): l = 4.7e-6 m, L = 11.4 m, dλ/dx off by 2.7e-5 and 5e-5 of λ/L (bound
+6ε(L/l)² = 8e-3), dλ/dE₁ by 5e-10 of λ/E (bound 2ε(L/l) = 1e-9); l = 3.9e-6 m, L = 13.3 m,
+dλ/dx off by 2.3e-3 of λ/L (bound 1.6e-2), 7 % of its own value. No cheap exact fix: the
+digits are lost where φ is stored, in global nodal displacements.
 """
 function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, r::BucklingResult,
                           modes::AbstractVector{<:Integer}, seeds::AbstractVector{ParameterSeed})
