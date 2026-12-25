@@ -958,7 +958,9 @@ of K(λ) for the eigenvalues nearest zero, on the reduced DOFs, through K⁻¹x 
 B⁻¹[x; 0]. One root with a Newton vector `v` (on B) given: three steps of inverse iteration
 on K⁻¹ from v's u-part (|μ₁| at rounding against |μ₂| ≥ the bracket's separation from the
 next root); a cluster, a non-finite iterate, or a singular B(λ) takes
-[`_root_vectors`](@ref).
+[`_root_vectors`](@ref). That path works in the scaled metric W = S⁻² (§2.7), so a cluster
+whose mode runs through a short member can lose digits of its vectors that the simple path,
+on K⁻¹ with unit metric, keeps; the counts and the certificate do not depend on it.
 """
 function _push_nodal!(st::_BucklingSearch, λ::Float64, m::Int, v::Union{Nothing, Vector{Float64}})
     _found(st) >= st.n && return nothing

@@ -712,7 +712,11 @@ _bb_rel(a, b) = abs(a - b) / abs(b)
         n = [Node([0.0, 0, 0], fill(F, 6)), Node([0.0, 0, 4.0], [F, F, T, T, T, F]),
              Node([0.0, 0, 8.0], [F, F, T, F, F, F])]
         sec(A, I) = Section(; A, E = 2e11, G = 8e10, Iz = I, Iy = I, J = 1e-5, ρ = 7850.0)
-        EIs = 2.0457485159382964e-10                  # the pole between the pairs (fixed point)
+        # The pole between the pairs (a fixed point). It depends on the assembled stiffness, so
+        # if element assembly changes and the asserts below on the gap fail, re-tune it:
+        # start from EIs = 2e11·2e-5·1e-16, then repeat EIs ← λ₁·L²·|N_s|/(4π²) (L = 4, N_s the
+        # strut's axial force at the solve, λ₁ the lowest root with that EIs) until it settles.
+        EIs = 2.0457485159382964e-10
         els = [Element(n[1], n[2], sec(1e-2, 2e-5)), Element(n[2], n[3], sec(1e-2, 2e-5)),
                Element(n[1], n[2], sec(1e-18, EIs / 2e11))]
         m = Model(n, els, Asap.AbstractLoad[NodeForce(n[3], [0.0, 0, -1e5])])

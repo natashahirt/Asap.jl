@@ -135,8 +135,8 @@ mass.
 
 Throws `ArgumentError` unless `1 ≤ n_modes ≤ r` (r the free DOFs, less the massless ones),
 an [`AsapAnalysisError`](@ref) of kind `:mechanism` when the free stiffness is singular
-(the factor names the DOFs) or any of the first `n_modes` eigenvalues ω² is ≤ 1e-10
-rad²/s², or a mode carries no mass, and of kind `:nonconvergence` when the solve cannot
+(the factor names the DOFs; its relative pivot test decides a mechanism, not the size of
+ω²: 0066 §2.7), or a mode carries no mass, and of kind `:nonconvergence` when the solve cannot
 certify its result. It never returns fewer or other modes than asked (register F-2).
 Throws `ArgumentError` when an element's stored geometry differs from its nodes (a node
 moved without `update!`/`process!`; register A-38): `S` and the mass would describe the
@@ -190,15 +190,14 @@ function modal_analysis(model::Model; n_modes::Int = 6,
     eigvals, Φ_r, bound, cnt = _certified_lowest(f._F, K_r, M_r, n_modes, Inf, r_mass,
                                                  "modal_analysis")
 
-    # F-2: a non-positive eigenvalue (ω² ≤ 1e-10 rad²/s²) among the first n_modes is a
-    # rigid-body mode or a negative stiffness: the model is a mechanism, so throw rather
-    # than skip it and return other modes in its place.
-    nbad = count(λ -> !(λ > 1e-10), eigvals)
-    nbad == 0 || throw(AsapAnalysisError(:mechanism,
-        "modal_analysis: $nbad of the first $n_modes eigenvalues ω² are ≤ 1e-10 rad²/s² " *
-        "(smallest $(eigvals[1])): the free stiffness is singular or indefinite, a mechanism " *
-        "or rigid-body mode. factor_stiffness(model) names the DOFs.",
-        (dofs = Int[], nodes = Int[], local_dofs = Int[])))
+    # F-2, a mechanism, is decided by the stiffness factor above, not by the size of ω²
+    # (0066 §2.7): `factor_stiffness` throws `:mechanism` unless every Cholesky pivot d of
+    # K_r has d² ≥ PIVOT_RTOL·K_pp, a test free of the model's units and scale. With K_r
+    # positive definite and M_r ⪰ 0, every mode that carries mass has
+    # ω² = φᵀK_rφ / φᵀM_rφ > 0, however small (a soft, heavy model: seed 20261285783708,
+    # ω² = 7e-17 rad²/s²). A computed ω² ≤ 0 would contradict the certified factor: throw.
+    all(>(0), eigvals) || error("modal_analysis: ω² = $(eigvals[1]) ≤ 0 although the " *
+        "stiffness factor is positive definite; the eigen solve failed (0066 §2.7).")
     omegas = sqrt.(eigvals)                # Angular frequencies [rad/s]
 
     # Expand the mode shapes to the full DOF vector
@@ -208,7 +207,10 @@ function modal_analysis(model::Model; n_modes::Int = 6,
     for i in 1:n_modes
         φ = mode_shapes_full[:, i]
         # relative (0066 §2.7 D5): φᵀMφ against the size of its own terms, |φ|ᵀ|M||φ|, so a
-        # stiff, light model's φᵀMφ = 1/ω² (K-orthonormal φ) is not taken for no mass
+        # stiff, light model's φᵀMφ = 1/ω² (K-orthonormal φ) is not taken for no mass. Each
+        # term M_ij φ_i φ_j has the same units, so the test is unit-invariant (‖φ‖² would add
+        # m² to rad²). A mode of finite ω² has φᵀMφ = φᵀKφ/ω² > 0 exactly, so this is a
+        # backstop; for a lumped M, |φ|ᵀ|M||φ| = φᵀMφ and it rejects only zero.
         mass2 = φ' * M_full * φ
         terms = abs.(φ)' * abs.(M_full) * abs.(φ)
         mass2 > _EIG_GHOST * terms || throw(AsapAnalysisError(:mechanism,

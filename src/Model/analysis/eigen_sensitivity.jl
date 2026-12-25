@@ -767,9 +767,9 @@ deformation energy times ∂/∂l of its stiffness (≈ 3/l for bending), and it
 is the difference of two nodal displacements of size |φ| ≈ κL² (κ the mode's curvature), each
 held to ε|φ|. The cross term 2φᵀK_e δφ then gives ≈ 6ε|φ|·EIκ/l² for a coordinate and
 2ε|φ|·EIκ/(l E) for E, against a frame energy ≈ EIκ²L. Measured against the 192-bit shadow
-(T9): l = 4.7e-6 m, L = 11.4 m, dλ/dx off by 2.7e-5 and 5e-5 of λ/L (bound
-6ε(L/l)² = 8e-3), dλ/dE₁ by 5e-10 of λ/E (bound 2ε(L/l) = 1e-9); l = 3.9e-6 m, L = 13.3 m,
-dλ/dx off by 2.3e-3 of λ/L (bound 1.6e-2), 7 % of its own value. No cheap exact fix: the
+(T9): l = 4.7e-6 m, L = 11.4 m, dλ/dx off by 2.7e-5 and 5e-5 of λ/L (estimate
+6ε(L/l)² = 8e-3), dλ/dE₁ by 5e-10 of λ/E (estimate 2ε(L/l) = 1e-9); l = 3.9e-6 m, L = 13.3 m,
+dλ/dx off by 2.3e-3 of λ/L (estimate 1.6e-2), 7 % of its own value. No cheap exact fix: the
 digits are lost where φ is stored, in global nodal displacements.
 """
 function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, r::BucklingResult,
@@ -840,7 +840,9 @@ function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, 
         else
             ur = Φ[fr, i]
             rows = prob.rows                                   # B's border rows (§9c.3)
-            any(act[a]) && (Y[a][rows] = _border_y(Bλ, ur, who, Int(i), _buckling_scale(prob)) .* act[a][rows])   # y = 0 off A exactly
+            # the scaling per mode, not hoisted: `_buckling_B` above appends rows to B (§9c.3)
+            sc = _buckling_scale(prob)
+            any(act[a]) && (Y[a][rows] = _border_y(Bλ, ur, who, Int(i), sc) .* act[a][rows])   # y = 0 off A exactly
         end
         w = [ur; Y[a][prob.rows]]
         _check_eigenpair(Bλ, Bp, opnorm(Bλ, 1), opnorm(Bp, 1), 0.0, w, who, "buckling mode", Int(i))

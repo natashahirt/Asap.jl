@@ -650,9 +650,10 @@ end
         end
     end
 
-    @testset "0104 fixtures: valid models once refused by an absolute threshold (§2.7, the scaling)" begin
-        # Each refused at 2a93f6f (its `refused`); now each gives the 192-bit shadow's ω² and λ.
-        # The modes and roots agree with the shadow to ≤ 5e-13 (measured); 1e-11 is the bar.
+    @testset "0104 fixtures: valid models once refused by an absolute threshold (§2.7)" begin
+        # Each refused at 2a93f6f or 3091756 (its `refused`): the SSIDS scaling, the relative
+        # φᵀMφ check, and the mechanism decided by the stiffness factor, not by ω² ≤ 1e-10.
+        # Now each gives the 192-bit shadow's ω² and λ; 1e-11 is the bar.
         include(joinpath(@__DIR__, "fixtures_0104.jl"))
         for fx in FIXTURES_0104
             @testset "seed $(fx.seed)" begin
