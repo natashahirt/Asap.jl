@@ -154,6 +154,13 @@ the reordered operation named in the commit.
   `named_changes_40feb35_to_0066p1.txt` with their `--rtol=1e-12` verdicts (51 within; the
   composite ω by 1.8e-9 and 2.7e-9 relative, where the sparse side matches a 256-bit Rayleigh
   quotient to 5e-13 and the dense side did not). No leaf count changes.
+- Local bordering and `critical_load_factor` on the SSIDS search (25 Dec 2026, proposal 0066
+  piece 2b, `review/0066-sparse-eigen`): `_exact_first_root` is deleted and
+  `portal/critical_load_factor` is now `_exact_buckling(model, 1)`'s λ₁, still not bitwise
+  `solve_buckling!`'s leading entry (a separate search, n = 1), so it stays at the
+  run's rtol; it moves 4.8e-14 relative. 59 leaves, named in
+  `named_changes_40feb35_to_0066p2b.txt` (piece 2's 58 plus that one; the same 7 beyond). No
+  leaf count changes.
 - 0061 piece 5 (21 Dec 2026): modal analysis and buckling read the model's links, so the
   `rigidlink` block gains a linked modal and a linked buckling case (`rigidlink/modal_links`,
   `rigidlink/buckling_links`; `rec_modal!`/`rec_buckling!` record the reduced pencil

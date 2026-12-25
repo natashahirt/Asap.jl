@@ -170,11 +170,19 @@ gate machine's baseline is re-recorded with them:
 |---|---|---|---|---|
 | eigen/modal_analysis(10, 8k) | 482 ms | 0.2 % | 35 251 | 166 MiB |
 | eigen/modal_analysis(10, 52k) | 14.2 s | 0.9 % | 209 249 | 1.41 GiB |
-| eigen/solve_buckling!(6, 8k) | 1.90 s | 0.4 % | 1 690 998 | 992 MiB |
-| eigen/critical_load_factor(8k) | 897 ms | 6.6 % | 504 661–504 664 | 911 MiB |
+| eigen/solve_buckling!(6, 8k) | 1.90 s ‡ | 0.4 % | 6 595 830–6 595 831 ‡ | 2.34 GiB ‡ |
+| eigen/critical_load_factor(8k) | 897 ms ‡ | 6.6 % | 1 468 646–1 468 647 ‡ | 793 MiB ‡ |
 | eigen/solve_buckling!(σ, 6, 49k) | 1.08 s | 2.1 % | 377 781–377 826 | 1.17 GiB |
 
-The exact frame solve at 52 500 DOFs (about 37 s for 6 roots, 38 s for `critical_load_factor`)
+‡ Proposal 0066 piece 2b (25 Dec 2026) changes these two rows: local bordering (B(λ) holds a
+row per candidate slot, 10 624 at 8k) and `critical_load_factor` on the same SSIDS search. The
+allocations are 2b's; the times are piece 3's and are not yet re-measured on a quiet machine.
+Interleaved and concurrent runs against piece 3 under load gave 2b/piece 3 = 1.3–2.1× for
+`solve_buckling!(6, 8k)` and 0.9–1.3× for `critical_load_factor(8k)`; one SSIDS factor of
+B(λ) with no active slot costs about 2× one of K(λ).
+
+The exact frame solve at 52 500 DOFs (about 37 s for 6 roots, 38 s for `critical_load_factor`
+before piece 2b; not re-measured on a quiet machine since)
 is a curve in `scaling.jl`, not a gated entry: one sample per run would hold the suite.
 
 SSIDS (the sparse indefinite LDLᵀ behind every eigen and exact buckling count) runs on OpenMP
