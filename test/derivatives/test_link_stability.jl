@@ -382,10 +382,12 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         Asap.post_process!(m; targets = :elements)
         @test_throws "reactions were not written" assemble_geometric_stiffness(m; state = :first_order)
         @test_throws "reactions were not written" assemble_geometric_stiffness(m; state = :pdelta)
-        # unlinked: unchanged, state ignored
+        # unlinked: the same matrix, and the state must be the one the model holds too (0067 U-a,
+        # coordinator decision 25 Dec 2026: refuse, by name, a state the last public solve did not write)
         mu = _lt_model(; links = false).m
         Asap._first_order_state!(mu, "test")
-        @test assemble_geometric_stiffness(mu) == assemble_geometric_stiffness(mu; state = :pdelta)
+        @test assemble_geometric_stiffness(mu) == assemble_geometric_stiffness(mu; state = :first_order)
+        @test_throws "holds a linear solve's state" assemble_geometric_stiffness(mu; state = :pdelta)
     end
 
     @testset "Q2: a zero-length link (A-765, A-771)" begin
