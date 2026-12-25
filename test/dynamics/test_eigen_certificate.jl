@@ -230,4 +230,23 @@ end
         @test r.bound == Inf
         @test r.count == 0
     end
+
+    # 0066 §2.2 (0067 U-e): with a singular mass the pencil has only r finite eigenvalues, r the
+    # rank of the reduced mass; n_modes > r is an ArgumentError naming r and the massless DOFs,
+    # before any solve. A cantilever of two members, the outer one massless (ρ = 0): the tip's
+    # six DOFs carry no mass in either formulation, so r = 6 (the middle node).
+    @testset "U-e: n_modes above the mass's rank is an ArgumentError" begin
+        sec(ρ) = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 1e-4, J = 2e-5, ρ = ρ)
+        a = Node([0.0, 0.0, 0.0], :fixed); b = Node([2.0, 0.0, 0.0], :free); c = Node([4.0, 0.0, 0.0], :free)
+        m = Model([a, b, c], [Element(a, b, sec(7850.0)), Element(b, c, sec(0.0))],
+                  AbstractLoad[NodeForce(c, [0.0, 0.0, -1.0])])
+        process!(m)
+        for mt in (MASS_LUMPED, MASS_CONSISTENT)
+            @test_throws ArgumentError modal_analysis(m; n_modes = 7, mass_type = mt)
+            @test_throws "rank 6" modal_analysis(m; n_modes = 7, mass_type = mt)
+            @test_throws "massless DOFs [13, 14, 15, 16, 17, 18]" modal_analysis(m; n_modes = 12, mass_type = mt)
+        end
+        # n_modes = 13 > the 12 free DOFs: F-2's refusal, which comes first
+        @test_throws "12 free DOFs" modal_analysis(m; n_modes = 13)
+    end
 end

@@ -192,6 +192,21 @@ function modal_analysis(model::Model; n_modes::Int = 6,
     M_full = zeros(model.nDOFs, model.nDOFs)
     assemble_mass_matrix!(M_full, model; type=mass_type)
     M_ff = _reduce_pencil(red, M_full)
+    # 0066 §2.2 (0067 U-e): a singular mass gives the pencil only r finite eigenvalues, r the
+    # rank of M_ff; n_modes > r is invalid input, refused before the solve. The massless DOFs
+    # are the exactly-zero rows of M_ff (PSD: a zero diagonal entry zeroes its row), and r is
+    # the count of the rest when their block is positive definite (its Cholesky), else below it.
+    massless = [i for i in 1:n_free if all(iszero, view(M_ff, :, i))]
+    if !isempty(massless)
+        massive = setdiff(1:n_free, massless)
+        nm = length(massive)
+        if n_modes > nm
+            exact = isempty(massive) || issuccess(cholesky(Symmetric(M_ff[massive, massive]); check = false))
+            throw(ArgumentError("modal_analysis: n_modes = $n_modes, but the mass has " *
+                (exact ? "rank $nm" : "rank below $nm") * " on the $n_free free DOFs (not tied by a link), so the " *
+                "pencil has at most $nm finite eigenvalues (0066 §2.2); massless DOFs $(red.dofs[massless])."))
+        end
+    end
     
     # Solve generalized eigenvalue problem: K*φ = ω²*M*φ
     # Make matrices symmetric (numerical symmetry)
