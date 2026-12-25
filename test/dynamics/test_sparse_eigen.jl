@@ -16,6 +16,8 @@ using SparseArrays
 
 const _SE_C = 10.0               # 0066 §3.1, c = 10 (user decision, 22 Dec 2026)
 const _SE_RTOL = 1e-6            # Asap._EIG_CLUSTER_RTOL
+"""The inertia count of `A` with SSIDS unscaled (S = I, 0066 §2.7 D5)."""
+_ic(A, who) = Asap._inertia_count(A, who, ones(size(A, 1)))
 
 # ----------------------------------------------------------------------------- fixtures
 
@@ -308,7 +310,7 @@ end
         k = 5
         σ = λd[k + 1] * (1 + 2 * _SE_RTOL)
         @test λd[k + 2] > σ                                     # σ is past the cluster
-        @test Asap._inertia_count(sparse(K .- σ .* M), "T2") == k + 1
+        @test _ic(sparse(K .- σ .* M), "T2") == k + 1
     end
 
     @testset "T3: identical uncoupled plates: the restart finds the missing copies" begin
@@ -360,7 +362,7 @@ end
         code = """
             using Asap, SparseArrays, LinearAlgebra
             A = sparse(SymTridiagonal(fill(2.0, 400), fill(-1.0, 399)))
-            c = [Asap._inertia_count(A - s * I, "T10") for s in (0.1, 1.0, 2.0, 3.9)]
+            c = [Asap._inertia_count(A - s * I, "T10", ones(400)) for s in (0.1, 1.0, 2.0, 3.9)]
             c == [$(join([sum(x -> x < s, eigvals(SymTridiagonal(fill(2.0, 400), fill(-1.0, 399)))) for s in (0.1, 1.0, 2.0, 3.9)], ", "))] || exit(1)
             """
         for t in (1, 4)
@@ -401,8 +403,8 @@ end
                 for t in (1e-11, 3e-11, 1e-10, 1e-9), λ in (root * (1 - t), root * (1 + t))
                     K = Kof(λ); A = _se_sym(K)
                     ex = _se_exact_negcount(A)
-                    @test Asap._inertia_count(sparse(K), "T13") == ex
-                    @test Asap._inertia_count(sparse(A[sway, sway]), "T13") == ex
+                    @test _ic(sparse(K), "T13") == ex
+                    @test _ic(sparse(A[sway, sway]), "T13") == ex
                 end
             end
         end
@@ -510,15 +512,15 @@ end
     end
 
     @testset "T16: the SSIDS binding's contract" begin
-        @test_throws r"flag -5|rank" Asap._inertia_count(sparse([1.0 1.0; 1.0 1.0]), "T16")   # singular
+        @test_throws r"flag -5|rank" _ic(sparse([1.0 1.0; 1.0 1.0]), "T16")   # singular
         A = sparse([4.0 1.0 0.0; 3.0 -2.0 1.0; 0.0 1.0 5.0])
-        @test Asap._inertia_count(A, "T16") == Asap._inertia_count(sparse((A + A') / 2), "T16")
-        @test Asap._inertia_count(A, "T16") == count(<(0), eigvals(Symmetric(Matrix((A + A') / 2))))
+        @test _ic(A, "T16") == _ic(sparse((A + A') / 2), "T16")
+        @test _ic(A, "T16") == count(<(0), eigvals(Symmetric(Matrix((A + A') / 2))))
         # triangles that disagree in inertia: (A + Aᵀ)/2 = [1 .75; .75 1] has none negative, the
         # lower triangle alone ([1 1.5; 1.5 1]) one
         Au = sparse([1.0 0.0; 1.5 1.0])
-        @test Asap._inertia_count(Au, "T16") == 0
-        probe = "using Asap, SparseArrays; Asap._inertia_count(sparse([2.0 0.0; 0.0 -1.0]), \"T16\") == 1 || exit(2)"
+        @test _ic(Au, "T16") == 0
+        probe = "using Asap, SparseArrays; Asap._inertia_count(sparse([2.0 0.0; 0.0 -1.0]), \"T16\", ones(2)) == 1 || exit(2)"
         @test _se_subprocess(probe; OMP_CANCELLATION = "TRUE", OMP_PROC_BIND = "TRUE")        # control
         @test !_se_subprocess(probe; OMP_CANCELLATION = "FALSE", OMP_PROC_BIND = "TRUE")
         @test !_se_subprocess(probe; OMP_CANCELLATION = "TRUE", OMP_PROC_BIND = "FALSE")
@@ -536,7 +538,7 @@ end
         nolp64 = "using Asap, SparseArrays, LinearAlgebra; " *
             "ilp = only(filter(l -> l.interface == :ilp64, BLAS.get_config().loaded_libs)); " *
             "BLAS.lbt_forward(ilp.libname; clear = true); " *
-            "Asap._inertia_count(sparse([2.0 0.0; 0.0 -1.0]), \"T16\") == 1 || exit(2)"
+            "Asap._inertia_count(sparse([2.0 0.0; 0.0 -1.0]), \"T16\", ones(2)) == 1 || exit(2)"
         @test !_se_subprocess(nolp64; OMP_CANCELLATION = "TRUE", OMP_PROC_BIND = "TRUE")
     end
 
@@ -630,7 +632,7 @@ end
         for n in (8, 60)
             T = spdiagm(0 => fill(4.0, n - 2), 1 => fill(-1.0, n - 3), -1 => fill(-1.0, n - 3))
             K = blockdiag(sparse([3.0 3.0; 3.0 3.0]), T)
-            F = Asap._ssids_analyse(K, "N6")
+            F = Asap._ssids_analyse(K, "N6", ones(n))
             @test Asap._ssids_factor!(F, K, true) == -1              # singular: no count
             @test_throws r"rank|flag" Asap._ssids_factor!(F, K)
             V = Asap._root_vectors(F, K, 1, true)
@@ -645,6 +647,34 @@ end
             @test isapprox(abs(det(V2[1:2, :])), 1; rtol = 1e-12)
             # the multiplicity certificate: asking for one vector of the double root throws
             @test_throws Asap.AsapAnalysisError Asap._root_vectors(F, Kd, 1, false)
+        end
+    end
+
+    @testset "0104 fixtures: valid models once refused by an absolute threshold (§2.7, the scaling)" begin
+        # Each refused at 2a93f6f (its `refused`); now each gives the 192-bit shadow's ω² and λ.
+        # The modes and roots agree with the shadow to ≤ 5e-13 (measured); 1e-11 is the bar.
+        include(joinpath(@__DIR__, "fixtures_0104.jl"))
+        for fx in FIXTURES_0104
+            @testset "seed $(fx.seed)" begin
+                @assert isempty(fx.springs)
+                nodes = [Node(collect(x), collect(f)) for (x, f) in zip(fx.X, fx.free)]
+                els = map(fx.members) do (i, j, A, E, G, Iz, Iy, J, ρ, Ψ)
+                    el = Element(nodes[i], nodes[j], Section(; A, E, G, Iz, Iy, J, ρ))
+                    el.Ψ = Ψ
+                    el
+                end
+                loads = Asap.AbstractLoad[[NodeForce(nodes[k], collect(f)) for (k, f) in fx.forces];
+                                          [NodeMoment(nodes[k], collect(f)) for (k, f) in fx.moments]]
+                model = Model(nodes, els, loads)
+                process!(model)
+                mr = modal_analysis(model; n_modes = length(fx.ω2),
+                                    mass_type = fx.consistent ? MASS_CONSISTENT : MASS_LUMPED)
+                @test isapprox(mr.omegas .^ 2, fx.ω2; rtol = 1e-11)
+                @test mr.count >= length(fx.ω2)
+                br = solve_buckling!(model; n = length(fx.λ))
+                @test isapprox(br.load_factors, fx.λ; rtol = 1e-11)
+                @test br.count >= length(fx.λ)
+            end
         end
     end
 end

@@ -59,10 +59,12 @@ struct _SsidsInform
 end
 
 """The SSIDS options, pinned (0066 §1.3) so that a SPRAL update cannot change them: 1-based
-CSC, no output, METIS ordering (`ordering = 1`), no scaling, threshold partial pivoting
-(`pivot_method = 2`, `u = 0.01`, `small = 1e-20`), and `action = false`: a singular matrix
-stops the factorization instead of continuing (its count is not an inertia). Every other
-field (block sizes, GPU, NUMA) is SPRAL's default and affects speed only."""
+CSC, no output, METIS ordering (`ordering = 1`), the caller's diagonal scaling (`scaling = 0`
+with the factor's `scale`, [`_SsidsLDL`](@ref)), threshold partial pivoting
+(`pivot_method = 2`, `u = 0.01`, `small = 1e-20` on the scaled matrix), and
+`action = false`: a singular matrix stops the factorization instead of continuing (its count
+is not an inertia). Every other field (block sizes, GPU, NUMA) is SPRAL's default and affects
+speed only."""
 function _ssids_options()
     o = Ref{_SsidsOptions}()
     ccall((:spral_ssids_default_options, SPRAL_jll.libspral), Cvoid, (Ref{_SsidsOptions},), o)
@@ -112,6 +114,11 @@ of the latest matrix on it (`_ssids_factor!`, which returns the matrix's inertia
 `F \\ b` solves with that factor). The pattern is the lower triangle of the symmetrized
 pattern with the full diagonal; a matrix with an entry outside it is refused. One analysis
 reused at every λ of the exact frame solve (0066 §2.5; 0064 L8).
+
+Every factor is of `S A S`, S = Diagonal(`scale`) (positive, fixed per analysis, from the
+problem's reference stiffness: 0066 §2.7 D5). Its inertia is A's (Sylvester), and SSIDS
+solves with A itself (`F \\ b` returns A⁻¹b); the scaling only makes the pivot threshold
+`small` relative to each DOF's own stiffness instead of absolute in the model's units.
 """
 mutable struct _SsidsLDL
     n::Int
@@ -125,19 +132,23 @@ mutable struct _SsidsLDL
     opt::Base.RefValue{_SsidsOptions}
     num_neg::Int                        # −1 until a factor succeeds
     who::String
+    scale::Vector{Float64}              # S: SSIDS factors S A S (0066 §2.7 D5)
 end
 
 """SSIDS's analysis (ordering, symbolic factor) of the pattern of `P + Pᵀ` with the full
-diagonal; freed by its finalizer or `_ssids_free!`."""
-function _ssids_analyse(P::SparseMatrixCSC{Float64, Int}, who::String)
+diagonal, for factors scaled by `scale` ([`_SsidsLDL`](@ref)); freed by its finalizer or
+`_ssids_free!`."""
+function _ssids_analyse(P::SparseMatrixCSC{Float64, Int}, who::String, scale::Vector{Float64})
     n = size(P, 1)
     size(P, 2) == n || throw(DimensionMismatch("$who: the inertia count needs a square matrix"))
+    length(scale) == n && all(s -> isfinite(s) && s > 0, scale) || throw(ArgumentError(
+        "$who: the factor's scaling must be $n positive finite numbers."))
     _ssids_check_environment(who)
     I, J, _ = findnz(P)
     L = sparse(vcat(max.(I, J), 1:n), vcat(min.(I, J), 1:n), 1.0, n, n)
     F = _SsidsLDL(n, L.colptr, L.rowval, Vector{Int64}(L.colptr), Vector{Cint}(L.rowval),
                   zeros(nnz(L)), Ref{Ptr{Cvoid}}(C_NULL), Ref{Ptr{Cvoid}}(C_NULL),
-                  Ref(_ssids_options()), -1, who)
+                  Ref(_ssids_options()), -1, who, scale)
     finalizer(_ssids_free!, F)
     inf = Ref{_SsidsInform}()
     ccall((:spral_ssids_analyse, SPRAL_jll.libspral), Cvoid,
@@ -192,7 +203,7 @@ function _ssids_factor!(F::_SsidsLDL, A::SparseMatrixCSC{Float64, Int}, allow_si
     ccall((:spral_ssids_factor, SPRAL_jll.libspral), Cvoid,
         (Bool, Ptr{Int64}, Ptr{Cint}, Ptr{Cdouble}, Ptr{Cdouble}, Ptr{Cvoid}, Ref{Ptr{Cvoid}},
          Ref{_SsidsOptions}, Ref{_SsidsInform}),
-        false, F.ptr, F.row, val, C_NULL, F.akeep[], F.fkeep, F.opt, inf)
+        false, F.ptr, F.row, val, F.scale, F.akeep[], F.fkeep, F.opt, inf)
     singular = inf[].flag == _SSIDS_SINGULAR || (inf[].flag == 0 && inf[].matrix_rank < F.n)
     singular && allow_singular && return -1
     _ssids_flag(inf[], F.who, "factor")
@@ -217,18 +228,29 @@ function Base.:\(F::_SsidsLDL, b::AbstractVector{Float64})
 end
 
 """
-    _inertia_count(A, who) -> Int
+    _inertia_count(A, who, scale) -> Int
 
 The number of negative eigenvalues of the symmetric sparse matrix `A`: one SSIDS analysis
-and factor (`_ssids_factor!`), freed at once.
+and factor (`_ssids_factor!`) of `S A S`, S = Diagonal(`scale`), freed at once.
 """
-function _inertia_count(A::SparseMatrixCSC{Float64, Int}, who::String)
-    F = _ssids_analyse(A, who)
+function _inertia_count(A::SparseMatrixCSC{Float64, Int}, who::String, scale::Vector{Float64})
+    F = _ssids_analyse(A, who, scale)
     try
         return _ssids_factor!(F, A)
     finally
         _ssids_free!(F)
     end
+end
+
+"""The SSIDS scaling of a positive definite stiffness `K` (0066 §2.7 D5): `1/√Kᵢᵢ`, each
+DOF's own stiffness, so that `S K S` has a unit diagonal. Throws on a diagonal entry that is
+not positive (K is then not positive definite)."""
+function _stiffness_scale(K::SparseMatrixCSC{Float64, Int}, who::String)
+    d = Vector{Float64}(diag(K))
+    all(x -> isfinite(x) && x > 0, d) || throw(ArgumentError(
+        "$who: the stiffness has a diagonal entry that is not positive; it is not positive " *
+        "definite, so it cannot scale the inertia counts."))
+    return 1 ./ sqrt.(d)
 end
 
 @noinline function _ssids_flag(inf::_SsidsInform, who::String, phase::String)
@@ -323,6 +345,7 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
     n = size(K, 1)
     rt = _EIG_CLUSTER_RTOL
     nK = opnorm(K, 1); nB = opnorm(B, 1)
+    sK = _stiffness_scale(K, who)          # the counts' scaling (D5)
     full = _eig_maxdim(k + _EIG_EXTRA) >= n
     op = _ShiftInvert(F, B, zeros(n, 0))
     starts = (ones(n), collect(1.0:n) ./ n, randn(MersenneTwister(66), n))
@@ -363,11 +386,11 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
             bound, ν = λtop, νtop
         elseif j == length(λ)                          # complete, λtop = Inf: still counted
             bound = λ[j] * (1 + 2 * rt)
-            ν = _inertia_count(K .- bound .* B, who)
+            ν = _inertia_count(K .- bound .* B, who, sK)
             ν == j && (bound = Inf)
         else
             bound = λ[j] * (1 + 2 * rt)
-            ν = bound >= λtop ? νtop : _inertia_count(K .- bound .* B, who)
+            ν = bound >= λtop ? νtop : _inertia_count(K .- bound .* B, who, sK)
             bound = min(bound, λtop)
         end
         if ν == j

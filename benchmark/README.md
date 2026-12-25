@@ -170,8 +170,8 @@ gate machine's baseline is re-recorded with them:
 |---|---|---|---|---|
 | eigen/modal_analysis(10, 8k) | 482 ms | 0.2 % | 35 251 | 166 MiB |
 | eigen/modal_analysis(10, 52k) | 14.2 s | 0.9 % | 209 249 | 1.41 GiB |
-| eigen/solve_buckling!(6, 8k) | 1.90 s ‡ | 0.4 % | 6 517 470 ‡ | 1.09 GiB ‡ |
-| eigen/critical_load_factor(8k) | 897 ms ‡ | 6.6 % | 1 527 632 ‡ | 582–612 MiB ‡ |
+| eigen/solve_buckling!(6, 8k) | 1.90 s ‡ | 0.4 % | 6 455 963–6 455 966 ‡ | 1.10 GiB ‡ |
+| eigen/critical_load_factor(8k) | 897 ms ‡ | 6.6 % | 1 466 005 ‡ | 570–590 MiB ‡ |
 | eigen/solve_buckling!(σ, 6, 49k) | 1.08 s | 2.1 % | 377 781–377 826 | 1.17 GiB |
 
 ‡ Proposal 0066 piece 2b (25 Dec 2026) changes these two rows: local bordering (B(λ) has a
@@ -181,6 +181,9 @@ times are piece 3's and are not yet re-measured on a quiet machine. Concurrent r
 piece 3 (min and median of 9, load 9–18) gave 2b/piece 3 = 0.99–1.01× for
 `solve_buckling!(6, 8k)` and 0.79–0.87× for `critical_load_factor(8k)`. The allocation count
 is the per-slot border state (about 4 per candidate slot per count, 10 624 slots), not bytes.
+The SSIDS scaling (0066 §2.7, 25 Dec 2026) left both rows' times unchanged: against 2a93f6f,
+concurrent, 1.00–1.01× (min) for `solve_buckling!(6, 8k)` and 0.77–0.99× for
+`critical_load_factor(8k)`; the allocations above are measured with it.
 
 The exact frame solve at 52 500 DOFs (about 37 s for 6 roots, 38 s for `critical_load_factor`
 before piece 2b; not re-measured on a quiet machine since)

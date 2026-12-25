@@ -207,10 +207,15 @@ function modal_analysis(model::Model; n_modes::Int = 6,
     # Normalize mode shapes (mass normalization: φᵀMφ = 1)
     for i in 1:n_modes
         φ = mode_shapes_full[:, i]
-        mass_norm = sqrt(φ' * M_full * φ)
-        mass_norm > 1e-10 || throw(AsapAnalysisError(:mechanism,
-            "modal_analysis: mode $i has φᵀMφ = $(mass_norm^2) (≤ 1e-20): it carries no mass " *
-            "and cannot be mass-normalised (F-2).", (dofs = Int[], nodes = Int[], local_dofs = Int[])))
+        # relative (0066 §2.7 D5): φᵀMφ against the size of its own terms, |φ|ᵀ|M||φ|, so a
+        # stiff, light model's φᵀMφ = 1/ω² (K-orthonormal φ) is not taken for no mass
+        mass2 = φ' * M_full * φ
+        terms = abs.(φ)' * abs.(M_full) * abs.(φ)
+        mass2 > _EIG_GHOST * terms || throw(AsapAnalysisError(:mechanism,
+            "modal_analysis: mode $i has φᵀMφ = $mass2, at or below $(_EIG_GHOST) of its terms' " *
+            "size $terms: it carries no mass and cannot be mass-normalised (F-2).",
+            (dofs = Int[], nodes = Int[], local_dofs = Int[])))
+        mass_norm = sqrt(mass2)
         mode_shapes_full[:, i] ./= mass_norm
     end
     

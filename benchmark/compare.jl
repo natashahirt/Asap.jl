@@ -24,7 +24,7 @@ const ALLOC_JITTER = Dict("derivatives/displacement_tangent(10)" => 6,
                           "mesh/Shell(U-8 floor, strips + region sizes)" => 4,   # 1674101–1674105 on identical code
                           "nonlinear/buckling_tangent(1, 5)" => 4,
                           "nonlinear/pdelta_tangent(5)" => 2,
-                          "eigen/critical_load_factor(8k)" => 3,         # 504661–504664 over 5 processes (0066 T12); 1527632 at piece 2b
+                          "eigen/critical_load_factor(8k)" => 3,         # 504661–504664 over 5 processes (0066 T12); 1466005 with 2b and the SSIDS scaling
                           "eigen/solve_buckling!(σ, 6, 49k)" => 45)      # 377781–377826 over 5 processes
 const BASELINE = joinpath(@__DIR__, "baseline.json")
 

@@ -691,4 +691,27 @@ _bb_rel(a, b) = abs(a - b) / abs(b)
         end
         @test unsorted                                         # a walk put rows out of slot order
     end
+
+    @testset "2b-T12: the root-vector certificate shifts the u-block only (mutant M9)" begin
+        # A column (two 4 m spans, Iz = Iy: every root double, so the vectors take the
+        # certificate) with a parallel strut 1e-16 as stiff in area and 5e-17 in EI, its pole
+        # tuned between two double roots 6e-9 apart. At the lower pair the strut's slot has
+        # |d| < 0.2ρk: a shift on all of B (M9) counts the upper pair too, 4 in (−ρ, ρ) for 2.
+        # With the shift on the u-block only (§9c.3, §2.7) the pair certifies.
+        F, T = false, true
+        n = [Node([0.0, 0, 0], fill(F, 6)), Node([0.0, 0, 4.0], [F, F, T, T, T, F]),
+             Node([0.0, 0, 8.0], [F, F, T, F, F, F])]
+        sec(A, I) = Section(; A, E = 2e11, G = 8e10, Iz = I, Iy = I, J = 1e-5, ρ = 7850.0)
+        EIs = 2.0457485159382964e-10                  # the pole between the pairs (fixed point)
+        els = [Element(n[1], n[2], sec(1e-2, 2e-5)), Element(n[2], n[3], sec(1e-2, 2e-5)),
+               Element(n[1], n[2], sec(1e-18, EIs / 2e11))]
+        m = Model(n, els, Asap.AbstractLoad[NodeForce(n[3], [0.0, 0, -1e5])])
+        process!(m); solve!(m)
+        λ = solve_buckling!(m; n = 4).load_factors
+        @test λ[1] == λ[2] && λ[3] == λ[4] && λ[3] > λ[1]
+        @test (λ[3] - λ[1]) / λ[1] < 1e-8
+        for (x, J) in ((λ[1] * (1 - 1e-12), 0), ((λ[1] + λ[3]) / 2, 2), (λ[3] * (1 + 1e-12), 4))
+            @test _bb_J(m, x) == J
+        end
+    end
 end

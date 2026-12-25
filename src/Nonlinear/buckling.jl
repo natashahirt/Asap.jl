@@ -146,7 +146,7 @@ function _buckling_pencil(model::Model, Kg::AbstractMatrix{Float64}, n_requested
     ρ = _spectral_radius(f._F, B, "solve_buckling!")
     ρ == 0 && return none..., Inf, 0                       # no geometric stiffness at all
     λmax = 1 / (_BUCKLING_MU_CUT * ρ)
-    νtop = _inertia_count(K_r .- λmax .* B, "solve_buckling!")
+    νtop = _inertia_count(K_r .- λmax .* B, "solve_buckling!", _stiffness_scale(K_r, "solve_buckling!"))
     νtop == 0 && return none..., λmax, 0                   # nothing compressed below λ_max
     return _certified_lowest(f._F, K_r, B, min(n_requested, νtop), λmax, νtop, "solve_buckling!")
 end
@@ -400,6 +400,9 @@ struct _BucklingProblem{M<:Model}
     rows::Vector{Int}
     pat::BitVector
     npat::Base.RefValue{Int}
+    # the SSIDS scaling on the reduced DOFs (0066 §2.7 D5): 1/√ of the reference stiffness's
+    # diagonal, T_fᵀ S T_f (positive definite, checked above)
+    scale::Vector{Float64}
 end
 
 function _BucklingProblem(model::Model)
@@ -421,11 +424,13 @@ function _BucklingProblem(model::Model)
     G = red.G
     T = G === nothing ? nothing : G[free, red.dofs]
     # J(0) = 0: K(0) = S positive definite, else localised
-    _factor_spd(Symmetric(T === nothing ? S : _link_reduce(T, S)), model, red.dofs, false)
+    Sr = T === nothing ? S : _link_reduce(T, S)
+    _factor_spd(Symmetric(Sr), model, red.dofs, false)
     colptr, rowval, Snz, Kgnz, slot = _buckling_pattern(model, free, S, Kgs)
     bd = _BucklingBorder(model, N0, free, T)
     return _BucklingProblem(model, N0, free, red.dofs, red.G, T, Kgs, λmax, colptr, rowval, Snz, Kgnz,
-                            slot, bd, Int[], falses(length(bd.elem)), Ref(0))
+                            slot, bd, Int[], falses(length(bd.elem)), Ref(0),
+                            _stiffness_scale(Sr, "solve_buckling!"))
 end
 
 """`T_fᵀ A T_f` (0061 §3.1): `A` on the free DOFs reduced by the links' map."""
@@ -617,10 +622,15 @@ function _buckling_ldl(prob::_BucklingProblem)
     P = prob.T === nothing ? P : _link_reduce(prob.T, P)
     m = length(prob.rows)
     prob.npat[] = m
-    m == 0 && return _ssids_analyse(P, "solve_buckling!")
+    m == 0 && return _ssids_analyse(P, "solve_buckling!", prob.scale)
     W = _border_W(prob.border.V, prob.rows, _ -> 1.0)
-    return _ssids_analyse([P W; transpose(W) sparse(1.0I, m, m)], "solve_buckling!")
+    return _ssids_analyse([P W; transpose(W) sparse(1.0I, m, m)], "solve_buckling!", _buckling_scale(prob))
 end
+
+"""B(λ)'s SSIDS scaling (0066 §2.7 D5): the reduced DOFs' `prob.scale`, and 1/√k for each
+border row (its pivot's own scale, d = +k off A)."""
+_buckling_scale(prob::_BucklingProblem) =
+    [prob.scale; inv.(sqrt.(prob.border.k[prob.rows]))]
 
 """Re-analyse the search's factor `F` in place for B's grown pattern ([`_buckling_ldl`](@ref)):
 a count depends on λ alone for any pattern ⊇ A(λ) (§9c.3), so every count and bracket taken
@@ -628,6 +638,7 @@ before stays valid; only the factor's pattern changes."""
 function _buckling_reanalyse!(F::_SsidsLDL, prob::_BucklingProblem)
     G = _buckling_ldl(prob)
     F.n, F.colptr, F.rowval, F.ptr, F.row, F.val = G.n, G.colptr, G.rowval, G.ptr, G.row, G.val
+    F.scale = G.scale
     F.akeep, G.akeep = G.akeep, F.akeep
     F.fkeep, G.fkeep = G.fkeep, F.fkeep
     _ssids_free!(G)   # G now holds F's old analysis and factor
@@ -955,8 +966,10 @@ function _push_nodal!(st::_BucklingSearch, λ::Float64, m::Int, v::Union{Nothing
     nr = length(st.prob.dofs)
     J, F, B = _buckling_count(st.prob, st.ldl, λ)
     if J >= 0 && m == 1 && v !== nothing && norm(view(v, 1:nr)) > 0
+        # K⁻¹ itself (unit S): the null vector of a simple root is metric-free, and K's own
+        # residual keeps the mode's digits through a short member (0104 seeds +925, +2002)
         φ = v[1:nr] ./ norm(view(v, 1:nr))
-        φ = _inverse_iterate(_SsidsInverse(F, nr), φ)
+        φ = _inverse_iterate(_SsidsInverse(F, nr, ones(nr)), φ)
         if φ !== nothing
             push!(st.λ, λ); push!(st.modes, φ); push!(st.members, 0)
             return nothing
@@ -971,44 +984,51 @@ function _push_nodal!(st::_BucklingSearch, λ::Float64, m::Int, v::Union{Nothing
 end
 
 """`x ↦ K⁻¹x` on an SSIDS factor of the symmetric (indefinite) B = [K_r, kV; kVᵀ, diag(d)]
-whose Schur complement on its last `F.n − n` pivots is K (0066 §9c.3): the first `n` entries
-of B⁻¹[x; 0]. `n = F.n` without a border (B = K)."""
+whose Schur complement on its last `F.n − n` pivots is K (0066 §9c.3), in the factor's metric
+(§2.7 D5): x ↦ S⁻¹ K⁻¹ S⁻¹ x = K̃⁻¹x for K̃ = S K S, S the u-block of `F.scale`, K⁻¹y the
+first `n` entries of B⁻¹[y; 0]. An eigenvector φ̃ of K̃ is the vector φ = S φ̃ of the pencil
+(K, S⁻²). `n = F.n` without a border (B = K)."""
 struct _SsidsInverse
     F::_SsidsLDL
     n::Int
+    s::Vector{Float64}          # S on the u-block
 end
+_SsidsInverse(F::_SsidsLDL, n::Int) = _SsidsInverse(F, n, F.scale[1:n])
 Base.size(op::_SsidsInverse) = (op.n, op.n)
 Base.size(op::_SsidsInverse, ::Int) = op.n
 Base.eltype(::_SsidsInverse) = Float64
 LinearAlgebra.issymmetric(::_SsidsInverse) = true
 Base.:\(op::_SsidsInverse, x::AbstractVector{Float64}) =
-    op.n == op.F.n ? op.F \ x : (op.F \ vcat(x, zeros(op.F.n - op.n)))[1:op.n]
+    (op.n == op.F.n ? op.F \ (x ./ op.s) : (op.F \ vcat(x ./ op.s, zeros(op.F.n - op.n)))[1:op.n]) ./ op.s
 LinearAlgebra.mul!(y::AbstractVector{Float64}, op::_SsidsInverse, x::AbstractVector{Float64}) =
     (y .= op \ x; y)
 
 """
     _root_vectors(F, K, m, singular, n = F.n) -> Matrix{Float64}
 
-The `m` eigenvectors (columns, orthonormal) of the symmetric K = K(λ) at a root of multiplicity
-`m` whose eigenvalues μ lie nearest zero (0066 §2.5, D5), `F` its SSIDS analysis holding K's
-factor: Krylov–Schur on K⁻¹ (largest |θ|, θ = 1/μ) for m + 1 pairs from the vector of ones,
-or K⁻¹ formed whole when the Krylov space would be the whole space (§2.6); Rayleigh–Ritz.
-When K is `singular` (no factor; §9b N6, user 24 Dec 2026) the same on (K + σI)⁻¹,
-σ = `_BUCKLING_TAU_CHECK`·‖K‖₁: the same eigenvectors, eigenvalues μ + σ. The multiplicity is
-certified by the count on the same analysis: exactly m eigenvalues of K in (−ρ, ρ),
-ρ = √(max(|μ_m|, σ) |μ_{m+1}|) (σ = 0 without the shift), the inertia of K − ρI less that of
-K + ρI. `F` is left holding K + ρI. Throws unless the Krylov solve converged and the count
-is m.
+The `m` vectors (columns, orthonormal, spanning the null space) of the symmetric K = K(λ) at
+a root of multiplicity `m` (0066 §2.5, §2.7 D5), `F` its SSIDS analysis holding K's factor,
+in the factor's metric W = S⁻² (S = `F.scale`'s u-block: W is the reference stiffness's
+diagonal): the eigenvalues μ of K̃ = S K S nearest zero. Krylov–Schur on K̃⁻¹ (largest |θ|,
+θ = 1/μ; [`_SsidsInverse`](@ref)) for m + 1 pairs from the vector of ones, or K̃⁻¹ formed
+whole when the Krylov space would be the whole space (§2.6); Rayleigh–Ritz; the columns are
+S φ̃, orthonormalised (the same span: at a root K's null space is S times K̃'s). When K is
+`singular` (no factor; §9b N6, user 24 Dec 2026) the same on (K + σW)⁻¹, σ =
+`_BUCKLING_TAU_CHECK`·‖S_B B S_B‖₁: the same vectors, eigenvalues μ + σ. The multiplicity is
+certified by the count on the same analysis: exactly m eigenvalues of K̃ in (−ρ, ρ),
+ρ = √(max(|μ_m|, σ) |μ_{m+1}|) (σ = 0 without the shift), the inertia of K − ρW less that of
+K + ρW (Sylvester: K ∓ ρW = S⁻¹(K̃ ∓ ρI)S⁻¹). `F` is left holding K + ρW. Throws unless the
+Krylov solve converged and the count is m.
 
-With a border (0066 §9c.3) `K` is B and `n` the size of its u-block: K⁻¹ is B⁻¹'s u-block
-([`_SsidsInverse`](@ref)), and every shift is on the u-block only, `B ± ρ diag(I, 0)`, whose
-Schur complement is K ± ρI: the [d < 0] pivots cancel in the certificate.
+With a border (0066 §9c.3) `K` is B and `n` the size of its u-block: K⁻¹ is B⁻¹'s u-block,
+and every shift is on the u-block only, `B ± ρ diag(W, 0)`, whose Schur complement is
+K ± ρW: the [d < 0] pivots cancel in the certificate.
 """
 function _root_vectors(F::_SsidsLDL, K::SparseMatrixCSC{Float64, Int}, m::Int, singular::Bool,
                        n::Int = F.n)
     who = "solve_buckling!"
-    Iu = spdiagm(F.n, F.n, 0 => [i <= n ? 1.0 : 0.0 for i in 1:F.n])
-    σ = singular ? _BUCKLING_TAU_CHECK * opnorm(K, 1) : 0.0
+    Iu = spdiagm(F.n, F.n, 0 => [i <= n ? 1 / F.scale[i]^2 : 0.0 for i in 1:F.n])   # diag(W, 0)
+    σ = singular ? _BUCKLING_TAU_CHECK * opnorm(Diagonal(F.scale) * K * Diagonal(F.scale), 1) : 0.0
     singular && _ssids_factor!(F, K .+ σ .* Iu)
     nev = min(m + 1, n)
     op = _SsidsInverse(F, n)
@@ -1025,7 +1045,7 @@ function _root_vectors(F::_SsidsLDL, K::SparseMatrixCSC{Float64, Int}, m::Int, s
     H = transpose(Q) * CQ
     E = eigen(Symmetric((H .+ transpose(H)) ./ 2))
     p = sortperm(abs.(E.values); rev = true)
-    V = Q * E.vectors[:, p[1:m]]
+    V = Matrix{Float64}(qr(op.s .* (Q * E.vectors[:, p[1:m]])).Q)
     if nev > m
         # θ = 1/μ of the next eigenvalue at its rounding floor (n·ε·|θ₁|): K's eigenvalue is
         # beyond what K⁻¹ resolves (on a pole, 0066 §9c.3), at least 1/that; the count checks ρ

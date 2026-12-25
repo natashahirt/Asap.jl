@@ -589,16 +589,17 @@ function _member_root_dh(el::Element{R}, idx::_SeedIndex, N::Float64, t::NTuple{
 end
 
 """
-    _border_y(B, u, who, i) -> y
+    _border_y(B, u, who, i, scale) -> y
 
 The border part of B(λ)'s null vector at a nodal root with u-part `u` (0066 §9c.5, critic F1):
 three steps of inverse iteration on SSIDS's factor of B from (u, 0), scaled so that its u-part
 is `u` in the least-squares sense. Not y = −k vᵀu/d, which loses all its digits where vᵀu and
 d are both at rounding (a root orthogonal to v on the pole). Throws when B(λ) is singular.
 """
-function _border_y(B::SparseMatrixCSC{Float64, Int}, u::Vector{Float64}, who::String, i::Int)
+function _border_y(B::SparseMatrixCSC{Float64, Int}, u::Vector{Float64}, who::String, i::Int,
+                   scale::Vector{Float64})
     nr = length(u)
-    F = _ssids_analyse(B, who)
+    F = _ssids_analyse(B, who, scale)
     try
         _ssids_factor!(F, B, true) >= 0 || throw(ArgumentError(
             "$who: buckling mode $i: B(λ) is singular to working precision; its border " *
@@ -756,6 +757,7 @@ last mode of `r` (request one more), a nodal root that is not a root of the mode
 condition of its member, `u` other than `model.u`, element forces not post-processed from
 it, a model with shell elements or non-`Element` frames, and every error of
 `displacement_adjoint`.
+
 """
 function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, r::BucklingResult,
                           modes::AbstractVector{<:Integer}, seeds::AbstractVector{ParameterSeed})
@@ -823,7 +825,7 @@ function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, 
         else
             ur = Φ[fr, i]
             rows = prob.rows                                   # B's border rows (§9c.3)
-            any(act[a]) && (Y[a][rows] = _border_y(Bλ, ur, who, Int(i)) .* act[a][rows])   # y = 0 off A exactly
+            any(act[a]) && (Y[a][rows] = _border_y(Bλ, ur, who, Int(i), _buckling_scale(prob)) .* act[a][rows])   # y = 0 off A exactly
         end
         w = [ur; Y[a][prob.rows]]
         count(!iszero, Y[a]) == count(!iszero, view(Y[a], prob.rows)) || error(
