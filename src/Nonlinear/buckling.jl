@@ -269,8 +269,8 @@ term 1 `D_s a aᵀ` and term 2 `D_a b bᵀ` of a `FixedFixed` plane, term 1 `κ 
 with one end released ([`_plane_vector`](@ref)); none for both ends released (no K term).
 `V` holds each slot's v on the reduced DOFs (`T_fᵀ` of Rᵀ Teᵀ v on the free DOFs), `k` its
 EI/L, and `at[e][p][term]` the slot of element e's plane p term (0 none). The slots are
-candidates; B's pattern holds the coupling of those active so far (`_BucklingProblem.pat`), and an
-inactive slot is decoupled (v = 0, d = +k).
+candidates; B has a row only for those active so far (`_BucklingProblem.rows`), and an inactive
+slot among them is decoupled (v = 0, d = +k).
 """
 struct _BucklingBorder
     elem::Vector{Int}
@@ -393,9 +393,11 @@ struct _BucklingProblem{M<:Model}
     Kgnz::Vector{Float64}
     slot::Matrix{Int}
     border::_BucklingBorder
-    # B(λ)'s pattern (0066 §9c.3): the slots whose coupling it holds, every slot active at a
-    # count so far (grown by `_buckling_B`, never shrunk), and how many of them the search's
-    # SSIDS analysis holds (`_buckling_count` re-analyses when the pattern has grown)
+    # B(λ)'s pattern (0066 §9c.3): its border rows, the slots active at a count so far in the
+    # order they joined (row r is slot rows[r]; grown by `_buckling_B`, never shrunk or
+    # reordered), the same set as a mask, and how many rows the search's SSIDS analysis holds
+    # (`_buckling_count` re-analyses when the pattern has grown)
+    rows::Vector{Int}
     pat::BitVector
     npat::Base.RefValue{Int}
 end
@@ -423,7 +425,7 @@ function _BucklingProblem(model::Model)
     colptr, rowval, Snz, Kgnz, slot = _buckling_pattern(model, free, S, Kgs)
     bd = _BucklingBorder(model, N0, free, T)
     return _BucklingProblem(model, N0, free, red.dofs, red.G, T, Kgs, λmax, colptr, rowval, Snz, Kgnz,
-                            slot, bd, falses(length(bd.elem)), Ref(0))
+                            slot, bd, Int[], falses(length(bd.elem)), Ref(0))
 end
 
 """`T_fᵀ A T_f` (0061 §3.1): `A` on the free DOFs reduced by the links' map."""
@@ -539,11 +541,12 @@ k/θ, each add one row and column,
 
 and an inactive slot the decoupled pivot +k. Its Schur complement on the pivots is K(λ), so
 s{K} = s{B} − #{A: d < 0} (Haynsworth 1968), `nneg` that number, computed from the same d.
-B has a row per slot (its size is fixed) but holds the coupling of the pattern's slots only,
-`prob.pat`, which this grows to include A(λ): a slot outside it is an inactive pivot with no
-structural coupling, so the count is the same for any pattern ⊇ A(λ) (§9c.3).
-With `deriv`, B′(λ): K_r′ (the bordered terms constant), zero border, d′ = N⁰ dd/dN on A.
-Without slots, B = K(λ).
+B's border rows are the pattern's slots, `prob.rows`, which this grows to include A(λ), a new
+slot appended as the next row: a slot outside it would be an inactive pivot +k with no
+coupling, which adds nothing to s{B}, so the count is the same for any pattern ⊇ A(λ) (§9c.3).
+With `deriv`, B′(λ) on the same rows: K_r′ (the bordered terms constant), zero border,
+d′ = N⁰ dd/dN on A; it follows a count at the same λ, so A(λ) is already in the pattern.
+Without slots or with an empty pattern, B = K(λ).
 """
 function _buckling_B(prob::_BucklingProblem, λ::Float64; deriv::Bool = false)
     bd = prob.border
@@ -552,27 +555,34 @@ function _buckling_B(prob::_BucklingProblem, λ::Float64; deriv::Bool = false)
     K = _buckling_K(prob, λ; deriv = deriv, act = act)
     m == 0 && return K, 0
     nneg = deriv ? 0 : count(i -> act[i] && dv[i] < 0, 1:m)
-    deriv || (prob.pat .|= act)
-    W = deriv ? spzeros(size(bd.V)...) : _border_W(bd.V, prob.pat, i -> act[i] ? bd.k[i] : 0.0)
-    return [K W; transpose(W) spdiagm(0 => dv)]::SparseMatrixCSC{Float64, Int}, nneg
+    for i in 1:m
+        (act[i] && !prob.pat[i]) || continue
+        deriv && error("_buckling_B: slot $i is active at λ = $λ but not in B's pattern (B′ " *
+                       "is taken after a count at the same λ, 0066 §9c.3)")
+        push!(prob.rows, i)
+        prob.pat[i] = true
+    end
+    rows = prob.rows
+    isempty(rows) && return K, nneg
+    W = deriv ? spzeros(size(K, 1), length(rows)) : _border_W(bd.V, rows, i -> act[i] ? bd.k[i] : 0.0)
+    return [K W; transpose(W) spdiagm(0 => dv[rows])]::SparseMatrixCSC{Float64, Int}, nneg
 end
 
-"""The columns of `V` on the pattern `pat`, column j scaled by `s(j)` (a stored zero where
-s(j) = 0), the others structurally empty: B's coupling block ([`_buckling_B`](@ref))."""
-function _border_W(V::SparseMatrixCSC{Float64, Int}, pat::BitVector, s)
-    colptr = ones(Int, size(V, 2) + 1)
-    for j in 1:size(V, 2)
-        colptr[j + 1] = colptr[j] + (pat[j] ? length(nzrange(V, j)) : 0)
+"""The columns `rows` of `V` in that order, column j scaled by `s(j)` (a stored zero where
+s(j) = 0): B's coupling block ([`_buckling_B`](@ref))."""
+function _border_W(V::SparseMatrixCSC{Float64, Int}, rows::Vector{Int}, s)
+    colptr = ones(Int, length(rows) + 1)
+    for (r, j) in enumerate(rows)
+        colptr[r + 1] = colptr[r] + length(nzrange(V, j))
     end
     rowval, nzval = Vector{Int}(undef, colptr[end] - 1), Vector{Float64}(undef, colptr[end] - 1)
-    for j in 1:size(V, 2)
-        pat[j] || continue
+    for (r, j) in enumerate(rows)
         sj = s(j)
-        for (q, k) in zip(colptr[j]:(colptr[j + 1] - 1), nzrange(V, j))
+        for (q, k) in zip(colptr[r]:(colptr[r + 1] - 1), nzrange(V, j))
             rowval[q] = V.rowval[k]; nzval[q] = sj * V.nzval[k]
         end
     end
-    return SparseMatrixCSC(size(V)..., colptr, rowval, nzval)
+    return SparseMatrixCSC(size(V, 1), length(rows), colptr, rowval, nzval)
 end
 
 """The border's state at λ (0066 §9c.3), the one place A(λ) is decided: `act[i]` when slot i's
@@ -599,17 +609,17 @@ function _slot_pivot(el::Element, p::Int, t::Int, N0::Float64, λ::Float64, k::F
 end
 
 """SSIDS's analysis of B(λ)'s pattern (K(λ)'s on the DOFs no link ties, bordered by the
-pattern's slots `prob.pat`, [`_buckling_B`](@ref)), reused at every λ until the pattern grows
+pattern's slots `prob.rows`, [`_buckling_B`](@ref)), reused at every λ until the pattern grows
 (0066 §2.5, §9c.3); records the pattern's size in `prob.npat`."""
 function _buckling_ldl(prob::_BucklingProblem)
     n = length(prob.free)
     P = SparseMatrixCSC(n, n, prob.colptr, prob.rowval, ones(length(prob.rowval)))
     P = prob.T === nothing ? P : _link_reduce(prob.T, P)
-    V = prob.border.V
-    m = size(V, 2)
-    prob.npat[] = count(prob.pat)
-    W = _border_W(V, prob.pat, _ -> 1.0)
-    return _ssids_analyse(m == 0 ? P : [P W; transpose(W) sparse(1.0I, m, m)], "solve_buckling!")
+    m = length(prob.rows)
+    prob.npat[] = m
+    m == 0 && return _ssids_analyse(P, "solve_buckling!")
+    W = _border_W(prob.border.V, prob.rows, _ -> 1.0)
+    return _ssids_analyse([P W; transpose(W) sparse(1.0I, m, m)], "solve_buckling!")
 end
 
 """Re-analyse the search's factor `F` in place for B's grown pattern ([`_buckling_ldl`](@ref)):
@@ -617,7 +627,7 @@ a count depends on λ alone for any pattern ⊇ A(λ) (§9c.3), so every count a
 before stays valid; only the factor's pattern changes."""
 function _buckling_reanalyse!(F::_SsidsLDL, prob::_BucklingProblem)
     G = _buckling_ldl(prob)
-    F.colptr, F.rowval, F.ptr, F.row, F.val = G.colptr, G.rowval, G.ptr, G.row, G.val
+    F.n, F.colptr, F.rowval, F.ptr, F.row, F.val = G.n, G.colptr, G.rowval, G.ptr, G.row, G.val
     F.akeep, G.akeep = G.akeep, F.akeep
     F.fkeep, G.fkeep = G.fkeep, F.fkeep
     _ssids_free!(G)   # G now holds F's old analysis and factor
@@ -630,7 +640,7 @@ negative eigenvalues, SSIDS's inertia of the sparse B(λ) on the analysis `F`; 0
 (no count, `F` holds no factor): λ is then a root to working precision (0066 §9b N6)."""
 function _buckling_count(prob::_BucklingProblem, F::_SsidsLDL, λ::Float64)
     B, nneg = _buckling_B(prob, λ)
-    count(prob.pat) == prob.npat[] || _buckling_reanalyse!(F, prob)   # A(λ) left the pattern
+    length(prob.rows) == prob.npat[] || _buckling_reanalyse!(F, prob)   # A(λ) left the pattern
     s = _ssids_factor!(F, B, true)
     return (s < 0 ? -1 : _buckling_J0(prob, λ) - nneg + s), F, B
 end
@@ -652,6 +662,7 @@ singular: λ is a root, 0066 §9b N6); NaN when the step is not defined (non-fin
 zero denominator)."""
 function _buckling_newton(prob::_BucklingProblem, λ::Float64, F, K, v::Vector{Float64})
     F === nothing && return λ
+    length(v) < F.n && append!(v, zeros(F.n - length(v)))   # B's rows added since v: appended
     _inverse_iterate(F, v) === nothing && return NaN
     d = dot(v, _buckling_B(prob, λ; deriv = true)[1] * v)
     d == 0 && return NaN
@@ -774,7 +785,7 @@ function _newton_root!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb:
     k = Ja + 1
     x = k <= length(st.λhat) && a < st.λhat[k] < b ? st.λhat[k] : (a + b) / 2
     nr = length(st.prob.dofs)
-    v = zeros(nr + size(st.prob.border.V, 2))      # on B: the pencil's vector, zero border
+    v = zeros(nr + length(st.prob.rows))           # on B: the pencil's vector, zero border
     v[1:nr] = k <= size(st.Vhat, 2) ? st.Vhat[:, k] : ones(nr)
     v ./= norm(v)
     xbest = NaN
@@ -918,7 +929,7 @@ function _record_jump_roots!(st::_BucklingSearch, pl::Float64, Jl::Int, pr::Floa
     nodal = mult - length(ids)
     x, v = p, nothing
     if nodal > 0
-        w = ones(length(prob.dofs) + size(prob.border.V, 2)); w ./= norm(w)
+        w = ones(length(prob.dofs) + length(prob.rows)); w ./= norm(w)
         xc = _polish(prob, st.ldl, p, w)
         isfinite(xc) && pl <= xc <= pr && ((x, v) = (xc, w))
     end

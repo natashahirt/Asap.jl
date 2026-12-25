@@ -822,9 +822,12 @@ function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, 
             end
         else
             ur = Φ[fr, i]
-            any(act[a]) && (Y[a] = _border_y(Bλ, ur, who, Int(i)) .* act[a])   # y = 0 off A exactly
+            rows = prob.rows                                   # B's border rows (§9c.3)
+            any(act[a]) && (Y[a][rows] = _border_y(Bλ, ur, who, Int(i)) .* act[a][rows])   # y = 0 off A exactly
         end
-        w = [ur; Y[a]]
+        w = [ur; Y[a][prob.rows]]
+        count(!iszero, Y[a]) == count(!iszero, view(Y[a], prob.rows)) || error(
+            "$who: buckling mode $i has a border part on a slot outside B's pattern (0066 §9c.3).")
         _check_eigenpair(Bλ, Bp, opnorm(Bλ, 1), opnorm(Bp, 1), 0.0, w, who, "buckling mode", Int(i))
         den[a] = dot(w, Bp * w)
         den[a] != 0 || throw(ArgumentError("$who: buckling mode $i has wᵀB′(λ)w = 0."))

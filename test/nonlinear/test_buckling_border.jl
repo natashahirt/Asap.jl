@@ -624,7 +624,23 @@ _bb_rel(a, b) = abs(a - b) / abs(b)
             @test J == Jref.(λs)
             # the counts taken on smaller patterns are unchanged on the grown one (§9c.3)
             @test [Asap._buckling_J(prob, F, λ) for λ in λs] == J
-            @test count(prob.pat) == npat[4]
+            @test count(prob.pat) == npat[4] == length(prob.rows)
+            @test size(Asap._buckling_B(prob, λs[4])[1], 1) == length(prob.dofs) + npat[4]   # a row per pattern slot
+        finally
+            Asap._ssids_free!(F)
+        end
+        # a Newton vector laid out before a growth is extended with zeros for the new rows (§9c.3)
+        prob = Asap._BucklingProblem(m)
+        F = Asap._buckling_ldl(prob)
+        try
+            Asap._buckling_J(prob, F, p1 / 2)                       # empty pattern: B = K
+            v = normalize!(ones(length(prob.dofs) + length(prob.rows)))
+            J, Fb, B = Asap._buckling_count(prob, F, p1 * (1 - 1e-3))  # plane Iy's slot joins
+            @test size(B, 1) > length(v)
+            w = [v; zeros(size(B, 1) - length(v))]
+            x = Asap._buckling_newton(prob, p1 * (1 - 1e-3), Fb, B, v)
+            @test length(v) == size(B, 1)
+            @test x == Asap._buckling_newton(prob, p1 * (1 - 1e-3), Fb, B, w) && v == w
         finally
             Asap._ssids_free!(F)
         end
@@ -632,5 +648,47 @@ _bb_rel(a, b) = abs(a - b) / abs(b)
         r = solve_buckling!(m; n = 4)
         @test _bb_rel(r.load_factors[findfirst(x -> _bb_rel(x, p1) < 1e-6, r.load_factors)], p1) <= _BB_RTOL
         @test _bb_rel(r.load_factors[findfirst(x -> _bb_rel(x, p2) < 1e-6, r.load_factors)], p2) <= _BB_RTOL
+    end
+
+    # ------------------------------------------------------------ 2b-T11
+    @testset "2b-T11: B sized to its pattern counts as B with a row per candidate slot" begin
+        # The oracle is B as built at d7745f3: a row per candidate slot (inactive ones the
+        # decoupled pivot +k), its inertia dense. The search's B has rows for the pattern only,
+        # appended as slots activate; visiting the points downward and upward gives both row
+        # orders, and every count on the grown pattern must equal the oracle's.
+        function full_J(prob, λ)
+            act, dv = Asap._border_state(prob, λ)
+            bd = prob.border
+            W = bd.V * Diagonal([act[i] ? bd.k[i] : 0.0 for i in eachindex(act)])
+            B = [Matrix(Asap._buckling_K(prob, λ; act = act)) Matrix(W); Matrix(transpose(W)) Diagonal(dv)]
+            nneg = count(i -> act[i] && dv[i] < 0, eachindex(act))
+            return Asap._buckling_J0(prob, λ) - nneg + count(<(0), eigvals(Symmetric(B)))
+        end
+        sec = _bb_sec(Iz = 2e-5, Iy = 3e-5)
+        models = [_bb_pinned(_bb_sec()), _bb_braced([_BB_L, _BB_L * (1 + 1e-6)], sec),
+                  _bb_braced(fill(_BB_L, 3), sec), _bb_braced([_BB_L, _BB_L], sec; tilt = 2e-3)]
+        unsorted = false
+        for m in models
+            solve!(m)
+            λr = solve_buckling!(m; n = 6).load_factors
+            pts = sort!(unique(vcat([x * (1 + s * e) for x in λr, s in (-1, 1), e in (1e-9, 1e-6, 1e-3)]...,
+                                    (λr[1:end-1] .+ λr[2:end]) ./ 2)))
+            for order in (reverse(pts), pts)
+                prob = Asap._BucklingProblem(m)
+                F = Asap._buckling_ldl(prob)
+                try
+                    for λ in order
+                        @test Asap._buckling_J(prob, F, λ) == full_J(prob, λ)
+                        @test prob.npat[] == length(prob.rows) == count(prob.pat)
+                    end
+                    @test !isempty(prob.rows)                   # slots joined during the walk
+                    unsorted |= !issorted(prob.rows)
+                    @test [Asap._buckling_J(prob, F, λ) for λ in pts] == [full_J(prob, λ) for λ in pts]
+                finally
+                    Asap._ssids_free!(F)
+                end
+            end
+        end
+        @test unsorted                                         # a walk put rows out of slot order
     end
 end
