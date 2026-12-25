@@ -691,8 +691,10 @@ section properties and load magnitudes (as `displacement_tangent`). Requires
 Throws an `ArgumentError` for a mode in a cluster of nearly repeated load factors or the
 last mode of `r` (request one more), a nodal root that is not a root of the model now
 (backward error of K(λ)φ = 0 > `_EIG_RESULT_RTOL`), a member root that is not one simple
-condition of its member, element forces not post-processed from `model.u`, a model with shell
-elements or non-`Element` frames, and every error of `displacement_adjoint`.
+condition of its member, element forces not post-processed from `model.u`, a model never
+solved or edited since its solve, a model whose last solve was `solve_pdelta!` (its `u` is
+not the first-order state), a model with shell elements or non-`Element` frames, and every
+error of `displacement_adjoint`.
 """
 function buckling_tangent(model::Model, f::StiffnessFactor, r::BucklingResult,
                           modes::AbstractVector{<:Integer}, seeds::AbstractVector{ParameterSeed})
@@ -700,6 +702,9 @@ function buckling_tangent(model::Model, f::StiffnessFactor, r::BucklingResult,
     u = model.u                                             # solve_buckling!'s first-order state
     _require_tangent_backend()
     model._processed || throw(ArgumentError("$who: process! the model and run solve_buckling! first."))
+    model._reactions_from === :linear || throw(ArgumentError(
+        "$who: the model holds a solve_pdelta! state, not the first-order state solve_buckling! " *
+        "writes; the tangent would be taken at the wrong u. Run solve_buckling!(model) again."))
     _check_frames_only(model, who)
     nm = length(r.load_factors)
     size(r.mode_shapes) == (model.nDOFs, nm) || throw(DimensionMismatch(

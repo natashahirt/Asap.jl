@@ -412,6 +412,19 @@ end
         s = [ParameterSeed(frames = [els[1] => (; Iy = 1.0)])]
         @test buckling_tangent(model, f, r, [1, 2], s) isa Matrix{Float64}
         @test_throws ArgumentError buckling_tangent(model, f, r, [3], s)   # last mode
+        # The state must be the first-order one solve_buckling! wrote, on the current edit log
+        # (0067 U-j, critic 25 Dec 2026): a later solve_pdelta! is refused by name; an edit since
+        # the solve by displacement_adjoint's check, which every mode reaches.
+        mp, elp, _ = _es_column()
+        rp = solve_buckling!(mp; n = 3)
+        sp = [ParameterSeed(frames = [elp[1] => (; Iy = 1.0)])]
+        @test buckling_tangent(mp, factor_stiffness(mp), rp, [1], sp) isa Matrix{Float64}
+        solve_pdelta!(mp)
+        @test_throws r"holds a solve_pdelta! state" buckling_tangent(mp, factor_stiffness(mp), rp, [1], sp)
+        mp, elp, _ = _es_column()
+        rp = solve_buckling!(mp; n = 3)
+        mp.loads[1].value = 1.1 .* mp.loads[1].value; update!(mp; loads_only = true)
+        @test_throws r"from before the last update!" buckling_tangent(mp, factor_stiffness(mp), rp, [1], sp)
         # Stale result: a section changed and the model re-processed and re-solved.
         els[2].section = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 2e-5, Iy = 1.2e-5, J = 1e-5, ρ = 7850.0)
         (process!(model); Asap._first_order_state!(model, "test"))
