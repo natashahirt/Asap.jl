@@ -227,7 +227,7 @@
         "modal_participation_tangent" => ["modal_participation_tangent(model::Model, r::ModalResult, modes::AbstractVector{<:Integer}, seeds::AbstractVector{ParameterSeed})"],
         "modal_tangent" => ["modal_tangent(model::Model, r::ModalResult, modes::AbstractVector{<:Integer}, seeds::AbstractVector{ParameterSeed})"],
         "mode_shape_tangent" => ["mode_shape_tangent(model::Model, r::ModalResult, modes::AbstractVector{<:Integer}, seeds::AbstractVector{ParameterSeed})"],
-        "move_zones!" => ["move_zones!(model, shells::AbstractVector{ShellTri3}, regions::Vector{ShellRegion}, moves::AbstractVector{<:Pair{ZoneMap}}; min_angle::Real)"],
+        "move_zones!" => ["move_zones!(model::Model, shells::AbstractVector{ShellTri3}, regions::Vector{ShellRegion}, moves::AbstractVector{<:Pair{ZoneMap}}; min_angle::Real)"],
         "natural_frequencies" => ["natural_frequencies(model::Model; mass_type::MassMatrixType, n_modes::Int64)"],
         "pdelta_adjoint" => ["pdelta_adjoint(model::Model, u::Vector{Float64}, dJdu::AbstractVector{<:Real}, seeds::AbstractVector{ParameterSeed})"],
         "pdelta_demand_adjoint" => ["pdelta_demand_adjoint(model::Model, rows::AbstractVector{RecoveryRow}, W::AbstractVector{<:Real}, seeds::AbstractVector{ParameterSeed})"],

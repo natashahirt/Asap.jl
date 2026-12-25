@@ -35,14 +35,14 @@ function _zm_regions(c1, c2)
             ShellRegion(_ZM_SLAB; id = :rest, family = :heads, holes = [l[3]])]
 end
 
-function _zm_model(c1, c2; h = 0.5, hn = 0.1)
+function _zm_model(c1, c2; h = 0.5, hn = 0.1, processed = true)
     corners = [Node([p[1], p[2], 0.0], :pinned) for p in _ZM_SLAB]
     col = Node([_ZM_C[1], _ZM_C[2], 0.0], :fixed)
     patch = ShellPatch(_zm_rect(c1, c2), _ZM_C, _ZM_HEAD; id = :head)
     shells = Shell(corners, _ZM_SEC; edge_support_type = :pinned, target_edge_length = h, refinement_edge_length = hn,
                    interior_nodes = [col], interior_patches = [patch], regions = _zm_regions(c1, c2))
     m = Model(Node[], shells, AbstractLoad[])
-    process!(m)
+    processed && process!(m)
     return m, shells
 end
 
@@ -141,6 +141,14 @@ _zm_area(s) = (p = s.nodes[1].position; q = s.nodes[2].position; r = s.nodes[3].
         now = [n.position for n in m.nodes]
         @test_throws "zone c7" move_zones!(m, shells, _zm_regions(1.25, 1.25), [zone => _zm_loops(1.25, 1.25)])
         @test all(i -> m.nodes[i].position === now[i], eachindex(m.nodes))
+    end
+
+    @testset "a model never processed is refused before anything moves" begin
+        mu, su = _zm_model(c1, c2; processed = false)
+        zu = zone_map(su, _ZM_C, _zm_loops(c1, c2); id = :c7)
+        now = [n.position for n in zu.nodes]
+        @test_throws r"^move_zones!: the model was never processed" move_zones!(mu, su, _zm_regions(0.5, 0.5), [zu => _zm_loops(0.5, 0.5)])
+        @test all(i -> zu.nodes[i].position === now[i], eachindex(zu.nodes))
     end
 
     @testset "the outline may not move; a zone is moved once" begin

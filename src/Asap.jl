@@ -44,7 +44,6 @@ include("Elements/shell/meshing/mesh_constraints.jl")
 include("Elements/shell/meshing/shell_builders.jl")
 include("Elements/shell/meshing/mesh_refinement.jl")
 include("Elements/shell/meshing/degenerate_shells.jl")
-include("Elements/shell/meshing/zone_move.jl")              # A-191: frozen ring map, column-zone move
 include("Elements/spring.jl")            # Grounded spring elements
 include("Elements/utilities.jl")
 
@@ -82,6 +81,7 @@ include("Model/analysis/model_updates.jl")
 include("Model/analysis/stiffness_scatter.jl")
 include("Model/analysis/sensitivity.jl")
 include("Model/analysis/low_rank.jl")
+include("Elements/shell/meshing/zone_move.jl")   # A-191: frozen ring map, column-zone move (after Model: move_zones!(model::Model, …))
 # RigidLink defines methods on Model and calls process!/post_process!,
 # so it must be included after the Model + analysis includes above.
 include("Elements/rigidlink.jl")         # Rigid kinematic-offset links (master/slave reduction)

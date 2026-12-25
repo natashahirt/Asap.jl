@@ -184,7 +184,8 @@ or the region (step 3): the caller remeshes (a restart point per A-131; graded r
 register A-192). The statics link (0037 D222, 2% per cut) is the
 caller's, after the solve, with the same remedy.
 
-Throws `ArgumentError` naming the zone when `new_loops` does not match the zone's loops in
+Throws `ArgumentError` when the model was never processed (nothing moves), and naming the
+zone when `new_loops` does not match the zone's loops in
 count or vertex counts, has a non-finite vertex, moves the outline (the last loop must
 equal the build's, bitwise) or moves the footprint's centre (the mean of the first loop's
 vertices; register A-204), and when two moves name the same zone or share a node.
@@ -195,8 +196,12 @@ column node to every node of the footprint's triangles), replacing its old links
 `model.links`, then `update!(model; values_only = true)` and [`refactor!`](@ref)
 (proposal 0061: a factor from before the re-link refuses until then).
 """
-function move_zones!(model, shells::AbstractVector{ShellTri3}, regions::Vector{ShellRegion},
+function move_zones!(model::Model, shells::AbstractVector{ShellTri3}, regions::Vector{ShellRegion},
                      moves::AbstractVector{<:Pair{ZoneMap}}; min_angle::Real = deg2rad(20))
+    # before any node moves: the restore's update! would refuse an unprocessed model and
+    # hide this error (critic, 25 Dec 2026)
+    model._processed || throw(ArgumentError(
+        "move_zones!: the model was never processed; call process!(model) first. Nothing moved."))
     ids = [z.id for (z, _) in moves]
     allunique(ids) || throw(ArgumentError("move_zones!: a zone is moved twice: $ids"))
     owner = IdDict{Node, Symbol}()
