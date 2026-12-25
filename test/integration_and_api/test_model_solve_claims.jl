@@ -377,7 +377,7 @@ end
         e = Element(a, b, sec)
         m = Model([a, b], [e], AbstractLoad[NodeForce(b, [0.0, 0.0, -1e3]), LineLoad(e, [0.0, 0.0, -1.0])])
         for kw in ((;), (values_only = true,), (loads_only = true,), (geometry = true,))
-            @test_throws "update!: the model was never processed; call process!(model)" update!(m; kw...)
+            @test_throws "update!: the model was never processed, or its last process! was refused; call process!(model)" update!(m; kw...)
         end
         @test_throws "assemble_mass_matrix!: the model was never processed" Asap.assemble_mass_matrix(m)
         process!(m)                                    # the refusal leaves the model usable

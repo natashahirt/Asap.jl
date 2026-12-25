@@ -156,7 +156,10 @@ using LinearAlgebra
         @test_throws ArgumentError update!(m)
         @test_throws ArgumentError process!(m)
         pop!(m.springs)
-        update!(m)
+        # the refused process! left the model unprocessed (break-it B1): update! refuses it,
+        # by name, and a fresh process! recovers it
+        @test_throws r"last process! was refused" update!(m)
+        process!(m)
         Asap._first_order_state!(m, "test")
         @test m.u[x] ≈ 1000.0 / 2.0e9 rtol = 1e-12
     end

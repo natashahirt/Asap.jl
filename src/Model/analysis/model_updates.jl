@@ -54,8 +54,8 @@ function update!(model::Model; values_only::Bool = false, loads_only::Bool = fal
     # Break-it B1: every mode writes through the DOF numbering process! assigns (element ids,
     # node DOFs, S's pattern); before it they are unassigned and the scatters run @inbounds.
     model._processed || throw(ArgumentError(
-        "update!: the model was never processed; call process!(model) first (it numbers the " *
-        "DOFs every update! writes through)."))
+        "update!: the model was never processed, or its last process! was refused; call " *
+        "process!(model) first (it numbers the DOFs every update! writes through)."))
     hi = loads_only ? _LOADS : geometry ? _GEOMETRY : values_only ? _VALUES : _FULL
     _check_synced(model._log, hi + 1, "update!")   # levels above hi are not covered (0060 §2.4)
     for element in model.frame_elements
