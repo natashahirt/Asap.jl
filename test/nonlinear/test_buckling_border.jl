@@ -530,6 +530,13 @@ _bb_rel(a, b) = abs(a - b) / abs(b)
         @test sort(res.members[hit]) == [0, el.elementID]
         nod = hit[findfirst(i -> res.members[i] == 0, hit)]
         @test norm(res.mode_shapes[b.globalID[1], nod]) > 0.5 * norm(res.mode_shapes[:, nod])
+        # a nodal root on a member's own root is a double root: the tangent refuses either mode
+        # as a cluster before it picks a path (the h path would give the nodal mode the member's
+        # dλ/dp), 0066 critic 25 Dec 2026
+        seed = [ParameterSeed(frames = [el => (; E = 1.0)])]
+        for j in hit
+            @test_throws "cluster" buckling_tangent(m, factor_stiffness(m), m.u, res, [j], seed)
+        end
     end
 
     @testset "2b-T9c: a double nodal root on the pole t = π (Iz = Iy)" begin

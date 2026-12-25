@@ -822,7 +822,7 @@ function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, 
             end
         else
             ur = Φ[fr, i]
-            any(act[a]) && (Y[a] = _border_y(Bλ, ur, who, Int(i)))
+            any(act[a]) && (Y[a] = _border_y(Bλ, ur, who, Int(i)) .* act[a])   # y = 0 off A exactly
         end
         w = [ur; Y[a]]
         _check_eigenpair(Bλ, Bp, opnorm(Bλ, 1), opnorm(Bp, 1), 0.0, w, who, "buckling mode", Int(i))

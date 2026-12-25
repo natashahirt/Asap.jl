@@ -602,15 +602,15 @@ function _buckling_J(prob::_BucklingProblem, F::_SsidsLDL, λ::Float64)
     return J
 end
 
-"""One Newton step on the eigenvalue of A(λ) nearest zero (0062 §4.3): three steps of inverse
-iteration from `v` on SSIDS's factor `F` of A = B(λ) (`v` is updated; 0066 §9c.3, smooth
-across a pole of K), μ = vᵀAv, `λ − μ/(vᵀA′(λ)v)`, `dA(λ)` giving A′(λ). `λ` itself when `F` is `nothing` (A(λ) singular: λ is
-a root, 0066 §9b N6); NaN when the step is not defined (non-finite iterate, zero
-denominator)."""
-function _buckling_newton(λ::Float64, F, K, dA, v::Vector{Float64})
+"""One Newton step on the eigenvalue of B(λ) nearest zero (0062 §4.3): three steps of inverse
+iteration from `v` on SSIDS's factor `F` of B = B(λ) (`v` is updated; 0066 §9c.3, smooth
+across a pole of K), μ = vᵀBv, `λ − μ/(vᵀB′(λ)v)`. `λ` itself when `F` is `nothing` (B(λ)
+singular: λ is a root, 0066 §9b N6); NaN when the step is not defined (non-finite iterate,
+zero denominator)."""
+function _buckling_newton(prob::_BucklingProblem, λ::Float64, F, K, v::Vector{Float64})
     F === nothing && return λ
     _inverse_iterate(F, v) === nothing && return NaN
-    d = dot(v, dA(λ) * v)
+    d = dot(v, _buckling_B(prob, λ; deriv = true)[1] * v)
     d == 0 && return NaN
     return λ - dot(v, K * v) / d
 end
@@ -626,18 +626,17 @@ than this are one double root.
 const _BUCKLING_TAU_CHECK = 1e-10
 
 """
-    _polish(prob, x, v, factor) -> Float64
+    _polish(prob, ldl, x, v) -> Float64
 
-Newton steps on the eigenvalue of K(λ) nearest zero from `x` (vector `v`, updated) until a
-step is below τλ (at most 8): by quadratic convergence that iterate is at the rounding floor
-of the step itself (measured 1e-16 to 1e-13 of λ). `factor(λ) -> (F, K)` is the factor of
-K(λ) (or B(λ)) to solve with, `dA` its derivative ([`_buckling_newton`](@ref)); NaN when it
-does not converge.
+Newton steps on the eigenvalue of B(λ) nearest zero from `x` (vector `v`, updated) until a
+step is below τλ (at most 8), on the factor `ldl` ([`_buckling_newton`](@ref)): by quadratic
+convergence that iterate is at the rounding floor of the step itself (measured 1e-16 to
+1e-13 of λ); NaN when it does not converge.
 """
-function _polish(x::Float64, v::Vector{Float64}, factor, dA)
+function _polish(prob::_BucklingProblem, ldl::_SsidsLDL, x::Float64, v::Vector{Float64})
     for _ in 1:8
-        F, K = factor(x)
-        xn = _buckling_newton(x, F, K, dA, v)
+        J, F, B = _buckling_count(prob, ldl, x)
+        xn = _buckling_newton(prob, x, J < 0 ? nothing : F, B, v)
         isfinite(xn) || return NaN
         abs(xn - x) <= _BUCKLING_TAU * abs(xn) && return xn
         x = xn
@@ -647,13 +646,14 @@ end
 
 """The root returned for the converged bracket `[a, b]` (0062 §4.3): the Newton fixed point
 `xc` polished from `x0` when the count check at xc(1 ∓ `_BUCKLING_TAU_CHECK`) gives `Ja` and
-`Jb` (`count(λ)` the count), else `x0` if inside the bracket, else the midpoint."""
-function _root_in(a::Float64, Ja::Int, b::Float64, Jb::Int, x0::Float64,
-                  v::Vector{Float64}, factor, dA, count)
+`Jb`, else `x0` if inside the bracket, else the midpoint."""
+function _root_in(prob::_BucklingProblem, ldl::_SsidsLDL, a::Float64, Ja::Int, b::Float64,
+                  Jb::Int, x0::Float64, v::Vector{Float64})
     xs = a <= x0 <= b ? x0 : (a + b) / 2
-    xc = _polish(xs, v, factor, dA)
+    xc = _polish(prob, ldl, xs, v)
     t = _BUCKLING_TAU_CHECK
-    isfinite(xc) && count(xc * (1 - t)) == Ja && count(xc * (1 + t)) == Jb && return xc
+    isfinite(xc) && _buckling_J(prob, ldl, xc * (1 - t)) == Ja &&
+        _buckling_J(prob, ldl, xc * (1 + t)) == Jb && return xc
     return xs
 end
 
@@ -734,14 +734,13 @@ function _newton_root!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb:
     v = zeros(nr + size(st.prob.border.V, 2))      # on B: the pencil's vector, zero border
     v[1:nr] = k <= size(st.Vhat, 2) ? st.Vhat[:, k] : ones(nr)
     v ./= norm(v)
-    dB(λ) = _buckling_B(st.prob, λ; deriv = true)[1]
     xbest = NaN
     closed = false
     for _ in 1:200
         J, F, K = _buckling_count(st.prob, st.ldl, x)
         if J >= 0
             J > Ja ? (b = x; Jb = J) : (a = x)
-            xr = _buckling_newton(x, F, K, dB, v)
+            xr = _buckling_newton(st.prob, x, F, K, v)
         else
             xr = x       # K(x) singular: x is a root, closed by the counts below (0066 §9b N6)
         end
@@ -781,8 +780,7 @@ function _newton_root!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb:
             Jhi > Jb && ((b, Jb) = (hi, Jhi))
         end
     end
-    factor(λ) = (c = _buckling_count(st.prob, st.ldl, λ); (c[1] < 0 ? nothing : c[2], c[3]))
-    λr = _root_in(a, Ja, b, Jb, xbest, v, factor, dB, λ -> _buckling_J(st.prob, st.ldl, λ))
+    λr = _root_in(st.prob, st.ldl, a, Ja, b, Jb, xbest, v)
     _push_nodal!(st, λr, Jb - Ja, v)
     return a, b, Jb
 end
@@ -878,8 +876,7 @@ function _record_jump_roots!(st::_BucklingSearch, pl::Float64, Jl::Int, pr::Floa
     x, v = p, nothing
     if nodal > 0
         w = ones(length(prob.dofs) + size(prob.border.V, 2)); w ./= norm(w)
-        factor(λ) = (c = _buckling_count(prob, st.ldl, λ); (c[1] < 0 ? nothing : c[2], c[3]))
-        xc = _polish(p, w, factor, λ -> _buckling_B(prob, λ; deriv = true)[1])
+        xc = _polish(prob, st.ldl, p, w)
         isfinite(xc) && pl <= xc <= pr && ((x, v) = (xc, w))
     end
     nodal > 0 && x < p && _push_nodal!(st, x, nodal, v)
@@ -926,7 +923,6 @@ struct _SsidsInverse
     F::_SsidsLDL
     n::Int
 end
-_SsidsInverse(F::_SsidsLDL) = _SsidsInverse(F, F.n)
 Base.size(op::_SsidsInverse) = (op.n, op.n)
 Base.size(op::_SsidsInverse, ::Int) = op.n
 Base.eltype(::_SsidsInverse) = Float64
