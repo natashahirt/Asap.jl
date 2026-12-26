@@ -449,13 +449,15 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
             # Inf only when j = νtop, an upper bound on the finite eigenvalues (the DOFs with
             # mass): Ritz values the ghost cut dropped may be real eigenvalues (critic A1/B1)
             bound = λ[j] * (1 + 2 * rt)
-            ν = _with_inertia_data(() -> _inertia_count(K .- bound .* B, who, sK),
-                                   _eig_data(:inertia, j, -1, bound))
+            ν = let σ = bound                  # a fresh binding: `bound` is reassigned (no Core.Box)
+                _with_inertia_data(() -> _inertia_count(K .- σ .* B, who, sK), _eig_data(:inertia, j, -1, σ))
+            end
             ν == j == νtop && (bound = Inf)
         else
             bound = λ[j] * (1 + 2 * rt)
-            ν = bound >= λtop ? νtop : _with_inertia_data(() -> _inertia_count(K .- bound .* B, who, sK),
-                                                          _eig_data(:inertia, j, -1, bound))
+            ν = bound >= λtop ? νtop : let σ = bound
+                _with_inertia_data(() -> _inertia_count(K .- σ .* B, who, sK), _eig_data(:inertia, j, -1, σ))
+            end
             bound = min(bound, λtop)
         end
         if ν == j
