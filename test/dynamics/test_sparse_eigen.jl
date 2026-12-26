@@ -598,6 +598,23 @@ end
         @test err isa AsapAnalysisError && err.kind === :nonconvergence && err.data.reason === :unresolved
     end
 
+    @testset "A-1062: the edge cluster's restarts end" begin
+        # the edge cluster (critic, crit66b): 1, …, 17, then four values near 2e14 and four
+        # near 2.9e14 (straddling the ghost cut 1/(16ε) ≈ 2.8e14), mass 1e-40 elsewhere. At
+        # k = 18 the count (21) exceeds the pairs kept (18) and no restart keeps them: the
+        # three restarts end, each start once (a restart rule that never used a start up ran
+        # 111 s on df7397a), and the refusal is :count_above
+        ne = 3000
+        Ke = [collect(1.0:17.0); 2e14 .* (1 .+ 1e-9 .* (1:4)); 2.9e14 .* (1 .+ 1e-9 .* (1:4)); fill(1.0, ne - 25)]
+        Be = [ones(25); fill(1e-40, ne - 25)]
+        Kes = sparse(Diagonal(Ke)); Bes = sparse(Diagonal(Be))
+        Random.seed!(66)
+        t = @elapsed ee = try Asap._certified_lowest(cholesky(Kes), Kes, Bes, 18, Inf, ne, "edge"); nothing catch e; e end
+        @test t < 30                                           # 0.1 s measured
+        @test ee isa AsapAnalysisError && ee.kind === :nonconvergence && ee.data.reason === :count_above &&
+              ee.data.found == 18 && ee.data.counted == 21
+    end
+
     @testset "T15: singular lumped mass (massless DOFs)" begin
         for mt in (MASS_LUMPED, MASS_CONSISTENT)
             m = _se_column(; n = 6, nmass = 4)                    # the top two nodes carry no mass
