@@ -402,6 +402,9 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
     starts = (ones(n), collect(1.0:n) ./ n, randn(MersenneTwister(66), n))
     nev = k + _EIG_EXTRA
     Q = full ? Matrix{Float64}(I, n, n) : _krylov_basis(op, min(nev, n), ones(n), who)
+    # the inertia count below σ, an SSIDS failure in the pencil's shape (`found` pairs)
+    count_at(σ, found) = _with_inertia_data(() -> _inertia_count(K .- σ .* B, who, sK),
+                                            _eig_data(:inertia, found, -1, σ))
     kept = 0                               # pairs kept before the last growth of the basis
     closed = false                         # the next eigenvalue is known past the resolution
     restarts = 0
@@ -421,18 +424,16 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
             m = length(λ)
             v1, restarts = _fresh_start(Q, starts, restarts + 1)
             if !isempty(v1)
-                Qd = _krylov_basis(_ShiftInvert(F, B, Q), min(k - m + _EIG_EXTRA, n - size(Q, 2)), v1, who)
-                Q = Matrix{Float64}(qr(hcat(Q, Qd)).Q)
+                Q = _join_krylov(F, B, Q, v1, k - m + _EIG_EXTRA, who)
                 continue
             end
             σg = isempty(λ) ? λtop : min(λtop, λ[1] / _EIG_GHOST)
-            νg = σg >= λtop ? νtop : let σ = σg
-                _with_inertia_data(() -> _inertia_count(K .- σ .* B, who, sK), _eig_data(:inertia, m, -1, σ))
-            end
+            νg = σg >= λtop ? νtop : count_at(σg, m)
             νg > m && throw(AsapAnalysisError(:nonconvergence,
                 "$who: only $m of the $k eigenvalues asked are resolved, but the inertia count " *
-                "found $νg below $σg: the count was not reached after the $(length(starts)) " *
-                "start vectors (0066 §2.2); ask for at most $m.", _eig_data(:count_above, m, νg, σg)))
+                "found $νg below $σg: the count was not reached after trying $restarts of the " *
+                "$(length(starts)) start vectors (0066 §2.2); ask for at most $m.",
+                _eig_data(:count_above, m, νg, σg)))
             throw(AsapAnalysisError(:nonconvergence,
                 "$who: only $m of the $k eigenvalues asked are resolved: the rest lie more " *
                 "than 1/(16ε) ≈ $(round(1 / _EIG_GHOST; sigdigits = 2)) times λ₁ = $(isempty(λ) ? NaN : λ[1]) " *
@@ -459,8 +460,7 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
                     "$who: eigenvalues $(k)–$(j) form a cluster with no relative gap of $(4rt) and " *
                     "no start vector extends the basis (values $(λ[k:j])).",
                     _eig_data(:cluster, j, -1, λ[j])))
-                Qd = _krylov_basis(_ShiftInvert(F, B, Q), min(max(_EIG_EXTRA, size(Q, 2)), n - size(Q, 2)), v1, who)
-                Q = Matrix{Float64}(qr(hcat(Q, Qd)).Q)
+                Q = _join_krylov(F, B, Q, v1, max(_EIG_EXTRA, size(Q, 2)), who)
                 continue
             end
         end
@@ -471,15 +471,11 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
             # Inf only when j = νtop, an upper bound on the finite eigenvalues (the DOFs with
             # mass): Ritz values the ghost cut dropped may be real eigenvalues (critic A1/B1)
             bound = λ[j] * (1 + 2 * rt)
-            ν = let σ = bound                  # a fresh binding: `bound` is reassigned (no Core.Box)
-                _with_inertia_data(() -> _inertia_count(K .- σ .* B, who, sK), _eig_data(:inertia, j, -1, σ))
-            end
+            ν = count_at(bound, j)
             ν == j == νtop && (bound = Inf)
         else
             bound = λ[j] * (1 + 2 * rt)
-            ν = bound >= λtop ? νtop : let σ = bound
-                _with_inertia_data(() -> _inertia_count(K .- σ .* B, who, sK), _eig_data(:inertia, j, -1, σ))
-            end
+            ν = bound >= λtop ? νtop : count_at(bound, j)
             bound = min(bound, λtop)
         end
         if ν == j
@@ -505,9 +501,16 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
             "$bound but the solve found $j after trying $restarts of the $(length(starts)) start " *
             "vectors on the deflated operator " *
             "(values $(λ[1:j])).", _eig_data(:count_above, j, ν, bound)))
-        Qd = _krylov_basis(_ShiftInvert(F, B, Q), min(ν - j + _EIG_EXTRA, n - size(Q, 2)), v1, who)
-        Q = Matrix{Float64}(qr(hcat(Q, Qd)).Q)
+        Q = _join_krylov(F, B, Q, v1, ν - j + _EIG_EXTRA, who)
     end
+end
+
+"""The orthonormal basis `Q` joined with a Krylov–Schur basis of `nev` more pairs (at most the
+rest of the space) on the operator deflated by `Q`, from the start `v1`."""
+function _join_krylov(F, B::SparseMatrixCSC{Float64, Int}, Q::Matrix{Float64}, v1::Vector{Float64},
+                      nev::Int, who::String)
+    Qd = _krylov_basis(_ShiftInvert(F, B, Q), min(nev, size(Q, 1) - size(Q, 2)), v1, who)
+    return Matrix{Float64}(qr(hcat(Q, Qd)).Q)
 end
 
 """The first of `starts[first:end]` that the orthonormal basis `Q` does not already hold (its
