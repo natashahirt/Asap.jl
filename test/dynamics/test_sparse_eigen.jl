@@ -676,7 +676,8 @@ end
         @test (@test_logs (:warn, r"No valid buckling modes") critical_load_factor(_se_mixed_tension(4))) == Inf
         r = @test_logs (:warn, r"No valid buckling modes") solve_buckling!(_se_mixed_tension(4); n = 3)
         @test isempty(r.load_factors) && r.count == 0
-        @test r.bound == Asap._buckling_cutoff(Asap._BucklingProblem(mm))   # not 2²⁰⁰
+        Asap._first_order_state!(mm, "test")
+        @test r.bound == Asap._buckling_pencil(mm, Asap._first_order_kg(mm), 1)[5]   # λmax, not 2²⁰⁰
     end
 
     @testset "piece 2, T7: roots accumulate below the Engesser cap: n found, certified" begin

@@ -378,7 +378,6 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
     starts = (ones(n), collect(1.0:n) ./ n, randn(MersenneTwister(66), n))
     nev = k + _EIG_EXTRA
     Q = full ? Matrix{Float64}(I, n, n) : _krylov_basis(op, min(nev, n), ones(n), who)
-    restarts = 0
     while true
         λ, Y, Φ = _rayleigh_ritz(op, Q, λtop, K, B)
         # The pencil has only νtop eigenvalues below λtop: any further Ritz value is round-off
@@ -434,16 +433,11 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
             _eig_data(:count_below, j, ν, bound)))
         # Missed eigenvalues below bound: Krylov on (I − QQᵀ)C(I − QQᵀ), joined to the basis,
         # from the next start vector that the basis does not already contain.
-        v1 = Float64[]
-        while restarts < length(starts) && isempty(v1)
-            restarts += 1
-            v = _deflate(Q, starts[restarts])
-            norm(v) > 1e-8 * norm(starts[restarts]) && (v1 = v)
-        end
+        v1 = _fresh_start(Q, starts)
         isempty(v1) && throw(AsapAnalysisError(:nonconvergence,
             "$who: certified eigen solve: the inertia count found $ν eigenvalues below " *
-            "$bound but the solve found $j after $restarts restarts on the deflated operator " *
-            "(values $(λ[1:j])).", _eig_data(:count_above, j, ν, bound)))
+            "$bound but the solve found $j, and no start vector extends the basis on the " *
+            "deflated operator (values $(λ[1:j])).", _eig_data(:count_above, j, ν, bound)))
         Qd = _krylov_basis(_ShiftInvert(F, B, Q), min(ν - j + _EIG_EXTRA, n - size(Q, 2)), v1, who)
         Q = Matrix{Float64}(qr(hcat(Q, Qd)).Q)
     end
@@ -462,7 +456,9 @@ end
 """Ritz values μ of C at or below `_EIG_GHOST`·max|μ| are round-off of C (whose eigenvalues
 carry an absolute error of order ε‖C‖ = ε·max|μ|), not eigenvalues: a massless direction's
 μ ≈ 1e-32 would otherwise be λ ≈ 1e31, or negative (critic A1 on piece 1). 16ε, the
-per-entry floor of the snapshot rules; ENGINEERING JUDGMENT, the count certifies what is kept."""
+per-entry floor of the snapshot rules; ENGINEERING JUDGMENT. A value cut may also be a real
+eigenvalue more than 1/(16ε) times λ₁: the certificate never claims past the pairs kept
+(`Inf` only when they are all νtop), and asking for more throws (critic A1/B1)."""
 const _EIG_GHOST = 16 * eps()
 
 """Rayleigh–Ritz of `op` on the orthonormal basis `Q`: the eigenvalues λ = 1/μ of the pencil
@@ -499,9 +495,9 @@ function _check_pairs(K, B, nK, nB, λ, Y, Φ, j::Int, who::String)
             "$who: eigenpair $i (λ = $(λ[i])) has backward error $η > $(_EIG_RESULT_RTOL).",
             _eig_data(:backward_error, i - 1, -1, λ[i])))
     end
-    G = transpose(view(Y, :, 1:j)) * view(Y, :, 1:j)
-    maximum(abs, G - I; init = 0.0) <= _EIG_RESULT_RTOL || throw(AsapAnalysisError(:nonconvergence,
-        "$who: the Ritz vectors are not orthonormal (max |YᵀY − I| = $(maximum(abs, G - I)))).",
+    E = transpose(view(Y, :, 1:j)) * view(Y, :, 1:j) - I
+    maximum(abs, E; init = 0.0) <= _EIG_RESULT_RTOL || throw(AsapAnalysisError(:nonconvergence,
+        "$who: the Ritz vectors are not orthonormal (max |YᵀY − I| = $(maximum(abs, E)))).",
         _eig_data(:orthonormality, j, -1, λ[j])))
     return nothing
 end

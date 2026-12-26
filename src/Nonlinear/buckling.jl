@@ -83,7 +83,7 @@ starting estimates of the exact frame solve otherwise), through the model's rigi
 (`TᵀST`, `TᵀKgT`, `φ = Tφ_r`; proposal 0061 §3.1). Returns a `BucklingResult`.
 """
 function _solve_buckling_eigen(model::Model, Kg::AbstractMatrix{Float64}, n_requested::Int)
-    eigvals, eigvecs, bound, cnt = _buckling_pencil(model, Kg, n_requested)
+    eigvals, eigvecs, bound, cnt, _ = _buckling_pencil(model, Kg, n_requested)
     if isempty(eigvals)
         @warn "No valid buckling modes found"
         return BucklingResult(Float64[], zeros(model.nDOFs, 0), Int[], bound, cnt)
@@ -111,7 +111,7 @@ end
 const _BUCKLING_MU_CUT = 1e-10
 
 """
-    _buckling_pencil(model, Kg, n) -> (λ, Φ_free, bound, count)
+    _buckling_pencil(model, Kg, n) -> (λ, Φ_free, bound, count, λmax)
 
 The up to `n` smallest positive load factors of the pencil `(S + λ Kg)φ = 0` on the free DOFs
 and their eigenvectors (free DOFs, columns, S-orthonormal), sorted, with their certificate:
@@ -125,7 +125,8 @@ The certified sparse solve (proposal 0066 §2.4): on the stiffness factor, C = L
 round-off, not buckling. The count of `S + λ_max Kg` (SSIDS) gives the number of factors below
 λ_max: none returns an empty result certified "no load factor in (0, λ_max)"; fewer than `n`
 returns those, with that bound. `Kg = 0` returns `(Inf, 0)`. A stiffness that is not
-positive definite throws at the factor (fail loudly).
+positive definite throws at the factor (fail loudly). `λmax` is returned too (`Inf` when
+`Kg = 0`): the exact frame solve's round-off cutoff ([`_buckling_upper`](@ref)).
 """
 function _buckling_pencil(model::Model, Kg::AbstractMatrix{Float64}, n_requested::Int)
     _check_synced(model._log, _VALUES, "solve_buckling!")   # S and K_G hold the inputs (0060)
@@ -149,11 +150,11 @@ function _buckling_pencil(model::Model, Kg::AbstractMatrix{Float64}, n_requested
     B = sparse(-_reduce_pencil(red, Kg))
     none = (Float64[], zeros(n_free, 0))
     ρ = _spectral_radius(f._F, B, "solve_buckling!")
-    ρ == 0 && return none..., Inf, 0                       # no geometric stiffness at all
+    ρ == 0 && return none..., Inf, 0, Inf                  # no geometric stiffness at all
     λmax = 1 / (_BUCKLING_MU_CUT * ρ)
     νtop = _inertia_count(K_r .- λmax .* B, "solve_buckling!", _stiffness_scale(K_r, "solve_buckling!"))
-    νtop == 0 && return none..., λmax, 0                   # nothing compressed below λ_max
-    return _certified_lowest(f._F, K_r, B, min(n_requested, νtop), λmax, νtop, "solve_buckling!")
+    νtop == 0 && return none..., λmax, 0, λmax             # nothing compressed below λ_max
+    return _certified_lowest(f._F, K_r, B, min(n_requested, νtop), λmax, νtop, "solve_buckling!")..., λmax
 end
 
 # =============================================================================
@@ -1093,17 +1094,17 @@ function _inverse_iterate(F, v::Vector{Float64})
 end
 
 """
-    _buckling_upper(prob, λhat, n, count) -> (λhi, Jhi) or nothing
+    _buckling_upper(prob, λhat, λc, n, count) -> (λhi, Jhi) or nothing
 
 A load factor below `λmax` with at least `n` roots under it, `J(λhi) = Jhi ≥ n`
 (`count(λ)` the count): the smaller of the pencil's n-th estimate (a Ritz bound, 0062 A.7) and
 the point where Σ J₀ reaches n (J ≥ J₀), each checked by the count; else the count just below
 `λmax` (fewer than n roots there). `nothing` when nothing is compressed (no positive root).
 Without `λmax` (no shear-flexible member in compression), the count doubles from the last
-estimate up to the pencil's round-off cutoff ([`_buckling_cutoff`](@ref), 0066 §2.7) and
-returns the count there, which is 0 when nothing buckles below it (register A-783).
+estimate up to the pencil's round-off cutoff `λc` (its `λmax`, [`_buckling_pencil`](@ref),
+0066 §2.7; `Inf` when K′(0) = 0) and returns the count there, which is 0 when nothing buckles below it (register A-783).
 """
-function _buckling_upper(prob::_BucklingProblem, λhat::Vector{Float64}, n::Int, count)
+function _buckling_upper(prob::_BucklingProblem, λhat::Vector{Float64}, λc::Float64, n::Int, count)
     τ = _BUCKLING_TAU
     (any(<(0), prob.N0) || nnz(prob.Kgs) > 0) || return nothing
     cap = isfinite(prob.λmax) ? prob.λmax * (1 - 1e-9) : Inf
@@ -1130,7 +1131,6 @@ function _buckling_upper(prob::_BucklingProblem, λhat::Vector{Float64}, n::Int,
         J >= n && return λ, J
     end
     isfinite(cap) && return cap, count(cap)
-    λc = _buckling_cutoff(prob)
     isfinite(λc) || return nothing                # K′(0) = 0: no geometric stiffness at all
     b = isempty(λhat) ? 1.0 : λhat[end]          # no member count: double on J below λc
     while b < λc
@@ -1139,16 +1139,6 @@ function _buckling_upper(prob::_BucklingProblem, λhat::Vector{Float64}, n::Int,
         b *= 2
     end
     return λc, count(λc)
-end
-
-"""The cutoff of the linear pencil (K(0), −K′(0)) of the exact solve, λ_c = 1/(μ_cut),
-μ_cut = `_BUCKLING_MU_CUT`·ρ, ρ the spectral radius of L⁻¹(−K′(0))L⁻ᵀ on the Cholesky factor
-of K(0) (0066 §2.4, as `_buckling_pencil`): a factor above it is round-off, not buckling.
-`Inf` when K′(0) = 0."""
-function _buckling_cutoff(prob::_BucklingProblem)
-    F = cholesky(Symmetric(_buckling_K(prob, 0.0)))
-    ρ = _spectral_radius(F, -_buckling_K(prob, 0.0; deriv = true), "solve_buckling!")
-    return ρ == 0 ? Inf : 1 / (_BUCKLING_MU_CUT * ρ)
 end
 
 """
@@ -1167,9 +1157,9 @@ compressed (no root at any λ).
 function _exact_buckling(model::Model, n::Int)
     prob = _BucklingProblem(model)
     # the pencil's factors are the starting estimates (a frame may have more roots than DOFs)
-    λhat, Vhat, _, _ = _buckling_pencil(model, _first_order_kg(model), min(n, length(prob.dofs)))
+    λhat, Vhat, _, _, λc = _buckling_pencil(model, _first_order_kg(model), min(n, length(prob.dofs)))
     ldl = _buckling_ldl(prob)
-    up = _buckling_upper(prob, λhat, n, λ -> _buckling_J(prob, ldl, λ))
+    up = _buckling_upper(prob, λhat, λc, n, λ -> _buckling_J(prob, ldl, λ))
     st = _BucklingSearch(prob, n, λhat, Vhat, Float64[], Vector{Float64}[], Int[], ldl)
     up === nothing || _isolate!(st, 0.0, 0, up[1], up[2])
     k = _found(st)
