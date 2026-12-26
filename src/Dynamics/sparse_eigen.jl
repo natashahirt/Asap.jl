@@ -358,7 +358,7 @@ and dropped. Proposal 0066 §2.2:
    basis doubles (at least 2 more pairs) from a start it does not hold, until the cluster
    closes or the basis is the whole space. Stop rule: a growth that keeps no new pair met only
    ghost-cut values, so the next eigenvalue lies past the resolution; the cluster closes at j,
-   and the count decides (a count above j then throws `:unresolved`). Fewer than k pairs
+   and the count decides (a count above j restarts as in 5, then throws `:unresolved`). Fewer than k pairs
    throws (F-2, `:unresolved`): a converged basis holds the largest μ, so the missing ones lie
    past the ghost cut, more than 1/`_EIG_GHOST` above λ₁. When every eigenvalue below a finite λtop is found, the bound is λtop and the count
    νtop. For modes (λtop = `Inf`) the count is taken at λ_j(1 + 2·rtol), and the bound is
@@ -445,18 +445,20 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
             "$bound, but $j pairs that pass the residual and orthonormality checks lie below " *
             "it; the count or the factor is wrong (values $(λ[1:j])).",
             _eig_data(:count_below, j, ν, bound)))
-        # Closed by the stop rule: the eigenvalues counted but not kept are ghost-cut, at the
-        # resolution, and no restart can keep them
-        closed && throw(AsapAnalysisError(:nonconvergence,
-            "$who: the inertia count found $ν eigenvalues below $bound but $j are resolved: the " *
-            "rest lie at the solve's resolution, 1/(16ε) ≈ $(round(1 / _EIG_GHOST; sigdigits = 2)) " *
-            "times λ₁ = $(λ[1]) (0066 §2.2); ask for fewer than $(j + 1).",
-            _eig_data(:unresolved, j, ν, bound)))
         # Missed eigenvalues below bound: Krylov on (I − QQᵀ)C(I − QQᵀ), joined to the basis,
         # from the next start vector that the basis does not already contain. Each start once:
         # a Krylov–Schur basis holds converged Schur vectors, not its start, so a start is never
-        # used up by the basis (the bound on the restarts).
+        # used up by the basis (the bound on the restarts). A cluster closed by the stop rule
+        # restarts too: a start vector that misses an eigenspace (one direction of a multiple
+        # eigenvalue) leaves the count above the pairs as well (A-1062 (1)); only once the
+        # restarts are used up do the rest lie at the resolution.
         v1, restarts = _fresh_start(Q, starts, restarts + 1)
+        isempty(v1) && closed && throw(AsapAnalysisError(:nonconvergence,
+            "$who: the inertia count found $ν eigenvalues below $bound but $j are resolved after " *
+            "$restarts restarts: the rest lie at the solve's resolution, 1/(16ε) ≈ " *
+            "$(round(1 / _EIG_GHOST; sigdigits = 2)) times λ₁ = $(λ[1]) (0066 §2.2); ask for " *
+            "fewer than $(j + 1).",
+            _eig_data(:unresolved, j, ν, bound)))
         isempty(v1) && throw(AsapAnalysisError(:nonconvergence,
             "$who: certified eigen solve: the inertia count found $ν eigenvalues below " *
             "$bound but the solve found $j after $restarts restarts on the deflated operator " *

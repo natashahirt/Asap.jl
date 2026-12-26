@@ -598,8 +598,23 @@ end
         @test err isa AsapAnalysisError && err.kind === :nonconvergence && err.data.reason === :unresolved
     end
 
-    @testset "A-1062: the edge cluster's restarts end" begin
-        # the edge cluster (critic, crit66b): 1, …, 17, then four values near 2e14 and four
+    @testset "A-1062: a cluster closed by the stop rule restarts; the edge cluster's restarts end" begin
+        # (1) a double eigenvalue the start vector of ones misses: on a diagonal pencil the two
+        # coordinates of λ = 5 stay bitwise equal through every operation, so the basis holds
+        # (e₁ + e₂)/√2 only, and the growth from the deflated ones (no component along e₁ − e₂)
+        # meets only values above λtop = 9 (cut): the stop rule closes at the 8 pairs found
+        # while the count below λ₈(1 + 2·rtol) is 9. The values above λtop are distinct, so
+        # the Krylov space never breaks down (no unseeded refill). Before A-1062 this threw
+        # :unresolved ("the rest lie at the solve's resolution"); the restart from (1, …, n)/n
+        # finds e₁ − e₂. Oracle: the diagonal itself
+        nh = 400
+        Kh = [1.0, 2.0, 3.0, 4.0, 6.0, 7.0, 8.0, collect(10.0:10.0 + nh - 10)..., 5.0, 5.0]
+        Kd = sparse(Diagonal(Kh)); Bd = sparse(Diagonal(ones(nh)))
+        Random.seed!(66)
+        λh, Φh, bh, ch = Asap._certified_lowest(cholesky(Kd), Kd, Bd, 8, 9.0, 9, "A-1062")
+        @test isapprox(λh, [1.0, 2.0, 3.0, 4.0, 5.0, 5.0, 6.0, 7.0]; rtol = 1e-12)
+        @test 7.0 < bh < 8.0 && ch == 8 == count(<(bh), Kh)
+        # (2) the edge cluster (critic, crit66b): 1, …, 17, then four values near 2e14 and four
         # near 2.9e14 (straddling the ghost cut 1/(16ε) ≈ 2.8e14), mass 1e-40 elsewhere. At
         # k = 18 the count (21) exceeds the pairs kept (18) and no restart keeps them: the
         # three restarts end, each start once (a restart rule that never used a start up ran
