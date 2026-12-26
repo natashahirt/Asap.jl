@@ -684,10 +684,12 @@ function snap_portal!(R)
         md = sub!(sub!(d, "modal"), name)
         md["local_mass_el1"] = _f(local_mass(el; type = t))
         md["global_mass_el1"] = _f(global_mass(el; type = t))
-        md["frequencies_api"] = _f(natural_frequencies(m; n_modes = 4, mass_type = t))
+        # through the record's n (8, above): compare.jl's BOUND check is bitwise, and the
+        # sparse solve (0066) differs at round-off with n; the dense one did not
+        md["frequencies_api"] = _f(natural_frequencies(m; n_modes = 8, mass_type = t)[1:4])
     end
     md = sub!(d, "mode_shapes_api")
-    md["consistent"] = _signfix(modal_analysis(m; n_modes = 3).mode_shapes)
+    md["consistent"] = _signfix(modal_analysis(m; n_modes = 8).mode_shapes[:, 1:3])   # the record's n
     # every node's rotations restrained
     mr, gr = portal_model()
     for n in mr.nodes
