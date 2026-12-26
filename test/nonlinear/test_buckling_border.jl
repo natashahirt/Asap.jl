@@ -224,7 +224,7 @@ _bb_rel(a, b) = abs(a - b) / abs(b)
     # ------------------------------------------------------------ 2b-T2
     @testset "2b-T2: the count through a pole and at the window's edge" begin
         sec = _bb_sec()
-        m = _bb_pinned(sec); solve!(m)
+        m = _bb_pinned(sec); Asap._first_order_state!(m, "test")
         Pm(I, j) = big(pi)^2 * big(_BB_E) * big(I) * j^2 / big(_BB_L)^2
         Jcf(λ) = _bb256(() -> sum(count(j -> Pm(I, j) < big(λ) * _BB_P, 1:20) for I in (sec.Iz, sec.Iy)))
         for I in (sec.Iz, sec.Iy), j in (1, 2), ε in (1e-12, 1e-10, 1e-8, 1e-6), sgn in (-1, 1)
@@ -351,7 +351,7 @@ _bb_rel(a, b) = abs(a - b) / abs(b)
         tilt = 2e-3                                   # just past FRAME_VERTICAL_BAND = 1e-3
         sec = Section(; A = 0.01, E = _BB_E, G = _BB_G, Iz = 2e-5, Iy = 2e-5, J = 1e-5, ρ = 0.0)
         m = _bb_braced([_BB_L, _BB_L * 1.01], sec; rot = (true, false), tilt = tilt)
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         prob = Asap._BucklingProblem(m)
         bd = prob.border
         for e in 1:2
@@ -399,8 +399,8 @@ _bb_rel(a, b) = abs(a - b) / abs(b)
         @test all(p -> any(x -> _bb_rel(x, p) <= _BB_RTOL, res.load_factors), prop)
         # the count across t = 4.1335 (G = 0 of the released element, κ ≈ D_s ≈ 2.7k), against
         # the cubic model's Sylvester count; t² = aλ/(1 − bλ) (0062 A.8)
-        mc = mk(64); solve!(mc)
-        f = mc.freeDOFs
+        mc = mk(64); Asap._first_order_state!(mc, "test")
+        f = mc._freeDOFs
         S = Matrix(mc.S[f, f])
         Kg = zeros(mc.nDOFs, mc.nDOFs)
         for el in mc.frame_elements
@@ -462,7 +462,7 @@ _bb_rel(a, b) = abs(a - b) / abs(b)
         @test res.members[i] == (r == 0 ? m.frame_elements[1].elementID : 0)
         seeds = [ParameterSeed(nodes = [m.nodes[3] => (0.0, 0.0, 1.0)]),
                  ParameterSeed(frames = [m.frame_elements[2] => (; Iy = 1.0)])]
-        d = buckling_tangent(m, factor_stiffness(m), m.u, res, [i], seeds)
+        d = buckling_tangent(m, factor_stiffness(m), res, [i], seeds)
         @test isapprox(d[1, 1], dref[1]; rtol = 1e-9)
         @test isapprox(d[1, 2], dref[2]; rtol = 1e-9)
         # finite differences of solve_buckling! (the same root, central, step 1e-7)
@@ -535,7 +535,7 @@ _bb_rel(a, b) = abs(a - b) / abs(b)
         # dλ/dp), 0066 critic 25 Dec 2026
         seed = [ParameterSeed(frames = [el => (; E = 1.0)])]
         for j in hit
-            @test_throws "cluster" buckling_tangent(m, factor_stiffness(m), m.u, res, [j], seed)
+            @test_throws "cluster" buckling_tangent(m, factor_stiffness(m), res, [j], seed)
         end
     end
 
@@ -591,7 +591,7 @@ _bb_rel(a, b) = abs(a - b) / abs(b)
         @test res.members[i] == m.frame_elements[2].elementID
         seeds = [ParameterSeed(nodes = [m.nodes[3] => (0.0, 0.0, 1.0)]),
                  ParameterSeed(frames = [m.frame_elements[2] => (; E = 1.0)])]
-        d = buckling_tangent(m, factor_stiffness(m), m.u, res, [i], seeds)
+        d = buckling_tangent(m, factor_stiffness(m), res, [i], seeds)
         @test isapprox(d[1, 1], -2 * p2 / L2; rtol = 1e-9)          # d(4π²EI/L²)/dL
         @test isapprox(d[1, 2], p2 / _BB_E; rtol = 1e-9)            # d(4π²EI/L²)/dE
     end
@@ -601,7 +601,7 @@ _bb_rel(a, b) = abs(a - b) / abs(b)
         # Pinned column: plane Iy's and plane Iz's D_s poles (4π²EI/L², a root each) at two λ.
         sec = _bb_sec()                                    # Iz = 2e-5, Iy = 1.2e-5
         m = _bb_pinned(sec)
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         Pe(I) = π^2 * _BB_E * I / _BB_L^2 / _BB_P
         p1, p2 = 4 * Pe(sec.Iy), 4 * Pe(sec.Iz)           # p1 < p2
         # the count of a pinned column: the Euler roots j²Pe strictly below λ, both planes
@@ -679,7 +679,7 @@ _bb_rel(a, b) = abs(a - b) / abs(b)
                   _bb_braced(fill(_BB_L, 3), sec), _bb_braced([_BB_L, _BB_L], sec; tilt = 2e-3)]
         unsorted = false
         for m in models
-            solve!(m)
+            Asap._first_order_state!(m, "test")
             λr = solve_buckling!(m; n = 6).load_factors
             pts = sort!(unique(vcat([x * (1 + s * e) for x in λr, s in (-1, 1), e in (1e-9, 1e-6, 1e-3)]...,
                                     (λr[1:end-1] .+ λr[2:end]) ./ 2)))
@@ -720,7 +720,7 @@ _bb_rel(a, b) = abs(a - b) / abs(b)
         els = [Element(n[1], n[2], sec(1e-2, 2e-5)), Element(n[2], n[3], sec(1e-2, 2e-5)),
                Element(n[1], n[2], sec(1e-18, EIs / 2e11))]
         m = Model(n, els, Asap.AbstractLoad[NodeForce(n[3], [0.0, 0, -1e5])])
-        process!(m); solve!(m)
+        process!(m); Asap._first_order_state!(m, "test")
         λ = solve_buckling!(m; n = 4).load_factors
         @test λ[1] == λ[2] && λ[3] == λ[4] && λ[3] > λ[1]
         @test (λ[3] - λ[1]) / λ[1] < 1e-8

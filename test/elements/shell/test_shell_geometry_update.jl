@@ -5,11 +5,13 @@ Moving a plate's interior nodes and refreshing with update!(geometry = true)
 A column resize moves slab nodes without changing connectivity. The refresh must
 give the model a fresh build of the moved geometry would have: the same element
 areas, the same stiffness K and the same AreaLoad vector (rtol 1e-12), and it keeps
-the symbolic factorization (the next solve is a `:refactor`, not a `:factor`).
+the symbolic factorization (`refactor!` of a factor held across it is a `:refactor`, not
+a `:factor`).
 =#
 
 using Test
 using Asap
+using Asap: bending_moments, get_nodes   # internal (0067: not exported)
 using LinearAlgebra
 
 @testset "update!(geometry = true) on a moved plate equals a fresh build" begin
@@ -21,8 +23,8 @@ using LinearAlgebra
     shells = Shell(corners, sec; edge_support_type = :pinned, target_edge_length = 0.5, interior_nodes = [col])
     nodes = get_nodes(shells)
     model = Model(nodes, shells, Asap.AbstractLoad[AreaLoad(shells, q)])
-    solve!(model)
-    factor = model._factor
+    Asap._first_order_state!(model, "test")
+    factor = factor_stiffness(model)
 
     # Move every free interior node by a deterministic in-plane offset (≤ 0.08 m,
     # under a sixth of the 0.5 m mesh size, so no triangle inverts).
@@ -40,7 +42,7 @@ using LinearAlgebra
     fresh_shells = [ShellTri3(Tuple(copies[nd] for nd in s.nodes), s.section; id = s.id) for s in shells]
     fresh = Model([copies[nd] for nd in nodes], fresh_shells,
                   Asap.AbstractLoad[AreaLoad(fresh_shells, q)])
-    solve!(fresh)
+    Asap._first_order_state!(fresh, "test")
 
     @test [s.area for s in shells] ≈ [s.area for s in fresh_shells] rtol = 1e-12
     @test sum(s.area for s in shells) ≈ 12.0 rtol = 1e-12
@@ -48,10 +50,12 @@ using LinearAlgebra
     @test norm(model._P - fresh._P) <= 1e-12 * norm(fresh._P)
     @test sum(model._P[3:6:end]) ≈ -q * 12.0 rtol = 1e-12        # AreaLoad total, N
 
-    # The symbolic factorization is kept: the next solve refactors numerically.
-    kinds, _ = factor_events(() -> solve!(model), () -> model._factor)
+    # The symbolic factorization is kept: refactor! of the held factor is numeric only.
+    F0 = factor._F
+    kinds, _ = factor_events(() -> refactor!(factor, model), () -> factor)
     @test kinds == [:refactor]
-    @test model._factor === factor
+    @test factor._F === F0
+    Asap._first_order_state!(model, "test")
     @test norm(model.u - fresh.u) <= 1e-10 * norm(fresh.u)
 end
 
@@ -68,14 +72,14 @@ end
                        Node([4.0, 3.0, 0.0], :pinned), Node([0.0, 3.0, 0.0], :pinned)]
             shells = Shell(corners, sec; edge_support_type = :pinned, target_edge_length = 0.5)
             model = Model(get_nodes(shells), shells, Asap.AbstractLoad[AreaLoad(shells, 5e3)])
-            solve!(model)
+            Asap._first_order_state!(model, "test")
             Br0 = [copy(s._Br) for s in model.shell_elements]
             M0 = [bending_moments(s, model.u) for s in model.shell_elements]
             @test maximum(norm, M0) > 1.0                       # the plate bends
             for cover! in (m -> update!(m; values_only = true), m -> update!(m; geometry = true),
                            m -> update!(m), m -> process!(m))
                 cover!(model)
-                solve!(model)
+                Asap._first_order_state!(model, "test")
                 @test all(s._Br == b for (s, b) in zip(model.shell_elements, Br0))
                 @test all(bending_moments(s, model.u) ≈ m0
                           for (s, m0) in zip(model.shell_elements, M0))

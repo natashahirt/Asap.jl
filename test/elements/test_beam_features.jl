@@ -13,6 +13,8 @@ All tolerances are TIGHT - these tests validate actual correctness.
 
 using Test
 using Asap
+using Asap: assemble_mass_matrix, has_eccentricity, is_bernoulli_euler, is_timoshenko,
+    n_elements   # internal (0067: not exported)
 using Unitful
 using LinearAlgebra
 

@@ -43,7 +43,7 @@ _mom(p, f, o) = cross(collect(p .- o), collect(f))
         model = Model([base, W, T], [Element(W, T, sec)], [NodeForce(T, f)])
         links = [RigidLink(base, W)]
         link!(model, links)
-        solve!(model)
+        Asap._first_order_state!(model, "test")
 
         expected = [-P, 0.0, P, 0.0, -(L * P + e * P), 0.0]   # (−1000, 0, 1000, 0, −3500, 0)
         @test isapprox(model.reactions[base.globalID], expected; rtol = 1e-10, atol = 1e-8)
@@ -57,7 +57,7 @@ _mom(p, f, o) = cross(collect(p .- o), collect(f))
                           [model.loads])
         D = demands!(zeros(6, 1), rm, f, solve(f, load_matrix(model, f, [model.loads])))
         @test isapprox(D[:, 1], model.reactions[base.globalID]; rtol = 1e-12, atol = 1e-9)
-        @test_throws DimensionMismatch demands!(zeros(6, 1), rm, f, zeros(length(f._dofs) - 1, 1))
+        @test_throws DimensionMismatch demands!(zeros(6, 1), rm, f, zeros(length(solve_dofs(f)) - 1, 1))
     end
 
     # -------------------------------------------------------------------------
@@ -83,7 +83,7 @@ _mom(p, f, o) = cross(collect(p .- o), collect(f))
                                [NodeForce(Mn, [0.0, Q, -P])])
             links = [RigidLink(Anode, W; release = release)]
             link!(model, links)
-            solve!(model)
+            Asap._first_order_state!(model, "test")
             return model, Anode, Mn, T
         end
         model, Anode, Mn, T = build((false, false, false, false, true, false))
@@ -112,13 +112,13 @@ _mom(p, f, o) = cross(collect(p .- o), collect(f))
         model = Model([base, C, W], [Element(base, C, sec)], [NodeForce(W, [0.0, 0.0, -P])])
         links = [RigidLink(C, W)]
         link!(model, links)
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         @test isapprox(model.reactions[base.globalID], [0.0, 0.0, P, 0.0, -e * P, 0.0];
                        rtol = 1e-9, atol = 1e-6)
         # Bit-identical to the unreduced formula on a support row G does not touch.
         d = base.globalID
-        @test model.reactions[d] == (model.S * model.u .- model._P .+ model._Pf)[d]
+        @test model.reactions[d] == (model.S * model.u .- load_vector(model))[d]
     end
 
     # -------------------------------------------------------------------------
@@ -145,7 +145,7 @@ _mom(p, f, o) = cross(collect(p .- o), collect(f))
         model = Model([A1, A2, W1, W2, T1, T2], [c1, c2, bm], loads)
         links = [RigidLink(A1, W1), RigidLink(A2, W2)]
         link!(model, links)
-        solve!(model)
+        Asap._first_order_state!(model, "test")
 
         assert_equilibrium(model)   # line load summed from its definition, not from Pf
 

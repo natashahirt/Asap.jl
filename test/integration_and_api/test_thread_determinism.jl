@@ -100,7 +100,7 @@ end
                   Asap.AbstractLoad[NodeForce(b, [1e3, 0.0, 0.0])])
         process!(m)
         f = factor_stiffness(m)
-        Fs = [reshape(collect(range(1.0, 2.0; length = length(f._dofs))) .* (1 + 0.1k), :, 1)
+        Fs = [reshape(collect(range(1.0, 2.0; length = length(solve_dofs(f)))) .* (1 + 0.1k), :, 1)
               for k in 0:15]
         serial = [solve(f, F) for F in Fs]
         par = fetch.([Threads.@spawn solve(f, Fs[k]) for k in 1:16])

@@ -8,6 +8,7 @@
 # arguments, TypeError/ArgumentError for keywords and seeds); call-site conversions
 # are checked against hand SI values from the exact definitions below.
 
+using Asap: ElementInternalForces   # internal (0067: not exported)
 @testset "SI inputs only" begin
     @test Base.get_extension(Asap, :AsapUnitfulExt) === nothing   # deleted (D17), even with Unitful loaded
 
@@ -122,6 +123,19 @@
         @test_throws MethodError ShellPatch(1.0u"m", 1.0u"m", 1.0u"m", 1.0u"m", sec)
     end
 
+    @testset "ShellPatch takes any Real (0067 U-f, A-41 (i))" begin
+        sec = ShellSection(; t = 0.2, E = 3e10, ν = 0.2, ρ = 0.0)
+        r = ShellPatch(2.0, 1.0, 1.0, 0.5, sec; id = :col)
+        ri = ShellPatch(2, 1, 1, 1 // 2, sec; id = :col)              # Int and Rational
+        @test ri.vertices == r.vertices && ri.center === r.center && ri.id === :col
+        @test ri.vertices isa Vector{Tuple{Float64, Float64}}
+        p = ShellPatch([(0.0, 0.0), (2.0, 0.0), (0.0, 1.0)], sec)
+        pi_ = ShellPatch([(0, 0), (2, 0), (0, 1)], sec)               # Int vertices
+        @test pi_.vertices == p.vertices && pi_.center === p.center
+        @test pi_.vertices isa Vector{Tuple{Float64, Float64}}
+        @test_throws MethodError ShellPatch([(0.0u"m", 0.0u"m"), (2.0u"m", 0.0u"m"), (0.0u"m", 1.0u"m")], sec)
+    end
+
     @testset "Element eccentricity (SI), Spring, ShellTri3" begin
         # (axial offsets are refused, C-9, so the converted lengths go in the transverse slots)
         e = Element(n1, n2, el.section; eccentricity = (0.0, 0.0, ustrip(u"m", 1.0u"ft"), ustrip(u"m", 2.0u"inch")))
@@ -157,7 +171,7 @@
         @test ps.frames[1][2][3] ≈ inch^2 rtol = rtol
         @test ps.frames[1][2][4] ≈ inch^4 rtol = rtol
         # Shell seeds are tangents of the section fields (16 Dec 2026): dm = ρ·dt.
-        @test ps.shells[1][2].m ≈ 2400.0 * 1e-3 rtol = 1e-14
+        @test ps._shells[1][2].m ≈ 2400.0 * 1e-3 rtol = 1e-14
         @test ps.loads[1][2][3] ≈ kip / ft rtol = rtol
     end
 

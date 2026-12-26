@@ -33,6 +33,7 @@ models, K(λ) = S + Σ_e ΔK_e(λN⁰_e). References:
 
 using Test
 using Asap
+using Asap: critical_load_factor, geometric_stiffness, has_eccentricity   # internal (0067: not exported)
 using LinearAlgebra
 using Unitful
 
@@ -64,8 +65,8 @@ end
 
 """The `k` smallest positive roots of the cubic pencil (S + λK_G)φ = 0 (after `solve!`)."""
 function _bx_cubic_λ(m, k)
-    solve!(m)
-    f = m.freeDOFs
+    Asap._first_order_state!(m, "test")
+    f = m._freeDOFs
     S = Matrix(m.S[f, f]); G = -_bx_cubic_Kg(m)[f, f]
     μ = eigvals(Symmetric((G + G') / 2), Symmetric((S + S') / 2))
     return sort(1 ./ filter(>(0), μ))[1:k]
@@ -73,7 +74,7 @@ end
 
 """Sylvester count of the cubic pencil at λ: negative eigenvalues of S + λK_G (after `solve!`)."""
 function _bx_cubic_count(m, λ)
-    f = m.freeDOFs
+    f = m._freeDOFs
     K = Matrix(m.S[f, f]) + λ * _bx_cubic_Kg(m)[f, f]
     return count(<(0), eigvals(Symmetric((K + K') / 2)))
 end
@@ -297,7 +298,7 @@ end
         for mk in (n -> portal(n), n -> portal(n; release = :pinned))
             m1 = mk(1); r = solve_buckling!(m1; n = 6)
             prob = Asap._BucklingProblem(m1); ldl = Asap._buckling_ldl(prob)
-            m64 = mk(64); solve!(m64)
+            m64 = mk(64); Asap._first_order_state!(m64, "test")
             λs = [0.5r.load_factors[1]; (r.load_factors[1:end-1] .+ r.load_factors[2:end]) ./ 2]
             for λ in λs
                 any(abs.(r.load_factors ./ λ .- 1) .< 1e-3) && continue   # away from roots
@@ -323,7 +324,7 @@ end
         r = solve_buckling!(m; n = 2)
         ref = π^2 * _BX_E * 1.5e-5 / (4 * 9.0 * _BX_P)
         @test r.load_factors ≈ [ref, ref] rtol = 1e-10
-        Φ = r.mode_shapes[m.freeDOFs, :]
+        Φ = r.mode_shapes[m._freeDOFs, :]
         @test rank(Φ; rtol = 1e-8) == 2
         prob = Asap._BucklingProblem(m)
         for i in 1:2
@@ -349,7 +350,7 @@ end
         @test length(r.load_factors) == 2
         @test r.load_factors[1] == r.load_factors[2]                      # one root, twice
         @test r.load_factors ≈ [ref(sec.Iy), ref(sec.Iz)] rtol = 1e-10
-        Φ = r.mode_shapes[m.freeDOFs, :]
+        Φ = r.mode_shapes[m._freeDOFs, :]
         @test rank(Φ; rtol = 1e-8) == 2
         prob = Asap._BucklingProblem(m)
         for i in 1:2
@@ -358,7 +359,7 @@ end
         # The pair spans both single modes: the two separated modes of the 2e-6 model (the
         # same DOFs, sway in each plane) lie in span(Φ).
         ms = _bx_column(:cantilever, _bx_sec(Iz = 1.5e-5 * (1 + 2e-6), Iy = 1.5e-5))
-        Ψ = solve_buckling!(ms; n = 2).mode_shapes[ms.freeDOFs, :]
+        Ψ = solve_buckling!(ms; n = 2).mode_shapes[ms._freeDOFs, :]
         Q = Matrix(qr(Φ).Q)[:, 1:2]
         for j in 1:2
             ψ = Ψ[:, j] / norm(Ψ[:, j])
@@ -382,7 +383,7 @@ end
         ldl = Asap._buckling_ldl(prob)
         Jb = Asap._buckling_count(prob, ldl, b)[1]
         @test Jb == 2
-        st = Asap._BucklingSearch(prob, 1, [r.load_factors[2]], reshape(r.mode_shapes[m.freeDOFs, 2], :, 1),
+        st = Asap._BucklingSearch(prob, 1, [r.load_factors[2]], reshape(r.mode_shapes[m._freeDOFs, 2], :, 1),
                                   Float64[], Vector{Float64}[], Int[], ldl)
         Asap._isolate!(st, 0.0, 0, b, Jb)
         @test st.λ ≈ [ref] rtol = 1e-10
@@ -410,7 +411,7 @@ end
         loads = AbstractLoad[NodeForce(node(i, nz), ustrip.(u"N", [0.0, 0.0, -1e4] .* u"N")) for i in 0:nx]
         m = Model(nodes, frames, shells, loads)
         r = solve_buckling!(m; n = 3)
-        fr = m.freeDOFs
+        fr = m._freeDOFs
         N0 = [Asap._element_axial_force(el.forces) for el in m.frame_elements]
         Kgs = zeros(m.nDOFs, m.nDOFs)
         for sh in m.shell_elements
@@ -452,7 +453,7 @@ end
         @test all(r.members[j] != m.frame_elements[1].elementID for j in 1:length(r.load_factors))
         seeds = [ParameterSeed(frames = [m.frame_elements[2] => (; Iz = 1.0)]),
                  ParameterSeed(frames = [m.frame_elements[1] => (; Iz = 1.0)])]
-        d = buckling_tangent(m, factor_stiffness(m), m.u, r, [i], seeds)
+        d = buckling_tangent(m, factor_stiffness(m), r, [i], seeds)
         @test d[1] ≈ λe / 2e-5 rtol = 1e-8
         @test abs(d[2]) <= 1e-8 * λe / 2e-5
     end

@@ -35,6 +35,7 @@ force of the state, `N(u)`; the P-δ term along the member). Before A-469 the fo
 
 using Test
 using Asap
+using Asap: ElementInternalForces, geometric_stiffness   # internal (0067: not exported)
 using LinearAlgebra
 using SparseArrays: sparse, spzeros, nnz, nonzeros, rowvals
 
@@ -80,7 +81,7 @@ end
         m, els = _a469_frame()
         res = solve_pdelta!(m; max_iter = 50, tol = 1e-13)
         g = _a469_gather(m)
-        free = m.freeDOFs
+        free = m._freeDOFs
         fixed = setdiff(1:m.nDOFs, free)
         scale = maximum(abs, m._P)
         # The P-Δ residual of the state, the accuracy equilibrium can have (P − Pf(N): the
@@ -88,7 +89,7 @@ end
         # from the first-order Pf, `_pdelta_load_shift!` without touching the end forces).
         Kg = assemble_geometric_stiffness(m)
         dPf = Asap._pdelta_load_shift!(m, false)
-        resid = norm(((m.S + Kg) * m.u)[free] - (m._P - m._Pf - dPf)[free])
+        resid = norm(((m.S + Kg) * m.u)[free] - (load_vector(m) - dPf)[free])
         @test resid <= 1e-12 * norm(m._P)
         # Free nodes: Σ member end forces = applied nodal load.
         @test norm(g[free] - m._P[free]) <= 1e-10 * scale
@@ -225,7 +226,7 @@ end
         @test_throws ArgumentError Asap.ElementForceAndDisplacement(el, m, Asap.AbstractLoad[])
         # Linear state: a subset is accepted and is the first-order kernel on it.
         m2, els2 = _a469_frame()
-        solve!(m2)
+        Asap._first_order_state!(m2, "test")
         e2 = els2[3]
         H = ElementInternalForces(e2, m2, Asap.AbstractLoad[]; resolution = 7)
         o2 = Asap._internal_forces!(Asap._forces_out(7), e2, m2.u[e2.globalID], Asap.AbstractLoad[],
@@ -269,7 +270,7 @@ end
 
     @testset "4. linear states and factors: the first-order kernel" begin
         m, els = _a469_frame()
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         for el in els
             ue = m.u[el.globalID]
             @test el.forces == el.R * (el.K * ue .+ el.Q)

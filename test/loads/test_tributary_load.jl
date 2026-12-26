@@ -1,4 +1,5 @@
 using Asap
+using Asap: intensities   # internal (0067: not exported)
 using Test
 using Unitful
 
@@ -34,13 +35,13 @@ using Unitful
     # Solve with TributaryLoad
     model = Model(nodes, elements, [trib_load])
     planarize_xy!(model)
-    solve!(model)
+    Asap._first_order_state!(model, "test")
     assert_equilibrium(model)
     
     # For uniform load w=1000 N/m on L=10m fixed-fixed beam:
     # Each vertical reaction = wL/2 = 5000 N
     # Fixed-end moment = wL²/12 = 8333.33 N*m
-    reactions = model.reactions[model.fixedDOFs]
+    reactions = model.reactions[model._fixedDOFs]
     nonzero_reactions = reactions[reactions .!= 0]
     
     # Check vertical reactions (should be ~5000 N each)
@@ -99,13 +100,13 @@ using Unitful
     
     model_trap = Model([n1_trap, n2_trap], [e_trap], [trib_trap])
     planarize_xy!(model_trap)
-    solve!(model_trap)
+    Asap._first_order_state!(model_trap, "test")
     assert_equilibrium(model_trap)
     
     # Extract reactions (planarized 2D: Fy, Mz at each node)
     # In Asap's convention for planarized model with load in -Z → -Y:
     # fixedDOFs order: [Fy1, Mz1, Fy2, Mz2]
-    reactions_trap = model_trap.reactions[model_trap.fixedDOFs]
+    reactions_trap = model_trap.reactions[model_trap._fixedDOFs]
     nonzero_trap = reactions_trap[reactions_trap .!= 0]
     
     println("Trapezoidal load intensities: ", intensities(trib_trap), " N/m")

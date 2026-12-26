@@ -79,7 +79,7 @@ using LinearAlgebra: norm
         model = Model(nodes, elements, loads)
         
         # First-order analysis
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         u_first_order = maximum(abs.(model.u))
         
@@ -215,7 +215,7 @@ using LinearAlgebra: norm
         m = Model(n, els, loads)
         res = solve_pdelta!(m; max_iter = 50, tol = 1e-13)
         @test res.iterations >= 3                        # K_G changes between iterations
-        free = m.freeDOFs
+        free = m._freeDOFs
         fixed = setdiff(1:m.nDOFs, free)
         # (a) horizontal force balance, X and Y
         for c in (1, 2)
@@ -226,7 +226,7 @@ using LinearAlgebra: norm
         # (c) equilibrium of S + K_G(u) on the free DOFs, the load P − Pf(N) (member
         # loads' fixed-end forces at the state's axial forces, 0062 §3)
         Kg = assemble_geometric_stiffness(m)
-        F = m._P[free] - m._Pf[free] - Asap._pdelta_load_shift!(m, false)[free]
+        F = load_vector(m)[free] - Asap._pdelta_load_shift!(m, false)[free]
         @test norm(((m.S + Kg) * m.u)[free] - F) <= 1e-12 * norm(F)
         # (b) base moment of a four-element cantilever
         H = 5e3; P = 200e3; L = 4.0                       # N, N, m
@@ -238,6 +238,27 @@ using LinearAlgebra: norm
         @test Δtop > 0
         @test isapprox(-mc.reactions[nc[1].globalID[5]], H * L + P * Δtop; rtol = 1e-12)
         @test P * Δtop > 1e-2 * H * L                     # the P-Δ term is not negligible
+    end
+
+    @testset "assemble_geometric_stiffness reads a public solve's state only (0067 U-a)" begin
+        # a four-element cantilever, no links: the state must still be the one asked for
+        sec = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 1e-4, J = 1e-5, ρ = 7850.0)   # SI
+        function cant()
+            nc = [Node([0.0, 0.0, 1.0 * i], i == 0 ? :fixed : :free) for i in 0:4]   # m
+            return Model(nc, Element[Element(nc[i], nc[i + 1], sec) for i in 1:4],
+                         Asap.AbstractLoad[NodeForce(nc[5], [5e3, 0.0, -200e3])])     # N
+        end
+        m = cant(); process!(m)
+        @test_throws r"never solved" assemble_geometric_stiffness(m)                    # never solved
+        m = cant(); solve_buckling!(m; n = 1)
+        K1 = assemble_geometric_stiffness(m; state = :first_order)
+        @test K1 == assemble_geometric_stiffness(m) && count(!iszero, K1) > 0
+        @test_throws r"holds a linear solve's state" assemble_geometric_stiffness(m; state = :pdelta)
+        m.loads[1].value = [6e3, 0.0, -200e3]; update!(m; loads_only = true)            # edited since
+        @test_throws r"from before the last update!" assemble_geometric_stiffness(m; state = :first_order)
+        m = cant(); solve_pdelta!(m; max_iter = 50, tol = 1e-12)
+        @test_throws r"holds a solve_pdelta! state" assemble_geometric_stiffness(m; state = :first_order)
+        @test assemble_geometric_stiffness(m; state = :pdelta) == assemble_geometric_stiffness(m)
     end
 
     @testset "non-finite state throws (A-8 1d)" begin
@@ -296,7 +317,7 @@ using LinearAlgebra: norm
         end
         λ = solve_buckling!(portal(1e3, 0.0); n = 1).load_factors[1] * 1e3   # critical P per column, N
         pm = portal(0.98λ, 0.098λ)                       # iteration 1's factor: first-order K_G
-        solve!(pm)
+        Asap._first_order_state!(pm, "test")
         @test factor_stiffness(pm; geometric_stiffness = assemble_geometric_stiffness(pm)) isa Asap.StiffnessFactor
         @test occursin("at or beyond the first elastic buckling load",
                        errmsg(() -> solve_pdelta!(portal(0.98λ, 0.098λ); max_iter = 50, tol = 1e-10)))
@@ -305,7 +326,7 @@ using LinearAlgebra: norm
         mi = portal(0.98λ, 0.098λ)
         ei = try; solve_pdelta!(mi; max_iter = 50, tol = 1e-10); nothing; catch err; err; end
         @test ei isa AsapAnalysisError && ei.kind === :indefinite
-        ref = portal(0.98λ, 0.098λ); solve!(ref)
+        ref = portal(0.98λ, 0.098λ); Asap._first_order_state!(ref, "test")
         @test mi.u == ref.u && mi.reactions == ref.reactions && mi._reactions_from === :linear
         @test [x.forces for x in mi.frame_elements] == [x.forces for x in ref.frame_elements]
         solve_pdelta!(portal(0.98λ, 0.0098λ); max_iter = 50, tol = 1e-10)
@@ -348,7 +369,7 @@ using LinearAlgebra: norm
         e = try; solve_pdelta!(bar(Pcr)); nothing; catch err; err; end
         @test e isa AsapAnalysisError && e.kind === :indefinite
         # The same refusal on the direct factor path, which had the LDLᵀ/LU fallbacks
-        m = bar(1.01Pcr); process!(m); solve!(m)
+        m = bar(1.01Pcr); process!(m); Asap._first_order_state!(m, "test")
         Kg = assemble_geometric_stiffness(m)
         @test_throws AsapAnalysisError factor_stiffness(m; geometric_stiffness = Kg)
     end
@@ -368,7 +389,7 @@ using LinearAlgebra: norm
         end
         catch_err(f) = try; f(); nothing; catch err; err; end
         function first_order_state_kept(m, P)
-            ref = bar2(P); solve!(ref)
+            ref = bar2(P); Asap._first_order_state!(ref, "test")
             @test m.u == ref.u                                   # bitwise the linear solve
             @test m.reactions == ref.reactions
             @test m._reactions_from === :linear

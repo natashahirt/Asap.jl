@@ -22,6 +22,7 @@ off-cut nodes (forces and moments about O), as in `test_cut_rows.jl` C2.
 
 using Test
 using Asap
+using Asap: footprint_links   # internal (0067: not exported)
 using LinearAlgebra
 
 const _RC_TOL = 1e-9
@@ -270,7 +271,7 @@ end
             end
             mp = Model(Node[], shells, pre)
             process!(mp)
-            solve!(mp)
+            Asap._first_order_state!(mp, "test")
             Kg = assemble_geometric_stiffness(mp)
             tri = region_triangles(shells, regions)
             cuts = [region_cut(mp, shells, regions, tri, :L, [2])]
@@ -303,7 +304,7 @@ end
             column = Element(base, col, colsec; release = :fixedfree)
             mf = Model([base], [column], shells, AbstractLoad[AreaLoad(shells, 2e5)])
             process!(mf)
-            solve!(mf)
+            Asap._first_order_state!(mf, "test")
             fg = factor_stiffness(mf; geometric_stiffness = assemble_geometric_stiffness(mf))
             tri = region_triangles(shells, regions)
             cuts = [region_cut(mf, shells, regions, tri, :L, [2])]

@@ -26,6 +26,7 @@ Tolerance 1e-9 of the largest term (0037 §4). Plain SI: m, N, Pa.
 =#
 
 using Asap, Test, LinearAlgebra
+using Asap: footprint_links   # internal (0067: not exported)
 
 const _CL_TOL = 1e-9
 const _CL_SEC = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)
@@ -158,7 +159,7 @@ function _cl_link_term(m, cut, x, rhs, K, links)
         s = Int(offcut[l.nodeB.nodeID]) - Int(offcut[l.nodeA.nodeID])
         s == 0 && continue
         gid = l.nodeB.globalID
-        f = [(l.release[k] || !m.DOFs[gid[k]]) ? 0.0 : r[gid[k]] for k in 1:6]
+        f = [(l.release[k] || !m._DOFs[gid[k]]) ? 0.0 : r[gid[k]] for k in 1:6]
         out .+= s .* _cl_about(cut, l.nodeB.position, f[1:3], f[4:6])
     end
     return out
@@ -301,7 +302,7 @@ end
                      AbstractLoad[AreaLoad(filter(s -> _cl_centroid(s)[1] > 4.0, shells), 2.0e3)]]
             Kg = nothing
             if kg
-                solve!(m)
+                Asap._first_order_state!(m, "test")
                 Kg = assemble_geometric_stiffness(m; state = :first_order)   # links (A-765)
             end
             f = kg ? factor_stiffness(m; geometric_stiffness = Kg) : factor_stiffness(m)

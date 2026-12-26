@@ -8,6 +8,7 @@ Validates against analytical solutions and FinEtools reference behavior.
 
 using Test
 using Asap
+using Asap: get_nodes, rotational_stiffness, spring_stiffness, translational_stiffness   # internal (0067: not exported)
 using Unitful
 using LinearAlgebra
 
@@ -70,12 +71,12 @@ using LinearAlgebra
             [NodeForce(n2, ustrip.(u"N", [1000.0u"N", 0.0u"N", 0.0u"N"]))],
         )
 
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         @test model.u[n2.globalID[1]] ≈ 1.0e-6
 
         add_springs!(model, Spring(n2; kx = 1.0e9))
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         @test model.u[n2.globalID[1]] ≈ 5.0e-7
     end
@@ -91,7 +92,7 @@ using LinearAlgebra
         process!(m)
         sp = Spring(n2; kx = kx)
         add_springs!(m, sp)
-        solved && solve!(m)
+        solved && Asap._first_order_state!(m, "test")
         return m, sp, n2.globalID[1]
     end
 
@@ -103,7 +104,7 @@ using LinearAlgebra
             @test m.u[x] ≈ 1000.0 / 2.0e9 rtol = 1e-12
             sp.stiffness = _with(sp.stiffness, 1, 3.0e9)
             rebuild(m)
-            solve!(m)
+            Asap._first_order_state!(m, "test")
             assert_equilibrium(m)
             @test m.u[x] ≈ 1000.0 / 4.0e9 rtol = 1e-12
             @test m.u == bar(3.0e9)[1].u
@@ -113,16 +114,16 @@ using LinearAlgebra
     @testset "Model: an edit S does not hold is refused, before any factor (A-41(g) path 1)" begin
         m, sp, x = a41g_bar(1.0e9; solved = false)
         sp.stiffness = _with(sp.stiffness, 1, 3.0e9)                           # S still holds 1e9
-        @test_throws ArgumentError solve!(m)
+        @test_throws ArgumentError Asap._first_order_state!(m, "test")
         @test_throws ArgumentError factor_stiffness(m)
         sp.stiffness = _with(sp.stiffness, 1, 1.0e9)                           # back to what S holds: an undo is an edit (0060)
-        @test_throws ArgumentError solve!(m)
+        @test_throws ArgumentError Asap._first_order_state!(m, "test")
         update!(m; values_only = true)
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         @test m.u[x] ≈ 1000.0 / 2.0e9 rtol = 1e-12
         sp.stiffness = _with(sp.stiffness, 1, 3.0e9)
         update!(m)
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         assert_equilibrium(m)
         @test m.u[x] ≈ 1000.0 / 4.0e9 rtol = 1e-12
     end
@@ -155,8 +156,11 @@ using LinearAlgebra
         @test_throws ArgumentError update!(m)
         @test_throws ArgumentError process!(m)
         pop!(m.springs)
-        update!(m)
-        solve!(m)
+        # the refused process! left the model unprocessed (break-it B1): update! refuses it,
+        # by name, and a fresh process! recovers it
+        @test_throws r"last process! was refused" update!(m)
+        process!(m)
+        Asap._first_order_state!(m, "test")
         @test m.u[x] ≈ 1000.0 / 2.0e9 rtol = 1e-12
     end
 
@@ -168,7 +172,7 @@ using LinearAlgebra
         @test_throws ArgumentError add_springs!(m, Spring(m.nodes[2]; ky = 5.0e8))
         update!(m; values_only = true)
         add_springs!(m, Spring(m.nodes[2]; ky = 5.0e8))   # y is restrained: no effect on u
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         assert_equilibrium(m)
         @test m.u[x] ≈ 1000.0 / 4.0e9 rtol = 1e-12
         @test m.u == a41g_bar(3.0e9)[1].u
@@ -251,7 +255,7 @@ using LinearAlgebra
         spring = Spring(n2; ky = ustrip(u"N/m", k_spring))
         add_springs!(model, spring)
         
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         
         # Get vertical displacement (Y direction, DOF 2)
@@ -302,7 +306,7 @@ using LinearAlgebra
         # Without spring
         model_no_spring = Model([n1, n2], [elem], [load])
         planarize_xy!(model_no_spring)
-        solve!(model_no_spring)
+        Asap._first_order_state!(model_no_spring, "test")
         assert_equilibrium(model_no_spring)
         δ_no_spring = abs(n2.displacement[2])
         
@@ -319,7 +323,7 @@ using LinearAlgebra
         
         spring = Spring(n2_ws; ky = ustrip(u"N/m", k_spring))
         add_springs!(model_with_spring, spring)
-        solve!(model_with_spring)
+        Asap._first_order_state!(model_with_spring, "test")
         assert_equilibrium(model_with_spring)
         
         δ_with_spring = abs(n2_ws.displacement[2])
@@ -386,7 +390,7 @@ using LinearAlgebra
         spring2 = Spring(n2; ky = ustrip(u"N/m", k2))
         add_springs!(model, [spring1, spring2])
         
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         
         δ_y = abs(n2.displacement[2])
@@ -456,7 +460,7 @@ using LinearAlgebra
         spring = Spring(n2; krz = ustrip(u"N*m/rad", k_rot))
         add_springs!(model, spring)
         
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         
         # Get rotation about Z (DOF 6)
@@ -513,15 +517,17 @@ using LinearAlgebra
         @testset "every S rebuild keeps the stored springs" begin
             # values_only: new E on one element, same pattern.
             f = stored_spring_frame()
-            solve!(f.model)
+            Asap._first_order_state!(f.model, "test")
             assert_equilibrium(f.model)
-            factor = f.model._factor
+            factor = factor_stiffness(f.model)
+            F0 = factor._F
             f.e1.section = with_E(f.e1.section, 200.0u"GPa")
             update!(f.model; values_only = true)
             S_values = Matrix(f.model.S)
-            solve!(f.model)
+            Asap._first_order_state!(f.model, "test")
             assert_equilibrium(f.model)
-            @test f.model._factor === factor
+            @test first(factor_events(() -> refactor!(factor, f.model), () -> factor)) == [:refactor]
+            @test factor._F === F0
             @test S_values ≈ processed_S(f.model) rtol = 1e-12
 
             # geometry: the tip node moves, connectivity does not.
@@ -579,14 +585,14 @@ using LinearAlgebra
             spring = Spring(n2; kz = 1.0e6)
             add_springs!(model, spring)
             add_springs!(model, spring)
-            solve!(model)
+            Asap._first_order_state!(model, "test")
             assert_equilibrium(model)
             @test model.u[n2.globalID[3]] ≈ -1000.0 / (3.75e6 + 1.0e6) rtol = 1e-9
 
             element.section = with_E(section, 200.0u"GPa")
             update!(model; values_only = true)
             add_springs!(model, spring)
-            solve!(model)
+            Asap._first_order_state!(model, "test")
             assert_equilibrium(model)
             @test model.u[n2.globalID[3]] ≈ -1000.0 / (7.5e6 + 1.0e6) rtol = 1e-9
         end
@@ -654,12 +660,12 @@ end
     end
     update!(m; values_only = true)
     S_fallback = copy(m.S)
-    solve!(m)
+    Asap._first_order_state!(m, "test")
     u_fallback = copy(m.u)
     process!(m)                                         # independent COO assembly (then the spring)
     @test S_fallback.colptr == m.S.colptr && S_fallback.rowval == m.S.rowval
     @test S_fallback ≈ m.S rtol = 1e-14
-    solve!(m)
+    Asap._first_order_state!(m, "test")
     @test u_fallback ≈ m.u rtol = 1e-12
     # The spring and the new stiffnesses are in it (not the old values).
     @test S_fallback[lone.globalID[3], lone.globalID[3]] == 1e6

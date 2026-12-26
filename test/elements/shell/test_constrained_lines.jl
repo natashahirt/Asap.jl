@@ -17,6 +17,7 @@ segment survives as an edge.
 
 using Test
 using Asap
+using Asap: get_nodes   # internal (0067: not exported)
 using Unitful
 using LinearAlgebra
 
@@ -178,7 +179,7 @@ end
         function wall_reaction_fraction(shells)
             nodes = get_nodes(shells)
             model = Model(nodes, shells, [AreaLoad(shells, q)])
-            solve!(model)
+            Asap._first_order_state!(model, "test")
             assert_equilibrium(model)
             R = sum(nd.reaction[3] for nd in nodes)
             return R, sum(nd.reaction[3] for nd in nodes if on_wall(nd)), nodes

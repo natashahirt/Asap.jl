@@ -9,6 +9,7 @@ The caller's threshold is 20°.
 
 using Test
 using Asap
+using Asap: shell_shape_ok   # internal (0067: not exported)
 
 @testset "shell_shape_ok" begin
     sec = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 2400.0)

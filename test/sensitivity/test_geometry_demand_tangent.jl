@@ -15,6 +15,7 @@
 # positions, m widths, m² moments, Pa pressure scaled by 1e3).
 
 using Test, Asap, LinearAlgebra, ForwardDiff
+using Asap: compliance_gradient, demand_adjoint   # internal (0067: not exported)
 
 const _GM_H = 1e-6
 
@@ -258,7 +259,7 @@ end
                  ParameterSeed(frames = [e2 => (; Iz = 1e-5, J = 1e-5, A = 1e-3)]),
                  ParameterSeed(loads = [L[2] => [10.0, -5.0, 20.0], L[3] => [3.0, 1.0, -2.0],
                                         L[4] => 50.0, L[7] => 30.0])]
-        dU = zeros(length(f._dofs), length(basis), length(seeds))        # isolate the partial
+        dU = zeros(length(solve_dofs(f)), length(basis), length(seeds))        # isolate the partial
         dD = demand_tangent(m, f, rm, U, dU, basis, seeds)
         for (j, s) in enumerate(seeds)
             ref = split_partial(m, rm, X, basis, s)
@@ -274,7 +275,7 @@ end
         U = solve(f, load_matrix(m, f, basis))
         rm = recovery_map(m, f, rows, basis)
         # A shear-area seed on a Bernoulli–Euler member (infinite Ay: no derivative).
-        dU0 = zeros(length(f._dofs), length(basis), 1)
+        dU0 = zeros(length(solve_dofs(f)), length(basis), 1)
         ty = [ParameterSeed(frames = [m.frame_elements[1] => (; Ay = 1e-3)])]
         @test_throws ArgumentError demand_tangent(m, f, rm, U, dU0, basis, ty)
         @test_throws ArgumentError demand_adjoint(m, f, rm, U, zero(rm.C), basis, ty)
@@ -368,7 +369,7 @@ end
         dU1 = displacement_tangent(m, f, U, basis, s1); dU2 = displacement_tangent(m, f, U, basis, s2)
         @test dU1 == dU2
         @test demand_tangent(m, f, rm, U, dU1, basis, s1) == demand_tangent(m, f, rm, U, dU2, basis, s2)
-        @test isempty(s2[1].profiles)
+        @test isempty(s2[1]._profiles)
         # And the scalar seed is the pressure derivative (central difference in p).
         dD = demand_tangent(m, f, rm, U, dU1, basis, s1)
         dp = (pressure = 7.0, positions = zeros(5), widths = zeros(5), moment_positions = zeros(3),
@@ -570,7 +571,7 @@ end
         Dp, Dm = _gp_D(_GP_H; kw...)[sel, :], _gp_D(-_GP_H; kw...)[sel, :]
         @test _gm_close(dD, (Dp .- Dm) ./ 2_GP_H, Dp)
         rmc = recovery_map(m, f, rows, basis; cuts)
-        @test_throws ArgumentError demand_tangent(m, f, rmc, U, zeros(length(f._dofs), length(basis), 1), basis, seeds)
+        @test_throws ArgumentError demand_tangent(m, f, rmc, U, zeros(length(solve_dofs(f)), length(basis), 1), basis, seeds)
     end
 end
 
@@ -660,7 +661,7 @@ end
     @test minimum(abs, ref) > 0
     @test close(demand_adjoint(m, f, rm, U, WD, basis, seeds), ref)
     # Single-case adjoint on the full load set.
-    solve!(m)
+    Asap._first_order_state!(m, "test")
     fs = factor_stiffness(m)
     du = displacement_tangent(m, fs, m.u, seeds)
     w = sin.(1:m.nDOFs)

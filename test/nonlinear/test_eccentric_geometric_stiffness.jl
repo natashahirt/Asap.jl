@@ -27,6 +27,7 @@ checked against the rigid-link kinematics (rigidlink.jl), not only against hand 
 
 using Test
 using Asap
+using Asap: FixedFixed, geometric_stiffness, has_eccentricity, local_geometric_stiffness   # internal (0067: not exported)
 using LinearAlgebra
 
 const _EK_SEC = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 6e-5, J = 1e-5, ρ = 7850.0)   # SI: m², Pa, Pa, m⁴, m⁴, m⁴
@@ -132,7 +133,7 @@ _ek_rel(a, b) = norm(a - b) / norm(b)
         # The node-line form (Rᵀ K_G,l R) differs from the member-line form by more than
         # 1e-3 on this column, so the 1e-9 comparisons above cannot pass without Te.
         mA, _ = _ek_eccentric()
-        solve!(mA)
+        Asap._first_order_state!(mA, "test")
         el = mA.frame_elements[end]
         Kn = el.R' * local_geometric_stiffness(FixedFixed, el.length, Asap._element_axial_force(el.forces), Asap._frame_EI(el), Asap._shear_params(el)) * el.R
         Km = geometric_stiffness(el)
@@ -141,7 +142,7 @@ _ek_rel(a, b) = norm(a - b) / norm(b)
 
     @testset "zero eccentricity: bitwise the node-line form" begin
         m0, _ = _ek_eccentric((0.0, 0.0, 0.0, 0.0))
-        solve!(m0)
+        Asap._first_order_state!(m0, "test")
         for el in m0.frame_elements
             @test !has_eccentricity(el)
             Kl = local_geometric_stiffness(FixedFixed, el.length, Asap._element_axial_force(el.forces), Asap._frame_EI(el), Asap._shear_params(el))

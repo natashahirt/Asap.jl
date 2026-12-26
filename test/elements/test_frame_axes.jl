@@ -26,6 +26,7 @@ column's y flipped with its direction (−X along +Z, +X along −Z).
 
 using Test
 using Asap
+using Asap: ElementInternalForces   # internal (0067: not exported)
 using LinearAlgebra
 
 """The rule, by hand: local axes (x, y, z) of unit `x` at roll `Ψ`."""
@@ -79,7 +80,7 @@ function _fa_frame(P, V; dΨ = 0.0, sec = _FA_SEC, ecc = true)
         NodeMoment(ridge, V([1.0e3, -2.0e3, 0.5e3])), NodeForce(hang, V([300.0, 0.0, -2.0e3]))]
     nodes = [base; top; ridge; tip; hang]
     m = Model(nodes, E, loads)
-    solve!(m)
+    Asap._first_order_state!(m, "test")
     return m, E
 end
 

@@ -3,6 +3,12 @@
 # level), T4 (derived objects), T4a (stale solutions), T6 (ownership and copies), T8
 # (seeds leave the log alone), and the build-adaptation tests (17 Dec 2026).
 using Asap, Test, LinearAlgebra, ForwardDiff
+using Asap: ElementDisplacements, ElementForceAndDisplacement, ElementInternalForces,
+    ShellInternalForces, assemble_mass_matrix, assemble_mass_matrix!, bending_moments!,
+    build_condensation, compliance_gradient, condense_floor_adjoint, critical_load_factor,
+    demand_adjoint, displacements, drift_participation, geometric_stiffness,
+    get_elemental_loads, is_stable, linear_response, natural_frequencies,
+    solve_condensed   # internal (0067: not exported)
 
 const _RD_SEC = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 5e-5, J = 2e-5, ρ = 7850.0)
 const _RD_SLAB = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 2400.0)
@@ -82,12 +88,13 @@ _rd_rows() = [RecoveryRow(q, 2, 0, 0.5) for q in (:P, :Mz, :My)]
 # reads (a solve, a factor, a map) before the write; `read` is the call under test.
 const _RD_CASES = Dict{Symbol, Tuple{Function, Function, Function}}(
     # solves and the factor
-    :solve! => (_rd_portal, h -> nothing, (h, c) -> solve!(h.m)),
     :solve => (_rd_portal, h -> (f = factor_stiffness(h.m); (; f, F = load_matrix(h.m, f, h.basis))),
                (h, c) -> solve(c.f, c.F)),
     :factor_stiffness => (_rd_portal, h -> nothing, (h, c) -> factor_stiffness(h.m)),
     :refactor! => (_rd_portal, h -> factor_stiffness(h.m), (h, f) -> refactor!(f, h.m)),
     :load_matrix => (_rd_portal, h -> factor_stiffness(h.m), (h, f) -> load_matrix(h.m, f, h.basis)),
+    :solve_dofs => (_rd_portal, h -> factor_stiffness(h.m), (h, f) -> solve_dofs(f)),
+    :load_vector => (_rd_portal, h -> nothing, (h, c) -> load_vector(h.m)),
     :full_displacements => (_rd_portal,
         h -> (f = factor_stiffness(h.m); (; f, U = solve(f, load_matrix(h.m, f, h.basis)))),
         (h, c) -> full_displacements(c.f, c.U)),
@@ -106,39 +113,39 @@ const _RD_CASES = Dict{Symbol, Tuple{Function, Function, Function}}(
     :region_cut => (_rd_slab, h -> region_triangles(h.shells, h.regions),
         (h, tri) -> region_cut(h.m, h.shells, h.regions, tri, :L, [2])),
     # the solved state
-    :post_process! => (_rd_portal, h -> solve!(h.m), (h, c) -> Asap.post_process!(h.m)),
-    :displacements => (_rd_portal, h -> solve!(h.m), (h, c) -> displacements(h.m, 1.0)),
-    :ElementInternalForces => (_rd_portal, h -> solve!(h.m), (h, c) -> ElementInternalForces(h.el, h.m)),
-    :ElementDisplacements => (_rd_portal, h -> solve!(h.m), (h, c) -> ElementDisplacements(h.el, h.m)),
-    :ElementForceAndDisplacement => (_rd_portal, h -> solve!(h.m),
+    :post_process! => (_rd_portal, h -> Asap._first_order_state!(h.m, "test"), (h, c) -> Asap.post_process!(h.m)),
+    :displacements => (_rd_portal, h -> Asap._first_order_state!(h.m, "test"), (h, c) -> displacements(h.m, 1.0)),
+    :ElementInternalForces => (_rd_portal, h -> Asap._first_order_state!(h.m, "test"), (h, c) -> ElementInternalForces(h.el, h.m)),
+    :ElementDisplacements => (_rd_portal, h -> Asap._first_order_state!(h.m, "test"), (h, c) -> ElementDisplacements(h.el, h.m)),
+    :ElementForceAndDisplacement => (_rd_portal, h -> Asap._first_order_state!(h.m, "test"),
         (h, c) -> ElementForceAndDisplacement(h.el, h.m, get_elemental_loads(h.m)[h.el.elementID])),
-    :ShellInternalForces => (_rd_slab, h -> solve!(h.m), (h, c) -> ShellInternalForces(h.m)),
-    :check_equilibrium => (_rd_portal, h -> solve!(h.m), (h, c) -> check_equilibrium(h.m)),
-    :element_deflection_profiles => (_rd_portal, h -> solve!(h.m),
+    :ShellInternalForces => (_rd_slab, h -> Asap._first_order_state!(h.m, "test"), (h, c) -> ShellInternalForces(h.m)),
+    :check_equilibrium => (_rd_portal, h -> (f = factor_stiffness(h.m); (; f, U = solve(f, load_matrix(h.m, f, h.basis)))),
+        (h, c) -> check_equilibrium(h.m, c.f, c.U, h.basis)),
+    :element_deflection_profiles => (_rd_portal, h -> Asap._first_order_state!(h.m, "test"),
         (h, c) -> Asap.element_deflection_profiles(h.m, h.m.u, h.m.loads)),
-    :element_max_deflections => (_rd_portal, h -> solve!(h.m),
+    :element_max_deflections => (_rd_portal, h -> Asap._first_order_state!(h.m, "test"),
         (h, c) -> Asap.element_max_deflections(h.m, h.m.u, h.m.loads)),
     :frame_loads_by_element => (_rd_portal, h -> nothing, (h, c) -> Asap.frame_loads_by_element(h.m, h.m.loads)),
     :get_elemental_loads => (_rd_portal, h -> nothing, (h, c) -> get_elemental_loads(h.m)),
     # eigen and second order
     :modal_analysis => (_rd_portal, h -> nothing, (h, c) -> modal_analysis(h.m; n_modes = 2)),
     :natural_frequencies => (_rd_portal, h -> nothing, (h, c) -> natural_frequencies(h.m; n_modes = 2)),
-    :mode_shapes => (_rd_portal, h -> nothing, (h, c) -> mode_shapes(h.m; n_modes = 2)),
     :modal_participation => (_rd_portal, h -> modal_analysis(h.m; n_modes = 2),
         (h, r) -> modal_participation(h.m, r)),
     :assemble_mass_matrix => (_rd_portal, h -> nothing, (h, c) -> assemble_mass_matrix(h.m)),
     :assemble_mass_matrix! => (_rd_portal, h -> nothing,
         (h, c) -> assemble_mass_matrix!(zeros(h.m.nDOFs, h.m.nDOFs), h.m)),
-    :assemble_geometric_stiffness => (_rd_portal, h -> solve!(h.m), (h, c) -> assemble_geometric_stiffness(h.m)),
-    :geometric_stiffness => (_rd_slab, h -> solve!(h.m), (h, c) -> geometric_stiffness(h.sh, h.m)),
+    :assemble_geometric_stiffness => (_rd_portal, h -> Asap._first_order_state!(h.m, "test"), (h, c) -> assemble_geometric_stiffness(h.m)),
+    :geometric_stiffness => (_rd_slab, h -> Asap._first_order_state!(h.m, "test"), (h, c) -> geometric_stiffness(h.sh, h.m)),
     :solve_buckling! => (_rd_portal, h -> nothing, (h, c) -> solve_buckling!(h.m; n = 2)),
     :critical_load_factor => (_rd_portal, h -> nothing, (h, c) -> critical_load_factor(h.m)),
     :is_stable => (_rd_portal, h -> nothing, (h, c) -> is_stable(h.m)),
     :solve_pdelta! => (_rd_portal, h -> nothing, (h, c) -> solve_pdelta!(h.m; tol = 1e-8, max_iter = 100)),
     # tangents and adjoints
-    :displacement_tangent => (_rd_portal, h -> (solve!(h.m); factor_stiffness(h.m)),
+    :displacement_tangent => (_rd_portal, h -> (Asap._first_order_state!(h.m, "test"); factor_stiffness(h.m)),
         (h, f) -> displacement_tangent(h.m, f, h.m.u, _rd_seeds(h))),
-    :displacement_adjoint => (_rd_portal, h -> (solve!(h.m); factor_stiffness(h.m)),
+    :displacement_adjoint => (_rd_portal, h -> (Asap._first_order_state!(h.m, "test"); factor_stiffness(h.m)),
         (h, f) -> displacement_adjoint(h.m, f, h.m.u, ones(h.m.nDOFs), _rd_seeds(h))),
     :compliance_gradient => (_rd_portal,
         h -> (f = factor_stiffness(h.m); (; f, U = solve(f, load_matrix(h.m, f, h.basis)))),
@@ -161,7 +168,7 @@ const _RD_CASES = Dict{Symbol, Tuple{Function, Function, Function}}(
     :modal_participation_tangent => (_rd_portal, h -> modal_analysis(h.m; n_modes = 2),
         (h, r) -> modal_participation_tangent(h.m, r, 1:1, _rd_seeds(h))),
     :buckling_tangent => (_rd_portal, h -> (r = solve_buckling!(h.m; n = 2); (; r, f = factor_stiffness(h.m))),
-        (h, c) -> buckling_tangent(h.m, c.f, h.m.u, c.r, [1], _rd_seeds(h))),
+        (h, c) -> buckling_tangent(h.m, c.f, c.r, [1], _rd_seeds(h))),
     :pdelta_tangent => (_rd_portal, h -> solve_pdelta!(h.m; tol = 1e-12, max_iter = 100),
         (h, c) -> pdelta_tangent(h.m, h.m.u, _rd_seeds(h))),
     :pdelta_adjoint => (_rd_portal, h -> solve_pdelta!(h.m; tol = 1e-12, max_iter = 100),
@@ -173,12 +180,12 @@ const _RD_CASES = Dict{Symbol, Tuple{Function, Function, Function}}(
     :changed_solve => (_rd_portal,
         h -> (f = factor_stiffness(h.m); (; f)),
         (h, c) -> changed_solve(h.m, c.f, [ElementChange(h.el, 0.1 .* h.el.K)], h.basis[1])),
-    :change_ranking => (_rd_portal, h -> (solve!(h.m); factor_stiffness(h.m)),
+    :change_ranking => (_rd_portal, h -> (Asap._first_order_state!(h.m, "test"); factor_stiffness(h.m)),
         (h, f) -> change_ranking(h.m, f, h.m.u, ones(h.m.nDOFs), [ElementChange(h.el, 0.1 .* h.el.K)])),
-    :drift_participation => (_rd_portal, h -> (solve!(h.m); factor_stiffness(h.m)),
+    :drift_participation => (_rd_portal, h -> (Asap._first_order_state!(h.m, "test"); factor_stiffness(h.m)),
         (h, f) -> drift_participation(h.m, f, h.m.u, Float64.(1:h.m.nDOFs .== h.n.globalID[1]))),
     :linear_response => (_rd_portal, h -> factor_stiffness(h.m),
-        (h, f) -> linear_response(h.m, f, h.m._P .- h.m._Pf)),
+        (h, f) -> linear_response(h.m, f, load_vector(h.m))),
     # the floor condensation (through its model, 0061 §3.3)
     :condense_floor => (_rd_plate, h -> nothing, (h, c) -> condense_floor(h.m, h.retained)),
     :recover_floor_displacements => (_rd_plate, h -> condense_floor(h.m, h.retained),
@@ -245,17 +252,31 @@ end
     end
 end
 
+@testset "T1c: the first-order-state readers name themselves in the stale-edit refusal (0067 P1)" begin
+    for name in (:solve_buckling!, :critical_load_factor, :solve_pdelta!)
+        fixture, setup, read = _RD_CASES[name]
+        for (lv, (w!, field)) in _rd_writes(fixture)   # a write at every level, no update!
+            h = fixture(); c = setup(h)
+            w!(h)
+            err = try read(h, c); nothing catch e; e end
+            ok = err isa ArgumentError && startswith(err.msg, "$name: ")
+            ok || @info "T1c $name, level $lv" err
+            @test ok
+        end
+    end
+end
+
 # The methods T1 does not reach by name: the model-free readers of 0060 §2.7 (a caller's
 # `u` or loads) and the `condense_floor` build, which snapshots the counts (§2.8). They
 # take elements, not a model, so the T1 meta test does not classify them.
 _RD_MODEL_FREE = (
-    (:ElementInternalForces_loads, 1, _rd_portal, h -> solve!(h.m),
+    (:ElementInternalForces_loads, 1, _rd_portal, h -> Asap._first_order_state!(h.m, "test"),
      (h, c) -> ElementInternalForces(h.el, h.m, Asap.AbstractLoad[])),
-    (:ShellInternalForces_u, 1, _rd_slab, h -> solve!(h.m), (h, c) -> ShellInternalForces(h.sh, h.m.u)),
-    (:bending_moments!, 1, _rd_slab, h -> solve!(h.m), (h, c) -> bending_moments!(zeros(3), h.sh, h.m.u)),
-    (:ElementDisplacements_loads, 1, _rd_portal, h -> solve!(h.m),
+    (:ShellInternalForces_u, 1, _rd_slab, h -> Asap._first_order_state!(h.m, "test"), (h, c) -> ShellInternalForces(h.sh, h.m.u)),
+    (:bending_moments!, 1, _rd_slab, h -> Asap._first_order_state!(h.m, "test"), (h, c) -> bending_moments!(zeros(3), h.sh, h.m.u)),
+    (:ElementDisplacements_loads, 1, _rd_portal, h -> Asap._first_order_state!(h.m, "test"),
      (h, c) -> ElementDisplacements(h.el, Asap.AbstractLoad[])),
-    (:element_deflection_profile, 1, _rd_portal, h -> solve!(h.m),
+    (:element_deflection_profile, 1, _rd_portal, h -> Asap._first_order_state!(h.m, "test"),
      (h, c) -> Asap.element_deflection_profile(h.el, h.m.u, Asap.AbstractLoad[])),
     # the prescribed-membrane K_G reads no solved state: structure levels only
     (:assemble_geometric_stiffness_σ, 2, _rd_slab, h -> nothing,
@@ -365,7 +386,7 @@ end
 @testset "T4a: covered edits make the solved state stale until solve!" begin
     solved_readers = (m -> Asap.post_process!(m), m -> displacements(m, 1.0),
                       m -> ElementInternalForces(m.frame_elements[2], m),
-                      m -> ElementDisplacements(m.frame_elements[2], m), m -> check_equilibrium(m),
+                      m -> ElementDisplacements(m.frame_elements[2], m),
                       m -> assemble_geometric_stiffness(m))   # K_G reads the element forces
     # element_deflection_profiles and element_max_deflections take the caller's u and are
     # not solved-state readers (user, 18 Dec 2026): see the test below.
@@ -373,24 +394,24 @@ end
     for (lv, (w!, _)) in _RD_FRAME_WRITES
         kw = Dict(covering)[lv]
         for r in solved_readers
-            h = _rd_portal(); solve!(h.m)
+            h = _rd_portal(); Asap._first_order_state!(h.m, "test")
             w!(h)
             kw === nothing ? process!(h.m) : update!(h.m; kw...)
             @test_throws "solved state" r(h.m)
-            solve!(h.m)
+            Asap._first_order_state!(h.m, "test")
             @test (r(h.m); true)
         end
     end
     # shells
-    s = _rd_slab(); solve!(s.m); update!(s.m; loads_only = true)
+    s = _rd_slab(); Asap._first_order_state!(s.m, "test"); update!(s.m; loads_only = true)
     @test_throws "solved state" ShellInternalForces(s.m)
     # the critic's probe (0060 §2.7a): move a node, update!(geometry), the old moment is refused
-    h = _rd_portal(); solve!(h.m)
+    h = _rd_portal(); Asap._first_order_state!(h.m, "test")
     h.n.position = (0.0, 0.0, 3.5)
     update!(h.m; geometry = true)
     @test_throws "solved state" ElementInternalForces(h.el, h.m)
-    solve!(h.m)
-    g = _rd_portal(); g.n.position = (0.0, 0.0, 3.5); process!(g.m); solve!(g.m)
+    Asap._first_order_state!(h.m, "test")
+    g = _rd_portal(); g.n.position = (0.0, 0.0, 3.5); process!(g.m); Asap._first_order_state!(g.m, "test")
     @test h.m.u == g.m.u
     @test ElementInternalForces(h.el, h.m).My == ElementInternalForces(g.el, g.m).My
 end
@@ -403,7 +424,7 @@ end
     u = full_displacements(f, solve(f, load_matrix(h.m, f, [Asap.AbstractLoad[h.m.loads...]])))[:, 1]
     p0 = Asap.element_deflection_profiles(h.m, u, h.m.loads)
     d0 = Asap.element_max_deflections(h.m, u, h.m.loads)
-    solve!(h.m)
+    Asap._first_order_state!(h.m, "test")
     @test maximum(abs, u .- h.m.u) <= 1e-12 * maximum(abs, h.m.u)
     p1 = Asap.element_deflection_profiles(h.m, h.m.u, h.m.loads)
     @test all(maximum(abs, a .- b) <= 1e-12 * maximum(abs, b) + 1e-300 for (a, b) in zip(p0, p1))
@@ -433,12 +454,12 @@ end
     @test_throws r"RecoveryMap was built before an edit.*NodeForce.*field `value`" demands!(zeros(3, 1), rm, f, U)
 
     # add_springs! rewrites S: the solved state and an older factor are stale until solve!.
-    h = _rd_portal(); solve!(h.m); f = factor_stiffness(h.m); F = load_matrix(h.m, f, h.basis)
+    h = _rd_portal(); Asap._first_order_state!(h.m, "test"); f = factor_stiffness(h.m); F = load_matrix(h.m, f, h.basis)
     add_springs!(h.m, Spring(h.n; kx = 1e6))
     @test_throws "solved state" ElementInternalForces(h.el, h.m)
     @test_throws "changed its stiffness" solve(f, F)
-    solve!(h.m)
-    g = _rd_portal(); add_springs!(g.m, Spring(g.n; kx = 1e6)); solve!(g.m)
+    Asap._first_order_state!(h.m, "test")
+    g = _rd_portal(); add_springs!(g.m, Spring(g.n; kx = 1e6)); Asap._first_order_state!(g.m, "test")
     @test h.m.u == g.m.u
 
     # Modal participation of shapes from before a stiffness-only edit (M unchanged).
@@ -455,7 +476,7 @@ end
     h = _rd_portal()
     push!(h.m.links, RigidLink(h.m.nodes[2], h.m.nodes[3]; release = (false, true, true, true, true, true)))
     update!(h.m; values_only = true)
-    solve!(h.m)
+    Asap._first_order_state!(h.m, "test")
     @test h.m._u_generation == h.m._load_generation
     @test (ElementInternalForces(h.el, h.m); Asap.post_process!(h.m); true)
     f = factor_stiffness(h.m)
@@ -490,16 +511,16 @@ end
     @test (load_matrix(h.m, f, b2); true)
     l2.value = (2e3, 0.0, 0.0)                                  # the model owns l2: an edit
     @test_throws r"NodeForce.*field `value`" load_matrix(h.m, f, b2)
-    @test_throws ArgumentError solve!(h.m)
+    @test_throws ArgumentError Asap._first_order_state!(h.m, "test")
     # the caller's original vector, written after entry, changes nothing
     ns = [Node([0.0, 0.0, 0.0], :fixed), Node([4.0, 0.0, 0.0], :free)]
     loads = Asap.AbstractLoad[NodeForce(ns[2], [0.0, 0.0, -1e3])]
     m = Model(ns, Element[Element(ns[1], ns[2], _RD_SEC)], loads)
-    solve!(m)
+    Asap._first_order_state!(m, "test")
     u = copy(m.u)
     loads[1] = NodeForce(ns[2], [0.0, 0.0, -9e3]); ns[2] = Node([9.0, 0.0, 0.0], :free)
     @test Asap._pending(m._log) == (0, 0, 0, 0, 0)
-    solve!(m)
+    Asap._first_order_state!(m, "test")
     @test m.u == u
 end
 
@@ -514,7 +535,7 @@ end
             setfield!(sh, :material_axis, material_axis)
             reference_normal === nothing || setfield!(sh, :reference_normal, reference_normal)
         end
-        process!(p.m); solve!(p.m)
+        process!(p.m); Asap._first_order_state!(p.m, "test")
         return p
     end
     rows = [(:section, ShellSection([(t = 0.25, E1 = 40e9, E2 = 10e9, G12 = 5e9, ν12 = 0.2, θ = 0.0, ρ = 2400.0)])),
@@ -526,9 +547,9 @@ end
         for sh in p.m.shell_elements
             setproperty!(sh, f, v)
         end
-        @test_throws ArgumentError solve!(p.m)
+        @test_throws ArgumentError Asap._first_order_state!(p.m, "test")
         update!(p.m; values_only = true)
-        solve!(p.m)
+        Asap._first_order_state!(p.m, "test")
         q = build(; (f => v,)...)
         @test p.m.u == q.m.u
         f === :material_axis && @test p.sh.K != K0          # the level-2 sync visibly ran
@@ -537,7 +558,7 @@ end
     p = _rd_plate()
     for sh in p.m.shell_elements; sh.membrane_only = false; end
     @test_throws r"update!\(model\)" update!(p.m; values_only = true)
-    update!(p.m); solve!(p.m)
+    update!(p.m); Asap._first_order_state!(p.m, "test")
     # assigning a coupled section (B ≠ 0) to a membrane-only shell is refused
     a, b, c = Node([0.0, 0.0, 0.0], :fixed), Node([1.0, 0.0, 0.0], :fixed), Node([0.0, 1.0, 0.0], :fixed)
     sh = ShellTri3((a, b, c), _RD_SLAB; membrane_only = true)
@@ -546,9 +567,9 @@ end
 end
 
 @testset "T6: deepcopy solves without re-processing; edits stay on their side" begin
-    h = _rd_portal(); solve!(h.m)
+    h = _rd_portal(); Asap._first_order_state!(h.m, "test")
     c = deepcopy(h.m)
-    @test (solve!(c); true)
+    @test (Asap._first_order_state!(c, "test"); true)
     @test c.u == h.m.u
     c.nodes[2].position = (0.0, 0.0, 3.2)
     @test Asap._pending(h.m._log) == (0, 0, 0, 0, 0)
@@ -556,7 +577,7 @@ end
     h.n.position = (0.0, 0.0, 3.4)
     @test Asap._pending(c._log)[3] == 1
     # build B from A's nodes: A refuses, naming the taken object
-    h = _rd_portal(); solve!(h.m)
+    h = _rd_portal(); Asap._first_order_state!(h.m, "test")
     B = Model(h.m.nodes, h.m.frame_elements, Asap.AbstractLoad[])
     @test_throws r"was taken by another model" ElementInternalForces(h.el, h.m)
 end
@@ -574,7 +595,7 @@ end
         @test Asap._counts(log) == b
     end
     # node, spring, load and shell seeds on the slab and a spring on the portal
-    h = _rd_portal(); sp = Spring(h.n; kz = 1e6); add_springs!(h.m, sp); process!(h.m); solve!(h.m)
+    h = _rd_portal(); sp = Spring(h.n; kz = 1e6); add_springs!(h.m, sp); process!(h.m); Asap._first_order_state!(h.m, "test")
     f = factor_stiffness(h.m); b = Asap._counts(h.m._log)
     seeds = [ParameterSeed(nodes = [h.n => (1.0, 0.0, 0.0)]), ParameterSeed(springs = [sp => (0.0, 0.0, 1.0)]),
              ParameterSeed(loads = [h.load => [1.0, 0.0, 0.0]])]
@@ -583,7 +604,7 @@ end
     # finite differences by perturb-and-restore need update! around each read
     p0 = h.n.position
     h.n.position = (p0[1] + 1e-6, p0[2], p0[3]); h.n.position = p0
-    @test_throws ArgumentError solve!(h.m)
+    @test_throws ArgumentError Asap._first_order_state!(h.m, "test")
 end
 
 end   # 0060 readers and derived objects

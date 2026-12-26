@@ -195,8 +195,9 @@ condensation that is in neither this list nor `_NON_READERS`.
 """
 const _READERS = (
     # solves and the factor
-    solve! = _LOADS, solve = _VALUES, factor_stiffness = _VALUES, refactor! = _VALUES,
+    solve = _VALUES, factor_stiffness = _VALUES, refactor! = _VALUES,
     load_matrix = _LOADS, full_displacements = _LOADS, solve_condensed = _LOADS,
+    solve_dofs = _VALUES, load_vector = _LOADS,
     build_condensation = _VALUES, cell_unit_basis = _VALUES,
     # recovery
     recovery_map = _LOADS, demands! = _LOADS, region_cut = _GEOMETRY,
@@ -207,7 +208,7 @@ const _READERS = (
     element_deflection_profiles = _LOADS, element_max_deflections = _LOADS,
     frame_loads_by_element = _LOADS, get_elemental_loads = _LOADS,
     # eigen and second order
-    modal_analysis = _VALUES, natural_frequencies = _VALUES, mode_shapes = _VALUES,
+    modal_analysis = _VALUES, natural_frequencies = _VALUES,
     modal_participation = _VALUES, assemble_mass_matrix = _VALUES,
     assemble_mass_matrix! = _VALUES, assemble_geometric_stiffness = _LOADS,
     geometric_stiffness = _LOADS, solve_buckling! = _LOADS, critical_load_factor = _LOADS,
@@ -226,11 +227,12 @@ const _READERS = (
     condense_floor_adjoint = _VALUES)
 
 """Exported functions that take a `Model` or a derived object but read no state an edit
-can make stale: the updates themselves, counts and labels, index lookups, and the
-`RigidLinkCondensation` field constructor (`build_condensation` is its reader)."""
-const _NON_READERS = (:process!, :update!, :add_springs!, :all_elements, :has_frame_elements,
+can make stale: the updates themselves, counts and labels, index lookups, and the field
+constructors `RigidLinkCondensation` (`build_condensation` is its reader) and `StiffnessFactor`
+(`factor_stiffness` is its reader)."""
+const _NON_READERS = (:process!, :update!, :add_springs!, :move_zones!, :all_elements, :has_frame_elements,
                       :has_shell_elements, :is_mixed, :n_elements, :floor_dof_index,
-                      :floor_load_index, :RigidLinkCondensation)
+                      :floor_load_index, :RigidLinkCondensation, :StiffnessFactor)
 
 # =============================================================================
 # _Frozen: a read-only vector for variable-length input fields (0060 §2.3)

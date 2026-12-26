@@ -24,6 +24,7 @@ moments, so a wrong or missing term fails by many orders of magnitude.
 
 using Test
 using Asap
+using Asap: ElementDisplacements, ElementInternalForces   # internal (0067: not exported)
 using ForwardDiff
 using LinearAlgebra
 using Random
@@ -69,7 +70,7 @@ function _tf_member(rel, sec, mkload)
     a = Node([0.0, 0.0, 0.0], :fixed); b = Node([_TF_L, 0.0, 0.0], :fixed)
     el = Element(a, b, sec; release = rel)
     m = Model([a, b], Asap.FrameElement[el], Asap.AbstractLoad[mkload(el)])
-    solve!(m)
+    Asap._first_order_state!(m, "test")
     return [m.reactions[a.globalID]; m.reactions[b.globalID]]
 end
 
@@ -93,7 +94,7 @@ function _tf_split(rel, sec, xs, F, M)
         any(!iszero, M[k]) && push!(loads, NodeMoment(nodes[j + 1], M[k]))
     end
     m = Model(nodes, els, loads)
-    solve!(m)
+    Asap._first_order_state!(m, "test")
     return [m.reactions[nodes[1].globalID]; m.reactions[nodes[end].globalID]]
 end
 
@@ -165,8 +166,8 @@ end
         # Point load P at a: m₁ = (P a b²/L²)(1 + ΦL/(2b))/(1 + Φ), x–y plane (local y = +Z).
         P, a = 1e4, 0.8; b = _TF_L - a
         qof(mkl) = (el = Element(Node([0.0, 0, 0], :fixed), Node([_TF_L, 0, 0], :fixed), _TF_SEC);
-                    ld = mkl(el); solve!(Model([el.nodeStart, el.nodeEnd], Asap.FrameElement[el],
-                                               Asap.AbstractLoad[ld])); Asap.q(ld))
+                    ld = mkl(el); Asap._first_order_state!(Model([el.nodeStart, el.nodeEnd],
+                        Asap.FrameElement[el], Asap.AbstractLoad[ld]), "test"); Asap.q(ld))
         q = qof(el -> PointLoad(el, a / _TF_L, [0.0, 0.0, -P]))
         @test q[6] ≈ P * a * b^2 / _TF_L^2 * (1 + Φy * _TF_L / (2b)) / (1 + Φy) rtol = 1e-13
         @test q[12] ≈ -P * a^2 * b / _TF_L^2 * (1 + Φy * _TF_L / (2a)) / (1 + Φy) rtol = 1e-13
@@ -175,7 +176,8 @@ end
         # searchable in the corpus: a standard result, also the m₁ above at Φ = 0).
         qb = (el = Element(Node([0.0, 0, 0], :fixed), Node([_TF_L, 0, 0], :fixed), _tf_section(Inf, Inf));
               ld = PointLoad(el, a / _TF_L, [0.0, 0.0, -P]);
-              solve!(Model([el.nodeStart, el.nodeEnd], Asap.FrameElement[el], Asap.AbstractLoad[ld])); Asap.q(ld))
+              Asap._first_order_state!(Model([el.nodeStart, el.nodeEnd], Asap.FrameElement[el],
+                                             Asap.AbstractLoad[ld]), "test"); Asap.q(ld))
         @test qb[6] ≈ P * a * b^2 / _TF_L^2 rtol = 1e-13
         @test qb[12] ≈ -P * a^2 * b / _TF_L^2 rtol = 1e-13
         @test qb[2] ≈ P * b^2 * (3a + b) / _TF_L^3 rtol = 1e-13
@@ -213,7 +215,7 @@ end
         els = Asap.FrameElement[Element(a, b, _TF_SEC), Element(d, c, _TF_SEC), beam]
         loads = Asap.AbstractLoad[NodeForce(b, [2e3, -1e3, -3e3]), NodeMoment(c, [-400.0, 600.0, 200.0]),
                                   mk(beam)]
-        m = Model([a, b, c, d], els, loads); solve!(m)
+        m = Model([a, b, c, d], els, loads); Asap._first_order_state!(m, "test")
         F = ElementInternalForces(beam, m; resolution = 7)
         n = length(F.P)
         ends = [-F.P[1], F.Vy[1], F.Vz[1], -F.T[1], F.My[1], -F.Mz[1],
@@ -228,7 +230,7 @@ end
         a = Node([0.0, 0, 0], :fixed); b = Node([_TF_L, 0.3, 0.5], :fixed)
         beam = Element(a, b, _TF_SEC; release = rel)
         ld = kind === :line ? LineLoad(beam, _TF_W) : PointLoad(beam, _TF_A, _TF_P)
-        solve!(Model([a, b], Asap.FrameElement[beam], Asap.AbstractLoad[ld]))
+        Asap._first_order_state!(Model([a, b], Asap.FrameElement[beam], Asap.AbstractLoad[ld]), "test")
         ep = Asap.ElementProps(beam); xs = collect(range(0, beam.length, 21)); o = Asap._forces_out(21)
         fa(ld, xs, o, ep) = Asap.accumulate_force!(ld, xs, o.P, o.Mz, o.Vy, o.My, o.Vz, o.T, ep)
         fa(ld, xs, o, ep)
@@ -252,7 +254,7 @@ end
                 TributaryLoad(beam, _TF_TS, _TF_TW, _TF_TQ, _TF_TD;
                               moment_positions = _TF_MS, moments = _TF_MM),
                 PointLoad(beam, _TF_A, _TF_P), NodeForce(b, [1e3, -500.0, 0.0])]
-            m = Model([a, b, c], Asap.FrameElement[col, beam], loads); solve!(m)
+            m = Model([a, b, c], Asap.FrameElement[col, beam], loads); Asap._first_order_state!(m, "test")
             return m, beam
         end
         # A-101 (area F): the same check on a Bernoulli–Euler member (Ay = Az = Inf), whose
@@ -312,7 +314,7 @@ function _td_frame(rel, sec, mk; split = nothing)
     nl = Asap.AbstractLoad[NodeForce(b, [2e3, -1e3, -3e3]), NodeMoment(c, [-400.0, 600.0, 200.0])]
     if split === nothing
         beam = Element(b, c, sec; release = rel); beam.Ψ = π / 2 + 0.4
-        m = Model([a, b, c, d], [cols; beam], [nl; mk(beam)]); solve!(m)
+        m = Model([a, b, c, d], [cols; beam], [nl; mk(beam)]); Asap._first_order_state!(m, "test")
         return permutedims(ElementDisplacements(beam, m; resolution = _TD_NST).ulocal)
     end
     xs, F, M = split
@@ -336,7 +338,7 @@ function _td_frame(rel, sec, mk; split = nothing)
         any(!iszero, F[k]) && push!(loads, NodeForce(nd, F[k]))
         any(!iszero, M[k]) && push!(loads, NodeMoment(nd, M[k]))
     end
-    m = Model([a, b, c, d, inner...], [cols; els], loads); solve!(m)
+    m = Model([a, b, c, d, inner...], [cols; els], loads); Asap._first_order_state!(m, "test")
     R3 = els[1].R[1:3, 1:3]                              # every part has the same axes
     out = zeros(_TD_NST, 3)
     for (i, s) in enumerate(_td_stations())
@@ -402,7 +404,7 @@ end
         a = Node([0.0, 0, 0], :fixed); b = Node([_TF_L, 0.3, 0.5], :fixed)
         beam = Element(a, b, _TF_SEC; release = rel)
         ld = kind === :line ? LineLoad(beam, _TF_W) : PointLoad(beam, _TF_A, _TF_P)
-        solve!(Model([a, b], Asap.FrameElement[beam], Asap.AbstractLoad[ld]))
+        Asap._first_order_state!(Model([a, b], Asap.FrameElement[beam], Asap.AbstractLoad[ld]), "test")
         ep = Asap.ElementProps(beam); xs = collect(range(0, beam.length, 21)); d = Asap._deflections_out(21)
         da(ld, xs, d, ep) = Asap.accumulatedisp!(ld, xs, d.Dx, d.Dy, d.Dz, ep)
         da(ld, xs, d, ep)

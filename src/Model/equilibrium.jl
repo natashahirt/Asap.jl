@@ -211,7 +211,7 @@ function _eq_shell_pressure!(acc::_EqSum, sh::ShellElement, p::Float64, d)
 end
 
 # -----------------------------------------------------------------------------
-# Reactions: supports (model.reactions) and grounded springs (−k u)
+# Reactions: supports (a reaction vector over all DOFs) and grounded springs (−k u)
 # -----------------------------------------------------------------------------
 
 function _eq_reactions!(acc::_EqSum, model::Model,
@@ -250,94 +250,6 @@ function _eq_model_box(model::Model)
 end
 
 """
-    check_equilibrium(model; rtol = 1e-8) -> NamedTuple
-
-Check global static equilibrium of a model after a linear static solve: Σ reactions +
-Σ applied loads = 0, as three forces and three moments about `about`, the centre of the
-bounding box of the model's nodes. Returns `(about, force_residual, moment_residual,
-force_scale, moment_scale, rtol)` (m, N, N·m) when it holds; throws an
-`:equilibrium` [`AsapAnalysisError`](@ref) when it does not. It is not called by `solve!`.
-
-# What is summed
-- **Applied loads**, each from its own definition and the current node positions, never
-  from the assembled `P` or `Pf` (so an assembly defect cannot cancel):
-  `NodeForce` at its node; `NodeMoment` as a couple; `PointLoad` at
-  `position × (x_end − x_start)` from the start node; `LineLoad` (w·L at the member
-  midpoint); `TributaryLoad` (the
-  exact integrals ∫q ds and ∫s q ds of its piecewise-linear intensity widths × pressure,
-  along `direction`, and its distributed moment ∫ moments × pressure as a couple); `AreaLoad` (pressure × true triangle
-  area from the node positions, along `direction`, at each triangle's centroid). Member
-  geometry is the node-to-node line, and on an eccentric element the offset line
-  `node + r`, r = e_f2·ŷ + e_f3·ẑ (local axes), where the assembly applies the load
-  (`F = Rᵀ Teᵀ q`; Register A-41(d), proposal 0051).
-- **Support reactions**: `model.reactions` at every node, forces at the node position
-  and the rotational entries as couples (6-DOF nodes), as written by the last linear
-  solve's post-processing. Reactions and `u` from a solve older than the current loads
-  do not balance them and fail the check.
-- **Grounded springs**: each spring is a support, its reaction
-  on the structure is −k ⊙ u at its node (forces at the node position, rotational terms
-  as couples), from `spring.stiffness` and `model.u`. A spring on a fixed DOF adds zero
-  (u = 0 there; the fixed DOF's reaction already carries the load).
-- **Rigid links** are internal constraints: their forces are self-equilibrated and are
-  not summed. A link is not stored on the model, so a link force that does not reach
-  the reactions shows up as a residual.
-
-Refused with an `ArgumentError` (never skipped): an unprocessed model; reactions not
-written by a linear solve (`model._reactions_from`, set by `post_process!` and by the
-P-Δ solve: after a P-Δ solve, or a solve with `postprocess` other than `:all` or
-`:nodes`); any load type not listed above; an element load on anything but an
-`Element`, or on an element with axial offsets (e_start_f1, e_end_f1; conventions C-9).
-
-A P-Δ solve's reactions include the geometric-stiffness term K_G·u (Register A-41(f),
-fixed by A-40): they balance the loads in the deformed configuration, up to the
-linearisation of K_G (on the snapshot portal frame ΣF ≈ 1e-10 N and the moment residual
-about the deformed positions ≈ 141 N·m, from 2533 N·m before A-40). This check sums
-moments about the undeformed positions, which leaves out P·Δ, so it refuses them.
-
-# What it cannot see
-The check is necessary, not sufficient. A defect that is itself self-equilibrated is
-invisible to it: a wrong fixed-end moment magnitude with mz1 = −mz2, a wrong split of a
-member load between its ends that keeps the resultant and its line of action, a lumping
-of a pressure to nodes that keeps the force and the centroid.
-
-# Tolerance
-‖ΣF‖ ≤ rtol · W and ‖ΣM‖ ≤ rtol · (R + C), over every applied and reaction term:
-F = Σ‖fᵢ‖ (N), C = Σ‖cᵢ‖ for the couples (N·m), R = Σ ρᵢ‖fᵢ‖ with ρᵢ the largest distance
-from `about` of the points force i acts at (N·m), ℓ the diagonal of the bounding box
-(m), and W = F + C/ℓ (N). These bound the rounding error of the sums; C/ℓ gives a model
-loaded by couples alone a force scale (its reaction forces are couples over lever arms
-of order ℓ). Taking moments about the model's own centre keeps R independent of where
-the model sits in the global frame. `rtol = 1e-8` allows the solve residual
-(≈ machine epsilon × an effective condition number) up to 10⁸ machine epsilons. The
-reactions roughly double the gross sums, so a relative defect δ in one of N equal loads
-is caught only when δ > 2N · rtol (about δ > 2 % for N = 10⁶).
-"""
-function check_equilibrium(model::Model; rtol::Float64 = 1e-8)
-    model.processed || throw(ArgumentError(
-        "check_equilibrium: the $(nameof(typeof(model))) is not processed or solved."))
-    _check_solved(model, "check_equilibrium")
-    kind = model._reactions_from
-    kind === :pdelta && throw(ArgumentError(
-        "check_equilibrium: the $(nameof(typeof(model)))'s reactions come from a P-Δ solve. " *
-        "They include K_G·u (Register A-41(f), A-40) and balance the loads in the deformed " *
-        "configuration, to the linearisation of K_G; this check takes moments about the " *
-        "undeformed positions, so it applies to a linear static solve only."))
-    kind === :linear || throw(ArgumentError(
-        "check_equilibrium: the $(nameof(typeof(model)))'s reactions were not written by " *
-        "its last solve (post-processing other than :all or :nodes, or not solved)."))
-    o, ℓ = _eq_model_box(model)
-    ℓ > 0 || throw(ArgumentError(
-        "check_equilibrium: the $(nameof(typeof(model)))'s nodes all coincide; no length scale."))
-    acc = _EqSum(o, rtol)
-    for load in model.loads
-        _eq_load!(acc, load)
-    end
-    _eq_reactions!(acc, model, model.reactions)
-    _eq_springs!(acc, model, model.u)
-    return _eq_verdict(acc, ℓ, model, 0)
-end
-
-"""
 The verdict of a filled global sum `acc` (the tolerance rule of
 [`check_equilibrium`](@ref)): the result NamedTuple, or the `:equilibrium`
 [`AsapAnalysisError`](@ref) (`column` > 0 names a basis column).
@@ -356,24 +268,64 @@ end
 """
     check_equilibrium(model, f::StiffnessFactor, U, basis; rtol = 1e-8) -> Vector{NamedTuple}
 
-[`check_equilibrium`](@ref) on the pure path (docs/solve_plan.md §2.2, Register A-11):
-one balance per column `j` of the load basis `basis` and its displacements `U` on the
-solve DOFs (`solve(f, load_matrix(model, f, basis))`), with the same sums, tolerance and
-error (the error's `data.column` is `j`). Nothing is read from `model.reactions`,
-`model.u` or `model.loads`:
+Check global static equilibrium of a linear static solve (docs/solve_plan.md §2.2, Register
+A-11): one balance per column `j` of the load basis `basis` and its displacements `U` on
+the solve DOFs (`solve(f, load_matrix(model, f, basis))`). Σ reactions + Σ applied loads
+= 0, as three forces and three moments about `about`, the centre of the bounding box of
+the model's nodes. Returns, per column, `(about, force_residual, moment_residual,
+force_scale, moment_scale, rtol)` (m, N, N·m) when it holds; throws an `:equilibrium`
+[`AsapAnalysisError`](@ref) when it does not (its `data.column` is `j`). Nothing is read
+from `model.reactions`, `model.u` or `model.loads`; no analysis calls it.
 
-- applied loads: column `j`'s loads, each from its own definition (as the model path);
-- support reactions: `(Gᵀ (S·x − F_j))[d]` at every restrained DOF `d`, with
-  `x = full_displacements(f, U[:, j])` and `F_j = p_j − pf_j` from the load kernels,
-  the formula of `reactions!` and of the `:reaction` rows of [`recovery_map`](@ref);
-- grounded springs: −k ⊙ x at their nodes.
+# What is summed
+- **Applied loads**, each from its own definition and the current node positions, never
+  from the assembled `P` or `Pf` (so an assembly defect cannot cancel):
+  `NodeForce` at its node; `NodeMoment` as a couple; `PointLoad` at
+  `position × (x_end − x_start)` from the start node; `LineLoad` (w·L at the member
+  midpoint); `TributaryLoad` (the
+  exact integrals ∫q ds and ∫s q ds of its piecewise-linear intensity widths × pressure,
+  along `direction`, and its distributed moment ∫ moments × pressure as a couple); `AreaLoad` (pressure × true triangle
+  area from the node positions, along `direction`, at each triangle's centroid). Member
+  geometry is the node-to-node line, and on an eccentric element the offset line
+  `node + r`, r = e_f2·ŷ + e_f3·ẑ (local axes), where the assembly applies the load
+  (`F = Rᵀ Teᵀ q`; Register A-41(d), proposal 0051).
+- **Support reactions**: `(Gᵀ (S·x − F_j))[d]` at every restrained DOF `d`, with
+  `x = full_displacements(f, U[:, j])` and `F_j = p_j − pf_j` from the load kernels (the
+  formula of `reactions!` and of the `:reaction` rows of [`recovery_map`](@ref)), forces
+  at the node position and the rotational entries as couples (6-DOF nodes).
+- **Grounded springs**: each spring is a support, its reaction
+  on the structure is −k ⊙ x at its node (forces at the node position, rotational terms
+  as couples), from `spring.stiffness`. A spring on a fixed DOF adds zero
+  (u = 0 there; the fixed DOF's reaction already carries the load).
+- **Rigid links** (`model.links`) are internal constraints: their forces are
+  self-equilibrated and are not summed, so a link force that does not reach the
+  reactions shows up as a residual.
 
 Refused with an `ArgumentError`: what `load_matrix` refuses (another model, a stale
 factor, a condensation's internal factor, a basis load not of `model`), a factor with
 `exclude_shells` (its held shell-only DOFs would act as unlisted supports), a factor with a
-geometric stiffness (moments are taken about the undeformed positions, as the model path
-refuses a P-Δ solve), and the load types the model path refuses. `DimensionMismatch` on
-the size of `U`.
+geometric stiffness (its solution balances the loads in the deformed configuration, and
+moments are taken about the undeformed positions), any load type not listed above, an
+element load on anything but an `Element`, or on an element with axial offsets
+(e_start_f1, e_end_f1; conventions C-9). `DimensionMismatch` on the size of `U`.
+
+# What it cannot see
+The check is necessary, not sufficient. A defect that is itself self-equilibrated is
+invisible to it: a wrong fixed-end moment magnitude with mz1 = −mz2, a wrong split of a
+member load between its ends that keeps the resultant and its line of action, a lumping
+of a pressure to nodes that keeps the force and the centroid.
+
+# Tolerance
+‖ΣF‖ ≤ rtol · W and ‖ΣM‖ ≤ rtol · (R + C), over every applied and reaction term:
+F = Σ‖fᵢ‖ (N), C = Σ‖cᵢ‖ for the couples (N·m), R = Σ ρᵢ‖fᵢ‖ with ρᵢ the largest distance
+from `about` of the points force i acts at (N·m), ℓ the diagonal of the bounding box
+(m), and W = F + C/ℓ (N). These bound the rounding error of the sums; C/ℓ gives a model
+loaded by couples alone a force scale (its reaction forces are couples over lever arms
+of order ℓ). Taking moments about the model's own centre keeps R independent of where
+the model sits in the global frame. `rtol = 1e-8` allows the solve residual
+(≈ machine epsilon × an effective condition number) up to 10⁸ machine epsilons. The
+reactions roughly double the gross sums, so a relative defect δ in one of N equal loads
+is caught only when δ > 2N · rtol (about δ > 2 % for N = 10⁶).
 """
 function check_equilibrium(model::Model, f::StiffnessFactor,
                            U::StridedMatrix{Float64},
@@ -412,7 +364,7 @@ function check_equilibrium(model::Model, f::StiffnessFactor,
         Fj = _basis_rhs!(p, pf, loads, buf, G)  # Gᵀ (p_j − pf_j)
         mul!(r, St, x)
         r .-= Fj
-        for d in model.freeDOFs                       # reactions only at restrained DOFs
+        for d in model._freeDOFs                       # reactions only at restrained DOFs
             r[d] = 0.0
         end
         acc = _EqSum(o, rtol)

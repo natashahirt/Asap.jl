@@ -81,7 +81,7 @@ function _ls_frame(p)
         NodeForce(t1, ustrip.(u"N", [Fx, 0.0, 0.0]u"N")),
     ]
     model = Model([b1, b2, b3, t1, t2, t3], [cols; beam1; beam2], loads)
-    solve!(model)
+    Asap._first_order_state!(model, "test")
     assert_equilibrium(model)
     return (; model, base = (b1, b2, b3), top = (t1, t2, t3), beam1, beam2, cols, loads)
 end
@@ -117,7 +117,7 @@ function _ls_strip(p)
     area = AreaLoad(shells, ustrip(u"Pa", pr * u"Pa"))
     loads = Asap.AbstractLoad[area, NodeForce(grid[4, 2], ustrip.(u"N", [0.0, 0.0, -300.0]u"N"))]
     model = Model(vec(grid), shells, loads)
-    solve!(model)
+    Asap._first_order_state!(model, "test")
     assert_equilibrium(model)
     return (; model, grid, shells, area)
 end
@@ -153,7 +153,7 @@ function _ls_moment(p)
                       moment_positions = [0.2, 0.6, 0.9, 1.0], moments = reverse(ms)),
     ]
     model = Model([b1, b2, b3, t1, t2, t3], [cols; beam1; beam2], loads)
-    solve!(model)
+    Asap._first_order_state!(model, "test")
     assert_equilibrium(model)
     return (; model, base = (b1, b2, b3), top = (t1, t2, t3), loads)
 end
@@ -171,7 +171,7 @@ function _ls_ss_beam(L, A, Iz; w)
     e1 = Element(n1, n2, sec); e2 = Element(n2, n3, sec)
     loads = Asap.AbstractLoad[LineLoad(e1, ustrip.(u"N/m", [0.0, 0.0, -w]u"N/m")), LineLoad(e2, ustrip.(u"N/m", [0.0, 0.0, -w]u"N/m"))]
     model = Model([n1, n2, n3], [e1, e2], loads)
-    solve!(model)
+    Asap._first_order_state!(model, "test")
     assert_equilibrium(model)
     return (; model, n2, n3, e1, e2)
 end
@@ -202,7 +202,7 @@ end
             sw1 = AreaLoad(sh[1:2], ustrip(u"Pa", ρ * t1 * g * u"Pa"), id = :sw1)
             sw2 = AreaLoad(sh[3:6], ustrip(u"Pa", ρ * t2 * g * u"Pa"), id = :sw2)
             m = Model(vec(h.grid), sh, Asap.AbstractLoad[sw1, sw2, AreaLoad(sh, ustrip(u"Pa", 5000.0u"Pa"))])
-            solve!(m)
+            Asap._first_order_state!(m, "test")
             assert_equilibrium(m)
             return (; model = m, sh1 = sh[1:2], sh2 = sh[3:6], sw1, sw2)
         end
@@ -251,12 +251,12 @@ end
         el = Element(n1, n2, Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-5, Iy = 2e-5, J = 1e-5, ρ = 7850.0))
         ll = LineLoad(el, ustrip.(u"N/m", [0.0, 0.0, -1e3]u"N/m")); nf = NodeForce(n2, ustrip.(u"N", [500.0, 0.0, 0.0]u"N"))
         m = Model([n1, n2], [el], Asap.AbstractLoad[ll, ll, nf, nf])
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         assert_equilibrium(m)
         du = displacement_tangent(m, factor_stiffness(m), m.u, [ParameterSeed(loads = [ll => (0.0, 0.0, 1.0)]),
                                       ParameterSeed(loads = [nf => (1.0, 0.0, 0.0)])])
-        m1 = Model([n1, n2], [el], Asap.AbstractLoad[nf, nf]); solve!(m1); assert_equilibrium(m1)    # NodeForce part alone
-        solve!(m; reprocess = true)          # m1 took m's nodes and element (0060 §2.5): take them back
+        m1 = Model([n1, n2], [el], Asap.AbstractLoad[nf, nf]); Asap._first_order_state!(m1, "test"); assert_equilibrium(m1)    # NodeForce part alone
+        (process!(m); Asap._first_order_state!(m, "test"))          # m1 took m's nodes and element (0060 §2.5): take them back
         assert_equilibrium(m)
         @test isapprox(du[:, 1], (m.u .- m1.u) ./ -1e3; rtol = 1e-12)
         @test isapprox(du[:, 2], m1.u ./ 500.0; rtol = 1e-12)
@@ -309,7 +309,7 @@ end
             c1 = Element(b1, t1, sec); c2 = Element(b2, t2, sec); bm = Element(t1, t2, sec)
             ll = LineLoad(c1, ustrip.(u"N/m", [-5000.0, 0.0, 0.0]u"N/m"))
             m = Model([b1, b2, t1, t2], [c1, c2, bm], Asap.AbstractLoad[ll, NodeForce(t2, ustrip.(u"N", [0.0, 0.0, -1e3]u"N"))])
-            solve!(m)
+            Asap._first_order_state!(m, "test")
             assert_equilibrium(m)
             return (; m, c1, c2, bm, ll)
         end
@@ -318,7 +318,7 @@ end
         # (weights 1, φ, e on x, y, z): (0, 0, −5000) → (1024e, 0, −6024) N/m.
         h = cols()
         h.ll.value = [0.0, 0.0, -5000.0]
-        process!(h.m); solve!(h.m); assert_equilibrium(h.m)
+        process!(h.m); Asap._first_order_state!(h.m, "test"); assert_equilibrium(h.m)
         h.ll.value = [2.718281828459045 * 1024.0, 0.0, -6024.0]
         err = thrown(() -> displacement_tangent(h.m, factor_stiffness(h.m), h.m.u, Eseed(h)))
         @test err isa ArgumentError && occursin("LineLoad", err.msg)
@@ -333,7 +333,7 @@ end
         s = _ls_strip(_LS_SHELL_P0)
         al = AreaLoad(s.shells[1:2], ustrip(u"Pa", 1000.0u"Pa"))
         ms = Model(s.model.nodes, s.shells, Asap.AbstractLoad[al])
-        solve!(ms)
+        Asap._first_order_state!(ms, "test")
         assert_equilibrium(ms)
         @test [sh.area for sh in s.shells[3:4]] == [sh.area for sh in s.shells[1:2]]
         # 0060: what a load is applied to cannot be assigned; the write itself is refused.
@@ -347,19 +347,20 @@ end
         err = thrown(() -> displacement_tangent(h.m, factor_stiffness(h.m), h.m.u, Eseed(h)))
         @test err isa ArgumentError && occursin("model.u", err.msg)
         @test_throws ArgumentError displacement_adjoint(h.m, factor_stiffness(h.m), h.m.u, ones(h.m.nDOFs), Eseed(h))
-        solve!(h.m)
+        Asap._first_order_state!(h.m, "test")
         assert_equilibrium(h.m)
         @test displacement_tangent(h.m, factor_stiffness(h.m), h.m.u, Eseed(h)) isa Matrix{Float64}
-        # (5) Each linear path that writes u marks it current: solve!, solve! with
-        # reprocess, solve! with a new load set, and update! followed by solve!. Each
+        # (5) Each linear path that writes u marks it current: the first-order state after
+        # process!, after update!, and after a new load set and process!. Each
         # derivative then matches a freshly built and solved model.
         ref = cols()
         ref.ll.value = [-9000.0, 0.0, 0.0]
-        process!(ref.m); solve!(ref.m); assert_equilibrium(ref.m)
+        process!(ref.m); Asap._first_order_state!(ref.m, "test"); assert_equilibrium(ref.m)
         dref = displacement_tangent(ref.m, factor_stiffness(ref.m), ref.m.u, Eseed(ref))
-        for path in (m -> solve!(m; reprocess = true),
-                     m -> (update!(m; loads_only = true); solve!(m)),
-                     m -> solve!(m, Asap.AbstractLoad[m.loads...]))
+        for path in (m -> (process!(m); Asap._first_order_state!(m, "test")),
+                     m -> (update!(m; loads_only = true); Asap._first_order_state!(m, "test")),
+                     m -> (m.loads = Asap.AbstractLoad[m.loads...]; process!(m);
+                           Asap._first_order_state!(m, "test")))
             h = cols()
             h.ll.value = [-9000.0, 0.0, 0.0]
             path(h.m)
@@ -370,7 +371,7 @@ end
         s.area.pressure = 5200.0
         update!(s.model; loads_only = true)
         @test_throws ArgumentError displacement_tangent(s.model, factor_stiffness(s.model), s.model.u, [ParameterSeed(shells = [s.shells[1] => iso_seed(s.shells[1].section; dE = 1.0, E = 30e9)])])
-        solve!(s.model)
+        Asap._first_order_state!(s.model, "test")
         assert_equilibrium(s.model)
         @test displacement_tangent(s.model, factor_stiffness(s.model), s.model.u, [ParameterSeed(shells = [s.shells[1] => iso_seed(s.shells[1].section; dE = 1.0, E = 30e9)])]) isa Matrix{Float64}
     end
@@ -428,7 +429,7 @@ end
         end
         push!(loads, NodeForce(nodes[end], ustrip.(u"N", [1e3, 0.0, 0.0]u"N")))
         m = Model(nodes, els, loads)
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         assert_equilibrium(m)
         Asap._check_stored_loads(m)
         @test (@allocated Asap._check_stored_loads(m)) <= 64
@@ -440,13 +441,13 @@ end
         # A thickness seed on an AreaLoad shell is fine (pressure is an input).
         s = _ls_strip(_LS_SHELL_P0)
         m2 = Model(s.model.nodes, s.shells, Asap.AbstractLoad[s.area])
-        solve!(m2)
+        Asap._first_order_state!(m2, "test")
         assert_equilibrium(m2)
         @test displacement_tangent(m2, factor_stiffness(m2), m2.u, [ParameterSeed(shells = [s.shells[1] => iso_seed(s.shells[1].section; dt = 1.0)])]) isa Matrix{Float64}
         # Magnitude seed on a zero-pressure tributary load.
         h0 = _ls_frame(_LS_FRAME_P0)
         h0.loads[3].pressure = 0.0
-        process!(h0.model); solve!(h0.model); assert_equilibrium(h0.model)
+        process!(h0.model); Asap._first_order_state!(h0.model, "test"); assert_equilibrium(h0.model)
         err = try
             displacement_tangent(h0.model, factor_stiffness(h0.model), h0.model.u, [ParameterSeed(loads = [h0.loads[3] => 1.0])]); nothing
         catch e

@@ -50,7 +50,7 @@ into `M`, sparse or dense, and returns it). Elements are added in model order (f
 elements, then shell elements).
 
 # Arguments
-- `model`: Processed structural model
+- `model`: a processed model (a model never processed is refused with an `ArgumentError`)
 - `type::MassMatrixType`: Mass matrix formulation (default: `MASS_CONSISTENT`)
 
 # Returns
@@ -64,6 +64,9 @@ end
 function assemble_mass_matrix!(M::Union{SparseMatrixCSC{Float64}, Matrix{Float64}},
                                model::Model;
                                type::MassMatrixType = MASS_CONSISTENT)
+    # Break-it B1: the element ids are unassigned before process!, and the scatter writes through them
+    model._processed || throw(ArgumentError(
+        "assemble_mass_matrix!: the model was never processed; call process!(model) first."))
     _check_synced(model._log, _VALUES, "assemble_mass_matrix")   # 0060 §2.7
     for element in model.frame_elements
         _add_element_mass!(M, element, type)
@@ -156,8 +159,8 @@ println("First natural frequency: \$(result.omegas[1] / 2π) Hz")
 """
 function modal_analysis(model::Model; n_modes::Int = 6,
                         mass_type::MassMatrixType = MASS_CONSISTENT)
-    if !model.processed
-        error("Model must be processed before modal analysis. Call process!(model) first.")
+    if !model._processed
+        throw(ArgumentError("modal_analysis: the model must be processed first; call process!(model)."))
     end
     _check_synced(model._log, _VALUES, "modal_analysis")   # S and the mass hold the inputs (0060)
     red = _eigen_reduction(model)                            # through the links (0061 §3.1)
@@ -165,7 +168,8 @@ function modal_analysis(model::Model; n_modes::Int = 6,
     n_free = length(red.dofs)
     
     if n_free == 0
-        error("No free DOFs in model - cannot perform modal analysis")
+        throw(ArgumentError("modal_analysis: the model has no free DOFs (every DOF is fixed or tied); " *
+                            "there are no modes."))   # 0067 R-2 (i): bad input
     end
     
     # F-2: never return fewer modes than asked.
@@ -240,18 +244,6 @@ function natural_frequencies(model::Model;
     return result.omegas ./ (2π)
 end
 
-"""
-    mode_shapes(model; n_modes=6, mass_type=MASS_CONSISTENT)
-
-Convenience function to get just the mode shape vectors.
-"""
-function mode_shapes(model::Model; 
-                    n_modes::Int = 6,
-                    mass_type::MassMatrixType = MASS_CONSISTENT)
-    result = modal_analysis(model; n_modes=n_modes, mass_type=mass_type)
-    return result.mode_shapes
-end
-
 # =============================================================================
 # Participation (area F, Q2; user decision 15 Dec 2026: exact rigid-body influence)
 # =============================================================================
@@ -288,7 +280,7 @@ accepted: the total is `bᵀ M_r⁺ b` (proposal 0066 §5.2).
 """
 function modal_participation(model::Model, r::ModalResult)
     M, B, F, red = _participation_state(model, r, "modal_participation")
-    fr = model.freeDOFs                             # φ is zero on the supports
+    fr = model._freeDOFs                             # φ is zero on the supports
     Γ = transpose(r.mode_shapes[fr, :]) * B[fr, :]
     Br = _reduce(red, B)
     total = vec(sum(Br .* (F \ Br); dims = 1))
@@ -307,7 +299,7 @@ end
 """Checks of a participation call; returns the mass, `B = M·r` (nDOFs × 3), the solve with
 the reduced mass (`_MassSolve`) and the reduction (`_eigen_reduction`)."""
 function _participation_state(model::Model, r::ModalResult, who::String)
-    model.processed || throw(ArgumentError("$who: process! the model and run modal_analysis first."))
+    model._processed || throw(ArgumentError("$who: process! the model and run modal_analysis first."))
     _check_synced(model._log, _VALUES, who)   # the mass holds the inputs (0060 §2.7)
     size(r.mode_shapes) == (model.nDOFs, length(r.omegas)) || throw(DimensionMismatch(
         "$who: the result's mode shapes are $(size(r.mode_shapes)); the model has $(model.nDOFs) DOFs."))

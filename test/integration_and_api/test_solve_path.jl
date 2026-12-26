@@ -1,14 +1,23 @@
 using Asap
+using Asap: drift_participation, linear_response   # internal (0067: not exported)
 using Test
 using LinearAlgebra
 using SparseArrays
 
 # A-8 piece 1b: one solve path (docs/solve_plan.md §2.1-§2.3, §2.5, §5.2; tests T1 and
 # T5). The pure path is `factor_stiffness` → `load_matrix` → `solve(f, F)` →
-# `full_displacements`; the legacy writer `solve!` and the `solve(model, …)` adapters run
-# on it. Plain SI throughout: m, N, Pa.
+# `full_displacements`; the first-order state (`_first_order_state!`, which solve_buckling!
+# and solve_pdelta! start from) runs on it. The legacy writer `solve!` and the
+# `solve(model, …)` adapters that also ran on it went with 0067 D14; their claims are
+# checked here on the pure path. Plain SI throughout: m, N, Pa.
 
 const _SP_SEC = Section(; A = 1.0e-2, E = 200e9, G = 77e9, Iz = 1.0e-4, Iy = 5.0e-5, J = 2.0e-5, ρ = 7850.0)
+
+"""The full displacements of each case on a fresh factor (`kw`: its variant): the operations
+of the deleted `solve(model, cases; …)` adapter."""
+_sp_solve(m, cases; kw...) = _sp_with(m, factor_stiffness(m; kw...), cases)
+_sp_with(m, f, cases) = (X = full_displacements(f, solve(f, load_matrix(m, f, cases)));
+                         [X[:, j] for j in axes(X, 2)])
 
 """A processed 3D moment frame on a fixed base, `nx × ny` bays, `nz` storeys. Large
 enough at (8, 8, 6) (2916 free DOFs) for CHOLMOD's supernodal multi-RHS kernels."""
@@ -126,7 +135,7 @@ end
             f = factor_stiffness(m)
             basis = _sp_basis(m, 12; members = members)
             F = load_matrix(m, f, basis)
-            @test size(F) == (length(f._dofs), 12)
+            @test size(F) == (length(solve_dofs(f)), 12)
             U = solve(f, F)
             for j in axes(F, 2)
                 @test _sp_primary(U[:, j], solve(f, F[:, j]))
@@ -135,25 +144,25 @@ end
             end
             X = full_displacements(f, U)
             @test size(X) == (m.nDOFs, 12)
-            @test X[f._dofs, :] == U
-            @test all(iszero, X[setdiff(1:m.nDOFs, f._dofs), :])
+            @test X[solve_dofs(f), :] == U
+            @test all(iszero, X[setdiff(1:m.nDOFs, solve_dofs(f)), :])
         end
     end
 
     # =========================================================================
-    # The pure path equals the writer and the pre-1b formulas
+    # The pure path equals the first-order state and the pre-1b formulas
     # =========================================================================
-    @testset "the writer's u is the pure path's on the same loads" begin
+    @testset "the first-order state's u is the pure path's on the same loads" begin
         m = _sp_frame(2, 2, 2)
         m.loads = _sp_basis(m, 1)[1]
         process!(m)
-        solve!(m)
-        f = m._factor
+        Asap._first_order_state!(m, "test")
+        f = factor_stiffness(m)
         U = solve(f, load_matrix(m, f, [m.loads]))
-        @test m.u[f._dofs] == vec(U)                   # same kernels, same order: bitwise
+        @test m.u[solve_dofs(f)] == vec(U)                   # same kernels, same order: bitwise
         ml, links = _sp_linked()
-        solve!(ml)
-        fl = ml._factor
+        Asap._first_order_state!(ml, "test")
+        fl = factor_stiffness(ml)
         @test ml.u == vec(full_displacements(fl, solve(fl, load_matrix(ml, fl, [ml.loads]))))
     end
 
@@ -161,27 +170,26 @@ end
         # `deepcopy` of a CHOLMOD Factor copies its raw pointer with no finalizer; the
         # copy of a StiffnessFactor must neither solve with it nor refactor it in place.
         fresh_u(edit!) = (r = _sp_frame(2, 2, 2); r.loads = _sp_basis(r, 1)[1];
-                          edit!(r); process!(r); solve!(r); copy(r.u))
+                          edit!(r); process!(r); Asap._first_order_state!(r, "test"); copy(r.u))
         stiffer!(r) = (r.frame_elements[1].section = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4,
                                                        Iy = 1.5e-4, J = 6.0e-5, ρ = 7850.0); nothing)
         m = _sp_frame(2, 2, 2)
         m.loads = _sp_basis(m, 1)[1]
         process!(m)
-        solve!(m)
-        f0 = m._factor
+        Asap._first_order_state!(m, "test")
+        f0 = factor_stiffness(m)
         fact0 = f0._F
         F0 = load_matrix(m, f0, [m.loads])
         U0 = solve(f0, F0)
         u0 = copy(m.u)
 
-        c = deepcopy(m)
-        fc = c._factor
+        c, fc = deepcopy((m, f0))                      # the factor copied with its model
         @test fc._model === c && fc._generation == -1 && fc._F === fact0
         @test_throws ArgumentError solve(fc, F0)
         @test_throws ArgumentError load_matrix(c, fc, [c.loads])
         @test_throws ArgumentError full_displacements(fc, U0)
         # A-8 piece 1c: the factor's consumers refuse the copy too.
-        v = zeros(c.nDOFs); v[c.freeDOFs[1]] = 1.0
+        v = zeros(c.nDOFs); v[c._freeDOFs[1]] = 1.0
         @test_throws ArgumentError drift_participation(c, fc, c.u, v)
         @test_throws ArgumentError drift_participation(c, fc, c.u, reshape(v, :, 1))
         @test_throws ArgumentError linear_response(c, fc, v)
@@ -189,37 +197,39 @@ end
         # interleaved: the copy (stiffer, with its own factor) and the original
         stiffer!(c)
         update!(c; values_only = true)
-        solve!(c)
-        @test c._factor === fc && fc._F !== fact0 && fc._generation >= 0
-        solve!(m)
+        refactor!(fc, c)
+        @test fc._F !== fact0 && fc._generation >= 0
+        @test _sp_with(c, fc, [c.loads])[1] == fresh_u(stiffer!)
+        Asap._first_order_state!(m, "test")
         @test m.u == u0 == fresh_u(r -> nothing)
-        solve!(c)
+        Asap._first_order_state!(c, "test")
         @test c.u == fresh_u(stiffer!)
         @test c.u != u0
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         @test m.u == u0
-        @test m._factor === f0 && f0._F === fact0 && solve(f0, F0) == U0
+        @test f0._F === fact0 && solve(f0, F0) == U0
 
         # refactor! of a copy at an unchanged stiffness factors afresh
-        c2 = deepcopy(m)
-        @test first(factor_events(() -> refactor!(c2._factor, c2), () -> c2._factor)) == [:factor]
-        @test c2._factor._F !== fact0
-        @test solve(c2._factor, load_matrix(c2, c2._factor, [c2.loads])) == U0
+        c2, f2 = deepcopy((m, f0))
+        @test first(factor_events(() -> refactor!(f2, c2), () -> f2)) == [:factor]
+        @test f2._F !== fact0
+        @test solve(f2, load_matrix(c2, f2, [c2.loads])) == U0
         @test solve(f0, F0) == U0
     end
 
-    @testset "adapters reproduce the pre-1b operations bitwise" begin
-        # solve(model, L) and solve(model, cases): `fact \ (P − Pf)[free]` (`_sp_F`)
+    @testset "the pure path reproduces the pre-1b operations bitwise" begin
+        # (the deleted adapters' claim) one case and several: `fact \ (P − Pf)[free]` (`_sp_F`)
         m = _sp_frame(2, 2, 2; M = Model)
         cases = _sp_basis(m, 4)
         fresh = factor_stiffness(m)._F
-        free = m.freeDOFs
+        free = m._freeDOFs
         u_old = zeros(m.nDOFs)
         u_old[free] = fresh \ _sp_F(m, cases[1])[free]
-        @test solve(m, cases[1]) == u_old
+        f1 = factor_stiffness(m)                       # one case: a vector right-hand side
+        @test full_displacements(f1, reshape(solve(f1, vec(load_matrix(m, f1, [cases[1]]))), :, 1))[:, 1] == u_old
         Fo = reduce(hcat, [_sp_F(m, c)[free] for c in cases])
         Uo = fresh \ Fo
-        us = solve(m, cases)
+        us = _sp_solve(m, cases)
         @test length(us) == 4
         for j in 1:4
             u = zeros(m.nDOFs)
@@ -227,7 +237,7 @@ end
             @test us[j] == u
         end
 
-        # solve(model, cases; geometric_stiffness): `(Gᵀ (S + K_G) G)` reduction
+        # with a geometric stiffness: the `(Gᵀ (S + K_G) G)` reduction
         ml, links = _sp_linked()
         cl = [AbstractLoad[NodeForce(ml.nodes[3], [1000.0, 0.0, -1000.0])],
               AbstractLoad[NodeMoment(ml.nodes[2], [0.0, 500.0, 0.0])]]
@@ -235,12 +245,12 @@ end
         Kg = spzeros(ml.nDOFs, ml.nDOFs)
         d = ml.nodes[2].globalID[1]
         Kg[d, d] = -2.0e4
-        ret = setdiff(ml.freeDOFs, dep)
+        ret = setdiff(ml._freeDOFs, dep)
         Krr = Symmetric((transpose(G) * (ml.S + Kg) * G)[ret, ret])
         fo = cholesky(Krr)
         Fr = reduce(hcat, [(transpose(G) * _sp_F(ml, c))[ret] for c in cl])
         Ur = fo \ Fr
-        ug = solve(ml, cl; geometric_stiffness = Kg)
+        ug = _sp_solve(ml, cl; geometric_stiffness = Kg)
         for j in 1:2
             ur = zeros(ml.nDOFs)
             ur[ret] = Ur[:, j]
@@ -259,17 +269,17 @@ end
         end
         Kg[m.nodes[end].globalID[2], m.nodes[end].globalID[2]] = 0.0   # an explicit stored zero
         Gi = sparse(1.0I, m.nDOFs, m.nDOFs)
-        free = m.freeDOFs
+        free = m._freeDOFs
         Ko = Symmetric((transpose(Gi) * (m.S + sparse(Kg)) * Gi)[free, free])
         f = factor_stiffness(m; geometric_stiffness = Kg)
-        @test f._G === nothing && f._dofs == free
+        @test f._G === nothing && solve_dofs(f) == free
         @test f._colptr == Ko.data.colptr && f._rowval == Ko.data.rowval
         Kn = Symmetric((m.S + sparse(Kg))[free, free])
         @test Kn.data.nzval == Ko.data.nzval
         cases = _sp_basis(m, 3)
         Fo = reduce(hcat, [_sp_F(m, c)[free] for c in cases])
         Uo = cholesky(Ko) \ Fo
-        un = solve(m, cases; geometric_stiffness = Kg)
+        un = _sp_with(m, f, cases)
         for j in 1:3
             @test un[j][free] == Uo[:, j]
         end
@@ -318,7 +328,7 @@ end
         p = m.nodes[3].position
         m.nodes[3].position = (6.0, 0.0, 0.1)            # moved without update!
         @test throws(m, f)
-        @test_throws ArgumentError solve!(m)             # the writer too
+        @test_throws ArgumentError Asap._first_order_state!(m, "test")             # the writer too
         m.nodes[3].position = p
         @test throws(m, f)                               # an undo is an edit (0060 §2.4)
 
@@ -365,11 +375,11 @@ end
             m = _sp_cantilever()
             m.loads = _sp_basis(m, 1)[1]
             process!(m)
-            solve!(m)                                   # the writer's slot factor
+            Asap._first_order_state!(m, "test")                                   # the writer's slot factor
             f = factor_stiffness(m)                     # a held factor
             edit!(m.frame_elements[2])
             @test_throws ArgumentError load_matrix(m, f, [m.loads])
-            @test_throws ArgumentError solve!(m)
+            @test_throws ArgumentError Asap._first_order_state!(m, "test")
             @test_throws ArgumentError refactor!(f, m)
             # the message names the element and the field
             msg = try load_matrix(m, f, [m.loads]); "" catch e; e.msg end
@@ -379,10 +389,10 @@ end
             edit!(r.frame_elements[2])
             r.loads = _sp_basis(r, 1)[1]
             process!(r)
-            solve!(r)
+            Asap._first_order_state!(r, "test")
             fr = factor_stiffness(r)
             refresh!(m)
-            solve!(m)
+            Asap._first_order_state!(m, "test")
             @test m.u == r.u
             refactor!(f, m)
             @test solve(f, load_matrix(m, f, [m.loads])) == solve(fr, load_matrix(r, fr, [r.loads]))
@@ -402,8 +412,8 @@ end
         m = _sp_cantilever()
         f = factor_stiffness(m)
         U = solve(f, load_matrix(m, f, [m.loads]))
-        @test_throws DimensionMismatch solve(f, zeros(length(f._dofs) + 1, 1))
-        @test_throws DimensionMismatch full_displacements(f, zeros(length(f._dofs) - 1, 1))
+        @test_throws DimensionMismatch solve(f, zeros(length(solve_dofs(f)) + 1, 1))
+        @test_throws DimensionMismatch full_displacements(f, zeros(length(solve_dofs(f)) - 1, 1))
         update!(m; values_only = true)
         @test_throws ArgumentError full_displacements(f, U)
     end
@@ -440,53 +450,35 @@ end
     end
 
     # =========================================================================
-    # The adapters' factor: the writer slot, or one the caller holds per variant
+    # A factor the caller holds per variant (replaced RigidLinkFactorCache)
     # =========================================================================
     @testset "a caller-held factor replaces RigidLinkFactorCache" begin
         ml, links = _sp_linked()
         cl = [AbstractLoad[NodeForce(ml.nodes[3], [1000.0, 0.0, -1000.0])]]
         Kg = spzeros(ml.nDOFs, ml.nDOFs)
         Kg[ml.nodes[2].globalID[1], ml.nodes[2].globalID[1]] = -2.0e4
-        ref = solve(ml, cl; geometric_stiffness = Kg)   # fresh factor every call
+        ref = _sp_solve(ml, cl; geometric_stiffness = Kg)   # a fresh factor
         f = factor_stiffness(ml; geometric_stiffness = Kg)
-        # with K_G: refactored on every call (K_G is not in the stiffness generation), in
-        # place on the stored symbolic analysis (the same factor object); the call with
-        # 2·K_G below equals a fresh factor, so the refactor did happen
+        # with K_G: refactor! in place on the stored symbolic analysis (the same factor
+        # object); the result at 2·K_G equals a fresh factor, so the refactor did happen
         F0 = f._F
-        @test solve(ml, cl; geometric_stiffness = Kg, factor = f) == ref
-        @test f._F === F0
+        @test _sp_with(ml, f, cl) == ref
         Kg2 = 2 .* Kg
-        @test solve(ml, cl; geometric_stiffness = Kg2, factor = f) ==
-              solve(ml, cl; geometric_stiffness = Kg2)
+        refactor!(f, ml; geometric_stiffness = Kg2)
+        @test _sp_with(ml, f, cl) == _sp_solve(ml, cl; geometric_stiffness = Kg2)
         @test f._F === F0
-        # the wrong variant or model is refused
-        @test_throws ArgumentError solve(ml, cl; factor = f)            # K_G missing
-        @test_throws ArgumentError solve(ml, cl; geometric_stiffness = Kg,
-                                         exclude_shells = true, factor = f)
+        # another model is refused
         m2, links2 = _sp_linked()
-        @test_throws ArgumentError solve(m2, cl; geometric_stiffness = Kg, factor = f)
-        # without K_G: reused at an unchanged generation, refactored after a change
+        @test_throws ArgumentError load_matrix(m2, f, cl)
+        # without K_G: used as is at an unchanged generation, refactored after a change
         fp = factor_stiffness(ml)
-        @test isempty(first(factor_events(() -> solve(ml, cl; factor = fp), () -> fp)))
-        @test solve(ml, cl; factor = fp) == solve(ml, cl)
+        @test isempty(first(factor_events(() -> _sp_with(ml, fp, cl), () -> fp)))
+        @test _sp_with(ml, fp, cl) == _sp_solve(ml, cl)
         update!(ml; values_only = true)
-        @test first(factor_events(() -> solve(ml, cl; factor = fp), () -> fp)) == [:refactor]
+        @test first(factor_events(() -> refactor!(fp, ml), () -> fp)) == [:refactor]
         ml.nodes[3].position = (0.6, 0.0, 3.0)                 # moved without update!
-        @test_throws ArgumentError solve(ml, cl; factor = fp)
-    end
-
-    @testset "the plain linked adapter uses the writer slot and never falls back silently" begin
-        # Before 1b it reused the slot's factor only when the record matched and otherwise
-        # factored afresh over the stale geometry (`_current_slot_cholesky`).
-        ml, links = _sp_linked()
-        solve!(ml)
-        f = ml._factor
-        cl = [ml.loads]
-        @test isempty(first(factor_events(() -> solve(ml, cl), () -> ml._factor)))
-        @test solve(ml, cl)[1] == ml.u
-        @test ml._factor === f
-        ml.nodes[3].position = (0.6, 0.0, 3.0)
-        @test_throws ArgumentError solve(ml, cl)
+        @test_throws ArgumentError refactor!(fp, ml)
+        @test_throws ArgumentError load_matrix(ml, fp, cl)
     end
 
     @testset "a support under a tied slave DOF is refused (0061 §2.3, Q4)" begin
@@ -499,7 +491,7 @@ end
         process!(m)
         push!(m.links, RigidLink(n2, n3))
         @test_throws r"RigidLink 1 .*uz \(global DOF \d+\) is a support" update!(m; values_only = true)
-        @test_throws ArgumentError solve!(m)                     # the edit stays pending
+        @test_throws ArgumentError Asap._first_order_state!(m, "test")                     # the edit stays pending
     end
 end
 
@@ -509,7 +501,7 @@ end
     a = Node([0.0, 0, 0], :fixed); b = Node([4.0, 0, 0], :free); c = Node([8.0, 0, 0], :free)
     A = Model([c, a, b], [Element(a, b, _SP_SEC), Element(b, c, _SP_SEC)],
               AbstractLoad[NodeForce(b, [0.0, 0.0, -1e4])])
-    solve!(A)
+    Asap._first_order_state!(A, "test")
     B = Model([a, b], [Element(a, b, _SP_SEC), Element(b, c, _SP_SEC)],
               AbstractLoad[NodeForce(b, [0.0, 0.0, -1e4])])
     @test_throws r"not in model.nodes" process!(B)
@@ -548,25 +540,25 @@ end
         B = mk()
         @test_throws r"not in model.nodes" add_springs!(B, Spring(c; kz = 1e9))
         @test isempty(B.springs)
-        solve!(B)
-        @test B.u == (B2 = mk(); solve!(B2); B2.u)
+        Asap._first_order_state!(B, "test")
+        @test B.u == (B2 = mk(); Asap._first_order_state!(B2, "test"); B2.u)
         # A stored spring given another node, or replaced by an equal-stiffness spring at
         # another node, after assembly: S still holds the old one, so solve! refuses.
-        B = mk(); add_springs!(B, Spring(b; kz = 1e9)); solve!(B)
+        B = mk(); add_springs!(B, Spring(b; kz = 1e9)); Asap._first_order_state!(B, "test")
         B.springs[1].node = c
-        @test_throws r"Spring :spring .*field `node`" solve!(B)              # 0060 §2.11
-        B = mk(); add_springs!(B, Spring(b; kz = 1e9)); solve!(B)
+        @test_throws r"Spring :spring .*field `node`" Asap._first_order_state!(B, "test")              # 0060 §2.11
+        B = mk(); add_springs!(B, Spring(b; kz = 1e9)); Asap._first_order_state!(B, "test")
         B.springs[1] = Spring(a; kz = 1e9)
-        @test_throws r"ModelVector :springs" solve!(B)
-        B = mk(); add_springs!(B, Spring(b; kz = 1e9)); solve!(B)
+        @test_throws r"ModelVector :springs" Asap._first_order_state!(B, "test")
+        B = mk(); add_springs!(B, Spring(b; kz = 1e9)); Asap._first_order_state!(B, "test")
         xa, xb = Node([0.0, 0, 0], :fixed), Node([4.0, 0, 0], :free)                  # another model's assembled spring
         X = M([xa, xb], [Element(xa, xb, _SP_SEC)], AbstractLoad[NodeForce(xb, [0.0, 0.0, -1e4])])
         process!(X); add_springs!(X, Spring(xb; kz = 1e9))
         B.springs[1] = X.springs[1]
-        @test_throws r"ModelVector :springs" solve!(B)
-        B = mk(); add_springs!(B, Spring(b; kz = 1e9)); solve!(B)
+        @test_throws r"ModelVector :springs" Asap._first_order_state!(B, "test")
+        B = mk(); add_springs!(B, Spring(b; kz = 1e9)); Asap._first_order_state!(B, "test")
         B.springs[1] = Spring(a; kz = 1e9)
-        update!(B); solve!(B)                                                         # reassembled: accepted
+        update!(B); Asap._first_order_state!(B, "test")                                                         # reassembled: accepted
         @test B.springs[1].globalID === a.globalID
     end
 end

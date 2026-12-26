@@ -84,7 +84,7 @@ end
 
 """cond(K) of the factor `f`: dense 2-norm below 2000 solve DOFs, else Hager × ‖K‖∞ bound."""
 function _lr_cond(m, f)
-    length(f._dofs) > 2000 &&
+    length(solve_dofs(f)) > 2000 &&
         return Asap._stiffness_norm_bound(f, m) * Asap._inv_norm1_estimate(f)
     K, _, _ = Asap._solve_stiffness(m, nothing, false, Int[])
     return cond(Matrix(K))
@@ -219,7 +219,7 @@ _lr_err(e) = try e(); nothing catch x; x end
         fg = factor_stiffness(m; geometric_stiffness = spzeros(m.nDOFs, m.nDOFs))
         @test occursin("geometric", msg(_lr_err(() -> changed_solve(m, fg, [ElementChange(el, :removed)], L))))
         @test occursin("geometric", msg(_lr_err(() -> change_ranking(m, fg, zeros(m.nDOFs), zeros(m.nDOFs), [ElementChange(el, :removed)]))))
-        fh = Asap._factor_stiffness(m; hold = [m.freeDOFs[end]])
+        fh = Asap._factor_stiffness(m; hold = [m._freeDOFs[end]])
         @test occursin("condensation", msg(_lr_err(() -> changed_solve(m, fh, [ElementChange(el, :removed)], L))))
         fs = factor_stiffness(m)
         m.frame_elements[3].section = _LR_SWAP; update!(m)

@@ -49,6 +49,9 @@ unchanged.)
     MASS_LUMPED = 3
 end
 
+@doc "Consistent mass with rotational inertia: a [`MassMatrixType`](@ref)." MASS_CONSISTENT
+@doc "Lumped diagonal mass with rotational inertia: a [`MassMatrixType`](@ref)." MASS_LUMPED
+
 # =============================================================================
 # Local Mass Matrices (in element local coordinate system)
 # =============================================================================

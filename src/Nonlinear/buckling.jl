@@ -32,25 +32,25 @@ using LinearAlgebra: eigen, Symmetric, dot, norm, cholesky
 using SparseArrays: nnz
 
 """
-    _first_order_state!(model)
+    _first_order_state!(model, who)
 
 The first-order (linear) state that `solve_buckling!` and `solve_pdelta!` start from, on
 the pure path (docs/solve_plan.md §5.2; register A-14): factor S on the free DOFs
 (`factor_stiffness`, shells kept), solve U = S⁻¹(P − Pf) by `solve(f, F)`, and
-write `model.u` (m, rad), `model.compliance` and the post-processed element forces and
-reactions, the operations of the writer's `solve!` in its order without the writer's
-factor slot (`model._factor` is not filled). Through the model's rigid links (proposal
+write `model.u` (m, rad), `model._compliance` and the post-processed element forces and
+reactions: the operations of the legacy writer's `solve!` (deleted, 0067 D14) in its
+order. The factor is not kept. Through the model's rigid links (proposal
 0061 §3.1) the load is `(Gᵀ(P − Pf))[dofs]` and `u = G u_r`. Processes the model first if
-needed.
+needed. `who` names the public caller in its refusals (the stale-edit message).
 """
-function _first_order_state!(model::Model)
-    model.processed || process!(model)
+function _first_order_state!(model::Model, who::String)
+    model._processed || process!(model)
+    _check_synced(model._log, _LOADS, who)     # before the factor, so its refusal names `who`
     f = factor_stiffness(model)
-    _check_synced(model._log, _LOADS, "solve")
     red = _reduction(f)
     F = vec(_reduce(red, reshape(model._P .- model._Pf, :, 1)))
     U = solve(f, F)
-    model.compliance = dot(U, F)
+    model._compliance = dot(U, F)
     model.u = vec(_expand(red, reshape(U, :, 1), model.nDOFs))
     _mark_u_solved!(model)
     post_process!(model)
@@ -135,11 +135,20 @@ function _buckling_pencil(model::Model, Kg::AbstractMatrix{Float64}, n_requested
     _check_synced(model._log, _VALUES, "solve_buckling!")   # S and K_G hold the inputs (0060)
     red = _eigen_reduction(model)
     n_free = length(red.dofs)
-    n_free == 0 && error("No free DOFs - cannot perform buckling analysis")
+    n_free == 0 && throw(ArgumentError("solve_buckling!: the model has no free DOFs (every DOF is " *
+                                       "fixed or tied); it cannot buckle."))   # 0067 R-2 (i)
     1 <= n_requested <= n_free || throw(ArgumentError(
         "solve_buckling!: n = $n_requested, but the pencil has $n_free free DOFs (not tied by a " *
         "link); ask for 1 to $n_free."))
-    f = factor_stiffness(model)
+    # 0067 R-9: a pencil whose K is not positive definite throws :indefinite, `data` (;);
+    # the factor's own message, which names the DOFs, is kept
+    f = try
+        factor_stiffness(model)
+    catch err
+        err isa AsapAnalysisError && err.kind in (:mechanism, :indefinite) || rethrow()
+        throw(AsapAnalysisError(:indefinite, "solve_buckling!: the stiffness on the free DOFs " *
+            "is not positive definite, so the buckling pencil cannot be solved: " * err.message, (;)))
+    end
     K_r = _reduce_pencil(red, model.S)
     B = sparse(-_reduce_pencil(red, Kg))
     none = (Float64[], zeros(n_free, 0))
@@ -194,7 +203,7 @@ end
 - For accuracy, use sufficient mesh refinement in slender members
 """
 function solve_buckling!(model::Model; n::Int = 6)
-    _first_order_state!(model)  # processes the model first if needed
+    _first_order_state!(model, "solve_buckling!")  # processes the model first if needed
     # Without frame elements K(λ) = S + λK_G exactly: the pencil is the problem (0062 §4).
     isempty(model.frame_elements) &&
         return _solve_buckling_eigen(model, _first_order_kg(model), n)
@@ -239,7 +248,7 @@ Ncr_computed = result.load_factors[1] * 1.0
 ```
 """
 function solve_buckling!(model::Model, σ_uniform::Vector{Float64}; n::Int = 6)
-    model.processed || process!(model)
+    model._processed || process!(model)
     _check_synced(model._log, _VALUES, "solve_buckling!")   # S and K_G hold the inputs (0060)
     return _solve_buckling_eigen(model, assemble_geometric_stiffness(model, σ_uniform), n)
 end
@@ -363,6 +372,11 @@ function _border_d(::Type{R}, EIp, L, Φp, N, t::Int, deriv::Bool) where {R<:Rel
 end
 
 
+"""The step limit of the exact search's loops, which their `:nonconvergence` errors report
+(`steps`): Newton or bisection steps isolating a root (`_newton_root!`). ENGINEERING JUDGMENT;
+no fixture reaches the limit."""
+const _BUCKLING_MAX_STEPS = 200
+
 
 """
 The reference state of the exact buckling solve (0062 §4.1): the model after its
@@ -406,8 +420,9 @@ end
 
 function _BucklingProblem(model::Model)
     _check_solved(model, "solve_buckling!")   # S, K_G and N⁰ (element.forces) hold the inputs (0060 §2.7a)
-    free = model.freeDOFs
-    isempty(free) && error("No free DOFs - cannot perform buckling analysis")
+    free = model._freeDOFs
+    isempty(free) && throw(ArgumentError("solve_buckling!: the model has no free DOFs (every DOF " *
+                                         "is fixed or tied); it cannot buckle."))   # 0067 R-2 (i)
     N0 = Float64[_element_axial_force(el.forces) for el in model.frame_elements]   # forces: concrete field
     I, J, V = _kg_contributions(324 * length(model.shell_elements))
     _push_shells_Kg!(I, J, V, model.shell_elements, model)
@@ -788,7 +803,8 @@ step the loop ends, else they narrow the bracket and bisection goes on. The root
 Newton iterate inside the final bracket, else its midpoint, with multiplicity J(b) − J(a)
 there (0062 §4.3; a cluster narrower than the final bracket, τc·λ after a Newton close, τ·λ
 after bisection, is one root of that multiplicity); it is recorded and the final bracket
-`(a, b, J(b))` returned. Throws when 200 steps neither close it nor bring it below τ·b."""
+`(a, b, J(b))` returned. Throws when `_BUCKLING_MAX_STEPS` steps neither close it nor bring
+it below τ·b."""
 function _newton_root!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb::Int)
     τ = _BUCKLING_TAU
     b0, Jb0 = b, Jb                              # the bracket as given (no member jump inside)
@@ -800,7 +816,7 @@ function _newton_root!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb:
     v ./= norm(v)
     xbest = NaN
     closed = false
-    for _ in 1:200
+    for _ in 1:_BUCKLING_MAX_STEPS
         J, F, K = _buckling_count(st.prob, st.ldl, x)
         if J >= 0
             J > Ja ? (b = x; Jb = J) : (a = x)
@@ -831,9 +847,10 @@ function _newton_root!(st::_BucklingSearch, a::Float64, Ja::Int, b::Float64, Jb:
         end
         x = xn
     end
-    closed || b - a <= τ * b || error(
-        "solve_buckling!: buckling root $k not isolated to a relative width $τ in 200 steps " *
-        "(bracket [$a, $b]).")
+    closed || b - a <= τ * b || throw(AsapAnalysisError(:nonconvergence,
+        "solve_buckling!: buckling root $k not isolated to a relative width $τ in " *
+        "$_BUCKLING_MAX_STEPS steps (bracket [$a, $b]).",
+        (reason = :not_isolated, bracket = (a, b), steps = _BUCKLING_MAX_STEPS)))
     # Roots within τc above the root are the same root (A-724, user 18 Dec 2026): a count
     # point between them (exact under SSIDS) may have closed the bracket below the second;
     # extend it to xbest(1 + τc) inside the bracket as given.
@@ -1186,7 +1203,7 @@ first-order (linear) state, as `solve_buckling!` writes them. A P-Δ state from
 `solve_pdelta!` is replaced; read it before calling this.
 """
 function critical_load_factor(model::Model)
-    _first_order_state!(model)  # processes the model first if needed
+    _first_order_state!(model, "critical_load_factor")  # processes the model first if needed
     if isempty(model.frame_elements)
         result = _solve_buckling_eigen(model, _first_order_kg(model), 1)
         return isempty(result.load_factors) ? Inf : result.load_factors[1]

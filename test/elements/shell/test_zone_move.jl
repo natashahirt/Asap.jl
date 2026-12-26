@@ -14,6 +14,7 @@ section (d = 0.3 m) and the zone outline (1.6 m square, fixed). Graded mesh.
 
 using Test
 using Asap
+using Asap: compliance_gradient, footprint_links, move_zones!, zone_map   # internal (0067: not exported)
 using LinearAlgebra
 using ForwardDiff   # element duals for compliance_gradient
 
@@ -34,14 +35,14 @@ function _zm_regions(c1, c2)
             ShellRegion(_ZM_SLAB; id = :rest, family = :heads, holes = [l[3]])]
 end
 
-function _zm_model(c1, c2; h = 0.5, hn = 0.1)
+function _zm_model(c1, c2; h = 0.5, hn = 0.1, processed = true)
     corners = [Node([p[1], p[2], 0.0], :pinned) for p in _ZM_SLAB]
     col = Node([_ZM_C[1], _ZM_C[2], 0.0], :fixed)
     patch = ShellPatch(_zm_rect(c1, c2), _ZM_C, _ZM_HEAD; id = :head)
     shells = Shell(corners, _ZM_SEC; edge_support_type = :pinned, target_edge_length = h, refinement_edge_length = hn,
                    interior_nodes = [col], interior_patches = [patch], regions = _zm_regions(c1, c2))
     m = Model(Node[], shells, AbstractLoad[])
-    process!(m)
+    processed && process!(m)
     return m, shells
 end
 
@@ -63,6 +64,10 @@ _zm_area(s) = (p = s.nodes[1].position; q = s.nodes[2].position; r = s.nodes[3].
                ((q[1] - p[1]) * (r[2] - p[2]) - (q[2] - p[2]) * (r[1] - p[1])) / 2)
 
 @testset "Column-zone move (A-191)" begin
+    # 0067 U-c (user, 25 Dec 2026, option (a)): the mechanism D219 names is public; the
+    # global mass matrix is public too (one product, U-c). footprint_links stays internal.
+    @test all(n -> n in names(Asap), (:ZoneMap, :zone_map, :move_zones!, :assemble_mass_matrix))
+    @test !(:footprint_links in names(Asap))
     c1, c2 = 0.4, 0.4
     m, shells = _zm_model(c1, c2)
     zone = zone_map(shells, _ZM_C, _zm_loops(c1, c2); id = :c7)
@@ -136,6 +141,16 @@ _zm_area(s) = (p = s.nodes[1].position; q = s.nodes[2].position; r = s.nodes[3].
         now = [n.position for n in m.nodes]
         @test_throws "zone c7" move_zones!(m, shells, _zm_regions(1.25, 1.25), [zone => _zm_loops(1.25, 1.25)])
         @test all(i -> m.nodes[i].position === now[i], eachindex(m.nodes))
+    end
+
+    @testset "a model never processed is refused before anything moves" begin
+        mu, su = _zm_model(c1, c2; processed = false)
+        zu = zone_map(su, _ZM_C, _zm_loops(c1, c2); id = :c7)
+        now = [n.position for n in zu.nodes]
+        # the shown error is "ArgumentError: move_zones!: …", so no ^ anchor: the type and the message apart
+        @test_throws ArgumentError move_zones!(mu, su, _zm_regions(0.5, 0.5), [zu => _zm_loops(0.5, 0.5)])
+        @test_throws r"move_zones!: the model was never processed" move_zones!(mu, su, _zm_regions(0.5, 0.5), [zu => _zm_loops(0.5, 0.5)])
+        @test all(i -> zu.nodes[i].position === now[i], eachindex(zu.nodes))
     end
 
     @testset "the outline may not move; a zone is moved once" begin

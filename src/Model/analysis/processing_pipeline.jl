@@ -13,7 +13,7 @@ containers that another model has since taken (§2.5: that model is marked).
 """
 function process!(model::Model)
     _own_all!(model)
-    model.processed = false
+    model._processed = false
     model.nNodes = length(model.nodes)
     model.nFrameElements = length(model.frame_elements)
     model.nShellElements = length(model.shell_elements)
@@ -26,10 +26,9 @@ function process!(model::Model)
     create_S!(model)
     model._T = _build_link_reduction(model)       # after the DOF numbering (0061 §2.2)
 
-    model._factor = nothing
     model._elemental_loads = nothing
     _sync!(model._log, _TOPOLOGY)
-    model.processed = true
+    model._processed = true
 end
 
 """Own every object of the model's containers (0060 §2.5)."""

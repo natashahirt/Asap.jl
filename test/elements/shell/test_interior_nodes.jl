@@ -113,7 +113,7 @@ using Unitful
         
         # Process and solve
         Asap.process!(model)
-        Asap.solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         
         # Key test: verify col_top deflects (connected to shell via shared node)
@@ -243,7 +243,7 @@ using Unitful
             p = 5000.0   # Pa
             load = Asap.AreaLoad(shells, ustrip(u"Pa", p * u"Pa"); direction = (0.0, 0.0, -1.0))
             model = Asap.Model(Asap.get_nodes(shells), shells, Asap.AbstractLoad[load])
-            Asap.solve!(model)
+            Asap._first_order_state!(model, "test")
             Rz = sum(nd.reaction[3] for nd in model.nodes)
             @test Rz ≈ p * plan_area(shells) rtol = 1e-9
             @test col.reaction[3] > 0.05 * p * L * W
@@ -283,7 +283,7 @@ using Unitful
             ns = Asap.get_nodes(shells)
             @test count(nd -> on_edge(nd, b), ns) == count(nd -> !nd.dof[3], ns) > 4
             m = Asap.Model(ns, shells, Asap.AbstractLoad[Asap.AreaLoad(shells, ustrip(u"Pa", 5000.0u"Pa"); direction = (0.0, 0.0, -1.0))])
-            Asap.solve!(m)
+            Asap._first_order_state!(m, "test")
             @test sum(nd.reaction[3] for nd in m.nodes) ≈ 5000.0 * sum(el.area for el in shells) rtol = 1e-9
             # Rectangular plans (checked on the deleted VaultShell, the same 2-D mesh): no fin.
             b[2][2] == b[1][2] && b[3][1] == b[2][1] || continue
@@ -297,7 +297,7 @@ using Unitful
             vs = Asap.Shell(c, sec; target_edge_length = h, edge_support_type = :free)
             @test minimum(quality3d, vs) > 0.1
             m = Asap.Model(Asap.get_nodes(vs), vs, Asap.AbstractLoad[Asap.AreaLoad(vs, ustrip(u"Pa", 5000.0u"Pa"); direction = (0.0, 0.0, -1.0))])
-            Asap.solve!(m)
+            Asap._first_order_state!(m, "test")
             R = [nd.reaction[3] for nd in c]
             @test R[1] ≈ R[3] rtol = 1e-9
             @test R[2] ≈ R[4] rtol = 1e-9

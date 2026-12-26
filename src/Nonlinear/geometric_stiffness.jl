@@ -153,45 +153,49 @@ proposal 0062), then the shell elements' K_G from their membrane forces. Throws
 own buckling loads with its ends held (J₀ > 0, [`_member_J0`](@ref); `S + ΔK` may still
 factor there, 0062 §3) or −N ≥ G·A_s.
 
-A model with rigid links also gets the links' own term at their link forces ([`_link_kg`](@ref),
-proposal 0061 Q2, register A-765), and those depend on which state `model.u` is, so `state`
-is required then (an `ArgumentError` without it; user decision 21 Dec 2026):
+It reads the solved state a public solve wrote, as that solve's outputs (`model.u` and the
+element forces; 0067 U-a): `solve_buckling!` or `critical_load_factor` (the first-order
+state) or `solve_pdelta!` (the second-order state). It refuses by name, never reading
+zeros or a stale `u`: a model never solved, a model edited since its solve (any
+`update!`, `process!` or `add_springs!`), and a `state` other than the one the model
+holds. `state`:
 - `:first_order`: a linear solve's state, `c = S u − (P − Pf)` (the link term as `solve_buckling!`'s);
 - `:pdelta`: a `solve_pdelta!` state, `c = (S + K_G)u − (P − Pf − dPf)`, dPf the member
-  loads' fixed-end-force shift at N(u) (as `solve_pdelta!` builds its next iterate).
-It must be the state the model holds (`model._reactions_from`), else an `ArgumentError`.
-Without links `state` is ignored (any valid value).
+  loads' fixed-end-force shift at N(u) (as `solve_pdelta!` builds its next iterate);
+- `nothing` (the default): the state the model holds, on a model without rigid links.
+A model with rigid links also gets the links' own term at their link forces ([`_link_kg`](@ref),
+proposal 0061 Q2, register A-765), and those depend on which state `model.u` is, so `state`
+is required then (an `ArgumentError` without it; user decision 21 Dec 2026).
 
 # Prerequisites
 - Model must be processed (`process!(model)`)
-- Static analysis must be run (`solve!(model)`) to compute internal forces
+- The model must hold the state of a public solve on its current edits, as above
 
 # Returns
 - `Kg::SparseMatrixCSC{Float64}`: Global geometric stiffness matrix
 
 # Example
 ```julia
-model = Model(nodes, elements, loads)
-solve!(model)  # Get internal forces first
-Kg = assemble_geometric_stiffness(model)
+solve_buckling!(model)                                # writes the first-order state
+Kg = assemble_geometric_stiffness(model; state = :first_order)
 ```
 """
 function assemble_geometric_stiffness(model::Model; state::Union{Nothing, Symbol} = nothing)
     (state === nothing || state === :first_order || state === :pdelta) || throw(ArgumentError(
         "assemble_geometric_stiffness: state = :$state; it must be :first_order or :pdelta."))
-    Kg = _assemble_geometric_stiffness(model, false)
+    Kg = _assemble_geometric_stiffness(model, false)   # refuses a model never solved or edited since
+    held = model._reactions_from === :linear ? :first_order : model._reactions_from
+    (state === nothing || state === held) || throw(ArgumentError(
+        "assemble_geometric_stiffness: state = :$state, but the model holds " *
+        (held === :pdelta ? "a solve_pdelta! state (:pdelta)" : held === :first_order ?
+         "a linear solve's state (:first_order)" :
+         "a state whose reactions were not written (`post_process!` with `targets = :elements`), which cannot be told from a P-Δ state") *
+        "; K_G would be read from another state's forces (0067 U-a, register A-765)."))
     model._T === nothing && return Kg
     state === nothing && throw(ArgumentError(
         "assemble_geometric_stiffness: the model has rigid links, whose own geometric stiffness " *
         "depends on the state's link forces; pass `state = :first_order` (a linear solve) or " *
         "`state = :pdelta` (a solve_pdelta! state) (proposal 0061 Q2, register A-765)."))
-    held = model._reactions_from === :linear ? :first_order : model._reactions_from
-    state === held || throw(ArgumentError(
-        "assemble_geometric_stiffness: state = :$state, but the model holds " *
-        (held === :pdelta ? "a solve_pdelta! state (:pdelta)" : held === :first_order ?
-         "a linear solve's state (:first_order)" :
-         "a state whose reactions were not written (a solve with `postprocess = :elements` or `:none`), which cannot be told from a P-Δ state") *
-        "; the links' forces would be those of another state (register A-765)."))
     state === :pdelta && return _with_link_kg(model, Kg, _pdelta_load_shift!(model, false))
     return Kg + _first_order_link_kg(model)::SparseMatrixCSC{Float64, Int}
 end
@@ -208,7 +212,7 @@ buckling pencil), with no J₀ check.
 """
 function _assemble_geometric_stiffness(model::Model, end_forces::Bool; first_order::Bool = false)
     _check_solved(model, "assemble_geometric_stiffness")   # reads element.forces (0060 §2.7a)
-    model.processed || throw(ArgumentError("Model must be processed. Call process!(model) first."))
+    model._processed || throw(ArgumentError("Model must be processed. Call process!(model) first."))
 
     I, J, V = _kg_contributions(144 * length(model.frame_elements) + 324 * length(model.shell_elements))
     buf = Matrix{Float64}(undef, 12, 12)
@@ -462,7 +466,7 @@ Kg = assemble_geometric_stiffness(model, [-1000.0, 0.0, 0.0])
 ```
 """
 function assemble_geometric_stiffness(model::Model, σ_uniform::Vector{Float64})
-    model.processed || throw(ArgumentError("Model must be processed. Call process!(model) first."))
+    model._processed || throw(ArgumentError("Model must be processed. Call process!(model) first."))
     _check_synced(model._log, _VALUES, "assemble_geometric_stiffness")   # 0060 §2.7
     isempty(model.frame_elements) || throw(ArgumentError(
         "assemble_geometric_stiffness(model, σ_uniform): the model has " *

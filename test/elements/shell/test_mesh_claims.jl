@@ -8,6 +8,7 @@ paths, uniform or graded, and `remesh_region`) on a common set of fixtures.
 
 using Test
 using Asap
+using Asap: remesh_region   # internal (0067: not exported)
 
 const _MC_SEC = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 2400.0)
 _mc_nodes(pts) = [Node([p[1], p[2], 0.0], :pinned) for p in pts]

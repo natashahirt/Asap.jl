@@ -76,7 +76,7 @@ adding a stored spring again does nothing. On a processed model the spring part
 of `S` is then rebuilt in full from the elements' `K` and every stored spring's
 current `stiffness`; it throws, naming the edit, if the processed model has an edit no
 `update!` has covered yet (proposal 0060 §2.4). The solved state (`model.u`, forces) and
-every factor built before it are then stale until `solve!` and `refactor!`. Before
+every factor built before it are then stale until a new solve and `refactor!`. Before
 `process!` the springs are only stored. To remove springs or change the set, edit
 `model.springs` and call `update!` (or `process!`):
 
@@ -94,7 +94,7 @@ process!(model)
 springs = [Spring(node1; kx = 1e6, ky = 1e6, kz = 1e6), Spring(node2; kz = 5e5)]   # N/m
 add_springs!(model, springs)
 
-solve!(model)
+f = factor_stiffness(model)   # S with the springs
 ```
 """
 function add_springs!(model::Model, springs::AbstractVector{Spring})
@@ -109,7 +109,7 @@ function add_springs!(model::Model, springs::AbstractVector{Spring})
     isempty(new) && return model
     # It writes S's spring part from the elements' stored K, so a processed model must have
     # no pending edit; it marks nothing and syncs nothing (0060 §2.4).
-    if model.processed
+    if model._processed
         _check_synced(model._log, _LOADS, "add_springs!")
         for spring in new          # before anything is stored: a refused spring is not kept
             _check_element_nodes(model, spring, (spring.node,))   # A-51(a)
@@ -120,9 +120,9 @@ function add_springs!(model::Model, springs::AbstractVector{Spring})
     end
     append!(parent(model.springs), new)
     make_ids!(model.springs)
-    model.processed || return model
+    model._processed || return model
     _update_S_values!(model)                      # the elements, then every stored spring
-    model._u_generation = typemin(Int)            # u is of the old S: solve! again (0060 §2.7a)
+    model._u_generation = typemin(Int)            # u is of the old S: solve again (0060 §2.7a)
     return model
 end
 

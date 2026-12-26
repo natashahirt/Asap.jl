@@ -53,7 +53,7 @@ end
         n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([L, 0.0, 0.0], :fixed)
         el = Element(n1, n2, _TM_SEC; release = rel)
         ld = _tm_load(el, [0.0, 1.0], [(t0, 0.0, 0.0), (t0, 0.0, 0.0)])
-        m = Model([n1, n2], [el], [ld]); solve!(m)
+        m = Model([n1, n2], [el], [ld]); Asap._first_order_state!(m, "test")
         assert_equilibrium(m)
         t = t0 * p
         TA = rel in (:fixedfixed, :joist) ? t * L / 2 : rel === :fixedfree ? t * L : 0.0
@@ -72,7 +72,7 @@ end
         n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([L, 0.0, 0.0], :fixed)
         el = Element(n1, n2, _TM_SEC)
         ld = _tm_load(el, [0.0, 1.0], [(0.0, 0.0, 0.0), (t0, 0.0, 0.0)])
-        m = Model([n1, n2], [el], [ld]); solve!(m)
+        m = Model([n1, n2], [el], [ld]); Asap._first_order_state!(m, "test")
         t = t0 * p                                          # t(x) = t x / L
         @test Asap.q(ld)[4] ≈ -t * L / 6                    # T_A = ∫ t (L − x)/L
         @test Asap.q(ld)[10] ≈ -t * L / 3                   # T_B = ∫ t x / L
@@ -111,7 +111,7 @@ end
         el = Element(n1, n2, _TM_SEC)
         m0 = 3.0 * p
         ld = _tm_load(el, [0.0, 1.0], [(0.0, 3.0, 0.0), (0.0, 3.0, 0.0)])   # about global +Y
-        m = Model([n1, n2], [el], [ld]); solve!(m)
+        m = Model([n1, n2], [el], [ld]); Asap._first_order_state!(m, "test")
         assert_equilibrium(m)
         # Statics: m0·L about +Y balanced by Fz at the end: (L x̂) × (R ẑ) = −L R ŷ, R = m0.
         @test m.reactions[n2.globalID[3]] ≈ m0
@@ -134,7 +134,7 @@ end
         el = Element(n1, n2, _TM_SEC; release = rel)
         mz = 2.0                       # about global Z (local −z... local z = −Y, so about local y)
         ld = _tm_load(el, [0.0, 1.0], [(0.0, 0.0, c0 * mz), (0.0, 0.0, c1 * mz)])
-        m = Model([n1, n2], [el], [ld]); solve!(m)
+        m = Model([n1, n2], [el], [ld]); Asap._first_order_state!(m, "test")
         assert_equilibrium(m)
         M = (c0 + c1) / 2 * mz * p * L                           # ∫ m dx about +Z
         # (L x̂) × (R ŷ) = L R ẑ: R = −M / L at the end, +M / L at the start.
@@ -166,7 +166,7 @@ end
         a1 = Node([0.0, 0.0, 0.0], :fixed); a2 = Node(X1, case === :skew_cantilever ? :free : :fixed)
         el = Element(a1, a2, _TM_SEC; release = rel)
         ld = _tm_load(el, mpos, ms; p = p)
-        m1 = Model([a1, a2], [el], [ld]); solve!(m1)
+        m1 = Model([a1, a2], [el], [ld]); Asap._first_order_state!(m1, "test")
         assert_equilibrium(m1)
         Lm = el.length
         # 200 elements, moment lumped at the nodes.
@@ -176,7 +176,7 @@ end
         els = [Element(nodes[i], nodes[i + 1], _TM_SEC) for i in 1:N]
         loads = [NodeMoment(nodes[i + 1], collect(_tm_mint(Lm, mpos, ms, p, max(0.0, (i - 0.5) * h),
                                                            min(Lm, (i + 0.5) * h)))) for i in 0:N]
-        m2 = Model(nodes, els, loads); solve!(m2)
+        m2 = Model(nodes, els, loads); Asap._first_order_state!(m2, "test")
         # End reactions.
         mscale = maximum(m -> norm(m), ms) * p
         for (na, nb) in ((a1, nodes[1]), (a2, nodes[end]))
@@ -205,6 +205,6 @@ end
     si = TributaryLoad(el, [0.0, 1.0], [1.0, 2.0], 3000.0; moment_positions = mpos, moments = ms)
     uq = TributaryLoad(el, [0.0, 1.0], ustrip.(u"m", [1.0u"m", 2.0u"m"]), ustrip(u"Pa", 3000.0u"Pa"); moment_positions = mpos, moments = ms)
     @test uq.moments == ms && uq.moment_positions == mpos
-    m = Model([n1, n2], [el], AbstractLoad[si]); solve!(m)    # processes the element
+    m = Model([n1, n2], [el], AbstractLoad[si]); Asap._first_order_state!(m, "test")    # processes the element
     @test all(isfinite, Asap.q(si)) && Asap.q(uq) == Asap.q(si)
 end

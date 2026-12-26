@@ -195,7 +195,7 @@ end
         rng = Random.Xoshiro(20261211)
         nn, nf = length(b0.nodes), length(b0.frames)
         ns, nl = length(b0.shells), length(b0.loads)
-        κ = cond(Matrix(m0.S[m0.freeDOFs, m0.freeDOFs]))
+        κ = cond(Matrix(m0.S[m0._freeDOFs, m0._freeDOFs]))
         @test κ < 1e7                                   # the fixture is well conditioned
         for (what, kw) in (
                 ("nodes", (perm_nodes = randperm(rng, nn),)),
@@ -366,5 +366,22 @@ end
         @test load_matrix(m, f, [[LineLoad(el, [0.0, 0.0, -1e3])]]) |> F -> all(isfinite, F)
         mn = cant(good; loads = (b, el) -> Asap.AbstractLoad[PointLoad(el, 0.5, [0.0, NaN, 0.0])])
         @test occursin("populate_loads!: load 1 (PointLoad)", msg(() -> process!(mn)))
+    end
+
+    # Break-it B1 (25 Dec 2026): update! on a model never processed scattered through
+    # unassigned element ids under @inbounds (a Bus error, or a write out of bounds); every
+    # mode now refuses it, as does the mass assembly, naming the fix.
+    @testset "update! and assemble_mass_matrix refuse a model never processed" begin
+        sec = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 1e-4, J = 2e-5, ρ = 7850.0)
+        a = Node([0.0, 0.0, 0.0], :fixed); b = Node([3.0, 0.0, 0.0], :free)
+        e = Element(a, b, sec)
+        m = Model([a, b], [e], AbstractLoad[NodeForce(b, [0.0, 0.0, -1e3]), LineLoad(e, [0.0, 0.0, -1.0])])
+        for kw in ((;), (values_only = true,), (loads_only = true,), (geometry = true,))
+            @test_throws "update!: the model was never processed, or its last process! was refused; call process!(model)" update!(m; kw...)
+        end
+        @test_throws "assemble_mass_matrix!: the model was never processed" Asap.assemble_mass_matrix(m)
+        process!(m)                                    # the refusal leaves the model usable
+        update!(m; values_only = true)
+        @test m.S ≈ (process!(m); m.S)
     end
 end

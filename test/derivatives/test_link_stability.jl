@@ -52,6 +52,7 @@ moved along y, across their links (dT ≠ 0, the offsets turn: H's ∂/∂r); th
 master: δ = 0, the reaction rows' `dGᵀr` alone).
 =#
 
+using Asap: critical_load_factor, get_elemental_loads   # internal (0067: not exported)
 @isdefined(_ls_model) || include(joinpath(@__DIR__, "link_fixtures.jl"))   # shared: included once per run
 
 const _LT_SEC_C = (A = 1.2e-2, Iz = 9.0e-5, Iy = 1.1e-4, J = 2.0e-6)
@@ -155,7 +156,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         h = _lt_model()
         m = h.m
         r = solve_buckling!(m; n = 3)
-        fr = m.freeDOFs
+        fr = m._freeDOFs
         C = _le_constraints(m)
         Z = nullspace(Matrix(C[:, fr]))
         λo, prob = _lt_oracle_root(m, r.load_factors[1], Z)
@@ -177,7 +178,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         m = h.m
         σ = [-1.0e5, -0.3e5, 0.2e5]
         r = solve_buckling!(m, σ; n = 3)
-        fr = m.freeDOFs
+        fr = m._freeDOFs
         Z = nullspace(Matrix(_le_constraints(m)[:, fr]))
         Kg = Matrix(assemble_geometric_stiffness(m, σ))[fr, fr]
         μ = eigen(Symmetric(-Z' * Kg * Z), Symmetric(Z' * Matrix(m.S)[fr, fr] * Z)).values
@@ -191,17 +192,17 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         m = h.m
         res = solve_pdelta!(m; tol = 1e-13, max_iter = 200)
         C = _le_constraints(m)
-        Z = nullspace(Matrix(C[:, m.freeDOFs]))
+        Z = nullspace(Matrix(C[:, m._freeDOFs]))
         _, _, _, _, rn, Fn = Asap._pdelta_jacobian(m, m.u)
-        fr = m.freeDOFs
+        fr = m._freeDOFs
         @test maximum(abs, C * m.u) <= 1e-12 * maximum(abs, m.u)
         @test norm(Z' * rn[fr]) <= 1e-9 * norm(Z' * Fn[fr])
         @test norm(rn[m._T.dependent]) > 1e-3 * norm(Fn[fr])       # the link forces: not small
         # the reactions are the residual through Gᵀ at the supports
-        @test isapprox(m.reactions[m.fixedDOFs], (transpose(m._T.G) * rn)[m.fixedDOFs];
+        @test isapprox(m.reactions[m._fixedDOFs], (transpose(m._T.G) * rn)[m._fixedDOFs];
                        rtol = 1e-10, atol = 1e-10 * maximum(abs, Fn))
         # amplification above 1: the second-order state differs from the first-order one
-        u2 = copy(m.u); solve!(m)
+        u2 = copy(m.u); Asap._first_order_state!(m, "test")
         @test norm(u2 .- m.u) > 1e-3 * norm(m.u)
     end
 
@@ -223,16 +224,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
              ("brace slave moved, master a support (dT ≠ 0, δ = 0)",
               ParameterSeed(nodes = [h.nodes[11] => (1.0, 0.0, 0.0)]), :dxs, 0.0, 6.0)]
         seeds = [p[2] for p in P]
-        dλ = buckling_tangent(m, f, m.u, r, [1, 2], seeds)
-        # A-779: K(λ) comes from model.u's state and the link forces of `_link_kg_modes` from
-        # u; a u that moves only DOF 2 of the moved slaves passed every check and changed the
-        # tangent by ~790 % (24 Dec 2026). It throws; model.u gives the same tangent.
-        w = copy(m.u)
-        for nd in (h.nodes[7], h.nodes[9])
-            w[nd.globalID[2]] += 1e-4
-        end
-        @test_throws r"u is not model.u" buckling_tangent(m, f, w, r, [1, 2], seeds[3:3])
-        @test isapprox(buckling_tangent(m, f, copy(m.u), r, [1, 2], seeds[3:3]), dλ[:, 3:3]; rtol = 1e-12)
+        dλ = buckling_tangent(m, f, r, [1, 2], seeds)
         solve_pdelta!(m; tol = 1e-13, max_iter = 200)
         du = pdelta_tangent(m, m.u, seeds)
         dD = pdelta_demand_tangent(m, _LT_ROWS, seeds)
@@ -241,7 +233,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         vs = [maximum(abs(D0[i]) for i in eachindex(_LT_ROWS) if unit(_LT_ROWS[i]) == unit(row)) for row in _LT_ROWS]
         @test maximum(abs, dD) > 0 && all(j -> maximum(abs, du[:, j]) > 0, eachindex(P))   # every seed moves the state
         # adjoint against tangent (0061 §4.4: 1e-10)
-        g = [sin(0.7k) for k in 1:m.nDOFs]; g[m.fixedDOFs] .= 0
+        g = [sin(0.7k) for k in 1:m.nDOFs]; g[m._fixedDOFs] .= 0
         @test isapprox(pdelta_adjoint(m, m.u, g, seeds), transpose(du) * g; rtol = 1e-10)
         W = [cos(0.9k) for k in eachindex(_LT_ROWS)]
         @test isapprox(pdelta_demand_adjoint(m, _LT_ROWS, W, seeds), transpose(dD) * W; rtol = 1e-10)
@@ -277,7 +269,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         # The pencil (S, K_G) on the link reduction, with and without H, solved densely here
         # (A-776: no @eval patch of Asap's own method)
         mh = _lt_model(; hinge = false).m
-        solve!(mh)
+        Asap._first_order_state!(mh, "test")
         red = Asap._eigen_reduction(mh)
         Kg = Asap._assemble_geometric_stiffness(mh, false; first_order = true)
         λmin(B) = minimum(filter(x -> isfinite(x) && x > 0, real.(eigvals(
@@ -291,8 +283,8 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
                   (k = θ / t; K = [0 -k[3] k[2]; k[3] 0 -k[1]; -k[2] k[1] 0]; I + sin(t) * K + (1 - cos(t)) * K^2))
         h = _lt_model()
         m = h.m
-        solve!(m)
-        c = m.S * m.u .- (m._P .- m._Pf)
+        Asap._first_order_state!(m, "test")
+        c = m.S * m.u .- (load_vector(m))
         H = Asap._link_kg(m, c)
         ε = 1e-4
         E3 = Matrix(1.0I, 3, 3)
@@ -309,7 +301,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         end
         # the P-Δ term's Jacobian in u and its seed term, against central differences
         u0 = m.u .+ 1e-3 .* [sin(0.3k) for k in 1:m.nDOFs]
-        F = m._P .- m._Pf
+        F = load_vector(m)
         Hu(u) = Asap._link_kg_state(m, u, m.S * u .- F, m.S)[1]
         _, Jn = Asap._link_kg_state(m, u0, m.S * u0 .- F, m.S)
         δ = 1e-6 * maximum(abs, u0)
@@ -367,7 +359,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
 
     @testset "Q2: assemble_geometric_stiffness(model; state) on a linked model (A-765)" begin
         m = _lt_model().m
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         @test_throws "pass `state = :first_order`" assemble_geometric_stiffness(m)
         @test_throws "must be :first_order or :pdelta" assemble_geometric_stiffness(m; state = :linear)
         K0 = Asap._assemble_geometric_stiffness(m, false)
@@ -376,24 +368,26 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         # :pdelta at the converged state: one solve with this K_G reproduces u (its fixed point)
         solve_pdelta!(m; tol = 1e-13, max_iter = 200)
         Kg = assemble_geometric_stiffness(m; state = :pdelta)
-        G, d = m._T.G, setdiff(m.freeDOFs, m._T.dependent)
-        Fp = m._P .- m._Pf .- Asap._pdelta_load_shift!(m, false)
+        G, d = m._T.G, setdiff(m._freeDOFs, m._T.dependent)
+        Fp = load_vector(m) .- Asap._pdelta_load_shift!(m, false)
         rr = (transpose(G) * ((m.S + Kg) * m.u .- Fp))[d]
         @test norm(rr) <= 1e-10 * norm((transpose(G) * Fp)[d])
         Kn = Asap._assemble_geometric_stiffness(m, false)                    # H is what closes it
         @test norm((transpose(G) * ((m.S + Kn) * m.u .- Fp))[d]) > 1e3 * norm(rr)
         # the state must be the one the model holds (critic, 21 Dec 2026)
         @test_throws "holds a solve_pdelta! state" assemble_geometric_stiffness(m; state = :first_order)
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         @test_throws "holds a linear solve's state" assemble_geometric_stiffness(m; state = :pdelta)
         # A-778: after an elements-only post-process a linear solve exists; the message must not say there is none
         Asap.post_process!(m; targets = :elements)
         @test_throws "reactions were not written" assemble_geometric_stiffness(m; state = :first_order)
         @test_throws "reactions were not written" assemble_geometric_stiffness(m; state = :pdelta)
-        # unlinked: unchanged, state ignored
+        # unlinked: the same matrix, and the state must be the one the model holds too (0067 U-a,
+        # coordinator decision 25 Dec 2026: refuse, by name, a state the last public solve did not write)
         mu = _lt_model(; links = false).m
-        solve!(mu)
-        @test assemble_geometric_stiffness(mu) == assemble_geometric_stiffness(mu; state = :pdelta)
+        Asap._first_order_state!(mu, "test")
+        @test assemble_geometric_stiffness(mu) == assemble_geometric_stiffness(mu; state = :first_order)
+        @test_throws "holds a linear solve's state" assemble_geometric_stiffness(mu; state = :pdelta)
     end
 
     @testset "Q2: a zero-length link (A-765, A-771)" begin
@@ -413,7 +407,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
             return m, els, S
         end
         (ml, elsl, S), (mm, _, _) = frame(true), frame(false)
-        solve!(ml)
+        Asap._first_order_state!(ml, "test")
         @test all(isfinite, nonzeros(assemble_geometric_stiffness(ml; state = :first_order)))
         rl, rm = solve_buckling!(ml; n = 2), solve_buckling!(mm; n = 2)
         @test isapprox(rl.load_factors, rm.load_factors; rtol = 1e-10)
@@ -425,7 +419,7 @@ const _LT_ROWS = [RecoveryRow(:u, 8, 1, 0.0), RecoveryRow(:u, 9, 3, 0.0), Recove
         @test all(isfinite, pdelta_tangent(ml, ml.u, [sec_seed]))
         @test_throws "A-771" pdelta_tangent(ml, ml.u, [ParameterSeed(nodes = [S => (1.0, 0.0, 0.0)])])
         r = solve_buckling!(ml; n = 2)
-        @test_throws "A-771" buckling_tangent(ml, factor_stiffness(ml), ml.u, r, [1],
+        @test_throws "A-771" buckling_tangent(ml, factor_stiffness(ml), r, [1],
                                               [ParameterSeed(nodes = [S => (1.0, 0.0, 0.0)])])
     end
 end

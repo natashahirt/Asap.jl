@@ -25,6 +25,7 @@ closed forms (ENGINEERING JUDGMENT for the tolerances):
 =#
 
 using Test, Asap, LinearAlgebra, ForwardDiff
+using Asap: ShellInternalForces   # internal (0067: not exported)
 
 const _MO_PLIES = [
     (; t = 0.004, E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3, θ = π / 6, ρ = 1600.0, G13 = 5e9, G23 = 3.5e9),
@@ -57,7 +58,7 @@ function _mo_plate(sec; R = Matrix(1.0I, 3, 3), reverse = false, axis = (1.0, 0.
                               NodeForce(g[end, 1], R * [-100.0, 250.0, 80.0]),
                               NodeForce(g[3, 4], R * [0.0, 0.0, -120.0])]
     m = Model(vec(g), shells, loads)
-    solve!(m)
+    Asap._first_order_state!(m, "test")
     return m, g, shells
 end
 
@@ -168,7 +169,7 @@ _rel(a, b) = norm(a - b) / norm(b)
                 g[2, 1].dof = _with(g[2, 1].dof, 1, false)
             end
             m = Model(vec(g), shells, loads)
-            solve!(m)
+            Asap._first_order_state!(m, "test")
             return g
         end
         for (axis, E) in (((1.0, 0.0, 0.0), E1), ((0.0, 1.0, 0.0), E2))

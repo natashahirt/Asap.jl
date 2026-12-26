@@ -18,6 +18,9 @@
 # name is counted.
 
 using Asap, JET, Test, Unitful, LinearAlgebra, SparseArrays
+using Asap: FixedFixed, FixedFree, FreeFixed, FreeFree, RigidLinkCondensation,
+    ShellForcesWorkspace, ShellInternalForces, drift_participation, linear_response,
+    solve_condensed   # internal (0067: not exported)
 using StaticArrays: SMatrix
 using ForwardDiff   # loads AsapForwardDiffExt (displacement_tangent / _adjoint)
 include("test_helpers.jl")   # assert_equilibrium (Register A-11)
@@ -46,7 +49,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
     # function barriers over `Model`'s abstract element vectors, once per factorisation.
     # A-8 piece 1c: the old factorisation-cache targets were deleted with their functions;
     # they are `factor_stiffness(Model)` (a fresh factor) and `_writer_factor!(Model)` (the
-    # slot).
+    # slot; deleted with the writer, 0067 D14).
     "factor_stiffness(Model)"        => (0, 0, "`Model.frame_elements::Vector{<:FrameElement}` " *
         "and `Model.shell_elements::Vector{<:ShellElement}` (src/Model/model/mixed_model.jl:27-28) " *
         "are abstract, so factor_stiffness reaches them through function barriers, one call " *
@@ -58,12 +61,10 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "`_frame_record_mismatch`; a fresh factor records and never compares." *
         " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 3 to 1: the shell barriers infer." *
         " 0060 piece 4 (17 Dec 2026): 1 to 0, the geometry check `_check_geometry` (the last barrier) is deleted; the edit log replaces it."),
-    "_writer_factor!(Model)"         => (0, 0, "The three barriers of factor_stiffness(Model) and " *
-        "the record-check barrier `_frame_record_mismatch` (src/Model/analysis/linear_solve.jl) " *
-        "when the slot's factor is reused, once per call." *
-        " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 4 to 1." *
-        " 0060 piece 4 (17 Dec 2026): 1 to 0, the geometry check and the record check are deleted."),
-    "solve!(Model)"                  => (16, 0, "0060 critic: 18→16, `_mark_taken!` folded into `_mark!`. Abstract model fields reached from process!: the ownership loop over the abstract element and load vectors (`_own_all!`, 3; proposal 0060 §2.5, allocation-free), the " *
+    # 0067 D14: the writer `solve!(Model)` is deleted; its target is the first-order state
+    # `_first_order_state!(Model, String)` that solve_buckling! and solve_pdelta! start from
+    # (the same operations; the history below is solve!'s).
+    "_first_order_state!(Model)"     => (16, 0, "0060 critic: 18→16, `_mark_taken!` folded into `_mark!`. Abstract model fields reached from process!: the ownership loop over the abstract element and load vectors (`_own_all!`, 3; proposal 0060 §2.5, allocation-free), the " *
         "function barrier of the A-44 single-node-attachment check " *
         "(`_check_shell_attachment`, src/Model/analysis/processing_pipeline.jl; typed inside, own target), " *
         "abstract load vector (src/Model/preprocessing/load_assembly.jl; A-7 step 3 removed 2), " *
@@ -209,7 +210,7 @@ function _portal(; P = 1e3, solve = true)
     els = Element[Element(ns[1], ns[2], SEC), Element(ns[2], ns[3], SEC), Element(ns[3], ns[4], SEC)]
     m = Model(ns, els, Asap.AbstractLoad[NodeForce(ns[2], ustrip.(u"N", [1e3u"N", 0.0u"N", -P * u"N"]))])
     solve || (process!(m); return m)
-    solve!(m)
+    Asap._first_order_state!(m, "test")
     assert_equilibrium(m)
     return m
 end
@@ -246,7 +247,7 @@ const BKR = solve_buckling!(BKM; n = 3)
 const BKPROB = Asap._BucklingProblem(BKM)    # 0066 §9c.3: B(λ), the bordered K(λ)
 const PGRID, PSHELLS = _plate(4)
 const SM = let m = Model(vec(PGRID), PSHELLS, Asap.AbstractLoad[NodeForce(PGRID[3, 3], ustrip.(u"N", [0.0u"N", 0.0u"N", -1e3u"N"]))])
-    solve!(m); assert_equilibrium(m); m
+    Asap._first_order_state!(m, "test"); assert_equilibrium(m); m
 end
 const FGRID, FSHELLS = _plate(4; membrane_only = true)
 const RETAINED = [FGRID[1, 1], FGRID[5, 1], FGRID[1, 5], FGRID[5, 5], FGRID[3, 3]]
@@ -271,12 +272,11 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
     "process!(ShellTri3)"         => (process!, (ShellTri3,)),
     "process_elements!(Model)"    => (Asap.process_elements!, (FMT,)),
     "factor_stiffness(Model)"     => (factor_stiffness, (FMT,)),
-    "_writer_factor!(Model)"      => (Asap._writer_factor!, (FMT,)),
     # 0061: the model's link reduction T (built by process!/update!) and the reaction
     # rows that read it
     "_build_link_reduction(Model)" => (Asap._build_link_reduction, (FMT,)),
     "reactions!(Model)"           => (Asap.reactions!, (FMT,)),
-    "solve!(Model)"               => (solve!, (FMT,)),
+    "_first_order_state!(Model)"  => (Asap._first_order_state!, (FMT, String)),
     "load_matrix(Model)"          => (load_matrix, (FMT, StiffnessFactor, Vector{Vector{Asap.AbstractLoad}})),
     "solve(StiffnessFactor)"      => (solve, (StiffnessFactor, Matrix{Float64})),
     "full_displacements"          => (full_displacements, (StiffnessFactor, Matrix{Float64})),
@@ -293,7 +293,7 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
     "modal_tangent"               => (modal_tangent, (FMT, ModalResult, Vector{Int}, Vector{ParameterSeed})),
     "modal_cluster_tangent"       => (modal_cluster_tangent, (FMT, ModalResult, UnitRange{Int}, Vector{ParameterSeed})),
     "_buckling_B"                 => (Asap._buckling_B, (typeof(BKPROB), Float64)),
-    "buckling_tangent"            => (buckling_tangent, (FMT, StiffnessFactor, Vector{Float64}, BucklingResult, Vector{Int}, Vector{ParameterSeed})),
+    "buckling_tangent"            => (buckling_tangent, (FMT, StiffnessFactor, BucklingResult, Vector{Int}, Vector{ParameterSeed})),
     "pdelta_tangent"              => (pdelta_tangent, (FMT, Vector{Float64}, Vector{ParameterSeed})),
     "pdelta_demand_tangent"       => (pdelta_demand_tangent, (FMT, Vector{RecoveryRow}, Vector{ParameterSeed})),
     "pdelta_demand_adjoint"       => (pdelta_demand_adjoint, (FMT, Vector{RecoveryRow}, Vector{Float64}, Vector{ParameterSeed})),
@@ -380,6 +380,6 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
         @inferred pdelta_tangent(PDM, PDM.u, PDSEEDS)
         @inferred pdelta_demand_tangent(PDM, PDROWS, PDSEEDS)
         @inferred pdelta_demand_adjoint(PDM, PDROWS, ones(length(PDROWS)), PDSEEDS)
-        @inferred buckling_tangent(BKM, factor_stiffness(BKM), BKM.u, BKR, [1], BKSEEDS)
+        @inferred buckling_tangent(BKM, factor_stiffness(BKM), BKR, [1], BKSEEDS)
     end
 end

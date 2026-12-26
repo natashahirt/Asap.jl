@@ -31,16 +31,9 @@ include("Model/edit_log.jl")             # EditLog, _Frozen (proposal 0060)
 
 include("Sections/section.jl")
 include("Sections/shell_section.jl")
-export Section
-export ShellSection
-# Section helpers
-export is_timoshenko
-export is_bernoulli_euler
 
 include("Nodes/nodes.jl")
 include("Nodes/utilities.jl")
-export Node
-export fixnode!
 
 include("Elements/elements.jl")
 include("Elements/K.jl")
@@ -54,71 +47,16 @@ include("Elements/shell/meshing/mesh_constraints.jl")
 include("Elements/shell/meshing/shell_builders.jl")
 include("Elements/shell/meshing/mesh_refinement.jl")
 include("Elements/shell/meshing/degenerate_shells.jl")
-include("Elements/shell/meshing/zone_move.jl")              # A-191: frozen ring map, column-zone move
 include("Elements/spring.jl")            # Grounded spring elements
 include("Elements/utilities.jl")
-export Element
-export Release
-export element_release
-export FixedFixed
-export FixedFree
-export FreeFixed
-export FreeFree
-export has_eccentricity
-export ShellElement
-export ShellTri3
-# Floor diaphragm superelement (in-plane static condensation)
-export FloorCondensation
-export FloorCondensationCache
-export condense_floor
-export scaled_floor_stiffness
-export floor_dof_index
-export floor_load_index
-export condense_floor_load
-export recover_floor_displacements
-export Spring
-export spring_stiffness
-export translational_stiffness
-export rotational_stiffness
-# Shell creation
-export ShellPatch
-export ShellRegion
-export region_triangles
-export footprint_links
-export Shell
-export remesh_region
-export collapse_degenerate_shells!
-export shell_shape_ok
-export ZoneMap, zone_map, move_zones!
-export get_nodes
-export stress
-export bending_moments, bending_moments!
-export material_axes
-export membrane_forces
 
 # DYNAMICS - Mass matrices for modal/dynamic analysis
 include("Dynamics/mass.jl")
-export MassMatrixType
-export MASS_CONSISTENT
-export MASS_CONSISTENT_NO_ROTATION
-export MASS_LUMPED
-export local_mass
-export global_mass
-export global_mass!
 
 # LOADS - Basic load types
 include("Loads/loads.jl")
 include("Loads/fixed_end_forces.jl")
 include("Model/tracking.jl")             # the input-field table and setproperty! (0060)
-export AbstractLoad
-export NodeForce
-export NodeMoment
-export LineLoad
-export PointLoad
-export TributaryLoad
-export AreaLoad
-export intensities
-export nodal_forces
 
 # Tributary geometry: polygon utilities and the one-way strip sweep behind `strip_split`
 include("Tributary/utils.jl")
@@ -127,20 +65,9 @@ include("Tributary/one_way.jl")
 
 include("Loads/strip_split.jl")          # A-47 3b: cell pressure onto edge beams
 include("Tributary/strip_line.jl")       # 0092 MT1: strip-line support moments
-export TributarySplit, strip_split, strip_split_tangent, pressure_seed, strip_line_moments,
-       strip_line_moments_tangent
 
 include("Model/model/model_common.jl")
 include("Model/model/mixed_model.jl")
-# Model type (frames + shells)
-export Model
-# Model helpers
-export has_frame_elements
-export has_shell_elements
-export is_mixed
-export all_elements
-export n_elements
-
 
 include("Model/preprocessing/dof_indexing.jl")
 include("Model/preprocessing/element_processing.jl")
@@ -152,75 +79,27 @@ include("Model/postprocessing.jl")
 include("Model/analysis_error.jl")  # AsapAnalysisError (Register A-13)
 include("Model/analysis/processing_pipeline.jl")
 include("Model/analysis/linear_solve.jl")
-include("Model/analysis/legacy_writer.jl")
 include("Model/analysis/drift_participation.jl")
 include("Model/analysis/model_updates.jl")
 include("Model/analysis/stiffness_scatter.jl")
 include("Model/analysis/sensitivity.jl")
 include("Model/analysis/low_rank.jl")
+include("Elements/shell/meshing/zone_move.jl")   # A-191: frozen ring map, column-zone move (after Model: move_zones!(model::Model, …))
 # RigidLink defines methods on Model and calls process!/post_process!,
 # so it must be included after the Model + analysis includes above.
 include("Elements/rigidlink.jl")         # Rigid kinematic-offset links (master/slave reduction)
 include("Model/equilibrium.jl")      # Global equilibrium check (Register A-11)
-export check_equilibrium
-export AsapAnalysisError
-export RigidLink
-export RigidLinkCondensation
-export build_condensation
-export solve_condensed
-export rigid_link_transformation
-export process!
-export update!
-export solve!
-export solve
-export StiffnessFactor, factor_stiffness, refactor!
-export load_matrix, cell_unit_basis, full_displacements
-export ElementChange, changed_solve, change_ranking
-export drift_participation, DriftParticipation, BatchedDriftParticipation
-export linear_response
-export assemble_stiffness
-export populate_globalID!
-export add_springs!
-# Sensitivities by implicit differentiation (need `using ForwardDiff`)
-export ParameterSeed
-export displacement_tangent
-export displacement_adjoint, compliance_gradient
-export condense_floor_tangent, condense_floor_adjoint
 
 # DYNAMICS - Modal analysis (requires Model to be defined)
 include("Dynamics/sparse_eigen.jl")   # the certified sparse eigen solve (0066)
 include("Dynamics/modal.jl")
-export ModalResult
-export modal_analysis
-export modal_participation
-export natural_frequencies
-export mode_shapes
-export assemble_mass_matrix
-export assemble_mass_matrix!
 
 # SECOND-ORDER ANALYSIS - P-delta, buckling
 include("Nonlinear/_nonlinear.jl")
-# Result types
-export BucklingResult
-export PDeltaResult
-# Geometric stiffness (advanced use)
-export local_geometric_stiffness
-export geometric_stiffness
-export assemble_geometric_stiffness
-export solve_buckling!
-export solve_pdelta!
-# Convenience functions
-export critical_load_factor
-export is_stable
 # Sensitivities of modes, buckling and P-Δ (register A-14; need `using ForwardDiff`).
 # After Dynamics and Nonlinear: they take ModalResult / BucklingResult and the mass and
 # geometric stiffness kernels.
 include("Model/analysis/eigen_sensitivity.jl")
-export modal_tangent
-export modal_cluster_tangent
-export mode_shape_tangent, modal_participation_tangent
-export buckling_tangent
-export pdelta_tangent, pdelta_adjoint, pdelta_demand_tangent, pdelta_demand_adjoint
 
 # ANALYSIS - Internal forces and displacements
 include("Analysis/translations.jl")
@@ -235,17 +114,45 @@ include("Analysis/shell_forces/types.jl")
 include("Analysis/shell_forces/recovery.jl")
 include("Analysis/recovery_map.jl")      # D = R·U + C (A-8 piece 3)
 include("Model/analysis/pdelta_sensitivity.jl")   # after recovery_map: its demand rows (0062 §5.2)
-export RecoveryRow, RecoveryMap, ShellCut, region_cut, recovery_map, demands!, demand_tangent, demand_adjoint
-export etype2DOF
-export ElementInternalForces, ElementForceAndDisplacement, ElementProps
-export get_elemental_loads
-export ElementDisplacements
-export displacements
-export element_max_deflections
-# Shell internal forces
-export ShellInternalForces, ShellForcesWorkspace
-# Shell plan centroid
-export shell_centroid
+
+# =============================================================================
+# The public surface (proposal 0067 §2): every exported name, by group. A name not
+# listed here is internal (reachable as `Asap.x`, free to change); the engine must not
+# use it (test/test_frozen_surface.jl, snapshot/surface.jl).
+# =============================================================================
+# Inputs: sections, nodes, elements
+export Section, ShellSection, Node, fixnode!, FrameElement, Element, element_release, Spring, add_springs!
+export RigidLink, ShellElement, ShellTri3
+# Meshing
+export Shell, ShellPatch, ShellRegion, region_triangles
+# Column-zone move (0037 D219, A-191; 0067 U-c, user 25 Dec 2026)
+export ZoneMap, zone_map, move_zones!
+# Loads and tributary
+export AbstractLoad, ElementLoad, NodeForce, NodeMoment, LineLoad, PointLoad, TributaryLoad, AreaLoad
+export TributarySplit, strip_split, strip_split_tangent, pressure_seed, strip_line_moments,
+       strip_line_moments_tangent
+# Model
+export Model, process!, update!, check_equilibrium, AsapAnalysisError, ANALYSIS_ERROR_KINDS
+# Solve
+export StiffnessFactor, factor_stiffness, refactor!, load_matrix, solve, cell_unit_basis
+export solve_dofs, load_vector   # 0067 P10: the factor's DOF order and the full load vector
+export full_displacements, changed_solve, change_ranking, ElementChange
+# Recovery
+export RecoveryRow, RecoveryMap, recovery_map, demands!, ShellCut, region_cut, shell_centroid
+export material_axes
+# Floor condensation
+export FloorCondensation, condense_floor, scaled_floor_stiffness, floor_dof_index
+export floor_load_index, condense_floor_load, recover_floor_displacements
+# Derivatives
+export ParameterSeed, displacement_tangent, displacement_adjoint, demand_tangent
+export condense_floor_tangent, pdelta_demand_tangent, pdelta_demand_adjoint
+# Dynamics, second order
+export MassMatrixType, MASS_CONSISTENT, MASS_LUMPED, ModalResult, modal_analysis, assemble_mass_matrix
+export natural_frequencies, critical_load_factor   # 0067 U-d (D-3: the Hz accessor; 0066: Inf iff count == 0)
+export modal_participation, modal_tangent, modal_cluster_tangent, mode_shape_tangent
+export modal_participation_tangent, BucklingResult, PDeltaResult
+export assemble_geometric_stiffness, solve_buckling!, solve_pdelta!, buckling_tangent
+export pdelta_tangent, pdelta_adjoint
 
 if ccall(:jl_generating_output, Cint, ()) == 1
     include("precompile_workload.jl")

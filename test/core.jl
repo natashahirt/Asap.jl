@@ -1,4 +1,5 @@
 
+using Asap: is_timoshenko   # internal (0067: not exported)
 @testset "Asap.jl" begin
     #tol
     tol = 0.1
@@ -35,7 +36,7 @@
 
     model = Model(nodes, elements, loads)
     planarize_xy!(model)
-    solve!(model)
+    Asap._first_order_state!(model, "test")
     assert_equilibrium(model)
 
     # Restrained in-plane translations, in global DOF order: n1 x, y; n2 x, y; n3 x
@@ -81,10 +82,10 @@
 
     model = Model(nodes, elements, loads)
     planarize_xy!(model)
-    solve!(model)
+    Asap._first_order_state!(model, "test")
     assert_equilibrium(model)
 
-    reactions_si = model.reactions[model.fixedDOFs]
+    reactions_si = model.reactions[model._fixedDOFs]
     reactions_si = reactions_si[reactions_si .!= 0]
 
     reactions_textbook = [30.371,  # kip
@@ -135,7 +136,7 @@
     loads = [l1]
 
     model = Model(nodes, elements, loads)
-    solve!(model)
+    Asap._first_order_state!(model, "test")
     assert_equilibrium(model)
 
     # Support force reactions (translations of n1..n4), in global DOF order
@@ -196,7 +197,7 @@
     loads = [l1, l2]
 
     model = Model(nodes, elements, loads)
-    solve!(model)
+    Asap._first_order_state!(model, "test")
     assert_equilibrium(model)
 
     # Collect reactions from fixed nodes in order: n2, n3, n4
@@ -267,7 +268,7 @@
 
     model = Model(nodes, elements, loads)
     planarize_xy!(model)
-    solve!(model)
+    Asap._first_order_state!(model, "test")
     assert_equilibrium(model)
 
     d_textbook = [-.2324, -.0024]  # in inches and radians
@@ -288,7 +289,7 @@
     
     model = Model(nodes, elements, loads)
     planarize_xy!(model)
-    solve!(model; reprocess = true)
+    (process!(model); Asap._first_order_state!(model, "test"))
     assert_equilibrium(model)
     
     d_textbook = [-0.072630472854641, -0.000605253940455]  # in inches and radians

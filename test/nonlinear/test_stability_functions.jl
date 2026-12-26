@@ -34,6 +34,7 @@ uses them. References:
 
 using Test
 using Asap
+using Asap: FixedFixed, FixedFree, FreeFixed   # internal (0067: not exported)
 using ForwardDiff
 using LinearAlgebra
 

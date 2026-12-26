@@ -126,7 +126,7 @@ _se_sym(A) = Symmetric((Matrix(A) .+ transpose(Matrix(A))) ./ 2)
 
 """Dense free-DOF modes: every ω², ascending, and M-orthonormal vectors (free DOFs)."""
 function _se_dense_modes(m, mt)
-    f = m.freeDOFs
+    f = m._freeDOFs
     K = _se_sym(m.S[f, f]); M = _se_sym(assemble_mass_matrix(m; type = mt)[f, f])
     E = eigen(K, M)
     return E.values, E.vectors, K, M
@@ -135,7 +135,7 @@ end
 """Dense buckling pencil: the positive load factors above the 1e-10·max|μ| cutoff, ascending,
 their vectors, and K and G = −K_G (free DOFs)."""
 function _se_dense_buckling(m, Kg)
-    f = m.freeDOFs
+    f = m._freeDOFs
     K = _se_sym(m.S[f, f]); G = _se_sym(-Kg[f, f])
     E = eigen(G, K)
     cut = 1e-10 * maximum(abs, E.values)
@@ -270,7 +270,7 @@ end
 link equations (`_le_constraints`), independent of G's code; `(ZᵀAZ, ZᵀBZ)` for the free-DOF
 matrices A, B, and Z."""
 function _se_link_pencil(m, A, B)
-    fr = m.freeDOFs
+    fr = m._freeDOFs
     Z = nullspace(Matrix(_le_constraints(m)[:, fr]))
     return _se_sym(Z' * Matrix(A)[fr, fr] * Z), _se_sym(Z' * Matrix(B)[fr, fr] * Z), Z
 end
@@ -284,8 +284,8 @@ end
             for mt in (MASS_CONSISTENT, MASS_LUMPED)
                 r = modal_analysis(m; n_modes = k, mass_type = mt)
                 λd, Φd, K, M = _se_dense_modes(m, mt)
-                @test length(m.freeDOFs) > 1000
-                _se_check_against_dense(r.omegas .^ 2, r.mode_shapes[m.freeDOFs, :], λd, Φd, K, M, M)
+                @test length(m._freeDOFs) > 1000
+                _se_check_against_dense(r.omegas .^ 2, r.mode_shapes[m._freeDOFs, :], λd, Φd, K, M, M)
                 @test r.count == count(<(r.bound), λd)            # the certificate, against all of λd
                 @test r.count >= k
             end
@@ -298,7 +298,7 @@ end
         r = solve_buckling!(m, [-1e5, -4e4, 0.0]; n = 5)
         λd, Φd, K, G = _se_dense_buckling(m, Kg)
         @test length(r.load_factors) == 5
-        _se_check_against_dense(r.load_factors, r.mode_shapes[m.freeDOFs, :], λd, Φd, K, G, K)
+        _se_check_against_dense(r.load_factors, r.mode_shapes[m._freeDOFs, :], λd, Φd, K, G, K)
         @test r.count == count(<(r.bound), λd)
     end
 
@@ -342,11 +342,11 @@ end
         @test isfinite(r.bound) && r.bound > 1e8                 # λ_max = 1/(1e-10·ρ)
         # shell-only plate, transverse load only: no membrane force, so K_G = 0
         mp = _se_plate(6)
-        push!(mp.loads, NodeForce(mp.nodes[25], [0.0, 0.0, -1e3])); mp.processed = false
+        push!(mp.loads, NodeForce(mp.nodes[25], [0.0, 0.0, -1e3])); mp._processed = false
         @test critical_load_factor(mp) == Inf
         # a column in tension, through the pencil (the frame solve's starting estimates)
         mc = _se_column(; P = -1e5)
-        Asap._first_order_state!(mc)
+        Asap._first_order_state!(mc, "test")
         λc, Φc, bc, cc = Asap._buckling_pencil(mc, Asap._first_order_kg(mc), 2)
         @test isempty(λc) && size(Φc, 2) == 0
         @test cc == 0 && isfinite(bc)
@@ -372,12 +372,12 @@ end
 
     @testset "T11: all modes, and a small model (n ≤ 20)" begin
         m = _se_column(; n = 3)                                  # 18 free DOFs
-        nf = length(m.freeDOFs)
+        nf = length(m._freeDOFs)
         @test nf <= 20
         λd, Φd, K, M = _se_dense_modes(m, MASS_CONSISTENT)
         for k in (5, nf)
             r = modal_analysis(m; n_modes = k)
-            _se_check_against_dense(r.omegas .^ 2, r.mode_shapes[m.freeDOFs, :], λd, Φd, K, M, M)
+            _se_check_against_dense(r.omegas .^ 2, r.mode_shapes[m._freeDOFs, :], λd, Φd, K, M, M)
         end
         r = modal_analysis(m; n_modes = nf)
         @test (r.bound, r.count) == (Inf, nf)
@@ -461,7 +461,7 @@ end
 
     @testset "T14: the checks on the pairs throw" begin
         m = _se_plate(6)
-        f = m.freeDOFs
+        f = m._freeDOFs
         K = sparse(_se_sym(m.S[f, f])); B = sparse(_se_sym(assemble_mass_matrix(m)[f, f]))
         E = eigen(Symmetric(Matrix(B)), Symmetric(Matrix(K)))      # μ = 1/λ, φᵀKφ = 1
         p = sortperm(E.values; rev = true)[1:3]
@@ -478,8 +478,8 @@ end
     @testset "T15: singular lumped mass (massless DOFs)" begin
         for mt in (MASS_LUMPED, MASS_CONSISTENT)
             m = _se_column(; n = 6, nmass = 4)                    # the top two nodes carry no mass
-            nf = length(m.freeDOFs); r_mass = nf - 12
-            f = m.freeDOFs
+            nf = length(m._freeDOFs); r_mass = nf - 12
+            f = m._freeDOFs
             K = _se_sym(m.S[f, f]); M = _se_sym(assemble_mass_matrix(m; type = mt)[f, f])
             E = eigen(M, K)                                      # μ = 1/ω², μ = 0 massless
             μ = E.values; keep = findall(>(1e-12 * maximum(μ)), μ)
@@ -551,7 +551,7 @@ end
             r = modal_analysis(m; n_modes = 6, mass_type = mt)
             K, M, Z = _se_link_pencil(m, m.S, assemble_mass_matrix(m; type = mt))
             E = eigen(K, M)
-            Φz = Z' * r.mode_shapes[m.freeDOFs, :]
+            Φz = Z' * r.mode_shapes[m._freeDOFs, :]
             _se_check_against_dense(r.omegas .^ 2, Φz, E.values, E.vectors, K, M, M)
             @test r.count == count(<(r.bound), E.values)
         end
@@ -563,7 +563,7 @@ end
         E = eigen(G, K)
         keep = findall(>(1e-10 * maximum(abs, E.values)), E.values)
         λd = 1 ./ E.values[keep]; p = sortperm(λd)
-        _se_check_against_dense(r.load_factors, Z' * r.mode_shapes[m.freeDOFs, :], λd[p], E.vectors[:, keep[p]], K, G, K)
+        _se_check_against_dense(r.load_factors, Z' * r.mode_shapes[m._freeDOFs, :], λd[p], E.vectors[:, keep[p]], K, G, K)
         @test r.count == count(<(r.bound), λd)
         # the exact frame solve through T: roots against the true root of the reduced K(λ)
         # (the links' own K_G term against an independent oracle is test_link_stability's L1/Q2)
@@ -604,7 +604,7 @@ end
         # frames and shells, nothing compressed (A-783): no doubling to 2²⁰⁰ and no throw; the
         # count at the pencil's cutoff is 0 (on d30711e critical_load_factor threw)
         mm = _se_mixed_tension(4)
-        Asap._first_order_state!(mm); f = mm.freeDOFs
+        Asap._first_order_state!(mm, "test"); f = mm._freeDOFs
         μ = eigvals(_se_sym(-Asap._first_order_kg(mm)[f, f]), _se_sym(mm.S[f, f]))
         @test maximum(μ) <= 1e-15 * maximum(abs, μ)              # oracle: nothing compressed (round-off)
         @test (@test_logs (:warn, r"No valid buckling modes") critical_load_factor(_se_mixed_tension(4))) == Inf

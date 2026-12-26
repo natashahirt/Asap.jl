@@ -16,11 +16,13 @@ so a move is linear in the loop vertices: `X = W V`, and `dX/dp = W dV/dp` exact
 - `loops` (m, plan): the control loops at build, innermost first (the footprint, then any
   loop between, such as a d/2 section), the last the zone's outline, which never moves.
 - `nodes`: the zone nodes the map places: every node of the zone's triangles strictly
-  inside the outline. Nodes on the outline are not listed and never move.
+  inside the outline, in the order of `W`'s rows (a node seed through a move is
+  `nodes[i] => W[i, :] · dV/dp`). Nodes on the outline are not listed and never move.
 - `W`: `length(nodes) × (1 + Σ length(loops))`, at most four entries per row, each row
   summing to 1. Column 1 is the centre; then the loops' vertices in order.
-- `shells`: the triangles with a node in `nodes` (the triangles a move changes, checked
-  by [`move_zones!`](@ref)).
+
+The fields are read-only: the map is frozen at build, and a changed field (a vector
+edited in place) would place the nodes by a map that is no longer the build's.
 """
 struct ZoneMap
     id::Symbol
@@ -28,7 +30,7 @@ struct ZoneMap
     loops::Vector{Vector{NTuple{2, Float64}}}
     nodes::Vector{Node}
     W::SparseMatrixCSC{Float64, Int}
-    shells::Vector{ShellTri3}
+    _shells::Vector{ShellTri3}   # the triangles with a node in `nodes`, checked by move_zones!
 end
 
 """
@@ -48,6 +50,13 @@ fraction `τ`), with `X` between them, or meets loop `k` at `X` itself. The node
 Inside the innermost loop `P` is the centre itself. A node on a loop has `t = 0`: it stays
 on that loop's edge at its fraction, so a loop's corners stay its corners and a chain of
 mesh edges stays one. These rows are `W`.
+
+**The exact derivative contract.** `W` depends only on the mesh at build and the loops
+given here; it is never recomputed. Every later placement of the zone's nodes is
+`X = W V` (by [`move_zones!`](@ref)), `V` the stacked centre and loop vertices, so the node
+positions are linear in `V` and, for any parameter `p` the new loops depend on,
+`dX/dp = W dV/dp` exactly (no finite differences, no remeshing): `W` is the Jacobian of the
+nodes in the loop vertices, while the connectivity holds.
 
 Throws an `ArgumentError` naming the zone when a loop has fewer than 3 vertices or a
 non-finite one, a ray meets a loop at more than one point (not star-shaped from `centre`),
@@ -158,32 +167,43 @@ loops at the new sizes (m, plan, the same vertices in the same order; the engine
 them from the column's c1 × c2 in its local axes, A-126). Then, once for all zones:
 
 1. every zone node is placed at `W · V_new` (z kept); nodes off the zones are not touched;
-2. every triangle of a zone is checked with [`shell_shape_ok`](@ref)`(·, min_angle)` against
-   its normal before the move;
+2. every triangle of a zone is checked against its normal before the move: a positive
+   signed area (not inverted) and no interior angle under `min_angle` (rad, in (0, π/3]);
 3. `region_triangles(shells, regions)` with `regions` at the new sizes (D220's four
    assertions; a topology change fails here);
 4. `update!(model; geometry = true)`: same connectivity, so the stiffness keeps its
    sparsity pattern (a factor refactors on its symbolic analysis while the link pattern
    holds).
 
+**The exact derivative contract** (see [`ZoneMap`](@ref)): the moved positions are
+`X = W V_new` exactly, so `dX/dp = W dV_new/dp` for any parameter of the new loops (a column
+size, say): the derivative of every quantity of the moved mesh is exact through `W`, with
+no remeshing, as long as the move is accepted (steps 2 and 3 pass, the connectivity holds).
+
 Returns the classification of step 3, for [`region_cut`](@ref). If step 2 or 3 fails,
 every node is put back where it was (bitwise) and the call throws, naming the zone (step 2)
-or the region (step 3): the caller rebuilds that zone (`remesh_region`, a restart point per
-A-131; graded rebuild register A-192). The statics link (0037 D222, 2% per cut) is the
+or the region (step 3): the caller remeshes (a restart point per A-131; graded rebuild
+register A-192). The statics link (0037 D222, 2% per cut) is the
 caller's, after the solve, with the same remedy.
 
-Throws `ArgumentError` naming the zone when `new_loops` does not match the zone's loops in
+Throws `ArgumentError` when the model was never processed (nothing moves), and naming the
+zone when `new_loops` does not match the zone's loops in
 count or vertex counts, has a non-finite vertex, moves the outline (the last loop must
 equal the build's, bitwise) or moves the footprint's centre (the mean of the first loop's
 vertices; register A-204), and when two moves name the same zone or share a node.
 
-Column resize, in order (A-190 convention, `footprint_links` on B2 Gate A1): this call
-(move and `update!`), then `footprint_links` again for the new footprint outline, replacing
-the column's links in `model.links`, then `update!(model; values_only = true)` and
-`refactor!` (proposal 0061: a factor from before the re-link refuses until then).
+Column resize, in order (A-190 convention): this call (move and `update!`), then the
+column's footprint links again for the new footprint (a [`RigidLink`](@ref) from the
+column node to every node of the footprint's triangles), replacing its old links in
+`model.links`, then `update!(model; values_only = true)` and [`refactor!`](@ref)
+(proposal 0061: a factor from before the re-link refuses until then).
 """
-function move_zones!(model, shells::AbstractVector{ShellTri3}, regions::Vector{ShellRegion},
+function move_zones!(model::Model, shells::AbstractVector{ShellTri3}, regions::Vector{ShellRegion},
                      moves::AbstractVector{<:Pair{ZoneMap}}; min_angle::Real = deg2rad(20))
+    # before any node moves: the restore's update! would refuse an unprocessed model and
+    # hide this error (critic, 25 Dec 2026)
+    model._processed || throw(ArgumentError(
+        "move_zones!: the model was never processed; call process!(model) first. Nothing moved."))
     ids = [z.id for (z, _) in moves]
     allunique(ids) || throw(ArgumentError("move_zones!: a zone is moved twice: $ids"))
     owner = IdDict{Node, Symbol}()
@@ -223,7 +243,7 @@ function move_zones!(model, shells::AbstractVector{ShellTri3}, regions::Vector{S
         end
     end
     for (z, _) in moves
-        bad = [s for s in z.shells if !shell_shape_ok(s, min_angle)]
+        bad = [s for s in z._shells if !shell_shape_ok(s, min_angle)]
         if !isempty(bad)
             where_ = [nd.position for nd in argmin(_shell_min_angle, bad).nodes]
             restore()

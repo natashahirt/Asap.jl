@@ -36,6 +36,7 @@ reactions balance the nodal and member loads (statics).
 
 using Test
 using Asap
+using Asap: ElementInternalForces   # internal (0067: not exported)
 using LinearAlgebra
 using Unitful
 
@@ -247,7 +248,7 @@ _ml_err(a, b, L) = maximum(abs, (a - b) .* [1, 1, 1, 1, 1 / L, 1 / L, 1, 1, 1, 1
                 el = Element(n[1], n[2], sec)
                 ll = LineLoad(el, [w, 0.0, 0.0])
                 m = Model(n, Element[el], Asap.AbstractLoad[ll, NodeForce(n[2], [0.0, 0.0, -P])])
-                Pk == 0 ? solve!(m) : solve_pdelta!(m; max_iter = 100, tol = 1e-13)
+                Pk == 0 ? Asap._first_order_state!(m, "test") : solve_pdelta!(m; max_iter = 100, tol = 1e-13)
                 f = ElementInternalForces(el, m; resolution = 3)
                 Mmid = max(abs(f.My[2]), abs(f.Mz[2]))
                 out = Asap._deflections_out(3)
@@ -271,7 +272,7 @@ _ml_err(a, b, L) = maximum(abs, (a - b) .* [1, 1, 1, 1, 1 / L, 1 / L, 1, 1, 1, 1
                 n = [Node([0.0, 0, 0], :fixed), Node([0.0, 0, L], :free)]
                 el = Element(n[1], n[2], sec)
                 m = Model(n, Element[el], Asap.AbstractLoad[NodeForce(n[2], [H, 0.0, -P])])
-                Pk == 0 ? solve!(m) : solve_pdelta!(m; max_iter = 100, tol = 1e-13)
+                Pk == 0 ? Asap._first_order_state!(m, "test") : solve_pdelta!(m; max_iter = 100, tol = 1e-13)
                 Mb = maximum(abs, el.forces[[5, 6]])
                 Δ = abs(m.u[n[2].globalID[1]])
                 @test aisc("C-C2.3", "Case 2", s, Pk, "M_base", Mt, ustrip(u"lbf*inch", Mb * u"N*m") / 1000, "kip*inch", 0.03)

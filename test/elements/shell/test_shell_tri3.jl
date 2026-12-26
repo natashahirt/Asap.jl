@@ -352,7 +352,7 @@ using Random
                 push!(loads, Asap.NodeForce(grid[end, j], ustrip.(u"N", [0.0u"N", -P * w * u"N", 0.0u"N"])))
             end
             model = Model(vec(grid), shells, loads)
-            Asap.solve!(model)
+            Asap._first_order_state!(model, "test")
             assert_equilibrium(model)
             return -sum(grid[end, j].displacement[2] for j in 1:(ny + 1)) / (ny + 1)
         end

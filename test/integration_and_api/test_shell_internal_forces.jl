@@ -39,7 +39,7 @@ using LinearAlgebra
         
         model = Model([n1, n2, n3, n4, nc], shells, [load])
         Asap.process!(model)
-        Asap.solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         
         # Get internal forces for one shell

@@ -160,7 +160,7 @@ _dM_element(::Spring, ::_SeedIndex, ::MassMatrixType) = zeros(6, 6)
 the modes were solved on (`_eigen_reduction`, through the model's links, 0061 §3.1)."""
 function _modal_state(model, r::ModalResult, modes, who::String)
     _require_tangent_backend()
-    model.processed || throw(ArgumentError("$who: process! the model and run modal_analysis first."))
+    model._processed || throw(ArgumentError("$who: process! the model and run modal_analysis first."))
     _check_synced(model._log, _LOADS, who)            # Kf below is read from S (0060)
     size(r.mode_shapes) == (model.nDOFs, length(r.omegas)) || throw(DimensionMismatch(
         "$who: the result's mode shapes are $(size(r.mode_shapes)); the model has " *
@@ -721,13 +721,14 @@ function _link_kg_mode_terms!(num::Vector{Float64}, model::Model, lk, ctx, lidx,
 end
 
 """
-    buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, r::BucklingResult,
+    buckling_tangent(model::Model, f::StiffnessFactor, r::BucklingResult,
                      modes::AbstractVector{<:Integer}, seeds::AbstractVector{ParameterSeed})
         -> Matrix{Float64}
 
 Derivatives dλᵢ/dp_j of the buckling load factors λᵢ = `r.load_factors[modes[a]]` of a
-frame-only `Model`, for `r = solve_buckling!(model)`, `u = model.u` (the linear solution
-that run left) and `f = factor_stiffness(model)`: entry (a, j), per unit of p_j, for
+frame-only `Model`, for `r = solve_buckling!(model)` and `f = factor_stiffness(model)`, at the
+first-order state that run wrote (`model.u` and the element forces, its outputs;
+there is no `u` argument, since any other u would give a wrong tangent): entry (a, j), per unit of p_j, for
 K(λ)φ = (K + Σ_e ΔK_e(λN⁰_e))φ = 0 as `solve_buckling!` solves it (proposal 0062 §5.3):
 
 - a nodal root: `dλ/dp = −φᵀ(dK/dp + Σ_e d[ΔK_e(λN⁰_e)]/dp)φ / (φᵀK′(λ)φ)`,
@@ -754,9 +755,10 @@ section properties and load magnitudes (as `displacement_tangent`). Requires
 Throws an `ArgumentError` for a mode in a cluster of nearly repeated load factors or the
 last mode of `r` (request one more), a nodal root that is not a root of the model now
 (backward error of K(λ)φ = 0 > `_EIG_RESULT_RTOL`), a member root that is not one simple
-condition of its member, `u` other than `model.u`, element forces not post-processed from
-it, a model with shell elements or non-`Element` frames, and every error of
-`displacement_adjoint`.
+condition of its member, element forces not post-processed from `model.u`, a model never
+solved or edited since its solve, a model whose last solve was `solve_pdelta!` (its `u` is
+not the first-order state), a model with shell elements or non-`Element` frames, and every
+error of `displacement_adjoint`.
 
 **Accuracy limit: a short member** (0066 §2.7; the 0104 harness, register line). Through a
 member of length l in a frame of extent L, a nodal root's derivative carries a rounding error
@@ -772,15 +774,15 @@ held to ε|φ|. The cross term 2φᵀK_e δφ then gives ≈ 6ε|φ|·EIκ/l² f
 dλ/dx off by 2.3e-3 of λ/L (estimate 1.6e-2), 7 % of its own value. No cheap exact fix: the
 digits are lost where φ is stored, in global nodal displacements.
 """
-function buckling_tangent(model::Model, f::StiffnessFactor, u::Vector{Float64}, r::BucklingResult,
+function buckling_tangent(model::Model, f::StiffnessFactor, r::BucklingResult,
                           modes::AbstractVector{<:Integer}, seeds::AbstractVector{ParameterSeed})
     who = "buckling_tangent"
+    u = model.u                                             # solve_buckling!'s first-order state
     _require_tangent_backend()
-    model.processed || throw(ArgumentError("$who: process! the model and run solve_buckling! first."))
-    # K(λ) (`_BucklingProblem`: N⁰ and the links' term) is built from model.u's state; a
-    # different u would mix two states unchecked where no seed touches (register A-779)
-    u == model.u || throw(ArgumentError(
-        "$who: u is not model.u; pass model.u, the first-order state solve_buckling! wrote."))
+    model._processed || throw(ArgumentError("$who: process! the model and run solve_buckling! first."))
+    model._reactions_from === :linear || throw(ArgumentError(
+        "$who: the model holds a solve_pdelta! state, not the first-order state solve_buckling! " *
+        "writes; the tangent would be taken at the wrong u. Run solve_buckling!(model) again."))
     _check_frames_only(model, who)
     nm = length(r.load_factors)
     size(r.mode_shapes) == (model.nDOFs, nm) || throw(DimensionMismatch(

@@ -49,6 +49,8 @@ do (A-46, A-41(d)); the stiffness still accepts them.
 
 using Test
 using Asap
+using Asap: MASS_CONSISTENT_NO_ROTATION, assemble_mass_matrix, global_mass, global_mass!,
+    has_eccentricity, local_mass   # internal (0067: not exported)
 using LinearAlgebra
 
 const _EM_ρ = 7850.0                                              # kg/m³
@@ -221,13 +223,13 @@ end
         # than 1e-2 on this column, so the 1e-9 comparison in (a) cannot pass without Te.
         mA, _ = _em_eccentric()
         rA = modal_analysis(mA; n_modes = 4, mass_type = MASS_CONSISTENT)
-        K = Matrix(mA.S)[mA.freeDOFs, mA.freeDOFs]
+        K = Matrix(mA.S)[mA._freeDOFs, mA._freeDOFs]
         Mn = zeros(mA.nDOFs, mA.nDOFs)
         for el in mA.frame_elements
             g = el.globalID
             Mn[g, g] .+= el.R' * local_mass(el; type = MASS_CONSISTENT) * el.R
         end
-        Mn = Mn[mA.freeDOFs, mA.freeDOFs]
+        Mn = Mn[mA._freeDOFs, mA._freeDOFs]
         λ = eigen(Symmetric(0.5 * (K + K')), Symmetric(0.5 * (Mn + Mn'))).values
         ω_node_line = sqrt(minimum(λ[λ .> 1e-10]))
         d = abs(ω_node_line / rA.omegas[1] - 1)
