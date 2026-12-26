@@ -409,14 +409,34 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
         # (a massless direction of a singular mass), not an eigenvalue.
         length(λ) > νtop && ((λ, Y, Φ) = (λ[1:νtop], Y[:, 1:νtop], Φ[:, 1:νtop]))
         complete = full || size(Q, 2) >= n || length(λ) >= νtop   # every Ritz value kept is in λ
-        # F-2: never fewer than asked. A converged Krylov basis (or the whole space) holds the
-        # largest μ of C; a missing eigenvalue is one the ghost cut dropped: more than
-        # 1/`_EIG_GHOST` above λ₁, past what C resolves (critic B-1: both paths).
-        length(λ) >= k || throw(AsapAnalysisError(:nonconvergence,
-            "$who: only $(length(λ)) of the $k eigenvalues asked are resolved: the rest lie more " *
-            "than 1/(16ε) ≈ $(round(1 / _EIG_GHOST; sigdigits = 2)) times λ₁ = $(isempty(λ) ? NaN : λ[1]) " *
-            "above it, past the solve's resolution (0066 §2.2); ask for at most $(length(λ)).",
-            _eig_data(:unresolved, length(λ), -1, λtop)))
+        # F-2: never fewer than asked. Fewer than k pairs: either the start vector missed an
+        # eigenspace (one direction of a multiple eigenvalue), which the restarts on the deflated
+        # operator find (as for a count above the pairs, step 5), or the rest are ghost-cut, more
+        # than 1/`_EIG_GHOST` above λ₁, past what C resolves (critic B-1: both paths). Once the
+        # restarts are used up, the count at σg = min(λtop, λ₁/`_EIG_GHOST`) tells which: no more
+        # eigenvalues below σg than the pairs kept proves the second (A-1062 critic).
+        if length(λ) < k
+            m = length(λ)
+            v1, restarts = _fresh_start(Q, starts, restarts + 1)
+            if !isempty(v1)
+                Qd = _krylov_basis(_ShiftInvert(F, B, Q), min(k - m + _EIG_EXTRA, n - size(Q, 2)), v1, who)
+                Q = Matrix{Float64}(qr(hcat(Q, Qd)).Q)
+                continue
+            end
+            σg = isempty(λ) ? λtop : min(λtop, λ[1] / _EIG_GHOST)
+            νg = σg >= λtop ? νtop : let σ = σg
+                _with_inertia_data(() -> _inertia_count(K .- σ .* B, who, sK), _eig_data(:inertia, m, -1, σ))
+            end
+            νg > m && throw(AsapAnalysisError(:nonconvergence,
+                "$who: only $m of the $k eigenvalues asked are resolved, but the inertia count " *
+                "found $νg below $σg: the count was not reached after the $(length(starts)) " *
+                "start vectors (0066 §2.2); ask for at most $m.", _eig_data(:count_above, m, νg, σg)))
+            throw(AsapAnalysisError(:nonconvergence,
+                "$who: only $m of the $k eigenvalues asked are resolved: the rest lie more " *
+                "than 1/(16ε) ≈ $(round(1 / _EIG_GHOST; sigdigits = 2)) times λ₁ = $(isempty(λ) ? NaN : λ[1]) " *
+                "above it, past the solve's resolution (0066 §2.2; the count below $σg is $νg); " *
+                "ask for at most $m.", _eig_data(:unresolved, m, νg, σg)))
+        end
         j = min(k, length(λ))
         while j >= 1 && j < length(λ) && λ[j + 1] < λ[j] * (1 + 4 * rt)
             j += 1

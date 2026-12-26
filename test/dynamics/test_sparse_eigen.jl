@@ -630,6 +630,20 @@ end
               ee.data.found == 18 && ee.data.counted == 21
     end
 
+    @testset "A-1062 critic: fewer pairs than asked restarts before it refuses (F-2)" begin
+        # λ = 2.5 four times among 12 eigenvalues below λtop = 9 (critic, crit-lean019): the start
+        # vector of ones keeps the four coordinates bitwise equal, so the first basis holds one
+        # direction of the four and finds fewer than 12 pairs. That refused at once ("the rest lie more than
+        # 1/(16ε) times λ₁ above it"), although all four lie well inside the window; the restarts
+        # from (1, …, n)/n and MersenneTwister(66) find the other three. Oracle: the diagonal
+        nf = 400
+        Kf = [1.0, 2.0, 2.5, 2.5, 2.5, 2.5, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, collect(10.0:10.0 + nf - 13)...]
+        Kfs = sparse(Diagonal(Kf)); Bfs = sparse(Diagonal(ones(nf)))
+        λf, _, bf, cf = Asap._certified_lowest(cholesky(Kfs), Kfs, Bfs, 12, 9.0, 12, "F-2")
+        @test isapprox(λf, [1.0, 2.0, 2.5, 2.5, 2.5, 2.5, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]; rtol = 1e-12)
+        @test bf == 9.0 && cf == 12 == count(<(bf), Kf)
+    end
+
     @testset "A-1061: the SSIDS and ground-motion refusals are typed" begin
         A2 = sparse(Diagonal([1.0, 2.0]))
         # an entry outside the analysed pattern, and a solve with no factor: misuse, ArgumentError
