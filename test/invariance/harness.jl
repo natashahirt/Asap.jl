@@ -182,6 +182,46 @@ function eigen_conditioning(s::Spec, ω, consistent::Bool)
     return [max(1.0, λmax / w^2) for w in ω]
 end
 
+"""
+    modal_derivative_conditioning(s, i, seeds, consistent) -> κ
+
+κ of the scaled derivative vector [dλᵢ/dp_k · p_k/λᵢ]_k (A-962). The code evaluates
+dλᵢ/dp = φᵢᵀ A_p φᵢ, A_p = K_p − λᵢ M_p, at a computed pair with backward error ≈ ε λ_max
+(M-inner product). To first order λᵢ moves by ≲ ε λ_max and φᵢ by Σⱼ cⱼ φⱼ with
+|cⱼ| ≲ ε λ_max/|λᵢ − λⱼ|, so the derivative's error is at most
+
+    ε λ_max ( |φᵢᵀ M_p φᵢ| + 2 Σ_{j≠i} |φᵢᵀ A_p φⱼ| / |λᵢ − λⱼ| ).
+
+The second term is the eigenvector term: near-coincident neighbours make it large while
+λ_max/λᵢ stays small. κ = ‖bound · p/λᵢ‖ / (ε ‖dλ/dp · p/λᵢ‖) over the seeds, from the
+shadow's Float64 pencil (all eigenpairs, LAPACK) and its dual-number K_p, M_p; at least 1.
+"""
+function modal_derivative_conditioning(s::Spec, i::Int, seeds, consistent::Bool)
+    sm = shadow_model(s, Float64)
+    f = sm.free
+    sym(A) = Symmetric((A + A') / 2)
+    K = shadow_K(sm, zeros(length(sm.ends)))[f, f]
+    M = shadow_M(sm, consistent)[f, f]
+    λ, Φ = eigen(sym(K), sym(M))                    # M-orthonormal Φ
+    λmax = maximum(filter(isfinite, λ))
+    φ = view(Φ, :, i)
+    bound = zeros(length(seeds)); deriv = zeros(length(seeds))
+    for (k, sd) in enumerate(seeds)
+        Kp, Mp = ForwardDiff.derivative(0.0) do t
+            smt = shadow_model(s, typeof(t); seed = sd, t)
+            Kt = shadow_K(smt, zeros(typeof(t), length(smt.ends)))[f, f]
+            vcat(vec(Kt), vec(shadow_M(smt, consistent)[f, f]))
+        end |> v -> (reshape(v[1:end÷2], size(K)), reshape(v[end÷2+1:end], size(K)))
+        A = Kp - λ[i] * Mp
+        Aφ = A * φ
+        vec_term = sum(abs(dot(view(Φ, :, j), Aφ)) / abs(λ[i] - λ[j])
+                       for j in eachindex(λ) if j != i && isfinite(λ[j]); init = 0.0)
+        bound[k] = λmax * (abs(dot(φ, Mp * φ)) + 2 * vec_term) * seed_scale(s, sd) / λ[i]
+        deriv[k] = dot(φ, Aφ) * seed_scale(s, sd) / λ[i]
+    end
+    return max(1.0, norm(bound) / max(norm(deriv), floatmin()))
+end
+
 """Pass limit of a buckling-factor ratio: the calibrated τ, or Asap's stated root tolerance
 `rtol` (A-724: 2e-10 per solve) as a relative error, whichever is larger (r κ ε ≤ rtol)."""
 buckling_limit(name, κ, rtol) = max(tau(name, "buckling_λ"), rtol / (κ * eps(Float64)))
@@ -331,9 +371,14 @@ function t9_checks(s::Spec, o, seed, rng, κ, κω)
             ref = [root_derivative(s, sd, λ, problem; consistent = o.mass_consistent, member_root = mroot) for sd in seeds]
             sc = [seed_scale(s, sd) / Float64(λ) for sd in seeds]
             x = code[a, :] .* sc; y = Float64.(ref) .* sc
-            κi = problem === :modal ? κω[i] : κ     # the value's own conditioning (eig_ratio)
+            κi = problem === :modal ? modal_derivative_conditioning(s, i, seeds, o.mass_consistent) : κ
             r = normwise_ratio(x, y, κi, 1.0)
-            push!(out, Outcome("T9", "$(problem)_tangent", seed, reg, r, κi, r <= tau("T9", "$(problem)_tangent"),
+            # a buckling tangent is computed from a root and mode certified only to Asap's root
+            # tolerance (A-724, 2e-10 relative), so it inherits that floor as buckling_λ does
+            # (measured: tangent error 0.1–0.5 × the root's error on the tail cases)
+            lim = problem === :modal ? tau("T9", "modal_tangent") :
+                  max(tau("T9", "buckling_tangent"), 2e-10 / (κi * eps(Float64)))
+            push!(out, Outcome("T9", "$(problem)_tangent", seed, reg, r, κi, r <= lim,
                                "mode $i" * (mroot === nothing ? "" : " (member root)")))
         end
     end
@@ -375,6 +420,14 @@ function run_case(seed::Integer; shadow::Bool = true, t9::Bool = true, transform
     uf = st.u[[6(k-1) + d for k in eachindex(s.free) for d in 1:6 if s.free[k][d]]]
     κ = skeel_condition(st.K, uf)
     κω = eigen_conditioning(s, o.ω, mc)
+    if s.regime === :threshold
+        # the other side of the modal mechanism threshold (A-963): modes returned although the
+        # shadow's smallest ω² is below 1e-10 rad²/s² (a threshold moved down, or not applied)
+        w = shadow_min_omega2(s; mass = (mc,))
+        ok = w > 1e-10 * (1 - 1e-6)
+        push!(out, Outcome("threshold", "modal_not_refused", seed, s.regime, ok ? 0.0 : Inf, 1.0, ok,
+                           "shadow min ω² = $(w) rad²/s², threshold 1e-10"))
+    end
     # T8: superposition on one factor
     for ((q, a, _), (_, b, _), (_, c, sc)) in zip(statics_groups(o.sup[1]), statics_groups(o.sup[2]), statics_groups(o))
         r = normwise_ratio(c, a .+ b, κ, max(sc, get(st.rscale, q, 0.0)))

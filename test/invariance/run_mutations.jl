@@ -1,6 +1,6 @@
 # Hit rate of the seeded mutants (proposal 0104 §10).
 #
-#   julia test/invariance/run_mutations.jl WORKDIR DAY SETS SIZE NPROC [MUTANT_ID …]
+#   julia test/invariance/run_mutations.jl WORKDIR DAY SETS SIZE NPROC [MUTANT_ID …] [-- RUN_SEEDS_ARGS …]
 #
 # For each mutant of mutations.toml (or the ids given; `clean` runs unmutated main as the
 # baseline): copy Asap's Project.toml, src/ and ext/ to WORKDIR/<id>/Asap, apply the one
@@ -9,7 +9,9 @@
 # indices (k − 1)·SIZE + 1 … k·SIZE of day DAY, seed formula of 0104 §2.2) in NPROC
 # processes. A set catches the mutant when an expected check fails in it on a seed where it
 # does not fail on clean main (the baseline runs first on the same seeds, so open findings
-# are not credited to a mutant); "any" counts any failure not in the baseline. Writes
+# are not credited to a mutant); "any" counts any failure not in the baseline. Arguments
+# after `--` go to every run_seeds.jl call (e.g. `--no-t9` for mutants no derivative check
+# expects). P6's sets are nightly-sized (240); SIZE 5 is the cheap screen. Writes
 # WORKDIR/<id>/hitrate.toml and prints the rate overall and per κ bin.
 
 using TOML, Pkg
@@ -46,7 +48,7 @@ end
 
 κbin(κ) = !(κ isa Real) || isnan(κ) ? "refused" : κ < 1e4 ? "κ<1e4" : κ <= 1e8 ? "1e4≤κ≤1e8" : "κ>1e8"
 
-function measure(work, row, day, sets, size, nproc, baseline = Set{Tuple{Int64, String}}())
+function measure(work, row, day, sets, size, nproc, baseline = Set{Tuple{Int64, String}}(); extra = String[])
     dir, env = setup(work, row)
     base = 1_000_003 * day
     jobs = [(k, base + (k - 1) * size + 1, base + k * size) for k in 1:sets]
@@ -54,7 +56,7 @@ function measure(work, row, day, sets, size, nproc, baseline = Set{Tuple{Int64, 
     @sync for _ in 1:nproc
         @async for (k, a, b) in queue
             out = joinpath(dir, "set$k.toml")
-            run(pipeline(`perl -e 'alarm shift; exec @ARGV' 3600 $(Base.julia_cmd()) --project=$env $(joinpath(env, "run_seeds.jl")) $a $b $out`;
+            run(pipeline(`perl -e 'alarm shift; exec @ARGV' 3600 $(Base.julia_cmd()) --project=$env $(joinpath(env, "run_seeds.jl")) $a $b $out $extra`;
                          stdout = joinpath(dir, "set$k.log"), stderr = joinpath(dir, "set$k.log")); wait = true)
         end
     end
@@ -96,13 +98,16 @@ function measure(work, row, day, sets, size, nproc, baseline = Set{Tuple{Int64, 
 end
 
 function main(args)
-    work, day, sets, size, nproc = args[1], parse(Int, args[2]), parse(Int, args[3]), parse(Int, args[4]), parse(Int, args[5])
+    dd = findfirst(==("--"), args)
+    extra = dd === nothing ? String[] : args[dd+1:end]
+    args = dd === nothing ? args : args[1:dd-1]
+    work, day, sets, size, nproc = abspath(args[1]), parse(Int, args[2]), parse(Int, args[3]), parse(Int, args[4]), parse(Int, args[5])
     rows = TOML.parsefile(joinpath(HERE, "mutations.toml"))["mutant"]
     ids = args[6:end]
     isempty(ids) || (rows = filter(r -> r["id"] in ids, rows))
-    _, baseline = measure(work, Dict("id" => "clean", "expected" => String[]), day, sets, size, nproc)
+    _, baseline = measure(work, Dict("id" => "clean", "expected" => String[]), day, sets, size, nproc; extra)
     for row in rows
-        measure(work, row, day, sets, size, nproc, baseline)
+        measure(work, row, day, sets, size, nproc, baseline; extra)
     end
 end
 

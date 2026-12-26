@@ -1,6 +1,6 @@
 # Invariance harness (proposal 0104, pilot)
 
-The continuous quality loop of proposal 0104 (rev 3) for Asap's frame statics, modal
+The continuous quality loop of proposal 0104 (rev 7) for Asap's frame statics, modal
 analysis and buckling. It draws random frames from integer seeds, solves them through
 Asap's exported API, and checks the results against exact transformations of the same
 model, a BigFloat shadow solve and dual-number derivatives. It is not part of
@@ -11,8 +11,13 @@ julia --project=test/invariance -e 'using Pkg; Pkg.instantiate()'
 julia --project=test/invariance test/invariance/smoke.jl                          # fixed seeds, pass/fail
 julia --project=test/invariance test/invariance/run_seeds.jl FIRST LAST out.toml   # a seed range, all ratios kept
 julia --project=test/invariance test/invariance/calibrate.jl out*.toml             # writes tolerances.toml
-julia test/invariance/run_mutations.jl WORKDIR DAY SETS SIZE NPROC [ids…]          # §10 hit rates
+julia test/invariance/run_mutations.jl WORKDIR DAY SETS SIZE NPROC [ids…] [-- run_seeds args]  # §10 hit rates
+julia test/invariance/entry_test.jl WORKDIR NPROC [ids…]                          # A6 step 0: Asap's own suite vs the mutants
+julia --project=test/invariance test/invariance/summarize.jl out*.toml             # findings vs candidate false alarms
 ```
+
+`SUITE_VERSION` (`suite.jl`) is 2: the threshold regime (A-963) changed which model a seed
+draws in suite 1's plain share, so seeds name models only within one suite version.
 
 Seeds are integers; the nightly seed of case i on day yyyymmdd is
 `1_000_003 * yyyymmdd + i` (§2.2). All randomness is `StableRNG(seed)`, so a seed means
@@ -22,13 +27,17 @@ the same model on every Julia version.
 
 | file | what |
 |---|---|
-| `generators.jl` | `Spec` (a model as plain SI numbers), `generate(seed)`: 2D and 3D grid frames, 3–40 members, fixed or pinned bases, gravity, lateral and moment loads, in seven regimes (plain ⅓; tension, near_pole, degenerate, near_singular, cancellation, extreme ⅑ each). `generate_stable` redraws supports until the *shadow* certifies K positive definite. `build_asap` is the only place a Spec becomes an Asap model. |
+| `generators.jl` | `Spec` (a model as plain SI numbers), `generate(seed)`: 2D and 3D grid frames, 3–40 members, fixed or pinned bases, gravity, lateral and moment loads, in eight regimes (plain 2/9; threshold, tension, near_pole, degenerate, near_singular, cancellation, extreme ⅑ each; threshold takes the upper third of suite 1's plain share, so the other regimes draw the same models as in suite 1). `generate_stable` redraws supports until the *shadow* certifies K positive definite. `build_asap` is the only place a Spec becomes an Asap model. |
 | `shadow.jl` | The BigFloat (192-bit) oracle. Independent exact beam-column element (series basis {1, x, E₂, E₃}, boundary-term stiffness, own consistent and lumped mass), own assembly and LDLᵀ. Eigenvalues by Wittrick–Williams/Sylvester counting and bisection (no eigensolver); buckling counts include the clamped member term J₀. Derivatives by the implicit function theorem on det(K(λ, p)) with `ForwardDiff.Dual{BigFloat}`. |
 | `transformations.jl` | T1 subdivision, T2 rotation about Z, T3 translation, T4 similitude, T5 material/load rescaling, T6 renumbering and member reversal, T7 mirror; each returns the transformed Spec, the map of expected results and its domain (`OutOfDomain` is logged, never a pass). |
 | `harness.jl` | `observe` (Asap through exported names only), the calibrated rule, T8 superposition, shadow checks, T9 derivative checks, `run_case`. |
 | `tolerances.jl`, `tolerances.toml`, `absolute_tolerances.toml` | τ per (check, quantity) from calibration; Asap's documented absolute thresholds, each with a condition the harness verifies on the shadow before it excuses a refusal. |
 | `known_open.toml` | Findings not yet fixed in Asap; `smoke.jl` marks them `@test_broken`. |
 | `mutations.toml`, `run_mutations.jl` | §10: seeded mutants replaying the defect classes, and the hit-rate runner. |
+| `entry_test.jl` | A6 step 0: `Pkg.test()` of Asap in a detached worktree per mutant (3 h cap); clean must pass. |
+| `summarize.jl` | Splits a run's failures into oracle-confirmed findings and candidate false alarms (the calibration's rule). |
+| `boundary/test_thresholds.jl` | **Proposed** for Asap's own `test/` (not run by anything here): exact-pivot and ω²-scaled models on both sides of `PIVOT_RTOL` and the modal threshold. |
+| `cluster/recalibrate.sh`, `cluster/seeds.toml` | Engaging Slurm chain for the 1.0.0 recalibration (setup → calibration array → calibrate → false-alarm array → summary, optional hit-rate job). Prepared, **not submitted**. |
 
 ## Freeze adapter
 
@@ -99,6 +108,29 @@ ratio = ‖x − y‖ / (κ ε max(‖x‖, ‖y‖, s)), τ = max(1, 20 × p99)
     of ~1e-3 L, the degenerate regime judged with the original's κ.
 13. T3, T6, T7, T8 were built although rev 3 defers T6/T8 to after the pilot (the brief
     asked for them).
+14. **Eigenvalue-derivative κ (A-962).** The error of dλᵢ/dp computed from a backward-stable
+    eigensolve (backward error ε λ_max in the M-inner product) is to first order
+    ≤ ε λ_max (|φᵢᵀM_pφᵢ| + 2 Σ_{j≠i} |φᵢᵀA_pφⱼ| / |λᵢ − λⱼ|), A_p = K_p − λᵢM_p: the
+    eigenvector error enters through the gaps to the neighbouring eigenvalues. T9/modal_tangent
+    uses κ = ‖bound · p/λ‖ / (ε ‖dλ/dp · p/λ‖) (floored at 1), from the shadow's Float64 pencil
+    and dual-number K_p, M_p. τ was not raised: p99 fell from 6.6 to 0.22, max from 246 to 0.46.
+15. **T9/buckling_tangent has the root tolerance as a floor.** Asap's tangent is evaluated at
+    its own root, known to 2e-10 (A-724); its error measured 0.1–0.5 × the root error. It
+    passes when r ≤ τ or the relative error ≤ 2e-10, as the buckling factors do.
+16. **Threshold regime (A-963).** Random models rarely sit near a documented threshold, so
+    the regime places one there: c = 10^u, u uniform on [−1, 1], |u| ≥ 0.02; `:modal` scales ρ
+    so min ω² (both mass types, shadow) = c · 1e-10; `:pivot` tunes sway springs so the scaled
+    λ_min(D^-½KD^-½) = c · 1e-10. Above `PIVOT_RTOL` no pivot can be under it (each pivot of
+    the unit-diagonal K is ≥ λ_min), so a threshold moved up is caught. Below it a refusal is
+    not guaranteed (a pivot can sit far above λ_min; day-25 seeds 75 and 121 have
+    λ_min < 1e-10 and are rightly accepted), so a `PIVOT_RTOL` moved *down* is invisible to
+    random models: the boundary test covers it with an exact pivot.
+17. **T2/T3 are not exact in Float64 for near-coincident nodes.** Rotating or translating the
+    coordinates changes a µm member's represented length and direction by ≈ ε |X| / l. On
+    degenerate seeds (L/l ≈ 1e6) the T2/T3 end-moment differences equal the difference between
+    the *exact* shadow solves of the two Float64 models; Asap matches its own shadow in every
+    model to ≤ 1.5e-12 of |k||u|. The scale lacks an input-representation term
+    κ_geom ≈ max|X| / l_min; proposed, not implemented (it needs recalibration).
 
 ## Defects 0104 lists that cannot be replayed here
 
@@ -107,62 +139,85 @@ is a shell-only pencil (d30711e), defect 4 is a tributary/strip kink (de63650, o
 frame scope), defect 7 a snapshot. Their classes are replayed as mutants instead
 (`mutations.toml`); defect 4 has none.
 
-## Local numbers (Asap main 80c04c1, Julia 1.12.4, Apple M-series, 1 BLAS thread)
+## Local numbers (suite 2; Asap main 80c04c1 = harness base 5ebe896, Julia 1.12.4, Apple M-series, 1 BLAS thread)
 
-**Calibration** (day 2026-12-25, cases 1–480): 438 ok, 42 refusals allow-listed by their
-shadow-verified condition. 335 cases enter `tolerances.toml`; the rest carry an
-oracle-confirmed finding (below) and are listed there. Statics τ: shadow/ut 8.9,
-shadow/ur 102, shadow/Rf 5.6, T1/ut 40, T2/ut 30, T3/ut 19, T6/ut 9.4, T8/ut 5.4; T4/T5
-statics and modal bitwise (0). Modal ω 18–30; T9/modal_tangent 132, T9/buckling_tangent 471.
+**Calibration** (day 2026-12-25, cases 1–480): 420 ok, 60 refusals allow-listed by their
+shadow-verified condition. 386 cases enter `tolerances.toml`; 94 carry an oracle-confirmed
+finding (mostly F2, extreme) and are listed there. Statics τ: shadow/ut 8.9, shadow/ur 102,
+shadow/Rf 4.0, T1/ut 29, T2/ut 30, T3/ut 14, T6/ut 9.0, T8/ut 4.7; end forces T2 2.2 / 18.5
+(force / moment), T3 2.4 / 21.9; T4/T5 statics and modal bitwise. Modal ω 15–28;
+T9/modal_tangent **4.3** (p99 0.22, max 0.46; suite 1: τ 132, max 246); T9/buckling_tangent
+299 (with the A-724 floor). T4/buckling_λ is 3.2e6: under similitude buckling is checked by
+the root-tolerance floor, not by τ (correction 3).
 
-**False alarms on clean main** (day 2026-12-26, cases 1–240, fresh seeds): 217 ok, 22
-allow-listed refusals, 1 refusal not allow-listed (F3). Of 49 seeds with a failure, 47 are
-findings F1–F3 (each confirmed against the shadow); **2 are suite false alarms**, both
-T9/modal_tangent (ratios 160 and 140 against τ 132, plain regime). In calibration the same
-quantity has p99 6.6 and max 246 (n 586): its tail is heavier than 20 × p99 allows. The
-κ used for an eigen-derivative is the eigenvalue's own λ_max/λᵢ; an eigenvector term
-(λ_max/gap) probably belongs in it. Open, not fixed here.
+**False alarms on clean main** (day 2026-12-26, cases 1–240, fresh seeds): 210 ok, 29
+allow-listed refusals, 1 refusal not allow-listed (F3). 45 cases carry oracle-confirmed
+findings (F1–F3 classes). One candidate remains by ratio (seed + 26, T9/buckling_tangent
+470 vs τ 299); its relative error is 1.2e-11 < 2e-10, so the A-724 floor passes it.
+**0 suite false alarms in 240.** The suite-1 false alarms (T9/modal_tangent, seeds 160 and
+140 vs τ 132) now give ratios 0.03–0.24.
 
-**Hit rates** (§10; day 2026-12-27, 20 sets × 5 cases; a set catches the mutant when an
-expected check fails on a (seed, check) that is clean on unmutated main):
+**Hit rates** (§10; day 2026-12-27; a set catches the mutant when an expected check fails on a
+(seed, check) that is clean on unmutated main). Screen at 20 sets × 5 cases:
 
-| mutant | expected check | any failure |
+| mutant | expected check (screen, 20 × 5) | nightly sets (20 × 240) |
 |---|---|---|
-| M1 false certificate (modal count from the next eigenvalue) | 20/20 | 20/20 |
-| M2 ghost mode | 20/20 | 20/20 |
-| M4 dropped adjoint term in `buckling_tangent` | 20/20 | 20/20 |
-| M5 root 1 returned for every root | 20/20 | 20/20 |
-| M6 dropped rotation in one element's K | 20/20 | 20/20 |
-| M7a modal mechanism threshold 1e-10 → 1e-7 | **5/20** | 5/20 |
-| M7b `PIVOT_RTOL` 1e-10 → 1e-7 | **1/20** | 1/20 |
-| M8 flipped sign of the K_G chord term | 20/20 | 20/20 |
+| M1 false certificate (modal count from the next eigenvalue) | 20/20 | — |
+| M2 ghost mode | 20/20 | — |
+| M4 dropped adjoint term in `buckling_tangent` | 20/20 | — |
+| M5 root 1 returned for every root | 20/20 | — |
+| M6 dropped rotation in one element's K | 20/20 | — |
+| M7a modal mechanism threshold 1e-10 → 1e-7 | 9/20 | **≥ 20/20** |
+| M7b `PIVOT_RTOL` 1e-10 → 1e-7 | 3/20 | **≥ 20/20** |
+| M7c modal threshold 1e-10 → 1e-13 | 3/20 | **≥ 20/20** |
+| M7d `PIVOT_RTOL` 1e-10 → 1e-13 | 0/20 | not reachable (correction 16); boundary test |
+| M8 flipped sign of the K_G chord term | 20/20 | — |
 
-Six of eight meet the ≥ 19/20 rule. The two threshold mutants do not: a threshold moves a
-result only on models within three decades of it, which random frames rarely are (M7a is
-caught only in the κ > 1e8 bin, 5/11 sets), and `PIVOT_RTOL` (the stiffness factor's
-pivot test, `factor_stiffness`) moves a result only on a K within 1e-7 of singular, which
-even the near_singular regime rarely draws (1/20). Catching them
-needs a generator regime aimed at each threshold (models placed at 10×, 1× and 0.1× of it)
-or a direct boundary test in Asap's unit tests; 0104 §10's expectation that random seeds
-catch threshold shifts is wrong for this suite.
+The threshold regime is ⅑ of the draws, so a 5-case set rarely holds one. The nightly
+column ran, in each of the 20 sets of 240, only the threshold and near_singular seeds
+(1069 of 4800, without T9) on clean, M7a, M7b and M7c: a set caught on that subset is caught
+in full, so these are lower bounds. On clean, 9 of the 1069 seeds fail, all buckling; 8 also
+fail a shadow buckling check (findings), one (+ 465, T2/buckling_λ alone) is unexplained.
 
-**Findings on clean main** (`known_open.toml`; repros in the notes of the session):
+**Boundary test** (`boundary/test_thresholds.jl`, proposed for Asap's `test/`): 18/18 on
+clean main; it catches M7a (4 failures), M7b (3), M7c (4) and M7d (2).
+
+**Entry test** (A6 step 0, `entry_test.jl`): clean main passes Asap's own suite (43041
+tests). Asap's suite catches **7 of 8** mutants (M1, M2, M4, M5, M6, M7b, M8); M7a passes it.
+Bar ≥ 3: met. (The first attempt ran 5 suites in parallel at load ~150; three of them,
+clean included, lost test files from their worktrees mid-run and hung to the 3 h cap; they
+were rerun.)
+
+**Statics end forces at short members** (day-25 degenerate seeds + 4, + 204, and a sweep that
+splits one member of six plain frames at ξ = 1/r): Asap matches its BigFloat shadow to
+≤ 1.5e-12 of each member's |k||u| in the original, T2 and T3 models; at every L/l from 1e2 to
+1e6 the end-force error stays ≲ 200 ε |k_l||u_l| (digit loss, no defect). Relative to the
+short member's own forces it grows ~(L/l)²–³; relative to the frame's largest end force it is
+≤ 7e-12 at L/l = 1e2, ≤ 4e-9 at 1e3, up to 6e-6 at 1e4 and 6.5e-6 at 1e6. From L/l ≈ 1e4
+Asap refuses some shadow-certified stable frames as mechanisms (pivot ratio ~(l/L)³ under
+`PIVOT_RTOL`), with a message naming a DOF and "Add a support": documented behaviour, but
+the message misleads. The T2/T3 failures on those seeds are correction 17.
+
+**Smoke:** 14 seeds (plain, threshold accepted and refused, tension, near_pole,
+cancellation, near_singular, degenerate and extreme refusals, F1, F2): 798 pass, 9
+`@test_broken`; 37.7 s inside the testset, 47 s wall (budget 45 / 60).
+
+**Findings on clean main** (`known_open.toml`; repros in the notes of the session). All three
+are open on main and flip when 0066 lands (0.19): F1 and F3 are fixed on
+`review/0066-sparse-eigen`, F2 refuses there.
 
 - **F1, buckling pole returned as a root.** `solve_buckling!` returns a member's clamped pole
   in place of the true root next to it (day-25 seeds 29, 124: 57.8697 for 57.2832,
   136.3221 for 134.6166; day-26 seed 29 after T1/T2/T6: 351.194 for 349.700), and under
-  similitude β ≥ 16 its roots are 1e-8–2.2e-6 high. Suspect `_J0_movers` in
-  `src/Nonlinear/buckling.jl` (β and β³ terms in one Frobenius test).
+  similitude β ≥ 16 its roots are 1e-8–2.2e-6 high.
 - **F2, extreme scales.** Wrong or duplicate buckling roots in the extreme regime.
 - **F3, a very short member breaks both eigensolvers.** A member of 1e-6 L: first buckling
   factor 26898 against the true 2.5719 (unconservative ×1e4) with a certificate count of 4
   against 16; modal misses ω² 1467.8 and 8300.8; both mass types refuse a stable model as a
-  mechanism (ω² < 0). 20/54 degenerate cases fail a buckling certificate, 13/54 a modal one.
-
-**Smoke:** 11 seeds, 711 checks pass, 2 `@test_broken` (F1); 38 s inside the testset,
-51 s wall with compilation (above the ~30 s target).
+  mechanism (ω² < 0).
 
 ## Not yet
 
-Slurm chain, email, weekly scheduled task (0104 §2.6); smoke in Asap's `runtests.jl`
-(needs StableRNGs in Asap's test extras).
+The Engaging recalibration (`cluster/`) is prepared and not submitted: it runs after 1.0.0.
+Email and the weekly scheduled task (0104 §2.6); smoke in Asap's `runtests.jl` (needs
+StableRNGs in Asap's test extras); κ_geom for T2/T3 (correction 17).

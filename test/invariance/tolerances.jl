@@ -31,16 +31,10 @@ function _abs_condition(name::AbstractString, s)
     if name == "scaled_min_eig_lt_1e-10"
         return scaled_min_eig(s) < 1e-10
     elseif name == "min_omega2_le_1e-10"
-        sm = shadow_model(s, Float64)
-        K = shadow_K(sm, zeros(length(sm.ends)))[sm.free, sm.free]
-        M = shadow_M(sm, true)[sm.free, sm.free]
-        lumped = shadow_M(sm, false)[sm.free, sm.free]
-        w = min(eigmin(Symmetric(K), Symmetric(M)), eigmin(Symmetric(K), Symmetric(lumped)))
-        return w <= 1e-10 * (1 + 1e-6)
+        return shadow_min_omega2(s) <= 1e-10 * (1 + 1e-6)
     end
     error("absolute_tolerances.toml: unknown condition $name")
 end
-LinearAlgebra.eigmin(A::Symmetric, B::Symmetric) = minimum(eigvals(A, B))
 
 """
     allow_listed(msg, s) -> Union{Nothing, String}

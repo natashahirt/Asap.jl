@@ -1,0 +1,22 @@
+# Seed list of the Engaging recalibration (0104 A3, A6 step 1). Seed of case i on day d:
+# 1_000_003 · d + i (generators.jl nightly_seed); 1_000_003 > any case count here, so the
+# sets never overlap. The days are labels, fixed in advance so the run is reproducible and
+# the false-alarm seeds are fresh (never seen by calibration, smoke or the pilot runs,
+# which used days 20261225–20261227).
+
+[calibrate]          # τ = max(1, 20 × p99) over the clean cases of these seeds
+day = 20270101
+first = 1
+last = 20000
+block = 100          # seeds per array task
+
+[false_alarm]        # bar: 0 unexplained failures (0104 P6), judged with the new τ
+day = 20270102
+first = 1
+last = 20000
+block = 100
+
+[hit_rate]           # P6: 20 independent nightly-sized sets per mutant (run_mutations.jl)
+day = 20270103
+sets = 20
+size = 240

@@ -10,19 +10,21 @@
 include(joinpath(@__DIR__, "suite.jl"))
 using Test
 
-# The fastest case of each regime that passed every check in the calibration set (day
-# 2026-12-25, `1_000_003 * 20261225 + i`); no degenerate or extreme case passed cleanly
-# there, so those two regimes enter through an allow-listed refusal. Seed 3 carries finding
-# F1 (known_open.toml) as @test_broken.
+# The fastest case of each regime that passed every check in the suite-2 calibration set
+# (day 2026-12-25, `1_000_003 * 20261225 + i`); degenerate, extreme and one threshold case
+# enter through an allow-listed refusal (no degenerate or extreme case passed cleanly).
+# Seeds 3 and 7 carry findings F1 and F2 (known_open.toml) as @test_broken.
 const DAY = 1_000_003 * 20261225
-const SMOKE_SEEDS = Int64[DAY + 426, DAY + 423, DAY + 290,     # plain
-                          DAY + 329,                           # tension
-                          DAY + 442,                           # near_pole
-                          DAY + 325, DAY + 289,                # cancellation
-                          DAY + 135,                           # near_singular
+const SMOKE_SEEDS = Int64[DAY + 290, DAY + 318,                # plain
+                          DAY + 344, DAY + 75,                 # threshold, accepted
+                          DAY + 193,                           # threshold, refused (allow-listed)
+                          DAY + 306,                           # tension
+                          DAY + 173,                           # near_pole
+                          DAY + 325,                           # cancellation
+                          DAY + 440,                           # near_singular
                           DAY + 404,                           # degenerate (allow-listed refusal)
                           DAY + 174,                           # extreme (allow-listed refusal)
-                          3]                                   # F1
+                          3, 7]                                # F1, F2
 
 const KNOWN = [(sd, c) for row in TOML.parsefile(joinpath(@__DIR__, "known_open.toml"))["open"]
                        for sd in row["seeds"] for c in row["checks"]]

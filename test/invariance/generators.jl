@@ -37,9 +37,11 @@ end
 
 const DEFAULT_ROLL = π / 2     # Asap's default roll (probe, 25 Dec 2026: Element(...).Ψ == π/2)
 
-"""Regimes and their weights (0104 §2.3): plain a third, the six edge regimes share the rest."""
-const REGIMES = (:plain, :tension, :near_pole, :degenerate, :near_singular, :cancellation, :extreme)
-const REGIME_WEIGHTS = (1/3, 1/9, 1/9, 1/9, 1/9, 1/9, 1/9)
+"""Regimes and their weights (0104 A3): plain 2/9, the seven edge regimes 1/9 each. The
+threshold regime (A-963, suite 2) took the upper third of suite 1's plain share, so every
+seed of the other regimes draws the model it drew in suite 1."""
+const REGIMES = (:plain, :threshold, :tension, :near_pole, :degenerate, :near_singular, :cancellation, :extreme)
+const REGIME_WEIGHTS = (2/9, 1/9, 1/9, 1/9, 1/9, 1/9, 1/9, 1/9)
 
 """The integer seed of case `i` on day `yyyymmdd` (0104 §2.2; not `Base.hash`)."""
 nightly_seed(yyyymmdd::Integer, i::Integer) = 1_000_003 * Int64(yyyymmdd) + i
@@ -213,14 +215,9 @@ function _apply_regime(rng, s::Spec, levels)
     elseif r === :near_singular
         # the base's horizontal restraint replaced by isotropic springs at 1e-10 of the
         # median member stiffness EA/L: sway held only by near-zero springs
-        k0 = 1e-10 * _median([m.E * m.A / _len(s, m) for m in s.members])
-        free = copy(s.free); springs = copy(s.springs)
-        for (k, f) in enumerate(s.free)
-            f[3] && continue                      # a base node: its Z is restrained
-            free[k] = (true, s.dim == 2 ? false : true, f[3], f[4], f[5], f[6])
-            push!(springs, (k, (k0, s.dim == 2 ? 0.0 : k0, 0.0, 0.0, 0.0, 0.0)))
-        end
-        return _with(s; free, springs)
+        return _sway_springs(s, 1e-10 * _median([m.E * m.A / _len(s, m) for m in s.members]))
+    elseif r === :threshold
+        return _threshold(rng, s)
     elseif r === :near_pole
         # loads scaled so that the most compressed member's axial force at load factor 1 is
         # N = (1 ± t) n²π²EI/L² (0104 §2.3), from a Float64 first-order solve of the shadow
@@ -235,6 +232,62 @@ function _apply_regime(rng, s::Spec, levels)
                      moments = [(k, c .* f) for (k, f) in s.moments])
     end
     return s
+end
+
+"""`s` with the horizontal restraint of its base nodes replaced by isotropic springs of
+stiffness `k0`: sway is held only by the springs."""
+function _sway_springs(s::Spec, k0)
+    free = copy(s.free); springs = copy(s.springs)
+    for (k, f) in enumerate(s.free)
+        f[3] && continue                      # a base node: its Z is restrained
+        free[k] = (true, s.dim == 2 ? false : true, f[3], f[4], f[5], f[6])
+        push!(springs, (k, (k0, s.dim == 2 ? 0.0 : k0, 0.0, 0.0, 0.0, 0.0)))
+    end
+    return _with(s; free, springs)
+end
+
+"""
+    _threshold(rng, s) -> Spec
+
+The threshold regime (0104 P4, A-963): `s` placed at c × one of Asap's documented absolute
+thresholds that a frame model reaches (`absolute_tolerances.toml`), with c = 10^u, u uniform
+on [−1, 1] but |u| ≥ 0.02 (within 5 % of the threshold rounding decides the outcome, so
+those draws test nothing). Below the threshold Asap must refuse, with the documented
+condition holding on the shadow; above it Asap must not. A threshold moved by more than a
+factor c is caught by a draw between the two.
+
+- `:modal`: Asap refuses when an ω² is ≤ 1e-10 rad²/s². Every ρ is scaled so the smallest
+  ω² over both mass types is c · 1e-10 (ω² scales exactly as 1/ρ).
+- `:pivot`: `factor_stiffness` refuses when a squared Cholesky pivot is < `PIVOT_RTOL` = 1e-10
+  of its diagonal. Every such pivot of the unit-diagonal matrix K̃ = D^{-1/2} K D^{-1/2} is a
+  Schur complement's diagonal, so it is ≥ λ_min(K̃) (the Schur complement's λ_min is at least
+  K̃'s). Sway springs are tuned so λ_min(K̃) = c · 1e-10: above, no pivot can be under the
+  threshold; below, the smallest pivot (≈ λ_min/vₚ² for the DOF eliminated last) is.
+
+Supports are first set to generate_stable's second draw (base nodes fully fixed), so no
+redraw undoes the tuning.
+"""
+function _threshold(rng, s::Spec)
+    kind = rand(rng) < 0.5 ? :modal : :pivot
+    u = 0.0
+    while abs(u) < 0.02
+        u = 2 * rand(rng) - 1
+    end
+    target = 10.0^u * 1e-10
+    s = _with(s; free = [f[3] ? f : ntuple(_ -> false, 6) for f in s.free],
+              springs = Tuple{Int, NTuple{6, Float64}}[])
+    if kind === :modal
+        σ = shadow_min_omega2(s) / target
+        return _with(s; members = [MemberSpec(m.i, m.j, m.A, m.E, m.G, m.Iz, m.Iy, m.J, m.ρ * σ, m.Ψ)
+                                   for m in s.members])
+    end
+    k = 1e-10 * _median([m.E * m.A / _len(s, m) for m in s.members])
+    for _ in 1:8                                  # λ_min(K̃) is ≈ linear in k this small
+        μ = scaled_min_eig(_sway_springs(s, k))
+        abs(μ / target - 1) < 1e-3 && break
+        k *= target / μ
+    end
+    return _sway_springs(s, k)
 end
 
 _median(v) = (w = sort(v); n = length(w); isodd(n) ? w[(n+1)÷2] : (w[n÷2] + w[n÷2+1]) / 2)

@@ -68,3 +68,19 @@ file = "src/Nonlinear/stability_functions.jl"
 old = "    nL = deriv ? one(N) / L : N / L"
 new = "    nL = deriv ? one(N) / L : -N / L"
 expected = ["shadow/buckling_λ"]
+
+[[mutant]]
+id = "M7c-absolute-threshold-down"
+replays = "an absolute threshold 1e3 smaller (modal mechanism ω² ≤ 1e-13 instead of 1e-10): a mechanism accepted"
+file = "src/Dynamics/modal.jl"
+old = "    nbad = count(λ -> !(λ > 1e-10), view(eigvals, 1:n_modes))"
+new = "    nbad = count(λ -> !(λ > 1e-13), view(eigvals, 1:n_modes))"
+expected = ["threshold/modal_not_refused"]
+
+[[mutant]]
+id = "M7d-pivot-threshold-down"
+replays = "a pivot threshold 1e3 smaller (PIVOT_RTOL 1e-13): a near-mechanism factored. Random models cannot show it (a pivot need not fall under the threshold below λ_min); boundary/test_thresholds.jl (proposed for Asap's suite) catches it"
+file = "src/Elements/shell/floor_condensation.jl"
+old = "const PIVOT_RTOL = 1e-10"
+new = "const PIVOT_RTOL = 1e-13"
+expected = []

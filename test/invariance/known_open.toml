@@ -3,9 +3,18 @@
 # green while the defect is open and turns red ("Unexpected Pass") the day the fix lands:
 # then delete the row. Nightly runs match failures to rows by `class` (check/quantity) and
 # `signature` prefix; an unmatched failure is new.
+#
+# All three rows are open against Asap main and stay @test_broken there. F1 and F3 are fixed,
+# and F2's model is refused instead, on Asap review/0066-sparse-eigen (coordinator, 26 Dec
+# 2026), planned as 0.19 before 1.0.0. When 0066 lands the smoke reports their checks as
+# "Unexpected Pass": delete F1 and F3 then. F2's seed will then fail as `original/refused`:
+# keep the row until the refusal is checked, and either allow-list it in
+# absolute_tolerances.toml with a condition the shadow verifies, or keep it as a finding if
+# the shadow says the model is valid (seed 7 is: its unscaled model agrees with the shadow).
 
 [[open]]
 id = "F1-buckling-pole-as-root"
+status = "fixed on review/0066-sparse-eigen; flips when 0066 lands (0.19)"
 found = "2026-12-25, Asap main 80c04c1 (0.16.0)"
 class = "T4/buckling_λ, T4/buckling_count"
 summary = """solve_buckling! returns a member's clamped pole (198.0213997 = 4π²EI/(L²|N⁰|) of member 8)
@@ -25,6 +34,7 @@ checks = ["T4/buckling_λ", "T4/buckling_count"]
 
 [[open]]
 id = "F2-buckling-extreme-scale"
+status = "refused on review/0066-sparse-eigen; flips to original/refused when 0066 lands (0.19)"
 found = "2026-12-25, Asap main 80c04c1 (0.16.0)"
 class = "shadow/buckling_λ, shadow/buckling_count, T1/T2/T4/T6 buckling_λ, T9/buckling_tangent"
 summary = """Seed 7 (extreme regime: lengths ×1e-6, E ×1e6, loads ×1e6): solve_buckling! returns
@@ -37,6 +47,7 @@ checks = ["T1/buckling_λ", "T2/buckling_λ", "T4/buckling_λ", "T6/buckling_λ"
 
 [[open]]
 id = "F3-short-member-eigen"
+status = "fixed on review/0066-sparse-eigen; flips when 0066 lands (0.19)"
 found = "2026-12-25, Asap main 80c04c1 (0.16.0)"
 class = "shadow/buckling_λ, shadow/buckling_count, shadow/modal_count, T*/buckling_λ, T9/buckling_tangent (degenerate regime)"
 summary = """A member split at 1e-6 of its length (an exact subdivision; factor_stiffness accepts it) makes

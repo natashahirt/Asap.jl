@@ -372,6 +372,15 @@ function scaled_min_eig(s::Spec)
     return eigmin(Symmetric(d .* K .* d'))
 end
 
+"""Smallest ω² of the modal pencil over the mass types `mass` (true = consistent, false =
+lumped; both by default), from the shadow's Float64 matrices: the quantity Asap's modal
+mechanism threshold tests (the threshold regime's tuning and check, the allow-list condition)."""
+function shadow_min_omega2(s::Spec; mass = (true, false))
+    sm = shadow_model(s, Float64)
+    K = Symmetric(shadow_K(sm, zeros(length(sm.ends)))[sm.free, sm.free])
+    return minimum(minimum(eigvals(K, Symmetric(shadow_M(sm, c)[sm.free, sm.free]))) for c in mass)
+end
+
 """Float64 axial forces of the first-order state (the near-pole regime's draw)."""
 shadow_axial_forces(s::Spec) = Float64.(shadow_first_order(shadow_model(s, Float64))[2])
 
