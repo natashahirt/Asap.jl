@@ -40,7 +40,10 @@ An analysis failure (Register A-13). `kind` is one of [`ANALYSIS_ERROR_KINDS`](@
   `:singular_count_point` (K(λ) singular at a count point, `bracket = (λ, λ)`); `:krylov`
   (the Krylov solve for a root's vectors did not converge, `steps` its operator products);
   `:multiplicity` (a root's vectors not certified at its multiplicity); `:inertia` (SPRAL
-  SSIDS failed on K(λ): a nonzero flag, or a factor of rank below n). From the certified
+  SSIDS failed in the analysis, factor or solve of K(λ) or the bordered B(λ): a nonzero
+  flag, or a factor of rank below n). [`buckling_tangent`](@ref) raises the same shape when
+  SSIDS fails on B(λ) at a root (its border vector). A frame solve's pencil stage (the
+  starting estimates) fails with the pencil's shape below. From the certified
   sparse eigen solve of [`modal_analysis`](@ref) and the buckling pencil (0066 §2.2):
   `data` is `(reason, found, counted, bound)`, `found` the pairs that pass the checks,
   `counted` the inertia count (−1 when none was taken), `bound` the λ (ω² for modes) it was

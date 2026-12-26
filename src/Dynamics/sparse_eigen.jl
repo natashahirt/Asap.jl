@@ -275,7 +275,7 @@ function _with_inertia_data(f, data::NamedTuple)
         return f()
     catch err
         err isa AsapAnalysisError && err.data === _INERTIA_DATA || rethrow()
-        e = err::AsapAnalysisError
+        e = err::AsapAnalysisError         # typed for inference: without it JET reports err.kind
         throw(AsapAnalysisError(e.kind, e.message, data))
     end
 end
@@ -502,7 +502,8 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
         v1, restarts = _fresh_start(Q, starts, restarts + 1)
         isempty(v1) && throw(AsapAnalysisError(:nonconvergence,
             "$who: certified eigen solve: the inertia count found $ν eigenvalues below " *
-            "$bound but the solve found $j after $restarts restarts on the deflated operator " *
+            "$bound but the solve found $j after trying $restarts of the $(length(starts)) start " *
+            "vectors on the deflated operator " *
             "(values $(λ[1:j])).", _eig_data(:count_above, j, ν, bound)))
         Qd = _krylov_basis(_ShiftInvert(F, B, Q), min(ν - j + _EIG_EXTRA, n - size(Q, 2)), v1, who)
         Q = Matrix{Float64}(qr(hcat(Q, Qd)).Q)

@@ -610,7 +610,6 @@ end
         nh = 400
         Kh = [1.0, 2.0, 3.0, 4.0, 6.0, 7.0, 8.0, collect(10.0:10.0 + nh - 10)..., 5.0, 5.0]
         Kd = sparse(Diagonal(Kh)); Bd = sparse(Diagonal(ones(nh)))
-        Random.seed!(66)
         λh, Φh, bh, ch = Asap._certified_lowest(cholesky(Kd), Kd, Bd, 8, 9.0, 9, "A-1062")
         @test isapprox(λh, [1.0, 2.0, 3.0, 4.0, 5.0, 5.0, 6.0, 7.0]; rtol = 1e-12)
         @test 7.0 < bh < 8.0 && ch == 8 == count(<(bh), Kh)
@@ -623,7 +622,6 @@ end
         Ke = [collect(1.0:17.0); 2e14 .* (1 .+ 1e-9 .* (1:4)); 2.9e14 .* (1 .+ 1e-9 .* (1:4)); fill(1.0, ne - 25)]
         Be = [ones(25); fill(1e-40, ne - 25)]
         Kes = sparse(Diagonal(Ke)); Bes = sparse(Diagonal(Be))
-        Random.seed!(66)
         t = @elapsed ee = try Asap._certified_lowest(cholesky(Kes), Kes, Bes, 18, Inf, ne, "edge"); nothing catch e; e end
         @test t < 30                                           # 0.1 s measured
         @test ee isa AsapAnalysisError && ee.kind === :nonconvergence && ee.data.reason === :count_above &&
