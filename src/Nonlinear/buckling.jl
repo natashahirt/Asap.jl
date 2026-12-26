@@ -117,7 +117,7 @@ The up to `n` smallest positive load factors of the pencil `(S + λ Kg)φ = 0` o
 and their eigenvectors (free DOFs, columns, S-orthonormal), sorted, with their certificate:
 exactly `count` load factors lie in (0, `bound`). Through the model's rigid links the pencil is
 `(TᵀST, TᵀKgT)` on the DOFs no link ties (`_eigen_reduction`, 0061 §3.1) and the vectors are on
-those DOFs. `1 ≤ n ≤` those DOFs (the callers check it).
+those DOFs. Throws an `ArgumentError` (0067 R-2) unless `1 ≤ n ≤` those DOFs.
 
 The certified sparse solve (proposal 0066 §2.4): on the stiffness factor, C = L⁻¹(−Kg)L⁻ᵀ has
 μ = 1/λ, compression μ > 0 and tension μ < 0. A factor above λ_max = 1/μ_cut, μ_cut =

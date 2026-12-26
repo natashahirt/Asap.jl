@@ -100,6 +100,11 @@ the cluster of the last mode (relative gap `_EIG_CLUSTER_RTOL`, `_certified_lowe
 `count == length(omegas)` the last mode's upper neighbour is more than that gap away.
 `bound = Inf` when every mode of the pencil is in the result.
 
+Accuracy (critic A-1 on 0066): 1/(16ε) ≈ 2.8e14 is the solve's count threshold, not an
+accuracy threshold. A mode it returns has relative error in ω² of order ε·ω²ᵢ/ω²₁, which grows
+with the spread of the spectrum (2.5e-4 measured at ω²ᵢ/ω²₁ = 8.4e13); asking for modes past
+the threshold throws `:nonconvergence` with reason `:unresolved`.
+
 Frequencies and periods are not stored (0067 D-3): f = ω/2π in Hz (`omegas ./ (2π)`, what
 [`natural_frequencies`](@ref) returns) and T = 1/f in s; the number of modes is
 `length(omegas)`.

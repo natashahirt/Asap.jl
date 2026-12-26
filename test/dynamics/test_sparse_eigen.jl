@@ -541,6 +541,63 @@ end
         end
     end
 
+    @testset "critic on df7397a: the cluster growth stops at the resolution; B-1" begin
+        # a cantilever chain, mass on the first three elements and 1e-20 on the tip (lumped):
+        # 18 eigenvalues well resolved (λ₁₈/λ₁ ≈ 2300), the rest past 1/(16ε)·λ₁. Without the
+        # stop rule the basis grew toward n × n (critic's 9000-DOF chain: more than 8 min); with
+        # it the cluster closes at 18 (the same on four seeds of ArnoldiMethod's refill)
+        function chain(nel; L = 0.5, ρt = 1e-20)
+            nodes = [Node([L * i, 0.0, 0.0], i == 0 ? :fixed : :free) for i in 0:nel]
+            els = [Element(nodes[i], nodes[i + 1], Section(; A = 0.01, E = 2e11, G = 8e10, Iz = 1e-4,
+                       Iy = 1e-4, J = 2e-5, ρ = i <= 3 ? 7850.0 : (i == nel ? ρt : 0.0))) for i in 1:nel]
+            m = Model(nodes, els, AbstractLoad[]); process!(m); m
+        end
+        m = chain(1000)                                        # 6000 free DOFs, Krylov path
+        modal_analysis(chain(30); n_modes = 1, mass_type = MASS_LUMPED)   # compiled
+        Random.seed!(66)                                       # ArnoldiMethod's refill
+        t = @elapsed r = modal_analysis(m; n_modes = 18, mass_type = MASS_LUMPED)
+        @test t < 60
+        @test length(r.omegas) == 18 && isfinite(r.bound) && r.count == 18
+        err = try
+            modal_analysis(m; n_modes = 19, mass_type = MASS_LUMPED); nothing
+        catch e
+            e
+        end
+        @test err isa AsapAnalysisError && err.kind === :nonconvergence && err.data.reason === :unresolved
+        # the stop rule by construction: a diagonal pencil with 18 eigenvalues 1, …, 18 and the
+        # rest 1e40 times larger (mass 1e-40), so every Ritz value past the 18th is ghost-cut
+        # whatever ArnoldiMethod's refill does. Without the rule the basis grows to n (36 s at
+        # n = 3000; 0.04 s with it)
+        nd = 3000
+        Kd = sparse(Diagonal(collect(1.0:nd))); Bd = sparse(Diagonal([ones(18); fill(1e-40, nd - 18)]))
+        Asap._certified_lowest(cholesky(Kd), Kd, Bd, 18, Inf, nd, "stop")   # compiled
+        t = @elapsed (λd, _, bd, cd) = Asap._certified_lowest(cholesky(Kd), Kd, Bd, 18, Inf, nd, "stop")
+        @test t < 10
+        @test isapprox(λd, 1.0:18.0; rtol = 1e-12) && isfinite(bd) && cd == 18
+        # the restarts on the deflated operator are bounded (3 starts, each once): at the
+        # resolution edge (1e-12 tip, λ₂₄/λ₁ ≈ 2.8e14) the count can exceed the pairs kept, and
+        # a restart rule that took a start as used up only once the basis held it never ended
+        # (df7397a: 111 s, a Krylov–Schur basis holds Schur vectors, not its start). Either a
+        # certified result or a loud refusal, quickly
+        Random.seed!(66)
+        me = chain(1000; L = 0.05, ρt = 1e-12)
+        t = @elapsed re = try
+            modal_analysis(me; n_modes = 23, mass_type = MASS_LUMPED)
+        catch e
+            e
+        end
+        @test t < 30                                           # 0.3–0.9 s measured
+        @test re isa AsapAnalysisError ? re.kind === :nonconvergence : re.count >= 23
+        # B-1: past the ghost cut on the Krylov path (180 DOFs, 28 of 30 massed DOFs asked) is
+        # :unresolved, as on the whole-space path, not :not_found
+        err = try
+            modal_analysis(chain(30; ρt = 1e-9); n_modes = 28, mass_type = MASS_LUMPED); nothing
+        catch e
+            e
+        end
+        @test err isa AsapAnalysisError && err.kind === :nonconvergence && err.data.reason === :unresolved
+    end
+
     @testset "T15: singular lumped mass (massless DOFs)" begin
         for mt in (MASS_LUMPED, MASS_CONSISTENT)
             m = _se_column(; n = 6, nmass = 4)                    # the top two nodes carry no mass

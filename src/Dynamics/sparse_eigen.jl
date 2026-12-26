@@ -356,9 +356,11 @@ and dropped. Proposal 0066 §2.2:
 4. The gap: j = the first index ≥ k with λ_{j+1} ≥ λ_j(1 + 4·rtol) (rtol =
    `_EIG_CLUSTER_RTOL`); bound σ_c = λ_j(1 + 2·rtol). Without a gap among the pairs found, the
    basis doubles (at least 2 more pairs) from a start it does not hold, until the cluster
-   closes or the basis is the whole space. Fewer than k pairs throws (F-2): with the whole
-   space in the basis the missing ones lie past the ghost cut, more than 1/`_EIG_GHOST` above
-   λ₁. When every eigenvalue below a finite λtop is found, the bound is λtop and the count
+   closes or the basis is the whole space. Stop rule: a growth that keeps no new pair met only
+   ghost-cut values, so the next eigenvalue lies past the resolution; the cluster closes at j,
+   and the count decides (a count above j then throws `:unresolved`). Fewer than k pairs
+   throws (F-2, `:unresolved`): a converged basis holds the largest μ, so the missing ones lie
+   past the ghost cut, more than 1/`_EIG_GHOST` above λ₁. When every eigenvalue below a finite λtop is found, the bound is λtop and the count
    νtop. For modes (λtop = `Inf`) the count is taken at λ_j(1 + 2·rtol), and the bound is
    `Inf` only when j = νtop (the DOFs with mass bound the finite eigenvalues from above):
    ghost-cut Ritz values may be real eigenvalues, so a smaller j keeps the finite bound.
@@ -378,27 +380,39 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
     starts = (ones(n), collect(1.0:n) ./ n, randn(MersenneTwister(66), n))
     nev = k + _EIG_EXTRA
     Q = full ? Matrix{Float64}(I, n, n) : _krylov_basis(op, min(nev, n), ones(n), who)
+    kept = 0                               # pairs kept before the last growth of the basis
+    closed = false                         # the next eigenvalue is known past the resolution
+    restarts = 0
     while true
         λ, Y, Φ = _rayleigh_ritz(op, Q, λtop, K, B)
         # The pencil has only νtop eigenvalues below λtop: any further Ritz value is round-off
         # (a massless direction of a singular mass), not an eigenvalue.
         length(λ) > νtop && ((λ, Y, Φ) = (λ[1:νtop], Y[:, 1:νtop], Φ[:, 1:νtop]))
         complete = full || size(Q, 2) >= n || length(λ) >= νtop   # every Ritz value kept is in λ
-        # F-2: never fewer than asked. With the whole space in the basis, a missing eigenvalue is
-        # one the ghost cut dropped: more than 1/`_EIG_GHOST` above λ₁, past what C resolves.
-        length(λ) >= k || throw(AsapAnalysisError(:nonconvergence, complete ?
+        # F-2: never fewer than asked. A converged Krylov basis (or the whole space) holds the
+        # largest μ of C; a missing eigenvalue is one the ghost cut dropped: more than
+        # 1/`_EIG_GHOST` above λ₁, past what C resolves (critic B-1: both paths).
+        length(λ) >= k || throw(AsapAnalysisError(:nonconvergence,
             "$who: only $(length(λ)) of the $k eigenvalues asked are resolved: the rest lie more " *
-            "than 1/(16ε) ≈ $(round(1 / _EIG_GHOST; sigdigits = 2)) times λ₁ = $(λ[1]) above it, past " *
-            "the solve's resolution (0066 §2.2); ask for at most $(length(λ))." :
-            "$who: the eigen solve found $(length(λ)) of the $k eigenvalues asked below $λtop.",
-            _eig_data(complete ? :unresolved : :not_found, length(λ), -1, λtop)))
+            "than 1/(16ε) ≈ $(round(1 / _EIG_GHOST; sigdigits = 2)) times λ₁ = $(isempty(λ) ? NaN : λ[1]) " *
+            "above it, past the solve's resolution (0066 §2.2); ask for at most $(length(λ)).",
+            _eig_data(:unresolved, length(λ), -1, λtop)))
         j = min(k, length(λ))
         while j >= 1 && j < length(λ) && λ[j + 1] < λ[j] * (1 + 4 * rt)
             j += 1
         end
-        if j == length(λ) && !complete
+        if j == length(λ) && !complete && !closed
             # no gap among the pairs found: the basis doubles (at least `_EIG_EXTRA` more) until
-            # the cluster closes or the basis is the whole space (§2.2, critic B2: identical bays)
+            # the cluster closes or the basis is the whole space (§2.2, critic B2: identical bays).
+            # Stop rule: a growth that kept no new pair met only ghost-cut values, so the next
+            # eigenvalue lies past the resolution, more than 1/(16ε) times λ₁ above λ_j: the
+            # cluster closes at j, and the count at λ_j(1 + 2·rtol) below certifies it or throws
+            # (critic on df7397a: growth toward n × n on a chain with a 1e-12 tip mass).
+            if length(λ) <= kept
+                closed = true
+                continue
+            end
+            kept = length(λ)
             v1 = _fresh_start(Q, starts)
             isempty(v1) && throw(AsapAnalysisError(:nonconvergence,
                 "$who: eigenvalues $(k)–$(j) form a cluster with no relative gap of $(4rt) and " *
@@ -409,9 +423,9 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
             continue
         end
         _check_pairs(K, B, nK, nB, λ, Y, Φ, j, who)
-        if j == length(λ) && isfinite(λtop)            # complete: everything below λtop
+        if j == length(λ) && complete && isfinite(λtop)   # complete: everything below λtop
             bound, ν = λtop, νtop
-        elseif j == length(λ)                          # complete, λtop = Inf: still counted
+        elseif j == length(λ) && complete             # complete, λtop = Inf: still counted
             # Inf only when j = νtop, an upper bound on the finite eigenvalues (the DOFs with
             # mass): Ritz values the ghost cut dropped may be real eigenvalues (critic A1/B1)
             bound = λ[j] * (1 + 2 * rt)
@@ -431,13 +445,27 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
             "$bound, but $j pairs that pass the residual and orthonormality checks lie below " *
             "it; the count or the factor is wrong (values $(λ[1:j])).",
             _eig_data(:count_below, j, ν, bound)))
+        # Closed by the stop rule: the eigenvalues counted but not kept are ghost-cut, at the
+        # resolution, and no restart can keep them
+        closed && throw(AsapAnalysisError(:nonconvergence,
+            "$who: the inertia count found $ν eigenvalues below $bound but $j are resolved: the " *
+            "rest lie at the solve's resolution, 1/(16ε) ≈ $(round(1 / _EIG_GHOST; sigdigits = 2)) " *
+            "times λ₁ = $(λ[1]) (0066 §2.2); ask for fewer than $(j + 1).",
+            _eig_data(:unresolved, j, ν, bound)))
         # Missed eigenvalues below bound: Krylov on (I − QQᵀ)C(I − QQᵀ), joined to the basis,
-        # from the next start vector that the basis does not already contain.
-        v1 = _fresh_start(Q, starts)
+        # from the next start vector that the basis does not already contain. Each start once:
+        # a Krylov–Schur basis holds converged Schur vectors, not its start, so a start is never
+        # used up by the basis (the bound on the restarts).
+        v1 = Float64[]
+        while restarts < length(starts) && isempty(v1)
+            restarts += 1
+            v = _deflate(Q, starts[restarts])
+            norm(v) > 1e-8 * norm(starts[restarts]) && (v1 = v)
+        end
         isempty(v1) && throw(AsapAnalysisError(:nonconvergence,
             "$who: certified eigen solve: the inertia count found $ν eigenvalues below " *
-            "$bound but the solve found $j, and no start vector extends the basis on the " *
-            "deflated operator (values $(λ[1:j])).", _eig_data(:count_above, j, ν, bound)))
+            "$bound but the solve found $j after $restarts restarts on the deflated operator " *
+            "(values $(λ[1:j])).", _eig_data(:count_above, j, ν, bound)))
         Qd = _krylov_basis(_ShiftInvert(F, B, Q), min(ν - j + _EIG_EXTRA, n - size(Q, 2)), v1, who)
         Q = Matrix{Float64}(qr(hcat(Q, Qd)).Q)
     end
@@ -458,7 +486,9 @@ carry an absolute error of order ε‖C‖ = ε·max|μ|), not eigenvalues: a ma
 μ ≈ 1e-32 would otherwise be λ ≈ 1e31, or negative (critic A1 on piece 1). 16ε, the
 per-entry floor of the snapshot rules; ENGINEERING JUDGMENT. A value cut may also be a real
 eigenvalue more than 1/(16ε) times λ₁: the certificate never claims past the pairs kept
-(`Inf` only when they are all νtop), and asking for more throws (critic A1/B1)."""
+(`Inf` only when they are all νtop), and asking for more throws (critic A1/B1). A count
+threshold, not an accuracy one: a kept pair has relative error of order ε·λᵢ/λ₁ (critic A-1:
+2.5e-4 at λᵢ/λ₁ = 8.4e13)."""
 const _EIG_GHOST = 16 * eps()
 
 """Rayleigh–Ritz of `op` on the orthonormal basis `Q`: the eigenvalues λ = 1/μ of the pencil

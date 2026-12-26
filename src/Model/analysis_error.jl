@@ -44,8 +44,9 @@ An analysis failure (Register A-13). `kind` is one of [`ANALYSIS_ERROR_KINDS`](@
   `data` is `(reason, found, counted, bound)`, `found` the pairs that pass the checks,
   `counted` the inertia count (−1 when none was taken), `bound` the λ (ω² for modes) it was
   taken at or that the failure concerns (`NaN` when none). `reason`: `:krylov` (Krylov–Schur
-  did not converge, or its QR iteration failed on an exact cluster); `:not_found` (fewer pairs than asked); `:unresolved` (the rest lie more
-  than 1/(16ε) above λ₁, past the solve's resolution); `:cluster` (no start vector extends
+  did not converge, or its QR iteration failed on an exact cluster); `:unresolved` (fewer
+  pairs than asked, or counted than kept, the rest lying at or past the solve's resolution,
+  1/(16ε) above λ₁); `:cluster` (no start vector extends
   the basis to close a cluster); `:count_below`, `:count_above` (the count disagrees with
   the pairs found); `:backward_error`, `:orthonormality` (a pair fails its check);
   `:nonpositive` (a computed ω² ≤ 0 after a positive definite factor).
