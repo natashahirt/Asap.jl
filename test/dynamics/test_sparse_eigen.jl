@@ -389,6 +389,11 @@ end
         # user decision 24 Dec 2026 (0066 §9b N3). Measured in piece 1 (portal, 16 elements a
         # member): SSIDS is exact at every offset ≥ 5.6e-12 and misses by one at some offsets
         # ≤ 3.2e-12, in both orderings; no Float64 factorization resolves the inertia closer.
+        # The floor is platform-dependent: on an Engaging node (gate 20261226-043237, node1383)
+        # the sway ordering missed by one at an offset ≤ 3e-11, so the test starts at 1e-10
+        # (user decision 26 Dec 2026). The solver never counts that close to a root: the
+        # certificate counts at λ_j(1 + 2·_EIG_CLUSTER_RTOL) = λ_j(1 + 2e-6), behind a gap of
+        # 4e-6 to λ_{j+1}, 2·10⁴ times the 1e-10 floor.
         for nel in (4, 16)
             m = _se_portal(nel)
             r = solve_buckling!(m; n = 4)
@@ -401,7 +406,7 @@ end
                 # A-781 (piece 2): the exact solve's root is the true root to 1e-11 (the dense
                 # count left it 3.7e-12 to 3e-9 off)
                 @test abs(λr - root) <= 1e-11 * root
-                for t in (1e-11, 3e-11, 1e-10, 1e-9), λ in (root * (1 - t), root * (1 + t))
+                for t in (1e-10, 1e-9), λ in (root * (1 - t), root * (1 + t))
                     K = Kof(λ); A = _se_sym(K)
                     ex = _se_exact_negcount(A)
                     @test _ic(sparse(K), "T13") == ex
