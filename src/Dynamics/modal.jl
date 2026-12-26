@@ -339,9 +339,9 @@ end
 function _MassSolve(Mf::SparseMatrixCSC{Float64, Int}, Br::AbstractMatrix{Float64}, who::String)
     massless = _massless_dofs(Mf)
     keep = setdiff(1:size(Mf, 1), massless)
-    all(iszero, view(Br, massless, :)) || error(
+    all(iszero, view(Br, massless, :)) || throw(ArgumentError(
         "$who: the ground-motion load is nonzero on a massless DOF, which a positive " *
-        "semi-definite mass excludes; the mass matrix is not positive semi-definite.")
+        "semi-definite mass excludes; the mass matrix is not positive semi-definite."))
     F = cholesky(Symmetric(Mf[keep, keep]); check = false)
     issuccess(F) || throw(ArgumentError(
         "$who: the reduced mass on its $(length(keep)) DOFs with mass is not positive " *

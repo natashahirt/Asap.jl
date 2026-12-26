@@ -39,7 +39,8 @@ An analysis failure (Register A-13). `kind` is one of [`ANALYSIS_ERROR_KINDS`](@
   the bracket); `:member_roots` (more member roots than the count rises by);
   `:singular_count_point` (K(λ) singular at a count point, `bracket = (λ, λ)`); `:krylov`
   (the Krylov solve for a root's vectors did not converge, `steps` its operator products);
-  `:multiplicity` (a root's vectors not certified at its multiplicity). From the certified
+  `:multiplicity` (a root's vectors not certified at its multiplicity); `:inertia` (SPRAL
+  SSIDS failed on K(λ): a nonzero flag, or a factor of rank below n). From the certified
   sparse eigen solve of [`modal_analysis`](@ref) and the buckling pencil (0066 §2.2):
   `data` is `(reason, found, counted, bound)`, `found` the pairs that pass the checks,
   `counted` the inertia count (−1 when none was taken), `bound` the λ (ω² for modes) it was
@@ -49,7 +50,8 @@ An analysis failure (Register A-13). `kind` is one of [`ANALYSIS_ERROR_KINDS`](@
   1/(16ε) above λ₁); `:cluster` (no start vector extends
   the basis to close a cluster); `:count_below`, `:count_above` (the count disagrees with
   the pairs found); `:backward_error`, `:orthonormality` (a pair fails its check);
-  `:nonpositive` (a computed ω² ≤ 0 after a positive definite factor).
+  `:nonpositive` (a computed ω² ≤ 0 after a positive definite factor); `:inertia` (SPRAL
+  SSIDS failed on the count's matrix: a nonzero flag, or a factor of rank below n).
 
 `message` is the full explanation shown by `showerror`.
 """

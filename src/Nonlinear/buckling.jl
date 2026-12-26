@@ -152,7 +152,9 @@ function _buckling_pencil(model::Model, Kg::AbstractMatrix{Float64}, n_requested
     ρ = _spectral_radius(f._F, B, "solve_buckling!")
     ρ == 0 && return none..., Inf, 0, Inf                  # no geometric stiffness at all
     λmax = 1 / (_BUCKLING_MU_CUT * ρ)
-    νtop = _inertia_count(K_r .- λmax .* B, "solve_buckling!", _stiffness_scale(K_r, "solve_buckling!"))
+    νtop = _with_inertia_data(() -> _inertia_count(K_r .- λmax .* B, "solve_buckling!",
+                                                   _stiffness_scale(K_r, "solve_buckling!")),
+                              _eig_data(:inertia, 0, -1, λmax))
     νtop == 0 && return none..., λmax, 0, λmax             # nothing compressed below λ_max
     return _certified_lowest(f._F, K_r, B, min(n_requested, νtop), λmax, νtop, "solve_buckling!")..., λmax
 end
@@ -1158,16 +1160,21 @@ function _exact_buckling(model::Model, n::Int)
     prob = _BucklingProblem(model)
     # the pencil's factors are the starting estimates (a frame may have more roots than DOFs)
     λhat, Vhat, _, _, λc = _buckling_pencil(model, _first_order_kg(model), min(n, length(prob.dofs)))
-    ldl = _buckling_ldl(prob)
-    up = _buckling_upper(prob, λhat, λc, n, λ -> _buckling_J(prob, ldl, λ))
-    st = _BucklingSearch(prob, n, λhat, Vhat, Float64[], Vector{Float64}[], Int[], ldl)
-    up === nothing || _isolate!(st, 0.0, 0, up[1], up[2])
-    k = _found(st)
-    bound, cnt = up === nothing ? (Inf, 0) : up
-    if k == n && st.λ[k] * (1 + 2 * _EIG_CLUSTER_RTOL) < bound
-        bound = st.λ[k] * (1 + 2 * _EIG_CLUSTER_RTOL)
-        cnt = _buckling_J(prob, ldl, bound)
+    # an SSIDS failure in the search carries the search's shape (A-1061)
+    st, bound, cnt = _with_inertia_data((reason = :inertia, bracket = nothing, steps = 0)) do
+        ldl = _buckling_ldl(prob)
+        up = _buckling_upper(prob, λhat, λc, n, λ -> _buckling_J(prob, ldl, λ))
+        s = _BucklingSearch(prob, n, λhat, Vhat, Float64[], Vector{Float64}[], Int[], ldl)
+        up === nothing || _isolate!(s, 0.0, 0, up[1], up[2])
+        kf = _found(s)
+        b, c = up === nothing ? (Inf, 0) : up
+        if kf == n && s.λ[kf] * (1 + 2 * _EIG_CLUSTER_RTOL) < b
+            b = s.λ[kf] * (1 + 2 * _EIG_CLUSTER_RTOL)
+            c = _buckling_J(prob, ldl, b)
+        end
+        s, b, c
     end
+    k = _found(st)
     if k == 0
         @warn "No valid buckling modes found"
         return BucklingResult(Float64[], zeros(model.nDOFs, 0), Int[], bound, cnt)

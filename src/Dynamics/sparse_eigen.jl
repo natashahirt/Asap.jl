@@ -191,8 +191,8 @@ function _ssids_factor!(F::_SsidsLDL, A::SparseMatrixCSC{Float64, Int}, allow_si
         r, c = max(i, j), min(i, j)
         lo, hi = F.colptr[c], F.colptr[c + 1] - 1
         p = searchsortedfirst(view(F.rowval, lo:hi), r) + lo - 1
-        (p <= hi && F.rowval[p] == r) || error(
-            "$(F.who): entry ($i, $j) of the matrix lies outside the analysed pattern.")
+        (p <= hi && F.rowval[p] == r) || throw(ArgumentError(
+            "$(F.who): entry ($i, $j) of the matrix lies outside the analysed pattern."))
         val[p] += i == j ? A.nzval[k] : A.nzval[k] / 2
     end
     F.num_neg = -1
@@ -207,16 +207,16 @@ function _ssids_factor!(F::_SsidsLDL, A::SparseMatrixCSC{Float64, Int}, allow_si
     singular = inf[].flag == _SSIDS_SINGULAR || (inf[].flag == 0 && inf[].matrix_rank < F.n)
     singular && allow_singular && return -1
     _ssids_flag(inf[], F.who, "factor")
-    inf[].matrix_rank == F.n || error(
+    inf[].matrix_rank == F.n || throw(AsapAnalysisError(:nonconvergence,
         "$(F.who): the inertia count's factor has rank $(inf[].matrix_rank) < $(F.n): the " *
-        "matrix is singular, so its count is not an inertia.")
+        "matrix is singular, so its count is not an inertia.", _INERTIA_DATA))
     F.num_neg = Int(inf[].num_neg)
     return F.num_neg
 end
 
 """`F \\ b`: the solve with the latest factor on `F` (`_ssids_factor!`)."""
 function Base.:\(F::_SsidsLDL, b::AbstractVector{Float64})
-    F.num_neg >= 0 || error("$(F.who): no factor to solve with.")
+    F.num_neg >= 0 || throw(ArgumentError("$(F.who): no factor to solve with."))
     length(b) == F.n || throw(DimensionMismatch("$(F.who): the right-hand side has $(length(b)) entries; the factor $(F.n)."))
     x = Vector{Float64}(b)
     inf = Ref{_SsidsInform}()
@@ -257,7 +257,27 @@ end
     inf.flag == 0 && return nothing
     hint = inf.flag == -53 ? " (OMP_CANCELLATION was not TRUE when the OpenMP runtime loaded: start Julia with OMP_CANCELLATION=TRUE OMP_PROC_BIND=TRUE)" :
            inf.flag == 50 ? " (OMP_PROC_BIND was not TRUE when the OpenMP runtime loaded: start Julia with OMP_CANCELLATION=TRUE OMP_PROC_BIND=TRUE)" : ""
-    error("$who: SPRAL SSIDS $phase returned flag $(inf.flag)$hint; the inertia count needs flag 0.")
+    throw(AsapAnalysisError(:nonconvergence,
+        "$who: SPRAL SSIDS $phase returned flag $(inf.flag)$hint; the inertia count needs flag 0.",
+        _INERTIA_DATA))
+end
+
+"""The `data` of an SSIDS failure where it is raised (`_ssids_factor!`, `_ssids_flag`):
+`(reason = :inertia,)`. The callers own the shape (A-1061): the pencil count rethrows it as
+`(reason, found, counted, bound)`, the exact frame search as `(reason, bracket, steps)`
+(`_with_inertia_data`)."""
+const _INERTIA_DATA = (reason = :inertia,)
+
+"""`f()`, with an SSIDS failure (`data === _INERTIA_DATA`) rethrown with the caller's `data`
+(A-1061); any other exception passes unchanged."""
+function _with_inertia_data(f, data::NamedTuple)
+    try
+        return f()
+    catch err
+        err isa AsapAnalysisError && err.data === _INERTIA_DATA || rethrow()
+        e = err::AsapAnalysisError
+        throw(AsapAnalysisError(e.kind, e.message, data))
+    end
 end
 
 # -----------------------------------------------------------------------------
@@ -429,11 +449,13 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
             # Inf only when j = νtop, an upper bound on the finite eigenvalues (the DOFs with
             # mass): Ritz values the ghost cut dropped may be real eigenvalues (critic A1/B1)
             bound = λ[j] * (1 + 2 * rt)
-            ν = _inertia_count(K .- bound .* B, who, sK)
+            ν = _with_inertia_data(() -> _inertia_count(K .- bound .* B, who, sK),
+                                   _eig_data(:inertia, j, -1, bound))
             ν == j == νtop && (bound = Inf)
         else
             bound = λ[j] * (1 + 2 * rt)
-            ν = bound >= λtop ? νtop : _inertia_count(K .- bound .* B, who, sK)
+            ν = bound >= λtop ? νtop : _with_inertia_data(() -> _inertia_count(K .- bound .* B, who, sK),
+                                                          _eig_data(:inertia, j, -1, bound))
             bound = min(bound, λtop)
         end
         if ν == j

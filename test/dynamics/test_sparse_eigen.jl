@@ -630,6 +630,39 @@ end
               ee.data.found == 18 && ee.data.counted == 21
     end
 
+    @testset "A-1061: the SSIDS and ground-motion refusals are typed" begin
+        A2 = sparse(Diagonal([1.0, 2.0]))
+        # an entry outside the analysed pattern, and a solve with no factor: misuse, ArgumentError
+        F = Asap._ssids_analyse(A2, "A-1061", ones(2))
+        @test_throws r"entry \(2, 1\) of the matrix lies outside the analysed pattern" Asap._ssids_factor!(F, sparse([1.0 0.5; 0.5 2.0]))
+        @test_throws ArgumentError Asap._ssids_factor!(F, sparse([1.0 0.5; 0.5 2.0]))
+        @test_throws ArgumentError F \ [1.0, 1.0]
+        @test_throws r"no factor to solve with" F \ [1.0, 1.0]
+        # SSIDS's flag (a singular matrix stops the factor: flag −5 under action = false) is
+        # :nonconvergence with reason :inertia where it is raised
+        As = sparse(Diagonal([1.0, 0.0]))
+        e = try Asap._ssids_factor!(Asap._ssids_analyse(As, "A-1061", ones(2)), As); nothing catch x; x end
+        @test e isa AsapAnalysisError && e.kind === :nonconvergence && e.data === (reason = :inertia,)
+        @test occursin("returned flag -5", e.message)
+        # the pencil count rethrows it in its own shape
+        e = try Asap._with_inertia_data(() -> Asap._inertia_count(As, "A-1061", ones(2)), Asap._eig_data(:inertia, 3, -1, 2.5)); nothing catch x; x end
+        @test e isa AsapAnalysisError && e.kind === :nonconvergence && keys(e.data) == (:reason, :found, :counted, :bound) &&
+              e.data.reason === :inertia && e.data.found == 3 && e.data.bound == 2.5 && occursin("returned flag -5", e.message)
+        # the frame search's shape (its wraps in _exact_buckling and _border_y; no valid frame
+        # model fails SSIDS there, so the wrap itself is tested), and anything else passes unchanged
+        sd = (reason = :inertia, bracket = nothing, steps = 0)
+        e = try Asap._with_inertia_data(() -> Asap._ssids_factor!(Asap._ssids_analyse(As, "A-1061", ones(2)), As), sd); nothing catch x; x end
+        @test e isa AsapAnalysisError && e.kind === :nonconvergence && e.data === sd
+        other = AsapAnalysisError(:nonconvergence, "other", (reason = :krylov, bracket = nothing, steps = 4))
+        @test (try Asap._with_inertia_data(() -> throw(other), sd); nothing catch x; x end) === other
+        @test_throws DomainError Asap._with_inertia_data(() -> sqrt(-1.0), sd)
+        @test Asap._with_inertia_data(() -> 7, sd) == 7
+        # a ground-motion load on a massless DOF: the mass is not PSD, bad input (ArgumentError,
+        # as the reduced mass that is not positive definite beside it)
+        @test_throws ArgumentError Asap._MassSolve(sparse(Diagonal([1.0, 0.0])), reshape([1.0, 1.0], 2, 1), "A-1061")
+        @test_throws r"nonzero on a massless DOF" Asap._MassSolve(sparse(Diagonal([1.0, 0.0])), reshape([1.0, 1.0], 2, 1), "A-1061")
+    end
+
     @testset "T15: singular lumped mass (massless DOFs)" begin
         for mt in (MASS_LUMPED, MASS_CONSISTENT)
             m = _se_column(; n = 6, nmass = 4)                    # the top two nodes carry no mass

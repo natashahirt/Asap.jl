@@ -599,20 +599,23 @@ d are both at rounding (a root orthogonal to v on the pole). Throws when B(λ) i
 function _border_y(B::SparseMatrixCSC{Float64, Int}, u::Vector{Float64}, who::String, i::Int,
                    scale::Vector{Float64})
     nr = length(u)
-    F = _ssids_analyse(B, who, scale)
-    try
-        _ssids_factor!(F, B, true) >= 0 || throw(ArgumentError(
-            "$who: buckling mode $i: B(λ) is singular to working precision; its border " *
-            "vector is not defined."))
-        w = [u; zeros(size(B, 1) - nr)]
-        for _ in 1:3
-            w = F \ w
-            w ./= norm(w)
+    # an SSIDS failure on the frame search's B(λ) carries the search's shape (A-1061)
+    return _with_inertia_data((reason = :inertia, bracket = nothing, steps = 0)) do
+        F = _ssids_analyse(B, who, scale)
+        try
+            _ssids_factor!(F, B, true) >= 0 || throw(ArgumentError(
+                "$who: buckling mode $i: B(λ) is singular to working precision; its border " *
+                "vector is not defined."))
+            w = [u; zeros(size(B, 1) - nr)]
+            for _ in 1:3
+                w = F \ w
+                w ./= norm(w)
+            end
+            wu = view(w, 1:nr)
+            (dot(wu, u) / dot(wu, wu)) .* w[(nr + 1):end]
+        finally
+            _ssids_free!(F)
         end
-        wu = view(w, 1:nr)
-        return (dot(wu, u) / dot(wu, wu)) .* w[(nr + 1):end]
-    finally
-        _ssids_free!(F)
     end
 end
 
