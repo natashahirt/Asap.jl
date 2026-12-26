@@ -412,7 +412,7 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
                 closed = true                  # the pairs on this Q stand: on to the count
             else
                 kept = length(λ)
-                v1 = _fresh_start(Q, starts)
+                v1, _ = _fresh_start(Q, starts)
                 isempty(v1) && throw(AsapAnalysisError(:nonconvergence,
                     "$who: eigenvalues $(k)–$(j) form a cluster with no relative gap of $(4rt) and " *
                     "no start vector extends the basis (values $(λ[k:j])).",
@@ -456,12 +456,7 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
         # from the next start vector that the basis does not already contain. Each start once:
         # a Krylov–Schur basis holds converged Schur vectors, not its start, so a start is never
         # used up by the basis (the bound on the restarts).
-        v1 = Float64[]
-        while restarts < length(starts) && isempty(v1)
-            restarts += 1
-            v = _deflate(Q, starts[restarts])
-            norm(v) > 1e-8 * norm(starts[restarts]) && (v1 = v)
-        end
+        v1, restarts = _fresh_start(Q, starts, restarts + 1)
         isempty(v1) && throw(AsapAnalysisError(:nonconvergence,
             "$who: certified eigen solve: the inertia count found $ν eigenvalues below " *
             "$bound but the solve found $j after $restarts restarts on the deflated operator " *
@@ -471,14 +466,15 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
     end
 end
 
-"""The first of `starts` that the orthonormal basis `Q` does not already hold (its deflated
-part above 1e-8 of its norm), deflated; empty when none does."""
-function _fresh_start(Q::Matrix{Float64}, starts)
-    for s in starts
-        v = _deflate(Q, s)
-        norm(v) > 1e-8 * norm(s) && return v
+"""The first of `starts[first:end]` that the orthonormal basis `Q` does not already hold (its
+deflated part above 1e-8 of its norm), deflated, and its index; empty and `length(starts)`
+when none does."""
+function _fresh_start(Q::Matrix{Float64}, starts, first::Int = 1)
+    for i in first:length(starts)
+        v = _deflate(Q, starts[i])
+        norm(v) > 1e-8 * norm(starts[i]) && return v, i
     end
-    return Float64[]
+    return Float64[], length(starts)
 end
 
 """Ritz values μ of C at or below `_EIG_GHOST`·max|μ| are round-off of C (whose eigenvalues
