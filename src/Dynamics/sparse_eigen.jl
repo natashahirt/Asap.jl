@@ -374,20 +374,22 @@ and dropped. Proposal 0066 §2.2:
 3. Each pair's normwise backward error on the pencil ≤ `_EIG_RESULT_RTOL`, and the basis
    orthonormal to the same.
 4. The gap: j = the first index ≥ k with λ_{j+1} ≥ λ_j(1 + 4·rtol) (rtol =
-   `_EIG_CLUSTER_RTOL`); bound σ_c = λ_j(1 + 2·rtol). Without a gap among the pairs found, the
-   basis doubles (at least 2 more pairs) from a start it does not hold, until the cluster
+   `_EIG_CLUSTER_RTOL`); bound σ_c = λ_j(1 + 2·rtol). Without a gap among the pairs found,
+   the basis doubles (at least 2 more pairs) from a start it does not hold, until the cluster
    closes or the basis is the whole space. Stop rule: a growth that keeps no new pair met only
-   ghost-cut values, so the next eigenvalue lies past the resolution; the cluster closes at j,
-   and the count decides (a count above j restarts as in 5, then throws `:unresolved`). Fewer than k pairs
-   throws (F-2, `:unresolved`): a converged basis holds the largest μ, so the missing ones lie
-   past the ghost cut, more than 1/`_EIG_GHOST` above λ₁. When every eigenvalue below a finite λtop is found, the bound is λtop and the count
-   νtop. For modes (λtop = `Inf`) the count is taken at λ_j(1 + 2·rtol), and the bound is
-   `Inf` only when j = νtop (the DOFs with mass bound the finite eigenvalues from above):
-   ghost-cut Ritz values may be real eigenvalues, so a smaller j keeps the finite bound.
+   ghost-cut values, so the next eigenvalue lies past the resolution; the cluster closes at
+   j, and the count decides (a count above j restarts as in 5). Fewer than k pairs (F-2)
+   restarts as in 5; once the starts are used up, the count at σg = min(λtop,
+   λ₁/`_EIG_GHOST`) decides: no more eigenvalues below σg than the pairs kept proves the rest
+   lie past the resolution (`:unresolved`), more is `:count_above`. When every eigenvalue
+   below a finite λtop is found, the bound is λtop and the count νtop. For modes (λtop =
+   `Inf`) the count is taken at λ_j(1 + 2·rtol), and the bound is `Inf` only when j = νtop
+   (the DOFs with mass bound the finite eigenvalues from above): ghost-cut Ritz values may be
+   real eigenvalues, so a smaller j keeps the finite bound.
 5. The count ν = inertia of `K − σ_c B`: ν = j certifies; ν > j restarts on the deflated
    operator from (I − QQᵀ)·1, then (I − QQᵀ)·(1, …, n)/n, then a vector of
    `MersenneTwister(66)` (a start the basis already holds, norm ≤ 1e-8 of the vector's, is
-   skipped), joining the bases; then throws. ν < j throws.
+   skipped), joining the bases; then throws `:count_above`. ν < j throws `:count_below`.
 """
 function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixCSC{Float64, Int},
                            k::Int, λtop::Float64, νtop::Int, who::String)
@@ -494,15 +496,10 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
         # a Krylov–Schur basis holds converged Schur vectors, not its start, so a start is never
         # used up by the basis (the bound on the restarts). A cluster closed by the stop rule
         # restarts too: a start vector that misses an eigenspace (one direction of a multiple
-        # eigenvalue) leaves the count above the pairs as well (A-1062 (1)); only once the
-        # restarts are used up do the rest lie at the resolution.
+        # eigenvalue) leaves the count above the pairs as well (A-1062 (1)). The eigenvalues
+        # counted but not found lie below bound = λ_j(1 + 2·rtol), inside the range the pairs
+        # resolve, so once the starts are used up the refusal is :count_above, closed or not.
         v1, restarts = _fresh_start(Q, starts, restarts + 1)
-        isempty(v1) && closed && throw(AsapAnalysisError(:nonconvergence,
-            "$who: the inertia count found $ν eigenvalues below $bound but $j are resolved after " *
-            "$restarts restarts: the rest lie at the solve's resolution, 1/(16ε) ≈ " *
-            "$(round(1 / _EIG_GHOST; sigdigits = 2)) times λ₁ = $(λ[1]) (0066 §2.2); ask for " *
-            "fewer than $(j + 1).",
-            _eig_data(:unresolved, j, ν, bound)))
         isempty(v1) && throw(AsapAnalysisError(:nonconvergence,
             "$who: certified eigen solve: the inertia count found $ν eigenvalues below " *
             "$bound but the solve found $j after $restarts restarts on the deflated operator " *

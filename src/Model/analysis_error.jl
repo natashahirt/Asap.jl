@@ -46,10 +46,10 @@ An analysis failure (Register A-13). `kind` is one of [`ANALYSIS_ERROR_KINDS`](@
   `counted` the inertia count (−1 when none was taken), `bound` the λ (ω² for modes) it was
   taken at or that the failure concerns (`NaN` when none). `reason`: `:krylov` (Krylov–Schur
   did not converge, or its QR iteration failed on an exact cluster); `:unresolved` (fewer
-  pairs than asked, or counted than kept, the rest lying at or past the solve's resolution,
-  1/(16ε) above λ₁); `:cluster` (no start vector extends
-  the basis to close a cluster); `:count_below`, `:count_above` (the count disagrees with
-  the pairs found); `:backward_error`, `:orthonormality` (a pair fails its check);
+  pairs than asked after the restarts, and an inertia count proves the rest lie past the
+  solve's resolution, 1/(16ε) above λ₁); `:cluster` (no start vector extends the basis to
+  close a cluster); `:count_below`, `:count_above` (the count disagrees with the pairs found,
+  `:count_above` once the restarts are used up); `:backward_error`, `:orthonormality` (a pair fails its check);
   `:nonpositive` (a computed ω² ≤ 0 after a positive definite factor); `:inertia` (SPRAL
   SSIDS failed on the count's matrix: a nonzero flag, or a factor of rank below n).
 
