@@ -45,6 +45,8 @@ using Asap
         @test_throws ArgumentError modal_analysis(frame())
         @test_throws ArgumentError solve_buckling!(frame())
         @test_throws ArgumentError solve_buckling!(shell(), [-1.0, 0.0, 0.0])
+        # the σ path names the cause, not "ask for 1 to 0" (critic B5)
+        @test_throws "no free DOFs" solve_buckling!(shell(), [-1.0, 0.0, 0.0])
     end
 
     @testset "R-9: solve_buckling! on a stiffness that is not positive definite" begin

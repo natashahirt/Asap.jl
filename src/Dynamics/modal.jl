@@ -200,8 +200,9 @@ function modal_analysis(model::Model; n_modes::Int = 6,
     # positive definite and M_r ⪰ 0, every mode that carries mass has
     # ω² = φᵀK_rφ / φᵀM_rφ > 0, however small (a soft, heavy model: seed 20261285783708,
     # ω² = 7e-17 rad²/s²). A computed ω² ≤ 0 would contradict the certified factor: throw.
-    all(>(0), eigvals) || error("modal_analysis: ω² = $(eigvals[1]) ≤ 0 although the " *
-        "stiffness factor is positive definite; the eigen solve failed (0066 §2.7).")
+    all(>(0), eigvals) || throw(AsapAnalysisError(:nonconvergence, "modal_analysis: ω² = " *
+        "$(eigvals[1]) ≤ 0 although the stiffness factor is positive definite; the eigen " *
+        "solve failed (0066 §2.7).", _eig_data(:nonpositive, count(>(0), eigvals), cnt, bound)))
     omegas = sqrt.(eigvals)                # Angular frequencies [rad/s]
 
     # Expand the mode shapes to the full DOF vector

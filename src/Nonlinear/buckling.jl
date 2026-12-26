@@ -83,10 +83,6 @@ starting estimates of the exact frame solve otherwise), through the model's rigi
 (`TᵀST`, `TᵀKgT`, `φ = Tφ_r`; proposal 0061 §3.1). Returns a `BucklingResult`.
 """
 function _solve_buckling_eigen(model::Model, Kg::AbstractMatrix{Float64}, n_requested::Int)
-    n_free = length(_eigen_reduction(model).dofs)
-    1 <= n_requested <= n_free || throw(ArgumentError(
-        "solve_buckling!: n = $n_requested, but the model has $n_free free DOFs (not tied by a " *
-        "link); ask for 1 to $n_free."))
     eigvals, eigvecs, bound, cnt = _buckling_pencil(model, Kg, n_requested)
     if isempty(eigvals)
         @warn "No valid buckling modes found"
@@ -674,9 +670,10 @@ end
 check point): throws when B(λ) is singular there."""
 function _buckling_J(prob::_BucklingProblem, F::_SsidsLDL, λ::Float64)
     J = _buckling_count(prob, F, λ)[1]
-    J >= 0 || error(
+    J >= 0 || throw(AsapAnalysisError(:nonconvergence,
         "solve_buckling!: K(λ) is singular at λ = $λ, a count point that is not a Newton " *
-        "iterate; its count is not defined (0066 §9b N6).")
+        "iterate; its count is not defined (0066 §9b N6).",
+        (reason = :singular_count_point, bracket = (λ, λ), steps = 0)))
     return J
 end
 
@@ -905,7 +902,8 @@ function _root_columns(prob::_BucklingProblem, lo::Float64, hi::Float64)
         for (p, t, Δ) in _element_rises(el, lo * prob.N0[e], hi * prob.N0[e])
             Δ >= 0 || throw(AsapAnalysisError(:nonconvergence,
                 "solve_buckling!: frame element $(el.elementID)'s own count falls in plane $p " *
-                "on ($lo, $hi]; a member count does not fall (0062 §4.2).", (; element = el.elementID)))
+                "on ($lo, $hi]; a member count does not fall (0062 §4.2).",
+                (reason = :member_count_falls, bracket = (lo, hi), steps = 0)))
             s = prob.border.at[e][p][t]
             for _ in 1:Δ
                 s == 0 ? push!(zero, (e, p, t)) : push!(slots, s)
@@ -952,7 +950,7 @@ function _record_jump_roots!(st::_BucklingSearch, pl::Float64, Jl::Int, pr::Floa
     ids = _member_roots(prob, pl, pr)
     length(ids) <= mult || throw(AsapAnalysisError(:nonconvergence,
         "solve_buckling!: $(length(ids)) member roots at λ = $p (elements $ids) but the count " *
-        "rises by $mult there (0066 §9c.3).", (; elements = ids, pole = p)))
+        "rises by $mult there (0066 §9c.3).", (reason = :member_roots, bracket = (pl, pr), steps = 0)))
     nodal = mult - length(ids)
     x, v = p, nothing
     if nodal > 0
@@ -1053,10 +1051,12 @@ function _root_vectors(F::_SsidsLDL, K::SparseMatrixCSC{Float64, Int}, m::Int, s
     if _eig_maxdim(nev) >= n
         Q = Matrix{Float64}(I, n, n)
     else
-        dec, hist = partialschur(op; nev = nev, which = :LM, tol = _EIG_KRYLOV_TOL, v1 = ones(n))
+        dec, hist = _partialschur(op, who, (reason = :krylov, bracket = nothing, steps = 0);
+                                  nev = nev, which = :LM, tol = _EIG_KRYLOV_TOL, v1 = ones(n))
         hist.converged || throw(AsapAnalysisError(:nonconvergence,
             "$who: the Krylov–Schur solve for a root's vectors did not converge " *
-            "($(hist.nconverged) of $nev pairs).", (dofs = Int[], nodes = Int[], local_dofs = Int[])))
+            "($(hist.nconverged) of $nev pairs).",
+            (reason = :krylov, bracket = nothing, steps = hist.mvproducts)))
         Q = Matrix{Float64}(dec.Q)
     end
     CQ = reduce(hcat, [op \ Q[:, c] for c in axes(Q, 2)])
@@ -1076,7 +1076,7 @@ function _root_vectors(F::_SsidsLDL, K::SparseMatrixCSC{Float64, Int}, m::Int, s
         c == m || throw(AsapAnalysisError(:nonconvergence,
             "$who: a root of multiplicity $m (from the bracket's counts) has $c eigenvalues " *
             "of K(λ) in (−$ρ, $ρ); the root's vectors are not certified.",
-            (dofs = Int[], nodes = Int[], local_dofs = Int[])))
+            (reason = :multiplicity, bracket = nothing, steps = 0)))
     end
     return V
 end

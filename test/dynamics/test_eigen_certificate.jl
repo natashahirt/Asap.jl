@@ -75,7 +75,7 @@ end
 """The number of negative eigenvalues of the symmetric `A`, exactly: LDLᵀ without pivoting in
 256-bit arithmetic (throws on an exact zero pivot). An oracle that shares no rounding with
 the solvers."""
-function _ec_exact_neg(A::AbstractMatrix{Float64})
+function _ec_exact_neg(A::AbstractMatrix)
     setprecision(BigFloat, 256) do
         X = BigFloat.(Matrix(A)); n = size(X, 1); neg = 0
         for k in 1:n
@@ -91,6 +91,23 @@ function _ec_exact_neg(A::AbstractMatrix{Float64})
             end
         end
         neg
+    end
+end
+
+"""The exact count of eigenvalues of the pencil (K, M) below σ: the inertia of K − σM formed
+and factored in 256-bit arithmetic from the Float64 entries."""
+_ec_exact_count(K, M, σ) = setprecision(() -> _ec_exact_neg(BigFloat.(K) .- BigFloat(σ) .* BigFloat.(M)), BigFloat, 256)
+
+"""Every eigenvalue of the pencil (K, M), M positive definite, by bisection of the exact
+count on a log scale (80 halvings of log(1e36): relative width below 1e-20)."""
+function _ec_exact_spectrum(K, M)
+    map(1:size(K, 1)) do i
+        lo, hi = 1e-6, 1e30
+        for _ in 1:80
+            mid = sqrt(lo * hi)
+            _ec_exact_count(K, M, mid) >= i ? (hi = mid) : (lo = mid)
+        end
+        sqrt(lo * hi)
     end
 end
 
@@ -290,5 +307,44 @@ end
         end
         # n_modes = 13 > the 12 free DOFs: F-2's refusal, which comes first
         @test_throws "12 free DOFs" modal_analysis(m; n_modes = 13)
+    end
+    @testset "critic A1/B1: eigenvalues past the resolution are refused, never dropped from the certificate" begin
+        # a 10 m cantilever with a 0.1 m tip element (consistent mass, positive definite, so all
+        # 12 free-DOF eigenvalues are finite). Tip density 1e-6: λ₁₂/λ₁ ≈ 1.8e18, past the
+        # solve's resolution 1/(16ε) ≈ 2.8e14; density 1: ≈ 1.8e12, within it. The oracle is the
+        # exact (256-bit) count and the spectrum bisected from it. Before the fix, n = 6 gave
+        # bound Inf over 12 finite eigenvalues and n = 12 a BoundsError.
+        function tip(ρ2)
+            s1 = Section(; A = 0.01, E = 2e11, G = 8e10, Iz = 1e-4, Iy = 1e-4, J = 2e-5, ρ = 7850.0)
+            s2 = Section(; A = 0.01, E = 2e11, G = 8e10, Iz = 1e-4, Iy = 1e-4, J = 2e-5, ρ = ρ2)
+            a, b, c = Node([0.0, 0, 0], :fixed), Node([10.0, 0, 0], :free), Node([10.1, 0, 0], :free)
+            m = Model([a, b, c], [Element(a, b, s1), Element(b, c, s2)], AbstractLoad[]); process!(m)
+            f = m._freeDOFs
+            return m, Matrix(m.S)[f, f], Matrix(Asap.assemble_mass_matrix(m; type = MASS_CONSISTENT))[f, f]
+        end
+        for (ρ2, resolved) in ((1e-6, false), (1.0, true))
+            m, K, M = tip(ρ2)
+            λo = _ec_exact_spectrum(K, M)
+            @test length(λo) == _ec_exact_count(K, M, 1e40) == 12
+            @test (λo[end] / λo[1] < 1 / (16eps())) == resolved
+            r = modal_analysis(m; n_modes = 6, mass_type = MASS_CONSISTENT)
+            @test isfinite(r.bound)
+            @test r.count == _ec_exact_count(K, M, r.bound) == 6
+            @test isapprox(r.omegas .^ 2, λo[1:6]; rtol = 1e-8)
+            if resolved
+                r = modal_analysis(m; n_modes = 12, mass_type = MASS_CONSISTENT)
+                @test (r.bound, r.count) == (Inf, 12)
+                @test isapprox(r.omegas .^ 2, λo; rtol = 1e-8)
+            else
+                err = try
+                    modal_analysis(m; n_modes = 12, mass_type = MASS_CONSISTENT); nothing
+                catch e
+                    e
+                end
+                @test err isa AsapAnalysisError && err.kind === :nonconvergence
+                @test err isa AsapAnalysisError && keys(err.data) == (:reason, :found, :counted, :bound)
+                @test err isa AsapAnalysisError && err.data.reason === :unresolved
+            end
+        end
     end
 end

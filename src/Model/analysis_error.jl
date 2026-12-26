@@ -32,10 +32,23 @@ An analysis failure (Register A-13). `kind` is one of [`ANALYSIS_ERROR_KINDS`](@
   max_iter, tol)`, `reason` `:diverged` or `:max_iter`, `rel_change` the last ‖Δu‖/‖u‖; the
   model is left in the first-order state the call started from (`_reactions_from =
   :linear`). From the exact frame buckling search of [`solve_buckling!`](@ref) and
-  `critical_load_factor` (0067 R-2): `data` is `(reason, bracket, steps)`, `reason`
-  `:not_isolated` (a root's bracket `(a, b)` did not narrow to the relative width in
-  `steps` steps) or `:no_bracket` (no load factor with the requested number of roots below
-  it was found in `steps` doublings; `bracket` is `nothing`).
+  `critical_load_factor` (0067 R-2): `data` is `(reason, bracket, steps)`, `bracket` the
+  load-factor interval `(a, b)` concerned or `nothing`, `steps` the steps taken (0 for a
+  check that failed at once). `reason`: `:not_isolated` (a root's bracket did not narrow to
+  the relative width in `steps` steps); `:member_count_falls` (a member's own count falls on
+  the bracket); `:member_roots` (more member roots than the count rises by);
+  `:singular_count_point` (K(λ) singular at a count point, `bracket = (λ, λ)`); `:krylov`
+  (the Krylov solve for a root's vectors did not converge, `steps` its operator products);
+  `:multiplicity` (a root's vectors not certified at its multiplicity). From the certified
+  sparse eigen solve of [`modal_analysis`](@ref) and the buckling pencil (0066 §2.2):
+  `data` is `(reason, found, counted, bound)`, `found` the pairs that pass the checks,
+  `counted` the inertia count (−1 when none was taken), `bound` the λ (ω² for modes) it was
+  taken at or that the failure concerns (`NaN` when none). `reason`: `:krylov` (Krylov–Schur
+  did not converge, or its QR iteration failed on an exact cluster); `:not_found` (fewer pairs than asked); `:unresolved` (the rest lie more
+  than 1/(16ε) above λ₁, past the solve's resolution); `:cluster` (no start vector extends
+  the basis to close a cluster); `:count_below`, `:count_above` (the count disagrees with
+  the pairs found); `:backward_error`, `:orthonormality` (a pair fails its check);
+  `:nonpositive` (a computed ω² ≤ 0 after a positive definite factor).
 
 `message` is the full explanation shown by `showerror`.
 """

@@ -13,6 +13,7 @@ using Test
 using Asap
 using LinearAlgebra
 using SparseArrays
+using Random
 
 const _SE_C = 10.0               # 0066 §3.1, c = 10 (user decision, 22 Dec 2026)
 const _SE_RTOL = 1e-6            # Asap._EIG_CLUSTER_RTOL
@@ -418,16 +419,30 @@ end
         λ, Φ, bound, cnt = Asap._certified_lowest(F, K, B, 2, 10.0, 2, "νtop")
         @test λ ≈ [1.0, 2.0]
         @test (bound, cnt) == (10.0, 2)
-        # Modes: a rank-2 mass with no zero row (νtop = r = 5 counts zero rows only). The
-        # whole-space solve's three round-off Ritz values are dropped (critic A1), and the
-        # complete result is still counted before it is certified (Inf, 2).
-        v1 = [1.0, 0.5, 0.0, 0.3, 0.2]; v2 = [0.0, 1.0, 0.7, 0.0, 0.4]
+        # Modes: a mass of exact rank 2 with no zero row (νtop = r = 5 counts zero rows only).
+        # Dyadic v1, v2 make v1v1ᵀ + v2v2ᵀ exact in Float64 (rank checked in rationals). The
+        # whole-space solve's three round-off Ritz values are dropped (critic A1). The bound is
+        # finite: νtop = 5 > 2 pairs, and a mass of numerical rank 5 whose other three
+        # eigenvalues lie past 1/(16ε)·λ₁ looks the same to the solve (critic A1/B1), so Inf
+        # is not certified; the count at the bound is exact. User decision, 26 Dec 2026: this
+        # fixture (option a′) replaces the earlier (Inf, 2), which was false for the rounded Bs
+        # below (exact rank 5 in Float64: K − σBs has negative inertia 2 at σ = 1e15, 4 at 1e20).
+        v1 = [1.0, 0.5, 0.0, 0.25, 0.125]; v2 = [0.0, 1.0, 0.75, 0.0, 0.5]
         Bs = sparse(v1 * v1' .+ v2 * v2')
+        R = Rational{BigInt}.(Matrix(Bs))
+        @test R == Rational{BigInt}.(v1) * Rational{BigInt}.(v1)' .+ Rational{BigInt}.(v2) * Rational{BigInt}.(v2)'
+        @test rank(Float64.(R)) == 2 && iszero(R[3:5, 3:5] .- R[3:5, 1:2] * inv(R[1:2, 1:2]) * R[1:2, 3:5])
         @test isempty(Asap._massless_dofs(Bs))
         λs, _, bs, cs = Asap._certified_lowest(F, K, Bs, 2, Inf, 5, "νtop")
         λd = sort(1 ./ filter(>(1e-12), eigvals(Symmetric(Matrix(Bs)), Symmetric(Matrix(K)))))
         @test length(λd) == 2 && isapprox(λs, λd; rtol = 1e-12)
-        @test (bs, cs) == (Inf, 2)
+        @test isfinite(bs) && cs == 2 == _se_exact_negcount(Matrix(K) .- bs .* Matrix(Bs))
+        # the same vectors rounded (v1 = [1, .5, 0, .3, .2]): Bs has exact rank 5 in Float64,
+        # with three eigenvalues past the resolution; a finite bound, count 2
+        w1 = [1.0, 0.5, 0.0, 0.3, 0.2]; w2 = [0.0, 1.0, 0.7, 0.0, 0.4]
+        Br = sparse(w1 * w1' .+ w2 * w2')
+        _, _, br, cr = Asap._certified_lowest(F, K, Br, 2, Inf, 5, "νtop")
+        @test isfinite(br) && cr == 2 == _se_exact_negcount(Matrix(K) .- br .* Matrix(Br))
     end
 
     @testset "critic A1: a singular mass without a zero row never returns a ghost (p7)" begin
@@ -470,9 +485,60 @@ end
         nK, nB = opnorm(K, 1), opnorm(B, 1)
         @test Asap._check_pairs(K, B, nK, nB, λd, Y, Φ, 3, "T14") === nothing
         # a 1 % error in λ₂ (normwise backward error ≈ 2e-8 here; 0.1 % gives 2e-9 and passes)
-        @test_throws AsapAnalysisError Asap._check_pairs(K, B, nK, nB, λd .* [1, 1.01, 1], Y, Φ, 3, "T14")
         Yr, Φr = copy(Y), copy(Φ); Yr[:, 2] = Y[:, 1]; Φr[:, 2] = Φ[:, 1]
-        @test_throws AsapAnalysisError Asap._check_pairs(K, B, nK, nB, λd[[1, 1, 3]], Yr, Φr, 3, "T14")
+        # the :nonconvergence data of the eigen solve (analysis_error.jl, critic B3)
+        for (args, reason) in (((λd .* [1, 1.01, 1], Y, Φ), :backward_error), ((λd[[1, 1, 3]], Yr, Φr), :orthonormality))
+            err = try
+                Asap._check_pairs(K, B, nK, nB, args..., 3, "T14"); nothing
+            catch e
+                e
+            end
+            @test err isa AsapAnalysisError && err.kind === :nonconvergence
+            @test err isa AsapAnalysisError && keys(err.data) == (:reason, :found, :counted, :bound)
+            @test err isa AsapAnalysisError && err.data.reason === reason
+        end
+    end
+
+    @testset "critic B2: ArnoldiMethod's QR failure is a :krylov refusal, not a String" begin
+        # A NaN in B forces ArnoldiMethod's Hessenberg QR past its iteration limit, the same
+        # bare String it throws intermittently on ~200 equal eigenvalues (100 identical
+        # unconnected cantilevers, buckling pencil; coordinator, 26 Dec 2026)
+        K = sparse(Diagonal(collect(1.0:50))); F = cholesky(K)
+        B = sparse(Diagonal(ones(50))); B.nzval[7] = NaN
+        err = try
+            Asap._krylov_basis(Asap._ShiftInvert(F, B, zeros(50, 0)), 3, ones(50), "B2"); nothing
+        catch e
+            e
+        end
+        @test err isa AsapAnalysisError && err.kind === :nonconvergence
+        @test err isa AsapAnalysisError && err.data.reason === :krylov && keys(err.data) == (:reason, :found, :counted, :bound)
+        @test err isa AsapAnalysisError && occursin("QR iteration did not converge", err.message)
+    end
+
+    @testset "critic B2: identical unconnected bays past the old 32-pair cap" begin
+        sec = Section(; A = 0.01, E = 2e11, G = 8e10, Iz = 1e-5, Iy = 1e-5, J = 2e-5, ρ = 7850.0)
+        function bays(N)
+            nodes, els, loads = Node[], Element[], AbstractLoad[]
+            for i in 1:N
+                a = Node([5.0i, 0, 0], :fixed); b = Node([5.0i, 0, 1.5], :free); c = Node([5.0i, 0, 3.0], :free)
+                push!(nodes, a, b, c); push!(els, Element(a, b, sec), Element(b, c, sec))
+                push!(loads, NodeForce(c, [0.0, 0.0, -1.0]))
+            end
+            m = Model(nodes, els, loads); process!(m); m
+        end
+        pencil(m) = (Asap._first_order_state!(m, "B2"); Asap._solve_buckling_eigen(m, Asap._first_order_kg(m), 1))
+        λ1, ω1 = critical_load_factor(bays(1)), modal_analysis(bays(1); n_modes = 1).omegas[1]
+        λp = pencil(bays(1)).load_factors[1]            # the linear pencil's estimate of λ1
+        # 20 bays: a cluster of 40 > 33, refused on 90045cd. Larger exact clusters (40–100 bays)
+        # are refused intermittently (1–2 in 20 runs) through ArnoldiMethod's unseeded refill of
+        # a Krylov breakdown (register); the seed keeps this test deterministic.
+        for N in (20,)
+            Random.seed!(66)
+            @test isapprox(modal_analysis(bays(N); n_modes = 1).omegas[1], ω1; rtol = 1e-10)
+            r = pencil(bays(N))
+            @test isapprox(r.load_factors[1], λp; rtol = 1e-10) && r.count == 2N
+            @test isapprox(solve_buckling!(bays(N); n = 1).load_factors[1], λ1; rtol = 1e-10)
+        end
     end
 
     @testset "T15: singular lumped mass (massless DOFs)" begin

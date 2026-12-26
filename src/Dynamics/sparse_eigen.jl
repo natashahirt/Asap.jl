@@ -282,25 +282,49 @@ _apply(op::_ShiftInvert, x::AbstractVector{Float64}) =
 LinearAlgebra.mul!(y::AbstractVector{Float64}, op::_ShiftInvert, x::AbstractVector{Float64}) =
     (y .= _apply(op, x); y)
 
+"""ArnoldiMethod's `partialschur(op; kw...)`, its Hessenberg QR's iteration limit rethrown as
+an [`AsapAnalysisError`](@ref) `(:nonconvergence, …, data)`: it throws a bare String, seen on
+exact clusters of ~200 equal eigenvalues (identical unconnected components, whose Krylov
+breakdowns ArnoldiMethod refills with unseeded `rand!`). An interim guard (coordinator, 26 Dec
+2026); the robust fix is block or deterministic restarts (register)."""
+function _partialschur(op, who::String, data::NamedTuple; kw...)
+    try
+        return partialschur(op; kw...)
+    catch err
+        err == "QR algorithm did not converge" || rethrow()
+        throw(AsapAnalysisError(:nonconvergence, "$who: ArnoldiMethod's QR iteration did not " *
+            "converge on a Krylov space for $(kw[:nev]) pairs of the $(size(op, 1))-DOF operator; " *
+            "an exact cluster of that order of equal eigenvalues (identical unconnected " *
+            "components) causes this.", data))
+    end
+end
+
 """An orthonormal basis of the wanted invariant subspace of `op` from Krylov–Schur, `nev`
 pairs of largest real part, start vector `v1`. Throws unless ArnoldiMethod converged."""
 function _krylov_basis(op::_ShiftInvert, nev::Int, v1::Vector{Float64}, who::String)
     # subspace: ArnoldiMethod's default, min(max(20, 2nev), n) (`_eig_maxdim`)
-    dec, hist = partialschur(op; nev = nev, which = :LR, tol = _EIG_KRYLOV_TOL, v1 = v1)
+    dec, hist = _partialschur(op, who, _eig_data(:krylov, 0, -1, NaN);
+                              nev = nev, which = :LR, tol = _EIG_KRYLOV_TOL, v1 = v1)
     hist.converged || throw(AsapAnalysisError(:nonconvergence,
         "$who: the Krylov–Schur eigen solve did not converge ($(hist.nconverged) of $nev " *
         "pairs after $(hist.mvproducts) operator products).",
-        (dofs = Int[], nodes = Int[], local_dofs = Int[])))
+        _eig_data(:krylov, hist.nconverged, -1, NaN)))
     return Matrix{Float64}(dec.Q)
 end
 
 """The Krylov–Schur tolerance on C, relative (0066 §8: fixed, no keyword; the checks on the
 pairs and the count decide acceptance, not this)."""
 const _EIG_KRYLOV_TOL = 1e-12
-"""The extra pairs computed beyond the k wanted (0066 §2.2), and the most pairs the gap
-search asks for before it throws naming the cluster."""
+"""The extra pairs computed beyond the k wanted (0066 §2.2); the gap search then doubles the
+basis (at least this many more) until the cluster closes or the basis is the whole space."""
 const _EIG_EXTRA = 2
-const _EIG_MAX_EXTRA = 32
+
+"""The `data` of the certified eigen solve's `:nonconvergence` errors (0066 §2.2; documented in
+[`AsapAnalysisError`](@ref)): `reason`; `found`, the pairs found that pass the checks;
+`counted`, the inertia count (−1 when none was taken); `bound`, the λ the count was taken at or
+the λ the failure concerns (`NaN` when none)."""
+_eig_data(reason::Symbol, found::Int, counted::Int, bound::Float64) =
+    (reason = reason, found = found, counted = counted, bound = bound)
 """ArnoldiMethod's subspace for `nev` pairs; the Krylov space is the whole space when it
 reaches n (§2.6)."""
 _eig_maxdim(nev::Int) = max(20, 2 * nev)
@@ -330,11 +354,14 @@ and dropped. Proposal 0066 §2.2:
 3. Each pair's normwise backward error on the pencil ≤ `_EIG_RESULT_RTOL`, and the basis
    orthonormal to the same.
 4. The gap: j = the first index ≥ k with λ_{j+1} ≥ λ_j(1 + 4·rtol) (rtol =
-   `_EIG_CLUSTER_RTOL`); bound σ_c = λ_j(1 + 2·rtol). Without a gap among the pairs found, 2
-   more are asked for, up to k + 32, extending the basis from a start it does not hold.
-   When every eigenvalue below λtop is found (the whole space, or νtop of them), the bound
-   is λtop and the count νtop; for modes (λtop = `Inf`) the count at λ_j(1 + 2·rtol) must
-   still be j (νtop = r counts exactly-zero mass rows only), and then the bound is `Inf`.
+   `_EIG_CLUSTER_RTOL`); bound σ_c = λ_j(1 + 2·rtol). Without a gap among the pairs found, the
+   basis doubles (at least 2 more pairs) from a start it does not hold, until the cluster
+   closes or the basis is the whole space. Fewer than k pairs throws (F-2): with the whole
+   space in the basis the missing ones lie past the ghost cut, more than 1/`_EIG_GHOST` above
+   λ₁. When every eigenvalue below a finite λtop is found, the bound is λtop and the count
+   νtop. For modes (λtop = `Inf`) the count is taken at λ_j(1 + 2·rtol), and the bound is
+   `Inf` only when j = νtop (the DOFs with mass bound the finite eigenvalues from above):
+   ghost-cut Ritz values may be real eigenvalues, so a smaller j keeps the finite bound.
 5. The count ν = inertia of `K − σ_c B`: ν = j certifies; ν > j restarts on the deflated
    operator from (I − QQᵀ)·1, then (I − QQᵀ)·(1, …, n)/n, then a vector of
    `MersenneTwister(66)` (a start the basis already holds, norm ≤ 1e-8 of the vector's, is
@@ -357,27 +384,28 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
         # The pencil has only νtop eigenvalues below λtop: any further Ritz value is round-off
         # (a massless direction of a singular mass), not an eigenvalue.
         length(λ) > νtop && ((λ, Y, Φ) = (λ[1:νtop], Y[:, 1:νtop], Φ[:, 1:νtop]))
-        complete = full || size(Q, 2) >= n || length(λ) >= νtop   # every eigenvalue below λtop is in λ
-        length(λ) >= k || complete || throw(AsapAnalysisError(:nonconvergence,
+        complete = full || size(Q, 2) >= n || length(λ) >= νtop   # every Ritz value kept is in λ
+        # F-2: never fewer than asked. With the whole space in the basis, a missing eigenvalue is
+        # one the ghost cut dropped: more than 1/`_EIG_GHOST` above λ₁, past what C resolves.
+        length(λ) >= k || throw(AsapAnalysisError(:nonconvergence, complete ?
+            "$who: only $(length(λ)) of the $k eigenvalues asked are resolved: the rest lie more " *
+            "than 1/(16ε) ≈ $(round(1 / _EIG_GHOST; sigdigits = 2)) times λ₁ = $(λ[1]) above it, past " *
+            "the solve's resolution (0066 §2.2); ask for at most $(length(λ))." :
             "$who: the eigen solve found $(length(λ)) of the $k eigenvalues asked below $λtop.",
-            (dofs = Int[], nodes = Int[], local_dofs = Int[])))
+            _eig_data(complete ? :unresolved : :not_found, length(λ), -1, λtop)))
         j = min(k, length(λ))
         while j >= 1 && j < length(λ) && λ[j + 1] < λ[j] * (1 + 4 * rt)
             j += 1
         end
         if j == length(λ) && !complete
-            nev - k < _EIG_MAX_EXTRA || throw(AsapAnalysisError(:nonconvergence,
-                "$who: eigenvalues $(k)–$(j) form a cluster with no relative gap of " *
-                "$(4rt) within $(_EIG_MAX_EXTRA) extra pairs (values $(λ[k:j])).",
-                (dofs = Int[], nodes = Int[], local_dofs = Int[])))
-            nev += _EIG_EXTRA
-            # extend the basis (restart vectors kept) from a start it does not hold
+            # no gap among the pairs found: the basis doubles (at least `_EIG_EXTRA` more) until
+            # the cluster closes or the basis is the whole space (§2.2, critic B2: identical bays)
             v1 = _fresh_start(Q, starts)
             isempty(v1) && throw(AsapAnalysisError(:nonconvergence,
                 "$who: eigenvalues $(k)–$(j) form a cluster with no relative gap of $(4rt) and " *
                 "no start vector extends the basis (values $(λ[k:j])).",
-                (dofs = Int[], nodes = Int[], local_dofs = Int[])))
-            Qd = _krylov_basis(_ShiftInvert(F, B, Q), min(_EIG_EXTRA, n - size(Q, 2)), v1, who)
+                _eig_data(:cluster, j, -1, λ[j])))
+            Qd = _krylov_basis(_ShiftInvert(F, B, Q), min(max(_EIG_EXTRA, size(Q, 2)), n - size(Q, 2)), v1, who)
             Q = Matrix{Float64}(qr(hcat(Q, Qd)).Q)
             continue
         end
@@ -385,9 +413,11 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
         if j == length(λ) && isfinite(λtop)            # complete: everything below λtop
             bound, ν = λtop, νtop
         elseif j == length(λ)                          # complete, λtop = Inf: still counted
+            # Inf only when j = νtop, an upper bound on the finite eigenvalues (the DOFs with
+            # mass): Ritz values the ghost cut dropped may be real eigenvalues (critic A1/B1)
             bound = λ[j] * (1 + 2 * rt)
             ν = _inertia_count(K .- bound .* B, who, sK)
-            ν == j && (bound = Inf)
+            ν == j == νtop && (bound = Inf)
         else
             bound = λ[j] * (1 + 2 * rt)
             ν = bound >= λtop ? νtop : _inertia_count(K .- bound .* B, who, sK)
@@ -401,7 +431,7 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
             "$who: certified eigen solve: the inertia count found $ν eigenvalues below " *
             "$bound, but $j pairs that pass the residual and orthonormality checks lie below " *
             "it; the count or the factor is wrong (values $(λ[1:j])).",
-            (dofs = Int[], nodes = Int[], local_dofs = Int[])))
+            _eig_data(:count_below, j, ν, bound)))
         # Missed eigenvalues below bound: Krylov on (I − QQᵀ)C(I − QQᵀ), joined to the basis,
         # from the next start vector that the basis does not already contain.
         v1 = Float64[]
@@ -413,7 +443,7 @@ function _certified_lowest(F, K::SparseMatrixCSC{Float64, Int}, B::SparseMatrixC
         isempty(v1) && throw(AsapAnalysisError(:nonconvergence,
             "$who: certified eigen solve: the inertia count found $ν eigenvalues below " *
             "$bound but the solve found $j after $restarts restarts on the deflated operator " *
-            "(values $(λ[1:j])).", (dofs = Int[], nodes = Int[], local_dofs = Int[])))
+            "(values $(λ[1:j])).", _eig_data(:count_above, j, ν, bound)))
         Qd = _krylov_basis(_ShiftInvert(F, B, Q), min(ν - j + _EIG_EXTRA, n - size(Q, 2)), v1, who)
         Q = Matrix{Float64}(qr(hcat(Q, Qd)).Q)
     end
@@ -467,12 +497,12 @@ function _check_pairs(K, B, nK, nB, λ, Y, Φ, j::Int, who::String)
         η = norm(K * φ .- λ[i] .* (B * φ)) / ((nK + abs(λ[i]) * nB) * norm(φ))
         η <= _EIG_RESULT_RTOL || throw(AsapAnalysisError(:nonconvergence,
             "$who: eigenpair $i (λ = $(λ[i])) has backward error $η > $(_EIG_RESULT_RTOL).",
-            (dofs = Int[], nodes = Int[], local_dofs = Int[])))
+            _eig_data(:backward_error, i - 1, -1, λ[i])))
     end
     G = transpose(view(Y, :, 1:j)) * view(Y, :, 1:j)
     maximum(abs, G - I; init = 0.0) <= _EIG_RESULT_RTOL || throw(AsapAnalysisError(:nonconvergence,
         "$who: the Ritz vectors are not orthonormal (max |YᵀY − I| = $(maximum(abs, G - I)))).",
-        (dofs = Int[], nodes = Int[], local_dofs = Int[])))
+        _eig_data(:orthonormality, j, -1, λ[j])))
     return nothing
 end
 
@@ -488,9 +518,10 @@ function _spectral_radius(F, B::SparseMatrixCSC{Float64, Int}, who::String)
         C = reduce(hcat, [_apply(op, view(Id, :, c)) for c in 1:n])
         return maximum(abs, eigvals(Symmetric((C .+ transpose(C)) ./ 2)))
     end
-    dec, hist = partialschur(op; nev = 1, which = :LM, tol = _EIG_KRYLOV_TOL, v1 = ones(n))
+    dec, hist = _partialschur(op, who, _eig_data(:krylov, 0, -1, NaN);
+                              nev = 1, which = :LM, tol = _EIG_KRYLOV_TOL, v1 = ones(n))
     hist.converged || throw(AsapAnalysisError(:nonconvergence,
         "$who: the Krylov–Schur estimate of the spectral radius did not converge.",
-        (dofs = Int[], nodes = Int[], local_dofs = Int[])))
+        _eig_data(:krylov, hist.nconverged, -1, NaN)))
     return abs(dec.eigenvalues[1])
 end
