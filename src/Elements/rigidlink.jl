@@ -90,29 +90,23 @@ end
 The rigid in-plane diaphragm of a floor (proposal 0096 D471): one [`RigidLink`](@ref) from
 `master` to each of `nodes`, tying u_x, u_y and θ_z, the release
 `(false, false, true, true, true, false)`, so each slave moves with the master as a rigid
-body in the global x–y plane and keeps its own u_z, θ_x and θ_y. Put them in `model.links`
-(proposal 0061: the model owns its links) and `process!` or `update!` the model.
+body in the global x–y plane and keeps its own u_z, θ_x and θ_y. The master's θ_x and θ_y
+must be supports: a link ties u_x and u_y to the master's whole rotation (u_B = u_A + θ_A × r),
+so with them free a slave off the master's elevation would follow the master's tilt and the
+floor would not be planar. Put the links in `model.links` (proposal 0061: the model owns
+its links) and `process!` or `update!` the model, which validates them.
 
-Throws `ArgumentError` naming the node when `master` or one of `nodes` is not a node of
-`model` (as [`_check_link_nodes`](@ref)), when `master` is among `nodes`, or when a node is
-given twice.
+Throws `ArgumentError` when `master` is not a node of `model` or its θ_x or θ_y is free.
 """
 function diaphragm_links(model::Model, master::Node, nodes::AbstractVector{Node})
-    all_nodes = model.nodes
-    ok(nd) = (i = nd.nodeID; 1 <= i <= length(all_nodes) && all_nodes[i] === nd)
-    ok(master) || throw(ArgumentError(
+    i = master.nodeID
+    (1 <= i <= length(model.nodes) && model.nodes[i] === master) || throw(ArgumentError(
         "diaphragm_links: the master (node :$(master.id)) is not a node of this model; " *
         "add it to model.nodes and process!(model) first."))
-    seen = falses(length(all_nodes))
-    for nd in nodes
-        ok(nd) || throw(ArgumentError(
-            "diaphragm_links: node :$(nd.id) is not a node of this model; add it to model.nodes and process!(model) first."))
-        nd === master && throw(ArgumentError(
-            "diaphragm_links: the master (node $(master.nodeID)) is also among the slaves."))
-        seen[nd.nodeID] && throw(ArgumentError(
-            "diaphragm_links: node $(nd.nodeID) is given twice."))
-        seen[nd.nodeID] = true
-    end
+    (master.dof[4] || master.dof[5]) && throw(ArgumentError(
+        "diaphragm_links: the master (node $i) has θ_x or θ_y free; a planar diaphragm needs " *
+        "them held (dof = [true, true, false, false, false, true] for a floor master), or the " *
+        "slaves off its elevation follow its tilt."))
     return [RigidLink(master, nd; release = (false, false, true, true, true, false), id = :diaphragm)
             for nd in nodes]
 end

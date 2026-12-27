@@ -155,7 +155,23 @@ _dp_cases(master; H = 1.0e4, T = 2.0e4) =
         Kg = chord_geometric_stiffness(f.m, f.cols, _dp_N)
         I, J, _ = findnz(Kg)
         @test all(in(md), I) && all(in(md), J)           # on the masters only
-        @test norm(Kg) > 0
+        # The master block from the floors' planar kinematics, written here: a column at
+        # (x, y) between floors a (or the fixed base) and b has the chord drift
+        # (u_b − θ_b r_y) − (u_a − θ_a r_y) in x and (v_b + θ_b r_x) − (v_a + θ_a r_x) in y,
+        # r about the masters at (3, 2.5); K = Σ (N/h)(b_x b_xᵀ + b_y b_yᵀ).
+        Kh = zeros(6, 6)
+        for (c, Nc) in zip(f.cols, _dp_N)
+            x, y, z = c.nodeEnd.position
+            rx, ry = x - 3.0, y - 2.5
+            k = round(Int, z / 3.5)
+            bx = zeros(6); by = zeros(6)
+            bx[3k-2:3k] .= [1.0, 0.0, -ry]; by[3k-2:3k] .= [0.0, 1.0, rx]
+            if k == 2
+                bx[1:3] .-= [1.0, 0.0, -ry]; by[1:3] .-= [0.0, 1.0, rx]
+            end
+            Kh .+= (Nc / 3.5) .* (bx * bx' .+ by * by')
+        end
+        @test isapprox(Matrix(Kg[md, md]), Kh; rtol = 1e-12)
         cond = build_condensation(f.m, md)
         uc = solve_condensed(cond, f.m, f.cases; geometric_stiffness = Kg)
         uu = case_displacements(f.m, f.cases; geometric_stiffness = Kg)
@@ -214,12 +230,11 @@ _dp_cases(master; H = 1.0e4, T = 2.0e4) =
         for (j, u) in enumerate(uc), (k, e) in enumerate(targets)
             el = f.m.frame_elements[e]
             fl = el.R * (el.K * u[el.globalID])          # local end forces k_e u_e (no member loads)
-            # end 1 at ξ = 0: P = −f₁, Vy = −f₂, Vz = −f₃, T = −f₄, My = −f₅, Mz = −f₆ (sign of each
-            # row: the internal force on the cut face, as `element.forces` stores −f at end 1)
-            want = -fl[[1, 2, 3, 4, 6, 5]]
+            # end 1 at ξ = 0, the rows' map of the local end forces (_internal_forces!):
+            # P = −f₁, Vy = f₂, Vz = f₃, T = −f₄, Mz = −f₆, My = f₅
+            want = [-fl[1], fl[2], fl[3], -fl[4], -fl[6], fl[5]]
             got = D[(k - 1) * 6 .+ (1:6), j]
-            @test isapprox(abs.(got), abs.(want); rtol = 1e-10, atol = 1e-10 * norm(want))
-            @test isapprox(got[1], want[1]; rtol = 1e-10)     # the axial force, sign included
+            @test isapprox(got, want; rtol = 1e-10, atol = 1e-10 * norm(want))
         end
     end
 
@@ -230,9 +245,18 @@ _dp_cases(master; H = 1.0e4, T = 2.0e4) =
         @test_throws ArgumentError chord_geometric_stiffness(s.m, other.cols, fill(-1.0, 3))
         @test_throws ArgumentError chord_geometric_stiffness(s.m, s.cols, [-1.0, NaN, -1.0])
         @test_throws ArgumentError diaphragm_links(s.m, other.master, s.tops)
-        @test_throws ArgumentError diaphragm_links(s.m, s.master, other.tops)
-        @test_throws ArgumentError diaphragm_links(s.m, s.master, [s.tops; s.master])
-        @test_throws ArgumentError diaphragm_links(s.m, s.master, [s.tops; s.tops[1]])
+        # A master free to tilt (θx, θy): a slave off its elevation would follow the tilt
+        # (critic, 27 Dec 2026: a stepped floor solved non-planar, silently).
+        tilt = Node([0.0, 0.0, s.h], [true, true, false, true, true, true])
+        push!(s.m.nodes, tilt); process!(s.m)
+        @test_throws ArgumentError diaphragm_links(s.m, tilt, s.tops)
+        # Slaves of another model, the master among the slaves, a slave twice: the model's
+        # link validation refuses them when it builds the reduction.
+        for slaves in (t -> other.tops, t -> [t.tops; t.master], t -> [t.tops; t.tops[1]])
+            t = _dp_storey()
+            empty!(t.m.links); append!(t.m.links, diaphragm_links(t.m, t.master, slaves(t)))
+            @test_throws ArgumentError update!(t.m; values_only = true)
+        end
         l = diaphragm_links(s.m, s.master, s.tops)
         @test all(x -> x.release == (false, false, true, true, true, false) && x.nodeA === s.master, l)
         @test [x.nodeB for x in l] == s.tops

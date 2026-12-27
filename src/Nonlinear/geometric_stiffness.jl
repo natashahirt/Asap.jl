@@ -239,7 +239,6 @@ function chord_geometric_stiffness(model::Model, elements::AbstractVector{<:Fram
     frames = model.frame_elements
     n = model.nDOFs
     I = Int[]; J = Int[]; V = Float64[]
-    sizehint!(I, 144 * length(elements)); sizehint!(J, 144 * length(elements)); sizehint!(V, 144 * length(elements))
     Ke = Matrix{Float64}(undef, 12, 12)
     ws = _kg_scratch()
     for (e, Ne) in zip(elements, N)
