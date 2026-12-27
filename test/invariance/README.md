@@ -261,6 +261,8 @@ Results on 0.19 (local, Julia 1.12.4):
   - That model has ω₂²/ω₁² ≈ 2e9 (a near-mechanism mode 1).
   - The sparse shift-invert solve's error grows with that ratio, which the gap-based κ
     (A-962) leaves out.
-- **New finding F4 (`known_open.toml`, loud).** On smoke seed + 440, the T1 model is
-  refused with `:multiplicity`, although the shadow finds four simple roots.
+- **New finding F4 (loud, A-1068).** On smoke seed + 440, the T1 model was refused with
+  `:multiplicity`, although the shadow finds four simple roots. Fixed in Asap 0.19.1
+  (b564a5d), which floors the singular-path window at K̃'s rounding; the row is deleted and
+  the smoke passes with nothing broken.
 

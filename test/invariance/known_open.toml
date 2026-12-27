@@ -8,19 +8,13 @@
 # deleted; their seeds (3, 7, 1_000_003·20261225 + 29, 124, 58, 304) pass every check on 0.19,
 # as does the day-27 seed + 465 (F1 on a rotated model, A-1052). Seeds 3 and 7 stay in the smoke
 # as regression cases.
+#
+# F4 (A-1068, :multiplicity refusal of smoke seed 1_000_003·20261225 + 440's T1 model) closed
+# by Asap 0.19.1 (b564a5d): row deleted; the seed stays in the smoke.
+#
+# No open rows. Template for the next one:
+#   [[open]]
+#   id = "F5-…"; status = "open on …"; found = "…"; class = "check/quantity"
+#   summary = """…"""; seeds = [seed]; checks = ["check/quantity"]
 
-[[open]]
-id = "F4-buckling-multiplicity-refusal"
-status = "open on Asap 0.19.0 (95b4663); loud"
-found = "2026-12-27, Asap main 95b4663 (0.19.0); passed on 0.16"
-class = "T1/refused (AsapAnalysisError :nonconvergence, reason = :multiplicity)"
-summary = """Smoke seed 1_000_003·20261225 + 440 (near_singular, κ = 3.4e10): its T1 model (member 1 split
-at ξ = 0.231, 0.551, 0.73, an exact subdivision) makes solve_buckling! refuse: "a root of
-multiplicity 1 (from the bracket's counts) has 2 eigenvalues of K(λ) in (−6.7e-11, 6.7e-11); the
-root's vectors are not certified" (data reason = :multiplicity, bracket = nothing, steps = 0).
-The shadow's roots of the T1 model, 185.4145432, 498.9388636, 701.0198859, 798.0685258, are simple,
-≥ 14 % apart, and agree with Asap's roots of the unsplit model to 1e-8. Suspect: the multiplicity
-window counts the near-mechanism eigenvalue of K(λ) (the regime's tiny λ_min(K̃)) as a second
-null vector."""
-seeds = [20261285784115]
-checks = ["T1/refused"]
+open = []
