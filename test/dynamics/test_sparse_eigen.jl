@@ -883,6 +883,20 @@ end
             err = try Asap._root_vectors(F2, K2, 1, true); nothing catch e; e end
             @test err isa Asap.AsapAnalysisError && err.data.reason === :multiplicity
         end
+        # A double zero spread over every DOF (K = Q diag(0, 0, 0.5…1.5) Qᵀ, Q random
+        # orthogonal): the Krylov value of the second zero can fall far below its error, and a
+        # window √(f·μ₂) under f is decided by rounding; without the μ₂ floor 16 of 1487 such
+        # pencils were certified simple (critic, 27 Dec 2026). Every one must refuse.
+        rng = Xoshiro(27)
+        refused = map(1:600) do _
+            n = rand(rng, (6, 8, 12))
+            Q = Matrix(qr(randn(rng, n, n)).Q)
+            K = sparse(Symmetric(Q * Diagonal([0.0; 0.0; rand(rng, n - 2) .+ 0.5]) * Q'))
+            F = Asap._ssids_analyse(K, "A-1068", ones(n))
+            e = try Asap._root_vectors(F, K, 1, true); nothing catch e; e end
+            e isa Asap.AsapAnalysisError && e.data.reason === :multiplicity
+        end
+        @test all(refused)
     end
 
     @testset "0104 fixtures: valid models once refused by an absolute threshold (§2.7)" begin
