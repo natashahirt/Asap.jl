@@ -4,59 +4,23 @@
 # then delete the row. Nightly runs match failures to rows by `class` (check/quantity) and
 # `signature` prefix; an unmatched failure is new.
 #
-# All three rows are open against Asap main and stay @test_broken there. F1 and F3 are fixed,
-# and F2's model is refused instead, on Asap review/0066-sparse-eigen (coordinator, 26 Dec
-# 2026), planned as 0.19 before 1.0.0. When 0066 lands the smoke reports their checks as
-# "Unexpected Pass": delete F1 and F3 then. F2's seed will then fail as `original/refused`:
-# keep the row until the refusal is checked, and either allow-list it in
-# absolute_tolerances.toml with a condition the shadow verifies, or keep it as a finding if
-# the shadow says the model is valid (seed 7 is: its unscaled model agrees with the shadow).
+# Closed by Asap 0.19.0 (95b4663, 0066): F1 (A-959), F2 (A-960, A-965) and F3 (A-961), rows
+# deleted; their seeds (3, 7, 1_000_003·20261225 + 29, 124, 58, 304) pass every check on 0.19,
+# as does the day-27 seed + 465 (F1 on a rotated model, A-1052). Seeds 3 and 7 stay in the smoke
+# as regression cases.
 
 [[open]]
-id = "F1-buckling-pole-as-root"
-status = "fixed on review/0066-sparse-eigen; flips when 0066 lands (0.19)"
-found = "2026-12-25, Asap main 80c04c1 (0.16.0)"
-class = "T4/buckling_λ, T4/buckling_count"
-summary = """solve_buckling! returns a member's clamped pole (198.0213997 = 4π²EI/(L²|N⁰|) of member 8)
-as the 4th load factor once the seed-3 frame is scaled by similitude β ≥ 16; its own count is 3,
-fewer than the 4 factors returned. Shadow roots are the same at every β. Suspect: the pole/root
-test in _J0_movers (src/Nonlinear/buckling.jl) compares a Frobenius norm that mixes translational
-(∝β) and rotational (∝β³) stiffness, so it is not scale invariant. Broader than the pole: in the
-480-seed calibration set, plain-regime models at β = 4^k ≥ 16 return roots 1e-8 to 2.2e-6 too high
-(seeds … + 303, 372, 118 checked against the shadow on the scaled model), against A-724's 2e-10,
-while the unscaled roots agree with the shadow to 1e-14; 5 of 160 plain cases return a count
-that contradicts the factors. It also happens unscaled: seeds 1_000_003·20261225 + 29 and + 124
-(tension regime, monotone counts) return member 32's and member 6's clamped pole (57.8697, 136.3221,
-φ = 2π, equal to the pole to 1e-12) in place of the roots 57.2832 and 134.6166; the count has no
-jump at the returned values and the true roots are missing (≈1% unconservative)."""
-seeds = [3]
-checks = ["T4/buckling_λ", "T4/buckling_count"]
-
-[[open]]
-id = "F2-buckling-extreme-scale"
-status = "refused on review/0066-sparse-eigen; flips to original/refused when 0066 lands (0.19)"
-found = "2026-12-25, Asap main 80c04c1 (0.16.0)"
-class = "shadow/buckling_λ, shadow/buckling_count, T1/T2/T4/T6 buckling_λ, T9/buckling_tangent"
-summary = """Seed 7 (extreme regime: lengths ×1e-6, E ×1e6, loads ×1e6): solve_buckling! returns
-[4.083e-10, 5.068e-10, 5.068e-10, 5.285e-10] with count 4; the shadow gives [2.8377e-10, 3.0208e-10,
-3.1823e-10, 4.2948e-10]. The unscaled model agrees with the shadow. Three roots missed, one returned
-twice. Probably the same absolute-scale defect class as F1."""
-seeds = [7]
-checks = ["T1/buckling_λ", "T2/buckling_λ", "T4/buckling_λ", "T6/buckling_λ", "shadow/buckling_λ",
-          "shadow/buckling_count", "T9/buckling_tangent"]
-
-[[open]]
-id = "F3-short-member-eigen"
-status = "fixed on review/0066-sparse-eigen; flips when 0066 lands (0.19)"
-found = "2026-12-25, Asap main 80c04c1 (0.16.0)"
-class = "shadow/buckling_λ, shadow/buckling_count, shadow/modal_count, T*/buckling_λ, T9/buckling_tangent (degenerate regime)"
-summary = """A member split at 1e-6 of its length (an exact subdivision; factor_stiffness accepts it) makes
-solve_buckling! and modal_analysis return wrong eigenvalues under a certificate that claims them.
-Seed 1_000_003·20261225 + 58: first buckling factor 26898.43, unsplit model and shadow 2.5719253
-(unconservative ×1e4), count 4 claimed where the true count at the bound is 16. Seed … + 304:
-consistent-mass ω² misses 1467.81 and 8300.82, count 6 claimed, true 5 (LAPACK on the shadow's
-Float64 matrices agrees with the shadow to 1e-13). Lumped mass on the same models refuses as a
-mechanism (ω² < 0) though K is positive definite. In the 480-seed calibration set 20 of 54
-degenerate cases fail a buckling certificate and 13 a modal certificate."""
-seeds = []
-checks = []
+id = "F4-buckling-multiplicity-refusal"
+status = "open on Asap 0.19.0 (95b4663); loud"
+found = "2026-12-27, Asap main 95b4663 (0.19.0); passed on 0.16"
+class = "T1/refused (AsapAnalysisError :nonconvergence, reason = :multiplicity)"
+summary = """Smoke seed 1_000_003·20261225 + 440 (near_singular, κ = 3.4e10): its T1 model (member 1 split
+at ξ = 0.231, 0.551, 0.73, an exact subdivision) makes solve_buckling! refuse: "a root of
+multiplicity 1 (from the bracket's counts) has 2 eigenvalues of K(λ) in (−6.7e-11, 6.7e-11); the
+root's vectors are not certified" (data reason = :multiplicity, bracket = nothing, steps = 0).
+The shadow's roots of the T1 model, 185.4145432, 498.9388636, 701.0198859, 798.0685258, are simple,
+≥ 14 % apart, and agree with Asap's roots of the unsplit model to 1e-8. Suspect: the multiplicity
+window counts the near-mechanism eigenvalue of K(λ) (the regime's tiny λ_min(K̃)) as a second
+null vector."""
+seeds = [20261285784115]
+checks = ["T1/refused"]

@@ -30,8 +30,6 @@ function _abs_condition(name::AbstractString, s)
     name == "never" && return false
     if name == "scaled_min_eig_lt_1e-10"
         return scaled_min_eig(s) < 1e-10
-    elseif name == "min_omega2_le_1e-10"
-        return shadow_min_omega2(s) <= 1e-10 * (1 + 1e-6)
     end
     error("absolute_tolerances.toml: unknown condition $name")
 end

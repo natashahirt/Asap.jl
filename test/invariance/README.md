@@ -16,8 +16,10 @@ julia test/invariance/entry_test.jl WORKDIR NPROC [ids…]                      
 julia --project=test/invariance test/invariance/summarize.jl out*.toml             # findings vs candidate false alarms
 ```
 
-`SUITE_VERSION` (`suite.jl`) is 2: the threshold regime (A-963) changed which model a seed
-draws in suite 1's plain share, so seeds name models only within one suite version.
+`SUITE_VERSION` (`suite.jl`) is 3. Suite 2 (A-963's threshold regime) changed which model a
+seed draws in suite 1's plain share, so seeds name models only within one suite version.
+Suite 3 (Asap 0.19.0) draws the same models as suite 2 but drops the
+`threshold/modal_not_refused` check, so its outcomes are not comparable with suite 2's.
 
 Seeds are integers; the nightly seed of case i on day yyyymmdd is
 `1_000_003 * yyyymmdd + i` (§2.2). All randomness is `StableRNG(seed)`, so a seed means
@@ -36,7 +38,6 @@ the same model on every Julia version.
 | `mutations.toml`, `run_mutations.jl` | §10: seeded mutants replaying the defect classes, and the hit-rate runner. |
 | `entry_test.jl` | A6 step 0: `Pkg.test()` of Asap in a detached worktree per mutant (3 h cap); clean must pass. |
 | `summarize.jl` | Splits a run's failures into oracle-confirmed findings and candidate false alarms (the calibration's rule). |
-| `boundary/test_thresholds.jl` | **Proposed** for Asap's own `test/` (not run by anything here): exact-pivot and ω²-scaled models on both sides of `PIVOT_RTOL` and the modal threshold. |
 | `cluster/recalibrate.sh`, `cluster/seeds.toml` | Engaging Slurm chain for the 1.0.0 recalibration (setup → calibration array → calibrate → false-alarm array → summary, optional hit-rate job). Prepared, **not submitted**. |
 
 ## Freeze adapter
@@ -221,3 +222,45 @@ are open on main and flip when 0066 lands (0.19): F1 and F3 are fixed on
 The Engaging recalibration (`cluster/`) is prepared and not submitted: it runs after 1.0.0.
 Email and the weekly scheduled task (0104 §2.6); smoke in Asap's `runtests.jl` (needs
 StableRNGs in Asap's test extras); κ_geom for T2/T3 (correction 17).
+
+## Suite 3: Asap 0.19.0 (95b4663, 27 Dec 2026)
+
+Changes for 0.19 (0066 sparse eigen, the 1.0 freeze, the lean pass):
+
+- **The modal ω² ≤ 1e-10 refusal is gone** (0066 §2.7). A mechanism is now decided by the
+  pivot test alone. So the following are deleted: the `threshold/modal_not_refused` check,
+  the allow-list row and its `min_omega2_le_1e-10` condition, and mutants M7a and M7c. The
+  threshold regime's `:modal` draws are kept, so seeds are unchanged, as soft, heavy models
+  the shadow checks.
+- **`buckling_tangent` lost its `u` argument** (the freeze). The adapter is deleted and the
+  harness calls it directly.
+- **Mutants M1 and M2 were re-anchored.** The lean pass moved their lines. M1 now sits in the
+  shared certificate `_certified_lowest` (src/Dynamics/sparse_eigen.jl), so it reaches
+  buckling as well. M2 duplicates mode 1 after the certified solve in `modal_analysis`. The
+  entry test has not been rerun on these re-anchored mutants.
+- **`boundary/test_thresholds.jl` is deleted.** Its PIVOT_RTOL half is now Asap's
+  test/integration_and_api/test_pivot_threshold.jl. Its modal half is obsolete.
+- **The SSIDS `:nonconvergence` data now carry `reason = :inertia`** (A-1061). The harness
+  matches refusals by message text and exception type, not by that data, so nothing changes.
+
+Results on 0.19 (local, Julia 1.12.4):
+
+- **Seeds of the closed findings.** These pass every check: F1 (seeds 3,
+  1_000_003·20261225 + 29 and + 124), F2 (seed 7), F3 (+ 58 and + 304) and day-27 + 465.
+  Rows F1–F3 are deleted.
+- **The nine failing seeds from suite 2's clean nightly subset.** Five now pass. The other
+  four fail `shadow/buckling_count` (+ 4147, + 5038, + 7169, + 8243 on day 27), with the same
+  keys as on 0.16. This is a harness artefact:
+  - Asap's λ₄ is 2–3e-6 low, inside κε for κ = 5e10–1.6e11.
+  - Its certificate bound λ₄(1 + 2e-6) then lies below the true λ₄.
+  - Asap's count is right for the rounded problem it solves. The check needs a bound margin
+    scaled by κ.
+- **+ 8243 also fails `T9/modal_tangent` (r = 424), which is new on 0.19 and also a harness
+  scale problem.**
+  - Mode 2's tangent agrees with the shadow to 1e-9 relative.
+  - That model has ω₂²/ω₁² ≈ 2e9 (a near-mechanism mode 1).
+  - The sparse shift-invert solve's error grows with that ratio, which the gap-based κ
+    (A-962) leaves out.
+- **New finding F4 (`known_open.toml`, loud).** On smoke seed + 440, the T1 model is
+  refused with `:multiplicity`, although the shadow finds four simple roots.
+

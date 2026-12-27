@@ -5,14 +5,6 @@
 
 using Asap, LinearAlgebra, ForwardDiff, Random, StableRNGs, Printf, TOML
 
-# -----------------------------------------------------------------------------
-# Adapter: every name the 1.0.0 freeze still changes, one line each (0104 brief)
-# -----------------------------------------------------------------------------
-# `buckling_tangent` loses its `u` argument in the freeze (review/freeze-final), and
-# `model.u` may become private: after 1.0.0 this line becomes
-#   adapter_buckling_tangent(m, f, r, modes, seeds) = buckling_tangent(m, f, r, modes, seeds)
-adapter_buckling_tangent(m, f, r, modes, seeds) = buckling_tangent(m, f, m.u, r, modes, seeds)
-
 const EF_QUANTITIES = (:P, :Vy, :Vz, :T, :Mz, :My)
 
 """
@@ -349,7 +341,7 @@ function t9_checks(s::Spec, o, seed, rng, κ, κω)
                 modal_tangent(o.model, mr, modes, ps)
             else
                 br = solve_buckling!(o.model; n = length(o.λ))
-                adapter_buckling_tangent(o.model, factor_stiffness(o.model), br, modes, ps)
+                buckling_tangent(o.model, factor_stiffness(o.model), br, modes, ps)
             end
         catch err
             err isa ArgumentError || err isa AsapAnalysisError || rethrow()
@@ -420,14 +412,6 @@ function run_case(seed::Integer; shadow::Bool = true, t9::Bool = true, transform
     uf = st.u[[6(k-1) + d for k in eachindex(s.free) for d in 1:6 if s.free[k][d]]]
     κ = skeel_condition(st.K, uf)
     κω = eigen_conditioning(s, o.ω, mc)
-    if s.regime === :threshold
-        # the other side of the modal mechanism threshold (A-963): modes returned although the
-        # shadow's smallest ω² is below 1e-10 rad²/s² (a threshold moved down, or not applied)
-        w = shadow_min_omega2(s; mass = (mc,))
-        ok = w > 1e-10 * (1 - 1e-6)
-        push!(out, Outcome("threshold", "modal_not_refused", seed, s.regime, ok ? 0.0 : Inf, 1.0, ok,
-                           "shadow min ω² = $(w) rad²/s², threshold 1e-10"))
-    end
     # T8: superposition on one factor
     for ((q, a, _), (_, b, _), (_, c, sc)) in zip(statics_groups(o.sup[1]), statics_groups(o.sup[2]), statics_groups(o))
         r = normwise_ratio(c, a .+ b, κ, max(sc, get(st.rscale, q, 0.0)))

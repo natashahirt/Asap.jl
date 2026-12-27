@@ -4,21 +4,25 @@
 # independent seed sets (0104 §10 item 2). The first rows replay the classes the critics
 # found on 22–24 Dec 2026 (§0); see README.md for the defects this frame-only suite cannot
 # replay.
+#
+# Asap 0.19.0 (95b4663): M1 and M2 re-anchored after the lean pass moved their lines (M1 now
+# in the shared certificate `_certified_lowest`, so it reaches buckling too). M7a and M7c are
+# gone: 0066 §2.7 removed the modal ω² ≤ 1e-10 refusal they moved.
 
 [[mutant]]
 id = "M1-false-certificate"
 replays = "defect 1 class: a certificate that undercounts (count from a bound past the next eigenvalue)"
-file = "src/Dynamics/modal.jl"
-old = "    return λ[j] * (1 + 2 * _EIG_CLUSTER_RTOL), j"
-new = "    return λ[j + 1] * (1 + 2 * _EIG_CLUSTER_RTOL), j"
+file = "src/Dynamics/sparse_eigen.jl"
+old = "            return λ[1:kk], Φ[:, 1:kk], bound, ν"
+new = "            return λ[1:kk], Φ[:, 1:kk], (j < length(λ) ? λ[j + 1] * (1 + 2 * rt) : bound), ν"
 expected = ["shadow/modal_count"]
 
 [[mutant]]
 id = "M2-ghost-mode"
 replays = "defect 3 class: a returned mode with no partner (mode 1 returned twice)"
 file = "src/Dynamics/modal.jl"
-old = "    mode_idx = 1:n_modes"
-new = "    mode_idx = [1; 1:(n_modes - 1)]"
+old = "    omegas = sqrt.(eigvals)                # Angular frequencies [rad/s]"
+new = "    eigvals, Φ_r = eigvals[[1; 1:(n_modes - 1)]], Φ_r[:, [1; 1:(n_modes - 1)]]\n    omegas = sqrt.(eigvals)                # Angular frequencies [rad/s]"
 expected = ["shadow/modal_ω2"]
 
 [[mutant]]
@@ -46,14 +50,6 @@ new = "    element.elementID == 1 && return copyto!(element.K, ws.K_local)\n    
 expected = ["T2/ut", "shadow/ut"]
 
 [[mutant]]
-id = "M7a-absolute-threshold"
-replays = "an absolute threshold 1e3 larger (modal mechanism ω² ≤ 1e-7 instead of 1e-10)"
-file = "src/Dynamics/modal.jl"
-old = "    nbad = count(λ -> !(λ > 1e-10), view(eigvals, 1:n_modes))"
-new = "    nbad = count(λ -> !(λ > 1e-7), view(eigvals, 1:n_modes))"
-expected = ["T4/refused", "original/refused"]
-
-[[mutant]]
 id = "M7b-pivot-threshold"
 replays = "a pivot threshold 1e3 larger (PIVOT_RTOL 1e-7 instead of 1e-10)"
 file = "src/Elements/shell/floor_condensation.jl"
@@ -70,16 +66,8 @@ new = "    nL = deriv ? one(N) / L : -N / L"
 expected = ["shadow/buckling_λ"]
 
 [[mutant]]
-id = "M7c-absolute-threshold-down"
-replays = "an absolute threshold 1e3 smaller (modal mechanism ω² ≤ 1e-13 instead of 1e-10): a mechanism accepted"
-file = "src/Dynamics/modal.jl"
-old = "    nbad = count(λ -> !(λ > 1e-10), view(eigvals, 1:n_modes))"
-new = "    nbad = count(λ -> !(λ > 1e-13), view(eigvals, 1:n_modes))"
-expected = ["threshold/modal_not_refused"]
-
-[[mutant]]
 id = "M7d-pivot-threshold-down"
-replays = "a pivot threshold 1e3 smaller (PIVOT_RTOL 1e-13): a near-mechanism factored. Random models cannot show it (a pivot need not fall under the threshold below λ_min); boundary/test_thresholds.jl (proposed for Asap's suite) catches it"
+replays = "a pivot threshold 1e3 smaller (PIVOT_RTOL 1e-13): a near-mechanism factored. Random models cannot show it (a pivot need not fall under the threshold below λ_min); Asap test/integration_and_api/test_pivot_threshold.jl catches it (A-963)"
 file = "src/Elements/shell/floor_condensation.jl"
 old = "const PIVOT_RTOL = 1e-10"
 new = "const PIVOT_RTOL = 1e-13"

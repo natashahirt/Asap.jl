@@ -8,17 +8,9 @@
 # threshold moved in src/ cannot hide behind its own row.
 
 [[threshold]]
-name = "modal mechanism: ω² ≤ 1e-10 rad²/s²"
+name = "modal massless mode: φᵀMφ ≤ _EIG_GHOST · |φ|ᵀ|M||φ|"
 src = "src/Dynamics/modal.jl (modal_analysis, F-2)"
-docstring = "modal_analysis: throws AsapAnalysisError(:mechanism) when any of the first n_modes eigenvalues ω² is ≤ 1e-10 rad²/s²"
-outputs = ["modal_ω", "modal_count"]
-pattern = "eigenvalues ω² are ≤ 1e-10"
-condition = "min_omega2_le_1e-10"
-
-[[threshold]]
-name = "modal massless mode: φᵀMφ ≤ 1e-20"
-src = "src/Dynamics/modal.jl (modal_analysis, F-2)"
-docstring = "modal_analysis: throws AsapAnalysisError(:mechanism) when a mode carries no mass"
+docstring = "modal_analysis: throws AsapAnalysisError(:mechanism) when a mode carries no mass (relative test since 0.19, 0066 §2.7 D5)"
 outputs = ["modal_ω", "modal_count"]
 pattern = "carries no mass"
 condition = "never"   # frame Specs have ρ > 0 and a positive definite mass

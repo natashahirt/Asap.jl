@@ -13,7 +13,7 @@ using Test
 # The fastest case of each regime that passed every check in the suite-2 calibration set
 # (day 2026-12-25, `1_000_003 * 20261225 + i`); degenerate, extreme and one threshold case
 # enter through an allow-listed refusal (no degenerate or extreme case passed cleanly).
-# Seeds 3 and 7 carry findings F1 and F2 (known_open.toml) as @test_broken.
+# Seeds 3 and 7 carried findings F1 and F2 (closed in Asap 0.19.0); they stay as regression cases.
 const DAY = 1_000_003 * 20261225
 const SMOKE_SEEDS = Int64[DAY + 290, DAY + 318,                # plain
                           DAY + 344, DAY + 75,                 # threshold, accepted
@@ -24,7 +24,7 @@ const SMOKE_SEEDS = Int64[DAY + 290, DAY + 318,                # plain
                           DAY + 440,                           # near_singular
                           DAY + 404,                           # degenerate (allow-listed refusal)
                           DAY + 174,                           # extreme (allow-listed refusal)
-                          3, 7]                                # F1, F2
+                          3, 7]                                # F1, F2 regressions (closed 0.19)
 
 const KNOWN = [(sd, c) for row in TOML.parsefile(joinpath(@__DIR__, "known_open.toml"))["open"]
                        for sd in row["seeds"] for c in row["checks"]]

@@ -256,8 +256,10 @@ those draws test nothing). Below the threshold Asap must refuse, with the docume
 condition holding on the shadow; above it Asap must not. A threshold moved by more than a
 factor c is caught by a draw between the two.
 
-- `:modal`: Asap refuses when an ω² is ≤ 1e-10 rad²/s². Every ρ is scaled so the smallest
-  ω² over both mass types is c · 1e-10 (ω² scales exactly as 1/ρ).
+- `:modal`: Asap ≤ 0.18 refused an ω² ≤ 1e-10 rad²/s². Every ρ is scaled so the smallest
+  ω² over both mass types is c · 1e-10 (ω² scales exactly as 1/ρ). Since 0.19 (0066 §2.7) a
+  mechanism is decided by the pivot test alone and Asap must return these modes on both
+  sides: the draw is kept (seeds unchanged) as a soft-heavy model the shadow checks.
 - `:pivot`: `factor_stiffness` refuses when a squared Cholesky pivot is < `PIVOT_RTOL` = 1e-10
   of its diagonal. Every such pivot of the unit-diagonal matrix K̃ = D^{-1/2} K D^{-1/2} is a
   Schur complement's diagonal, so it is ≥ λ_min(K̃) (the Schur complement's λ_min is at least
