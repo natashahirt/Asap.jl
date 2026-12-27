@@ -861,6 +861,44 @@ end
         end
     end
 
+    @testset "A-1068: a singular root next to a soft direction below the shift σ" begin
+        # K = [3 3; 3 3] ⊕ [1 1; 1 1 + δ] ⊕ T: an exact zero (the root) and a real eigenvalue
+        # ≈ δ/2 = 1e-11 of K̃ (the soft direction), under σ = τc‖K̃‖₁ ≈ 2e-10. A window floored
+        # at σ (0.19.0) held both and refused; floored at K̃'s rounding n·ε·‖K̃‖₁ it holds only
+        # the root. A second exact zero (a double root at working precision) is still counted
+        # (0 < δ ≤ 2⁻⁴⁶ refuses too, on 95b4663 and on the fix alike).
+        for n in (8, 60)
+            T = spdiagm(0 => fill(4.0, n - 4), 1 => fill(-1.0, n - 5), -1 => fill(-1.0, n - 5))
+            K = blockdiag(sparse([3.0 3.0; 3.0 3.0]), sparse([1.0 1.0; 1.0 1.0 + 2e-11]), T)
+            F = Asap._ssids_analyse(K, "A-1068", ones(n))
+            @test Asap._ssids_factor!(F, K, true) == -1
+            soft = eigmin(Symmetric(Matrix(Diagonal(F.scale[3:4]) * K[3:4, 3:4] * Diagonal(F.scale[3:4]))))
+            σ = Asap._BUCKLING_TAU_CHECK * opnorm(Diagonal(F.scale) * K * Diagonal(F.scale), 1)
+            @test 0 < soft < σ / 10                                  # the case: soft under σ
+            V = Asap._root_vectors(F, K, 1, true)
+            z = zeros(n); z[1:2] = [1, -1] ./ sqrt(2)
+            @test abs(abs(dot(V[:, 1], z)) - 1) <= 1e-12             # the root's vector, not the soft one
+            K2 = blockdiag(sparse([3.0 3.0; 3.0 3.0]), sparse([1.0 1.0; 1.0 1.0]), T)
+            F2 = Asap._ssids_analyse(K2, "A-1068", ones(n))
+            err = try Asap._root_vectors(F2, K2, 1, true); nothing catch e; e end
+            @test err isa Asap.AsapAnalysisError && err.data.reason === :multiplicity
+        end
+        # A double zero spread over every DOF (K = Q diag(0, 0, 0.5…1.5) Qᵀ, Q random
+        # orthogonal): the Krylov value of the second zero can fall far below its error, and a
+        # window √(f·μ₂) under f is decided by rounding; without the μ₂ floor 16 of 1487 such
+        # pencils were certified simple (critic, 27 Dec 2026). Every one must refuse.
+        rng = Xoshiro(27)
+        refused = map(1:600) do _
+            n = rand(rng, (6, 8, 12))
+            Q = Matrix(qr(randn(rng, n, n)).Q)
+            K = sparse(Symmetric(Q * Diagonal([0.0; 0.0; rand(rng, n - 2) .+ 0.5]) * Q'))
+            F = Asap._ssids_analyse(K, "A-1068", ones(n))
+            e = try Asap._root_vectors(F, K, 1, true); nothing catch e; e end
+            e isa Asap.AsapAnalysisError && e.data.reason === :multiplicity
+        end
+        @test all(refused)
+    end
+
     @testset "0104 fixtures: valid models once refused by an absolute threshold (§2.7)" begin
         # Each refused at 2a93f6f or 3091756 (its `refused`): the SSIDS scaling, the relative
         # φᵀMφ check, and the mechanism decided by the stiffness factor, not by ω² ≤ 1e-10.
@@ -888,5 +926,28 @@ end
                 @test br.count >= length(fx.λ)
             end
         end
+    end
+
+    @testset "A-1068: the 0104 F4 model, a singular root next to a soft direction" begin
+        # The 0104 harness's F4 model (`FIXTURE_A1068`, included above with `FIXTURES_0104`):
+        # day-25 seed +440, T1-subdivided; three 0.12 N/m springs give the soft direction.
+        # Refused with :multiplicity on 0.19.0. Reference: the harness's 192-bit shadow. κ(K̃) ≈ 3.4e10, so κε ≈ 7.5e-6 bounds the roots' accuracy;
+        # 0.19.1 agrees to 3e-8, and 1e-6 is the bar.
+        fx = FIXTURE_A1068
+        nodes = [Node(collect(x), collect(f)) for (x, f) in zip(fx.X, fx.free)]
+        els = map(fx.members) do (i, j, A, E, G, Iz, Iy, J, ρ, Ψ)
+            el = Element(nodes[i], nodes[j], Section(; A, E, G, Iz, Iy, J, ρ))
+            el.Ψ = Ψ
+            el
+        end
+        loads = Asap.AbstractLoad[[NodeForce(nodes[k], collect(f)) for (k, f) in fx.forces];
+                                  [NodeMoment(nodes[k], collect(f)) for (k, f) in fx.moments]]
+        model = Model(nodes, els, loads)
+        add_springs!(model, [Spring(nodes[k]; kx = c[1], ky = c[2], kz = c[3], krx = c[4], kry = c[5], krz = c[6])
+                             for (k, c) in fx.springs])
+        process!(model)
+        br = solve_buckling!(model; n = length(fx.λ))
+        @test isapprox(br.load_factors, fx.λ; rtol = 1e-6)
+        @test br.count == length(fx.λ)
     end
 end
