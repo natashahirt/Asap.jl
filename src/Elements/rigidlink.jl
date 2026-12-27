@@ -606,16 +606,21 @@ function _condensation_factor!(model::Model, exclude_shells::Bool, masters::Vect
     return refactor!(factor, model)
 end
 
-"""Throw `ArgumentError` naming the first DOF pair where `Kg` has a nonzero entry
-outside the master block of `cond` (`solve_condensed` uses that block only; F-1)."""
+"""Throw `ArgumentError` naming the first DOF pair of free DOFs where `Kg` has a nonzero
+entry outside the master block of `cond` (`solve_condensed` uses that block only; F-1).
+Entries on a supported DOF are allowed: no displacement solve reads them (the uncondensed
+solve takes the free block too), and they carry K_G's share of the reactions
+(`chord_geometric_stiffness`: a column's base shear)."""
 function _check_kg_masters(Kg::AbstractMatrix, cond, model::Model)
     ism = falses(cond.nDOFs)
     ism[cond.masters_full] .= true
+    isfree = falses(cond.nDOFs)
+    isfree[model._freeDOFs] .= true
     S = sparse(Kg)
     rows = rowvals(S); vals = nonzeros(S)
     for j in axes(S, 2), k in nzrange(S, j)
         i = rows[k]
-        (ism[i] && ism[j]) || iszero(vals[k]) || throw(ArgumentError(
+        (ism[i] && ism[j]) || !(isfree[i] && isfree[j]) || iszero(vals[k]) || throw(ArgumentError(
             "solve_condensed: geometric_stiffness has a nonzero entry ($(vals[k])) at DOFs " *
             "($i, $j), outside the master DOFs of the condensation; only the master block is " *
             "used, so the entry would be dropped. Put every DOF K_G touches among the masters."))
@@ -654,7 +659,8 @@ Non-mutating multi-case solve on a precomputed [`RigidLinkCondensation`](@ref).
 
 `geometric_stiffness`, when given, is the same signed `nDOFs × nDOFs` story
 geometric stiffness `K_G` passed to [`solve`](@ref); only its master block is
-used, and a nonzero entry outside it throws `ArgumentError` (register F-1). The dense
+used, and a nonzero entry outside it on free DOFs throws `ArgumentError` (register
+F-1; entries on supported DOFs, the reactions' share, are allowed). The dense
 master system `S_MM + K_GMM` is factored by Cholesky only: a non-positive pivot, or one
 below [`PIVOT_RTOL`](@ref), throws an [`AsapAnalysisError`](@ref) of kind `:indefinite`
 with K_G (the loads are at or beyond the first elastic buckling load; A-102) or

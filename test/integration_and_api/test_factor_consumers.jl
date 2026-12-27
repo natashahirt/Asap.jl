@@ -277,11 +277,16 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
         @test !isempty(err.data.dofs) && all(in(cond.masters_full), err.data.dofs)
         # F-1: a K_G entry outside the master block would be dropped; it throws instead.
         Kout = copy(Kg)
-        g = first(setdiff(1:mb.nDOFs, cond.masters_full))   # a slave or support DOF
+        g = first(setdiff(mb._freeDOFs, cond.masters_full))   # a free DOF off the masters
         Kout[g, g] = -1.0
         err = try solve_condensed(cond, mb, cases; geometric_stiffness = Kout); nothing catch e; e end
         @test err isa ArgumentError && occursin("outside the master DOFs", err.msg)
         Kout[g, g] = 0.0                          # a stored zero is not an entry K_G touches
+        @test solve_condensed(cond, mb, cases; geometric_stiffness = Kout) == ucg
+        # An entry on a support is allowed: no displacement solve reads it (the reactions'
+        # share of K_G, as chord_geometric_stiffness keeps a column's base shear; 0096 piece 0).
+        gs = first(setdiff(1:mb.nDOFs, mb._freeDOFs))
+        Kout[gs, gs] = -1.0
         @test solve_condensed(cond, mb, cases; geometric_stiffness = Kout) == ucg
 
         # Reuse across passes: `factor = cond.fact_II` at an unchanged stiffness is used

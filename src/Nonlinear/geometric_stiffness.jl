@@ -17,7 +17,7 @@ References:
 =#
 
 using LinearAlgebra: norm, lmul!
-using SparseArrays: dropzeros!, sparse, spdiagm, SparseMatrixCSC
+using SparseArrays: dropzeros!, sparse, SparseMatrixCSC
 
 # =============================================================================
 # Element-Level Geometric Stiffness
@@ -218,12 +218,13 @@ its exact stiffness change at the `:freefree` release whatever its own release, 
 the chord form `(N/L)[1 −1; −1 1]` on its end translations normal to its axis
 ([`local_geometric_stiffness`](@ref) of `FreeFree`, in global axes as
 [`geometric_stiffness`](@ref)); with links it is `Gᵀ K_chord G` on the model's link
-reduction G (proposal 0061 §3.2), and rows and columns of supported DOFs are zero.
+reduction G (proposal 0061 §3.2). Rows of supported DOFs are kept: they are the columns'
+second-order base shears, so the reactions `(S + K_G) u − p` are in equilibrium.
 
 It is an `nDOFs × nDOFs` matrix for [`solve`](@ref)'s `geometric_stiffness`, linear in `N`.
 When every element end is a support or a slave tied in u_x and u_y (as
-[`diaphragm_links`](@ref) ties a floor), its entries lie on the masters' DOFs, as
-[`solve_condensed`](@ref) requires (it throws on any other entry).
+[`diaphragm_links`](@ref) ties a floor), its entries on free DOFs lie on the masters', as
+[`solve_condensed`](@ref) requires (it throws on any other free entry).
 
 Processes an unprocessed model, as [`build_condensation`](@ref). Throws `ArgumentError`
 naming the element when one is not a frame element of `model`, or `N` is not finite;
@@ -256,9 +257,7 @@ function chord_geometric_stiffness(model::Model, elements::AbstractVector{<:Fram
     K = sparse(I, J, V, n, n)
     T = model._T
     T === nothing || (K = transpose(T.G) * K * T.G)
-    free = falses(n); free[model._freeDOFs] .= true
-    D = spdiagm(0 => Float64.(free))
-    return dropzeros!(D * K * D)
+    return dropzeros!(K)
 end
 
 """

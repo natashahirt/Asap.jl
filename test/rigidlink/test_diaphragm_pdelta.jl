@@ -106,6 +106,16 @@ _dp_cases(master; H = 1.0e4, T = 2.0e4) =
             @test isapprox(uc[i][md], ue; rtol = 1e-12)
             @test isapprox(uu[i][md], ue; rtol = 1e-12)
         end
+        # Equilibrium of the second-order reactions (S + K_G)u − p, case H in x: the spring
+        # takes kx·u and each leaning column's base takes its chord shear (N/h)(0 − u_top),
+        # u_top = u − θ y; the sum balances H. Without K_G's support rows it would not.
+        Kgs = chord_geometric_stiffness(s.m, s.cols, fill(-2.0e5, 3))
+        u = case_displacements(s.m, cases[1:1]; geometric_stiffness = Kgs)[1]
+        r = (s.m.S + Kgs) * u
+        base = [r[c.nodeStart.globalID[1]] for c in s.cols]
+        ux, θ = u[md[1]], u[md[3]]
+        @test base ≈ [(-2.0e5 / s.h) * (0.0 - (ux - θ * y)) for (_, y) in s.xy]  rtol = 1e-12
+        @test isapprox(1.0e4 - s.kx * ux + sum(base), 0.0; atol = 1e-10 * 1.0e4)
         # Linear in N: the chord K_G of a sum of forces is the sum.
         @test chord_geometric_stiffness(s.m, s.cols, N) + chord_geometric_stiffness(s.m, s.cols, 2N) ≈
               chord_geometric_stiffness(s.m, s.cols, 3N)  rtol = 1e-14
@@ -154,7 +164,9 @@ _dp_cases(master; H = 1.0e4, T = 2.0e4) =
         md = reduce(vcat, _dp_mdofs.(f.masters))
         Kg = chord_geometric_stiffness(f.m, f.cols, _dp_N)
         I, J, _ = findnz(Kg)
-        @test all(in(md), I) && all(in(md), J)           # on the masters only
+        isfree = in(f.m._freeDOFs)
+        @test all(((i, j),) -> !(isfree(i) && isfree(j)) || (i in md && j in md), zip(I, J))  # free entries: masters only
+        @test any(((i, j),) -> !isfree(i), zip(I, J))   # the base shears are kept
         # The master block from the floors' planar kinematics, written here: a column at
         # (x, y) between floors a (or the fixed base) and b has the chord drift
         # (u_b − θ_b r_y) − (u_a − θ_a r_y) in x and (v_b + θ_b r_x) − (v_a + θ_a r_x) in y,
