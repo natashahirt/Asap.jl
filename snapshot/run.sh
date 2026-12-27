@@ -60,7 +60,7 @@ mkenv "$TMP/env_head" "$REPO"
 for side in base head; do
   "$JULIA" -t "$SNAP_THREADS" --project="$TMP/env_$side" "$HERE/snapshot.jl" "$TMP/$side.jls" \
     > "$TMP/$side.log" 2>&1 || { echo "snapshot at $side FAILED:"; tail -40 "$TMP/$side.log"; exit 2; }
-  echo "--- $side"; grep -E "^total|loaded Asap" "$TMP/$side.log" || true
+  echo "--- $side"; grep -E "^total|loaded Asap|^env " "$TMP/$side.log" || true
 done
 # Each run must have loaded Asap from its own tree, or the comparison means nothing.
 grep -qxF "loaded Asap from $TMP/base" "$TMP/base.log" ||

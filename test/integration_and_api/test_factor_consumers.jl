@@ -1,4 +1,6 @@
 using Asap
+using Asap: DriftParticipation, build_condensation, drift_participation, linear_response,
+    solve_condensed   # internal (0067: not exported)
 using Test
 using LinearAlgebra
 using SparseArrays
@@ -62,41 +64,37 @@ end
 _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5e-4, J = 6.0e-5, ρ = 7850.0)
 
 @testset "Factor consumers (A-8 piece 1c)" begin
-    @testset "drift participation and linear response: core = adapter, bitwise" begin
-        # No links: the core on a fresh factor equals the adapter on the slot, bitwise
-        # (the same matrix, the same operations).
+    @testset "drift participation and linear response on a factor" begin
+        # No links. (Before 0067 D14 this also checked the core against the deleted
+        # model-only adapters, which ran the core on the writer's factor.)
         m = _fc_portal()
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         f = factor_stiffness(m)
         V = zeros(m.nDOFs, 2)
         V[m.nodes[2].globalID[1], 1] = 1.0
         V[m.nodes[3].globalID[1], 2] = 1.0
         V[m.nodes[2].globalID[1], 2] = -1.0
-        a = drift_participation(m, V)
         c = drift_participation(m, f, m.u, V)
-        @test c.δ == a.δ && c.c == a.c && c.nonframe == a.nonframe && c.element_ids == a.element_ids
         d1 = drift_participation(m, f, m.u, V[:, 1])
-        @test d1.c == drift_participation(m, V[:, 1]).c
+        @test c.δ[1] ≈ d1.δ rtol = 1e-12                    # batch column = single
+        @test c.c[:, 1] ≈ d1.c rtol = 1e-12
+        @test d1.δ ≈ m.u[m.nodes[2].globalID[1]] rtol = 1e-12
         @test sum(d1.c) ≈ d1.δ rtol = 1e-9                   # frame only: Σ c = δ
-        p = m._P .- m._Pf
-        @test linear_response(m, f, p) == linear_response(m, p)
+        p = load_vector(m)
         @test linear_response(m, f, p) ≈ m.u rtol = 1e-12
 
         # Rigid diaphragm: the core on factor_stiffness(model) equals the adapter
         # on the slot that solve!(model) left, bitwise.
         mb, links, masters = _fc_building()
-        solve!(mb; reprocess = false)
+        Asap._first_order_state!(mb, "test")
         fl = factor_stiffness(mb)
         @test fl._G !== nothing
         md = masters[2].globalID[1]
         v = zeros(mb.nDOFs); v[md] = 1.0
-        al = drift_participation(mb, v)
         cl = drift_participation(mb, fl, mb.u, v)
-        @test cl.δ == al.δ && cl.c == al.c && cl.nonframe == al.nonframe
         @test cl.δ ≈ mb.u[md] rtol = 1e-12
         @test sum(cl.c) ≈ cl.δ rtol = 1e-9                 # links store no energy
-        pl = mb._P .- mb._Pf
-        @test linear_response(mb, fl, pl) == linear_response(mb, pl)
+        pl = load_vector(mb)
         @test linear_response(mb, fl, pl) ≈ mb.u rtol = 1e-10
 
         # Size errors.
@@ -105,33 +103,13 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
         @test_throws DimensionMismatch linear_response(m, f, zeros(m.nDOFs - 1))
     end
 
-    @testset "the drift adapters solve on the writer's slot" begin
-        m = _fc_portal()
-        solve!(m)
-        f = m._factor
-        v = zeros(m.nDOFs); v[m.nodes[3].globalID[1]] = 1.0
-        kinds, dp = factor_events(() -> drift_participation(m, v), () -> m._factor)
-        @test isempty(kinds) && m._factor === f                # no factor event, same slot
-        kinds, _ = factor_events(() -> linear_response(m, v), () -> m._factor)
-        @test isempty(kinds) && m._factor === f
-        # A stiffness change: the adapter refactors the slot once (symbolic reuse) and
-        # agrees with a core call on a fresh factor.
-        m.frame_elements[1].section = _fc_stiffer()
-        update!(m; values_only = true)
-        solve!(m)
-        kinds, dp2 = factor_events(() -> drift_participation(m, v), () -> m._factor)
-        @test isempty(kinds)                                   # solve! refactored already
-        @test dp2.c == drift_participation(m, factor_stiffness(m), m.u, v).c
-        @test dp2.c != dp.c
-    end
-
     @testset "consumers refuse a stale, copied, foreign or condensation factor" begin
         m = _fc_portal()
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         f = factor_stiffness(m)
         v = zeros(m.nDOFs); v[m.nodes[2].globalID[1]] = 1.0
         V = reshape(copy(v), :, 1)
-        p = m._P .- m._Pf
+        p = load_vector(m)
         seeds = [ParameterSeed(frames = [m.frame_elements[2] => (; E = 1.0)])]
         uses = (
             "drift(v)" => g -> drift_participation(m, g, m.u, v),
@@ -188,7 +166,7 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
         # re-solved; the old factor is refused, a fresh one works
         m.frame_elements[1].section = _fc_stiffer()
         update!(m; values_only = true)
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         for (name, use) in uses
             err = try use(f); nothing catch e; e end
             @test err isa ArgumentError && occursin("generation", err.msg)
@@ -199,7 +177,7 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
         end
         # (7) a condensation's internal factor (non-empty hold, S8)
         mb, links, masters = _fc_building()
-        solve!(mb; reprocess = false)
+        Asap._first_order_state!(mb, "test")
         cond = build_condensation(mb, vcat([mt.globalID for mt in masters]...))
         fII = cond.fact_II
         vb = zeros(mb.nDOFs); vb[masters[1].globalID[1]] = 1.0
@@ -212,15 +190,12 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
                   occursin("internal factor", err.msg)
         end
         @test_throws ArgumentError load_matrix(mb, fII, [mb.loads])
-        @test_throws ArgumentError full_displacements(fII, zeros(length(fII._dofs), 1))
-        err = try solve(mb, [mb.loads]; factor = fII); nothing catch e; e end
-        @test err isa ArgumentError && startswith(err.msg, "solve:") &&
-              occursin("internal factor", err.msg)    # the adapter's own refusal
+        @test_throws ArgumentError full_displacements(fII, zeros(length(cond.ipos), 1))
     end
 
     @testset "sensitivities: only a factor of the free-DOF stiffness alone" begin
         m = _fc_portal()
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         seeds = [ParameterSeed(frames = [m.frame_elements[2] => (; E = 1.0)])]
         du = displacement_tangent(m, factor_stiffness(m), m.u, seeds)
         @test maximum(abs, du) > 0
@@ -238,13 +213,13 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
         push!(m.links, RigidLink(m.nodes[2], m.nodes[3]; release = ntuple(_ -> true, 6)))
         update!(m; values_only = true)
         @test m._T === nothing
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         @test displacement_tangent(m, factor_stiffness(m), m.u, seeds) ≈ du rtol = 1e-12
         m.links[1] = RigidLink(m.nodes[2], m.nodes[3])
         update!(m; values_only = true)
         g = factor_stiffness(m)
         @test g._G !== nothing
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         # the linked beam (element 2, nodes 2–3) moves rigidly: its E has no effect
         @test maximum(abs, displacement_tangent(m, g, m.u, seeds)) <= 1e-12 * maximum(abs, du)
         s1 = [ParameterSeed(frames = [m.frame_elements[1] => (; E = 1.0)])]
@@ -265,7 +240,7 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
         cond = build_condensation(mb, mdofs)
         fII = cond.fact_II
         @test fII isa StiffnessFactor && fII._hold == cond.masters_full
-        @test fII._dofs == cond.retained_free[cond.ipos]
+        @test solve_dofs(fII) == cond.retained_free[cond.ipos]
         @test fII._G === mb._T.G && fII._model === mb && !fII.has_geometric
 
         # K_II is the internal block of (Gᵀ S G)[retained, retained], exactly: a solve on
@@ -278,8 +253,9 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
         @test solve(fII, x) == cholesky(K_II) \ x
 
         # solve_condensed equals the uncondensed reduced solve (to rounding; Bathe §4.4).
-        ref = solve(mb, cases)
-        refg = solve(mb, cases; geometric_stiffness = Kg)
+        _u(f) = (X = full_displacements(f, solve(f, load_matrix(mb, f, cases))); [X[:, j] for j in axes(X, 2)])
+        ref = _u(factor_stiffness(mb))
+        refg = _u(factor_stiffness(mb; geometric_stiffness = Kg))
         uc = solve_condensed(cond, mb, cases)
         ucg = solve_condensed(cond, mb, cases; geometric_stiffness = Kg)
         for j in 1:2
@@ -295,7 +271,7 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
         for mt in masters, c in 1:2
             Kbig[mt.globalID[c], mt.globalID[c]] = -1.0e13
         end
-        @test_throws AsapAnalysisError solve(mb, cases; geometric_stiffness = Kbig)
+        @test_throws AsapAnalysisError factor_stiffness(mb; geometric_stiffness = Kbig)
         err = try solve_condensed(cond, mb, cases; geometric_stiffness = Kbig); nothing catch e; e end
         @test err isa AsapAnalysisError && err.kind === :indefinite
         @test !isempty(err.data.dofs) && all(in(cond.masters_full), err.data.dofs)
@@ -325,7 +301,7 @@ _fc_stiffer() = Section(; A = 2.0e-2, E = 200e9, G = 77e9, Iz = 3.0e-4, Iy = 1.5
         @test kinds == [:refactor] && cond3.fact_II === fII
         fresh = build_condensation(mb, mdofs)
         @test solve_condensed(cond3, mb, cases) == solve_condensed(fresh, mb, cases)
-        @test solve_condensed(cond3, mb, cases)[1] ≈ solve(mb, cases)[1] rtol = 1e-10
+        @test solve_condensed(cond3, mb, cases)[1] ≈ _u(factor_stiffness(mb))[1] rtol = 1e-10
 
         # A `factor` that is not this condensation's internal factor throws.
         @test_throws ArgumentError build_condensation(mb, mdofs[1:3]; factor = fII)

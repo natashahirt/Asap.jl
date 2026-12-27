@@ -39,14 +39,13 @@
 # Rigid-link (rigid-diaphragm) models are solved in the reduced master/slave
 # space: on a factor that ties slaves (`factor_stiffness(model)` of a model whose
 # `model.links` tie DOFs), the virtual load is mapped through Gᵀ, solved on the reduced
-# factor, and the virtual field recovered through G — the same condensation `solve!`
-# uses — so the
+# factor, and the virtual field recovered through G — the same condensation the
+# first-order state uses — so the
 # diaphragm-master story DOFs participate correctly.
 #
 # The core methods here take the factor (and the real displacement `u`) explicitly
-# (docs/solve_plan.md §5.1, A-8 piece 1c). The forms `(model, …)`, which
-# use the writer's factor slot and `model.u`, are legacy adapters in legacy_writer.jl
-# (register L-3).
+# (docs/solve_plan.md §5.1, A-8 piece 1c). The legacy forms `(model, …)` on the writer's
+# factor slot went with the writer (0067 D14).
 #
 # References: Maxwell–Mohr unit-load theorem; Baker (1990), energy-based design
 # of lateral systems; Chan, Grierson & Sherbourne (1995), optimality criteria

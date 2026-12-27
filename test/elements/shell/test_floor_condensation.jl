@@ -16,6 +16,7 @@ of ~1e-16 round-off, and is far below any modelling error).
 
 using Test
 using Asap
+using Asap: FloorCondensationCache   # internal (0067: not exported)
 using LinearAlgebra
 using SparseArrays
 using Unitful
@@ -61,7 +62,7 @@ function _fc_full_solve(mem_shells, fixed, loads)
     end
     ld = Asap.AbstractLoad[Asap.NodeForce(n, ustrip.(u"N", [f[1] * u"N", f[2] * u"N", 0.0u"N"])) for (n, f) in loads]
     model = Model(nodes, mem_shells, ld)
-    Asap.solve!(model)
+    Asap._first_order_state!(model, "test")
     assert_equilibrium(model)
     return Dict(n => (n.displacement[1], n.displacement[2]) for n in nodes)
 end
@@ -202,10 +203,10 @@ const _FC_TOL = 1e-9
 
         # A cache hit from a translated storey binds recovery to the caller's own nodes.
         cache = FloorCondensationCache()
-        condense_floor(floor_model(_fc_shells(grid)), retained; cache)
+        _cf_cached(floor_model(_fc_shells(grid)), retained, cache)
         grid2 = _fc_grid_nodes(6, 4, 8.0, 6.0; z = 3.5, jitter = (i, j) -> (0.07 * sin(i + 2j), 0.05 * cos(3i - j)))
         ret2 = [grid2[1, 1], grid2[7, 1], grid2[7, 5], grid2[1, 5], grid2[4, 1], grid2[4, 5], grid2[3, 3]]
-        fc2 = condense_floor(floor_model(_fc_shells(grid2)), ret2; cache)
+        fc2 = _cf_cached(floor_model(_fc_shells(grid2)), ret2, cache)
         @test cache.hits == 1
         @test all(n -> n.position[3] == 3.5, fc2.nodes)  # m
         loads2 = Dict(grid2[i, j] => F for ((i, j), F) in
@@ -223,12 +224,16 @@ const _FC_TOL = 1e-9
         @test condense_floor_load(fcall, ub) == ub
 
         # Fail loud on wrong shapes, non-finite values and foreign nodes.
-        nb2 = 2 * length(retained); nf = 2 * length(fc.nodes)
-        @test_throws ArgumentError recover_floor_displacements(fc, zeros(nb2 + 1))
-        @test_throws ArgumentError recover_floor_displacements(fc, fill(NaN, nb2))
-        @test_throws ArgumentError recover_floor_displacements(fc, zeros(nb2); loads = zeros(nb2))
-        @test_throws ArgumentError condense_floor_load(fc, zeros(nb2))
-        @test_throws ArgumentError condense_floor_load(fc, fill(Inf, nf))
+        # A fresh condensation: `fc`'s model was edited by the reference solve above, so its
+        # readers would refuse on the edit log before reaching the shape checks (0067 R-8).
+        fcf = condense_floor(floor_model(_fc_shells(grid)), retained)
+        nb2 = 2 * length(retained); nf = 2 * length(fcf.nodes)
+        @test recover_floor_displacements(fcf, zeros(nb2); loads = zeros(nf)) == zeros(nf)
+        @test_throws DimensionMismatch recover_floor_displacements(fcf, zeros(nb2 + 1))   # 0067 R-8
+        @test_throws ArgumentError recover_floor_displacements(fcf, fill(NaN, nb2))
+        @test_throws DimensionMismatch recover_floor_displacements(fcf, zeros(nb2); loads = zeros(nb2))
+        @test_throws DimensionMismatch condense_floor_load(fcf, zeros(nb2))
+        @test_throws ArgumentError condense_floor_load(fcf, fill(Inf, nf))
         @test_throws ArgumentError floor_load_index(fc, grid2[1, 1], 1)
         @test_throws ArgumentError floor_load_index(fc, grid[1, 1], 3)
     end
@@ -283,42 +288,42 @@ const _FC_TOL = 1e-9
         ret(g) = [g[1, 1], g[5, 1], g[5, 4], g[1, 4]]
 
         g1, s1 = mk()
-        fc1 = condense_floor(floor_model(s1), ret(g1); cache)
+        fc1 = _cf_cached(floor_model(s1), ret(g1), cache)
         @test (cache.hits, cache.misses) == (0, 1)
 
         g2, s2 = mk()
-        fc2 = condense_floor(floor_model(s2), ret(g2); cache)
+        fc2 = _cf_cached(floor_model(s2), ret(g2), cache)
         @test (cache.hits, cache.misses) == (1, 1)
         @test fc2.S === fc1.S                        # shared S(1)
         @test all(fc2.retained .=== ret(g2))         # bound to the caller's nodes
 
         g3, s3 = mk(z = 3.5)
-        fc3 = condense_floor(floor_model(s3), ret(g3); cache)
+        fc3 = _cf_cached(floor_model(s3), ret(g3), cache)
         @test cache.hits == 2 && fc3.S === fc1.S
 
         gt, st = mk(t = 0.25)
-        condense_floor(floor_model(st), ret(gt); cache)
+        _cf_cached(floor_model(st), ret(gt), cache)
         @test cache.misses == 2
 
         gc, sc = mk(jit = (i, j) -> (i == 2 && j == 2) ? (0.05, 0.0) : (0.0, 0.0))
-        fcc = condense_floor(floor_model(sc), ret(gc); cache)
+        fcc = _cf_cached(floor_model(sc), ret(gc), cache)
         @test cache.misses == 3 && fcc.S != fc1.S
 
         g5, s5 = mk()
-        condense_floor(floor_model(s5), [g5[1, 1], g5[5, 1], g5[5, 4]]; cache)   # different retained set
+        _cf_cached(floor_model(s5), [g5[1, 1], g5[5, 1], g5[5, 4]], cache)   # different retained set
         @test cache.misses == 4
-        condense_floor(floor_model(s5), [g5[5, 1], g5[1, 1], g5[5, 4], g5[1, 4]]; cache)   # different order
+        _cf_cached(floor_model(s5), [g5[5, 1], g5[1, 1], g5[5, 4], g5[1, 4]], cache)   # different order
         @test cache.misses == 5
 
         # Mutate an interior node of floor 1 after caching: the key is recomputed
         # from current content, so this misses and gives a different S.
         g1[3, 2].position = (g1[3, 2].position[1] + 0.1, g1[3, 2].position[2], g1[3, 2].position[3])  # m
-        fcm = condense_floor(floor_model(s1), ret(g1); cache)
+        fcm = _cf_cached(floor_model(s1), ret(g1), cache)
         @test cache.misses == 6 && fcm.S != fc1.S
         @test fcm.S ≈ condense_floor(floor_model(s1), ret(g1)).S rtol = 0   # same as uncached
 
         # Changing only the factor misses (factor is part of the key).
-        condense_floor(floor_model(s2), ret(g2); cache, factor = 0.35)
+        _cf_cached(floor_model(s2), ret(g2), cache; factor = 0.35)
         @test cache.misses == 7
         Asap.clear!(cache)
         @test length(cache) == 0

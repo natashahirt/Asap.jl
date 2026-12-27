@@ -22,6 +22,7 @@ Tolerances (ENGINEERING JUDGMENT, not from a code):
 
 using Test
 using Asap
+using Asap: condense_floor_adjoint   # internal (0067: not exported)
 using ForwardDiff
 using LinearAlgebra
 using Unitful

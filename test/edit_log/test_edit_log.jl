@@ -85,12 +85,12 @@ end
     el.eccentricity = (0, 0, 0.2, 0)
     @test el.eccentricity === (0.0, 0.0, 0.2, 0.0)
     # loads: values, directions, positions, profiles
-    @test_throws AssertionError LineLoad(el, [0.0, -1.0])
+    @test_throws DimensionMismatch LineLoad(el, [0.0, -1.0])                 # 0067 R-4
     ll = LineLoad(el, [0.0, 0.0, -1.0])
-    @test_throws AssertionError (ll.value = [0.0, -1.0])
-    @test_throws AssertionError PointLoad(el, 1.5, [0.0, 0.0, -1.0])
+    @test_throws DimensionMismatch (ll.value = [0.0, -1.0])
+    @test_throws ArgumentError PointLoad(el, 1.5, [0.0, 0.0, -1.0])
     pl = PointLoad(el, 0.5, [0.0, 0.0, -1.0])
-    @test_throws AssertionError (pl.position = 1.5)
+    @test_throws ArgumentError (pl.position = 1.5)
     tl = TributaryLoad(el, [0.0, 1.0], [1.0, 1.0], 100.0)
     @test_throws ArgumentError TributaryLoad(el, [0.0, 1.0], [1.0, 1.0], 100.0, (0.0, 0.0, 0.0))
     @test_throws ArgumentError (tl.direction = (0.0, 0.0, 0.0))
@@ -100,8 +100,8 @@ end
     # coordinator 22 Dec 2026, 0092 §11 answer 2), so the rule is tested with NaN and Inf.
     @test_throws AssertionError TributaryLoad(el, [0.0, 1.0], [1.0, NaN], 100.0)
     @test_throws AssertionError (tl.widths = [1.0, Inf])
-    @test_throws AssertionError (tl.widths = [1.0, 1.0, 1.0])     # length of the profile kept
-    @test_throws AssertionError (tl.positions = [1.0, 0.0])
+    @test_throws DimensionMismatch (tl.widths = [1.0, 1.0, 1.0])     # length of the profile kept (0067 R-4)
+    @test_throws ArgumentError (tl.positions = [1.0, 0.0])           # unsorted (0067 R-4)
     @test_throws ArgumentError TributaryLoad(el, [0.0, 1.0], [1.0, 1.0], 100.0;
                                              moment_positions = [0.5], moments = [(0.0, 1.0, 0.0)])
     @test_throws ArgumentError (tl.moment_positions = [0.5])
@@ -263,7 +263,7 @@ _T3_MODES = [1 => (; loads_only = true), 2 => (; values_only = true),
     h = _t3_model()
     h.n2.dof = (false, false, false, false, false, false)
     @test_throws ArgumentError update!(h.m)
-    process!(h.m); solve!(h.m)
+    process!(h.m); Asap._first_order_state!(h.m, "test")
     @test h.m.u[h.n2.globalID[3]] == 0.0
     # the message names the first edit: type, id, index and field
     h = _t3_model()

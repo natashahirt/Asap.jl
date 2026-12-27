@@ -50,12 +50,30 @@ end
 """
     assert_equilibrium(model)
 
-Register A-11: assert that a solved linear static `model` is in global equilibrium
-(Σ reactions + Σ applied loads = 0, forces and moments about the origin) at the
-default tolerance of [`check_equilibrium`](@ref). An imbalance or a model the check
-refuses is recorded as a test error carrying the residuals or the reason.
+Register A-11: assert that the linear static solve of a processed `model` under its own
+loads is in global equilibrium (Σ reactions + Σ applied loads = 0, forces and moments about
+the model's centre) at the default tolerance of [`check_equilibrium`](@ref), on a fresh
+factor (`factor_stiffness`, `solve`; the model-state form was deleted, 0067 U-a). An
+imbalance or a model the check refuses is recorded as a test error carrying the residuals
+or the reason.
 """
-assert_equilibrium(model) = @test (check_equilibrium(model); true)
+assert_equilibrium(model) = @test (equilibrium(model); true)
+
+"""
+    equilibrium(model; defect! = nothing, rtol = 1e-8) -> NamedTuple
+
+[`check_equilibrium`](@ref) of the linear static solve of `model` under its own loads (one
+basis column), on a fresh factor. `defect!(F, dofs)`, when given, alters the load column
+`F` on the solve DOFs `dofs` (`solve_dofs`) before the solve: a planted load-assembly
+defect, whose displacements the check compares with the loads' own definitions.
+"""
+function equilibrium(model; defect! = nothing, rtol = 1e-8)
+    f = factor_stiffness(model)
+    basis = [AbstractLoad[model.loads...]]
+    F = load_matrix(model, f, basis)
+    defect! === nothing || defect!(view(F, :, 1), solve_dofs(f))
+    return only(check_equilibrium(model, f, solve(f, F), basis; rtol))
+end
 
 """
     planarize_xy!(model)
@@ -92,6 +110,20 @@ function factor_events(action, getf)
             (f0 === nothing || f1 !== f0 || f1._F !== F0) ? [:factor] :
             f1._generation == g0 ? Symbol[] : [:refactor]
     return kinds, v
+end
+
+"""
+    case_displacements(model, cases; kw...) -> Vector{Vector{Float64}}
+
+The full displacements (m, rad) of each load case on a fresh factor (`kw`: its variant,
+`geometric_stiffness`, `exclude_shells`), by the pure path: `factor_stiffness`,
+`load_matrix`, `solve(f, F)`, `full_displacements`. The operations of the
+`solve(model, cases; …)` adapter that 0067 D14 deleted.
+"""
+function case_displacements(model, cases; kw...)
+    f = factor_stiffness(model; kw...)
+    X = full_displacements(f, solve(f, load_matrix(model, f, cases)))
+    return [X[:, j] for j in axes(X, 2)]
 end
 
 """
@@ -149,6 +181,10 @@ for `condense_floor(model, retained)`: a floor is condensed through its model (A
 """
 floor_model(shells) = Model(unique(n for s in shells for n in s.nodes), shells, Asap.AbstractLoad[])
 
+"""`condense_floor` with the internal content cache (0067 P3: `cache` is not a public keyword)."""
+_cf_cached(m, retained, cache; factor = 1.0) = Asap._condense_floor(m, retained; factor, cache,
+    planar_rtol = Asap.FLOOR_PLANAR_RTOL, pivot_rtol = Asap.PIVOT_RTOL)
+
 """
     link!(model, links) -> model
 
@@ -157,7 +193,7 @@ Put `links` in `model.links` and cover the edit (proposal 0061: the model owns i
 """
 function link!(m, links)
     append!(m.links, links)
-    m.processed ? update!(m; values_only = true) : process!(m)
+    m._processed ? update!(m; values_only = true) : process!(m)
     return m
 end
 

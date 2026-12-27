@@ -258,6 +258,6 @@ function _check_solved(model::Model, who::String)
     _check_synced(model._log, _LOADS, who)
     _u_current(model) || throw(ArgumentError(
         "$who: the solved state (model.u, reactions, element forces) is from before the " *
-        "last update!, process! or add_springs! (or the model was never solved). Call solve!(model) first."))
+        "last update!, process! or add_springs! (or the model was never solved)."))
     return nothing
 end

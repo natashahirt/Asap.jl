@@ -1,0 +1,77 @@
+# Named result changes, 40feb35 -> review/0066-sparse-eigen piece 2 (proposal 0066), 24 Dec 2026.
+# snapshot run base 40feb35, head = piece 2 tree: 4908 common leaves, 58 mismatches, 0 missing;
+# the same 58 leaves as piece 1 (named_changes_40feb35_to_0066p1.txt), the same 7 beyond.
+#
+# Piece 2 changes only the exact frame solve: SSIDS counts on one analysis of K(λ)'s pattern,
+# root vectors by Krylov on K(λ)⁻¹ with the multiplicity certificate (D5, N6), the pencil's
+# cutoff for the upper bound (A-783), the A-724 merge under an exact count, and the interim
+# pole guard (A-797). Of the leaves, only the ten frame buckling ones move from their piece-1
+# values, at round-off:
+# - load factors within the eigval rule, ≤ 1.6e-13 relative (mixed; was 7.9e-14 at piece 1);
+# - mode shapes: max subspace sinθ 7.4e-13 (mixed), 2.1e-13 (portal), 1.4e-13 (degenerate),
+#   6.9e-14 (springs); rigidlink buckling_links within rtol. The 4 BEYOND verdicts are the
+#   piece-1 reason: the rule's residual is against the linear pencil, which exact roots of
+#   K(λ)φ = 0 do not satisfy on either side. degenerate's max|Δ| = 1.23 is a rotation inside
+#   its double root (Iz = Iy).
+# No interim-guard case is among the snapshot models; every modal, linear, P-Δ and derivative
+# leaf is as at piece 1.
+#
+# leaf  max|Δ|/max|x|  rule (--rtol=1e-12)
+composite/modal/consistent/result/mode_shapes  1.3172643425080064e-10  subspace within
+composite/modal/consistent/result/omegas  1.695208030867234e-10  eigval BEYOND
+composite/modal/lumped/result/mode_shapes  9.17341761023623e-11  subspace within
+composite/modal/lumped/result/omegas  3.793268811227017e-10  eigval BEYOND
+degenerate/buckling/result/load_factors  5.399477326175869e-16  eigval within
+degenerate/buckling/result/mode_shapes  1.2333937736759264  subspace BEYOND
+degenerate/modal/result/mode_shapes  0.5289100964923866  subspace within
+degenerate/modal/result/omegas  2.505517424034139e-12  eigval within
+frame/modal/consistent/result/mode_shapes  2.087642937051595e-12  subspace within
+frame/modal/consistent/result/omegas  6.078134679373687e-13  eigval within
+frame/modal/consistent_no_rot/result/mode_shapes  1.0293458892040711e-12  subspace within
+frame/modal/consistent_no_rot/result/omegas  1.2755848381408372e-12  eigval within
+frame/modal/lumped/result/mode_shapes  6.506123933271404e-12  subspace within
+frame/modal/lumped/result/omegas  3.597085123546003e-12  eigval within
+mixed/buckling/result/load_factors  1.6255919125176749e-13  eigval within
+mixed/buckling/result/mode_shapes  6.599998325640399e-13  subspace BEYOND
+mixed/modal/consistent/result/mode_shapes  1.1774118769632564e-12  subspace within
+mixed/modal/consistent/result/omegas  6.770030470166868e-13  eigval within
+mixed/modal/lumped/result/mode_shapes  1.8182382878656833e-12  subspace within
+mixed/modal/lumped/result/omegas  6.874669924130343e-13  eigval within
+portal/buckling/result/load_factors  2.1556821673275184e-14  eigval within
+portal/buckling/result/mode_shapes  3.1558089474970075e-13  subspace BEYOND
+portal/modal/consistent/frequencies_api  3.69548819915841e-13  eigval within
+portal/modal/consistent/result/mode_shapes  2.7933204017900523e-12  subspace within
+portal/modal/consistent/result/omegas  1.9128882081232223e-13  eigval within
+portal/modal/consistent_no_rot/frequencies_api  1.9642495861133753e-13  eigval within
+portal/modal/consistent_no_rot/result/mode_shapes  5.34072468802677e-13  subspace within
+portal/modal/consistent_no_rot/result/omegas  1.0993847231855335e-13  eigval within
+portal/modal/lumped/frequencies_api  8.028775883526865e-13  eigval within
+portal/modal/lumped/result/mode_shapes  6.782297129195411e-12  subspace within
+portal/modal/lumped/result/omegas  2.526060881101976e-13  eigval within
+portal/modal_bang/result/mode_shapes  2.7916700494233477e-12  subspace within
+portal/modal_bang/result/omegas  2.864490349767167e-13  eigval within
+portal/modal_nonmut/result/mode_shapes  6.7841205535797334e-12  subspace within
+portal/modal_nonmut/result/omegas  4.3011344285083997e-13  eigval within
+portal/mode_shapes_api/consistent  3.301492063277664e-12  subspace within
+portal/norot/modal/consistent/result/mode_shapes  6.676448004319102e-14  subspace within
+portal/norot/modal/consistent/result/omegas  2.759346773335664e-14  eigval within
+portal/norot/modal/consistent_no_rot/result/mode_shapes  1.0066972418042256e-13  subspace within
+portal/norot/modal/consistent_no_rot/result/omegas  1.1416739787658767e-14  eigval within
+portal/norot/modal/lumped/result/mode_shapes  1.2360748344760667e-13  subspace within
+portal/norot/modal/lumped/result/omegas  9.557527913982136e-15  eigval within
+rigidlink/buckling_links/result/load_factors  1.0464243437608803e-15  rel within
+rigidlink/buckling_links/result/mode_shapes  9.905964937217959e-14  rel within
+rigidlink/modal_links/result/mode_shapes  7.563776227310963e-14  rel BEYOND
+rigidlink/modal_links/result/omegas  1.3291171825726122e-14  rel within
+shell/buckling_stress/result/load_factors  5.661317050540105e-16  eigval within
+shell/buckling_stress/result/mode_shapes  6.8833827526759706e-15  subspace within
+shell/buckling_uniform/result/load_factors  2.383120049345055e-15  eigval within
+shell/buckling_uniform/result/mode_shapes  1.033895191682177e-14  subspace within
+shell/modal/consistent/result/mode_shapes  1.1343188537080047e-13  subspace within
+shell/modal/consistent/result/omegas  6.450375156687419e-14  eigval within
+shell/modal/lumped/result/mode_shapes  1.0001652075063872e-13  subspace within
+shell/modal/lumped/result/omegas  4.694888914141583e-14  eigval within
+springs/buckling/result/load_factors  1.9215503235406325e-14  eigval within
+springs/buckling/result/mode_shapes  8.004708007547379e-14  subspace BEYOND
+springs/modal/result/mode_shapes  2.1826302305976105e-12  subspace within
+springs/modal/result/omegas  2.484127330261943e-13  eigval within

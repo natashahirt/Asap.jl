@@ -49,23 +49,22 @@ function _sf_plate()
     return m, grid
 end
 
-_sf_rhs(m) = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
+_sf_rhs(m) = load_vector(m)[m._freeDOFs]
 
 
 @testset "StiffnessFactor (A-8 piece 1a)" begin
-    @testset "the plain factor is the free-DOF stiffness solve!(model) uses" begin
+    @testset "the plain factor is the free-DOF stiffness the first-order state uses" begin
         m = _sf_cantilever()
         f = factor_stiffness(m)
         @test f._model === m
         @test f._G === nothing
-        @test f._dofs == m.freeDOFs
+        @test solve_dofs(f) == m._freeDOFs
         @test f._generation == m._stiffness_generation
         @test f._edits == Asap._counts(m._log)          # 0060 §2.8: the log's counts replace the record
         U = f._F \ _sf_rhs(m)
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         assert_equilibrium(m)
-        @test m.u[m.freeDOFs] == U                     # same matrix, same factorisation: bitwise
-        @test m._factor isa StiffnessFactor     # the writer slot
+        @test m.u[m._freeDOFs] == U                     # same matrix, same factorisation: bitwise
     end
 
     @testset "an unprocessed model is refused" begin
@@ -120,26 +119,12 @@ _sf_rhs(m) = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
         n2, n3 = m.nodes[2], m.nodes[3]
         n2.dof = Bool[false, true, true, true, true, true]
         n3.dof = Bool[false, true, true, true, true, true]
-        free0 = copy(m.freeDOFs)
+        free0 = copy(m._freeDOFs)
         process!(m)
-        @test length(m.freeDOFs) == length(free0) - 2
+        @test length(m._freeDOFs) == length(free0) - 2
         @test first(factor_events(() -> refactor!(f, m), () -> f)) == [:factor]
-        @test f._dofs == m.freeDOFs
+        @test solve_dofs(f) == m._freeDOFs
         @test f._F \ _sf_rhs(m) == factor_stiffness(m)._F \ _sf_rhs(m)
-    end
-
-    @testset "the model path refactors only after a generation change" begin
-        m = _sf_cantilever()
-        @test first(factor_events(() -> solve!(m), () -> m._factor)) == [:factor]
-        f = m._factor
-        @test isempty(first(factor_events(() -> solve!(m), () -> m._factor)))     # reused, no refactor
-        update!(m; loads_only = true)
-        @test isempty(first(factor_events(() -> solve!(m), () -> m._factor)))
-        update!(m; values_only = true)
-        @test first(factor_events(() -> solve!(m), () -> m._factor)) == [:refactor]
-        @test m._factor === f
-        solve!(m; reprocess = true)                      # process! resets the slot
-        @test m._factor !== f
     end
 
     @testset "a record mismatch at an unchanged generation throws" begin
@@ -149,27 +134,27 @@ _sf_rhs(m) = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
         @test_throws ArgumentError refactor!(f, other)
 
         # a node moved without update!: refactor! and the writer throw; nothing refactors
-        solve!(m)
-        f = m._factor
+        Asap._first_order_state!(m, "test")
+        f = factor_stiffness(m)
         n3 = m.nodes[3]
         p = n3.position
         n3.position = (6.0, 0.0, 0.1)
         @test_throws ArgumentError refactor!(f, m)
-        @test_throws ArgumentError solve!(m)
+        @test_throws ArgumentError Asap._first_order_state!(m, "test")
         n3.position = p
         update!(m; geometry = true)    # 0060 §2.4: an undo is an edit (the record accepted it)
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         assert_equilibrium(m)
 
         # a spring's stiffness edited in place (Register A-41(g)): S holds it only after
         # update!/process!, so a factor recorded before the edit refuses every use
         sp = Spring(n3; kz = 1.0e5)
         add_springs!(m, sp)
-        solve!(m)
-        f = m._factor
+        Asap._first_order_state!(m, "test")
+        f = factor_stiffness(m)
         basis = [m.loads]
         sp.stiffness = _with(sp.stiffness, 3, 2.0e5)
-        @test_throws ArgumentError solve!(m)
+        @test_throws ArgumentError Asap._first_order_state!(m, "test")
         @test_throws ArgumentError refactor!(f, m)
         @test_throws ArgumentError load_matrix(m, f, basis)
         sp.stiffness = _with(sp.stiffness, 3, 1.0e5)                          # back to the old value:
@@ -180,78 +165,77 @@ _sf_rhs(m) = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
         u = full_displacements(f, solve(f, load_matrix(m, f, basis)))[:, 1]
         ref = _sf_cantilever()
         add_springs!(ref, Spring(ref.nodes[3]; kz = 2.0e5))
-        solve!(ref)
+        Asap._first_order_state!(ref, "test")
         @test u ≈ ref.u rtol = 1e-12
     end
 
     @testset "rigid links: changed release, swapped or moved link node throws" begin
         m, links = _sf_linked()
-        solve!(m; reprocess = false)
-        f = m._factor
+        Asap._first_order_state!(m, "test")
+        f = factor_stiffness(m)
         @test f._G === m._T.G
-        @test isempty(first(factor_events(() -> solve!(m; reprocess = false), () -> m._factor)))   # reused
         link = links[1]
         link.release = (false, false, false, false, false, true)
-        @test_throws ArgumentError solve!(m; reprocess = false)
+        @test_throws ArgumentError Asap._first_order_state!(m, "test")
         @test_throws ArgumentError refactor!(f, m)
         link.release = (false, false, false, false, false, false)
         master = link.nodeA
         link.nodeA = m.nodes[1]                          # another model node as master
-        @test_throws ArgumentError solve!(m; reprocess = false)
+        @test_throws ArgumentError Asap._first_order_state!(m, "test")
         @test_throws ArgumentError refactor!(f, m)
         link.nodeA = master
         slave = link.nodeB
         slave.position = (0.6, 0.0, 3.0)
-        @test_throws ArgumentError solve!(m; reprocess = false)
+        @test_throws ArgumentError Asap._first_order_state!(m, "test")
         slave.position = (0.5, 0.0, 3.0)
-        @test_throws ArgumentError solve!(m; reprocess = false)   # the undos are edits (0060)
+        @test_throws ArgumentError Asap._first_order_state!(m, "test")   # the undos are edits (0060)
         update!(m; geometry = true)
-        solve!(m; reprocess = false)
+        Asap._first_order_state!(m, "test")
         # A-40 hand value: base reaction (−1000, 0, 1000, 0, −3500, 0) N, N·m
         @test m.nodes[1].reaction ≈ [-1000.0, 0.0, 1000.0, 0.0, -3500.0, 0.0] atol = 1e-6
     end
 
-    @testset "the linked factor is the reduction solve!(model) uses" begin
+    @testset "the linked factor is the reduction the first-order state uses" begin
         m, links = _sf_linked()
         f = factor_stiffness(m)
         G = f._G
         slave = links[1].nodeB.globalID
-        @test isempty(intersect(f._dofs, slave))
-        @test f._dofs == setdiff(m.freeDOFs, slave)
-        Ur = f._F \ (transpose(G) * (m._P .- m._Pf))[f._dofs]
+        @test isempty(intersect(solve_dofs(f), slave))
+        @test solve_dofs(f) == setdiff(m._freeDOFs, slave)
+        Ur = f._F \ (transpose(G) * (load_vector(m)))[solve_dofs(f)]
         u = zeros(m.nDOFs)
-        u[f._dofs] = Ur
-        solve!(m; reprocess = false)
+        u[solve_dofs(f)] = Ur
+        Asap._first_order_state!(m, "test")
         @test m.u == G * u                             # bitwise: the same operations
     end
 
     @testset "a move followed by update!(; values_only) is caught, never refactored" begin
         # frame
         m = _sf_cantilever()
-        solve!(m)
-        f = m._factor
+        Asap._first_order_state!(m, "test")
+        f = factor_stiffness(m)
         g = f._generation
         m.nodes[3].position = (7.0, 0.0, 0.0)
         # 0060 §2.4: update!(; values_only), which recomputes K but not length/LCS, now
         # refuses the move itself (it used to run and leave the factor to refuse)
         @test_throws ArgumentError update!(m; values_only = true)
         @test_throws ArgumentError refactor!(f, m)
-        @test_throws ArgumentError solve!(m)
+        @test_throws ArgumentError Asap._first_order_state!(m, "test")
         @test f._generation == g                          # not refactored
         update!(m)                                       # full update: geometry recomputed
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         assert_equilibrium(m)
 
         # shells
         s, grid = _sf_plate()
-        solve!(s)
-        fs = s._factor
+        Asap._first_order_state!(s, "test")
+        fs = factor_stiffness(s)
         grid[2, 2].position = (0.5, 0.5, 0.05)
         @test_throws ArgumentError update!(s; values_only = true)     # 0060 §2.4, as above
         @test_throws ArgumentError refactor!(fs, s)
-        @test_throws ArgumentError solve!(s)
+        @test_throws ArgumentError Asap._first_order_state!(s, "test")
         update!(s; geometry = true)
-        solve!(s)
+        Asap._first_order_state!(s, "test")
         assert_equilibrium(s)
     end
 
@@ -281,25 +265,25 @@ _sf_rhs(m) = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
         thrown(f) = try f(); nothing catch e; e end
         s, grid = _sf_plate()
         al = AreaLoad(s.shell_elements, 5000.0)
-        push!(s.loads, al); process!(s); solve!(s)
+        push!(s.loads, al); process!(s); Asap._first_order_state!(s, "test")
         al.pressure = 10000.0
-        err = thrown(() -> solve!(s))
+        err = thrown(() -> Asap._first_order_state!(s, "test"))
         @test err isa ArgumentError && occursin("AreaLoad", err.msg) && occursin("(index 2)", err.msg)
         update!(s; loads_only = true)
-        solve!(s)
+        Asap._first_order_state!(s, "test")
         assert_equilibrium(s)
         s2, _ = _sf_plate()
-        push!(s2.loads, AreaLoad(s2.shell_elements, 10000.0)); process!(s2); solve!(s2)
+        push!(s2.loads, AreaLoad(s2.shell_elements, 10000.0)); process!(s2); Asap._first_order_state!(s2, "test")
         @test s.u ≈ s2.u rtol = 1e-12                    # the edited load, solved
         m = _sf_cantilever()
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         m.loads[1].value = [0.0, 0.0, -2000.0]
-        @test thrown(() -> solve!(m)) isa ArgumentError
+        @test thrown(() -> Asap._first_order_state!(m, "test")) isa ArgumentError
         @test thrown(() -> solve_pdelta!(m)) isa ArgumentError   # its first-order state
         ml, links = _sf_linked()                         # the linked writer reads P itself
-        solve!(ml; reprocess = false)
+        Asap._first_order_state!(ml, "test")
         ml.loads[1].value = [2000.0, 0.0, -1000.0]
-        @test thrown(() -> solve!(ml; reprocess = false)) isa ArgumentError
+        @test thrown(() -> Asap._first_order_state!(ml, "test")) isa ArgumentError
     end
 
     @testset "Ψ edited without process! throws" begin
@@ -322,7 +306,7 @@ _sf_rhs(m) = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
         @test fg.has_geometric
         @test_throws ArgumentError refactor!(fg, m)
         @test refactor!(fg, m; geometric_stiffness = Kg) === fg
-        K = Symmetric((m.S + Kg)[m.freeDOFs, m.freeDOFs])
+        K = Symmetric((m.S + Kg)[m._freeDOFs, m._freeDOFs])
         @test fg._F \ _sf_rhs(m) ≈ K \ _sf_rhs(m) rtol = 1e-12
 
         ml, links = _sf_linked()
@@ -332,8 +316,8 @@ _sf_rhs(m) = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
         # reduced with S, Tᵀ(S + K_G)T (proposal 0061 §3.2; refused before 0061 piece 5)
         fl = factor_stiffness(ml; geometric_stiffness = Kgl)
         G = ml._T.G
-        Kr = Symmetric(Matrix((transpose(G) * (ml.S + Kgl) * G)[fl._dofs, fl._dofs]))
-        b = [sin(1.7k) for k in eachindex(fl._dofs)]
+        Kr = Symmetric(Matrix((transpose(G) * (ml.S + Kgl) * G)[solve_dofs(fl), solve_dofs(fl)]))
+        b = [sin(1.7k) for k in eachindex(solve_dofs(fl))]
         @test fl._F \ b ≈ Kr \ b rtol = 1e-10
         @test !isapprox(fl._F \ b, factor_stiffness(ml)._F \ b; rtol = 1e-12)
     end
@@ -353,31 +337,32 @@ _sf_rhs(m) = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
             return mc
         end
         m = two_columns(2)                                 # links A
-        solve!(m; reprocess = false)
+        Asap._first_order_state!(m, "test")
+        f = factor_stiffness(m)
         uA = copy(m.u)
         m.links[1] = RigidLink(m.nodes[5], m.nodes[3])     # links B
         update!(m; values_only = true)
         # n3 carries no stiffness, so K = (Gᵀ S G)[dofs, dofs] keeps its pattern: the link
-        # edit bumps the generation and the writer refactors with symbolic reuse, on the
+        # edit bumps the generation and refactor! reuses the symbolic analysis, on the
         # model's new G.
-        @test first(factor_events(() -> solve!(m; reprocess = false), () -> m._factor)) == [:refactor]
+        @test first(factor_events(() -> refactor!(f, m), () -> f)) == [:refactor]
+        Asap._first_order_state!(m, "test")
         fresh = two_columns(5)
-        @test m._factor._G == fresh._T.G
-        solve!(fresh; reprocess = false)
+        @test f._G == fresh._T.G
+        Asap._first_order_state!(fresh, "test")
         @test m.u == fresh.u                               # bitwise: the same operations
         @test m.u != uA
     end
 
     @testset "a refactor after a move records the new positions" begin
         m = _sf_cantilever()
-        solve!(m)
-        f = m._factor
+        Asap._first_order_state!(m, "test")
+        f = factor_stiffness(m)
         n3 = m.nodes[3]
         n3.position = (6.0, 0.0, 0.5)
         update!(m; geometry = true)
-        @test first(factor_events(() -> solve!(m), () -> m._factor)) == [:refactor]
-        @test isempty(first(factor_events(() -> solve!(m), () -> m._factor)))       # record matches: reused, no throw
-        @test m._factor === f
+        @test first(factor_events(() -> refactor!(f, m), () -> f)) == [:refactor]
+        @test isempty(first(factor_events(() -> load_matrix(m, f, [m.loads]), () -> f)))   # record matches: used, no throw
         @test f._edits == Asap._counts(m._log)
     end
 
@@ -398,7 +383,7 @@ _sf_rhs(m) = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
             m.links[1] = bad
             @test_throws ArgumentError update!(m; values_only = true)   # at T's build
             @test_throws ArgumentError factor_stiffness(m)              # the edit is pending
-            @test_throws ArgumentError solve!(m; reprocess = false)
+            @test_throws ArgumentError Asap._first_order_state!(m, "test")
         end
     end
 
@@ -411,7 +396,7 @@ _sf_rhs(m) = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
         @test allocs(Asap._check_synced, mf._log, 1, "x") == 0
         @test allocs(Asap._check_factor_edits, ff, mf, 1, "x") == 0
         @test allocs(Asap._check_factor_use, ff, mf, "x") == 0
-        @test allocs(Asap._check_solved, (solve!(mf); mf), "x") == 0
+        @test allocs(Asap._check_solved, (Asap._first_order_state!(mf, "test"); mf), "x") == 0
         ml, links = _sf_linked()
         fl = factor_stiffness(ml)
         @test allocs(Asap._check_factor_edits, fl, ml, 1, "x") == 0

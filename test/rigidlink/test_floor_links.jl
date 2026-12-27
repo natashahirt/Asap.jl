@@ -28,6 +28,7 @@ centre node is then a slave too).
 =#
 
 using Test, Asap, LinearAlgebra, SparseArrays
+using Asap: condense_floor_adjoint, FloorCondensationCache   # internal (0067: not exported)
 
 const _FL_E = 30e9
 const _FL_RTOL = 1e-9
@@ -172,7 +173,7 @@ relS(a, b) = norm(a .- b) / norm(b)
         loads = AbstractLoad[NodeForce(nd, [fq[2j - 1], fq[2j], 0.0]) for (j, nd) in enumerate(fc.nodes)]
         push!(loads, NodeMoment(h.A, [0.0, 0.0, Mz]))
         append!(h.m.loads, loads)
-        process!(h.m); solve!(h.m)
+        process!(h.m); Asap._first_order_state!(h.m, "test")
         # the same through the condensation (pins: rows of edge 1, and y of edge 2)
         fixed = [floor_dof_index(fc, h.edge[1], 1), floor_dof_index(fc, h.edge[1], 2),
                  floor_dof_index(fc, h.edge[2], 2)]
@@ -221,11 +222,11 @@ relS(a, b) = norm(a .- b) / norm(b)
         @test scaled_floor_stiffness(fc, 0.35) ≈ 0.35 .* fc.S rtol = 1e-14
         @test condense_floor(h.m, ret; factor = 0.35).S ≈ 0.35 .* fc.S rtol = 1e-12
         cache = FloorCondensationCache()
-        f1 = condense_floor(h.m, ret; cache)
-        @test condense_floor(h.m, ret; cache).S === f1.S && cache.hits == 1
+        f1 = _cf_cached(h.m, ret, cache)
+        @test _cf_cached(h.m, ret, cache).S === f1.S && cache.hits == 1
         # the same floor without its links is another entry
         h0 = _fl_floor(); empty!(h0.m.links); update!(h0.m; values_only = true)
-        f0 = condense_floor(h0.m, h0.edge; cache)
+        f0 = _cf_cached(h0.m, h0.edge, cache)
         @test cache.misses == 2 && f0.T === nothing && relS(f0.S, condense_floor(h.m, h.edge).S) > 1e-4
     end
 
@@ -251,6 +252,22 @@ relS(a, b) = norm(a .- b) / norm(b)
         g3 = unique(nd for s in m3.shell_elements for nd in s.nodes)
         push!(m3.links, RigidLink(g3[1], g3[2]))
         @test_throws "not processed" condense_floor(m3, g3[[1, 3, 5]])
+        # Break-it B2: a floor without links need not be processed until its first edit; the
+        # refusal then names process!, never update! (on a model never processed, B1)
+        g4 = [Node([2.0 * (i - 1), 2.0 * (j - 1), 0.0], :free) for i in 1:3, j in 1:3]
+        s4 = ShellTri3[]
+        for i in 1:2, j in 1:2
+            a, b, c, d = g4[i, j], g4[i + 1, j], g4[i + 1, j + 1], g4[i, j + 1]
+            push!(s4, ShellTri3((a, b, c), ShellSection(; t = 0.2, E = _FL_E, ν = 0.2, ρ = 0.0)),
+                      ShellTri3((a, c, d), ShellSection(; t = 0.2, E = _FL_E, ν = 0.2, ρ = 0.0)))
+        end
+        m4 = Model(vec(g4), s4, AbstractLoad[])
+        e4 = g4[[1, 3, 7, 9]]
+        @test condense_floor(m4, e4) isa FloorCondensation              # not processed, not edited
+        s4[1].section = ShellSection(; t = 0.25, E = _FL_E, ν = 0.2, ρ = 0.0)
+        msg4 = try condense_floor(m4, e4); "" catch err; sprint(showerror, err) end
+        @test occursin("never processed; call process!(model)", msg4)
+        @test !occursin("update!", msg4)
         # a tilted floor whose link releases some of the components on e1
         ht = _fl_floor(; tilt = 0.1, relk = 2, release = (true, false, false, false, false, false))
         @test_throws "releases some but not all" condense_floor(ht.m, ht.edge)

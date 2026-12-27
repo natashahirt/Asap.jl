@@ -171,14 +171,18 @@ floor passed later is an error, never a silent zero.
 struct ParameterSeed
     nodes::Vector{Tuple{Node, NTuple{3, Float64}}}
     frames::Vector{Tuple{Element, NTuple{9, Float64}}}
-    shells::Vector{Tuple{ShellTri3, _ShellSeed}}
+    _shells::Vector{Tuple{ShellTri3, _ShellSeed}}             # internal seed type: the keyword form is the input
     springs::Vector{Tuple{Spring, NTuple{6, Float64}}}
     loads::Vector{Tuple{AbstractLoad, NTuple{3, Float64}}}   # scalar magnitudes in slot 1
-    profiles::Vector{Tuple{TributaryLoad, _TribProfileSeed}} # profile part of a TributaryLoad seed
+    _profiles::Vector{Tuple{TributaryLoad, _TribProfileSeed}} # profile part of a TributaryLoad seed (internal, 0067 U-b)
     factor::Float64
+    # the keyword form is the only constructor: no positional one takes the internal types
+    ParameterSeed(; nodes = (), frames = (), shells = (), springs = (), loads = (), factor = 0.0) =
+        new(_seed_fields(nodes, frames, shells, springs, loads, factor)...)
 end
 
-function ParameterSeed(; nodes = (), frames = (), shells = (), springs = (), loads = (), factor = 0.0)
+# The fields of `ParameterSeed(; …)`, checked (its docstring).
+function _seed_fields(nodes, frames, shells, springs, loads, factor)
     ns = Tuple{Node, NTuple{3, Float64}}[]
     for pr in nodes
         v = pr.second
@@ -225,14 +229,13 @@ function ParameterSeed(; nodes = (), frames = (), shells = (), springs = (), loa
     allunique(objectid(first(x)) for x in ss) || throw(ArgumentError("ParameterSeed: a shell element is listed more than once."))
     allunique(objectid(first(x)) for x in ks) || throw(ArgumentError("ParameterSeed: a spring is listed more than once."))
     allunique(objectid(first(x)) for x in ls) || throw(ArgumentError("ParameterSeed: a load is listed more than once."))
-    seed = ParameterSeed(ns, fs, ss, ks, ls, ps, Float64(factor))
-    all(isfinite, (seed.factor, (v for x in ns for v in x[2])..., (v for x in fs for v in x[2])...,
+    all(isfinite, (Float64(factor), (v for x in ns for v in x[2])..., (v for x in fs for v in x[2])...,
                    (v for x in ss for v in _seed_values(x[2]))..., (v for x in ks for v in x[2])...,
                    (v for x in ls for v in x[2])...)) &&
         all(x -> all(isfinite, x[2].positions) && all(isfinite, x[2].widths) &&
                  all(isfinite, x[2].moment_positions) && all(m -> all(isfinite, m), x[2].moments), ps) ||
         throw(ArgumentError("ParameterSeed: seeds must be finite."))
-    return seed
+    return ns, fs, ss, ks, ls, ps, Float64(factor)
 end
 
 const _TRIB_SEED_KEYS = (:pressure, :positions, :widths, :moment_positions, :moments)
@@ -343,11 +346,11 @@ end
 _SeedIndex(s::ParameterSeed) = _SeedIndex(
     IdDict{Node, NTuple{3, Float64}}(x[1] => x[2] for x in s.nodes),
     IdDict{Element, NTuple{9, Float64}}(x[1] => x[2] for x in s.frames),
-    IdDict{ShellTri3, _ShellSeed}(x[1] => x[2] for x in s.shells),
+    IdDict{ShellTri3, _ShellSeed}(x[1] => x[2] for x in s._shells),
     IdDict{Spring, NTuple{6, Float64}}(x[1] => x[2] for x in s.springs),
     IdDict{AbstractLoad, NTuple{3, Float64}}(x[1] => x[2] for x in s.loads),
-    isempty(s.profiles) ? _NO_PROFILE_SEEDS :
-        IdDict{TributaryLoad, _TribProfileSeed}(x[1] => x[2] for x in s.profiles))
+    isempty(s._profiles) ? _NO_PROFILE_SEEDS :
+        IdDict{TributaryLoad, _TribProfileSeed}(x[1] => x[2] for x in s._profiles))
 
 const _ZERO3 = (0.0, 0.0, 0.0)
 _seed_of(idx::_SeedIndex, n::Node) = get(idx.nodes, n, _ZERO3)
@@ -398,7 +401,7 @@ function _touched_elements(ctx::_SensContext, s::ParameterSeed, where_)
         haskey(ctx.elem_pos, e) || throw(ArgumentError(
             "ParameterSeed: a seeded frame element (id :$(e.id)) is not in the $where_."))
     end
-    for (e, _) in s.shells
+    for (e, _) in s._shells
         haskey(ctx.elem_pos, e) || throw(ArgumentError(
             "ParameterSeed: a seeded shell element (id :$(e.id)) is not in the $where_."))
     end
@@ -413,7 +416,7 @@ function _touched_elements(ctx::_SensContext, s::ParameterSeed, where_)
     for (e, _) in s.frames
         push!(ks, ctx.elem_pos[e])
     end
-    for (e, _) in s.shells
+    for (e, _) in s._shells
         push!(ks, ctx.elem_pos[e])
     end
     for (e, _) in s.springs
@@ -814,7 +817,7 @@ end
 Check that `model.u` was solved from the loads as they are now: no edit is pending
 (proposal 0060 §2.7), and `model.u` was written by a linear solve of the current load
 generation. Otherwise, for example after `update!(model; loads_only = true)` without
-`solve!`, `u` belongs to older loads. Then every load must have a dF/dp
+a new solve, `u` belongs to older loads. Then every load must have a dF/dp
 (`_check_load_types`).
 """
 function _check_stored_loads(model)
@@ -822,7 +825,7 @@ function _check_stored_loads(model)
     model._u_generation == model._load_generation || throw(ArgumentError(
         "sensitivity: model.u was not solved from the current load assembly (the loads " *
         "were re-populated, e.g. by update!(model; loads_only = true), or u came from " *
-        "a non-linear solve). Call solve!(model) first."))
+        "a non-linear solve)."))
     return _check_load_types(model.loads)
 end
 
@@ -1056,7 +1059,7 @@ element, and the link terms (`_link_terms`). The load index is built only when a
 """
 function _sensitivity_state(model, f::StiffnessFactor, u::Vector{Float64}, seeds)
     _require_tangent_backend()
-    model.processed || throw(ArgumentError("sensitivity: process! and solve! the model first."))
+    model._processed || throw(ArgumentError("sensitivity: process! the model first."))
     _check_sens_factor(f, "sensitivity")
     length(u) == model.nDOFs || throw(DimensionMismatch(
         "sensitivity: u has length $(length(u)); the model has $(model.nDOFs) DOFs."))
@@ -1086,8 +1089,9 @@ offset's own derivative). The derivative is of the model at its current links.
 
 The result is the derivative at the solved state the caller passes: `f` a factor of the
 model's stiffness (`factor_stiffness(model)`, through its links; no `K_G`, shells kept) and `u`
-(m, rad; all `nDOFs`) the solution on it of the assembled loads, `model.u` after
-`solve!(model)` (one multi-RHS back-substitution on `f`; no new factorisation). Only the
+(m, rad; all `nDOFs`) the solution on it of the assembled loads, as
+`full_displacements(f, solve(f, load_matrix(model, f, [model.loads])))` (one multi-RHS
+back-substitution on `f`; no new factorisation). Only the
 elements a seed touches are checked for stale stiffness, so after any change to the
 model, re-process, re-solve and refactor before calling this. Requires `using
 ForwardDiff`. Throws for the unsupported load cases listed in `_dF_load` (each names the
@@ -1213,7 +1217,7 @@ function _basis_sens_setup(model::Model, f::StiffnessFactor,
                            basis::AbstractVector{<:AbstractVector{<:AbstractLoad}},
                            seeds::AbstractVector{ParameterSeed}, who::String)
     _require_tangent_backend()
-    model.processed || throw(ArgumentError("$who: process! the model first."))
+    model._processed || throw(ArgumentError("$who: process! the model first."))
     _check_sens_factor(f, who)
     _check_consumer_factor(f, model, who)
     nb = length(basis)
@@ -1298,7 +1302,7 @@ function displacement_adjoint(model::Model, f::StiffnessFactor,
         "displacement_adjoint: dJdu has length $(length(dJdu)); the model has $(model.nDOFs) DOFs."))
     length(u) == model.nDOFs || throw(DimensionMismatch(
         "sensitivity: u has length $(length(u)); the model has $(model.nDOFs) DOFs."))
-    model.processed || throw(ArgumentError("sensitivity: process! and solve! the model first."))
+    model._processed || throw(ArgumentError("sensitivity: process! the model first."))
     _check_stored_loads(model)
     # u_r = u[dofs] (G is the identity on retained DOFs); ∂J/∂u_r = Tᵀ ∂J/∂u (0061 §4.1);
     # J reads the full u, so a moved link's δ enters through g (c_λ = Kλ − g, §4.2).

@@ -8,6 +8,7 @@ refinement targets.
 
 using Test
 using Asap
+using Asap: get_nodes   # internal (0067: not exported)
 using Unitful
 using Random
 

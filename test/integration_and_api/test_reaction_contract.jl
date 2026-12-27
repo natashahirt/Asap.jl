@@ -17,7 +17,7 @@ end
 @testset "Restrained-DOF nodal-load reactions" begin
     @testset "mixed Model" begin
         model, loaded_support = _restrained_frame_model(Model)
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         assert_equilibrium(model)
         dofs = loaded_support.globalID[1:3]
         @test model.reactions[dofs] ≈ [-10.0, 20.0, -30.0]

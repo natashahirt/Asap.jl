@@ -76,7 +76,7 @@ function _pdelta_jacobian(model::Model, u::Vector{Float64})
     for el in model.frame_elements
         _pdelta_element!(rows, cols, vals, res, dPf, el, u, Kg, Kh, ws, eloads[el.elementID], dq)
     end
-    fr = model.freeDOFs
+    fr = model._freeDOFs
     Jn = model.S + sparse(rows, cols, vals, n, n)
     Fn = model._P .- model._Pf .- dPf
     if model._T !== nothing                          # the links' own term (0061 Q2, A-765)
@@ -239,7 +239,7 @@ elements' loads `eloads` and the full Jacobian `Jn`)."""
 function _pdelta_setup(model::Model, u::Vector{Float64}, seeds::AbstractVector{ParameterSeed},
                        who::String)
     _require_tangent_backend()
-    model.processed || throw(ArgumentError("$who: process! the model and run solve_pdelta! first."))
+    model._processed || throw(ArgumentError("$who: process! the model and run solve_pdelta! first."))
     _check_frames_only(model, who)
     length(u) == model.nDOFs || throw(DimensionMismatch(
         "$who: u has length $(length(u)); the model has $(model.nDOFs) DOFs."))
@@ -307,7 +307,7 @@ function _check_pdelta_rows(model::Model, rows::AbstractVector{RecoveryRow}, who
         row.quantity in _PDELTA_ROWS || throw(ArgumentError(
             "$who: row $r (:$(row.quantity)): only node, spring and frame-member rows are " *
             "defined on a P-Δ state (frames only, 0062 §5.2)."))
-        _check_row(model, model.freeDOFs, row, r, 0, who)
+        _check_row(model, model._freeDOFs, row, r, 0, who)
     end
     return nothing
 end

@@ -23,6 +23,7 @@ Plane assignment (per natural formulation): I3 = Iz ↔ (u_y, θz);  I2 = Iy ↔
 
 using Test
 using Asap
+using Asap: FixedFixed, FixedFree, FreeFixed, FreeFree   # internal (0067: not exported)
 using Unitful
 using LinearAlgebra
 

@@ -7,6 +7,7 @@
 # cantilever under UDL; (3) the single-case `displacement_tangent` on a one-column basis.
 
 using Test, Asap, LinearAlgebra, ForwardDiff, Random
+using Asap: demand_adjoint   # internal (0067: not exported)
 
 # ---------------------------------------------------------------------------------------
 # A 3-D portal with every member load type, a load on a support and a spring. Parameters
@@ -82,7 +83,7 @@ const _BT_NAMES = (:A_beam, :E_beam, :Iz_col, :Iy_col, :w_z, :p_trib, :F_x, :P_y
     seeds = [_bt_seed(m, n) for n in _BT_NAMES]
     dU = displacement_tangent(m, f, U, basis, seeds)
     dD = demand_tangent(m, f, rm, U, dU, basis, seeds)
-    @test size(dU) == (length(f._dofs), 3, length(seeds))
+    @test size(dU) == (length(solve_dofs(f)), 3, length(seeds))
     @test size(dD) == (length(rows), 3, length(seeds))
 
     @testset "finite differences: $(name)" for (j, name) in enumerate(_BT_NAMES)
@@ -121,14 +122,14 @@ const _BT_NAMES = (:A_beam, :E_beam, :Iz_col, :Iy_col, :w_z, :p_trib, :F_x, :P_y
 
     @testset "agrees with the single-case method on a one-column basis" begin
         ms, _, _ = _bt_portal()
-        solve!(ms)
+        Asap._first_order_state!(ms, "test")
         fs = factor_stiffness(ms)
         ss = [_bt_seed(ms, n) for n in _BT_NAMES]
         du1 = displacement_tangent(ms, fs, ms.u, ss)
         Us = solve(fs, load_matrix(ms, fs, [ms.loads]))
         dUs = displacement_tangent(ms, fs, Us, [ms.loads], ss)
         for j in eachindex(ss)
-            @test isapprox(dUs[:, 1, j], du1[fs._dofs, j]; rtol = 1e-12,
+            @test isapprox(dUs[:, 1, j], du1[solve_dofs(fs), j]; rtol = 1e-12,
                            atol = 1e-12 * maximum(abs, du1[:, j]))
         end
     end
@@ -246,14 +247,14 @@ end
     # changes only the summation order, a few eps of Σ|λ_i r_i| ≤ 1e-12·max|g|.
     @testset "agrees with the single-case method" begin
         ms, _, _ = _bt_portal()
-        solve!(ms)
+        Asap._first_order_state!(ms, "test")
         fs = factor_stiffness(ms)
         ss = [_bt_seed(ms, n) for n in _BT_NAMES]
         c = randn(Xoshiro(20261213), ms.nDOFs)
         gs = displacement_adjoint(ms, fs, ms.u, c, ss)
         split = [ms.loads[1:2], ms.loads[3:end]]
         Us = solve(fs, load_matrix(ms, fs, split))
-        gb = displacement_adjoint(ms, fs, Us, split, hcat(c[fs._dofs], c[fs._dofs]), ss)
+        gb = displacement_adjoint(ms, fs, Us, split, hcat(c[solve_dofs(fs)], c[solve_dofs(fs)]), ss)
         @test isapprox(gb, gs; rtol = 0, atol = 1e-12 * maximum(abs, gs))
         @test all(!iszero, gs)
     end

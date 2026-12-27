@@ -5,8 +5,9 @@ Global equilibrium check (Register A-11)
 `check_equilibrium` sums the applied loads from their definitions and the reactions
 (supports and grounded springs), forces and moments about the origin. These tests show
 it passes on correct models of every load type, and fails on load-assembly defects
-planted by a test-only fixture (the assembled P or Pf is altered after `process!`,
-src untouched), including a defect with zero net force and a nonzero net moment.
+planted by a test-only fixture (the load column is altered on the solve DOFs before the
+solve, src untouched), including a defect with zero net force and a nonzero net moment.
+Only the explicit form exists (0067 U-a: the model-state form is deleted).
 =#
 
 using Test
@@ -51,10 +52,17 @@ end
         TributaryLoad(e[5], [0.0, 0.25, 0.7, 1.0], [0.0, 1.2, 0.8, 0.3], 2.0e3, (1.0, 0.5, -0.2)),
     ]
 
+    # Process `model` and check its linear solve under its own loads (test_helpers.jl:
+    # `equilibrium`); `defect!` alters the load column before the solve.
+    chk(model; kw...) = (process!(model); equilibrium(model; kw...))
+    # The position of global DOF `g` among the solve DOFs.
+    at(dofs, g) = only(findall(==(g), dofs))
+    _err(f) = try f(); nothing catch e; e end
+    EQ = r"^AsapAnalysisError \(:equilibrium\)"
+
     @testset "Correct models pass" begin
         model, _, _ = frame_model()
-        solve!(model)
-        r = check_equilibrium(model)
+        r = chk(model)
         @test r.rtol == 1e-8
         @test norm(collect(r.force_residual)) <= 1e-8 * r.force_scale
         @test norm(collect(r.moment_residual)) <= 1e-8 * r.moment_scale
@@ -75,8 +83,7 @@ end
         sm = Model(vec(grid), shells,
             Asap.AbstractLoad[AreaLoad(shells, [1.0e3, -2.0e3, -5.0e3]),
                               NodeForce(grid[3, 2], [0.0, 0.0, -1.0e4])])
-        solve!(sm)
-        @test (check_equilibrium(sm); true)
+        @test (chk(sm); true)
     end
 
     @testset "Moments about the model, not the global origin" begin
@@ -85,19 +92,14 @@ end
         # a moment scale of ~1e6 m × the loads).
         far = (1.0e6, 1.0e6, 0.0)
         model, _, _ = frame_model(o = far)
-        solve!(model)
-        r = check_equilibrium(model)
+        r = chk(model)
         @test all(abs.(r.about .- (far[1] + 2.5, far[2] + 3.0, 2.25)) .< 1e-6)
         drop = n -> Asap.AbstractLoad[NodeForce(n[2], [3.0e3, -1.0e3, -2.0e3]),
                                       NodeMoment(n[3], [0.0, 1.0e3, 0.0])]
         model, nodes, _ = frame_model(o = far, loads_of = (n, e) -> drop(n))
-        solve!(model)
-        @test (check_equilibrium(model); true)
+        @test (chk(model); true)
         model, nodes, _ = frame_model(o = far, loads_of = (n, e) -> drop(n))
-        process!(model)
-        model._P[nodes[3].globalID[5]] = 0.0
-        solve!(model)
-        @test_throws r"^AsapAnalysisError \(:equilibrium\)" check_equilibrium(model)
+        @test_throws EQ chk(model; defect! = (F, d) -> (F[at(d, nodes[3].globalID[5])] -= 1.0e3))
     end
 
     @testset "Grounded springs are support reactions" begin
@@ -108,49 +110,36 @@ end
                       Asap.AbstractLoad[NodeForce(n2, [1.0e3, -2.0e3, -3.0e4]),
                                         NodeMoment(n2, [0.0, 0.0, 4.0e3])])
         add_springs!(model, Spring(n2; kx = 1.0e6, ky = 2.0e6, kz = 5.0e5, krx = 1.0e5, kry = 1.0e5, krz = 1.0e5))
-        solve!(model)
-        @test (check_equilibrium(model); true)
+        process!(model)
+        f = factor_stiffness(model)
+        basis = [AbstractLoad[model.loads...]]
+        U = solve(f, load_matrix(model, f, basis))
+        @test (check_equilibrium(model, f, U, basis); true)
         # The springs carry a real part of the load: without them the sums do not balance.
         # Injected past the edit log (the log would refuse the read first, 0060): this
         # mutant tests the check's arithmetic.
         empty!(parent(model.springs))
-        @test_throws r"^AsapAnalysisError \(:equilibrium\)" check_equilibrium(model)
-    end
-
-    # Test-only fixture: process the model, alter its assembled load vectors, and solve
-    # without reprocessing, as a load-assembly defect would.
-    function solve_with_defect!(model, defect!)
-        process!(model)
-        defect!(model)
-        solve!(model)
-        return model
+        @test_throws EQ check_equilibrium(model, f, U, basis)
     end
 
     @testset "Planted load-assembly defects fail" begin
-        # A doubled nodal force at a free DOF
+        # A doubled nodal force at a free DOF (the 3 kN of the NodeForce at n2, x)
         model, nodes, _ = frame_model()
-        @test_throws r"^AsapAnalysisError \(:equilibrium\)" solve_with_defect!(model,
-            m -> (m._P[nodes[2].globalID[1]] *= 2)) |> check_equilibrium
+        @test_throws EQ chk(model; defect! = (F, d) -> (F[at(d, nodes[2].globalID[1])] += 3.0e3))
 
-        # A load at a support DOF assembled with the wrong sign (it goes straight into
-        # the reaction, so only the definition-side sum can catch it)
-        model, nodes, _ = frame_model()
-        @test_throws r"^AsapAnalysisError \(:equilibrium\)" solve_with_defect!(model,
-            m -> (m._P[nodes[1].globalID[3]] *= -1)) |> check_equilibrium
-
-        # A member load whose fixed-end forces were assembled at half size
+        # A member load whose fixed-end forces were assembled at half size: F = p − pf,
+        # and load_vector of that load alone is −pf
         model, _, els = frame_model()
-        @test_throws r"^AsapAnalysisError \(:equilibrium\)" solve_with_defect!(model,
-            m -> (m._Pf[els[2].globalID] .*= 0.5)) |> check_equilibrium
+        @test_throws EQ chk(model; defect! = (F, d) ->
+            (F .-= 0.5 .* load_vector(model; loads = model.loads[4:4])[d]))
 
-        # A small defect: one component of one load off by 0.1 %
+        # A small defect: one component of one load off by 0.1 % (the −2 kN at n2, z)
         model, nodes, _ = frame_model()
-        @test_throws r"^AsapAnalysisError \(:equilibrium\)" solve_with_defect!(model,
-            m -> (m._P[nodes[2].globalID[3]] *= 1.001)) |> check_equilibrium
+        @test_throws EQ chk(model; defect! = (F, d) -> (F[at(d, nodes[2].globalID[3])] += 0.001 * -2.0e3))
 
         # The same models pass when no defect is planted
         model, _, _ = frame_model()
-        @test (check_equilibrium(solve_with_defect!(model, m -> nothing)); true)
+        @test (chk(model; defect! = (F, d) -> nothing); true)
     end
 
     @testset "Planted defects: shell-only Model" begin
@@ -162,23 +151,15 @@ end
             push!(shells, ShellTri3((a, b, c), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)), ShellTri3((a, c, d), ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)))
         end
         mk() = Model(vec(grid), shells, Asap.AbstractLoad[AreaLoad(shells, 4.0e3)])
-        sm = mk()
-        solve!(sm)
-        @test (check_equilibrium(sm); true)
-        sm = mk()
-        solve_with_defect!(sm, m -> (m._P[grid[2, 2].globalID[3]] *= 0.5))
-        @test_throws r"^AsapAnalysisError \(:equilibrium\)" check_equilibrium(sm)
+        @test (chk(mk()); true)
+        @test_throws EQ chk(mk(); defect! = (F, d) -> (F[at(d, grid[2, 2].globalID[3])] *= 0.5))
     end
 
     @testset "Moments are checked: zero net force, nonzero net moment" begin
         # A NodeMoment dropped from the assembly: the forces still balance.
         model, nodes, _ = frame_model()
-        solve_with_defect!(model, m -> (m._P[nodes[3].globalID[4:6]] .= 0.0))
-        err = try
-            check_equilibrium(model); nothing
-        catch e
-            e
-        end
+        err = _err(() -> chk(model; defect! = (F, d) ->
+            (F[[at(d, g) for g in nodes[3].globalID[4:6]]] .-= [1.5e3, -2.0e3, 0.5e3])))
         @test err isa AsapAnalysisError && err.kind === :equilibrium
         @test norm(collect(err.data.force_residual)) <= 1e-8 * err.data.force_scale
         @test norm(collect(err.data.moment_residual)) > 1e-3 * err.data.moment_scale
@@ -192,19 +173,12 @@ end
         els = Element[Element(n1, n2, sec), Element(n2, n3, sec), Element(n3, n4, sec)]
         couple() = Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, 5.0e3]),
                                      NodeForce(n3, [0.0, 0.0, -5.0e3])]
-        good = Model([n1, n2, n3, n4], els, couple())
-        solve!(good)
-        @test (check_equilibrium(good); true)
+        @test (chk(Model([n1, n2, n3, n4], els, couple())); true)
         bad = Model([n1, n2, n3, n4], els, couple())
-        solve_with_defect!(bad, m -> begin
-            m._P[n2.globalID[3]] -= 5.0e3        # the +5 kN at n2 ...
-            m._P[n3.globalID[3]] += 5.0e3        # ... assembled at n3 instead
-        end)
-        err = try
-            check_equilibrium(bad); nothing
-        catch e
-            e
-        end
+        err = _err(() -> chk(bad; defect! = (F, d) -> begin
+            F[at(d, n2.globalID[3])] -= 5.0e3        # the +5 kN at n2 ...
+            F[at(d, n3.globalID[3])] += 5.0e3        # ... assembled at n3 instead
+        end))
         @test err isa AsapAnalysisError && err.kind === :equilibrium
         @test norm(collect(err.data.force_residual)) <= 1e-8 * err.data.force_scale
         # The moment residual is the misplaced couple: 5 kN × 2 m about the global x axis.
@@ -212,16 +186,14 @@ end
     end
 
     @testset "Refused inputs throw, never skipped" begin
-        # Not processed
-        model, _, _ = frame_model()
-        @test_throws ArgumentError check_equilibrium(model)
-
-
         # A load type without a resultant definition
         model, _, _ = frame_model()
-        solve!(model)
-        push!(model.loads, _NoResultantLoad(:mystery))
-        @test_throws ArgumentError check_equilibrium(model)
+        process!(model)
+        f = factor_stiffness(model)
+        basis = [AbstractLoad[model.loads...]]
+        U = solve(f, load_matrix(model, f, basis))
+        @test_throws ArgumentError check_equilibrium(model, f, U,
+                                                     [AbstractLoad[model.loads..., _NoResultantLoad(:mystery)]])
 
         # Axial offsets: refused by the constructor and, since 0060, by the assignment
         # (it used to be accepted on the field and refused here). Transverse offsets are
@@ -231,42 +203,78 @@ end
         n2 = Node([4.0, 0.0, 0.0], :fixed)
         el = Element(n1, n2, sec; eccentricity = (0.0, 0.0, 0.0, 0.3))
         model = Model([n1, n2], Element[el], Asap.AbstractLoad[LineLoad(el, [0.0, 0.0, -1.0e3])])
-        solve!(model)
-        @test (check_equilibrium(model); true)
+        @test (chk(model); true)
         @test_throws ArgumentError (el.eccentricity = (0.2, 0.0, 0.0, 0.3))
         @test el.eccentricity === (0.0, 0.0, 0.0, 0.3)
-
-        # Reactions not written by a linear solve: P-Δ, and partial post-processing
-        model, _, _ = frame_model()
-        solve_pdelta!(model)
-        @test_throws ArgumentError check_equilibrium(model)
-        # A P-Δ run that throws partway (a non-finite load makes the first P-Δ factorization
-        # singular, after the linear solve succeeded) leaves the model refused.
-        n1 = Node([0.0, 0.0, 0.0], :fixed)
-        n2 = Node([0.0, 0.0, 4.0], :free)
-        pm = Model([n1, n2], Element[Element(n1, n2, sec)],
-                   Asap.AbstractLoad[NodeForce(n2, [1.0e3, 0.0, -1.0e4]), NodeForce(n2, [0.0, NaN, 0.0])])
-        @test_throws Exception solve_pdelta!(pm)
-        @test_throws ArgumentError check_equilibrium(pm)
-        model, _, _ = frame_model()
-        solve!(model; postprocess = :elements)
-        @test_throws ArgumentError check_equilibrium(model)
-        solve!(model)                                   # a full solve makes it checkable
-        @test (check_equilibrium(model); true)
     end
 
-    @testset "Stale reactions fail loudly" begin
-        # A load changed and re-assembled after the solve: the reactions belong to the old
-        # loads, so the sums do not balance.
-        model, _, _ = frame_model()
-        solve!(model)
-        model.loads[1].value = [6.0e3, -1.0e3, -2.0e3]
-        update!(model; loads_only = true)
-        # 0060 §2.7a: the solved state is refused before any sum is formed
-        @test_throws r"solved state" check_equilibrium(model)
-        # the check's own arithmetic still catches stale reactions (past the generation)
-        model._u_generation = model._load_generation
-        @test_throws r"^AsapAnalysisError \(:equilibrium\)" check_equilibrium(model)
+    @testset "A load at a support DOF: reaction −(P + Q), an independent statics oracle" begin
+        # Replaces the model form's planted "support load with the wrong sign" (0067 U-a: F
+        # holds the solve DOFs only, so it cannot be planted there). A cantilever loaded at
+        # its tip (P) and at its fixed node (Q): the support's z reaction is −(P + Q), from
+        # statics alone, and the recovery map's reaction (the kernel the check shares) must
+        # equal it; with the support load's sign wrong it would read −(P − Q).
+        n1 = Node([0.0, 0.0, 0.0], :fixed)
+        n2 = Node([4.0, 0.0, 0.0], :free)
+        P, Q = -3.0e3, -7.0e2                                          # N, z
+        model = Model([n1, n2], Element[Element(n1, n2, sec)],
+                      Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, P]), NodeForce(n1, [0.0, 0.0, Q])])
+        process!(model)
+        f = factor_stiffness(model)
+        basis = [AbstractLoad[model.loads...]]
+        U = solve(f, load_matrix(model, f, basis))
+        rows = [RecoveryRow(:reaction, 1, 3, 0.0), RecoveryRow(:reaction, 1, 5, 0.0)]
+        D = demands!(zeros(2, 1), recovery_map(model, f, rows, basis), f, U)
+        @test D[1, 1] ≈ -(P + Q) rtol = 1e-12
+        @test D[2, 1] ≈ P * 4.0 rtol = 1e-12                            # My = −(x × F)_y = x·F_z
+        @test (check_equilibrium(model, f, U, basis); true)
+    end
+
+    @testset "the state solve_buckling! and solve_pdelta! write is in equilibrium" begin
+        # A sway portal under heavy gravity and a lateral load, a load on a support node too.
+        function portal()
+            a = Node([0.0, 0.0, 0.0], :fixed); b = Node([0.0, 0.0, 4.0], :free)
+            c = Node([5.0, 0.0, 4.0], :free); d = Node([5.0, 0.0, 0.0], :fixed)
+            m = Model([a, b, c, d], Element[Element(a, b, sec), Element(b, c, sec), Element(c, d, sec)],
+                      Asap.AbstractLoad[NodeForce(b, [2.0e4, 0.0, -8.0e5]), NodeForce(c, [0.0, 0.0, -8.0e5]),
+                                        NodeForce(a, [1.0e3, 0.0, -2.0e3])])
+            process!(m)
+            return m
+        end
+        # Σ forces and Σ moments of reactions and loads (all NodeForces), about the node
+        # positions (+ u when `deformed`), and the gross force scale.
+        function balance(m; deformed)
+            F = zeros(3); M = zeros(3); W = 0.0
+            for n in m.nodes
+                g = n.globalID
+                x = collect(n.position) .+ (deformed ? m.u[g[1:3]] : zeros(3))
+                fn = m.reactions[g[1:3]]; W += norm(fn)
+                for l in m.loads
+                    l.node === n && (fn = fn .+ l.value; W += norm(l.value))
+                end
+                F .+= fn; M .+= cross(x, fn) .+ m.reactions[g[4:6]]
+            end
+            return F, M, W
+        end
+        # solve_buckling!: the first-order state, equal to the explicit solve, in equilibrium
+        m = portal()
+        solve_buckling!(m)
+        f = factor_stiffness(m); basis = [AbstractLoad[m.loads...]]
+        U = solve(f, load_matrix(m, f, basis))
+        @test m.u[solve_dofs(f)] ≈ U[:, 1] rtol = 1e-12
+        F, M, W = balance(m; deformed = false)
+        @test norm(F) <= 1e-12 * W && norm(M) <= 1e-12 * W * 5.0
+        @test (check_equilibrium(m, f, U, basis); true)
+        # solve_pdelta!: forces balance exactly; moments balance about the deformed positions
+        # to second order in the sway (the linearised P-Δ), not about the undeformed ones,
+        # where the residual is the P·Δ moment (≈ 7 kN·m here)
+        m = portal()
+        solve_pdelta!(m)
+        F, M0, W = balance(m; deformed = false)
+        _, Md, _ = balance(m; deformed = true)
+        @test norm(F) <= 1e-12 * W
+        @test norm(M0) > 1e3                                             # the P·Δ moment is real
+        @test norm(Md) <= 1e-2 * norm(M0)
     end
 
     @testset "Rigid links: internal, self-equilibrated" begin
@@ -279,12 +287,11 @@ end
         model = Model([a, b, c, base], els,
             Asap.AbstractLoad[NodeForce(b, [1.0e3, 2.0e3, -5.0e3]), LineLoad(els[1], [0.0, 0.0, -1.0e3])])
         push!(model.links, RigidLink(a, b))
-        solve!(model)
-        @test (check_equilibrium(model); true)
+        @test (chk(model); true)
 
-        # Master a support: the reactions written by `solve!(model)` of a linked model include the force
-        # the link carries into the supported master, (Gᵀ(S·u − F)) at the fixed DOFs.
-        # Found by this check (Register A-11, broken until then); fixed by A-40.
+        # Master a support: the reactions include the force the link carries into the
+        # supported master, (Gᵀ(S·x − F)) at the fixed DOFs. Found by this check
+        # (Register A-11, broken until then); fixed by A-40.
         a = Node([0.0, 0.0, 0.0], :fixed)
         b = Node([0.0, 0.0, 0.5], :free)
         c = Node([4.0, 0.0, 0.5], :fixed)
@@ -292,25 +299,20 @@ end
         model = Model([a, b, c], els,
             Asap.AbstractLoad[NodeForce(b, [1.0e3, 2.0e3, -5.0e3]), LineLoad(els[1], [0.0, 0.0, -1.0e3])])
         push!(model.links, RigidLink(a, b))
-        solve!(model)
-        @test (check_equilibrium(model); true)
+        @test (chk(model); true)
     end
 
     @testset "the :equilibrium AsapAnalysisError message names the residuals" begin
         model, nodes, _ = frame_model()
-        solve_with_defect!(model, m -> (m._P[nodes[2].globalID[1]] *= 2))
-        msg = try
-            check_equilibrium(model); ""
-        catch e
-            sprint(showerror, e)
-        end
+        e = _err(() -> chk(model; defect! = (F, d) -> (F[at(d, nodes[2].globalID[1])] += 3.0e3)))
+        msg = e === nothing ? "" : sprint(showerror, e)
         @test occursin("AsapAnalysisError (:equilibrium)", msg)
         @test occursin("Force residual", msg) && occursin("moment residual", msg)
     end
 end
 
-# The pure path (A-11 for the A-8 solve the engine calls): check_equilibrium(model, f, U,
-# basis), one balance per basis column, nothing read from model.reactions/u/loads.
+# Several basis columns (A-11 for the A-8 solve the engine calls): one balance per
+# column, nothing read from model.reactions/u/loads.
 @testset "Equilibrium check on the pure path (A-11)" begin
     sec = Section(; A = 1.0e-2, E = 200e9, G = 80e9, Iz = 1.0e-4, Iy = 2.0e-4, J = 1.0e-5, ρ = 7850.0)
     """A 3-D portal: every element load type, a load on a support node, a spring."""
@@ -343,12 +345,6 @@ end
     res = check_equilibrium(m, f, U, basis)
     @test length(res) == 3
     @test all(_norm(r.force_residual) <= 1e-8 * r.force_scale for r in res)
-
-    # Agrees with the model path on the same loads (independent reactions: reactions!).
-    solve!(m)
-    mp = check_equilibrium(m)
-    @test _norm(res[1].force_residual .- mp.force_residual) <= 1e-8 * mp.force_scale
-    @test res[1].force_scale ≈ mp.force_scale rtol = 1e-12
 
     # Wrong displacements (one column 0.1 % off): that column fails, named.
     Ub = copy(U); Ub[:, 2] .*= 1.001

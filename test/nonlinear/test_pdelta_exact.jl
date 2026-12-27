@@ -55,9 +55,9 @@ end
 """The fixed-point P-Δ of `solve_pdelta!` with the cubic K_G; returns u and the A-469 end
 forces of every element."""
 function _pe_cubic_pdelta!(m; tol = 1e-10, max_iter = 200)
-    solve!(m)
-    fr = m.freeDOFs
-    F = m._P[fr] .- m._Pf[fr]
+    Asap._first_order_state!(m, "test")
+    fr = m._freeDOFs
+    F = load_vector(m)[fr]
     uprev = copy(m.u)
     for _ in 1:max_iter
         Kg, _ = _pe_cubic_Kg(m)
@@ -177,8 +177,8 @@ function _pe_compare(spec, ns)
     ml = length(spec) > 4 ? spec[5] : ()
     m1, _ = _pe_frame(xyz, fix, mem, ld, 1, ml)
     solve_pdelta!(m1; max_iter = 200, tol = 1e-13)
-    fr = m1.freeDOFs
-    F = m1._P[fr] .- m1._Pf[fr] .- Asap._pdelta_load_shift!(m1, false)[fr]   # P − Pf(N) (0062 §3)
+    fr = m1._freeDOFs
+    F = load_vector(m1)[fr] .- Asap._pdelta_load_shift!(m1, false)[fr]   # P − Pf(N) (0062 §3)
     @test norm(((m1.S + assemble_geometric_stiffness(m1)) * m1.u)[fr] - F) <= 1e-8 * norm(F)
     g = reduce(vcat, [m1.nodes[i].globalID for i in eachindex(xyz)])
     u1 = m1.u[g]
@@ -247,6 +247,6 @@ end
         err = try solve_pdelta!(held(1.02 * Pc(L)); max_iter = 20); nothing catch e; e end
         @test err isa AsapAnalysisError && err.kind == :indefinite
         @test occursin("frame element", err.message) && occursin("elementID = 1", err.message)
-        @test_throws AsapAnalysisError assemble_geometric_stiffness(begin m = held(1.02 * Pc(L)); solve!(m); m end)
+        @test_throws AsapAnalysisError assemble_geometric_stiffness(begin m = held(1.02 * Pc(L)); Asap._first_order_state!(m, "test"); m end)
     end
 end

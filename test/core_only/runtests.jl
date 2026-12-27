@@ -7,6 +7,7 @@
 
 using Test
 using Asap
+using Asap: get_nodes   # internal (0067: not exported)
 
 _loaded(name) = any(k -> k.name == name, keys(Base.loaded_modules))
 
@@ -28,7 +29,7 @@ _loaded(name) = any(k -> k.name == name, keys(Base.loaded_modules))
         n2 = Node([L, 0.0, 0.0], :free)
         el = Element(n1, n2, Section(; A = 1.0e-3, E = E, G = G, Iz = I, Iy = I, J = 2.0e-5, ρ = 7850.0))
         m = Model([n1, n2], [el], AbstractLoad[NodeForce(n2, [0.0, 0.0, -P])])
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         @test n2.displacement[3] ≈ -P * L^3 / (3 * E * I) rtol = 1e-10
         @test n1.reaction[3] ≈ P rtol = 1e-12
     end
@@ -46,7 +47,7 @@ _loaded(name) = any(k -> k.name == name, keys(Base.loaded_modules))
         @test patch.center == (3.0, 2.0)
         slab = Shell(corners, sec; edge_support_type = :pinned, target_edge_length = 0.5, interior_patches = [patch])
         model = Model(get_nodes(slab), slab, AbstractLoad[AreaLoad(slab, q)])
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         Rz = sum(n.reaction[3] for n in get_nodes(slab))
         @test Rz ≈ q * 24.0 rtol = 1e-9
         @test any(s -> s.section.t == 0.4, slab)   # the patch section is used

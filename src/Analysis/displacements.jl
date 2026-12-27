@@ -566,8 +566,7 @@ end
 for the displacement vector `u` of one load case and that case's `loads`.
 Profiles of separate cases on the same stiffness add station by station.
 
-`u` is the caller's: the model need not have been `solve!`d (a `u` from `solve(f, F)`
-is accepted). Any edit of the model not followed by `update!`/`process!` is refused, and
+`u` is the caller's: a `u` from `solve(f, F)` and `full_displacements` is accepted. Any edit of the model not followed by `update!`/`process!` is refused, and
 `u` must have `model.nDOFs` entries (proposal 0060 §2.7a, amended: user, 18 Dec 2026).
 """
 function element_deflection_profiles(model::Model,

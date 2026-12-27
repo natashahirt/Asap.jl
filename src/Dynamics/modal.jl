@@ -50,7 +50,7 @@ into `M`, sparse or dense, and returns it). Elements are added in model order (f
 elements, then shell elements).
 
 # Arguments
-- `model`: Processed structural model
+- `model`: a processed model (a model never processed is refused with an `ArgumentError`)
 - `type::MassMatrixType`: Mass matrix formulation (default: `MASS_CONSISTENT`)
 
 # Returns
@@ -64,6 +64,9 @@ end
 function assemble_mass_matrix!(M::Union{SparseMatrixCSC{Float64}, Matrix{Float64}},
                                model::Model;
                                type::MassMatrixType = MASS_CONSISTENT)
+    # Break-it B1: the element ids are unassigned before process!, and the scatter writes through them
+    model._processed || throw(ArgumentError(
+        "assemble_mass_matrix!: the model was never processed; call process!(model) first."))
     _check_synced(model._log, _VALUES, "assemble_mass_matrix")   # 0060 §2.7
     for element in model.frame_elements
         _add_element_mass!(M, element, type)
@@ -93,9 +96,14 @@ Result container for modal analysis.
 
 `count` eigenvalues lie below `bound` and the result holds the lowest `length(omegas)` of
 them, so none below `bound` is missing when `count == length(omegas)`. `bound` sits above
-the cluster of the last mode (relative gap `_EIG_CLUSTER_RTOL`, `_eig_certificate`): when
+the cluster of the last mode (relative gap `_EIG_CLUSTER_RTOL`, `_certified_lowest`): when
 `count == length(omegas)` the last mode's upper neighbour is more than that gap away.
 `bound = Inf` when every mode of the pencil is in the result.
+
+Accuracy (critic A-1 on 0066): 1/(16ε) ≈ 2.8e14 is the solve's count threshold, not an
+accuracy threshold. A mode it returns has relative error in ω² of order ε·ω²ᵢ/ω²₁, which grows
+with the spread of the spectrum (2.5e-4 measured at ω²ᵢ/ω²₁ = 8.4e13); asking for modes past
+the threshold throws `:nonconvergence` with reason `:unresolved`.
 
 Frequencies and periods are not stored (0067 D-3): f = ω/2π in Hz (`omegas ./ (2π)`, what
 [`natural_frequencies`](@ref) returns) and T = 1/f in s; the number of modes is
@@ -107,26 +115,6 @@ struct ModalResult
     mass_type::MassMatrixType      # Mass formulation used
     bound::Float64                 # certified bound on ω² [rad²/s²] (0066 §2.7)
     count::Int                     # eigenvalues ω² in [0, bound)
-end
-
-"""
-    _eig_certificate(λ, k, λtop) -> (bound, count)
-
-The certificate of the `k` lowest of the ascending eigenvalues `λ` (proposal 0066 §2.2
-step 4, §2.7), `λ` holding every eigenvalue of the problem below `λtop`: `j` is the first
-index ≥ `k` with `λ[j+1] ≥ λ[j](1 + 4·_EIG_CLUSTER_RTOL)`, and `bound = λ[j](1 +
-2·_EIG_CLUSTER_RTOL)`, between `λ[j]` and `λ[j+1]`, `count = j` (exactly the eigenvalues
-below `bound`). When the cluster of `λ[k]` runs to the end of `λ` (or `k = length(λ)`),
-`(λtop, length(λ))`; so also for `k = 0` (nothing asked, or no eigenvalue).
-"""
-function _eig_certificate(λ::AbstractVector{Float64}, k::Int, λtop::Float64)
-    0 <= k <= length(λ) || throw(ArgumentError("_eig_certificate: k = $k outside 0:$(length(λ))"))
-    j = k
-    while j >= 1 && j < length(λ) && λ[j + 1] < λ[j] * (1 + 4 * _EIG_CLUSTER_RTOL)
-        j += 1
-    end
-    (j == 0 || j == length(λ)) && return λtop, length(λ)
-    return λ[j] * (1 + 2 * _EIG_CLUSTER_RTOL), j
 end
 
 # =============================================================================
@@ -147,10 +135,17 @@ Perform eigenvalue analysis to find natural frequencies and mode shapes.
 - `ModalResult`: the angular frequencies, the mode shapes, the mass formulation and the
   certificate (`bound`, `count`)
 
-Throws `ArgumentError` unless `1 ≤ n_modes ≤` the number of free DOFs, and an
-[`AsapAnalysisError`](@ref) of kind `:mechanism` when any of the first `n_modes`
-eigenvalues ω² is ≤ 1e-10 rad²/s² (a rigid-body mode or a negative stiffness) or a mode
-carries no mass. It never returns fewer or other modes than asked (register F-2).
+The solve is sparse and certified (proposal 0066): Krylov–Schur on the stiffness factor,
+and an inertia count of `K − bound·M` (SPRAL SSIDS) that proves `count` eigenvalues lie below
+`bound` (the result's certificate). A lumped mass with massless DOFs (zero rotary inertia)
+is accepted: the pencil then has r finite eigenvalues, r the number of reduced DOFs with
+mass.
+
+Throws `ArgumentError` unless `1 ≤ n_modes ≤ r` (r the free DOFs, less the massless ones),
+an [`AsapAnalysisError`](@ref) of kind `:mechanism` when the free stiffness is singular
+(the factor names the DOFs; its relative pivot test decides a mechanism, not the size of
+ω²: 0066 §2.7), or a mode carries no mass, and of kind `:nonconvergence` when the solve cannot
+certify its result. It never returns fewer or other modes than asked (register F-2).
 Throws `ArgumentError` when an element's stored geometry differs from its nodes (a node
 moved without `update!`/`process!`; register A-38): `S` and the mass would describe the
 old geometry.
@@ -169,8 +164,8 @@ println("First natural frequency: \$(result.omegas[1] / 2π) Hz")
 """
 function modal_analysis(model::Model; n_modes::Int = 6,
                         mass_type::MassMatrixType = MASS_CONSISTENT)
-    if !model.processed
-        error("Model must be processed before modal analysis. Call process!(model) first.")
+    if !model._processed
+        throw(ArgumentError("modal_analysis: the model must be processed first; call process!(model)."))
     end
     _check_synced(model._log, _VALUES, "modal_analysis")   # S and the mass hold the inputs (0060)
     red = _eigen_reduction(model)                            # through the links (0061 §3.1)
@@ -178,7 +173,8 @@ function modal_analysis(model::Model; n_modes::Int = 6,
     n_free = length(red.dofs)
     
     if n_free == 0
-        error("No free DOFs in model - cannot perform modal analysis")
+        throw(ArgumentError("modal_analysis: the model has no free DOFs (every DOF is fixed or tied); " *
+                            "there are no modes."))   # 0067 R-2 (i): bad input
     end
     
     # F-2: never return fewer modes than asked.
@@ -186,48 +182,55 @@ function modal_analysis(model::Model; n_modes::Int = 6,
         "modal_analysis: n_modes = $n_modes, but the model has $n_free free DOFs (not tied by a link); ask for " *
         "1 to $n_free modes."))
     
-    # Reduced stiffness and mass (free DOFs, through the links)
-    K_ff = Matrix(_reduce_pencil(red, model.S))
-    M_full = zeros(model.nDOFs, model.nDOFs)
-    assemble_mass_matrix!(M_full, model; type=mass_type)
-    M_ff = _reduce_pencil(red, M_full)
-    
-    # Solve generalized eigenvalue problem: K*φ = ω²*M*φ
-    # Make matrices symmetric (numerical symmetry)
-    K_sym = Symmetric(0.5 * (K_ff + K_ff'))
-    M_sym = Symmetric(0.5 * (M_ff + M_ff'))
-    
-    # Solve generalized eigenvalue problem
-    eigvals, eigvecs = eigen(K_sym, M_sym)
-    
-    # F-2: a non-positive eigenvalue (ω² ≤ 1e-10 rad²/s²) among the first n_modes is a
-    # rigid-body mode or a negative stiffness: the model is a mechanism, so throw rather
-    # than skip it and return other modes in its place.
-    nbad = count(λ -> !(λ > 1e-10), view(eigvals, 1:n_modes))
-    nbad == 0 || throw(AsapAnalysisError(:mechanism,
-        "modal_analysis: $nbad of the first $n_modes eigenvalues ω² are ≤ 1e-10 rad²/s² " *
-        "(smallest $(eigvals[1])): the free stiffness is singular or indefinite, a mechanism " *
-        "or rigid-body mode. factor_stiffness(model) names the DOFs.",
-        (dofs = Int[], nodes = Int[], local_dofs = Int[])))
-    mode_idx = 1:n_modes
-    
-    omega_sq = eigvals[mode_idx]
-    omegas = sqrt.(omega_sq)               # Angular frequencies [rad/s]
-    
-    # Extract mode shapes and expand to full DOF vector
-    mode_shapes_full = _expand(red, eigvecs[:, mode_idx], model.nDOFs)   # φ = T φ_r
+    # The factor of the reduced stiffness (through the links; a mechanism throws, naming the
+    # DOFs) and the reduced mass. Massless DOFs are the exactly-zero rows of M_r.
+    f = factor_stiffness(model)
+    K_r = _reduce_pencil(red, model.S)
+    M_full = assemble_mass_matrix(model; type = mass_type)
+    M_r = _reduce_pencil(red, M_full)
+    massless = _massless_dofs(M_r)
+    r_mass = n_free - length(massless)
+    n_modes <= r_mass || throw(ArgumentError(
+        "modal_analysis: n_modes = $n_modes, but only $r_mass of the $n_free free DOFs carry " *
+        "mass (massless: global DOFs $(red.dofs[massless])), so the model has $r_mass modes; " *
+        "ask for 1 to $r_mass."))
+
+    # The certified solve (0066 §2.2): the n_modes lowest ω², certificate (bound, cnt).
+    eigvals, Φ_r, bound, cnt = _certified_lowest(f._F, K_r, M_r, n_modes, Inf, r_mass,
+                                                 "modal_analysis")
+
+    # F-2, a mechanism, is decided by the stiffness factor above, not by the size of ω²
+    # (0066 §2.7): `factor_stiffness` throws `:mechanism` unless every Cholesky pivot d of
+    # K_r has d² ≥ PIVOT_RTOL·K_pp, a test free of the model's units and scale. With K_r
+    # positive definite and M_r ⪰ 0, every mode that carries mass has
+    # ω² = φᵀK_rφ / φᵀM_rφ > 0, however small (a soft, heavy model: seed 20261285783708,
+    # ω² = 7e-17 rad²/s²). A computed ω² ≤ 0 would contradict the certified factor: throw.
+    all(>(0), eigvals) || throw(AsapAnalysisError(:nonconvergence, "modal_analysis: ω² = " *
+        "$(eigvals[1]) ≤ 0 although the stiffness factor is positive definite; the eigen " *
+        "solve failed (0066 §2.7).", _eig_data(:nonpositive, count(>(0), eigvals), cnt, bound)))
+    omegas = sqrt.(eigvals)                # Angular frequencies [rad/s]
+
+    # Expand the mode shapes to the full DOF vector
+    mode_shapes_full = _expand(red, Φ_r, model.nDOFs)   # φ = T φ_r
     
     # Normalize mode shapes (mass normalization: φᵀMφ = 1)
     for i in 1:n_modes
         φ = mode_shapes_full[:, i]
-        mass_norm = sqrt(φ' * M_full * φ)
-        mass_norm > 1e-10 || throw(AsapAnalysisError(:mechanism,
-            "modal_analysis: mode $i has φᵀMφ = $(mass_norm^2) (≤ 1e-20): it carries no mass " *
-            "and cannot be mass-normalised (F-2).", (dofs = Int[], nodes = Int[], local_dofs = Int[])))
+        # relative (0066 §2.7 D5): φᵀMφ against the size of its own terms, |φ|ᵀ|M||φ|, so a
+        # stiff, light model's φᵀMφ = 1/ω² (K-orthonormal φ) is not taken for no mass. Each
+        # term M_ij φ_i φ_j has the same units, so the test is unit-invariant (‖φ‖² would add
+        # m² to rad²). A mode of finite ω² has φᵀMφ = φᵀKφ/ω² > 0 exactly, so this is a
+        # backstop; for a lumped M, |φ|ᵀ|M||φ| = φᵀMφ and it rejects only zero.
+        mass2 = φ' * M_full * φ
+        terms = abs.(φ)' * abs.(M_full) * abs.(φ)
+        mass2 > _EIG_GHOST * terms || throw(AsapAnalysisError(:mechanism,
+            "modal_analysis: mode $i has φᵀMφ = $mass2, at or below $(_EIG_GHOST) of its terms' " *
+            "size $terms: it carries no mass and cannot be mass-normalised (F-2).",
+            (dofs = Int[], nodes = Int[], local_dofs = Int[])))
+        mass_norm = sqrt(mass2)
         mode_shapes_full[:, i] ./= mass_norm
     end
     
-    bound, cnt = _eig_certificate(eigvals, n_modes, Inf)   # every eigenvalue is known (dense)
     return ModalResult(omegas, mode_shapes_full, mass_type, bound, cnt)
 end
 
@@ -245,18 +248,6 @@ function natural_frequencies(model::Model;
                             mass_type::MassMatrixType = MASS_CONSISTENT)
     result = modal_analysis(model; n_modes=n_modes, mass_type=mass_type)
     return result.omegas ./ (2π)
-end
-
-"""
-    mode_shapes(model; n_modes=6, mass_type=MASS_CONSISTENT)
-
-Convenience function to get just the mode shape vectors.
-"""
-function mode_shapes(model::Model; 
-                    n_modes::Int = 6,
-                    mass_type::MassMatrixType = MASS_CONSISTENT)
-    result = modal_analysis(model; n_modes=n_modes, mass_type=mass_type)
-    return result.mode_shapes
 end
 
 # =============================================================================
@@ -289,11 +280,13 @@ free and 314 kg in all, for a 0.3 m bottom member). Under a lumped (diagonal) ma
 cantilever has `total = ρAL/2` along each axis.
 
 Throws `ArgumentError` when the shapes are not mass-orthonormal or not eigenpairs of the
-model as it is now (a result from another model state), or `M_ff` is not positive definite.
+model as it is now (a result from another model state), or the reduced mass on its DOFs with
+mass is not positive definite. Massless DOFs (a lumped mass without rotary inertia) are
+accepted: the total is `bᵀ M_r⁺ b` (proposal 0066 §5.2).
 """
 function modal_participation(model::Model, r::ModalResult)
     M, B, F, red = _participation_state(model, r, "modal_participation")
-    fr = model.freeDOFs                             # φ is zero on the supports
+    fr = model._freeDOFs                             # φ is zero on the supports
     Γ = transpose(r.mode_shapes[fr, :]) * B[fr, :]
     Br = _reduce(red, B)
     total = vec(sum(Br .* (F \ Br); dims = 1))
@@ -309,10 +302,10 @@ function _ground_influence(model::Model)
     return Rg
 end
 
-"""Checks of a participation call; returns the mass, `B = M·r` (nDOFs × 3), the
-Cholesky factor of the reduced `M_ff` and the reduction (`_eigen_reduction`)."""
+"""Checks of a participation call; returns the mass, `B = M·r` (nDOFs × 3), the solve with
+the reduced mass (`_MassSolve`) and the reduction (`_eigen_reduction`)."""
 function _participation_state(model::Model, r::ModalResult, who::String)
-    model.processed || throw(ArgumentError("$who: process! the model and run modal_analysis first."))
+    model._processed || throw(ArgumentError("$who: process! the model and run modal_analysis first."))
     _check_synced(model._log, _VALUES, who)   # the mass holds the inputs (0060 §2.7)
     size(r.mode_shapes) == (model.nDOFs, length(r.omegas)) || throw(DimensionMismatch(
         "$who: the result's mode shapes are $(size(r.mode_shapes)); the model has $(model.nDOFs) DOFs."))
@@ -324,8 +317,53 @@ function _participation_state(model::Model, r::ModalResult, who::String)
     for i in 1:length(r.omegas)
         _check_eigenpair(Kf, Mf, nK, nM, r.omegas[i]^2, r.mode_shapes[red.dofs, i], who, "mode", i)
     end
-    F = cholesky(Symmetric(Matrix(Mf)); check = false)
-    issuccess(F) || throw(ArgumentError(
-        "$who: the free-DOF mass M_ff is not positive definite (a DOF without mass)."))
-    return M, M * _ground_influence(model), F, red
+    B = M * _ground_influence(model)
+    return M, B, _MassSolve(Mf, _reduce(red, B), who), red
 end
+
+"""
+    _MassSolve(M_r, B_r, who)
+
+`S \\ X`: a solution `C` of `M_r C = X` for a positive semi-definite reduced mass `M_r` whose
+singular part is its massless DOFs (exactly-zero rows; 0066 §5.2): zero there, the sparse
+Cholesky solve on the rest. `X` must be zero on the massless rows, as `B_r = TᵀMr` is (a zero
+diagonal entry of the PSD `TᵀMT` makes its row of `TᵀM` zero), so `XᵀC = XᵀM_r⁺X`: the
+all-modes total. Throws when the massive block is not positive definite or its Cholesky
+pivot ratio is below ε/`_EIG_RESULT_RTOL` (interim guards, 0066 §5.2; critic B2).
+"""
+struct _MassSolve{TF}
+    massless::Vector{Int}
+    keep::Vector{Int}
+    F::TF
+end
+function _MassSolve(Mf::SparseMatrixCSC{Float64, Int}, Br::AbstractMatrix{Float64}, who::String)
+    massless = _massless_dofs(Mf)
+    keep = setdiff(1:size(Mf, 1), massless)
+    all(iszero, view(Br, massless, :)) || throw(ArgumentError(
+        "$who: the ground-motion load is nonzero on a massless DOF, which a positive " *
+        "semi-definite mass excludes; the mass matrix is not positive semi-definite."))
+    F = cholesky(Symmetric(Mf[keep, keep]); check = false)
+    issuccess(F) || throw(ArgumentError(
+        "$who: the reduced mass on its $(length(keep)) DOFs with mass is not positive " *
+        "definite (only exactly massless DOFs are supported, 0066 §5.2)."))
+    # a factor that succeeds with a tiny pivot gives an inaccurate total with no error
+    # (critic B2): the pivot ratio bounds the accuracy, about ε/ratio, by the result rtol
+    d = diag(sparse(F.L)) .^ 2
+    ratio = minimum(d; init = Inf) / maximum(d; init = 0.0)
+    ratio >= eps() / _EIG_RESULT_RTOL || throw(ArgumentError(
+        "$who: the reduced mass on its DOFs with mass is nearly singular (Cholesky pivot " *
+        "ratio $ratio < ε/$(_EIG_RESULT_RTOL)): the all-modes participation total would be " *
+        "inaccurate. Only exactly massless DOFs are supported (0066 §5.2); give the nearly " *
+        "massless DOFs zero mass or a real mass."))
+    return _MassSolve(massless, keep, F)
+end
+function Base.:\(s::_MassSolve, X::AbstractMatrix{Float64})
+    C = zeros(size(X))
+    C[s.keep, :] = s.F \ X[s.keep, :]
+    return C
+end
+
+"""Indices of the exactly-zero rows (= columns) of the symmetric sparse `M`: its massless
+DOFs."""
+_massless_dofs(M::SparseMatrixCSC{Float64, Int}) =
+    Int[j for j in axes(M, 2) if all(iszero, view(nonzeros(M), nzrange(M, j)))]

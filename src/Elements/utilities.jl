@@ -17,8 +17,8 @@ Base.length(element::T) where {T<:AbstractElement} = norm(_chord(element))
 
 function length!(element::T) where {T<:AbstractElement}
     L = length(element)
-    L > 0 || error("Zero-length element detected between nodes at " *
-        "$(element.nodeStart.position) — check for coincident nodes (id=:$(element.id))")
+    L > 0 || throw(ArgumentError("Zero-length element detected between nodes at " *
+        "$(element.nodeStart.position) — check for coincident nodes (id=:$(element.id))"))
     element.length = L
 end
 

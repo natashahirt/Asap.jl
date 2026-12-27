@@ -27,6 +27,7 @@ Tolerances (ENGINEERING JUDGMENT, not from a code):
 
 using Test
 using Asap
+using Asap: FixedFixed   # internal (0067: not exported)
 using ForwardDiff
 using LinearAlgebra
 using SparseArrays
@@ -42,7 +43,7 @@ function _frame_tip_uz(L, E)
     el = Element(n1, n2, sec)
     loads = [NodeForce(n2, ustrip.(u"N", [0.0u"N", 0.0u"N", -_FR_P * u"N"]))]
     model = Model([n1, n2], [el], loads)
-    solve!(model)
+    Asap._first_order_state!(model, "test")
     assert_equilibrium(model)
     return n2.displacement[3]
 end
@@ -58,7 +59,7 @@ function _shell_tip_w(t; E = 30e9)
     end
     loads = Asap.AbstractLoad[NodeForce(grid[4, j], ustrip.(u"N", [0.0u"N", 0.0u"N", -500.0u"N"])) for j in 1:2]
     model = Model(vec(grid), shells, loads)
-    solve!(model)
+    Asap._first_order_state!(model, "test")
     assert_equilibrium(model)
     return grid[4, 1].displacement[3]
 end

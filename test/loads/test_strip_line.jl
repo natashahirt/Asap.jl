@@ -90,7 +90,7 @@ function _sl_beam(L; tips = (0.0, 0.0), fixed_left = false)
     end
     els = [Element(ns[i], ns[i + 1], _SL_SEC) for i in 1:(length(ns) - 1)]
     model = Model(ns, els, [LineLoad(e, [0.0, 0.0, -1.0]) for e in els])
-    solve!(model)
+    Asap._first_order_state!(model, "test")   # 0067 D14: the first-order state
     return [n.reaction[3] for n in ns if any(==(n.position[1]), xs)]
 end
 
@@ -1009,8 +1009,8 @@ end
             append!(loads, strip_split(o, bs, _SL_X, types[k], 2.0e3; end_moments = em[k]).loads)
         end
         model = Model(ns, els, loads)
-        solve!(model)
-        r = check_equilibrium(model)
+        Asap._first_order_state!(model, "test")   # 0067 D14: the first-order state
+        r = equilibrium(model)
         @test norm(r.force_residual) <= 1e-8 * 2.0e3 * 4.0
         @test any(l -> any(<(0.0), l.widths), loads)
 
@@ -1021,14 +1021,14 @@ end
         a2 = Node([3.0, 0.0, 0.0], [true, false, false, true, true, true])
         e = Element(a1, a2, _SL_SEC)
         m1 = Model([a1, a2], [e], AbstractLoad[TributaryLoad(e, [0.0, 1.0], [-1.0, 1.0], 1.0e3)])
-        solve!(m1)
-        r = check_equilibrium(m1)
+        Asap._first_order_state!(m1, "test")   # 0067 D14: the first-order state
+        r = equilibrium(m1)
         @test r.force_scale ≈ norm(a1.reaction[1:3]) + norm(a2.reaction[1:3]) + 1.5e3 rtol = 1e-12
         # Widths 1, −1, 1: net force and moment 0, so the reactions vanish too; without the
         # ∫|q| scale the check's limit is 1e-8 × rounding and it fails (0092 round 4, §10).
         m2 = Model([a1, a2], [e], AbstractLoad[TributaryLoad(e, [0.0, 0.5, 1.0], [1.0, -1.0, 1.0], 1.0e3)])
-        solve!(m2)
-        @test check_equilibrium(m2).force_scale >= 1.5e3
+        Asap._first_order_state!(m2, "test")   # 0067 D14: the first-order state
+        @test equilibrium(m2).force_scale >= 1.5e3
 
         # pressure_seed takes any split, whatever its state: the split's loads are linear in
         # the pressure in every state, so `dp` per load is the exact derivative (a corrected

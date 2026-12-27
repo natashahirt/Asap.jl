@@ -7,6 +7,13 @@ holding `Unitful` quantities converts each one at the call site with a named uni
 """
 abstract type AbstractLoad end
 abstract type NodeLoad <: AbstractLoad end
+"""
+    ElementLoad{R}
+
+The supertype of a load on a frame element with end-release type `R`: [`LineLoad`](@ref),
+[`PointLoad`](@ref) and [`TributaryLoad`](@ref). Its fixed-end forces enter the load
+assembly (`Pf`); a model's loads on a member are its loads of this type naming it.
+"""
 abstract type ElementLoad{R} <: AbstractLoad end
 
 """
@@ -83,13 +90,18 @@ end
 
 # The constructors' rules, applied also by assignment (`load.value = …`; 0060 §2.3).
 function _load_value3(value)
-    @assert length(value) == 3 "load vector must be in R³ (GCS)"
+    length(value) == 3 || throw(DimensionMismatch(
+        "load vector has length $(length(value)); it must be in R³ (GCS)"))
     return NTuple{3, Float64}(value)
 end
 function _point_position(position::Real)
-    @assert 0 < position < 1 "position must be ∈ ]0, 1["
+    0 < position < 1 || throw(ArgumentError("PointLoad: position must be ∈ ]0, 1[; got $position"))
     return Float64(position)
 end
+
+# The "no moment" profile: the default keywords (copied into the load like any profile).
+const _NO_MOMENT_POSITIONS = Float64[]
+const _NO_MOMENTS = NTuple{3, Float64}[]
 
 """
     TributaryLoad(element, positions, widths, pressure, direction = (0, 0, -1);
@@ -131,10 +143,6 @@ an in-place write (`load.widths[1] = w`) throws. For a load of a model, the assi
 recorded in the model's edit log (proposal 0060); `update!(model; loads_only = true)`
 covers it. `element` is not assignable: build a new load to move it.
 """
-# The "no moment" profile: the default keywords (copied into the load like any profile).
-const _NO_MOMENT_POSITIONS = Float64[]
-const _NO_MOMENTS = NTuple{3, Float64}[]
-
 mutable struct TributaryLoad{R<:Release} <: ElementLoad{R}
     element::FrameElement
     positions::_Frozen{Float64}      # Breakpoints [0, s1, s2, ..., 1], normalized
@@ -171,14 +179,16 @@ end
 # new profile keeps its length: the positions and widths are checked against each other.
 function _trib_positions(positions::AbstractVector{<:Real}, nw::Int)
     n = length(positions)
-    @assert n >= 2 "positions must have at least 2 elements"
-    @assert nw == n "widths must have same length as positions"
-    @assert all(0.0 .<= positions .<= 1.0) "positions must be in [0, 1]"
-    @assert issorted(positions) "positions must be sorted"
+    n >= 2 || throw(ArgumentError("TributaryLoad: positions must have at least 2 elements; got $n"))
+    nw == n || throw(DimensionMismatch(
+        "TributaryLoad: widths must have the same length as positions ($nw ≠ $n)"))
+    all(0.0 .<= positions .<= 1.0) || throw(ArgumentError("TributaryLoad: positions must be in [0, 1]"))
+    issorted(positions) || throw(ArgumentError("TributaryLoad: positions must be sorted"))
     return _Frozen{Float64}(positions, :TributaryLoad, :positions)
 end
 function _trib_widths(widths::AbstractVector{<:Real}, n::Int)
-    @assert length(widths) == n "widths must have same length as positions"
+    length(widths) == n || throw(DimensionMismatch(
+        "TributaryLoad: widths must have the same length as positions ($(length(widths)) ≠ $n)"))
     # Negative widths are upward loads (0092 MT1 Q6(b): a fastened deck's corrected shares).
     @assert all(isfinite, widths) "widths must be finite"
     return _Frozen{Float64}(widths, :TributaryLoad, :widths)
@@ -337,7 +347,8 @@ function AreaLoad(
     load_vector::AbstractVector{<:Real};
     id::Symbol = :areaload
 ) where S <: ShellElement
-    length(load_vector) == 3 || error("Load vector must have 3 components [px, py, pz]")
+    length(load_vector) == 3 || throw(DimensionMismatch(
+        "AreaLoad: the load vector has length $(length(load_vector)); it must have 3 components [px, py, pz]"))
     
     px, py, pz = load_vector[1], load_vector[2], load_vector[3]
     

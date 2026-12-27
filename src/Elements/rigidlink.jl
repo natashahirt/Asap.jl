@@ -116,7 +116,7 @@ function _build_link_reduction(model::Model)
         for i in 1:6
             l.release[i] && continue     # released: the slave DOF stays independent
             d = gB[i]
-            model.DOFs[d] || _throw_link(links, k, "its slave's $(_DOF_NAMES[i]) (global " *
+            model._DOFs[d] || _throw_link(links, k, "its slave's $(_DOF_NAMES[i]) (global " *
                 "DOF $d) is a support. A tied slave DOF cannot be a support: release that " *
                 "DOF in the link (release[$i] = true) or remove the support")
             tie[d] == 0 || _throw_link(links, k, "its slave's $(_DOF_NAMES[i]) (global DOF " *
@@ -171,8 +171,8 @@ matrix is `(Gᵀ A G)[dofs, dofs]` (`_reduce_pencil`) and a reduced vector `x_r`
 space of the link constraints (§3.2), and `φᵀMφ = φ_rᵀM_rφ_r`.
 """
 const _EigenReduction = NamedTuple{(:G, :dofs), Tuple{Union{Nothing, SparseMatrixCSC{Float64, Int}}, Vector{Int}}}
-_eigen_reduction(model::Model) = model._T === nothing ? _EigenReduction((nothing, model.freeDOFs)) :
-    _EigenReduction((model._T.G, setdiff(model.freeDOFs, model._T.dependent)))
+_eigen_reduction(model::Model) = model._T === nothing ? _EigenReduction((nothing, model._freeDOFs)) :
+    _EigenReduction((model._T.G, setdiff(model._freeDOFs, model._T.dependent)))
 
 """`(Gᵀ A G)[dofs, dofs]` of a reduction `red` (`_eigen_reduction`, or a factor); `A[dofs, dofs]`
 without links."""
@@ -330,8 +330,9 @@ Condense the in-plane (membrane) stiffness of the floor `model.shell_elements` o
 `model.shell_elements` are the floor's `ShellTri3` elements (nodes shared by object
 identity); `retained` are the boundary nodes. Only the two in-plane translations per node
 are included (see [`FloorCondensation`](@ref) for the DOF map); bending and out-of-plane DOFs
-are not condensed. Geometry is read from node positions; without links the model need not
-be `process!`ed.
+are not condensed. Geometry is read from node positions; without links a model never
+`process!`ed can be condensed until its first edit, after which it must be `process!`ed
+(the refusal says so; `update!` refuses a model never processed).
 
 **Rigid links** (proposal 0061 §3.3, register A-480). A link of `model.links` whose slave is
 a floor node ties the slave's in-plane translations to its master: the condensation runs on
@@ -357,10 +358,6 @@ it. Callers must check `decoupled` and must not use the result as exact. Options
 remove the limitation are recorded in menegroth `engine/docs/proposals/0002-floor-family.md`,
 open item Q-m.
 
-`cache`, a [`FloorCondensationCache`](@ref), reuses a previous condensation of a floor
-with identical content (see its docstring for what the key covers; with links, the link
-map is part of the key).
-
 Throws `ArgumentError` if: the model has no shells, an element is degenerate, the floor is
 not planar (`planar_rtol`), `retained` is empty, repeats a node, or names a node that is
 neither a floor node nor a master of a link tied to the floor, a retained node is a tied
@@ -370,14 +367,24 @@ all translations on an in-plane axis, or the interior block `K_ii` is singular (
 the floor not held by at least two retained nodes, or any other in-plane mechanism; the
 message names the offending node).
 """
-function condense_floor(model::Model, retained::AbstractVector{<:Node};
-                        factor::Real = 1.0,
-                        cache::Union{Nothing, FloorCondensationCache} = nothing,
-                        planar_rtol::Real = FLOOR_PLANAR_RTOL,
-                        pivot_rtol::Real = PIVOT_RTOL)
-    isempty(model.links) || model.processed || throw(ArgumentError(
+condense_floor(model::Model, retained::AbstractVector{<:Node}; factor::Real = 1.0,
+               planar_rtol::Real = FLOOR_PLANAR_RTOL, pivot_rtol::Real = PIVOT_RTOL) =
+    _condense_floor(model, retained; factor, cache = nothing, planar_rtol, pivot_rtol)
+
+"""[`condense_floor`](@ref) with an internal `cache`, a [`FloorCondensationCache`](@ref),
+which reuses a previous condensation of a floor with identical content (see its docstring
+for what the key covers; with links, the link map is part of the key). Not public (0067
+§7 item 2: the cache has no named consumer)."""
+function _condense_floor(model::Model, retained::AbstractVector{<:Node};
+                         factor::Real, cache::Union{Nothing, FloorCondensationCache},
+                         planar_rtol::Real, pivot_rtol::Real)
+    isempty(model.links) || model._processed || throw(ArgumentError(
         "condense_floor: the model has rigid links and is not processed; process!(model) " *
         "first (it validates the links, proposal 0061 §2.3)."))
+    # Break-it B2: edited and never processed, the covering call is process! (update! refuses it)
+    model._processed || all(iszero, _pending(model._log)) || throw(ArgumentError(
+        "condense_floor: the model was edited and never processed; call process!(model), " *
+        "then condense again."))
     return _condense_floor(model.shell_elements, retained, model.links, model._log;
                            factor, cache, planar_rtol, pivot_rtol)
 end
@@ -512,12 +519,12 @@ Legacy lateral path (register L-7).
 function build_condensation(model::Model, master_dofs::AbstractVector{<:Integer};
                             exclude_shells::Bool = false,
                             factor::Union{Nothing, StiffnessFactor} = nothing)
-    model.processed || process!(model)
+    model._processed || process!(model)
     log = model._log
     _check_synced(log, _VALUES, "build_condensation")   # S and T hold the inputs (0060 §2.7)
 
     K, G, dofs = _solve_stiffness(model, nothing, exclude_shells, _NO_DOFS)
-    retained_free = dofs === model.freeDOFs ? copy(dofs) : dofs
+    retained_free = dofs === model._freeDOFs ? copy(dofs) : dofs
 
     # Partition retained_free into masters M and internal I, in retained_free
     # order so the master ordering is self-consistent with the K_G block lookup.

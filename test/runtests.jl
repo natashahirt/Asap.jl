@@ -1,3 +1,8 @@
+# 0066 §9b N1: SPRAL SSIDS (the inertia count) needs both OpenMP variables TRUE before Asap,
+# and with it SPRAL_jll's OpenMP runtime, loads; set here when unset (a value set otherwise is
+# kept, and the counts then fail loudly).
+get!(ENV, "OMP_CANCELLATION", "TRUE")
+get!(ENV, "OMP_PROC_BIND", "TRUE")
 using Asap
 using Test
 using LinearAlgebra
@@ -14,6 +19,9 @@ empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
     include("test_no_bare_ustrip.jl")
     include("../snapshot/test_compare.jl")   # the snapshot gate's listed-additions rule
     include("test_reference_check.jl")       # 0023 D164b: the published-reference rows
+    include("test_frozen_surface.jl")        # 0067 P5: the frozen public surface (snapshot/surface.jl)
+    include("test_frozen_defaults.jl")       # 0067 P6: every keyword and positional default (snapshot/defaults.jl)
+    include("test_engine_surface.jl")        # 0067 P7: the engine check (snapshot/check_engine_surface.jl)
     # Core functionality
     include("core.jl")
     include("edit_log/test_edit_log.jl")      # proposal 0060: edit tracking
@@ -99,12 +107,15 @@ empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
         include("integration_and_api/test_reaction_contract.jl")
         include("integration_and_api/test_equilibrium.jl")
         include("integration_and_api/test_mechanism.jl")             # A-10, A-13
+        include("integration_and_api/test_pivot_threshold.jl")       # A-963: PIVOT_RTOL from both sides
+        include("integration_and_api/test_error_contract.jl")       # 0067 §6.3 (P2)
         include("integration_and_api/test_thread_determinism.jl")    # A-12
         include("integration_and_api/test_model_solve_claims.jl")    # review step 3 A
         include("integration_and_api/test_factorization_cache.jl")
+        include("integration_and_api/test_solve_dofs_load_vector.jl")
         include("integration_and_api/test_stiffness_factor.jl")
         include("integration_and_api/test_solve_path.jl")
-        include("integration_and_api/test_writer_allow_list.jl")
+        include("integration_and_api/test_writer_deleted.jl")
         include("integration_and_api/test_drift_participation.jl")
         include("integration_and_api/test_factor_consumers.jl")
         include("integration_and_api/test_recovery_kernels.jl")
@@ -137,6 +148,7 @@ empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
         include("derivatives/test_link_stability.jl")          # 0061 piece 5: buckling and P-Δ through T (L1, D7)
         include("dynamics/test_modal_participation.jl")   # B6.low-rank-public: closed form and hand values
         include("dynamics/test_eigen_certificate.jl")     # 0066 §2.7: bound and count
+        include("dynamics/test_sparse_eigen.jl")          # 0066 piece 1: certified sparse solve, SSIDS count
         include("derivatives/test_pdelta_sensitivities.jl")
         include("derivatives/test_stability_function_derivatives.jl")
     end
@@ -147,6 +159,7 @@ empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
     @testset "Nonlinear Analysis" begin
         include("nonlinear/test_buckling.jl")
         include("nonlinear/test_buckling_exact.jl")
+        include("nonlinear/test_buckling_border.jl")       # 0066 piece 2b: roots on the poles of K(λ)
         include("nonlinear/test_pdelta.jl")
         include("nonlinear/test_eccentric_geometric_stiffness.jl")
         include("nonlinear/test_released_geometric_stiffness.jl")
@@ -154,7 +167,6 @@ empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
         include("nonlinear/test_stability_functions.jl")   # 0062 piece 1: exact element kernel
         include("nonlinear/test_pdelta_exact.jl")          # 0062 pieces 2–3: exact element in P-Δ
         include("nonlinear/test_member_loads_exact.jl")    # 0062 piece 3: Q(N), in-span field
-        include("nonlinear/test_factor_path_equality.jl")      # G-6, goes with D14
         include("nonlinear/test_pdelta_member_forces.jl")    # A-469
         include("nonlinear/test_shell_buckling.jl")
     end

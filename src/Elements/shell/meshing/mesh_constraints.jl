@@ -14,14 +14,14 @@ ensuring element boundaries align with the patch boundary. Triangles whose centr
 fall inside the polygon receive `section` instead of the main shell section.
 
 # From polygon vertices (any simple polygon, e.g. a circular approximation)
-`vertices` is a `Vector{NTuple{2,Float64}}` in m, either orientation; `center` is
-its area centroid.
+`vertices` is a vector of `(x, y)` pairs of any `Real` in m, either orientation (stored as
+`Float64`); `center` is its area centroid.
 ```julia
 stiff = ShellSection(; t = 0.5, E = 200e9, ν = 0.3, ρ = 7850.0)
 patch = ShellPatch([(2.75, 2.75), (3.25, 2.75), (3.25, 3.25), (2.75, 3.25)], stiff)
 ```
 
-# From center + dimensions (rectangular shorthand, plain numbers in m)
+# From center + dimensions (rectangular shorthand, plain numbers of any `Real` in m)
 ```julia
 patch = ShellPatch(3.0, 3.0, 0.5, 0.5, stiff)             # meters
 ```
@@ -49,8 +49,9 @@ struct ShellPatch
     end
 end
 
-# Constructor from polygon vertices (m); the center is the polygon's area centroid
-function ShellPatch(vertices::Vector{NTuple{2, Float64}}, section::ShellSection; id::Symbol = :patch)
+# Constructor from polygon vertices (m, any Real: 0067 U-f); the center is the polygon's area centroid
+function ShellPatch(vertices::AbstractVector{<:NTuple{2, Real}}, section::ShellSection; id::Symbol = :patch)
+    vertices = Tuple{Float64, Float64}[(Float64(p[1]), Float64(p[2])) for p in vertices]
     length(vertices) >= 3 || throw(ArgumentError(
         "ShellPatch $id needs at least 3 vertices; got $(length(vertices))"))
     center = _poly_centroid(vertices)
@@ -59,12 +60,13 @@ function ShellPatch(vertices::Vector{NTuple{2, Float64}}, section::ShellSection;
     return ShellPatch(vertices, center, section; id)
 end
 
-# Constructor from center + dimensions (rectangular, Float64 in meters)
+# Constructor from center + dimensions (rectangular, m, any Real: 0067 U-f)
 function ShellPatch(
-    cx::Float64, cy::Float64, c1::Float64, c2::Float64,
+    cx::Real, cy::Real, c1::Real, c2::Real,
     section::ShellSection;
     id::Symbol = :patch
 )
+    cx, cy, c1, c2 = Float64(cx), Float64(cy), Float64(c1), Float64(c2)
     verts = [
         (cx - c1/2, cy - c2/2),
         (cx + c1/2, cy - c2/2),

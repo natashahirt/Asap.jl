@@ -12,6 +12,7 @@ zone spliced into a solved plate solves as a fresh model of the same triangles.
 
 using Test
 using Asap
+using Asap: get_nodes, remesh_region, shell_shape_ok   # internal (0067: not exported)
 using LinearAlgebra
 
 _plan_area(s) = (p = [nd.position for nd in s.nodes];
@@ -180,7 +181,7 @@ end
                    Node([4.0, 4.0, 0.0], :pinned), Node([0.0, 4.0, 0.0], :pinned)]
         shells = Shell(corners, sec; edge_support_type = :pinned, target_edge_length = 0.5)       # structured: nodes every 0.5 m
         model = Model(get_nodes(shells), shells, Asap.AbstractLoad[AreaLoad(shells, q)])
-        solve!(model)
+        Asap._first_order_state!(model, "test")
 
         # The zone [1, 3]²: its boundary nodes in order, closed.
         at(x, y) = only(nd for nd in model.nodes if hypot(nd.position[1] - x, nd.position[2] - y) < 1e-9)
@@ -201,14 +202,14 @@ end
         old = model.loads[1]      # 0060: a load is moved by building a new one
         model.loads[1] = AreaLoad(collect(model.shell_elements), old.pressure; direction = old.direction, id = old.id)
         process!(model)
-        solve!(model)
+        Asap._first_order_state!(model, "test")
         @test sum(s.area for s in model.shell_elements) ≈ 16.0 rtol = 1e-12
 
         copies = IdDict(nd => Node([nd.position...], collect(nd.dof); id = nd.id) for nd in model.nodes)
         fresh_shells = [ShellTri3(Tuple(copies[nd] for nd in s.nodes), s.section; id = s.id) for s in model.shell_elements]
         fresh = Model([copies[nd] for nd in model.nodes], fresh_shells,
                       Asap.AbstractLoad[AreaLoad(fresh_shells, q)])
-        solve!(fresh)
+        Asap._first_order_state!(fresh, "test")
         @test norm(model.u - fresh.u) <= 1e-10 * norm(fresh.u)
         @test norm(model.reactions - fresh.reactions) <= 1e-10 * norm(fresh.reactions)
         @test sum(model.reactions[3:6:end]) ≈ q * 16.0 rtol = 1e-10

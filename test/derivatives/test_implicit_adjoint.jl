@@ -99,7 +99,7 @@ function _aj_model(p)
         NodeMoment(top[1, 3], ustrip.(u"N*m", [0.0u"N*m", 1e3u"N*m", 0.0u"N*m"])),
     ]
     model = Model(vcat(vec(top), base), vcat(cols, beams), shells, loads)
-    solve!(model)
+    Asap._first_order_state!(model, "test")
     assert_equilibrium(model)
     return (; model, top, cols, beams, shells)
 end

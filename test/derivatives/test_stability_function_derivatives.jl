@@ -38,6 +38,7 @@ Tolerances (0062 §5.4; ENGINEERING JUDGMENT):
 
 using Test
 using Asap
+using Asap: FixedFixed, get_elemental_loads   # internal (0067: not exported)
 using ForwardDiff
 using LinearAlgebra
 using Random
@@ -96,7 +97,7 @@ function _sd_portal(; dE = 0.0, dIz = 0.0, dIy = 0.0, dAy = 0.0, dA = 0.0, rise 
     solve_pdelta!(model; tol = _SD_TOL, max_iter = 100)
     for _ in 1:3                                     # Newton on the exact Jacobian
         J, r = Asap._pdelta_jacobian(model, model.u)
-        model.u[model.freeDOFs] .-= J \ r
+        model.u[model._freeDOFs] .-= J \ r
     end
     Asap._post_process_pdelta!(model)
     return model, els, n, loads
@@ -311,7 +312,7 @@ end
              ParameterSeed(frames = [es[4] => (; A = 1.0)]),
              ParameterSeed(nodes = [nd[3] => (1.0, 0.0, 0.0), nd[4] => (1.0, 0.0, 0.0)]),
              ParameterSeed(loads = [m.loads[1] => (-1.0, 0.0, 0.0)])]
-        d = buckling_tangent(m, factor_stiffness(m), m.u, r, [1], s)
+        d = buckling_tangent(m, factor_stiffness(m), r, [1], s)
         λ1(; kw...) = (b = brace_frame(; kw...)[1]; [solve_buckling!(b; n = 3).load_factors[1]])
         fds = ((p -> λ1(dI = p - 2e-8), 2e-8), (p -> λ1(dIc = p - 3e-5), 3e-5), (p -> λ1(dAb = p - 4e-4), 4e-4),
                (p -> λ1(dx = p - 1.0), 1.0), (p -> λ1(H = p), 3e4))

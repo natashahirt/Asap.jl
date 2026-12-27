@@ -6,6 +6,7 @@
 # independent mechanism). (2) Restraining exactly the named DOFs leaves a positive
 # definite K (every mechanism is held by one of them).
 
+using Asap: get_nodes   # internal (0067: not exported)
 using LinearAlgebra, SparseArrays
 
 const _MECH_SEC = Section(; A = 0.01, E = 200e9, G = 77e9, Iz = 1e-4, Iy = 2e-4, J = 1.5e-4, ρ = 7850.0)   # m², Pa, Pa, m⁴, m⁴, m⁴
@@ -33,14 +34,14 @@ _mech_err(f) = try f(); nothing catch e; e end
 """Null-space dimension of the dense free-DOF stiffness, by its eigenvalues (relative
 1e-10 of the largest, the PIVOT_RTOL scale)."""
 function _nullity(m)
-    K = Symmetric(Matrix(m.S[m.freeDOFs, m.freeDOFs]))
+    K = Symmetric(Matrix(m.S[m._freeDOFs, m._freeDOFs]))
     λ = eigvals(K)
     return count(<(1e-10 * maximum(λ)), λ)
 end
 
 """K restricted to the free DOFs minus `named` is positive definite."""
 function _held_by(m, named)
-    keep = setdiff(m.freeDOFs, named)
+    keep = setdiff(m._freeDOFs, named)
     return isposdef(Symmetric(Matrix(m.S[keep, keep])))
 end
 
@@ -90,7 +91,7 @@ end
 
     @testset "a near-singular K that Cholesky accepts is still a mechanism" begin
         m = _vee(1e-7)
-        K = Symmetric(m.S[m.freeDOFs, m.freeDOFs])
+        K = Symmetric(m.S[m._freeDOFs, m._freeDOFs])
         F = cholesky(K; check = false)
         @test issuccess(F)                          # the fixture reaches the pivot test
         @test !isempty(Asap._small_pivots(F, K))
@@ -112,6 +113,7 @@ end
         # two bars are within 1e-7 rad. Cholesky! succeeds; the pivot test must throw.
         m = _vee(0.5)
         f = factor_stiffness(m)
+        nf = length(solve_dofs(f))                         # sized while the factor is usable
         θ = 1e-7
         m.nodes[3].position = (2cos(π / 4 + θ), 2sin(π / 4 + θ), 0.0)
         update!(m)
@@ -120,7 +122,7 @@ end
         @test e.data.nodes == [1]
         # The in-place refactor overwrote the factor with the mechanism's numbers: a
         # caller that catches the throw must not solve on it (critic, 7 Dec 2026).
-        @test_throws ArgumentError solve(f, ones(length(f._dofs), 1))
+        @test_throws ArgumentError solve(f, ones(nf, 1))
         # Moved back, the next refactor! starts afresh and solves the stable model.
         m.nodes[3].position = (2cos(π / 4 + 0.5), 2sin(π / 4 + 0.5), 0.0)
         update!(m)
@@ -163,7 +165,7 @@ end
         # to ε·λ: S − (1 − ε)λ φφᵀ (φ its unit eigenvector), near-singular in one mode.
         # Cholesky succeeds at ε = 1e-11 (checked), so only PIVOT_RTOL refuses it (smallest
         # d²/K_pp 1.7e-12, measured); at ε = 1e-6 it is 1.7e-7 and the factor is accepted.
-        fr = m.freeDOFs
+        fr = m._freeDOFs
         ev = eigen(Symmetric(Matrix(m.S[fr, fr])))
         λ, φ = ev.values[1], ev.vectors[:, 1]
         function kgd(ε)
@@ -199,7 +201,7 @@ end
     @testset "with a zero geometric stiffness: the same Cholesky factor (A-82)" begin
         m = _mech_model(:ok)
         f = factor_stiffness(m; geometric_stiffness = spzeros(m.nDOFs, m.nDOFs))
-        F = m._P[m.freeDOFs] - m._Pf[m.freeDOFs]
+        F = load_vector(m)[m._freeDOFs]
         @test solve(f, F) ≈ solve(factor_stiffness(m), F) rtol = 1e-12   # stored zeros only reorder
     end
 
@@ -228,7 +230,7 @@ end
                        target_edge_length = 0.3, edge_support_type = :pinned)
         @test minimum(s.area for s in shells) > 1e-3
         m = Model(get_nodes(shells), shells, [AreaLoad(shells, 5000.0; direction = (0.0, 0.0, -1.0))])
-        solve!(m)
+        Asap._first_order_state!(m, "test")
         @test sum(n.reaction[3] for n in m.nodes) ≈ 5000.0 * sum(s.area for s in shells) rtol = 1e-9
     end
 

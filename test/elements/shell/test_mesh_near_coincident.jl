@@ -13,6 +13,7 @@ side of a rounding-cell boundary, and checks the mesh through the public `Shell`
 
 using Test
 using Asap
+using Asap: get_nodes   # internal (0067: not exported)
 using Unitful
 
 const _NC_TOL = 1e-6

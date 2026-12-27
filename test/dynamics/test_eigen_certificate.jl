@@ -59,7 +59,7 @@ end
 
 """Every ω² of the model's free-DOF pencil, ascending (an independent dense solve)."""
 function _ec_modal_spectrum(m, mass_type)
-    f = m.freeDOFs
+    f = m._freeDOFs
     K = Matrix(m.S)[f, f]
     M = zeros(m.nDOFs, m.nDOFs); assemble_mass_matrix!(M, m; type = mass_type); M = M[f, f]
     return sort(eigvals(Symmetric((K + K') / 2), Symmetric((M + M') / 2)))
@@ -67,7 +67,7 @@ end
 
 """Every μ = 1/λ of the free-DOF buckling pencil (−K_G)φ = μKφ, ascending."""
 function _ec_pencil_mu(m, Kg)
-    f = m.freeDOFs
+    f = m._freeDOFs
     K = Matrix(m.S)[f, f]; G = -Matrix(Kg)[f, f]
     return sort(eigvals(Symmetric((G + G') / 2), Symmetric((K + K') / 2)))
 end
@@ -75,7 +75,7 @@ end
 """The number of negative eigenvalues of the symmetric `A`, exactly: LDLᵀ without pivoting in
 256-bit arithmetic (throws on an exact zero pivot). An oracle that shares no rounding with
 the solvers."""
-function _ec_exact_neg(A::AbstractMatrix{Float64})
+function _ec_exact_neg(A::AbstractMatrix)
     setprecision(BigFloat, 256) do
         X = BigFloat.(Matrix(A)); n = size(X, 1); neg = 0
         for k in 1:n
@@ -94,10 +94,27 @@ function _ec_exact_neg(A::AbstractMatrix{Float64})
     end
 end
 
+"""The exact count of eigenvalues of the pencil (K, M) below σ: the inertia of K − σM formed
+and factored in 256-bit arithmetic from the Float64 entries."""
+_ec_exact_count(K, M, σ) = setprecision(() -> _ec_exact_neg(BigFloat.(K) .- BigFloat(σ) .* BigFloat.(M)), BigFloat, 256)
+
+"""Every eigenvalue of the pencil (K, M), M positive definite, by bisection of the exact
+count on a log scale (80 halvings of log(1e36): relative width below 1e-20)."""
+function _ec_exact_spectrum(K, M)
+    map(1:size(K, 1)) do i
+        lo, hi = 1e-6, 1e30
+        for _ in 1:80
+            mid = sqrt(lo * hi)
+            _ec_exact_count(K, M, mid) >= i ? (hi = mid) : (lo = mid)
+        end
+        sqrt(lo * hi)
+    end
+end
+
 """The pencil count's two oracles at `bound`: the Float64 Bunch–Kaufman inertia and the exact
 inertia of `K + bound·Kg` on the free DOFs."""
 function _ec_pencil_inertia(m, Kg, bound)
-    f = m.freeDOFs
+    f = m._freeDOFs
     A = Matrix(m.S)[f, f] .+ bound .* Matrix(Kg)[f, f]
     A = (A .+ A') ./ 2
     return inertia(bunchkaufman(Symmetric(A)))[2], _ec_exact_neg(A)
@@ -140,7 +157,7 @@ end
 
     @testset "modes: every mode asked gives bound Inf" begin
         m = _ec_column(; n = 2)
-        nf = length(m.freeDOFs)
+        nf = length(m._freeDOFs)
         r = modal_analysis(m; n_modes = nf)
         @test r.bound == Inf
         @test r.count == nf
@@ -165,10 +182,10 @@ end
         # cutoff 1e-10·max μ, so both dense solves keep the same factors.
         m = _ec_plate(3)
         σ = [0.0, 0.0, 1e5]
-        nf = length(m.freeDOFs)
+        nf = length(m._freeDOFs)
         r = solve_buckling!(m, σ; n = nf)
         μ = _ec_pencil_mu(m, assemble_geometric_stiffness(m, σ))
-        μcut = 1e-10 * maximum(μ)
+        μcut = 1e-10 * maximum(abs, μ)                              # 0066 §2.4: relative to the spectral radius
         @test length(r.load_factors) < nf
         @test r.count == length(r.load_factors)
         @test isapprox(r.bound, 1 / μcut; rtol = 1e-8)              # the cutoff; two dense solves of one matrix
@@ -229,5 +246,106 @@ end
         @test length(r.load_factors) == 0
         @test r.bound == Inf
         @test r.count == 0
+    end
+
+    # 0066 §5.2, §5.3 row "Singular lumped mass: both accept" (approved by the user 22 Dec
+    # 2026): with a singular mass the pencil has r finite eigenvalues, r the reduced DOFs with
+    # mass, and the sparse solve returns them. Only n_modes > r is an ArgumentError naming r
+    # and the massless DOFs. This replaces 0067 U-e's interim 1.0 refusal of any singular mass.
+    # A cantilever of two members, the outer one massless (ρ = 0): the tip's six DOFs carry
+    # no mass in either formulation, so r = 6 (the middle node). The oracle is independent:
+    # the dense pencil of the Schur complement of K on the massive DOFs, (K_mm − K_ms K_ss⁻¹ K_sm,
+    # M_mm), whose eigenvalues are the finite ones of (K, M).
+    @testset "U-e (0066 §5.2): a singular mass gives its r modes; n_modes > r is an ArgumentError" begin
+        sec(ρ) = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 1e-4, J = 2e-5, ρ = ρ)
+        a = Node([0.0, 0.0, 0.0], :fixed); b = Node([2.0, 0.0, 0.0], :free); c = Node([4.0, 0.0, 0.0], :free)
+        m = Model([a, b, c], [Element(a, b, sec(7850.0)), Element(b, c, sec(0.0))],
+                  AbstractLoad[NodeForce(c, [0.0, 0.0, -1.0])])
+        process!(m)
+        f = m._freeDOFs
+        for mt in (MASS_LUMPED, MASS_CONSISTENT)
+            Mg = assemble_mass_matrix(m; type = mt)
+            K = Matrix(m.S[f, f]); M = Matrix(Mg[f, f])
+            s = [i for i in axes(M, 1) if all(iszero, view(M, :, i))]   # massless
+            mm = setdiff(axes(M, 1), s)
+            @test f[s] == [13, 14, 15, 16, 17, 18] && length(mm) == 6
+            Kc = K[mm, mm] - K[mm, s] * (K[s, s] \ K[s, mm])
+            E = eigen(Symmetric((Kc + Kc') / 2), Symmetric(M[mm, mm]))
+            for n in (7, 12)
+                @test_throws ArgumentError modal_analysis(m; n_modes = n, mass_type = mt)
+                @test_throws "only 6 of the 12 free DOFs carry mass" modal_analysis(m; n_modes = n, mass_type = mt)
+                @test_throws "massless: global DOFs [13, 14, 15, 16, 17, 18]" modal_analysis(m; n_modes = n, mass_type = mt)
+            end
+            r3 = modal_analysis(m; n_modes = 3, mass_type = mt)
+            @test isapprox(r3.omegas .^ 2, E.values[1:3]; rtol = 1e-10)
+            @test r3.count == count(<(r3.bound), E.values) && isfinite(r3.bound)
+            r6 = modal_analysis(m; n_modes = 6, mass_type = mt)          # n_modes = r
+            @test isapprox(r6.omegas .^ 2, E.values; rtol = 1e-10)
+            @test r6.count == 6 && r6.bound == Inf                       # every finite mode found
+            @test all(i -> isapprox(dot(r6.mode_shapes[:, i], Mg * r6.mode_shapes[:, i]), 1; rtol = 1e-10), 1:6)
+            @test length(natural_frequencies(m; n_modes = 1, mass_type = mt)) == 1
+            # participation: total = Σ over the r dense modes of Γ², φ on all free DOFs
+            # (φ_s = −K_ss⁻¹ K_sm φ_m), M-normal, Γ = φᵀ (M R)_f, R the rigid translations
+            Φ = zeros(length(f), 6)
+            Φ[mm, :] = E.vectors
+            Φ[s, :] = -(K[s, s] \ (K[s, mm] * E.vectors))
+            Φ ./= sqrt.(sum(Φ .* (M * Φ); dims = 1))
+            R = zeros(m.nDOFs, 3)
+            for nd in m.nodes, k in 1:3
+                R[nd.globalID[k], k] = 1.0
+            end
+            total_dense = vec(sum((transpose(Φ) * (Mg * R)[f, :]) .^ 2; dims = 1))
+            @test isapprox(modal_participation(m, r6).total, total_dense; rtol = 1e-10)
+        end
+        # the same cantilever with both members massive: no refusal, 12 modes
+        a2 = Node([0.0, 0.0, 0.0], :fixed); b2 = Node([2.0, 0.0, 0.0], :free); c2 = Node([4.0, 0.0, 0.0], :free)
+        m2 = Model([a2, b2, c2], [Element(a2, b2, sec(7850.0)), Element(b2, c2, sec(7850.0))],
+                   AbstractLoad[NodeForce(c2, [0.0, 0.0, -1.0])])
+        process!(m2)
+        for mt in (MASS_LUMPED, MASS_CONSISTENT)
+            ω = modal_analysis(m2; n_modes = 12, mass_type = mt).omegas
+            @test length(ω) == 12 && issorted(ω) && all(>(0), ω)
+        end
+        # n_modes = 13 > the 12 free DOFs: F-2's refusal, which comes first
+        @test_throws "12 free DOFs" modal_analysis(m; n_modes = 13)
+    end
+    @testset "critic A1/B1: eigenvalues past the resolution are refused, never dropped from the certificate" begin
+        # a 10 m cantilever with a 0.1 m tip element (consistent mass, positive definite, so all
+        # 12 free-DOF eigenvalues are finite). Tip density 1e-6: λ₁₂/λ₁ ≈ 1.8e18, past the
+        # solve's resolution 1/(16ε) ≈ 2.8e14; density 1: ≈ 1.8e12, within it. The oracle is the
+        # exact (256-bit) count and the spectrum bisected from it. Before the fix, n = 6 gave
+        # bound Inf over 12 finite eigenvalues and n = 12 a BoundsError.
+        function tip(ρ2)
+            s1 = Section(; A = 0.01, E = 2e11, G = 8e10, Iz = 1e-4, Iy = 1e-4, J = 2e-5, ρ = 7850.0)
+            s2 = Section(; A = 0.01, E = 2e11, G = 8e10, Iz = 1e-4, Iy = 1e-4, J = 2e-5, ρ = ρ2)
+            a, b, c = Node([0.0, 0, 0], :fixed), Node([10.0, 0, 0], :free), Node([10.1, 0, 0], :free)
+            m = Model([a, b, c], [Element(a, b, s1), Element(b, c, s2)], AbstractLoad[]); process!(m)
+            f = m._freeDOFs
+            return m, Matrix(m.S)[f, f], Matrix(Asap.assemble_mass_matrix(m; type = MASS_CONSISTENT))[f, f]
+        end
+        for (ρ2, resolved) in ((1e-6, false), (1.0, true))
+            m, K, M = tip(ρ2)
+            λo = _ec_exact_spectrum(K, M)
+            @test length(λo) == _ec_exact_count(K, M, 1e40) == 12
+            @test (λo[end] / λo[1] < 1 / (16eps())) == resolved
+            r = modal_analysis(m; n_modes = 6, mass_type = MASS_CONSISTENT)
+            @test isfinite(r.bound)
+            @test r.count == _ec_exact_count(K, M, r.bound) == 6
+            @test isapprox(r.omegas .^ 2, λo[1:6]; rtol = 1e-8)
+            if resolved
+                r = modal_analysis(m; n_modes = 12, mass_type = MASS_CONSISTENT)
+                @test (r.bound, r.count) == (Inf, 12)
+                @test isapprox(r.omegas .^ 2, λo; rtol = 1e-8)
+            else
+                err = try
+                    modal_analysis(m; n_modes = 12, mass_type = MASS_CONSISTENT); nothing
+                catch e
+                    e
+                end
+                @test err isa AsapAnalysisError && err.kind === :nonconvergence
+                @test err isa AsapAnalysisError && keys(err.data) == (:reason, :found, :counted, :bound)
+                @test err isa AsapAnalysisError && err.data.reason === :unresolved
+            end
+        end
     end
 end

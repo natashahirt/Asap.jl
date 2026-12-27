@@ -19,6 +19,7 @@ Plain SI: m, N, Pa.
 
 using Test
 using Asap
+using Asap: footprint_links, get_nodes, rigid_link_transformation   # internal (0067: not exported)
 using LinearAlgebra
 
 const _FP_E, _FP_NU = 30e9, 0.2

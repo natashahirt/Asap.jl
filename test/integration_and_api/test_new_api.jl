@@ -8,6 +8,7 @@ These tests verify both new and old approaches work correctly.
 
 using Test
 using Asap
+using Asap: natural_frequencies   # internal (0067: not exported)
 using Unitful
 using LinearAlgebra
 
@@ -22,7 +23,7 @@ using LinearAlgebra
             n2 = Node(ustrip.(u"m", [1.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
             n3 = Node(ustrip.(u"m", [0.5u"m", 0.5u"m", 0.0u"m"]), :free)
             model = Model([n1, n2, n3], [ShellTri3((n1, n2, n3), sec)], [NodeForce(n3, ustrip.(u"N", [0.0u"N", 0.0u"N", -1000.0u"N"]))])
-            solve!(model)
+            Asap._first_order_state!(model, "test")
             assert_equilibrium(model)
             results[name] = abs(n3.displacement[3])
         end
@@ -61,7 +62,7 @@ using LinearAlgebra
             model = Model([n1, n2, n3], [e1, e2], AbstractLoad[])
             planarize_xy!(model)
             
-            @test_throws ErrorException modal_analysis(model; n_modes=3)
+            @test_throws ArgumentError modal_analysis(model; n_modes=3)   # 0067 R-1
             
             # After processing, it works
             process!(model)

@@ -6,7 +6,7 @@ const _POPULATE_LOAD_BUF = Vector{Float64}[]
 # DOF Index Population
 # =============================================================================
 
-"""Populate model.DOFs as a flat Bool vector from node.dof (6 per node) — zero extra
+"""Populate model._DOFs as a flat Bool vector from node.dof (6 per node) — zero extra
 allocation."""
 function _populate_DOFs_flat!(model::Model)
     n_nodes = length(model.nodes)
@@ -19,11 +19,11 @@ function _populate_DOFs_flat!(model::Model)
             DOFs[base + j] = dofs[j]
         end
     end
-    model.DOFs = DOFs
+    model._DOFs = DOFs
     model.nDOFs = total
     model.nNodes = n_nodes
-    model.freeDOFs = findall(DOFs)
-    model.fixedDOFs = findall(.!DOFs)
+    model._freeDOFs = findall(DOFs)
+    model._fixedDOFs = findall(.!DOFs)
     model._stiffness_generation += 1   # the DOF set is part of what a StiffnessFactor factored
 
     # `process!` is also the topology-change boundary. Keep all nodal state

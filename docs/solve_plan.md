@@ -66,7 +66,7 @@ mutable struct StiffnessFactor
     sections::Vector{Section}               # every frame element's section at factoring, compared with === (§2.3; user decision 5 Dec 2026)
     eccentricities::Vector{NTuple{4, Float64}}  # every frame element's eccentricity at factoring, compared with === (same)
     generation::Int               # model._stiffness_generation it was factored from
-    free::Vector{Int}             # exact copy of model.freeDOFs at factoring
+    free::Vector{Int}             # exact copy of model._freeDOFs at factoring
     dofs::Vector{Int}             # solve DOFs = rows of U: free minus tied slaves minus held, ascending
     links::Vector{RigidLink}      # the links, plus the snapshot below
     link_state::Vector{Tuple{Node, Node, NTuple{6, Bool}}}  # master, slave, release
@@ -195,7 +195,7 @@ quantities, out-of-range targets, `ξ` outside [0, 1] and unsupported element ty
   load-generation mechanism (`_load_generation`, `load_assembly.jl:241`) applied to S.
 - **Use-time checks** in `load_matrix`, `recovery_map` and `refactor!`, each throwing
   `ArgumentError` with the mismatch named: `f.model === model`;
-  `f.generation == model._stiffness_generation`; `f.free == model.freeDOFs` exactly (a
+  `f.generation == model._stiffness_generation`; `f.free == model._freeDOFs` exactly (a
   fixity swap keeps the length, so the length is not enough); every link's master and
   slave are the same objects with the same release tuple as in `link_state` (`RigidLink`
   is mutable, `rigidlink.jl:65-71`); link nodes must be model nodes
@@ -382,7 +382,7 @@ Conventions follow the existing kernels; no sign is changed. Points that need st
   no axial in-span term.
 - **Shells** (Q6 decided): centroid rows only; point values are caller-side weighted
   sums of centroid rows. `CompositeShellTri3` rows throw until A-20.
-- **Modal use** of R: `R·Φ` is valid only when `f.dofs == model.freeDOFs` (no ties, no
+- **Modal use** of R: `R·Φ` is valid only when `f.dofs == model._freeDOFs` (no ties, no
   hold), since mode shapes are over free DOFs; otherwise `ArgumentError`.
 
 **Every recovery is affine in (u, loads) and separable**, so for basis column j,

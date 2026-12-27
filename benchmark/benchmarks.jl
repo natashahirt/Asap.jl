@@ -111,11 +111,12 @@ const SUITE = BenchmarkGroup()
 let
     # ---- frame (3848 elements) ------------------------------------------------
     fm = frame_grid(12, 12, 8)
-    solve!(fm)
-    F = fm._P[fm.freeDOFs] - fm._Pf[fm.freeDOFs]
+    Asap._first_order_state!(fm, "bench")
+    F = load_vector(fm)[fm._freeDOFs]
     g = SUITE["frame"] = BenchmarkGroup()
     g["process!"] = @benchmarkable process!($fm)
-    g["solve!(reprocess)"] = @benchmarkable solve!($fm; reprocess = true)
+    # since D14 the first-order state; the key is kept for baseline.json
+    g["solve!(reprocess)"] = @benchmarkable (process!($fm); Asap._first_order_state!($fm, "bench"))
     # The operation the deleted `factorize!` timed (A-8 piece 1c): refill an existing
     # factor of the free-DOF stiffness afresh, a full Cholesky with no symbolic reuse
     # (`_refactor!(f, model, nothing, false)`, as `factorize!` did on its slot). The key
@@ -154,8 +155,8 @@ let
 
     # ---- shell (7200 triangles) -------------------------------------------------
     sm = shell_plate(60)
-    solve!(sm)
-    Fs = sm._P[sm.freeDOFs]
+    Asap._first_order_state!(sm, "bench")
+    Fs = load_vector(sm)[sm._freeDOFs]
     s = SUITE["shell"] = BenchmarkGroup()
     s["process!"] = @benchmarkable process!($sm)
     sf = factor_stiffness(sm)
@@ -272,22 +273,22 @@ let
     dJdu = randn(rng, fm.nDOFs)
     d = SUITE["derivatives"] = BenchmarkGroup()
     d["displacement_tangent(10)"] =
-        @benchmarkable displacement_tangent($fm, f, u, $tseeds) setup = (solve!($fm; reprocess = true);
+        @benchmarkable displacement_tangent($fm, f, u, $tseeds) setup = (process!($fm); Asap._first_order_state!($fm, "bench");
                                                                      f = factor_stiffness($fm); u = $fm.u)
     d["displacement_adjoint(1000)"] =
-        @benchmarkable displacement_adjoint($fm, f, u, $dJdu, $aseeds) setup = (solve!($fm; reprocess = true);
+        @benchmarkable displacement_adjoint($fm, f, u, $dJdu, $aseeds) setup = (process!($fm); Asap._first_order_state!($fm, "bench");
                                                                             f = factor_stiffness($fm); u = $fm.u)
 
     # ---- low-rank member changes on the solved frame (proposal 0039) -------------
     lr = SUITE["lowrank"] = BenchmarkGroup()
     lr["changed_solve(1 removal)"] =
-        @benchmarkable changed_solve($fm, f, ch, $fm.loads) setup = (solve!($fm; reprocess = true);
+        @benchmarkable changed_solve($fm, f, ch, $fm.loads) setup = (process!($fm); Asap._first_order_state!($fm, "bench");
             f = factor_stiffness($fm); ch = [ElementChange($fm.frame_elements[2], :removed)])
     lr["change_ranking(3848 removals)"] =
-        @benchmarkable change_ranking($fm, f, u, $dJdu, ch) setup = (solve!($fm; reprocess = true);
+        @benchmarkable change_ranking($fm, f, u, $dJdu, ch) setup = (process!($fm); Asap._first_order_state!($fm, "bench");
             f = factor_stiffness($fm); u = $fm.u; ch = [ElementChange(e, :removed) for e in $fm.frame_elements])
 
-    # ---- modal: first 10 modes of a 5×5×4 frame (864 free DOFs, dense eigen) ------
+    # ---- modal: first 10 modes of a 5×5×4 frame (864 free DOFs) ----------------------
     mm = frame_grid(5, 5, 4); process!(mm)
     SUITE["modal"] = BenchmarkGroup()
     SUITE["modal"]["modal_analysis(10)"] = @benchmarkable modal_analysis($mm; n_modes = 10)
@@ -313,11 +314,25 @@ let
     bm = frame_grid(3, 3, 4; lateral = 5e3u"N", gravity = -2e5u"N"); process!(bm)
     br = solve_buckling!(bm; n = 6)                       # λ₁ = 7.86, λ₂ = 10.43
     bf = factor_stiffness(bm)
-    SUITE["nonlinear"]["buckling_tangent(1, 5)"] = @benchmarkable buckling_tangent($bm, $bf, $(bm.u), $br, [1],
+    SUITE["nonlinear"]["buckling_tangent(1, 5)"] = @benchmarkable buckling_tangent($bm, $bf, $br, [1],
                                                                                  $(storey_seeds(bm, 4)))
     qm = frame_grid(3, 3, 4; lateral = 5e3u"N", gravity = -2e5u"N"); process!(qm)
     solve_pdelta!(qm; tol = 1e-10, max_iter = 100)
     SUITE["nonlinear"]["pdelta_tangent(5)"] = @benchmarkable pdelta_tangent($qm, $(qm.u), $(storey_seeds(qm, 4)))
+
+    # ---- 0066 T12: the certified sparse eigen solve at 10k and 50k DOFs ----------------
+    # frame_grid(12, 12, 8): 8112 free DOFs; frame_grid(24, 24, 14): 52 500; shell_plate(90):
+    # 48 594. The exact frame solve at 52 500 DOFs (about 40 s) is in scaling.jl, not here.
+    e = SUITE["eigen"] = BenchmarkGroup()
+    em = frame_grid(12, 12, 8); process!(em)
+    e["modal_analysis(10, 8k)"] = @benchmarkable modal_analysis($em; n_modes = 10)
+    eb = frame_grid(12, 12, 8; lateral = 5e3u"N", gravity = -2e5u"N"); process!(eb)
+    e["solve_buckling!(6, 8k)"] = @benchmarkable solve_buckling!($eb; n = 6)
+    e["critical_load_factor(8k)"] = @benchmarkable critical_load_factor($eb)
+    el = frame_grid(24, 24, 14); process!(el)
+    e["modal_analysis(10, 52k)"] = @benchmarkable modal_analysis($el; n_modes = 10)
+    ep = shell_plate(90); process!(ep)
+    e["solve_buckling!(σ, 6, 49k)"] = @benchmarkable solve_buckling!($ep, [-1e5, -4e4, 0.0]; n = 6)
 end
 
 """Tune and run `SUITE`; return `name => (; median_ns, min_ns, allocs, memory_bytes, samples)`

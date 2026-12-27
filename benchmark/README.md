@@ -55,7 +55,8 @@ Commit a new `baseline.json` only with a change that is meant to move the number
 | mesh | `Shell` (Ruppert path: column Nodes, patches, a core opening, refinement) | the U-8 condensation floor: 48 × 32 m, ~32,000 ShellTri3 |
 | derivatives | `displacement_tangent` (10 seeds), `displacement_adjoint` (1000 seeds) | the solved frame |
 | lowrank | `changed_solve` (one member removed), `change_ranking` (every member's removal, one output) (proposal 0039) | the solved frame |
-| modal | `modal_analysis(; n_modes = 10)`; `modal_tangent` (modes 1-3, 5 seeds) | 5×5×4 frame, 864 free DOFs (dense eigensolve) |
+| modal | `modal_analysis(; n_modes = 10)`; `modal_tangent` (modes 1-3, 5 seeds) | 5×5×4 frame, 864 free DOFs |
+| eigen | the certified sparse eigen solve (proposal 0066 T12): `modal_analysis(; n_modes = 10)` at 8112 and 52 500 free DOFs; the exact frame `solve_buckling!(; n = 6)` and `critical_load_factor` at 8112; σ-form `solve_buckling!(σ; n = 6)` at 48 594 | `frame_grid(12, 12, 8)` (with lateral and gravity loads for buckling), `frame_grid(24, 24, 14)`, `shell_plate(90)` |
 | nonlinear | `solve_pdelta!`; `buckling_tangent` (mode 1, 5 seeds), `pdelta_tangent` (5 seeds, state at tol = 1e-10) | 3×3×4 frame, fresh model per sample (`solve_pdelta!`) |
 
 Runs use one Julia thread and one BLAS thread (`-t 1`, `BLAS.set_num_threads(1)`):
@@ -159,3 +160,36 @@ with the Julia patch release, which CI's `1.12` floats over, and with the platfo
 there is no Linux baseline yet, and one benchmark is not deterministic. Allocation
 regressions are caught by `compare.jl` locally, and type instabilities, the usual
 cause of new allocations, by the JET job in CI (`test/test_type_stability.jl`).
+
+### The eigen group (proposal 0066 T12, 24 Dec 2026)
+
+Median over 5 separate julia processes (`-t 1`, one BLAS thread, Apple M5 Pro), before the
+gate machine's baseline is re-recorded with them:
+
+| benchmark | median | run spread | allocations | bytes |
+|---|---|---|---|---|
+| eigen/modal_analysis(10, 8k) | 482 ms | 0.2 % | 35 251 | 166 MiB |
+| eigen/modal_analysis(10, 52k) | 14.2 s | 0.9 % | 209 249 | 1.41 GiB |
+| eigen/solve_buckling!(6, 8k) | 1.90 s ‡ | 0.4 % | 6 455 963–6 455 966 ‡ | 1.10 GiB ‡ |
+| eigen/critical_load_factor(8k) | 897 ms ‡ | 6.6 % | 1 466 005 ‡ | 570–590 MiB ‡ |
+| eigen/solve_buckling!(σ, 6, 49k) | 1.08 s | 2.1 % | 377 781–377 826 | 1.17 GiB |
+
+‡ Proposal 0066 piece 2b (25 Dec 2026) changes these two rows: local bordering (B(λ) has a
+border row only for the slots active at some count so far; none in this frame's window, so
+B = K) and `critical_load_factor` on the same SSIDS search. The allocations are 2b's; the
+times are piece 3's and are not yet re-measured on a quiet machine. Concurrent runs against
+piece 3 (min and median of 9, load 9–18) gave 2b/piece 3 = 0.99–1.01× for
+`solve_buckling!(6, 8k)` and 0.79–0.87× for `critical_load_factor(8k)`. The allocation count
+is the per-slot border state (about 4 per candidate slot per count, 10 624 slots), not bytes.
+The SSIDS scaling (0066 §2.7, 25 Dec 2026) left both rows' times unchanged: against 2a93f6f,
+concurrent, 1.00–1.01× (min) for `solve_buckling!(6, 8k)` and 0.77–0.99× for
+`critical_load_factor(8k)`; the allocations above are measured with it.
+
+The exact frame solve at 52 500 DOFs (about 37 s for 6 roots, 38 s for `critical_load_factor`
+before piece 2b; not re-measured on a quiet machine since)
+is a curve in `scaling.jl`, not a gated entry: one sample per run would hold the suite.
+
+SSIDS (the sparse indefinite LDLᵀ behind every eigen and exact buckling count) runs on OpenMP
+threads, which `-t 1` and the one BLAS thread do not limit; set `OMP_NUM_THREADS` to pin it.
+Its numbers are not comparable with CHOLMOD's single-thread ones, and a gate machine with a
+different core count gives different times.

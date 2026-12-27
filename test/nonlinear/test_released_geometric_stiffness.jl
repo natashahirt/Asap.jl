@@ -103,7 +103,7 @@ end
     @testset "hanger: one (S + K_G) solve gives H / (48 E I / L_b³ + N / L_r)" begin
         for release in (:freefree, :joist)
             m, mid, p = _rg_hanger(release)
-            solve!(m)
+            Asap._first_order_state!(m, "test")
             N = -m.frame_elements[3].forces[1]                 # rod axial force, tension positive
             @test N > 0
             f = factor_stiffness(m; geometric_stiffness = assemble_geometric_stiffness(m))
