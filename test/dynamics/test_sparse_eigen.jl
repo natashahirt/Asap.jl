@@ -629,8 +629,13 @@ end
         Kes = sparse(Diagonal(Ke)); Bes = sparse(Diagonal(Be))
         t = @elapsed ee = try Asap._certified_lowest(cholesky(Kes), Kes, Bes, 18, Inf, ne, "edge"); nothing catch e; e end
         @test t < 30                                           # 0.1 s measured
+        # found (the pairs the Krylov basis holds when the restarts end) depends on rounding:
+        # 18 on Apple M and Intel Xeon 6230, 19 on AMD EPYC 7352 and 7763 (Engaging probes,
+        # 27 Dec 2026). The count (21) is exact and the refusal is the same on every CPU, so the
+        # test asserts the refusal, the count, and that fewer pairs were found than counted
+        # (user decision 27 Dec 2026).
         @test ee isa AsapAnalysisError && ee.kind === :nonconvergence && ee.data.reason === :count_above &&
-              ee.data.found == 18 && ee.data.counted == 21
+              ee.data.found < ee.data.counted == 21
     end
 
     @testset "A-1062 critic: fewer pairs than asked restarts before it refuses (F-2)" begin
