@@ -198,7 +198,7 @@ const _READERS = (
     solve = _VALUES, factor_stiffness = _VALUES, refactor! = _VALUES,
     load_matrix = _LOADS, full_displacements = _LOADS, solve_condensed = _LOADS,
     solve_dofs = _VALUES, load_vector = _LOADS,
-    build_condensation = _VALUES, cell_unit_basis = _VALUES,
+    build_condensation = _VALUES, cell_unit_basis = _VALUES, chord_geometric_stiffness = _VALUES,
     # recovery
     recovery_map = _LOADS, demands! = _LOADS, region_cut = _GEOMETRY,
     # the solved state (0060 §2.7a)
@@ -227,12 +227,12 @@ const _READERS = (
     condense_floor_adjoint = _VALUES)
 
 """Exported functions that take a `Model` or a derived object but read no state an edit
-can make stale: the updates themselves, counts and labels, index lookups, and the field
+can make stale: the updates themselves, counts and labels, index lookups, `diaphragm_links` (it builds links; `process!` validates them), and the field
 constructors `RigidLinkCondensation` (`build_condensation` is its reader) and `StiffnessFactor`
 (`factor_stiffness` is its reader)."""
 const _NON_READERS = (:process!, :update!, :add_springs!, :move_zones!, :all_elements, :has_frame_elements,
                       :has_shell_elements, :is_mixed, :n_elements, :floor_dof_index,
-                      :floor_load_index, :RigidLinkCondensation, :StiffnessFactor)
+                      :floor_load_index, :RigidLinkCondensation, :StiffnessFactor, :diaphragm_links)
 
 # =============================================================================
 # _Frozen: a read-only vector for variable-length input fields (0060 §2.3)

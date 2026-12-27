@@ -122,7 +122,7 @@ include("Model/analysis/pdelta_sensitivity.jl")   # after recovery_map: its dema
 # =============================================================================
 # Inputs: sections, nodes, elements
 export Section, ShellSection, Node, fixnode!, FrameElement, Element, element_release, Spring, add_springs!
-export RigidLink, ShellElement, ShellTri3
+export RigidLink, diaphragm_links, ShellElement, ShellTri3
 # Meshing
 export Shell, ShellPatch, ShellRegion, region_triangles
 # Column-zone move (0037 D219, A-191; 0067 U-c, user 25 Dec 2026)
@@ -151,7 +151,7 @@ export MassMatrixType, MASS_CONSISTENT, MASS_LUMPED, ModalResult, modal_analysis
 export natural_frequencies, critical_load_factor   # 0067 U-d (D-3: the Hz accessor; 0066: Inf iff count == 0)
 export modal_participation, modal_tangent, modal_cluster_tangent, mode_shape_tangent
 export modal_participation_tangent, BucklingResult, PDeltaResult
-export assemble_geometric_stiffness, solve_buckling!, solve_pdelta!, buckling_tangent
+export assemble_geometric_stiffness, chord_geometric_stiffness, solve_buckling!, solve_pdelta!, buckling_tangent
 export pdelta_tangent, pdelta_adjoint
 
 if ccall(:jl_generating_output, Cint, ()) == 1

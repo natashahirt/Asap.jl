@@ -42,6 +42,7 @@ empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
         include("rigidlink/test_rigidlink_reactions.jl")
         include("rigidlink/test_model_links.jl")         # 0061 piece 1: model.links, model._T
         include("rigidlink/test_floor_links.jl")         # 0061 piece 6 (L6): condense_floor(model, …)
+        include("rigidlink/test_diaphragm_pdelta.jl")    # 0096 piece 0: diaphragm_links, chord K_G
         
         # Shell elements
         include("elements/shell/test_shell_tri3.jl")
