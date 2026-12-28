@@ -475,7 +475,6 @@ const _FD_ALT = Dict{Tuple, Any}(
     ("factor_stiffness(model)", :exclude_shells) => true,
     ("refactor!(f, model)", :geometric_stiffness) => spdiagm(fill(1.0e3, 60)),         # the portal: 60 DOFs
     ("recovery_map(model, f, rows, basis)", :cuts) => [ShellCut([1, 2], Int[], (0.0, 0.0, 0.0), (0.0, 1.0, 0.0))],
-    ("recovery_map(model, f, rows, basis)", :geometric_stiffness) => sparse([1, 7], [7, 1], [1.0e3, 1.0e3], 60, 60),   # the portal: the base u_x to node 2's
     ("footprint_links(shells, column, outline)", :id) => :other,
     ("region_cut(model, shells, regions, tri, id, edges)", :loop) => 2,
     ("region_cut(model, shells, regions, tri, id, edges)", :origin) => (0.0, 0.0, 0.0),

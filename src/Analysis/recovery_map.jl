@@ -248,7 +248,6 @@ struct RecoveryMap
     _frames::Vector{_CutFrame}            # their frames, as built (audit S-6)
     _dep::Vector{Int}                     # tied slave DOFs (0061 §4.2)
     _Rdep::SparseMatrixCSC{Float64, Int}  # the rows on them before the reduction
-    _geometric::Bool                      # reaction rows with a caller's K_G (`geometric_stiffness`)
 end
 
 const _FORCE_ROWS = (:P, :Vy, :Vz, :T, :Mz, :My)
@@ -256,7 +255,7 @@ const _NO_CUT_LINKS = Vector{Tuple{Int, Int}}[]   # the cuts' link terms of a fa
 const _SHELL_ROWS = (:Nxx, :Nyy, :Nxy, :Mxx, :Myy, :Mxy, :Qxz, :Qyz)
 
 """
-    recovery_map(model, f::StiffnessFactor, rows, basis; cuts, geometric_stiffness) -> RecoveryMap
+    recovery_map(model, f::StiffnessFactor, rows, basis) -> RecoveryMap
 
 The recovery map of `rows` (a vector of [`RecoveryRow`](@ref)) for the load basis
 `basis` (one vector of loads of `model` per column, as [`load_matrix`](@ref)) on the
@@ -285,19 +284,13 @@ every such factor (proposal 0062 Q5): a caller's `K_G` has first-order loads and
 per element. Second-order member forces come from `solve_pdelta!`'s state
 (`ElementInternalForces(element, model)`, register A-469).
 
-`geometric_stiffness`, on a factor without one, is the `K_G` of a second-order solve the
-map's `U` comes from (`solve_condensed(…; geometric_stiffness)`, the storey P-Δ of proposal
-0096 D475, [`chord_geometric_stiffness`](@ref)): the reaction rows use `S + K_G`, so they
-are that solve's `(S + K_G)u − p`, and every other row is as on the factor (member rows the
-first-order `k_e u` of D475). Pass the same `K_G` and `U` as that solve: a map built with
-one `K_G` does not check that `U` came from it. With D475's stiffness factor β (system
-`(βS + K_G)u = F`) the rows hold `S` and `K_G` in one matrix and cannot scale them apart:
-build the map with `K_G/β` and take reactions `β·(R·U) + C`, which is `(βS + K_G)u − p`.
-`R·U + C` there is wrong (25% at β = 0.8 on the 0096 test frame). Equivalently, without
-this keyword: reactions `β·(R·U) + C + (K_G u)[d]` from a first-order map, `u` the full
-displacements (`K_G` linear in the combination factors, so per gravity key it superposes). `:cut` rows are refused with it, as on a factor with one; a
-map built with it is refused by [`demand_tangent`](@ref) and [`demand_adjoint`](@ref) (its
-`K_G` depends on the axial forces, which the first-order tangent does not carry).
+The reactions of a second-order solve on a first-order factor (`solve_condensed(…;
+geometric_stiffness = K_G)`, the storey P-Δ of proposal 0096 D475 with
+[`chord_geometric_stiffness`](@ref)) come from a map built without `K_G` plus its term:
+`r = (S + K_G)u − p = R·U + C + (K_G u)[d]`, `u` the full displacements and `d` the
+reaction DOFs. With D475's stiffness factor β (`(βS + K_G)u = F`):
+`r = β·(R·U) + C + (K_G u)[d]`. `K_G` is linear in the combination factors, so per gravity
+key `k`, `(K_G u)[d] = Σ γ_k (K_G,k u)[d]`.
 
 With `exclude_shells` the reaction rows use `S` without the shell stiffness, the matrix
 the factor solved, and shell and cut rows are 0: shells not in the solved stiffness carry
@@ -307,15 +300,13 @@ Throws `ArgumentError`, naming the row or load: `f` not usable with `model` (as
 `load_matrix`), a condensation's internal factor, a basis load not of `model`, an unknown
 quantity, a target, `k` or `ξ` out of range, a reaction row on an unrestrained DOF, a
 member row on an element that is not an `Element` or has axial offsets, a shell row on an
-element that is not a `ShellTri3`, `:cut` or member force rows on a factor with a
-geometric stiffness, and `geometric_stiffness` on such a factor or with a `:cut` row
-(above); `DimensionMismatch` when `geometric_stiffness` is not `nDOFs × nDOFs`.
+element that is not a `ShellTri3`, and `:cut` or member force rows on a factor with a
+geometric stiffness (above).
 """
 function recovery_map(model::Model, f::StiffnessFactor,
                       rows::AbstractVector{RecoveryRow},
                       basis::AbstractVector{<:AbstractVector{<:AbstractLoad}};
-                      cuts::AbstractVector{ShellCut} = ShellCut[],
-                      geometric_stiffness::Union{Nothing, AbstractMatrix} = nothing)
+                      cuts::AbstractVector{ShellCut} = ShellCut[])
     _check_no_hold(f, "recovery_map")
     _check_factor_use(f, model, "recovery_map")
     for (j, loads) in enumerate(basis), load in loads
@@ -334,20 +325,6 @@ function recovery_map(model::Model, f::StiffnessFactor,
     cutlinks = (f._G === nothing || f._exclude_shells) ? _NO_CUT_LINKS :
         Vector{Tuple{Int, Int}}[_cut_link_terms(model, fr, model.links) for fr in cutfr]
     f.has_geometric && _check_no_geometric_rows(rows)
-    Kg = f._Kg
-    if geometric_stiffness !== nothing
-        f.has_geometric && throw(ArgumentError(
-            "recovery_map: geometric_stiffness given on a factor that already has one; the " *
-            "reaction rows use the factor's. Pass it to one of them."))
-        size(geometric_stiffness) == (model.nDOFs, model.nDOFs) || throw(DimensionMismatch(
-            "recovery_map: geometric_stiffness is $(size(geometric_stiffness)); the model has " *
-            "$((model.nDOFs, model.nDOFs))."))
-        r = findfirst(row -> row.quantity === :cut, rows)
-        r === nothing || throw(ArgumentError(
-            "recovery_map: row $r (:cut) with geometric_stiffness: a cut's link terms would " *
-            "read the caller's K_G, which has no share per element (0062 Q5)."))
-        Kg = sparse(geometric_stiffness)
-    end
     nr = length(rows)
     I = Int[]; J = Int[]; V = Float64[]
     C = zeros(nr, length(basis))
@@ -363,7 +340,7 @@ function recovery_map(model::Model, f::StiffnessFactor,
             s = model.springs[row.target]
             push!(I, r); push!(J, s.globalID[row.k]); push!(V, -s.stiffness[row.k])
         elseif q === :reaction
-            St === nothing && (St = sparse(transpose(_reaction_rows(model, f, Kg))))
+            St === nothing && (St = sparse(transpose(_reaction_rows(model, f))))
             d = model.nodes[row.target].globalID[row.k]
             rv = rowvals(St); nz = nonzeros(St)
             for p in nzrange(St, d)
@@ -398,7 +375,7 @@ function recovery_map(model::Model, f::StiffnessFactor,
     R = G === nothing ? Rfull[:, f._dofs] : Rfull * G[:, f._dofs]
     dep = G === nothing ? Int[] : copy(model._T.dependent)
     return RecoveryMap(collect(rows), R, C, copy(f._dofs), f._generation, _counts(model._log),
-                       collect(cuts), cutfr, dep, Rfull[:, dep], geometric_stiffness !== nothing)
+                       collect(cuts), cutfr, dep, Rfull[:, dep])
 end
 
 """
@@ -501,12 +478,12 @@ station, a unit vector and the one-station kernel outputs."""
 _row_scratch() = (ws = _frame_scratch(), xs = [0.0], e = zeros(12), zero_u = zeros(12),
                   fo = _forces_out(1), dout = _deflections_out(1))
 
-"""Row `d` of `Gᵀ S` (`S` without the shells for an `exclude_shells` factor, plus `Kg`: the
-factor's copy of `K_G` when it has one, the matrix it solved, or `recovery_map`'s
-`geometric_stiffness`), as a matrix whose rows are the reaction coefficients over the full
-DOFs."""
-function _reaction_rows(model::Model, f::StiffnessFactor, Kg = f._Kg)
+"""Row `d` of `Gᵀ S` (`S` without the shells for an `exclude_shells` factor, plus the
+factor's copy of `K_G` when it has one: the matrix it solved), as a matrix whose rows are
+the reaction coefficients over the full DOFs."""
+function _reaction_rows(model::Model, f::StiffnessFactor)
     S = _factored_S(model, f)
+    Kg = f._Kg
     Kg === nothing || (S = S + Kg)
     G = f._G
     return G === nothing ? S : transpose(G) * S
@@ -1056,10 +1033,6 @@ end
 """Checks shared by `demand_tangent` and `demand_adjoint`: the map at `f`'s state and its
 basis width."""
 function _check_demand_sens(f::StiffnessFactor, rm::RecoveryMap, nb::Int, who::String)
-    rm._geometric && throw(ArgumentError(
-        "$who: the recovery map's reaction rows carry a caller's geometric_stiffness; its " *
-        "partials (K_G through the axial forces) are not in the first-order tangent. Build " *
-        "the map without geometric_stiffness for sensitivities."))
     (rm._generation == f._generation && rm.dofs == f._dofs) || throw(ArgumentError(
         "$who: the recovery map was built at another stiffness state or on other solve " *
         "DOFs than the factor; rebuild it with recovery_map."))
