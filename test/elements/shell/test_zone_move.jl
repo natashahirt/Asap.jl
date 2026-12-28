@@ -14,7 +14,7 @@ section (d = 0.3 m) and the zone outline (1.6 m square, fixed). Graded mesh.
 
 using Test
 using Asap
-using Asap: compliance_gradient, footprint_links, move_zones!, zone_map   # internal (0067: not exported)
+using Asap: compliance_gradient, move_zones!, zone_map   # internal (0067: not exported)
 using LinearAlgebra
 using ForwardDiff   # element duals for compliance_gradient
 
@@ -65,9 +65,9 @@ _zm_area(s) = (p = s.nodes[1].position; q = s.nodes[2].position; r = s.nodes[3].
 
 @testset "Column-zone move (A-191)" begin
     # 0067 U-c (user, 25 Dec 2026, option (a)): the mechanism D219 names is public; the
-    # global mass matrix is public too (one product, U-c). footprint_links stays internal.
-    @test all(n -> n in names(Asap), (:ZoneMap, :zone_map, :move_zones!, :assemble_mass_matrix))
-    @test !(:footprint_links in names(Asap))
+    # global mass matrix is public too (one product, U-c). footprint_links is public from
+    # Asap 0.20.0 (user, 27 Dec 2026: A4.1 calls it; this replaces U-c's "stays internal").
+    @test all(n -> n in names(Asap), (:ZoneMap, :zone_map, :move_zones!, :assemble_mass_matrix, :footprint_links))
     c1, c2 = 0.4, 0.4
     m, shells = _zm_model(c1, c2)
     zone = zone_map(shells, _ZM_C, _zm_loops(c1, c2); id = :c7)

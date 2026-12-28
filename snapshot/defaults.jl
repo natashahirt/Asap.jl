@@ -154,6 +154,8 @@
         ("factor_stiffness(model)", :exclude_shells, false, :keyword),
         ("refactor!(f, model)", :geometric_stiffness, nothing, :keyword),
         ("recovery_map(model, f, rows, basis)", :cuts, Asap.ShellCut[], :keyword),
+        ("recovery_map(model, f, rows, basis)", :geometric_stiffness, nothing, :keyword),
+        ("footprint_links(shells, column, outline)", :id, :footprint, :keyword),
         ("region_cut(model, shells, regions, tri, id, edges)", :loop, 1, :keyword),
         ("region_cut(model, shells, regions, tri, id, edges)", :origin, nothing, :keyword),
         ("region_cut(model, shells, regions, tri, id, edges)", :axis, nothing, :keyword),

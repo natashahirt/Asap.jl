@@ -279,6 +279,14 @@ const _FD_FIX = Dict{String, Tuple{NamedTuple, Function}}(
         rows = [RecoveryRow(:My, 1, 0, 0.5), RecoveryRow(:reaction, 1, 1, 0.0)]
         _fd_obs(_fd_try(() -> (rm = recovery_map(m, f, rows, basis; kw...); (rm.R, rm.C))))
     end),
+    "footprint_links(shells, column, outline)" => ((;), kw -> begin
+        corners = [Node([x, y, 0.0], :pinned) for (x, y) in ((0.0, 0.0), (3.0, 0.0), (3.0, 3.0), (0.0, 3.0))]
+        col = Node([1.5, 1.5, 0.0], :free)
+        fp = [(1.3, 1.3), (1.7, 1.3), (1.7, 1.7), (1.3, 1.7)]
+        shells = Shell(corners, _FD_SHSEC; edge_support_type = :pinned, target_edge_length = 0.5,
+                       interior_nodes = [col], interior_patches = [ShellPatch(fp, _FD_SHSEC; id = :col)])
+        _fd_obs(_fd_try(() -> map(l -> (l.id, l.nodeB.position), footprint_links(shells, col, fp; kw...))))
+    end),
     "region_cut(model, shells, regions, tri, id, edges)" => ((;), kw -> begin
         sec = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)
         regions = [ShellRegion([(0.0, 0.0), (3.3, 0.0), (2.7, 4.0), (0.0, 4.0)]; id = :L, family = :halves),
@@ -467,6 +475,8 @@ const _FD_ALT = Dict{Tuple, Any}(
     ("factor_stiffness(model)", :exclude_shells) => true,
     ("refactor!(f, model)", :geometric_stiffness) => spdiagm(fill(1.0e3, 60)),         # the portal: 60 DOFs
     ("recovery_map(model, f, rows, basis)", :cuts) => [ShellCut([1, 2], Int[], (0.0, 0.0, 0.0), (0.0, 1.0, 0.0))],
+    ("recovery_map(model, f, rows, basis)", :geometric_stiffness) => sparse([1, 7], [7, 1], [1.0e3, 1.0e3], 60, 60),   # the portal: the base u_x to node 2's
+    ("footprint_links(shells, column, outline)", :id) => :other,
     ("region_cut(model, shells, regions, tri, id, edges)", :loop) => 2,
     ("region_cut(model, shells, regions, tri, id, edges)", :origin) => (0.0, 0.0, 0.0),
     ("region_cut(model, shells, regions, tri, id, edges)", :axis) => (0.0, 1.0, 0.0),

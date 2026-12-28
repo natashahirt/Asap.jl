@@ -122,7 +122,7 @@ include("Model/analysis/pdelta_sensitivity.jl")   # after recovery_map: its dema
 # =============================================================================
 # Inputs: sections, nodes, elements
 export Section, ShellSection, Node, fixnode!, FrameElement, Element, element_release, Spring, add_springs!
-export RigidLink, diaphragm_links, ShellElement, ShellTri3
+export RigidLink, diaphragm_links, footprint_links, ShellElement, ShellTri3
 # Meshing
 export Shell, ShellPatch, ShellRegion, region_triangles
 # Column-zone move (0037 D219, A-191; 0067 U-c, user 25 Dec 2026)

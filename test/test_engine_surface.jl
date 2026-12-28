@@ -51,14 +51,14 @@ end
     @testset "fails: an unexported name, qualified or imported" begin
         bad = _es_check("a = Asap.get_nodes(m)\n")
         @test length(bad) == 1 && occursin(":1: Asap.get_nodes is not exported", only(bad))
-        bad = _es_check("using Asap: footprint_links, Node\n")
-        @test length(bad) == 1 && occursin("Asap.footprint_links is not exported", only(bad))
+        bad = _es_check("using Asap: rigid_link_transformation, Node\n")
+        @test length(bad) == 1 && occursin("Asap.rigid_link_transformation is not exported", only(bad))
         bad = _es_check("import Asap.solve!\n")
         @test length(bad) == 1 && occursin("Asap.solve! is not exported", only(bad))
         bad = _es_check("const A = Asap\nconst B = A\nB.get_nodes(m)\n")    # an alias, chained
         @test length(bad) == 1 && occursin(":3: Asap.get_nodes is not exported", only(bad))
-        bad = _es_check("import Asap as AA\nAA.footprint_links(m)\n")
-        @test length(bad) == 1 && occursin(":2: Asap.footprint_links is not exported", only(bad))
+        bad = _es_check("import Asap as AA\nAA.rigid_link_transformation(m)\n")
+        @test length(bad) == 1 && occursin(":2: Asap.rigid_link_transformation is not exported", only(bad))
     end
     @testset "fails: a private field of an Asap type" begin
         bad = _es_check("x = 1\nT = model._T\n")

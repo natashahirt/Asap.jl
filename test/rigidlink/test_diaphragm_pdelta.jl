@@ -29,7 +29,7 @@ tied too (T3). Plain SI: m, N, Pa.
 =#
 
 using Test, Asap, LinearAlgebra, SparseArrays
-using Asap: build_condensation, geometric_stiffness, solve_condensed   # internal (0067: not exported)
+using Asap: build_condensation, demand_adjoint, demand_tangent, geometric_stiffness, solve_condensed   # internal (0067: not exported)
 
 const _DP_SEC = Section(; A = 1.0e-2, E = 200e9, G = 80e9, Iz = 8.0e-5, Iy = 4.0e-5, J = 1.0e-8, ρ = 0.0)
 const _DP_FREE = [true, true, true, false, false, true]    # a leaning column's top: u, θ_z
@@ -248,6 +248,42 @@ _dp_cases(master; H = 1.0e4, T = 2.0e4) =
             got = D[(k - 1) * 6 .+ (1:6), j]
             @test isapprox(got, want; rtol = 1e-10, atol = 1e-10 * norm(want))
         end
+    end
+
+    @testset "reaction rows with the K_G: recovery_map(…; geometric_stiffness)" begin
+        # The second-order reactions of the condensed solve, (S + K_G)u − p at the bases,
+        # from a map on the first-order factor given the K_G; equal to the uncondensed
+        # solve's, 1e-12. Without the keyword the rows are S u − p, which differ.
+        f = _dp_frame()
+        md = reduce(vcat, _dp_mdofs.(f.masters))
+        Kg = chord_geometric_stiffness(f.m, f.cols, _dp_N)
+        uc = solve_condensed(build_condensation(f.m, md), f.m, f.cases; geometric_stiffness = Kg)
+        uu = case_displacements(f.m, f.cases; geometric_stiffness = Kg)
+        fac = factor_stiffness(f.m)
+        rows = [RecoveryRow(:reaction, b, k, 0.0) for b in 1:4 for k in (1, 2, 3, 6)]
+        U = reduce(hcat, [u[fac._dofs] for u in uc])
+        D = zeros(length(rows), length(f.cases))
+        demands!(D, recovery_map(f.m, fac, rows, f.cases; geometric_stiffness = Kg), fac, U)
+        D1 = zeros(size(D))
+        demands!(D1, recovery_map(f.m, fac, rows, f.cases), fac, U)
+        for j in eachindex(f.cases)
+            r = (f.m.S + Kg) * uu[j]                      # no load on a base: p = 0 there
+            want = [r[f.m.nodes[b].globalID[k]] for b in 1:4 for k in (1, 2, 3, 6)]
+            @test isapprox(D[:, j], want; rtol = 1e-12, atol = 1e-12 * norm(want))
+            @test !isapprox(D1[:, j], want; rtol = 1e-3)  # the first-order rows miss K_G's base shears
+        end
+        # Refusals: the keyword on a factor that has a K_G, a :cut row with it, a wrong size;
+        # a map built with it in the first-order sensitivities.
+        fg = factor_stiffness(f.m; geometric_stiffness = Kg)
+        @test_throws ArgumentError recovery_map(f.m, fg, rows, f.cases; geometric_stiffness = Kg)
+        @test_throws DimensionMismatch recovery_map(f.m, fac, rows, f.cases; geometric_stiffness = Kg[1:10, 1:10])
+        @test_throws ArgumentError recovery_map(f.m, fac, [RecoveryRow(:cut, 1, 1, 0.0)], f.cases;
+            geometric_stiffness = Kg, cuts = [ShellCut([1, 2], Int[], (0.0, 0.0, 0.0), (0.0, 1.0, 0.0))])
+        rmg = recovery_map(f.m, fac, rows, f.cases; geometric_stiffness = Kg)
+        U1 = solve(fac, load_matrix(f.m, fac, f.cases))
+        seeds = [ParameterSeed(frames = [f.cols[1] => (; E = 1.0)])]
+        @test_throws ArgumentError demand_adjoint(f.m, fac, rmg, U1, zeros(size(rmg.C)), f.cases, seeds)
+        @test_throws ArgumentError demand_tangent(f.m, fac, rmg, U1, zeros(length(fac._dofs), length(f.cases), 1), f.cases, seeds)
     end
 
     @testset "refusals" begin
