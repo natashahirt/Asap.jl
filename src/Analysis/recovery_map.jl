@@ -289,7 +289,13 @@ per element. Second-order member forces come from `solve_pdelta!`'s state
 map's `U` comes from (`solve_condensed(…; geometric_stiffness)`, the storey P-Δ of proposal
 0096 D475, [`chord_geometric_stiffness`](@ref)): the reaction rows use `S + K_G`, so they
 are that solve's `(S + K_G)u − p`, and every other row is as on the factor (member rows the
-first-order `k_e u` of D475). `:cut` rows are refused with it, as on a factor with one; a
+first-order `k_e u` of D475). Pass the same `K_G` and `U` as that solve: a map built with
+one `K_G` does not check that `U` came from it. With D475's stiffness factor β (system
+`(βS + K_G)u = F`) the rows hold `S` and `K_G` in one matrix and cannot scale them apart:
+build the map with `K_G/β` and take reactions `β·(R·U) + C`, which is `(βS + K_G)u − p`.
+`R·U + C` there is wrong (25% at β = 0.8 on the 0096 test frame). Equivalently, without
+this keyword: reactions `β·(R·U) + C + (K_G u)[d]` from a first-order map, `u` the full
+displacements (`K_G` linear in the combination factors, so per gravity key it superposes). `:cut` rows are refused with it, as on a factor with one; a
 map built with it is refused by [`demand_tangent`](@ref) and [`demand_adjoint`](@ref) (its
 `K_G` depends on the axial forces, which the first-order tangent does not carry).
 
