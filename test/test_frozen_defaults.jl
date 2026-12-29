@@ -325,6 +325,11 @@ const _FD_FIX = Dict{String, Tuple{NamedTuple, Function}}(
         a = 0.44                                     # the footprint and d/2 loop grow 10 %
         _fd_obs(_fd_try(() -> move_zones!(m, shells, _fd_zone_regions(a), [z => _fd_zone_loops(a)]; kw...)))
     end),
+    # A-1076: the band zone's keywords, on the column zone's fixture (a vertical band through its loops)
+    "zone_map(shells, centre, loops)" => ((id = :c,), kw -> begin
+        _, shells, _ = _fd_zone()
+        _fd_obs(_fd_try(() -> zone_map(shells, (3.0, 3.0), _fd_zone_loops(0.4); kw...)))
+    end),
     "assemble_geometric_stiffness(model)" => ((;), kw -> begin
         m = _fd_portal(; link = true); solve_pdelta!(m)              # `state` is read only with links
         _fd_obs(_fd_try(() -> assemble_geometric_stiffness(m; kw...)))
@@ -492,6 +497,9 @@ const _FD_ALT = Dict{Tuple, Any}(
     ("natural_frequencies(model)", :n_modes) => 4,
     ("natural_frequencies(model)", :mass_type) => Asap.MASS_LUMPED,
     ("move_zones!(model, shells, regions, moves)", :min_angle) => π / 3,   # refuses the move the default accepts
+    ("zone_map(shells, centre, loops)", :direction) => (0.0, 1.0),          # parallel rays: another map
+    ("zone_map(shells, centre, loops)", :free) => _fd_alts([3]; with = (direction = (0.0, 1.0),)),    # owns the top edge's nodes
+    ("zone_map(shells, centre, loops)", :seams) => _fd_alts([3]; with = (direction = (0.0, 1.0),)),   # owns the top edge's nodes
     ("assemble_geometric_stiffness(model)", :state) => :pdelta,
     ("solve_buckling!(model)", :n) => 3,
     ("solve_buckling!(model, σ_uniform)", :n) => 3,

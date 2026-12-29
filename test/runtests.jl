@@ -77,6 +77,7 @@ empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
         include("elements/shell/test_mesh_claims.jl")             # area D claims
         include("elements/shell/test_floor_condensation.jl")
         include("elements/shell/test_zone_move.jl")               # A-191: column-zone move (ring map)
+        include("elements/shell/test_zone_band.jl")               # A-1076: edge band zone move (parallel rays, moving free edge)
     end
     
     # =========================================================================
