@@ -37,14 +37,9 @@ struct ZoneMap
     _shells::Vector{ShellTri3}   # the triangles with a node in `nodes`, checked by move_zones!
     _free::Vector{Int}           # outline edges on the slab's free edge (band zones; their vertices may move)
     _flush::Vector{NTuple{3, Int}}   # (loop k, vertex v, free edge e): a vertex of an inner loop on the free edge at build
-    ZoneMap(id::Symbol, centre::NTuple{2, Float64}, loops::Vector{Vector{NTuple{2, Float64}}}, nodes::Vector{Node},
-            W::SparseMatrixCSC{Float64, Int}, _shells::Vector{ShellTri3}, _free::Vector{Int}, _flush::Vector{NTuple{3, Int}}) =
-        new(id, centre, loops, nodes, W, _shells, _free, _flush)
-    # a column zone: no free edge
-    ZoneMap(id::Symbol, centre::NTuple{2, Float64}, loops::Vector{Vector{NTuple{2, Float64}}}, nodes::Vector{Node},
-            W::SparseMatrixCSC{Float64, Int}, _shells::Vector{ShellTri3}) =
-        new(id, centre, loops, nodes, W, _shells, Int[], NTuple{3, Int}[])
 end
+# a column zone: no free edge
+ZoneMap(id, centre, loops, nodes, W, _shells) = ZoneMap(id, centre, loops, nodes, W, _shells, Int[], NTuple{3, Int}[])
 
 """
     zone_map(shells, centre, loops; id, direction = nothing, free = Int[], seams = Int[]) -> ZoneMap
@@ -132,12 +127,7 @@ function zone_map(shells::AbstractVector{ShellTri3}, centre, loops::Vector{Vecto
         "$name: centre $c is not strictly inside the innermost loop"))
     inside(p) = _point_in_polygon(p, outline) && !_is_on_boundary_edge(p, outline, tol)
     # A band zone also owns the outline nodes whose every outline edge is free or a seam of its own.
-    owns(p) = if !band || inside(p)
-        inside(p)
-    else
-        on = _edges_at(p, outline, tol)
-        !isempty(on) && all(e -> e in free || e in seams, on)
-    end
+    owns(p) = inside(p) || (band && (on = _edges_at(p, outline, tol); !isempty(on) && all(e -> e in free || e in seams, on)))
     offs = cumsum([1; length.(loops)])               # column of loop k's first vertex is offs[k] + 1
     # The ray c + s·d meets loop l once: (s, edge, fraction along it).
     function hit(l, d, k, X)
