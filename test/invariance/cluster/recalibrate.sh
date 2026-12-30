@@ -2,18 +2,24 @@
 # Recalibrate the invariance suite on ORCD Engaging (proposal 0104 A3, A6 step 1), from an
 # Asap checkout on the cluster at the commit to calibrate (after 1.0.0: the final code).
 #
-#   test/invariance/cluster/recalibrate.sh submit [--hit-rate]
+#   test/invariance/cluster/recalibrate.sh submit cal
+#   RUN=<printed> test/invariance/cluster/recalibrate.sh submit fa <calibrate job>
+#   RUN=<printed> test/invariance/cluster/recalibrate.sh submit hitrate <calibrate job>
 #
-# submits, as dependent jobs on mit_preemptable (requeued on preemption):
-#   setup        instantiate and precompile test/invariance (one job, so no parallel compile)
-#   cal <k>      array: run_seeds.jl on block k of [calibrate] in seeds.toml
-#   calibrate    calibrate.jl over every block (fails, naming them, if any block is missing);
-#                writes test/invariance/tolerances.toml in the checkout
-#   fa <k>       array: run_seeds.jl on block k of [false_alarm], judged with the new τ,
-#                fixtures kept for failing cases
-#   summary      summarize.jl over the false-alarm blocks
-#   hitrate      (--hit-rate) run_mutations.jl, [hit_rate] sets on 32 cores
-# and prints the job ids. Results go to $RUN (printed); nothing is committed or pushed:
+# submits, as dependent jobs on mit_preemptable (requeued on preemption), in three stages:
+#   cal:     setup      instantiate and precompile test/invariance (one job, no parallel compile)
+#            cal <k>    array: run_seeds.jl on block k of [calibrate] in seeds.toml
+#            calibrate  calibrate.jl over every block (fails, naming them, if any is missing);
+#                       writes test/invariance/tolerances.toml in the checkout
+#   fa:      fa <k>     array: run_seeds.jl on block k of [false_alarm], judged with the new τ,
+#                       fixtures kept for failing cases
+#            summary    summarize.jl over the false-alarm blocks
+#   hitrate: hprep      run_mutations.jl prepare: clean and every mutant, compiled once
+#            hset <t>   array of one-CPU tasks: set t % SETS + 1 of mutant t ÷ SETS
+#            htally     run_mutations.jl tally
+# and prints the job ids. Submit a stage when the previous stage's array has drained:
+# mit_preemptable's QOS caps a user at 256 submitted jobs (array elements count), which
+# holds one array of 200 and not two. Results go to $RUN; nothing is committed or pushed:
 # the coordinator reviews tolerances.toml and summary.txt and commits them with the reason
 # (build-practices 17). Nothing here mails or resubmits itself.
 #
@@ -41,39 +47,54 @@ seedval() {  # seedval <table> <key>
     julia --startup-file=no -e 'using TOML; print(TOML.parsefile(ARGS[1])[ARGS[2]][ARGS[3]])' "$HERE/seeds.toml" "$1" "$2"
 }
 
+nblocks() { echo $(( ($(seedval "$1" last) - $(seedval "$1" first) + 1 + $(seedval "$1" block) - 1) / $(seedval "$1" block) )); }
+nmut() { julia --startup-file=no -e 'using TOML; print(1 + length(TOML.parsefile(ARGS[1])["mutant"]))' "$SUITE/mutations.toml"; }
+
 if [ "$STEP" = submit ]; then
+    STAGE="${2:?submit cal | fa <calibrate job> | hitrate <calibrate job>}"
     SHA="$(git -C "$ASAP" rev-parse --short HEAD)"
-    [ -z "$(git -C "$ASAP" status --porcelain -- src ext test/invariance)" ] ||
-        { echo "recalibrate: the checkout has uncommitted changes; calibrate a commit" >&2; exit 1; }
-    RUN="${RUN:-$HOME/orcd/pool/asap-quality/recal-$SHA-$(date +%Y%m%d-%H%M%S)}"
-    mkdir -p "$RUN/logs" "$RUN/cal" "$RUN/fa"
-    ncal=$(( ($(seedval calibrate last) - $(seedval calibrate first) + 1 + $(seedval calibrate block) - 1) / $(seedval calibrate block) ))
-    nfa=$(( ($(seedval false_alarm last) - $(seedval false_alarm first) + 1 + $(seedval false_alarm block) - 1) / $(seedval false_alarm block) ))
-    sb() {  # sb <name> <sbatch args...> -- <step args>
+    if [ "$STAGE" = cal ]; then
+        [ -z "$(git -C "$ASAP" status --porcelain -- src ext test/invariance)" ] ||
+            { echo "recalibrate: the checkout has uncommitted changes; calibrate a commit" >&2; exit 1; }
+        RUN="${RUN:-$HOME/orcd/pool/asap-quality/recal-$SHA-$(date +%Y%m%d-%H%M%S)}"
+    else
+        : "${RUN:?set RUN to the run directory of the cal stage}"
+        DEP="--dependency=afterok:${3:?the calibrate job id}"
+    fi
+    mkdir -p "$RUN/logs" "$RUN/cal" "$RUN/fa" "$RUN/mut"
+    sb() {  # sb <name> <sbatch args...>
         local name="$1"; shift
         sbatch --parsable --job-name="asap-recal-$name" --partition="$PARTITION" --requeue \
                --open-mode=append --output="$RUN/logs/$name-%A_%a.out" \
                --export=ALL,RUN="$RUN",RECAL_HOME="$HERE" "$@"
     }
-    j0=$(sb setup --cpus-per-task=4 --mem=16G --time=2:00:00 "$HERE/recalibrate.sh" setup)
-    j1=$(sb cal --array=0-$((ncal - 1)) --cpus-per-task=1 --mem=4G --time=3:00:00 \
-            --dependency=afterok:$j0 "$HERE/recalibrate.sh" cal)
-    j2=$(sb calibrate --cpus-per-task=1 --mem=8G --time=1:00:00 --dependency=afterany:$j1 "$HERE/recalibrate.sh" calibrate)
-    j3=$(sb fa --array=0-$((nfa - 1)) --cpus-per-task=1 --mem=4G --time=3:00:00 \
-            --dependency=afterok:$j2 "$HERE/recalibrate.sh" fa)
-    j4=$(sb summary --cpus-per-task=1 --mem=8G --time=1:00:00 --dependency=afterany:$j3 "$HERE/recalibrate.sh" summary)
-    echo "run $RUN (Asap $SHA)"
-    echo "setup $j0"; echo "cal $j1 ($ncal blocks)"; echo "calibrate $j2"; echo "fa $j3 ($nfa blocks)"; echo "summary $j4"
-    if [ "${2:-}" = --hit-rate ]; then
-        j5=$(sb hitrate --cpus-per-task=32 --mem=64G --time=2-00:00:00 --dependency=afterok:$j2 "$HERE/recalibrate.sh" hitrate)
-        echo "hitrate $j5"
-    fi
+    case "$STAGE" in
+    cal)
+        j0=$(sb setup --cpus-per-task=4 --mem=16G --time=2:00:00 "$HERE/recalibrate.sh" setup)
+        j1=$(sb cal --array=0-$(( $(nblocks calibrate) - 1 )) --cpus-per-task=1 --mem=4G --time=3:00:00 \
+                --dependency=afterok:$j0 "$HERE/recalibrate.sh" cal)
+        j2=$(sb calibrate --cpus-per-task=1 --mem=8G --time=1:00:00 --dependency=afterany:$j1 "$HERE/recalibrate.sh" calibrate)
+        echo "run $RUN (Asap $SHA)"; echo "setup $j0"; echo "cal $j1"; echo "calibrate $j2" ;;
+    fa)
+        j3=$(sb fa --array=0-$(( $(nblocks false_alarm) - 1 )) --cpus-per-task=1 --mem=4G --time=3:00:00 \
+                "$DEP" "$HERE/recalibrate.sh" fa)
+        j4=$(sb summary --cpus-per-task=1 --mem=8G --time=1:00:00 --dependency=afterany:$j3 "$HERE/recalibrate.sh" summary)
+        echo "fa $j3"; echo "summary $j4" ;;
+    hitrate)
+        nt=$(( $(nmut) * $(seedval hit_rate sets) ))
+        j5=$(sb hprep --cpus-per-task=4 --mem=16G --time=2:00:00 "$DEP" "$HERE/recalibrate.sh" hprep)
+        j6=$(sb hset --array=0-$((nt - 1)) --cpus-per-task=1 --mem=4G --time=6:00:00 \
+                --dependency=afterok:$j5 "$HERE/recalibrate.sh" hset)
+        j7=$(sb htally --cpus-per-task=1 --mem=8G --time=1:00:00 --dependency=afterany:$j6 "$HERE/recalibrate.sh" htally)
+        echo "hprep $j5"; echo "hset $j6 ($nt tasks)"; echo "htally $j7" ;;
+    *) echo "recalibrate.sh: unknown stage $STAGE" >&2; exit 2 ;;
+    esac
     exit 0
 fi
 
 : "${RUN:?RUN is set by submit}"
 TASK="$STEP${SLURM_ARRAY_TASK_ID:+-$SLURM_ARRAY_TASK_ID}"
-if [ "$STEP" = setup ]; then
+if [ "$STEP" = setup ] || [ "$STEP" = hprep ]; then
     export JULIA_DEPOT_PATH="$RUN/depot:$SHARED_DEPOT"
 else
     rm -rf "$RUN/depots/$TASK"; mkdir -p "$RUN/depots/$TASK"
@@ -111,9 +132,16 @@ calibrate)
 summary)
     "${J[@]}" "$SUITE/summarize.jl" "$RUN"/fa/part*.toml | tee "$RUN/summary.txt"
     ;;
-hitrate)
-    "${J[@]}" "$SUITE/run_mutations.jl" "$RUN/mut" "$(seedval hit_rate day)" "$(seedval hit_rate sets)" \
-        "$(seedval hit_rate size)" 32 | tee "$RUN/hitrate.txt"
+hprep)
+    "${J[@]}" "$SUITE/run_mutations.jl" prepare "$RUN/mut"
+    ;;
+hset)
+    "${J[@]}" "$SUITE/run_mutations.jl" set "$RUN/mut" "$(seedval hit_rate day)" "$(seedval hit_rate size)" \
+        "$SLURM_ARRAY_TASK_ID" "$(seedval hit_rate sets)"
+    ;;
+htally)
+    "${J[@]}" "$SUITE/run_mutations.jl" tally "$RUN/mut" "$(seedval hit_rate day)" "$(seedval hit_rate sets)" \
+        "$(seedval hit_rate size)" | tee "$RUN/hitrate.txt"
     ;;
 *) echo "recalibrate.sh: unknown step $STEP" >&2; exit 2 ;;
 esac

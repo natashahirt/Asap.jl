@@ -2,11 +2,13 @@
 # τ = 20 × p99 of the ratios of each (check, quantity), floored at 1 (a check whose ratios
 # are all 0 is exact; a floor of one ε-unit keeps it from failing on the first rounding).
 # Bitwise checks (T4, T5 statics and modal) and certificate counts are exact and not
-# calibrated. A case where the oracle shows Asap wrong (a failed shadow check or a failed
-# exact check: a count, a refusal, or a buckling factor past Asap's stated root tolerance,
-# A-724, which only fails beyond that contract) is a finding, not rounding: it is left out of the
-# calibration and listed in tolerances.toml. Writes tolerances.toml with the SHA, date and
-# seed count.
+# calibrated. A case with a failed exact check (a count, a refusal, a bitwise T4/T5 check)
+# is a finding, not rounding: it is left out of the calibration and listed in
+# tolerances.toml. A failed ratio check, the shadow's included, is not: it is judged by the
+# τ being fitted, so excluding it would truncate the fitted tail (suite 4: 453 cases left
+# out under suite 3's τ, then 42 shadow/P false alarms above the truncated τ; suite 5,
+# approved by the Asap coordinator 30 Dec 2026). Writes tolerances.toml with the SHA, date
+# and seed count.
 #
 #   julia --project=test/invariance test/invariance/calibrate.jl OUT1.toml [OUT2.toml …]
 
@@ -22,9 +24,7 @@ function main(files)
         push!(shas, r["asap_sha"])
         for c in r["case"]
             haskey(c, "ratios") || continue
-            if any(q -> !q["pass"] && (q["check"] == "shadow" || q["quantity"] == "buckling_λ" ||
-                                       occursin(EXACT, q["check"] * "/" * q["quantity"])),
-                   c["ratios"])
+            if any(q -> !q["pass"] && occursin(EXACT, q["check"] * "/" * q["quantity"]), c["ratios"])
                 push!(excluded, c["seed"]); continue
             end
             nseeds += 1

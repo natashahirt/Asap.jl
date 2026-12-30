@@ -12,9 +12,22 @@
 # F4 (A-1068, :multiplicity refusal of smoke seed 1_000_003·20261225 + 440's T1 model) closed
 # by Asap 0.19.1 (b564a5d): row deleted; the seed stays in the smoke.
 #
-# No open rows. Template for the next one:
+# Template for the next row:
 #   [[open]]
 #   id = "F5-…"; status = "open on …"; found = "…"; class = "check/quantity"
 #   summary = """…"""; seeds = [seed]; checks = ["check/quantity"]
 
-open = []
+[[open]]
+id = "F5-A-1083"
+status = "open on Asap 1.2.0 (73c1498); user to choose an exact recovery or a named refusal"
+found = "suite 5 direct-error audit, 30 Dec 2026 (false-alarm day 20270102)"
+class = "shadow/Rf"
+summary = """Support reactions at a near-rigid short member (degenerate regime, l_min/l_max
+5e-8–5e-7, stiffness terms to 1e28) come back 2–24% wrong without warning: the member
+end-force recovery k·u is quantized at the ulp of those terms (Asap values 1760.0, 592.0,
+640.0, −7680.0). Within the first-order componentwise bound (≤ 6e-10 of it), so every
+check passes: these seeds are listed for the record and for nightly triage, they do not
+fail. Day 20270102 + 9808 (T1 model: 715.56 true, 544.32 Asap), + 5876 (T1: 2302.9 true,
+1760.0 Asap), + 14035 (622.96 true, 592.00 Asap), + 19387 (T1: 1.8%)."""
+seeds = [20270162820114, 20270162816182, 20270162824341, 20270162829693]
+checks = ["shadow/Rf"]

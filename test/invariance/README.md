@@ -12,6 +12,7 @@ julia --project=test/invariance test/invariance/smoke.jl                        
 julia --project=test/invariance test/invariance/run_seeds.jl FIRST LAST out.toml   # a seed range, all ratios kept
 julia --project=test/invariance test/invariance/calibrate.jl out*.toml             # writes tolerances.toml
 julia test/invariance/run_mutations.jl WORKDIR DAY SETS SIZE NPROC [ids…] [-- run_seeds args]  # §10 hit rates
+julia test/invariance/run_mutations.jl prepare|set|tally …   # the same as Slurm array steps (header)
 julia test/invariance/entry_test.jl WORKDIR NPROC [ids…]                          # A6 step 0: Asap's own suite vs the mutants
 julia --project=test/invariance test/invariance/summarize.jl out*.toml             # findings vs candidate false alarms
 ```
@@ -39,7 +40,7 @@ the same model on every Julia version.
 | `mutations.toml`, `run_mutations.jl` | §10: seeded mutants replaying the defect classes, and the hit-rate runner. |
 | `entry_test.jl` | A6 step 0: `Pkg.test()` of Asap in a detached worktree per mutant (3 h cap); clean must pass. |
 | `summarize.jl` | Splits a run's failures into oracle-confirmed findings and candidate false alarms (the calibration's rule). |
-| `cluster/recalibrate.sh`, `cluster/seeds.toml` | Engaging Slurm chain for the 1.0.0 recalibration (setup → calibration array → calibrate → false-alarm array → summary, optional hit-rate job). First run 29–30 Dec 2026 on Asap 1.1.0 (§ Suite 4 recalibration). Engaging's `mit_preemptable` QOS caps a user at 256 submitted jobs (array elements count), so the cal and fa arrays (200 each) cannot be queued together: submit fa after cal drains. |
+| `cluster/recalibrate.sh`, `cluster/seeds.toml` | Engaging Slurm chain, submitted in three stages: `submit cal` (setup → calibration array → calibrate), then `submit fa <calibrate job>` (false-alarm array → summary), then `submit hitrate <calibrate job>` (prepare → one-CPU array, one task per (mutant, set) → tally). Engaging's `mit_preemptable` QOS caps a user at 256 submitted jobs (array elements count), so submit each stage after the previous array drains. First run 29–30 Dec 2026 on Asap 1.1.0 (§ Suite 4 recalibration). |
 
 ## Asap names used (no adapter)
 
@@ -143,6 +144,57 @@ ratio = ‖x − y‖ / (κ ε max(‖x‖, ‖y‖, s)), τ = max(1, 20 × p99)
     κ (1 + g) also covers these seeds, but by a further factor κ (ratios ≤ 7e-5), which would
     blind T2/T3 statics on them. Eigenvalue checks under T2/T3 keep κ: they pass on both
     seeds (buckling ≤ 0.22, modal ≤ 3e-13), and buckling has the A-724 root floor.
+18. **Statics: the error a recovered quantity inherits from u (suite 5).** The rule's force
+    scale s ≈ |r||u| (correction 2) bounds the rounding of q = r·u, not the error it inherits
+    from û. A backward-stable solve gives (K + δK)û = P + δP with |δK| ≤ cε|K|, |δP| ≤ cε|P|
+    (measured: componentwise backward error 0.8–2.5 ε on the suite 4 false-alarm seeds), so to
+    first order |û − u| ≤ cε w, w = |K⁻¹|(|K||u| + |P|), and |q̂ − q| ≤ cε |r|(|u| + w)
+    (+|P_r| for a reaction): Skeel's componentwise bound, exact to first order.
+    `propagated_scales` computes B = max |r|(|u| + w) per statics group from the shadow's
+    Float64 K, for the original and for each transformed model (each is solved), and every
+    statics check divides by at least εB (B/κ joins max(‖x‖, ‖y‖, s); no κ on this term, w
+    already holds the conditioning). It dominates where a quantity is small against the forces
+    that made it: a reaction moment the loads cancel (day 20270102 + 194: true −2.8e-55,
+    Asap −5.3e-13, |r||u| 2.7e-14), a short member's axial force (relative errors to 1.4e-6).
+    All 65 shadow statics failures of the suite 4 false-alarm run are ≤ 0.9 εB on Asap 1.2.0
+    against a 384-bit shadow; T1/T6/T7/T8 statics failures on the same seeds pass (≤ 1.1).
+19. **Modal eigenvalues: the shift-invert backward error (suite 5).** Correction 1's κᵢ =
+    λ_max/λᵢ assumes a residual ≈ ε λ_max. Asap's shift-invert solve (σ = 0) works on K⁻¹M,
+    of norm 1/λ_min: a Ritz residual ε|θ|/λ_min in θ = 1/λ is |δλᵢ| ≈ ε λᵢ²/λ_min, larger
+    when λᵢ² > λ_max λ_min (a near-mechanism first mode). `modal_backward` takes
+    η = max(λ_max, λᵢ²/λ_min); κᵢ = η/λᵢ for ω, and η replaces λ_max in the T9 modal bound.
+    Measured (near_singular, λ₁ 2e-5–7e-6): mode 2 tangents off by 2e-9–1.5e-7 against
+    ε λ₂/λ₁ = 1.4e-7–4.5e-7.
+20. **Buckling factors: each factor's own condition (suite 5).** κ (the first-order state's)
+    covers the error of N⁰, which scales every factor alike. A factor whose mode bends a
+    short member is worse: to first order |δλ|/λ ≤ ε cᵢ, cᵢ = |x|ᵀ(Σ|Rₑ|ᵀ|kₑ(λN⁰)||Rₑ|)|x|
+    / (λ|xᵀT′(λ)x|), x the null vector of T(λ) = K(λN⁰). `buckling_conditioning` estimates
+    cᵢ in Float64 (inverse iteration, central difference for T′) and every buckling_λ check
+    uses max(κ, cᵢ) per factor, the larger of the two models' under a transformation (T1's
+    subdivided model has κ 1.2e8 where the original has 2.8e5). Measured on the nine suite 4
+    buckling failures (384-bit shadow): every error ≤ 3.4 ε(c_K + c_N), up to 3.7e-7 relative.
+21. **Buckling count at the certificate bound (suite 5).** Asap counts the factors below its
+    bound for the problem it solved; when all factors carry the same N⁰ error (κ 5e6–3e9 on
+    the four suite 4 count failures, each factor 3.6e-11–4.2e-9 low, ≤ 0.14 κε), the true
+    λ₄ lands just above a bound set just above Asap's λ₄. The shadow check now passes a count
+    between the true counts at bound·(1 ∓ m), m = max(τ κ ε, 2e-10), the error the factor
+    check itself allows.
+22. **T9 buckling tangent: short members (suite 5).** `buckling_tangent` documents its
+    accuracy limit: through a member l in a frame of extent L, ≈ ε(L/l)²·λ/L for an end-node
+    coordinate, ε(L/l)·λ/p for its property p. On the harness's scale (dλ/dp · p/λ, p = the
+    median length for a coordinate) that is ε(L L_med/l² + L/l) for a node seed, l the
+    shortest member at that node, and ε L/l for a property of member l; a load seed gets 0.
+    `short_member_term(s, sd)` adds it to κ per seed direction, each entry divided by its own
+    κ before the norm. Measured: day 20270102 + 6422, node seed off by 5.6e-4, the others
+    ≤ 5e-10. A frame-wide l (the first form) gave t ≈ 1e12 to every direction on degenerate
+    models and let a 57% node-seed error pass (+ 14035); per direction, the 45 seeds that need
+    the term still pass, and their large errors are all node seeds at µm members, where the
+    check is blind by Asap's own stated limit.
+23. **T9 buckling tangent: tight clusters (suite 5).** A mode is "simple" at a 1e-6 gap,
+    but Asap's root may sit 2e-10·λ from the true one (A-724), so its vector mixes the
+    neighbours by ≈ 2e-10·λ/gap. The floor is 2e-10·max(1, λ/gap). Measured: + 5269 (three
+    factors within 3e-5 of each other), every seed off by 2.7e-9–4.6e-9; the floor allows
+    6.7e-6, an over-cover confined to such clusters.
 
 ## Defects 0104 lists that cannot be replayed here
 

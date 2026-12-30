@@ -13,6 +13,12 @@
 # after `--` go to every run_seeds.jl call (e.g. `--no-t9` for mutants no derivative check
 # expects). P6's sets are nightly-sized (240); SIZE 5 is the cheap screen. Writes
 # WORKDIR/<id>/hitrate.toml and prints the rate overall and per κ bin.
+#
+# The same in three steps, for a Slurm array of one-CPU tasks (cluster/recalibrate.sh):
+#   run_mutations.jl prepare WORKDIR                       set up clean and every mutant
+#   run_mutations.jl set WORKDIR DAY SIZE T SETS [-- …]    task T: mutant T ÷ SETS, set T % SETS + 1
+#                                                           (clean first, then mutations.toml order)
+#   run_mutations.jl tally WORKDIR DAY SETS SIZE           the rates from the set files
 
 using TOML, Pkg
 
@@ -59,22 +65,29 @@ end
 
 κbin(κ) = !(κ isa Real) || isnan(κ) ? "refused" : κ < 1e4 ? "κ<1e4" : κ <= 1e8 ? "1e4≤κ≤1e8" : "κ>1e8"
 
+"""Run set `k` (SIZE cases of day DAY) of the mutant in `dir` (its environment `env`)."""
+function run_set(dir, env, k, day, size, extra; cpu = nothing)
+    a = 1_000_003 * day + (k - 1) * size + 1
+    cap = 72 * size                             # s per set: recalibrate.sh's 7200 s per 100 cases
+    cmd = `perl -e 'alarm shift; exec @ARGV' $cap $(Base.julia_cmd()) --project=$env $(joinpath(env, "run_seeds.jl")) $a $(a + size - 1) $(joinpath(dir, "set$k.toml")) $extra`
+    cpu === nothing || (cmd = addenv(cmd, "OMP_PLACES" => "{$cpu}"))
+    run(pipeline(cmd; stdout = joinpath(dir, "set$k.log"), stderr = joinpath(dir, "set$k.log")); wait = true)
+end
+
 function measure(work, row, day, sets, size, nproc, baseline = Set{Tuple{Int64, String}}(); extra = String[])
     dir, env = setup(work, row)
-    base = 1_000_003 * day
-    jobs = [(k, base + (k - 1) * size + 1, base + k * size) for k in 1:sets]
-    queue = Channel{Any}(length(jobs)); foreach(j -> put!(queue, j), jobs); close(queue)
-    cap = 72 * size                             # s per set: recalibrate.sh's 7200 s per 100 cases
+    queue = Channel{Int}(sets); foreach(k -> put!(queue, k), 1:sets); close(queue)
     mask = cpus()
     @sync for w in 1:nproc
-        @async for (k, a, b) in queue
-            out = joinpath(dir, "set$k.toml")
-            cmd = `perl -e 'alarm shift; exec @ARGV' $cap $(Base.julia_cmd()) --project=$env $(joinpath(env, "run_seeds.jl")) $a $b $out $extra`
-            isempty(mask) || (cmd = addenv(cmd, "OMP_PLACES" => "{$(mask[mod1(w, length(mask))])}"))
-            run(pipeline(cmd;
-                         stdout = joinpath(dir, "set$k.log"), stderr = joinpath(dir, "set$k.log")); wait = true)
+        @async for k in queue
+            run_set(dir, env, k, day, size, extra; cpu = isempty(mask) ? nothing : mask[mod1(w, length(mask))])
         end
     end
+    return tally(dir, row, day, sets, size, baseline)
+end
+
+"""The hit rate of the mutant in `dir` from its set files, against the clean `baseline`."""
+function tally(dir, row, day, sets, size, baseline = Set{Tuple{Int64, String}}())
     expected = Set(get(row, "expected", String[]))
     caught = 0; caught_any = 0
     seen = Set{Tuple{Int64, String}}()                # (seed, check) failing here: the baseline when clean
@@ -112,15 +125,34 @@ function measure(work, row, day, sets, size, nproc, baseline = Set{Tuple{Int64, 
     return res, seen
 end
 
+const CLEAN = Dict{String, Any}("id" => "clean", "expected" => String[])
+allrows() = [CLEAN; TOML.parsefile(joinpath(HERE, "mutations.toml"))["mutant"]]
+
 function main(args)
     dd = findfirst(==("--"), args)
     extra = dd === nothing ? String[] : args[dd+1:end]
     args = dd === nothing ? args : args[1:dd-1]
+    if args[1] == "prepare"
+        foreach(row -> setup(abspath(args[2]), row), allrows())
+        return
+    elseif args[1] == "set"
+        work, day, size, t = abspath(args[2]), parse(Int, args[3]), parse(Int, args[4]), parse(Int, args[5])
+        sets = parse(Int, args[6])
+        id = allrows()[t ÷ sets + 1]["id"]
+        run_set(joinpath(work, id), joinpath(work, id, "env"), t % sets + 1, day, size, extra)
+        return
+    elseif args[1] == "tally"
+        work, day, sets, size = abspath(args[2]), parse(Int, args[3]), parse(Int, args[4]), parse(Int, args[5])
+        rows = allrows()
+        _, baseline = tally(joinpath(work, "clean"), CLEAN, day, sets, size)
+        foreach(row -> tally(joinpath(work, row["id"]), row, day, sets, size, baseline), rows[2:end])
+        return
+    end
     work, day, sets, size, nproc = abspath(args[1]), parse(Int, args[2]), parse(Int, args[3]), parse(Int, args[4]), parse(Int, args[5])
-    rows = TOML.parsefile(joinpath(HERE, "mutations.toml"))["mutant"]
+    rows = allrows()[2:end]
     ids = args[6:end]
     isempty(ids) || (rows = filter(r -> r["id"] in ids, rows))
-    _, baseline = measure(work, Dict("id" => "clean", "expected" => String[]), day, sets, size, nproc; extra)
+    _, baseline = measure(work, CLEAN, day, sets, size, nproc; extra)
     for row in rows
         measure(work, row, day, sets, size, nproc, baseline; extra)
     end

@@ -3,16 +3,16 @@
 #
 #   julia --project=test/invariance test/invariance/summarize.jl OUT1.toml [OUT2.toml …]
 #
-# A failure is oracle-confirmed when the shadow or an exact check (a count, a refusal) fails,
-# or a buckling factor misses Asap's stated root tolerance (calibrate.jl's exclusion rule);
-# a case with one is a finding. Any other failure in a case without one is a candidate false
-# alarm: a suite defect until triage shows otherwise. known_open.toml rows are named by seed.
+# A failure is oracle-confirmed when an exact check (a count, a refusal, a bitwise T4/T5
+# check) fails (calibrate.jl's exclusion rule); a case with one is a finding. Any other
+# failure in a case without one, a shadow ratio included, is a candidate false alarm: a
+# suite defect until triage against a higher-precision shadow shows otherwise.
+# known_open.toml rows are named by seed.
 
 using TOML
 
 const EXACT = r"^(T4|T5)/(ut|ur|Rf|Rm|ef_force|ef_moment|modal_ω)$|_count$|refused|allow_listed"
-confirmed(fl) = fl["check"] == "shadow" || fl["quantity"] == "buckling_λ" ||
-                occursin(EXACT, fl["check"] * "/" * fl["quantity"])
+confirmed(fl) = occursin(EXACT, fl["check"] * "/" * fl["quantity"])
 
 function main(files)
     known = Dict(sd => row["id"] for row in TOML.parsefile(joinpath(@__DIR__, "known_open.toml"))["open"]
