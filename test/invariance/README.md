@@ -286,7 +286,15 @@ the suite 4 harness), Julia 1.12.4, one thread, `cluster/recalibrate.sh` on
 of 240. Jobs: setup 35229333; calibration array 35229339 (blocks 143–147 hit the 2 h cap on
 node2621, which printed nothing; every other block took 19–56 min, and the five were rerun
 once as 35244887 without that node); calibrate 35244888; false-alarm array 35244889;
-summary 35244890; hit rate 35273670 (35244901 failed: see commit 6e7ba69).
+summary 35244890.
+
+**Hit rate: not measured.** Both attempts died on the clean baseline, all 20 sets of 240 at
+the per-set cap. 35244901 (1 h cap): every set pinned to one CPU by OMP_PROC_BIND (2.2 h CPU
+in 1 h wall), fixed in 6e7ba69. 35273670 (4.8 h cap, 72 s per case): sets on their own CPUs
+(87.6 CPU-h in 4.8 h wall, ~18 cores busy), still none finished, i.e. > 72 s per case where
+the 1-CPU calibration jobs took 12–33 s. Twenty sets on one node run 2–6× slower than one
+set per node (shared cores or memory bandwidth, not yet separated). The way that is known to
+run is the calibration's: one 1-CPU array task per (mutant, set).
 
 **Calibration.** 20000 cases; 453 carry a failed shadow or exact check under suite 3's τ and
 are excluded (`excluded_findings`), so `tolerances.toml` is fitted on 19547. τ = max(1,
