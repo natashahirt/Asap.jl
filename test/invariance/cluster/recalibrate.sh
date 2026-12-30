@@ -65,7 +65,7 @@ if [ "$STEP" = submit ]; then
     echo "run $RUN (Asap $SHA)"
     echo "setup $j0"; echo "cal $j1 ($ncal blocks)"; echo "calibrate $j2"; echo "fa $j3 ($nfa blocks)"; echo "summary $j4"
     if [ "${2:-}" = --hit-rate ]; then
-        j5=$(sb hitrate --cpus-per-task=32 --mem=64G --time=12:00:00 --dependency=afterok:$j2 "$HERE/recalibrate.sh" hitrate)
+        j5=$(sb hitrate --cpus-per-task=32 --mem=64G --time=2-00:00:00 --dependency=afterok:$j2 "$HERE/recalibrate.sh" hitrate)
         echo "hitrate $j5"
     fi
     exit 0

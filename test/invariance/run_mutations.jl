@@ -46,6 +46,17 @@ function setup(work, row)
     return dir, env
 end
 
+# The CPUs this process may run on (Linux; empty elsewhere). SPRAL needs OMP_PROC_BIND=TRUE, under
+# which libgomp pins each process's first thread to the first place of its mask, so NPROC sets
+# started from one mask all run on one core (Engaging, 30 Dec 2026: Cpus_allowed_list 0 in each
+# of 6 concurrent runs, each twice as slow as one alone). Each worker gets a CPU of its own.
+function cpus()
+    Sys.islinux() || return Int[]
+    line = only(filter(startswith("Cpus_allowed_list"), readlines("/proc/self/status")))
+    ranges = (parse.(Int, split(r, "-")) for r in split(strip(split(line, ":")[2]), ","))
+    return reduce(vcat, (first(r):last(r) for r in ranges); init = Int[])
+end
+
 κbin(κ) = !(κ isa Real) || isnan(κ) ? "refused" : κ < 1e4 ? "κ<1e4" : κ <= 1e8 ? "1e4≤κ≤1e8" : "κ>1e8"
 
 function measure(work, row, day, sets, size, nproc, baseline = Set{Tuple{Int64, String}}(); extra = String[])
@@ -53,10 +64,14 @@ function measure(work, row, day, sets, size, nproc, baseline = Set{Tuple{Int64, 
     base = 1_000_003 * day
     jobs = [(k, base + (k - 1) * size + 1, base + k * size) for k in 1:sets]
     queue = Channel{Any}(length(jobs)); foreach(j -> put!(queue, j), jobs); close(queue)
-    @sync for _ in 1:nproc
+    cap = 72 * size                             # s per set: recalibrate.sh's 7200 s per 100 cases
+    mask = cpus()
+    @sync for w in 1:nproc
         @async for (k, a, b) in queue
             out = joinpath(dir, "set$k.toml")
-            run(pipeline(`perl -e 'alarm shift; exec @ARGV' 3600 $(Base.julia_cmd()) --project=$env $(joinpath(env, "run_seeds.jl")) $a $b $out $extra`;
+            cmd = `perl -e 'alarm shift; exec @ARGV' $cap $(Base.julia_cmd()) --project=$env $(joinpath(env, "run_seeds.jl")) $a $b $out $extra`
+            isempty(mask) || (cmd = addenv(cmd, "OMP_PLACES" => "{$(mask[mod1(w, length(mask))])}"))
+            run(pipeline(cmd;
                          stdout = joinpath(dir, "set$k.log"), stderr = joinpath(dir, "set$k.log")); wait = true)
         end
     end
