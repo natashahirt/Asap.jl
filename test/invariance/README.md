@@ -40,21 +40,17 @@ the same model on every Julia version.
 | `summarize.jl` | Splits a run's failures into oracle-confirmed findings and candidate false alarms (the calibration's rule). |
 | `cluster/recalibrate.sh`, `cluster/seeds.toml` | Engaging Slurm chain for the 1.0.0 recalibration (setup → calibration array → calibrate → false-alarm array → summary, optional hit-rate job). Prepared, **not submitted**. |
 
-## Freeze adapter
+## Asap names used (no adapter)
 
-One line in `harness.jl` isolates a name the freeze is changing:
-
-```julia
-adapter_buckling_tangent(m, f, r, modes, seeds) = buckling_tangent(m, f, m.u, r, modes, seeds)
-```
-
-After 1.0.0 `buckling_tangent` loses its `u` argument: drop `m.u`. Every other Asap name
-used is exported on both main and `review/freeze-final` (Section, Node, Element, Spring,
-add_springs!, NodeForce, NodeMoment, Model, process!, factor_stiffness, load_matrix, solve,
-full_displacements, RecoveryRow, recovery_map, demands!, modal_analysis, MASS_CONSISTENT,
-MASS_LUMPED, solve_buckling!, ParameterSeed, modal_tangent, buckling_tangent,
-AsapAnalysisError). The harness reads `model.u` (only in the adapter) and sets
-`element.Ψ`; if the freeze makes either private, those two lines change.
+The freeze adapter is gone (0104 §A6 step 2): the harness calls the 1.x
+`buckling_tangent(model, f, r, modes, seeds)` directly, with no `u` argument. Checked on
+Asap 1.1.0 (cbf8104): every Asap name the harness uses is defined and exported (Section,
+Node, Element, Spring, add_springs!, NodeForce, NodeMoment, Model, process!,
+factor_stiffness, load_matrix, solve, full_displacements, RecoveryRow, recovery_map,
+demands!, modal_analysis, MASS_CONSISTENT, MASS_LUMPED, solve_buckling!, ParameterSeed,
+modal_tangent, buckling_tangent, AsapAnalysisError, AbstractLoad), and every `old` anchor
+in `mutations.toml` occurs exactly once in `src/`. The harness sets `element.Ψ` and reads
+`BucklingResult` / `ModalResult` fields; it no longer reads `model.u`.
 
 ## Validity domains
 
