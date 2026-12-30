@@ -19,15 +19,16 @@ One demand row of a [`RecoveryMap`](@ref) (docs/solve_plan.md §2.4):
 | `:u` | node | 1–6 | nodal displacement, global axes (m, rad) |
 | `:reaction` | node | 1–6, a restrained DOF | the force the support applies to the structure, `(Gᵀ(S·u − F))[d]` (N, N·m), as `reactions!` |
 | `:spring_force` | spring | 1–6 | force the spring exerts on the structure, `−stiffness[k]·u` (N, N·m); 0 on a restrained DOF |
+| `:link_force` | rigid link | 1–6, a component the link ties | the force the link applies to its slave node b, `(S·u − F)[d]` at b's DOF d (N, N·m): the `c = K u − F` of the links' own geometric stiffness ([`_link_fr`](@ref)) |
 | `:P, :Vy, :Vz, :T, :Mz, :My` | frame element | 0 | internal force at `x = ξ·L` (N, N·m; [`_internal_forces!`](@ref)) |
 | `:deflection` | frame element | 1–3 global X, Y, Z; 4–6 local x, y, z | member displacement at `x = ξ·L` (m; [`_deflections!`](@ref)) |
 | `:Nxx, :Nyy, :Nxy, :Mxx, :Myy, :Mxy, :Qxz, :Qyz` | ShellTri3 | 0 (the element's material frame) | centroid resultant (N/m, N·m/m; [`_shell_resultants!`](@ref)) |
 | `:cut` | a [`ShellCut`](@ref) (index in `recovery_map`'s `cuts`) | 1 force along ẑ, 2 moment about t, 3 moment about ν | free-body section read (N, N·m) |
 
 `target` is a position in `model.nodes`, in `model.frame_elements`, in
-`model.shell_elements`, in `model.springs` or, for `:cut`, in the `cuts` passed to
+`model.shell_elements`, in `model.springs`, in `model.links` or, for `:cut`, in the `cuts` passed to
 [`recovery_map`](@ref). `ξ` is the station as a fraction of the
-element length, in [0, 1] (as `PointLoad.position`), and `0.0` for node, spring and
+element length, in [0, 1] (as `PointLoad.position`), and `0.0` for node, spring, link and
 shell rows. Shell rows are centroid values (Q6; a point value is the caller's
 weighted sum of centroid rows); a `membrane_only` shell's M and Q rows are 0, as its
 stiffness. Shell rows are in each element's material frame, as `ShellInternalForces`
@@ -266,11 +267,15 @@ factor `f` (docs/solve_plan.md §2.4):
   `f._dofs` with nothing tied), where `cₖ` is the row's kernel on the k-th unit vector of
   its DOFs with no loads: 1 for `:u`, `−stiffness[k]` for `:spring_force`, the row `d` of
   `Gᵀ S` for `:reaction` (so `R[r, :] = (Gᵀ S G)[d, f._dofs]`),
-  `_internal_forces!`/`_deflections!` on each of the element's 12 unit vectors, and for
-  shell rows the row of the element's `Br` (its kernel on the 18 unit vectors).
+  `_internal_forces!`/`_deflections!` on each of the element's 12 unit vectors, for
+  shell rows the row of the element's `Br` (its kernel on the 18 unit vectors), and for
+  `:link_force` the row `d` of `S` at the slave's DOF, before the link reduction (so
+  `R[r, :] = (S G)[d, f._dofs]`).
 - C: for column `j`, the kernel with `u = 0` and column `j`'s loads: the member loads on
   the row's element (`accumulate_force!`, `accumulatedisp!`) for member rows,
-  `−(Gᵀ (p_j − pf_j))[d]` for `:reaction`, 0 for `:u`, `:spring_force` and shell rows.
+  `−(Gᵀ (p_j − pf_j))[d]` for `:reaction`, `−(p_j − pf_j)[d]` (not projected: the node
+  loads and the equivalent nodal loads of element loads at the slave) for `:link_force`,
+  0 for `:u`, `:spring_force` and shell rows.
 - `:cut` rows (G-1): R is `w·K_e` on the 6 rows of each cut node of each side element,
   with `w` the row's weights on that node's force and moment ([`ShellCut`](@ref)); C
   is `−w·f_e` for each `AreaLoad` of column `j` on a side element; on a factor with rigid
@@ -282,7 +287,11 @@ On a factor with a geometric stiffness the reaction rows use the matrix it solve
 `S + K_G` (`r = (S + K_G)u − p`, from the factor's copy of `K_G`); displacement, deflection,
 spring and shell rows take it as they are. `:cut` and member force rows are refused on
 every such factor (proposal 0062 Q5): a caller's `K_G` has first-order loads and no share
-per element. Second-order member forces come from `solve_pdelta!`'s state
+per element. `:link_force` rows are refused there and with `geometric_stiffness` (below):
+a reduced `K_G` ([`chord_geometric_stiffness`](@ref)) is zero at a tied slave's rows, so
+`(S + K_G)u − p` there would silently miss the columns' chord forces; the second-order link
+force adds `(K_chord u)` at the slave from [`unreduced_chord_geometric_stiffness`](@ref)
+(proposal 0096 §3.3). Second-order member forces come from `solve_pdelta!`'s state
 (`ElementInternalForces(element, model)`, register A-469).
 
 `geometric_stiffness`, on a factor without one, is the `K_G` of a second-order solve the
@@ -295,9 +304,10 @@ one `K_G` does not check that `U` came from it. With D475's stiffness factor β 
 build the map with `K_G/β` and take reactions `β·(R·U) + C`, which is `(βS + K_G)u − p`.
 `R·U + C` there is wrong (25% at β = 0.8 on the 0096 test frame). Equivalently, without
 this keyword: reactions `β·(R·U) + C + (K_G u)[d]` from a first-order map, `u` the full
-displacements (`K_G` linear in the combination factors, so per gravity key it superposes). `:cut` rows are refused with it, as on a factor with one; a
+displacements (`K_G` linear in the combination factors, so per gravity key it superposes). `:cut` and `:link_force` rows are refused with it, as on a factor with one; a
 map built with it is refused by [`demand_tangent`](@ref) and [`demand_adjoint`](@ref) (its
-`K_G` depends on the axial forces, which the first-order tangent does not carry).
+`K_G` depends on the axial forces, which the first-order tangent does not carry), and so is
+a map with `:link_force` rows (their partials are not built).
 
 With `exclude_shells` the reaction rows use `S` without the shell stiffness, the matrix
 the factor solved, and shell and cut rows are 0: shells not in the solved stiffness carry
@@ -306,9 +316,10 @@ nothing. Writes nothing but its output.
 Throws `ArgumentError`, naming the row or load: `f` not usable with `model` (as
 `load_matrix`), a condensation's internal factor, a basis load not of `model`, an unknown
 quantity, a target, `k` or `ξ` out of range, a reaction row on an unrestrained DOF, a
+`:link_force` row on a component its link releases, a
 member row on an element that is not an `Element` or has axial offsets, a shell row on an
-element that is not a `ShellTri3`, `:cut` or member force rows on a factor with a
-geometric stiffness, and `geometric_stiffness` on such a factor or with a `:cut` row
+element that is not a `ShellTri3`, `:cut`, `:link_force` or member force rows on a factor with a
+geometric stiffness, and `geometric_stiffness` on such a factor or with a `:cut` or `:link_force` row
 (above); `DimensionMismatch` when `geometric_stiffness` is not `nDOFs × nDOFs`.
 """
 function recovery_map(model::Model, f::StiffnessFactor,
@@ -346,6 +357,8 @@ function recovery_map(model::Model, f::StiffnessFactor,
         r === nothing || throw(ArgumentError(
             "recovery_map: row $r (:cut) with geometric_stiffness: a cut's link terms would " *
             "read the caller's K_G, which has no share per element (0062 Q5)."))
+        r = findfirst(row -> row.quantity === :link_force, rows)
+        r === nothing || _throw_link_row_kg(r, rows[r].target)
         Kg = sparse(geometric_stiffness)
     end
     nr = length(rows)
@@ -362,6 +375,13 @@ function recovery_map(model::Model, f::StiffnessFactor,
         elseif q === :spring_force
             s = model.springs[row.target]
             push!(I, r); push!(J, s.globalID[row.k]); push!(V, -s.stiffness[row.k])
+        elseif q === :link_force
+            Sl === nothing && (Sl = sparse(transpose(_link_force_S(model, f))))
+            d = model.links[row.target].nodeB.globalID[row.k]
+            rv = rowvals(Sl); nz = nonzeros(Sl)
+            for p in nzrange(Sl, d)
+                push!(I, r); push!(J, rv[p]); push!(V, nz[p])
+            end
         elseif q === :reaction
             St === nothing && (St = sparse(transpose(_reaction_rows(model, f, Kg))))
             d = model.nodes[row.target].globalID[row.k]
@@ -478,6 +498,15 @@ function _check_row(model::Model, free::AbstractVector{<:Integer}, row::Recovery
             k == 0 || bad("k must be 0 for a force row.")
         end
         0.0 <= ξ <= 1.0 || bad("ξ must be in [0, 1].")
+        return nothing
+    elseif q === :link_force
+        ξ == 0.0 || bad("ξ must be 0.0 for a link row.")
+        n = length(model.links)
+        1 <= t <= n || bad("link index outside 1:$n (model.links).")
+        1 <= k <= 6 || bad("k must be in 1:6.")
+        _link_ties(model.links[t], k) || bad(
+            "RigidLink $t (slave node $(model.links[t].nodeB.nodeID)) releases component $k; " *
+            "a link force row needs a tied component.")
         return nothing
     elseif q === :cut
         1 <= t <= ncuts || bad("cut index outside 1:$ncuts (the `cuts` keyword).")
@@ -605,11 +634,13 @@ function _cut_link_terms(model::Model, fr, links::AbstractVector{RigidLink})
 end
 
 """`S + K_G` over the full DOFs, the matrix the factor solved before the link reduction
-(`Gᵀ(S + K_G)G`): the force a link applies to its slave is `((S + K_G)u − F)_b`. Not
-called on an `exclude_shells` factor (its cut rows are 0)."""
+(`Gᵀ(S + K_G)G`; `S` without the shells for an `exclude_shells` factor): the force a link
+applies to its slave is `((S + K_G)u − F)_b`. `K_G` is never present for `:link_force`
+rows (refused, [`_throw_link_row_kg`](@ref))."""
 function _link_force_S(model::Model, f::StiffnessFactor)
     Kg = f._Kg
-    return Kg === nothing ? model.S : model.S + Kg
+    S = _factored_S(model, f)
+    return Kg === nothing ? S : S + Kg
 end
 
 """Whether link `l` ties its slave's component `i`: as `_build_link_reduction` builds
@@ -685,6 +716,7 @@ Q5, user decision 17 Dec 2026): the one second-order state is `solve_pdelta!`'s,
 first-order loads and no share per element."""
 function _check_no_geometric_rows(rows::AbstractVector{RecoveryRow})
     for (r, row) in enumerate(rows)
+        row.quantity === :link_force && _throw_link_row_kg(r, row.target)
         (row.quantity === :cut || row.quantity in _FORCE_ROWS) && throw(ArgumentError(
             "recovery_map: row $r ($(row.quantity)) on a factor with a geometric stiffness: " *
             ":cut and member force rows are not defined through a caller's K_G (proposal 0062 " *
@@ -693,6 +725,16 @@ function _check_no_geometric_rows(rows::AbstractVector{RecoveryRow})
             "with pdelta_demand_tangent / pdelta_demand_adjoint."))
     end
     return nothing
+end
+
+"""A `:link_force` row (row `r`, link `ℓ`) with a geometric stiffness: refused, as the
+reduced `K_G` is zero at a tied slave's rows and the row would miss the chord forces there."""
+@noinline function _throw_link_row_kg(r::Int, ℓ::Int)
+    throw(ArgumentError(
+        "recovery_map: row $r (:link_force, RigidLink $ℓ) with a geometric stiffness: a reduced " *
+        "K_G (chord_geometric_stiffness) is zero at a tied slave's rows, so the row would miss " *
+        "the columns' chord forces there. Build the link rows on a first-order map (S u − p) " *
+        "and add (K_chord u) at the slave from unreduced_chord_geometric_stiffness (0096 §3.3)."))
 end
 
 """C of the `:cut` rows: `−w·f_e` at each cut node of each side element in an `AreaLoad`
@@ -846,7 +888,8 @@ end
     _load_terms!(C, model, f, rows, basis, sc) -> C
 
 C of [`recovery_map`](@ref), column by column: the reaction rows from the projected
-right-hand side `Gᵀ (p_j − pf_j)` (`_basis_rhs!`, as `load_matrix`), the member rows from
+right-hand side `Gᵀ (p_j − pf_j)` (`_basis_rhs!`, as `load_matrix`), the link rows from
+`p_j − pf_j` before the projection, the member rows from
 the kernel with `u = 0` and the column's member loads on the row's element, in load order
 (the basis checks have run: every member load is on a frame element of the model).
 """
@@ -868,6 +911,8 @@ function _load_terms!(C::Matrix{Float64}, model::Model, f::StiffnessFactor,
             q = row.quantity
             if q === :reaction
                 C[r, j] = -c[model.nodes[row.target].globalID[row.k]]
+            elseif q === :link_force                       # p: p_j − pf_j, not projected
+                C[r, j] = -p[model.links[row.target].nodeB.globalID[row.k]]
             elseif q in _FORCE_ROWS || q === :deflection
                 el_loads = by_el[row.target]
                 isempty(el_loads) && continue
@@ -1060,6 +1105,10 @@ function _check_demand_sens(f::StiffnessFactor, rm::RecoveryMap, nb::Int, who::S
         "$who: the recovery map's reaction rows carry a caller's geometric_stiffness; its " *
         "partials (K_G through the axial forces) are not in the first-order tangent. Build " *
         "the map without geometric_stiffness for sensitivities."))
+    r = findfirst(row -> row.quantity === :link_force, rm.rows)
+    r === nothing || throw(ArgumentError(
+        "$who: row $r (:link_force, RigidLink $(rm.rows[r].target)): the link-force rows' " *
+        "partials are not built; build the map without them for sensitivities."))
     (rm._generation == f._generation && rm.dofs == f._dofs) || throw(ArgumentError(
         "$who: the recovery map was built at another stiffness state or on other solve " *
         "DOFs than the factor; rebuild it with recovery_map."))

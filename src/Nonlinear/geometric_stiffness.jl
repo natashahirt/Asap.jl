@@ -233,10 +233,43 @@ naming the element when one is not a frame element of `model`, or `N` is not fin
 """
 function chord_geometric_stiffness(model::Model, elements::AbstractVector{<:FrameElement},
                                    N::AbstractVector{<:Real})
+    K = _chord_stiffness(model, elements, N, "chord_geometric_stiffness")
+    T = model._T
+    T === nothing || (K = transpose(T.G) * K * T.G)
+    return dropzeros!(K)
+end
+
+"""
+    unreduced_chord_geometric_stiffness(model::Model, elements, N) -> SparseMatrixCSC{Float64, Int}
+
+The chord geometric stiffness `K_chord` of the frame `elements` of `model` at the axial
+forces `N` (N, tension positive, one per element) before the link reduction: the matrix
+[`chord_geometric_stiffness`](@ref) builds and then reduces, which is
+`Gᵀ K_chord G` on the model's link reduction G (`K_chord` itself without links). Each
+element's term is its exact stiffness change at the `:freefree` release whatever its own
+release, `(N/L)[1 −1; −1 1]` on its end translations normal to its axis, in global axes
+(proposal 0096 §3.3, AR1). An `nDOFs × nDOFs` matrix, linear in `N`; its rows at a tied
+slave's DOFs are the columns' chord forces at that node, `(K_chord u)_n`, which the
+reduced matrix moves onto the masters.
+
+The same arguments, processing and refusals as `chord_geometric_stiffness`: processes an
+unprocessed model; throws `ArgumentError` naming the element when one is not a frame
+element of `model` or `N` is not finite; `DimensionMismatch` when the lengths differ;
+`AsapAnalysisError(:indefinite)` when −N ≥ G·A_s.
+"""
+unreduced_chord_geometric_stiffness(model::Model, elements::AbstractVector{<:FrameElement},
+                                    N::AbstractVector{<:Real}) =
+    dropzeros!(_chord_stiffness(model, elements, N, "unreduced_chord_geometric_stiffness"))
+
+"""The unreduced chord stiffness of [`unreduced_chord_geometric_stiffness`](@ref) with its
+zeros stored, the one builder of it and of [`chord_geometric_stiffness`](@ref); `who`
+names the caller in the refusals."""
+function _chord_stiffness(model::Model, elements::AbstractVector{<:FrameElement},
+                          N::AbstractVector{<:Real}, who::String)
     length(elements) == length(N) || throw(DimensionMismatch(
-        "chord_geometric_stiffness: $(length(elements)) elements and $(length(N)) axial forces."))
+        "$who: $(length(elements)) elements and $(length(N)) axial forces."))
     model._processed || process!(model)
-    _check_synced(model._log, _VALUES, "chord_geometric_stiffness")   # globalID and G current
+    _check_synced(model._log, _VALUES, who)   # globalID and G current
     frames = model.frame_elements
     n = model.nDOFs
     I = Int[]; J = Int[]; V = Float64[]
@@ -245,19 +278,16 @@ function chord_geometric_stiffness(model::Model, elements::AbstractVector{<:Fram
     for (e, Ne) in zip(elements, N)
         k = e.elementID
         (1 <= k <= length(frames) && frames[k] === e) || throw(ArgumentError(
-            "chord_geometric_stiffness: element :$(e.id) is not a frame element of this model."))
+            "$who: element :$(e.id) is not a frame element of this model."))
         isfinite(Ne) || throw(ArgumentError(
-            "chord_geometric_stiffness: element :$(e.id) has axial force $Ne."))
+            "$who: element :$(e.id) has axial force $Ne."))
         _frame_Kg_global!(Ke, e, FreeFree, Float64(Ne), ws)
         g = e.globalID
         for b in 1:12, a in 1:12
             push!(I, g[a]); push!(J, g[b]); push!(V, Ke[a, b])
         end
     end
-    K = sparse(I, J, V, n, n)
-    T = model._T
-    T === nothing || (K = transpose(T.G) * K * T.G)
-    return dropzeros!(K)
+    return sparse(I, J, V, n, n)
 end
 
 """
