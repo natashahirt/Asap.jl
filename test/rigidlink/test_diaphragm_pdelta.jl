@@ -134,15 +134,15 @@ _dp_cases(master; H = 1.0e4, T = 2.0e4) =
 
     # T2, T3 and recovery: two storeys of four fixed-fixed columns, each floor a rigid
     # diaphragm (its nodes on perimeter beams) with the master at its centre.
-    function _dp_frame(; release = (false, false, true, true, true, false), links = true)
+    function _dp_frame(; release = (false, false, true, true, true, false), links = true, sec = _DP_SEC)
         h = 3.5
         xy = [(0.0, 0.0), (6.0, 0.0), (6.0, 5.0), (0.0, 5.0)]
         bases = [Node([x, y, 0.0], :fixed) for (x, y) in xy]
         floors = [[Node([x, y, k * h], :free) for (x, y) in xy] for k in 1:2]
         masters = [Node([3.0, 2.5, k * h], _DP_MASTER) for k in 1:2]
         below = vcat([bases], floors[1:1])
-        cols = [Element(below[k][i], floors[k][i], _DP_SEC) for k in 1:2 for i in 1:4]
-        beams = [Element(floors[k][i], floors[k][mod1(i + 1, 4)], _DP_SEC) for k in 1:2 for i in 1:4]
+        cols = [Element(below[k][i], floors[k][i], sec) for k in 1:2 for i in 1:4]
+        beams = [Element(floors[k][i], floors[k][mod1(i + 1, 4)], sec) for k in 1:2 for i in 1:4]
         m = Model(vcat(bases, floors..., masters), vcat(cols, beams), AbstractLoad[])
         process!(m)
         if links
@@ -284,6 +284,118 @@ _dp_cases(master; H = 1.0e4, T = 2.0e4) =
         seeds = [ParameterSeed(frames = [f.cols[1] => (; E = 1.0)])]
         @test_throws ArgumentError demand_adjoint(f.m, fac, rmg, U1, zeros(size(rmg.C)), f.cases, seeds)
         @test_throws ArgumentError demand_tangent(f.m, fac, rmg, U1, zeros(length(fac._dofs), length(f.cases), 1), f.cases, seeds)
+    end
+
+    @testset "AR1: the unreduced chord K_G (0096 §3.3)" begin
+        f = _dp_frame()                                   # fixed-fixed columns: the chord form is not their own
+        K = unreduced_chord_geometric_stiffness(f.m, f.cols, _dp_N)
+        @test size(K) == (f.m.nDOFs, f.m.nDOFs)
+        # The same frame with finite shear areas (Timoshenko, Φ ≈ 0.04–0.08 on the columns).
+        # The :freefree kernel writes (N/L)C alone and reads Φ only for its range check
+        # (stability_functions.jl, _local_ΔK!: `R <: Union{FreeFree, Joist} && continue`), so
+        # K_chord is unchanged, while the columns' own fixed-fixed ΔK does change with Φ.
+        ts = _dp_frame(; sec = Section(; A = 1.0e-2, E = 200e9, G = 80e9, Iz = 8.0e-5, Iy = 4.0e-5,
+                                         J = 1.0e-8, ρ = 0.0, Ay = 4.0e-3, Az = 5.0e-3))
+        @test all(c -> all(>(1e-2), Asap._shear_params(c)), ts.cols)
+        Kts = unreduced_chord_geometric_stiffness(ts.m, ts.cols, _dp_N)
+        @test Kts.colptr == K.colptr && Kts.rowval == K.rowval && isequal(Kts.nzval, K.nzval)
+        @test !isapprox(geometric_stiffness(ts.cols[1], _dp_N[1]), geometric_stiffness(f.cols[1], _dp_N[1]); rtol = 1e-6)
+        # (1) K·u from the element chord forces, written here: a column a → b of axial force
+        # N (tension positive) and length L, axis ê, takes (N/L)Δu⊥ at b and −(N/L)Δu⊥ at a,
+        # Δu⊥ = Δu − (Δu·ê)ê, Δu = u_b − u_a (translations); nothing on the rotations.
+        # On a solved (linked) displacement and on an arbitrary one, both sections.
+        for (fr, Kf) in ((f, K), (ts, Kts)), u in (case_displacements(fr.m, fr.cases)..., [sin(0.37i) for i in 1:fr.m.nDOFs])
+            want = zeros(fr.m.nDOFs)
+            for (c, Nc) in zip(fr.cols, _dp_N)
+                a, b = c.nodeStart.globalID, c.nodeEnd.globalID
+                d = c.nodeEnd.position .- c.nodeStart.position
+                L = norm(d); ê = d ./ L
+                Δu = u[b[1:3]] .- u[a[1:3]]
+                fb = (Nc / L) .* (Δu .- dot(Δu, ê) .* ê)
+                want[b[1:3]] .+= fb
+                want[a[1:3]] .-= fb
+            end
+            @test any(!iszero, want[fr.floors[1][1].globalID[1:2]])   # a slave's rows carry ΣPΔ/h
+            @test isapprox(Kf * u, want; rtol = 1e-12)
+        end
+        # (2) the reduction of it is chord_geometric_stiffness, bit for bit
+        G = f.m._T.G
+        Kr = dropzeros!(transpose(G) * K * G)
+        Kc = chord_geometric_stiffness(f.m, f.cols, _dp_N)
+        @test Kr.colptr == Kc.colptr && Kr.rowval == Kc.rowval && isequal(Kr.nzval, Kc.nzval)
+        # the slave rows the reduced matrix moves to the masters (why AR1 exists)
+        s1 = f.floors[1][1].globalID[1]
+        @test nnz(K[s1, :]) > 0 && nnz(Kc[s1, :]) == 0
+        # without links the two are the same matrix
+        g = _dp_frame(; links = false)
+        Kg = unreduced_chord_geometric_stiffness(g.m, g.cols, _dp_N)
+        Kgc = chord_geometric_stiffness(g.m, g.cols, _dp_N)
+        @test Kg.colptr == Kgc.colptr && Kg.rowval == Kgc.rowval && isequal(Kg.nzval, Kgc.nzval)
+        # the same refusals
+        s = _dp_storey(); other = _dp_storey()
+        @test_throws DimensionMismatch unreduced_chord_geometric_stiffness(s.m, s.cols, [-1.0, -1.0])
+        @test_throws ArgumentError unreduced_chord_geometric_stiffness(s.m, other.cols, fill(-1.0, 3))
+        @test_throws ArgumentError unreduced_chord_geometric_stiffness(s.m, s.cols, [-1.0, NaN, -1.0])
+    end
+
+    @testset "AR2: link-force rows (0096 §3.3)" begin
+        # Loads at the slaves on their tied components (u_x, u_y, θ_z), on a released one
+        # (u_z), at a master, and member loads on a beam and a column (their equivalent nodal
+        # loads at slaves), so p − pf at the slaves is nonzero on every tied component.
+        f = _dp_frame()
+        fl, beam = f.floors, f.m.frame_elements[9]       # beam 9: floor 1, slave 1 → slave 2
+        loads = AbstractLoad[NodeForce(fl[1][3], [0.0, 2.0e4, -5.0e4]), NodeForce(fl[2][1], [1.0e4, -3.0e3, 0.0]),
+                             NodeMoment(fl[2][2], [0.0, 0.0, 7.0e3]), NodeForce(f.masters[2], [3.0e4, 0.0, 0.0]),
+                             LineLoad(beam, [0.0, 2.0e3, -1.0e3]), LineLoad(f.cols[6], [1.5e3, 0.0, 0.0]),
+                             NodeForce(fl[1][1], [4.0e3, -2.5e3, 1.0e3]), NodeMoment(fl[1][1], [0.0, 0.0, -5.0e3])]
+        append!(f.m.loads, loads)
+        process!(f.m)
+        Asap._first_order_state!(f.m, "test")
+        c = f.m.S * f.m.u .- (f.m._P .- f.m._Pf)          # _link_fr's c, as solve_buckling! builds it
+        links = f.m.links
+        rows = [RecoveryRow(:link_force, ℓ, k, 0.0) for ℓ in eachindex(links) for k in (1, 2, 6)]
+        fac = factor_stiffness(f.m)
+        rm = recovery_map(f.m, fac, rows, [f.m.loads])
+        U = solve(fac, load_matrix(f.m, fac, [f.m.loads]))
+        D = demands!(zeros(length(rows), 1), rm, fac, U)
+        want = Float64[]
+        for l in links
+            fr, _ = Asap._link_fr(l, c)
+            append!(want, (fr[1], fr[2], c[l.nodeB.globalID[6]]))
+        end
+        @test count(!iszero, (f.m._P .- f.m._Pf)[[l.nodeB.globalID[k] for l in links for k in (1, 2, 6)]]) >= 3
+        @test isapprox(D[:, 1], want; rtol = 1e-12)
+        @test norm(want) > 0
+        # Independent: equilibrium of slave fl[1][1] (beam 9's start, under its line load).
+        # The link force on the node is Σ (global end forces of its members at the node) − the
+        # node loads, the end forces `R'·element.forces` (local, fixed-end forces included).
+        n = fl[1][1]
+        ℓn = findfirst(l -> l.nodeB === n, links)
+        fe = zeros(6)
+        for el in f.m.frame_elements
+            g = el.R' * el.forces
+            el.nodeStart === n && (fe .+= g[1:6])
+            el.nodeEnd === n && (fe .+= g[7:12])
+        end
+        fe[1:3] .-= (4.0e3, -2.5e3, 1.0e3)
+        fe[4:6] .-= (0.0, 0.0, -5.0e3)
+        @test count(el -> el.nodeStart === n || el.nodeEnd === n, f.m.frame_elements) == 4
+        @test norm(Asap._link_fr(links[ℓn], (f.m._Pf))[1]) > 0         # beam 9's fixed-end forces at n
+        got = D[3 * (ℓn - 1) .+ (1:3), 1]
+        @test isapprox(got, fe[[1, 2, 6]]; rtol = 1e-10)
+        # With a K_G (a caller's, or the factor's) the rows are refused: the reduced K_G is
+        # zero at the slaves' rows, so (S + K_G)u − p there would miss the chord forces.
+        Kg = chord_geometric_stiffness(f.m, f.cols, _dp_N)
+        @test nnz(Kg[[l.nodeB.globalID[1] for l in links], :]) == 0
+        @test_throws ArgumentError recovery_map(f.m, fac, rows, [f.m.loads]; geometric_stiffness = Kg)
+        @test_throws ArgumentError recovery_map(f.m, factor_stiffness(f.m; geometric_stiffness = Kg), rows, [f.m.loads])
+        # Refusals: a released component, a link out of range, ξ ≠ 0, and the sensitivities.
+        @test_throws ArgumentError recovery_map(f.m, fac, [RecoveryRow(:link_force, 1, 3, 0.0)], [f.m.loads])
+        @test_throws ArgumentError recovery_map(f.m, fac, [RecoveryRow(:link_force, length(links) + 1, 1, 0.0)], [f.m.loads])
+        @test_throws ArgumentError recovery_map(f.m, fac, [RecoveryRow(:link_force, 1, 1, 0.5)], [f.m.loads])
+        seeds = [ParameterSeed(frames = [f.cols[1] => (; E = 1.0)])]
+        @test_throws ArgumentError demand_adjoint(f.m, fac, rm, U, zeros(size(rm.C)), [f.m.loads], seeds)
+        @test_throws ArgumentError demand_tangent(f.m, fac, rm, U, zeros(length(fac._dofs), 1, 1), [f.m.loads], seeds)
     end
 
     @testset "refusals" begin

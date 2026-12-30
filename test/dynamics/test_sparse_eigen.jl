@@ -899,6 +899,34 @@ end
         @test all(refused)
     end
 
+    @testset "A-1070: a nonsingular double zero refuses as simple, returns both vectors as double" begin
+        # The same dense double zeros where SSIDS does not flag the pivot (the nonsingular
+        # path). With no rounding floor there (1.1.0) the window √(μ₁μ₂) fell under K̃'s
+        # rounding and 383 of 1480 such pencils were certified simple, returning one vector of
+        # the pair. Floored at f on both paths (user, 29 Dec 2026), asked for m = 1 every one
+        # refuses; asked for m = 2, each returns a basis of the null space span(Q[:, 1:2])
+        # (1480 of 1480 returned, worst distance 5.2e-13, before and after the fix; bar 1e-11).
+        rng = Xoshiro(1070)
+        simple_refused, double_ok, cases = 0, 0, 0
+        for _ in 1:600
+            n = rand(rng, (6, 8, 12))
+            Q = Matrix(qr(randn(rng, n, n)).Q)
+            K = sparse(Symmetric(Q * Diagonal([0.0; 0.0; rand(rng, n - 2) .+ 0.5]) * Q'))
+            F = Asap._ssids_analyse(K, "A-1070", ones(n))
+            Asap._ssids_factor!(F, K, true) == -1 && continue         # flagged: the singular path
+            cases += 1
+            e = try Asap._root_vectors(F, K, 1, false); nothing catch e; e end
+            simple_refused += e isa Asap.AsapAnalysisError && e.data.reason === :multiplicity
+            Asap._ssids_factor!(F, K)
+            V = Asap._root_vectors(F, K, 2, false)
+            N = Q[:, 1:2]
+            double_ok += size(V, 2) == 2 && opnorm(V - N * (N' * V)) <= 1e-11 && opnorm(N - V * (V' * N)) <= 1e-11
+        end
+        @test cases >= 500
+        @test simple_refused == cases
+        @test double_ok == cases
+    end
+
     @testset "0104 fixtures: valid models once refused by an absolute threshold (§2.7)" begin
         # Each refused at 2a93f6f or 3091756 (its `refused`): the SSIDS scaling, the relative
         # φᵀMφ check, and the mechanism decided by the stiffness factor, not by ω² ≤ 1e-10.

@@ -199,6 +199,7 @@ const _READERS = (
     load_matrix = _LOADS, full_displacements = _LOADS, solve_condensed = _LOADS,
     solve_dofs = _VALUES, load_vector = _LOADS,
     build_condensation = _VALUES, cell_unit_basis = _VALUES, chord_geometric_stiffness = _VALUES,
+    unreduced_chord_geometric_stiffness = _VALUES,
     # recovery
     recovery_map = _LOADS, demands! = _LOADS, region_cut = _GEOMETRY,
     # the solved state (0060 §2.7a)
