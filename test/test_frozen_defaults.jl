@@ -279,6 +279,14 @@ const _FD_FIX = Dict{String, Tuple{NamedTuple, Function}}(
         rows = [RecoveryRow(:My, 1, 0, 0.5), RecoveryRow(:reaction, 1, 1, 0.0)]
         _fd_obs(_fd_try(() -> (rm = recovery_map(m, f, rows, basis; kw...); (rm.R, rm.C))))
     end),
+    "footprint_links(shells, column, outline)" => ((;), kw -> begin
+        corners = [Node([x, y, 0.0], :pinned) for (x, y) in ((0.0, 0.0), (3.0, 0.0), (3.0, 3.0), (0.0, 3.0))]
+        col = Node([1.5, 1.5, 0.0], :free)
+        fp = [(1.3, 1.3), (1.7, 1.3), (1.7, 1.7), (1.3, 1.7)]
+        shells = Shell(corners, _FD_SHSEC; edge_support_type = :pinned, target_edge_length = 0.5,
+                       interior_nodes = [col], interior_patches = [ShellPatch(fp, _FD_SHSEC; id = :col)])
+        _fd_obs(_fd_try(() -> map(l -> (l.id, l.nodeB.position), footprint_links(shells, col, fp; kw...))))
+    end),
     "region_cut(model, shells, regions, tri, id, edges)" => ((;), kw -> begin
         sec = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)
         regions = [ShellRegion([(0.0, 0.0), (3.3, 0.0), (2.7, 4.0), (0.0, 4.0)]; id = :L, family = :halves),
@@ -316,6 +324,11 @@ const _FD_FIX = Dict{String, Tuple{NamedTuple, Function}}(
         m, shells, z = _fd_zone()
         a = 0.44                                     # the footprint and d/2 loop grow 10 %
         _fd_obs(_fd_try(() -> move_zones!(m, shells, _fd_zone_regions(a), [z => _fd_zone_loops(a)]; kw...)))
+    end),
+    # A-1076: the band zone's keywords, on the column zone's fixture (a vertical band through its loops)
+    "zone_map(shells, centre, loops)" => ((id = :c,), kw -> begin
+        _, shells, _ = _fd_zone()
+        _fd_obs(_fd_try(() -> zone_map(shells, (3.0, 3.0), _fd_zone_loops(0.4); kw...)))
     end),
     "assemble_geometric_stiffness(model)" => ((;), kw -> begin
         m = _fd_portal(; link = true); solve_pdelta!(m)              # `state` is read only with links
@@ -467,6 +480,8 @@ const _FD_ALT = Dict{Tuple, Any}(
     ("factor_stiffness(model)", :exclude_shells) => true,
     ("refactor!(f, model)", :geometric_stiffness) => spdiagm(fill(1.0e3, 60)),         # the portal: 60 DOFs
     ("recovery_map(model, f, rows, basis)", :cuts) => [ShellCut([1, 2], Int[], (0.0, 0.0, 0.0), (0.0, 1.0, 0.0))],
+    ("recovery_map(model, f, rows, basis)", :geometric_stiffness) => sparse([1, 7], [7, 1], [1.0e3, 1.0e3], 60, 60),   # the portal: the base u_x to node 2's
+    ("footprint_links(shells, column, outline)", :id) => :other,
     ("region_cut(model, shells, regions, tri, id, edges)", :loop) => 2,
     ("region_cut(model, shells, regions, tri, id, edges)", :origin) => (0.0, 0.0, 0.0),
     ("region_cut(model, shells, regions, tri, id, edges)", :axis) => (0.0, 1.0, 0.0),
@@ -482,6 +497,9 @@ const _FD_ALT = Dict{Tuple, Any}(
     ("natural_frequencies(model)", :n_modes) => 4,
     ("natural_frequencies(model)", :mass_type) => Asap.MASS_LUMPED,
     ("move_zones!(model, shells, regions, moves)", :min_angle) => π / 3,   # refuses the move the default accepts
+    ("zone_map(shells, centre, loops)", :direction) => (0.0, 1.0),          # parallel rays: another map
+    ("zone_map(shells, centre, loops)", :free) => _fd_alts([3]; with = (direction = (0.0, 1.0),)),    # owns the top edge's nodes
+    ("zone_map(shells, centre, loops)", :seams) => _fd_alts([3]; with = (direction = (0.0, 1.0),)),   # owns the top edge's nodes
     ("assemble_geometric_stiffness(model)", :state) => :pdelta,
     ("solve_buckling!(model)", :n) => 3,
     ("solve_buckling!(model, σ_uniform)", :n) => 3,

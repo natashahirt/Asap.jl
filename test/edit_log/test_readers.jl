@@ -103,6 +103,8 @@ const _RD_CASES = Dict{Symbol, Tuple{Function, Function, Function}}(
     :solve_condensed => (_rd_portal, h -> build_condensation(h.m, [h.n.globalID[1]]),
         (h, cond) -> solve_condensed(cond, h.m, h.basis)),
     :cell_unit_basis => (_rd_slab, h -> nothing, (h, c) -> cell_unit_basis(h.m, [h.shells[1:2]])),
+    :chord_geometric_stiffness => (_rd_portal, h -> nothing,
+        (h, c) -> chord_geometric_stiffness(h.m, [h.el], [-1.0e3])),
     # recovery
     :recovery_map => (_rd_portal, h -> factor_stiffness(h.m),
         (h, f) -> recovery_map(h.m, f, _rd_rows(), h.basis)),

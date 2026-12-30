@@ -17,7 +17,7 @@ References:
 =#
 
 using LinearAlgebra: norm, lmul!
-using SparseArrays: sparse, SparseMatrixCSC
+using SparseArrays: dropzeros!, sparse, SparseMatrixCSC
 
 # =============================================================================
 # Element-Level Geometric Stiffness
@@ -86,7 +86,15 @@ with the scratch `ws` ([`_kg_scratch`](@ref)), allocating nothing: the local for
 function _frame_Kg_global!(out::Matrix{Float64}, element::FrameElement{R}, N::Float64, ws;
                            deriv::Bool = false,
                            border::NTuple{2, NTuple{2, Bool}} = ((false, false), (false, false))) where {R}
-    Kl = _local_ΔK!(ws.Kl, R, element.length, N, _frame_EI(element), _shear_params(element),
+    return _frame_Kg_global!(out, element, R, N, ws; deriv, border)
+end
+
+# The same at the release `Q` in place of the element's own (`:freefree`: the chord form,
+# [`chord_geometric_stiffness`](@ref), 0096 D475).
+function _frame_Kg_global!(out::Matrix{Float64}, element::FrameElement, ::Type{Q}, N::Float64, ws;
+                           deriv::Bool = false,
+                           border::NTuple{2, NTuple{2, Bool}} = ((false, false), (false, false))) where {Q<:Release}
+    Kl = _local_ΔK!(ws.Kl, Q, element.length, N, _frame_EI(element), _shear_params(element),
                     _kg_who(element); deriv = deriv, border = border)
     if has_eccentricity(element)
         Te = _offset_Te!(ws.Te, element, "geometric stiffness")
@@ -198,6 +206,58 @@ function assemble_geometric_stiffness(model::Model; state::Union{Nothing, Symbol
         "`state = :pdelta` (a solve_pdelta! state) (proposal 0061 Q2, register A-765)."))
     state === :pdelta && return _with_link_kg(model, Kg, _pdelta_load_shift!(model, false))
     return Kg + _first_order_link_kg(model)::SparseMatrixCSC{Float64, Int}
+end
+
+"""
+    chord_geometric_stiffness(model::Model, elements, N) -> SparseMatrixCSC{Float64, Int}
+
+The chord geometric stiffness of the frame `elements` of `model` at the axial forces `N`
+(N, tension positive, one per element), reduced through the model's rigid links: the
+storey P-Δ matrix of proposal 0096 D475 (Wilson & Habibullah 1987). Each element's term is
+its exact stiffness change at the `:freefree` release whatever its own release, which is
+the chord form `(N/L)[1 −1; −1 1]` on its end translations normal to its axis
+([`local_geometric_stiffness`](@ref) of `FreeFree`, in global axes as
+[`geometric_stiffness`](@ref)); with links it is `Gᵀ K_chord G` on the model's link
+reduction G (proposal 0061 §3.2). Rows of supported DOFs are kept: they are the columns'
+second-order base shears, so the reactions `(S + K_G) u − p` are in equilibrium.
+
+It is an `nDOFs × nDOFs` matrix for [`solve`](@ref)'s `geometric_stiffness`, linear in `N`.
+When every element end is a support or a slave tied in u_x and u_y (as
+[`diaphragm_links`](@ref) ties a floor), its entries on free DOFs lie on the masters', as
+[`solve_condensed`](@ref) requires (it throws on any other free entry).
+
+Processes an unprocessed model, as [`build_condensation`](@ref). Throws `ArgumentError`
+naming the element when one is not a frame element of `model`, or `N` is not finite;
+`DimensionMismatch` when the lengths differ; `AsapAnalysisError(:indefinite)` when
+−N ≥ G·A_s.
+"""
+function chord_geometric_stiffness(model::Model, elements::AbstractVector{<:FrameElement},
+                                   N::AbstractVector{<:Real})
+    length(elements) == length(N) || throw(DimensionMismatch(
+        "chord_geometric_stiffness: $(length(elements)) elements and $(length(N)) axial forces."))
+    model._processed || process!(model)
+    _check_synced(model._log, _VALUES, "chord_geometric_stiffness")   # globalID and G current
+    frames = model.frame_elements
+    n = model.nDOFs
+    I = Int[]; J = Int[]; V = Float64[]
+    Ke = Matrix{Float64}(undef, 12, 12)
+    ws = _kg_scratch()
+    for (e, Ne) in zip(elements, N)
+        k = e.elementID
+        (1 <= k <= length(frames) && frames[k] === e) || throw(ArgumentError(
+            "chord_geometric_stiffness: element :$(e.id) is not a frame element of this model."))
+        isfinite(Ne) || throw(ArgumentError(
+            "chord_geometric_stiffness: element :$(e.id) has axial force $Ne."))
+        _frame_Kg_global!(Ke, e, FreeFree, Float64(Ne), ws)
+        g = e.globalID
+        for b in 1:12, a in 1:12
+            push!(I, g[a]); push!(J, g[b]); push!(V, Ke[a, b])
+        end
+    end
+    K = sparse(I, J, V, n, n)
+    T = model._T
+    T === nothing || (K = transpose(T.G) * K * T.G)
+    return dropzeros!(K)
 end
 
 """

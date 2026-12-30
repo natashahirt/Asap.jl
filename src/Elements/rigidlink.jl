@@ -85,6 +85,33 @@ function _check_link_nodes(model::Model, links::AbstractVector{RigidLink})
 end
 
 """
+    diaphragm_links(model, master, nodes) -> Vector{RigidLink}
+
+The rigid in-plane diaphragm of a floor (proposal 0096 D471): one [`RigidLink`](@ref) from
+`master` to each of `nodes`, tying u_x, u_y and θ_z, the release
+`(false, false, true, true, true, false)`, so each slave moves with the master as a rigid
+body in the global x–y plane and keeps its own u_z, θ_x and θ_y. The master's θ_x and θ_y
+must be supports: a link ties u_x and u_y to the master's whole rotation (u_B = u_A + θ_A × r),
+so with them free a slave off the master's elevation would follow the master's tilt and the
+floor would not be planar. Put the links in `model.links` (proposal 0061: the model owns
+its links) and `process!` or `update!` the model, which validates them.
+
+Throws `ArgumentError` when `master` is not a node of `model` or its θ_x or θ_y is free.
+"""
+function diaphragm_links(model::Model, master::Node, nodes::AbstractVector{Node})
+    i = master.nodeID
+    (1 <= i <= length(model.nodes) && model.nodes[i] === master) || throw(ArgumentError(
+        "diaphragm_links: the master (node :$(master.id)) is not a node of this model; " *
+        "add it to model.nodes and process!(model) first."))
+    (master.dof[4] || master.dof[5]) && throw(ArgumentError(
+        "diaphragm_links: the master (node $i) has θ_x or θ_y free; a planar diaphragm needs " *
+        "them held (dof = [true, true, false, false, false, true] for a floor master), or the " *
+        "slaves off its elevation follow its tilt."))
+    return [RigidLink(master, nd; release = (false, false, true, true, true, false), id = :diaphragm)
+            for nd in nodes]
+end
+
+"""
     _build_link_reduction(model) -> Union{Nothing, _LinkReduction}
 
 The model's rigid-link reduction `model._T` (proposal 0061 §2.1–§2.3), from
@@ -579,16 +606,21 @@ function _condensation_factor!(model::Model, exclude_shells::Bool, masters::Vect
     return refactor!(factor, model)
 end
 
-"""Throw `ArgumentError` naming the first DOF pair where `Kg` has a nonzero entry
-outside the master block of `cond` (`solve_condensed` uses that block only; F-1)."""
+"""Throw `ArgumentError` naming the first DOF pair of free DOFs where `Kg` has a nonzero
+entry outside the master block of `cond` (`solve_condensed` uses that block only; F-1).
+Entries on a supported DOF are allowed: no displacement solve reads them (the uncondensed
+solve takes the free block too), and they carry K_G's share of the reactions
+(`chord_geometric_stiffness`: a column's base shear)."""
 function _check_kg_masters(Kg::AbstractMatrix, cond, model::Model)
     ism = falses(cond.nDOFs)
     ism[cond.masters_full] .= true
+    isfree = falses(cond.nDOFs)
+    isfree[model._freeDOFs] .= true
     S = sparse(Kg)
     rows = rowvals(S); vals = nonzeros(S)
     for j in axes(S, 2), k in nzrange(S, j)
         i = rows[k]
-        (ism[i] && ism[j]) || iszero(vals[k]) || throw(ArgumentError(
+        (ism[i] && ism[j]) || !(isfree[i] && isfree[j]) || iszero(vals[k]) || throw(ArgumentError(
             "solve_condensed: geometric_stiffness has a nonzero entry ($(vals[k])) at DOFs " *
             "($i, $j), outside the master DOFs of the condensation; only the master block is " *
             "used, so the entry would be dropped. Put every DOF K_G touches among the masters."))
@@ -627,7 +659,8 @@ Non-mutating multi-case solve on a precomputed [`RigidLinkCondensation`](@ref).
 
 `geometric_stiffness`, when given, is the same signed `nDOFs × nDOFs` story
 geometric stiffness `K_G` passed to [`solve`](@ref); only its master block is
-used, and a nonzero entry outside it throws `ArgumentError` (register F-1). The dense
+used, and a nonzero entry outside it on free DOFs throws `ArgumentError` (register
+F-1; entries on supported DOFs, the reactions' share, are allowed). The dense
 master system `S_MM + K_GMM` is factored by Cholesky only: a non-positive pivot, or one
 below [`PIVOT_RTOL`](@ref), throws an [`AsapAnalysisError`](@ref) of kind `:indefinite`
 with K_G (the loads are at or beyond the first elastic buckling load; A-102) or
