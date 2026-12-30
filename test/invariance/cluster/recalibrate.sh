@@ -30,6 +30,9 @@ ASAP="$(cd "$SUITE/../.." && pwd)"
 export PATH="$HOME/.juliaup/bin:$PATH"
 export JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 JULIA_PKG_PRECOMPILE_AUTO=0
 export JULIA_MAX_NUM_PRECOMPILE_FILES=200
+# SPRAL SSIDS (every modal and buckling call) reads both before Asap loads; setting them
+# in-process has no effect (menegroth scripts/runners/cluster/env.sh, 0066 §9b N1)
+export OMP_CANCELLATION=TRUE OMP_PROC_BIND=TRUE
 SHARED_DEPOT="${SHARED_DEPOT:-$HOME/orcd/pool/julia_depot_gate}"
 PARTITION="${PARTITION:-mit_preemptable}"
 CAP=7200                                   # seconds per block: a hang is a failure, not a lost run
