@@ -39,7 +39,7 @@ the same model on every Julia version.
 | `mutations.toml`, `run_mutations.jl` | §10: seeded mutants replaying the defect classes, and the hit-rate runner. |
 | `entry_test.jl` | A6 step 0: `Pkg.test()` of Asap in a detached worktree per mutant (3 h cap); clean must pass. |
 | `summarize.jl` | Splits a run's failures into oracle-confirmed findings and candidate false alarms (the calibration's rule). |
-| `cluster/recalibrate.sh`, `cluster/seeds.toml` | Engaging Slurm chain for the 1.0.0 recalibration (setup → calibration array → calibrate → false-alarm array → summary, optional hit-rate job). Prepared, **not submitted**. |
+| `cluster/recalibrate.sh`, `cluster/seeds.toml` | Engaging Slurm chain for the 1.0.0 recalibration (setup → calibration array → calibrate → false-alarm array → summary, optional hit-rate job). First run 29–30 Dec 2026 on Asap 1.1.0 (§ Suite 4 recalibration). Engaging's `mit_preemptable` QOS caps a user at 256 submitted jobs (array elements count), so the cal and fa arrays (200 each) cannot be queued together: submit fa after cal drains. |
 
 ## Asap names used (no adapter)
 
@@ -230,8 +230,8 @@ are open on main and flip when 0066 lands (0.19): F1 and F3 are fixed on
 
 ## Not yet
 
-The Engaging recalibration (`cluster/`) is prepared and not submitted: it runs after 1.0.0.
-Email and the weekly scheduled task (0104 §2.6); smoke in Asap's `runtests.jl` (needs
+0 false alarms on fresh seeds (P6): the suite 4 recalibration has 195 in 20000 (§ Suite 4
+recalibration); each class needs its scale term. Email and the weekly scheduled task (0104 §2.6); smoke in Asap's `runtests.jl` (needs
 StableRNGs in Asap's test extras).
 
 ## Suite 3: Asap 0.19.0 (95b4663, 27 Dec 2026)
@@ -277,3 +277,56 @@ Results on 0.19 (local, Julia 1.12.4):
   (b564a5d), which floors the singular-path window at K̃'s rounding; the row is deleted and
   the smoke passes with nothing broken.
 
+## Suite 4 recalibration on Engaging (Asap 1.1.0, 29–30 Dec 2026)
+
+Provenance: Asap commit 4cac75c (`review/quality-harness` = main cbf8104, Asap 1.1.0, plus
+the suite 4 harness), Julia 1.12.4, one thread, `cluster/recalibrate.sh` on
+`mit_preemptable`. Seeds from `cluster/seeds.toml`: calibration day 20270101 cases 1–20000
+(200 blocks of 100), false alarms day 20270102 cases 1–20000, hit rate day 20270103, 20 sets
+of 240. Jobs: setup 35229333; calibration array 35229339 (blocks 143–147 hit the 2 h cap on
+node2621, which printed nothing; every other block took 19–56 min, and the five were rerun
+once as 35244887 without that node); calibrate 35244888; false-alarm array 35244889;
+summary 35244890; hit rate 35273670 (35244901 failed: see commit 6e7ba69).
+
+**Calibration.** 20000 cases; 453 carry a failed shadow or exact check under suite 3's τ and
+are excluded (`excluded_findings`), so `tolerances.toml` is fitted on 19547. τ = max(1,
+20·p99) as before; the stats are in the file.
+
+**False alarms (P6 bar 0): 195 of 20000. Not met.** No τ was widened. The count is what the
+rule predicts from the calibration set itself: on the 19547 calibration cases, 1–4 per mille
+of the ratios of most checks already exceed their own τ (T9/modal_tangent 79 of 36000,
+T9/buckling_tangent 147 of 35910, T7/ur 19, T7/Rm 17, T8/ef_force 17 of 18000), because the
+ratio tails run far past 20·p99 (calibration max/τ: 1e2–1e12). At 480 seeds (suite 2) those
+tails were not sampled. Each tail is a scale term the error model lacks, as A-1052 was for
+T2/T3. Candidate false alarms by class (cases; a case can be in two):
+
+| class | cases | regimes | likely missing term |
+|---|---|---|---|
+| T9/modal_tangent, modes 2 and 4 | 76 | near_singular 52, threshold 24 | the near-mechanism ratio ω₂²/ω₁² (suite 3 note on day-27 + 8243) |
+| T9/buckling_tangent, modes 1–2 | 44 | degenerate 41 | short members (the T9 short-member note) |
+| T7 (x → −x), ur and Rm | 40 | cancellation 30 | reactions that cancel: the load scale, not the reaction scale |
+| T8 superposition | 25 | cancellation 13, degenerate 12 | as T7, and short members for ef_force |
+| T1 subdivision | 20 | degenerate 6, plain 5, cancellation 4 | to be found (plain frames included) |
+| T6 member reversal, T3, T2 | 13, 7, 4 | degenerate, cancellation | short members, cancellation |
+
+**Oracle-confirmed failures in the false-alarm run** (`summarize.jl` counts 483 cases):
+
+- 412 cases are refusals of a model the shadow certifies (all `AsapAnalysisError
+  (:nonconvergence)`, loud): solve_buckling! Krylov–Schur non-convergence (tension, 82),
+  inertia certificate mismatch (near_singular and threshold, ~100), SSIDS flag −5 in the
+  buckling factorization (near_singular and threshold, ~80), "K(λ) is singular" (degenerate,
+  ~55), modal backward error on eigenpairs 3–6 (near_singular and threshold, ~90).
+- 4 cases fail `shadow/buckling_count` with code 4 against 3 (day 20270102 + 96, + 1375,
+  + 11171, + 17474). This is the class suite 3 traced to a certificate bound inside κε of λ₄,
+  a harness margin.
+- 67 cases fail a shadow ratio: `shadow/P` on degenerate frames (42, ratios 3.5–3560 against
+  τ 3.34; suite 3's τ was 1.83, so these cases were excluded from the fit, which truncates
+  the fitted tail), `shadow/Rm` and `shadow/ur` on cancellation (23; ten Rm ratios are
+  ~1e14, i.e. reactions whose exact value is ~0 and whose scale has no load term), and one
+  `shadow/modal_ω2` (near_singular, 48.6).
+- 5 cases fail `buckling_λ` past Asap's root tolerance under T1/T2/T3 on degenerate frames
+  (ratios 237–5150, κ 4.5e3–2.8e5).
+
+So the "findings" count is itself partly a scale artefact: a shadow ratio is judged by the
+same τ rule. Calibration should exclude only exact-check failures (refusal, count) and
+judge shadow ratios with the scale terms above, not by suite 3's τ.
