@@ -1036,8 +1036,11 @@ S φ̃, orthonormalised (the same span: at a root K's null space is S times K̃'
 `_BUCKLING_TAU_CHECK`·‖S_B B S_B‖₁: the same vectors, eigenvalues μ + σ. The multiplicity is
 certified by the count on the same analysis: exactly m eigenvalues of K̃ in (−ρ, ρ),
 ρ = √(max(|μ_m|, f) max(|μ_{m+1}|, f)), the inertia of K − ρW less that of K + ρW (Sylvester:
-K ∓ ρW = S⁻¹(K̃ ∓ ρI)S⁻¹). f is the rounding floor of K̃'s eigenvalues, n·ε·‖K̃‖₁, when K is
-singular (its μ_m is zero to working precision) and 0 otherwise. It is not σ: a model with a
+K ∓ ρW = S⁻¹(K̃ ∓ ρI)S⁻¹). f is the rounding floor of K̃'s eigenvalues, n·ε·‖K̃‖₁ (with a
+border n·ε·‖S_B B S_B‖₁, as for σ), on both paths: below it an eigenvalue is zero to working
+precision whether or not SSIDS flagged the pivot, so a double zero on the nonsingular path
+refuses instead of being certified simple with one vector of the pair returned (A-1070, user
+29 Dec 2026). It is not σ: a model with a
 soft direction can have a real |μ_{m+1}| below σ, which a window floored at σ would count as a
 second root (A-1068, user 27 Dec 2026). μ_{m+1} is floored at f too: the Krylov value of a
 second zero can fall far below its own error, and a window under f is decided by rounding
@@ -1052,8 +1055,8 @@ function _root_vectors(F::_SsidsLDL, K::SparseMatrixCSC{Float64, Int}, m::Int, s
                        n::Int = F.n)
     who = "solve_buckling!"
     Iu = spdiagm(F.n, F.n, 0 => [i <= n ? 1 / F.scale[i]^2 : 0.0 for i in 1:F.n])   # diag(W, 0)
-    nK = singular ? opnorm(Diagonal(F.scale) * K * Diagonal(F.scale), 1) : 0.0    # ‖K̃‖₁
-    σ = _BUCKLING_TAU_CHECK * nK
+    nK = opnorm(Diagonal(F.scale) * K * Diagonal(F.scale), 1)    # ‖K̃‖₁
+    σ = singular ? _BUCKLING_TAU_CHECK * nK : 0.0
     singular && _ssids_factor!(F, K .+ σ .* Iu)
     nev = min(m + 1, n)
     op = _SsidsInverse(F, n)
@@ -1079,7 +1082,7 @@ function _root_vectors(F::_SsidsLDL, K::SparseMatrixCSC{Float64, Int}, m::Int, s
         θ = E.values[p[m + 1]]
         θn = copysign(max(abs(θ), size(H, 1) * eps() * abs(E.values[p[1]])), θ)
         μm, μn = abs(1 / E.values[p[m]] - σ), abs(1 / θn - σ)
-        f = n * eps() * nK                       # K̃'s rounding floor when singular, else 0
+        f = n * eps() * nK                       # K̃'s rounding floor, on both paths (A-1070)
         ρ = sqrt(max(μm, f) * max(μn, f))
         Iρ = ρ .* Iu
         c = _ssids_factor!(F, K .- Iρ) - _ssids_factor!(F, K .+ Iρ)
