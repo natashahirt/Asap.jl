@@ -114,12 +114,12 @@ _efsplit(ef) = (ef[:, [1, 2, 3, 7, 8, 9]], ef[:, [4, 5, 6, 10, 11, 12]])
 """Compare an observation `x` with the expected `y` (same shapes), all quantity groups.
 Bitwise checks compare entries exactly; others use the calibrated rule with `κ`."""
 function compare_obs(name, x, y, κ, κω, seed, regime; bitwise::Bool, modal::Bool, note = "",
-                     rscale = Dict{String, Float64}())
+                     rscale = Dict{String, Float64}(), κstat = κ)
     out = Outcome[]
     ys = statics_groups(y)
     xs = statics_groups(x)
     for ((q, yv, sy), (_, xv, sx)) in zip(ys, xs)
-        push!(out, _outcome(name, q, xv, yv, κ, max(sx, sy, get(rscale, q, 0.0)), seed, regime, bitwise, note))
+        push!(out, _outcome(name, q, xv, yv, κstat, max(sx, sy, get(rscale, q, 0.0)), seed, regime, bitwise, note))
     end
     if !isempty(y.λ) || !isempty(x.λ)
         # Never bitwise: the exact search starts its power iteration from v = ones, which the
@@ -212,6 +212,43 @@ function modal_derivative_conditioning(s::Spec, i::Int, seeds, consistent::Bool)
         deriv[k] = dot(φ, Aφ) * seed_scale(s, sd) / λ[i]
     end
     return max(1.0, norm(bound) / max(norm(deriv), floatmin()))
+end
+
+"""
+    geometry_term(s, s2) -> g
+
+The input-representation term of T2 and T3 (A-1052): g = X∞ / l_min, X∞ the largest
+coordinate magnitude of the original and the transformed model, l_min the shortest member.
+The T2/T3 statics groups use κ + g in place of κ.
+
+Why (an order estimate, not a proven bound; README correction 17). T2 and T3 compute the
+transformed coordinates in Float64, so Asap solves the exact transform of a model whose
+nodes moved by |δX| ≲ c ε X∞. A member's chord d = Xⱼ − Xᵢ moves by ≲ 2c ε X∞, a relative
+change η ≲ 2c ε g of its length and direction; its stiffness depends on X only through l
+and d/l (powers up to l⁻³), so δKₑ ≲ c′ η |Kₑ|. This is not a solve error but a different
+model, and it reaches the results in two ways:
+- directly, in member e's end forces, as δKₑ u: ≲ c′ ε g |kₑ||uₑ| ≤ c′ ε g s, s = max|K||u|
+  the force scale the rule already uses (README correction 2);
+- through δu = −K⁻¹ δKₑ u. δKₑ u is a self-equilibrated load on member e's nodes (δKₑ keeps
+  the rigid-body modes of the moved member), so its response energy is at most its energy
+  on member e alone: adding the rest of the frame only stiffens (qᵀK⁻¹q ≤ qᵀKₑ⁺q for q in
+  range(Kₑ)). Member e's forces then change by ≲ c′ η |kₑ||uₑ| again: same order, not κ
+  times it.
+So a T2/T3 statics difference is ≲ ε s (a κ + b g), a from the two solves, b from the
+geometry. Dividing by ε s (κ + g) leaves a ratio ≤ max(a, b): one constant, set by τ in
+calibration, none chosen here. Displacements far from member e move by less than this.
+Measured on day-25 degenerate seeds + 4 and + 204 (κ 780 and 526; g 2.8e6 and 9.6e5 on T2,
+larger on T3, whose X∞ includes the translation): with κ alone they fail end forces
+(ratios 4.9 and 8.6 on ef_force, 70 and 520 on ef_moment); with κ + g every T2/T3 statics
+ratio is ≤ 0.036, and the displacement ratios (≤ 0.4 with κ alone) show no g term. For a
+plain frame g is 2–4 (p10–p50 of day-25 seeds 1–200), so the plain scale barely changes;
+for a µm member g reaches ~1e6. The multiplicative form κ (1 + g) (the Skeel bound for a
+componentwise backward error ε g |K|) also covers these seeds but by a further factor κ
+(ratios ≤ 7e-5), which would blind T2/T3 statics on them.
+"""
+function geometry_term(s::Spec, s2::Spec)
+    xinf = max(maximum(x -> maximum(abs, x), s.X), maximum(x -> maximum(abs, x), s2.X))
+    return xinf / minimum(m -> _len(s, m), s.members)
 end
 
 """Pass limit of a buckling-factor ratio: the calibrated τ, or Asap's stated root tolerance
@@ -434,8 +471,10 @@ function run_case(seed::Integer; shadow::Bool = true, t9::Bool = true, transform
                                (allowed === nothing ? "" : allowed * ": ") * msg[1:min(end, 160)]))
             continue
         end
+        κstat = tr.name in ("T2", "T3") ? κ + geometry_term(s, tr.spec) : κ
         append!(out, compare_obs(tr.name, o2, tr.expected(o), κ, κω, seed, s.regime;
-                                 bitwise = tr.bitwise, modal = tr.modal, note = tr.note, rscale = st.rscale))
+                                 bitwise = tr.bitwise, modal = tr.modal, note = tr.note, rscale = st.rscale,
+                                 κstat))
     end
     if shadow && nfree(s) <= SHADOW_MAX_FREE
         append!(out, shadow_checks(s, o, seed, κ, κω, st))

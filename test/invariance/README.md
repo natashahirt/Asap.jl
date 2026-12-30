@@ -16,7 +16,8 @@ julia test/invariance/entry_test.jl WORKDIR NPROC [ids…]                      
 julia --project=test/invariance test/invariance/summarize.jl out*.toml             # findings vs candidate false alarms
 ```
 
-`SUITE_VERSION` (`suite.jl`) is 3. Suite 2 (A-963's threshold regime) changed which model a
+`SUITE_VERSION` (`suite.jl`) is 4: suite 4 (Asap 1.1.0) adds the T2/T3 geometry term
+(correction 17, A-1052) and draws the same models as suites 2 and 3. Suite 2 (A-963's threshold regime) changed which model a
 seed draws in suite 1's plain share, so seeds name models only within one suite version.
 Suite 3 (Asap 0.19.0) draws the same models as suite 2 but drops the
 `threshold/modal_not_refused` check, so its outcomes are not comparable with suite 2's.
@@ -126,8 +127,22 @@ ratio = ‖x − y‖ / (κ ε max(‖x‖, ‖y‖, s)), τ = max(1, 20 × p99)
     coordinates changes a µm member's represented length and direction by ≈ ε |X| / l. On
     degenerate seeds (L/l ≈ 1e6) the T2/T3 end-moment differences equal the difference between
     the *exact* shadow solves of the two Float64 models; Asap matches its own shadow in every
-    model to ≤ 1.5e-12 of |k||u|. The scale lacks an input-representation term
-    κ_geom ≈ max|X| / l_min; proposed, not implemented (it needs recalibration).
+    model to ≤ 1.5e-12 of |k||u|. **Suite 4 (A-1052): the T2/T3 statics groups use κ + g,
+    g = X∞ / l_min** (`geometry_term` in `harness.jl`; X∞ the largest coordinate magnitude
+    of the original and the transformed model, l_min the shortest member). Derivation, an
+    order estimate: the rounded coordinates move a member's chord by ≲ c ε X∞, so its
+    stiffness by δKₑ ≲ c′ ε g |Kₑ|. That reaches member e's end forces directly (δKₑ u
+    ≲ c′ ε g s, s = max|K||u| the force scale of correction 2) and through δu = −K⁻¹ δKₑ u.
+    δKₑ u is a self-equilibrated load on member e's nodes, and its response is at most its
+    response on member e alone (the rest of the frame only stiffens: qᵀK⁻¹q ≤ qᵀKₑ⁺q), so
+    the second path is of the same order, not κ times it. A T2/T3 statics difference is then
+    ≲ ε s (a κ + b g); dividing by ε s (κ + g) leaves a ratio ≤ max(a, b), whose constant
+    calibration sets through τ (none is hand-picked). Day-25 seeds + 4 and + 204, which fail
+    T2/T3 end forces with κ alone (ef_force 4.9 and 8.6, ef_moment 70 and 520), give ≤ 0.036
+    with κ + g; plain frames have g ≈ 2–4, so their scale barely moves. The Skeel form
+    κ (1 + g) also covers these seeds, but by a further factor κ (ratios ≤ 7e-5), which would
+    blind T2/T3 statics on them. Eigenvalue checks under T2/T3 keep κ: they pass on both
+    seeds (buckling ≤ 0.22, modal ≤ 3e-13), and buckling has the A-724 root floor.
 
 ## Defects 0104 lists that cannot be replayed here
 
@@ -217,7 +232,7 @@ are open on main and flip when 0066 lands (0.19): F1 and F3 are fixed on
 
 The Engaging recalibration (`cluster/`) is prepared and not submitted: it runs after 1.0.0.
 Email and the weekly scheduled task (0104 §2.6); smoke in Asap's `runtests.jl` (needs
-StableRNGs in Asap's test extras); κ_geom for T2/T3 (correction 17).
+StableRNGs in Asap's test extras).
 
 ## Suite 3: Asap 0.19.0 (95b4663, 27 Dec 2026)
 
