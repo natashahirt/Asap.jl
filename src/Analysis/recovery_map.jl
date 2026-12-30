@@ -288,10 +288,8 @@ On a factor with a geometric stiffness the reaction rows use the matrix it solve
 spring and shell rows take it as they are. `:cut` and member force rows are refused on
 every such factor (proposal 0062 Q5): a caller's `K_G` has first-order loads and no share
 per element. `:link_force` rows are refused there and with `geometric_stiffness` (below):
-a reduced `K_G` ([`chord_geometric_stiffness`](@ref)) is zero at a tied slave's rows, so
-`(S + K_G)u − p` there would silently miss the columns' chord forces; the second-order link
-force adds `(K_chord u)` at the slave from [`unreduced_chord_geometric_stiffness`](@ref)
-(proposal 0096 §3.3). Second-order member forces come from `solve_pdelta!`'s state
+their second-order term is the chord term of
+[`unreduced_chord_geometric_stiffness`](@ref) at the slave (proposal 0096 §3.3). Second-order member forces come from `solve_pdelta!`'s state
 (`ElementInternalForces(element, model)`, register A-469).
 
 `geometric_stiffness`, on a factor without one, is the `K_G` of a second-order solve the
@@ -345,6 +343,13 @@ function recovery_map(model::Model, f::StiffnessFactor,
     cutlinks = (f._G === nothing || f._exclude_shells) ? _NO_CUT_LINKS :
         Vector{Tuple{Int, Int}}[_cut_link_terms(model, fr, model.links) for fr in cutfr]
     f.has_geometric && _check_no_geometric_rows(rows)
+    if f.has_geometric || geometric_stiffness !== nothing
+        r = findfirst(row -> row.quantity === :link_force, rows)
+        r === nothing || throw(ArgumentError(
+            "recovery_map: row $r (:link_force, RigidLink $(rows[r].target)) with a geometric " *
+            "stiffness: build link rows on a first-order map (S u − p) and add the chord term " *
+            "at the slave from unreduced_chord_geometric_stiffness (proposal 0096 §3.3)."))
+    end
     Kg = f._Kg
     if geometric_stiffness !== nothing
         f.has_geometric && throw(ArgumentError(
@@ -357,8 +362,6 @@ function recovery_map(model::Model, f::StiffnessFactor,
         r === nothing || throw(ArgumentError(
             "recovery_map: row $r (:cut) with geometric_stiffness: a cut's link terms would " *
             "read the caller's K_G, which has no share per element (0062 Q5)."))
-        r = findfirst(row -> row.quantity === :link_force, rows)
-        r === nothing || _throw_link_row_kg(r, rows[r].target)
         Kg = sparse(geometric_stiffness)
     end
     nr = length(rows)
@@ -633,10 +636,9 @@ function _cut_link_terms(model::Model, fr, links::AbstractVector{RigidLink})
     return terms
 end
 
-"""`S + K_G` over the full DOFs, the matrix the factor solved before the link reduction
-(`Gᵀ(S + K_G)G`; `S` without the shells for an `exclude_shells` factor): the force a link
-applies to its slave is `((S + K_G)u − F)_b`. `K_G` is never present for `:link_force`
-rows (refused, [`_throw_link_row_kg`](@ref))."""
+"""The full-DOF matrix the factor `f` solved, before the link reduction (`Gᵀ(S + K_G)G`):
+`model.S` (without the shells for an `exclude_shells` factor), plus the factor's copy of
+`K_G` when it has one."""
 function _link_force_S(model::Model, f::StiffnessFactor)
     Kg = f._Kg
     S = _factored_S(model, f)
@@ -716,7 +718,6 @@ Q5, user decision 17 Dec 2026): the one second-order state is `solve_pdelta!`'s,
 first-order loads and no share per element."""
 function _check_no_geometric_rows(rows::AbstractVector{RecoveryRow})
     for (r, row) in enumerate(rows)
-        row.quantity === :link_force && _throw_link_row_kg(r, row.target)
         (row.quantity === :cut || row.quantity in _FORCE_ROWS) && throw(ArgumentError(
             "recovery_map: row $r ($(row.quantity)) on a factor with a geometric stiffness: " *
             ":cut and member force rows are not defined through a caller's K_G (proposal 0062 " *
@@ -725,16 +726,6 @@ function _check_no_geometric_rows(rows::AbstractVector{RecoveryRow})
             "with pdelta_demand_tangent / pdelta_demand_adjoint."))
     end
     return nothing
-end
-
-"""A `:link_force` row (row `r`, link `ℓ`) with a geometric stiffness: refused, as the
-reduced `K_G` is zero at a tied slave's rows and the row would miss the chord forces there."""
-@noinline function _throw_link_row_kg(r::Int, ℓ::Int)
-    throw(ArgumentError(
-        "recovery_map: row $r (:link_force, RigidLink $ℓ) with a geometric stiffness: a reduced " *
-        "K_G (chord_geometric_stiffness) is zero at a tied slave's rows, so the row would miss " *
-        "the columns' chord forces there. Build the link rows on a first-order map (S u − p) " *
-        "and add (K_chord u) at the slave from unreduced_chord_geometric_stiffness (0096 §3.3)."))
 end
 
 """C of the `:cut` rows: `−w·f_e` at each cut node of each side element in an `AreaLoad`
