@@ -30,6 +30,7 @@ empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
     if tier(:fast)
         include("units/test_si_inputs.jl")
         include("test_no_bare_ustrip.jl")
+        include("test_tiers.jl")                 # every test file in exactly one tier
         include("../snapshot/test_compare.jl")   # the snapshot gate's listed-additions rule
         include("test_reference_check.jl")       # 0023 D164b: the published-reference rows
         include("test_frozen_surface.jl")        # 0067 P5: the frozen public surface (snapshot/surface.jl)
