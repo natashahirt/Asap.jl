@@ -5,7 +5,8 @@
 # Next to a member much stiffer than its neighbours that moves rigidly, Asap's recovery
 # K_e u_e cancels and loses about ε·|K_e||u_e| (Higham 2002, §3.5). 0107: flag (§3), decide
 # per cluster in Float64 (§3), re-solve the decided clusters in 256 bits (§4), route their
-# end forces and reaction rows (§5.1). Every other output stays Asap's, bitwise.
+# end forces and reaction rows (§5.1), the recovery map's rows (§5.1) and the derivatives
+# (§5.2), all from one block build (`_cluster_block`). Every other output stays Asap's, bitwise.
 
 """η of 0107 §3: a member with β > η is flagged."""
 const _RECOVERY_ETA = 1e-9
@@ -26,7 +27,7 @@ const _RECOVERY_WORK = 4e7
 # -----------------------------------------------------------------------------
 
 """`(F_ref, M_ref)` of 0107 §3 for the loads `p − pf` (N, N·m); ℓ from `_eq_model_box`."""
-function _recovery_scales(model::Model, p::Vector{Float64}, pf::Vector{Float64})
+function _recovery_scales(model::Model, p::AbstractVector{Float64}, pf::AbstractVector{Float64})
     fF = fM = 0.0
     @inbounds for d in eachindex(p)
         v = abs(p[d] - pf[d])
@@ -79,12 +80,13 @@ end
     F = model._P .- model._Pf
     dec = _recovery_decide(model, model.u, F, f, Fr, Mr)
     lk = _link_maps(model)
+    excl = f._exclude_shells
     recs = _ClusterRecord[]
     routed = Int[]
     for c in dec
         if c.solve
             Ku, r, nU = setprecision(BigFloat, _RECOVERY_BITS) do
-                _cluster_solve(model, c, lk, F)
+                _cluster_solve(model, c, lk, F, excl)
             end::Tuple{Matrix{Float64}, Vector{Float64}, Int}
             push!(recs, _ClusterRecord(c.members, c.β, c.reactions, true, c.e, c.floor, nU, Ku, r))
             append!(routed, c.members)
@@ -432,20 +434,21 @@ function _shell_K_big(el::ShellTri3, ::Type{T}) where {T}
 end
 
 """
-    _cluster_solve(model, c, lk, F) -> (Ku, r, nU)
+    _cluster_block(model, c, lk, excl, who) -> NamedTuple
 
-The 256-bit re-solve of cluster `c` (0107 §4) in the current `BigFloat` precision: the block
-of elements touching U or a reaction row, rebuilt from the production kernels, B held at
-`model.u`, a sparse LDLᵀ on CHOLMOD's order of the pattern, the backstop before any 256-bit
-work. `Ku[:, k] = K̂_e u_e` of member k and `r[k]` at reaction row k, rounded once.
+The 256-bit block of cluster `c` (0107 §4.1) in the current `BigFloat` precision: the
+elements touching U or a reaction row (no shells when `excl`, an `exclude_shells` factor),
+rebuilt from the production kernels; each one's `K̂`, its `G` rows over its coordinates and
+`K_z = GᵀK̂G`; the LDLᵀ of `K_z,UU` on CHOLMOD's order of its pattern, the backstop before any
+256-bit work. The one build behind the statics, the map rows and the derivatives (§5).
 """
-function _cluster_solve(model::Model, c, lk, F::Vector{Float64})
+function _cluster_block(model::Model, c, lk, excl::Bool, who::String)
     T = BigFloat
     n = model.nDOFs
     free = model._DOFs
     G, Gt, tie = lk.G, lk.Gt, lk.tie
     rv, gv = rowvals(Gt), rowvals(G)
-    vt, vg = nonzeros(Gt), nonzeros(G)
+    vt = nonzeros(Gt)
     U, _ = _cluster_dofs(model, c.members, Gt, tie)
     nU = length(U)
     zpos = zeros(Int, n); zpos[U] = 1:nU                 # U first, then B as met
@@ -454,7 +457,7 @@ function _cluster_solve(model::Model, c, lk, F::Vector{Float64})
     touches(gid) = any(d -> onrow[d] || any(k -> zpos[rv[k]] in 1:nU, nzrange(Gt, d)), gid)
     blk = Tuple{Symbol, Int}[]
     for (e, el) in enumerate(model.frame_elements); touches(el.globalID) && push!(blk, (:frame, e)); end
-    for (e, el) in enumerate(model.shell_elements); touches(el.globalID) && push!(blk, (:shell, e)); end
+    excl || for (e, el) in enumerate(model.shell_elements); touches(el.globalID) && push!(blk, (:shell, e)); end
     for (e, s) in enumerate(model.springs); touches(s.globalID) && push!(blk, (:spring, e)); end
     gidof(b) = b[1] === :frame ? model.frame_elements[b[2]].globalID :
                b[1] === :shell ? model.shell_elements[b[2]].globalID : model.springs[b[2]].globalID
@@ -483,7 +486,7 @@ function _cluster_solve(model::Model, c, lk, F::Vector{Float64})
         SparseArrays.CHOLMOD.Sparse(Symmetric(P0, :L))))
     parent, Lnz = _ldl_symbolic(P0[perm, perm])
     work = sum(x -> Float64(x + 1)^2, Lnz; init = 0.0)
-    work > _RECOVERY_WORK && _throw_recovery(model, c, "post_process!",
+    work > _RECOVERY_WORK && _throw_recovery(model, c, who,
         "its 256-bit re-solve needs Σc² = $(work) > $(_RECOVERY_WORK) (|U| = $nU), about " *
         "$(round(work / 4e6; sigdigits = 2)) s at the measured rate; refused before any 256-bit " *
         "work (the backstop of proposal 0107 §3)",
@@ -491,7 +494,7 @@ function _cluster_solve(model::Model, c, lk, F::Vector{Float64})
     # The block in 256 bits: element stiffness K̂, G rows over each element's coordinates.
     buf = _FrameKBuffers(T)
     Kel = Vector{Matrix{T}}(undef, length(blk)); Gel = Vector{Matrix{T}}(undef, length(blk))
-    V = T[]
+    Kz = Vector{Matrix{T}}(undef, length(blk)); KG = Vector{Matrix{T}}(undef, length(blk))
     for (q, b) in enumerate(blk)
         kind, e = b
         if kind === :frame
@@ -503,41 +506,85 @@ function _cluster_solve(model::Model, c, lk, F::Vector{Float64})
         end
         gid = gidof(b); cs = coords[q]
         Ge = zeros(T, length(gid), length(cs))
+        sel = zeros(Int, length(cs))                     # G a selection: the row of each coordinate
         for (a, d) in enumerate(gid), k in nzrange(Gt, d)
             j = rv[k]
             (free[j] && tie[j] == 0) || continue
-            Ge[a, findfirst(==(zpos[j]), cs)] = T(vt[k])
+            c = findfirst(==(zpos[j]), cs)
+            Ge[a, c] = T(vt[k])
+            sel[c] = (vt[k] == 1 && sel[c] == 0 && count(i -> free[rv[i]] && tie[rv[i]] == 0,
+                                                         nzrange(Gt, d)) == 1) ? a : -1
         end
         Gel[q] = Ge
-    end
-    zval = zeros(T, nz)                                  # z: x_U (solved below), z_B = model.u
-    for j in zlist; zval[zpos[j]] = T(model.u[j]); end
-    rhs = zeros(T, nU)
-    for (k, j) in enumerate(U), q in nzrange(G, j)       # F_z,U = (Gᵀ F)[U]
-        rhs[k] += T(vg[q]) * T(F[gv[q]])
-    end
-    for (q, cs) in enumerate(coords)
-        kz = transpose(Gel[q]) * Kel[q] * Gel[q]
-        for (a, za) in enumerate(cs), (b, zb) in enumerate(cs)
-            za <= nU || continue
-            zb <= nU ? push!(V, kz[a, b]) : (rhs[za] -= kz[a, b] * zval[zb])
+        if all(>(0), sel)                                # exact: products with 1 and 0 only
+            KG[q] = Kel[q][:, sel]; Kz[q] = KG[q][sel, :]
+        else
+            KG[q] = Kel[q] * Ge; Kz[q] = transpose(Ge) * Kel[q] * Ge
         end
     end
-    Kuu = sparse(I, J, V, nU, nU)
-    Lp, Li, Lx, D, bad = _ldl_numeric(Kuu[perm, perm], parent, Lnz)
-    bad == 0 || _throw_recovery(model, c, "post_process!",
+    V = T[]
+    for (q, cs) in enumerate(coords), (a, za) in enumerate(cs), (b, zb) in enumerate(cs)
+        (za <= nU && zb <= nU) && push!(V, Kz[q][a, b])
+    end
+    Lp, Li, Lx, D, bad = _ldl_numeric(sparse(I, J, V, nU, nU)[perm, perm], parent, Lnz)
+    bad == 0 || _throw_recovery(model, c, who,
         "the 256-bit LDLᵀ of its block has a pivot ≤ 0 at unknown $(U[perm[bad]]), which cannot " *
         "happen while Asap's factor exists (a defect)", :pivot, work)
-    x = _ldl_solve!(rhs[perm], Lp, Li, Lx, D)
-    zval[perm] = x                                       # U holds coordinates 1:nU
-    # Outputs: member end forces K̂_e u_e and reaction rows (Gᵀ(K u − F))[d], rounded once.
+    return (U = U, nU = nU, nz = nz, zlist = zlist, blk = blk, gids = map(gidof, blk),
+            coords = coords, Kel = Kel, Gel = Gel, KG = KG, Kz = Kz, onrow = onrow, perm = perm,
+            Lp = Lp, Li = Li, Lx = Lx, D = D)
+end
+
+"""`K_z,UU⁻¹ a` for the block `B` (`a` over U, in U's order), in 256 bits."""
+function _block_solve(B, a::Vector{BigFloat})
+    y = similar(a)
+    y[B.perm] = _ldl_solve!(a[B.perm], B.Lp, B.Li, B.Lx, B.D)
+    return y
+end
+
+"""`F_z,U = (Gᵀ F)[U]` in 256 bits, `F = p − pf` over every DOF."""
+function _block_FU(B, lk, F::AbstractVector{Float64})
+    G = lk.G; gv = rowvals(G); vg = nonzeros(G)
+    T = BigFloat
+    rhs = zeros(T, B.nU)
+    for (k, j) in enumerate(B.U), q in nzrange(G, j)
+        rhs[k] += T(vg[q]) * T(F[gv[q]])
+    end
+    return rhs
+end
+
+"""z on the block's coordinates (0107 §4.2): `x_U` from `K_UU x_U = F_U − K_UB z_B`, with
+`z_B = u[B]` held at the Float64 `u` (every DOF)."""
+function _block_z(B, lk, F::AbstractVector{Float64}, u::AbstractVector{Float64})
+    T = BigFloat
+    nU = B.nU
+    z = zeros(T, B.nz)
+    for (k, j) in enumerate(B.zlist); z[nU + k] = T(u[j]); end
+    rhs = _block_FU(B, lk, F)
+    for (q, cs) in enumerate(B.coords), (a, za) in enumerate(cs), (b, zb) in enumerate(cs)
+        (za <= nU && zb > nU) && (rhs[za] -= B.Kz[q][a, b] * z[zb])
+    end
+    z[1:nU] = _block_solve(B, rhs)
+    return z
+end
+
+"""
+    _cluster_solve(model, c, lk, F, excl) -> (Ku, r, nU)
+
+The statics of cluster `c` (0107 §4): its block, z with `z_B = model.u`, and
+`Ku[:, k] = K̂_e u_e` of member k and `r[k] = (Gᵀ(K u − F))[d]` at reaction row k, rounded once.
+"""
+function _cluster_solve(model::Model, c, lk, F::Vector{Float64}, excl::Bool)
+    T = BigFloat
+    B = _cluster_block(model, c, lk, excl, "post_process!")
+    z = _block_z(B, lk, F, model.u)
+    G = lk.G; gv = rowvals(G); vg = nonzeros(G)
     Ku = zeros(12, length(c.members))
     rL = Dict{Int, T}()
-    for (q, b) in enumerate(blk)
-        f_e = Kel[q] * (Gel[q] * zval[coords[q]])
-        gid = gidof(b)
-        for (a, d) in enumerate(gid)
-            onrow[d] && (rL[d] = get(rL, d, zero(T)) + f_e[a])
+    for (q, b) in enumerate(B.blk)
+        f_e = B.Kel[q] * (B.Gel[q] * z[B.coords[q]])
+        for (a, d) in enumerate(B.gids[q])
+            B.onrow[d] && (rL[d] = get(rL, d, zero(T)) + f_e[a])
         end
         if b[1] === :frame
             k = findfirst(==(b[2]), c.members)
@@ -553,7 +600,7 @@ function _cluster_solve(model::Model, c, lk, F::Vector{Float64})
         end
         r[k] = Float64(s)
     end
-    return Ku, r, nU
+    return Ku, r, B.nU
 end
 
 # -----------------------------------------------------------------------------
@@ -595,23 +642,441 @@ end
 
 const _RECOVERY_GUARD = "second-order analysis with a near-rigid member: outside 0107's scope (A-1086)"
 
-"""The guard of `recovery_map` with a K_G (0107 §6, A-1086): per non-zero basis column (B3),
-throws when the decision pass would solve a cluster."""
+"""The guard of `recovery_map` with a K_G (0107 §6, A-1086): throws when a basis column's
+decision pass solves a cluster."""
 function _check_no_near_rigid(model::Model, f::StiffnessFactor,
                               basis::AbstractVector{<:AbstractVector{<:AbstractLoad}})
-    isempty(basis) && return nothing
+    d = _map_decisions(model, f, basis)
+    isempty(d) || _throw_recovery(model, d[1], "recovery_map", _RECOVERY_GUARD, :geometric, NaN)
+    return nothing
+end
+
+# -----------------------------------------------------------------------------
+# 5. Recovery-map rows (0107 §5.1)
+# -----------------------------------------------------------------------------
+
+"""The clusters the decision pass solves in some basis column (§5.1, B3): per column, its `U`
+on `f` (one multi-RHS solve), the β pass and, if a member flags, the decision."""
+function _map_decisions(model::Model, f::StiffnessFactor,
+                        basis::AbstractVector{<:AbstractVector{<:AbstractLoad}})
+    out = _Decision[]
+    isempty(basis) && return out
     U = full_displacements(f, solve(f, load_matrix(model, f, basis)))
-    n = model.nDOFs
-    p = Vector{Float64}(undef, n); pf = Vector{Float64}(undef, n); z0 = zeros(n)
-    buf = Vector{Float64}(undef, 12)
-    for (j, loads) in enumerate(basis)
-        F = copy(_basis_rhs!(p, pf, loads, buf, nothing))     # p − pf, full length
-        Fr, Mr = _recovery_scales(model, F, z0)
-        Fr > 0 || continue
+    Fs = _basis_loads(model, basis)
+    z0 = zeros(model.nDOFs)
+    for j in axes(Fs, 2)
+        F = Fs[:, j]
+        Fr, Mr = _recovery_scales(model, F, z0)      # a zero column: u = 0, β NaN, no flag
         u = view(U, :, j)
         _any_flagged(model, u, Fr, Mr) || continue
         for c in _recovery_decide(model, u, F, f, Fr, Mr)
-            c.solve && _throw_recovery(model, c, "recovery_map", _RECOVERY_GUARD, :geometric, NaN)
+            c.solve && push!(out, c)
+        end
+    end
+    return out
+end
+
+"""
+    _map_recovery(model, f, rows, basis) -> Union{Nothing, NamedTuple}
+
+The clusters of `recovery_map` (§5.1): the members of the clusters solved in any basis column,
+joined again (`_cluster_groups`), and `own[r]`, the cluster row `r` is routed through
+(`_row_owner`). `nothing` when no cluster is solved.
+"""
+function _map_recovery(model::Model, f::StiffnessFactor, rows::AbstractVector,
+                       basis::AbstractVector{<:AbstractVector{<:AbstractLoad}})
+    decs = _map_decisions(model, f, basis)
+    isempty(decs) && return nothing
+    lk = _link_maps(model)
+    cls = _cluster_groups(model, reduce(vcat, [d.members for d in decs]), lk, decs)
+    return (cls = cls, own = _row_owner(model, rows, cls, lk), lk = lk)
+end
+
+"""The clusters of `members` (joined through nodes and `G`, §3), each with its reaction rows
+and, for `_throw_recovery`, the largest β, e and floor of the decisions `decs` it holds
+(0 without)."""
+function _cluster_groups(model::Model, members::Vector{Int}, lk, decs)
+    groups, _ = _member_clusters(model, sort!(unique(members)), lk.Gt)
+    return map(groups) do C
+        _, reac = _cluster_dofs(model, C, lk.Gt, lk.tie)
+        ds = filter(d -> !isdisjoint(d.members, C), decs)
+        β = [maximum((d.β[i] for d in ds for (i, m) in enumerate(d.members) if m == e); init = 0.0)
+             for e in C]
+        (members = C, β = β, reactions = reac, e = maximum(d -> d.e, ds; init = 0.0),
+         floor = maximum(d -> d.floor, ds; init = 0.0))
+    end
+end
+
+"""The cluster each row is routed through (§5.1), else 0: member force rows of its members,
+its reaction rows, link rows at its tied slave DOFs."""
+function _row_owner(model::Model, rows::AbstractVector, cls, lk)
+    els = model.frame_elements
+    owner_e = zeros(Int, length(els)); owner_d = zeros(Int, model.nDOFs)
+    for (k, c) in enumerate(cls)
+        for e in c.members
+            owner_e[e] = k
+            for d in els[e].globalID; lk.tie[d] == 0 || (owner_d[d] = k); end
+        end
+        owner_d[c.reactions] .= k
+    end
+    return map(rows) do row
+        q = row.quantity
+        q in _FORCE_ROWS && return owner_e[row.target]
+        q === :reaction && return owner_d[model.nodes[row.target].globalID[row.k]]
+        q === :link_force && return owner_d[model.links[row.target].nodeB.globalID[row.k]]
+        return 0
+    end
+end
+
+"""
+    _map_cluster_rows!(C, model, f, rows, basis, rec) -> Rz
+
+The routed rows of `recovery_map` (0107 §5.1), each a functional `a·z` of its cluster's
+block: a member force row, its kernel `w` (`_internal_forces_Ku!` on the unit vectors) on
+`K̂_e G_e`; a reaction row, row d of `Gᵀ K̂ G`; a link row, row d of `K̂ G`. With
+`y = K_UU⁻¹ a_U` and `H = a_B − K_BU y` in 256 bits, the row is `H·z_B + y·F_U` (block
+elimination, §4.2): `Rz` (rows × DOFs, on the reduced coordinates) gets H rounded once, and
+`C[r, j]` gets `y·F_U` of column j added in 256 bits.
+"""
+function _map_cluster_rows!(C::Matrix{Float64}, model::Model, f::StiffnessFactor,
+                            rows::AbstractVector,
+                            basis::AbstractVector{<:AbstractVector{<:AbstractLoad}}, rec)
+    I = Int[]; J = Int[]; V = Float64[]
+    setprecision(BigFloat, _RECOVERY_BITS) do
+        _map_cluster_rows_big!(I, J, V, C, model, f, rows, basis, rec)
+    end
+    return sparse(I, J, V, length(rows), model.nDOFs)
+end
+
+function _map_cluster_rows_big!(I, J, V, C, model, f, rows, basis, rec)
+    T = BigFloat
+    lk = rec.lk; G = lk.G; gv = rowvals(G); vg = nonzeros(G)
+    Fs = _basis_loads(model, basis)
+    sc = _row_scratch(); w = zeros(12)
+    for (k, c) in enumerate(rec.cls)
+        rs = findall(==(k), rec.own)
+        isempty(rs) && continue
+        B = _cluster_block(model, c, lk, f._exclude_shells, "recovery_map")
+        nU = B.nU
+        FU = [_block_FU(B, lk, view(Fs, :, j)) for j in axes(Fs, 2)]
+        for r in rs
+            row = rows[r]; q = row.quantity
+            a = zeros(T, B.nz)
+            if q in _FORCE_ROWS
+                el = model.frame_elements[row.target]
+                sc.xs[1] = row.ξ * el.length
+                for i in 1:12
+                    fill!(sc.e, 0.0); sc.e[i] = 1.0
+                    w[i] = _force_entry(_internal_forces_Ku!(sc.fo, el, sc.e, (), sc.xs, sc.ws), q)
+                end
+                qe = findfirst(==((:frame, row.target)), B.blk)
+                a[B.coords[qe]] .+= transpose(B.KG[qe]) * T.(w)
+            else
+                d = q === :reaction ? model.nodes[row.target].globalID[row.k] :
+                    model.links[row.target].nodeB.globalID[row.k]
+                ws = q === :reaction ? [(gv[p], T(vg[p])) for p in nzrange(G, d)] : [(d, one(T))]
+                for (qe, gid) in enumerate(B.gids), (ia, i) in enumerate(gid), (ii, g) in ws
+                    i == ii || continue
+                    a[B.coords[qe]] .+= g .* view(B.KG[qe], ia, :)
+                end
+            end
+            y = _block_solve(B, a[1:nU])
+            h = a[(nU + 1):end]
+            for (qe, cs) in enumerate(B.coords), (ia, za) in enumerate(cs), (ib, zb) in enumerate(cs)
+                (za <= nU && zb > nU) && (h[zb - nU] -= B.Kz[qe][ia, ib] * y[za])
+            end
+            for (t, j) in enumerate(B.zlist)
+                v = Float64(h[t])
+                v == 0.0 || (push!(I, r); push!(J, j); push!(V, v))
+            end
+            for j in axes(C, 2)
+                C[r, j] = Float64(T(C[r, j]) + sum(y .* FU[j]))
+            end
+        end
+    end
+    return nothing
+end
+
+
+# -----------------------------------------------------------------------------
+# 6. Derivatives (0107 §5.2)
+# -----------------------------------------------------------------------------
+
+"""`K_UB x_B` (over U) when `toU`, else `K_BU x_U` (over B), from the block's `K_z`."""
+function _block_cross(B, x::AbstractVector, toU::Bool)
+    nU = B.nU
+    out = zeros(BigFloat, toU ? nU : B.nz - nU)
+    for (q, cs) in enumerate(B.coords), (ia, za) in enumerate(cs), (ib, zb) in enumerate(cs)
+        (za <= nU && zb > nU) || continue
+        toU ? (out[za] += B.Kz[q][ia, ib] * x[zb - nU]) : (out[zb - nU] += B.Kz[q][ia, ib] * x[za])
+    end
+    return out
+end
+
+"""The element of block entry `b`."""
+_block_el(model::Model, b::Tuple{Symbol, Int}) = b[1] === :frame ? model.frame_elements[b[2]] :
+    b[1] === :shell ? model.shell_elements[b[2]] : model.springs[b[2]]
+
+"""
+    _sens_state(model, f, X, Fs, members, who) -> Union{Nothing, NamedTuple}
+
+The solved clusters of a sensitivity call (0107 §5.2): those of `members` (a map's
+`_clusters`) or, when `nothing`, those the decision pass solves in some column of the full
+displacements `X` under the loads `Fs` (`p − pf`, every DOF); each with its block and, per
+column, z (`_block_z`). Also `pos` (DOF → solve position) and `skip`, the block elements,
+whose terms the 256-bit pass replaces. `nothing` when there is none.
+"""
+function _sens_state(model::Model, f::StiffnessFactor, X::AbstractMatrix{Float64},
+                     Fs::AbstractMatrix{Float64}, members, who::String)
+    decs = _Decision[]
+    if members === nothing
+        z0 = zeros(model.nDOFs)
+        for b in axes(X, 2)
+            Fr, Mr = _recovery_scales(model, view(Fs, :, b), z0)
+            u = view(X, :, b)
+            _any_flagged(model, u, Fr, Mr) || continue
+            for c in _recovery_decide(model, u, Fs[:, b], f, Fr, Mr)
+                c.solve && push!(decs, c)
+            end
+        end
+        isempty(decs) && return nothing
+        all_members = reduce(vcat, [d.members for d in decs])
+    else
+        isempty(members) && return nothing
+        all_members = reduce(vcat, members)
+    end
+    lk = _link_maps(model)
+    cls = _cluster_groups(model, all_members, lk, decs)
+    blocks, Z = setprecision(BigFloat, _RECOVERY_BITS) do
+        bl = [_cluster_block(model, c, lk, false, who) for c in cls]
+        bl, [[_block_z(B, lk, view(Fs, :, b), view(X, :, b)) for b in axes(X, 2)] for B in bl]
+    end
+    pos = zeros(Int, model.nDOFs); pos[f._dofs] = eachindex(f._dofs)
+    skip = IdSet{AbstractElement}()
+    for B in blocks, b in B.blk; push!(skip, _block_el(model, b)); end
+    return (cls = cls, lk = lk, blocks = blocks, Z = Z, pos = pos, skip = skip, X = X)
+end
+
+"""Whether seed `idx` moves or seeds element `el` (as `_touched_elements`)."""
+_seed_touches(el::Element, idx) = haskey(idx.frames, el) ||
+    _seed_of(idx, el.nodeStart) != _ZERO3 || _seed_of(idx, el.nodeEnd) != _ZERO3
+_seed_touches(el::ShellTri3, idx) = haskey(idx.shells, el) || any(n -> _seed_of(idx, n) != _ZERO3, el.nodes)
+_seed_touches(el::Spring, idx) = haskey(idx.springs, el)
+
+"""A Float64 tangent number as the 256-bit one (exact)."""
+_big_dual(d) = _tangent_number(BigFloat(_tangent_value(d)), BigFloat(_tangent_part(d)))
+
+"""The element's K̂ in `Dual{BigFloat}` carrying seed `idx` (the dual inputs of `_dK_element`,
+widened exactly), after the stored-vs-recomputed check."""
+function _dK_big(el::Element, idx, buf, bufB)
+    Xs, Xe = _frame_dual_ends(el, idx)
+    K = copy(_frame_K_global!(bufB, el, _big_dual.(Xs), _big_dual.(Xe), map(_big_dual, _frame_dual_props(el, idx))...))
+    _check_primal_K(K, el.K, "frame element (id :$(el.id))")
+    return K
+end
+function _dK_big(el::ShellTri3, idx, buf, bufB)
+    s = _dual_section(el, get(idx.shells, el, _ZERO_SHELL_SEED))
+    sB = (A = _big_dual.(s.A), B = _big_dual.(s.B), D = _big_dual.(s.D), As = _big_dual.(s.As), need = s.need)
+    K = _shell_K_global(el, _big_dual.(_shell_dual_coords(el, idx)), sB)
+    _check_primal_K(K, el.K, "shell element (id :$(el.id))")
+    return K
+end
+_dK_big(el::Spring, idx, buf, bufB) = _big_dual.(_dK_element(el, idx, buf))
+
+"""
+    _sens_seed(model, st, s, Fl, buf) -> Vector{NamedTuple}
+
+Seed `s` on each cluster of `st` (0107 §5.2), per column b, in 256 bits:
+- `E[q][b] = −(dK̂_q/dp) u_loc` of each block element q the seed touches (`nothing` else), on
+  its DOFs, with `u_loc = G_q z_b`;
+- `vU[b] = (Gᵀ Fl[:, b])[U] + Σ_q (G_qᵀ E[q][b])[U]`, `Fl` the Float64 right-hand side of the
+  call's other terms (at U only loads: every element on U is in the block), and
+  `y[b] = K_UU⁻¹ vU[b]`, the change of x_U at fixed z_B;
+- `dKu[i][b]`, member i's `d(K̂_e u_e)/dp` at fixed z_B (`−E + K̂G [y; 0]`), and `rp[k][b]`,
+  reaction row k's partial `(Gᵀ(d(K̂ u) − dF))[d]` at fixed z_B, both rounded once.
+"""
+function _sens_seed(model::Model, st, s, Fl::AbstractMatrix{Float64}, buf)
+    idx = _SeedIndex(s)
+    nb = size(Fl, 2)
+    G = st.lk.G; gv = rowvals(G); vg = nonzeros(G)
+    return setprecision(BigFloat, _RECOVERY_BITS) do
+        T = BigFloat
+        bufB = _FrameKBuffers(typeof(_tangent_number(big(0.0), big(0.0))))
+        map(eachindex(st.cls)) do k
+            B = st.blocks[k]; c = st.cls[k]; nU = B.nU
+            E = map(eachindex(B.blk)) do q
+                el = _block_el(model, B.blk[q])
+                _seed_touches(el, idx) || return nothing
+                Kd = _dK_big(el, idx, buf, bufB)
+                [-_tangent_part.(Kd * (B.Gel[q] * st.Z[k][b][B.coords[q]])) for b in 1:nb]
+            end
+            vU = map(1:nb) do b
+                v = _block_FU(B, st.lk, view(Fl, :, b))
+                for q in eachindex(B.blk)
+                    E[q] === nothing && continue
+                    g = transpose(B.Gel[q]) * E[q][b]
+                    for (ia, za) in enumerate(B.coords[q]); za <= nU && (v[za] += g[ia]); end
+                end
+                v
+            end
+            y = [_block_solve(B, vU[b]) for b in 1:nb]
+            # d(K̂_q u_loc) at fixed z_B, per block element and column
+            dKu(q, b) = (yq = [za <= nU ? y[b][za] : zero(T) for za in B.coords[q]];
+                         E[q] === nothing ? B.KG[q] * yq : B.KG[q] * yq .- E[q][b])
+            dK = [Matrix{Float64}(undef, 12, nb) for _ in c.members]
+            for (i, e) in enumerate(c.members), b in 1:nb
+                dK[i][:, b] = Float64.(dKu(findfirst(==((:frame, e)), B.blk), b))
+            end
+            rp = zeros(length(c.reactions), nb)
+            for b in 1:nb
+                acc = Dict{Int, T}()
+                for q in eachindex(B.blk)
+                    gid = B.gids[q]
+                    any(d -> B.onrow[d], gid) || continue
+                    w = dKu(q, b)
+                    for (ia, d) in enumerate(gid); B.onrow[d] && (acc[d] = get(acc, d, zero(T)) + w[ia]); end
+                end
+                for (kk, d) in enumerate(c.reactions)
+                    sacc = zero(T)
+                    for p in nzrange(G, d)
+                        i = gv[p]
+                        sacc += T(vg[p]) * (get(acc, i, zero(T)) - T(Fl[i, b]))
+                    end
+                    rp[kk, b] = Float64(sacc)
+                end
+            end
+            (E = E, vU = vU, y = y, dKu = dK, rp = rp)
+        end
+    end
+end
+
+"""`rhs[gid, b] += E` of the block elements the seed touches (rounded once): the call's
+right-hand side with the 256-bit terms in place of the skipped ones."""
+function _sens_add_rhs!(rhs::AbstractMatrix{Float64}, st, sd)
+    for (k, B) in enumerate(st.blocks), q in eachindex(B.blk)
+        E = sd[k].E[q]
+        E === nothing && continue
+        for b in axes(rhs, 2); @views rhs[B.gids[q], b] .+= Float64.(E[b]); end
+    end
+    return rhs
+end
+
+"""The reduced right-hand side `P` (solve DOFs × columns) condensed onto each block's
+boundary (§5.2 step 2): `P_U = 0`, `P_B −= K_BU y` (256 bits, rounded once)."""
+function _sens_condense!(P::AbstractMatrix{Float64}, st, sd)
+    setprecision(BigFloat, _RECOVERY_BITS) do
+        for (k, B) in enumerate(st.blocks), b in axes(P, 2)
+            h = _block_cross(B, sd[k].y[b], false)
+            for (t, j) in enumerate(B.zlist); P[st.pos[j], b] -= Float64(h[t]); end
+            for j in B.U; P[st.pos[j], b] = 0.0; end
+        end
+    end
+    return P
+end
+
+"""dz on U after the condensed solve: `K_UU⁻¹(vU − K_UB dz_B)` in 256 bits, rounded once."""
+function _sens_fix_U!(dz::AbstractMatrix{Float64}, st, sd)
+    setprecision(BigFloat, _RECOVERY_BITS) do
+        for (k, B) in enumerate(st.blocks), b in axes(dz, 2)
+            x = _block_solve(B, sd[k].vU[b] .- _block_cross(B, [BigFloat(dz[st.pos[j], b]) for j in B.zlist], true))
+            for (t, j) in enumerate(B.U); dz[st.pos[j], b] = Float64(x[t]); end
+        end
+    end
+    return dz
+end
+
+"""The adjoint weights on the solve DOFs condensed as the tangent (§5.2): with
+`μ = K_UU⁻¹ w_U`, `w_B −= K_BU μ` and `w_U = 0`. Returns each block's `w_U` per column."""
+function _sens_condense_adjoint!(w::AbstractMatrix{Float64}, st)
+    return setprecision(BigFloat, _RECOVERY_BITS) do
+        map(st.blocks) do B
+            map(axes(w, 2)) do b
+                wU = [BigFloat(w[st.pos[j], b]) for j in B.U]
+                h = _block_cross(B, _block_solve(B, wU), false)
+                for (t, j) in enumerate(B.zlist); w[st.pos[j], b] -= Float64(h[t]); end
+                for j in B.U; w[st.pos[j], b] = 0.0; end
+                wU
+            end
+        end
+    end
+end
+
+"""λ̃_U = K_UU⁻¹(w_U − K_UB λ_B) of each block and column (256 bits), from the condensed
+solve's λ on the solve DOFs, whose U rows are then zeroed."""
+function _sens_lambda_U!(Λr::AbstractMatrix{Float64}, st, wU)
+    return setprecision(BigFloat, _RECOVERY_BITS) do
+        map(enumerate(st.blocks)) do (k, B)
+            λ = map(axes(Λr, 2)) do b
+                _block_solve(B, wU[k][b] .- _block_cross(B, [BigFloat(Λr[j, b]) for j in B.zlist], true))
+            end
+            for j in B.U; Λr[j, :] .= 0.0; end
+            λ
+        end
+    end
+end
+
+"""The adjoint terms of the 256-bit pass of one seed: `Σ_b Σ_q Λ[gid_q, b]·E[q][b] +
+λ̃_U·vU` (§5.2), rounded once. `Λ` the full-DOF weights (zero on the DOFs of U)."""
+function _sens_adjoint_terms(st, sd, Λ::AbstractMatrix{Float64}, λU)
+    setprecision(BigFloat, _RECOVERY_BITS) do
+        acc = zero(BigFloat)
+        for (k, B) in enumerate(st.blocks), b in axes(Λ, 2)
+            for q in eachindex(B.blk)
+                E = sd[k].E[q]
+                E === nothing && continue
+                for (ia, d) in enumerate(B.gids[q]); acc += BigFloat(Λ[d, b]) * E[b][ia]; end
+            end
+            acc += sum(λU[k][b] .* sd[k].vU[b])
+        end
+        Float64(acc)
+    end
+end
+
+"""Throws when a seed moves a link that ties a node of a solved cluster's block (0061 §4.2's
+δ terms are Float64 products with the stiff block: no 256-bit form, 0107 §5.2)."""
+function _check_sens_moves(model::Model, st, moves, who::String)
+    isempty(moves) && return nothing
+    for (k, _) in moves, (i, B) in enumerate(st.blocks)
+        l = model.links[k]
+        any(g -> l.nodeB.globalID ⊆ g || l.nodeA.globalID ⊆ g, B.gids) || continue
+        _throw_recovery(model, st.cls[i], who, "a seed moves RigidLink $k on its block, whose δ terms " *
+                        "(0061 §4.2) have no 256-bit form", :link_seed, NaN)
+    end
+    return nothing
+end
+
+"""
+    _foreach_cluster_partial(fn, model, rm, own, st, sd, pc, s)
+
+The partials at fixed z_B of the rows routed through clusters (0107 §5.2 step 3):
+`fn(r, b, v)`. A member force row is its kernel in dual numbers (`_dual_member`) on the dual
+`Ku` of value `K̂_e u_e` and partial `dKu` (`_sens_seed`); a reaction row is `rp`.
+"""
+function _foreach_cluster_partial(fn, model::Model, rm, own, st, sd, pc, s)
+    idx = _SeedIndex(s)
+    for (r, row) in enumerate(rm.rows)
+        k = own[r]
+        k == 0 && continue
+        c = st.cls[k]; B = st.blocks[k]
+        if row.quantity === :reaction
+            kk = findfirst(==(model.nodes[row.target].globalID[row.k]), c.reactions)
+            for b in 1:pc.nb; fn(r, b, sd[k].rp[kk, b]); end
+            continue
+        end
+        e = row.target; el = model.frame_elements[e]::Element
+        i = findfirst(==(e), c.members); q = findfirst(==((:frame, e)), B.blk)
+        g = _dual_member(el, idx, pc.member.buf)
+        sc = pc.member.sc
+        for b in 1:pc.nb
+            Ku0 = setprecision(BigFloat, _RECOVERY_BITS) do
+                Float64.(B.Kel[q] * (B.Gel[q] * st.Z[k][b][B.coords[q]]))
+            end
+            Kud = _tangent_number.(Ku0, sd[k].dKu[i][:, b])
+            loads = pc.member.by_el[b][e]
+            sc.xs[1] = row.ξ * g.ep.L
+            magof(l) = _dual_magnitude(l, get(idx.loads, l, _ZERO_LOAD_SEED), idx)
+            F = _internal_forces_Ku!(sc.fo, el, Kud, loads, sc.xs, sc.ws, g.Rm, g.ep, magof)
+            fn(r, b, _tangent_part(_force_entry(F, row.quantity)))
         end
     end
     return nothing

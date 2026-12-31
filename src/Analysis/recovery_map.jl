@@ -250,6 +250,7 @@ struct RecoveryMap
     _dep::Vector{Int}                     # tied slave DOFs (0061 §4.2)
     _Rdep::SparseMatrixCSC{Float64, Int}  # the rows on them before the reduction
     _geometric::Bool                      # reaction rows with a caller's K_G (`geometric_stiffness`)
+    _clusters::Vector{Vector{Int}}        # members of the clusters its rows re-solve (0107 §5.1)
 end
 
 const _FORCE_ROWS = (:P, :Vy, :Vz, :T, :Mz, :My)
@@ -306,6 +307,14 @@ displacements (`K_G` linear in the combination factors, so per gravity key it su
 map built with it is refused by [`demand_tangent`](@ref) and [`demand_adjoint`](@ref) (its
 `K_G` depends on the axial forces, which the first-order tangent does not carry), and so is
 a map with `:link_force` rows (their partials are not built).
+
+Near-rigid clusters (proposal 0107 §5.1): when a basis column's `U` on `f` has a cluster the
+decision pass solves, its members' force rows, its reaction rows and the link rows at its tied
+slave DOFs are formed from its 256-bit block by elimination: R holds `H = a_B − K_BU K_UU⁻¹ a_U`
+on the block's boundary (rounded once) and C adds `a_Uᵀ K_UU⁻¹ F_U`, so `R·U + C` is the
+block's statics with its boundary at `U`. `RecoveryMap._clusters` lists their members (every
+column; a zero-load column changes nothing); [`demand_tangent`](@ref) and
+[`demand_adjoint`](@ref) differentiate the same rows.
 
 With `exclude_shells` the reaction rows use `S` without the shell stiffness, the matrix
 the factor solved, and shell and cut rows are 0: shells not in the solved stiffness carry
@@ -369,6 +378,8 @@ function recovery_map(model::Model, f::StiffnessFactor,
     end
     # 0107 §6 (critic R3-1, A-1086): the second-order rows have no near-rigid recovery.
     (f.has_geometric || geometric_stiffness !== nothing) && _check_no_near_rigid(model, f, basis)
+    rec = (f.has_geometric || geometric_stiffness !== nothing) ? nothing :
+        _map_recovery(model, f, rows, basis)             # 0107 §5.1: rows of solved clusters
     nr = length(rows)
     I = Int[]; J = Int[]; V = Float64[]
     C = zeros(nr, length(basis))
@@ -377,6 +388,7 @@ function recovery_map(model::Model, f::StiffnessFactor,
     sc = _row_scratch()
     tr_e, Tr = 0, zero(SMatrix{8, 8, Float64, 64})   # resultant rotation of shell tr_e
     for (r, row) in enumerate(rows)
+        (rec !== nothing && rec.own[r] != 0) && continue          # 0107: `_map_cluster_rows!`
         q = row.quantity
         if q === :u
             push!(I, r); push!(J, model.nodes[row.target].globalID[row.k]); push!(V, 1.0)
@@ -421,12 +433,15 @@ function recovery_map(model::Model, f::StiffnessFactor,
     end
     _load_terms!(C, model, f, rows, basis, sc)
     f._exclude_shells || _cut_load_terms!(C, model, rows, basis, cuts, cutfr, model.links, cutlinks)
+    Rz = rec === nothing ? nothing : _map_cluster_rows!(C, model, f, rows, basis, rec)
     Rfull = sparse(I, J, V, nr, model.nDOFs)
     G = f._G
     R = G === nothing ? Rfull[:, f._dofs] : Rfull * G[:, f._dofs]
+    Rz === nothing || (R = R + Rz[:, f._dofs])
     dep = G === nothing ? Int[] : copy(model._T.dependent)
     return RecoveryMap(collect(rows), R, C, copy(f._dofs), f._generation, _counts(model._log),
-                       collect(cuts), cutfr, dep, Rfull[:, dep], geometric_stiffness !== nothing)
+                       collect(cuts), cutfr, dep, Rfull[:, dep], geometric_stiffness !== nothing,
+                       rec === nothing ? Vector{Int}[] : [c.members for c in rec.cls])
 end
 
 """
@@ -981,7 +996,8 @@ function demand_tangent(model::Model, f::StiffnessFactor, rm::RecoveryMap,
     size(dU) == (length(f._dofs), nb, ns) || throw(DimensionMismatch(
         "$who: dU is $(size(dU)); expected $((length(f._dofs), nb, ns))."))
     # Checks of U, the factor, the basis and the seeds; the reaction partials.
-    rhs, X, lt = _basis_tangent_rhs(model, f, U, basis, seeds, who)
+    rhs, X, lt, cl = _basis_tangent_rhs(model, f, U, basis, seeds, who; clusters = rm._clusters)
+    own = cl === nothing ? nothing : _row_owner(model, rm.rows, cl.st.cls, cl.st.lk)   # 0107 §5.2
     dD = Array{Float64}(undef, nr, nb, ns)
     for j in 1:ns
         mul!(view(dD, :, :, j), rm.R, view(dU, :, :, j))
@@ -999,7 +1015,10 @@ function demand_tangent(model::Model, f::StiffnessFactor, rm::RecoveryMap,
     lk = _cut_link_entries(model, f, rm)
     force = lt === nothing ? nothing : lt.force
     for (j, s) in enumerate(seeds)
-        _foreach_member_partial(model, rm, X, pc, s) do r, b, v
+        _foreach_member_partial(model, rm, X, pc, s; own) do r, b, v
+            dD[r, b, j] += v
+        end
+        cl === nothing || _foreach_cluster_partial(model, rm, own, cl.st, cl.sds[j], pc, s) do r, b, v
             dD[r, b, j] += v
         end
         _foreach_shell_partial(model, rm, X, pc, s) do r, b, v
@@ -1015,7 +1034,7 @@ function demand_tangent(model::Model, f::StiffnessFactor, rm::RecoveryMap,
     _foreach_cut_link_coef(model, rm, lk) do r, d, w     # s·w·((dK/dp) u − dF/dp)_b
         @views dD[r, :, :] .-= w .* rhs[d, :, :]
     end
-    return _add_reaction_partials!(dD, model, f, rm, rhs)
+    return _add_reaction_partials!(dD, model, f, rm, rhs; own)
 end
 
 """
@@ -1056,9 +1075,14 @@ function demand_adjoint(model::Model, f::StiffnessFactor, rm::RecoveryMap,
     size(W) == size(rm.C) || throw(DimensionMismatch(
         "$who: W is $(size(W)); expected $(size(rm.C)) (rows × basis columns)."))
     Wf = Matrix{Float64}(W)
+    own = nothing                                    # rows routed through 0107 clusters (§5.2)
+    if !isempty(rm._clusters)
+        lkc = _link_maps(model)
+        own = _row_owner(model, rm.rows, _cluster_groups(model, reduce(vcat, rm._clusters), lkc, _Decision[]), lkc)
+    end
     Wres = zeros(model.nDOFs, nb)                    # W of the reaction rows at their DOFs
     for (r, row) in enumerate(rm.rows)
-        row.quantity === :reaction || continue
+        (row.quantity === :reaction && (own === nothing || own[r] == 0)) || continue
         @views Wres[model.nodes[row.target].globalID[row.k], :] .+= Wf[r, :]
     end
     lk = _cut_link_entries(model, f, rm)
@@ -1074,11 +1098,15 @@ function demand_adjoint(model::Model, f::StiffnessFactor, rm::RecoveryMap,
         μ = zeros(model.nDOFs, nb)
         μ[rm._dep, :] = transpose(rm._Rdep) * Wf
     end
-    g, X, lt = _basis_adjoint(model, f, U, basis, Matrix(transpose(rm.R) * Wf), Wres, Wlink, μ, seeds, who)
+    g, X, lt, cl = _basis_adjoint(model, f, U, basis, Matrix(transpose(rm.R) * Wf), Wres, Wlink, μ,
+                                  seeds, who; clusters = rm._clusters)
     force = lt === nothing ? nothing : lt.force
     pc = _partial_context(model, f, rm, basis)
     for (j, s) in enumerate(seeds)
-        _foreach_member_partial(model, rm, X, pc, s) do r, b, v
+        _foreach_member_partial(model, rm, X, pc, s; own) do r, b, v
+            g[j] += Wf[r, b] * v
+        end
+        cl === nothing || _foreach_cluster_partial(model, rm, own, cl.st, cl.sds[j], pc, s) do r, b, v
             g[j] += Wf[r, b] * v
         end
         _foreach_shell_partial(model, rm, X, pc, s) do r, b, v
@@ -1193,7 +1221,7 @@ call's context `pc` ([`_partial_context`](@ref)). The one source of these partia
 `demand_tangent` and `demand_adjoint`.
 """
 function _foreach_member_partial(fn, model::Model, rm::RecoveryMap, X::Matrix{Float64},
-                                 pc, s::ParameterSeed)
+                                 pc, s::ParameterSeed; own = nothing)
     pc.member === nothing && return nothing
     els = model.frame_elements
     nb = pc.nb
@@ -1202,6 +1230,7 @@ function _foreach_member_partial(fn, model::Model, rm::RecoveryMap, X::Matrix{Fl
     members = IdDict{Element, Any}()               # dual K, rotation and properties, per element
     for (r, row) in enumerate(rm.rows)
         _is_member_row(row.quantity) || continue
+        (own !== nothing && own[r] != 0) && continue  # 0107: `_foreach_cluster_partial`
         el = els[row.target]::Element
         moved = haskey(idx.frames, el) || _seed_of(idx, el.nodeStart) != _ZERO3 ||
                 _seed_of(idx, el.nodeEnd) != _ZERO3
@@ -1219,10 +1248,12 @@ end
 """The reaction-row partials `−(Gᵀ rhs)[d, b, j]` added into `dD` (`rhs` unprojected; with
 nothing tied, `−rhs[d, b, j]`). Column `d` of `G` is the identity plus each slave tied to a
 supported master's DOF d (0061 §4.1)."""
-function _add_reaction_partials!(dD, model, f::StiffnessFactor, rm::RecoveryMap, rhs::Array{Float64, 3})
+function _add_reaction_partials!(dD, model, f::StiffnessFactor, rm::RecoveryMap, rhs::Array{Float64, 3};
+                                 own = nothing)
     G = f._G
     for (r, row) in enumerate(rm.rows)
         row.quantity === :reaction || continue
+        (own !== nothing && own[r] != 0) && continue  # 0107: `_foreach_cluster_partial`
         d = model.nodes[row.target].globalID[row.k]
         if G === nothing
             @views dD[r, :, :] .-= rhs[d, :, :]

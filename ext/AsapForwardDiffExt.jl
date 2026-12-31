@@ -18,6 +18,13 @@ Asap._tangent_value(y::_TangentDual) = ForwardDiff.value(y)
 Asap._tangent_part(y::_TangentDual) = ForwardDiff.partials(y, 1)
 Asap._nonzero_part(y::_TangentDual) = ForwardDiff.partials(y, 1) != 0
 
+# The 256-bit tangent number of proposal 0107 §5.2 (near-rigid clusters).
+const _TangentDualBig = ForwardDiff.Dual{AsapTangentTag, BigFloat, 1}
+
+Asap._tangent_number(x::BigFloat, dx::BigFloat) = _TangentDualBig(x, ForwardDiff.Partials((dx,)))
+Asap._tangent_value(y::_TangentDualBig) = ForwardDiff.value(y)
+Asap._tangent_part(y::_TangentDualBig) = ForwardDiff.partials(y, 1)
+
 # The dual number of `strip_split_tangent` (A-9 G5c): every comparison is on the value, so
 # the split's decisions (sorting, merging, branches, the profile bisection) are those of
 # the Float64 run. ForwardDiff's own comparisons break ties in value by the partials

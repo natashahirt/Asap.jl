@@ -787,14 +787,17 @@ end
 
 _sens_elements(m::Model) = AbstractElement[m.frame_elements; m.shell_elements; m.springs]
 
+const _NO_SKIP = IdSet{AbstractElement}()            # read only: no 0107 block elements
+
 """
 Calls `f(globalIDs, v, el)` for each element and load seed `s` touches; together the `v`
 are dF/dp − (dK/dp) u = Σ_loads dF_l/dp − Σ_e L_eᵀ (dK_e/dp) u_e. `el` is the frame
 `Element` whose fixed-end vector `Q` an element load's `v` comes from (dQ_e = −v), and
 `nothing` for every other contribution (stiffness terms, nodal and shell-node loads).
+`skip`: elements left out (0107 §5.2, a solved cluster's block elements, formed by `_sens_seed`).
 """
 function _foreach_rhs(f, ctx::_SensContext, lidx::Union{_LoadIndex, Nothing}, s::ParameterSeed,
-                      u::VecOrMat{Float64}, buf::_FrameKBuffers)
+                      u::VecOrMat{Float64}, buf::_FrameKBuffers; skip::IdSet{AbstractElement} = _NO_SKIP)
     s.factor == 0 || throw(ArgumentError(
         "ParameterSeed: `factor` (the floor membrane factor α) applies to " *
         "condense_floor_tangent only; it is not a model parameter."))
@@ -802,6 +805,7 @@ function _foreach_rhs(f, ctx::_SensContext, lidx::Union{_LoadIndex, Nothing}, s:
     idx = _SeedIndex(s)
     for k in ks
         el = ctx.elems[k]
+        (!isempty(skip) && el in skip) && continue       # a 0107 block element: `_sens_seed`
         f(el.globalID, .-(_dK_u_element(el, idx, u, buf)::Array{Float64, ndims(u)}), nothing)
     end
     lidx === nothing && return nothing              # no seed can move a load (see `_sensitivity_state`)
@@ -1087,6 +1091,12 @@ loads). With rigid links in `model.links` (proposal 0061 §4) K is the reduced
 for a node seed that moves a link's slave relative to its master (§4.2; `dT` from the
 offset's own derivative). The derivative is of the model at its current links.
 
+Near-rigid clusters (proposal 0107 §5.2) that the decision pass solves at `u` have their
+block elements' terms formed in 256 bits from the block's local solve, condensed onto the
+block's boundary before the solve, and du on the cluster's unknowns re-formed in 256 bits
+after it; a seed that moves a rigid link on such a block throws `AsapAnalysisError`
+(`:recovery`). The basis methods and the adjoints do the same.
+
 The result is the derivative at the solved state the caller passes: `f` a factor of the
 model's stiffness (`factor_stiffness(model)`, through its links; no `K_G`, shells kept) and `u`
 (m, rad; all `nDOFs`) the solution on it of the assembled loads, as
@@ -1108,20 +1118,32 @@ elements. It also throws when the stored state does not match the current model:
 function displacement_tangent(model::Model, f::StiffnessFactor,
                               u::Vector{Float64}, seeds::AbstractVector{ParameterSeed})
     ctx, lidx, buf, lt = _sensitivity_state(model, f, u, seeds)
+    x = reshape(u, :, 1)
+    st = _sens_state(model, f, x, reshape(model._P .- model._Pf, :, 1), nothing, "displacement_tangent")
     rhs = zeros(model.nDOFs, length(seeds))
+    sds = Any[]
     for (j, s) in enumerate(seeds)
-        _foreach_rhs(ctx, lidx, s, u, buf) do gid, v, _
+        _foreach_rhs(ctx, lidx, s, u, buf; skip = st === nothing ? _NO_SKIP : st.skip) do gid, v, _
             @views rhs[gid, j] .+= v                  # dF/dp − (dK/dp) u
         end
+        st === nothing && continue                    # 0107 §5.2: the block terms in 256 bits
+        sd = _sens_seed(model, st, s, view(rhs, :, j:j), buf)
+        _sens_add_rhs!(view(rhs, :, j:j), st, sd)
+        push!(sds, sd)
     end
     _check_consumer_factor(f, model, "displacement_tangent")
-    (lt === nothing || all(isempty, lt.moves)) &&
+    if st === nothing && (lt === nothing || all(isempty, lt.moves))
         return _expand(_reduction(f), solve(f, _reduce(_reduction(f), rhs)), model.nDOFs)     # du = T K_r⁻¹ Tᵀ rhs
+    end
     du = zeros(model.nDOFs, length(seeds))
-    x = reshape(u, :, 1)
     for j in eachindex(seeds)                       # du = T K_r⁻¹ (Tᵀ(rhs − Kδ) − dTᵀc) + δ (§4.2)
-        P, δ = _reduce_moved(f, model, view(rhs, :, j:j), lt.moves[j], x, lt.force)
-        du[:, j] = _expand(_reduction(f), solve(f, P), model.nDOFs)
+        moves = _moves(lt, j)
+        st === nothing || _check_sens_moves(model, st, moves, "displacement_tangent")
+        P, δ = _reduce_moved(f, model, view(rhs, :, j:j), moves, x, lt === nothing ? nothing : lt.force)
+        st === nothing || _sens_condense!(P, st, sds[j])
+        dz = solve(f, P)
+        st === nothing || _sens_fix_U!(dz, st, sds[j])
+        du[:, j] = _expand(_reduction(f), dz, model.nDOFs)
         δ === nothing || (du[:, j] .+= view(δ, :, 1))
     end
     return du
@@ -1165,43 +1187,54 @@ function displacement_tangent(model::Model, f::StiffnessFactor,
         throw(DimensionMismatch("displacement_tangent: delta has size $(size(delta)); it must be " *
                                 "(nDOFs, length(basis), length(seeds)) = " *
                                 "$((model.nDOFs, length(basis), length(seeds)))."))
-    rhs, X, lt = _basis_tangent_rhs(model, f, U, basis, seeds, "displacement_tangent")
+    rhs, X, lt, cl = _basis_tangent_rhs(model, f, U, basis, seeds, "displacement_tangent")
     delta === nothing || fill!(delta, 0.0)
     dU = Array{Float64}(undef, length(f._dofs), length(basis), length(seeds))
     for j in eachindex(seeds)                    # K_r dU = Tᵀ(rhs − Kδ) − dTᵀc (0061 §4)
         P, δ = _reduce_moved(f, model, view(rhs, :, :, j), _moves(lt, j), X,
                              lt === nothing ? nothing : lt.force)
+        cl === nothing || _sens_condense!(P, cl.st, cl.sds[j])           # 0107 §5.2
         dU[:, :, j] = solve(f, P)
+        cl === nothing || _sens_fix_U!(view(dU, :, :, j), cl.st, cl.sds[j])
         (delta === nothing || δ === nothing) || (delta[:, :, j] .= δ)    # du = T dU + δ
     end
     return dU
 end
 
 """
-    _basis_tangent_rhs(model, f, U, basis, seeds, who) -> (rhs, X, lt)
+    _basis_tangent_rhs(model, f, U, basis, seeds, who; clusters) -> (rhs, X, lt, cl)
 
 `rhs[:, b, j] = dF_b/dp_j − (dK/dp_j) u_b` over all `nDOFs`, unprojected (the right-hand
 sides of [`displacement_tangent`](@ref)'s basis method; [`demand_tangent`](@ref) reads its
 restrained rows for the reaction partials and the slaves' rows for the cut link terms),
 after the checks named there, with `X = full_displacements(f, U)` and the link terms `lt`
-(`_link_terms`).
+(`_link_terms`). On the solved clusters of 0107 (`clusters`, a map's `_clusters`, or found
+from `U` when `nothing`) the block elements' terms are the 256-bit ones (`_sens_seed`); `cl`
+holds the clusters and each seed's pass (`nothing` without clusters).
 """
 function _basis_tangent_rhs(model::Model, f::StiffnessFactor,
                             U::StridedMatrix{Float64},
                             basis::AbstractVector{<:AbstractVector{<:AbstractLoad}},
-                            seeds::AbstractVector{ParameterSeed}, who::String)
+                            seeds::AbstractVector{ParameterSeed}, who::String; clusters = nothing)
     X, ctx, lidxs, buf, lt = _basis_sens_setup(model, f, U, basis, seeds, who)
+    st = _sens_state(model, f, X, _basis_loads(model, basis), clusters, who)
     rhs = zeros(model.nDOFs, length(basis), length(seeds))
+    sds = Any[]
     for (j, s) in enumerate(seeds)
-        _foreach_basis_rhs(ctx, lidxs, s, X, buf) do gid, v, b
+        _foreach_basis_rhs(ctx, lidxs, s, X, buf; skip = st === nothing ? _NO_SKIP : st.skip) do gid, v, b
             if b === nothing
                 @views rhs[gid, :, j] .+= v           # −(dK/dp) u, every column at once
             else
                 @views rhs[gid, b, j] .+= v           # dF_b/dp
             end
         end
+        st === nothing && continue                    # 0107 §5.2: the block terms in 256 bits
+        _check_sens_moves(model, st, _moves(lt, j), who)
+        sd = _sens_seed(model, st, s, view(rhs, :, :, j), buf)
+        _sens_add_rhs!(view(rhs, :, :, j), st, sd)
+        push!(sds, sd)
     end
-    return rhs, X, lt
+    return rhs, X, lt, st === nothing ? nothing : (st = st, sds = sds)
 end
 
 """
@@ -1257,8 +1290,8 @@ element's −(dK_e/dp) u block for every column at once (|gid| × nb), then `g(g
 with `v` one load's dF/dp for column `b`.
 """
 function _foreach_basis_rhs(g, ctx::_SensContext, lidxs, s::ParameterSeed,
-                            X::Matrix{Float64}, buf::_FrameKBuffers)
-    _foreach_rhs(ctx, nothing, s, X, buf) do gid, v, _
+                            X::Matrix{Float64}, buf::_FrameKBuffers; skip::IdSet{AbstractElement} = _NO_SKIP)
+    _foreach_rhs(ctx, nothing, s, X, buf; skip) do gid, v, _
         g(gid, v, nothing)
     end
     lidxs === nothing && return nothing
@@ -1338,11 +1371,12 @@ the size of `U`.
 function displacement_adjoint(model::Model, f::StiffnessFactor, U::StridedMatrix{Float64},
                               basis::AbstractVector{<:AbstractVector{<:AbstractLoad}},
                               dJdU::AbstractMatrix{<:Real}, seeds::AbstractVector{ParameterSeed})
-    return first(_basis_adjoint(model, f, U, basis, dJdU, nothing, nothing, nothing, seeds, "displacement_adjoint"))
+    return first(_basis_adjoint(model, f, U, basis, dJdU, nothing, nothing, nothing, seeds,
+                                "displacement_adjoint"))
 end
 
 """
-    _basis_adjoint(model, f, U, basis, dJdU, Wres, Wfull, μ, seeds, who) -> (g, X, lt)
+    _basis_adjoint(model, f, U, basis, dJdU, Wres, Wfull, μ, seeds, who; clusters) -> (g, X, lt, cl)
 
 The body of the basis `displacement_adjoint`: `Λ = T([K_r⁻¹ dJdU] − Wres) − Wfull`
 (`K_r⁻¹ dJdU` on the solve DOFs, zero on fixed DOFs; `T` the expansion, 0061 §4.1) contracted
@@ -1353,19 +1387,25 @@ link terms of `:cut` rows (0061 §5.4). `nothing` for none. `μ` (`nDOFs × nb`,
 tied slave DOFs) weighs the full displacements beyond `U`: `∂J/∂u` of the single method,
 `R_depᵀW` of `demand_adjoint`. For a seed that moves a link (0061 §4.2) each column adds
 `−c_λᵀδ − cᵀ dT Λ'`, `c_λ = K T λ_r − μ`, `δ = dT u_r`, `Λ' = λ_r − Wres` (`dT` reads the
-masters' rotations, retained DOFs). Returns the derivatives, the setup's `X` and the link
-terms.
+masters' rotations, retained DOFs). On the solved clusters of 0107 (`clusters`, or found from
+`U`) the weights are condensed onto each block's boundary, λ on U is re-formed in 256 bits and
+the block elements' terms are the 256-bit ones (§5.2). Returns the derivatives, the setup's
+`X`, the link terms and `cl` (the clusters and each seed's pass, or `nothing`).
 """
 function _basis_adjoint(model::Model, f::StiffnessFactor, U::StridedMatrix{Float64},
                         basis, dJdU::AbstractMatrix{<:Real},
                         Wres::Union{Nothing, Matrix{Float64}}, Wfull::Union{Nothing, Matrix{Float64}},
                         μ::Union{Nothing, Matrix{Float64}},
-                        seeds::AbstractVector{ParameterSeed}, who::String)
+                        seeds::AbstractVector{ParameterSeed}, who::String; clusters = nothing)
     X, ctx, lidxs, buf, lt = _basis_sens_setup(model, f, U, basis, seeds, who)
     size(dJdU) == size(U) || throw(DimensionMismatch(
         "$who: dJdU is $(size(dJdU)); expected $(size(U)) (the size of U)."))
+    st = _sens_state(model, f, X, _basis_loads(model, basis), clusters, who)
+    w = Matrix{Float64}(dJdU)
+    wU = st === nothing ? nothing : _sens_condense_adjoint!(w, st)        # 0107 §5.2
     Λr = zeros(model.nDOFs, length(basis))           # λ_r placed, zero on fixed DOFs
-    Λr[f._dofs, :] = solve(f, Matrix{Float64}(dJdU))
+    Λr[f._dofs, :] = solve(f, w)
+    λU = (st === nothing || wU === nothing) ? nothing : _sens_lambda_U!(Λr, st, wU)
     Λ1 = Wres === nothing ? Λr : Λr .- Wres          # Λ'
     G = f._G
     Λ = G === nothing ? Λ1 : Matrix(G * Λ1)          # λ = T λ_r (0061 §4.1)
@@ -1375,16 +1415,27 @@ function _basis_adjoint(model::Model, f::StiffnessFactor, U::StridedMatrix{Float
         cλ = _link_force(model.S, Matrix(G * Λr), μ === nothing ? zeros(model.nDOFs, length(basis)) : μ)
     end
     out = zeros(length(seeds))
+    sds = Any[]
+    keep = st !== nothing                            # the load terms Fd (0107), else empty
+    Fd = keep ? zeros(model.nDOFs, length(basis)) : zeros(0, 0)
     for (j, s) in enumerate(seeds)
         acc = Ref(0.0)
-        _foreach_basis_rhs(ctx, lidxs, s, X, buf) do gid, v, b
+        fill!(Fd, 0.0)
+        _foreach_basis_rhs(ctx, lidxs, s, X, buf; skip = st === nothing ? _NO_SKIP : st.skip) do gid, v, b
             acc[] += b === nothing ? dot(view(Λ, gid, :), v) : dot(view(Λ, gid, b), v)
+            (keep && b !== nothing) && (@views Fd[gid, b] .+= v)
         end
         moves = _moves(lt, j)
+        if st !== nothing
+            _check_sens_moves(model, st, moves, who)
+            sd = _sens_seed(model, st, s, Fd, buf)
+            acc[] += _sens_adjoint_terms(st, sd, Λ, λU)
+            push!(sds, sd)
+        end
         isempty(moves) || (acc[] += _link_adjoint_terms(model, moves, X, Λ1, cλ, lt.force))
         out[j] = acc[]
     end
-    return out, X, lt
+    return out, X, lt, st === nothing ? nothing : (st = st, sds = sds)
 end
 
 """`−Σ_b [c_λ,bᵀ (dT u_r)_b + c_bᵀ (dT Λ')_b]` over a seed's moved links (0061 §4.2): each

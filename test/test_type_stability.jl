@@ -64,7 +64,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
     # 0067 D14: the writer `solve!(Model)` is deleted; its target is the first-order state
     # `_first_order_state!(Model, String)` that solve_buckling! and solve_pdelta! start from
     # (the same operations; the history below is solve!'s).
-    "_first_order_state!(Model)"     => (18, 1, "0107 piece 2 (16→18, 0→1), all on the flagged path only (a model with a near-rigid member; src/Model/cluster_recovery.jl): the `_rigid_split_estimate!` and `_frame_K_big` barriers on the abstract `Element` (2), and report_call's `_tangent_value(::BigFloat)`, reached only in `_section_side`'s error message for a shell whose normal is within 1° of perpendicular to reference_normal (already refused by the Float64 assembly before recovery runs). 0060 critic: 18→16, `_mark_taken!` folded into `_mark!`. Abstract model fields reached from process!: the ownership loop over the abstract element and load vectors (`_own_all!`, 3; proposal 0060 §2.5, allocation-free), the " *
+    "_first_order_state!(Model)"     => (18, 0, "0107 piece 3: report_call 1→0, `_plain_value(::BigFloat)` added (src/Model/analysis/eigen_sensitivity.jl), so the message below formats. 0107 piece 2 (16→18, 0→1), all on the flagged path only (a model with a near-rigid member; src/Model/cluster_recovery.jl): the `_rigid_split_estimate!` and `_frame_K_big` barriers on the abstract `Element` (2), and report_call's `_tangent_value(::BigFloat)`, reached only in `_section_side`'s error message for a shell whose normal is within 1° of perpendicular to reference_normal (already refused by the Float64 assembly before recovery runs). 0060 critic: 18→16, `_mark_taken!` folded into `_mark!`. Abstract model fields reached from process!: the ownership loop over the abstract element and load vectors (`_own_all!`, 3; proposal 0060 §2.5, allocation-free), the " *
         "function barrier of the A-44 single-node-attachment check " *
         "(`_check_shell_attachment`, src/Model/analysis/processing_pipeline.jl; typed inside, own target), " *
         "abstract load vector (src/Model/preprocessing/load_assembly.jl; A-7 step 3 removed 2), " *
@@ -82,7 +82,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 33 to 17." *
         " A-144 (15 Dec 2026): +1, the load-record check (barrier over Vector{<:AbstractLoad}, A-50 design), `_check_loads_assembled` in `_free_load` (A-41(h)); `_throw_*` error-only helpers are no longer counted." *
         " 0060 piece 4 (17 Dec 2026): 21 to 18, the geometry check, the frame record and the load record are deleted (the edit log replaces them)."),
-    "displacement_tangent"           => (14, 0, "0060 piece 2: one fewer in `_check_load_record` (ModelVector loads). A-3 load records: one dispatch per load in the " *
+    "displacement_tangent"           => (18, 0, "0107 piece 3 (14→18), only on a model with a near-rigid member (src/Model/cluster_recovery.jl, `_sens_state`/`_sens_seed`): the decision pass's `_rigid_split_estimate!` and the block's `_frame_K_big` barriers on the abstract `Element` (once per flagged member or block element), `_sens_add_rhs!` on the per-seed 256-bit pass (once per seed) and the `_foreach_rhs` callback's added call path. 0060 piece 2: one fewer in `_check_load_record` (ModelVector loads). A-3 load records: one dispatch per load in the " *
         "staleness check (by design, per load not per DOF). Loads and elements gathered into abstract " *
         "vectors (src/Model/analysis/sensitivity.jl:592,636-649), `_elem_nodes` and " *
         "`_dK_u_element` on `AbstractElement` (sensitivity.jl:219-224,608,613). Per touched element, " *
@@ -95,7 +95,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         " A-50 (9 Dec 2026): +1, a `Vector{<:AbstractLoad}` read, since the loads field went back to abstract in the c7d8a70 merge." *
         " A-144 (15 Dec 2026): `_throw_*` error-only helpers are no longer counted; the stale-load message `_throw_stale_load` (2) goes." *
         " 0060 piece 4 (17 Dec 2026): 15 to 14, the load-record replay `_fp_foreach!` is deleted; the dF/dp type check is a plain loop."),
-    "displacement_adjoint"           => (14, 0, "As displacement_tangent (A-8 piece 1a: 6 " *
+    "displacement_adjoint"           => (18, 0, "0107 piece 3 (14→18): as displacement_tangent's 0107 sites (the decision pass, the block's `_frame_K_big`, the per-seed 256-bit pass through `_basis_adjoint`). As displacement_tangent (A-8 piece 1a: 6 " *
         "abstract-factorisation findings gone, the back-substitution included; A-8 piece 1c: " *
         "+1, the record-check barrier `_frame_record_mismatch`, once per call)." *
         " A-50 (9 Dec 2026): +1, a `Vector{<:AbstractLoad}` read, since the loads field went back to abstract in the c7d8a70 merge." *
@@ -120,7 +120,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 4 to 3."),
     # A-8 piece 3: the recovery map. Rows reach the frame elements of a `Model` through
     # its abstract element vector, and basis columns are vectors of abstract loads.
-    "recovery_map(Model)"            => (11, 0, "0107 piece 2 (9→11), only with a K_G (the second-order guard `_check_no_near_rigid`, src/Model/cluster_recovery.jl): per basis load, `_check_basis_load` and the two `populate_load!` dispatches of `_basis_rhs!` (the same three as load_matrix), and per flagged member the `_rigid_split_estimate!` barrier on the abstract `Element`: four sites, a net count of +2. " *
+    "recovery_map(Model)"            => (13, 0, "0107 piece 3 (11→13), only on a solved near-rigid cluster (src/Model/cluster_recovery.jl): the block's per-element `_frame_K_big` barrier and the routed member rows' `_internal_forces_Ku!` (unit vectors), both on the abstract `Element`, once per block element or routed row. 0107 piece 2 (9→11), only with a K_G (the second-order guard `_check_no_near_rigid`, src/Model/cluster_recovery.jl): per basis load, `_check_basis_load` and the two `populate_load!` dispatches of `_basis_rhs!` (the same three as load_matrix), and per flagged member the `_rigid_split_estimate!` barrier on the abstract `Element`: four sites, a net count of +2. " *
         "Once per call: the record-check barrier " *
         "Once per basis load: `_own!` of the abstract load (0060 §2.5, critic fix 1, 9→10; with 0062 Q5's 9 to 8, 9 at the merge of 18 Dec 2026). " *
         "`_frame_record_mismatch` (src/Model/analysis/linear_solve.jl) and the `_exclude_shells` " *
@@ -151,7 +151,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         "slots in A(λ) (src/Nonlinear/buckling.jl): the per-element barrier `_add_buckling_Ke!` onto " *
         "the fixed pattern (as solve_buckling!) and the per-slot barrier `_slot_pivot` of " *
         "`_border_state` over the abstract frame vector, 2, once per element or slot."),
-    "buckling_tangent"               => (30, 0, "The 16 of displacement_tangent (it calls it " *
+    "buckling_tangent"               => (34, 0, "0107 piece 3 (30→34): displacement_adjoint's four 0107 sites, through its call for the response through N⁰. The 16 of displacement_tangent (it calls it " *
         "for du: load-record check, seed context, `_foreach_rhs` dispatch, `_touched_loads` " *
         "messages, `_frame_record_mismatch`); `_check_frames_only` error message (1); the Kg " *
         "assembly barriers `geometric_stiffness`/`_add_element_Kg!` over the abstract element " *

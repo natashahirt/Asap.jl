@@ -1,6 +1,6 @@
-# Proposal 0107 piece 2 (statics): near-rigid members, register A-1083. Plain SI (m, N,
-# N·m, Pa); no unit stripping. Tests T1 (statics), T3, T5, T7, T-ring, T-bound, T-ordinary,
-# T-skip, T-large (b), T-pdelta of 0107 §7.
+# Proposal 0107 pieces 2–3: near-rigid members, register A-1083. Plain SI (m, N, N·m, Pa);
+# no unit stripping. Tests T1, T3, T5, T7, T-ring, T-bound, T-ordinary, T-skip, T-large (b),
+# T-pdelta, T-edit, T-B3 and T11 of 0107 §7.
 #
 # Reference: a dense 512-bit solve of the same model in Asap's reduced coordinates (frames,
 # shells, springs; G rebuilt from the positions), sharing only the element kernels, which defines the
@@ -12,7 +12,8 @@
 # Each case is used only where Asap's own (pre-0107) error exceeds rule (i) by ≥ 100×; the
 # test asserts that, so it can fail.
 using Asap, Test, LinearAlgebra, SparseArrays
-using Asap: ElementInternalForces, post_process!   # internal (0067: not exported)
+using Asap: ElementInternalForces, post_process!, demand_adjoint   # internal (0067: not exported)
+using ForwardDiff                                   # the sensitivities' backend (T11)
 
 include(joinpath(@__DIR__, "stiff_recovery_seeds.jl"))
 
@@ -189,7 +190,7 @@ function _sr_held(m, u)
         for c in rec.clusters
             c.solved || continue
             Ku, _, _ = setprecision(BigFloat, 256) do
-                Asap._cluster_solve(m, c, Asap._link_maps(m), m._P .- m._Pf)
+                Asap._cluster_solve(m, c, Asap._link_maps(m), m._P .- m._Pf, false)
             end
             for (k, e) in enumerate(c.members)
                 el = m.frame_elements[e]
@@ -488,5 +489,236 @@ end
         update!(m; values_only = true)
         Asap._first_order_state!(m, "test")
         @test Asap._live_recovery(m) !== nothing
+    end
+end
+
+# ---------------------------------------------------------------------------------------------
+# Piece 3: recovery_map rows and derivatives (0107 §5)
+# ---------------------------------------------------------------------------------------------
+
+"""Force rows (P, Vy, Vz, T, Mz, My at ξ = 0, ½, 1) on every member and every reaction row."""
+function _sr_rows(m)
+    rows = RecoveryRow[]
+    for e in eachindex(m.frame_elements), q in (:P, :Vy, :Vz, :T, :Mz, :My), ξ in (0.0, 0.5, 1.0)
+        push!(rows, RecoveryRow(q, e, 0, ξ))
+    end
+    for d in m._fixedDOFs; push!(rows, RecoveryRow(:reaction, (d - 1) ÷ 6 + 1, (d - 1) % 6 + 1, 0.0)); end
+    return rows
+end
+
+"""Row `row` from global end forces `Ku` of its element (no member loads), as the kernel."""
+function _sr_rowval(m, row, Ku)
+    el = m.frame_elements[row.target]
+    o = Asap._forces_out(1)
+    Asap._internal_forces_Ku!(o, el, Ku, (), [row.ξ * el.length], Asap._frame_scratch())
+    return Asap._force_entry(o, row.quantity)
+end
+
+"""The routed rows of a map (0107 §5.1): member rows of its clusters' members and their
+reaction rows."""
+function _sr_routed(m, rm)
+    mem = reduce(vcat, rm._clusters; init = Int[])
+    G = _sr_Gbig(m)
+    reac = [d for d in m._fixedDOFs if any(e -> any(i -> G[i, d] != 0, m.frame_elements[e].globalID), mem)]
+    return [row.quantity === :reaction ? m.nodes[row.target].globalID[row.k] in reac : row.target in mem
+            for row in rm.rows]
+end
+
+"""T1 (map part): the map's rows against the 512-bit reference (rule (i)) and, at the exact
+U, within the computed rounding bound; against statics within the computed bound (b)."""
+function _sr_mapcheck(m)
+    f = factor_stiffness(m)
+    basis = [m.loads]
+    rm = recovery_map(m, f, _sr_rows(m), basis)
+    rows = rm.rows
+    @test !isempty(rm._clusters)
+    rt = _sr_routed(m, rm)
+    U = solve(f, load_matrix(m, f, basis))
+    @test U[:, 1] == m.u[f._dofs]
+    D = zeros(length(rows), 1); demands!(D, rm, f, U)
+    ref = _sr_ref(m)
+    Ue = reshape(ref.u[f._dofs], :, 1)
+    De = zeros(length(rows), 1); demands!(De, rm, f, Ue)
+    fmax = maximum(norm, ref.f)
+    tol = min(max(2 * _sr_rel(m.u, ref.u), 1e-15), 3e-8)
+    mem = reduce(vcat, rm._clusters)
+    stiff = maximum(e -> maximum(abs.(m.frame_elements[e].K) * abs.(m.u[m.frame_elements[e].globalID])), mem)
+    e_i = e_x = r_b = 0.0
+    for (r, row) in enumerate(rows)
+        rt[r] || continue
+        el = row.quantity === :reaction ? nothing : m.frame_elements[row.target]
+        if el === nothing
+            d = m.nodes[row.target].globalID[row.k]
+            v = ref.R[findfirst(==(d), m._fixedDOFs)]
+            vs = m.reactions[d]; wk = 0.0
+        else
+            v = _sr_rowval(m, row, el.R' * ref.f[row.target] - el.Q)
+            Ku = Asap._routed_Ku(el, m)
+            vs = _sr_rowval(m, row, Ku)
+            wk = sum(i -> abs(_sr_rowval(m, row, (e = zeros(12); e[i] = 1.0; e))) * abs(Ku[i]), 1:12)
+        end
+        e_i = max(e_i, abs(D[r] - v) / fmax)
+        # the rounding bound: Float64 R·U + C over nnz + 13 terms, plus the 256-bit operator at
+        # the cluster's stiff scale (|K_e||u_e|), from the actual rows, U and statics
+        Rr = rm.R[r, :]
+        n = nnz(Rr) + 13
+        bx = n * (eps() * (dot(abs.(Rr), abs.(Ue[:, 1])) + abs(rm.C[r, 1]) + abs(v)) + 2.0^-256 * stiff)
+        e_x = max(e_x, abs(De[r] - v) / bx)
+        bs = n * (eps() * (dot(abs.(Rr), abs.(U[:, 1])) + abs(rm.C[r, 1]) + wk + abs(vs)) + 2.0^-256 * stiff)
+        r_b = max(r_b, abs(D[r] - vs) / bs)
+    end
+    @test e_i <= tol          # rule (i)
+    @test e_x <= 1            # exact U: the rows are the exact block elimination
+    @test r_b <= 1            # (b): the map row is statics within the computed bound
+    return (i = e_i / tol, exact = e_x, statics = r_b)
+end
+
+"""512-bit outputs at p for P-type models: positions + p·dX, the stub's E + p·dE, loads
+× (1 + p·dl); u, reactions at the fixed DOFs and local end forces."""
+function _sr_ref_at(m, p, dX, dE, dl)
+    n = m.nDOFs; K = zeros(BigFloat, n, n)
+    pos(nd) = big.(collect(nd.position)) .+ p .* big.(collect(get(dX, nd, (0.0, 0.0, 0.0))))
+    Ks = map(m.frame_elements) do el
+        pr = big.(collect(Asap._frame_section_props(el))); pr[1] += p * big(get(dE, el, 0.0))
+        Asap._frame_K_global(el, pos(el.nodeStart), pos(el.nodeEnd), pr...)
+    end
+    for (el, Ke) in zip(m.frame_elements, Ks); K[el.globalID, el.globalID] .+= Ke; end
+    F = zeros(BigFloat, n)
+    for l in m.loads; F[l.node.globalID[1:3]] .+= big.(l.value) .* (1 + p * big(get(dl, l, 0.0))); end
+    G = _sr_Gbig(m)
+    ret = m._T === nothing ? m._freeDOFs : setdiff(m._freeDOFs, m._T.dependent)
+    z = zeros(BigFloat, n); z[ret] = (G' * K * G)[ret, ret] \ (G' * F)[ret]
+    u = G * z; r = K * u - F
+    f = map(zip(m.frame_elements, Ks)) do (el, Ke)
+        _, _, Λ = Asap._frame_geometry(pos(el.nodeStart), pos(el.nodeEnd), el.Ψ)
+        Asap._fill_R12!(zeros(BigFloat, 12, 12), Λ) * (Ke * u[el.globalID])
+    end
+    return u, (G' * r)[m._fixedDOFs], f
+end
+
+"""512-bit central differences of `_sr_ref_at` (h = 1e-40)."""
+_sr_ref_deriv(m, dX, dE, dl) = setprecision(BigFloat, 512) do
+    h = big(1e-40)
+    up, rp, fp = _sr_ref_at(m, h, dX, dE, dl); um, rn, fm = _sr_ref_at(m, -h, dX, dE, dl)
+    Float64.((up - um) / 2h), Float64.((rp - rn) / 2h), [Float64.((a - b) / 2h) for (a, b) in zip(fp, fm)]
+end
+
+_sr_end(f, q) = q === :P ? -f[1] : q === :Vy ? f[2] : q === :Vz ? f[3] : q === :T ? -f[4] : q === :Mz ? -f[6] : f[5]
+
+@testset "0107: near-rigid recovery (recovery map and derivatives)" begin
+    @testset "T1 (map): rows against the 512-bit reference and statics" begin
+        # P with a load on the stub top too (F_U ≠ 0: C's y·F_U term)
+        Pt = _sr_model([(0.0, 0.0), (0.0, 5e-7), (0.0, 3.0), (6.0, 3.0), (6.0, 0.0)],
+                       [(1, 2), (2, 3), (3, 4), (4, 5)], [1, 2, 13, 14], (P = copy(_SR_P5); P[4] = 3e3; P[5] = -2e4; P))
+        for m in (Pt, _sr_P(1e-8), _sr_P(5e-7), _sr_Q(2e-6), _sr_R(2e-6), _sr_PL(5e-7),
+                  _sr_PL(1e-5; ties = [(1, 2), (1, 3)], free6 = [2, 3]), _sr_plate(5e-7),
+                  (_sr_seed(i) for i in (9808, 5876, 14035, 19387))...)
+            e_ = _sr_mapcheck(m)
+            @info "0107 T1 map" e_
+        end
+    end
+
+    @testset "(a): the map's clusters rebuild statics' Ku and r bitwise" begin
+        for m in (_sr_P(5e-7), _sr_Q(2e-6), _sr_PL(5e-7), _sr_plate(5e-7), _sr_seed(9808), _sr_seed(291))
+            f = factor_stiffness(m)
+            rec = Asap._map_recovery(m, f, _sr_rows(m), [m.loads])
+            F = m._P .- m._Pf
+            solved = filter(c -> c.solved, m._recovery.clusters)
+            @test length(rec.cls) == length(solved)
+            for c in solved
+                k = findfirst(cm -> sort(cm.members) == sort(c.members), rec.cls)
+                cm = rec.cls[k]
+                @test cm.reactions == c.reactions
+                Ku, r, _ = setprecision(BigFloat, 256) do
+                    Asap._cluster_solve(m, cm, rec.lk, F, false)
+                end
+                @test Ku == c.Ku && r == c.r
+            end
+        end
+    end
+
+    @testset "T-B3: a zero-load column next to P's column" begin
+        m = _sr_P(5e-7)
+        f = factor_stiffness(m)
+        rows = _sr_rows(m)
+        rm1 = recovery_map(m, f, rows, [m.loads])
+        rm2 = recovery_map(m, f, rows, [Asap.AbstractLoad[], m.loads])   # the zero column first
+        @test rm2._clusters == rm1._clusters == [[1]]
+        @test rm2.R == rm1.R && rm2.C[:, 2] == rm1.C[:, 1] && all(iszero, rm2.C[:, 1])
+        # an unflagged model's map holds no cluster
+        m0 = _sr_model([(0.0, 0.0), (0.0, 3.0), (6.0, 3.0), (6.0, 0.0)], [(1, 2), (2, 3), (3, 4)],
+                       [1, 2, 3, 10, 11, 12], (P = zeros(12); P[4] = 1e4; P[5] = -5e4; P))
+        @test isempty(recovery_map(m0, factor_stiffness(m0), _sr_rows(m0), [m0.loads])._clusters)
+    end
+
+    @testset "T-edit: a section edit moves the stub across η" begin
+        m = _sr_P(1e-4)
+        set_E!(m, k) = (m.frame_elements[1].section = Section(; A = 1e-2, E = 2e11 * k, G = 7.7e10 * k,
+                                                              Iz = 1e-4, Iy = 1e-4, J = 1e-4, ρ = 0.0))
+        set_E!(m, 1e-2); update!(m; values_only = true); Asap._first_order_state!(m, "test")
+        @test only(Asap._recovery_clusters(m)).status === :solved
+        e_ = _sr_check(m; must_fail = false)
+        f = factor_stiffness(m)
+        rm = recovery_map(m, f, _sr_rows(m), [m.loads])
+        set_E!(m, 1e-4)                                   # β 4e-9 → 4e-11
+        @test Asap._live_recovery(m) === nothing          # M15
+        U = reshape(m.u[f._dofs], :, 1)
+        @test_throws ArgumentError demands!(zeros(length(rm.rows), 1), rm, f, U)
+        update!(m; values_only = true); Asap._first_order_state!(m, "test")
+        @test isempty(Asap._recovery_clusters(m))
+        ref = _sr_ref(m)
+        # unflagged: Asap's own recovery, within the accepted η floor (0107 §10.1)
+        @test norm(m.reactions[m._fixedDOFs] - ref.R) / norm(ref.R) <= Asap._RECOVERY_ETA
+        @info "0107 T-edit" e_
+    end
+
+    @testset "T11: derivatives on P at 5e-7 against 512-bit central differences" begin
+        m = _sr_P(5e-7)
+        f = factor_stiffness(m)
+        st, pt, cn, ld = m.frame_elements[1], m.nodes[2], m.nodes[3], m.loads[1]
+        # (name, seed, dX, dE, dl): unit-relative seeds (1 m, ΔE = E, Δload = load)
+        cases = [("stub top x", ParameterSeed(; nodes = [pt => (1.0, 0.0, 0.0)]), Dict(pt => (1.0, 0.0, 0.0)), Dict(), Dict()),
+                 ("stub top z", ParameterSeed(; nodes = [pt => (0.0, 0.0, 1.0)]), Dict(pt => (0.0, 0.0, 1.0)), Dict(), Dict()),
+                 ("stub E", ParameterSeed(; frames = [st => (; E = 2e11)]), Dict(), Dict(st => 2e11), Dict()),
+                 ("load", ParameterSeed(; loads = [ld => collect(ld.value)]), Dict(), Dict(), Dict(ld => 1.0)),
+                 ("corner x (control)", ParameterSeed(; nodes = [cn => (1.0, 0.0, 0.0)]), Dict(cn => (1.0, 0.0, 0.0)), Dict(), Dict())]
+        seeds = [c[2] for c in cases]
+        basis = [m.loads]
+        U = solve(f, load_matrix(m, f, basis))
+        rows = RecoveryRow[]
+        for e in eachindex(m.frame_elements), q in (:P, :Vz, :My); push!(rows, RecoveryRow(q, e, 0, 0.0)); end
+        for d in m._fixedDOFs; push!(rows, RecoveryRow(:reaction, (d - 1) ÷ 6 + 1, (d - 1) % 6 + 1, 0.0)); end
+        rm = recovery_map(m, f, rows, basis)
+        @test rm._clusters == [[1]]
+        D0 = zeros(length(rows), 1); demands!(D0, rm, f, U)
+        du1 = displacement_tangent(m, f, m.u, seeds)
+        dU = displacement_tangent(m, f, U, basis, seeds)
+        dD = demand_tangent(m, f, rm, U, dU, basis, seeds)
+        W = [sin(1.7r) for r in eachindex(rows), _ in 1:1]
+        ga = demand_adjoint(m, f, rm, U, W, basis, seeds)
+        wu = [m._DOFs[d] ? cos(0.3d) : 0.0 for d in 1:m.nDOFs]
+        gu = displacement_adjoint(m, f, m.u, wu, seeds)
+        # rel ≤ 1e-8, abs ≤ 1e-9 of the scale: the larger of the largest true derivative and
+        # the outputs themselves (the seeds are unit-relative)
+        err(a, b, sc) = maximum(abs.(a .- b) ./ (1e-8 .* abs.(b) .+ 1e-9 * sc))
+        for (j, (name, _, dX, dE, dl)) in enumerate(cases)
+            du_r, dR_r, df_r = _sr_ref_deriv(m, dX, dE, dl)
+            Dref = [row.quantity === :reaction ? dR_r[findfirst(==(m.nodes[row.target].globalID[row.k]), m._fixedDOFs)] :
+                    _sr_end(df_r[row.target], row.quantity) for row in rows]
+            su = max(maximum(abs, du_r), maximum(abs, m.u)); sd = max(maximum(abs, Dref), maximum(abs, D0))
+            e_u1 = err(du1[:, j], du_r, su)
+            e_ub = err(full_displacements(f, dU[:, :, j])[:, 1], du_r, su)
+            e_d = err(dD[:, 1, j], Dref, sd)
+            @test e_u1 <= 1 && e_ub <= 1 && e_d <= 1
+            # adjoint = Wᵀ·tangent to 1e-12 of the same scale
+            @test abs(ga[j] - dot(W, dD[:, 1, j])) <= 1e-12 * sum(abs, W) * sd
+            @test abs(gu[j] - dot(wu, du1[:, j])) <= 1e-12 * sum(abs, wu) * su
+            @info "0107 T11 $name" e_u1 e_ub e_d
+        end
+        # a seed that moves a link on a solved cluster's block is refused (PL)
+        m = _sr_PL(5e-7)
+        f = factor_stiffness(m)
+        err_ = try displacement_tangent(m, f, m.u, [ParameterSeed(; nodes = [m.nodes[2] => (1.0, 0.0, 0.0)])]); nothing catch e; e end
+        @test err_ isa AsapAnalysisError && err_.kind === :recovery && err_.data.reason === :link_seed
     end
 end

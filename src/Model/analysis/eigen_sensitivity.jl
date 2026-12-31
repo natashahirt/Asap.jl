@@ -657,6 +657,7 @@ function _dual_axial_force(el::Element, idx::_SeedIndex, ue::AbstractVector,
 end
 
 _plain_value(x::Float64) = x
+_plain_value(x::BigFloat) = Float64(x)                # 0107's 256-bit block (shell messages)
 _plain_value(x) = _tangent_value(x)
 
 """
